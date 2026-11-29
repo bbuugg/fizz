@@ -108,16 +108,9 @@ export const CHAT: Record<string, string> = {
   '编辑这条插话': 'Edit this note',
   '移除（还没生效：不再发给 agent，也不再发出去）': 'Remove (not yet applied: it will not reach the agent or be sent)',
   '移除这条插话': 'Remove this note',
-  '权限答复：{label}': 'Permission reply: {label}',
-  '权限答复': 'Permission replies',
-  '外部 Agent 每次请求权限时怎么答复；按会话记住，换会话要重选。':
-    'How to reply when the external agent requests permission; remembered per conversation, so pick it again in a new one.',
-  '确认（逐次询问）': 'Confirm (ask every time)',
-  '每次请求权限都弹确认卡，由你决定是否允许。':
-    'Every permission request shows a confirmation card for you to decide.',
-  '完全放行（逐次自动允许）': 'Allow all (one request at a time)',
-  '每次请求仅自动允许本次，不让 Agent 记住授权；不支持单次允许时仍会询问。':
-    'Automatically allow each request once without asking the agent to remember permission; ask for confirmation if one-time approval is unavailable.',
+  '权限：{label}': 'Permission: {label}',
+  '每次询问': 'Ask every time',
+  '自动放行本次': 'Auto-allow once',
   '正在读取这个外部 Agent 的模式…': 'Reading modes from the external agent…',
   '切换模式失败：{error}': 'Failed to switch mode: {error}',
   '读取模式失败：{error}': 'Failed to read modes: {error}',

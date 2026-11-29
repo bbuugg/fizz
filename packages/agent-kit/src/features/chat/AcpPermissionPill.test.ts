@@ -1,8 +1,8 @@
 /**
- * 防回归：「权限答复」pill 必须**常驻**在输入卡片下方的状态横条里。
+ * 防回归：「权限」pill 必须**常驻**在输入卡片下方的状态横条里。
  *
  * 用户报的现象：ACP 会话的这颗 pill 不是一直显示 —— 新开一个 ACP 会话时，必须先发出
- * 第一条消息（建出会话）它才出现，第一轮只能在缺省档（逐次询问）下跑。
+ * 第一条消息（建出会话）它才出现，第一轮只能在缺省档（每次询问）下跑。
  * 根因是组件只从 `app.conversations` 里找会话，草稿页（还没有会话）直接返回 null，
  * 而同一排的模式 / 思考档都有草稿分支。
  *
@@ -86,7 +86,7 @@ beforeEach(() => {
   mocks.triggers = []
 })
 
-describe('ACP 权限答复：会话与草稿都常驻', () => {
+describe('ACP 权限 pill：会话与草稿都常驻', () => {
   it('已有 ACP 会话：读会话上的档，改动写会话', () => {
     const state = app()
 
@@ -102,9 +102,9 @@ describe('ACP 权限答复：会话与草稿都常驻', () => {
     const state = draftApp('allow')
 
     const html = render(state)
-    // 两档文案都在：pill 是完整渲染出来的，不是空壳
-    expect(html).toContain('确认（逐次询问）')
-    expect(html).toContain('完全放行（逐次自动允许）')
+    // 两档档名都在：pill 是完整渲染出来的，不是空壳
+    expect(html).toContain('每次询问')
+    expect(html).toContain('自动放行本次')
     expect(mocks.select?.value).toBe('allow')
 
     mocks.select?.onValueChange?.('confirm')

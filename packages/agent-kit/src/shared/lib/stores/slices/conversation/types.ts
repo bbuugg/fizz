@@ -228,7 +228,7 @@ export interface DraftAcpState {
   /** 用户选中的思考档；null = 跟随 agent 默认 */
   thought: string | null;
   /**
-   * 用户选中的「权限答复」档（`null` = 缺省 `confirm`，逐次询问）。
+   * 用户选中的「权限」档（`null` = 缺省 `confirm`，每次询问）。
    *
    * 它不像模式 / 思考档那样要等探测：会话上那份 `acpPermissionMode` 存的是我们自己的
    * 策略，agent 一发问就用得到。草稿页也必须能选 —— 否则用户在「开始新对话」页选了
@@ -278,7 +278,7 @@ export interface ConversationSlice {
    * 「还没恢复过」区分开。
    */
   blankIntent: boolean;
-  /** 切换命令执行权限（存本地；下一轮生效） */
+  /** 切换命令执行权限（存本地；正在跑的那一轮也立刻按新档裁决，见 `setPermissionMode`） */
   permissionMode: AiPermissionMode;
   /** 命令沙箱开关（off / workspace-write；显式开启，下一轮生效） */
   sandboxMode: CommandSandboxMode;
