@@ -191,7 +191,7 @@ function SelectContent({
           {header ? (
             <div
               data-slot="select-header"
-              className="shrink-0 px-4 pt-3.5 pb-0"
+              className="shrink-0 px-4 pt-2 pb-0"
             >
               {header}
             </div>
