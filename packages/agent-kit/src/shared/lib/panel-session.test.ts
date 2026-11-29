@@ -11,9 +11,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   aliveTabs,
+  closePanelTab,
   fileTabKey,
   focusTab,
   isTabMounted,
+  reorderPanelTab,
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
@@ -171,6 +173,66 @@ describe('document tabs are dynamic peer tabs', () => {
     // 同 id 但前缀不同 → 不是同一颗标签（实际 id 来自同一自增源，不会真撞）
     expect(isTabMounted(p, 'file:file-1')).toBe(false)
     expect(isTabMounted(p, 'diff:diff-1')).toBe(true)
+  })
+
+  /**
+   * 防回归：关掉「源码管理」不能把还挂着的「文件」也从顺序表里删掉。
+   *
+   * 删了的话它就成了「没记过顺序」的标签（`orderTabs` 把这类排到最后），此后新开的
+   * 文件 / 终端标签 index 是 0，会**跳到它前面**（用户报：「打开文件跑现有标签前面去了」）。
+   */
+  it('关掉 git 后，还挂着的文件仍留在顺序表里，新开的标签排在它后面', () => {
+    const p = panel({
+      filesMounted: true,
+      gitMounted: true,
+      sideTab: 'files',
+      tabOrder: ['files', 'git']
+    })
+    const closed = closePanelTab(p, 'git')
+    expect(closed.tabOrder).toEqual(['files'])
+    // 关的不是正看着的那颗 → 焦点不动
+    expect(closed.sideTab).toBe('files')
+
+    const key = fileTabKey('file-1')
+    const opened = focusTab({ ...closed, fileTabs: [tab('file-1', 'src/a.ts')] }, key)
+    expect(aliveTabs(opened)).toEqual(['files', key])
+  })
+})
+
+/**
+ * 标签条拖拽重排：顺序真源是 `tabOrder`，但下标的基准必须是**当前挂着的标签**。
+ */
+describe('reorderPanelTab', () => {
+  const term = (id: string) => ({ id, shellId: null, cwd: 'D:/a' })
+
+  it('拖到某颗标签之前 / 之后：落在它旁边', () => {
+    const p = panel({ terminals: [term('1'), term('2')], tabOrder: ['terminal:1', 'terminal:2', 'files'], filesMounted: true })
+    expect(aliveTabs(reorderPanelTab(p, 'files', 'terminal:1', 'before'))).toEqual([
+      'files',
+      'terminal:1',
+      'terminal:2'
+    ])
+    expect(aliveTabs(reorderPanelTab(p, 'terminal:1', 'terminal:2', 'after'))).toEqual([
+      'terminal:2',
+      'terminal:1',
+      'files'
+    ])
+  })
+
+  it('拖到自己身上什么都不做（返回同一份现场，不触发重渲染）', () => {
+    const p = panel({ terminals: [term('1')], tabOrder: ['terminal:1'] })
+    expect(reorderPanelTab(p, 'terminal:1', 'terminal:1', 'before')).toBe(p)
+  })
+
+  it('重排顺带清掉已关标签留下的陈旧 key', () => {
+    const moved = reorderPanelTab(
+      panel({ terminals: [term('1'), term('2')], tabOrder: ['file:9', 'terminal:1', 'terminal:2'] }),
+      'terminal:2',
+      'terminal:1',
+      'before'
+    )
+    // 陈旧 key（file:9 的标签早就关了）不参与排序，也不该留在新顺序里
+    expect(moved.tabOrder).toEqual(['terminal:2', 'terminal:1'])
   })
 })
 

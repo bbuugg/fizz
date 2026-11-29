@@ -35,13 +35,31 @@
  * **按容器实时算**的，窗口变大面板跟着长。默认值**不另存**，而是从「有没有记过宽度」
  * 推出来（`userWidth === null`），所以它天生跟 scope 走 —— 换会话不会把上一个会话的状态
  * 带过来（那正是「切会话面板先撑满再弹回」的成因）。
+ *
+ * ## 标签可以拖拽重排
+ *
+ * 拖一颗标签到另一颗的左 / 右半边 = 插到它前 / 后（侧栏没有分组，所以主区域那套
+ * before/inside/after 三档在这里收成两档）。顺序只报给调用方（`onReorder`），由它写回
+ * 面板现场的 `tabOrder` —— 本组件自己不留顺序，也不切焦点。
+ *
+ * ⚠️ 拖拽源用的是 `SIDE_TAB_TYPE`（见 `lib/dnd-context.ts`），**不能复用主区域的
+ * `PANEL_TAB_TYPE`**：同一个 manager 上同 type 的话，把侧栏标签拖到主区域标签条上会被当成
+ * 分组移动（`moveTab` 拿到一个不属于它的 key）。触摸端拖不动（HTML5 后端的限制，与主区域
+ * 标签条同一取舍）。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useDrag, useDrop } from 'react-dnd'
 import { X } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { ResizeHandle } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
+import {
+  horizontalRatio,
+  SIDE_TAB_TYPE,
+  useDndRef,
+  type SideTabDragItem
+} from '@fizz/agent-kit/shared/lib/dnd-context'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 
@@ -60,6 +78,118 @@ export interface SidePanelTab {
   /** 未保存标记（图标左上角黄点，不占位） */
   dirty?: boolean
 }
+
+/** 拖拽落点：指针在目标标签左半 / 右半 → 插到它前 / 后 */
+type SideTabDropSide = 'before' | 'after'
+
+/**
+ * 标签条上的**一颗可拖拽标签**。
+ *
+ * 抽成组件而不是在父层 `tabs.map` 里内联，是因为每颗标签都要自己持有 `useDrag` /
+ * `useDrop`（落区高亮是**每颗**的状态）。语义上只有一件事：把它拖到另一颗的左 / 右半边
+ * 就是插到那颗的前 / 后 —— 侧栏没有「分组」，所以主区域那套 before/inside/after 三档在这里
+ * 收成两档。
+ *
+ * ⚠️ 触摸端拖不动（HTML5 后端的限制，与主区域标签条同一取舍：那边靠右键菜单里的「移动 /
+ * 分离」兜底）。侧栏标签没有右键菜单，手机上想换顺序暂时只能关掉重开。
+ */
+function SideTabItem({
+  tab,
+  active,
+  onActivate,
+  onReorder,
+  onElement
+}: {
+  tab: SidePanelTab
+  active: boolean
+  onActivate: () => void
+  onReorder: (fromKey: string, targetKey: string, at: SideTabDropSide) => void
+  /** 把节点交回父层：标签条的「把激活标签滚进视口」要用 */
+  onElement: (el: HTMLDivElement | null) => void
+}) {
+  const elRef = useRef<HTMLDivElement | null>(null)
+  const [side, setSide] = useState<SideTabDropSide | null>(null)
+
+  /**
+   * 回调走 ref：`useDrag` / `useDrop` 必须用「工厂函数 + 显式 deps」（见
+   * `PanelTabItem` 的那段长注释），把每帧都是新引用的回调写进 deps 会让 handlerId
+   * 漂掉、落点直接失效。
+   */
+  const reorderRef = useRef(onReorder)
+  reorderRef.current = onReorder
+
+  const [{ isDragging }, dragRef] = useDrag<SideTabDragItem, void, { isDragging: boolean }>(
+    () => ({
+      type: SIDE_TAB_TYPE,
+      item: { key: tab.key },
+      collect: (monitor) => ({ isDragging: monitor.isDragging() })
+    }),
+    [tab.key]
+  )
+
+  const [{ isOver }, dropRef] = useDrop<SideTabDragItem, void, { isOver: boolean }>(
+    () => ({
+      accept: SIDE_TAB_TYPE,
+      drop: (item, monitor) => {
+        // 落点已被更内层的目标处理过就别重复
+        if (monitor.didDrop()) return
+        setSide(null)
+        if (item.key === tab.key) return
+        // 落点按**松手那一刻**的指针位置重算，别用 hover 留下的 state（可能差一帧）
+        const at: SideTabDropSide = horizontalRatio(monitor, elRef.current) < 0.5 ? 'before' : 'after'
+        reorderRef.current(item.key, tab.key, at)
+      },
+      hover: (item, monitor) => {
+        if (item.key === tab.key) {
+          setSide(null)
+          return
+        }
+        setSide(horizontalRatio(monitor, elRef.current) < 0.5 ? 'before' : 'after')
+      },
+      collect: (monitor) => ({ isOver: monitor.isOver() })
+    }),
+    [tab.key]
+  )
+
+  // 指针离开本标签时清掉落点提示（`hover` 只在指针仍在本标签上时触发）
+  useEffect(() => {
+    if (!isOver) setSide(null)
+  }, [isOver])
+
+  const setRef = useDndRef<HTMLDivElement>(dragRef, dropRef, (node) => {
+    elRef.current = node
+    onElement(node)
+  })
+
+  return (
+    <PanelTab
+      ref={setRef}
+      active={active}
+      label={tab.label}
+      title={tab.title}
+      icon={tab.icon}
+      onActivate={onActivate}
+      onClose={tab.onClose}
+      dirty={tab.dirty}
+      className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40')}
+    >
+      {/*
+        落点提示：插到左 / 右的一条 2px 主色竖线，画在标签**外侧**的间隙里（`-left-1` /
+        `-right-1`）—— 画在内侧会压住图标或关闭 ×，而且贴着圆角看着像标签自己长了条边。
+      */}
+      {side && (
+        <span
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
+            side === 'before' ? '-left-1' : '-right-1'
+          )}
+        />
+      )}
+    </PanelTab>
+  )
+}
+
 
 const PANEL_MIN_WIDTH = 380
 /** 内容区最小宽度 —— 同时是面板拖拽的上限（「别把对话区挤没」） */
@@ -103,6 +233,7 @@ export function SidePanel({
   activeKey,
   onSelect,
   onCollapse,
+  onReorder,
   containerWidth,
   scope,
   parked = false,
@@ -116,6 +247,13 @@ export function SidePanel({
   onSelect: (key: string) => void
   /** 收起面板（不关任何标签） */
   onCollapse: () => void
+  /**
+   * 拖拽重排：把 `fromKey` 挪到 `targetKey` 的前 / 后。
+   *
+   * 不传 = 标签不可拖（顺序只由打开先后决定）。顺序落盘在面板现场的 `tabOrder` 里，
+   * 所以「按会话各记一份」是天然的 —— 刷新后标签本来就是新的，不需要跨刷新保留。
+   */
+  onReorder?: (fromKey: string, targetKey: string, at: 'before' | 'after') => void
   /** 内容区实测宽度：算默认宽度与拖拽上限 */
   containerWidth: number
   /**
@@ -286,20 +424,16 @@ export function SidePanel({
               className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
             >
               {tabs.map((tab) => (
-                <PanelTab
+                <SideTabItem
                   key={tab.key}
-                  ref={(el: HTMLDivElement | null) => {
+                  tab={tab}
+                  active={tab.key === activeKey}
+                  onActivate={() => onSelect(tab.key)}
+                  onReorder={onReorder ?? (() => {})}
+                  onElement={(el) => {
                     if (el) tabElRefs.current.set(tab.key, el)
                     else tabElRefs.current.delete(tab.key)
                   }}
-                  active={tab.key === activeKey}
-                  label={tab.label}
-                  title={tab.title}
-                  icon={tab.icon}
-                  onActivate={() => onSelect(tab.key)}
-                  onClose={tab.onClose}
-                  dirty={tab.dirty}
-                  className="max-w-52 min-w-28 shrink-0"
                 />
               ))}
             </div>

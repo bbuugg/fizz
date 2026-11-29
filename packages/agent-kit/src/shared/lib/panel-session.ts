@@ -208,6 +208,59 @@ export function withSideTab(panel: PanelSession, next: PanelTabKey | null): Pane
 }
 
 /**
+ * 关掉一颗面板标签（内容随之卸载）：终端从 `terminals` 里摘掉、文件 / diff 摘标签、
+ * files / git / browser / preview 清挂出标记；正看着它就切到最后一个还挂着的标签，
+ * 一个不剩才把面板收起来。
+ *
+ * ⚠️ `tabOrder` 里**只删它自己这一个 key**。`files` 与 `git` 早就是两颗独立标签了，早先
+ * 「关一个顺手把另一个也从顺序表里删掉」的归一逻辑留着会让**还挂着的那颗**变成「没记过
+ * 顺序」的标签 —— `orderTabs` 把没记过的排到最后，于是此后新开的文件 / 终端标签（它的
+ * index 是 0）反倒跳到它前面（用户报：「打开文件跑现有标签前面去了」）。
+ *
+ * 两份手抄实现（`shell/app-provider.tsx` 与 `apps/mobile/src/app/app-provider.tsx`）都调它。
+ */
+export function closePanelTab(panel: PanelSession, tabKey: PanelTabKey): PanelSession {
+  const dropped: PanelSession = isTerminalTabKey(tabKey)
+    ? { ...panel, terminals: panel.terminals.filter((t) => terminalTabKey(t.id) !== tabKey) }
+    : isDocumentTabKey(tabKey)
+      ? { ...panel, fileTabs: panel.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
+      : withoutMounted(panel, tabKey as SideTabKey)
+  const next: PanelSession = {
+    ...dropped,
+    tabOrder: dropped.tabOrder.filter((k) => k !== tabKey)
+  }
+  // 关的是别人就到此为止：别把正看着的那颗也切走
+  if (next.sideTab !== tabKey) return next
+  const alive = aliveTabs(next)
+  return withSideTab(next, alive[alive.length - 1] ?? null)
+}
+
+/**
+ * 标签条上拖拽重排：把 `fromKey` 挪到 `targetKey` 的**前 / 后**（只改顺序，不切焦点）。
+ *
+ * 顺序的真源是 `panel.tabOrder`，但**只能拿「当前挂着的标签」算下标**：`tabOrder` 里可能
+ * 还留着已经关掉的标签的 key，直接按它取下标会把落点算偏。所以以 `aliveTabs` 的结果为
+ * 基准重排，再把整份写回 `tabOrder` —— 顺带把陈旧 key 清干净。
+ *
+ * 用「目标 key + 前/后」而不是「目标下标」：标签条渲染的可见集合与 `aliveTabs` 未必逐项
+ * 相同（容器预览只在容器型项目里挂得出来），下标会差一格，key 不会。
+ */
+export function reorderPanelTab(
+  panel: PanelSession,
+  fromKey: PanelTabKey,
+  targetKey: PanelTabKey,
+  at: 'before' | 'after'
+): PanelSession {
+  if (fromKey === targetKey) return panel
+  const visible = aliveTabs(panel)
+  if (!visible.includes(fromKey) || !visible.includes(targetKey)) return panel
+  // 先摘掉被拖的那个再找锚点：否则「往后拖一格」会算成没动
+  const rest = visible.filter((key) => key !== fromKey)
+  rest.splice(rest.indexOf(targetKey) + (at === 'after' ? 1 : 0), 0, fromKey)
+  return { ...panel, tabOrder: rest }
+}
+
+/**
  * 「挂出 + 切过去」。终端标签在 `openTerminalTab` 里就已经进了 `terminals`（等于已挂出），
  * 这里只补一下 `tabOrder`；文件 / git 才需要 toggle 挂出标记。
  */

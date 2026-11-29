@@ -41,6 +41,21 @@ import type { SplitDirectionInput } from '@fizz/agent-kit/shared/lib/pane-layout
  */
 export const PANEL_TAB_TYPE = 'fizz/panel-tab'
 
+/**
+ * **侧栏面板标签条内重排**的 item 类型。
+ *
+ * 与 `PANEL_TAB_TYPE` 必须分开：两者共用一个 manager，同 type 的话「把侧栏的终端标签拖到
+ * 主区域标签条上」会被当成主区域的分组移动（`moveTab` 拿到一个不属于它的 key），反之亦然。
+ * 分开之后两边只认自己那条条子。
+ */
+export const SIDE_TAB_TYPE = 'fizz/side-tab'
+
+/** 一次侧栏标签拖拽携带的数据（只够判「谁挪到谁前/后」） */
+export interface SideTabDragItem {
+  key: string
+}
+
+
 /** 一次面板标签拖拽携带的数据 */
 export interface PanelTabDragItem {
   /** 被拖的标签 key */

@@ -44,20 +44,20 @@ import { isConversationTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
 import { openSettingsTab as openSettingsPanelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import {
   aliveTabs,
+  closePanelTab,
   diffTabKey,
   DRAFT_PANEL_SCOPE,
   fileTabKey,
-  isDocumentTabKey,
   pathOfDocumentTabKey,
   focusTab,
   isTabMounted,
   isTerminalTabKey,
+  reorderPanelTab,
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
   terminalTabKey,
   withSideTab,
-  withoutMounted,
   type FilePanelTab,
   type PanelSession,
   type PanelTabKey,
@@ -466,29 +466,8 @@ const containerWorkspaceIdList = app.workspaces
    */
   const closeSideTabOf = useCallback(
     (key: string | null, tabKey: PanelTabKey): void => {
-      patchPanelOf(key, (base) => {
-        // 终端标签只是从列表里摘掉（组件卸载 → 对应 PTY 被 kill）；
-        // files / git 是清挂出标记。两边都要从 tabOrder 里删掉。
-        const dropped: PanelSession = isTerminalTabKey(tabKey)
-          ? { ...base, terminals: base.terminals.filter((t) => terminalTabKey(t.id) !== tabKey) }
-          : isDocumentTabKey(tabKey)
-            ? { ...base, fileTabs: base.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
-            : withoutMounted(base, tabKey as SideTabKey)
-        const next: PanelSession = {
-          ...dropped,
-          tabOrder: dropped.tabOrder.filter((k) =>
-            tabKey === 'files' || tabKey === 'git'
-              ? k !== 'files' && k !== 'git'
-              : k !== tabKey
-          )
-        }
-        const closingActive =
-          next.sideTab === tabKey ||
-          ((tabKey === 'files' || tabKey === 'git') && (next.sideTab === 'files' || next.sideTab === 'git'))
-        if (!closingActive) return next
-        const alive = aliveTabs(next)
-        return withSideTab(next, alive[alive.length - 1] ?? null)
-      })
+      // 摘标签 / 清挂出标记 / 收面板的兜底都在纯函数里（清单只删它自己那一条，见注释）
+      patchPanelOf(key, (base) => closePanelTab(base, tabKey))
     },
     [patchPanelOf]
   )
@@ -569,6 +548,14 @@ const containerWorkspaceIdList = app.workspaces
   const toggleSidePanel = useCallback(
     (): void => toggleSidePanelOf(sessionKey),
     [toggleSidePanelOf, sessionKey]
+  )
+
+  /** 标签条上拖拽重排：只改顺序，不切焦点（顺序真源在 `panel.tabOrder`） */
+  const reorderSideTabOf = useCallback(
+    (key: string | null, fromKey: PanelTabKey, targetKey: PanelTabKey, at: 'before' | 'after'): void => {
+      patchPanelOf(key, (base) => reorderPanelTab(base, fromKey, targetKey, at))
+    },
+    [patchPanelOf]
   )
 
   /** 入口图标右上角的 git 改动数（0 / null = 不显示）；改动过多（列表被截断）时显示成 `N+` */
@@ -1175,6 +1162,7 @@ const containerWorkspaceIdList = app.workspaces
     toggleSideTabOf,
     collapseSidePanelOf,
     toggleSidePanelOf,
+    reorderSideTabOf,
     openTerminalTabOf,
     toggleTerminalPanelOf,
     openFileTabOf,
