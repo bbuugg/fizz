@@ -120,9 +120,9 @@ function SelectContent({
    * 面板顶部的**固定区**（标题 + 一句说明），渲染在列表之外：
    * 选项再多也只滚列表，头不跟着滚。
    *
-   * 用在哪：权限选择那两颗 pill（`PermissionPill` / `AcpPermissionPill`）——
-   * 三档名字自解释不了「点下去到底放宽了什么」，头里那句说明是它们唯一的解释位。
-   * 普通 Select（设置页、表单）不要传，会白占一截高度。
+   * 用在哪：内置 agent 的**工具权限** pill（`PermissionPill`）的标题条 —— 三档的说明跟选项
+   * 长在一起，头里只留「工具权限」四个字。普通 Select（设置页、表单）不要传，会白占一截高度；
+   * 外部 Agent 的权限 pill 只有两档、名字自带语义，用紧凑列表、不带 header。
    */
   header,
   align = "center",
@@ -192,7 +192,7 @@ function SelectContent({
           {header ? (
             <div
               data-slot="select-header"
-              className="shrink-0 border-b border-border px-4 pt-3.5 pb-3"
+              className="shrink-0 px-4 pt-3.5 pb-0"
             >
               {header}
             </div>
@@ -200,7 +200,7 @@ function SelectContent({
           <SelectScrollUpButton />
           <SelectPrimitive.List
             className={cn(
-              // 有 header = 「富面板」（权限那两颗），内边距放宽一档：选中项的灰底要离面板
+              // 有 header = 「富面板」（内置工具权限那颗），内边距放宽一档：选中项的灰底要离面板
               // 边缘留出气口，4px 会贴边显得像被裁掉。
               header ? "p-2" : "p-1",
               // List 是面板里唯一的滚动区：必须能收缩到内容以下才滚得起来，
@@ -239,8 +239,9 @@ function SelectLabel({ className, ...props }: React.ComponentProps<"div">) {
  *
  * - **一行**（缺省，shadcn 原样）：图标 / 文本一行放完，选中项右侧一枚勾。设置页、表单用这个。
  * - **富行**（传了 `description`）：图标 + 标题 + 下方一句说明，整行更高，**选中态只靠
- *   右侧那枚勾**，勾对齐标题那一行。权限那两颗 pill 用它 —— 三档名字（确认 / 只读 /
- *   完全访问）自解释不了「点下去到底放宽了什么」，说明文字必须跟选项长在一起。
+ *   右侧那枚勾**，勾对齐标题那一行。内置 agent 的工具权限 pill 用它 —— 三档名字
+ *   （确认 / 只读 / 完全访问）自解释不了「点下去到底放宽了什么」，说明文字必须跟选项
+ *   长在一起；两档且名字自解释的选择（如外部 Agent 的权限）请用一行形态。
  *
  * 选中态**不铺底色**（两种形态一致）：底色是 hover / 键盘焦点的语言，被选中项再铺一层，
  * 就分不清「我选的是哪个」和「光标停在哪」了（2026-11 用户明确要求去掉）。

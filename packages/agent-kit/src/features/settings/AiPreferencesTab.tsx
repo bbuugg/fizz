@@ -137,7 +137,7 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
           {tr('工具权限')}
         </div>
         <p className="text-xs leading-4 text-muted-foreground">
-          {tr('查看与搜索始终允许；下一轮生效')}
+          {tr('查看与搜索始终允许；改动立即生效')}
         </p>
         <Segmented
           ariaLabel={tr('工具权限')}

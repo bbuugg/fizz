@@ -29,7 +29,7 @@ function acpModeState(app: AgentApp) {
   return { conversation, draft, agent, modes, currentId, loading, error };
 }
 
-/** 模式使用中性名称，原样展示 ACP 提供的选项；与权限答复、思考档互不替代。 */
+/** 模式使用中性名称，原样展示 ACP 提供的选项；与权限、思考档互不替代。 */
 export function AcpModePill({ app }: { app: AgentApp }) {
   const state = acpModeState(app);
   if (!state.agent) return null;

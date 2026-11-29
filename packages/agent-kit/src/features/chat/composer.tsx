@@ -988,8 +988,9 @@ export function PermissionPill({
           而这些触发器都贴在窗口底部 —— 不改成 popper 就会跟模型那个浮层长得不一样。
 
           权限这颗用**富面板**（`header` + 每项带 `description`，见 packages/ui 的
-          `SelectItem`）：三档名字自解释不了「点下去到底放宽了什么」，说明必须跟选项长在一起；
-          头部那句是全局前提（查看 / 搜索永远放行、下一轮才生效），写一遍就够。 */}
+          `SelectItem`）：三档名字自解释不了「点下去到底放宽了什么」，说明必须跟选项长在一起。
+          头部只留标题 —— 不写「查看 / 搜索始终允许、改动立即生效」这类全局说明：讲不全
+          （定时任务表单里就不是即时生效），还会把面板撑高一截。 */}
       <SelectContent
         alignItemWithTrigger={false}
         side="top"
@@ -997,12 +998,7 @@ export function PermissionPill({
         sideOffset={6}
         className="w-80"
         header={
-          <div className="space-y-1">
-            <div className="text-[15px] leading-5 font-semibold">{tr('工具权限')}</div>
-            <p className="text-[13px] leading-5 text-muted-foreground">
-              {tr('控制 Agent 能修改或执行哪些操作；查看与搜索始终允许。下一轮对话生效。')}
-            </p>
-          </div>
+          <div className="text-[15px] leading-5 font-semibold">{tr('工具权限')}</div>
         }
       >
         {permissionOptions().map((option) => (

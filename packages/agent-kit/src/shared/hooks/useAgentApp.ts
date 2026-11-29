@@ -502,7 +502,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     setDraftAcpMode: s.setDraftAcpMode,
     /** 新任务页选思考档（null = 跟随 agent 默认）；会话建好时下发 */
     setDraftAcpThought: s.setDraftAcpThought,
-    /** 新任务页选权限答复档（null = 逐次询问）；建会话时随创建请求下发 */
+    /** 新任务页选权限档（null = 每次询问）；建会话时随创建请求下发 */
     setDraftAcpPermissionMode: s.setDraftAcpPermissionMode,
     /** 清掉 ACP 草稿档位（切回内置 agent 时） */
     clearDraftAcp: s.clearDraftAcp,

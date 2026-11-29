@@ -95,7 +95,7 @@ export const AGENT: Record<string, string> = {
   '子智能体已改为沿用父会话模型': 'Subagent now uses the parent conversation model',
   '工具权限': 'Tool permissions',
   '只约束文件写入，不拦网络；缺后端时命令直接失败，请保持关闭': 'Only restricts file writes, not network; commands fail outright on machines without a sandbox backend, so keep it off',
-  '查看与搜索始终允许；下一轮生效': 'Viewing and searching are always allowed; takes effect next turn',
+  '查看与搜索始终允许；改动立即生效': 'Viewing and searching are always allowed; changes apply immediately',
   '确认模式': 'Confirm mode',
   '改动前先询问；拒绝后不会重试。': 'Ask before changes; rejected actions are not retried.',
   '只读模式': 'Read-only mode',
