@@ -20,11 +20,25 @@
  * 必须在**绘制前**（`useLayoutEffect`）做，否则会先闪一帧新高度再回跳。
  * 首帧不动：浮层每次打开都是新挂载，Radix 自己有 open 动画，两段一起放会打架。
  * `prefers-reduced-motion` 下直接落定，不折腾。
+ *
+ * **关场里一律不动画**（见 {@link isClosingHost}）：Base UI 卸载浮层前会等这个元素上的
+ * **所有**动画结束，多补的这段高度过渡会把节点拖过退场 keyframes —— `animate-out` 默认
+ * `fill-mode: none`，一结束就弹回不透明，看着就是「关掉 → 又亮着弹一下 → 才消失」。
  */
 import * as React from 'react'
 
 /** 与 Radix 的 open 动画（100ms）错开一档：那是「出现」，这是「内容变了」 */
 const DEFAULT_DURATION = 160
+
+/**
+ * 宿主是不是已经进入关场。
+ *
+ * Base UI 关闭时给浮层挂 `data-closed`（dialog / popover / select 这一族），用
+ * starting / ending style 那套（折叠面板、手风琴）挂的是 `data-ending-style`。
+ */
+export function isClosingHost(el: { hasAttribute(name: string): boolean }): boolean {
+  return el.hasAttribute('data-closed') || el.hasAttribute('data-ending-style')
+}
 
 export function useHeightTransition<T extends HTMLElement>(
   ref: React.RefObject<T | null>,
@@ -52,6 +66,19 @@ export function useHeightTransition<T extends HTMLElement>(
   React.useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+
+    // 关场里内容怎么变都无所谓了（整块正在淡出）：把行内高度与过渡清干净，
+    // 让节点按退场动画的时间准时卸载，别多留一段
+    if (isClosingHost(el)) {
+      lastHeight.current = null
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current)
+        timer.current = null
+      }
+      el.style.height = ''
+      el.style.transition = ''
+      return
+    }
 
     const from =
       timer.current !== null

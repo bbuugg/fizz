@@ -21,7 +21,7 @@ vi.mock('react', async (importOriginal) => ({
   useEffect: () => {},
 }))
 
-function panel(initialHeight: number) {
+function panel(initialHeight: number, attributes: string[] = []) {
   let naturalHeight = initialHeight
   let height = ''
   const writes: string[] = []
@@ -34,8 +34,16 @@ function panel(initialHeight: number) {
     style,
     get offsetHeight() { return height ? Number.parseFloat(height) : naturalHeight },
     getBoundingClientRect: () => ({ height: height ? Number.parseFloat(height) : naturalHeight }),
+    hasAttribute: (name: string) => attributes.includes(name),
   } as unknown as HTMLDivElement
-  return { node, style, writes, resize: (value: number) => { naturalHeight = value } }
+  return {
+    node,
+    style,
+    writes,
+    resize: (value: number) => { naturalHeight = value },
+    /** 进入关场（Base UI 关闭浮层时挂 `data-closed`） */
+    close: () => { attributes.push('data-closed') },
+  }
 }
 
 function owner() {
@@ -129,6 +137,49 @@ describe('浮层高度过渡', () => {
     first.attach(element.node)
     element.resize(320)
     host.render().commit()
+    expect(element.style.height).toBe('')
+    expect(element.style.transition).toBe('')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  /*
+   * 关场里不能再补高度过渡：Base UI 卸载浮层前要等这个元素上的**所有**动画结束
+   * （`getAnimations()` 也含 CSS 过渡），多留的这几帧会让退场 keyframes 播完并弹回
+   * 不透明（`animate-out` 默认 `fill-mode: none`）—— 表现就是「关掉 → 又弹开 → 才消失」。
+   * 用户报的是「新建工作区」弹窗（底部多一条「这个工作区不是 git 仓库」的提示）。
+   */
+  it('关场里内容变了也不起高度过渡', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    first.attach(element.node)
+    first.commit()
+
+    element.close()
+    element.resize(240)
+    host.render().commit()
+
+    // 只会把行内高度清空（`''`），不会再写一个起始像素值把过渡带起来
+    expect(element.writes.filter((value) => value !== '')).toEqual([])
+    expect(element.style.height).toBe('')
+    expect(element.style.transition).toBe('')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('关场里把还在跑的高度过渡也停掉，让节点准时卸载', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    first.attach(element.node)
+    first.commit()
+
+    element.resize(320)
+    host.render().commit()
+    expect(vi.getTimerCount()).toBe(1)
+
+    element.close()
+    host.render().commit()
+
     expect(element.style.height).toBe('')
     expect(element.style.transition).toBe('')
     expect(vi.getTimerCount()).toBe(0)

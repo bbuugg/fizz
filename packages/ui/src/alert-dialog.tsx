@@ -46,7 +46,9 @@ function AlertDialogOverlay({
       className={cn(
         // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（desktop 让开窗口按钮，
         // web 覆盖成 0 = 整屏，手机 = 安全区），见 tokens.css
-        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 duration-200 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        // 时长跟内容一起走 100ms：卸载时刻由内容（`Popup`）上的动画决定，遮罩比它长
+        // 就永远播不完，会在中途被整块摘掉
+        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
         className
       )}
       {...props}
@@ -73,7 +75,8 @@ function AlertDialogContent({
           // 与 `DialogContent` 同一套（见 `liquid-glass.tsx`）：纯实色面板底 + 描边 + 投影
           // 来自 `GLASS_PANEL_CLASS`，跟随指针的边缘光圈由 `LiquidGlassPanel` 铺在内容之上。
           // ⚠️ 别再往这里加 `bg-*`：会把实色底换成别的（透明）颜色。
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-popover-foreground outline-none duration-100 data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // 退场停帧的理由与 `DialogContent` 完全一致（见 dialog.tsx）
+          "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-popover-foreground outline-none duration-100 data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
           glass.className,
           className
         )}
