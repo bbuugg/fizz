@@ -599,7 +599,6 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
         // 与内置 fileDiff 同一套视口约束：长 diff 不把消息撑高，滚动条隐藏
         <div key={`diff-${i}`} className="max-h-72 overflow-y-auto no-scrollbar">
           <FileDiffView
-            hideScrollbar
             path={item.path ?? ''}
             hunks={[
               { header: `@@ ${item.path ?? 'diff'} @@`, lines: diffLines(item.oldText ?? '', item.newText ?? '') }
@@ -1276,7 +1275,7 @@ function PartViewInner({
               // 工具卡里的 diff 只给一个固定视口：长文件不把整条消息撑高；
               // 滚动条隐藏（no-scrollbar），内容仍可滚轮 / 触控滚动。
               <div className="max-h-72 overflow-y-auto no-scrollbar">
-                <FileDiffView key="diff" hideScrollbar {...fileDiff} />
+                <FileDiffView key="diff" {...fileDiff} />
               </div>
             )}
             {acpDirect?.content}
