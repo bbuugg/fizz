@@ -5,7 +5,7 @@
  * 长按 F11 会在全屏里反复进出；若放过修饰键，Ctrl+F11 这类组合键会被误吞。
  */
 import { describe, expect, it } from 'vitest'
-import { isToggleFullScreenKey, isViewMenuKey } from './keys'
+import { isToggleFullScreenKey, isViewMenuKey, resolveZoomAction } from './keys'
 
 const f11 = { type: 'keyDown', key: 'F11' } as const
 
@@ -69,5 +69,47 @@ describe('isViewMenuKey', () => {
 
   it('Alt+其它字母不命中', () => {
     expect(isViewMenuKey({ ...altV, key: 'f' })).toBe(false)
+  })
+})
+
+/**
+ * 防回归：视图缩放只认 Ctrl/Cmd + `-` / `=` / `+` / `0` 的 keyDown。
+ *
+ * 主进程靠它拦 Ctrl+-（菜单 accelerator 在 Linux 的隐藏菜单栏下不生效）。若放过
+ * 无修饰键的 `-`，终端里打减号会整个界面缩小；若漏掉 Shift，`+` 在多数键盘上
+ * （Shift+=）永远按不出来；若放过 Alt，Alt+减号这类组合会被误吞。
+ */
+describe('resolveZoomAction', () => {
+  const ctrlMinus = { type: 'keyDown', key: '-', control: true } as const
+
+  it('Ctrl/Cmd + - 缩小', () => {
+    expect(resolveZoomAction(ctrlMinus)).toBe('out')
+    expect(resolveZoomAction({ ...ctrlMinus, control: false, meta: true })).toBe('out')
+  })
+
+  it('Ctrl + = / + 放大（Shift 组合也认）', () => {
+    expect(resolveZoomAction({ type: 'keyDown', key: '=', control: true })).toBe('in')
+    expect(resolveZoomAction({ type: 'keyDown', key: '+', control: true, shift: true })).toBe('in')
+  })
+
+  it('Ctrl + 0 还原', () => {
+    expect(resolveZoomAction({ type: 'keyDown', key: '0', control: true })).toBe('reset')
+  })
+
+  it('没有 Ctrl/Cmd 不命中（终端里直接打减号不受影响）', () => {
+    expect(resolveZoomAction({ type: 'keyDown', key: '-' })).toBe(null)
+  })
+
+  it('带 Alt 不命中', () => {
+    expect(resolveZoomAction({ ...ctrlMinus, alt: true })).toBe(null)
+  })
+
+  it('keyUp / 自动重复不命中', () => {
+    expect(resolveZoomAction({ ...ctrlMinus, type: 'keyUp' })).toBe(null)
+    expect(resolveZoomAction({ ...ctrlMinus, isAutoRepeat: true })).toBe(null)
+  })
+
+  it('其它键不命中', () => {
+    expect(resolveZoomAction({ type: 'keyDown', key: 'z', control: true })).toBe(null)
   })
 })
