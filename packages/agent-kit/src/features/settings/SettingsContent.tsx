@@ -18,6 +18,7 @@ import { ModelsTab } from '@fizz/agent-kit/features/settings/ModelsTab'
 import { PluginsTab } from '@fizz/agent-kit/features/settings/PluginsTab'
 import { ShortcutsTab } from '@fizz/agent-kit/features/settings/ShortcutsTab'
 import { SkillsTab } from '@fizz/agent-kit/features/settings/SkillsTab'
+import { SubagentsTab } from '@fizz/agent-kit/features/settings/SubagentsTab'
 import { TerminalTab } from '@fizz/agent-kit/features/settings/TerminalTab'
 import { UsageTab } from '@fizz/agent-kit/features/settings/UsageTab'
 
@@ -47,6 +48,7 @@ export function SettingsContent({
       {tab === 'terminal' && <TerminalTab app={app} />}
       {tab === 'container' && <ContainerTab app={app} />}
       {tab === 'ai-prefs' && <AiPreferencesTab app={app} />}
+      {tab === 'subagents' && <SubagentsTab app={app} />}
       {tab === 'models' && <ModelsTab app={app} />}
       {tab === 'acp' && <AcpTab app={app} />}
       {tab === 'skills' && <SkillsTab app={app} />}

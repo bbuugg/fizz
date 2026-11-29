@@ -941,6 +941,9 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
                 subagents: {
                   ids: subagentSettings.enabled,
                   ...(subagentDefinitions.length > 0 ? { defs: subagentDefinitions } : {}),
+                  ...(subagentSettings.overrides
+                    ? { overrides: subagentSettings.overrides }
+                    : {}),
                   ...(Object.keys(subagentPerIdModels).length > 0
                     ? { perIdModels: subagentPerIdModels }
                     : {}),

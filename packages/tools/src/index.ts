@@ -14,9 +14,6 @@
  *   早先那套 `read_log` 工具已移除，理由见该文件顶部。其余工具靠自己的分页参数，不走这里。
  * - `ansi.ts` —— 命令输出的 ANSI 转义清洗（颜色 / 清行 / OSC 超链接）。命令是经管道跑
  *   却仍带颜色（`npm run` 注入 `FORCE_COLOR`），工具结果与后台任务日志都要先过它。
- * - `git-read.ts` —— `git_read`：只读 git 视图（status / diff / log / show）。**刻意不给**
- *   写仓库的动作（checkout / add / commit …），也不进 `buildAgentTools` 的 all ——
- *   它只服务没有 shell 的 subagent（父 agent 要看 diff 自己跑 git，那边有审批）。
  * - `project-tools.ts` —— 项目管理工具组（创建 / 列出 / 打开 / 删除项目与 worktree），
  *   服务能力经 deps 注入，普通会话与项目助手共用；
  * - `model-tools.ts` —— 模型配置工具组（配置的列 / 增 / 改 / 删、从上游拉模型清单、
@@ -38,7 +35,6 @@ export * from './ask-followup'
 export * from './web-fetch'
 export * from './output-log'
 export * from './ansi'
-export * from './git-read'
 export * from './project-tools'
 export * from './model-tools'
 export * from './mcp-tools'

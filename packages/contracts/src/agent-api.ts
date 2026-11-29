@@ -23,6 +23,7 @@ import type {
   AgentStreamEvent,
   AgentWorkspace,
   ContainerProjectConfig,
+  BuiltinSubagentView,
   SubagentSettings,
   AiApiStyle,
   AiModelConfig,
@@ -270,6 +271,16 @@ export const API_ROUTES = {
    * POST body `{ domain }`（不传 = 保留）。落盘后**立刻生效、不用重启**。
    */
   containerPublicSettings: "/api/system/container-public",
+  /**
+   * Docker 连接方式：GET / POST `/api/system/docker-connection`。
+   *
+   * GET  → `DockerConnectionView`（设置 + `envOverride` + 实际在用的 `endpoint`）；
+   * POST → body `Partial<DockerConnectionSettings>`（缺字段 = 保留），**保存即重连**：
+   * 服务端会清掉 docker 探测缓存并现问一次 daemon。
+   *
+   * `DOCKER_HOST` 环境变量优先于这里的设置（`envOverride: true`）。
+   */
+  dockerConnection: "/api/system/docker-connection",
   conversationsMessages: "/api/conversations/:id/messages",
   /** 重命名会话：PATCH /api/conversations/:id（body: { title }） */
   conversationRename: "/api/conversations/:id",
@@ -2388,15 +2399,17 @@ export interface McpServerToolsResult {
 export type SkillsResponse = SkillListResult;
 
 /**
- * 子任务接口返回：只有「用户启用了哪几个」。
+ * 子任务接口返回：用户设置 + 内置子智能体的**生效视图**。
  *
- * 定义（有哪些子任务、各自的工具白名单 / 模型 / 步数）在 `packages/agent/src/subagents.ts`，
- * 刻意**不透给客户端** —— 前端只需要一份开关清单，知道白名单反而会引导它去猜实现。
+ * 内置定义的真源在 `packages/agent/src/subagents.ts`，渲染端不能依赖它；所以由服务端
+ * 把「内置规格 + 用户覆盖」算好放在 `builtin` 里，设置页直接渲染 / 编辑。
  */
 export type SubagentsResponse = SubagentSettingsResult;
 
 export interface SubagentSettingsResult {
   subagents: SubagentSettings;
+  /** 三个内置子智能体的生效视图（顺序即 `BUILTIN_SUBAGENT_IDS`） */
+  builtin?: BuiltinSubagentView[];
 }
 
 // ---------- 浏览器 ----------

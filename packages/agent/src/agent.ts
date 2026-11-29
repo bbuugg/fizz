@@ -107,7 +107,7 @@ export interface RunAgentOptions {
   scope: AgentScope
   /**
    * 工作区后端（本地 / 远端）。不传 = 按 `workspace.path` 现建本地后端（行为与从前一致）。
-   * 远端工作区由服务端注入 SSH 后端；此时子任务白名单会自动剔除 `git_read`。
+   * 远端工作区由服务端注入 SSH 后端。
    */
   workspaceBackend?: WorkspaceBackend
   history: AgentChatMessage[]
@@ -592,6 +592,8 @@ export interface AgentSubagentOptions {
   ids: SubagentId[]
   /** 用户自定义的子智能体（内置三个在代码里，不在这里） */
   defs?: SubagentDefinition[]
+  /** 用户对内置子智能体的覆盖（名称 / 用途 / 指令 / 工具白名单） */
+  overrides?: Partial<Record<SubagentId, SubagentDefinition>>
   /**
    * **每个**子智能体各自的模型（调用方已解析好：内置的来自
    * `SubagentSettings.models[id]`，自定义的来自定义里的 `modelConfigId/modelId`）。
@@ -1422,11 +1424,18 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               workspaceName: workspace.name,
               ...(opts.workspaceBackend ? { backend: opts.workspaceBackend } : {}),
               model: effectiveModel,
+              // 子智能体用全部工具，但权限 / 沙箱 / 审批沿用父轮（不是另开一条通道）
+              ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+              ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
+              ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
+              ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
+              ...(opts.skills ? { skills: opts.skills } : {}),
               ...(subagentCaps.model
                 ? { subagentModel: withModelApiStyle(subagentCaps.model) }
                 : {}),
               ...(subagentCaps.maxSteps ? { maxSteps: subagentCaps.maxSteps } : {}),
               ...(subagentCaps.defs ? { definitions: subagentCaps.defs } : {}),
+              ...(subagentCaps.overrides ? { overrides: subagentCaps.overrides } : {}),
               ...(subagentCaps.perIdModels
                 ? {
                     perIdModels: Object.fromEntries(

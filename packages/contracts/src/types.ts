@@ -628,6 +628,13 @@ export interface ContainerProjectState {
   slug: string
   image: ContainerEnvId
   /**
+   * 实际使用的 docker 镜像 tag（可能被 `FIZZ_CONTAINER_IMAGE_<ENV>` 覆盖）。
+   *
+   * 项目记录里只存 `image`（环境 id），界面要回答「这个项目到底跑在哪个镜像上」时
+   * 必须看这一项 —— 环境 id 只是「Node / PHP」这种人话分类，不是镜像名。
+   */
+  imageTag?: string
+  /**
    * 运行态。
    *
    * `stopping` 是**用户点了停止、`docker stop` 还没返回**的那几秒（它有 5s 优雅退出窗口，
@@ -721,8 +728,13 @@ export interface ContainerImagesSnapshot {
 /**
  * 容器内 agent 允许使用的工具白名单（**宿主与容器共用一份**）。
  *
- * 只留纯文件读写 / 命令执行 / 网络 / 追问 / 内部清单：显式排除 `browser_*`、任何
- * `mcp__*`、以及 `project-tools.ts` 的全部工具（它们的作业面在宿主、不在容器里）。
+ * 只留纯文件读写 / 命令执行 / 网络 / 追问：显式排除 `browser_*`、任何 `mcp__*`、
+ * 以及 `project-tools.ts` 的全部工具（它们的作业面在宿主、不在容器里）。
+ *
+ * ⚠️ **不要加 `todowrite`**：这张表是给容器入口 `filterToolSet(buildAgentTools(...))` 用的，
+ * 而 `todowrite` 由引擎在 `runAgent` 里作为独立插件挂载（见 `agent.ts` 的
+ * `opencode-todowrite`），并不在 `buildAgentTools` 的产物里。名字写进来会让
+ * `filterToolSet` 在每一轮起跑前抛「includeTools 里有不存在的工具：todowrite」。
  */
 export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
   'read',
@@ -731,7 +743,6 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
   'glob',
   'grep',
   'shell',
-  'todowrite',
   'skill',
   'web_fetch',
   'ask'
@@ -2582,14 +2593,22 @@ export type SubagentId = string
 export const BUILTIN_SUBAGENT_IDS: readonly string[] = ['explorer', 'reviewer', 'image_reader']
 
 /**
- * 子智能体可以使用的**只读**工具。
+ * 子智能体**可以选择**的全部内置工具（设置页「可用工具」的勾选清单）。
  *
- * 为什么只有这几个：子 run 恒为 `readonly` 且没有审批通道（见 `buildDelegationTools`），
- * 给它 `write` / `edit` / `shell` 只会得到「当前是只读模式」的拒绝 —— 那是假能力。
- *
- * 顺序即设置页里的展示顺序。
+ * 不在清单里的（`browser_*`、`mcp__*`、`ask`、会话级客户端工具）本来就不属于子 run 的
+ * 装配范围，列出来只会让用户勾了不生效。
  */
-export const SUBAGENT_TOOL_KEYS = ['read', 'glob', 'grep', 'git_read', 'web_fetch'] as const
+export const SUBAGENT_TOOL_KEYS = [
+  'read',
+  'write',
+  'edit',
+  'glob',
+  'grep',
+  'shell',
+  'skill',
+  'web_fetch',
+  'todowrite'
+] as const
 export type SubagentToolKey = (typeof SUBAGENT_TOOL_KEYS)[number]
 
 /** 最多允许几个自定义子智能体（防止设置页长成一片森林） */
@@ -2612,13 +2631,17 @@ export interface SubagentDefinition {
   name: string
   /** 用途：派活工具的 description，写清「什么活派给它」 */
   description: string
-  /** 子 agent 的系统提示词补充（边界、输出格式）；内置那套只读约束仍会加上 */
+  /** 子智能体的系统提示词补充（边界、输出格式） */
   instructions?: string
-  /** 只读工具白名单（`SUBAGENT_TOOL_KEYS` 的子集） */
+  /**
+   * 这个子智能体可用的工具白名单（`SUBAGENT_TOOL_KEYS` 的子集）。
+   *
+   * 允许为空（= 不给任何工具，例如只靠首条消息里的图片回答的读图子智能体）。
+   */
   tools: string[]
   /** 步数上限；缺省 = 80 */
   maxSteps?: number
-  /** 专用模型（成对出现才生效；缺省 = 全局子任务模型 → 父模型） */
+  /** 专用模型（成对出现才生效；缺省 = 全局子智能体模型 → 父模型） */
   modelConfigId?: string | null
   modelId?: string | null
 }
@@ -2660,6 +2683,17 @@ export interface SubagentSettings {
   enabled: SubagentId[]
   /** 用户自建的子智能体（内置三个不在这里） */
   definitions?: SubagentDefinition[]
+  /**
+   * 用户对**系统内置**子智能体的覆盖（key 只允许 `BUILTIN_SUBAGENT_IDS`）。
+   *
+   * 只覆盖名称 / 用途 / 指令 / 工具白名单这四项；内置独有的能力字段（`readsImages` /
+   * `webFetch` / `preferredModelId`）由引擎按规格保留，不在这里出现。
+   * **模型与步数仍只认 `models[id]` / `maxSteps[id]`** —— 两处都能配同一件事时，
+   * 排查「为什么改了没生效」永远得先问「你到底改在哪」，所以这里刻意不重复。
+   *
+   * `{}` / 缺省 = 全部使用系统默认；删除某个 key = 该项恢复默认。
+   */
+  overrides?: Partial<Record<SubagentId, SubagentDefinition>>
   /**
    * 子任务专用模型（可选）：某个模型配置下的某个模型。
    *
@@ -2737,6 +2771,26 @@ export const SUBAGENT_META: Record<
   }
 }
 
+/**
+ * 系统内置子智能体的**生效视图**：服务端把 `SUBAGENT_SPECS` 与用户覆盖合成后下发。
+ *
+ * 为什么不在渲染端算：内置定义的真源在 `@fizz/agent`，渲染端不能依赖那个包（会把引擎
+ * 与 provider 依赖链带进浏览器产物）。所以由服务端算好，设置页只负责渲染与提交覆盖。
+ */
+export interface BuiltinSubagentView {
+  id: SubagentId
+  /** 生效名称（覆盖优先） */
+  name: string
+  /** 生效用途（派活工具的描述，覆盖优先） */
+  description: string
+  /** 生效指令（覆盖优先） */
+  instructions?: string
+  /** 生效的工具白名单（覆盖优先；允许为空） */
+  tools: string[]
+  /** 是否被用户覆盖过（决定「恢复默认」是否可点） */
+  overridden: boolean
+}
+
 /** 单个自定义子智能体的归一化：手改坏的数据文件也要能读，一律收敛而不是抛错 */
 function normalizeDefinition(raw: unknown): SubagentDefinition | null {
   if (!raw || typeof raw !== 'object') return null
@@ -2778,8 +2832,8 @@ function normalizeDefinition(raw: unknown): SubagentDefinition | null {
     name,
     description,
     ...(instructions !== undefined ? { instructions } : {}),
-    // 一个工具都没选 = 只能靠模型自己答，给一份最小可用集
-    tools: tools.length > 0 ? tools : ['read', 'glob', 'grep'],
+    // 允许为空：用户可以明确不给这个子智能体任何工具
+    tools,
     ...(maxSteps !== undefined ? { maxSteps } : {}),
     ...(modelConfigId && modelId ? { modelConfigId, modelId } : {})
   }
@@ -2798,6 +2852,51 @@ export function normalizeSubagentDefinitions(value: unknown): SubagentDefinition
     if (out.length >= SUBAGENT_MAX_DEFINITIONS) break
   }
   return out
+}
+
+/**
+ * 内置子智能体覆盖的归一化。
+ *
+ * 与自定义定义的区别只有两处：
+ * - key 必须是 `BUILTIN_SUBAGENT_IDS` 里的一员（自定义 id 混进来直接丢）；
+ * - **允许没有工具**（`image_reader` 本来就是零工具），不走 `['read','glob','grep']` 兜底。
+ *
+ * `maxSteps` / `modelConfigId` / `modelId` 一律忽略：内置的模型与步数唯一真源是
+ * `SubagentSettings.models[id]` / `maxSteps[id]`，覆盖表里再来一份只会两处打架。
+ */
+function normalizeBuiltinOverrides(
+  value: unknown
+): Partial<Record<SubagentId, SubagentDefinition>> | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const input = value as Record<string, unknown>
+  const out: Partial<Record<SubagentId, SubagentDefinition>> = {}
+  for (const id of BUILTIN_SUBAGENT_IDS) {
+    const raw = input[id]
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Partial<SubagentDefinition> & Record<string, unknown>
+    const name = typeof item.name === 'string' ? item.name.trim().slice(0, SUBAGENT_NAME_MAX) : ''
+    const description =
+      typeof item.description === 'string'
+        ? item.description.trim().slice(0, SUBAGENT_DESCRIPTION_MAX)
+        : ''
+    if (!name || !description) continue
+    const instructions =
+      typeof item.instructions === 'string' && item.instructions.trim()
+        ? item.instructions.slice(0, SUBAGENT_INSTRUCTIONS_MAX)
+        : undefined
+    const rawTools = Array.isArray(item.tools) ? item.tools : []
+    const picked = new Set(rawTools.filter((t): t is string => typeof t === 'string'))
+    // 按白名单顺序输出；**空数组合法**（内置的读图子任务就是零工具）
+    const tools = SUBAGENT_TOOL_KEYS.filter((key) => picked.has(key))
+    out[id] = {
+      id,
+      name,
+      description,
+      ...(instructions !== undefined ? { instructions } : {}),
+      tools
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 /**
@@ -2869,13 +2968,15 @@ export function normalizeSubagentSettings(value: unknown): SubagentSettings {
     typeof input.modelId === 'string' && input.modelId.trim() ? input.modelId.trim() : null
   const maxSteps = normalizeMaxSteps(input.maxSteps, validIds)
   const models = normalizeSubagentModels(input.models, validIds)
+  const overrides = normalizeBuiltinOverrides(input.overrides)
   return {
     enabled,
     ...(definitions.length > 0 ? { definitions } : {}),
     // 成对才生效：只有一半时服务端会退回父模型，这里也直接收敛成「没配」
     ...(modelConfigId && modelId ? { modelConfigId, modelId } : {}),
     ...(maxSteps ? { maxSteps } : {}),
-    ...(models ? { models } : {})
+    ...(models ? { models } : {}),
+    ...(overrides ? { overrides } : {})
   }
 }
 

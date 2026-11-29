@@ -50,6 +50,8 @@ import {
   type AppLanguage,
   normalizeContainerPublicSettings,
   type ContainerPublicSettings,
+  normalizeDockerConnectionSettings,
+  type DockerConnectionSettings,
   normalizePrefs,
   DEFAULT_PREFS,
   type PrefsSnapshot
@@ -202,6 +204,13 @@ export interface CoreData {
    */
   containerPublicSettings: ContainerPublicSettings
   /**
+   * **Docker 连接方式**（自动探测 / 本地 socket / TCP），全局一份。
+   *
+   * 自动探测覆盖不到私有安装与远端 daemon（见 @fizz/contracts 的 `docker-connection`
+   * 文件头）；`DOCKER_HOST` 环境变量仍然优先于这里。
+   */
+  dockerConnectionSettings: DockerConnectionSettings
+  /**
    * **项目级**插件（`<项目>/.fizz/plugins`）的启停偏好，按项目归集（key = workspaceId）；
    * 缺省 = 该项目全启用。形状见 @fizz/plugin 的 PluginSettings。
    *
@@ -278,6 +287,7 @@ function emptyData(): CoreData {
     language: detectDefaultLanguage(),
     prefs: { ...DEFAULT_PREFS },
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
+    dockerConnectionSettings: normalizeDockerConnectionSettings(undefined),
     pluginSettings: {},
     globalPluginSettings: { disabled: [] },
     pluginValues: {},
@@ -553,7 +563,9 @@ export class JsonStore {
         scripts: arrayOr(raw.scripts),
         scriptGroups: arrayOr(raw.scriptGroups),
         // 容器型项目的公网域名：归一化成字符串数组（手改坏 / 缺字段都不抛错）
-        containerPublicSettings: normalizeContainerPublicSettings(raw.containerPublicSettings)
+        containerPublicSettings: normalizeContainerPublicSettings(raw.containerPublicSettings),
+        // Docker 连接方式：旧数据文件没这个字段 = 自动探测（形状坏了同样回落 auto）
+        dockerConnectionSettings: normalizeDockerConnectionSettings(raw.dockerConnectionSettings)
       }
     } catch {
       // 首次运行 / 文件损坏：从空数据开始（写盘后即为新文件，旧文件被覆盖）

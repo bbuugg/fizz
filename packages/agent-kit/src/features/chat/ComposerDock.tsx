@@ -12,10 +12,10 @@
  *
  * ## 为什么从「常驻卡片」改成「药丸 + 弹出面板」
  *
- * 这两块以前是两套形态：运行中的子任务是一排胶囊（每个子任务一颗），后台任务是一张
+ * 这两块以前是两套形态：运行中的子智能体是一排胶囊（每个子智能体一颗），后台任务是一张
  * 一直展开的卡片。它们都钉在输入框上方，于是两种毛病：
  *
- * - 子任务一多，那排胶囊自己折成两三行；
+ * - 子智能体一多，那排胶囊自己折成两三行；
  * - 后台任务卡片默认展开，哪怕只有一个 `dev server` 也占掉 `min(200px, 24vh)`，
  *   把输入框和审批卡往下推 —— 而绝大多数时候用户根本不需要看它。
  *
@@ -49,7 +49,7 @@
  *
  * ## 数据怎么来（两块各自的老规矩，这里只是换了外壳）
  *
- * - 子智能体：**每次渲染现扫消息**（`collectRunningSubagents`）。子任务跑着时 `delegation`
+ * - 子智能体：**每次渲染现扫消息**（`collectRunningSubagents`）。子智能体跑着时 `delegation`
  *   每帧都是新对象，缓存下来的只会是过期快照；`live`（本轮是否还在流式）是必需的门 ——
  *   进程被杀时落盘的派活记录会一直停在 `running`。
  * - 后台任务：事件（`backgroundTasks:changed`）管「立刻反应」，轮询管兜底（有活在跑 2s、
@@ -112,7 +112,7 @@ const LOG_POLL_MS = 1_200
  */
 const ENDED_VISIBLE_MS = 10_000
 
-/** 输入框上方那排入口里的一个子任务 */
+/** 输入框上方那排入口里的一个子智能体 */
 export interface SubagentDockItem {
   toolCallId: string
   delegation: SubagentDelegation
@@ -124,10 +124,10 @@ export interface SubagentDockItem {
 type DockSection = 'subagents' | 'tasks'
 
 /**
- * 收集当前会话里**还在跑**的子任务。
+ * 收集当前会话里**还在跑**的子智能体。
  *
  * `live`（本轮是否还在流式）是必需的门：进程被杀 / 断电时，落盘的派活记录会一直停在
- * `running`，重启后照它画一枚「正在运行」就是永远不会消失的假信号。子任务真的在跑时主轮
+ * `running`，重启后照它画一枚「正在运行」就是永远不会消失的假信号。子智能体真的在跑时主轮
  * 必然还在流式 —— 子 run 的 signal 与父轮取或（见 `subagents.ts`）。
  */
 export function collectRunningSubagents(
@@ -157,10 +157,10 @@ function formatDuration(ms: number): string {
 }
 
 /**
- * 每秒提一次的「现在」，只给子任务的运行时长用。
+ * 每秒提一次的「现在」，只给子智能体的运行时长用。
  *
  * 不能直接 `Date.now()` 了事：模型停顿（长思考 / 等工具返回）时没有新帧，秒数会冻住，
- * 看上去像那个子任务卡死了 —— 而「还在动」正是这枚药丸要传达的第一信息。
+ * 看上去像那个子智能体卡死了 —— 而「还在动」正是这枚药丸要传达的第一信息。
  */
 function useNow(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now())
@@ -277,8 +277,8 @@ function LogPane({ lines, loading }: { lines: BackgroundTaskDetail['logs']; load
  * （或没转发 `ref`），事件就到不了 Radix —— 药丸长得完全正常、点了毫无反应，而且不报任何错。
  * 之前正是只写了 `icon/count/label/open/ariaLabel` 五个 props，面板一直打不开。
  *
- * ⚠️ 数量单独用 `text-foreground`：它才是这枚药丸上真正会变的信息（1 → 3 个子任务），
- * 名词只是说明这块是什么。整枚都用 `text-muted-foreground` 的话，流式期间新起一个子任务
+ * ⚠️ 数量单独用 `text-foreground`：它才是这枚药丸上真正会变的信息（1 → 3 个子智能体），
+ * 名词只是说明这块是什么。整枚都用 `text-muted-foreground` 的话，流式期间新起一个子智能体
  * 在视觉上完全没有反馈。
  */
 function DockPill({
@@ -541,13 +541,13 @@ export function ComposerDock({
   const tasks = useSessionTasks(app?.api ?? null, conversationId)
   const [open, setOpen] = useState<DockSection | null>(null)
   /**
-   * 只停**这一条**子任务的通道 —— 与派活卡头部那颗停止钮是同一个 action
+   * 只停**这一条**子智能体的通道 —— 与派活卡头部那颗停止钮是同一个 action
    * （`stopCommand(toolCallId, scope)`，服务端 abort 这一个子 run，父轮继续）。
    */
   const stopCommand = useAgentStore((s) => s.stopCommand)
   /** 已点、服务端还没回：那颗钮换成转圈并禁用，免得连点（子 run 收尾有几十毫秒的窗口） */
   const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set())
-  /** 子任务行上的运行时长（每秒一格，见 `useNow` 的注释） */
+  /** 子智能体行上的运行时长（每秒一格，见 `useNow` 的注释） */
   const subagentNow = useNow(subagents.length > 0)
   /**
    * 面板宽度 = **输入框宽度的一半**。
@@ -577,7 +577,7 @@ export function ComposerDock({
   const panelWidth =
     rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth / 2)) : undefined
 
-  // 展开的那一块自己空了（子任务跑完 / 任务被关掉）：跟着收起，别留一块空清单
+  // 展开的那一块自己空了（子智能体跑完 / 任务被关掉）：跟着收起，别留一块空清单
   useEffect(() => {
     if (open === 'subagents' && subagents.length === 0) setOpen(null)
   }, [open, subagents.length])
@@ -609,10 +609,10 @@ export function ComposerDock({
     setStopping((prev) => new Set(prev).add(toolCallId))
     /*
      * `scope` 必须显式传这个面板的会话 id，不能靠「活跃会话」兜底：多标签 / 分屏下
-     * 停非焦点标签里的子任务时，兜底会去停**焦点会话**那一轮（`stopCommand` 内部按
+     * 停非焦点标签里的子智能体时，兜底会去停**焦点会话**那一轮（`stopCommand` 内部按
      * `resolveConvId(scope)` 取 requestId）。
      *
-     * 请求回来就把转圈摘掉，不「等到这一行消失」：`stopCommand` 在没命中（子任务刚好自己
+     * 请求回来就把转圈摘掉，不「等到这一行消失」：`stopCommand` 在没命中（子智能体刚好自己
      * 跑完 / 服务端那轮已经不在）时是空成功，永远不摘的转圈就成了「点了没反应」的假象。
      * 摘掉后仍可再点 —— 幂等，多按一次没有副作用。
      */
@@ -694,7 +694,7 @@ export function ComposerDock({
                         setOpen(null)
                         onOpenSubagent(item.toolCallId, item.delegation)
                       }}
-                      aria-label={t('查看子任务过程')}
+                      aria-label={t('查看子智能体过程')}
                       title={item.delegation.task}
                       className="flex min-w-0 flex-1 items-start gap-2 rounded text-left"
                     >
@@ -717,8 +717,8 @@ export function ComposerDock({
                     <button
                       type="button"
                       disabled={isStopping}
-                      aria-label={t('停止子任务')}
-                      title={t('停止子任务')}
+                      aria-label={t('停止子智能体')}
+                      title={t('停止子智能体')}
                       onClick={() => stopSubagent(item.toolCallId)}
                       className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
                     >

@@ -3,8 +3,9 @@
  *
  * 与主会话（工作区 Agent）共用同一个运行时，差别只有两处：
  * - `instructions` 是助手自己的身份说明（当前项目清单快照每轮现算）；
- * - `plugins` 里只有项目 / 模型 / MCP / ACP 配置工具 + `web_fetch`，
- *   **一个文件 / 命令类工具都不挂**（助手没有唯一工作区根）。
+ * - `plugins` 里是项目 / 模型 / MCP / ACP 配置工具 + `web_fetch` + `shell`，
+ *   **没有文件读写工具**（助手没有唯一工作区根，需要看 / 改文件就让 shell 去做，
+ *   或者请用户去那个项目的会话里处理）。
  *
  * 装配产物交给 `runAgent` 的 `mountAssembly`，审批壳 / 钩子 / 提示词渲染与主会话
  * 走同一条管线 —— 这里不自己建 context，也不绕过 `guardMutation`。
@@ -17,6 +18,7 @@ import {
 import type { AiPermissionMode } from '@fizz/contracts/types'
 import {
   buildAcpTools,
+  buildAgentTools,
   buildMcpTools,
   buildModelTools,
   buildProjectTools,
@@ -67,7 +69,7 @@ export function buildAssistantInstructions(
 ): string {
   const now = new Date().toLocaleString('zh-CN', { hour12: false })
   const lines = [
-    '你是 Fizz 的项目管理助手,负责帮用户管理 Fizz 里的项目(工作区):查看清单、登记已有目录、新建目录、从 Git 克隆、打开项目、创建 / 删除 worktree、删除项目、查看 / 创建 / 修改 / 删除 / 启停定时任务、给项目写插件,以及管理全局的模型配置(列 / 增 / 改 / 删网关与模型)、MCP 配置(列 / 增 / 改 / 删外部工具服务)与外部 Agent 配置(列 / 探测本机已装 / 增 / 改 / 删 ACP agent);也能用 web_fetch 查网页文档。',
+    '你是 Fizz 的项目管理助手,负责帮用户管理 Fizz 里的项目(工作区):查看清单、登记已有目录、新建目录、从 Git 克隆、打开项目、创建 / 删除 worktree、删除项目、查看 / 创建 / 修改 / 删除 / 启停定时任务、给项目写插件,以及管理全局的模型配置(列 / 增 / 改 / 删网关与模型)、MCP 配置(列 / 增 / 改 / 删外部工具服务)与外部 Agent 配置(列 / 探测本机已装 / 增 / 改 / 删 ACP agent);也能用 web_fetch 查网页文档,用 shell 在本机执行命令。',
     `默认项目根目录:${defaultProjectsRoot}。建议用户把项目放这里(根内创建免审批);用户明确要放别处时照做(根外创建会弹审批卡)。`,
     `当前时间:${now}(需要算 at 这一类一次性触发时刻时以它为准)。`,
     workspaces.length
@@ -90,7 +92,7 @@ export function buildAssistantInstructions(
     '- MCP(外部工具服务)配置也能管:list_mcp_servers 看现状(拿 id)、list_mcp_server_tools 连上它列一遍工具(用来验证配置对不对,连不上会把原因带回来)、create_mcp_server / update_mcp_server / delete_mcp_server 管配置本身(stdio 填命令 / 参数 / 环境变量,http·sse 填地址 / 请求头);',
     '- **MCP 配好不等于生效**:它是**按会话启用**的 —— 配完要让用户去会话输入框上方的扳手(MCP)里勾选,那个会话下一轮才会连接;你这一轮不会因此多出那些工具。别向用户承诺「已经能用了」,要明确说「已保存,去会话里勾选一下」;',
     '- MCP 的 stdio 命令是在**跑 Agent 的机器**上执行的,配错就是起不来:先问清用户要接哪个 server(本地命令还是远端地址),别自己编 npx 包名;环境变量 / 请求头里的 token 只在用户明确给出时写,回复里不要回显(工具结果也只给键名);',
-    '- **没有任何文件 / 命令类工具**:助手是跨项目的,没有唯一工作区根目录,所以 read / write / edit / glob / grep / git_read / shell 都不挂,也不挂 todo;要读文件、跑命令或改某个项目里的东西,让用户去那个项目的会话里做 —— 不要声称自己已经看过文件或跑过命令;',
+    '- **没有文件读写工具，但有 shell**：助手是跨项目的，没有唯一工作区根，所以 read / write / edit / glob / grep 都不挂；要查看 / 修改文件就用 shell（cat / sed / grep 等），默认 cwd 是上面的默认项目根，进别的项目传 workdir=项目路径。执行命令会按当前权限档审批;',
     '- web_fetch 抓网页(只认 http(s),超长正文会截断不落盘);查某个 CLI 的参数 / 排错时可以用它翻官方文档;',
     '- 外部 Agent(ACP)配置也能管:list_acp_agents 看现状(拿 id)、detect_acp_agents 扫本机 PATH 上装了哪些(只读,不会装东西;用户说「我装了 Claude Code / Codex」但不确定命令时先用它)、probe_acp_models 连上某条列出它广告的模型(只读,但会起一次进程)、create_acp_agent / update_acp_agent / delete_acp_agent 管配置本身;',
     '- ACP 的启动命令在**跑 Agent 的机器**上 spawn 成子进程,args 必须是该 CLI 真实的 ACP 入口(gemini --acp / copilot --acp / opencode acp / codex-acp / claude-agent-acp 之类);不确定就别猜,先 detect 或问用户;Windows 上 npm 装的 CLI 常要 .cmd 后缀;',
@@ -132,6 +134,14 @@ export function buildProjectAssistantAssembly(
             ...buildModelTools({ models: services.models, ...guard }),
             ...buildMcpTools({ mcp: services.mcp, ...guard }),
             ...buildAcpTools({ acp: services.acp, ...guard }),
+            // 助手只挂 shell（没有文件读写工具）：跨项目场景下统一用命令看 / 改文件，
+            // cwd 从默认项目根起，进某个项目就传 workdir。
+            ...buildAgentTools(services.defaultProjectsRoot, {
+              permissionMode: services.permissionMode,
+              getPermissionMode: services.getPermissionMode,
+              requestConfirm: services.requestConfirm,
+              includeTools: ['shell']
+            }),
             // root 传空串：超长正文只截断、不落盘（助手没有工作区）
             ...buildWebFetchTool('', {})
           },

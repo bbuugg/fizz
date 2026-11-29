@@ -192,7 +192,7 @@ function ToolCallCard({
   detailAction?: { label: string; run: () => void }
   /** 明细后面的附加节点（`edit` / `write` 的 +N −M）；透传给头部，见 `ToolHeaderProps.detailExtra` */
   detailExtra?: ReactNode
-  /** 工具名右侧的运行态（子任务「运行中 · 正在读文件 · 已调用 N 个工具」） */
+  /** 工具名右侧的运行态（子智能体「运行中 · 正在读文件 · 已调用 N 个工具」） */
   status?: ReactNode
   /** 工具在飞（pending / 执行中）时给的停止回调，透传给头部那颗停止钮 */
   onStop?: () => void
@@ -205,7 +205,7 @@ function ToolCallCard({
   live?: boolean
   /** 整轮是否已经结束。 */
   turnDone?: boolean
-  /** 工具步骤是否已经完成；子任务以 delegation 状态覆盖普通 tool-result 判据。 */
+  /** 工具步骤是否已经完成；子智能体以 delegation 状态覆盖普通 tool-result 判据。 */
   itemDone?: boolean
   /** 跨流式消息 id 替换保留的开合状态键。 */
   foldStateKey?: string
@@ -355,7 +355,7 @@ function DelegationRunning({ toolName, toolCount }: { toolName?: string; toolCou
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-xs">
       <Loader2 className="size-3.5 shrink-0 animate-spin" />
-      <span className="shrink-0">{tr('子任务运行中… {seconds}s', { seconds })}</span>
+      <span className="shrink-0">{tr('子智能体运行中… {seconds}s', { seconds })}</span>
       {toolName ? (
         <span className="min-w-0 truncate">{tr('· 正在 {tool}', { tool: toolLabel(toolName) })}</span>
       ) : null}
@@ -411,7 +411,7 @@ function renderStreamingPreview(part: AgentMessagePart): { detail?: string; text
 /**
  * 正在生成的入参文本：等宽 + 限高滚动，随增量一帧帧变长。
  *
- * `mono=false`（子任务输出）走 markdown 渲染：子 agent 写的是给人看的结论，等宽 pre 会把
+ * `mono=false`（子智能体输出）走 markdown 渲染：子 agent 写的是给人看的结论，等宽 pre 会把
  * `**加粗**` / `- 列表` 原样吐出来，反而更难读。
  *
  * 贴底用 `use-stick-to-bottom`（与 ReasoningContent / 消息区同一套）：内容长过 `max-h-64`
@@ -419,7 +419,7 @@ function renderStreamingPreview(part: AgentMessagePart): { detail?: string; text
  * 滚一边把用户正在看的位置拽走。
  *
  * `label` 由调用方给：入参是「疯狂输出中...」（等宽 JSON），子 agent 的文本是
- * 「子任务输出中...」且要正常比例字体 —— 自然语言用等宽 + break-all 很难读。
+ * 「子智能体输出中...」且要正常比例字体 —— 自然语言用等宽 + break-all 很难读。
  */
 function StreamingInputBlock({ text, label, mono = true }: {
   text: string
@@ -442,7 +442,7 @@ function StreamingInputBlock({ text, label, mono = true }: {
           {mono ? (
             <pre className="whitespace-pre-wrap break-all px-2 py-1.5 font-mono text-xs">{text}</pre>
           ) : (
-            // 子任务的输出是给人看的结论：markdown（列表 / 代码块 / 加粗）比等宽 pre 好读。
+            // 子智能体的输出是给人看的结论：markdown（列表 / 代码块 / 加粗）比等宽 pre 好读。
             // 仍坐在下面那个 max-h-64 的滚动容器里，长输出不会把消息流撑爆。
             <MessageResponse className="px-2 py-1.5 tracking-[0.02em]">{text}</MessageResponse>
           )}
@@ -1011,7 +1011,7 @@ function PartViewInner({
   const onStop =
     stoppableInFlight && toolCallId
       ? () => {
-          // 已经在执行 → 只停**那一条**（命令杀进程树 / 抓取 abort / 子任务 abort 子 run，
+          // 已经在执行 → 只停**那一条**（命令杀进程树 / 抓取 abort / 子智能体 abort 子 run，
           // 工具结果收尾成「（已中止）」，整轮继续）；入参还在生成（还没真正跑起来）→
           // 没有可停的，退回中止这一轮。
           if (isStoppableToolRunning(part)) {
@@ -1098,7 +1098,7 @@ function PartViewInner({
   //   - 内容区只渲染**结论的 markdown**，工具过程已被主进程的 slimDelegationOutput
   //     收敛掉（实测 subAgentToolResults 会把整份文件塞进来，还会原样进会话历史）。
   //
-  // 与其余工具卡一个待遇：默认收起，要看子任务产出自己点开（运行态在头部，折叠也不瞎）。
+  // 与其余工具卡一个待遇：默认收起，要看子智能体产出自己点开（运行态在头部，折叠也不瞎）。
   const subText = typeof (part as { subagentText?: unknown }).subagentText === 'string'
     ? ((part as { subagentText?: string }).subagentText as string)
     : ''
@@ -1106,20 +1106,20 @@ function PartViewInner({
   // 十几个文件才吐第一段正文；没有这条时整张卡在工具阶段完全没动静，看起来像卡死。
   //
   // ⚠️ 也不能再看「有没有 tool-result」：派活是非阻塞的，句柄一派出就到了，
-  // `hasOutput` 立刻为真 —— 拿它判断会让整张卡在子任务真正跑着的时候显示成「已完成」，
+  // `hasOutput` 立刻为真 —— 拿它判断会让整张卡在子智能体真正跑着的时候显示成「已完成」，
   // 头部那颗转圈与停止钮一起消失。派活的运行态只认 `delegation.status`。
   const isDelegation = part.toolName.startsWith('agent-')
   const delegationRunning =
     isDelegation && part.delegation
       ? part.delegation.status === 'running'
       : Boolean(streaming) && !hasOutput && !isError
-  // 流式预览同理：派活的正文增量是子任务自己的，与「工具结果有没有到」无关
+  // 流式预览同理：派活的正文增量是子智能体自己的，与「工具结果有没有到」无关
   const delegationStreaming = Boolean(subText.trim()) && (isDelegation ? delegationRunning : !hasOutput)
   if (isDelegation) {
     const raw = isError || !hasOutput ? null : toolOutputText(output)
     /**
      * 派活是**非阻塞**的：这一格的输出只是「已派出 + taskId」，结论由紧随其后的
-     * `task_wait` 卡交回。把它当结论渲染会在卡里出现「子任务结论：已派出「侦察」（taskId:
+     * `task_wait` 卡交回。把它当结论渲染会在卡里出现「子智能体结论：已派出「侦察」（taskId:
      * call_xxx）…」—— 看着像结论其实是个句柄，所以只留一行状态说明。
      */
     const isHandle = raw?.startsWith(DELEGATION_HANDLE_PREFIX) ?? false
@@ -1133,7 +1133,7 @@ function PartViewInner({
         itemDone={!delegationRunning}
         foldStateKey={foldStateKey}
         {...cardHead(part, delegationPromptOf(part.input))}
-        // 运行态挂在**头部**（工具名右边），内容区只放子任务产出与过程入口
+        // 运行态挂在**头部**（工具名右边），内容区只放子智能体产出与过程入口
         status={
           delegationRunning ? (
             <DelegationRunning toolName={part.subagentTool} toolCount={part.subagentToolCount} />
@@ -1142,14 +1142,14 @@ function PartViewInner({
         onStop={onStop}
       >
         {/*
-         * 过程入口：子任务的思考 / 工具调用 / 正文都在 `delegation.parts` 里，
-         * 点开把**主会话整块换成子任务的消息流**（与主任务同一套观感），头部有返回。
+         * 过程入口：子智能体的思考 / 工具调用 / 正文都在 `delegation.parts` 里，
+         * 点开把**主会话整块换成子智能体的消息流**（与主任务同一套观感），头部有返回。
          * 没有这份记录（老消息 / 执行环境不支持）时不画按钮，别给一个点了没反应的入口。
          *
          * ⚠️ 必须把 `part.toolCallId` 一起交出去：宿主拿它逐帧重取最新的 delegation，
          * 否则运行中打开看到的是点开那一刻的快照（见 `subagent-view.ts`）。
          *
-         * 跑着的时候不用翻卡片：输入框上方那排「运行中的子任务」是常驻的同类入口
+         * 跑着的时候不用翻卡片：输入框上方那排「运行中的子智能体」是常驻的同类入口
          * （见 `ChatSurface` 的 `RunningSubagents`）。这里是**回看**历史派活的入口。
          */}
         {part.delegation && openSubagent ? (
@@ -1160,11 +1160,11 @@ function PartViewInner({
         ) : null}
         {isError && <AcpTextBlock text={toolErrorText(output)} />}
         {delegationStreaming ? (
-          <StreamingInputBlock text={subText} label={t('子任务输出中...')} mono={false} />
+          <StreamingInputBlock text={subText} label={t('子智能体输出中...')} mono={false} />
         ) : null}
-        {resultText ? <StreamingInputBlock text={resultText} label={t('子任务结论')} mono={false} /> : null}
+        {resultText ? <StreamingInputBlock text={resultText} label={t('子智能体结论')} mono={false} /> : null}
         {isHandle && !delegationRunning ? (
-          <p className="text-xs text-muted-foreground">{t('结论在下面那张「领取子任务结论」里')}</p>
+          <p className="text-xs text-muted-foreground">{t('结论在下面那张「领取子智能体结论」里')}</p>
         ) : null}
       </ToolCallCard>
     )
@@ -1259,8 +1259,14 @@ function PartViewInner({
         /*
          * 改动量紧跟路径：「这一步改了多少」和「改的是哪个文件」是同一行的两个问题，
          * 而数字要带颜色（绿加红减），所以不能拼进 `detail` 那串纯文本里。
+         * `translate-y-0.5` 与明细的 `HoverAutoScrollSpan` 同款：两者都是 12px 等宽字，
+         * 不一起下移就会在标题（14px）旁边浮高一截（见 tool.tsx 的 ToolHeadLabel 说明）。
          */
-        detailExtra={stat ? <DiffStat adds={stat.adds} dels={stat.dels} /> : undefined}
+        detailExtra={stat ? (
+          <span className="translate-y-0.5">
+            <DiffStat adds={stat.adds} dels={stat.dels} />
+          </span>
+        ) : undefined}
         onStop={onStop}
       >
         {hasBody && (
@@ -1309,9 +1315,9 @@ function PartViewInner({
 }
 
 /**
- * 派活卡内容区里的「查看子任务过程」入口（**回看**用：跑着的时候有输入框上方那排常驻 chip）。
+ * 派活卡内容区里的「查看子智能体过程」入口（**回看**用：跑着的时候有输入框上方那排常驻 chip）。
  *
- * 点开把**主会话整块换成子任务的消息流**，头部有返回；流式期那份过程跟着往下走。
+ * 点开把**主会话整块换成子智能体的消息流**，头部有返回；流式期那份过程跟着往下走。
  *
  * 为什么放在内容区而不是触发行：触发行是「这一步在干什么」的状态位，点开过程是一个
  * **导航**动作 —— 两种语义混在一个点击区域里，用户想展开卡片时会误开过程（这个按钮
@@ -1346,7 +1352,7 @@ function SubagentProcessEntry({
         onClick={onOpen}
       >
         <ListTree className="size-3.5" />
-        {tr('查看子任务过程')}
+        {tr('查看子智能体过程')}
       </Button>
       {statusText ? (
         <span

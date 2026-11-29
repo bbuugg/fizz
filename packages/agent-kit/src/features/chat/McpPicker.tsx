@@ -9,7 +9,7 @@
  *
  * 从原来那个 `pickers.tsx`（已拆散成四个单文件组件）里独立出来，是因为它与会话详情
  * 那颗模型 pill 是**同一种东西**（「这条会话装什么能力」），而工作区 / 浏览器各管不同的
- * 维度。拆开后两处仍然只有**一份实现** —— 别在别处再手写一颗扳手 pill。
+ * 维度。拆开后两处仍然只有**一份实现** —— 别在别处再手写一颗插座 pill。
  *
  * ## 语义：按会话挑，不是配置启停
  *
@@ -29,7 +29,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
-import { Wrench } from 'lucide-react'
+import { Plug } from 'lucide-react'
 import { CHAT_ICON_PILL } from '@fizz/agent-kit/features/chat/composer'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -74,7 +74,7 @@ export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps
           aria-label={count > 0 ? t('选择 MCP（已选 {count} 个）', { count }) : t('选择 MCP')}
           className={cn(CHAT_ICON_PILL, 'relative')}
         >
-          <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
+          <Plug className="size-3.5 shrink-0 text-muted-foreground" />
           {count > 0 && (
             <span
               className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-[0.5625rem] leading-3.5 font-medium text-primary-foreground tabular-nums"

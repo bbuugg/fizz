@@ -30,6 +30,7 @@ import type { AcpProbeResult } from '@fizz/acp'
 import type { McpServerConfig, McpServerInput } from '@fizz/mcp'
 import type { SkillDocResult, SkillListResult } from '@fizz/skills'
 import type {
+  BuiltinSubagentView,
   SubagentDefinition,
   SubagentId,
   SubagentSettings,
@@ -180,8 +181,10 @@ export interface ServerListsSlice {
   /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见 refresh 注释） */
   conversationsLoaded: boolean
   skills: SkillListResult | null
-  /** 子任务（subagent）偏好；默认全关，见 GeneralTab 的「子任务」开关 */
+  /** 子任务（subagent）偏好；默认全关，见设置 → AI → 子任务 */
   subagentSettings: SubagentSettings | null
+  /** 内置子智能体的生效视图（服务端按内置规格 + 用户覆盖合成） */
+  subagentBuiltins: BuiltinSubagentView[]
   /**
    * 内置浏览器（Playwright headless shell）装好了没有 —— 读 `/api/browser/runtime` 的
    * `runtime.installed`，与真正 launch 时的判据同源。
@@ -399,6 +402,22 @@ export interface ServerListsSlice {
    * 「传的是它希望最终存在的那些」。
    */
   saveSubagentDefinitions: (definitions: SubagentDefinition[]) => Promise<boolean>
+  /**
+   * 保存**内置子智能体覆盖的整份表**（`{}` = 全部恢复系统默认）。
+   *
+   * 与 `saveSubagentDefinitions` 同款整份替换语义：调用方（设置页）先把当前表拷一份、
+   * 改一个 id 再传。服务端只认 `BUILTIN_SUBAGENT_IDS` 的 key。
+   */
+  saveSubagentOverrides: (
+    overrides: Partial<Record<SubagentId, SubagentDefinition>>
+  ) => Promise<boolean>
+  /**
+   * 把某个**内置**子智能体恢复成系统默认：一次请求同时清掉它的覆盖、专属模型与专属步数。
+   *
+   * 分三次发会在中间态让界面临时显示「名字回默认了但模型还挂着」；这里合成一份 patch，
+   * 服务端一次落盘、一次刷新。
+   */
+  resetSubagent: (id: SubagentId) => Promise<boolean>
   /**
    * 保存系统监控偏好（只传要改的字段）。关掉后服务端停采、状态栏也不再渲染监控条；
    * 走 `withRefresh`，保存成功后靠全量刷新把 store 里的 `systemMonitorSettings` 写回。
@@ -660,6 +679,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     hostsLoaded: false,
     skills: null,
     subagentSettings: null,
+    subagentBuiltins: [],
     browserInstalled: false,
     systemMonitorSettings: null,
     language: getLanguage(),
@@ -738,6 +758,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           hostsLoaded: true,
           skills: nextSkills,
           subagentSettings: nextSubagents.subagents,
+          subagentBuiltins: nextSubagents.builtin ?? [],
           browserInstalled: nextBrowserRuntime.runtime.installed,
           systemMonitorSettings: nextSystemMonitor,
           language: nextLanguage.language,
@@ -1185,6 +1206,20 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     },
     saveSubagentDefinitions: (definitions) =>
       withRefresh(() => requireApi().saveSubagents({ definitions })),
+    saveSubagentOverrides: (overrides) =>
+      withRefresh(() => requireApi().saveSubagents({ overrides })),
+    resetSubagent: (id) => {
+      const state = get()
+      const overrides = { ...(state.subagentSettings?.overrides ?? {}) }
+      const models = { ...(state.subagentSettings?.models ?? {}) }
+      const maxSteps = { ...(state.subagentSettings?.maxSteps ?? {}) }
+      delete overrides[id]
+      delete models[id]
+      delete maxSteps[id]
+      return withRefresh(() =>
+        requireApi().saveSubagents({ overrides, models, maxSteps })
+      )
+    },
     /**
      * 系统监控偏好：与浏览器偏好同款 —— 原样透传要改的字段（服务端「缺字段 = 保留」），
      * 保存成功后服务端会同步采样器启停，`withRefresh` 再把新的 `systemMonitorSettings`

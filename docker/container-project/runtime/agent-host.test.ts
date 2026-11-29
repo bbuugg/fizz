@@ -84,6 +84,16 @@ beforeEach(async () => {
 })
 
 describe('容器 Agent 装配', () => {
+  /**
+   * 这条防的是「容器里每一轮都起不来」的回归：`todowrite` 由引擎（`runAgent` 的
+   * `opencode-todowrite` 插件）单独挂载，不在 `buildAgentTools` 的产物里；把它写进
+   * `CONTAINER_AGENT_TOOL_KEYS` 会让 `filterToolSet` 在起跑那一刻抛
+   * 「includeTools 里有不存在的工具：todowrite」。
+   */
+  it('白名单不含由引擎单独挂载的 todowrite', () => {
+    expect(CONTAINER_AGENT_TOOL_KEYS).not.toContain('todowrite')
+  })
+
   it('以 scope 和 assemble 调用运行时，保留宿主提示词且只挂白名单工具', async () => {
     const res = await post('/runs', body)
     const options = mocks.runAgent.mock.calls[0]![0]

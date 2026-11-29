@@ -54,6 +54,17 @@ export const WORKSPACE: Record<string, string> = {
   'TLS 由你自己的反代终结。': 'TLS is terminated by your own reverse proxy.',
   '复制目标地址': 'Copy target address',
   '容器运行环境': 'Container runtime',
+  '镜像': 'Image',
+  'Docker 连接': 'Docker connection',
+  '自动检测': 'Auto-detect',
+  'TCP 地址': 'TCP address',
+  '自动检测失败时，可手动指定 socket 或 TCP 地址':
+    'If auto-detection fails, specify a socket or TCP address manually',
+  '保存并重新检测': 'Save and recheck',
+  'Docker 连接已保存，正在重新检测': 'Docker connection saved; rechecking',
+  '当前连接': 'Current connection',
+  '环境变量 DOCKER_HOST 优先，这里的设置暂不生效':
+    'DOCKER_HOST takes precedence, so these settings are not in effect',
   '镜像全局共享，重建会影响所有项目': 'Images are shared globally, so rebuilding affects every project',
   '重新检测': 'Recheck',
   '正在检测 docker…': 'Detecting docker…',

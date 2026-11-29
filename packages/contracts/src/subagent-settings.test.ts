@@ -124,16 +124,18 @@ describe('normalizeSubagentSettings · 自定义子智能体', () => {
     tools: ['read', 'shell', 'grep', 'read']
   }
 
-  it('保留合法定义，工具取交集并去重（越界的 write / shell 被丢掉）', () => {
-    const settings = normalizeSubagentSettings({ definitions: [valid] })
+  it('保留合法定义，工具取交集并去重（清单外的 browser / mcp 被丢掉）', () => {
+    const settings = normalizeSubagentSettings({
+      definitions: [{ ...valid, tools: ['read', 'shell', 'grep', 'read', 'browser_click'] }]
+    })
     expect(settings.definitions).toHaveLength(1)
     expect(settings.definitions?.[0]).toMatchObject({
       id: 'custom-ab12cd34',
       name: '文档核对',
       instructions: '先读 README'
     })
-    // 按白名单顺序输出：read 在 grep 前面
-    expect(settings.definitions?.[0].tools).toEqual(['read', 'grep'])
+    // 按 SUBAGENT_TOOL_KEYS 顺序输出：read → grep → shell
+    expect(settings.definitions?.[0].tools).toEqual(['read', 'grep', 'shell'])
   })
 
   it('id 不合法 / 撞内置 / 重复的一律丢掉', () => {
@@ -171,11 +173,11 @@ describe('normalizeSubagentSettings · 自定义子智能体', () => {
     expect(withoutDef.enabled).toEqual(['explorer'])
   })
 
-  it('一个工具都没选时给一份最小可用集', () => {
+  it('一个工具都没选时保持为空（用户明确不给工具）', () => {
     const settings = normalizeSubagentSettings({
       definitions: [{ ...valid, tools: [] }]
     })
-    expect(settings.definitions?.[0].tools).toEqual(['read', 'glob', 'grep'])
+    expect(settings.definitions?.[0].tools).toEqual([])
   })
 
   it('步数越界的定义保留但丢掉步数（回到默认）', () => {
@@ -183,5 +185,76 @@ describe('normalizeSubagentSettings · 自定义子智能体', () => {
       definitions: [{ ...valid, maxSteps: SUBAGENT_MAX_STEPS + 1 }]
     })
     expect(settings.definitions?.[0].maxSteps).toBeUndefined()
+  })
+})
+
+describe('normalizeSubagentSettings · 内置子智能体覆盖', () => {
+  const override = {
+    id: 'explorer',
+    name: '侦察（改）',
+    description: '自定义派活描述',
+    instructions: '只看 auth',
+    tools: ['read', 'grep', 'web_fetch', 'shell', 'browser_click']
+  }
+
+  it('只认内置 id，字段按白名单收敛（清单外的 browser 丢掉）', () => {
+    const settings = normalizeSubagentSettings({ overrides: { explorer: override } })
+
+    expect(settings.overrides?.explorer).toEqual({
+      id: 'explorer',
+      name: '侦察（改）',
+      description: '自定义派活描述',
+      instructions: '只看 auth',
+      tools: ['read', 'grep', 'shell', 'web_fetch']
+    })
+  })
+
+  it('自定义 id / 未知 id 混进覆盖表一律丢掉', () => {
+    const settings = normalizeSubagentSettings({
+      overrides: {
+        'custom-ab12cd34': override,
+        coder: override
+      } as never
+    })
+
+    expect(settings.overrides).toBeUndefined()
+  })
+
+  it('缺名称 / 缺用途的覆盖丢掉', () => {
+    const settings = normalizeSubagentSettings({
+      overrides: {
+        explorer: { ...override, name: '' },
+        reviewer: { ...override, id: 'reviewer', description: ' ' }
+      }
+    })
+
+    expect(settings.overrides).toBeUndefined()
+  })
+
+  it('允许零工具（读图子任务），不套自定义那份最小可用集', () => {
+    const settings = normalizeSubagentSettings({
+      overrides: {
+        image_reader: { id: 'image_reader', name: '读图（改）', description: '自定义读图描述', tools: [] }
+      }
+    })
+
+    expect(settings.overrides?.image_reader?.tools).toEqual([])
+  })
+
+  it('maxSteps / 模型字段不进覆盖（唯一真源是 maxSteps / models）', () => {
+    const settings = normalizeSubagentSettings({
+      overrides: {
+        explorer: { ...override, maxSteps: 30, modelConfigId: 'cfg-1', modelId: 'fast' }
+      }
+    })
+
+    expect('maxSteps' in (settings.overrides?.explorer ?? {})).toBe(false)
+    expect('modelConfigId' in (settings.overrides?.explorer ?? {})).toBe(false)
+    expect('modelId' in (settings.overrides?.explorer ?? {})).toBe(false)
+  })
+
+  it('空表 / 缺字段都不留下 overrides（老数据不受影响）', () => {
+    expect(normalizeSubagentSettings({ overrides: {} }).overrides).toBeUndefined()
+    expect('overrides' in normalizeSubagentSettings({ enabled: ['explorer'] })).toBe(false)
   })
 })

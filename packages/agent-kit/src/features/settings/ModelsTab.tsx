@@ -917,7 +917,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
                   <ul className="space-y-0.5">
                     {!modelToolCall && (
                       <li className="text-[0.6875rem] leading-4 text-muted-foreground">
-                        {tr('工具调用已关：不向这个模型下发任何工具（含子任务派活），只做纯对话。')}
+                        {tr('工具调用已关：不向这个模型下发任何工具（含子智能体派活），只做纯对话。')}
                       </li>
                     )}
                     {!modelImageInput && (
