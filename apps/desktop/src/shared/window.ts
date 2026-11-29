@@ -4,6 +4,7 @@
  * 放 desktop 自己这里（不进 agent-host）：窗口控制是桌面壳的事，agent-ui 不需要，
  * 而且 preload / 渲染端两边的 tsconfig 都能直接 include 这个纯类型文件。
  */
+import type { ZoomAction } from './keys'
 
   /** IPC 通道名（main 与 preload 共用，别手抄字符串） */
 export const WINDOW_IPC = {
@@ -23,6 +24,8 @@ export const WINDOW_IPC = {
   maximizedChanged: 'agent-window:maximized',
   /** 切换全屏（标题栏「视图」菜单） */
   toggleFullScreen: 'agent-window:toggleFullScreen',
+  /** 视图缩放（标题栏「视图」菜单的放大 / 缩小 / 还原） */
+  zoom: 'agent-window:zoom',
   /** 当前是否全屏（标题栏首帧 / 菜单文案用） */
   isFullScreen: 'agent-window:isFullScreen',
   /**
@@ -207,6 +210,13 @@ export interface DesktopWindowBridge {
   toggleFullScreen(): Promise<void>
   /** 当前是否全屏 */
   isFullScreen(): Promise<boolean>
+  /**
+   * 视图缩放（「视图」菜单的放大 / 缩小 / 还原）。
+   *
+   * 快捷键（Ctrl/Cmd + `=` / `-` / `0`）不走这里 —— 主进程 `before-input-event`
+   * 直接拦，键盘焦点在终端 / 编辑器里时也收得到；菜单点击才经过这条通道。
+   */
+  zoom(action: ZoomAction): Promise<void>
   /** 订阅全屏状态变化（F11 由主进程拦截，界面只能靠这条知道状态变了）；返回退订函数 */
   onFullScreenChange(cb: (fullScreen: boolean) => void): () => void
   /**

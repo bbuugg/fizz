@@ -18,6 +18,7 @@ import {
   type RemoteAccessState,
   type SystemNotice
 } from '../shared/window'
+import type { ZoomAction } from '../shared/keys'
 
 contextBridge.exposeInMainWorld('fizzHost', createAgentTransportBridge())
 
@@ -29,6 +30,7 @@ const windowBridge: DesktopWindowBridge = {
   isMaximized: () => ipcRenderer.invoke(WINDOW_IPC.isMaximized) as Promise<boolean>,
   toggleFullScreen: () => ipcRenderer.invoke(WINDOW_IPC.toggleFullScreen) as Promise<void>,
   isFullScreen: () => ipcRenderer.invoke(WINDOW_IPC.isFullScreen) as Promise<boolean>,
+  zoom: (action: ZoomAction) => ipcRenderer.invoke(WINDOW_IPC.zoom, action) as Promise<void>,
   notify: (notice: SystemNotice) => ipcRenderer.invoke(WINDOW_IPC.notify, notice) as Promise<boolean>,
   // sendSync：主进程持有这个偏好，渲染端启动时同步取一次（不能先显示错的值再跳）
   loadCloseToTray: () => ipcRenderer.sendSync(WINDOW_IPC.loadCloseToTray) as boolean,

@@ -5,7 +5,7 @@
  * - Windows / Linux：右侧自绘最小化 / 最大化(还原) / 关闭按钮
  *
  * 左侧：品牌区（应用 logo + 名字，从 AI Agent 侧栏顶部搬过来的 —— 侧栏收起后整条会消失，
- * 品牌不该跟着没）。品牌右侧是**菜单条**（目前只有「视图」：全屏 / 窗口置顶）。
+ * 品牌不该跟着没）。品牌右侧是**菜单条**（目前只有「视图」：放大 / 缩小 / 重置缩放 / 全屏 / 窗口置顶）。
  *
  * 右侧：**AI 助手**开关键（靠窗口控制键左侧）。助手是全局右侧
  * 停靠面板，入口放窗口级 chrome 上才哪儿都能点到；web 的 `WebTitleBar` 也是同一位置
@@ -39,6 +39,7 @@ import {
   MenubarContent,
   MenubarItem,
   MenubarMenu,
+  MenubarSeparator,
   MenubarShortcut,
   MenubarTrigger
 } from '@fizz/ui/menubar'
@@ -46,6 +47,11 @@ import {
 
 /** 渲染端没有 process.platform：从 UA 判（macOS 的 UA 一定带 Mac） */
 const IS_MAC = /mac/i.test(navigator.platform || navigator.userAgent)
+
+/** 缩放快捷键角标。键本身由主进程拦（见 main/index.ts 的 bindZoomShortcut），这里只做展示 */
+const ZOOM_HINTS = IS_MAC
+  ? { in: '⌘=', out: '⌘-', reset: '⌘0' }
+  : { in: 'Ctrl+=', out: 'Ctrl+-', reset: 'Ctrl+0' }
 
 /*
   `SettingsTitleBar` 已删除：那是独立设置窗口的自绘标题栏（「设置」+ 关闭）。
@@ -163,7 +169,9 @@ export function TitleBar() {
         primary / primary-foreground —— 这样连勾选图标、F11 角标这些子元素的
         `focus:**` 规则也会跟着变，不用逐条压 specificity。
 
-        「视图」里的两项：
+        「视图」里的五项：
+        - 放大 / 缩小 / 重置缩放：快捷键在主进程拦（Ctrl/Cmd + `=` / `-` / `0`），
+          菜单点击走 `window.fizzWindow.zoom`，两边共用同一份 `applyZoom`；
         - 全屏 / 退出全屏：文案随主进程广播的 `fullScreenChanged` 切换，右侧标注 F11
           （键由主进程拦截，见 main/index.ts 的 bindFullScreenShortcut）；
         - 窗口置顶：带勾选，状态仍由主进程落盘（重启后保持），与原来的图钉同一份偏好。
@@ -197,6 +205,29 @@ export function TitleBar() {
             alignOffset={0}
             className="min-w-44 rounded-[6px] px-2 py-1.5 text-xs [--accent:var(--primary)] [--accent-foreground:var(--primary-foreground)]"
           >
+            <MenubarItem
+              className="rounded-[3px] px-2 py-1.5 text-xs"
+              onSelect={() => void window.fizzWindow.zoom('in')}
+            >
+              {t('放大')}
+              <MenubarShortcut>{ZOOM_HINTS.in}</MenubarShortcut>
+            </MenubarItem>
+            <MenubarItem
+              className="rounded-[3px] px-2 py-1.5 text-xs"
+              onSelect={() => void window.fizzWindow.zoom('out')}
+            >
+              {t('缩小')}
+              <MenubarShortcut>{ZOOM_HINTS.out}</MenubarShortcut>
+            </MenubarItem>
+            <MenubarItem
+              className="rounded-[3px] px-2 py-1.5 text-xs"
+              onSelect={() => void window.fizzWindow.zoom('reset')}
+            >
+              {t('重置缩放')}
+              <MenubarShortcut>{ZOOM_HINTS.reset}</MenubarShortcut>
+            </MenubarItem>
+            {/* 与下面两项（全屏 / 窗口置顶）分开：缩放是视图内容，后两项是窗口形态 */}
+            <MenubarSeparator className="my-1" />
             <MenubarItem
               className="rounded-[3px] px-2 py-1.5 text-xs"
               onSelect={() => void window.fizzWindow.toggleFullScreen()}

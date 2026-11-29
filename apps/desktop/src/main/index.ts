@@ -45,7 +45,7 @@ import {
   startDownload,
   updaterStatus
 } from './updater'
-import { isToggleFullScreenKey } from '../shared/keys'
+import { isToggleFullScreenKey, resolveZoomAction, type ZoomAction } from '../shared/keys'
 import {
   WINDOW_IPC,
   type DesktopAppInfo,
@@ -392,6 +392,16 @@ function registerWindowIpc(): void {
   })
   ipcMain.handle(WINDOW_IPC.isFullScreen, (event) => senderWindow(event)?.isFullScreen() ?? false)
   /**
+   * 视图缩放（「视图」菜单点击）。快捷键不走这里（见 bindZoomShortcut），
+   * 但菜单项与快捷键必须落到同一份 `applyZoom`，两边的步长 / 上下限才不会漂。
+   */
+  ipcMain.handle(WINDOW_IPC.zoom, (event, action: ZoomAction) => {
+    if (action !== 'in' && action !== 'out' && action !== 'reset') return
+    const win = senderWindow(event)
+    if (!win) return
+    applyZoom(win, action)
+  })
+  /**
    * 关闭按钮的行为偏好。**同步读**（preload 用 sendSync）：主进程是唯一真源，
    * 渲染端启动时同步取一次，界面不会先显示错的值再跳一下。
    */
@@ -695,6 +705,39 @@ function bindFullScreenShortcut(window: BrowserWindow): void {
   })
 }
 
+/**
+ * 视图缩放：Ctrl/Cmd + `-` / `=` / `0`。
+ *
+ * 菜单里的 `view` 角色自带同名 accelerator，但桌面端是 `autoHideMenuBar` + 自绘标题栏，
+ * Linux 下这些快捷键注册不到窗口（点击菜单项仍然有效，按键没反应）。所以与 F11 同一套
+ * 做法，在浏览器进程里自己拦 —— 键盘焦点在终端 / 编辑器 / webview 里时也收得到。
+ *
+ * 步长与上下限照 Chromium：`zoomLevel` 每 0.5 级约 10%，越界直接夹住，别让用户一路
+ * 缩到看不见再找不到入口。
+ */
+const ZOOM_LEVEL_MIN = -4
+const ZOOM_LEVEL_MAX = 6
+
+/** 按档位改窗口缩放；键盘拦截与「视图」菜单点击共用这一份 */
+function applyZoom(window: BrowserWindow, action: ZoomAction): void {
+  const contents = window.webContents
+  if (action === 'reset') {
+    contents.setZoomLevel(0)
+    return
+  }
+  const next = contents.getZoomLevel() + (action === 'in' ? 0.5 : -0.5)
+  contents.setZoomLevel(Math.max(ZOOM_LEVEL_MIN, Math.min(ZOOM_LEVEL_MAX, next)))
+}
+
+function bindZoomShortcut(window: BrowserWindow): void {
+  window.webContents.on('before-input-event', (event, input) => {
+    const action = resolveZoomAction(input)
+    if (!action) return
+    event.preventDefault()
+    applyZoom(window, action)
+  })
+}
+
 /** 同源判定（连协议一起比 —— `file:` / `data:` / `about:` 的 origin 都是字符串 `"null"`，只比 origin 会把它们混为一谈） */
 function sameOrigin(a: string, b: string): boolean {
   try {
@@ -826,6 +869,7 @@ function createWindow(): void {
   })
   blockPageReload(mainWindow)
   bindFullScreenShortcut(mainWindow)
+  bindZoomShortcut(mainWindow)
   routeExternalLinks(mainWindow)
   secureWebviews(mainWindow)
 
