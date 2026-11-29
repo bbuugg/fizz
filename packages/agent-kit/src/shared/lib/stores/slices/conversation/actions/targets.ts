@@ -27,7 +27,7 @@ export function createTargetsActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "setReasoningEffort" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
+  "setReasoningEffort" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
 > {
   const { set, get, probeDraftAcp, scopedSettingsOf, resolveConvId, persistTarget, persistReasoningEffort, persistMcp, persistBrowserSettings } = ctx;
 
@@ -89,6 +89,14 @@ export function createTargetsActions(
       set((state) =>
         state.draftAcp && !state.draftAcp.loading && state.draftAcp.thoughtLevel?.options.some((o) => o.value === value)
            ? { draftAcp: { ...state.draftAcp, thought: value } }
+          : state,
+      );
+    },
+    setDraftAcpPermissionMode: (mode) => {
+      // 与模式 / 思考档不同：这份策略是我们自己的，不依赖探测结果，加载中 / 探测失败也能选
+      set((state) =>
+        state.draftAcp
+          ? { draftAcp: { ...state.draftAcp, permissionMode: mode === "allow" ? "allow" : null } }
           : state,
       );
     },

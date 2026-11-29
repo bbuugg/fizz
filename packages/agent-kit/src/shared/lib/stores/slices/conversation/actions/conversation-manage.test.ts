@@ -175,6 +175,49 @@ describe('newConversation：ACP 的 MCP 选择', () => {
   })
 })
 
+describe('newConversation：ACP 的权限答复档', () => {
+  /**
+   * 防回归：新任务页选的「完全放行」必须**随创建请求**落库。
+   *
+   * 只建完会话再 PATCH 的话，第一轮可能在补发的请求之前就开跑，权限请求按缺省的
+   * 「逐次询问」答了 —— 用户明明选了放行，却被弹卡。
+   */
+  it('草稿选的权限答复档随创建请求提交并保留到新会话', async () => {
+    const { state, api, newConversation } = makeStore(ACP_TARGET)
+    state.draftAcp = {
+      agentId: 'agent-a',
+      loading: false,
+      error: null,
+      modes: null,
+      thoughtLevel: null,
+      mode: null,
+      thought: null,
+      permissionMode: 'allow'
+    }
+
+    expect(await newConversation(LOCAL_WS.id, undefined, ACP_TARGET)).toBe('conv-acp')
+
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({
+      backend: 'acp',
+      configId: 'agent-a',
+      acpPermissionMode: 'allow'
+    }))
+    expect(state.conversations).toEqual([
+      expect.objectContaining({ id: 'conv-acp', acpPermissionMode: 'allow' })
+    ])
+  })
+
+  it('没选过（草稿是缺省档）就不带这个字段，交给服务端缺省', async () => {
+    const { api, newConversation } = makeStore(ACP_TARGET)
+
+    await newConversation(LOCAL_WS.id, undefined, ACP_TARGET)
+
+    expect(api.createConversation).toHaveBeenCalledWith(
+      expect.not.objectContaining({ acpPermissionMode: expect.anything() })
+    )
+  })
+})
+
 describe('newConversation：异步创建与标签焦点隔离', () => {
   it('新会话激活时已有已就绪的空现场，标签对齐不会重新恢复历史', async () => {
     const { state, newConversation } = makeStore(ACP_TARGET)
