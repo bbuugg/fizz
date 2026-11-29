@@ -14,7 +14,10 @@ import { abortAcpTurn } from '@fizz/acp'
 import { getRun, findActiveByConversation, abortRun } from '@/lib/server/chat-run'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 
-/** 等收尾的兜底上限：runner 正常毫秒级就结束，超时多半是卡死的工具，别把请求吊死 */
+/**
+ * 等收尾的兜底上限：内置 runner 正常毫秒级就结束；ACP 要先等 agent 响应
+ * `session/cancel`（最长 3s）才收场。超过这个上限多半是卡死的工具，别把请求吊死。
+ */
 const SETTLE_TIMEOUT_MS = 10_000
 
 export async function POST(request: Request) {
@@ -25,8 +28,20 @@ export async function POST(request: Request) {
       ? findActiveByConversation(body.conversationId)
       : undefined
   if (!run || run.finishedAt !== undefined) return Response.json({ aborted: false })
-  if (run.acpTarget) abortAcpTurn(run.acpTarget.agentId, run.acpTarget.conversationId)
+  /**
+   * ⚠️ 只 abort signal，**不要**先 `abortAcpTurn`：ACP 的中止要由 `runAcpAgent` 先发
+   * `session/cancel`，等 agent 自己以 `stop(cancelled)` 收场（保留进程与会话）；
+   * 提前杀进程会让协议级取消完全失效，agent 侧半截上下文也会丢。
+   */
   abortRun(run)
-  await Promise.race([run.done, new Promise((resolve) => setTimeout(resolve, SETTLE_TIMEOUT_MS))])
+  const settled = await Promise.race([
+    run.done.then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), SETTLE_TIMEOUT_MS))
+  ])
+  if (!settled && run.acpTarget) {
+    // 兜底：agent 连 `session/cancel` 都卡住（或取消后仍不结束）时强杀，别让停止请求永远挂着。
+    abortAcpTurn(run.acpTarget.agentId, run.acpTarget.conversationId)
+    await Promise.race([run.done, new Promise((resolve) => setTimeout(resolve, 1_000))])
+  }
   return Response.json({ aborted: true })
 }

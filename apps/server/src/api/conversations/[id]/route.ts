@@ -6,6 +6,7 @@
  */
 import type { ConversationRenameInput } from '@fizz/contracts/agent-api'
 import { agentBrowserSessionId } from '@fizz/contracts'
+import { abortAcpTurn } from '@fizz/acp'
 import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'
 import { stopSessionRunning } from '@/lib/server/background-tasks'
@@ -28,9 +29,15 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
+  const conversation = domain.getConversation(id)
   // 先停掉正在跑的这一轮对话：工具还在跑、命令进程还占着端口的话，删完就再也没人能停它们；
   // 等它收尾（有超时兜底）再删，避免收尾落盘撞上「会话不存在」。
   await stopConversationRun(id)
+  // 停止走的是 `session/cancel`，成功时进程与会话会被保留（下一轮复用）。但这里要删会话，
+  // 必须显式收掉常驻 ACP 进程，否则会话记录没了、进程还在跑（只能等 10 分钟空闲回收）。
+  if (conversation?.backend === 'acp' && conversation.configId) {
+    abortAcpTurn(conversation.configId, id)
+  }
   // 再停这个会话名下的后台命令：进程属于会话，会话没了就再没有能显示它的容器。
   // 只发信号不等收场（删除不该被一条杀不掉的进程拖住），任务体自己尽快收尾。
   stopSessionRunning(id)

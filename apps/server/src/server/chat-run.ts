@@ -260,8 +260,10 @@ export function releaseConversationRunStart(conversationId: string): void {
  *
  * 为什么归档 / 删除也要停：run 只活在内存里，归档后可逆、删除则把落盘数据一起删掉；
  * 放着不管的话工具还在跑、命令进程还在占端口，收尾落盘又会因为「会话不存在」失败
- * （只留一行日志）。这里走与 `/api/chat/abort` 同一套收尾口径：ACP 先杀进程，
- * 再 abort signal 让已产生的半截正文落盘；超时兜底避免卡死的工具把请求吊住。
+ * （只留一行日志）。这里走与 `/api/chat/abort` 同一套收尾口径：ACP 先发
+ * `session/cancel` 等它自己收场（保留进程与会话），超时才杀进程兜底；
+ * 同时 abort signal 让已产生的半截正文落盘。删除会话时调用方还要额外
+ * `abortAcpTurn` 收掉常驻进程（本函数成功取消后不会拆它）。
  *
  * @returns 停了一条返回 true；本来没在跑就是 no-op
  */
@@ -271,9 +273,16 @@ export async function stopConversationRun(
 ): Promise<boolean> {
   const run = findActiveByConversation(conversationId)
   if (!run) return false
-  if (run.acpTarget) abortAcpTurn(run.acpTarget.agentId, run.acpTarget.conversationId)
   abortRun(run)
-  await Promise.race([run.done, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))])
+  const settled = await Promise.race([
+    run.done.then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
+  ])
+  if (!settled && run.acpTarget) {
+    // 兜底：取消不生效 / 工具卡死时强杀，别把归档 / 删除永远吊在这里。
+    abortAcpTurn(run.acpTarget.agentId, run.acpTarget.conversationId)
+    await Promise.race([run.done, new Promise<void>((resolve) => setTimeout(resolve, 1_000))])
+  }
   return true
 }
 
