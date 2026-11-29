@@ -1,6 +1,6 @@
 {
   "name": "@fizz/desktop",
-  "version": "0.0.37",
+  "version": "0.0.39",
   "description": "Fizz",
   "private": true,
   "repository": {
@@ -107,7 +107,6 @@
       "out/**/*",
       "resources/**/*",
       "package.json",
-      "!**/node_modules/node-pty/build/**",
       "!**/node_modules/node-pty/prebuilds/darwin-*",
       "!**/node_modules/node-pty/prebuilds/win32-arm64",
       "!**/node_modules/node-pty/**/*.pdb",
@@ -207,10 +206,16 @@
     },
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb"
       ],
       "category": "Development",
-      "icon": "../../build/icons"
+      "icon": "../../build/icons",
+      "maintainer": "bbuugg <chengyao0320@foxmail.com>"
+    },
+    "deb": {
+      "artifactName": "fizz_${version}_${arch}.${ext}",
+      "packageName": "fizz"
     }
   }
 }
