@@ -404,6 +404,8 @@ export const CHAT: Record<string, string> = {
   '没有匹配的模型': 'No matching models',
   '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。':
     'External agents (ACP) are not available in a remote workspace: they run as a process on the server machine and cannot reach directories on the SSH host. Use a built-in model.',
+  '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。':
+    'External agents (ACP) are not available in container projects: the container runs the built-in Agent runtime and has no ACP client. Use a built-in model.',
   '发送（本轮结束后自动执行）': 'Send (runs automatically after this turn)',
   '松开以添加附件': 'Release to attach',
   '停止录音': 'Stop recording',

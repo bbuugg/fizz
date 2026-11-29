@@ -36,8 +36,9 @@
  * 二级标题行尾挂一枚齿轮，按当前组跳到对应的设置页（内置 → AI 模型，ACP → 外部 Agent）。
  * 一级不再放配置入口（用户要求去掉底部那两行）。
  *
- * 唯一的例外是**远端工作区**：ACP agent 不出现在一级，只留一行说明
- * （`acpDisabledReason`）—— 外部 agent 是服务端本机 spawn 的进程，够不到 SSH 主机上的目录。
+ * 唯一的例外是**远端 / 容器型工作区**：ACP agent 不出现在一级，只留一行说明
+ * （`acpDisabledReason`）—— 外部 agent 是服务端本机 spawn 的进程，够不到 SSH 主机上的目录；
+ * 容器里则是内置 Agent 运行时、没有 ACP 客户端。
  */
 import { Bot, ChevronLeft, RefreshCw, Settings } from 'lucide-react'
 import type {
@@ -197,14 +198,16 @@ export interface ModelPickerProps {
   /** 一级是否显示「外部 Agent（ACP）」分组：已有内置会话时为 false（换类型 = 新建会话） */
   showAcp?: boolean
   /**
-   * 非空 = **一级的外部 Agent（ACP）分组不可选**，组内只留这一行说明（远端工作区）。
+   * 非空 = **一级的外部 Agent（ACP）分组不可选**，组内只留这一行说明（远端 / 容器型）。
    *
    * 为什么不直接 `showAcp={false}`：整组凭空消失，用户只会以为是自己没配好；而
    * 分组标题行上还挂着设置齿轮（配置入口），留着它 + 一句「为什么不能选」才解释得通。
    *
-   * 判据在调用方（`ModelSelect` 看当前工作区是不是远端）：ACP 要 `spawn` 一个**本机**
-   * 进程、cwd 就是工作区目录，远端目录在 SSH 主机上够不着 —— 服务端建会话时也按同一条
-   * 判据拒掉（见 `apps/server/src/api/conversations/route.ts`）。
+   * 判据在调用方（`ModelSelect` 看当前工作区是不是远端 / 容器型）：ACP 要 `spawn` 一个
+   * **本机**进程、cwd 就是工作区目录 —— 远端目录在 SSH 主机上够不着（服务端建会话时
+   * 拒掉，见 `apps/server/src/api/conversations/route.ts`）；容器里跑的是内置 Agent
+   * 运行时、没有 ACP 客户端（容器轮次入口拒掉，见
+   * `apps/server/src/server/container-projects/turn.ts`）。
    */
   acpDisabledReason?: string
   /** 触发器上是否带「配置名 · 」前缀（默认不带，只有模型名 —— 位置窄） */
@@ -537,7 +540,7 @@ export function ModelPicker({
   /** 一级：内置 Agent 的文案（触发器、标题、一级条目共用） */
   const builtinLabel = t('内置 Agent')
 
-  /** 一级：ACP agent 行（远端工作区整组不可选，只留说明） */
+  /** 一级：ACP agent 行（远端 / 容器型工作区整组不可选，只留说明） */
   const level1Agents = showAcp && !acpDisabledReason ? acpAgents : []
 
   /** 二级：内置模型（按配置分段，搜索按配置名 / 模型名过滤） */

@@ -11,7 +11,7 @@
  * 控件本身（分组 / 齿轮 / 手机拍平 / 勾选）全在 `ModelPicker` 里，定时任务表单复用的
  * 就是同一份 —— 那边没有 `AgentApp`，只多了一层局部状态。
  */
-import { isRemoteWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
@@ -37,23 +37,30 @@ export function ModelSelect({ app }: { app: AgentApp }) {
    * 这条「下一轮」属于哪个工作区：有会话按**会话自己的** `workspaceId`（分屏下两个标签
    * 可能来自不同工作区），没有会话就是输入框下方选的那个。
    *
-   * 远端工作区里**不能选外部 Agent（ACP）**：ACP 是服务端在本机 `spawn` 一个进程、
-   * cwd 指向工作区目录，而远端工作区的目录在 SSH 主机上，那个进程够不着（服务端建会话时
-   * 按同一条判据拒掉，见 `apps/server/src/api/conversations/route.ts`）。所以这一组
-   * 整组不可选，只留一行说明。
+   * 两类工作区**不能选外部 Agent（ACP）**，判据与服务端一致，ACP 分组整组不可选、只留
+   * 一行说明（不直接隐藏，免得用户以为自己没配好）：
    *
-   * 只对**空态**生效：已有会话时 ACP 组本来就不出（换后端 = 新建会话），而远端工作区上
-   * 也不可能存在 ACP 会话（建的时候就拦了）。
+   * - 远端：ACP 是服务端在本机 `spawn` 的进程、cwd 指向工作区目录，SSH 主机上的目录够不着
+   *   （建会话接口按同一条判据拒掉，见 `apps/server/src/api/conversations/route.ts`）；
+   * - 容器型：容器里跑的是我们自己的内置 Agent 运行时，没有 ACP 客户端（容器轮次入口按
+   *   `workspace.container` 拒掉，见 `apps/server/src/server/container-projects/turn.ts`）。
+   *
+   * 只对**空态**生效：已有会话时 ACP 组本来就不出（换后端 = 新建会话）。
    */
   const workspace = app.workspaces.find(
     (w) => w.id === (activeConversation?.workspaceId ?? app.activeWorkspaceId)
   )
-  const acpDisabledReason =
-    !activeConversation && isRemoteWorkspace(workspace)
+  const acpDisabledReason = !activeConversation
+    ? isRemoteWorkspace(workspace)
       ? t(
           '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。'
         )
-      : undefined
+      : isContainerWorkspace(workspace)
+        ? t(
+            '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。'
+          )
+        : undefined
+    : undefined
 
   /**
    * 下拉底部「思考强度」的显示条件：只有这一轮确实会走**内置模型**才出现。

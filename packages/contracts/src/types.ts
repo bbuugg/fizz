@@ -891,6 +891,21 @@ export function isRemoteWorkspace(
 }
 
 /**
+ * 判一个工作区是不是容器型项目（缺省字段 = 老数据 = 普通目录项目）。
+ *
+ * 容器里跑的是我们自己的内置 Agent 运行时，**没有 ACP 客户端**：ACP agent 是服务端
+ * 本机 spawn 的进程，既够不到容器内的目录，容器里也没有与它对接的那一端。服务端在
+ * 容器轮次入口按 `workspace.container` 拒掉 ACP（见
+ * `apps/server/src/server/container-projects/turn.ts`），前端的模型选择器按同一条判据
+ * 把 ACP 分组置为不可选（见 `ModelSelect`）。别再各写一份 `!!workspace?.container`。
+ */
+export function isContainerWorkspace(
+  workspace: Pick<AgentWorkspace, 'container'> | null | undefined
+): boolean {
+  return !!workspace?.container
+}
+
+/**
  * 一轮对话的用量与耗时统计。
  *
  * 每轮结束后展示在助手消息下方，并**随消息一起落盘**（刷新后仍在）。字段由服务端从

@@ -5,7 +5,7 @@
  * 桌面端引导加载需要全文，用 ?full=1 让服务端返回含完整消息的会话全集。
  */
 import { randomUUID } from 'node:crypto'
-import { isRemoteWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
 import { abortAcpTurn, createAcpSession } from '@fizz/acp'
 import { domain, markDirty } from '@/lib/server/state'
 import { ensurePiConfirmExtension } from '@/lib/server/acp-extension'
@@ -77,6 +77,14 @@ export async function POST(request: Request) {
     }
   } else if (workspace.path && !(await domain.isWorkspaceDirAvailable(workspace.path))) {
     return jsonError(400, `工作区目录不存在：${workspace.path}（可能已被删除或移动）`)
+  }
+  /**
+   * 容器型项目里跑的是我们自己的内置 Agent 运行时，**没有 ACP 客户端** —— 容器轮次入口
+   * 也按同一条判据拒 ACP（见 `server/container-projects/turn.ts`）。模型下拉已经把那一组
+   * 置为不可选，这里是真拦，挡住绕过界面的请求，别等发出去才在轮次里失败。
+   */
+  if (isContainerWorkspace(workspace) && input.backend === 'acp') {
+    return jsonError(400, '容器型项目只支持内置模型（不支持 ACP Agent），请改用内置模型')
   }
 
   /**

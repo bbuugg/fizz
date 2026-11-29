@@ -13,8 +13,8 @@
  *
  * ## 边界（本文件钉住）
  *
- * 1. 切到**远端**工作区 + 草稿是 ACP → 清掉目标，连同 ACP 档位槽（`draftAcp`）；
- * 2. 切到**远端**工作区 + 草稿是内置模型 → **原样保留**（内置模型在远端照常能用，
+ * 1. 切到**远端 / 容器型**工作区 + 草稿是 ACP → 清掉目标，连同 ACP 档位槽（`draftAcp`）；
+ * 2. 切到**远端 / 容器型**工作区 + 草稿是内置模型 → **原样保留**（内置模型照常能用，
  *    不能顺手把用户的选择抹掉）；
  * 3. 切到**本地**工作区 → ACP 目标原样保留（本地跑 ACP 是正常用法）。
  * 4. 新建 ACP 会话时，草稿选中的 MCP 要提交给服务端，并保留在会话清单中。
@@ -23,13 +23,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
 
-/** 本地工作区 + 远端工作区各一个：判据只看 `remote.hostId` 在不在 */
+/** 本地 / 远端 / 容器型各一个：判据分别只看 `remote.hostId`、`container` 在不在 */
 const LOCAL_WS = { id: 'ws-local', path: '/tmp/local', name: 'local' }
 const REMOTE_WS = {
   id: 'ws-remote',
   path: '/srv/app',
   name: 'remote',
   remote: { hostId: 'host-1' }
+}
+const CONTAINER_WS = {
+  id: 'ws-container',
+  path: '/containers/1/workspace',
+  name: 'container',
+  container: {}
 }
 
 const ACP_TARGET = { backend: 'acp', configId: 'agent-a', modelId: 'model-x' }
@@ -38,7 +44,7 @@ const BUILTIN_TARGET = { backend: 'builtin', configId: 'cfg-a', modelId: 'model-
 function makeStore(draftTarget: Record<string, unknown>) {
   const api = {
     setConversationTarget: vi.fn(async () => ({ ok: true })),
-    listWorkspaces: vi.fn(async () => [LOCAL_WS, REMOTE_WS]),
+    listWorkspaces: vi.fn(async () => [LOCAL_WS, REMOTE_WS, CONTAINER_WS]),
     createConversation: vi.fn(async () => ({
       id: 'conv-acp', workspaceId: LOCAL_WS.id, backend: 'acp', configId: 'agent-a'
     }))
@@ -46,7 +52,7 @@ function makeStore(draftTarget: Record<string, unknown>) {
   const boot = {
     conversations: [],
     conversationsLoaded: true,
-    workspaces: [LOCAL_WS, REMOTE_WS],
+    workspaces: [LOCAL_WS, REMOTE_WS, CONTAINER_WS],
     runningConversations: {},
     models: [{ id: 'cfg-a', name: 'A', models: [{ id: 'model-a', name: 'model-a' }] }],
     acpAgents: [{ id: 'agent-a', name: 'Agent A', models: [{ value: 'model-x', name: 'X' }] }],
@@ -120,6 +126,23 @@ describe('selectWorkspace：远端工作区清掉草稿上的 ACP 目标', () =>
     const { selectWorkspace, draftOf } = makeStore(BUILTIN_TARGET)
 
     selectWorkspace(REMOTE_WS.id, false)
+
+    expect(draftOf().chatTarget).toEqual(BUILTIN_TARGET)
+  })
+
+  it('切到容器型项目：草稿里的 ACP 目标与档位槽一起清空', () => {
+    const { state, selectWorkspace, draftOf } = makeStore(ACP_TARGET)
+
+    selectWorkspace(CONTAINER_WS.id, false)
+
+    expect(draftOf().chatTarget).toBeNull()
+    expect(state.draftAcp).toBeNull()
+  })
+
+  it('切到容器型项目但草稿是内置模型：原样保留（内置模型在容器里照常能用）', () => {
+    const { selectWorkspace, draftOf } = makeStore(BUILTIN_TARGET)
+
+    selectWorkspace(CONTAINER_WS.id, false)
 
     expect(draftOf().chatTarget).toEqual(BUILTIN_TARGET)
   })

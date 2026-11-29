@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from './types'
-import { appendPartDelta } from './types'
+import { appendPartDelta, isContainerWorkspace, isRemoteWorkspace } from './types'
 
 const image: AgentMessagePart = {
   type: 'file',
@@ -46,5 +46,26 @@ describe('appendPartDelta', () => {
     const parts: AgentMessagePart[] = []
     appendPartDelta(parts, 'text', '')
     expect(parts).toEqual([])
+  })
+})
+
+/**
+ * 防回归：容器型项目不支持 ACP agent，模型选择器与服务端的判据都必须认
+ * `container` 字段。字段一改名 / 漏判，容器项目就会在下拉里重新出现 ACP 分组，
+ * 用户选完到发送时才被服务端拒。
+ */
+describe('isContainerWorkspace', () => {
+  it('有 container 就是容器型项目，缺省 / null 都不是', () => {
+    expect(isContainerWorkspace({ container: {} as never })).toBe(true)
+    expect(isContainerWorkspace({})).toBe(false)
+    expect(isContainerWorkspace(null)).toBe(false)
+    expect(isContainerWorkspace(undefined)).toBe(false)
+  })
+
+  it('远端工作区不会被误判成容器型（两条判据互不串）', () => {
+    const remoteOnly = { remote: { hostId: 'h' }, container: undefined }
+    const containerOnly = { container: {} as never, remote: undefined }
+    expect(isContainerWorkspace(remoteOnly)).toBe(false)
+    expect(isRemoteWorkspace(containerOnly)).toBe(false)
   })
 })
