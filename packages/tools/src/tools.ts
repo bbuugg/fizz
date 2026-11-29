@@ -22,6 +22,7 @@
  * 只读类工具（read / glob / grep / skill）在任何模式下都不拦。
  */
 import { spawn } from 'node:child_process'
+import { resolve } from 'node:path'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { gitBashPath } from '@fizz/shells'
@@ -463,7 +464,7 @@ function intentOf(input: unknown): string {
  * 非 0 退出码**不是**工具错误（模型自己决定怎么办）；只有启动失败这种基础设施问题才抛错。
  */
 async function formatShellOutput(
-  backend: WorkspaceBackend,
+  backend: WorkspaceBackend | null,
   command: string,
   result: WorkspaceExecResult,
   timeoutMs: number
@@ -512,6 +513,24 @@ async function formatShellOutput(
 
 /** 构建工作区 Agent 工具集（绑定 root 目录；改动类工具按权限模式拦一道） */
 export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
+  return buildTools(root, opts, 'workspace')
+}
+
+/**
+ * 全局助手的本机 shell：root 只是默认 cwd，不是文件访问边界。
+ * 独立入口只暴露 shell，不给普通 Agent 增加可关闭工作区路径校验的选项。
+ * 没有工作区，超长输出只截断；权限审批、取消与超时仍走同一份命令实现。
+ */
+export function buildAssistantShellTools(
+  defaultCwd: string,
+  opts: Omit<AgentToolOptions, 'includeTools' | 'sandboxMode' | 'skills'>
+): ToolSet {
+  if (opts.backend?.kind === 'remote') throw new Error('全局助手 shell 只支持本机后端')
+  return buildTools(defaultCwd, { ...opts, includeTools: ['shell'], sandboxMode: undefined }, 'assistant')
+}
+
+/** 内部共用命令生命周期；只有助手专用入口能选择不绑定工作区的 shell 语义。 */
+function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace' | 'assistant'): ToolSet {
   // 权限档**每次调用现取**：传了 getter 就以它为准（运行中切档立刻生效），否则退回静态快照
   const currentMode = (): AgentPermissionMode => opts.getPermissionMode?.() ?? opts.permissionMode
   // 文件 / 搜索 / 命令一律经后端：不传 = 本地（行为与从前一致），远端由服务端注入
@@ -886,18 +905,22 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     shell: tool({
       description:
         tr(
-          '在工作区目录下执行 shell 命令并返回输出（stdout + stderr）。适用于运行构建 / 测试 / git 操作 / 安装依赖 / 启动服务等。命令默认超时 120 秒。' +
-            '输出超过一个工具结果的预算时会被完整落盘到工作区的 .fizz/tool-output/ 下，结果里给出相对路径、全文行数与本次返回了哪几行；' +
-            '其余部分用 read 传那个 path 加 offset / limit 按行接着读，也可以用 grep 检索（常见于构建 / 测试的完整日志）。' +
+          (shellScope === 'assistant'
+            ? '在本机任意目录下执行 shell 命令并返回输出（stdout + stderr），不受工作区边界限制。workdir 可为任意本机绝对路径，也可用 .. 等相对路径；不传时使用助手的默认项目根目录，相对路径也以它为基准。适用于查看 / 修改文件、构建 / 测试 / git 操作等。命令默认超时 120 秒。超长输出仅截断、不落盘，请用命令参数缩小输出。'
+            : '在工作区目录下执行 shell 命令并返回输出（stdout + stderr）。适用于运行构建 / 测试 / git 操作 / 安装依赖 / 启动服务等。命令默认超时 120 秒。' +
+              '输出超过一个工具结果的预算时会被完整落盘到工作区的 .fizz/tool-output/ 下，结果里给出相对路径、全文行数与本次返回了哪几行；' +
+              '其余部分用 read 传那个 path 加 offset / limit 按行接着读，也可以用 grep 检索（常见于构建 / 测试的完整日志）。') +
             '注意这是真实执行环境，删除、覆盖、危险命令（rm -rf、git push --force 等）前先说明影响。' +
             '需要在**本轮结束后继续跑**的进程（dev server / watch / 长构建）把 run_in_background 设为 true：' +
             '调用会立刻返回一个后台任务 id，它不受本轮超时与停止影响，输出显示在输入框上方的任务面板里；' +
             '当前这一轮就要用它的输出时**不要**开这个开关。' +
             shellNote +
             sandboxNote,
-          'Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds. ' +
-            'If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; ' +
-            'read the rest with read offset/limit on that path, or search it with grep (common for full build/test logs). ' +
+          (shellScope === 'assistant'
+            ? 'Run a shell command in any local directory and return stdout + stderr, without workspace boundary checks. workdir accepts any local absolute path or relative paths including ..; omitted or relative paths use the assistant default projects directory as their base. Use it to inspect / edit files, build, test, or run git. Default timeout is 120 seconds. Long output is clipped, not saved; narrow the output with command options. '
+            : 'Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds. ' +
+              'If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; ' +
+              'read the rest with read offset/limit on that path, or search it with grep (common for full build/test logs). ') +
             'This is a real execution environment: explain the impact before deleting, overwriting, or running dangerous commands (rm -rf, git push --force, etc.). ' +
             'Set run_in_background: true for processes that must keep running after this turn (dev servers, watchers, long builds): the call returns a background task id immediately, ' +
             'it is not affected by this turn\'s timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output.' +
@@ -916,7 +939,9 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
           .string()
           .optional()
           .describe(
-            'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.'
+            shellScope === 'assistant'
+              ? 'Any local working directory, including paths outside registered projects. Defaults to the assistant projects directory; relative paths (including ..) are resolved against it. Use native absolute paths such as C:/path on Windows.'
+              : 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.'
           ),
         run_in_background: z
           .boolean()
@@ -994,7 +1019,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
         }
         const callSandboxMode: SandboxMode = callSandbox?.mode ?? 'danger-full-access'
 
-        const execDir = backend.resolve(cwd)
+        const execDir = shellScope === 'assistant' ? resolve(root, cwd) : backend.resolve(cwd)
         const stat = await backend.stat(execDir)
         if (!stat) throw new Error(`cannot run "${command}": working directory not found: ${cwd || '.'}`)
         if (stat.type !== 'dir') {
@@ -1051,7 +1076,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
             onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk),
             ...(callSandbox ? { sandbox: callSandbox } : {})
           })
-          return await formatShellOutput(backend, command, result, t)
+          return await formatShellOutput(shellScope === 'assistant' ? null : backend, command, result, t)
         } finally {
           opts.onCommandEnd?.(toolCallId)
           options.abortSignal?.removeEventListener('abort', stop)

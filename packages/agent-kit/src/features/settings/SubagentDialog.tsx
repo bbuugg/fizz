@@ -5,7 +5,7 @@
  * 步数上限、专用模型。可用工具是**每个子智能体单独配置的白名单**，可选范围是全部内置工具
  * （`SUBAGENT_TOOL_KEYS`），允许一个都不选。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Textarea } from '@fizz/ui/textarea'
@@ -150,6 +150,7 @@ export function SubagentDialog({
   onSubmit: (draft: SubagentDraft) => Promise<string | null>
 }) {
   const tr = useT()
+  const formId = useId()
   const [draft, setDraft] = useState<SubagentDraft>(initial)
   const [error, setError] = useState<SubagentFormError | 'save' | null>(null)
   const [saving, setSaving] = useState(false)
@@ -197,8 +198,8 @@ export function SubagentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-md">
+        <DialogHeader className="shrink-0">
           <DialogTitle>
             {draft.id ? tr('编辑子智能体') : tr('新建子智能体')}
           </DialogTitle>
@@ -208,7 +209,9 @@ export function SubagentDialog({
         </DialogHeader>
 
         <form
-          className="min-w-0 space-y-3"
+          id={formId}
+          data-dialog-scroll=""
+          className="min-h-0 min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto"
           onSubmit={(e) => {
             e.preventDefault()
             void save()
@@ -328,16 +331,15 @@ export function SubagentDialog({
                     : (saveError ?? tr('填写有误'))}
             </p>
           ) : null}
-
-          <DialogFooter>
-            <Button data-dialog-dismiss="" type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {tr('取消')}
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? tr('保存中…') : tr('保存')}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter className="shrink-0">
+          <Button data-dialog-dismiss="" type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            {tr('取消')}
+          </Button>
+          <Button type="submit" form={formId} disabled={saving}>
+            {saving ? tr('保存中…') : tr('保存')}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

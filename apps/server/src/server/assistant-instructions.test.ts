@@ -23,6 +23,16 @@ describe('buildAssistantInstructions', () => {
     const s = buildAssistantInstructions()
     expect(s).toContain('没有文件读写工具，但有 shell')
     expect(s).toContain('workdir')
+    expect(s).toContain('不校验工作区越界')
+    expect(s).toContain('遵循当前权限档')
+  })
+
+  it('不再引导调用已移除工具，定时任务启停统一用 update', () => {
+    const s = buildAssistantInstructions()
+    for (const name of ['list_dirs', 'open_project', 'create_plugin', 'set_task_trigger_enabled']) {
+      expect(s).not.toContain(name)
+    }
+    expect(s).toContain('id + enabled=true / false')
   })
 
   it('不再教模型去用未挂载的 read / todo / create_conversation', () => {
@@ -38,5 +48,16 @@ describe('buildAssistantInstructions', () => {
     expect(s).toContain('list_mcp_servers')
     expect(s).toContain('create_acp_agent')
     expect(s).toContain('probe_acp_models')
+  })
+
+  it('说明子智能体配置 CRUD、默认关闭、内置不可删除和生效范围', () => {
+    const s = buildAssistantInstructions()
+    for (const name of ['list_subagents', 'get_subagent', 'create_subagent', 'update_subagent', 'delete_subagent']) {
+      expect(s).toContain(name)
+    }
+    expect(s).toContain('子智能体默认不启用')
+    expect(s).toContain('不能删除')
+    expect(s).toContain('不会让当前助手获得派活工具')
+    expect(s).toContain('不会中止已经运行的子任务')
   })
 })

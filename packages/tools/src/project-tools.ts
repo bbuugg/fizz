@@ -1,5 +1,5 @@
 /**
- * 项目管理工具组:列出 / 创建 / 打开 / 删除项目(工作区)与 worktree、浏览磁盘目录。
+ * 项目管理工具组:列出 / 创建 / 删除项目(工作区)与 worktree、管理定时任务。
  *
  * 与 `tools.ts` 的工作区工具是两码事:那组绑定单个工作区根目录;这组操作的是
  * **项目清单本身**(跨工作区),所以不持 root,服务能力全部经 `deps` 注入 ——
@@ -15,8 +15,8 @@
  *
  * 哪些操作在 `confirm` 档下必弹（`needsConfirm: true`）：
  * - **整项目级操作**（根目录外的创建、删除、worktree 增删）；
- * - **定时任务的全部变更**（create / update / delete / setEnabled）与 `create_plugin` ——
- *   它们要么产出「以后会自动执行」的东西（到点无人值守跑 agent、插件下一轮起执行代码），
+ * - **定时任务的全部变更**（create / update / delete，启停也走 update）——
+ *   它们要么产出「以后会自动执行」的东西（到点无人值守跑 agent），
  *   要么能改掉 / 停掉已授权的自动执行，比建个目录危险得多（`list_task_triggers` 是只读，不拦）。
  */
 import { join, resolve } from 'node:path'
@@ -31,14 +31,6 @@ export type ProjectCreateInput =
   | { mode: 'existing'; path: string; name?: string }
   | { mode: 'new'; parentPath: string; name: string }
   | { mode: 'git'; gitUrl: string; parentPath: string; name?: string }
-
-/** 目录浏览结果(与 contracts 的 FsDirsResult 同形,收窄成工具侧需要的最小结构) */
-export interface ProjectDirsResult {
-  path: string
-  parent: string | null
-  roots: { name: string; path: string }[]
-  entries: { name: string; path: string }[]
-}
 
 /**
  * 变更类工具的闸门依赖（项目工具 / 模型配置工具共用，见 `guardMutation`）。
@@ -72,7 +64,6 @@ export interface ProjectToolsDeps extends MutationGuardDeps {
     ): Promise<AgentWorkspace>
     getDefaultProjectsRoot(): string
     isInsideProjectsRoot(path: string, root?: string): boolean
-    listDirs(path?: string): Promise<ProjectDirsResult>
   }
   /** 定时任务:创建 / 列出 / 改 / 删 / 启停(服务端实现见 lib/server/task-triggers.ts;模型绑定由注入方补) */
   triggers: {
@@ -81,11 +72,6 @@ export interface ProjectToolsDeps extends MutationGuardDeps {
     list(workspaceId?: string): TaskTriggerSummary[]
     update(input: TaskTriggerUpdateInput): Promise<TaskTriggerCreateResult>
     remove(id: string): void
-    setEnabled(id: string, enabled: boolean): TaskTriggerSummary
-  }
-  /** 插件:把结构化参数套模板生成的插件目录写进项目(服务端实现见 lib/server/plugin-create.ts) */
-  plugins: {
-    create(input: PluginCreateInput): Promise<PluginCreateResult>
   }
   domainApi: {
     listWorkspaces(): AgentWorkspace[]
@@ -183,25 +169,18 @@ export interface PluginCreateResult {
   source: string
 }
 
-/** 本组的工具名清单(前端动作解释器据此识别 open_project / create_project) */
+/** 本组当前向助手暴露的工具名清单。 */
 export const PROJECT_TOOLS = [
   'list_projects',
-  'list_dirs',
   'create_project',
-  'open_project',
   'remove_project',
   'create_worktree',
   'remove_worktree',
   'create_task_trigger',
   'list_task_triggers',
   'update_task_trigger',
-  'delete_task_trigger',
-  'set_task_trigger_enabled',
-  'create_plugin'
+  'delete_task_trigger'
 ] as const
-
-/** 插件工具名的合法形状:AI SDK 的工具名要 ASCII(中文名会被各家 API 拒),也不该带空格 */
-const TOOL_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/
 
 /** 由工具名推插件目录名(工具层写确认卡、服务端落盘都用它,免得两处各推一遍) */
 export function pluginDirName(toolName: string): string {
@@ -297,7 +276,7 @@ function rethrow(err: unknown): never {
   throw err instanceof Error ? err : new Error(String(err))
 }
 
-/** 构建项目管理工具集(普通会话经 extraTools 挂载;项目助手直接作为全部工具集) */
+/** 构建项目管理工具集（仅挂全局项目管理助手，不挂普通工作区 Agent）。 */
 export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
   return {
     list_projects: tool({
@@ -308,33 +287,6 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
       inputSchema: z.object({}),
       execute: async () => {
         return JSON.stringify(deps.domainApi.listWorkspaces(), null, 2)
-      }
-    }),
-
-    list_dirs: tool({
-      description: tr(
-        '浏览服务端磁盘目录(只列子目录),给「选择项目位置」用。path 缺省从用户主目录开始;roots 是 Windows 的盘符列表。返回绝对路径。',
-        'Browse server-side disk directories (subdirectories only), for choosing a project location. path defaults to the user home directory; roots lists Windows drives. Returns absolute paths.'
-      ),
-      inputSchema: z.object({
-        path: z.string().optional().describe(tr('要列出的目录绝对路径;缺省从用户主目录开始', 'Absolute path of the directory to list; defaults to the user home directory'))
-      }),
-      execute: async ({ path }) => {
-        try {
-          const r = await deps.projects.listDirs(path)
-          return JSON.stringify(
-            {
-              当前目录: r.path,
-              上级目录: r.parent,
-              ...(r.roots.length ? { 盘符: r.roots.map((x) => x.path) } : {}),
-              子目录: r.entries.map((e) => e.path)
-            },
-            null,
-            2
-          )
-        } catch (err) {
-          rethrow(err)
-        }
       }
     }),
 
@@ -354,7 +306,7 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
         try {
           let input: ProjectCreateInput
           if (mode === 'existing') {
-            if (!path?.trim()) return '缺少 path(mode=existing 需要项目目录的绝对路径),请用 list_dirs 浏览或向用户确认。'
+            if (!path?.trim()) return '缺少 path(mode=existing 需要项目目录的绝对路径),请用 shell 查看目录或向用户确认。'
             input = { mode, path: path.trim(), ...(name?.trim() ? { name: name.trim() } : {}) }
           } else if (mode === 'new') {
             if (!parentPath?.trim() || !name?.trim())
@@ -388,21 +340,6 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
         } catch (err) {
           rethrow(err)
         }
-      }
-    }),
-
-    open_project: tool({
-      description: tr(
-        '请求界面打开(切换到)某个项目。只上报意图不改服务端状态:界面收到结果后会自动切换工作区。项目 id 来自 list_projects。',
-        'Ask the UI to open (switch to) a project. This only reports intent and does not change server state; the UI switches the workspace after receiving the result. Project ids come from list_projects.'
-      ),
-      inputSchema: z.object({
-        workspaceId: z.string().describe(tr('项目 id(list_projects 返回的 id)', 'Project id (as returned by list_projects)'))
-      }),
-      execute: async ({ workspaceId }) => {
-        const workspace = deps.domainApi.getWorkspace(workspaceId)
-        if (!workspace) throw new Error(`项目不存在:${workspaceId}(用 list_projects 先拿清单)`)
-        return JSON.stringify({ ok: true, workspace, note: '界面将切换到该项目' })
       }
     }),
 
@@ -574,8 +511,8 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
 
     update_task_trigger: tool({
       description: tr(
-        '修改一个定时任务:可改 name(任务名)、prompt(需求原文)、cron / at(触发时间)、enabled(启用态)。**只传要改的字段,其余保持原样**;给了 cron 或 at 之一 = 把触发方式换成那种(两者互斥)。id 来自 list_task_triggers。修改前系统会弹确认卡。',
-        'Update a scheduled task: name, prompt, cron / at (schedule), enabled. **Pass only the fields to change; the rest stay as-is**; passing cron or at switches the trigger type (they are mutually exclusive). Ids come from list_task_triggers. A confirmation card is shown first.'
+        '修改或启停一个定时任务:可改 name(任务名)、prompt(需求原文)、cron / at(触发时间)、enabled(启用态)。仅传 id + enabled=true / false 即可启用 / 停用。**只传要改的字段,其余保持原样**;给了 cron 或 at 之一 = 把触发方式换成那种(两者互斥)。id 来自 list_task_triggers。修改遵循当前权限档,确认模式下会弹确认卡。',
+        'Update, enable, or disable a scheduled task: name, prompt, cron / at (schedule), enabled. Pass only id + enabled=true / false to enable / disable it. **Pass only the fields to change; the rest stay as-is**; passing cron or at switches the trigger type (they are mutually exclusive). Ids come from list_task_triggers. Changes follow the current permission mode; confirm mode shows a confirmation card.'
       ),
       inputSchema: z.object({
         id: z.string().describe(tr('定时任务 id(list_task_triggers 返回的 id)', 'Scheduled task id (as returned by list_task_triggers)')),
@@ -589,7 +526,7 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
           .number()
           .optional()
           .describe(tr('新的一次性触发时刻(毫秒时间戳,必须晚于现在);与 cron 互斥,给了就把触发方式换成 at', 'New one-off trigger time (epoch milliseconds, must be in the future); mutually exclusive with cron — supplying it switches the trigger type to at')),
-        enabled: z.boolean().optional().describe(tr('顺带启用 / 停用(缺省保持原状)', 'Also enable / disable (left unchanged by default)'))
+        enabled: z.boolean().optional().describe(tr('true=启用,false=停用;可单独修改此字段,缺省保持原状', 'true=enable, false=disable; may be changed on its own, unchanged if omitted'))
       }),
       execute: async ({ id, name, prompt, cron, at, enabled }, options) => {
         try {
@@ -647,109 +584,6 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
           if (refused) return refused
           deps.triggers.remove(id)
           return JSON.stringify({ ok: true, removed: trigger.name })
-        } catch (err) {
-          rethrow(err)
-        }
-      }
-    }),
-
-    set_task_trigger_enabled: tool({
-      description: tr(
-        '启用 / 停用一个定时任务。停用后不再触发;启用即恢复。id 来自 list_task_triggers。系统会弹确认卡。',
-        'Enable / disable a scheduled task. Disabled tasks stop firing; enabling resumes them. Ids come from list_task_triggers. A confirmation card is shown.'
-      ),
-      inputSchema: z.object({
-        id: z.string().describe(tr('定时任务 id(list_task_triggers 返回的 id)', 'Scheduled task id (as returned by list_task_triggers)')),
-        enabled: z.boolean().describe(tr('true = 启用,false = 停用', 'true = enable, false = disable'))
-      }),
-      execute: async ({ id, enabled }, options) => {
-        try {
-          const trigger = deps.triggers.list().find((t) => t.id === id)
-          if (!trigger) return `找不到定时任务 ${id}(用 list_task_triggers 拿最新清单)。`
-          const refused = await guardMutation(deps, {
-            needsConfirm: true,
-            denied: '定时任务未改动',
-            command: `${enabled ? '启用' : '停用'}定时任务「${trigger.name}」`,
-            toolCallId: options.toolCallId,
-            toolName: 'set_task_trigger_enabled'
-          })
-          if (refused) return refused
-          const saved = deps.triggers.setEnabled(id, enabled)
-          return JSON.stringify({ ok: true, ...saved })
-        } catch (err) {
-          rethrow(err)
-        }
-      }
-    }),
-
-    create_plugin: tool({
-      description: tr(
-        '给某个项目写一个插件(落点 <项目>/.fizz/plugins/<工具名>.ts),插件给 Agent **新增一个无参数工具** —— 之后每轮对话模型都能调用它。你只需给工具名 / 描述 / 行为脚本(execute 的函数体),服务端套模板生成合法插件并在落盘前真加载一遍(有问题当场报错)。插件**下一轮对话**生效,之后可以在「项目插件」弹窗里停用。创建前系统会弹确认卡。',
-        'Write a plugin for a project (at <project>/.fizz/plugins/<tool-name>.ts) that adds **one parameterless tool** to the agent, callable in later turns. Provide the tool name / description / behavior script (execute body); the server wraps it in a template, validates it by loading it before writing, and reports problems immediately. The plugin takes effect **next turn** and can be disabled later in the “Project plugins” dialog. A confirmation card is shown first.'
-      ),
-      inputSchema: z.object({
-        workspaceId: z.string().describe(tr('项目 id(list_projects 返回的 id)', 'Project id (as returned by list_projects)')),
-        name: z.string().describe(tr('插件展示名(可中文),如「每日站会纪要」', 'Plugin display name (may be Chinese), e.g. “Daily standup notes”')),
-        toolName: z
-          .string()
-          .describe(tr('注册给 Agent 的工具名:ASCII 字母开头,可含数字 / _ / -(如 weather_report);文件名由它推导', 'Tool name registered with the agent: starts with an ASCII letter, may contain digits / _ / - (e.g. weather_report); the file name derives from it')),
-        toolDescription: z
-          .string()
-          .describe(tr('工具描述,模型据此决定何时调用;写清这个工具做什么、返回什么', 'Tool description used by the model to decide when to call it; state what it does and what it returns')),
-        executeBody: z
-          .string()
-          .describe(
-            'execute 的函数体源码(不含外层壳,可用 await,能 require / import node 内置模块)。必须以 return 给出一段文字 —— 那是模型唯一能读到的东西'
-          ),
-        hint: z
-          .string()
-          .optional()
-          .describe(tr('可选:往系统提示词里补一句,说明什么时候该用这个工具(缺省不加)', 'Optional: a sentence appended to the system prompt explaining when to use this tool (omitted by default)')),
-        mutating: z
-          .boolean()
-          .optional()
-          .describe(tr('这个工具会不会改动东西(缺省 false);true 时在需要确认的会话里会走审批', 'Whether this tool mutates anything (default false); when true it goes through approval in conversations that require confirmation'))
-      }),
-      execute: async ({ workspaceId, name, toolName, toolDescription, executeBody, hint, mutating }, options) => {
-        try {
-          const workspace = deps.domainApi.getWorkspace(workspaceId)
-          if (!workspace) throw new Error(`项目不存在:${workspaceId}(用 list_projects 先拿清单)`)
-          const pluginName = name?.trim()
-          const tool = toolName?.trim()
-          const body = executeBody?.trim()
-          if (!pluginName) return '缺少 name(插件展示名)。'
-          if (!TOOL_NAME_RE.test(tool ?? '')) {
-            return `toolName 不合法:「${toolName ?? ''}」。要用 ASCII 字母开头、只含字母 / 数字 / _ / -(如 weather_report)。`
-          }
-          if (!toolDescription?.trim()) return '缺少 toolDescription(模型据此决定何时调用,不能省)。'
-          if (!body) return '缺少 executeBody(工具的行为脚本)。'
-          if (!/\breturn\b/.test(body)) {
-            return 'executeBody 里没有 return:工具的返回值是模型唯一能读到的内容,必须 return 一段文字。'
-          }
-          // 由 toolName 推文件名(ASCII,不必再让模型起一个名字)
-          const dirName = pluginDirName(tool!)
-          const refused = await guardMutation(deps, {
-            needsConfirm: true,
-            denied: '插件未创建',
-            command: `在项目「${workspace.name}」写一个插件 .fizz/plugins/${dirName}/(给 Agent 加工具 ${tool}),下一轮对话开始生效`,
-            toolCallId: options.toolCallId,
-            toolName: 'create_plugin'
-          })
-          if (refused) return refused
-          const created = await deps.plugins.create({
-            workspaceId,
-            name: pluginName,
-            toolName: tool!,
-            toolDescription: toolDescription.trim(),
-            executeBody: body,
-            ...(hint?.trim() ? { hint: hint.trim() } : {}),
-            ...(mutating !== undefined ? { mutating } : {})
-          })
-          return JSON.stringify({
-            ok: true,
-            ...created,
-            note: '下一轮对话开始时这个工具会挂上;可在「项目插件」弹窗里查看 / 停用'
-          })
         } catch (err) {
           rethrow(err)
         }

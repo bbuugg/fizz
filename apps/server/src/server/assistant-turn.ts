@@ -11,11 +11,11 @@
  *
  * ## 工具集按 `scope` 二选一（两组互斥，profile 在 `profiles/`）
  *
- * - `project`（缺省）：`profiles/project-assistant.ts` —— 项目 / 模型 / MCP / ACP 配置工具
+ * - `project`（缺省）：`profiles/project-assistant.ts` —— 项目 / 模型 / MCP / ACP / 子智能体配置工具
  *   加 `web_fetch` 与 `shell`。**不挂文件读写工具**：助手是跨项目的，没有唯一工作区根，
  *   `read` / `write` / `edit` / `glob` / `grep` / `todo` 都缺席；要看 / 改文件走 shell。
  *   全局配置工具也只在这一支里（它们改的是网关 / key / 模型清单、MCP server 清单、
- *   ACP agent 清单，不属于任何单个工作区）；
+ *   ACP agent 清单与子智能体配置，不属于任何单个工作区）；
  * - `terminal`：`profiles/terminal-assistant.ts` —— 绑定远端主机的文件工具与独立 SSH exec。
  *
  * 两套 profile 的产物都交给 `runAgent` 的同一条装配管线（审批壳 / 钩子 / 提示词渲染），
@@ -45,17 +45,16 @@ import { agentPrefs } from './prefs'
 import { createAssistantBackend, startAssistantCommand, waitAssistantCommand } from './ssh/assistant-backend'
 import { sftpService } from './ssh/sftp'
 import { errorPart, foldEventIntoParts } from './agent-parts'
-import { createProject, createWorktree, getDefaultProjectsRoot, isInsideProjectsRoot, listDirs, removeProject } from './projects'
+import { createProject, createWorktree, getDefaultProjectsRoot, isInsideProjectsRoot, removeProject } from './projects'
 import {
   createTaskTriggerFromTool,
   deleteTaskTriggerFromTool,
   listTaskTriggersForTool,
-  setTaskTriggerEnabledFromTool,
   updateTaskTriggerFromTool
 } from './task-triggers'
-import { createPluginFile } from './plugin-create'
 import { detectAcpAgents } from './acp-detect'
 import { acpProbeCwd } from './acp-probe'
+import { builtinSubagentViews } from './subagent-settings'
 import {
   createRun,
   emit,
@@ -303,8 +302,7 @@ async function startAssistantTurnReserved(
               removeProject,
               createWorktree,
               getDefaultProjectsRoot,
-              isInsideProjectsRoot,
-              listDirs
+              isInsideProjectsRoot
             },
             domainApi: {
               listWorkspaces: () => domain.listWorkspaces(),
@@ -316,10 +314,8 @@ async function startAssistantTurnReserved(
               create: (input) => Promise.resolve(createTaskTriggerFromTool(input, effectiveTarget)),
               list: (workspaceId) => listTaskTriggersForTool(workspaceId),
               update: (input) => Promise.resolve(updateTaskTriggerFromTool(input)),
-              remove: (id) => deleteTaskTriggerFromTool(id),
-              setEnabled: (id, enabled) => setTaskTriggerEnabledFromTool(id, enabled)
+              remove: (id) => deleteTaskTriggerFromTool(id)
             },
-            plugins: { create: createPluginFile },
             models: {
               list: () => domain.listModels(),
               save: (input) => domain.saveModel(input),
@@ -350,6 +346,12 @@ async function startAssistantTurnReserved(
                 })
                 return result.options
               }
+            },
+            subagents: {
+              get: () => domain.getSubagentSettings(),
+              save: (patch) => domain.saveSubagentSettings(patch),
+              builtins: builtinSubagentViews,
+              listModels: () => domain.listModels()
             },
             listWorkspaces: () => domain.listWorkspaces(),
             defaultProjectsRoot: getDefaultProjectsRoot(),
