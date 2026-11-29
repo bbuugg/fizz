@@ -3,7 +3,9 @@
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
 import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
-import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
+import type { AgentChatMessage } from "@fizz/contracts/types";
+import { applyEvent } from "@fizz/agent-kit/shared/lib/parts";
+import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
@@ -12,7 +14,14 @@ export function createConversationManageActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "selectWorkspace" | "newConversation" | "deleteConversation" | "clearConversation" | "deleteMessage" | "deleteMessagesFrom" | "resendMessage"
+  | "selectWorkspace"
+  | "newConversation"
+  | "deleteConversation"
+  | "clearConversation"
+  | "compactConversation"
+  | "deleteMessage"
+  | "deleteMessagesFrom"
+  | "resendMessage"
 > {
   const { set, get, api, readSlice, writeSlice, dropSlice, preferredTarget, guardTarget, removeMessages, resolveConvId, isFocus } = ctx;
 
@@ -126,6 +135,9 @@ export function createConversationManageActions(
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
         };
+        // 刚创建的会话没有历史，空现场已经就绪。先建立现场再暴露到清单 / 标签，
+        // 否则标签对齐会把它当成首次打开的旧会话，发送前就亮骨架并重启 ACP 回放。
+        writeSlice(created.id, (s) => s);
         set((state) => ({
           conversations: [createdWithSettings, ...state.conversations],
         }));
@@ -203,6 +215,62 @@ export function createConversationManageActions(
         if (get().slices[id]) writeSlice(id, (s) => ({ ...s, messages: [] }));
       } catch (err) {
         get().setError(errorMessage(err));
+      }
+    },
+    compactConversation: async (scope) => {
+      const conversationId = resolveConvId(scope);
+      if (!conversationId) return;
+      // 这一会话正在回复 / 跑任务：压缩会读写同一份历史，等它结束再说
+      if (readSlice(conversationId).streaming || get().runningConversations[conversationId])
+        return;
+      const api = get().getApi();
+      if (!api) return;
+
+      // 占位消息由客户端定 id、服务端沿用：收尾拉权威历史时不会重挂载
+      const assistantId = nextLocalId("a");
+      const placeholder: AgentChatMessage = {
+        id: assistantId,
+        role: "assistant",
+        createdAt: Date.now(),
+        parts: [],
+      };
+      writeSlice(conversationId, (s) => ({
+        ...s,
+        messages: [...s.messages, placeholder],
+        streaming: true,
+      }));
+      try {
+        await api.streamCompact(conversationId, assistantId, (frame) => {
+          const event = frame.type === "event" ? frame.event : undefined;
+          if (!event) return;
+          writeSlice(conversationId, (s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    parts: applyEvent(m.parts, event),
+                    // context-usage 是唯一不由 applyEvent 处理的帧（见 run-loop 的
+                    // handleFrame）：手动压缩没有步骤边界，必须在这里亲手写上圆环快照
+                    ...(event.type === "context-usage"
+                      ? {
+                          contextUsage: {
+                            used: event.used,
+                            size: event.size,
+                            ...(event.base !== undefined ? { base: event.base } : {}),
+                          },
+                        }
+                      : {}),
+                  }
+                : m,
+            ),
+          }));
+        });
+      } catch (err) {
+        get().setError(errorMessage(err));
+      } finally {
+        writeSlice(conversationId, (s) => ({ ...s, streaming: false }));
+        await get().reloadConversation(conversationId);
       }
     },
     deleteMessage: async (messageId, scope) => {

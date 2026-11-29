@@ -109,7 +109,11 @@ import {
   useFilesPaneWidth
 } from '@fizz/agent-kit/shared/lib/files-pane-width'
 import { setLineNumbers, setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
-import { previewKindOf, isPreviewable, isEditable, isMediaKind, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, isPreviewable, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
+import {
+  type FilesSource,
+  workspaceSource
+} from '@fizz/agent-kit/features/files/files-source'
 import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
 import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
@@ -135,6 +139,7 @@ import {
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
+import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 // 只有要区分「409 = 同名冲突」这一种错误，才需要摸到 api 层的错误类型
 import { ApiError } from '@fizz/agent-client/api'
@@ -196,259 +201,6 @@ function isBlankAreaTarget(target: EventTarget | null, container: EventTarget | 
   return el === container || el.dataset.fsBlank !== undefined
 }
 
-/**
- * 文件面板的**数据来源**抽象。
- *
- * 两处用同一种「文件树 + 预览 / 编辑」交互，但数据在完全不同的地方：
- * - **工作区**（Agent 会话）：服务端 `/api/workspaces/:id/files`，真源是跑 Agent 那台机器；
- * - **流程节点容器**：服务端反向代理到容器 bridge，真源是容器里的 `/workspace`。
- *
- * 与其复制一份面板，不如把「取目录 / 读文件 / 写文件 / 取媒体 URL」这四件事抽成接口 ——
- * 面板本身（树、懒加载、Monaco、预览、Ctrl+S）两种场景一字不改地复用。
- * 后加的「下载 / 在文件管理器中定位」同样走这个接口，且**各自按能力显隐**：容器
- * 工作台只实现 `download`（文件在镜像里，本机定位不到），桌面端的工作区两个都有，
- * web 宿主只有 `download`。
- */
-export interface FilesSource {
-  /** 根目录显示名（工作区名 / 容器工作区） */
-  rootLabel: string
-  /**
-   * 列一个目录。
-   *
-   * `includeIgnored`：**只有工作区来源认它** —— 打开后连命中忽略规则的条目一起返回
-   * （条目带 `ignored: true`，见「显示被忽略」开关）。容器 / 外部来源列的就是原样，
-   * 多出来的这个参数对它们是空操作。
-   *
-   * 返回值是 `{ entries, truncated }` 而不是裸数组：`truncated` 表示「服务端因条目过多
-   * 没列全」，界面得把它说出来（否则用户只会以为文件不见了）。
-   */
-  list(dir: string, includeIgnored?: boolean): Promise<FsListResult>
-  /** 媒体文件的**可播放 URL**（图片 / 视频 / 音频预览用） */
-  mediaUrl(path: string): Promise<string>
-  read(path: string): Promise<{ content?: string; binary?: boolean; size?: number } | null>
-  /** 写文件；返回错误文本，null = 成功 */
-  write(path: string, content: string): Promise<string | null>
-  /** 删除文件或目录（递归）；返回错误文本，null = 成功。不支持时返回 '不支持' */
-  delete?(path: string): Promise<string | null>
-  /** 复制文件或目录到指定父目录；返回错误文本，null = 成功。不支持时返回 '不支持' */
-  copy?(path: string, dest: string): Promise<string | null>
-  /** 移动 / 重命名文件或目录到指定父目录；返回错误文本，null = 成功。不支持时返回 '不支持'。
-   * 传 `name` = 重命名（只换最后一段，父目录仍是 `dest`） */
-  move?(path: string, dest: string, name?: string): Promise<string | null>
-  /** 在某个目录下新建文件夹；返回错误文本，null = 成功。不支持时返回 '不支持' */
-  mkdir?(dir: string, name: string): Promise<string | null>
-  /** 在某个目录下新建（空）文件；返回错误文本，null = 成功。不支持时返回 '不支持' */
-  createFile?(dir: string, name: string): Promise<string | null>
-  /**
-   * 把**本机选中的文件**上传到某个目录。
-   *
-   * 返回形状与其它方法不同（要能区分「同名冲突」与真失败）：冲突时调用方弹确认框，
-   * 用户点头再带 `overwrite` 重传一次 —— 绝不静默盖掉同名文件。
-   *
-   * 只有 **web 宿主的工作区来源**实现它：desktop 的文件本机就够得着（要搬直接拖资源
-   * 管理器），容器来源的文件在容器里、走的是另一套桥。没实现 = 面板不渲染上传入口。
-   */
-  upload?(
-    dir: string,
-    file: File,
-    overwrite?: boolean
-  ): Promise<{ ok: true } | { ok: false; conflict?: boolean; error: string }>
-  /**
-   * 把文件**下载到本机**（浏览器另存为）。返回错误文本，null = 已触发下载。
-   *
-   * 工作区来源走带鉴权的 `/media`；容器来源是同源 raw 直链。
-   * 桌面宿主能定位时面板只用定位、不显示下载（同一槽位二选一），那时本方法不会被调用。
-   */
-  download?(path: string, fileName: string): Promise<string | null>
-  /**
-   * 把**文件夹**打包下载到本机（服务端打 zip）。返回错误文本，null = 已触发下载。
-   *
-   * 只有工作区来源提供（服务端能把这台机器上的目录打成 zip）；容器来源的文件在镜像里，
-   * 其 raw 直链只认单个文件，所以不提供 —— 没提供 = 面板不给文件夹渲染「下载」入口。
-   * 与单文件「下载」同一条显隐判据（`canDownload`）：desktop 宿主下文件本机就够得着，
-   * 不需要下载按钮，这里也不会露出来。
-   */
-  downloadDir?(path: string, fileName: string): Promise<string | null>
-  /**
-   * 在**本机**文件管理器里显示（选中）这个文件。只有「本机就够得着这些文件」的来源提供 ——
-   * 桌面端的工作区（后端跑在这台机器上）。容器来源刻意不提供：文件在镜像里，本机定位不到；
-   * web 宿主也没有这个方法。没提供 = 面板不渲染这个入口（不要给一个必然失败的按钮）。
-   *
-   * ⚠️ **声明了 ≠ 这个宿主能干这事**：`workspaceSource` 无条件赋值本方法（它要负责
-   * 「相对路径 → 宿主机绝对路径」的拼接，只有工作区来源知道 `ws.path`），面板另有一道
-   * `!!getAgentHostOrNull()?.revealInFileManager` 的判据 —— 少了它 web 下也会露出定位按钮，
-   * 而下载按钮被"同一槽位二选一"顶掉，正好反了。
-   */
-  revealInFileManager?(path: string): Promise<string | null>
-  /**
-   * 在**本机**文件管理器里**打开这个目录**（进入它，而不是在父目录里选中它）。
-   *
-   * 与 `revealInFileManager` 平行的第二条出口：那个负责「文件」，这个负责「目录」——
-   * 文件夹右键、文件树空白处（= 根目录）都用它。同样只有「本机就够得着这些文件」的来源
-   * 提供，面板另有一道 `!!getAgentHostOrNull()?.openFileManagerAt` 的判据（见 `canOpenInFileManager`）。
-   */
-  openInFileManager?(path: string): Promise<string | null>
-  /**
-   * 把树里的**相对路径**换成这个来源所在机器上的**绝对路径**（右键菜单「复制绝对路径」用）。
-   *
-   * ⚠️ 与 `revealInFileManager` 是两码事：定位要求「本机就够得着这些文件」，复制绝对路径
-   * 只要求「知道根目录」，所以 web 工作区来源也有 —— 那条路径在**跑 server 的那台机器**上
-   * 是真实存在的（容器来源则是容器里的 `/workspace/...`），用户常拿它去终端 / 别的工具里用。
-   *
-   * 返回 `null` = 根目录此刻未知（工作区还没加载完 / 已被删）—— 面板会在点击时给出提示，
-   * 而不是往剪贴板里塞一条拼错的路径。
-   */
-  absolutePath?(path: string): string | null
-}
-
-/**
- * 把工作区数据（`AgentApp`）适配成 `FilesSource`。
- *
- * `app.writeWorkspaceFile` 的返回形状与其它三个不同（错误在返回值里而不是抛异常），
- * 这里把它拉平到统一约定。
- *
- * ⚠️ **所有会改文件的出口都从这里过一遍**（保存 / 复制 / 剪切移动 / 删除 / 新建文件 /
- * 新建文件夹），成功后统一 `notifyWorkspaceFsChanged`。git 面板的改动列表靠它刷新
- * （见 `lib/fs-changed.ts`）—— 少挂一个，那个操作造成的 git 改动就得以「手动点刷新」
- * 才看得见。加新���写操作时**先在这里包一层**，别直接调 `app.*`。
- */
-function workspaceSource(getApp: () => AgentApp | undefined, workspaceId: string): FilesSource {
-  /** 包一层「成功后喊一声文件变了」；返回形状不变（错误文本 / null = 成功） */
-  const notifying = (kind: string, run: () => Promise<string | null>): Promise<string | null> =>
-    run().then((err) => {
-      if (err === null) notifyWorkspaceFsChanged(workspaceId, kind)
-      return err
-    })
-
-  /**
-   * 相对路径 → 宿主机绝对路径（定位 / 打开目录 / 复制绝对路径共用）。
-   *
-   * 分隔符**跟着根走**：根是 `C:\a\b` 就用 `\`，是 `/home/x` 就用 `/`。
-   * 以前一律用 `/` 拼，Windows 下会拼出 `C:\Users\x\.fizz-server\conversations\<id>/conf`
-   * 这种**混合形态** —— 复制到终端里难看，喂给资源管理器更糟（它认不出来时不报错，
-   * 直接开「文档」，见 `apps/desktop/src/main/opener.ts` 的 `toNativePath`）。
-   *
-   * 每次调用现查工作区（而不是闭包捕获）：来源对象在挂载时建好，那会儿工作区可能还没加载完。
-   */
-  const absolutePathOf = (path: string): string | null => {
-    const root = getApp()?.workspaces.find((w) => w.id === workspaceId)?.path
-    if (!root) return null
-    const base = root.replace(/[\\/]+$/, '')
-    const tail = path.replace(/^[\\/]+/, '')
-    if (!tail) return base
-    const sep = base.includes('\\') || /^[A-Za-z]:/.test(base) ? '\\' : '/'
-    const head = sep === '\\' ? base.replace(/\//g, '\\') : base
-    return `${head}${sep}${tail.replace(/[\\/]/g, sep)}`
-  }
-
-  return {
-    rootLabel: getApp()?.workspaces.find((w) => w.id === workspaceId)?.name ?? '',
-    // 只有这个来源支持「连被忽略的一起列」—— 忽略规则是工作区列表接口自己施加的
-    list: (dir, includeIgnored) =>
-      getApp()?.listWorkspaceFiles(workspaceId, dir, includeIgnored) ??
-      Promise.resolve<FsListResult>({ entries: [] }),
-    mediaUrl: async (path) => (await getApp()?.fetchWorkspaceMedia(workspaceId, path)) ?? '',
-    read: (path) => getApp()?.readWorkspaceFile(workspaceId, path) ?? Promise.resolve(null),
-    write: (path, content) =>
-      notifying('write', () =>
-        getApp()?.writeWorkspaceFile(workspaceId, path, content) ?? Promise.resolve(t('未连接'))
-      ),
-    // 约定：null = 成功，字符串 = 错误文本。`notifying` 原样返回内层结果，成功的 null
-    // 不能再被 `?? '未连接'` 兜成假错误 —— 否则删成功了也要报「未连接」。
-    delete: (path) =>
-      notifying('delete', async () => {
-        const r = await getApp()?.deleteWorkspaceFile(workspaceId, path)
-        if (!r) return t('未连接')
-        return r.ok ? null : r.error
-      }),
-    copy: (path, dest) =>
-      notifying('copy', async () => {
-        const r = await getApp()?.copyWorkspaceFile(workspaceId, path, dest)
-        if (!r) return t('未连接')
-        return r.ok ? null : r.error
-      }),
-    move: (path, dest, name) =>
-      notifying('move', async () => {
-        const r = await getApp()?.moveWorkspaceFile(workspaceId, path, dest, name)
-        if (!r) return t('未连接')
-        return r.ok ? null : r.error
-      }),
-    mkdir: async (dir, name) =>
-      notifying('mkdir', async () => {
-        const app = getApp()
-        if (!app?.api) return t('未连接')
-        // 工作区相对路径直接交给服务端：远端工作区由后端拼远端根，前端不碰路径拼接
-        // （以前拼 `ws.path` 走的是「宿主机绝对路径」那条接口，远端工作区根本建不了）
-        return app.createWorkspaceDir(workspaceId, dir, name)
-      }),
-    // 新建文件 = 写一个空内容的文件（写接口本身就是 create-or-overwrite）
-    createFile: (dir, name) =>
-      notifying('create', () =>
-        getApp()?.writeWorkspaceFile(workspaceId, dir ? `${dir}/${name}` : name, '') ??
-        Promise.resolve(t('未连接'))
-      ),
-    /**
-     * 上传本机文件到工作区目录（web 文件面板的上传入口）。
-     *
-     * 走 `app.api.uploadWorkspaceFile`（JSON + base64 → 服务端按**字节**落盘）：**不能**
-     * 塞进上面的 `write` —— 那条路是 UTF-8 文本，图片 / 压缩包会被写坏。
-     *
-     * 这里不用 `notifying`：它只认「错误文本 | null」，而 409 是「同名文件已存在」这种
-     * **问过用户就能继续**的结果，不是一句错误文案。成功时手动喊一声 `notifyWorkspaceFsChanged`。
-     */
-    upload: async (dir, file, overwrite) => {
-      const app = getApp()
-      if (!app?.api) return { ok: false, error: t('未连接') }
-      const path = dir ? `${dir}/${file.name}` : file.name
-      try {
-        await app.api.uploadWorkspaceFile(workspaceId, path, file, overwrite ?? false)
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          return { ok: false, conflict: true, error: err.message }
-        }
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-      notifyWorkspaceFsChanged(workspaceId, 'upload')
-      return { ok: true }
-    },
-    // 只读动作：不写文件，不必 notifyWorkspaceFsChanged
-    download: (path, fileName) =>
-      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName) ?? Promise.resolve(t('未连接')),
-    // 文件夹下载：同一套出口，多带一个 isDir，服务端会把它打成 zip 再吐出来
-    downloadDir: (path, fileName) =>
-      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName, true) ??
-      Promise.resolve(t('未连接')),
-    /**
-     * 在系统文件管理器里定位。本来源永远赋值它：这里要负责「相对路径 → 宿主机绝对路径」
-     * 的拼接，而只有工作区来源知道 `ws.path`。
-     *
-     * **能不能调由面板另外判**（`!!getAgentHostOrNull()?.revealInFileManager`）—— web 宿主
-     * 没实现这个方法，按钮压根不会露出来，走到这里说明宿主支持、只是路径没解析对。
-     */
-    revealInFileManager: async (path) => {
-      const reveal = getAgentHostOrNull()?.revealInFileManager
-      if (!reveal) return t('当前环境不支持在文件管理器中定位')
-      const abs = absolutePathOf(path)
-      if (abs === null) return t('工作区目录未知')
-      const r = await reveal(abs)
-      return r.ok ? null : (r.error ?? t('打开文件管理器失败'))
-    },
-    /**
-     * 在文件管理器里**打开目录**（文件夹右键 / 文件树空白处 = 根目录）。与上面共用同一份
-     * 「相对路径 → 绝对路径」拼接；Windows 的 explorer 认带尾斜杠的目录路径，还是顺手去掉。
-     */
-    openInFileManager: async (path) => {
-      const open = getAgentHostOrNull()?.openFileManagerAt
-      if (!open) return t('当前环境不支持在文件管理器中打开')
-      const abs = absolutePathOf(path)
-      if (abs === null) return t('工作区目录未知')
-      const r = await open(abs.replace(/[\\/]+$/, ''))
-      return r.ok ? null : (r.error ?? t('打开文件管理器失败'))
-    },
-    // 「复制绝对路径」：与定位共用同一份拼接（见上），只是不要求宿主机够得着
-    absolutePath: absolutePathOf
-  }
-}
 
 export function FilesPanel({
   app,
@@ -456,10 +208,7 @@ export function FilesPanel({
   panelKey,
   source,
   visible = true,
-  mode = 'files',
-  onModeChange,
-  gitMounted = false,
-  onGitChanges
+  onOpenFile
 }: {
   app?: AgentApp
   /** 这个面板固定服务的工作区（按会话各挂一套：面板常驻，工作区不会中途变化） */
@@ -484,12 +233,21 @@ export function FilesPanel({
    */
   visible?: boolean
   /** Embedded workspaces can switch the tree column between files and Git while sharing this preview area. */
-  mode?: 'files' | 'git'
-  onModeChange?: (mode: 'files' | 'git') => void
-  /** Keep the Git state component mounted after its first use so drafts and branch/history state survive mode switches. */
-  gitMounted?: boolean
-  onGitChanges?: (info: { count: number; truncated: boolean; branch: string | null } | null) => void
+  /** 树里点开文件：由宿主负责（现在直接 openFileTabOf，它内部会切到新标签） */
+  onOpenFile?: () => void
 }) {
+  const { openFileTabOf, remapFileTabsOf, closeFilesOf, panelOf } = useAppContext()
+
+  /** 当前打开的文件路径（从面板现场按 sideTab 推导），用于树高亮 */
+  const activePath = (() => {
+    const panel = panelKey ? panelOf(panelKey) : undefined
+    if (!panel?.sideTab) return null
+    const tab = panel.fileTabs.find((t) =>
+      `file:${t.id}` === panel.sideTab || `diff:${t.id}` === panel.sideTab
+    )
+    return tab?.path ?? null
+  })()
+
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
 
   /**
@@ -964,12 +722,6 @@ export function FilesPanel({
     setPane('file')
   }
 
-  const changeMode = (next: 'files' | 'git'): void => {
-    // 窄容器单栏布局切换左侧模式时，回到对应列表；共享预览区继续保留已打开的标签。
-    setPane('tree')
-    onModeChange?.(next)
-  }
-
   /**
    * 数据来源：显式传的 `source` 优先，否则用 `app` + `workspaceId` 造一个。
    *
@@ -1204,24 +956,10 @@ export function FilesPanel({
    * ⚠️ **必须放在上面那个「切来源重来」的 effect 之后**：换工作区那一帧两者会同时触发，
    * 顺序反了的话先开的标签会立刻被重置清空 —— 用户点了文档却什么都没打开。
    */
-  useEffect(() => {
-    if (!fsSource || !matchesOpenFileRequest(openRequest, panelKey, workspaceId)) return
-    consumeOpenFileRequest(openRequest.nonce)
-    // 单栏形态：文档入口点进来，就该直接落在文件那一屏（返回键即回树）。
-    // ⚠️ 不能按 `singlePane` 判：面板可能**这一帧才挂出来**（手机 / 窄容器下面板第一次
-    // 展开），那时容器宽度还是 0，`singlePane` 为 false —— 请求处理完、宽度量出来了，
-    // 却已经没人再把页翻过去，用户看到的是文件树（「面板开了、文件没开」）。
-    // 两栏形态下 `pane` 不参与排版，无脑置位没有副作用。
-    setPane('file')
-    const segments = openRequest.path.split(/[\\/]/)
-    void doOpen({
-      name: segments[segments.length - 1] || openRequest.path,
-      path: openRequest.path,
-      type: 'file'
-    })
-    // `doOpen` 每次渲染都是新函数，进依赖等于每帧重跑一遍；「有没有变化」由请求的 nonce 表达
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openRequest, fsSource, workspaceId, panelKey])
+  /**
+   * 外部「打开这个文件」的请求现在由 Provider 的 openFileTabOf 处理，
+   * 树侧不再认领 —— 否则分屏 / 多标签下两颗标签会抢同一个请求，文件开错地方。
+   */
 
   const toggleDir = (dir: string): void => {
     const state = dirs[dir]
@@ -1395,6 +1133,9 @@ export function FilesPanel({
       return path
     }
     // 右侧已打开的标签跟着到新位置（含「它就开在被移动的目录里」的情况）
+    if (panelKey) {
+      for (const { from, to } of done) remapFileTabsOf(panelKey, from, to)
+    }
     remapPaths(remap)
     // 选中的路径全变了，整体清掉（键盘下一轮操作从头开始）
     setSelection([])
@@ -1485,8 +1226,8 @@ export function FilesPanel({
       const wasDeleted = (path: string): boolean =>
         deleted.some((d) => path === d.path || path.startsWith(`${d.path}/`))
       // 指向被删路径（含其子孙）的标签全部关掉（不只是当前标签）
-      const doomed = tabs.filter((t) => wasDeleted(t.path)).map((t) => t.path)
-      if (doomed.length > 0) closeTabs(doomed)
+      const doomed = deleted.map((d) => d.path)
+      if (doomed.length > 0 && panelKey) closeFilesOf(panelKey, doomed)
       // 选中项里被删掉的剔除（保留其余），否则 Delete / Ctrl+C 会打向已不存在的路径
       setSelection((prev) => prev.filter((e) => !wasDeleted(e.path)))
       if (anchorPathRef.current && wasDeleted(anchorPathRef.current)) anchorPathRef.current = null
@@ -1556,7 +1297,7 @@ export function FilesPanel({
       // 只开第一个：多选时把右侧塞满标签反而更烦
       if (files.length === 1) {
         const name = files[0].name
-        void doOpen({ name, path: dir ? `${dir}/${name}` : name, type: 'file' })
+        if (panelKey && workspaceId) openFileTabOf(panelKey, dir ? `${dir}/${name}` : name)
       }
     }
     if (failed.length > 0) toast.error(t('上传失败：{errors}', { errors: failed.join(t('；')) }))
@@ -1614,9 +1355,7 @@ export function FilesPanel({
         toast.success(t('已重命名为「{name}」', { name }))
         // 已打开的标签跟着到新路径（含「它就开在被重命名目录里」的情况）
         const newPath = parent ? `${parent}/${name}` : name
-        remapPaths((p) =>
-          p === path ? newPath : p.startsWith(`${path}/`) ? newPath + p.slice(path.length) : p
-        )
+        if (panelKey) remapFileTabsOf(panelKey, path, newPath)
         // 旧路径（含子孙）的目录缓存作废，免得再展开时看到上一份内容
         setDirs((d) => {
           const next: Record<string, DirState> = {}
@@ -1662,7 +1401,9 @@ export function FilesPanel({
       toast.success(t('已新建{label}', { label }))
       refresh()
       // 新建文件：顺手把它在右侧打开，用户可以直接开始写
-      if (kind === 'file') void doOpen({ name, path: dir ? `${dir}/${name}` : name, type: 'file' })
+      if (kind === 'file' && panelKey && workspaceId) {
+        openFileTabOf(panelKey, dir ? `${dir}/${name}` : name)
+      }
     } finally {
       setNameBusy(false)
     }
@@ -1742,10 +1483,16 @@ export function FilesPanel({
       toggleDir(entry.path)
       return
     }
-    void doOpen(entry)
-    // 单栏形态：点文件就翻到内容那一屏。**目录不翻** —— 否则点开一个目录就被踢出树，
-    // 想连着看两层目录得反复点返回；`Ctrl/Shift` 那两条分支在上面已经 return，也不翻
-    if (singlePane) setPane('file')
+    // 文件内容由 Provider 开成一颗独立标签（同 path 复用），不在这里读文件。
+    // binary 在这条入口就地拦下并提示（open-file 那条入口也有一份同款拦截）。
+    if (!canOpenInPreview(previewKindOf(entry.name))) {
+      toast.info(t('该文件类型不支持预览，请用本机应用打开'))
+      return
+    }
+    if (panelKey && workspaceId) {
+      openFileTabOf(panelKey, entry.path)
+      onOpenFile?.()
+    }
   }
 
   /** 一次操作要作用的条目：右键那一行在多选里 → 整批；否则只有它自己 */
@@ -2114,7 +1861,7 @@ export function FilesPanel({
         name={entry.name}
         isDir={isDir}
         open={open}
-        active={entry.path === activeId}
+        active={entry.path === activePath}
         selected={selection.some((s) => s.path === entry.path)}
         ignored={entry.ignored}
         cut={cut}
@@ -2498,82 +2245,13 @@ export function FilesPanel({
     if (diff) ordered.push({ type: 'diff', key, tab: diff })
     return ordered
   }, [])
-  const gitAvailable = !!app && !!workspaceId && !!panelKey && !source && !!onModeChange
 
-  return (
-    <SplitFrame
-      split={split}
-      containerRef={containerRef}
-      onKeyDownCapture={handleKeyDown}
-      onLayoutChanged={handlePaneLayoutChanged}
-    >
-      {/* 左：文件树。宽度可拖（存 localStorage，双击分隔线恢复默认）；没拖过时按容器宽度给。
-          单栏形态（`singlePane`：容器窄于 `FILES_SINGLE_PANE_BELOW_WIDTH`）不给宽度：
-          它自己整屏，点开文件后整块让给内容区。
-          藏用的是 `hidden`（display:none）而不是卸载 —— 目录展开态、选中集、剪贴板都留在内存里，
-          从文件退回来还是原来那棵树（`cn` 走 tailwind-merge，`hidden` 会顶掉 `flex`）。
-          两栏形态下这些都不需要：宽度交给 Group 的布局，分隔线交给 `ResizableHandle`。 */}
-      <PaneShell
-        split={split}
-        panel={{
-          defaultSize: treePaneWidth,
-          minSize: FILES_PANE_MIN_WIDTH,
-          maxSize: paneMaxWidth,
-          panelRef: treePanelRef,
-          /* 窗口 / 侧栏变宽时文件树保持像素宽、编辑区吃剩下的（IDE 那一套） */
-          groupResizeBehavior: 'preserve-pixel-size'
-        }}
-        className={
-          split
-            ? 'flex min-h-0 min-w-0 flex-col'
-            : cn(
-                'flex min-h-0 min-w-0 flex-col',
-                singlePane ? 'flex-1' : 'shrink-0 border-r border-border/70',
-                singlePane && filePaneShown && 'hidden'
-              )
-        }
-        style={split ? { overflow: 'hidden' } : singlePane ? undefined : { width: treePaneWidth }}
-      >
-        {gitAvailable && (
-          <div className="flex h-9 shrink-0 items-center px-2">
-            <Segmented
-              ariaLabel={t('文件与源码管理')}
-              options={[
-                {
-                  value: 'files',
-                  title: t('文件'),
-                  label: (
-                    <>
-                      <Files className="size-3.5" />
-                      {t('文件')}
-                    </>
-                  )
-                },
-                {
-                  value: 'git',
-                  title: t('源码管理'),
-                  label: (
-                    <>
-                      <GitBranch className="size-3.5" />
-                      {t('源码管理')}
-                    </>
-                  )
-                }
-              ]}
-              value={mode}
-              onChange={changeMode}
-              size="sm"
-              fullWidth
-            />
-          </div>
-        )}
-        {mode === 'files' && (
-          <div
-            className={cn(
-              'flex shrink-0 items-center justify-between gap-2 px-2',
-              gitAvailable ? 'h-8' : 'h-9'
-            )}
-          >
+return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex h-full min-h-0 min-w-0 flex-col">
+        <div
+          className="flex h-9 shrink-0 items-center justify-between gap-2 px-2"
+        >
             <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
               {rootLabel}
             </span>
@@ -2655,271 +2333,17 @@ export function FilesPanel({
             </IconTip>
             </div>
           </div>
-        )}
         {/* 树的快捷键挂在列表这一层（不是整个面板）：右 Monaco 的文本编辑快捷键不能被吞掉。
             桌面端整块再套一层 ContextMenu：右击空白处弹「粘贴 / 复制当前路径 / 新建 / 上传 / 刷新」 */}
-        {mode === 'files' && (isMobile ? (
+        {isMobile ? (
           treeList
         ) : (
           <ContextMenu>
             <ContextMenuTrigger asChild>{treeList}</ContextMenuTrigger>
             <ContextMenuContent className="w-48">{blankMenuItems}</ContextMenuContent>
           </ContextMenu>
-        ))}
-        {gitMounted && app && workspaceId && panelKey && (
-          <div className={cn('flex min-h-0 flex-1 flex-col', mode !== 'git' && 'hidden')}>
-            <GitPanel
-              app={app}
-              workspaceId={workspaceId}
-              visible={visible && mode === 'git'}
-              tabKey={panelKey}
-              onChanges={onGitChanges}
-              onOpenDiff={openGitDiff}
-              onOpenCommitDiff={openCommitDiff}
-              onDiffsRefresh={refreshOpenGitDiffs}
-            />
-          </div>
         )}
-      </PaneShell>
-
-      {/* 文件树 / 编辑区之间的拖拽条。双击 = 恢复按容器算的默认宽度。
-          单栏形态没有「两栏之间」可言，整块不给：那时两个区域先后整屏，
-          留一条拖不动的抓手只会让人以为能把树拉窄一点（`maxFilesPaneWidth` 在窄容器下
-          可拖范围本来就被夹到很小，手感和没反应差不多）。
-          `bg-border/70`：库默认是一条常驻实线，原来那条只在悬停 / 拖拽时加深，保持原样；
-          `after:w-2` 把抓取热区从 4px 放到 8px（与改造前的 `ResizeHandle` 一致）。 */}
-      {split && (
-        <ResizableHandle
-          /* 库自带的双击复位会回到 `defaultSize`（= 记忆的宽度），这里要的是「回到按容器算的默认宽」 */
-          disableDoubleClick
-          onDoubleClick={resetTreePaneWidth}
-          className="bg-border/70 after:w-2 hover:bg-border data-[separator=active]:bg-border"
-        />
-      )}
-
-      {/* 右：预览 / 编辑区（`min-w-0` + `flex-1`：桌面端挨着树；单栏形态下自己整屏） */}
-      <PaneShell
-        split={split}
-        className={
-          split
-            ? 'flex min-h-0 min-w-0 flex-col'
-            : cn('flex min-h-0 min-w-0 flex-1 flex-col', singlePane && !filePaneShown && 'hidden')
-        }
-        style={split ? { overflow: 'hidden' } : undefined}
-      >
-        {/* 标签条：每个打开的文件一颗标签，用的是**共享的 `PanelTab`**（与主区域 ViewPanel
-            同一套：同一个高度 / 圆角 / hover 浮现的关闭 ×）。未保存的文件在图标角上叠一个黄点。
-            tab 多了横向滚动，不换行、不挤压右侧（右侧是当前文件的刷新 / 定位 / 下载 / 视图切换 / 保存） */}
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-1">
-          {/*
-            单栏形态的「返回文件列表」：内容这一屏唯一的出口，别混在标签条右侧那堆
-            跟当前文件有关的动作里 —— 它管的是「回到上一层」，放在最左边（读起来就是「← 文件」）。
-            两栏形态两栏同时在，返回无处可去，不给。
-          */}
-          {singlePane && (
-            <button
-              type="button"
-              aria-label={t("返回文件列表")}
-              title={t("返回文件列表")}
-              onClick={() => setPane('tree')}
-              className="-ml-0.5 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-          )}
-          <div
-            ref={tabStripRef}
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
-          >
-            {orderedPanelTabs.length === 0 ? (
-              <span className="flex items-center px-2.5 text-sm text-muted-foreground">{t("未打开文件")}</span>
-            ) : (
-              orderedPanelTabs.map((entry) => {
-                if (entry.type === 'diff') {
-                  const diffTab = entry.tab
-                  const name = diffTab.path.split('/').pop() ?? diffTab.path
-                  // 历史提交的 diff 是快照：标签上说清是哪次提交，而不是暂存态
-                  const scope = diffTab.commit
-                    ? t('提交 {short}', { short: diffTab.commit.short })
-                    : diffTab.staged
-                      ? t('已暂存')
-                      : t('未暂存')
-                  const fullPath = diffTab.commit?.label ?? diffTab.path
-                  return (
-                    <ContextMenu key={diffTab.key}>
-                      <ContextMenuTrigger asChild>
-                        <PanelTab
-                          ref={(el: HTMLDivElement | null) => {
-                            if (el) tabElRefs.current.set(diffTab.key, el)
-                            else tabElRefs.current.delete(diffTab.key)
-                          }}
-                          active={activeDiffKey === diffTab.key}
-                          label={`${name} · ${scope}`}
-                          title={`${fullPath} · ${scope}`}
-                          actions={reloadDiffAction(diffTab)}
-                          icon={
-                            diffTab.commit ? (
-                              <History className="size-3.5" />
-                            ) : (
-                              <GitBranch className="size-3.5" />
-                            )
-                          }
-                          onActivate={() => {
-                            activateDiff(diffTab.key)
-                            setPane('file')
-                          }}
-                          onClose={() => closeDiffTab(diffTab.key)}
-                          onAuxClick={(event) => {
-                            if (event.button === 1) closeDiffTab(diffTab.key)
-                          }}
-                          className="max-w-52 min-w-24 shrink-0"
-                        />
-                      </ContextMenuTrigger>
-                      <ContextMenuContent className="w-44">{tabMenuItems(diffTab.key)}</ContextMenuContent>
-                    </ContextMenu>
-                  )
-                }
-                const fileTab = entry.tab
-                const isActive = fileTab.path === activeId
-                const tabDirty = fileTab.content !== fileTab.savedContent
-                const name = fileTab.path.split('/').pop() ?? fileTab.path
-                return (
-                  <ContextMenu key={entry.key}>
-                    <ContextMenuTrigger asChild>
-                      <PanelTab
-                        ref={(el: HTMLDivElement | null) => {
-                          if (el) tabElRefs.current.set(entry.key, el)
-                          else tabElRefs.current.delete(entry.key)
-                        }}
-                        active={isActive}
-                        label={name}
-                        title={fileTab.path}
-                        actions={reloadAction(fileTab.path)}
-                        icon={
-                          <span className="relative inline-flex [&>svg]:size-3.5">
-                            <FileTypeIcon name={name} />
-                            {tabDirty && (
-                              <span className="absolute -right-1 -top-1 size-1.5 rounded-full bg-amber-500 ring-1 ring-background" />
-                            )}
-                          </span>
-                        }
-                        onActivate={() => activateFile(fileTab.path)}
-                        onClose={() => requestCloseTab(fileTab.path)}
-                        onAuxClick={(event) => {
-                          if (event.button === 1) requestCloseTab(fileTab.path)
-                        }}
-                        className="max-w-52 min-w-24 shrink-0"
-                      />
-                    </ContextMenuTrigger>
-                    <ContextMenuContent className="w-44">{tabMenuItems(entry.key)}</ContextMenuContent>
-                  </ContextMenu>
-                )
-              })
-            )}
-          </div>
-          {activeTab && (
-            <div className="flex shrink-0 items-center gap-1.5 px-2">
-              {/* 定位 / 下载：见上面 canReveal / canDownload 的取值说明。放在最左 ——
-                   它俩是「把这个文件交给外面」（资源管理器 / 下载目录），与右边那组
-                   「怎么显示这个文件」不是一类 */}
-              {canReveal && (
-                <IconTip label={t("在文件管理器中显示")}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-6 shrink-0 p-0 text-muted-foreground"
-                    aria-label={t("在文件管理器中显示")}
-                    onClick={() => void handleReveal(activeTab.path)}
-                  >
-                    <FolderSearch className="size-3.5" />
-                  </Button>
-                </IconTip>
-              )}
-              {canDownload && (
-                <IconTip label={t("下载")}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-6 shrink-0 p-0 text-muted-foreground"
-                    aria-label={t("下载")}
-                    onClick={() => void handleDownload(activeTab.path, fileName ?? '')}
-                  >
-                    <Download className="size-3.5" />
-                  </Button>
-                </IconTip>
-              )}
-              {/* 行号 / 自动换行 / 保存：只在**源码态**出现（md / html / svg 预览态下 Monaco 根本没挂，
-                   留着三个用不了的按钮只会让人以为功能坏了）。偏好落盘，切会话 / 换工作区都保留
-                   （见 lib/editor-view-prefs） */}
-              {editable && activeTab.viewMode === 'edit' && (
-                <>
-                  <IconTip label={lineNumbers ? t('隐藏行号') : t('显示行号')}>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={cn('size-6 shrink-0 p-0', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
-                      aria-label={t("切换行号")}
-                      aria-pressed={lineNumbers}
-                      onClick={() => setLineNumbers(!lineNumbers)}
-                    >
-                      <Hash className="size-3.5" />
-                    </Button>
-                  </IconTip>
-                  <IconTip label={wordWrap === 'on' ? t('关闭自动换行') : t('开启自动换行')}>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={cn('size-6 shrink-0 p-0', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
-                      aria-label={t("切换自动换行")}
-                      aria-pressed={wordWrap === 'on'}
-                      onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-                    >
-                      <WrapText className="size-3.5" />
-                    </Button>
-                  </IconTip>
-                </>
-              )}
-              {editable && activeTab.viewMode === 'edit' && (
-                <IconTip label={isMobile ? t('保存') : t('保存（Ctrl+S）')}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className={cn('size-6 shrink-0 p-0', dirty ? 'text-primary' : 'text-muted-foreground')}
-                    aria-label={t("保存")}
-                    disabled={!dirty || activeTab.saving}
-                    onClick={() => void save()}
-                  >
-                    {activeTab.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                  </Button>
-                </IconTip>
-              )}
-              {/*
-                预览 / 编辑源码切换：**这一排的最右端**（见上面 `viewModeToggle` 的说明）。
-                它是这一排里唯一「两种模式下都在」的按钮 —— 于是切换时变的只是左边那三颗
-                （行号 / 换行 / 保存）的显隐，它自己纹丝不动，鼠标脚下那颗不会换人。
-              */}
-              {viewModeToggle}
-            </div>
-          )}
-        </div>
-
-        <FilesPanelFileBody
-          activeTab={activeTab}
-          diffTab={activeDiff}
-          panelError={panelError}
-          fileName={fileName}
-          showPreview={showPreview}
-          source={fsSource ?? undefined}
-          wordWrap={wordWrap}
-          lineNumbers={lineNumbers}
-          onChange={(content) => activeTab && patchTab(activeTab.path, { content })}
-          onZoom={setImageZoomSrc}
-        />
-      </PaneShell>
-
-      {/* 上传：隐藏的本机选文件 input（仅 web 工作区渲染）。常挂在树上、靠 ref 触发 ——
-          用「每次点按钮新建一个 input」的写法会在 Safari 上掉权限（用户手势与 click 之间
-          隔了 render）。目标目录先写进 `uploadTarget`，再由 onChange 收文件。 */}
+      </div>
       {canUpload && (
         <input
           ref={uploadInputRef}
@@ -2935,7 +2359,6 @@ export function FilesPanel({
           }}
         />
       )}
-
       <FilesPanelOverlays
         mobileMenuEntry={mobileMenuEntry}
         menuActionsOf={menuActionsOf}
@@ -2966,18 +2389,7 @@ export function FilesPanel({
           setNameInput('')
         }}
         onConfirmName={() => void confirmName()}
-        pendingReload={pendingReload}
-        onCloseReload={() => setPendingReload(null)}
-        onConfirmReload={(path) => {
-          setPendingReload(null)
-          void reloadTab(path)
-        }}
-        imageZoomSrc={imageZoomSrc}
-        fileName={fileName}
-        onImageZoomOpenChange={(open) => {
-          if (!open) setImageZoomSrc(null)
-        }}
       />
-    </SplitFrame>
+    </div>
   )
 }

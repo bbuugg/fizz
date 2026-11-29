@@ -145,15 +145,9 @@ interface ComposerProps {
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
-  /**
-   * 只禁**发送**、不禁输入（手动压缩进行中）：发送钮灰掉、Enter 不出手，
-   * 字照常打 —— 压缩只挡「发」这个动作，不挡编辑草稿。
-   */
+  /** 只禁**发送**、不禁输入：发送钮灰掉、Enter 不出手，字照常打。 */
   sendDisabled?: boolean
-  /**
-   * 禁发时发送钮 tooltip 的具体原因（如「附件上传中，等上传完成后再发」）。
-   * 不传回落「上下文压缩中，稍后再发」—— 历史默认只在压缩进行中禁发。
-   */
+  /** 禁发时发送钮 tooltip 的具体原因（如「附件上传中，等上传完成后再发」）。 */
   sendDisabledHint?: string
   /**
    * 有附件没文字也允许发送（附件本身就是有效内容）：发送钮不再因「草稿为空」禁用。
@@ -456,7 +450,7 @@ export function Composer({
     : showSending
       ? tr('正在创建会话…')
       : sendDisabled
-        ? (sendDisabledHint ?? tr('上下文压缩中，稍后再发'))
+        ? (sendDisabledHint ?? tr('暂时无法发送'))
         : sendTitle
   const primaryLabel = showStop
     ? tr('停止')
@@ -665,7 +659,7 @@ export function Composer({
                 }
                 // Enter 发送、Shift+Enter 换行（输入法组合中的 Enter 不抢）
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  // 压缩进行中禁发（sendDisabled）：Enter 出不了手，草稿照常编辑；
+                  // sendDisabled 时 Enter 出不了手，草稿照常编辑；
                   // 建会话途中（sending）同理 —— 草稿还在，不拦就是重复提交
                   if (!sendDisabled && !sending) {
                     e.preventDefault()

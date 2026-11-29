@@ -7,6 +7,14 @@
  */
 import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
 import {
+  DEFAULT_COMPACTION_KEEP_RECENT,
+  DEFAULT_COMPACTION_THRESHOLD,
+  MAX_COMPACTION_KEEP_RECENT,
+  MAX_COMPACTION_THRESHOLD,
+  MIN_COMPACTION_KEEP_RECENT,
+  MIN_COMPACTION_THRESHOLD,
+} from "@fizz/contracts";
+import {
   readPref,
   removePref,
   subscribePrefs,
@@ -144,6 +152,42 @@ export function saveToolIntent(value: boolean): void {
 }
 
 /**
+ * 上下文压缩的两个参数：阈值（窗口百分比）与保留的最近消息条数。
+ * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次 ——
+ * 两端都用契约层的同一组常量，避免「设置页填 99、服务端按 95 处理」这种错位。
+ */
+const COMPACTION_THRESHOLD_KEY = "fizz.web.compactionThreshold";
+const COMPACTION_KEEP_RECENT_KEY = "fizz.web.compactionKeepRecent";
+export function loadCompactionThreshold(): number {
+  const raw = lsGet(COMPACTION_THRESHOLD_KEY);
+  if (raw === null) return DEFAULT_COMPACTION_THRESHOLD;
+  const n = Number(raw);
+  return Number.isFinite(n)
+    ? Math.min(MAX_COMPACTION_THRESHOLD, Math.max(MIN_COMPACTION_THRESHOLD, Math.round(n)))
+    : DEFAULT_COMPACTION_THRESHOLD;
+}
+export function saveCompactionThreshold(value: number): void {
+  lsSet(
+    COMPACTION_THRESHOLD_KEY,
+    String(Math.min(MAX_COMPACTION_THRESHOLD, Math.max(MIN_COMPACTION_THRESHOLD, Math.round(value))))
+  );
+}
+export function loadCompactionKeepRecent(): number {
+  const raw = lsGet(COMPACTION_KEEP_RECENT_KEY);
+  if (raw === null) return DEFAULT_COMPACTION_KEEP_RECENT;
+  const n = Number(raw);
+  return Number.isFinite(n)
+    ? Math.min(MAX_COMPACTION_KEEP_RECENT, Math.max(MIN_COMPACTION_KEEP_RECENT, Math.round(n)))
+    : DEFAULT_COMPACTION_KEEP_RECENT;
+}
+export function saveCompactionKeepRecent(value: number): void {
+  lsSet(
+    COMPACTION_KEEP_RECENT_KEY,
+    String(Math.min(MAX_COMPACTION_KEEP_RECENT, Math.max(MIN_COMPACTION_KEEP_RECENT, Math.round(value))))
+  );
+}
+
+/**
  * 命令沙箱开关：默认 **off**（与加这个开关之前完全一致）。
  *
  * 显式开启才隔离 —— 没有可用后端的平台（Windows / 缺 bwrap 的容器）开着会让
@@ -172,6 +216,10 @@ export interface ConversationPrefs {
   toolCallConcurrency: number;
   /** 工具卡是否带「意图」 */
   toolIntent: boolean;
+  /** 上下文压缩阈值（窗口百分比） */
+  compactionThreshold: number;
+  /** 压缩时保留的最近消息条数 */
+  compactionKeepRecent: number;
   /** 命令沙箱开关（off / workspace-write） */
   sandboxMode: CommandSandboxMode;
 }
@@ -183,6 +231,8 @@ export function loadConversationPrefs(): ConversationPrefs {
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
     toolIntent: loadToolIntent(),
+    compactionThreshold: loadCompactionThreshold(),
+    compactionKeepRecent: loadCompactionKeepRecent(),
     sandboxMode: loadSandboxMode(),
   };
 }
@@ -193,6 +243,8 @@ const PREF_KEYS = new Set([
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
   TOOL_INTENT_KEY,
+  COMPACTION_THRESHOLD_KEY,
+  COMPACTION_KEEP_RECENT_KEY,
   SANDBOX_MODE_KEY,
 ]);
 

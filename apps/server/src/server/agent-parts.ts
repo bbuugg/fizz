@@ -6,7 +6,7 @@
  * 纯内存操作:不 emit、不落盘 —— 事件下发与持久化由调用方自己做。
  */
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import { appendPartDelta, foldCompactionEvent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 
 /**
  * 错误占位的文本 part（`⚠️ ` 前缀，渲染成醒目的一段）。
@@ -40,7 +40,10 @@ export function excerptOf(parts: AgentChatMessage['parts'], max = 120): string |
  * - finish / context-usage:不产生 part(finish 的 usage 由调用方自行采集)。
  */
 export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStreamEvent): void {
-  if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
+  if (event.type === 'compaction-delta' || event.type === 'compaction-end' || event.type === 'compaction-abort') {
+    // 压缩摘要随本轮助手消息落盘：刷新后仍能看见、且模型上下文重建时认得这个锚点
+    foldCompactionEvent(parts, event)
+  } else if (event.type === 'text-delta' || event.type === 'reasoning-delta') {
     // 合并口径见 `appendPartDelta`：思考与正文交替流（ACP 常见）时也必须各自收成一条，
     // 否则一段正文会被拆成十几条 part，渲染端每段思考都单独成一个「思考过程」分组。
     appendPartDelta(parts, event.type === 'text-delta' ? 'text' : 'reasoning', event.delta)
@@ -132,8 +135,11 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
     // - 断点续跑(`resume`):模型接着失败那一步跑,已完成的步骤它看得见 —— 全清会让落盘
     //   内容比上下文少一截,只回滚到最后一个已落定的工具结果(它之后属于失败的那一步)。
     // 两种都不落成 part,只把这一帧下发给前端(它据此显示「第 N 次重试」并按同样规则回滚)。
+    const original = [...parts]
     if (event.resume) truncateToLastSettledTool(parts)
     else parts.length = 0
+    const restored = preserveCompactionSummary(original, parts)
+    if (restored !== parts) parts.push(...restored.slice(parts.length))
   }
 }
 

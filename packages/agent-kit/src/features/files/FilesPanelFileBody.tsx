@@ -61,6 +61,7 @@ export function FilesPanelFileBody({
               }
               hunks={diffTab.hunks ?? []}
               deleted={diffTab.deleted}
+              showScrollbar
             />
           </div>
         )
@@ -69,13 +70,6 @@ export function FilesPanelFileBody({
           <div className="max-w-md text-center text-sm text-foreground">
             <FileIcon className="mx-auto mb-2 size-8 opacity-30" />
             {panelError}
-          </div>
-        </div>
-      ) : activeTab && activeTab.kind === 'binary' ? (
-        <div className="flex h-full items-center justify-center px-6">
-          <div className="text-center text-sm text-foreground">
-            <FileIcon className="mx-auto mb-2 size-8 opacity-30" />
-            {t('该文件类型不支持预览')}
           </div>
         </div>
       ) : activeTab && activeTab.kind === 'markdown' && activeTab.viewMode === 'preview' ? (

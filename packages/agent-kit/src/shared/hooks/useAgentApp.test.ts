@@ -20,11 +20,8 @@ import { agentAppFrom } from './useAgentApp'
 
 const VIEW = 'conv-b'
 
-/** 这个视图那条会话的运行时现场（只放这次要断言的两个字段） */
-const SLICE_B = {
-  contextNotice: { beforeTokens: 1000, afterTokens: 250, at: 1 },
-  contextCompressing: true
-}
+/** 这个视图那条会话的运行时现场 */
+const SLICE_B = {}
 
 /** 这个视图的现场（非焦点会话 → 按它自己那条会话派生出来的那份） */
 const SCOPED = {
@@ -145,18 +142,6 @@ describe('agentAppFrom：写动作带上本视图的 id', () => {
     expect(argsOf('stop')[0]).toBe(VIEW)
     // steer(text, files, onStarted, scope)
     expect(argsOf('steer')[3]).toBe(VIEW)
-  })
-
-  it('上下文压缩的状态读本视图那条会话，压缩动作也落到它上面', () => {
-    const { store, argsOf } = makeStore()
-    const app = agentAppFrom(store, VIEW)
-
-    // 以前这两个是 CoreSlice 上的全局字段：分屏时 A 压缩，B 跟着闪 / 转
-    expect(app.contextNotice).toEqual(SLICE_B.contextNotice)
-    expect(app.contextCompressing).toBe(true)
-
-    app.compressContextNow()
-    expect(argsOf('compressContextNow')[0]).toBe(VIEW)
   })
 
   it('权限档也带视图 id', () => {

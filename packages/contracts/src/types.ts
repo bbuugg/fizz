@@ -138,9 +138,7 @@ export interface AiModelEntry {
   id: string
   /**
    * 上下文窗口（token）。缺省 = `DEFAULT_CONTEXT_WINDOW` 兜底。
-   *
-   * 前端圆环的分母与服务端自动压缩的触发阈值共用这一份真源。
-   * ACP 会话不读它（上下文在 agent 侧管理）。
+   * 前端圆环的分母用它；ACP 会话不读它（上下文在 agent 侧管理）。
    */
   contextWindow?: number
   /** 进阶设置（工具 / 图片 / 思考 / 输出上限 / 协议覆盖）；缺省全部走默认值 */
@@ -249,78 +247,10 @@ export function withModelApiStyle(config: AiModelConfig): AiModelConfig {
  */
 export const DEFAULT_CONTEXT_WINDOW = 200_000
 
-/** 压缩预留（pi 的 `reserveTokens` 默认值）：给系统提示词与模型回复留的空间 */
-export const COMPACTION_RESERVE_TOKENS = 16384
-/** 压缩后保留的近期上下文（pi 的 `keepRecentTokens` 默认值） */
-export const COMPACTION_KEEP_RECENT_TOKENS = 20000
-
-/**
- * 这个窗口下的压缩预留量。
- *
- * pi 固定 16384，但 fizz 支持的窗口从 8k 到 1M 都有 —— 固定值在 32k 模型上会吃掉一半，
- * 所以按窗口 25% 封顶（**唯一的机械适配，判据本身不变**）。
- */
-export function compactionReserveTokens(contextWindow: number): number {
-  return Math.min(
-    COMPACTION_RESERVE_TOKENS,
-    Math.max(1024, Math.floor(contextWindow * 0.25))
-  )
-}
-
-/** 这个窗口下「什么时候开始压缩」：`窗口 - 预留`（与 pi 的 `shouldCompact` 一致） */
-export function compactionTriggerTokens(contextWindow: number): number {
-  return Math.max(1, contextWindow - compactionReserveTokens(contextWindow))
-}
-
-/**
- * 保留区的下限：再怎么给「压缩动不了的那部分」让位，也要留这么多原文
- * —— 否则模型连「刚才在干什么」都不知道。与服务端 `MIN_KEEP_TOKENS` 同一个数。
- */
-export const COMPACTION_MIN_KEEP_TOKENS = 1024
-
-/**
- * 压缩后要保留多少 token 的原文（保留区大小）—— 与服务端 `resolveCompactionSettings`
- * **同一公式**，供界面判断「手动压缩现在压不压得动」。
- *
- * ⚠️ 它和 `compactionTriggerTokens` 是**两条不同的线**，别混用：
- * - `compactionTriggerTokens` = 窗口 − 预留（≈92%），是**自动**压缩的触发线；
- * - 这一条是「切点之外还剩多少原文」，**手动**压缩（`force: true`）只看它 ——
- *   历史上用触发线当手动压缩按钮的闸，结果上下文不到 92% 时按钮永远灰着。
- *
- * @param fixedTokens 消息之外、压缩动不了的那部分（系统提示词 + 工具 schema + 已有摘要）
- * @param overrides   服务端 `CompactionSettings` 的覆盖（测试 / 特殊场景用；缺省即 pi 默认值）
- */
-export function compactionKeepRecentTokens(
-  contextWindow: number,
-  fixedTokens = 0,
-  overrides?: { reserveTokens?: number; keepRecentTokens?: number }
-): number {
-  const reserve = Math.min(
-    overrides?.reserveTokens ?? COMPACTION_RESERVE_TOKENS,
-    compactionReserveTokens(contextWindow)
-  )
-  const budget = contextWindow - reserve - Math.max(0, fixedTokens)
-  return Math.min(
-    overrides?.keepRecentTokens ?? COMPACTION_KEEP_RECENT_TOKENS,
-    Math.max(COMPACTION_MIN_KEEP_TOKENS, Math.floor(budget * 0.8))
-  )
-}
-
-/*
- * 压缩参数（`reserveTokens = 16384` / `keepRecentTokens = 20000`）在
- * `packages/agent/src/context.ts` 的 `DEFAULT_COMPACTION_SETTINGS` 里，与 pi 一致。
- *
- * ⚠️ 这里曾经有 `COMPRESS_TRIGGER_RATIO = 0.8` 与 `MICROCOMPACT_*` 一组常量，已全部删除：
- * 「按比例提前压」和「清旧工具结果」都会改动请求前缀，而上游前缀缓存一断就按全价重读整段
- * 历史 —— 省下的只是一点命中价，清一次要十几轮才回本。压缩只在真正装不下时做，
- * 其余时候**前缀必须逐字节稳定**。
- */
-
 /**
  * 解析某个模型的上下文窗口：显式配置 > 兜底值。
  *
- * 非正数 / 非有限数一律当「没配」—— 手改坏的 JSON 不该让阈值变成 0 或 NaN
- * （那会让每一轮都触发压缩）。
+ * 非正数 / 非有限数一律当「没配」—— 手改坏的 JSON 不该让窗口变成 0 或 NaN。
  */
 export function resolveContextWindow(
   models: readonly AiModelEntry[] | undefined,
@@ -1001,52 +931,6 @@ export interface ConversationUsage {
   subagents?: Record<string, SubagentTurnUsage>
 }
 
-/**
- * 会话的上下文摘要检查点（**手动压缩**的产物）。
- *
- * 语义：检查点之前的消息在**发给模型的历史里**被 `text` 摘要替代（合成一条 user 消息），
- * 之后的消息保持原文。存储与界面里的原始消息**一条不动** —— 压缩只发生在请求侧。
- * 自动压缩（超预算才触发）叠加在它上面工作：先按检查点切片，再对切片结果按预算压缩。
- */
-export interface ConversationContextSummary {
-  /** 摘要正文（模型生成） */
-  text: string
-  /** 检查点截止的**最后一条**消息 id（这之后的消息保持原文） */
-  upToMessageId: string
-  /**
-   * 同上的创建时间兜底：upToMessageId 因编辑重发 / 删除而不存在时，按时间切片
-   * （早于它的全部算作已摘要）。两者一起存，切片时优先 id、兜底时间。
-   */
-  upToCreatedAt: number
-  /** 摘要生成时间 */
-  createdAt: number
-  /** 这次压缩的统计（popover / 横幅展示用） */
-  stats: { beforeTokens: number; afterTokens: number; summarizedTurns: number; keptTurns: number }
-}
-
-/**
- * **自动压缩**的固化点（跨进程重启复用摘要）。
- *
- * 语义：从 `keepFromMessageId` 这条消息起保持原文，之前的由 `text` 摘要替代 ——
- * 与 `ConversationContextSummary` 一样只影响「发往模型的历史」，原始消息一条不动。
- *
- * 为什么不复用 `contextSummary`：
- * - 那个是用户点「压缩」的检查点，界面会显示「已开启摘要压缩」；
- * - 自动压缩是后台行为，不该出现在那个位置，也不该被那个按钮一并清掉
- *   （清了就退回每轮重算摘要）。
- */
-export interface ConversationAutoSummary {
-  /** 保留起点的消息 id（那一轮的第一条）。找不到 = 历史被改过，重新摘要 */
-  keepFromMessageId: string
-  /** 完整的摘要消息正文（已含「以下为先前 N 轮…」前缀）。原样复用，请求前缀才稳定 */
-  text: string
-  createdAt: number
-  /** 轮中检查点：同一助手消息内，此工具调用及结果之前（含自身）已被摘要。 */
-  afterToolCallId?: string
-  /** 被覆盖原文的摘要指纹；编辑历史后禁止复用陈旧检查点。 */
-  sourceDigest?: string
-}
-
 /** 任务状态字符串；已知状态由 UI 提供语义展示。 */
 export type TodoStatus = string
 
@@ -1216,10 +1100,8 @@ export interface AcpContextUsage {
   /** 该 agent 的上下文窗口大小 */
   size: number
   /**
-   * `used` 里**压缩动不了的那部分**：系统提示词 + 工具 schema 的估算。
-   *
+   * `used` 里消息之外的固定开销：系统提示词 + 工具 schema 的估算。
    * 只有内置 agent（内置）会带 —— 外部 ACP agent 的提示词在我们这儿算不出来。
-   * 界面用它回答「圆环为什么红了却压不动」：历史已经压到保留区，剩下的全是这块。
    */
   base?: number
 }
@@ -1304,7 +1186,7 @@ export type AcpPermissionMode = 'confirm' | 'allow'
  */
 export function appendPartDelta(
   parts: AgentMessagePart[],
-  type: 'text' | 'reasoning',
+  type: 'text' | 'reasoning' | 'compaction-summary',
   delta: string
 ): void {
   if (!delta) return
@@ -1323,6 +1205,57 @@ export function appendPartDelta(
     return
   }
   parts.push({ type, text: delta })
+}
+
+/**
+ * 折叠上下文压缩事件：与 `appendPartDelta` 同一套合并口径，额外把首帧的 `before`
+ * / 末帧的 `after` 写到摘要 part 上。服务端落盘（`agent-parts.ts`）与前端 live
+ * 渲染（`lib/parts.ts`）共用，两端不会写岔。
+ */
+export function foldCompactionEvent(
+  parts: AgentMessagePart[],
+  event: Extract<AgentStreamEvent, { type: 'compaction-delta' | 'compaction-end' | 'compaction-abort' }>
+): void {
+  if (event.type === 'compaction-abort') {
+    for (let index = parts.length - 1; index >= 0; index -= 1) {
+      const part = parts[index]
+      if (part?.type === 'compaction-summary' && part.after === undefined) parts.splice(index, 1)
+    }
+    return
+  }
+  if (event.type === 'compaction-delta') {
+    const last = parts.at(-1)
+    // 一次失败后再次压缩 / 已完成的压缩之后再压缩，都要另起一份临时摘要。
+    if (event.before !== undefined || last?.type !== 'compaction-summary' || last.after !== undefined) {
+      parts.push({ type: 'compaction-summary', text: event.delta })
+    } else appendPartDelta(parts, 'compaction-summary', event.delta)
+    if (event.before === undefined) return
+  }
+  const patch =
+    event.type === 'compaction-delta' ? { before: event.before } : {
+      after: event.after,
+      retainedFrom: event.retainedFrom,
+      ...(event.compactedThrough ? { compactedThrough: event.compactedThrough } : {}),
+      ...(event.tailBudgetMet !== undefined ? { tailBudgetMet: event.tailBudgetMet } : {})
+    }
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]
+    if (part?.type !== 'compaction-summary') continue
+    parts[index] = { ...part, ...patch }
+    return
+  }
+}
+
+/** 重试只回滚失败步骤的输出；成功压缩已改写请求前缀，不能跟着被抹掉。 */
+export function preserveCompactionSummary(
+  parts: AgentMessagePart[],
+  rolledBack: AgentMessagePart[]
+): AgentMessagePart[] {
+  let summary: AgentMessagePart | undefined
+  for (const part of parts) {
+    if (part.type === 'compaction-summary' && part.after !== undefined && part.retainedFrom) summary = part
+  }
+  return summary && !rolledBack.includes(summary) ? [...rolledBack, summary] : rolledBack
 }
 
 /** 工具调用开始：先落一条 part，结果回来时用 `foldToolResult` 回填 */
@@ -1446,18 +1379,6 @@ export interface AgentConversation {
    */
   browserSettings?: BrowserSettings
   /**
-   * 上下文摘要检查点（手动压缩的产物，见 `ConversationContextSummary`）。
-   * 存在时，组装发往模型的历史 = 摘要消息 + 检查点之后的原文 + 本轮输入。
-   * 仅内置 agent（内置）会话会有；ACP 会话的上下文在 agent 侧，与本地无关。
-   */
-  contextSummary?: ConversationContextSummary
-  /**
-   * 自动压缩的固化点（见 `ConversationAutoSummary`）：进程重启后第一次请求直接复用它，
-   * 不必重新摘要。只由服务端写（`setAutoSummary`），**前端不需要读** —— 它纯属内部状态。
-   * 手动压缩生效时会被清掉（避免两层摘要叠加）。
-   */
-  autoSummary?: ConversationAutoSummary
-  /**
    * 待发送队列：会话进行中用户继续发的消息排在这里，本轮正常结束由泵**依次自动发出**。
    *
    * - 顺序即发送顺序（拖拽排序后整体覆盖，见 `PATCH /api/conversations/:id/queue`）；
@@ -1525,6 +1446,29 @@ export type AgentMessagePart =
       name: string
     }
   | { type: 'reasoning'; text: string }
+  /**
+   * 上下文压缩摘要：较早的对话被换成这段摘要，**随消息落盘**（刷新不丢）。
+   *
+   * 渲染复用思考折叠块（只有图标 / 标题不同，见 PartView 的 CompactionView）；
+   * 成功结束后按 `retainedFrom` 替换较早历史、保留未摘要的尾部，原文仍在会话文件可回溯。
+   */
+  | {
+      type: 'compaction-summary'
+      text: string
+      /** 压缩前 / 后的上下文 token（给标题上的「节省 N」提示用） */
+      before?: number
+      after?: number
+      /** 原样保留的尾部从这条用户消息开始；缺失时不能安全替换历史。 */
+      retainedFrom?: string
+      /**
+       * **轮内压缩**的锚点：摘要除了 `retainedFrom` 之前的历史，还覆盖了 `retainedFrom` 那一轮里
+       * 到这条 tool-call（含）为止的过程 —— 重建上下文时这一段不再回传。
+       * 缺失 = 整轮压缩（`retainedFrom` 那一轮原样保留）。旧摘要一律没有这个字段，行为不变。
+       */
+      compactedThrough?: string
+      /** false 表示不可再安全切分的尾部仍超过预算；缺省表示未设置预算。 */
+      tailBudgetMet?: boolean
+    }
   | {
       type: 'tool-call'
       toolCallId: string
@@ -1679,7 +1623,7 @@ export const DELEGATION_HANDLE_PREFIX = '已派出「'
  *
  * 刻意只取 `AgentStreamEvent` 里的这四个分支：它们正是「一条助手消息」的全部内容
  * （正文 / 思考 / 工具调用 / 结果），足够让子任务和主任务长得一样，又不会让子任务
- * 的帧里再套一层派活 / 压缩 / finish 之类的父级语义。
+ * 的帧里再套一层派活 / finish 之类的父级语义。
  */
 export type DelegationStreamEvent =
   | { type: 'text-delta'; delta: string }
@@ -1691,6 +1635,23 @@ export type DelegationStreamEvent =
 export type AgentStreamEvent =
   | { type: 'text-delta'; delta: string }
   | { type: 'reasoning-delta'; delta: string }
+  /**
+   * 上下文压缩摘要的流式增量（与 reasoning-delta 同节奏：逐帧追加到同一条消息）。
+   * 前端 / 服务端都把它折成 `compaction-summary` part —— 和思考唯一的区别是
+   * 渲染时的图标与标题（见 PartView）。首帧带 `before`（压缩前 token），末帧由
+   * 调用方另发 `compaction-end` 带 `after`，用于标题上的「节省 N」提示。
+   */
+  | { type: 'compaction-delta'; delta: string; before?: number }
+  | {
+      type: 'compaction-end'
+      after: number
+      retainedFrom?: string
+      /** 轮内压缩锚点，落到摘要 part 的同名字段上（见 `AgentMessagePart`） */
+      compactedThrough?: string
+      /** 尾部是否满足本次压缩预算；false 时仍有不可安全切分的超大尾部。 */
+      tailBudgetMet?: boolean
+    }
+  | { type: 'compaction-abort' }
   /**
    * 多模态输出：**agent 回传的图片**（外部 agent 截图 / 生成图这类）。
    *
@@ -1866,51 +1827,6 @@ export type AgentStreamEvent =
     }
   | {
       /**
-       * 上下文压缩**开始**：这一轮发出去之前，旧历史已经切好，马上要调模型生成
-       * 「交接文档」（结构化摘要）。
-       *
-       * 只在真的需要重算摘要时发（复用检查点 / 未超预算都不发）。与
-       * `context-compaction-delta` 成对出现；生成失败 / 中止时不会补 `context-compressed`，
-       * 前端按下一轮 / `end` 帧清掉进行中状态。
-       */
-      type: 'context-compaction-start'
-      beforeTokens: number
-      summarizedTurns: number
-      keptTurns: number
-    }
-  | {
-      /**
-       * 「交接文档」的流式增量。`phase` = 两段摘要中的哪一段（切点落在回合中间时，
-       * 会先摘要历史、再补一段 turn-prefix）；前端把两段拼成同一份文档。
-       */
-      type: 'context-compaction-delta'
-      delta: string
-      phase: 'checkpoint' | 'turn-prefix'
-    }
-  | {
-      /**
-       * 上下文压缩：这一轮发出去之前，服务端把旧轮摘要掉了。
-       *
-       * 不是每轮都发 —— 只有真超预算才发；不超预算时这一帧不会出现，
-       * 前端按「有这一帧」来判断，不要把它当成常规事件轮询。
-       *
-       * `summary` 是完整交接文档（含框架补的文件清单）。流式过程中已经通过
-       * `context-compaction-delta` 发过增量，这里是**权威终稿**：前端用它覆盖拼接结果，
-       * 避免增量与最终正文有细微出入（文件清单是流式结束后才补的）。
-       *
-       * ⚠️ 只有一种压缩（摘要）。曾经的 `kind: 'micro'`（清旧工具结果）已删除：
-       * 它每轮都可能改动请求前缀，反而让上游前缀缓存反复失效。
-       */
-      type: 'context-compressed'
-      beforeTokens: number
-      afterTokens: number
-      summarizedTurns: number
-      keptTurns: number
-      /** 完整摘要正文；流式增量拼出来的那份以这里为准 */
-      summary?: string
-    }
-  | {
-      /**
        * ACP agent 上报的**上下文占用**（`session/update` 的 `usage_update`），
        * **也复用于内置 agent（内置）每个工具步骤边界的实时估算**。
        *
@@ -1919,29 +1835,22 @@ export type AgentStreamEvent =
        * 两条来源、同一形状（前端圆环不必分叉）：
        * - **ACP**：agent 侧实测上报。与 `finish.usage.contextTokens` **不同源**，
        *   它是**快照**不是整轮统计（ACP 拿不到输入 / 输出 / 速度），只喂上下文圆环；
-       *   只作展示，不参与本地压缩判断（ACP 的上下文在 agent 侧管理，本地压不了）。
        *   ACP 里 `usage_update` 标着 UNSTABLE，并非所有 agent 都实现：不发的 agent
        *   这一帧永远不出现，前端按「有这一帧」判断即可。
        * - **内置**：`runAgent` 在每个 `onIterationComplete`（= 一次 LLM 调用 + 其工具
        *   执行完成，即工具步骤边界）用 `baseTokens + estimateMessagesTokens(ctx.messages)`
        *   估一次当前上下文，发本帧 —— 圆环因此在**一轮之内**也跟着走，而不是只在 finish
-       *   时跳一下。`size` 用的是该模型的窗口（与压缩触发同源）。
+       *   时跳一下。`size` 用的是该模型的窗口。
        *   ⚠️ 这一帧是**估算**（pi 的兜底分支）：那一步的 usage 拿不到，猜先后顺序会推旧值。
        *   finish 会用上游真实 usage（`calculateContextTokens`）覆盖 `usage.contextTokens`，
        *   所以轮末数字会有一次小跳变 —— pi 也是「流式中估、结束后按真实用量」。
-       *
-       * ⚠️ 与 `context-compressed` 的分工：那个是「压缩发生了」的一次性通知（带压前压后），
-       * 这个是「现在占多少」的持续快照。
        */
       type: 'context-usage'
       used: number
       size: number
       /**
-       * `used` 里**压缩动不了的那部分**（系统提示词 + 工具 schema 的估算）。
-       *
-       * 只在内置 agent 的帧里带。它解释了「压缩之后圆环为什么还是红的」：历史已经被
-       * 压到保留区，剩下的大头是提示词与工具定义，压缩机制管不到 —— 要降只能精简
-       * 项目文档 / 关掉不用的 MCP 工具。
+       * `used` 里消息之外的固定开销（系统提示词 + 工具 schema 的估算）。
+       * 只在内置 agent 的帧里带。
        */
       base?: number
     }

@@ -285,16 +285,6 @@ async function handleRuns(req, res) {
     scope: { kind: 'workspace', workspace: { id: runId, name: ENV_ID, path: WORKSPACE } },
     history: Array.isArray(body.history) ? body.history : [],
     evidenceHistory: Array.isArray(body.evidenceHistory) ? body.evidenceHistory : undefined,
-    // 压缩检查点的复用键（宿主每轮传同一个会话 id）：不传就每轮重摘要一次
-    conversationId: typeof body.conversationId === 'string' ? body.conversationId : undefined,
-    /**
-     * 宿主上一轮落盘的检查点。容器**不持久化任何东西**（连密钥都不落盘，更别说摘要），
-     * 所以这里必须由宿主带回来 —— 不带的话容器一重启（换镜像 / docker restart），
-     * 内存里的 `autoSummaryCache` 就没了，这一轮会把整段历史重新摘要一次。
-     */
-    ...(body.autoSummarySeed && typeof body.autoSummarySeed === 'object'
-      ? { autoSummarySeed: body.autoSummarySeed }
-      : {}),
     model,
     // 装配完全由 `assemble` 决定（提示词由宿主给全）；skills / projectDoc 不再参与装配
     skills: [],
@@ -304,24 +294,7 @@ async function handleRuns(req, res) {
     assemble: () => assembly,
     contextWindow,
     signal: controller.signal,
-    onEvent: (event) => writeFrame(run, { type: 'event', event }),
-    /**
-     * 交接文档的三帧都靠**显式回调**转发（`runAgent` 不会把压缩事件走 `onEvent`）：
-     * 少了 start / delta 这两条，容器型项目就看不到「正在压缩」的流式文档，
-     * 只剩一条结束通知。宿主收到后原样进 `ChatStreamFrame` 通道，前端一条链路都不用改。
-     */
-    onContextCompactionStart: (info) =>
-      writeFrame(run, { type: 'event', event: { type: 'context-compaction-start', ...info } }),
-    onContextCompactionDelta: (info) =>
-      writeFrame(run, { type: 'event', event: { type: 'context-compaction-delta', ...info } }),
-    onContextCompressed: (info) => writeFrame(run, { type: 'event', event: { type: 'context-compressed', ...info } }),
-    /**
-     * 刚落下检查点：交给宿主持久化（容器不写盘）。宿主落盘后下一轮当 seed 送回来，
-     * 所以这条帧丢了只会让下一轮多一次摘要调用，不会影响正确性 —— 但仍要发：
-     * 「容器重启一次就整段重摘要」正是缺了它。
-     */
-    onAutoSummary: (entry) => writeFrame(run, { type: 'auto-summary', entry }),
-    onMidTurnSummary: (entry) => writeFrame(run, { type: 'mid-turn-summary', entry })
+    onEvent: (event) => writeFrame(run, { type: 'event', event })
   }).catch((err) => ({ finishReason: 'error', error: describeError(err) }))
 
   const aborted = new Promise((resolve) => {

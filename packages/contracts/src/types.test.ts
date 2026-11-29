@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from './types'
-import { appendPartDelta, isContainerWorkspace, isRemoteWorkspace } from './types'
+import { appendPartDelta, foldCompactionEvent, isContainerWorkspace, isRemoteWorkspace } from './types'
 
 const image: AgentMessagePart = {
   type: 'file',
@@ -54,6 +54,79 @@ describe('appendPartDelta', () => {
  * `container` 字段。字段一改名 / 漏判，容器项目就会在下拉里重新出现 ACP 分组，
  * 用户选完到发送时才被服务端拒。
  */
+describe('foldCompactionEvent（服务端落盘与前端 live 共用同一口径）', () => {
+  it('失败后移除临时摘要，再次尝试不和上一次成功摘要拼接', () => {
+    const completed: AgentMessagePart = {
+      type: 'compaction-summary', text: '完整摘要', after: 10, retainedFrom: 'u2'
+    }
+    const parts = [completed]
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '半份', before: 100 })
+    foldCompactionEvent(parts, { type: 'compaction-abort' })
+    expect(parts).toEqual([completed])
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '新摘要', before: 100 })
+    foldCompactionEvent(parts, { type: 'compaction-end', after: 20, retainedFrom: 'u3' })
+    expect(parts).toEqual([completed, {
+      type: 'compaction-summary', text: '新摘要', before: 100, after: 20, retainedFrom: 'u3'
+    }])
+  })
+  it('增量合并成一条摘要 part，首帧 before / 末帧 after 写在它上面', () => {
+    const parts: AgentMessagePart[] = [{ type: 'tool-call', toolCallId: 't', toolName: 'shell', input: {} }]
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '摘', before: 100 })
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '要' })
+    foldCompactionEvent(parts, { type: 'compaction-end', after: 40 })
+    expect(parts).toEqual([
+      { type: 'tool-call', toolCallId: 't', toolName: 'shell', input: {} },
+      { type: 'compaction-summary', text: '摘要', before: 100, after: 40 }
+    ])
+  })
+})
+
+/**
+ * 防回归：轮内压缩的锚点要随 `compaction-end` 落到摘要 part 上 —— 丢了它，刷新后
+ * 已被摘要覆盖的那段过程会被原样重建回来，压缩等于白压。
+ */
+describe('foldCompactionEvent 透传轮内压缩锚点', () => {
+  it('compaction-end 带 compactedThrough 时写到摘要 part；不带时不留空字段', () => {
+    const parts: AgentMessagePart[] = []
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '摘要', before: 100 })
+    foldCompactionEvent(parts, {
+      type: 'compaction-end', after: 20, retainedFrom: 'u2', compactedThrough: 't1'
+    })
+    expect(parts).toEqual([{
+      type: 'compaction-summary', text: '摘要', before: 100, after: 20,
+      retainedFrom: 'u2', compactedThrough: 't1'
+    }])
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '新摘要', before: 100 })
+    foldCompactionEvent(parts, { type: 'compaction-end', after: 10, retainedFrom: 'u3' })
+    expect(parts[1]).toEqual({
+      type: 'compaction-summary', text: '新摘要', before: 100, after: 10, retainedFrom: 'u3'
+    })
+  })
+
+  it('尾部预算未满足状态会随摘要事件持久化', () => {
+    const parts: AgentMessagePart[] = []
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '摘要', before: 100 })
+    foldCompactionEvent(parts, {
+      type: 'compaction-end', after: 90, retainedFrom: 'u2', tailBudgetMet: false
+    })
+    expect(parts).toEqual([{
+      type: 'compaction-summary', text: '摘要', before: 100, after: 90,
+      retainedFrom: 'u2', tailBudgetMet: false
+    }])
+  })
+
+  it('首帧（delta 为空、只带 before）就把摘要 part 立出来，后续增量接在它后面', () => {
+    const parts: AgentMessagePart[] = []
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '', before: 100 })
+    expect(parts).toEqual([{ type: 'compaction-summary', text: '', before: 100 }])
+    foldCompactionEvent(parts, { type: 'compaction-delta', delta: '摘要' })
+    expect(parts).toEqual([{ type: 'compaction-summary', text: '摘要', before: 100 }])
+    // 摘要还没出字就失败：临时 part 也要被撤掉
+    foldCompactionEvent(parts, { type: 'compaction-abort' })
+    expect(parts).toEqual([])
+  })
+})
+
 describe('isContainerWorkspace', () => {
   it('有 container 就是容器型项目，缺省 / null 都不是', () => {
     expect(isContainerWorkspace({ container: {} as never })).toBe(true)

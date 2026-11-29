@@ -4,6 +4,8 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '丢弃未保存的改动？': 'Discard unsaved changes?',
+  '「{name}」有未保存的改动，关掉后这些改动会丢失。': '“{name}” has unsaved changes that will be lost if you close it.',
   '松开鼠标，把这个目录添加为项目': 'Release to add this folder as a project',
   '已添加项目：{name}': 'Project added: {name}',
   '这个目录已经在项目里了': 'This folder is already a project',
@@ -312,7 +314,10 @@ export const WORKSPACE: Record<string, string> = {
   '切换自动换行': 'Toggle word wrap',
   '保存（Ctrl+S）': 'Save (Ctrl+S)',
   '该文件类型不支持预览': 'Preview is not supported for this file type',
+  '该文件类型不支持预览，请用本机应用打开': 'This file type cannot be previewed; open it in a local app instead',
   '预览加载失败': 'Failed to load preview',
+  '文件预览 · {name} · {workspace}': 'File preview · {name} · {workspace}',
+  '文件预览 · {name}': 'File preview · {name}',
   '从左侧选择一个文件查看或编辑': 'Select a file on the left to view or edit',
   '覆盖同名文件？': 'Overwrite files with the same name?',
   '{files} 在 {dir} 下已经存在，继续会覆盖它们原来的内容（不可恢复）。': '{files} already exist under {dir}; continuing will overwrite their contents (irreversible).',

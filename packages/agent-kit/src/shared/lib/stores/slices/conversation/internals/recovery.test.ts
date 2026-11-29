@@ -1,6 +1,8 @@
 /**
  * 回归：刷新恢复必须先补齐历史，再回放同一轮并续上直播。
  * 用受控 Promise 模拟历史、运行态与 SSE 的不同到达顺序，不起服务器、不启动 agent。
+ * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
+ * 发送前的进程准备只影响发送钮，不能让消息列表进入骨架 / 顶部恢复提示。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
@@ -111,6 +113,59 @@ describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
     }
   })
 
+  it('续接轮次已收到 end 时，迟到的同轮运行广播不能触发历史恢复', async () => {
+    const f = fixture(backend)
+    await f.store.getState().loadConversation(f.id)
+    f.emit({ type: 'end', requestId: f.run.requestId, finishReason: 'done' })
+    await f.finish()
+    f.api.activeRun.mockResolvedValue({ run: null })
+    f.api.activeRun.mockClear()
+    f.api.getConversation.mockClear()
+    f.api.getAcpTranscript.mockClear()
+    const before = f.read()
+
+    const pending = f.store.getState().loadConversation(f.id, { remoteRequestId: f.run.requestId })
+    const phase = f.read().recoveryPhase
+    expect(await pending).toBe(true)
+    expect(phase).toBeNull()
+    expect(f.api.activeRun).not.toHaveBeenCalled()
+    expect(f.api.getConversation).not.toHaveBeenCalled()
+    expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
+    expect(f.read().messages).toBe(before.messages)
+    expect(f.read().scrollResetSeq).toBe(before.scrollResetSeq)
+  })
+
+  it('已完成轮次的去重不能拦住新的远端 requestId', async () => {
+    const f = fixture(backend)
+    f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: HISTORY.slice(0, 2) }))
+    f.store.getState().handleFrame(f.id, 'a-old', {
+      type: 'end', requestId: 'finished-run', finishReason: 'done',
+    })
+    const pending = f.store.getState().loadConversation(f.id, { remoteRequestId: f.run.requestId })
+    try {
+      await vi.waitFor(() => expect(f.api.attachRun).toHaveBeenCalledTimes(1))
+      expect(f.api.activeRun).toHaveBeenCalledTimes(1)
+      expect(f.read().streaming).toBe(true)
+      expect(f.read().request?.id).toBe(f.run.requestId)
+      expect(f.read().messages.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-now', 'a-live'])
+    } finally {
+      await f.finish()
+      await pending
+    }
+  })
+
+  it('没有收到 end 的断流不能被误记为已结束，仍允许恢复同一轮', async () => {
+    const f = fixture(backend)
+    await f.store.getState().loadConversation(f.id)
+    await f.finish()
+    f.api.activeRun.mockClear()
+    f.api.attachRun.mockClear()
+
+    expect(await f.store.getState().loadConversation(f.id, { remoteRequestId: f.run.requestId })).toBe(true)
+    expect(f.api.activeRun).toHaveBeenCalledTimes(1)
+    expect(f.api.attachRun).toHaveBeenCalledTimes(1)
+  })
+
   it('切走焦点不会取消这条会话的历史恢复或续流', async () => {
     const f = fixture(backend)
     f.store.setState({ activeConversationId: 'another-conversation' })
@@ -175,6 +230,21 @@ describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
 })
 
 describe('ACP · 历史来源与轮次边界', () => {
+  it('去重迟到的运行广播不影响用户主动重新加载已完成的会话', async () => {
+    const f = fixture('acp')
+    f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: HISTORY }))
+    f.store.getState().handleFrame(f.id, 'a-old', {
+      type: 'end', requestId: f.run.requestId, finishReason: 'done',
+    })
+    f.api.activeRun.mockResolvedValue({ run: null })
+    f.api.getAcpTranscript.mockResolvedValue({ messages: HISTORY, run: null })
+
+    expect(await f.store.getState().reloadConversation(f.id)).toBe(true)
+    expect(f.api.getAcpTranscript).toHaveBeenCalledTimes(1)
+    expect(f.read().messages).toEqual(HISTORY)
+    expect(f.read().recoveryPhase).toBeNull()
+  })
+
   it('运行中快照只有本轮提问时，不能把本地旧回复移到新提问后面', async () => {
     const f = fixture('acp')
     f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: HISTORY }))
@@ -354,6 +424,84 @@ describe('ACP · 发送前准备', () => {
     return { ...f, stream, started, send }
   }
 
+  it('草稿首次发送在创建 / 检测期间只转发送钮，激活标签也不能触发恢复历史', async () => {
+    const f = sendingFixture()
+    const created = deferred<AgentConversation>()
+    const check = deferred<Awaited<ReturnType<typeof f.api.listAcpProcesses>>>()
+    const alive = await f.api.listAcpProcesses()
+    Object.assign(f.api, { createConversation: vi.fn(() => created.promise) })
+    f.api.listAcpProcesses.mockImplementation(() => check.promise)
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {},
+      draftSettings: { chatTarget: { backend: 'acp', configId: 'cfg' },
+        mcpServerIds: [], reasoningEffort: null, browserSettings: null } })
+    const visibleStates: Array<{ loading: boolean; phase: string | null }> = []
+    let activated = false
+    const unsubscribe = f.store.subscribe((state) => {
+      if (state.activeConversationId !== f.id) return
+      const slice = state.slices[f.id]
+      visibleStates.push({ loading: slice?.loading ?? true, phase: slice?.recoveryPhase ?? null })
+      if (!activated) {
+        activated = true
+        state.openConversation(f.id)
+      }
+    })
+    const pending = f.store.getState().send('首条提问', undefined, f.started, null)
+    try {
+      expect(f.store.getState().creatingConversation).toBe(true)
+      expect(f.store.getState().activeConversationId).toBeNull()
+      expect(f.started).not.toHaveBeenCalled()
+      created.resolve(f.conversation)
+      await vi.waitFor(() => expect(f.read().preparingSend).toBe(true))
+      expect(f.read().messages).toEqual([])
+      expect(f.read().loading).toBe(false)
+      expect(f.read().recoveryPhase).toBeNull()
+      expect(f.stream).not.toHaveBeenCalled()
+      check.resolve(alive)
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
+      expect(f.started).toHaveBeenCalledOnce()
+      expect(f.api.activeRun).not.toHaveBeenCalled()
+      expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
+      expect(visibleStates.length).toBeGreaterThan(0)
+      expect(visibleStates.every((state) => !state.loading && state.phase === null)).toBe(true)
+    } finally {
+      unsubscribe()
+      created.resolve(f.conversation)
+      check.resolve(alive)
+      f.connection.resolve()
+      await pending
+    }
+  })
+
+  it('本端发起的轮次结束后，旧运行广播也不能重新连接 Agent', async () => {
+    const f = sendingFixture()
+    f.stream.mockImplementation(async (_input, emit) => {
+      emit({ type: 'start', requestId: 'new-run' })
+      emit({ type: 'event', requestId: 'new-run', event: { type: 'text-delta', delta: '完整回复' } })
+      await f.connection.promise
+      emit({ type: 'end', requestId: 'new-run', finishReason: 'done' })
+      return 'new-run'
+    })
+    const sending = f.send()
+    try {
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledTimes(1))
+      f.connection.resolve()
+      expect(await sending).toBe(true)
+      const before = f.read()
+
+      const pending = f.store.getState().loadConversation(f.id, { remoteRequestId: 'new-run' })
+      const phase = f.read().recoveryPhase
+      expect(await pending).toBe(true)
+      expect(phase).toBeNull()
+      expect(f.api.activeRun).not.toHaveBeenCalled()
+      expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
+      expect(f.read().messages).toBe(before.messages)
+      expect(f.read().messages.at(-1)?.parts).toEqual([{ type: 'text', text: '完整回复' }])
+    } finally {
+      f.connection.resolve()
+      await sending
+    }
+  })
+
   it('检测和恢复期间持续标为发送准备中；历史就绪后只新建本轮的两条消息', async () => {
     const f = sendingFixture()
     const check = deferred<Awaited<ReturnType<typeof f.api.listAcpProcesses>>>()
@@ -370,6 +518,9 @@ describe('ACP · 发送前准备', () => {
       check.resolve({ sessions: [] })
       await vi.waitFor(() => expect(f.api.getAcpTranscript).toHaveBeenCalledTimes(1))
       expect(f.read().preparingSend).toBe(true)
+      expect(f.read().loading).toBe(false)
+      expect(f.read().recoveryPhase).toBeNull()
+      expect(f.read().messages).toEqual(HISTORY.slice(0, 2))
       expect(f.stream).not.toHaveBeenCalled()
       transcript.resolve({ messages: HISTORY.slice(0, 2), run: null })
       await vi.waitFor(() => expect(f.stream).toHaveBeenCalledTimes(1))

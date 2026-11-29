@@ -23,6 +23,8 @@ import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import { createConversationSlice } from '../index'
 import { emptySlice } from '../state'
 import type { ConvSlice } from '../types'
+import { createConversationRunLoop } from './run-loop'
+import type { ConvCore } from './context'
 
 /** 手写一个可外部放行的 promise（模拟「探测在不在跑」那个往返） */
 function deferred<T>() {
@@ -247,6 +249,31 @@ describe('loadMessages · 代次变了也要保住历史', () => {
 function sliceCall(state: Record<string, unknown>, name: string): unknown {
   return state[name]
 }
+
+/** 防回归：handleFrame 的 retry 特判也必须保留成功摘要，不能绕过 applyEvent 的共用规则。 */
+describe('重试帧保留压缩锚点', () => {
+  it.each([false, true])('resume=%s 只回滚失败输出，不丢成功摘要', (resume) => {
+    const summary = {
+      type: 'compaction-summary' as const, text: '完整摘要', after: 10, retainedFrom: 'u2'
+    }
+    const tool = {
+      type: 'tool-call' as const, toolCallId: 't', toolName: 'read', input: {}, output: 'ok'
+    }
+    let state: ConvSlice = { ...emptySlice(), messages: [{
+      id: 'a', role: 'assistant', createdAt: 1,
+      parts: [tool, summary, { type: 'text', text: '半截正文' }]
+    }] }
+    const loop = createConversationRunLoop({
+      readSlice: () => state,
+      writeSlice: (_id: string, update: (s: ConvSlice) => ConvSlice) => { state = update(state) }
+    } as unknown as ConvCore)
+    loop.handleFrame('conv', 'a', {
+      type: 'event', requestId: 'r',
+      event: { type: 'retry', attempt: 1, maxRetries: 1, message: 'network', resume }
+    })
+    expect(state.messages[0]?.parts).toEqual(resume ? [tool, summary] : [summary])
+  })
+})
 
 /**
  * 本端正在跑这一轮时，装载会话**不许**再接第二条流（回归测试）。

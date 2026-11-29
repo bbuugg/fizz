@@ -18,7 +18,12 @@
  * 两个字段同时写会打架（两个数可能不一致），所以**有 `usage` 时不写 `durationMs`**。
  * 少了这条兜底，中止的轮次刷新后就只剩「思考 ×5 · 工具调用 ×5」的计数摘要。
  */
-import type { AgentChatMessage, AgentStopReason, TurnUsage } from '@fizz/contracts/types'
+import type {
+  AcpContextUsage,
+  AgentChatMessage,
+  AgentStopReason,
+  TurnUsage
+} from '@fizz/contracts/types'
 
 /**
  * 落盘前把「还没结束」的子任务记录收敛成 `aborted`。
@@ -73,6 +78,11 @@ export interface BuildAssistantMessageInput {
   steps?: number
   /** 落盘时间戳，缺省即当下（测试用） */
   now?: number
+  /**
+   * 上下文占用快照（圆环读它）。手动压缩这类「没有 usage 的助手消息」靠它把
+   * 压缩后的占用带回历史 —— 否则刷新后圆环会退回上一轮那条带 usage 的旧值。
+   */
+  contextUsage?: AcpContextUsage
 }
 
 export function buildAssistantMessage(input: BuildAssistantMessageInput): AgentChatMessage {
@@ -89,6 +99,7 @@ export function buildAssistantMessage(input: BuildAssistantMessageInput): AgentC
         ? { durationMs: input.durationMs }
         : {}),
     ...(input.stopReason ? { stopReason: input.stopReason } : {}),
-    ...(input.stopReason && input.steps != null ? { steps: input.steps } : {})
+    ...(input.stopReason && input.steps != null ? { steps: input.steps } : {}),
+    ...(input.contextUsage ? { contextUsage: input.contextUsage } : {})
   }
 }

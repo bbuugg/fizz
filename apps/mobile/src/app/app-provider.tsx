@@ -16,6 +16,8 @@
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { t } from '@fizz/i18n'
+import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -38,7 +40,11 @@ import {
 import { isConversationTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
 import {
   aliveTabs,
+  diffTabKey,
   DRAFT_PANEL_SCOPE,
+  fileTabKey,
+  isDocumentTabKey,
+  pathOfDocumentTabKey,
   focusTab,
   isTabMounted,
   isTerminalTabKey,
@@ -48,6 +54,7 @@ import {
   terminalTabKey,
   withSideTab,
   withoutMounted,
+  type FilePanelTab,
   type PanelSession,
   type PanelTabKey,
   type SideTabKey,
@@ -58,6 +65,7 @@ import {
   type AppContextValue,
   type NewDialogKind
 } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { askTabCloseGuards } from '@fizz/agent-kit/shared/lib/tab-close'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
 
 /** 面板实例自增 id：渲染 key 用它，标签换指向（草稿 → 会话）时不变、组件不重挂 */
@@ -265,6 +273,7 @@ const containerWorkspaceIdList = app.workspaces
       terminals: [],
       filesMounted: false,
       gitMounted: false,
+      fileTabs: [],
       browserMounted: false,
       previewMounted: false,
       gitChanges: null,
@@ -389,7 +398,9 @@ const containerWorkspaceIdList = app.workspaces
         // files / git 是清挂出标记。两边都要从 tabOrder 里删掉。
         const dropped: PanelSession = isTerminalTabKey(tabKey)
           ? { ...base, terminals: base.terminals.filter((t) => terminalTabKey(t.id) !== tabKey) }
-          : withoutMounted(base, tabKey as SideTabKey)
+          : isDocumentTabKey(tabKey)
+            ? { ...base, fileTabs: base.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
+            : withoutMounted(base, tabKey as SideTabKey)
         const next: PanelSession = {
           ...dropped,
           tabOrder: dropped.tabOrder.filter((k) =>
@@ -575,6 +586,160 @@ const containerWorkspaceIdList = app.workspaces
   const [quickManageOpen, setQuickManageOpen] = useState(false)
   const quickWorkspaceId = app.activeWorkspaceId
   const quickSnapshot = quickWorkspaceId ? (quickConfigs[quickWorkspaceId] ?? null) : null
+
+  // ---- 文件 / diff 标签：每个打开的文件一颗平级标签，同 path 复用 ----
+  /** 文件标签 id 自增源（`file-N` / `diff-N`，全局唯一，key 用不透明 id 而非路径） */
+  const fileSeqRef = useRef(0)
+
+  /** 新建一颗文件标签的现场（内容状态真源在 PanelSession.fileTabs） */
+  const newFileTab = (id: string, path: string, diff?: FilePanelTab['diff']): FilePanelTab => ({
+    id,
+    path,
+    diff,
+    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
+    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
+    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    content: '',
+    savedContent: '',
+    loading: false,
+    saving: false,
+    mediaUrl: null,
+    mediaLoading: false,
+    error: null
+  })
+
+  /**
+   * 打开一个文件标签（同 path 复用、只激活不重读 —— 否则两份未保存内容打架）。
+   * 返回这颗标签的 key。
+   */
+  const openFileTabOf = useCallback(
+    (targetKey: string | null, path: string): string | null => {
+      if (!targetKey || !path) return null
+      // 不支持预览的文件（pdf / zip …）就地拦下，别在面板里显示空壳
+      if (!canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
+        toast.info(t('该文件类型不支持预览，请用本机应用打开'))
+        return null
+      }
+      let tabKey: string | null = null
+      patchPanelOf(targetKey, (base) => {
+        const existing = base.fileTabs.find((t) => !t.diff && t.path === path)
+        if (existing) {
+          tabKey = fileTabKey(existing.id)
+          return focusTab(base, tabKey)
+        }
+        const id = `file-${++fileSeqRef.current}`
+        tabKey = fileTabKey(id)
+        return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path)] }, tabKey)
+      })
+      return tabKey
+    },
+    [patchPanelOf]
+  )
+
+  /** 打开一个 git diff 标签（工作区 / 暂存） */
+  const openDiffTabOf = useCallback(
+    (targetKey: string | null, path: string, staged: boolean, deleted: boolean): string | null => {
+      if (!targetKey || !path) return null
+      let tabKey: string | null = null
+      patchPanelOf(targetKey, (base) => {
+        const id = `diff-${++fileSeqRef.current}`
+        tabKey = diffTabKey(id)
+        const diff = { staged, deleted, hunks: [] as unknown[], diffText: null }
+        return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
+      })
+      return tabKey
+    },
+    [patchPanelOf]
+  )
+
+  /** 打开一个历史提交的 diff 标签（只读快照，不随工作区刷新） */
+  const openCommitDiffTabOf = useCallback(
+    (targetKey: string | null, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]): string | null => {
+      if (!targetKey || !path) return null
+      let tabKey: string | null = null
+      patchPanelOf(targetKey, (base) => {
+        const id = `diff-${++fileSeqRef.current}`
+        tabKey = diffTabKey(id)
+        const diff = { staged: false, deleted: false, hunks, diffText: null, commit }
+        return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
+      })
+      return tabKey
+    },
+    [patchPanelOf]
+  )
+
+  /** 就地改一颗文件标签的内容 / 视图状态（内容组件写回） */
+  const patchFileTabOf = useCallback(
+    (targetKey: string | null, tabKey: string, patch: Partial<FilePanelTab>): void => {
+      patchPanelOf(targetKey, (base) => {
+        const next = base.fileTabs.map((t) =>
+          (fileTabKey(t.id) === tabKey || diffTabKey(t.id) === tabKey) ? { ...t, ...patch } : t
+        )
+        return next === base.fileTabs ? base : { ...base, fileTabs: next }
+      })
+    },
+    [patchPanelOf]
+  )
+
+  /** 关掉一颗文件 / diff 标签（裸关：重命名 / 删除这类程序性动作走它） */
+  const closeFileTabOf = useCallback(
+    (targetKey: string | null, tabKey: string): void => {
+      patchPanelOf(targetKey, (base) => {
+        const next = base.fileTabs.filter((t) => fileTabKey(t.id) !== tabKey && diffTabKey(t.id) !== tabKey)
+        if (next.length === base.fileTabs.length) return base
+        const dropped = { ...base, fileTabs: next }
+        if (base.sideTab !== tabKey) return dropped
+        const alive = aliveTabs(dropped)
+        return withSideTab(dropped, alive[alive.length - 1] ?? null)
+      })
+    },
+    [patchPanelOf]
+  )
+
+  /** 用户主动关一颗文件标签：先问关闭守卫（脏文件确认），放行才关 */
+  const requestCloseFileTabOf = useCallback(
+    async (targetKey: string | null, tabKey: string): Promise<void> => {
+      if (!targetKey || !tabKey) return
+      const approved = await askTabCloseGuards([tabKey])
+      if (approved.length === 0) return
+      closeFileTabOf(targetKey, tabKey)
+    },
+    [closeFileTabOf]
+  )
+
+  /** 重命名 / 移动后，所有匹配路径的标签跟到新路径（key 不变，组件不重挂） */
+  const remapFileTabsOf = useCallback(
+    (targetKey: string | null, from: string, to: string): void => {
+      patchPanelOf(targetKey, (base) => {
+        const next = base.fileTabs.map((t) =>
+          (t.path === from || t.path.startsWith(`${from}/`))
+            ? { ...t, path: to + t.path.slice(from.length) }
+            : t
+        )
+        return next === base.fileTabs ? base : { ...base, fileTabs: next }
+      })
+    },
+    [patchPanelOf]
+  )
+
+  /** 删除文件后，关掉指向被删路径（含子孙）的标签 */
+  const closeFilesOf = useCallback(
+    (targetKey: string | null, paths: string[]): void => {
+      patchPanelOf(targetKey, (base) => {
+        const doomed = (path: string): boolean =>
+          paths.some((p) => path === p || path.startsWith(`${p}/`))
+        const next = base.fileTabs.filter((t) => !doomed(t.path))
+        if (next.length === base.fileTabs.length) return base
+        const dropped = { ...base, fileTabs: next }
+        if (base.sideTab && doomed(pathOfDocumentTabKey(base, base.sideTab) ?? '')) {
+          const alive = aliveTabs(dropped)
+          return withSideTab(dropped, alive[alive.length - 1] ?? null)
+        }
+        return dropped
+      })
+    },
+    [patchPanelOf]
+  )
 
   // ---- 终端标签：一个会话可以开多条，每条规定一条 PTY ----
   /** 终端标签 id 自增源（`term-N`；全局唯一，进程表 / 就绪桥都按它索引） */
@@ -910,6 +1075,14 @@ const containerWorkspaceIdList = app.workspaces
     toggleSidePanelOf,
     openTerminalTabOf,
     toggleTerminalPanelOf,
+    openFileTabOf,
+    openDiffTabOf,
+    openCommitDiffTabOf,
+    patchFileTabOf,
+    closeFileTabOf,
+    requestCloseFileTabOf,
+    remapFileTabsOf,
+    closeFilesOf,
     runQuickCommand,
     quickSnapshot,
     saveQuickConfig,

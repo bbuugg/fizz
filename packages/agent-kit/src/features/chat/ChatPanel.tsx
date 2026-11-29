@@ -153,7 +153,7 @@ function ChatPanelInner({
    * 多标签 / 分屏下会把面板开到**别的**标签上（那个会话凭空多出一个文件面板，这个标签
    * 却什么都没发生）。
    */
-  const { showSideTabOf } = useAppContext();
+  const { openFileTabOf } = useAppContext();
 
   /**
    * 工具卡里「点文件名 → 在右侧文件面板里打开」的宿主通道（见 `features/files/open-file.ts`）。
@@ -183,10 +183,9 @@ function ChatPanelInner({
       const { workspaceId, root } = fileTargetRef.current;
       const rel = workspaceRelativePath(path, root);
       if (!workspaceId || !rel) return;
-      showSideTabOf(panelKey, "files");
-      requestOpenWorkspaceFile(panelKey, workspaceId, rel);
+      openFileTabOf(panelKey, rel);
     },
-    [panelKey, showSideTabOf]
+    [panelKey, openFileTabOf]
   );
 
   /**
@@ -457,9 +456,6 @@ function ChatPanelInner({
           reconnectNotice: app.reconnectNotice,
           // 待审批的工具卡 / 分组抬头据此显示「等待审批」（工具还没开始执行）
           pendingConfirms: app.pendingConfirms,
-          // 上下文交接文档：挂在触发压缩的那条助手消息里（和思考 part 同形态），
-          // 不再占用列表顶部的 sticky 位置
-          compaction: app.compaction,
           // resetKey：切换会话 / 消息装载完成 / **自己发出新消息**时立刻落底
           // （滚动容器内部同步赋值，无动画）
           resetKey: `${app.activeConversationId ?? ""}#${app.scrollResetSeq}`,
@@ -574,8 +570,7 @@ function ChatPanelInner({
                    */
                   const rel = workspaceRelativePath(doc.path, fileWorkspaceRoot);
                   if (!fileWorkspaceId || !rel) return;
-                  showSideTabOf(panelKey, "files");
-                  requestOpenWorkspaceFile(panelKey, fileWorkspaceId, rel);
+                  openFileTabOf(panelKey, rel);
                 }}
               />
             );

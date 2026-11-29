@@ -8,7 +8,7 @@
  * 换成「get()/set()」。
  *
  * 分片（`slices/`）：
- * - `core`（本文件）：真正的全局杂项（error / busy / 上下文压缩通知）
+ * - `core`（本文件）：真正的全局杂项（error / busy）
  * - `connection`：JWT 连接 + api 客户端 + 登录登出
  * - `server-lists`：各域清单镜像 + 全量刷新 + 状态 WS 订阅 + 无状态 API 门面
  * - `conversation`：每会话一份的对话现场 + 对话运行时（核心）
@@ -39,11 +39,7 @@ import { createTransferSlice, type TransferSlice } from '@fizz/agent-kit/shared/
  * 真正全局的杂项。放 core 而不是某个 slice：error 会被所有 slice 写、busy 由
  * refresh 和 loadMessages 共用。
  *
- * ⚠️ **只放「与哪条会话无关」的东西**。`contextNotice` / `contextCompressing` /
- * `compressContextNow` 曾经在这里，但它们是**某一条会话**的属性 —— 分屏时 A 会话压缩
- * 上下文，B 标签跟着闪提示、圆环跟着转。现在它们住在 `ConvSlice`（每会话一份），
- * 见 `slices/conversation/actions/context.ts`。判断标准：如果换个标签看它就该变，它
- * 就不属于这里。
+ * ⚠️ **只放「与哪条会话无关」的东西**。判断标准：如果换个标签看它就该变，它就不属于这里。
  */
 export interface CoreSlice {
   error: string | null

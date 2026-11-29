@@ -131,8 +131,8 @@ describe('turnStepPreview（右格：这一步的内容）', () => {
       text: 'src/parts.ts',
       lineKey: -1
     })
-    expect(turnStepPreview([call('grep', { input: { pattern: 'compactHistory' } })])).toEqual({
-      text: 'compactHistory',
+    expect(turnStepPreview([call('grep', { input: { pattern: 'findCutPoint' } })])).toEqual({
+      text: 'findCutPoint',
       lineKey: -1
     })
   })

@@ -40,7 +40,10 @@ import {
   Box,
   Check,
   ChevronDown,
+  FileDiff,
+  FileText,
   Files,
+  GitBranch,
   Globe,
   MonitorPlay,
   PanelRightClose,
@@ -61,6 +64,15 @@ import { Skeleton } from '@fizz/ui/skeleton'
 import { ChatPanel } from '@fizz/agent-kit/features/chat/ChatPanel'
 import { MobilePanelMenu } from '@fizz/agent-kit/features/chat/MobilePanelMenu'
 import { FilesPanel } from '@fizz/agent-kit/features/files/FilesPanel'
+import { FileDocumentTab } from '@fizz/agent-kit/features/files/FileDocumentTab'
+import { GitPanel } from '@fizz/agent-kit/features/git/GitPanel'
+import {
+  diffTabKey,
+  fileTabKey,
+  isDiffTabKey,
+  isFileTabKey
+} from '@fizz/agent-kit/shared/lib/panel-session'
+import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
 import { SidePanel, useContainerWidth, type SidePanelTab } from '@fizz/agent-kit/features/chat/SidePanel'
 import { TerminalPanel } from '@fizz/agent-kit/features/terminal/TerminalPanel'
 import { BrowserPane } from '@fizz/agent-kit/features/chat/BrowserPane'
@@ -120,7 +132,12 @@ export function ConversationTab({
     collapseSidePanelOf,
     toggleSidePanelOf,
     openTerminalTabOf,
-    toggleTerminalPanelOf
+    toggleTerminalPanelOf,
+    openFileTabOf,
+    openDiffTabOf,
+    openCommitDiffTabOf,
+    patchFileTabOf,
+    requestCloseFileTabOf
   } = ctx
 
   /** 只看这一个会话的数据（不挂副作用，见文件头） */
@@ -318,7 +335,9 @@ export function ConversationTab({
   const tabKeys = useMemo(() => {
     const mounted = [
       ...(panel?.terminals ?? []).map((t) => terminalTabKey(t.id)),
-      ...((panel?.filesMounted || panel?.gitMounted) ? ['files'] : []),
+      ...(panel?.filesMounted ? ['files'] : []),
+      ...(panel?.gitMounted ? ['git'] : []),
+      ...(panel?.fileTabs ?? []).map((t) => (t.diff ? diffTabKey(t.id) : fileTabKey(t.id))),
       ...(panel?.browserMounted ? ['browser'] : []),
       // 预览只在容器型项目下挂得出来：项目从容器改成普通 / 被删掉时，别把这条标签
       // 恢复成一个点开只有「这个项目已经不存在」的壳
@@ -375,20 +394,79 @@ export function ConversationTab({
             app={app}
             workspaceId={workspaceId}
             panelKey={key}
-            visible={active && (sideTab === 'files' || sideTab === 'git')}
-            mode={sideTab === 'git' ? 'git' : 'files'}
-            onModeChange={(mode) => showSideTabOf(key, mode)}
-            gitMounted={panel?.gitMounted ?? false}
-            onGitChanges={(info) =>
+            visible={active && sideTab === 'files'}
+          />
+        ),
+        onClose: () => closeSideTabOf(key, tabKey)
+      }
+    }
+    // git 侧栏始终可开：不是仓库时面板里有「初始化仓库」，刷新恢复时工作区也可能还没就绪。
+    if (tabKey === 'git') {
+      return {
+        key: tabKey,
+        label: tr('源码管理'),
+        title: tr('源码管理 · {name}', { name: workspaceName }),
+        icon: <GitBranch className="size-4" />,
+        content: (
+          <GitPanel
+            app={app}
+            workspaceId={workspaceId}
+            visible={active && sideTab === 'git'}
+            tabKey={key}
+            onChanges={(info) =>
               patchPanelOf(key, (base) => ({
                 ...base,
                 gitChanges: info,
                 gitBranch: info?.branch ?? null
               }))
             }
+            onOpenDiff={(path, staged, deleted) => {
+              if (key) openDiffTabOf(key, path, staged, deleted)
+            }}
+            onOpenCommitDiff={(target) => {
+              if (key) openCommitDiffTabOf(key, target.path, { hash: target.hash, short: target.short, label: target.label }, target.hunks)
+            }}
+            onDiffsRefresh={(changes) => {
+              if (key) refreshDiffsChannel.request(key, changes ?? null)
+            }}
           />
         ),
         onClose: () => closeSideTabOf(key, tabKey)
+      }
+    }
+    if ((isFileTabKey(tabKey) || isDiffTabKey(tabKey)) && panel) {
+      // 标签 key 是身份（不透明 id），path 从登记表取 —— 重命名改 path 不改 key，组件不重挂
+      const docTab = panel.fileTabs.find((t) =>
+        isDiffTabKey(tabKey) ? diffTabKey(t.id) === tabKey : fileTabKey(t.id) === tabKey
+      )
+      if (!docTab) return { key: tabKey, label: tabKey, title: tabKey, icon: null, content: null }
+      const name = docTab.path.split('/').pop() ?? docTab.path
+      const scope = docTab.diff?.commit
+        ? tr('提交 {short}', { short: docTab.diff.commit.short })
+        : docTab.diff?.staged
+          ? tr('已暂存')
+          : docTab.diff
+            ? tr('未暂存')
+            : null
+      const dirty = !docTab.diff && docTab.content !== docTab.savedContent
+      return {
+        key: tabKey,
+        label: scope ? `${name} · ${scope}` : name,
+        title: docTab.diff?.commit?.label ?? docTab.path,
+        dirty,
+        icon: docTab.diff ? <FileDiff className="size-4" /> : <FileText className="size-4" />,
+        content: (
+          <FileDocumentTab
+            panelKey={key}
+            tabKey={tabKey}
+            tab={docTab}
+            patch={(patch) => patchFileTabOf(key, tabKey, patch)}
+            visible={active && sideTab === tabKey}
+            app={app}
+            workspaceId={workspaceId}
+          />
+        ),
+        onClose: () => void requestCloseFileTabOf(key, tabKey)
       }
     }
     if (tabKey === 'browser') {
@@ -687,7 +765,7 @@ export function ConversationTab({
           open={sideTab !== null && tabs.length > 0}
           tabs={tabs}
           // 「git」仍是面板现场里的模式选择；SidePanel 只装配一颗稳定的统一文件面板标签。
-          activeKey={sideTab === 'git' ? 'files' : sideTab}
+          activeKey={sideTab}
           // 标签条上点标签只是「切过去」；收起是点正看着的那个顶栏按钮 / 标签条右边的按钮
           onSelect={(k) => showSideTabOf(key, k)}
           onCollapse={() => collapseSidePanelOf(key)}

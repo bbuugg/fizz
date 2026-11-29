@@ -57,6 +57,8 @@ export interface SidePanelTab {
   content: ReactNode
   /** 关闭该标签；不传则不显示关闭按钮 */
   onClose?: () => void
+  /** 未保存标记（图标左上角黄点，不占位） */
+  dirty?: boolean
 }
 
 const PANEL_MIN_WIDTH = 380
@@ -296,6 +298,7 @@ export function SidePanel({
                   icon={tab.icon}
                   onActivate={() => onSelect(tab.key)}
                   onClose={tab.onClose}
+                  dirty={tab.dirty}
                   className="max-w-52 min-w-28 shrink-0"
                 />
               ))}

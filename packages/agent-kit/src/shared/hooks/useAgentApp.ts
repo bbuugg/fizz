@@ -88,7 +88,7 @@ export type { QueuedMessage };
  * 现在**所有**会话级动作都收 `scope?: string | null`（`undefined` = 活跃会话，`null` =
  * 没有会话，有值 = 那条），这里逐个把 `conversationId` 传下去：`send` / `steer` / `stop` /
  * `stopCommand` / 队列与插话的全部增删改 / 队列泵 `pump` / 消息的删除与编辑重发 /
- * 审批与追问的答复 / 会话分叉 `forkConversation` / 权限档 / 上下文压缩 /
+ * 审批与追问的答复 / 会话分叉 `forkConversation` / 权限档 /
  * 四个现场 setter。`scripts/check-conversation-scope.mjs` 保证 store 里不再出现
  * 「读焦点当默认目标」的写法（新增动作漏传 scope 会在那里红）。
  *
@@ -219,8 +219,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     activeConversationId: conversationId,
     // ---- 活跃会话那份现场（字段名与旧的全局单份一致，渲染层无感） ----
     messages: activeSlice?.messages ?? NO_MESSAGES,
-    /** 最近一次上下文交接文档（流式生成中 / 已完成）；null = 没有可展示的 */
-    compaction: activeSlice?.compaction ?? null,
     /**
      * 会话切换后历史还没拉回来的装载中标记（消息区此时显示装载中而不是旧列表）。
      *
@@ -270,23 +268,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
      */
     replaying: activeSlice?.replaying ?? false,
     busy: s.busy,
-    /**
-     * 最近一次上下文压缩的通知（带自动消失）。上下文圆环的详情里展示；
-     * 为 null 时显示「最近没有发生过上下文压缩」。
-     *
-     * **本标签那条会话的**：分屏时 A 压缩了上下文，B 不该跟着弹。
-     */
-    contextNotice: activeSlice?.contextNotice ?? null,
     /** 兜底上下文窗口（模型没单独配窗口时的圆环分母）；null = 还没拉到 */
     defaultContextWindow: s.defaultContextWindow,
     /** 拉一次兜底窗口（已缓存时是 no-op；圆环挂载时调） */
     loadDefaultContextWindow: s.loadDefaultContextWindow,
-    /** 手动压缩进行中（本标签这条会话）：输入框禁发，圆环转圈 */
-    contextCompressing: activeSlice?.contextCompressing ?? false,
     /** 「发送即建会话」正在创建：输入框的发送钮转圈（见 store 的同名字段） */
     creatingConversation: s.creatingConversation,
-    /** 手动压缩本标签的会话（落摘要检查点；返回给调用方决定 toast） */
-    compressContextNow: () => s.compressContextNow(conversationId),
     error: s.error,
     /** 全局错误条：未知斜线命令这类「一次性的提示」也走这里（与 store 其他错误同路） */
     setError: s.setError,
@@ -416,6 +403,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     convertAcpConversation: s.convertAcpConversation,
     /** 清空会话（保留会话本身） */
     clearConversation: s.clearConversation,
+    /** 手动压缩上下文：摘要流式落成一条助手消息，触发时机由人决定 */
+    compactConversation: () => s.compactConversation(conversationId),
     /** 删除单条消息（后面的消息保留）。分屏时删的是本标签会话里的那条 */
     deleteMessage: (messageId: string) =>
       s.deleteMessage(messageId, conversationId),
@@ -494,6 +483,10 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 工具卡是否显示「意图」（模型每次调工具填的一句话）与设置动作 */
     toolIntent: s.toolIntent,
     setToolIntent: s.setToolIntent,
+    compactionThreshold: s.compactionThreshold,
+    setCompactionThreshold: s.setCompactionThreshold,
+    compactionKeepRecent: s.compactionKeepRecent,
+    setCompactionKeepRecent: s.setCompactionKeepRecent,
     /**
      * 选本轮后端：`{backend:'acp', configId:<agent id>}` 或 `{backend:'builtin', configId:<model id>}`。
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。
@@ -1029,7 +1022,11 @@ export function useAttachRemoteRun(conversationId: string | null): void {
     if (store.runningConversations[conversationId]) return;
     const existing = store.slices[conversationId];
     if (!running && existing) return;
-    void store.loadConversation(conversationId, { resetScroll: !existing });
+    void store.loadConversation(conversationId, {
+      resetScroll: !existing,
+      // 本轮 SSE 可能先于运行态广播收尾；由 store 按 end 的 requestId 去重旧通知。
+      remoteRequestId: running ? requestId : undefined,
+    });
     // 旧订阅收场后再看一次：下一轮 started 可能早于上一轮 SSE 关闭到达。
   }, [conversationId, running, requestId, locallyRunning]);
 }

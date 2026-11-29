@@ -1,0 +1,414 @@
+/**
+ * 一颗文件 / diff 标签的内容区。
+ *
+ * SidePanel 把每个打开的文件/diff 挂成一颗独立标签（见 `ConversationTab`），本组件就是
+ * 那颗标签的内容：文件预览 / Monaco 编辑 / git diff + 顶部工具条（刷新 / 定位 / 下载 /
+ * 行号 / 换行 / 保存 / 视图切换）。
+ *
+ * ## 状态归属
+ *
+ * 内容是**受控**的：`tab`（`FilePanelTab`）从 `PanelSession.fileTabs` 读进来，改动经
+ * `patch` 写回。之所以不放组件内部：重命名 / 删除 / 关闭守卫 / 树高亮都要按 path 从
+ * 外部寻址，而 open-file 入口在消息流深处、与各标签组件没有父子关系。
+ *
+ * 只有「加载中 / 图片放大 / 刷新确认」这类瞬时 state 留在组件里 —— 它们不参与寻址。
+ *
+ * 常挂载：SidePanel 把非活动标签 `hidden` 而非卸载（见 `SidePanel` 文件头），所以
+ * `visible` 只是「正被看着」，切走不丢 Monaco 的撤销栈 / 滚动位置。
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { toast } from 'sonner'
+import {
+  Download,
+  Eye,
+  FolderSearch,
+  Hash,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Save,
+  WrapText
+} from 'lucide-react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { t } from '@fizz/i18n'
+import { Button } from '@fizz/ui/button'
+import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import {
+  setLineNumbers,
+  setWordWrap,
+  useLineNumbers,
+  useWordWrap
+} from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import {
+  previewKindOf,
+  isPreviewable,
+  isEditable,
+  isMediaKind,
+  hasDualView
+} from '@fizz/agent-kit/shared/lib/preview'
+import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
+import { diffRefreshIsNoop } from '@fizz/agent-kit/features/files/git-diff-tab'
+import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
+import type { FilePanelTab } from '@fizz/agent-kit/shared/lib/panel-session'
+import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
+import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
+import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
+import { workspaceSource, type FilesSource } from '@fizz/agent-kit/features/files/files-source'
+import { documentReloadTarget, fileTransferActions } from '@fizz/agent-kit/features/files/file-document-actions'
+
+export function FileDocumentTab({
+  panelKey,
+  tabKey,
+  tab,
+  patch,
+  visible,
+  app,
+  workspaceId,
+  source
+}: {
+  panelKey?: string
+  tabKey: string
+  tab: FilePanelTab
+  patch: (patch: Partial<FilePanelTab>) => void
+  visible: boolean
+  app?: AgentApp
+  workspaceId?: string
+  source?: FilesSource
+}) {
+  const tr = useT()
+  const confirm = useConfirm()
+  const appRef = useRef(app)
+  appRef.current = app
+  const fsSource = useMemo(
+    () => source ?? (workspaceId ? workspaceSource(() => appRef.current, workspaceId) : null),
+    [source, workspaceId]
+  )
+
+  const lineNumbers = useLineNumbers()
+  const wordWrap = useWordWrap()
+  const [imageZoomSrc, setImageZoomSrc] = useState<string | null>(null)
+  const [pendingReload, setPendingReload] = useState<string | null>(null)
+  const diffSeqRef = useRef(0)
+  /** GitPanel 轮询发来的刷新命令（nonce 变化时重拉 diff） */
+  const [diffRefreshNonce, setDiffRefreshNonce] = useState(0)
+  const refreshCmd = refreshDiffsChannel.use(panelKey)
+
+  const isDiff = !!tab.diff
+  const kind = isDiff ? null : previewKindOf(tab.path.split('/').pop() ?? tab.path)
+  const fileName = tab.path.split('/').pop() ?? tab.path
+  /**
+   * 纯源码（kind=null）没有预览形态，一律按编辑态处理。
+   * 兼容早期把这类标签的 viewMode 初始化成 'preview' 的现场 —— 否则 Monaco 的 header
+   * （语言选择器 / 行号 / 换行 / 保存）永远藏着（用户报的「打开 sh 脚本没有语言选择」）。
+   */
+  const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
+  const dirty = !isDiff && tab.content !== tab.savedContent
+  const showPreview = !isDiff && isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
+  const editable = !isDiff && isEditable(kind)
+
+  /** 首次挂载读一次文件内容 / 媒体 URL；diff 的内容走下面的 loadGitDiff */
+  useEffect(() => {
+    if (isDiff || !fsSource) return
+    if (tab.path.split('/').length === 0) return
+    let cancelled = false
+    if (isMediaKind(kind)) {
+      patch({ mediaLoading: true })
+      void fsSource.mediaUrl(tab.path).then((url) => {
+        if (!cancelled) patch({ mediaUrl: url, mediaLoading: false })
+      })
+    } else if (tab.content === '' && tab.savedContent === '' && !tab.error) {
+      patch({ loading: true })
+      void fsSource.read(tab.path).then((file) => {
+        if (cancelled) return
+        const content = file?.content ?? ''
+        patch({ content, savedContent: content, loading: false })
+      }).catch((err: unknown) => {
+        if (!cancelled) patch({ loading: false, error: err instanceof Error ? err.message : String(err) })
+      })
+    }
+    return () => { cancelled = true }
+    // 只在挂载 / 换 path 时读一次；patch 每次渲染都是新引用，进依赖会每帧重读
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.path, fsSource, isDiff])
+
+  useEffect(() => {
+    if (!refreshCmd || !isDiff) return
+    refreshDiffsChannel.clear(refreshCmd.nonce)
+    setDiffRefreshNonce((n) => n + 1)
+  }, [refreshCmd, isDiff])
+
+  /** 工作区 git diff：序号丢弃过期响应，原文没变就不动 state（轮询静默刷新） */
+  useEffect(() => {
+    const currentApp = appRef.current
+    if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId) return
+    const seq = ++diffSeqRef.current
+    void currentApp.gitDiff(workspaceId, tab.path, tab.diff?.staged ?? false).then((result) => {
+      if (diffSeqRef.current !== seq) return
+      if (diffRefreshIsNoop(
+        { diffText: tab.diff?.diffText ?? null, hunks: (tab.diff?.hunks as DiffHunk[] | null) ?? null, deleted: tab.diff?.deleted ?? false, loading: tab.loading, error: tab.error },
+        result.diff,
+        tab.diff?.deleted ?? false
+      )) return
+      const hunks = parseUnifiedDiff(result.diff) as unknown[]
+      patch({ loading: false, error: null, diff: { ...tab.diff!, hunks, diffText: result.diff } })
+    }).catch((err: unknown) => {
+      if (diffSeqRef.current !== seq) return
+      patch({ loading: false, error: err instanceof Error ? err.message : String(err) })
+    })
+    return () => { diffSeqRef.current += 1 }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.path, tab.diff?.staged, tab.diff?.commit, isDiff, workspaceId, diffRefreshNonce])
+
+  /** 脏文件关标签先确认（登记到通用关闭守卫表，SidePanel 的 × 会 await 它） */
+  useEffect(() => {
+    if (isDiff) return
+    return registerTabCloseGuard(tabKey, {
+      beforeClose: () => {
+        if (tab.content === tab.savedContent) return 'close'
+        return confirm({
+          title: tr('丢弃未保存的改动？'),
+          description: tr('「{name}」有未保存的改动，关掉后这些改动会丢失。', { name: fileName }),
+          confirmLabel: tr('丢弃并关闭'),
+          destructive: true
+        }).then((ok) => (ok ? 'close' : 'cancel'))
+      }
+    })
+  }, [tabKey, isDiff, tab.content, tab.savedContent, fileName, confirm, tr])
+
+  const save = async (): Promise<void> => {
+    if (!fsSource || isDiff || tab.content === tab.savedContent || tab.saving) return
+    const { path, content } = tab
+    patch({ saving: true, error: null })
+    const err = await fsSource.write(path, content)
+    // 写盘期间可能又改了：只把基线推到这次写出去的内容
+    if (err === null) patch({ saving: false, savedContent: content })
+    else patch({ saving: false, error: err })
+  }
+
+  const handleKeyDown = (e: KeyboardEvent): void => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      e.stopPropagation()
+      void save()
+    }
+  }
+
+  const reload = async (): Promise<void> => {
+    const target = documentReloadTarget(tab.diff)
+    if (target === null) return
+    if (target === 'diff') {
+      setDiffRefreshNonce((n) => n + 1)
+      return
+    }
+    if (!fsSource) return
+    if (isMediaKind(kind)) {
+      patch({ mediaLoading: true })
+      const url = await fsSource.mediaUrl(tab.path)
+      patch({ mediaUrl: url, mediaLoading: false })
+      return
+    }
+    patch({ loading: true, error: null })
+    try {
+      const file = await fsSource.read(tab.path)
+      const content = file?.content ?? ''
+      patch({ content, savedContent: content, loading: false })
+      toast.success(tr('已刷新 {name}', { name: fileName }))
+    } catch (err) {
+      patch({ loading: false, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const requestReload = (): void => {
+    if (!isDiff && tab.content !== tab.savedContent) setPendingReload(tab.path)
+    else void reload()
+  }
+
+  const remoteWorkspace = !!workspaceId && !!app?.workspaces.find((w) => w.id === workspaceId)?.remote
+  const { reveal: canReveal, download: canDownload } = fileTransferActions({
+    reveal: !!fsSource?.revealInFileManager,
+    download: !!fsSource?.download,
+    hostReveal: !!getAgentHostOrNull()?.revealInFileManager
+  }, remoteWorkspace)
+  const panelError = tab.error
+
+  const viewModeToggle =
+    !isDiff && hasDualView(kind) ? (
+      <div className="flex shrink-0 items-center gap-0.5 rounded border border-border/70 p-0.5">
+        <button
+          type="button"
+          title={tr('预览')}
+          aria-label={tr('预览')}
+          aria-pressed={viewMode === 'preview'}
+          onClick={() => patch({ viewMode: 'preview' })}
+          className={cn(
+            'inline-flex size-6 items-center justify-center rounded transition-colors',
+            viewMode === 'preview'
+              ? 'bg-primary/15 text-primary'
+              : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
+          )}
+        >
+          <Eye className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          title={tr('编辑源码')}
+          aria-label={tr('编辑源码')}
+          aria-pressed={viewMode === 'edit'}
+          onClick={() => patch({ viewMode: 'edit' })}
+          className={cn(
+            'inline-flex size-6 items-center justify-center rounded transition-colors',
+            viewMode === 'edit'
+              ? 'bg-primary/15 text-primary'
+              : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
+          )}
+        >
+          <Pencil className="size-3.5" />
+        </button>
+      </div>
+    ) : null
+
+  const openTab = isDiff ? null : {
+    path: tab.path,
+    kind,
+    viewMode: viewMode,
+    content: tab.content,
+    savedContent: tab.savedContent,
+    loading: tab.loading,
+    saving: tab.saving,
+    mediaUrl: tab.mediaUrl,
+    mediaLoading: tab.mediaLoading,
+    error: tab.error
+  }
+  const diffTab = tab.diff ? {
+    key: tabKey,
+    path: tab.path,
+    staged: tab.diff.staged,
+    deleted: tab.diff.deleted,
+    hunks: (tab.diff.hunks as DiffHunk[] | null) ?? null,
+    diffText: tab.diff.diffText,
+    loading: tab.loading,
+    error: tab.error,
+    commit: tab.diff.commit
+  } : null
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
+      {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
+          行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
+      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/70 px-2">
+        {documentReloadTarget(tab.diff) !== null && <IconTip label={tr('刷新')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="size-6 shrink-0 p-0 text-muted-foreground"
+            aria-label={tr('刷新')}
+            onClick={requestReload}
+          >
+            <RefreshCw className="size-3.5" />
+          </Button>
+        </IconTip>}
+        {!isDiff && canReveal && (
+          <IconTip label={tr('在文件管理器中显示')}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="size-6 shrink-0 p-0 text-muted-foreground"
+              aria-label={tr('在文件管理器中显示')}
+              onClick={() => void fsSource?.revealInFileManager?.(tab.path)}
+            >
+              <FolderSearch className="size-3.5" />
+            </Button>
+          </IconTip>
+        )}
+        {!isDiff && canDownload && (
+          <IconTip label={tr('下载')}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="size-6 shrink-0 p-0 text-muted-foreground"
+              aria-label={tr('下载')}
+              onClick={() => void fsSource?.download?.(tab.path, fileName)}
+            >
+              <Download className="size-3.5" />
+            </Button>
+          </IconTip>
+        )}
+        {/* 把剩下的按钮推到右边 */}
+        <div className="ml-auto" />
+        {editable && viewMode === 'edit' && (
+          <>
+            <IconTip label={lineNumbers ? tr('隐藏行号') : tr('显示行号')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={cn('size-6 shrink-0 p-0', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
+                aria-label={tr('切换行号')}
+                aria-pressed={lineNumbers}
+                onClick={() => setLineNumbers(!lineNumbers)}
+              >
+                <Hash className="size-3.5" />
+              </Button>
+            </IconTip>
+            <IconTip label={wordWrap === 'on' ? tr('关闭自动换行') : tr('开启自动换行')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={cn('size-6 shrink-0 p-0', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
+                aria-label={tr('切换自动换行')}
+                aria-pressed={wordWrap === 'on'}
+                onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
+              >
+                <WrapText className="size-3.5" />
+              </Button>
+            </IconTip>
+            <IconTip label={getAgentHostOrNull()?.platform === 'web' ? tr('保存') : tr('保存（Ctrl+S）')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={cn('size-6 shrink-0 p-0', dirty ? 'text-primary' : 'text-muted-foreground')}
+                aria-label={tr('保存')}
+                disabled={!dirty || tab.saving}
+                onClick={() => void save()}
+              >
+                {tab.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+              </Button>
+            </IconTip>
+          </>
+        )}
+        {viewModeToggle}
+      </div>
+
+      {/*
+        `FilesPanelFileBody` 根节点自带 `min-h-0 flex-1 overflow-auto`，必须直接挂在
+        flex-col 容器下才能吃到剩余高度 —— 外面再包一层普通 div 会让 flex-1 失效、
+        编辑区高度塌陷（用户报的「文件预览高度不对」就是这么来的）。
+      */}
+      <FilesPanelFileBody
+        activeTab={openTab}
+        diffTab={diffTab}
+        panelError={panelError}
+        fileName={fileName}
+        showPreview={showPreview}
+        source={fsSource ?? undefined}
+        wordWrap={wordWrap}
+        lineNumbers={lineNumbers}
+        onChange={(content) => !isDiff && patch({ content })}
+        onZoom={setImageZoomSrc}
+      />
+
+      <FilesPanelOverlays
+        pendingReload={pendingReload}
+        onCloseReload={() => setPendingReload(null)}
+        onConfirmReload={() => { setPendingReload(null); void reload() }}
+        imageZoomSrc={imageZoomSrc}
+        fileName={fileName}
+        onImageZoomOpenChange={(open) => { if (!open) setImageZoomSrc(null) }}
+      />
+    </div>
+  )
+}

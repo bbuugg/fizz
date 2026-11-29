@@ -19,6 +19,7 @@
  * 3. 切到**本地**工作区 → ACP 目标原样保留（本地跑 ACP 是正常用法）。
  * 4. 新建 ACP 会话时，草稿选中的 MCP 要提交给服务端，并保留在会话清单中。
  * 5. 创建请求等待期间切到其他标签，迟到的创建结果不能抢走焦点及工作区。
+ * 6. 激活新会话之前必须已有空现场，不能把新建误当首次历史恢复而闪骨架。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
@@ -175,6 +176,20 @@ describe('newConversation：ACP 的 MCP 选择', () => {
 })
 
 describe('newConversation：异步创建与标签焦点隔离', () => {
+  it('新会话激活时已有已就绪的空现场，标签对齐不会重新恢复历史', async () => {
+    const { state, newConversation } = makeStore(ACP_TARGET)
+
+    expect(await newConversation(LOCAL_WS.id, undefined, ACP_TARGET)).toBe('conv-acp')
+    expect((state.slices as Record<string, unknown>)['conv-acp']).toEqual(expect.objectContaining({
+      messages: [], loading: false, recoveryPhase: null,
+    }))
+    const openConversation = state.openConversation as (id: string) => void
+    openConversation('conv-acp')
+    expect((state.slices as Record<string, unknown>)['conv-acp']).toEqual(expect.objectContaining({
+      messages: [], loading: false, recoveryPhase: null,
+    }))
+  })
+
   it('焦点未变化时正常激活新会话与工作区', async () => {
     const { state, newConversation } = makeStore(ACP_TARGET)
 

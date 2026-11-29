@@ -28,6 +28,10 @@ export interface ServerAgentPrefs {
   maxSteps: number
   toolCallConcurrency: number
   toolIntent: boolean
+  /** 上下文压缩阈值（窗口百分比） */
+  compactionThreshold: number
+  /** 压缩时保留的最近消息条数 */
+  compactionKeepRecent: number
 }
 
 export function agentPrefs(): ServerAgentPrefs {
@@ -40,6 +44,8 @@ export function agentPrefs(): ServerAgentPrefs {
     maxRetries: Number(prefs['fizz.web.maxRetries']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),
-    toolIntent: prefs['fizz.web.toolIntent'] === '1'
+    toolIntent: prefs['fizz.web.toolIntent'] === '1',
+    compactionThreshold: Number(prefs['fizz.web.compactionThreshold']),
+    compactionKeepRecent: Number(prefs['fizz.web.compactionKeepRecent'])
   }
 }

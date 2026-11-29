@@ -20,7 +20,7 @@
  */
 import { loadPlugins } from '@fizz/plugin/loader'
 import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type UploadFileRef } from '@fizz/contracts/agent-api'
-import { checkpointSourceDigest, defaultContextWindowFromEnv, rawToolsPlugin, readProjectDoc, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
+import { defaultContextWindowFromEnv, rawToolsPlugin, readProjectDoc, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
@@ -101,34 +101,16 @@ export function releaseUnattendedWaits(requestId: string): void {
 }
 
 /**
- * 组装这一轮发往模型的历史：有**摘要检查点**（手动压缩的产物，`contextSummary`）时
- * = 摘要消息 + 检查点之后的原文，否则全量。切片优先按 id、兜底按时间（id 因编辑重发 /
- * 删除消失时用时间近似，见 `ConversationContextSummary` 的字段注释）。
- * 原始消息不动 —— 压缩只发生在请求侧；自动压缩叠加在这份切片结果上照常工作。
+ * 组装这一轮发往模型的历史：会话已有消息 + 本轮用户消息。
  *
- * 容器型项目也走这一份（`container-projects/turn.ts`）：容器里跑的是同一个 引擎 运行时，
- * 它拿到的必须是同一份切片，压缩过的会话在容器里才不会整段重发。
+ * 容器型项目也走这一份（`container-projects/turn.ts`）：容器里跑的是同一个引擎运行时，
+ * 拿到的历史与本地一致。
  */
 export function historyForTurn(
   conversation: AgentConversation,
   userMessage: AgentChatMessage
 ): AgentChatMessage[] {
-  const checkpoint = conversation.contextSummary
-  if (!checkpoint) return [...conversation.messages, userMessage]
-  const cut = conversation.messages.findIndex((m) => m.id === checkpoint.upToMessageId)
-  const recent =
-    cut >= 0
-      ? conversation.messages.slice(cut + 1)
-      : conversation.messages.filter((m) => m.createdAt > checkpoint.upToCreatedAt)
-  const summaryMessage: AgentChatMessage = {
-    id: `ctx-${checkpoint.createdAt}`,
-    role: 'user',
-    parts: [
-      { type: 'text', text: `（以下是对先前对话的摘要，替代原始历史）\n\n${checkpoint.text}` }
-    ],
-    createdAt: checkpoint.createdAt
-  }
-  return [summaryMessage, ...recent, userMessage]
+  return [...conversation.messages, userMessage]
 }
 
 /**
@@ -563,7 +545,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   const requestFollowup = followupGate.requestFollowup
 
   const assistantParts: AgentChatMessage['parts'] = []
-  let midTurnSummary: { text: string; afterToolCallId: string } | undefined
   let turnUsage: TurnUsage | undefined
   /**
    * 这一轮的耗时（finish 帧的 `durationMs`）。收尾时挂到助手消息上，折叠条抬头才报得出
@@ -836,23 +817,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       scope: { kind: 'workspace', workspace },
       // 远端工作区的文件 / 命令走 SSH；不传 = 本地（行为与改造前一致）
       ...(workspaceBackend ? { workspaceBackend } : {}),
-      // 自动摘要固化的缓存键：必须是**会话** id，不是 workspace.id（一个工作区下多个会话）
-      conversationId: conversation.id,
-      // 重启后内存缓存是空的：用会话里落盘的固化点接上，摘要重算后再写回
-      ...(conversation.autoSummary
-        ? {
-            autoSummarySeed: {
-              keepFromMessageId: conversation.autoSummary.keepFromMessageId,
-              text: conversation.autoSummary.text,
-              at: conversation.autoSummary.createdAt,
-              afterToolCallId: conversation.autoSummary.afterToolCallId,
-              sourceDigest: conversation.autoSummary.sourceDigest
-            }
-          }
-        : {}),
-      onAutoSummary: (entry) =>
-        domain.setAutoSummary(conversation.id, { ...entry, createdAt: Date.now() }),
-      onMidTurnSummary: (entry) => { midTurnSummary = entry },
       history: historyForTurn(conversation, userMessage),
       evidenceHistory: conversation.messages,
       model: modelConfig!,
@@ -970,31 +934,12 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       ...(toolIntent !== undefined ? { toolIntent } : {}),
+      compactionThreshold: prefs.compactionThreshold,
+      keepRecent: prefs.compactionKeepRecent,
       signal: run.controller.signal,
       onEvent,
       // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）
-      pollSteer: async () => run.steerInbox.shift() ?? null,
-      // 上下文压缩：开始 / 增量 / 结束各推一帧。流式只用于展示，检查点仍由
-      // compactHistory 在完整摘要校验通过后落盘（中途失败 / 中止不会写半份）。
-      onContextCompactionStart: (info) =>
-        emit(run, {
-          type: 'event',
-          requestId,
-          event: { type: 'context-compaction-start', ...info }
-        }),
-      onContextCompactionDelta: (info) =>
-        emit(run, {
-          type: 'event',
-          requestId,
-          event: { type: 'context-compaction-delta', ...info }
-        }),
-      // 只有一种压缩（摘要），没有「清旧工具结果」那层 —— 那一层会改动请求前缀。
-      onContextCompressed: (info) =>
-        emit(run, {
-          type: 'event',
-          requestId,
-          event: { type: 'context-compressed', ...info }
-        })
+      pollSteer: async () => run.steerInbox.shift() ?? null
     })
   }
 
@@ -1149,19 +1094,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   void runner
     .then((result) => {
       persistAssistant(assistantParts)
-      if (midTurnSummary) {
-        const entry = midTurnSummary
-        const message = domain.getConversation(conversation.id)?.messages.find((m) => m.parts.some((p) =>
-          p.type === 'tool-call' && p.toolCallId === entry.afterToolCallId))
-        if (message) {
-          domain.setAutoSummary(conversation.id, {
-            ...entry, keepFromMessageId: message.id, createdAt: Date.now(),
-            sourceDigest: checkpointSourceDigest(
-              domain.getConversation(conversation.id)!.messages, message.id, entry.afterToolCallId
-            )
-          })
-        }
-      }
       if (result.finishReason === 'error' && result.error) {
         console.error('[server] 这一轮出错：', result.error)
       }

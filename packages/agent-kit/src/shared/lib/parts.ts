@@ -6,7 +6,7 @@
  * 这样同一段历史在三个端渲染出来是一致的。
  */
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import { appendPartDelta, foldCompactionEvent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 import { t } from '@fizz/i18n'
 
 /**
@@ -95,8 +95,7 @@ export function appendStreamChunk(
  * 合并口径与流式时**完全一样**（同一个 `appendPartDelta`，工具调用是边界），所以新老数据
  * 在这里收敛到同一个形状。
  *
- * 返回的 `originIndex` 是「新下标 → 原下标」：合并会改变下标，而
- * `ContextCompactionCard` 的插入位置（`afterPartIndex`）是按原下标给的，要靠它换算。
+ * 返回的 `originIndex` 是「新下标 → 原下标」：合并会改变下标，调用方要靠它换算。
  */
 export function coalescePartFragments(parts: AgentMessagePart[]): {
   parts: AgentMessagePart[]
@@ -123,6 +122,12 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
   const next = [...parts]
 
   switch (event.type) {
+    case 'compaction-delta':
+    case 'compaction-abort':
+    case 'compaction-end': {
+      foldCompactionEvent(next, event)
+      return next
+    }
     case 'text-delta': {
       // 合并口径与落盘同源（`appendPartDelta`）：思考与正文交替流时不拆成一堆碎片
       appendPartDelta(next, 'text', event.delta)
@@ -325,17 +330,10 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       // - 断点续跑（`resume`）：模型接着失败的那一步跑，已完成的步骤它看得见 —— 全清会
       //   和上下文对不上，只回滚到最后一个已落定的工具结果。
       // 重试提示本身不是内容增量，由 handleFrame 路由到单独 state（见 conversation.ts）。
-      return event.resume ? truncateToLastSettledTool(next) : []
+      return preserveCompactionSummary(next, event.resume ? truncateToLastSettledTool(next) : [])
     case 'finish':
       return next
-    // context-compressed / context-compaction-* 是「通知」不是内容增量：不往 parts
-    // 里塞任何东西，只是让 switch 对新类型保持穷尽（否则加一个新类型这里就要报错）。
-    // 交接文档的展示由 handleFrame 路由到单独的 compaction 状态。
-    case 'context-compressed':
-    case 'context-compaction-start':
-    case 'context-compaction-delta':
-      return next
-    // context-usage 同理不是内容：它是 agent 报的上下文占用快照，
+    // context-usage 不是内容：它是 agent 报的上下文占用快照，
     // 由 handleFrame 挂到消息的 `contextUsage` 字段上，parts 里不留痕。
     case 'context-usage':
       return next

@@ -6,6 +6,10 @@ import type { AcpPermissionMode } from "@fizz/contracts/types";
 import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/agent-api";
 import { savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
+  loadCompactionKeepRecent,
+  loadCompactionThreshold,
+  saveCompactionKeepRecent,
+  saveCompactionThreshold,
   saveConfirmTimeout,
   saveMaxRetries,
   saveMaxSteps,
@@ -28,6 +32,8 @@ export function createSettingsActions(
   | "setToolCallConcurrency"
   | "setMaxSteps"
   | "setToolIntent"
+  | "setCompactionThreshold"
+  | "setCompactionKeepRecent"
 > {
   const { set, get, api, readSlice, resolveConvId } = ctx;
 
@@ -108,6 +114,14 @@ export function createSettingsActions(
     setToolIntent: (value) => {
       saveToolIntent(value);
       set({ toolIntent: value });
+    },
+    setCompactionThreshold: (value) => {
+      saveCompactionThreshold(value);
+      set({ compactionThreshold: loadCompactionThreshold() });
+    },
+    setCompactionKeepRecent: (value) => {
+      saveCompactionKeepRecent(value);
+      set({ compactionKeepRecent: loadCompactionKeepRecent() });
     },
   };
 }

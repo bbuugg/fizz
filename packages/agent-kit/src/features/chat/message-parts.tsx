@@ -46,8 +46,6 @@ import {
 } from '@fizz/agent-kit/shared/lib/ask-followup'
 import { formatMessageTime, formatMessageTimeExact } from '@fizz/agent-kit/shared/lib/message-time'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
-import { ContextCompactionCard } from '@fizz/agent-kit/features/chat/ContextCompactionCard'
-import type { ContextCompactionState } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentMessagePart, AskFollowupAnswer, AgentConfirmRequest } from '@fizz/contracts/types'
@@ -146,8 +144,6 @@ export interface MessagePartsProps {
    * 不传 = 没有审批现场（容器侧 / 子任务片段）。
    */
   pendingConfirms?: AgentConfirmRequest[]
-  /** 当前会话的交接文档；只有 `messageId` 匹配的那条消息会把它插进 parts 流。 */
-  compaction?: ContextCompactionState | null
   /**
    * 「继续」：撞上步数上限的那一轮，正文后面那行提示旁边会有一颗按钮，点它由宿主发一条
    * 新消息把任务续下去。不传 = 只显示提示、不给按钮（容器工作台没有「发消息」的语义）。
@@ -201,7 +197,6 @@ function MessagePartsInner({
   streaming,
   followup,
   pendingConfirms,
-  compaction,
   onContinue,
   onReload,
   reloading,
@@ -251,8 +246,6 @@ function MessagePartsInner({
    */
   const durationMs = message.usage?.durationMs ?? message.durationMs
 
-  const ownCompaction =
-    compaction && compaction.messageId === message.id ? compaction : null
   /**
    * 显示用的 parts：把老数据里「思考 / 正文交替流落成的碎片 part」合并回一条思考 + 一条正文
    *（见 `coalescePartFragments`）。只影响这一次渲染，不动 `message` 本身 —— 落盘数据保持原样。
@@ -280,20 +273,6 @@ function MessagePartsInner({
       }
     }
   }
-  /**
-   * 交接文档卡要插在**原下标** `afterPartIndex` 之前。合并会改变下标，所以按
-   * `originIndex`（新 → 原）换算：范围内第一个还存在的 part 之前就是卡的位置。
-   */
-  const compactionIndex = (() => {
-    if (!ownCompaction) return parts.length
-    const target = ownCompaction.afterPartIndex ?? parts.length
-    const found = display.originIndex.findIndex((origin) => origin >= target)
-    return found === -1 ? parts.length : found
-  })()
-  const compactionNode = ownCompaction ? (
-    <ContextCompactionCard key={`${message.id}-compaction`} compaction={ownCompaction} />
-  ) : null
-
   const renderPart = (part: AgentMessagePart, partIndex: number): ReactNode => {
     const tcid = part.type === 'tool-call' ? part.toolCallId : undefined
     const followupReq = tcid ? followup?.requests[tcid] : undefined
@@ -352,7 +331,7 @@ function MessagePartsInner({
 
   const imageRunEnd = (start: number): number => {
     let end = start + 1
-    while (end < parts.length && isImage(parts[end]) && !(compactionNode && end === compactionIndex)) end++
+    while (end < parts.length && isImage(parts[end])) end++
     return end
   }
 
@@ -367,14 +346,12 @@ function MessagePartsInner({
     const out: ReactNode[] = []
     for (let partIndex = 0; partIndex < parts.length; partIndex++) {
       const part = parts[partIndex]
-      if (compactionNode && partIndex === compactionIndex) out.push(compactionNode)
       if (isImage(part)) {
         const end = imageRunEnd(partIndex)
         out.push(renderImageRun(partIndex, end))
         partIndex = end - 1
       } else out.push(renderPart(part, partIndex))
     }
-    if (compactionNode && compactionIndex >= parts.length) out.push(compactionNode)
     return <>{out}</>
   }
 
@@ -462,22 +439,13 @@ function MessagePartsInner({
    * `isStepInFlight` 会翻 false，文案挂在 `active` 上就会来回闪（见 `TurnStepGroup`）。
    */
   const groupHead = (
-    steps: { part: AgentMessagePart; partIndex: number }[],
-    /**
-     * 这一组的**尾巴是压缩卡**时给压缩态（`null` = 尾巴是普通 part）。
-     *
-     * 给了就照「最后一个工具调用」那条口径报 —— 组收起时抬头必须说明**这一步是什么**：
-     * 工具报「执行命令 / 跑一下单测」，压缩就报「压缩上下文」，不能只剩一句
-     * 「正在工作…」（那是「还没落地」的占位，用户看不到卡时无从判断这一步在干什么）。
-     * 一轮结束后照旧让位给耗时 / 计数摘要（与其它组同一个口径）。
-     */
-    tailCompaction: ContextCompactionState | null = null
+    steps: { part: AgentMessagePart; partIndex: number }[]
   ): {
     label: string
     active: boolean
     live: boolean
-    /** 尾 part 的类型 —— 抬头名字左边那颗图标（工具 / 脑 / 压缩）靠它，口径与左格文案一致 */
-    kind: 'tool' | 'reasoning' | 'compaction'
+    /** 尾 part 的类型 —— 抬头名字左边那颗图标（工具 / 脑）靠它，口径与左格文案一致 */
+    kind: 'tool' | 'reasoning'
     /** 尾 part 是工具时给工具名：抬头那颗图标要靠它认出「执行命令 → 终端」 */
     toolName?: string
     /** 尾 part 是工具时给 ACP 类别：工具名认不出时（外部 Agent 的占位名）按它兜底图标 */
@@ -489,16 +457,6 @@ function MessagePartsInner({
      */
     stopToolCallId?: string
   } => {
-    if (tailCompaction && !turnDone) {
-      return {
-        label: tr('压缩上下文'),
-        // 摘要还在流 → 抬头挂扫光（与工具卡「在跑」同一档）；写完了就静止
-        active: tailCompaction.status === 'streaming',
-        // 只有「这一段就是本轮最后的内容」才算 live（卡后面还跟着步骤时不该亮图标）
-        live: compactionIndex >= lastVisibleIndex,
-        kind: 'compaction'
-      }
-    }
     const parts = steps.map((step) => step.part)
     const tail = steps[steps.length - 1]
     const live = !turnDone && tail.partIndex === lastVisibleIndex
@@ -571,32 +529,11 @@ function MessagePartsInner({
   // 组只管「这一段过程整体露不露」，细看哪一步由用户自己点。
   const nodes: ReactNode[] = []
   let run: { part: AgentMessagePart; partIndex: number }[] = []
-  /**
-   * 压缩卡在这段过程里的插入位置：`null` = 这段没有卡，数字 = 卡在「前 N 步之后」。
-   *
-   * **卡绝不打断分组**。卡落在两步之间时，卡前卡后的步骤仍是一段连续的过程 ——
-   * 一旦在这里 `flushRun()`，一轮里就会多出「压缩之后」的那个小组，过程被从中间
-   * 截成两截（用户明确要求合起来）。所以只记位置，真正渲染时按「前 N 步之后」塞进组里。
-   *
-   * 一张消息只有一个卡（`ownCompaction` 按 `messageId` 认领），单值就够。
-   */
-  let runInsertAt: number | null = null
   const flushRun = (): void => {
-    const insertAt = runInsertAt
-    runInsertAt = null
-    if (!run.length) {
-      // 只有卡、没有步骤（卡前后都不可折叠）：不硬套一个空组（组抬头会是空的），卡自己铺一条
-      if (insertAt !== null && compactionNode) nodes.push(compactionNode)
-      return
-    }
+    if (!run.length) return
     const current = run
     run = []
-    /** 卡落在组尾（后面没有步骤了）→ 抬头报「压缩上下文」；卡在中间就照常报最后一步 */
-    const tailIsCompaction = insertAt !== null && insertAt >= current.length
-    const { label, active, live, kind, toolName, acpKind, preview, stopToolCallId } = groupHead(
-      current,
-      tailIsCompaction && ownCompaction ? ownCompaction : null
-    )
+    const { label, active, live, kind, toolName, acpKind, preview, stopToolCallId } = groupHead(current)
     nodes.push(
       <TurnStepGroup
         key={`${message.id}-steps-${current[0].partIndex}`}
@@ -615,19 +552,14 @@ function MessagePartsInner({
       >
         {current.map(({ part: stepPart, partIndex: stepIndex }) => (
           <Fragment key={stepIndex}>
-            {/* 卡在「前 stepIndex 步之后」→ 渲染在这一步之前，顺序才是「步骤 → 卡 → 步骤」 */}
-            {insertAt === stepIndex ? compactionNode : null}
             {renderPart(stepPart, stepIndex)}
           </Fragment>
         ))}
-        {tailIsCompaction ? compactionNode : null}
       </TurnStepGroup>
     )
   }
   for (let partIndex = 0; partIndex < parts.length; partIndex++) {
     const part = parts[partIndex]
-    // 记下位置就走（不 flush）：`run.length` 就是「前面已经攒了几步」，卡落在这一步之前
-    if (compactionNode && partIndex === compactionIndex) runInsertAt = run.length
     if (isBlankText(part)) continue
     if (foldable(part, partIndex)) {
       run.push({ part, partIndex })
@@ -640,8 +572,6 @@ function MessagePartsInner({
       partIndex = end - 1
     } else nodes.push(renderPart(part, partIndex))
   }
-  // 卡在整条消息末尾：落在最后一段过程的组尾（抬头这时报「压缩上下文」）
-  if (compactionNode && compactionIndex >= parts.length) runInsertAt = run.length
   flushRun()
   /**
    * 撞步数上限：正文之后补一行「为什么停」+「继续」。
@@ -698,7 +628,6 @@ export const MessageParts = memo(
     prev.total === next.total &&
     prev.streaming === next.streaming &&
     prev.foldStatePrefix === next.foldStatePrefix &&
-    prev.compaction === next.compaction &&
     prev.pendingConfirms === next.pendingConfirms &&
     prev.followup?.requests === next.followup?.requests &&
     !!prev.followup?.onResume === !!next.followup?.onResume

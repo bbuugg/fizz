@@ -23,7 +23,7 @@ import {
 import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
 import { tr } from '@fizz/i18n'
 
-/** 一个工具步结束、下一步请求之前：可以改写下一步的 messages（插话注入 / 轮中压缩） */
+/** 一个工具步结束、下一步请求之前：可以改写下一步的 messages（插话注入） */
 export interface EngineStepBoundary {
   /** 即将发出去的完整消息数组（含此前所有工具结果） */
   messages: ModelMessage[]
@@ -335,9 +335,8 @@ function errorText(err: unknown): string {
  *
  * 时序要点：
  * - `prepareStep` 在**每次请求之前**调用（含第一次，stepNumber=0），返回值里的 `messages`
- *   就是下一步真正发出去的内容 —— 插话注入和轮中压缩都挂在这里；
- * - `prepareStep` **只在「还有下一步」时才会被调**，所以它天然不会出现
- *   「最后一步之后再压一次」的情形，不需要额外的 `isFinal` 判断；
+ *   就是下一步真正发出去的内容 —— 插话注入挂在这里；
+ * - `prepareStep` **只在「还有下一步」时才会被调**，不需要额外的 `isFinal` 判断；
  * - `finish` / `finish-step` part 带 usage：前者是整轮累计，后者是单步 —— 别混用。
  */
 export function runEngine(opts: AgentEngineOptions): AgentEngine {

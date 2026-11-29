@@ -240,7 +240,7 @@ export function GitPanel({
 }) {
   const t = useT()
   const isMobile = useIsMobile()
-  const { showSideTabOf } = useAppContext()
+  const { openFileTabOf } = useAppContext()
 
   /**
    * 把变更文件送到本标签的文件面板打开。panelKey 必须是本标签的 key ——
@@ -249,10 +249,9 @@ export function GitPanel({
   const openWorkspaceFile = useCallback(
     (rel: string) => {
       if (!tabKey || !workspaceId || !rel) return
-      showSideTabOf(tabKey, 'files')
-      requestOpenWorkspaceFile(tabKey, workspaceId, rel)
+      openFileTabOf(tabKey, rel)
     },
-    [tabKey, workspaceId, showSideTabOf]
+    [tabKey, openFileTabOf]
   )
 
   const [status, setStatus] = useState<GitStatusResult | null>(null)

@@ -196,8 +196,6 @@ export function useMainComposerProps(
       );
       const hasQuote = (opts.quotes ?? []).length > 0;
       if (!trimmed && !hasSendableAttachment && !hasQuote) return;
-      // 手动压缩进行中禁发（双保险：发送钮已灰、Enter 已拦在 Composer，这里兜住队列等入口）
-      if (app.contextCompressing) return;
       // 编辑态不分发命令：重发原文 / 编辑中的插话不是命令语境（与编辑重发同理由）
       if (
         !opts.editing &&
@@ -210,7 +208,7 @@ export function useMainComposerProps(
       opts.onSubmit(trimmed, () => clearDraftAfterStarted(trimmed));
     },
     /**
-     * 只入队、不立刻发：守卫与 `onSubmit` 同一套（空正文 + 附件 / 引用兜底、压缩中禁发），
+     * 只入队、不立刻发：守卫与 `onSubmit` 同一套（空正文 + 附件 / 引用兜底），
      * 但**不分发斜杠命令** —— 入队的是正文，命令该走的执行路径不存在了，所以上面把
      * 这条入口直接灰掉（`enqueueDisabled`）。
      */
@@ -222,7 +220,6 @@ export function useMainComposerProps(
           );
           const hasQuote = (opts.quotes ?? []).length > 0;
           if (!trimmed && !hasSendableAttachment && !hasQuote) return;
-          if (app.contextCompressing) return;
           opts.onEnqueue?.(trimmed, () => clearDraftAfterStarted(trimmed));
         }
       : undefined,
@@ -231,11 +228,9 @@ export function useMainComposerProps(
     streaming,
     // 没有工作区也能聊（无项目会话）：不再按 `!activeWorkspace` 整体禁用输入框
     disabled: false,
-    // 上传中的附件禁发（连同压缩中的合并进 sendDisabled：Enter 与发送钮一起拦）
-    sendDisabled:
-      app.contextCompressing ||
-      (opts.attachments ?? []).some((a) => !a.uploaded && !a.error),
-    // 禁发原因说明（上传优先于压缩文案：两个同时为真时用户该先等上传）
+    // 上传中的附件禁发（Enter 与发送钮一起拦）
+    sendDisabled: (opts.attachments ?? []).some((a) => !a.uploaded && !a.error),
+    // 禁发原因说明
     sendDisabledHint: (opts.attachments ?? []).some(
       (a) => !a.uploaded && !a.error,
     )

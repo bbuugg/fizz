@@ -271,7 +271,7 @@ async function runInit(c: SlashCommandContext): Promise<void> {
     return
   }
   const ok = await c.app.send(initPrompt())
-  if (!ok) c.app.setError(t('没能发出 /init：这一下被拦住了（压缩上下文中 / 没有可用会话），稍后再试'))
+  if (!ok) c.app.setError(t('没能发出 /init：这一下被拦住了（没有可用会话），稍后再试'))
 }
 
 /**
@@ -311,5 +311,5 @@ async function runGitCommit(c: SlashCommandContext): Promise<void> {
     return
   }
   const ok = await c.app.send(gitCommitPrompt())
-  if (!ok) c.app.setError(t('没能发出 /git-commit：这一下被拦住了（压缩上下文中 / 没有可用会话），稍后再试'))
+  if (!ok) c.app.setError(t('没能发出 /git-commit：这一下被拦住了（没有可用会话），稍后再试'))
 }

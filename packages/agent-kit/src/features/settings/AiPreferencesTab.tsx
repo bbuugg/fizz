@@ -27,6 +27,7 @@ import {
   MessageSquareText,
   RotateCcw,
   ShieldCheck,
+  Shrink,
   Signpost,
   Timer
 } from 'lucide-react'
@@ -36,9 +37,15 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
 import {
+  DEFAULT_COMPACTION_KEEP_RECENT,
+  DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_MAX_STEPS,
   DEFAULT_TOOL_CALL_CONCURRENCY,
+  MAX_COMPACTION_KEEP_RECENT,
+  MAX_COMPACTION_THRESHOLD,
   MAX_MAX_STEPS,
+  MIN_COMPACTION_KEEP_RECENT,
+  MIN_COMPACTION_THRESHOLD,
   MIN_MAX_STEPS
 } from '@fizz/contracts'
 import { Segmented, type SegmentedOption } from '@fizz/agent-kit/shared/components/Segmented'
@@ -230,6 +237,60 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
           <label htmlFor="tool-intent-enabled" className="text-xs text-muted-foreground">
             {app.toolIntent ? tr('已开启') : tr('已关闭（工具卡只显示工具名）')}
           </label>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          <Shrink className="size-3.5" />
+          {tr('上下文压缩')}
+        </div>
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('达到窗口占用阈值时自动把较早历史压成摘要；摘要像思考一样显示在消息里，刷新不丢')}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">{tr('触发阈值（窗口占比）')}</p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={app.compactionThreshold}
+                min={MIN_COMPACTION_THRESHOLD}
+                max={MAX_COMPACTION_THRESHOLD}
+                onValueChange={(next) =>
+                  app.setCompactionThreshold(next ?? DEFAULT_COMPACTION_THRESHOLD)
+                }
+                invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: MIN_COMPACTION_THRESHOLD,
+                  max: MAX_COMPACTION_THRESHOLD
+                })}
+                aria-label={tr('压缩触发阈值')}
+                className="w-28 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">%</span>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">{tr('保留最近消息数')}</p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={app.compactionKeepRecent}
+                min={MIN_COMPACTION_KEEP_RECENT}
+                max={MAX_COMPACTION_KEEP_RECENT}
+                onValueChange={(next) =>
+                  app.setCompactionKeepRecent(next ?? DEFAULT_COMPACTION_KEEP_RECENT)
+                }
+                invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: MIN_COMPACTION_KEEP_RECENT,
+                  max: MAX_COMPACTION_KEEP_RECENT
+                })}
+                aria-label={tr('压缩保留消息数')}
+                className="w-28 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">{tr('条')}</span>
+            </div>
+          </div>
         </div>
       </section>
 

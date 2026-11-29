@@ -55,7 +55,7 @@ vi.mock('@fizz/agent-kit/features/chat/session-backend', () => ({ turnIsAcp: () 
 
 function setup() {
   const remote = { id: 'remote', path: '/srv/project', remote: { hostId: 'ssh-b' } }
-  const panel = { gitBranch: 'feature-b', gitChanges: { count: 3, truncated: true } }
+  const panel = { workspaceId: remote.id, gitBranch: 'feature-b', gitChanges: { count: 3, truncated: true } }
   const panelOf = vi.fn(() => panel)
   const patchPanelOf = vi.fn()
   const status = {
@@ -75,7 +75,7 @@ function setup() {
     sshHosts: [{ id: 'ssh-b', name: 'remote-b' }],
     gitStatus, streaming: false
   } as unknown as AgentApp
-  return { app, panelOf, patchPanelOf, gitStatus }
+  return { app, panel, panelOf, patchPanelOf, gitStatus }
 }
 
 beforeEach(() => {
@@ -176,17 +176,37 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
   })
 
   it('切换工作区时，新仓库首次加载仍显示骨架屏', async () => {
-    const { app, gitStatus } = setup()
+    const { app, panel, gitStatus } = setup()
     const render = trackRenders(app)
     render()
     mocks.effects[0]()
     await vi.waitFor(() => expect(render()).not.toContain('data-slot="skeleton"'))
 
-    app.activeWorkspaceId = 'another-workspace'
+    panel.workspaceId = 'another-workspace'
     gitStatus.mockImplementationOnce(() => new Promise(() => {}))
     render()
     mocks.effects[0]()
     expect(render()).toContain('data-slot="skeleton"')
     expect(gitStatus).toHaveBeenLastCalledWith('another-workspace')
+  })
+
+  it('面板现场还没就绪时 git 入口仍可点，并回退到全局工作区拉状态', async () => {
+    const { app, panel, gitStatus } = setup()
+    // 刷新恢复的窗口里面板现场刚建、workspaceId 还是空串 —— 入口不能被禁用
+    panel.workspaceId = ''
+    const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
+    expect(html).not.toContain('disabled')
+    mocks.effects[0]()
+    await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledWith('remote'))
+  })
+
+  it('工作区取本标签面板的，不取全局 activeWorkspaceId（刷新恢复时两者可能不一致）', async () => {
+    const { app, gitStatus } = setup()
+    // 全局还停在别的仓库：误读它会让标签恢复后 git 状态一直查不到
+    app.activeWorkspaceId = 'global-other'
+    renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
+    mocks.effects[0]()
+    await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledWith('remote'))
+    expect(gitStatus).not.toHaveBeenCalledWith('global-other')
   })
 })

@@ -16,7 +16,7 @@
  * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
  */
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { CheckCircle2, Circle, CircleQuestionMark, Download, FileText, ImageOff, ListTree, Loader2, RotateCw } from 'lucide-react'
+import { CheckCircle2, Circle, CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
 import { downloadFile } from '@fizz/agent-client/download-file'
 import { hostFetch } from '@fizz/agent-client/api'
 import { toast } from 'sonner'
@@ -37,6 +37,7 @@ import {
   reasoningPreview,
 } from '@fizz/agent-kit/shared/ai-elements/reasoning'
 import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from '@fizz/agent-kit/shared/ai-elements/tool'
+import { ShimmerLabel } from '@fizz/agent-kit/shared/ai-elements/shimmer-label'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { resolveInitialFoldOpen, useMessageDisplayPrefs } from '@fizz/agent-kit/shared/lib/message-display-prefs'
 import { useMessageFoldOpen } from '@fizz/agent-kit/features/chat/message-fold-state'
@@ -91,12 +92,17 @@ function ReasoningView({
   text,
   streaming,
   turnDone,
-  foldStateKey
+  foldStateKey,
+  budgetWarning = false,
+  variant = 'reasoning'
 }: {
   text: string
   streaming: boolean
   turnDone: boolean
   foldStateKey?: string
+  budgetWarning?: boolean
+  /** 压缩摘要与思考共用同一套折叠块，只有图标和标题不同 */
+  variant?: 'reasoning' | 'compaction'
 }) {
   const displayPrefs = useMessageDisplayPrefs()
   const autoCollapse = displayPrefs.reasoning.autoCollapse
@@ -137,6 +143,19 @@ function ReasoningView({
       }}
     >
       <ReasoningTrigger
+        icon={variant === 'compaction' ? <Layers className="size-4 shrink-0" /> : undefined}
+        getThinkingMessage={
+          variant === 'compaction'
+            ? (isStreaming) =>
+                isStreaming ? (
+                  <ShimmerLabel>{t('正在压缩上下文…')}</ShimmerLabel>
+                ) : (
+                  <p>{t(budgetWarning
+                    ? '已压缩，但尾部仍超过预算 · 查看摘要'
+                    : '已压缩上下文 · 查看摘要')}</p>
+                )
+            : undefined
+        }
         previewText={preview?.line}
         previewLineKey={preview?.lineKey}
       />
@@ -932,6 +951,19 @@ function PartViewInner({
         streaming={!!streaming}
         turnDone={turnDone}
         foldStateKey={foldStateKey}
+      />
+    )
+  }
+
+  if (part.type === 'compaction-summary') {
+    return (
+      <ReasoningView
+        text={part.text}
+        streaming={!!streaming}
+        turnDone={turnDone}
+        foldStateKey={foldStateKey ? `${foldStateKey}:compaction` : undefined}
+        budgetWarning={part.tailBudgetMet === false}
+        variant="compaction"
       />
     )
   }

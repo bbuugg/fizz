@@ -35,6 +35,9 @@
  * 所以请求同时带**发起方标签的 panel key**，只有目标面板能消费。
  */
 import { createContext, useContext, useSyncExternalStore } from 'react'
+import { toast } from 'sonner'
+import { t } from '@fizz/i18n'
+import { previewKindOf, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 
 export interface OpenFileRequest {
   /** 发起方所在标签的 key（`ConversationTab` 传它自己那颗标签的；不是会话 id） */
@@ -68,6 +71,12 @@ export function requestOpenWorkspaceFile(
   path: string
 ): void {
   if (!panelKey || !workspaceId || !path) return
+  // 不支持预览的文件（pdf / zip / exe …）在这里就地挡下：一处覆盖所有外部入口，
+  // 别让请求走到预览面板才显示「不支持预览」的空壳。
+  if (!canOpenInPreview(previewKindOf(path))) {
+    toast.info(t('该文件类型不支持预览，请用本机应用打开'))
+    return
+  }
   current = { panelKey, workspaceId, path, nonce: ++seq }
   emit()
 }

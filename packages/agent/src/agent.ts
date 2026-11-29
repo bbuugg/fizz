@@ -1,7 +1,7 @@
 /**
  * 对话编排（直接基于 AI SDK 的 `streamText`，多步循环在 `./engine`）。
  *
- * 全链路只有**一个消息形状**（`ModelMessage`）：历史转换、压缩切点、token 估算、
+ * 全链路只有**一个消息形状**（`ModelMessage`）：历史转换、token 估算、
  * 插话注入都作用在它上面；对外仍产出 `AgentStreamEvent`，三端渲染逻辑不变。
  *
  * 与桌面端保持一致的关键点：
@@ -10,8 +10,6 @@
  * - 事件仍产出桌面端同款的 `AgentStreamEvent`，所以三个端的消息渲染逻辑可以一致。
  */
 import {
-  compactHistory,
-  compactModelMessages,
   estimateBaseTokens,
   estimateMessagesTokens,
   contextUsed,
@@ -19,12 +17,16 @@ import {
   contextMessagesDigest,
   measuredContextTokens,
   reuseContextMeasurement,
-  rememberBaseTokens,
-  defaultContextWindowFromEnv,
-  isContextOverflowError,
-  type CompactionSummaryDelta,
-  type CompactionSummaryStart
+  defaultContextWindowFromEnv
 } from './context'
+import {
+  compactContext,
+  compactionTailBudget,
+  compactionThresholdTokens,
+  shouldCompact,
+  DEFAULT_KEEP_RECENT,
+  type CompactResult
+} from './compaction'
 import {
   createAppContext,
   HOOKS,
@@ -45,10 +47,12 @@ import {
   stepBudgetRemaining,
   stepBudgetReminder,
   stepBudgetWarnSteps,
-  toModelMessages,
+  modelUserMessageIds,
+  toModelMessageGroups,
   toolIntentHint,
   type ResolveAttachment
 } from './prompt'
+import { compactionSummaryMessage } from './model-messages'
 import {
   fileToolsPlugin,
   rawToolsPlugin,
@@ -96,7 +100,7 @@ import { buildHistoryTools, buildTodoWriteTool } from '@fizz/tools'
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
 
 export interface RunAgentOptions {
-  /** 同会话完整原文，只供证据回溯；模型请求仍使用 history 的压缩视图。 */
+  /** 同会话完整原文，只供证据回溯；模型请求仍使用 history。 */
   evidenceHistory?: AgentChatMessage[]
   /**
    * 这一轮的作用域：绑定工作区的会话，或跨项目的全局会话（助手）。
@@ -236,54 +240,12 @@ export interface RunAgentOptions {
   /** 每条流事件（已经转成桌面端同款的 AgentStreamEvent） */
   onEvent?: (event: AgentStreamEvent) => void
   /**
-   * 会话 id：自动摘要**固化缓存**的键（见 `context.ts` 的 `compactHistory`）。
-   *
-   * ⚠️ 不是 `workspace.id` —— 一个工作区下可能有多个会话，串用会拿到别的会话的摘要。
-   * 不传 = 不固化（每轮重算摘要），行为与加这个能力之前一致。
-   */
-  conversationId?: string
-  /**
-   * 落盘的自动摘要固化点（`conversation.autoSummary`）。
-   *
-   * 进程重启后内存缓存是空的，用它接上 —— 否则重启后第一轮又要摘要一次。
-   * 与内存缓存同一条判定：起点消息还在 + 后续原文没超预算才复用。
-   */
-  autoSummarySeed?: { keepFromMessageId: string; text: string; at?: number; afterToolCallId?: string; sourceDigest?: string }
-  /** 完整工具边界上的轮中检查点；宿主须先持久化工具历史，再提交此检查点。 */
-  onMidTurnSummary?: (entry: { text: string; afterToolCallId: string }) => void
-  /**
-   * 摘要**真的重算**时回调（供调用方落盘）。
-   *
-   * 复用缓存 / 没到阈值 / 摘要失败都不调（那三种情况下落盘内容没有变化）。
-   */
-  onAutoSummary?: (entry: { keepFromMessageId: string; text: string; sourceDigest?: string }) => void
-  /**
    * 这个模型的**上下文窗口**（token，见 `AiModelEntry.contextWindow`）。
    *
    * 由调用方按「会话选中的模型」解析好传进来（contracts 的 `resolveContextWindow`）——
-   * 本包不碰领域配置。判据与 pi 一致：`用量 > 窗口 - reserveTokens` 才摘要。
-   * 不传 = 环境变量 `FIZZ_CONTEXT_BUDGET` 兜底 / 默认 200k。
+   * 本包不碰领域配置。不传 = 环境变量 `FIZZ_CONTEXT_BUDGET` 兜底 / 默认 200k。
    */
   contextWindow?: number
-  /**
-   * 交接文档开始生成（旧历史已切好，马上调摘要模型）。
-   * 服务端用它推 `context-compaction-start`，让用户在压缩期间看到进度而不是干等。
-   */
-  onContextCompactionStart?: (info: CompactionSummaryStart) => void
-  /** 交接文档的流式增量（仅展示；完整摘要校验通过后才会落检查点） */
-  onContextCompactionDelta?: (info: CompactionSummaryDelta) => void
-  /**
-   * 压缩发生时的回调：把「压了多少轮 / 压前压后 token 数」告诉调用方。
-   * 服务端用它推一条 `context-compressed` 帧，让用户知道这一轮上下文被压过了。
-   * `summary` 是完整交接文档（含文件清单），前端用它覆盖流式拼接结果。
-   */
-  onContextCompressed?: (info: {
-    beforeTokens: number
-    afterTokens: number
-    summarizedTurns: number
-    keptTurns: number
-    summary?: string
-  }) => void
   /** 追加在系统提示词末尾的调用方专属说明。 */
   extraPrompt?: string
   /**
@@ -291,6 +253,20 @@ export interface RunAgentOptions {
    * 子任务调用方可用它收紧单任务步数。
    */
   maxSteps?: number
+  /**
+   * 上下文压缩时保留的最近消息条数。缺省 = `DEFAULT_KEEP_RECENT`（12）。
+   * 切点只落在安全边界（轮边界 / 步骤边界），不会拆开 tool-call / tool-result。
+   */
+  keepRecent?: number
+  /**
+   * 触发压缩的窗口占用百分比（50..95，缺省 80）。由设置页偏好按轮传入。
+   */
+  compactionThreshold?: number
+  /**
+   * 本轮是否已经压缩过、且不该再压（断点续跑时从外部带上）。普通调用不需要传。
+   * 运行中的「压过之后能不能再压」由 `compactedTo` 判，不走这个开关。
+   */
+  compactedThisTurn?: boolean
 }
 
 function describeError(err: unknown): string {
@@ -347,8 +323,7 @@ const FORCE_FINAL_TEXT_STEP = true
  * 为什么必须幂等：`prepareStep` 返回的 messages 会一路带到后面的步骤，所以上一步注入的
  * 提醒本来就还在数组里。直接 push 会在 8 个边界上堆出 8 条互相矛盾的「还剩 N 步」。
  *
- * 为什么按**内容标记**找、不记下标：轮中压缩会把数组重排（`compactModelMessages` 返回
- * 新数组），下标一失效就再也找不回来。
+ * 按**内容标记**找、不记下标：数组会被插话 / 预算提醒改写，下标一失效就再也找不回来。
  *
  * 替换发生在**尾部**：前缀缓存命中的是「提醒之前」的那一段，被作废的只有这条提醒本身
  * （几十个 token），所以每步更新一次是划算的 —— 换来的是模型看到的数字永远准确。
@@ -442,7 +417,7 @@ function normalizeUsage(usage: unknown): RawUsage | null {
 
 /**
  * 相邻两个输出增量的间隔超过这么久，就认为模型**没在吐字**（工具执行、等审批、
- * 上下文压缩、网络空窗），这一段不计入生成窗口。
+ * 网络空窗），这一段不计入生成窗口。
  *
  * 为什么是 1 秒：正常流式下一帧是几十毫秒级（思考 / 工具入参增量同频，见
  * `INPUT_DELTA_FLUSH_MS`），慢模型单 token 也就几百毫秒；而一次工具执行、一条
@@ -1123,7 +1098,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   }
   const evidenceCalls = new Map<string, Extract<AgentChatMessage['parts'][number], { type: 'tool-call' }>>()
   const emitEvent = (event: AgentStreamEvent): void => {
-    // 工具在本轮被摘要移出请求后仍能回溯；原始结果只在会话内存中保留引用。
+    // 原始工具结果只在会话内存中保留引用，供证据回溯。
     if (event.type === 'tool-call') {
       const part: Extract<AgentChatMessage['parts'][number], { type: 'tool-call' }> = {
         type: 'tool-call', toolCallId: event.toolCallId, toolName: event.toolName, input: event.input
@@ -1260,8 +1235,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     `${setupForModel.instructions}\n${JSON.stringify(subagentCaps ?? null)}`,
     toolsForModel
   )
-  // 记下来给手动压缩那条路兜底（它不建 agent，算不出 base —— 不补就差一整个 base）
-  if (opts.conversationId) rememberBaseTokens(opts.conversationId, baseTokens)
 
   // `turn:start`：静态部分（提示词 / 工具集）已定稿、即将发第一次请求。
   // 放在这里而不是更早，是为了让插件看到的本轮提示词就是最终那一份。
@@ -1272,16 +1245,24 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   } satisfies TurnStartPayload)
 
   /**
-   * 上游报 context overflow 时置为 true，下一次尝试**强制压缩**再发（pi 的 pre-turn 恢复）。
+   * 本轮最近一次成功压缩后的估算占用（含 base）；undefined = 本轮还没压过。**跨重试保持**。
    *
-   * 只允许恢复一次：压完还溢出说明单条消息本身就超窗（摘要也装不下），再试没有意义。
+   * 两条都要靠它：
+   * - 重发用的 messages 已经是压缩后的，不能因为「估算超阈值」再压一遍（摘要刚注入就再压
+   *   一次 = 拿摘要去压摘要，只会丢信息）；
+   * - 但压缩**把占用压回了触发线以下**、之后又涨上去，必须允许压第二次 —— 以前一轮只压一次，
+   *   长任务里压缩完继续涨到 90% 以上就再也没人管（用户报的）。
+   *
+   * 压完仍在触发线以上（尾部最后一步自己就超了）时不再压：再切也是同一个切点。
    */
-  let forceCompact = false
-  let overflowRecovered = false
+  let compactedTo: number | undefined = opts.compactedThisTurn ? Number.POSITIVE_INFINITY : undefined
+  /** 首步失败没有续跑断点，但成功压缩后的输入仍必须跨重试保留。 */
+  let compactedInput: EngineMessages | null = null
+  let userMessageIds: string[] = []
 
-  // 重试循环：每一次「尝试」要么是完整的一轮（建 Agent → 压缩 → 建流 → 消费流），要么是
-  // **断点续跑**（上一次已经跑完若干步 → 从那份消息接着发，跳过压缩）。
-  // 重来条件：可重试的这一次请求（网络中断 / 上游空响应 / context overflow）、未到次数上限，
+  // 重试循环：每一次「尝试」要么是完整的一轮（建 Agent → 建流 → 消费流），要么是
+  // **断点续跑**（上一次已经跑完若干步 → 从那份消息接着发）。
+  // 重来条件：可重试的这一次请求（网络中断 / 上游空响应）、未到次数上限，
   // 并且 —— 要么有断点（续跑不重跑工具），要么压根没执行过工具（整轮重来才不会重复副作用）。
   for (;;) {
     contextMeasurement = undefined
@@ -1319,12 +1300,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
      */
     let errorSent = false
     let rawUsage: RawUsage | null = null
-    /**
-     * 上一次**轮中压缩**之后的大小（`afterTokens`）。只用于冷却：见
-     * `onIterationComplete` 里那段注释。每次「尝试」各一份 —— 重试是从全量历史
-     * 重新起跑，上一份压缩结果已经不在了。
-     */
-    let midTurnCompactAfter: number | null = null
     /** 本轮**最后一次请求**的上下文大小（见 `TurnUsage.contextTokens`） */
     let contextTokens: number | undefined
     let requestContext: { messages: EngineMessages; used: number } | undefined
@@ -1335,13 +1310,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       // 不挂 `agents` 也不传 `delegation`。
       // 工具调用关掉的模型也不挂子任务 —— 派活本身就是一个工具，下发了也用不了。
       const contextWindow = opts.contextWindow ?? defaultContextWindowFromEnv()
-      /**
-       * 本次尝试的**起点**：有断点就接着上一次失败的那一步，没断点才按老路走。
-       *
-       * 续跑**不重做轮前压缩**：那份 `messages` 本身就是上一次轮前 / 轮中压缩过的结果，
-       * 再压一遍只会把刚写好的摘要再摘要一次。唯一的例外是 context overflow 恢复
-       * （`forceCompact`）—— 那条路明确要求重新压，调用处已经把断点清掉了。
-       */
+      /** 本次尝试的**起点**：有断点就接着上一次失败的那一步，没断点才按老路走。 */
       /**
        * 内联附件（base64）的**整轮**预算：主历史的组装与运行中插话共用一份，
        * 同一张图跨多次组装只扣一次（见 `createInlineBudget`）。
@@ -1351,67 +1320,83 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       let messages: EngineMessages
       if (resumeMessages) {
         messages = resumeMessages
+      } else if (compactedInput) {
+        messages = [...compactedInput]
       } else {
-        /**
-         * 上下文压缩只有一层（pi 的 compaction）：`compactHistory` 在 history 层做
-         * 「摘要 + 保留近期原文」。它必须作用在 `toModelMessages` 之前 —— 保留起点要锚
-         * **消息 id**（ModelMessage 的 index 不稳定）。
-         *
-         * ⚠️ 别再往这里加「清旧工具结果」「按缓存冷热决定清不清」那一类层：它们会改动
-         * 请求前缀，而上游前缀缓存一断就按全价重读整段历史。前缀保持一致就够了。
-         */
-        const compacted = await compactHistory(opts.history, {
-          ...(opts.conversationId ? { conversationId: opts.conversationId } : {}),
-          ...(opts.autoSummarySeed ? { seed: opts.autoSummarySeed } : {}),
-          ...(opts.onAutoSummary ? { onAutoSummary: opts.onAutoSummary } : {}),
-          ...(opts.onContextCompactionStart
-            ? { onSummaryStart: opts.onContextCompactionStart }
-            : {}),
-          ...(opts.onContextCompactionDelta
-            ? { onSummaryDelta: opts.onContextCompactionDelta }
-            : {}),
-          contextWindow,
-          baseTokens,
-          environmentDigest,
-          ...(forceCompact ? { force: true } : {}),
-          model: effectiveModel,
-          signal: runSignal
-        })
-        if (compacted.compressed) {
-          opts.onContextCompressed?.({
-            ...compacted.compressed,
-            ...(compacted.summary ? { summary: compacted.summary } : {})
-          })
-          // 首轮 / 轮前压缩：把圆环从上一轮的峰值直接拉到压缩后的真实占用。
-          emitEvent({
-            type: 'context-usage',
-            used: compacted.compressed.afterTokens,
-            size: contextWindow,
-            base: baseTokens
-          })
-        } else if (compacted.skipped) {
-          /**
-           * 超了阈值但**没压成**（`no-budget` / `below-keep`）。
-           *
-           * 这两种都是静默的：不抛错、不发事件，界面上只能看到「上下文一直涨」。留一行日志，
-           * 否则「为什么没压」在服务端日志里一个字都查不到（排查过一轮才发现）。
-           */
-          console.warn(
-            `[compaction] 越过阈值但未压缩（${compacted.skipped}）：窗口 ${contextWindow}、` +
-              `base ${baseTokens}、历史 ${opts.history.length} 条`
-          )
-        }
-        messages = await toModelMessages(compacted.history, {
+        const groups = await toModelMessageGroups(opts.history, {
           resolveAttachment: opts.resolveAttachment,
           inlineBudget,
           allowImages: modelSettings.imageInput
         })
+        messages = groups.flat()
+        userMessageIds = modelUserMessageIds(opts.history, groups)
       }
       /**
        * 兜底值（估算）：一轮里**连一个 usage 都没收到**（立刻中止 / 上游直接失败）时，
        * 圆环至少还有个数。真正显示的值在收尾时用上游 usage 覆盖。
        */
       contextTokens = baseTokens + estimateMessagesTokens(messages)
+
+      /** 本轮还能不能再压一次（判据见 `compactedTo`） */
+      const mayCompactAgain = (): boolean =>
+        compactedTo === undefined ||
+        compactedTo < compactionThresholdTokens(contextWindow, opts.compactionThreshold)
+      /**
+       * 跑一次上下文压缩：摘要逐帧推给前端（与思考同一套折叠块），压缩后的消息 =
+       * 一条带框题的 user 摘要消息 + 原样保留的尾部。失败返回 undefined，保持原上下文。
+       *
+       * 框题必须写清「这是压缩摘要、不是新任务」，否则模型会把它当用户新指令、
+       * 丢掉原本在做的事（与运行中插话踩过同一个坑，见 onStepBoundary 的 steer 框题）。
+       */
+      const runCompaction = async (input: EngineMessages): Promise<EngineMessages | undefined> => {
+        if (!mayCompactAgain()) return undefined
+        let started = false
+        const result: CompactResult | undefined = await compactContext({
+          model: resolveModel(effectiveModel) as unknown as Parameters<typeof compactContext>[0]['model'],
+          messages: input,
+          keepRecent: opts.keepRecent ?? DEFAULT_KEEP_RECENT,
+          // 保留下来的尾部自己不能把窗口又顶回触发线上
+          maxTailTokens: compactionTailBudget(contextWindow, opts.compactionThreshold, baseTokens),
+          userMessageIds,
+          signal: runSignal,
+          /**
+           * 摘要请求一发出就先推一帧空的 delta（带 before）：前端据此立刻立起「正在压缩」块，
+           * 消息底部那行「正在思考…」随之撤掉 —— 不必等摘要的第一个字
+           * （思考型模型的首字要等十几秒，那期间底部一直转着「正在思考」，用户报的）。
+           */
+          onStart: (before) => {
+            started = true
+            emitEvent({ type: 'compaction-delta', delta: '', before })
+          },
+          onDelta: (delta) => emitEvent({ type: 'compaction-delta', delta })
+        })
+        if (!result) {
+          if (started) emitEvent({ type: 'compaction-abort' })
+          return undefined
+        }
+        compactedInput = [compactionSummaryMessage(result.text), ...result.kept]
+        compactedTo = baseTokens + estimateMessagesTokens(compactedInput)
+        emitEvent({
+          type: 'compaction-end',
+          after: result.afterTokens,
+          retainedFrom: result.retainedFrom,
+          ...(result.compactedThrough ? { compactedThrough: result.compactedThrough } : {}),
+          ...(result.tailBudgetMet !== undefined ? { tailBudgetMet: result.tailBudgetMet } : {})
+        })
+        return [...compactedInput]
+      }
+
+      /** 开始前判断：用已有的真值 / 估算数，达到窗口阈值就先压缩再发第一次请求 */
+      if (
+        !resumeMessages &&
+        shouldCompact(contextTokens, contextWindow, opts.compactionThreshold)
+      ) {
+        const compacted = await runCompaction(messages)
+        if (compacted) {
+          messages = compacted
+          contextTokens = baseTokens + estimateMessagesTokens(messages)
+        }
+      }
 
       /**
        * 子任务：每个 id 一个 `agent-<id>` 工具，`execute` 里跑一条独立的子 run
@@ -1523,13 +1508,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         /**
          * 工具步骤边界（下一次请求之前）。这里是唯一能安全介入的位置：
          * 1. 推一帧 `context-usage`，让圆环在一轮之内也走；
-         * 2. 轮中压缩：压完返回新数组，下一步请求立刻变小（不落检查点）；
-         * 3. 步数预算提醒：进了提醒区就往尾部放一条「还剩几步」（原地更新，见
+         * 2. 步数预算提醒：进了提醒区就往尾部放一条「还剩几步」（原地更新，见
          *    `applyStepBudgetReminder`）；剩最后一步时顺手把它钉成纯文本；
-         * 4. 消费一条运行中插话，追加成 user 消息。
+         * 3. 消费一条运行中插话，追加成 user 消息。
          *
-         * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用，
-         * 天然不会出现「最后一步之后再压一次」。
+         * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
          */
         onStepBoundary: async ({ messages: current, stepNumber, measurement }) => {
           let next = current
@@ -1538,7 +1521,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
            * 下一次请求万一失败，下次尝试就从这个**完整**的消息数组接着发 —— 已完成的部分
            * 不重跑，也就没有「整轮重来」的重复副作用。
            *
-           * 存的是返回给引擎的 `next`（可能被轮中压缩 / 插话 / 预算提醒改过），不是入参
+           * 存的是返回给引擎的 `next`（可能被插话 / 预算提醒改过），不是入参
            * `current`：续跑要接的是**实际发出去的那份上下文**。
            *
            * 顺带决定这一步要不要**钉成纯文本**（`toolChoice: 'none'`）：剩余步数只够这一步
@@ -1546,7 +1529,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
            * 「工具跑完但没下文」的空回复），不如强制它把结论写出来。
            */
           const checkpoint = (value: EngineMessages) => {
-            // 只在前缀未改写时保留上次测量的校准差额；压缩后用新数组重新估算。
+            // 只在前缀未改写时保留上次测量的校准差额；前缀变了就用新数组重新估算。
             const old = requestContext
             const retained = old && value.length >= old.messages.length &&
               contextMessagesDigest(value.slice(0, old.messages.length)) === contextMessagesDigest(old.messages)
@@ -1578,7 +1561,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           /**
            * 显示与判据用**同一个数**：`真值 + 本步新增的估算`，没有真值才全量估算。
            * 两条腿互相兜底 —— 估算漏了某种 part 形状时真实值兜住，真实值过期时
-           * （刚压缩完 / 第一步）估算兜住。
+           * （第一步）估算兜住。
            */
           const estimatedAll = baseTokens + estimateMessagesTokens(next)
           const measuredTokens = measuredContextTokens(measurement?.usage)
@@ -1603,54 +1586,28 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
             base: baseTokens
           })
           /**
-           * 冷却：上一次轮中压缩没把上下文压下来时，再压一遍只会把刚写好的摘要再摘要
-           * 一次。要求自那以后真的增长 50% 才允许再压；上限卡在窗口上，别等到溢出。
+           * 轮中自动压缩：步边界发现占用到了触发线，就把切点之前的历史换成摘要。
+           * 一轮里可以压多次 —— 前提是上一次压缩把占用压回了触发线以下（见 `compactedTo`）。
+           *
+           * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
+           * 否则下一次重试会把已经压掉的旧历史又拉回来。
            */
-          const cooldownCeiling =
-            midTurnCompactAfter === null
-              ? 0
-              : Math.min(midTurnCompactAfter * 1.5, contextWindow)
-          const cooled = midTurnCompactAfter !== null && observedContextTokens < cooldownCeiling
-          if (!cooled) {
-            try {
-              const compactedMid = cooled
-                ? null
-                : await compactModelMessages(next, {
-                    contextWindow,
-                    baseTokens,
-                    triggerTokens: observedContextTokens,
-                    model: effectiveModel,
-                    signal: runSignal,
-                    ...(opts.onContextCompactionStart
-                      ? { onSummaryStart: opts.onContextCompactionStart }
-                      : {}),
-                    ...(opts.onContextCompactionDelta
-                      ? { onSummaryDelta: opts.onContextCompactionDelta }
-                      : {})
-                  })
-              if (compactedMid?.compressed) {
-                if (compactedMid.summary && compactedMid.afterToolCallId) {
-                  opts.onMidTurnSummary?.({
-                    text: compactedMid.summary,
-                    afterToolCallId: compactedMid.afterToolCallId
-                  })
-                }
-                next = compactedMid.messages
-                midTurnCompactAfter = compactedMid.compressed.afterTokens
-                opts.onContextCompressed?.({
-                  ...compactedMid.compressed,
-                  ...(compactedMid.summary ? { summary: compactedMid.summary } : {})
-                })
-                emitEvent({
-                  type: 'context-usage',
-                  used: compactedMid.compressed.afterTokens,
-                  size: contextWindow,
-                  base: baseTokens
-                })
-              }
-            } catch (err) {
-              // 摘要模型挂了不该把已经跑完的工具步骤整轮作废；下一步若真超窗会走 overflow 恢复
-              console.error('[compaction] 轮中压缩失败：' + describeError(err))
+          if (
+            shouldCompact(observedContextTokens, contextWindow, opts.compactionThreshold)
+          ) {
+            const compacted = await runCompaction(next)
+            if (compacted) {
+              next = compacted
+              contextTokens = baseTokens + estimateMessagesTokens(next)
+              // 前缀已经改写：校准基线换成压缩后的这份，下一步的占用 = 这个数 + 新增尾巴的估算
+              // （不换的话下一步只能退回全量估算）
+              requestContext = { messages: [...next], used: contextTokens }
+              emitEvent({
+                type: 'context-usage',
+                used: contextTokens,
+                size: contextWindow,
+                base: baseTokens
+              })
             }
           }
           /**
@@ -1743,6 +1700,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
             ...next,
             { role: 'user', content: steerContent } as unknown as EngineInput['messages'][number]
           ]
+          userMessageIds.push(steer.id)
           // 插话后的上下文也记下来（`steered` 会让这一轮不再自动重试，这里是防御性的）
           return checkpoint(next)
         }
@@ -2021,22 +1979,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       if (aborted) {
         emitEvent({ type: 'finish', finishReason: 'aborted', ...finishTiming(usage) })
         return finish('aborted', usage)
-      }
-      /**
-       * context overflow 恢复（pi 的 pre-turn 触发点）：上游说装不下，就强制压一次再发。
-       *
-       * 只恢复一次 —— 压完还溢出说明单条消息本身超窗，再压也是同一个结果。
-       * 放在普通重试之前：它比「网络抖动重试」更具体，且不该占用重试次数。
-       */
-      if (!overflowRecovered && isContextOverflowError(err) && !toolExecuted) {
-        overflowRecovered = true
-        forceCompact = true
-        // 溢出说明「续跑起点」本身也塞不进窗口：清掉断点，从头压一遍再发
-        resumeMessages = null
-        resumeSteps = 0
-        carriedUsage = rawUsage
-        emitEvent({ type: 'retry', attempt: retries + 1, maxRetries: null, message })
-        continue
       }
       /**
        * 可重试的这一次请求（网络中断 / 上游空响应）→ 退避后重来。重来的方式有两种：
