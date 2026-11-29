@@ -87,6 +87,12 @@ import {
   terminalTabKey
 } from '@fizz/agent-kit/shared/lib/panel-session'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
+import {
+  findShortcutByEvent,
+  isShortcutRecording,
+  useShortcuts
+} from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useAgentAppView, useAttachRemoteRun } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { setTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
@@ -505,6 +511,40 @@ export function ConversationTab({
       onClose: () => closeSideTabOf(key, tabKey)
     }
   })
+
+  /**
+   * 面板级快捷键「关闭侧栏标签」（默认 Ctrl / ⌘ + Alt + W，设置 → 快捷键里可改）。
+   *
+   * 关的就是**正看着的那一颗**，并且走的正是它自己的 `onClose` —— 与点标签行尾那颗 ×
+   * 完全等价：终端会被 kill、脏文件要先过 `requestCloseFileTabOf` 的确认守卫。
+   *
+   * 与 `PanelView` 的「关闭当前标签」同一套机制（`PANEL_SCOPED_SHORTCUT_ACTIONS`：全局
+   * 分发器放行、由面板自己在可见时挂 window 监听），区别是要自己多判两件事：
+   * - **只有焦点组里正显示的那颗对话标签响应**（`activeTabKey() === tabKey`）：分屏下别的
+   *   标签也各自挂着面板，不判的话一次按键会把所有面板的标签一起关掉；
+   * - 侧栏收起 / 没有标签时什么都不做，也**不吞按键**（面板没开就不该占用这组键）。
+   */
+  const activeSideTabCloseRef = useRef<(() => void) | null>(null)
+  activeSideTabCloseRef.current = sideTab
+    ? (tabs.find((tab) => tab.key === sideTab)?.onClose ?? null)
+    : null
+  const shortcuts = useShortcuts()
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.isComposing || e.repeat) return
+      if (isShortcutRecording()) return
+      const hit = findShortcutByEvent(shortcuts, e)
+      if (!hit || hit.action !== 'close-side-tab') return
+      if (activeTabKey() !== tabKey) return
+      const close = activeSideTabCloseRef.current
+      if (!close) return
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [shortcuts, tabKey])
 
   /**
    * 快捷功能的系统能力。`openExternal` 直接用 web-host 的实现；`openPath` 没有实现
