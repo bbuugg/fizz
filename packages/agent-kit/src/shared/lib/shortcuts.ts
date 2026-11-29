@@ -23,6 +23,7 @@ export type AgentShortcutAction =
   | 'toggle-theme'
   | 'new-conversation'
   | 'close-tab'
+  | 'close-side-tab'
   | 'next-tab'
   | 'prev-tab'
   | 'voice-input'
@@ -71,6 +72,18 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
    * 这是浏览器层面的限制，不是实现漏了；想覆盖的话用设置里的快捷键录制改成别的组合。
    */
   { action: 'close-tab', label: '关闭当前标签', defaultAccelerator: 'CommandOrControl+W' },
+  /*
+   * 关掉**对话右侧面板**里正看着的那一颗标签（终端 / 文件 / diff / 文件树 / 源码管理…），
+   * 与点它行尾那颗 × 完全等价 —— 脏文件的确认、终端被 kill 都走同一条路。
+   *
+   * 为什么另给一个组合而不是复用 `close-tab`：主区域与侧栏是两条标签条，共用一键就得靠
+   * 「焦点在哪边」去分流（焦点在侧栏里还说得清，焦点在对话正文里就说不清了）。`Ctrl+Alt+W`
+   * 与 `Ctrl+W` 手感一致又不冲突，且**默认不占用浏览器保留键**。
+   *
+   * ⚠️ 也是**面板级**动作：由 `ConversationTab` 在侧栏展开时挂 window 监听处理，
+   * 只有「焦点组里正显示的那颗对话标签」响应（分屏下别的标签也挂着面板）。
+   */
+  { action: 'close-side-tab', label: '关闭侧栏标签', defaultAccelerator: 'CommandOrControl+Alt+W' },
   // 标签循环：只在当前焦点组里转，到头回绕。
   // ⚠️ 浏览器把 Ctrl/Cmd+Tab 当保留键（切浏览器标签页），web 端页面收不到；
   // 桌面端（Electron）可用，想换组合去设置里录制。
@@ -97,7 +110,9 @@ export const DEFAULT_AGENT_SHORTCUTS: AgentShortcutConfig[] = AGENT_SHORTCUT_ACT
  */
 export const PANEL_SCOPED_SHORTCUT_ACTIONS: ReadonlySet<AgentShortcutAction> = new Set([
   'git-push',
-  'close-tab'
+  'close-tab',
+  // 对话右侧面板的标签：由 `ConversationTab` 处理（它才知道侧栏停在哪一颗）
+  'close-side-tab'
 ])
 
 /**

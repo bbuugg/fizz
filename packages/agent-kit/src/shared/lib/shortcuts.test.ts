@@ -9,6 +9,7 @@ import {
   DEFAULT_AGENT_SHORTCUTS,
   findShortcutByEvent,
   loadShortcuts,
+  PANEL_SCOPED_SHORTCUT_ACTIONS,
   saveShortcuts,
   type AgentShortcutConfig,
   type KeyComboEvent
@@ -97,5 +98,32 @@ describe('侧边栏快捷键：应用配置决定匹配', () => {
 
     expect(findShortcutByEvent(loadShortcuts(), keyEvent({ ctrlKey: true }))).toBeNull()
     expect(findShortcutByEvent(loadShortcuts(), keyEvent({ metaKey: true }))).toBeNull()
+  })
+})
+
+/**
+ * 「关闭侧栏标签」：面板级动作，必须由 `ConversationTab` 自己处理。
+ *
+ * 防的回归：① 忘记登记进 `PANEL_SCOPED_SHORTCUT_ACTIONS` —— 全局分发器会在捕获阶段
+ * 先把 Ctrl+Alt+W 吃掉（面板永远收不到，按了没反应）；② 老配置里没有这一条时
+ * `loadShortcuts` 要自动补上默认值，否则升级后这个快捷键直接不存在。
+ */
+describe('关闭侧栏标签：默认值与面板级归属', () => {
+  it('首次使用 / 老配置升级后都绑定 Ctrl/Cmd+Alt+W', () => {
+    expect(findShortcutByEvent(loadShortcuts(), keyEvent({ code: 'KeyW', ctrlKey: true, altKey: true }))?.action)
+      .toBe('close-side-tab')
+
+    // 老配置里只有别的动作：新动作按默认值补齐
+    storage.set(STORAGE_KEY, JSON.stringify([{ action: 'close-tab', accelerator: 'CommandOrControl+W' }]))
+    const upgraded = loadShortcuts()
+    expect(upgraded.find((s) => s.action === 'close-side-tab')?.accelerator)
+      .toBe('CommandOrControl+Alt+W')
+    // 且不和主区域的关闭键撞车
+    expect(findShortcutByEvent(upgraded, keyEvent({ code: 'KeyW', ctrlKey: true }))?.action)
+      .toBe('close-tab')
+  })
+
+  it('属于面板级动作：全局分发器要放行', () => {
+    expect(PANEL_SCOPED_SHORTCUT_ACTIONS.has('close-side-tab')).toBe(true)
   })
 })

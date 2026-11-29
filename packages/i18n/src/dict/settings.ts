@@ -115,6 +115,7 @@ export const SETTINGS: Record<string, string> = {
   '推送（源代码管理）': 'Push (source control)',
   '切换亮 / 暗主题': 'Toggle light / dark theme',
   '关闭当前标签': 'Close current tab',
+  '关闭侧栏标签': 'Close side panel tab',
   '语音输入（按住说话）': 'Voice input (hold to talk)',
   '请至少带上 Ctrl 或 Alt（F1–F12 这类功能键可以单独使用）': 'Include at least Ctrl or Alt (function keys F1–F12 may be used alone)',
   '仅应用在前台时生效，': 'Only active while the app is in the foreground; ',
