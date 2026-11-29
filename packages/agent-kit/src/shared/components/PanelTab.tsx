@@ -65,6 +65,7 @@ import { Input } from '@fizz/ui/input'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { isNameTruncated, resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
+import { RowHoverActions } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import type { TabStatus, TabStatusTone } from '@fizz/agent-kit/shared/lib/tab-decorations'
 
 /**
@@ -350,26 +351,21 @@ export function PanelTab({
         选中态走（见文件头）。
       */}
       {showTrailing && (
-        <div
+        <RowHoverActions
+          group="tab"
           className={cn(
+            // 标签的浮层比列表行更贴边（整颗标签就是一颗圆角块）
+            'px-1',
             // ⚠️ 这层浮层的圆角必须与标签根**同值**：它是整高矩形，右缘与标签右缘重合；
             // 不跟着走的话它会把标签右上 / 右下那两道圆角盖成直角 —— 表现为「hover 一出现
             // 关闭 ×，标签就没圆角了」（用户报的 bug）。方形变体（`variant='tab'`）下
             // 标签根本来就没有圆角，浮层也不加。
-            'pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 px-1',
             variant === 'pill' && 'rounded-r-md',
-            // 不透明渐变底：右端是标签自己的底色，往左渐隐（见文件头）
-            'bg-gradient-to-l from-70% to-transparent',
             // 渐隐底必须跟着标签**当下**的底色走：选中用主题色淡底；未选中平时是透明的
             // （露出标签条的 background），hover 时会铺上 primary-soft —— 所以鼠标 hover 时
             // 渐变也切成 primary-soft，否则右缘那 30% 会是一条与标签底色对不上的白边。
             // 触屏没有 hover：未选中项靠 `[@media(hover:none)]` 常显，渐变保持 background 才对。
-            active
-              ? 'from-primary-soft'
-              : 'from-background group-hover/tab:from-primary-soft',
-            'opacity-0 transition-opacity',
-            'group-hover/tab:pointer-events-auto group-hover/tab:opacity-100',
-            '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+            active ? 'from-primary-soft' : 'group-hover/tab:from-primary-soft'
           )}
         >
           {/* 行内动作在 × **左侧**（文件面板的「从磁盘重新读取」） */}
@@ -384,7 +380,7 @@ export function PanelTab({
               <X className="size-3.5" />
             </RowActionButton>
           )}
-        </div>
+        </RowHoverActions>
       )}
 
       {children}

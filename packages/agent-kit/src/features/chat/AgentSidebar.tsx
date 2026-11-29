@@ -173,11 +173,8 @@ import {
   useActivities,
   type ConversationWaiting,
 } from "@fizz/agent-kit/shared/lib/conversation-activity";
-// 名字被行尾浮层挤到截断时，hover 自动滑到行尾（见 lib/hover-reveal.ts 里那段说明）
-import {
-  resetTruncatedName,
-  revealTruncatedName,
-} from "@fizz/agent-kit/shared/lib/hover-reveal";
+// 会话 / 项目行共用的「hover 浮层 + 名字跑马灯」（见 shared/components/HoverRevealRow）
+import { HoverRevealRow, RowHoverActions } from "@fizz/agent-kit/shared/components/HoverRevealRow";
 // 已去掉 next/image：SPA 下用原生 <img>
 // 左下角「菜单」按钮已经搬到**底部状态栏**（AppShell 渲染，见 StatusBar）：
 // 侧栏一收起就整条消失，而菜单是全局入口（设置 / 命令面板 / 主题），不该跟着没
@@ -853,30 +850,19 @@ export function AgentSidebar({
   const toggleExpand = toggler(setExpanded);
 
   /**
-   * 行尾小按钮：平时隐形，hover 所在行才浮现；手机没有 hover，常显。
+   * 行尾小按钮：平时隐形，hover 所在行才浮现；触摸设备（没有 hover 能力）常显。
    *
    * 底色（`hover:bg-foreground/10`）现在来自 `shared/components/RowAction` 的共用底板 ——
    * 以前每处各写一份字面量，标签那颗就是这么漂成 `hover:bg-destructive/10` 的（暗色下
    * 几乎看不见）。这里只额外补「显形」那部分，**不能**把它们写进共用底板：标签那边的
    * 显形由外层浮层负责，按钮自己必须是常显的。
+   *
+   * ⚠️ 触发行现在带的是**命名** group `group/row`（`HoverRevealRow` 加的）：裸 `group-hover:`
+   * 会被外层任意 `.group` 误触发，见 `shared/lib/hover-reveal-arrow.ts`。
    */
   const rowAction = cn(
     ROW_ACTION_CLASS,
-    "opacity-0 transition-opacity group-hover:opacity-100 max-md:opacity-100",
-  );
-
-  /**
-   * 会话行行尾那颗**浮层**（按钮组的容器）：绝对定位在行右缘，hover 整行才浮现。
-   *
-   * 抽成常量是因为这几个类名（渐隐底 / 让位宽度 / 触摸端常显）与标题的 `pe-*` 是一对，
-   * 散在 JSX 里改一处必忘另一处。
-   */
-  const rowActionOverlay = cn(
-    "pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-4 pr-1.5",
-    "bg-gradient-to-l from-sidebar from-70% to-transparent",
-    "opacity-0 transition-opacity",
-    // 触摸设备没有 hover 态，按钮常显；此时标题的 `max-md:pe-20` 也一直生效
-    "group-hover:pointer-events-auto group-hover:opacity-100 max-md:pointer-events-auto max-md:opacity-100",
+    "opacity-0 transition-opacity group-hover/row:opacity-100 [@media(hover:none)]:opacity-100",
   );
 
   /**
@@ -945,7 +931,7 @@ export function AgentSidebar({
             ? t("正在运行…")
             : conversationTitle(conversation.title);
     return (
-      <div
+      <HoverRevealRow
         key={conversation.id}
         data-conversation-id={conversation.id}
         onClick={() => {
@@ -953,20 +939,16 @@ export function AgentSidebar({
           setPendingArchiveId(null);
           onNavigate?.();
         }}
-        onMouseEnter={(e) => {
-          // hover 时让位 padding 会把标题挤成省略号 —— 顺手滑到行尾，把后半截露出来
-          revealTruncatedName(e.currentTarget);
-        }}
-        onMouseLeave={(e) => {
-          resetTruncatedName(e.currentTarget);
-          // 点了归档但鼠标移开 = 反悔，退回普通状态（与删除的二次确认同一套交互）
+        onMouseLeave={() => {
+          // 点了归档但鼠标移开 = 反悔，退回普通状态（与删除的二次确认同一套交互）。
+          // 名字的跑马灯复位由 `HoverRevealRow` 代劳，这里只管这一条。
           if (pendingArchiveId === conversation.id) setPendingArchiveId(null);
         }}
         className={cn(
           // 缩进交给下面那个「图标槽」占位（不再写 pl-*），标题才能和工作区名称同列。
-          // `relative` 是行尾浮层（归档 / 重命名 / 删除）的定位基准，见下面那段注释
+          // `relative` / `group/row` 由 `HoverRevealRow` 提供（行尾浮层与跑马灯都靠它）。
           // `px-2` 对齐 shadcn `SidebarMenuButton` 的水平内边距（项目行 / 分组标签同值）
-          "group relative flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm transition-colors",
+          "flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm transition-colors",
           // 选中 / hover 走**主题色深浅度**（soft 底、subtle 更强），不再是中性灰 ——
           // 深浅度令牌见 styles.css 的 --primary-*，随用户选的主题色自动变。
           activeConversation
@@ -1021,10 +1003,10 @@ export function AgentSidebar({
           />
         ) : (
           // 平时**不留**内边距（标题吃满整行宽度），只在浮层要压上来时才让出 `pe-20`。
-          // `data-name-text`：被挤成省略号时由 lib/hover-reveal.ts 滑到行尾（见行上的 onMouseEnter）
+          // `data-name-text`：被挤成省略号时由 `HoverRevealRow` 滑到行尾
           <span
             data-name-text
-            className="min-w-0 flex-1 truncate transition-[padding] group-hover:pe-20 max-md:pe-20"
+            className="min-w-0 flex-1 truncate transition-[padding] group-hover/row:pe-20 [@media(hover:none)]:pe-20"
           >
             {conversationTitle(conversation.title)}
           </span>
@@ -1042,7 +1024,7 @@ export function AgentSidebar({
           里，那行的动作是「取消归档 / 彻底删除」（`features/settings/HistoryTab`）。
         */}
         {renaming ? null : (
-          <div className={rowActionOverlay}>
+          <RowHoverActions className="from-sidebar">
             {/* 归档走「点两次就地确认」：第一次点变成确认图标（勾），再点才真归档，
                 鼠标移开该行即反悔（见行上的 onMouseLeave）。取消归档可逆，所以那一侧
                 在设置页里保持一键直达，不套这套确认。 */}
@@ -1209,9 +1191,9 @@ export function AgentSidebar({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
+          </RowHoverActions>
         )}
-      </div>
+      </HoverRevealRow>
     );
   };
 
@@ -1411,7 +1393,7 @@ export function AgentSidebar({
           （与行尾「新建会话」按钮同款落点）。展开 / 折叠只走名称旁的箭头按钮 ——
           选工作区 / 切视图不再绑在展开动作上，反过来也一样。
         */}
-        <div
+        <HoverRevealRow
           onClick={() => {
             // 正在重命名时不跳转：点输入框不该把页面切走
             if (renaming) return;
@@ -1419,17 +1401,14 @@ export function AgentSidebar({
             app.openConversation(null);
             onOpenChatView();
           }}
-          // `relative` 是行尾浮层（新建会话 / 更多）的定位基准，见下面那段注释
+          // `relative` / `group/row` 与「hover 滑到行尾」都由 `HoverRevealRow` 提供
           className={cn(
-            "group relative flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm text-foreground transition-colors",
+            "flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm text-foreground transition-colors",
             // 当前项目铺一层主题色淡底；hover 用稍强的那一档（与会话行同一套深浅度令牌）
             isActive
               ? "bg-primary-soft hover:bg-primary-subtle"
               : "hover:bg-primary-soft",
           )}
-          // 与会话行同一套：hover 让位把项目名挤成省略号时，滑到行尾把后半截露出来
-          onMouseEnter={(e) => revealTruncatedName(e.currentTarget)}
-          onMouseLeave={(e) => resetTruncatedName(e.currentTarget)}
           title={
             wsMissing
               ? t("{path} — 目录不可用（可能已被删除或移动）", { path: locationLabel })
@@ -1483,7 +1462,7 @@ export function AgentSidebar({
 
           {/*
             名称与展开箭头包在同一个 flex 容器里，让「箭头跟着名称长度走」这条规则仍然成立，
-            同时把行尾让位（`group-hover:pe-14`）作用在**箭头之后** —— 否则箭头会被浮在
+            同时把行尾让位（`group-hover/row:pe-14`）作用在**箭头之后** —— 否则箭头会被浮在
             行尾的按钮压住。
             - 以前两者是这一行的同级 flex 子项；
             - 而且 `truncate` 对内联元素**不生效**，长名字会直接溢出、压在箭头上，
@@ -1491,7 +1470,7 @@ export function AgentSidebar({
             名称**不要**给 `flex-1`：它按自身宽度占位，箭头才会随名字长度往右走，
             最长只能顶到右侧那排按钮之前（再长就截断成省略号，不溢出）。
           */}
-          <div className="flex min-w-0 items-center gap-1.5 transition-[padding] group-hover:pe-14 max-md:pe-14">
+          <div className="flex min-w-0 items-center gap-1.5 transition-[padding] group-hover/row:pe-14 [@media(hover:none)]:pe-14">
             {renaming ? (
               <Input
                 autoFocus
@@ -1511,8 +1490,8 @@ export function AgentSidebar({
                 className="h-6 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm focus-visible:border-primary"
               />
             ) : (
-              // `data-name-text`：被 `group-hover:pe-14` 挤成省略号时由 lib/hover-reveal.ts
-              // 滑到行尾（见行上的 onMouseEnter）
+              // `data-name-text`：被 `group-hover/row:pe-14` 挤成省略号时由 `HoverRevealRow`
+              // 滑到行尾
               <span data-name-text className="min-w-0 truncate">
                 {workspace.name}
               </span>
@@ -1548,7 +1527,7 @@ export function AgentSidebar({
               展开 / 收起箭头：跟着项目名走，但**在 PC 上平时隐身**，hover 整行（或键盘聚焦到
               这颗按钮）才浮现 —— 与会话行、行尾那两个按钮同一套「要用才出现」的规矩，
               项目清单本来就窄，一排常显的箭头会跟文件夹图标抢注意力。
-              触摸端没有 hover 态，用 `max-md:opacity-100` 常显（那时它就是唯一能展开的手势入口）。
+              触摸端没有 hover 态，用 `[@media(hover:none)]:opacity-100` 常显（那时它就是唯一能展开的手势入口）。
               `focus-visible` 单独给：键盘 Tab 上来时必须看得见焦点落在哪儿。
             */}
             <button
@@ -1561,7 +1540,7 @@ export function AgentSidebar({
               }}
               className={cn(
                 "shrink-0 rounded transition-opacity hover:bg-foreground/10",
-                "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100",
+                "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
               )}
             >
               {/* 单一箭头 + 旋转过渡：比切换两张图标顺滑 */}
@@ -1575,21 +1554,13 @@ export function AgentSidebar({
           </div>
           {/*
             行尾两个按钮（新建会话 / 更多）**绝对定位**在行右侧、hover 整行才浮现 ——
-            与会话行同一套做法。留在 flex 流里的话，即便 `opacity-0` 也照样占一格，
-            侧栏本来就窄，悬停才出现的按钮却全程在吃项目名的宽度。
-            平时项目名吃满整行；hover 时上面的 `group-hover:pe-14` 让出按钮那一段，
+            与会话行同一套做法（同一个 `RowHoverActions`）。留在 flex 流里的话，即便 `opacity-0`
+            也照样占一格，侧栏本来就窄，悬停才出现的按钮却全程在吃项目名的宽度。
+            平时项目名吃满整行；hover 时上面的 `group-hover/row:pe-14` 让出按钮那一段，
             浮层自带的渐隐底色保证文字不会硬贴在按钮下面。重命名中不渲染：输入框要那整行宽度。
           */}
           {renaming ? null : (
-            <div
-              className={cn(
-                "pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-3 pr-1.5",
-                "bg-gradient-to-l from-sidebar from-70% to-transparent",
-                "opacity-0 transition-opacity",
-                // 触摸设备没有 hover 态，按钮常显；此时项目名的 `max-md:pe-14` 也一直生效
-                "group-hover:pointer-events-auto group-hover:opacity-100 max-md:pointer-events-auto max-md:opacity-100",
-              )}
-            >
+            <RowHoverActions className="from-sidebar pl-3 pr-1.5">
               {/*
                 「新建会话」从下拉里提出来常驻行尾：它是这个项目最高频的一个动作，
                 每次都要展开「更多」才能碰到，不值当。点开即落到中央输入框的开始新会话页，
@@ -1834,9 +1805,9 @@ export function AgentSidebar({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            </div>
+            </RowHoverActions>
           )}
-        </div>
+        </HoverRevealRow>
 
         {/*
           项目子树：这个项目的会话**排在一条列表**里，行首图标标明是什么会话类型。
