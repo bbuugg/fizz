@@ -1,9 +1,9 @@
 /**
- * 自定义子智能体的新建 / 编辑弹窗（设置 → AI → 通用 → 子任务）。
+ * 自定义子智能体的新建 / 编辑弹窗（设置 → AI → 子智能体）。
  *
- * 字段与 `SubagentDefinition` 一一对应：名称、用途（派活工具的描述）、指令、工具白名单、
- * 步数上限、专用模型。**工具只能选只读的那几个** —— 子 run 恒为 readonly 且没有审批通道，
- * 给它 `write` / `shell` 只会换来一句「当前是只读模式」。
+ * 字段与 `SubagentDefinition` 一一对应：名称、用途（派活工具的描述）、指令、可用工具、
+ * 步数上限、专用模型。可用工具是**每个子智能体单独配置的白名单**，可选范围是全部内置工具
+ * （`SUBAGENT_TOOL_KEYS`），允许一个都不选。
  */
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@fizz/ui/button'
@@ -62,14 +62,27 @@ export function emptySubagentDraft(): SubagentDraft {
   }
 }
 
-/** 已存在的定义 → 草稿 */
-export function draftOf(def: SubagentDefinition): SubagentDraft {
+/**
+ * 已存在的定义 → 草稿。
+ *
+ * 入参放宽成「可编辑字段」：内置视图（`BuiltinSubagentView`）没有 `tools`，也照样能打开
+ * 编辑弹窗；工具已全部放开，这里保留 `tools` 只为不让旧定义丢字段。
+ */
+export function draftOf(
+  def: Pick<SubagentDefinition, 'id' | 'name' | 'description'> & {
+    instructions?: string
+    tools?: string[]
+    maxSteps?: number
+    modelConfigId?: string | null
+    modelId?: string | null
+  }
+): SubagentDraft {
   return {
     id: def.id,
     name: def.name,
     description: def.description,
     instructions: def.instructions ?? '',
-    tools: [...def.tools],
+    tools: [...(def.tools ?? [])],
     maxSteps: def.maxSteps !== undefined ? String(def.maxSteps) : '',
     model:
       def.modelConfigId && def.modelId ? `${def.modelConfigId}::${def.modelId}` : 'inherit'
@@ -113,7 +126,8 @@ export function definitionOf(draft: SubagentDraft): {
       name,
       description,
       ...(draft.instructions.trim() ? { instructions: draft.instructions.trim() } : {}),
-      tools: draft.tools.length > 0 ? [...draft.tools] : ['read', 'glob', 'grep'],
+      // 允许为空：用户明确不给这个子智能体任何工具
+      tools: [...draft.tools],
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       ...(configId && modelId ? { modelConfigId: configId, modelId } : {})
     }
@@ -189,7 +203,7 @@ export function SubagentDialog({
             {draft.id ? tr('编辑子智能体') : tr('新建子智能体')}
           </DialogTitle>
           <DialogDescription>
-            {tr('子智能体在只读模式下运行：它拿到的是任务原文，看不到主对话历史。')}
+            {tr('子智能体拿到的是任务原文，看不到主对话历史。')}
           </DialogDescription>
         </DialogHeader>
 
@@ -230,13 +244,13 @@ export function SubagentDialog({
               value={draft.instructions}
               maxLength={SUBAGENT_INSTRUCTIONS_MAX}
               rows={3}
-              placeholder={tr('给这个子智能体的额外要求：关注什么、输出什么格式。只读、不许提问这些硬约束仍然生效。')}
+              placeholder={tr('给这个子智能体的额外要求：关注什么、输出什么格式。不许提问、结论格式这些约定仍然生效。')}
               onChange={(e) => patch({ instructions: e.target.value })}
             />
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium">{tr('可用工具（只读）')}</div>
+            <div className="text-xs font-medium">{tr('可用工具')}</div>
             <div className="flex flex-wrap gap-1.5">
               {SUBAGENT_TOOL_KEYS.map((key) => {
                 const checked = draft.tools.includes(key)
@@ -259,7 +273,7 @@ export function SubagentDialog({
               })}
             </div>
             <p className="text-[0.6875rem] leading-4 text-muted-foreground">
-              {tr('子智能体只读，不能改文件或执行命令')}
+              {tr('勾选这个子智能体可用的工具；一个都不选 = 不给它任何工具')}
             </p>
           </div>
 
@@ -280,7 +294,7 @@ export function SubagentDialog({
               <Select
                 value={draft.model}
                 items={{
-                  inherit: tr('沿用子任务模型'),
+                  inherit: tr('沿用子智能体模型'),
                   ...Object.fromEntries(modelChoices.map((choice) => [choice.value, choice.label]))
                 }}
                 onValueChange={(value) => patch({ model: value })}
@@ -289,7 +303,7 @@ export function SubagentDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="inherit">{tr('沿用子任务模型')}</SelectItem>
+                  <SelectItem value="inherit">{tr('沿用子智能体模型')}</SelectItem>
                   {modelChoices.map((choice) => (
                     <SelectItem key={choice.value} value={choice.value}>
                       {choice.label}

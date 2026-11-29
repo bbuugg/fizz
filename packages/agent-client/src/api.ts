@@ -169,6 +169,8 @@ import type {
   ContainerProjectCreateInput,
   ContainerProjectUpdateInput,
   ContainerProjectsSnapshot,
+  DockerConnectionSettings,
+  DockerConnectionView,
   SystemMonitorSettings,
 } from "@fizz/contracts";
 /**
@@ -1167,6 +1169,22 @@ export function createApi(
         method: "POST",
         body: JSON.stringify(patch),
       }),
+    /**
+     * 读 Docker 连接方式（设置页「容器 → Docker 连接」）。
+     *
+     * 返回的是**生效视图**：`envOverride` = `DOCKER_HOST` 正在覆盖设置；
+     * `endpoint` = 现在实际在用的连接（自动探测命中某个 socket / 命名管道时就是那个）。
+     */
+    getDockerConnection: () => request<DockerConnectionView>(API_ROUTES.dockerConnection),
+    /**
+     * 存 Docker 连接方式。**保存即重连**：服务端会丢掉 docker 单例与探测缓存，
+     * 并立刻现问一次 daemon（失败缓存的 60s 也一并清掉）。
+     */
+    saveDockerConnection: (patch: Partial<DockerConnectionSettings>) =>
+      request<DockerConnectionView>(API_ROUTES.dockerConnection, {
+        method: "POST",
+        body: JSON.stringify(patch),
+      }),
     createConversation: (input: {
       /**
        * 会话归属的项目。**缺省 = 服务端建一个临时工作区**（目录
@@ -1979,6 +1997,8 @@ export function createApi(
       enabled?: SubagentId[];
       /** 自定义子智能体：**整份替换**（增删改都由调用方算好新数组） */
       definitions?: SubagentDefinition[];
+      /** 内置子智能体覆盖：**整份替换**（传 `{}` = 全部恢复系统默认） */
+      overrides?: Partial<Record<SubagentId, SubagentDefinition>>;
       modelConfigId?: string | null;
       modelId?: string | null;
       /** 每个子智能体自己的模型：**整份替换**，缺 id = 回兜底模型 */

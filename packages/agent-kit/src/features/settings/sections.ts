@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   SquareTerminal,
+  Users,
   type LucideIcon
 } from 'lucide-react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -130,12 +131,15 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
       // （它是执行环境，不是能力本身，但同属 AI 这条链路）。
       title: t('AI'),
       items: [
-        // 「通用」= 原来挤在通用里、只作用于 AI 的那几条（工具权限 / 并发 / 意图 / 子任务 /
-        // 审批超时 / 重试），见 `AiPreferencesTab`。放第一项：它是「这套 AI 怎么
+        // 「通用」= 原来挤在通用里、只作用于 AI 的那几条（工具权限 / 并发 / 意图 /
+        // 折叠 / 审批超时 / 重试），见 `AiPreferencesTab`。放第一项：它是「这套 AI 怎么
         // 干活」的总开关，先定行为再看接什么模型。
         // 叫「通用」而不是「偏好」：这一页装的是 AI 的**默认行为**（权限档、并发、步数、
         // 意图），不是用户口味；「偏好」那种叫法会让人以为里面是主题 / 字号之类的个人口味。
         { id: 'ai-prefs', label: t('通用'), icon: SlidersHorizontal },
+        // 子智能体独立成页：内置三项也支持编辑 / 恢复默认（不可删除），自定义的增删改也在这里。
+        // 原先挤在「通用」里，内置只能启停、改模型与步数，名称 / 用途 / 指令 / 工具都动不了。
+        { id: 'subagents', label: t('子智能体'), icon: Users },
         { id: 'models', label: t('模型 ({count})', { count: app.models.length }), icon: Cpu },
         { id: 'acp', label: t('Agents ({count})', { count: app.acpAgents.length }), icon: Bot },
         { id: 'mcp', label: t('MCP ({count})', { count: app.mcpServers.length }), icon: Plug },

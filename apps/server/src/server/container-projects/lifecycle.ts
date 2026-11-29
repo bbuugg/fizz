@@ -1070,6 +1070,8 @@ function stateOf(
     workspaceId: ws.id,
     slug: cfg.slug,
     image: cfg.image,
+    // 「这个项目用的什么镜像」：环境 id 只是分类，真正的 docker tag 由这里给出
+    imageTag: containerImageTag(cfg.image),
     ...(agentPort !== undefined ? { agentPort } : {}),
     ...(previewPort !== undefined ? { previewPort } : {}),
     // 「改了但还没重启」：界面据此提示待生效，不必自己再算一遍
@@ -1122,6 +1124,7 @@ export async function containerProjectsSnapshot(): Promise<ContainerProjectsSnap
           workspaceId: ws.id,
           slug: cfg.slug,
           image: cfg.image,
+          imageTag: containerImageTag(cfg.image),
           state: 'error' as const,
           error: dockerDownReason()
         }

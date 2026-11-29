@@ -188,8 +188,10 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见字段注释） */
     conversationsLoaded: s.conversationsLoaded,
     skills: s.skills,
-    /** 子任务（subagent）偏好：设置页「子任务」开关的状态源 */
+    /** 子任务（subagent）偏好：设置页「子任务」的状态源 */
     subagentSettings: s.subagentSettings,
+    /** 内置子智能体的生效视图（服务端合成；设置页据此渲染内置卡片） */
+    subagentBuiltins: s.subagentBuiltins,
     /**
      * 浏览器偏好（总开关）：**这个视图的会话**那一份，未设过时用常量默认（关）。
      * 输入框上方 ComposerToolbar 的状态源（会话级 —— 分屏时两个标签各一份）。
@@ -651,7 +653,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     setSkillDirs: s.setSkillDirs,
     /**
      * 启 / 停一个子任务（subagent）。内置三个的定义在服务端代码里，自定义的随设置落盘
-     * （`subagentSettings.definitions`）—— 见 `AiPreferencesTab` 的「子任务」区。
+     * （`subagentSettings.definitions`）—— 见 `SubagentsTab`。
      */
     toggleSubagent: s.toggleSubagent,
     /** 设置子任务**兜底**模型（`null` = 沿用父会话模型） */
@@ -662,6 +664,10 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     setSubagentMaxSteps: s.setSubagentMaxSteps,
     /** 保存自定义子智能体的整份清单（新建 / 编辑 / 删除都走它） */
     saveSubagentDefinitions: s.saveSubagentDefinitions,
+    /** 保存内置子智能体覆盖的整份表（`{}` = 全部恢复默认） */
+    saveSubagentOverrides: s.saveSubagentOverrides,
+    /** 把某个内置子智能体恢复成系统默认（覆盖 + 专属模型 + 专属步数一起清） */
+    resetSubagent: s.resetSubagent,
     /**
      * 保存**这个视图的会话**的浏览器偏好（总开关 / 来源）。只传要改的字段，与当前值合并后
      * 整体落库到会话（下一轮生效）。每个会话各记一份 —— 分屏时两个标签互不覆盖。

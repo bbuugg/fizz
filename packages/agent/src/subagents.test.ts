@@ -1,12 +1,12 @@
 /**
- * 子任务派活的两份契约。
+ * 子智能体派活的两份契约。
  *
  * ## 一、结论不能被「最后一步是工具调用」吃掉
  *
  * `result.text` 只含**最后一步**的文本（AI SDK 的原文注释：「The text that was generated
  * in the final step」）。子 agent 用满步数上限的那一刻，最后一步往往还是一次工具调用，
  * 于是 `result.text` 是空串 —— 从前这里直接判成 `empty`：前面十几步写下的分析全被丢掉，
- * 父上下文只收到一句「子任务没有产出可用结论（可能在中间步骤就停了）」，
+ * 父上下文只收到一句「子智能体没有产出可用结论（可能在中间步骤就停了）」，
  * `subagent-end` 也报成 `empty`。
  *
  * 用户看到的「它经常自己停止」，大半是这一条：它并没停，是最后一次工具调用把结论挤掉了。
@@ -17,7 +17,7 @@
  * ## 二、派活**不阻塞**父轮
  *
  * `agent-<id>` 从前是「跑完整条子 run 才 return」，于是模型那句「同时我自己看看这个文件」
- * 只能排在子任务后面：一步之内模型发完 tool-call 就把话轮交出去了，必须等这一步的工具
+ * 只能排在子智能体后面：一步之内模型发完 tool-call 就把话轮交出去了，必须等这一步的工具
  * **全部** resolve 才能发下一次请求。现在拆成「立即返回 taskId」+「`task_wait` 领结论」，
  * 等的时机归模型自己定。下面的用例盯这个拆分的四个面：立刻返回 / 领得到 / 领不到要说清 /
  * 收尾要掐干净。
@@ -25,9 +25,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { asSchema, streamText, type FlexibleSchema } from 'ai'
 import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
-import type { AgentStreamEvent, AiModelConfig, SubagentId } from '@fizz/contracts/types'
+import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import { buildDelegationTools, makeDelegationStats, resolveMaxSteps, SUBAGENT_SPECS } from './subagents'
+import {
+  applyBuiltinOverride,
+  buildDelegationTools,
+  makeDelegationStats,
+  resolveMaxSteps,
+  SUBAGENT_SPECS
+} from './subagents'
 
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
@@ -35,13 +41,20 @@ vi.mock('ai', async (importOriginal) => ({
 }))
 
 /**
- * 工具集按「点名的键」造：白名单是契约的一部分，用例要能看出到底挂了哪些
- * （例如读图子任务不该带 `web_fetch`）。真实白名单过滤在 `@fizz/tools` 里另有测试。
+ * 工具集：子智能体现在用**全部内置工具**，这里给一份有代表性的集合，
+ * 用例能看出「写 / 命令 / 联网」都真的传给了子 run。
  */
 vi.mock('@fizz/tools', () => ({
-  buildAgentTools: () => ({}),
-  buildWebFetchTool: () => ({}),
-  buildGitReadTool: () => ({}),
+  buildAgentTools: () => ({
+    read: {},
+    write: {},
+    edit: {},
+    glob: {},
+    grep: {},
+    shell: {}
+  }),
+  buildWebFetchTool: () => ({ web_fetch: {} }),
+  buildTodoWriteTool: () => ({ todowrite: {} }),
   filterToolSet: (_all: Record<string, unknown>, names: readonly string[]) =>
     Object.fromEntries(names.map((name) => [name, {}])),
   createLocalBackend: () => {
@@ -117,7 +130,7 @@ function hangingStream(signal: AbortSignal | undefined) {
  * 吐一帧正文后挂住，直到测试放行；**不响应 abort**。
  *
  * 用来制造「取消请求发出时还没结束、但实际收尾已经赢了」那一瞬：真实链路里
- * `isFinished()` 判定与 `abort()` 生效之间没有原子性，先到的可能是子任务自己的完成。
+ * `isFinished()` 判定与 `abort()` 生效之间没有原子性，先到的可能是子智能体自己的完成。
  */
 function gatedStream(text: string) {
   let release!: () => void
@@ -172,6 +185,8 @@ function build(
     parent?: AbortController
     /** 每个子智能体自己的模型（断言对象身份用） */
     perIdModels?: Record<string, AiModelConfig>
+    /** 用户对内置子智能体的覆盖（文案 / 工具） */
+    overrides?: Partial<Record<SubagentId, SubagentDefinition>>
     /** 本轮用户消息里的图片附件 + 读字节的回调 */
     images?: {
       attachments?: Array<{ name: string; url: string; mediaType: string }>
@@ -188,6 +203,7 @@ function build(
     model: {} as AiModelConfig,
     ...(extra.maxSteps ? { maxSteps: extra.maxSteps } : {}),
     ...(extra.definitions ? { definitions: extra.definitions } : {}),
+    ...(extra.overrides ? { overrides: extra.overrides } : {}),
     ...(extra.perIdModels ? { perIdModels: extra.perIdModels } : {}),
     ...(extra.images ? { images: extra.images } : {}),
     ...(extra.backend ? { backend: extra.backend } : {}),
@@ -234,7 +250,7 @@ function lastRunArgs(): {
   return calls[calls.length - 1]?.[0] as never
 }
 
-/** 派活：立即返回句柄（子任务还在后台跑） */
+/** 派活：立即返回句柄（子智能体还在后台跑） */
 function delegate(built: Built, task = '看看 auth 的入口在哪', toolCallId = 'parent-1') {
   return (built.tools['agent-explorer'] as DelegationTool).execute({ task }, { toolCallId })
 }
@@ -252,12 +268,12 @@ function waitMany(
   return (built.tools.task_wait as WaitTool).execute(input)
 }
 
-/** 主模型主动结束后台子任务（单条也传数组） */
+/** 主模型主动结束后台子智能体（单条也传数组） */
 function cancel(built: Built, input: { taskIds?: string[] } = { taskIds: ['parent-1'] }) {
   return (built.tools.task_cancel as CancelTool).execute(input)
 }
 
-/** 查看本轮所有后台子任务 */
+/** 查看本轮所有后台子智能体 */
 function listTasks(built: Built) {
   return (built.tools.task_list as ListTool).execute({})
 }
@@ -275,7 +291,7 @@ async function runDelegation(
   return { out, events: built.events }
 }
 
-describe('子任务收尾 · 结论不能被「最后一步是工具调用」吃掉', () => {
+describe('子智能体收尾 · 结论不能被「最后一步是工具调用」吃掉', () => {
   it('最后一步没正文时，交回已累积的正文，并标明是跑到上限才停', async () => {
     const { out, events } = await runDelegation('auth 的入口在 src/auth.ts:12。')
 
@@ -303,7 +319,7 @@ describe('子任务收尾 · 结论不能被「最后一步是工具调用」吃
  * 「同时我自己看看这个文件」重新变成排队 —— 并行能力白给。
  */
 describe('派活不阻塞父轮', () => {
-  it('子任务还在跑时 execute 就已经返回句柄，句柄里带 taskId 与领取方式', async () => {
+  it('子智能体还在跑时 execute 就已经返回句柄，句柄里带 taskId 与领取方式', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build()
     vi.mocked(streamText).mockImplementation(
@@ -312,7 +328,7 @@ describe('派活不阻塞父轮', () => {
 
     const handle = await delegate(built)
 
-    // 流还挂着，句柄已经回来了 —— 这一步不等子任务
+    // 流还挂着，句柄已经回来了 —— 这一步不等子智能体
     expect(handle).toContain('parent-1')
     expect(handle).toContain('task_wait')
     // 没有 `subagent-end`：它确实还在跑，不是「跑完了被藏起来」
@@ -361,7 +377,7 @@ describe('派活不阻塞父轮', () => {
  * 现在的契约：`task_wait` 收 `taskIds` 数组，默认 `any`（谁先好先交谁，并带回此刻
  * 已就绪的全部），不传 taskIds 就是领取所有未领取的。
  */
-describe('批量领取子任务结论', () => {
+describe('批量领取子智能体结论', () => {
   it('默认 any：已跑完的立刻交回，不为还在跑的那条干等', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build({ ids: ['explorer', 'reviewer'] })
@@ -520,7 +536,7 @@ describe('父轮收尾 · 没被领走的派活', () => {
  * 防的是「设置页存了、引擎没读」这种最常见的断链：UI 上看着是 30，跑起来还是 24，
  * 用户只会觉得「设了没用」。
  */
-describe('子任务步数上限 · 设置 → 引擎', () => {
+describe('子智能体步数上限 · 设置 → 引擎', () => {
   it('没设过就用规格默认值（两端同一个真源）', () => {
     expect(resolveMaxSteps('explorer')).toBe(SUBAGENT_META.explorer.defaultMaxSteps)
     expect(resolveMaxSteps('reviewer')).toBe(SUBAGENT_META.reviewer.defaultMaxSteps)
@@ -528,7 +544,7 @@ describe('子任务步数上限 · 设置 → 引擎', () => {
 
   it('设置页给的数优先', () => {
     expect(resolveMaxSteps('explorer', { explorer: 30 })).toBe(30)
-    // 只管自己那一个 id：另一个子任务不受影响
+    // 只管自己那一个 id：另一个子智能体不受影响
     expect(resolveMaxSteps('reviewer', { explorer: 30 })).toBe(SUBAGENT_META.reviewer.defaultMaxSteps)
   })
 
@@ -556,7 +572,7 @@ describe('子任务步数上限 · 设置 → 引擎', () => {
 })
 
 /**
- * 派活卡上的停止钮：只停这一个子任务，父轮继续。
+ * 派活卡上的停止钮：只停这一个子智能体，父轮继续。
  *
  * 防的是三件事，任一漏掉都表现为「点了没反应 / 停错了东西」：
  * 1. 派活后没把 stop 登记进 run 的 `commandStops` —— 前端点了后端查不到，
@@ -564,7 +580,7 @@ describe('子任务步数上限 · 设置 → 引擎', () => {
  * 2. 登记了但没注销 —— 跑完之后那颗 stop 还挂在表里，成了点了不响的按钮；
  * 3. 把「用户主动停」当成失败 —— 父模型会换个姿势再派一次，正是用户刚掐掉的活。
  */
-describe('子任务单条停止', () => {
+describe('子智能体单条停止', () => {
   it('停止钮命中：abort 这一个子 run，收成 aborted 并注销停止表', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build()
@@ -605,14 +621,14 @@ describe('子任务单条停止', () => {
 })
 
 /**
- * 主模型自己结束子任务 + 「还在跑」要说清总时长。
+ * 主模型自己结束子智能体 + 「还在跑」要说清总时长。
  *
  * 用户报的两个问题：
- * 1. 领结论超时只显示「已等 60 秒」，看不出子任务其实已经跑了十分钟 —— 模型与用户
+ * 1. 领结论超时只显示「已等 60 秒」，看不出子智能体其实已经跑了十分钟 —— 模型与用户
  *    都判断不了「该继续等还是该放弃」；
- * 2. 主 Agent 没有任何工具能结束一个子任务，只能干等超时或停掉整轮。
+ * 2. 主 Agent 没有任何工具能结束一个子智能体，只能干等超时或停掉整轮。
  */
-describe('子任务总时长与主动取消', () => {
+describe('子智能体总时长与主动取消', () => {
   it('task_wait 超时同时报「已运行」与「本次等待」', async () => {
     vi.useFakeTimers()
     try {
@@ -626,7 +642,7 @@ describe('子任务总时长与主动取消', () => {
       const out = await pending
 
       expect(out).toContain('还在跑')
-      // 子任务从派出去那一刻开始算，不是本次等待的 60 秒
+      // 子智能体从派出去那一刻开始算，不是本次等待的 60 秒
       expect(out).toContain('已运行 1 分')
       expect(out).toContain('本次等待 1 分')
       // 要给模型一条「别干等」的出路
@@ -636,7 +652,7 @@ describe('子任务总时长与主动取消', () => {
     }
   })
 
-  it('task_cancel 结束还在跑的子任务：收成 aborted，并带上总运行时长', async () => {
+  it('task_cancel 结束还在跑的子智能体：收成 aborted，并带上总运行时长', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build()
     vi.mocked(streamText).mockClear()
@@ -672,7 +688,7 @@ describe('子任务总时长与主动取消', () => {
 
     const out = await cancel(built, { taskIds: ['p1', 'p2'] })
 
-    expect(out).toContain('已结束 2 个子任务')
+    expect(out).toContain('已结束 2 个子智能体')
     expect(out).toContain('查 auth 入口')
     expect(out).toContain('复核登录改动')
     const ends = built.events.filter((e) => e.type === 'subagent-end')
@@ -712,11 +728,11 @@ describe('子任务总时长与主动取消', () => {
 
     const out = await cancel(built, { taskIds: ['p1', 'nope'] })
 
-    expect(out).toContain('已结束 1 个子任务')
+    expect(out).toContain('已结束 1 个子智能体')
     expect(out).toContain('没有这些 taskId：nope')
   })
 
-  it('已经跑完的子任务不会被 task_cancel 丢掉结论', async () => {
+  it('已经跑完的子智能体不会被 task_cancel 丢掉结论', async () => {
     const built = build()
     vi.mocked(streamText).mockReturnValue(fakeStream('结论在 src/auth.ts') as never)
     await delegate(built)
@@ -748,7 +764,7 @@ describe('子任务总时长与主动取消', () => {
     await built.settle()
   })
 
-  it('被 task_cancel 的子任务不算「结论白跑」：settle 不留告警', async () => {
+  it('被 task_cancel 的子智能体不算「结论白跑」：settle 不留告警', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const built = build()
@@ -765,13 +781,13 @@ describe('子任务总时长与主动取消', () => {
 })
 
 /**
- * 同时派多个后台子任务时，模型回来要能分清「哪条是哪条」。
+ * 同时派多个后台子智能体时，模型回来要能分清「哪条是哪条」。
  *
- * 只有 taskId + 子任务类型时，三条「侦察」摆在一起还是认不出谁在查 auth、谁在查构建；
+ * 只有 taskId + 子智能体类型时，三条「侦察」摆在一起还是认不出谁在查 auth、谁在查构建；
  * 所以每条派活在派发时都要带一句很短的说明，`task_list` 把它与状态 / 时长一起列出来。
  */
-describe('列出后台子任务', () => {
-  it('用派发时的简短说明区分多个子任务，并给出状态与时长', async () => {
+describe('列出后台子智能体', () => {
+  it('用派发时的简短说明区分多个子智能体，并给出状态与时长', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build({ ids: ['explorer', 'reviewer'] })
     vi.mocked(streamText).mockImplementation(
@@ -848,7 +864,7 @@ describe('列出后台子任务', () => {
   })
 
   it('还没派过活时说清楚，而不是返回一张空表', async () => {
-    expect(await listTasks(build())).toContain('还没有派过子任务')
+    expect(await listTasks(build())).toContain('还没有派过子智能体')
   })
 })
 
@@ -903,19 +919,17 @@ describe('自定义子智能体', () => {
   })
 })
 
-describe('读图子任务（image_reader）', () => {
+describe('读图子智能体（image_reader）', () => {
   /** 本轮用户上传的一张图（读字节永远内联，不吃 url 交付判据） */
   const shot = { name: 'shot.png', url: '/api/uploads/shot.png', mediaType: 'image/png' }
 
-  it('规格自己就是「不带工具、不联网、认图片」——这三条错一个都会悄悄跑偏', () => {
+  it('规格自己「认图片」；默认不给工具，但可在设置页勾选', () => {
     expect(SUBAGENT_SPECS.image_reader.readsImages).toBe(true)
-    // 内置默认追加 web_fetch，读图必须显式关掉
-    expect(SUBAGENT_SPECS.image_reader.webFetch).toBe(false)
-    expect(SUBAGENT_SPECS.image_reader.includeTools).toEqual([])
     expect(SUBAGENT_SPECS.image_reader.maxSteps).toBe(SUBAGENT_META.image_reader.defaultMaxSteps)
+    expect(SUBAGENT_SPECS.image_reader.includeTools).toEqual([])
   })
 
-  it('挂出来的工具集是空的：图片靠消息进，不挂任何 read* 工具', () => {
+  it('挂出来的派活工具不受工具集影响（读图子智能体也挂全部工具）', () => {
     const built = build({ ids: ['image_reader'] })
     expect(Object.keys(built.tools)).toEqual([
       'agent-image_reader',
@@ -925,14 +939,39 @@ describe('读图子任务（image_reader）', () => {
     ])
   })
 
-  it('内置 agent 仍带 web_fetch（关掉读图那一行不能顺手把所有内置都关掉）', async () => {
+  it('按每个子智能体的白名单裁剪：explorer 默认只读 + web_fetch', async () => {
     const built = build({ ids: ['explorer'] })
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
     await wait(built)
 
-    expect(Object.keys(lastRunArgs().tools)).toContain('web_fetch')
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual([
+      'glob',
+      'grep',
+      'read',
+      'web_fetch'
+    ])
+  })
+
+  it('把工具勾成写 / 命令后，子 run 真的拿到它们', async () => {
+    const built = build({
+      ids: ['explorer'],
+      overrides: {
+        explorer: {
+          id: 'explorer',
+          name: '侦察',
+          description: '按需改文件',
+          tools: ['write', 'shell', 'todowrite']
+        }
+      }
+    })
+    vi.mocked(streamText).mockClear()
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    await delegate(built)
+    await wait(built)
+
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['shell', 'todowrite', 'write'])
   })
 
   it('不传 images 时取本轮附件，图片作为首条消息的 ImagePart 排在问题之前', async () => {
@@ -953,12 +992,12 @@ describe('读图子任务（image_reader）', () => {
     expect(Array.isArray(content)).toBe(true)
     expect(content[0]).toMatchObject({ type: 'image', mediaType: 'image/png' })
     expect(content[content.length - 1]?.type).toBe('text')
-    // 图片是输入、不是工具结果；工具集为空也确认了这一点
+    // 图片是输入、不是工具结果：读图默认零工具，图片仍能正常喂进去
     expect(args.tools).toEqual({})
     expect(out).toContain('EACCES')
   })
 
-  it('默认附件用唯一 URL 识别，两个同名文件都能传给读图子任务', async () => {
+  it('默认附件用唯一 URL 识别，两个同名文件都能传给读图子智能体', async () => {
     const attachments = [
       { name: 'screenshot.png', url: '/api/uploads/one.png', mediaType: 'image/png' },
       { name: 'screenshot.png', url: '/api/uploads/two.png', mediaType: 'image/png' }
@@ -1082,5 +1121,66 @@ describe('读图子任务（image_reader）', () => {
 
     // build() 里的父模型是空对象：没配 perIdModels 时必须原样传下去
     expect(lastRunArgs().model).toEqual({})
+  })
+})
+
+/**
+ * 内置子智能体覆盖：设置页编辑内置项的名称 / 用途 / 指令后，引擎必须真的用覆盖值。
+ *
+ * 工具已全部放开，覆盖里的 `tools` 不再影响工具集；但要保证 `readsImages` / `maxSteps` /
+ * `preferredModelId` 这些内置独有字段不被覆盖弄丢（读图子智能体突然收不到 images 入参）。
+ */
+describe('内置子智能体覆盖', () => {
+  const base = SUBAGENT_SPECS.explorer
+
+  it('名称 / 用途 / 指令替换规格，内置独有能力字段保留', () => {
+    const spec = applyBuiltinOverride(base, {
+      id: 'explorer',
+      name: '侦察（改）',
+      description: '自定义派活描述',
+      instructions: '只看 auth',
+      tools: ['read', 'grep']
+    })
+
+    expect(spec.name).toBe('侦察（改）')
+    expect(spec.description).toBe('自定义派活描述')
+    expect(spec.instructions).toBe('只看 auth')
+    // 工具白名单按覆盖走
+    expect(spec.includeTools).toEqual(['read', 'grep'])
+    // 规格里的步数 / 模型偏好不能被覆盖弄丢
+    expect(spec.maxSteps).toBe(base.maxSteps)
+    expect(spec.preferredModelId).toBe(base.preferredModelId)
+  })
+
+  it('覆盖允许把工具清空；不影响读图能力与步数', () => {
+    const image = applyBuiltinOverride(SUBAGENT_SPECS.image_reader, {
+      id: 'image_reader',
+      name: '读图（改）',
+      description: '自定义读图描述',
+      tools: []
+    })
+    expect(image.includeTools).toEqual([])
+    // 读图能力不能因为覆盖被关掉
+    expect(image.readsImages).toBe(true)
+    expect(image.maxSteps).toBe(SUBAGENT_SPECS.image_reader.maxSteps)
+  })
+
+  it('派活工具的 description 用覆盖后的用途，公共契约仍然追加', () => {
+    const built = build({
+      ids: ['explorer'],
+      overrides: {
+        explorer: {
+          id: 'explorer',
+          name: '侦察（改）',
+          description: '自定义派活描述',
+          tools: ['read']
+        }
+      }
+    })
+    const tool = built.tools['agent-explorer'] as DelegationTool
+    // 名字前缀 + 覆盖后的用途：模型能同时看到「这是哪个子智能体」与它负责什么
+    expect(tool.description).toContain('子智能体：侦察（改）')
+    expect(tool.description).toContain('自定义派活描述')
+    expect(tool.description).toContain('立即返回')
   })
 })

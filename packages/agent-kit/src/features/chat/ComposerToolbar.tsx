@@ -27,7 +27,7 @@
 import { BrowserPicker } from '@fizz/agent-kit/features/chat/BrowserPicker'
 import { composerToolbarState } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { Globe, Wrench } from 'lucide-react'
+import { Globe, Plug } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 /**
@@ -95,7 +95,7 @@ export function ComposerToolbarPlaceholder({
           宽度才和切回内置 agent 时一致 */}
       {mcp && (
         <span className="flex size-8 shrink-0 cursor-not-allowed items-center justify-center text-muted-foreground/40">
-          <Wrench className="size-3.5 shrink-0" />
+          <Plug className="size-3.5 shrink-0" />
         </span>
       )}
     </div>

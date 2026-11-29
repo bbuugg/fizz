@@ -3,6 +3,7 @@
  *
  * **跟 AI 行为有关的几项（工具权限 / 并发 / 意图 / 子任务 / 审批超时 / 重试）不在
  * 这里**，已经搬到 `AiPreferencesTab`（设置 → AI → 通用）：通用只管「宿主环境与提醒」。
+ * 「消息展开与折叠」也只影响 AI 消息列表，同样在 `AiPreferencesTab`。
  *
  * - 结束通知：任务出错 / 结束 / 中断、单轮结束、对话一轮结束时提醒一次 ——
  *   页面在后台走系统通知、在前台走应用内 toast（分流逻辑在 `lib/notify.ts`，
@@ -16,7 +17,7 @@
  *   见 `AppUpdateSection`。静默只检查、**下载必须用户点**（产品约定）。
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Activity, Bell, Copy, ExternalLink, Globe, Languages, MessageSquareText, Mic, Sun } from 'lucide-react'
+import { Activity, Bell, Copy, ExternalLink, Globe, Languages, Mic, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
@@ -69,14 +70,6 @@ import {
   Segmented,
   type SegmentedOption
 } from '@fizz/agent-kit/shared/components/Segmented'
-import {
-  saveMessageDisplayPrefs,
-  useMessageDisplayPrefs,
-  type GroupAutoCollapse,
-  type MessageDisplayPrefs,
-  type ReasoningAutoCollapse,
-  type ToolAutoCollapse
-} from '@fizz/agent-kit/shared/lib/message-display-prefs'
 
 /** 屏幕常亮的档位：关 / 只在一轮 Agent 跑的时候 / 页面在前台就始终 */
 const WAKE_LOCK_OPTIONS: ReadonlyArray<SegmentedOption<WakeLockMode>> = [
@@ -93,74 +86,8 @@ const WAKE_LOCK_OPTIONS: ReadonlyArray<SegmentedOption<WakeLockMode>> = [
   }
 ]
 
-const FOLD_DEFAULT_OPTIONS: ReadonlyArray<SegmentedOption<'closed' | 'open'>> = [
-  { value: 'closed', label: '折叠' },
-  { value: 'open', label: '展开' }
-]
-
-const GROUP_COLLAPSE_OPTIONS: ReadonlyArray<SegmentedOption<GroupAutoCollapse>> = [
-  { value: 'never', label: '从不' },
-  { value: 'turn-end', label: '整轮结束后' }
-]
-
-const TOOL_COLLAPSE_OPTIONS: ReadonlyArray<SegmentedOption<ToolAutoCollapse>> = [
-  { value: 'never', label: '从不' },
-  { value: 'tool-end', label: '工具完成后' },
-  { value: 'turn-end', label: '整轮结束后' }
-]
-
-const REASONING_COLLAPSE_OPTIONS: ReadonlyArray<SegmentedOption<ReasoningAutoCollapse>> = [
-  { value: 'never', label: '从不' },
-  { value: 'reasoning-end', label: '思考结束后' },
-  { value: 'turn-end', label: '整轮结束后' }
-]
-
-function MessageFoldPreferenceRow<T extends string>({
-  title,
-  defaultOpen,
-  autoCollapse,
-  autoCollapseOptions,
-  onDefaultOpenChange,
-  onAutoCollapseChange
-}: {
-  title: string
-  defaultOpen: boolean
-  autoCollapse: T
-  autoCollapseOptions: ReadonlyArray<SegmentedOption<T>>
-  onDefaultOpenChange: (open: boolean) => void
-  onAutoCollapseChange: (value: T) => void
-}) {
-  const tr = useT()
-  return (
-    // 三列均分：名称 / 默认状态 / 自动折叠，各占 1/3（窄屏 `<sm` 上下堆叠）
-    <div className="grid gap-3 rounded-lg border border-border/60 p-3 sm:grid-cols-3 sm:items-center">
-      <div className="text-sm font-medium">{tr(title)}</div>
-      <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground">{tr('默认状态')}</p>
-        <Segmented
-          ariaLabel={tr('{name}默认状态', { name: tr(title) })}
-          value={defaultOpen ? 'open' : 'closed'}
-          onChange={(value) => onDefaultOpenChange(value === 'open')}
-          options={FOLD_DEFAULT_OPTIONS}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground">{tr('自动折叠')}</p>
-        <Segmented
-          ariaLabel={tr('{name}自动折叠时机', { name: tr(title) })}
-          value={autoCollapse}
-          onChange={onAutoCollapseChange}
-          options={autoCollapseOptions}
-        />
-      </div>
-    </div>
-  )
-}
-
 export function GeneralTab({ app }: { app: AgentApp }) {
   const tr = useT()
-  const messageDisplayPrefs = useMessageDisplayPrefs()
-  const saveMessageDisplay = (next: MessageDisplayPrefs): void => saveMessageDisplayPrefs(next)
   /** 语音输入在 desktop 宿主不可用（宿主缺语音服务）：下面那一节整块不渲染 */
   const isDesktopHost = !getAgentHost().capabilities.voice
 
@@ -261,57 +188,6 @@ export function GeneralTab({ app }: { app: AgentApp }) {
             label: item.label === 'English' ? 'English' : tr('中文')
           }))}
         />
-      </section>
-
-      <section className="space-y-3">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <MessageSquareText className="size-3.5" />
-          {tr('消息展开与折叠')}
-        </div>
-        <div className="space-y-2">
-          <MessageFoldPreferenceRow
-            title="过程组"
-            defaultOpen={messageDisplayPrefs.group.defaultOpen}
-            autoCollapse={messageDisplayPrefs.group.autoCollapse}
-            autoCollapseOptions={GROUP_COLLAPSE_OPTIONS}
-            onDefaultOpenChange={(defaultOpen) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              group: { ...messageDisplayPrefs.group, defaultOpen }
-            })}
-            onAutoCollapseChange={(autoCollapse) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              group: { ...messageDisplayPrefs.group, autoCollapse }
-            })}
-          />
-          <MessageFoldPreferenceRow
-            title="工具调用"
-            defaultOpen={messageDisplayPrefs.tool.defaultOpen}
-            autoCollapse={messageDisplayPrefs.tool.autoCollapse}
-            autoCollapseOptions={TOOL_COLLAPSE_OPTIONS}
-            onDefaultOpenChange={(defaultOpen) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              tool: { ...messageDisplayPrefs.tool, defaultOpen }
-            })}
-            onAutoCollapseChange={(autoCollapse) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              tool: { ...messageDisplayPrefs.tool, autoCollapse }
-            })}
-          />
-          <MessageFoldPreferenceRow
-            title="思考内容"
-            defaultOpen={messageDisplayPrefs.reasoning.defaultOpen}
-            autoCollapse={messageDisplayPrefs.reasoning.autoCollapse}
-            autoCollapseOptions={REASONING_COLLAPSE_OPTIONS}
-            onDefaultOpenChange={(defaultOpen) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              reasoning: { ...messageDisplayPrefs.reasoning, defaultOpen }
-            })}
-            onAutoCollapseChange={(autoCollapse) => saveMessageDisplay({
-              ...messageDisplayPrefs,
-              reasoning: { ...messageDisplayPrefs.reasoning, autoCollapse }
-            })}
-          />
-        </div>
       </section>
 
       <section className="space-y-2">

@@ -3,7 +3,7 @@ import { McpPicker } from "@fizz/agent-kit/features/chat/McpPicker";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 
 /**
- * 会话级 MCP 多选：**输入框上方工具条**里的扳手 pill（与「浏览器」并排 —— 两者同属
+ * 会话级 MCP 多选：**输入框上方工具条**里的插座 pill（与「浏览器」并排 —— 两者同属
  * 「给这一轮装能力」；原先它挂在输入框右侧那排 pill 里，与「选择模型」相邻）。
  *
  * 语义：**这个会话允许用哪几个 MCP server**。默认一个都不选（存量会话天然如此），

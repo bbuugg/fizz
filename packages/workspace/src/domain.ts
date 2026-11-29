@@ -73,6 +73,8 @@ import {
   type AppLanguage,
   normalizeContainerPublicSettings,
   type ContainerPublicSettings,
+  normalizeDockerConnectionSettings,
+  type DockerConnectionSettings,
   normalizePrefs,
   normalizePrefsPatch,
   type PrefsSnapshot,
@@ -2669,7 +2671,9 @@ export class AgentDomain {
         // 每个子智能体自己的模型也是整体替换：缺 id = 这个子智能体回到兜底模型
         models: patch.models !== undefined ? patch.models : prev.models,
         // 定义也整体替换：新建 / 编辑 / 删除都是前端算好整份再传
-        definitions: patch.definitions !== undefined ? patch.definitions : prev.definitions
+        definitions: patch.definitions !== undefined ? patch.definitions : prev.definitions,
+        // 内置覆盖同样整体替换：传 `{}` = 全部恢复系统默认
+        overrides: patch.overrides !== undefined ? patch.overrides : prev.overrides
       })
     })
     return this.store.snapshot().subagentSettings
@@ -2758,6 +2762,30 @@ export class AgentDomain {
       })
     })
     return this.store.snapshot().containerPublicSettings
+  }
+
+  /**
+   * 读 Docker 连接方式（设置页填的那份）。`DOCKER_HOST` 的优先级不在这里判断 ——
+   * 那是 docker 客户端的事（见 apps/server 的 `lib/docker.ts`），这里只负责存什么读什么。
+   */
+  getDockerConnectionSettings(): DockerConnectionSettings {
+    return this.store.snapshot().dockerConnectionSettings
+  }
+
+  /**
+   * 存 Docker 连接方式。`patch` 里缺的字段 = **保留**；落盘前走一遍归一化
+   * （形状不完整时回落自动探测，见 `normalizeDockerConnectionSettings`）。
+   */
+  saveDockerConnectionSettings(
+    patch: Partial<DockerConnectionSettings>
+  ): DockerConnectionSettings {
+    this.store.mutate((d) => {
+      d.dockerConnectionSettings = normalizeDockerConnectionSettings({
+        ...d.dockerConnectionSettings,
+        ...patch
+      })
+    })
+    return this.store.snapshot().dockerConnectionSettings
   }
 
   // ---------- 插件启停偏好 ----------

@@ -18,6 +18,7 @@ export type SettingsTabId =
   | 'history'
   | 'container'
   | 'ai-prefs'
+  | 'subagents'
   | 'models'
   | 'acp'
   | 'mcp'

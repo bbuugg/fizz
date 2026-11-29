@@ -112,6 +112,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -1399,10 +1400,10 @@ export function AgentSidebar({
       ? t("远端目录不可用：{path}（目录不存在，或主机当前不可达）", { path: workspace.path })
       : t("工作区目录不存在：{path}（可能已被删除或移动）", { path: workspace.path });
     /** 这个项目容器的状态（非容器型项目 / 快照还没到 = `undefined`）：只有 `running` 能「停止」 */
-    const containerState = workspace.container
+    const containerProject = workspace.container
       ? containerProjects.projects.find((p) => p.workspaceId === workspace.id)
-          ?.state
       : undefined;
+    const containerState = containerProject?.state;
     return (
       <div key={workspace.id}>
         {/*
@@ -1723,7 +1724,12 @@ export function AgentSidebar({
                           </span>
                         )}
                       </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="min-w-40">
+                      <DropdownMenuSubContent className="min-w-48">
+                        {/* 这个项目实际用的镜像 tag：环境 id 只是分类，镜像名在这里才看得到 */}
+                        <DropdownMenuLabel className="max-w-64 truncate font-mono text-[11px] font-normal text-muted-foreground">
+                          {t("镜像")} · {containerProject?.imageTag ?? workspace.container.image}
+                        </DropdownMenuLabel>
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           disabled={
                             wsMissing ||

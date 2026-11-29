@@ -22,24 +22,110 @@
  * `dockerRun`，现在统一走下面的语义方法。
  */
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import Docker from 'dockerode'
+import {
+  DEFAULT_DOCKER_CONNECTION_SETTINGS,
+  normalizeDockerConnectionSettings,
+  type DockerConnectionSettings
+} from '@fizz/contracts'
 
 // ---------- 连接 ----------
 
 /**
- * 进程内唯一的 dockerode 实例。
+ * 设置页选的连接方式（自动 / socket / tcp）。
  *
- * 不传参：dockerode 自己读 `DOCKER_HOST`，没有就按平台取默认值
- * （Windows `//./pipe/docker_engine`，macOS / Linux 优先 Docker Desktop 的
- * `$HOME/.docker/run/docker.sock`，回落到 `/var/run/docker.sock`）。
- * 连接是**惰性**的 —— `new Docker()` 不碰 socket，第一次请求才连，
- * 所以「Docker Desktop 没启动」不会在模块加载时炸。
+ * 由 `background.ts` 在启动时灌入、由 `/api/system/docker-connection` 保存时灌入 ——
+ * 这一层是 docker 原语，不反向依赖服务端的状态模块。
  */
+let connectionSettings: DockerConnectionSettings = { ...DEFAULT_DOCKER_CONNECTION_SETTINGS }
+
+/** 进程内唯一的 dockerode 实例（连接是**惰性**的：`new Docker()` 不碰 socket） */
 let instance: Docker | null = null
 
+/** 当前实例实际连的端点（设置页展示用；`DOCKER_HOST` 覆盖时就是那个环境值） */
+let instanceEndpoint: string | null = null
+
+/** 连接方式变了 → 通知订阅者（事件流必须换一条流，不能继续挂在旧 daemon 上） */
+const connectionListeners = new Set<() => void>()
+
+/**
+ * 换连接方式：丢掉单例与探测缓存，下一次调用按新设置重建。
+ *
+ * 值没变时**什么都不做** —— `startBackgroundServices()` 会被重复调用（桌面端「远程访问」
+ * 形态会再装配一次后端），每次都清缓存等于让 docker 探测白跑一轮。
+ */
+export function configureDockerConnection(settings: DockerConnectionSettings): void {
+  const next = normalizeDockerConnectionSettings(settings)
+  if (
+    next.mode === connectionSettings.mode &&
+    next.socketPath === connectionSettings.socketPath &&
+    next.host === connectionSettings.host &&
+    next.port === connectionSettings.port
+  ) {
+    return
+  }
+  connectionSettings = next
+  instance = null
+  instanceEndpoint = null
+  dockerVersionCache = null
+  lastDockerError = undefined
+  for (const listener of [...connectionListeners]) listener()
+}
+
+/** 订阅「连接方式变了」；返回退订函数（事件流在 `stop()` 里调） */
+export function onDockerConnectionChanged(listener: () => void): () => void {
+  connectionListeners.add(listener)
+  return () => connectionListeners.delete(listener)
+}
+
+/** 设置里写的目标端点（还没建立连接时展示这个） */
+function desiredEndpoint(): string {
+  const s = connectionSettings
+  if (s.mode === 'socket' && s.socketPath) return s.socketPath
+  if (s.mode === 'tcp' && s.host) return `tcp://${s.host}:${s.port}`
+  return 'auto'
+}
+
+/**
+ * 现在实际在用的连接（设置页「当前连接」）。
+ *
+ * 优先级与 `buildClient` 一致：`DOCKER_HOST` > 已建立的实例 > 设置里写的目标。
+ * 自动探测命中某个候选 socket 时，`instanceEndpoint` 就是那个 socket。
+ */
+export function dockerEndpoint(): string {
+  const env = process.env.DOCKER_HOST?.trim()
+  if (env) return env
+  return instanceEndpoint ?? desiredEndpoint()
+}
+
+/**
+ * 按当前设置造客户端。`DOCKER_HOST` 是 docker 自己的约定，**用户显式设了就以它为准**；
+ * 其余情况照设置页（`auto` 交给 dockerode 的默认值 + 下面那层候选探测）。
+ */
+function buildClient(): { client: Docker; endpoint: string } {
+  const env = process.env.DOCKER_HOST?.trim()
+  if (env) return { client: new Docker(), endpoint: env }
+  const s = connectionSettings
+  if (s.mode === 'socket' && s.socketPath) {
+    return { client: new Docker({ socketPath: s.socketPath }), endpoint: s.socketPath }
+  }
+  if (s.mode === 'tcp' && s.host) {
+    return {
+      client: new Docker({ host: s.host, port: s.port, protocol: 'http' }),
+      endpoint: `tcp://${s.host}:${s.port}`
+    }
+  }
+  return { client: new Docker(), endpoint: 'auto' }
+}
+
 function client(): Docker {
-  instance ??= new Docker()
+  if (!instance) {
+    const built = buildClient()
+    instance = built.client
+    instanceEndpoint = built.endpoint
+  }
   return instance
 }
 
@@ -133,7 +219,7 @@ let dockerVersionCache: { at: number; version: string } | null = null
  *
  * ⚠️ dockerode **不读** `~/.docker/config.json` 的 `currentContext`，只会用默认那个。
  * 于是可能出现「`docker ps` 能跑、服务端连不上」的回归。默认管道连不上时按这张表
- * 再探一次，探到就换掉单例（见 `probeWindowsPipes`）。
+ * 再探一次，探到就换掉单例（见 `probeFallbackSockets`）。
  */
 const WINDOWS_PIPE_CANDIDATES = [
   '//./pipe/docker_engine',
@@ -141,23 +227,57 @@ const WINDOWS_PIPE_CANDIDATES = [
 ] as const
 
 /**
- * 换一个 Windows 管道再试（只在默认值失败后调用）。
+ * 默认 socket 连不上后，按平台再试哪些路径（**纯函数**，单测见 `docker.test.ts`）。
+ *
+ * docker-modem 在 Linux / macOS 只会看 `$HOME/.docker/run/docker.sock`，不存在就回落
+ * `/var/run/docker.sock`。以下两种常见安装它会漏掉：
+ *
+ * - **Docker Desktop for Linux**：socket 在 `$HOME/.docker/desktop/docker.sock`
+ *   （用户自己的，不依赖 docker 组）；
+ * - **rootless dockerd**：socket 在 `$XDG_RUNTIME_DIR/docker.sock`。
+ *
+ * 还有一种「CLI 能跑、我们连不上」的典型现场：`/var/run/docker.sock` 是 `root:docker 660`，
+ * 用户刚被加进 docker 组、**当前登录会话的组还没生效**（要重新登录）—— CLI 走 Desktop
+ * context 不受影响，我们读那个 socket 却直接 EACCES。这时探到 Desktop 的用户 socket 就通了。
+ *
+ * Windows 只返回**非默认**那条：默认管道刚失败过，没必要再问一遍。
+ */
+export function fallbackDockerSockets(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir()
+): string[] {
+  if (platform === 'win32') return WINDOWS_PIPE_CANDIDATES.slice(1)
+  if (platform !== 'linux') return []
+  const runtime = env.XDG_RUNTIME_DIR
+  return [
+    join(home, '.docker', 'desktop', 'docker.sock'),
+    ...(runtime ? [join(runtime, 'docker.sock')] : [])
+  ]
+}
+
+/**
+ * 换一个 socket 再试（只在默认值失败后调用）。
  *
  * 返回换成功后的 daemon 版本；全都连不上返回 null（**不动**原来的单例，让调用方
  * 走「docker 不可用」那条路）。`DOCKER_HOST` 已显式指定时不参与 —— 用户说了算。
  */
-async function probeWindowsPipes(): Promise<string | null> {
-  if (process.platform !== 'win32' || process.env.DOCKER_HOST?.trim()) return null
-  for (const socketPath of WINDOWS_PIPE_CANDIDATES) {
-    // 第一个就是默认值，刚失败过，跳过
-    if (socketPath === WINDOWS_PIPE_CANDIDATES[0]) continue
+async function probeFallbackSockets(): Promise<string | null> {
+  if (process.env.DOCKER_HOST?.trim()) return null
+  // 手动配了 socket / tcp 就是用户的答案：连不上也不要擅自换到别的 socket，
+  // 否则设置页会显示「连的是 A」、实际却连到了 B
+  if (connectionSettings.mode !== 'auto') return null
+  for (const socketPath of fallbackDockerSockets()) {
+    // 不存在的路径直接跳过：`new Docker()` 是惰性的，但 version() 会产出一条 ENOENT 日志
+    if (!existsSync(socketPath)) continue
     const candidate = new Docker({ socketPath })
     try {
       const info = await candidate.version()
       instance = candidate
+      instanceEndpoint = socketPath
       return info?.Version || 'unknown'
     } catch {
-      // 这个管道也没有，继续
+      // 这个 socket 也不通，继续
     }
   }
   return null
@@ -181,8 +301,8 @@ export async function dockerVersion(): Promise<string | null> {
   } catch (err) {
     // 失败就别留着旧的成功结果：下一次必须真的去问
     dockerVersionCache = null
-    // Windows：dockerode 不读 docker context，默认管道名可能不是 Desktop 实际用的那个
-    const fallback = await probeWindowsPipes()
+    // dockerode 不读 docker context：默认 socket 可能不是 CLI 实际用的那个（见 fallbackDockerSockets）
+    const fallback = await probeFallbackSockets()
     if (fallback) {
       lastDockerError = undefined
       dockerVersionCache = { at: Date.now(), version: fallback }
@@ -648,6 +768,18 @@ export function watchDockerEvents(onEvent: (event: DockerEvent) => void): Docker
     backoff = Math.min(backoff * 2, RECONNECT_MAX_MS)
   }
 
+  /**
+   * 设置页换了连接方式：丢掉旧流，按新客户端立刻重连。
+   *
+   * 只停不重连不行 —— 旧 daemon 的流还活着时 `onDrop` 不会触发，事件会继续从旧
+   * daemon 涌进来（设置页明明写着连 B，推的却是 A 的容器）。
+   */
+  const offConnectionChange = onDockerConnectionChanged(() => {
+    backoff = RECONNECT_MIN_MS
+    if (stream) destroyStream(stream)
+    scheduleReconnect()
+  })
+
   /** 一行 JSON → 回调。半行 / 脏数据直接丢，不影响后面的行 */
   const handleLine = (line: string): void => {
     const text = line.trim()
@@ -749,6 +881,7 @@ export function watchDockerEvents(onEvent: (event: DockerEvent) => void): Docker
   return {
     stop(): void {
       stopped = true
+      offConnectionChange()
       if (retryTimer) {
         clearTimeout(retryTimer)
         retryTimer = null

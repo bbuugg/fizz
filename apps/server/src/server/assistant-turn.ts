@@ -12,8 +12,8 @@
  * ## 工具集按 `scope` 二选一（两组互斥，profile 在 `profiles/`）
  *
  * - `project`（缺省）：`profiles/project-assistant.ts` —— 项目 / 模型 / MCP / ACP 配置工具
- *   加 `web_fetch`。**一个文件 / 命令类工具都不挂**：助手是跨项目的，没有唯一工作区根，
- *   `read` / `write` / `edit` / `glob` / `grep` / `git_read` / `shell` / `todo` 全部缺席。
+ *   加 `web_fetch` 与 `shell`。**不挂文件读写工具**：助手是跨项目的，没有唯一工作区根，
+ *   `read` / `write` / `edit` / `glob` / `grep` / `todo` 都缺席；要看 / 改文件走 shell。
  *   全局配置工具也只在这一支里（它们改的是网关 / key / 模型清单、MCP server 清单、
  *   ACP agent 清单，不属于任何单个工作区）；
  * - `terminal`：`profiles/terminal-assistant.ts` —— 绑定远端主机的文件工具与独立 SSH exec。
@@ -257,8 +257,8 @@ async function startAssistantTurnReserved(
   /**
    * 两套身份的装配都在 `profiles/` 里（提示词 + 工具集），这里只把服务接上：
    * - `terminal`：绑定这轮固定目标的 SSH 文件与命令工具；
-   * - `project`：项目 / 模型 / MCP / ACP 配置工具 + `web_fetch`，
-   *   **一个文件 / 命令类工具都不挂**（助手是跨项目的，没有唯一工作区根）。
+   * - `project`：项目 / 模型 / MCP / ACP 配置工具 + `web_fetch` + `shell`，
+   *   **不挂文件读写工具**（助手是跨项目的，没有唯一工作区根；看 / 改文件走 shell）。
    */
   const assemble =
     remote

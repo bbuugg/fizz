@@ -212,7 +212,7 @@ export function ContainerStartupView({
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-medium text-foreground">{workspace.name}</h2>
             <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-              {workspace.container?.slug} · {workspace.container?.image}
+              {workspace.container?.slug} · {project?.imageTag ?? workspace.container?.image}
             </p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
               {pending
@@ -251,6 +251,15 @@ export function ContainerStartupView({
                 className={`min-w-0 flex-1 ${stateFailed ? 'text-destructive' : 'text-foreground/80'}`}
               >
                 {stateLabel}
+              </dd>
+            </div>
+            <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
+              <dt className="w-16 shrink-0 text-muted-foreground">镜像</dt>
+              <dd
+                data-selectable
+                className="min-w-0 flex-1 font-mono break-all text-foreground/80"
+              >
+                {project?.imageTag ?? workspace.container?.image}
               </dd>
             </div>
             {dockerDown && reason && (

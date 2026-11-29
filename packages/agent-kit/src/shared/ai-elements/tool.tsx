@@ -445,6 +445,11 @@ function HoverAutoScrollSpan({
  * 明细还可以**可点**（`detailAction`）：文件类工具的明细就是它读 / 写 / 改的那个文件，
  * 点一下在右侧「文件」面板里打开它。只换外层元素（`span[role=button]`），截断与让位
  * 规则一字不改 —— 所以可点与不可点的明细在同一行里长得一样宽。
+ *
+ * ⚠️ 明细都带 `translate-y-0.5`（2px）：标题是 `text-sm`(14px)、明细是等宽 `text-xs`(12px)，
+ * 外层 `items-center` 只对齐两者的**行盒**，而小一号的等宽字形中心天然比标题高约 2px ——
+ * 不补这一下，「执行命令 · $ echo …」整段看起来浮在标题上方（用户报的「中间那块没对齐」）。
+ * 别换成 `leading-5`：行高只改半行距，`items-center` 下字形位置纹丝不动（实测差 0.2px）。
  */
 function ToolHeadLabel({
   titleText,
@@ -489,12 +494,12 @@ function ToolHeadLabel({
               detailAction.run();
             }}
             // 悬停才出下划线：路径满屏都是，常态带下划线会把这一行读成一排链接
-             className="min-w-0 flex-1 cursor-pointer overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+             className="min-w-0 flex-1 translate-y-0.5 cursor-pointer overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
           >
             {detail}
           </HoverAutoScrollSpan>
         ) : (
-           <HoverAutoScrollSpan className="min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs">{detail}</HoverAutoScrollSpan>
+           <HoverAutoScrollSpan className="min-w-0 flex-1 translate-y-0.5 overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs">{detail}</HoverAutoScrollSpan>
         )
       ) : null}
       {/* 增删行数这类「小结论」跟在明细后面：它不带截断、也不参与让位（`shrink-0` 由渲染方给） */}

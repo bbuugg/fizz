@@ -39,6 +39,7 @@ import {
   Copy,
   Globe,
   Loader2,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -47,6 +48,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ContainerPublicSettingsView } from '@fizz/agent-client/api'
+import type { DockerConnectionSettings, DockerConnectionView } from '@fizz/contracts'
 import { Input } from '@fizz/ui/input'
 import type {
   ContainerEnvId,
@@ -517,6 +519,187 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
   )
 }
 
+const DOCKER_CONNECTION_MODES: Array<{ value: DockerConnectionSettings['mode']; label: string }> = [
+  { value: 'auto', label: '自动检测' },
+  { value: 'socket', label: 'Unix socket' },
+  { value: 'tcp', label: 'TCP 地址' }
+]
+
+/**
+ * Docker 连接方式：自动探测 / 本地 socket / TCP。
+ *
+ * 自动探测只覆盖 dockerode 默认值与已知候选（Docker Desktop / rootless），远端 daemon
+ * 和装在私有路径的 socket 探不到 —— 这一块就是那条手动通道（服务端见
+ * `api/system/docker-connection/route.ts`）。
+ *
+ * 保存 = 重连：服务端会丢掉 docker 单例、清掉两层探测缓存并现问一次 daemon，所以这里
+ * 回包后直接 `onSaved()` 重拉镜像快照，不再等 60s 的失败缓存过期。
+ */
+function DockerConnectionSection({ app, onSaved }: { app: AgentApp; onSaved: () => void }) {
+  const tr = useT()
+  const api = app.api
+  const [view, setView] = useState<DockerConnectionView | null>(null)
+  const [draft, setDraft] = useState<DockerConnectionSettings | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!api) return
+    try {
+      const next = await api.getDockerConnection()
+      setView(next)
+      setDraft(next.settings)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [api])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const patch = (next: Partial<DockerConnectionSettings>): void =>
+    setDraft((prev) => (prev ? { ...prev, ...next } : prev))
+
+  const dirty =
+    view !== null &&
+    draft !== null &&
+    (draft.mode !== view.settings.mode ||
+      draft.socketPath !== view.settings.socketPath ||
+      draft.host !== view.settings.host ||
+      draft.port !== view.settings.port)
+
+  /** 只拦「明显不能用」的输入；地址存不存在由服务端保存后的现问结果说话 */
+  const valid =
+    draft !== null &&
+    (draft.mode === 'auto' ||
+      (draft.mode === 'socket' && draft.socketPath.trim() !== '') ||
+      (draft.mode === 'tcp' &&
+        draft.host.trim() !== '' &&
+        draft.port >= 1 &&
+        draft.port <= 65535))
+
+  const save = async (): Promise<void> => {
+    if (!api || !draft || !dirty) return
+    setSaving(true)
+    try {
+      const next = await api.saveDockerConnection(draft)
+      setView(next)
+      setDraft(next.settings)
+      setError(null)
+      toast.success(tr('Docker 连接已保存，正在重新检测'))
+      onSaved()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setError(message)
+      toast.error(message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center gap-1.5 text-sm font-medium">
+        <Plug className="size-3.5" />
+        {tr('Docker 连接')}
+      </div>
+      <p className="text-xs leading-5 text-muted-foreground">
+        {tr('自动检测失败时，可手动指定 socket 或 TCP 地址')}
+      </p>
+
+      {draft && (
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DOCKER_CONNECTION_MODES.map((item) => (
+              <Button
+                key={item.value}
+                type="button"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                variant={draft.mode === item.value ? 'secondary' : 'outline'}
+                disabled={saving}
+                onClick={() => patch({ mode: item.value })}
+              >
+                {tr(item.label)}
+              </Button>
+            ))}
+          </div>
+
+          {draft.mode === 'socket' && (
+            <Input
+              variant="muted"
+              value={draft.socketPath}
+              onChange={(event) => patch({ socketPath: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && dirty && valid && !saving) void save()
+              }}
+              placeholder="/var/run/docker.sock"
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+            />
+          )}
+
+          {draft.mode === 'tcp' && (
+            <div className="flex items-center gap-2">
+              <Input
+                variant="muted"
+                value={draft.host}
+                onChange={(event) => patch({ host: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && dirty && valid && !saving) void save()
+                }}
+                placeholder="192.168.1.10"
+                spellCheck={false}
+                className="h-8 max-w-72 font-mono text-xs"
+              />
+              <Input
+                variant="muted"
+                type="number"
+                min={1}
+                max={65535}
+                value={draft.port}
+                onChange={(event) => patch({ port: Number(event.target.value) })}
+                placeholder="2375"
+                className="h-8 w-24 font-mono text-xs"
+              />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!dirty || !valid || saving}
+              onClick={() => void save()}
+            >
+              {saving ? <Loader2 className="size-3.5 animate-spin" /> : tr('保存并重新检测')}
+            </Button>
+            <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+              {tr('当前连接')}：<span className="font-mono">{view?.endpoint ?? '…'}</span>
+            </span>
+          </div>
+
+          {view?.envOverride && (
+            <p className="flex items-start gap-1.5 text-[11px] leading-4 text-muted-foreground">
+              <TriangleAlert className="mt-0.5 size-3 shrink-0" />
+              <span className="min-w-0">
+                {tr('环境变量 DOCKER_HOST 优先，这里的设置暂不生效')}
+              </span>
+            </p>
+          )}
+
+          {error && (
+            <p className="break-words text-[11px] leading-4 text-destructive">{error}</p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 export function ContainerTab({ app }: { app: AgentApp }) {
   const tr = useT()
   const api = app.api
@@ -599,9 +782,14 @@ export function ContainerTab({ app }: { app: AgentApp }) {
 
       <div className="h-px bg-border/60" />
 
+      <DockerConnectionSection app={app} onSaved={() => void refresh()} />
+
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium">{tr('容器运行环境')}</h3>
+          <h3 className="flex items-center gap-1.5 text-sm font-medium">
+            <Box className="size-3.5" />
+            {tr('容器运行环境')}
+          </h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {tr('镜像全局共享，重建会影响所有项目')}
           </p>

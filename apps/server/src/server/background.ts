@@ -53,6 +53,19 @@ export function startBackgroundServices(): void {
       .then(() => import('./plugin-log-sink'))
       .then((m) => m.installPluginLogSink())
   })
+  // docker 连接方式来自设置页（手动 socket / tcp）：启动时灌进 docker 客户端。
+  // 各后台任务并发起跑，万一容器任务抢在前面，也只是按 auto 多探一次 ——
+  // `configureDockerConnection` 会把单例与探测缓存清掉，下一次就是正确的连接。
+  //
+  // ⚠️ 动态 import：`state` 带顶层 await 打开数据存储，静态引它会拖住整个主进程的求值
+  // （与 agent-host/manager.ts 里那条注释同一个理由）。
+  run('docker-connection', () =>
+    Promise.all([import('./state'), import('./lib/docker')]).then(
+      ([{ domain }, { configureDockerConnection }]) => {
+        configureDockerConnection(domain.getDockerConnectionSettings())
+      }
+    )
+  )
   // 插件注册的模型配置：启动时就挂一遍全局插件，设置页 / 会话立刻能看到（异步，不挡启动）
   run('plugin-models', () => {
     void import('./plugin-models').then((m) => m.refreshPluginModels())

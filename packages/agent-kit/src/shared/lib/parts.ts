@@ -207,7 +207,7 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       const inner = event.event
       /**
        * 两件事一起做，互不替代：
-       * 1. 折叠进 `delegation.parts` —— **递归调用本函数**，子任务的消息因此和主任务
+       * 1. 折叠进 `delegation.parts` —— **递归调用本函数**，子智能体的消息因此和主任务
        *    同一套形状（面板里直接交给 `MessageParts` 渲染）；
        * 2. 维护派活卡上那行轻量进度（`subagentText` / `subagentTool`），没有它时
        *    收起状态的卡片没有任何动静，看起来像卡死。
@@ -451,7 +451,7 @@ export const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['shell', 'web_fetch
 /**
  * 派活工具（`agent-<id>`）也支持单条停止 —— 前缀判定，**不要**把 id 一个个塞进
  * `STOPPABLE_TOOLS`：`SubagentId` 是开放集合（新增见 contracts 的 `SUBAGENT_META`），
- * 漏写一个就变成「那个子任务没有停止钮」，而且没有任何地方会报错。
+ * 漏写一个就变成「那个子智能体没有停止钮」，而且没有任何地方会报错。
  *
  * 服务端那边派活工具同样把 stop 登记进 run 的停止表（见 `subagents.ts` 的
  * `commandStops`），所以这里放行就是「点了真的能停」。
@@ -487,8 +487,8 @@ export function isStoppableToolRunning(part: AgentMessagePart): boolean {
   if (part.type !== 'tool-call' || !isStoppableToolName(part.toolName)) return false
   /**
    * 派活是**非阻塞**的：`agent-<id>` 的 tool-result 只是一个 taskId，派出去就回来了。
-   * 按「有没有输出」判会得出「早就跑完了」——停止钮在子任务真正跑着的那几分钟里不出现，
-   * 用户想掐就只剩「中止整轮」。这里只能看子任务自己的状态。
+   * 按「有没有输出」判会得出「早就跑完了」——停止钮在子智能体真正跑着的那几分钟里不出现，
+   * 用户想掐就只剩「中止整轮」。这里只能看子智能体自己的状态。
    */
   if (part.toolName.startsWith('agent-') && part.delegation) {
     return part.delegation.status === 'running'
@@ -525,7 +525,6 @@ export const TOOL_LABELS: Record<string, string> = {
   // 全局只读工具：不依赖工作区，任何会话（含未绑定目录的「任务」会话）都可用
   web_fetch: '抓取网页',
   screenshot: '网页截图',
-  git_read: '读取 Git',
   skill: '读取技能',
   ask: '向用户提问',
   // ACP 外部 Agent 配置（只挂项目助手；改的是全局设置）
@@ -559,16 +558,16 @@ export const TOOL_LABELS: Record<string, string> = {
   add_model_entries: '添加模型',
   update_model_entry: '修改模型条目',
   remove_model_entry: '移除模型条目',
-  // 子任务（subagent）派活：引擎的工具名就是 `agent-<subagentId>`，见
+  // 子智能体（subagent）派活：引擎的工具名就是 `agent-<subagentId>`，见
   // packages/agent/src/subagents.ts 的 SUBAGENT_SPECS。不用图标区分主次，
-  // 一张卡 + 「子任务 · xxx」的标题已经够读。
-  'agent-explorer': '子任务 · 侦察',
-  'agent-reviewer': '子任务 · 审查',
-  // 领结论：派活卡只负责「派出 + 过程」，子任务的结论落在这张卡里
-  task_list: '列出子任务',
-  task_wait: '领取子任务结论',
-  // 提前结束一个后台子任务（模型自己判断这活不要了；用户点卡片上的停止钮走同一条 abort）
-  task_cancel: '取消子任务'
+  // 一张卡 + 「子智能体 · xxx」的标题已经够读。
+  'agent-explorer': '子智能体 · 侦察',
+  'agent-reviewer': '子智能体 · 审查',
+  // 领结论：派活卡只负责「派出 + 过程」，子智能体的结论落在这张卡里
+  task_list: '列出子智能体',
+  task_wait: '领取子智能体结论',
+  // 提前结束一个后台子智能体（模型自己判断这活不要了；用户点卡片上的停止钮走同一条 abort）
+  task_cancel: '取消子智能体'
 }
 
 /** ACP agent 不给 name 时的占位工具名（与 @fizz/acp 的 acp.ts 里 ACP_UNNAMED_TOOL 一致） */
@@ -705,11 +704,11 @@ export function toolCardHead(
    * 漏一个就会出现「文字写『读取』、图标是扳手」（用户报过）。
    */
   const acpKind = part.acpKind
-  // 派活卡：用「子任务 · <显示名>」。自定义子智能体的名字随 delegation 落盘，
+  // 派活卡：用「子智能体 · <显示名>」。自定义子智能体的名字随 delegation 落盘，
   // 所以定义被删掉之后历史卡片仍显示当时的名字，而不是 `agent-custom-1a2b3c4d`。
   const delegationName = part.toolName.startsWith('agent-') ? part.delegation?.name : undefined
   const label = delegationName
-    ? t('子任务 · {name}', { name: delegationName })
+    ? t('子智能体 · {name}', { name: delegationName })
     : toolCardTitle(part.toolName, part.acpKind)
   const intent = showIntent ? toolIntentOf(part) : ''
   const kind = acpKind ? { acpKind } : {}
