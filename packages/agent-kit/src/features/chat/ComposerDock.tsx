@@ -720,7 +720,7 @@ export function ComposerDock({
                       aria-label={t('停止子智能体')}
                       title={t('停止子智能体')}
                       onClick={() => stopSubagent(item.toolCallId)}
-                      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-60"
                     >
                       {isStopping ? (
                         <Loader2 className="size-3 animate-spin" />
@@ -848,7 +848,7 @@ export function ComposerDock({
                         aria-label={t('停止后台命令')}
                         title={t('停止后台命令')}
                         onClick={() => tasks.stop(task.id)}
-                        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-destructive transition-colors hover:bg-destructive/10"
                       >
                         <Square className="size-3" />
                       </button>
