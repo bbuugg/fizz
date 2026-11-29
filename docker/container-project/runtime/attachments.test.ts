@@ -7,7 +7,8 @@ import type * as Conversion from '../../../packages/agent/src/model-messages'
 // 只执行 bundle 内零依赖的消息转换模块，不加载容器服务、模型 SDK 或工具运行时。
 const bundle = readFileSync(new URL('./runtime.mjs', import.meta.url), 'utf8')
 const start = bundle.indexOf('// packages/agent/src/model-messages.ts')
-const end = bundle.indexOf('// packages/agent/src/context.ts', start)
+// 下一个模块标记就是消息转换模块的结尾（不写死具体文件名，模块顺序会随源码依赖变化）
+const end = start < 0 ? -1 : bundle.indexOf('\n// packages/', start + 1)
 if (start < 0 || end < 0) throw new Error('容器运行时缺少消息转换模块')
 const conversion = runInNewContext(
   `${bundle.slice(start, end)}\n;({ attachmentParts, createInlineBudget })`,

@@ -122,3 +122,17 @@ describe('buildAssistantMessage · 子任务记录收敛', () => {
     expect((message.parts[0] as ToolCallPart).delegation?.status).toBe('done')
   })
 })
+
+describe('buildAssistantMessage · 上下文占用快照', () => {
+  it('手动压缩落盘时把压缩后的占用带上，刷新后圆环不退回旧值', () => {
+    const message = buildAssistantMessage({
+      parts: [{ type: 'compaction-summary', text: '摘要', after: 12_000 }],
+      id: 'a-1',
+      now: 1,
+      contextUsage: { used: 12_000, size: 200_000 }
+    })
+
+    expect(message.contextUsage).toEqual({ used: 12_000, size: 200_000 })
+    expect(message.usage).toBeUndefined()
+  })
+})

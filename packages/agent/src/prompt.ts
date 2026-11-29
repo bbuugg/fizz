@@ -4,6 +4,7 @@
  */
 /** Agent 消息 / 历史转换已抽到独立文件（对 ai 只有 type-only import，可被验证脚本独立加载） */
 import type { AgentMessagePart } from './model-messages'
+import { STEP_BUDGET_MARKER } from './model-messages'
 export type { AgentMessagePart } from './model-messages'
 export {
   attachmentParts,
@@ -11,6 +12,8 @@ export {
   createInlineBudget,
   MAX_INLINE_TOTAL_BYTES,
   planAttachments,
+  modelUserMessageIds,
+  toModelMessageGroups,
   toModelMessages
 } from './model-messages'
 export type {
@@ -120,9 +123,9 @@ export function stepBudgetHint(maxSteps: number): string {
  * 1. 模型一眼看出这是**系统提示**而不是用户的新指令（框题必须明确，否则它会把「快收尾」
  *    当成新任务，把正在做的事丢掉 —— 与插话注入踩过的坑完全一样）；
  * 2. `agent.ts` 据此在消息数组里**找到上一次那条提醒并原地替换**（幂等）。不能记下标：
- *    轮中压缩会把数组重排，下标一失效就会堆出好几条互相矛盾的提醒。
+ *    数组会被插话 / 预算提醒改写，下标一失效就会堆出好几条互相矛盾的提醒。
  */
-export const STEP_BUDGET_MARKER = '【系统提示 · 步数预算】'
+export { STEP_BUDGET_MARKER } from './model-messages'
 
 /** 预算提醒要用到的两个数 */
 export interface StepBudgetState {

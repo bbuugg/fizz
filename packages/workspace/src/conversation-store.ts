@@ -5,7 +5,7 @@
  * - `config.json` —— 这个会话「用哪个模型 / 哪个外部 Agent」的配置
  *   （`backend` / `configId` / `modelId` / `mcpServerIds`）；用某个模型发消息、
  *   或在下拉里改选，都会更新它；
- * - `conversation.json` —— 会话数据（标题 / 消息 / 时间 / 用量 / 摘要 / 队列 / 归档时间）。
+ * - `conversation.json` —— 会话数据（标题 / 消息 / 时间 / 用量 / 队列 / 归档时间）。
  *
  * 为什么从 `agent-core.json` 里搬出来：会话是**跟着项目走**的资产，放在项目目录里可以
  * 随项目一起复制 / 备份 / 迁移；`agent-core.json` 只留「这台机器上有哪些工作区、模型、
@@ -27,8 +27,6 @@ import type {
   AgentChatMessage,
   AgentConversation,
   AgentWorkspace,
-  ConversationAutoSummary,
-  ConversationContextSummary,
   ConversationUsage,
   QueuedMessage
 } from '@fizz/contracts/types'
@@ -74,9 +72,6 @@ interface ConversationDataFile {
   createdAt: number
   updatedAt: number
   acpSessionId?: string
-  contextSummary?: ConversationContextSummary
-  /** 自动压缩的固化点（见 `ConversationAutoSummary`）：重启后复用摘要，不重新调模型 */
-  autoSummary?: ConversationAutoSummary
   queuedMessages?: QueuedMessage[]
   archivedAt?: number
   /**
@@ -234,8 +229,6 @@ function splitConversation(conversation: AgentConversation): {
     createdAt: conversation.createdAt,
     updatedAt: conversation.updatedAt,
     ...(conversation.acpSessionId ? { acpSessionId: conversation.acpSessionId } : {}),
-    ...(conversation.contextSummary ? { contextSummary: conversation.contextSummary } : {}),
-    ...(conversation.autoSummary ? { autoSummary: conversation.autoSummary } : {}),
     ...(conversation.queuedMessages?.length ? { queuedMessages: conversation.queuedMessages } : {}),
     ...(conversation.archivedAt ? { archivedAt: conversation.archivedAt } : {}),
     // 「还没被点开」的红点标记：false / 缺省都不写（见 ConversationDataFile.unseen）
@@ -243,29 +236,6 @@ function splitConversation(conversation: AgentConversation): {
     ...(conversation.totalUsage ? { totalUsage: conversation.totalUsage } : {})
   }
   return { config, data }
-}
-
-/**
- * 收敛自动摘要的固化点：读盘是**不可信输入**。
- *
- * 形状不对（缺字段 / 空串）就整体丢弃，退回「没有固化点」—— 下一轮重新摘要一次，
- * 不因为一份坏数据把会话弄起不来。`keepFromMessageId` 指向已删消息的情形不在这里处理：
- * 那由 `compactHistory` 按「找不到就重摘要」兜底（历史是活的，这里判不了）。
- */
-function normalizeAutoSummary(raw: unknown): ConversationAutoSummary | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const v = raw as Partial<ConversationAutoSummary>
-  if (typeof v.keepFromMessageId !== 'string' || !v.keepFromMessageId) return undefined
-  if (typeof v.text !== 'string' || !v.text) return undefined
-  return {
-    keepFromMessageId: v.keepFromMessageId,
-    ...(typeof v.afterToolCallId === 'string' && v.afterToolCallId
-      ? { afterToolCallId: v.afterToolCallId }
-      : {}),
-    text: v.text,
-    ...(typeof v.sourceDigest === 'string' ? { sourceDigest: v.sourceDigest } : {}),
-    createdAt: typeof v.createdAt === 'number' ? v.createdAt : Date.now()
-  }
 }
 
 /**
@@ -286,7 +256,6 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
       ? 'acp'
       : 'builtin'
     : undefined
-  const autoSummary = normalizeAutoSummary(data.autoSummary)
   return {
     id: data.id,
     workspaceId: typeof data.workspaceId === 'string' ? data.workspaceId : '',
@@ -300,8 +269,6 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(typeof data.acpSessionId === 'string' && data.acpSessionId
       ? { acpSessionId: data.acpSessionId }
       : {}),
-    ...(data.contextSummary ? { contextSummary: data.contextSummary } : {}),
-    ...(autoSummary ? { autoSummary } : {}),
     ...(Array.isArray(config.mcpServerIds) && config.mcpServerIds.length
       ? { mcpServerIds: config.mcpServerIds }
       : {}),

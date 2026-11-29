@@ -1024,7 +1024,7 @@ export function AgentSidebar({
           里，那行的动作是「取消归档 / 彻底删除」（`features/settings/HistoryTab`）。
         */}
         {renaming ? null : (
-          <RowHoverActions className="from-sidebar">
+          <RowHoverActions className="bg-gradient-to-l from-sidebar from-70% to-transparent">
             {/* 归档走「点两次就地确认」：第一次点变成确认图标（勾），再点才真归档，
                 鼠标移开该行即反悔（见行上的 onMouseLeave）。取消归档可逆，所以那一侧
                 在设置页里保持一键直达，不套这套确认。 */}
@@ -1560,7 +1560,7 @@ export function AgentSidebar({
             浮层自带的渐隐底色保证文字不会硬贴在按钮下面。重命名中不渲染：输入框要那整行宽度。
           */}
           {renaming ? null : (
-            <RowHoverActions className="from-sidebar pl-3 pr-1.5">
+            <RowHoverActions className="bg-gradient-to-l from-sidebar from-70% to-transparent pl-3 pr-1.5">
               {/*
                 「新建会话」从下拉里提出来常驻行尾：它是这个项目最高频的一个动作，
                 每次都要展开「更多」才能碰到，不值当。点开即落到中央输入框的开始新会话页，

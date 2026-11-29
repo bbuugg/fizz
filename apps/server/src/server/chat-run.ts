@@ -167,23 +167,6 @@ export function compactFrames(frames: ChatStreamFrame[]): ChatStreamFrame[] {
       }
       continue
     }
-    // 交接文档的流式增量：同 phase 且相邻时合并。摘要可能连续吐几千个 delta，
-    // 不合并会把帧日志撑爆（4000 帧上限），回放时更早的事件就被挤掉。
-    if (
-      event?.type === 'context-compaction-delta' &&
-      prevEvent?.type === 'context-compaction-delta' &&
-      prevEvent.phase === event.phase
-    ) {
-      out[out.length - 1] = {
-        ...(prev as ChatStreamFrame),
-        event: {
-          type: 'context-compaction-delta',
-          phase: event.phase,
-          delta: prevEvent.delta + event.delta
-        }
-      }
-      continue
-    }
     out.push(frame)
   }
   return out

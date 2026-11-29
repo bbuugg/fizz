@@ -16,7 +16,6 @@ import { assistantSliceId, buildUserParts } from "@fizz/contracts/agent-api";
 import {
   applyEvent,
   textOf,
-  truncateToLastSettledTool,
 } from "@fizz/agent-kit/shared/lib/parts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { createFrameBatcher } from "@fizz/agent-kit/shared/lib/frame-batch";
@@ -415,18 +414,10 @@ export function createConversationRunLoop(ctx: ConvCore) {
       return;
     }
     if (frame.type === "end") {
-      /**
-       * 一轮真的结束了（收尾统一在 runRound / attachRun 的收场逻辑里做）。
-       *
-       * 交接文档没等到 `context-compressed` 就结束了 = 摘要失败 / 本轮中止：
-       * `compactHistory` 不会落半份检查点，界面也不该留半份文档（会误导用户以为
-       * 已压缩）。已完成的那份不动。
-       */
-      writeSlice(conversationId, (s) =>
-        s.compaction?.status === "streaming"
-          ? { ...s, compaction: null }
-          : s,
-      );
+      // SSE 与运行态广播不同步：先记住确认结束的轮次，收场撤掉本地 running 后，
+      // 迟到的同轮广播不能再触发完整恢复。只认 end，不把断线或主动断流当成已结束。
+      writeSlice(conversationId, (s) => ({ ...s, lastFinishedRequestId: frame.requestId }));
+      // 其余收尾统一在 runRound / attachRun 的收场逻辑里做。
       return;
     }
     if (frame.type !== "event" || !frame.event) return;
@@ -436,105 +427,6 @@ export function createConversationRunLoop(ctx: ConvCore) {
     // (带上 conversationId,让收方只在「正看的这个会话」里动作)
     for (const action of uiActionsFromEvent(event, conversationId))
       dispatchProjectUiAction(action);
-    // 上下文交接文档：开始 / 增量只更新展示态，不动消息 parts（见 parts.ts）。
-    if (event.type === "context-compaction-start") {
-      writeSlice(conversationId, (s) => {
-        let liveIndex = -1;
-        for (let i = s.messages.length - 1; i >= 0; i -= 1) {
-          if (isSteerAssistant(s.messages[i], assistantId)) {
-            liveIndex = i;
-            break;
-          }
-        }
-        const live = liveIndex >= 0 ? s.messages[liveIndex] : undefined;
-        return {
-          ...s,
-          compaction: {
-            status: "streaming",
-            text: "",
-            phase: null,
-            beforeTokens: event.beforeTokens,
-            summarizedTurns: event.summarizedTurns,
-            keptTurns: event.keptTurns,
-            ...(live
-              ? { messageId: live.id, afterPartIndex: live.parts.length }
-              : {}),
-            updatedAt: Date.now(),
-          },
-        };
-      });
-      return;
-    }
-    if (event.type === "context-compaction-delta") {
-      writeSlice(conversationId, (s) => {
-        const prev = s.compaction;
-        const text = prev?.text ?? "";
-        // 切回合时第二段前面要补上服务端最终拼装用的分隔标题，否则界面里的
-        // 中间态和终稿对不上（终稿会覆盖，但流式期间看着会突兀）。
-        const splitPrefix =
-          event.phase === "turn-prefix" &&
-          prev?.phase !== "turn-prefix" &&
-          !text.includes("**Turn Context (split turn):**")
-            ? "\n\n---\n\n**Turn Context (split turn):**\n\n"
-            : "";
-        return {
-          ...s,
-          compaction: {
-            status: "streaming",
-            text: text + splitPrefix + event.delta,
-            phase: event.phase,
-            ...(prev?.beforeTokens !== undefined
-              ? { beforeTokens: prev.beforeTokens }
-              : {}),
-            ...(prev?.summarizedTurns !== undefined
-              ? { summarizedTurns: prev.summarizedTurns }
-              : {}),
-            ...(prev?.keptTurns !== undefined
-              ? { keptTurns: prev.keptTurns }
-              : {}),
-            ...(prev?.messageId ? { messageId: prev.messageId } : {}),
-            ...(prev?.afterPartIndex !== undefined
-              ? { afterPartIndex: prev.afterPartIndex }
-              : {}),
-            updatedAt: Date.now(),
-          },
-        };
-      });
-      return;
-    }
-    // 上下文压缩是「通知」不是内容增量：不往消息列表里塞东西，
-    // 只是告诉用户这一轮上下文被压过了（展示走 ContextRing 的 contextNotice 详情）。
-    if (event.type === "context-compressed") {
-      writeSlice(conversationId, (s) => ({
-        ...s,
-        compaction: {
-          status: "done",
-          text: event.summary ?? s.compaction?.text ?? "",
-          phase: s.compaction?.phase ?? null,
-          beforeTokens: event.beforeTokens,
-          afterTokens: event.afterTokens,
-          summarizedTurns: event.summarizedTurns,
-          keptTurns: event.keptTurns,
-          ...(s.compaction?.messageId ? { messageId: s.compaction.messageId } : {}),
-          ...(s.compaction?.afterPartIndex !== undefined
-            ? { afterPartIndex: s.compaction.afterPartIndex }
-            : {}),
-          updatedAt: Date.now(),
-        },
-      }));
-      // 提示条落在**这一轮所属的会话**上：分屏时别的标签不该跟着闪
-      get().setContextNotice(
-        {
-          beforeTokens: event.beforeTokens,
-          afterTokens: event.afterTokens,
-          at: Date.now(),
-          summarizedTurns: event.summarizedTurns,
-          keptTurns: event.keptTurns,
-        },
-        conversationId,
-      );
-      return;
-    }
     if (event.type === "retry") {
       // 重试有两种，对已渲染内容的处理不同：
       // - 整轮重来：清掉这次尝试的输出（模型从头生成，留着就会正文重复）；
@@ -554,7 +446,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
           m.id === assistantId
             ? {
                 ...m,
-                parts: event.resume ? truncateToLastSettledTool(m.parts) : [],
+                // 与服务端落盘口径一致：成功压缩已经改写模型输入，重试不能抹掉锚点。
+                parts: applyEvent(m.parts, event),
               }
             : m,
         ),
@@ -589,7 +482,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
                   contextUsage: {
                     used: event.used,
                     size: event.size,
-                    // 「压缩动不了的那块」只有内置 agent 会带（ACP 没有），没有就别塞 undefined
+                    // 消息之外的固定开销只有内置 agent 会带（ACP 没有），没有就别塞 undefined
                     ...(event.base !== undefined ? { base: event.base } : {}),
                   },
                 }
@@ -707,13 +600,22 @@ export function createConversationRunLoop(ctx: ConvCore) {
   /** 按会话合并所有恢复入口；只等待历史就绪，接上的 SSE 独立持有整轮生命周期。 */
   const loadConversation = (
     conversationId: string,
-    opts?: { resetScroll?: boolean },
+    opts?: { resetScroll?: boolean; remoteRequestId?: string },
   ): Promise<boolean> => {
     const existing = recoveries.get(conversationId);
     if (existing) return existing;
     const api = get().getApi();
     if (!api) return Promise.resolve(false);
+    // 自动接入可能拿着尚未更新的运行广播。该轮已由本端收到 end，就保留完整现场，
+    // 不探测、不亮恢复状态，更不能让空闲 ACP 会话再次 teardown + session/load。
+    // 新 requestId 与不带该选项的首次打开 / 手动重载仍走原流程。
+    if (opts?.remoteRequestId &&
+      get().slices[conversationId]?.lastFinishedRequestId === opts.remoteRequestId)
+      return Promise.resolve(true);
     const fresh = !get().slices[conversationId];
+    // 发送前的检测 / 唤醒只占发送钮，不是用户主动重载历史：保留消息区现场，
+    // 不挂骨架或顶部恢复提示。已在途的显式重载仍共用原 Promise 和原来的展示。
+    const showRecovery = !readSlice(conversationId).preparingSend;
     const generation = readSlice(conversationId).loadGen;
     const current = (): boolean =>
       get().getApi() === api && !!get().slices[conversationId];
@@ -739,7 +641,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
           probeError = err;
         }
         if (!current()) return false;
-        writeSlice(conversationId, (s) => ({ ...s, recoveryPhase: "syncing" }));
+        if (showRecovery) writeSlice(conversationId, (s) => ({ ...s, recoveryPhase: "syncing" }));
         const fetched = await loadMessages(conversationId, {
           loadError: true,
           keepLoading: true,
@@ -760,7 +662,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
           }
           if (run || (conversation.acpSessionId && cwd)) {
             try {
-              writeSlice(conversationId, (s) => ({ ...s, recoveryPhase: run ? "syncing" : "restoring" }));
+              if (showRecovery) writeSlice(conversationId, (s) => ({ ...s, recoveryPhase: run ? "syncing" : "restoring" }));
               const transcript = await api.getAcpTranscript(
                 conversation.configId, conversationId, conversation.acpSessionId ?? "", cwd ?? "",
               );
@@ -814,7 +716,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
     });
     recoveries.set(conversationId, pending);
     writeSlice(conversationId, (s) => ({
-      ...s, loading: true, recoveryPhase: "checking", error: null,
+      ...s, error: null,
+      ...(showRecovery ? { loading: true, recoveryPhase: "checking" as const } : {}),
       ...(fresh
         ? {
             queuedMessages: loadQueue(conversationId),

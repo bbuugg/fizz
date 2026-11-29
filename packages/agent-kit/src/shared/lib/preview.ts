@@ -59,3 +59,16 @@ export function isMediaKind(kind: PreviewKind | null | undefined): boolean {
 export function hasDualView(kind: PreviewKind | null | undefined): boolean {
   return isPreviewable(kind) && isEditable(kind)
 }
+
+/**
+ * 这个文件能不能在文件预览面板里打开。
+ *
+ * 口径：**既不能预览也不能编辑**才拒（= `binary`：pdf / zip / exe / sqlite …）。
+ * 普通源码（`null`）虽然 `isPreviewable` 为 false，但能按文本读写，照常打开编辑。
+ *
+ * 打开入口（消息文档入口 / 工具卡文件名 / 文件树 / Git 变更）与预览面板**都要过这一道**：
+ * 入口拦下来给用户 toast，面板拦下来防止请求绕过入口漏进来。
+ */
+export function canOpenInPreview(kind: PreviewKind | null | undefined): boolean {
+  return isPreviewable(kind) || isEditable(kind)
+}

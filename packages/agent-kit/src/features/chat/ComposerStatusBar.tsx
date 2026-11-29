@@ -37,8 +37,14 @@ import { PermissionPill } from '@fizz/agent-kit/features/chat/composer'
 function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
   const tr = useT()
   const { panelOf, patchPanelOf, toggleSideTabOf } = useAppContext()
-  const workspaceId = app.activeWorkspaceId
   const panel = panelOf(panelKey)
+  /**
+   * 工作区优先取**本标签面板现场**的那一份（分屏下两个标签可能来自不同工作区），
+   * 面板现场还没建好时回退到全局那份 —— 刷新恢复的窗口里 `panelOf` 会短暂返回
+   * undefined，只认它就得到空串，git 状态查不到、入口还会被误禁用。
+   */
+  // 用 `||` 不用 `??`：面板现场刚建时 workspaceId 是空串，?? 拦不住它，就不会回退了
+  const workspaceId = panel?.workspaceId || app.activeWorkspaceId || ''
   const branch = panel?.gitBranch ?? null
   const changeCount = panel?.gitChanges?.count ?? 0
   const gitBadge = changeCount > 0
@@ -104,8 +110,11 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
   }, [workspaceId, panelKey, app.streaming])
 
   const label = branch ?? tr('Git')
-  /** 没有工作区时没有「源代码管理」可看，横条置灰且不可点 */
-  const disabled = !workspaceId
+  /**
+   * 入口永远可点：即便当前还不是 git 仓库，GitPanel 里也有「初始化仓库」入口；
+   * 刷新恢复的前几帧工作区还没就绪，若据此置灰，用户看到的就是「git 被禁用但明明是仓库」。
+   */
+
 
   return (
     <div className="flex min-w-0 items-center text-sm text-muted-foreground">
@@ -117,11 +126,9 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
       <button
         type="button"
         onClick={() => toggleSideTabOf(panelKey, 'git')}
-        disabled={disabled}
-        title={disabled ? tr('先选择工作区') : tr('打开源代码管理（Git）面板')}
+        title={tr('打开源代码管理（Git）面板')}
         className={
-          'flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60' +
-          (disabled ? '' : ' hover:bg-foreground/5 hover:text-foreground')
+          'flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground'
         }
       >
         <GitBranch className="size-3.5 shrink-0" />

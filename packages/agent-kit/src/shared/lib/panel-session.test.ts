@@ -11,12 +11,14 @@ import { describe, expect, it } from 'vitest'
 
 import {
   aliveTabs,
+  fileTabKey,
   focusTab,
   isTabMounted,
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
   withoutMounted,
+  type FilePanelTab,
   type PanelSession
 } from './panel-session'
 
@@ -105,37 +107,70 @@ describe('resolvePanelWorkspace', () => {
   })
 })
 
-/** Git 与文件模式共用一颗侧栏标签，切换时不替换 FilesPanel 实例。 */
-describe('unified file and Git side panel', () => {
-  it('mounting Git creates one files tab while retaining Git mode as the selected view', () => {
+/** 文件树与源码管理现在是各自独立的侧栏标签。 */
+describe('files and Git are separate side panel tabs', () => {
+  it('挂出 Git 不会连带挂出文件树，两颗标签各自独立', () => {
     const next = focusTab(panel({}), 'git')
-    expect(next.filesMounted).toBe(true)
     expect(next.gitMounted).toBe(true)
+    expect(next.filesMounted).toBe(false)
     expect(next.sideTab).toBe('git')
-    expect(aliveTabs(next)).toEqual(['files'])
-    expect(isTabMounted(next, 'files')).toBe(true)
+    expect(aliveTabs(next)).toEqual(['git'])
+    expect(isTabMounted(next, 'files')).toBe(false)
     expect(isTabMounted(next, 'git')).toBe(true)
   })
 
-  it('closing the unified files panel clears both mode markers', () => {
+  it('关闭 Git 只清自己的标记，文件树不受影响', () => {
     const mounted = focusTab(panel({}), 'git')
-    const next = withoutMounted(mounted, 'files')
-    expect(next.filesMounted).toBe(false)
+    const withFiles = focusTab(mounted, 'files')
+    const next = withoutMounted(withFiles, 'git')
     expect(next.gitMounted).toBe(false)
-    expect(aliveTabs(next)).toEqual([])
+    expect(next.filesMounted).toBe(true)
+    expect(aliveTabs(next)).toEqual(['files'])
   })
 
-  it('将旧版独立 Git 标签归一到共享文件标签且不重复', () => {
-    const legacy = panel({
+  it('Git 与文件在 tabOrder 里各占一条，不再互相归一', () => {
+    const p = panel({
       gitMounted: true,
-      sideTab: 'git',
-      lastSideTab: 'git',
-      terminals: [{ id: 'term-1', shellId: null, cwd: 'D:/a' }],
-      tabOrder: ['terminal:term-1', 'git']
+      filesMounted: true,
+      tabOrder: ['git', 'files']
     })
-    const next = focusTab(legacy, 'files')
-    expect(next.tabOrder).toEqual(['terminal:term-1', 'files'])
-    expect(aliveTabs(next)).toEqual(['terminal:term-1', 'files'])
+    const next = focusTab(p, 'files')
+    expect(next.tabOrder).toEqual(['git', 'files'])
+    expect(aliveTabs(next)).toEqual(['git', 'files'])
+  })
+})
+
+/**
+ * 文件 / diff 标签：key 是身份不是地址，重命名只改登记表里的 path，key 不变。
+ */
+describe('document tabs are dynamic peer tabs', () => {
+  const tab = (id: string, path: string): FilePanelTab => ({
+    id, path, viewMode: 'edit', content: '', savedContent: '', loading: false,
+    saving: false, mediaUrl: null, mediaLoading: false, error: null
+  })
+
+  it('挂出的文件标签出现在 aliveTabs / isTabMounted 里', () => {
+    const p = panel({ fileTabs: [tab('file-1', 'src/a.ts')] })
+    const key = fileTabKey('file-1')
+    const next = focusTab(p, key)
+    expect(next.sideTab).toBe(key)
+    expect(isTabMounted(next, key)).toBe(true)
+    expect(aliveTabs(next)).toEqual([key])
+  })
+
+  it('两颗文件标签各自独立，同 path 复用由 Provider 保证（这里只验证 key 不撞）', () => {
+    const p = panel({
+      fileTabs: [tab('file-1', 'src/a.ts'), tab('file-2', 'src/b.ts')]
+    })
+    expect(aliveTabs(p)).toEqual([fileTabKey('file-1'), fileTabKey('file-2')])
+  })
+
+  it('diff 标签用 diff: 前缀，与文件标签不撞', () => {
+    const p = panel({ fileTabs: [{ ...tab('diff-1', 'src/a.ts'), diff: { staged: false, deleted: false, hunks: null, diffText: null } }] })
+    expect(aliveTabs(p)).toEqual(['diff:diff-1'])
+    // 同 id 但前缀不同 → 不是同一颗标签（实际 id 来自同一自增源，不会真撞）
+    expect(isTabMounted(p, 'file:file-1')).toBe(false)
+    expect(isTabMounted(p, 'diff:diff-1')).toBe(true)
   })
 })
 
@@ -185,6 +220,7 @@ function panel(overrides: Partial<PanelSession>): PanelSession {
     terminals: [],
     filesMounted: false,
     gitMounted: false,
+    fileTabs: [] as FilePanelTab[],
     browserMounted: false,
     previewMounted: false,
     gitChanges: null,

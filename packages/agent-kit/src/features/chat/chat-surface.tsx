@@ -56,7 +56,6 @@ import { isTouchOnlyInput } from '@fizz/agent-kit/shared/hooks/useVirtualKeyBar'
 import { ComposerDock, collectRunningSubagents } from '@fizz/agent-kit/features/chat/ComposerDock'
 import { MessageOutline } from '@fizz/agent-kit/features/chat/MessageOutline'
 import { ChatFind } from '@fizz/agent-kit/features/chat/chat-find'
-import { ContextCompactionCard } from '@fizz/agent-kit/features/chat/ContextCompactionCard'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useConversationActivity } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { Composer } from '@fizz/agent-kit/features/chat/composer'
@@ -72,7 +71,6 @@ import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import type { AgentConfirmRequest } from '@fizz/contracts/types'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { ContextCompactionState } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { recoveryStatusText } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 
@@ -194,12 +192,6 @@ export interface MessageListProps {
    */
   reconnectNotice?: { attempt: number } | null
   /**
-   * 当前会话的上下文交接文档。带着 `messageId`（触发压缩的那条助手消息）时作为该消息
-   * 里的一个折叠块渲染；手动压缩没有绑定消息（`messageId` 缺省），渲染在消息列表末尾。
-   * 两者与思考 part 同一形态，不再放在列表顶部。
-   */
-  compaction?: ContextCompactionState | null
-  /**
    * 正在编辑重发的那条消息（null = 不在编辑）。该条消息加描边压暗，输入框上方同时显示
    * 「编辑消息」条 —— 两处一起才是完整标识：条上写着原文，消息上是它在哪。
    */
@@ -249,7 +241,6 @@ export function MessageList({
   editingMessageId = null,
   retryNotice = null,
   reconnectNotice = null,
-  compaction = null,
   onContinueMessage
 }: MessageListProps) {
   const tr = useT()
@@ -550,8 +541,6 @@ export function MessageList({
                 const fullIndex = hiddenCount + index
                 /** 正在编辑重发的那条：描边 + 压暗，和输入框上方的「编辑消息」条是一对标识 */
                 const isEditing = !!editingMessageId && message.id === editingMessageId
-                const messageCompaction =
-                  compaction && compaction.messageId === message.id ? compaction : null
                 /**
                  * 助手消息的服务端 id / createdAt 可能在收尾回填时变化；本轮前面的 user id
                  * 是发送请求时就确定并由服务端复用的，所以用它作为折叠状态的逻辑作用域。
@@ -562,8 +551,8 @@ export function MessageList({
                   message.role === 'assistant'
                     ? `turn:${previousMessage?.role === 'user' ? previousMessage.id : message.createdAt}`
                     : undefined
-                /** 状态槽的三种落法见 `waitingIndicatorSlot`（压缩中不挂 / 真状态行 / 隐形占位） */
-                const waitingSlot = waitingIndicatorSlot(message.parts, messageCompaction)
+                /** 状态槽的三种落法见 `waitingIndicatorSlot`（真状态行 / 隐形占位） */
+                const waitingSlot = waitingIndicatorSlot(message.parts)
                 const actions = renderActions?.({ message, index: fullIndex, total: fullTotal }) ?? null
                 /*
                  * 流式末条**不渲染操作行**（连占位也不）—— 用户明确要求「不要占位」。
@@ -622,7 +611,7 @@ export function MessageList({
                           第二轮」整轮只有一条 finish 事件 → parts 永远为空 → 界面永久停在
                           「正在思考…」，且一条报错都没有。
                       */}
-                      {message.parts.length === 0 && !messageCompaction ? (
+                      {message.parts.length === 0 ? (
                         /* 空 parts 且正在跑：交给下面那个「状态行槽」渲染，别在两处各放一份 */
                         streaming && isStreamingLast ? null : (
                           <div className="text-sm text-muted-foreground">{tr('（本轮没有返回内容）')}</div>
@@ -638,7 +627,6 @@ export function MessageList({
                           streaming={streaming}
                           followup={followup}
                           pendingConfirms={pendingConfirms}
-                          compaction={messageCompaction}
                           onReload={conversationId ? refreshConversation : undefined}
                           reloading={reloading}
                           onContinue={
@@ -691,13 +679,6 @@ export function MessageList({
                   </Message>
                 )
               })}
-              {compaction && !compaction.messageId && (
-                <Message from="assistant" className="mb-6">
-                  <MessageContent className="text-[0.9375rem]">
-                    <ContextCompactionCard compaction={compaction} />
-                  </MessageContent>
-                </Message>
-              )}
             </>
           )}
         </ConversationContent>
@@ -927,9 +908,9 @@ export interface ChatComposerProps {
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
-  /** 只禁发送、不禁输入（手动压缩进行中）：发送钮灰掉、Enter 不出手 */
+  /** 只禁发送、不禁输入：发送钮灰掉、Enter 不出手 */
   sendDisabled?: boolean
-  /** 禁发原因（上传附件中等）：传给发送钮 tooltip，不传回落「上下文压缩中」 */
+  /** 禁发原因（上传附件中等）：传给发送钮 tooltip */
   sendDisabledHint?: string
   /** 有附件没文字也允许发送：解除「草稿为空」对发送钮的禁用（Enter 仍走 sendDisabled） */
   allowEmptySend?: boolean

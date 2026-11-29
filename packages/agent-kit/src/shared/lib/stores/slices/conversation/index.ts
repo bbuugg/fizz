@@ -24,10 +24,11 @@ import { createConversationForkActions } from "./actions/conversation-fork";
 import { createQueueActions } from "./actions/queue";
 import { createRunActions } from "./actions/run";
 import { createApprovalsActions } from "./actions/approvals";
-import { createContextActions } from "./actions/context";
 import { emptyDraftSettings } from "./state";
 import {
   loadActiveWorkspaceId,
+  loadCompactionKeepRecent,
+  loadCompactionThreshold,
   loadConfirmTimeout,
   loadMaxRetries,
   loadMaxSteps,
@@ -86,6 +87,8 @@ export const createConversationSlice: StateCreator<
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),
     toolIntent: loadToolIntent(),
+    compactionThreshold: loadCompactionThreshold(),
+    compactionKeepRecent: loadCompactionKeepRecent(),
 
     readSlice: ctx.readSlice,
     writeSlice: ctx.writeSlice,
@@ -113,6 +116,5 @@ export const createConversationSlice: StateCreator<
     ...createQueueActions(ctx),
     ...createRunActions(ctx),
     ...createApprovalsActions(ctx),
-    ...createContextActions(ctx),
   };
 };

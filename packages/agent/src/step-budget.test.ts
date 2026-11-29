@@ -9,7 +9,7 @@
  *    只说总量」。
  * 2. **边界提醒每步都 append**：`prepareStep` 返回的 messages 会一路带到后面的步骤，直接
  *    push 会在 8 个边界上堆出 8 条互相矛盾的「还剩 N 步」。
- * 3. **靠下标找回上一条提醒**：轮中压缩会把消息数组重排，下标一失效就又变回 append。
+ * 3. **靠下标找回上一条提醒**：插话 / 预算提醒会改写消息数组，下标一失效就又变回 append。
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLanguage } from '@fizz/i18n'
@@ -99,14 +99,14 @@ describe('applyStepBudgetReminder', () => {
     expect(textOf(out[0])).toBe('还剩 8 步吗？')
   })
 
-  it('数组被重排（轮中压缩）后仍按内容标记找回旧提醒', () => {
-    // 压缩后的形状：摘要消息顶上来、旧提醒被挪到中间，顺序与插入时完全不同
-    const compacted = [
-      user('摘要'),
+  it('数组被改写（插话 / 新消息）后仍按内容标记找回旧提醒', () => {
+    // 改写后的形状：新消息顶上来、旧提醒被挪到中间，顺序与插入时完全不同
+    const rewritten = [
+      user('新消息'),
       user(`${STEP_BUDGET_MARKER}还剩 8 步`),
       user('用户插话')
     ]
-    const out = applyStepBudgetReminder(compacted, `${STEP_BUDGET_MARKER}还剩 3 步`)
+    const out = applyStepBudgetReminder(rewritten, `${STEP_BUDGET_MARKER}还剩 3 步`)
     expect(out).toHaveLength(3)
     expect(textOf(out[1])).toBe(`${STEP_BUDGET_MARKER}还剩 3 步`)
     expect(textOf(out[2])).toBe('用户插话')

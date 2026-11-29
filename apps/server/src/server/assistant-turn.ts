@@ -368,8 +368,6 @@ async function startAssistantTurnReserved(
   const runner: Promise<RunAgentResult> = runAgent({
     // 助手是跨项目的全局会话：没有工作区根，也不该为了复用运行时伪造一个
     scope: { kind: 'global', id: input.sessionId, name: 'AI 助手' },
-    // 自动摘要固化的缓存键（助手会话也会聊很久，同样需要复用摘要）
-    conversationId: input.sessionId,
     history,
     model: modelConfig,
     skills: [],

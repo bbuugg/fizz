@@ -43,7 +43,8 @@ export function FileDiffView({
   path,
   hunks,
   deleted,
-  hideHeader
+  hideHeader,
+  showScrollbar = false
 }: {
   path: string
   hunks: DiffHunk[]
@@ -51,6 +52,13 @@ export function FileDiffView({
   deleted?: boolean
   /** 调用方自己已展示路径与增删计数时（如提交详情的文件行）隐藏文件头 */
   hideHeader?: boolean
+  /**
+   * 窄面板（文件面板 / 提交详情）里保留可见的横向滚动条。
+   *
+   * 长行一律横向滚动，但隐藏滚动条时纯鼠标用户看不出右边还有内容。消息流工具卡外面
+   * 已有自己的滚动容器、留隐藏即可；面板里打开这一项，让「还能往右滚」一眼可见。
+   */
+  showScrollbar?: boolean
 }) {
   const t = useT()
   const { adds, dels } = diffStat(hunks)
@@ -81,7 +89,7 @@ export function FileDiffView({
       ) : (
         // 整块 diff 正文进内容白名单（styles.css）：挂在滚动容器上，跨行拖选才连得起来。
         // 行号 / 增删号 / ± 号各自带 `select-none`（utilities 层，压得住这条），不会被一起划中。
-        <div data-selectable className="no-scrollbar overflow-x-auto">
+        <div data-selectable className={cn('overflow-x-auto', !showScrollbar && 'no-scrollbar')}>
           {/*
             min-w-max：让整块内容按**最宽的那一行**撑开（而不是被滚动容器卡在可视宽度）。
             里面的行都是块级盒子，宽度自动铺满这块内容宽 —— 增/删的行底色、片段头

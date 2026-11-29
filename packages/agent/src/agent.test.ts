@@ -16,7 +16,9 @@
  *    - 没断点也没工具 → 整轮重来，`retry` 不带 `resume`，前端清空重跑。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import { foldCompactionEvent } from '@fizz/contracts/types'
+import type { AgentMessagePart, AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import { toModelMessages } from './model-messages'
 
 const { streamText } = vi.hoisted(() => ({ streamText: vi.fn() }))
 
@@ -78,6 +80,219 @@ const errorEvents = (events: AgentStreamEvent[]): ErrorEvent[] =>
 describe('runAgent 的失败提示', () => {
   beforeEach(() => {
     streamText.mockReset()
+  })
+
+  it('轮前压缩后首步失败，整轮重试复用压缩快照而不重复压缩', async () => {
+    let attempts = 0
+    streamText.mockImplementation((opts: { system: string }) => {
+      if (opts.system.includes('对话压缩器')) return {
+        textStream: (async function* () { yield '早期摘要' })(),
+        finishReason: Promise.resolve('stop')
+      }
+      attempts += 1
+      return attempts === 1
+        ? fakeStream([{ type: 'error', error: new Error(MID_STREAM_ERROR) }])
+        : fakeStream([{ type: 'text-delta', text: '完成' }, { type: 'finish', finishReason: 'stop' }])
+    })
+    const events: AgentStreamEvent[] = []
+    const result = await runAgent({
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 1,
+      keepRecent: 1,
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务' }] },
+        { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
+        { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '最新要求' }] }
+      ]
+    })
+    expect(result.finishReason).toBe('done')
+    const calls = streamText.mock.calls.filter(([opts]) => !opts.system.includes('对话压缩器'))
+    expect(calls).toHaveLength(2)
+    expect(calls[1]![0].messages).toEqual(calls[0]![0].messages)
+    expect(JSON.stringify(calls[1]![0].messages)).not.toContain('要被摘要的任务')
+    expect(events.filter((e) => e.type === 'compaction-end')).toHaveLength(1)
+    expect(streamText).toHaveBeenCalledTimes(3)
+  })
+
+  it('摘要流部分输出后失败，广播取消事件而不提交截断锚点', async () => {
+    streamText.mockImplementation((opts: { system: string }) => {
+      if (opts.system.includes('对话压缩器')) return {
+        textStream: (async function* () { yield '半份摘要'; throw new Error('network down') })()
+      }
+      return fakeStream([{ type: 'text-delta', text: '继续原上下文' }, { type: 'finish', finishReason: 'stop' }])
+    })
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => events.push(event)), contextWindow: 1, keepRecent: 1,
+      history: ['u1', 'u2'].map((id) => ({
+        id, role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: id }]
+      }))
+    })
+    expect(events.some((e) => e.type === 'compaction-abort')).toBe(true)
+    expect(events.some((e) => e.type === 'compaction-end')).toBe(false)
+  })
+
+  /**
+   * 防的回归（用户报的「一轮里上下文占用了 90% 以上都没压缩」）：
+   * 1. 一轮只压一次：压缩后占用又涨回触发线上，之后再也没有人管；
+   * 2. 切点只会前移到 user 边界：当前这一轮自己占了大半窗口时，head 里只剩上一份摘要，
+   *    压了等于没压。
+   */
+  it('一轮里再次越过触发线时压第二次；第二次切进当前这一轮的步骤边界', async () => {
+    // 三块各 1000 token 的内容，用不同字母区分「谁被摘要了」
+    const OLD = 'w'.repeat(4000)
+    const STEP1 = 'y'.repeat(4000)
+    const STEP2 = 'z'.repeat(4000)
+    const step = (id: string, file: string, value: string) => [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: id, toolName: 'echo', input: { path: file } }]
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: id, toolName: 'echo', output: { type: 'text', value } }]
+      }
+    ]
+    /** 每个步骤边界 onStepBoundary 实际交还给引擎的消息 */
+    const returned: Array<{ messages?: unknown[] }> = []
+    streamText.mockImplementation(
+      (opts: { system: string; prepareStep?: (args: { messages: unknown[]; stepNumber: number }) => Promise<unknown> }) => {
+        if (opts.system.includes('对话压缩器')) {
+          return {
+            textStream: (async function* () { yield '早期摘要' })(),
+            finishReason: Promise.resolve('stop')
+          }
+        }
+        return {
+          fullStream: (async function* () {
+            yield { type: 'tool-call', toolCallId: 't1', toolName: 'echo', input: { path: 'a.ts' } }
+            yield { type: 'tool-result', toolCallId: 't1', toolName: 'echo', output: STEP1 }
+            const first = await opts.prepareStep?.({
+              messages: [
+                { role: 'user', content: OLD },
+                { role: 'assistant', content: '早期回复' },
+                { role: 'user', content: '当前任务' },
+                ...step('t1', 'a.ts', STEP1)
+              ],
+              stepNumber: 1
+            })
+            returned.push(first as { messages?: unknown[] })
+            yield { type: 'tool-call', toolCallId: 't2', toolName: 'echo', input: { path: 'b.ts' } }
+            yield { type: 'tool-result', toolCallId: 't2', toolName: 'echo', output: STEP2 }
+            const second = await opts.prepareStep?.({
+              messages: [...((first as { messages: unknown[] })?.messages ?? []), ...step('t2', 'b.ts', STEP2)],
+              stepNumber: 2
+            })
+            returned.push(second as { messages?: unknown[] })
+            yield { type: 'finish', finishReason: 'stop' }
+          })()
+        }
+      }
+    )
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => events.push(event)),
+      /**
+       * 触发线 2500。占用 = base（系统提示词 + 工具定义的估算，当前约 930）+ 消息：
+       * 轮前 base+1008（不压）→ 第一步之后 base+2013（压，压完 base+1072）→
+       * 第二步之后 base+2077（再压）。base 在 487..1428 之间这张表都成立。
+       */
+      contextWindow: 3125,
+      keepRecent: 2,
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: OLD }] },
+        { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
+        { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '当前任务' }] }
+      ]
+    })
+    type End = Extract<AgentStreamEvent, { type: 'compaction-end' }>
+    const ends = events.filter((e): e is End => e.type === 'compaction-end')
+    expect(ends).toHaveLength(2)
+    // 第一次：当前这一轮还不满 N 条 → 整轮压缩
+    expect(ends[0]).toMatchObject({ retainedFrom: 'u2' })
+    expect(ends[0]).not.toHaveProperty('compactedThrough')
+    // 第二次：head 里只剩上一份摘要 → 切进步骤边界，锚点是 t1
+    expect(ends[1]).toMatchObject({ retainedFrom: 'u2', compactedThrough: 't1' })
+    // 第二次压完真正发出去的上下文：摘要 + 用户原话 + 最后一步，之前的步骤已经不在了
+    const sent = JSON.stringify(returned[1]?.messages)
+    expect(sent).toContain('早期摘要')
+    expect(sent).toContain('当前任务')
+    expect(sent).toContain('"toolCallId":"t2"')
+    expect(sent).not.toContain('"toolCallId":"t1"')
+    // 主请求 1 次 + 摘要请求 2 次
+    expect(streamText).toHaveBeenCalledTimes(3)
+
+    /**
+     * 刷新后也一样：两份摘要按服务端落盘口径折成 part、挂在本轮助手消息上（位置就是它们
+     * 出现的先后），重建出来的上下文必须和上面真正发出去的那份一致 ——
+     * 锚点丢了的话，已经被摘要覆盖的 t1 会在这里原样回来。
+     */
+    const summaries: AgentMessagePart[] = []
+    for (const event of events) {
+      if (event.type === 'compaction-delta' || event.type === 'compaction-end' || event.type === 'compaction-abort') {
+        foldCompactionEvent(summaries, event)
+      }
+    }
+    const rebuilt = await toModelMessages([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: OLD }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: '早期回复' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: '当前任务' }] },
+      {
+        id: 'a2',
+        role: 'assistant',
+        parts: [
+          { type: 'tool-call', toolCallId: 't1', toolName: 'echo', input: { path: 'a.ts' }, output: { type: 'text', value: STEP1 } },
+          summaries[0]!,
+          { type: 'tool-call', toolCallId: 't2', toolName: 'echo', input: { path: 'b.ts' }, output: { type: 'text', value: STEP2 } },
+          summaries[1]!
+        ]
+      }
+    ])
+    const persisted = JSON.stringify(rebuilt)
+    expect(persisted).not.toContain(OLD)
+    expect(persisted).not.toContain('早期回复')
+    expect(persisted).not.toContain(STEP1)
+    expect(persisted).toContain('早期摘要')
+    expect(persisted).toContain('当前任务')
+    expect(persisted).toContain(STEP2)
+  })
+
+  it('摘要请求一发出就先推一帧空的 compaction-delta（带 before），界面不必等到第一个字', async () => {
+    const order: string[] = []
+    streamText.mockImplementation((opts: { system: string }) => {
+      if (opts.system.includes('对话压缩器')) {
+        order.push('request')
+        return {
+          textStream: (async function* () { yield '早期摘要' })(),
+          finishReason: Promise.resolve('stop')
+        }
+      }
+      return fakeStream([{ type: 'text-delta', text: '完成' }, { type: 'finish', finishReason: 'stop' }])
+    })
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => { events.push(event); order.push(`event:${event.type}`) }),
+      contextWindow: 1,
+      keepRecent: 1,
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务' }] },
+        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '最新要求' }] }
+      ]
+    })
+    type Delta = Extract<AgentStreamEvent, { type: 'compaction-delta' }>
+    const deltas = events.filter((e): e is Delta => e.type === 'compaction-delta')
+    expect(deltas[0]?.delta).toBe('')
+    expect(deltas[0]?.before).toBeGreaterThan(0)
+    expect(deltas[1]).toEqual({ type: 'compaction-delta', delta: '早期摘要' })
+    expect(order.slice(0, 3)).toEqual(['event:compaction-delta', 'request', 'event:compaction-delta'])
+  })
+
+  it('没有东西可压时不发任何压缩事件（也不发空首帧）', async () => {
+    streamText.mockImplementation(() => fakeStream([{ type: 'text-delta', text: '完成' }, { type: 'finish', finishReason: 'stop' }]))
+    const events: AgentStreamEvent[] = []
+    await runAgent({ ...baseOptions((event) => events.push(event)), contextWindow: 1 })
+    expect(events.filter((e) => e.type.startsWith('compaction'))).toEqual([])
+    expect(streamText).toHaveBeenCalledTimes(1)
   })
 
   it('流内已报错且整轮无内容时，只下发一条错误（不再追加「上游返回空响应」）', async () => {

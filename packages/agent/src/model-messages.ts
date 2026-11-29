@@ -33,6 +33,20 @@ export type AgentMessagePart =
       name: string
     }
   | { type: 'reasoning'; text: string }
+  /**
+   * 只有成功结束且 retainedFrom 可解析的摘要才能替换历史。
+   * `compactedThrough` = 轮内压缩的锚点（那一轮里到这条 tool-call 为止的过程也已被摘要覆盖）。
+   */
+  | {
+      type: 'compaction-summary'
+      text: string
+      before?: number
+      after?: number
+      retainedFrom?: string
+      compactedThrough?: string
+      /** false 表示不可再安全切分的尾部仍超过预算；缺省表示未设置预算。 */
+      tailBudgetMet?: boolean
+    }
   | {
       type: 'tool-call'
       toolCallId: string
@@ -55,6 +69,47 @@ export type AgentMessagePart =
 
 /** 工具结果的输出结构（ai 包没有单独导出这个类型，从 ToolResultPart 派生） */
 type ToolResultOutput = ToolResultPart['output']
+
+/**
+ * 轮内压缩：摘要已经覆盖了「`retainedFrom` 那一轮里、到 `through` 这条调用为止」的过程，
+ * 这一段不再回传（否则刷新后上下文又涨回压缩前）。
+ *
+ * 找不到锚点（那一轮被编辑过）就整段保留 —— 宁可多带，不能丢没被摘要的内容。
+ */
+function dropCompactedParts(parts: AgentMessagePart[], through: string): AgentMessagePart[] {
+  const end = parts.findIndex((part) => part.type === 'tool-call' && part.toolCallId === through)
+  return end < 0 ? parts : parts.slice(end + 1)
+}
+
+export const STEP_BUDGET_MARKER = '【系统提示 · 步数预算】'
+const COMPACTION_MARKER = '【此前对话的压缩摘要】'
+
+/** 系统合成的 user 提示不对应落盘用户消息，不能拿它作保留尾部的边界。 */
+export function isConversationUserMessage(message: ModelMessage): boolean {
+  if (message.role !== 'user') return false
+  const text = typeof message.content === 'string'
+    ? message.content
+    : message.content.find((part) => part.type === 'text')?.text ?? ''
+  return !text.startsWith(STEP_BUDGET_MARKER) && !text.startsWith(COMPACTION_MARKER)
+}
+
+export function compactionSummaryMessage(text: string): ModelMessage {
+  return {
+    role: 'user',
+    content: `${COMPACTION_MARKER}以下是早期对话的摘要：\n\n${text}` +
+      '\n\n（这是压缩摘要，不是新任务：不要复述或引用它，直接继续原来的工作。）'
+  }
+}
+
+/** 只收实际发出的用户消息；忽略历史裁剪掉的分组和注入的摘要。 */
+export function modelUserMessageIds(
+  history: Array<{ id: string }>,
+  groups: ModelMessage[][]
+): string[] {
+  return groups.flatMap((group, index) =>
+    group.filter(isConversationUserMessage).map(() => history[index]!.id)
+  )
+}
 
 /**
  * 非字符串工具结果回给模型时的字符上限。
@@ -279,7 +334,7 @@ export async function attachmentParts(
  * `MAX_INLINE_TOTAL_BYTES`（每轮总量），不是单条消息。
  */
 export async function toModelMessageGroups(
-  history: Array<{ role: 'user' | 'assistant'; parts: AgentMessagePart[] }>,
+  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[] }>,
   opts?: {
     resolveAttachment?: ResolveAttachment
     /** 整轮共享的内联预算；不传 = 不限总量（调用方自己保证） */
@@ -327,8 +382,31 @@ export async function toModelMessageGroups(
     }
   }
 
+  // 摘要的展示位置不是切点：只替换它实际覆盖的 head，保留尾部及当前助手已完成的工具。
+  // 旧版无边界 / 失败半份摘要无法证明覆盖范围，安全回退原文，不猜切点。
+  // 轮内压缩（带 `compactedThrough`）例外：摘要所在的那一轮里，锚点之前的过程已被覆盖。
+  let firstIndex = 0
+  let compactSummary: string | undefined
+  /** 轮内压缩：摘要所在的消息下标 + 它覆盖到的 toolCallId（含），见 `dropCompactedParts` */
+  let summaryIndex = -1
+  let compactedThrough: string | undefined
+  for (let i = 0; i < history.length; i += 1) {
+    for (const part of history[i]!.parts) {
+      if (part.type !== 'compaction-summary' || part.after === undefined ||
+          !part.retainedFrom || !part.text.trim()) continue
+      const boundary = history.findIndex((msg, index) =>
+        index < i && msg.role === 'user' && msg.id === part.retainedFrom
+      )
+      if (boundary < 0) continue
+      firstIndex = boundary
+      compactSummary = part.text
+      summaryIndex = i
+      compactedThrough = part.compactedThrough
+    }
+  }
+
   const groups: ModelMessage[][] = history.map(() => [])
-  for (let i = 0; i < history.length; i++) {
+  for (let i = firstIndex; i < history.length; i++) {
     const msg = history[i]
     const messages = groups[i]!
     if (msg.role === 'user') {
@@ -385,7 +463,12 @@ export async function toModelMessageGroups(
       results = []
     }
 
-    for (const part of msg.parts) {
+    for (const part of compactedThrough && i <= summaryIndex
+      ? dropCompactedParts(msg.parts, compactedThrough)
+      : msg.parts) {
+      if (part.type === 'compaction-summary') {
+        continue
+      }
       if (part.type === 'text') {
         if (part.text.trim()) content.push({ type: 'text', text: part.text })
       } else if (part.type === 'tool-call') {
@@ -432,12 +515,13 @@ export async function toModelMessageGroups(
     }
     flush()
   }
+  if (compactSummary !== undefined) groups[firstIndex]!.unshift(compactionSummaryMessage(compactSummary))
   return groups
 }
 
 /** 转换完整历史；分组入口由需要保留原始消息边界的调用方使用。 */
 export async function toModelMessages(
-  history: Array<{ role: 'user' | 'assistant'; parts: AgentMessagePart[] }>,
+  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[] }>,
   opts?: {
     resolveAttachment?: ResolveAttachment
     inlineBudget?: InlineBudget

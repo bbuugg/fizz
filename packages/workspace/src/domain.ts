@@ -28,8 +28,6 @@ import type {
   ScriptGroupInput,
   ScriptArrangeInput,
   ScriptsAndGroups,
-  ConversationAutoSummary,
-  ConversationContextSummary,
   ConversationUsage,
   AiModelConfig,
   AiModelEntry,
@@ -211,33 +209,10 @@ function sanitizeQueue(items: unknown): QueuedMessage[] {
 }
 
 /**
- * 摘要检查点还成立吗：**锚点消息必须仍在 `messages` 里**，否则返回 `undefined`（= 丢掉）。
- *
- * `ConversationContextSummary.upToMessageId` 记的是「已摘要的最后一条」，它同时是下一轮
- * 组装历史时的切点（`historyForTurn` 从它之后取原文）。锚点一旦被删掉，那份摘要描述的就是
- * **已经不存在的历史**，而 `historyForTurn` 会退化成按 `createdAt` 过滤、照样把摘要置顶 ——
- * 用户刚删掉的内容又通过摘要被喂回模型（模型会「记得」用户以为删干净了的事）。
- *
- * 所以「动 messages 的删除类路径」都要过这一道：锚点不在了就把检查点一起丢，让下一轮
- * 重新按需压缩。宁可多压一次，也别把删掉的东西带回来。
- *
- * 与 `forkConversation` 同一判据（那里是「锚点没落在截取范围内就不复制摘要」）。
- * ⚠️ 与 `saveConversation` 刻意不同：那条路是「改标题 / 换模型 / 桌面端覆盖消息」，
- * 消息通常没被裁剪，摘要该原样带走（见那里 1085 行起的注释）。
- */
-function liveContextSummary(
-  summary: ConversationContextSummary | undefined,
-  messages: AgentChatMessage[]
-): ConversationContextSummary | undefined {
-  if (!summary) return undefined
-  return messages.some((m) => m.id === summary.upToMessageId) ? summary : undefined
-}
-
-/**
  * 两份用量相加（任一为 undefined 视为 0）。
  *
  * 单轮 TurnUsage 是模型返回的本轮 token 数；ConversationUsage 是整个会话的累计。
- * 这里只做纯累加 -- 不涉及估算 / 上限 / 压缩，调用方（appendMessages）在每轮结束时调一次。
+ * 这里只做纯累加 —— 不涉及估算 / 上限，调用方（appendMessages）在每轮结束时调一次。
  */
 function addUsage(
   base: ConversationUsage | undefined,
@@ -1198,14 +1173,6 @@ export class AgentDomain {
             )
           }
         : {}),
-      /**
-       * 压缩相关状态必须原样带走：这个对象是**从头构造**的（不 spread `prev`），
-       * 漏掉就会在「改标题 / 换模型 / 桌面端覆盖消息」时把摘要检查点弄丢。
-       * `upToMessageId` / `keepFromMessageId` 指向的消息被覆盖掉了也没关系 ——
-       * `historyForTurn` 与 `compactHistory` 找不到时分别按时间 / 重摘要兜底。
-       */
-      ...(prev?.contextSummary ? { contextSummary: prev.contextSummary } : {}),
-      ...(prev?.autoSummary ? { autoSummary: prev.autoSummary } : {}),
       // 「还没被用户看过」的红点标记：不传 = 沿用（见 ConversationInput.unseen）
       ...((input.unseen ?? prev?.unseen) ? { unseen: true } : {}),
       // ACP 运行态：创建时由服务端 session/new 的产物带进来；不传 = 沿用已有
@@ -1279,9 +1246,6 @@ export class AgentDomain {
    *
    * - 复制 workspaceId / backend / configId / modelId / mcpServerIds / totalUsage；
    * - 新 id、标题 = `原标题（分支）`；**不复制** queuedMessages（新分支从空队列开始）；
-   * - `contextSummary`（压缩检查点）仅当它指向的消息落在截取范围内才保留 ——
-   *   检查点指向的历史被截掉的话，摘要就名不副实（下一轮会拿它当上下文，把已不存在的
-   *   轮次喂给模型）；
    * - 记 `forkedFrom` 元数据，侧栏据此显示「分支自 xxx」。
    *
    * ACP 会话不支持（历史在外部 agent 进程里，协议上克隆不了上下文）；运行中的会话
@@ -1303,14 +1267,6 @@ export class AgentDomain {
     const cut = existing.messages.findIndex((m) => m.id === upToMessageId)
     if (cut < 0) throw new Error('消息不存在')
     const now = Date.now()
-    const checkpoint = existing.contextSummary
-    const keepSummary =
-      checkpoint &&
-      existing.messages
-        .slice(0, cut + 1)
-        .some((m) => m.id === checkpoint.upToMessageId)
-        ? checkpoint
-        : undefined
     // 先按普通创建落盘（messages 整体传入），再把分叉专属的字段补上 —— 组合两个
     // 既有原语，不给 ConversationInput 契约加分叉专用字段
     const created = this.saveConversation({
@@ -1328,7 +1284,6 @@ export class AgentDomain {
     })
     return this.commitConversation({
       ...created,
-      ...(keepSummary ? { contextSummary: keepSummary } : {}),
       ...(existing.totalUsage ? { totalUsage: existing.totalUsage } : {}),
       forkedFrom: { conversationId: id, upToMessageId, createdAt: now }
     })
@@ -1349,7 +1304,7 @@ export class AgentDomain {
     if (!!existing.archivedAt === archived) return existing
     const next: AgentConversation = {
       ...existing,
-      // `undefined` 会在 JSON 落盘时被丢弃 = 清除（与 contextSummary 同一手法）
+      // `undefined` 会在 JSON 落盘时被丢弃 = 清除
       archivedAt: archived ? Date.now() : undefined
     }
     return this.commitConversation(next)
@@ -1368,51 +1323,6 @@ export class AgentDomain {
     // 解构丢弃 `unseen`（`undefined` 落盘时字段消失 = 清除，与其他可选字段同一手法）
     const { unseen: _cleared, ...rest } = existing
     return this.commitConversation(rest)
-  }
-
-  /**
-   * 设置上下文摘要检查点（**手动压缩**的落库口，见 `ConversationContextSummary`）。
-   * 只改这一个字段，消息原封不动 —— 压缩只发生在「组装发往模型的历史」那一步。
-   *
-   * 手动压缩生效时顺手清掉 `autoSummary`：历史已经被检查点切过一遍，再叠一层自动摘要
-   * 既是冗余，两套锚点也会打架（自动摘要的起点可能落在被切掉的那段里）。
-   */
-  setContextSummary(id: string, summary: ConversationContextSummary): AgentConversation {
-    const existing = this.getConversation(id)
-    if (!existing) throw new Error('会话不存在')
-    const next: AgentConversation = {
-      ...existing,
-      contextSummary: summary,
-      // 手动压缩已经把持久化历史切好，旧的自动固化点作废（避免两层摘要叠加）
-      autoSummary: undefined,
-      updatedAt: Date.now()
-    }
-    return this.commitConversation(next)
-  }
-
-  /**
-   * 设置 / 清除**自动压缩**的固化点（见 `ConversationAutoSummary`）。
-   *
-   * 与 `setContextSummary` 的两点不同：
-   * 1. **不动 `updatedAt`** —— 自动压缩不是一次对话，改了会让会话在侧栏跳到顶部；
-   * 2. 幂等：内容没变就不写盘（`runAgent` 的 retry 会重复回调，别每次都刷会话文件）。
-   */
-  setAutoSummary(id: string, entry: ConversationAutoSummary | null): void {
-    const existing = this.getConversation(id)
-    if (!existing) return
-    const prev = existing.autoSummary
-    if (!entry && !prev) return
-    if (
-      entry &&
-      prev &&
-      prev.keepFromMessageId === entry.keepFromMessageId &&
-      prev.afterToolCallId === entry.afterToolCallId &&
-      prev.sourceDigest === entry.sourceDigest &&
-      prev.text === entry.text
-    ) {
-      return
-    }
-    this.commitConversation({ ...existing, autoSummary: entry ?? undefined })
   }
 
   /**
@@ -1595,10 +1505,6 @@ export class AgentDomain {
       ...existing,
       messages: [],
       totalUsage: undefined,
-      // 清空 = 从零开始：两个摘要锚点指向的正是刚被删掉的那批消息，留着会让下一轮
-      // 把旧摘要（甚至整段被删的上下文）当成「这个会话的前情」喂给模型
-      contextSummary: undefined,
-      autoSummary: undefined,
       updatedAt: Date.now()
     }
     return this.commitConversation(next)
@@ -1613,7 +1519,7 @@ export class AgentDomain {
    * 的截断、`clearConversation` 的清空）都是这个口径。
    *
    * 要加「可撤销」得先选形态：破坏性操作前落整份快照（读路径零改动，回滚 = 回到操作前）、
-   * 还是给消息加 `deletedAt` 标记（真·逐条软删，但渲染 / 搜索 / 导出 / token 估算 / 压缩 /
+   * 还是给消息加 `deletedAt` 标记（真·逐条软删，但渲染 / 搜索 / 导出 / token 估算 /
    * fork 等所有读 `messages` 的地方都要认这个字段，漏一处就是已删消息回流进上下文）。
    * 别在没定形态前零散加半个标记。
    */
@@ -1629,8 +1535,6 @@ export class AgentDomain {
     const next: AgentConversation = {
       ...existing,
       messages: kept,
-      // 删掉的正好是摘要锚点：那份摘要描述的是已不存在的历史，一并丢掉（见 liveContextSummary）
-      contextSummary: liveContextSummary(existing.contextSummary, kept),
       updatedAt: Date.now()
     }
     return this.commitConversation(next)
@@ -1651,12 +1555,10 @@ export class AgentDomain {
     }
     const index = existing.messages.findIndex((m) => m.id === messageId)
     if (index < 0) throw new Error('消息不存在')
-    // 编辑重发 / 「从这里重新开始」：锚点很可能就落在被截掉的那一段里
     const kept = existing.messages.slice(0, index)
     const next: AgentConversation = {
       ...existing,
       messages: kept,
-      contextSummary: liveContextSummary(existing.contextSummary, kept),
       updatedAt: Date.now()
     }
     return this.commitConversation(next)

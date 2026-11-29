@@ -63,32 +63,6 @@ export interface ScopedSettings {
 // ---------------------------------------------------------------------------
 
 /**
- * 上下文交接文档的展示态。
- *
- * `streaming` 由 `context-compaction-start` / `-delta` 驱动；`done` 由
- * `context-compressed` 驱动，并用服务端终稿覆盖增量拼接结果（文件清单是流式结束后补的）。
- * 中途失败 / 中止不会有 `context-compressed`，`end` 帧会把仍在 streaming 的那份丢掉。
- */
-export interface ContextCompactionState {
-  status: "streaming" | "done";
-  text: string;
-  /** 正在生成哪一段（切回合时先是 checkpoint，再是 turn-prefix） */
-  phase: "checkpoint" | "turn-prefix" | null;
-  beforeTokens?: number;
-  afterTokens?: number;
-  summarizedTurns?: number;
-  keptTurns?: number;
-  /**
-   * 把交接文档渲染成哪条助手消息里的一个折叠块（与思考 part 同形态）。
-   * 缺省 = 找不到落点（理论上不会发生），此时不渲染。
-   */
-  messageId?: string;
-  /** 插在该消息第几个 part 之后；0 = 消息最前面。 */
-  afterPartIndex?: number;
-  updatedAt: number;
-}
-
-/**
  * 一个会话的**全部本地对话现场**。
  *
  * 以前这些全是全局单份（消息列表 / streaming / 当前轮 / 审批卡 / 提问表 / 队列 /
@@ -106,13 +80,6 @@ export interface ConvSlice {
   /** ACP 换模型后的配置同步现场，只在内存中按会话隔离。 */
   acpConfigLoading?: boolean;
   acpConfigError?: string | null;
-  /**
-   * 最近一次上下文交接文档（流式生成中 / 已完成）。
-   *
-   * 只用于展示，不参与消息落盘；检查点仍以服务端 `contextSummary` / `autoSummary` 为准。
-   * `status === 'streaming'` 时 `text` 是已生成的增量，`'done'` 时是服务端给的终稿。
-   */
-  compaction: ContextCompactionState | null;
   /** 这个会话正在流式（本地订着一轮，帧在往 `messages` 里追加） */
   streaming: boolean;
   /** 发送前正在检查 ACP 会话或等待恢复；只在内存中按会话隔离，尚未消费草稿。 */
@@ -140,6 +107,8 @@ export interface ConvSlice {
     controller: AbortController;
     assistantId: string;
   } | null;
+  /** 最近收到 end 的轮次，仅存内存；防止 SSE 收尾后迟到的同轮运行广播触发恢复。 */
+  lastFinishedRequestId: string | null;
   /** confirm 模式下等用户答复的审批（按到达顺序；同一时刻服务端只放一条） */
   pendingConfirms: AgentConfirmRequest[];
   /** 在等的 ask 提问（按 toolCallId 索引，供工具卡片渲染提问表单） */
@@ -202,16 +171,6 @@ export interface ConvSlice {
    */
   reconnectNotice: { attempt: number } | null;
   /**
-   * 最近一次上下文压缩的通知（圆环上的展开详情 + 8 秒自动消失的提示条）。
-   *
-   * **每会话一份**：分屏时 A 标签这一轮压缩了上下文，B 标签不该跟着闪「上下文已压缩」。
-   * 以前它是 store 上的全局字段（`CoreSlice.contextNotice`）—— 那是「焦点会话的现场」
-   * 冒充全局的最后一处，与模型 pill 那个 bug 同一个根因。
-   */
-  contextNotice: ContextNotice | null;
-  /** 手动压缩进行中（本会话）：输入框禁发、圆环转圈 */
-  contextCompressing: boolean;
-  /**
    * 有一轮在客户端看是「断线失败」的，但服务端很可能在断线期间把它跑完并落盘了
    * （run 的生命周期不挂在客户端连接上）。这里记下 `baseCount` = **这一轮开跑前**
    * 本地有多少条消息，作为对账基准：之后拉服务端权威历史，比它长且末位是助手消息
@@ -244,22 +203,6 @@ export interface ConvSlice {
   liveTps: LiveTpsState | null;
   /** 最近一次被打开 / 触碰的时刻（淘汰排序用） */
   touchedAt: number;
-}
-
-/**
- * 最近一次上下文压缩的通知（只有摘要一种 —— 清旧工具结果那一层已删除）。
- *
- * 形状与 SSE 帧 `context-compressed` 一一对应；住在 `ConvSlice`（每会话一份），
- * 视图层通过 `app.contextNotice` 读自己那条。
- */
-export interface ContextNotice {
-  /** 整段上下文的压前 / 压后 token */
-  beforeTokens: number;
-  afterTokens: number;
-  at: number;
-  /** 摘要了多少轮 / 保留了多少轮原文 */
-  summarizedTurns?: number;
-  keptTurns?: number;
 }
 
 /**
@@ -346,6 +289,10 @@ export interface ConversationSlice {
    * 与渲染（关掉后历史里的卡片也回到工具名）。随每轮请求带给服务端。
    */
   toolIntent: boolean;
+  /** 上下文压缩阈值（窗口百分比，50..95）。随每轮请求带给服务端 */
+  compactionThreshold: number;
+  /** 压缩时保留的最近消息条数（1..100）。随每轮请求带给服务端 */
+  compactionKeepRecent: number;
 
   // ---------- slice 读写 ----------
   readSlice: (conversationId: string | null) => ConvSlice;
@@ -442,6 +389,8 @@ export interface ConversationSlice {
   setMaxSteps: (value: number) => void;
   /** 工具卡是否显示「意图」（同时决定要不要让模型填） */
   setToolIntent: (value: boolean) => void;
+  setCompactionThreshold: (value: number) => void;
+  setCompactionKeepRecent: (value: number) => void;
   loadMessages: (
     conversationId: string,
     opts?: { loadError?: boolean },
@@ -451,21 +400,6 @@ export interface ConversationSlice {
     assistantId: string,
     frame: ChatStreamFrame,
   ) => void;
-  /**
-   * 记一条「这一轮的上下文被压过了」的提示（8 秒后自动消失，见 `actions/context.ts`）。
-   * `scope` 语义同 `setChatTarget`：分屏时只落在触发压缩的那个标签上。
-   */
-  setContextNotice: (notice: ContextNotice | null, scope?: string | null) => void;
-  /**
-   * 手动压缩**某条会话**的上下文：服务端摘要落检查点（原始消息不动）。
-   *
-   * `scope` 语义同 `setChatTarget`；不传 = 活跃会话（旧行为）。
-   * 成功后顺手更新本地会话的 contextSummary（WS 全量推送还没到，先自己改，体验即时）。
-   * 返回给调用方（popover）决定 toast 什么。
-   */
-  compressContextNow: (
-    scope?: string | null,
-  ) => Promise<{ ok: boolean; reason?: string }>;
   attachRun: (conversationId: string) => Promise<boolean>;
   /**
    * 重接一条进行中的对话：用户点消息区「连接中断」条上的按钮、或页面从后台回来时调。
@@ -480,7 +414,11 @@ export interface ConversationSlice {
   /** 历史就绪后返回；直播独立继续，不等整轮结束。相同会话的并发恢复共享一次请求。 */
   loadConversation: (
     conversationId: string,
-    opts?: { resetScroll?: boolean },
+    opts?: {
+      resetScroll?: boolean;
+      /** 自动接入的运行广播；已收到该轮 end 时忽略。主动重载不传。 */
+      remoteRequestId?: string;
+    },
   ) => Promise<boolean>;
   /**
    * 把「当前会话」切到这条（顺带补装载 / 后台刷历史 / 泵队列）。
@@ -550,6 +488,11 @@ export interface ConversationSlice {
     id: string,
   ) => Promise<{ ok: boolean; nextId: string | null }>;
   clearConversation: (id: string) => Promise<void>;
+  /**
+   * 手动压缩上下文：与自动压缩共用服务端逻辑，只是由人点按钮触发。
+   * 流式摘要落成一条助手消息（与思考同款折叠块），结束后拉权威历史。
+   */
+  compactConversation: (scope?: string | null) => Promise<void>;
   /** 只删某一条消息（后面的消息保留）。`scope` 语义同 `setChatTarget` */
   deleteMessage: (messageId: string, scope?: string | null) => Promise<void>;
   deleteMessagesFrom: (

@@ -17,7 +17,7 @@
  * ⚠️ 明文模型 `apiKey` 只经这条 `127.0.0.1` 回环请求进容器、只活在容器进程的内存里：
  * 不写进容器环境变量、不落容器磁盘、不进镜像（容器内不持久化任何密钥）。
  */
-import { checkpointSourceDigest, buildAgentSystemPrompt, readProjectDoc, type RunAgentResult } from '@fizz/agent'
+import { buildAgentSystemPrompt, readProjectDoc, type RunAgentResult } from '@fizz/agent'
 import { CONTAINER_ENV_IMAGES, CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
 import type {
   AgentChatMessage,
@@ -59,14 +59,6 @@ interface ContainerRunBody {
   protocolVersion: number
   /** 这一轮的 run id：答复 / 中止都按它寻址（盒子内同一时刻只认它） */
   runId: string
-  /**
-   * 会话 id —— 压缩检查点的复用键（`compactHistory` 按它记「摘要到哪条」）。
-   *
-   * 必须传：容器里 `runAgent` 跑的是同一套压缩，没有这个键就**每轮重新摘要一次**
-   * （多一次模型调用，且摘要文本每轮都变 → 前缀缓存全废）。不能用 `runId` 顶替：
-   * 它每轮都不一样。
-   */
-  conversationId: string
   model: AiModelConfig
   history: AgentChatMessage[]
   evidenceHistory?: AgentChatMessage[]
@@ -75,17 +67,6 @@ interface ContainerRunBody {
   /** 容器视角的技能清单（`path` 已是容器内路径，容器据此建 `skill`） */
   skills: ContainerSkill[]
   permissionMode: AiPermissionMode
-  /**
-   * 上一轮在容器里落下的**压缩检查点**（宿主持久化过的那份），本轮带回去复用。
-   *
-   * 不传的代价：容器进程一重启（换镜像 / `docker restart`），容器内存里的
-   * `autoSummaryCache` 就没了，这一轮会把**整段历史重新摘要一次** —— 多一次模型调用，
-   * 摘要文本还会变（请求前缀跟着变，上游缓存全废）。
-   *
-   * `keepFromMessageId` 指向的 id 来自宿主上一轮发过去的 `history`（宿主原样带 id，
-   * 不会重编），所以跨轮、跨进程都认得出是哪条消息。
-   */
-  autoSummarySeed?: { keepFromMessageId: string; text: string; at?: number; afterToolCallId?: string; sourceDigest?: string }
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -93,14 +74,6 @@ type ContainerFrame =
   | { type: 'event'; event: AgentStreamEvent }
   | { type: 'confirm-request'; confirm: AgentConfirmInput & { id: string } }
   | { type: 'followup-request'; id: string; request: Omit<AskFollowupRequest, 'id'> }
-  /**
-   * 容器里刚落下了一份压缩检查点（`compactHistory` 的 `onAutoSummary`）。
-   *
-   * 容器碰不到宿主的存储，所以只能把它交回来 —— 宿主落盘后，下一轮再当
-   * `autoSummarySeed` 送回去。没有这条，容器重启一次检查点就丢，整段历史重新摘要。
-   */
-  | { type: 'auto-summary'; entry: { keepFromMessageId: string; text: string; sourceDigest?: string } }
-  | { type: 'mid-turn-summary'; entry: { text: string; afterToolCallId: string } }
   | { type: 'done'; result: RunAgentResult }
 
 /** 宿主回给容器的答复（`POST /runs/:id/answer`） */
@@ -191,7 +164,6 @@ interface ContainerPumpContext {
   run: ChatRun
   body: ContainerRunBody
   onEvent: (event: AgentStreamEvent) => void
-  onMidTurnSummary?: (entry: { text: string; afterToolCallId: string }) => void
   /** 容器发来的审批请求：宿主弹卡并答复（返回是否允许） */
   confirm: (req: AgentConfirmInput) => Promise<boolean>
   /** 容器发来的追问请求：宿主弹卡并答复（跳过 = `null`） */
@@ -260,25 +232,6 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
     }
     if (frame.type === 'done') {
       finished = frame.result
-      return
-    }
-    if (frame.type === 'mid-turn-summary') {
-      ctx.onMidTurnSummary?.(frame.entry)
-      return
-    }
-    if (frame.type === 'auto-summary') {
-      /**
-       * 容器里刚落了检查点：立刻持久化到宿主（与本地一轮的 `onAutoSummary` 同一口径）。
-       *
-       * 顺带撤掉「下一轮强制补压」：固化点已经推进到模型实际看到的位置了。
-       * 这里**不 await、不阻塞读流** —— 它只是记账，落盘失败也不该把这一轮带崩
-       * （`setAutoSummary` 内部会 commit，异常往上抛的话流就读不下去了）。
-       */
-      try {
-        domain.setAutoSummary(ctx.body.conversationId, { ...frame.entry, createdAt: Date.now() })
-      } catch (err) {
-        console.warn('[server] 容器里的压缩检查点落盘失败：', err)
-      }
       return
     }
     if (frame.type === 'confirm-request') {
@@ -462,7 +415,6 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
   })
 
   const assistantParts: AgentChatMessage['parts'] = []
-  let midTurnSummary: { text: string; afterToolCallId: string } | undefined
   let turnUsage: TurnUsage | undefined
   /** 没有 `usage` 时 finish 帧单独给的耗时（中止 / 出错的轮次）—— 见 onEvent */
   let turnDurationMs: number | undefined
@@ -665,31 +617,14 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         body: {
           protocolVersion: CONTAINER_PROTOCOL_VERSION,
           runId: requestId,
-          conversationId: conversation.id,
           model: modelConfig,
           history: await inlineAttachments(historyForTurn(conversation, userMessage)),
           evidenceHistory: conversation.messages,
           systemPrompt,
           skills,
-          permissionMode,
-          /**
-           * 上一轮容器落下的检查点：带回去复用，容器重启后不必整段重摘要
-           * （`compactHistory` 的 `seed`，与本地一轮的 `autoSummarySeed` 同一个东西）。
-           */
-          ...(conversation.autoSummary
-            ? {
-                autoSummarySeed: {
-                  keepFromMessageId: conversation.autoSummary.keepFromMessageId,
-                  text: conversation.autoSummary.text,
-                  at: conversation.autoSummary.createdAt,
-                  afterToolCallId: conversation.autoSummary.afterToolCallId,
-                  sourceDigest: conversation.autoSummary.sourceDigest
-                }
-              }
-            : {})
+          permissionMode
         },
         onEvent,
-        onMidTurnSummary: (entry) => { midTurnSummary = entry },
         confirm: confirmFromContainer,
         followup: followupGate.requestFollowup
       })
@@ -701,16 +636,6 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         input.assistantMessageId,
         turnDurationMs
       )
-      if (midTurnSummary) {
-        const entry = midTurnSummary
-        const messages = domain.getConversation(conversation.id)?.messages ?? []
-        const message = messages.find((m) => m.parts.some((p) =>
-          p.type === 'tool-call' && p.toolCallId === entry.afterToolCallId))
-        if (message) domain.setAutoSummary(conversation.id, {
-          ...entry, keepFromMessageId: message.id, createdAt: Date.now(),
-          sourceDigest: checkpointSourceDigest(messages, message.id, entry.afterToolCallId)
-        })
-      }
       if (result.finishReason === 'error' && result.error) {
         console.error('[server] 容器里这一轮出错：', result.error)
       }

@@ -9,8 +9,7 @@
  *   列表就是真源，没有「改完忘了保存」这一层。apiKey 一律不传 → 服务端保留原密钥。
  * - 上下文窗口**按模型**配（见 `AiModelEntry.contextWindow`）：**只读展示在模型 id 后面**
  *   （灰字「默认」= 没单独配、走 `DEFAULT_CONTEXT_WINDOW` 兜底）；要改去 ✎ 打开模型弹窗，
- *   那里是预设几档 + 自定义。它同时是圆环的分母与自动压缩的阈值来源
- *   （`compactionTriggerTokens(窗口)` = 窗口 − 预留），所以改完不必重启，下一轮就按新窗口判断。
+ *   那里是预设几档 + 自定义。它是上下文用量圆环的分母。
  * - **最大输出 token / 工具调用 / 图片输入 / 思考 / 接口风格**也都按模型存
  *   （`AiModelEntry.settings`）：同一个网关下不同模型的能力与上限可以不同。
  *   行尾只显示非默认项（如「输出 8k · 无图」），点 ✎ 在同一弹窗里改。
@@ -58,7 +57,6 @@ import { ModelIdInfo } from '@fizz/agent-kit/features/settings/ModelIdInfo'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
-  compactionTriggerTokens,
   DEFAULT_CONTEXT_WINDOW,
   findModelEntry,
   type AiApiStyle,
@@ -199,6 +197,8 @@ export function ModelsTab({ app }: { app: AgentApp }) {
    * 存快照会在保存时写回旧数据。渲染时按 id 现取（找不到 = 配置被删了，弹窗自动失效）。
    */
   const [modelEditing, setModelEditing] = useState<{ configId: string; modelId?: string } | null>(null)
+  // 开合与编辑目标分开：关闭动画期间仍要保留标题 / 条件字段，不能先清成「添加模型」。
+  const [modelDialogOpen, setModelDialogOpen] = useState(false)
   const [modelId, setModelId] = useState('')
   /** 上下文窗口（`null` = 不单独配，走兜底；输入框是草稿态，见 @fizz/ui/number-field） */
   const [modelWindowTokens, setModelWindowTokens] = useState<number | null>(null)
@@ -296,7 +296,6 @@ export function ModelsTab({ app }: { app: AgentApp }) {
 
   const closeDialog = (): void => {
     setAdding(false)
-    resetForm()
   }
 
   // ---------- 落库（整份 upsert） ----------
@@ -343,6 +342,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
 
   /** 打开模型弹窗：不传 modelId = 新增 */
   const openModelDialog = (config: ModelView, targetId?: string): void => {
+    setModelDialogOpen(true)
     setModelEditing({ configId: config.id, ...(targetId ? { modelId: targetId } : {}) })
     setModelId(targetId ?? '')
     const entry = findModelEntry(config.models, targetId)
@@ -359,15 +359,8 @@ export function ModelsTab({ app }: { app: AgentApp }) {
   }
 
   const closeModelDialog = (): void => {
-    setModelEditing(null)
-    setModelId('')
-    setModelWindowTokens(null)
-    setModelMaxOutput(null)
-    setModelToolCall(true)
-    setModelImageInput(true)
-    setModelReasoning(true)
-    setModelApiStyle('inherit')
-    setModelError('')
+    // 下次 openModelDialog 会完整初始化；此时清空会在离场动画中改变弹窗高度。
+    setModelDialogOpen(false)
   }
 
   /**
@@ -522,8 +515,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        {tr('窗口是输入 + 输出的总上限；用满')}{' '}
-        {Math.round((compactionTriggerTokens(DEFAULT_CONTEXT_WINDOW) / (DEFAULT_CONTEXT_WINDOW)) * 100)}{tr('% 自动摘要旧对话；「默认」=')} {DEFAULT_CONTEXT_WINDOW.toLocaleString()}。
+        {tr('窗口是输入 + 输出的总上限；「默认」=')} {DEFAULT_CONTEXT_WINDOW.toLocaleString()}。
       </p>
 
       {app.models.map((item) => {
@@ -617,7 +609,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
                         title={
                           stored == null
                             ? tr('未单独配置，按 {value} 兜底', { value: DEFAULT_CONTEXT_WINDOW.toLocaleString() })
-                            : tr('上下文窗口 {size} token（用满 {trigger} 会自动摘要旧对话）', { size: stored.toLocaleString(), trigger: Math.round(compactionTriggerTokens(stored)).toLocaleString() })
+                            : tr('上下文窗口 {size} token', { size: stored.toLocaleString() })
                         }
                       >
                         {formatContextWindow(stored ?? DEFAULT_CONTEXT_WINDOW)}
@@ -690,7 +682,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
         <Plus className="size-3.5" /> {tr('添加模型配置')}
       </Button>
 
-      {/* 关掉只收起、不清空：误点遮罩 / Esc 不该把刚填的 key 弄丢（只有保存成功才清） */}
+      {/* 关闭时保留离场内容；下次打开时初始化，避免标题和字段在动画中跳变。 */}
       <Dialog open={adding} onOpenChange={(open) => !open && closeDialog()}>
         <DialogContent className="max-h-[85dvh] overflow-x-hidden overflow-y-auto">
           <DialogHeader>
@@ -763,7 +755,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
       </Dialog>
 
       {/* 新增 / 编辑单个模型：id + 窗口 + 输出上限 + 能力开关 + 接口风格 */}
-      <Dialog open={modelEditing !== null} onOpenChange={(open) => !open && closeModelDialog()}>
+      <Dialog open={modelDialogOpen} onOpenChange={(open) => !open && closeModelDialog()}>
         {/*
           弹窗本身**不滚动**：标题与底部按钮固定，只有中间内容区内部滚动。
           高度用 max-h 封顶（桌面 85dvh），scroll 容器靠 flex-1 + min-h-0 收缩 ——

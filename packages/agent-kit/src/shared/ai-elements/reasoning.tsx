@@ -126,6 +126,8 @@ export const Reasoning = memo(
 );
 
 export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger> & {
+  /** 触发行左侧图标：思考用脑子，压缩摘要换一个（其余样式完全一致） */
+  icon?: ReactNode;
   getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
   /**
    * 折叠 + 流式时，紧跟在「正在思考…」后面那一行**实时预览**（已切好最后一行）。
@@ -310,6 +312,7 @@ export const ReasoningTrigger = memo(
   ({
     className,
     children,
+    icon,
     getThinkingMessage = defaultGetThinkingMessage,
     previewText,
     previewLineKey,
@@ -329,7 +332,7 @@ export const ReasoningTrigger = memo(
      */
     const content = children ?? (
       <>
-        <BrainIcon className="size-4 shrink-0" />
+        {icon ?? <BrainIcon className="size-4 shrink-0" />}
         {/* 预览在时标题不许被压缩（min-w-0 留给预览那一格，它自己横向滚动） */}
         <span className={cn("truncate", previewText != null && "shrink-0")}>
           {getThinkingMessage(isStreaming, duration)}

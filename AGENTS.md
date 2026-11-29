@@ -62,9 +62,9 @@ Fizz 是自托管的 AI Agent 工作台：**所有能力跑在一个 Node 进程
 - 悬空 tool-call 要补占位结果、孤儿 tool-result 要丢弃。
 - 后台任务的 `permissionMode` 必须是 `full`：`confirm` 档没有审批通道，会被按「拒绝」处理，任务「什么都没干也没报错」。
 - **改任何字段的默认值都要 `DATA_VERSION` +1 并在 `load()` 补迁移**：老数据文件里写着的是旧默认值，`normalize*` 只补缺失字段。
-- 上下文压缩只有一层（`context.ts` 的 `compactHistory`）；**不要加回 microcompact / 缓存 TTL 判断 / 按窗口比例提前压**——它们会改动请求前缀，上游前缀缓存一断就按全价重读整段历史。
 - **TPS 的分母只累计「有输出增量」的时间片**（`agent.ts` 的 `TurnGenClock`：相邻增量间隔 > 1s 算空窗，整段丢弃）：**不许改回「首字 → 结束」的墙钟**，多步工具轮里光工具耗时几十秒，速度会被压到个位数，跨轮次完全不可比。分子是上游上报的整轮 `outputTokens`（含思考与工具入参，拿不到更细的拆分）。
 - **单轮步数预算有三件配套，改一处要想到另外两处**：① 系统提示词里只放**常量**预算（`stepBudgetHint`，剩余步数绝不能进去，否则前缀缓存整段失效）；② 步骤边界往**消息尾部**注入「还剩几步」（`applyStepBudgetReminder`，按 `STEP_BUDGET_MARKER` 原地替换，不能按下标）；③ 最后一步 `toolChoice: 'none'` 钉成纯文本，别让用户只拿到一个「工具跑完没下文」的空回复。撞上限的那一轮 `finishReason` 仍是 `done`，另有 `stopReason: 'max-steps'`（挂在消息上、**不进模型上下文**），界面与通知都靠它。
+- **上下文压缩的切点落在安全边界，落盘锚点有两个**：切点只落在轮边界（用户消息）或步骤边界（assistant 消息之前），所以长任务自己占满窗口时也能压进当前这一轮；一轮里可以压多次（上一次压回触发线以下之后又涨上去才允许下一次）。摘要 part 上 `retainedFrom` 是整轮压缩的锚点，`compactedThrough` 是轮内压缩的锚点（覆盖到哪条 tool-call），重建在 `model-messages.ts` 的 `toModelMessageGroups`。**只改切分、不给落盘加锚点 = 刷新后压掉的过程被原样重建回来**。压缩进行中消息底部**不显示**「正在思考…」（`waiting-indicator.ts`），摘要请求一发出就先推一帧空的 `compaction-delta`（带 `before`）把摘要块立起来。
 
 ### 权限与审批
 

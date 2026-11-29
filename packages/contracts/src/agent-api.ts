@@ -33,7 +33,6 @@ import type {
   AiProviderKind,
   AiReasoningEffort,
   AskFollowupRequest,
-  ConversationContextSummary,
   FollowupAnswerItem,
   QueuedMessage,
   RemoteWorkspaceRef,
@@ -688,6 +687,8 @@ export const API_ROUTES = {
   upload: "/api/uploads",
   /** 发一轮对话，响应是 SSE 流 */
   chat: "/api/chat",
+  /** 手动压缩上下文（SSE，帧协议与 chat 相同）：POST /api/chat/compact */
+  chatCompact: "/api/chat/compact",
   /**
    * 中止一轮对话：POST /api/chat/abort
    *
@@ -749,16 +750,7 @@ export const API_ROUTES = {
    * 服务端解开 await，把答案作为工具结果回给模型，**同一个回合继续往下跑**。
    */
   chatFollowup: "/api/chat/followup",
-  /**
-   * 上下文压缩的手动触发与预算查询。
-   *
-   * - POST /api/chat/compress：body `{ conversationId }`。把会话历史（从已有检查点
-   *   之后算起）立即摘要成一段，落成新的摘要检查点 —— **不等超预算**，手动说了算。
-   *   仅内置 agent（内置）会话可用。响应带压缩统计。
-   * - GET /api/chat/context：返回 `{ budget }`（发往模型的历史 token 预算，前端
-   *   圆环的分母；预算解析与「该瘦身了」提示线同一处：显式参数 > 环境变量 > 默认 80k）。
-   */
-  chatCompress: "/api/chat/compress",
+  /** GET /api/chat/context：返回默认上下文窗口（模型没单独配窗口时前端圆环的分母）。 */
   chatContext: "/api/chat/context",
 
   // ---------- 定时任务 ----------
@@ -1765,7 +1757,7 @@ export function resolveToolCallConcurrency(override?: number): number {
  * 一轮对话里最多跑多少步的缺省值（1 步 = 一次模型请求 + 一轮工具执行）。
  *
  * 取 80：正常任务（读几个文件 → 改 → 验证）十几步就够，80 留了充足余量；
- * 而 500 是「几乎不设限」—— 一旦模型陷入反复重试，能在触发压缩之前就烧掉整个窗口
+ * 而 500 是「几乎不设限」—— 一旦模型陷入反复重试，就能把整个窗口烧掉
  * （每步都要重发全量上下文，第 N 步的成本是第 1 步的 N 倍）。
  *
  * 它是**缺省值**、不是硬上限：设置 → AI → 偏好里可以按自己的任务调（见 `resolveMaxSteps`）。
@@ -2002,34 +1994,6 @@ export interface AcpTranscriptResult {
   /** 缺省只用于兼容旧服务端；null 明确表示 messages 已包含全部完成轮次。 */
   run?: ChatRunSummary | null;
 }
-
-/**
- * POST /api/chat/compress（手动压缩）的响应。
- *
- * `ok: true` 时带落库的检查点（含统计，前端横幅 / popover 直接展示）；
- * `ok: false` = 没压缩也没改动（如对话不足两轮），`reason` 说明原因，可以直接给用户看。
- * 摘要请求失败走流里的 `error` 帧（HTTP 已经切到 SSE，改不了状态码）。
- */
-export interface ChatCompressResult {
-  ok: boolean;
-  reason?: string;
-  summary?: ConversationContextSummary;
-}
-
-/**
- * POST /api/chat/compress（手动压缩）的 SSE 帧。
- *
- * 与自动压缩共用同一组 `context-compaction-*` / `context-compressed` 事件 —— 手动压缩
- * 也要把摘要过程实时显示成同一个折叠块，而不是只转圈等一个最终结果。
- *
- * - `event`：压缩过程事件（只会有上面那三种上下文压缩事件）
- * - `result`：压缩结束的最终结果（成功 / 没有可压缩的部分）
- * - `error`：摘要失败等运行时错误；客户端按失败处理，不落检查点
- */
-export type ChatCompressFrame =
-  | { type: "event"; event: AgentStreamEvent }
-  | { type: "result"; result: ChatCompressResult }
-  | { type: "error"; message: string };
 
 /**
  * SSE 帧类型（`event:` 字段），data 统一是 `ChatStreamFrame`。

@@ -16,61 +16,61 @@ import type { AgentFsEntry } from '@fizz/contracts/agent-api'
 import type { Clipboard, MenuAction, NameDialogText } from '@fizz/agent-kit/features/files/files-panel-types'
 
 export function FilesPanelOverlays({
-  mobileMenuEntry,
-  menuActionsOf,
-  onCloseMobileMenu,
-  uploadConflict,
-  onCloseUploadConflict,
-  uploading,
-  onConfirmOverwrite,
-  deletingEntries,
-  onCloseDelete,
-  onConfirmDelete,
-  pastingDir,
-  clipboard,
-  parentDirOf,
-  onClosePaste,
-  onConfirmPaste,
-  nameDialogText,
-  nameInput,
-  onNameInputChange,
-  nameBusy,
-  onCloseNameDialog,
-  onConfirmName,
-  pendingReload,
-  onCloseReload,
-  onConfirmReload,
-  imageZoomSrc,
-  fileName,
-  onImageZoomOpenChange
+  mobileMenuEntry = null,
+  menuActionsOf = () => [],
+  onCloseMobileMenu = () => {},
+  uploadConflict = null,
+  onCloseUploadConflict = () => {},
+  uploading = [],
+  onConfirmOverwrite = () => {},
+  deletingEntries = [],
+  onCloseDelete = () => {},
+  onConfirmDelete = () => {},
+  pastingDir = null,
+  clipboard = null,
+  parentDirOf = () => '',
+  onClosePaste = () => {},
+  onConfirmPaste = () => {},
+  nameDialogText = null,
+  nameInput = '',
+  onNameInputChange = () => {},
+  nameBusy = false,
+  onCloseNameDialog = () => {},
+  onConfirmName = () => {},
+  pendingReload = null,
+  onCloseReload = () => {},
+  onConfirmReload = () => {},
+  imageZoomSrc = null,
+  fileName = null,
+  onImageZoomOpenChange = () => {}
 }: {
-  mobileMenuEntry: AgentFsEntry | null
-  menuActionsOf: (entry: AgentFsEntry) => MenuAction[]
-  onCloseMobileMenu: () => void
-  uploadConflict: { dir: string; files: File[] } | null
-  onCloseUploadConflict: () => void
-  uploading: File[]
-  onConfirmOverwrite: () => void
-  deletingEntries: AgentFsEntry[]
-  onCloseDelete: () => void
-  onConfirmDelete: () => void
-  pastingDir: string | null
-  clipboard: Clipboard | null
-  parentDirOf: (path: string) => string
-  onClosePaste: () => void
-  onConfirmPaste: () => void
-  nameDialogText: NameDialogText | null
-  nameInput: string
-  onNameInputChange: (value: string) => void
-  nameBusy: boolean
-  onCloseNameDialog: () => void
-  onConfirmName: () => void
-  pendingReload: string | null
-  onCloseReload: () => void
-  onConfirmReload: (path: string) => void
-  imageZoomSrc: string | null
-  fileName: string | null
-  onImageZoomOpenChange: (open: boolean) => void
+  mobileMenuEntry?: AgentFsEntry | null
+  menuActionsOf?: (entry: AgentFsEntry) => MenuAction[]
+  onCloseMobileMenu?: () => void
+  uploadConflict?: { dir: string; files: File[] } | null
+  onCloseUploadConflict?: () => void
+  uploading?: File[]
+  onConfirmOverwrite?: () => void
+  deletingEntries?: AgentFsEntry[]
+  onCloseDelete?: () => void
+  onConfirmDelete?: () => void
+  pastingDir?: string | null
+  clipboard?: Clipboard | null
+  parentDirOf?: (path: string) => string
+  onClosePaste?: () => void
+  onConfirmPaste?: () => void
+  nameDialogText?: NameDialogText | null
+  nameInput?: string
+  onNameInputChange?: (value: string) => void
+  nameBusy?: boolean
+  onCloseNameDialog?: () => void
+  onConfirmName?: () => void
+  pendingReload?: string | null
+  onCloseReload?: () => void
+  onConfirmReload?: (path: string) => void
+  imageZoomSrc?: string | null
+  fileName?: string | null
+  onImageZoomOpenChange?: (open: boolean) => void
 }) {
   const t = useT()
 

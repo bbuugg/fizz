@@ -59,7 +59,6 @@ async function post(url: string, body: object, res = response()): Promise<Respon
 const body = {
   protocolVersion: 1,
   runId: 'run-1',
-  conversationId: 'conversation-1',
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
   history: [],
@@ -103,7 +102,6 @@ describe('容器 Agent 装配', () => {
     })
     expect(options).not.toHaveProperty('setup')
     expect(options).not.toHaveProperty('workspace')
-    expect(options.conversationId).toBe(body.conversationId)
     if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
     const assembly = await options.assemble!({ workspace: options.scope.workspace })
     expect(assembly.instructions).toBe(body.systemPrompt)
@@ -159,16 +157,14 @@ describe('容器 Agent 装配', () => {
     expect(res.end).toHaveBeenCalledOnce()
   })
 
-  it('完整证据与请求历史分离，轮中检查点通过专用帧交回宿主', async () => {
+  it('完整证据与请求历史分离', async () => {
     const evidenceHistory = [{ id: 'old', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '原始验收条件' }] }]
     mocks.runAgent.mockImplementation(async (options) => {
       expect(options.history).toEqual([])
       expect(options.evidenceHistory).toEqual(evidenceHistory)
-      options.onMidTurnSummary?.({ text: '检查点', afterToolCallId: 'c1' })
       return { finishReason: 'done' }
     })
     const res = await post('/runs', { ...body, evidenceHistory })
-    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"type":"mid-turn-summary"'))
-    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"afterToolCallId":"c1"'))
+    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
   })
 })

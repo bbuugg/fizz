@@ -17,6 +17,17 @@ const imageEvent = {
 }
 
 describe('foldEventIntoParts：agent 回传图片', () => {
+  it.each([false, true])('重试 resume=%s 不丢失已经成功的压缩锚点', (resume) => {
+    const summary: AgentMessagePart = {
+      type: 'compaction-summary', text: '完整摘要', after: 10, retainedFrom: 'u2'
+    }
+    const tool: AgentMessagePart = {
+      type: 'tool-call', toolCallId: 't', toolName: 'read', input: {}, output: 'ok'
+    }
+    const parts: AgentMessagePart[] = [tool, summary, { type: 'text', text: '半截正文' }]
+    foldEventIntoParts(parts, { type: 'retry', attempt: 1, maxRetries: 1, message: 'network', resume })
+    expect(parts).toEqual(resume ? [tool, summary] : [summary])
+  })
   it('file-part 折成 file part（与用户附件同形）', () => {
     const parts: AgentMessagePart[] = []
     foldEventIntoParts(parts, imageEvent)

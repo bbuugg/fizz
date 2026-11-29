@@ -1,17 +1,17 @@
 /**
- * 「hover 整行才浮现」的两件套：行尾动作浮层（带渐变底）+ 名字跑马灯。
+ * 「hover 整行才浮现」的两件套：行尾动作浮层 + 名字跑马灯。
  *
  * 三个地方是同一套交互：git 面板的文件行（`ChangeRow`）、变更树的目录行（`GitChangeTree`）、
  * 标签条上的一颗标签（`PanelTab`，主区域 `PanelView` 与侧栏 `SidePanel` 共用）。原先各写
- * 一份字面量，于是同一件事漂成三种：目录行 / 文件行的浮层**没有底色**（hover 时图标直接
- * 压在文字尾巴上），标签那颗有渐变底、但圆角 / 让位宽度又各写各的。
+ * 一份字面量，于是同一件事漂成三种：命名 group、触摸端常显、跑马灯复位各写各的。
  *
- * ## 底色为什么必须是渐变的
+ * ## 渐变底是可选的，别默认加
  *
- * 名字用 `pe-*` 让出一段，但只有**被截断**时才让；没截断的短名字会紧贴着按钮，而按钮
- * 本身是透明的 —— 名字的最后一两个字就会从图标缝里透出来。渐变底右端不透明、往左渐隐，
- * 既盖住了尾巴，又不会在行尾切出一条硬边。取色用所在行的底色（git 行 / 标签都是
- * `bg-background` 上铺 `hover:bg-...`），所以 `from-background` 是默认值。
+ * 名字用 `pe-*` 让出一段，但不同行的让位时机不同：git 行是**hover 就一律让位**
+ * （`group-hover/row:pe-*`），此时浮层再自带底色，就会把行的 hover 底色（`hover:bg-foreground/10`）
+ * 在行尾盖掉一截，看着像灰底断了一块 —— 旧 `ChangeRow` 特意去掉底色正是为此。
+ * 真正需要遮住短名字尾巴的场景（`PanelTab` 只在截断时才让位）由调用方自己传
+ * `bg-gradient-to-l from-* from-70% to-transparent`，这里不替所有行做决定。
  *
  * ## group 必须是**命名** group
  *
@@ -38,8 +38,8 @@ const REVEAL: Record<'row' | 'tab', string> = {
 /**
  * 行尾动作浮层：绝对定位在行右缘，hover 所在行才浮现。
  *
- * `children` 里放按钮；`className` 用来覆盖底色（`from-*`）与内边距 —— `cn` 会按
- * tailwind-merge 把同组类名替换掉。
+ * `children` 里放按钮；`className` 用来按需补渐变底（`from-*`）与覆盖内边距 —— `cn`
+ * 会按 tailwind-merge 把同组类名替换掉。
  */
 export function RowHoverActions({
   group = 'row',
@@ -55,8 +55,6 @@ export function RowHoverActions({
     <div
       className={cn(
         'pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-4 pr-1.5',
-        // 不透明渐变底（右端实、往左渐隐）：名字的尾巴被它盖住，图标下永远是干净底色
-        'bg-gradient-to-l from-background from-70% to-transparent',
         'opacity-0 transition-opacity',
         REVEAL[group],
         '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',

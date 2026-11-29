@@ -43,6 +43,29 @@ export function isTerminalTabKey(key: string | null | undefined): boolean {
 }
 
 /**
+ * 文件 / diff 标签 key 前缀。
+ *
+ * ⚠️ **key 是身份不是地址**：用不透明 id（`file-N`/`diff-N`），路径存在登记表里。
+ * 用路径当 key 的话，重命名就要换 key → 组件重挂 → 未保存内容全丢（见 AGENTS.md 铁律）。
+ */
+const FILE_TAB_PREFIX = 'file:'
+const DIFF_TAB_PREFIX = 'diff:'
+
+export function fileTabKey(id: string): string { return `${FILE_TAB_PREFIX}${id}` }
+export function diffTabKey(id: string): string { return `${DIFF_TAB_PREFIX}${id}` }
+export function isFileTabKey(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.startsWith(FILE_TAB_PREFIX)
+}
+export function isDiffTabKey(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.startsWith(DIFF_TAB_PREFIX)
+}
+
+/** 文件 / diff 标签是「动态 key」：key 以 file:/diff: 开头 */
+export function isDocumentTabKey(key: string | null | undefined): boolean {
+  return isFileTabKey(key) || isDiffTabKey(key)
+}
+
+/**
  * 一条终端标签：每条规定一条 PTY。
  * 一个会话可以开多条 —— 「执行命令」类快捷操作每次都新开一条，顶栏「选择终端」选谁开谁。
  *
@@ -65,6 +88,36 @@ export interface TerminalTab {
   containerWorkspaceId?: string
   /** 容器内 shell（缺省 `/bin/bash`）；只有容器终端有意义 */
   containerShell?: string
+}
+
+/**
+ * 一颗文件 / diff 标签的现场。
+ *
+ * 由 `FilePanelTab` 统一文件与 diff 两类：文件内容走 `content/savedContent`，diff 走
+ * `diff` 子对象。两者共用同一条标签条与身份规则（不透明 id），但内容形态不同。
+ */
+export interface FilePanelTab {
+  /** 标签 id（`file-N`/`diff-N`，全局自增），拼进 key；重命名不改它 */
+  id: string
+  /** 工作区相对路径（重命名 / 删除按它寻址；同 path 复用标签） */
+  path: string
+  /** diff 标签的元信息；文件标签没有 */
+  diff?: {
+    staged: boolean
+    deleted: boolean
+    hunks: unknown[] | null
+    diffText: string | null
+    commit?: { hash: string; short: string; label: string }
+  }
+  /** 文件标签的编辑 / 预览状态；diff 标签不用 */
+  viewMode: 'preview' | 'edit'
+  content: string
+  savedContent: string
+  loading: boolean
+  saving: boolean
+  mediaUrl: string | null
+  mediaLoading: boolean
+  error: string | null
 }
 
 /** 一个会话各自的「面板现场」（若干终端 + 工作区文件 + 源代码管理）。 */
@@ -91,6 +144,13 @@ export type PanelSession = {
   /** 文件 / 源码管理是否已挂出（挂出 = 内容常驻） */
   filesMounted: boolean
   gitMounted: boolean
+  /**
+   * 打开的文件 / diff 标签（顺序 = 打开顺序；数组里有它就是「已挂出」）。
+   *
+   * 每个文件一颗平级 SidePanel 标签（仿终端的 `terminals`）。内容状态放在这里而非组件内，
+   * 因为重命名 / 删除 / 关闭守卫 / 树高亮都要按 path 从外部寻址。
+   */
+  fileTabs: FilePanelTab[]
   /** 浏览器画面面板是否已挂出（挂出 = 连接 screencast WS，常驻） */
   browserMounted: boolean
   /** 容器型项目的预览面板是否已挂出（挂出 = webview 常驻，切标签不重载页面） */
@@ -110,10 +170,11 @@ export type PanelSession = {
 /** 某个面板标签是否「已挂出」：终端看 terminals 列表，其余看各自的挂出标记 */
 export function isTabMounted(panel: PanelSession, key: PanelTabKey): boolean {
   if (isTerminalTabKey(key)) return panel.terminals.some((t) => terminalTabKey(t.id) === key)
+  if (isFileTabKey(key)) return panel.fileTabs.some((t) => fileTabKey(t.id) === key)
+  if (isDiffTabKey(key)) return panel.fileTabs.some((t) => diffTabKey(t.id) === key)
   if (key === 'browser') return panel.browserMounted
   if (key === 'preview') return panel.previewMounted
-  // 旧现场的 git 标签映射到同一颗 FilesPanel 标签；Git 视图仍要求 gitMounted。
-  if (key === 'files') return panel.filesMounted || panel.gitMounted
+  if (key === 'files') return panel.filesMounted
   if (key === 'git') return panel.gitMounted
   return false
 }
@@ -125,19 +186,18 @@ export function withMounted(panel: PanelSession, key: SideTabKey): PanelSession 
   if (key === 'files') {
     return panel.filesMounted ? panel : { ...panel, filesMounted: true }
   }
-  // Git 视图嵌在 FilesPanel 内：挂出 Git 时同时挂出稳定的 files 外壳。
-  return panel.filesMounted && panel.gitMounted
-    ? panel
-    : { ...panel, filesMounted: true, gitMounted: true }
+  // source 是外部自定义来源（流程节点容器）：没有独立 git 标签，git 仍嵌在文件面板里。
+  // 这里只认 files / git 两个 key，其余按 git 处理（与旧调用口径一致）。
+  return panel.gitMounted ? panel : { ...panel, gitMounted: true }
 }
 
 /** 摘掉 files / git / browser / preview（内容随之卸载） */
 export function withoutMounted(panel: PanelSession, key: SideTabKey): PanelSession {
   if (key === 'browser') return panel.browserMounted ? { ...panel, browserMounted: false } : panel
   if (key === 'preview') return panel.previewMounted ? { ...panel, previewMounted: false } : panel
-  // 统一面板关闭时两个兼容标记一起清理，避免留下另一种模式的孤儿状态。
-  if (!panel.filesMounted && !panel.gitMounted) return panel
-  return { ...panel, filesMounted: false, gitMounted: false }
+  if (key === 'files') return panel.filesMounted ? { ...panel, filesMounted: false } : panel
+  if (key === 'git') return panel.gitMounted ? { ...panel, gitMounted: false } : panel
+  return panel
 }
 
 /** 改「面板正在看哪个标签」，顺带记住刚离开的那个（收起后展开能回到它） */
@@ -152,9 +212,9 @@ export function withSideTab(panel: PanelSession, next: PanelTabKey | null): Pane
  * 这里只补一下 `tabOrder`；文件 / git 才需要 toggle 挂出标记。
  */
 export function focusTab(panel: PanelSession, key: PanelTabKey): PanelSession {
-  let next = isTerminalTabKey(key) ? panel : withMounted(panel, key as SideTabKey)
-  // files / git 是同一颗可见标签。sideTab 仍保留模式（files 或 git），tabOrder 则只记实际标签。
-  const orderKey = key === 'git' ? 'files' : key
+  // 终端 / 文件 / diff 标签在各自的数组里就已经是「已挂出」，这里只补 tabOrder
+  let next = isTerminalTabKey(key) || isDocumentTabKey(key) ? panel : withMounted(panel, key as SideTabKey)
+  const orderKey = key
   const tabOrder = normalizePanelTabOrder(next.tabOrder)
   if (!tabOrder.includes(orderKey)) tabOrder.push(orderKey)
   if (tabOrder.some((item, index) => item !== next.tabOrder[index]) || tabOrder.length !== next.tabOrder.length) {
@@ -163,36 +223,36 @@ export function focusTab(panel: PanelSession, key: PanelTabKey): PanelSession {
   return withSideTab(next, key)
 }
 
-/** 把旧版独立 Git 标签归一到稳定的 files 槽位，并保留它原先的位置。 */
+/** 去掉重复 key（files 与 git 现在是两颗独立标签，不再互相归一） */
 function normalizePanelTabOrder(keys: PanelTabKey[]): PanelTabKey[] {
-  const seen = new Set<string>()
-  const normalized: PanelTabKey[] = []
-  for (const key of keys) {
-    const canonical = key === 'git' ? 'files' : key
-    if (seen.has(canonical)) continue
-    seen.add(canonical)
-    normalized.push(canonical)
-  }
-  return normalized
+  return [...new Set(keys)]
 }
 
 /** 标签条的顺序：`tabOrder` 里记过的按记录排，没记到的按固定顺序补在后面 */
 export function orderTabs(panel: PanelSession, tabs: PanelTabKey[]): PanelTabKey[] {
   const order = normalizePanelTabOrder(panel.tabOrder)
   return [...tabs].sort((a, b) => {
-    const ia = order.indexOf(a === 'git' ? 'files' : a)
-    const ib = order.indexOf(b === 'git' ? 'files' : b)
+    const ia = order.indexOf(a)
+    const ib = order.indexOf(b)
     return (ia < 0 ? Number.MAX_SAFE_INTEGER : ia) - (ib < 0 ? Number.MAX_SAFE_INTEGER : ib)
   })
+}
+
+/** 从面板标签 key 取它指向的文件路径（不是文件标签返回 null） */
+export function pathOfDocumentTabKey(panel: PanelSession, key: PanelTabKey): string | null {
+  const tab = panel.fileTabs.find((t) => fileTabKey(t.id) === key || diffTabKey(t.id) === key)
+  return tab?.path ?? null
 }
 
 /** 现在还挂着的面板标签（按标签条顺序）—— 关标签 / 恢复现场时的兜底用 */
 export function aliveTabs(panel: PanelSession): PanelTabKey[] {
   return orderTabs(panel, [
     ...panel.terminals.map((t) => terminalTabKey(t.id)),
+    ...panel.fileTabs.map((t) => (t.diff ? diffTabKey(t.id) : fileTabKey(t.id))),
     ...(panel.browserMounted && panel.workspaceId ? ['browser'] : []),
     ...(panel.previewMounted && panel.workspaceId ? ['preview'] : []),
-    ...((panel.filesMounted || panel.gitMounted) && panel.workspaceId ? ['files'] : [])
+    ...(panel.filesMounted && panel.workspaceId ? ['files'] : []),
+    ...(panel.gitMounted && panel.workspaceId ? ['git'] : [])
   ])
 }
 
@@ -208,9 +268,12 @@ export const DRAFT_PANEL_SCOPE = 'draft'
 /**
  * 把现场的**归属**换到另一个工作区（「新对话」页换了目标工作区时用）。
  *
- * 只改 `workspaceId` / `cwd`，**不动现场内容**：每条终端自己记着建标签时定下的
- * `TerminalTab.cwd`，已经在跑的那条不该因为换了个项目就被重开；文件 / git 面板读的是
- * 归属，换完自然跟着走。终端各自的进程表 / 就绪桥也按终端 id 索引，不受影响。
+ * 只改 `workspaceId` / `cwd`，**终端照旧**：每条终端自己记着建标签时定下的
+ * `TerminalTab.cwd`，已经在跑的那条不该因为换了个项目就被重开；终端各自的进程表 / 就绪桥
+ * 也按终端 id 索引，不受影响。
+ *
+ * **文件标签必须清掉**：它们指向旧工作区的相对路径，留着会按新工作区读出错的文件。
+ * 同时从 `tabOrder` 摘掉它们的 key，正看着文件标签时切回文件树（或最后一个还挂着的标签）。
  */
 export function retargetPanelWorkspace(
   panel: PanelSession,
@@ -218,7 +281,15 @@ export function retargetPanelWorkspace(
   cwd: string | null
 ): PanelSession {
   if (panel.workspaceId === workspaceId && panel.cwd === cwd) return panel
-  return { ...panel, workspaceId, cwd }
+  if (panel.fileTabs.length === 0) return { ...panel, workspaceId, cwd }
+  const dropped = { ...panel, workspaceId, cwd, fileTabs: [] as FilePanelTab[] }
+  const tabOrder = dropped.tabOrder.filter((k) => !isDocumentTabKey(k))
+  let next: PanelSession = { ...dropped, tabOrder }
+  if (panel.sideTab && isDocumentTabKey(panel.sideTab)) {
+    const alive = aliveTabs(next)
+    next = withSideTab(next, alive[alive.length - 1] ?? null)
+  }
+  return next
 }
 
 /**

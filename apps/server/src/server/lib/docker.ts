@@ -23,7 +23,7 @@
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import Docker from 'dockerode'
 import {
   DEFAULT_DOCKER_CONNECTION_SETTINGS,
@@ -250,10 +250,28 @@ export function fallbackDockerSockets(
   if (platform === 'win32') return WINDOWS_PIPE_CANDIDATES.slice(1)
   if (platform !== 'linux') return []
   const runtime = env.XDG_RUNTIME_DIR
+  // 用 posix.join 而不是宿主 join：platform 是入参，结果必须与宿主系统无关，
+  // 否则 Windows 上跑 Linux 用例（或单测）会拿到反斜杠路径，探不到任何 socket。
   return [
-    join(home, '.docker', 'desktop', 'docker.sock'),
-    ...(runtime ? [join(runtime, 'docker.sock')] : [])
+    posix.join(home, '.docker', 'desktop', 'docker.sock'),
+    ...(runtime ? [posix.join(runtime, 'docker.sock')] : [])
   ]
+}
+
+/**
+ * 探测某个候选前要不要跳过（避免 `version()` 对不存在的路径产出一条 ENOENT 日志）。
+ *
+ * ⚠️ Windows 命名管道（`//./pipe/...`）不是文件系统路径：`fs.existsSync` 即使管道存在
+ * 也可能返回 false，拿它当门禁会把唯一可用的兜底管道永远跳过。管道一律交给
+ * `version()` 自己试 —— 连不上会被 catch 掉，代价只是一条日志。
+ *
+ * 第二个参数是为了单测注入（ESM 命名导入没法 spy），生产走默认的 `existsSync`。
+ */
+export function shouldSkipSocketProbe(
+  socketPath: string,
+  exists: (path: string) => boolean = existsSync
+): boolean {
+  return !socketPath.startsWith('//./pipe/') && !exists(socketPath)
 }
 
 /**
@@ -268,8 +286,7 @@ async function probeFallbackSockets(): Promise<string | null> {
   // 否则设置页会显示「连的是 A」、实际却连到了 B
   if (connectionSettings.mode !== 'auto') return null
   for (const socketPath of fallbackDockerSockets()) {
-    // 不存在的路径直接跳过：`new Docker()` 是惰性的，但 version() 会产出一条 ENOENT 日志
-    if (!existsSync(socketPath)) continue
+    if (shouldSkipSocketProbe(socketPath)) continue
     const candidate = new Docker({ socketPath })
     try {
       const info = await candidate.version()

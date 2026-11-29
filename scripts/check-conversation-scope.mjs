@@ -32,11 +32,9 @@
  *
  * 另外挡两记回退（都是同一类 bug 的变种）：
  *
- * - `agent-store.ts`（全局 slice）里不许再声明 `contextNotice` / `contextCompressing` /
- *   `compressContextNow`，也不许把 `chatTarget` / `reasoningEffort` / `mcpServerIds` /
+ * - `agent-store.ts`（全局 slice）里不许把 `chatTarget` / `reasoningEffort` / `mcpServerIds` /
  *   `browserSettings` / `draftSettings` 搬回去 —— 它们要么是**某一条会话**的属性，
- *   要么是**草稿页**那一份，放回全局就是分屏串台（见 `slices/conversation/actions/
- *   context.ts`、`actions/targets.ts`）；
+ *   要么是**草稿页**那一份，放回全局就是分屏串台（见 `slices/conversation/actions/targets.ts`）；
  * - 视图层（hooks / features）不许直接碰 `draftSettings`：真源在会话清单项上，读它得走
  *   `scopedSettingsOf(conversationId)`。
  *
@@ -83,9 +81,6 @@ const READS_FOCUS = /\b(?:get\(\)|state)\.activeConversationId\b/
 
 /** 全局 slice 里不许再出现的字段：它们是每会话的（搬回来 = 分屏串台） */
 const GLOBAL_BANNED = [
-  ['contextNotice', '上下文压缩提示是每会话的：slices/conversation/actions/context.ts'],
-  ['contextCompressing', '压缩进行中是每会话的：slices/conversation/actions/context.ts'],
-  ['compressContextNow', '压缩动作要带会话：slices/conversation/actions/context.ts'],
   [
     'chatTarget',
     '会话的模型在清单项上、草稿在 draftSettings 里：slices/conversation/actions/targets.ts',

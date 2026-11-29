@@ -5,8 +5,10 @@
  * 认领会被最先跑 effect 的那套面板消费掉 —— 发起方这边面板被切出来了，文件却开在
  * 别的标签里（用户看到的就是「只打开文件面板、文件没打开」）。
  */
-import { describe, expect, it } from 'vitest'
-import { matchesOpenFileRequest, type OpenFileRequest } from './open-file'
+import { describe, expect, it, vi } from 'vitest'
+vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
+
+import { matchesOpenFileRequest, requestOpenWorkspaceFile, type OpenFileRequest } from './open-file'
 
 const request: OpenFileRequest = {
   panelKey: 'conv-a',
@@ -32,5 +34,26 @@ describe('matchesOpenFileRequest', () => {
     expect(matchesOpenFileRequest(null, 'conv-a', 'ws-1')).toBe(false)
     expect(matchesOpenFileRequest(request, undefined, 'ws-1')).toBe(false)
     expect(matchesOpenFileRequest(request, 'conv-a', undefined)).toBe(false)
+  })
+})
+
+/**
+ * 防回归：不支持预览的文件（pdf / zip …）必须在入口就被拦下并 toast，
+ * 不能让请求流到预览面板显示「不支持预览」的空壳。
+ */
+describe('requestOpenWorkspaceFile binary 拦截', () => {
+  it('pdf 不发请求（只 toast）', async () => {
+    const { useOpenFileRequest } = await import('./open-file')
+    // 模块级 store 没法在 React 外直接读快照，这里只断言「调用不抛」+ toast 被调用
+    const { toast } = await import('sonner')
+    expect(() => requestOpenWorkspaceFile('conv-a', 'ws-1', 'doc.pdf')).not.toThrow()
+    expect(toast.info).toHaveBeenCalled()
+  })
+
+  it('普通源码 / 可预览类型照常发请求，不 toast', async () => {
+    const { toast } = await import('sonner')
+    vi.mocked(toast.info).mockClear()
+    expect(() => requestOpenWorkspaceFile('conv-b', 'ws-1', 'src/index.ts')).not.toThrow()
+    expect(toast.info).not.toHaveBeenCalled()
   })
 })

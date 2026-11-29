@@ -11,9 +11,11 @@
  *   与派活工具（image_reader 收图片，一个工具都不带）。
  */
 export * from './agent'
+export * from './resolve-model'
 export * from './prompt'
 export * from './plugins'
 export * from './project-doc'
 export * from './models-probe'
 export * from './context'
+export * from './compaction'
 export * from './subagents'

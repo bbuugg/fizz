@@ -102,6 +102,13 @@ export interface PanelTabProps extends ComponentProps<'div'> {
    * （见文件头「宽度必须稳定」）。
    */
   status?: TabStatus
+  /**
+   * 未保存标记：图标**左上角**的黄色小点（绝对定位、不参与布局）。
+   *
+   * 与 `status`（右上角、语义色）分开：文件标签「改了没保存」是独立维度，且必须在
+   * 左上角 —— 右上角常被终端状态点占着，两颗点挤一处分不清。
+   */
+  dirty?: boolean
   /** 点标签：切过去 */
   onActivate: () => void
   /** 关闭这一颗；不传则不渲染关闭 × */
@@ -149,6 +156,7 @@ export function PanelTab({
   title,
   icon,
   status,
+  dirty,
   onActivate,
   onClose,
   actions,
@@ -299,6 +307,15 @@ export function PanelTab({
           */}
           <span className="relative inline-flex shrink-0 items-center justify-center [&>svg]:size-3.5">
             {icon}
+            {/* 未保存：图标左上角黄点，绝对定位不占位（与右上角 status 点错开） */}
+            {dirty && (
+              <span
+                className="absolute -left-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500"
+                title="未保存"
+                aria-label="未保存"
+                role="img"
+              />
+            )}
             {/*
               6px（`size-1.5`）的小点，压在图标右上角，半颗盖在图标上。尺寸刻意不跟着图标
               缩放：再小就在 1x 屏上糊成一粒灰，再大就把图标盖住了。
@@ -356,6 +373,9 @@ export function PanelTab({
           className={cn(
             // 标签的浮层比列表行更贴边（整颗标签就是一颗圆角块）
             'px-1',
+            // 渐变底由本处提供（RowHoverActions 默认不加，以免盖住列表行的 hover 底色）：
+            // 默认取标签条底色，下面再按选中 / hover 覆盖。
+            'bg-gradient-to-l from-background from-70% to-transparent',
             // ⚠️ 这层浮层的圆角必须与标签根**同值**：它是整高矩形，右缘与标签右缘重合；
             // 不跟着走的话它会把标签右上 / 右下那两道圆角盖成直角 —— 表现为「hover 一出现
             // 关闭 ×，标签就没圆角了」（用户报的 bug）。方形变体（`variant='tab'`）下

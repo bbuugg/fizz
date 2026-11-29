@@ -26,7 +26,7 @@ import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'
 import type { NewInWorkspaceKind } from '@fizz/agent-kit/shared/lib/new-in-workspace'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
-import type { PanelSession, PanelTabKey, SideTabKey } from '@fizz/agent-kit/shared/lib/panel-session'
+import type { FilePanelTab, PanelSession, PanelTabKey, SideTabKey } from '@fizz/agent-kit/shared/lib/panel-session'
 
 /**
  * 「新建弹窗」的目标种类 —— 直接复用侧栏的 `NewInWorkspaceKind`：
@@ -163,6 +163,22 @@ export interface AppContextValue {
   ) => string | null
   /** 指定标签的顶栏「终端」主按钮语义 */
   toggleTerminalPanelOf: (key: string) => void
+  /** 打开一个文件标签（同 path 复用、只激活不重读）；返回标签 key */
+  openFileTabOf: (key: string, path: string) => string | null
+  /** 打开一个 git diff 标签（工作区 / 暂存） */
+  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean) => string | null
+  /** 打开一个历史提交的 diff 标签（只读快照） */
+  openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]) => string | null
+  /** 就地改一颗文件标签的内容 / 视图状态 */
+  patchFileTabOf: (key: string, tabKey: string, patch: Partial<FilePanelTab>) => void
+  /** 裸关一颗文件标签（程序性动作，不弹确认） */
+  closeFileTabOf: (key: string, tabKey: string) => void
+  /** 用户主动关一颗文件标签（先过关闭守卫，脏文件确认） */
+  requestCloseFileTabOf: (key: string, tabKey: string) => Promise<void>
+  /** 重命名 / 移动后同步所有匹配路径的标签 */
+  remapFileTabsOf: (key: string, from: string, to: string) => void
+  /** 删除文件后关掉指向被删路径的标签 */
+  closeFilesOf: (key: string, paths: string[]) => void
   /** 「执行命令」类快捷操作：**每次都新开一条终端**跑（不占用已有的终端） */
   runQuickCommand: (command: string) => Promise<void>
   /** 工作区快捷功能（.fizz/workspace.json） */

@@ -65,8 +65,6 @@ import type {
   AgentWorkspace,
   AssistantSendInput,
   ChatActiveResult,
-  ChatCompressFrame,
-  ChatCompressResult,
   ChatRequest,
   DetectedAcpAgent,
   ChatStreamFrame,
@@ -2468,51 +2466,12 @@ export function createApi(
       }),
 
     /**
-     * **兜底**上下文窗口（模型自己没配窗口时圆环的分母）：与自动压缩的兜底同一处解析
-     * （环境变量 `FIZZ_CONTEXT_BUDGET` > 默认 200k）。模型配了窗口的不走这里 ——
-     * 前端直接从 `ModelView.models` 里对应条目的 `contextWindow` 查（见 contracts 的 `resolveContextWindow`）。
+     * **兜底**上下文窗口（模型自己没配窗口时圆环的分母）。
+     * 模型配了窗口的不走这里 —— 前端直接从 `ModelView.models` 里对应条目的
+     * `contextWindow` 查（见 contracts 的 `resolveContextWindow`）。
      */
     defaultContextWindow: () =>
       request<{ defaultContextWindow: number }>(API_ROUTES.chatContext),
-
-    /**
-     * 手动触发上下文压缩（落摘要检查点，原始消息不动）。
-     *
-     * 走 SSE：压缩过程与自动压缩共用同一组 `context-compaction-*` 事件，界面显示同一个
-     * 流式折叠块。返回值仍是最终结果；`ok: false` = 没压缩也没改动（如不足两轮），
-     * `reason` 可直接展示。摘要失败抛 ApiError（从流里的 `error` 帧转来）。
-     */
-    async compressContext(
-      conversationId: string,
-      onEvent?: (event: AgentStreamEvent) => void,
-    ): Promise<ChatCompressResult> {
-      const res = await fetchImpl(endpoint(API_ROUTES.chatCompress), {
-        method: "POST",
-        headers: {
-          ...authHeaders(),
-          "content-type": "application/json",
-          accept: "text/event-stream",
-        },
-        body: JSON.stringify({ conversationId }),
-      });
-      if (!res.ok) {
-        if (res.status === 401) fireUnauthorized();
-        throw await toError(res);
-      }
-      // 老服务端不认识 Accept，仍回 JSON：直接吃下来，别把「没有 SSE 帧」当失败
-      if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
-        return (await res.json()) as ChatCompressResult;
-      }
-      let result: ChatCompressResult | null = null;
-      let failure: string | null = null;
-      await readSseFrames<ChatCompressFrame>(res, (frame) => {
-        if (frame.type === "event") onEvent?.(frame.event);
-        else if (frame.type === "result") result = frame.result;
-        else failure = frame.message;
-      });
-      if (failure) throw new ApiError(failure);
-      return result ?? { ok: false, reason: "压缩未返回结果" };
-    },
 
     /**
      * 答复一次命令执行审批（confirm 模式）。
@@ -2575,6 +2534,33 @@ export function createApi(
         onFrame(frame);
       });
       return requestId;
+    },
+
+    /**
+     * 手动压缩上下文：与 streamChat 同一套帧协议（compaction-delta / compaction-end），
+     * 但服务端不跑 agent、不注册 run —— 断线即停。
+     */
+    async streamCompact(
+      conversationId: string,
+      assistantMessageId: string | undefined,
+      onFrame: (frame: ChatStreamFrame) => void,
+      signal?: AbortSignal,
+    ): Promise<void> {
+      const res = await fetchImpl(endpoint(API_ROUTES.chatCompact), {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body: JSON.stringify({ conversationId, assistantMessageId }),
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok) {
+        if (res.status === 401) fireUnauthorized();
+        throw await toError(res);
+      }
+      await readSseFrames<ChatStreamFrame>(res, onFrame);
     },
 
     /** 查某会话有没有正在跑的对话（`run: null` = 没在跑）；助手会话（asst- 前缀）同样适用 */

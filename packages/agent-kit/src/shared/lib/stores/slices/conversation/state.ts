@@ -24,11 +24,11 @@ export function isSteerAssistant(m: AgentChatMessage, assistantId: string): bool
 
 export const emptySlice = (): ConvSlice => ({
   messages: [],
-  compaction: null,
   streaming: false,
   preparingSend: false,
   replaying: false,
   request: null,
+  lastFinishedRequestId: null,
   pendingConfirms: [],
   followupRequests: {},
   queuedMessages: [],
@@ -42,8 +42,6 @@ export const emptySlice = (): ConvSlice => ({
   pendingSteers: [],
   retryNotice: null,
   reconnectNotice: null,
-  contextNotice: null,
-  contextCompressing: false,
   droppedRound: null,
   loadGen: 0,
   scrollResetSeq: 0,
