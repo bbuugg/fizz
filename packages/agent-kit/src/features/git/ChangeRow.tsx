@@ -10,6 +10,7 @@ import { FileText, Loader2, Minus, Plus, RotateCcw } from 'lucide-react'
 import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
+import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import {
   captureFileRowScroll,
   restoreFileRowScroll,
@@ -101,7 +102,7 @@ export function ChangeRow({
       {/*
         行内缩进只作用于文件按钮；右侧暂存 / 回退操作始终固定在行尾，不随目录层级移动。
       */}
-      <div
+      <HoverRevealRow
         className={cn(
           // 与「文件」页文件树的行（`FileTreeRow` 的 `TreeRow`）同一套骨架与色板：
           // 同字号 / 同内外边距 / 无圆角、hover 与选中都用同一档前景色叠加。
@@ -109,12 +110,59 @@ export function ChangeRow({
           // 高度固定成 `h-7`（= 文件行的 `py-1` + `text-sm` 行高 = 1.75rem）而不是用 `py-1`：
           // 行尾那几颗 `size-6` 的操作按钮是 1.5rem，撑出来会比文件行高 4px —— 两个页签
           // 来回切时一眼就看得出「git 的行更高」。
-          //
-          // `relative` 是行尾动作浮层的定位基准（见下面那层 `absolute` 容器）。
-          'group/row relative flex h-7 items-center gap-1.5 pr-2 text-sm',
+          'flex h-7 items-center gap-1.5 pr-2 text-sm',
           open ? 'bg-primary/15 text-foreground' : 'text-foreground',
           'hover:bg-foreground/10'
         )}
+        actions={
+          <>
+            {onOpenFile && (
+              <IconTip label={openFileLabel ?? t('在文件面板中打开 {path}', { path: change.path })}>
+                <Button
+                  variant="ghost"
+                  className="size-6! shrink-0 p-0! text-muted-foreground"
+                  aria-label={openFileLabel ?? t('在文件面板中打开 {path}', { path: change.path })}
+                  onClick={onOpenFile}
+                >
+                  <FileText className="size-3.5" />
+                </Button>
+              </IconTip>
+            )}
+            <IconTip label={stageLabel}>
+              <Button
+                variant="ghost"
+                className="size-6! shrink-0 p-0!"
+                aria-label={stageLabel}
+                disabled={busy !== null}
+                onClick={onToggleStage}
+              >
+                {busy === 'stage' ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : staged ? (
+                  <Minus className="size-3.5" />
+                ) : (
+                  <Plus className="size-3.5" />
+                )}
+              </Button>
+            </IconTip>
+            {/* 回退（丢掉这个文件的未提交改动）：破坏性，点它只弹确认框，真正动手在确认之后 */}
+            <IconTip label={rollbackLabel}>
+              <Button
+                variant="ghost"
+                className="size-6! shrink-0 p-0! text-muted-foreground hover:text-destructive"
+                aria-label={rollbackLabel}
+                disabled={busy !== null}
+                onClick={onRollback}
+              >
+                {busy === 'rollback' ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="size-3.5" />
+                )}
+              </Button>
+            </IconTip>
+          </>
+        }
       >
         <button
           type="button"
@@ -133,11 +181,12 @@ export function ChangeRow({
           >
             {letter}
           </span>
-          {/* 平时路径吃满整行；hover 整行时才让出浮层那一段 */}
+          {/* 平时路径吃满整行；hover 整行时才让出浮层那一段，浮层的渐变底会盖住文字尾巴 */}
           <span
+            data-name-text
             className={cn(
               'min-w-0 flex-1 truncate text-sm transition-[padding]',
-              // 让位宽度与下面的浮层一一对应：3 颗按钮（24px × 3 + gap-0.5）或 2 颗
+              // 让位宽度与浮层一一对应：3 颗按钮（24px × 3 + gap-0.5）或 2 颗
               onOpenFile
                 ? 'group-hover/row:pe-24 [@media(hover:none)]:pe-24'
                 : 'group-hover/row:pe-18 [@media(hover:none)]:pe-18'
@@ -156,71 +205,7 @@ export function ChangeRow({
             )}
           </span>
         </button>
-        {/*
-          行尾动作：**绝对定位**在行右缘、hover 整行才浮现（与侧栏会话行同一套）。
-
-          这几颗按钮此前留在 flex 流里，即使 `opacity-0` 也照样各占 24px —— 路径被三个
-          图标位提前截断，hover 才出现的按钮却全程在吃宽度。改成浮层后平时路径吃满整行，
-          hover 时靠名字的 `pe-*` 让位；浮层自带从面板底色渐隐过去，文字不会硬贴在按钮下。
-        */}
-        <div
-          className={cn(
-            // 浮层自身**不带底色**：名字已经用 `pe-*` 让位，不需要渐隐遮字；
-            // 带 `from-background` 的渐隐底会在 hover 时把行尾盖成面板底色（灰底断开一截）
-            'pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-4 pr-1.5',
-            'opacity-0 transition-opacity',
-            'group-hover/row:pointer-events-auto group-hover/row:opacity-100',
-            // 触摸设备没有 hover 态，按钮常显（判的是能力而不是视口宽度）
-            '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
-          )}
-        >
-          {onOpenFile && (
-            <IconTip label={openFileLabel ?? t('在文件面板中打开 {path}', { path: change.path })}>
-              <Button
-                variant="ghost"
-                className="size-6! shrink-0 p-0! text-muted-foreground"
-                aria-label={openFileLabel ?? t('在文件面板中打开 {path}', { path: change.path })}
-                onClick={onOpenFile}
-              >
-                <FileText className="size-3.5" />
-              </Button>
-            </IconTip>
-          )}
-          <IconTip label={stageLabel}>
-            <Button
-              variant="ghost"
-              className="size-6! shrink-0 p-0!"
-              aria-label={stageLabel}
-              disabled={busy !== null}
-              onClick={onToggleStage}
-            >
-              {busy === 'stage' ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : staged ? (
-                <Minus className="size-3.5" />
-              ) : (
-                <Plus className="size-3.5" />
-              )}
-            </Button>
-          </IconTip>
-          {/* 回退（丢掉这个文件的未提交改动）：破坏性，点它只弹确认框，真正动手在确认之后 */}
-          <IconTip label={rollbackLabel}>
-            <Button
-              variant="ghost"
-              className="size-6! shrink-0 p-0! text-muted-foreground hover:text-destructive"
-              aria-label={rollbackLabel}
-              disabled={busy !== null}
-              onClick={onRollback}
-            >
-              {busy === 'rollback' ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="size-3.5" />
-              )}
-            </Button>
-          </IconTip>
-        </div>
-      </div>
+      </HoverRevealRow>
       {open && children}
     </div>
   )

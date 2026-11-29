@@ -12,6 +12,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
 import type { GitChange } from '@fizz/git'
+import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import {
   buildChangeTree,
   changeTreeIndent,
@@ -38,9 +39,12 @@ function renderNodes<T extends TreePathItem>(
         {/*
           目录行与文件行同一套骨架：整行一个 flex，左边是可截断的「折叠 + 名字」，右边是操作按钮。
           缩进放在左侧按钮上而不是整行上 —— 否则层级一深，右侧按钮也会跟着往右跑，不再固定。
-          `relative` 是行尾动作浮层的定位基准（与 `ChangeRow` 同一套，见下面的 `absolute` 容器）。
+          行尾浮层的定位 / 渐变底 / hover 显形都在 `HoverRevealRow`（与 `ChangeRow` 同一套）。
         */}
-        <div className="group/row relative flex h-7 items-center gap-1.5 pr-2 text-sm text-foreground hover:bg-foreground/10">
+        <HoverRevealRow
+          className="flex h-7 items-center gap-1.5 pr-2 text-sm text-foreground hover:bg-foreground/10"
+          actions={renderDirActions ? renderDirActions(node) : undefined}
+        >
           <button
             type="button"
             aria-expanded={!isCollapsed}
@@ -56,16 +60,14 @@ function renderNodes<T extends TreePathItem>(
             )}
             <Folder className="size-4 shrink-0 text-primary/80" />
             {/* 平时目录名吃满整行；hover 整行时才让出浮层那一段（两颗按钮） */}
-            <span className="min-w-0 flex-1 truncate transition-[padding] group-hover/row:pe-18 [@media(hover:none)]:pe-18">
+            <span
+              data-name-text
+              className="min-w-0 flex-1 truncate transition-[padding] group-hover/row:pe-18 [@media(hover:none)]:pe-18"
+            >
               {node.name}
             </span>
           </button>
-          {renderDirActions && (
-            <div className="pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-4 pr-1.5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-              {renderDirActions(node)}
-            </div>
-          )}
-        </div>
+        </HoverRevealRow>
         {/* 折叠时连子树一起不渲染：省掉几十个节点的 DOM，也免得里面的 diff 偷偷展开着 */}
         {!isCollapsed &&
           renderNodes(node.children, collapsed, onToggleDir, renderFile, renderDirActions)}
