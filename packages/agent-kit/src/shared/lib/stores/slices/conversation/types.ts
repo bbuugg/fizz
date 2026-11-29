@@ -227,6 +227,14 @@ export interface DraftAcpState {
   mode: string | null;
   /** 用户选中的思考档；null = 跟随 agent 默认 */
   thought: string | null;
+  /**
+   * 用户选中的「权限答复」档（`null` = 缺省 `confirm`，逐次询问）。
+   *
+   * 它不像模式 / 思考档那样要等探测：会话上那份 `acpPermissionMode` 存的是我们自己的
+   * 策略，agent 一发问就用得到。草稿页也必须能选 —— 否则用户在「开始新对话」页选了
+   * ACP agent，权限 pill 要等发出第一条消息（建出会话）才出现。建会话时随创建请求下发。
+   */
+  permissionMode: AcpPermissionMode | null;
 }
 
 export interface ConversationSlice {
@@ -356,6 +364,8 @@ export interface ConversationSlice {
   setDraftAcpMode: (modeId: string | null) => void;
   /** 新任务页选思考档（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
   setDraftAcpThought: (value: string | null) => void;
+  /** 新任务页选权限答复档（null = 逐次询问）；没有 draftAcp 时忽略 */
+  setDraftAcpPermissionMode: (mode: AcpPermissionMode | null) => void;
   /** 清掉草稿态（切回内置 agent / 建完会话后调） */
   clearDraftAcp: () => void;
   /**

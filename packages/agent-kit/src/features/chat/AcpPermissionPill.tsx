@@ -34,19 +34,33 @@ const ACP_PERMISSION_HINTS = {
  * **本轮后续**的权限请求就不再弹卡（已经挂起等答复的那一张除外）。
  * ⚠️ ACP 没有运行时可设的「权限等级」：agent 自己配成 `deny` 时它根本不发请求，放宽无从谈起
  * —— `allow` 只是把它的 **ask** 变成放行。
+ *
+ * **草稿页（「开始新对话」，还没有会话）同样常驻**：选中 ACP agent 就要能选这一档。
+ * 以前只认会话，于是每开一个新 ACP 会话都得先发出第一条消息、等会话建出来，这颗 pill
+ * 才冒出来 —— 第一轮只能在缺省档下跑。草稿的选择记在 `draftAcp.permissionMode` 上，
+ * 建会话时随创建请求一起落库（见 `newConversation`），所以第一轮就按用户选的档走。
  */
 export function AcpPermissionPill({ app }: { app: AgentApp }) {
   const t = useT();
   const conversation = app.conversations.find(
     (c) => c.id === app.activeConversationId,
   );
-  if (!conversation || conversation.backend !== "acp") return null;
-  const mode: "confirm" | "allow" =
-    conversation.acpPermissionMode === "allow" ? "allow" : "confirm";
+  /** 草稿页（还没有会话）：选中 ACP agent 时照样要能选，值只在 `draftAcp` 上 */
+  const isDraft = !conversation && app.chatTarget?.backend === "acp";
+  if (conversation?.backend !== "acp" && !isDraft) return null;
+  const draft = isDraft ? app.draftAcp : null;
+  const chosen = conversation ? conversation.acpPermissionMode : draft?.permissionMode;
+  const mode: "confirm" | "allow" = chosen === "allow" ? "allow" : "confirm";
+  const onValueChange = (value: string): void => {
+    const next: "confirm" | "allow" = value === "allow" ? "allow" : "confirm";
+    // 已有会话：立刻落盘并回写清单；草稿页：先记下，建会话时下发
+    if (conversation) app.setAcpPermissionMode(next);
+    else app.setDraftAcpPermissionMode(next);
+  };
   return (
     <Select
       value={mode}
-      onValueChange={(v) => app.setAcpPermissionMode(v as "confirm" | "allow")}
+      onValueChange={onValueChange}
     >
       <SelectTrigger
         className={CHAT_ICON_PILL}

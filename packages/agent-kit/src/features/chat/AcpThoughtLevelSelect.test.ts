@@ -69,7 +69,7 @@ describe('ACP 思考档：一排可点的档位', () => {
     const state = app({
       activeConversationId: null, conversations: [],
       chatTarget: { backend: 'acp', configId: 'agent', modelId: 'model' },
-      draftAcp: { agentId: 'agent', modelId: 'model', loading: false, error: null, modes: null, mode: null, thoughtLevel: thought, thought: 'vendor:fast' },
+      draftAcp: { agentId: 'agent', modelId: 'model', loading: false, error: null, modes: null, mode: null, thoughtLevel: thought, thought: 'vendor:fast', permissionMode: null },
     })
     render(state)
     click(0)
@@ -101,7 +101,7 @@ describe('ACP 思考档：一排可点的档位', () => {
     const state = app({
       activeConversationId: null, conversations: [],
       chatTarget: { backend: 'acp', configId: 'agent', modelId: 'new-model' },
-      draftAcp: { agentId: 'agent', modelId: 'old-model', loading: false, error: null, modes: null, mode: null, thoughtLevel: thought, thought: null },
+      draftAcp: { agentId: 'agent', modelId: 'old-model', loading: false, error: null, modes: null, mode: null, thoughtLevel: thought, thought: null, permissionMode: null },
     })
     expect(render(state)).toBe('')
   })

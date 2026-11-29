@@ -241,6 +241,8 @@ export function createConversationCore(deps: ConvDeps) {
       thoughtLevel: sameAgent ? current.thoughtLevel : null,
       mode: sameAgent ? current.mode : null,
       thought: sameAgent ? current.thought : null,
+      // 权限答复档与模式 / 思考档同属「同一个 agent 的草稿选择」：换模型重探仍保留
+      permissionMode: sameAgent ? current.permissionMode : null,
     };
     /** 只写仍在看这个 agent + 模型的草稿；迟到的旧响应不能覆盖新选择。 */
     const fill = (probe: AcpProbeResult): void => {

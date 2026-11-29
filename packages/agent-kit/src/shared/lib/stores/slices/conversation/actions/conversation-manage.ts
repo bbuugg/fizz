@@ -109,6 +109,18 @@ export function createConversationManageActions(
         const mcpServerIds = target?.mcpServerIds ?? draftSettings.mcpServerIds;
         const browserSettings = draftSettings.browserSettings;
         const reasoningEffort = draftSettings.reasoningEffort;
+        /**
+         * 新任务页选好的「权限答复」档：**随创建请求一起落库**（服务端建会话时就认它）。
+         *
+         * 不能等建完再 PATCH：这一轮马上就发，权限请求一到服务端就是现取会话上的档 ——
+         * 补发的那次请求只要晚一点，第一轮就按缺省的「逐次询问」答了（用户明明选了放行）。
+         */
+        const acpPermissionMode =
+          target?.backend === "acp" &&
+          draft &&
+          draft.agentId === target.configId
+            ? draft.permissionMode
+            : null;
         const created = await api.createConversation({
           // 缺省 = 服务端建临时工作区（见 api.createConversation 的注释）
           ...(wid ? { workspaceId: wid } : {}),
@@ -117,6 +129,7 @@ export function createConversationManageActions(
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...(acpPermissionMode ? { acpPermissionMode } : {}),
         });
         /**
          * 并进清单时要**带上刚下发的选择**（模型 / 思考强度 / MCP / 浏览器偏好）。
@@ -134,6 +147,7 @@ export function createConversationManageActions(
           ...(reasoningEffort ? { reasoningEffort } : {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
+          ...(acpPermissionMode ? { acpPermissionMode } : {}),
         };
         // 刚创建的会话没有历史，空现场已经就绪。先建立现场再暴露到清单 / 标签，
         // 否则标签对齐会把它当成首次打开的旧会话，发送前就亮骨架并重启 ACP 回放。

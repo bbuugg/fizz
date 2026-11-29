@@ -321,6 +321,46 @@ describe('ACP 模型卡配置同步', () => {
   })
 })
 
+describe('setDraftAcpPermissionMode：草稿的权限答复档', () => {
+  /**
+   * 防回归：草稿页的「权限答复」pill 也要能改。
+   *
+   * 它和模式 / 思考档不是一回事：策略是我们自己的（不依赖探测结果），所以探测中 /
+   * 探测失败时照样能选；但又必须跟着 agent 走 —— 换个 Agent 不能把上一个的放行带过去。
+   */
+  it('先探再选：换模型仍保留，换 agent 清空', async () => {
+    const { state, api, slice } = makeStore()
+    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
+    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null) => void
+    api.probeAcpCapabilities.mockResolvedValue(capability([]))
+
+    await probe('agent', 'model-a')
+    pick('allow')
+    expect(state.draftAcp).toMatchObject({ agentId: 'agent', permissionMode: 'allow' })
+
+    await probe('agent', 'model-b')
+    expect(state.draftAcp).toMatchObject({ agentId: 'agent', modelId: 'model-b', permissionMode: 'allow' })
+
+    await probe('agent-2', 'model-a')
+    expect(state.draftAcp).toMatchObject({ agentId: 'agent-2', permissionMode: null })
+  })
+
+  it('探测中也能选（不依赖 agent 广告的模式），confirm 落成缺省 null', async () => {
+    const { state, api, slice } = makeStore()
+    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
+    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null) => void
+    api.probeAcpCapabilities.mockReturnValueOnce(new Promise(() => undefined))
+
+    void probe('agent', 'model-a')
+    expect(state.draftAcp).toMatchObject({ loading: true })
+
+    pick('allow')
+    expect(state.draftAcp).toMatchObject({ loading: true, permissionMode: 'allow' })
+    pick('confirm')
+    expect((state.draftAcp as { permissionMode: unknown }).permissionMode).toBeNull()
+  })
+})
+
 describe('setMcpServerIds：作用域', () => {
   it('ACP 新对话的选择留在草稿，不误写焦点会话', () => {
     const { state, api, slice, scopedOf } = makeStore()
