@@ -1923,8 +1923,8 @@ export interface AssistantSendInput {
   /**
    * 这一轮助手的**作用域** —— 决定挂哪一组工具,两组**互斥**:
    *
-   * - `'project'`(缺省):项目管理助手。挂 `buildProjectTools`(建 / 删项目、worktree、
-   *   定时任务、插件、建会话),**不挂任何终端工具**;
+   * - `'project'`(缺省):项目管理助手。挂项目 / 定时任务与全局配置工具、web_fetch、
+   *   不限工作区目录的本机 shell；不挂文件读写工具，也不操作交互式终端;
    * - `'terminal'`: 绑定 remoteTarget 的 SSH 助手，文件走 SFTP、命令走独立 SSH exec；
    *   不挂项目管理工具，也不操作用户的交互式终端。
    *

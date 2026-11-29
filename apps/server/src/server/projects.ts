@@ -50,7 +50,7 @@ export function projectError(err: unknown): { status: ProjectServiceError['statu
 /** Windows / POSIX 都不允许出现在目录名里的字符 */
 const ILLEGAL_DIR_CHARS = /[\\/:*?"<>|]/
 
-// ---------- 目录浏览(fs/dirs 路由与 list_dirs 工具共用) ----------
+// ---------- 目录浏览（fs/dirs 路由） ----------
 
 const MAX_ENTRIES = 2000
 

@@ -14,44 +14,18 @@
  */
 import { domain } from '@/lib/server/state'
 import { parseJsonBody } from '@/app/api/_lib/auth'
-import { SUBAGENT_SPECS } from '@fizz/agent'
+import { builtinSubagentViews } from '@/lib/server/subagent-settings'
 import {
-  BUILTIN_SUBAGENT_IDS,
-  SUBAGENT_TOOL_KEYS,
   normalizeSubagentSettings,
-  type BuiltinSubagentView,
   type SubagentDefinition,
   type SubagentId,
   type SubagentModelRef,
   type SubagentSettings
 } from '@fizz/contracts/types'
 
-/**
- * 内置子智能体的生效视图：规格默认值 + 用户覆盖。
- *
- * 工具列表是**生效值**：没覆盖时是规格默认白名单，覆盖后严格按覆盖来（允许为空）。
- */
-function builtinViews(settings: SubagentSettings): BuiltinSubagentView[] {
-  return BUILTIN_SUBAGENT_IDS.map((id) => {
-    const spec = SUBAGENT_SPECS[id]
-    const override = settings.overrides?.[id]
-    const instructions = override?.instructions ?? spec.instructions
-    const tools = override ? override.tools : spec.includeTools
-    const picked = new Set(tools)
-    return {
-      id,
-      name: override?.name ?? spec.name,
-      description: override?.description ?? spec.description,
-      ...(instructions ? { instructions } : {}),
-      tools: SUBAGENT_TOOL_KEYS.filter((key) => picked.has(key)),
-      overridden: override !== undefined
-    }
-  })
-}
-
 export async function GET() {
   const subagents = domain.getSubagentSettings()
-  return Response.json({ subagents, builtin: builtinViews(subagents) })
+  return Response.json({ subagents, builtin: builtinSubagentViews(subagents) })
 }
 
 export async function POST(request: Request) {
@@ -85,5 +59,5 @@ export async function POST(request: Request) {
     ...(body?.overrides !== undefined ? { overrides: body.overrides } : {})
   }
   const subagents = domain.saveSubagentSettings(patch)
-  return Response.json({ subagents, builtin: builtinViews(subagents) })
+  return Response.json({ subagents, builtin: builtinSubagentViews(subagents) })
 }

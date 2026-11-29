@@ -532,6 +532,12 @@ export const TOOL_LABELS: Record<string, string> = {
   create_acp_agent: '添加外部 Agent',
   update_acp_agent: '修改外部 Agent',
   delete_acp_agent: '删除外部 Agent',
+  // 子智能体配置（只挂全局助手；与 agent-* 派活 / task_list 运行清单区分）
+  list_subagents: '列出子智能体配置',
+  get_subagent: '查看子智能体配置',
+  create_subagent: '创建子智能体',
+  update_subagent: '修改子智能体',
+  delete_subagent: '删除子智能体',
   // Fizz 自己的项目管理工具（agent 在会话里查 / 建工作区、会话、worktree 用）
   list_projects: '列出项目',
   list_dirs: '浏览目录',

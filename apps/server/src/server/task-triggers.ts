@@ -224,6 +224,10 @@ export function listTaskTriggersForTool(workspaceId?: string): TaskTriggerSummar
 export function updateTaskTriggerFromTool(input: TaskTriggerUpdateInput): TaskTriggerCreateResult {
   const existing = triggerDomain.getTrigger(input.id)
   if (!existing) throw new Error(`定时任务不存在:${input.id}`)
+  // 启停并入 update 后仍沿用原启停工具的保护：不能重复启用已经执行过的一次性任务。
+  if (input.enabled === true && existing.at !== undefined && existing.lastTriggeredAt !== undefined) {
+    throw new Error('这是一条已触发过的一次性任务,不能再启用;要再跑一次请改一个未来的触发时刻。')
+  }
 
   const name = input.name?.trim() ?? existing.name
   if (!name) throw new Error('任务名不能为空')
@@ -267,16 +271,4 @@ export function deleteTaskTriggerFromTool(id: string): void {
   if (!triggerDomain.getTrigger(id)) throw new Error(`定时任务不存在:${id}`)
   triggerDomain.deleteTrigger(id)
   syncTriggers()
-}
-
-/** 项目工具 `set_task_trigger_enabled` 的实现:启停并让调度器投影立刻对齐 */
-export function setTaskTriggerEnabledFromTool(id: string, enabled: boolean): TaskTriggerSummary {
-  const existing = triggerDomain.getTrigger(id)
-  if (!existing) throw new Error(`定时任务不存在:${id}`)
-  // 与 buildTriggerRecord 同一条判据:已触发过的一次性任务不给「再启用」机会,否则改一下就又跑一遍
-  if (enabled && existing.at !== undefined && existing.lastTriggeredAt !== undefined) {
-    throw new Error('这是一条已触发过的一次性任务,不能再启用;要再跑一次请改一个未来的触发时刻。')
-  }
-  const saved = saveTriggerAndSync({ ...existing, enabled })
-  return triggerSummary(saved)
 }

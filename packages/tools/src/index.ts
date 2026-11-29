@@ -14,8 +14,8 @@
  *   早先那套 `read_log` 工具已移除，理由见该文件顶部。其余工具靠自己的分页参数，不走这里。
  * - `ansi.ts` —— 命令输出的 ANSI 转义清洗（颜色 / 清行 / OSC 超链接）。命令是经管道跑
  *   却仍带颜色（`npm run` 注入 `FORCE_COLOR`），工具结果与后台任务日志都要先过它。
- * - `project-tools.ts` —— 项目管理工具组（创建 / 列出 / 打开 / 删除项目与 worktree），
- *   服务能力经 deps 注入，普通会话与项目助手共用；
+ * - `project-tools.ts` —— 项目管理工具组（创建 / 列出 / 删除项目与 worktree、定时任务），
+ *   服务能力经 deps 注入，只挂全局项目管理助手；
  * - `model-tools.ts` —— 模型配置工具组（配置的列 / 增 / 改 / 删、从上游拉模型清单、
  *   配置下模型条目的增 / 改 / 删）。**只挂给全局 AI 助手**，与 project-tools 共用
  *   `guardMutation` 的审批口径；
@@ -28,6 +28,7 @@ export * from './tools'
 export * from './history'
 export * from './todowrite'
 export * from './acp-tools'
+export * from './subagent-tools'
 export * from './ripgrep'
 export * from './backend'
 export * from './output-decoder'

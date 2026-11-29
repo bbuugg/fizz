@@ -10,8 +10,8 @@
  * 读后写 / 严格唯一匹配的行为都在下面钉住。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import { applyLiteralEdit, buildAgentTools, globToRegExpSource, type AgentToolOptions } from './tools'
+import { resolveInside, type WorkspaceBackend } from '@fizz/contracts/workspace'
+import { applyLiteralEdit, buildAgentTools, buildAssistantShellTools, globToRegExpSource, type AgentToolOptions } from './tools'
 
 const ROOT = '/root'
 
@@ -63,6 +63,114 @@ async function run(tools: ReturnType<typeof toolsWith>, name: string, input: unk
   }
   return String(await entry.execute(input, { toolCallId: 'call-1' }))
 }
+
+/** 防止全局助手的 shell 被工作区根目录拦住，同时钉住普通 Agent 仍必须校验越界。 */
+describe('全局助手 shell 与工作区 Agent 隔离', () => {
+  it.each(['/outside/project', '../outside', ''])('助手允许任意 cwd %j，不经过后端的工作区路径闸', async (workdir) => {
+    const backend = fakeBackend()
+    backend.resolve = vi.fn(() => { throw new Error('不应调用工作区路径校验') })
+    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
+    await run(tools, 'shell', { command: 'pwd', workdir })
+    expect(backend.exec).toHaveBeenCalledWith('pwd', expect.objectContaining({
+      cwd: workdir === '' ? ROOT : workdir.startsWith('/') ? workdir : '/outside'
+    }))
+    expect(backend.resolve).not.toHaveBeenCalled()
+    expect(Object.keys(tools)).toEqual(['shell'])
+  })
+
+  it('普通 Agent 的 shell / 文件读写保持工作区越界校验', async () => {
+    const backend = fakeBackend()
+    backend.resolve = (path) => resolveInside(ROOT, path)
+    const tools = toolsWith(backend)
+    await expect(run(tools, 'shell', { command: 'pwd', workdir: '/outside/project' })).rejects.toThrow()
+    await expect(run(tools, 'shell', { command: 'pwd', workdir: '../outside' })).rejects.toThrow()
+    await expect(run(tools, 'read', { file_path: '/outside/file.txt' })).rejects.toThrow()
+    await expect(run(tools, 'write', { file_path: '/outside/file.txt', content: 'x' })).rejects.toThrow()
+    expect(backend.exec).not.toHaveBeenCalled()
+    expect(backend.readFile).not.toHaveBeenCalled()
+    expect(backend.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('助手仍检查 cwd 存在且是目录，不把系统错误伪装成可执行', async () => {
+    const backend = fakeBackend()
+    backend.stat = vi.fn(async () => null)
+    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
+    await expect(run(tools, 'shell', { command: 'pwd', workdir: '/missing' })).rejects.toThrow('working directory not found')
+    backend.stat = vi.fn<WorkspaceBackend['stat']>(async () => ({ type: 'file', size: 1 }))
+    await expect(run(tools, 'shell', { command: 'pwd', workdir: '/file' })).rejects.toThrow('not a directory')
+    expect(backend.exec).not.toHaveBeenCalled()
+  })
+
+  it('助手仍遵守实时权限档、审批拒绝与无通道时拒绝执行', async () => {
+    const backend = fakeBackend()
+    let mode: 'readonly' | 'confirm' | 'full' = 'readonly'
+    const requestConfirm = vi.fn(async () => false)
+    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', getPermissionMode: () => mode, requestConfirm, backend })
+    expect(await run(tools, 'shell', { command: 'pwd', workdir: '/outside' })).toContain('只读')
+    mode = 'confirm'
+    expect(await run(tools, 'shell', { command: 'pwd', workdir: '/outside' })).toContain('用户拒绝')
+    expect(backend.exec).not.toHaveBeenCalled()
+    mode = 'full'
+    await run(tools, 'shell', { command: 'pwd', workdir: '/outside' })
+    expect(requestConfirm).toHaveBeenCalledOnce()
+    expect(backend.exec).toHaveBeenCalledOnce()
+    const noConfirm = buildAssistantShellTools(ROOT, { permissionMode: 'confirm', backend })
+    expect(await run(noConfirm, 'shell', { command: 'pwd' })).toContain('没有可用的确认通道')
+    expect(backend.exec).toHaveBeenCalledOnce()
+  })
+
+  it('助手超长输出不向默认项目根写缓存，描述不再要求调用不存在的 read 工具', async () => {
+    const backend = fakeBackend()
+    backend.exec = vi.fn<WorkspaceBackend['exec']>(async () => ({ stdout: 'line\n'.repeat(2000), stderr: '', exitCode: 0, reason: 'exit', truncated: false }))
+    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
+    expect(await run(tools, 'shell', { command: 'long output', workdir: '/outside' })).toContain('输出过长')
+    expect(backend.mkdirp).not.toHaveBeenCalled()
+    expect(backend.writeFile).not.toHaveBeenCalled()
+    expect(tools.shell.description).not.toContain('.fizz/tool-output')
+    expect(tools.shell.description).not.toContain('用 read')
+  })
+
+  it('助手与普通 Agent 交替调用时，普通 Agent 的边界仍然生效', async () => {
+    const backend = fakeBackend()
+    backend.resolve = (path) => resolveInside(ROOT, path)
+    const agent = toolsWith(backend)
+    const assistant = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
+    await run(assistant, 'shell', { command: 'pwd', workdir: '/outside' })
+    await expect(run(agent, 'shell', { command: 'pwd', workdir: '/outside' })).rejects.toThrow()
+    await run(agent, 'shell', { command: 'pwd', workdir: 'src' })
+    expect(backend.exec).toHaveBeenCalledTimes(2)
+    expect(backend.exec).toHaveBeenLastCalledWith('pwd', expect.objectContaining({ cwd: '/root/src' }))
+  })
+
+  it('助手在任意 cwd 下仍传递超时与停止回调，权限批准后才运行', async () => {
+    const backend = fakeBackend()
+    const requestConfirm = vi.fn(async () => true)
+    const onCommandStart = vi.fn((_id: string, stop: () => void) => stop())
+    const onCommandEnd = vi.fn()
+    const tools = buildAssistantShellTools(ROOT, {
+      permissionMode: 'confirm', backend, requestConfirm, onCommandStart, onCommandEnd
+    })
+    await run(tools, 'shell', { command: 'build', workdir: '/outside', timeoutMs: 10000 })
+    expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'shell', command: 'build' }))
+    expect(backend.exec).toHaveBeenCalledWith('build', expect.objectContaining({
+      cwd: '/outside', timeoutMs: 10000, signal: expect.objectContaining({ aborted: true })
+    }))
+    expect(onCommandEnd).toHaveBeenCalledExactlyOnceWith('call-1')
+  })
+
+  it('助手后台命令使用任意 cwd，但仍要求登记通道', async () => {
+    const backend = fakeBackend()
+    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
+    expect(await run(tools, 'shell', { command: 'watch', workdir: '/outside', run_in_background: true }))
+      .toContain('没有任务登记通道')
+    const onBackgroundCommand = vi.fn(async () => ({ id: 'task-1' }))
+    const supported = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend, onBackgroundCommand })
+    expect(await run(supported, 'shell', { command: 'watch', workdir: '/outside', run_in_background: true }))
+      .toContain('task-1')
+    expect(onBackgroundCommand).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/outside' }))
+    expect(backend.exec).not.toHaveBeenCalled()
+  })
+})
 
 describe('buildAgentTools · 全部经后端路由', () => {
   it('工作区工具集不包含独立的任务清单工具', async () => {
