@@ -1,7 +1,7 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@fizz/ui/select";
-import { CHAT_ICON_PILL } from "@fizz/agent-kit/features/chat/composer";
+import { Select, SelectTrigger } from "@fizz/ui/select";
+import { CHAT_ICON_PILL, PermissionPillContent } from "@fizz/agent-kit/features/chat/composer";
 import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -38,9 +38,8 @@ function AcpPermissionIcon({ mode }: { mode: "confirm" | "allow" }) {
  * 才冒出来 —— 第一轮只能在缺省档下跑。草稿的选择记在 `draftAcp.permissionMode` 上，
  * 建会话时随创建请求一起落库（见 `newConversation`），所以第一轮就按用户选的档走。
  *
- * 面板刻意做成**两行紧凑列表**（不带 header / 逐项说明）：档位只有两个，名字本身
- * （「每次询问」/「自动放行本次」）已经把「问不问」「是不是只放这一次」说完了，再挂
- * 两段说明只会把面板撑成一整张卡。想解释全局前提请写进档名或 tooltip，别加回来。
+ * 面板与内置权限共用 `PermissionPillContent`：小标题 + 紧凑单行选项，不带逐项说明；
+ * 只统一外观，不改变 ACP 的两档授权语义。
  */
 export function AcpPermissionPill({ app }: { app: AgentApp }) {
   const t = useT();
@@ -83,24 +82,13 @@ export function AcpPermissionPill({ app }: { app: AgentApp }) {
           </span>
         </IconTip>
       </SelectTrigger>
-      {/* 两行紧凑列表：不带 header、不带逐项说明（理由见文件头）。宽度只够放下最长的
-          档名，与右侧模式 / 思考档的下拉同一档观感 */}
-      <SelectContent
-        alignItemWithTrigger={false}
-        side="top"
-        align="start"
-        sideOffset={6}
-        className="w-44"
-      >
-        {(["confirm", "allow"] as const).map((value) => (
-          <SelectItem key={value} value={value}>
-            <span className="flex items-center gap-2">
-              <AcpPermissionIcon mode={value} />
-              {t(ACP_PERMISSION_LABELS[value])}
-            </span>
-          </SelectItem>
-        ))}
-      </SelectContent>
+      <PermissionPillContent
+        options={(["confirm", "allow"] as const).map((value) => ({
+          value,
+          label: t(ACP_PERMISSION_LABELS[value]),
+          icon: <AcpPermissionIcon mode={value} />,
+        }))}
+      />
     </Select>
   );
 }

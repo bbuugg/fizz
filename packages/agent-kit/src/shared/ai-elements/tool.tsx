@@ -156,7 +156,7 @@ export type ToolHeaderProps = {
  */
 /*
  * 尺寸统一 `size-3.5`（14px）：它和行里的工具名（`text-sm`）等高，比 16px 的类型图标
- * 小一档，次要信息不抢戏，也与明细 / 增删计数对齐在同一中线。
+ * 小一档，次要信息不抢戏，也与明细 / 增删计数对齐在同一底边。
  */
 const STATUS_ICONS: Record<ToolUIPart["state"], ReactNode> = {
   "input-streaming": <CircleIcon className="size-3.5 shrink-0" />,
@@ -446,10 +446,8 @@ function HoverAutoScrollSpan({
  * 点一下在右侧「文件」面板里打开它。只换外层元素（`span[role=button]`），截断与让位
  * 规则一字不改 —— 所以可点与不可点的明细在同一行里长得一样宽。
  *
- * ⚠️ 明细都带 `translate-y-0.5`（2px）：标题是 `text-sm`(14px)、明细是等宽 `text-xs`(12px)，
- * 外层 `items-center` 只对齐两者的**行盒**，而小一号的等宽字形中心天然比标题高约 2px ——
- * 不补这一下，「执行命令 · $ echo …」整段看起来浮在标题上方（用户报的「中间那块没对齐」）。
- * 别换成 `leading-5`：行高只改半行距，`items-center` 下字形位置纹丝不动（实测差 0.2px）。
+ * 标题、明细、增删计数由两端共用的 `items-end` 对齐底边，不再单独 translate：
+ * 位移只改变绘制位置、不参与布局，会让小字和右侧状态图标各用一条底线。
  */
 function ToolHeadLabel({
   titleText,
@@ -494,12 +492,12 @@ function ToolHeadLabel({
               detailAction.run();
             }}
             // 悬停才出下划线：路径满屏都是，常态带下划线会把这一行读成一排链接
-             className="min-w-0 flex-1 translate-y-0.5 cursor-pointer overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
+             className="min-w-0 flex-1 cursor-pointer overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs transition-colors hover:text-foreground hover:underline focus-visible:text-foreground focus-visible:underline focus-visible:outline-none"
           >
             {detail}
           </HoverAutoScrollSpan>
         ) : (
-           <HoverAutoScrollSpan className="min-w-0 flex-1 translate-y-0.5 overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs">{detail}</HoverAutoScrollSpan>
+           <HoverAutoScrollSpan className="min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap font-mono text-xs">{detail}</HoverAutoScrollSpan>
         )
       ) : null}
       {/* 增删行数这类「小结论」跟在明细后面：它不带截断、也不参与让位（`shrink-0` 由渲染方给） */}
@@ -667,17 +665,15 @@ export const ToolHeader = ({
       {...props}
     >
       {/*
-       * `items-center`：类型图标（16px）、标题（`text-sm` / 20px 行高）、明细
-       * （12px）、增删计数（12px）、状态图标（14px）都按**同一条中线**排。用
-       * `items-start` 时 16px 的图标会比文字高 2px，右侧那组按钮居中在 24px 的盒子里
-       * 又低 4px，整行看着「左边偏高、右边偏低」。
+       * 类型图标、标题明细、运行态和状态图标统一底部对齐；内层文字区也用
+       * `items-end`，不能只改外层，否则路径和标题仍会按中线排。
        */}
       {/*
        * ⚠️ `w-full` 不能去掉：触发器是 `items-start`（不拉伸子项），少了它这一行会按
        * **max-content** 铺开 —— 长标题 / 长命令下比触发器还宽，整条消息横向出现滚动
        * （用户报的「工具调用组内开始横向滚动」）。
        */}
-      <span className="flex w-full min-w-0 items-center gap-2">
+      <span className="flex w-full min-w-0 items-end gap-2">
         <HeadIcon className="size-4 shrink-0" />
         {/*
            * 标题保持单行；明细独立横向滚动，不用省略号。
@@ -702,7 +698,7 @@ export const ToolHeader = ({
               event.stopPropagation();
               openDetail();
             }}
-             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 transition-colors hover:text-foreground"
+             className="flex min-w-0 flex-1 cursor-pointer items-end gap-2 transition-colors hover:text-foreground"
           >
             <ToolHeadLabel
               titleText={titleText}
@@ -715,7 +711,7 @@ export const ToolHeader = ({
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
               {/* 名字与明细一起做触发区：被截断的往往是明细，悬停它同样该出全文 */}
-               <span className="flex min-w-0 flex-1 items-center gap-2">
+               <span className="flex min-w-0 flex-1 items-end gap-2">
                 <ToolHeadLabel
                   titleText={titleText}
                   detail={detail}
@@ -772,17 +768,16 @@ export const ToolHeader = ({
    * （见 REVEAL_ON_HOVER_ARROW）。`min-w-0` 留给触发器：长标题 / 长明细自己折行、
    * 截断，不把右侧那组顶出容器（手机窄屏踩过）。
    *
-   * 右侧那组 `h-5`：与首行（`text-sm` 的 20px 行高）等高居中（见下面那处 className）。
+   * 右侧那组 `h-5`：与首行（`text-sm` 的 20px 行高）等高，底边与内容区对齐。
    */
   const head = (
-    <div className="group/row flex min-w-0 max-w-full items-start gap-2">
+    <div className="group/row flex min-w-0 max-w-full items-end gap-2">
       {trigger}
       {/*
-       * `h-5`（20px = 首行行高）+ `items-center`：停止钮 / 箭头与左边文字**同一中线**。
-       * 曾经是 `pt-0.5` 又没有固定高度 —— 24px 的按钮在 20px 的行里被往下推了 4px，
-       * 看着「右侧整组偏低」。按钮比 20px 高出的那 2px 只影响绘制（不裁、不撑高布局）。
+       * 保留 20px 的布局高度和按钮原有热区，停止钮 / 箭头贴底；高出的按钮向上延伸，
+       * 不再用居中或额外位移把右侧操作区推离共同底边。
        */}
-      <div className="flex h-5 shrink-0 items-center gap-2">
+      <div className="flex h-5 shrink-0 items-end gap-2">
         {onStop ? (
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
@@ -793,7 +788,8 @@ export const ToolHeader = ({
                 className="shrink-0"
                 onClick={onStop}
               >
-                <Square className="size-3 text-destructive" />
+                {/* 24px 热区保留；图标自身贴底，不能继续居中后比旁边的状态图标高 6px。 */}
+                <Square className="size-3 self-end text-destructive" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{stopLabel ?? tr("停止")}</TooltipContent>
