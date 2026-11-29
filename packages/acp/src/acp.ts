@@ -584,6 +584,13 @@ function mcpConfigHash(servers: AcpMcpServer[] = []): string {
  */
 const ACP_IDLE_TIMEOUT_MS = 10 * 60_000;
 const ACP_IDLE_SWEEP_MS = 60_000;
+/**
+ * 用户点「停止」后，给 agent 响应 `session/cancel` 的收尾时间。
+ *
+ * 在这段时间内以 `stop(cancelled)` 收场 = 取消成功：**进程与会话都保留**，下一轮直接
+ * 复用，agent 侧上下文不丢。超时仍不结束（agent 不响应 / 卡死）才杀进程兜底。
+ */
+const ACP_CANCEL_GRACE_MS = 3_000;
 let acpIdleTimer: NodeJS.Timeout | null = null;
 
 /**
@@ -2202,8 +2209,15 @@ function getOrCreateEntry(opts: {
 /**
  * 跑一轮 ACP 对话（与 `runAgent` 同签名语义：事件回调 + 终态返回）。
  *
- * ⚠️ 中止 = **杀掉 agent 进程**（ACP 的 session/cancel 在桌面端也没用）：
- * 代价是这一条会话的多轮上下文会丢（下次提问重建会话），与桌面端一致。
+ * 中止分两种：
+ * - **已经发出 prompt**：先发 `session/cancel`，在 `ACP_CANCEL_GRACE_MS` 内以
+ *   `stop(cancelled)` 收场就保留进程与会话（下一轮直接复用，上下文不丢）；
+ *   超时仍不结束才 `teardown` 杀进程兜底（agent 不响应取消 / 卡死）。
+ * - **还没发出 prompt**（建会话 / 恢复 / 下档位期间点了停止）：直接收场；
+ *   如果此时已经有活着的常驻会话，**不碰进程** —— 那是上一条轮次留下的，
+ *   误杀会让下一轮白白重建。
+ *
+ * 删除会话 / 显式回收（`DELETE /api/acp/sessions`）仍然直接 `abortAcpTurn` 杀进程。
  */
 export async function runAcpAgent(
   opts: RunAcpAgentOptions,
@@ -2283,8 +2297,9 @@ export async function runAcpAgent(
      * （agent 进程还在跑），要连会话一起拆掉」就是在绕这个坑。
      *
      * 所以两件事一起做：
-     *   1. 先发 `session/cancel` 请 agent 自己停（给它 400ms 收尾）；仍不结束时
-     *      `teardown()` 杀掉进程（不杀就是留一个再也管不住的孤儿进程）；
+     *   1. 先发 `session/cancel` 请 agent 自己停（给 `ACP_CANCEL_GRACE_MS` 收尾）；
+     *      正常以 `stop(cancelled)` 结束时保留进程与会话，超时才 `teardown()` 杀掉
+     *      （不杀就是留一个再也管不住的孤儿进程）；
      *   2. 用一个 gate 把 `nextUpdate()` race 掉 —— 不去赌「进程被杀后 SDK 会不会把挂起的
      *      nextUpdate 拒掉」，自己保证一定跳得出来。
      */
@@ -2292,17 +2307,41 @@ export async function runAcpAgent(
     const abortGate = new Promise<null>((resolve) => {
       releaseAbortGate = () => resolve(null);
     });
+    /**
+     * 本轮是否已经把 prompt 发出去。停止要区分两种中止：
+     * - **还没发 prompt**（还在建会话 / 恢复 / 下档位）：直接收场，**不碰已有会话的进程**
+     *   —— 否则会把上一条已结束的常驻会话误杀（队列里排队的轮次被取消时最容易撞上）；
+     *   只有「此时还没有活会话」（source 为空，进程是这一轮刚建的）才拆掉这个半成品。
+     * - **已经发了 prompt**：先 `session/cancel`，给 agent `ACP_CANCEL_GRACE_MS` 收尾；
+     *   它自己以 `stop(cancelled)` 结束时保留进程与会话，超过 grace 才杀进程兜底。
+     */
+    let promptSent = false;
+    /** 只有「取消超时 / 没有可取消的会话」才拆进程；正常取消不拆。 */
+    let forceTeardown = false;
+    let cancelTimer: ReturnType<typeof setTimeout> | null = null;
     const onAbort = (): void => {
+      if (!promptSent) {
+        if (!current.source && sessions.get(key) === current) {
+          forceTeardown = true;
+          teardown(key);
+        }
+        releaseAbortGate?.();
+        return;
+      }
       const sessionId = current.source?.sessionId;
       const connection = current.connection;
       if (sessionId && connection) {
         void connection.cancelTurn(sessionId).catch(() => undefined);
-        setTimeout(() => {
+        cancelTimer = setTimeout(() => {
+          forceTeardown = true;
           if (sessions.get(key) === current) teardown(key);
           releaseAbortGate?.();
-        }, 400);
+        }, ACP_CANCEL_GRACE_MS);
+        // 别让收尾计时器吊着进程（桌面端进程内直连时尤其明显）
+        (cancelTimer as { unref?: () => void }).unref?.();
         return;
       }
+      forceTeardown = true;
       if (sessions.get(key) === current) teardown(key);
       releaseAbortGate?.();
     };
@@ -2386,6 +2425,14 @@ export async function runAcpAgent(
       await applyAcpMode(current, opts.modeId);
       await applyAcpThoughtLevel(current, opts.thoughtLevel);
       /**
+       * 建会话 / 恢复 / 下档位期间用户点了停止：这一轮还没发出去，直接收场。
+       * 有活会话时 `onAbort` 已经保留了进程；没有活会话时那个半成品进程已被拆掉。
+       */
+      if (opts.signal?.aborted) {
+        emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
+        return { finishReason: "aborted" };
+      }
+      /**
        * 不 await prompt：它在整轮结束才 resolve，内容是靠 nextUpdate() 逐条取的。
        *
        * ⚠️ 这个 `.catch` 会**吞掉** prompt 的 rejection —— 所以「这一轮失败」必须由 source
@@ -2393,9 +2440,12 @@ export async function runAcpAgent(
        * 而 `session/load` / `session/resume` 那条手写通道靠 `ManualTurnSource.fail`（进程退出时调）。
        * 少了它，下面那句 `await ... nextUpdate()` 会永远挂着 —— 界面一直「思考中」。
        */
+      promptSent = true;
       void source.prompt(prompt).catch(() => undefined);
       for (;;) {
-        if (opts.signal?.aborted) break;
+        // 中止后不能立刻 break：先让 agent 响应 `session/cancel`，等它自己发
+        // `stop(cancelled)`；只有 grace 超时（forceTeardown）才由 gate 把我们踢出来。
+        if (forceTeardown) break;
         const message = await Promise.race([source.nextUpdate(), abortGate]);
         // null = 被中止（abortGate 先落地）
         if (!message) break;
@@ -2422,6 +2472,8 @@ export async function runAcpAgent(
     } catch (err) {
       const message = describeError(err);
       if (opts.signal?.aborted) {
+        // 取消期间抛错多半是连接被 agent 关掉了：这条会话不再可信，杀掉等下一轮重建。
+        forceTeardown = true;
         emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
         return { finishReason: "aborted" };
       }
@@ -2429,11 +2481,14 @@ export async function runAcpAgent(
       emit({ type: "finish", finishReason: "error", durationMs: elapsedMs() });
       return { finishReason: "error", error: message };
     } finally {
+      if (cancelTimer) clearTimeout(cancelTimer);
       opts.signal?.removeEventListener("abort", onAbort);
       current.turn = null;
       // 轮次刚结束不算空闲：从现在开始重新计时
       current.lastActiveAt = Date.now();
-      if (opts.signal?.aborted) teardown(key);
+      // 只有取消超时 / 没有可取消的会话才拆；agent 正常以 cancelled 收场时进程保留，
+      // 下一轮直接复用同一个 source（不再 session/load）。
+      if (forceTeardown) teardown(key);
     }
   };
 
