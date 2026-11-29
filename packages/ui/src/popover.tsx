@@ -100,10 +100,16 @@ function PopoverContent({
            */
           finalFocus={(closeType) => closeType === "keyboard"}
           className={cn(
+            /*
+             * `fill-mode-forwards` 必须跟着退场动画走：tw-animate 的 `animate-out` 默认
+             * `animation-fill-mode: none`，动画一结束透明度就弹回 1。关闭时若还有别的动画
+             * 把节点多留几帧（选择器关面板时清搜索词 → 高度过渡），面板就会「淡出 → 又亮
+             * 一下 → 消失」，看着像被反复打开关闭。让退场停在末帧，Base UI 卸载前不再闪。
+             */
             // 尺寸兜底（窄窗口 / 小屏）：`w-72` 这类固定宽度在窄视窗里会撑出屏幕，
             // 超出的部分不会「溢出窗口」而是被浏览器裁掉 —— 所以宽度封顶视口宽 - 1rem，
             // 高度封顶视口高 - 2rem（超了内部滚）。
-            "z-50 flex max-h-[calc(100vh_-_2rem)] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "z-50 flex max-h-[calc(100vh_-_2rem)] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
             className
           )}
         />
