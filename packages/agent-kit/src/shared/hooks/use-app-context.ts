@@ -150,6 +150,13 @@ export interface AppContextValue {
   collapseSidePanelOf: (key: string) => void
   /** 收起 / 恢复指定标签的面板（回到上次看的那个标签） */
   toggleSidePanelOf: (key: string) => void
+  /** 标签条上拖拽重排：把 `fromKey` 挪到 `targetKey` 的前 / 后（只改顺序，不切焦点） */
+  reorderSideTabOf: (
+    key: string,
+    fromKey: string,
+    targetKey: string,
+    at: 'before' | 'after'
+  ) => void
   /**
    * 在指定标签里新开一条终端并切过去，返回标签 id；`null` = 没有可用目录、没开成。
    *

@@ -131,6 +131,7 @@ export function ConversationTab({
     closeSideTabOf,
     collapseSidePanelOf,
     toggleSidePanelOf,
+    reorderSideTabOf,
     openTerminalTabOf,
     toggleTerminalPanelOf,
     openFileTabOf,
@@ -769,6 +770,8 @@ export function ConversationTab({
           // 标签条上点标签只是「切过去」；收起是点正看着的那个顶栏按钮 / 标签条右边的按钮
           onSelect={(k) => showSideTabOf(key, k)}
           onCollapse={() => collapseSidePanelOf(key)}
+          // 顺序落在本标签的面板现场（`panel.tabOrder`），拖完只重排、不切焦点
+          onReorder={(fromKey, targetKey, at) => reorderSideTabOf(key, fromKey, targetKey, at)}
           containerWidth={contentWidth}
           // 宽度是**按会话**持久化的偏好（跨刷新要留着），所以作用域是会话 id；
           // 草稿没有会话，记在常量作用域下（见 lib/panel-session.ts）
