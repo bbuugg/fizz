@@ -61,7 +61,6 @@ export function FilesPanelFileBody({
               }
               hunks={diffTab.hunks ?? []}
               deleted={diffTab.deleted}
-              wrap
             />
           </div>
         )
