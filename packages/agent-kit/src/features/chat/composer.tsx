@@ -935,6 +935,34 @@ export function Composer({
   )
 }
 
+/** ACP 与内置权限共用面板：小标题 + 单行选项；右缘贴住 pill，默认向左展开。 */
+export function PermissionPillContent({
+  options
+}: {
+  options: ReadonlyArray<{ value: string; label: string; icon: ReactNode }>
+}) {
+  const tr = useT()
+  return (
+    <SelectContent
+      alignItemWithTrigger={false}
+      side="top"
+      align="end"
+      sideOffset={6}
+      className="w-56"
+      header={<div className="text-xs font-medium text-muted-foreground">{tr('工具权限')}</div>}
+    >
+      {options.map((option) => (
+        <SelectItem key={option.value} value={option.value}>
+          <span className="flex items-center gap-2">
+            {option.icon}
+            {option.label}
+          </span>
+        </SelectItem>
+      ))}
+    </SelectContent>
+  )
+}
+
 /**
  * 工具权限 pill：三档（确认 / 只读 / 完全访问）。
  *
@@ -983,35 +1011,13 @@ export function PermissionPill({
           </span>
         </IconTip>
       </SelectTrigger>
-      {/* 几个 pill 的下拉表现必须一致：都是 popper + side="top" + sideOffset={6}。
-          shadcn 的 Select 默认 position="item-aligned"（把选中项铺在触发器上、往下摊），
-          而这些触发器都贴在窗口底部 —— 不改成 popper 就会跟模型那个浮层长得不一样。
-
-          权限这颗用**富面板**（`header` + 每项带 `description`，见 packages/ui 的
-          `SelectItem`）：三档名字自解释不了「点下去到底放宽了什么」，说明必须跟选项长在一起。
-          头部只留标题 —— 不写「查看 / 搜索始终允许、改动立即生效」这类全局说明：讲不全
-          （定时任务表单里就不是即时生效），还会把面板撑高一截。 */}
-      <SelectContent
-        alignItemWithTrigger={false}
-        side="top"
-        align="start"
-        sideOffset={6}
-        className="w-80"
-        header={
-          <div className="text-[15px] leading-5 font-semibold">{tr('工具权限')}</div>
-        }
-      >
-        {permissionOptions().map((option) => (
-          <SelectItem
-            key={option.value}
-            value={option.value}
-            description={option.hint}
-            icon={<PermissionIcon mode={option.value} />}
-          >
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
+      <PermissionPillContent
+        options={permissionOptions().map((option) => ({
+          value: option.value,
+          label: option.label,
+          icon: <PermissionIcon mode={option.value} />
+        }))}
+      />
     </Select>
   )
 }

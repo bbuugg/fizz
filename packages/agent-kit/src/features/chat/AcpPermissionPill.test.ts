@@ -11,17 +11,31 @@
  * 2. 草稿页选中 ACP agent：照样渲染，读 `draftAcp.permissionMode`，改它走
  *    `setDraftAcpPermissionMode`（建会话时随创建请求下发）；
  * 3. 内置会话 / 草稿页选的是内置模型：不渲染（那是内置权限 pill 的位置）。
+ * 4. ACP 与内置的权限菜单共用紧凑外观：小标题、无选项描述、右缘对齐并向左展开。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { AcpPermissionPill } from './AcpPermissionPill'
+import { PermissionPill } from './composer'
 
 type SelectProps = { value?: string; onValueChange?: (value: string) => void }
+type ContentProps = {
+  children?: ReactNode
+  header?: ReactNode
+  align?: string
+  side?: string
+  sideOffset?: number
+  alignItemWithTrigger?: boolean
+  className?: string
+}
+type ItemProps = { value: string; children?: ReactNode; description?: ReactNode }
 const mocks = vi.hoisted(() => ({
   select: null as SelectProps | null,
   triggers: [] as Array<Record<string, unknown>>,
+  content: null as ContentProps | null,
+  items: [] as ItemProps[],
 }))
 
 /** 桩掉 Select 家族：静态渲染拿不到 DOM，只能靠记下的 props 断言语义与触发选择 */
@@ -34,9 +48,14 @@ vi.mock('@fizz/ui/select', () => ({
     mocks.triggers.push(props)
     return createElement('div', null, props.children)
   },
-  SelectContent: (props: { children?: ReactNode }) => createElement('div', null, props.children),
-  SelectItem: (props: { value: string; children?: ReactNode }) =>
-    createElement('div', { 'data-value': props.value }, props.children),
+  SelectContent: (props: ContentProps) => {
+    mocks.content = props
+    return createElement('div', null, props.header, props.children)
+  },
+  SelectItem: (props: ItemProps) => {
+    mocks.items.push(props)
+    return createElement('div', { 'data-value': props.value }, props.children)
+  },
 }))
 vi.mock('@fizz/agent-kit/shared/components/IconTip', () => ({
   IconTip: (props: { children?: ReactNode }) => createElement('span', null, props.children),
@@ -84,6 +103,41 @@ const render = (state: AgentApp) =>
 beforeEach(() => {
   mocks.select = null
   mocks.triggers = []
+  mocks.content = null
+  mocks.items = []
+})
+
+describe('工具权限菜单统一外观与弹出方向', () => {
+  it.each(['builtin', 'acp'] as const)('%s：小标题、紧凑列表、右缘对齐向左展开', (backend) => {
+    const html = backend === 'acp'
+      ? render(app())
+      : renderToStaticMarkup(createElement(PermissionPill, { value: 'confirm', onChange: vi.fn() }))
+
+    expect(mocks.content).toMatchObject({
+      alignItemWithTrigger: false,
+      side: 'top',
+      align: 'end',
+      sideOffset: 6,
+      className: 'w-56',
+    })
+    const header = renderToStaticMarkup(createElement('div', null, mocks.content?.header))
+    expect(header).toContain('工具权限')
+    expect(header).toContain('text-xs')
+    expect(header).toContain('text-muted-foreground')
+    expect(mocks.items).toHaveLength(backend === 'acp' ? 2 : 3)
+    expect(mocks.items.every((item) => item.description === undefined)).toBe(true)
+    expect(html).toContain('flex items-center gap-2')
+  })
+
+  it('统一外观不改变内置三档的值与禁用态', () => {
+    const onChange = vi.fn()
+    renderToStaticMarkup(createElement(PermissionPill, { value: 'readonly', onChange, disabled: true }))
+
+    expect(mocks.select).toMatchObject({ value: 'readonly', disabled: true })
+    expect(mocks.items.map((item) => item.value)).toEqual(['confirm', 'readonly', 'full'])
+    mocks.select?.onValueChange?.('full')
+    expect(onChange).toHaveBeenCalledWith('full')
+  })
 })
 
 describe('ACP 权限 pill：会话与草稿都常驻', () => {

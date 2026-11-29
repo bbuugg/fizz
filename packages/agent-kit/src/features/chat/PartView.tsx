@@ -1290,13 +1290,10 @@ function PartViewInner({
         /*
          * 改动量紧跟路径：「这一步改了多少」和「改的是哪个文件」是同一行的两个问题，
          * 而数字要带颜色（绿加红减），所以不能拼进 `detail` 那串纯文本里。
-         * `translate-y-0.5` 与明细的 `HoverAutoScrollSpan` 同款：两者都是 12px 等宽字，
-         * 不一起下移就会在标题（14px）旁边浮高一截（见 tool.tsx 的 ToolHeadLabel 说明）。
+         * 直接作为文字区的 flex 子项，与路径共用底部对齐，不再单独下移。
          */
         detailExtra={stat ? (
-          <span className="translate-y-0.5">
-            <DiffStat adds={stat.adds} dels={stat.dels} />
-          </span>
+          <DiffStat adds={stat.adds} dels={stat.dels} />
         ) : undefined}
         onStop={onStop}
       >
