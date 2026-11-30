@@ -446,8 +446,8 @@ function HoverAutoScrollSpan({
  * 点一下在右侧「文件」面板里打开它。只换外层元素（`span[role=button]`），截断与让位
  * 规则一字不改 —— 所以可点与不可点的明细在同一行里长得一样宽。
  *
- * 标题、明细、增删计数由两端共用的 `items-end` 对齐底边，不再单独 translate：
- * 位移只改变绘制位置、不参与布局，会让小字和右侧状态图标各用一条底线。
+ * 标题、明细、状态和操作区共用 `items-center` 垂直居中，整行保持单行不换行：
+ * 停止按钮的 hover 背景也会与工具名、状态图标处在同一条视觉中线。
  */
 function ToolHeadLabel({
   titleText,
@@ -615,7 +615,7 @@ export const ToolHeader = ({
    */
   const touch = useIsMobile();
   const [detailOpen, setDetailOpen] = useState(false);
-  // 触发区只占内容宽度（`flex-col` + `max-w-full`），不铺满整行 —— 右侧那组按钮紧跟在它
+  // 触发区只占内容宽度（`flex-initial` + `max-w-full`），不铺满整行 —— 右侧那组按钮紧跟在它
   // 后面，不会被推到容器最右端。展开 = 箭头朝下，收起 = 朝右。
   //
   // 颜色 / 字重与 ReasoningTrigger（「思考了几秒」行）同一口径：整行 text-muted-foreground、
@@ -659,21 +659,21 @@ export const ToolHeader = ({
         // 伸满的话，头部的「调用中 / 停止 / 展开」永远被顶到卡片最右边，中间空出一大片 ——
         // 用户的要求是「没有明细（命令 / 路径）时就紧跟着工具名」。明细很长时它照旧
         // 靠 `min-w-0` + 内层 `max-w-full` 收缩截断，右侧那组不会被挤出卡片。
-        "flex min-w-0 flex-initial flex-col items-start gap-1 rounded-md text-left text-muted-foreground transition-colors hover:text-foreground",
+        "flex min-w-0 flex-initial flex-row flex-nowrap items-center gap-1 rounded-md text-left text-muted-foreground transition-colors hover:text-foreground",
         className
       )}
       {...props}
     >
       {/*
-       * 类型图标、标题明细、运行态和状态图标统一底部对齐；内层文字区也用
-       * `items-end`，不能只改外层，否则路径和标题仍会按中线排。
+       * 类型图标、标题明细、运行态和状态图标统一垂直居中；内层文字区也用
+       * `items-center`，不能只改外层，否则路径和标题仍会按另一条基线排。
        */}
       {/*
-       * ⚠️ `w-full` 不能去掉：触发器是 `items-start`（不拉伸子项），少了它这一行会按
+       * ⚠️ `w-full` 不能去掉：触发器是 `items-center`（不拉伸子项），少了它这一行会按
        * **max-content** 铺开 —— 长标题 / 长命令下比触发器还宽，整条消息横向出现滚动
        * （用户报的「工具调用组内开始横向滚动」）。
        */}
-      <span className="flex w-full min-w-0 items-end gap-2">
+      <span className="flex w-full min-w-0 flex-nowrap items-center gap-2">
         <HeadIcon className="size-4 shrink-0" />
         {/*
            * 标题保持单行；明细独立横向滚动，不用省略号。
@@ -698,7 +698,7 @@ export const ToolHeader = ({
               event.stopPropagation();
               openDetail();
             }}
-             className="flex min-w-0 flex-1 cursor-pointer items-end gap-2 transition-colors hover:text-foreground"
+            className="flex min-w-0 flex-1 flex-nowrap cursor-pointer items-center gap-2 transition-colors hover:text-foreground"
           >
             <ToolHeadLabel
               titleText={titleText}
@@ -711,7 +711,7 @@ export const ToolHeader = ({
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
               {/* 名字与明细一起做触发区：被截断的往往是明细，悬停它同样该出全文 */}
-               <span className="flex min-w-0 flex-1 items-end gap-2">
+              <span className="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
                 <ToolHeadLabel
                   titleText={titleText}
                   detail={detail}
@@ -765,19 +765,18 @@ export const ToolHeader = ({
    *
    * `group/row` 挂在整行上：箭头「悬停这一行才浮现」要按这一行算 —— 消息气泡自带一个
    * 裸 group，用裸 `group-hover:` 会变成「鼠标停在消息任意处、所有箭头一起亮」
-   * （见 REVEAL_ON_HOVER_ARROW）。`min-w-0` 留给触发器：长标题 / 长明细自己折行、
+   * （见 REVEAL_ON_HOVER_ARROW）。`min-w-0` 留给触发器：长标题 / 长明细自己收缩、
    * 截断，不把右侧那组顶出容器（手机窄屏踩过）。
    *
-   * 右侧那组 `h-5`：与首行（`text-sm` 的 20px 行高）等高，底边与内容区对齐。
+   * 右侧那组 `h-6`：与停止按钮的 24px 热区等高，所有操作沿内容区中线对齐。
    */
   const head = (
-    <div className="group/row flex min-w-0 max-w-full items-end gap-2">
+    <div className="group/row flex min-w-0 max-w-full flex-nowrap items-center gap-2">
       {trigger}
       {/*
-       * 保留 20px 的布局高度和按钮原有热区，停止钮 / 箭头贴底；高出的按钮向上延伸，
-       * 不再用居中或额外位移把右侧操作区推离共同底边。
+       * 保留按钮原有的 24px 热区，停止钮 / 箭头与工具行垂直居中，hover 背景不会偏到行尾下方。
        */}
-      <div className="flex h-5 shrink-0 items-end gap-2">
+      <div className="flex h-6 shrink-0 flex-nowrap items-center gap-2">
         {onStop ? (
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
@@ -788,8 +787,8 @@ export const ToolHeader = ({
                 className="shrink-0"
                 onClick={onStop}
               >
-                {/* 24px 热区保留；图标自身贴底，不能继续居中后比旁边的状态图标高 6px。 */}
-                <Square className="size-3 self-end text-destructive" />
+                {/* 24px 热区内由 Button 的 items-center 保证图标与整行处在同一条中线。 */}
+                <Square className="size-3 text-destructive" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{stopLabel ?? tr("停止")}</TooltipContent>
