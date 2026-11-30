@@ -107,7 +107,7 @@ export function WorkspaceQuickActions({
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent side="bottom">{tr('工作区快捷功能')}</TooltipContent>
+        <TooltipContent side="top">{tr('工作区快捷功能')}</TooltipContent>
       </Tooltip>
       {/* align="end"（与顶栏「打开」下拉一致）：菜单右缘对齐按钮右缘、向左展开，
           不会从窗口右缘溢出去；max-w 限制长说明被 truncate，避免菜单横向拉太宽 */}
@@ -136,4 +136,3 @@ export function WorkspaceQuickActions({
     </DropdownMenu>
   )
 }
-

@@ -612,7 +612,7 @@ export function ConversationTab({
                       <SquareTerminal className="size-4" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">
+                  <TooltipContent side="top">
                     {isTerminalTabKey(sideTab)
                       ? tr('收起面板')
                       : terminalCount > 0
@@ -641,7 +641,7 @@ export function ConversationTab({
                           </Button>
                         </DropdownMenuTrigger>
                       </TooltipTrigger>
-                      <TooltipContent side="bottom">{tr('选择终端')}</TooltipContent>
+                      <TooltipContent side="top">{tr('选择终端')}</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent
                       align="end"
@@ -726,7 +726,7 @@ export function ConversationTab({
                       <Globe className="size-4" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">
+                  <TooltipContent side="top">
                     {sideTab === 'browser' ? tr('收起面板') : tr('浏览器画面')}
                   </TooltipContent>
                 </Tooltip>
@@ -748,7 +748,7 @@ export function ConversationTab({
                       <MonitorPlay className="size-4" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">
+                  <TooltipContent side="top">
                     {sideTab === 'preview' ? tr('收起面板') : tr('预览（容器页面）')}
                   </TooltipContent>
                 </Tooltip>
@@ -773,7 +773,7 @@ export function ConversationTab({
                       )}
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">
+                  <TooltipContent side="top">
                     {sideTab !== null ? tr('收起面板') : tr('展开面板')}
                   </TooltipContent>
                 </Tooltip>
