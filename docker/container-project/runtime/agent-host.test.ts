@@ -22,7 +22,8 @@ const mocks = vi.hoisted(() => ({
   buildWebFetchTool: vi.fn(),
   buildAskFollowupTool: vi.fn(),
   filterToolSet: vi.fn(),
-  rawToolsPlugin: vi.fn()
+  rawToolsPlugin: vi.fn(),
+  conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() }
 }))
 
 vi.mock('node:http', () => ({
@@ -105,7 +106,11 @@ describe('容器 Agent 装配', () => {
     if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
     const assembly = await options.assemble!({ workspace: options.scope.workspace })
     expect(assembly.instructions).toBe(body.systemPrompt)
-    expect(assembly.plugins).toEqual([{ plugin: mocks.rawToolsPlugin.mock.results[0]!.value }])
+    expect(assembly.plugins).toEqual([
+      { plugin: mocks.rawToolsPlugin.mock.results[0]!.value },
+      // 容器没有插件加载器：历史回溯插件必须显式挂进来（否则压缩后的原文找不回来）
+      { plugin: mocks.conversationHistoryPlugin }
+    ])
     const [name, tools, registration] = mocks.rawToolsPlugin.mock.calls[0]!
     expect(name).toBe('container:tools')
     expect(Object.keys(tools).sort()).toEqual([...CONTAINER_AGENT_TOOL_KEYS].sort())

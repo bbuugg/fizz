@@ -7,6 +7,7 @@
     "storage-to",
     "wecom-notify",
     "rtk",
-    "system-prompt"
+    "system-prompt",
+    "conversation-history"
   ]
 }

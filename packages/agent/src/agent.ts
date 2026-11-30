@@ -78,7 +78,8 @@ import {
 } from '@fizz/contracts/types'
 import { extractNestedDocPaths, readNestedProjectDocs, type ProjectDoc } from './project-doc'
 import type { SandboxMode, WorkspaceBackend } from '@fizz/contracts/workspace'
-import type { Context, TurnFinishPayload, TurnStartPayload } from '@fizz/plugin'
+import { ConversationService } from '@fizz/plugin'
+import type { Context, ConversationEvidence, TurnFinishPayload, TurnStartPayload } from '@fizz/plugin'
 import type {
   AgentChatMessage,
   AgentConfirmInput,
@@ -94,7 +95,7 @@ import type {
   TurnUsage
 } from '@fizz/contracts/types'
 import type { SkillInfo } from '@fizz/skills'
-import { buildHistoryTools, buildTodoWriteTool } from '@fizz/tools'
+import { buildTodoWriteTool, historyEvidence } from '@fizz/tools'
 
 // 这两个形状下沉到了 contracts（@fizz/acp 的 acp.ts 也要用），这里转出保持原公开 API 不变
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
@@ -622,6 +623,13 @@ export interface AgentAssemblyDeps {
   /** 追加在系统提示词末尾的调用方专属说明 */
   extraPrompt?: string
   /**
+   * 当前会话的证据源（压缩前的原文 + 本轮已发生的工具过程）：装配期挂成 `ctx.conversation`，
+   * 供 `plugins/conversation-history` 的 `history_search` / `history_read` 使用。
+   *
+   * 只有 `runAgent` 拿得到（`liveEvidence` 就在它手里），所以装配函数不必填它。
+   */
+  evidence?: () => readonly ConversationEvidence[]
+  /**
    * 子目录规则的按需加载钩子（见 `AgentToolOptions.nestedDocs`）。`runAgent` 用
    * `readNestedProjectDocs` + 历史里的 marker 建好传进来；不传 = 不加载。
    */
@@ -784,6 +792,9 @@ async function mountAssembly(
         new WorkspaceService(ctx, { path: deps.workspace.path, name: deps.workspace.name })
       )
     }
+    // 会话证据源：压缩后「找回原文」的那两个工具（plugins/conversation-history）靠它。
+    // 只有引擎拿得到（历史快照 + 本轮 liveEvidence），所以在这里挂成服务。
+    if (deps.evidence) ctx.set('conversation', new ConversationService(ctx, deps.evidence))
 
     // **逐个 try/catch**：一个插件挂载失败不该拖垮整轮对话（与 loadPlugins 的取舍一致）。
     // 典型失败：注册的工具形状不对（缺 execute）、与内置工具同名并列最高 priority。
@@ -1183,6 +1194,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
     ...(opts.plugins ? { plugins: opts.plugins } : {}),
     ...(opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {}),
+    // 证据源只给插件用（`ctx.conversation`）：摊平留给宿主做，插件拿到的就是可按 id 找回的条目。
+    evidence: () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence]),
     ...(nestedDocs ? { nestedDocs } : {}),
     ...(opts.toolIntent === false ? { toolIntent: false } : {}),
     // 预算只报**总量**：续跑时本次尝试的剩余会变，那部分由边界提醒现算（见 onStepBoundary）
@@ -1190,12 +1203,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   }
   const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps)
   assembly.plugins = [...(assembly.plugins ?? []), {
-    plugin: rawToolsPlugin('conversation-history', buildHistoryTools(() => [
-      ...(opts.evidenceHistory ?? opts.history), liveEvidence
-    ]), {
-      origin: 'builtin', source: 'conversation-history'
-    })
-  }, {
     // Session task tracking is available in every profile, including custom assemblies.
     plugin: rawToolsPlugin('opencode-todowrite', { todowrite: buildTodoWriteTool() }, {
       origin: 'builtin', source: 'opencode-todowrite'

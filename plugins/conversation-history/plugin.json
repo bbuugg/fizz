@@ -1,0 +1,9 @@
+{
+  "id": "conversation-history",
+  "name": "会话历史回溯",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "description": "在压缩后的会话里找回原始证据（history_search / history_read）",
+  "icon": "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%230ea5e9%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M3 12a9 9 0 1 0 3-6.7%27/%3E%3Cpath d=%27M3 4v5h5%27/%3E%3Cpath d=%27M12 8v5l3 2%27/%3E%3C/svg%3E"
+}

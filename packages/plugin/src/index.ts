@@ -37,6 +37,8 @@ export type {
 } from './services/ui'
 export { WorkspaceService } from './services/workspace'
 export type { WorkspaceInfo } from './services/workspace'
+export { ConversationService } from './services/conversation'
+export type { ConversationEvidence } from './services/conversation'
 export { RpcService } from './services/rpc'
 export type { RpcCallContext, RpcHandler } from './services/rpc'
 export { ModelsService } from './services/models'
