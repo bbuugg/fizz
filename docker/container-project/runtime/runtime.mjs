@@ -74,8 +74,8 @@ function resolveContextWindow(models, modelId, fallback = DEFAULT_CONTEXT_WINDOW
 * 以及 `project-tools.ts` 的全部工具（它们的作业面在宿主、不在容器里）。
 *
 * ⚠️ **不要加 `todowrite`**：这张表是给容器入口 `filterToolSet(buildAgentTools(...))` 用的，
-* 而 `todowrite` 由引擎在 `runAgent` 里作为独立插件挂载（见 `agent.ts` 的
-* `opencode-todowrite`），并不在 `buildAgentTools` 的产物里。名字写进来会让
+* 而 `todowrite` 由插件（`plugins/todowrite`）单独挂载，并不在 `buildAgentTools` 的产物里
+* （容器入口 `agent-host.mjs` 显式挂同一份插件）。名字写进来会让
 * `filterToolSet` 在每一轮起跑前抛「includeTools 里有不存在的工具：todowrite」。
 */
 var CONTAINER_AGENT_TOOL_KEYS = [
@@ -6937,63 +6937,6 @@ function historyEvidence(history) {
 		}];
 	}));
 }
-// packages/tools/src/todowrite.ts
-/** Structured task-list tool contract. */
-var TODOWRITE_DESCRIPTION = `Create and maintain a structured task list for the current coding session. Tracks progress, organizes multi-step work, and surfaces status to the user.
-
-## When to use
-Use proactively when:
-- The task requires 3+ distinct steps or actions (not just 3 tool calls for a single conceptual step)
-- The work is non-trivial and benefits from planning
-- The user provides multiple tasks (numbered or comma-separated) or explicitly asks for a todo list
-- New instructions arrive - capture them as todos
-- You start a task - mark it \`in_progress\` (only one at a time) before working
-- You finish a task - mark it \`completed\` and add any follow-ups discovered during the work
-
-## When NOT to use
-Skip when:
-- The work is a single, straightforward task (or <3 trivial steps)
-- The request is purely informational or conversational
-- Tracking adds no organizational value
-
-## States
-- \`pending\` - not started
-- \`in_progress\` - actively working (exactly ONE at a time)
-- \`completed\` - finished successfully
-- \`cancelled\` - no longer needed
-
-## Rules
-- Update status in real time; don't batch completions
-- Mark \`completed\` only after the required work is actually done, including any required verification. Never based on intent.
-- Keep exactly one \`in_progress\` while work remains
-- If blocked or partial, keep it \`in_progress\` and add a follow-up todo describing the blocker
-- Preserve user-provided commands verbatim (flags, args, order)
-- Items should be specific and actionable; break large work into smaller steps
-
-## Examples
-
-Use it:
-- "Add a dark mode toggle and run the tests" -> multi-step feature + explicit verification
-- "Rename getCwd -> getCurrentWorkingDirectory across the repo" -> grep reveals 15 occurrences in 8 files
-- "Implement registration, catalog, cart, checkout" -> multiple complex features
-
-Skip it:
-- "How do I print Hello World in Python?" -> informational
-- "Add a comment to calculateTotal" -> single edit
-- "Run npm install and tell me what happened" -> one command
-
-When in doubt, use it.`;
-function buildTodoWriteTool() {
-	return tool({
-		description: TODOWRITE_DESCRIPTION,
-		inputSchema: z.object({ todos: z.array(z.object({
-			content: z.string().describe("Brief description of the task"),
-			priority: z.string().describe("Priority level of the task: high, medium, low"),
-			status: z.string().describe("Current status of the task: pending, in_progress, completed, cancelled")
-		})).describe("The updated todo list") }),
-		execute: async ({ todos }) => todos
-	});
-}
 // packages/git/src/git-panel.ts
 if (process.env.GIT_TERMINAL_PROMPT === void 0) process.env.GIT_TERMINAL_PROMPT = "0";
 // packages/tools/src/subagent-tools.ts
@@ -9668,7 +9611,7 @@ function buildDelegationTools(ids, opts) {
 			...opts.backend ? { backend: opts.backend } : {}
 		}),
 		...buildWebFetchTool(opts.workspacePath ?? "", {}, opts.backend),
-		todowrite: buildTodoWriteTool()
+		...opts.todowrite ? { todowrite: opts.todowrite } : {}
 	};
 	/**
 	* 按子智能体的工具白名单裁剪。
@@ -11271,10 +11214,6 @@ async function runAgent(opts) {
 		maxSteps: opts.maxSteps ?? MAX_STEPS
 	};
 	const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps);
-	assembly.plugins = [...assembly.plugins ?? [], { plugin: rawToolsPlugin("opencode-todowrite", { todowrite: buildTodoWriteTool() }, {
-		origin: "builtin",
-		source: "opencode-todowrite"
-	}) }];
 	/** 挂载后的静态部分：`hooks` / `ctx` 恒存在（由本轮自建，收尾统一卸载） */
 	const agentSetup = await mountAssembly(assembly, assemblyDeps);
 	/** 这一轮声明的子任务能力（没有 = 一个派活工具都不挂） */
@@ -11461,6 +11400,7 @@ async function runAgent(opts) {
 				...subagentCaps.overrides ? { overrides: subagentCaps.overrides } : {},
 				...subagentCaps.perIdModels ? { perIdModels: Object.fromEntries(Object.entries(subagentCaps.perIdModels).map(([id, config]) => [id, withModelApiStyle(config)])) } : {},
 				...subagentCaps.images ? { images: subagentCaps.images } : {},
+				...agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {},
 				/**
 				* 子 run 的事件**不经过父流**（它是工具里自己起的流），所以看门狗的心跳
 				* 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子任务会被当成卡死。
@@ -12033,4 +11973,94 @@ var conversation_history_default = {
 		});
 	}
 };
-export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent };
+// plugins/todowrite/index.ts
+/**
+* 内置插件：多步任务的待办清单工具（`todowrite`）。
+*
+* 模型用它**提交整份清单**（content / priority / status），`execute` 原样返回这份数组 ——
+* 没有独立存储：结果随消息历史落盘，界面按工具名渲染成勾选清单 + 进度
+* （见 `packages/agent-kit` 的 PartView）。
+*
+* 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯由系统提示词的
+* 任务规划段落补（见 `@fizz/agent` 的 prompt.ts）—— 那两处一个是工具契约，一个是行为约定。
+*
+* ## 依赖只有 `tools`
+*
+* 不读工作区、不碰会话证据，`ctx.inject(['tools'], …)` 就够了（设置页那次 inspect 没有
+* tools 也无所谓：这里没有设置项要声明）。
+*
+* ## 子智能体那份
+*
+* 子 run 是独立 `streamText`、不经过插件，所以由父轮把**同一个工具对象**传下去
+* （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。
+*
+* ## 停用它
+*
+* 设置 →「插件」里关掉「待办清单」。关掉后模型不再有清单工具，系统提示词里那段
+* 「用 `todowrite` 规划」的约定也就无从落地（提示词是快照，闸门在工具）。
+*
+* ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
+* 所以这里**只准用 `ai` / `zod`**，不要 import `@fizz/*`。
+*/
+var TODOWRITE_DESCRIPTION = `Create and maintain a structured task list for the current coding session. Tracks progress, organizes multi-step work, and surfaces status to the user.
+
+## When to use
+Use proactively when:
+- The task requires 3+ distinct steps or actions (not just 3 tool calls for a single conceptual step)
+- The work is non-trivial and benefits from planning
+- The user provides multiple tasks (numbered or comma-separated) or explicitly asks for a todo list
+- New instructions arrive - capture them as todos
+- You start a task - mark it \`in_progress\` (only one at a time) before working
+- You finish a task - mark it \`completed\` and add any follow-ups discovered during the work
+
+## When NOT to use
+Skip when:
+- The work is a single, straightforward task (or <3 trivial steps)
+- The request is purely informational or conversational
+- Tracking adds no organizational value
+
+## States
+- \`pending\` - not started
+- \`in_progress\` - actively working (exactly ONE at a time)
+- \`completed\` - finished successfully
+- \`cancelled\` - no longer needed
+
+## Rules
+- Update status in real time; don't batch completions
+- Mark \`completed\` only after the required work is actually done, including any required verification. Never based on intent.
+- Keep exactly one \`in_progress\` while work remains
+- If blocked or partial, keep it \`in_progress\` and add a follow-up todo describing the blocker
+- Preserve user-provided commands verbatim (flags, args, order)
+- Items should be specific and actionable; break large work into smaller steps
+
+## Examples
+
+Use it:
+- "Add a dark mode toggle and run the tests" -> multi-step feature + explicit verification
+- "Rename getCwd -> getCurrentWorkingDirectory across the repo" -> grep reveals 15 occurrences in 8 files
+- "Implement registration, catalog, cart, checkout" -> multiple complex features
+
+Skip it:
+- "How do I print Hello World in Python?" -> informational
+- "Add a comment to calculateTotal" -> single edit
+- "Run npm install and tell me what happened" -> one command
+
+When in doubt, use it.`;
+var todowrite_default = {
+	name: "todowrite",
+	inject: [],
+	apply(ctx) {
+		ctx.inject(["tools"], (c) => {
+			c.tools.register("todowrite", tool({
+				description: TODOWRITE_DESCRIPTION,
+				inputSchema: z.object({ todos: z.array(z.object({
+					content: z.string().describe("Brief description of the task"),
+					priority: z.string().describe("Priority level of the task: high, medium, low"),
+					status: z.string().describe("Current status of the task: pending, in_progress, completed, cancelled")
+				})).describe("The updated todo list") }),
+				execute: async ({ todos }) => todos
+			}), { source: "todowrite" });
+		});
+	}
+};
+export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, todowrite_default as todowritePlugin };

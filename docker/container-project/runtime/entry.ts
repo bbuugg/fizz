@@ -50,3 +50,8 @@ export { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
  * 源码**（相对路径 import，vite 打进 bundle），而不是在容器里另写一份工具定义。
  */
 export { default as conversationHistoryPlugin } from '../../../plugins/conversation-history/index'
+
+/**
+ * 待办清单插件（`todowrite`）。容器里同样没有插件加载器，所以也内联同一份源码。
+ */
+export { default as todowritePlugin } from '../../../plugins/todowrite/index'

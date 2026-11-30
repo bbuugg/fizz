@@ -95,7 +95,7 @@ import type {
   TurnUsage
 } from '@fizz/contracts/types'
 import type { SkillInfo } from '@fizz/skills'
-import { buildTodoWriteTool, historyEvidence } from '@fizz/tools'
+import { historyEvidence } from '@fizz/tools'
 
 // 这两个形状下沉到了 contracts（@fizz/acp 的 acp.ts 也要用），这里转出保持原公开 API 不变
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
@@ -1202,12 +1202,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     maxSteps: opts.maxSteps ?? MAX_STEPS
   }
   const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps)
-  assembly.plugins = [...(assembly.plugins ?? []), {
-    // Session task tracking is available in every profile, including custom assemblies.
-    plugin: rawToolsPlugin('opencode-todowrite', { todowrite: buildTodoWriteTool() }, {
-      origin: 'builtin', source: 'opencode-todowrite'
-    })
-  }]
   /** 挂载后的静态部分：`hooks` / `ctx` 恒存在（由本轮自建，收尾统一卸载） */
   const agentSetup = await mountAssembly(assembly, assemblyDeps)
   /** 这一轮声明的子任务能力（没有 = 一个派活工具都不挂） */
@@ -1439,6 +1433,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
                   }
                 : {}),
               ...(subagentCaps.images ? { images: subagentCaps.images } : {}),
+              // 待办清单来自插件；父轮没有就不给子智能体（见 subagents.ts 的 todowrite 说明）
+              ...(agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {}),
               /**
                * 子 run 的事件**不经过父流**（它是工具里自己起的流），所以看门狗的心跳
                * 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子任务会被当成卡死。

@@ -193,11 +193,15 @@ describe('runAgent 的失败提示', () => {
     await runAgent({
       ...baseOptions((event) => events.push(event)),
       /**
-       * 触发线 2500。占用 = base（系统提示词 + 工具定义的估算，当前约 930）+ 消息：
-       * 轮前 base+1008（不压）→ 第一步之后 base+2013（压，压完 base+1072）→
-       * 第二步之后 base+2077（再压）。base 在 487..1428 之间这张表都成立。
+       * 触发线 1840（窗口 × 80%）。占用 = base + 消息 —— 这里 **base 近 0**（自造装配只有
+       * 一句 `SYS`、不挂工具；`todowrite` 拆成内置插件后不再随引擎装配进来）：
+       * 轮前 1008（不压）→ 第一步之后 2013（压，压完 1072）→ 第二步之后 2077（再压）。
+       * base 在 0..848 之间这张表都成立。
+       *
+       * ⚠️ 别再挪回 2500：宿主实际一轮的 base 更大（插件 + 工具），而这条用例走的是
+       * 无插件的自造装配 —— 按宿主口径取窗口会把「第二次压缩」测丢。
        */
-      contextWindow: 3125,
+      contextWindow: 2300,
       keepRecent: 2,
       history: [
         { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: OLD }] },

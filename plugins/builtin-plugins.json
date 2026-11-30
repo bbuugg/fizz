@@ -8,6 +8,7 @@
     "wecom-notify",
     "rtk",
     "system-prompt",
-    "conversation-history"
+    "conversation-history",
+    "todowrite"
   ]
 }
