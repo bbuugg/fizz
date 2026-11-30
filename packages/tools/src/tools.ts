@@ -9,7 +9,7 @@
  *   改绝对路径会让它把服务器路径写进文件内容里；
  * - 读 / 查 / 执行结果后面还会追加一段「子目录 AGENTS.md 规则」（`nestedDocs`），
  *   这是 Fizz 的项目规则加载机制；
- * - 每个工具多一个 `intent` 字段（`@fizz/agent` 的 `withToolIntent` 注入，用于审批文案）。
+ * - 每个工具多一个 `intent` 字段（内置插件 `plugins/tool-intent` 注入，用于审批文案）。
  *
  * 所有工具都绑定一个工作区根目录（root），文件路径经 `resolveInside` 越界校验后落盘。
  *
@@ -109,8 +109,11 @@ export interface AgentToolOptions {
     toolCallId: string
     toolName: string
     command: string
-    /** 模型对这一步的意图（审批卡的标题位） */
-    intent?: string
+    /**
+     * 这一步的**步骤标题**（审批卡的标题位）：由外层（引擎的 `tool:annotate` 包装 /
+     * 助手的 SSH 前缀）补上，工具本身不填。
+     */
+    label?: string
     /**
      * 沙箱提权申请（模型带了 `sandbox_permissions` + `justification`）：审批卡要把
      * **理由与目标档**显示出来，否则用户不知道这张卡和普通「允许执行」差在哪。
@@ -446,18 +449,6 @@ export async function spawnBackgroundShell(
 // ---------- 工具集 ----------
 
 /**
- * 引擎注入的「这一步的意图」（见 `@fizz/agent` 的 `withToolIntent`）。
- *
- * 它不在任何工具自己的 `inputSchema` 里（运行期统一注入），所以只能从入参对象上直接读，
- * 读不到就是空串。目前只有审批文案用得上：确认弹窗上写「修复类型错误（编辑文件）」
- * 比只写「编辑文件」有用得多。
- */
-function intentOf(input: unknown): string {
-  const value = (input as { intent?: unknown } | null | undefined)?.intent
-  return typeof value === 'string' ? value.trim() : ''
-}
-
-/**
  * 把后端执行结果拼成 `shell` 的模型可见文本：
  * stdout、`[stderr]` 段、`[exit code: N]` 标记；全空写 `(no output)`。
  *
@@ -595,7 +586,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
    */
   const guardWrite = async (
     denied: string,
-    req: { toolCallId: string; toolName: string; command: string; intent?: string }
+    req: { toolCallId: string; toolName: string; command: string }
   ): Promise<string | null> => {
     // 每次调用现取：用户在一轮中途切了权限档时这里立刻按新档裁决
     const mode = currentMode()
@@ -721,8 +712,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         const refused = await guardWrite('文件未写入', {
           toolCallId: options.toolCallId,
           toolName: 'write',
-          command: `写入文件 ${display}（${content.length} 字符）`,
-          intent: intentOf(input)
+          command: `写入文件 ${display}（${content.length} 字符）`
         })
         if (refused) return refused
 
@@ -773,8 +763,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         const refused = await guardWrite('文件未被编辑', {
           toolCallId: options.toolCallId,
           toolName: 'edit',
-          command: `编辑文件 ${display}（${count} 处替换）`,
-          intent: intentOf(input)
+          command: `编辑文件 ${display}（${count} 处替换）`
         })
         if (refused) return refused
 
@@ -971,8 +960,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         const guardRequest = {
           toolCallId: options.toolCallId,
           toolName: 'shell',
-          command,
-          intent: intentOf(input)
+          command
         }
 
         /**

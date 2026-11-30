@@ -97,7 +97,7 @@ var CONTAINER_AGENT_TOOL_KEYS = [
 * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
 * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
 */
-var CONTAINER_PROTOCOL_VERSION = 2;
+var CONTAINER_PROTOCOL_VERSION = 3;
 /**
 * 派活工具（`agent-<id>`）交回父模型的**句柄**开头。
 *
@@ -1621,6 +1621,8 @@ var ToolsService = class extends Service {
 	_byName = /* @__PURE__ */ new Map();
 	/** 首次出现的名字顺序，`build()` 按它输出，保证工具集键序稳定 */
 	_order = [];
+	/** 装配期要跑的整表变换器（按注册顺序） */
+	_decorators = [];
 	constructor(ctx) {
 		super(ctx);
 	}
@@ -1662,6 +1664,32 @@ var ToolsService = class extends Service {
 		return () => {
 			for (const d of disposers) d();
 		};
+	}
+	/**
+	* 注册一个**整表变换器**（见 `ToolDecorator`）。
+	*
+	* 与 `register` 的区别：那个是「加一个工具」，这个是「改所有工具」。装配期在
+	* `entries()` 收口之后、套审批 / 钩子壳之前按注册顺序 `await` 跑完，所以变换后的
+	* schema 既会进模型请求，也会进上下文估算。
+	*
+	* 返回 disposer（随插件 fiber 回收）：插件卸载后不再参与后续轮次的装配。
+	*/
+	decorate(fn) {
+		this._decorators.push(fn);
+		return this.bind(() => {
+			const i = this._decorators.indexOf(fn);
+			if (i >= 0) this._decorators.splice(i, 1);
+		});
+	}
+	/**
+	* 把已注册的变换器依次套到工具集上（装配期调用，**必须 await**）。
+	*
+	* 复制一份列表再跑：变换器里若注册 / 卸载插件，不该影响本轮正在跑的序列。
+	*/
+	async applyDecorators(tools) {
+		let out = tools;
+		for (const fn of [...this._decorators]) out = await fn(out);
+		return out;
 	}
 	/** 按名字取「胜出者」（不抛错：无冲突时的高者；有冲突时取最高，不在这里报错） */
 	get(name) {
@@ -2030,6 +2058,14 @@ var HOOKS = {
 	toolCall: "tool:call",
 	/** 工具返回后：参数 `(toolName, output)`，可改写成新的 output */
 	toolResult: "tool:result",
+	/**
+	* 工具**展示标注**：参数 `ToolAnnotationInput`，返回 `ToolAnnotation`（`{}` = 不表态）。
+	*
+	* 入参还在流式生成时就会被调用（`inputText` 是累积的半截 JSON），所以要保持**同步、便宜**。
+	* 今天只有 `label`（步骤标题）会被引擎消费；以后加字段要同时落地契约与 UI —— 钩子是通用的，
+	* 能显示什么由事件 / part / 界面决定。
+	*/
+	toolAnnotate: "tool:annotate",
 	/** 系统提示词渲染完成后：参数 `(text)`，可改写成新的正文 */
 	promptRender: "prompt:render",
 	/** 一轮开始（emit，参数 `TurnStartPayload`） */
@@ -6465,17 +6501,6 @@ function applyLiteralEdit(text, oldString, newString, replaceAll, display) {
 	};
 }
 /**
-* 引擎注入的「这一步的意图」（见 `@fizz/agent` 的 `withToolIntent`）。
-*
-* 它不在任何工具自己的 `inputSchema` 里（运行期统一注入），所以只能从入参对象上直接读，
-* 读不到就是空串。目前只有审批文案用得上：确认弹窗上写「修复类型错误（编辑文件）」
-* 比只写「编辑文件」有用得多。
-*/
-function intentOf(input) {
-	const value = input?.intent;
-	return typeof value === "string" ? value.trim() : "";
-}
-/**
 * 把后端执行结果拼成 `shell` 的模型可见文本：
 * stdout、`[stderr]` 段、`[exit code: N]` 标记；全空写 `(no output)`。
 *
@@ -6630,8 +6655,7 @@ function buildTools(root, opts, shellScope) {
 				const refused = await guardWrite("文件未写入", {
 					toolCallId: options.toolCallId,
 					toolName: "write",
-					command: `写入文件 ${display}（${content.length} 字符）`,
-					intent: intentOf(input)
+					command: `写入文件 ${display}（${content.length} 字符）`
 				});
 				if (refused) return refused;
 				const existed = await backend.stat(abs) !== null;
@@ -6663,8 +6687,7 @@ function buildTools(root, opts, shellScope) {
 				const refused = await guardWrite("文件未被编辑", {
 					toolCallId: options.toolCallId,
 					toolName: "edit",
-					command: `编辑文件 ${display}（${count} 处替换）`,
-					intent: intentOf(input)
+					command: `编辑文件 ${display}（${count} 处替换）`
 				});
 				if (refused) return refused;
 				await backend.writeFile(abs, text, { createParents: true });
@@ -6771,8 +6794,7 @@ function buildTools(root, opts, shellScope) {
 				const guardRequest = {
 					toolCallId: options.toolCallId,
 					toolName: "shell",
-					command,
-					intent: intentOf(input)
+					command
 				};
 				/**
 				* 沙箱提权：参数配对 / 阶梯校验必须在**弹任何卡之前** —— 参数写错不该让用户
@@ -8544,17 +8566,6 @@ function buildProjectDocSection(doc) {
 */
 var MAX_STEPS = 80;
 /**
-* 「每次工具调用都要填 `intent`」这条使用约定。
-*
-* **单独成段、由 `assembleStandard` 按开关追加**，不写进 `buildAgentSystemPrompt` 的正文：
-* 这条约定只有在真的往工具 schema 注入了 `intent` 时才成立（见 `engine.ts` 的
-* `withToolIntent` 与设置里的「工具意图」开关）。schema 里没有这个字段却让模型填，
-* 模型只会把它塞进别的参数里，或者开始编造字段名。
-*/
-function toolIntentHint() {
-	return getLanguage() === "en" ? ["", "- Every tool call must fill `intent`: one short sentence (≤20 chars, in the user’s language) saying what this step should achieve — it is shown as the card title, so do not restate the tool name or arguments."].join("\n") : ["", "- 每次调用工具都要填 `intent`：一句话（≤20 字，用用户的语言）说明这一步要达成什么 —— 它就是工具卡的标题，不要复述工具名或参数。"].join("\n");
-}
-/**
 * 「这一轮有步数预算」这条约定（系统提示词里的**静态**一段）。
 *
 * 为什么值得花这几十个 token：模型不知道有闸，就会把「再查一个文件 / 再跑一次命令」无限
@@ -10207,99 +10218,6 @@ function limitToolConcurrency(tools, limit) {
 	}
 	return out;
 }
-/**
-* 工具入参里「这一步想干什么」的字段名。
-*
-* 由 `withToolIntent()` 统一注入到**每一个**工具 schema 里，模型每次调用都要填一句，
-* 渲染层拿它当工具卡的标题（否则卡片上只有「执行命令」「编辑文件」这种工具名，
-* 用户看不出这一步的目的）。字段名同时被 `@fizz/agent-kit` 的 `toolIntentOf()` 读，
-* 两边必须是同一个字符串。
-*/
-var TOOL_INTENT_FIELD = "intent";
-/**
-* 注入给模型的 intent 字段说明。
-*
-* ⚠️ **这段话会在每一个工具的 schema 里各出现一次**，所以刻意写得极短：它是
-* 「每个工具 +N tokens」的固定成本（实测一段长说明是 73 tokens/工具，压短后约 30）。
-* 「怎么填、不要复述工具名」这类完整约定放在系统提示词里（见 `toolIntentHint`），
-* 只出现一次 —— schema 里只需要让模型知道这个字段是什么。
-*
-* 留一句「显示为卡片标题」是给**没有系统提示词那条约定**的路径兜底
-* （自造 `assemble` 的助手 profile 就走那条路）。
-*/
-function intentProperty() {
-	return {
-		type: "string",
-		description: tr("这一步的意图：一句话（≤20 字，用用户的语言）说明要达成什么，会显示为工具卡标题", "Intent of this step: one short sentence (≤20 chars, in the user’s language); shown as the card title")
-	};
-}
-/**
-* 把 `intent` 塞进工具 schema 的**第一位**，并保证校验后仍然留在入参里。
-*
-* 为什么在引擎这一层做、而不是改 40 个工具定义：内置工具是 zod、MCP / 插件工具是
-* JSON Schema、子任务工具是手写对象，三条来源各不相同，只有「送进 `streamText` 之前」
-* 是共同收口点（`runEngine` 全项目只有一个调用方）。
-*
-* 三个必须注意的点：
-* 1. **必须排第一位**。入参是流式生成的（`tool-input-delta` 一帧帧追加），排后面的话
-*    标题要等整段 JSON 收完才变，前面几秒还是「执行命令」；
-* 2. **原 `validate` 会把 intent 吃掉**：zod 默认 strip 未知字段，直接复用会让
-*    `tool-call` 的 `input` 里没有 intent（界面拿不到、工具也拿不到）。所以包一层：
-*    先摘掉 intent 再交给原校验（原 schema 可能是 `.strict()`，带着它会被判失败），
-*    校验通过后再把 intent 并回去；
-* 3. 只处理对象入参。非对象 schema 塞 `intent` 会让上游直接 400，遇到就原样放行。
-*/
-async function withToolIntent(tools) {
-	const out = {};
-	for (const [name, entry] of Object.entries(tools)) out[name] = name === "todowrite" ? entry : await injectIntent(entry);
-	return out;
-}
-async function injectIntent(entry) {
-	const raw = entry.inputSchema;
-	let json;
-	try {
-		json = await asSchema(raw).jsonSchema;
-	} catch {
-		return entry;
-	}
-	if (!json || json.type !== void 0 && json.type !== "object") return entry;
-	if (typeof json.$ref === "string") return entry;
-	const properties = json.properties ?? {};
-	if ("intent" in properties) return entry;
-	const injected = jsonSchema({
-		...json,
-		properties: {
-			[TOOL_INTENT_FIELD]: intentProperty(),
-			...properties
-		},
-		required: [TOOL_INTENT_FIELD, ...(json.required ?? []).filter((k) => k !== TOOL_INTENT_FIELD)]
-	}, { validate: keepIntent(asSchema(raw)) });
-	return {
-		...entry,
-		inputSchema: injected
-	};
-}
-/** 原校验 + 「把 intent 原样带回解析结果」（见 `withToolIntent` 第 2 点） */
-function keepIntent(base) {
-	return async (value) => {
-		const raw = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-		const rawIntent = raw[TOOL_INTENT_FIELD];
-		const intent = typeof rawIntent === "string" ? rawIntent.trim() : "";
-		const { [TOOL_INTENT_FIELD]: _intent, ...rest } = raw;
-		const parsed = base.validate ? await base.validate(rest) : {
-			success: true,
-			value: rest
-		};
-		if (!parsed.success) return parsed;
-		return {
-			success: true,
-			value: intent ? {
-				[TOOL_INTENT_FIELD]: intent,
-				...parsed.value
-			} : parsed.value
-		};
-	};
-}
 /** 把 AI SDK 的一个 fullStream part 折成 fizz 的事件；不是内容就返回 null */
 function adaptStreamPart(part) {
 	if (!part || typeof part !== "object") return null;
@@ -10834,11 +10752,10 @@ function assembleStandard(deps) {
 		{ plugin: webToolsPlugin(deps.workspace.path, stopHooks, deps.workspaceBackend) }
 	];
 	const base = deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [], deps.projectDoc ?? null) : "你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。";
-	const intentHint = deps.toolIntent === false ? "" : toolIntentHint();
 	const budgetHint = typeof deps.maxSteps === "number" && Number.isFinite(deps.maxSteps) ? stepBudgetHint(Math.max(1, Math.trunc(deps.maxSteps))) : "";
 	const extraPrompt = deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : "";
 	return {
-		instructions: base + intentHint + budgetHint + extraPrompt,
+		instructions: base + budgetHint + extraPrompt,
 		plugins,
 		capabilities: { ...deps.subagents ? { subagents: deps.subagents } : {} }
 	};
@@ -10873,6 +10790,7 @@ async function mountAssembly(assembly, deps) {
 			...deps.getPermissionMode ? { getPermissionMode: deps.getPermissionMode } : {},
 			...deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {}
 		});
+		tools = await ctx.tools.applyDecorators(tools);
 		tools = wrapToolsWithHooks(tools, hooks);
 		if (assembly.filterTools) tools = assembly.filterTools(tools);
 		ctx.prompt.section("builtin", assembly.instructions, { priority: 0 });
@@ -11043,6 +10961,35 @@ async function runAgent(opts) {
 	/** 攒着的入参增量（null = 没有）。攒够阈值才下发，见 INPUT_DELTA_FLUSH_* */
 	let pendingDelta = null;
 	/**
+	* 每个 toolCallId 的**完整入参文本**（增量一路拼起来）。
+	*
+	* 只服务「步骤标题」：插件 `tool:annotate` 钩子靠它从半截 JSON 里抠出标题，
+	* 完整 `tool-call` 到达时用它再算一次（有的上游不保证顺序）。
+	* 收口后立刻删，别让长会话把整轮入参留到最后。
+	*/
+	const inputTexts = /* @__PURE__ */ new Map();
+	/**
+	* 每个 toolCallId 的**步骤标题**（插件 `tool:annotate` 的结果）。
+	*
+	* 审批卡要用：确认请求从工具层发起时只带 `toolCallId`，标题由这里按 id 补上
+	* （见 `assemblyDeps.requestConfirm` 的包装）。工具结果到达后删掉。
+	*/
+	const callLabels = /* @__PURE__ */ new Map();
+	/**
+	* 问插件「这一步要标注什么」（`tool:annotate`）。
+	*
+	* 同步：它在每个增量帧上都会被调一次；插件抛错只当没标注（标题是装饰，
+	* 不该让一整轮对话跟着失败）。返回值今天只有 `label` 会被消费。
+	*/
+	const annotate = (info) => {
+		try {
+			const out = agentSetup.hooks.waterfall(HOOKS.toolAnnotate, [info], () => ({}));
+			return out && typeof out === "object" ? out : {};
+		} catch {
+			return {};
+		}
+	};
+	/**
 	* 这一轮的派活统计（subagent 用量 + 钩子错误）。**每轮一个对象**：轮次之间可能重叠
 	* （队列里排着下一轮 + steer 插话），模块级会把 A 轮的账记到 B 轮头上。
 	*/
@@ -11064,11 +11011,19 @@ async function runAgent(opts) {
 		const { toolCallId, toolName, text } = pendingDelta;
 		pendingDelta = null;
 		lastDeltaFlushAt = Date.now();
+		const { label } = annotate({
+			toolCallId,
+			toolName: toolName ?? "",
+			inputText: inputTexts.get(toolCallId) ?? text,
+			phase: "streaming"
+		});
+		if (label) callLabels.set(toolCallId, label);
 		opts.onEvent?.({
 			type: "tool-call-delta",
 			toolCallId,
 			...toolName ? { toolName } : {},
-			inputTextDelta: text
+			inputTextDelta: text,
+			...label ? { label } : {}
 		});
 	};
 	/**
@@ -11148,6 +11103,7 @@ async function runAgent(opts) {
 				part.output = event.output;
 				part.isError = event.isError;
 			}
+			callLabels.delete(event.toolCallId);
 		}
 		/**
 		* 模型设置里关掉「思考」= 思考内容**不往客户端发**（因此也不会被落进历史）。
@@ -11155,6 +11111,23 @@ async function runAgent(opts) {
 		* 我们只在下发口把它挡掉 —— 与 `AiModelSettings.reasoning` 的语义一致。
 		*/
 		if (event.type === "reasoning-delta" && !modelSettings.reasoning) return;
+		if (event.type === "tool-call") {
+			const inputText = inputTexts.get(event.toolCallId) ?? "";
+			inputTexts.delete(event.toolCallId);
+			const { label } = annotate({
+				toolCallId: event.toolCallId,
+				toolName: event.toolName,
+				inputText,
+				phase: "settled"
+			});
+			if (label) callLabels.set(event.toolCallId, label);
+			flushDelta();
+			opts.onEvent?.(label ? {
+				...event,
+				label
+			} : event);
+			return;
+		}
 		if (event.type !== "tool-call-delta") {
 			flushDelta();
 			opts.onEvent?.(event);
@@ -11167,6 +11140,7 @@ async function runAgent(opts) {
 			...toolName ? { toolName } : {},
 			text: (pendingDelta?.text ?? "") + event.inputTextDelta
 		};
+		inputTexts.set(event.toolCallId, (inputTexts.get(event.toolCallId) ?? "") + event.inputTextDelta);
 		const now = Date.now();
 		if (pendingDelta.text.length >= INPUT_DELTA_FLUSH_CHARS || now - lastDeltaFlushAt >= INPUT_DELTA_FLUSH_MS) flushDelta();
 	};
@@ -11201,7 +11175,14 @@ async function runAgent(opts) {
 		...opts.permissionMode ? { permissionMode: opts.permissionMode } : {},
 		...opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {},
 		...opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {},
-		...opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {},
+		...opts.requestConfirm ? { requestConfirm: (req) => {
+			const label = callLabels.get(req.toolCallId);
+			const merged = label ? req.label ? `${req.label} · ${label}` : label : req.label;
+			return opts.requestConfirm({
+				...req,
+				...merged ? { label: merged } : {}
+			});
+		} } : {},
 		...opts.commandStops ? { commandStops: opts.commandStops } : {},
 		...opts.onBackgroundCommand ? { onBackgroundCommand: opts.onBackgroundCommand } : {},
 		onEvent: (event) => emitEvent(event),
@@ -11210,7 +11191,6 @@ async function runAgent(opts) {
 		...opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {},
 		evidence: () => historyEvidence([...opts.evidenceHistory ?? opts.history, liveEvidence]),
 		...nestedDocs ? { nestedDocs } : {},
-		...opts.toolIntent === false ? { toolIntent: false } : {},
 		maxSteps: opts.maxSteps ?? MAX_STEPS
 	};
 	const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps);
@@ -11224,10 +11204,10 @@ async function runAgent(opts) {
 	* 闸放在这里而不是装配函数里：所有 profile 的装配产物都要过这一关。提示词里补一句
 	* 能力限制 —— 否则系统提示词还在教模型怎么用工具，它只能输出假的工具调用文本。
 	*
-	* 开着的这一支要**先注入 `intent`**（见 `withToolIntent`）：注入放在 `estimateBaseTokens`
-	* 之前，工具 schema 的 token 估算才把这一字段算进去，圆环不会越跑越偏。
+	* 工具 schema 的**装修饰**（如 `intent`）由插件在 `mountAssembly` 里做完了，所以这里
+	* 直接拿到的就是最终工具集；估算 `estimateBaseTokens` 也就把装饰字段算进去了。
 	*/
-	const toolsForModel = modelSettings.toolCall ? opts.toolIntent === false ? agentSetup.tools : await withToolIntent(agentSetup.tools) : {};
+	const toolsForModel = modelSettings.toolCall ? agentSetup.tools : {};
 	const setupForModel = modelSettings.toolCall ? agentSetup : {
 		...agentSetup,
 		instructions: agentSetup.instructions + "\n\n【能力限制】当前模型未启用工具调用：不要尝试调用任何工具，也不要输出工具调用的 JSON；只能基于对话内容直接回答，需要读写文件或执行命令时请让用户换一个开启了工具调用的模型。",
@@ -12063,4 +12043,131 @@ var todowrite_default = {
 		});
 	}
 };
-export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, todowrite_default as todowritePlugin };
+// plugins/tool-intent/index.ts
+/**
+* 内置插件：让模型为**每一次工具调用**写一句「这一步要干什么」（字段名 `intent`）。
+*
+* 它同时做三件事，缺一件体验就不成立：
+* 1. **schema 注入**（`ctx.tools.decorate`）：给每个工具补一个 `intent` 字段，排在**第一位**
+*    —— 入参是流式生成的，排后面的话标题要等整段 JSON 收完才变；
+* 2. **步骤标题**（`tool:annotate` 钩子）：从还在流式生成的半截 JSON 里把这句话抠出来，
+*    界面拿它当工具卡标题（`part.label`），第一帧就有标题；
+* 3. **提示词约定**（`ctx.prompt.section`）：告诉模型怎么填（一句话、不复述工具名）。
+*
+* 三件事必须在同一个插件里：关掉时 schema、标题、提示词一起消失，不会出现「教了但 schema
+* 里没有」的分裂。
+*
+* ## 为什么 schema 注入要放在插件里（而不是引擎）
+*
+* 引擎只提供**通用的整表变换**入口（`ctx.tools.decorate`），不认任何具体字段名；
+* `intent` 这个字段名与它的提取规则都只在本文件里出现。校验阶段会把 `intent` **摘掉**
+* （见下面的 `stripInjected`）：工具执行 / MCP 转发拿到的永远是干净的业务入参，
+* 界面与审批卡用的是引擎从 `tool:annotate` 算出的标题（`part.label` / 确认请求的 `label`）。
+*
+* ## 停用它
+*
+* 设置 →「插件」里关掉「工具意图」。关掉后：不再注入字段（每个工具省一份 schema tokens）、
+* 工具卡标题退回工具名、提示词里那条约定也不再出现；历史里已有的标题（`part.label`）不受影响。
+*
+* ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
+* 所以这里**只准用 `ai`**，不要 import `@fizz/*`。
+*/
+/** 字段名（与 `packages/tools` 读审批文案、界面读 `part.label` 都无关：那两处不认字段名） */
+var TOOL_INTENT_FIELD = "intent";
+/** 系统提示词里的使用约定（与字段说明分工：这里说「怎么填」，schema 里只说「是什么」） */
+var INTENT_HINT = ["", "- 每次调用工具都要填 `intent`：一句话（≤20 字，用用户的语言）说明这一步要达成什么 —— 它就是工具卡的标题，不要复述工具名或参数。"].join("\n");
+/**
+* 注入给模型的字段说明。
+*
+* ⚠️ 这段话会在**每一个**工具的 schema 里各出现一次，所以刻意写得极短：它是
+* 「每个工具 +N tokens」的固定成本。完整约定在系统提示词里，只出现一次。
+*/
+var INTENT_PROPERTY = {
+	type: "string",
+	description: "这一步的意图：一句话（≤20 字，用用户的语言）说明要达成什么，会显示为工具卡标题"
+};
+/** 从**还在流式生成**的入参 JSON 里抠出 intent（完整 tool-call 到达前只能按文本抠） */
+function intentFromInputText(text) {
+	const matched = /"intent"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text);
+	if (!matched) return "";
+	const raw = matched[1];
+	try {
+		return JSON.parse(`"${raw}"`);
+	} catch {
+		return raw;
+	}
+}
+/**
+* 把 `intent` 塞进工具 schema 的**第一位**，校验后把它摘掉。
+*
+* 两个必须注意的点：
+* 1. **必须排第一位**：入参是流式生成的，排后面标题要等整段 JSON 收完才变；
+* 2. **校验后必须摘掉**：它只服务标题（引擎从流式入参/完整 JSON 里抠），不属于工具
+*    自己的入参 —— 留着会让 MCP server 按 `inputSchema` 校验时报
+*    「Invalid arguments」（历史上真的发生过）。原 schema 可能是 `.strict()`，
+*    所以先从对象里摘掉再交给原校验。
+* 3. 只处理对象入参；根上是 `$ref` 的、或工具自己已经声明了同名字段的，原样放行。
+*/
+async function injectIntent(tools) {
+	const out = {};
+	for (const [name, entry] of Object.entries(tools)) out[name] = name === "todowrite" ? entry : await injectOne(entry);
+	return out;
+}
+async function injectOne(entry) {
+	const raw = entry.inputSchema;
+	let json;
+	try {
+		json = await asSchema(raw).jsonSchema;
+	} catch {
+		return entry;
+	}
+	if (!json || json.type !== void 0 && json.type !== "object") return entry;
+	if (typeof json.$ref === "string") return entry;
+	const properties = json.properties ?? {};
+	if ("intent" in properties) return entry;
+	const injected = jsonSchema({
+		...json,
+		properties: {
+			[TOOL_INTENT_FIELD]: INTENT_PROPERTY,
+			...properties
+		},
+		required: [TOOL_INTENT_FIELD, ...(json.required ?? []).filter((k) => k !== TOOL_INTENT_FIELD)]
+	}, { validate: stripInjected(asSchema(raw)) });
+	return {
+		...entry,
+		inputSchema: injected
+	};
+}
+/** 先摘掉注入字段再做原校验（原 schema 可能是 `.strict()`，带着它会被判失败） */
+function stripInjected(base) {
+	return async (value) => {
+		const { [TOOL_INTENT_FIELD]: _intent, ...rest } = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+		return base.validate ? base.validate(rest) : {
+			success: true,
+			value: rest
+		};
+	};
+}
+var tool_intent_default = {
+	name: "tool-intent",
+	inject: [],
+	apply(ctx) {
+		ctx.inject(["tools"], (c) => {
+			c.tools.decorate(injectIntent);
+		});
+		ctx.inject(["hooks"], (c) => {
+			c.hooks.on("tool:annotate", (info, next) => {
+				if (info.toolName === "todowrite") return next();
+				const label = intentFromInputText(info.inputText).trim();
+				return label ? {
+					...next(),
+					label
+				} : next();
+			});
+		});
+		ctx.inject(["prompt"], (c) => {
+			c.prompt.section("tool-intent", INTENT_HINT, { priority: 5 });
+		});
+	}
+};
+export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, todowrite_default as todowritePlugin, tool_intent_default as toolIntentPlugin };

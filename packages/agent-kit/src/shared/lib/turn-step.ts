@@ -4,8 +4,8 @@
  * 分工：
  * - **列表侧** `MessageParts` 把连续的思考 / 工具 part 收进一个 `TurnStepGroup`；
  * - **分组抬头**由这里算，一行两格（与思考条的触发行同口径）：
- *   - 左（`turnStepActivity`）：**最后做的那一件事** —— 工具报模型填的 `intent`，
- *     没有 intent（老会话 / 关了「工具意图」开关）就退回工具名；思考在跑时是「思考中…」、
+ *   - 左（`turnStepActivity`）：**最后做的那一件事** —— 工具报插件给的 `label`，
+ *     没有 label（老会话 / 插件停用）就退回工具名；思考在跑时是「思考中…」、
  *     落地后是「思考过程」（不能都写「思考中…」，那行字会看着像一直没完）。
  *     整轮结束后换成整轮耗时（`workDurationLabel`），拿不到耗时就是 `turnStepSummary` 的计数；
  *   - 右（`turnStepPreview`）：这一步的**内容**一行 —— 思考的最后一行 / 命令 / 路径。
@@ -17,7 +17,6 @@ import {
   ASK_FOLLOWUP_TOOL,
   toolCardTitle,
   toolDetailOf,
-  toolIntentOf,
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
 import { reasoningPreview } from '@fizz/agent-kit/shared/lib/preview-text'
@@ -70,11 +69,12 @@ export function isStepInFlight(part: AgentMessagePart): boolean {
  *
  * 只看最后一个 part：分组是按时间线切的，前面那些都已经落地了，用户关心的是「最后停在哪一步」。
  *
- * ⚠️ **工具一律报「这一步要干什么」**：模型每次调工具都填了 `intent`（见 `toolIntentOf`），
- * 那就是最贴切的一句话（「跑一下单测」「看看会话是怎么落盘的」）。曾经按工具类型写死成
- * 「执行命令中…」/「正在执行「读取文件」…」—— 对命令类工具等于把**唯一的有效信息**
- * （跑的是什么）藏起来，用户看到的就是一行「执行命令中…」干等着。没有 intent 时退回
- * 工具名；正在跑 / 已落地不再是两种文案（扫光动画已经在说「还在动」）。
+ * ⚠️ **工具一律报「这一步要干什么」**：`part.label` 是插件 `tool:annotate` 钩子给的
+ * 一句话（内置实现 `plugins/tool-intent`），那是最贴切的一句话（「跑一下单测」
+ * 「看看会话是怎么落盘的」）。曾经按工具类型写死成「执行命令中…」/「正在执行「读取文件」…」
+ * —— 对命令类工具等于把**唯一的有效信息**（跑的是什么）藏起来，用户看到的就是一行
+ * 「执行命令中…」干等着。没有标题时退回工具名；正在跑 / 已落地不再是两种文案
+ * （扫光动画已经在说「还在动」）。
  *
  * ⚠️ **思考结尾要看 `active`**：只有这一段**真还在跑**时才是「思考中…」。已经落地
  * （模型转去写正文了、这一组成了历史）还写「思考中…」，那行字看上去就像它卡在那儿、
@@ -82,14 +82,14 @@ export function isStepInFlight(part: AgentMessagePart): boolean {
  */
 export function turnStepActivity(
   parts: AgentMessagePart[],
-  options: { showIntent?: boolean; active?: boolean } = {}
+  options: { active?: boolean } = {}
 ): string {
-  const { showIntent = true, active = false } = options
+  const { active = false } = options
   const last = parts[parts.length - 1]
 
   if (last?.type === 'tool-call') {
-    const intent = showIntent ? toolIntentOf(last) : ''
-    return intent || toolCardTitle(last.toolName, last.acpKind)
+    const label = typeof last.label === 'string' ? last.label.trim() : ''
+    return label || toolCardTitle(last.toolName, last.acpKind)
   }
   // 尾 part 是思考（或空组）：进行时才说「思考中…」，落地后只报「思考过程」
   return active ? t('思考中…') : t('思考过程')

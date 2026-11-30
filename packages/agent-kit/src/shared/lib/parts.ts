@@ -154,7 +154,8 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           // 增量帧常常没带工具名：空串由 toolCardTitle 兜底成「工具调用」，后到再补
           toolName: event.toolName ?? '',
           input: null,
-          inputText: event.inputTextDelta
+          inputText: event.inputTextDelta,
+          ...(event.label ? { label: event.label } : {})
         })
         return next
       }
@@ -162,7 +163,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       next[index] = {
         ...call,
         toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : (event.toolName ?? call.toolName),
-        inputText: (call.inputText ?? '') + event.inputTextDelta
+        inputText: (call.inputText ?? '') + event.inputTextDelta,
+        // 步骤标题可能每一帧都在变（模型还没写完整句）：有就给最新的
+        ...(event.label ? { label: event.label } : {})
       }
       return next
     }
@@ -268,7 +271,8 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           toolName: event.toolName,
           input: event.input,
           ...(event.acpKind ? { acpKind: event.acpKind } : {}),
-          ...(event.acpContent ? { acpContent: event.acpContent } : {})
+          ...(event.acpContent ? { acpContent: event.acpContent } : {}),
+          ...(event.label ? { label: event.label } : {})
         })
         return next
       }
@@ -292,7 +296,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           ? { acpContent: event.acpContent ?? call.acpContent }
           : {}),
         // agent 的展示标题：同上，后到的覆盖（它不是工具名，只做悬停提示）
-        ...(event.title || call.title ? { title: event.title ?? call.title } : {})
+        ...(event.title || call.title ? { title: event.title ?? call.title } : {}),
+        // 步骤标题（插件 `tool:annotate`）：后到的覆盖
+        ...(event.label || call.label ? { label: event.label ?? call.label } : {})
       } as AgentMessagePart
       return next    }
     case 'tool-result': {
@@ -643,64 +649,22 @@ export function toolCardTitle(name: string, kind?: string): string {
   return toolLabel(name)
 }
 
-/**
- * 工具入参里「这一步的意图」的字段名。
- *
- * 由 `@fizz/agent` 的 `withToolIntent()` 注入到每个工具的 schema 里（模型每次调用必填），
- * 两边的字符串必须一致 —— 改一处就要改另一处。
- */
-export const TOOL_INTENT_FIELD = 'intent'
-
-/**
- * 从**还在流式生成**的入参 JSON 里抠出 intent。
- *
- * 入参是一帧帧追加的（`{"intent":"修复类型错误","pa…`），完整 tool-call 到达前
- * `part.input` 还是空的，只能按文本抠 —— 这样卡片一出现标题就是意图，
- * 而不是先显示「执行命令」、等整段 JSON 收完再跳一下。
- */
-function intentFromInputText(text: string): string {
-  const matched = /"intent"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)
-  if (!matched) return ''
-  const raw = matched[1]
-  try {
-    return JSON.parse(`"${raw}"`) as string
-  } catch {
-    // 半截（转义序列还没吐完）就先用原文，下一帧会覆盖
-    return raw
-  }
-}
-
-/** 这条工具调用的「意图」（模型填的那句话）；没有就返回空串 */
-export function toolIntentOf(part: AgentMessagePart): string {
-  if (part.type !== 'tool-call') return ''
-  const input = part.input
-  if (input && typeof input === 'object' && !Array.isArray(input)) {
-    const value = (input as Record<string, unknown>)[TOOL_INTENT_FIELD]
-    if (typeof value === 'string' && value.trim()) return value.trim()
-  }
-  return part.inputText ? intentFromInputText(part.inputText).trim() : ''
-}
-
 /** 工具卡只画在 tool-call part 上（tool-result 兜底卡单独渲染） */
 export type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }>
 
 /**
- * 工具卡头部：**有意图就把意图当标题**，工具名退到明细最前面
+ * 工具卡头部：**有步骤标题就把它当标题**，工具名退到明细最前面
  * （`修复类型错误` / `编辑文件 · src/parts.ts`）。
  *
- * 退位而不是丢掉工具名：意图说的是「为什么」，工具名说的是「用什么干的」，
- * 排查时两样都要看。没有意图（老会话 / 模型没填 / 非内置工具）时与改造前完全一致。
+ * 标题来自 `part.label`（插件 `tool:annotate` 钩子写进来的通用字段，内置实现是
+ * `plugins/tool-intent`）；没有就退回工具名，与改造前完全一致。
+ *
+ * 退位而不是丢掉工具名：标题说的是「为什么」，工具名说的是「用什么干的」，
+ * 排查时两样都要看。
  */
 export function toolCardHead(
   part: ToolCallPart,
-  detail?: string,
-  /**
-   * 是否显示意图（设置 → AI → 通用 → 工具意图）。缺省显示。
-   *
-   * 关掉时连**历史里已有 intent 的卡片**也回到工具名 —— 这个开关管的是「显示」，
-   * 不只是「让模型填」，否则关掉开关后老会话还是满屏意图，看起来像没生效。
-   */
-  showIntent = true
+  detail?: string
 ): { title: string; detail?: string; acpKind?: string } {
   /**
    * 类别一并带出去：卡片头部用它兜底图标（工具名认不出时按 `read` / `edit` … 取字形）。
@@ -714,13 +678,13 @@ export function toolCardHead(
   const label = delegationName
     ? t('子智能体 · {name}', { name: delegationName })
     : toolCardTitle(part.toolName, part.acpKind)
-  const intent = showIntent ? toolIntentOf(part) : ''
+  const step = typeof part.label === 'string' ? part.label.trim() : ''
   const kind = acpKind ? { acpKind } : {}
-  if (!intent) return detail ? { title: label, detail, ...kind } : { title: label, ...kind }
+  if (!step) return detail ? { title: label, detail, ...kind } : { title: label, ...kind }
   const extra = detail?.trim()
   return extra
-    ? { title: intent, detail: `${label} · ${extra}`, ...kind }
-    : { title: intent, detail: label, ...kind }
+    ? { title: step, detail: `${label} · ${extra}`, ...kind }
+    : { title: step, detail: label, ...kind }
 }
 
 /** 把多行入参（命令 / 脚本 / prompt）压成一行：抬头右侧只有一行的高度 */

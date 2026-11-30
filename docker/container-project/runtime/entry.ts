@@ -55,3 +55,9 @@ export { default as conversationHistoryPlugin } from '../../../plugins/conversat
  * 待办清单插件（`todowrite`）。容器里同样没有插件加载器，所以也内联同一份源码。
  */
 export { default as todowritePlugin } from '../../../plugins/todowrite/index'
+
+/**
+ * 工具意图插件（`tool-intent`）：容器没有插件加载器，而 `/runs` 会带一个 `toolIntent`
+ * 开关（宿主按设置 →「插件」里的启停算好传进来），少了它容器会话就没有工具卡标题。
+ */
+export { default as toolIntentPlugin } from '../../../plugins/tool-intent/index'

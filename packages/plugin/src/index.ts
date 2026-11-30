@@ -12,7 +12,7 @@ export { Service } from './service'
 export { Context, Fork, createAppContext } from './context'
 export { EventsService } from './services/events'
 export { ToolsService } from './services/tools'
-export type { ToolOrigin, ToolRegistration, RegisterToolOptions, ResolvedTool } from './services/tools'
+export type { ToolOrigin, ToolRegistration, RegisterToolOptions, ResolvedTool, ToolDecorator } from './services/tools'
 export { PromptService } from './services/prompt'
 export type { PromptSection, PromptSectionOptions } from './services/prompt'
 export { UiService } from './services/ui'
@@ -63,6 +63,9 @@ export type {
   PromptRenderListener,
   ToolCallListener,
   ToolResultListener,
+  ToolAnnotationInput,
+  ToolAnnotation,
+  ToolAnnotateListener,
   TurnFinishListener,
   TurnFinishPayload,
   TurnStartListener,

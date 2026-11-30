@@ -204,13 +204,6 @@ function MessagePartsInner({
 }: MessagePartsProps) {
   // 订阅语言：折叠条摘要（思考 ×N / 工具调用 ×N）在渲染期用 `t()` 算，切语言要跟着变
   const tr = useT()
-  /**
-   * 抬头是否显示工具的「意图」（设置 → AI → 通用 → 工具意图）。
-   *
-   * 关掉时连历史里已有 intent 的组也回到工具名 —— 与工具卡（`PartView` 的 `cardHead`）
-   * 同一个开关、同一个语义，否则组抬头有意图、点开卡片却是纯工具名。
-   */
-  const showToolIntent = useAgentStore((s) => s.toolIntent)
   const displayPrefs = useMessageDisplayPrefs()
   /**
    * 「只停这一条」的通道（组抬头那颗停止钮用）：store 上的稳定引用，放进依赖不引发重渲。
@@ -498,7 +491,7 @@ function MessagePartsInner({
         ? tail.part.toolCallId
         : undefined
     if (!turnDone) {
-      const activity = turnStepActivity(parts, { showIntent: showToolIntent, active: running })
+      const activity = turnStepActivity(parts, { active: running })
       return {
         label: tailAwaiting ? `${tr('等待审批')} · ${activity}` : activity,
         active: running,

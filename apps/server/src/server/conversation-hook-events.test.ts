@@ -70,7 +70,7 @@ describe('conversationHookDispatch', () => {
       toolCallId: 'tool-1',
       toolName: 'shell',
       command: 'rm -rf build',
-      intent: '清理构建产物',
+      label: '清理构建产物',
       options: [{ optionId: 'allow_once', name: '允许一次', kind: 'allow_once' }]
     }
     const dispatch = conversationHookDispatch(
@@ -83,7 +83,7 @@ describe('conversationHookDispatch', () => {
         id: 'confirm-1',
         toolName: 'shell',
         command: 'rm -rf build',
-        intent: '清理构建产物',
+        label: '清理构建产物',
         options: [{ optionId: 'allow_once', name: '允许一次', kind: 'allow_once' }]
       }
     })

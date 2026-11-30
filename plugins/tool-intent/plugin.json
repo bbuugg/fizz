@@ -1,0 +1,9 @@
+{
+  "id": "tool-intent",
+  "name": "工具意图",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "description": "让模型每次调工具都填一句「这一步要干什么」，用作工具卡标题（省 token 可关掉）",
+  "icon": "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%230ea5e9%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M12 3v3%27/%3E%3Cpath d=%27M12 18v3%27/%3E%3Cpath d=%27M3 12h3%27/%3E%3Cpath d=%27M18 12h3%27/%3E%3Ccircle cx=%2712%27 cy=%2712%27 r=%274%27/%3E%3C/svg%3E"
+}

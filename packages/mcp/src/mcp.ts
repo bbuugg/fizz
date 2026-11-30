@@ -242,15 +242,13 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
             inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
             execute: async (input: unknown) => {
               /*
-               * `intent` 是引擎给界面注入的字段（`@fizz/agent` 的 `withToolIntent`），
-               * 不属于工具自己的入参：严格的 MCP server 会按 `inputSchema` 校验 arguments，
-               * 多一个字段就回「Invalid arguments」。转发前摘掉。
+               * `intent` 由内置插件注入、并在校验阶段被摘掉（`plugins/tool-intent`），
+               * 所以这里拿到的是干净的业务入参，直接转发即可 —— 不需要再摘字段。
                */
-              const rawArgs =
+              const args =
                 input && typeof input === 'object' && !Array.isArray(input)
                   ? (input as Record<string, unknown>)
                   : {}
-              const { intent: _intent, ...args } = rawArgs
               try {
                 const res = (await state.client!.callTool({
                   name: t.name,

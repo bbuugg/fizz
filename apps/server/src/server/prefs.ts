@@ -5,7 +5,7 @@
  *
  * ## 为什么服务端要自己读，而不是信请求体
  *
- * 这几个值（重试次数 / 步数上限 / 工具并发 / 工具意图 / 审批超时 / 权限档）是 **agent 循环
+ * 这几个值（重试次数 / 步数上限 / 工具并发 / 审批超时 / 权限档）是 **agent 循环
  * 真正读取的语义**。客户端请求体里带的只是「本次会话的覆盖」，而**定时任务不经过任何
  * 渲染端**（`scheduler.ts` 直接 `startTurn`）—— 以前它们拿不到用户填的值，只能吃
  * `runAgent` 的缺省。现在服务端有一份权威副本，这条缝就补上了。
@@ -27,7 +27,6 @@ export interface ServerAgentPrefs {
   maxRetries: number
   maxSteps: number
   toolCallConcurrency: number
-  toolIntent: boolean
   /** 上下文压缩阈值（窗口百分比） */
   compactionThreshold: number
   /** 压缩时保留的最近消息条数 */
@@ -44,7 +43,6 @@ export function agentPrefs(): ServerAgentPrefs {
     maxRetries: Number(prefs['fizz.web.maxRetries']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),
-    toolIntent: prefs['fizz.web.toolIntent'] === '1',
     compactionThreshold: Number(prefs['fizz.web.compactionThreshold']),
     compactionKeepRecent: Number(prefs['fizz.web.compactionKeepRecent'])
   }

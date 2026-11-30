@@ -30,16 +30,16 @@ const toolCall = (toolName: string, acpKind?: string): ToolCallPart =>
 
 describe('toolCardHead · 类别随抬头一起出去', () => {
   it('ACP 工具（只有类别）：acpKind 原样带出', () => {
-    expect(toolCardHead(toolCall('tool', 'read'), undefined, false).acpKind).toBe('read')
+    expect(toolCardHead(toolCall('tool', 'read'), undefined).acpKind).toBe('read')
   })
 
   it('内置工具：没有类别就不凭空造一个', () => {
-    expect(toolCardHead(toolCall('shell'), undefined, false).acpKind).toBeUndefined()
+    expect(toolCardHead(toolCall('shell'), undefined).acpKind).toBeUndefined()
   })
 })
 
 /**
- * 待办清单工具在 2026-11 由 `todo` 改名 `todowrite`（见 `tools/todowrite.ts`）。
+ * 待办清单工具在 2026-11 由 `todo` 改名 `todowrite`（现由内置插件 `plugins/todowrite` 提供）。
  *
  * 标签只认当前注册名；已移除的旧名与其他未知工具一样按原名兜底。
  */

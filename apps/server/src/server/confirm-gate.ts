@@ -125,7 +125,7 @@ export function createConfirmGate(input: {
       toolCallId: req.toolCallId,
       toolName: req.toolName,
       command: req.command,
-      ...(req.intent ? { intent: req.intent } : {}),
+      ...(req.label ? { label: req.label } : {}),
       // 沙箱提权：卡片要显示「放宽到哪一档 + 模型给的理由」
       ...(req.sandboxRequestedMode ? { sandboxRequestedMode: req.sandboxRequestedMode } : {}),
       ...(req.sandboxJustification ? { sandboxJustification: req.sandboxJustification } : {}),

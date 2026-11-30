@@ -195,16 +195,16 @@ function ConfirmBody({
       <div className="flex items-start gap-1.5">
         {/* `mt-0.5`：16px 图标对齐 `text-sm` 首行（20px）的中线 */}
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-        {/* 意图在最前：用户点「允许」之前最想知道的是**为什么要跑这条命令**，所以这句
+        {/* 步骤标题在最前：用户点「允许」之前最想知道的是**为什么要跑这条命令**，所以这句
             紧贴图标，先读到；`font-medium` 比命令原文（等宽 `text-xs`）重一档 —— 这一行
             取代了原来的标题，视觉上得是标题。
             换行不截断（`break-words`）—— 这是真正要读的那句话。
-            模型没给意图时回落到「是否允许执行这次操作？」：图标只说明了「这是一张要答复
+            没有标题时回落到「是否允许执行这次操作？」：图标只说明了「这是一张要答复
             的卡」，不说明「什么事」，这一行是唯一交代动作性质的地方，空着会只剩一堆标签。
             标签（工具名）退到右端：它们是**出处**，不是要读的内容 —— 尤其
             ACP 的工具名是 `acp/bash` 这类机器名，摆在句首会把真正的句子顶到第二行去。 */}
         <span className="min-w-0 grow break-words text-sm font-medium text-foreground">
-          {confirm.intent || tr('是否允许执行这次操作？')}
+          {confirm.label || tr('是否允许执行这次操作？')}
         </span>
         {/* 右端一组：标签 + 计数。`items-start` 让标签顶边贴句子首行（小标高 20px，
             与 `text-sm` 的行高同高，直接顶对齐就是中心对齐） */}

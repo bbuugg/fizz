@@ -49,7 +49,6 @@ import {
   stepBudgetWarnSteps,
   modelUserMessageIds,
   toModelMessageGroups,
-  toolIntentHint,
   type ResolveAttachment
 } from './prompt'
 import { compactionSummaryMessage } from './model-messages'
@@ -67,7 +66,7 @@ import {
   type SubagentId,
   type SubagentImageSources
 } from './subagents'
-import { runEngine, withToolIntent } from './engine'
+import { runEngine } from './engine'
 import { resolveModel } from './resolve-model'
 import { isEmptyStreamOutputError, isRetryableNetworkError, retryDelayMs, sleepWithSignal } from './retry'
 import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/agent-api'
@@ -79,7 +78,14 @@ import {
 import { extractNestedDocPaths, readNestedProjectDocs, type ProjectDoc } from './project-doc'
 import type { SandboxMode, WorkspaceBackend } from '@fizz/contracts/workspace'
 import { ConversationService } from '@fizz/plugin'
-import type { Context, ConversationEvidence, TurnFinishPayload, TurnStartPayload } from '@fizz/plugin'
+import type {
+  Context,
+  ConversationEvidence,
+  ToolAnnotation,
+  ToolAnnotationInput,
+  TurnFinishPayload,
+  TurnStartPayload
+} from '@fizz/plugin'
 import type {
   AgentChatMessage,
   AgentConfirmInput,
@@ -231,13 +237,6 @@ export interface RunAgentOptions {
    * 缺省 = `DEFAULT_TOOL_CALL_CONCURRENCY`；服务端把设置页里的偏好按轮传进来。
    */
   toolCallConcurrency?: number
-  /**
-   * 是否让模型为每次工具调用写一句「意图」（见 `withToolIntent`）。缺省 = 开启。
-   *
-   * 服务端把设置页里的偏好按轮传进来；关掉时既不注入 `intent` 字段，提示词里那条
-   * 约定也一起撤掉（否则模型会被告知填一个 schema 里没有的字段）。
-   */
-  toolIntent?: boolean
   /** 每条流事件（已经转成桌面端同款的 AgentStreamEvent） */
   onEvent?: (event: AgentStreamEvent) => void
   /**
@@ -635,11 +634,6 @@ export interface AgentAssemblyDeps {
    */
   nestedDocs?: (absPath: string, isDirectory: boolean) => Promise<string | null>
   /**
-   * 是否让模型为每次工具调用写一句「意图」。缺省开启；关掉时提示词里那条约定不追加
-   * （否则模型会被告知填一个 schema 里没有的字段，见 `toolIntentHint`）。
-   */
-  toolIntent?: boolean
-  /**
    * 本轮的**工具步数预算**（`runAgent` 的 `opts.maxSteps`）。给了就在系统提示词末尾追加
    * 一段「这轮有 N 步」的约定（见 `stepBudgetHint`）。
    *
@@ -745,8 +739,6 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
         deps.projectDoc ?? null
       )
     : '你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。'
-  // 「工具意图」的约定：只有真的往 schema 注入 `intent` 时才追加（见 toolIntentHint）
-  const intentHint = deps.toolIntent === false ? '' : toolIntentHint()
   // 「这轮有多少步」的约定：调用方没给预算就不追加 —— 说了也没有闸
   const budgetHint =
     typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
@@ -755,7 +747,7 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
   const extraPrompt = deps.extraPrompt?.trim() ? '\n\n' + deps.extraPrompt.trim() : ''
 
   return {
-    instructions: base + intentHint + budgetHint + extraPrompt,
+    instructions: base + budgetHint + extraPrompt,
     plugins,
     capabilities: {
       ...(deps.subagents ? { subagents: deps.subagents } : {})
@@ -815,6 +807,9 @@ async function mountAssembly(
       // exactOptionalPropertyTypes 下不能传 undefined，条件展开
       ...(deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {})
     })
+    // 装修饰（插件 `ctx.tools.decorate`，如给每个工具补 `intent`）：必须在
+    // `estimateBaseTokens` 之前完成 —— 装配阶段就是最后的机会，否则估算与实际请求对不上。
+    tools = await ctx.tools.applyDecorators(tools)
     // 钩子壳：`tool:call` 可改写入参、`tool:result` 可改写返回（没插件时原样透传）
     tools = wrapToolsWithHooks(tools, hooks)
     if (assembly.filterTools) tools = assembly.filterTools(tools)
@@ -1011,6 +1006,39 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   /** 攒着的入参增量（null = 没有）。攒够阈值才下发，见 INPUT_DELTA_FLUSH_* */
   let pendingDelta: { toolCallId: string; toolName?: string; text: string } | null = null
   /**
+   * 每个 toolCallId 的**完整入参文本**（增量一路拼起来）。
+   *
+   * 只服务「步骤标题」：插件 `tool:annotate` 钩子靠它从半截 JSON 里抠出标题，
+   * 完整 `tool-call` 到达时用它再算一次（有的上游不保证顺序）。
+   * 收口后立刻删，别让长会话把整轮入参留到最后。
+   */
+  const inputTexts = new Map<string, string>()
+  /**
+   * 每个 toolCallId 的**步骤标题**（插件 `tool:annotate` 的结果）。
+   *
+   * 审批卡要用：确认请求从工具层发起时只带 `toolCallId`，标题由这里按 id 补上
+   * （见 `assemblyDeps.requestConfirm` 的包装）。工具结果到达后删掉。
+   */
+  const callLabels = new Map<string, string>()
+  /**
+   * 问插件「这一步要标注什么」（`tool:annotate`）。
+   *
+   * 同步：它在每个增量帧上都会被调一次；插件抛错只当没标注（标题是装饰，
+   * 不该让一整轮对话跟着失败）。返回值今天只有 `label` 会被消费。
+   */
+  const annotate = (info: ToolAnnotationInput): ToolAnnotation => {
+    try {
+      const out = agentSetup.hooks.waterfall<ToolAnnotation>(
+        HOOKS.toolAnnotate,
+        [info],
+        () => ({})
+      )
+      return out && typeof out === 'object' ? out : {}
+    } catch {
+      return {}
+    }
+  }
+  /**
    * 这一轮的派活统计（subagent 用量 + 钩子错误）。**每轮一个对象**：轮次之间可能重叠
    * （队列里排着下一轮 + steer 插话），模块级会把 A 轮的账记到 B 轮头上。
    */
@@ -1033,11 +1061,21 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     const { toolCallId, toolName, text } = pendingDelta
     pendingDelta = null
     lastDeltaFlushAt = Date.now()
+    // 标题用**整段**入参算（不是这一帧的增量）：插件从半截 JSON 里抠字段，
+    // 拿到「从头开始的累积文本」才认得出来。
+    const { label } = annotate({
+      toolCallId,
+      toolName: toolName ?? '',
+      inputText: inputTexts.get(toolCallId) ?? text,
+      phase: 'streaming'
+    })
+    if (label) callLabels.set(toolCallId, label)
     opts.onEvent?.({
       type: 'tool-call-delta',
       toolCallId,
       ...(toolName ? { toolName } : {}),
-      inputTextDelta: text
+      inputTextDelta: text,
+      ...(label ? { label } : {})
     })
   }
 
@@ -1119,6 +1157,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     } else if (event.type === 'tool-result') {
       const part = evidenceCalls.get(event.toolCallId)
       if (part) { part.output = event.output; part.isError = event.isError }
+      // 这一格只服务「还在跑 / 等审批」的阶段；结果到了就不再需要
+      callLabels.delete(event.toolCallId)
     }
     /**
      * 模型设置里关掉「思考」= 思考内容**不往客户端发**（因此也不会被落进历史）。
@@ -1126,6 +1166,23 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
      * 我们只在下发口把它挡掉 —— 与 `AiModelSettings.reasoning` 的语义一致。
      */
     if (event.type === 'reasoning-delta' && !modelSettings.reasoning) return
+    if (event.type === 'tool-call') {
+      // 标题只能从**流式入参**里抠：注入字段在校验阶段就被摘掉了（工具 / MCP 拿到干净入参），
+      // 完整 `event.input` 里已经没有它。所以上游不发 `tool-input-delta` 时这里没有标题，
+      // 界面退回工具名。
+      const inputText = inputTexts.get(event.toolCallId) ?? ''
+      inputTexts.delete(event.toolCallId)
+      const { label } = annotate({
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        inputText,
+        phase: 'settled'
+      })
+      if (label) callLabels.set(event.toolCallId, label)
+      flushDelta()
+      opts.onEvent?.(label ? { ...event, label } : event)
+      return
+    }
     if (event.type !== 'tool-call-delta') {
       flushDelta()
       opts.onEvent?.(event)
@@ -1139,6 +1196,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       ...(toolName ? { toolName } : {}),
       text: (pendingDelta?.text ?? '') + event.inputTextDelta
     }
+    // 累积整段（标题要用）；切换 id 时上面已经 flush 过旧的那一格
+    inputTexts.set(event.toolCallId, (inputTexts.get(event.toolCallId) ?? '') + event.inputTextDelta)
     const now = Date.now()
     if (
       pendingDelta.text.length >= INPUT_DELTA_FLUSH_CHARS ||
@@ -1187,7 +1246,18 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
     ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
-    ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
+    ...(opts.requestConfirm
+      ? {
+          // 审批卡标题：工具层只报 toolCallId，标题由插件 `tool:annotate` 那一路算好后在这里补。
+          // 插件停用 / 上游没给入参增量时就没有 label，卡片退回通用文案。
+          requestConfirm: (req: AgentConfirmInput) => {
+            const label = callLabels.get(req.toolCallId)
+            // 已有 label（助手那条链会先写「SSH 主机 · 根目录」）就往后追加，不覆盖
+            const merged = label ? (req.label ? `${req.label} · ${label}` : label) : req.label
+            return opts.requestConfirm!({ ...req, ...(merged ? { label: merged } : {}) })
+          }
+        }
+      : {}),
     ...(opts.commandStops ? { commandStops: opts.commandStops } : {}),
     ...(opts.onBackgroundCommand ? { onBackgroundCommand: opts.onBackgroundCommand } : {}),
     onEvent: (event) => emitEvent(event),
@@ -1197,7 +1267,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     // 证据源只给插件用（`ctx.conversation`）：摊平留给宿主做，插件拿到的就是可按 id 找回的条目。
     evidence: () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence]),
     ...(nestedDocs ? { nestedDocs } : {}),
-    ...(opts.toolIntent === false ? { toolIntent: false } : {}),
     // 预算只报**总量**：续跑时本次尝试的剩余会变，那部分由边界提醒现算（见 onStepBoundary）
     maxSteps: opts.maxSteps ?? MAX_STEPS
   }
@@ -1212,14 +1281,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 闸放在这里而不是装配函数里：所有 profile 的装配产物都要过这一关。提示词里补一句
    * 能力限制 —— 否则系统提示词还在教模型怎么用工具，它只能输出假的工具调用文本。
    *
-   * 开着的这一支要**先注入 `intent`**（见 `withToolIntent`）：注入放在 `estimateBaseTokens`
-   * 之前，工具 schema 的 token 估算才把这一字段算进去，圆环不会越跑越偏。
+   * 工具 schema 的**装修饰**（如 `intent`）由插件在 `mountAssembly` 里做完了，所以这里
+   * 直接拿到的就是最终工具集；估算 `estimateBaseTokens` 也就把装饰字段算进去了。
    */
-  const toolsForModel = modelSettings.toolCall
-    ? opts.toolIntent === false
-      ? agentSetup.tools
-      : await withToolIntent(agentSetup.tools as Parameters<typeof withToolIntent>[0])
-    : {}
+  const toolsForModel = modelSettings.toolCall ? agentSetup.tools : {}
   const setupForModel = modelSettings.toolCall
     ? agentSetup
     : {

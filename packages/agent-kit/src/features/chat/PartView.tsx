@@ -885,11 +885,8 @@ function PartViewInner({
   const tr = useT()
   const stopCommand = useAgentStore((s) => s.stopCommand)
   const stopTurn = useAgentStore((s) => s.stop)
-  /** 工具卡是否显示「意图」（设置 → AI → 通用 → 工具意图） */
-  const showToolIntent = useAgentStore((s) => s.toolIntent)
-  /** 头部标题 / 明细：开关关掉时 title 回到工具名（见 toolCardHead） */
-  const cardHead = (target: ToolCallPart, detail?: string) =>
-    toolCardHead(target, detail, showToolIntent)
+  /** 头部标题 / 明细：有步骤标题就用它，没有退回工具名（见 toolCardHead） */
+  const cardHead = (target: ToolCallPart, detail?: string) => toolCardHead(target, detail)
   /** 「查看过程」的打开通道（由会话宿主 `ChatSurface` 提供；容器侧的片段渲染里是 null） */
   const openSubagent = useOpenSubagent()
   /**
@@ -907,7 +904,7 @@ function PartViewInner({
    * 三道闸：
    * 1. 宿主通道在（会话视图里）；
    * 2. 这张卡确实有目标文件（`fileTargetOf`）；
-   * 3. **头部明细以它收尾** —— 开着「工具意图」时明细是 `读取文件 · src/a.ts`，
+   * 3. **头部明细以它收尾** —— 有步骤标题（`part.label`）时明细是 `读取文件 · src/a.ts`，
    *    只在末尾那截就是路径时才把这一行做成入口（否则连「读取文件」四个字都可点，
    *    看起来像点工具名会跳文件，那是另一回事）；
    * 4. 路径能落到工作区里（`workspaceRelativePath`）：ACP 的外部 agent 会读工作区之外的

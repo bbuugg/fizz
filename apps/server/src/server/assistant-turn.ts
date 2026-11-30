@@ -29,7 +29,12 @@
 import type { AssistantSendInput } from '@fizz/contracts/agent-api'
 import { resolveContextWindow } from '@fizz/contracts/types'
 import type { AgentChatMessage, AgentStreamEvent, TurnUsage } from '@fizz/contracts/types'
-import { defaultContextWindowFromEnv, runAgent, type RunAgentResult } from '@fizz/agent'
+import {
+  defaultContextWindowFromEnv,
+  runAgent,
+  type AgentAssemblyDeps,
+  type RunAgentResult
+} from '@fizz/agent'
 import { probeAcpModels } from '@fizz/acp'
 import { probeMcpServerTools } from '@fizz/mcp'
 import {
@@ -261,7 +266,7 @@ async function startAssistantTurnReserved(
    */
   const assemble =
     remote
-      ? () =>
+      ? (deps: AgentAssemblyDeps) =>
           buildTerminalAssistantAssembly({
             hostLabel: remote.hostLabel,
             backend: {
@@ -277,9 +282,11 @@ async function startAssistantTurnReserved(
             options: {
               permissionMode,
               getPermissionMode: () => run.permissionMode,
-              requestConfirm: (req) => gate.requestConfirm({
+              // 用 runAgent 包过的那一份：审批卡的步骤标题（label）由它补（见 @fizz/agent）
+              requestConfirm: (req) => (deps.requestConfirm ?? gate.requestConfirm)({
                 ...req,
-                intent: `SSH ${remote.hostLabel} · ${remote.backend.root}${req.intent ? ` · ${req.intent}` : ''}`
+                // 先写清「在哪台机器、哪个根」，引擎会把模型那一步的标题再追加在后面
+                label: `SSH ${remote.hostLabel} · ${remote.backend.root}`
               }),
               onCommandStart: (id, stop) => run.commandStops.set(id, stop),
               onCommandEnd: (id) => { run.commandStops.delete(id) },
@@ -295,7 +302,7 @@ async function startAssistantTurnReserved(
               }
             }
           })
-      : () =>
+      : (deps: AgentAssemblyDeps) =>
           buildProjectAssistantAssembly({
             projects: {
               createProject,
@@ -357,7 +364,8 @@ async function startAssistantTurnReserved(
             defaultProjectsRoot: getDefaultProjectsRoot(),
             permissionMode,
             getPermissionMode: () => run.permissionMode,
-            requestConfirm: gate.requestConfirm
+            // 用 runAgent 包过的那一份：审批卡的步骤标题（label）由它补（见 @fizz/agent）
+            requestConfirm: deps.requestConfirm ?? gate.requestConfirm
           })
 
   const onEvent = (event: AgentStreamEvent): void => {
@@ -388,12 +396,6 @@ async function startAssistantTurnReserved(
     ),
     // 客户端偏好（设置页的「模型请求重试」）；不传 = 缺省 2 次
     ...(maxRetries !== undefined ? { maxRetries } : {}),
-    /**
-     * 设置里的「工具意图」是**全局**偏好（设置 → AI → 偏好）。不传这个字段
-     * `runAgent` 会按缺省开启处理 —— 助手这条链原来就是漏传，于是设置里关掉后
-     * `intent` 仍然被注入进每个工具的 schema。与 `chat-turn` 同一口径。
-     */
-    ...(prefs.toolIntent !== undefined ? { toolIntent: prefs.toolIntent } : {}),
     signal: run.controller.signal,
     onEvent
   })

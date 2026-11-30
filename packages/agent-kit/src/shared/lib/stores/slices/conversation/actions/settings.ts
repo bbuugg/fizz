@@ -15,7 +15,6 @@ import {
   saveMaxSteps,
   saveSandboxMode,
   saveToolCallConcurrency,
-  saveToolIntent,
 } from "../storage";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
@@ -31,7 +30,6 @@ export function createSettingsActions(
   | "setMaxRetries"
   | "setToolCallConcurrency"
   | "setMaxSteps"
-  | "setToolIntent"
   | "setCompactionThreshold"
   | "setCompactionKeepRecent"
 > {
@@ -110,10 +108,6 @@ export function createSettingsActions(
       const next = resolveMaxSteps(value);
       saveMaxSteps(next);
       set({ maxSteps: next });
-    },
-    setToolIntent: (value) => {
-      saveToolIntent(value);
-      set({ toolIntent: value });
     },
     setCompactionThreshold: (value) => {
       saveCompactionThreshold(value);

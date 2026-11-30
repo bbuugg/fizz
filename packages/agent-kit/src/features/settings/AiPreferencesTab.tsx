@@ -1,6 +1,6 @@
 /**
  * AI 通用设置（导航上：设置 → AI → 通用）：从「通用」组里抽出来的、**只作用于 AI 的那几条**
- * —— 工具权限 + 命令沙箱 + 工具调用并发 + 工具步数上限 + 工具意图 + 消息展开与折叠 +
+ * —— 工具权限 + 命令沙箱 + 工具调用并发 + 工具步数上限 + 消息展开与折叠 +
  * 命令审批超时 + 模型请求重试。
  *
  * 为什么单开一页而不是留在通用里：通用里真正「跟 AI 无关」的只剩通知 / 常亮 / 监控 / 更新
@@ -28,11 +28,9 @@ import {
   RotateCcw,
   ShieldCheck,
   Shrink,
-  Signpost,
   Timer
 } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
-import { Switch } from '@fizz/ui/switch'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
@@ -217,26 +215,6 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
             className="w-28 font-mono"
           />
           <span className="text-xs text-muted-foreground">{tr('步')}</span>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Signpost className="size-3.5" />
-          {tr('工具意图')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('关掉后工具卡只显示工具名，下一轮生效')}
-        </p>
-        <div className="flex items-center gap-2">
-          <Switch
-            id="tool-intent-enabled"
-            checked={app.toolIntent}
-            onCheckedChange={app.setToolIntent}
-          />
-          <label htmlFor="tool-intent-enabled" className="text-xs text-muted-foreground">
-            {app.toolIntent ? tr('已开启') : tr('已关闭（工具卡只显示工具名）')}
-          </label>
         </div>
       </section>
 
