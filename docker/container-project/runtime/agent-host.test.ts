@@ -57,7 +57,7 @@ async function post(url: string, body: object, res = response()): Promise<Respon
 }
 
 const body = {
-  protocolVersion: 1,
+  protocolVersion: 2,
   runId: 'run-1',
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
@@ -113,9 +113,88 @@ describe('容器 Agent 装配', () => {
     expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
   })
 
-  it('保留技能、审批、追问和单条命令停止通道', async () => {
+  it('把已启用的子智能体能力和当前用户图片接入 runAgent 装配', async () => {
+    const imageUrl = 'data:image/png;base64,iVBORw0KGgo='
+    const history = [{
+      id: 'user-1',
+      role: 'user',
+      createdAt: 1,
+      parts: [{ type: 'file', name: 'diagram.png', mediaType: 'image/png', url: imageUrl }]
+    }]
+    await post('/runs', {
+      ...body,
+      history,
+      subagents: {
+        ids: ['explorer', 'custom-check'],
+        defs: [{ id: 'custom-check', name: '自定义核对', description: '检查实现', tools: ['read'] }],
+        maxSteps: { explorer: 17 },
+        model: { model: 'fallback', models: [], apiKey: 'fallback-key' },
+        perIdModels: { explorer: { model: 'fast', models: [], apiKey: 'fast-key' } }
+      }
+    })
+    const options = mocks.runAgent.mock.calls[0]![0]
+    if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
+    const assembly = await options.assemble!({ workspace: options.scope.workspace })
+
+    expect(assembly.capabilities?.subagents).toMatchObject({
+      ids: ['explorer', 'custom-check'],
+      defs: [{ id: 'custom-check' }],
+      maxSteps: { explorer: 17 },
+      model: { model: 'fallback' },
+      perIdModels: { explorer: { model: 'fast' } },
+      images: { attachments: [{ name: 'diagram.png', url: imageUrl, mediaType: 'image/png' }] }
+    })
+    const read = assembly.capabilities?.subagents?.images?.read
+    expect(await read?.(imageUrl)).toMatchObject({
+      mediaType: 'image/png',
+      bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    })
+    expect(options.commandStops).toBeInstanceOf(Map)
+  })
+
+  it('将子智能体生命周期事件原样写入 SSE 事件帧', async () => {
+    const event = {
+      type: 'subagent-start' as const,
+      toolCallId: 'delegation-1',
+      subagentId: 'explorer',
+      task: '检查入口'
+    }
+    mocks.runAgent.mockImplementation(async (options) => {
+      options.onEvent?.(event)
+      return { finishReason: 'done' }
+    })
+
+    const res = await post('/runs', body)
+
+    expect(res.write).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ type: 'event', event })))
+  })
+
+  it('写操作仍交由宿主按实时权限档裁决，而不信任容器起跑时的 full 快照', async () => {
     const res = response()
     mocks.runAgent.mockImplementation(async () => {
+      const [, options] = mocks.buildAgentTools.mock.calls[0]!
+      expect(options.permissionMode).toBe('confirm')
+      const permission = options.requestConfirm!({
+        toolCallId: 'write-1',
+        toolName: 'write',
+        command: '写文件'
+      })
+      const frames = res.write.mock.calls
+        .map(([chunk]) => String(chunk))
+        .filter((chunk) => chunk.startsWith('data:'))
+        .map((chunk) => JSON.parse(chunk.slice(5)))
+      const request = frames.find((frame) => frame.type === 'confirm-request')
+      await post('/runs/run-1/answer', { kind: 'confirm', id: request.confirm.id, approved: false })
+      expect(await permission).toBe(false)
+      return { finishReason: 'done' }
+    })
+
+    await post('/runs', { ...body, permissionMode: 'full' }, res)
+  })
+
+  it('保留技能、审批、追问和单条命令停止通道', async () => {
+    const res = response()
+    mocks.runAgent.mockImplementation(async (runOptions) => {
       const [root, options] = mocks.buildAgentTools.mock.calls[0]!
       expect(root).toBe('/workspace')
       expect(options.permissionMode).toBe('confirm')
@@ -143,10 +222,27 @@ describe('容器 Agent 装配', () => {
       options.onCommandStart!('command-1', stop)
       await post('/runs/run-1/command-stop', { toolCallId: 'command-1' })
       expect(stop).toHaveBeenCalledOnce()
+      // 派活工具登记到同一张停止表，现有单任务停止路由也能命中。
+      const stopDelegation = vi.fn()
+      runOptions.commandStops?.set('delegation-1', stopDelegation)
+      await post('/runs/run-1/command-stop', { toolCallId: 'delegation-1' })
+      expect(stopDelegation).toHaveBeenCalledOnce()
       return { finishReason: 'done' }
     })
     await post('/runs', body, res)
     expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
+  })
+
+  it('整轮 abort 会中止传给 runAgent 的 signal 并正常发送 done', async () => {
+    mocks.runAgent.mockImplementation((options) => new Promise((resolve) => {
+      if (!options.signal) throw new Error('缺少中止信号')
+      options.signal.addEventListener('abort', () => resolve({ finishReason: 'aborted' }), { once: true })
+      queueMicrotask(() => { void post('/runs/run-1/abort', {}) })
+    }))
+    const res = await post('/runs', body)
+
+    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"aborted"'))
+    expect(res.end).toHaveBeenCalledOnce()
   })
 
   it('工具白名单校验失败时不启动模型并结束响应', async () => {

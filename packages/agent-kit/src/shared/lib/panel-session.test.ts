@@ -1,11 +1,12 @@
 /**
- * `resolvePanelWorkspace` 的回归用例。
+ * 面板工作区解析的回归用例。
  *
  * 这条测试在防「刷新后停在某个工作区，点终端打不开；切到别的工作区再切回来才行」：
  * 首帧里 `activeWorkspaceId` 已经从 localStorage 恢复，但 `workspaces` 列表还没拉回来，
  * 现场于是被建成 `cwd: null` 并缓存；列表到达后必须能用同一个解析函数把路径补上。
  *
- * 两个函数的第一个参数都是**标签指向的会话 id**（草稿标签传 `null`）—— 不是标签 key。
+ * `resolvePanelGitWorkspace` 防止切换会话后拿全局工作区查 Git，导致入口显示了另一仓库的分支与改动。
+ * `resolvePanelWorkspace` 的第一个参数是**标签指向的会话 id**（草稿标签传 `null`）—— 不是标签 key。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -16,6 +17,7 @@ import {
   focusTab,
   isTabMounted,
   reorderPanelTab,
+  resolvePanelGitWorkspace,
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
@@ -105,6 +107,22 @@ describe('resolvePanelWorkspace', () => {
     expect(resolvePanelWorkspace(null,'w-x', conversations, workspaces, 'w-y')).toEqual({
       workspaceId: 'w-x',
       cwd: null
+    })
+  })
+})
+
+describe('resolvePanelGitWorkspace', () => {
+  it('切换会话时优先按当前面板的工作区查 Git', () => {
+    expect(resolvePanelGitWorkspace('w-a', 'w-b', workspaces)).toEqual({
+      workspaceId: 'w-a',
+      cwd: 'D:/a'
+    })
+  })
+
+  it('面板现场尚无工作区时回退到全局选中项', () => {
+    expect(resolvePanelGitWorkspace('', 'w-b', workspaces)).toEqual({
+      workspaceId: 'w-b',
+      cwd: 'D:/b'
     })
   })
 })

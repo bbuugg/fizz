@@ -49,6 +49,7 @@ import {
   isTabMounted,
   isTerminalTabKey,
   reorderPanelTab,
+  resolvePanelGitWorkspace,
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
@@ -495,10 +496,23 @@ const containerWorkspaceIdList = app.workspaces
    */
   const gitStatusRef = useRef(app.gitStatus)
   gitStatusRef.current = app.gitStatus
-  const gitWorkspaceId = app.activeWorkspaceId
+  /** 按本标签面板的工作区查 Git；全局选择只作为现场尚未建立时的回退。 */
+  const gitWorkspace = resolvePanelGitWorkspace(
+    activePanel?.workspaceId,
+    app.activeWorkspaceId,
+    app.workspaces
+  )
+  const gitWorkspaceId = gitWorkspace.workspaceId
   /** 没有目录的虚拟工作区没有仓库可查 */
-  const gitWorkspacePath = app.activeWorkspace?.path ?? null
-  const chatStreaming = app.streaming
+  const gitWorkspacePath = gitWorkspace.cwd
+  /** 直接订阅会话切片，避免 useAgentApp 投影缓存的 streaming 状态过期。 */
+  const activeGeneralConversationId = app.activeConversationId
+  const chatStreaming = useAgentStore(
+    (state) =>
+      (activeGeneralConversationId
+        ? state.slices[activeGeneralConversationId]?.streaming
+        : false) ?? false
+  )
   useEffect(() => {
     // 没有承载当前会话的标签 = 没有现场可写（单标签模式下切到了工具标签）
     if (!sessionKey) return
