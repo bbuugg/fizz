@@ -1,6 +1,6 @@
 {
   "name": "@fizz/desktop",
-  "version": "0.0.40",
+  "version": "0.0.41",
   "description": "Fizz",
   "private": true,
   "repository": {
@@ -10,13 +10,15 @@
   "type": "module",
   "main": "./out/main/index.js",
   "productName": "Fizz",
+  "desktopName": "fizz.desktop",
   "author": "bbuugg",
   "scripts": {
     "build:main": "vite build -c vite.main.mts",
     "build:preload": "vite build -c vite.preload.mts",
     "build:renderer": "vite build -c vite.config.ts",
     "build:win-sandbox": "node ../../packages/win-sandbox/build.mjs --out ./out/win-sandbox",
-    "build": "npm run build:main && npm run build:preload && npm run build:renderer && npm run build:win-sandbox",
+    "build:speech": "node ../server/scripts/build-speech.mjs --out ./out/speech",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer && npm run build:win-sandbox && npm run build:speech",
     "start": "electron .",
     "pack:dir": "npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --dir",
     "pack": "npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --publish never",
@@ -29,14 +31,14 @@
     "@ai-sdk/google": "^4.0.69",
     "@ai-sdk/openai": "^4.0.66",
     "@ai-sdk/openai-compatible": "3.0.80",
-    "@hono/node-server": "^2.1.3",
+    "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@vscode/ripgrep": "^1.18.0",
     "ai": "^7.0.99",
     "dockerode": "^5.0.1",
     "dotenv": "^16.6.1",
     "electron-updater": "^6.8.9",
-    "hono": "^4.10.3",
+    "hono": "^4.13.23",
     "iconv-lite": "^0.6.3",
     "jiti": "^2.7.0",
     "js-yaml": "^4.1.0",
@@ -45,6 +47,7 @@
     "playwright": "^1.56.0",
     "simple-git": "^4.0.2",
     "ssh2": "^1.17.0",
+    "transcribe-cpp": "^0.5.2",
     "turndown": "^7.2.0",
     "ws": "^8.22.0",
     "zod": "^4.6.7"
@@ -62,7 +65,7 @@
     "@types/react-dom": "^19.2.1",
     "@vitejs/plugin-react": "^6.1.1",
     "electron": "44.9.3",
-    "electron-builder": "^25.1.8",
+    "electron-builder": "^26.18.0",
     "lucide-react": "^1.48.0",
     "react": "^19.3.0",
     "react-dnd": "^16.0.1",
@@ -181,7 +184,10 @@
       "**/node_modules/@koromix/**",
       "**/node_modules/koffi/**",
       "**/node_modules/yaml/**",
-      "**/out/win-sandbox/**"
+      "**/out/win-sandbox/**",
+      "**/out/speech/**",
+      "**/node_modules/transcribe-cpp/**",
+      "**/node_modules/@transcribe-cpp/**"
     ],
     "win": {
       "target": [
@@ -205,6 +211,8 @@
       "category": "public.app-category.developer-tools"
     },
     "linux": {
+      "executableName": "fizz",
+      "syncDesktopName": true,
       "target": [
         "AppImage",
         "deb"

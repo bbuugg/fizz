@@ -46,6 +46,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/ask-followup'
 import { formatMessageTime, formatMessageTimeExact } from '@fizz/agent-kit/shared/lib/message-time'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
+import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentMessagePart, AskFollowupAnswer, AgentConfirmRequest } from '@fizz/contracts/types'
@@ -141,7 +142,7 @@ export interface MessagePartsProps {
    *
    * 只用来把对应的工具卡 / 分组抬头标成「等待审批」—— 审批挂起期间工具还没开始
    * 执行，按「有没有结果」推导会得出「执行中」，那是假的（见 `isAwaitingApproval`）。
-   * 不传 = 没有审批现场（容器侧 / 子任务片段）。
+   * 不传 = 没有审批现场（容器侧 / 子智能体片段）。
    */
   pendingConfirms?: AgentConfirmRequest[]
   /**
@@ -210,14 +211,14 @@ function MessagePartsInner({
    *
    * 与工具卡头部 / 输入框上方 chip 是同一个 action —— `stopCommand(toolCallId)` 内部自己
    * 取当前会话在跑那轮的 requestId，服务端只 abort 这一个工具（命令杀进程树 / 抓取 abort /
-   * 子任务 abort 子 run），整轮继续。
+   * 子智能体 abort 子 run），整轮继续。
    */
   const stopCommand = useAgentStore((s) => s.stopCommand)
   /*
-   * 「查看子任务过程」的**打开通道由会话宿主提供**（`ChatSurface`），不在这里做：
+   * 「查看子智能体过程」的**打开通道由会话宿主提供**（`ChatSurface`），不在这里做：
    * 早先这块 state + Dialog 长在本组件里，于是过程面板只能是个弹窗、且存的是
    * 「点开那一刻」的 delegation 快照（运行中打开就冻住）。
-   * 现在宿主拿 `toolCallId` 逐帧重取，直接把主会话换成子任务的消息流。
+   * 现在宿主拿 `toolCallId` 逐帧重取，直接把主会话换成子智能体的消息流。
    */
   const isStreamingLast = streaming && index === total - 1
   // 一轮完成的判据：助手消息且不是「正在流式的末条」。
@@ -702,7 +703,8 @@ export function MessageActionRow({
   const [confirming, setConfirming] = useState(false)
 
   const copy = (): void => {
-    const text = textOf(message)
+    // 复制给的是**看得懂的那一版**：点名链接还原成 `@路径`（与界面一致）
+    const text = plainTextOfComposer(textOf(message))
     if (!text) return
     void writeClipboard(text).then(() => {
       setCopied(true)

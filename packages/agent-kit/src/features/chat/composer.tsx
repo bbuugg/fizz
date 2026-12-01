@@ -16,24 +16,37 @@
  * **刻意不共用**的是两侧 pill 里的东西：主会话那边是「工作区 / 后端模型（二级菜单）」，
  * 工作台那边是「权限 / 容器 Agent 的模型」—— 语义不同，所以做成槽位而不是写死。
  */
-import { getAgentHost } from '@fizz/agent-client/host'
 import { toast } from 'sonner'
 import { BorderBeam } from 'border-beam'
 import { WorkBars } from '@fizz/agent-kit/shared/ai-elements/work-bars'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
-import { useVoiceInput } from '@fizz/agent-kit/shared/hooks/useVoiceInput'
+import { FileMentionList } from '@fizz/agent-kit/features/chat/file-mentions'
+import { useVoiceCapture } from '@fizz/agent-kit/shared/hooks/useVoiceCapture'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefersReducedMotion'
 import { APP_EVENTS, type VoiceShortcutDetail } from '@fizz/agent-kit/shared/lib/app-events'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
-import { insertTranscript } from '@fizz/agent-kit/shared/lib/voice-insert'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
 import type { SlashCommand, SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
 import { filterCommands, parseSlashInput } from '@fizz/agent-kit/shared/lib/slash-commands'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useVoiceSilenceTimeout } from '@fizz/agent-kit/shared/lib/voice-prefs'
+import { parseComposerDoc, serializeComposerDoc } from '@fizz/agent-kit/shared/lib/composer-doc'
+import {
+  COMPOSER_EDITOR_CLASS,
+  COMPOSER_EXTENSIONS,
+  ComposerEditor,
+  ComposerEditorProvider,
+  composerDocOf,
+  insertMentionNode,
+  insertPlainTextAt,
+  insertQuoteBlock,
+  mentionRangeAtCaret,
+  type ComposerHandle
+} from '@fizz/agent-kit/features/chat/composer-editor'
+import type { Editor } from '@tiptap/react'
 import { Popover, PopoverAnchor, PopoverContent } from '@fizz/ui/popover'
 import {
   DropdownMenu,
@@ -51,6 +64,7 @@ import {
 } from '@fizz/ui/liquid-glass'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@fizz/ui/select'
 import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
 import {
   ChevronDown,
   Clock,
@@ -65,7 +79,16 @@ import {
   Terminal
 } from 'lucide-react'
 import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEditor } from '@tiptap/react'
+
+/**
+ * `@` 点名搜索的防抖窗口。
+ *
+ * 只负责「敲完停一下才发第一次」；连打时的节流与同词去重在下游
+ * （`shared/lib/mention-search.ts` 的最小请求间隔），两边不要互相替代。
+ */
+const MENTION_SEARCH_DEBOUNCE_MS = 160
 
 /**
  * 输入行里的 pill 样式（工作区 / 权限 / 模型三个共用一份）。
@@ -171,8 +194,8 @@ interface ComposerProps {
    * 自带底部分隔线，不需要调用方再包边框。
    */
   header?: ReactNode
-  /** 暴露 textarea 引用（编辑队列消息写回输入框后聚焦用） */
-  textareaRef?: RefObject<HTMLTextAreaElement | null>
+  /** 暴露输入框手柄（划选引用 / 语音插入 / 聚焦；替代原来的 textarea 引用） */
+  composerRef?: RefObject<ComposerHandle | null>
   /**
    * 粘贴 / 拖拽进来的文件（截图、复制的图片、从资源管理器拖来的文件）。
    *
@@ -189,6 +212,19 @@ interface ComposerProps {
   slashCommands?: SlashCommand[]
   /** 命令执行上下文（与 slashCommands 一同传） */
   slashContext?: SlashCommandContext
+  /**
+   * `@` 点名文件的搜索（不传 = 没有这个功能，工作台 / ACP 会话不受影响）。
+   *
+   * 输入框里出现「正在输入的 `@` 词」时浮出文件列表，每敲一个字就问一次 —— 所以调用方
+   * 必须给一个**引用稳定**的函数（用 ref 现读 app / 工作区，别把 app 放进 useCallback
+   * 依赖，流式期间那等于每帧重搜一次）。
+   *
+   * 选中之后由 Composer 自己把 `@词` **原地换成 `@相对路径 `**（就是普通正文，见
+   * `lib/file-mentions.ts`），所以这里不需要任何写回回调 —— 落盘的内容与用户看到的一致。
+   */
+  onSearchFiles?: (query: string) => Promise<FsSearchResult>
+  /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
+  onOpenMention?: (path: string) => void
   /**
    * 紧凑输入框：初始高度收成一行的量级（而不是默认的三行）。
    *
@@ -236,10 +272,12 @@ export function Composer({
   leading,
   trailing,
   header,
-  textareaRef,
+  composerRef,
   onAttachFiles,
   slashCommands,
   slashContext,
+  onSearchFiles,
+  onOpenMention,
   compact = false,
   voiceScope
 }: ComposerProps) {
@@ -281,7 +319,7 @@ export function Composer({
   }, [candidates.length, value])
   const completeCommand = (command: SlashCommand): void => {
     onChange(`/${command.name} `)
-    requestAnimationFrame(() => textareaRef?.current?.focus())
+    requestAnimationFrame(() => editorApiRef.current?.commands.focus())
   }
   const runHighlighted = (): void => {
     const command = candidates[highlight]
@@ -299,35 +337,353 @@ export function Composer({
     command.run(slashContext, args)
   }
 
+  // ---------- `@` 点名文件 ----------
   /**
-   * 语音输入：只在浏览器支持时出按钮，收音结果并到输入框（受控组件的 value 归调用方管）
-   * 静音超时（秒）→ 毫秒；0 = 不自动停（useVoiceInput 里 <=0 视为不限）
+   * 光标处正在敲的 `@` 词（`null` = 没有）。判定走 `mentionTokenAt`（有单测）：
+   * 行首 / 空白 / 中文之后的 `@` 才算，邮箱那种不算。
    *
-   * ⚠️ desktop（Electron 渲染进程）暂时不可用：Chromium 的语音识别依赖宿主环境没有的
-   * 语音服务，按钮点下去也不会有任何反应，所以先按平台把入口收掉（web 端保留）。
-   * 恢复时删掉 `isDesktopHost` 这个判断即可，别去动 `useVoiceInput`。
+   * 位置是**文档位置**（`from` / `to`）而不是字符串下标：正文里的点名是节点，
+   * 字符下标与 ProseMirror 的文档位置对不上（一个节点占 1）。选中文件时按它替换。
+   *
+   * 与斜线命令互斥：命令要求整段以 `/` 开头，点名要求 `@` 在某个词的中间，碰不到一起。
    */
-  const isDesktopHost = !getAgentHost().capabilities.voice
+  const [mentionRange, setMentionRange] = useState<{ query: string; from: number; to: number } | null>(
+    null
+  )
+  const [mentionHits, setMentionHits] = useState<FsSearchHit[]>([])
+  const [mentionTruncated, setMentionTruncated] = useState(false)
+  const [mentionLoading, setMentionLoading] = useState(false)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  /** 搜索请求序号：慢的那次回来时若已经又敲了字，结果直接丢掉（否则列表会倒着跳） */
+  const mentionSeq = useRef(0)
+  /** 调用方没给 `onSearchFiles`（工作台、ACP 会话）= 本输入框没有这个功能 */
+  const mentionEnabled = !!onSearchFiles
+  const mentionQuery = mentionEnabled ? mentionRange?.query ?? null : null
+  const mentionOpen = mentionQuery !== null
+
+  /**
+   * 按当前 `@` 词搜文件（防抖 160ms）。
+   *
+   * `onSearchFiles` 由调用方保证引用稳定（见 prop 注释）—— 它进依赖数组是安全的：
+   * 流式期间每帧重渲染不会把它换成新函数，也就不会每帧重搜一次。
+   *
+   * 这里只是**防抖**（敲完停一下才发）；连打时的**节流**与同词去重在下游
+   * （`shared/lib/mention-search.ts`），那一层还知道哪些查询已经搜过。
+   */
+  useEffect(() => {
+    if (mentionQuery === null || !onSearchFiles) return
+    const seq = ++mentionSeq.current
+    setMentionLoading(true)
+    const timer = setTimeout(() => {
+      void onSearchFiles(mentionQuery)
+        .then((result) => {
+          if (seq !== mentionSeq.current) return
+          setMentionHits(result.entries)
+          setMentionTruncated(!!result.truncated)
+          setMentionIndex(0)
+          setMentionLoading(false)
+        })
+        .catch(() => {
+          if (seq !== mentionSeq.current) return
+          setMentionHits([])
+          setMentionTruncated(false)
+          setMentionLoading(false)
+        })
+    }, MENTION_SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [mentionQuery, onSearchFiles])
+
+  /**
+   * 每次光标 / 正文变化后重判一次「还在不在 `@` 词里」。
+   *
+   * 从编辑器现读当前位置之前的文本，所以**点了名节点之后**（光标落在节点右边，
+   * 前面是 U+FFFC 而不是 `@...`）自然收起来，不需要额外记账。
+   */
+  const syncMentionFromEditor = (instance: Editor): void => {
+    if (!onSearchFilesRef.current) return
+    const range = mentionRangeAtCaret(instance)
+    setMentionRange(range)
+    // 收起时把上一次的命中清掉：下次敲 `@` 不该先闪一眼旧列表
+    if (!range) {
+      setMentionHits([])
+      setMentionTruncated(false)
+    }
+  }
+
+  const closeMention = (): void => {
+    mentionSeq.current += 1
+    setMentionRange(null)
+    setMentionHits([])
+    setMentionTruncated(false)
+    setMentionLoading(false)
+  }
+
+  /**
+   * 选中一个文件：把正在敲的 `@词` **原地换成**一枚点名节点（atom），光标落到它后面。
+   *
+   * 替换范围用的是 `mentionRange`（敲 `@` 那一刻算出来的），不是现读光标：用户可能用
+   * 方向键把光标挪走了，按光标替换会吃掉别的正文。
+   */
+  const pickMention = (hit: FsSearchHit): void => {
+    const instance = editorApiRef.current
+    if (!instance || !mentionRange) return
+    // 文档已经被换掉（清空 / 换会话灌了别的内容）：位置对不上，什么都不动，只收浮层
+    const text = instance.state.doc.textBetween(
+      mentionRange.from,
+      mentionRange.to,
+      undefined,
+      '\ufffc'
+    )
+    if (text !== `@${mentionRange.query}`) {
+      closeMention()
+      return
+    }
+    insertMentionNode(instance, mentionRange, hit.path)
+    closeMention()
+  }
+
+  // ---------- 编辑器 ----------
+  /**
+   * 编辑器实例与几个「事件里现读」的 ref。
+   *
+   * `useEditor` 的选项只在挂载时求值一次，闭包里的 state / props 会永远停在首帧 ——
+   * 所以键盘 / 粘贴这类每帧都可能变的行为一律写成 ref，由渲染期重新赋值，
+   * 编辑器事件里现读（与 `app` 不进 effect 依赖是同一条纪律）。
+   */
+  const editorApiRef = useRef<Editor | null>(null)
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const onSearchFilesRef = useRef(onSearchFiles)
+  onSearchFilesRef.current = onSearchFiles
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const attachFilesRef = useRef(onAttachFiles)
+  attachFilesRef.current = onAttachFiles
+  /** 最近一次由编辑器自己吐出去的正文：与 `value` 相同就说明是「自己改的」，不必回灌 */
+  const lastEmitted = useRef(value)
+
+  const keyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
+  const pasteRef = useRef<(event: ClipboardEvent) => boolean>(() => false)
+
+  const editor = useEditor(
+    {
+      extensions: COMPOSER_EXTENSIONS,
+      content: parseComposerDoc(value),
+      editable: !disabled,
+      editorProps: {
+        // 类名与 textarea 那版逐项对齐（见 `COMPOSER_EDITOR_CLASS`）
+        attributes: {
+          class: COMPOSER_EDITOR_CLASS,
+          'data-composer-editor': '',
+          // 语义仍是一个多行输入框（读屏 / 自动化定位都按它来）
+          role: 'textbox',
+          'aria-multiline': 'true'
+        },
+        handleKeyDown: (_view, event) => keyDownRef.current(event),
+        handlePaste: (_view, event) => pasteRef.current(event)
+      },
+      onUpdate: ({ editor: instance }) => {
+        const text = serializeComposerDoc(composerDocOf(instance))
+        lastEmitted.current = text
+        valueRef.current = text
+        onChangeRef.current(text)
+        syncMentionFromEditor(instance)
+      },
+      onSelectionUpdate: ({ editor: instance }) => syncMentionFromEditor(instance),
+      // 失焦收起 `@` 浮层（点浮层里的行不会触发它 —— 那些行自己 preventDefault 了
+      // mousedown，焦点始终留在输入框里）
+      onBlur: () => closeMention()
+    },
+    []
+  )
+  editorApiRef.current = editor
+
+  /**
+   * 外部改草稿（编辑重发 / 队列编辑 / 草稿恢复 / 斜杠补全）：整篇灌回编辑器。
+   *
+   * 判据是「与编辑器自己最后吐出去的那份不同」—— 用户打字时 `onChange` 会让 `value`
+   * 跟着变，那一份不能回灌（会上演「每次敲字都重建文档」：光标跳、撤销栈炸）。
+   */
+  useEffect(() => {
+    if (!editor) return
+    if (value === lastEmitted.current) return
+    editor.commands.setContent(parseComposerDoc(value), { emitUpdate: false })
+    lastEmitted.current = value
+    // 光标放到末尾：编辑重发时用户接着改的就是最后一句
+    const end = editor.state.doc.content.size
+    editor.commands.setTextSelection(Math.max(1, end - 1))
+  }, [editor, value])
+
+  useEffect(() => {
+    editor?.setEditable(!disabled)
+  }, [editor, disabled])
+
+  /**
+   * 交给调用方的手柄（`textareaRef` 的替代品）：只有编辑器自己知道光标在哪儿，
+   * 所以「划选引用 / 语音插入 / 聚焦」必须由它来做。
+   */
+  const handle = useMemo<ComposerHandle>(
+    () => ({
+      focus: () => editorApiRef.current?.commands.focus(),
+      getText: () =>
+        editorApiRef.current
+          ? serializeComposerDoc(composerDocOf(editorApiRef.current))
+          : valueRef.current,
+      insertQuote: (text: string, messageId?: string | null) => {
+        const instance = editorApiRef.current
+        if (instance) insertQuoteBlock(instance, text, messageId ?? null)
+      },
+      insertText: (text: string) => {
+        const instance = editorApiRef.current
+        if (instance) insertPlainTextAt(instance, text)
+      }
+    }),
+    []
+  )
+  useEffect(() => {
+    if (!composerRef) return
+    composerRef.current = handle
+    return () => {
+      if (composerRef.current === handle) composerRef.current = null
+    }
+  }, [composerRef, handle])
+
+  /**
+   * 键盘：浮层优先 → Enter 发送 / Shift+Enter 换行 → Esc 停止。
+   *
+   * 退格 / Delete 不再需要接管：点名是 atom 节点，ProseMirror 天然整段删、方向键一次跨过
+   * —— 这正是换编辑器要的那份手感。
+   */
+  keyDownRef.current = (event: KeyboardEvent): boolean => {
+    const instance = editorApiRef.current
+    if (!instance) return false
+    // `@` 点名浮层打开时优先接管导航键：↑↓ 选、Enter / Tab 选中、Esc 收起。
+    // 必须排在「Enter = 发送」之前 —— 否则回车会把半截 `@ev` 当正文发出去。
+    if (mentionOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeMention()
+        return true
+      }
+      if (mentionHits.length > 0) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          // **不循环**：到头就停住，不会从第一项绕回最后一项
+          setMentionIndex((index) => Math.max(0, Math.min(mentionHits.length - 1, index + step)))
+          return true
+        }
+        if (
+          event.key === 'Tab' ||
+          (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+        ) {
+          event.preventDefault()
+          const hit = mentionHits[mentionIndex]
+          if (hit) pickMention(hit)
+          return true
+        }
+      }
+    }
+    // 斜线命令浮层：↑↓ 选择、Tab 补全、Enter 执行 / 补全、Esc 只关浮层
+    if (paletteOpen && candidates.length > 0 && slashContext) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setHighlight((current) =>
+          event.key === 'ArrowDown'
+            ? (current + 1) % candidates.length
+            : (current - 1 + candidates.length) % candidates.length
+        )
+        return true
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        const command = candidates[highlight]
+        if (command) completeCommand(command)
+        return true
+      }
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault()
+        runHighlighted()
+        return true
+      }
+      if (event.key === 'Escape') {
+        // 只关浮层，草稿保留（换行 / 改一个字符都会重新浮出来）
+        event.preventDefault()
+        setDismissed(true)
+        return true
+      }
+    }
+    // Enter 发送、Shift+Enter 换行（输入法组合中的 Enter 不抢）
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      if (!sendDisabled && !sending) {
+        event.preventDefault()
+        onSubmit()
+        return true
+      }
+      return false
+    }
+    if (event.key === 'Enter' && event.shiftKey && !event.isComposing) {
+      // 正文里没有 hardBreak：换行就是切一个段落，序列化出去正好是一个换行
+      event.preventDefault()
+      instance.commands.splitBlock()
+      return true
+    }
+    // Esc = 停止本轮（键盘党的快捷方式）。弹窗开着时焦点被 Radix 锁在弹窗里、走不到这里。
+    if (event.key === 'Escape' && streaming) {
+      event.preventDefault()
+      onCancel()
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 粘贴：剪贴板里有**文件**（截图 / 复制的图片）就交给附件区；否则一律按纯文本插入。
+   *
+   * 按纯文本是为了守住 schema —— 粘进来的 HTML 一旦带标题 / 列表 / 粗体，正文形态
+   * 就悄悄变了（模型看到的输入也跟着变）。
+   */
+  pasteRef.current = (event: ClipboardEvent): boolean => {
+    const data = event.clipboardData
+    if (!data) return false
+    const files: File[] = []
+    for (const item of Array.from(data.items)) {
+      if (item.kind !== 'file') continue
+      const file = item.getAsFile()
+      if (file) files.push(file)
+    }
+    // 少数平台 items 里拿不到 file（只有 files），兜一层
+    if (files.length === 0) files.push(...Array.from(data.files))
+    if (files.length > 0) {
+      if (!attachFilesRef.current) return false
+      event.preventDefault()
+      attachFilesRef.current(files)
+      return true
+    }
+    const text = data.getData('text/plain')
+    if (!text) return false
+    event.preventDefault()
+    const instance = editorApiRef.current
+    if (instance) insertPlainTextAt(instance, text)
+    return true
+  }
+
+  /**
+   * 语音输入：引擎由 `useVoiceCapture` 按宿主与偏好挑 ——
+   * 桌面端走「本机模型转写」（渲染端采 PCM → 进程内后端，Electron 里浏览器识别是死的），
+   * 浏览器端默认走 Web Speech API。两条路的对外形状一样，这里只关心结果文本。
+   *
+   * 静音超时（秒）→ 毫秒；0 = 不自动停。
+   */
   const silenceSec = useVoiceSilenceTimeout()
-  const voice = useVoiceInput({
+  const voice = useVoiceCapture({
     onTranscript: (text) => {
       /*
-       * 从 textarea 现读光标 / 选区：用户可能先语音输入一段、把光标移到中间再按麦，
-       * 这时识别内容必须插在光标处，不能拼到 value 末尾（2026-11 的 bug）。
-       * 点麦克风按钮会让 textarea 失焦，但 selectionStart/End 保留着，照常可读。
+       * 插在**编辑器当前光标处**：用户可能先打一段、把光标移到中间再按麦，识别内容不能
+       * 拼到末尾。点麦克风按钮不会清掉编辑器的选区，`insertPlainTextAt` 现读即可。
        */
-      const el = textareaRef?.current
-      const current = el?.value ?? value
-      const start = el?.selectionStart ?? current.length
-      const end = el?.selectionEnd ?? start
-      const next = insertTranscript(current, text, start, end)
-      onChange(next.value)
-      requestAnimationFrame(() => {
-        const target = textareaRef?.current
-        if (!target) return
-        target.focus()
-        target.setSelectionRange(next.caret, next.caret)
-      })
+      const instance = editorApiRef.current
+      if (instance) insertPlainTextAt(instance, text)
     },
     silenceTimeoutMs: silenceSec > 0 ? silenceSec * 1000 : 0,
     /*
@@ -338,6 +694,13 @@ export function Composer({
       toast.error(
         tr('语音识别服务没有接管麦克风（按钮会显示录音中，但实际收不到声音）。可换用 Chrome 或检查网络后再试。')
       )
+    },
+    /*
+     * 本机引擎的具体失败原因：模型没下载、麦克风没授权、服务端报错。
+     * 这类错误必须把原话带给用户 —— 「录音没反应」是最难自查的一类问题。
+     */
+    onError: (message) => {
+      toast.error(message)
     }
   })
 
@@ -376,7 +739,7 @@ export function Composer({
       if (!voiceStartedByShortcutRef.current) return
       voiceStartedByShortcutRef.current = false
       voice.stop()
-      requestAnimationFrame(() => textareaRef?.current?.focus())
+      requestAnimationFrame(() => editorApiRef.current?.commands.focus())
     }
     window.addEventListener(APP_EVENTS.voiceStart, onStart)
     window.addEventListener(APP_EVENTS.voiceStop, onStop)
@@ -384,9 +747,9 @@ export function Composer({
       window.removeEventListener(APP_EVENTS.voiceStart, onStart)
       window.removeEventListener(APP_EVENTS.voiceStop, onStop)
     }
-    // voice 每次渲染重建函数但只读内部 ref，旧闭包照样可用；textareaRef / rootRef 是稳定 ref
+    // voice 每次渲染重建函数但只读内部 ref，旧闭包照样可用；editorApiRef / rootRef 是稳定 ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, textareaRef, voiceScope])
+  }, [disabled, voiceScope])
 
   /**
    * 右下角这颗（或这两颗）圆钮显示什么。
@@ -468,35 +831,16 @@ export function Composer({
 
   // ---------- 粘贴 / 拖拽上传附件 ----------
   /**
-   * 只在调用方给了 `onAttachFiles`（= 这个输入框有附件区）时才接管粘贴与拖放：
+   * 只在调用方给了 `onAttachFiles`（= 这个输入框有附件区）时才接管拖放：
    *
-   * - 粘贴：剪贴板里有**文件**（截图、复制的图片）才拦 —— 不拦的话 Chromium 会把
-   *   `<img>` / 图片的 alt 文本之类塞进 textarea（截图粘贴最常见的表现就是一串乱码 + 图裂）。
-   *   纯文本粘贴 items 里没有 kind==='file'，照常放行，不影响普通复制粘贴。
-   * - 拖放：监听**整张卡片**（不只 textarea），让「拖到输入框上」这个意图成立。
+   * - 粘贴在编辑器里接管（见上面 `pasteRef`），这里只留拖放；
+   * - 拖放：监听**整张卡片**（不只正文），让「拖到输入框上」这个意图成立。
    *   `dragDepth` 计数抵消子元素之间 enter/leave 的抖动，否则光标一滑过内部元素高亮就闪。
    */
   const [dragActive, setDragActive] = useState(false)
   const dragDepth = useRef(0)
   const dragHasFiles = (e: ReactDragEvent): boolean =>
     Array.from(e.dataTransfer?.types ?? []).includes('Files')
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
-    if (!onAttachFiles) return
-    const data = e.clipboardData
-    if (!data) return
-    const files: File[] = []
-    for (const item of Array.from(data.items)) {
-      if (item.kind !== 'file') continue
-      const file = item.getAsFile()
-      if (file) files.push(file)
-    }
-    // 少数平台 items 里拿不到 file（只有 files），兜一层
-    if (files.length === 0) files.push(...Array.from(data.files))
-    if (files.length === 0) return
-    e.preventDefault()
-    onAttachFiles(files)
-  }
 
   const handleDragEnter = (e: ReactDragEvent<HTMLDivElement>): void => {
     if (!onAttachFiles || !dragHasFiles(e)) return
@@ -577,7 +921,7 @@ export function Composer({
   /** 斜线命令 / @ 点名浮层的玻璃外壳（底 / 描边 / 景深 + 跟随指针的边缘流光） */
   const paletteGlass = useGlassPanel()
   return (
-    <Popover open={paletteVisible}>
+    <Popover open={paletteVisible || mentionOpen}>
       {/*
         流光包在卡片外面（库自带 `position:relative; overflow:hidden`，并按第一个子元素的
         圆角自动定半径）。⚠️ 因此卡片上的外扩 ring 会被裁掉 —— 高亮一律用内描边 / 底色表达。
@@ -623,76 +967,22 @@ export function Composer({
               </div>
             )}
             {header}
-            <textarea
-              ref={textareaRef}
-              value={value}
-              onChange={(e) => {
-                onChange(e.target.value)
-              }}
-              onPaste={handlePaste}
-              onKeyDown={(e) => {
-                // 斜线命令浮层打开时先接管导航键：↑↓ 选择、Tab 补全、Enter 执行/补全、
-                // Esc 只关浮层（不触发「停止本轮」——用户是在选命令，不是要刹车）
-                if (paletteOpen && candidates.length > 0 && slashContext) {
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault()
-                    setHighlight((h) => (e.key === 'ArrowDown' ? (h + 1) % candidates.length : (h - 1 + candidates.length) % candidates.length))
-                    return
-                  }
-                  if (e.key === 'Tab') {
-                    e.preventDefault()
-                    const command = candidates[highlight]
-                    if (command) completeCommand(command)
-                    return
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    runHighlighted()
-                    return
-                  }
-                  if (e.key === 'Escape') {
-                    // 只关浮层，草稿保留（换行 / 改一个字符都会重新浮出来）
-                    e.preventDefault()
-                    setDismissed(true)
-                    return
-                  }
-                }
-                // Enter 发送、Shift+Enter 换行（输入法组合中的 Enter 不抢）
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  // sendDisabled 时 Enter 出不了手，草稿照常编辑；
-                  // 建会话途中（sending）同理 —— 草稿还在，不拦就是重复提交
-                  if (!sendDisabled && !sending) {
-                    e.preventDefault()
-                    onSubmit()
-                  }
-                  return
-                }
-                // Esc = 停止本轮（键盘党的快捷方式）。草稿非空时最右那颗钮是发送，
-                // 这时 Esc 是中止本轮的入口（见 showStop / 上面的按钮分配说明）。
-                // 弹窗开着时焦点被 Radix 锁在弹窗里、走不到这里，所以不会和「Esc 关弹窗」打架。
-                if (e.key === 'Escape' && streaming) {
-                  e.preventDefault()
-                  onCancel()
-                }
-              }}
-              rows={compact ? 1 : 3}
-              placeholder={placeholder}
-              disabled={disabled}
-              className={cn(
-                'block max-h-40 w-full resize-none bg-transparent px-3 text-sm leading-relaxed outline-none [scrollbar-width:none] placeholder:text-muted-foreground field-sizing-content disabled:opacity-50 [&::-webkit-scrollbar]:hidden',
-                // 紧凑态：初始一行高（约 43px）+ 略宽的纵向内边距（py-2.5）；默认仍是三行 / 72px。
-                //
-                // 为什么 `min-h` 和 `placeholder-shown:h-*` 必须是**同一个算式**：
-                // `field-sizing-content` 把 placeholder 也算进固有尺寸，所以空态得把高度钉死
-                // （`placeholder-shown:` 那半），否则窄窗口 / 手机端（根字号 18px）里长 placeholder
-                // 折行会把框撑高、敲一个字又缩回去。但钉的值若和「一行正文」的实际高度不一致，
-                // 就变成空态一个高度、输入第一个字又跳一下 —— 早上那版 `h-9`(36px) vs 正文 38.75px
-                // 就是这个残留。用 `1lh + 上下内边距` 写，两边天然相等，也不受根字号影响（不写死 px）。
-                compact
-                  ? 'min-h-[calc(1lh_+_1.25rem)] py-2.5 placeholder-shown:h-[calc(1lh_+_1.25rem)]'
-                  : 'min-h-[72px] py-2.5 placeholder-shown:h-[72px]'
+            {/*
+              正文：Tiptap 编辑器（见 `composer-editor.tsx` 的文件头）。
+              点名是内联 atom 节点、引用是块级节点 —— 光标进不去、方向键一次跨过、退格整段删，
+              这些都不再靠「镜像层 + 正则」假装。
+            */}
+            <div className="relative">
+              <ComposerEditorProvider onOpenMention={onOpenMention}>
+                <ComposerEditor editor={editor} compact={compact} />
+              </ComposerEditorProvider>
+              {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}
+              {value.length === 0 && placeholder && (
+                <span className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
+                  {placeholder}
+                </span>
               )}
-            />
+            </div>
 
             {/* 语音识别临时文本：边说边显，停止后消失。放在卡片内、操作行上方，与输入框浑然一体 */}
             {voice.interim && (
@@ -715,12 +1005,12 @@ export function Composer({
               给了之后 pill 才能随行宽收缩、内部文字按 `truncate` 截断，圆钮因为 `shrink-0` 原地不动。 */}
               <div className="flex min-w-0 items-center gap-2">
                 {trailing}
-                {!isDesktopHost && voice.supported && (
+                {voice.supported && (
                   <IconTip
                     label={
                       voice.listening
                         ? tr('停止录音')
-                        : tr(isMobile ? '语音输入' : '语音输入（也可按住 Alt+V 说话）')
+                        : tr(isMobile ? '语音输入' : '语音输入（也可按住 Alt+M 说话）')
                     }
                   >
                     {/*
@@ -866,7 +1156,7 @@ export function Composer({
           </div>
         </PopoverAnchor>
       </BorderBeam>
-      {paletteVisible && (
+      {(paletteVisible || mentionOpen) && (
         <PopoverContent
           side="top"
           align="start"
@@ -875,7 +1165,7 @@ export function Composer({
           // 面板是受控 open，外部交互 / Esc 本来也关不掉它。
           initialFocus={false}
           role="listbox"
-          aria-label={tr('斜线命令')}
+          aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的文件')}
           // 玻璃外壳与边缘流光（指针追踪）由 `useGlassPanel` 统一给
           {...paletteGlass.handlers}
           className={cn(
@@ -887,6 +1177,7 @@ export function Composer({
         >
           {paletteGlass.edge}
           {/* 滚动下放到内层：边缘流光那两层是 `absolute inset-0`，放在滚动容器里会跟着名单滚走 */}
+          {paletteVisible ? (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
             {candidates.map((command, i) => (
                   <button
@@ -929,6 +1220,16 @@ export function Composer({
                   </button>
                 ))}
           </div>
+          ) : (
+            <FileMentionList
+              hits={mentionHits}
+              loading={mentionLoading}
+              truncated={mentionTruncated}
+              activeIndex={mentionIndex}
+              onPick={pickMention}
+              onHover={setMentionIndex}
+            />
+          )}
         </PopoverContent>
       )}
     </Popover>

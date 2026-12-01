@@ -164,7 +164,7 @@ export interface CoreData {
    */
   conversations: AgentConversation[]
   skillSettings: SkillSettings
-  /** 子任务（subagent）偏好；默认全关，见 contracts 的 SubagentSettings */
+  /** 子智能体（subagent）偏好；默认全关，见 contracts 的 SubagentSettings */
   subagentSettings: SubagentSettings
   /**
    * 服务器性能监控偏好（总开关）：默认开，与「状态栏监控一直采着」的老行为一致。
@@ -521,7 +521,7 @@ export class JsonStore {
         // SSH 隧道：同 SSH 主机，旧数据文件没有这个字段
         sshTunnels: arrayOr(raw.sshTunnels),
         workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
-        // 子任务偏好：老数据没有这个字段 / 手改坏了都归一化成「全关」
+        // 子智能体偏好：老数据没有这个字段 / 手改坏了都归一化成「全关」
         subagentSettings: normalizeSubagentSettings(raw.subagentSettings),
         // 系统监控偏好：老数据没有这个字段 → 归一化成默认值（开），
         // 也就是「和加这个开关之前的行为完全一致」，升级后监控照常。

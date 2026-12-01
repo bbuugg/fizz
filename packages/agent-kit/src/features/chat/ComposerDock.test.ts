@@ -3,7 +3,7 @@
  *
  * 1. **`live` 门**：进程被杀 / 断电时落盘的派活记录会一直停在 `running`，重启后照它
  *    画一枚「1 个子智能体」就是永远不消失的假信号 —— 本轮没在流式就一律不列。
- * 2. **只列运行中的**：跑完的子任务是回看内容（派活卡里），不该在输入框上方常驻。
+ * 2. **只列运行中的**：跑完的子智能体是回看内容（派活卡里），不该在输入框上方常驻。
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
@@ -45,14 +45,14 @@ describe('collectRunningSubagents', () => {
     expect(items).toEqual([])
   })
 
-  it('列出运行中的子任务，带上它此刻的工具', () => {
+  it('列出运行中的子智能体，带上它此刻的工具', () => {
     const items = collectRunningSubagents([message(delegation('running'), 'read')], true)
     expect(items).toHaveLength(1)
     expect(items[0]?.toolCallId).toBe('call-1')
     expect(items[0]?.tool).toBe('read')
   })
 
-  it('跑完 / 中止的子任务留在派活卡里，不进这枚入口', () => {
+  it('跑完 / 中止的子智能体留在派活卡里，不进这枚入口', () => {
     const messages = [
       message(delegation('done')),
       message(delegation('aborted')),

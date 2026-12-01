@@ -593,6 +593,7 @@ export const WORKSPACE: Record<string, string> = {
   '它们全都没被 git 跟踪，会**直接从磁盘上删除**。': 'None of them are tracked by git; all will **be deleted from disk**.',
   '其中 {count} 个还没被 git 跟踪，会**直接从磁盘上删除**。': '{count} of them are not tracked by git and will **be deleted from disk**.',
   '历史提交': 'Commit history',
+  '提交时间（本地）：{time}': 'Commit time (local): {time}',
   '加载更多': 'Load more',
   '查看 {short} 改了什么': 'Show what {short} changed',
   '收起 {short} 的改动': 'Collapse changes in {short}',

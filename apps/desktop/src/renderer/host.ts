@@ -24,7 +24,7 @@ import {
   sshTerminalWsPath,
   type SshConnectProgress
 } from '@fizz/contracts/agent-api'
-import { agentBrowserSessionId } from '@fizz/contracts'
+import { SPEECH_WS_PATH, agentBrowserSessionId } from '@fizz/contracts'
 import { invokeWithAbort } from '@fizz/agent-host/channels'
 import type {
   AgentTransportBridge,
@@ -858,7 +858,12 @@ export const desktopHost: AgentHost = {
   platform: 'desktop',
   capabilities: {
     nativeTitleBar: true,
-    voice: false,
+    /**
+     * 桌面端有语音入口 —— 但走的**不是**浏览器自带识别（Electron 里没有那套云服务，
+     * `SpeechRecognition` 点下去永远收不到音频）。这里实现的是
+     * 「渲染端采 PCM → IPC 桥 → 进程内后端跑本地模型」（见 `openSpeechSocket`）。
+     */
+    voice: true,
     localServer: true,
     localMediaFetch: true,
     webview: true
@@ -928,6 +933,14 @@ export const desktopHost: AgentHost = {
    * 远端目标由服务端中继连接，desktop 在这里只负责把浏览端与中继的帧转过去。
    */
   openApiClientSocket: (connId) => openBridgeWorkbench(apiClientWsPath(connId)),
+  /**
+   * 语音转写：走 IPC 桥打进程内后端的 `/api/speech/stream`。
+   *
+   * 上行是文本控制帧（start / stop / ping）+ **二进制 PCM 帧**，下行是 JSON 文本帧 ——
+   * 桥两侧都支持二进制（主进程的 ws 已设 `binaryType = 'arraybuffer'`），
+   * 所以 5 分钟音频不需要 base64，也不出进程。
+   */
+  openSpeechSocket: () => openBridgeWorkbench(SPEECH_WS_PATH),
   /** 远程访问（desktop 专属）：开关 / 端口 / 凭据与状态都由主进程持有，这里只透传 */
   loadRemoteAccess: () => window.fizzWindow.loadRemoteAccess(),
   saveRemoteAccess: (input) => window.fizzWindow.setRemoteAccess(input),

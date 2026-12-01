@@ -6,6 +6,7 @@ import {
   workspaceFilesBackend
 } from '@/lib/workspace-files'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 /**
@@ -135,5 +136,7 @@ export async function POST(
     const { status, message } = describeError(err)
     return jsonError(status, `复制失败：${message}`)
   }
+  // 新增文件后立刻作废 `@` 点名的文件索引，否则新副本最多 15 秒搜不到
+  invalidateWorkspaceFileIndex(id)
   return Response.json({ path: backend.rel(finalTarget) })
 }

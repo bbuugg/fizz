@@ -188,7 +188,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见字段注释） */
     conversationsLoaded: s.conversationsLoaded,
     skills: s.skills,
-    /** 子任务（subagent）偏好：设置页「子任务」的状态源 */
+    /** 子智能体（subagent）偏好：设置页「子智能体」的状态源 */
     subagentSettings: s.subagentSettings,
     /** 内置子智能体的生效视图（服务端合成；设置页据此渲染内置卡片） */
     subagentBuiltins: s.subagentBuiltins,
@@ -420,6 +420,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     ) => s.resendMessage(messageId, text, files, onStarted, conversationId),
     /** 列工作区某目录（'' = 根） */
     listWorkspaceFiles: s.listWorkspaceFiles,
+    /** 按文件名搜索工作区里的文件（输入区 `@` 点名） */
+    searchWorkspaceFiles: s.searchWorkspaceFiles,
     listAcpAgentSessions: s.listAcpAgentSessions,
     listAcpAgentModes: s.listAcpAgentModes,
     setAcpAgentMode: s.setAcpAgentMode,
@@ -644,15 +646,15 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 保存技能页「额外发现目录」（全量清单；技能页的添加 / 移除目录走这里） */
     setSkillDirs: s.setSkillDirs,
     /**
-     * 启 / 停一个子任务（subagent）。内置三个的定义在服务端代码里，自定义的随设置落盘
+     * 启 / 停一个子智能体（subagent）。内置三个的定义在服务端代码里，自定义的随设置落盘
      * （`subagentSettings.definitions`）—— 见 `SubagentsTab`。
      */
     toggleSubagent: s.toggleSubagent,
-    /** 设置子任务**兜底**模型（`null` = 沿用父会话模型） */
+    /** 设置子智能体**兜底**模型（`null` = 沿用父会话模型） */
     setSubagentModel: s.setSubagentModel,
     /** 设置**某个**子智能体自己的模型（`null` = 回兜底模型） */
     setSubagentModelFor: s.setSubagentModelFor,
-    /** 设置某个子任务的步数上限（`null` = 回到规格默认值） */
+    /** 设置某个子智能体的步数上限（`null` = 回到规格默认值） */
     setSubagentMaxSteps: s.setSubagentMaxSteps,
     /** 保存自定义子智能体的整份清单（新建 / 编辑 / 删除都走它） */
     saveSubagentDefinitions: s.saveSubagentDefinitions,

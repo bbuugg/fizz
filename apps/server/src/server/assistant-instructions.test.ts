@@ -58,6 +58,6 @@ describe('buildAssistantInstructions', () => {
     expect(s).toContain('子智能体默认不启用')
     expect(s).toContain('不能删除')
     expect(s).toContain('不会让当前助手获得派活工具')
-    expect(s).toContain('不会中止已经运行的子任务')
+    expect(s).toContain('不会中止已经运行的子智能体')
   })
 })

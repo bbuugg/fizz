@@ -25,6 +25,8 @@ import { math as mathPlugin } from '@streamdown/math'
 import { mermaid as mermaidPlugin } from '@streamdown/mermaid'
 import { cjk as cjkPlugin } from '@streamdown/cjk'
 import { MarkdownImage } from '@fizz/agent-kit/shared/ai-elements/markdown-image'
+import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
+import { mentionChipsPlugin } from '@fizz/agent-kit/shared/lib/streamdown-mentions'
 import { useCodeTheme } from '@fizz/agent-kit/shared/lib/code-theme'
 import '../ai-elements/message-image-grid.css'
 
@@ -94,12 +96,20 @@ const BASE_OPTIONS = {
   lineNumbers: false,
   controls: { table: false },
   parseMarkdownIntoBlocksFn: parseImageBlocks,
-  rehypePlugins: [...Object.values(defaultRehypePlugins), groupMarkdownImages],
+  // 最后那个插件把正文里的 `@相对路径` 换成 `mention-chip`（见 `streamdown-mentions.ts`）
+  rehypePlugins: [...Object.values(defaultRehypePlugins), groupMarkdownImages, mentionChipsPlugin],
   // 图片没有内置的放大预览，用自定义渲染补一个（保留 Streamdown 传来的 img className）。
   // ⚠️ Streamdown 的 `Components` 索引签名把自定义组件的 props 定成
   // `Record<string, unknown> & ExtraProps`，与标准 img props 类型不兼容（函数参数逆变），
   // 直接写会 TS2322；这里显式桥接到 `Components`，组件内部仍按标准 img props 使用。
-  components: { img: MarkdownImage } as unknown as Components
+  //
+  // `mention-chip` 是上面那个插件注入的自定义标签：React 侧按同名 key 找渲染器，
+  // 找不到时会把标签原样渲染出来（`<mention-chip>@路径</mention-chip>`）—— 也就是
+  // 「chip 退化成一段文字」，不会丢内容。
+  components: {
+    img: MarkdownImage,
+    'mention-chip': MentionChipElement
+  } as unknown as Components
 } satisfies Partial<StreamdownProps>
 
 /** 与主题无关的插件（`code` 要按主题现建，见下面，不在这里） */

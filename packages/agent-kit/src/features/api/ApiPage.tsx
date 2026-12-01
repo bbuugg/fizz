@@ -74,6 +74,7 @@ import {
   NEW_API_REQUEST_ID,
   baseNameOf,
   bodyLanguageOf,
+  buildSendRequest,
   contentTypeForBodyType,
   contentTypeOf,
   emptyFormField,
@@ -86,7 +87,6 @@ import {
   isFormContentType,
   normalizeFormFields,
   normalizeHeaders,
-  pairsToHeaders,
   parseQueryParams,
   serializeParams,
   setContentType,
@@ -594,18 +594,19 @@ export function ApiPage({ requestId }: { requestId: string }) {
     let res: ApiHttpResponse | null = null
     try {
       // 不传 timeoutMs：永不超时，慢接口由用户手动点「取消」中断。
-      // 三种请求体形态把各自的数据都带上（服务端按 bodyType 取用那一种）。
+      // 载荷由 `buildSendRequest` 组装：三种请求体形态各带各的，**不按方法丢 body**
+      // （GET / HEAD 带正文由服务端走 undici 发，见那里的说明）。
       res = await app.sendApiRequest({
         sendId,
-        request: {
+        request: buildSendRequest({
           method,
           url: trimmed,
-          headers: pairsToHeaders(headers),
+          headers,
           bodyType,
-          body: method !== 'GET' && method !== 'HEAD' ? body : undefined,
+          body,
           urlencoded,
           formFields
-        }
+        })
       })
     } finally {
       setSending(false)
@@ -892,7 +893,8 @@ export function ApiPage({ requestId }: { requestId: string }) {
             className="flex h-full min-h-0 flex-col gap-0"
           >
             {/*
-              请求体形态；GET/HEAD 的提醒不额外占一行，靠发送时空 body 兜底。
+              请求体形态（四种）。GET / HEAD 也能带正文（服务端用 undici 发，原生
+              fetch 会拒绝），所以这里不再按方法提示「不带请求体」。
 
               四个形态并排，`x-www-form-urlencoded` 在手机端（根字号 18px）一个就顶掉近
               180px，四个加起来必然溢出屏宽（用户报过）。两条一起上：

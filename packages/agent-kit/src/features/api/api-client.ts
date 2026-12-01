@@ -5,7 +5,12 @@
  * 响应体格式化等，供侧边栏列表（ApiPanel）与请求编辑页（ApiPage）共用。
  * 只把类型来源从 dogi 的 `@shared/types` 换成 fizz 的 `@fizz/contracts/types`。
  */
-import type { ApiBodyType, ApiFormField, ApiHeaderPair } from '@fizz/contracts/types'
+import type {
+  ApiBodyType,
+  ApiFormField,
+  ApiHeaderPair,
+  ApiHttpRequest
+} from '@fizz/contracts/types'
 
 /**
  * 两个草稿哨兵的**真源在 `shared/lib/panel-tabs.ts`**（它们是标签 key 的一部分，
@@ -200,6 +205,38 @@ export function pairsToHeaders(pairs: ApiHeaderPair[]): Record<string, string> {
     out[k] = (p.value || '').trim()
   }
   return out
+}
+
+/**
+ * 把编辑态（请求头 / 三种请求体）组装成服务端执行用的 `ApiHttpRequest`。
+ *
+ * ⚠️ **绝不按方法丢 body**（这条以前是个真 bug）：新建请求的默认方法就是 `GET`，
+ * 用户填好 JSON 正文点发送，若这里按 `method === 'GET' / 'HEAD'` 把正文摘掉，请求会
+ * **静默发出一个空 body** —— 目标接口回 400，界面上却看不出哪里丢了东西（用户报过）。
+ * `GET` / `HEAD` 带正文是服务端的事：原生 `fetch` 会拒绝，所以那边单独走 undici
+ * （见 `apps/server/src/server/api-client/http.ts`）。判方法只该有那一处。
+ *
+ * 三种请求体形态**一起带上**：服务端按 `bodyType` 取用其中一种，另两种只是留在载荷里
+ * （切形态时不至于把用户写好的内容丢掉）。
+ */
+export function buildSendRequest(input: {
+  method: string
+  url: string
+  headers: ApiHeaderPair[]
+  bodyType: ApiBodyType
+  body: string
+  urlencoded: ApiHeaderPair[]
+  formFields: ApiFormField[]
+}): ApiHttpRequest {
+  return {
+    method: input.method,
+    url: input.url,
+    headers: pairsToHeaders(input.headers),
+    bodyType: input.bodyType,
+    body: input.body,
+    urlencoded: input.urlencoded,
+    formFields: input.formFields
+  }
 }
 
 /**

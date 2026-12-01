@@ -11,6 +11,7 @@
 import type { FsWorkspaceMkdirInput } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
 import { reservedSegment, workspaceFilesBackend } from '@/lib/workspace-files'
+import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function POST(
@@ -52,5 +53,6 @@ export async function POST(
     const message = err instanceof Error ? err.message : String(err)
     return jsonError(500, `新建文件夹失败：${message}`)
   }
+  invalidateWorkspaceFileIndex(id)
   return Response.json({ path: backend.rel(targetAbs) })
 }

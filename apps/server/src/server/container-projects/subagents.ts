@@ -19,7 +19,7 @@ export function resolveContainerSubagents(
     try {
       model = resolveModelConfig(settings.modelConfigId, settings.modelId)
     } catch (err) {
-      console.warn('[subagent] 子任务模型不可用，沿用父会话模型：', err)
+      console.warn('[subagent] 子智能体模型不可用，沿用父会话模型：', err)
     }
   }
 

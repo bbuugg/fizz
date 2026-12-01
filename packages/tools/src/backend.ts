@@ -316,8 +316,10 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       return { type: entryTypeOf(st), size: st.size, mtimeMs: st.mtimeMs }
     },
 
-    async readDir(p) {
+    async readDir(p, opts) {
       const entries = await fs.readdir(p, { withFileTypes: true })
+      // 文件索引只认名字：不打 per-file stat（整棵树遍历时那是几万次串行 syscall）
+      const withSize = opts?.withSize !== false
       const out: WorkspaceDirEntry[] = []
       for (const ent of entries) {
         const type: WorkspaceDirEntry['type'] = ent.isDirectory()
@@ -328,7 +330,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
               ? 'symlink'
               : 'other'
         let size: number | undefined
-        if (type === 'file') {
+        if (type === 'file' && withSize) {
           size = await fs.stat(join(p, ent.name)).then((s) => s.size).catch(() => undefined)
         }
         out.push({ name: ent.name, type, size })

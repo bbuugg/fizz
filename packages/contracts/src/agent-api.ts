@@ -56,9 +56,12 @@ export const API_PREFIX = "/api";
 
 /** `POST /api/auth/password` 的请求体 */
 export interface ChangePasswordInput {
-  /** 当前密码；服务端还没设置过密码时可以为空 */
-  currentPassword: string;
-  /** 新密码（不能为空） */
+  /**
+   * 新密码（不能为空）。
+   *
+   * 刻意**不带旧密码**：单用户系统里「调用方已登录」就足够证明身份（web 带 JWT，
+   * 桌面端走进程内直连），再要一次旧密码只会把忘了密码的用户卡死。
+   */
   newPassword: string;
 }
 
@@ -71,7 +74,7 @@ export const API_ROUTES = {
   health: "/api/health",
   /**
    * 修改登录密码（单用户）：POST /api/auth/password，body `ChangePasswordInput`。
-   * 需要已登录（桌面端进程内直连天然满足）；服务端校验旧密码后只保存新密码的哈希。
+   * 需要已登录（桌面端进程内直连天然满足）；只校验新密码非空，不校验旧密码。
    */
   authPassword: "/api/auth/password",
   models: "/api/models",
@@ -263,6 +266,34 @@ export const API_ROUTES = {
    */
   prefs: "/api/prefs",
   /**
+   * 本机语音转写的**运行时状态**：GET `/api/speech/status` → `SpeechStatus`。
+   *
+   * 语音输入走「渲染端采 PCM → 服务端本地模型转写」（见 `./speech` 的文件头：
+   * Electron 里浏览器自带的识别服务不存在）。这个接口回答设置页与输入框的那几个问题：
+   * 这台机器能不能跑、选了哪个模型、装没装、本进程有没有加载、正在下载多少。
+   */
+  speechStatus: "/api/speech/status",
+  /**
+   * 可下载的语音模型清单：GET `/api/speech/models` → `SpeechModelsResult`。
+   *
+   * 与 `speechStatus.models` 同一份形状，留成独立接口是为了「只刷新清单」时不必等状态里的
+   * 模型加载信息（状态要问一次已加载模型的后端，稍慢）。
+   */
+  speechModels: "/api/speech/models",
+  /**
+   * 单个模型：`DELETE /api/speech/models/:id` → 删除本地文件（选中项被删时服务端自动改选）。
+   * 路径用 `speechModelPath(id)` 拼。
+   */
+  speechModel: "/api/speech/models/:id",
+  /**
+   * 下载模型：`POST /api/speech/models/:id/download` → 立刻回 `SpeechStatus`（不等下完）。
+   *
+   * 下载是**后台任务**（kind `speech-model-download`，id 见 `speechDownloadTaskId`）：
+   * 进度从 `speechStatus` 里那个 `download` 字段读，取消走
+   * `backgroundTaskCancel`（`/api/background-tasks/:id/cancel`，顺手删掉半份文件）。
+   */
+  speechModelDownload: "/api/speech/models/:id/download",
+  /**
    * 容器型项目的公网访问域名：GET / POST `/api/system/container-public`。
    *
    * GET 应答 `{ domains, wildcards, target, enabled }`（`domains` = 设置页里填的清单，
@@ -409,6 +440,14 @@ export const API_ROUTES = {
   conversationMessage: "/api/conversations/:id/messages/:messageId",
   /** 列工作区目录：GET /api/workspaces/:id/files?dir=相对路径 */
   workspaceFiles: "/api/workspaces/:id/files",
+  /**
+   * 按文件名搜索工作区里的文件：GET /api/workspaces/:id/files/search?q=&limit=
+   *
+   * 输入区 `@` 点名用的那条：**文件名子串匹配（不区分大小写）**，忽略规则与文件树一致
+   * （`.gitignore` + 默认黑名单），所以 `node_modules` 里那几万个文件不会把结果挤满。
+   * 不是全文检索 —— 正文搜索走的是 Agent 的 grep 工具 / 会话搜索那两条路。
+   */
+  workspaceFileSearch: "/api/workspaces/:id/files/search",
   /** 读取工作区文件（文本，编辑器用）：GET /api/workspaces/:id/files/read?path=相对路径 */
   workspaceFileRead: "/api/workspaces/:id/files/read",
   /**
@@ -484,7 +523,7 @@ export const API_ROUTES = {
    */
   skillsContent: "/api/skills/content",
   /**
-   * 子任务（subagent）偏好：GET / POST /api/subagents，body
+   * 子智能体（subagent）偏好：GET / POST /api/subagents，body
    * `{ enabled?: SubagentId[]; modelConfigId?: string | null; modelId?: string | null }`
    * （POST 缺字段 = 保留原样；模型两项传 `null` = 清空）。**默认全关**，见 `SubagentSettings`。
    */
@@ -879,6 +918,29 @@ export function sshTerminalWsPath(options: {
     `${SSH_TERMINAL_WS_PATH}?hostId=${encodeURIComponent(options.hostId)}` +
     `&cols=${options.cols}&rows=${options.rows}${cwd}`
   );
+}
+
+/**
+ * 拼一个语音模型的 REST 路径（模型 id 里带 `/`，必须整段编码）。
+ *
+ * 三个调用点共用这一份（web 端 api / 设置页 / 服务端路由），免得哪一处忘了 encode
+ * 就把 `handy-computer/whisper-medium-gguf` 拼成两段路径。
+ *
+ * @param suffix 追加的子路径（`'download'` → `…/models/<id>/download`）
+ */
+export function speechModelPath(id: string, suffix?: string): string {
+  const base = `/api/speech/models/${encodeURIComponent(id)}`;
+  return suffix ? `${base}/${suffix}` : base;
+}
+
+/**
+ * 模型下载对应的**后台任务 id**。
+ *
+ * 任务 id 由模型 id 推出来（而不是让前端等下载接口回包再记），所以「取消下载」在
+ * 刷新页面之后仍然点得到 —— 服务端把这条任务登记在进程内的后台任务清单里。
+ */
+export function speechDownloadTaskId(modelId: string): string {
+  return `speech-model-${modelId.replace(/[^\w.-]+/g, "_")}`;
 }
 
 /**
@@ -2242,6 +2304,30 @@ export interface FsListResult {
 /** GET /api/workspaces/:id/files/read?path=... 应答：文件内容 */
 export interface FsReadResult extends AgentFsFile {}
 
+/**
+ * 文件搜索的一条命中（`@` 点名浮层用）。
+ *
+ * `path` 是**相对工作区根**的路径（'/' 分隔），与文件面板里文件标签用的路径同一套语义 ——
+ * 点名片点一下就能直接 `openFileTabOf(panelKey, path)`，不需要再拼根目录。
+ */
+export interface FsSearchHit {
+  path: string
+  /** 最后一段（文件名）：列表与点名片上显示的就是它 */
+  name: string
+}
+
+/** GET /api/workspaces/:id/files/search?q=... 应答 */
+export interface FsSearchResult {
+  entries: FsSearchHit[]
+  /**
+   * 还有命中没返回（结果数到顶 / 遍历条目数到顶）。
+   *
+   * 与 `FsListResult.truncated` 同一条理由：静默截断等于「我明明有这个文件，搜不到」，
+   * 必须透给界面说一句「只显示了前 N 个」。
+   */
+  truncated?: boolean
+}
+
 /** 删除单条消息（DELETE /api/conversations/:id/messages/:messageId）后返回的会话 */
 export type MessageDeleteResult = ConversationDetail;
 
@@ -2354,7 +2440,7 @@ export interface McpServerToolsResult {
 export type SkillsResponse = SkillListResult;
 
 /**
- * 子任务接口返回：用户设置 + 内置子智能体的**生效视图**。
+ * 子智能体接口返回：用户设置 + 内置子智能体的**生效视图**。
  *
  * 内置定义的真源在 `packages/agent/src/subagents.ts`，渲染端不能依赖它；所以由服务端
  * 把「内置规格 + 用户覆盖」算好放在 `builtin` 里，设置页直接渲染 / 编辑。
@@ -3176,6 +3262,21 @@ export function buildUserParts(
 // - 一次操作**一个路径**（复制 / 移动 / 删除 / 还原都是），批量是客户端循环发 ——
 //   这样进度条能按「第几项 / 共几项」显示，也不用把一小时的批量拷贝挂在一个 HTTP 请求上。
 
+/**
+ * 文件管理器分片上传的**单片字节数**。
+ *
+ * 一次性把整个文件 base64 塞进 JSON 只在小文件上成立：700MB 的文件会变成近 1GB 的
+ * 单个字符串，超过 V8 的字符串上限（约 5 亿字符），`FileReader` / `JSON.stringify`
+ * 直接失败；就算勉强发出去，服务端也要把整份内容读进内存。所以大文件一律切片。
+ */
+export const FM_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * 一次性上传（`/api/files/upload`）的字节上限：超过它客户端改走分片（`uploadChunk`），
+ * 服务端也按这个数拒绝 —— 否则一个误传的 GB 级文件会让两边各咬出一块大内存。
+ */
+export const FM_UPLOAD_INLINE_MAX_BYTES = 8 * 1024 * 1024;
+
 /** 文件管理器的 HTTP 入口（路径常量集中在这里，避免前后端各拼一份） */
 export const FILES_API = {
   /** GET `?path=<abs>` → `FmListResult`（`path` 缺省 = 主目录） */
@@ -3194,6 +3295,8 @@ export const FILES_API = {
   op: '/api/files/op',
   /** POST `FmUploadInput` → `FmOpResult`（**JSON + base64**，禁止 multipart，见 AGENTS.md） */
   upload: '/api/files/upload',
+  /** POST `FmUploadChunkInput` → `FmOpResult`（分片上传：客户端串行发，单片上限 `FM_UPLOAD_CHUNK_BYTES`） */
+  uploadChunk: '/api/files/upload/chunk',
   /** GET → `FmTrashResult`（回收站清单） */
   trash: '/api/files/trash',
   /** GET `?path=` → `FmArchiveResult`（压缩包内的条目清单） */
@@ -3328,6 +3431,35 @@ export interface FmUploadInput {
    * 目标已存在时是否覆盖。缺省 false —— 服务端回 **409**，把「要不要覆盖」交给用户，
    * 绝不静默盖掉同名文件（与工作区上传同一条口径）。
    */
+  overwrite?: boolean;
+}
+
+/**
+ * `POST /api/files/upload/chunk` 的请求体：**一个分片一次**，客户端串行发。
+ *
+ * 为什么大文件必须走这条：整文件 base64 在 700MB 这种量级上根本拼不出字符串（见
+ * `FM_UPLOAD_CHUNK_BYTES` 的说明），失败方式还是「先写了个 0 字节文件再报成功」。
+ *
+ * 语义与 `/api/sftp/upload/chunk` 一致：`index === 0` 截断创建、其余追加 —— 服务端
+ * **无状态**，所以客户端必须串行（并发追加会静默乱序）。
+ */
+export interface FmUploadChunkInput {
+  /** 目标**目录**绝对路径 */
+  dir: string;
+  /** 文件名（单层） */
+  name: string;
+  /**
+   * 分片序号，从 0 起连续递增。
+   * `index > 0` 时服务端会确认目标文件已经存在（前一片没到就追加 = 中间留个洞）。
+   */
+  index: number;
+  /** 这一片字节的 base64（单片不超过 `FM_UPLOAD_CHUNK_BYTES`） */
+  dataBase64: string;
+  /** 文件总字节数：最后一片落地后按它核对，不符就删掉写坏的文件并报错 */
+  totalBytes: number;
+  /** 这是不是最后一片（服务端据此做大小核对） */
+  last: boolean;
+  /** 目标已存在时是否覆盖（只在 `index === 0` 时判） */
   overwrite?: boolean;
 }
 

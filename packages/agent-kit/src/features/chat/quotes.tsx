@@ -1,18 +1,16 @@
 /**
- * 引用消息的两块 UI：
- * - `MessageQuoteLayer`：在消息里划选一段文字 → 浮出「引用 / 复制」两颗按钮；
- * - `QuotePreviewRow`：输入框卡片 header 里的引用片（摘录 + 来源 + 移除）。
+ * 引用消息的划选浮层：在消息里划选一段文字 → 浮出「引用 / 复制」两颗按钮。
  *
- * 引用状态与发送拼装归调用方（`ChatPanel`），这里只收 state + 回调 ——
- * 与 `attachments.tsx` 的分工一致。
+ * 点「引用」只把**原文**交出去，由调用方插到输入框光标处（`ComposerHandle.insertQuote`
+ * → `composer-editor.tsx` 的 `insertQuoteBlock`）—— 引用是输入框里的一个引用块节点，
+ * 发送时序列化成逐行 `> 原文`（见 `lib/composer-doc.ts`），不是另挂一份状态。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Quote, X } from 'lucide-react'
+import { Check, Copy, Quote } from 'lucide-react'
 import { toast } from 'sonner'
 import { LiquidGlassSurface } from '@fizz/ui/liquid-glass'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
-import { nextQuoteId, type MessageQuote } from '@fizz/agent-kit/shared/lib/quotes'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 
 /** 浮层与选区之间的间距（px）：贴在选区下方时，按钮顶边停在选区底边下方这么远 */
@@ -125,7 +123,8 @@ export function MessageQuoteLayer({
   onQuote,
   scopeRef
 }: {
-  onQuote: (quote: MessageQuote) => void
+  /** 把划走的原文交出去（调用方插到输入框光标处） */
+  onQuote: (text: string) => void
   /**
    * 这一栏会话视图的根节点：分屏时两栏各挂一套浮层，而选区事件是**全局**的 ——
    * 必须只认「落在这棵子树里」的消息，否则两栏同时弹（叠在一起），顶层那颗按钮
@@ -149,8 +148,8 @@ export function MessageQuoteLayer({
   const [copied, setCopied] = useState(false)
   /** `open` 的镜像：事件回调里必须读**当下**的值，不能靠闭包（闭包永远是首帧那份） */
   const openRef = useRef(false)
-  /** 本次选区的正文 + 来源；与浮层同生共死（点按钮时读它） */
-  const pendingRef = useRef<{ text: string; role: MessageQuote['role'] } | null>(null)
+  /** 本次选区的正文；与浮层同生共死（点按钮时读它） */
+  const pendingRef = useRef<{ text: string } | null>(null)
   /** 浮层此刻展示的是哪段文字：同一段（滚动跟随）只挪位置，换了一段要重新走「落定」 */
   const shownTextRef = useRef<string | null>(null)
   /** 指针按着（拖选中）：这段时间一律不显示，松手才谈出现 */
@@ -230,7 +229,6 @@ export function MessageQuoteLayer({
     /** 量出来的落点 + 选区身份 */
     type Settled = {
       text: string
-      role: MessageQuote['role']
       pos: { x: number; y: number; below: boolean }
     }
 
@@ -282,7 +280,6 @@ export function MessageQuoteLayer({
       const below = fitsBelow
       return {
         text,
-        role: messageEl.getAttribute('data-role') === 'user' ? 'user' : 'assistant',
         pos: {
           x: Math.round(rect.left + rect.width / 2),
           y: Math.round(below ? rect.bottom + TOOLBAR_GAP : rect.top - TOOLBAR_GAP),
@@ -308,7 +305,7 @@ export function MessageQuoteLayer({
       window.clearTimeout(exitTimerRef.current)
       exitTimerRef.current = 0
       shownTextRef.current = m.text
-      pendingRef.current = { text: m.text, role: m.role }
+      pendingRef.current = { text: m.text }
       place(m.pos)
       openRef.current = true
       setOpen(true)
@@ -326,7 +323,7 @@ export function MessageQuoteLayer({
       if (draggingRef.current) return close()
       const m = measure()
       if (!m) return close()
-      pendingRef.current = { text: m.text, role: m.role }
+      pendingRef.current = { text: m.text }
       // 同一段选区、只是位置变了（滚动 / 流式输出）：跟随，别重播一次出现动画
       if (openRef.current && shownTextRef.current === m.text) return place(m.pos)
       if (allowReveal) return reveal(m)
@@ -463,7 +460,7 @@ export function MessageQuoteLayer({
     const pending = pendingRef.current
     // 先收浮层、清选区（内容已经拿到手，高亮留着只碍眼），再交给调用方
     dismiss()
-    if (pending) onQuote({ id: nextQuoteId(), ...pending })
+    if (pending) onQuote(pending.text)
   }
 
   const copy = (): void => {
@@ -596,55 +593,5 @@ export function MessageQuoteLayer({
       </div>
     </div>,
     document.body
-  )
-}
-
-/**
- * 待发送引用片：与**附件预览行**同一套 chip 排布（`flex flex-wrap gap-2` + 细边小卡），
- * 渲染在输入卡片 header 槽里、附件行之上。
- *
- * 早先是「整条 `bg-muted/40` + 左侧图标 + 小标题 + 两行正文」的状态条（与
- * `EditMessageBar` / `SteerEditBar` 同款）。用户要求改成**像附件那样的小片**：
- * 引用是「随消息一起发出去的内容」，不是「正在改哪条历史」那种模式提示 ——
- * 一条横幅压在卡片顶上，既占高度又容易被当成输入框之外的另一个控件。
- * 小片一行摘录、多个引用横向换行排开，与附件缩略图在同一个视觉层级上。
- *
- * 摘录只截一行（全文在 `title` 里；**发送的是完整原文**，与这里的截断无关），
- * 所以「引用你的消息 / 引用助手消息」这个区分也挪进 `title`，不再占一行字。
- */
-export function QuotePreviewRow({
-  quotes,
-  onRemove
-}: {
-  quotes: MessageQuote[]
-  onRemove: (id: string) => void
-}) {
-  if (quotes.length === 0) return null
-  return (
-    <div className="flex flex-wrap gap-2 px-3 py-2">
-      {quotes.map((q) => (
-        <div
-          key={q.id}
-          className="flex min-w-0 max-w-[16rem] items-center gap-1.5 rounded-lg border border-border bg-muted/40 py-1 pl-2 pr-1"
-        >
-          <Quote className="size-3.5 shrink-0 text-muted-foreground" />
-          <span
-            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-            title={`${q.role === 'user' ? '引用你的消息' : '引用助手消息'}：${q.text}`}
-          >
-            {q.text}
-          </span>
-          <button
-            type="button"
-            aria-label="移除引用"
-            title="移除引用"
-            onClick={() => onRemove(q.id)}
-            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-          >
-            <X className="size-3" />
-          </button>
-        </div>
-      ))}
-    </div>
   )
 }

@@ -38,5 +38,5 @@
       "@fizz/server": ["../../apps/server/src/app.ts"]
     }
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "vite.main.mts", "vite.preload.mts"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "vite.main.mts", "vite.preload.mts", "package.test.ts"]
 }

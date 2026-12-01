@@ -1,8 +1,8 @@
 /**
- * 子任务偏好归一化：步数上限是**用户手填**的，必须当成不可信输入。
+ * 子智能体偏好归一化：步数上限是**用户手填**的，必须当成不可信输入。
  *
  * 防的是三件事：手改坏的数据文件让读接口抛错；越界值被悄悄夹到边界，用户看不出
- * 「我填的 500 变成了 128」；未知 id 混进 maxSteps 让设置页渲染出一个不存在的子任务。
+ * 「我填的 500 变成了 128」；未知 id 混进 maxSteps 让设置页渲染出一个不存在的子智能体。
  *
  * `models`（每个子智能体自己的模型）还有一条自己的规矩：只有 `modelConfigId` + `modelId`
  * **成对**才生效 —— 只有一半时拼不出一个能用的模型，猜一半等于替用户换网关。
@@ -231,7 +231,7 @@ describe('normalizeSubagentSettings · 内置子智能体覆盖', () => {
     expect(settings.overrides).toBeUndefined()
   })
 
-  it('允许零工具（读图子任务），不套自定义那份最小可用集', () => {
+  it('允许零工具（读图子智能体），不套自定义那份最小可用集', () => {
     const settings = normalizeSubagentSettings({
       overrides: {
         image_reader: { id: 'image_reader', name: '读图（改）', description: '自定义读图描述', tools: [] }

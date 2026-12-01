@@ -21,6 +21,7 @@ import { SkillsTab } from '@fizz/agent-kit/features/settings/SkillsTab'
 import { SubagentsTab } from '@fizz/agent-kit/features/settings/SubagentsTab'
 import { TerminalTab } from '@fizz/agent-kit/features/settings/TerminalTab'
 import { UsageTab } from '@fizz/agent-kit/features/settings/UsageTab'
+import { VoiceTab } from '@fizz/agent-kit/features/settings/VoiceTab'
 
 export function SettingsContent({
   tab,
@@ -46,6 +47,7 @@ export function SettingsContent({
       {tab === 'history' && <HistoryTab app={app} />}
       {tab === 'appearance' && <AppearanceTab />}
       {tab === 'terminal' && <TerminalTab app={app} />}
+      {tab === 'voice' && <VoiceTab app={app} />}
       {tab === 'container' && <ContainerTab app={app} />}
       {tab === 'ai-prefs' && <AiPreferencesTab app={app} />}
       {tab === 'subagents' && <SubagentsTab app={app} />}

@@ -34,7 +34,7 @@ export function excerptOf(parts: AgentChatMessage['parts'], max = 120): string |
  * - tool-call:按 toolCallId 更新或追加;
  * - tool-result:按 toolCallId 回填输出;
  * - tool-call-delta:只喂流式渲染,不进落盘形状(落盘以完整 tool-call 的 input 为准);
- * - subagent-start / subagent-event / subagent-end:派活卡上的**子任务过程记录**,
+ * - subagent-start / subagent-event / subagent-end:派活卡上的**子智能体过程记录**,
  *   子 run 的事件递归折叠进 `part.delegation.parts`(与主消息同一套形状,所以**会落盘**);
  * - retry:整轮重来丢掉失败尝试已累积的输出;断点续跑(`resume`)只回滚到最后一个工具结果;
  * - finish / context-usage:不产生 part(finish 的 usage 由调用方自行采集)。
@@ -115,7 +115,7 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
     }
   } else if (event.type === 'subagent-event') {
     // 子 run 的过程事件:递归折叠进它自己那份 parts —— 与主消息用**同一个函数**,
-    // 这正是「勾进子任务后看到的消息流和主任务完全一样」的保证。
+    // 这正是「勾进子智能体后看到的消息流和主任务完全一样」的保证。
     const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
     if (index < 0) return
     const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>

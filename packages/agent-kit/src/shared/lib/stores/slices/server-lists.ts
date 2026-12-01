@@ -18,6 +18,7 @@ import type {
   FsListResult,
   FsScaffoldInput,
   FsScaffoldResult,
+  FsSearchResult,
   HealthInfo,
   McpServerToolsResult,
   ModelInput,
@@ -181,7 +182,7 @@ export interface ServerListsSlice {
   /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见 refresh 注释） */
   conversationsLoaded: boolean
   skills: SkillListResult | null
-  /** 子任务（subagent）偏好；默认全关，见设置 → AI → 子任务 */
+  /** 子智能体（subagent）偏好；默认全关，见设置 → AI → 子智能体 */
   subagentSettings: SubagentSettings | null
   /** 内置子智能体的生效视图（服务端按内置规格 + 用户覆盖合成） */
   subagentBuiltins: BuiltinSubagentView[]
@@ -367,12 +368,12 @@ export interface ServerListsSlice {
    */
   setSkillDirs: (dirs: string[]) => Promise<boolean>
   /**
-   * 启 / 停一个子任务。enabled 是**全量清单**（GET 回来的是完整状态），
+   * 启 / 停一个子智能体。enabled 是**全量清单**（GET 回来的是完整状态），
    * 所以这里是「读当前 → 加/减一个 → 全量写回」，与 toggleSkill 同款思路。
    */
   toggleSubagent: (id: SubagentId, enabled: boolean) => Promise<boolean>
   /**
-   * 保存**兜底**子任务模型（`null` = 沿用父会话模型）。
+   * 保存**兜底**子智能体模型（`null` = 沿用父会话模型）。
    *
    * 只传模型两项；服务端「缺 `enabled` = 保留」，所以不会把启停状态改掉。
    * 某个子智能体自己那份模型走 `setSubagentModelFor`。
@@ -389,7 +390,7 @@ export interface ServerListsSlice {
     model: { configId: string; modelId: string } | null
   ) => Promise<boolean>
   /**
-   * 保存某个子任务的步数上限（`null` = 回到规格默认值）。
+   * 保存某个子智能体的步数上限（`null` = 回到规格默认值）。
    *
    * 与 `toggleSubagent` 同款：先读当前这份 → 改一个 id → 整体写回（服务端是全量替换）。
    * 只传 `maxSteps`，服务端「缺字段 = 保留」，所以不会把启停与模型改掉。
@@ -529,6 +530,17 @@ export interface ServerListsSlice {
     dir?: string,
     includeIgnored?: boolean
   ) => Promise<FsListResult>
+  /**
+   * 按文件名搜索工作区里的文件（输入区 `@` 点名）。
+   *
+   * 失败时返回空列表而不是抛错：这是**每敲一个字就要问一次**的接口，浮层里弹一条
+   * toast 只会比「没有匹配」更吵；断线时会话本身已经有一整条提示了。
+   */
+  searchWorkspaceFiles: (
+    workspaceId: string,
+    query: string,
+    limit?: number
+  ) => Promise<FsSearchResult>
   readWorkspaceFile: (workspaceId: string, path: string) => Promise<AgentFsFile | null>
   writeWorkspaceFile: (workspaceId: string, path: string, content: string) => Promise<string | null>
   /**
@@ -725,7 +737,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           api.listWorkspaces(),
           api.listConversations(),
           api.listSkills(),
-          // ⚠️ 少了这一条，子任务开关保存成功也会显示未选中（用户报的 bug）：
+          // ⚠️ 少了这一条，子智能体开关保存成功也会显示未选中（用户报的 bug）：
           // `withRefresh` 的所有动作都靠**这一趟全量刷新**写回 store，漏刷新哪一项，
           // 那一项的 UI 就一直停在初始值（这里 subagentSettings 恒为 null → enabled 恒 []）。
           api.listSubagents(),
@@ -1452,6 +1464,15 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       if (!api || !workspaceId) return { entries: [] }
       try {
         return await api.listWorkspaceFiles(workspaceId, dir, includeIgnored)
+      } catch {
+        return { entries: [] }
+      }
+    },
+    searchWorkspaceFiles: async (workspaceId, query, limit) => {
+      const api = get().getApi()
+      if (!api || !workspaceId) return { entries: [] }
+      try {
+        return await api.searchWorkspaceFiles(workspaceId, query, limit)
       } catch {
         return { entries: [] }
       }

@@ -69,13 +69,13 @@ describe('buildAssistantMessage · 整轮耗时', () => {
 })
 
 /**
- * 派活卡上的子任务记录在**落盘那一刻**必须有个终态。
+ * 派活卡上的子智能体记录在**落盘那一刻**必须有个终态。
  *
  * 防的是：进程被杀 / 服务端重启 / 看门狗强杀时 `subagent-end` 那一帧没机会发出去，
  * `status: 'running'` 被原样写进历史 —— 之后每次打开这条会话，派活卡上都挂着一句
  * 「运行中…」，永远等不到结果。
  */
-describe('buildAssistantMessage · 子任务记录收敛', () => {
+describe('buildAssistantMessage · 子智能体记录收敛', () => {
   /** 一张还带着「运行中」记录的派活卡 */
   const runningCard = (): ToolCallPart => ({
     type: 'tool-call',

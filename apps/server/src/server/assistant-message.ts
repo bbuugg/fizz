@@ -26,7 +26,7 @@ import type {
 } from '@fizz/contracts/types'
 
 /**
- * 落盘前把「还没结束」的子任务记录收敛成 `aborted`。
+ * 落盘前把「还没结束」的子智能体记录收敛成 `aborted`。
  *
  * 正常运行一定以 `subagent-end` 收尾（`subagents.ts` 里每条提前返回的路都调了 `finish`）；
  * 但进程被杀 / 服务端重启 / 看门狗强杀时那一帧根本没机会发出去，`status: 'running'` 会被
@@ -90,7 +90,7 @@ export function buildAssistantMessage(input: BuildAssistantMessageInput): AgentC
   return {
     id: input.id ?? `a-${now}`,
     role: 'assistant',
-    // 子任务记录在这里收敛（见 settleDelegations）：落盘 = 这一轮结束了
+    // 子智能体记录在这里收敛（见 settleDelegations）：落盘 = 这一轮结束了
     parts: settleDelegations(input.parts, now),
     createdAt: now,
     ...(input.usage

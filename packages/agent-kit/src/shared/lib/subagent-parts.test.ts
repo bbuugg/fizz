@@ -1,10 +1,10 @@
 /**
- * 子任务（subagent）过程的前端折叠。
+ * 子智能体（subagent）过程的前端折叠。
  *
  * 这条链路要保证三件事：
  * 1. `subagent-start` 在**派活卡**上建一份记录（找不到卡就丢弃，不串台）；
  * 2. 子 run 的事件**递归**折叠进 `delegation.parts` —— 与主消息同一个 `applyEvent`，
- *    这是「勾进子任务后看到的消息流和主任务一样」的唯一依据，工具结果必须能回填到子侧
+ *    这是「勾进子智能体后看到的消息流和主任务一样」的唯一依据，工具结果必须能回填到子侧
  *    的 tool-call 上；
  * 3. `subagent-end` 落终态，且耗时按派活方报的数算（不是本地时钟）。
  *
@@ -44,7 +44,7 @@ const delegationOf = (parts: AgentMessagePart[]): SubagentDelegation => {
 const foldAll = (events: AgentStreamEvent[]): AgentMessagePart[] =>
   events.reduce<AgentMessagePart[]>((parts, event) => applyEvent(parts, event), [call])
 
-describe('applyEvent · 子任务过程', () => {
+describe('applyEvent · 子智能体过程', () => {
   it('start：在派活卡上建一份「运行中」的记录', () => {
     const delegation = delegationOf(foldAll([start]))
     expect(delegation.subagentId).toBe('explorer')

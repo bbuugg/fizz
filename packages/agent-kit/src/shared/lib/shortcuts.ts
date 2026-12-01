@@ -48,7 +48,7 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
   { action: 'open-settings', label: '打开设置', defaultAccelerator: 'CommandOrControl+Alt+S' },
   // desktop 标题栏最左那颗按钮也走这个动作（跨树广播）。
   // 侧边栏快捷键统一走应用配置，UI 原语不再另挂监听；action 名保持不变以沿用自定义配置。
-  { action: 'toggle-sidebar-alt', label: '打开 / 关闭侧边栏', defaultAccelerator: 'CommandOrControl+B' },
+  { action: 'toggle-sidebar-alt', label: '打开 / 关闭侧边栏', defaultAccelerator: 'Alt+1' },
   { action: 'toggle-terminal', label: '打开 / 关闭终端', defaultAccelerator: 'CommandOrControl+Alt+T' },
   { action: 'toggle-files', label: '打开 / 关闭工作区文件', defaultAccelerator: 'CommandOrControl+Alt+F' },
   { action: 'toggle-git', label: '打开 / 关闭源代码管理', defaultAccelerator: 'CommandOrControl+Alt+G' },
@@ -90,8 +90,12 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
   { action: 'next-tab', label: '切换到下一个标签', defaultAccelerator: 'CommandOrControl+Tab' },
   { action: 'prev-tab', label: '切换到上一个标签', defaultAccelerator: 'CommandOrControl+Shift+Tab' },
   // 「按住说话」：按下开启麦克风、松开取消（松手时 Composer 会停止收音并聚焦输入框）。
-  // 默认 Alt+V，可在设置里改；带 Alt 修饰，满足 isUsableAccelerator 的约束。
-  { action: 'voice-input', label: '语音输入（按住说话）', defaultAccelerator: 'Alt+V' }
+  // 默认 Alt+M（M = 麦克风 / Mic），可在设置里改；带 Alt 修饰，满足 isUsableAccelerator 的约束。
+  //
+  // ⚠️ **别改回 Alt+V**：桌面端标题栏的「视图」菜单就绑 Alt+V（`apps/desktop` 的
+  // `isViewMenuKey`），语音输入在桌面端可用之后，这两处会抢同一组按键 —— 标题栏在捕获
+  // 阶段先吃掉它，菜单每次弹、麦克风永远收不到 keydown（用户报过）。
+  { action: 'voice-input', label: '语音输入（按住说话）', defaultAccelerator: 'Alt+M' }
 ]
 
 /** 缺省快捷键（首次使用 / 恢复默认时） */
@@ -136,6 +140,25 @@ export function isShortcutRecording(): boolean {
 
 const STORAGE_KEY = 'fizz.agent.shortcuts'
 
+/**
+ * 存储格式版本。升版只为一件事：把**旧默认值本身已经不可用**的那几条迁到新默认值。
+ *
+ * v2：`voice-input` 的旧默认 `Alt+V` 与桌面端标题栏「视图」菜单撞车（见
+ * `AGENT_SHORTCUT_ACTIONS` 里那条的说明），改成 `Alt+M`。
+ */
+const STORAGE_VERSION = 2
+
+/**
+ * 升版时要跟着换绑定的「旧默认值」。
+ *
+ * 老配置里存的就是这个值时按「用户没动过」处理、换成新默认值 —— 旧值本身已经撞车，
+ * 留着只会让用户以为改键没生效（本地配置存在 localStorage，不改就永远还是旧的那颗）。
+ * 存的是别的组合（用户自己改过）一律原样保留。
+ */
+const LEGACY_DEFAULT_ACCELERATORS: Partial<Record<AgentShortcutAction, string>> = {
+  'voice-input': 'Alt+V'
+}
+
 interface ShortcutStorage {
   version: number
   shortcuts: Partial<AgentShortcutConfig>[]
@@ -150,11 +173,21 @@ export function loadShortcuts(): AgentShortcutConfig[] {
     const stored = JSON.parse(raw) as Partial<ShortcutStorage> | Partial<AgentShortcutConfig>[] | null
     const parsed = Array.isArray(stored) ? stored : stored?.shortcuts
     if (!Array.isArray(parsed)) return fallback()
+    // 裸数组是最早的格式（没有 version 字段），按 0 处理；对象格式从 1 开始
+    const version = Array.isArray(stored) ? 0 : Number(stored?.version ?? 0)
     // 以缺省清单为准（新增动作能自动补上），只采用用户存过的 accelerator。
     const shortcuts = DEFAULT_AGENT_SHORTCUTS.map((def) => {
       const found = parsed.find((s) => s?.action === def.action)
-      const accelerator =
+      let accelerator =
         typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
+      // 旧默认值已被判定为冲突组合：没升过版的配置跟着新默认值走
+      if (
+        version < STORAGE_VERSION &&
+        LEGACY_DEFAULT_ACCELERATORS[def.action] !== undefined &&
+        accelerator === LEGACY_DEFAULT_ACCELERATORS[def.action]
+      ) {
+        accelerator = def.accelerator
+      }
       return { action: def.action, accelerator }
     })
     return shortcuts
@@ -165,7 +198,7 @@ export function loadShortcuts(): AgentShortcutConfig[] {
 
 export function saveShortcuts(shortcuts: AgentShortcutConfig[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, shortcuts }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: STORAGE_VERSION, shortcuts }))
   } catch {
     // 存不进去也不致命：本次会话内仍生效
   }

@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 「查看子任务过程」的打开通道。
+ * 「查看子智能体过程」的打开通道。
  *
  * 为什么单独一个叶子文件：提供方是**会话视图的宿主**（`chat-surface.tsx` 的 `ChatSurface`），
  * 消费方是 `PartView.tsx`（派活卡上那颗按钮）。而宿主已经 import 后者（它要渲染消息流），
@@ -10,7 +10,7 @@
  *
  * ## 为什么要带 `toolCallId`
  *
- * 子任务跑着的时候，`delegation` 每一帧都是**新对象**（`parts.ts` 的 applyEvent 会重建它）。
+ * 子智能体跑着的时候，`delegation` 每一帧都是**新对象**（`parts.ts` 的 applyEvent 会重建它）。
  * 早先这里只传 `delegation` 快照，宿主存下来之后就不再更新 —— 于是运行中打开面板看到的是
  * 「点开那一刻」的过程，后面全是冻住的，只有关掉重开才是新的。
  *
@@ -34,7 +34,7 @@ const SubagentViewContext = createContext<OpenSubagent | null>(null)
 
 export const SubagentViewProvider = SubagentViewContext.Provider
 
-/** 取「打开子任务」的回调；不在面板宿主里时是 `null` */
+/** 取「打开子智能体」的回调；不在面板宿主里时是 `null` */
 export function useOpenSubagent(): OpenSubagent | null {
   return useContext(SubagentViewContext)
 }

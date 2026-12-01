@@ -88,6 +88,18 @@ const TooltipFocusContext = React.createContext<(open: boolean) => void>(() => {
 let activeTooltipClose: (() => void) | null = null
 
 /**
+ * 立刻收起当前打开的气泡（列表滚动时用）。
+ *
+ * 列表里每一行一个 Tooltip 时，气泡跟着**行**走：快速滚轮把行带出可视区后，气泡会追到
+ * 面板外面（甚至压在底部状态栏上）；而 Base UI 的 Positioner 默认是 `absolute`
+ * （见 `TooltipContent`），追到视口外的气泡会把文档撑出纵向滚动条 → 页面宽度变窄 → 抖动。
+ * 所以滚动一开始就收起它，回到「指针重新落到某一行再显示」的正常节奏。
+ */
+export function closeActiveTooltip(): void {
+  activeTooltipClose?.()
+}
+
+/**
  * 气泡只做视觉提示，**不参与指针命中**：
  *
  * - `disableHoverablePopup`：默认打开。关掉「grace area」——指针离开触发器后
@@ -212,13 +224,22 @@ function TooltipContent({
   align,
   alignOffset,
   collisionPadding,
+  /**
+   * 定位策略。Base UI 默认 `absolute` —— 浮层坐标按**文档**算，落在视口外的气泡会把
+   * 文档撑出纵向滚动条（模型选择器里快速滚动时表现为「整页出现滚动条 + 宽度抖动」）。
+   * 这里默认 `fixed`：只相对视口，永远不影响文档高度。Radix 的 Popper 也是 fixed。
+   */
+  positionMethod = 'fixed',
   children,
   ...props
 }: TooltipPrimitive.Popup.Props &
   Pick<
     TooltipPrimitive.Positioner.Props,
-    "side" | "align" | "alignOffset" | "sideOffset" | "collisionPadding"
-  >) {
+    'side' | 'align' | 'alignOffset' | 'sideOffset' | 'collisionPadding'
+  > & {
+    /** 见上：缺省 `fixed`（与 Radix 行为一致，且不会撑出文档滚动条） */
+    positionMethod?: TooltipPrimitive.Positioner.Props['positionMethod']
+  }) {
   const touch = useTouchUi() && !React.useContext(AllowTouchTooltipContext)
   if (touch) return null
   return (
@@ -228,6 +249,7 @@ function TooltipContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
+        positionMethod={positionMethod}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         className="isolate z-50"
       >

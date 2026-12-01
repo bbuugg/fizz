@@ -43,10 +43,11 @@ import { resolveInitialFoldOpen, useMessageDisplayPrefs } from '@fizz/agent-kit/
 import { useMessageFoldOpen } from '@fizz/agent-kit/features/chat/message-fold-state'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
-import { FileDiffView, DiffStat, type DiffHunk } from '@fizz/agent-kit/features/git/FileDiffView'
+import { FileDiffView, DiffStat } from '@fizz/agent-kit/features/git/FileDiffView'
 import { useWorkspaceFileOpener } from '@fizz/agent-kit/features/files/open-file'
 import { workspaceRelativePath } from '@fizz/agent-kit/shared/lib/workspace-path'
 import { diffStat } from '@fizz/agent-kit/shared/lib/diff'
+import { builtinFileDiff } from '@fizz/agent-kit/shared/lib/file-diff'
 import {
   ASK_FOLLOWUP_TOOL,
   isCommandRunning,
@@ -298,50 +299,6 @@ function ToolCallCard({
 }
 
 /**
- * 从工具入参构造「代码修改前后对比」。
- *
- * 故意只依赖入参、不依赖工具返回值：返回值会被原样送回模型，把整文件塞进去会灌爆上下文；
- * 而入参（edit 的 old_string/new_string、write 的 content）本来就持久化在 part 里，
- * 刷新后照常能渲染。
- */
-function buildFileDiff(part: AgentMessagePart): {
-  path: string
-  hunks: DiffHunk[]
-} | null {
-  const p = part as { toolName?: string; input?: unknown }
-  const input = p.input as
-    | {
-        file_path?: string
-        content?: string
-        old_string?: string
-        new_string?: string
-      }
-    | undefined
-  if (!input) return null
-  const name = p.toolName ?? ''
-  const path = input.file_path ?? ''
-
-  if (name === 'edit') {
-    return {
-      path,
-      hunks: [
-        {
-          header: t('@@ 编辑 {index} @@', { index: 1 }),
-          lines: diffLines(input.old_string ?? '', input.new_string ?? '')
-        }
-      ]
-    }
-  }
-  if (name === 'write' && typeof input.content === 'string') {
-    return {
-      path,
-      hunks: [{ header: t('@@ 新建 / 覆盖 @@'), lines: diffLines('', input.content) }]
-    }
-  }
-  return null
-}
-
-/**
  * 这张卡操作的是**哪个工作区文件**：内置 `read` / `write` / `edit` 的 `file_path`。
  *
  * 只认这三个工具：它们的明细位就是「对哪个文件干的」，点开那个文件是扫对话流时最自然的
@@ -354,6 +311,8 @@ function buildFileDiff(part: AgentMessagePart): {
  */
 function fileTargetOf(part: AgentMessagePart): string | undefined {
   if (part.type !== 'tool-call') return undefined
+  // ACP 的工具名可能恰好叫 read / write / edit，字段却不是我们的（见上面的说明）
+  if (part.acpKind || (part.acpContent?.length ?? 0) > 0) return undefined
   if (part.toolName !== 'read' && part.toolName !== 'write' && part.toolName !== 'edit') return undefined
   const input = part.input as { file_path?: unknown } | undefined
   return typeof input?.file_path === 'string' && input.file_path.trim() ? input.file_path : undefined
@@ -600,7 +559,12 @@ function AcpTextBlock({ text, singleLine }: { text: string; singleLine?: boolean
  * 同时也是标题 Tooltip / 触屏弹窗里的全文。命令类工具另有一份完整回声在 `content` 第一行
  * （`$ 命令`），展开卡片就能看到没被截断的原文。
  */
-type DirectResult = { content: ReactNode; detail?: string }
+type DirectResult = {
+  content: ReactNode
+  detail?: string
+  /** 内容里有 diff 时的增删行数（ACP 的 `acpContent`），供卡片头部显示 `+N −M` */
+  stat?: { adds: number; dels: number }
+}
 
 /**
  * 收集 ACP 工具的可直显内容；返回 null = 没有（回退通用折叠卡）。
@@ -610,18 +574,25 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
   if (part.type !== 'tool-call') return null
   const nodes: ReactNode[] = []
   const content = Array.isArray(part.acpContent) ? part.acpContent : []
+  /** 这张卡里有没有 diff 内容（决定头部要不要显示 `+N −M`，0/0 也要显示） */
+  let sawDiff = false
+  let adds = 0
+  let dels = 0
 
   for (const [i, item] of content.entries()) {
     if (item?.type === 'diff' && (item.newText !== undefined || item.oldText !== undefined)) {
       // 文件修改：直接给前后对比（与内置 edit 的直显同一套视图）
+      const lines = diffLines(item.oldText ?? '', item.newText ?? '')
+      const stat = diffStat([{ lines }])
+      sawDiff = true
+      adds += stat.adds
+      dels += stat.dels
       nodes.push(
         // 与内置 fileDiff 同一套视口约束：长 diff 不把消息撑高，滚动条隐藏
         <div key={`diff-${i}`} className="max-h-72 overflow-y-auto no-scrollbar">
           <FileDiffView
             path={item.path ?? ''}
-            hunks={[
-              { header: `@@ ${item.path ?? 'diff'} @@`, lines: diffLines(item.oldText ?? '', item.newText ?? '') }
-            ]}
+            hunks={[{ header: `@@ ${item.path ?? 'diff'} @@`, lines }]}
           />
         </div>
       )
@@ -682,7 +653,11 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
   }
 
   if (nodes.length === 0 && !detail) return null
-  return { content: nodes.length > 0 ? <>{nodes}</> : null, detail }
+  return {
+    content: nodes.length > 0 ? <>{nodes}</> : null,
+    detail,
+    ...(sawDiff ? { stat: { adds, dels } } : {})
+  }
 }
 
 /**
@@ -1256,7 +1231,7 @@ function PartViewInner({
   }
 
   // 文件类工具（write / edit）：从入参构造「修改前后对比」。
-  const fileDiff = buildFileDiff(part)
+  const fileDiff = builtinFileDiff(part)
   // ACP 工具：diff / 文本 / 命令+输出 直显（renderAcpDirect 判据见函数注释）
   const acpDirect = renderAcpDirect(part)
   // 内置工具：与 ACP 统一 —— 主入参 + 结果文本直显（文件类走上面的 diff）
@@ -1270,8 +1245,9 @@ function PartViewInner({
   if (acpDirect || fileDiff || builtinDirect) {
     const detail = fileDiff ? fileDiff.path : (acpDirect?.detail ?? builtinDirect?.detail)
     const head = cardHead(part, detail)
-    // 改动量（`+N −M`）：只在有 diff 时给（`edit` / `write`），与内容区那份 diff 同源同口径
-    const stat = fileDiff ? diffStat(fileDiff.hunks) : null
+    // 改动量（`+N −M`）：内置 edit / write 取入参 diff，ACP 取 acpContent 里那份 diff 的统计 ——
+    // 两边都与内容区那份 diff 同源，不会出现「头上 +0 −0、点开一大片」的错位
+    const stat = fileDiff ? diffStat(fileDiff.hunks) : (acpDirect?.stat ?? null)
     const hasBody = Boolean(isError || fileDiff || acpDirect?.content || builtinDirect?.content)
     return (
       <ToolCallCard

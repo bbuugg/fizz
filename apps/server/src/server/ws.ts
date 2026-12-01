@@ -32,6 +32,7 @@ import { handleSshTerminalUpgrade } from './ssh/ws'
 import { handleStateUpgrade, matchStatePath } from './state-ws'
 import { handleBrowserUpgrade, matchBrowserPath } from './browser-ws'
 import { handleApiClientWsUpgrade, matchApiClientWsPath } from './api-client-ws'
+import { handleSpeechUpgrade, matchSpeechPath } from './speech/ws'
 
 /**
  * 处理一条升级请求：路径属于我们的 WS 端点就接手并返回 `true`，否则返回 `false`
@@ -76,6 +77,11 @@ export function routeUpgrade(
     }
     if (matchApiClientWsPath(url.pathname)) {
       handleApiClientWsUpgrade(req, socket, head, url, auth)
+      return true
+    }
+    // 语音转写：渲染端采 PCM 发上来，本机模型转写后推回文字（见 speech/ws.ts）
+    if (matchSpeechPath(url.pathname)) {
+      handleSpeechUpgrade(req, socket, head, url, auth)
       return true
     }
     /**

@@ -889,19 +889,19 @@ export interface TurnUsage {
    */
   tps: number
   /**
-   * 本轮**子任务（subagent）**的用量拆分，按 subagent id 索引。
+   * 本轮**子智能体（subagent）**的用量拆分，按 subagent id 索引。
    *
    * 为什么单独一份而不是并进上面的字段：父 run 的 usage 是主模型自己上报的，
    * 把子 agent 的 token 混进去会让「主 agent 花了多少」这个数变得不可信（也解释不清
    * 为什么一轮什么都没说就烧了几万 token）。所以父的数字保持父亲报告的样子，
-   * 子任务的账单放这里，界面需要合计时自己加。
+   * 子智能体的账单放这里，界面需要合计时自己加。
    *
-   * 只有真的派过活才有；没启用子任务 / 一次都没派 = `undefined`。
+   * 只有真的派过活才有；没启用子智能体 / 一次都没派 = `undefined`。
    */
   subagents?: Record<string, SubagentTurnUsage>
 }
 
-/** 单个子任务（subagent）在本轮的累计用量 */
+/** 单个子智能体（subagent）在本轮的累计用量 */
 export interface SubagentTurnUsage {
   /** 派活次数（一次派活 = 主模型调用一次 `agent-<id>` 工具） */
   calls: number
@@ -918,8 +918,8 @@ export interface SubagentTurnUsage {
  * 跨轮累计没有意义（总耗时 ≠ 各轮耗时之和，各轮之间还有排队 / 等审批的间隙）。
  * 这里只累计 token 数，供侧栏 / 会话头部展示「这个会话一共烧了多少 token」。
  *
- * `subagents` 是子任务（subagent）的拆分累计，与 `TurnUsage.subagents` 同口径 ——
- * 父的字段仍然是父自己上报的数，不吞子任务的账单（见那边的注释）。
+ * `subagents` 是子智能体（subagent）的拆分累计，与 `TurnUsage.subagents` 同口径 ——
+ * 父的字段仍然是父自己上报的数，不吞子智能体的账单（见那边的注释）。
  */
 export interface ConversationUsage {
   inputTokens: number
@@ -927,7 +927,7 @@ export interface ConversationUsage {
   totalTokens: number
   reasoningTokens?: number
   cachedInputTokens?: number
-  /** 按子任务（subagent）拆分的累计用量；从没派过活就没有这个字段 */
+  /** 按子智能体（subagent）拆分的累计用量；从没派过活就没有这个字段 */
   subagents?: Record<string, SubagentTurnUsage>
 }
 
@@ -1492,7 +1492,7 @@ export type AgentMessagePart =
        */
       inputText?: string
       /**
-       * 子任务（subagent）的**实时输出文本**（流式期间累积）。
+       * 子智能体（subagent）的**实时输出文本**（流式期间累积）。
        *
        * 与 `inputText` 分开的原因：那个装的是「截断的 JSON 入参」，喂给 JSON 预览
        * 逻辑；子 agent 的输出是自然语言，塞进去会被当成坏 JSON 高亮。两者都是
@@ -1500,13 +1500,13 @@ export type AgentMessagePart =
        */
       subagentText?: string
       /**
-       * 子任务**最近一次**工具调用（只给工具名，不铺开结果）。
+       * 子智能体**最近一次**工具调用（只给工具名，不铺开结果）。
        *
        * 与 `subagentText` 一样只喂渲染、不进落盘历史。子 agent 在长时间翻代码、
        * 还没吐出正文时，卡片靠它显示「正在 read」，避免看起来像卡死。
        */
       subagentTool?: string
-      /** 子任务已经发起过多少次工具调用（只增不减） */
+      /** 子智能体已经发起过多少次工具调用（只增不减） */
       subagentToolCount?: number
       /**
        * 上一条 `subagentTool` 对应的子侧 toolCallId：同一调用重复上报时不再计数。
@@ -1514,7 +1514,7 @@ export type AgentMessagePart =
        */
       subagentToolId?: string
       /**
-       * 子任务的**完整过程记录**（子 agent 自己的思考 / 工具调用 / 正文）。
+       * 子智能体的**完整过程记录**（子 agent 自己的思考 / 工具调用 / 正文）。
        *
        * 与上面几个 `subagent*` 字段的本质区别：那些是「派活卡上的一行进度」，只喂渲染；
        * 这一份**随消息落盘**，让用户能 attach 进去看整段过程（折叠条 / 工具卡与主任务
@@ -1576,12 +1576,12 @@ export type AgentMessagePart =
     }
 
 /**
- * 子任务的运行状态。
+ * 子智能体的运行状态。
  *
  * - `running`：还在跑（只有落到 part 上的记录会出现，事件流里没有这个值）；
  * - `done`：正常给了结论；
  * - `empty`：跑完了但一个字都没吐（步数耗尽 / 模型空转）—— 父上下文拿到的是
- *   「子任务没有产出可用结论」那句兜底文案；
+ *   「子智能体没有产出可用结论」那句兜底文案；
  * - `failed`：抛了异常（详情只进服务端日志，**绝不进父上下文**，见 `subagents.ts`）；
  * - `aborted`：父轮被停止 / 应用退出，子 run 跟着停（两者 signal 取或）。
  *
@@ -1591,14 +1591,14 @@ export type AgentMessagePart =
 export type SubagentRunStatus = 'running' | 'done' | 'empty' | 'failed' | 'aborted'
 
 /**
- * 一次子任务（派活）的完整过程记录，挂在派活卡（`tool-call.delegation`）上、随消息落盘。
+ * 一次子智能体（派活）的完整过程记录，挂在派活卡（`tool-call.delegation`）上、随消息落盘。
  *
- * `parts` 与主消息完全同构 —— 这是「attach 到子任务看它像主任务」的全部实现基础：
+ * `parts` 与主消息完全同构 —— 这是「attach 到子智能体看它像主任务」的全部实现基础：
  * 渲染端把 `{ role: 'assistant', parts }` 交给 `MessageParts` 就得到同一套折叠条、
- * 思考条、工具卡，不需要为子任务再写一套 UI。
+ * 思考条、工具卡，不需要为子智能体再写一套 UI。
  */
 export interface SubagentDelegation {
-  /** 子任务 id（内置 `explorer` / `reviewer`，或自建的 `custom-<8hex>`） */
+  /** 子智能体 id（内置 `explorer` / `reviewer`，或自建的 `custom-<8hex>`） */
   subagentId: SubagentId
   /**
    * 派活那一刻的**显示名**（内置是「侦察」「审查」，自建是用户起的名字）。
@@ -1621,17 +1621,17 @@ export interface SubagentDelegation {
  * 派活工具（`agent-<id>`）交回父模型的**句柄**开头。
  *
  * 派活是非阻塞的：工具结果只是「已派出 + taskId + 结论靠 `task_wait` 领」，结论**不在**
- * 这一格里。界面据此判断「这一格的输出不是结论」，别把一串 taskId 当子任务结论渲染。
+ * 这一格里。界面据此判断「这一格的输出不是结论」，别把一串 taskId 当子智能体结论渲染。
  *
  * 常量放契约层是因为两端都要认它：`packages/agent` 造这句话，界面判断这句话。
  */
 export const DELEGATION_HANDLE_PREFIX = '已派出「'
 
 /**
- * 子任务内部的流事件（`subagent-event.event` 的形状）。
+ * 子智能体内部的流事件（`subagent-event.event` 的形状）。
  *
  * 刻意只取 `AgentStreamEvent` 里的这四个分支：它们正是「一条助手消息」的全部内容
- * （正文 / 思考 / 工具调用 / 结果），足够让子任务和主任务长得一样，又不会让子任务
+ * （正文 / 思考 / 工具调用 / 结果），足够让子智能体和主任务长得一样，又不会让子智能体
  * 的帧里再套一层派活 / finish 之类的父级语义。
  */
 export type DelegationStreamEvent =
@@ -1674,7 +1674,7 @@ export type AgentStreamEvent =
    */
   | { type: 'file-part'; url: string; mediaType: string; name: string }
   /**
-   * 子任务（subagent）**开跑**：父侧派活卡（`toolCallId` = 那次 `agent-<id>` 调用）
+   * 子智能体（subagent）**开跑**：父侧派活卡（`toolCallId` = 那次 `agent-<id>` 调用）
    * 从这一刻有了完整过程记录。
    *
    * 为什么不让服务端从 tool-call 的 `toolName` / `input.task` 自己推：那要解析 `agent-`
@@ -1690,15 +1690,15 @@ export type AgentStreamEvent =
       task: string
     }
   /**
-   * 子任务**过程事件**：子 run 的原始流事件（思考 / 正文 / 工具调用 / 工具结果）原样转发。
+   * 子智能体**过程事件**：子 run 的原始流事件（思考 / 正文 / 工具调用 / 工具结果）原样转发。
    *
-   * 折叠进派活卡 `delegation.parts`（与主消息同一套 part 形状），所以子任务能在面板里
+   * 折叠进派活卡 `delegation.parts`（与主消息同一套 part 形状），所以子智能体能在面板里
    * 一整段铺开、跟主任务长得一模一样。从前只转正文与工具名（怕变成二级卡片树），
    * 结果是「派活卡里除了一段结论什么都没有」—— 过程不留在本地，事后也没得查。
    */
   | { type: 'subagent-event'; toolCallId: string; event: DelegationStreamEvent }
   /**
-   * 子任务**结束**：带上终态，用来区分「正常给结论」和「跑完但没吐字」。
+   * 子智能体**结束**：带上终态，用来区分「正常给结论」和「跑完但没吐字」。
    *
    * 没有这一帧时只能靠父侧 `tool-result` 的文案猜（`RESULT_TEXT_EMPTY` 那句话就是给
    * 模型看的，不该被界面反解析）—— 状态由派活方自己报最准。
@@ -2511,7 +2511,7 @@ export interface SshTunnelInput {
 }
 
 // ---------------------------------------------------------------------------
-// 子任务（subagent）偏好
+// 子智能体（subagent）偏好
 // ---------------------------------------------------------------------------
 
 /**
@@ -2585,7 +2585,7 @@ export interface SubagentDefinition {
 }
 
 /**
- * 子任务步数上限的可设范围。
+ * 子智能体步数上限的可设范围。
  *
  * 下限 1 是「至少能查一次」；上限 128 是防手滑：步数直接换算成 provider 调用次数，
  * 填 1000 就是在设置里埋一个烧钱的开关。默认值（80）必须落在范围内，
@@ -2608,7 +2608,7 @@ export interface SubagentModelRef {
 }
 
 /**
- * 子任务偏好：**默认关闭**。
+ * 子智能体偏好：**默认关闭**。
  *
  * 为什么默认关：这改变的是**模型的行为**（父 agent 会多几个 `agent-*` 工具，
  * 并学会把活派出去），不是修 bug、不是补能力。默认打开等于我们替用户决定他
@@ -2617,7 +2617,7 @@ export interface SubagentModelRef {
  * 与 `SkillSettings` 同款定位：技能内容在磁盘上，这里只记用户选了什么。
  */
 export interface SubagentSettings {
-  /** 启用的子任务 id（内置 ∪ 自定义）；空 = 一个都不派（缺省） */
+  /** 启用的子智能体 id（内置 ∪ 自定义）；空 = 一个都不派（缺省） */
   enabled: SubagentId[]
   /** 用户自建的子智能体（内置三个不在这里） */
   definitions?: SubagentDefinition[]
@@ -2633,10 +2633,10 @@ export interface SubagentSettings {
    */
   overrides?: Partial<Record<SubagentId, SubagentDefinition>>
   /**
-   * 子任务专用模型（可选）：某个模型配置下的某个模型。
+   * 子智能体专用模型（可选）：某个模型配置下的某个模型。
    *
    * `null` / 缺省 = 沿用父会话模型。两个字段必须同时存在才生效；配置被删 / 模型被移除时
-   * 服务端**退回父模型**并记一条日志（不因为子任务的偏好不可用而拖垮整轮）。
+   * 服务端**退回父模型**并记一条日志（不因为子智能体的偏好不可用而拖垮整轮）。
    * 某个子智能体在 `models[id]` / 定义里另有模型时以它为准，这里的值只作兜底。
    */
   modelConfigId?: string | null
@@ -2654,7 +2654,7 @@ export interface SubagentSettings {
    */
   models?: Partial<Record<SubagentId, SubagentModelRef>>
   /**
-   * 每个子任务自己的步数上限（搜索 / 读文件 / 每次工具调用各算一步）。
+   * 每个子智能体自己的步数上限（搜索 / 读文件 / 每次工具调用各算一步）。
    *
    * 缺省 = 内置用 `SUBAGENT_META[id].defaultMaxSteps`、自定义用定义里的值。
    */
@@ -2702,7 +2702,7 @@ export const SUBAGENT_META: Record<
     name: '读图',
     // 设置页与派活卡都会显示这句：把「需要视觉模型」和「不必自己开图片输入」讲清楚
     hint: '只读：把图片交给视觉模型，换回图中信息。需要能读图的模型。',
-    // 读图子任务**没有任何工具**（图片是首条消息里的 ImagePart，不是靠工具取的），
+    // 读图子智能体**没有任何工具**（图片是首条消息里的 ImagePart，不是靠工具取的），
     // 正常一次就答完；留 4 步只是给个别模型的自我修正余量，不设 1 是怕它第一步只写了
     // 半句就交出话轮。步数在这里仍然有意义：`stopWhen` 是硬闸。
     defaultMaxSteps: 4
@@ -2824,7 +2824,7 @@ function normalizeBuiltinOverrides(
         : undefined
     const rawTools = Array.isArray(item.tools) ? item.tools : []
     const picked = new Set(rawTools.filter((t): t is string => typeof t === 'string'))
-    // 按白名单顺序输出；**空数组合法**（内置的读图子任务就是零工具）
+    // 按白名单顺序输出；**空数组合法**（内置的读图子智能体就是零工具）
     const tools = SUBAGENT_TOOL_KEYS.filter((key) => picked.has(key))
     out[id] = {
       id,

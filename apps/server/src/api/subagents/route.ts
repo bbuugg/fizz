@@ -1,5 +1,5 @@
 /**
- * 子任务（subagent）路由：用户启停设置 + 内置覆盖 + 子任务模型。**默认全关**
+ * 子智能体（subagent）路由：用户启停设置 + 内置覆盖 + 子智能体模型。**默认全关**
  * （见 contracts 的 SubagentSettings）。
  *
  * 与 skills 路由的关系：技能内容是磁盘上的 SKILL.md，这里只是「用户选了哪几个」——
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     overrides?: Partial<Record<SubagentId, SubagentDefinition>>
     modelConfigId?: string | null
     modelId?: string | null
-    /** 每个子智能体自己的模型：**整份替换**（缺 id = 该子任务回到兜底模型） */
+    /** 每个子智能体自己的模型：**整份替换**（缺 id = 该子智能体回到兜底模型） */
     models?: Partial<Record<SubagentId, SubagentModelRef>>
     maxSteps?: Partial<Record<SubagentId, number>>
   }>(request)

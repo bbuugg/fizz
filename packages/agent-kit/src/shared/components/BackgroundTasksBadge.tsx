@@ -46,6 +46,13 @@
  *
  * 一条任务都没有就回 `null`（与隔壁的 SFTP 传输徽标 `TransferBadge` 同一个原则）：徽标是
  * 「有事才出现」的东西，常驻一个空壳只会挤占底栏。
+ *
+ * ## 弹层是液态玻璃 + 边缘流光
+ *
+ * 与状态栏另外两颗（系统监控 / SFTP 传输）同一套：实色底、淡描边、景深投影来自
+ * `useGlassPanel` 的 `GLASS_PANEL_CLASS`，边缘那一圈跟随指针的流光由 `glass.edge`
+ * （`LiquidGlassPanel`）铺。**滚动必须留在内层清单**：流光层是 `absolute inset-0`，
+ * 放进滚动容器里就会跟着名单一起滚走。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -71,6 +78,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
+import { useGlassPanel } from '@fizz/ui/liquid-glass'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
 /** 有任务在跑时的轮询间隔（要跟手：用户点了取消 / 转后台，2s 内要看到反应） */
@@ -230,6 +238,9 @@ export function BackgroundTasksBadge({
   contentClassName?: string
 }) {
   const api = app.api
+  // 弹层的液态玻璃外壳与边缘流光（指针追踪）由 Hook 统一给，与状态栏另外两颗徽标
+  //（系统监控 / SFTP 传输）同一份
+  const glass = useGlassPanel()
   const [tasks, setTasks] = useState<BackgroundTaskView[]>([])
   const [open, setOpen] = useState(false)
   /** 当前展开日志的任务 id（一次只开一个：两张日志面板并排没人读得下去） */
@@ -378,7 +389,11 @@ export function BackgroundTasksBadge({
         side={side}
         align="end"
         collisionPadding={8}
-        className={cn('w-[23rem] p-0', contentClassName)}
+        // 与状态栏的监控 / SFTP 传输弹层同一套液态玻璃外观：实色底 + 描边 + 景深来自
+        // `GLASS_PANEL_CLASS`，跟随指针的边缘流光由 `LiquidGlassPanel` 铺。
+        // 滚动下放到内层清单，保证流光钉在面板边缘、不随内容滚走。
+        className={cn('w-[23rem] gap-0 overflow-hidden rounded-xl p-0 ring-0', glass.className, contentClassName)}
+        {...glass.handlers}
         /*
         打开时**不抢焦点**：这张清单是「看一眼」的信息位，抢焦点会把焦点从聊天输入框 /
         编辑器里拽走，用户点开瞄一眼再点回去，光标就没了。Esc 关闭不受影响
@@ -386,6 +401,7 @@ export function BackgroundTasksBadge({
       */
         initialFocus={false}
       >
+        {glass.edge}
         <div className="flex items-center gap-2 px-3 py-1.5">
           <span className="min-w-0 flex-1 truncate text-xs font-medium">
             {running > 0 ? `后台任务 · ${running} 项运行中` : '后台任务'}
@@ -398,7 +414,7 @@ export function BackgroundTasksBadge({
           )}
         </div>
 
-        <div className={cn('overflow-y-auto overscroll-contain', tasks.length > 5 && 'max-h-80')}>
+        <div className={cn('min-h-0 overflow-y-auto overscroll-contain', tasks.length > 5 && 'max-h-80')}>
           {tasks.map((task) => {
             const expanded = expandedId === task.id
             // 详情可能还是上一条的（切换那一瞬），对不上就当「加载中」

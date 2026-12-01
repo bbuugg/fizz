@@ -196,7 +196,14 @@ export interface StateSocket {
 export interface AgentCapabilities {
   /** 有原生标题栏（desktop 的 main 进程画）；false 时 web 自己画 `WebTitleBar` */
   nativeTitleBar: boolean
-  /** 有语音输入服务（web 端 server 提供 STT）；desktop 宿主没有 */
+  /**
+   * 这个宿主有没有**语音输入入口**。
+   *
+   * 有入口不等于「有云识别」：桌面端走的是「渲染端采 PCM → 本机 server 跑本地模型」
+   * （见 `@fizz/contracts` 的 `speech.ts`），浏览器端可以走 Web Speech API。
+   * 具体走哪条由 `useVoiceCapture` 按 `localServer` 与运行时状态决定，
+   * **别拿这个位去判断平台**。
+   */
   voice: boolean
   /** 后端就跑在本机进程内：日志能「打开目录」、服务端显示名是「本机」、截图能直读 */
   localServer: boolean
@@ -402,6 +409,14 @@ export interface AgentHost {
    * desktop 走 IPC 桥打服务端的同一条路径。
    */
   openApiClientSocket?(connId: string): WorkbenchSocket
+  /**
+   * 打开一条**语音转写** WS（`/api/speech/stream`，协议见 `@fizz/contracts` 的 speech.ts）。
+   *
+   * 上行有两个方向：文本帧（`start` / `stop` / `ping`）与**二进制 PCM 帧**；
+   * 下行只有文本帧。desktop 必须实现它 —— 渲染端不碰网络，`file://` 下也拼不出地址；
+   * 不实现（web）= 浏览器兜底打同源 WS。
+   */
+  openSpeechSocket?(): WorkbenchSocket
   /**
    * 用系统默认浏览器打开链接（快捷功能 `link`）。
    * 不实现（web）= 浏览器自己开新标签页（`window.open`）。

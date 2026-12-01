@@ -70,7 +70,7 @@ const updateSchema = z.object({
 })
 type SubagentPatch = Omit<z.infer<typeof updateSchema>, 'id'>
 
-const NOTE = '已保存到「设置 → 子智能体」。启用后，工作区内置 Agent 会在后续轮次按需派活；配置不会让当前助手获得派活工具，也不会中止已经运行的子任务。'
+const NOTE = '已保存到「设置 → 子智能体」。启用后，工作区内置 Agent 会在后续轮次按需派活；配置不会让当前助手获得派活工具，也不会中止已经运行的子智能体。'
 
 function findDefinition(deps: SubagentToolsDeps, settings: SubagentSettings, id: string) {
   return deps.subagents.builtins(settings).find((item) => item.id === id)
@@ -163,7 +163,7 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
   return {
     list_subagents: tool({
       description: tr(
-        '列出内置和自定义子智能体的完整配置、id、启用状态、工具、步数和模型来源。改删前先查 id；这不是正在运行的子任务清单。',
+        '列出内置和自定义子智能体的完整配置、id、启用状态、工具、步数和模型来源。改删前先查 id；这不是正在运行的子智能体清单。',
         'List built-in and custom subagent configurations, ids, enabled states, tools, step limits and model sources. Look up ids before editing or deleting. This is not the running-task list.'
       ),
       inputSchema: z.object({}),
@@ -227,7 +227,7 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
     }),
     update_subagent: tool({
       description: tr(
-        '修改或启停内置 / 自定义子智能体。只传要改的字段，其余保持原样；tools 整份替换、[] 清空，instructions="" 清除自定义指令（内置项恢复默认指令），model=null 清除专用模型，maxSteps=null 恢复默认。先用 list_subagents 获取 id，模型 id 用 list_model_configs 查询。写操作遵循当前权限档，不影响已运行子任务。',
+        '修改或启停内置 / 自定义子智能体。只传要改的字段，其余保持原样；tools 整份替换、[] 清空，instructions="" 清除自定义指令（内置项恢复默认指令），model=null 清除专用模型，maxSteps=null 恢复默认。先用 list_subagents 获取 id，模型 id 用 list_model_configs 查询。写操作遵循当前权限档，不影响已运行子智能体。',
         'Edit or enable/disable a built-in or custom subagent. Omitted fields are preserved. tools replaces the allowlist ([] clears it); instructions="" clears custom instructions (built-ins restore defaults), model=null clears the dedicated model, maxSteps=null restores the default. Get ids from list_subagents and model ids from list_model_configs. Writes follow current permissions and do not affect running tasks.'
       ),
       inputSchema: updateSchema,
@@ -257,7 +257,7 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
     }),
     delete_subagent: tool({
       description: tr(
-        '删除一个自定义子智能体及其启用状态、专用模型和步数设置，不影响其他子智能体或已运行子任务。内置项不能删除，请用 update_subagent 的 enabled=false 停用。写操作遵循当前权限档。',
+        '删除一个自定义子智能体及其启用状态、专用模型和步数设置，不影响其他子智能体或已运行子智能体。内置项不能删除，请用 update_subagent 的 enabled=false 停用。写操作遵循当前权限档。',
         'Delete a custom subagent and its enabled state, dedicated model and step settings, preserving other subagents and running tasks. Built-ins cannot be deleted; disable them with update_subagent enabled=false. Writes follow the current permission mode.'
       ),
       inputSchema: z.object({ id: z.string().trim().min(1) }),

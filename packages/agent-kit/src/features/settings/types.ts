@@ -14,6 +14,7 @@ export type SettingsTabId =
   | 'general'
   | 'appearance'
   | 'shortcuts'
+  | 'voice'
   | 'terminal'
   | 'history'
   | 'container'

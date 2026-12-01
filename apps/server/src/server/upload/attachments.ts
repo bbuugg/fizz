@@ -31,7 +31,7 @@ export function createAttachmentResolver(): (file: UploadFileRef) => Promise<Res
   }
 }
 
-/** 读图子任务也只读取内置附件，不下载第三方地址。 */
+/** 读图子智能体也只读取内置附件，不下载第三方地址。 */
 export async function readAttachmentBytes(
   url: string
 ): Promise<{ mediaType: string; bytes: Uint8Array } | null> {
