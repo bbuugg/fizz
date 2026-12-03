@@ -81,7 +81,6 @@ import { ViewHeader } from '@fizz/agent-kit/shared/components/view-header'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { WorkspaceQuickActions } from '@fizz/agent-kit/features/projects/WorkspaceQuickActions'
 import {
-  DRAFT_PANEL_SCOPE,
   isTerminalTabKey,
   orderTabs,
   terminalTabKey
@@ -148,7 +147,7 @@ export function ConversationTab({
   } = ctx
 
   /** 只看这一个会话的数据（不挂副作用，见文件头） */
-  const app = useAgentAppView(conversationId)
+  const app = useAgentAppView(conversationId, tabKey)
 
   /**
    * 接上**别的端**（远程 web / 另一个窗口）在这个会话上发起的一轮。
@@ -800,7 +799,7 @@ export function ConversationTab({
       {/* 内容区：左边对话、右边多标签面板 */}
       <div ref={contentRef} className="relative flex min-h-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <ChatPanel app={app} panelKey={key} draftKey={conversationId ?? DRAFT_PANEL_SCOPE} />
+          <ChatPanel app={app} panelKey={key} draftKey={app.chatDraftScope} />
         </div>
         <SidePanel
           open={sideTab !== null && tabs.length > 0}
@@ -814,8 +813,8 @@ export function ConversationTab({
           onReorder={(fromKey, targetKey, at) => reorderSideTabOf(key, fromKey, targetKey, at)}
           containerWidth={contentWidth}
           // 宽度是**按会话**持久化的偏好（跨刷新要留着），所以作用域是会话 id；
-          // 草稿没有会话，记在常量作用域下（见 lib/panel-session.ts）
-          scope={conversationId ?? DRAFT_PANEL_SCOPE}
+           // 草稿按各自的存档地址隔离，不共用宽度。
+           scope={app.chatDraftScope}
         />
       </div>
     </div>

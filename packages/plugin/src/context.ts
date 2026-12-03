@@ -29,6 +29,7 @@ import { RpcService } from './services/rpc'
 import { ModelsService } from './services/models'
 import { WorkspaceService } from './services/workspace'
 import { ConversationService } from './services/conversation'
+import { LocaleService } from './services/locale'
 import { HooksService } from './hooks'
 import type { Dispose, Listener, Plugin, PluginFunction, PluginObject } from './types'
 
@@ -235,6 +236,20 @@ export class Context {
   }
 
   /**
+   * 界面语言（`ctx.locale`）：见 `LocaleService`。
+   *
+   * 只有**回合 context** 提供（宿主建 turn context 时 set），设置页 inspect 与长驻 context
+   * 都没有 —— 想用它生成提示词文案的插件请写 `ctx.inject(['locale'], …)`。
+   */
+  get locale(): LocaleService {
+    const s = this.get<LocaleService>('locale')
+    if (!s) {
+      throw new Error('locale 服务未提供：这个 context 不知道界面语言（请用 inject: ["locale"] 声明依赖）')
+    }
+    return s
+  }
+
+  /**
    * 会话证据源（`ctx.conversation`）：只有**正在跑的一轮对话**才提供。
    *
    * 给的是当前会话可回溯的原始证据（压缩前的历史 + 本轮已发生的工具过程），只读、
@@ -417,6 +432,32 @@ export class Context {
       return chain[index](...args, next) as T
     }
     return next()
+  }
+
+  /**
+   * 异步版 waterfall：逐个 `await` 监听器，`next()` 返回 Promise。
+   *
+   * 给「结果要现读文件 / 查状态才能改写」的钩子用（如 `tool:result` 追加子目录规则）。
+   * 语义与同步版**逐条一致**（同一套冒泡顺序、同一个 `next` 不传递 override 的约定），
+   * 只是把「返回值」换成「await 到的值」—— 同步监听器照常可用，不需要改写成 async。
+   */
+  async waterfallAsync<T>(
+    name: string,
+    args: unknown[],
+    fallback: (...a: unknown[]) => unknown
+  ): Promise<T> {
+    const chain: Listener[] = []
+    for (let c: Context | null = this; c; c = c.parent) {
+      const set = c._listeners.get(name)
+      if (set) chain.push(...set)
+    }
+    let index = -1
+    const next = async (...override: unknown[]): Promise<unknown> => {
+      index += 1
+      if (index >= chain.length) return fallback(...(override.length ? override : args))
+      return await chain[index](...args, next)
+    }
+    return (await next()) as T
   }
 
   /** 收集型：第一个返回非 undefined 的监听器结果胜出 */

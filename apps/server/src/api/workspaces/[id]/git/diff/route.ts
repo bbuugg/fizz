@@ -17,6 +17,13 @@ import { git, type GitDiffResult, type GitExec } from '@fizz/git'
 const MAX_DIFF_CHARS = 400_000
 const MAX_UNTRACKED_BYTES = 1024 * 1024
 
+/**
+ * 上下文行数：`git diff` 默认 `-U3`，面板里那句「N 行未修改」就永远没有东西可展开。
+ * 给到 20 行，前端默认只露首尾各 3 行（`DIFF_CONTEXT_KEEP`），点「展开」才铺满；
+ * 体积上限仍由 `MAX_DIFF_CHARS` 兜底。
+ */
+const DIFF_CONTEXT_LINES = 20
+
 function invalidRelPath(p: string): string | null {
   if (!p) return '路径不能为空'
   if (p.startsWith('-')) return `非法路径：${p}`
@@ -73,7 +80,13 @@ export async function GET(
   if (bad) return jsonError(400, bad)
   const staged = url.searchParams.get('staged') === '1'
 
-  const args = ['diff', '--no-color', '--no-ext-diff', '--no-textconv']
+  const args = [
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    `-U${DIFF_CONTEXT_LINES}`
+  ]
   if (staged) args.push('--cached')
   args.push('--', path)
 

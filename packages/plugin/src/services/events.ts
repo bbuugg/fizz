@@ -45,6 +45,15 @@ export class EventsService extends Service {
     return this.ctx.waterfall(name, args, fallback)
   }
 
+  /** 异步版 waterfall（逐个 await 监听器，`next()` 返回 Promise）：给需要现读内容的钩子用 */
+  async waterfallAsync<T>(
+    name: string,
+    args: unknown[],
+    fallback: (...a: unknown[]) => unknown
+  ): Promise<T> {
+    return this.ctx.waterfallAsync<T>(name, args, fallback)
+  }
+
   /** 收集型：返回第一个「非 undefined」的监听器结果 */
   bail<T>(name: string, ...args: unknown[]): T | undefined {
     return this.ctx.bail<T>(name, ...args)

@@ -17,7 +17,7 @@
  * ⚠️ 明文模型 `apiKey` 只经这条 `127.0.0.1` 回环请求进容器、只活在容器进程的内存里：
  * 不写进容器环境变量、不落容器磁盘、不进镜像（容器内不持久化任何密钥）。
  */
-import { buildAgentSystemPrompt, readProjectDoc, type RunAgentResult } from '@fizz/agent'
+import { buildAgentSystemPrompt, type RunAgentResult } from '@fizz/agent'
 import { CONTAINER_ENV_IMAGES, CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
 import type {
   AgentChatMessage,
@@ -34,6 +34,7 @@ import { createConfirmGate, DEFAULT_CONFIRM_TIMEOUT_MS } from '../confirm-gate'
 import { createFollowupGate } from '../followup-gate'
 import { createRun, emit, finishRun, type ChatRun } from '../chat-run'
 import { errorPart, excerptOf, foldEventIntoParts } from '../agent-parts'
+import { scheduleConversationTitle } from '../conversation-title'
 import {
   beginTurnUserMessage,
   drainSteerInbox,
@@ -49,6 +50,7 @@ import { resolveContainerSubagents, type ContainerSubagentOptions } from './suba
 import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
 import { discoverServerPlugins } from '../plugin-roots'
+import { renderContextInjectionPrompt } from './prompt'
 
 /** 工作区在容器里的挂载点（`docker run -v <项目目录>:/workspace`，不作环境变量传递） */
 const CONTAINER_WORKSPACE_PATH = '/workspace'
@@ -308,7 +310,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
    * 错误（没选模型 / 容器起不来 / 版本不匹配）都落成**这一轮那条助手消息**，
    * 用户消息在它上面 —— 顺序反了的话界面上会出现「助手的报错跑在用户提问前面」。
    */
-  const { userMessage, conversationTitle } = beginTurnUserMessage(input, conversation)
+  const { userMessage, title: autoTitle, conversationTitle } = beginTurnUserMessage(input, conversation)
   const rejectTurn = (status: 400 | 404 | 500, message: string): StartTurnResult => {
     persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
     return { ok: false, status, message }
@@ -343,6 +345,18 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     modelConfig = domain.resolveModelConfig(requestedConfigId, requestedModelId)
   } catch (err) {
     return rejectTurn(400, describeError(err).message)
+  }
+
+  // 首轮自动标题：与本地一轮同一份口径（截断文本已落盘，这里后台润色；失败只记日志）
+  // 用哪档模型只认设置里的「标题生成模型」，没选就不发请求
+  const inputText = input.text?.trim()
+  if (autoTitle) {
+    scheduleConversationTitle({
+      conversationId: conversation.id,
+      placeholder: autoTitle,
+      ...(inputText ? { userText: inputText } : {}),
+      fileNames: (input.files ?? []).map((file) => file.name)
+    })
   }
 
   // 与普通内置 Agent 同口径：下传已启用清单、定义与完整模型配置；模型偏好失效时降级，
@@ -587,9 +601,21 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       // 提示词由**宿主**组装（服务端只有这一份口径）：容器里跑的就是它，不再另拼一份。
       // 容器内工具白名单里刻意没有 browser_*，提示词也就不提（浏览器段落由挂工具的
       // coding profile 追加，标准工作区提示词里没有这一段）。
-      const projectDoc = await readProjectDoc(workspace.path)
+      //
+      // 插件发现放在这里：同一份结果既决定「工具意图」要不要带进容器，也用来现挂
+      // 内置插件「上下文注入」（容器里没有插件加载器，见 `./prompt.ts`）。
+      const descriptors = await discoverServerPlugins({
+        workspaceId: workspace.id,
+        workspacePath: workspace.path
+      })
       if (stopped()) return settleTurn('aborted')
-      const systemPrompt = buildAgentSystemPrompt(
+      const pluginPrompt = await renderContextInjectionPrompt({
+        descriptors,
+        workspacePath: workspace.path,
+        workspaceName: workspace.name
+      })
+      if (stopped()) return settleTurn('aborted')
+      const basePrompt = buildAgentSystemPrompt(
         CONTAINER_WORKSPACE_PATH,
         workspace.name,
         skills.map((skill) => ({
@@ -599,7 +625,6 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           dir: skill.path.slice(0, skill.path.lastIndexOf('/')),
           file: skill.path
         })),
-        projectDoc,
         // 容器内预览端口：**只有这里能把「该监听哪个端口、该绑哪个地址」告诉容器里的模型**
         // （宿主端口是动态分配的、进不了容器）。不传的话模型只会自己挑一个顺眼的端口，
         // 用户填的预览端口就废了、页面空白且不报错 —— 见 `buildPreviewPortSection`。
@@ -611,6 +636,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         // 好心写一个，反而把镜像的自动启动顶掉（bootstrap 里两者互斥）
         CONTAINER_ENV_IMAGES.find((image) => image.id === workspace.container?.image)?.autoStart
       )
+      const systemPrompt = pluginPrompt ? `${basePrompt}\n\n${pluginPrompt}` : basePrompt
 
       // 容器确定在跑：从现在起「停止」要主动打容器的 abort 端点
       abortContainer = () => void abortContainerRun(ready.port, requestId)
@@ -619,10 +645,9 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
        * 工具意图插件是否启用（设置 →「插件」）。容器里没有插件加载器，所以由宿主把结论
        * 带过去（`/runs` 的 `toolIntent`），内联的那份插件据此决定挂不挂。
        */
-      const toolIntentEnabled = (await discoverServerPlugins({
-        workspaceId: workspace.id,
-        workspacePath: workspace.path
-      })).some((plugin) => plugin.id === 'tool-intent' && plugin.enabled)
+      const toolIntentEnabled = descriptors.some(
+        (plugin) => plugin.id === 'tool-intent' && plugin.enabled
+      )
 
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))

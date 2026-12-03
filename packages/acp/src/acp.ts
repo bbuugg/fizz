@@ -96,6 +96,9 @@ export function buildPromptBlocks(
       data: Buffer.from(file.data).toString("base64"),
     });
   }
+  // 引用（行内链接 `./fizz-quote?…` / 旧版指针行）只服务渲染端：外部 agent 不认识这套协议，
+  // 原样发过去即可 —— 引用原文就在链接的 label 里。归一化（`> 原文` + `批注：…`）在
+  // `@fizz/agent` 那一层做，ACP 不能反向依赖它（见 scripts/check-boundaries.mjs）。
   if (text.trim()) blocks.push({ type: "text", text });
   return blocks;
 }

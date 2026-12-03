@@ -19,6 +19,7 @@ import { AppRoutes } from '@/app/app-routes'
 import { AppProvider } from '@/app/app-provider'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getAgentHost } from '@fizz/agent-client/host'
+import { FeaturePanelProvider } from '@fizz/agent-kit/features/panel-contributions'
 
 export function App() {
   return (
@@ -56,9 +57,11 @@ function AppGate() {
           onDismissError={app.clearError}
         />
       ) : (
-        <AppShell>
-          <AppRoutes />
-        </AppShell>
+        <FeaturePanelProvider platform="mobile">
+          <AppShell>
+            <AppRoutes />
+          </AppShell>
+        </FeaturePanelProvider>
       )}
     </>
   )

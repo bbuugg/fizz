@@ -75,9 +75,9 @@ import {
   withModelApiStyle,
   type AgentStopReason
 } from '@fizz/contracts/types'
-import { extractNestedDocPaths, readNestedProjectDocs, type ProjectDoc } from './project-doc'
 import type { SandboxMode, WorkspaceBackend } from '@fizz/contracts/workspace'
-import { ConversationService } from '@fizz/plugin'
+import { getLanguage } from '@fizz/i18n'
+import { ConversationService, LocaleService } from '@fizz/plugin'
 import type {
   Context,
   ConversationEvidence,
@@ -124,12 +124,6 @@ export interface RunAgentOptions {
   history: AgentChatMessage[]
   model: AiModelConfig
   skills: SkillInfo[]
-  /**
-   * 规则文档（全局 `~/.config/fizz/AGENTS.md` + 工作区根 `AGENTS.md`）：由调用方用
-   * `readProjectDoc` 读好传进来（server 端在 chat 路由里读，与技能扫描同一处）。
-   * 不传 / null = 一份都没有，系统提示词里就不出现这一段。
-   */
-  projectDoc?: ProjectDoc | null
   permissionMode?: AiPermissionMode
   /**
    * 内置 Agent 的思考强度（AI SDK 顶层 `reasoning`）。缺省 = 不传，跟随模型默认；
@@ -594,7 +588,6 @@ export interface AgentAssemblyDeps {
   /** 工作区后端（见 RunAgentOptions.workspaceBackend）；不传 = 本地 */
   workspaceBackend?: WorkspaceBackend
   skills?: SkillInfo[]
-  projectDoc?: ProjectDoc | null
   permissionMode?: AiPermissionMode
   /**
    * 运行中实时读取权限档（优先于 `permissionMode`）。工具集一轮建一次，静态档会把权限
@@ -628,11 +621,6 @@ export interface AgentAssemblyDeps {
    * 只有 `runAgent` 拿得到（`liveEvidence` 就在它手里），所以装配函数不必填它。
    */
   evidence?: () => readonly ConversationEvidence[]
-  /**
-   * 子目录规则的按需加载钩子（见 `AgentToolOptions.nestedDocs`）。`runAgent` 用
-   * `readNestedProjectDocs` + 历史里的 marker 建好传进来；不传 = 不加载。
-   */
-  nestedDocs?: (absPath: string, isDirectory: boolean) => Promise<string | null>
   /**
    * 本轮的**工具步数预算**（`runAgent` 的 `opts.maxSteps`）。给了就在系统提示词末尾追加
    * 一段「这轮有 N 步」的约定（见 `stepBudgetHint`）。
@@ -716,8 +704,7 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
           : {}),
         // 后台执行通道：不传就没有 runInBackground（工具会如实回绝）
         ...(deps.onBackgroundCommand ? { onBackgroundCommand: deps.onBackgroundCommand } : {}),
-        skills: deps.skills ?? [],
-        ...(deps.nestedDocs ? { nestedDocs: deps.nestedDocs } : {})
+        skills: deps.skills ?? []
       })
     },
     // 调用方注入的工具（transport 相关，如 ask）
@@ -731,13 +718,12 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
   ]
 
   // 未绑定目录（path 为空）的会话：不用工作区版提示词，只告诉模型「只能对话」
+  //
+  // 项目规则（AGENTS.md）**不在这里拼**：注入归内置插件（`plugins/context-injection`，它自己
+  // 读盘、自己决定要不要注），所以用户可以关。容器项目由
+  // `container-projects/prompt.ts` 现挂同一个插件、把渲染结果带给容器。
   const base = deps.workspace.path
-    ? buildAgentSystemPrompt(
-        deps.workspace.path,
-        deps.workspace.name,
-        deps.skills ?? [],
-        deps.projectDoc ?? null
-      )
+    ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [])
     : '你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。'
   // 「这轮有多少步」的约定：调用方没给预算就不追加 —— 说了也没有闸
   const budgetHint =
@@ -781,9 +767,16 @@ async function mountAssembly(
     if (deps.workspace.path) {
       ctx.set(
         'workspace',
-        new WorkspaceService(ctx, { path: deps.workspace.path, name: deps.workspace.name })
+        new WorkspaceService(ctx, {
+          path: deps.workspace.path,
+          name: deps.workspace.name,
+          ...(deps.workspace.remote ? { remote: true } : {})
+        })
       )
     }
+    // 界面语言：插件生成的提示词段落（项目规则说明等）要跟界面走。插件不能 import
+    // `@fizz/i18n`（jiti 现场跑源码，打包后解析不到），所以由宿主交过来，见 LocaleService。
+    ctx.set('locale', new LocaleService(ctx, getLanguage() === 'en' ? 'en' : 'zh'))
     // 会话证据源：压缩后「找回原文」的那两个工具（plugins/conversation-history）靠它。
     // 只有引擎拿得到（历史快照 + 本轮 liveEvidence），所以在这里挂成服务。
     if (deps.evidence) ctx.set('conversation', new ConversationService(ctx, deps.evidence))
@@ -816,8 +809,10 @@ async function mountAssembly(
 
     // 提示词也走注册表：装配产出的正文是唯一一段内置内容，插件可再追加（priority 更大的排在后面）
     ctx.prompt.section('builtin', assembly.instructions, { priority: 0 })
-    // 渲染完再过一遍钩子：插件可以整段改写最终正文（没插件时 hookValue 原样返回）
-    const instructions = hooks.waterfall(HOOKS.promptRender, [ctx.prompt.render()], hookValue) as string
+    // 渲染完再过一遍钩子：插件可以整段改写最终正文（没插件时 hookValue 原样返回）。
+    // `render()` 是异步的：插件可以用函数段在渲染时现读内容（见 `PromptService.section`）。
+    const rendered = await ctx.prompt.render()
+    const instructions = hooks.waterfall(HOOKS.promptRender, [rendered], hookValue) as string
     return { instructions, tools, hooks, ctx }
   } catch (err) {
     /**
@@ -1226,14 +1221,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 静态部分（系统提示词 + 工具集）整轮只建一次：它们同时是**上下文估算**的输入
    * （见 `estimateBaseTokens`），重建不会变，但每次尝试重算会白跑一遍 schema 序列化。
    */
-  // 子目录规则：从历史里恢复已注入过的 marker，同一份只进一次上下文。
-  // 远端工作区首期不注入 AGENTS.md（文件在远端主机，本地读不到），由服务端不传 projectDoc 配合。
-  const loadedNestedDocs = extractNestedDocPaths(opts.history)
-  const nestedDocs =
-    workspace.path && !workspace.remote
-      ? (absPath: string, isDirectory: boolean) =>
-          readNestedProjectDocs(workspace.path, absPath, loadedNestedDocs, isDirectory)
-      : null
+  // 根文档（AGENTS.md）与子目录规则都由内置插件处理：前者走 `prompt.section` 的函数段，
+  // 后者挂在 `tool:result` 上（见 `plugins/context-injection`）。运行时这里只提供坐标与证据。
   /**
    * 装配输入：运行时把 scope / 权限通道 / 事件出口 / 行为开关汇总成这一份，
    * 再交给调用方的 `assemble`（或标准装配）。装配函数是**纯函数**，不碰 context。
@@ -1242,7 +1231,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     workspace,
     ...(opts.workspaceBackend ? { workspaceBackend: opts.workspaceBackend } : {}),
     skills: opts.skills,
-    projectDoc: opts.projectDoc ?? null,
     ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
     ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
@@ -1266,7 +1254,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     ...(opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {}),
     // 证据源只给插件用（`ctx.conversation`）：摊平留给宿主做，插件拿到的就是可按 id 找回的条目。
     evidence: () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence]),
-    ...(nestedDocs ? { nestedDocs } : {}),
     // 预算只报**总量**：续跑时本次尝试的剩余会变，那部分由边界提醒现算（见 onStepBoundary）
     maxSteps: opts.maxSteps ?? MAX_STEPS
   }

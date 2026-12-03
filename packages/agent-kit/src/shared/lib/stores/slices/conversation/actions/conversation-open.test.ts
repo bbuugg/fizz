@@ -26,7 +26,7 @@
  * ## 3. 切回仍打开的新对话标签，不能重新初始化它的模型 / MCP / ACP 草稿。
  * 标签导航（keepScroll）只切焦点，显式新建才初始化草稿。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
 import type { ConvSlice } from '../types'
 
@@ -185,7 +185,7 @@ describe('openConversation：什么时候复位消息区的滚动位置', () => 
   })
 })
 
-describe('openConversation：切回草稿标签', () => {
+describe('openConversation：切回新对话内容标签', () => {
   it('保留这个新对话标签已选好的模型、MCP、思考强度与 ACP 档位', () => {
     const { state, slice } = makeStore(makeApi())
     const settings = {
@@ -227,5 +227,145 @@ describe('openConversation：切回草稿标签', () => {
       reasoningEffort: null
     })
     expect(state.draftAcp).toBeNull()
+  })
+})
+
+/**
+ * 防回归：**刷新后直接落在草稿页**时也要预选上次的模型。
+ *
+ * 这条路径以前一个人都没管：`openConversation(null)` 是唯一铺设草稿的地方，而它只在
+ * 「新对话」入口被显式调用（关光标签 + 刷新、工作区里没有会话、首次启动都不调）。
+ * 结果 localStorage 里明明记着上次的模型，新对话页的 pill 却显示「选择模型」——
+ * 用户每次开新会话都得重选一遍（用户报的）。
+ */
+describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
+  const LAST_KEY = 'fizz.web.lastTarget'
+  const MODELS = [{ id: 'cfg-1', name: 'cfg', models: [{ id: 'model-a' }] }]
+
+  function stubLastTarget(value?: unknown): void {
+    const store = new Map<string, string>()
+    if (value !== undefined) store.set(LAST_KEY, JSON.stringify(value))
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, v: string) => void store.set(key, v),
+    })
+  }
+  const fill = (slice: Record<string, unknown>): void =>
+    (slice.fillDraftTarget as () => void)()
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('记着的内置模型还在清单里 → 补进草稿，其余草稿项原样不动', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.models = MODELS
+    state.activeConversationId = null
+    state.draftSettings = {
+      chatTarget: null,
+      mcpServerIds: ['mcp-a'],
+      browserSettings: null,
+      reasoningEffort: 'high'
+    }
+    stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
+
+    fill(slice)
+
+    expect(state.draftSettings).toEqual({
+      chatTarget: { backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' },
+      mcpServerIds: ['mcp-a'],
+      browserSettings: null,
+      reasoningEffort: 'high'
+    })
+  })
+
+  it('记的那个模型下架了 → 什么都不选（不回退到清单第一项）', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.models = [{ id: 'cfg-1', name: 'cfg', models: [{ id: 'model-b' }] }]
+    state.activeConversationId = null
+    stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
+
+    fill(slice)
+
+    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+  })
+
+  it('草稿上已经选好了 → 不覆盖用户正在挑的那份', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.models = MODELS
+    state.activeConversationId = null
+    const chosen = { backend: 'builtin', configId: 'cfg-1', modelId: 'model-b' }
+    state.draftSettings = { chatTarget: chosen, mcpServerIds: [], browserSettings: null, reasoningEffort: null }
+    stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
+
+    fill(slice)
+
+    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBe(chosen)
+  })
+
+  it('正开着会话 → 不碰草稿（那是另一张页面的现场）', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.models = MODELS
+    state.activeConversationId = CONVERSATION_ID
+    stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
+
+    fill(slice)
+
+    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+  })
+
+  it('上次用的是外部 Agent：agent 还在就预选（预选本身不起进程）', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.acpAgents = [{ id: 'agent-a', name: 'Agent A' }]
+    state.activeConversationId = null
+    stubLastTarget({ backend: 'acp', configId: 'agent-a', modelId: 'model-x' })
+
+    fill(slice)
+
+    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toEqual({
+      backend: 'acp', configId: 'agent-a', modelId: 'model-x'
+    })
+    // 探测留给档位 pill 显示时懒触发：这里不写 draftAcp
+    expect(state.draftAcp).toBeNull()
+  })
+
+  it('远端工作区不能跑 ACP → 不预选外部 Agent（下拉那一组本来就不可选）', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.acpAgents = [{ id: 'agent-a', name: 'Agent A' }]
+    state.activeConversationId = null
+    state.activeWorkspaceId = 'ws-remote'
+    state.workspaces = [{ id: 'ws-remote', path: '/home/me/proj', remote: { hostId: 'host-1' } }]
+    stubLastTarget({ backend: 'acp', configId: 'agent-a' })
+
+    fill(slice)
+
+    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+  })
+
+  it('切回一个还没铺过模型的后台草稿标签（keepScroll）：补上模型，MCP / 思考强度原样保留', () => {
+    const { state, slice } = makeStore(makeApi())
+    state.models = MODELS
+    // 正开着某条会话，草稿标签在后台（它的现场还是空的）
+    state.activeConversationId = CONVERSATION_ID
+    state.draftSettings = {
+      chatTarget: null,
+      mcpServerIds: ['mcp-a'],
+      browserSettings: null,
+      reasoningEffort: 'high'
+    }
+    stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
+
+    ;(slice.openConversation as (id: string | null, o?: { keepScroll?: boolean }) => void)(
+      null,
+      { keepScroll: true }
+    )
+
+    expect(state.activeConversationId).toBeNull()
+    expect(state.draftSettings).toEqual({
+      chatTarget: { backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' },
+      mcpServerIds: ['mcp-a'],
+      browserSettings: null,
+      reasoningEffort: 'high'
+    })
   })
 })

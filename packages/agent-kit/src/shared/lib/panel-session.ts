@@ -10,7 +10,7 @@
  * ## 现场按**标签 key** 存
  *
  * `PanelSession` 的 key 是主区域那颗标签的 key（`panel-store` 的标签身份），不是会话 id：
- * 现场属于标签，标签活着现场就在。草稿标签发出第一条消息只是换了个指向，key 不变，
+ * 现场属于标签，标签活着现场就在。新对话内容发出第一条消息只是换了个指向，key 不变，
  * 所以终端 / 文件现场原地不动。会话 id 相关的事（归属哪个工作区、面板宽度、输入草稿的
  * 存档键）另走 `conversationId`，见各函数的参数说明。
  */
@@ -310,10 +310,10 @@ export function aliveTabs(panel: PanelSession): PanelTabKey[] {
 }
 
 /**
- * 「新对话」草稿标签的**持久化作用域**（面板宽度这类按会话记、要跨刷新留住的偏好）。
+ * 「新对话」内容的**持久化作用域**（面板宽度这类按会话记、要跨刷新留住的偏好）。
  *
- * 这类偏好按**会话**存（刷新后标签 key 是新的，按标签存就全丢了），草稿没有会话，
- * 就统一记在这个常量下。它是地址、不是身份，和已删除的「草稿面板 key」不是一回事：
+ * 这类偏好按**会话**存（刷新后标签 key 是新的，按标签存就全丢了），新对话内容没有会话，
+ * 就统一记在这个常量下。它是地址、不是身份，和已删除的「新对话面板 key」不是一回事：
  * 现场本身按标签 key 存（见文件头）。
  */
 export const DRAFT_PANEL_SCOPE = 'draft'
@@ -348,8 +348,8 @@ export function retargetPanelWorkspace(
 /**
  * 面板现场该挂到哪个工作区、拿哪条目录：**会话自己的** > 现场已有的 > 当前选中的。
  *
- * `conversationId` 是这颗标签**指向**的会话（`panel-store` 的 `conversationOfTab`），
- * 草稿标签传 `null` —— 现场按标签 key 存，但归属得按会话算。
+ * `conversationId` 是这颗标签**指向**的会话（会话功能标签状态的 `conversationOfTab`），
+ * 新对话内容传 `null` —— 现场按标签 key 存，但归属得按会话算。
  *
  * ⚠️ 为什么必须有这层「事后可重算」的解析：`activeWorkspaceId` 是同步从 localStorage
  * 恢复的，而 `workspaces` 列表是异步拉回来的 —— 首帧里建出来的现场只能拿到
@@ -414,7 +414,7 @@ export function resolvePanelGitWorkspace(
  * - 先用 `resolvePanelWorkspace` 的优先级重新解析（会话自己的工作区 > 现场 > 当前选中）；
  * - 解析不到新路径时退回现场里已有的 `panelCwd`（工作区列表暂时没到也别把点击吞掉）。
  *
- * `conversationId` = 这颗标签指向的会话（草稿传 `null`），口径同 `resolvePanelWorkspace`。
+ * `conversationId` = 这颗标签指向的会话（新对话内容传 `null`），口径同 `resolvePanelWorkspace`。
  *
  * 返回 `null` = **确实没有可用的目录**（虚拟工作区 / 工作区与目录都没了）。调用方必须
  * 把 `null` 当「失败」并给出提示，绝不能静默返回 —— 那会退化成那个 5 秒超时。

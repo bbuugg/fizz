@@ -20,7 +20,6 @@ import type {
 } from '@fizz/agent-client/host'
 import {
   TERMINAL_WS_PATH,
-  apiClientWsPath,
   sshTerminalWsPath,
   type SshConnectProgress
 } from '@fizz/contracts/agent-api'
@@ -928,11 +927,6 @@ export const desktopHost: AgentHost = {
     openBridgeWorkbench(
       `/api/browser?sessionId=${encodeURIComponent(agentBrowserSessionId(conversationId))}${opts?.autostart ? '&autostart=1' : ''}`
     ),
-  /**
-   * 接口调试中继：走 IPC 桥打服务端的 `/api/api-client/ws/:connId`（与 web 端同一条路径）。
-   * 远端目标由服务端中继连接，desktop 在这里只负责把浏览端与中继的帧转过去。
-   */
-  openApiClientSocket: (connId) => openBridgeWorkbench(apiClientWsPath(connId)),
   /**
    * 语音转写：走 IPC 桥打进程内后端的 `/api/speech/stream`。
    *

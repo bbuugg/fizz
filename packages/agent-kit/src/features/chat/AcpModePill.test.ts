@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, Fragment, type ComponentProps, type PropsWithChildren, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { AcpModePill } from './AcpModePill'
+import { AcpModePill, draftAcpNeedsProbe } from './AcpModePill'
 
 const mocks = vi.hoisted(() => ({
   change: null as ((value: string) => void) | null,
@@ -167,5 +167,47 @@ describe('ACP 能力驱动模式选择', () => {
     state.activeConversationId = 'other-conv'
     state.conversations[0] = { ...state.conversations[0], id: 'other-conv' }
     expect(AcpModePill({ app: state })!.key).not.toBe(second)
+  })
+})
+
+/**
+ * 防回归：**预选的外部 Agent 要懒探一次档位**。
+ *
+ * 草稿页的目标现在可能来自「上次用过的」（`last-target`），那种目标进页面时**没有探测**
+ * —— 预选时刻意不起进程。档位 pill 真要显示时就该补探，否则用户会看到「选了 Claude Code
+ * 却没有模式 / 思考档」；而探测结果写回 `draftAcp` 之后不能再重复触发（起进程很贵）。
+ */
+describe('draftAcpNeedsProbe：草稿页什么时候该探档位', () => {
+  it('草稿页 + ACP 目标 + 还没探过 → 要探', () => {
+    const state = draftApp()
+    state.draftAcp = null
+    expect(draftAcpNeedsProbe(state)).toBe(true)
+  })
+
+  it('探过的是别的模型 / 别的 agent → 要重探', () => {
+    const state = draftApp()
+    state.chatTarget = { backend: 'acp', configId: 'agent', modelId: 'other-model' }
+    expect(draftAcpNeedsProbe(state)).toBe(true)
+    state.chatTarget = { backend: 'acp', configId: 'other-agent', modelId: 'model' }
+    expect(draftAcpNeedsProbe(state)).toBe(true)
+  })
+
+  it('已经探到了同一份（含探测中 / 失败）→ 不再触发', () => {
+    expect(draftAcpNeedsProbe(draftApp())).toBe(false)
+    const loading = draftApp()
+    loading.draftAcp = { ...loading.draftAcp!, loading: true }
+    expect(draftAcpNeedsProbe(loading)).toBe(false)
+    const failed = draftApp()
+    failed.draftAcp = { ...failed.draftAcp!, error: '起不来' }
+    expect(draftAcpNeedsProbe(failed)).toBe(false)
+  })
+
+  it('已有会话、内置目标、ACP 目标缺 configId → 都不探', () => {
+    expect(draftAcpNeedsProbe(app())).toBe(false)
+    expect(draftAcpNeedsProbe(app({ activeConversationId: null, conversations: [], draftAcp: null }))).toBe(false)
+    expect(draftAcpNeedsProbe(app({
+      activeConversationId: null, conversations: [], draftAcp: null,
+      chatTarget: { backend: 'acp' },
+    }))).toBe(false)
   })
 })

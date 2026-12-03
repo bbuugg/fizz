@@ -259,7 +259,7 @@ export function SettingsPage({
                   {tr('导入 / 导出')}
                 </div>
                 <p className="text-xs leading-4 text-muted-foreground">
-                  {tr('把三类数据（接口请求 / 主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。')}
+                  {tr('把两类数据（主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。')}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button

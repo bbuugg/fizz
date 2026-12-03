@@ -1,16 +1,16 @@
 /**
  * 分组树模型纯函数（**多级**）：构建、展示顺序、子树统计与移动。
  *
- * 写成泛型是为了同时服务两处需求相同的分组树 —— 接口请求分组（`ApiGroup` /
- * `ApiRequestEntry`）与主机分组（`HostGroup` / `HostConfig`）。两者的分组形状
+ * 写成泛型是为了同时服务几处需求相同的分组树 —— 主机分组（`HostGroup` /
+ * `HostConfig`）、脚本分组（`ScriptGroup` / `Script`）。两者的分组形状
  * （`id` + `parentId` 自引用）与条目形状（`id` + `groupId` 归属）完全一致，
- * 分两份只会让「移动分组时漏掉某个边界」这种 bug 修一半。
+ * 分几份只会让「移动分组时漏掉某个边界」这种 bug 修一半。
  *
  * ## 约定
  *
  * `groups` 数组的**顺序即 DFS 前序展示顺序**（父分组总在子孙之前，一个分组的
  * 所有子孙在它后面连续排列）。渲染端拖拽 / 移动后写回的顺序必须满足这个约束；
- * 服务端的 `arrangeApi` / `arrangeHosts` 按此约定消费。
+ * 服务端的 `arrangeHosts` / `arrangeScripts` 按此约定消费。
  *
  * 纯函数、无 React。
  */

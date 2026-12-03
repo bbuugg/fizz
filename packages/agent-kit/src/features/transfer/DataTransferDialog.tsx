@@ -23,7 +23,7 @@
  * ## 文案表在这里写一份，不从 `@fizz/workspace` 引
  *
  * `@fizz/workspace` 是 Node 专用包（带 `node:fs`），浏览器产物引不得。
- * 三类数据的显示名很短，各写一份的代价远小于为了省几个字去拆包。
+ * 两类数据的显示名很短，各写一份的代价远小于为了省几个字去拆包。
  */
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -54,13 +54,12 @@ import type {
 export type TransferMode = 'export' | 'import' | null
 
 const KIND_LABEL: Record<TransferKind, string> = {
-  api: '接口请求',
   hosts: '主机',
   scripts: '脚本'
 }
 
-/** 显示顺序：接口请求在前（最常用），主机（有凭据要重填的坑）中间，脚本最后 */
-const ALL_KINDS: TransferKind[] = ['api', 'hosts', 'scripts']
+/** 显示顺序：主机（有凭据要重填的坑）在前，脚本最后 */
+const ALL_KINDS: TransferKind[] = ['hosts', 'scripts']
 
 /** 导入时认的扩展名（`.json` 单文件 / `.zip` 整包） */
 const ACCEPT = '.json,.zip,application/json,application/zip'
@@ -118,7 +117,7 @@ export function DataTransferDialog({
   }, [selected, format])
 
   const countOf = (kind: TransferKind): number =>
-    kind === 'api' ? app.apiRequests.length : kind === 'hosts' ? app.sshHosts.length : app.scripts.length
+    kind === 'hosts' ? app.sshHosts.length : app.scripts.length
 
   const toggle = (kind: TransferKind, checked: boolean): void => {
     setSelected((prev) => (checked ? [...prev, kind] : prev.filter((k) => k !== kind)))
@@ -242,7 +241,7 @@ export function DataTransferDialog({
                     单文件 JSON
                   </Label>
                   <span className="ml-auto text-xs text-muted-foreground">
-                    {selected.length === 1 ? '与 api.json 同构' : '需只勾一类'}
+                    {selected.length === 1 ? '与 zip 内的同名文件同构' : '需只勾一类'}
                   </span>
                 </div>
               </RadioGroup>

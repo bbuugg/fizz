@@ -2,6 +2,7 @@
  * 防止工具调用头部再次混用对齐方式或换行，造成标题、路径、状态与停止图标高低不齐。
  * 停止按钮要检查内部 SVG：所有控件和图标都应在一行中垂直居中。
  * 静态渲染只检查布局约束，不把类名断言当成浏览器像素验证；无需 DOM 环境。
+ * 同时防止手机端工具名再次落入全文弹窗热区：工具名与右侧箭头应控制同一张卡。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -17,6 +18,34 @@ vi.mock('@fizz/agent-kit/shared/hooks/useIsMobile', () => ({
 describe('工具调用头部单行居中对齐', () => {
   beforeEach(() => {
     viewport.mobile = false
+  })
+
+  it.each([false, true])('工具名与箭头控制同一卡片，中间明细独立显示全文（mobile=%s）', (mobile) => {
+    viewport.mobile = mobile
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <Tool>
+          <ToolHeader
+            title="执行命令"
+            type="tool-shell"
+            state="input-available"
+            detail="$ npm run typecheck"
+          />
+        </Tool>
+      </TooltipProvider>
+    )
+    const triggers = Array.from(html.matchAll(/<button\b[^>]*data-slot="collapsible-trigger"[^>]*>[\s\S]*?<\/button>/g), (match) => match[0])
+    expect(triggers).toHaveLength(2)
+    expect(triggers[0]).toContain('执行命令')
+    expect(triggers[1]).toContain('aria-label="展开 / 收起"')
+    expect(triggers.map((trigger) => trigger.match(/aria-expanded="([^"]*)"/)?.[1])).toEqual(['false', 'false'])
+    if (mobile) {
+      const detailStart = html.indexOf('role="button"')
+      const detailEnd = html.indexOf('$ npm run typecheck', detailStart)
+      expect(detailStart).toBeGreaterThan(html.indexOf('执行命令</span>'))
+      expect(detailEnd).toBeGreaterThan(detailStart)
+      expect(html.slice(detailStart, detailEnd)).not.toContain('执行命令')
+    }
   })
 
   it.each([false, true])('执行中的停止图标在按钮热区内居中，保留点击热区（mobile=%s）', (mobile) => {

@@ -23,10 +23,8 @@
  * `pruneToolTabs()` 回收（由 `PanelView` 的一个 effect 统一驱动）。
  */
 import type { SshHostConfig } from '@fizz/contracts/types'
-import type { ApiRequestEntry } from '@fizz/contracts/types'
 import { openTab } from '@fizz/agent-kit/shared/lib/panel-store'
 import {
-  apiTabKey,
   filesTabKey,
   hostTabKey,
   localTabKey,
@@ -38,12 +36,10 @@ import {
   sysmonTabKey,
   triggersTabKey,
   tunnelTabKey,
-  NEW_API_REQUEST_ID,
-  NEW_WS_REQUEST_ID
 } from '@fizz/agent-kit/shared/lib/panel-tabs'
 
 /**
- * 工具标签的各种类别：连远端主机 / 开本机终端 / 打开一个接口请求 / 打开**脚本管理面板**
+ * 工具标签的各种类别：连远端主机 / 开本机终端 / 打开**脚本管理面板**
  * / 打开一个**插件界面** / 打开一台主机的 **SFTP 文件管理**
  * / 打开全局的 **SSH 隧道面板** / 打开全局的**应用日志面板** / 打开全局的**定时任务管理面板**
  * / 打开全局的**设置面板**
@@ -58,7 +54,6 @@ import {
 export type ToolTabKind =
   | 'host'
   | 'local'
-  | 'api'
   | 'scripts'
   | 'plugin'
   | 'sftp'
@@ -109,8 +104,6 @@ export interface ToolTab {
   autoCommand?: string
   /** 主机标签：SSH 主机配置 id */
   sshHostId?: string
-  /** 接口请求标签：请求 id（草稿是哨兵 `NEW_API_REQUEST_ID`） */
-  apiRequestId?: string
   /**
    * SFTP 文件管理标签：哪台 SSH 主机。
    *
@@ -284,69 +277,6 @@ export function openLocalTerminalTab(options: {
 }
 
 /**
- * 打开一个**已保存**的接口请求标签（`api:<requestId>`）。
- *
- * **一个请求 = 一条标签**：同一个请求再点一次是「聚焦已有标签」，不新开（`openTab`
- * 对已在面板里的 key 就是切过去）。理由见 `panel-tabs.ts` 的 api 前缀注释（两份编辑态
- * 互相覆盖）。标签名 / 悬停提示只在**打开这一刻**记一份快照，请求被改名后由 `PanelView`
- * 读清单实时刷新，不受影响。
- */
-export function openApiTab(request: ApiRequestEntry): string {
-  const key = apiTabKey(request.id)
-  const isWs = request.protocol === 'ws'
-  tabs.set(key, {
-    key,
-    kind: 'api',
-    label: request.name.trim() || request.url.trim() || (isWs ? 'WebSocket' : '接口请求'),
-    // WebSocket 没有方法，悬停提示用协议前缀区分，别显示成 `GET wss://...`
-    title: isWs
-      ? `WS ${request.url || '（未填写地址）'}`
-      : `${request.method || 'GET'} ${request.url || '（未填写地址）'}`,
-    apiRequestId: request.id
-  })
-  openTab(key)
-  return key
-}
-
-/**
- * 打开一个**未保存的新 WebSocket 连接**草稿标签（key 用哨兵 `NEW_WS_REQUEST_ID`）。
- *
- * 与 `openApiDraftTab` 同一套机制：草稿不落盘，真正的保存发生在 WsPage 里按 Ctrl/Cmd+S
- * 之后。草稿也是正常的 `api:` 标签（只是 requestId 用了另一个哨兵），能被拖 / 分屏。
- */
-export function openWsDraftTab(): string {
-  const key = apiTabKey(NEW_WS_REQUEST_ID)
-  tabs.set(key, {
-    key,
-    kind: 'api',
-    label: '新建连接',
-    title: '新建 WebSocket 连接（未保存）',
-    apiRequestId: NEW_WS_REQUEST_ID
-  })
-  openTab(key)
-  return key
-}
-
-/**
- * 打开一个**未保存的新请求草稿**标签（key 用哨兵 `NEW_API_REQUEST_ID`）。
- *
- * 草稿不落盘、不进请求列表，真正的保存发生在用户在编辑页按 Ctrl/Cmd+S 之后。
- * 同一时刻只保留**一个**草稿标签（复用同一个 key），与 dogi 一致。
- */
-export function openApiDraftTab(): string {
-  const key = apiTabKey(NEW_API_REQUEST_ID)
-  tabs.set(key, {
-    key,
-    kind: 'api',
-    label: '新请求',
-    title: '新建接口请求（未保存）',
-    apiRequestId: NEW_API_REQUEST_ID
-  })
-  openTab(key)
-  return key
-}
-
-/**
  * 打开某台主机的 **SFTP 文件管理**标签（`sftp:<hostId>`，**一台主机一条**）。
  *
  * 入口是主机行的右键菜单（「SFTP 文件管理」）；同一台主机再点一次是「聚焦已有标签」，
@@ -400,8 +330,8 @@ let pluginSeq = 0
 /**
  * 打开一个**插件界面**标签。
  *
- * **一个插件的一个面 = 一条标签**：再点一次是「聚焦已有标签」，不新开 —— 与接口请求 /
- * 主机脚本同一取舍（插件面里常有「查了一半的状态」，开两份会互相覆盖）。
+ * **一个插件的一个面 = 一条标签**：再点一次是「聚焦已有标签」，不新开 —— 与主机脚本
+ * 同一取舍（插件面里常有「查了一半的状态」，开两份会互相覆盖）。
  *
  * ⚠️ 归属只写进登记表，key 是不透明的 `plugin:<n>`：插件 id 是绝对路径（Windows 下带 `:`），
  * 编进 key 会切错段（见 `panel-tabs.ts` 的 plugin 前缀注释）。

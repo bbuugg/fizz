@@ -5,7 +5,7 @@
  *
  * key 只回答「这是哪一颗标签」，在标签的整个生命周期里**不变**。它指向什么（哪条会话、
  * 哪个插件面）一律记在各自的登记表里，**绝不编进 key**：
- * - 对话标签：`chat:<n>`，指向哪条会话记在 `panel-store` 的指向表（草稿发出第一条消息后
+ * - 对话标签：`chat:<n>`，指向哪条会话记在会话功能的标签状态（新对话内容发出第一条消息后
  *   指向从「没有」变成那条会话，**key 不动**）；
  * - 外部文件 / 插件 / 本机终端：不透明 key（`plugin:<n>` / `local:<n>`），归属在 `tool-tabs.ts`。
  *
@@ -17,7 +17,7 @@
  *
  * 主区域的面板里住着两类标签：
  * - **对话标签** —— 内容由 `ConversationTab` 渲染，指向一条会话（或者还是草稿）；
- * - **工具标签** —— 终端、接口请求、笔记、插件界面…它们**不对应任何会话**，
+ * - **工具标签** —— 终端、笔记、插件界面…它们**不对应任何会话**，
  *   打开 / 关闭都不该动 `activeConversationId`。
  *
  * ## 为什么状态机只认一个字符串
@@ -29,10 +29,10 @@
  */
 
 /**
- * 对话标签：`chat:<n>`（n 由 `panel-store.ts` 的自增源给；每颗标签一条，不复用）。
+ * 对话标签：`chat:<n>`（n 由会话功能的标签状态给；每颗标签一条，不复用）。
  *
- * ⚠️ **别把会话 id 编进 key**：草稿标签发出第一条消息后才拿到会话 id，编进去就得改 key
- * （见文件头的铁律）。「一条会话最多一颗标签」由 `panel-store` 的指向表保证
+ * ⚠️ **别把会话 id 编进 key**：新对话内容发出第一条消息后才拿到会话 id，编进去就得改 key
+ * （见文件头的铁律）。「一条会话最多一颗标签」由会话功能的标签状态保证
  * （`tabOfConversation`），不靠 key 去重。
  */
 const CHAT_TAB_PREFIX = 'chat:'
@@ -49,16 +49,6 @@ const HOST_TAB_SEQ_SEP = '#'
 /** 随手开的**本机**终端标签：`local:<n>`（每开一次都是新的一条，不复用） */
 const LOCAL_TAB_PREFIX = 'local:'
 /**
- * 接口请求标签：`api:<requestId>`。
- *
- * requestId 是服务端生成的 uuid / 短 id，**不含 `:`**；「新建草稿」用哨兵
- * `NEW_API_REQUEST_ID`（见 `features/api/api-client.ts`）当 requestId，于是草稿也是
- * 一个正常的 `api:` 标签，能被拖、被分屏，无需为它单独开一套机制。
- * **一个请求 = 一条标签**（同 id 复用同一条，不做多开）—— 同一请求在两个标签里各改一份
- * 再保存会互相覆盖，dogi 也是这么取舍的（见 `tool-tabs.ts` 的 `openApiTab`）。
- */
-const API_TAB_PREFIX = 'api:'
-/**
  * 插件界面标签：`plugin:<n>`（n 由 `tool-tabs.ts` 的自增源给）。
  *
  * ⚠️ **别把 pluginId 编进 key**：插件 id 是入口文件的绝对路径
@@ -72,7 +62,7 @@ const PLUGIN_TAB_PREFIX = 'plugin:'
  *
  * hostId 是服务端生成的 uuid / 短 id，**不含 `:`**，所以切掉前缀就是 hostId。
  * **一台主机 = 一条标签**（同 id 复用同一条，不做多开）：文件管理页里有「浏览到哪个目录」
- * 这类位置状态，开两份容易互相看晕；与接口请求 / 脚本同一取舍（见 `tool-tabs.ts`）。
+ * 这类位置状态，开两份容易互相看晕；与脚本管理同一取舍（见 `tool-tabs.ts`）。
  */
 const SFTP_TAB_PREFIX = 'sftp:'
 
@@ -225,41 +215,6 @@ export function isLocalTabKey(key: string): boolean {
 }
 
 /**
- * 「新建请求草稿」标签用的哨兵 requestId。
- *
- * 草稿不落盘、不进请求列表，但仍是主区域里一个正常的 `api:<id>` 标签（能被拖、被分屏）。
- * 真正的保存发生在用户按 Ctrl/Cmd+S 之后（那时才向服务端要一个真 id）。
- *
- * ⚠️ 定义放在这里而不是 `features/api/api-client.ts`：哨兵是**标签 key 的一部分**，
- * 而 `shared/lib/tool-tabs.ts` 要拿它建草稿标签 —— 定义在 feature 里就变成
- * `shared → features` 的反向边。feature 那边仍可 `import` 到（见 api-client 的转发）。
- */
-export const NEW_API_REQUEST_ID = '__new_api__'
-
-/**
- * 「新建 WebSocket 草稿」标签用的哨兵 requestId。
- *
- * 与 `NEW_API_REQUEST_ID` 同一套机制，只是草稿的 `protocol` 定死为 `ws`，保存后由
- * `PanelView` 按协议分派到 `WsPage`。两个哨兵值必须不同：它们各自对应一个草稿标签，
- * 复用同一个 key 会让「新建请求」和「新建 WebSocket」互相顶掉。
- */
-export const NEW_WS_REQUEST_ID = '__new_ws__'
-
-/** 接口请求标签 key（`api:<requestId>`；草稿的 requestId 是哨兵 `NEW_API_REQUEST_ID`） */
-export function apiTabKey(requestId: string): string {
-  return `${API_TAB_PREFIX}${requestId}`
-}
-
-export function isApiTabKey(key: string): boolean {
-  return key.startsWith(API_TAB_PREFIX)
-}
-
-/** 从接口请求标签 key 里取回 requestId（不是该类型标签时返回 null） */
-export function apiRequestIdOfTabKey(key: string): string | null {
-  return isApiTabKey(key) ? key.slice(API_TAB_PREFIX.length) : null
-}
-
-/**
  * 脚本管理面板：`scripts:list`（**全局单例**）。
  *
  * 这一页是脚本的**清单**（分组 / 新建 / 编辑 / 重命名 / 删除 / 运行）。脚本清单横跨
@@ -301,7 +256,7 @@ export function isSettingsTabKey(key: string): boolean {
 }
 
 /**
- * 是不是工具标签（主机 / 本机终端 / 接口请求 / 脚本管理面板 / 插件界面 / SFTP 文件管理 /
+ * 是不是工具标签（主机 / 本机终端 / 脚本管理面板 / 插件界面 / SFTP 文件管理 /
  * 隧道 / 应用日志 / 文件管理 / 系统监控 / 定时任务 / 设置面板）—— 它们
  * 不参与「当前会话」的同步。
  *
@@ -318,7 +273,6 @@ export function isToolTabKey(key: string): boolean {
   return (
     isHostTabKey(key) ||
     isLocalTabKey(key) ||
-    isApiTabKey(key) ||
     isScriptsTabKey(key) ||
     isPluginTabKey(key) ||
     isSftpTabKey(key) ||
@@ -331,13 +285,13 @@ export function isToolTabKey(key: string): boolean {
   )
 }
 
-/** 第 n 颗对话标签的 key（`n` 由 `panel-store.ts` 的自增源给） */
+/** 第 n 颗对话标签的 key（`n` 由会话功能标签状态的自增源给） */
 export function chatTabKey(seq: number): string {
   return `${CHAT_TAB_PREFIX}${seq}`
 }
 
 /**
- * 是不是**对话标签**（含还是草稿的那一颗）。它指向哪条会话要问 `panel-store` 的
+ * 是不是**对话标签**（含新对话内容）。它指向哪条会话要问会话功能的
  * `conversationOfTab`，**不能从 key 里取**。
  *
  * 「点标签 = 切当前会话」这条同步只对对话标签成立：点一个主机标签去改

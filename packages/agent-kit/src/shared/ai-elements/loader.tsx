@@ -5,6 +5,13 @@ type LoaderIconProps = {
   size?: number;
 };
 
+/**
+ * 纯装饰的转圈：**不画 `<title>`、对读屏隐藏**。
+ *
+ * 以前这里硬编码一个 `<title>Loader</title>`，鼠标停在转圈上弹出的原生提示、读屏念的
+ * 名字都是「Loader」——而它出现的位置恰恰该说清「正在做什么」（「正在重新加载会话…」）。
+ * 要提示 / 朗读就由调用方在外层给 `aria-label` 并套 `IconTip`（会话行首即如此）。
+ */
 const LoaderIcon = ({ size = 16 }: LoaderIconProps) => (
   <svg
     height={size}
@@ -12,8 +19,8 @@ const LoaderIcon = ({ size = 16 }: LoaderIconProps) => (
     style={{ color: "currentcolor" }}
     viewBox="0 0 16 16"
     width={size}
+    aria-hidden="true"
   >
-    <title>Loader</title>
     <g clipPath="url(#clip0_2393_1490)">
       <path d="M8 0V4" stroke="currentColor" strokeWidth="1.5" />
       <path

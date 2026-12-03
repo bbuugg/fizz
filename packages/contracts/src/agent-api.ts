@@ -244,6 +244,16 @@ export const API_ROUTES = {
    */
   systemSettings: "/api/system/settings",
   /**
+   * 会话标题生成用哪档模型（全局一份）：GET / POST `/api/system/conversation-title`。
+   *
+   * GET  → `ConversationTitleModelSetting | null`（`null` = 没选，标题生成关闭）；
+   * POST → body `{ configId, modelId } | { configId: null }`，返回归一化后的同一形状。
+   *
+   * 只有**新会话首轮自动命名**读它 —— 它是独立开关，没选就不生成标题，
+   * 也不影响任何对话。
+   */
+  conversationTitleModel: "/api/system/conversation-title",
+  /**
    * 界面语言（全局一份）：GET / POST `/api/system/language`。
    *
    * POST body: `{ language: AppLanguage }`，返回归一化后的 `{ language }`。
@@ -492,8 +502,8 @@ export const API_ROUTES = {
    * 脚手架：给工作区**新建一份模板文件**：POST /api/workspaces/:id/scaffold
    * body: `FsScaffoldInput` → `FsScaffoldResult`
    *
-   * 斜线命令 `/create-skill` 已移除，目前**没有界面入口**；这条路由作为服务端能力
-   * 保留（`/init` 也不走它 —— 那份文档由模型读项目后自己写）。
+   * 斜线命令 `/create-skill` 与 `/init` 都已移除，目前**没有界面入口**；这条路由作为
+   * 服务端能力保留（要一份能立刻落盘的空骨架时仍有用）。
    * 之所以要有这条独立路由而不是复用 `writeWorkspaceFile`：那条路只 `fs.writeFile`、
    * **不 mkdir**，而技能要落在 `.fizz/skills/<名字>/SKILL.md`（中间两层目录可能不存在）。
    * 「已存在一律 409，绝不覆盖」也在这条路里兜住。
@@ -798,30 +808,10 @@ export const API_ROUTES = {
   /** 单个定时任务：GET / PATCH（开关）/ DELETE /api/task-triggers/:id */
   taskTriggerDetail: "/api/task-triggers/:id",
 
-  // ---------- 接口请求（api-client）----------
-  //
-  // Postman 式的 HTTP / WebSocket 调试。**请求由服务端执行**（绕开浏览器 CORS），
-  // 集合 / 分组 / 历史落服务端数据目录，经 state-ws 全量快照推给渲染端。
-  /** 保存的接口请求集合：GET（列表）/ POST（带 id 更新 / 不带新建，返回列表） */
-  apiRequests: "/api/api-client/requests",
-  /** 删除一条请求：DELETE /api/api-client/requests/:id → 列表 */
-  apiRequest: "/api/api-client/requests/:id",
-  /** 拖拽重排（分组树 + 请求归属）：POST /api/api-client/arrange */
-  apiArrange: "/api/api-client/arrange",
-  /** 请求分组 CRUD：GET / POST /api/api-client/groups */
-  apiGroups: "/api/api-client/groups",
-  /** 删除一个分组：DELETE /api/api-client/groups/:id → 列表 */
-  apiGroup: "/api/api-client/groups/:id",
-  /** 请求历史：GET（倒序）/ POST（覆盖整段）/ DELETE（清空）/api/api-client/history */
-  apiHistory: "/api/api-client/history",
-  /** 执行一次 HTTP 请求：POST /api/api-client/send（body `ApiSendInput`）→ `ApiHttpResponse` */
-  apiSend: "/api/api-client/send",
-  /** 取消进行中的请求：POST /api/api-client/send/abort（body `{ sendId }`） */
-  apiSendAbort: "/api/api-client/send/abort",
   // ---------- 主机脚本（scripts）----------
   //
   // 可在主机上一键执行的命令文本。**全局一份**（不按项目），集合 / 分组落服务端
-  // 数据目录，经 state-ws 全量快照推给渲染端（与接口请求同款管道）。
+  // 数据目录，经 state-ws 全量快照推给渲染端。
   /** 脚本集合：GET（列表）/ POST（带 id 更新 / 不带新建，返回列表） */
   scripts: "/api/scripts",
   /** 删除一条脚本：DELETE /api/scripts/:id → 列表 */
@@ -834,7 +824,7 @@ export const API_ROUTES = {
   scriptGroup: "/api/scripts/groups/:id",
   // ---------- 数据导入 / 导出（左下角菜单）----------
   //
-  // 三类数据（接口请求 / 主机 / 脚本）打包带走或导回。**内容一律走 base64 JSON**，
+  // 两类数据（主机 / 脚本）打包带走或导回。**内容一律走 base64 JSON**，
   // 不是二进制流：desktop 的 IPC 桥 body 只支持字符串，`FormData` / 裸字节会被静默丢掉
   // （同 `uploadFile` 的理由），两端必须同一条协议。
   //
@@ -872,23 +862,6 @@ export const API_ROUTES = {
  * 已经卸载的 shell，那时开一条默认终端比弹「找不到 pwsh」有用。
  */
 export const TERMINAL_WS_PATH = "/api/terminal";
-
-/**
- * WebSocket 调试的**中继端点**：`/api/api-client/ws/:connId`。
- *
- * 渲染端一条调试连接 = 一条打到这里的浏览器 WS；服务端中继按首帧 `connect` 里的
- * `WsConnectOptions` 去连外部目标，并把目标帧转发成 JSON `WsEvent`（协议见
- * `@fizz/contracts/types` 的 `WsRelayClientMessage` / `WsEvent`）。
- *
- * `connId` 由渲染端**先生成再发起**（避免握手快于建连的竞态），路径里带上以便中继
- * 回推事件时携带它。`?token=` 同为查询参数（浏览器 `WebSocket` 带不了自定义请求头）。
- */
-export const API_CLIENT_WS_PATH = "/api/api-client/ws";
-
-/** 拼一条接口调试中继 WS 的路径（不含 token，由各宿主自行补） */
-export function apiClientWsPath(connId: string): string {
-  return `${API_CLIENT_WS_PATH}/${encodeURIComponent(connId)}`;
-}
 
 /**
  * SSH 终端 WebSocket 地址：`/api/ssh/terminal`。

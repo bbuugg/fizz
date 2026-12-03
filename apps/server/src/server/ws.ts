@@ -6,7 +6,6 @@
  * - `/api/ssh-terminal`        SSH 主机终端
  * - `/api/state`               全局状态推送（快照 + 瞬时事件）
  * - `/api/browser`             浏览器面板（截图 / 操作的双向通道）
- * - `/api/api-client/ws`       接口调试的 WS 请求
  *
  * ## 为什么必须只有一个 `server.on('upgrade')`
  *
@@ -31,7 +30,6 @@ import { handleTerminalUpgrade } from './terminal/ws'
 import { handleSshTerminalUpgrade } from './ssh/ws'
 import { handleStateUpgrade, matchStatePath } from './state-ws'
 import { handleBrowserUpgrade, matchBrowserPath } from './browser-ws'
-import { handleApiClientWsUpgrade, matchApiClientWsPath } from './api-client-ws'
 import { handleSpeechUpgrade, matchSpeechPath } from './speech/ws'
 
 /**
@@ -73,10 +71,6 @@ export function routeUpgrade(
     }
     if (matchBrowserPath(url.pathname)) {
       handleBrowserUpgrade(req, socket, head, url, auth)
-      return true
-    }
-    if (matchApiClientWsPath(url.pathname)) {
-      handleApiClientWsUpgrade(req, socket, head, url, auth)
       return true
     }
     // 语音转写：渲染端采 PCM 发上来，本机模型转写后推回文字（见 speech/ws.ts）

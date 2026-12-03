@@ -7,13 +7,29 @@
  *   规模小、对性能不敏感，一个 O(n·m) 的 LCS 足够（见 `MIN_LCS_COST` 兜底）。
  *
  * 产出的是扁平的「行类型 + 文本」列表，由视图层负责拼成带 `@@` 头与配色的 unified diff。
+ * 行内（词级）高亮在 `diff-inline.ts`，这里只负责行级对齐与上下文折叠。
  */
+import { annotateInlineChanges } from './diff-inline'
 
 export type DiffLineType = 'context' | 'del' | 'add'
+
+/** 行内改动区间：字符下标，左闭右开（GitHub 那种「整词加深底色」） */
+export type DiffHighlight = readonly [start: number, end: number]
+
+/** 语法高亮的 token（Shiki 输出）：同一行里 `text` 拼起来必须等于行文本 */
+export interface DiffToken {
+  text: string
+  /** 已经按当前主题解析好的颜色（`#rrggbb`）；解析不出来就不带 */
+  color?: string
+}
 
 export interface DiffLine {
   type: DiffLineType
   text: string
+  /** 与配对的增 / 删行相比**真正变了**的字符区间；空 = 整行没有可强调的局部改动 */
+  highlights?: DiffHighlight[]
+  /** 可选的语法 token（只有面板里的 diff 会去算；见 `features/git/diff-highlight`） */
+  tokens?: DiffToken[]
 }
 
 /**
@@ -126,4 +142,131 @@ export function diffLines(before: string, after: string): DiffLine[] {
   while (i < n) lines.push({ type: 'del', text: a[i++] })
   while (j < m) lines.push({ type: 'add', text: b[j++] })
   return lines
+}
+
+/**
+ * 行内高亮的实现搬到了 `diff-inline.ts`（和行级 LCS 分开，各自可读可测）；
+ * 这里转出，保持老引用可用。
+ */
+export { annotateInlineChanges }
+
+/** 已经算好行号 / 行内高亮的一行 */
+export interface DiffRowLine {
+  kind: 'line'
+  type: DiffLineType
+  text: string
+  highlights?: DiffHighlight[]
+  /** 语法 token（渲染时与 `highlights` 合并成着色片段） */
+  tokens?: DiffToken[]
+  /** 旧文件行号（`add` 行没有） */
+  oldNo?: number
+  /** 新文件行号（`del` 行没有） */
+  newNo?: number
+}
+
+/** 被折叠的连续上下文（GitHub 的「N unmodified lines」那一行） */
+export interface DiffRowGap {
+  kind: 'gap'
+  count: number
+  /** 展开 / 收起用的稳定 key（hunk 序号 + 起始行下标） */
+  key: string
+  /** 展开时原样渲染的这些行 */
+  lines: DiffRowLine[]
+}
+
+export type DiffRow = DiffRowLine | DiffRowGap
+
+/**
+ * 折叠长上下文时，靠改动一侧留几行可见。
+ *
+ * 全折掉的话，一打开 diff 只剩改动行本身、判断不出它在函数里的位置；
+ * 留 3 行正好是 `git diff` 默认的上下文量，观感与 GitHub 的 hunk 边界一致。
+ */
+export const DIFF_CONTEXT_KEEP = 3
+
+/** 连续上下文超过「首尾各留 KEEP 行、中间至少还藏 1 行」才折 */
+export const DIFF_CONTEXT_COLLAPSE_AT = DIFF_CONTEXT_KEEP * 2
+
+/**
+ * 把一段连续上下文切成「首 3 行 + 折叠条 + 尾 3 行」；不够长就原样返回。
+ *
+ * 统一视图与并排视图共用这一份切法，两边的折叠位置才不会不一致。
+ * `key` 取这段里第一条被藏起来的行下标，diff 刷新后位置不变就能保持展开状态。
+ */
+export function foldContextRun(run: readonly DiffRowLine[], key: string): DiffRow[] {
+  if (run.length <= DIFF_CONTEXT_COLLAPSE_AT) return [...run]
+  const hidden = run.slice(DIFF_CONTEXT_KEEP, run.length - DIFF_CONTEXT_KEEP)
+  return [
+    ...run.slice(0, DIFF_CONTEXT_KEEP),
+    { kind: 'gap', count: hidden.length, key, lines: hidden },
+    ...run.slice(run.length - DIFF_CONTEXT_KEEP)
+  ]
+}
+
+/**
+ * 把 hunks 摊成「带行号 + 行内高亮的行」，仍按 hunk 分组（视图再决定怎么排）。
+ *
+ * 行号规则按 unified diff：context / del 走旧文件行号，context / add 走新文件行号；
+ * hunk 带 `oldStart` / `newStart` 就从它起算，否则（工具卡的片段）从 1 连续累加。
+ */
+export function numberHunkLines(hunks: readonly DiffHunk[]): DiffRowLine[][] {
+  let oldNo = 1
+  let newNo = 1
+  return hunks.map((hunk) => {
+    if (hunk.oldStart !== undefined) oldNo = hunk.oldStart
+    if (hunk.newStart !== undefined) newNo = hunk.newStart
+    return annotateInlineChanges(hunk.lines).map((line) => {
+      const row: DiffRowLine = {
+        kind: 'line',
+        type: line.type,
+        text: line.text,
+        oldNo: line.type === 'add' ? undefined : oldNo++,
+        newNo: line.type === 'del' ? undefined : newNo++
+      }
+      if (line.highlights?.length) row.highlights = line.highlights
+      if (line.tokens?.length) row.tokens = line.tokens
+      return row
+    })
+  })
+}
+
+/**
+ * 行号列宽（CSS 长度）：等宽字体下 `1ch` 正好一个数字，按「最大行号的位数」算。
+ *
+ * - `ch` 是相对单位，Ctrl+滚轮放大字号时列宽一起长；
+ * - `0.5rem` 是左右 `px-1`，`2px` 是第一格左侧那道增删色条（border 算在宽度里）；
+ * - `max(…, 2.25rem)` 保住小文件的行号列不窄于原来的 36px。
+ *
+ * 之前写死 `w-9`（36px），上到 5 位数（1 万行以上的文件）行号就压到代码上了。
+ */
+export function diffGutterWidth(hunks: readonly DiffHunk[]): string {
+  let digits = 1
+  for (const hunk of hunks) {
+    const last = Math.max(hunk.oldStart ?? 1, hunk.newStart ?? 1) + hunk.lines.length
+    digits = Math.max(digits, String(last).length)
+  }
+  return `max(${digits}ch + 0.5rem + 2px, 2.25rem)`
+}
+
+/**
+ * 把 hunks 摊成「可直接渲染的行」：行号、行内高亮、上下文折叠三件事一次算完。
+ */
+export function diffRows(hunks: readonly DiffHunk[]): DiffRow[][] {
+  return numberHunkLines(hunks).map((lineRows, hi) => {
+    const rows: DiffRow[] = []
+    let i = 0
+    while (i < lineRows.length) {
+      if (lineRows[i].type !== 'context') {
+        rows.push(lineRows[i++])
+        continue
+      }
+      let end = i
+      while (end < lineRows.length && lineRows[end].type === 'context') end++
+      rows.push(
+        ...foldContextRun(lineRows.slice(i, end), `${hi}:${i + DIFF_CONTEXT_KEEP}`)
+      )
+      i = end
+    }
+    return rows
+  })
 }

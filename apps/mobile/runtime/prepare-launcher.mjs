@@ -1,6 +1,7 @@
 /**
  * 从 Termux 原始包提取 Android/Bionic 启动器；不复制 dsh-Go 的应用代码。
- * 版本和 SHA-256 对照其 runtime/build-runtime.sh 的已锁定输入。
+ * 版本和 SHA-256 锁定到已核对的 Termux 仓库输入，不能直接跟随 latest。
+ * Termux 是滚动仓库，会移除旧包；更新版本时要同时核对双架构校验值和来源声明。
  */
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -10,9 +11,9 @@ const arch = { arm64: ['aarch64', 'arm64-v8a'], amd64: ['x86_64', 'x86_64'] }[pr
 if (!arch) throw new Error('运行环境只支持 arm64 / amd64')
 const [termuxArch, abi] = arch
 const packages = [
-  ['proot', '5.1.107.102', 'p', {
-    aarch64: '10a394b585c2fc2b2c8502544f4e5f1be581dc8bfff79e8ba62f16207423e030',
-    x86_64: '2497064226c15971be8131c7facead94a06c225347796326a383c832dca57758'
+  ['proot', '5.1.107.104', 'p', {
+    aarch64: 'deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db',
+    x86_64: '4d921259207f8eb12e454771de21591427233a8a06cdd1352a33673d658d0eef'
   }],
   ['libtalloc', '2.5.0', 'libt', {
     aarch64: '556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7',
@@ -71,7 +72,7 @@ const noticeEnd = tallocHeader.indexOf('*/')
 if (noticeEnd === -1) throw new Error('libtalloc 版权声明缺失')
 await writeFile('notices/libtalloc-notice.txt', tallocHeader.slice(0, noticeEnd + 2) + '\n')
 await writeFile('notices/SOURCES.txt', `Android launcher components (run as separate processes):
-PRoot 5.1.107.102, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.102
+PRoot 5.1.107.104, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.104
 libtalloc 2.5.0, LGPL-3.0-or-later: https://download.samba.org/pub/talloc/talloc-2.5.0.tar.gz
 libandroid-shmem 0.7, BSD-3-Clause: https://github.com/termux/libandroid-shmem/tree/v0.7
 Termux build recipes and Android patches: https://github.com/termux/termux-packages

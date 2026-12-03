@@ -130,7 +130,7 @@ export function ScriptsPanel() {
   const { app } = useAppContext()
 
   const [search, setSearch] = useState('')
-  /** 显式展开的分组（缺省全收起，与接口请求 / 主机清单一致） */
+  /** 显式展开的分组（缺省全收起，与主机清单一致） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   /** 待确认删除的脚本 / 分组 */

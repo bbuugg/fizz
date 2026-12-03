@@ -10,6 +10,10 @@
  *   around 范式。见 Context.waterfall 的实现注释。
  * - **emit（只通知）**：`turn:start` / `turn:finish` 这类生命周期事件，参数是一个对象。
  *
+ * 需要 `await` 才能算出结果的钩子走 `waterfallAsync`（`tool:result` 就是）：监听器逐个被
+ * await，`next()` 返回 Promise。同步钩子（`tool:call` / `prompt:render`）保持同步，
+ * 因为它们处在「一行都不该变慢」的路径上（入参增量每帧、提示词每个前缀）。
+ *
  * 归属（与 `ctx.tools` 完全同款，是本模块存在的理由）：`hooks` 服务由 `runAgent`
  * 建在 **turn context** 上，插件 `ctx.hooks.on(...)` 注册的监听器因此落在 turn context、
  * 能被同一轮的 `waterfall` / `emit` 看见；而 disposer 经 `bindEffect` 记在**插件 fiber** 上，
@@ -35,7 +39,14 @@ import { EventsService } from './services/events'
 export const HOOKS = {
   /** 工具调用前：参数 `(toolName, input)`，可改写成新的 input */
   toolCall: 'tool:call',
-  /** 工具返回后：参数 `(toolName, output)`，可改写成新的 output */
+  /**
+   * 工具返回后：参数 `(toolName, output, input)`，可改写成新的 output。
+   *
+   * ⚠️ 这条是**异步** waterfall（`waterfallAsync`）：监听器可以 await 现读文件 / 查状态
+   * 再改写（如按 `read` 的路径追加子目录规则），`next()` 返回 Promise。同步监听器照常可用。
+   * 拿到 `input` 是为了知道「这次调用用了什么参数」—— 钩子只在入参之后触发，但过去只传
+   * `toolName` + `output`，需要按路径做事的监听器只能猜。
+   */
   toolResult: 'tool:result',
   /**
    * 工具**展示标注**：参数 `ToolAnnotationInput`，返回 `ToolAnnotation`（`{}` = 不表态）。
@@ -78,8 +89,13 @@ export function hookValue(...args: unknown[]): unknown {
 
 /** `tool:call` 监听器：`next()` 拿到下游决定的入参 */
 export type ToolCallListener = (toolName: string, input: unknown, next: () => unknown) => unknown
-/** `tool:result` 监听器：`next()` 拿到下游决定的返回 */
-export type ToolResultListener = (toolName: string, output: unknown, next: () => unknown) => unknown
+/** `tool:result` 监听器：`next()` 拿到下游决定的返回（异步钩子，`next()` 返回 Promise） */
+export type ToolResultListener = (
+  toolName: string,
+  output: unknown,
+  input: unknown,
+  next: () => Promise<unknown>
+) => unknown
 /**
  * `tool:annotate` 的入参：一次工具调用的「展示期上下文」。
  *

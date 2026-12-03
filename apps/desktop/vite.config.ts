@@ -84,6 +84,10 @@ export default defineConfig({
         import.meta.dirname,
         '../../packages/contracts/src/agent-api.ts'
       ),
+      '@fizz/contracts/quote-pointer': resolve(
+        import.meta.dirname,
+        '../../packages/contracts/src/quote-pointer.ts'
+      ),
       '@fizz/contracts/workspace-config': resolve(
         import.meta.dirname,
         '../../packages/contracts/src/workspace-config.ts'

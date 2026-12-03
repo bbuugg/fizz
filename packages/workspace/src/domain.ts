@@ -16,12 +16,6 @@ import type {
   AgentConversation,
   AgentChatMessage,
   AgentWorkspace,
-  ApiGroup,
-  ApiGroupInput,
-  ApiGroupsAndRequests,
-  ApiHistoryEntry,
-  ApiRequestEntry,
-  ApiArrangeInput,
   ScriptEntry,
   ScriptGroup,
   ScriptInput,
@@ -60,7 +54,12 @@ import {
 import type { AcpAgentConfig, AcpAgentHealth, AcpModelOption } from '@fizz/acp'
 import { normalizeMcpTransport, type McpServerConfig, type McpServerInput } from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
-import { normalizeSubagentSettings, type SubagentSettings } from '@fizz/contracts/types'
+import {
+  normalizeSubagentSettings,
+  normalizeConversationTitleModel,
+  type SubagentSettings,
+  type ConversationTitleModelSetting
+} from '@fizz/contracts/types'
 // 走根入口：子路径 alias 只在各端列出来的那几个里有效（见 store.ts 同处注释）
 import {
   normalizeBrowserSettings,
@@ -1230,13 +1229,26 @@ export class AgentDomain {
     if (existing) this.store.deleteConversationFiles(existing)
   }
 
-  /** 重命名会话（web / 桌面 Agent 文件树里改标题用） */
-  renameConversation(id: string, title: string): AgentConversation {
+  /**
+   * 重命名会话（web / 桌面 Agent 文件树里改标题用）。
+   *
+   * `options.touch === false` 用于**后台自动命名**：标题是晚到几百毫秒的润色，
+   * 不该让会话因此跳到列表顶部（`updatedAt` 不变）。用户手动改名仍然 touch。
+   */
+  renameConversation(
+    id: string,
+    title: string,
+    options?: { touch?: boolean }
+  ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
     const clean = title.trim()
     if (!clean) throw new Error('标题不能为空')
-    const next: AgentConversation = { ...existing, title: clean, updatedAt: Date.now() }
+    const next: AgentConversation = {
+      ...existing,
+      title: clean,
+      updatedAt: options?.touch === false ? existing.updatedAt : Date.now()
+    }
     return this.commitConversation(next)
   }
 
@@ -1935,7 +1947,7 @@ export class AgentDomain {
 
   // ---------- 主机分组（主机 / 终端共用的归类树） ----------
   //
-  // 与接口请求分组同款（`apiGroups` 那一段）：**多级树**，只承担「归类 + 排序」；
+  // **多级树**，只承担「归类 + 排序」；
   // 条目靠自己的 `groupId` 指过来，所以「删分组」默认不碰主机（移回未分组）。
   // SSH 主机与本机终端共用同一套 —— 它们同列在侧栏，分两套只会让本机终端进不了分组。
 
@@ -1994,7 +2006,7 @@ export class AgentDomain {
    * 挂到被删分组的父分组下（顶级被删则升为顶级）；组内主机跟着上移一级。
    * `deleteHosts` 为 true 时连同子树内所有主机一起删除。
    *
-   * 两份数据一起返回 —— 渲染端无论如何都要同时更新它们（与 `deleteApiGroup` 同款）。
+   * 两份数据一起返回 —— 渲染端无论如何都要同时更新它们。
    */
   deleteHostGroup(id: string, deleteHosts = false): HostGroupsAndHosts {
     const groups = this.store.snapshot().hostGroups
@@ -2026,7 +2038,7 @@ export class AgentDomain {
   /**
    * 拖拽排序 / 换组 / 移动层级后的整体重排：数组顺序即显示顺序（DFS 前序）。
    *
-   * 与 `arrangeApi` 同一套保底规则：`groups` 里没出现的分组按原相对顺序附在其后；
+   * 保底规则：`groups` 里没出现的分组按原相对顺序附在其后；
    * `parentId` 会成环时静默丢弃该 parentId（保底不破坏树形）。主机只改 `groupId`
    * 与顺序，不碰内容、不刷新 `updatedAt`（列表显示的是「最近编辑」时间）。
    */
@@ -2167,184 +2179,10 @@ export class AgentDomain {
     })
   }
 
-  // ---------- 接口请求（api-client）----------
-  //
-  // 与 dogi 的 storage 同款语义，只是换成 `snapshot()` / `mutate()`：请求集合 / 分组 /
-  // 历史**全局一份**（不按项目），无凭据语义故不加密。
-
-  listApiRequests(): ApiRequestEntry[] {
-    return this.store.snapshot().apiRequests
-  }
-
-  /**
-   * 保存接口请求（upsert）：不传 id 视为新增。
-   *
-   * 旧记录兜底：编辑页保存只带草稿字段，`groupId` 等未带字段继承旧记录
-   * （否则按 Ctrl+S 会把请求从分组里踢出去）。
-   */
-  saveApiRequest(input: ApiRequestEntry): ApiRequestEntry[] {
-    const requests = this.store.snapshot().apiRequests
-    const now = Date.now()
-    const prev = input.id ? requests.find((r) => r.id === input.id) : undefined
-    const entry: ApiRequestEntry = {
-      ...prev,
-      ...input,
-      id: input.id || newId(),
-      createdAt: prev?.createdAt ?? now,
-      updatedAt: now
-    }
-    this.store.mutate((d) => {
-      d.apiRequests = prev
-        ? d.apiRequests.map((r) => (r.id === entry.id ? entry : r))
-        : [...d.apiRequests, entry]
-    })
-    return this.listApiRequests()
-  }
-
-  deleteApiRequest(id: string): ApiRequestEntry[] {
-    this.store.mutate((d) => {
-      d.apiRequests = d.apiRequests.filter((r) => r.id !== id)
-    })
-    return this.listApiRequests()
-  }
-
-  /**
-   * 拖拽排序 / 换组 / 移动层级后的整体重排：数组顺序即显示顺序（DFS 前序）。
-   * - `groups` 里没出现的分组按原相对顺序附在其后；`parentId` 会造成环（挂到自己或自己的
-   *   子孙）时静默丢弃该 parentId（保底不破坏树形）；
-   * - `requests` 只改 `groupId` 与顺序，不碰内容、不刷新 `updatedAt`
-   *   （列表显示的是「最近编辑」时间，拖一下顺序就跳成「刚刚」会很误导）。
-   */
-  arrangeApi(payload: ApiArrangeInput): ApiGroupsAndRequests {
-    const groups = this.store.snapshot().apiGroups
-    const groupById = new Map(groups.map((g) => [g.id, g]))
-    const parentOf = new Map(payload.groups.map((x) => [x.id, x.parentId || undefined]))
-    // 从 fromId 沿目标 parent 链往上走，能走到 stopId 就是环（不能挂）
-    const wouldCycle = (fromId: string, stopId: string): boolean => {
-      let cur: string | undefined = fromId
-      const seen = new Set<string>()
-      while (cur && cur !== stopId) {
-        if (seen.has(cur)) return true
-        seen.add(cur)
-        cur = parentOf.get(cur)
-      }
-      return cur === stopId
-    }
-    const ordered: ApiGroup[] = []
-    const placed = new Set<string>()
-    for (const item of payload.groups) {
-      const g = groupById.get(item.id)
-      if (!g || placed.has(g.id)) continue
-      placed.add(g.id)
-      const parentId = item.parentId || undefined
-      const safe = parentId && parentId !== g.id && !wouldCycle(parentId, g.id)
-      ordered.push(safe ? { ...g, parentId } : g)
-    }
-    for (const g of groups) {
-      if (!placed.has(g.id)) ordered.push(g)
-    }
-
-    const requests = this.store.snapshot().apiRequests
-    const requestById = new Map(requests.map((r) => [r.id, r]))
-    const next: ApiRequestEntry[] = []
-    for (const item of payload.requests) {
-      const r = requestById.get(item.id)
-      if (!r) continue
-      next.push(r.groupId === item.groupId ? r : { ...r, groupId: item.groupId })
-    }
-    for (const r of requests) {
-      if (!next.some((x) => x.id === r.id)) next.push(r)
-    }
-
-    this.store.mutate((d) => {
-      d.apiGroups = ordered
-      d.apiRequests = next
-    })
-    return { groups: this.listApiGroups(), requests: this.listApiRequests() }
-  }
-
-  listApiGroups(): ApiGroup[] {
-    return this.store.snapshot().apiGroups
-  }
-
-  /** 保存分组（upsert）：不传 id 视为新增；parentId 缺省 = 顶级分组 */
-  saveApiGroup(input: ApiGroupInput): ApiGroup[] {
-    const groups = this.store.snapshot().apiGroups
-    const prev = input.id ? groups.find((g) => g.id === input.id) : undefined
-    const group: ApiGroup = {
-      id: input.id || newId(),
-      name: input.name.trim(),
-      // 更新（重命名）且没传 parentId 时保留原父分组，不会被误「踢回顶级」
-      parentId: input.id ? input.parentId ?? prev?.parentId : input.parentId,
-      createdAt: prev?.createdAt ?? Date.now()
-    }
-    this.store.mutate((d) => {
-      d.apiGroups = prev
-        ? d.apiGroups.map((g) => (g.id === group.id ? group : g))
-        : [...d.apiGroups, group]
-    })
-    return this.listApiGroups()
-  }
-
-  /**
-   * 删除分组（含多级）：删除的是**整棵子树** —— 被删分组的子孙分组整体上移一级，
-   * 挂到被删分组的父分组下（顶级被删则升为顶级）；组内请求跟着上移一级。
-   * `deleteRequests` 为 true 时连同子树内所有请求一起删除。
-   * 两份数据一起返回 —— 渲染端无论如何都要同时更新它们。
-   */
-  deleteApiGroup(id: string, deleteRequests = false): ApiGroupsAndRequests {
-    const groups = this.store.snapshot().apiGroups
-    // 收集整棵子树（被删分组 + 所有子孙分组）
-    const doomed = new Set<string>()
-    const collect = (gid: string): void => {
-      if (doomed.has(gid)) return
-      doomed.add(gid)
-      for (const g of groups) if (g.parentId === gid) collect(g.id)
-    }
-    collect(id)
-    const deleted = groups.find((g) => g.id === id)
-    const promoteTo = deleted?.parentId
-    const nextGroups = groups
-      .filter((g) => !doomed.has(g.id))
-      .map((g) => (g.parentId && doomed.has(g.parentId) ? { ...g, parentId: promoteTo } : g))
-    const requests = this.store.snapshot().apiRequests
-    const inDoomed = (r: ApiRequestEntry): boolean => Boolean(r.groupId && doomed.has(r.groupId))
-    const nextRequests = deleteRequests
-      ? requests.filter((r) => !inDoomed(r))
-      : requests.map((r) => (inDoomed(r) ? { ...r, groupId: promoteTo } : r))
-    this.store.mutate((d) => {
-      d.apiGroups = nextGroups
-      d.apiRequests = nextRequests
-    })
-    return { groups: nextGroups, requests: nextRequests }
-  }
-
-  listApiHistory(): ApiHistoryEntry[] {
-    return this.store.snapshot().apiHistory
-  }
-
-  /**
-   * 覆盖写入整段历史（渲染端每次发送后把裁剪过的数组传回来）。
-   * 历史是「最近 N 条」的滑动窗口，逐条增删反而更容易和界面状态不一致。
-   */
-  saveApiHistory(entries: ApiHistoryEntry[]): ApiHistoryEntry[] {
-    this.store.mutate((d) => {
-      d.apiHistory = entries
-    })
-    return this.listApiHistory()
-  }
-
-  clearApiHistory(): ApiHistoryEntry[] {
-    this.store.mutate((d) => {
-      d.apiHistory = []
-    })
-    return []
-  }
-
   // ---------- 主机脚本（scripts）----------
   //
-  // 与接口请求同款语义（换成 `snapshot()` / `mutate()`）：脚本集合 / 分组**全局一份**
-  // （不按项目），无凭据语义故不加密。分组只有**一层**，未分组脚本由渲染端恒排在最前。
+  // 脚本集合 / 分组**全局一份**（不按项目），无凭据语义故不加密。
+  // 分组只有**一层**，未分组脚本由渲染端恒排在最前。
 
   listScripts(): ScriptEntry[] {
     return this.store.snapshot().scripts
@@ -2468,7 +2306,7 @@ export class AgentDomain {
 
   // ---------- 数据导入 / 导出（左下角菜单）----------
   //
-  // 三类数据（接口请求 / 主机 / 脚本）打包带走或导回。真正的规则在 `transfer.ts`
+  // 两类数据（主机 / 脚本）打包带走或导回。真正的规则在 `transfer.ts`
   // （纯函数，能脱开 Electron / 文件系统单验），这里只负责**取快照**与**一次落盘**。
 
   /**
@@ -2484,8 +2322,6 @@ export class AgentDomain {
     const snap: TransferSnapshot = {
       hosts: this.listSshHosts(),
       hostGroups: this.listHostGroups(),
-      apiRequests: this.listApiRequests(),
-      apiGroups: this.listApiGroups(),
       scripts: this.listScripts(),
       scriptGroups: this.listScriptGroups()
     }
@@ -2502,7 +2338,7 @@ export class AgentDomain {
   /**
    * 导入：按 id upsert（**先分组后条目**，条目里的 `groupId` 才指得到东西）。
    *
-   * 三类数据的补丁**合并成一次 `mutate`**：一次导入常常同时动了分组与条目两张表，
+   * 两类数据的补丁**合并成一次 `mutate`**：一次导入常常同时动了分组与条目两张表，
    * 分开落盘既多写几遍盘，也让「导入到一半失败」留下半截状态。
    * 不认识的 kind / 不在 `kinds` 里的 payload 直接跳过（界面勾掉了就不动它）。
    */
@@ -2579,6 +2415,28 @@ export class AgentDomain {
       })
     })
     return this.store.snapshot().subagentSettings
+  }
+
+  // ---------- 会话标题自动命名模型 ----------
+
+  /** 读会话标题生成模型；`null` = 没选（不自动生成标题） */
+  getConversationTitleModel(): ConversationTitleModelSetting | null {
+    return this.store.snapshot().conversationTitleModel
+  }
+
+  /**
+   * 存会话标题生成模型。传 `null` = 清除（关闭标题生成）。
+   *
+   * 与 `saveSubagentSettings` 同款：`undefined` 不会走到这里 —— 调用方要么给一对
+   * id，要么显式给 `null`，避免「只想改一半」把整项悄悄清空。
+   */
+  saveConversationTitleModel(
+    value: ConversationTitleModelSetting | null
+  ): ConversationTitleModelSetting | null {
+    this.store.mutate((d) => {
+      d.conversationTitleModel = normalizeConversationTitleModel(value)
+    })
+    return this.store.snapshot().conversationTitleModel
   }
 
   // ---------- 系统监控偏好（总开关） ----------

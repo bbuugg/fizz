@@ -45,13 +45,6 @@ import type {
   SshTunnelInput,
   SshTunnelRuntime,
   SshTunnelsSnapshot,
-  ApiArrangeInput,
-  ApiGroup,
-  ApiGroupInput,
-  ApiHistoryEntry,
-  ApiHttpResponse,
-  ApiRequestEntry,
-  ApiSendInput,
   ScriptArrangeInput,
   ScriptEntry,
   ScriptGroup,
@@ -67,6 +60,7 @@ import type {
   AppLanguage,
   ContainerProjectCreateInput,
   ContainerProjectUpdateInput,
+  ConversationTitleModelSetting,
   SystemMonitorSettings
 } from '@fizz/contracts'
 import { getLanguage, setLanguage, t } from '@fizz/i18n'
@@ -116,25 +110,6 @@ export type WorkspaceWriteResult =
   | { ok: true; path?: string }
   | { ok: false; error: string }
 
-/**
- * 批量新建请求的一条：`group` 是**分组名**（空串 = 未分组）。
- *
- * 用「名字」而不是分组 id：建组由 store 负责（同名复用已有分组），调用方不需要先
- * 自己去查一遍分组清单 —— 它拿到的只是一份解析结果，根本不知道哪些组已经存在。
- */
-export interface ApiImportEntry {
-  group: string
-  /** 请求种子（id / 时间戳 / groupId 由服务端与 store 定） */
-  entry: Omit<ApiRequestEntry, 'id' | 'createdAt' | 'updatedAt' | 'groupId'>
-}
-
-/** 批量新建请求的载荷（OpenAPI / Swagger 导入用）：先按名字建组，再逐条建请求 */
-export interface ApiImportBatch {
-  /** 需要建的分组名（按出现顺序；同名复用已有分组） */
-  groups: string[]
-  entries: ApiImportEntry[]
-}
-
 export interface ServerListsSlice {
   health: HealthInfo | null
   models: ModelView[]
@@ -145,7 +120,7 @@ export interface ServerListsSlice {
   /**
    * 主机分组：SSH 主机与本机终端**共用**的归类树（多级，`parentId` 自引用）。
    *
-   * 与 `apiGroups` 同款 —— 只承担「归类 + 排序」，条目靠自己的 `groupId` 指过来。
+   * 与脚本分组同款 —— 只承担「归类 + 排序」，条目靠自己的 `groupId` 指过来。
    * 删分组默认不碰主机（移回未分组）；想连主机一起删要显式传 `deleteHosts`。
    */
   hostGroups: HostGroup[]
@@ -167,12 +142,6 @@ export interface ServerListsSlice {
   sshTunnels: SshTunnel[]
   /** 隧道运行态（起停 / 连接数 / 错误）；与配置同属一个快照域，只存在服务端内存 */
   tunnelRuntimes: SshTunnelRuntime[]
-  /** 接口请求集合（HTTP + WebSocket 共用一张表，靠 `protocol` 区分） */
-  apiRequests: ApiRequestEntry[]
-  /** 请求分组（侧边栏树；只承担归类 + 排序） */
-  apiGroups: ApiGroup[]
-  /** 请求历史（每次发送后自动记录，最新在前） */
-  apiHistory: ApiHistoryEntry[]
   /** 主机脚本集合（可在主机上一键执行的命令文本） */
   scripts: ScriptEntry[]
   /** 脚本分组（**单层**；只承担归类 + 排序） */
@@ -186,6 +155,11 @@ export interface ServerListsSlice {
   subagentSettings: SubagentSettings | null
   /** 内置子智能体的生效视图（服务端按内置规格 + 用户覆盖合成） */
   subagentBuiltins: BuiltinSubagentView[]
+  /**
+   * 会话标题生成用的模型（全局一份）；`null` = 未启用（不自动生成标题，不回落会话模型）。
+   * 设置页「模型」顶部那一条读它，服务端首轮自动命名也读同一份。
+   */
+  conversationTitleModel: ConversationTitleModelSetting | null
   /**
    * 内置浏览器（Playwright headless shell）装好了没有 —— 读 `/api/browser/runtime` 的
    * `runtime.installed`，与真正 launch 时的判据同源。
@@ -270,23 +244,6 @@ export interface ServerListsSlice {
   deleteHostGroup: (id: string, deleteHosts?: boolean) => Promise<boolean>
   /** 拖拽重排 / 移动到分组（分组层级 + 主机归属一次提交）→ 写回分组树 + 主机清单 */
   arrangeHosts: (input: HostArrangeInput) => Promise<boolean>
-  // ---------- 接口请求（api-client） ----------
-  /** 新建 / 更新一条请求（带 id 更新）；成功刷列表，失败写 error */
-  saveApiRequest: (input: ApiRequestEntry) => Promise<boolean>
-  deleteApiRequest: (id: string) => Promise<boolean>
-  /**
-   * 批量新建请求（OpenAPI / Swagger 导入）。先按名字建组（同名复用），再逐条建请求。
-   * 成功返回**这一批新建出来的请求**（界面据此打开第一条），失败写 error 并返回空数组。
-   */
-  importApiRequests: (batch: ApiImportBatch) => Promise<ApiRequestEntry[]>
-  /** 拖拽重排（分组树 + 请求归属）；成功刷列表，失败写 error */
-  arrangeApi: (input: ApiArrangeInput) => Promise<boolean>
-  saveApiGroup: (input: ApiGroupInput) => Promise<boolean>
-  /** 删除分组（含多级子树）；`deleteRequests` = 连同子树内请求一起删 */
-  deleteApiGroup: (id: string, deleteRequests?: boolean) => Promise<boolean>
-  /** 覆盖写入整段历史（渲染端裁剪后的窗口）；**失败只写 error，不刷列表**（历史是滑动窗口，界面自己已乐观更新） */
-  saveApiHistory: (entries: ApiHistoryEntry[]) => Promise<boolean>
-  clearApiHistory: () => Promise<boolean>
   // ---------- 主机脚本（scripts） ----------
   /** 新建 / 更新一条脚本（带 id 更新）；成功刷列表，失败写 error */
   saveScript: (input: ScriptInput) => Promise<boolean>
@@ -314,7 +271,7 @@ export interface ServerListsSlice {
     fileName?: string
   }) => Promise<TransferInspectResult | null>
   /**
-   * 执行导入：**成功刷全量列表**（一次可能同时动了三类数据，逐项写回容易漏），
+   * 执行导入：**成功刷全量列表**（一次可能同时动了多类数据，逐项写回容易漏），
    * 失败写 error 并返回 null。返回的统计给界面报「新增 / 覆盖 / 跳过」。
    */
   applyTransferData: (input: {
@@ -322,14 +279,6 @@ export interface ServerListsSlice {
     fileName?: string
     kinds: TransferKind[]
   }) => Promise<TransferImportResult | null>
-  /**
-   * 执行一次 HTTP 请求（服务端发出）。**不刷列表、成功不写 error** ——
-   * 返回的原样结果由调用方（接口调试页）展示状态码 / 耗时 / 响应体；
-   * 网络层失败也在结果里（`status: 0 + error`），只有「拿不到结果」才写 error。
-   */
-  sendApiRequest: (input: ApiSendInput) => Promise<ApiHttpResponse>
-  /** 取消进行中的请求；幂等，失败静默（取消本身不该再弹错） */
-  abortApiRequest: (sendId: string) => Promise<void>
   /**
    * 主机终端拖拽上传（SFTP）用：解析远端路径（缺省 = 家目录）。
    * 未连接时抛错 —— 调用方（终端面板）要把它显示在确认条的「连接失败」态里，
@@ -379,6 +328,14 @@ export interface ServerListsSlice {
    * 某个子智能体自己那份模型走 `setSubagentModelFor`。
    */
   setSubagentModel: (model: { configId: string; modelId: string } | null) => Promise<boolean>
+  /**
+   * 保存会话标题生成用的模型（`null` = 关闭标题生成）。
+   *
+   * 与 `setSubagentModel` 同款：保存后整表刷新，所以下一次自动命名就用新值。
+   */
+  setConversationTitleModel: (
+    model: { configId: string; modelId: string } | null
+  ) => Promise<boolean>
   /**
    * 保存**某个**子智能体自己的模型（`null` = 回兜底模型）。
    *
@@ -545,8 +502,7 @@ export interface ServerListsSlice {
   writeWorkspaceFile: (workspaceId: string, path: string, content: string) => Promise<string | null>
   /**
    * 脚手架：新建一份模板文件（技能 SKILL.md / AGENTS.md 空骨架）。斜线命令
-   * `/create-skill` 已移除，目前没有界面入口；`/init` 不走 —— 那份文档得由模型
-   * 读项目后写（见 `slash-commands.ts`）。
+   * `/create-skill` 与 `/init` 都已移除，目前没有界面入口。
    *
    * 成功返回服务端的应答（落点 + 提示语），失败返回**人话错误**（调用方直接 toast）。
    * 刻意**不套 withRefresh**：建一个文件不会让任何清单变样，刷新整个 app 状态只会把
@@ -680,9 +636,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     hostGroups: [],
     sshTunnels: [],
     tunnelRuntimes: [],
-    apiRequests: [],
-    apiGroups: [],
-    apiHistory: [],
     scripts: [],
     scriptGroups: [],
     workspaces: [],
@@ -692,6 +645,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     skills: null,
     subagentSettings: null,
     subagentBuiltins: [],
+    conversationTitleModel: null,
     browserInstalled: false,
     systemMonitorSettings: null,
     language: getLanguage(),
@@ -709,15 +663,13 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           nextSshHosts,
           nextHostGroups,
           nextSshTunnels,
-          nextApiRequests,
-          nextApiGroups,
-          nextApiHistory,
           nextScripts,
           nextScriptGroups,
           nextWorkspaces,
           nextConversations,
           nextSkills,
           nextSubagents,
+          nextConversationTitleModel,
           nextBrowserRuntime,
           nextSystemMonitor,
           nextLanguage
@@ -729,9 +681,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           api.listSshHosts(),
           api.listHostGroups(),
           api.listSshTunnels(),
-          api.listApiRequests(),
-          api.listApiGroups(),
-          api.listApiHistory(),
           api.listScripts(),
           api.listScriptGroups(),
           api.listWorkspaces(),
@@ -741,6 +690,8 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           // `withRefresh` 的所有动作都靠**这一趟全量刷新**写回 store，漏刷新哪一项，
           // 那一项的 UI 就一直停在初始值（这里 subagentSettings 恒为 null → enabled 恒 []）。
           api.listSubagents(),
+          // 会话标题模型：设置页保存后也走 withRefresh，漏了这条会读到旧值
+          api.getConversationTitleModel(),
           // 内置浏览器装没装：决定工具条那颗开关显不显示（`runtime.installed`）
           api.getBrowserRuntime(),
           // 系统监控偏好同理：`saveSystemMonitorSettings` 也走 withRefresh，
@@ -758,9 +709,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           hostGroups: nextHostGroups,
           sshTunnels: nextSshTunnels.tunnels,
           tunnelRuntimes: nextSshTunnels.runtimes,
-          apiRequests: nextApiRequests,
-          apiGroups: nextApiGroups,
-          apiHistory: nextApiHistory,
           scripts: nextScripts,
           scriptGroups: nextScriptGroups,
           workspaces: nextWorkspaces,
@@ -771,6 +719,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           skills: nextSkills,
           subagentSettings: nextSubagents.subagents,
           subagentBuiltins: nextSubagents.builtin ?? [],
+          conversationTitleModel: nextConversationTitleModel,
           browserInstalled: nextBrowserRuntime.runtime.installed,
           systemMonitorSettings: nextSystemMonitor,
           language: nextLanguage.language,
@@ -779,6 +728,10 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         // 服务端语言同步进本机 i18n 单例（工具 / 提示词已按它生成）
         setLanguage(nextLanguage.language)
         persistLanguage(nextLanguage.language)
+        // 模型 / ACP agent 清单**到齐之后**才补草稿页的预选：校验要读这两份清单，
+        // 早调等于白调。刷新后直接落在新对话页（关光标签 + 刷新 / 空工作区 / 首次启动）
+        // 时没有任何入口调 `openConversation(null)`，不补的话上次的模型就白记了。
+        get().fillDraftTarget()
         // 当前工作区被删 / 目录没了：退到第一个工作区。
         // ⚠️ 优先落**带目录**的：path 为空的内置「任务」虚拟工作区在侧栏里不显示，
         // 落到它上面的话，恢复逻辑会把它的旧会话偷偷打开 —— 用户看到的就是
@@ -831,9 +784,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
             set({ sshTunnels: snap?.tunnels ?? [], tunnelRuntimes: snap?.runtimes ?? [] })
           }
         ],
-        ['apiRequests', (v) => set({ apiRequests: (v as ApiRequestEntry[]) ?? [] })],
-        ['apiGroups', (v) => set({ apiGroups: (v as ApiGroup[]) ?? [] })],
-        ['apiHistory', (v) => set({ apiHistory: (v as ApiHistoryEntry[]) ?? [] })],
         ['scripts', (v) => set({ scripts: (v as ScriptEntry[]) ?? [] })],
         ['scriptGroups', (v) => set({ scriptGroups: (v as ScriptGroup[]) ?? [] })],
         ['workspaces', (v) => set({ workspaces: (v as AgentWorkspace[]) ?? [] })],
@@ -868,7 +818,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         get().setError(errorMessage(err))
       }
     },
-
 
     // ---------- 配置类动作 ----------
     saveAcpAgent: (input) => withRefresh(() => requireApi().saveAcpAgent(input)),
@@ -988,84 +937,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     deleteSshTunnel: (id) => withTunnelSnapshot(() => requireApi().deleteSshTunnel(id)),
     startSshTunnel: (id) => withTunnelSnapshot(() => requireApi().startSshTunnel(id)),
     stopSshTunnel: (id) => withTunnelSnapshot(() => requireApi().stopSshTunnel(id)),
-    // ---------- 接口请求（api-client） ----------
-    saveApiRequest: (input) => withRefresh(() => requireApi().saveApiRequest(input)),
-    deleteApiRequest: (id) => withRefresh(() => requireApi().deleteApiRequest(id)),
-    /**
-     * 批量新建（OpenAPI / Swagger 导入）。
-     *
-     * ⚠️ **刻意不用 `withRefresh` / `withApiTree` 这类壳**：一次导入可能几百条，
-     * 而服务端每个写接口回的**就是最新的那两份清单**（`saveApiRequest` → 请求列表、
-     * `saveApiGroup` → 分组列表），逐条 `refresh()` 等于 N × 十几个接口，几百条能跑几分钟，
-     * 中途界面还被刷得乱跳。这里只在最后把两份清单写回 store 一次 —— 状态 WS 也会推，
-     * 但那是异步的，写回是为了让「导入完成」这一刻列表就已经是对的。
-     *
-     * 请求**逐条串行**：每个应答都是「追加这条之后的全量列表」，并发跑会互相覆盖
-     * （后到的旧列表会把前面的条目抹掉）。
-     */
-    importApiRequests: async (batch) => {
-      const api = get().getApi()
-      if (!api) {
-        get().setError('未连接服务端')
-        return []
-      }
-      try {
-        // 1) 建分组：同名复用（重复导入同一份规格时不该长出第二棵同样的树）
-        const groupIdByName = new Map<string, string>()
-        let groups = get().apiGroups
-        for (const name of batch.groups) {
-          const existed = groups.find((g) => g.name === name)
-          if (existed) {
-            groupIdByName.set(name, existed.id)
-            continue
-          }
-          groups = await api.saveApiGroup({ name })
-          const created = groups.find((g) => g.name === name)
-          if (created) groupIdByName.set(name, created.id)
-        }
-        set({ apiGroups: groups })
-
-        // 2) 建请求：认领这批新增的（用来回给界面「打开第一条」）
-        const prevIds = new Set(get().apiRequests.map((r) => r.id))
-        let requests = get().apiRequests
-        for (const item of batch.entries) {
-          requests = await api.saveApiRequest({
-            // id 空 = 新建（时间戳由服务端盖）；`item.entry` 里没有这三个字段，不会互相覆盖
-            id: '',
-            createdAt: 0,
-            updatedAt: 0,
-            ...item.entry,
-            // 分组名 → 真实 id；解析不出来（理论上不会）就留未分组，别把请求丢掉
-            groupId: item.group ? groupIdByName.get(item.group) : undefined
-          })
-        }
-        set({ apiRequests: requests })
-        return requests.filter((r) => !prevIds.has(r.id))
-      } catch (err) {
-        get().setError(errorMessage(err))
-        return []
-      }
-    },
-    arrangeApi: (input) => withRefresh(() => requireApi().arrangeApi(input)),
-    saveApiGroup: (input) => withRefresh(() => requireApi().saveApiGroup(input)),
-    deleteApiGroup: (id, deleteRequests) =>
-      withRefresh(() => requireApi().deleteApiGroup(id, deleteRequests)),
-    /**
-     * 覆盖写入整段历史。**不刷列表** —— 历史是滑动窗口，界面在发送成功时已乐观更新，
-     * 这里只负责落盘；失败写 error 即可，把列表刷回旧值反而会让用户刚看到的那条记录消失。
-     */
-    saveApiHistory: async (entries) => {
-      const api = get().getApi()
-      if (!api) return false
-      try {
-        await api.saveApiHistory(entries)
-        return true
-      } catch (err) {
-        get().setError(errorMessage(err))
-        return false
-      }
-    },
-    clearApiHistory: () => withRefresh(() => requireApi().clearApiHistory()),
     // ---------- 主机脚本（scripts） ----------
     saveScript: (input) => withRefresh(() => requireApi().saveScript(input)),
     deleteScript: (id) => withRefresh(() => requireApi().deleteScript(id)),
@@ -1106,7 +977,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       }
     },
     /**
-     * 执行导入：**成功刷全量列表**（一次可能同时动了接口请求 / 主机 / 脚本三份数据，
+     * 执行导入：**成功刷全量列表**（一次可能同时动了主机 / 脚本两组数据，
      * 逐项写回容易漏一项、界面就一直停在旧值 —— 同 `withRefresh` 那段注释的教训）。
      * 但这里不能直接用 `withRefresh`：它的返回值被压成了 `boolean`，而界面要的是统计数字。
      */
@@ -1123,34 +994,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       } catch (err) {
         get().setError(errorMessage(err))
         return null
-      }
-    },
-    /**
-     * 执行一次请求：拿回完整结果（状态码 / 耗时 / 响应体）交给调用方展示。
-     * 网络层失败也在结果里（`status: 0 + error`），只有抛异常（如未连接）才兜底成
-     * 同形状的空结果，让调用方永远只处理一条「拿到结果」的路径。
-     */
-    sendApiRequest: async (input) => {
-      const api = get().getApi()
-      if (!api) {
-        get().setError('未连接服务端')
-        return { ok: false, status: 0, statusText: '', headers: {}, body: '', timeMs: 0 }
-      }
-      try {
-        return await api.sendApiRequest(input)
-      } catch (err) {
-        get().setError(errorMessage(err))
-        return { ok: false, status: 0, statusText: '', headers: {}, body: '', timeMs: 0, error: errorMessage(err) }
-      }
-    },
-    abortApiRequest: async (sendId) => {
-      const api = get().getApi()
-      if (!api) return
-      // 取消本身不该再弹错（用户主动中止 / 请求已结束都属正常）
-      try {
-        await api.abortApiRequest(sendId)
-      } catch {
-        /* 静默 */
       }
     },
     /**
@@ -1200,6 +1043,12 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           model
             ? { modelConfigId: model.configId, modelId: model.modelId }
             : { modelConfigId: null, modelId: null }
+        )
+      ),
+    setConversationTitleModel: (model) =>
+      withRefresh(() =>
+        requireApi().saveConversationTitleModel(
+          model ? { configId: model.configId, modelId: model.modelId } : null
         )
       ),
     setSubagentModelFor: (id, model) => {

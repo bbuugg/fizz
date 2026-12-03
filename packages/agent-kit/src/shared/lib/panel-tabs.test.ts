@@ -6,7 +6,7 @@
  * 真踩过：`files:` 加进来时忘了并进 `isToolTabKey`，点「文件管理」直接跳新对话页。
  *
  * 另一条铁律也钉在这里：**会话 id 不是标签 key**。对话标签的 key 是不透明的 `chat:<n>`，
- * 「指向哪条会话」记在 `panel-store` 的指向表里 —— 这样才能保证「草稿发出第一条消息后
+ * 「指向哪条会话」记在会话功能的指向表里 —— 这样才能保证「新对话内容发出第一条消息后
  * key 不变」（否则按 key 索引的落位 / 守卫 / 面板现场全得跟着搬家）。
  *
  * 这个文件对新增前缀的态度是**自动覆盖**：下面把每个工厂函数都调一遍，加新类型时
@@ -14,7 +14,6 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  apiTabKey,
   chatTabKey,
   filesTabKey,
   hostTabKey,
@@ -28,17 +27,12 @@ import {
   sysmonTabKey,
   triggersTabKey,
   tunnelTabKey,
-  NEW_API_REQUEST_ID,
-  NEW_WS_REQUEST_ID
 } from './panel-tabs'
 
 /** 每种工具标签的 key 各一个（新增前缀时往这里补） */
 const cases: Array<[name: string, key: string]> = [
   ['主机终端', hostTabKey('abc-123', 1)],
   ['本机终端', localTabKey(1)],
-  ['接口请求', apiTabKey('req-1')],
-  ['新建请求草稿', apiTabKey(NEW_API_REQUEST_ID)],
-  ['新建 WS 草稿', apiTabKey(NEW_WS_REQUEST_ID)],
   ['脚本管理', scriptsTabKey()],
   ['插件界面', pluginTabKey(1)],
   ['SFTP 文件管理', sftpTabKey('abc-123')],

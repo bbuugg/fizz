@@ -16,8 +16,15 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 /** 只读当前会话 / 当前 Agent+模型的草稿能力，不根据品牌或旧 type 推断语义。 */
 function acpModeState(app: AgentApp) {
   const conversation = app.conversations.find((c) => c.id === app.activeConversationId);
-  const draft = !conversation && app.chatTarget?.backend === "acp" && app.draftAcp &&
-    app.draftAcp.agentId === app.chatTarget.configId && app.draftAcp.modelId === app.chatTarget.modelId
+  /**
+   * 草稿页（还没有会话）上选中的 ACP 目标。**预选进来的目标（上次用过的那个）同样走这里**，
+   * 但那时 `draftAcp` 还是空的 —— 预选时刻意不探（探测要起一次 agent 进程，见 store 的
+   * `preferredTarget`），改由本组件显示时懒探一次。
+   */
+  const target = app.chatTarget;
+  const isDraftAcp = !conversation && target?.backend === "acp" && !!target.configId;
+  const draft = !conversation && target?.backend === "acp" && target.configId && app.draftAcp &&
+    app.draftAcp.agentId === target.configId && app.draftAcp.modelId === target.modelId
       ? app.draftAcp : null;
   const agentId = conversation?.backend === "acp" ? conversation.configId : draft?.agentId;
   const agent = app.acpAgents.find((a) => a.id === agentId);
@@ -26,7 +33,14 @@ function acpModeState(app: AgentApp) {
   const currentId = modes?.available.some((mode) => mode.id === chosen) ? chosen : modes?.current;
   const loading = !!draft?.loading || (!!conversation && !!app.acpConfigLoading);
   const error = draft?.error ?? (conversation ? app.acpConfigError : null);
-  return { conversation, draft, agent, modes, currentId, loading, error };
+  /** 选了 ACP 目标、但这份（agent + 模型）的档位还没探过 / 探的是别的 → 该懒探一次 */
+  const needsProbe = isDraftAcp && !draft;
+  return { conversation, draft, agent, modes, currentId, loading, error, needsProbe };
+}
+
+/** 草稿页是否等着探测 ACP 档位（导出给测试用；界面里只由 `AcpModePill` 使用） */
+export function draftAcpNeedsProbe(app: AgentApp): boolean {
+  return acpModeState(app).needsProbe;
 }
 
 /** 模式使用中性名称，原样展示 ACP 提供的选项；与权限、思考档互不替代。 */
@@ -46,6 +60,24 @@ function AcpModeControl({ app, state }: { app: AgentApp; state: ReturnType<typeo
   const switchingRef = useRef(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const agentId = app.chatTarget?.backend === "acp" ? app.chatTarget.configId : undefined;
+  const modelId = app.chatTarget?.backend === "acp" ? app.chatTarget.modelId : undefined;
+  const probe = app.probeDraftAcp;
+  /**
+   * 懒探：**只在这颗 pill 真要显示时**才起一次 agent 进程。
+   *
+   * 预选（上次用过的外部 Agent）不会在打开新对话页时就探 —— 那等于每次开页白起一个
+   * 进程。探测结果按 agent + 模型缓存在 store 里（`draftAcpCache`），同一个目标只探一次；
+   * 探测中 / 探测失败也会写回 `draftAcp`（带 `loading` / `error`），`needsProbe` 随之为
+   * false，不会重复触发。
+   *
+   * 放在这里（而不是外层 `AcpModePill`）是因为外层会被直接调用取 `key`（见测试），
+   * 那里不能有 hook。
+   */
+  useEffect(() => {
+    if (!state.needsProbe || !agentId) return;
+    void probe(agentId, modelId);
+  }, [state.needsProbe, agentId, modelId, probe]);
   const { conversation, agent, modes, currentId, loading, error } = state;
   if (!agent) return null;
 

@@ -18,7 +18,7 @@ import { resolveClientIp, setClientIp } from './lib/rate-limit'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
 
 const NAME = 'fizz-server'
-const VERSION = '0.0.41'
+const VERSION = '0.0.42'
 
 /**
  * 编译期收集全部 Next 风格路由模块（`api/**\/route.ts`）。
@@ -164,26 +164,12 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     if (mod) mountRouteModule(app, key, mod)
   }
 
-  // ---------- Mobile 产物托管（/m/*） + 手机浏览器自动跳转 ----------
+  // ---------- Mobile 产物托管（/m/*，仅显式访问，不按设备跳转） ----------
   // 产物位置：apps/mobile/dist-server（`npm run build:mobile:hosted` 的产物，base=/m/）。
   // 与 APK 版互不干扰：APK 用 dist/（base=/），这里用 dist-server/（base=/m/）。
-  // 没构建过 hosted 产物时不挂也不跳 —— 手机浏览器照旧用 web 的响应式布局。
+  // 没构建过 hosted 产物时不挂；访问 web 首页始终使用 web，不检测手机 UA。
   const MOBILE_DIR = process.env.FIZZ_MOBILE_DIR ?? join(import.meta.dirname, '../../mobile/dist-server')
   if (staticWeb && existsSync(join(MOBILE_DIR, 'index.html'))) {
-    /**
-     * 手机 UA 访问 web 首页的 HTML 导航 → 302 到 /m/。刻意收窄，避免误伤：
-     * - 只有 `/` 与 `/index.html`：其余路径交给 web 静态 / SPA 回退；
-     * - 必须带 `Accept: text/html`：API、SSE、静态资源、健康检查都不跳；
-     * - 只认 UA：iPad 默认报 Macintosh 桌面 UA 这类误判随它去 web（想用 mobile 版手动开 `/m/`）。
-     */
-    const MOBILE_UA = /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i
-    app.use('*', async (c, next) => {
-      const path = c.req.path
-      if (c.req.method !== 'GET' || (path !== '/' && path !== '/index.html')) return next()
-      if (!(c.req.header('accept') ?? '').includes('text/html')) return next()
-      if (!MOBILE_UA.test(c.req.header('user-agent') ?? '')) return next()
-      return c.redirect('/m/', 302)
-    })
     app.get('/m', (c) => c.redirect('/m/'))
     /** 去掉 `/m` 前缀：`/m/assets/x.js` → `/assets/x.js`（产物内部已是 base=/m/ 的绝对引用） */
     const stripMobile = (p: string): string => p.slice(2)

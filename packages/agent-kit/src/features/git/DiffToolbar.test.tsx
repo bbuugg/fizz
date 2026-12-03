@@ -1,0 +1,35 @@
+/** 防回归：并排视图的折行按钮不能再被禁用，选中态与辅助文案必须跟随实际折行偏好。 */
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '@fizz/ui/tooltip'
+import { DiffToolbar } from './DiffToolbar'
+
+vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
+  useT: () => (text: string) => text
+}))
+
+describe('并排视图折行按钮', () => {
+  it.each([false, true])('两种视图都可以切换折行（wrap=%s）', (wrap) => {
+    for (const viewMode of ['unified', 'split'] as const) {
+      const label = wrap ? '关闭自动折行' : '自动折行'
+      const html = renderToStaticMarkup(
+        <TooltipProvider>
+          <DiffToolbar
+            viewMode={viewMode}
+            onViewModeChange={() => {}}
+            wrap={wrap}
+            onToggleWrap={() => {}}
+            gapCount={0}
+            allExpanded={false}
+            onToggleAll={() => {}}
+          />
+        </TooltipProvider>
+      )
+      const button = html.match(new RegExp(`<button\\b[^>]*aria-label="${label}"[^>]*>`))?.[0]
+      expect(button).toBeDefined()
+      expect(button).not.toMatch(/\bdisabled(?:=|\s|>)/)
+      expect(button).toContain(`aria-pressed="${wrap}"`)
+      expect(html).not.toContain('并排视图固定折行')
+    }
+  })
+})
