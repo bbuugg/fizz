@@ -5,7 +5,7 @@
  * 所以把几条边界钉住。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearChatDraft, loadChatDraft, saveChatDraft, shouldClearChatDraft } from './chat-draft'
+import { clearChatDraft, loadChatDraft, loadDraftWorkspace, saveChatDraft, saveDraftWorkspace, shouldClearChatDraft, storedNewChatDrafts } from './chat-draft'
 import { DRAFT_PANEL_SCOPE } from './panel-session'
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
@@ -13,6 +13,9 @@ const PREFIX = 'fizz.agent.chat.draft.v1:'
 class FakeStorage {
   map = new Map<string, string>()
   failWrites = false
+
+  get length(): number { return this.map.size }
+  key(index: number): string | null { return [...this.map.keys()][index] ?? null }
 
   getItem(key: string): string | null {
     return this.map.get(key) ?? null
@@ -40,6 +43,32 @@ afterEach(() => {
 })
 
 describe('chat-draft', () => {
+  it('多草稿按独立地址恢复正文和工作区，兼容旧单草稿，不混入已有会话', () => {
+    saveDraftWorkspace('draft:a', 'ws-a')
+    saveDraftWorkspace('draft:b', null)
+    saveChatDraft('draft:a', 'A 的正文')
+    saveChatDraft('draft:b', 'B 的正文')
+    saveChatDraft('draft', '升级前的正文')
+    saveChatDraft('conv-a', '已有会话的正文')
+    expect(storedNewChatDrafts()).toEqual(['draft:a', 'draft:b', 'draft'])
+    expect(loadDraftWorkspace('draft:a', 'other')).toBe('ws-a')
+    expect(loadDraftWorkspace('draft:b', 'other')).toBeNull()
+    clearChatDraft('draft:a')
+    expect(storedNewChatDrafts()).toEqual(['draft:b', 'draft'])
+    expect(loadChatDraft('draft:b')).toBe('B 的正文')
+    expect(loadDraftWorkspace('draft:a', 'fallback')).toBe('fallback')
+  })
+
+  it('没有正文的草稿不落工作区元数据，正文清空再写仍恢复本草稿工作区', () => {
+    saveDraftWorkspace('draft:empty', 'ws-a')
+    expect(storage.length).toBe(0)
+    saveChatDraft('draft:empty', '第一版')
+    saveChatDraft('draft:empty', '')
+    expect(storage.length).toBe(0)
+    saveChatDraft('draft:empty', '第二版')
+    expect(loadDraftWorkspace('draft:empty', 'other')).toBe('ws-a')
+    clearChatDraft('draft:empty')
+  })
   it('按会话隔离并原样读回', () => {
     saveChatDraft('conv-a', '给 A 的半句话')
     saveChatDraft('conv-b', '给 B 的半句话')

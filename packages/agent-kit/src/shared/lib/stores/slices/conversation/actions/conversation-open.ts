@@ -6,12 +6,17 @@ import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveConversationId } from "../storage";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
+import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
 
 export function createConversationOpenActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "openConversation" | "retryLoadMessages" | "reloadAcpSession" | "reloadConversation"
+  | "openConversation"
+  | "fillDraftTarget"
+  | "retryLoadMessages"
+  | "reloadAcpSession"
+  | "reloadConversation"
 > {
   const { set, get, api, readSlice, writeSlice, pruneSlices, preferredTarget, loadConversation, loadMessages, pump } = ctx;
 
@@ -49,8 +54,21 @@ export function createConversationOpenActions(
       // 记住现场：下次启动直接回到这个会话（它自己记着选的模型）
       saveActiveConversationId(conversationId);
       if (!conversationId) {
-        // 标签导航只恢复已有草稿；显式「新建」才初始化下面的待定选择。
-        if (opts?.keepScroll) return;
+        /**
+         * 标签导航只恢复已有草稿；显式「新建」才初始化下面的待定选择。
+         *
+         * 但「恢复」要顺手补一件事：这个草稿标签可能是启动时补出来的（谁都没走过
+         * 「新建」入口），它的模型还是空的 —— 那不算「用户在挑」，补上上次用的模型才算
+         * 恢复。`fillDraftTarget` 只填空、不动 MCP / 浏览器偏好，所以不会打断正在进行的
+         * 草稿。
+         */
+        if (opts?.keepScroll) {
+          const tabKey = activeTabKey();
+          const draft = tabKey ? get().conversationDrafts[tabKey] : undefined;
+          if (draft) get().selectWorkspace(draft.workspaceId, false);
+          get().fillDraftTarget();
+          return;
+        }
         // 回到「开始新对话」页：预选清单第一份**有可用模型**的配置（具体的配置 + 模型，
         // 下拉里显示真实名字）—— 不继承上一个会话的选择，也不存在「默认」概念。
         // 各会话的现场都留在会话清单项上，切回来原样还在 —— 不清任何东西。
@@ -146,6 +164,34 @@ export function createConversationOpenActions(
       /** localStorage 缓存先顶上：服务端那份要等一个往返，不能让它拖住首帧 */
       void loadConversation(conversationId);
       pruneSlices(conversationId);
+    },
+    /**
+     * 补一次「新对话页的预选模型」：只填空，不覆盖用户已经选好的那份。
+     *
+     * 为什么需要它：`openConversation(null)` 是唯一铺设草稿的地方，但它要么由「新对话」
+     * 入口显式调用，要么在标签被激活时走 `keepScroll` 早退。**刷新后直接落在草稿页**那条
+     * 路径（关光标签 + 刷新、工作区里一条会话都没有、首次启动）谁都没调它 —— 草稿是
+     * store 初值（`chatTarget: null`），上一次的模型明明记着，pill 却显示「选择模型」。
+     *
+     * 由 `refresh()` 在模型 / agent 清单落地后调一次（清单没到之前 `preferredTarget()`
+     * 校验不过，早调等于白调）。已经有目标时不动：那是用户在这个标签上正在挑的选择。
+     */
+    fillDraftTarget: () => {
+      set((state) => {
+        let conversationDrafts = state.conversationDrafts;
+        for (const [key, draft] of Object.entries(conversationDrafts)) {
+          if (draft.settings.chatTarget) continue;
+          const target = preferredTarget(draft.workspaceId);
+          if (target) conversationDrafts = { ...conversationDrafts, [key]: {
+            ...draft, settings: { ...draft.settings, chatTarget: target },
+          } };
+        }
+        const target = !state.activeConversationId && !state.draftSettings.chatTarget ? preferredTarget() : null;
+        return {
+          conversationDrafts,
+          ...(target ? { draftSettings: { ...state.draftSettings, chatTarget: target } } : {}),
+        };
+      });
     },
     retryLoadMessages: () => {
       const id = get().activeConversationId;

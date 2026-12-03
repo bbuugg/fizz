@@ -24,6 +24,7 @@ import { createConversationForkActions } from "./actions/conversation-fork";
 import { createQueueActions } from "./actions/queue";
 import { createRunActions } from "./actions/run";
 import { createApprovalsActions } from "./actions/approvals";
+import { createDraftActions } from "./actions/drafts";
 import { emptyDraftSettings } from "./state";
 import {
   loadActiveWorkspaceId,
@@ -76,6 +77,7 @@ export const createConversationSlice: StateCreator<
     activeConversationId: null,
     // 会话的现场只有一份真源（清单项），全局只留「新对话页」这一份草稿
     draftSettings: emptyDraftSettings(),
+    conversationDrafts: {},
     draftAcp: null,
     runningConversations: {},
     blankIntent: false,
@@ -106,6 +108,7 @@ export const createConversationSlice: StateCreator<
     runRound: ctx.runRound,
     ...createLocalStateActions(ctx),
     ...createTargetsActions(ctx),
+    ...createDraftActions(ctx),
     ...createSettingsActions(ctx),
     ...createStreamActions(ctx),
     ...createConversationOpenActions(ctx),

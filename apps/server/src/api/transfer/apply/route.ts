@@ -4,8 +4,8 @@
  * POST /api/transfer/apply  body `{ dataBase64: string, fileName?: string, kinds: TransferKind[] }`
  *   → `TransferImportResult`（`{ added, updated, skipped }`，按类型分列）
  *
- * 只写 `kinds` 里勾中的那几类：界面勾掉了就不动它（一个包里三类数据全有是常态，
- * 但用户可能只想恢复接口请求）。
+ * 只写 `kinds` 里勾中的那几类：界面勾掉了就不动它（一个包里两类数据全有是常态，
+ * 但用户可能只想恢复脚本）。
  *
  * 落盘走 `domain.importTransfer` → `store.mutate`，而 `state.ts` 的 live store 会在每次
  * `mutate` 后自动标脏全部 store 域，所以前端不需要在这里另发通知。

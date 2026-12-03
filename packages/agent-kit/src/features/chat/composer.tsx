@@ -34,6 +34,7 @@ import { filterCommands, parseSlashInput } from '@fizz/agent-kit/shared/lib/slas
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useVoiceSilenceTimeout } from '@fizz/agent-kit/shared/lib/voice-prefs'
 import { parseComposerDoc, serializeComposerDoc } from '@fizz/agent-kit/shared/lib/composer-doc'
+import type { QuoteMark } from '@fizz/contracts/quote-pointer'
 import {
   COMPOSER_EDITOR_CLASS,
   COMPOSER_EXTENSIONS,
@@ -226,6 +227,12 @@ interface ComposerProps {
   /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
   onOpenMention?: (path: string) => void
   /**
+   * 点输入框里的引用：跳回被引用的那段消息并高亮它。
+   *
+   * 不传（工作台 / 片段渲染这类没有消息区的宿主）= 引用不可点，只是正文里的一枚 chip。
+   */
+  onOpenQuote?: (mark: QuoteMark) => void
+  /**
    * 紧凑输入框：初始高度收成一行的量级（而不是默认的三行）。
    *
    * 给**窄面板**里的助手用 —— 面板只有 ~384px 宽（可拖到 320），默认 `min-h-[72px]`
@@ -278,6 +285,7 @@ export function Composer({
   slashContext,
   onSearchFiles,
   onOpenMention,
+  onOpenQuote,
   compact = false,
   voiceScope
 }: ComposerProps) {
@@ -529,9 +537,9 @@ export function Composer({
         editorApiRef.current
           ? serializeComposerDoc(composerDocOf(editorApiRef.current))
           : valueRef.current,
-      insertQuote: (text: string, messageId?: string | null) => {
+      insertQuote: (quote) => {
         const instance = editorApiRef.current
-        if (instance) insertQuoteBlock(instance, text, messageId ?? null)
+        if (instance) insertQuoteBlock(instance, quote)
       },
       insertText: (text: string) => {
         const instance = editorApiRef.current
@@ -973,7 +981,7 @@ export function Composer({
               这些都不再靠「镜像层 + 正则」假装。
             */}
             <div className="relative">
-              <ComposerEditorProvider onOpenMention={onOpenMention}>
+              <ComposerEditorProvider onOpenMention={onOpenMention} onOpenQuote={onOpenQuote}>
                 <ComposerEditor editor={editor} compact={compact} />
               </ComposerEditorProvider>
               {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}

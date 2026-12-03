@@ -1,5 +1,5 @@
 /**
- * 数据导入 / 导出：把「接口请求 / 主机 / 脚本」整理成可移植的 JSON，或把 JSON 导回库里。
+ * 数据导入 / 导出：把「主机 / 脚本」整理成可移植的 JSON，或把 JSON 导回库里。
  *
  * 照搬 dogi 的 `src/main/services/transfer/index.ts`，但**换成纯函数**：这里只算
  * 「导出成什么」与「导入后数据变成什么」，真正落盘由 `AgentDomain` 调 `store.mutate`。
@@ -8,7 +8,7 @@
  * ## 格式与 dogi 逐字段一致
  *
  * 外壳是 `{ version: 1, kind, exportedAt, groups, items }`，`kind` 名沿用 dogi 的
- * `hosts` / `api`（fizz 没有笔记，另加了 `scripts`）。所以 **dogi 导出的 `api.json`
+ * `hosts`（fizz 没有笔记，另加了 `scripts`）。所以 **dogi 导出的 `hosts.json`
  * 能直接导进来**，fizz 导出的包也能被 dogi 读回去。
  *
  * ## 两条硬规则（同 dogi）
@@ -28,11 +28,6 @@
  * 而不是留一个指不到东西的 id。
  */
 import type {
-  ApiBodyType,
-  ApiGroup,
-  ApiHeaderPair,
-  ApiProtocol,
-  ApiRequestEntry,
   HostConfig,
   HostGroup,
   ScriptEntry,
@@ -47,18 +42,16 @@ import type { CoreData, StoredHost, StoredLocalHost, StoredSshHost } from './sto
 /** 类型 → 包里的文件名（dogi 同款名字；`kind` 与文件名的对应关系是导入时的判据之一） */
 export const FILE_OF: Record<TransferKind, string> = {
   hosts: 'hosts.json',
-  api: 'api.json',
   scripts: 'scripts.json'
 }
 
-/** 三类数据的显示名（界面文案与错误信息共用一份） */
+/** 各类数据的显示名（界面文案与错误信息共用一份） */
 export const KIND_LABEL: Record<TransferKind, string> = {
   hosts: '主机',
-  api: '接口请求',
   scripts: '脚本'
 }
 
-/** 文件名 → 类型（只认这三个名字，其它文件在 zip 里被忽略） */
+/** 文件名 → 类型（只认这两个名字，其它文件在 zip 里被忽略） */
 const KIND_OF: Record<string, TransferKind> = Object.fromEntries(
   Object.entries(FILE_OF).map(([kind, file]) => [file, kind as TransferKind])
 )
@@ -69,7 +62,7 @@ export function kindOfFile(fileName: string): TransferKind | null {
 }
 
 /** 全部类型（界面「全选」与默认勾选） */
-export const ALL_TRANSFER_KINDS: TransferKind[] = ['api', 'hosts', 'scripts']
+export const ALL_TRANSFER_KINDS: TransferKind[] = ['hosts', 'scripts']
 
 // ---------------------------------------------------------------------------
 // 导出：把库里的数据整理成「干净」的可移植结构
@@ -85,8 +78,6 @@ export const ALL_TRANSFER_KINDS: TransferKind[] = ['api', 'hosts', 'scripts']
 export interface TransferSnapshot {
   hosts: HostConfig[]
   hostGroups: HostGroup[]
-  apiRequests: ApiRequestEntry[]
-  apiGroups: ApiGroup[]
   scripts: ScriptEntry[]
   scriptGroups: ScriptGroup[]
 }
@@ -151,33 +142,6 @@ function hostOut(h: HostConfig): Record<string, unknown> {
   }
 }
 
-/**
- * 接口请求的可移植形状。
- *
- * 请求体形态与两张表单一起带走：只导正文等于把 `form-data` 请求导成空 raw
- * （同 dogi 的注释）。`rejectUnauthorized` 是「显式 false 才代表不校验」，
- * 缺省才代表正常校验 —— 原样带过去，别写死 true。
- */
-function apiOut(r: ApiRequestEntry): Record<string, unknown> {
-  return {
-    id: r.id,
-    name: r.name,
-    method: r.method,
-    url: r.url,
-    headers: r.headers ?? [],
-    body: r.body ?? '',
-    ...(r.bodyType ? { bodyType: r.bodyType } : {}),
-    ...(r.bodyUrlencoded ? { bodyUrlencoded: r.bodyUrlencoded } : {}),
-    ...(r.bodyFormFields ? { bodyFormFields: r.bodyFormFields } : {}),
-    ...(r.protocol ? { protocol: r.protocol } : {}),
-    ...(r.subprotocols ? { subprotocols: r.subprotocols } : {}),
-    ...(r.rejectUnauthorized !== undefined ? { rejectUnauthorized: r.rejectUnauthorized } : {}),
-    ...(r.groupId ? { groupId: r.groupId } : {}),
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt
-  }
-}
-
 /** 脚本的可移植形状 */
 function scriptOut(s: ScriptEntry): Record<string, unknown> {
   return {
@@ -205,10 +169,6 @@ export function buildTransferPayload(
       groups = snap.hostGroups.map(groupOut)
       items = snap.hosts.map(hostOut)
       break
-    case 'api':
-      groups = snap.apiGroups.map(groupOut)
-      items = snap.apiRequests.map(apiOut)
-      break
     case 'scripts':
       groups = snap.scriptGroups.map(groupOut)
       items = snap.scripts.map(scriptOut)
@@ -227,7 +187,7 @@ export function buildTransferPayload(
 /**
  * 结构校验：不合法就抛给调用方当错误提示，宁可拒绝也不写脏数据。
  *
- * `kind` 必须与文件名对得上 —— 这条同时挡住了「把 hosts.json 改名成 api.json」这类
+ * `kind` 必须与文件名对得上 —— 这条同时挡住了「把 hosts.json 改名成 scripts.json」这类
  * 误操作（内容与名字不符，写进去就是一堆解不开的条目）。
  *
  * 只用于 **zip 里的条目**：那里文件名是导出方写死的，对不上就是真的坏了。
@@ -246,8 +206,8 @@ export function parseTransferPayload(fileName: string, raw: string): { kind: Tra
 /**
  * 解析一份**单独的 JSON**：类型从内容里的 `kind` 读，不认文件名。
  *
- * 与 `parseTransferPayload` 分开是必要的：用户从 dogi 的 zip 里把 `api.json` 解出来、
- * 顺手改名成 `我的接口.json` 是完全正常的用法，按文件名认会白白拒掉。zip 里则相反 ——
+ * 与 `parseTransferPayload` 分开是必要的：用户从 dogi 的 zip 里把 `hosts.json` 解出来、
+ * 顺手改名成 `我的主机.json` 是完全正常的用法，按文件名认会白白拒掉。zip 里则相反 ——
  * 文件名是导出方写的，必须与内容对得上。
  */
 export function parseTransferDocument(
@@ -270,7 +230,7 @@ function validateShape(fileName: string, raw: string): { kind: TransferKind; pay
   }
   const obj = json as Partial<TransferPayload>
   const kind = obj.kind
-  if (kind !== 'hosts' && kind !== 'api' && kind !== 'scripts') {
+  if (kind !== 'hosts' && kind !== 'scripts') {
     throw new Error(`${fileName} 不认识的数据类型：${String(kind)}`)
   }
   if (obj.version !== 1) throw new Error(`${fileName} 的数据版本不受支持（${String(obj.version)}）`)
@@ -301,109 +261,6 @@ function pickGroup(raw: unknown): PortableGroup | null {
   const name = str(raw.name)
   if (!id || !name) return null
   return { id, name, parentId: str(raw.parentId), createdAt: num(raw.createdAt, Date.now()) }
-}
-
-const API_BODY_TYPES: ApiBodyType[] = ['none', 'raw', 'x-www-form-urlencoded', 'form-data']
-const API_PROTOCOLS: ApiProtocol[] = ['http', 'ws']
-
-/**
- * 键值对收敛：丢掉两栏都空的占位行（导出包里常有 `{ key: '', value: '' }`）。
- * `enabled` 只在原数据显式带了布尔值时才带过来 —— 缺省即启用，
- * 不无中生有写字段（写上去会让导出包凭空多出一堆 `enabled: true`）。
- */
-function pickPairs(raw: unknown): ApiHeaderPair[] {
-  if (!Array.isArray(raw)) return []
-  const out: ApiHeaderPair[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    const key = typeof item.key === 'string' ? item.key : ''
-    const value = typeof item.value === 'string' ? item.value : ''
-    if (!key && !value) continue
-    out.push({
-      key,
-      value,
-      ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {})
-    })
-  }
-  return out
-}
-
-/** 表单字段收敛（比键值对多一个 `isFile` / `enabled`） */
-function pickFormFields(raw: unknown): ApiRequestEntry['bodyFormFields'] {
-  if (!Array.isArray(raw)) return []
-  const out: NonNullable<ApiRequestEntry['bodyFormFields']> = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    const key = typeof item.key === 'string' ? item.key : ''
-    const value = typeof item.value === 'string' ? item.value : ''
-    if (!key && !value) continue
-    out.push({
-      key,
-      value,
-      ...(item.isFile ? { isFile: true } : {}),
-      ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {})
-    })
-  }
-  return out
-}
-
-/**
- * 接口请求收敛。**必须有 id 与 url** —— 没有 url 的请求导进来点了也是白点，
- * 不如跳过并报数（同 dogi 的 `pickItem`）。
- *
- * ## `protocol` 里的 `https` 要落到 url 上
- *
- * dogi 的 `protocol` 兼作「url 没写协议头时补哪个」的提示，取值有 `'https'`；
- * 而 fizz 的 `ApiProtocol` 只有 `'http' | 'ws'`，协议归 url 自己带
- * （服务端 `withProtocol`：没有协议头就补 `http://`）。
- *
- * 所以 `protocol: 'https'` + 无协议头的 url 必须在**导入时**把 `https://` 补进 url ——
- * 否则这几条会被悄悄降级成 http（实测桌面上那份 dogi 导出里就有 2 条这种）。
- */
-function pickApiItem(raw: unknown): ApiRequestEntry | null {
-  if (!isRecord(raw)) return null
-  const id = str(raw.id)
-  const rawUrl = str(raw.url)
-  if (!id || !rawUrl) return null
-
-  const now = Date.now()
-  const headers = pickPairs(raw.headers)
-  const bodyType = API_BODY_TYPES.includes(raw.bodyType as ApiBodyType)
-    ? (raw.bodyType as ApiBodyType)
-    : undefined
-  const protocol = API_PROTOCOLS.includes(raw.protocol as ApiProtocol)
-    ? (raw.protocol as ApiProtocol)
-    : undefined
-  const subprotocols = Array.isArray(raw.subprotocols)
-    ? raw.subprotocols.filter((x): x is string => typeof x === 'string' && x.length > 0)
-    : undefined
-  const urlencoded = pickPairs(raw.bodyUrlencoded)
-  const formFields = pickFormFields(raw.bodyFormFields)
-
-  const schemeHint = typeof raw.protocol === 'string' ? raw.protocol.toLowerCase() : ''
-  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl)
-  const url = schemeHint === 'https' && !hasScheme ? `https://${rawUrl}` : rawUrl
-
-  return {
-    id,
-    name: str(raw.name) ?? `${str(raw.method) ?? 'GET'} ${url}`,
-    method: (str(raw.method) ?? 'GET').toUpperCase(),
-    url,
-    headers,
-    body: typeof raw.body === 'string' ? raw.body : '',
-    ...(bodyType ? { bodyType } : {}),
-    ...(urlencoded.length ? { bodyUrlencoded: urlencoded } : {}),
-    ...(formFields?.length ? { bodyFormFields: formFields } : {}),
-    ...(protocol ? { protocol } : {}),
-    ...(subprotocols?.length ? { subprotocols } : {}),
-    // 「显式 false 才是不校验」—— 只有真的带了布尔值才写回去，缺省保持缺省
-    ...(typeof raw.rejectUnauthorized === 'boolean'
-      ? { rejectUnauthorized: raw.rejectUnauthorized }
-      : {}),
-    groupId: str(raw.groupId),
-    createdAt: num(raw.createdAt, now),
-    updatedAt: num(raw.updatedAt, now)
-  }
 }
 
 /** 脚本收敛：必须有 id 与 name */
@@ -513,15 +370,14 @@ export function applyTransferPayload(
   data: CoreData
 ): TransferPatch {
   if (kind === 'hosts') return applyHosts(payload, data)
-  if (kind === 'api') return applyApi(payload, data)
   return applyScripts(payload, data)
 }
 
 /**
  * 主机：先分组后条目，逐个 upsert；跳板引用指向不存在的条目时摘掉。
  *
- * 分组与 `applyApi` 同一套规则（多级、`parentId` 一起覆盖、父分组不在时降级为顶级），
- * 差别只在返回的补丁键是 `hostGroups`。dogi 的 `hosts.json` 不带分组（`groups` 为空），
+ * 分组规则：多级、`parentId` 一起覆盖、父分组不在时降级为顶级；返回的补丁键是
+ * `hostGroups`。dogi 的 `hosts.json` 不带分组（`groups` 为空），
  * 导进来就是「一台主机都没分组」，照样能用。
  */
 function applyHosts(payload: TransferPayload, data: CoreData): TransferPatch {
@@ -613,67 +469,6 @@ function mergeStoredHost(prev: StoredHost, incoming: StoredHost): StoredHost {
     ...(prev.privateKey ? { privateKey: prev.privateKey } : {}),
     ...(prev.passphrase ? { passphrase: prev.passphrase } : {})
   }
-}
-
-/**
- * 接口请求：先分组后条目；分组支持多级（父分组不在时降级为顶级，不留悬空 parentId）
- *
- * ⚠️ 分组**要连 `parentId` 一起覆盖**，不能只改名字：本项目的导出是带层级的，
- * 只改名字会让「导出 → 导入」在多级分组上对不上（dogi 的导出压根不带 parentId，
- * 所以它那边没这个问题；我们是超集，就得自己保证往返一致）。
- * `createdAt` 则保留本地的 —— 那是「这条分组什么时候建的」，不该被导入包改写。
- */
-function applyApi(payload: TransferPayload, data: CoreData): TransferPatch {
-  const groups = [...data.apiGroups]
-  const groupIds = new Set(groups.map((g) => g.id))
-  for (const raw of payload.groups) {
-    const g = pickGroup(raw)
-    if (!g) continue
-    groupIds.add(g.id)
-    const idx = groups.findIndex((x) => x.id === g.id)
-    if (idx >= 0) {
-      groups[idx] = {
-        ...groups[idx],
-        name: g.name,
-        ...(g.parentId ? { parentId: g.parentId } : { parentId: undefined }),
-        createdAt: groups[idx].createdAt
-      }
-    } else {
-      groups.push({ id: g.id, name: g.name, ...(g.parentId ? { parentId: g.parentId } : {}), createdAt: g.createdAt })
-    }
-  }
-  // 父分组：必须在（本次导入后的）分组集合里，且不能指向自己
-  for (let i = 0; i < groups.length; i++) {
-    const parentId = groups[i].parentId
-    if (parentId && (!groupIds.has(parentId) || parentId === groups[i].id)) {
-      const { parentId: _drop, ...rest } = groups[i]
-      groups[i] = rest
-    }
-  }
-
-  const requests = [...data.apiRequests]
-  let added = 0
-  let updated = 0
-  let skipped = 0
-
-  for (const raw of payload.items) {
-    const item = pickApiItem(raw)
-    if (!item) {
-      skipped++
-      continue
-    }
-    // 悬挂引用：分组没跟着一起导入（且库里也没有）时按「未分组」处理
-    if (item.groupId && !groupIds.has(item.groupId)) item.groupId = undefined
-    const idx = requests.findIndex((r) => r.id === item.id)
-    if (idx >= 0) {
-      requests[idx] = { ...requests[idx], ...item }
-      updated++
-    } else {
-      requests.push(item)
-      added++
-    }
-  }
-  return { patch: { apiGroups: groups, apiRequests: requests }, added, updated, skipped }
 }
 
 /** 脚本：分组只有一层；未分组脚本由渲染端恒排在最前 */

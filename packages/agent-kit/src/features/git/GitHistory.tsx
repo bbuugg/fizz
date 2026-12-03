@@ -202,7 +202,7 @@ function CommitDetail({
         {expanded && (
           // pl-14 ≈ 文件行缩进 + 状态字母 w-4 + gap-1.5：diff 正文与文件名左对齐
           <div className="pl-14">
-            <FileDiffView path={fullLabel} hunks={hunks} hideHeader showScrollbar />
+            <FileDiffView path={fullLabel} hunks={hunks} hideHeader />
           </div>
         )}
       </div>

@@ -1,5 +1,5 @@
 /**
- * 选一个本地文件并读出来（数据导入 / OpenAPI 规格导入共用）。
+ * 选一个本地文件并读出来（数据导入用）。
  *
  * 为什么不用 `showOpenFilePicker`（File System Access API）：那个 API 只在**安全上下文**
  * 且有**用户手势**时可用，局域网 `http://<ip>` 下直接没有；隐藏 `<input type="file">`
@@ -17,8 +17,8 @@
  *
  * ## 为什么在 shared
  *
- * 原先住在 `features/transfer/`，接口请求的 OpenAPI 导入也要选文件 —— 两个功能区都要用，
- * 按 renderer 分层规矩搬到 `shared/lib`（`features/<功能>/` 只服务一个功能区）。
+ * 原先住在 `features/transfer/`，为了让模块级分层更清楚搬到 `shared/lib`
+ * （`features/<功能>/` 只服务一个功能区）。
  */
 import { fileToBase64 } from '@fizz/agent-client/api'
 

@@ -33,6 +33,15 @@ export const SETTINGS: Record<string, string> = {
   '偏好': 'Preferences',
   'AI': 'AI',
   '模型 ({count})': 'Models ({count})',
+  '会话标题生成模型': 'Conversation title model',
+  '不启用': 'Off',
+  '已关闭会话标题生成': 'Conversation title generation is off',
+  '已保存会话标题模型': 'Conversation title model saved',
+  '保存失败': 'Failed to save',
+  '选中后，新会话发出的第一条消息会用它生成会话名，内置模型与外部 Agent（ACP）会话都适用；不选则不生成。只发一次很短的请求，选一个便宜的小模型即可。':
+    'When selected, the first message of a new conversation is used to name it — for both built-in models and external Agent (ACP) sessions. Leave it off to disable title generation. It is a single short request, so a cheap small model is enough.',
+  '原来选的模型已不可用，请重新选择；在此之前不会生成标题。':
+    'The previously selected model is no longer available. Pick another one; until then no titles will be generated.',
   'Agents ({count})': 'Agents ({count})',
   'MCP ({count})': 'MCP ({count})',
   '技能 ({count})': 'Skills ({count})',

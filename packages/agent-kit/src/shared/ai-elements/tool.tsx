@@ -427,8 +427,8 @@ function HoverAutoScrollSpan({
  *
  * 文本区域可收缩且不设百分比宽度，右侧按钮作为独立固定区。
  *
- * 抽成组件是因为触屏与桌面两条分支渲染的是同一对文本，只是外层交互不同
- * （点开弹窗 / 悬停 Tooltip）。
+ * 桌面渲染标题与明细；触屏的标题留在卡片触发器内，这里只渲染明细，
+ * 避免点工具名时被全文弹窗的热区拦截。
  *
  * 明细还可以**可点**（`detailAction`）：文件类工具的明细就是它读 / 写 / 改的那个文件，
  * 点一下在右侧「文件」面板里打开它。只换外层元素（`span[role=button]`），截断与让位
@@ -443,7 +443,7 @@ function ToolHeadLabel({
   detailAction,
   extra,
 }: {
-  titleText: string;
+  titleText?: string;
   detail?: string;
   /** 明细可点时的动作（见 `ToolHeaderProps.detailAction`）；不传就是普通文字 */
   detailAction?: { label: string; run: () => void };
@@ -452,9 +452,11 @@ function ToolHeadLabel({
 }) {
   return (
     <>
-      <span className="min-w-0 max-w-full shrink-0 overflow-x-auto no-scrollbar whitespace-nowrap text-sm leading-5" title={titleText}>
-        {titleText}
-      </span>
+      {titleText ? (
+        <span className="min-w-0 max-w-full shrink-0 overflow-x-auto no-scrollbar whitespace-nowrap text-sm leading-5" title={titleText}>
+          {titleText}
+        </span>
+      ) : null}
       {detail ? (
         detailAction ? (
           /*
@@ -621,19 +623,19 @@ export const ToolHeader = ({
    * 而且展开与否是用户自己的选择（默认仍是收起，见 `PartView` 的 `ToolCallCard`）。
    *
    * ⚠️ 也**不要**改成原生 `disabled`：按钮一旦 disabled，浏览器会吞掉它内部所有子元素的
-   * click —— 触屏上「点标题看完整命令」会连带失效。
+   * click —— 触屏上「点明细看完整命令」会连带失效。
    */
   const titleText = title ?? type.split("-").slice(1).join("-");
   /** 头部那颗图标：工具名优先、ACP 类别兜底、认不出才扳手（见 `toolHeadIcon`） */
   const HeadIcon = toolTypeIcon(type, acpKind);
   /**
-   * 标题能不能点开全文弹窗。
+   * 明细能不能点开全文弹窗。
    *
-   * 触屏没有 hover，长标题只能靠弹窗看全文；但**只有真的会渲染弹窗时**（`detail` 存在，
+   * 触屏没有 hover，长明细只能靠弹窗看全文；但**只有真的会渲染弹窗时**（`detail` 存在，
    * 见函数末尾那个 `!touch || !detail` 的短路）才把它变成可点区域 —— 否则点了一下没反应，
    * 比不能点更糟。
    */
-  const titleOpenable = touch && !!detail;
+  const detailOpenable = touch && !!detail;
   const openDetail = (): void => setDetailOpen(true);
 
   /*
@@ -666,34 +668,36 @@ export const ToolHeader = ({
         {/*
            * 标题保持单行；明细独立横向滚动，不用省略号。
          */}
-        {titleOpenable ? (
-          // 触屏：没有 hover，点名字（或明细）开全文弹窗 —— 弹窗里标题与明细都在。
-          // 阻止冒泡，否则会同时触发卡片展开 / 收起。
-          // 明细自己可点（`detailAction`）时它先拦下这一下，于是点路径是「打开那个文件」，
-          // 点标题仍是全文弹窗 —— 两者不冲突。
-          <span
-            role="button"
-            tabIndex={0}
-            title={titleText}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              openDetail();
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") return;
-              event.preventDefault();
-              event.stopPropagation();
-              openDetail();
-            }}
-            className="flex min-w-0 flex-1 flex-nowrap cursor-pointer items-center gap-2 transition-colors hover:text-foreground"
-          >
-            <ToolHeadLabel
-              titleText={titleText}
-              detail={detail}
-              detailAction={detailAction}
-              extra={detailExtra}
-            />
+        {detailOpenable ? (
+          // 工具名留在外层 Trigger 的热区里，与最右侧箭头共用卡片开合；
+          // 只有中间明细拦冒泡、打开全文弹窗。文件路径仍优先走 detailAction。
+          <span className="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
+            <span className="min-w-0 max-w-full shrink-0 overflow-x-auto no-scrollbar whitespace-nowrap text-sm leading-5" title={titleText}>
+              {titleText}
+            </span>
+            <span
+              role="button"
+              tabIndex={0}
+              title={detail}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openDetail();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                event.stopPropagation();
+                openDetail();
+              }}
+              className="flex min-w-0 flex-1 flex-nowrap cursor-pointer items-center gap-2 transition-colors hover:text-foreground"
+            >
+              <ToolHeadLabel
+                detail={detail}
+                detailAction={detailAction}
+                extra={detailExtra}
+              />
+            </span>
           </span>
         ) : (
           <Tooltip delayDuration={100}>

@@ -89,7 +89,7 @@ export function SidebarMenu({
             {tr('命令面板')}
           </DropdownMenuItem>
           {/*
-            导入 / 导出：三类数据（接口请求 / 主机 / 脚本）打包带走或导回。
+            导入 / 导出：两类数据（主机 / 脚本）打包带走或导回。
             子菜单而不是两个平级项 —— 它们是同一件事的两个方向。
           */}
           <DropdownMenuSub>

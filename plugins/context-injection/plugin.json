@@ -1,0 +1,8 @@
+{
+  "id": "context-injection",
+  "name": "上下文注入",
+  "version": "1.2.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "description": "每轮对话注入上下文：自己的长期约定，以及工作区 AGENTS.md 项目规则"
+}

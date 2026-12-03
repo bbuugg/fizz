@@ -24,16 +24,15 @@
  * `selectWorkspace` + `loadMessages`，重复打开等于白拉一次历史。
  */
 import { useCallback } from 'react'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   activateTab,
   activeTabKey,
-  conversationOfTab,
   getPanelState,
   requestCloseGroup,
   requestCloseTabs,
   setActiveGroup
 } from '@fizz/agent-kit/shared/lib/panel-store'
+import { usePanelRegistry } from '@fizz/agent-kit/shell/layout/panel-view/registry'
 
 /** `useGroupActions` 的返回值：组外壳（标签条 / 手机顶栏）与标签内容层共用这一份 */
 export interface GroupActions {
@@ -50,22 +49,11 @@ export interface GroupActions {
 }
 
 export function useGroupActions(): GroupActions {
-  const { app, openConversation } = useAppContext()
+  const { actions } = usePanelRegistry()
 
   const syncConversation = useCallback(
-    (key: string): void => {
-      // 标签 key 不是会话 id：指向谁问 store（`undefined` = 工具标签，不参与）
-      const conversationId = conversationOfTab(key)
-      if (conversationId === undefined) return
-      if (conversationId === null) {
-        if (app.activeConversationId === null) return
-        app.openConversation(null, { keepScroll: true })
-        return
-      }
-      if (conversationId === app.activeConversationId) return
-      openConversation(conversationId)
-    },
-    [app, openConversation]
+    (key: string): void => actions.activate(key),
+    [actions]
   )
 
   /**
@@ -117,12 +105,8 @@ export function useGroupActions(): GroupActions {
 
   /** 重命名对话标签 = 重命名那个会话（工具标签的名字不给改，见 `PanelTabItem`） */
   const renameTab = useCallback(
-    (key: string, title: string): void => {
-      const conversationId = conversationOfTab(key)
-      if (!conversationId) return
-      void app.renameConversation(conversationId, title)
-    },
-    [app]
+    (key: string, title: string): void => actions.rename(key, title),
+    [actions]
   )
 
   /**

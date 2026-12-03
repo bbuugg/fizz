@@ -52,9 +52,9 @@ import {
 import {
   activeTabKey,
   cycleTab,
-  openDraftTab,
   usePanelState,
 } from "@fizz/agent-kit/shared/lib/panel-store";
+import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 import type { NewInWorkspaceKind } from "@fizz/agent-kit/shared/lib/new-in-workspace";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
@@ -181,8 +181,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (detail?.action === "open-workspace") {
         current.selectWorkspace(detail.workspaceId, false);
         current.openConversation(null);
-        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话草稿标签。
-        openDraftTab();
+        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话内容标签。
+        openNewConversationTab();
         return;
       }
       if (detail?.action === "conversation-created") {
@@ -236,7 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (workspaceId: string | null): void => {
       app.selectWorkspace(workspaceId, false);
       app.openConversation(null);
-      openDraftTab();
+      openNewConversationTab();
     },
     [app],
   );
@@ -651,10 +651,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         */}
               <Sidebar
                 onOpenChatView={() => {
-                  // 项目行点击 / 新项目是**显式**开始新对话：开草稿标签并切视图。
-                  // ⚠️ 零标签时 PanelView 自己也会补一张草稿标签（见那边的 useLayoutEffect），
-                  // 这里仍要显式 openDraftTab 才切得过去（单标签模式下它是「替换」）。
-                  openDraftTab();
+                  // 项目行点击 / 新项目是**显式**开始新对话：开新对话内容标签并切视图。
+                  // ⚠️ 零标签时会话功能自己也会补一张新对话内容标签（见 ConversationPanelLifecycle），
+                  // 这里仍要显式打开新对话才切得过去（单标签模式下它是「替换」）。
+                  openNewConversationTab();
                 }}
                 onNewInWorkspace={(
                   kind: NewInWorkspaceKind,

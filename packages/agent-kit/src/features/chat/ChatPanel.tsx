@@ -53,6 +53,7 @@ import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { takePendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
+import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
 import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -224,13 +225,13 @@ function ChatPanelInner({
   const composerRef = useRef<ComposerHandle | null>(null);
 
   /**
-   * 划选消息 → 点「引用」：把那一段**插到光标处**（编辑器里的引用块）。
+   * 划选消息 → 点「引用」：把那段**插到光标处**（编辑器里的引用节点）。
    *
-   * 插入位置只有编辑器知道（正文里有点名节点，字符串下标对不上文档位置），所以这件事
-   * 交给输入框自己的手柄，这里只说「引用这段」。
+   * 插入位置只有编辑器知道（正文里有点名 / 引用节点，字符串下标对不上文档位置），所以这件事
+   * 交给输入框自己的手柄，这里只说「引用这段」。`quote` 里除了原文还带着出处，点它能跳回去。
    */
-  const insertQuote = (text: string): void => {
-    composerRef.current?.insertQuote(text);
+  const insertQuote = (quote: QuoteDraft): void => {
+    composerRef.current?.insertQuote(quote);
   };
 
   // ---------- `@` 点名文件 ----------
@@ -525,6 +526,9 @@ function ChatPanelInner({
               />
             ) : undefined,
           loading: app.messagesLoading,
+          // 新建 ACP 会话首条消息期间，发送链会自行探测 / 恢复 session；禁止空列表兜底
+          // 再并发重载一遍，否则 loading / transcript / scrollResetSeq 会互相覆盖。
+          preparingSend: app.preparingSend,
           emptyState: (
             <div className="flex flex-col items-center gap-2 text-center">
               <MessageSquare className="size-8 opacity-40" />

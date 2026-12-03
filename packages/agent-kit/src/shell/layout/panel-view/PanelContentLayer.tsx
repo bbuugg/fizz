@@ -10,7 +10,6 @@ import {
 } from 'react'
 import { useDragLayer } from 'react-dnd'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { ContainerTabGate } from '@fizz/agent-kit/features/projects/ContainerStartupView'
 import { subscribeTabReloads, tabReloadsVersion, tabReloadGen } from '../tab-reload';
 import { panelBodies, panelBodiesVersion, subscribePanelBodies } from '../panel-bodies';
 import { PANEL_TAB_TYPE } from '@fizz/agent-kit/shared/lib/dnd-context'
@@ -18,7 +17,7 @@ import type { PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
 import { allTabKeys, tabOwners } from '@fizz/agent-kit/shared/lib/panel-store';
 import type { TabSlot } from './types'
 import { useGroupActions } from './group-actions'
-import { PanelTabContent } from './TabContent'
+import { PanelContentSlot } from './registry'
 
 /** 两组落位是否逐项相同（相同就保持原引用，免得白白多渲染一轮） */
 export function sameSlots(a: Record<string, TabSlot>, b: Record<string, TabSlot>): boolean {
@@ -76,10 +75,8 @@ export function sameSlots(a: Record<string, TabSlot>, b: Record<string, TabSlot>
  * 4. **点内容区要能把这组设为焦点。** 内容层在 DOM 上落在车身里，但 React 树上是
  *    `PanelView` 的子节点 —— 事件按 **React 树**冒泡，不经过组的根节点，所以
  *    `PanelGroupView` 上那个 `onPointerDownCapture` 收不到。这里补一份。
- * 5. **容器型项目的「容器状态」卡片包在标签内容上（`ContainerTabGate`），不套在面板外面。**
- *    主区域是多标签的：门一旦套在 `PanelView` 外，容器一停（启动中 / 停止中 / 失败同理）
- *    就整块面板连标签条一起换成卡片，用户看不到也切不了别的标签（用户报过）。放在这里，
- *    标签条、拖拽、分屏、关闭全部照常，只有属于那个容器项目的标签内容换成卡片。
+ * 5. 容器型项目的状态门由功能贡献包在单个标签内容上，不能套在整个面板外；
+ *    否则容器一停就会连标签条一起遮掉，用户无法切换其他标签。
  */
 export function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
   const layerRef = useRef<HTMLDivElement | null>(null)
@@ -92,7 +89,7 @@ export function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
   /**
    * `标签 key → 落位`（不是按组存：换组时那条缓存正是要跨过去的，见上面第 2 条）。
    *
-   * 标签 key 是终生不变的身份，所以这里**不需要**任何「迁移」：一颗标签从草稿变成会话、
+    * 标签 key 是终生不变的身份，所以这里**不需要**任何「迁移」：一颗标签从新对话内容变成会话、
    * 从这个组拖到那个组，key 都是同一个，缓存命中一直是它。
    */
   const [slots, setSlots] = useState<Record<string, TabSlot>>({})
@@ -181,7 +178,7 @@ export function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
              * 看到的是同一个节点，实例复用、不重挂；只有用户点了那颗「刷新」才通过末尾的
              * 刷新代号强制卸载重挂（见 `tab-reload.ts`）。
              *
-             * key 直接用**标签 key**：它是终生不变的身份（`panel-tabs.ts` 的铁律），草稿
+             * key 直接用**标签 key**：它是终生不变的身份（`panel-tabs.ts` 的铁律），新对话内容
              * 标签发出第一条消息只是换了个指向，key 不变 ⇒ `ConversationTab` 不重挂，
              * 右侧面板里的终端 PTY、文件树展开状态（都只在组件内存里）原样留着。
              */
@@ -203,14 +200,7 @@ export function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
               （与 dogi `PanelView` 的注释同一条约束，踩过两次了。）
             */}
             <div className="flex h-full flex-col">
-              {/*
-                ⚠️ 容器门（`ContainerTabGate`）必须在**这里**（每个标签内容各包一层），
-                不能套在整个 `PanelView` 外面：容器一停就把标签条一起顶掉，用户看不到也
-                切不了别的标签。门只拦「属于那个容器项目」的标签，见它的文件头。
-              */}
-              <ContainerTabGate tabKey={tabKey}>
-                <PanelTabContent tabKey={tabKey} active={owner.active} />
-              </ContainerTabGate>
+              <PanelContentSlot tabKey={tabKey} active={owner.active} />
             </div>
           </div>
         )

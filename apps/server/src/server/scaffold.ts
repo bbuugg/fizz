@@ -5,10 +5,10 @@
  * 它要在**磁盘上真的造出文件**，而不是把一段提示词塞进输入框让模型自己去建 ——
  * 后者多一轮往返，且模型可能建到别的地方去。
  *
- * ⚠️ **`/init` 已经不在这里了**：AGENTS.md 的价值全在正文（每轮全文注入的硬约束），
- * 这里只能给一份空小节模板，用户拿到手发现是空骨架。现在 `/init` 改由模型读项目后
- * 自己写（提示词见 `slash-commands.ts` 的 `INIT_PROMPT`）。`kind: 'agents'` 这条分支
- * 保留给直接调 API 的场景（要一份能立刻落盘的空骨架时仍有用），别再把 `/init` 接回来。
+ * ⚠️ **斜线命令 `/init` 已移除**（`/create-skill` 更早已移除）：AGENTS.md 的价值全在
+ * 正文（每轮全文注入的硬约束），这里只能给一份空小节模板，用户拿到手发现是空骨架。
+ * `kind: 'agents'` 这条分支保留给直接调 API 的场景（要一份能立刻落盘的空骨架时仍有
+ * 用），别再把 `/init` 接回来 —— 生成一份能生效的规则文档是模型读项目后的活。
  *
  * 三条硬约束（与 `plugin-create.ts` 同一套立场）：
  * 1. **已存在一律 409，绝不覆盖**。这些文件是要被人接着手写的，起手就覆盖等于毁数据；
@@ -27,13 +27,14 @@ import { join } from 'node:path'
 import { isRemoteWorkspace } from '@fizz/contracts/types'
 import { resolveInside } from '@fizz/contracts/workspace'
 import { WORKSPACE_CONFIG_DIR } from '@fizz/contracts/workspace-config'
-// ⚠️ 从包**根**引，不要引子路径：`@fizz/agent` 只导出了 `.`（见其 package.json 的
-// exports），写 `@fizz/agent/project-doc` 会在解析期就挂掉。`PROJECT_DOC_NAMES` 必须
-// 与 `readProjectDoc` 共用同一份常量 —— 落点与读取位置不一致的话，这个技能就是
-// 「建出来了但永远读不到」。
-import { PROJECT_DOC_NAMES } from '@fizz/agent'
 import type { FsScaffoldInput, FsScaffoldResult } from '@fizz/contracts/agent-api'
 import { domain } from './state'
+
+/**
+ * 项目规则文件名。读取侧在 `plugins/context-injection/project-doc.ts`（内置插件自己读盘），
+ * 这里只负责「造一份空骨架」，落点与它同一个位置（工作区根）。
+ */
+const AGENTS_FILE = 'AGENTS.md'
 
 /** 脚手架失败一律带 HTTP 状态码（路由层直接照着转响应） */
 export class ScaffoldError extends Error {
@@ -140,8 +141,8 @@ description: ${desc}
  * 「验证 / 架构 / 硬约束 / 环境」分，与本仓库一致 —— 照抄一个已经跑通的骨架，
  * 比给一个空文件让用户自己想结构要靠谱。
  *
- * 但它终究是空的：AGENTS.md 每轮全文注入，空小节等于白占 token。走 `/init` 时请用
- * 模型生成的那份（`INIT_PROMPT`），这里只在「要一个占位文件、内容自己填」时用。
+ * 但它终究是空的：AGENTS.md 每轮全文注入，空小节等于白占 token。这里只在
+ * 「要一个占位文件、内容自己填」时用（斜线命令 `/init` 已移除）。
  */
 function agentsTemplate(projectName: string): string {
   return `# ${projectName} 项目约束
@@ -221,8 +222,8 @@ export async function scaffoldFile(
     }
   }
 
-  // kind === 'agents'：工作区根目录，与 readProjectDoc 的读取位置严格对齐
-  const rel = PROJECT_DOC_NAMES[0]
+  // kind === 'agents'：工作区根目录（与内置插件的读取位置同一处）
+  const rel = AGENTS_FILE
   const abs = resolveInside(workspace.path, rel)
   await writeNew(
     abs,

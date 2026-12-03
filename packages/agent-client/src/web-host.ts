@@ -20,7 +20,6 @@ import type { SshConnectProgress, TerminalServerMessage } from '@fizz/contracts/
 import { SPEECH_WS_PATH } from '@fizz/contracts'
 import {
   TERMINAL_WS_PATH,
-  apiClientWsPath,
   sshTerminalWsPath
 } from '@fizz/contracts/agent-api'
 import { agentBrowserSessionId } from '@fizz/contracts'
@@ -102,13 +101,6 @@ export function openBrowserSocket(
   const host = getAgentHostOrNull()
   if (host?.openBrowserSocket) return host.openBrowserSocket(conversationId, opts)
   return browserOpenBrowserSocket(conversationId, opts)
-}
-
-/** 接口调试中继：宿主没实现就打服务端的 `/api/api-client/ws/:connId` */
-export function openApiClientSocket(connId: string): WorkbenchSocket {
-  const host = getAgentHostOrNull()
-  if (host?.openApiClientSocket) return host.openApiClientSocket(connId)
-  return browserOpenApiClientSocket(connId)
 }
 
 /** 语音转写：宿主没实现就打服务端的 `/api/speech/stream` */
@@ -479,69 +471,6 @@ function browserOpenBrowserSocket(
     `/api/browser?sessionId=${encodeURIComponent(agentBrowserSessionId(conversationId))}&token=${encodeURIComponent(connection.token)}${autostart}`
   )
   return createWorkbenchSocket(url)
-}
-
-/**
- * 接口调试中继 WS（web 兜底）：同源打 `/api/api-client/ws/:connId`。
- *
- * 与 `createWorkbenchSocket` 的差别只有一处：**就绪前的上行帧要缓冲**。
- * 调用方（WsPage）建好 socket 后立刻发首帧 `connect`（此时 `readyState` 多半还是
- * CONNECTING），`createWorkbenchSocket.send` 在这种状态下会静默丢弃 —— 那样目标永远
- * 连不起来。所以这里把未就绪的帧攒到 `onopen` 再按序补发。
- */
-function browserOpenApiClientSocket(connId: string): WorkbenchSocket {
-  const connection = requireConnection()
-  const ws = new WebSocket(
-    wsUrlFor(connection, `${apiClientWsPath(connId)}?token=${encodeURIComponent(connection.token)}`)
-  )
-  ws.binaryType = 'arraybuffer'
-
-  const messageSubs = new Set<(data: string | ArrayBufferLike, binary: boolean) => void>()
-  const closeSubs = new Set<(reason?: string) => void>()
-  let pending: string[] = []
-  let closedByUs = false
-
-  ws.onopen = () => {
-    const queued = pending
-    pending = []
-    for (const text of queued) ws.send(text)
-  }
-  ws.onmessage = (event) => {
-    // 中继协议全部是 JSON 文本帧；二进制帧不该出现，忽略
-    if (typeof event.data === 'string') messageSubs.forEach((cb) => cb(event.data as string, false))
-  }
-  ws.onclose = (event) => {
-    if (closedByUs) return
-    closeSubs.forEach((cb) => cb(event.reason || '中继连接已断开'))
-  }
-  ws.onerror = () => undefined
-
-  return {
-    send: (data) => {
-      const text = typeof data === 'string' ? data : ''
-      if (!text) return
-      if (ws.readyState === WebSocket.OPEN) ws.send(text)
-      else if (ws.readyState === WebSocket.CONNECTING) pending.push(text)
-    },
-    onMessage: (cb) => {
-      messageSubs.add(cb)
-      return () => messageSubs.delete(cb)
-    },
-    onClose: (cb) => {
-      closeSubs.add(cb)
-      return () => closeSubs.delete(cb)
-    },
-    close: () => {
-      if (closedByUs) return
-      closedByUs = true
-      pending = []
-      try {
-        ws.close()
-      } catch {
-        // 已经关了
-      }
-    }
-  }
 }
 
 /**

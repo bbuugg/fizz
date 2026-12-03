@@ -7,7 +7,7 @@
     "storage-to",
     "wecom-notify",
     "rtk",
-    "system-prompt",
+    "context-injection",
     "conversation-history",
     "todowrite",
     "tool-intent"

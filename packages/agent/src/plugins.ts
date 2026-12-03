@@ -232,6 +232,9 @@ async function guardToolCall(
  * 给工具集套上钩子：`tool:call` 可改写入参、`tool:result` 可改写返回
  * （钩子名与范式见 `@fizz/plugin` 的 hooks.ts）。
  *
+ * `tool:result` 走**异步** waterfall 并带上本次入参：插件要按路径追加内容（子目录规则）
+ * 必须现读文件，同步钩子做不到；不带 `input` 也认不出「刚读的是哪个文件」。
+ *
  * 只包「有 `execute` 的工具」——AI SDK 的工具约定；没有 `execute` 的对象
  * **原样返回**，保持引用不变（测试里的假工具就是这种）。
  *
@@ -254,7 +257,7 @@ export function wrapToolsWithHooks(
       execute: async (input: unknown, ctx: unknown): Promise<unknown> => {
         const realInput = hooks.waterfall(HOOKS.toolCall, [name, input], hookValue)
         const output = await run(realInput, ctx)
-        return hooks.waterfall(HOOKS.toolResult, [name, output], hookValue)
+        return hooks.waterfallAsync(HOOKS.toolResult, [name, output, realInput], hookValue)
       }
     }
   }

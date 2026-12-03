@@ -20,8 +20,9 @@ import {
   DEFAULT_BROWSER_SETTINGS,
   type BrowserSettings,
 } from "@fizz/contracts";
+import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import type { ConvInternals } from "../internals/context";
-import type { ConversationSlice, ScopedSettings } from "../types";
+import type { ConversationSlice } from "../types";
 
 export function createTargetsActions(
   ctx: ConvInternals,
@@ -29,12 +30,7 @@ export function createTargetsActions(
   ConversationSlice,
   "setReasoningEffort" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
 > {
-  const { set, get, probeDraftAcp, scopedSettingsOf, resolveConvId, persistTarget, persistReasoningEffort, persistMcp, persistBrowserSettings } = ctx;
-
-  /** 写草稿页那份待定选择（只在还没有会话时用） */
-  const writeDraft = (patch: Partial<ScopedSettings>): void => {
-    set((state) => ({ draftSettings: { ...state.draftSettings, ...patch } }));
-  };
+  const { probeDraftAcp, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistMcp, persistBrowserSettings } = ctx;
 
   /**
    * 浏览器偏好的合并基线：草稿页用草稿里那份，会话用该会话落盘的配置。
@@ -42,24 +38,29 @@ export function createTargetsActions(
    * 调用方只给要改的那一项（如只翻总开关），这里补上其余字段再整体落库 ——
    * 服务端的 target 契约是整体对象语义，缺字段会被当成"清空"。
    */
-  const browserBase = (conversationId: string | null): BrowserSettings =>
-    (conversationId
-      ? scopedSettingsOf(conversationId).browserSettings
-      : get().draftSettings.browserSettings) ?? DEFAULT_BROWSER_SETTINGS;
+  const browserBase = (conversationId: string | null, draftTabKey?: string): BrowserSettings =>
+    scopedSettingsOf(conversationId, draftTabKey).browserSettings ?? DEFAULT_BROWSER_SETTINGS;
 
   return {
-    setReasoningEffort: (effort, scope) => {
+    setReasoningEffort: (effort, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
       if (!conversationId) {
-        writeDraft({ reasoningEffort: effort });
+        writeDraftSettings({ reasoningEffort: effort }, draftTabKey);
         return;
       }
       persistReasoningEffort(conversationId, effort);
     },
-    setChatTarget: (target, scope) => {
+    setChatTarget: (target, scope, draftTabKey) => {
+      /**
+       * 选中即记「上次用的模型」：用户在下拉里点一下就算数，**不必真的发出去**。
+       * 以前只在一轮开跑时记，于是「选完模型 → 关页面 / 切标签 / 刷新」后再开新会话
+       * 又得重选一遍（用户报的就是这个）。记的是同一份 localStorage 偏好，与
+       * `run-loop` 里的兜底写入互不影响。
+       */
+      rememberTarget(target);
       const conversationId = resolveConvId(scope);
       if (!conversationId) {
-        writeDraft({ chatTarget: target });
+        writeDraftSettings({ chatTarget: target }, draftTabKey);
       } else {
         // persist* 会先乐观改清单：下拉 / pill 立刻生效，不用等往返
         persistTarget(conversationId, target);
@@ -74,51 +75,43 @@ export function createTargetsActions(
        * 同一个 agent 换模型也要按模型读取能力；仍有效的选择由探针合并保留。
        */
       if (target?.backend === "acp" && target.configId)
-        void probeDraftAcp(target.configId, target.modelId);
-      else if (get().draftAcp) set({ draftAcp: null });
+        void probeDraftAcp(target.configId, target.modelId, draftTabKey);
+      else writeDraftAcp(() => null, draftTabKey);
     },
-    setDraftAcpMode: (modeId) => {
-      set((state) =>
-        state.draftAcp && !state.draftAcp.loading && !state.draftAcp.error &&
-          (modeId === null || state.draftAcp.modes?.available.some((mode) => mode.id === modeId))
-          ? { draftAcp: { ...state.draftAcp, mode: modeId } }
-          : state,
-      );
+    setDraftAcpMode: (modeId, draftTabKey) => {
+      writeDraftAcp((draft) =>
+        draft && !draft.loading && !draft.error &&
+          (modeId === null || draft.modes?.available.some((mode) => mode.id === modeId))
+          ? { ...draft, mode: modeId } : draft, draftTabKey);
     },
-    setDraftAcpThought: (value) => {
-      set((state) =>
-        state.draftAcp && !state.draftAcp.loading && state.draftAcp.thoughtLevel?.options.some((o) => o.value === value)
-           ? { draftAcp: { ...state.draftAcp, thought: value } }
-          : state,
-      );
+    setDraftAcpThought: (value, draftTabKey) => {
+      writeDraftAcp((draft) =>
+        draft && !draft.loading && draft.thoughtLevel?.options.some((o) => o.value === value)
+          ? { ...draft, thought: value } : draft, draftTabKey);
     },
-    setDraftAcpPermissionMode: (mode) => {
+    setDraftAcpPermissionMode: (mode, draftTabKey) => {
       // 与模式 / 思考档不同：这份策略是我们自己的，不依赖探测结果，加载中 / 探测失败也能选
-      set((state) =>
-        state.draftAcp
-          ? { draftAcp: { ...state.draftAcp, permissionMode: mode === "allow" ? "allow" : null } }
-          : state,
-      );
+      writeDraftAcp((draft) => draft ? { ...draft, permissionMode: mode === "allow" ? "allow" : null } : draft, draftTabKey);
     },
-    clearDraftAcp: () => {
-      if (get().draftAcp) set({ draftAcp: null });
+    clearDraftAcp: (draftTabKey) => {
+      writeDraftAcp(() => null, draftTabKey);
     },
-    setMcpServerIds: (ids, scope) => {
+    setMcpServerIds: (ids, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
       if (!conversationId) {
-        writeDraft({ mcpServerIds: ids });
+        writeDraftSettings({ mcpServerIds: ids }, draftTabKey);
         return;
       }
       persistMcp(conversationId, ids);
     },
-    setBrowserSettings: (patch, scope) => {
+    setBrowserSettings: (patch, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
       const next: BrowserSettings = {
-        ...browserBase(conversationId),
+        ...browserBase(conversationId, draftTabKey),
         ...patch,
       };
       if (!conversationId) {
-        writeDraft({ browserSettings: next });
+        writeDraftSettings({ browserSettings: next }, draftTabKey);
         return;
       }
       persistBrowserSettings(conversationId, next);

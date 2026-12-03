@@ -34,6 +34,7 @@ import { createServerListsSlice, type ServerListsSlice } from '@fizz/agent-kit/s
 import { createConversationSlice, type ConversationSlice } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { createAssistantSlice, type AssistantSlice } from '@fizz/agent-kit/shared/lib/stores/slices/assistant'
 import { createTransferSlice, type TransferSlice } from '@fizz/agent-kit/shared/lib/stores/slices/transfer'
+import { subscribeConversationDrafts } from '@fizz/agent-kit/features/chat/conversation-tabs'
 
 /**
  * 真正全局的杂项。放 core 而不是某个 slice：error 会被所有 slice 写、busy 由
@@ -109,6 +110,12 @@ export const useAgentStore = create<AgentStore>()((set, get, storeApi) => ({
   ...createAssistantSlice(set, get, storeApi),
   ...createTransferSlice(set, get, storeApi)
 }))
+
+subscribeConversationDrafts((event) => {
+  const store = useAgentStore.getState()
+  if (event.type === 'open') store.createConversationDraft(event.tabKey, event.storageScope)
+  else store.dropConversationDraft(event.tabKey)
+})
 
 /**
  * 跨窗口偏好 → store 的**唯一接线处**。

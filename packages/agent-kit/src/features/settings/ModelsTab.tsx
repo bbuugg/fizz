@@ -28,6 +28,7 @@
  */
 import { useRef, useState } from 'react'
 import { Check, Download, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
@@ -181,6 +182,45 @@ function modelSettingBadges(
 
 export function ModelsTab({ app }: { app: AgentApp }) {
   const tr = useT()
+
+  /**
+   * 会话标题生成模型：把所有配置下的模型摊平成一份清单（值 `configId::modelId`），
+   * 与「子智能体」页同一份口径。
+   *
+   * 这一项**就是开关**：`off` = 不自动生成标题（内置 / ACP 会话同一口径）；
+   * 选了 = 新会话发出的第一条消息用它起名。没有「沿用会话自己的模型」这一档 ——
+   * 不选就不生成，不拿会话模型偷偷顶上。
+   */
+  const titleModelChoices = app.models.flatMap((config) =>
+    (config.models ?? []).map((model) => ({
+      value: `${config.id}::${model.id}`,
+      label: `${config.name} · ${model.id}`
+    }))
+  )
+  const titleModelItems: Record<string, string> = Object.fromEntries([
+    ['off', tr('不启用')],
+    ...titleModelChoices.map((choice) => [choice.value, choice.label])
+  ])
+  const savedTitleModel = app.conversationTitleModel
+    ? `${app.conversationTitleModel.configId}::${app.conversationTitleModel.modelId}`
+    : ''
+  const titleModelAvailable = titleModelChoices.some((choice) => choice.value === savedTitleModel)
+  const titleModelValue = titleModelAvailable ? savedTitleModel : 'off'
+  /** 存着但指向已删的配置：界面上按「未启用」显示，并提示重选 */
+  const titleModelUnavailable = Boolean(savedTitleModel) && !titleModelAvailable
+
+  const saveTitleModel = async (value: string): Promise<void> => {
+    const [configId, modelId] = value === 'off' ? [null, null] : value.split('::')
+    const ok = await app.setConversationTitleModel(
+      configId && modelId ? { configId, modelId } : null
+    )
+    if (!ok) {
+      toast.error(tr('保存失败'))
+      return
+    }
+    toast.success(value === 'off' ? tr('已关闭会话标题生成') : tr('已保存会话标题模型'))
+  }
+
   // ---------- 配置弹窗（只管网关：名称 / 类型 / Base URL / API Key） ----------
   const [adding, setAdding] = useState(false)
   /** 正在编辑的配置 id；null = 新增模式 */
@@ -514,6 +554,34 @@ export function ModelsTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-3">
+      {/* 会话标题生成模型：新会话首轮自动命名用它；不选 = 不生成 */}
+      <section className="space-y-1.5 rounded-md border border-border/60 px-3 py-2">
+        <div className="text-sm">{tr('会话标题生成模型')}</div>
+        <Select
+          value={titleModelValue}
+          items={titleModelItems}
+          onValueChange={(value) => void saveTitleModel(value)}
+        >
+          <SelectTrigger variant="muted" className="h-9 w-64 max-w-full text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="off">{tr('不启用')}</SelectItem>
+            {titleModelChoices.map((choice) => (
+              <SelectItem key={choice.value} value={choice.value}>
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('选中后，新会话发出的第一条消息会用它生成会话名，内置模型与外部 Agent（ACP）会话都适用；不选则不生成。只发一次很短的请求，选一个便宜的小模型即可。')}
+          {titleModelUnavailable
+            ? ` ${tr('原来选的模型已不可用，请重新选择；在此之前不会生成标题。')}`
+            : ''}
+        </p>
+      </section>
+
       <p className="text-xs text-muted-foreground">
         {tr('窗口是输入 + 输出的总上限；「默认」=')} {DEFAULT_CONTEXT_WINDOW.toLocaleString()}。
       </p>

@@ -296,22 +296,34 @@ export function FileDocumentTab({
     commit: tab.diff.commit
   } : null
 
+  const reloadButton = documentReloadTarget(tab.diff) !== null ? (
+    <IconTip label={tr('刷新')}>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="size-6 shrink-0 p-0 text-muted-foreground"
+        aria-label={tr('刷新')}
+        onClick={requestReload}
+      >
+        <RefreshCw className="size-3.5" />
+      </Button>
+    </IconTip>
+  ) : null
+
+  // diff 的刷新并入文件头；普通文件仍保留原有工具条，无操作时不留空白行。
+  const showToolbar = !isDiff && (
+    reloadButton !== null ||
+    canReveal || canDownload ||
+    (editable && viewMode === 'edit') ||
+    viewModeToggle !== null
+  )
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
       {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
           行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
-      <div className="flex h-9 shrink-0 items-center gap-1.5 px-2">
-        {documentReloadTarget(tab.diff) !== null && <IconTip label={tr('刷新')}>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="size-6 shrink-0 p-0 text-muted-foreground"
-            aria-label={tr('刷新')}
-            onClick={requestReload}
-          >
-            <RefreshCw className="size-3.5" />
-          </Button>
-        </IconTip>}
+      {showToolbar && <div className="flex h-9 shrink-0 items-center gap-1.5 px-2">
+        {reloadButton}
         {!isDiff && canReveal && (
           <IconTip label={tr('在文件管理器中显示')}>
             <Button
@@ -381,7 +393,7 @@ export function FileDocumentTab({
           </>
         )}
         {viewModeToggle}
-      </div>
+      </div>}
 
       {/*
         `FilesPanelFileBody` 根节点自带 `min-h-0 flex-1 overflow-auto`，必须直接挂在
@@ -391,6 +403,7 @@ export function FileDocumentTab({
       <FilesPanelFileBody
         activeTab={openTab}
         diffTab={diffTab}
+        diffHeaderStart={isDiff ? reloadButton : undefined}
         panelError={panelError}
         fileName={fileName}
         showPreview={showPreview}

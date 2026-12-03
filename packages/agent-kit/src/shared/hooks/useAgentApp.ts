@@ -50,6 +50,7 @@ import type {
   UploadFileRef,
 } from "@fizz/contracts";
 import { DEFAULT_BROWSER_SETTINGS } from "@fizz/contracts";
+import { DRAFT_PANEL_SCOPE } from '@fizz/agent-kit/shared/lib/panel-session';
 export type { QueuedMessage };
 
 /**
@@ -96,8 +97,10 @@ export type { QueuedMessage };
  * `convertAcpConversation` / `deleteConversation`），作用域由调用方传的 id 决定，
  * 这里原样透传 —— 传 `app.activeConversationId` 就是本标签那条。
  */
-export function agentAppFrom(s: AgentStore, conversationId: string | null) {
+export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKey?: string) {
   const api = s.getApi();
+  const draftTabKey = !conversationId ? tabKey : undefined;
+  const draft = draftTabKey ? s.conversationDrafts[draftTabKey] : undefined;
   const activeSlice = conversationId ? s.slices[conversationId] : undefined;
   /**
    * 这个视图所属会话的「现场」：模型 / 思考强度 / MCP / 浏览器偏好。
@@ -105,12 +108,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
    * 从**会话清单项**派生（`null` = 新对话页读草稿）。store 上没有「当前会话的现场」
    * 那份共享状态可读 —— 有它的时候，分屏两个标签就会互相污染。
    */
-  const scoped = s.scopedSettingsOf(conversationId);
+  const scoped = draftTabKey ? s.scopedSettingsOf(conversationId, draftTabKey) : s.scopedSettingsOf(conversationId);
   // 工作区也是视图现场：分屏下不能把焦点会话的目录 / 本地远端归属投影给其他标签。
   // 清单尚未载入时宁可没有工作区，也不能回落到别人的工作区。
   const workspaceId = conversationId
     ? (s.conversations.find((c) => c.id === conversationId)?.workspaceId ?? '')
-    : s.activeWorkspaceId;
+    : draft ? draft.workspaceId : s.activeWorkspaceId;
 
   return {
     // 状态
@@ -151,12 +154,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     sshTunnels: s.sshTunnels,
     /** 隧道运行态（起停 / 连接数 / 错误）；由服务端内存快照推送，不落盘 */
     tunnelRuntimes: s.tunnelRuntimes,
-    /** 接口请求清单（HTTP / WS 共用一张表，靠 `protocol` 区分） */
-    apiRequests: s.apiRequests,
-    /** 接口请求分组树（侧栏归类 + 排序） */
-    apiGroups: s.apiGroups,
-    /** 接口请求历史（发送后自动记录，最新在前） */
-    apiHistory: s.apiHistory,
     /** 主机脚本清单（可在主机上一键执行的命令文本） */
     scripts: s.scripts,
     /** 脚本分组（**单层**；侧栏归类 + 排序） */
@@ -170,19 +167,20 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     reasoningEffort: scoped.reasoningEffort,
     /** 改这个视图的会话的思考强度（新任务页 = 待定选择） */
     setReasoningEffort: (effort: AiReasoningEffort | null) =>
-      s.setReasoningEffort(effort, conversationId),
+      draftTabKey ? s.setReasoningEffort(effort, conversationId, draftTabKey) : s.setReasoningEffort(effort, conversationId),
     /**
      * 新任务页选中的 ACP agent 的档位快照（模式 / 思考档）—— 那时还没有会话，
      * 这排 pill 的数据只能来自探测（见 `probeDraftAcp`）。`null` = 没选 ACP。
      */
-    draftAcp: s.draftAcp,
+    draftAcp: draft ? draft.acp : s.draftAcp,
+    chatDraftScope: conversationId ?? draft?.storageScope ?? DRAFT_PANEL_SCOPE,
     acpConfigLoading: !!activeSlice?.acpConfigLoading,
     acpConfigError: activeSlice?.acpConfigError ?? null,
     /** 这个视图的会话允许使用的 MCP server id 清单（持久化在会话上；空 = 全不选） */
     mcpServerIds: scoped.mcpServerIds,
     /** 改选这个视图的会话可用的 MCP（全量覆盖） */
     setMcpServerIds: (ids: string[]) =>
-      s.setMcpServerIds(ids, conversationId),
+      draftTabKey ? s.setMcpServerIds(ids, conversationId, draftTabKey) : s.setMcpServerIds(ids, conversationId),
     workspaces: s.workspaces,
     conversations: s.conversations,
     /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见字段注释） */
@@ -192,6 +190,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     subagentSettings: s.subagentSettings,
     /** 内置子智能体的生效视图（服务端合成；设置页据此渲染内置卡片） */
     subagentBuiltins: s.subagentBuiltins,
+    /** 会话标题生成模型（`null` = 未启用，不会自动生成标题）；设置 →「模型」顶部那一条 */
+    conversationTitleModel: s.conversationTitleModel,
     /**
      * 浏览器偏好（总开关）：**这个视图的会话**那一份，未设过时用常量默认（关）。
      * 输入框上方 ComposerToolbar 的状态源（会话级 —— 分屏时两个标签各一份）。
@@ -273,7 +273,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 拉一次兜底窗口（已缓存时是 no-op；圆环挂载时调） */
     loadDefaultContextWindow: s.loadDefaultContextWindow,
     /** 「发送即建会话」正在创建：输入框的发送钮转圈（见 store 的同名字段） */
-    creatingConversation: s.creatingConversation,
+    creatingConversation: draft ? draft.creating : s.creatingConversation,
     error: s.error,
     /** 全局错误条：未知斜线命令这类「一次性的提示」也走这里（与 store 其他错误同路） */
     setError: s.setError,
@@ -335,7 +335,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     disconnect: s.disconnect,
     refresh: s.refresh,
     /** 切工作区（会顺手选中它最近的会话） */
-    selectWorkspace: s.selectWorkspace,
+    selectWorkspace: draftTabKey
+      ? (workspaceId: string | null, _openNewest = true) => s.selectDraftWorkspace(draftTabKey, workspaceId)
+      : s.selectWorkspace,
     /** 打开某个会话（会拉完整消息）；传 null 回到空态 */
     openConversation: s.openConversation,
     /** 会话历史加载失败后的重试（重跑 loadConversation） */
@@ -352,8 +354,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
       text: string,
       files?: UploadFileRef[],
       onStarted?: () => void,
-      draftTabKey?: string,
-    ) => s.send(text, files, onStarted, conversationId, draftTabKey),
+      sourceTabKey?: string,
+    ) => s.send(text, files, onStarted, conversationId, sourceTabKey ?? draftTabKey),
     /** 运行中插话（steer）：下一个工具步骤边界注入当前轮；空闲时回落普通发送 */
     steer: (
       text: string,
@@ -434,7 +436,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     writeWorkspaceFile: s.writeWorkspaceFile,
     /**
      * 脚手架：新建一份模板文件（技能 SKILL.md / AGENTS.md 空骨架）。斜线命令
-     * `/create-skill` 已移除，目前没有界面入口；`/init` 也不走这里（由模型生成）。
      * 成功返回落点 + 提示语，失败返回人话错误（调用方直接显示）。
      */
     scaffoldWorkspaceFile: s.scaffoldWorkspaceFile,
@@ -491,20 +492,20 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。
      */
     setChatTarget: (target: ChatTarget | null) =>
-      s.setChatTarget(target, conversationId),
+      draftTabKey ? s.setChatTarget(target, conversationId, draftTabKey) : s.setChatTarget(target, conversationId),
     /**
      * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
      * 幂等、不抛；失败只写 `draftAcp.error`，pill 退化成「默认档」。
      */
-    probeDraftAcp: s.probeDraftAcp,
+    probeDraftAcp: draftTabKey ? (agentId: string, modelId?: string) => s.probeDraftAcp(agentId, modelId, draftTabKey) : s.probeDraftAcp,
     /** 新任务页选模式（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpMode: s.setDraftAcpMode,
+    setDraftAcpMode: draftTabKey ? (mode: string | null) => s.setDraftAcpMode(mode, draftTabKey) : s.setDraftAcpMode,
     /** 新任务页选思考档（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpThought: s.setDraftAcpThought,
+    setDraftAcpThought: draftTabKey ? (value: string | null) => s.setDraftAcpThought(value, draftTabKey) : s.setDraftAcpThought,
     /** 新任务页选权限档（null = 每次询问）；建会话时随创建请求下发 */
-    setDraftAcpPermissionMode: s.setDraftAcpPermissionMode,
+    setDraftAcpPermissionMode: draftTabKey ? (mode: AcpPermissionMode | null) => s.setDraftAcpPermissionMode(mode, draftTabKey) : s.setDraftAcpPermissionMode,
     /** 清掉 ACP 草稿档位（切回内置 agent 时） */
-    clearDraftAcp: s.clearDraftAcp,
+    clearDraftAcp: draftTabKey ? () => s.clearDraftAcp(draftTabKey) : s.clearDraftAcp,
     clearError: s.clearError,
     /** 新建 / 更新一个 ACP agent：带 `id` 走更新、不带走新建（更新时刻意不传 models） */
     saveAcpAgent: s.saveAcpAgent,
@@ -544,20 +545,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     deleteSshTunnel: s.deleteSshTunnel,
     startSshTunnel: s.startSshTunnel,
     stopSshTunnel: s.stopSshTunnel,
-    saveApiRequest: s.saveApiRequest,
-    deleteApiRequest: s.deleteApiRequest,
-    /** 批量新建请求（OpenAPI / Swagger 导入）；返回这一批新建出来的请求 */
-    importApiRequests: s.importApiRequests,
-    arrangeApi: s.arrangeApi,
-    saveApiGroup: s.saveApiGroup,
-    deleteApiGroup: s.deleteApiGroup,
-    /** 覆盖写入整段请求历史（渲染端裁剪后的窗口） */
-    saveApiHistory: s.saveApiHistory,
-    clearApiHistory: s.clearApiHistory,
-    /** 执行一次 HTTP 请求（服务端发出）；结果原样返回给编辑页展示 */
-    sendApiRequest: s.sendApiRequest,
-    /** 取消进行中的请求（幂等） */
-    abortApiRequest: s.abortApiRequest,
     /**
      * 解析远端路径（缺省 = 家目录）：主机终端拖拽上传时拿它当**目标目录初值**。
      *
@@ -652,6 +639,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     toggleSubagent: s.toggleSubagent,
     /** 设置子智能体**兜底**模型（`null` = 沿用父会话模型） */
     setSubagentModel: s.setSubagentModel,
+    /** 设置会话标题生成模型（`null` = 关闭标题生成） */
+    setConversationTitleModel: s.setConversationTitleModel,
     /** 设置**某个**子智能体自己的模型（`null` = 回兜底模型） */
     setSubagentModelFor: s.setSubagentModelFor,
     /** 设置某个子智能体的步数上限（`null` = 回到规格默认值） */
@@ -669,7 +658,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
      * 与外部 playwright-mcp 的同名冲突**不用手动处理**：装配时内置会自动让位。
      */
     saveBrowserSettings: (patch: Partial<BrowserSettings>) =>
-      s.setBrowserSettings(patch, conversationId),
+      draftTabKey ? s.setBrowserSettings(patch, conversationId, draftTabKey) : s.setBrowserSettings(patch, conversationId),
     /**
      * 保存系统监控偏好（总开关）。关掉后服务端**停止采样**、状态栏也不再渲染监控条 ——
      * 只传要改的字段（服务端「缺字段 = 保留」）。见设置页「系统监控」小节。
@@ -981,9 +970,9 @@ export function useAgentApp(): AgentApp {
  *
  * 主区域每个对话标签一份。见 `agentAppFrom` 的文件头说明。
  */
-export function useAgentAppView(conversationId: string | null): AgentApp {
+export function useAgentAppView(conversationId: string | null, tabKey?: string): AgentApp {
   const s = useAgentStore();
-  return agentAppFrom(s, conversationId);
+  return agentAppFrom(s, conversationId, tabKey);
 }
 
 /**

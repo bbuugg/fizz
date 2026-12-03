@@ -29,12 +29,12 @@
  *
  * ## 标签 key 是身份，不是地址
  *
- * 每颗标签的 key 终生不变（`panel-tabs.ts` 的铁律）。对话标签指向哪条会话记在
- * `panel-store` 的指向表里：「新对话」草稿发出第一条消息，只是那颗标签的指向从「没有」
- * 变成那条会话 —— key、位置、焦点、内容实例都不动。所以这里**没有任何「替换标签 /
- * 交接现场」的步骤**，只有「当前会话变了 → 确保它有一颗标签」这一条对齐。
+ * 每颗标签的 key 终生不变（`panel-tabs.ts` 的铁律）。对话标签指向哪条会话由会话功能
+ * 自己记录：「新对话」内容发出第一条消息，只是那颗标签的指向从「没有」变成那条会话 ——
+ * key、位置、焦点、内容实例都不动。所以这里**没有任何「替换标签 / 交接现场」的步骤**，
+ * 只有布局壳层需要响应的标签状态变化。
  *
- * 工具标签（终端 / 接口 / 笔记…）不对应任何会话 —— 点 / 关 / 拖它们都**不该**动
+ * 工具标签（终端 / 文件 / 监控…）不对应任何会话 —— 点 / 关 / 拖它们都**不该**动
  * `activeConversationId`。判定在 `panel-tabs.ts`（纯函数）。
  *
  * ## 内容一律常挂载
@@ -45,135 +45,25 @@
  */
 import {
   useEffect,
-  useLayoutEffect,
   useRef,
 } from 'react'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { findShortcutByEvent, isShortcutRecording, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { pruneToolTabs } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { pruneTabReloads } from './tab-reload'
 import {
   activeTabKey,
-  alignConversationTab,
   allTabKeys,
   closeTabs,
-  conversationOfTab,
-  openDraftTab,
   openTabKeys,
-  staleConversationTabs,
   usePanelState,
 } from '@fizz/agent-kit/shared/lib/panel-store'
-import { consumeDraftConversation } from '@fizz/agent-kit/shared/lib/draft-tab-handoff'
 import { useGroupActions } from './panel-view/group-actions'
 import { PanelContentLayer } from './panel-view/PanelContentLayer'
 import { PaneNodeView } from './panel-view/PaneNodeView'
 
 export function PanelView() {
   const state = usePanelState()
-  const { app } = useAppContext()
   const { closeAndSync } = useGroupActions()
-
-  const activeConversationId = app.activeConversationId
-
-  /**
-   * `app` 是 `agentAppFrom()` 每次渲染现造的、context 的 value 也是现造的 —— 把这类
-   * 「每次渲染都换引用」的东西收进 ref，让下面那些兜底 effect 只由「当前会话 / 面板状态 /
-   * 会话清单」变了触发，而不是每次无关重渲染都重跑。
-   */
-  const actionsRef = useRef({ app })
-  actionsRef.current = { app }
-
-  /**
-   * 零标签 → 补一张「新对话」草稿标签（与手机端 `apps/mobile/.../PanelView.tsx` 同一套做法）。
-   *
-   * 「一个标签都没有」不是一个该被展示的状态：关光所有标签的本意就是收起手头的事，
-   * 而空白页上什么也做不了。补一张草稿标签后，主区域直接落在「开始新对话」页
-   * （没有项目时也是这一页 —— 加项目就在输入框下面那行，见 `ChatPanel` / `WorkspaceSelect`）。
-   *
-   * `useLayoutEffect`：在浏览器绘制前补上，不先闪一帧空白。
-   *
-   * ⚠️ **有待恢复的会话时不要补**：刷新 / 冷启动会经 `useAgentApp` 恢复上次的会话，
-   * 那一刻先塞草稿的话，下面那个 effect 开完真实会话就会并排多出一张「新对话」。
-   */
-  useLayoutEffect(() => {
-    if (openTabKeys().length > 0) return
-    if (activeConversationId) return
-    openDraftTab()
-  }, [state, activeConversationId])
-
-  /**
-   * 「选中**具体会话** → 焦点标签」：侧栏选中一条会话 / 启动恢复时同步标签。
-   * `null` 不代表「自动打开新对话」：它也意味着刚关完所有标签。冷启动和刷新时若
-   * 因为会话尚未恢复就给这个 `null` 自动找一条会话，用户关光的会话会凭空长回来。
-   * **显式**新建仍由侧栏动作开草稿标签；零标签的情况另有一支（见上面那句
-   * `useLayoutEffect`）。
-   *
-   * 怎么对齐只有一条规则（`alignConversationTab`，三端共用、有单测）：
-   * - 会话已经有标签 → 不动；
-    * - 它是**在草稿页发消息**建出来的 → 只有发起创建的那颗草稿标签可接下它；若该标签
-    *   已关闭，就新开会话标签，不能误绑到后来创建的新草稿（见 `draft-tab-handoff.ts`）；
-   * - 草稿正被看着（启动恢复）→ 同样由草稿接下，不然会并排多出一张「新对话」；
-   * - 其余 → 新开一颗。
-   *
-   * 首次挂载时面板里已经有别的标签（例如刚从「主机」侧栏开出来的主机标签）→ 只补进来、
-   * 不抢焦点。
-   */
-  const mountedRef = useRef(false)
-  useEffect(() => {
-    const key = activeConversationId
-    if (!key) return
-    const firstMount = !mountedRef.current
-    mountedRef.current = true
-    alignConversationTab(key, {
-      draftHandoff: consumeDraftConversation(key),
-      focus: !(firstMount && activeTabKey() !== null),
-    })
-  }, [activeConversationId])
-
-  /**
-   * 「会话被**删除 / 归档** → 它的标签跟着消失」。
-   *
-   * 标签集合是**会话清单的视图**，但只有「当前会话 → 焦点标签」这一条同步线
-   * （上面那个 effect 只认 `activeConversationId` 的**变化**）。于是：
-   * - 删掉 / 归档一条**没在看的**会话，它的标签原封不动留在标签条上（标题退化成
-   *   「对话」，点进去是一条空会话）；
-   * - 删掉正在看的那条，store 会把当前会话切到邻居，但**旧标签照样留着**；
-   * - 另一台客户端删 / 归档的（状态 WS 推来新清单）本地同样不处理。
-   * 所以这里按**清单**对一次表：指向已消失会话的标签，直接裸关。
-   *
-   * ⚠️ 三个前提，缺一个就会误关：
-   * 1. `conversationsLoaded`：首屏清单还没落地时，空清单会把所有对话标签判成「已消失」；
-   * 2. 裸关（`closeTabs`，不过守卫）：会话都没了，再问一句「确定关掉吗」没有意义；
-   * 3. 关完要把「当前会话」对齐到焦点组现在的活动标签 —— 归档的正是当前会话时，
-   *    `activeConversationId` 还指着那条（已归档的）会话，而上面那个 effect 只认
-   *    「变化」不会自己纠；更糟的是「零标签补草稿」那条会因为「有 active」而不补，
-   *    面板就空在那儿。
-   *
-   * 依赖只给清单：`app` 每次渲染都换引用，走 `actionsRef` 读现值。
-   */
-  useEffect(() => {
-    if (!app.conversationsLoaded) return
-    // 活着的 = 还在清单里、且没被归档（归档的会话仍留在清单里，靠 `archivedAt` 区分）
-    const alive = new Set(
-      app.conversations.filter((c) => !c.archivedAt).map((c) => c.id)
-    )
-    const stale = staleConversationTabs(alive)
-    if (stale.length) closeTabs(stale)
-
-    const current = actionsRef.current.app.activeConversationId
-    if (!current || alive.has(current)) return
-    // 面板上焦点组顺移到的标签如果指向一条活着的会话 → 当前会话跟着它走；否则退回空态
-    // （零标签时由上面那条 `useLayoutEffect` 补一张草稿标签）
-    const next = activeTabKey()
-    const nextConversation = next ? conversationOfTab(next) : undefined
-    if (nextConversation) {
-      // 用 store 的 `openConversation` 而不是 context 那个：这里只是纠状态，不该顺手
-      // 再开标签、更不该替用户切视图。
-      actionsRef.current.app.openConversation(nextConversation)
-      return
-    }
-    actionsRef.current.app.openConversation(null, { keepScroll: nextConversation === null })
-  }, [app.conversations, app.conversationsLoaded])
 
   /**
    * 面板级快捷键「关闭当前标签」（默认 Ctrl / ⌘ + W，可在「设置 → 快捷键」里改）。
@@ -226,31 +116,6 @@ export function PanelView() {
     // 标签（`local:1` / `api:<requestId>` 都可能复用 key）会莫名继承上一次的刷新状态
     pruneTabReloads(allTabKeys(state))
   }, [state])
-
-  /**
-   * 标签被关光 → **当前会话**退回空态（主区域由上面那个 `useLayoutEffect` 补一张草稿标签，
-   * 所以这里不再产出「空态页面」，只负责选中态与落盘意图）。
-   *
-   * 关掉最后一个标签时 `panel-store` 会保留一个空组占位（布局树不能是 `null`），
-   * 而「当前会话」还停在那条已经不存在的会话上。这里把它退回空态并持久化
-   * `blankIntent`，刷新后不恢复旧会话。
-   *
-   * ⚠️ `hadTabsRef` 是必需的：挂载首帧的面板状态本来就是空的（`openTab` 的写入要到
-   * 下一帧才可见），若不加这道闸，首次挂载（含 web 刷新进 `activeConversationId` 有值
-   * 的情况）会被误判成「标签被关光了」而立刻把当前会话清掉。只有「**曾经有过标签**、
-   * 现在没了」才算真的关光。
-   */
-  const hadTabsRef = useRef(false)
-  useEffect(() => {
-    const { app: a } = actionsRef.current
-    if (allTabKeys(state).length > 0) {
-      hadTabsRef.current = true
-      return
-    }
-    if (!hadTabsRef.current) return
-    if (activeConversationId === null) return
-    a.openConversation(null)
-  }, [state, activeConversationId])
 
   return (
     /*

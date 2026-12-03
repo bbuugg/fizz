@@ -73,6 +73,41 @@ function makeStore(extra: Record<string, unknown> = {}) {
 }
 
 describe('agentAppFrom：读的是本视图那条会话的现场', () => {
+  it('两个空会话按标签分别投影工作区 / 创建状态 / 存档地址，动作带上草稿身份', () => {
+    const { store, argsOf } = makeStore({
+      conversationDrafts: {
+        a: { workspaceId: 'ws-a', acp: null, creating: true, storageScope: 'draft:unique-a' },
+        b: { workspaceId: null, acp: null, creating: false, storageScope: 'draft:unique-b' },
+      },
+    })
+    const a = agentAppFrom(store, null, 'a')
+    const b = agentAppFrom(store, null, 'b')
+    expect(a.activeWorkspaceId).toBe('ws-a')
+    expect(b.activeWorkspaceId).toBeNull()
+    expect(a.creatingConversation).toBe(true)
+    expect(b.creatingConversation).toBe(false)
+    expect(a.chatDraftScope).not.toBe(b.chatDraftScope)
+    b.setChatTarget(SCOPED.chatTarget)
+    b.setMcpServerIds(['mcp-b'])
+    b.setReasoningEffort('low')
+    b.saveBrowserSettings({ enabled: true })
+    b.selectWorkspace('ws-b', false)
+    b.setDraftAcpMode('code')
+    b.setDraftAcpThought('high')
+    b.setDraftAcpPermissionMode('allow')
+    void b.probeDraftAcp('agent')
+    void b.send('hello')
+    expect(argsOf('setChatTarget')).toEqual([SCOPED.chatTarget, null, 'b'])
+    expect(argsOf('setMcpServerIds')).toEqual([['mcp-b'], null, 'b'])
+    expect(argsOf('setReasoningEffort')).toEqual(['low', null, 'b'])
+    expect(argsOf('setBrowserSettings')).toEqual([{ enabled: true }, null, 'b'])
+    expect(argsOf('selectDraftWorkspace')).toEqual(['b', 'ws-b'])
+    expect(argsOf('setDraftAcpMode')).toEqual(['code', 'b'])
+    expect(argsOf('setDraftAcpThought')).toEqual(['high', 'b'])
+    expect(argsOf('setDraftAcpPermissionMode')).toEqual(['allow', 'b'])
+    expect(argsOf('probeDraftAcp')).toEqual(['agent', undefined, 'b'])
+    expect(argsOf('send')).toEqual(['hello', undefined, undefined, null, 'b'])
+  })
   it('工作区随本视图会话走，切换焦点不会改变远端工作区', () => {
     const local = { id: 'local', path: '/local' }
     const remote = { id: 'remote', path: '/remote', remote: { hostId: 'ssh-b' } }

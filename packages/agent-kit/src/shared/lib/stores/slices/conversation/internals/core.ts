@@ -10,12 +10,13 @@ import type {
   AiReasoningEffort,
 } from "@fizz/contracts/agent-api";
 import type { AiModelEntry, QueuedMessage } from "@fizz/contracts/types";
+import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
 import { type BrowserSettings } from "@fizz/contracts";
 import { loadLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import type { AcpProbeResult } from "@fizz/acp";
 import { emptySlice, SLICE_KEEP } from "../state";
-import type { ConvSlice, ScopedSettings } from "../types";
+import type { ConvSlice, ScopedSettings, DraftAcpState } from "../types";
 import type { ConvDeps } from "./context";
 
 export function createConversationCore(deps: ConvDeps) {
@@ -157,8 +158,9 @@ export function createConversationCore(deps: ConvDeps) {
    * - 会话 → 清单项派生；清单里还没有它（刚建出来、清单没刷到）时同样退回草稿 ——
    *   那份选择正是建它用的，第一轮不能因为「清单慢半拍」变成「请先选择模型」。
    */
-  const scopedSettingsOf = (conversationId: string | null): ScopedSettings => {
+  const scopedSettingsOf = (conversationId: string | null, draftTabKey?: string): ScopedSettings => {
     const s = get();
+    if (!conversationId && draftTabKey) return s.conversationDrafts[draftTabKey]?.settings ?? s.draftSettings;
     const conv = conversationId
       ? s.conversations.find((c) => c.id === conversationId)
       : undefined;
@@ -171,23 +173,57 @@ export function createConversationCore(deps: ConvDeps) {
     };
   };
 
+  const writeDraftSettings = (patch: Partial<ScopedSettings>, tabKey?: string): void => {
+    set((s) => {
+      if (!tabKey) return { draftSettings: { ...s.draftSettings, ...patch } };
+      const draft = s.conversationDrafts[tabKey];
+      return draft ? { conversationDrafts: { ...s.conversationDrafts, [tabKey]: {
+        ...draft, settings: { ...draft.settings, ...patch },
+      } } } : s;
+    });
+  };
+  const draftAcpOf = (tabKey?: string): DraftAcpState | null =>
+    tabKey ? get().conversationDrafts[tabKey]?.acp ?? null : get().draftAcp;
+  const writeDraftAcp = (update: (acp: DraftAcpState | null) => DraftAcpState | null, tabKey?: string): void => {
+    set((s) => {
+      if (!tabKey) return { draftAcp: update(s.draftAcp) };
+      const draft = s.conversationDrafts[tabKey];
+      return draft ? { conversationDrafts: { ...s.conversationDrafts, [tabKey]: {
+        ...draft, acp: update(draft.acp),
+      } } } : s;
+    });
+  };
+
   /**
-   * 新会话（空白页）的预选目标：只认「上次发送时用的模型」（localStorage，
+   * 当前工作区能不能跑 ACP：远端 / 容器型项目不能（要在服务端本机 spawn 进程，
+   * 判据与 `ModelSelect` 的下拉、`selectWorkspace` 的清场、服务端建会话的拒绝同一套）。
+   */
+  const acpDraftAllowed = (workspaceId: string | null): boolean => {
+    const workspace = get().workspaces.find(
+      (w) => w.id === workspaceId,
+    );
+    return !isRemoteWorkspace(workspace) && !isContainerWorkspace(workspace);
+  };
+
+  /**
+   * 新会话（空白页）的预选目标：只认「上次选过 / 用过的那个」（localStorage，
    * 见 `lib/last-target.ts`）。没存过 / 校验不过就**什么都不选**，界面显示「选择模型」。
    *
-   * **刻意排除 ACP**：ACP 的档位（模式 / 思考档）要起一次外部进程才问得到
-   * （见 `probeDraftAcp`），而打开「开始新对话」页是高频动作 —— 预选 ACP 等于每次
-   * 开新页都白起一个进程。用户真要 ACP 就在模型下拉里显式选，那时才探。
-   * 上次用的是 ACP 会话时，空白页就什么都不预选。
+   * **ACP 也照样预选**（以前刻意排除，理由是「开新页就要起一个进程探档位」）：
+   * 用户每次新会话都要把外部 Agent 重新点一遍，代价比一次探测大得多。探测现在挪到
+   * **ACP 档位 pill 真正显示时**（`AcpModePill` 的懒触发），而且按 agent+模型缓存，
+   * 所以这里只写一个目标、不起任何进程。远端 / 容器型工作区里 ACP 根本不可选，
+   * 这种工作区下仍然什么都不预选。
    */
 
-  const preferredTarget = (): {
+  const preferredTarget = (workspaceId = get().activeWorkspaceId): {
     backend: AgentBackend;
     configId: string;
     modelId?: string;
   } | null => {
     const last = loadLastTarget();
-    if (!last || last.backend === "acp") return null;
+    if (!last) return null;
+    if (last.backend === "acp" && !acpDraftAllowed(workspaceId)) return null;
     return isTargetAlive(last) ? last : null;
   };
 
@@ -215,7 +251,7 @@ export function createConversationCore(deps: ConvDeps) {
     string,
     | { ok: true; value: AcpProbeResult }
     | { ok: false; reason: string; at: number }
-    | Promise<void>
+    | Promise<AcpProbeResult>
   >();
   /** 失败条目多久后允许自动重试（也是用户「再点一次」能触发重探的时间） */
 
@@ -229,8 +265,8 @@ export function createConversationCore(deps: ConvDeps) {
    * 不挡发送；失败的条目过了 TTL 才会重试。
    */
 
-  const probeDraftAcp = async (agentId: string, modelId?: string): Promise<void> => {
-    const current = get().draftAcp;
+  const probeDraftAcp = async (agentId: string, modelId?: string, draftTabKey?: string): Promise<void> => {
+    const current = draftAcpOf(draftTabKey);
     const sameAgent = current?.agentId === agentId;
     const same = sameAgent && current.modelId === modelId;
     const key = JSON.stringify([agentId, modelId ?? null]);
@@ -246,25 +282,19 @@ export function createConversationCore(deps: ConvDeps) {
     };
     /** 只写仍在看这个 agent + 模型的草稿；迟到的旧响应不能覆盖新选择。 */
     const fill = (probe: AcpProbeResult): void => {
-      set((state) =>
-        matches(state.draftAcp) && state.draftAcp
-          ? {
-              draftAcp: {
-                ...state.draftAcp,
-                loading: false,
-                error: null,
-                modes: probe.modes,
-                thoughtLevel: probe.thoughtLevel,
-                mode: probe.modes?.available.some((o) => o.id === state.draftAcp?.mode) ? state.draftAcp.mode : null,
-                thought: probe.thoughtLevel?.options.some((o) => o.value === state.draftAcp?.thought) ? state.draftAcp.thought : null,
-              },
-            }
-          : state,
-      );
+      writeDraftAcp((draft) => matches(draft) && draft ? {
+        ...draft, loading: false, error: null,
+        modes: probe.modes, thoughtLevel: probe.thoughtLevel,
+        mode: probe.modes?.available.some((o) => o.id === draft.mode) ? draft.mode : null,
+        thought: probe.thoughtLevel?.options.some((o) => o.value === draft.thought) ? draft.thought : null,
+      } : draft, draftTabKey);
+    };
+    const fail = (reason: string): void => {
+      writeDraftAcp((draft) => matches(draft) && draft ? { ...draft, loading: false, error: reason } : draft, draftTabKey);
     };
 
     const hit = draftAcpCache.get(key);
-    if (!same) set({ draftAcp: seed });
+    if (!same) writeDraftAcp(() => seed, draftTabKey);
     if (hit && !(hit instanceof Promise)) {
       if (hit.ok) {
         fill(hit.value);
@@ -272,19 +302,20 @@ export function createConversationCore(deps: ConvDeps) {
       }
       // 失败缓存还在 TTL 内：不重新起进程，直接把上次的原因摆出来
       if (Date.now() - hit.at < DRAFT_ACP_FAIL_TTL_MS) {
-        set((state) => matches(state.draftAcp) && state.draftAcp
-          ? { draftAcp: { ...state.draftAcp, loading: false, error: hit.reason } } : state);
+        fail(hit.reason);
         return;
       }
       draftAcpCache.delete(key);
     }
     // 已经在飞 / 槽里已经是这个 agent 的成功结果：不必重探
-    if (hit instanceof Promise) return hit;
+    if (hit instanceof Promise) {
+      // 能力探测可以共用，但每颗草稿都要合并结果，不能只填发起探测的第一颗。
+      try { fill(await hit); } catch (err) { fail(errorMessage(err)); }
+      return;
+    }
     if (same && !current.loading && !current.error) return;
 
-    set({
-      draftAcp: seed,
-    });
+    writeDraftAcp(() => seed, draftTabKey);
     const api = get().getApi();
     if (!api) {
       draftAcpCache.set(key, {
@@ -292,46 +323,26 @@ export function createConversationCore(deps: ConvDeps) {
         reason: "未连接服务端",
         at: Date.now(),
       });
-      set((state) =>
-        matches(state.draftAcp) && state.draftAcp
-          ? {
-              draftAcp: {
-                ...state.draftAcp,
-                loading: false,
-                error: "未连接服务端",
-              },
-            }
-          : state,
-      );
+      fail("未连接服务端");
       return;
     }
     /**
      * 把「这次探测」登记进缓存：成功存值、失败存原因 + 时间。同时在飞的 Promise 也占住
      * 槽位 —— 连点两次下拉时第二次直接返回，不重复起进程。
      */
-    const run = (async (): Promise<void> => {
+    const run = (async (): Promise<AcpProbeResult> => {
       try {
         const res = await api.probeAcpCapabilities(agentId, modelId);
         draftAcpCache.set(key, { ok: true, value: res });
-        fill(res);
+        return res;
       } catch (err) {
         const reason = errorMessage(err);
         draftAcpCache.set(key, { ok: false, reason, at: Date.now() });
-        set((state) =>
-          matches(state.draftAcp) && state.draftAcp
-            ? {
-                draftAcp: {
-                  ...state.draftAcp,
-                  loading: false,
-                  error: reason,
-                },
-              }
-            : state,
-        );
+        throw err;
       }
     })();
     draftAcpCache.set(key, run);
-    await run;
+    try { fill(await run); } catch (err) { fail(errorMessage(err)); }
   };
 
   /** 标记某个会话「在跑 / 跑完」：侧栏转圈的唯一真源 */
@@ -653,6 +664,9 @@ export function createConversationCore(deps: ConvDeps) {
     isTargetAlive,
     targetFromConversation,
     scopedSettingsOf,
+    writeDraftSettings,
+    draftAcpOf,
+    writeDraftAcp,
     preferredTarget,
     draftAcpCache,
     DRAFT_ACP_FAIL_TTL_MS,

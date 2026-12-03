@@ -52,8 +52,8 @@ export interface RemoteAccessInfo {
   /** 是否找到了 web 产物并开始同源托管（没有就只能当纯 API 用） */
   webServed: boolean
   /**
-   * 是否找到了**手机版**产物并挂上 `/m/*` + 手机 UA 跳转。
-   * 为 false 时手机浏览器拿到的是 web 的响应式布局（不是报错，只是没有手机版外壳）。
+   * 是否找到了**手机版**产物并挂上 `/m/*`（需显式访问，不按手机 UA 跳转）。
+   * 为 false 时没有手机版外壳；web 首页始终使用 web 的响应式布局。
    */
   mobileServed: boolean
   error?: string

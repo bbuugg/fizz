@@ -115,7 +115,7 @@ function moduleAliases(dir: string, prefix: string): Record<string, string> {
  * 其余（alias 表、`base: '/'`、chunk 拆分、cleanStaleAssets）与 web 逐字同源。
  *
  * 另有一档 **`--mode hosted`**：构建「server 托管」版本（挂到 server 的 `/m/`，手机浏览器
- * 直接访问，配合 server 的 UA 自动跳转）。与 APK 版的差异只有三处：`base=/m/`、
+ * 显式访问，不按设备自动跳转）。与 APK 版的差异只有三处：`base=/m/`、
  * `outDir=dist-server`、登录页服务地址留空即按同源（页面由 server 托管，相对路径 `/api`
  * 本来就通）。`npm run build:mobile:hosted`，不跑 cap sync，APK 那套（`build:mobile`）
  * 完全不受影响。
@@ -208,6 +208,10 @@ export default defineConfig(({ mode }) => {
         '@fizz/contracts/agent-api': resolve(
           import.meta.dirname,
           '../../packages/contracts/src/agent-api.ts'
+        ),
+        '@fizz/contracts/quote-pointer': resolve(
+          import.meta.dirname,
+          '../../packages/contracts/src/quote-pointer.ts'
         ),
         '@fizz/contracts': resolve(import.meta.dirname, '../../packages/contracts/src/index.ts')
       }
