@@ -2,17 +2,18 @@
 import { Gauge } from "lucide-react";
 import { type ReactNode } from "react";
 import { formatDuration, formatDurationExact } from "@fizz/agent-kit/shared/lib/duration";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@fizz/ui/hover-card";
+import { Popover, PopoverContent, PopoverTrigger } from "@fizz/ui/popover";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { type TurnUsage } from "@fizz/contracts/types";
 
 /**
- * 一轮结束后的**用量统计**：一颗图标按钮，悬停出卡片（TPS / 各项 token / 缓存命中率 / 耗时）。
+ * 一轮结束后的**用量统计**：一颗图标按钮，点击出卡片（TPS / 各项 token / 缓存命中率 / 耗时）。
  *
- * 为什么从「一整行文字」改成「一颗图标 + 悬停卡片」（用户要求）：那一行（输入 / 输出 /
+ * 为什么从「一整行文字」改成「一颗图标 + 按需卡片」（用户要求）：那一行（输入 / 输出 /
  * 合计 / 思考 / 缓存 / 耗时）比正文还宽，每条助手消息下面都挂一条，把消息列表压得很碎；
  * 而这些数字是**偶尔核对**的元信息，不是每次都要读的正文。收成一颗图标后，
  * 它和「复制 / 编辑 / 删除」那排操作按钮**同一形态、同一套样式**，视觉上归为「操作」而不是「内容」。
+ * 仅点击打开：避免鼠标经过操作行就弹出统计，也让触屏与键盘使用同一条交互链路。
  *
  * 图标沿用圆环那套（`Gauge`）：它与输入框那栏的上下文用量圆环是「同一类信息」的两种粒度
  * —— 那颗是「整个会话的上下文占用」，这颗是「这一轮的账目」。
@@ -79,8 +80,8 @@ export function UsageRow({
   const totalMs = usage?.durationMs ?? durationMs;
 
   return (
-    <HoverCard openDelay={150} closeDelay={100}>
-      <HoverCardTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
         {/* 与 `MessageActionRow` 里的复制按钮同一套样式（无边框、hover 底色） */}
         <button
           type="button"
@@ -90,8 +91,8 @@ export function UsageRow({
         >
           <Gauge className="size-4" />
         </button>
-      </HoverCardTrigger>
-      <HoverCardContent side="top" align="start" className="w-64">
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-64 p-4">
         <div className="space-y-1.5 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
             <Gauge className="size-3.5" />
@@ -163,7 +164,7 @@ export function UsageRow({
             )}
           </div>
         </div>
-      </HoverCardContent>
-    </HoverCard>
+      </PopoverContent>
+    </Popover>
   );
 }

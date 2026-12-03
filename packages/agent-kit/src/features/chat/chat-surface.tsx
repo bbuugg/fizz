@@ -109,10 +109,10 @@ const LOAD_OLDER_STEP = 40
  * 「亮暗过渡别太生硬」写不进 CSS，只能逐帧改**颜色档位**去逼近一条缓动曲线 —— 档位
  * 样式由 `ensureQuoteFlashLadder` 现生成。
  *
- * 满档 = 稳态底色 = 各端 `styles.css` 里 `::highlight(fizz-quote)` 的 22% 主色。这条百分比
+ * 满档 = 稳态底色 = 各端 `styles.css` 里 `::highlight(fizz-quote)` 的 40% 主色。这条百分比
  * 与那三份样式文件同值：改一处就得四边一起改（档位表里差一档，停在亮态那一下会跳色）。
  */
-const QUOTE_FLASH_STRENGTH_PERCENT = 22
+const QUOTE_FLASH_STRENGTH_PERCENT = 40
 /** 引用高亮在 CSS Highlight API 里的名字（样式见各端 styles.css 的 `::highlight(fizz-quote)`） */
 const QUOTE_HIGHLIGHT_NAME = 'fizz-quote'
 /** 渐变档位的高亮名前缀（`fizz-quote-1` … `fizz-quote-12`，由下面现生成的样式表定义） */

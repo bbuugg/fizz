@@ -103,11 +103,11 @@
 /*
  * 引用跳转的高亮（`chat-surface.tsx` 用 CSS Highlight API 登记一段 Range）。
  *
- * 只铺一层淡主色底、不改文字颜色：它要能压在正文 / 代码 / 行内代码上而不改变可读性。
+ * 铺一层清晰的主色底、不改文字颜色：它要能压在正文 / 代码 / 行内代码上而不改变可读性。
  * 名字 `fizz-quote` 是代码里的常量，改一处必须两边一起改。
  */
 ::highlight(fizz-quote) {
-  background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 40%, transparent);
 }
 
 /*

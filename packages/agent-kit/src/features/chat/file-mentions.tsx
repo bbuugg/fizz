@@ -174,9 +174,9 @@ export function FileMentionList({
  * 消息里的点名：正文里的**点名链接**（`[Tag.php](./src/api/Tag.php)`）被认出来之后
  * （见 `lib/streamdown-mentions.ts` 的 `mentionChipOfLink`），点一下在右侧文件面板打开它。
  *
- * ⚠️ **按钮里只放文字，不放图标 / flex 容器**。`inline-flex`（或里面垫一个 svg）会让这枚
- * 原子内联盒子的基线落到图标底边，整块在正文行里看起来**偏高**（用户报过）。纯文字按钮
- * 的基线就是文字基线，和同一行的正文天然对齐；完整路径放进 `title`，鼠标悬停能看到。
+ * ⚠️ 用可拆行的纯文字 span，不用原生 button / inline-flex：按钮仍是原子盒子，长文件名
+ * 会整枚换行。span + break-all 先利用当前行剩余空间，保持文字基线，并保留按钮键盘语义。
+ * 完整路径放进 `title`，鼠标悬停能看到。
  *
  * 没有宿主通道（容器工作台的片段渲染、项目管理助手）时**退回纯文字** —— 一个点了没反应
  * 的按钮比不可点更糟。
@@ -185,19 +185,24 @@ export function FileMentionChip({ path, source }: { path: string; source?: strin
   const t = useT()
   const opener = useWorkspaceFileOpener()
   const name = mentionNameOf(path)
-  if (!opener) return <>{source ?? `@${path}`}</>
+  if (!opener) return <span className="inline whitespace-normal break-all">{source ?? `@${path}`}</span>
   return (
-    <button
-      type="button"
+    <span
+      role="button"
+      tabIndex={0}
       onClick={() => opener.open(path)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          opener.open(path)
+        }
+      }}
       title={t('在文件面板中打开 {path}', { path })}
       // 与输入框里的点名同一套观感：只靠**文字颜色**标识，悬停才出下划线，没有底色边框。
-      // `p-0` / `bg-transparent` / `font-[inherit]` 压掉表单控件的 UA 样式（内边距会让
-      // 文字相对整行偏移），剩下的就是一个"长得像文字的按钮"。
-      className="mx-0.5 inline cursor-pointer bg-transparent p-0 font-[inherit] text-primary underline-offset-2 hover:underline"
+      className="mx-0.5 inline cursor-pointer whitespace-normal break-all rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
     >
       @{name}
-    </button>
+    </span>
   )
 }
 
