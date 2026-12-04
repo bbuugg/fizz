@@ -1044,7 +1044,6 @@ export function createConversationRunLoop(ctx: ConvCore) {
     const userMessage: AgentChatMessage = {
       id: nextLocalId("u"),
       role: "user",
-      animateOnSend: true,
       // files 在前、text 在后（与服务端落盘同一份 buildUserParts，两端形状才不会漂）
       parts: buildUserParts(trimmed, files),
       createdAt: Date.now(),

@@ -785,7 +785,6 @@ export function MessageList({
                     // 桌面窄分栏会被判成「宽」（95% 叠上通道）、手机反而被多让一次，两头都不对。
                     className={cn(
                       'mb-6 scroll-mt-6',
-                      message.animateOnSend && 'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-200',
                       outline && '@max-[820px]:max-w-full @min-[820px]:max-w-[95%]'
                     )}
                   >

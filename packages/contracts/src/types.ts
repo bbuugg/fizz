@@ -948,8 +948,6 @@ export interface AgentChatMessage {
   stopReason?: AgentStopReason
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给：撞上限时用户要看「用满了多少」） */
   steps?: number
-  /** Local-only marker: animate a newly inserted optimistic user message; never sent to the server. */
-  animateOnSend?: boolean
   /**
    * 上下文占用快照（见流事件的 `context-usage`）。
    *
