@@ -819,6 +819,8 @@ export interface PartViewProps {
   onStopTool?: (toolCallId: string) => void
   onStopTurn?: () => void
   part: AgentMessagePart
+  /** 只有助手普通正文文本可通过选区浮层引用 / 复制；用户文本与过程内容不传。 */
+  quoteSelectable?: boolean
   /** 由会话宿主绑定目标会话；不从全局焦点推断。 */
   onReload?: () => void
   reloading?: boolean
@@ -861,6 +863,7 @@ function PartViewInner({
   onStopTool,
   onStopTurn,
   part,
+  quoteSelectable,
   onReload,
   reloading,
   reloadDisabled,
@@ -932,7 +935,14 @@ function PartViewInner({
       return <ErrorTextBlock text={part.text} onReload={onReload} reloading={reloading} reloadDisabled={reloadDisabled} />
     }
     // tracking 只加在正文上（思考 / 工具横条是 text-sm 的紧凑行，隔着 MessageContent 一起加会显得散）
-    return <MessageResponse className="tracking-[0.02em]">{part.text}</MessageResponse>
+    return (
+      <MessageResponse
+        data-quote-selectable={quoteSelectable ? '' : undefined}
+        className="tracking-[0.02em]"
+      >
+        {part.text}
+      </MessageResponse>
+    )
   }
 
   if (part.type === 'reasoning') {

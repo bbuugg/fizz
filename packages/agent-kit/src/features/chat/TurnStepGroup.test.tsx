@@ -8,9 +8,12 @@
  * 静态渲染只检查布局约束，不把类名断言当成浏览器像素验证；无需 DOM 环境。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { TooltipProvider } from '@fizz/ui/tooltip'
 import { TurnStepGroup } from './TurnStepGroup'
+
+const turnStepGroupSource = readFileSync(new URL('./TurnStepGroup.tsx', import.meta.url), 'utf8')
 
 // 贴底滚动要量真实 DOM，静态渲染里给一份空实现即可
 vi.mock('use-stick-to-bottom', () => ({
@@ -58,5 +61,16 @@ describe('过程折叠条抬头与工具卡头部同一套居中', () => {
     expect(icon).toContain('text-destructive')
     expect(icon).not.toContain('self-end')
     expect(icon).not.toContain('translate-')
+  })
+
+  it('工具调用组内容区隐藏滚动条，同时保留箭头 pill 和原生滚动', () => {
+    expect(turnStepGroupSource).toContain('overflow-y-auto no-scrollbar')
+    expect(turnStepGroupSource).toContain('pr-10 pl-3')
+    expect(turnStepGroupSource).not.toContain('[scrollbar-gutter:stable]')
+    expect(turnStepGroupSource).toContain('absolute right-3 top-1/2')
+    expect(turnStepGroupSource).toContain("aria-label={tr('滚动到顶部')}")
+    expect(turnStepGroupSource).toContain("aria-label={tr('滚动到底部')}")
+    expect(turnStepGroupSource).toContain('scrollToTop')
+    expect(turnStepGroupSource).toContain("scrollToBottom('smooth')")
   })
 })

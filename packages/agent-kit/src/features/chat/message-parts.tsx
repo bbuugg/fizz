@@ -292,6 +292,7 @@ function MessagePartsInner({
         onStopTurn={onStopTurn}
         key={`${message.id}-${partIndex}`}
         part={part}
+        quoteSelectable={message.role === 'assistant'}
         onReload={partIndex === reloadErrorIndex ? onReload : undefined}
         reloading={reloading}
         reloadDisabled={streaming}
