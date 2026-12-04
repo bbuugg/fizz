@@ -46,6 +46,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { cn } from "cn"
+import { LiquidGlassSurface } from './liquid-glass'
 
 /** 缩放上下限：太小看不清、太大像素糊成马赛克，都没有意义 */
 const MIN_SCALE = 0.2
@@ -70,7 +71,7 @@ export interface ImageViewerProps {
 
 /** 工具条按钮的共用样式 */
 const TOOLBAR_BTN =
-  'flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+  'flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-40'
 
 type Transform = { x: number; y: number; scale: number; rotation: number }
 
@@ -372,44 +373,46 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageV
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 12 }}
               transition={{ duration: 0.2, delay: 0.04, ease: 'easeOut' }}
-              className="flex items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 py-1 shadow-lg backdrop-blur"
             >
-              <button type="button" title="缩小" aria-label="缩小" className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
-                <ZoomOut className="size-4" />
-              </button>
-              <span ref={percentRef} className="w-12 select-none text-center text-xs tabular-nums text-muted-foreground">
-                {Math.round(scale * 100)}%
-              </span>
-              <button type="button" title="放大" aria-label="放大" className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
-                <ZoomIn className="size-4" />
-              </button>
-
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
-
-              <button type="button" title="向左旋转" aria-label="向左旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
-                <RotateCcw className="size-4" />
-              </button>
-              <button type="button" title="向右旋转" aria-label="向右旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
-                <RotateCw className="size-4" />
-              </button>
-
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
-
-              <button type="button" title="重置（适应窗口）" aria-label="重置" className={TOOLBAR_BTN} onClick={reset}>
-                <Maximize className="size-4" />
-              </button>
-
-              {onDownload && (
-                <button type="button" title="下载" aria-label="下载" className={TOOLBAR_BTN} onClick={onDownload}>
-                  <Download className="size-4" />
+              {/* 复用发送钮 / 引用浮层的玻璃材质；动画留在外层，按钮不再各铺实色底。 */}
+              <LiquidGlassSurface className="flex items-center gap-0.5 px-1.5 py-1 text-foreground">
+                <button type="button" title="缩小" aria-label="缩小" className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
+                  <ZoomOut className="size-4" />
                 </button>
-              )}
+                <span ref={percentRef} className="w-12 select-none text-center text-xs tabular-nums text-foreground">
+                  {Math.round(scale * 100)}%
+                </span>
+                <button type="button" title="放大" aria-label="放大" className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
+                  <ZoomIn className="size-4" />
+                </button>
 
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
 
-              <button type="button" title="关闭" aria-label="关闭" className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
-                <X className="size-4" />
-              </button>
+                <button type="button" title="向左旋转" aria-label="向左旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
+                  <RotateCcw className="size-4" />
+                </button>
+                <button type="button" title="向右旋转" aria-label="向右旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
+                  <RotateCw className="size-4" />
+                </button>
+
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
+
+                <button type="button" title="重置（适应窗口）" aria-label="重置" className={TOOLBAR_BTN} onClick={reset}>
+                  <Maximize className="size-4" />
+                </button>
+
+                {onDownload && (
+                  <button type="button" title="下载" aria-label="下载" className={TOOLBAR_BTN} onClick={onDownload}>
+                    <Download className="size-4" />
+                  </button>
+                )}
+
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
+
+                <button type="button" title="关闭" aria-label="关闭" className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
+                  <X className="size-4" />
+                </button>
+              </LiquidGlassSurface>
             </motion.div>
           </div>
         </motion.div>
