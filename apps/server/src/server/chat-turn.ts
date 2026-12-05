@@ -752,7 +752,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     }
 
     /**
-     * 子任务偏好：启停 + 可选专用模型。
+     * 子智能体偏好：启停 + 可选专用模型。
      *
      * 模型配置被删 / 模型被移除时**退回父模型**（不能因为一个可选偏好让整轮打不开）；
      * `resolveModelConfig` 自带人话错误，这里只接住并记日志，不往用户界面抛。
@@ -771,7 +771,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
           subagentSettings.modelId
         )
       } catch (err) {
-        console.warn('[subagent] 子任务模型不可用，沿用父会话模型：', err)
+        console.warn('[subagent] 子智能体模型不可用，沿用父会话模型：', err)
       }
     }
 
@@ -802,7 +802,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     }
 
     /**
-     * 读图子任务的图片来源：本轮用户消息里的图片附件 + 读字节的回调。
+     * 读图子智能体的图片来源：本轮用户消息里的图片附件 + 读字节的回调。
      *
      * 只在这一轮真的带了图片时注入。父模型虽然能看到图片本身，但 `ImagePart` 不带文件名 ——
      * 「看看刚才那张图」要派得出去，靠的是引擎那边「不传 images 就取全部附件」的默认值。

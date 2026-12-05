@@ -9,8 +9,21 @@
  * - `url` 留空 = 同源；填了地址就是跨源，需要 server 侧自行处理跨域。
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
-import { API_ROUTES, FILES_API, normalizeUploadMediaType } from "@fizz/contracts/agent-api";
-import type { AppLanguage, BrowserProfileUsage, BrowserSettings, PrefsPatch, PrefsResult } from "@fizz/contracts";
+import {
+  API_ROUTES,
+  FILES_API,
+  normalizeUploadMediaType,
+  speechModelPath,
+} from "@fizz/contracts/agent-api";
+import type {
+  AppLanguage,
+  BrowserProfileUsage,
+  BrowserSettings,
+  PrefsPatch,
+  PrefsResult,
+  SpeechModelsResult,
+  SpeechStatus,
+} from "@fizz/contracts";
 import type {
   AppLogFrame,
   AppLogResult,
@@ -22,6 +35,7 @@ import type {
   FmReadResult,
   FmRootsResult,
   FmTrashResult,
+  FmUploadChunkInput,
   FmUploadInput,
   FsScaffoldInput,
   FsScaffoldResult,
@@ -84,6 +98,7 @@ import type {
   FollowupReplyInput,
   FsDirsResult,
   FsListResult,
+  FsSearchResult,
   FsMkdirInput,
   FsMkdirResult,
   FsWorkspaceMkdirInput,
@@ -426,7 +441,7 @@ export const hostFetch: typeof fetch = (input, init) => {
 };
 
 /** File → 纯 base64（去掉 data URL 前缀）；上传协议的载荷编码（接口请求的 form-data 文件字段也用它） */
-export function fileToBase64(file: File): Promise<string> {
+export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -508,8 +523,13 @@ export function createApi(
     /** 连通性 + 配置概览；用于连接校验与顶栏状态 */
     health: () => request<HealthInfo>(API_ROUTES.health),
 
-    /** 修改登录密码（校验旧密码，服务端只保存新密码的哈希） */
-    changePassword: (input: { currentPassword: string; newPassword: string }) =>
+    /**
+     * 设置登录密码（单用户）：只需新密码，登录态本身就是身份证明。
+     *
+     * ⚠️ 服务端不会回 401（密码类错误一律 400）—— 401 会触发全局「登录已过期」收场，
+     * 把桌面端整个清空。
+     */
+    changePassword: (input: { newPassword: string }) =>
       request<{ ok: true }>(API_ROUTES.authPassword, {
         method: "POST",
         body: JSON.stringify(input),
@@ -532,6 +552,32 @@ export function createApi(
         method: "POST",
         body: JSON.stringify({ prefs: patch }),
       }),
+
+    // ---------- 本机语音转写（模型管理；音频走 WS，见 openSpeechSocket） ----------
+
+    /**
+     * 语音链路状态：这台机器能不能跑、选了哪个模型、装没装、本进程加载了没有。
+     *
+     * 输入框第一次准备显示麦克风时、设置页打开时各问一次；下载进度也在这里面
+     * （`models[].download`），所以下载期间前端只要轮询这一个接口。
+     */
+    speechStatus: () => request<SpeechStatus>(API_ROUTES.speechStatus),
+
+    /** 可下载的语音模型清单 */
+    speechModels: () => request<SpeechModelsResult>(API_ROUTES.speechModels),
+
+    /**
+     * 开始下载某个模型：**立刻**回最新清单，不等下载完成（700MB 量级）。
+     *
+     * 进度看 `speechStatus()` 的 `download` 字段；取消走后台任务那条
+     * （`speechDownloadTaskId(id)` → `backgroundTaskCancel`）。
+     */
+    speechDownloadModel: (modelId: string) =>
+      request<SpeechModelsResult>(speechModelPath(modelId, "download"), { method: "POST" }),
+
+    /** 删除本地模型文件（删的正好是选中项时服务端会自动改选） */
+    speechRemoveModel: (modelId: string) =>
+      request<SpeechModelsResult>(speechModelPath(modelId), { method: "DELETE" }),
 
     // ---------- 附件上传 ----------
 
@@ -1475,6 +1521,18 @@ export function createApi(
           includeIgnored ? "&ignored=1" : ""
         }`,
       ),
+    /**
+     * 按文件名搜索工作区里的文件（输入区 `@` 点名）。
+     *
+     * 只搜文件名 / 相对路径，走服务端的忽略规则；远端工作区也是同一条接口
+     * （服务端那边换成 SFTP 后端），前端不必区分本地 / 远端。
+     */
+    searchWorkspaceFiles: (id: string, query: string, limit?: number) =>
+      request<FsSearchResult>(
+        `${API_ROUTES.workspaceFileSearch.replace(":id", id)}?q=${encodeURIComponent(query)}${
+          limit ? `&limit=${limit}` : ""
+        }`,
+      ),
     readWorkspaceFile: (id: string, path: string) =>
       request<AgentFsFile>(
         `${API_ROUTES.workspaceFileRead.replace(":id", id)}?path=${encodeURIComponent(path)}`,
@@ -1982,11 +2040,11 @@ export function createApi(
     readSkill: (id: string) =>
       request<SkillDocResult>(`${API_ROUTES.skillsContent}?id=${encodeURIComponent(id)}`),
 
-    // ---------- 子任务（subagent） ----------
-    /** 读子任务偏好（默认全关） */
+    // ---------- 子智能体（subagent） ----------
+    /** 读子智能体偏好（默认全关） */
     listSubagents: () => request<SubagentsResponse>(API_ROUTES.subagents),
     /**
-     * 保存子任务偏好。`enabled` 是全量清单（传 `[]` = 全关）；模型两项缺省 =
+     * 保存子智能体偏好。`enabled` 是全量清单（传 `[]` = 全关）；模型两项缺省 =
      * **保留原值**（`null` 才是清空），所以启停开关不会顺手把模型设置抹掉。
      *
      * `models` / `maxSteps` 都是整体替换（传 `{}` = 全部回兜底 / 默认），缺省 = 保留。
@@ -2714,6 +2772,19 @@ export function createApi(
        */
       upload: (input: FmUploadInput) =>
         request<FmOpResult>(FILES_API.upload, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+
+      /**
+       * 上传**一个分片**（大文件走这条，客户端串行发）。
+       *
+       * 为什么不能只靠 `upload`：整文件 base64 在 700MB 这种量级上拼不出字符串（见
+       * contracts 的 `FM_UPLOAD_CHUNK_BYTES`）。分片怎么切、怎么串行由调用方决定
+       * （`file-manager/use-file-manager.ts`），这里只负责打一次请求。
+       */
+      uploadChunk: (input: FmUploadChunkInput) =>
+        request<FmOpResult>(FILES_API.uploadChunk, {
           method: "POST",
           body: JSON.stringify(input),
         }),

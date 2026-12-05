@@ -17,6 +17,7 @@
  * localStorage —— Electron 渲染进程同样有 localStorage，两个宿主行为一致，不需要抽象。
  */
 import type { SshConnectProgress, TerminalServerMessage } from '@fizz/contracts/agent-api'
+import { SPEECH_WS_PATH } from '@fizz/contracts'
 import {
   TERMINAL_WS_PATH,
   apiClientWsPath,
@@ -108,6 +109,13 @@ export function openApiClientSocket(connId: string): WorkbenchSocket {
   const host = getAgentHostOrNull()
   if (host?.openApiClientSocket) return host.openApiClientSocket(connId)
   return browserOpenApiClientSocket(connId)
+}
+
+/** 语音转写：宿主没实现就打服务端的 `/api/speech/stream` */
+export function openSpeechSocket(): WorkbenchSocket {
+  const host = getAgentHostOrNull()
+  if (host?.openSpeechSocket) return host.openSpeechSocket()
+  return browserOpenSpeechSocket()
 }
 
 /**
@@ -394,11 +402,77 @@ function browserOpenSshTerminal({ hostId, cols, rows, cwd }: SshTerminalOpenOpti
  *
  * `autostart=1` = 连上就把浏览器拉起来（只有面板「启动浏览器」后的那次重连会带）。
  */
+/**
+ * 语音转写 WS（浏览器兜底）：同源打 `/api/speech/stream`。
+ *
+ * 与 `createWorkbenchSocket` 的唯一差别是**就绪前的上行帧要缓冲**：调用方建好 socket
+ * 立刻发 `start`（此时 `readyState` 还是 CONNECTING），直接丢会让服务端一直等
+ * 「第一条帧」，用户看到的是「点了麦克风没反应」，2 分钟后才被空闲回收。
+ */
+function browserOpenSpeechSocket(): WorkbenchSocket {
+  const connection = requireConnection()
+  const ws = new WebSocket(
+    wsUrlFor(connection, `${SPEECH_WS_PATH}?token=${encodeURIComponent(connection.token)}`)
+  )
+  ws.binaryType = 'arraybuffer'
+
+  const messageSubs = new Set<(data: string | ArrayBufferLike, binary: boolean) => void>()
+  const closeSubs = new Set<(reason?: string) => void>()
+  /** 就绪前攒下的上行帧（文本控制帧 + 二进制 PCM） */
+  let pending: Array<string | Uint8Array<ArrayBuffer> | ArrayBuffer> = []
+  let closedByUs = false
+
+  ws.onopen = () => {
+    const queued = pending
+    pending = []
+    for (const item of queued) ws.send(item)
+  }
+  ws.onmessage = (event) => {
+    const binary = typeof event.data !== 'string'
+    const data = binary ? (event.data as ArrayBuffer) : (event.data as string)
+    messageSubs.forEach((cb) => cb(data, binary))
+  }
+  ws.onclose = (event) => {
+    if (closedByUs) return
+    closeSubs.forEach((cb) => cb(event.reason || '语音通道已断开'))
+  }
+  ws.onerror = () => undefined
+
+  return {
+    send: (data) => {
+      if (closedByUs) return
+      if (ws.readyState !== WebSocket.OPEN || pending.length > 0) {
+        if (typeof data === 'string') pending.push(data)
+        else if (data instanceof Uint8Array) pending.push(new Uint8Array(data))
+        else if (data instanceof ArrayBuffer) pending.push(data)
+        return
+      }
+      ws.send(data instanceof Uint8Array ? new Uint8Array(data) : data)
+    },
+    onMessage: (cb) => {
+      messageSubs.add(cb)
+      return () => messageSubs.delete(cb)
+    },
+    onClose: (cb) => {
+      closeSubs.add(cb)
+      return () => closeSubs.delete(cb)
+    },
+    close: () => {
+      if (closedByUs) return
+      closedByUs = true
+      try {
+        ws.close()
+      } catch {
+        // 已经关了
+      }
+    }
+  }
+}
+
 function browserOpenBrowserSocket(
   conversationId: string,
   opts?: { autostart?: boolean }
-): WorkbenchSocket {
-  const connection = requireConnection()
+): WorkbenchSocket {  const connection = requireConnection()
   const autostart = opts?.autostart ? '&autostart=1' : ''
   const url = wsUrlFor(
     connection,

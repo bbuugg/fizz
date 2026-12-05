@@ -237,6 +237,62 @@ export async function ripgrepFind(opts: RipgrepFindOptions): Promise<string[] | 
   return out
 }
 
+export interface RipgrepListOptions {
+  /** 工作区根（绝对路径）：既是 cwd，也是换算相对路径的基准 */
+  root: string
+  /** 最多收多少条（到顶就停；调用方自己决定够不够用） */
+  maxResults: number
+  signal?: AbortSignal
+}
+
+/**
+ * 列全量文件的参数。
+ *
+ * 刻意**不带 glob**：`rg --files` 本身就是「所有文件」，而 `--glob=*` 这类写法在
+ * 「是否跨目录」上有方言差异（`*` 不跨分隔符、`** /` 是否含零层目录），靠猜会漏文件。
+ * 忽略规则交给 rg 自己（各层 `.gitignore` 都吃），再叠上文件树那套默认忽略目录。
+ *
+ * `--hidden`：`@` 点名要能点到 `.env` / `.github/workflows/*.yml`，rg 默认跳过隐藏文件。
+ * `--no-require-git`：rg 默认**只在检测到 git 仓库时**才认 `.gitignore`，而工作区可以是
+ * 一个没 `git init` 的普通目录 —— 那种目录下文件树照样按 `.gitignore` 忽略，
+ * 搜索也必须一致，否则 `@` 里会冒出本该被忽略的东西。
+ * 版本库元数据仍单独排除，`.git` 里的几万条不能进索引。
+ */
+export function buildListArgs(opts: RipgrepListOptions): string[] {
+  return [
+    '--files',
+    '--hidden',
+    '--no-require-git',
+    ...ignoreGlobs(),
+    '--glob=!**/.git/**',
+    '--glob=!**/.svn/**',
+    '--glob=!**/.hg/**',
+    '--glob=!**/.bzr/**',
+    '--glob=!**/.jj/**',
+    '--',
+    opts.root
+  ]
+}
+
+/** 用 rg 列全量文件（相对工作区根）。返回 `null` = 没有可用的 rg。 */
+export async function ripgrepListFiles(opts: RipgrepListOptions): Promise<string[] | null> {
+  const bin = await resolveRgPath()
+  if (!bin) return null
+  const run = await runRg(bin, buildListArgs(opts), opts.root, opts.signal)
+  // rg: 1 = 没有输出（空目录），2 = 出错
+  if (run.code === 1) return []
+  if (run.code !== 0) throw new Error(`ripgrep failed: ${run.stderr.trim() || `exit ${run.code}`}`)
+  const out: string[] = []
+  for (const line of run.stdout.split('\n')) {
+    if (!line) continue
+    const rel = toRelative(line, opts.root)
+    if (rel === null) continue
+    out.push(rel)
+    if (out.length >= opts.maxResults) break
+  }
+  return out
+}
+
 /** rg 打印的是「绝对路径」（我们给的就是绝对起点），换算成相对工作区根 */
 function toRelative(path: string, root: string): string | null {
   const normalized = path.replace(/\\/g, '/')

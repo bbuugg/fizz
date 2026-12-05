@@ -52,6 +52,7 @@ import { ComposerDock } from '@fizz/agent-kit/features/chat/ComposerDock'
 import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { ConfirmQueue } from '@fizz/agent-kit/features/chat/ConfirmCard'
 import { PermissionPill } from '@fizz/agent-kit/features/chat/composer'
+import type { ComposerHandle } from '@fizz/agent-kit/features/chat/composer-editor'
 import { EditMessageBar } from '@fizz/agent-kit/features/chat/EditMessageBar'
 import { MessageActionRow } from '@fizz/agent-kit/features/chat/message-parts'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
@@ -258,8 +259,8 @@ export function AssistantPanel({
     text: string
     sessionId: string
   } | null>(null)
-  /** 输入框引用：点「编辑」把焦点还给输入框（与主会话一致） */
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  /** 输入框手柄：点「编辑」把焦点还给输入框（与主会话一致） */
+  const composerRef = useRef<ComposerHandle | null>(null)
 
   // 换会话就退出编辑态（草稿刻意不动：用户可能已经改了几个字，清掉比留着更糟）
   const sessionId = session?.sessionId ?? null
@@ -286,14 +287,14 @@ export function AssistantPanel({
     if (!text) return
     setAssistantDraft(text)
     setEditing({ id: message.id, text, sessionId: session.sessionId })
-    requestAnimationFrame(() => textareaRef.current?.focus())
+    requestAnimationFrame(() => composerRef.current?.focus())
   }
 
   /** 退出编辑态：清标记 + 清掉输入框里那份草稿（与主会话 `cancelEdit` 同款） */
   const cancelEdit = (): void => {
     setEditing(null)
     setAssistantDraft('')
-    requestAnimationFrame(() => textareaRef.current?.focus())
+    requestAnimationFrame(() => composerRef.current?.focus())
   }
 
   const submit = (): void => {
@@ -591,7 +592,7 @@ export function AssistantPanel({
             <EditMessageBar text={activeEditing.text} onCancel={cancelEdit} />
           ) : undefined,
           /** 编辑时把焦点还给输入框（`startEdit` / `cancelEdit` 用） */
-          textareaRef,
+          composerRef,
           variant: 'panel',
           // 窄面板：输入框初始收成一行高（内容变长仍会自己长高）
           compact: true,

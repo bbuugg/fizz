@@ -342,7 +342,7 @@ export function TurnStepGroup({
       }}
       className="w-full"
     >
-      {/* 整行三段：内容触发器 → 停止钮 → 箭头触发器（后两者包进同一个 `h-5` 盒子，
+      {/* 整行三段：内容触发器 → 停止钮 → 箭头触发器（后两者包进同一个 `h-6` 盒子，
           理由见下面那段注释：不锁高度的话停止钮出现 / 消失会让整行跳 4px）。
           `w-fit` 让三段贴着文字排，
           不会被推到容器最右端（组抬头是一行摘要，不像工具卡那样需要贴右的按钮）。
@@ -358,17 +358,21 @@ export function TurnStepGroup({
             它是真正的 <button>，塞不进内容触发器 —— `<button>` 套 `<button>` 是非法 HTML，
             点停止还会被触发器当成开合热区吞掉一次，所以整行拆成两个平级触发器，按钮夹在中间。 */}
         {/*
-          右侧那组（停止钮 / 箭头）**固定 `h-5`**，与抬头文字（`text-sm` 的 20px 行高）等高。
+          右侧那组（停止钮 / 箭头）**固定 `h-6`**（24px），与 `ToolHeader` 的 `head`
+          （`flex h-6 shrink-0 items-center`）完全一致，两处必须同步。
 
-          ⚠️ 不包这一层的话，`icon-xs` 的停止钮是 `size-6`（24px），它一出现在这行里，
-          整行就被撑到 24px；工具结算 → `onStop` 变 `undefined` → 按钮消失 → 行又缩回 20px。
-          用户看到的就是「这条抬头莫名矮了一点、下一行跟着往上蹿」。`ToolHeader` 的
-          `head` 早就是这么锁的（`flex h-5 shrink-0 items-center`），两处必须一致。
+          ⚠️ 别改回 `h-5`（20px，正好是抬头文字 `text-sm` 的行高）：`icon-xs` 的停止钮是
+          `size-6`（24px），塞进 20px 的盒子里会上下各溢出 2px —— 悬停底色比整行高出一圈，
+          看起来就是「这颗按钮没有上下居中」（用户报过）。工具卡头部早就是这么改的，
+          折叠条当时漏了，于是同一个停止钮在卡片里居中、在折叠条抬头里不居中。
 
-          按钮 24px 在 20px 的盒子里上下各溢出 2px —— 那只是绘制溢出（默认 `overflow` 可见），
-          **不参与布局**，所以行高恒定；不要改成给按钮 `size-5`，点击区会缩到 20px。
+          高度必须**锁死**在盒子上，而不是靠按钮自己撑：不锁的话，工具结算 → `onStop` 变
+          `undefined` → 按钮消失 → 行又缩回 20px，用户看到的就是「这条抬头莫名矮了一点、
+          下一行跟着往上蹿」。盒子恒定 24px（箭头一直在里面），有没有停止钮都不会跳。
+
+          按钮填满这 24px，不要再给它 `size-5` 之类的收缩 —— 点击区会缩到 20px。
         */}
-        <div className="flex h-5 shrink-0 items-center gap-2">
+        <div className="flex h-6 shrink-0 items-center gap-2">
           {onStop && !open ? (
             <Tooltip delayDuration={100}>
               <TooltipTrigger asChild>

@@ -13,6 +13,7 @@
 import { FS_UPLOAD_MAX_BYTES, type FsUploadInput } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
+import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 /** base64 严格形状（容忍空白与缺 padding）：Buffer.from 对非法字符是宽容解码，会静默产出脏字节 */
@@ -62,5 +63,7 @@ export async function POST(
   } catch (err) {
     return jsonError(500, `写入失败：${err instanceof Error ? err.message : String(err)}`)
   }
+  // 刚上传的文件要能立刻被 `@` 点名搜到
+  invalidateWorkspaceFileIndex(id)
   return new Response(null, { status: 204 })
 }

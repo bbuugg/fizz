@@ -5,21 +5,21 @@ import {
   AttachmentUploadButton,
 } from "@fizz/agent-kit/features/chat/attachments";
 import { type ChatComposerProps } from "@fizz/agent-kit/features/chat/chat-surface";
+import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 import { ConfirmQueue } from "@fizz/agent-kit/features/chat/ConfirmCard";
 import { ModelSelect } from "@fizz/agent-kit/features/chat/ModelSelect";
-import { QuotePreviewRow } from "@fizz/agent-kit/features/chat/quotes";
 import { usePromptInputController } from "@fizz/agent-kit/shared/ai-elements/prompt-input";
 import {
   type ChatAttachment,
 } from "@fizz/agent-kit/shared/lib/attachments";
 import { shouldClearChatDraft } from "@fizz/agent-kit/shared/lib/chat-draft";
-import { type MessageQuote } from "@fizz/agent-kit/shared/lib/quotes";
+import { plainTextOfComposer } from "@fizz/agent-kit/shared/lib/composer-doc";
 import type { SlashCommandContext } from "@fizz/agent-kit/shared/lib/slash-commands";
 import {
   builtinSlashCommands,
   resolveSlashDispatchFor,
 } from "@fizz/agent-kit/shared/lib/slash-commands";
-import type { UploadFileRef } from "@fizz/contracts/agent-api";
+import type { FsSearchResult, UploadFileRef } from "@fizz/contracts/agent-api";
 import { ComposerToolbar } from "@fizz/agent-kit/features/chat/ComposerToolbar";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -62,8 +62,8 @@ export function useMainComposerProps(
      * 同步动作，调用方会立刻回调它，输入框随即清空。
      */
     onEnqueue?: (text: string, onStarted: () => void) => void | boolean;
-    /** 暴露 textarea 引用（编辑队列消息写回输入框后聚焦用）；不传则内部自建 */
-    textareaRef?: RefObject<HTMLTextAreaElement | null>;
+    /** 暴露输入框手柄（划选引用 / 语音插入 / 聚焦）；不传则内部自建 */
+    composerRef?: RefObject<ComposerHandle | null>;
     /** 正在编辑重发的那条消息（非空时输入框卡片内显示「编辑消息」条）；初始页没有 */
     editing?: EditingMessage | null;
     /** 退出编辑态：清编辑标记 + 清输入框里的草稿 */
@@ -90,12 +90,15 @@ export function useMainComposerProps(
     /** 队列「编辑」写回时还原附件（seed 用来生成稳定的附件 id） */
     onRestoreQueueFiles?: (files: UploadFileRef[], seed: string) => void;
     /**
-     * 已挂上的引用片（划选消息里的文字得到）：输入卡片 header 里显示、
-     * 发送时拼进正文。不传 = 本输入框没有引用交互（初始页）。
+     * `@` 点名的文件搜索（引用稳定性由调用方保证，见 `useFileMentions`）：
+     * 不传 = 本输入框没有 `@` 功能。
+     *
+     * 选中之后由输入框自己把 `@词` 原地换成 `@相对路径 `（就是普通正文），这里**不需要**
+     * 再收一份点名状态 —— 发出去的就是用户看到的那段文字。
      */
-    quotes?: MessageQuote[];
-    /** 移除一片引用 */
-    onRemoveQuote?: (id: string) => void;
+    onSearchFiles?: (query: string) => Promise<FsSearchResult>;
+    /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
+    onOpenMention?: (path: string) => void;
     /**
      * 这个输入框所属**标签**的 key（必填）：输入卡片下方那条状态横条（git 分支 / 文件入口
      * / 权限档 / 上下文）要改**本标签**的面板现场，得知道自己是哪颗标签。「开始新对话」页
@@ -115,8 +118,8 @@ export function useMainComposerProps(
    */
   const latestDraftRef = useRef(textInput.value);
   latestDraftRef.current = textInput.value;
-  const ownRef = useRef<HTMLTextAreaElement>(null);
-  const textareaRef = opts.textareaRef ?? ownRef;
+  const ownRef = useRef<ComposerHandle | null>(null);
+  const composerRef = opts.composerRef ?? ownRef;
   const { streaming } = app;
   const running = streaming;
   /**
@@ -190,12 +193,10 @@ export function useMainComposerProps(
       const trimmed = textInput.value.trim();
       // 「只发附件、不打字」也放行（附件本身就是有效内容）：空正文守卫不能把
       // 带完成附件的提交拦在这里 —— ChatPanelInner.onSubmit 才是附件感知的那层。
-      // 只挂引用不打字同理放行（引用内容本身就是有效上下文）
       const hasSendableAttachment = (opts.attachments ?? []).some(
         (a) => a.uploaded && a.url,
       );
-      const hasQuote = (opts.quotes ?? []).length > 0;
-      if (!trimmed && !hasSendableAttachment && !hasQuote) return;
+      if (!trimmed && !hasSendableAttachment) return;
       // 编辑态不分发命令：重发原文 / 编辑中的插话不是命令语境（与编辑重发同理由）
       if (
         !opts.editing &&
@@ -208,7 +209,7 @@ export function useMainComposerProps(
       opts.onSubmit(trimmed, () => clearDraftAfterStarted(trimmed));
     },
     /**
-     * 只入队、不立刻发：守卫与 `onSubmit` 同一套（空正文 + 附件 / 引用兜底），
+     * 只入队、不立刻发：守卫与 `onSubmit` 同一套（空正文 + 附件兜底），
      * 但**不分发斜杠命令** —— 入队的是正文，命令该走的执行路径不存在了，所以上面把
      * 这条入口直接灰掉（`enqueueDisabled`）。
      */
@@ -218,8 +219,7 @@ export function useMainComposerProps(
           const hasSendableAttachment = (opts.attachments ?? []).some(
             (a) => a.uploaded && a.url,
           );
-          const hasQuote = (opts.quotes ?? []).length > 0;
-          if (!trimmed && !hasSendableAttachment && !hasQuote) return;
+          if (!trimmed && !hasSendableAttachment) return;
           opts.onEnqueue?.(trimmed, () => clearDraftAfterStarted(trimmed));
         }
       : undefined,
@@ -236,9 +236,8 @@ export function useMainComposerProps(
     )
       ? t("附件上传中，等上传完成后再发")
       : undefined,
-    // 有附件没文字也允许发（附件本身就是有效内容）；只有引用没文字同理
-    allowEmptySend:
-      (opts.attachments ?? []).length > 0 || (opts.quotes ?? []).length > 0,
+    // 有附件没文字也允许发（附件本身就是有效内容）
+    allowEmptySend: (opts.attachments ?? []).length > 0,
     /**
      * 新建会话，以及已有 ACP 会话发送前的检测 / 恢复期间，发送钮转圈并拦住重复提交。
      * 准备失败时不触发 onStarted，正文、附件与引用继续留在输入框里。
@@ -249,9 +248,12 @@ export function useMainComposerProps(
     placeholder: t(
       isMobile ? "想让我帮你做什么…" : "想让我帮你做什么…（Enter 发送，Shift+Enter 换行）",
     ),
-    // 输入框卡片内（`header`）从上到下：引用 / 附件预览 / 编辑条（正在改哪条历史）/
+    // 输入框卡片内（`header`）从上到下：附件预览 / 编辑条（正在改哪条历史）/
     // 编辑插话条（正在改哪条未生效插话）/ 统一的待发送列表（插话 + 队列），都与输入框浑然一体
     //（各自自带底部分隔线）
+    //
+    // 引用与 `@` 点名都不在这里 —— 它们已经是**正文里的一段文字**（见 lib/quotes.ts /
+    // lib/file-mentions.ts），不需要额外的片行。
     //
     // ⚠️ 这里**刻意不再挂 `DndProvider`**：整个应用的唯一 manager 由 `app-shell`
     // 的根 provider 提供（它传了自定义 `context`，见那里的 `DND_CONTEXT` 注释）。
@@ -260,12 +262,6 @@ export function useMainComposerProps(
     // 直接用 Fragment 包住即可，插话与队列两组行照样共用同一个 manager。
     header: (
       <>
-        {(opts.quotes ?? []).length > 0 && opts.onRemoveQuote ? (
-          <QuotePreviewRow
-            quotes={opts.quotes ?? []}
-            onRemove={opts.onRemoveQuote}
-          />
-        ) : null}
         {/*
           行本身常驻（空列表时自己渲染 null）：最后一条附件的移除是「颗粒散开 + 整行
           高度收拢」两步，如果按 `length > 0` 在这里卸载，收起动画根本没机会播。
@@ -279,13 +275,13 @@ export function useMainComposerProps(
         ) : null}
         {opts.editing ? (
           <EditMessageBar
-            text={opts.editing.text}
+            text={plainTextOfComposer(opts.editing.text)}
             onCancel={opts.onCancelEdit}
           />
         ) : null}
         {opts.editingSteer ? (
           <SteerEditBar
-            text={opts.editingSteer.text}
+            text={plainTextOfComposer(opts.editingSteer.text)}
             onCancel={opts.onCancelEditSteer}
           />
         ) : null}
@@ -297,7 +293,7 @@ export function useMainComposerProps(
             // 附件回显回调由 ChatPanelInner 注入（restoreAttachments 在那边）
             textInput.setInput(item.text);
             opts.onRestoreQueueFiles?.(item.files ?? [], `queue-${item.id}`);
-            requestAnimationFrame(() => textareaRef.current?.focus());
+            requestAnimationFrame(() => composerRef.current?.focus());
           }}
           onEditSteer={opts.onEditSteer}
         />
@@ -384,7 +380,7 @@ export function useMainComposerProps(
         <ModelSelect app={app} />
       </>
     ),
-    textareaRef,
+    composerRef,
     // 粘贴 / 拖拽进来的文件走同一条上传链路（`onPickFiles` 已能收 File[]）
     onAttachFiles: opts.onAttachFiles,
     // 斜线命令：`/` 浮出列表（Composer 渲染浮层，提交分发在 dispatchSlashCommand）。
@@ -395,6 +391,11 @@ export function useMainComposerProps(
           slashCommands: builtinSlashCommands(slashContext),
           slashContext,
         }),
+    // `@` 点名文件：**编辑态照给**。点名只是正文里的一段文字（见 lib/composer-doc.ts），
+    // 改一句话时补一个文件引用是正常需求，也不影响「重发会删掉后续消息」的语义 ——
+    // 早先跟着斜线命令一起被挡掉了，结果是编辑时敲 `@` 只会得到一片死寂（用户报过）。
+    onSearchFiles: opts.onSearchFiles,
+    onOpenMention: opts.onOpenMention,
   };
 }
 

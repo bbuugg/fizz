@@ -5,6 +5,7 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { WorkspaceSelect } from "@fizz/agent-kit/features/chat/WorkspaceSelect";
 import { useMainComposerProps } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
+import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 
 /**
  * 初始页：标题句（工作区入口内嵌）+ 中央输入框。
@@ -41,6 +42,15 @@ export function NewTaskView({
 }) {
   const t = useT()
   const draft = useAttachmentDraft(app)
+  /**
+   * `@` 点名文件：这一页还没建会话，工作区就是标题句里选中的那个 —— 搜的 / 点开的就是
+   * 那个项目里的文件。选中后**原地写进正文**（`@相对路径`），发送时原样带出去。
+   */
+  const fileMentions = useFileMentions({
+    app,
+    workspaceId: app.activeWorkspaceId ?? "",
+    panelKey,
+  })
   // 文案里的 `{workspace}` 由下面的工作区入口顶替（英文语序也靠这个占位符保持通顺）
   const [before, after] = t('在 {workspace} 里做点什么？').split('{workspace}')
   return (
@@ -62,16 +72,24 @@ export function NewTaskView({
             onAttachFiles: draft.onPickFiles,
             onRemoveAttachment: draft.removeAttachment,
             onCancelUpload: draft.cancelUpload,
+            // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文）
+            onSearchFiles: fileMentions.search,
+            onOpenMention: fileMentions.open,
             onSubmit: (text, onStarted) => {
               // 附件还在上传 → 不发（按钮与 Enter 已拦，这里是兜底）
               if (draft.hasUploadingAttachment) return false
               const files = draft.collectSendFiles()
-              return app.send(text, files, () => {
-                onStarted()
-                // 这一轮发出去才清：被本地守卫拦下（没选模型 / 配置被删 / 连不上）时，
-                // 用户刚拖进来的附件必须还在输入框里
-                draft.clearAttachments()
-              }, panelKey)
+              return app.send(
+                text,
+                files,
+                () => {
+                  onStarted()
+                  // 这一轮发出去才清：被本地守卫拦下（没选模型 / 配置被删 / 连不上）时，
+                  // 用户刚拖进来的附件必须还在输入框里
+                  draft.clearAttachments()
+                },
+                panelKey,
+              )
             }
           })}
         />

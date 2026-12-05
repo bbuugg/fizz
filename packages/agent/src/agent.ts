@@ -250,7 +250,7 @@ export interface RunAgentOptions {
   extraPrompt?: string
   /**
    * 覆盖本轮的最大步数（工具循环上限）。缺省 = `MAX_STEPS`。
-   * 子任务调用方可用它收紧单任务步数。
+   * 子智能体调用方可用它收紧单任务步数。
    */
   maxSteps?: number
   /**
@@ -472,7 +472,7 @@ export function markTurnOutputDelta(
  * 刻意排除的几类：
  * - `tool-result` / `tool-output-delta`：**工具自己**在产出（shell 的 stdout 能流几十秒），
  *   它不是模型的生成速度，计进去分母就又被工具时长污染；
- * - `file-part` / `subagent-*`：不是本轮主模型吐的字（子任务的 token
+ * - `file-part` / `subagent-*`：不是本轮主模型吐的字（子智能体的 token
  *   单独记在 `TurnUsage.subagents`，不并进父的 outputTokens），分子没有它们，分母也不能有；
  * - 空串增量：上游常先发一帧 `delta: ''` 占位（`tool-call-delta` 的「开始流式生成」
  *   那一帧也只有 id 没有内容），它不是内容，认了会把窗口撑大。
@@ -544,7 +544,7 @@ const INPUT_DELTA_FLUSH_MS = 60
 /**
  * 这一轮「在哪儿干活」的身份。
  *
- * - `workspace`：绑定某个工作区的会话（Agent / 子任务 / 定时任务会话）；
+ * - `workspace`：绑定某个工作区的会话（Agent / 子智能体 / 定时任务会话）；
  * - `global`：跨项目的全局会话（项目管理助手 / 终端助手）—— 没有工作区根，
  *   不该为了复用运行时去伪造一个 `path: ''` 的工作区对象。
  */
@@ -559,7 +559,7 @@ export function resolveScopeWorkspace(scope: AgentScope): AgentWorkspace {
 }
 
 /**
- * 子任务（subagent）的装配参数。
+ * 子智能体（subagent）的装配参数。
  *
  * 能力声明的一部分：只有 profile 显式给出，运行时才会挂派活工具、才会为子 run 解析模型。
  */
@@ -575,11 +575,11 @@ export interface AgentSubagentOptions {
    * 缺省 = 全局 `model` → 父会话模型。
    */
   perIdModels?: Record<string, AiModelConfig>
-  /** 子任务专用模型（完整配置：含明文 key / baseURL）。缺省 = 沿用父会话模型 */
+  /** 子智能体专用模型（完整配置：含明文 key / baseURL）。缺省 = 沿用父会话模型 */
   model?: AiModelConfig
-  /** 设置页给的子任务步数上限（按 id）。缺省 = 各子任务的规格默认值 */
+  /** 设置页给的子智能体步数上限（按 id）。缺省 = 各子智能体的规格默认值 */
   maxSteps?: Partial<Record<SubagentId, number>>
-  /** 本轮用户消息里的图片附件（读图子任务的输入；缺省 = 只能读工作区里的图片） */
+  /** 本轮用户消息里的图片附件（读图子智能体的输入；缺省 = 只能读工作区里的图片） */
   images?: SubagentImageSources
 }
 
@@ -641,7 +641,7 @@ export interface AgentAssemblyDeps {
    * 全部失效（见 `stepBudgetHint` 的警告）；动态的那部分走步骤边界的 `stepBudgetReminder`。
    */
   maxSteps?: number
-  /** 子任务能力；不传 = 一个派活工具都不挂 */
+  /** 子智能体能力；不传 = 一个派活工具都不挂 */
   subagents?: AgentSubagentOptions
 }
 
@@ -664,7 +664,7 @@ export interface AgentAssembly {
    * 工具型能力（浏览器 / MCP / 项目工具）不在这里 —— 它们在不在，看 `plugins` 产出的工具集。
    */
   capabilities?: {
-    /** 子任务（派活工具 + 独立子 run）；缺省 = 一个都不挂 */
+    /** 子智能体（派活工具 + 独立子 run）；缺省 = 一个都不挂 */
     subagents?: AgentSubagentOptions
   }
 }
@@ -838,11 +838,11 @@ async function mountAssembly(
 let turnSeq = 0
 
 /**
- * 子任务空闲看门狗：父 agent 派活后，多久没有**任何子任务事件**就判定卡死。
+ * 子智能体空闲看门狗：父 agent 派活后，多久没有**任何子智能体事件**就判定卡死。
  *
  * 60~120 秒是「模型在正常工作但还没吐字」的常见上限；慢模型 / 大仓库可调到更大，
  * 0 = 关闭。看门狗触发后中止**整轮**（子 run 没有单独的取消句柄），
- * 用户会看到一条明确的 `子任务超时` 错误，而不是无限等待。
+ * 用户会看到一条明确的 `子智能体超时` 错误，而不是无限等待。
  */
 function resolveSubagentIdleTimeoutMs(): number {
   const raw = process.env.FIZZ_SUBAGENT_IDLE_TIMEOUT_MS?.trim()
@@ -870,7 +870,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   const runSignal = runAbort.signal
   /**
    * 用户中止的「可 await 信号」：看门狗让 `next()` 变成可打断的 race 之后，中止也要
-   * 参与同一次 race —— 否则子任务卡在 provider 上时，点停止还得等看门狗超时才收场。
+   * 参与同一次 race —— 否则子智能体卡在 provider 上时，点停止还得等看门狗超时才收场。
    * resolve `null` 而不是 reject：race 的结果统一按「没拿到 chunk」处理，避免无人
    * 接管的 Promise rejection。
    */
@@ -880,7 +880,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   })
 
   /**
-   * 正在跑的子任务（父侧 toolCallId → 最近一次活动）。`agent-*` 的 tool-call 到达时登记，
+   * 正在跑的子智能体（父侧 toolCallId → 最近一次活动）。`agent-*` 的 tool-call 到达时登记，
    * tool-result 回填时删除；子 agent 的正文 / 工具进度 / reasoning 都能续命。
    */
   const activeDelegations = new Map<string, { toolName?: string; lastAt: number }>()
@@ -888,9 +888,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   let watchdogFired: string | null = null
 
   /**
-   * 距离「最早一个子任务超时」还有多少毫秒；没有活动派活 / 关闭看门狗时返回 null。
+   * 距离「最早一个子智能体超时」还有多少毫秒；没有活动派活 / 关闭看门狗时返回 null。
    * 用 `Promise.race` 包住每次 `next()`，才能真正打断一个**卡在 provider 上、
-   * 一个 chunk 都不来**的子任务（只靠 abortSignal 时，流可能根本不响应）。
+   * 一个 chunk 都不来**的子智能体（只靠 abortSignal 时，流可能根本不响应）。
    */
   const subagentIdleRemaining = (): number | null => {
     if (subagentIdleTimeoutMs <= 0 || activeDelegations.size === 0) return null
@@ -909,11 +909,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       const seconds = Math.round(subagentIdleTimeoutMs / 1000)
       const label = info.toolName ?? toolCallId
       watchdogFired =
-        `子任务「${label}」超过 ${seconds} 秒没有任何进展，已中止本轮。` +
-        '可以重试；如果经常发生，请在设置 →「子任务」里给它换一个更快的模型。'
+        `子智能体「${label}」超过 ${seconds} 秒没有任何进展，已中止本轮。` +
+        '可以重试；如果经常发生，请在设置 →「子智能体」里给它换一个更快的模型。'
       console.error('[subagent] ' + watchdogFired)
       // 子 run 没有单独的取消句柄，只能中止整轮；这是有意取舍：
-      // 宁可给一句明确错误，也不让父 agent 无限等一个已经卡死的子任务。
+      // 宁可给一句明确错误，也不让父 agent 无限等一个已经卡死的子智能体。
       runAbort.abort(new Error(watchdogFired))
       return watchdogFired
     }
@@ -1047,7 +1047,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 本次尝试建的派活工具集的收尾函数（父轮走到尽头 / 重试换一份之前调用）。
    *
    * 派活是非阻塞的（`agent-<id>` 起完子 run 立刻返回 taskId），所以「本轮结束」这件事
-   * 必须主动做：还在后台跑的子任务没人领结论了，不掐会继续烧 token，`subagent-end`
+   * 必须主动做：还在后台跑的子智能体没人领结论了，不掐会继续烧 token，`subagent-end`
    * 还会发往一个已经关掉的事件通道，派活卡在界面上永远转圈。每次 attempt 重建工具集时
    * 覆盖这一格（旧的必然已经在上一 attempt 的出口 settle 过）。
    */
@@ -1273,7 +1273,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps)
   /** 挂载后的静态部分：`hooks` / `ctx` 恒存在（由本轮自建，收尾统一卸载） */
   const agentSetup = await mountAssembly(assembly, assemblyDeps)
-  /** 这一轮声明的子任务能力（没有 = 一个派活工具都不挂） */
+  /** 这一轮声明的子智能体能力（没有 = 一个派活工具都不挂） */
   const subagentCaps = assembly.capabilities?.subagents
   /**
    * 工具调用开关关掉时**一个工具都不下发**（`AiModelSettings.toolCall`）。
@@ -1372,9 +1372,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     try {
       // ⚠️ 构造 Agent 也要放进 try：`resolveModel` 会因为「模型配置不对」这类问题抛错，
       // 放在外面会让整轮**一个事件都不发**（前端只能干等，日志里也看不到原因）
-      // 子任务（subagent）：每次尝试都现建，和父 agent 同一节奏；不启用时 undefined，
+      // 子智能体（subagent）：每次尝试都现建，和父 agent 同一节奏；不启用时 undefined，
       // 不挂 `agents` 也不传 `delegation`。
-      // 工具调用关掉的模型也不挂子任务 —— 派活本身就是一个工具，下发了也用不了。
+      // 工具调用关掉的模型也不挂子智能体 —— 派活本身就是一个工具，下发了也用不了。
       const contextWindow = opts.contextWindow ?? defaultContextWindowFromEnv()
       /** 本次尝试的**起点**：有断点就接着上一次失败的那一步，没断点才按老路走。 */
       /**
@@ -1465,7 +1465,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       }
 
       /**
-       * 子任务：每个 id 一个 `agent-<id>` 工具，`execute` 里跑一条独立的子 run
+       * 子智能体：每个 id 一个 `agent-<id>` 工具，`execute` 里跑一条独立的子 run
        * （见 `subagents.ts`）。不启用时是空对象 —— 与没有这个能力时逐字节一致。
        */
       const delegation =
@@ -1502,7 +1502,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               ...(agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {}),
               /**
                * 子 run 的事件**不经过父流**（它是工具里自己起的流），所以看门狗的心跳
-               * 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子任务会被当成卡死。
+               * 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子智能体会被当成卡死。
                */
               emit: (event: AgentStreamEvent) => {
                 if (
@@ -1514,7 +1514,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
                   const info = activeDelegations.get(event.toolCallId)
                   if (info) info.lastAt = Date.now()
                   /**
-                   * 派活的 `tool-result` 来得早（只是一个 taskId），所以「这个子任务结束了吗」
+                   * 派活的 `tool-result` 来得早（只是一个 taskId），所以「这个子智能体结束了吗」
                    * 只能看 `subagent-end` —— 在这里注销，看门狗才盯得住后台跑着的那一段。
                    */
                   if (event.type === 'subagent-end') activeDelegations.delete(event.toolCallId)
@@ -1524,7 +1524,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               signal: runSignal,
               /**
                 * 单条停止：派活卡上的停止钮与 `shell` 走**同一张表**、
-               * 同一个 `POST /api/chat/command/stop` —— 停一个子任务不必废掉整轮。
+               * 同一个 `POST /api/chat/command/stop` —— 停一个子智能体不必废掉整轮。
                */
               ...(opts.commandStops ? { commandStops: opts.commandStops } : {}),
               stats
@@ -1776,7 +1776,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       /**
        * ⚠️ 不能直接 `for await`：看门狗需要在「一个事件都不来」时打断等待，
        * 而 for-await 会一直挂在 `next()` 上。手动拿迭代器，每次 `next()` 与
-       * 「子任务剩余空闲时间」赛跑。
+       * 「子智能体剩余空闲时间」赛跑。
        */
       const streamIterator = engine.events[Symbol.asyncIterator]()
       let pendingChunk = streamIterator.next()
@@ -1813,9 +1813,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         }
         if (idleTimedOut) {
           /**
-           * 定时器到点只是「父流这段时间没事件」，不等于子任务卡死 —— 子 run 的事件不走
+           * 定时器到点只是「父流这段时间没事件」，不等于子智能体卡死 —— 子 run 的事件不走
            * 父流，它可能正在正常吐字。真正的判定在 `fireSubagentWatchdog` 里（按每个
-           * 子任务各自的 `lastAt` 算），没判超时就继续等。
+           * 子智能体各自的 `lastAt` 算），没判超时就继续等。
            */
           if (!fireSubagentWatchdog()) continue
           void pendingChunk.catch(() => undefined)
@@ -1876,8 +1876,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           }
         }
         /**
-         * 派活工具的 tool-result 现在只是「已派出」的句柄（子任务还在后台跑），**不能**
-         * 在这里摘掉 —— 摘了就没人盯它了，卡住的子任务会一直挂着。真正的收工信号是
+         * 派活工具的 tool-result 现在只是「已派出」的句柄（子智能体还在后台跑），**不能**
+         * 在这里摘掉 —— 摘了就没人盯它了，卡住的子智能体会一直挂着。真正的收工信号是
          * `subagent-end`（在 emit 包装里注销）。
          */
         if (
@@ -1887,7 +1887,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         ) {
           activeDelegations.delete(event.toolCallId)
         }
-        // 子任务的任何动静都算「它还活着」（看门狗判的是「完全没动静」）
+        // 子智能体的任何动静都算「它还活着」（看门狗判的是「完全没动静」）
         if (
           event.type === 'subagent-start' ||
           event.type === 'subagent-event' ||
@@ -2025,7 +2025,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     } catch (err) {
       /**
        * 出错 / 被中止也要收派活：这条路的出口（重试或收场）不会再有下一步请求，
-       * 后台子任务留着就是白烧 token、派活卡永远转圈。`settle` 内部吞掉一切，
+       * 后台子智能体留着就是白烧 token、派活卡永远转圈。`settle` 内部吞掉一切，
        * 不影响下面的错误判定与重试决策。
        */
       await settleDelegations?.()

@@ -69,8 +69,10 @@ export function resolveZoomAction(input: KeyInput): ZoomAction | null {
  * 与 F11 不同，这条在**渲染端**捕获阶段拦：菜单是渲染端的状态，走一趟主进程反而
  * 多两条通道。macOS 不绑（Option+V 在输入框里要打 √），调用方按 IS_MAC 跳过。
  *
- * ⚠️ 桌面端的「语音输入」默认也是 Alt+V（`shared/lib/shortcuts.ts`），但它的
- * `capabilities.voice` 是 false、全局分发会直接放行，所以这里不会撞。
+ * ⚠️ 全局快捷键里**不能**再出现 Alt+V：语音输入的旧默认值就是它，桌面端
+ * `capabilities.voice` 打开之后两边抢同一组按键，标题栏这里（捕获阶段）永远先赢 ——
+ * 表现为「按住 Alt+V 只会弹菜单、麦克风毫无反应」。语音输入因此改绑 Alt+M
+ * （见 `shared/lib/shortcuts.ts` 的 `voice-input`）。
  */
 export function isViewMenuKey(input: KeyInput): boolean {
   if (input.type.toLowerCase() !== 'keydown' || input.isAutoRepeat) return false

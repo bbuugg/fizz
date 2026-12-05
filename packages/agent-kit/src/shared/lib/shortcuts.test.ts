@@ -1,8 +1,11 @@
 /**
- * 侧边栏快捷键的默认值与持久化迁移。
+ * 侧边栏快捷键的默认值与持久化。
  *
- * 防的回归：旧 Alt+1 默认值升级后不变、迁移反复覆盖用户改键，以及改键 / 禁用后
- * Ctrl/Cmd+B 仍被应用快捷键占用。UI 原语不再自行监听，统一由应用配置决定绑定。
+ * 防的回归：
+ * - 默认值必须是 **Alt+1**（终端里的 tmux 前缀是 Ctrl+B，全局分发器一旦吃掉这颗键，
+ *   tmux 就永远收不到）；
+ * - 用户改过的键 / 禁用配置原样保留，加载时不被默认值覆盖；
+ * - 改键 / 禁用后 Ctrl/Cmd+B 不被应用快捷键占用（要留给 tmux）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -47,13 +50,13 @@ function keyEvent(overrides: Partial<KeyComboEvent> = {}): KeyComboEvent {
 }
 
 describe('侧边栏快捷键：默认值与配置', () => {
-  it('首次使用与恢复默认均绑定 Ctrl/Cmd+B', () => {
-    expect(sidebarAccelerator(loadShortcuts())).toBe('CommandOrControl+B')
+  it('首次使用与恢复默认均绑定 Alt+1', () => {
+    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+1')
     saveShortcuts(DEFAULT_AGENT_SHORTCUTS)
-    expect(sidebarAccelerator(loadShortcuts())).toBe('CommandOrControl+B')
+    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+1')
   })
 
-  it.each(['Alt+S', 'CommandOrControl+B', ''])('旧侧栏自定义 / 禁用配置原样保留：%j', (accelerator) => {
+  it.each(['Alt+S', 'CommandOrControl+B', ''])('用户自定义 / 禁用配置原样保留：%j', (accelerator) => {
     storage.set(STORAGE_KEY, JSON.stringify([
       { action: 'toggle-sidebar-alt', accelerator }
     ]))
@@ -61,14 +64,14 @@ describe('侧边栏快捷键：默认值与配置', () => {
     expect(sidebarAccelerator(loadShortcuts())).toBe(accelerator)
   })
 
-  it('用户主动改回 Alt+1，后续加载不再覆盖', () => {
+  it('用户改成 Alt+S 后，后续加载不再被默认值覆盖', () => {
     const shortcuts = DEFAULT_AGENT_SHORTCUTS.map((shortcut) => (
-      shortcut.action === 'toggle-sidebar-alt' ? { ...shortcut, accelerator: 'Alt+1' } : shortcut
+      shortcut.action === 'toggle-sidebar-alt' ? { ...shortcut, accelerator: 'Alt+S' } : shortcut
     ))
     saveShortcuts(shortcuts)
 
-    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+1')
-    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+1')
+    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+S')
+    expect(sidebarAccelerator(loadShortcuts())).toBe('Alt+S')
   })
 
   it.each(['null', '{}', 'invalid'])('损坏配置回落默认值：%s', (raw) => {
@@ -79,8 +82,13 @@ describe('侧边栏快捷键：默认值与配置', () => {
 })
 
 describe('侧边栏快捷键：应用配置决定匹配', () => {
-  it.each([{ ctrlKey: true }, { metaKey: true }])('默认匹配 Ctrl 或 Cmd：%j', (modifiers) => {
-    expect(findShortcutByEvent(loadShortcuts(), keyEvent(modifiers))?.action).toBe('toggle-sidebar-alt')
+  it('默认匹配 Alt+1，不再吃 Ctrl/Cmd+B（留给终端里的 tmux）', () => {
+    const shortcuts = loadShortcuts()
+
+    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'Digit1', altKey: true }))?.action)
+      .toBe('toggle-sidebar-alt')
+    expect(findShortcutByEvent(shortcuts, keyEvent({ ctrlKey: true }))).toBeNull()
+    expect(findShortcutByEvent(shortcuts, keyEvent({ metaKey: true }))).toBeNull()
   })
 
   it('修改绑定后只匹配新组合，Ctrl/Cmd+B 与旧 Alt+1 均不命中', () => {
@@ -125,5 +133,52 @@ describe('关闭侧栏标签：默认值与面板级归属', () => {
 
   it('属于面板级动作：全局分发器要放行', () => {
     expect(PANEL_SCOPED_SHORTCUT_ACTIONS.has('close-side-tab')).toBe(true)
+  })
+})
+
+/**
+ * 语音输入：默认值不能撞桌面端标题栏的「视图」菜单。
+ *
+ * 防的回归：
+ * - Alt+V 是 `apps/desktop` 里 `isViewMenuKey` 的固定组合，标题栏在**捕获阶段**先吃掉它。
+ *   语音输入默认值一旦回到 Alt+V，桌面端就变成「按住只会弹菜单、麦克风毫无反应」；
+ * - 老配置（localStorage）里存着旧默认值时要跟着迁到新默认值，否则这次改键对老用户
+ *   完全不生效（存的还是 Alt+V，撞车照旧）；用户自己改过的组合不能被顺手改掉。
+ */
+describe('语音输入：默认值与旧默认值迁移', () => {
+  const voiceAccelerator = (shortcuts: AgentShortcutConfig[]): string | undefined =>
+    shortcuts.find((shortcut) => shortcut.action === 'voice-input')?.accelerator
+
+  it('默认 Alt+M，Alt+V 不再被任何应用快捷键占用', () => {
+    const shortcuts = loadShortcuts()
+
+    expect(voiceAccelerator(shortcuts)).toBe('Alt+M')
+    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'KeyM', altKey: true }))?.action)
+      .toBe('voice-input')
+    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'KeyV', altKey: true }))).toBeNull()
+  })
+
+  it('老配置里存着旧默认值 Alt+V：迁移到 Alt+M', () => {
+    storage.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      shortcuts: [{ action: 'voice-input', accelerator: 'Alt+V' }]
+    }))
+
+    expect(voiceAccelerator(loadShortcuts())).toBe('Alt+M')
+  })
+
+  it('用户自己改过的组合原样保留', () => {
+    storage.set(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      shortcuts: [{ action: 'voice-input', accelerator: 'Alt+Shift+M' }]
+    }))
+
+    expect(voiceAccelerator(loadShortcuts())).toBe('Alt+Shift+M')
+  })
+
+  it('新版本保存后不再迁移（用户显式设成 Alt+V 也保留）', () => {
+    saveShortcuts([{ action: 'voice-input', accelerator: 'Alt+V' }])
+
+    expect(voiceAccelerator(loadShortcuts())).toBe('Alt+V')
   })
 })

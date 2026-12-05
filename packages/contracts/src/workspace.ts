@@ -418,7 +418,13 @@ export interface WorkspaceBackend {
   basename(p: string): string
 
   stat(p: string): Promise<WorkspaceStat | null>
-  readDir(p: string): Promise<WorkspaceDirEntry[]>
+  /**
+   * 列目录。
+   *
+   * `withSize: false` = **不要 `size`**：本地实现会为每个文件多打一次 `stat`，整棵树
+   * 遍历（`@` 点名的文件索引）只认名字，没必要付这个代价。缺省 true（文件面板要大小）。
+   */
+  readDir(p: string, opts?: { withSize?: boolean }): Promise<WorkspaceDirEntry[]>
   readFile(p: string, opts?: { maxBytes?: number }): Promise<Buffer>
   writeFile(
     p: string,

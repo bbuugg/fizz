@@ -94,8 +94,9 @@ export function TitleBar() {
    * 捕获阶段先轮到我们；设置页正在录制快捷键时让路，别把用户按的键吃了。
    * macOS 不绑：Option+V 在输入框里要用于输入 √。
    *
-   * ⚠️ 全局快捷键里 Alt+V 是「语音输入」的默认值，但桌面端 `capabilities.voice`
-   * 为 false、全局分发直接放行，所以这里不会抢它的键（见 `../shared/keys`）。
+   * ⚠️ 全局快捷键里不要再给 Alt+V 绑任何动作：这里在捕获阶段先拦，绑了也收不到。
+   * 语音输入正因为这个从 Alt+V 改成了 Alt+M（见 `@fizz/agent-kit/shared/lib/shortcuts`
+   * 的 `voice-input` 与 `../shared/keys` 的说明）。
    */
   useEffect(() => {
     if (IS_MAC) return

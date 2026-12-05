@@ -300,7 +300,7 @@ export function FileDocumentTab({
     <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
       {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
           行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/70 px-2">
+      <div className="flex h-9 shrink-0 items-center gap-1.5 px-2">
         {documentReloadTarget(tab.diff) !== null && <IconTip label={tr('刷新')}>
           <Button
             size="sm"

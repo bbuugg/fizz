@@ -46,6 +46,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LiquidGlassEdgeLight, clearLiquidLens, trackLiquidLens } from '@fizz/ui/liquid-glass'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { textOf } from '@fizz/agent-kit/shared/lib/parts'
+import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 
 /** 滚动跟随的读线内缩（px）：提问起始位置越过「容器底缘 - 这个值」就算读到了 */
@@ -105,7 +106,7 @@ export function MessageOutline({
         const cached = cache.get(message.id)
         if (cached?.message === message) return { id: message.id, text: cached.text }
         /** 可能为空（只发了图 / 只点了回车）：渲染时兜底，别把译好的文案冻进 memo */
-        const text = textOf(message)
+        const text = plainTextOfComposer(textOf(message))
         cache.set(message.id, { message, text })
         return { id: message.id, text }
       })

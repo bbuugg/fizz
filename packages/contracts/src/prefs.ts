@@ -77,7 +77,21 @@ export const PREF_KEYS = [
   /** 通知总闸门（'1' / '0'）：系统授权是每台设备各问一次的，不在这一层 */
   'fizz.web.notify',
   /** 语音输入连续静音超时（**秒**，0 = 不自动停；合法区间 [0, 3600]） */
-  'fizz.web.voiceSilenceTimeout'
+  'fizz.web.voiceSilenceTimeout',
+  /** 语音走哪条链路：`auto` / `local`（本机模型转写）/ `browser`（浏览器自带识别） */
+  'fizz.web.voiceBackend',
+  /** 语音识别语言：`auto` 或 ISO 639-1 代码（`zh` / `en` …） */
+  'fizz.web.voiceLanguage',
+
+  // ---- C：本机语音转写（服务端跑模型，所以这几个必须跟着服务端走） ----
+  /** 选中的模型 id（空串 = 还没选，服务端回落到第一个已安装 / 推荐项） */
+  'fizz.agent.speechModel',
+  /** 推理设备：`auto`（有加速后端就用）/ `cpu` */
+  'fizz.agent.speechAcceleration',
+  /** 模型空闲卸载：`min_5` / `min_15` / `hour` / `never` */
+  'fizz.agent.speechUnloadTimeout',
+  /** 静音过滤（'1' 开）：需要 Silero 模型，首次开启会自动下载 */
+  'fizz.agent.speechSilenceFilter'
 ] as const
 
 export type PrefKey = (typeof PREF_KEYS)[number]
@@ -112,6 +126,7 @@ import {
   MIN_MAX_STEPS,
   MIN_TOOL_CALL_CONCURRENCY
 } from './agent-api'
+import { SPEECH_UNLOAD_TIMEOUTS } from './speech'
 
 /** 归一化器：返回 `null` = 这个值不合法，**不要**用它覆盖已有配置 */
 type PrefCodec = (raw: unknown) => string | null
@@ -160,6 +175,31 @@ const shellId: PrefCodec = (raw) => {
 }
 
 /**
+ * 语音语言：`auto` 或 ISO 639-1 主标签（可带区域，如 `zh-CN`）。
+ *
+ * 这个值会进模型的解码参数，别放任意串下去 —— 白名单式正则比「非空就行」稳。
+ */
+const speechLanguage: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  if (value === '' || value === 'auto') return 'auto'
+  return /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(value) ? value : null
+}
+
+/**
+ * 语音模型 id：`组织/文件名` 形状（`handy-computer/whisper-medium-gguf`）。
+ *
+ * ⚠️ 它会参与**数据目录里的路径**（文件名由服务端目录表决定，但 id 也进日志 / 查询），
+ * 所以只允许常见字符；空串 = 没选（服务端回落到推荐项）。
+ */
+const speechModelId: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  if (value === '') return ''
+  return /^[\w.-]{1,64}\/[\w.-]{1,120}$/.test(value) ? value : null
+}
+
+/**
  * 每个 key 的归一化器。
  *
  * ⚠️ 顺序与 `PREF_KEYS` 无关（是 Record），但**加 key 时必须两处都加**：`PREF_KEYS` 决定
@@ -191,7 +231,15 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.file-manager.view': oneOf(['list', 'grid']),
   'fizz.file-manager.show-hidden': bool,
   'fizz.web.notify': bool,
-  'fizz.web.voiceSilenceTimeout': intAtLeast(0, 3600)
+  'fizz.web.voiceSilenceTimeout': intAtLeast(0, 3600),
+  // auto = 本机后端可用就用本机（桌面端浏览器识别不可用），否则回落浏览器
+  'fizz.web.voiceBackend': oneOf(['auto', 'local', 'browser']),
+  'fizz.web.voiceLanguage': speechLanguage,
+
+  'fizz.agent.speechModel': speechModelId,
+  'fizz.agent.speechAcceleration': oneOf(['auto', 'cpu']),
+  'fizz.agent.speechUnloadTimeout': oneOf(SPEECH_UNLOAD_TIMEOUTS),
+  'fizz.agent.speechSilenceFilter': bool
 }
 
 /**
@@ -222,7 +270,15 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.file-manager.show-hidden': '0',
   // 老读侧是 `getItem() !== '0'` → 没存过 = 开
   'fizz.web.notify': '1',
-  'fizz.web.voiceSilenceTimeout': '60'
+  'fizz.web.voiceSilenceTimeout': '60',
+  'fizz.web.voiceBackend': 'auto',
+  'fizz.web.voiceLanguage': 'auto',
+
+  'fizz.agent.speechModel': '',
+  'fizz.agent.speechAcceleration': 'auto',
+  'fizz.agent.speechUnloadTimeout': 'min_15',
+  // 静音过滤默认关：它要额外下一份 Silero 模型，不该在用户没同意时自己拉 1MB
+  'fizz.agent.speechSilenceFilter': '0'
 }
 
 const PREF_KEY_SET: ReadonlySet<string> = new Set(PREF_KEYS)

@@ -4,7 +4,7 @@ import type { AgentStreamEvent } from '@fizz/contracts/types'
 import { trackContainerCommandStop } from './command-stops'
 
 describe('trackContainerCommandStop', () => {
-  it('保留派活停止入口跨过句柄 tool-result，并在子任务结束时清理', () => {
+  it('保留派活停止入口跨过句柄 tool-result，并在子智能体结束时清理', () => {
     const stopInContainer = vi.fn()
     const stops = new Map<string, () => void>()
     const start: AgentStreamEvent = {

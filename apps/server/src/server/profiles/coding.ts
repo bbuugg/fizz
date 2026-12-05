@@ -20,7 +20,7 @@ export interface CodingProfileOptions {
   plugins: MountedPlugin[]
   /** 内置 browser_* 真的挂上了（决定提示词里要不要那段浏览器说明） */
   browser: boolean
-  /** 子任务能力；不传 = 不挂派活工具 */
+  /** 子智能体能力；不传 = 不挂派活工具 */
   subagents?: AgentSubagentOptions
 }
 

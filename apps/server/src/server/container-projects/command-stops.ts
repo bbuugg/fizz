@@ -3,7 +3,7 @@ import type { AgentStreamEvent } from '@fizz/contracts/types'
 /**
  * 同步维护宿主的单任务停止表。
  *
- * 派活工具的 `tool-result` 只代表句柄已返回，子任务此时还在后台执行；它的停止入口要等
+ * 派活工具的 `tool-result` 只代表句柄已返回，子智能体此时还在后台执行；它的停止入口要等
  * `subagent-end` 才能移除。命令 / web_fetch 则仍在普通 `tool-result` 到达时清理。
  */
 export function trackContainerCommandStop(

@@ -17,11 +17,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import type { AgentApi } from '@fizz/agent-client/api'
 import { fileToBase64 } from '@fizz/agent-client/api'
-import {
-  subscribePrefs,
-  writePref
-} from '@fizz/agent-kit/shared/lib/prefs-sync'
+import { subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
+import { planUploadChunks } from '@fizz/agent-kit/shared/lib/file-transfer/plan'
 import type {
   FmEntry,
   FmListResult,
@@ -31,6 +30,7 @@ import type {
   FmTrashItem,
   FmTrashResult
 } from '@fizz/contracts/agent-api'
+import { FM_UPLOAD_CHUNK_BYTES, FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/agent-api'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   breadcrumbOf,
@@ -48,6 +48,22 @@ export type FileManagerView = 'grid' | 'list'
 
 /** 批量动作的进度（界面上就是一条「正在复制 3 / 12」） */
 export interface OpProgress {
+  label: string
+  done: number
+  total: number
+}
+
+/**
+ * 一个正在进行的上传任务（一次 `upload()` 调用 = 一条）。
+ *
+ * `done` / `total` 是**字节**，不是文件数：单个 700MB 的文件按分片推进时，只有按字节
+ * 才看得出「在动」。多条任务并存 = 用户传着传着又拖进来一批 —— 各自推进、各自收场，
+ * 谁先结束都不影响别人（以前共用一条 `progress`，先结束的那次会把别人的进度条清掉，
+ * 看起来就像「新上传把旧上传打断了」）。
+ */
+export interface UploadTask {
+  id: string
+  /** 单文件 = 文件名；一批 = 「N 个文件」 */
   label: string
   done: number
   total: number
@@ -82,6 +98,66 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+let uploadSeq = 0
+
+/** 上传任务 id（同一面板里可能同时有好几条；`crypto.randomUUID` 在 file:// 下可能没有） */
+function newUploadId(): string {
+  const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+  return `upload-${uuid ?? `${Date.now()}-${++uploadSeq}`}`
+}
+
+/**
+ * 把一个文件落到 `dir/name`：小文件一次性传，大文件切成分片串行传。
+ *
+ * 为什么大文件不能再用一次性接口：整文件 base64 在 700MB 这种量级上会变成近 1GB 的
+ * 单个字符串，超过 V8 的字符串上限 —— 以前的表现是「先写了个 0 字节文件、界面还说成功」。
+ *
+ * `onSent(sentBytes)` 报告**这个文件**已经落盘的字节数（分片时每片一次），调用方据此
+ * 累加整批的进度。
+ *
+ * ⚠️ 分片**必须串行**（服务端无状态：`index === 0` 截断创建、其余追加，并发会静默乱序）。
+ * 中途失败就把已经写下的半份文件删掉，别留一个「大小看着像、打开是坏的」残骸。
+ */
+async function uploadOne(
+  api: AgentApi['files'],
+  file: File,
+  dir: string,
+  name: string,
+  onSent: (sentBytes: number) => void
+): Promise<void> {
+  if (file.size <= FM_UPLOAD_INLINE_MAX_BYTES) {
+    await api.upload({ dir, name, dataBase64: await fileToBase64(file), overwrite: false })
+    onSent(file.size)
+    return
+  }
+  const plan = planUploadChunks(file.size, FM_UPLOAD_CHUNK_BYTES)
+  const target = joinFsPath(dir, name)
+  /**
+   * 只在**至少一片成功**之后才清理：首片回 409 时目标文件是用户原来的那个，
+   * 这时候删掉就等于「上传一个重名文件，把旧的删了」。
+   */
+  let written = false
+  try {
+    for (const part of plan) {
+      const dataBase64 = await fileToBase64(file.slice(part.start, part.end))
+      await api.uploadChunk({
+        dir,
+        name,
+        index: part.index,
+        dataBase64,
+        totalBytes: file.size,
+        last: part.index === plan.length - 1,
+        overwrite: false
+      })
+      written = true
+      onSent(part.end)
+    }
+  } catch (err) {
+    if (written) await api.op({ op: 'delete', path: target }).catch(() => undefined)
+    throw err
+  }
+}
+
 export function useFileManager() {
   const { app } = useAppContext()
   /** 最新 api 的 ref（不进依赖数组，见文件头第 1 条） */
@@ -113,6 +189,8 @@ export function useFileManager() {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [clipboard, setClipboard] = useState<{ mode: 'copy' | 'cut'; paths: string[] } | null>(null)
   const [progress, setProgress] = useState<OpProgress | null>(null)
+  /** 正在进行的上传任务（可多条并发，各自推进） */
+  const [uploads, setUploads] = useState<UploadTask[]>([])
 
   /** 请求序号：只认最后一次列表请求的回包（静默刷新多了以后，旧回包会盖掉新结果） */
   const seqRef = useRef(0)
@@ -587,53 +665,66 @@ export function useFileManager() {
   }, [])
 
   /**
-   * 上传一批本地文件到当前目录。
+   * 上传一批本地文件到当前目录。**可并发**：传着传着再拖一批进来，两条各自推进。
    *
    * 文件夹上传（`webkitRelativePath`）的两步走：先把相对路径里的**各级目录**建出来
-   * （`mkdir` 撞名就当已存在），再逐文件 `upload` —— 目录结构才保得住。进度按文件数走。
+   * （`mkdir` 撞名就当已存在），再逐文件传 —— 目录结构才保得住。
+   *
+   * 进度按**字节**走（单个大文件也要看得出在动）。每条任务只改自己那一条，所以后来者
+   * 不会覆盖先来的进度，先结束的也不会把别人的清掉（以前共用一条 `progress`，就这样
+   * 看起来像「新上传把旧上传打断了」）。
    */
   const upload = useCallback(
     async (files: File[], targetDir: string): Promise<void> => {
       if (!files.length) return
-      setProgress({ label: '正在上传', done: 0, total: files.length })
+      const id = newUploadId()
+      const total = files.reduce((sum, file) => sum + file.size, 0)
+      setUploads((prev) => [
+        ...prev,
+        { id, label: files.length === 1 ? files[0].name : `${files.length} 个文件`, done: 0, total }
+      ])
+      /** 已经完整传完的字节（失败的文件不计） */
+      let sent = 0
+      const report = (current: number): void =>
+        setUploads((prev) =>
+          prev.map((task) => (task.id === id ? { ...task, done: current } : task))
+        )
       const failures: string[] = []
       let ok = 0
       /** 已经确认存在的目录（含服务端回「已存在」的） */
       const madeDirs = new Set<string>([targetDir])
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]
-        try {
-          const relative =
-            (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
-          const segments = relative.split('/').filter(Boolean)
-          const name = segments.pop() || file.name
-          let dir = targetDir
-          for (const segment of segments) {
-            const next = joinFsPath(dir, segment)
-            if (!madeDirs.has(next)) {
-              try {
-                await filesApi().op({ op: 'mkdir', parent: dir, name: segment })
-              } catch {
-                /* 已存在：直接用它 */
+      try {
+        for (const file of files) {
+          try {
+            const relative =
+              (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+            const segments = relative.split('/').filter(Boolean)
+            const name = segments.pop() || file.name
+            let dir = targetDir
+            for (const segment of segments) {
+              const next = joinFsPath(dir, segment)
+              if (!madeDirs.has(next)) {
+                try {
+                  await filesApi().op({ op: 'mkdir', parent: dir, name: segment })
+                } catch {
+                  /* 已存在：直接用它 */
+                }
+                madeDirs.add(next)
               }
-              madeDirs.add(next)
+              dir = next
             }
-            dir = next
+            await uploadOne(filesApi(), file, dir, name, (bytes) => report(sent + bytes))
+            sent += file.size
+            report(sent)
+            ok++
+          } catch (err) {
+            failures.push(`${file.name}：${messageOf(err)}`)
           }
-          await filesApi().upload({
-            dir,
-            name,
-            dataBase64: await fileToBase64(file),
-            overwrite: false
-          })
-          ok++
-        } catch (err) {
-          failures.push(`${file.name}：${messageOf(err)}`)
+          if (!aliveRef.current) return
         }
-        if (!aliveRef.current) return
-        setProgress({ label: '正在上传', done: i + 1, total: files.length })
+      } finally {
+        setUploads((prev) => prev.filter((task) => task.id !== id))
       }
-      setProgress(null)
       if (ok) toast.success(`已上传 ${ok} 个文件`)
       if (failures.length) toast.error(failures[0])
       reload({ silent: true })
@@ -660,6 +751,7 @@ export function useFileManager() {
     selected,
     clipboard,
     progress,
+    uploads,
     canBack: historyIndex > 0,
     canForward: historyIndex < history.length - 1,
     canUp: crumbs.length > 1,

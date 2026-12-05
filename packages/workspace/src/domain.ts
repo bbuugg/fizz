@@ -231,7 +231,7 @@ function addUsage(
   if (turn.cachedInputTokens || prev.cachedInputTokens) {
     next.cachedInputTokens = (prev.cachedInputTokens ?? 0) + (turn.cachedInputTokens ?? 0)
   }
-  // 子任务（subagent）用量单独累计，不并进上面的父口径（理由见 TurnUsage.subagents）
+  // 子智能体（subagent）用量单独累计，不并进上面的父口径（理由见 TurnUsage.subagents）
   if (turn.subagents || prev.subagents) {
     const merged: Record<string, SubagentTurnUsage> = { ...(prev.subagents ?? {}) }
     for (const [id, s] of Object.entries(turn.subagents ?? {})) {
@@ -2547,15 +2547,15 @@ export class AgentDomain {
     return this.store.snapshot().skillSettings
   }
 
-  // ---------- 子任务（subagent）偏好 ----------
+  // ---------- 子智能体（subagent）偏好 ----------
 
-  /** 读子任务偏好；老数据 / 手改坏的都在 store.load 时归一化成「全关」 */
+  /** 读子智能体偏好；老数据 / 手改坏的都在 store.load 时归一化成「全关」 */
   getSubagentSettings(): SubagentSettings {
     return this.store.snapshot().subagentSettings
   }
 
   /**
-   * 存子任务偏好。
+   * 存子智能体偏好。
    *
    * ⚠️ `undefined` = **保留**（与 `saveSkillSettings` 同款）：前端可能只改其中一项，
    * 不能把没传的那项清空。要真的清空 `enabled` 得显式传 `[]`，清空模型要显式传 `null`，
@@ -2568,7 +2568,7 @@ export class AgentDomain {
         enabled: [...new Set(patch.enabled ?? prev.enabled)],
         modelConfigId: patch.modelConfigId !== undefined ? patch.modelConfigId : prev.modelConfigId,
         modelId: patch.modelId !== undefined ? patch.modelId : prev.modelId,
-        // 步数整体替换：调用方（设置页）先合并好要留的 id 再传，缺 id = 该子任务回默认
+        // 步数整体替换：调用方（设置页）先合并好要留的 id 再传，缺 id = 该子智能体回默认
         maxSteps: patch.maxSteps !== undefined ? patch.maxSteps : prev.maxSteps,
         // 每个子智能体自己的模型也是整体替换：缺 id = 这个子智能体回到兜底模型
         models: patch.models !== undefined ? patch.models : prev.models,

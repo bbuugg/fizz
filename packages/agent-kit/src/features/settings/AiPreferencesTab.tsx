@@ -11,7 +11,7 @@
  * 意图 / 消息折叠），不是个人口味，叫「偏好」会让人以为里面是主题、字号。**tab id 仍是
  * `ai-prefs`**，别跟着改（`SettingsContent` / `types.ts` 都按它分发）。
  *
- * ⚠️ 子任务（subagent）已经单独成页（`SubagentsTab`，tab id `subagents`）：内置项也要能
+ * ⚠️ 子智能体（subagent）已经单独成页（`SubagentsTab`，tab id `subagents`）：内置项也要能
  * 编辑 / 恢复默认，塞在「通用」里会把这一页撑成第二个能力面板。
  *
  * ⚠️ 这里只搬了 UI：所有偏好仍然读写同一份 store（`useAgentStore` / `app.*`），

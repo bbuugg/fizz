@@ -45,7 +45,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@fizz/ui/tooltip";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@fizz/ui/dialog";
@@ -112,7 +111,7 @@ export type ToolHeaderProps = {
    */
   detailExtra?: ReactNode;
   /**
-   * 工具名右侧的**运行态**（子任务的「运行中 · 正在读文件 · 已调用 N 个工具」等）。
+   * 工具名右侧的**运行态**（子智能体的「运行中 · 正在读文件 · 已调用 N 个工具」等）。
    *
    * 运行态要一眼可见，不该被挤到卡片内容区里当正文。
    */
@@ -240,13 +239,10 @@ function DetailDialog({
 }) {
   const tr = useT();
   const [copied, setCopied] = useState(false);
-  // 触屏没有 hover：复制入口默认藏起来，点一下内容区才浮出来（与消息操作行同一做法）
-  const [copyVisible, setCopyVisible] = useState(false);
 
-  // 关掉弹窗时复位，下一次打开仍是干净状态（复制的勾也不该留到下次）
+  // 关掉弹窗时复位，复制的勾不该留到下次打开。
   useEffect(() => {
     if (!open) {
-      setCopyVisible(false);
       setCopied(false);
     }
   }, [open]);
@@ -267,14 +263,8 @@ function DetailDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title ?? tr("完整内容")}</DialogTitle>
-          <DialogDescription>
-            {tr("这次调用的完整内容（列表里被截断了），可选中复制；点击内容会显示复制按钮。")}
-          </DialogDescription>
         </DialogHeader>
-        <div
-          className="relative max-h-[60vh] overflow-hidden rounded-md bg-muted/50"
-          onClick={() => setCopyVisible(true)}
-        >
+        <div className="relative max-h-[60vh] overflow-hidden rounded-md bg-muted/50">
           <pre
             // 全局默认禁选（styles.css 的白名单制）：这块是要拿去复制 / 贴给别人的，显式放开
             data-selectable
@@ -283,25 +273,23 @@ function DetailDialog({
           >
             {detail}
           </pre>
-          {copyVisible && (
-            <button
-              type="button"
-              title={copied ? tr("已复制") : tr("复制")}
-              aria-label={copied ? tr("已复制") : tr("复制")}
-              onClick={(event) => {
-                event.stopPropagation();
-                copy();
-              }}
-              // 与消息操作行里的复制钮同一形态：无边框 / 无底色，只有图标
-              className="absolute right-1.5 bottom-1.5 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-            >
-              {copied ? (
-                <CheckIcon className="size-4 text-emerald-500" />
-              ) : (
-                <CopyIcon className="size-4" />
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            title={copied ? tr("已复制") : tr("复制")}
+            aria-label={copied ? tr("已复制") : tr("复制")}
+            onClick={(event) => {
+              event.stopPropagation();
+              copy();
+            }}
+            // 复制入口常驻：无边框 / 无底色，只有图标。
+            className="absolute right-1.5 bottom-1.5 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+          >
+            {copied ? (
+              <CheckIcon className="size-4 text-emerald-500" />
+            ) : (
+              <CopyIcon className="size-4" />
+            )}
+          </button>
         </div>
       </DialogContent>
     </Dialog>

@@ -346,7 +346,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
   }
 
   // 与普通内置 Agent 同口径：下传已启用清单、定义与完整模型配置；模型偏好失效时降级，
-  // 不让一个可选子任务设置阻止父轮启动。完整凭据仅随 localhost 容器请求传递。
+  // 不让一个可选子智能体设置阻止父轮启动。完整凭据仅随 localhost 容器请求传递。
   const subagents = resolveContainerSubagents(
     domain.getSubagentSettings(),
     (configId, modelId) => domain.resolveModelConfig(configId, modelId)

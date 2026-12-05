@@ -1,12 +1,12 @@
 {
   "name": "@fizz/server",
-  "version": "0.0.40",
+  "version": "0.0.41",
   "description": "Fizz 服务端：Hono + SSE + WebSocket，同时托管 web 产物（web / cli / desktop 进程内共用同一份应用）",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
-    "build": "vite build -c vite.config.ts && node ../../packages/win-sandbox/build.mjs --out ./dist/win-sandbox",
+    "build": "vite build -c vite.config.ts && node ../../packages/win-sandbox/build.mjs --out ./dist/win-sandbox && node ./scripts/build-speech.mjs --out ./dist/speech",
     "start": "node dist/index.js"
   },
   "dependencies": {
@@ -20,14 +20,15 @@
     "@fizz/skills": "*",
     "@fizz/tools": "*",
     "@fizz/workspace": "*",
-    "@hono/node-server": "^2.1.3",
+    "@hono/node-server": "^2.1.11",
     "cron-parser": "^4.9.0",
     "dockerode": "^5.0.1",
-    "hono": "^4.10.3",
+    "hono": "^4.13.23",
     "iconv-lite": "^0.6.3",
     "koffi": "^3.1.1",
     "node-pty": "^1.1.0",
     "ssh2": "^1.17.0",
+    "transcribe-cpp": "^0.5.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {

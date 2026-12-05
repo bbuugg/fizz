@@ -1,0 +1,152 @@
+/**
+ * 工作区文件搜索（输入区 `@` 点名）的单测。
+ *
+ * 防的回归：`@` 浮层里点不到本来存在的文件。四件事任一错都会造成这种「明明有却搜不到」——
+ * - 匹配方式退化（区分大小写 / 只认完整文件名 / 不会跨字符）→ 敲一半就没了；
+ * - 忽略规则没跟上文件树（`node_modules` 里几万个文件把结果条数占满）；
+ * - 排序把深层的先给出来（用户总在找最近的那一个）；
+ * - 清单被截断却不吭声（界面就永远不说「只有前 N 个」）。
+ *
+ * 用假 backend（内存树）而不是真 fs：这条逻辑只跟 `readDir` / `ignoreChecker` 打交道，
+ * 起临时目录既慢又会在 Windows 上留垃圾。ripgrep 那一侧整个 mock 掉（`null` = 没装 rg），
+ * 让测试稳定走「并发遍历」这条兜底路径 —— 绝不在单测里 spawn 真实进程。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/contracts/workspace'
+import { searchWorkspaceFiles } from './workspace-file-search'
+
+// ripgrep 那一侧整个 mock 掉（`null` = 没装 rg）：绝不在单测里 spawn 真实进程
+vi.mock('@fizz/tools', () => ({
+  ripgrepListFiles: vi.fn(async () => null)
+}))
+
+const ROOT = '/ws'
+
+/** 目录相对路径（'' = 根）→ 条目 */
+type Tree = Record<string, WorkspaceDirEntry[]>
+
+const dir = (name: string): WorkspaceDirEntry => ({ name, type: 'dir' })
+const file = (name: string): WorkspaceDirEntry => ({ name, type: 'file' })
+
+/** 以内存树为底的后端：只实现搜索用到的那几个方法，其余按接口用不到处理 */
+function fakeBackend(tree: Tree): WorkspaceBackend {
+  const relOf = (abs: string): string => (abs === ROOT ? '' : abs.slice(ROOT.length + 1))
+  return {
+    kind: 'local',
+    root: ROOT,
+    resolve: (p: string) => (p ? `${ROOT}/${p}` : ROOT),
+    rel: relOf,
+    join: (...parts: string[]) => parts.join('/'),
+    dirname: (p: string) => p.split('/').slice(0, -1).join('/'),
+    basename: (p: string) => p.split('/').pop() ?? p,
+    stat: async () => null,
+    readDir: async (abs: string) => {
+      const entries = tree[relOf(abs)]
+      if (!entries) throw new Error(`ENOENT: ${abs}`)
+      return entries
+    },
+    readFile: async () => Buffer.alloc(0),
+    writeFile: async () => {},
+    mkdirp: async () => {},
+    remove: async () => {},
+    rename: async () => {},
+    // 与真实忽略规则同款的一条：依赖目录整棵跳过、命中 .gitignore 的单文件也跳过
+    ignoreChecker: async () => (rel: string, isDir: boolean) => {
+      if (isDir && rel.split('/').includes('node_modules')) return true
+      return rel === 'dist/bundle.js'
+    },
+    search: async () => [],
+    find: async () => [],
+    exec: async () => ({
+      stdout: '',
+      stderr: '',
+      exitCode: 0,
+      reason: 'exit' as const,
+      truncated: false
+    })
+  } as WorkspaceBackend
+}
+
+const TREE: Tree = {
+  '': [dir('src'), dir('node_modules'), dir('dist'), file('README.md')],
+  src: [dir('api'), file('EventRegistration.php'), file('Event.php')],
+  'src/api': [file('Tag.php'), file('index.js')],
+  node_modules: [file('EventRegistration.js'), file('lodash.js')],
+  dist: [file('bundle.js')]
+}
+
+describe('searchWorkspaceFiles', () => {
+  it('文件名子串匹配、不区分大小写', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'eventreg')
+    expect(result.entries.map((e) => e.path)).toEqual(['src/EventRegistration.php'])
+  })
+
+  it('子序列也能命中：敲 `evreg` 就能挑到 EventRegistration.php', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'evreg')
+    expect(result.entries.map((e) => e.path)).toEqual(['src/EventRegistration.php'])
+  })
+
+  it('忽略 node_modules 与 .gitignore 命中项，不占结果名额', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'Event')
+    expect(result.entries.map((e) => e.path)).toEqual([
+      'src/Event.php',
+      'src/EventRegistration.php'
+    ])
+  })
+
+  it('前缀命中排在包含命中前面，同档按深浅', async () => {
+    const tree: Tree = {
+      '': [dir('deep'), file('config.js')],
+      deep: [file('my-config.js'), dir('nested')],
+      'deep/nested': [file('config.js')]
+    }
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'config')
+    expect(result.entries.map((e) => e.path)).toEqual([
+      'config.js',
+      'deep/nested/config.js',
+      'deep/my-config.js'
+    ])
+  })
+
+  it('跳字多的排在跳字少的后面', async () => {
+    const tree: Tree = {
+      '': [dir('a')],
+      a: [file('c-o-n-f-i-g.js'), file('config.js')]
+    }
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'config')
+    expect(result.entries.map((e) => e.name)).toEqual(['config.js', 'c-o-n-f-i-g.js'])
+  })
+
+  it('查询为空时列最浅的一批文件（刚敲下 @ 也有东西可选）', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), '')
+    expect(result.entries[0]?.path).toBe('README.md')
+  })
+
+  it('带 / 的查询按相对路径精确匹配（不给子序列留后门）', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'src/api/')
+    expect(result.entries.map((e) => e.path)).toEqual(['src/api/Tag.php', 'src/api/index.js'])
+  })
+
+  it('带 / 的查询不会命中间隔字符的路径', async () => {
+    const tree: Tree = {
+      '': [dir('src')],
+      src: [dir('application'), dir('api')],
+      'src/application': [file('x.js')],
+      'src/api': [file('y.js')]
+    }
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'src/api/')
+    expect(result.entries.map((e) => e.path)).toEqual(['src/api/y.js'])
+  })
+
+  it('结果到上限时标记截断', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), '', { limit: 2 })
+    expect(result.entries).toHaveLength(2)
+    expect(result.truncated).toBe(true)
+  })
+
+  it('没有命中时不带 truncated（界面要说「没有匹配的文件」）', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'zzzz-nothing')
+    expect(result.entries).toEqual([])
+    expect(result.truncated).toBeUndefined()
+  })
+})

@@ -1392,26 +1392,66 @@ export function FileManagerPanel(): React.JSX.Element {
                 }}
               />
             ) : null}
-
-            {/* 批量动作进度：贴底一条，不遮内容 */}
-            {fm.progress ? (
-              <div className="pointer-events-none sticky bottom-0 left-0 right-0 z-20 flex items-center gap-2 bg-background/95 px-3 py-2 text-xs shadow-[0_-1px_0_0_var(--border)]">
-                <Loader2 className="size-3.5 animate-spin text-primary" />
-                <span className="shrink-0">
-                  {fm.progress.label} {fm.progress.done} / {fm.progress.total}
-                </span>
-                <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all"
-                    style={{ width: `${Math.round((fm.progress.done / Math.max(1, fm.progress.total)) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            ) : null}
               </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-56">{menuItems}</ContextMenuContent>
       </ContextMenu>
+
+      {/*
+        底部动作进度：**面板底部的固定一条**，出现时占位（内容区自动让出一行）。
+
+        - `progress`：复制 / 删除这类按**条目数**推进的批量动作，同一时间只会有一条；
+        - `uploads`：按**字节**推进的上传，可以同时有好几条（传着传着再拖一批进来），
+          每条只改自己那一条，先结束的不会把别人的清掉。
+
+        以前上传共用 `progress`，所以「再传一次」会把前一次的进度条顶掉，看起来像被
+        打断了；而且单个大文件全程只显示 `0 / 1`，等于没有进度。
+      */}
+      {fm.progress || fm.uploads.length ? (
+        <div className="flex max-h-40 shrink-0 flex-col divide-y divide-border overflow-auto border-t border-border bg-background">
+          {fm.progress ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 px-3 py-2 text-xs"
+            >
+              <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+              <span className="shrink-0">
+                {fm.progress.label} {fm.progress.done} / {fm.progress.total}
+              </span>
+              <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${Math.round((fm.progress.done / Math.max(1, fm.progress.total)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {fm.uploads.map((task) => {
+            const percent = Math.round((task.done / Math.max(1, task.total)) * 100)
+            return (
+              <div key={task.id} className="flex flex-col gap-1 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+                  <span className="min-w-0 flex-1 truncate" title={task.label}>
+                    {task.label}
+                  </span>
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {percent}%
+                  </span>
+                </div>
+                <div className="ml-5 h-1 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ) : null}
 
       {/* ---------- 隐藏的文件选择框 ---------- */}
       <input

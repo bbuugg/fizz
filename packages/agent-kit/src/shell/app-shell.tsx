@@ -445,7 +445,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    * `SettingsShell` 自己的 `settingsNavForm()` 决定，与外壳无关。
    *
    * 桌面端原先走宿主 `openSettingsWindow` 开独立 BrowserWindow —— 那是另一个渲染进程 =
-   * 另一份模块级 store 单例，设置里改完主窗口不知道（插件图标 / 系统监控开关 / 子任务
+   * 另一份模块级 store 单例，设置里改完主窗口不知道（插件图标 / 系统监控开关 / 子智能体
    * 偏好都踩过）。
    *
    * 普通入口不指定分组：`openSettingsTab()` 不带参时保留上次看的那一页。
@@ -463,17 +463,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         openSettings();
         break;
       case "toggle-sidebar-alt": {
-        /*
-         * 侧边栏唯一快捷键（默认 Ctrl/Cmd+B，可在设置中修改）。
-         * desktop 标题栏最左那颗按钮也走同一个模块状态。
-         *
-         * ⚠️ **手机形态（含把窗口缩到 <768px）写的是另一份状态**：侧栏是覆盖抽屉
-         * （`mobile-sidebar.ts`），折叠偏好在窄屏完全无效（`sidebarHidden` 在
-         * `isMobile` 时恒为 false、侧栏容器宽度也恒为 0）。早先这里只写
-         * `setSidebarCollapsed`，于是窄屏按 Alt+1 界面上什么都不动（用户报过）。
-         * 选哪一份由 `resolveSidebarToggleTarget` 决定，语义与顶栏那颗
-         * `MobileSidebarToggle` 一致。
-         */
         const target = resolveSidebarToggleTarget({
           isMobile,
           hasSidebar: Boolean(activity.sidebar),

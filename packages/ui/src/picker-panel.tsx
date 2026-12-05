@@ -47,6 +47,7 @@ import { useHeightTransition } from './height-transition'
 import { useGlassPanel } from './liquid-glass'
 import { PopoverContent } from './popover'
 import { SearchField } from './search-field'
+import { closeActiveTooltip } from './tooltip'
 
 /**
  * 面板外壳：`PopoverContent` + 内部的 `Command` 根 + 顶部 / 底部固定槽。
@@ -150,10 +151,23 @@ function PickerSearch({
 }
 
 /** 中间的滚动区：**整块面板只有这里滚**，两侧留 8px 让行与搜索框左缘对齐 */
-function PickerList({ className, ...props }: React.ComponentProps<'div'>) {
+function PickerList({
+  className,
+  onScroll,
+  ...props
+}: React.ComponentProps<'div'>) {
   return (
     <div
       {...props}
+      /*
+       * 行上的气泡是**跟着行**定位的：快速滚轮把行带出可视区后，气泡会追到面板外
+       * （甚至压在底部状态栏上），再被判定为文档溢出而撑出页面滚动条 —— 宽度一变就抖。
+       * 列表一滚先收起气泡，指针重新落到某一行时它自然再出现。
+       */
+      onScroll={(event) => {
+        closeActiveTooltip()
+        onScroll?.(event)
+      }}
       className={cn(
         'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-2',
         className

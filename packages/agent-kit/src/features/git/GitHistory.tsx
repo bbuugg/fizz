@@ -87,6 +87,24 @@ function commitFileLabel(file: GitCommitFileStat, treeView: boolean): string {
   return file.oldPath ? `${base(file.oldPath)} → ${base(file.path)}` : base(file.path)
 }
 
+/** 时间取自历史列表，不依赖详情请求；触屏展开后也能直接查看。 */
+function CommitTime({ date }: { date: string }) {
+  const t = useT()
+  if (!date) return null
+  const parsed = new Date(date)
+  const valid = !Number.isNaN(parsed.getTime())
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const localTime = valid
+    ? `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`
+    : date
+  const label = t('提交时间（本地）：{time}', { time: localTime })
+  return (
+    <div className="select-text py-1 pl-10 pr-2 text-xs tabular-nums text-muted-foreground">
+      {valid ? <time dateTime={date}>{label}</time> : label}
+    </div>
+  )
+}
+
 /**
  * 一次提交的展开体：文件清单（树状 / 平铺，与「更改」组同一套）+ 点文件看 diff。
  *
@@ -382,22 +400,26 @@ export function GitHistory({
                       </ContextMenuItem>
                     </ContextMenuContent>
                   </ContextMenu>
-                  {expanded &&
-                    (loading ? (
-                      <div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground">
-                        <Loader2 className="size-3.5 animate-spin" /> {t('读取这次提交…')}
-                      </div>
-                    ) : error ? (
-                      <div className="px-2 py-1.5 text-sm text-destructive">
-                        {t('读取失败：{error}', { error })}
-                      </div>
-                    ) : detail ? (
-                      <CommitDetail
-                        detail={detail}
-                        treeView={treeView}
-                        onOpenDiff={onOpenCommitDiff}
-                      />
-                    ) : null)}
+                  {expanded && (
+                    <>
+                      <CommitTime date={c.date} />
+                      {loading ? (
+                        <div className="flex items-center gap-2 pl-10 pr-2 py-1.5 text-sm text-muted-foreground">
+                          <Loader2 className="size-3.5 animate-spin" /> {t('读取这次提交…')}
+                        </div>
+                      ) : error ? (
+                        <div className="px-2 py-1.5 text-sm text-destructive">
+                          {t('读取失败：{error}', { error })}
+                        </div>
+                      ) : detail ? (
+                        <CommitDetail
+                          detail={detail}
+                          treeView={treeView}
+                          onOpenDiff={onOpenCommitDiff}
+                        />
+                      ) : null}
+                    </>
+                  )}
                 </div>
               )
             })}

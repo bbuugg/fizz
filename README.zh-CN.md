@@ -1,0 +1,203 @@
+<p align="center">
+  <img src="resources/app-icon.png" width="84" height="84" alt="Fizz 图标" />
+</p>
+
+<h1 align="center">Fizz</h1>
+
+<p align="center">
+  <a href="README.md">English</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/bbuugg/fizz/stargazers">
+    <img src="https://img.shields.io/github/stars/bbuugg/fizz?style=flat&logo=github" alt="GitHub stars" />
+  </a>
+  <a href="https://github.com/bbuugg/fizz/releases">
+    <img src="https://img.shields.io/github/v/release/bbuugg/fizz?style=flat&logo=github" alt="GitHub release" />
+  </a>
+</p>
+
+<p align="center">带工作区的 Agent 运行时。自托管、单进程、全端可达。</p>
+
+<p align="center">
+  <img src="screenshots/home.png" width="100%" alt="Fizz —— 会话旁边是文件树和终端" />
+</p>
+
+Fizz 把编码 Agent 跑在你自己的机器上，每一步都实时推到浏览器、桌面端或手机。Agent 拿到的是绑定在真实工作区里的文件与命令工具——文件树、编辑器、Git、终端——而不是一个偶尔吐代码段的聊天框。
+
+循环是 Fizz 自己的：AI SDK 的 `streamText` 加多步工具循环，后端可选 OpenAI、Anthropic、Google、DeepSeek 或任意 OpenAI 兼容端点。Claude Code、Codex 这类外部 ACP Agent 也可以作为并列选项接进来。
+
+## 你能得到什么
+
+- **看得见的循环。** 思考、工具调用和结果以带心跳的 SSE 事件推送；断线后凭 `requestId` 接回同一轮。长会话在轮边界或步骤边界压缩，步数预算让 Agent 及时收口，而不是一直探索下去。
+- **有边界的工具。** `read`、`write`、`edit`、`glob`、`grep`、`shell` 的路径都限制在工作区根目录内。写操作过权限闸；命令可用 bubblewrap、Seatbelt 或 Windows 受限令牌关进工作区，确需越界时走一次性、带理由的提权。
+- **跟着你走的权限。** `readonly` 拒绝，`confirm` 弹卡询问，`full` 直接执行。每次工具调用都现取档位，所以一轮中途切换，下一步立刻生效。「始终允许」记的是命令原文，不是工具名。
+- **各司其职的子智能体。** `explorer` 和 `reviewer` 是只读委派，可单独选更便宜的模型，带空闲看门狗。它们在仓库里翻找，主会话保持干净。
+- **工作区，不是附件。** 在 Monaco 里浏览和编辑文件，看逐文件 diff、暂存提交、切分支、开 worktree、跑真正的 PTY 终端，侧栏还能预览网页。
+- **自启一台的容器项目。** Node、PHP、Go、Vite/React/Tailwind 与 Next.js 镜像为每个项目起独立容器。预览端口映射进界面；把预览发布到 `*.<域名>` 是显式开关，默认关。
+- **远端主机，同样的工作流。** 把 SSH 主机上的目录接进来。文件走 SFTP，命令走 POSIX shell，终端走 SSH 通道，Git 在远端执行；会话与审批仍留在本机。同一个面板还管隧道（`-L` / `-R` / `-D`）和分片传输。
+- **工作台的其余部分。** HTTP / WebSocket 客户端（cURL、OpenAPI 导入）、保存的脚本、cron 与一次性任务、带流式日志的后台任务、应用日志、按天统计的 token 用量，以及 zip 导入导出。
+- **到处都是扩展点。** 技能就是一份 `SKILL.md`。随包内置 9 个 TypeScript 插件——S3 兼容存储上传、Redis 浏览、storage.to、企业微信通知、RTK 输出过滤、系统提示词、历史回溯、待办清单、工具意图标题。MCP 服务器和 ACP Agent 也能接。`AGENTS.md` 每轮都进提示词，子目录规则在模型读到该目录时追加。
+- **三个客户端，一个后端。** 网页、Electron 桌面端（托盘、进程内 server、局域网远程访问）、Capacitor 安卓端（托管版或整机内置运行时）。客户端声明能力位，代码按能力分支，不拿平台名比字符串。
+
+## 快速开始
+
+### Docker
+
+```bash
+cp .env.example .env          # 至少填上 FIZZ_JWT_SECRET
+docker compose up -d --build
+docker compose logs -f
+```
+
+打开 `http://<服务器IP>:7801`。第一次输入的密码就是你的密码，只保存哈希。
+
+<details>
+<summary>Compose 挂了什么，以及一个限制</summary>
+
+- `fizz-data` → `/data`：配置、会话、加密后的 API Key、Git 身份。
+- `fizz-home` → `/home/fizz/.fizz`：用户技能目录。不挂这个卷，界面里新加的技能重启就没了。
+- `${FIZZ_WORKSPACE:-./workspace}` → `/workspace`：Agent 可写的目录。注册工作区时填**容器内路径** `/workspace`——文件选择器浏览的是服务端文件系统。
+- `PUID` / `PGID`：填宿主机用户的 `id -u` / `id -g`，容器里新建的文件才属于你；宿主机上的工作区目录也要改成同一属主。
+- 容器型项目需要 `docker run`，这里不可用：镜像里没有 Docker CLI。想用就把 server 跑在宿主机上（`npm run server`）。其他功能不受影响。
+
+</details>
+
+### 从源码跑
+
+> Windows 需要装 C++ 编译工具链，终端依赖原生模块 `node-pty`。
+
+```bash
+npm install
+npm run build:server
+npm run build:web
+npm run server       # 再构建一次 server，启动在 127.0.0.1:7801
+```
+
+server 同源托管构建好的网页，不用配 CORS。双终端开发模式：
+
+```bash
+npm run dev:stack    # 构建 server + web 并启动 server
+npm run dev:web      # Vite 在 5173，/api 代理到 7801
+```
+
+### 桌面端与手机端
+
+```bash
+npm run dev:desktop    # Electron + 进程内 server
+npm run pack:desktop   # 免安装目录
+npm run dist:desktop   # 当前平台安装包
+```
+
+```bash
+npm run add:android --workspace @fizz/mobile   # 每台机器第一次要先跑
+npm run build:mobile:hosted                    # 连接你自己的服务端
+npm run android:build                          # Signed release APK
+```
+
+托管版 APK 首次登录填服务端地址，同一个包可以连任意服务端。桌面端与网页版共用 `~/.fizz-server`（用 `FIZZ_DATA_DIR` 覆盖，必须是绝对路径，不展开 `~`）。`dev:desktop` 用独立的 userData，可以和安装好的客户端同时跑。
+
+<details>
+<summary>安卓：自带运行时与签名</summary>
+
+完整 APK 把 Linux、Node 和 Fizz server 一起塞进去，在应用私有目录里于 `127.0.0.1` 启动。需要 Node.js 22、Docker Buildx、可用的 Docker daemon、Android SDK 与 JDK 21；ARM64 跨架构构建还需要 QEMU。
+
+```bash
+npm ci
+npm run add:android --workspace @fizz/mobile
+npm run build:mobile:runtime -- arm64-v8a  # 或 FIZZ_ANDROID_ABI=x86_64
+npm run build:mobile
+npm run android:build
+```
+
+不需要 root、Termux 或电脑，但模型与 API 服务仍需联网。发布包必须用**固定 keystore**——`android/` 是 `cap add android` 的生成物，默认没有签名配置。CI 读 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；本地导出 `FIZZ_ANDROID_KEYSTORE`（路径）以及对应的密码、别名和 key 密码。应用内更新静默检查 GitHub Release，但下载与安装都需要你点。
+
+</details>
+
+### 第一轮对话
+
+1. 在 **设置 → AI → 模型** 里加模型：provider、API Key、模型名；OpenAI 兼容网关还要填 baseURL。
+2. 在「开始新对话」页选工作区：本地目录、Git 导入、SSH 主机、worktree 或容器项目。
+3. 提一个具体的要求，比如「最近一次提交改了什么」。要写文件或跑命令时会先弹确认卡。
+4. Agent 跑的时候在侧栏干活：文件、diff、终端；完了让它复核或提交。
+5. 按信任程度在 `readonly` / `confirm` / `full` 之间切权限。
+6. 把长期规矩写进 `AGENTS.md`，可复用流程写进 `SKILL.md`，重复任务挂成定时任务。
+
+## 远端 SSH 工作区
+
+在 **主机** 里登记一台机器，在工作区下拉里选「连接远端服务器…」，填一个 POSIX 绝对路径（如 `/srv/app`）。服务端会通过 SFTP 探路，失败原因就地提示。
+
+之后 Agent 的文件工具和命令都在那台机器上跑，终端走 SSH 通道，Git 命令也在远端执行；会话、审批和历史仍留在本机。
+
+> 远端工作区暂不支持 worktree、ACP Agent、技能 / 插件、`AGENTS.md` 注入、浏览器工具和后台命令；全局 MCP 与子智能体照常可用。SSH 主机指纹不做校验，只在可信网络里连接。
+
+## 界面一览
+
+**文件** —— 在 Monaco 里编辑；图片、SVG、音视频、Markdown、HTML 都有预览。
+
+![工作区文件面板](screenshots/desktop_filepanel.png)
+
+**源码管理** —— 在浏览器里切分支、看 diff、暂存、提交、推送。
+
+![工作区源码管理](screenshots/desktop_gitpanel.png)
+
+**设置** —— 模型、外部 Agent、MCP、技能、插件、运行环境、用量。
+
+![设置 · 插件](screenshots/setting.png)
+
+**桌面端** —— 进程内 server、主题背景、托盘常驻。
+
+![桌面端](screenshots/desktop.png)
+
+**安卓端** —— 单标签、整屏内容，会话收在抽屉里。
+
+<p>
+  <img src="screenshots/mobile_home.png" alt="手机端 · 首页" width="300" />
+  <img src="screenshots/mobile_conversation.png" alt="手机端 · 会话" width="300" />
+</p>
+
+## 代码结构
+
+server 是 Hono，Next 风格的 `route.ts` 文件按路径自动挂载——加接口就是加文件，不用改路由表。各包源码直接被打包，没有各自的构建步骤。
+
+| 位置 | 职责 |
+| --- | --- |
+| `packages/contracts` | 领域类型与 HTTP/SSE 契约，零运行时依赖 |
+| `packages/workspace` | JSON 存储、会话真源、领域逻辑 |
+| `packages/agent` | 模型解析、流式循环、上下文压缩、子智能体 |
+| `packages/tools` | 工作区工具，外加 MCP / ACP / 浏览器 / 项目工具集 |
+| `packages/skills` `plugin` `mcp` `acp` `git` `shells` `win-sandbox` | 技能、插件、MCP、外部 Agent、worktree、shell 探测、Windows 沙箱 |
+| `packages/agent-client` `agent-kit` `agent-ui` `ui` `i18n` | 宿主契约、共用外壳、业务面板、无状态原语、中英文案 |
+| `apps/server` | Hono、SSE、WebSocket、同源托管网页 |
+| `apps/web` `apps/desktop` `apps/mobile` `apps/extension` | 浏览器、Electron、Capacitor 安卓、Chrome 扩展壳 |
+
+前端没有路由，也没有第二块主视图：地址栏恒为 `/`，主区域只有多标签面板。
+
+```bash
+npm run typecheck           # 所有包和端的类型检查
+npm run check:boundaries    # 包边界 + 会话作用域检查，必须 0 违规
+npx vitest run              # 单测全量（没有独立 npm script）
+npm run build:server
+npm run build:web
+```
+
+## 常见问题
+
+**这是 Claude Code 或 Codex 的壳吗？** 不是。Fizz 有自己的 Agent 循环、工具和会话存储。ACP Agent 是可选的并列选项，内置 Agent 单靠任意受支持的模型服务就能工作。
+
+**API Key 存在哪？** 存在数据目录里，用 `FIZZ_SECRET_KEY` 或 `secret.key` 生成的密钥做 AES-256-GCM 加密。发给浏览器的只有 `hasApiKey` / `envKeys`，没有明文。
+
+**适合谁用？** 一个人，或者共用一台机器小团队。鉴权是单用户模型：一个密码、一枚 JWT、滑块验证码和按 IP 限流；没有账号体系，也没有用户间隔离。对外暴露前请套一层 HTTPS。
+
+**能用手机连吗？** 可以。安卓端既能指向这个服务端，也能把整套后端跑在设备上。目前没有 iOS 版。
+
+## 社区
+
+关注微信公众号「**AI 实习生**」· 聚焦前沿 AI 资讯，每日精选行业动态与技术实践。
+
+<div align="center">
+  <img src="screenshots/account.png" alt="公众号：AI 实习生" width="240" />
+</div>
+
+致谢 [linux.do](https://linux.do)。

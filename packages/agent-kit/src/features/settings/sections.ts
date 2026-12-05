@@ -25,6 +25,7 @@ import {
   Gauge,
   Globe,
   Keyboard,
+  Mic,
   Palette,
   Plug,
   Puzzle,
@@ -113,7 +114,10 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
           label: t('快捷键'),
           icon: Keyboard,
           platforms: ['desktop', 'web']
-        }
+        },
+        // 语音输入：模型下载 / 引擎选择 / 推理设备。桌面端必须在这里下模型才用得上
+        // （Electron 里浏览器识别是死的，走的是本机模型转写，见 features/settings/VoiceTab）
+        { id: 'voice', label: t('语音'), icon: Mic }
       ]
     },
     {

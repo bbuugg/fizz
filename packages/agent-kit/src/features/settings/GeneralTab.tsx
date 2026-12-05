@@ -1,7 +1,7 @@
 /**
  * 通用设置：结束通知 + 语音输入 + 屏幕常亮 + 系统监控 + 远程访问 + 软件更新。
  *
- * **跟 AI 行为有关的几项（工具权限 / 并发 / 意图 / 子任务 / 审批超时 / 重试）不在
+ * **跟 AI 行为有关的几项（工具权限 / 并发 / 意图 / 子智能体 / 审批超时 / 重试）不在
  * 这里**，已经搬到 `AiPreferencesTab`（设置 → AI → 通用）：通用只管「宿主环境与提醒」。
  * 「消息展开与折叠」也只影响 AI 消息列表，同样在 `AiPreferencesTab`。
  *
@@ -22,14 +22,6 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@fizz/ui/dialog'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { getAgentHost, type RemoteAccessState } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -367,11 +359,11 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
   /** 端口是**草稿**：改完点应用（或拨开关）才落到主进程。`null` 只会在清空时短暂出现 */
   const [portDraft, setPortDraft] = useState<number | null>(() => initial?.port ?? 7801)
   const [busy, setBusy] = useState(false)
-  /** 修改密码弹窗：旧密码 + 新密码 + 确认；只保存新密码的哈希 */
-  const [passwordOpen, setPasswordOpen] = useState(false)
-  const [currentDraft, setCurrentDraft] = useState('')
-  const [newDraft, setNewDraft] = useState('')
-  const [confirmDraft, setConfirmDraft] = useState('')
+  /**
+   * 远程访问密码（浏览器登录用）：**只有一个新密码输入框**，保存即生效。
+   * 不校验旧密码、也不再弹二次确认 —— 单用户 + 已登录的通道就是身份证明。
+   */
+  const [passwordDraft, setPasswordDraft] = useState('')
   const [passwordBusy, setPasswordBusy] = useState(false)
 
   /** 图标按钮：把一段文本复制到剪贴板（`label` 同时用于提示与无障碍名） */
@@ -432,29 +424,27 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
     </div>
   )
 
-  /** 改密码：校验旧密码后由服务端写入新哈希，不用重启监听（登录接口每次请求现读） */
+  /**
+   * 保存密码：只发新密码，服务端只落哈希。
+   *
+   * ⚠️ 服务端这条路由**不会回 401**（密码类错误是 400）—— 401 会被客户端当成「登录已过期」，
+   * 清空整个界面退回登录页，桌面端会直接变成一片空白（旧密码校验踩过这个坑）。
+   */
   const submitPassword = async (): Promise<void> => {
     const api = app.api
     if (!api) {
       toast.error(tr('服务端未连接'))
       return
     }
-    if (!newDraft) {
+    if (!passwordDraft) {
       toast.error(tr('新密码不能为空'))
-      return
-    }
-    if (newDraft !== confirmDraft) {
-      toast.error(tr('两次输入的新密码不一致'))
       return
     }
     setPasswordBusy(true)
     try {
-      await api.changePassword({ currentPassword: currentDraft, newPassword: newDraft })
+      await api.changePassword({ newPassword: passwordDraft })
       toast.success(tr('密码已更新'))
-      setPasswordOpen(false)
-      setCurrentDraft('')
-      setNewDraft('')
-      setConfirmDraft('')
+      setPasswordDraft('')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : tr('修改密码失败'))
     } finally {
@@ -556,13 +546,32 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
             */}
             {addressRow(`http://127.0.0.1:${state.port}`, true)}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 text-muted-foreground">
-              {tr('首次打开时设置密码（只存哈希）')}
-            </span>
-            <Button size="xs" variant="outline" onClick={() => setPasswordOpen(true)}>
-              {tr('修改密码')}
-            </Button>
+          <div className="space-y-1">
+            <div className="text-muted-foreground">{tr('浏览器登录用（只存哈希）')}</div>
+            <div className="flex items-center gap-2">
+              <Input
+                variant="muted"
+                type="password"
+                autoComplete="new-password"
+                value={passwordDraft}
+                onChange={(e) => setPasswordDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void submitPassword()
+                }}
+                placeholder={tr('新密码')}
+                aria-label={tr('新密码')}
+                className="h-7 min-w-0 flex-1"
+                disabled={passwordBusy}
+              />
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void submitPassword()}
+                disabled={passwordBusy || !passwordDraft}
+              >
+                {passwordBusy ? tr('保存中…') : tr('保存密码')}
+              </Button>
+            </div>
           </div>
           {!state.webServed && (
             <div className="text-muted-foreground">
@@ -571,64 +580,6 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
           )}
         </div>
       )}
-
-      <Dialog open={passwordOpen} onOpenChange={setPasswordOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{tr('修改远程访问密码')}</DialogTitle>
-            <DialogDescription>{tr('新密码只保存哈希')}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <label htmlFor="current-password" className="text-sm font-medium">
-                {tr('当前密码')}
-              </label>
-              <Input
-                variant="muted"
-                id="current-password"
-                type="password"
-                autoComplete="current-password"
-                value={currentDraft}
-                onChange={(e) => setCurrentDraft(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="new-password" className="text-sm font-medium">
-                {tr('新密码')}
-              </label>
-              <Input
-                variant="muted"
-                id="new-password"
-                type="password"
-                autoComplete="new-password"
-                value={newDraft}
-                onChange={(e) => setNewDraft(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="confirm-password" className="text-sm font-medium">
-                {tr('确认新密码')}
-              </label>
-              <Input
-                variant="muted"
-                id="confirm-password"
-                type="password"
-                autoComplete="new-password"
-                value={confirmDraft}
-                onChange={(e) => setConfirmDraft(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button data-dialog-dismiss="" variant="outline" onClick={() => setPasswordOpen(false)} disabled={passwordBusy}>
-              {tr('取消')}
-            </Button>
-            <Button onClick={() => void submitPassword()} disabled={passwordBusy}>
-              {passwordBusy ? tr('保存中…') : tr('保存')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   )
 }

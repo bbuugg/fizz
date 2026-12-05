@@ -74,17 +74,10 @@ export const SETTINGS: Record<string, string> = {
   '没找到对外网卡，只能在本机用': 'No external network interface found; only local access is available.',
   '登录密码': 'Login password',
   '凭据改过了：点右边应用（会重启监听，已连接的页面需要重新登录）': 'Credentials changed: click apply on the right (restarts listening; connected pages must sign in again)',
-  '首次打开时设置密码（只存哈希）':
-    'Set a password on first open (only its hash is stored)',
-  '修改密码': 'Change password',
-  '修改远程访问密码': 'Change remote access password',
-  '新密码只保存哈希':
-    'Only the hash of the new password is stored',
-  '当前密码': 'Current password',
+  '浏览器登录用（只存哈希）': 'Used to sign in from a browser (only the hash is stored)',
   '新密码': 'New password',
-  '确认新密码': 'Confirm new password',
+  '保存密码': 'Save password',
   '新密码不能为空': 'New password cannot be empty',
-  '两次输入的新密码不一致': 'The new passwords do not match',
   '密码已更新': 'Password updated',
   '修改密码失败': 'Failed to change password',
   '应用新凭据（重启监听）': 'Apply new credentials (restart listening)',
@@ -315,4 +308,76 @@ export const SETTINGS: Record<string, string> = {
   '会关掉浏览器，并删除这个会话的 Cookie、登录状态、本地存储与缓存。会话与聊天记录不受影响；下次启动浏览器需要重新登录。':
     'This closes the browser and deletes this conversation’s cookies, sign-in state, local storage and cache. The conversation and its chat history are untouched; the next browser start will need a fresh sign-in.',
   '已清除这个会话的网站数据': 'Cleared this conversation’s site data',
+
+  // ---- 语音（本机模型转写） ----
+  '语音': 'Voice',
+  '本机语音转写': 'On-device speech-to-text',
+  '麦克风收音在本机完成，转写由这台机器上的服务端加载本地模型完成 —— 音频不出本机，也不需要任何云服务。':
+    'The microphone is captured locally and transcription runs on a local model in the server on this machine — audio never leaves it and no cloud service is needed.',
+  '模型已加载 · 后端 {backend}': 'Model loaded · backend {backend}',
+  '模型未加载（第一次转写时会自动加载）': 'Model not loaded yet (it loads on the first transcription)',
+  '平台 {platform}': 'Platform {platform}',
+  '当前连的是远端服务端：转写跑在那台机器上，音频会上传过去。':
+    'You are connected to a remote server: transcription runs there, so the audio is uploaded to it.',
+  '下载一次即可，文件存放在数据目录的 speech/models 下。':
+    'Download once; files are stored under speech/models in the data directory.',
+  '流式': 'Streaming',
+  '可翻译成英文': 'Can translate to English',
+  '{list} 等 {count} 种': '{list} and {count} languages in total',
+  '使用': 'Use',
+  '删除': 'Delete',
+  '下载': 'Download',
+  '取消 {percent}%': 'Cancel {percent}%',
+  '转写方式': 'Transcription engine',
+  '自动：后端在本机时用本机模型（桌面端唯一可行的一条），连远端服务端时优先用浏览器识别。':
+    'Auto: uses the local model when the backend runs on this machine (the only working path on desktop), and prefers browser recognition when connected to a remote server.',
+  '自动': 'Auto',
+  '本机模型': 'Local model',
+  '浏览器识别': 'Browser recognition',
+  '识别语言': 'Recognition language',
+  '中文': 'Chinese',
+  '模型不支持的语言会回落到模型默认（自动判定）。':
+    'Languages the model does not support fall back to the model default (auto-detected).',
+  '推理与内存': 'Inference and memory',
+  '加速': 'Acceleration',
+  '自动（有 GPU 就用）': 'Auto (use GPU when available)',
+  '仅 CPU': 'CPU only',
+  '空闲卸载': 'Idle unload',
+  '5 分钟': '5 minutes',
+  '15 分钟': '15 minutes',
+  '1 小时': '1 hour',
+  '常驻': 'Keep loaded',
+  '静音过滤': 'Silence filtering',
+  '自动跳过静音段，减少模型把空白听成字。首次开启会下载一个 1MB 的检测模型。':
+    'Skips silent stretches so the model does not hallucinate words from silence. Enabling it downloads a 1 MB detector model once.',
+  '支持中文等多语言，边说边出字（推荐）':
+    'Multilingual including Chinese, transcribes while you speak (recommended)',
+  '纯英文听写，速度最快、准确率最高': 'English-only dictation, fastest and most accurate',
+  '语言最全（99 种），支持翻译成英文，速度偏慢':
+    'Broadest language coverage (99), can translate to English, slower',
+  '语音活动检测：滤掉静音、把长录音切在停顿处':
+    'Voice activity detection: filters silence and cuts long recordings at pauses',
+
+  // ---- 麦克风（输入设备与试音） ----
+  '麦克风': 'Microphone',
+  '输入设备': 'Input device',
+  '选择用来收声音的输入设备。只对本机模型转写生效；用「浏览器识别」时由系统决定输入设备。':
+    'Pick the input device used to capture your voice. This only applies to on-device transcription; browser recognition uses whatever the system provides.',
+  '系统默认设备': 'System default device',
+  '指定的麦克风（当前未连接）': 'Selected microphone (not connected)',
+  '麦克风 {index}': 'Microphone {index}',
+  '授权并刷新': 'Grant access and refresh',
+  '测试麦克风': 'Test microphone',
+  '停止试音': 'Stop testing',
+  '对着麦克风说话': 'Speak into the microphone',
+  '已获得麦克风权限，设备列表已刷新': 'Microphone access granted; the device list is refreshed',
+  '还没有麦克风权限，设备名称暂时不可见；点「授权并刷新」后就能按名称挑选。':
+    'Microphone access has not been granted yet, so device names are hidden. Click "Grant access and refresh" to pick by name.',
+  '麦克风权限被拒绝，需要在系统 / 浏览器的站点设置里手动允许。':
+    'Microphone access was denied. Allow it manually in the system or browser site settings.',
+  '麦克风权限被拒绝：请在系统 / 浏览器的站点设置里允许后重试':
+    'Microphone access was denied: allow it in the system or browser site settings and retry.',
+  '没有可用的麦克风（设备被占用或未接入）':
+    'No microphone available (the device is busy or not connected).',
+  '当前环境不支持麦克风采集': 'This environment cannot capture microphone audio.',
 }

@@ -221,6 +221,14 @@ export async function executeHttp(
   }
   const method = String(req.method || 'GET').toUpperCase()
   const reqHeaders: Record<string, string> = { ...(req.headers ?? {}) }
+  /*
+   * 帧头一律丢掉：`Content-Length` / `Transfer-Encoding` 必须与**实际发出的**正文一致，
+   * 而长度只有运行时知道。用户从浏览器「Copy as cURL」导进来的请求头里常带一个旧值，
+   * undici 发现对不上会直接抛 `RequestContentLengthMismatchError` —— 表现出来就是
+   * 「我明明填了请求体，这个请求却报错」（用户报过）。
+   */
+  dropHeader(reqHeaders, 'content-length')
+  dropHeader(reqHeaders, 'transfer-encoding')
   const done = (
     ok: boolean,
     status: number,

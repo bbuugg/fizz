@@ -573,8 +573,8 @@ export function MessageList({
                     from={message.role}
                     // data-message-id + scroll-mt-6：给右侧「消息目录」定位 / 留上边距用。
                     data-message-id={message.id}
-                    // 引用片要标「你的消息 / 助手消息」（见 MessageQuoteLayer）：role 只体现在
-                    // `is-user` / `is-assistant` class 上，靠 class 判太脆，这里显式给一个属性
+                    // `data-role` 显式标出消息角色（`is-user` / `is-assistant` class 判太脆）：
+                    // 消息目录、划选浮层等按它区分「谁的消息」。
                     data-role={message.role}
                     // 有目录时消息的宽度上限，**按面板宽窄分两档**（判据是容器查询，与上面 `pr` 同一口径）：
                     // - **窄面板（≤820px）→ `max-w-full`**：那儿已经由 `--rail-channel` 整段让出了
@@ -954,8 +954,8 @@ export interface ChatComposerProps {
    * 卡片内的操作行只留输入相关控件，状态类信息集中在这一条，窄屏也不会把模型 / 发送挤变形。
    */
   below?: ReactNode
-  /** 暴露 textarea 引用（编辑队列消息写回输入框后聚焦用） */
-  textareaRef?: React.RefObject<HTMLTextAreaElement | null>
+  /** 暴露输入框手柄（划选引用 / 语音插入 / 聚焦；替代原来的 textarea 引用） */
+  composerRef?: React.RefObject<import('@fizz/agent-kit/features/chat/composer-editor').ComposerHandle | null>
   /**
    * 粘贴 / 拖拽进来的文件（截图、图片、从资源管理器拖来的文件）；透传给 `Composer`。
    * 不传 = 本输入框没有附件区（工作台 / ACP 会话），也不接管粘贴与拖放。
@@ -965,6 +965,15 @@ export interface ChatComposerProps {
   slashCommands?: import('@fizz/agent-kit/shared/lib/slash-commands').SlashCommand[]
   /** 命令执行上下文（与 slashCommands 一同传） */
   slashContext?: import('@fizz/agent-kit/shared/lib/slash-commands').SlashCommandContext
+  /**
+   * `@` 点名文件：输入框里敲 `@` 时按文件名搜工作区（不传 = 无此功能）。
+   *
+   * 选中后由输入框自己把 `@词` 原地换成 `@相对路径 `（就是普通正文），调用方不需要
+   * 再收一份状态 —— 发出去的内容与用户看到的一字不差。
+   */
+  onSearchFiles?: (query: string) => Promise<import('@fizz/contracts/agent-api').FsSearchResult>
+  /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
+  onOpenMention?: (path: string) => void
   variant?: ChatComposerVariant
   /** 紧凑输入框（初始高度一行）—— 窄面板里的助手用，见 Composer 的 compact */
   compact?: boolean
@@ -1002,10 +1011,12 @@ export function ChatComposer({
   above,
   cover,
   below,
-  textareaRef,
+  composerRef,
   onAttachFiles,
   slashCommands,
   slashContext,
+  onSearchFiles,
+  onOpenMention,
   variant = 'page',
   compact,
   voiceScope
@@ -1061,10 +1072,12 @@ export function ChatComposer({
             leading={leading}
             trailing={trailing}
             header={header}
-            textareaRef={textareaRef}
+            composerRef={composerRef}
             onAttachFiles={onAttachFiles}
             slashCommands={slashCommands}
             slashContext={slashContext}
+            onSearchFiles={onSearchFiles}
+            onOpenMention={onOpenMention}
             compact={compact}
             voiceScope={voiceScope}
           />

@@ -683,7 +683,7 @@ describe('TurnUsage.tps · 端到端', () => {
 /**
  * 「什么算模型在吐 token」的唯一判据（`isOutputDelta`）。
  *
- * 分母只认它放行的帧：工具自己产出的内容（shell 的实时 stdout）、子任务的事件、
+ * 分母只认它放行的帧：工具自己产出的内容（shell 的实时 stdout）、子智能体的事件、
  * 上游的空占位帧都不许进 —— 否则分母又会被「不是模型生成的东西」污染回去。
  */
 describe('isOutputDelta · 只认模型自己生成的增量', () => {
@@ -704,9 +704,9 @@ describe('isOutputDelta · 只认模型自己生成的增量', () => {
       false
     ],
     ['工具结果', { type: 'tool-result', toolCallId: 't1', toolName: 'echo', output: 'ok' }, false],
-    // 子任务的 token 记在 `TurnUsage.subagents`，分子里没有，分母也不能有
+    // 子智能体的 token 记在 `TurnUsage.subagents`，分子里没有，分母也不能有
     [
-      '子任务事件',
+      '子智能体事件',
       { type: 'subagent-event', toolCallId: 't1', event: { type: 'text-delta', delta: '子' } },
       false
     ],

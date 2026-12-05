@@ -419,7 +419,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         openSettings();
         break;
       case "toggle-sidebar-alt":
-        // 侧边栏唯一快捷键（默认 Ctrl/Cmd+B，可在设置中修改）；手机版侧栏是覆盖抽屉
         setMobileSidebarOpen(!mobileSidebarOpen);
         break;
       case "toggle-terminal":

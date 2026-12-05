@@ -5,7 +5,7 @@
  * 它是「设置」唯一的形态 —— 桌面端原先那个独立 BrowserWindow
  * （`apps/desktop/src/renderer/app/SettingsWindow.tsx`）已经退场，理由见
  * `shared/lib/panel-tabs.ts` 的 `settingsTabKey` 注释：两个渲染进程 = 两份模块级
- * store 单例，设置里改完主窗口不知道（插件图标、系统监控开关、子任务偏好都是这个病）。
+ * store 单例，设置里改完主窗口不知道（插件图标、系统监控开关、子智能体偏好都是这个病）。
  *
  * ## 为什么这里**不**包 AppProvider / TooltipProvider
  *

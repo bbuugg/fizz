@@ -1,5 +1,6 @@
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
+import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { describeError, jsonError } from '@/app/api/_lib/auth'
 
 /**
@@ -46,5 +47,6 @@ export async function DELETE(
     const { status, message } = describeError(err)
     return jsonError(status, `删除失败：${message}`)
   }
+  invalidateWorkspaceFileIndex(id)
   return new Response(null, { status: 204 })
 }

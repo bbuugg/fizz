@@ -36,6 +36,7 @@ import { ConvertAcpDialog } from "@fizz/agent-kit/features/chat/ConvertAcpDialog
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { MessageActionRow } from "@fizz/agent-kit/features/chat/message-parts";
 import { MessageQuoteLayer } from "@fizz/agent-kit/features/chat/quotes";
+import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 import {
   requestOpenWorkspaceFile,
   type WorkspaceFileOpener,
@@ -51,7 +52,7 @@ import { presentedDocsOf } from "@fizz/agent-kit/shared/lib/artifacts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { takePendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
-import { buildQuotedText, type MessageQuote } from "@fizz/agent-kit/shared/lib/quotes";
+import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -215,26 +216,38 @@ function ChatPanelInner({
     clearAttachments,
   } = useAttachmentDraft(app);
   // ---------- 引用（划选消息里的文字）----------
-  /**
-   * 挂在输入框上方的引用片。与附件同款：**不落库**、换会话即清空、发出即清空；
-   * 发送时由 `buildQuotedText` 拼进正文（不是独立字段，见 lib/quotes.ts 头注释）。
-   */
-  const [quotes, setQuotes] = useState<MessageQuote[]>([]);
-
-  // 换会话清空：引用是「本会话没发出的草稿」，带到别的会话发出去只会发错地方
-  //（附件的同一份清理在 `useAttachmentDraft` 里，同样跟着会话走）
-  const draftConversationId = app.activeConversationId;
-  useEffect(() => {
-    setQuotes([]);
-  }, [draftConversationId]);
-
-  // acp 会话的消息在 agent 侧：编辑 / 删除这类「本地历史」操作没有对象，只给「复制」
   const activeIsAcp = activeConversationIsAcp(app);
   // 引用浮层的栏根节点：分屏下两栏各挂一套浮层，必须按它区分「选区落在谁家」
   const panelRootRef = useRef<HTMLDivElement>(null);
 
-  // 队列「编辑」把消息写回输入框后，聚焦到 textarea 让用户接着改
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // 队列「编辑」把消息写回输入框后，聚焦到输入框让用户接着改
+  const composerRef = useRef<ComposerHandle | null>(null);
+
+  /**
+   * 划选消息 → 点「引用」：把那一段**插到光标处**（编辑器里的引用块）。
+   *
+   * 插入位置只有编辑器知道（正文里有点名节点，字符串下标对不上文档位置），所以这件事
+   * 交给输入框自己的手柄，这里只说「引用这段」。
+   */
+  const insertQuote = (text: string): void => {
+    composerRef.current?.insertQuote(text);
+  };
+
+  // ---------- `@` 点名文件 ----------
+  /**
+   * 输入框里敲 `@` 搜工作区文件 → 选中后**原地写进正文**（`@相对路径`，与别的字同一行）。
+   *
+   * 这里只提供两个稳定回调，不持有任何点名状态：正文本身就是真源，发送 / 队列 / 插话 /
+   * 编辑重发全都原样带着它。
+   *
+   * 工作区按**这条会话自己的** `workspaceId` 取（`fileWorkspaceId`，分屏下两栏可能是两个
+   * 项目）：搜得对项目，消息里点 chip 也落进这个标签的文件面板。
+   */
+  const fileMentions = useFileMentions({
+    app,
+    workspaceId: fileWorkspaceId,
+    panelKey,
+  });
 
   /**
    * 助手调 `create_conversation` 建好会话后带来的提示词 → 灌进这个会话的输入框。
@@ -255,7 +268,7 @@ function ChatPanelInner({
     if (!prompt) return;
     requestAnimationFrame(() => {
       textInput.setInput(prompt);
-      textareaRef.current?.focus();
+      composerRef.current?.focus();
     });
     // 依赖里的 `textInput` 是整个对象：Provider 拿输入框**字符串**当 useMemo 依赖
     // （prompt-input.tsx），所以每敲一个字它就换一个新引用，本 effect 会跟着重跑 ——
@@ -294,14 +307,14 @@ function ChatPanelInner({
     setEditing(null);
     textInput.clear();
     clearAttachments();
-    textareaRef.current?.focus();
+    composerRef.current?.focus();
   };
 
   /** 退出插话编辑态：同上 —— 草稿就是这条插话灌进来的，清掉 */
   const cancelEditSteer = (): void => {
     setEditingSteer(null);
     textInput.clear();
-    textareaRef.current?.focus();
+    composerRef.current?.focus();
   };
 
   /**
@@ -323,7 +336,7 @@ function ChatPanelInner({
     void app.removeSteer(item.id);
     textInput.setInput(t);
     restoreAttachments(fileRefsOfParts(item.parts), `steer-${item.id}`);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => composerRef.current?.focus());
   };
 
   /**
@@ -331,17 +344,16 @@ function ChatPanelInner({
    *
    * 只在「这一轮确实要发」时才调（作为 store 的 `onStarted` 回调），**不在提交那一刻**：
    * 提交时就清等于赌这一轮一定发得出去 —— 被本地守卫拦下（没选模型 / 配置被删 / 连不上
-   * 服务端）时，用户会发现自己不光消息没发出去，连刚拖进来的附件和挂的引用也没了。
+   * 服务端）时，用户会发现自己不光消息没发出去，连刚拖进来的附件也没了。
    */
   const clearDraftArea = (): void => {
     clearAttachments();
-    setQuotes([]);
   };
 
   /** 输入区接线：发送走重发分支（有编辑起点）/ 插话分支（在编辑插话）还是普通发送 */
   const composer = useMainComposerProps(app, {
     panelKey,
-    textareaRef,
+    composerRef,
     editing,
     onCancelEdit: cancelEdit,
     editingSteer,
@@ -353,18 +365,18 @@ function ChatPanelInner({
     onRemoveAttachment: removeAttachment,
     onCancelUpload: cancelUpload,
     onRestoreQueueFiles: (files, seed) => restoreAttachments(files, seed),
-    quotes,
-    onRemoveQuote: (id) => setQuotes((prev) => prev.filter((q) => q.id !== id)),
+    // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文，调用方不再持有状态）
+    onSearchFiles: fileMentions.search,
+    onOpenMention: fileMentions.open,
     onSubmit: (text, onStarted) => {
       const target = editing;
       const steerTarget = editingSteer;
       const files = collectSendFiles();
       // 任一附件还在上传 → 不发（sendDisabled 已拦住按钮与 Enter，这里是兜底）
       if (hasUploadingAttachment) return false;
-      // 引用拼进正文（markdown 引用块）：三条出口（普通发送 / 编辑重发 / 编辑插话）
-      // 共用这一份拼装 —— 队列、插话因此天然带上引用（都是同一个 text）。
-      // 拼一次、后面都递 `body`，别在各分支里各拼一遍（早晚漏一处）。
-      const body = buildQuotedText(quotes, text);
+      // 引用 / `@` 点名都**已经是正文里的一段文字**（见 lib/quotes.ts / lib/file-mentions.ts），
+      // 这里直接把 `text` 发出去，不用再拼一遍 —— 用户看到的就是发出去的。
+      const body = text;
       // 先摘掉编辑态再发：发出去的就是「编辑后的新消息」，输入框里不该还挂着编辑条。
       // 被拦下时再放回去（见下面两处的 `started`）—— 那两条消息**没被删**，用户还停
       // 在「编辑它」的语境里，编辑条与高亮就该原样在。
@@ -422,7 +434,7 @@ function ChatPanelInner({
     onEnqueue: (text, onStarted) => {
       const files = collectSendFiles();
       if (hasUploadingAttachment) return;
-      app.enqueueMessage(buildQuotedText(quotes, text), files);
+      app.enqueueMessage(text, files);
       onStarted();
       clearDraftArea();
     },
@@ -707,7 +719,7 @@ function ChatPanelInner({
                     text: t,
                     conversationId: app.activeConversationId,
                   });
-                  requestAnimationFrame(() => textareaRef.current?.focus());
+                  requestAnimationFrame(() => composerRef.current?.focus());
                 }}
                 onDelete={(mode) => {
                   void (mode === "single"
@@ -735,7 +747,7 @@ function ChatPanelInner({
           `scopeRef` 让它只认**本栏**消息（分屏时两栏都监听同一个全局选区） */}
       <MessageQuoteLayer
         scopeRef={panelRootRef}
-        onQuote={(q) => setQuotes((prev) => [...prev, q])}
+        onQuote={insertQuote}
       />
       <ForkDialog
         app={app}
