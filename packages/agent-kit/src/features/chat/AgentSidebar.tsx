@@ -959,31 +959,33 @@ export function AgentSidebar({
       >
         {/* 行首图标槽（类型 + 运行态），见 `ConversationRowIcon`：
           会话分普通对话 / 外部 ACP 两种，在跑 / 等确认 / 等回答时临时盖掉类型图标。 */}
-        <ConversationRowIcon
-          backend={conversation.backend}
-          remote={remoteWorkspaceIds.has(workspaceId)}
-          acpCommand={acpAgent?.command}
-          acpPreset={acpAgent?.preset}
-          waiting={waiting}
-          running={running}
-          loading={reloading || forking}
-          loadingLabel={
-            forking ? t("正在分叉 ACP 会话…")
-              : reloadLabel
-          }
-        />
-        {/*
-          定时任务跑出来的会话：**还没被点开过**就点一颗红点。
-          只有这一种会话会有它（见 `AgentConversation.unseen`）—— 它是自己到点冒出来的，
-          没有这个标记就只能自己一条条翻。点开即清（`openConversation`）。
-        */}
-        {conversation.unseen && (
-          <span
-            aria-label={t("未查看")}
-            title={t("定时任务起的会话，还没点开过")}
-            className="size-1.5 shrink-0 rounded-full bg-destructive"
+        <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+          <ConversationRowIcon
+            backend={conversation.backend}
+            remote={remoteWorkspaceIds.has(workspaceId)}
+            acpCommand={acpAgent?.command}
+            acpPreset={acpAgent?.preset}
+            waiting={waiting}
+            running={running}
+            loading={reloading || forking}
+            loadingLabel={
+              forking ? t("正在分叉 ACP 会话…")
+                : reloadLabel
+            }
           />
-        )}
+          {/*
+            定时任务跑出来的会话：**还没被点开过**就在图标右上角叠红点。
+            绝对定位使它不参与行内排版，不再挤占标题宽度；点开即清（`openConversation`）。
+          */}
+          {conversation.unseen && (
+            <span
+              role="img"
+              aria-label={t("未查看")}
+              title={t("定时任务起的会话，还没点开过")}
+              className="absolute -right-0.5 -top-0.5 z-10 size-1.5 rounded-full bg-destructive"
+            />
+          )}
+        </span>
         {renaming ? (
           <Input
             autoFocus
@@ -1420,45 +1422,55 @@ export function AgentSidebar({
           {/* 行首图标：本项目（含 worktree 子项目）里有会话在跑就换成转圈、卡在等确认 / 等回答时
               换成盾牌问号 —— 都与会话行同一套；都停下来才回到类型图标（worktree 子项目用分支图标，
               普通项目用目录图标）。 */}
-          {wsActivity.waiting ? (
-            <ShieldQuestion
-              className="size-4 shrink-0 text-amber-500"
-              aria-label={
-                wsActivity.waiting.kind === "confirm" ? t("等待确认") : t("等待回答")
-              }
-            />
-          ) : wsActivity.running ? (
-            // 与会话行同一套打字气泡（项目级聚合态也是「有人在跑」）
-            <TypingBubble />
-          ) : wsMissing ? (
-            // 目录不在了：**保留图标形状**（还看得出是不是 worktree / 远端），把颜色换成 error。
-            // 排在「等确认 / 运行中」之后 —— 那两个是瞬时活动态，比「目录没了」更该抢眼。
-            workspace.remote ? (
-              <Cloud className="size-4 shrink-0 text-destructive" aria-label={t("远端目录不可用")} />
+          <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+            {wsActivity.waiting ? (
+              <ShieldQuestion
+                className="size-4 shrink-0 text-amber-500"
+                aria-label={
+                  wsActivity.waiting.kind === "confirm" ? t("等待确认") : t("等待回答")
+                }
+              />
+            ) : wsActivity.running ? (
+              // 与会话行同一套打字气泡（项目级聚合态也是「有人在跑」）
+              <TypingBubble />
+            ) : wsMissing ? (
+              // 目录不在了：**保留图标形状**（还看得出是不是 worktree / 远端），把颜色换成 error。
+              // 排在「等确认 / 运行中」之后 —— 那两个是瞬时活动态，比「目录没了」更该抢眼。
+              workspace.remote ? (
+                <Cloud className="size-4 shrink-0 text-destructive" aria-label={t("远端目录不可用")} />
+              ) : workspace.isWorktree ? (
+                <GitBranch className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
+              ) : (
+                <Folder className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
+              )
+            ) : workspace.remote ? (
+              <Cloud
+                className={cn("size-4 shrink-0", isActive ? "text-primary" : "text-muted-foreground")}
+              />
             ) : workspace.isWorktree ? (
-              <GitBranch className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
+              <GitBranch
+                className={cn(
+                  "size-4 shrink-0",
+                  isActive ? "text-primary" : "text-muted-foreground",
+                )}
+              />
             ) : (
-              <Folder className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
-            )
-          ) : workspace.remote ? (
-            <Cloud
-              className={cn("size-4 shrink-0", isActive ? "text-primary" : "text-muted-foreground")}
-            />
-          ) : workspace.isWorktree ? (
-            <GitBranch
-              className={cn(
-                "size-4 shrink-0",
-                isActive ? "text-primary" : "text-muted-foreground",
-              )}
-            />
-          ) : (
-            <Folder
-              className={cn(
-                "size-4 shrink-0",
-                isActive ? "text-primary" : "text-muted-foreground",
-              )}
-            />
-          )}
+              <Folder
+                className={cn(
+                  "size-4 shrink-0",
+                  isActive ? "text-primary" : "text-muted-foreground",
+                )}
+              />
+            )}
+            {unseenWorkspaceIds.has(workspace.id) && (
+              <span
+                role="img"
+                aria-label={t("有未查看的任务会话")}
+                title={t("这个项目里有定时任务起的会话还没点开")}
+                className="absolute -right-0.5 -top-0.5 z-10 size-1.5 rounded-full bg-destructive"
+              />
+            )}
+          </span>
 
           {/*
             名称与展开箭头包在同一个 flex 容器里，让「箭头跟着名称长度走」这条规则仍然成立，
@@ -1495,18 +1507,6 @@ export function AgentSidebar({
               <span data-name-text className="min-w-0 truncate">
                 {workspace.name}
               </span>
-            )}
-            {/*
-              项目里有一条定时任务起的会话还没点开 → 名字后面点一颗红点。
-              项目常常是**收起来**的（会话行根本不渲染），不挂在名字上就等于这轮白冒出来。
-              只表达「有未查看」，不带数字（见 `AgentConversation.unseen`）。
-            */}
-            {unseenWorkspaceIds.has(workspace.id) && (
-              <span
-                aria-label={t("有未查看的任务会话")}
-                title={t("这个项目里有定时任务起的会话还没点开")}
-                className="size-1.5 shrink-0 rounded-full bg-destructive"
-              />
             )}
             {/* 容器型项目的容器状态点：绿=运行中 / 黄=启动中 / 黄=停止中 / 红=出错 / 灰=已停止。
                 非容器项目、没有 docker（快照 `available === false`）或快照还没到时
