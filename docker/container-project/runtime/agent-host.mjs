@@ -34,7 +34,8 @@ import {
   resolveContextWindow,
   defaultContextWindowFromEnv,
   CONTAINER_AGENT_TOOL_KEYS,
-  conversationHistoryPlugin
+  conversationHistoryPlugin,
+  todowritePlugin
 } from './runtime.mjs'
 
 /** 容器内监听端口（宿主侧由 `docker run -p 127.0.0.1:<分配>:8080` 映射过来） */
@@ -193,8 +194,9 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     instructions: String(body.systemPrompt ?? ''),
     plugins: [
       { plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) },
-      // 容器里没有插件加载器：历史回溯用同一份内置插件源码（见 runtime/entry.ts 的说明）
-      { plugin: conversationHistoryPlugin }
+      // 容器里没有插件加载器：这两个内置插件用同一份源码内联（见 runtime/entry.ts）
+      { plugin: conversationHistoryPlugin },
+      { plugin: todowritePlugin }
     ],
     ...(body.subagents?.ids?.length
       ? {

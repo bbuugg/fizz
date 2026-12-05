@@ -26,7 +26,6 @@ import { stepCountIs, streamText, type ToolSet } from 'ai'
 import { z } from 'zod'
 import {
   buildAgentTools,
-  buildTodoWriteTool,
   buildWebFetchTool,
   createLocalBackend,
   type AgentToolOptions
@@ -684,6 +683,13 @@ export interface BuildDelegationToolsOptions {
   /** 父轮可用的技能：传了才挂 `skill` 工具（否则模型拿着一份空清单乱试） */
   skills?: AgentToolOptions['skills']
   /**
+   * 父轮的待办清单工具（`plugins/todowrite` 注册的那一个）。
+   *
+   * 子 run 不经过插件管线，所以只认**父轮传下来的同一份对象**；父轮没有（插件被停用 /
+   * 自定义装配没挂）就不给子智能体 —— 白名单里写了 `todowrite` 也只是静默少一个工具。
+   */
+  todowrite?: unknown
+  /**
    * 子智能体专用模型（设置页选的完整配置）。不传 = 沿用父模型；某个子智能体规格里的
    * `preferredModelId` 仍优先（它要求模型在父配置的 models 清单里）。
    */
@@ -779,8 +785,9 @@ export function buildDelegationTools(
       ...(opts.backend ? { backend: opts.backend } : {})
     }),
     ...buildWebFetchTool(opts.workspacePath ?? '', {}, opts.backend),
-    // 父轮由 runAgent 的插件挂 todowrite；子 run 是独立 streamText，这里显式补上
-    todowrite: buildTodoWriteTool()
+    // 父轮的 `todowrite` 由插件提供（`plugins/todowrite`）；子 run 是独立 streamText、
+    // 不经过插件，所以用父轮**同一个工具对象**，免得容器 / 宿主各维护一份定义。
+    ...(opts.todowrite ? { todowrite: opts.todowrite } : {})
   }
 
   /**

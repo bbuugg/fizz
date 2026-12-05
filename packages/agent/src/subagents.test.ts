@@ -54,7 +54,6 @@ vi.mock('@fizz/tools', () => ({
     shell: {}
   }),
   buildWebFetchTool: () => ({ web_fetch: {} }),
-  buildTodoWriteTool: () => ({ todowrite: {} }),
   filterToolSet: (_all: Record<string, unknown>, names: readonly string[]) =>
     Object.fromEntries(names.map((name) => [name, {}])),
   createLocalBackend: () => {
@@ -207,6 +206,8 @@ function build(
     ...(extra.perIdModels ? { perIdModels: extra.perIdModels } : {}),
     ...(extra.images ? { images: extra.images } : {}),
     ...(extra.backend ? { backend: extra.backend } : {}),
+    // 待办清单由父轮的插件提供；子 run 只拿父轮传下来的同一个对象
+    todowrite: { execute: vi.fn() },
     emit: (event) => events.push(event),
     ...(extra.parent ? { signal: extra.parent.signal } : {}),
     commandStops,

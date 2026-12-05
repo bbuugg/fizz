@@ -662,8 +662,8 @@ export interface ContainerImagesSnapshot {
  * 以及 `project-tools.ts` 的全部工具（它们的作业面在宿主、不在容器里）。
  *
  * ⚠️ **不要加 `todowrite`**：这张表是给容器入口 `filterToolSet(buildAgentTools(...))` 用的，
- * 而 `todowrite` 由引擎在 `runAgent` 里作为独立插件挂载（见 `agent.ts` 的
- * `opencode-todowrite`），并不在 `buildAgentTools` 的产物里。名字写进来会让
+ * 而 `todowrite` 由插件（`plugins/todowrite`）单独挂载，并不在 `buildAgentTools` 的产物里
+ * （容器入口 `agent-host.mjs` 显式挂同一份插件）。名字写进来会让
  * `filterToolSet` 在每一轮起跑前抛「includeTools 里有不存在的工具：todowrite」。
  */
 export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [

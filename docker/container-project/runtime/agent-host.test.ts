@@ -23,7 +23,8 @@ const mocks = vi.hoisted(() => ({
   buildAskFollowupTool: vi.fn(),
   filterToolSet: vi.fn(),
   rawToolsPlugin: vi.fn(),
-  conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() }
+  conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() },
+  todowritePlugin: { name: 'todowrite', apply: vi.fn() }
 }))
 
 vi.mock('node:http', () => ({
@@ -85,8 +86,8 @@ beforeEach(async () => {
 
 describe('容器 Agent 装配', () => {
   /**
-   * 这条防的是「容器里每一轮都起不来」的回归：`todowrite` 由引擎（`runAgent` 的
-   * `opencode-todowrite` 插件）单独挂载，不在 `buildAgentTools` 的产物里；把它写进
+   * 这条防的是「容器里每一轮都起不来」的回归：`todowrite` 由插件（`plugins/todowrite`，
+   * 容器入口显式挂载）提供，不在 `buildAgentTools` 的产物里；把它写进
    * `CONTAINER_AGENT_TOOL_KEYS` 会让 `filterToolSet` 在起跑那一刻抛
    * 「includeTools 里有不存在的工具：todowrite」。
    */
@@ -108,8 +109,9 @@ describe('容器 Agent 装配', () => {
     expect(assembly.instructions).toBe(body.systemPrompt)
     expect(assembly.plugins).toEqual([
       { plugin: mocks.rawToolsPlugin.mock.results[0]!.value },
-      // 容器没有插件加载器：历史回溯插件必须显式挂进来（否则压缩后的原文找不回来）
-      { plugin: mocks.conversationHistoryPlugin }
+      // 容器没有插件加载器：这两个内置插件必须显式挂进来
+      { plugin: mocks.conversationHistoryPlugin },
+      { plugin: mocks.todowritePlugin }
     ])
     const [name, tools, registration] = mocks.rawToolsPlugin.mock.calls[0]!
     expect(name).toBe('container:tools')
