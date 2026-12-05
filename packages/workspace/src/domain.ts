@@ -106,7 +106,7 @@ import { acpAgentKey } from '@fizz/contracts/agent-api'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
 
 /**
- * 归一化模型清单：每个条目只保留 `{ id, contextWindow?, settings? }`。
+ * 归一化模型清单：每个条目只保留 `{ id, name?, contextWindow?, settings? }`。
  *
  * 丢空 id / 重复 id（保留首次出现）、非正窗口、坏字段 —— 手改坏了一个值不该让整份
  * 配置存不下去 / 读不出来。旧格式（`models: string[]` + 两张 map）**不再兼容**。
@@ -122,6 +122,8 @@ export function normalizeModelEntries(raw: unknown): AiModelEntry[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const entry: AiModelEntry = { id }
+    const name = typeof value.name === 'string' ? value.name.trim() : ''
+    if (name) entry.name = name
     const window = value.contextWindow
     if (typeof window === 'number' && Number.isFinite(window) && window > 0) {
       entry.contextWindow = Math.floor(window)
@@ -152,6 +154,12 @@ function normalizeModelSettings(raw: unknown): AiModelSettings | undefined {
     entry.apiStyle = value.apiStyle
   }
   return Object.keys(entry).length ? entry : undefined
+}
+
+function normalizePositiveWindow(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  const normalized = Math.floor(value)
+  return normalized > 0 ? normalized : undefined
 }
 
 /** 客户端可见的模型视图：抹掉明文密钥 */
@@ -1148,6 +1156,10 @@ export class AgentDomain {
       input.reasoningEffort !== undefined
         ? normalizeReasoningEffort(input.reasoningEffort)
         : prev?.reasoningEffort
+    const nextContextWindow =
+      input.contextWindow !== undefined
+        ? normalizePositiveWindow(input.contextWindow) ?? prev?.contextWindow
+        : prev?.contextWindow
     const conversation: AgentConversation = {
       id: input.id ?? prev?.id ?? newId(),
       workspaceId: input.workspaceId,
@@ -1157,6 +1169,7 @@ export class AgentDomain {
       backend: input.backend ?? prev?.backend,
       configId: input.configId ?? prev?.configId,
       modelId: input.modelId ?? prev?.modelId,
+      ...(nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
       ...(nextReasoningEffort ? { reasoningEffort: nextReasoningEffort } : {}),
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
@@ -1354,6 +1367,7 @@ export class AgentDomain {
       backend?: AgentConversation['backend'] | null
       configId?: string | null
       modelId?: string | null
+      contextWindow?: number | null
       reasoningEffort?: AgentConversation['reasoningEffort'] | null
       mcpServerIds?: string[] | null
       acpPermissionMode?: AcpPermissionMode | null
@@ -1382,11 +1396,18 @@ export class AgentDomain {
               (target.mcpServerIds ?? []).filter((x) => x && knownMcpIds.has(x))
             )
           ]
+    const nextContextWindow =
+      target.contextWindow === undefined
+        ? existing.contextWindow
+        : target.contextWindow === null
+          ? undefined
+          : normalizePositiveWindow(target.contextWindow)
     const next: AgentConversation = {
       ...existing,
       backend: target.backend === undefined ? existing.backend : (target.backend ?? undefined),
       configId: target.configId === undefined ? existing.configId : (target.configId ?? undefined),
       modelId: target.modelId === undefined ? existing.modelId : (target.modelId ?? undefined),
+      contextWindow: nextContextWindow,
       // 思考强度：`undefined` = 不动；`null` = 清除（跟随模型默认）。非法值一律当清除。
       ...(target.reasoningEffort !== undefined
         ? { reasoningEffort: normalizeReasoningEffort(target.reasoningEffort) }

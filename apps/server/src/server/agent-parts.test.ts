@@ -17,6 +17,24 @@ const imageEvent = {
 }
 
 describe('foldEventIntoParts：agent 回传图片', () => {
+  it('persists adapter identity and ACP tool metadata across incremental updates', () => {
+    const parts: AgentMessagePart[] = []
+    foldEventIntoParts(parts, {
+      type: 'tool-call', toolCallId: 'acp-call', toolName: 'Edit', input: { file_path: 'a.ts' },
+      toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'claude_code', acpKind: 'edit', title: 'a.ts'
+    })
+    foldEventIntoParts(parts, {
+      type: 'tool-call', toolCallId: 'acp-call', toolName: 'Edit', input: { new_string: 'next' },
+      acpContent: [{ type: 'diff', path: 'a.ts', oldText: 'old', newText: 'next' }]
+    })
+    expect(parts[0]).toMatchObject({
+      type: 'tool-call', toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'claude_code',
+      acpKind: 'edit', title: 'a.ts',
+      input: { file_path: 'a.ts', new_string: 'next' },
+      acpContent: [{ type: 'diff', path: 'a.ts', oldText: 'old', newText: 'next' }]
+    })
+  })
+
   it.each([false, true])('重试 resume=%s 不丢失已经成功的压缩锚点', (resume) => {
     const summary: AgentMessagePart = {
       type: 'compaction-summary', text: '完整摘要', after: 10, retainedFrom: 'u2'

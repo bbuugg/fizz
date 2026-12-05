@@ -17,9 +17,9 @@
  * - **磁盘**：Node 18.15+ 的 `fs.statfs`（Linux 读 `/`，Windows 枚举盘符），仅在 `detail`
  *   时采，便宜且无子进程。
  * - **fizz 自身进程**：`process.memoryUsage()`，白送。
- * - **砍掉**：网络速率（Node 没有跨平台的字节计数 API、Linux 之外的实现都要子进程）、
- *   Top 进程（要 `ps`，明确不要）、CPU 温度（要 `systeminformation` / 特权）、swap
- *   （Node 不暴露，Windows 只能起子进程）。这些字段已从 `SystemSnapshot` 契约里删除。
+ * - **网速**：Linux 从 `/proc/net/dev` 读取非回环接口累计字节，常驻采样间隔内计算速率；
+ *   Windows / macOS 或读不到计数时为 null，前端隐藏该指标。
+ * - **不采集**：Top 进程（单独按需由任务管理器采集）、CPU 温度、swap。
  *
  * ## 为什么是「采样器 + 快照」而不是「每次请求现采」
  *
@@ -43,7 +43,7 @@ import {
   release as osRelease,
   totalmem
 } from 'node:os'
-import { statfs } from 'node:fs/promises'
+import { readFile, statfs } from 'node:fs/promises'
 import type {
   SystemDiskUsage,
   SystemMetrics,
@@ -52,6 +52,8 @@ import type {
   SystemSample,
   SystemSnapshot
 } from '@fizz/contracts/agent-api'
+import type { SystemTaskNet } from '@fizz/contracts/agent-api'
+import { parseLinuxNetworkCounters } from './system-monitor-net'
 // 采样器的启停跟随持久化偏好（见下方 startSystemMonitor / syncSystemMonitorEnabled）
 import { domain } from '../state'
 
@@ -81,6 +83,7 @@ interface LiveValues {
   memUsed: number
   memAvailable: number
   memUsedPercent: number
+  net: SystemTaskNet | null
 }
 
 /** 静态信息（启动采一次，之后不变） */
@@ -102,6 +105,8 @@ interface MonitorState {
   history: SystemSample[]
   /** 上一帧的每核累计时间；null = 还没采过（第一帧占用记 0，没有基准） */
   cpuPrev: CoreTimes[] | null
+  /** 上一帧网络累计计数（Linux）；速率按采样间隔计算 */
+  netPrev: { rx: number; tx: number; at: number } | null
 }
 
 const GLOBAL_KEY = '__FIZZ_SYSTEM_MONITOR__'
@@ -114,7 +119,8 @@ function zeroLive(): LiveValues {
     memTotal: 0,
     memUsed: 0,
     memAvailable: 0,
-    memUsedPercent: 0
+    memUsedPercent: 0,
+    net: null
   }
 }
 
@@ -129,7 +135,8 @@ function getState(): MonitorState {
       staticInfo: null,
       live: zeroLive(),
       history: [],
-      cpuPrev: null
+      cpuPrev: null,
+      netPrev: null
     }
     g[GLOBAL_KEY] = s
   }
@@ -200,8 +207,9 @@ export function startSystemMonitor(): void {
   if (!domain.getSystemMonitorSettings().enabled) return
   s.started = true
   collectStatic(s)
-  tick(s)
-  schedule(s)
+  void tick(s).finally(() => {
+    if (s.started) schedule(s)
+  })
 }
 
 /** 停止采样（幂等）：清掉定时器，后续不再采。由 `shutdown.ts` 收尾时调 */
@@ -228,10 +236,11 @@ export function syncSystemMonitorEnabled(): void {
 /** 递归 setTimeout：等上一帧真的采完才排下一帧 —— 避免某帧变慢时并发 */
 function schedule(s: MonitorState): void {
   const timer = setTimeout(() => {
-    tick(s)
-    // 采这段时间里被 stop 了就不再续排
-    if (s.started) schedule(s)
-    else s.timer = null
+    void tick(s).finally(() => {
+      // 等采样完成再排下一轮，避免慢帧重叠；这段时间被 stop 了就不再续排。
+      if (s.started) schedule(s)
+      else s.timer = null
+    })
   }, s.intervalMs)
   // 别让这个定时器把进程钉住（CLI / 测试里跑完就该能退出）
   timer.unref?.()
@@ -260,7 +269,7 @@ function collectStatic(s: MonitorState): void {
 }
 
 /** 采一帧：CPU 占用（两次采样 delta）+ 内存，写进 live 并推一条历史点 */
-function tick(s: MonitorState): void {
+async function tick(s: MonitorState): Promise<void> {
   const now = Date.now()
   try {
     const { times } = readCoreTimes()
@@ -295,6 +304,22 @@ function tick(s: MonitorState): void {
       memUsed,
       memAvailable,
       memUsedPercent: memTotal ? (memUsed / memTotal) * 100 : 0
+    }
+
+    const net = await readNetworkCounters()
+    if (net) {
+      const previous = s.netPrev
+      const seconds = previous ? Math.max(0.001, (now - previous.at) / 1000) : 0
+      s.live.net = {
+        rxPerSec: previous ? Math.round(Math.max(0, net.rx - previous.rx) / seconds) : 0,
+        txPerSec: previous ? Math.round(Math.max(0, net.tx - previous.tx) / seconds) : 0,
+        rxTotal: net.rx,
+        txTotal: net.tx
+      }
+      s.netPrev = { ...net, at: now }
+    } else {
+      s.live.net = null
+      s.netPrev = null
     }
 
     s.history.push({ at: now, cpuLoad: s.live.cpuLoad, memUsedPercent: s.live.memUsedPercent })
@@ -345,8 +370,19 @@ function buildSnapshot(s: MonitorState): SystemSnapshot {
     memAvailable: live.memAvailable,
     memUsedPercent: live.memUsedPercent,
     disks: [],
+    net: live.net ? { ...live.net } : null,
     os: staticInfo.os,
     process: nodeProcessInfo()
+  }
+}
+
+/** 读取 Linux 网卡累计字节；不可用时返回 null，让 UI 隐藏网速。 */
+async function readNetworkCounters(): Promise<{ rx: number; tx: number } | null> {
+  if (process.platform !== 'linux') return null
+  try {
+    return parseLinuxNetworkCounters(await readFile('/proc/net/dev', 'utf8'))
+  } catch {
+    return null
   }
 }
 

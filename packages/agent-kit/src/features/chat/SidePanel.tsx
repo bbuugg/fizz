@@ -49,7 +49,14 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useDrag, useDrop } from 'react-dnd'
-import { X } from 'lucide-react'
+import { RefreshCw, X } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@fizz/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { ResizeHandle } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
@@ -62,6 +69,8 @@ import {
 } from '@fizz/agent-kit/shared/lib/dnd-context'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { sideTabCloseKeys, type SideTabCloseAction } from '@fizz/agent-kit/features/chat/side-panel-actions'
 
 export interface SidePanelTab {
   /** 唯一 key，同时作为「活动标签」的标识 */
@@ -74,7 +83,12 @@ export interface SidePanelTab {
   /** 标签内容（常挂载；自己能撑满高度即可） */
   content: ReactNode
   /** 关闭该标签；不传则不显示关闭按钮 */
-  onClose?: () => void
+  onClose?: () => void | Promise<void>
+  /** 刷新该标签内容（调用方负责守卫与具体刷新语义） */
+  onReload?: () => void | Promise<void>
+  /** 内容刷新代号；remount 模式用于重建标签内容，signal 模式交给内容组件自行刷新 */
+  reloadNonce?: number
+  reloadMode?: 'remount' | 'signal'
   /** 未保存标记（图标左上角黄点，不占位） */
   dirty?: boolean
 }
@@ -90,20 +104,24 @@ type SideTabDropSide = 'before' | 'after'
  * 就是插到那颗的前 / 后 —— 侧栏没有「分组」，所以主区域那套 before/inside/after 三档在这里
  * 收成两档。
  *
- * ⚠️ 触摸端拖不动（HTML5 后端的限制，与主区域标签条同一取舍：那边靠右键菜单里的「移动 /
- * 分离」兜底）。侧栏标签没有右键菜单，手机上想换顺序暂时只能关掉重开。
+ * ⚠️ 触摸端拖不动（HTML5 后端的限制，与主区域标签条同一取舍）。右键菜单可关闭 / 刷新，
+ * 但不提供移动顺序；手机上想换顺序暂时只能关掉重开。
  */
 function SideTabItem({
   tab,
   active,
   onActivate,
   onReorder,
+  tabKeys,
+  onCloseKeys,
   onElement
 }: {
   tab: SidePanelTab
   active: boolean
   onActivate: () => void
   onReorder: (fromKey: string, targetKey: string, at: SideTabDropSide) => void
+  tabKeys: string[]
+  onCloseKeys: (keys: string[]) => void
   /** 把节点交回父层：标签条的「把激活标签滚进视口」要用 */
   onElement: (el: HTMLDivElement | null) => void
 }) {
@@ -160,33 +178,72 @@ function SideTabItem({
     elRef.current = node
     onElement(node)
   })
+  const tr = useT()
+  const close = (action: SideTabCloseAction): void => {
+    onCloseKeys(sideTabCloseKeys(tabKeys, tab.key, action))
+  }
 
   return (
-    <PanelTab
-      ref={setRef}
-      active={active}
-      label={tab.label}
-      title={tab.title}
-      icon={tab.icon}
-      onActivate={onActivate}
-      onClose={tab.onClose}
-      dirty={tab.dirty}
-      className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40')}
-    >
-      {/*
-        落点提示：插到左 / 右的一条 2px 主色竖线，画在标签**外侧**的间隙里（`-left-1` /
-        `-right-1`）—— 画在内侧会压住图标或关闭 ×，而且贴着圆角看着像标签自己长了条边。
-      */}
-      {side && (
-        <span
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
-            side === 'before' ? '-left-1' : '-right-1'
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <PanelTab
+          ref={setRef}
+          active={active}
+          label={tab.label}
+          title={tab.title}
+          icon={tab.icon}
+          onActivate={onActivate}
+          onClose={tab.onClose}
+          dirty={tab.dirty}
+          className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40')}
+        >
+          {/*
+            落点提示：插到左 / 右的一条 2px 主色竖线，画在标签**外侧**的间隙里（`-left-1` /
+            `-right-1`）—— 画在内侧会压住图标或关闭 ×，而且贴着圆角看着像标签自己长了条边。
+          */}
+          {side && (
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
+                side === 'before' ? '-left-1' : '-right-1'
+              )}
+            />
           )}
-        />
-      )}
-    </PanelTab>
+        </PanelTab>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-48">
+        <ContextMenuItem onSelect={() => void tab.onReload?.()}>
+          <RefreshCw className="size-4" />
+          {tr('刷新')}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => close('current')}>
+          <X className="size-4" />
+          {tr('关闭')}
+        </ContextMenuItem>
+        {tabKeys.length > 1 && (
+          <ContextMenuItem onSelect={() => close('others')}>
+            {tr('关闭其他标签')}
+          </ContextMenuItem>
+        )}
+        {tabKeys.indexOf(tab.key) > 0 && (
+          <ContextMenuItem onSelect={() => close('left')}>
+            {tr('关闭左侧标签')}
+          </ContextMenuItem>
+        )}
+        {tabKeys.indexOf(tab.key) < tabKeys.length - 1 && (
+          <ContextMenuItem onSelect={() => close('right')}>
+            {tr('关闭右侧标签')}
+          </ContextMenuItem>
+        )}
+        {tabKeys.length > 1 && (
+          <ContextMenuItem onSelect={() => close('all')}>
+            {tr('关闭全部标签')}
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
@@ -230,6 +287,7 @@ export function useContainerWidth(): [React.RefCallback<HTMLDivElement>, number]
 export function SidePanel({
   open,
   tabs,
+  onCloseKeys,
   activeKey,
   onSelect,
   onCollapse,
@@ -242,6 +300,8 @@ export function SidePanel({
   /** 是否展开：收起只把宽度裁到 0，标签一个不关、内容全部保留 */
   open: boolean
   tabs: SidePanelTab[]
+  /** 批量关闭入口；调用方按标签逐个执行关闭守卫 */
+  onCloseKeys: (keys: string[]) => void
   /** 活动标签 key（展开时才有意义） */
   activeKey: string | null
   onSelect: (key: string) => void
@@ -278,6 +338,7 @@ export function SidePanel({
   className?: string
 }) {
   const isMobile = useIsMobile()
+  const tr = useT()
   /**
    * 用户为**这个 scope** 拖过的宽度；`null` = 没拖过（展开时按容器一半给）。
    *
@@ -337,6 +398,7 @@ export function SidePanel({
   /** 标签条（横向滚动容器）与每个标签元素的 ref：用来把激活的标签滚进视口 */
   const tabStripRef = useRef<HTMLDivElement | null>(null)
   const tabElRefs = useRef(new Map<string, HTMLDivElement>())
+  const tabKeys = tabs.map((tab) => tab.key)
 
   /**
    * 激活的标签若被横向滚出视口，把它滚回可见。
@@ -430,6 +492,8 @@ export function SidePanel({
                   active={tab.key === activeKey}
                   onActivate={() => onSelect(tab.key)}
                   onReorder={onReorder ?? (() => {})}
+                  tabKeys={tabKeys}
+                  onCloseKeys={onCloseKeys}
                   onElement={(el) => {
                     if (el) tabElRefs.current.set(tab.key, el)
                     else tabElRefs.current.delete(tab.key)
@@ -441,21 +505,24 @@ export function SidePanel({
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  aria-label="收起面板"
-                  title="收起面板"
+                  aria-label={tr('收起面板')}
+                  title={tr('收起面板')}
                   className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
                   onClick={onCollapse}
                 >
                   <X className="size-4" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">收起面板</TooltipContent>
+              <TooltipContent side="bottom">{tr('收起面板')}</TooltipContent>
             </Tooltip>
           </div>
           {/* 内容区：所有标签都挂在这里，非活动的藏起来但**不卸载**（见文件头约束 1） */}
           <div className="min-h-0 flex-1 overflow-hidden">
             {tabs.map((tab) => (
-              <div key={tab.key} className={cn('h-full', tab.key !== activeKey && 'hidden')}>
+              <div
+                key={`${tab.key}:${tab.reloadMode === 'remount' ? tab.reloadNonce ?? 0 : 0}`}
+                className={cn('h-full', tab.key !== activeKey && 'hidden')}
+              >
                 {tab.content}
               </div>
             ))}

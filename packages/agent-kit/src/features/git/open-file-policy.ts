@@ -2,6 +2,16 @@
 import type { GitChange } from '@fizz/git'
 import { workspaceRelativePath } from '@fizz/agent-kit/shared/lib/workspace-path'
 
+/** 仓库相对路径转文件面板使用的工作区相对路径。 */
+export function repoPathOpenPath(
+  path: string,
+  workspaceRoot: string,
+  repoRoot: string | null | undefined
+): string | null {
+  if (!workspaceRoot || !repoRoot || !path) return null
+  return workspaceRelativePath(`${repoRoot}/${path}`, workspaceRoot)
+}
+
 export function gitChangeOpenPath(
   change: GitChange,
   letter: string,
@@ -9,6 +19,5 @@ export function gitChangeOpenPath(
   repoRoot: string | null | undefined
 ): string | null {
   if (letter === 'D' || change.worktree === 'D') return null
-  if (!workspaceRoot || !repoRoot) return null
-  return workspaceRelativePath(`${repoRoot}/${change.path}`, workspaceRoot)
+  return repoPathOpenPath(change.path, workspaceRoot, repoRoot)
 }

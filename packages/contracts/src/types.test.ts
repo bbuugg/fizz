@@ -7,7 +7,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from './types'
-import { appendPartDelta, foldCompactionEvent, isContainerWorkspace, isRemoteWorkspace } from './types'
+import {
+  appendPartDelta,
+  foldCompactionEvent,
+  isContainerWorkspace,
+  isRemoteWorkspace,
+  MIN_CONTEXT_WINDOW,
+  resolveEffectiveContextWindow,
+} from './types'
 
 const image: AgentMessagePart = {
   type: 'file',
@@ -49,6 +56,31 @@ describe('appendPartDelta', () => {
   })
 })
 
+/** 防回归：会话窗口设有 20k 下限与模型上限；未设置时继续跟随模型 / 服务端兜底。 */
+describe('resolveEffectiveContextWindow', () => {
+  const models = [{ id: 'small', contextWindow: 64_000 }, { id: 'default' }]
+
+  it('无会话覆盖时跟随模型上限或 fallback', () => {
+    expect(resolveEffectiveContextWindow(models, 'small', null, 200_000)).toBe(64_000)
+    expect(resolveEffectiveContextWindow(models, 'default', undefined, 128_000)).toBe(128_000)
+  })
+
+  it('允许会话调低窗口，但绝不超过模型上限', () => {
+    expect(resolveEffectiveContextWindow(models, 'small', 32_000, 200_000)).toBe(32_000)
+    expect(resolveEffectiveContextWindow(models, 'small', 96_000, 200_000)).toBe(64_000)
+  })
+
+  it('会话覆盖不会低于 20k；模型上限低于 20k 时仍服从模型上限', () => {
+    expect(resolveEffectiveContextWindow(models, 'small', 1_000, 200_000)).toBe(MIN_CONTEXT_WINDOW)
+    expect(resolveEffectiveContextWindow([{ id: 'tiny', contextWindow: 16_000 }], 'tiny', 1_000)).toBe(16_000)
+  })
+
+  it('忽略非法会话值并回到模型上限', () => {
+    expect(resolveEffectiveContextWindow(models, 'small', Number.NaN, 200_000)).toBe(64_000)
+    expect(resolveEffectiveContextWindow(models, 'small', -1, 200_000)).toBe(64_000)
+  })
+})
+
 /**
  * 防回归：容器型项目不支持 ACP agent，模型选择器与服务端的判据都必须认
  * `container` 字段。字段一改名 / 漏判，容器项目就会在下拉里重新出现 ACP 分组，
@@ -70,12 +102,12 @@ describe('foldCompactionEvent（服务端落盘与前端 live 共用同一口径
     }])
   })
   it('增量合并成一条摘要 part，首帧 before / 末帧 after 写在它上面', () => {
-    const parts: AgentMessagePart[] = [{ type: 'tool-call', toolCallId: 't', toolName: 'shell', input: {} }]
+    const parts: AgentMessagePart[] = [{ type: 'tool-call', toolCallId: 't', toolName: 'run_command', input: {} }]
     foldCompactionEvent(parts, { type: 'compaction-delta', delta: '摘', before: 100 })
     foldCompactionEvent(parts, { type: 'compaction-delta', delta: '要' })
     foldCompactionEvent(parts, { type: 'compaction-end', after: 40 })
     expect(parts).toEqual([
-      { type: 'tool-call', toolCallId: 't', toolName: 'shell', input: {} },
+      { type: 'tool-call', toolCallId: 't', toolName: 'run_command', input: {} },
       { type: 'compaction-summary', text: '摘要', before: 100, after: 40 }
     ])
   })

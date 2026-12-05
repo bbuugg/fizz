@@ -67,9 +67,11 @@ export interface AiModelSettings {
 export interface AiModelEntry {
   /** 上游模型 id（如 `gpt-4o`） */
   id: string
+  /** 用户可编辑的展示名；缺省或留空时显示 id，不参与上游请求与会话绑定。 */
+  name?: string
   /**
-   * 上下文窗口（token）。缺省 = `DEFAULT_CONTEXT_WINDOW` 兜底。
-   * 前端圆环的分母用它；ACP 会话不读它（上下文在 agent 侧管理）。
+   * 上下文窗口上限（token）。缺省 = `DEFAULT_CONTEXT_WINDOW` 兜底。
+   * 会话实际窗口可单独调低；ACP 会话不读它（上下文在 agent 侧管理）。
    */
   contextWindow?: number
   /** 进阶设置（工具 / 图片 / 思考 / 输出上限 / 协议覆盖）；缺省全部走默认值 */
@@ -177,6 +179,8 @@ export function withModelApiStyle(config: AiModelConfig): AiModelConfig {
  * 只在「这个模型没有单独配置」时生效；服务端的兜底值可用 `FIZZ_CONTEXT_BUDGET` 覆盖。
  */
 export const DEFAULT_CONTEXT_WINDOW = 200_000
+/** 最小会话上下文窗口（token）；模型上限低于此值时仍以模型上限为准。 */
+export const MIN_CONTEXT_WINDOW = 20_000
 
 /**
  * 解析某个模型的上下文窗口：显式配置 > 兜底值。
@@ -193,6 +197,24 @@ export function resolveContextWindow(
   return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
     ? Math.floor(fallback)
     : DEFAULT_CONTEXT_WINDOW
+}
+
+/**
+ * 解析会话实际使用的上下文窗口：会话覆盖值（若有）会限制在 20k 与模型上限之间。
+ * 无覆盖时跟随模型上限；模型未配置时使用 fallback。
+ */
+export function resolveEffectiveContextWindow(
+  models: readonly AiModelEntry[] | undefined,
+  modelId: string | undefined,
+  sessionWindow: number | null | undefined,
+  fallback: number = DEFAULT_CONTEXT_WINDOW
+): number {
+  const maximum = resolveContextWindow(models, modelId, fallback)
+  if (typeof sessionWindow !== 'number' || !Number.isFinite(sessionWindow) || sessionWindow <= 0) {
+    return maximum
+  }
+  const normalized = Math.floor(sessionWindow)
+  return Math.max(Math.min(maximum, MIN_CONTEXT_WINDOW), Math.min(maximum, normalized))
 }
 
 // ---------- 技能（类型已迁至 @fizz/skills） ----------
@@ -603,7 +625,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
   'edit',
   'glob',
   'grep',
-  'shell',
+  'run_command',
   'skill',
   'web_fetch',
   'ask'
@@ -1247,6 +1269,8 @@ export interface AgentConversation {
    *   （那是 agent 侧的缺省，不是 Fizz 的设置）。
    */
   modelId?: string
+  /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
+  contextWindow?: number
   /**
    * 内置 Agent 这一轮用多强的思考（缺省 = 跟随模型，见 `AiReasoningEffort`）。
    * 按会话记住，切换模型不丢；ACP 会话不读这个字段（那边用 `acpThoughtLevel`）。
@@ -1403,6 +1427,10 @@ export type AgentMessagePart =
       toolCallId: string
       toolName: string
       input: unknown
+      /** 工具展示适配器来源：`builtin` / `acp:<agent-config-id>`；缺省兼容旧历史。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份，用于选择该 agent 的参数字段适配器。 */
+      toolAdapterProfile?: string
       /**
        * **这一步在干什么**（一句话的自然语言标题）：由插件通过 `tool:annotate` 钩子给出
        * （内置实现见 `plugins/tool-intent`）。界面拿它当工具卡标题、工具名退到明细；
@@ -1554,7 +1582,7 @@ export interface SubagentDelegation {
  *
  * 常量放契约层是因为两端都要认它：`packages/agent` 造这句话，界面判断这句话。
  */
-export const DELEGATION_HANDLE_PREFIX = '已派出「'
+export const DELEGATION_HANDLE_PREFIX = '[Delegated: '
 
 /**
  * 子智能体内部的流事件（`subagent-event.event` 的形状）。
@@ -1653,6 +1681,10 @@ export type AgentStreamEvent =
       toolCallId: string
       /** 增量帧可能不带工具名（有的上游只在完整 tool-call 里给）：给了就补上 */
       toolName?: string
+      /** 工具展示适配器来源；与完整 tool-call 使用同一身份。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份。 */
+      toolAdapterProfile?: string
       /**
        * 入参文本的增量（JSON 片段，按 toolCallId 依次拼接）。
        * **可以为空串**：上游「入参开始流式生成」的那一帧（引擎的
@@ -1666,7 +1698,7 @@ export type AgentStreamEvent =
   | {
       /**
        * 工具**输出的流式增量**：命令执行期间 stdout / stderr 实时上来
-       * （shell 的实时输出）。与 `tool-call-delta` 的关系同 `text-delta`
+       * （run_command 的实时输出）。与 `tool-call-delta` 的关系同 `text-delta`
        * 之于 text part —— 增量只喂渲染，收敛以完整 `tool-result` 为准。
        *
        * 服务端 `foldEventIntoParts` 刻意不认它（不进落盘历史）：跑完 `tool-result`
@@ -1682,6 +1714,10 @@ export type AgentStreamEvent =
       toolCallId: string
       toolName: string
       input: unknown
+      /** UI 展示适配器来源；ACP 使用 `acp:<agent-config-id>`，缺省兼容旧事件。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份，用于选择该 agent 的参数字段适配器。 */
+      toolAdapterProfile?: string
       /** ACP 工具种类（toolCall.kind），见 AgentMessagePart 的 tool-call */
       acpKind?: string
       /** ACP 工具展示内容（toolCall.content 收窄），见 AgentMessagePart 的 tool-call */
@@ -1815,7 +1851,7 @@ export interface AgentConfirmOption {
   kind: AgentPermissionOptionKind
 }
 
-/** Agent 确认模式下 shell 执行前的主进程请示 */
+/** Agent 确认模式下 run_command 执行前的主进程请示 */
 export interface AgentConfirmRequest {
   /** 确认请求 id，回复时原样带回 */
   id: string
@@ -2471,7 +2507,7 @@ export const SUBAGENT_TOOL_KEYS = [
   'edit',
   'glob',
   'grep',
-  'shell',
+  'run_command',
   'skill',
   'web_fetch',
   'todowrite'

@@ -5,23 +5,23 @@
  * 提示词教模型用 `read` / `todo` / `create_conversation` 这种装配层根本没给的能力 ——
  * 后者比缺能力更糟，模型会反复试一条永远被拒的路。
  *
- * 2026-11 起重挂 `shell`（仍不挂文件读写工具）：能力变化必须同时反映到提示词里。
+ * 2026-11 起重挂 `run_command`（仍不挂文件读写工具）：能力变化必须同时反映到提示词里。
  */
 import { describe, expect, it } from 'vitest'
 import { buildAssistantInstructions } from './assistant-turn'
 
 describe('buildAssistantInstructions', () => {
-  it('把当前能用的能力写清楚（项目 / 定时任务 / web_fetch / shell）', () => {
+  it('把当前能用的能力写清楚（项目 / 定时任务 / web_fetch / run_command）', () => {
     const s = buildAssistantInstructions()
     expect(s).toContain('list_projects')
     expect(s).toContain('create_task_trigger')
     expect(s).toContain('web_fetch')
-    expect(s).toContain('shell')
+    expect(s).toContain('run_command')
   })
 
-  it('说明有 shell、但没有文件读写工具', () => {
+  it('说明有 run_command、但没有文件读写工具', () => {
     const s = buildAssistantInstructions()
-    expect(s).toContain('没有文件读写工具，但有 shell')
+    expect(s).toContain('没有文件读写工具，但有 run_command')
     expect(s).toContain('workdir')
     expect(s).toContain('不校验工作区越界')
     expect(s).toContain('遵循当前权限档')

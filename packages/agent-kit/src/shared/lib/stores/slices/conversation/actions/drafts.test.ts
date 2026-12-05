@@ -154,6 +154,54 @@ describe('每颗新对话自己的现场', () => {
     expect(store.getState().conversationDrafts.b.acp?.agentId).toBe('agent-a')
   })
 
+  it('预选 ACP 草稿在首次探测启动前切权限，选择仍随该草稿创建会话', async () => {
+    const { store, api } = makeStore()
+    store.setState({ activeWorkspaceId: 'ws-a' })
+    store.getState().createConversationDraft('acp-draft')
+    store.getState().createConversationDraft('other-draft')
+
+    let finishProbe!: () => void
+    api.probeAcpCapabilities.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { finishProbe = resolve })
+      return {
+        modes: null,
+        thoughtLevel: null,
+        models: { configId: null, current: null, options: [] },
+        authMethods: [],
+      }
+    })
+
+    const target = { backend: 'acp' as const, configId: 'agent-a', modelId: 'model-x' }
+    // 模拟从“上次使用的目标”预选进来的 ACP：建草稿时有 target，但懒探尚未运行，acp 为 null。
+    const draft = store.getState().conversationDrafts['acp-draft']
+    store.setState({ conversationDrafts: {
+      ...store.getState().conversationDrafts,
+      'acp-draft': { ...draft, settings: { ...draft.settings, chatTarget: target } },
+    } })
+
+    // 权限 pill 会先于 AcpModePill 的懒探 effect 可点；第一次 setter 自己必须建立探测草稿。
+    store.getState().setDraftAcpPermissionMode('allow', 'acp-draft')
+    expect(store.getState().conversationDrafts['acp-draft'].acp).toMatchObject({
+      agentId: 'agent-a', loading: true, permissionMode: 'allow',
+    })
+    expect(store.getState().conversationDrafts['other-draft'].acp).toBeNull()
+
+    finishProbe()
+    await vi.waitFor(() => expect(store.getState().conversationDrafts['acp-draft'].acp?.loading).toBe(false))
+    await store.getState().newConversation('ws-a', undefined, target, undefined, 'acp-draft')
+
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({
+      backend: 'acp',
+      configId: 'agent-a',
+      acpPermissionMode: 'allow',
+    }))
+    expect(store.getState().conversations[0]).toMatchObject({
+      id: 'created',
+      acpPermissionMode: 'allow',
+    })
+    expect(store.getState().conversationDrafts['other-draft'].acp).toBeNull()
+  })
+
   it('模型清单晚到时补齐所有空草稿，即使焦点是旧会话也不漏补，不覆盖手选模型', () => {
     const { store } = makeStore()
     store.getState().createConversationDraft('a')

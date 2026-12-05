@@ -32,7 +32,7 @@ describe('过程折叠条抬头与工具卡头部同一套居中', () => {
         <TurnStepGroup
           label="执行命令"
           kind="tool"
-          toolName="shell"
+          toolName="run_command"
           active
           live
           onStop={() => {}}

@@ -8,6 +8,7 @@
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
 import { appendPartDelta, foldCompactionEvent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 import { t } from '@fizz/i18n'
+import { toolDisplayOf, toolDisplayAdapterIdOf } from './tool-display-adapters'
 
 /**
  * 这条文本 part 是不是**一条错误**（见 `ERROR_TEXT_PREFIX` 的注释）。
@@ -154,6 +155,8 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           // 增量帧常常没带工具名：空串由 toolCardTitle 兜底成「工具调用」，后到再补
           toolName: event.toolName ?? '',
           input: null,
+          ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
+          ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
           inputText: event.inputTextDelta,
           ...(event.label ? { label: event.label } : {})
         })
@@ -163,6 +166,12 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       next[index] = {
         ...call,
         toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : (event.toolName ?? call.toolName),
+        ...(event.toolAdapterId || call.toolAdapterId
+          ? { toolAdapterId: event.toolAdapterId ?? call.toolAdapterId }
+          : {}),
+        ...(event.toolAdapterProfile || call.toolAdapterProfile
+          ? { toolAdapterProfile: event.toolAdapterProfile ?? call.toolAdapterProfile }
+          : {}),
         inputText: (call.inputText ?? '') + event.inputTextDelta,
         // 步骤标题可能每一帧都在变（模型还没写完整句）：有就给最新的
         ...(event.label ? { label: event.label } : {})
@@ -270,8 +279,11 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           input: event.input,
+          ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
+          ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
           ...(event.acpKind ? { acpKind: event.acpKind } : {}),
           ...(event.acpContent ? { acpContent: event.acpContent } : {}),
+          ...(event.title ? { title: event.title } : {}),
           ...(event.label ? { label: event.label } : {})
         })
         return next
@@ -286,6 +298,12 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         ...settled,
         toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : event.toolName,
         input: { ...(call.input ?? {}), ...(event.input ?? {}) },
+        ...(event.toolAdapterId || call.toolAdapterId
+          ? { toolAdapterId: event.toolAdapterId ?? call.toolAdapterId }
+          : {}),
+        ...(event.toolAdapterProfile || call.toolAdapterProfile
+          ? { toolAdapterProfile: event.toolAdapterProfile ?? call.toolAdapterProfile }
+          : {}),
         // ⚠️ `subagentText`（子 agent 的文本增量）要留着：派活的完整 tool-call
         // 到达得比流式增量晚，跟着 inputText 一起丢掉的话，卡片刚攒起来的内容
         // 会在「派活结束」那一瞬间被清空。它在下面一并被压缩成结果。
@@ -295,7 +313,7 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         ...(event.acpContent || call.acpContent
           ? { acpContent: event.acpContent ?? call.acpContent }
           : {}),
-        // agent 的展示标题：同上，后到的覆盖（它不是工具名，只做悬停提示）
+        // agent 的展示标题单独存：它不是工具名，后到的覆盖
         ...(event.title || call.title ? { title: event.title ?? call.title } : {}),
         // 步骤标题（插件 `tool:annotate`）：后到的覆盖
         ...(event.label || call.label ? { label: event.label ?? call.label } : {})
@@ -416,7 +434,7 @@ export function toolState(part: AgentMessagePart): {
 }
 
 /**
- * 这条 part 是不是「**shell 正在跑**」（命令已启动、还没有结果）。
+ * 这条 part 是不是「**run_command 正在跑**」（命令已启动、还没有结果）。
  *
  * 实时输出区的开关，也是卡片头部停止钮「只停这一条命令」还是「中止整轮」的分流判据
  * （见 PartView 的 `onStop`）。判据刻意**不看 `liveOutput`**：
@@ -429,11 +447,11 @@ export function toolState(part: AgentMessagePart): {
  * 用户点不开内容区，也就摸不到原先挂在内容区里的停止钮，只能干等它自己结束。
  * 头部那颗停止钮（不依赖内容区，未结算态照样可点）正是为此补上的。
  *
- * 所以只看三件事：是 shell、结果还没到、入参已定型
+ * 所以只看三件事：是 run_command、结果还没到、入参已定型
  * （`input-streaming` 时命令还没开始跑，该走「正在写入参」那个预览）。
  */
 export function isCommandRunning(part: AgentMessagePart): boolean {
-  if (part.type !== 'tool-call' || part.toolName !== 'shell') return false
+  if (part.type !== 'tool-call' || part.toolName !== 'run_command') return false
   const { hasOutput, streamingInput } = toolState(part)
   return !hasOutput && !streamingInput
 }
@@ -446,11 +464,11 @@ export function isCommandRunning(part: AgentMessagePart): boolean {
  * 工具自己在执行期登记 stop**，不需要新接口、也不需要新按钮。
  *
  * 目前三类：
- * - `shell`：杀那一棵进程树；
+ * - `run_command`：杀那一棵进程树；
  * - `web_fetch`：abort 这一次抓取（抓境外站点动辄等 30s，不该为它废掉整轮）；
  * - 派活工具 `agent-<id>`：abort 这一个子 run（见 `isStoppableToolName` 的说明）。
  */
-export const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['shell', 'web_fetch'])
+export const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['run_command', 'web_fetch'])
 
 /**
  * 派活工具（`agent-<id>`）也支持单条停止 —— 前缀判定，**不要**把 id 一个个塞进
@@ -523,7 +541,7 @@ export const TOOL_LABELS: Record<string, string> = {
   edit: '编辑文件',
   glob: '查找文件',
   grep: '搜索内容',
-  shell: '执行命令',
+  run_command: '执行命令',
   // Agent 维护的任务清单（`todo` 是 2026-11 之前的旧名，界面不再兼容）
   todowrite: '更新待办清单',
   // 全局只读工具：不依赖工作区，任何会话（含未绑定目录的「任务」会话）都可用
@@ -675,9 +693,10 @@ export function toolCardHead(
   // 派活卡：用「子智能体 · <显示名>」。自定义子智能体的名字随 delegation 落盘，
   // 所以定义被删掉之后历史卡片仍显示当时的名字，而不是 `agent-custom-1a2b3c4d`。
   const delegationName = part.toolName.startsWith('agent-') ? part.delegation?.name : undefined
+  const adaptedLabel = toolDisplayOf(part).label
   const label = delegationName
     ? t('子智能体 · {name}', { name: delegationName })
-    : toolCardTitle(part.toolName, part.acpKind)
+    : adaptedLabel ?? toolTitleForPart(part)
   const step = typeof part.label === 'string' ? part.label.trim() : ''
   const kind = acpKind ? { acpKind } : {}
   if (!step) return detail ? { title: label, detail, ...kind } : { title: label, ...kind }
@@ -685,6 +704,27 @@ export function toolCardHead(
   return extra
     ? { title: step, detail: `${label} · ${extra}`, ...kind }
     : { title: step, detail: label, ...kind }
+}
+
+/**
+ * 按 part 的来源选工具标题。
+ *
+ * `toolCardTitle(name, kind)` 兼容旧调用点，但它把内置工具表放在 ACP 表之前；
+ * 直接拿它渲染外部 agent 的同名 `read` / `edit` 会把 ACP 工具误标成 Fizz 内置工具。
+ */
+function toolTitleForPart(part: ToolCallPart): string {
+  const adapterId = toolDisplayAdapterIdOf(part)
+  if (adapterId === 'builtin') {
+    return toolCardTitle(part.toolName, part.acpKind)
+  }
+  if (adapterId !== 'acp' && !adapterId.startsWith('acp:')) return t(part.toolName)
+  if (!part.toolName || part.toolName === ACP_UNNAMED_TOOL) {
+    return t(ACP_KIND_LABELS[part.acpKind ?? ''] ?? ACP_KIND_LABELS.other)
+  }
+  const known = ACP_TOOL_LABELS[part.toolName]
+  if (known) return t(known)
+  const kind = part.acpKind ? ACP_KIND_LABELS[part.acpKind] : undefined
+  return t(kind ?? part.toolName)
 }
 
 /** 把多行入参（命令 / 脚本 / prompt）压成一行：抬头右侧只有一行的高度 */
@@ -703,60 +743,13 @@ function oneLine(text: string): string {
  * 命令带 `$` 前缀（与卡片内容区同一写法），一眼能分出「这是条命令」。
  */
 export function toolDetailOf(part: ToolCallPart): string | undefined {
-  const input = (part.input && typeof part.input === 'object' ? part.input : {}) as Record<
-    string,
-    unknown
-  >
-  const fromInput = (keys: string[]): string | undefined => {
-    for (const key of keys) {
-      const value = input[key]
-      if (typeof value === 'string' && value.trim()) return value
-    }
-    return undefined
+  const display = toolDisplayOf(part)
+  if (display.detail) return display.detail
+  if (!part.inputText || !display.previewDetailFields?.length) return undefined
+  for (const key of display.previewDetailFields) {
+    const value = partialJsonString(part.inputText, key)
+    if (value?.trim()) return oneLine(`${display.detailPrefix ?? ''}${value}`)
   }
-  const fromPartial = (keys: string[]): string | undefined => {
-    if (!part.inputText) return undefined
-    for (const key of keys) {
-      const value = partialJsonString(part.inputText, key)
-      if (value?.trim()) return value
-    }
-    return undefined
-  }
-  const pick = (keys: string[]): string | undefined => fromInput(keys) ?? fromPartial(keys)
-
-  if (part.toolName === 'todowrite' || part.toolName === 'todo') {
-    const todos = Array.isArray(input.todos) ? input.todos : []
-    const done = todos.filter((item) => item && typeof item === 'object' &&
-      (item as { status?: unknown }).status === 'completed').length
-    return todos.length ? `${done}/${todos.length} tasks` : undefined
-  }
-
-  const command = pick(['command', 'cmd'])
-  if (command) return oneLine(`$ ${command}`)
-  // 文件类：内置 agent 用 path，ACP 的编辑工具则常见 filePath（opencode/claude 都是它）。
-  const path = pick(['path', 'file_path', 'filePath'])
-  if (path) return oneLine(path)
-  // 搜索类：内置 grep 是 pattern，ACP 的 glob / grep 常见 query / keyword。
-  const pattern = pick(['pattern', 'query', 'keyword'])
-  if (pattern) return oneLine(pattern)
-  // 抓取 / 截图类主入参是 URL。
-  const url = pick(['url'])
-  if (url) return oneLine(url)
-  // 技能 / 终端按键：没有路径也没有命令，主入参就是名字 / 按了什么键。
-  const target = pick(['name', 'skill'])
-  if (target) return oneLine(target)
-  const keys = pick(['keys'])
-  if (keys) return oneLine(keys)
-  const prompt = pick(['prompt'])
-  if (prompt) return oneLine(prompt)
-  /*
-   * 兜底：ACP 工具可能只给了 `title`（不少 agent 在第一条 update 里不带 rawInput，
-   * 见 `packages/acp/src/acp.ts` 的 mergeAcpInput）。编辑类的 title 本身就是文件路径，
-   * 命令类已被上面的 command 拦截 —— 没有其它可用字段时，title 就是「这一步干了什么」。
-   * 不放这条的话，编辑文件这类工具在过程分组抬头右侧就是空的。
-   */
-  const title = typeof part.title === 'string' ? part.title.trim() : ''
-  if (title) return oneLine(title)
   return undefined
 }
 

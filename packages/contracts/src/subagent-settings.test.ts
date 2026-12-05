@@ -121,12 +121,12 @@ describe('normalizeSubagentSettings · 自定义子智能体', () => {
     name: '文档核对',
     description: '核对文档与代码是否一致',
     instructions: '先读 README',
-    tools: ['read', 'shell', 'grep', 'read']
+    tools: ['read', 'run_command', 'grep', 'read']
   }
 
   it('保留合法定义，工具取交集并去重（清单外的 browser / mcp 被丢掉）', () => {
     const settings = normalizeSubagentSettings({
-      definitions: [{ ...valid, tools: ['read', 'shell', 'grep', 'read', 'browser_click'] }]
+      definitions: [{ ...valid, tools: ['read', 'run_command', 'grep', 'read', 'browser_click'] }]
     })
     expect(settings.definitions).toHaveLength(1)
     expect(settings.definitions?.[0]).toMatchObject({
@@ -134,8 +134,8 @@ describe('normalizeSubagentSettings · 自定义子智能体', () => {
       name: '文档核对',
       instructions: '先读 README'
     })
-    // 按 SUBAGENT_TOOL_KEYS 顺序输出：read → grep → shell
-    expect(settings.definitions?.[0].tools).toEqual(['read', 'grep', 'shell'])
+    // 按 SUBAGENT_TOOL_KEYS 顺序输出：read → grep → run_command
+    expect(settings.definitions?.[0].tools).toEqual(['read', 'grep', 'run_command'])
   })
 
   it('id 不合法 / 撞内置 / 重复的一律丢掉', () => {
@@ -194,7 +194,7 @@ describe('normalizeSubagentSettings · 内置子智能体覆盖', () => {
     name: '侦察（改）',
     description: '自定义派活描述',
     instructions: '只看 auth',
-    tools: ['read', 'grep', 'web_fetch', 'shell', 'browser_click']
+    tools: ['read', 'grep', 'web_fetch', 'run_command', 'browser_click']
   }
 
   it('只认内置 id，字段按白名单收敛（清单外的 browser 丢掉）', () => {
@@ -205,7 +205,7 @@ describe('normalizeSubagentSettings · 内置子智能体覆盖', () => {
       name: '侦察（改）',
       description: '自定义派活描述',
       instructions: '只看 auth',
-      tools: ['read', 'grep', 'shell', 'web_fetch']
+      tools: ['read', 'grep', 'run_command', 'web_fetch']
     })
   })
 

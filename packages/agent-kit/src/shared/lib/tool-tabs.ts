@@ -33,7 +33,6 @@ import {
   scriptsTabKey,
   settingsTabKey,
   sftpTabKey,
-  sysmonTabKey,
   triggersTabKey,
   tunnelTabKey,
 } from '@fizz/agent-kit/shared/lib/panel-tabs'
@@ -62,8 +61,6 @@ export type ToolTabKind =
   | 'triggers'
   /** 全局单例：服务端那台机器的**整盘文件管理器**（`files:list`） */
   | 'files'
-  /** 全局单例：服务端那台机器的**系统监控 + 任务管理器**（`sysmon:list`） */
-  | 'sysmon'
   /** 全局单例：**设置面板**（`settings:list`）—— 取代桌面端原来的独立设置窗口 */
   | 'settings'
 
@@ -356,29 +353,6 @@ export function openFilesTab(): string {
     kind: 'files',
     label: '文件管理',
     title: '文件管理 · 服务端这台机器上的文件（整盘，可上传 / 下载 / 压缩 / 回收站）'
-  })
-  openTab(key)
-  return key
-}
-
-/**
- * 打开全局的**系统监控 + 任务管理器面板**（`sysmon:list`，**全局单例**）。
- *
- * 入口是状态栏那颗「系统监控」图标（文件管理的左边）。它看的是**服务端那台机器**的
- * CPU / 内存 / 磁盘 / 每个进程，与当前工作区、会话、SSH 主机都无关，所以与文件管理 /
- * 日志同一取舍：一份现场、一条标签，已在时只聚焦。
- *
- * ⚠️ 与状态栏右端那颗**监控徽标**（`SystemMonitorBadge`）是两个东西：那颗是「扫一眼」，
- * 走常驻采样器的快照；这个面板是「干活」用的，进程表是按需现采的。两条通路互不影响
- * （见 `apps/server/src/server/system-tasks/index.ts` 文件头的对照表）。
- */
-export function openSysmonTab(): string {
-  const key = sysmonTabKey()
-  tabs.set(key, {
-    key,
-    kind: 'sysmon',
-    label: '系统监控',
-    title: '系统监控 · 服务端这台机器的 CPU / 内存 / 磁盘，以及任务管理器（可结束进程）'
   })
   openTab(key)
   return key

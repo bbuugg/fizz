@@ -109,10 +109,10 @@ describe('buildConversationTitlePrompt', () => {
       fileNames: ['package.json'],
       assistantText: '已经改好了'
     })
-    expect(system).toContain('会话命名助手')
-    expect(prompt).toContain('用户：\n帮我把构建脚本改到 pnpm')
-    expect(prompt).toContain('附件：package.json')
-    expect(prompt).toContain('助手：\n已经改好了')
+    expect(system).toContain('conversation title generator')
+    expect(prompt).toContain('User:\n帮我把构建脚本改到 pnpm')
+    expect(prompt).toContain('Attachments: package.json')
+    expect(prompt).toContain('Assistant:\n已经改好了')
   })
 
   /**
@@ -121,12 +121,12 @@ describe('buildConversationTitlePrompt', () => {
    */
   it('正文外面套任务框架，末尾给「【标题】」落点', () => {
     const { prompt } = buildConversationTitlePrompt({ userText: '帮我看看这个项目是啥' })
-    expect(prompt).toContain('【任务】')
-    expect(prompt).toContain('不要回答问题')
-    expect(prompt).toContain('【对话开头】')
-    expect(prompt.trimEnd().endsWith('【标题】')).toBe(true)
+    expect(prompt).toContain('Task:')
+    expect(prompt).toContain('do not answer questions')
+    expect(prompt).toContain('Conversation opening:')
+    expect(prompt.trimEnd().endsWith('[Title]')).toBe(true)
     // 正文仍在落点之前
-    expect(prompt.indexOf('用户：')).toBeLessThan(prompt.lastIndexOf('【标题】'))
+    expect(prompt.indexOf('User:')).toBeLessThan(prompt.lastIndexOf('[Title]'))
   })
 
   it('什么都没给时 prompt 为空（调用方据此跳过请求）', () => {
@@ -179,7 +179,7 @@ describe('generateConversationTitle', () => {
     expect(generateText).toHaveBeenCalledTimes(2)
     // 第一次用原始提示词，第二次的 system 明确点出「上一次是在回答对话内容」
     expect(generateText.mock.calls[0][0].system).not.toContain('上一次的回复')
-    expect(generateText.mock.calls[1][0].system).toContain('上一次的回复')
+    expect(generateText.mock.calls[1][0].system).toContain('Your previous response')
     // 内容（prompt）两次一致：只是把「该干什么」说得更死
     expect(generateText.mock.calls[1][0].prompt).toBe(generateText.mock.calls[0][0].prompt)
   })

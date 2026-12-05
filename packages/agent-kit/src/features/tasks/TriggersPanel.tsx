@@ -47,7 +47,7 @@ import {
   Timer,
   TriangleAlert
 } from 'lucide-react'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import { findModelEntry, type AiModelEntry, type TaskTrigger } from '@fizz/contracts/types'
 import { t as translate } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import { Switch } from '@fizz/ui/switch'
@@ -126,7 +126,7 @@ function scheduleText(trigger: TaskTrigger): string {
  */
 function modelTextOf(
   template: TaskTrigger['template'],
-  models: { id: string; name: string }[],
+  models: { id: string; name: string; models?: AiModelEntry[] }[],
   acpAgents: { id: string; name: string; models?: { value: string; name: string }[] }[]
 ): string {
   const { configId, modelId } = template
@@ -140,7 +140,9 @@ function modelTextOf(
   }
   if (!modelId) return translate('未选择')
   const config = models.find((m) => m.id === configId)
-  return config ? `${config.name} · ${modelId}` : translate('未选择（配置已删除）')
+  return config
+    ? `${config.name} · ${findModelEntry(config.models, modelId)?.name || modelId}`
+    : translate('未选择（配置已删除）')
 }
 
 /** 相对时间（本地时钟驱动，秒级刷新） */

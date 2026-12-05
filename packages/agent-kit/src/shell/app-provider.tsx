@@ -700,7 +700,7 @@ const containerWorkspaceIdList = app.workspaces
    * 返回这颗标签的 key。
    */
   const openFileTabOf = useCallback(
-    (targetKey: string | null, path: string): string | null => {
+    (targetKey: string | null, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }): string | null => {
       if (!targetKey || !path) return null
       // 不支持预览的文件（pdf / zip …）就地拦下，别在面板里显示空壳
       if (!canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
@@ -712,11 +712,16 @@ const containerWorkspaceIdList = app.workspaces
         const existing = base.fileTabs.find((t) => !t.diff && t.path === path)
         if (existing) {
           tabKey = fileTabKey(existing.id)
-          return focusTab(base, tabKey)
+          const fileTabs = options?.viewMode
+            ? base.fileTabs.map((tab) => tab.id === existing.id ? { ...tab, viewMode: options.viewMode! } : tab)
+            : base.fileTabs
+          return focusTab({ ...base, fileTabs }, tabKey)
         }
         const id = `file-${++fileSeqRef.current}`
         tabKey = fileTabKey(id)
-        return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path)] }, tabKey)
+        const fileTab = newFileTab(id, path)
+        if (options?.viewMode) fileTab.viewMode = options.viewMode
+        return focusTab({ ...base, fileTabs: [...base.fileTabs, fileTab] }, tabKey)
       })
       return tabKey
     },
@@ -725,13 +730,13 @@ const containerWorkspaceIdList = app.workspaces
 
   /** 打开一个 git diff 标签（工作区 / 暂存） */
   const openDiffTabOf = useCallback(
-    (targetKey: string | null, path: string, staged: boolean, deleted: boolean): string | null => {
+    (targetKey: string | null, path: string, staged: boolean, deleted: boolean, openPath?: string): string | null => {
       if (!targetKey || !path) return null
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
         const id = `diff-${++fileSeqRef.current}`
         tabKey = diffTabKey(id)
-        const diff = { staged, deleted, hunks: [] as unknown[], diffText: null }
+        const diff = { staged, deleted, openPath, hunks: [] as unknown[], diffText: null }
         return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
       })
       return tabKey
@@ -741,13 +746,13 @@ const containerWorkspaceIdList = app.workspaces
 
   /** 打开一个历史提交的 diff 标签（只读快照，不随工作区刷新） */
   const openCommitDiffTabOf = useCallback(
-    (targetKey: string | null, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]): string | null => {
+    (targetKey: string | null, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[], openPath?: string): string | null => {
       if (!targetKey || !path) return null
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
         const id = `diff-${++fileSeqRef.current}`
         tabKey = diffTabKey(id)
-        const diff = { staged: false, deleted: false, hunks, diffText: null, commit }
+        const diff = { staged: false, deleted: false, openPath, hunks, diffText: null, commit }
         return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
       })
       return tabKey

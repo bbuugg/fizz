@@ -22,11 +22,11 @@ export const ASK_FOLLOWUP_TOOL = 'ask'
  */
 export const ASK_FOLLOWUP_HINT = [
   '',
-  '需要用户做决定或补充信息时，用 ask 工具向他提问：一次可以问一道或多道结构化选择题，',
-  '每道题 single 单选 / multiSelect 多选，选项 2-4 个（可以是纯文本，也可以带说明对象）。',
-  '非「是/否」型题目的选项里用户可以选「其他」并自行输入，回答会带 other 字段（此时 selected 可能为空）。',
-  '这个「其他」项由界面自动追加：options 里不要自己写「其他 / 其它 / Other」类的兜底项，写了会被丢弃。',
-  '用户不作答（跳过）时按最合理的方式继续，不要反复追问同一个问题。'
+  'When you need the user to make a decision or provide missing information, use the ask tool. You may ask one or more structured questions.',
+  'Each question supports single-select or multi-select and must have 2–4 options. Options may be plain strings or objects with descriptions.',
+  'For questions other than yes/no, the user can choose "Other" and enter a custom answer. The response includes an other field (selected may be empty).',
+  'The UI appends the "Other" option automatically. Do not include an "Other" or equivalent catch-all option yourself; duplicates are discarded.',
+  'If the user skips a question, continue with the most reasonable choice. Do not ask the same question repeatedly.'
 ].join('\n')
 
 /**
@@ -118,7 +118,7 @@ export function buildAskFollowupTool(
                 .min(1)
                 .describe(
                   'The available choices for this question. 2-4 options. Each option can be a string or an ' +
-                    'object with "label" and optional "description". Do NOT add an "Other" / "其他" catch-all ' +
+                    'object with "label" and optional "description". Do NOT add an "Other" catch-all ' +
                     'option: the UI appends one automatically and duplicates are dropped.'
                 ),
               multiSelect: z
@@ -177,8 +177,8 @@ export function buildAskFollowupTool(
             answered: false,
             ...(interrupted ? { interrupted: true } : {}),
             note: interrupted
-              ? '这一轮被中断了，没有拿到用户的答案。请先说明情况，等用户决定是否继续。'
-              : '用户没有作答（已跳过）。请按你自己的判断继续，不要再追问同一个问题。'
+              ? 'This turn was interrupted before an answer was received. Explain what happened and wait for the user to decide whether to continue.'
+              : 'The user skipped the question. Continue using your best judgment; do not ask the same question again.'
           }
         }
         return { answered: true, answers: answer.answers }

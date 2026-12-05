@@ -336,7 +336,7 @@ async function handleRuns(req, res) {
     // 与工具装配一致：权限权威在宿主 confirmFromContainer 的实时档位检查。
     permissionMode: 'confirm',
     requestConfirm,
-    // 普通 shell/web_fetch 与派活卡上的单任务停止共用容器内同一张表。
+    // 普通 run_command/web_fetch 与派活卡上的单任务停止共用容器内同一张表。
     commandStops: run.commandStops,
     // 装配产物在起跑前定稿：白名单漂移必须在开流前报错，而不是等模型请求回来
     assemble: () => assembly,

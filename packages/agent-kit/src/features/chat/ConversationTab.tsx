@@ -94,7 +94,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useAgentAppView, useAttachRemoteRun } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { setTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
-import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import { askTabCloseGuards, registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { toast } from 'sonner'
 import { openExternal } from '@fizz/agent-client/web-host'
@@ -143,11 +143,16 @@ export function ConversationTab({
     openDiffTabOf,
     openCommitDiffTabOf,
     patchFileTabOf,
-    requestCloseFileTabOf
+    requestCloseFileTabOf,
+    closeFileTabOf
   } = ctx
 
   /** 只看这一个会话的数据（不挂副作用，见文件头） */
   const app = useAgentAppView(conversationId, tabKey)
+  const [sideTabReloads, setSideTabReloads] = useState<Record<string, number>>({})
+  const reloadSideTab = (key: string): void => {
+    setSideTabReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
+  }
 
   /**
    * 接上**别的端**（远程 web / 另一个窗口）在这个会话上发起的一轮。
@@ -386,7 +391,17 @@ export function ConversationTab({
             onReady={(proc) => handleTerminalReady(tab.id, proc)}
           />
         ),
-        onClose: () => closeSideTabOf(key, tabKey)
+        onClose: () => closeSideTabOf(key, tabKey),
+        onReload: async () => {
+          const ok = await confirm({
+            title: tr('刷新终端标签？'),
+            description: tr('刷新会关闭并重开这条终端，正在运行的进程也会结束。'),
+            confirmLabel: tr('刷新'),
+            destructive: true
+          })
+          if (ok) reloadSideTab(tabKey)
+        },
+        reloadMode: 'remount'
       }
     }
     if (tabKey === 'files') {
@@ -401,9 +416,12 @@ export function ConversationTab({
             workspaceId={workspaceId}
             panelKey={key}
             visible={active && sideTab === 'files'}
+            reloadNonce={sideTabReloads[tabKey] ?? 0}
           />
         ),
-        onClose: () => closeSideTabOf(key, tabKey)
+        onClose: () => closeSideTabOf(key, tabKey),
+        onReload: () => reloadSideTab(tabKey),
+        reloadMode: 'signal'
       }
     }
     // git 侧栏始终可开：不是仓库时面板里有「初始化仓库」，刷新恢复时工作区也可能还没就绪。
@@ -418,6 +436,7 @@ export function ConversationTab({
             app={app}
             workspaceId={workspaceId}
             visible={active && sideTab === 'git'}
+            reloadNonce={sideTabReloads[tabKey] ?? 0}
             tabKey={key}
             onChanges={(info) =>
               patchPanelOf(key, (base) => ({
@@ -426,18 +445,20 @@ export function ConversationTab({
                 gitBranch: info?.branch ?? null
               }))
             }
-            onOpenDiff={(path, staged, deleted) => {
-              if (key) openDiffTabOf(key, path, staged, deleted)
+            onOpenDiff={(path, staged, deleted, openPath) => {
+              if (key) openDiffTabOf(key, path, staged, deleted, openPath)
             }}
             onOpenCommitDiff={(target) => {
-              if (key) openCommitDiffTabOf(key, target.path, { hash: target.hash, short: target.short, label: target.label }, target.hunks)
+              if (key) openCommitDiffTabOf(key, target.path, { hash: target.hash, short: target.short, label: target.label }, target.hunks, target.openPath)
             }}
             onDiffsRefresh={(changes) => {
               if (key) refreshDiffsChannel.request(key, changes ?? null)
             }}
           />
         ),
-        onClose: () => closeSideTabOf(key, tabKey)
+        onClose: () => closeSideTabOf(key, tabKey),
+        onReload: () => reloadSideTab(tabKey),
+        reloadMode: 'signal'
       }
     }
     if ((isFileTabKey(tabKey) || isDiffTabKey(tabKey)) && panel) {
@@ -470,9 +491,15 @@ export function ConversationTab({
             visible={active && sideTab === tabKey}
             app={app}
             workspaceId={workspaceId}
+            reloadNonce={sideTabReloads[tabKey] ?? 0}
+            onOpenInFiles={docTab.diff && !docTab.diff.deleted && key
+              ? () => openFileTabOf(key, docTab.diff?.openPath ?? docTab.path, { viewMode: 'edit' })
+              : undefined}
           />
         ),
-        onClose: () => void requestCloseFileTabOf(key, tabKey)
+        onClose: () => requestCloseFileTabOf(key, tabKey),
+        onReload: () => reloadSideTab(tabKey),
+        reloadMode: 'signal'
       }
     }
     if (tabKey === 'browser') {
@@ -486,8 +513,10 @@ export function ConversationTab({
          * 给一颗「启动浏览器」按钮由用户点（见 `BrowserPane` 文件头）；收起面板就是关标签
          * （标签条上的 X 一步到位），顶栏再放一颗只是重复。
          */
-        content: <BrowserPane conversationId={conversationId ?? key} />,
-        onClose: () => closeSideTabOf(key, tabKey)
+        content: <BrowserPane conversationId={conversationId ?? key} reloadNonce={sideTabReloads[tabKey] ?? 0} />,
+        onClose: () => closeSideTabOf(key, tabKey),
+        onReload: () => reloadSideTab(tabKey),
+        reloadMode: 'signal'
       }
     }
     if (tabKey === 'preview' && workspaceId) {
@@ -510,6 +539,26 @@ export function ConversationTab({
       onClose: () => closeSideTabOf(key, tabKey)
     }
   })
+
+  for (const tab of tabs) {
+    tab.reloadNonce = sideTabReloads[tab.key] ?? 0
+    if (!tab.reloadMode) tab.reloadMode = 'remount'
+    if (!tab.onReload) tab.onReload = () => reloadSideTab(tab.key)
+  }
+
+  const closeSideTabs = async (keys: string[]): Promise<void> => {
+    // Resolve all document guards before mutating tabs; each canceled document remains open.
+    const documentKeys = keys.filter((targetKey) => isFileTabKey(targetKey) || isDiffTabKey(targetKey))
+    const approvedDocuments = new Set(await askTabCloseGuards(documentKeys))
+    for (const targetKey of keys) {
+      const target = tabs.find((tab) => tab.key === targetKey)
+      if (documentKeys.includes(targetKey)) {
+        if (approvedDocuments.has(targetKey)) closeFileTabOf(key, targetKey)
+        continue
+      }
+      await target?.onClose?.()
+    }
+  }
 
   /**
    * 面板级快捷键「关闭侧栏标签」（默认 Ctrl / ⌘ + Alt + W，设置 → 快捷键里可改）。
@@ -804,6 +853,7 @@ export function ConversationTab({
         <SidePanel
           open={sideTab !== null && tabs.length > 0}
           tabs={tabs}
+          onCloseKeys={closeSideTabs}
           // 「git」仍是面板现场里的模式选择；SidePanel 只装配一颗稳定的统一文件面板标签。
           activeKey={sideTab}
           // 标签条上点标签只是「切过去」；收起是点正看着的那个顶栏按钮 / 标签条右边的按钮

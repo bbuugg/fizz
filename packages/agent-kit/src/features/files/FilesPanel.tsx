@@ -208,6 +208,7 @@ export function FilesPanel({
   panelKey,
   source,
   visible = true,
+  reloadNonce = 0,
   onOpenFile
 }: {
   app?: AgentApp
@@ -232,6 +233,8 @@ export function FilesPanel({
    * 同名 prop 一个语义。默认 `true`：不声明可见性的调用方（流程节点容器）保持原行为。
    */
   visible?: boolean
+  /** SidePanel context-menu refresh request; refreshes loaded tree nodes without resetting open documents. */
+  reloadNonce?: number
   /** Embedded workspaces can switch the tree column between files and Git while sharing this preview area. */
   /** 树里点开文件：由宿主负责（现在直接 openFileTabOf，它内部会切到新标签） */
   onOpenFile?: () => void
@@ -918,6 +921,13 @@ export function FilesPanel({
     refreshRef.current()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible])
+
+  const previousReloadNonceRef = useRef(reloadNonce)
+  useEffect(() => {
+    if (previousReloadNonceRef.current === reloadNonce) return
+    previousReloadNonceRef.current = reloadNonce
+    refreshRef.current()
+  }, [reloadNonce])
 
   /**
    * 「显示被忽略」开关翻面后重拉**已加载过的目录**（只重拉它们，别把整棵树推倒）。
@@ -2250,12 +2260,12 @@ return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 px-2"
+          className="flex shrink-0 items-center gap-1.5 px-2 py-2"
         >
-            <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
-              {rootLabel}
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
+            {rootLabel}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
             {/* 桌面端头部只留两颗常驻开关：新建 / 上传 / 粘贴到根目录都收进了**文件树空白处的
                 右键菜单**（见 `blankMenuActions`）—— 根目录没有条目可右键这件事，改由「列表下方
                 那块留白」承担，头部不必再挤一排按钮。
@@ -2290,17 +2300,16 @@ return (
                 }
               >
                 <Button
-                  size="sm"
                   variant="ghost"
                   className={cn(
-                    'size-6 shrink-0 p-0',
-                    showIgnored ? 'text-primary' : 'text-muted-foreground'
+                    'size-7! p-0!',
+                    showIgnored ? 'text-primary' : 'text-foreground'
                   )}
                   aria-label={t("显示被忽略的文件")}
                   aria-pressed={showIgnored}
                   onClick={() => setShowIgnored(!showIgnored)}
                 >
-                  {showIgnored ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                  {showIgnored ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
                 </Button>
               </IconTip>
             )}
@@ -2308,11 +2317,10 @@ return (
                 没展开任何子目录时置灰（点了也没反应）；折叠后高亮，形态一眼可辨 */}
             <IconTip label={collapsedFrom ? t('展开折叠前的目录') : t('折叠所有目录')}>
               <Button
-                size="sm"
                 variant="ghost"
                 className={cn(
-                  'size-6 shrink-0 p-0',
-                  collapsedFrom ? 'text-primary' : 'text-muted-foreground'
+                  'size-7! p-0!',
+                  collapsedFrom ? 'text-primary' : 'text-foreground'
                 )}
                 aria-label={collapsedFrom ? t('展开折叠前的目录') : t('折叠所有目录')}
                 aria-pressed={collapsedFrom !== null}
@@ -2320,19 +2328,19 @@ return (
                 onClick={collapsedFrom ? restoreCollapsedDirs : collapseAllDirs}
               >
                 {collapsedFrom ? (
-                  <ChevronsUpDown className="size-3.5" />
+                  <ChevronsUpDown className="size-4" />
                 ) : (
-                  <ChevronsDownUp className="size-3.5" />
+                  <ChevronsDownUp className="size-4" />
                 )}
               </Button>
             </IconTip>
             <IconTip label={t("刷新文件树")}>
-              <Button size="sm" variant="ghost" className="size-6 shrink-0 p-0 text-muted-foreground" aria-label={t("刷新文件树")} onClick={refresh}>
-                <RefreshCw className="size-3.5" />
+              <Button variant="ghost" className="size-7! p-0!" aria-label={t("刷新文件树")} onClick={refresh}>
+                <RefreshCw className="size-4" />
               </Button>
             </IconTip>
-            </div>
           </div>
+        </div>
         {/* 树的快捷键挂在列表这一层（不是整个面板）：右 Monaco 的文本编辑快捷键不能被吞掉。
             桌面端整块再套一层 ContextMenu：右击空白处弹「粘贴 / 复制当前路径 / 新建 / 上传 / 刷新」 */}
         {isMobile ? (

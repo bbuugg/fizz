@@ -12,7 +12,9 @@
 import { Fragment, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
 import type { GitChange } from '@fizz/git'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@fizz/ui/context-menu'
 import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
   buildChangeTree,
   changeTreeIndent,
@@ -27,50 +29,79 @@ function renderNodes<T extends TreePathItem>(
   collapsed: ReadonlySet<string>,
   onToggleDir: (path: string) => void,
   renderFile: (item: T, depth: number) => ReactNode,
-  renderDirActions?: (dir: ChangeTreeDir<T>) => ReactNode
+  hideActions: boolean,
+  renderDirActions?: (dir: ChangeTreeDir<T>) => ReactNode,
+  renderDirMenu?: (dir: ChangeTreeDir<T>) => ReactNode
 ): ReactNode[] {
   return nodes.map((node) => {
     if (node.kind === 'file') {
       return <Fragment key={`f:${node.change.path}`}>{renderFile(node.change, node.depth)}</Fragment>
     }
     const isCollapsed = collapsed.has(node.path)
+    const row = (
+      <HoverRevealRow
+        className="flex h-7 items-center gap-1.5 pr-2 text-sm text-foreground hover:bg-foreground/10"
+        actions={hideActions ? undefined : renderDirActions?.(node)}
+      >
+        <button
+          type="button"
+          aria-expanded={!isCollapsed}
+          onClick={() => onToggleDir(node.path)}
+          title={node.path}
+          style={changeTreeIndent(node.depth)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        >
+          {isCollapsed ? (
+            <ChevronRight className="size-3.5 shrink-0" />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0" />
+          )}
+          <Folder className="size-4 shrink-0 text-primary/80" />
+          {/* 平时目录名吃满整行；hover 整行时才让出浮层那一段（两颗按钮）；手机上不渲染浮层 */}
+          <span
+            data-name-text
+            className={cn(
+              'min-w-0 flex-1 truncate transition-[padding]',
+              !hideActions && 'group-hover/row:pe-18 [@media(hover:none)]:pe-18'
+            )}
+          >
+            {node.name}
+          </span>
+        </button>
+      </HoverRevealRow>
+    )
     return (
       <div key={`d:${node.path}`}>
         {/*
           目录行与文件行同一套骨架：整行一个 flex，左边是可截断的「折叠 + 名字」，右边是操作按钮。
           缩进放在左侧按钮上而不是整行上 —— 否则层级一深，右侧按钮也会跟着往右跑，不再固定。
           行尾浮层的定位 / 渐变底 / hover 显形都在 `HoverRevealRow`（与 `ChangeRow` 同一套）。
+
+          长按 / 右键菜单只裹住**这一行**：子树是菜单的兄弟节点，右键孙子不会把爷爷的菜单
+          一起打开（与 `GitHistory` / `FilesPanel` 同一条理由）。
         */}
-        <HoverRevealRow
-          className="flex h-7 items-center gap-1.5 pr-2 text-sm text-foreground hover:bg-foreground/10"
-          actions={renderDirActions ? renderDirActions(node) : undefined}
-        >
-          <button
-            type="button"
-            aria-expanded={!isCollapsed}
-            onClick={() => onToggleDir(node.path)}
-            title={node.path}
-            style={changeTreeIndent(node.depth)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-          >
-            {isCollapsed ? (
-              <ChevronRight className="size-3.5 shrink-0" />
-            ) : (
-              <ChevronDown className="size-3.5 shrink-0" />
-            )}
-            <Folder className="size-4 shrink-0 text-primary/80" />
-            {/* 平时目录名吃满整行；hover 整行时才让出浮层那一段（两颗按钮） */}
-            <span
-              data-name-text
-              className="min-w-0 flex-1 truncate transition-[padding] group-hover/row:pe-18 [@media(hover:none)]:pe-18"
-            >
-              {node.name}
-            </span>
-          </button>
-        </HoverRevealRow>
+        {renderDirMenu ? (
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              {/* HoverRevealRow 没有转发 ref，用一层真实 DOM 承接合成事件 */}
+              <div>{row}</div>
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-56">{renderDirMenu(node)}</ContextMenuContent>
+          </ContextMenu>
+        ) : (
+          row
+        )}
         {/* 折叠时连子树一起不渲染：省掉几十个节点的 DOM，也免得里面的 diff 偷偷展开着 */}
         {!isCollapsed &&
-          renderNodes(node.children, collapsed, onToggleDir, renderFile, renderDirActions)}
+          renderNodes(
+            node.children,
+            collapsed,
+            onToggleDir,
+            renderFile,
+            hideActions,
+            renderDirActions,
+            renderDirMenu
+          )}
       </div>
     )
   })
@@ -84,7 +115,9 @@ export function ChangeTreeList<T extends TreePathItem = GitChange>({
   collapsed,
   onToggleDir,
   renderFile,
-  renderDirActions
+  renderDirActions,
+  renderDirMenu,
+  hideActions = false
 }: {
   changes: T[]
   /** 折叠中的目录路径（调用方持有，这样刷新状态后展开态还在） */
@@ -98,8 +131,25 @@ export function ChangeTreeList<T extends TreePathItem = GitChange>({
    * 不给就只渲染成原来的折叠加计数。
    */
   renderDirActions?: (dir: ChangeTreeDir<T>) => ReactNode
+  /**
+   * 目录行的长按 / 右键菜单项：由调用方渲染（与 `renderDirActions` 同一批操作）。
+   * 不给就不裹 ContextMenu。
+   */
+  renderDirMenu?: (dir: ChangeTreeDir<T>) => ReactNode
+  /** 手机上隐藏行尾操作浮层（改走 `renderDirMenu`），与文件行的 `ChangeRow` 同一判据 */
+  hideActions?: boolean
 }) {
   return (
-    <>{renderNodes(buildChangeTree(changes), collapsed, onToggleDir, renderFile, renderDirActions)}</>
+    <>
+      {renderNodes(
+        buildChangeTree(changes),
+        collapsed,
+        onToggleDir,
+        renderFile,
+        hideActions,
+        renderDirActions,
+        renderDirMenu
+      )}
+    </>
   )
 }

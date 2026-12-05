@@ -28,7 +28,9 @@ import { createDraftActions } from "./actions/drafts";
 import { emptyDraftSettings } from "./state";
 import {
   loadActiveWorkspaceId,
-  loadCompactionKeepRecent,
+  loadCompactionMaxOutputTokens,
+  loadCompactionSafetyMargin,
+  loadCompactionTarget,
   loadCompactionThreshold,
   loadConfirmTimeout,
   loadMaxRetries,
@@ -88,7 +90,9 @@ export const createConversationSlice: StateCreator<
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),
     compactionThreshold: loadCompactionThreshold(),
-    compactionKeepRecent: loadCompactionKeepRecent(),
+    compactionTarget: loadCompactionTarget(),
+    compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
+    compactionSafetyMargin: loadCompactionSafetyMargin(),
 
     readSlice: ctx.readSlice,
     writeSlice: ctx.writeSlice,

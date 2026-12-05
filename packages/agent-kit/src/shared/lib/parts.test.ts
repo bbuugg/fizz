@@ -13,7 +13,9 @@ import { describe, expect, it } from 'vitest'
 import {
   isAwaitingApproval,
   isDuplicateToolErrorText,
+  applyEvent,
   toolCardHead,
+  toolDetailOf,
   toolLabel,
   toolState,
   type ToolCallPart
@@ -34,7 +36,43 @@ describe('toolCardHead · 类别随抬头一起出去', () => {
   })
 
   it('内置工具：没有类别就不凭空造一个', () => {
-    expect(toolCardHead(toolCall('shell'), undefined).acpKind).toBeUndefined()
+    expect(toolCardHead(toolCall('run_command'), undefined).acpKind).toBeUndefined()
+  })
+})
+
+describe('工具流式入参展示来源', () => {
+  it('内置 read 的流式路径只使用内置 schema 字段', () => {
+    const parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      toolAdapterId: 'builtin',
+      inputTextDelta: '{"file_path":"src/app.ts"}'
+    })
+    expect(parts[0]).toMatchObject({
+      type: 'tool-call',
+      toolAdapterId: 'builtin'
+    })
+    expect(toolDetailOf(parts[0] as ToolCallPart)).toBe('src/app.ts')
+  })
+
+  it('未知 ACP 来源不会从同名工具的任意 path 字段推断明细', () => {
+    const parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      toolAdapterId: 'acp:custom',
+      inputTextDelta: '{"path":"src/app.ts"}'
+    })
+    expect(toolDetailOf(parts[0] as ToolCallPart)).toBeUndefined()
+  })
+
+  it('保留正文中看起来像工具路由的普通文本', () => {
+    const parts = applyEvent([], {
+      type: 'text-delta',
+      delta: '说明文字：assistant to=read file_path=notes.txt'
+    })
+    expect(parts).toEqual([{ type: 'text', text: '说明文字：assistant to=read file_path=notes.txt' }])
   })
 })
 
@@ -60,14 +98,14 @@ describe('待办清单工具名 · 当前注册名与未知名兜底', () => {
  */
 describe('isAwaitingApproval · 审批挂起按 toolCallId 命中', () => {
   it('命中：同一 toolCallId 在审批表里', () => {
-    const part = toolCall('shell')
+    const part = toolCall('run_command')
     // 它同时也是「会被误判成执行中」的那一档，这正是要修的前提
     expect(toolState(part).state).toBe('input-available')
     expect(isAwaitingApproval(part, new Set(['call-1']))).toBe(true)
   })
 
   it('未命中 / 没有审批现场：不误伤别的工具卡', () => {
-    const part = toolCall('shell')
+    const part = toolCall('run_command')
     expect(isAwaitingApproval(part, new Set(['call-2']))).toBe(false)
     expect(isAwaitingApproval(part, undefined)).toBe(false)
   })

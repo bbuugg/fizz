@@ -9,7 +9,7 @@
  * - `readonly` 档：变更类直接拒绝；
  * - `confirm` 档：需要确认的操作弹审批卡；没有确认回调时按拒绝处理 —— 绝不静默放行；
  * - `full` 档（「完全访问」）：直接执行，不弹卡。用户是**显式**选的这一档，与主会话里
- *   `shell` 在 `full` 下不问是同一口径；别在这里再偷偷加一层「无论如何都要问」，
+ *   `run_command` 在 `full` 下不问是同一口径；别在这里再偷偷加一层「无论如何都要问」，
  *   那会让同一颗 pill 对两组工具给出两种行为（2026-11 的反馈就是「部分工具不受 pill 控制」）。
  * - 默认根目录内的创建本来就是低风险免审批（`needsConfirm: false`），三档都不问。
  *
@@ -24,7 +24,6 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { repoNameFromUrl } from '@fizz/git'
 import type { AgentConfirmInput, AgentWorkspace } from '@fizz/contracts/types'
-import { tr } from '@fizz/i18n'
 
 /** 项目创建入参(与 lib/server/projects.ts 的 CreateProjectInput 同形,这里定义为共享契约) */
 export type ProjectCreateInput =
@@ -213,16 +212,18 @@ export function buildPluginSource(input: Omit<PluginCreateInput, 'workspaceId'>)
   const { name, toolName, toolDescription, executeBody, hint, mutating = false } = input
   const hintBlock = hint?.trim()
     ? `
-  // 告诉模型什么时候该用这个工具(priority 越大越靠后)
+  // Tell the model when to use this tool (higher priority places it later).
   ctx.prompt.section(${JSON.stringify(`${toolName}-hint`)}, ${JSON.stringify(hint.trim())}, { priority: 10 })
 `
     : ''
   return `/**
  * ${safeComment(name)}
  *
- * 由项目管理助手创建。放在 <项目>/.fizz/plugins/<目录>/index.ts 下就是**项目级**插件,
- * 只在该项目生效;同目录的 plugin.json 是它的身份描述。写好后到 侧栏项目「更多」→「插件」
- * 看一眼它有没有报错。改完保存后**下一轮对话**生效。
+ * Created by the project-management assistant. Place this file at
+ * <project>/.fizz/plugins/<directory>/index.ts to make it a **project-level** plugin
+ * that applies only to that project. Its identity is defined by plugin.json in the same
+ * directory. Check for errors in the project sidebar under More → Plugins.
+ * Changes take effect in the **next conversation turn** after saving.
  */
 export default (ctx) => {${hintBlock}
   ctx.tools.register(
@@ -252,14 +253,14 @@ export async function guardMutation(
 ): Promise<string | null> {
   const mode = deps.getPermissionMode?.() ?? deps.permissionMode
   if (mode === 'readonly') {
-    return `当前是只读模式:${args.denied}。请把这一点告诉用户(他可以在输入框左侧的权限选择里切换成「确认模式」或「完全访问」),不要反复尝试同类操作。`
+    return `The current permission mode is read-only: ${args.denied}. Tell the user they can switch to Confirm or Full Access using the permission selector beside the input. Do not repeatedly retry similar operations.`
   }
-  // 「完全访问」= 用户在输入框显式选的那一档：与主会话的 shell 同一口径，不再二次确认。
+  // 「完全访问」= 用户在输入框显式选的那一档：与主会话的 run_command 同一口径，不再二次确认。
   // 别在这里另加「危险操作无论如何都问」的例外——同一颗 pill 必须对两组工具给出同一种行为。
   if (mode === 'full') return null
   if (!args.needsConfirm) return null
   if (!deps.requestConfirm) {
-    return `这个操作(${args.denied})需要用户确认,但当前环境没有可用的确认通道,已取消。请让用户改用界面操作,不要重试。`
+    return `This operation (${args.denied}) requires user confirmation, but no confirmation channel is available in this environment. It was cancelled. Ask the user to perform it in the UI; do not retry.`
   }
   const approved = await deps.requestConfirm({
     toolCallId: args.toolCallId,
@@ -268,7 +269,7 @@ export async function guardMutation(
   })
   return approved
     ? null
-    : `用户拒绝了这次调用:${args.denied}。请询问用户接下来希望怎么做,不要擅自重试同一步。`
+    : `The user denied this call: ${args.denied}. Ask what they would like to do next; do not retry the same step on your own.`
 }
 
 /** 服务层错误已经是人话(中文 + 原因),原样抛给工具层变成 tool error 即可 */
@@ -280,10 +281,7 @@ function rethrow(err: unknown): never {
 export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
   return {
     list_projects: tool({
-      description: tr(
-        '列出 Fizz 里已登记的全部项目(工作区),含 worktree 子项目的层级(parentWorkspaceId 指向父项目)。管理项目前先用它看现状。',
-        'List every project (workspace) registered in Fizz, including the worktree hierarchy (parentWorkspaceId points to the parent). Call it to see the current state before managing projects.'
-      ),
+      description: 'List every project (workspace) registered in Fizz, including the worktree hierarchy (parentWorkspaceId points to the parent). Call it to see the current state before managing projects.',
       inputSchema: z.object({}),
       execute: async () => {
         return JSON.stringify(deps.domainApi.listWorkspaces(), null, 2)
@@ -291,29 +289,26 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     create_project: tool({
-      description: tr(
-        '创建 / 登记一个项目。mode=existing:登记一个磁盘上已有的目录;mode=new:新建目录并登记(需要 parentPath + name);mode=git:克隆远端仓库并登记(需要 gitUrl + parentPath,name 缺省从 URL 推导)。项目落点在默认项目根目录内时直接创建;根目录外会先征求用户确认。',
-        'Create / register a project. mode=existing registers an existing directory; mode=new creates and registers one (needs parentPath + name); mode=git clones and registers a remote repository (needs gitUrl + parentPath; name defaults to the repo name from the URL). Locations inside the default projects root are created directly; outside it asks the user first.'
-      ),
+      description: 'Create / register a project. mode=existing registers an existing directory; mode=new creates and registers one (needs parentPath + name); mode=git clones and registers a remote repository (needs gitUrl + parentPath; name defaults to the repo name from the URL). Locations inside the default projects root are created directly; outside it asks the user first.',
       inputSchema: z.object({
-        mode: z.enum(['existing', 'new', 'git']).describe(tr('existing=登记已有目录;new=新建目录;git=克隆仓库', 'existing=register an existing directory; new=create a directory; git=clone a repository')),
-        path: z.string().optional().describe(tr('mode=existing:项目目录的绝对路径', 'mode=existing: absolute path of the project directory')),
-        parentPath: z.string().optional().describe(tr('mode=new/git:父目录绝对路径', 'mode=new/git: absolute path of the parent directory')),
-        name: z.string().optional().describe(tr('mode=new 必填(目录名);mode=git 可选(目录名,缺省从 URL 推导);mode=existing 可选(展示名)', 'Required for mode=new (directory name); optional for mode=git (defaults from the URL); optional display name for mode=existing')),
-        gitUrl: z.string().optional().describe(tr('mode=git:仓库地址(https / ssh)', 'mode=git: repository URL (https / ssh)'))
+        mode: z.enum(['existing', 'new', 'git']).describe('existing=register an existing directory; new=create a directory; git=clone a repository'),
+        path: z.string().optional().describe('mode=existing: absolute path of the project directory'),
+        parentPath: z.string().optional().describe('mode=new/git: absolute path of the parent directory'),
+        name: z.string().optional().describe('Required for mode=new (directory name); optional for mode=git (defaults from the URL); optional display name for mode=existing'),
+        gitUrl: z.string().optional().describe('mode=git: repository URL (https / ssh)')
       }),
       execute: async ({ mode, path, parentPath, name, gitUrl }, options) => {
         try {
           let input: ProjectCreateInput
           if (mode === 'existing') {
-            if (!path?.trim()) return '缺少 path(mode=existing 需要项目目录的绝对路径),请用 shell 查看目录或向用户确认。'
+            if (!path?.trim()) return 'Missing path: mode=existing requires the project directory’s absolute path. Use run_command to inspect directories or ask the user.'
             input = { mode, path: path.trim(), ...(name?.trim() ? { name: name.trim() } : {}) }
           } else if (mode === 'new') {
             if (!parentPath?.trim() || !name?.trim())
-              return '缺少 parentPath 或 name(mode=new 需要父目录绝对路径与目录名)。'
+              return 'Missing parentPath or name: mode=new requires the parent directory’s absolute path and a directory name.'
             input = { mode, parentPath: parentPath.trim(), name: name.trim() }
           } else {
-            if (!gitUrl?.trim() || !parentPath?.trim()) return '缺少 gitUrl 或 parentPath(mode=git 需要)。'
+            if (!gitUrl?.trim() || !parentPath?.trim()) return 'Missing gitUrl or parentPath: mode=git requires both.'
             input = {
               mode,
               gitUrl: gitUrl.trim(),
@@ -329,8 +324,8 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
           const inRoot = deps.projects.isInsideProjectsRoot(target)
           const refused = await guardMutation(deps, {
             needsConfirm: !inRoot,
-            denied: '项目未创建',
-            command: `创建项目 ${target}${mode === 'git' ? `(克隆自 ${gitUrl!.trim()})` : ''}`,
+            denied: 'The project was not created',
+            command: `Create project ${target}${mode === 'git' ? `(cloned from ${gitUrl!.trim()})` : ''}`,
             toolCallId: options.toolCallId,
             toolName: 'create_project'
           })
@@ -344,22 +339,19 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     remove_project: tool({
-      description: tr(
-        '删除一个项目。缺省只移除登记(磁盘文件不动);deleteFiles=true 时连磁盘上的 worktree 目录一起删 —— 只对 worktree 项目生效,普通项目的磁盘目录不会被删除。删除前必须先向用户复述要删哪个,系统会弹确认卡。',
-        'Delete a project. By default only unregisters it (disk files stay); deleteFiles=true also deletes the on-disk worktree directory — only effective for worktree projects; normal project directories are never deleted. Restate which project will be deleted to the user first; the system shows a confirmation card.'
-      ),
+      description: 'Delete a project. By default only unregisters it (disk files stay); deleteFiles=true also deletes the on-disk worktree directory — only effective for worktree projects; normal project directories are never deleted. Restate which project will be deleted to the user first; the system shows a confirmation card.',
       inputSchema: z.object({
-        workspaceId: z.string().describe(tr('项目 id', 'Project id')),
-        deleteFiles: z.boolean().optional().describe(tr('连磁盘 worktree 目录一起删(只对 worktree 项目生效);缺省 false', 'Also delete the on-disk worktree directory (worktree projects only); default false'))
+        workspaceId: z.string().describe('Project id'),
+        deleteFiles: z.boolean().optional().describe('Also delete the on-disk worktree directory (worktree projects only); default false')
       }),
       execute: async ({ workspaceId, deleteFiles = false }, options) => {
         try {
           const workspace = deps.domainApi.getWorkspace(workspaceId)
-          if (!workspace) throw new Error(`项目不存在:${workspaceId}`)
+          if (!workspace) throw new Error(`Project not found: ${workspaceId}`)
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: '项目未删除',
-            command: `删除项目「${workspace.name}」(${workspace.path})${deleteFiles ? ',并删除其磁盘 worktree 目录' : '(仅移除登记,不动磁盘文件)'}`,
+            denied: 'The project was not deleted',
+            command: `Delete project "${workspace.name}" (${workspace.path})${deleteFiles ? ', including its on-disk worktree directory' : ' (unregister only; keep disk files)'}`,
             toolCallId: options.toolCallId,
             toolName: 'remove_project'
           })
@@ -373,24 +365,21 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     create_worktree: tool({
-      description: tr(
-        '在一个项目下新建 git worktree(独立工作树,落点 <项目目录>/.worktree/<标识>,并新建分支 worktree/<标识>),登记成子项目。要求源项目是 git 仓库且至少有一次提交。创建前系统会弹确认卡。',
-        'Create a git worktree under a project (an independent tree at <project>/.worktree/<id>, with a new branch worktree/<id>) and register it as a child project. The source project must be a git repo with at least one commit. A confirmation card is shown first.'
-      ),
+      description: 'Create a git worktree under a project (an independent tree at <project>/.worktree/<id>, with a new branch worktree/<id>) and register it as a child project. The source project must be a git repo with at least one commit. A confirmation card is shown first.',
       inputSchema: z.object({
-        workspaceId: z.string().describe(tr('源项目 id', 'Source project id')),
-        identifier: z.string().describe(tr('worktree 标识:字母 / 数字开头,可含 - _ .;既是目录名也是分支名的一部分', 'Worktree identifier: starts with a letter / digit and may contain - _ .; used as directory name and part of the branch name')),
-        name: z.string().optional().describe(tr('新项目展示名;缺省用 identifier', 'Display name for the new project; defaults to identifier')),
-        baseBranch: z.string().optional().describe(tr('基线分支;缺省仓库当前分支', 'Base branch; defaults to the repository’s current branch'))
+        workspaceId: z.string().describe('Source project id'),
+        identifier: z.string().describe('Worktree identifier: starts with a letter / digit and may contain - _ .; used as directory name and part of the branch name'),
+        name: z.string().optional().describe('Display name for the new project; defaults to identifier'),
+        baseBranch: z.string().optional().describe('Base branch; defaults to the repository’s current branch')
       }),
       execute: async ({ workspaceId, identifier, name, baseBranch }, options) => {
         try {
           const workspace = deps.domainApi.getWorkspace(workspaceId)
-          if (!workspace) throw new Error(`项目不存在:${workspaceId}`)
+          if (!workspace) throw new Error(`Project not found: ${workspaceId}`)
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: 'worktree 未创建',
-            command: `在项目「${workspace.name}」下创建 worktree ${identifier}${baseBranch?.trim() ? `(基线 ${baseBranch.trim()})` : ''}`,
+            denied: 'The worktree was not created',
+            command: `Create worktree ${identifier} under project "${workspace.name}"${baseBranch?.trim() ? `(base ${baseBranch.trim()})` : ''}`,
             toolCallId: options.toolCallId,
             toolName: 'create_worktree'
           })
@@ -408,24 +397,21 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     remove_worktree: tool({
-      description: tr(
-        '删除一个 worktree 子项目(登记 + 磁盘目录一起删)。只能删 worktree 项目,普通项目请用 remove_project。删除前系统会弹确认卡。',
-        'Delete a worktree child project (unregister and delete its disk directory together). Only worktree projects may be deleted this way; use remove_project for normal projects. A confirmation card is shown first.'
-      ),
+      description: 'Delete a worktree child project (unregister and delete its disk directory together). Only worktree projects may be deleted this way; use remove_project for normal projects. A confirmation card is shown first.',
       inputSchema: z.object({
-        workspaceId: z.string().describe(tr('worktree 子项目 id', 'Worktree child project id'))
+        workspaceId: z.string().describe('Worktree child project id')
       }),
       execute: async ({ workspaceId }, options) => {
         try {
           const workspace = deps.domainApi.getWorkspace(workspaceId)
-          if (!workspace) throw new Error(`项目不存在:${workspaceId}`)
+          if (!workspace) throw new Error(`Project not found: ${workspaceId}`)
           if (!workspace.isWorktree) {
-            return `「${workspace.name}」不是 worktree 项目;删除普通项目请用 remove_project。`
+            return `"${workspace.name}" is not a worktree project. Use remove_project to delete a regular project.`
           }
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: 'worktree 未删除',
-            command: `删除 worktree 项目「${workspace.name}」(${workspace.path}),含磁盘目录`,
+            denied: 'The worktree was not deleted',
+            command: `Delete worktree project "${workspace.name}" (${workspace.path}), including its disk directory`,
             toolCallId: options.toolCallId,
             toolName: 'remove_worktree'
           })
@@ -439,12 +425,9 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     list_task_triggers: tool({
-      description: tr(
-        '列出定时任务,含 id / 名称 / 归属项目 / 排程 / 启用态 / 下次触发时间。给 workspaceId 只看某个项目的,缺省列全部。改 / 删 / 启停定时任务前先用它拿到 id。',
-        'List scheduled tasks with id / name / project / schedule / enabled state / next run time. Pass workspaceId to limit to one project; otherwise all are listed. Use it to get ids before editing / deleting / enabling tasks.'
-      ),
+      description: 'List scheduled tasks with id / name / project / schedule / enabled state / next run time. Pass workspaceId to limit to one project; otherwise all are listed. Use it to get ids before editing / deleting / enabling tasks.',
       inputSchema: z.object({
-        workspaceId: z.string().optional().describe(tr('项目 id;缺省列出全部项目的定时任务', 'Project id; omit to list scheduled tasks from all projects'))
+        workspaceId: z.string().optional().describe('Project id; omit to list scheduled tasks from all projects')
       }),
       execute: async ({ workspaceId }) => {
         try {
@@ -457,40 +440,37 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     create_task_trigger: tool({
-      description: tr(
-        '给某个项目建一个**定时任务**:到点自动起一个会话,把 prompt 当作需求发给 agent 去做(无人值守、完全访问权限)。cron 是 5 段「分 时 日 月 周」(如 0 9 * * * = 每天 09:00,*/30 * * * * = 每 30 分钟);只跑一次的将来时刻用 at(毫秒时间戳,必须晚于现在)。创建前系统会弹确认卡。',
-        'Create a **scheduled task** for a project: at the scheduled time it starts a conversation and sends prompt to the agent (unattended, full access). cron uses 5 fields “minute hour day month weekday” (e.g. 0 9 * * * = daily at 09:00; */30 * * * * = every 30 minutes); for a one-off future time use at (epoch milliseconds, must be in the future). A confirmation card is shown first.'
-      ),
+      description: 'Create a **scheduled task** for a project: at the scheduled time it starts a conversation and sends prompt to the agent (unattended, full access). cron uses 5 fields “minute hour day month weekday” (e.g. 0 9 * * * = daily at 09:00; */30 * * * * = every 30 minutes); for a one-off future time use at (epoch milliseconds, must be in the future). A confirmation card is shown first.',
       inputSchema: z.object({
-        workspaceId: z.string().describe(tr('项目 id(list_projects 返回的 id)', 'Project id (as returned by list_projects)')),
-        name: z.string().describe(tr('任务名,展示用,如「每日依赖巡检」', 'Task name for display, e.g. “Daily dependency check”')),
-        prompt: z.string().describe(tr('触发时发给 agent 的需求原文,写清要它做什么、做完汇报什么', 'The exact request sent to the agent when triggered; state what it should do and what to report')),
+        workspaceId: z.string().describe('Project id (as returned by list_projects)'),
+        name: z.string().describe('Task name for display, e.g. “Daily dependency check”'),
+        prompt: z.string().describe('The exact request sent to the agent when triggered; state what it should do and what to report'),
         cron: z
           .string()
           .optional()
-          .describe(tr('5 段 cron:分 时 日 月 周(如 0 9 * * *);与 at 二选一', '5-field cron: minute hour day month weekday (e.g. 0 9 * * *); choose either this or at')),
+          .describe('5-field cron: minute hour day month weekday (e.g. 0 9 * * *); choose either this or at'),
         at: z
           .number()
           .optional()
-          .describe(tr('一次性触发时刻(毫秒级时间戳,必须晚于当前时间);能用 cron 表达就别用它', 'One-off trigger time (epoch milliseconds, must be in the future); prefer cron when it can express the schedule'))
+          .describe('One-off trigger time (epoch milliseconds, must be in the future); prefer cron when it can express the schedule')
       }),
       execute: async ({ workspaceId, name, prompt, cron, at }, options) => {
         try {
           const workspace = deps.domainApi.getWorkspace(workspaceId)
-          if (!workspace) throw new Error(`项目不存在:${workspaceId}(用 list_projects 先拿清单)`)
-          if (!name?.trim()) return '缺少 name(任务名)。'
-          if (!prompt?.trim()) return '缺少 prompt(触发时要发给 agent 的需求原文)。'
+          if (!workspace) throw new Error(`Project not found: ${workspaceId} (use list_projects to get valid ids)`)
+          if (!name?.trim()) return 'Missing name (scheduled task name).'
+          if (!prompt?.trim()) return 'Missing prompt (the request to send to the agent when triggered).'
           const expr = cron?.trim()
           if (!expr && at === undefined) {
-            return '需要 cron(5 段定时表达式)或 at(一次性触发时刻)其中之一;没有触发时间就不会被调度。'
+            return 'Provide either cron (a 5-field schedule) or at (a one-off trigger time); without a trigger time the task will not be scheduled.'
           }
-          if (expr && at !== undefined) return 'cron 与 at 只能给一个:定时用 cron,只跑一次用 at。'
+          if (expr && at !== undefined) return 'Provide either cron or at, not both: use cron for recurring tasks and at for one-off tasks.'
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: '定时任务未创建',
-            command: `在项目「${workspace.name}」创建定时任务「${name.trim()}」:${
-              expr ?? `一次性 ${new Date(at!).toISOString()}`
-            } —— 到点会以完全访问权限无人值守地跑 agent`,
+            denied: 'The scheduled task was not created',
+            command: `Create scheduled task "${name.trim()}" in project "${workspace.name}": ${
+              expr ?? `one-off at ${new Date(at!).toISOString()}`
+            } — it will run the agent unattended with full access`,
             toolCallId: options.toolCallId,
             toolName: 'create_task_trigger'
           })
@@ -510,39 +490,36 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     update_task_trigger: tool({
-      description: tr(
-        '修改或启停一个定时任务:可改 name(任务名)、prompt(需求原文)、cron / at(触发时间)、enabled(启用态)。仅传 id + enabled=true / false 即可启用 / 停用。**只传要改的字段,其余保持原样**;给了 cron 或 at 之一 = 把触发方式换成那种(两者互斥)。id 来自 list_task_triggers。修改遵循当前权限档,确认模式下会弹确认卡。',
-        'Update, enable, or disable a scheduled task: name, prompt, cron / at (schedule), enabled. Pass only id + enabled=true / false to enable / disable it. **Pass only the fields to change; the rest stay as-is**; passing cron or at switches the trigger type (they are mutually exclusive). Ids come from list_task_triggers. Changes follow the current permission mode; confirm mode shows a confirmation card.'
-      ),
+      description: 'Update, enable, or disable a scheduled task: name, prompt, cron / at (schedule), enabled. Pass only id + enabled=true / false to enable / disable it. **Pass only the fields to change; the rest stay as-is**; passing cron or at switches the trigger type (they are mutually exclusive). Ids come from list_task_triggers. Changes follow the current permission mode; confirm mode shows a confirmation card.',
       inputSchema: z.object({
-        id: z.string().describe(tr('定时任务 id(list_task_triggers 返回的 id)', 'Scheduled task id (as returned by list_task_triggers)')),
-        name: z.string().optional().describe(tr('新的任务名', 'New task name')),
-        prompt: z.string().optional().describe(tr('新的需求原文(触发时发给 agent 的话)', 'New request text (sent to the agent on trigger)')),
+        id: z.string().describe('Scheduled task id (as returned by list_task_triggers)'),
+        name: z.string().optional().describe('New task name'),
+        prompt: z.string().optional().describe('New request text (sent to the agent on trigger)'),
         cron: z
           .string()
           .optional()
-          .describe(tr('新的 5 段 cron(分 时 日 月 周);与 at 互斥,给了就把触发方式换成 cron', 'New 5-field cron (minute hour day month weekday); mutually exclusive with at — supplying it switches the trigger type to cron')),
+          .describe('New 5-field cron (minute hour day month weekday); mutually exclusive with at — supplying it switches the trigger type to cron'),
         at: z
           .number()
           .optional()
-          .describe(tr('新的一次性触发时刻(毫秒时间戳,必须晚于现在);与 cron 互斥,给了就把触发方式换成 at', 'New one-off trigger time (epoch milliseconds, must be in the future); mutually exclusive with cron — supplying it switches the trigger type to at')),
-        enabled: z.boolean().optional().describe(tr('true=启用,false=停用;可单独修改此字段,缺省保持原状', 'true=enable, false=disable; may be changed on its own, unchanged if omitted'))
+          .describe('New one-off trigger time (epoch milliseconds, must be in the future); mutually exclusive with cron — supplying it switches the trigger type to at'),
+        enabled: z.boolean().optional().describe('true=enable, false=disable; may be changed on its own, unchanged if omitted')
       }),
       execute: async ({ id, name, prompt, cron, at, enabled }, options) => {
         try {
           const trigger = deps.triggers.list().find((t) => t.id === id)
-          if (!trigger) return `找不到定时任务 ${id}(用 list_task_triggers 拿最新清单)。`
+          if (!trigger) return `Scheduled task not found: ${id} (use list_task_triggers to get current ids).`
           const changes: string[] = []
-          if (name?.trim()) changes.push(`名称改为「${name.trim()}」`)
-          if (prompt?.trim()) changes.push('更新需求原文')
-          if (cron?.trim()) changes.push(`触发方式改为 cron ${cron.trim()}`)
-          if (at !== undefined) changes.push(`触发方式改为一次性 ${new Date(at).toISOString()}`)
-          if (enabled !== undefined) changes.push(enabled ? '启用' : '停用')
-          if (!changes.length) return '没有给出要修改的字段(name / prompt / cron / at / enabled 至少给一个)。'
+          if (name?.trim()) changes.push(`Rename to "${name.trim()}"`)
+          if (prompt?.trim()) changes.push('Update request text')
+          if (cron?.trim()) changes.push(`Change schedule to cron ${cron.trim()}`)
+          if (at !== undefined) changes.push(`Change schedule to one-off at ${new Date(at).toISOString()}`)
+          if (enabled !== undefined) changes.push(enabled ? 'Enable' : 'Disable')
+          if (!changes.length) return 'No fields to update. Provide at least one of name / prompt / cron / at / enabled.'
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: '定时任务未修改',
-            command: `修改定时任务「${trigger.name}」:${changes.join('、')}`,
+            denied: 'The scheduled task was not updated',
+            command: `Update scheduled task "${trigger.name}": ${changes.join('; ')}`,
             toolCallId: options.toolCallId,
             toolName: 'update_task_trigger'
           })
@@ -563,21 +540,18 @@ export function buildProjectTools(deps: ProjectToolsDeps): ToolSet {
     }),
 
     delete_task_trigger: tool({
-      description: tr(
-        '删除一个定时任务(只删规则,不动它已经起出来的会话)。id 来自 list_task_triggers。删除前系统会弹确认卡。',
-        'Delete a scheduled task (deletes only the rule, not conversations it already started). Ids come from list_task_triggers. A confirmation card is shown first.'
-      ),
+      description: 'Delete a scheduled task (deletes only the rule, not conversations it already started). Ids come from list_task_triggers. A confirmation card is shown first.',
       inputSchema: z.object({
-        id: z.string().describe(tr('定时任务 id(list_task_triggers 返回的 id)', 'Scheduled task id (as returned by list_task_triggers)'))
+        id: z.string().describe('Scheduled task id (as returned by list_task_triggers)')
       }),
       execute: async ({ id }, options) => {
         try {
           const trigger = deps.triggers.list().find((t) => t.id === id)
-          if (!trigger) return `找不到定时任务 ${id}(用 list_task_triggers 拿最新清单)。`
+          if (!trigger) return `Scheduled task not found: ${id} (use list_task_triggers to get current ids).`
           const refused = await guardMutation(deps, {
             needsConfirm: true,
-            denied: '定时任务未删除',
-            command: `删除定时任务「${trigger.name}」`,
+            denied: 'The scheduled task was not deleted',
+            command: `Delete scheduled task "${trigger.name}"`,
             toolCallId: options.toolCallId,
             toolName: 'delete_task_trigger'
           })

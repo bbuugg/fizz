@@ -84,7 +84,7 @@ var CONTAINER_AGENT_TOOL_KEYS = [
 	"edit",
 	"glob",
 	"grep",
-	"shell",
+	"run_command",
 	"skill",
 	"web_fetch",
 	"ask"
@@ -119,7 +119,7 @@ var SUBAGENT_TOOL_KEYS = [
 	"edit",
 	"glob",
 	"grep",
-	"shell",
+	"run_command",
 	"skill",
 	"web_fetch",
 	"todowrite"
@@ -442,6 +442,85 @@ function browserUserAgent(mode, actualDesktopUa) {
 }
 /** 手机 UA 对应的 `navigator.platform`（桌面不覆盖，保持宿主原样） */
 var MOBILE_PLATFORM = "Linux armv8l";
+// packages/contracts/src/prefs.ts
+/**
+* 数值上下限**直接用 agent-api 的常量**，不在这里重写一遍：
+* 两边一旦漂移，就会出现「服务端允许 10、prefs 卡在 16」或反之，夹紧逻辑互相打架。
+*/
+/**
+* 客户端偏好的**服务端权威表**：哪些 key 要跨端一致、各自怎么归一化。
+*
+* ## 为什么需要这张表
+*
+* 这批偏好原本是各模块自己 `localStorage.setItem`，于是有三个坑：
+* 1. 桌面端设置页是独立窗口（另一个渲染进程 = 另一份 store 单例），改完主窗口不生效；
+* 2. 手机 / 另一台机器打开看到的是自己那份，永远对不齐；
+* 3. 最要命的一条：`maxRetries` / `maxSteps` / `toolCallConcurrency` / `toolIntent` 是
+*    **服务端 agent 循环真正读取的值**，存在浏览器里意味着**定时任务**（`scheduler.ts`
+*    直接 `startTurn`，不经过任何渲染端）永远只能拿到 `runAgent` 的缺省值 ——
+*    用户在设置页填的数字对无人值守的任务完全不生效。
+*
+* 现在改成：服务端存一份（`CoreData.prefs`），写入走**一个通用 patch 接口**
+* `POST /api/prefs`（提交几个 key 就改几个，不按 key 开接口），变更经 `state-ws` 的
+* `prefs` 域推给所有端；各端只把 localStorage 当**首帧缓存**（避免默认值闪一下、离线可用）。
+*
+* ## 值一律是字符串
+*
+* localStorage 里本来全是字符串，服务端沿用同形就能直接镜像：前端 `writePref` 原样上行、
+* 下行原样写回，不用两套序列化，也不会因为「服务端存数字、本地存字符串」而反复判等失败。
+* 归一化只在这一层做一次，服务端只落合法值。
+*
+* ## 谁**不**在这张表里
+*
+* - `fizz.language`：已有专属字段 `CoreData.language` + `/api/system/language`（服务端构建
+*   系统提示词也要用），再存一份就是双真源；
+* - `fizz.web.colorThemes`：自定义主题含背景图 **data URL**（单张上限 1.6MB），本来就在
+*   localStorage 配额边缘，不适合塞进每次全量推送的快照（要同步得走对象存储）；
+* - 设备形态相关的：`terminalFontSize` / `shortcuts` / `keepScreenAwake` /
+*   监控轮询间隔 / 面板宽度 —— 手机与桌面的诉求相反（字号、键位、亮屏、屏宽、
+*   1 秒轮询在手机上就是耗电耗流量），同步过去是**负体验**；它们继续留在本地
+*   （跨窗口由 `prefs-sync` 的本地总线管）。
+*
+* 「通知开关」曾经也在这份名单里，现在挪进来了：它是**用户的意愿**（"别打扰我"），
+* 不随设备变；而真正的差异是**系统授权**，那是每台设备各问一次的，不该由偏好表代管
+* （偏好开着但没授权的端会自己退到应用内 toast，见 `notify.ts`）。
+*/
+/** 服务端同步的偏好 key（与 localStorage 的 key 完全相同，一处改两处都要认） */
+var PREF_KEYS = [
+	"fizz.web.permissionMode",
+	"fizz.web.sandboxMode",
+	"fizz.web.confirmTimeout",
+	"fizz.web.maxRetries",
+	"fizz.web.maxSteps",
+	"fizz.web.toolCallConcurrency",
+	"fizz.web.compactionThreshold",
+	"fizz.web.compactionTarget",
+	"fizz.web.compactionMaxOutputTokens",
+	"fizz.web.compactionSafetyMargin",
+	"fizz.agent.terminalShell",
+	"fizz.web.terminalCopyOnSelect",
+	"fizz.web.terminalPasteOnRightClick",
+	"fizz.web.terminalCommandPrediction",
+	"fizz.web.terminalCommandHistory",
+	"fizz.web.terminalScrollback",
+	"fizz.web.gitTreeView",
+	"fizz.web.fsShowIgnored",
+	"fizz.web.editorWordWrap",
+	"fizz.web.editorLineNumbers",
+	"fizz.file-manager.view",
+	"fizz.file-manager.show-hidden",
+	"fizz.web.notify",
+	"fizz.web.voiceSilenceTimeout",
+	"fizz.web.voiceBackend",
+	"fizz.web.voiceLanguage",
+	"fizz.agent.speechModel",
+	"fizz.agent.speechAcceleration",
+	"fizz.agent.speechUnloadTimeout",
+	"fizz.agent.speechSilenceFilter"
+];
+var DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048;
+var DEFAULT_COMPACTION_SAFETY_MARGIN = 1024;
+new Set(PREF_KEYS);
 // packages/contracts/src/quote-pointer.ts
 /**
 * 引用（划选消息里的一段话）在**正文文本**里的标记协议。
@@ -635,7 +714,7 @@ var MAX_STRUCTURED_OUTPUT_CHARS = 8e3;
 /**
 * 工具结果 -> 模型消息的输出结构（字符串走 text，其余序列化成 json；失败走 error-text）。
 *
-* 这里**不做落盘**：output-log（全文落盘 + 行号续读）只用于 shell /
+* 这里**不做落盘**：output-log（全文落盘 + 行号续读）只用于 run_command /
 * web_fetch（见 @fizz/tools 的 output-log.ts），其余工具的超长输出要么靠自己的参数
 * 分页（read / grep），要么在这里按字符上限截断 —— 结构化结果至少
 * 要有上限，否则一个返回大数组的工具能把整轮上下文顶爆。
@@ -968,7 +1047,7 @@ async function toModelMessageGroups(history, opts) {
 /**
 * 上下文压缩：把较早的对话历史换成一段**流式生成**的摘要。
 *
-* 缺省在窗口占用 80% 时触发（设置可覆盖），尾部保留最近 N 条消息。
+* 缺省在窗口占用 80% 时触发（设置可覆盖），按目标 token 预算与安全步骤边界选择保留尾部。
 * 摘要通过 `onDelta` 逐帧吐出，调用方转成 `compaction-delta` 事件喂给前端 ——
 * 渲染与思考完全同一套折叠块，只有图标和标题不同。
 *
@@ -982,10 +1061,8 @@ async function toModelMessageGroups(history, opts) {
 * 4. **压过的必须能原样重建**：整轮压缩记 `retainedFrom`，轮内压缩再记 `compactedThrough`
 *    （摘要覆盖到哪条工具调用），落盘后 `toModelMessageGroups` 据此丢掉已被摘要覆盖的过程。
 */
-/** 默认保留的最近消息条数（调用方可覆盖，缺省与设置页偏好同源） */
-var DEFAULT_KEEP_RECENT = 12;
 /** 摘要上限：它每轮都要发，不能让它自己把窗口吃掉 */
-var COMPACT_MAX_OUTPUT_TOKENS = 2048;
+var COMPACT_MAX_OUTPUT_TOKENS = DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS;
 /** 摘要请求里单条工具结果的截断长度（字符）：远超这个数没有摘要价值 */
 var MAX_TOOL_RESULT_CHARS$1 = 2e3;
 /** 摘要请求的系统提示词：要求结构化，并强调保留可执行的细节 */
@@ -1009,71 +1086,86 @@ var COMPACT_SYSTEM_PROMPT = `你是一个对话压缩器。把给定的对话历
 - 不要复述工具调用的全过程，只保留结论和对后续有用的细节；
 - 不要说「上面提到」「如前所述」——读这份摘要的人看不到原文；
 - 直接输出摘要正文，不要寒暄、不要说「以下是摘要」。`;
-/** 从 `from` 起往后找第一条 assistant 消息（步骤边界）；找不到 = `messages.length` */
-function stepBoundaryFrom(messages, from) {
-	let index = Math.max(1, from);
-	while (index < messages.length && messages[index].role !== "assistant") index += 1;
-	return index;
-}
-/** 这一段历史里最后一次工具调用的 id；没有工具调用 = undefined（做不了落盘锚点） */
-function lastToolCallId(messages) {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const { content } = messages[index];
-		if (typeof content === "string") continue;
-		const call = content.findLast((part) => part.type === "tool-call");
-		if (call?.toolCallId) return call.toolCallId;
-	}
-}
 /**
-* 按「保留最近 N 条」切分，切点只落在**安全边界**上。
+* 仅按尾部 token 预算选择可保留上下文；安全边界限定为完整轮次或已完成工具步骤。
+* 候选按最早的保留位置排序，优先保留更长尾部；预算装不下时再向后移动到更短的安全尾部。
+* 轮内切分时当前用户原话始终原样放在尾部，工具调用与结果不拆开。
 *
-* 从「最近 N 条」的起点找起：
-* - 恰好是这一轮的第一步（当前这轮还不满 N 条）→ **整轮压缩**：切掉的都是之前几轮，
-*   不摘要当前这轮的用户消息，也不需要锚点；
-* - 落在当前这一轮中间 → **轮内压缩**：切在第一条 assistant 消息之前（步骤边界，它前面的
-*   tool-call 必然都已出结果），当前这轮的用户消息**原样留在尾部** —— 摘要再全也代替不了
-*   用户原话；摘要覆盖到切点前最后一次工具调用为止（`compactedThrough`）；
-* - 尾部超出 `maxTailTokens` → 继续往后切，每一刀都仍落在步骤边界上。
-*
-* 以前切点一律前移到 user 边界：一轮长任务自己占了窗口的大半时，head 里只剩上一份摘要
-* （甚至什么都剩不下），「压缩」等于拿摘要去压摘要，占用纹丝不动。
-*
-* 切不出有东西可压的 head（消息总数 ≤ N、没有工具调用可做锚点）时返回 `head: []`（不压缩）。
+* 无安全切点时返回 `head: []`；有安全切点但尾部都超预算时返回明确失败，绝不截断消息。
 */
-function splitForCompaction(messages, keepRecent = DEFAULT_KEEP_RECENT, opts) {
+function splitForCompaction(messages, opts) {
 	const none = {
 		head: [],
 		tail: messages
 	};
-	if (keepRecent <= 0 || messages.length <= keepRecent) return none;
-	const raw = messages.length - keepRecent;
-	let turn = raw;
-	while (turn > 0 && !isConversationUserMessage(messages[turn])) turn -= 1;
-	const hasEarlierTurns = turn > 0 && messages.slice(0, turn).some(isConversationUserMessage);
-	const wholeTurn = () => ({
-		head: messages.slice(0, turn),
-		tail: messages.slice(turn)
-	});
-	const budget = opts?.maxTailTokens;
-	const overBudget = (from) => budget !== void 0 && estimateMessagesTokens(messages.slice(from)) > budget;
-	let cut = stepBoundaryFrom(messages, raw);
-	if (cut >= messages.length) return hasEarlierTurns && !overBudget(turn) ? wholeTurn() : none;
-	while (overBudget(cut)) {
-		const next = stepBoundaryFrom(messages, cut + 1);
-		if (next >= messages.length) break;
-		cut = next;
+	if (!Number.isFinite(opts.maxTailTokens) || opts.maxTailTokens < 0) return {
+		...none,
+		failure: "tail-budget"
+	};
+	/** 每条消息独立估算，因此可以用后缀和在 O(n) 时间评估所有尾部预算。 */
+	const suffixTokens = new Array(messages.length + 1).fill(0);
+	for (let index = messages.length - 1; index >= 0; index -= 1) suffixTokens[index] = suffixTokens[index + 1] + estimateMessagesTokens([messages[index]]);
+	/** 每个前缀是否已回齐工具结果，以及此前最后一个调用 id（轮内落盘锚点）。 */
+	const safePrefix = new Array(messages.length + 1).fill(true);
+	const lastCallInPrefix = new Array(messages.length + 1);
+	const pendingCalls = /* @__PURE__ */ new Set();
+	let lastCall;
+	for (let index = 0; index < messages.length; index += 1) {
+		const { content } = messages[index];
+		if (typeof content !== "string") {
+			for (const part of content) if (part.type === "tool-call" && part.toolCallId) {
+				pendingCalls.add(part.toolCallId);
+				lastCall = part.toolCallId;
+			} else if (part.type === "tool-result" && part.toolCallId) pendingCalls.delete(part.toolCallId);
+		}
+		safePrefix[index + 1] = pendingCalls.size === 0;
+		lastCallInPrefix[index + 1] = lastCall;
 	}
-	if (cut === turn + 1) return hasEarlierTurns ? wholeTurn() : none;
-	let keptFrom = cut - 1;
-	while (keptFrom > 0 && !isConversationUserMessage(messages[keptFrom])) keptFrom -= 1;
-	if (!isConversationUserMessage(messages[keptFrom])) return none;
-	const head = messages.slice(0, cut);
-	const compactedThrough = lastToolCallId(head);
-	if (!compactedThrough) return none;
+	/** 从每个位置往左最近的真实用户消息；轮内切分须重复保留该用户原话。 */
+	const previousUser = new Array(messages.length).fill(-1);
+	let latestUser = -1;
+	for (let index = 0; index < messages.length; index += 1) {
+		if (isConversationUserMessage(messages[index])) latestUser = index;
+		previousUser[index] = latestUser;
+	}
+	const candidates = [];
+	for (let cut = 1; cut < messages.length; cut += 1) {
+		if (!isConversationUserMessage(messages[cut])) continue;
+		if (!safePrefix[cut]) continue;
+		candidates.push({
+			retainedFromIndex: cut,
+			cutIndex: cut,
+			wholeTurn: true
+		});
+	}
+	for (let cut = 1; cut < messages.length; cut += 1) {
+		if (messages[cut].role !== "assistant") continue;
+		const retainedFromIndex = previousUser[cut - 1];
+		if (retainedFromIndex < 0) continue;
+		if (!safePrefix[cut]) continue;
+		const compactedThrough = lastCallInPrefix[cut];
+		if (!compactedThrough) continue;
+		candidates.push({
+			retainedFromIndex,
+			cutIndex: cut,
+			wholeTurn: false,
+			compactedThrough
+		});
+	}
+	if (!candidates.length) return {
+		...none,
+		failure: "no-safe-boundary"
+	};
+	candidates.sort((a, b) => a.retainedFromIndex - b.retainedFromIndex || Number(b.wholeTurn) - Number(a.wholeTurn) || a.cutIndex - b.cutIndex);
+	const selected = candidates.find(({ retainedFromIndex, cutIndex, wholeTurn }) => (wholeTurn ? suffixTokens[cutIndex] : suffixTokens[cutIndex] + suffixTokens[retainedFromIndex] - suffixTokens[retainedFromIndex + 1]) <= opts.maxTailTokens);
+	if (!selected) return {
+		...none,
+		failure: "tail-budget"
+	};
 	return {
-		head,
-		tail: [messages[keptFrom], ...messages.slice(cut)],
-		compactedThrough
+		head: messages.slice(0, selected.cutIndex),
+		tail: selected.wholeTurn ? messages.slice(selected.cutIndex) : [messages[selected.retainedFromIndex], ...messages.slice(selected.cutIndex)],
+		...selected.compactedThrough ? { compactedThrough: selected.compactedThrough } : {}
 	};
 }
 /** 触发压缩的占用线（token） */
@@ -1093,11 +1185,17 @@ function shouldCompact(usedTokens, contextWindow, thresholdPercent = 80) {
 * 压缩后尾部允许占用的上限：尾部自己不能把窗口又顶回触发线上，再给摘要留出它的输出上限。
 * `baseTokens` 是每次请求都要带的系统提示词 + 工具定义。
 *
-* 算不出正数（窗口小到连摘要都放不下）返回 undefined = 不设预算，切点只由 `keepRecent` 决定。
+* 固定开销已经吃满目标时预算钉为 0；不能退化成「不设预算」而误以为满足了压缩目标。
 */
-function compactionTailBudget(contextWindow, thresholdPercent = 80, baseTokens = 0) {
-	const budget = compactionThresholdTokens(contextWindow, thresholdPercent) - baseTokens - COMPACT_MAX_OUTPUT_TOKENS;
-	return budget > 0 ? budget : void 0;
+function compactionTailBudget(contextWindow, targetPercent = 65, baseTokens = 0, maxOutputTokens = COMPACT_MAX_OUTPUT_TOKENS, safetyMarginTokens = DEFAULT_COMPACTION_SAFETY_MARGIN, thresholdPercent = 80) {
+	const wrapperTokens = estimateMessagesTokens([compactionSummaryMessage("")]);
+	const available = compactionThresholdTokens(contextWindow, Math.min(targetPercent, thresholdPercent)) - baseTokens - wrapperTokens - safetyMarginTokens;
+	const summaryReserve = Math.min(maxOutputTokens, Math.floor(Math.max(0, available) / 2));
+	return Math.max(0, available - summaryReserve);
+}
+/** 压缩目标不会高于触发阈值，避免自动压缩后反而超过启动时用量。 */
+function compactionTargetTokens(contextWindow, targetPercent = 65, thresholdPercent = 80) {
+	return compactionThresholdTokens(contextWindow, Math.min(targetPercent, thresholdPercent));
 }
 /** 把一条消息折成摘要请求里的一行可读文本 */
 function messageToLine(message) {
@@ -1189,8 +1287,21 @@ function historyToCompactContent(messages) {
 * engine.ts 里把主循环 `maxRetries` 关成 0 的那段注释）。
 */
 async function compactContext(opts) {
-	const { head, tail, compactedThrough } = splitForCompaction(opts.messages, opts.keepRecent, { maxTailTokens: opts.maxTailTokens });
-	if (head.length === 0) return void 0;
+	const configuredOutputLimit = opts.maxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS;
+	const split = splitForCompaction(opts.messages, { maxTailTokens: opts.maxTailTokens });
+	const { head, tail, compactedThrough } = split;
+	if (head.length === 0) {
+		if (split.failure === "tail-budget") opts.onFailure?.("压缩无法满足尾部 token 预算；为避免丢失当前任务或不完整步骤，原上下文未改动。");
+		else if (split.failure === "no-safe-boundary") opts.onFailure?.("当前历史没有可安全压缩的完整步骤；为避免丢失消息，原上下文未改动。");
+		return;
+	}
+	const wrapperTokens = estimateMessagesTokens([compactionSummaryMessage("")]);
+	const outputAllowance = opts.maxContextTokens === void 0 ? configuredOutputLimit : opts.maxContextTokens - (opts.baseTokens ?? 0) - (opts.safetyMarginTokens ?? 0) - wrapperTokens - estimateMessagesTokens(tail);
+	if (outputAllowance <= 0) {
+		opts.onFailure?.("必留消息与固定开销已经超过压缩目标预算；原上下文未改动。");
+		return;
+	}
+	const maxOutputTokens = Math.max(1, Math.min(configuredOutputLimit, Math.floor(outputAllowance)));
 	const keptUsers = tail.filter(isConversationUserMessage).length;
 	const retainedFrom = opts.userMessageIds?.at(-keptUsers);
 	if (opts.userMessageIds && (!keptUsers || !retainedFrom)) return void 0;
@@ -1211,7 +1322,7 @@ async function compactContext(opts) {
 					text: "请压缩以下历史记录，并按系统要求输出摘要。"
 				}, ...compactContent]
 			}],
-			maxOutputTokens: COMPACT_MAX_OUTPUT_TOKENS,
+			maxOutputTokens,
 			...opts.signal ? { abortSignal: opts.signal } : {}
 		});
 		for await (const delta of result.textStream) {
@@ -1224,14 +1335,19 @@ async function compactContext(opts) {
 		return;
 	}
 	if (!text.trim()) return void 0;
+	const afterTokens = estimateMessagesTokens([compactionSummaryMessage(text.trim()), ...tail]);
+	if (opts.maxContextTokens !== void 0 && (opts.baseTokens ?? 0) + afterTokens + (opts.safetyMarginTokens ?? 0) > opts.maxContextTokens) {
+		opts.onFailure?.("压缩摘要生成后，完整上下文仍超过目标预算；原上下文未改动。");
+		return;
+	}
 	return {
 		text: text.trim(),
 		kept: tail,
 		...retainedFrom ? { retainedFrom } : {},
 		...compactedThrough ? { compactedThrough } : {},
 		beforeTokens,
-		afterTokens: estimateMessagesTokens(tail) + estimateTokens(text.trim()),
-		...opts.maxTailTokens !== void 0 ? { tailBudgetMet: estimateMessagesTokens(tail) <= opts.maxTailTokens } : {}
+		afterTokens,
+		tailBudgetMet: estimateMessagesTokens(tail) <= opts.maxTailTokens
 	};
 }
 // packages/plugin/src/logger.ts
@@ -2434,7 +2550,7 @@ function findPwsh() {
 	]) ?? findInPath("pwsh");
 }
 /**
-* Agent 的 `shell` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
+* Agent 的 `run_command` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
 *
 * Windows 上优先 PowerShell 7（`pwsh`）：同一套语法但启动更快、UTF-8 默认行为更少坑；
 * 没装才退回系统自带的 `powershell.exe`（5.1）。POSIX 恒为 `/bin/bash`。
@@ -2447,7 +2563,7 @@ function findPwsh() {
 /**
 * Git for Windows 的 `bash.exe` 绝对路径；没装返回 null。
 *
-* Agent 的 `shell` 在 Windows 上优先用它能拿到 POSIX 工具链（ls / grep / sed /
+* Agent 的 `run_command` 在 Windows 上优先用它能拿到 POSIX 工具链（ls / grep / sed /
 * 管道），与主流编码代理一致；没有 Git Bash 时回退 PowerShell（见 `commandShellPath()`）。
 *
 * 探测覆盖官方安装器（Program Files 下 32/64 位）、Git for Windows 便携版
@@ -2464,7 +2580,7 @@ function gitBashPath() {
 	]) ?? findInPath("bash.exe");
 }
 /**
-* Agent 的 `shell` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
+* Agent 的 `run_command` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
 *
 * Windows 上**优先 Git Bash**（拿到 POSIX 工具链，与主流编码代理一致）；没有 Git Bash 才退回
 * PowerShell 7（`pwsh`，启动更快、UTF-8 默认行为更少坑），再没装就退到系统自带的 5.1。
@@ -3631,10 +3747,16 @@ var AGENT = {
 	"模型不在这里加：保存后到列表里用「添加模型」或「从上游拉取」。": "Models are not added here: after saving, use “Add model” or “Fetch from upstream” in the list.",
 	"编辑模型": "Edit model",
 	"模型 id": "Model id",
+	"模型名称": "Model name",
+	"模型 {id} 的名称": "Name for model {id}",
+	"默认使用模型 id，可自定义；留空恢复默认，不影响接口调用。": "Defaults to the model id. Customize it or leave blank to reset; API calls are unaffected.",
+	"编辑模型名称 / id / 上下文窗口上限 / 输出上限 / 能力开关 / 接口风格": "Edit model name / id / context window limit / output limit / capabilities / API style",
 	"如 gpt-4o-mini、openrouter/anthropic/claude-3-haiku": "e.g. gpt-4o-mini, openrouter/anthropic/claude-3-haiku",
 	"上下文窗口（输入 + 输出共用的总上限，圆环分母）": "Context window (combined input + output limit; usage-ring denominator)",
+	"上下文窗口上限": "Context window limit",
 	"要填正整数（token），留空 = 默认": "Must be a positive integer (tokens); blank = default",
 	"输入 + 输出共用；k = 1000（不是 1024）": "Shared by input + output; k = 1000 (not 1024)",
+	"模型窗口上限；输入 + 输出共用；k = 1000（不是 1024）": "Model context limit, shared by input and output; k = 1000 (not 1024)",
 	"最大输出 token（单次回复上限）": "Max output tokens (per-reply limit)",
 	"留空 = 不限制（如 4000、64000）": "Blank = unlimited (e.g. 4000, 64000)",
 	"不限": "Unlimited",
@@ -3675,6 +3797,12 @@ var AGENT = {
 	"重新读取这一面": "Reload this surface",
 	"重新读取（插件的 render 会在服务端再跑一次）": "Reload (the plugin render runs again on the server)",
 	"读取中…": "Loading…",
+	"系统监控": "System monitor",
+	"监控不可用": "Monitor unavailable",
+	"CPU": "CPU",
+	"内存": "Memory",
+	"网速：下行 {down} · 上行 {up}": "Network: down {down} · up {up}",
+	"系统监控与进程管理": "System monitor and process manager",
 	"插件界面加载失败": "Failed to load the plugin UI",
 	"插件界面崩了": "The plugin UI crashed",
 	"还没连上服务端": "Not connected to the server yet",
@@ -3838,6 +3966,8 @@ var CHAT = {
 	"提交全部答案": "Submit all answers",
 	"折叠提问卡": "Collapse question card",
 	"展开提问卡": "Expand question card",
+	"收起待发送列表": "Collapse pending messages",
+	"展开待发送列表": "Expand pending messages",
 	"还有 {count} 题没答": "{count} question(s) left",
 	"提交": "Submit",
 	"跳过": "Skip",
@@ -3934,6 +4064,11 @@ var CHAT = {
 	"思考档：{name}（由外部 Agent 提供，session/set_config_option 切换）": "Thinking level: {name} (provided by the external agent; switched via session/set_config_option)",
 	"思考档": "Thinking level",
 	"上下文用量": "Context usage",
+	"本会话上下文窗口": "This conversation’s context window",
+	"模型上限 {max} tokens，低于最小可调窗口 {min}": "Model limit ({max} tokens) is below the minimum adjustable window ({min})",
+	"模型上限 {max} tokens，已达到最小可调窗口": "Model limit is {max} tokens, already at the minimum adjustable window",
+	"最小 {min}，模型上限 {max} tokens；松开后下轮生效": "Minimum {min}, model limit {max} tokens; applies next turn after release.",
+	"恢复模型上限": "Reset to model limit",
 	"本轮累计输入": "Input this turn",
 	"其中系统提示词 + 工具": "of which system prompt + tools",
 	"其中缓存命中": "of which cache hits",
@@ -4082,9 +4217,12 @@ var CHAT = {
 	"上下文压缩": "Context compaction",
 	"达到窗口占用阈值时自动把较早历史压成摘要；摘要像思考一样显示在消息里，刷新不丢": "When context usage hits the threshold, older history is compressed into a summary; it appears in the message like thinking and survives refresh",
 	"触发阈值（窗口占比）": "Trigger threshold (window usage)",
-	"保留最近消息数": "Keep recent messages",
 	"压缩触发阈值": "Compaction trigger threshold",
-	"压缩保留消息数": "Compaction keep-recent count",
+	"压缩后目标（窗口占比）": "Post-compaction target (context window)",
+	"摘要最大输出 token": "Maximum summary output tokens",
+	"估算安全余量": "Estimation safety margin",
+	"达到触发阈值时压缩较早历史；只有完整请求估算达到目标预算才会采用摘要，否则保留原上下文并报告原因。": "When the trigger is reached, older history is summarized. The summary is applied only if the estimated full request meets the target; otherwise the original context is kept and the reason is reported.",
+	"压缩目标不会高于触发阈值；预算包含固定提示开销与估算安全余量。": "The compaction target is capped at the trigger threshold; its budget includes fixed prompt overhead and the estimation safety margin.",
 	"已压缩上下文 · 查看摘要": "Context compacted · view summary",
 	"思考了几秒": "Thought for a few seconds",
 	"思考了 {seconds} 秒": "Thought for {seconds}s",
@@ -5058,7 +5196,8 @@ var WORKSPACE = {
 	"并排视图": "Split view",
 	"自动折行": "Wrap lines",
 	"关闭自动折行": "Disable line wrapping",
-	"并排视图固定折行": "Split view always wraps lines",
+	"修改前代码": "Code before changes",
+	"修改后代码": "Code after changes",
 	"展开全部未修改行": "Expand all unmodified lines",
 	"收起全部未修改行": "Collapse all unmodified lines",
 	"复制 diff": "Copy diff"
@@ -5187,7 +5326,7 @@ function buildSkillsPromptSection(skills) {
 		...skills.map((s) => `- ${s.name}：${s.description}`),
 		"使用约定：",
 		"- 判断任务与某个技能相关时，**先调用 skill 读它的完整说明，再严格按说明执行**；不要凭技能名猜做法；",
-		"- 技能说明里提到的脚本 / 参考资料，用 skill 的 file 参数读取，或用 shell 以绝对路径执行；",
+		"- 技能说明里提到的脚本 / 参考资料，用 skill 的 file 参数读取，或用 run_command 以绝对路径执行；",
 		"- 技能与当前任务无关时不要提及，也不要在正文里罗列技能清单。"
 	].join("\n"), [
 		"## Available skills",
@@ -5195,7 +5334,7 @@ function buildSkillsPromptSection(skills) {
 		...skills.map((s) => `- ${s.name}: ${s.description}`),
 		"Conventions:",
 		"- When a task relates to a skill, **first call skill to read its full instructions, then follow them strictly**; do not guess from the name;",
-		"- Read scripts/references mentioned by a skill with skill’s file parameter, or run them via shell with an absolute path;",
+		"- Read scripts/references mentioned by a skill with skill’s file parameter, or run them via run_command with an absolute path;",
 		"- Do not mention skills unrelated to the current task and do not list them in the reply."
 	].join("\n"));
 }
@@ -5208,7 +5347,7 @@ function buildSkillsPromptSection(skills) {
 * 子进程的输出是**终端字节流**：颜色（`\u001b[32m➜\u001b[39m`）、加粗、清行、光标显隐、
 * 超链接（OSC 8）全在里面。这些字节只在真终端上有意义，落到两个地方就是纯噪音：
 *
-* 1. **工具结果**（`shell` 回给模型的文本）：模型看到的是 `[32m` 这种残渣，
+* 1. **工具结果**（`run_command` 回给模型的文本）：模型看到的是 `[32m` 这种残渣，
 *    既占预算又可能被当成正文照抄；
 * 2. **后台任务日志**（`background-tasks.ts` 的每行）：界面是纯文本渲染，用户会看到
 *    `[1mLocal[22m:` 这种半截转义。
@@ -5258,7 +5397,7 @@ var MAX_HELD_TAIL = 512;
 * 扣住的是「上一块末尾那个还没收全的转义序列」，最长 `MAX_HELD_TAIL` 字符；超了说明上游
 * 根本不是转义序列（或者是永远收不了尾的 OSC），直接 `stripAnsi` 放出去，不再等。
 *
-* 用途：`shell` 的实时输出（`liveOutput`）—— 那里是**渲染态**，逐块追加，
+* 用途：`run_command` 的实时输出（`liveOutput`）—— 那里是**渲染态**，逐块追加，
 * 漏出去半截转义就会一直显示到这张卡片消失。
 */
 function createAnsiStripper() {
@@ -6705,7 +6844,7 @@ function clipToBudget(text, max = SUMMARY_BODY_CHARS) {
 * 单个文件整体读入的上限（字节）：超过就不当文本处理。
 *
 * 超限只有「读不动」这一个理由（模型自己也读不动这么大一段），按行分段用
-* read 的 offset/limit 即可，不走 output-log（那里只留给 shell）。
+* read 的 offset/limit 即可，不走 output-log（那里只留给 run_command）。
 */
 var MAX_FILE_BYTES = 8e6;
 /** 一次 read 的**默认且最大**行数（传更大的值是错误，不是夹取） */
@@ -6805,7 +6944,7 @@ function applyLiteralEdit(text, oldString, newString, replaceAll, display) {
 	};
 }
 /**
-* 把后端执行结果拼成 `shell` 的模型可见文本：
+* 把后端执行结果拼成 `run_command` 的模型可见文本：
 * stdout、`[stderr]` 段、`[exit code: N]` 标记；全空写 `(no output)`。
 *
 * 非 0 退出码**不是**工具错误（模型自己决定怎么办）；只有启动失败这种基础设施问题才抛错。
@@ -6828,7 +6967,7 @@ async function formatShellOutput(backend, command, result, timeoutMs) {
 	if (result.sandbox?.denied) markers.push(tr("[沙箱：workspace-write 下这条命令的写入被拒绝] 只能写工作区与临时目录；需要越界时请用户关闭「命令沙箱」，或把操作挪进工作区。", "[sandbox: file access denied under workspace-write] Only the workspace and temp dirs are writable; ask the user to turn off the command sandbox or move the work inside the workspace."));
 	return summarizeLongOutput(markers.length ? `${body.trimEnd()}\n${markers.join("\n")}` : body.trimEnd(), {
 		backend,
-		tool: "shell",
+		tool: "run_command",
 		detail: command.slice(0, 200)
 	});
 }
@@ -7073,7 +7212,7 @@ function buildTools(root, opts, shellScope) {
 				return formatGrepOutput(files, matches.length);
 			}
 		}),
-		shell: tool({
+		run_command: tool({
 			description: tr((shellScope === "assistant" ? "在本机任意目录下执行 shell 命令并返回输出（stdout + stderr），不受工作区边界限制。workdir 可为任意本机绝对路径，也可用 .. 等相对路径；不传时使用助手的默认项目根目录，相对路径也以它为基准。适用于查看 / 修改文件、构建 / 测试 / git 操作等。命令默认超时 120 秒。超长输出仅截断、不落盘，请用命令参数缩小输出。" : "在工作区目录下执行 shell 命令并返回输出（stdout + stderr）。适用于运行构建 / 测试 / git 操作 / 安装依赖 / 启动服务等。命令默认超时 120 秒。输出超过一个工具结果的预算时会被完整落盘到工作区的 .fizz/tool-output/ 下，结果里给出相对路径、全文行数与本次返回了哪几行；其余部分用 read 传那个 path 加 offset / limit 按行接着读，也可以用 grep 检索（常见于构建 / 测试的完整日志）。") + "注意这是真实执行环境，删除、覆盖、危险命令（rm -rf、git push --force 等）前先说明影响。需要在**本轮结束后继续跑**的进程（dev server / watch / 长构建）把 run_in_background 设为 true：调用会立刻返回一个后台任务 id，它不受本轮超时与停止影响，输出显示在输入框上方的任务面板里；当前这一轮就要用它的输出时**不要**开这个开关。" + shellNote + sandboxNote, (shellScope === "assistant" ? "Run a shell command in any local directory and return stdout + stderr, without workspace boundary checks. workdir accepts any local absolute path or relative paths including ..; omitted or relative paths use the assistant default projects directory as their base. Use it to inspect / edit files, build, test, or run git. Default timeout is 120 seconds. Long output is clipped, not saved; narrow the output with command options. " : "Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds. If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; read the rest with read offset/limit on that path, or search it with grep (common for full build/test logs). ") + "This is a real execution environment: explain the impact before deleting, overwriting, or running dangerous commands (rm -rf, git push --force, etc.). Set run_in_background: true for processes that must keep running after this turn (dev servers, watchers, long builds): the call returns a background task id immediately, it is not affected by this turn's timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output." + shellNoteEn + sandboxNoteEn),
 			inputSchema: z.object({
 				command: z.string().describe("The command to execute."),
@@ -7090,7 +7229,7 @@ function buildTools(root, opts, shellScope) {
 				const cwd = input.workdir ?? "";
 				const guardRequest = {
 					toolCallId: options.toolCallId,
-					toolName: "shell",
+					toolName: "run_command",
 					command
 				};
 				/**
@@ -7105,7 +7244,7 @@ function buildTools(root, opts, shellScope) {
 						const refused = await guardWrite("命令未运行", guardRequest);
 						if (refused) return refused;
 					}
-					if (opts.requestConfirm === void 0) return "「shell」需要用户确认，但当前环境没有可用的确认通道（无界面 / 未接入审批），已取消这次调用。请告诉用户这次没有执行，不要重试。";
+					if (opts.requestConfirm === void 0) return '"run_command" requires user confirmation, but no confirmation channel is available in this environment (no UI or approval integration). The call was cancelled. Tell the user it was not executed; do not retry.';
 					if (!await opts.requestConfirm({
 						...guardRequest,
 						sandboxJustification: escalation.justification,
@@ -8709,9 +8848,9 @@ function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previ
 		"Conventions:",
 		"- Always use paths relative to the workspace root;",
 		"- Call tools directly. Never narrate calls or results in prose such as “[calling tool xxx]”;",
-		"- For oversized output (shell / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. To read the middle, call read on that path with offset/limit, or search it with grep — do not stop at the summary and do not re-run the command or re-fetch the page for the same content;",
+		"- For oversized output (run_command / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. To read the middle, call read on that path with offset/limit, or search it with grep — do not stop at the summary and do not re-run the command or re-fetch the page for the same content;",
 		"- Before dangerous operations (rm -rf, git push --force, deleting/overwriting files), explain the impact first;",
-		"- After editing, verify with shell when possible — prefer the project’s own typecheck/lint, the fastest static check;",
+		"- After editing, verify with run_command when possible — prefer the project’s own typecheck/lint, the fastest static check;",
 		"- When done, summarize concisely what you did, how you verified it, and what remains."
 	] : [
 		`你是一个运行在 Fizz 中的 AI Agent（编程与运维助手），工作区是「${workspaceName}」（${workspacePath}）。`,
@@ -8719,9 +8858,9 @@ function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previ
 		"使用约定：",
 		"- 所有路径一律使用相对工作区根目录的路径；",
 		"- 需要工具时直接调用，不要在正文里用「[调用工具 xxx]」这类文字复述调用过程或结果；",
-		"- 超长输出（shell / web_fetch）只回「开头 + 结尾」，但全文已落盘到结果里给出的那个工作区文件（.fizz/tool-output/ 下），里面写着路径、全文行数与本次返回了哪几行。需要中段时用 read 传那个 file_path 加 offset / limit 按行读回来，或 grep 检索它 ——不要停在摘要上、也不要为同一段内容反复重跑命令或重新抓页面；",
+		"- 超长输出（run_command / web_fetch）只回「开头 + 结尾」，但全文已落盘到结果里给出的那个工作区文件（.fizz/tool-output/ 下），里面写着路径、全文行数与本次返回了哪几行。需要中段时用 read 传那个 file_path 加 offset / limit 按行读回来，或 grep 检索它 ——不要停在摘要上、也不要为同一段内容反复重跑命令或重新抓页面；",
 		"- 危险操作（rm -rf、git push --force、删除 / 覆盖文件）先说明影响再执行；",
-		"- 改完文件后尽量用 shell 验证 —— 优先跑项目自带的类型检查 / lint，这是最快的静态验证；",
+		"- 改完文件后尽量用 run_command 验证 —— 优先跑项目自带的类型检查 / lint，这是最快的静态验证；",
 		"- 任务完成时用简洁的中文总结做了什么、验证结果如何、有何遗留。"
 	];
 	lines.push("", buildPlanningSection());
@@ -8840,7 +8979,7 @@ function buildPlanningSection() {
 */
 var BUILTIN_ORIGIN = "builtin";
 /**
-* 文件 / 命令工具插件（glob / read / write / shell …）。
+* 文件 / 命令工具插件（glob / read / write / run_command …）。
 * `root` 为空（未绑定工作区的「任务」会话）时**不注册任何工具** —— 与从前的行为一致，
 * 避免工具拿空路径当 cwd 乱写文件。
 */
@@ -10709,7 +10848,7 @@ function markTurnOutputDelta(clock, now, idleGapMs = TPS_IDLE_GAP_MS) {
 * 这个事件算不算「模型在吐 token」—— 只认模型自己生成的增量。
 *
 * 刻意排除的几类：
-* - `tool-result` / `tool-output-delta`：**工具自己**在产出（shell 的 stdout 能流几十秒），
+* - `tool-result` / `tool-output-delta`：**工具自己**在产出（run_command 的 stdout 能流几十秒），
 *   它不是模型的生成速度，计进去分母就又被工具时长污染；
 * - `file-part` / `subagent-*`：不是本轮主模型吐的字（子智能体的 token
 *   单独记在 `TurnUsage.subagents`，不并进父的 outputTokens），分子没有它们，分母也不能有；
@@ -11380,8 +11519,11 @@ async function runAgent(opts) {
 				const result = await compactContext({
 					model: resolveModel(effectiveModel),
 					messages: input,
-					keepRecent: opts.keepRecent ?? DEFAULT_KEEP_RECENT,
-					maxTailTokens: compactionTailBudget(contextWindow, opts.compactionThreshold, baseTokens),
+					maxTailTokens: compactionTailBudget(contextWindow, opts.compactionTarget, baseTokens, opts.compactionMaxOutputTokens, opts.compactionSafetyMargin, opts.compactionThreshold),
+					maxContextTokens: compactionTargetTokens(contextWindow, opts.compactionTarget, opts.compactionThreshold),
+					baseTokens,
+					...opts.compactionMaxOutputTokens !== void 0 ? { maxOutputTokens: opts.compactionMaxOutputTokens } : {},
+					...opts.compactionSafetyMargin !== void 0 ? { safetyMarginTokens: opts.compactionSafetyMargin } : {},
 					userMessageIds,
 					signal: runSignal,
 					/**
@@ -11400,6 +11542,10 @@ async function runAgent(opts) {
 					onDelta: (delta) => emitEvent({
 						type: "compaction-delta",
 						delta
+					}),
+					onFailure: (message) => emitEvent({
+						type: "error",
+						message
 					})
 				});
 				if (!result) {
@@ -11464,7 +11610,7 @@ async function runAgent(opts) {
 				},
 				signal: runSignal,
 				/**
-				* 单条停止：派活卡上的停止钮与 `shell` 走**同一张表**、
+				* 单条停止：派活卡上的停止钮与 `run_command` 走**同一张表**、
 				* 同一个 `POST /api/chat/command/stop` —— 停一个子智能体不必废掉整轮。
 				*/
 				...opts.commandStops ? { commandStops: opts.commandStops } : {},

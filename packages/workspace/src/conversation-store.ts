@@ -51,6 +51,8 @@ interface ConversationConfigFile {
   backend?: AgentBackend
   configId?: string
   modelId?: string
+  /** 内置会话单独设置的上下文窗口；缺省 = 跟随模型上限 */
+  contextWindow?: number
   mcpServerIds?: string[]
   /** ACP 会话的 Session Modes 快照（见 AgentConversation.acpModes） */
   acpModes?: AcpModesState
@@ -212,6 +214,9 @@ function splitConversation(conversation: AgentConversation): {
     ...(conversation.backend ? { backend: conversation.backend } : {}),
     ...(conversation.configId ? { configId: conversation.configId } : {}),
     ...(conversation.modelId ? { modelId: conversation.modelId } : {}),
+    ...(typeof conversation.contextWindow === 'number' && Number.isFinite(conversation.contextWindow) && conversation.contextWindow > 0
+      ? { contextWindow: Math.floor(conversation.contextWindow) }
+      : {}),
     // 空数组与「没选」语义一致（都不接任何 MCP），不写空数组
     ...(conversation.mcpServerIds?.length ? { mcpServerIds: conversation.mcpServerIds } : {}),
     // ACP 运行态快照：缺省不写（存量会话 / 非 acp 会话天然没有）
@@ -264,6 +269,9 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),
+    ...(typeof config.contextWindow === 'number' && Number.isFinite(config.contextWindow) && config.contextWindow > 0
+      ? { contextWindow: Math.floor(config.contextWindow) }
+      : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
     updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
     ...(typeof data.acpSessionId === 'string' && data.acpSessionId

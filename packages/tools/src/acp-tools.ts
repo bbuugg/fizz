@@ -18,7 +18,6 @@
  */
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
-import { tr } from '@fizz/i18n'
 import { guardMutation, type MutationGuardDeps } from './project-tools'
 
 /** 外部 agent 的启动配置（结构对齐 `@fizz/acp` 的 `AcpAgentConfig`） */
@@ -114,42 +113,36 @@ function findAgent(deps: AcpToolsDeps, id: string): AcpAgentSummary | string {
   if (agent) return agent
   const known = deps.acp.list().map((a) => a.id)
   return known.length
-    ? `没有 id 为 ${id} 的 ACP agent。现有：${known.join(' / ')}`
-    : '还没有配置任何 ACP agent（先用 list_acp_agents 或 detect_acp_agents 看看）。'
+    ? `No ACP agent has id ${id}. Available ids: ${known.join(' / ')}`
+    : 'No ACP agents are configured. Use list_acp_agents or detect_acp_agents first.'
 }
 
 const ENABLE_HINT =
-  '保存只是「可以被选」：真正用它要在新建会话时把后端切成「外部 Agent」并选中这一条（已有会话的后端不能改）。'
+  'Saving makes this agent available for selection. To use it, choose the "External Agent" backend and this entry when creating a conversation; an existing conversation’s backend cannot be changed.'
 
 /** 组装 ACP 配置工具组（只给项目助手） */
 export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
   return {
     list_acp_agents: tool({
-      description: tr(
-        '列出已保存的外部 Agent（ACP）配置：id / 名称 / 启动命令与参数 / 已暴露的完整模型清单（models）。改、删之前先用它拿 id；要新增模型时也先看这里的 models，别把已有清单覆盖掉。注意：配好 ≠ 用上，新建会话时还要把后端切成「外部 Agent」并选中它。',
-        'List saved external agents (ACP): id, name, launch command and args, and the full exposed models list. Use it to get ids before editing or deleting, and read models before adding one so you do not overwrite the existing list. Note: configured is not the same as used — a new conversation must switch its backend to "external agent" and pick this entry.'
-      ),
+      description: 'List saved external agents (ACP): id, name, launch command and args, and the full exposed models list. Use it to get ids before editing or deleting, and read models before adding one so you do not overwrite the existing list. Note: configured is not the same as used — a new conversation must switch its backend to "external agent" and pick this entry.',
       inputSchema: z.object({}),
       execute: async () => {
         const list = deps.acp.list()
         if (!list.length) {
-          return '还没有配置任何外部 Agent。先用 detect_acp_agents 看本机装了什么（Claude Agent / Codex / Gemini / opencode / Copilot / Pi），再用 create_acp_agent 添加。'
+          return 'No external agents are configured. Use detect_acp_agents to see what is installed (Claude Agent / Codex / Gemini / opencode / Copilot / Pi), then add one with create_acp_agent.'
         }
         return JSON.stringify(list.map(summarize), null, 2)
       }
     }),
 
     detect_acp_agents: tool({
-      description: tr(
-        '扫描运行 Agent 的这台机器上「PATH 里已经装了」的已知 ACP agent（只读，不会装任何东西）。返回可直接用于 create_acp_agent 的命令与参数，并标明哪几条已经添加过。用户说「我装了 xxx」但不确定命令时用它。',
-        'Scan the machine running the agent for known ACP agents already on PATH (read-only; installs nothing). Returns commands and args ready for create_acp_agent and marks the ones already added. Use it when the user says they installed something but is unsure of the command.'
-      ),
+      description: 'Scan the machine running the agent for known ACP agents already on PATH (read-only; installs nothing). Returns commands and args ready for create_acp_agent and marks the ones already added. Use it when the user says they installed something but is unsure of the command.',
       inputSchema: z.object({}),
       execute: async () => {
         const detected = await deps.acp.detect()
         const existing = new Set(deps.acp.list().map(agentKey))
         if (!detected.length) {
-          return 'PATH 上没有发现已知的 ACP agent。用户需要先自行安装（例如 npm i -g 对应的 CLI），或者直接告诉我可执行文件的绝对路径，用 create_acp_agent 手工添加。'
+          return 'No known ACP agents were found on PATH. The user must install one first (for example, with npm i -g for its CLI), or provide the executable’s absolute path to add it manually with create_acp_agent.'
         }
         return JSON.stringify(
           detected.map((agent) => ({
@@ -166,12 +159,9 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
     }),
 
     probe_acp_models: tool({
-      description: tr(
-        '连上某个外部 Agent，列出它自己广告的模型（一次性会话，问完立刻收掉进程，不会留下常驻连接）。**只读、不弹审批**，但会真的起一次那个 CLI，可能要几秒。用来给用户挑「会话模型下拉里暴露哪几个」——返回里 `alreadyExposed` 标明哪些已经配过；把**还没配的**那些交给 update_acp_agent 的 addModels（整份重设才用 models）。agent 没装 / 命令写错 / 不支持选模型时会把原因带回来。',
-        'Connect to an external agent and list the models it advertises (a one-shot session; the process is torn down immediately, nothing stays running). **Read-only, no approval**, but it does launch the CLI once and may take a few seconds. Use it to pick which models appear in the conversation dropdown, then pass that list to update_acp_agent as models. Failures (missing CLI, wrong command, no model support) come back verbatim.'
-      ),
+      description: 'Connect to an external agent and list the models it advertises (a one-shot session; the process is torn down immediately, nothing stays running). **Read-only, no approval**, but it does launch the CLI once and may take a few seconds. Use it to pick which models appear in the conversation dropdown, then pass that list to update_acp_agent as models. Failures (missing CLI, wrong command, no model support) come back verbatim.',
       inputSchema: z.object({
-        id: z.string().describe(tr('ACP agent id', 'ACP agent id'))
+        id: z.string().describe('ACP agent id')
       }),
       execute: async ({ id }) => {
         const current = findAgent(deps, id)
@@ -183,7 +173,7 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
               ok: true,
               agent: { id: current.id, name: current.name },
               models: [],
-              note: '这个 agent 没有广告可选模型（或这一版 CLI 不支持）；会话里只能用它的默认模型，models 传 [] 即可。'
+              note: 'This agent does not advertise selectable models (or this CLI version does not support model discovery). Conversations can only use its default model; pass models: [].'
             }, null, 2)
           }
           /**
@@ -203,33 +193,30 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
             }))
           }, null, 2)
         } catch (err) {
-          return `探测模型失败：${err instanceof Error ? err.message : String(err)}\n（多半是命令写错 / CLI 没装 / 这一版不支持 ACP；改完用 update_acp_agent 保存再试，不要反复重试同一次调用。）`
+          return `Model discovery failed: ${err instanceof Error ? err.message : String(err)}\nThe command may be incorrect, the CLI may be missing, or this version may not support ACP. Update it with update_acp_agent and retry; do not repeatedly retry the same call.`
         }
       }
     }),
 
     create_acp_agent: tool({
-      description: tr(
-        '添加一个外部 Agent（ACP），比如 Claude Agent、codex-acp、gemini --acp、opencode acp。命令在**跑 Agent 的那台机器**上 spawn 成子进程，工作目录是会话所属工作区。args 必须是该 CLI 真实的 ACP 入口参数 —— 不确定就先用 detect_acp_agents。同名同参数不能重复添加。新配置默认不暴露任何模型；要让会话能选模型，创建后用 update_acp_agent 的 addModels 配。创建前会弹审批卡。',
-        'Add an external agent (ACP) such as Claude Agent, codex-acp, gemini --acp, or opencode acp. The command is spawned as a subprocess on the machine running the agent, with the conversation workspace as cwd. args must be the CLI\'s real ACP entry arguments — use detect_acp_agents if unsure. Duplicate command+args pairs are rejected. A new config exposes no models by default; use update_acp_agent with addModels afterwards to let conversations pick models. A confirmation card is shown first.'
-      ),
+      description: 'Add an external agent (ACP) such as Claude Agent, codex-acp, gemini --acp, or opencode acp. The command is spawned as a subprocess on the machine running the agent, with the conversation workspace as cwd. args must be the CLI\'s real ACP entry arguments — use detect_acp_agents if unsure. Duplicate command+args pairs are rejected. A new config exposes no models by default; use update_acp_agent with addModels afterwards to let conversations pick models. A confirmation card is shown first.',
       inputSchema: z.object({
-        name: z.string().describe(tr('展示名，如「Codex CLI」', 'Display name, e.g. "Codex CLI"')),
+        name: z.string().describe('Display name, e.g. "Codex CLI"'),
         command: z
           .string()
-          .describe(tr('可执行文件（PATH 里的名字或绝对路径；Windows 上 npm 装的 CLI 常需要 .cmd）', 'Executable (a name on PATH or an absolute path; on Windows npm-installed CLIs often need .cmd)')),
-        args: z.array(z.string()).optional().describe(tr('启动参数，如 ["--acp"]', 'Launch args, e.g. ["--acp"]'))
+          .describe('Executable (a name on PATH or an absolute path; on Windows npm-installed CLIs often need .cmd)'),
+        args: z.array(z.string()).optional().describe('Launch args, e.g. ["--acp"]')
       }),
       execute: async ({ name, command, args }, options) => {
         const trimmedName = name.trim()
         const trimmedCommand = command.trim()
-        if (!trimmedName) return '需要 name（展示名）。'
-        if (!trimmedCommand) return '需要 command（启动命令，如 claude-agent-acp 或绝对路径）。'
+        if (!trimmedName) return 'name is required (display name).'
+        if (!trimmedCommand) return 'command is required (for example, claude-agent-acp or an absolute path).'
         const detail = [trimmedCommand, ...(args ?? [])].join(' ')
         const refused = await guardMutation(deps, {
           needsConfirm: true,
-          denied: 'ACP agent 未创建',
-          command: `添加外部 Agent「${trimmedName}」（${detail}）`,
+          denied: 'The ACP agent was not created',
+          command: `Add external agent "${trimmedName}" (${detail})`,
           toolCallId: options.toolCallId,
           toolName: 'create_acp_agent'
         })
@@ -248,33 +235,30 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
     }),
 
     update_acp_agent: tool({
-      description: tr(
-        '修改一个已保存的外部 Agent。**只传要改的字段，其余保持原样**（名称 / 命令 / 参数 / 暴露的模型任选；args 传 [] 清空）。命令行写错、换绝对路径都走它。\n\n**模型有两种改法，别用错**：① 只「再加一个 / 几个」模型用 addModels —— 与当前已配置的清单按 value 合并，不会替换；② 整份重设才用 models（会替换现有清单，传 [] = 一个都不列）。两者只能传一个。当前清单看 list_acp_agents 的 models 字段；候选先用 probe_acp_models 拿。修改前会弹审批卡。',
-        'Update a saved external agent. **Pass only the fields to change; the rest stay as-is** (name / command / args / exposed models; args: [] clears). Use it to fix a wrong command line or switch to an absolute path.\n\n**Two ways to change models — do not mix them up**: (1) to merely ADD one or more models use addModels, which merges by value with the currently configured list instead of replacing it; (2) to reset the whole list use models (it replaces the current list; [] lists none). Pass only one of them. The current list is in list_acp_agents\' models field; get candidates with probe_acp_models first. A confirmation card is shown first.'
-      ),
+      description: 'Update a saved external agent. **Pass only the fields to change; the rest stay as-is** (name / command / args / exposed models; args: [] clears). Use it to fix a wrong command line or switch to an absolute path.\n\n**Two ways to change models — do not mix them up**: (1) to merely ADD one or more models use addModels, which merges by value with the currently configured list instead of replacing it; (2) to reset the whole list use models (it replaces the current list; [] lists none). Pass only one of them. The current list is in list_acp_agents\' models field; get candidates with probe_acp_models first. A confirmation card is shown first.',
       inputSchema: z.object({
-        id: z.string().describe(tr('ACP agent id（list_acp_agents 返回的 id）', 'ACP agent id (as returned by list_acp_agents)')),
-        name: z.string().optional().describe(tr('新的展示名', 'New display name')),
-        command: z.string().optional().describe(tr('新的启动命令', 'New launch command')),
-        args: z.array(z.string()).optional().describe(tr('新的启动参数（整份替换，传 [] 清空）', 'New launch args (replaces wholesale; [] clears)')),
+        id: z.string().describe('ACP agent id (as returned by list_acp_agents)'),
+        name: z.string().optional().describe('New display name'),
+        command: z.string().optional().describe('New launch command'),
+        args: z.array(z.string()).optional().describe('New launch args (replaces wholesale; [] clears)'),
         models: z
           .array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() }))
           .optional()
-          .describe(tr('整份重设「会话模型下拉里暴露哪些模型」（会替换现有清单；传 [] 一个都不列）。只是新增请用 addModels', 'Reset the whole list of models exposed in the conversation dropdown (replaces the current list; [] lists none). Use addModels to merely add')),
+          .describe('Reset the whole list of models exposed in the conversation dropdown (replaces the current list; [] lists none). Use addModels to merely add'),
         addModels: z
           .array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() }))
           .optional()
-          .describe(tr('在现有清单上追加模型（按 value 合并，不会动已有的）。只是「再加一个模型」就用它，别传 models', 'Append models to the current list (merged by value; existing entries stay). Use this to merely add a model instead of passing models'))
+          .describe('Append models to the current list (merged by value; existing entries stay). Use this to merely add a model instead of passing models')
       }),
       execute: async ({ id, name, command, args, models, addModels }, options) => {
         const current = findAgent(deps, id)
         if (typeof current === 'string') return current
         const nextName = name?.trim() ?? current.name
         const nextCommand = command?.trim() ?? current.command
-        if (!nextName) return 'name 不能是空字符串。'
-        if (!nextCommand) return 'command 不能是空字符串（要清空请直接删除这条配置）。'
+        if (!nextName) return 'name cannot be empty.'
+        if (!nextCommand) return 'command cannot be empty (delete this configuration to remove it).'
         if (models !== undefined && addModels !== undefined) {
-          return 'models（整份替换）和 addModels（在现有清单上追加）只能传一个：只是新增就用 addModels。'
+          return 'Pass either models (replace the entire list) or addModels (append to the current list), not both. Use addModels to add entries.'
         }
         /** `addModels` = 与当前清单按 value 合并；`models` = 整份替换 */
         const nextModels =
@@ -289,12 +273,12 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
           nextModels === undefined
             ? ''
             : addModels !== undefined
-              ? `，新增 ${addModels.length} 个模型`
-              : `，模型清单重设为 ${models?.length ?? 0} 个`
+              ? `; add ${addModels.length} model(s)`
+              : `; replace the model list with ${models?.length ?? 0} model(s)`
         const refused = await guardMutation(deps, {
           needsConfirm: true,
-          denied: 'ACP agent 未修改',
-          command: `修改外部 Agent「${nextName}」（${detail}${modelNote}）`,
+          denied: 'The ACP agent was not updated',
+          command: `Update external agent "${nextName}" (${detail}${modelNote})`,
           toolCallId: options.toolCallId,
           toolName: 'update_acp_agent'
         })
@@ -315,20 +299,17 @@ export function buildAcpTools(deps: AcpToolsDeps): ToolSet {
     }),
 
     delete_acp_agent: tool({
-      description: tr(
-        '删除一个外部 Agent 配置（只删配置，不动任何已经装好的 CLI）。⚠️ 绑在它上面的会话之后打不开 —— 那些会话的后端固定在 ACP 且记着这个 id。删之前先跟用户确认没有在用的会话。删除前会弹审批卡。',
-        'Delete an external agent configuration (only the config; installed CLIs are untouched). ⚠️ Conversations bound to it will no longer open — their backend is pinned to ACP and remembers this id. Confirm no one is using it before deleting. A confirmation card is shown first.'
-      ),
+      description: 'Delete an external agent configuration (only the config; installed CLIs are untouched). ⚠️ Conversations bound to it will no longer open — their backend is pinned to ACP and remembers this id. Confirm no one is using it before deleting. A confirmation card is shown first.',
       inputSchema: z.object({
-        id: z.string().describe(tr('ACP agent id', 'ACP agent id'))
+        id: z.string().describe('ACP agent id')
       }),
       execute: async ({ id }, options) => {
         const current = findAgent(deps, id)
         if (typeof current === 'string') return current
         const refused = await guardMutation(deps, {
           needsConfirm: true,
-          denied: 'ACP agent 未删除',
-          command: `删除外部 Agent「${current.name}」（${current.command}）`,
+          denied: 'The ACP agent was not deleted',
+          command: `Delete external agent "${current.name}" (${current.command})`,
           toolCallId: options.toolCallId,
           toolName: 'delete_acp_agent'
         })

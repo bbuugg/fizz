@@ -305,6 +305,7 @@ export const WORKSPACE: Record<string, string> = {
   '目录条目过多，未全部列出': 'Too many entries; not all are listed',
   '从磁盘重新读取': 'Reload from disk',
   '编辑源码': 'Edit source',
+  '在文件面板中打开并编辑': 'Open in the file panel to edit',
   '显示被忽略的文件': 'Show ignored files',
   '刷新文件树': 'Refresh file tree',
   '刷新 diff': 'Refresh diff',

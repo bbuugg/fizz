@@ -15,7 +15,7 @@
 import { t } from '@fizz/i18n'
 import {
   ASK_FOLLOWUP_TOOL,
-  toolCardTitle,
+  toolCardHead,
   toolDetailOf,
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
@@ -89,7 +89,7 @@ export function turnStepActivity(
 
   if (last?.type === 'tool-call') {
     const label = typeof last.label === 'string' ? last.label.trim() : ''
-    return label || toolCardTitle(last.toolName, last.acpKind)
+    return label || toolCardHead(last).title
   }
   // 尾 part 是思考（或空组）：进行时才说「思考中…」，落地后只报「思考过程」
   return active ? t('思考中…') : t('思考过程')

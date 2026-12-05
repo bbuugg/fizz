@@ -165,6 +165,11 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     chatTarget: scoped.chatTarget,
     /** 这个视图的会话的思考强度（内置 Agent；null = 跟随模型默认） */
     reasoningEffort: scoped.reasoningEffort,
+    /** 这个视图的会话显式设置的上下文窗口；null = 跟随当前模型上限 */
+    contextWindowOverride: scoped.contextWindow ?? null,
+    /** 设置这个会话的实际上下文窗口；null = 恢复跟随当前模型上限 */
+    setContextWindow: (contextWindow: number | null) =>
+      s.setContextWindow(contextWindow, conversationId),
     /** 改这个视图的会话的思考强度（新任务页 = 待定选择） */
     setReasoningEffort: (effort: AiReasoningEffort | null) =>
       draftTabKey ? s.setReasoningEffort(effort, conversationId, draftTabKey) : s.setReasoningEffort(effort, conversationId),
@@ -485,8 +490,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     setMaxSteps: s.setMaxSteps,
     compactionThreshold: s.compactionThreshold,
     setCompactionThreshold: s.setCompactionThreshold,
-    compactionKeepRecent: s.compactionKeepRecent,
-    setCompactionKeepRecent: s.setCompactionKeepRecent,
+    compactionTarget: s.compactionTarget,
+    setCompactionTarget: s.setCompactionTarget,
+    compactionMaxOutputTokens: s.compactionMaxOutputTokens,
+    setCompactionMaxOutputTokens: s.setCompactionMaxOutputTokens,
+    compactionSafetyMargin: s.compactionSafetyMargin,
+    setCompactionSafetyMargin: s.setCompactionSafetyMargin,
     /**
      * 选本轮后端：`{backend:'acp', configId:<agent id>}` 或 `{backend:'builtin', configId:<model id>}`。
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。

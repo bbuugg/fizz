@@ -222,9 +222,8 @@ export const API_ROUTES = {
    * 系统监控 + 任务管理器：GET /api/system/tasks → `SystemTaskList`（进程清单）。
    *
    * ⚠️ 与上面的 `/api/system` **不是一条采集通路**：那个是「常驻采样器 + 快照」，
-   * 只用 `node:os`、零子进程，服务状态栏那颗徽标每 2s 读它；这一条是**按需**的，
-   * 每请求现采一次进程表（`ps` / `tasklist`），只为「打开任务管理器标签页」这件事服务。
-   * 两条互不影响：关掉监控条不会让任务管理器变空，反之亦然。
+   * 这条是**按需**的，每请求现采一次进程表（`ps` / `tasklist`）。客户端只在系统监控弹层
+   * 打开时请求它；关闭弹层即停止进程列表轮询。
    */
   systemTasks: "/api/system/tasks",
   /**
@@ -236,11 +235,11 @@ export const API_ROUTES = {
    */
   systemTaskKill: "/api/system/tasks/kill",
   /**
-   * 服务器性能监控偏好（总开关）：GET / POST `/api/system/settings` →
-   * `SystemMonitorSettings`（POST 不传 `enabled` = 保留原样）。
+   * 服务器性能监控偏好（总开关与刷新间隔）：GET / POST `/api/system/settings` →
+   * `SystemMonitorSettings`（POST 不传 `enabled` / `refreshIntervalMs` = 保留原样）。
    *
    * ⚠️ 与上面的 `/api/system`（只读监控快照）是两个路径：这条读写偏好。关掉后
-   * 服务端采样器**立即停**（省掉每 ~2s 一次的采集开销），状态栏也不再渲染监控条。
+   * 服务端采样器**立即停**，状态栏也不再渲染监控条；`refreshIntervalMs` 控制前端刷新节奏。
    */
   systemSettings: "/api/system/settings",
   /**
@@ -773,7 +772,7 @@ export const API_ROUTES = {
    */
   chatConfirm: "/api/chat/confirm",
   /**
-    * 单条命令停止（shell 执行期间）：POST /api/chat/command/stop
+    * 单条命令停止（run_command 执行期间）：POST /api/chat/command/stop
    *
    * body `CommandStopInput`（requestId + toolCallId）。与 confirm 同款「另开的
    * 一条 HTTP 请求」：SSE 只有下行，停一条在跑的命令要一条并行上行。命中就杀
@@ -1194,7 +1193,7 @@ export interface BackgroundTaskView {
    * 会话归属在登记那一刻**固定死**，之后切会话 / 改名 / 归档都不改。
    */
   sessionId?: string;
-  /** 任务种类（决定图标与文案）：`git-clone` / `agent-command` */
+  /** 任务种类（决定图标与文案）：`git-clone` / `file-download` / `agent-command` */
   kind: string;
   /** 一行标题，如 `克隆 owner/repo` */
   title: string;
@@ -1359,6 +1358,8 @@ export interface ConversationInput {
   configId?: string;
   /** `builtin` 后端下选中的上游模型（`AiModelConfig.models` 的一项） */
   modelId?: string;
+  /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
+  contextWindow?: number;
   /** 内置 Agent 的思考强度（缺省 = 跟随模型）；ACP 会话忽略 */
   reasoningEffort?: AiReasoningEffort;
   /**
@@ -1552,13 +1553,11 @@ export interface SystemNodeProcess {
  * 性能监控快照：当前时刻的全部指标。
  *
  * 采集策略（见 `apps/server/src/server/services/system-monitor.ts`）：
- * - **轻量字段**（CPU 负载 / 内存 / OS / fizz 自身进程）由常驻采样器每 ~2s 用
- *   `node:os` 算好，接口直接用；
+ * - **轻量字段**（CPU 负载 / 内存 / 网速 / OS / fizz 自身进程）由常驻采样器用
+ *   `node:os` 与可用的系统计数器算好，接口直接用；
  * - **磁盘**（`disks`）只在 `?detail=1` 时用 `fs.statfs` 现采，平时为空数组。
  *
- * 全部走 Node 内置 API：**无子进程、无 `systeminformation`、无 `ps`**。
- * 网络速率 / Top 进程 / CPU 温度 / swap **已移除** —— 它们要么需要子进程（`ps`、
- * PowerShell）、要么 Node 不暴露，与「轻量常驻监控」的目标冲突。
+ * 指标采集不启动子进程，不使用 `systeminformation` 或 `ps`。
  */
 export interface SystemSnapshot {
   /** 采样时间（Date.now()） */
@@ -1586,6 +1585,8 @@ export interface SystemSnapshot {
   // ---- 磁盘（仅 detail=1 填充）----
   /** 各磁盘分区占用；非 detail 为空数组 */
   disks: SystemDiskUsage[];
+  /** 网卡速率（Linux 可用时）；其它平台或容器不提供时为 null */
+  net: SystemTaskNet | null;
 
   // ---- 系统 / 进程（静态或廉价）----
   os: SystemOsInfo;
@@ -1842,6 +1843,8 @@ export interface ChatRequest {
    * 缺失或不在清单里 → 400（不存在「配置默认模型」）。`acp` 下可省（省 = agent 自己的默认）。
    */
   modelId?: string;
+  /** 内置 Agent 本轮使用的上下文窗口；服务端会按模型窗口上限收敛。 */
+  contextWindow?: number;
   /**
    * 本轮思考强度覆盖（仅 `builtin`）。缺省 = 用会话记住的 `reasoningEffort`。
    * 请求里带一份是为了避免「刚点完 pill 立刻发送」时 PATCH 还没落盘、这一轮按旧档跑。
@@ -1950,7 +1953,7 @@ export interface AssistantSendInput {
    * 这一轮助手的**作用域** —— 决定挂哪一组工具,两组**互斥**:
    *
    * - `'project'`(缺省):项目管理助手。挂项目 / 定时任务与全局配置工具、web_fetch、
-   *   不限工作区目录的本机 shell；不挂文件读写工具，也不操作交互式终端;
+    *   不限工作区目录的本机 run_command；不挂文件读写工具，也不操作交互式终端;
    * - `'terminal'`: 绑定 remoteTarget 的 SSH 助手，文件走 SFTP、命令走独立 SSH exec；
    *   不挂项目管理工具，也不操作用户的交互式终端。
    *
@@ -1965,7 +1968,7 @@ export interface AssistantSendInput {
    * 缺省 `confirm` —— 助手面板是「一句话就让 agent 动手」的入口，默认裸跑不合适。
    *
    * 落地范围**随 scope 不同**：
-    * - `terminal`：远端 read / glob / grep 只读；write / edit / shell 走 guardWrite；
+     * - `terminal`：远端 read / glob / grep 只读；write / edit / run_command 走 guardWrite；
    * - `project`：配置改动走 guardMutation。两者都是 readonly 拒绝、confirm 审批、full 放行。
    */
   permissionMode?: AiPermissionMode;
@@ -2087,7 +2090,7 @@ export interface ConfirmReplyInput {
 /**
  * 单条命令停止（POST /api/chat/command/stop）。
  *
-  * `toolCallId` = 这次 shell 的 toolCallId（前端从工具卡 part 上拿）；
+   * `toolCallId` = 这次 run_command 的 toolCallId（前端从工具卡 part 上拿）；
  * 它不是 ACP / 整轮的停止，命中就只杀那一条命令的进程树。
  */
 export interface CommandStopInput {
@@ -2220,6 +2223,8 @@ export interface ConversationTargetInput {
   configId?: string | null;
   /** `ai-sdk` 下：这份配置里选中的上游模型（`AiModelConfig.models` 的一项） */
   modelId?: string | null;
+  /** 内置 Agent 会话的实际上下文窗口；`null` = 恢复跟随模型上限。 */
+  contextWindow?: number | null;
   /**
    * 内置 Agent 的思考强度。`undefined` = 不动；`null` = 清除（跟随模型默认）。
    * ACP 会话忽略本字段。
@@ -3270,6 +3275,8 @@ export const FILES_API = {
   upload: '/api/files/upload',
   /** POST `FmUploadChunkInput` → `FmOpResult`（分片上传：客户端串行发，单片上限 `FM_UPLOAD_CHUNK_BYTES`） */
   uploadChunk: '/api/files/upload/chunk',
+  /** POST `FmDownloadUrlInput` → `FmDownloadUrlResult`（服务端按链接下载到指定目录） */
+  downloadUrl: '/api/files/download-url',
   /** GET → `FmTrashResult`（回收站清单） */
   trash: '/api/files/trash',
   /** GET `?path=` → `FmArchiveResult`（压缩包内的条目清单） */
@@ -3435,6 +3442,43 @@ export interface FmUploadChunkInput {
   /** 目标已存在时是否覆盖（只在 `index === 0` 时判） */
   overwrite?: boolean;
 }
+
+/**
+ * `POST /api/files/download-url` 的请求体：让**服务端**按链接下载到指定目录。
+ *
+ * 和浏览器「另存为」的区别：文件直接落在服务端那台机器上（远程工作区 / 容器宿主
+ * 场景下这才是用户要的位置），大文件也不经过渲染进程内存。
+ *
+ * ⚠️ 这是一条后台任务（`startBackgroundTask`）：大文件可能下几分钟，连接断了不能
+ * 把它打断。取消 / 转到后台一律走 `backgroundTaskCancel` / `backgroundTaskDetach`。
+ */
+export interface FmDownloadUrlInput {
+  /** 目标**目录**绝对路径（必须已存在） */
+  dir: string;
+  /** http / https 链接 */
+  url: string;
+  /** 保存的文件名（单层）；缺省从链接的最后一段推断 */
+  name?: string;
+  /** 同名文件是否覆盖：缺省 false，服务端回 **409**，交给用户决定 */
+  overwrite?: boolean;
+  /**
+   * 后台任务 id：渲染端生成（`crypto.randomUUID()`）后，取消 / 转到后台都用它。
+   * 不传则服务端随机生成。
+   */
+  taskId?: string;
+  /** 立刻回包、只在后台下载（缺省 false = 请求方在这里等结果） */
+  background?: boolean;
+}
+
+/**
+ * `POST /api/files/download-url` 的应答。
+ *
+ * 等待完成 → 带最终路径；取消 / 转到后台都是**正常结局**，不该按错误处理。
+ */
+export type FmDownloadUrlResult =
+  | FmOpResult
+  | { canceled: true }
+  | { detached: true; taskId: string };
 
 /** 回收站里的一项 */
 export interface FmTrashItem {

@@ -7,7 +7,7 @@
  * 样式一律 `sm:max-w-md`（AGENTS.md 的表单弹窗口径），窄屏上下排。
  */
 import { useEffect, useState } from 'react'
-import { FileArchive, FolderInput, Info, Trash2 } from 'lucide-react'
+import { FileArchive, FolderInput, Info, Link, Trash2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -86,6 +86,111 @@ export function NameDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/**
+ * 远程下载：输入链接，由**服务端**直接下载到当前目录。
+ *
+ * 与服务端同规则地只收 http / https；文件名留空就从链接推断（输入框的 placeholder
+ * 显示推断结果，真值以服务端为准）。大文件是一趟后台任务，进度在状态栏里看。
+ */
+export function DownloadUrlDialog({
+  open,
+  dirPath,
+  onOpenChange,
+  onConfirm
+}: {
+  open: boolean
+  dirPath: string
+  onOpenChange: (open: boolean) => void
+  onConfirm: (url: string, name?: string) => void
+}): React.JSX.Element {
+  const [url, setUrl] = useState('')
+  const [name, setName] = useState('')
+  useEffect(() => {
+    if (open) {
+      setUrl('')
+      setName('')
+    }
+  }, [open])
+
+  // 只做「看起来像 http(s)」的即时校验，真正的校验在服务端（解析失败会回 400）
+  const validUrl = /^https?:\/\//i.test(url.trim())
+  const guessed = guessedFileName(url)
+
+  const submit = (): void => {
+    if (!validUrl) return
+    onConfirm(url.trim(), name.trim() || undefined)
+    onOpenChange(false)
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Link className="size-4" />
+            远程下载
+          </DialogTitle>
+          <DialogDescription className="break-all">
+            文件会保存到 {dirPath}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-2">
+            <Label htmlFor="fm-download-url">链接</Label>
+            <Input
+              variant="muted"
+              id="fm-download-url"
+              autoFocus
+              value={url}
+              placeholder="https://example.com/file.zip"
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submit()
+              }}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="fm-download-name">文件名（可留空）</Label>
+            <Input
+              variant="muted"
+              id="fm-download-name"
+              value={name}
+              placeholder={guessed || '从链接推断'}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submit()
+              }}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            大文件在后台下载，进度与取消在状态栏的任务列表里。
+          </p>
+        </div>
+        <DialogFooter>
+          <Button data-dialog-dismiss="" variant="ghost" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button disabled={!validUrl} onClick={submit}>
+            下载
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** 给输入框占位符用的「从链接推断文件名」；推断不出就不显示（服务端也会兜底） */
+function guessedFileName(raw: string): string {
+  const text = raw.trim()
+  if (!/^https?:\/\//i.test(text)) return ''
+  try {
+    const segment = new URL(text).pathname.split('/').filter(Boolean).pop() ?? ''
+    return decodeURIComponent(segment)
+  } catch {
+    return ''
+  }
 }
 
 /** 危险动作的确认框（删除 / 清空回收站 / 彻底删除） */

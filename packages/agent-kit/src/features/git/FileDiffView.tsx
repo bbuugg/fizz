@@ -9,7 +9,7 @@
  *
  * 观感对齐 GitHub：代码正文统一 `text-foreground`（靠整行底色区分增删，不再给正文染色），
  * 行首一条增删色条，行内改动另加深一层底色，连续超过 4 行的上下文折成「N 行未修改」。
- * **不再有横向滚动条**：长行默认原位折行（自动换行沿用编辑器的全局偏好）。
+ * 长行默认沿用编辑器的全局折行偏好；消息流工具卡固定不折行，超宽内容横向滚动。
  *
  * `toolbar` 只在源代码管理面板里开：那边空间够，给「展开 / 收起全部未修改行、
  * 统一 / 并排视图、折行、复制 diff 原文」这几颗快捷按钮。
@@ -63,8 +63,10 @@ export function FileDiffView({
   hideHeader,
   headerStart,
   toolbar,
+  wordWrap,
   rawText,
   highlightPath,
+  onOpenInFiles,
   fill
 }: {
   path: string
@@ -77,6 +79,8 @@ export function FileDiffView({
   headerStart?: ReactNode
   /** 显示 diff 快捷工具条（源代码管理面板里开；消息流卡片空间不够，不开） */
   toolbar?: boolean
+  /** 覆盖全局折行偏好；消息列表里的工具 diff 固定不折行，改用横向滚动查看长行。 */
+  wordWrap?: boolean
   /**
    * 铺满父容器：文件头固定在顶部，只有正文内部滚动。
    *
@@ -88,10 +92,13 @@ export function FileDiffView({
   rawText?: string
   /** 真实文件路径（只用来按后缀挑语法高亮语言；`path` 可能是带「（提交 xxx）」的展示串） */
   highlightPath?: string
+  /** 在工作区文件面板打开当前文件并进入编辑模式。 */
+  onOpenInFiles?: () => void
 }) {
   const t = useT()
   const { adds, dels } = diffStat(hunks)
-  const wrap = useWordWrap() === 'on'
+  const globalWordWrap = useWordWrap()
+  const wrap = wordWrap ?? (globalWordWrap === 'on')
   const [viewMode, setViewMode] = useState<DiffViewMode>('unified')
   /** 折叠状态按 gap key 记：diff 刷新后 key 不变就保持展开，不会每轮把用户折回去 */
   const [openGaps, setOpenGaps] = useState<readonly string[]>([])
@@ -158,6 +165,7 @@ export function FileDiffView({
               allExpanded={allExpanded}
               onToggleAll={toggleAll}
               rawText={rawText}
+              onOpenInFiles={onOpenInFiles}
             />
           )}
         </div>

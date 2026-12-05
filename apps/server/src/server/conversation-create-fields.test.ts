@@ -44,6 +44,7 @@ describe('conversationCreateFields：新建会话要落哪些字段', () => {
   it('模型 / 思考强度 / 首条消息照常透传', () => {
     const fields = conversationCreateFields({
       modelId: 'gpt-5',
+      contextWindow: 48_000,
       reasoningEffort: 'high',
       messages: [
         { id: 'm1', role: 'user', parts: [{ type: 'text', text: '你好' }], createdAt: 1 }
@@ -51,6 +52,7 @@ describe('conversationCreateFields：新建会话要落哪些字段', () => {
     })
 
     expect(fields.modelId).toBe('gpt-5')
+    expect(fields.contextWindow).toBe(48_000)
     expect(fields.reasoningEffort).toBe('high')
     expect(fields.messages).toHaveLength(1)
   })

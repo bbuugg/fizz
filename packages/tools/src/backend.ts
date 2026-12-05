@@ -342,7 +342,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       if (opts?.maxBytes) {
         const st = await fs.stat(p)
         if (st.size > opts.maxBytes) {
-          throw new Error(`文件过大（${st.size} 字节，超过 ${opts.maxBytes} 字节上限）`)
+          throw new Error(`File is too large (${st.size} bytes; maximum is ${opts.maxBytes} bytes).`)
         }
       }
       return fs.readFile(p)
@@ -405,7 +405,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
         ? new RegExp(opts.filePattern, opts.caseInsensitive ? 'i' : '')
         : null
       const st = await fs.stat(start).catch(() => null)
-      if (!st) throw new Error(`路径不存在：${opts.subPath || '.'}（相对于工作区根）`)
+      if (!st) throw new Error(`Path does not exist: ${opts.subPath || '.'} (relative to the workspace root).`)
       const acc: WorkspaceSearchFile[] = []
       let hits = 0
       const pushFile = (file: string, fileHits: WorkspaceSearchFile['hits'], source?: string[]): void => {
@@ -468,7 +468,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       if (viaRg) return viaRg
       const re = globToRegExp(opts.pattern)
       const st = await fs.stat(start).catch(() => null)
-      if (!st) throw new Error(`路径不存在：${opts.subPath || '.'}（相对于工作区根）`)
+      if (!st) throw new Error(`Path does not exist: ${opts.subPath || '.'} (relative to the workspace root).`)
       const out: string[] = []
       const walk = async (dir: string): Promise<void> => {
         if (out.length >= opts.maxResults) return

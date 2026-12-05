@@ -174,7 +174,7 @@ async function readSkillDir<S extends string>(
   return {
     id: normalizePath(file),
     name: (name || basename(dir)).trim(),
-    description: truncate(description || fallback || '（该技能没有写描述）', MAX_DESCRIPTION),
+    description: truncate(description || fallback || '(No description provided for this skill.)', MAX_DESCRIPTION),
     dir: resolve(dir),
     file: resolve(file),
     source,

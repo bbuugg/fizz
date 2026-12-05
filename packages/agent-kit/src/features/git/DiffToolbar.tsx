@@ -8,7 +8,7 @@
  * 复制按钮自己管「刚复制过」的 1.5s 反馈：状态纯 UI，没必要让调用方知道。
  */
 import { useState, type ReactNode } from 'react'
-import { Check, ChevronsDownUp, ChevronsUpDown, Columns2, Copy, Rows3, WrapText } from 'lucide-react'
+import { Check, ChevronsDownUp, ChevronsUpDown, Columns2, Copy, FilePenLine, Rows3, WrapText } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -62,6 +62,8 @@ export interface DiffToolbarProps {
   onToggleAll: () => void
   /** diff 原文；没有就不显示「复制 diff」 */
   rawText?: string
+  /** 在工作区文件面板打开该文件并进入编辑模式。 */
+  onOpenInFiles?: () => void
 }
 
 export function DiffToolbar({
@@ -72,7 +74,8 @@ export function DiffToolbar({
   gapCount,
   allExpanded,
   onToggleAll,
-  rawText
+  rawText,
+  onOpenInFiles
 }: DiffToolbarProps) {
   const t = useT()
   const [copied, setCopied] = useState(false)
@@ -142,6 +145,19 @@ export function DiffToolbar({
             onClick={copyDiff}
           >
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </Button>
+        </IconTip>
+      )}
+      {onOpenInFiles && (
+        <IconTip label={t('在文件面板中打开并编辑')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="size-6 shrink-0 p-0 text-muted-foreground"
+            aria-label={t('在文件面板中打开并编辑')}
+            onClick={onOpenInFiles}
+          >
+            <FilePenLine className="size-3.5" />
           </Button>
         </IconTip>
       )}

@@ -6,9 +6,13 @@ import type { AcpPermissionMode } from "@fizz/contracts/types";
 import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/agent-api";
 import { savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
-  loadCompactionKeepRecent,
+  loadCompactionMaxOutputTokens,
+  loadCompactionSafetyMargin,
+  loadCompactionTarget,
   loadCompactionThreshold,
-  saveCompactionKeepRecent,
+  saveCompactionMaxOutputTokens,
+  saveCompactionSafetyMargin,
+  saveCompactionTarget,
   saveCompactionThreshold,
   saveConfirmTimeout,
   saveMaxRetries,
@@ -29,9 +33,11 @@ export function createSettingsActions(
   | "setConfirmTimeoutMin"
   | "setMaxRetries"
   | "setToolCallConcurrency"
-  | "setMaxSteps"
-  | "setCompactionThreshold"
-  | "setCompactionKeepRecent"
+   | "setMaxSteps"
+   | "setCompactionThreshold"
+   | "setCompactionTarget"
+  | "setCompactionMaxOutputTokens"
+  | "setCompactionSafetyMargin"
 > {
   const { set, get, api, readSlice, resolveConvId } = ctx;
 
@@ -113,9 +119,17 @@ export function createSettingsActions(
       saveCompactionThreshold(value);
       set({ compactionThreshold: loadCompactionThreshold() });
     },
-    setCompactionKeepRecent: (value) => {
-      saveCompactionKeepRecent(value);
-      set({ compactionKeepRecent: loadCompactionKeepRecent() });
+    setCompactionTarget: (value) => {
+      saveCompactionTarget(value);
+      set({ compactionTarget: loadCompactionTarget() });
+    },
+    setCompactionMaxOutputTokens: (value) => {
+      saveCompactionMaxOutputTokens(value);
+      set({ compactionMaxOutputTokens: loadCompactionMaxOutputTokens() });
+    },
+    setCompactionSafetyMargin: (value) => {
+      saveCompactionSafetyMargin(value);
+      set({ compactionSafetyMargin: loadCompactionSafetyMargin() });
     },
   };
 }

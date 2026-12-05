@@ -1,20 +1,23 @@
 import type { ReactNode } from 'react'
-import { FileMarkdownPreview } from '@fizz/agent-kit/features/files/FileMarkdownPreview'
-import { FileHtmlPreview, type HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
-import MonacoEditor, { monacoLanguageOf } from '@fizz/agent-kit/features/files/MonacoEditor'
-import type { DiffTab, OpenTab } from '@fizz/agent-kit/features/files/files-panel-types'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { File as FileIcon, Files, Loader2 } from 'lucide-react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { FileContentView } from '@fizz/agent-kit/features/files/FileContentView'
 import { FileDiffView } from '@fizz/agent-kit/features/git/FileDiffView'
+import type { HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
+import type { DiffTab, OpenTab } from '@fizz/agent-kit/features/files/files-panel-types'
 
-/** 文件面板右侧的文件内容：错误、预览、媒体和 Monaco 编辑器。 */
+/** 文件面板右侧的文件内容：错误、预览、媒体和 Monaco 编辑器。
+ *
+ * diff 与整块错误页留在这里；正文渲染交给 `FileContentView` —— 文件管理器的预览 /
+ * 编辑弹窗用的是同一份，避免两处对 markdown / html / Monaco 的处理各写一遍。
+ */
 export function FilesPanelFileBody({
   activeTab,
   diffTab,
   diffHeaderStart,
+  onOpenInFiles,
   panelError,
   fileName,
-  showPreview,
   source,
   wordWrap,
   lineNumbers,
@@ -24,9 +27,9 @@ export function FilesPanelFileBody({
   activeTab: OpenTab | null
   diffTab: DiffTab | null
   diffHeaderStart?: ReactNode
+  onOpenInFiles?: () => void
   panelError: string | null
   fileName: string | null
-  showPreview: boolean
   source?: HtmlPreviewSource
   wordWrap: 'on' | 'off'
   lineNumbers: boolean
@@ -42,9 +45,9 @@ export function FilesPanelFileBody({
         : diffTab.path
     : ''
 
-  return (
-    <div className="min-h-0 flex-1 overflow-auto">
-      {diffTab ? (
+  if (diffTab) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex h-full min-h-0 flex-col">
           {/* 读取 / 报错时也保留同一行文件头，刷新失败后仍可重试。 */}
           {(diffTab.loading || diffTab.error) && (
@@ -77,81 +80,61 @@ export function FilesPanelFileBody({
                 fill
                 rawText={diffTab.diffText ?? undefined}
                 highlightPath={diffTab.path}
+                onOpenInFiles={onOpenInFiles}
               />
             </div>
           )}
         </div>
-      ) : panelError ? (
+      </div>
+    )
+  }
+
+  if (panelError) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex h-full items-center justify-center px-6">
           <div className="max-w-md text-center text-sm text-foreground">
             <FileIcon className="mx-auto mb-2 size-8 opacity-30" />
             {panelError}
           </div>
         </div>
-      ) : activeTab && activeTab.kind === 'markdown' && activeTab.viewMode === 'preview' ? (
-        activeTab.loading ? (
-          <div className="flex h-full items-center justify-center">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="h-full overflow-auto">
-            <FileMarkdownPreview markdown={activeTab.content} />
-          </div>
-        )
-      ) : activeTab && activeTab.kind === 'html' && activeTab.viewMode === 'preview' ? (
-        activeTab.loading ? (
-          <div className="flex h-full items-center justify-center">
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <FileHtmlPreview html={activeTab.content} source={source} path={activeTab.path} />
-        )
-      ) : activeTab && showPreview ? (
-        <div className="flex h-full items-center justify-center overflow-auto p-4">
-          {activeTab.mediaLoading ? (
-            <Loader2 className="size-6 animate-spin text-muted-foreground" />
-          ) : activeTab.kind === 'image' || activeTab.kind === 'svg' ? (
-            activeTab.mediaUrl ? (
-              <img
-                src={activeTab.mediaUrl}
-                alt={fileName ?? 'preview'}
-                onClick={() => onZoom(activeTab.mediaUrl)}
-                className="max-h-full max-w-full cursor-zoom-in object-contain"
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
-            )
-          ) : activeTab.kind === 'video' ? (
-            activeTab.mediaUrl ? (
-              <video src={activeTab.mediaUrl} controls className="max-h-full max-w-full" style={{ maxWidth: '100%' }} />
-            ) : (
-              <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
-            )
-          ) : activeTab.mediaUrl ? (
-            <audio src={activeTab.mediaUrl} controls className="w-96" />
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
-          )}
-        </div>
-      ) : activeTab ? (
-        <MonacoEditor
-          value={activeTab.loading ? '' : activeTab.content}
-          onChange={onChange}
-          language={monacoLanguageOf(fileName)}
-          showLanguageSelector
-          showCopyButton
-          showHeader={activeTab.viewMode === 'edit'}
-          wordWrap={wordWrap}
-          lineNumbers={lineNumbers}
-        />
-      ) : (
+      </div>
+    )
+  }
+
+  if (!activeTab) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex h-full items-center justify-center px-6">
           <div className="text-center text-sm text-foreground">
             <Files className="mx-auto mb-2 size-8 opacity-30" />
             {t('从左侧选择一个文件查看或编辑')}
           </div>
         </div>
-      )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <FileContentView
+        fileName={fileName ?? activeTab.path.split('/').pop() ?? ''}
+        path={activeTab.path}
+        kind={activeTab.kind}
+        viewMode={activeTab.viewMode}
+        content={activeTab.content}
+        mediaUrl={activeTab.mediaUrl}
+        loading={activeTab.loading}
+        mediaLoading={activeTab.mediaLoading}
+        htmlSource={source}
+        wordWrap={wordWrap}
+        lineNumbers={lineNumbers}
+        onChange={onChange}
+        onZoom={onZoom}
+        showMonacoHeader={activeTab.viewMode === 'edit'}
+        showLanguageSelector
+        showCopyButton
+      />
     </div>
   )
 }

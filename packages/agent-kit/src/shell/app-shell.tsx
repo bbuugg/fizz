@@ -64,7 +64,6 @@ import { StatusBar } from "@fizz/agent-kit/shell/layout/StatusBar";
 import { StatusBarNodes } from "@fizz/agent-kit/shell/layout/status-bar-nodes";
 import { LogsButton } from "@fizz/agent-kit/shell/layout/LogsButton";
 import { FilesButton } from "@fizz/agent-kit/shell/layout/FilesButton";
-import { SysmonButton } from "@fizz/agent-kit/shell/layout/SysmonButton";
 import { AppUpdateBadge } from "@fizz/agent-kit/shell/layout/AppUpdateBadge";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import { SystemMonitorBadge } from "@fizz/agent-kit/shared/components/SystemMonitorBadge";
@@ -881,13 +880,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           */
               left={
                 app.systemMonitorSettings?.enabled === false ? null : (
-                  <SystemMonitorBadge api={app.api} />
+                  <SystemMonitorBadge
+                    api={app.api}
+                    refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
+                  />
                 )
               }
               right={<StatusBarNodes app={app} />}
               /*
                 右端 `actions` 槽：**后台任务** + **SFTP 传输**两个清单入口 + **更新指示条**
-                （有事才出现的信息位）+ 系统监控 / 文件管理 / 应用日志三颗入口。
+                （有事才出现的信息位）+ 文件管理 / 应用日志两颗入口。
                 AI 助手已上移到顶栏右上角（见 AiAssistantButton）。
                 更新指示条点它只打开设置（不直接下载，理由见 AppUpdateBadge 文件头）。
                 两颗清单徽标放最左（紧贴 spacer）：它们比「有新版本」更常用，点开都是一张
@@ -903,7 +905,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {/* SFTP 上传 / 下载：原来是右下角一张常驻浮层，改成同款徽标（无传输时自己隐掉） */}
                   <TransferBadge />
                   <AppUpdateBadge onOpenSettings={openSettings} />
-                  <SysmonButton />
                   <FilesButton />
                   <LogsButton />
                 </>

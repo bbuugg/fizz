@@ -11,23 +11,23 @@
  */
 import { generateText, type LanguageModel } from 'ai'
 
-/** 标题上限（按码点算）：中文 24 字、英文 60 字符左右，侧栏一行放得下 */
+/** Title limit in code points; long enough for concise titles in most languages. */
 export const MAX_CONVERSATION_TITLE_CHARS = 60
 /** 单条消息进提示词的上限：标题只需要开头那点信息 */
 const MAX_MESSAGE_CHARS = 2000
 /** 整个上下文进提示词的上限：别为了起名字把窗口吃出一次计费大请求 */
 const MAX_CONTEXT_CHARS = 8000
 
-const TITLE_SYSTEM_PROMPT = `你是会话命名助手：读一段对话的开头，给它起一个标题。
-要求：
-1. 用对话本身的语言（中文对话写中文，英文对话写英文）；
-2. 简短具体，不超过 24 个汉字或 12 个英文单词，不要句号；
-3. 提炼任务或主题（如「修复 SSE 心跳超时」「迁移 Postgres 连接池」），不要复述原句，不要「帮助」「问题」这类空词；
-4. 只输出标题本身，不要引号、编号、前缀或解释。`
+const TITLE_SYSTEM_PROMPT = `You are a conversation title generator. Read the beginning of a conversation and give it a title.
+Requirements:
+1. Write the title in the language used in the conversation.
+2. Keep it concise and specific (no more than 12 words); do not end it with a period.
+3. Capture the task or topic rather than repeating the original wording; avoid vague words such as “help” or “question”.
+4. Output only the title itself, without quotes, numbering, a prefix, or an explanation.`
 
 /** 第一次就答非所问时的纠正提示：明确点出「你刚才在回话」，再问一次 */
 const TITLE_RETRY_NOTE = `
-5. ⚠️ 上一次的回复是在**回答对话内容**（甚至反问对方），那不是标题。这次只输出一个短标题：不要解释、不要反问、不要索要材料、不要称呼对方。`
+5. ⚠️ Your previous response **answered the conversation** (or even asked a follow-up question); it was not a title. Output only one short title this time: do not explain, ask questions, request materials, or address the user.`
 
 /**
  * 提示词的任务句与作答落点。
@@ -38,8 +38,8 @@ const TITLE_RETRY_NOTE = `
  * 这个落点续写，比让它自己判断「现在该起名了」可靠得多。
  */
 const TITLE_TASK =
-  '给下面这段对话开头起一个标题。只输出标题本身：不要回答问题、不要反问、不要索要材料、不要称呼对方。'
-const TITLE_ANSWER_CUE = '【标题】'
+  'Create a title for the beginning of the following conversation. Output only the title: do not answer questions, ask follow-up questions, request materials, or address the user.'
+const TITLE_ANSWER_CUE = '[Title]'
 
 export interface ConversationTitleSource {
   /** 用户侧内容：首轮就是这条消息 */
@@ -169,11 +169,11 @@ export function buildConversationTitlePrompt(source: ConversationTitleSource): {
 } {
   const sections: string[] = []
   const user = truncate(source.userText?.trim() ?? '', MAX_MESSAGE_CHARS)
-  if (user) sections.push(`用户：\n${user}`)
+  if (user) sections.push(`User:\n${user}`)
   const files = (source.fileNames ?? []).filter((name) => name.trim().length > 0)
-  if (files.length > 0) sections.push(`附件：${files.slice(0, 10).join('、')}`)
+  if (files.length > 0) sections.push(`Attachments: ${files.slice(0, 10).join(', ')}`)
   const assistant = truncate(source.assistantText?.trim() ?? '', MAX_MESSAGE_CHARS)
-  if (assistant) sections.push(`助手：\n${assistant}`)
+  if (assistant) sections.push(`Assistant:\n${assistant}`)
 
   // 一个字的正文都没有：不发请求（省一次计费，也别让模型对着空内容瞎编）
   if (sections.length === 0) return { system: TITLE_SYSTEM_PROMPT, prompt: '' }
@@ -181,11 +181,11 @@ export function buildConversationTitlePrompt(source: ConversationTitleSource): {
   let body = sections.join('\n\n')
   if (body.length > MAX_CONTEXT_CHARS) {
     // 尾巴是助手那半段，先保用户与附件：截断后再补一句说明，让模型知道后面还有内容
-    body = `${truncate(body, MAX_CONTEXT_CHARS)}\n（以下省略）`
+    body = `${truncate(body, MAX_CONTEXT_CHARS)}\n(remaining content omitted)`
   }
   return {
     system: TITLE_SYSTEM_PROMPT,
-    prompt: `【任务】${TITLE_TASK}\n\n【对话开头】\n${body}\n\n${TITLE_ANSWER_CUE}`
+    prompt: `Task: ${TITLE_TASK}\n\nConversation opening:\n${body}\n\n${TITLE_ANSWER_CUE}`
   }
 }
 

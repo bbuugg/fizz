@@ -35,6 +35,8 @@ import type {
   FmReadResult,
   FmRootsResult,
   FmTrashResult,
+  FmDownloadUrlInput,
+  FmDownloadUrlResult,
   FmUploadChunkInput,
   FmUploadInput,
   FsScaffoldInput,
@@ -1137,8 +1139,7 @@ export function createApi(
     /**
      * 服务器性能监控快照（当前值 + 近期曲线）。
      *
-     * `detail` = 追加磁盘分区占用 / Top 进程 / CPU 温度这些「较重」的采集 —— 侧栏常驻卡片
-     * 只走轻量（不传），打开详情弹窗再传 `true`，成本按需付（见 `SystemSnapshot` 注释）。
+     * `detail` = 追加磁盘分区占用（`fs.statfs`）；状态栏要显示磁盘时传 `true`。
      */
     getSystemMetrics: (detail?: boolean) =>
       request<SystemMetrics>(
@@ -1234,6 +1235,8 @@ export function createApi(
       backend?: AgentBackend;
       configId?: string;
       modelId?: string;
+      /** 内置会话的显式上下文窗口覆盖；缺省 = 跟随模型上限。 */
+      contextWindow?: number;
       /** 内置 Agent 的思考强度（缺省 = 跟随模型） */
       reasoningEffort?: AiReasoningEffort;
       /** 导入 agent 侧既有会话时带上它的 sessionId */
@@ -2719,6 +2722,19 @@ export function createApi(
        */
       uploadChunk: (input: FmUploadChunkInput) =>
         request<FmOpResult>(FILES_API.uploadChunk, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+
+      /**
+       * 让服务端按链接下载到指定目录（`dir` 是服务端上的绝对路径）。
+       *
+       * 这趟下载是后台任务：默认等到完成；`background: true` 立刻回
+       * `{ detached: true, taskId }`。取消 / 转到后台走 `backgroundTask*` 那三条，
+       * 返回 `{ canceled: true }` 同样是正常结局（不该当错误弹红条）。
+       */
+      downloadUrl: (input: FmDownloadUrlInput) =>
+        request<FmDownloadUrlResult>(FILES_API.downloadUrl, {
           method: "POST",
           body: JSON.stringify(input),
         }),

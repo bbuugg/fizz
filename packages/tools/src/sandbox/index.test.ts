@@ -145,11 +145,11 @@ describe('createSandbox - Windows 受限令牌', () => {
     const box = createSandbox({
       platform: 'win32',
       windowsLauncher: ['C:/app/node.exe', 'C:/app/runner.js'],
-      probe: () => ({ ok: false, detail: '退出码 1：Cannot find package "koffi"' })
+      probe: () => ({ ok: false, detail: 'exit code 1: Cannot find package "koffi"' })
     })
     const availability = await box.availability()
     if (availability.available) throw new Error('探针失败不该被当成可用')
-    expect(availability.reason).toContain('windows-acl runner 探针失败')
+    expect(availability.reason).toContain('windows-acl runner probe failed')
     expect(availability.reason).toContain('Cannot find package "koffi"')
   })
 })

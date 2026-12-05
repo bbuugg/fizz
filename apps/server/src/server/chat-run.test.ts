@@ -32,6 +32,34 @@ describe('compactFrames', () => {
 
     expect(merged).toEqual([frame({ type: 'text-delta', delta: '你好世界' })])
   })
+
+  it('retains tool adapter identity while coalescing streamed tool input', () => {
+    const merged = compactFrames([
+      frame({
+        type: 'tool-call-delta', toolCallId: 'call-1', toolName: 'read',
+        toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'open_code', inputTextDelta: '{"pa'
+      }),
+      frame({
+        type: 'tool-call-delta', toolCallId: 'call-1', inputTextDelta: 'th":"a.ts"}'
+      })
+    ])
+
+    expect(merged).toEqual([frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolName: 'read',
+      toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'open_code',
+      inputTextDelta: '{"path":"a.ts"}'
+    })])
+  })
+
+  it('does not coalesce tool input deltas with conflicting adapter identities', () => {
+    const first = frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolAdapterId: 'builtin', inputTextDelta: '{'
+    })
+    const second = frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolAdapterId: 'acp:agent-1', inputTextDelta: '}'
+    })
+    expect(compactFrames([first, second])).toEqual([first, second])
+  })
 })
 
 /**

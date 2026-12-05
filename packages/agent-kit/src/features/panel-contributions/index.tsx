@@ -8,7 +8,6 @@ import { LogsPanel } from '@fizz/agent-kit/features/logs/LogsPanel'
 import { PluginTabContent } from '@fizz/agent-kit/features/plugins/PluginTabContent'
 import { ScriptsPanel } from '@fizz/agent-kit/features/scripts/ScriptsPanel'
 import { SettingsTabContent } from '@fizz/agent-kit/features/settings/SettingsTabContent'
-import { SysmonPanel } from '@fizz/agent-kit/features/system-tasks/SysmonPanel'
 import { TriggersPanel } from '@fizz/agent-kit/features/tasks/TriggersPanel'
 import { TunnelPanel } from '@fizz/agent-kit/features/tunnels/TunnelPanel'
 import {
@@ -26,7 +25,6 @@ import {
   isScriptsTabKey,
   isSettingsTabKey,
   isSftpTabKey,
-  isSysmonTabKey,
   isTriggersTabKey,
   isTunnelTabKey,
 } from '@fizz/agent-kit/shared/lib/panel-tabs'
@@ -75,10 +73,6 @@ function FilesContent() {
   return <FileManagerPanel />
 }
 
-function SysmonContent() {
-  return <SysmonPanel />
-}
-
 function TriggersContent() {
   return <TriggersPanel />
 }
@@ -99,7 +93,6 @@ const SimpleContent = {
    tunnel: TunnelContent,
    logs: LogsContent,
    files: FilesContent,
-   sysmon: SysmonContent,
    triggers: TriggersContent,
    scripts: ScriptsContent,
    settings: SettingsContent,
@@ -154,7 +147,6 @@ function createContributions(
     { id: 'sftp', matches: isSftpTabKey, Content: SftpContent, TabMeta: FeaturePanelTabMeta },
     { id: 'tunnel', matches: isTunnelTabKey, Content: SimpleContent.tunnel, TabMeta: FeaturePanelTabMeta },
     { id: 'files', matches: isFilesTabKey, Content: SimpleContent.files, TabMeta: FeaturePanelTabMeta },
-    { id: 'sysmon', matches: isSysmonTabKey, Content: SimpleContent.sysmon, TabMeta: FeaturePanelTabMeta },
     { id: 'triggers', matches: isTriggersTabKey, Content: SimpleContent.triggers, TabMeta: FeaturePanelTabMeta },
     { id: 'scripts', matches: isScriptsTabKey, Content: SimpleContent.scripts, TabMeta: FeaturePanelTabMeta },
     { id: 'plugin', matches: isPluginTabKey, Content: SimpleContent.plugin, TabMeta: FeaturePanelTabMeta },

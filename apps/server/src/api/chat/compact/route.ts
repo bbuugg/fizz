@@ -15,12 +15,13 @@ import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
 import {
   compactContext,
   compactionTailBudget,
+  compactionTargetTokens,
   defaultContextWindowFromEnv,
   resolveModel,
   modelUserMessageIds,
   toModelMessageGroups
 } from '@fizz/agent'
-import { resolveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
+import { resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
 import { createSSEStream } from '@/app/api/_lib/sse'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { buildAssistantMessage } from '@/lib/server/assistant-message'
@@ -46,17 +47,20 @@ export async function POST(request: Request) {
     return jsonError(400, '会话还没有选择模型')
   }
   const modelConfig = domain.resolveModelConfig(conversation.configId, conversation.modelId)
-  const contextWindow = resolveContextWindow(
+  const contextWindow = resolveEffectiveContextWindow(
     modelConfig.models,
     modelConfig.model,
+    conversation.contextWindow,
     defaultContextWindowFromEnv()
   )
-  // 手动压缩不装配本轮工具与系统提示词；复用最近一次内置 Agent 上报的固定开销估算，
-  // 让尾部预算与压缩后的圆环尽量贴近自动压缩口径。尚无历史测量时退回消息部分估算。
+  // 手动压缩不装配本轮工具与系统提示词；完整预算校验必须复用最近一次内置 Agent 上报的固定开销。
   const knownBaseTokens = [...conversation.messages].reverse().find(
     (message) => message.role === 'assistant' && message.contextUsage?.base !== undefined
   )?.contextUsage?.base
-  const baseTokens = knownBaseTokens ?? 0
+  if (knownBaseTokens === undefined) {
+    return jsonError(409, '当前会话还没有固定上下文开销估算，请先发送一轮消息后再手动压缩。')
+  }
+  const baseTokens = knownBaseTokens
 
   const requestId = `compact-${randomUUID()}`
 
@@ -73,9 +77,23 @@ export async function POST(request: Request) {
       const result = await compactContext({
         model: resolveModel(withModelApiStyle(modelConfig)) as never,
         messages,
-        keepRecent: prefs.compactionKeepRecent,
-        // 复用最近一次记录的 base 估算；没有历史测量时退回消息部分预算
-        maxTailTokens: compactionTailBudget(contextWindow, prefs.compactionThreshold, baseTokens),
+        // 复用最近一次记录的 base 估算，确保尾部选择与完整上下文校验口径一致
+        maxTailTokens: compactionTailBudget(
+          contextWindow,
+          prefs.compactionTarget,
+          baseTokens,
+          prefs.compactionMaxOutputTokens,
+          prefs.compactionSafetyMargin,
+          prefs.compactionThreshold
+        ),
+        maxContextTokens: compactionTargetTokens(
+          contextWindow,
+          prefs.compactionTarget,
+          prefs.compactionThreshold
+        ),
+        baseTokens,
+        maxOutputTokens: prefs.compactionMaxOutputTokens,
+        safetyMarginTokens: prefs.compactionSafetyMargin,
         userMessageIds: modelUserMessageIds(conversation.messages, groups),
         // 与自动压缩同一套首帧：请求一发出就立起「正在压缩」块，不等摘要的第一个字
         onStart: (before) => {
@@ -92,6 +110,9 @@ export async function POST(request: Request) {
             requestId,
             event: { type: 'compaction-delta', delta }
           })
+        },
+        onFailure: (message) => {
+          void send({ type: 'event', requestId, event: { type: 'error', message } })
         }
       })
       if (!result) {
@@ -113,7 +134,7 @@ export async function POST(request: Request) {
        * 压缩完立刻同步圆环：手动压缩不跑 agent，没有工具步骤边界去推 `context-usage`，
        * 不补这一帧的话圆环会一直显示压缩前的高占用。
        *
-       * `used` 取压缩后消息估算加最近一次已知 base；没有历史 base 时只表示消息部分估算。
+       * `used` 取压缩后消息估算加最近一次已知 base。
        * 刷新后由落盘消息上的 `contextUsage` 继续显示同一个数。
        */
       const contextUsage = {

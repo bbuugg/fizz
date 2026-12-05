@@ -107,7 +107,7 @@ import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { requestOpenWorkspaceFile } from '@fizz/agent-kit/features/files/open-file'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
-import { gitChangeOpenPath } from '@fizz/agent-kit/features/git/open-file-policy'
+import { gitChangeOpenPath, repoPathOpenPath } from '@fizz/agent-kit/features/git/open-file-policy'
 import { ChangeRow } from '@fizz/agent-kit/features/git/ChangeRow'
 import { GitHistory, type CommitDiffOpenTarget } from '@fizz/agent-kit/features/git/GitHistory'
 import {
@@ -202,6 +202,7 @@ export function GitPanel({
   app,
   workspaceId,
   visible,
+  reloadNonce = 0,
   tabKey,
   onChanges,
   onOpenDiff,
@@ -221,6 +222,8 @@ export function GitPanel({
    * 隐藏时不跑 git（不起轮询、不刷新），变可见时刷新一次。
    */
   visible: boolean
+  /** SidePanel context-menu refresh request; preserves panel-local view state. */
+  reloadNonce?: number
   /**
    * 本面板所属**标签的 key**（主区域的标签身份，不是会话 id）。
    *
@@ -232,7 +235,7 @@ export function GitPanel({
    *  同时回报当前分支（切分支 / 检出后，让会话名下的分支显示跟着变）。 */
   onChanges?: (info: { count: number; truncated: boolean; branch: string | null } | null) => void
   /** 在 FilesPanel 共享预览区中，将选中的仓库 diff 作为独立标签打开。 */
-  onOpenDiff?: (path: string, staged: boolean, deleted: boolean) => void
+  onOpenDiff?: (path: string, staged: boolean, deleted: boolean, openPath?: string) => void
   /** 历史提交里点一个文件 → 在右侧文件面板打开这次提交的 diff（只读，不随工作区刷新）。 */
   onOpenCommitDiff?: (target: CommitDiffOpenTarget) => void
   /** Git 状态刷新后，同步刷新已经打开的 diff 标签。 */
@@ -412,6 +415,13 @@ export function GitPanel({
     void refreshRef.current()
   }, [visible])
 
+  const previousReloadNonceRef = useRef(reloadNonce)
+  useEffect(() => {
+    if (previousReloadNonceRef.current === reloadNonce) return
+    previousReloadNonceRef.current = reloadNonce
+    void refreshRef.current(true)
+  }, [reloadNonce])
+
   /**
    * 面板换了工作区 → 旧状态**立刻作废**。
    *
@@ -568,8 +578,17 @@ export function GitPanel({
     }
   }
 
-  function toggleFile(path: string, staged: boolean, deleted = false): void {
-    onOpenDiff?.(path, staged, deleted)
+  function toggleFile(change: GitChange, staged: boolean, deleted = false): void {
+    const openPath = openTarget(change, staged ? change.index : change.worktree)?.rel
+    onOpenDiff?.(change.path, staged, deleted, openPath)
+  }
+
+  function openCommitDiff(target: CommitDiffOpenTarget): void {
+    const workspaceRoot = app.workspaces.find((w) => w.id === workspaceId)?.path ?? ''
+    onOpenCommitDiff?.({
+      ...target,
+      openPath: repoPathOpenPath(target.path, workspaceRoot, status?.root) ?? undefined
+    })
   }
 
   /** 暂存 / 取消暂存一批路径（单个文件、或树状视图里一个目录下的所有文件共用同一套） */
@@ -916,29 +935,44 @@ export function GitPanel({
   }
 
   /**
+   * 目录行操作的公共状态：行尾浮层按钮与长按 / 右键菜单共用同一套文案、禁用与 busy 判定，
+   * 免得「手机上走菜单、桌面走浮层」两边各写一份后漂开。
+   */
+  function dirActionState(dir: ChangeTreeDir, staged: boolean) {
+    const key = `${staged ? 's' : 'w'}:${dir.path}`
+    const busyKind = rowBusy?.key === key ? rowBusy.kind : null
+    return {
+      busyKind,
+      stageLabel: staged ? t('取消暂存这个目录') : t('暂存这个目录'),
+      rollbackLabel: staged
+        ? t('放弃这个目录的全部改动（含已暂存的），回到上次提交')
+        : t('丢弃这个目录里未暂存的改动'),
+      stageDisabled: busy || busyKind !== null || status?.truncated === true,
+      rollbackDisabled: busy || busyKind !== null,
+      onStage: () => toggleStageDir(dir, staged),
+      onRollback: () => openRollbackDir(dir, staged)
+    }
+  }
+
+  /**
    * 树状视图里目录行右侧的两个按钮：暂存 / 取消暂存整棵子树、回滚整棵子树。
    *
    * 沿用文件行同一套按钮样式与 busy 逻辑（key 是 `s:` / `w:` + **目录**路径，
    * 与文件行的 key 不冲突）。改动过多被截断时不给暂存 —— 路径不全，暂存会漏。
    */
   function dirActions(dir: ChangeTreeDir, staged: boolean): ReactNode {
-    const key = `${staged ? 's' : 'w'}:${dir.path}`
-    const busyKind = rowBusy?.key === key ? rowBusy.kind : null
-    const stageLabel = staged ? t('取消暂存这个目录') : t('暂存这个目录')
-    const rollbackLabel = staged
-      ? t('放弃这个目录的全部改动（含已暂存的），回到上次提交')
-      : t('丢弃这个目录里未暂存的改动')
+    const action = dirActionState(dir, staged)
     return (
       <>
-        <IconTip label={stageLabel}>
+        <IconTip label={action.stageLabel}>
           <Button
             variant="ghost"
             className="size-6! shrink-0 p-0!"
-            aria-label={stageLabel}
-            disabled={busy || busyKind !== null || status?.truncated === true}
-            onClick={() => toggleStageDir(dir, staged)}
+            aria-label={action.stageLabel}
+            disabled={action.stageDisabled}
+            onClick={action.onStage}
           >
-            {busyKind === 'stage' ? (
+            {action.busyKind === 'stage' ? (
               <Loader2 className="size-3.5 animate-spin" />
             ) : staged ? (
               <Minus className="size-3.5" />
@@ -947,21 +981,52 @@ export function GitPanel({
             )}
           </Button>
         </IconTip>
-        <IconTip label={rollbackLabel}>
+        <IconTip label={action.rollbackLabel}>
           <Button
             variant="ghost"
             className="size-6! shrink-0 p-0! text-muted-foreground hover:text-destructive"
-            aria-label={rollbackLabel}
-            disabled={busy || busyKind !== null}
-            onClick={() => openRollbackDir(dir, staged)}
+            aria-label={action.rollbackLabel}
+            disabled={action.rollbackDisabled}
+            onClick={action.onRollback}
           >
-            {busyKind === 'rollback' ? (
+            {action.busyKind === 'rollback' ? (
               <Loader2 className="size-3.5 animate-spin" />
             ) : (
               <RotateCcw className="size-3.5" />
             )}
           </Button>
         </IconTip>
+      </>
+    )
+  }
+
+  /** 目录行的长按 / 右键菜单：与 `dirActions` 同一批操作（手机上浮层被隐藏后走这里） */
+  function dirMenu(dir: ChangeTreeDir, staged: boolean): ReactNode {
+    const action = dirActionState(dir, staged)
+    return (
+      <>
+        <ContextMenuItem disabled={action.stageDisabled} onClick={action.onStage}>
+          {action.busyKind === 'stage' ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : staged ? (
+            <Minus className="size-3.5" />
+          ) : (
+            <Plus className="size-3.5" />
+          )}
+          {action.stageLabel}
+        </ContextMenuItem>
+        <ContextMenuItem
+          variant="destructive"
+          disabled={action.rollbackDisabled}
+          onClick={action.onRollback}
+        >
+          {action.busyKind === 'rollback' ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <RotateCcw className="size-3.5" />
+          )}
+          {action.rollbackLabel}
+        </ContextMenuItem>
       </>
     )
   }
@@ -975,7 +1040,7 @@ export function GitPanel({
         change={change}
         letter={change.index}
         open={false}
-        onToggle={() => toggleFile(change.path, true, change.index === 'D')}
+         onToggle={() => toggleFile(change, true, change.index === 'D')}
         onToggleStage={() => void toggleStage(change.path, true)}
         onRollback={() => openRollback(change, true)}
         onOpenFile={target ? () => openWorkspaceFile(target.rel) : undefined}
@@ -986,6 +1051,7 @@ export function GitPanel({
         busy={rowBusy?.key === `s:${change.path}` ? rowBusy.kind : null}
         depth={treeView ? depth : 0}
         shortLabel={treeView ? shortLabel(change) : undefined}
+        hideActions={isMobile}
       />
     )
   }
@@ -1000,7 +1066,7 @@ export function GitPanel({
         change={change}
         letter={letter}
         open={false}
-        onToggle={() => toggleFile(change.path, false, letter === 'D')}
+         onToggle={() => toggleFile(change, false, letter === 'D')}
         onToggleStage={() => void toggleStage(change.path, false)}
         onRollback={() => openRollback(change, false)}
         onOpenFile={target ? () => openWorkspaceFile(target.rel) : undefined}
@@ -1011,6 +1077,7 @@ export function GitPanel({
         busy={rowBusy?.key === `w:${change.path}` ? rowBusy.kind : null}
         depth={treeView ? depth : 0}
         shortLabel={treeView ? shortLabel(change) : undefined}
+        hideActions={isMobile}
       />
     )
   }
@@ -1354,6 +1421,8 @@ export function GitPanel({
                             onToggleDir={(dir) => toggleDir(true, dir)}
                             renderFile={stagedRow}
                             renderDirActions={(dir) => dirActions(dir, true)}
+                            renderDirMenu={(dir) => dirMenu(dir, true)}
+                            hideActions={isMobile}
                           />
                         ) : (
                           stagedChanges.map((c) => stagedRow(c, 0))
@@ -1459,6 +1528,8 @@ export function GitPanel({
                             onToggleDir={(dir) => toggleDir(false, dir)}
                             renderFile={unstagedRow}
                             renderDirActions={(dir) => dirActions(dir, false)}
+                            renderDirMenu={(dir) => dirMenu(dir, false)}
+                            hideActions={isMobile}
                           />
                         ) : (
                           unstagedChanges.map((c) => unstagedRow(c, 0))
@@ -1482,7 +1553,7 @@ export function GitPanel({
               onLoadMore={() => void loadMoreHistory()}
               onCheckout={(hash) => void run(() => app.gitAction(workspaceId, { action: 'checkout', ref: hash }))}
               treeView={treeView}
-              onOpenCommitDiff={onOpenCommitDiff}
+              onOpenCommitDiff={openCommitDiff}
             />
 
             {/* 贮藏：与「历史提交」同一套折叠；每一行可弹出（pop）/ 应用（apply）/ 删除（drop） */}

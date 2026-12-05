@@ -43,7 +43,6 @@ import {
 } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import {
   previewKindOf,
-  isPreviewable,
   isEditable,
   isMediaKind,
   hasDualView
@@ -69,7 +68,9 @@ export function FileDocumentTab({
   visible,
   app,
   workspaceId,
-  source
+  reloadNonce = 0,
+  source,
+  onOpenInFiles
 }: {
   panelKey?: string
   tabKey: string
@@ -78,7 +79,10 @@ export function FileDocumentTab({
   visible: boolean
   app?: AgentApp
   workspaceId?: string
+  /** SidePanel 请求刷新时递增；复用文件自身未保存保护与重新读取逻辑 */
+  reloadNonce?: number
   source?: FilesSource
+  onOpenInFiles?: () => void
 }) {
   const tr = useT()
   const confirm = useConfirm()
@@ -93,6 +97,7 @@ export function FileDocumentTab({
   const wordWrap = useWordWrap()
   const [imageZoomSrc, setImageZoomSrc] = useState<string | null>(null)
   const [pendingReload, setPendingReload] = useState<string | null>(null)
+  const reloadRef = useRef<() => void>(() => {})
   const diffSeqRef = useRef(0)
   /** GitPanel 轮询发来的刷新命令（nonce 变化时重拉 diff） */
   const [diffRefreshNonce, setDiffRefreshNonce] = useState(0)
@@ -108,7 +113,6 @@ export function FileDocumentTab({
    */
   const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
   const dirty = !isDiff && tab.content !== tab.savedContent
-  const showPreview = !isDiff && isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
   const editable = !isDiff && isEditable(kind)
 
   /** 首次挂载读一次文件内容 / 媒体 URL；diff 的内容走下面的 loadGitDiff */
@@ -227,6 +231,11 @@ export function FileDocumentTab({
     if (!isDiff && tab.content !== tab.savedContent) setPendingReload(tab.path)
     else void reload()
   }
+  reloadRef.current = requestReload
+
+  useEffect(() => {
+    if (reloadNonce > 0) reloadRef.current()
+  }, [reloadNonce])
 
   const remoteWorkspace = !!workspaceId && !!app?.workspaces.find((w) => w.id === workspaceId)?.remote
   const { reveal: canReveal, download: canDownload } = fileTransferActions({
@@ -404,9 +413,9 @@ export function FileDocumentTab({
         activeTab={openTab}
         diffTab={diffTab}
         diffHeaderStart={isDiff ? reloadButton : undefined}
+        onOpenInFiles={isDiff && !tab.diff?.deleted ? onOpenInFiles : undefined}
         panelError={panelError}
         fileName={fileName}
-        showPreview={showPreview}
         source={fsSource ?? undefined}
         wordWrap={wordWrap}
         lineNumbers={lineNumbers}

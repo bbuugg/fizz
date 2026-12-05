@@ -34,12 +34,12 @@ import type {
   SystemTaskList,
   SystemTaskProcess
 } from '@fizz/contracts/agent-api'
+import { SYSTEM_MONITOR_REFRESH_INTERVALS } from '@fizz/contracts'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 
 /** 可选轮询间隔（毫秒） */
-export const SYSMON_INTERVALS = [1_000, 2_000, 3_000, 5_000, 10_000] as const
+export const SYSMON_INTERVALS = SYSTEM_MONITOR_REFRESH_INTERVALS
 const DEFAULT_INTERVAL = 3_000
-const INTERVAL_KEY = 'fizz.sysmon.interval'
 
 /** 表头可点的排序列 */
 export type TaskSortKey = 'cpu' | 'mem' | 'pid' | 'name' | 'rss'
@@ -50,12 +50,6 @@ export interface KillRequest {
   process: SystemTaskProcess
   mode: 'term' | 'kill'
   tree: boolean
-}
-
-function loadInterval(): number {
-  if (typeof window === 'undefined') return DEFAULT_INTERVAL
-  const value = Number(window.localStorage.getItem(INTERVAL_KEY))
-  return (SYSMON_INTERVALS as readonly number[]).includes(value) ? value : DEFAULT_INTERVAL
 }
 
 function messageOf(err: unknown): string {
@@ -137,6 +131,8 @@ export function useSysmon(): SysmonController {
   const { app } = useAppContext()
   const apiRef = useRef(app.api)
   apiRef.current = app.api
+  const saveMonitorSettingsRef = useRef(app.saveSystemMonitorSettings)
+  saveMonitorSettingsRef.current = app.saveSystemMonitorSettings
   /** 只在「有没有 api」这件事翻转时才重启轮询（见文件头第 1 条） */
   const hasApi = Boolean(app.api)
 
@@ -147,15 +143,28 @@ export function useSysmon(): SysmonController {
   const [pulling, setPulling] = useState(false)
   const [lastAt, setLastAt] = useState<number | null>(null)
   const [paused, setPaused] = useState(false)
-  const [intervalMs, setIntervalState] = useState(loadInterval)
+  const [intervalMs, setIntervalState] = useState<number>(DEFAULT_INTERVAL)
   const [query, setQuery] = useState('')
   const [sortKey, setSortKey] = useState<TaskSortKey>('cpu')
   const [sortDir, setSortDir] = useState<TaskSortDir>('desc')
   const [killingPid, setKillingPid] = useState<number | null>(null)
 
+  const configuredInterval = app.systemMonitorSettings?.refreshIntervalMs
+  useEffect(() => {
+    if (configuredInterval && (SYSMON_INTERVALS as readonly number[]).includes(configuredInterval)) {
+      setIntervalState(configuredInterval)
+    }
+  }, [configuredInterval])
+
   const setInterval = useCallback((next: number) => {
+    if (!(SYSMON_INTERVALS as readonly number[]).includes(next)) return
     setIntervalState(next)
-    if (typeof window !== 'undefined') window.localStorage.setItem(INTERVAL_KEY, String(next))
+    void saveMonitorSettingsRef.current({
+      refreshIntervalMs: next as (typeof SYSMON_INTERVALS)[number]
+    }).then(
+      (saved) => { if (!saved) toast.error('保存刷新间隔失败') },
+      (err: unknown) => toast.error(`保存刷新间隔失败：${messageOf(err)}`)
+    )
   }, [])
 
   /**

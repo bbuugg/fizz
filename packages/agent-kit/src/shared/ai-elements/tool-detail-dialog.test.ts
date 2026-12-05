@@ -25,7 +25,7 @@ vi.mock('@fizz/ui/dialog', () => ({
 function render(detail: string | undefined = 'git status --short') {
   return renderToStaticMarkup(createElement(Tool, null,
     createElement(ToolHeader, {
-      title: '查看工作区状态', type: 'tool-shell', state: 'output-available', detail
+      title: '查看工作区状态', type: 'tool-run_command', state: 'output-available', detail
     })
   ))
 }

@@ -45,6 +45,8 @@ export interface ConversationCreateBody {
   backend?: 'builtin' | 'acp'
   configId?: string
   modelId?: string
+  /** 内置会话的显式上下文窗口覆盖；缺省 = 跟随模型上限。 */
+  contextWindow?: number
   reasoningEffort?: AiReasoningEffort
   acpSessionId?: string
   /** ACP 分叉 / 导入时继承原会话的权限答复策略。 */
@@ -74,6 +76,7 @@ export function conversationCreateFields(
     ...(body.backend ? { backend: body.backend } : {}),
     ...(body.configId ? { configId: body.configId } : {}),
     ...(body.modelId ? { modelId: body.modelId } : {}),
+    ...(typeof body.contextWindow === 'number' ? { contextWindow: body.contextWindow } : {}),
     ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
     ...(body.acpSessionId ? { acpSessionId: body.acpSessionId } : {}),
     ...(body.acpPermissionMode === 'allow' || body.acpPermissionMode === 'confirm'

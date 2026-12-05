@@ -272,7 +272,7 @@ function detectDefaultLanguage(): AppLanguage {
 
 function emptyData(): CoreData {
   return {
-    version: 4,
+    version: 5,
     models: [],
     acpAgents: [],
     mcpServers: [],
@@ -534,7 +534,7 @@ export class JsonStore {
     try {
       const raw = JSON.parse(await fs.readFile(this.filePath, 'utf8')) as Partial<CoreData>
       this.data = {
-        version: 4,
+        version: 5,
         /**
          * 模型配置：读盘时**就把清单归一化一遍**（`AiModelEntry[]`）。
          *

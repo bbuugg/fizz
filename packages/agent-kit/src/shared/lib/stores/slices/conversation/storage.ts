@@ -7,12 +7,18 @@
  */
 import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
 import {
-  DEFAULT_COMPACTION_KEEP_RECENT,
   DEFAULT_COMPACTION_THRESHOLD,
-  MAX_COMPACTION_KEEP_RECENT,
+  DEFAULT_COMPACTION_TARGET,
+  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
+  DEFAULT_COMPACTION_SAFETY_MARGIN,
   MAX_COMPACTION_THRESHOLD,
-  MIN_COMPACTION_KEEP_RECENT,
+  MAX_COMPACTION_TARGET,
+  MAX_COMPACTION_MAX_OUTPUT_TOKENS,
+  MAX_COMPACTION_SAFETY_MARGIN,
   MIN_COMPACTION_THRESHOLD,
+  MIN_COMPACTION_TARGET,
+  MIN_COMPACTION_MAX_OUTPUT_TOKENS,
+  MIN_COMPACTION_SAFETY_MARGIN,
 } from "@fizz/contracts";
 import {
   readPref,
@@ -138,12 +144,14 @@ export function saveToolCallConcurrency(value: number): void {
 }
 
 /**
- * 上下文压缩的两个参数：阈值（窗口百分比）与保留的最近消息条数。
+ * 上下文压缩参数：触发阈值、token 预算目标、摘要上限与估算安全余量。
  * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次 ——
  * 两端都用契约层的同一组常量，避免「设置页填 99、服务端按 95 处理」这种错位。
  */
 const COMPACTION_THRESHOLD_KEY = "fizz.web.compactionThreshold";
-const COMPACTION_KEEP_RECENT_KEY = "fizz.web.compactionKeepRecent";
+const COMPACTION_TARGET_KEY = "fizz.web.compactionTarget";
+const COMPACTION_MAX_OUTPUT_KEY = "fizz.web.compactionMaxOutputTokens";
+const COMPACTION_SAFETY_MARGIN_KEY = "fizz.web.compactionSafetyMargin";
 export function loadCompactionThreshold(): number {
   const raw = lsGet(COMPACTION_THRESHOLD_KEY);
   if (raw === null) return DEFAULT_COMPACTION_THRESHOLD;
@@ -158,20 +166,27 @@ export function saveCompactionThreshold(value: number): void {
     String(Math.min(MAX_COMPACTION_THRESHOLD, Math.max(MIN_COMPACTION_THRESHOLD, Math.round(value))))
   );
 }
-export function loadCompactionKeepRecent(): number {
-  const raw = lsGet(COMPACTION_KEEP_RECENT_KEY);
-  if (raw === null) return DEFAULT_COMPACTION_KEEP_RECENT;
+function loadCompactionNumber(key: string, fallback: number, min: number, max: number): number {
+  const raw = lsGet(key);
+  if (raw === null) return fallback;
   const n = Number(raw);
-  return Number.isFinite(n)
-    ? Math.min(MAX_COMPACTION_KEEP_RECENT, Math.max(MIN_COMPACTION_KEEP_RECENT, Math.round(n)))
-    : DEFAULT_COMPACTION_KEEP_RECENT;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
 }
-export function saveCompactionKeepRecent(value: number): void {
-  lsSet(
-    COMPACTION_KEEP_RECENT_KEY,
-    String(Math.min(MAX_COMPACTION_KEEP_RECENT, Math.max(MIN_COMPACTION_KEEP_RECENT, Math.round(value))))
-  );
+function saveCompactionNumber(key: string, value: number, min: number, max: number): void {
+  lsSet(key, String(Math.min(max, Math.max(min, Math.round(value)))));
 }
+export const loadCompactionTarget = (): number =>
+  loadCompactionNumber(COMPACTION_TARGET_KEY, DEFAULT_COMPACTION_TARGET, MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET);
+export const saveCompactionTarget = (value: number): void =>
+  saveCompactionNumber(COMPACTION_TARGET_KEY, value, MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET);
+export const loadCompactionMaxOutputTokens = (): number =>
+  loadCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
+export const saveCompactionMaxOutputTokens = (value: number): void =>
+  saveCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, value, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
+export const loadCompactionSafetyMargin = (): number =>
+  loadCompactionNumber(COMPACTION_SAFETY_MARGIN_KEY, DEFAULT_COMPACTION_SAFETY_MARGIN, MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN);
+export const saveCompactionSafetyMargin = (value: number): void =>
+  saveCompactionNumber(COMPACTION_SAFETY_MARGIN_KEY, value, MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN);
 
 /**
  * 命令沙箱开关：默认 **off**（与加这个开关之前完全一致）。
@@ -202,8 +217,9 @@ export interface ConversationPrefs {
   toolCallConcurrency: number;
   /** 上下文压缩阈值（窗口百分比） */
   compactionThreshold: number;
-  /** 压缩时保留的最近消息条数 */
-  compactionKeepRecent: number;
+  compactionTarget: number;
+  compactionMaxOutputTokens: number;
+  compactionSafetyMargin: number;
   /** 命令沙箱开关（off / workspace-write） */
   sandboxMode: CommandSandboxMode;
 }
@@ -215,7 +231,9 @@ export function loadConversationPrefs(): ConversationPrefs {
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
     compactionThreshold: loadCompactionThreshold(),
-    compactionKeepRecent: loadCompactionKeepRecent(),
+    compactionTarget: loadCompactionTarget(),
+    compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
+    compactionSafetyMargin: loadCompactionSafetyMargin(),
     sandboxMode: loadSandboxMode(),
   };
 }
@@ -226,7 +244,9 @@ const PREF_KEYS = new Set([
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
   COMPACTION_THRESHOLD_KEY,
-  COMPACTION_KEEP_RECENT_KEY,
+  COMPACTION_TARGET_KEY,
+  COMPACTION_MAX_OUTPUT_KEY,
+  COMPACTION_SAFETY_MARGIN_KEY,
   SANDBOX_MODE_KEY,
 ]);
 

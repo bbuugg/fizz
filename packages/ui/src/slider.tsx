@@ -28,7 +28,7 @@ type SliderProps = Omit<
   /** 语义应落在真正 role=slider 的拇指上，不能只标注外层 Root。 */
   thumbProps?: Pick<
     SliderPrimitive.Thumb.Props,
-    "aria-label" | "aria-valuetext"
+    "aria-label" | "aria-labelledby" | "aria-describedby" | "aria-valuetext"
   >
 }
 

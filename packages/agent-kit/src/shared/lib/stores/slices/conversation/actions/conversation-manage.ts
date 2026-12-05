@@ -255,10 +255,12 @@ export function createConversationManageActions(
         messages: [...s.messages, placeholder],
         streaming: true,
       }));
+      let compactionError: string | null = null;
       try {
         await api.streamCompact(conversationId, assistantId, (frame) => {
           const event = frame.type === "event" ? frame.event : undefined;
           if (!event) return;
+          if (event.type === "error") compactionError = event.message;
           writeSlice(conversationId, (s) => ({
             ...s,
             messages: s.messages.map((m) =>
@@ -283,11 +285,13 @@ export function createConversationManageActions(
           }));
         });
       } catch (err) {
-        get().setError(errorMessage(err));
+        compactionError = errorMessage(err);
       } finally {
         writeSlice(conversationId, (s) => ({ ...s, streaming: false }));
         await get().reloadConversation(conversationId);
       }
+      // 流里的错误先挂在临时占位消息上，会随上面的权威历史刷新移除；刷新结束后再交给全局常驻 toast。
+      if (compactionError) get().setError(compactionError);
     },
     deleteMessage: async (messageId, scope) => {
       // 分屏时删的是**本标签**那条会话里的消息，不是焦点会话的

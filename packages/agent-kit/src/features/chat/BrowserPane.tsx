@@ -114,13 +114,15 @@ function ClearDataButton({ onClear, busy }: { onClear: () => void; busy: boolean
 interface BrowserPaneProps {
   conversationId: string
   workspaceId?: string
+  /** 标签上下文菜单触发的刷新请求 */
+  reloadNonce?: number
 }
 
 /**
  * 注意：`workspaceId` 当前未使用（浏览器进程跟会话走，不跟工作区目录走），但保留入口
  * 以便将来「浏览器落盘路径按工作区区分」时不用改调用方。
  */
-export function BrowserPane({ conversationId }: BrowserPaneProps) {
+export function BrowserPane({ conversationId, reloadNonce = 0 }: BrowserPaneProps) {
   const imgRef = useRef<HTMLImageElement>(null)
   const socketRef = useRef<ReturnType<typeof openBrowserSocket> | null>(null)
   const buttonsMaskRef = useRef(0)
@@ -211,6 +213,10 @@ export function BrowserPane({ conversationId }: BrowserPaneProps) {
   const send = useCallback((msg: BrowserClientMessage) => {
     socketRef.current?.send(JSON.stringify(msg))
   }, [])
+
+  useEffect(() => {
+    if (reloadNonce > 0) send({ type: 'reload' })
+  }, [reloadNonce, send])
 
   /**
    * 空态那颗「启动浏览器」：**重连一次**，让新连接带上 `autostart` 由服务端拉起。

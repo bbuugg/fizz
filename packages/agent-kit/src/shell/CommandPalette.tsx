@@ -45,7 +45,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatShortcut } from '@fizz/agent-kit/shared/lib/shortcuts'
-import { openFilesTab, openLogsTab, openSysmonTab, openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openFilesTab, openLogsTab, openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import type { HostConfig } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import {
@@ -65,7 +65,6 @@ import {
   Cloud,
   FileCode2,
   Folder,
-  Gauge,
   GitBranch,
   MessageSquare,
   MessageSquarePlus,
@@ -693,20 +692,6 @@ export function CommandPalette({
                 <span>文件管理</span>
                 <span className="ml-auto max-w-40 truncate text-xs text-muted-foreground">
                   本机整盘
-                </span>
-              </CommandItem>
-              {/* 系统监控 + 任务管理器：同样是全局单例面板，和文件管理一样落在「设置」组 ——
-                  它看的是服务端那台机器，跟项目 / 主机都无关，不连主机也该能打开。 */}
-              <CommandItem
-                keywords={['task', 'tasks', 'process', 'kill', 'monitor', '系统监控', '任务管理器', '进程', '结束进程', 'cpu', '内存']}
-                onSelect={run(() => {
-                  openSysmonTab()
-                })}
-              >
-                <Gauge />
-                <span>系统监控</span>
-                <span className="ml-auto max-w-40 truncate text-xs text-muted-foreground">
-                  任务管理器 · 可杀进程
                 </span>
               </CommandItem>
               <CommandItem

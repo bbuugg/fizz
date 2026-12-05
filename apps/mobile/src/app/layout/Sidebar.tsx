@@ -30,8 +30,8 @@
  * 设置是常驻的那一颗。原先它挂在抽屉头右上角（与品牌两端对齐），后来按用户要求
  * 挪到左下角 —— 低频入口放在底部，不与品牌抢顶行。
  *
- * **系统监控**（CPU / 内存 / 进程表）跟在设置右边同一行：它原本是桌面底部状态栏的一颗
- * （`SysmonButton`），手机壳没有那条栏。诊断类入口低频、全局、与当前会话无关，
+ * **系统监控**（CPU / 内存 / 进程表）跟在设置右边同一行：桌面在底部状态栏显示监控徽标，
+ * 手机壳没有那条栏。诊断类入口低频、全局、与当前会话无关，
  * 和设置同属「一周点一次」的东西，放一起最不占地方。跑着的后台任务另有常驻位 ——
  * 顶栏那颗徽标（见 `MobileAppBar`），它是「随时要看」的，不能也塞进抽屉。
  *
@@ -40,7 +40,7 @@
  * AI 助手左边），抽屉里不再留第二颗 —— 同一个动作两个入口，点了一个会以为另一个没反应。
  */
 import { useMemo, useRef } from 'react'
-import { Gauge, Settings } from 'lucide-react'
+import { Settings } from 'lucide-react'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   AgentSidebar,
@@ -48,7 +48,7 @@ import {
 } from '@fizz/agent-kit/features/chat/AgentSidebar'
 import { SidebarScaffold } from '@fizz/agent-kit/shared/components/SidebarScaffold'
 import { setMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
-import { openSysmonTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { SystemMonitorBadge } from '@fizz/agent-kit/shared/components/SystemMonitorBadge'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { AppBrand } from '@fizz/agent-kit/shared/components/AppBrand'
 import type { NewInWorkspaceKind } from '@fizz/agent-kit/shared/lib/new-in-workspace'
@@ -70,6 +70,7 @@ function MobileShell({
   onOpenSettings: () => void
 }) {
   const tr = useT()
+  const { app } = useAppContext()
   return (
     <SidebarScaffold
       width={width}
@@ -106,28 +107,13 @@ function MobileShell({
             >
               <Settings className="size-5" />
             </button>
-            {/*
-              系统监控（+ 任务管理器）：桌面在底部状态栏那颗 `SysmonButton`，手机壳没有
-              那条栏（`--status-bar-height: 0`）。它和设置一样是低频、全局、与当前会话无关的
-              入口，所以并排放在抽屉左下角这一行。
-
-              ⚠️ 点它要**先收抽屉**：面板是主区域的内容（单标签模式下等于替换当前视图），
-              抽屉还开着的话会把刚打开的面板整个盖住，看起来像「点了没反应」。
-              `PanelView` 早就接好了这条标签（`isSysmonTabKey` → `SysmonPanel`，窄屏会
-              隐藏几列进程表），缺的只是入口。
-            */}
-            <button
-              type="button"
-              aria-label={tr('系统监控')}
-              title={tr('系统监控')}
-              onClick={() => {
-                setMobileSidebarOpen(false)
-                openSysmonTab()
-              }}
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-            >
-              <Gauge className="size-5" />
-            </button>
+            {/* 手机没有底部状态栏；复用同一颗监控入口，点开后再加载进程列表。 */}
+            {app.systemMonitorSettings?.enabled !== false && (
+              <SystemMonitorBadge
+                api={app.api}
+                refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
+              />
+            )}
           </div>
         </div>
       }

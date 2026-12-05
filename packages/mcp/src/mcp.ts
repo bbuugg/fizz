@@ -125,7 +125,7 @@ function decodeStderr(buf: Buffer): string {
 function createTransport(config: McpServerTarget): BuiltTransport {
   const transport = normalizeMcpTransport(config.transport)
   if (transport === 'stdio') {
-    if (!config.command?.trim()) throw new Error('缺少启动命令')
+    if (!config.command?.trim()) throw new Error('Missing launch command.')
     const stdio = new StdioClientTransport({
       command: config.command.trim(),
       args: config.args ?? [],
@@ -140,7 +140,7 @@ function createTransport(config: McpServerTarget): BuiltTransport {
     })
     return { transport: stdio, stderrTail: () => decodeStderr(tail).trim() }
   }
-  if (!config.url?.trim()) throw new Error('缺少服务地址')
+  if (!config.url?.trim()) throw new Error('Missing service URL.')
   const url = new URL(config.url.trim())
   const requestInit: RequestInit = config.headers ? { headers: config.headers } : {}
   return {
@@ -156,7 +156,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(`${label} 超时（${ms}ms）`)), ms)
+      setTimeout(() => reject(new Error(`${label} timed out (${ms}ms).`)), ms)
     )
   ])
 }
@@ -173,21 +173,20 @@ function describeFailure(config: McpServerTarget, err: unknown, stderr: string):
   const message = err instanceof Error ? err.message : String(err)
   const lines = [`MCP[${config.name}] ${message}`]
   if (stderr) {
-    lines.push(`--- 子进程 stderr ---\n${stderr}`)
+    lines.push(`--- subprocess stderr ---\n${stderr}`)
     // mise / volta 的 shim 找不到真实二进制时会谎称「没设版本」，值得点破一句
     if (/No version is set for shim/i.test(stderr)) {
       lines.push(
-        '（这句是版本管理器的 shim 找不到真实 node，不是版本没装：把 command 换成真实 npx ' +
-          '的绝对路径 —— 别指 shims 目录 —— 或在 env 里补 `PATHEXT=.COM;.EXE;.BAT;.CMD`）'
+        '(The version manager shim could not find the actual Node executable; this does not mean the version is missing. Set command to the absolute path of the real npx executable, not the shims directory, or add `PATHEXT=.COM;.EXE;.BAT;.CMD` to env.)'
       )
     }
     return lines.join('\n')
   }
   if (/\bENOENT\b/.test(message) || /-32000|Connection closed/i.test(message)) {
     lines.push(
-      '子进程没起来，或者起来就退了，且没有任何 stderr。打包后最常见的原因是 PATH 里没有 ' +
-        'node / npx（终端里有、应用的 GUI 进程里没有）：把 command 写成绝对路径' +
-        '（Windows 如 C:\\Program Files\\nodejs\\npx.cmd），或在 env 里补一条 PATH 再试。'
+      'The subprocess did not start, or exited immediately without writing to stderr. In packaged builds, the most common cause is that PATH does not include ' +
+        'node / npx (the terminal has it but the GUI application does not). Set command to an absolute path ' +
+        '(for example, C:\\Program Files\\nodejs\\npx.cmd on Windows), or add PATH to env and retry.'
     )
   }
   return lines.join('\n')
@@ -222,7 +221,7 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
         await withTimeout(
           client.connect(built.transport),
           CONNECT_TIMEOUT_MS,
-          `连接 ${config.name}`
+          `Connect to ${config.name}`
         )
         state = { config, client }
       } catch (err) {
@@ -238,7 +237,7 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
           const dupe = result.tools.some((o) => o.name === t.name && o !== t)
           const name = dupe ? `${config.name}__${t.name}` : t.name
           tools[name] = dynamicTool({
-            description: t.description ?? `MCP 工具 ${t.name}`,
+            description: t.description ?? `MCP tool ${t.name}`,
             inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
             execute: async (input: unknown) => {
               /*
@@ -260,9 +259,9 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
                     c.type === 'text' && 'text' in c ? c.text : JSON.stringify(c)
                   )
                   .join('\n')
-                return isError ? `[MCP 工具错误] ${text}` : text
+                return isError ? `[MCP tool error] ${text}` : text
               } catch (err) {
-                return `[MCP 工具调用失败] ${err instanceof Error ? err.message : String(err)}`
+                return `[MCP tool call failed] ${err instanceof Error ? err.message : String(err)}`
               }
             }
           })
@@ -270,7 +269,7 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
         }
       } catch (err) {
         errors.push(
-          `MCP[${config.name}] 列出工具失败: ${err instanceof Error ? err.message : String(err)}`
+          `MCP[${config.name}] failed to list tools: ${err instanceof Error ? err.message : String(err)}`
         )
       }
     })
@@ -302,12 +301,12 @@ export async function probeMcpServerTools(
     await withTimeout(
       client.connect(built.transport),
       CONNECT_TIMEOUT_MS,
-      `连接 ${config.name}`
+      `Connect to ${config.name}`
     )
     const result = await withTimeout(
       client.listTools(),
       CONNECT_TIMEOUT_MS,
-      `列出 ${config.name} 的工具`
+      `List tools from ${config.name}`
     )
     for (const t of result.tools) {
       infos.push({ serverName: config.name, name: t.name, description: t.description })

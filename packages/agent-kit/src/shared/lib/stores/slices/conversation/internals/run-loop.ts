@@ -13,6 +13,7 @@ import type {
 } from "@fizz/contracts/agent-api";
 import type { QueuedMessage } from "@fizz/contracts/types";
 import { assistantSliceId, buildUserParts } from "@fizz/contracts/agent-api";
+import { resolveEffectiveContextWindow } from "@fizz/contracts/types";
 import {
   applyEvent,
   textOf,
@@ -1052,6 +1053,16 @@ export function createConversationRunLoop(ctx: ConvCore) {
     const controller = new AbortController();
     // 模型 / 思考强度按会话取（见上面 `scoped`）；其余是全局偏好，仍从 store 现取
     const { chatTarget, reasoningEffort } = scoped;
+    // 未显式覆盖时不把客户端的 fallback 塞进请求；服务端可能有 FIZZ_CONTEXT_BUDGET，
+    // 由服务端按配置解析模型上限 / 环境兜底。显式覆盖才随请求发送以覆盖 PATCH 竞态。
+    const contextWindow = chatTarget?.backend === "builtin" && scoped.contextWindow != null
+      ? resolveEffectiveContextWindow(
+          get().models.find((model) => model.id === chatTarget.configId)?.models,
+          chatTarget.modelId,
+          scoped.contextWindow,
+          get().defaultContextWindow ?? undefined,
+        )
+      : undefined;
     const {
       permissionMode,
       confirmTimeoutMin,
@@ -1191,6 +1202,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
           ...(chatTarget?.backend !== "acp" && reasoningEffort
             ? { reasoningEffort }
             : {}),
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
           // 选了 ACP agent 就走外部进程（configId 此时是 ACP agent id）
           ...(chatTarget
             ? {

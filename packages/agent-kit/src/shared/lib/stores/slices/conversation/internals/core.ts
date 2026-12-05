@@ -168,6 +168,7 @@ export function createConversationCore(deps: ConvDeps) {
     return {
       chatTarget: targetFromConversation(conv),
       reasoningEffort: conv.reasoningEffort ?? null,
+      contextWindow: conv.contextWindow ?? null,
       mcpServerIds: conv.mcpServerIds ?? [],
       browserSettings: conv.browserSettings ?? null,
     };
@@ -375,6 +376,7 @@ export function createConversationCore(deps: ConvDeps) {
       configId?: string;
       modelId?: string;
     } | null,
+    contextWindow?: number,
   ): void => {
     const api = get().getApi();
     if (!api) return;
@@ -392,6 +394,7 @@ export function createConversationCore(deps: ConvDeps) {
                 backend: target?.backend,
                 configId: target?.configId,
                 modelId: target?.modelId,
+                ...(contextWindow !== undefined ? { contextWindow } : {}),
               }
             : c,
         ),
@@ -405,6 +408,7 @@ export function createConversationCore(deps: ConvDeps) {
               backend: target.backend,
               configId: target.configId ?? null,
               modelId: target.modelId ?? null,
+              ...(contextWindow !== undefined ? { contextWindow } : {}),
             }
           : { backend: null, configId: null, modelId: null },
       );
@@ -430,7 +434,7 @@ export function createConversationCore(deps: ConvDeps) {
       .finally(() => {
         if (targetRequests.get(conversationId) !== request) return;
         targetRequests.delete(conversationId);
-        targetWrites.delete(conversationId);
+        if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
         if (get().slices[conversationId]?.acpConfigLoading) {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigLoading: false }));
         }
@@ -465,6 +469,34 @@ export function createConversationCore(deps: ConvDeps) {
       .setConversationTarget(conversationId, { reasoningEffort: effort })
       .then(applyLocal)
       .catch(() => undefined);
+  };
+
+  /** 把本会话上下文窗口覆盖值同步到清单，并与模型切换共用串行写队列。 */
+  const persistContextWindow = (
+    conversationId: string,
+    contextWindow: number | null,
+  ): void => {
+    const api = get().getApi();
+    if (!api) return;
+    const applyLocal = (): void => {
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === conversationId
+            ? { ...c, contextWindow: contextWindow ?? undefined }
+            : c,
+        ),
+      }));
+    };
+    applyLocal();
+    const send = () => api.setConversationTarget(conversationId, { contextWindow });
+    const previous = targetWrites.get(conversationId);
+    let write: Promise<unknown>;
+    write = (previous ? previous.then(send, send) : send())
+      .catch(() => undefined)
+      .finally(() => {
+        if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
+      });
+    targetWrites.set(conversationId, write);
   };
 
   /**
@@ -674,6 +706,7 @@ export function createConversationCore(deps: ConvDeps) {
     markRunning,
     persistTarget,
     persistReasoningEffort,
+    persistContextWindow,
     persistMcp,
     persistBrowserSettings,
     fetchQueue,

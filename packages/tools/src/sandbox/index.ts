@@ -86,11 +86,11 @@ export class SandboxUnavailableError extends Error {
     detail?: string
   ) {
     super(
-      `沙箱模式 "${mode}" 在当前系统上没有可用的后端，命令没有执行。` +
-        'Linux 需要安装 bubblewrap（bwrap）；macOS 需要 sandbox-exec；' +
-        'Windows 需要随包分发的 windows-acl runner 能正常启动。' +
-        '也可以在「设置 → AI → 偏好」里把「命令沙箱」切到关闭再试。' +
-        (detail === undefined ? '' : `（${detail}）`)
+      `Sandbox mode "${mode}" has no available backend on this system; the command was not executed. ` +
+        'Linux requires bubblewrap (bwrap); macOS requires sandbox-exec; ' +
+        'Windows requires the bundled windows-acl runner to start successfully. ' +
+        'You can also turn off Command Sandbox in Settings → AI → Preferences and retry. ' +
+        (detail === undefined ? '' : `(${detail})`)
     )
     this.name = 'SandboxUnavailableError'
   }
@@ -174,7 +174,7 @@ function runProbe(
   env?: Record<string, string>
 ): Promise<ProbeOutcome> {
   const [program, ...args] = argv
-  if (program === undefined) return Promise.resolve({ ok: false, detail: '探针 argv 为空' })
+  if (program === undefined) return Promise.resolve({ ok: false, detail: 'Probe argv is empty.' })
   return new Promise((resolve) => {
     let settled = false
     let stderr = ''
@@ -191,7 +191,7 @@ function runProbe(
       ...(env ? { env: { ...process.env, ...env } } : {})
     })
     timer = setTimeout(() => {
-      settle({ ok: false, detail: `探针超时（${timeoutMs}ms）` })
+      settle({ ok: false, detail: `Probe timed out (${timeoutMs}ms).` })
       try {
         child.kill()
       } catch {
@@ -211,7 +211,7 @@ function runProbe(
         .map((line) => line.trim())
         .filter((line) => line !== '')
         .pop()
-      const exit = code === null ? '被信号终止' : `退出码 ${code}`
+      const exit = code === null ? 'terminated by signal' : `exit code ${code}`
       settle({
         ok: false,
         detail: (lastLine === undefined ? exit : `${exit}：${lastLine}`).slice(0, PROBE_DETAIL_MAX)
@@ -382,7 +382,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
         ? { available: true, runner: 'bwrap' }
         : {
             available: false,
-            reason: probeReason('bwrap 探针失败（未安装，或容器里缺 user namespace 权限）', outcome)
+            reason: probeReason('bwrap probe failed (not installed, or the container lacks user namespace permissions)', outcome)
           }
     } else if (platform === 'darwin') {
       const outcome = await runProbeFor(seatbeltProbeArgv(tempRoot))
@@ -390,7 +390,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
         ? { available: true, runner: 'seatbelt' }
         : {
             available: false,
-            reason: probeReason('sandbox-exec 探针失败（系统不提供或被限制）', outcome)
+            reason: probeReason('sandbox-exec probe failed (unavailable or restricted by the system)', outcome)
           }
     } else if (platform === 'win32') {
       // 没构建 / 被裁剪就不用探针了：探一个不存在的路径只会得到一句没用的 ENOENT。
@@ -398,7 +398,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       if (runner === undefined) {
         cached = {
           available: false,
-          reason: '未找到 windows-acl runner（随包的 win-sandbox/runner.mjs 缺失，见 packages/win-sandbox/build.mjs）'
+          reason: 'Could not find the windows-acl runner (bundled win-sandbox/runner.mjs is missing; see packages/win-sandbox/build.mjs).'
         }
       } else {
         const outcome = await runProbeFor(
@@ -409,13 +409,13 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
           ? { available: true, runner: 'windows-acl' }
           : {
               available: false,
-              reason: probeReason('windows-acl runner 探针失败（受限令牌或进程创建被拒绝）', outcome)
+              reason: probeReason('windows-acl runner probe failed (restricted token or process creation was denied)', outcome)
             }
       }
     } else {
       cached = {
         available: false,
-        reason: `当前平台（${platform}）没有已接入的沙箱后端`
+        reason: `No sandbox backend is integrated for this platform (${platform}).`
       }
     }
     return cached
@@ -453,7 +453,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
       // NTFS 硬链接、读取不受限、AppContainer ACL 边界都不在它管得住的范围内。
       const runner = windowsRunner()
       if (runner === undefined) {
-        throw new SandboxUnavailableError(policy.mode, 'windows-acl runner 未安装')
+        throw new SandboxUnavailableError(policy.mode, 'windows-acl runner is not installed')
       }
       return {
         argv: windowsAclArgv(runner.command, policy, tempRoot ?? tmpdir(), argv),

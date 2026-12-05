@@ -171,11 +171,11 @@ export interface AppContextValue {
   /** 指定标签的顶栏「终端」主按钮语义 */
   toggleTerminalPanelOf: (key: string) => void
   /** 打开一个文件标签（同 path 复用、只激活不重读）；返回标签 key */
-  openFileTabOf: (key: string, path: string) => string | null
+  openFileTabOf: (key: string, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }) => string | null
   /** 打开一个 git diff 标签（工作区 / 暂存） */
-  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean) => string | null
+  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean, openPath?: string) => string | null
   /** 打开一个历史提交的 diff 标签（只读快照） */
-  openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]) => string | null
+  openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[], openPath?: string) => string | null
   /** 就地改一颗文件标签的内容 / 视图状态 */
   patchFileTabOf: (key: string, tabKey: string, patch: Partial<FilePanelTab>) => void
   /** 裸关一颗文件标签（程序性动作，不弹确认） */

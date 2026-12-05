@@ -12,11 +12,10 @@
  * 只挂 `context-injection` 一个：其它插件的工具 / 界面能力在容器里没有落点（容器内工具白名单
  * 由运行时自己定），把它们挂进来只会得到一堆用不上的段落。
  */
-import { createAppContext, LocaleService, PromptService, WorkspaceService } from '@fizz/plugin'
+import { createAppContext, PromptService, WorkspaceService } from '@fizz/plugin'
 import type { PluginDescriptor } from '@fizz/plugin'
 import { loadPluginModule } from '@fizz/plugin/loader'
 import { withRuntimeConfig } from '../plugin-roots'
-import { domain } from '../state'
 
 /** 提供「上下文注入」的插件 id（内置，随产品分发） */
 const CONTEXT_INJECTION_PLUGIN = 'context-injection'
@@ -47,8 +46,6 @@ export async function renderContextInjectionPrompt(opts: {
       'workspace',
       new WorkspaceService(ctx, { path: opts.workspacePath, name: opts.workspaceName })
     )
-    // 界面语言：插件段落的中英文案跟它走（插件不能 import `@fizz/i18n`）
-    ctx.set('locale', new LocaleService(ctx, domain.getLanguage() === 'en' ? 'en' : 'zh'))
     const plugin = await loadPluginModule(descriptor.file)
     ctx.plugin(plugin, withConfig.config)
     return (await prompt.render()).trim()

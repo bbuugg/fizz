@@ -51,7 +51,7 @@ vi.mock('@fizz/tools', () => ({
     edit: {},
     glob: {},
     grep: {},
-    shell: {}
+    run_command: {}
   }),
   buildWebFetchTool: () => ({ web_fetch: {} }),
   filterToolSet: (_all: Record<string, unknown>, names: readonly string[]) =>
@@ -297,9 +297,9 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
     const { out, events } = await runDelegation('auth 的入口在 src/auth.ts:12。')
 
     expect(out).toContain('auth 的入口在 src/auth.ts:12。')
-    expect(out).toContain('步数上限')
+    expect(out).toContain('step limit')
     // 交回了内容就算这一轮有产出，不该再报「没结论」
-    expect(out).not.toContain('没有产出可用结论')
+    expect(out).not.toContain('no usable result')
     const end = events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('done')
   })
@@ -307,7 +307,7 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
   it('一个字都没吐（真的空转）：仍然报 empty 并给兜底文案', async () => {
     const { out, events } = await runDelegation('')
 
-    expect(out).toContain('没有产出可用结论')
+    expect(out).toContain('no usable result')
     const end = events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('empty')
   })
@@ -342,9 +342,9 @@ describe('派活不阻塞父轮', () => {
     const tool = built.tools['agent-explorer'] as DelegationTool
 
     // 这两句是行为契约：少了模型会「派完就当自己有结论了」，或者干等在那儿
-    expect(tool.description).toContain('立即返回')
+    expect(tool.description).toContain('immediately')
     expect(tool.description).toContain('task_wait')
-    expect(tool.description).toContain('收尾前必须把派出去的活都领回来')
+    expect(tool.description).toContain('Collect every delegated task before finishing this turn')
   })
 
   it('task_wait 能领到结论（结论没丢）', async () => {
@@ -364,7 +364,7 @@ describe('派活不阻塞父轮', () => {
     await delegate(built)
 
     const out = await wait(built, 'task-typo')
-    expect(out).toContain('没有这个 taskId')
+    expect(out).toContain('Unknown taskId')
     expect(out).toContain('parent-1')
     await built.settle()
   })
@@ -400,15 +400,15 @@ describe('批量领取子智能体结论', () => {
 
     // 等 p2 自己落地（刻意不走 task_wait：要保持「未领取」）
     await vi.waitFor(async () => {
-      expect(await listTasks(built)).toContain('已完成')
+      expect(await listTasks(built)).toContain('Completed')
     })
 
     // p1 永远不结束：这里能在测试超时前返回，就说明没有为它等满 60 秒
     const out = await waitMany(built, { taskIds: ['p1', 'p2'] })
 
-    expect(out).toContain('【已完成 1 条】')
+    expect(out).toContain('[1 completed]')
     expect(out).toContain('快结论：auth 在 src/auth.ts')
-    expect(out).toContain('【还在跑】')
+    expect(out).toContain('[Still running]')
     expect(out).toContain('p1')
     await built.settle()
   })
@@ -429,14 +429,14 @@ describe('批量领取子智能体结论', () => {
       { toolCallId: 'p2' }
     )
     await vi.waitFor(async () => {
-      expect((await listTasks(built)).match(/已完成/g)?.length).toBe(2)
+      expect((await listTasks(built)).match(/Completed/g)?.length).toBe(2)
     })
 
     const out = await waitMany(built)
     expect(out).toContain('结论甲')
     expect(out).toContain('结论乙')
     // 两条都领走了：不传 taskIds 再来一次没有可领的
-    expect(await waitMany(built)).toContain('都已经领过了')
+    expect(await waitMany(built)).toContain('already been collected')
     await built.settle()
   })
 
@@ -466,8 +466,8 @@ describe('批量领取子智能体结论', () => {
       const out = await pending
 
       expect(out).toContain('快结论')
-      expect(out).toContain('还在跑')
-      expect(out).toContain('本次等待 1 分')
+      expect(out).toContain('Still running')
+      expect(out).toContain('Waited 1m this call')
     } finally {
       vi.useRealTimers()
     }
@@ -483,15 +483,15 @@ describe('批量领取子智能体结论', () => {
     const out = await waitMany(built, { taskIds: ['parent-1', 'nope'] })
 
     expect(out).toContain('结论在 src/auth.ts')
-    expect(out).toContain('没有这些 taskId：nope')
+    expect(out).toContain('Unknown taskIds: nope')
   })
 
   it('工具说明写清了「一次可以传多个 / 默认谁先好先交谁」', () => {
     const tool = build().tools.task_wait as WaitTool
 
-    expect(tool.description).toContain('多个 taskIds')
+    expect(tool.description).toContain('multiple taskIds')
     expect(tool.description).toContain('mode=any')
-    expect(tool.description).toContain('不是每条各 1 分钟')
+    expect(tool.description).toContain('not 1 minute per task')
   })
 })
 
@@ -597,8 +597,8 @@ describe('子智能体单条停止', () => {
     // 交给父上下文的是「用户中止」，不是「执行失败」
     const out = await wait(built)
 
-    expect(out).toContain('用户中止')
-    expect(out).not.toContain('执行失败')
+    expect(out).toContain('user stopped')
+    expect(out).not.toContain('subagent failed')
     const end = built.events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
     expect(built.commandStops.has('parent-1')).toBe(false)
@@ -615,7 +615,7 @@ describe('子智能体单条停止', () => {
 
     parent.abort()
 
-    expect(await wait(built)).toContain('用户中止')
+    expect(await wait(built)).toContain('user stopped')
     const end = built.events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
   })
@@ -642,10 +642,10 @@ describe('子智能体总时长与主动取消', () => {
       await vi.advanceTimersByTimeAsync(60_000)
       const out = await pending
 
-      expect(out).toContain('还在跑')
+      expect(out).toContain('still running')
       // 子智能体从派出去那一刻开始算，不是本次等待的 60 秒
-      expect(out).toContain('已运行 1 分')
-      expect(out).toContain('本次等待 1 分')
+      expect(out).toContain('elapsed 1m')
+      expect(out).toContain('waited 1m this call')
       // 要给模型一条「别干等」的出路
       expect(out).toContain('task_cancel')
     } finally {
@@ -664,7 +664,7 @@ describe('子智能体总时长与主动取消', () => {
 
     const out = await cancel(built)
 
-    expect(out).toContain('已结束')
+    expect(out).toContain('Stopped')
     expect(out).toContain('侦察')
     const end = built.events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
@@ -689,7 +689,7 @@ describe('子智能体总时长与主动取消', () => {
 
     const out = await cancel(built, { taskIds: ['p1', 'p2'] })
 
-    expect(out).toContain('已结束 2 个子智能体')
+    expect(out).toContain('Stopped 2 subagent(s)')
     expect(out).toContain('查 auth 入口')
     expect(out).toContain('复核登录改动')
     const ends = built.events.filter((e) => e.type === 'subagent-end')
@@ -710,9 +710,9 @@ describe('子智能体总时长与主动取消', () => {
 
     const out = await cancel(built, {})
 
-    expect(out).toContain('没有传 taskIds')
+    expect(out).toContain('No taskIds were provided')
     expect(out).toContain('p1')
-    expect(await listTasks(built)).toContain('运行中')
+    expect(await listTasks(built)).toContain('Running')
     await built.settle()
   })
 
@@ -729,8 +729,8 @@ describe('子智能体总时长与主动取消', () => {
 
     const out = await cancel(built, { taskIds: ['p1', 'nope'] })
 
-    expect(out).toContain('已结束 1 个子智能体')
-    expect(out).toContain('没有这些 taskId：nope')
+    expect(out).toContain('Stopped 1 subagent(s)')
+    expect(out).toContain('Unknown taskIds: nope')
   })
 
   it('已经跑完的子智能体不会被 task_cancel 丢掉结论', async () => {
@@ -740,7 +740,7 @@ describe('子智能体总时长与主动取消', () => {
     expect(await wait(built)).toContain('结论在 src/auth.ts')
 
     const out = await cancel(built)
-    expect(out).toContain('已经跑完了')
+    expect(out).toContain('already finished')
     expect(out).toContain('task_wait')
   })
 
@@ -756,12 +756,12 @@ describe('子智能体总时长与主动取消', () => {
     const out = await cancelling
 
     // 归到「已经跑完，结论还在」：模型不会把有效结论当成作废而重新派活
-    expect(out).toContain('已经跑完了')
+    expect(out).toContain('already finished')
     expect(out).toContain('task_wait')
     const list = await listTasks(built)
-    expect(list).toContain('已完成')
-    expect(list).not.toContain('已取消')
-    expect(list).toContain('结论未领取')
+    expect(list).toContain('Completed')
+    expect(list).not.toContain('Cancelled')
+    expect(list).toContain('result unclaimed')
     await built.settle()
   })
 
@@ -808,7 +808,7 @@ describe('列出后台子智能体', () => {
     expect(out).toContain('查 auth 入口')
     expect(out).toContain('p2')
     expect(out).toContain('复核登录改动')
-    expect(out).toContain('运行中')
+    expect(out).toContain('Running')
     await built.settle()
   })
 
@@ -857,15 +857,15 @@ describe('列出后台子智能体', () => {
 
     // 等子 run 落地（刻意不走 task_wait：要验证「未领取」那一句）
     await vi.waitFor(async () => {
-      expect(await listTasks(built)).toContain('已完成')
+      expect(await listTasks(built)).toContain('Completed')
     })
     const out = await listTasks(built)
-    expect(out).toContain('结论未领取')
+    expect(out).toContain('result unclaimed')
     expect(out).toContain('task_wait')
   })
 
   it('还没派过活时说清楚，而不是返回一张空表', async () => {
-    expect(await listTasks(build())).toContain('还没有派过子智能体')
+    expect(await listTasks(build())).toContain('No subagents have been delegated')
   })
 })
 
@@ -963,7 +963,7 @@ describe('读图子智能体（image_reader）', () => {
           id: 'explorer',
           name: '侦察',
           description: '按需改文件',
-          tools: ['write', 'shell', 'todowrite']
+          tools: ['write', 'run_command', 'todowrite']
         }
       }
     })
@@ -972,7 +972,7 @@ describe('读图子智能体（image_reader）', () => {
     await delegate(built)
     await wait(built)
 
-    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['shell', 'todowrite', 'write'])
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['run_command', 'todowrite', 'write'])
   })
 
   it('不传 images 时取本轮附件，图片作为首条消息的 ImagePart 排在问题之前', async () => {
@@ -1077,7 +1077,7 @@ describe('读图子智能体（image_reader）', () => {
       { toolCallId: 'p1' }
     )
 
-    expect(out).toContain('没有拿到可读的图片')
+    expect(out).toContain('could not access a readable image')
     expect(streamText).not.toHaveBeenCalled()
   })
 
@@ -1098,7 +1098,7 @@ describe('读图子智能体（image_reader）', () => {
       { toolCallId: 'p1' }
     )
 
-    expect(out).toContain('没有开启图片输入')
+    expect(out).toContain('does not support image input')
     expect(streamText).not.toHaveBeenCalled()
   })
 
@@ -1180,8 +1180,8 @@ describe('内置子智能体覆盖', () => {
     })
     const tool = built.tools['agent-explorer'] as DelegationTool
     // 名字前缀 + 覆盖后的用途：模型能同时看到「这是哪个子智能体」与它负责什么
-    expect(tool.description).toContain('子智能体：侦察（改）')
+    expect(tool.description).toContain('[Subagent: 侦察（改）]')
     expect(tool.description).toContain('自定义派活描述')
-    expect(tool.description).toContain('立即返回')
+    expect(tool.description).toContain('immediately')
   })
 })

@@ -80,7 +80,7 @@ function makeStore() {
   const models = [
     { id: 'cfg-a', name: 'A', models: [{ id: 'model-a', name: 'model-a' }] },
     { id: 'cfg-b', name: 'B', models: [{ id: 'model-b', name: 'model-b' }] },
-    { id: 'cfg-c', name: 'C', models: [{ id: 'model-c', name: 'model-c' }] }
+    { id: 'cfg-c', name: 'C', models: [{ id: 'model-c', name: 'model-c', contextWindow: 64_000 }] }
   ]
   const boot = {
     conversations,
@@ -226,6 +226,43 @@ describe('setChatTarget：作用域', () => {
       FOCUS,
       expect.objectContaining({ configId: 'cfg-c', modelId: 'model-c' })
     )
+  })
+
+  it('切换到较小模型时，把显式会话窗口收窄到新上限', () => {
+    const { api, slice, conversationOf } = makeStore()
+    conversationOf(OTHER).contextWindow = 96_000
+    const setChatTarget = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string },
+      scope?: string | null
+    ) => void
+
+    setChatTarget({ ...DRAFT_TARGET }, OTHER)
+
+    expect(conversationOf(OTHER).contextWindow).toBe(64_000)
+    expect(api.setConversationTarget).toHaveBeenCalledWith(
+      OTHER,
+      expect.objectContaining({ modelId: 'model-c', contextWindow: 64_000 })
+    )
+    expect(conversationOf(FOCUS).contextWindow).toBeUndefined()
+  })
+
+  it('上下文窗口覆盖只写指定会话；null 恢复跟随模型上限', async () => {
+    const { api, slice, conversationOf } = makeStore()
+    const setContextWindow = slice.setContextWindow as (
+      contextWindow: number | null,
+      scope?: string | null
+    ) => void
+
+    setContextWindow(32_000, OTHER)
+    expect(conversationOf(OTHER).contextWindow).toBe(32_000)
+    expect(conversationOf(FOCUS).contextWindow).toBeUndefined()
+    expect(api.setConversationTarget).toHaveBeenCalledWith(OTHER, { contextWindow: 32_000 })
+
+    setContextWindow(null, OTHER)
+    expect(conversationOf(OTHER).contextWindow).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(api.setConversationTarget).toHaveBeenLastCalledWith(OTHER, { contextWindow: null })
+    })
   })
 })
 

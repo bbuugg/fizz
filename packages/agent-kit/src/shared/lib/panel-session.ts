@@ -105,6 +105,8 @@ export interface FilePanelTab {
   diff?: {
     staged: boolean
     deleted: boolean
+    /** 工作区相对路径；Git diff 自身的 path 可能相对仓库根。 */
+    openPath?: string
     hunks: unknown[] | null
     diffText: string | null
     commit?: { hash: string; short: string; label: string }

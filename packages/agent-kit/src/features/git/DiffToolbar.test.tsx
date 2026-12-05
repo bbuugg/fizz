@@ -32,4 +32,22 @@ describe('并排视图折行按钮', () => {
       expect(html).not.toContain('并排视图固定折行')
     }
   })
+
+  it('提供跳转到文件面板编辑当前文件的操作', () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <DiffToolbar
+          viewMode="unified"
+          onViewModeChange={() => {}}
+          wrap={false}
+          onToggleWrap={() => {}}
+          gapCount={0}
+          allExpanded={false}
+          onToggleAll={() => {}}
+          onOpenInFiles={() => {}}
+        />
+      </TooltipProvider>
+    )
+    expect(html).toContain('aria-label="在文件面板中打开并编辑"')
+  })
 })

@@ -24,7 +24,7 @@ import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfir
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
-  resolveContextWindow,
+  resolveEffectiveContextWindow,
   resolveModelSettings,
   type AgentStopReason
 } from '@fizz/contracts/types'
@@ -52,6 +52,7 @@ import {
 import { acpPromptAttachments } from './acp-attachments'
 import { acpMcpServers } from './acp-mcp'
 import type {
+  AcpContextUsage,
   AgentChatMessage,
   AgentConversation,
   AgentStreamEvent,
@@ -145,12 +146,13 @@ export function persistAssistantMessage(
    * 被单轮步数上限截断时给（见 `AgentStopReason`）：落盘后刷新仍在，用户不会过一会儿
    * 又不知道为什么停的。与 `durationMs` 不互斥（一个说「为什么停」、一个说「花了多久」）。
    */
-  stop?: { stopReason: AgentStopReason; steps: number }
+  stop?: { stopReason: AgentStopReason; steps: number },
+  contextUsage?: AcpContextUsage
 ): void {
   try {
     domain.appendMessages(
       conversationId,
-      [buildAssistantMessage({ parts, usage, id, durationMs, ...(stop ?? {}) })],
+      [buildAssistantMessage({ parts, usage, id, durationMs, contextUsage, ...(stop ?? {}) })],
       // 标题：助手回复不改标题（由这一轮的用户消息决定）
       undefined,
       // 会话级用量统计：没有 `usage`（中止的轮次）就不累计
@@ -377,6 +379,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
 
   let modelConfig: AiModelConfig | undefined
   let acpAgent: AcpAgentConfig | undefined
+  let acpToolProfile: string | undefined
   const requestedConfigId = input.configId ?? conversation.configId
   const requestedModelId = input.modelId ?? conversation.modelId
   /**
@@ -401,6 +404,10 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         return rejectTurn(400, '这个会话没有可用的项目目录，不能用外部 Agent（ACP 需要目录）')
       }
       acpAgent = domain.resolveAcpAgent(requestedConfigId)
+      acpToolProfile = acpAgent.preset ?? (
+        acpAgent.type === 'opencode' ? 'open_code' :
+        acpAgent.type === 'pi' ? 'pi' : undefined
+      )
     } else {
       if (!requestedModelId) return rejectTurn(400, '会话还没有选择模型，请重新选择')
       modelConfig = domain.resolveModelConfig(requestedConfigId, requestedModelId)
@@ -560,6 +567,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
 
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
+  let turnContextUsage: AcpContextUsage | undefined
   /**
    * 这一轮的耗时（finish 帧的 `durationMs`）。收尾时挂到助手消息上，折叠条抬头才报得出
    * 「已工作 N 秒」（见 `AgentChatMessage.durationMs`）。
@@ -585,11 +593,33 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   /** 收尾事件的 `error` 字段：`.then` 里是 runner 自报的错误，`.catch` 里是抛出来的 */
   let runError: string | undefined
 
-  const onEvent = (event: AgentStreamEvent): void => {
+  const onEvent = (rawEvent: AgentStreamEvent): void => {
+    // 让持久化消息携带明确的工具展示来源：ACP 按 agent config id 选择专属适配器，
+    // 旧消息没有该字段时仍由前端按 ACP metadata 做兼容推断。
+    const event = (rawEvent.type === 'tool-call' || rawEvent.type === 'tool-call-delta') && !rawEvent.toolAdapterId
+      ? {
+          ...rawEvent,
+          toolAdapterId: isAcpConversation
+            ? `acp:${acpAgent?.id ?? conversation.configId ?? 'unknown'}`
+            : 'builtin',
+          ...(isAcpConversation && acpToolProfile
+            ? { toolAdapterProfile: acpToolProfile }
+            : {})
+        }
+      : rawEvent
     if (event.type === 'context-usage' && isAcpConversation) {
       // ACP 上报的上下文占用：一并写进会话配置，刷新页面后圆环还能显示。
       // 值没变时 `setAcpContextUsage` 内部直接返回（不写盘、不标脏）；也刻意不动 updatedAt。
       domain.setAcpContextUsage(conversation.id, { used: event.used, size: event.size })
+    }
+    if (event.type === 'context-usage') {
+      // 内置 Agent 的 base 是手动压缩完整预算校验所需的数据；随助手消息落盘，
+      // 否则下一次手动压缩无法复用固定提示词 / 工具 schema 开销。
+      turnContextUsage = {
+        used: event.used,
+        size: event.size,
+        ...(event.base !== undefined ? { base: event.base } : {})
+      }
     }
     if (event.type === 'user-injected') {
       // 先记边界再 fold：fold 对这个类型是 no-op（agent-parts 的 if/else 链自然穿透），
@@ -836,7 +866,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       model: modelConfig!,
       skills,
       permissionMode,
-      // 命令沙箱：显式开启时 shell 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
+      // 命令沙箱：显式开启时 run_command 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
       sandboxMode: prefs.sandboxMode,
       ...(backend === 'builtin' && reasoningEffort ? { reasoningEffort } : {}),
       // 运行中活取权限档：用户在整轮中途切档时闸门立刻按新档裁决（改档端点改的就是 run 上这个字段）
@@ -847,7 +877,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       // 单条命令停止表（POST /api/chat/command/stop 命中它；run 级，收尾时清空）
       commandStops: run.commandStops,
       /**
-       * 后台命令（`shell` 的 `runInBackground`）：登记成一条**属于本会话**的
+       * 后台命令（`run_command` 的 `runInBackground`）：登记成一条**属于本会话**的
        * 后台任务，进程归登记表持有 —— 本轮的 abort 与超时都打不到它，这正是「dev server
        * 活过这一轮」的实现方式。
        *
@@ -934,20 +964,22 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
             : {})
         }),
       /**
-       * 上下文窗口按「这一轮真正选中的模型」解析：`resolveModelConfig` 已经把
-       * `model` 覆盖成选中那个 id，所以直接用 `modelConfig.model` 查表即可。
-       * 模型没单独配窗口时退回环境变量兜底 / 默认 200k（见 defaultContextWindowFromEnv）。
+       * 上下文窗口按「这一轮真正选中的模型」和该会话自己的覆盖值解析；会话值只会
+       * 调低模型窗口上限。模型没单独配上限时退回环境变量兜底 / 默认 200k。
        */
-      contextWindow: resolveContextWindow(
+      contextWindow: resolveEffectiveContextWindow(
         modelConfig!.models,
         modelConfig!.model,
+        input.contextWindow ?? conversation.contextWindow,
         defaultContextWindowFromEnv()
       ),
       ...(maxRetries !== undefined ? { maxRetries } : {}),
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       compactionThreshold: prefs.compactionThreshold,
-      keepRecent: prefs.compactionKeepRecent,
+      compactionTarget: prefs.compactionTarget,
+      compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
+      compactionSafetyMargin: prefs.compactionSafetyMargin,
       signal: run.controller.signal,
       onEvent,
       // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）
@@ -1043,7 +1075,8 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         turnUsage,
         baseId,
         turnDurationMs,
-        turnStop
+        turnStop,
+        turnContextUsage
       )
       return
     }
@@ -1093,7 +1126,8 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         // 整轮耗时与 `usage` 同口径：挂在尾段（有 usage 时它自带耗时，这里不重复）
         ...(turnUsage || turnDurationMs == null ? {} : { durationMs: turnDurationMs }),
         // 撞上限的标记同样挂尾段：它描述的是「这一轮怎么结束的」，不是某一段的事
-        ...(turnStop ?? {})
+        ...(turnStop ?? {}),
+        ...(turnContextUsage ? { contextUsage: turnContextUsage } : {})
       })
     }
     try {

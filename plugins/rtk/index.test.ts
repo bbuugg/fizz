@@ -65,10 +65,10 @@ describe('rtk 插件 · 接线', () => {
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it.each([0, 3])('打开后 shell 的命令被改写（退出码 %s）', (status) => {
+  it.each([0, 3])('打开后 run_command 的命令被改写（退出码 %s）', (status) => {
     spawn.mockReturnValue(result(status, 'rtk git status\n'))
     const { hooks } = mount({ enabled: true })
-    expect(call(hooks, 'shell', { command: 'git status', description: '查看状态' })).toEqual({
+    expect(call(hooks, 'run_command', { command: 'git status', description: '查看状态' })).toEqual({
       command: 'rtk git status',
       description: '查看状态'
     })
@@ -77,7 +77,7 @@ describe('rtk 插件 · 接线', () => {
     })
   })
 
-  it('非 shell 工具原样透传', () => {
+  it('非命令工具原样透传', () => {
     const { hooks } = mount({ enabled: true })
     const input = { file_path: 'a.ts' }
     expect(call(hooks, 'read', input)).toBe(input)
@@ -86,20 +86,20 @@ describe('rtk 插件 · 接线', () => {
   it('已经是 rtk 开头的命令不套娃', () => {
     const { hooks } = mount({ enabled: true })
     const input = { command: 'rtk status' }
-    expect(call(hooks, 'shell', input)).toBe(input)
+    expect(call(hooks, 'run_command', input)).toBe(input)
   })
 
   it('命令为空 / 不是字符串时不动', () => {
     const { hooks } = mount({ enabled: true })
-    expect(call(hooks, 'shell', { command: '   ' })).toEqual({ command: '   ' })
-    expect(call(hooks, 'shell', {})).toEqual({})
+    expect(call(hooks, 'run_command', { command: '   ' })).toEqual({ command: '   ' })
+    expect(call(hooks, 'run_command', {})).toEqual({})
   })
 
   it.each([1, 2, null])('未改写、拒绝或超时保留原输入（退出码 %s）', (status) => {
     spawn.mockReturnValue(result(status, 'rtk git status'))
     const { hooks } = mount({ enabled: true })
     const input = { command: 'git status' }
-    expect(call(hooks, 'shell', input)).toBe(input)
+    expect(call(hooks, 'run_command', input)).toBe(input)
   })
 
   it('可执行文件不可用只警告一次，不缓存失败，恢复后重新改写', () => {
@@ -110,10 +110,10 @@ describe('rtk 插件 · 接线', () => {
     })
     const { hooks, warn } = mount({ enabled: true })
     const input = { command: 'git status' }
-    expect(call(hooks, 'shell', input)).toBe(input)
-    expect(call(hooks, 'shell', input)).toBe(input)
+    expect(call(hooks, 'run_command', input)).toBe(input)
+    expect(call(hooks, 'run_command', input)).toBe(input)
     expect(warn).toHaveBeenCalledOnce()
-    expect(call(hooks, 'shell', input)).toEqual({ command: 'rtk git status' })
+    expect(call(hooks, 'run_command', input)).toEqual({ command: 'rtk git status' })
     expect(spawn).toHaveBeenCalledTimes(3)
   })
 })

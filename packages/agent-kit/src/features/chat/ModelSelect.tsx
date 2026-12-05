@@ -1,20 +1,27 @@
 /**
  * 会话详情那颗「模型 / 后端」pill —— `ModelPicker` 的**会话版薄壳**。
  *
- * 职责只有三件，别往这里加第四件：
+ * 主要职责：
  * 1. 把 `app` 里的清单灌给 `ModelPicker`（`models` / `acpAgents` / 默认窗口）；
  * 2. 按**活动会话**算出「该不该锁后端」：会话已创建时 `agentLocked` 让面板直接进二级
  *    （内置会话 → 内置模型，ACP 会话 → 它绑定的那个 agent），一级不再出现；
- * 3. 读写 `chatTarget`（`setChatTarget` 会顺手探 ACP 档位、把目标持久化到会话目录）。
- *    思考强度面板也在这里挂到下拉底部：它和 `chatTarget` 同源，选完模型要立刻跟着变。
+ * 3. 读写 `chatTarget`（`setChatTarget` 会顺手探 ACP 档位、把目标持久化到会话目录），
+ *    并把思考强度 / 会话上下文窗口控制放在模型选择器底部，让它们随当前目标即时变化。
  *
  * 控件本身（分组 / 齿轮 / 手机拍平 / 勾选）全在 `ModelPicker` 里，定时任务表单复用的
  * 就是同一份 —— 那边没有 `AgentApp`，只多了一层局部状态。
  */
-import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
+import {
+  DEFAULT_CONTEXT_WINDOW,
+  isContainerWorkspace,
+  isRemoteWorkspace,
+  resolveContextWindow,
+  resolveEffectiveContextWindow,
+} from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
+import { ContextWindowSlider } from '@fizz/agent-kit/features/chat/ContextWindowSlider'
 import { AcpThoughtLevelSelect, acpThoughtLevelState } from '@fizz/agent-kit/features/chat/AcpThoughtLevelSelect'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -77,6 +84,25 @@ export function ModelSelect({ app }: { app: AgentApp }) {
     app.chatTarget?.backend === 'builtin' &&
     !!app.chatTarget.configId &&
     !!app.chatTarget.modelId
+  const showContextWindow = !!activeConversation && showReasoningEffort
+  const selectedModelConfig = showContextWindow
+    ? app.models.find((model) => model.id === app.chatTarget?.configId)
+    : undefined
+  const contextWindowMaximum = showContextWindow
+    ? resolveContextWindow(
+        selectedModelConfig?.models,
+        app.chatTarget?.modelId,
+        app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      )
+    : undefined
+  const effectiveContextWindow = showContextWindow
+    ? resolveEffectiveContextWindow(
+        selectedModelConfig?.models,
+        app.chatTarget?.modelId,
+        app.contextWindowOverride,
+        app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      )
+    : undefined
   const showAcpThought = acpThoughtLevelState(app).visible
 
   return (
@@ -103,10 +129,20 @@ export function ModelSelect({ app }: { app: AgentApp }) {
       {...(showReasoningEffort
         ? {
             footer: (
-              <ReasoningEffortPanel
-                value={app.reasoningEffort}
-                onChange={app.setReasoningEffort}
-              />
+              <div className="space-y-3">
+                <ReasoningEffortPanel
+                  value={app.reasoningEffort}
+                  onChange={app.setReasoningEffort}
+                />
+                {showContextWindow && contextWindowMaximum !== undefined && effectiveContextWindow !== undefined && (
+                  <ContextWindowSlider
+                    maximum={contextWindowMaximum}
+                    value={effectiveContextWindow}
+                    override={app.contextWindowOverride}
+                    onChange={app.setContextWindow}
+                  />
+                )}
+              </div>
             ),
           }
          : showAcpThought ? { footer: <AcpThoughtLevelSelect app={app} /> } : {})}

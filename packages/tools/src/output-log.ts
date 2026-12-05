@@ -1,5 +1,5 @@
 /**
- * 超长工具输出的落盘：**shell** / **web_fetch** 结果太长时，把全文写进工作区的
+ * 超长工具输出的落盘：**run_command** / **web_fetch** 结果太长时，把全文写进工作区的
  * `.fizz/tool-output/`，只回「头 + 尾」正文，外加一组**行号坐标**让模型自己把剩下的读完。
  *
  * ## 为什么落进工作区，而不是数据目录
@@ -9,7 +9,7 @@
  *
  * 1. **只有专用工具能读**。数据目录在工作区之外，`read` 的 `resolveInside` 够不着；
  *    于是模型想精读中段，只能用 `read_log`（字符偏移，与它熟悉的按行翻页是两套心智），
- *    或者 `shell` 拼 `sed`/`grep` —— 而只读模式下 shell 被 guardWrite 拦死，
+ *    或者 `run_command` 拼 `sed`/`grep` —— 而只读模式下 run_command 被 guardWrite 拦死，
  *    那份数据**根本读不回来**。
  * 2. **多一个要维护的工具**：schema、系统提示词、只读子智能体白名单里都得带着它。
  *
@@ -38,7 +38,7 @@ import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 /**
  * 单个工具结果回给模型的字符预算（也是命令输出落盘的触发阈值）。
  *
- * read / grep 用它做行裁剪提示的分界，shell 用它决定是否落盘。
+ * read / grep 用它做行裁剪提示的分界，run_command 用它决定是否落盘。
  */
 export const MAX_TOOL_RESULT_CHARS = 4000
 
@@ -174,7 +174,7 @@ export async function summarizeLongOutput(
   // 未绑定工作区 / 落盘失败（只读文件系统 / 磁盘满）：降级成纯截断，不假装"东西还在"
   if (!spilled) {
     const clipped = clipToBudget(full, SUMMARY_BODY_CHARS)
-    return `${clipped}\n…（输出过长且无法落盘，仅保留开头一段；请改用更精确的命令 / 参数缩小输出）`
+    return `${clipped}\n… (output too long to save; only the beginning is shown. Use a more specific command or arguments to reduce the output.)`
   }
 
   const headEnd = lineAlignedStart(full, headChars)
@@ -187,23 +187,23 @@ export async function summarizeLongOutput(
   const stem = (spilled.relPath.split('/').pop() ?? spilled.relPath).replace(/\.(log|md)$/, '')
 
   const notice = [
-    '【输出过长，已完整落盘到工作区文件】',
-    `- 文件：${spilled.relPath}（相对工作区根，全文都在里面，共 ${spilled.totalLines} 行）`,
-    meta.detail ? `- 来源：${meta.tool} ${meta.detail}` : `- 来源：${meta.tool}`,
-    `- 本次返回：第 1–${headLines} 行，以及第 ${tailStartLine}–${spilled.totalLines} 行；` +
-      '其余行没有出现在这条结果里。',
-    `- 读其余部分：用 read(file_path="${spilled.relPath}", offset=<起始行号>, limit=<行数>) 一段段往下翻` +
-      `（例如 offset=${headLines + 1}, limit=200），直到读完 ${spilled.totalLines} 行；` +
-      `也可以 grep(pattern="<关键词>", include="*${stem}*") 直接定位。`,
-    ...(meta.extra ? [`- 补充：${meta.extra}`] : [])
+    '[Output exceeded the response limit and was saved in the workspace]',
+    `- File: ${spilled.relPath} (relative to the workspace root; the full output has ${spilled.totalLines} lines)`,
+    meta.detail ? `- Source: ${meta.tool} ${meta.detail}` : `- Source: ${meta.tool}`,
+    `- Included here: lines 1–${headLines} and ${tailStartLine}–${spilled.totalLines}; ` +
+      'the remaining lines are not included in this result.',
+    `- Read more: call read(file_path="${spilled.relPath}", offset=<starting line>, limit=<line count>) to page through the file` +
+      `(for example, offset=${headLines + 1}, limit=200) until all ${spilled.totalLines} lines are read; ` +
+      `or locate content with grep(pattern="<keyword>", include="*${stem}*").`,
+    ...(meta.extra ? [`- Note: ${meta.extra}`] : [])
   ].join('\n')
 
-  return `${head}\n…（中段略去，见下方说明）…\n${tail}\n\n${notice}`
+  return `${head}\n… (middle section omitted; see details below) …\n${tail}\n\n${notice}`
 }
 
 /** 按预算裁一段文本，尽量裁在换行处（read / grep 用） */
 export function clipToBudget(text: string, max = SUMMARY_BODY_CHARS): string {
   if (text.length <= max) return text
   const cut = text.lastIndexOf('\n', max)
-  return `${text.slice(0, cut > max * 0.6 ? cut : max)}\n…（本段已按预算裁剪）`
+  return `${text.slice(0, cut > max * 0.6 ? cut : max)}\n… (section clipped to fit the output budget)`
 }

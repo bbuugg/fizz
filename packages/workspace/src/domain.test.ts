@@ -15,12 +15,57 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
-import { AgentDomain, sameWorkspacePath } from './domain'
+import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
 
 let dataDir: string
 let store: JsonStore
 let domain: AgentDomain
+
+/** 防回归：展示名必须经归一化和读写保留，但请求解析仍用 id；老条目可以没有 name。 */
+describe('模型展示名', () => {
+  it('归一化保留有效名称，空白 / 坏值回到未命名，兼容已有条目', () => {
+    expect(normalizeModelEntries([
+      { id: 'a', name: ' 主力模型 ' },
+      { id: 'b', name: '  ' },
+      { id: 'c', name: 42 },
+      { id: 'd' }
+    ])).toEqual([{ id: 'a', name: '主力模型' }, { id: 'b' }, { id: 'c' }, { id: 'd' }])
+  })
+
+  it('保存、读盘与请求解析保留名称，名称相同也不影响按 id 区分模型', async () => {
+    const saved = domain.saveModel({
+      name: '网关', kind: 'openai-compatible',
+      models: [{ id: 'upstream-a', name: '主力' }, { id: 'upstream-b', name: '主力' }]
+    })
+    expect(saved.models[0].name).toBe('主力')
+    expect(domain.resolveModelConfig(saved.id, 'upstream-b').model).toBe('upstream-b')
+    expect(() => domain.resolveModelConfig(saved.id, '主力')).toThrow('没有')
+    await store.flush()
+    const reloaded = new AgentDomain(await JsonStore.open(dataDir))
+    expect(reloaded.listModels().find((model) => model.id === saved.id)?.models).toEqual(saved.models)
+  })
+})
+
+describe('会话上下文窗口', () => {
+  it('独立保存覆盖值，清空后恢复跟随模型上限', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    const conversation = domain.saveConversation({
+      workspaceId: workspace.id,
+      backend: 'builtin',
+      configId: 'model-config',
+      modelId: 'model-a',
+    })
+
+    const narrowed = domain.setConversationTarget(conversation.id, { contextWindow: 48_000 })
+    expect(narrowed.contextWindow).toBe(48_000)
+    await store.flush()
+
+    const reloaded = new AgentDomain(await JsonStore.open(dataDir))
+    expect(reloaded.getConversation(conversation.id)?.contextWindow).toBe(48_000)
+    expect(reloaded.setConversationTarget(conversation.id, { contextWindow: null }).contextWindow).toBeUndefined()
+  })
+})
 
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'fizz-domain-'))

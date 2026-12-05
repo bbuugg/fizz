@@ -59,7 +59,7 @@ import {
   PickerSearch
 } from '@fizz/ui/picker-panel'
 import type { AgentBackend } from '@fizz/contracts/types'
-import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, resolveContextWindow } from '@fizz/contracts/types'
 import type { AcpAgentView, ModelView } from '@fizz/contracts/agent-api'
 import appLogo from '@fizz/agent-kit/shared/assets/logo.png'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
@@ -83,11 +83,6 @@ export interface ModelTarget {
 /** 二级面板代表的那个「agent」：内置 agent，或某个外部 ACP agent */
 type PickerGroup = { kind: 'builtin' } | { kind: 'acp'; agentId: string }
 
-/** 一份配置下能选的模型 id 清单 */
-function catalogOf(config: ModelView): string[] {
-  return (config.models ?? []).map((model) => model.id)
-}
-
 /**
  * 把目标解析成给人看的标签；**目标已失效返回 `null`**（配置 / agent / 模型被删）。
  *
@@ -110,8 +105,10 @@ export function modelTargetLabel(
   }
   const config = models.find((m) => m.id === target.configId)
   if (!config) return null
-  if (!target.modelId || !catalogOf(config).includes(target.modelId)) return null
-  return withProvider ? `${config.name} · ${target.modelId}` : target.modelId
+  const entry = findModelEntry(config.models, target.modelId)
+  if (!entry) return null
+  const name = entry.name || entry.id
+  return withProvider ? `${config.name} · ${name}` : name
 }
 
 /** 二级里的一行（小标题不进这里：它们不是可选项） */
@@ -440,12 +437,12 @@ export function ModelPicker({
   /** 内置模型：按配置分段（二级里给模型列表用） */
   const builtinSections: PickerSection[] = []
   for (const config of models) {
-    const catalog = catalogOf(config)
+    const catalog = config.models ?? []
     // 没有任何模型的配置不可选（服务端会拒绝），列表里干脆不出现
     if (!catalog.length) continue
-    const rows: PickerRow[] = catalog.map((modelId) => ({
+    const rows: PickerRow[] = catalog.map(({ id: modelId, name }) => ({
       key: `builtin:${config.id}:${modelId}`,
-      label: modelId,
+      label: name || modelId,
       // 窗口一并显示：圆环的分母就是它，选之前就能对上预期
       hint: formatContextWindow(
         resolveContextWindow(config.models, modelId, defaultContextWindow)
@@ -455,7 +452,7 @@ export function ModelPicker({
         value?.backend === 'builtin' &&
         value.configId === config.id &&
         value.modelId === modelId,
-      search: `${config.name} ${modelId}`.toLowerCase(),
+      search: `${config.name} ${name || ''} ${modelId}`.toLowerCase(),
       onSelect: () => pick({ backend: 'builtin', configId: config.id, modelId })
     }))
     builtinSections.push({ key: config.id, name: config.name, rows })

@@ -1,9 +1,9 @@
 /**
- * 会话里的「文档产物」：从消息 parts 里抽出**本轮写出的 markdown 文档**，
+ * 会话里的「文档产物」：从消息 parts 里抽出**本轮写出的可预览文档**，
  * 在消息下方挂一个可点击的入口（见 `ai-elements/artifact-chips.tsx`）。
  *
- * 数据来源 = 本轮助手的 `write` / `edit` 工具调用里，`file_path` 以
- * `.md` / `.mdx` / `.markdown` 结尾、且**确实写成功**的那些文件。
+ * 数据来源 = 本轮助手的 `write` / `edit` 工具调用里，`file_path` 属于可读文本格式、
+ * 且**确实写成功**的那些文件。图片、压缩包等二进制产物不挂入口。
  *
  * 为什么是「兜底识别」而不是等模型显式投递：曾经有个 `present_document` 工具让模型
  * 主动投递，但模型压根不会为「给你一个入口」多调一次专门的工具（实测十几个会话 0 次）
@@ -19,6 +19,7 @@
  * 不在 DOM 里了 —— 挂在卡片上的入口会跟着一起消失。
  */
 import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
+import { hasDualView, previewKindOf } from '@fizz/agent-kit/shared/lib/preview'
 
 /** 一条可展示的文档入口 */
 export interface PresentedDoc {
@@ -28,7 +29,7 @@ export interface PresentedDoc {
   title: string
 }
 
-/** 会产生 markdown 文档的写文件工具（其它工具不改文件，不参与识别） */
+/** 会产生文件产物的写文件工具（其它工具不改文件，不参与识别） */
 const DOC_TOOL_NAMES = new Set(['write', 'edit'])
 
 /** 工具调用 part 运行时携带的字段（合同类型没声明结果回填字段，与 `parts.ts` 同口径收窄） */
@@ -37,13 +38,19 @@ type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }> & {
   isError?: boolean
 }
 
-/** 文档后缀白名单（只认这些，别把任意写文件都当文档挂一排入口） */
-function isDocPath(path: string): boolean {
-  const lower = path.toLowerCase()
-  return lower.endsWith('.md') || lower.endsWith('.mdx') || lower.endsWith('.markdown')
+/**
+ * 只有「既能按源码编辑、又有预览形态」的文件才挂到助手消息下方。
+ *
+ * 普通源码（tsx / json / css 等）虽然能在文件面板里编辑，但没有预览视图；把它们
+ * 也当成交付物展示会让消息下方出现一堆并不能直接预览的文件入口。`hasDualView`
+ * 与文件面板的「预览 / 编辑」切换使用同一套口径，目前包括 markdown、HTML 和 SVG。
+ */
+function isPresentableDocPath(path: string): boolean {
+  const fileName = path.slice(path.lastIndexOf('/') + 1)
+  return hasDualView(previewKindOf(fileName))
 }
 
-/** 从一个工具调用里取出「被写的文件路径」；不是写文件工具 / 不是 md 文档则 null */
+/** 从一个工具调用里取出「被写的文件路径」；不是写文件工具 / 不支持的后缀则 null */
 function docPathOfCall(part: ToolCallPart): string | null {
   if (!DOC_TOOL_NAMES.has(part.toolName)) return null
   const input = part.input
@@ -52,7 +59,7 @@ function docPathOfCall(part: ToolCallPart): string | null {
   const raw = fields.file_path
   if (typeof raw !== 'string') return null
   const rel = raw.trim().replace(/\\/g, '/')
-  if (!rel || !isDocPath(rel)) return null
+  if (!rel || !isPresentableDocPath(rel)) return null
   return rel
 }
 
@@ -102,7 +109,7 @@ function fileNameOf(path: string): string {
 }
 
 /**
- * 一条消息里写出的 markdown 文档（按写出顺序，同一路径只留最后一条 ——
+ * 一条消息里写出的可预览文档（按写出顺序，同一路径只留最后一条 ——
  * 先 write 建、再 edit 改会命中两次，入口只该有一颗）。
  *
  * 只认助手消息：用户消息不会有工具调用，早退省一次遍历。

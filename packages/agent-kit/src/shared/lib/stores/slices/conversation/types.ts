@@ -53,6 +53,8 @@ export type ChatTarget = {
 export interface ScopedSettings {
   chatTarget: ChatTarget | null;
   reasoningEffort: AiReasoningEffort | null;
+  /** 内置会话的显式窗口覆盖；null = 跟随模型上限。 */
+  contextWindow?: number | null;
   mcpServerIds: string[];
   /** 会话没设过时是 `null`（界面按常量默认 `DEFAULT_BROWSER_SETTINGS` 显示：关），与字段本身语义一致 */
   browserSettings: BrowserSettings | null;
@@ -305,8 +307,12 @@ export interface ConversationSlice {
   maxSteps: number;
   /** 上下文压缩阈值（窗口百分比，50..95）。随每轮请求带给服务端 */
   compactionThreshold: number;
-  /** 压缩时保留的最近消息条数（1..100）。随每轮请求带给服务端 */
-  compactionKeepRecent: number;
+  /** 压缩后上下文目标占窗口比例（20..80）。 */
+  compactionTarget: number;
+  /** 摘要生成 token 上限。 */
+  compactionMaxOutputTokens: number;
+  /** 压缩后估算安全余量。 */
+  compactionSafetyMargin: number;
 
   // ---------- slice 读写 ----------
   readSlice: (conversationId: string | null) => ConvSlice;
@@ -329,6 +335,7 @@ export interface ConversationSlice {
       configId?: string;
       modelId?: string;
     } | null,
+    contextWindow?: number,
   ) => void;
   /**
    * 取某个会话「自己的现场」（模型 / 思考强度 / MCP / 浏览器偏好）。
@@ -360,6 +367,8 @@ export interface ConversationSlice {
     scope?: string | null,
     draftTabKey?: string,
   ) => void;
+  /** 设置会话的实际上下文窗口；null = 恢复跟随模型上限。草稿页不支持单独设置。 */
+  setContextWindow: (contextWindow: number | null, scope?: string | null) => void;
   /**
    * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
    *
@@ -406,7 +415,9 @@ export interface ConversationSlice {
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
   setCompactionThreshold: (value: number) => void;
-  setCompactionKeepRecent: (value: number) => void;
+  setCompactionTarget: (value: number) => void;
+  setCompactionMaxOutputTokens: (value: number) => void;
+  setCompactionSafetyMargin: (value: number) => void;
   loadMessages: (
     conversationId: string,
     opts?: { loadError?: boolean },

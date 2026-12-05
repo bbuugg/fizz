@@ -2575,6 +2575,12 @@ function foldReplayPart(
             ? call.toolName
             : event.toolName,
         input: { ...(call.input ?? {}), ...(event.input ?? {}) },
+        ...(event.toolAdapterId || call.toolAdapterId
+          ? { toolAdapterId: event.toolAdapterId ?? call.toolAdapterId }
+          : {}),
+        ...(event.toolAdapterProfile || call.toolAdapterProfile
+          ? { toolAdapterProfile: event.toolAdapterProfile ?? call.toolAdapterProfile }
+          : {}),
         ...(event.acpKind || call.acpKind
           ? { acpKind: event.acpKind ?? call.acpKind }
           : {}),
@@ -2594,6 +2600,8 @@ function foldReplayPart(
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         input: event.input,
+        ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
+        ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
         ...(event.acpKind ? { acpKind: event.acpKind } : {}),
         ...(event.acpContent ? { acpContent: event.acpContent } : {}),
         ...(event.title ? { title: event.title } : {}),
@@ -2725,6 +2733,10 @@ async function replayAcpSessionOnce(opts: {
   const inputMemory: AcpInputMemory = new Map();
   const messages: AgentChatMessage[] = [];
   const now = Date.now();
+  const toolAdapterProfile = opts.agent.preset ?? (
+    opts.agent.type === "opencode" ? "open_code" :
+    opts.agent.type === "pi" ? "pi" : undefined
+  );
   let seq = 0;
   /**
    * 用户消息按 ACP 的 `messageId` 分组（协议：同一条消息的所有 chunk 共享同一 id，
@@ -2805,7 +2817,14 @@ async function replayAcpSessionOnce(opts: {
     // 两条用户消息之间的所有 assistant update 都归入同一条助手消息。
     const last = messages[messages.length - 1];
     let target = last?.role === "assistant" ? last : undefined;
-    for (const event of events) {
+    for (const rawEvent of events) {
+      const event = rawEvent.type === "tool-call"
+        ? {
+            ...rawEvent,
+            toolAdapterId: `acp:${opts.agent.id}`,
+            ...(toolAdapterProfile ? { toolAdapterProfile } : {}),
+          }
+        : rawEvent
       // 上下文占用不是消息内容：挂到当前助手消息的 `contextUsage` 上（回放里带它，
       // 刷新后圆环才能恢复）。还没有助手消息就先不挂 —— 不为它单独造一条空消息。
       if (event.type === "context-usage") {

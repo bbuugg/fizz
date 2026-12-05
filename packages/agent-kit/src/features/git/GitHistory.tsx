@@ -37,6 +37,8 @@ export interface CommitDiffOpenTarget {
   hash: string
   short: string
   path: string
+  /** 工作区相对路径；打开当前文件编辑时使用。 */
+  openPath?: string
   /** 重命名 / 复制时带旧名的完整 label（`old → new`），其余就是 path */
   label: string
   /** 从这次提交的 unified diff 里切出来的该文件片段（空 = 二进制 / 纯 mode 变更） */

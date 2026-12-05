@@ -1,7 +1,7 @@
 /** 防回归：文件暂存后再从工作区删除，已暂存组也不能显示「打开文件」入口。 */
 import { describe, expect, it } from 'vitest'
 import type { GitChange } from '@fizz/git'
-import { gitChangeOpenPath } from './open-file-policy'
+import { gitChangeOpenPath, repoPathOpenPath } from './open-file-policy'
 
 describe('gitChangeOpenPath', () => {
   it.each(['M', 'A', 'R'])('暂存状态为 %s、工作区已删除时不提供打开路径', (index) => {
@@ -22,5 +22,10 @@ describe('gitChangeOpenPath', () => {
   it('工作区外的文件不提供打开路径', () => {
     const change: GitChange = { path: 'other/a.ts', index: 'M', worktree: '.' }
     expect(gitChangeOpenPath(change, change.index, '/repo/app', '/repo')).toBeNull()
+  })
+
+  it('仓库内的提交文件转换为工作区相对路径', () => {
+    expect(repoPathOpenPath('app/src/a.ts', '/repo/app', '/repo')).toBe('src/a.ts')
+    expect(repoPathOpenPath('other/a.ts', '/repo/app', '/repo')).toBeNull()
   })
 })

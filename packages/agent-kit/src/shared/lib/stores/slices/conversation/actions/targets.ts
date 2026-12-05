@@ -20,6 +20,7 @@ import {
   DEFAULT_BROWSER_SETTINGS,
   type BrowserSettings,
 } from "@fizz/contracts";
+import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from "@fizz/contracts/types";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
@@ -28,9 +29,9 @@ export function createTargetsActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "setReasoningEffort" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
+  "setReasoningEffort" | "setContextWindow" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
 > {
-  const { probeDraftAcp, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistMcp, persistBrowserSettings } = ctx;
+  const { probeDraftAcp, draftAcpOf, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistContextWindow, persistMcp, persistBrowserSettings } = ctx;
 
   /**
    * 浏览器偏好的合并基线：草稿页用草稿里那份，会话用该会话落盘的配置。
@@ -50,6 +51,11 @@ export function createTargetsActions(
       }
       persistReasoningEffort(conversationId, effort);
     },
+    setContextWindow: (contextWindow, scope) => {
+      const conversationId = resolveConvId(scope);
+      if (!conversationId) return;
+      persistContextWindow(conversationId, contextWindow);
+    },
     setChatTarget: (target, scope, draftTabKey) => {
       /**
        * 选中即记「上次用的模型」：用户在下拉里点一下就算数，**不必真的发出去**。
@@ -63,7 +69,22 @@ export function createTargetsActions(
         writeDraftSettings({ chatTarget: target }, draftTabKey);
       } else {
         // persist* 会先乐观改清单：下拉 / pill 立刻生效，不用等往返
-        persistTarget(conversationId, target);
+        const existing = ctx.get().conversations.find((conversation) => conversation.id === conversationId);
+        const config = target?.backend === "builtin"
+          ? ctx.get().models.find((model) => model.id === target.configId)
+          : undefined;
+        const maximum = target?.backend === "builtin"
+          ? resolveContextWindow(
+              config?.models,
+              target.modelId,
+              ctx.get().defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+            )
+          : undefined;
+        const clampedWindow =
+          existing?.contextWindow !== undefined && maximum !== undefined && existing.contextWindow > maximum
+            ? maximum
+            : undefined;
+        persistTarget(conversationId, target, clampedWindow);
         // 已有会话直接由 target 接口应用模型并回传能力，不启动无关的草稿探针。
         return;
       }
@@ -90,7 +111,20 @@ export function createTargetsActions(
           ? { ...draft, thought: value } : draft, draftTabKey);
     },
     setDraftAcpPermissionMode: (mode, draftTabKey) => {
-      // 与模式 / 思考档不同：这份策略是我们自己的，不依赖探测结果，加载中 / 探测失败也能选
+      // 预选（上次用过）的 ACP 目标不会在创建草稿时启动探测，等模式 pill 首次渲染后
+      // 才懒探。权限 pill 不依赖探测、会先可点；若用户在模式 pill 的 effect 启动前点击，
+      // draftAcp 还是 null，单纯 writeDraftAcp 会静默丢掉这次选择。先启动探测（它在首个
+      // await 前同步写入 seed），再写权限档，避免这段首帧窗口吞选择。
+      const target = scopedSettingsOf(null, draftTabKey).chatTarget;
+      const current = draftAcpOf(draftTabKey);
+      if (
+        target?.backend === "acp" &&
+        target.configId &&
+        current?.agentId !== target.configId
+      ) {
+        void probeDraftAcp(target.configId, target.modelId, draftTabKey);
+      }
+      // 与模式 / 思考档不同：这份策略是我们自己的，不依赖探测结果，加载中 / 探测失败也能选。
       writeDraftAcp((draft) => draft ? { ...draft, permissionMode: mode === "allow" ? "allow" : null } : draft, draftTabKey);
     },
     clearDraftAcp: (draftTabKey) => {

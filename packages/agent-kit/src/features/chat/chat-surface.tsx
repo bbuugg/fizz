@@ -294,7 +294,7 @@ export interface MessageListProps {
    */
   pendingConfirms?: AgentConfirmRequest[]
   /**
-   * 消息下方的**文档入口**（本轮写出的 markdown 文档，见
+    * 消息下方的**文档入口**（本轮写出的可预览文档，见
    * `shared/lib/artifacts.ts`）。返回 null 则不渲染。
    *
    * ⚠️ 这里**不再有 `renderFooter`**（原先放「本轮用量」那一行）：2026-10 用户要求把

@@ -1,5 +1,12 @@
 /**
- * 文件预览弹窗：图片 / 视频 / 音频 / PDF / 压缩包 / 文本（可编辑）。
+ * 文件预览弹窗：图片 / 视频 / 音频 / PDF / 压缩包 / 文本。
+ *
+ * ## 文本与 markdown / html 走公共内容组件
+ *
+ * 文本（源码 / markdown / html）和媒体统一交给 `FileContentView` —— 与工作区文件面板
+ * 同一份实现。于是 markdown 在这里是**渲染后**的样子、html 是沙箱 iframe、源码用 Monaco
+ * 只读展示，而不是以前那个 `<pre>`。编辑不在这里做：右键「编辑」/ 这里的「编辑」按钮
+ * 都打开 `FileEditorDialog`（Monaco 可写 + 保存）。
  *
  * ## 为什么媒体走 blob 而不是直接把 URL 塞进 `<img src>`
  *
@@ -17,7 +24,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Download, FileArchive, Loader2, Pencil, Save } from 'lucide-react'
+import { Download, FileArchive, Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -30,17 +37,27 @@ import {
 import type { FmArchiveEntry, FmEntry } from '@fizz/contracts/agent-api'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
+  useLineNumbers,
+  useWordWrap
+} from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { previewKindOf } from '@fizz/agent-kit/shared/lib/preview'
+import { FileContentView } from '@fizz/agent-kit/features/files/FileContentView'
+import {
+  canEditText,
   formatSize,
-  isTextual,
   kindOf
 } from '@fizz/agent-kit/features/file-manager/file-kind'
+import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-html-preview'
 
 export function FilePreviewDialog({
   entry,
-  onClose
+  onClose,
+  onEdit
 }: {
   entry: FmEntry | null
   onClose: () => void
+  /** 打开「编辑」（没有可编辑文本时不传 / 不显示按钮） */
+  onEdit?: (entry: FmEntry) => void
 }): React.JSX.Element {
   const { app } = useAppContext()
   /** api 的最新值（不进依赖数组，见 use-file-manager 文件头） */
@@ -55,22 +72,35 @@ export function FilePreviewDialog({
   }
 
   const kind = useMemo(() => (entry ? kindOf(entry.name, entry.isDir) : 'other'), [entry])
+  const previewKind = useMemo(() => (entry ? previewKindOf(entry.name) : null), [entry])
+  const editable = useMemo(
+    () => (entry ? canEditText(entry.name, kind) : false),
+    [entry, kind]
+  )
+  const isMedia = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf'
+  const lineNumbers = useLineNumbers()
+  const wordWrap = useWordWrap()
 
   const [mediaUrl, setMediaUrl] = useState<string | null>(null)
   const [text, setText] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
-  const [editing, setEditing] = useState(false)
   const [archive, setArchive] = useState<FmArchiveEntry[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+
+  /** HTML 预览的相对资源解析源（绝对路径 → 当前文件所在目录） */
+  const htmlTarget = useMemo(() => {
+    if (!entry || previewKind !== 'html') return undefined
+    return htmlPreviewTargetFor(entry, (path) => {
+      const api = apiRef.current
+      if (!api) return Promise.reject(new Error('还没连上服务端，稍后再试'))
+      return api.files.mediaUrl(path)
+    })
+  }, [entry, previewKind])
 
   // 换文件 / 关闭：把上一份状态清干净（objectURL 必须 revoke，否则每看一张图漏一份内存）
   useEffect(() => {
     setMediaUrl(null)
     setText(null)
-    setDraft('')
-    setEditing(false)
     setArchive(null)
     setError(null)
     setLoading(false)
@@ -83,7 +113,7 @@ export function FilePreviewDialog({
     void (async () => {
       setLoading(true)
       try {
-        if (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf') {
+        if (isMedia) {
           const url = await files().mediaUrl(path)
           if (cancelled) {
             URL.revokeObjectURL(url)
@@ -98,11 +128,14 @@ export function FilePreviewDialog({
           if (!cancelled) setArchive(result.entries)
           return
         }
-        if (isTextual(kind)) {
+        if (editable) {
           const result = await files().read(path)
           if (cancelled) return
+          if (result.encoding === 'base64') {
+            setError('这个文件看起来是二进制，不能用文本方式预览')
+            return
+          }
           setText(result.content)
-          setDraft(result.content)
           if (result.truncated) setError('文件较大，只显示了前 2MB')
           return
         }
@@ -118,22 +151,7 @@ export function FilePreviewDialog({
       cancelled = true
       if (revoked) URL.revokeObjectURL(revoked)
     }
-  }, [entry, kind])
-
-  const save = async (): Promise<void> => {
-    if (!entry) return
-    setSaving(true)
-    try {
-      await files().op({ op: 'write', path: entry.path, content: draft })
-      setText(draft)
-      setEditing(false)
-      toast.success('已保存')
-    } catch (err) {
-      toast.error('保存失败：' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      setSaving(false)
-    }
-  }
+  }, [entry, kind, isMedia, editable])
 
   const download = async (): Promise<void> => {
     if (!entry) return
@@ -143,6 +161,8 @@ export function FilePreviewDialog({
       toast.error('下载失败：' + (err instanceof Error ? err.message : String(err)))
     }
   }
+
+  const hasContent = text !== null || mediaUrl !== null || archive !== null
 
   return (
     <Dialog open={!!entry} onOpenChange={(open) => !open && onClose()}>
@@ -154,18 +174,16 @@ export function FilePreviewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-md bg-secondary/40">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-secondary/40">
           {loading ? (
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
-          ) : error && !text && !mediaUrl && !archive ? (
-            <p className="px-6 text-center text-sm text-destructive">{error}</p>
-          ) : mediaUrl && kind === 'image' ? (
-            <img src={mediaUrl} alt={entry?.name ?? ''} className="max-h-full max-w-full object-contain" />
-          ) : mediaUrl && kind === 'video' ? (
-            <video src={mediaUrl} controls className="max-h-full max-w-full" />
-          ) : mediaUrl && kind === 'audio' ? (
-            <audio src={mediaUrl} controls className="w-96 max-w-full" />
-          ) : mediaUrl && kind === 'pdf' ? (
+            <div className="flex h-full items-center justify-center">
+              <Loader2 className="size-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : error && !hasContent ? (
+            <div className="flex h-full items-center justify-center px-6">
+              <p className="text-center text-sm text-destructive">{error}</p>
+            </div>
+          ) : kind === 'pdf' && mediaUrl ? (
             <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} className="h-full w-full" />
           ) : archive ? (
             <div className="h-full w-full overflow-auto p-2">
@@ -184,50 +202,40 @@ export function FilePreviewDialog({
                 ))}
               </ul>
             </div>
-          ) : text !== null ? (
-            editing ? (
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                spellCheck={false}
-                className="h-full w-full resize-none bg-transparent p-3 font-mono text-xs leading-relaxed outline-none"
-              />
-            ) : (
-              <pre className="h-full w-full overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-                {text || '（空文件）'}
-              </pre>
-            )
+          ) : hasContent ? (
+            <FileContentView
+              fileName={entry?.name ?? ''}
+              path={htmlTarget?.path ?? entry?.path}
+              kind={previewKind}
+              viewMode="preview"
+              content={text ?? ''}
+              mediaUrl={mediaUrl}
+              htmlSource={htmlTarget?.source}
+              wordWrap={wordWrap}
+              lineNumbers={lineNumbers}
+              readOnly
+            />
           ) : (
-            <div className="px-6 py-10 text-center text-sm text-muted-foreground">
-              这类文件没有内建预览。
-              <br />
-              下载后用本机应用打开即可。
+            <div className="flex h-full items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground">
+              <div>
+                这类文件没有内建预览。
+                <br />
+                下载后用本机应用打开即可。
+              </div>
             </div>
           )}
         </div>
 
-        {error && (text || mediaUrl || archive) ? (
+        {error && hasContent ? (
           <p className="shrink-0 text-xs text-amber-600">{error}</p>
         ) : null}
 
         <DialogFooter className="shrink-0">
-          {isTextual(kind) && text !== null ? (
-            editing ? (
-              <>
-                <Button data-dialog-dismiss="" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>
-                  取消编辑
-                </Button>
-                <Button onClick={() => void save()} disabled={saving || draft === text}>
-                  {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                  保存
-                </Button>
-              </>
-            ) : (
-              <Button variant="outline" onClick={() => setEditing(true)}>
-                <Pencil className="size-4" />
-                编辑
-              </Button>
-            )
+          {editable && entry && onEdit ? (
+            <Button variant="outline" onClick={() => onEdit(entry)}>
+              <Pencil className="size-4" />
+              编辑
+            </Button>
           ) : null}
           <Button variant="ghost" onClick={() => void download()}>
             <Download className="size-4" />

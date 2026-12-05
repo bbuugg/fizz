@@ -24,14 +24,14 @@
   <img src="screenshots/home.png" width="100%" alt="Fizz — a conversation next to a file tree and a terminal" />
 </p>
 
-Fizz runs a coding agent on a machine you own and streams every step to a browser, a desktop app, or a phone. The agent gets file and shell tools scoped to a real workspace — file tree, editor, Git, terminal — rather than a chat box that occasionally emits code.
+Fizz runs a coding agent on a machine you own and streams every step to a browser, a desktop app, or a phone. The agent gets file tools and `run_command` scoped to a real workspace — file tree, editor, Git, terminal — rather than a chat box that occasionally emits code.
 
 The loop is Fizz's own: AI SDK `streamText` with a multi-step tool cycle, backed by OpenAI, Anthropic, Google, DeepSeek or any OpenAI-compatible endpoint. External ACP agents such as Claude Code and Codex can sit alongside it as peers.
 
 ## What you get
 
 - **A loop you can follow.** Thinking, tool calls and results arrive as SSE events with a heartbeat; a dropped connection resumes the same turn by `requestId`. Long conversations compact at turn or step boundaries, and a step budget makes the agent land an answer instead of exploring forever.
-- **Tools with a boundary.** `read`, `write`, `edit`, `glob`, `grep` and `shell` resolve paths inside a workspace root. Write tools pass a permission gate; shell commands can be confined to the workspace by bubblewrap, Seatbelt or a Windows restricted token, with one-shot, reason-bearing escalation when the agent needs out.
+- **Tools with a boundary.** `read`, `write`, `edit`, `glob`, `grep` and `run_command` resolve paths inside a workspace root. Write tools pass a permission gate; commands can be confined to the workspace by bubblewrap, Seatbelt or a Windows restricted token, with one-shot, reason-bearing escalation when the agent needs out.
 - **Permissions that follow you.** `readonly` refuses, `confirm` asks with a card, `full` runs. The mode is read at every tool call, so flipping the pill mid-turn takes effect on the next call. "Always allow" keys on the exact command, not the tool name.
 - **Subagents with a job to do.** `explorer` and `reviewer` are read-only delegates with their own model choice and an idle watchdog. They dig through the repo while the main conversation stays clean.
 - **A workspace, not an attachment.** Browse and edit files in Monaco, read per-file diffs, stage and commit, switch branches, open worktrees, run a real PTY terminal and preview web apps in a side panel.
@@ -128,7 +128,7 @@ No root, Termux or computer is needed, but model and API services still require 
 
 Register a host in **Hosts**, choose "Connect to remote server…" in the workspace picker, then enter a POSIX absolute path such as `/srv/app`. The server probes it over SFTP and reports the failure in place.
 
-From that point the agent's file tools and shell run on that host, the terminal uses an SSH channel, and Git commands execute remotely. Conversations, approvals and history still live on your machine.
+From that point the agent's file tools and `run_command` run on that host, the terminal uses an SSH channel, and Git commands execute remotely. Conversations, approvals and history still live on your machine.
 
 > Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. SSH host keys aren't verified — only connect over networks you trust.
 
