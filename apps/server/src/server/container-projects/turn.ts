@@ -11,7 +11,7 @@
  * - 宿主 → 容器：审批 / 追问的答复走 `POST /runs/:id/answer`，中止走 `POST /runs/:id/abort`。
  *
  * 因此这一条链路里**刻意没有**：ACP（容器里就是我们的 引擎 运行时）、浏览器工具、MCP、
- * 项目工具、客户端工具、子任务、运行中插话的**注入**（收件箱里的插话走收尾兜底起新一轮，
+ * 项目工具、客户端工具、运行中插话的**注入**（收件箱里的插话走收尾兜底起新一轮，
  * 见收尾链 —— 那与本地一轮的行为一致，不是特例）。
  *
  * ⚠️ 明文模型 `apiKey` 只经这条 `127.0.0.1` 回环请求进容器、只活在容器进程的内存里：
@@ -24,7 +24,6 @@ import type {
   AgentConfirmInput,
   AgentStreamEvent,
   AiModelConfig,
-  AiPermissionMode,
   AskFollowupAnswer,
   AskFollowupRequest,
   TurnUsage
@@ -46,6 +45,8 @@ import { describeError } from '../lib/http'
 import { inlineAttachments } from './attachments'
 import { ensureContainerAgentReady } from './lifecycle'
 import { containerSkillList, type ContainerSkill } from './skills'
+import { resolveContainerSubagents, type ContainerSubagentOptions } from './subagents'
+import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
 
 /** 工作区在容器里的挂载点（`docker run -v <项目目录>:/workspace`，不作环境变量传递） */
@@ -66,7 +67,8 @@ interface ContainerRunBody {
   systemPrompt: string
   /** 容器视角的技能清单（`path` 已是容器内路径，容器据此建 `skill`） */
   skills: ContainerSkill[]
-  permissionMode: AiPermissionMode
+  /** 已启用子智能体及其解析后的模型配置（仅经宿主回环请求送入容器） */
+  subagents?: ContainerSubagentOptions
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -215,18 +217,9 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
        * `POST /api/chat/command/stop` 与本地一轮走同一张表、同一个路由（不必新增契约）。
        * `tool-result` 到了就摘掉（命令已经结束，再点停止没有意义）。
        */
-      if (
-        frame.event.type === 'tool-call' &&
-        (frame.event.toolName === 'shell' || frame.event.toolName === 'web_fetch')
-      ) {
-        const toolCallId = frame.event.toolCallId
-        run.commandStops.set(toolCallId, () => {
-          run.commandStops.delete(toolCallId)
-          void stopContainerCommand(port, runId, toolCallId)
-        })
-      } else if (frame.event.type === 'tool-result') {
-        run.commandStops.delete(frame.event.toolCallId)
-      }
+      trackContainerCommandStop(frame.event, run.commandStops, (toolCallId) => {
+        void stopContainerCommand(port, runId, toolCallId)
+      })
       ctx.onEvent(frame.event)
       return
     }
@@ -345,6 +338,13 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
   } catch (err) {
     return rejectTurn(400, describeError(err).message)
   }
+
+  // 与普通内置 Agent 同口径：下传已启用清单、定义与完整模型配置；模型偏好失效时降级，
+  // 不让一个可选子任务设置阻止父轮启动。完整凭据仅随 localhost 容器请求传递。
+  const subagents = resolveContainerSubagents(
+    domain.getSubagentSettings(),
+    (configId, modelId) => domain.resolveModelConfig(configId, modelId)
+  )
 
   const permissionMode = resolvePermissionMode(input.permissionMode)
   const confirmTimeoutMs =
@@ -610,6 +610,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       abortContainer = () => void abortContainerRun(ready.port, requestId)
 
       pumpStarted = true
+      const history = await inlineAttachments(historyForTurn(conversation, userMessage))
       const result = await pumpContainerRun({
         port: ready.port,
         runId: requestId,
@@ -618,11 +619,11 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           protocolVersion: CONTAINER_PROTOCOL_VERSION,
           runId: requestId,
           model: modelConfig,
-          history: await inlineAttachments(historyForTurn(conversation, userMessage)),
+          history,
           evidenceHistory: conversation.messages,
           systemPrompt,
           skills,
-          permissionMode
+          ...(subagents ? { subagents } : {})
         },
         onEvent,
         confirm: confirmFromContainer,

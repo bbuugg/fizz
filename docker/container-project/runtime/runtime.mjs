@@ -97,7 +97,7 @@ var CONTAINER_AGENT_TOOL_KEYS = [
 * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
 * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
 */
-var CONTAINER_PROTOCOL_VERSION = 1;
+var CONTAINER_PROTOCOL_VERSION = 2;
 /**
 * 派活工具（`agent-<id>`）交回父模型的**句柄**开头。
 *

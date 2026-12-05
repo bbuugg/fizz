@@ -42,8 +42,12 @@ export async function POST(request: Request) {
     maxSteps?: Partial<Record<SubagentId, number>>
   }>(request)
   // 归一化在这里也过一次：HTTP 请求体是不可信输入，非法 id / 空串 / 越界步数直接收敛。
-  // ⚠️ 缺字段 = 保留 —— 启停开关只传 enabled，不能顺手把已选的模型清掉。
-  const normalized = normalizeSubagentSettings(body ?? {})
+  // 缺字段 = 保留；尤其启停开关只传 enabled 时，必须用当前已保存的 definitions 校验
+  // 自定义 id，否则它会被误判为未知值过滤掉，接口成功但 checkbox 刷新后仍是关闭状态。
+  const normalized = normalizeSubagentSettings({
+    ...domain.getSubagentSettings(),
+    ...(body ?? {})
+  })
   const patch = {
     ...(body?.enabled !== undefined ? { enabled: normalized.enabled } : {}),
     ...('modelConfigId' in (body ?? {}) ? { modelConfigId: normalized.modelConfigId ?? null } : {}),

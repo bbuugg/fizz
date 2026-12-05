@@ -41,7 +41,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 1
+const PROTOCOL_VERSION = 2
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -93,6 +93,29 @@ function dirOf(path) {
   return cut > 0 ? path.slice(0, cut) : '/'
 }
 
+/** 图片上传已由宿主内联进当前 user 消息；子智能体从这份副本取字节，不回连宿主。 */
+function subagentImagesFromHistory(history) {
+  const currentUser = Array.isArray(history)
+    ? [...history].reverse().find((message) => message?.role === 'user')
+    : undefined
+  const attachments = (currentUser?.parts ?? [])
+    .filter((part) => part?.type === 'file' && part.mediaType?.startsWith('image/'))
+    .map((part) => ({ name: part.name, url: part.url, mediaType: part.mediaType }))
+    .filter((part) => typeof part.name === 'string' && typeof part.url === 'string')
+  if (!attachments.length) return undefined
+  return {
+    attachments,
+    read: async (url) => {
+      const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url)
+      if (!match) return null
+      const bytes = Buffer.from(match[2], 'base64')
+      return bytes.length
+        ? { mediaType: match[1], bytes: new Uint8Array(bytes) }
+        : null
+    }
+  }
+}
+
 /**
  * 往 SSE 连接写一帧。
  *
@@ -141,9 +164,10 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
   const tools = filterToolSet(
     {
       ...buildAgentTools(WORKSPACE, {
-        permissionMode: body.permissionMode,
-        // 权限档容器内是快照：**中途切档由宿主那一层修正**（见 turn.ts 的 confirmFromContainer）
-        getPermissionMode: () => body.permissionMode,
+        // 写操作统一经宿主裁决；宿主按实时权限档直接放行 / 拒绝 / 弹审批卡。
+        // 不能在容器本地按起跑时的 full 快照绕过运行中切到 readonly 的变化。
+        permissionMode: 'confirm',
+        getPermissionMode: () => 'confirm',
         requestConfirm,
         skills,
         /**
@@ -163,9 +187,20 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     },
     [...CONTAINER_AGENT_TOOL_KEYS]
   )
+  const images = subagentImagesFromHistory(body.history)
   return {
     instructions: String(body.systemPrompt ?? ''),
-    plugins: [{ plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) }]
+    plugins: [{ plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) }],
+    ...(body.subagents?.ids?.length
+      ? {
+          capabilities: {
+            subagents: {
+              ...body.subagents,
+              ...(images ? { images } : {})
+            }
+          }
+        }
+      : {})
   }
 }
 
@@ -288,8 +323,11 @@ async function handleRuns(req, res) {
     model,
     // 装配完全由 `assemble` 决定（提示词由宿主给全）；skills / projectDoc 不再参与装配
     skills: [],
-    permissionMode: body.permissionMode,
+    // 与工具装配一致：权限权威在宿主 confirmFromContainer 的实时档位检查。
+    permissionMode: 'confirm',
     requestConfirm,
+    // 普通 shell/web_fetch 与派活卡上的单任务停止共用容器内同一张表。
+    commandStops: run.commandStops,
     // 装配产物在起跑前定稿：白名单漂移必须在开流前报错，而不是等模型请求回来
     assemble: () => assembly,
     contextWindow,

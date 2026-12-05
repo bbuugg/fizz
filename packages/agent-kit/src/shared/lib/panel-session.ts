@@ -384,6 +384,25 @@ export function resolvePanelWorkspace(
 }
 
 /**
+ * 解析面板 Git 刷新所需的工作区与目录。
+ *
+ * 面板可能属于与全局选中项不同的会话工作区；优先使用面板归属，现场还没有工作区时才回退到全局选中项。
+ */
+export function resolvePanelGitWorkspace(
+  panelWorkspaceId: string | null | undefined,
+  activeWorkspaceId: string | null | undefined,
+  workspaces: readonly { id: string; path: string | null }[]
+): { workspaceId: string; cwd: string | null } {
+  const workspaceId = panelWorkspaceId || activeWorkspaceId || ''
+  return {
+    workspaceId,
+    cwd: workspaceId
+      ? (workspaces.find((workspace) => workspace.id === workspaceId)?.path ?? null)
+      : null
+  }
+}
+
+/**
  * 「点开终端」这一刻解析最终要用的目录（两条 provider，一个口径）。
  *
  * 为什么要单独一个函数：这条判断以前**在 `openTerminalTabOf` 的 setState updater 里**
