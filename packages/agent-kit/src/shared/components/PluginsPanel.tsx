@@ -903,9 +903,11 @@ export function PluginsPanel({
                     </Badge>
                   )}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  {/* 不写 `flex-1`：路径短时那颗复制按钮要**紧贴**路径，而不是被推到行尾；
+                      路径长时 span 自己收缩、在按钮前截断。 */}
                   <span
-                    className="min-w-0 flex-1 truncate font-mono text-[0.625rem] text-muted-foreground"
+                    className="min-w-0 truncate font-mono text-[0.625rem] text-muted-foreground"
                     title={plugin.file}
                     data-selectable
                   >

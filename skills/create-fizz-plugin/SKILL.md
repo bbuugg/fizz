@@ -71,7 +71,7 @@ export default function myPlugin(ctx) {
 
 `apply` 的返回值（若有）是**卸载时要跑的清理函数**；也可以在里面用 `ctx.effect(fn)` 登记。
 
-## 3. 七个服务（插件能力的唯一入口）
+## 3. 八个服务（插件能力的唯一入口）
 
 | 服务 | 干什么 | 关键方法 |
 | --- | --- | --- |
@@ -81,8 +81,11 @@ export default function myPlugin(ctx) {
 | `ctx.ui` | 声明设置项 / 面板（面板目前只读展示） | `setting(item)`、`panel(item)` |
 | `ctx.models` | 往**设置 →「模型」**里注册只读模型配置（网关 + 模型清单 + 每模型配置） | `register(config)`、`list()` |
 | `ctx.workspace` | 这一轮绑定的**工作区根**：把模型给的相对路径解析成绝对路径 | `path`、`label`、`resolve(p)`、`contains(p)` |
+| `ctx.conversation` | 当前会话的可回溯**原始证据**（压缩前历史 + 本轮工具过程），只读、不能按会话 id 取别处 | `evidence()` |
 
 ⚠️ `ctx.workspace` **只有绑定了目录的回合**才有（未绑定目录的会话、设置页那次 inspect 都没有）。所以别把它写进顶层 `inject` —— 那会让插件在 inspect 里被整体推迟，连设置表单都不出现。要它就用 `ctx.inject(['tools', 'workspace'], …)` 单独注册那一半（见 3.4 末尾）。
+
+⚠️ `ctx.conversation` 同理，**只有正在跑的一轮对话**才有（证据源由引擎提供，设置页那次 inspect 与长驻 context 都没有）。需要它就用 `ctx.inject(['conversation', 'tools'], …)`。内置插件 `plugins/conversation-history` 就是范例：两个工具（`history_search` / `history_read`）都只读，证据正文是 `{ messageId, toolCallId?, text }`。
 
 另外：`ctx.events`（`fiber-local` 的 `on` / `emit`，父层看不见）、`ctx.logger`（`info` / `warn` / `error` / `extend`）、`ctx.get(name)`（读任意已提供的服务）。
 

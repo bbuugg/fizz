@@ -41,3 +41,12 @@ export { defaultContextWindowFromEnv } from '@fizz/agent'
 
 /** 容器内协议版本（宿主握手时比对） */
 export { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
+
+/**
+ * 会话历史回溯插件（`history_search` / `history_read`）。
+ *
+ * 容器里**没有插件加载器**（`agent-host.mjs` 是独立 mjs，不扫 `plugins/` 目录），但容器
+ * 会话照样会压缩上下文，压缩后的原文同样得找得回来。所以这里直接内联**同一个内置插件
+ * 源码**（相对路径 import，vite 打进 bundle），而不是在容器里另写一份工具定义。
+ */
+export { default as conversationHistoryPlugin } from '../../../plugins/conversation-history/index'
