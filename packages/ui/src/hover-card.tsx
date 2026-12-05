@@ -50,7 +50,7 @@ function HoverCardTrigger({
   return (
     <PreviewCardPrimitive.Trigger
       data-slot="hover-card-trigger"
-      {...asChildSlot(asChild, children)}
+      {...asChildSlot(asChild, children, false)}
       delay={delay ?? fromRoot.openDelay}
       closeDelay={closeDelay ?? fromRoot.closeDelay}
       {...props}

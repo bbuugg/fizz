@@ -22,7 +22,7 @@ function ContextMenuTrigger({
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
-      {...asChildSlot(asChild, children)}
+      {...asChildSlot(asChild, children, false)}
       className={cn("select-none", className)}
       {...props}
     />

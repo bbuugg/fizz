@@ -67,12 +67,11 @@ describe('normalizePrefsPatch（写入口）', () => {
     expect(normalizePrefsPatch({ 'fizz.agent.terminalShell': 'pwsh\nrm -rf /' })).toEqual({})
   })
 
-  it('提交 10 个 key 就改 10 个（这是「不为每项开接口」的前提）', () => {
+  it('提交 9 个 key 就改 9 个（这是「不为每项开接口」的前提）', () => {
     const patch = normalizePrefsPatch({
       'fizz.web.maxRetries': '4',
       'fizz.web.maxSteps': '120',
       'fizz.web.toolCallConcurrency': '2',
-      'fizz.web.toolIntent': '0',
       'fizz.web.permissionMode': 'readonly',
       'fizz.web.terminalScrollback': '10000',
       'fizz.web.gitTreeView': '0',
@@ -80,7 +79,7 @@ describe('normalizePrefsPatch（写入口）', () => {
       'fizz.file-manager.show-hidden': '1',
       'fizz.web.editorWordWrap': 'off'
     })
-    expect(Object.keys(patch)).toHaveLength(10)
+    expect(Object.keys(patch)).toHaveLength(9)
   })
 })
 

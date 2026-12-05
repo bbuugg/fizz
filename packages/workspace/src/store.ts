@@ -183,7 +183,7 @@ export interface CoreData {
   /**
    * **客户端偏好的服务端权威副本**（全局一份）：`PREF_KEYS` 里那些要跨端一致的 key。
    *
-   * 为什么放在服务端：其中 `maxRetries` / `maxSteps` / `toolCallConcurrency` / `toolIntent`
+   * 为什么放在服务端：其中 `maxRetries` / `maxSteps` / `toolCallConcurrency`
    * 是 **agent 循环真正读取的值**，而定时任务（`scheduler.ts`）不经过任何渲染端 ——
    * 存在浏览器里的话，无人值守的任务永远只能拿到 `runAgent` 的缺省值。
    *

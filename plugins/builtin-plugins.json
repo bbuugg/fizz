@@ -9,6 +9,7 @@
     "rtk",
     "system-prompt",
     "conversation-history",
-    "todowrite"
+    "todowrite",
+    "tool-intent"
   ]
 }

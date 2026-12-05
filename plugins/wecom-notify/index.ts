@@ -304,7 +304,7 @@ interface ConversationFinishedEvent extends ConversationHookBase {
 }
 
 interface ConversationConfirmEvent extends ConversationHookBase {
-  confirm: { id: string; toolName: string; command: string; intent?: string }
+  confirm: { id: string; toolName: string; command: string; label?: string }
 }
 
 interface ConversationFollowupEvent extends ConversationHookBase {
@@ -339,7 +339,7 @@ function formatFinished(event: ConversationFinishedEvent): { title: string; cont
 
 function formatConfirm(event: ConversationConfirmEvent): { title: string; content: string } {
   const lines = [`**${event.title}** 正在等待你确认。`, '', `操作：${event.confirm.command}`]
-  if (event.confirm.intent) lines.push(`意图：${event.confirm.intent}`)
+  if (event.confirm.label) lines.push(`步骤：${event.confirm.label}`)
   return { title: `待确认${whereOf(event)}`, content: lines.join('\n') }
 }
 

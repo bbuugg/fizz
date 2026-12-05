@@ -480,9 +480,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null) {
     /** 一轮最多跑多少步（工具轮）与设置动作 */
     maxSteps: s.maxSteps,
     setMaxSteps: s.setMaxSteps,
-    /** 工具卡是否显示「意图」（模型每次调工具填的一句话）与设置动作 */
-    toolIntent: s.toolIntent,
-    setToolIntent: s.setToolIntent,
     compactionThreshold: s.compactionThreshold,
     setCompactionThreshold: s.setCompactionThreshold,
     compactionKeepRecent: s.compactionKeepRecent,

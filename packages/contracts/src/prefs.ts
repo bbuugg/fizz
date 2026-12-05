@@ -52,8 +52,6 @@ export const PREF_KEYS = [
   'fizz.web.maxSteps',
   /** 同一批 tool-call 的并发上限（1..16） */
   'fizz.web.toolCallConcurrency',
-  /** 工具卡「意图」开关（'1' / '0'） */
-  'fizz.web.toolIntent',
   /** 上下文压缩阈值：窗口占用百分比（50..95，默认 80） */
   'fizz.web.compactionThreshold',
   /** 上下文压缩时保留的最近消息条数（1..100，默认 12） */
@@ -177,7 +175,6 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.maxRetries': intInRange(0, 1000),
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
-  'fizz.web.toolIntent': bool,
   'fizz.web.compactionThreshold': intInRange(MIN_COMPACTION_THRESHOLD, MAX_COMPACTION_THRESHOLD),
   'fizz.web.compactionKeepRecent': intInRange(MIN_COMPACTION_KEEP_RECENT, MAX_COMPACTION_KEEP_RECENT),
 
@@ -208,7 +205,6 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.maxRetries': '2',
   'fizz.web.maxSteps': '80',
   'fizz.web.toolCallConcurrency': '3',
-  'fizz.web.toolIntent': '1',
   'fizz.web.compactionThreshold': String(DEFAULT_COMPACTION_THRESHOLD),
   'fizz.web.compactionKeepRecent': String(DEFAULT_COMPACTION_KEEP_RECENT),
 

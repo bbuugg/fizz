@@ -180,7 +180,7 @@ function TooltipTrigger({
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
-      {...asChildSlot(asChild, children)}
+      {...asChildSlot(asChild, children, false)}
       delay={delay ?? delayFromRoot}
       /*
        * 只有**键盘**（`:focus-visible`）才按焦点弹提示。

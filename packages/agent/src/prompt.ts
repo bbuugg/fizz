@@ -64,26 +64,6 @@ export type AgentStreamEvent =
   | { type: 'error'; message: string }
 
 /**
- * 「每次工具调用都要填 `intent`」这条使用约定。
- *
- * **单独成段、由 `assembleStandard` 按开关追加**，不写进 `buildAgentSystemPrompt` 的正文：
- * 这条约定只有在真的往工具 schema 注入了 `intent` 时才成立（见 `engine.ts` 的
- * `withToolIntent` 与设置里的「工具意图」开关）。schema 里没有这个字段却让模型填，
- * 模型只会把它塞进别的参数里，或者开始编造字段名。
- */
-export function toolIntentHint(): string {
-  return getLanguage() === 'en'
-    ? [
-        '',
-        '- Every tool call must fill `intent`: one short sentence (≤20 chars, in the user’s language) saying what this step should achieve — it is shown as the card title, so do not restate the tool name or arguments.'
-      ].join('\n')
-    : [
-        '',
-        '- 每次调用工具都要填 `intent`：一句话（≤20 字，用用户的语言）说明这一步要达成什么 —— 它就是工具卡的标题，不要复述工具名或参数。'
-      ].join('\n')
-}
-
-/**
  * 「这一轮有步数预算」这条约定（系统提示词里的**静态**一段）。
  *
  * 为什么值得花这几十个 token：模型不知道有闸，就会把「再查一个文件 / 再跑一次命令」无限

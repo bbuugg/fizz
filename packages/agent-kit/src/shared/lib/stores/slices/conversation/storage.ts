@@ -138,20 +138,6 @@ export function saveToolCallConcurrency(value: number): void {
 }
 
 /**
- * 工具调用是否带「意图」：模型每次调工具填一句「这一步要干什么」，显示为工具卡标题。
- *
- * 默认**开启**（只存关掉的标记）：老用户没有这个 key 时也该看到新行为，
- * 而「关掉」是明确的用户决定，必须记住。
- */
-const TOOL_INTENT_KEY = "fizz.web.toolIntent";
-export function loadToolIntent(): boolean {
-  return lsGet(TOOL_INTENT_KEY) !== "0";
-}
-export function saveToolIntent(value: boolean): void {
-  lsSet(TOOL_INTENT_KEY, value ? "1" : "0");
-}
-
-/**
  * 上下文压缩的两个参数：阈值（窗口百分比）与保留的最近消息条数。
  * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次 ——
  * 两端都用契约层的同一组常量，避免「设置页填 99、服务端按 95 处理」这种错位。
@@ -214,8 +200,6 @@ export interface ConversationPrefs {
   maxSteps: number;
   /** 同一批工具调用的并发上限 */
   toolCallConcurrency: number;
-  /** 工具卡是否带「意图」 */
-  toolIntent: boolean;
   /** 上下文压缩阈值（窗口百分比） */
   compactionThreshold: number;
   /** 压缩时保留的最近消息条数 */
@@ -230,7 +214,6 @@ export function loadConversationPrefs(): ConversationPrefs {
     maxRetries: loadMaxRetries(),
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
-    toolIntent: loadToolIntent(),
     compactionThreshold: loadCompactionThreshold(),
     compactionKeepRecent: loadCompactionKeepRecent(),
     sandboxMode: loadSandboxMode(),
@@ -242,7 +225,6 @@ const PREF_KEYS = new Set([
   MAX_RETRIES_KEY,
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
-  TOOL_INTENT_KEY,
   COMPACTION_THRESHOLD_KEY,
   COMPACTION_KEEP_RECENT_KEY,
   SANDBOX_MODE_KEY,

@@ -686,7 +686,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 2
+export const CONTAINER_PROTOCOL_VERSION = 3
 
 /**
  * 创建容器型项目的入参。
@@ -1475,6 +1475,15 @@ export type AgentMessagePart =
       toolName: string
       input: unknown
       /**
+       * **这一步在干什么**（一句话的自然语言标题）：由插件通过 `tool:annotate` 钩子给出
+       * （内置实现见 `plugins/tool-intent`）。界面拿它当工具卡标题、工具名退到明细；
+       * 缺失时退回工具名。
+       *
+       * 与 ACP 的 `title` 是两件事：那个是外部 agent 给的展示标题（可能是整段脚本），
+       * 不能当卡标题。这个字段是我们自己的「步骤标题」通道，与具体后端无关。
+       */
+      label?: string
+      /**
        * **流式期**的原始入参文本（累积的模型输出，通常是**截断的** JSON）。
        *
        * 只喂渲染（写文件时能看到内容一点点变长）；完整 `tool-call` 到达时会被丢掉
@@ -1722,6 +1731,8 @@ export type AgentStreamEvent =
        * 用它先把卡片建出来（标题立刻是「写入文件」而不是「工具调用」）。
        */
       inputTextDelta: string
+      /** 步骤标题（插件 `tool:annotate` 钩子的结果）：让卡片第一帧就有标题，而不是等入参收口 */
+      label?: string
     }
   | {
       /**
@@ -1748,6 +1759,8 @@ export type AgentStreamEvent =
       acpContent?: AcpToolCallContent[]
       /** ACP 展示标题（toolCall.title），见 AgentMessagePart 的 tool-call */
       title?: string
+      /** 步骤标题（见 AgentMessagePart 的 tool-call 说明）：插件给的一句话，界面拿它当卡标题 */
+      label?: string
     }
   | {
       type: 'tool-result'
@@ -1884,10 +1897,11 @@ export interface AgentConfirmRequest {
   /** 待执行的命令 */
   command: string
   /**
-   * 模型对这一步的意图（一句话）。有值时审批卡把它放在标题位，
-   * 用户点「允许」前先知道**为什么**要跑这条命令。
+   * 这一步的**步骤标题**（一句话）：由插件 `tool:annotate` 钩子给出（内置实现
+   * `plugins/tool-intent`）。审批卡把它放在标题位，用户点「允许」前先知道**为什么**。
+   * 插件没给（停用 / 上游没有入参增量）就不传。
    */
-  intent?: string
+  label?: string
   workspaceId?: string
   workspaceName?: string
   /**
@@ -1920,8 +1934,8 @@ export interface AgentConfirmInput {
   toolName: string
   /** 待执行的命令 / 删除动作的描述 */
   command: string
-  /** 模型对这一步的意图（一句话，引擎注入的 `intent` 字段）；没有就不传 */
-  intent?: string
+  /** 这一步的步骤标题（插件 `tool:annotate` 给的；见 `AgentConfirmRequest.label`）；没有就不传 */
+  label?: string
   /** 命令沙箱提权：目标档（`sandbox_permissions`），与理由成对 */
   sandboxRequestedMode?: SandboxMode
   /** 命令沙箱提权：申请理由（模型写的一句话） */

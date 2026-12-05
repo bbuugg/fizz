@@ -3,7 +3,7 @@
  *
  * 防的回归：
  * ① 整轮还没结束就报「已工作 N 秒」（那个数每秒都在变，抬头看不出在干什么）；
- * ② 左格按工具类型写死成「执行命令中…」/「正在执行『X』…」，模型填的 `intent` 被吞掉 ——
+ * ② 左格按工具类型写死成「执行命令中…」/「正在执行『X』…」，插件给的 `label` 被吞掉 ——
  *    那正是「这一步到底在干什么」最具体的一句话，用户看到的却是一行空话；
  * ③ 右格（内容预览）取错了东西：思考该跟最后一行、命令该带 `$` 前缀、路径该原样；
  *    流式入参（`inputText` 半截 JSON）也得认得，否则跑命令时右格一直是空的；
@@ -67,17 +67,18 @@ describe('turnStepActivity（左格：最后做的那件事）', () => {
     expect(turnStepActivity([])).toBe('思考过程')
   })
 
-  it('工具报模型填的 intent（跑没跑完都是同一句话）', () => {
-    const running = call('shell', { input: { command: 'pnpm test', intent: '跑一下单测' } })
+  it('工具报插件给的步骤标题（跑没跑完都是同一句话）', () => {
+    const running = call('shell', { input: { command: 'pnpm test' }, label: '跑一下单测' })
     const done = call('shell', {
-      input: { command: 'pnpm test', intent: '跑一下单测' },
+      input: { command: 'pnpm test' },
+      label: '跑一下单测',
       output: '退出码 0'
     })
     expect(turnStepActivity([running])).toBe('跑一下单测')
     expect(turnStepActivity([done])).toBe('跑一下单测')
   })
 
-  it('没有 intent 退回工具名（命令类不再是「执行命令中…」）', () => {
+  it('没有标题退回工具名（命令类不再是「执行命令中…」）', () => {
     expect(turnStepActivity([call('shell', { input: { command: 'pnpm test' } })])).toBe(
       toolCardTitle('shell')
     )
@@ -85,12 +86,6 @@ describe('turnStepActivity（左格：最后做的那件事）', () => {
       toolCardTitle('read')
     )
     expect(turnStepActivity([call(ASK_FOLLOWUP_TOOL)])).toBe(toolCardTitle(ASK_FOLLOWUP_TOOL))
-  })
-
-  it('关掉「工具意图」开关：历史里的 intent 也不显示（与工具卡同一开关）', () => {
-    const part = call('read', { input: { file_path: 'a.ts', intent: '看看落盘' } })
-    expect(turnStepActivity([part])).toBe('看看落盘')
-    expect(turnStepActivity([part], { showIntent: false })).toBe(toolCardTitle('read'))
   })
 
   it('只看最后一步：前面的历史不影响抬头', () => {
@@ -103,7 +98,7 @@ describe('turnStepActivity（左格：最后做的那件事）', () => {
       turnStepActivity([
         reasoning(),
         call('read', { output: 'ok' }),
-        call('shell', { input: { command: 'ls', intent: '列一下目录' } })
+        call('shell', { input: { command: 'ls' }, label: '列一下目录' })
       ])
     ).toBe('列一下目录')
   })

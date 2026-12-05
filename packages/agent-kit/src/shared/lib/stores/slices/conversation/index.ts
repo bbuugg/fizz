@@ -34,7 +34,6 @@ import {
   loadMaxSteps,
   loadSandboxMode,
   loadToolCallConcurrency,
-  loadToolIntent,
 } from "./storage";
 import { loadPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 
@@ -86,7 +85,6 @@ export const createConversationSlice: StateCreator<
     maxRetries: loadMaxRetries(),
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),
-    toolIntent: loadToolIntent(),
     compactionThreshold: loadCompactionThreshold(),
     compactionKeepRecent: loadCompactionKeepRecent(),
 

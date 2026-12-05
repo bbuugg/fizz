@@ -45,12 +45,20 @@ export function usePolymorphic(
  * <DialogPrimitive.Close data-slot="dialog-close" {...asChildSlot(asChild, children)} {...props} />
  * ```
  *
- * `nativeButton` 只在能确定标签时给：`<button>` → true、`<a>` → false，
- * 自定义组件（如本仓的 `Button`，最终仍是 `<button>`）留空走默认值。
+ * ⚠️ `nativeButton` **只有部件声明了 `NativeButtonProps` 时才能给**（Button / Trigger / Close
+ * 这些默认渲染 `<button>` 的部件）。不声明它的部件（`TooltipTrigger`、
+ * `ContextMenuTrigger`、`PreviewCardTrigger`）会把它当普通属性透传给 DOM ——
+ * React 会警告「React does not recognize the `nativeButton` prop」，DOM 上还会多一个
+ * 无意义的 `nativebutton` 属性。所以这类部件要传 `supportsNativeButton = false`。
+ *
+ * 取值规则（与 Base UI 文档一致）：`<button>` → true、`<a>` → false、自定义组件留空
+ * （让部件自己的默认值生效）。
  */
 export function asChildSlot(
   asChild: boolean | undefined,
-  children: React.ReactNode
+  children: React.ReactNode,
+  /** 目标部件是否声明了 `nativeButton`（见上面的警告：不知道就别给） */
+  supportsNativeButton = true
 ): {
   render?: React.ReactElement
   children?: React.ReactNode
@@ -59,6 +67,7 @@ export function asChildSlot(
   const target =
     asChild && React.isValidElement(children) ? children : undefined
   if (!target) return { children }
+  if (!supportsNativeButton) return { render: target, children: undefined }
   const type = target.type
   const nativeButton =
     type === "button" ? true : type === "a" ? false : undefined

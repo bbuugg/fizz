@@ -86,7 +86,7 @@ function confirmOf(confirm: AgentConfirmRequest): { confirm: ConversationConfirm
       toolCallId: confirm.toolCallId,
       toolName: confirm.toolName,
       command: confirm.command,
-      ...(confirm.intent ? { intent: confirm.intent } : {}),
+      ...(confirm.label ? { label: confirm.label } : {}),
       ...(confirm.options?.length
         ? {
             options: confirm.options.map((option) => ({

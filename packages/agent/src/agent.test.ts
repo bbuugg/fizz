@@ -67,7 +67,6 @@ function baseOptions(onEvent: (event: AgentStreamEvent) => void) {
     skills: [],
     /** 自造装配：不读工作区、不挂真实工具（本组只关心事件流） */
     assemble: () => ({ instructions: 'SYS' }),
-    toolIntent: false,
     maxRetries: 1,
     onEvent
   }

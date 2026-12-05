@@ -461,8 +461,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     typeof input.maxSteps === 'number' && Number.isFinite(input.maxSteps)
       ? resolveMaxSteps(input.maxSteps)
       : prefs.maxSteps
-  // 工具卡「意图」开关（设置页里的偏好）；非布尔值回落服务端偏好
-  const toolIntent = typeof input.toolIntent === 'boolean' ? input.toolIntent : prefs.toolIntent
 
   const run = createRun({
     conversationId: conversation.id,
@@ -933,7 +931,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       ...(maxRetries !== undefined ? { maxRetries } : {}),
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
-      ...(toolIntent !== undefined ? { toolIntent } : {}),
       compactionThreshold: prefs.compactionThreshold,
       keepRecent: prefs.compactionKeepRecent,
       signal: run.controller.signal,

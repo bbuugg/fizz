@@ -66,7 +66,7 @@ describe('审批挂起期间的停止钮', () => {
       toolCallId: 'tc-1',
       toolName: 'shell',
       command: 'npm test',
-      intent: '跑一下单测'
+      label: '跑一下单测'
     })
 
     // 命令没起跑，但停止位必须已经在表里（否则路由停不到）

@@ -37,6 +37,14 @@ export const HOOKS = {
   toolCall: 'tool:call',
   /** 工具返回后：参数 `(toolName, output)`，可改写成新的 output */
   toolResult: 'tool:result',
+  /**
+   * 工具**展示标注**：参数 `ToolAnnotationInput`，返回 `ToolAnnotation`（`{}` = 不表态）。
+   *
+   * 入参还在流式生成时就会被调用（`inputText` 是累积的半截 JSON），所以要保持**同步、便宜**。
+   * 今天只有 `label`（步骤标题）会被引擎消费；以后加字段要同时落地契约与 UI —— 钩子是通用的，
+   * 能显示什么由事件 / part / 界面决定。
+   */
+  toolAnnotate: 'tool:annotate',
   /** 系统提示词渲染完成后：参数 `(text)`，可改写成新的正文 */
   promptRender: 'prompt:render',
   /** 一轮开始（emit，参数 `TurnStartPayload`） */
@@ -72,6 +80,41 @@ export function hookValue(...args: unknown[]): unknown {
 export type ToolCallListener = (toolName: string, input: unknown, next: () => unknown) => unknown
 /** `tool:result` 监听器：`next()` 拿到下游决定的返回 */
 export type ToolResultListener = (toolName: string, output: unknown, next: () => unknown) => unknown
+/**
+ * `tool:annotate` 的入参：一次工具调用的「展示期上下文」。
+ *
+ * 刻意只给**轻量**字段（每帧都会调）：不给消息历史、不给解析后的对象 —— 需要业务参数就
+ * 自己从 `inputText` 里读。
+ */
+export interface ToolAnnotationInput {
+  toolCallId: string
+  toolName: string
+  /** 累积的入参文本：流式期是半截 JSON，收口（`settled`）时是完整 JSON */
+  inputText: string
+  /** `streaming` = 每个入参增量帧；`settled` = 完整 `tool-call` 已到达 */
+  phase: 'streaming' | 'settled'
+}
+
+/**
+ * 展示标注的**当前字段集**。
+ *
+ * ⚠️ 加字段必须同时改：`AgentStreamEvent` / `AgentMessagePart` 的对应字段、落盘折叠、
+ * 界面消费点。钩子本身是通用的，但「能显示什么」不能靠插件自己发明。
+ */
+export interface ToolAnnotation {
+  /** 工具卡的步骤标题（工具名退到明细） */
+  label?: string
+}
+
+/**
+ * `tool:annotate` 监听器：around 范式，把下游结果合进来
+ * （`return { ...next(), label: mine }`；不表态就 `return next()`）。
+ * **必须同步**：它在每个入参增量帧上都会被调一次。
+ */
+export type ToolAnnotateListener = (
+  info: ToolAnnotationInput,
+  next: () => ToolAnnotation
+) => ToolAnnotation
 /** `prompt:render` 监听器：`next()` 拿到下游决定的正文 */
 export type PromptRenderListener = (text: string, next: () => unknown) => unknown
 
@@ -125,7 +168,8 @@ export interface ConversationConfirmPayload extends ConversationHookTarget {
     toolCallId: string
     toolName: string
     command: string
-    intent?: string
+    /** 这一步的步骤标题（插件 `tool:annotate` 给的） */
+    label?: string
     options?: Array<{ optionId: string; name: string; kind: string }>
   }
 }

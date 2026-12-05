@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   filterToolSet: vi.fn(),
   rawToolsPlugin: vi.fn(),
   conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() },
-  todowritePlugin: { name: 'todowrite', apply: vi.fn() }
+  todowritePlugin: { name: 'todowrite', apply: vi.fn() },
+  toolIntentPlugin: { name: 'tool-intent', apply: vi.fn() }
 }))
 
 vi.mock('node:http', () => ({
@@ -59,7 +60,7 @@ async function post(url: string, body: object, res = response()): Promise<Respon
 }
 
 const body = {
-  protocolVersion: 2,
+  protocolVersion: 3,
   runId: 'run-1',
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
@@ -109,9 +110,11 @@ describe('容器 Agent 装配', () => {
     expect(assembly.instructions).toBe(body.systemPrompt)
     expect(assembly.plugins).toEqual([
       { plugin: mocks.rawToolsPlugin.mock.results[0]!.value },
-      // 容器没有插件加载器：这两个内置插件必须显式挂进来
+      // 容器没有插件加载器：这些内置插件必须显式挂进来
       { plugin: mocks.conversationHistoryPlugin },
-      { plugin: mocks.todowritePlugin }
+      { plugin: mocks.todowritePlugin },
+      // 请求里没带 toolIntent = 缺省开（与旧宿主行为一致）
+      { plugin: mocks.toolIntentPlugin }
     ])
     const [name, tools, registration] = mocks.rawToolsPlugin.mock.calls[0]!
     expect(name).toBe('container:tools')

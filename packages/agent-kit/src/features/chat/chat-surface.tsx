@@ -1287,7 +1287,7 @@ function findDelegation(
  * ⚠️ 这里是 `MessageParts` 引用自己：子 agent 没有派活工具（只读白名单），`parts` 里不会
  * 再有 `delegation`，所以不会无限套娃。
  *
- * ⚠️ 标题**不用**派活卡的 `label`：那个会随工具意图开关变成「侦察代码库」之类，
+ * ⚠️ 标题**不用**派活卡的工具卡标题（`part.label`，会变成「侦察代码库」之类），
  * 这里要的是稳定的「子智能体 · 侦察」。
  */
 function SubagentTranscript({

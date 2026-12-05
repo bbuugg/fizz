@@ -51,11 +51,24 @@ export interface ResolvedTool {
   registration: ToolRegistration
 }
 
+/**
+ * 工具集变换器：整表进、整表出。
+ *
+ * 用途是**装修饰**（改 schema / 包 execute），比如内置插件 `plugins/tool-intent` 给每个
+ * 工具补一个 `intent` 字段。允许异步 —— schema 的 JSON 化（AI SDK 的 `asSchema`）本来就是
+ * 异步的；装配期会 `await` 完再交给审批 / 钩子壳。
+ */
+export type ToolDecorator = (
+  tools: Record<string, unknown>
+) => Record<string, unknown> | Promise<Record<string, unknown>>
+
 export class ToolsService extends Service {
   /** 名字 → 该名字的所有注册（含被盖掉的，便于 UI 展示冲突） */
   private readonly _byName = new Map<string, ToolRegistration[]>()
   /** 首次出现的名字顺序，`build()` 按它输出，保证工具集键序稳定 */
   private readonly _order: string[] = []
+  /** 装配期要跑的整表变换器（按注册顺序） */
+  private readonly _decorators: ToolDecorator[] = []
 
   constructor(ctx: Context) {
     super(ctx)
@@ -111,6 +124,34 @@ export class ToolsService extends Service {
     return () => {
       for (const d of disposers) d()
     }
+  }
+
+  /**
+   * 注册一个**整表变换器**（见 `ToolDecorator`）。
+   *
+   * 与 `register` 的区别：那个是「加一个工具」，这个是「改所有工具」。装配期在
+   * `entries()` 收口之后、套审批 / 钩子壳之前按注册顺序 `await` 跑完，所以变换后的
+   * schema 既会进模型请求，也会进上下文估算。
+   *
+   * 返回 disposer（随插件 fiber 回收）：插件卸载后不再参与后续轮次的装配。
+   */
+  decorate(fn: ToolDecorator): Dispose {
+    this._decorators.push(fn)
+    return this.bind(() => {
+      const i = this._decorators.indexOf(fn)
+      if (i >= 0) this._decorators.splice(i, 1)
+    })
+  }
+
+  /**
+   * 把已注册的变换器依次套到工具集上（装配期调用，**必须 await**）。
+   *
+   * 复制一份列表再跑：变换器里若注册 / 卸载插件，不该影响本轮正在跑的序列。
+   */
+  async applyDecorators(tools: Record<string, unknown>): Promise<Record<string, unknown>> {
+    let out = tools
+    for (const fn of [...this._decorators]) out = await fn(out)
+    return out
   }
 
   /** 按名字取「胜出者」（不抛错：无冲突时的高者；有冲突时取最高，不在这里报错） */

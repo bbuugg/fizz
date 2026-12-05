@@ -1838,15 +1838,6 @@ export interface ChatRequest {
    */
   maxSteps?: number;
   /**
-   * 是否让模型为每次工具调用写一句「意图」（一句话说明这一步要干什么），
-   * 渲染层拿它当工具卡标题。缺省 `true`；每一轮请求都带上（这个偏好存在客户端）。
-   *
-   * 关掉 = **不再往工具 schema 注入 `intent` 字段**（每个工具省一个字段的 tokens，
-   * 提示词里那条约定也一起撤掉），工具卡标题退回工具名。
-   * 只影响内置 Agent —— ACP 后端的工具卡标题由外部 agent 自己给。
-   */
-  toolIntent?: boolean;
-  /**
    * 这一轮 user 消息的落盘 id（缺省 `u-<ts>` 自生成）。
    *
    * 两种用法：

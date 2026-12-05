@@ -48,6 +48,7 @@ import { containerSkillList, type ContainerSkill } from './skills'
 import { resolveContainerSubagents, type ContainerSubagentOptions } from './subagents'
 import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
+import { discoverServerPlugins } from '../plugin-roots'
 
 /** 工作区在容器里的挂载点（`docker run -v <项目目录>:/workspace`，不作环境变量传递） */
 const CONTAINER_WORKSPACE_PATH = '/workspace'
@@ -69,6 +70,11 @@ interface ContainerRunBody {
   skills: ContainerSkill[]
   /** 已启用子智能体及其解析后的模型配置（仅经宿主回环请求送入容器） */
   subagents?: ContainerSubagentOptions
+  /**
+   * 工具意图插件（内置）是否启用：容器里没有插件加载器，宿主把设置 →「插件」的结论带过去。
+   * 缺省（老请求）= 开，与拆分前「引擎恒注入」的行为一致。
+   */
+  toolIntent?: boolean
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -609,6 +615,15 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       // 容器确定在跑：从现在起「停止」要主动打容器的 abort 端点
       abortContainer = () => void abortContainerRun(ready.port, requestId)
 
+      /**
+       * 工具意图插件是否启用（设置 →「插件」）。容器里没有插件加载器，所以由宿主把结论
+       * 带过去（`/runs` 的 `toolIntent`），内联的那份插件据此决定挂不挂。
+       */
+      const toolIntentEnabled = (await discoverServerPlugins({
+        workspaceId: workspace.id,
+        workspacePath: workspace.path
+      })).some((plugin) => plugin.id === 'tool-intent' && plugin.enabled)
+
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))
       const result = await pumpContainerRun({
@@ -623,6 +638,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           evidenceHistory: conversation.messages,
           systemPrompt,
           skills,
+          // 工具意图插件（内置）：容器没有插件加载器，按宿主设置传结论
+          toolIntent: toolIntentEnabled,
           ...(subagents ? { subagents } : {})
         },
         onEvent,

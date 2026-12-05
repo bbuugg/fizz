@@ -116,14 +116,14 @@ describe('formatFinished', () => {
 })
 
 describe('formatConfirm / formatFollowup', () => {
-  it('待确认：正文里有操作与意图', () => {
+  it('待确认：正文里有操作与步骤标题', () => {
     const message = formatConfirm({
       ...base,
-      confirm: { id: 'c1', toolName: 'shell', command: 'rm -rf build', intent: '清理构建产物' }
+      confirm: { id: 'c1', toolName: 'shell', command: 'rm -rf build', label: '清理构建产物' }
     })
     expect(message.title).toBe('待确认')
     expect(message.content).toContain('操作：rm -rf build')
-    expect(message.content).toContain('意图：清理构建产物')
+    expect(message.content).toContain('步骤：清理构建产物')
   })
 
   it('待回答：列出第一题，多题时提示回 Fizz 作答', () => {

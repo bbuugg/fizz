@@ -75,7 +75,7 @@ export default function myPlugin(ctx) {
 
 | 服务 | 干什么 | 关键方法 |
 | --- | --- | --- |
-| `ctx.tools` | 加 / 覆盖 Agent 工具 | `register(name, tool, opts)`、`registerAll(tools, opts)`、`conflicts()` |
+| `ctx.tools` | 加 / 覆盖 Agent 工具 | `register(name, tool, opts)`、`registerAll(tools, opts)`、`decorate(fn)`、`conflicts()` |
 | `ctx.prompt` | 往系统提示词插段 | `section(id, text, { priority, source })`、`remove(id)` |
 | `ctx.hooks` | 拦截 / 通知 Agent 行为 | `on(hookName, listener)` |
 | `ctx.ui` | 声明设置项 / 面板（面板目前只读展示） | `setting(item)`、`panel(item)` |
@@ -116,6 +116,8 @@ export default function (ctx) {
 
 工具返回值一般是字符串（模型直接读）；出错就 `throw`，会变成一次 tool error（仓库价值观：不许静默失败）。
 
+**要给所有工具统一加字段 / 改 schema**，用 `ctx.tools.decorate(fn)`（整表进、整表出，允许异步；装配期在套审批 / 钩子壳之前跑完，所以注入的字段会进模型请求与上下文估算）。范例见内置插件 `plugins/tool-intent`。
+
 **工具对象必须是 AI SDK 的形状 —— 少了 `execute` 会被当场拒绝**（真实踩过的坑）：
 
 | 你写的 | 结果 |
@@ -146,6 +148,7 @@ export default function (ctx) {
 | --- | --- | --- |
 | `'tool:call'` | waterfall | `(toolName, input, next) => unknown` |
 | `'tool:result'` | waterfall | `(toolName, output, next) => unknown` |
+| `'tool:annotate'` | waterfall | `(info, next) => ToolAnnotation`（`info = { toolCallId, toolName, inputText, phase }`；**必须同步**，入参流式生成时每帧都调；今天只有 `label` 会显示为工具卡标题） |
 | `'prompt:render'` | waterfall | `(text, next) => unknown` |
 | `'turn:start'` / `'turn:finish'` | emit | `(payload) => void` |
 | `'conversation:started'` / `'conversation:finished'` | emit | `(payload) => void` |

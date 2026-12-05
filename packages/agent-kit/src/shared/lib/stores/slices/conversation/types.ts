@@ -290,13 +290,6 @@ export interface ConversationSlice {
   toolCallConcurrency: number;
   /** 一轮最多跑多少步（工具轮）。随每轮请求带给服务端 */
   maxSteps: number;
-  /**
-   * 工具卡是否显示「意图」：模型每次调工具填一句「这一步要干什么」，卡片拿它当标题。
-   *
-   * 同时管两件事 —— 注入（随每轮请求带给服务端，决定要不要往工具 schema 塞 `intent`）
-   * 与渲染（关掉后历史里的卡片也回到工具名）。随每轮请求带给服务端。
-   */
-  toolIntent: boolean;
   /** 上下文压缩阈值（窗口百分比，50..95）。随每轮请求带给服务端 */
   compactionThreshold: number;
   /** 压缩时保留的最近消息条数（1..100）。随每轮请求带给服务端 */
@@ -397,8 +390,6 @@ export interface ConversationSlice {
   setMaxRetries: (value: number) => void;
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
-  /** 工具卡是否显示「意图」（同时决定要不要让模型填） */
-  setToolIntent: (value: boolean) => void;
   setCompactionThreshold: (value: number) => void;
   setCompactionKeepRecent: (value: number) => void;
   loadMessages: (
