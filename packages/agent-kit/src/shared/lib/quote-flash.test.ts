@@ -1,5 +1,7 @@
 // 防的是「点引用跳过去之后那一下高亮」被改坏：闪几下、亮暗过渡是否还带缓动、
 // 停多久、什么时候收掉。用户明确要求过「两下就够，别太生硬」，这些数都被这条测试钉住。
+// 同时防止闪烁档位与三端的高亮底色漂移，或退回太淡的 22% 主色。
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   QUOTE_FLASH_FADE_OUT_MS,
@@ -17,6 +19,17 @@ import {
 const pulseStart = (index: number): number => index * (QUOTE_FLASH_PULSE_MS + QUOTE_FLASH_GAP_MS)
 /** 脉冲内的峰值时刻（「升」结束那一刻） */
 const pulsePeak = (index: number): number => pulseStart(index) + QUOTE_FLASH_PULSE_MS * 0.4
+
+describe('引用高亮可见度', () => {
+  it('三端底色与闪烁档位同步使用更明显的 40% 主色', () => {
+    const surface = readFileSync(new URL('../../features/chat/chat-surface.tsx', import.meta.url), 'utf8')
+    expect(surface.match(/const QUOTE_FLASH_STRENGTH_PERCENT = (\d+)/)?.[1]).toBe('40')
+    for (const path of ['apps/web/src/styles.css', 'apps/mobile/src/styles.css', 'apps/desktop/src/renderer/styles.css']) {
+      const css = readFileSync(new URL(`../../../../../${path}`, import.meta.url), 'utf8')
+      expect(css.match(/::highlight\(fizz-quote\)\s*\{([^}]+)\}/)?.[1]).toContain('var(--primary) 40%, transparent')
+    }
+  })
+})
 
 describe('quoteFlashAlphaAt', () => {
   it('从全暗起手、不是一上来就满亮', () => {

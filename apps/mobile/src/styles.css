@@ -324,7 +324,7 @@
 
 /* 引用跳转的高亮（CSS Highlight API，名字与 `chat-surface.tsx` 的常量同源） */
 ::highlight(fizz-quote) {
-  background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+  background-color: color-mix(in oklab, var(--primary) 40%, transparent);
 }
 
 /*

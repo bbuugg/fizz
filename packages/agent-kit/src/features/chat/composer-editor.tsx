@@ -47,6 +47,7 @@ import {
   type ComposerQuoteAttrs
 } from '@fizz/agent-kit/shared/lib/composer-doc'
 import type { QuoteDraft, QuoteMark } from '@fizz/contracts/quote-pointer'
+import { useQuotePreview } from './quote-preview'
 
 /**
  * 输入框对外的手柄。
@@ -99,6 +100,7 @@ export function ComposerEditorProvider({
  * ⚠️ 外壳必须是**纯文字 span**：`inline-flex` 或里面垫图标会让这枚内联盒子的基线落到
  * 图标底边，整块在行里偏高（用户报过）。这里连内边距都不给，观感与正文完全一致，
  * 只靠主色 + hover 下划线标识。
+ * 长文件名用 break-all：先接着当前行排，再按字符拆行，不整枚跳到下一行或横向溢出。
  *
  * `cursor-pointer` **只在真的能点开文件时**加：没有打开通道（片段渲染 / 项目管理助手）
  * 时它只是一段文字，给个手型光标等于骗人。
@@ -113,8 +115,8 @@ function MentionView({ node }: NodeViewProps) {
       as="span"
       className={
         onOpenMention
-          ? 'cursor-pointer text-primary underline-offset-2 hover:underline'
-          : 'text-primary underline-offset-2 hover:underline'
+          ? 'inline cursor-pointer whitespace-normal break-all text-primary underline-offset-2 hover:underline'
+          : 'inline whitespace-normal break-all text-primary underline-offset-2 hover:underline'
       }
       // 点一下打开文件；不 preventDefault 的话点下去光标会先落进节点旁边，看起来像「点错了」。
       // 没有打开通道（片段渲染 / 项目管理助手）时就不拦，让光标能落在它旁边。
@@ -200,14 +202,16 @@ const MentionNode = Node.create({
  *
  * ## 外观
  *
- * 前面一枚引号图标（一眼看出这是引用），后面是显示用的文字：**有批注就显示批注**（用户
- * 加批注就是为了说明「为什么引用它」），没有才显示原文。原文始终留在 attrs 与 tooltip 里。
+ * 前面一枚引号图标（一眼看出这是引用），后面显示原文预览，批注文字跟在原文后，不替换原文。
+ * 完整原文保留在 attrs、DOM 与 tooltip 里，也能点铅笔在弹层中查看。
  * 铅笔**常驻**：批注是这个 chip 的半个功能，藏进 hover 等于让只有触屏的设备根本点不到
  * （手机上永远没有 hover）。它做成淡灰小图标，不抢文字的分量。
  *
  * **不加底色、不加内边距**，与 `@文件` 点名同一档：主色文字 + hover 下划线就是它的全部
  * 标识（曾经铺一层 `bg-foreground/5`，输入框里像塞了一排按钮，与正文脱节）。
- * 唯一保留的是 `max-w` + 截断 —— 引用可能很长，不能把输入框撑成一大段。
+ * 展示版本按 20rem / 输入框宽度限长，超出省略；完整原文另留在 sr-only 中。
+ * 外壳与文字都必须是真正的 inline：inline-flex / inline-block / 原生 button 都是原子盒子，
+ * 会在当前行放不下时整枚换行。inline 则先用当前行余量，长英文也可拆行，批注与铅笔接在末尾。
  *
  * ## 批注存在哪
  *
@@ -221,11 +225,10 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
   const attrs = node.attrs as ComposerQuoteAttrs
   const [commentOpen, setCommentOpen] = useState(false)
   const [draft, setDraft] = useState('')
-  /** chip 只有一行：原文与批注都压平（完整原文看 tooltip） */
+  /** 压平硬换行；软换行交给浏览器，完整原文仍保留在节点与弹层。 */
   const text = attrs.text.replace(/\s+/g, ' ').trim()
   const comment = (attrs.comment ?? '').replace(/\s+/g, ' ').trim()
-  /** chip 上显示的文字：有批注就显示批注，原文仍在 attrs / tooltip 里 */
-  const label = comment || text
+  const preview = useQuotePreview(text || t('（空引用）'))
   const mark: QuoteMark | null = attrs.messageId
     ? {
         messageId: attrs.messageId,
@@ -238,6 +241,7 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
         comment: attrs.comment ?? ''
       }
     : null
+  const canJump = Boolean(mark && onOpenQuote)
 
   const saveComment = (value: string): void => {
     updateAttributes({ comment: value.trim() })
@@ -245,25 +249,42 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
   }
 
   return (
-    <NodeViewWrapper as="span" className="inline max-w-full" data-quote-chip="">
-      <button
-        type="button"
+    <NodeViewWrapper
+      as="span"
+      className="inline"
+      data-quote-chip=""
+    >
+      <span
+        ref={preview.ref}
+        role={canJump ? 'button' : undefined}
+        tabIndex={canJump ? 0 : undefined}
         // 不拦 mousedown：点下去光标会先落进引用旁边，看起来像点错了
         onMouseDown={(event: ReactMouseEvent) => event.preventDefault()}
         onClick={() => {
           if (mark) onOpenQuote?.(mark)
         }}
-        disabled={!mark}
+        onKeyDown={(event) => {
+          if (canJump && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            if (mark) onOpenQuote?.(mark)
+          }
+        }}
         title={comment ? `${text}\n\n${comment}` : text}
         className={
-          mark
-            ? 'mx-0.5 inline-block max-w-[20rem] cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap align-baseline text-left text-primary underline-offset-2 hover:underline'
-            : 'mx-0.5 inline-block max-w-[20rem] overflow-hidden text-ellipsis whitespace-nowrap align-baseline text-left text-primary'
+          canJump
+            ? 'mx-0.5 inline cursor-pointer whitespace-normal break-all rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring'
+            : 'mx-0.5 inline whitespace-normal break-all text-primary'
         }
       >
         <Quote aria-hidden="true" className="mr-0.5 inline size-3 align-[-0.15em]" />
-        {label || t('（空引用）')}
-      </button>
+        <span className="sr-only">{text || t('（空引用）')}</span>
+        <span aria-hidden="true" className="select-none">{preview.text}</span>
+      </span>
+      {comment && (
+        <span className="ml-1 inline whitespace-normal break-all text-foreground" title={attrs.comment ?? ''}>
+          {comment}
+        </span>
+      )}
       <Popover
         open={commentOpen}
         onOpenChange={(open) => {
@@ -284,6 +305,9 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
           </button>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-80 gap-2">
+          <div className="max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {attrs.text}
+          </div>
           <Textarea
             variant="muted"
             autoFocus
