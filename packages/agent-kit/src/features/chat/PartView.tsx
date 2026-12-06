@@ -193,6 +193,7 @@ function ToolCallCard({
   detail,
   detailAction,
   detailExtra,
+  quoteSource,
   status,
   onStop,
   live = true,
@@ -212,6 +213,11 @@ function ToolCallCard({
   detailAction?: { label: string; run: () => void }
   /** 明细后面的附加节点（`edit` / `write` 的 +N −M）；透传给头部，见 `ToolHeaderProps.detailExtra` */
   detailExtra?: ReactNode
+  /**
+   * 这张卡读写的文件（文件名）：划选卡里的内容去引用时，它会成为引用卡片的**来源标签**
+   * （见 `features/chat/quotes.tsx` 的 `data-quote-source`）。
+   */
+  quoteSource?: string
   /** 工具名右侧的运行态（子智能体「运行中 · 正在读文件 · 已调用 N 个工具」） */
   status?: ReactNode
   /** 工具在飞（pending / 执行中）时给的停止回调，透传给头部那颗停止钮 */
@@ -272,6 +278,8 @@ function ToolCallCard({
   return (
     <Tool
       open={open}
+      // 划选卡里的内容引用时，读它作为引用卡片的来源标签（纯显示，不进正文）
+      data-quote-source={quoteSource}
       // 用户手动展开 / 收起：暂停自动贴底。展开时内容会长高（ToolContent 带 animate-in），
       // 不暂停的话贴底逻辑会把视图拽到底部、用户点的那张卡被顶上去（看起来像「点展开、
       // 页面往上滚」）。暂停后视口纹丝不动，内容在原地下方长出来。
@@ -316,6 +324,17 @@ function fileTargetOf(part: AgentMessagePart): string | undefined {
   if (part.toolName !== 'read' && part.toolName !== 'write' && part.toolName !== 'edit') return undefined
   const input = part.input as { file_path?: unknown } | undefined
   return typeof input?.file_path === 'string' && input.file_path.trim() ? input.file_path : undefined
+}
+
+/**
+ * 文件路径 → 引用卡片头部那截来源标签。
+ *
+ * 只留文件名：引用卡片是一枚小卡片（图3），整条路径会把头部挤成一行省略号；
+ * 文件名的信息量已经够认出「引用的是哪个文件」。
+ */
+function quoteSourceOf(target: string | undefined): string | undefined {
+  if (!target) return undefined
+  return target.split(/[\\/]/).pop() || target
 }
 
 function DelegationRunning({ toolName, toolCount }: { toolName?: string; toolCount?: number }) {
@@ -1260,6 +1279,8 @@ function PartViewInner({
         {...head}
         // 文件类工具（read / write / edit）：头部那截路径点一下就在右侧文件面板里打开它
         detailAction={detailActionFor(fileTargetOf(part), head.detail)}
+        // 划选这张卡里的内容去引用时，文件名会显示在引用卡片头部（见 quotes.tsx）
+        quoteSource={quoteSourceOf(fileTargetOf(part))}
         /*
          * 改动量紧跟路径：「这一步改了多少」和「改的是哪个文件」是同一行的两个问题，
          * 而数字要带颜色（绿加红减），所以不能拼进 `detail` 那串纯文本里。

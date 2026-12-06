@@ -101,6 +101,16 @@
 }
 
 /*
+ * 引用跳转的高亮（`chat-surface.tsx` 用 CSS Highlight API 登记一段 Range）。
+ *
+ * 只铺一层淡主色底、不改文字颜色：它要能压在正文 / 代码 / 行内代码上而不改变可读性。
+ * 名字 `fizz-quote` 是代码里的常量，改一处必须两边一起改。
+ */
+::highlight(fizz-quote) {
+  background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+}
+
+/*
  * ════ 文本选中：应用默认「不可选」，内容区显式放开 ════
  *
  * 这是个**桌面软件**（web / desktop / mobile 三端共用这一份样式），不是文档页面：

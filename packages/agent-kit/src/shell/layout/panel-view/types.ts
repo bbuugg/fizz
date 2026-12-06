@@ -11,6 +11,8 @@ export interface TabMeta {
   title: string
   /** 类型图标：一列标签里混着「对话 / 主机 / 终端」三种东西，光看名字分不出来 */
   icon: ReactNode
+  /** 该功能是否提供标签重命名；是否为新对话由会话功能自己决定。 */
+  canRename?: boolean
   /**
    * 图标右上角的状态点（绿 = 活着 / 红 = 已退出 / 琥珀 = 等人 / 主色 = 在跑）。
    *

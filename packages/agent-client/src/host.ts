@@ -403,13 +403,6 @@ export interface AgentHost {
     opts?: { autostart?: boolean }
   ): WorkbenchSocket
   /**
-   * 打开一条**接口调试中继** WS（WebSocket 调试页用）：双方用 JSON 帧通信
-   * （见 `@fizz/contracts/types` 的 `WsRelayClientMessage` / `WsEvent`）。
-   * 不实现（web）= 浏览器实现打 `/api/api-client/ws/:connId`；
-   * desktop 走 IPC 桥打服务端的同一条路径。
-   */
-  openApiClientSocket?(connId: string): WorkbenchSocket
-  /**
    * 打开一条**语音转写** WS（`/api/speech/stream`，协议见 `@fizz/contracts` 的 speech.ts）。
    *
    * 上行有两个方向：文本帧（`start` / `stop` / `ping`）与**二进制 PCM 帧**；

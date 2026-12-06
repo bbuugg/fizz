@@ -24,7 +24,15 @@
  *
  * 它们通过 `leading` / `trailing` / `header` / `above` / `renderActions` 这几个槽位进来。
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject
+} from 'react'
 import { toast } from 'sonner'
 import {
   ChevronLeft,
@@ -59,6 +67,15 @@ import { ChatFind } from '@fizz/agent-kit/features/chat/chat-find'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useConversationActivity } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { Composer } from '@fizz/agent-kit/features/chat/composer'
+import { QuoteJumpProvider } from '@fizz/agent-kit/features/chat/quote-cards'
+import { resolveQuoteRange } from '@fizz/agent-kit/shared/lib/quote-text'
+import {
+  QUOTE_FLASH_STEPS,
+  QUOTE_FLASH_TOTAL_MS,
+  quoteFlashAlphaAt,
+  quoteFlashLevelOf
+} from '@fizz/agent-kit/shared/lib/quote-flash'
+import type { QuoteMark } from '@fizz/contracts/quote-pointer'
 import { MessageFoldStateProvider } from '@fizz/agent-kit/features/chat/message-fold-state'
 import {
   MessageActionRow,
@@ -73,6 +90,7 @@ import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { recoveryStatusText } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { shouldAutoReloadEmptyConversation } from './chat-surface-state'
 
 // ---------------------------------------------------------------------------
 // 消息列表
@@ -82,6 +100,125 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 const INITIAL_VISIBLE_MESSAGES = 40
 /** 每次「加载更早」追加的条数 */
 const LOAD_OLDER_STEP = 40
+/**
+ * 引用高亮**闪两下**（包络见 `shared/lib/quote-flash.ts`）：点引用跳过去之后，不闪的话
+ * 用户很容易看漏那一段（它可能就夹在两段长代码中间）。
+ *
+ * ⚠️ `::highlight()` 只认 `color` / `background-color` / `text-decoration` / `text-shadow`，
+ * 而且**不吃 `transition` / `animation`**（Chromium 的动画支持还停在原型阶段）。所以
+ * 「亮暗过渡别太生硬」写不进 CSS，只能逐帧改**颜色档位**去逼近一条缓动曲线 —— 档位
+ * 样式由 `ensureQuoteFlashLadder` 现生成。
+ *
+ * 满档 = 稳态底色 = 各端 `styles.css` 里 `::highlight(fizz-quote)` 的 22% 主色。这条百分比
+ * 与那三份样式文件同值：改一处就得四边一起改（档位表里差一档，停在亮态那一下会跳色）。
+ */
+const QUOTE_FLASH_STRENGTH_PERCENT = 22
+/** 引用高亮在 CSS Highlight API 里的名字（样式见各端 styles.css 的 `::highlight(fizz-quote)`） */
+const QUOTE_HIGHLIGHT_NAME = 'fizz-quote'
+/** 渐变档位的高亮名前缀（`fizz-quote-1` … `fizz-quote-12`，由下面现生成的样式表定义） */
+const QUOTE_FLASH_STEP_PREFIX = 'fizz-quote-'
+
+/** `CSS.highlights` 的最小形状（类型库里不一定有 Highlight API 的声明） */
+type HighlightRegistryLike = {
+  set(name: string, highlight: Highlight): void
+  delete(name: string): boolean
+}
+
+/** 正在跑的动画帧、它的代号，以及当前挂在 registry 上的档位名 */
+let flashFrame = 0
+let flashToken = 0
+let flashName: string | null = null
+
+function quoteHighlightRegistry(): HighlightRegistryLike | null {
+  if (typeof CSS === 'undefined' || typeof Highlight === 'undefined') return null
+  return (CSS as unknown as { highlights?: HighlightRegistryLike }).highlights ?? null
+}
+
+/**
+ * 档位样式表：`::highlight(fizz-quote-1…12)`，从 1/12 到满档。
+ *
+ * 动态生成而不是写进各端 `styles.css`：档数属于动画实现（改档数就得改样式），抄到三份
+ * 样式文件里必然漂移。颜色仍然取 `var(--primary)`，所以主题切换自动跟随，与稳态那条
+ * `::highlight(fizz-quote)` 同源。
+ */
+let flashLadderReady = false
+function ensureQuoteFlashLadder(): void {
+  if (flashLadderReady || typeof document === 'undefined') return
+  flashLadderReady = true
+  const rules = Array.from({ length: QUOTE_FLASH_STEPS }, (_, index) => {
+    const percent = Math.round(((index + 1) / QUOTE_FLASH_STEPS) * QUOTE_FLASH_STRENGTH_PERCENT)
+    return `::highlight(${QUOTE_FLASH_STEP_PREFIX}${index + 1}){background-color:color-mix(in oklab, var(--primary) ${percent}%, transparent)}`
+  }).join('')
+  const style = document.createElement('style')
+  style.dataset.fizzQuoteFlash = ''
+  style.textContent = rules
+  document.head.append(style)
+}
+
+/** 停掉上一次闪烁并把高亮摘掉 */
+function stopQuoteFlash(registry: HighlightRegistryLike): void {
+  flashToken += 1
+  if (flashFrame) window.cancelAnimationFrame(flashFrame)
+  flashFrame = 0
+  showQuoteFlashLevel(registry, null, null)
+}
+
+/**
+ * 把 registry 切到某个档位（`null` = 摘掉高亮）。
+ *
+ * 切档前必须摘掉上一档：两个档位同时登记同一段 Range 会**叠加**，越闪越深。
+ */
+function showQuoteFlashLevel(
+  registry: HighlightRegistryLike,
+  highlight: Highlight | null,
+  name: string | null
+): void {
+  const next = highlight ? name : null
+  if (next === flashName) return
+  if (flashName) registry.delete(flashName)
+  if (next && highlight) registry.set(next, highlight)
+  flashName = next
+}
+
+/** 强度 → 档位名：满档用稳态那条规则，0 档直接摘掉高亮 */
+function quoteFlashNameFor(alpha: number): string | null {
+  if (alpha >= 0.995) return QUOTE_HIGHLIGHT_NAME
+  const level = quoteFlashLevelOf(alpha)
+  return level > 0 ? `${QUOTE_FLASH_STEP_PREFIX}${level}` : null
+}
+
+/**
+ * 把一段范围**闪烁高亮**一小会儿。
+ *
+ * 用 **CSS Highlight API**（`CSS.highlights`）而不是往正文里插 `<mark>`：消息正文是
+ * Streamdown 渲染的，插节点会跟 React 的 diff 打架（下一帧就被抹掉，还可能把选区搞乱）。
+ * 这套 API 只登记一段 Range，DOM 一个字节都不动。不支持时静默跳过（只滚动）。
+ *
+ * 动画靠 `requestAnimationFrame` 逐帧改档位（原因见上面 `QUOTE_FLASH_STRENGTH_PERCENT`
+ * 那段注释）：两下「亮起 → 暗下去」，停在亮态一会儿，最后淡出收掉。
+ */
+function highlightQuote(range: Range | null): void {
+  if (!range) return
+  const registry = quoteHighlightRegistry()
+  if (!registry) return
+  ensureQuoteFlashLadder()
+  stopQuoteFlash(registry)
+  const token = flashToken
+  const highlight = new Highlight(range)
+  const started = performance.now()
+  const tick = (): void => {
+    if (token !== flashToken) return
+    const elapsed = performance.now() - started
+    if (elapsed >= QUOTE_FLASH_TOTAL_MS) {
+      showQuoteFlashLevel(registry, null, null)
+      flashFrame = 0
+      return
+    }
+    showQuoteFlashLevel(registry, highlight, quoteFlashNameFor(quoteFlashAlphaAt(elapsed)))
+    flashFrame = window.requestAnimationFrame(tick)
+  }
+  tick()
+}
 
 export interface MessageListProps {
   /** 助手等独立会话宿主提供自己的取消通道。 */
@@ -137,6 +274,8 @@ export interface MessageListProps {
   error?: ReactNode
   /** 历史装载中：还没有任何消息时上骨架屏（形状对齐真实消息流） */
   loading?: boolean
+  /** ACP 新会话首条消息的检查 / 恢复窗口：这时不能启动空历史自动补拉。 */
+  preparingSend?: boolean
   /**
    * 正在删消息（「仅本条」/「本条及其后」/ 编辑重发里的那一步）。
    *
@@ -201,6 +340,14 @@ export interface MessageListProps {
    * 不传 = 只显示提示、不给按钮（容器工作台没有「发消息」的语义）。
    */
   onContinueMessage?: (message: AgentChatMessage) => void
+  /**
+   * 把「跳到引用并高亮」这个动作交给外层。
+   *
+   * 输入框是 `ChatSurface` 渲染的（不在本组件里），而跳转要用本组件的 `panelRef` /
+   * 窗口化的 `visibleCount`，所以由这里登记、外层转交（见 `ChatSurface` 的
+   * `quoteJumpRef`）。
+   */
+  quoteJumpRef?: RefObject<((mark: QuoteMark) => void) | null>
 }
 
 /** `MessageList` 里 `renderActions` 的参数 */
@@ -231,6 +378,7 @@ export function MessageList({
   overlay,
   error,
   loading = false,
+  preparingSend = false,
   deleting = false,
   emptyState,
   followup,
@@ -241,7 +389,8 @@ export function MessageList({
   editingMessageId = null,
   retryNotice = null,
   reconnectNotice = null,
-  onContinueMessage
+  onContinueMessage,
+  quoteJumpRef
 }: MessageListProps) {
   const tr = useT()
   /**
@@ -337,19 +486,20 @@ export function MessageList({
     setAutoReloadedFor(null)
   }, [conversationId])
   useEffect(() => {
-    if (
-      !conversationId ||
-      activity.running ||
-      total > 0 ||
-      loading ||
-      reloading ||
-      streaming ||
-      replaying ||
-      deleting ||
-      error
-    )
-      return
-    if (autoReloadedFor === conversationId) return
+    if (!shouldAutoReloadEmptyConversation({
+      conversationId,
+      activityRunning: activity.running,
+      total,
+      loading,
+      reloading,
+      streaming,
+      replaying,
+      deleting,
+      hasError: !!error,
+      preparingSend,
+      autoReloadedFor,
+    })) return
+    if (!conversationId) return
     setAutoReloadedFor(conversationId)
     void refreshConversation(true)
   }, [
@@ -362,6 +512,7 @@ export function MessageList({
     replaying,
     deleting,
     error,
+    preparingSend,
     autoReloadedFor,
     refreshConversation
   ])
@@ -421,10 +572,55 @@ export function MessageList({
     [messages, visibleCount, baseMessages.length]
   )
 
+  /**
+   * 跳到一条**引用**：展开被裁掉的历史 → 滚到源消息 → 把被引用的那段高亮一小会儿。
+   *
+   * 和「消息目录」同一个套路（`visibleCount` 先放开一帧再找 DOM），区别只在落点是一个
+   * 文本范围而不是消息顶部：`resolveQuoteRange` 按引用里记的偏移 / 上下文在**渲染后正文**
+   * 里还原（见 `shared/lib/quote-text.ts`）。
+   *
+   * 范围找不回来（消息被编辑过 / 那段在收起的工具卡里）时只滚到消息 —— 用户至少知道
+   * 「引用的是哪一条」，不至于点了没反应。
+   */
+  const revealQuote = useCallback(
+    (mark: QuoteMark): void => {
+      const index = messages.findIndex((message) => message.id === mark.messageId)
+      if (index >= 0 && index < baseMessages.length - visibleCount) {
+        setVisibleCount(baseMessages.length)
+      }
+      requestAnimationFrame(() => {
+        const root = panelRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(mark.messageId)}"] [data-quote-root]`
+        )
+        if (!root) return
+        const range = resolveQuoteRange(root, mark)
+        highlightQuote(range)
+        const target = range?.startContainer.parentElement ?? root
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    },
+    [messages, visibleCount, baseMessages.length]
+  )
+
+  /** 输入框里的引用 chip 要跳转：把本栏的 `revealQuote` 交给 `ChatSurface`（它渲染输入框） */
+  useEffect(() => {
+    const ref = quoteJumpRef
+    if (!ref) return
+    ref.current = revealQuote
+    return () => {
+      if (ref.current === revealQuote) ref.current = null
+    }
+  }, [quoteJumpRef, revealQuote])
+
   return (
-    // relative 只包住消息区（不含下方输入框）：「消息目录」的竖条相对它垂直居中。
-    // `@container`：给下面的「窄面板让出竖线通道」用容器查询（判的是**面板**宽度，
-    // 不是视口宽度 —— 侧栏、右侧分栏都会挤面板，而视口可能还很宽）。
+    // `QuoteJumpProvider`：消息里的引用卡片（`quote-card`）要「点一下跳回去」，
+    // 它埋在 Streamdown 渲染的正文里，逐层传回调不现实 —— 走一层 context。
+    <QuoteJumpProvider value={revealQuote}>
+    {/*
+      relative 只包住消息区（不含下方输入框）：「消息目录」的竖条相对它垂直居中。
+      `@container`：给下面的「窄面板让出竖线通道」用容器查询（判的是**面板**宽度，
+      不是视口宽度 —— 侧栏、右侧分栏都会挤面板，而视口可能还很宽）。
+    */}
     <div
       ref={panelRef}
       aria-busy={deleting || reloading || loading || undefined}
@@ -598,6 +794,13 @@ export function MessageList({
                         正在编辑的那条加 `ring` 描边并压暗 —— 圆角沿用用户气泡自身的
                         （`group-[.is-user]:rounded-lg`，改不了 ai-elements 内部，只能靠 ring 描一圈）。 */}
                     <MessageContent
+                      /*
+                       * `data-quote-root`：引用跳转要在这块里量 / 高亮被引用的那段
+                       * （见 `shared/lib/quote-text.ts` 的口径）。只包正文，不含操作行 ——
+                       * 时间戳 / 按钮会被读正文的那套跳过，但同一条消息的不同渲染之间
+                       * 少一块可变内容就少一处偏移漂移。
+                       */
+                      data-quote-root=""
                       className={cn(
                         'text-[0.9375rem]',
                         isEditing && 'opacity-60 ring-2 ring-ring/70 ring-offset-2 ring-offset-background'
@@ -715,6 +918,7 @@ export function MessageList({
         onSearchActive={() => setVisibleCount(baseMessages.length)}
       />
     </div>
+    </QuoteJumpProvider>
   )
 }
 
@@ -974,6 +1178,13 @@ export interface ChatComposerProps {
   onSearchFiles?: (query: string) => Promise<import('@fizz/contracts/agent-api').FsSearchResult>
   /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
   onOpenMention?: (path: string) => void
+  /**
+   * 点输入框里的引用：跳回被引用的那段消息并高亮它（不传 = 引用只是不可点的 chip）。
+   *
+   * 会话里默认由 `ChatSurface` 自己的 `revealQuote` 提供（见那边的 `QuoteJumpContext`），
+   * 这个 prop 只是给不经 `ChatSurface` 的宿主（工作台等）留的口子。
+   */
+  onOpenQuote?: (mark: import('@fizz/contracts/quote-pointer').QuoteMark) => void
   variant?: ChatComposerVariant
   /** 紧凑输入框（初始高度一行）—— 窄面板里的助手用，见 Composer 的 compact */
   compact?: boolean
@@ -1017,6 +1228,7 @@ export function ChatComposer({
   slashContext,
   onSearchFiles,
   onOpenMention,
+  onOpenQuote,
   variant = 'page',
   compact,
   voiceScope
@@ -1078,6 +1290,7 @@ export function ChatComposer({
             slashContext={slashContext}
             onSearchFiles={onSearchFiles}
             onOpenMention={onOpenMention}
+            onOpenQuote={onOpenQuote}
             compact={compact}
             voiceScope={voiceScope}
           />
@@ -1171,6 +1384,16 @@ export function ChatSurface({
   } | null>(null)
   /** 覆盖层：进子智能体时把焦点从输入框抢走，否则按回车会把字发进被盖住的主会话 */
   const overlayRef = useRef<HTMLDivElement | null>(null)
+  /**
+   * 输入框里的引用 chip → 「跳回源消息并高亮」。
+   *
+   * 那个动作只有 `MessageList` 做得了（它拿着 `panelRef` 与窗口化的消息列表），而输入框
+   * 是本组件渲染的 —— 由 `MessageList` 往这个 ref 里登记，输入框那边只负责调。
+   */
+  const quoteJumpRef = useRef<((mark: QuoteMark) => void) | null>(null)
+  const openQuote = useCallback((mark: QuoteMark) => {
+    quoteJumpRef.current?.(mark)
+  }, [])
 
   /** ⚠️ 引用要稳定：它是 context 的值，变了会让整列 `PartView`（都 memo 了）白重渲 */
   const openSubagent = useCallback<OpenSubagent>(
@@ -1220,13 +1443,15 @@ export function ChatSurface({
       <WorkspaceFileOpenerProvider value={fileOpener ?? null}>
         <SubagentViewProvider value={openSubagent}>
           <MessageFoldStateProvider key={conversationId ?? 'no-conversation'}>
-            <MessageList {...list} />
+            <MessageList {...list} quoteJumpRef={quoteJumpRef} />
           </MessageFoldStateProvider>
         </SubagentViewProvider>
       </WorkspaceFileOpenerProvider>
       {between}
       <ChatComposer
         {...composer}
+        // 输入框里的引用 chip 点一下要跳回消息区；调用方自己给了通道就听它的
+        onOpenQuote={composer.onOpenQuote ?? openQuote}
         /*
          * 会话活动入口（子智能体 / 后台任务）与工具栏**同一行、靠右**：两者都是「这个
          * 会话现在还有什么」的常驻状态，各占一行会白吃掉输入框上方 32px。左手是

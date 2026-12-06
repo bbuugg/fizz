@@ -268,7 +268,7 @@ export const COMMON: Record<string, string> = {
   '返回设置': 'Back to settings',
   '关闭设置': 'Close settings',
   '数据': 'Data',
-  '把三类数据（接口请求 / 主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。': 'Package the three kinds of data (API requests / hosts / scripts) into a file to take elsewhere, or import it back on another device. Importing merges items by name and does not clear existing data first.',
+  '把两类数据（主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。': 'Package the two kinds of data (hosts / scripts) into a file to take elsewhere, or import it back on another device. Importing merges items by name and does not clear existing data first.',
   '导出数据': 'Export data',
   '导入数据': 'Import data',
   // ---------- 工具标签（全局单例面板的名字与悬停提示） ----------

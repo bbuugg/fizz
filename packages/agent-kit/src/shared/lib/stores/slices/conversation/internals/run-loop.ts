@@ -25,8 +25,8 @@ import {
   uiActionsFromEvent,
 } from "@fizz/agent-kit/shared/lib/tool-actions";
 import { httpStatusOf } from "@fizz/agent-client/api";
-import { saveLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
-import { markDraftConversation } from "@fizz/agent-kit/shared/lib/draft-tab-handoff";
+import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
+import { markNewConversation } from "@fizz/agent-kit/features/chat/conversation-tab-handoff";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { loadQueue, loadQueuePaused, saveQueue } from "../storage";
 import { subscribing, reconciling, sleep, sleepReconnect } from "../reconnect";
@@ -919,12 +919,12 @@ export function createConversationRunLoop(ctx: ConvCore) {
     onStarted?: () => void,
     /**
      * 发到哪条会话。不传 = 旧行为（活跃会话）；`null` = 明确「新对话页」→ 建新会话
-     * （**不要回落到焦点会话**：分屏时草稿标签旁边可能有另一个会话标签）。
+     * （**不要回落到焦点会话**：分屏时新对话内容旁边可能有另一个会话标签）。
      * 视图层按标签传入（见 `agentAppFrom`），否则非焦点标签发的消息会插到焦点会话里。
      */
     scope?: string | null,
     /** 新对话页发起建会话的标签身份；不得在建会话异步期间重新查询当前草稿。 */
-    draftTabKey?: string,
+    sourceTabKey?: string,
   ): Promise<boolean> => {
     const api = get().getApi();
     if (!api) return false;
@@ -949,7 +949,9 @@ export function createConversationRunLoop(ctx: ConvCore) {
      * 这一轮的现场（模型 / 思考强度）取**本会话**那份：从会话清单项派生。必须在建会话
      * 之前算 —— 草稿页要靠它拿到 `chatTarget` 去建会话。
      */
-    const scoped = get().scopedSettingsOf(resolveConvId(scope));
+    const draftTabKey = !resolveConvId(scope) ? sourceTabKey : undefined;
+    if (draftTabKey && !get().conversationDrafts[draftTabKey]) return false;
+    const scoped = get().scopedSettingsOf(resolveConvId(scope), draftTabKey);
 
     /**
      * 发之前先确认目标还成立（见 `guardTarget`）。校验必须放在建会话之前，否则会留下
@@ -971,7 +973,15 @@ export function createConversationRunLoop(ctx: ConvCore) {
        * 建完会话还要下发 ACP 档位（又一次进程往返），而这一刻界面已经从空态页切进会话、
        * 用户消息也快落屏了，再转圈就是「转得比实际久」。
        */
-      set({ creatingConversation: true });
+      const setCreating = (creating: boolean): void => {
+        if (!draftTabKey) { set({ creatingConversation: creating }); return; }
+        set((s) => {
+          const draft = s.conversationDrafts[draftTabKey];
+          return draft ? { conversationDrafts: { ...s.conversationDrafts, [draftTabKey]: { ...draft, creating } } } : s;
+        });
+      };
+      if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) return false;
+      setCreating(true);
       try {
         conversationId = await get().newConversation(
           undefined,
@@ -983,20 +993,21 @@ export function createConversationRunLoop(ctx: ConvCore) {
                 ...(chatTarget.modelId ? { modelId: chatTarget.modelId } : {}),
               }
             : undefined,
-          () => set({ creatingConversation: false }),
+          () => setCreating(false),
+          draftTabKey,
         );
       } catch (err) {
         // `newConversation` 自己兜了错，理论到不了这里；真到了也别把转圈留在屏幕上
-        set({ creatingConversation: false });
+        setCreating(false);
         throw err;
       }
       if (!conversationId) return false;
       /**
        * 这条会话是**从「新对话」页发出来的**：给标签层留一枚记号，让发出消息的那颗草稿
        * 标签指向它（而不是另开一颗）。建会话是异步的（ACP 要起进程），用户可能已经切去
-       * 看别的标签 —— 标签层不能靠「草稿此刻是不是焦点」来判（见 `draft-tab-handoff.ts`）。
+       * 看别的标签 —— 标签层不能靠新对话内容此刻是不是焦点来判（见 `conversation-tab-handoff.ts`）。
        */
-       markDraftConversation(conversationId, draftTabKey ?? null);
+      markNewConversation(conversationId, sourceTabKey ?? null);
     }
 
     const conversation = get().conversations.find((c) => c.id === conversationId);
@@ -1049,14 +1060,11 @@ export function createConversationRunLoop(ctx: ConvCore) {
       toolCallConcurrency,
       maxSteps,
     } = get();
-    // 记下「上次使用的模型」（新会话预选用它），并把这次真正发出去的选择写回会话目录
-    // （`config.json`）—— 「用某个模型发消息就更新这个配置的值」。
+    // 记下「上次用过的模型」（新会话预选用它；选中时也记一次，见 `setChatTarget`），
+    // 并把这次真正发出去的选择写回会话目录（`config.json`）—— 「用某个模型发消息就更新
+    // 这个配置的值」。
     if (chatTarget?.configId) {
-      saveLastTarget({
-        backend: chatTarget.backend,
-        configId: chatTarget.configId,
-        ...(chatTarget.modelId ? { modelId: chatTarget.modelId } : {}),
-      });
+      rememberTarget(chatTarget);
       persistTarget(conversationId, chatTarget);
     }
     // 用户消息 + 空助手消息落进**这个会话自己的现场**；从现在起它就是真源

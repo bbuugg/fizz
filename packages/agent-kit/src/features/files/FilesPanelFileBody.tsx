@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { FileMarkdownPreview } from '@fizz/agent-kit/features/files/FileMarkdownPreview'
 import { FileHtmlPreview, type HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
 import MonacoEditor, { monacoLanguageOf } from '@fizz/agent-kit/features/files/MonacoEditor'
@@ -10,6 +11,7 @@ import { FileDiffView } from '@fizz/agent-kit/features/git/FileDiffView'
 export function FilesPanelFileBody({
   activeTab,
   diffTab,
+  diffHeaderStart,
   panelError,
   fileName,
   showPreview,
@@ -21,6 +23,7 @@ export function FilesPanelFileBody({
 }: {
   activeTab: OpenTab | null
   diffTab: DiffTab | null
+  diffHeaderStart?: ReactNode
   panelError: string | null
   fileName: string | null
   showPreview: boolean
@@ -31,40 +34,53 @@ export function FilesPanelFileBody({
   onZoom: (src: string | null) => void
 }) {
   const t = useT()
+  const diffPath = diffTab
+    ? diffTab.commit
+      ? t('{path}（提交 {short}）', { path: diffTab.commit.label, short: diffTab.commit.short })
+      : diffTab.staged
+        ? t('{path}（已暂存）', { path: diffTab.path })
+        : diffTab.path
+    : ''
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       {diffTab ? (
-        diffTab.loading ? (
-          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> {t('读取 diff…')}
-          </div>
-        ) : diffTab.error ? (
-          <div className="flex h-full items-center justify-center px-6">
-            <div className="max-w-md text-center text-sm text-foreground">
-              <FileIcon className="mx-auto mb-2 size-8 opacity-30" />
-              {diffTab.error}
+        <div className="flex h-full min-h-0 flex-col">
+          {/* 读取 / 报错时也保留同一行文件头，刷新失败后仍可重试。 */}
+          {(diffTab.loading || diffTab.error) && (
+            <div className="flex shrink-0 items-center gap-2 px-2 py-1 font-mono text-xs text-muted-foreground">
+              {diffHeaderStart}
+              <span className="min-w-0 flex-1 truncate" title={diffPath}>{diffPath}</span>
             </div>
-          </div>
-        ) : (
-          <div className="h-full overflow-auto">
-            <FileDiffView
-              path={
-                diffTab.commit
-                  ? t('{path}（提交 {short}）', {
-                      path: diffTab.commit.label,
-                      short: diffTab.commit.short
-                    })
-                  : diffTab.staged
-                    ? t('{path}（已暂存）', { path: diffTab.path })
-                    : diffTab.path
-              }
-              hunks={diffTab.hunks ?? []}
-              deleted={diffTab.deleted}
-              showScrollbar
-            />
-          </div>
-        )
+          )}
+          {diffTab.loading ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> {t('读取 diff…')}
+            </div>
+          ) : diffTab.error ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center px-6">
+              <div className="max-w-md text-center text-sm text-foreground">
+                <FileIcon className="mx-auto mb-2 size-8 opacity-30" />
+                {diffTab.error}
+              </div>
+            </div>
+          ) : (
+            // 不给外层加 `overflow-auto`：滚动交给 `FileDiffView`（顶栏固定、正文内部滚），
+            // 两层滚动容器叠着会让顶栏跟着一起走。
+            <div className="min-h-0 flex-1">
+              <FileDiffView
+                path={diffPath}
+                headerStart={diffHeaderStart}
+                hunks={diffTab.hunks ?? []}
+                deleted={diffTab.deleted}
+                toolbar
+                fill
+                rawText={diffTab.diffText ?? undefined}
+                highlightPath={diffTab.path}
+              />
+            </div>
+          )}
+        </div>
       ) : panelError ? (
         <div className="flex h-full items-center justify-center px-6">
           <div className="max-w-md text-center text-sm text-foreground">

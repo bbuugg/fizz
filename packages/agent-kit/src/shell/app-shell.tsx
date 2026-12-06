@@ -50,7 +50,8 @@ import {
   openLocalTerminalTab,
   openSettingsTab,
 } from "@fizz/agent-kit/shared/lib/tool-tabs";
-import { activeTabKey, openDraftTab } from "@fizz/agent-kit/shared/lib/panel-store";
+import { activeTabKey } from "@fizz/agent-kit/shared/lib/panel-store";
+import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 /*
  * 标签手势（切 / 关 / 聚焦）→ 「当前会话」的同步只有这一份实现，在 `useGroupActions` 里。
  * 快捷键「上一个 / 下一个标签」必须复用它：裸 `cycleTab` 只翻面板 store，不动
@@ -192,8 +193,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (detail?.action === "open-workspace") {
         current.selectWorkspace(detail.workspaceId, false);
         current.openConversation(null);
-        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话草稿标签。
-        openDraftTab();
+        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话内容标签。
+        openNewConversationTab();
         return;
       }
       if (detail?.action === "conversation-created") {
@@ -263,7 +264,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (workspaceId: string | null): void => {
       app.selectWorkspace(workspaceId, false);
       app.openConversation(null);
-      openDraftTab();
+      openNewConversationTab();
     },
     [app],
   );
@@ -749,9 +750,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Sidebar
                     onOpenChatView={() => {
                       // 项目行点击 / 新项目是**显式**开始新对话：创建占位标签并切视图。
-                      // ⚠️ 零标签时 PanelView 自己也会补一张草稿标签（见那边的 useLayoutEffect），
-                      // 但用户此刻通常停在别的标签上，所以要显式 openDraftTab 把它摆到前台。
-                      openDraftTab();
+                      // ⚠️ 零标签时 PanelView 自己也会补一张新对话内容标签（见那边的 useLayoutEffect），
+                      // 但用户此刻通常停在别的标签上，所以要显式打开新对话并把它摆到前台。
+                      openNewConversationTab();
                     }}
                     onNewInWorkspace={(
                       kind: NewInWorkspaceKind,

@@ -18,9 +18,6 @@ import type {
   AgentConversation,
   AgentWorkspace,
   AiModelConfig,
-  ApiGroup,
-  ApiHistoryEntry,
-  ApiRequestEntry,
   ScriptEntry,
   ScriptGroup,
   SshAuthType,
@@ -54,7 +51,9 @@ import {
   type DockerConnectionSettings,
   normalizePrefs,
   DEFAULT_PREFS,
-  type PrefsSnapshot
+  type PrefsSnapshot,
+  normalizeConversationTitleModel,
+  type ConversationTitleModelSetting
 } from '@fizz/contracts'
 import {
   conversationRootFor,
@@ -140,7 +139,7 @@ export interface CoreData {
   /**
    * 主机分组：SSH 主机与本机终端**共用**的归类树（多级，`parentId` 自引用）。
    *
-   * 与 `apiGroups` 同款：只承担「归类 + 排序」，条目靠自己的 `groupId` 指过来；
+   * 与脚本分组同款：只承担「归类 + 排序」，条目靠自己的 `groupId` 指过来；
    * 删分组时条目默认移回未分组（`deleteHostGroup` 可勾选连条目一起删）。
    */
   hostGroups: HostGroup[]
@@ -166,6 +165,14 @@ export interface CoreData {
   skillSettings: SkillSettings
   /** 子智能体（subagent）偏好；默认全关，见 contracts 的 SubagentSettings */
   subagentSettings: SubagentSettings
+  /**
+   * 会话标题生成用的模型（全局一份）。
+   *
+   * 不配（`null`）= 不自动生成标题（**不回落会话自己的模型**）；配了就一律走它 ——
+   * 标题只是几十 token 的后台小请求，不该每开一个新会话就烧一次贵模型。
+   * 内置模型会话与 ACP 会话同一口径：选了这项它们才起名。
+   */
+  conversationTitleModel: ConversationTitleModelSetting | null
   /**
    * 服务器性能监控偏好（总开关）：默认开，与「状态栏监控一直采着」的老行为一致。
    *
@@ -229,8 +236,8 @@ export interface CoreData {
   /**
    * 插件**设置项的取值**（非密钥项，原文）：`{ <插件 id>: { <设置项 id>: value } }`。
    *
-   * key 用插件 id（= 入口文件绝对路径）：项目级插件在不同项目里就是不同的文件，天然分开，
-   * 不需要再按 workspaceId 分一层。密钥项不在这里（见 `pluginSecrets`）。
+   * key 用插件 id（manifest.id，稳定身份；改目录名不影响）：项目级插件在不同项目里就是
+   * 不同的文件，天然分开，不需要再按 workspaceId 分一层。密钥项不在这里（见 `pluginSecrets`）。
    */
   pluginValues: Record<string, Record<string, string | number | boolean>>
   /**
@@ -243,13 +250,6 @@ export interface CoreData {
   // ---------- 定时任务：与上面几项完全并列，互不影响 ----------
   /** 「什么时候自动起一个会话」的规则（cron / 一次性） */
   taskTriggers: TaskTrigger[]
-  // ---------- 接口请求（api-client）：与上面几项并列，全局一份 ----------
-  /** 保存的接口请求集合（HTTP + WebSocket 共用一张表，靠 `protocol` 区分） */
-  apiRequests: ApiRequestEntry[]
-  /** 请求分组（侧边栏树；只承担归类 + 排序） */
-  apiGroups: ApiGroup[]
-  /** 请求历史（每次发送后自动记录，最新在前） */
-  apiHistory: ApiHistoryEntry[]
   // ---------- 主机脚本（scripts）：与上面几项并列，全局一份 ----------
   /** 保存的主机脚本集合（可在某台主机上一键执行的命令文本） */
   scripts: ScriptEntry[]
@@ -283,6 +283,7 @@ function emptyData(): CoreData {
     conversations: [],
     skillSettings: { disabled: [], extraDirs: [] },
     subagentSettings: { enabled: [] },
+    conversationTitleModel: null,
     systemMonitorSettings: { ...DEFAULT_SYSTEM_MONITOR_SETTINGS },
     language: detectDefaultLanguage(),
     prefs: { ...DEFAULT_PREFS },
@@ -293,9 +294,6 @@ function emptyData(): CoreData {
     pluginValues: {},
     pluginSecrets: {},
     taskTriggers: [],
-    apiRequests: [],
-    apiGroups: [],
-    apiHistory: [],
     scripts: [],
     scriptGroups: []
   }
@@ -375,6 +373,51 @@ function normalizeOnePluginSettings(value: unknown): PluginSettings {
   return {
     disabled: Array.isArray(disabled) ? disabled.filter((x): x is string => typeof x === 'string') : []
   }
+}
+
+/**
+ * 插件 **id 改名表**（旧 → 新）。
+ *
+ * 插件的 id 是**稳定身份**：启停偏好（`pluginSettings` / `globalPluginSettings` 的
+ * `disabled`）与设置项取值（`pluginValues` / `pluginSecrets`）全按它记。改 id 就必须在
+ * 读盘时把旧键搬过去，否则用户填好的提示词正文、勾掉的开关会静默消失，插件回到出厂默认。
+ *
+ * 幂等：旧 id 不在数据里就什么都不做；新 id 已经有值时以**新值**为准（旧值丢弃，不合并）。
+ * 以后再有改名，往这张表里加一行即可。
+ */
+const LEGACY_PLUGIN_IDS: Record<string, string> = {
+  // 只改了 id，显示名一直是「上下文注入」
+  'system-prompt': 'context-injection'
+}
+
+/** 把「按插件 id 记的值表」（设置项取值 / 密钥）里旧 id 的键搬到新 id */
+function migratePluginIdKeys<T>(map: Record<string, T>): Record<string, T> {
+  for (const [from, to] of Object.entries(LEGACY_PLUGIN_IDS)) {
+    if (!(from in map)) continue
+    const legacy = map[from]
+    delete map[from]
+    if (!(to in map)) map[to] = legacy
+  }
+  return map
+}
+
+/** 把启停清单里的旧 id 换成新 id（换完去重：新旧都写着时保持「关」） */
+function migratePluginIdInDisabled(settings: PluginSettings): PluginSettings {
+  let disabled = settings.disabled
+  for (const [from, to] of Object.entries(LEGACY_PLUGIN_IDS)) {
+    if (!disabled.includes(from)) continue
+    disabled = [...new Set(disabled.map((id) => (id === from ? to : id)))]
+  }
+  return disabled === settings.disabled ? settings : { disabled }
+}
+
+/** 按项目归集的启停偏好：归一化 + 旧 id 改名 */
+function normalizeAndMigratePluginSettings(value: unknown): Record<string, PluginSettings> {
+  const out = normalizePluginSettings(value)
+  for (const [workspaceId, settings] of Object.entries(out)) {
+    out[workspaceId] = migratePluginIdInDisabled(settings)
+  }
+  return out
 }
 
 /** 数据目录：`FIZZ_DATA_DIR` > `~/.fizz-server` */
@@ -523,6 +566,8 @@ export class JsonStore {
         workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
         // 子智能体偏好：老数据没有这个字段 / 手改坏了都归一化成「全关」
         subagentSettings: normalizeSubagentSettings(raw.subagentSettings),
+        // 会话标题模型：老数据没有这个字段 → 没选（标题生成关闭）
+        conversationTitleModel: normalizeConversationTitleModel(raw.conversationTitleModel),
         // 系统监控偏好：老数据没有这个字段 → 归一化成默认值（开），
         // 也就是「和加这个开关之前的行为完全一致」，升级后监控照常。
         systemMonitorSettings: normalizeSystemMonitorSettings(raw.systemMonitorSettings),
@@ -538,13 +583,17 @@ export class JsonStore {
         // 插件偏好：按项目归集（见 CoreData.pluginSettings）。老数据是**全局一份**
         // `{ disabled: [] }`，无从知道该落到哪个项目 —— 直接丢弃，相当于每个项目都
         // 回到「全启用」默认值（用户按需重新勾一遍即可）。
-        pluginSettings: normalizePluginSettings(raw.pluginSettings),
+        // 改过 id 的内置插件在这里跟着搬（见 LEGACY_PLUGIN_IDS），别让开关变孤儿。
+        pluginSettings: normalizeAndMigratePluginSettings(raw.pluginSettings),
         // 全局（用户级）插件偏好：老数据没有这个字段 → 回「全启用」，也就是
         // 「和加这个开关之前的行为完全一致」（用户级插件默认都挂上）
-        globalPluginSettings: normalizeOnePluginSettings(raw.globalPluginSettings),
-        // 插件设置项取值：老数据没有这两个字段 → 空（插件回落到自己的 default / env）
-        pluginValues: normalizePluginValues(raw.pluginValues),
-        pluginSecrets: normalizePluginSecrets(raw.pluginSecrets),
+        globalPluginSettings: migratePluginIdInDisabled(
+          normalizeOnePluginSettings(raw.globalPluginSettings)
+        ),
+        // 插件设置项取值：老数据没有这两个字段 → 空（插件回落到自己的 default / env）；
+        // 旧 id 下的取值在这里搬到新 id（否则用户填的正文 / 密钥会静默消失）
+        pluginValues: migratePluginIdKeys(normalizePluginValues(raw.pluginValues)),
+        pluginSecrets: migratePluginIdKeys(normalizePluginSecrets(raw.pluginSecrets)),
         // 会话不从这里读：真源在磁盘上的会话目录（下面 loadConversationsFromDisk 装配）
         conversations: [],
         skillSettings: {
@@ -555,11 +604,7 @@ export class JsonStore {
         // 这里刻意不用 `?? []` 而是 `Array.isArray` 判一下 —— 手改坏了（比如写成 `{}`）
         // 也不会让整个 store 起来就炸，跟上面几项一个待遇。
         taskTriggers: arrayOr(raw.taskTriggers),
-        // 接口请求：同样是「旧数据文件没这几个字段」，缺了 / 手改坏了都当归空数组
-        apiRequests: arrayOr(raw.apiRequests),
-        apiGroups: arrayOr(raw.apiGroups),
-        apiHistory: arrayOr(raw.apiHistory),
-        // 主机脚本：同上，缺了 / 手改坏了都当归空数组
+        // 主机脚本：旧数据文件没这几个字段，缺了 / 手改坏了都当归空数组
         scripts: arrayOr(raw.scripts),
         scriptGroups: arrayOr(raw.scriptGroups),
         // 容器型项目的公网域名：归一化成字符串数组（手改坏 / 缺字段都不抛错）

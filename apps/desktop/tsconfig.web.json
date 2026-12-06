@@ -35,6 +35,7 @@
       "@fizz/contracts/types": ["../../packages/contracts/src/types.ts"],
       "@fizz/contracts/agent-api": ["../../packages/contracts/src/agent-api.ts"],
       "@fizz/contracts/workspace-config": ["../../packages/contracts/src/workspace-config.ts"],
+      "@fizz/contracts/quote-pointer": ["../../packages/contracts/src/quote-pointer.ts"],
       "@fizz/contracts": ["../../packages/contracts/src/index.ts"],
       "@fizz/i18n": ["../../packages/i18n/src/index.ts"],
       "@fizz/acp": ["../../packages/acp/src/index.ts"],

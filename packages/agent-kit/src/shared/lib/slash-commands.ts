@@ -5,7 +5,7 @@
  * Composer 的 SlashCommandPalette），↑↓ 选择、Tab 补全、Enter 执行；认不出的
  * `/xxx` 按**普通文本**发送（用户明确要求 —— 拦下正文比发错一句话更糟）。
  *
- * 注册表就是一个普通数组：内置命令在 `builtinSlashCommands`（`/init`、`/git-commit`），
+ * 注册表就是一个普通数组：内置命令在 `builtinSlashCommands`（当前只有 `/git-commit`），
  * 调用方（ChatPanel）把它（或它的扩展）传给 Composer。**插话（steer）已不在这里** ——
  * 它改由发送钮上的「队列消息 / 插话」选择器承担（见 composer.tsx 的 `sendChooser`），
  * 不再占一个斜线命令。整套解析 / 分发 / 浮层 / 补全保留：往数组里加命令即生效。
@@ -30,11 +30,11 @@ export interface SlashCommand {
   /** 参数提示（有参数的命令给，如「要插给 agent 的话」） */
   argsHint?: string
   /**
-   * 这条命令**不收参数**（如 `/init`：落点固定，多打的字没有意义）。
+   * 这条命令**不收参数**（如 `/git-commit`：落点固定，多打的字没有意义）。
    *
    * 为什么需要显式声明：分发的默认判据是「没给参数就 reject 并提示 argsHint」——
    * 那对**有**参数的命令是对的（用户意图明确是在敲命令却漏了参数，提示比照发出去好）。
-   * 但对无参命令它会让命令**永远执行不了**：`/init` 必然落到 reject 分支。
+   * 但对无参命令它会让命令**永远执行不了**：`/git-commit` 必然落到 reject 分支。
    * 「有没有 argsHint」不能拿来当这个判据 —— 有参命令也可能不写 argsHint。
    */
   noArgs?: boolean
@@ -96,7 +96,7 @@ export function resolveSlashDispatch(text: string, commands: SlashCommand[]): Sl
   // 参数」三件事。想在无 ctx 的场景（单测、纯静态分析）判可用性，调用方自己
   // 先 filter 好再传进来即可。
   if (!parsed.args) {
-    // 无参命令（`/init`、`/git-commit`）直接进 run：它们的落点是固定的，走 reject
+    // 无参命令（`/git-commit`）直接进 run：它的落点是固定的，走 reject
     // 就永远执行不了。
     // ⚠️ 这条**不能**反过来放宽成「有 argsHint 就拦、没就放行」—— 命令名认不出时
     // 上一步已经归 text 了，能走到这里的都是表里的命令，缺参数对它们就是漏了。
@@ -137,13 +137,11 @@ export function filterCommands(commands: SlashCommand[], token: string): SlashCo
  *
  * 注册表就是下面这个数组：加进来浮层、补全、`resolveSlashDispatch*` 立刻认它。
  *
- * 两条命令都**交给模型**，也没有参数：
+ * 当前只有 `/git-commit`：把当前改动提交一次。提交信息由模型看 diff、照着仓库既有风格
+ * 生成（见 `GIT_COMMIT_PROMPT`）—— 不接受用户手写的信息，免得两套入口。
  *
- * - `/init`：读项目、写 AGENTS.md。AGENTS.md 的价值全在正文（每轮全文注入的硬约束），
- *   一份「标题 + 空小节」的骨架等于让用户自己再写一遍 —— 早先就是这么做的，用户
- *   拿到手发现是空模板。所以它发一条提示词，让模型读项目、自己写（见 `initPrompt`）。
- * - `/git-commit`：把当前改动提交一次。提交信息由模型看 diff、照着仓库既有风格生成
- *   （见 `GIT_COMMIT_PROMPT`）—— 不接受用户手写的信息，免得两套入口。
+ * `/init`（生成 AGENTS.md）已移除：它是一段一次性提示词，产品里没有对应的长期入口，
+ * 而 AGENTS.md 的读取与注入现在全归内置插件「上下文注入」（`plugins/context-injection`）。
  *
  * 本文件里没有 fs / fetch，只有「发消息 + 出提示」。
  */
@@ -163,22 +161,6 @@ export function builtinSlashCommands(ctx: SlashCommandContext): SlashCommand[] {
 
   return [
     {
-      // `/init` 是 AGENTS.md 生态的既有约定（Claude Code 与 opencode 的 `/init` 都是
-      // 「为这个项目生成 AGENTS.md」），跟着它走的好处是从别的工具迁过来的人不用重学。
-      //
-      // ⚠️ **不发模板**：早先走 `scaffoldFile({kind:'agents'})`，落一份「标题 + 四个空
-      // 小节」，用户敲完拿到的是还得自己填的骨架 —— 而这个文件的全部价值就在内容。
-      // 现在改成把 `initPrompt()` 发给模型：它读一遍项目，写出一份**已经能生效**的文档。
-      name: 'init',
-      displayName: t('生成项目约束文档'),
-      description: t('读一遍这个项目后生成 AGENTS.md（下一轮对话会被全文注入系统提示词）'),
-      noArgs: true,
-      available: needsWorkspace,
-      run: (c) => {
-        void runInit(c)
-      }
-    },
-    {
       // 提交信息一律由模型按改动生成：接受用户手写会多一套解析与「照抄还是润色」的
       // 争议，而这条命令要的只是「看一眼改动，写清楚，提交」。
       name: 'git-commit',
@@ -191,87 +173,6 @@ export function builtinSlashCommands(ctx: SlashCommandContext): SlashCommand[] {
       }
     }
   ]
-}
-
-/**
- * `/init` 发给模型的提示词。
- *
- * 结构对齐 [agents.md](https://agents.md/) 的官方写法：项目概览、构建与测试命令、
- * 代码风格、测试说明、安全注意、其他约定；monorepo 另按子包放嵌套 AGENTS.md
- *（Fizz 在读到子目录文件时会按需加载，越近的越优先，见 `readNestedProjectDocs`）。
- *
- * 三条 Fizz 特有的约束仍要写死：
- *
- * 1. **先读再写**（README / 依赖清单 / 目录结构 / CI 配置 / 抽读入口文件），不许按框架名猜；
- * 2. **宁短勿长**：这份文件每轮全文注入，写多了就是每轮多付一次 token（上限见
- *    `project-doc.ts` 的 `MAX_PROJECT_DOC_CHARS`，超了会被截断）；
- * 3. **已存在就改、不重写**：那可能已经是用户手写过的资产，整份覆盖等于毁数据。
- *
- * 语言跟随界面：英文界面下提示词本身与生成的文档都用英文（`/init` 发出的提示词
- * 会作为用户消息出现在对话里，中英混排同样会显得突兀）。
- */
-const INIT_PROMPT_ZH = `读一遍这个项目，在**项目根目录**创建 AGENTS.md（标准 Markdown，与 README、依赖清单同级；不要改名成 CLAUDE.md）。
-
-先读，再动笔：读 README、依赖清单（package.json、pyproject.toml、Cargo.toml、go.mod 之类）、顶层目录结构和 CI 配置（.github/workflows 等），跳过 node_modules、dist、build、.git、vendor；技术栈、命令与目录职责只写文件里看到的，不确定就抽读入口文件，别按框架名猜。
-
-按下面的结构写，用不上的小节删掉：
-- 项目概览：一两句话说清这是什么、主要模块在哪；
-- 构建与测试：安装依赖、启动、构建、跑测试的实际命令；
-- 代码风格：格式化 / lint / 命名与写法约定，给能照抄的示例；
-- 测试说明：测试放在哪、怎么跑单个用例、提交前必须通过哪些检查；
-- 安全注意：密钥、权限、危险操作相关的坑；
-- 其他约定：提交信息 / PR 规范、部署步骤、大数据集等「会告诉新同事的内容」。
-
-这份文件每轮对话都会全文注入（上限约 16KB），所以每条都要具体到能照做，宁短勿长；空泛的项目介绍和目录树不要写。
-
-monorepo：根 AGENTS.md 写通用规则，每个子包再放一份只写该包特有规则的 AGENTS.md —— agent 读到该目录时会自动加载，越近的越优先。
-
-如果根目录已有 AGENTS.md：先读它，在原文上补充 / 修正，不要整份重写；如果只有 CLAUDE.md：先读它，把规则整理进新写的 AGENTS.md。
-
-**用中文写**。写完告诉我：新增或改了哪些条目，以及哪些地方你还不确定、要我确认。`
-
-const INIT_PROMPT_EN = `Read through this project, then create AGENTS.md at the **repository root** (standard Markdown, next to README and the dependency manifests; do not rename it to CLAUDE.md).
-
-Read first, then write: read the README, dependency manifests (package.json, pyproject.toml, Cargo.toml, go.mod, etc.), the top-level directory layout and CI config (.github/workflows and similar). Skip node_modules, dist, build, .git and vendor. State the stack, commands and directory responsibilities only as you actually see them in files; when unsure, skim the entry files instead of guessing from the framework name.
-
-Use this structure and drop sections that do not apply:
-- Project overview: one or two sentences on what this is and where the main modules live.
-- Build and test: the actual commands to install, start, build and test.
-- Code style: formatting / lint / naming and idiom conventions, with copyable examples.
-- Testing: where tests live, how to run a single test, which checks must pass before committing.
-- Security: pitfalls around secrets, permissions and dangerous operations.
-- Other conventions: commit message / PR rules, deployment steps, large datasets — anything you would tell a new teammate.
-
-This file is injected in full on every turn (about 16KB limit), so every item must be actionable and shorter is better; no vague project descriptions or directory trees.
-
-Monorepo: keep shared rules in the root AGENTS.md and add one AGENTS.md per package for package-specific rules — the agent loads the nearest one when reading files there, and the closest wins.
-
-If the root already has AGENTS.md: read it first, then amend / correct it in place; do not rewrite the whole file. If only CLAUDE.md exists: read it and fold its rules into the new AGENTS.md.
-
-**Write in English.** When done, tell me which entries you added or changed, and where you are unsure and need my confirmation.`
-
-function initPrompt(): string {
-  return getLanguage() === 'en' ? INIT_PROMPT_EN : INIT_PROMPT_ZH
-}
-
-/**
- * `/init` 的执行：发一条提示词，让模型自己读项目、写 AGENTS.md。
- *
- * 用 `app.send` 而不是把提示词塞进输入框：敲完命令就该开跑，不该再让用户按一次回车
- * （Claude Code 的 `/init` 也是这个手感）。这一轮与普通对话一样进消息列表 —— 模型读了
- * 什么、写了什么用户都看得见，本来也该可审。
- *
- * 正在跑的时候 `send` 会把这条塞进「待发送」队列（`enqueueMessage`），命令仍然成立：
- * 上一轮结束就接着分析项目。真正发不出去（没会话 / 被本地守卫拦下）才提示。
- */
-async function runInit(c: SlashCommandContext): Promise<void> {
-  if (!c.app.activeWorkspace?.path) {
-    // 正常走不到（`available` 已经拦过），兜住「命令表被别处复用」的情况
-    c.app.setError(t('先选一个有磁盘目录的项目（内置「任务」没有目录，写不了 AGENTS.md）'))
-    return
-  }
-  const ok = await c.app.send(initPrompt())
-  if (!ok) c.app.setError(t('没能发出 /init：这一下被拦住了（没有可用会话），稍后再试'))
 }
 
 /**
@@ -288,18 +189,18 @@ async function runInit(c: SlashCommandContext): Promise<void> {
  */
 const GIT_COMMIT_PROMPT_ZH = `为当前工作区做一次提交。
 
-先看 \`git status\`、\`git diff\`、\`git diff --cached\` 和 \`git log --oneline -10\`，确认工作区与暂存区的全部改动。只暂存这次改动相关的文件；提交前再次检查暂存区，确保无关文件、密钥和构建产物没有被提交。提交信息由你根据改动生成，跟随仓库既有风格。不要 push；没有可提交的改动就直接说，不要造空提交。完成后告诉我提交 hash 与提交信息；失败时贴出 Git 的原始错误。`
+先跑 \`git status\` 与 \`git diff\` 看清工作区与暂存区的全部改动，并用 \`git log\` 参考仓库既有的提交信息风格。只暂存这次改动相关的文件；提交前再次检查暂存区，确保无关文件、密钥和构建产物没有被提交。提交信息由你根据改动生成，跟随仓库既有风格。不要 push；没有可提交的改动就直接说，不要造空提交。完成后告诉我提交 hash 与提交信息；失败时贴出 Git 的原始错误。`
 
 const GIT_COMMIT_PROMPT_EN = `Make one commit for the current workspace.
 
-Read \`git status\`, \`git diff\`, \`git diff --cached\` and \`git log --oneline -10\` to inspect all working-tree and staged changes. Stage only files related to this change; before committing, recheck the staged changes and ensure unrelated files, secrets and build artifacts are excluded. Generate the commit message from the changes and follow the repo's existing style; write the message in English. Do not push. If there is nothing to commit, say so and do not create an empty commit. When done, report the commit hash and message; on failure, include Git's original error.`
+Run \`git status\` and \`git diff\` to inspect all working-tree and staged changes, and \`git log\` to follow the repo's existing commit-message style. Stage only files related to this change; before committing, recheck the staged changes and ensure unrelated files, secrets and build artifacts are excluded. Generate the commit message from the changes and follow the repo's existing style; write the message in English. Do not push. If there is nothing to commit, say so and do not create an empty commit. When done, report the commit hash and message; on failure, include Git's original error.`
 
 function gitCommitPrompt(): string {
   return getLanguage() === 'en' ? GIT_COMMIT_PROMPT_EN : GIT_COMMIT_PROMPT_ZH
 }
 
 /**
- * `/git-commit` 的执行：和 `/init` 同一条路 —— 发一条提示词，让模型自己在工作区里提交。
+ * `/git-commit` 的执行：发一条提示词，让模型自己在工作区里提交。
  *
  * 不在前端直接调 `gitAction('commit')` 的原因：提交前要先弄清「哪些文件该进这次提交」
  * 并生成提交信息，那正是模型看 diff 的活；前端只负责把边界（不 push / 不碰无关文件）

@@ -64,9 +64,6 @@ const GLOBAL_KEYS = [
   'sshHosts',
   'hostGroups',
   'sshTunnels',
-  'apiRequests',
-  'apiGroups',
-  'apiHistory',
   'scripts',
   'scriptGroups',
   'workspaces',
@@ -118,9 +115,6 @@ const GLOBAL_PROVIDERS: Record<GlobalKey, () => Promise<unknown>> = {
    * 高频变化也不会额外打接口，只是让这条快照重算一次。
    */
   sshTunnels: async () => tunnelManager.snapshot(),
-  apiRequests: async () => domain.listApiRequests(),
-  apiGroups: async () => domain.listApiGroups(),
-  apiHistory: async () => domain.listApiHistory(),
   scripts: async () => domain.listScripts(),
   scriptGroups: async () => domain.listScriptGroups(),
   workspaces: async () => domain.listWorkspaces(),
@@ -157,7 +151,7 @@ async function buildHealth(): Promise<{
   const skills = await listServerSkills(workspaces[0]?.path)
   return {
     name: 'fizz-server',
-    version: '0.0.41',
+    version: '0.0.42',
     hasModels: models.length > 0,
     workspaceCount: workspaces.length,
     conversationCount: conversations.length,

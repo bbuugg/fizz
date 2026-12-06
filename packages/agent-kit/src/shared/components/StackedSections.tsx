@@ -65,7 +65,7 @@ import { ROW_ACTION_CLASS } from "@fizz/agent-kit/shared/components/RowAction";
  * ⚠️ 实际调用方**只有 `SidebarScaffold`** 一个（几个功能区侧栏都从那里进来）。
  * `className` 留着当兜底微调口，但**别用它补顶部留白**：AI Agent 侧栏曾经传
  * `className="pt-2"`，理由是「侧栏顶边紧贴窗口上沿、标题像被裁了一半，也和有顶栏的
- * 主机 / 接口请求对不齐」—— 那等于把「头顶没有东西」伪装成「头顶有一条看不见的栏」，
+ * 主机对不齐」—— 那等于把「头顶没有东西」伪装成「头顶有一条看不见的栏」，
  * 纯占地方（见 §76）。要让这条侧栏的顶部有内容，就把内容填进 `SidebarScaffold` 的
  * `label` 走顶部栏，而不是补 `padding`。
  */

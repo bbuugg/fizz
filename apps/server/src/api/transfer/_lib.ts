@@ -7,7 +7,7 @@
  * 两端必须同一条协议。
  *
  * 一个导入包有两种形态，靠**内容**分流而不是扩展名（用户可能改过名）：
- * - **zip**：里面有 `api.json` / `hosts.json` / `scripts.json`（dogi 导出的就是这个形态）；
+ * - **zip**：里面有 `hosts.json` / `scripts.json`（dogi 导出的就是这个形态）；
  * - **裸 JSON**：单个 `TransferPayload`，类型从内容里的 `kind` 读。
  */
 import { Buffer } from 'node:buffer'
@@ -22,7 +22,7 @@ import type {
 } from '@fizz/contracts/types'
 
 /** 认得出哪些 kind（路由入参校验用；顺序即界面里的显示顺序） */
-const KINDS: TransferKind[] = ['api', 'hosts', 'scripts']
+const KINDS: TransferKind[] = ['hosts', 'scripts']
 
 /** 把路由入参里的 `kinds` 收敛成合法列表（去重、丢掉不认识的） */
 export function pickKinds(raw: unknown): TransferKind[] {
@@ -59,7 +59,7 @@ export interface ParsedBundle {
  * 拆包：zip 里的每个 `*.json` 都当一份 payload（其余文件忽略），裸 JSON 就当一份。
  *
  * zip 里的条目**按文件名认类型**（导出方写死的名字，对不上就是真的坏了）；
- * 裸 JSON **按内容里的 kind 认**（用户可能把 `api.json` 改名成别的）。
+ * 裸 JSON **按内容里的 kind 认**（用户可能把 `hosts.json` 改名成别的）。
  */
 export function parseBundle(buf: Buffer, fileName: string): ParsedBundle {
   if (looksLikeZip(buf)) {
@@ -67,7 +67,7 @@ export function parseBundle(buf: Buffer, fileName: string): ParsedBundle {
     const entries: TransferEntry[] = []
     for (const file of readZip(buf)) {
       /*
-       * 归档内的路径可能带目录前缀（`fizz-导出/api.json`），所以只看**文件名**。
+       * 归档内的路径可能带目录前缀（`fizz-导出/hosts.json`），所以只看**文件名**。
        * 压平放在这里而不是 `readZip` 里：那是读 zip 的通用行为，压平会让
        * `a/x.json` 与 `b/x.json` 撞名（见 `readZip` 的注释）。
        */
@@ -88,7 +88,7 @@ export function parseBundle(buf: Buffer, fileName: string): ParsedBundle {
       })
     }
     if (entries.length === 0) {
-      throw new Error('压缩包里没有可导入的数据（需要 api.json / hosts.json / scripts.json）')
+      throw new Error('压缩包里没有可导入的数据（需要 hosts.json / scripts.json）')
     }
     return { format: 'zip', payloads, entries }
   }

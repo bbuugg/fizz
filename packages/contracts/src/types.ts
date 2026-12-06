@@ -15,75 +15,6 @@ import type { SandboxMode } from './workspace'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
-// ---------- WebSocket 调试 ----------
-//
-// 与 HTTP 不同：WS 是长连接，且浏览器原生 `WebSocket` **不允许设自定义握手头**、
-// 也不能跳过 wss 自签证书校验。所以连接由**服务端中继**建立
-// （`/api/api-client/ws/:connId`），渲染端一条调试连接 = 一条打到中继的浏览器 WS，
-// 双方用下面的 JSON 帧通信。
-
-/** WebSocket 连接参数（渲染端 → 服务端中继，`connect` 消息携带） */
-export interface WsConnectOptions {
-  url: string
-  /** 附加握手请求头（如 Authorization / Cookie / Origin） */
-  headers?: Record<string, string>
-  /** 子协议（Sec-WebSocket-Protocol） */
-  protocols?: string[]
-  /**
-   * 跳过 TLS 证书校验（wss 自签证书）。
-   * 取值方向与字段名相反（沿用 undici 的 `connect.rejectUnauthorized`）：**`false` = 不校验**。
-   */
-  rejectUnauthorized?: boolean
-}
-
-/** 连接状态（比 `WebSocket.readyState` 的数字更好读，渲染端直接用这个） */
-export type WsReadyState = 'connecting' | 'open' | 'closing' | 'closed'
-
-/** 待发送的一帧 */
-export interface WsSendPayload {
-  data: string
-  encoding: 'text' | 'base64'
-}
-
-/**
- * 中继 → 渲染端的连接事件。
- *
- * 每条事件都带 `connId`（中继从路径里取到并回填）—— 渲染端可能同时开着多条调试
- * 连接，虽然每条连接各有自己的中继 socket，带上 connId 便于日志归属排查。
- */
-export type WsEvent =
-  | {
-      connId: string
-      type: 'open'
-      protocol: string
-      /** 连上了但降级了（如服务端缺 undici，自定义请求头被忽略）；正常时缺省 */
-      warning?: string
-    }
-  | {
-      connId: string
-      type: 'message'
-      /** 文本帧给原文；二进制帧给 base64（由 `encoding` 区分） */
-      data: string
-      encoding: 'text' | 'base64'
-      /** 原始字节数（文本帧是 utf8 字节数，用于界面显示体积） */
-      bytes: number
-      at: number
-    }
-  | { connId: string; type: 'close'; code: number; reason: string; at: number }
-  | { connId: string; type: 'error'; message: string }
-
-/**
- * 渲染端 → 中继 的控制帧（JSON 文本）。
- *
- * `connect` 必须是**第一条**消息：中继收到它才去连外部目标，握手结果随后以
- * `WsEvent.open` / `WsEvent.error` 回推。不把连接参数放 URL 查询串，是为了让
- * 握手请求头（可能含 Authorization）不进访问日志。
- */
-export type WsRelayClientMessage =
-  | { type: 'connect'; options: WsConnectOptions }
-  | ({ type: 'send' } & WsSendPayload)
-  | { type: 'close'; code?: number; reason?: string }
-
 export type AiProviderKind =
   | 'openai'
   | 'anthropic'
@@ -2399,7 +2330,7 @@ export type HostInput = SshHostInput | LocalHostInput
 
 // ---------- 主机分组（主机 / 终端的归类树）----------
 //
-// 与接口请求分组同款：**多级树**（`parentId` 自引用）、只承担「归类 + 排序」。
+// **多级树**（`parentId` 自引用）、只承担「归类 + 排序」。
 // SSH 主机与本机终端**共用同一套分组** —— 它们本来就同列在侧栏，分两套只会让
 // 「本机终端放不进任何分组」。
 
@@ -2605,6 +2536,31 @@ export const SUBAGENT_MAX_STEPS = 128
 export interface SubagentModelRef {
   modelConfigId: string
   modelId: string
+}
+
+/**
+ * 会话标题生成用哪一档模型（全局一份，设置 →「模型」里选）。
+ *
+ * 这一项**就是开关**：不配（`null`）= 不自动生成标题，**不回落会话自己的模型**；
+ * 配了则内置模型会话与 ACP 会话都用它 —— 新会话的第一条消息发出去后起名。
+ *
+ * 为什么需要单独配：标题是一次极短的后台请求，用一个便宜的小模型就够；让它跟着
+ * 会话自己的大模型走，等于每开一个新会话都多烧一次贵模型的调用。
+ */
+export interface ConversationTitleModelSetting {
+  configId: string
+  modelId: string
+}
+
+/** 收敛：两半缺一 / 空串 / 手改坏了都按「没配」处理 */
+export function normalizeConversationTitleModel(
+  value: unknown
+): ConversationTitleModelSetting | null {
+  if (!value || typeof value !== 'object') return null
+  const input = value as Partial<ConversationTitleModelSetting>
+  const configId = typeof input.configId === 'string' ? input.configId.trim() : ''
+  const modelId = typeof input.modelId === 'string' ? input.modelId.trim() : ''
+  return configId && modelId ? { configId, modelId } : null
 }
 
 /**
@@ -2918,215 +2874,14 @@ export function normalizeSubagentSettings(value: unknown): SubagentSettings {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 接口请求（api-client）：Postman 式的 HTTP / WebSocket 调试
-// ---------------------------------------------------------------------------
-//
-// 迁移自 dogi 的「接口请求」功能。与 dogi 的差别只有两处：
-// 1. 请求由**服务端**执行（绕开浏览器 CORS，可达内网与自签证书服务），不再经
-//    Electron 主进程 IPC —— 故 `ApiHttpRequest` 去掉主进程专用的 `proxy` 字段；
-// 2. `form-data` 的文件字段由渲染端 `<input type=file>` 读成 base64 随 JSON 上送，
-//    因此不再有「本地绝对路径」的概念（见 `ApiFormField` 的 `fileName` / `dataBase64`）。
-
-/**
- * 一条请求头：以「键值对数组」而非对象保存，保留空行以便在界面上继续编辑。
- *
- * `enabled` 是**表里的开关**，不是请求头本身的东西：停用（`false`）的行照旧留在表里
- * 接着编辑，只是不参与发送（不进请求头对象）。缺省 / 历史数据一律按「启用」处理，
- * 所以只有真的要停用时才写这个字段。
- */
-export interface ApiHeaderPair {
-  key: string
-  value: string
-  /** 该行是否随请求发出（缺省 = 启用） */
-  enabled?: boolean
-}
-
-/**
- * 请求体类型（接口调试页「请求体」分段的三选一 + none）：
- * - `none`：**不携带请求体**，发送时不带 body（Content-Type 也原样不动）；
- * - `raw`（**缺省**，兼容历史数据）：一段自由文本，高亮语言由 Content-Type 推导；
- * - `x-www-form-urlencoded`：键值对表单，发送时序列化成 `a=1&b=2`；
- * - `form-data`：`multipart/form-data`，字段可标成「文件」并选本地文件上传。
- */
-export type ApiBodyType = 'none' | 'raw' | 'x-www-form-urlencoded' | 'form-data'
-
-/**
- * 表单字段（`x-www-form-urlencoded` 与 `form-data` 共用同一行结构）。
- * 两种模式**各存一份列表**：来回切换时不会把另一种模式填的内容冲掉。
- *
- * ⚠️ 文件字段（`isFile`）的两处与 dogi 不同：
- * - 落盘只留 `fileName`（不落 base64，避免集合膨胀）；
- * - 运行时文件内容在渲染端标签内存里，发送时放进 `dataBase64` 随载荷上送。
- *   所以重开一个已保存的请求，文件内容会丢失，发送时提示重新选文件。
- */
-export interface ApiFormField {
-  key: string
-  value: string
-  /** **仅 `form-data` 生效**：该字段是文件 */
-  isFile?: boolean
-  /** 该行是否随请求发出（缺省 = 启用）；停用的行留在表里但不进请求体 */
-  enabled?: boolean
-  /** 文件字段：所选文件名（落盘只留这个；发送时当 multipart 的 filename） */
-  fileName?: string
-  /** 文件字段：运行时文件内容（base64，不含 `data:` 前缀）；仅发送载荷携带，不落盘 */
-  dataBase64?: string
-}
-
-/**
- * 接口请求分组：侧边栏里的分组节点。
- * 不设颜色 —— 接口请求的分组只承担「归类 + 排序」。
- */
-export interface ApiGroup {
-  id: string
-  name: string
-  /** 父分组 id；缺省 = 顶级分组，支持任意层级嵌套 */
-  parentId?: string
-  createdAt: number
-}
-
-/**
- * 接口调试的协议类型。
- * - `http`：一次性请求/响应（缺省值，历史数据里没有该字段的都按 http 处理）
- * - `ws`：长连接，由 `WsPage` 调试，连接与收发消息见 `WsEvent`
- */
-export type ApiProtocol = 'http' | 'ws'
-
-/**
- * 保存的接口请求：侧边栏列表项，同时是主区域「接口请求」标签的打开对象。
- * 一个请求 = 一个标签，所以这里不带「未保存草稿」的概念（新建即落盘）。
- *
- * WebSocket 复用了这张表：`protocol: 'ws'` 时 `method`/`body` 不参与语义
- * （连接靠 `url` + `headers` + `subprotocols`），这样分组、拖拽、搜索那一整套
- * 都不用再造一份。
- */
-export interface ApiRequestEntry {
-  id: string
-  /** 展示名，缺省由「方法 + 地址」推导（见渲染端 apiNameOf） */
-  name: string
-  method: string
-  url: string
-  headers: ApiHeaderPair[]
-  body: string
-  /** 请求体类型；undefined 视为 'raw'（兼容历史数据） */
-  bodyType?: ApiBodyType
-  /** `x-www-form-urlencoded` 的键值对（`bodyType` 不是它时只是留着，不参与发送） */
-  bodyUrlencoded?: ApiHeaderPair[]
-  /** `form-data` 的字段（`bodyType` 不是它时只是留着，不参与发送） */
-  bodyFormFields?: ApiFormField[]
-  /** 协议类型；undefined 视为 'http'（兼容历史数据） */
-  protocol?: ApiProtocol
-  /** 仅 WebSocket：子协议（Sec-WebSocket-Protocol），如 ['graphql-ws'] */
-  subprotocols?: string[]
-  /**
-   * 仅 WebSocket：跳过 TLS 证书校验（wss 自签证书），缺省关闭。
-   *
-   * 注意取值方向与字段名相反（沿用 undici 的 `connect.rejectUnauthorized`）：
-   * **`false` 才是「不校验」**，`true` / 缺省都是正常校验。
-   */
-  rejectUnauthorized?: boolean
-  /**
-   * 所属分组；undefined = 未分组。
-   * 只由 `arrange`（拖拽重排）改动 —— 普通的保存/新建不要碰它，
-   * 否则按 Ctrl/Cmd+S 会把请求从分组里踢出去。
-   */
-  groupId?: string
-  createdAt: number
-  updatedAt: number
-}
-
-/** 请求历史：每次发送后自动记录，按时间倒序保留最近若干条 */
-export interface ApiHistoryEntry {
-  id: string
-  method: string
-  url: string
-  headers: ApiHeaderPair[]
-  body: string
-  /** 请求体类型；undefined 视为 'raw'（见 ApiRequestEntry.bodyType） */
-  bodyType?: ApiBodyType
-  /** `x-www-form-urlencoded` 的键值对 */
-  bodyUrlencoded?: ApiHeaderPair[]
-  /** `form-data` 的字段（文件字段只留文件名，载入后内容可能已失效） */
-  bodyFormFields?: ApiFormField[]
-  /** 失败时为 0 */
-  status: number
-  statusText: string
-  timeMs: number
-  at: number
-}
-
-/** 服务端执行 HTTP 请求的入参 */
-export interface ApiHttpRequest {
-  method: string
-  url: string
-  headers?: Record<string, string>
-  /** `raw` 模式的正文（bodyType 缺省 / 'raw' 时使用） */
-  body?: string
-  /** 请求体类型；缺省视为 'raw' */
-  bodyType?: ApiBodyType
-  /** `x-www-form-urlencoded` 的键值对（bodyType 为它时使用） */
-  urlencoded?: ApiHeaderPair[]
-  /** `form-data` 的字段（bodyType 为它时使用；文件字段用 `dataBase64` 携带内容） */
-  formFields?: ApiFormField[]
-  /** 超时（毫秒） */
-  timeoutMs?: number
-  /** 跳过 TLS 证书校验（自签证书） */
-  rejectUnauthorized?: boolean
-}
-
-/** 发一次 HTTP 的载荷：请求参数 + 用于取消的 id */
-export interface ApiSendInput {
-  /** 调用方生成的 id；`POST /api/api-client/send/abort` 用它取消这次请求 */
-  sendId: string
-  request: ApiHttpRequest
-}
-
-/**
- * 请求结果：网络层失败（DNS/超时/证书）不抛异常，而是返回 status=0 + error，
- * 这样界面可以照常展示耗时与错误，无需区分「异常」和「非 2xx」两条路径。
- */
-export interface ApiHttpResponse {
-  ok: boolean
-  status: number
-  statusText: string
-  headers: Record<string, string>
-  body: string
-  /** 耗时（毫秒） */
-  timeMs: number
-  /** 失败时的错误信息 */
-  error?: string
-}
-
-/** 新建 / 更新分组的入参：不传 id = 新增；parentId 缺省 = 顶级分组 */
-export interface ApiGroupInput {
-  id?: string
-  name: string
-  parentId?: string
-}
-
-/**
- * 拖拽重排：数组顺序即显示顺序（DFS 前序）。
- * - `groups`：全部分组按目标顺序列出，`id` + 目标 `parentId`（undefined = 顶级）；
- * - `requests`：请求按目标顺序列出，`groupId` 为最终归属（undefined = 未分组）。
- */
-export interface ApiArrangeInput {
-  groups: Array<{ id: string; parentId?: string }>
-  requests: Array<{ id: string; groupId?: string }>
-}
-
-/** 分组与请求同时变更时的返回（重排 / 删分组都会动两份数据） */
-export interface ApiGroupsAndRequests {
-  groups: ApiGroup[]
-  requests: ApiRequestEntry[]
-}
 
 // ---------- 主机脚本（scripts）----------
 //
 // 一段可以「一键在某台主机上执行」的命令文本（照搬 dogi 的 scripts 功能）。
-// 与接口请求同款：**全局一份**（不按项目），集合 + 分组落服务端数据目录，
+// **全局一份**（不按项目），集合 + 分组落服务端数据目录，
 // 经 state-ws 全量快照推给渲染端。
 //
-// 与接口请求的差别：脚本分组只有**一层**且不可嵌套（未分组恒在首位）——
+// 脚本分组只有**一层**且不可嵌套（未分组恒在首位）——
 // dogi 的脚本分组只承担「归类 + 排序」，不需要多级树。
 
 /**
@@ -3190,20 +2945,19 @@ export interface ScriptsAndGroups {
   scripts: ScriptEntry[]
 }
 
-// ---------- 数据导入 / 导出（左下角菜单：接口请求 / 主机 / 脚本）----------
+// ---------- 数据导入 / 导出（左下角菜单：主机 / 脚本）----------
 //
-// 照搬 dogi 的 `TransferPayload`（`src/shared/types.ts`）：**一套外壳、三类数据共用**，
+// 照搬 dogi 的 `TransferPayload`（`src/shared/types.ts`）：**一套外壳、两类数据共用**，
 // 靠 `kind` 区分，分组与条目分开存。格式与 dogi 逐字段一致，所以
-// **dogi 导出的 `api.json` / `hosts.json` 能直接导进来**，反向也能被 dogi 读回去。
+// **dogi 导出的 `hosts.json` 能直接导进来**，反向也能被 dogi 读回去。
 
 /**
  * 可导入 / 导出的数据类型（一种类型 = 一个 JSON 文件 / zip 里的一个条目）。
  *
- * 与 dogi 的差别只有一处：dogi 是 `hosts | notes | api`，fizz 没有笔记，
- * 多了「主机脚本」。`hosts` / `api` 这两个 kind 名与 dogi **保持一致**，
- * 否则 dogi 导出的文件会被判成「内容类型与文件名不符」而拒收。
+ * `hosts` 这个 kind 名与 dogi **保持一致**，否则 dogi 导出的文件会被判成
+ * 「内容类型与文件名不符」而拒收。「主机脚本」是 fizz 自己的扩展。
  */
-export type TransferKind = 'hosts' | 'api' | 'scripts'
+export type TransferKind = 'hosts' | 'scripts'
 
 /** 导出的文件形态：`zip` = 一个压缩包（可含多类）；`json` = 单类一份纯 JSON */
 export type TransferFormat = 'zip' | 'json'
@@ -3211,7 +2965,7 @@ export type TransferFormat = 'zip' | 'json'
 /**
  * 单个 JSON 文件的结构（zip 里的一个条目，或 `format: 'json'` 时的整个文件）。
  *
- * `groups` / `items` 刻意是 `unknown[]`：三类数据的条目形状各不相同，这里只做
+ * `groups` / `items` 刻意是 `unknown[]`：各类数据的条目形状各不相同，这里只做
  * 「是不是数组」这一层校验，具体字段由 `@fizz/workspace` 的 transfer 模块逐类收敛。
  */
 export interface TransferPayload {
@@ -3219,16 +2973,16 @@ export interface TransferPayload {
   version: 1
   kind: TransferKind
   exportedAt: number
-  /** 分组（接口请求分组 / 主机无分组 / 脚本分组） */
+  /** 分组（主机无分组 / 脚本分组） */
   groups: unknown[]
-  /** 条目：接口请求 / 主机配置 / 脚本 */
+  /** 条目：主机配置 / 脚本 */
   items: unknown[]
 }
 
 /** 解析出的一个「可导入项」：对应 zip 里的一个文件（或单文件 JSON 的那一份） */
 export interface TransferEntry {
   kind: TransferKind
-  /** zip 内的文件名，如 `api.json`；单文件 JSON 时是用户选的文件名 */
+  /** zip 内的文件名，如 `hosts.json`；单文件 JSON 时是用户选的文件名 */
   file: string
   /** 条目数（不含分组） */
   itemCount: number

@@ -7,8 +7,8 @@
  * 几条刻意的约定：
  * - 路径用**相对工作区**的写法：Fizz 的模型一直按「路径相对工作区根」工作，
  *   改绝对路径会让它把服务器路径写进文件内容里；
- * - 读 / 查 / 执行结果后面还会追加一段「子目录 AGENTS.md 规则」（`nestedDocs`），
- *   这是 Fizz 的项目规则加载机制；
+ * - 子目录 `AGENTS.md` 规则不在这里追加：内置插件 `context-injection` 挂 `tool:result`
+ *   钩子按需补（工具只负责返回文件内容）；
  * - 每个工具多一个 `intent` 字段（内置插件 `plugins/tool-intent` 注入，用于审批文案）。
  *
  * 所有工具都绑定一个工作区根目录（root），文件路径经 `resolveInside` 越界校验后落盘。
@@ -158,14 +158,6 @@ export interface AgentToolOptions {
    * 会自动漏放（静默多给能力），白名单则是显式失败（少一个 key 直接抛错）。
    */
   includeTools?: string[]
-  /**
-   * **子目录规则**的按需加载钩子：`read` 每次调用后带上目标路径（绝对）与是否目录，
-   * 返回非空文本就追加到工具结果后面。
-   *
-   * 由 `@fizz/agent` 注入（读 `<目录>/AGENTS.md`，按会话去重）；不传 = 行为与从前一致。
-   * 钩子抛错不影响工具结果本身（规则只是补充说明）。
-   */
-  nestedDocs?: (absPath: string, isDirectory: boolean) => Promise<string | null>
   /**
    * 工作区后端（本地 / 远端）。不传 = 用 `root` 现建本地后端（行为与从前一致）。
    *
@@ -624,13 +616,6 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
     return null
   }
 
-  /** 把按需加载的子目录规则附在工具结果后面（没有规则 / 钩子抛错就原样返回） */
-  const withNestedDocs = async (text: string, abs: string, isDirectory: boolean): Promise<string> => {
-    if (!opts.nestedDocs) return text
-    const extra = await opts.nestedDocs(abs, isDirectory).catch(() => null)
-    return extra ? `${text}\n\n${extra}` : text
-  }
-
   const all = {
     read: tool({
       description:
@@ -686,7 +671,9 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
           rows.push({ number: i + 1, text: line })
         }
         const out = formatReadOutput(display, rows, startLine, totalLines, truncatedByBytes)
-        return withNestedDocs(out, abs, false)
+        // 子目录规则不在这里追加：内置插件 `context-injection` 挂 `tool:result` 钩子按需补
+        // （见 `plugins/context-injection`），工具本身只管读文件。
+        return out
       }
     }),
 

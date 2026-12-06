@@ -1,21 +1,16 @@
 "use client";
 
 import { useCallback } from 'react'
-import { toast } from 'sonner'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
-import { renameToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { requestReloadTab } from '../tab-reload'
-import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import {
   activateTab,
   activeTabKey,
-  conversationOfTab,
   cycleTab,
   getPanelState,
   requestCloseGroup,
   requestCloseTabs,
   setActiveGroup,
 } from '@fizz/agent-kit/shared/lib/panel-store'
+import { usePanelRegistry } from './registry'
 import type { GroupActions } from './types'
 
 /**
@@ -40,28 +35,11 @@ import type { GroupActions } from './types'
  * `selectWorkspace` + `loadMessages`，重复打开等于白拉一次历史。
  */
 export function useGroupActions(): GroupActions {
-  const { app, openConversation } = useAppContext()
+  const { actions } = usePanelRegistry()
 
   const syncConversation = useCallback(
-    (key: string): void => {
-      // 标签 key 不是会话 id：指向谁问 store（`undefined` = 工具标签，不参与）
-      const conversationId = conversationOfTab(key)
-      if (conversationId === undefined) return
-      if (conversationId === null) {
-        if (app.activeConversationId === null) return
-        app.openConversation(null, { keepScroll: true })
-        return
-      }
-      if (conversationId === app.activeConversationId) return
-      /*
-       * `keepScroll`：**切标签不是「打开会话」**。这条会话的面板一直在内存里（后台标签
-       * 只是 `hidden`，滚动盒与 scrollTop 都还在），用户翻在上面读的时候点到别的标签再
-       * 点回来，不该被复位落底（用户报的「切回来列表自己跳到底部」）。
-       * 从侧栏 / 通知 / 深链打开走的是别的入口，那边照旧落底。
-       */
-      openConversation(conversationId, undefined, { keepScroll: true })
-    },
-    [app, openConversation]
+    (key: string): void => actions.activate(key),
+    [actions]
   )
 
   /**
@@ -148,19 +126,11 @@ export function useGroupActions(): GroupActions {
    *   不回写主机清单 / 接口清单 / 脚本名，**标签关掉就恢复原名**（登记表条目被回收）。
    *   这些标签的名字本来就来自各自功能区的数据，标签条上的改动不该反向污染它们。
    *
-   * 「新对话」草稿标签没有名字可改（它就是那个页面的语义）。
+   * 「新对话」内容标签没有名字可改（它就是那个页面的语义）。
    */
   const renameTab = useCallback(
-    (key: string, title: string): void => {
-      const conversationId = conversationOfTab(key)
-      if (conversationId === undefined) {
-        renameToolTab(key, title)
-        return
-      }
-      if (conversationId === null) return
-      void app.renameConversation(conversationId, title)
-    },
-    [app]
+    (key: string, title: string): void => actions.rename(key, title),
+    [actions]
   )
 
   /**
@@ -173,26 +143,11 @@ export function useGroupActions(): GroupActions {
    * - **工具标签** → `requestReloadTab` 的卸载重挂（接口页重发请求、插件面重新 `render()`）。
    *   这条路会先问标签自己的 `beforeReload` 守卫。
    *
-   * 「新对话」草稿标签没有会话可加载，走工具标签那条（重挂一次，等于清掉面板现场）。
+   * 「新对话」内容标签没有会话可加载，走工具标签那条（重挂一次，等于清掉面板现场）。
    */
   const reloadTab = useCallback(
-    (key: string): void => {
-      const conversationId = conversationOfTab(key)
-      if (conversationId) {
-        // 正在生成时 store 会拒绝（权威历史会把流式现场整段盖掉）—— 这里先说清为什么没反应。
-        // 现读 store 而不是 `app.runningConversations`：外壳投影已冻结这份聚合状态
-        // （见 `useAgentApp` 的 shellKeys），读 app 会拿到旧值。
-        if (useAgentStore.getState().runningConversations[conversationId]) {
-          toast('这一轮还在生成，先停止再刷新')
-          return
-        }
-        void app.reloadConversation(conversationId)
-        return
-      }
-      // 草稿标签（没有会话可加载）与工具标签：卸载重挂一次，先过标签自己的守卫
-      void requestReloadTab(key)
-    },
-    [app]
+    (key: string): void => actions.reload(key),
+    [actions]
   )
 
   /**

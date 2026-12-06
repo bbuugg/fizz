@@ -29,6 +29,10 @@
     "./browser": {
       "types": "./src/browser.ts",
       "default": "./src/browser.ts"
+    },
+    "./quote-pointer": {
+      "types": "./src/quote-pointer.ts",
+      "default": "./src/quote-pointer.ts"
     }
   },
   "files": [

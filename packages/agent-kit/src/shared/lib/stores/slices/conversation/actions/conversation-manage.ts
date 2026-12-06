@@ -9,6 +9,7 @@ import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/sha
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
+import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
 
 export function createConversationManageActions(
   ctx: ConvInternals,
@@ -60,7 +61,7 @@ export function createConversationManageActions(
       );
       get().openConversation(newest?.id ?? null);
     },
-    newConversation: async (workspaceId, title, target, done) => {
+    newConversation: async (workspaceId, title, target, done, draftTabKey) => {
       /**
        * `done` 只调一次（成功 / 失败都要调，见接口注释）。`settle` 收成幂等：早退的几条
        * 分支都从同一个出口走，漏一条就等于「转圈永远不停」。
@@ -80,7 +81,9 @@ export function createConversationManageActions(
        * 服务端会当场建一个临时工作区（目录 `<数据目录>/conversations/<会话 id>`）再建会话，
        * 返回的 `created.workspaceId` 就是它 —— 会话永远绑在真实工作区上。
        */
-      const wid = workspaceId ?? get().activeWorkspaceId;
+      const sourceDraft = draftTabKey ? get().conversationDrafts[draftTabKey] : undefined;
+      if (draftTabKey && !sourceDraft) return settle(null);
+      const wid = workspaceId ?? (sourceDraft ? sourceDraft.workspaceId : get().activeWorkspaceId);
       /**
        * 目录不在了就别建：服务端 `POST /api/conversations` 也有同一道校验（那才是真拦），
        * 但它的错误要等一个往返才回来；这里先拦一道，让**所有入口**（侧栏「新建会话」按钮 /
@@ -100,12 +103,10 @@ export function createConversationManageActions(
         // 草稿页（新任务页）上选好的 MCP / 浏览器偏好 / 思考强度都是**待定选择**：
         // 跟着会话一起落库，否则用户白选。
         // `target` 里已显式带了 mcpServerIds 时以它为准（调用方更清楚）。
-        const draftSettings = get().draftSettings;
+        const draftSettings = sourceDraft?.settings ?? get().draftSettings;
         const sourceConversationId = resolveConvId(undefined);
-        const {
-          activeWorkspaceId: sourceWorkspaceId,
-          draftAcp: draft,
-        } = get();
+        const sourceWorkspaceId = get().activeWorkspaceId;
+        const draft = sourceDraft ? sourceDraft.acp : get().draftAcp;
         const mcpServerIds = target?.mcpServerIds ?? draftSettings.mcpServerIds;
         const browserSettings = draftSettings.browserSettings;
         const reasoningEffort = draftSettings.reasoningEffort;
@@ -180,7 +181,8 @@ export function createConversationManageActions(
         // 乐观用户消息，造成消息区闪一下。等待期间用户若切走，迟到结果只并入清单、不抢焦点。
         if (
           resolveConvId(undefined) === sourceConversationId &&
-          get().activeWorkspaceId === sourceWorkspaceId
+          get().activeWorkspaceId === sourceWorkspaceId &&
+          (!draftTabKey || activeTabKey() === draftTabKey)
         ) {
           set({
             activeWorkspaceId: created.workspaceId,
@@ -190,7 +192,7 @@ export function createConversationManageActions(
           saveActiveConversationId(created.id);
         }
         // 只消费本次创建的草稿；等待期间新选的档位属于下一次创建。
-        if (draft && get().draftAcp === draft) set({ draftAcp: null });
+        if (!draftTabKey && draft && get().draftAcp === draft) set({ draftAcp: null });
         // 会话已经建好、界面立刻就能用：档位下发在上面（要等 agent 应答），那几百毫秒
         // 不该继续转圈 —— 用户已经从「空态页」切进会话里了
         return settle(created.id);

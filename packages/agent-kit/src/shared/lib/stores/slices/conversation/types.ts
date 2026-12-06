@@ -237,6 +237,15 @@ export interface DraftAcpState {
   permissionMode: AcpPermissionMode | null;
 }
 
+/** 未发送对话的现场按标签隔离；storageScope 是可跨刷新恢复的草稿地址，不是标签身份。 */
+export interface ConversationDraft {
+  workspaceId: string | null;
+  settings: ScopedSettings;
+  acp: DraftAcpState | null;
+  creating: boolean;
+  storageScope: string;
+}
+
 export interface ConversationSlice {
   // ---------- 状态 ----------
   slices: Record<string, ConvSlice>;
@@ -253,9 +262,13 @@ export interface ConversationSlice {
    * 「焦点会话的现场」—— `openConversation` 每开一个会话都按那个会话重写一遍。单标签
    * 时看不出问题（焦点即视图），分屏时就一起变：点一下标签，两个 composer 的模型 pill、
    * MCP、浏览器开关跟着同步（用户报过）。现在会话的现场只有一份真源（会话清单项），
-   * 全局只留草稿页这一份 —— 读到它时请明确「这是草稿」。
+   * 这一份只兼容无标签的旧入口；多标签视图使用 conversationDrafts[tabKey].settings。
    */
   draftSettings: ScopedSettings;
+  conversationDrafts: Record<string, ConversationDraft>;
+  createConversationDraft: (tabKey: string, storageScope?: string) => void;
+  dropConversationDraft: (tabKey: string) => void;
+  selectDraftWorkspace: (tabKey: string, workspaceId: string | null) => void;
   /**
    * 「开始新对话」页选中的 ACP agent 的**档位快照**（还没有会话，所以不能挂在会话上）。
    *
@@ -326,7 +339,7 @@ export interface ConversationSlice {
    *
    * 分屏时视图层必须走这里。别指望有一份「当前会话的现场」可读：那样的字段已经不存在了。
    */
-  scopedSettingsOf: (conversationId: string | null) => ScopedSettings;
+  scopedSettingsOf: (conversationId: string | null, draftTabKey?: string) => ScopedSettings;
   /**
    * 切换本轮的模型 / 后端。
    *
@@ -337,7 +350,7 @@ export interface ConversationSlice {
    *
    * 没有 `scope` 的话，分屏里在 B 标签选模型会把 A（焦点）会话的待发目标一起改掉。
    */
-  setChatTarget: (target: ChatTarget | null, scope?: string | null) => void;
+  setChatTarget: (target: ChatTarget | null, scope?: string | null, draftTabKey?: string) => void;
   /**
    * 改这个会话的思考强度（`null` = 跟随模型默认）；新任务页 = 待定选择。
    * `scope` 语义同 `setChatTarget`。
@@ -345,6 +358,7 @@ export interface ConversationSlice {
   setReasoningEffort: (
     effort: AiReasoningEffort | null,
     scope?: string | null,
+    draftTabKey?: string,
   ) => void;
   /**
    * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
@@ -352,21 +366,21 @@ export interface ConversationSlice {
    * 幂等：同一个 agent 已经探过（成功或失败）就直接返回，别每次点下拉都起一个进程。
    * 探针失败只写 `error`，不抛 —— 页面上退化成「默认档」，不挡用户发送。
    */
-  probeDraftAcp: (agentId: string, modelId?: string) => Promise<void>;
+  probeDraftAcp: (agentId: string, modelId?: string, draftTabKey?: string) => Promise<void>;
   /** 新任务页选模式（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
-  setDraftAcpMode: (modeId: string | null) => void;
+  setDraftAcpMode: (modeId: string | null, draftTabKey?: string) => void;
   /** 新任务页选思考档（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
-  setDraftAcpThought: (value: string | null) => void;
+  setDraftAcpThought: (value: string | null, draftTabKey?: string) => void;
   /** 新任务页选权限答复档（null = 逐次询问）；没有 draftAcp 时忽略 */
-  setDraftAcpPermissionMode: (mode: AcpPermissionMode | null) => void;
+  setDraftAcpPermissionMode: (mode: AcpPermissionMode | null, draftTabKey?: string) => void;
   /** 清掉草稿态（切回内置 agent / 建完会话后调） */
-  clearDraftAcp: () => void;
+  clearDraftAcp: (draftTabKey?: string) => void;
   /**
    * 设置允许使用的 MCP server 清单（全量覆盖，空 = 全不选）。
-   * 有会话立刻持久化；没有（新任务页）则写进 `draftSettings`，随会话创建落库。
+   * 有会话立刻持久化；没有（新任务页）则按 draftTabKey 写独立草稿，随会话创建落库。
    * `scope` 语义同 `setChatTarget`。
    */
-  setMcpServerIds: (ids: string[], scope?: string | null) => void;
+  setMcpServerIds: (ids: string[], scope?: string | null, draftTabKey?: string) => void;
   /**
    * 设置**某个会话**的浏览器偏好（总开关 / 来源）。传入的是**部分字段**，与该会话
    * 当前值合并后整体落库（服务端的 target 契约是整体对象语义）。
@@ -376,6 +390,7 @@ export interface ConversationSlice {
   setBrowserSettings: (
     patch: Partial<BrowserSettings>,
     scope?: string | null,
+    draftTabKey?: string,
   ) => void;
   setPermissionMode: (mode: AiPermissionMode, scope?: string | null) => void;
   /** 命令沙箱开关（存本地；下一轮生效，不影响正在跑的那轮） */
@@ -433,6 +448,15 @@ export interface ConversationSlice {
     conversationId: string | null,
     opts?: { keepScroll?: boolean },
   ) => void;
+  /**
+   * 给空着的草稿页补上「上次用过的模型」（只填空，不动用户已经选好的那份）。
+   *
+   * 由 `refresh()` 在模型 / ACP agent 清单落地后调用：刷新后直接落在草稿页
+   * （关光标签 + 刷新、工作区里没有会话、首次启动）时，没有任何入口调
+   * `openConversation(null)`，草稿就停在 store 初值上 —— 记着的模型明明在，
+   * pill 却显示「选择模型」。清单一到就该补上。
+   */
+  fillDraftTarget: () => void;
   retryLoadMessages: () => void;
   /**
    * 重新加载一条 ACP 会话：空闲时用 `session/load` 整体重建消息；
@@ -484,6 +508,7 @@ export interface ConversationSlice {
       mcpServerIds?: string[];
     },
     done?: (conversationId: string | null) => void,
+    draftTabKey?: string,
   ) => Promise<string | null>;
   deleteConversation: (
     id: string,
@@ -598,8 +623,8 @@ export interface ConversationSlice {
     onStarted?: () => void,
     /** 发到哪条会话（`null` = 新对话页 → 建新会话）。语义同 `send` 的 `scope` */
     scope?: string | null,
-    /** 新对话页发起建会话的主区域标签身份；会话建好后仅此标签可接收它 */
-    draftTabKey?: string,
+    /** 新对话内容发起建会话的主区域标签身份；会话建好后仅此标签可接收它 */
+    sourceTabKey?: string,
   ) => Promise<boolean>;
   /**
    * 带附件时允许空正文（files 非空即可发）；流式中 → 入队，本轮结束由泵自动发出。
@@ -623,8 +648,8 @@ export interface ConversationSlice {
      * 分屏下这是必须的：两个标签同时可见，用户在非焦点标签里发消息不能发到焦点会话上。
      */
     scope?: string | null,
-    /** 新对话页发起建会话的主区域标签身份；不传时不做草稿标签来源绑定 */
-    draftTabKey?: string,
+    /** 新对话内容发起建会话的主区域标签身份；不传时不做来源绑定 */
+    sourceTabKey?: string,
   ) => Promise<boolean>;
   /**
    * 运行中插话：活跃会话在跑 → 递服务端收件箱（agent 下一个工具步骤边界注入）；

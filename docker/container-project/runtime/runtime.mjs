@@ -442,6 +442,153 @@ function browserUserAgent(mode, actualDesktopUa) {
 }
 /** 手机 UA 对应的 `navigator.platform`（桌面不覆盖，保持宿主原样） */
 var MOBILE_PLATFORM = "Linux armv8l";
+// packages/contracts/src/quote-pointer.ts
+/**
+* 引用（划选消息里的一段话）在**正文文本**里的标记协议。
+*
+* 放在 contracts 而不是渲染端：**写**它的（输入框序列化）与**读**它的（消息里的引用 chip、
+* 跳转高亮）在 `agent-kit`，而**发给模型之前**要把它变成人话的是 `agent` —— 三边共用同一份
+* 协议，才不会出现「一边改了格式、另一边再也认不出来」。
+*
+* ## 形态：一枚普通 markdown 链接（行内）
+*
+* ```markdown
+* 看下 [会扫描本次筛选后的报名数据](./fizz-quote?m=m1&s=12&e=30&p=…&q=…&c=这段没看懂) 这句
+* ```
+*
+* - `label` = **引用原文**（压成一行）：模型 / 复制 / 任何 markdown 阅读器都直接读到被引用的话；
+* - 地址是**相对路径**：`sanitize` 的自定义协议白名单会摘掉 `fizz-quote://` 这类 href，而
+*   `./…` 相对地址不在协议检查里，能活到渲染端（harden 会把它归一成 `/fizz-quote…`，
+*   所以解析端两种前缀都认）；
+* - `m` = 来源消息 id（没有出处时省略，这条引用就只是不可跳转的引用）；
+* - `s` / `e` / `p` / `q` = 定位口径（见渲染端的 `agent-kit/shared/lib/quote-text.ts`：
+*   **渲染后正文**的归一化偏移 + 两侧上下文，不是 markdown 原文的偏移）；
+* - `c` = 批注（可选；输入框里那枚 chip 与消息里的引用 chip 都会**优先显示它**，原文仍留在
+*   label 里，随时能看到 / 复制走）；
+* - `src` = 纯显示用的来源标签（划选位置所在的工具卡文件名之类）。
+*
+* ## 为什么行内而不是引用块
+*
+* 引用要能像普通文字一样排在句子里（一行可以有多个、前后继续写字），块级的 `>` 做不到。
+* 行内之后原文只能跟着链接走 —— 这就是它进 `label` 的原因。
+*
+* ## 旧版：`> 原文` + 末行 `fizz-quote://v1/…` 指针
+*
+* 引用还是块级节点那版存下的草稿 / 已经发出去的历史消息里，它是一段引用块、出处单独一行
+* （`quoteMarkTextOf` / `quoteMarkOfText`）—— 那些内容不能再改，读的时候两种形态都要认。
+*/
+/** 相对路径（harden 归一化之后可能带前导 `/`） */
+var QUOTE_LINK_PATHS = ["/fizz-quote?", "./fizz-quote?"];
+/** 旧版指针行的前缀（`v1`：消息 id + 定位参数） */
+var POINTER_PREFIX = "fizz-quote://v1/";
+function unescapeLabel(text) {
+	return text.replace(/\\(.)/g, "$1");
+}
+/** 原文压成一行：链接的 label 不能带换行（markdown 会把 `]` 后的部分当正文） */
+function flattenLabel(text) {
+	return text.replace(/\s+/g, " ").trim();
+}
+/**
+* 一枚链接 → 引用；不是我们写出去的引用链接时返回 `null`。
+*
+* 判据缺一条都会把手打的链接吃成引用：地址必须是 `./fizz-quote?` / `/fizz-quote?`，
+* `s` / `e` 必须是非负整数且 `e >= s`，label 不能是空的。
+*/
+function quoteMarkOfLink(label, href) {
+	const path = QUOTE_LINK_PATHS.find((prefix) => href.startsWith(prefix));
+	if (!path) return null;
+	const query = new URLSearchParams(href.slice(path.length));
+	const start = query.get("s");
+	const end = query.get("e");
+	if (!start || !end || !/^\d{1,16}$/.test(start) || !/^\d{1,16}$/.test(end)) return null;
+	const from = Number(start);
+	const to = Number(end);
+	if (to < from) return null;
+	const text = unescapeLabel(label).trim();
+	if (!text) return null;
+	return {
+		messageId: query.get("m") ?? "",
+		text,
+		start: from,
+		end: to,
+		prefix: query.get("p") ?? "",
+		suffix: query.get("q") ?? "",
+		source: query.get("src") ?? "",
+		comment: query.get("c") ?? ""
+	};
+}
+/**
+* 一行文字 → 旧版指针；不是指针行时返回 `null`。
+*
+* 「整行就是指针」才算：正文里提到这个 scheme 的句子（`参见 fizz-quote://…`）不动。
+*/
+function quoteMarkOfText(line) {
+	const trimmed = line.trim();
+	if (!trimmed.startsWith(POINTER_PREFIX)) return null;
+	const rest = trimmed.slice(16);
+	const mark = rest.indexOf("?");
+	if (mark <= 0) return null;
+	let messageId;
+	try {
+		messageId = decodeURIComponent(rest.slice(0, mark));
+	} catch {
+		return null;
+	}
+	if (!messageId) return null;
+	const query = new URLSearchParams(rest.slice(mark + 1));
+	const start = query.get("s");
+	const end = query.get("e");
+	if (!start || !end || !/^\d{1,16}$/.test(start) || !/^\d{1,16}$/.test(end)) return null;
+	const from = Number(start);
+	const to = Number(end);
+	if (to < from) return null;
+	return {
+		messageId,
+		text: "",
+		start: from,
+		end: to,
+		prefix: query.get("p") ?? "",
+		suffix: query.get("q") ?? "",
+		source: query.get("src") ?? "",
+		comment: ""
+	};
+}
+/** `> ` 前缀（旧版引用块的一行） */
+var QUOTED_LINE = /^>\s?(.*)$/;
+/** 旧版指针行（可能带 `> ` 前缀） → 指针 */
+function pointerOfLine(line) {
+	const quoted = QUOTED_LINE.exec(line);
+	return quoteMarkOfText(quoted ? quoted[1] ?? "" : line);
+}
+/**
+* 正文 → 去掉旧版指针行的那份（指针只服务渲染端，进模型上下文只是噪音）。
+*
+* 只删「整行就是指针」的行；正文里提到这个 scheme 的句子不动。
+*/
+function stripQuotePointers(text) {
+	if (!text.includes("fizz-quote://")) return text;
+	return text.split("\n").filter((line) => !pointerOfLine(line)).join("\n");
+}
+/** 正文里的引用链接（label 允许 `\]` 这类转义） */
+var QUOTE_LINK = /\[((?:\\[\s\S]|[^\\\]])*)\]\((\/fizz-quote\?[^()\s]*|\.\/fizz-quote\?[^()\s]*)\)/g;
+/**
+* 发给模型 / 外部 agent 的正文：把引用还原成**人话**。
+*
+* 两种形态都认：
+* - 行内链接 → `> 原文`，有批注再补一行 `批注：…`（批注也是用户写的话，模型必须看到）；
+* - 旧版块引用 → 指针行整行删掉，`> 原文` 原样留着。
+*
+* 地址里的偏移 / 来源标签对模型没有意义，一并丢掉。
+*/
+function quotesToPlainText(text) {
+	if (!text.includes("fizz-quote")) return text;
+	return stripQuotePointers(text.replace(QUOTE_LINK, (whole, label, href) => {
+		const quote = quoteMarkOfLink(label, href);
+		if (!quote) return whole;
+		const lines = `> ${flattenLabel(quote.text)}`;
+		return quote.comment ? `${lines}\n批注：${flattenLabel(quote.comment)}` : lines;
+	}));
+}
 // packages/agent/src/model-messages.ts
 /**
 * 轮内压缩：摘要已经覆盖了「`retainedFrom` 那一轮里、到 `through` 这条调用为止」的过程，
@@ -705,7 +852,7 @@ async function toModelMessageGroups(history, opts) {
 		const msg = history[i];
 		const messages = groups[i];
 		if (msg.role === "user") {
-			const text = msg.parts.map((p) => p.type === "text" ? p.text : "").join("").trim();
+			const text = quotesToPlainText(msg.parts.map((p) => p.type === "text" ? p.text : "").join("").trim());
 			const omittedImages = perMessage.get(i)?.omittedImages ?? 0;
 			const omittedNote = omittedImages > 0 ? `（用户发送了 ${omittedImages} 张图片，但当前模型未开启图片输入，这些图片已省略）` : "";
 			const { parts, notes } = attachmentsToParts(plannedByMessage.get(i) ?? []);
@@ -1213,6 +1360,10 @@ var EventsService = class extends Service {
 	waterfall(name, args, fallback) {
 		return this.ctx.waterfall(name, args, fallback);
 	}
+	/** 异步版 waterfall（逐个 await 监听器，`next()` 返回 Promise）：给需要现读内容的钩子用 */
+	async waterfallAsync(name, args, fallback) {
+		return this.ctx.waterfallAsync(name, args, fallback);
+	}
 	/** 收集型：返回第一个「非 undefined」的监听器结果 */
 	bail(name, ...args) {
 		return this.ctx.bail(name, ...args);
@@ -1399,6 +1550,17 @@ var Context = class Context {
 		return s;
 	}
 	/**
+	* 界面语言（`ctx.locale`）：见 `LocaleService`。
+	*
+	* 只有**回合 context** 提供（宿主建 turn context 时 set），设置页 inspect 与长驻 context
+	* 都没有 —— 想用它生成提示词文案的插件请写 `ctx.inject(['locale'], …)`。
+	*/
+	get locale() {
+		const s = this.get("locale");
+		if (!s) throw new Error("locale 服务未提供：这个 context 不知道界面语言（请用 inject: [\"locale\"] 声明依赖）");
+		return s;
+	}
+	/**
 	* 会话证据源（`ctx.conversation`）：只有**正在跑的一轮对话**才提供。
 	*
 	* 给的是当前会话可回溯的原始证据（压缩前的历史 + 本轮已发生的工具过程），只读、
@@ -1556,6 +1718,27 @@ var Context = class Context {
 			return chain[index](...args, next);
 		};
 		return next();
+	}
+	/**
+	* 异步版 waterfall：逐个 `await` 监听器，`next()` 返回 Promise。
+	*
+	* 给「结果要现读文件 / 查状态才能改写」的钩子用（如 `tool:result` 追加子目录规则）。
+	* 语义与同步版**逐条一致**（同一套冒泡顺序、同一个 `next` 不传递 override 的约定），
+	* 只是把「返回值」换成「await 到的值」—— 同步监听器照常可用，不需要改写成 async。
+	*/
+	async waterfallAsync(name, args, fallback) {
+		const chain = [];
+		for (let c = this; c; c = c.parent) {
+			const set = c._listeners.get(name);
+			if (set) chain.push(...set);
+		}
+		let index = -1;
+		const next = async (...override) => {
+			index += 1;
+			if (index >= chain.length) return fallback(...override.length ? override : args);
+			return await chain[index](...args, next);
+		};
+		return await next();
 	}
 	/** 收集型：第一个返回非 undefined 的监听器结果胜出 */
 	bail(name, ...args) {
@@ -1769,6 +1952,11 @@ var ToolsService = class extends Service {
 * 渲染顺序 = priority 升序、同序按注册先后 —— 所以内置的基础提示词用 priority 0
 * 注册在最前，插件想插在后面用更大的 priority。
 *
+* 正文可以是**静态字符串**，也可以是 `() => string | Promise<string>`：后者在 `render()`
+* 时才求值，用来放「每轮现读」的内容（如项目规则 `AGENTS.md`、当前分支、系统状态）。
+* 之所以不要求插件在 apply 里同步算好：apply 是同步的，而读文件 / 查状态都是异步的；
+* 逼插件 `readFileSync` 会把事件循环卡住，也没法走远端工作区。
+*
 * `render()` 用空行（`\n\n`）连接各段，空文本段直接跳过（便于插件「先注册、运行期
 * 再决定填不填内容」）。
 */
@@ -1806,14 +1994,50 @@ var PromptService = class extends Service {
 		const i = this._order.indexOf(id);
 		if (i >= 0) this._order.splice(i, 1);
 	}
-	/** 按渲染顺序列出非空段 */
+	/**
+	* 按渲染顺序列出段落（函数段无法预判空，一律视为非空）。
+	*
+	* 只给「看看注册了什么」用；真正拼正文请用 `render()` —— 那里会把函数段求值再判空。
+	*/
 	list() {
-		const pos = new Map(this._order.map((id, i) => [id, i]));
-		return [...this._byId.values()].filter((s) => s.text.trim().length > 0).sort((a, b) => a.priority - b.priority || (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+		return this.sorted().filter((s) => typeof s.text === "function" || s.text.trim().length > 0);
 	}
-	/** 拼接成最终提示词正文（缺省空行分隔） */
-	render(separator = "\n\n") {
-		return this.list().map((s) => s.text).join(separator);
+	/** 拼接成最终提示词正文（缺省空行分隔）；函数段在这里求值，返回空串的段被跳过 */
+	async render(separator = "\n\n") {
+		const parts = [];
+		for (const section of this.sorted()) {
+			const text = typeof section.text === "function" ? await section.text() : section.text;
+			if (text.trim().length > 0) parts.push(text);
+		}
+		return parts.join(separator);
+	}
+	sorted() {
+		const pos = new Map(this._order.map((id, i) => [id, i]));
+		return [...this._byId.values()].sort((a, b) => a.priority - b.priority || (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+	}
+};
+// packages/plugin/src/services/locale.ts
+/**
+* 界面语言服务（`ctx.locale`）：把「用户当前选的是中文还是英文」交给插件。
+*
+* ## 为什么需要它
+*
+* 插件生成的提示词段落（如项目规则文档的说明文字、注入内容的引导语）要跟界面语言走。
+* 但插件**不能 import `@fizz/i18n`**：插件目录是 jiti 现场跑的独立源码，打包后 workspace
+* 包解析不到（与 `@fizz/plugin` 同一条限制）。语言又是个模块级全局（`setLanguage`），
+* 插件侧拿不到，只能由宿主交过来。
+*
+* 提供时机：`runAgent` 建 turn context 时 set；设置页 inspect、长驻 context 不提供 ——
+* 想用它的插件请写 `ctx.inject(['locale'], …)`，别放进顶层 `inject`。
+*/
+var LocaleService = class extends Service {
+	language;
+	constructor(ctx, language = "zh") {
+		super(ctx);
+		this.language = language;
+	}
+	get name() {
+		return "locale";
 	}
 };
 // packages/plugin/src/services/workspace.ts
@@ -1843,10 +2067,13 @@ var WorkspaceService = class extends Service {
 	path;
 	/** 项目显示名 */
 	label;
+	/** 远端工作区（见 `WorkspaceInfo.remote`） */
+	remote;
 	constructor(ctx, info) {
 		super(ctx);
 		this.path = normalize(String(info?.path ?? ""));
 		this.label = String(info?.name ?? "");
+		this.remote = info?.remote === true;
 	}
 	get name() {
 		return "workspace";
@@ -2033,6 +2260,10 @@ var ModelsService = class extends Service {
 *   around 范式。见 Context.waterfall 的实现注释。
 * - **emit（只通知）**：`turn:start` / `turn:finish` 这类生命周期事件，参数是一个对象。
 *
+* 需要 `await` 才能算出结果的钩子走 `waterfallAsync`（`tool:result` 就是）：监听器逐个被
+* await，`next()` 返回 Promise。同步钩子（`tool:call` / `prompt:render`）保持同步，
+* 因为它们处在「一行都不该变慢」的路径上（入参增量每帧、提示词每个前缀）。
+*
 * 归属（与 `ctx.tools` 完全同款，是本模块存在的理由）：`hooks` 服务由 `runAgent`
 * 建在 **turn context** 上，插件 `ctx.hooks.on(...)` 注册的监听器因此落在 turn context、
 * 能被同一轮的 `waterfall` / `emit` 看见；而 disposer 经 `bindEffect` 记在**插件 fiber** 上，
@@ -2056,7 +2287,14 @@ var ModelsService = class extends Service {
 var HOOKS = {
 	/** 工具调用前：参数 `(toolName, input)`，可改写成新的 input */
 	toolCall: "tool:call",
-	/** 工具返回后：参数 `(toolName, output)`，可改写成新的 output */
+	/**
+	* 工具返回后：参数 `(toolName, output, input)`，可改写成新的 output。
+	*
+	* ⚠️ 这条是**异步** waterfall（`waterfallAsync`）：监听器可以 await 现读文件 / 查状态
+	* 再改写（如按 `read` 的路径追加子目录规则），`next()` 返回 Promise。同步监听器照常可用。
+	* 拿到 `input` 是为了知道「这次调用用了什么参数」—— 钩子只在入参之后触发，但过去只传
+	* `toolName` + `output`，需要按路径做事的监听器只能猜。
+	*/
 	toolResult: "tool:result",
 	/**
 	* 工具**展示标注**：参数 `ToolAnnotationInput`，返回 `ToolAnnotation`（`{}` = 不表态）。
@@ -2705,7 +2943,7 @@ var COMMON = {
 	"返回设置": "Back to settings",
 	"关闭设置": "Close settings",
 	"数据": "Data",
-	"把三类数据（接口请求 / 主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。": "Package the three kinds of data (API requests / hosts / scripts) into a file to take elsewhere, or import it back on another device. Importing merges items by name and does not clear existing data first.",
+	"把两类数据（主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。": "Package the two kinds of data (hosts / scripts) into a file to take elsewhere, or import it back on another device. Importing merges items by name and does not clear existing data first.",
 	"导出数据": "Export data",
 	"导入数据": "Import data",
 	"文件管理": "Files",
@@ -2752,6 +2990,13 @@ var SETTINGS = {
 	"偏好": "Preferences",
 	"AI": "AI",
 	"模型 ({count})": "Models ({count})",
+	"会话标题生成模型": "Conversation title model",
+	"不启用": "Off",
+	"已关闭会话标题生成": "Conversation title generation is off",
+	"已保存会话标题模型": "Conversation title model saved",
+	"保存失败": "Failed to save",
+	"选中后，新会话发出的第一条消息会用它生成会话名，内置模型与外部 Agent（ACP）会话都适用；不选则不生成。只发一次很短的请求，选一个便宜的小模型即可。": "When selected, the first message of a new conversation is used to name it — for both built-in models and external Agent (ACP) sessions. Leave it off to disable title generation. It is a single short request, so a cheap small model is enough.",
+	"原来选的模型已不可用，请重新选择；在此之前不会生成标题。": "The previously selected model is no longer available. Pick another one; until then no titles will be generated.",
 	"Agents ({count})": "Agents ({count})",
 	"MCP ({count})": "MCP ({count})",
 	"技能 ({count})": "Skills ({count})",
@@ -2789,15 +3034,10 @@ var SETTINGS = {
 	"没找到对外网卡，只能在本机用": "No external network interface found; only local access is available.",
 	"登录密码": "Login password",
 	"凭据改过了：点右边应用（会重启监听，已连接的页面需要重新登录）": "Credentials changed: click apply on the right (restarts listening; connected pages must sign in again)",
-	"首次打开时设置密码（只存哈希）": "Set a password on first open (only its hash is stored)",
-	"修改密码": "Change password",
-	"修改远程访问密码": "Change remote access password",
-	"新密码只保存哈希": "Only the hash of the new password is stored",
-	"当前密码": "Current password",
+	"浏览器登录用（只存哈希）": "Used to sign in from a browser (only the hash is stored)",
 	"新密码": "New password",
-	"确认新密码": "Confirm new password",
+	"保存密码": "Save password",
 	"新密码不能为空": "New password cannot be empty",
-	"两次输入的新密码不一致": "The new passwords do not match",
 	"密码已更新": "Password updated",
 	"修改密码失败": "Failed to change password",
 	"应用新凭据（重启监听）": "Apply new credentials (restart listening)",
@@ -3017,7 +3257,61 @@ var SETTINGS = {
 	"清除网站数据": "Clear site data",
 	"清除这个会话的网站数据？": "Clear this conversation’s site data?",
 	"会关掉浏览器，并删除这个会话的 Cookie、登录状态、本地存储与缓存。会话与聊天记录不受影响；下次启动浏览器需要重新登录。": "This closes the browser and deletes this conversation’s cookies, sign-in state, local storage and cache. The conversation and its chat history are untouched; the next browser start will need a fresh sign-in.",
-	"已清除这个会话的网站数据": "Cleared this conversation’s site data"
+	"已清除这个会话的网站数据": "Cleared this conversation’s site data",
+	"语音": "Voice",
+	"本机语音转写": "On-device speech-to-text",
+	"麦克风收音在本机完成，转写由这台机器上的服务端加载本地模型完成 —— 音频不出本机，也不需要任何云服务。": "The microphone is captured locally and transcription runs on a local model in the server on this machine — audio never leaves it and no cloud service is needed.",
+	"模型已加载 · 后端 {backend}": "Model loaded · backend {backend}",
+	"模型未加载（第一次转写时会自动加载）": "Model not loaded yet (it loads on the first transcription)",
+	"平台 {platform}": "Platform {platform}",
+	"当前连的是远端服务端：转写跑在那台机器上，音频会上传过去。": "You are connected to a remote server: transcription runs there, so the audio is uploaded to it.",
+	"下载一次即可，文件存放在数据目录的 speech/models 下。": "Download once; files are stored under speech/models in the data directory.",
+	"流式": "Streaming",
+	"可翻译成英文": "Can translate to English",
+	"{list} 等 {count} 种": "{list} and {count} languages in total",
+	"使用": "Use",
+	"删除": "Delete",
+	"下载": "Download",
+	"取消 {percent}%": "Cancel {percent}%",
+	"转写方式": "Transcription engine",
+	"自动：后端在本机时用本机模型（桌面端唯一可行的一条），连远端服务端时优先用浏览器识别。": "Auto: uses the local model when the backend runs on this machine (the only working path on desktop), and prefers browser recognition when connected to a remote server.",
+	"自动": "Auto",
+	"本机模型": "Local model",
+	"浏览器识别": "Browser recognition",
+	"识别语言": "Recognition language",
+	"中文": "Chinese",
+	"模型不支持的语言会回落到模型默认（自动判定）。": "Languages the model does not support fall back to the model default (auto-detected).",
+	"推理与内存": "Inference and memory",
+	"加速": "Acceleration",
+	"自动（有 GPU 就用）": "Auto (use GPU when available)",
+	"仅 CPU": "CPU only",
+	"空闲卸载": "Idle unload",
+	"5 分钟": "5 minutes",
+	"15 分钟": "15 minutes",
+	"1 小时": "1 hour",
+	"常驻": "Keep loaded",
+	"静音过滤": "Silence filtering",
+	"自动跳过静音段，减少模型把空白听成字。首次开启会下载一个 1MB 的检测模型。": "Skips silent stretches so the model does not hallucinate words from silence. Enabling it downloads a 1 MB detector model once.",
+	"支持中文等多语言，边说边出字（推荐）": "Multilingual including Chinese, transcribes while you speak (recommended)",
+	"纯英文听写，速度最快、准确率最高": "English-only dictation, fastest and most accurate",
+	"语言最全（99 种），支持翻译成英文，速度偏慢": "Broadest language coverage (99), can translate to English, slower",
+	"语音活动检测：滤掉静音、把长录音切在停顿处": "Voice activity detection: filters silence and cuts long recordings at pauses",
+	"麦克风": "Microphone",
+	"输入设备": "Input device",
+	"选择用来收声音的输入设备。只对本机模型转写生效；用「浏览器识别」时由系统决定输入设备。": "Pick the input device used to capture your voice. This only applies to on-device transcription; browser recognition uses whatever the system provides.",
+	"系统默认设备": "System default device",
+	"指定的麦克风（当前未连接）": "Selected microphone (not connected)",
+	"麦克风 {index}": "Microphone {index}",
+	"授权并刷新": "Grant access and refresh",
+	"测试麦克风": "Test microphone",
+	"停止试音": "Stop testing",
+	"对着麦克风说话": "Speak into the microphone",
+	"已获得麦克风权限，设备列表已刷新": "Microphone access granted; the device list is refreshed",
+	"还没有麦克风权限，设备名称暂时不可见；点「授权并刷新」后就能按名称挑选。": "Microphone access has not been granted yet, so device names are hidden. Click \"Grant access and refresh\" to pick by name.",
+	"麦克风权限被拒绝，需要在系统 / 浏览器的站点设置里手动允许。": "Microphone access was denied. Allow it manually in the system or browser site settings.",
+	"麦克风权限被拒绝：请在系统 / 浏览器的站点设置里允许后重试": "Microphone access was denied: allow it in the system or browser site settings and retry.",
+	"没有可用的麦克风（设备被占用或未接入）": "No microphone available (the device is busy or not connected).",
+	"当前环境不支持麦克风采集": "This environment cannot capture microphone audio."
 };
 // packages/i18n/src/dict/agent.ts
 /**
@@ -3510,6 +3804,12 @@ var AGENT = {
 */
 var CHAT = {
 	"未知项目": "Unknown project",
+	"添加批注": "Add a comment",
+	"添加批注（可选）…": "Add an optional comment…",
+	"跳转到被引用的内容": "Go to the quoted text",
+	"（空引用）": "(empty quote)",
+	"取消": "Cancel",
+	"保存": "Save",
 	"临时会话": "Scratch conversations",
 	"取消归档 {title}": "Unarchive {title}",
 	"彻底删除": "Delete permanently",
@@ -3644,6 +3944,10 @@ var CHAT = {
 	"未连接服务端，无法上传附件": "Not connected to the server; cannot upload attachments",
 	"上传附件": "Upload attachments",
 	"上传附件（图片 / 文档）": "Upload attachments (images / documents)",
+	"选择要引用的文件": "Choose a file to reference",
+	"正在搜索文件…": "Searching files…",
+	"没有匹配的文件": "No matching files",
+	"只显示了前 {count} 个匹配，再敲几个字缩小范围": "Showing the first {count} matches; type a few more characters to narrow it down",
 	"文档": "Documents",
 	"仅支持图片及 PDF、DOCX、TXT、Markdown、CSV、JSON 文档": "Only images and PDF, DOCX, TXT, Markdown, CSV, JSON documents are supported",
 	"文件大小不能超过 10MB": "Files must not exceed 10MB",
@@ -3890,20 +4194,20 @@ var CHAT = {
 	"发送（本轮结束后自动执行）": "Send (runs automatically after this turn)",
 	"松开以添加附件": "Release to attach",
 	"停止录音": "Stop recording",
-	"语音输入（也可按住 Alt+V 说话）": "Voice input (or hold Alt+V to talk)",
+	"语音输入（也可按住 Alt+M 说话）": "Voice input (or hold Alt+M to talk)",
 	"语音识别服务没有接管麦克风（按钮会显示录音中，但实际收不到声音）。可换用 Chrome 或检查网络后再试。": "The speech recognition service did not start capturing audio (the button shows recording, but no sound is received). Try Chrome or check your network and retry.",
+	"还没有可用的语音模型：请到「设置 → 语音」里下载并选择一个模型": "No speech model available yet: go to Settings → Voice to download and select one.",
+	"当前环境不支持本机语音转写": "On-device speech-to-text is not available in this environment.",
+	"语音转写超时（服务端没有返回结果）": "Speech-to-text timed out (the server returned no result).",
+	"语音通道已断开": "The voice channel was disconnected.",
 	"停止本轮": "Stop this turn",
 	"正在创建会话…": "Creating conversation…",
 	"正在创建会话": "Creating conversation",
 	"暂时无法发送": "Cannot send right now",
 	"斜线命令": "Slash commands",
-	"生成项目约束文档": "Generate AGENTS.md",
-	"读一遍这个项目后生成 AGENTS.md（下一轮对话会被全文注入系统提示词）": "Read this project and generate AGENTS.md (injected in full on the next turn)",
 	"提交改动": "Commit changes",
 	"让模型看当前改动、生成提交信息并提交": "Have the model review the changes, write the commit message and commit",
-	"先选一个有磁盘目录的项目（内置「任务」没有目录，写不了 AGENTS.md）": "Select a project with a directory first (the built-in \"Tasks\" workspace has no directory, so AGENTS.md cannot be written)",
 	"先选一个有磁盘目录的项目（内置「任务」没有目录，提交不了）": "Select a project with a directory first (the built-in \"Tasks\" workspace has no directory, so it cannot commit)",
-	"没能发出 /init：这一下被拦住了（没有可用会话），稍后再试": "Could not send /init: it was blocked (no available conversation). Try again later.",
 	"没能发出 /git-commit：这一下被拦住了（没有可用会话），稍后再试": "Could not send /git-commit: it was blocked (no available conversation). Try again later.",
 	"工具权限：{label}": "Tool permission: {label}",
 	"切换模型（下一轮生效）": "Switch model (applies next turn)",
@@ -4148,16 +4452,6 @@ var HOSTS = {
 	"{d} 天 {h} 时": "{d}d {h}h",
 	"{h} 时 {m} 分": "{h}h {m}m",
 	"{m} 分": "{m}m"
-};
-// packages/i18n/src/dict/api.ts
-/**
-* 接口请求模块英文文案：接口请求的导航文案。该模块界面目前直接写中文，未接入 `t()`，新文案加到这里。
-*
-* key = 中文原文；未翻译的条目自动回落到中文。
-*/
-var API = {
-	"接口请求": "API requests",
-	"接口": "API"
 };
 // packages/i18n/src/dict/workspace.ts
 /**
@@ -4737,6 +5031,7 @@ var WORKSPACE = {
 	"它们全都没被 git 跟踪，会**直接从磁盘上删除**。": "None of them are tracked by git; all will **be deleted from disk**.",
 	"其中 {count} 个还没被 git 跟踪，会**直接从磁盘上删除**。": "{count} of them are not tracked by git and will **be deleted from disk**.",
 	"历史提交": "Commit history",
+	"提交时间（本地）：{time}": "Commit time (local): {time}",
 	"加载更多": "Load more",
 	"查看 {short} 改了什么": "Show what {short} changed",
 	"收起 {short} 的改动": "Collapse changes in {short}",
@@ -4757,7 +5052,16 @@ var WORKSPACE = {
 	"没有可复制的提交哈希": "No commit hash to copy",
 	"二进制": "Binary",
 	"没有可展示的文本差异（二进制文件，或只有权限 / 模式变化）": "No displayable text diff (binary file, or only permission / mode changes)",
-	"文件已删除（没有原文可对比）": "File deleted (no original content to compare)"
+	"文件已删除（没有原文可对比）": "File deleted (no original content to compare)",
+	"{count} 行未修改": "{count} unmodified lines",
+	"统一视图": "Unified view",
+	"并排视图": "Split view",
+	"自动折行": "Wrap lines",
+	"关闭自动折行": "Disable line wrapping",
+	"并排视图固定折行": "Split view always wraps lines",
+	"展开全部未修改行": "Expand all unmodified lines",
+	"收起全部未修改行": "Collapse all unmodified lines",
+	"复制 diff": "Copy diff"
 };
 ({
 	...COMMON,
@@ -4765,7 +5069,6 @@ var WORKSPACE = {
 	...AGENT,
 	...CHAT,
 	...HOSTS,
-	...API,
 	...WORKSPACE
 });
 // packages/i18n/src/index.ts
@@ -6090,13 +6393,14 @@ function createLocalBackend(root) {
 				mtimeMs: st.mtimeMs
 			};
 		},
-		async readDir(p) {
+		async readDir(p, opts) {
 			const entries = await promises.readdir(p, { withFileTypes: true });
+			const withSize = opts?.withSize !== false;
 			const out = [];
 			for (const ent of entries) {
 				const type = ent.isDirectory() ? "dir" : ent.isFile() ? "file" : ent.isSymbolicLink() ? "symlink" : "other";
 				let size;
-				if (type === "file") size = await promises.stat(join(p, ent.name)).then((s) => s.size).catch(() => void 0);
+				if (type === "file" && withSize) size = await promises.stat(join(p, ent.name)).then((s) => s.size).catch(() => void 0);
 				out.push({
 					name: ent.name,
 					type,
@@ -6589,12 +6893,6 @@ function buildTools(root, opts, shellScope) {
 		if (versionOf(stat) !== prior) return `cannot write "${display}": file changed since it was read — re-read the file, then retry`;
 		return null;
 	};
-	/** 把按需加载的子目录规则附在工具结果后面（没有规则 / 钩子抛错就原样返回） */
-	const withNestedDocs = async (text, abs, isDirectory) => {
-		if (!opts.nestedDocs) return text;
-		const extra = await opts.nestedDocs(abs, isDirectory).catch(() => null);
-		return extra ? `${text}\n\n${extra}` : text;
-	};
 	return filterToolSet({
 		read: tool({
 			description: "Read a UTF-8 text file and return line-numbered content.",
@@ -6635,8 +6933,7 @@ function buildTools(root, opts, shellScope) {
 						text: line
 					});
 				}
-				const out = formatReadOutput(display, rows, startLine, totalLines, truncatedByBytes);
-				return withNestedDocs(out, abs, false);
+				return formatReadOutput(display, rows, startLine, totalLines, truncatedByBytes);
 			}
 		}),
 		write: tool({
@@ -8321,241 +8618,6 @@ new BrowserSessionManager();
 	"- The browser is real: clicks and typing affect the live page (they may submit forms, place orders, or delete data) — explain before irreversible actions;",
 	"- To see what the page looks like, use browser_snapshot (text snapshot); it is better than a screenshot for understanding structure."
 ].join("\n");
-// packages/agent/src/project-doc.ts
-/**
-* 项目约束文档（`AGENTS.md`）与分层规则。
-*
-* 文档来源分两类，每轮对话开始时现读、合并后整段注入系统提示词：
-*
-* 1. **全局规则**：`<配置目录>/AGENTS.md`（缺省 `~/.config/fizz/AGENTS.md`，
-*    `CLAUDE.md` 作兼容回落）。跨项目通用的个人偏好放这里；
-* 2. **项目规则**：工作区根目录的 `AGENTS.md` / `CLAUDE.md`。
-*
-* **子目录规则**不整段注入，而是在模型 `read` / `glob` 碰到该目录时按需追加
-* （见 `readNestedProjectDocs`）—— 规则要作用于某目录的代码时才需要它，提前把所有
-* `AGENTS.md` 收进来只会稀释上下文。
-*
-* 两类来源都支持行内 `@相对路径` 导入（递归、循环保护、限制在工作区 / 配置目录内）。
-*
-* 为什么根文档**全文注入**，而不是「给个路径让模型自己 read」：
-* 约束要在模型**动手之前**就生效。等它想起来去读时，第一版改动往往已经写歪了。
-* 渐进式披露（先给清单、正文按需加载）适合「技能」这种按任务触发的东西，
-* 不适合「全程适用的规则」—— 规则必须一直在场。
-*
-* 为什么根文档只读**工作区根目录**、不向上找父目录：
-* 工作区就是用户在 Fizz 里选定的项目根，语义明确；向上递归会在 monorepo 里
-* 把无关的父级文档一起吸进来，反而稀释了真正的项目约束。
-*/
-/** 依次尝试的文件名：AGENTS.md 为主，CLAUDE.md 作兼容回落 */
-var PROJECT_DOC_NAMES = ["AGENTS.md", "CLAUDE.md"];
-/** 子目录规则单条上限：按需加载的文档不该再吃掉半个上下文 */
-var MAX_NESTED_DOC_CHARS = 8192;
-/** 超过这个大小就不读了：防的是被误命名成 AGENTS.md 的巨型文件（正常文档不会有这么大） */
-var MAX_READ_BYTES = 4194304;
-/** `@import` 递归深度上限（防手写链式导入把每轮成本拉满） */
-var MAX_IMPORT_DEPTH = 5;
-/** 一次最多展开多少个导入文件（同一层与递归合计） */
-var MAX_IMPORTED_FILES = 40;
-/** 单次工具调用最多附带几份子目录规则（通常只命中 1 份） */
-var MAX_NESTED_PER_CALL = 3;
-/** 子目录规则向上收集时跳过的目录（与工作区文件树同一套常识性黑名单） */
-var SKIP_DIR_NAMES = /* @__PURE__ */ new Set([
-	".git",
-	"node_modules",
-	".fizz",
-	"dist",
-	"build",
-	".next",
-	"coverage",
-	".turbo",
-	".cache"
-]);
-/**
-* 按「二级标题」边界截断：宁可少给一条完整规则，也不要把一条规则切成半句话
-* （半句话比没有更糟 —— 模型会拿它当完整规则执行）。
-*
-* 最后一个 `## ` 位置太靠前（不足上限一半）说明这份文档不是按二级标题分节的，
-* 那就硬截 —— 否则可能只注入一个标题就结束了。
-*/
-function truncateAtSection(text, max) {
-	if (text.length <= max) return { text };
-	const head = text.slice(0, max);
-	const cut = head.lastIndexOf("\n## ");
-	if (cut < max / 2) return { text: head };
-	const section = (head.slice(cut + 1).split("\n", 1)[0] ?? "").replace(/^#+\s*/, "").trim();
-	return {
-		text: head.slice(0, cut),
-		...section ? { section } : {}
-	};
-}
-/** 绝对路径是否在 root 内（含 root 本身）；用 path.relative 判，跨盘符也安全 */
-function isInside(root, abs) {
-	const rel = relative(resolve(root), resolve(abs));
-	return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
-}
-/** 统一成 `/` 分隔（提示词 / glob 都按 POSIX 口径），相对工作区根 */
-function toPosixRelative(root, abs) {
-	return relative(resolve(root), resolve(abs)).split(sep).join("/");
-}
-async function readDocFile(file) {
-	try {
-		const stat = await promises.stat(
-			/* turbopackIgnore: true */
-			file
-		);
-		if (!stat.isFile() || stat.size === 0 || stat.size > MAX_READ_BYTES) return null;
-		return (await promises.readFile(
-			/* turbopackIgnore: true */
-			file,
-			"utf8"
-		)).replace(/^\uFEFF/, "").trim() || null;
-	} catch {
-		return null;
-	}
-}
-/**
-* 展开文档里的 `@相对路径` 导入（整行一条，与 Claude Code 的约定一致）。
-*
-* - 相对路径按**当前文档所在目录**解析；也接受绝对路径；
-* - 目标必须落在 `boundary`（项目文档 = 工作区根，全局文档 = 配置目录）内，
-*   否则只留一句跳过说明 —— 不让一份项目文档把 `/etc/passwd` 吸进提示词；
-* - 循环导入直接丢弃；文件数 / 深度都有上限。
-*/
-async function expandImports(text, file, opts) {
-	if (opts.depth >= MAX_IMPORT_DEPTH) return text;
-	const out = [];
-	for (const line of text.split("\n")) {
-		const match = /^\s*@(\S+)\s*$/.exec(line);
-		if (!match || match[1].includes("://")) {
-			out.push(line);
-			continue;
-		}
-		const target = match[1].replace(/^['"]|['"]$/g, "");
-		const abs = isAbsolute(target) ? resolve(target) : resolve(dirname(file), target);
-		if (!isInside(opts.boundary, abs)) {
-			out.push(`<!-- 已跳过工作区外的导入：@${target} -->`);
-			continue;
-		}
-		if (opts.seen.has(abs)) continue;
-		if (opts.count.value >= MAX_IMPORTED_FILES) {
-			out.push(line);
-			continue;
-		}
-		const imported = await readDocFile(abs);
-		if (!imported) {
-			out.push(line);
-			continue;
-		}
-		opts.seen.add(abs);
-		opts.count.value += 1;
-		out.push(await expandImports(imported, abs, {
-			...opts,
-			depth: opts.depth + 1
-		}));
-	}
-	return out.join("\n");
-}
-/** 从历史消息里恢复「已经注入过哪些子目录规则」（marker 里的相对路径） */
-function extractNestedDocPaths(history) {
-	const loaded = /* @__PURE__ */ new Set();
-	let serialized;
-	try {
-		serialized = JSON.stringify(history ?? []);
-	} catch {
-		return loaded;
-	}
-	for (const match of serialized.matchAll(/<nested-project-doc path="([^"]+)"/g)) loaded.add(match[1]);
-	return loaded;
-}
-/**
-* 读一份**子目录规则**（按需加载）：从目标路径所在目录向上找到工作区根，
-* 把还没注入过的 `AGENTS.md` / `CLAUDE.md` 依次收集（根目录的文档已整段注入，跳过）。
-*
-* 返回 null = 没有新规则；返回文本会附在 `read` / `glob` 的结果后面。
-* `loaded` 由调用方持有（按会话恢复），同一个 marker 不会重复注入。
-*/
-async function readNestedProjectDocs(workspacePath, targetPath, loaded, isDirectory) {
-	if (!workspacePath) return null;
-	const root = resolve(workspacePath);
-	const target = resolve(targetPath);
-	if (!isInside(root, target)) return null;
-	if (!isDirectory && PROJECT_DOC_NAMES.includes(basename(target))) return null;
-	let dir = isDirectory ? target : dirname(target);
-	const chain = [];
-	while (dir !== root && isInside(root, dir)) {
-		if (!SKIP_DIR_NAMES.has(basename(dir))) chain.push(dir);
-		const parent = dirname(dir);
-		if (parent === dir) break;
-		dir = parent;
-	}
-	chain.reverse();
-	const blocks = [];
-	for (const current of chain) {
-		if (blocks.length >= MAX_NESTED_PER_CALL) break;
-		for (const name of PROJECT_DOC_NAMES) {
-			const file = join(current, name);
-			const rel = toPosixRelative(root, file);
-			if (loaded.has(rel)) continue;
-			loaded.add(rel);
-			const raw = await readDocFile(file);
-			if (!raw) {
-				loaded.delete(rel);
-				continue;
-			}
-			const expanded = await expandImports(raw, file, {
-				boundary: root,
-				seen: new Set(loaded),
-				count: { value: 0 },
-				depth: 0
-			});
-			const { text, section } = truncateAtSection(expanded, MAX_NESTED_DOC_CHARS);
-			const dirLabel = toPosixRelative(root, current) || ".";
-			const truncNote = text.length < expanded.length ? `\n\n（该文档过长，以上为前 ${Math.round(text.length / expanded.length * 100)}%` + (section ? `（截至「${section}」）` : "") + `；需要时用 read 读 ${rel} 补全。）` : "";
-			blocks.push(`<nested-project-doc path="${rel}" dir="${dirLabel}">\n这是 ${dirLabel} 目录的规则，只作用于该目录及其子目录；与上层规则冲突时以更具体的这份为准。\n\n${text}${truncNote}\n</nested-project-doc>`);
-			break;
-		}
-	}
-	return blocks.length ? blocks.join("\n\n") : null;
-}
-/**
-* 项目约束文档的提示词段落。
-*
-* 措辞上刻意做三件事：① 说明**优先级高于本文其它约定**（否则模型会把它当参考资料，
-* 遇到冲突仍按通用习惯走）；② 要求**动手前先读完**（而不是「需要时参考」）；
-* ③ 声明**不要擅自修改**（它是项目维护者的文档，不是 agent 的产出物）。
-*/
-function buildProjectDocSection(doc) {
-	const en = getLanguage() === "en";
-	const sourceLine = en ? doc.sources.length > 1 ? `Merged this time: ${doc.sources.map((s) => `${s.label} (${s.file})`).join(", ")}` : `Source: ${doc.file}` : doc.sources.length > 1 ? `本次合并了：${doc.sources.map((s) => `${s.label}（${s.file}）`).join("、")}` : `来源：${doc.file}`;
-	const lines = en ? [
-		`Project constraint document: \`${doc.name}\` (${doc.file})`,
-		sourceLine,
-		"These are **rules the project maintainers/users wrote for the AI** (build and verification steps, code conventions, forbidden actions, past pitfalls).",
-		"They take priority over every other general convention in this prompt — when they conflict, follow the document; read it fully before acting.",
-		"When topics conflict, priority is: subdirectory rules > project rules > global rules.",
-		"Do not modify these files unless the user explicitly asks.",
-		"",
-		"<project-doc>",
-		doc.text,
-		"</project-doc>"
-	] : [
-		`项目约束文档：\`${doc.name}\`（${doc.file}）`,
-		sourceLine,
-		"这是**项目维护者 / 用户写给 AI 的规则**（构建与验证方式、代码约定、禁止事项、踩过的坑）。",
-		"它的优先级高于本提示词里其它一切通用约定 —— 与之冲突时以它为准；动手前先完整读一遍。",
-		"同一主题出现冲突时，优先顺序：子目录规则 > 项目规则 > 全局规则。",
-		"除非用户明确要求，不要修改这些文件。",
-		"",
-		"<project-doc>",
-		doc.text,
-		"</project-doc>"
-	];
-	if (doc.truncated) {
-		const percent = Math.round(doc.text.length / doc.totalChars * 100);
-		lines.push(en ? `⚠️ This document is too long (${doc.totalChars} chars); the text above is only the first ${percent}%` + (doc.section ? ` (up to “${doc.section}”)` : "") + `. If this task may touch later sections, read ${doc.file} with read first — do not guess.` : `⚠️ 该文档过长（共 ${doc.totalChars} 字符），以上只是前 ${percent}%` + (doc.section ? `（截至「${doc.section}」）` : "") + `。若这次任务可能涉及后面的章节，先用 read 读 ${doc.file} 补全，别凭猜测动手。`);
-	}
-	return lines.join("\n");
-}
 // packages/agent/src/prompt.ts
 /**
 * Agent 单轮对话的最大工具步数（**缺省值**，调用方可用 `RunAgentOptions.maxSteps` 覆盖）。
@@ -8624,10 +8686,9 @@ function stepBudgetReminder(state) {
 * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
 * 见 skills.ts 的渐进式披露说明）。
 *
-* `projectDoc` 是全局 + 工作区根合并后的规则文档（调用方用 `readProjectDoc` 读好传进来）：
-* 非空时追加「项目约束文档」段落，把项目自己的规则全文喂给模型 —— 见 project-doc.ts
-* 里「为什么全文注入」的说明。它排在技能之前：全程适用的规则，比「有哪些技能」
-* 更该被先看到。
+* ⚠️ **项目规则（AGENTS.md）不在这里拼**：注入归内置插件（`plugins/context-injection`，
+* 显示名「上下文注入」），它自己读盘、拼段落、按开关决定注不注。这里只管「这段身份 +
+* 工具约定 + 安全边界」的骨架，容器项目也一样 —— 它们由宿主额外渲染插件的提示词段。
 *
 * `previewPort` 只在**容器型项目**传（值 = 项目配置里那个容器内预览端口）：非 `undefined`
 * 时追加「预览服务端口」段落，告诉容器里的模型该监听哪个端口、该绑哪个地址 ——
@@ -8641,7 +8702,7 @@ function stepBudgetReminder(state) {
 * 客户端工具各自的闸），模型被拦时拿到的拒绝文案已经写清「当前是只读模式，请让用户
 * 去设置里切换」，信息一点没少。
 */
-function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], projectDoc, previewPort, containerStart, containerAutoStart) {
+function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previewPort, containerStart, containerAutoStart) {
 	const lines = getLanguage() === "en" ? [
 		`You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
 		"Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.",
@@ -8664,7 +8725,6 @@ function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], proje
 		"- 任务完成时用简洁的中文总结做了什么、验证结果如何、有何遗留。"
 	];
 	lines.push("", buildPlanningSection());
-	if (projectDoc) lines.push("", buildProjectDocSection(projectDoc));
 	const skillsSection = buildSkillsPromptSection(skills);
 	if (skillsSection) lines.push("", skillsSection);
 	if (previewPort !== void 0) lines.push("", buildPreviewPortSection(previewPort));
@@ -8914,6 +8974,9 @@ async function guardToolCall(name, source, input, options, deps, mode) {
 * 给工具集套上钩子：`tool:call` 可改写入参、`tool:result` 可改写返回
 * （钩子名与范式见 `@fizz/plugin` 的 hooks.ts）。
 *
+* `tool:result` 走**异步** waterfall 并带上本次入参：插件要按路径追加内容（子目录规则）
+* 必须现读文件，同步钩子做不到；不带 `input` 也认不出「刚读的是哪个文件」。
+*
 * 只包「有 `execute` 的工具」——AI SDK 的工具约定；没有 `execute` 的对象
 * **原样返回**，保持引用不变（测试里的假工具就是这种）。
 *
@@ -8933,7 +8996,11 @@ function wrapToolsWithHooks(tools, hooks) {
 			execute: async (input, ctx) => {
 				const realInput = hooks.waterfall(HOOKS.toolCall, [name, input], hookValue);
 				const output = await run(realInput, ctx);
-				return hooks.waterfall(HOOKS.toolResult, [name, output], hookValue);
+				return hooks.waterfallAsync(HOOKS.toolResult, [
+					name,
+					output,
+					realInput
+				], hookValue);
 			}
 		};
 	}
@@ -10744,14 +10811,13 @@ function assembleStandard(deps) {
 				})
 			} : {},
 			...deps.onBackgroundCommand ? { onBackgroundCommand: deps.onBackgroundCommand } : {},
-			skills: deps.skills ?? [],
-			...deps.nestedDocs ? { nestedDocs: deps.nestedDocs } : {}
+			skills: deps.skills ?? []
 		}) },
 		...deps.extraTools ? [{ plugin: rawToolsPlugin("extra-tools", deps.extraTools, { source: "extra-tools" }) }] : [],
 		...deps.plugins ?? [],
 		{ plugin: webToolsPlugin(deps.workspace.path, stopHooks, deps.workspaceBackend) }
 	];
-	const base = deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [], deps.projectDoc ?? null) : "你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。";
+	const base = deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? []) : "你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。";
 	const budgetHint = typeof deps.maxSteps === "number" && Number.isFinite(deps.maxSteps) ? stepBudgetHint(Math.max(1, Math.trunc(deps.maxSteps))) : "";
 	const extraPrompt = deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : "";
 	return {
@@ -10776,8 +10842,10 @@ async function mountAssembly(assembly, deps) {
 		ctx.set("hooks", hooks);
 		if (deps.workspace.path) ctx.set("workspace", new WorkspaceService(ctx, {
 			path: deps.workspace.path,
-			name: deps.workspace.name
+			name: deps.workspace.name,
+			...deps.workspace.remote ? { remote: true } : {}
 		}));
+		ctx.set("locale", new LocaleService(ctx, getLanguage() === "en" ? "en" : "zh"));
 		if (deps.evidence) ctx.set("conversation", new ConversationService(ctx, deps.evidence));
 		for (const mounted of assembly.plugins ?? []) try {
 			ctx.plugin(mounted.plugin, mounted.config);
@@ -10794,8 +10862,9 @@ async function mountAssembly(assembly, deps) {
 		tools = wrapToolsWithHooks(tools, hooks);
 		if (assembly.filterTools) tools = assembly.filterTools(tools);
 		ctx.prompt.section("builtin", assembly.instructions, { priority: 0 });
+		const rendered = await ctx.prompt.render();
 		return {
-			instructions: hooks.waterfall(HOOKS.promptRender, [ctx.prompt.render()], hookValue),
+			instructions: hooks.waterfall(HOOKS.promptRender, [rendered], hookValue),
 			tools,
 			hooks,
 			ctx
@@ -11161,8 +11230,6 @@ async function runAgent(opts) {
 	* 静态部分（系统提示词 + 工具集）整轮只建一次：它们同时是**上下文估算**的输入
 	* （见 `estimateBaseTokens`），重建不会变，但每次尝试重算会白跑一遍 schema 序列化。
 	*/
-	const loadedNestedDocs = extractNestedDocPaths(opts.history);
-	const nestedDocs = workspace.path && !workspace.remote ? (absPath, isDirectory) => readNestedProjectDocs(workspace.path, absPath, loadedNestedDocs, isDirectory) : null;
 	/**
 	* 装配输入：运行时把 scope / 权限通道 / 事件出口 / 行为开关汇总成这一份，
 	* 再交给调用方的 `assemble`（或标准装配）。装配函数是**纯函数**，不碰 context。
@@ -11171,7 +11238,6 @@ async function runAgent(opts) {
 		workspace,
 		...opts.workspaceBackend ? { workspaceBackend: opts.workspaceBackend } : {},
 		skills: opts.skills,
-		projectDoc: opts.projectDoc ?? null,
 		...opts.permissionMode ? { permissionMode: opts.permissionMode } : {},
 		...opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {},
 		...opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {},
@@ -11190,7 +11256,6 @@ async function runAgent(opts) {
 		...opts.plugins ? { plugins: opts.plugins } : {},
 		...opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {},
 		evidence: () => historyEvidence([...opts.evidenceHistory ?? opts.history, liveEvidence]),
-		...nestedDocs ? { nestedDocs } : {},
 		maxSteps: opts.maxSteps ?? MAX_STEPS
 	};
 	const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps);

@@ -22,18 +22,31 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import {
   EditorContent,
-  NodeViewContent,
   NodeViewWrapper,
   ReactNodeViewRenderer,
   type Editor,
   type NodeViewProps
 } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { X } from 'lucide-react'
-import { createContext, useContext, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { Pencil, Quote } from 'lucide-react'
+import {
+  createContext,
+  useContext,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode
+} from 'react'
+import { Button } from '@fizz/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
+import { Textarea } from '@fizz/ui/textarea'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mentionNameOf, mentionTokenAt } from '@fizz/agent-kit/shared/lib/file-mentions'
-import { quoteBlockOf, type ComposerDoc } from '@fizz/agent-kit/shared/lib/composer-doc'
+import {
+  quoteBlockOf,
+  type ComposerDoc,
+  type ComposerQuoteAttrs
+} from '@fizz/agent-kit/shared/lib/composer-doc'
+import type { QuoteDraft, QuoteMark } from '@fizz/contracts/quote-pointer'
 
 /**
  * 输入框对外的手柄。
@@ -47,30 +60,35 @@ export interface ComposerHandle {
   focus: () => void
   /** 此刻的正文文本（与 `value` 同一套序列化） */
   getText: () => string
-  /** 划选引用：把一段原文作为引用块插到光标处 */
-  insertQuote: (text: string, messageId?: string | null) => void
+  /** 划选引用：把一段原文（能带出处就带上，点它能跳回去）插到光标处 */
+  insertQuote: (quote: QuoteDraft) => void
   /** 把一段纯文字插到光标处（换行按段落断开） */
   insertText: (text: string) => void
 }
 
 /**
- * 点名节点要调「在文件面板里打开」—— node view 挂在 ProseMirror 的 React 树里，
- * 逐层传 props 传不进去，用一层 context 交给 Composer 提供。
+ * 点名节点要调「在文件面板里打开」、引用节点要调「跳回源消息并高亮」—— node view 挂在
+ * ProseMirror 的 React 树里，逐层传 props 传不进去，用一层 context 交给 Composer 提供。
  *
- * 不提供（没有文件面板的宿主）时点名仍可点，只是没有动作。
+ * 不提供（没有文件面板 / 消息区的宿主）时点名仍可点、引用只是不可跳转。
  */
 const MentionOpenContext = createContext<((path: string) => void) | null>(null)
+const QuoteOpenContext = createContext<((mark: QuoteMark) => void) | null>(null)
 
 export function ComposerEditorProvider({
   onOpenMention,
+  onOpenQuote,
   children
 }: {
   onOpenMention?: (path: string) => void
+  onOpenQuote?: (mark: QuoteMark) => void
   children: ReactNode
 }) {
   return (
     <MentionOpenContext.Provider value={onOpenMention ?? null}>
-      {children}
+      <QuoteOpenContext.Provider value={onOpenQuote ?? null}>
+        {children}
+      </QuoteOpenContext.Provider>
     </MentionOpenContext.Provider>
   )
 }
@@ -112,48 +130,43 @@ function MentionView({ node }: NodeViewProps) {
   )
 }
 
-/**
- * 引用块：内容是可编辑的段落（不是 atom —— 用户要能改错字 / 删几行），
- * 外观是左边一条竖线；右上角在悬停时给一颗「删除整段引用」的按钮。
- */
-function QuoteView({ node, editor, getPos }: NodeViewProps) {
-  const t = useT()
-  return (
-    <NodeViewWrapper className="group/quote relative my-1 border-l-2 border-border pl-2">
-      <NodeViewContent className="text-muted-foreground" />
-      {/* `contentEditable={false}`：这是 UI 控件，不是正文，不能被光标走进去 */}
-      <button
-        type="button"
-        contentEditable={false}
-        aria-label={t('删除这段引用')}
-        title={t('删除这段引用')}
-        className="absolute -top-1 right-0 flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/quote:opacity-100"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          const at = getPos()
-          if (typeof at !== 'number') return
-          editor
-            .chain()
-            .focus()
-            .deleteRange({ from: at, to: at + node.nodeSize })
-            .run()
-        }}
-      >
-        <X className="size-3.5" />
-      </button>
-    </NodeViewWrapper>
-  )
-}
-
 /** 点名节点定义（与 `ComposerMentionNode` 同形：只有一个 `path` 属性） */
 const MentionNode = Node.create({
   name: 'mention',
   group: 'inline',
   inline: true,
   atom: true,
-  selectable: true,
+  /**
+   * ⚠️ **不能开 `selectable`**：开着的时候，光标停在点名旁边按方向键，浏览器把光标落进
+   * 这枚 `contenteditable=false` 的节点里，ProseMirror 就把它当成 `NodeSelection`。
+   * 那一下有两个后果（用户报过「@xxx 不显示了，往右又出来；往左再打字就永远没了」）：
+   * 1. 节点选中态的文字按 `::selection` 上色（`--primary-foreground`），而这块不可编辑
+   *    区域的选中底色并不会被画出来 —— 看起来就是整枚点名凭空消失；
+   * 2. 此时打字是「替换选中内容」，整枚节点连同文件路径一起被吃掉，回不来。
+   * 关掉之后方向键只是普通移动光标，文字插在它前后，节点原样保留。
+   */
+  selectable: false,
   addAttributes() {
     return { path: { default: '' } }
+  },
+  /**
+   * 光标紧贴点名时，退格 / Delete 一次删掉整枚节点。
+   *
+   * `selectable: false` 之后 ProseMirror 自带的 `selectNodeBackward` 兜底也不生效了
+   * （它要求节点可选），正文中间的 chip 就只剩「拖选一段再删」一条路 —— 这里补回来。
+   */
+  addKeyboardShortcuts() {
+    const removeAdjacent = (side: 'before' | 'after') => ({ editor }: { editor: Editor }) => {
+      const { selection } = editor.state
+      if (!selection.empty) return false
+      const { $from } = selection
+      const node = side === 'before' ? $from.nodeBefore : $from.nodeAfter
+      if (!node || node.type.name !== 'mention') return false
+      const from = side === 'before' ? $from.pos - node.nodeSize : $from.pos
+      editor.view.dispatch(editor.state.tr.delete(from, from + node.nodeSize))
+      return true
+    }
+    return { Backspace: removeAdjacent('before'), Delete: removeAdjacent('after') }
   },
   parseHTML() {
     return [
@@ -175,33 +188,180 @@ const MentionNode = Node.create({
   }
 })
 
-/** 引用块定义（与 `ComposerQuoteNode` 同形；`messageId` 只有会话内引用时才有） */
+/**
+ * 引用：正文里一枚**行内** chip（不可编辑内容，原文 / 出处 / 批注都在 attrs 里）。
+ *
+ * ## 为什么是行内 chip
+ *
+ * 引用要像普通文字一样排在句子里：一行可以有多个、前后继续写字、太长就截断。块级引用
+ * （`> 原文`）做不到 —— 一条占一行，长一点就把输入框撑成一片灰条。
+ *
+ * 原文放进 attrs 之后，整条引用就是一个 `atom` 节点：光标进不去、方向键跨过、退格整段删。
+ *
+ * ## 外观
+ *
+ * 前面一枚引号图标（一眼看出这是引用），后面是显示用的文字：**有批注就显示批注**（用户
+ * 加批注就是为了说明「为什么引用它」），没有才显示原文。原文始终留在 attrs 与 tooltip 里。
+ * 铅笔**常驻**：批注是这个 chip 的半个功能，藏进 hover 等于让只有触屏的设备根本点不到
+ * （手机上永远没有 hover）。它做成淡灰小图标，不抢文字的分量。
+ *
+ * **不加底色、不加内边距**，与 `@文件` 点名同一档：主色文字 + hover 下划线就是它的全部
+ * 标识（曾经铺一层 `bg-foreground/5`，输入框里像塞了一排按钮，与正文脱节）。
+ * 唯一保留的是 `max-w` + 截断 —— 引用可能很长，不能把输入框撑成一大段。
+ *
+ * ## 批注存在哪
+ *
+ * 存在节点自己的 `comment` attrs 上（不再借用「引用后面那段正文」）：批注跟着引用走，
+ * 引用被删 / 被移动时批注不会孤零零留在原地。写进正文时它是链接地址里的 `c` 参数，
+ * 消息里的 chip 与发给模型的文本都从那里取。
+ */
+function QuoteView({ node, updateAttributes }: NodeViewProps) {
+  const t = useT()
+  const onOpenQuote = useContext(QuoteOpenContext)
+  const attrs = node.attrs as ComposerQuoteAttrs
+  const [commentOpen, setCommentOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  /** chip 只有一行：原文与批注都压平（完整原文看 tooltip） */
+  const text = attrs.text.replace(/\s+/g, ' ').trim()
+  const comment = (attrs.comment ?? '').replace(/\s+/g, ' ').trim()
+  /** chip 上显示的文字：有批注就显示批注，原文仍在 attrs / tooltip 里 */
+  const label = comment || text
+  const mark: QuoteMark | null = attrs.messageId
+    ? {
+        messageId: attrs.messageId,
+        text: attrs.text,
+        start: attrs.start ?? 0,
+        end: attrs.end ?? 0,
+        prefix: attrs.prefix,
+        suffix: attrs.suffix,
+        source: attrs.source,
+        comment: attrs.comment ?? ''
+      }
+    : null
+
+  const saveComment = (value: string): void => {
+    updateAttributes({ comment: value.trim() })
+    setCommentOpen(false)
+  }
+
+  return (
+    <NodeViewWrapper as="span" className="inline max-w-full" data-quote-chip="">
+      <button
+        type="button"
+        // 不拦 mousedown：点下去光标会先落进引用旁边，看起来像点错了
+        onMouseDown={(event: ReactMouseEvent) => event.preventDefault()}
+        onClick={() => {
+          if (mark) onOpenQuote?.(mark)
+        }}
+        disabled={!mark}
+        title={comment ? `${text}\n\n${comment}` : text}
+        className={
+          mark
+            ? 'mx-0.5 inline-block max-w-[20rem] cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap align-baseline text-left text-primary underline-offset-2 hover:underline'
+            : 'mx-0.5 inline-block max-w-[20rem] overflow-hidden text-ellipsis whitespace-nowrap align-baseline text-left text-primary'
+        }
+      >
+        <Quote aria-hidden="true" className="mr-0.5 inline size-3 align-[-0.15em]" />
+        {label || t('（空引用）')}
+      </button>
+      <Popover
+        open={commentOpen}
+        onOpenChange={(open) => {
+          // 打开时现读节点上的批注，关掉不保留草稿
+          if (open) setDraft(attrs.comment ?? '')
+          setCommentOpen(open)
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={t('添加批注')}
+            title={t('添加批注')}
+            onMouseDown={(event: ReactMouseEvent) => event.preventDefault()}
+            className="ml-0.5 inline-block rounded p-0.5 align-middle text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="size-3.5" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" className="w-80 gap-2">
+          <Textarea
+            variant="muted"
+            autoFocus
+            value={draft}
+            placeholder={t('添加批注（可选）…')}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                saveComment(draft)
+              }
+            }}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setCommentOpen(false)}>
+              {t('取消')}
+            </Button>
+            <Button size="sm" onClick={() => saveComment(draft)}>
+              {t('保存')}
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </NodeViewWrapper>
+  )
+}
+
+/** 引用节点定义（与 `ComposerQuoteNode` 同形：原文 / 出处 / 批注全在 attrs 里） */
 const QuoteNode = Node.create({
-  name: 'blockquote',
-  group: 'block',
-  content: 'paragraph+',
-  defining: true,
+  name: 'quote',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  /**
+   * ⚠️ 与点名节点同一条：开 `selectable` 会让光标落进这个不可编辑的节点里，
+   * 打字时整枚引用被「替换选中内容」吃掉。
+   */
+  selectable: false,
   addAttributes() {
-    return { messageId: { default: null } }
+    return {
+      text: { default: '' },
+      messageId: { default: null },
+      start: { default: null },
+      end: { default: null },
+      prefix: { default: '' },
+      suffix: { default: '' },
+      source: { default: '' },
+      comment: { default: '' }
+    }
+  },
+  /**
+   * 紧贴引用时退格 / Delete 一次删掉整枚。
+   *
+   * 引用是 atom、没有可选中的「内容」，`selectNodeBackward` 那套帮不上忙；
+   * 不补这条的话删一条引用只能拖选。
+   */
+  addKeyboardShortcuts() {
+    const removeAdjacent = (side: 'before' | 'after') => ({ editor }: { editor: Editor }) => {
+      const { selection } = editor.state
+      if (!selection.empty) return false
+      const { $from } = selection
+      const node = side === 'before' ? $from.nodeBefore : $from.nodeAfter
+      if (!node || node.type.name !== 'quote') return false
+      const from = side === 'before' ? $from.pos - node.nodeSize : $from.pos
+      editor.view.dispatch(editor.state.tr.delete(from, from + node.nodeSize))
+      return true
+    }
+    return { Backspace: removeAdjacent('before'), Delete: removeAdjacent('after') }
   },
   parseHTML() {
-    return [
-      {
-        tag: 'blockquote',
-        getAttrs: (element) => ({
-          messageId: (element as HTMLElement).getAttribute('data-message-id')
-        })
-      }
-    ]
+    return [{ tag: 'span[data-quote-chip]' }]
   },
   renderHTML({ HTMLAttributes }) {
+    // 只用于复制 / 调试：正文形态由 `composer-doc.ts` 负责，不走 DOM 序列化
     return [
-      'blockquote',
-      mergeAttributes({
-        'data-message-id': HTMLAttributes.messageId ?? undefined,
-        class: 'border-l-2 border-border pl-2'
-      }),
-      0
+      'span',
+      mergeAttributes({ class: 'text-primary' }),
+      String(HTMLAttributes.text ?? '')
     ]
   },
   addNodeView() {
@@ -338,16 +498,12 @@ export function insertPlainTextAt(editor: Editor, text: string): void {
 }
 
 /**
- * 划选引用：把一段原文作为引用块插到光标处。
+ * 划选引用：把一段原文（带出处就带上）作为引用插到光标处。
  *
- * 插入的是「引用块 + 一个空段落」：光标落在空段落里，用户接着写的就是针对这段引用的
- * 问题，不会顶在引用块最后一行上继续写（那会被 markdown 吃进引用里）。
+ * 插入的是「引用 + 一个空格」：引用是行内的，光标停在它后面，用户接着写的就是针对这段
+ * 引用的提问（批注走 chip 上那颗铅笔，见 `QuoteView` 的注释）。
  */
-export function insertQuoteBlock(
-  editor: Editor,
-  text: string,
-  messageId: string | null = null
-): void {
+export function insertQuoteBlock(editor: Editor, quote: QuoteDraft): void {
   // 没聚焦过（例如直接在消息列表里点「引用」）时，选区还停在文档开头 —— 那段引用应该
   // 落到正文末尾（用户接下来写的就是针对它的提问），不是插到最前面。
   const at = editor.isFocused
@@ -359,7 +515,7 @@ export function insertQuoteBlock(
   editor
     .chain()
     .focus()
-    .insertContentAt(at, [quoteBlockOf(text, messageId), { type: 'paragraph' }])
+    .insertContentAt(at, [quoteBlockOf(quote.text, quote.mark), { type: 'text', text: ' ' }])
     .run()
 }
 

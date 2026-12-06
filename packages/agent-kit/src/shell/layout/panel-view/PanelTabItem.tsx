@@ -24,7 +24,7 @@ import {
 } from '@fizz/ui/context-menu'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
-import { isDraftTab } from '@fizz/agent-kit/shared/lib/panel-store'
+import { getPanelState } from '@fizz/agent-kit/shared/lib/panel-store'
 import {
   horizontalRatio,
   PANEL_TAB_TYPE,
@@ -39,7 +39,13 @@ import {
   splitTab,
 } from '@fizz/agent-kit/shared/lib/panel-store'
 import type { TabMeta } from './types'
-import { tabIndexIn } from './tab-meta'
+
+/** 某标签在组内的下标（找不到给 0）—— 把「插到目标前 / 后」翻译成下标用。 */
+function tabIndexIn(groupId: string, tabKey: string): number {
+  const group = getPanelState().groups[groupId]
+  const index = group ? group.tabIds.indexOf(tabKey) : -1
+  return index < 0 ? 0 : index
+}
 
 export function PanelTabItem({
   tabKey,
@@ -89,12 +95,10 @@ export function PanelTabItem({
 
   const tabCount = groupTabIds.length
   /**
-   * 除了「新对话」草稿标签（名字就是那个页面的语义，改了没意义），**所有标签都能改名**：
-   * - **对话标签** → 改的是**会话标题**（落盘，侧栏同步）；
-   * - **工具标签** → 只改主区域标签的**显示名**（内存里的一层别名，关掉重开恢复原名，
-   *   不回写主机清单 / 接口清单，见 `renameToolTab`）。
+   * 是否可改名由标签功能贡献提供：会话功能的新对话内容没有业务标题，其他内容可以按
+   * 自己的领域动作改名。
    */
-  const renamable = !isDraftTab(tabKey)
+  const renamable = meta.canRename !== false
 
   /**
    * 拖放落点的「并入本组并切过去」要用**最新**的 `onActivate`（= `activateAndSync`）。

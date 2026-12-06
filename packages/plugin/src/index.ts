@@ -14,7 +14,9 @@ export { EventsService } from './services/events'
 export { ToolsService } from './services/tools'
 export type { ToolOrigin, ToolRegistration, RegisterToolOptions, ResolvedTool, ToolDecorator } from './services/tools'
 export { PromptService } from './services/prompt'
-export type { PromptSection, PromptSectionOptions } from './services/prompt'
+export type { PromptSection, PromptSectionOptions, PromptSectionText } from './services/prompt'
+export { LocaleService } from './services/locale'
+export type { PluginLanguage } from './services/locale'
 export { UiService } from './services/ui'
 export type {
   PluginConfigInput,

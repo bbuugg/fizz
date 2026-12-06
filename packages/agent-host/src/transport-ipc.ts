@@ -50,9 +50,7 @@ function buildRequest(input: AgentTransportRequest, signal?: AbortSignal): Reque
   /*
    * GET / HEAD 的正文**必须在这里摘掉**：WHATWG `Request` 的构造器对这种组合直接抛
    * （"Request with GET/HEAD method cannot have body"），整个 IPC 调用会失败。
-   * 这是桥本身的限制，不是「按方法丢数据」的业务判断：本应用的接口一律 POST 传载荷
-   * （接口请求功能的「GET 带正文」发生在**服务端**再发出去的那一跳，与这里无关，
-   * 见 `apps/server/src/server/api-client/http.ts`）。
+   * 这是桥本身的限制，不是「按方法丢数据」的业务判断：本应用的接口一律 POST 传载荷。
    */
   const hasBody = input.body !== undefined && method !== 'GET' && method !== 'HEAD'
   return new Request(`${ORIGIN}${input.path}`, {

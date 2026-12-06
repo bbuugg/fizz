@@ -20,7 +20,7 @@
  */
 import { loadPlugins } from '@fizz/plugin/loader'
 import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type UploadFileRef } from '@fizz/contracts/agent-api'
-import { defaultContextWindowFromEnv, rawToolsPlugin, readProjectDoc, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
+import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
@@ -43,6 +43,7 @@ import { getAcpImageSupport, runAcpAgent } from '@fizz/acp'
 import { discoverServerPlugins, withRuntimeConfig } from './plugin-roots'
 import { refreshPluginModels } from './plugin-models'
 import { serverSkillsForAgent } from './skill-roots'
+import { scheduleConversationTitle } from './conversation-title'
 import {
   createAttachmentResolver,
   readAttachmentBytes,
@@ -314,7 +315,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
 
   // 用户消息落盘：内置会话全量落；acp 会话的消息保存在 agent 侧（session/load 接回），
   // 本地只留会话元数据 —— 首轮顺手把自动标题补上（与容器型项目共用同一份口径）
-  const { userMessage, conversationTitle } = beginTurnUserMessage(input, conversation)
+  const { userMessage, title: autoTitle, conversationTitle } = beginTurnUserMessage(input, conversation)
   const isAcpConversation = conversation.backend === 'acp'
 
   const rejectTurn = (status: 400 | 404 | 500, message: string): StartTurnResult => {
@@ -426,14 +427,29 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     }
   }
 
-  // `path` 空的虚拟工作区（「任务」/「项目助手」）：技能目录与项目文档都在项目里，
-  // 没有就跳过 —— 不能让空串落进 `readProjectDoc` 的路径解析（那会相对进程 cwd 去找 AGENTS.md）
+  /**
+   * 首轮自动标题的后半段：`beginTurnUserMessage` 已把截断文本落盘（立刻有名字），
+   * 这里再让模型润色一次。只在「这一轮刚写下占位标题」时排 —— 后续轮次 `autoTitle`
+   * 为空。用哪档模型只认设置里的「标题生成模型」：没选就静默跳过，内置 / ACP 会话
+   * 同一口径（由 `conversation-title.ts` 解析）。失败只记日志，不影响对话。
+   */
+  if (autoTitle) {
+    scheduleConversationTitle({
+      conversationId: conversation.id,
+      placeholder: autoTitle,
+      ...(text ? { userText: text } : {}),
+      fileNames: files.map((file) => file.name)
+    })
+  }
+
+  // `path` 空的虚拟工作区（「任务」/「项目助手」）：技能目录在项目里，没有就跳过。
   //
-  // 远端工作区首期不注入项目级技能 / AGENTS.md（它们要经 SFTP 读，且插件与项目工具
-  // 的路径语义都按本地写死）；技能清单与项目文档一律为空，模型只能靠远端文件本身。
+  // 远端工作区首期不注入项目级技能（要经 SFTP 读，且项目工具的路径语义都按本地写死），
+  // 模型只能靠远端文件本身。
+  //
+  // 项目规则（AGENTS.md）不在这里读：读取与注入全归内置插件 `context-injection`
+  // （它拿 `ctx.workspace` 自己读盘，远端工作区由 `workspace.remote` 自然跳过）。
   const skills = !remoteWorkspace && workspace.path ? await serverSkillsForAgent(workspace.path) : []
-  const projectDoc =
-    !remoteWorkspace && workspace.path ? await readProjectDoc(workspace.path) : null
 
   /**
    * 服务端权威的一份偏好（`CoreData.prefs`）：请求体给了就用请求体（会话级覆盖 / 旧客户端），
@@ -819,7 +835,6 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       evidenceHistory: conversation.messages,
       model: modelConfig!,
       skills,
-      projectDoc,
       permissionMode,
       // 命令沙箱：显式开启时 shell 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
       sandboxMode: prefs.sandboxMode,

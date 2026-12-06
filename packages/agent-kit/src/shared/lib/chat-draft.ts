@@ -4,8 +4,8 @@
  * ## 为什么按「会话」存，而不是按标签 key
  *
  * 草稿要在**刷新之后**读得回来，所以键必须跨刷新稳定 —— 那是会话 id（地址），不是标签 key
- * （标签 key 是运行期身份，刷新后是新的）。「新对话」页还没有会话，统一记在常量作用域
- * `DRAFT_PANEL_SCOPE`（见 `panel-session.ts`）下；草稿页发出第一条消息、标签指向了会话之后，
+ * （标签 key 是运行期身份，刷新后是新的）。「新对话」页还没有会话，各自生成随机存档地址
+ * `draft:<uuid>`，刷新时枚举有正文的存档恢复（兼容旧 `draft`）；发出第一条消息、标签指向会话之后，
  * 输入框会把存档搬到会话 id 下（见 `prompt-input.tsx` 的 `PromptInputProvider`）。
  * 拿 `activeConversationId` 当键是不行的：新对话还没建会话时无处可存。
  *
@@ -19,6 +19,39 @@
  */
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
+const WORKSPACE_PREFIX = 'fizz.agent.chat.draftWorkspace.v1:'
+const draftWorkspaces = new Map<string, string | null>()
+
+/** 草稿地址随机生成，不含运行期标签 key；刷新后按地址恢复正文与目标工作区。 */
+export function storedNewChatDrafts(): string[] {
+  const scopes: string[] = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key?.startsWith(PREFIX)) continue
+      const scope = key.slice(PREFIX.length)
+      if ((scope === 'draft' || scope.startsWith('draft:')) && localStorage.getItem(key)) scopes.push(scope)
+    }
+  } catch { /* 存储禁用时只使用内存。 */ }
+  return scopes
+}
+
+export function saveDraftWorkspace(scope: string, workspaceId: string | null): void {
+  draftWorkspaces.set(scope, workspaceId)
+  // 空白标签不造孤儿元数据；首次写正文时再一起落盘。
+  try {
+    if (loadChatDraft(scope)) localStorage.setItem(WORKSPACE_PREFIX + scope, JSON.stringify(workspaceId))
+  } catch { /* 同上 */ }
+}
+
+export function loadDraftWorkspace(scope: string, fallback: string | null): string | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_PREFIX + scope)
+    if (raw === null) return fallback
+    const value: unknown = JSON.parse(raw)
+    return value === null || typeof value === 'string' ? value : fallback
+  } catch { return fallback }
+}
 
 /**
  * 单条草稿的字符上限。超过就不落盘并清掉旧值：宁可刷新后没有草稿，也不要把一份
@@ -46,13 +79,16 @@ export function saveChatDraft(key: string, text: string): void {
   try {
     if (!text) {
       localStorage.removeItem(storageKey(key))
+      localStorage.removeItem(WORKSPACE_PREFIX + key)
       return
     }
     if (text.length > MAX_CHARS) {
       localStorage.removeItem(storageKey(key))
+      localStorage.removeItem(WORKSPACE_PREFIX + key)
       return
     }
     localStorage.setItem(storageKey(key), text)
+    if (draftWorkspaces.has(key)) localStorage.setItem(WORKSPACE_PREFIX + key, JSON.stringify(draftWorkspaces.get(key)))
   } catch {
     // 配额满 / storage 被禁：只保留内存里的草稿
   }
@@ -61,8 +97,10 @@ export function saveChatDraft(key: string, text: string): void {
 /** 清掉这个标签的草稿（发送成功 / 手动清空时调；`saveChatDraft(key, '')` 的显式版本） */
 export function clearChatDraft(key: string): void {
   if (!key) return
+  draftWorkspaces.delete(key)
   try {
     localStorage.removeItem(storageKey(key))
+    localStorage.removeItem(WORKSPACE_PREFIX + key)
   } catch {
     // 同上：删不掉也不影响当前会话
   }
@@ -84,4 +122,3 @@ export function clearChatDraft(key: string): void {
 export function shouldClearChatDraft(current: string, submitted: string): boolean {
   return current.trim() === submitted.trim()
 }
-

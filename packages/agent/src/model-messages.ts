@@ -15,6 +15,7 @@
  * + tool（结果），与模型 API 要求的消息顺序一致。
  */
 import type { FilePart, ImagePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
+import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
 
 /**
  * Agent 消息（渲染端历史的结构化镜像，与 `@fizz/contracts/types.AgentMessagePart`
@@ -410,10 +411,14 @@ export async function toModelMessageGroups(
     const msg = history[i]
     const messages = groups[i]!
     if (msg.role === 'user') {
-      const text = msg.parts
-        .map((p) => (p.type === 'text' ? p.text : ''))
-        .join('')
-        .trim()
+      // 引用链接 / 旧版指针行只服务渲染端（跳转 / 高亮），进模型上下文只是噪音：
+      // 还原成 `> 原文`（有批注再补一行），模型看到的就是一段普通引用
+      const text = quotesToPlainText(
+        msg.parts
+          .map((p) => (p.type === 'text' ? p.text : ''))
+          .join('')
+          .trim()
+      )
       const entry = perMessage.get(i)
       const omittedImages = entry?.omittedImages ?? 0
       const omittedNote =

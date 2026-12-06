@@ -6,7 +6,7 @@
  * 现场于是被建成 `cwd: null` 并缓存；列表到达后必须能用同一个解析函数把路径补上。
  *
  * `resolvePanelGitWorkspace` 防止切换会话后拿全局工作区查 Git，导致入口显示了另一仓库的分支与改动。
- * `resolvePanelWorkspace` 的第一个参数是**标签指向的会话 id**（草稿标签传 `null`）—— 不是标签 key。
+ * `resolvePanelWorkspace` 的第一个参数是**标签指向的会话 id**（新对话内容传 `null`）—— 不是标签 key。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -62,7 +62,7 @@ describe('resolvePanelWorkspace', () => {
     })
   })
 
-  it('没有对应会话（草稿标签）时用现场已有的工作区', () => {
+  it('没有对应会话（新对话内容）时用现场已有的工作区', () => {
     expect(resolvePanelWorkspace(null,'w-b', conversations, workspaces, 'w-a')).toEqual({
       workspaceId: 'w-b',
       cwd: 'D:/b'

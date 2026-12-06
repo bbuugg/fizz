@@ -28,6 +28,13 @@ export interface WorkspaceInfo {
   path: string
   /** 项目显示名（提示词段落之类的文案里用得到；没给就是空串） */
   name?: string
+  /**
+   * 远端工作区（`path` 是远端主机上的 POSIX 路径，宿主的 `node:fs` 读不到）。
+   *
+   * 插件要判断「这个路径我到底能不能直接读盘」时看它：按需加载项目规则这类
+   * 「本地读文件」的能力在远端会话里必须整个关掉，否则会把宿主上碰巧同名的目录当成项目根。
+   */
+  remote?: boolean
 }
 
 export class WorkspaceService extends Service {
@@ -35,11 +42,14 @@ export class WorkspaceService extends Service {
   readonly path: string
   /** 项目显示名 */
   readonly label: string
+  /** 远端工作区（见 `WorkspaceInfo.remote`） */
+  readonly remote: boolean
 
   constructor(ctx: Context, info: WorkspaceInfo) {
     super(ctx)
     this.path = normalize(String(info?.path ?? ''))
     this.label = String(info?.name ?? '')
+    this.remote = info?.remote === true
   }
 
   get name(): string {

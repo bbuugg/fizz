@@ -20,14 +20,6 @@ export const AGENT_ACTIVITY_ID = 'agent'
 export const HOSTS_ACTIVITY_ID = 'hosts'
 
 /**
- * 接口请求：Postman 式的 HTTP 调试（保存的请求按分组树管理 + 请求历史）。
- *
- * 与「主机」同款：**没有自己的主区域**——点一条保存的请求，就在 `PanelView` 里开一个
- * `api:<requestId>` 标签，和对话 / 终端标签并排、一起拖拽分屏。
- */
-export const API_CLIENT_ACTIVITY_ID = 'api-client'
-
-/**
  * 插件：**所有插件共用的一个入口**。
  *
  * 图标栏里只有这一颗，侧栏是「插件列表」（`features/plugins/PluginsSidebar.tsx`），

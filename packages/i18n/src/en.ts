@@ -13,7 +13,6 @@ import { SETTINGS } from './dict/settings'
 import { AGENT } from './dict/agent'
 import { CHAT } from './dict/chat'
 import { HOSTS } from './dict/hosts'
-import { API } from './dict/api'
 import { WORKSPACE } from './dict/workspace'
 
 export const EN: Record<string, string> = {
@@ -22,6 +21,5 @@ export const EN: Record<string, string> = {
   ...AGENT,
   ...CHAT,
   ...HOSTS,
-  ...API,
   ...WORKSPACE,
 }

@@ -28,13 +28,15 @@ import {
   splitTab,
   usePanelState,
 } from '@fizz/agent-kit/shared/lib/panel-store'
-import { STRIP_H, useTabMeta } from './tab-meta'
+import { PanelTabMetaSlot } from './registry'
 import { PanelTabItem } from './PanelTabItem'
 import { useGroupActions } from './group-actions'
 
+/** 标签条高度（与 `SidePanel` 的标签条一致） */
+const STRIP_H = 'h-9'
+
 export function PanelGroupView({ groupId }: { groupId: string }) {
   const state = usePanelState()
-  const meta = useTabMeta()
   const { focusGroup, activateAndSync, closeAndSync, closeGroupAndSync, renameTab, reloadTab } =
     useGroupActions()
   const group = state.groups[groupId]
@@ -263,21 +265,24 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
         */}
         <div ref={tabsSetRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
           {tabIds.map((key, index) => (
-            <PanelTabItem
-              key={key}
-              tabKey={key}
-              groupId={groupId}
-              groupTabIds={tabIds}
-              index={index}
-              active={key === activeKey}
-              meta={meta(key)}
-              canCloseGroup={canCloseGroup}
-              onActivate={activateAndSync}
-              onClose={closeAndSync}
-              onCloseGroup={closeGroupAndSync}
-              onRename={renameTab}
-              onReload={reloadTab}
-            />
+            <PanelTabMetaSlot key={key} tabKey={key}>
+              {(meta) => (
+                <PanelTabItem
+                  tabKey={key}
+                  groupId={groupId}
+                  groupTabIds={tabIds}
+                  index={index}
+                  active={key === activeKey}
+                  meta={meta}
+                  canCloseGroup={canCloseGroup}
+                  onActivate={activateAndSync}
+                  onClose={closeAndSync}
+                  onCloseGroup={closeGroupAndSync}
+                  onRename={renameTab}
+                  onReload={reloadTab}
+                />
+              )}
+            </PanelTabMetaSlot>
           ))}
         </div>
         {scrollEdges.overflow && (
@@ -309,9 +314,13 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuLabel className="text-xs text-muted-foreground">本组标签</DropdownMenuLabel>
               {tabIds.map((key) => (
-                <DropdownMenuItem key={key} onSelect={() => activateAndSync(key)}>
-                  <span className="truncate">{meta(key).label}</span>
-                </DropdownMenuItem>
+                <PanelTabMetaSlot key={key} tabKey={key}>
+                  {(meta) => (
+                    <DropdownMenuItem onSelect={() => activateAndSync(key)}>
+                      <span className="truncate">{meta.label}</span>
+                    </DropdownMenuItem>
+                  )}
+                </PanelTabMetaSlot>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -324,7 +333,7 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
 
           ⚠️ 关掉后**这一格不会消失**：`panel-groups` 的 `alignToTabs` 会保留一个空组占位
           （布局树不能是 `null`），组里那句「没有打开的标签」就是这个状态。把**最后一块**
-          面板也关空时，`PanelView` 会补一张「新对话」草稿标签（会话同时退回空态）。
+           面板也关空时，`PanelView` 会补一张「新对话」内容标签（会话同时退回空态）。
         */}
         {tabIds.length > 0 && canCloseGroup && (
           <RowActionButton

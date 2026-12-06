@@ -12,14 +12,10 @@
  *
  * ## 标签 key 是身份，不是地址
  *
- * 每颗标签有一个**终生不变**的 key（`panel-tabs.ts` 文件头的铁律）。对话标签指向哪条会话
- * 记在下面的**指向表**里：草稿标签发出第一条消息，只是它的指向从「没有」变成那条会话，
- * key、位置、焦点、以及所有按 key 索引的东西（落位缓存 / 刷新代号 / 关闭守卫 / 面板现场）
- * 一概不动 —— **没有任何「交接」步骤**。
- *
- * 「一条会话最多一颗标签」「草稿最多一颗」两条不变量也由指向表保证：开会话前先查表，
- * 查到就只激活。所以别再写 `openTab(会话 id)`：会话 id 不是标签 key，那样会开出一颗
- * 没有指向的标签。对话标签一律走 `openChatTab` / `openDraftTab` / `alignConversationTab`。
+ * 每颗标签有一个**终生不变**的 key（`panel-tabs.ts` 文件头的铁律）。标签 key 只属于布局
+ * 状态；会话功能自己的标签指向由 `features/chat/conversation-tabs.ts` 管理。新对话内容
+ * 绑定会话时，只更新功能侧指向，key、位置、焦点、以及所有按 key 索引的东西（落位缓存 /
+ * 刷新代号 / 关闭守卫 / 面板现场）一概不动。
  *
  * ## 为什么只有一份状态
  *
@@ -27,7 +23,7 @@
  * 拖拽都要在三处各改一遍，于是逼出 `alignToTabs` / `verify` / `registerCloseHost` 一堆
  * 记账。这里只有一份 `PanelState`（`layout` + `groups` + `activeGroupId`），
  * 标签集合 = 各 `groups` 里 `tabIds` 的并集，**没有第二份「打开的标签列表」**。
- * 指向表不是第二份列表：它的键恒等于那个并集的子集，标签一关条目就没了。
+ * 会话功能的指向表不是第二份列表：它的键恒等于那个并集的子集，标签一关就由功能侧回收。
  *
  * ## 只持久化偏好
  *
@@ -53,9 +49,9 @@ import {
 } from '@fizz/agent-kit/shared/lib/panel-groups'
 import { updateSizes, type PaneNode, type SplitDirectionInput } from '@fizz/agent-kit/shared/lib/pane-layout'
 import { askTabCloseGuards } from '@fizz/agent-kit/shared/lib/tab-close'
-import { chatTabKey } from './panel-tabs'
 
 const listeners = new Set<() => void>()
+const openTabKeyListeners = new Set<(keys: readonly string[]) => void>()
 
 /** 空布局起步：第一个标签被打开时由 `openTab` 铺出初始单组树 */
 let state: PanelState = initialState([])
@@ -84,22 +80,6 @@ function emit(): void {
   for (const listener of listeners) listener()
 }
 
-// ---------------------------------------------------------------------------
-// 对话标签的指向表
-// ---------------------------------------------------------------------------
-
-/**
- * 对话标签 key → 它现在是哪条会话。`null` = 还是「新对话」草稿（没发过消息）。
- * 工具标签不在这张表里。
- *
- * 这张表是「草稿 → 会话」唯一的落点：改一个条目就完事。早先的做法是把标签 key 从 `__new__`
- * 改写成会话 id，于是按 key 索引的每张表都得跟着搬家，漏了落位缓存就是用户报的
- * 「发个消息，右侧面板整个重建」。
- */
-const chatTargets = new Map<string, string | null>()
-
-let chatSeq = 0
-
 /**
  * 「开着哪些标签」这一集合的版本号。
  *
@@ -117,6 +97,16 @@ function sameKeys(a: readonly string[], b: readonly string[]): boolean {
 /** 当前开着的全部标签 key（稳定引用：集合没变就是同一个数组） */
 export function openTabKeys(): readonly string[] {
   return openKeys
+}
+
+/** Subscribe to changes in the open tab key set (not layout-only updates). */
+export function subscribeOpenTabKeys(
+  listener: (keys: readonly string[]) => void
+): () => void {
+  openTabKeyListeners.add(listener)
+  return () => {
+    openTabKeyListeners.delete(listener)
+  }
 }
 
 /** 订阅「标签集合变了」（只在开 / 关标签那一下触发重渲染） */
@@ -142,34 +132,6 @@ export function getPanelState(): PanelState {
 /** 订阅整棵面板状态（`PanelView` 渲染树用） */
 export function usePanelState(): PanelState {
   return useSyncExternalStore(subscribe, getPanelState, getPanelState)
-}
-
-/**
- * 这条会话的标签 key（没开着 = `null`）。订阅版：标签开 / 关那一下才重渲染。
- *
- * ⚠️ 面向 `AppProvider`（应用树的根）的订阅都只能是**原始值快照**（字符串 / 数字 /
- * 布尔）：拖分隔条时 `resizeSplit` 每帧都 emit，快照不是稳定原始值就会变成
- * 「每帧重渲染全应用」。
- */
-export function useTabOfConversation(conversationId: string | null): string | null {
-  return useSyncExternalStore(
-    subscribe,
-    () => tabOfConversation(conversationId),
-    () => null
-  )
-}
-
-/** 「新对话」草稿标签的 key（没开着 = `null`），订阅版，口径同 `useTabOfConversation` */
-export function useDraftTabKey(): string | null {
-  return useSyncExternalStore(subscribe, draftTabKey, () => null)
-}
-
-/**
- * 一颗对话标签指向的会话（订阅版，返回值口径同 `conversationOfTab`）：草稿变成会话的
- * 那一刻，读了它的组件自动重渲染，不必依赖上层恰好也重渲染。
- */
-export function useTabConversation(key: string): string | null | undefined {
-  return useSyncExternalStore(subscribe, () => conversationOfTab(key), () => undefined)
 }
 
 // ---------------------------------------------------------------------------
@@ -213,42 +175,9 @@ export function activeTabKey(s: PanelState = state): string | null {
   return s.groups[s.activeGroupId]?.activeTabId ?? null
 }
 
-/** 一颗对话标签指向的会话：`null` = 还是草稿；`undefined` = 不是对话标签 */
-export function conversationOfTab(key: string): string | null | undefined {
-  return chatTargets.get(key)
-}
-
-/** 某条会话开着的那颗标签（没开着 = `null`）。一条会话最多一颗，由这里保证 */
-export function tabOfConversation(conversationId: string | null): string | null {
-  if (!conversationId) return null
-  for (const [key, target] of chatTargets) {
-    if (target === conversationId) return key
-  }
-  return null
-}
-
-/** 开着的那颗「新对话」草稿标签（没开着 = `null`）。草稿最多一颗，由这里保证 */
-export function draftTabKey(): string | null {
-  for (const [key, target] of chatTargets) {
-    if (target === null) return key
-  }
-  return null
-}
-
-/** 这个标签是不是「新对话」草稿（是草稿 = 是对话标签，且还没指向任何会话） */
-export function isDraftTab(key: string): boolean {
-  return chatTargets.get(key) === null
-}
-
-/**
- * 指向**已不存在 / 已归档**会话的对话标签（`PanelView` 据此把它们裸关）。
- * 草稿与工具标签不在此列。
- */
-export function staleConversationTabs(alive: ReadonlySet<string>): string[] {
-  return allTabKeys().filter((key) => {
-    const target = chatTargets.get(key)
-    return typeof target === 'string' && !alive.has(target)
-  })
+/** 只订阅焦点标签；拖拽分隔条不触发 Provider 重渲染。 */
+export function useActiveTabKey(): string | null {
+  return useSyncExternalStore(subscribe, activeTabKey, () => null)
 }
 
 /**
@@ -274,7 +203,7 @@ export function cycleTab(delta: 1 | -1): void {
 // 提交
 // ---------------------------------------------------------------------------
 
-/** 提交一次已经算好的状态（无变化时什么也不做），并顺手回收已关闭标签的指向 */
+/** 提交一次已经算好的布局状态（无变化时什么也不做）。 */
 function apply(next: PanelState): void {
   if (next === state) return
   state = next
@@ -282,32 +211,14 @@ function apply(next: PanelState): void {
   if (!sameKeys(openKeys, keys)) {
     openKeys = keys
     tabsVersion += 1
+    for (const listener of openTabKeyListeners) listener(openKeys)
   }
-  pruneChatTargets()
   emit()
 }
 
 /** 应用一次纯函数变更（无变化时保持原引用，避免无谓重渲染） */
 function update(fn: (s: PanelState) => PanelState): void {
   apply(fn(state))
-}
-
-/**
- * 指向变了（草稿变成会话）：布局 / 分组一个字段都没动，但**读 `usePanelState` 的渲染方
- * 必须重渲染** —— 标签名、标签内容（`ConversationTab` 的 `conversationId`）、容器门都从
- * 指向表取值。所以换一个状态引用再通知：对订阅方来说就是「面板变了」，与别的变更同一条路。
- */
-function touchState(): void {
-  state = { ...state }
-  emit()
-}
-
-function pruneChatTargets(): void {
-  if (chatTargets.size === 0) return
-  const open = new Set(allTabKeys(state))
-  for (const key of [...chatTargets.keys()]) {
-    if (!open.has(key)) chatTargets.delete(key)
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -327,7 +238,7 @@ function singleTabOnly(s: PanelState, key: string): PanelState {
 /**
  * 打开（或切到）某个**工具**标签：已在某组里 → 只切过去；不在 → 追加进焦点组。
  *
- * ⚠️ 对话标签别走这里（要查指向表去重），走 `openChatTab` / `openDraftTab`。
+ * ⚠️ 会话标签别走这里（要由会话功能做去重），走会话功能提供的打开动作。
  *
  * 「打开」不改变标签归属 —— 已在别的组里的标签不会被搬走（用户在那边分屏看的布局
  * 不该被一次点击打乱）。**例外是单标签模式**（手机壳，见 `setSingleTabMode`）：
@@ -361,103 +272,6 @@ export function ensureTab(key: string): void {
     const all = allTabKeys(s)
     return all.includes(key) ? s : alignToTabs(s, [...all, key])
   })
-}
-
-/** 新建一颗对话标签（指向表先写好，再进面板：首帧渲染时它已经知道自己是谁） */
-function addChatTab(target: string | null, focus: boolean): string {
-  const key = chatTabKey(++chatSeq)
-  chatTargets.set(key, target)
-  if (focus) openTab(key)
-  else ensureTab(key)
-  return key
-}
-
-/**
- * 打开（或切到）某条会话的标签。这条会话已经有标签 → 只切过去；没有 → 新开一颗。
- *
- * 这里**不**管草稿：从侧栏 / 通知 / 深链打开一条会话，草稿标签原样留着。草稿「变成」
- * 会话只有一条路 —— 在草稿里发第一条消息，并由发起请求的标签身份认领。
- */
-export function openChatTab(conversationId: string): string {
-  const existing = tabOfConversation(conversationId)
-  if (existing) {
-    openTab(existing)
-    return existing
-  }
-  return addChatTab(conversationId, true)
-}
-
-/**
- * 打开「新对话」草稿标签（显式新建 / 零标签兜底）。已经有一颗草稿 → 只切过去。
- *
- * 草稿是全局单例：两颗草稿看起来一模一样，却各有一份面板现场，用户分不清哪颗开着终端。
- */
-export function openDraftTab(): string {
-  const existing = draftTabKey()
-  if (existing) {
-    openTab(existing)
-    return existing
-  }
-  return addChatTab(null, true)
-}
-
-/**
- * 把草稿标签**指向**一条会话：这颗草稿从此就是这条会话的标签。
- *
- * 只改指向表里的一个值 —— key、位置、焦点、落位缓存、刷新代号、关闭守卫、面板现场
- * 全都不动，所以 `ConversationTab` 不重挂，右侧面板里的终端 PTY 活着。
- *
- * 三种结果：`bound` = 指过去了；`already-open` = 这条会话已经有标签，草稿不动；
- * `no-draft` = 没有草稿可指。
- */
-export function bindDraftTab(
-  conversationId: string,
-  expectedDraftKey?: string
-): 'bound' | 'already-open' | 'no-draft' {
-  if (tabOfConversation(conversationId)) return 'already-open'
-  const draft = expectedDraftKey ?? draftTabKey()
-  if (!draft || conversationOfTab(draft) !== null) return 'no-draft'
-  chatTargets.set(draft, conversationId)
-  touchState()
-  return 'bound'
-}
-
-/**
- * 「当前会话变成了 `conversationId`」之后，标签该怎么对齐（`PanelView` 的同步 effect 用，
- * web / desktop / 手机壳同一条）。
- *
- * - 会话已经有标签 → 什么都不做；
- * - `draftTabKey`（会话是**从这颗草稿标签**发消息建出来的）→ 只有这颗仍开着的草稿
- *   可认领（`bindDraftTab`）。建会话是异步的（ACP 要起进程），用户可能关闭原草稿并打开
- *   新草稿；不能把新草稿误绑定给旧请求；
- * - 草稿正被看着（启动恢复：先补的草稿，恢复到位后当前会话才到）→ 也由草稿接下，
- *   否则会并排多出一张「新对话」；
- * - 其余 → 正常开一颗（`focus: false` = 只补进来、不抢焦点，首次挂载时用）。
- *
- * ⚠️ 「草稿正被看着」这一条**不能**放宽成「面板上有草稿」：删掉当前会话时 store 会把
- * 当前会话切到邻居，那一刻要是把**后台**那张草稿指过去，草稿里的终端现场就凭空变成
- * 邻居会话的了。
- */
-export function alignConversationTab(
-  conversationId: string,
-  opts: { draftHandoff?: { tabKey: string | null } | null; focus?: boolean }
-): void {
-  if (tabOfConversation(conversationId)) return
-  if (opts.draftHandoff) {
-    const sourceTab = opts.draftHandoff.tabKey
-    if (sourceTab && bindDraftTab(conversationId, sourceTab) === 'bound') return
-    // 创建源标签已关闭 / 不再是草稿：不要把新草稿认领给旧请求。
-    // 若当前没有可见标签则显示新会话，否则后台补入而不抢用户焦点。
-    addChatTab(conversationId, activeTabKey() === null)
-    return
-  }
-  const draft = draftTabKey()
-  if (draft && activeTabKey() === draft) {
-    bindDraftTab(conversationId)
-    return
-  }
-  // `focus: false` = 只补进来、不抢焦点（首次挂载时用）
-  addChatTab(conversationId, opts.focus !== false)
 }
 
 // ---------------------------------------------------------------------------
@@ -529,8 +343,8 @@ function existingTabKeys(keys: readonly string[]): string[] {
  * 「用户自己点了关闭」时用 —— 它会先**逐个问标签登记的守卫**（`askTabCloseGuards`），
  * 守卫可以直接放行、也可以弹确认 / 先做异步收尾（停会话）再答复，只关掉放行的那些。
  *
- * 程序性关闭（会话被删后的 `closeTabs`、ApiPage/WsPage 保存草稿后的
- * `closeTab(apiTabKey(NEW_*))`）继续走裸关闭，**不弹任何窗**（见 `tab-close.ts` 纪律 1）。
+ * 程序性关闭（会话被删后的 `closeTabs`、标签内容方保存草稿后的
+ * `closeTab(...)`）继续走裸关闭，**不弹任何窗**（见 `tab-close.ts` 纪律 1）。
  *
  * 返回「是否真的关掉了至少一个标签」——调用方据此决定要不要同步「当前会话」
  * （用户取消时绝不能动当前会话）。
@@ -604,9 +418,8 @@ export function resizeSplit(splitId: string, sizes: number[]): void {
 
 /**
  * 重置成「一个组、标签按给定顺序」的初始布局（调试 / 全部收起后用）。
- * 对话标签的指向一并清空 —— 重置之后没有哪颗标签知道自己指向谁。
+ * 标签的业务指向不属于这里；各功能会根据标签集合自行回收自己的登记状态。
  */
 export function resetLayout(keys: string[] = []): void {
-  chatTargets.clear()
   update(() => initialState(keys))
 }

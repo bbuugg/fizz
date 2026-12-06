@@ -17,7 +17,7 @@ export function createRunActions(
     ctx;
 
   return {
-    send: async (text, files, onStarted, scope, draftTabKey) => {
+    send: async (text, files, onStarted, scope, sourceTabKey) => {
       const trimmed = text.trim();
       if (!trimmed && !(files && files.length > 0)) return false;
       /**
@@ -38,9 +38,10 @@ export function createRunActions(
        * 再加一层 —— 转圈卡住比不转更糟（按钮一直不可点 = 输入框废了），宁可多熄一次。
        */
       try {
-        return await runRound(trimmed, files, onStarted, scope, draftTabKey);
+        return await runRound(trimmed, files, onStarted, scope, sourceTabKey);
       } finally {
-        if (get().creatingConversation) set({ creatingConversation: false });
+        // 独立草稿由 runRound 按标签收尾；别撤掉另一入口尚在创建的标记。
+        if (!conversationId && !sourceTabKey && get().creatingConversation) set({ creatingConversation: false });
       }
     },
     /**

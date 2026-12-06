@@ -23,7 +23,7 @@
  * 5. 不传 scope 的旧调用行为不变（作用于焦点会话）。
  * 6. ACP 的 MCP 选择同样写草稿 / 会话并持久化，不能因后端类型被丢弃。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
 import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/contracts/agent-api'
 import type { AcpProbeResult } from '@fizz/acp'
@@ -411,5 +411,75 @@ describe('setMcpServerIds：作用域', () => {
     expect(
       (state.draftSettings as { mcpServerIds: string[] }).mcpServerIds
     ).toEqual([])
+  })
+})
+
+/**
+ * 防回归：**选中即记**「上次用过的模型」。
+ *
+ * 以前只在一轮真的开跑时记（`run-loop`），于是「选完模型 → 关页面 / 切标签 / 刷新」
+ * 之后再开新会话又得重选一遍。用户要的就是「我给这张页面选的模型下次还在」。
+ */
+describe('setChatTarget：选中即记住上次的模型', () => {
+  const LAST_KEY = 'fizz.web.lastTarget'
+
+  function stubStorage(): Map<string, string> {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    })
+    return store
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('在新对话页选模型：写进 localStorage（新会话预选用它）', () => {
+    const store = stubStorage()
+    const { slice } = makeStore()
+    const change = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string },
+      scope: string | null
+    ) => void
+
+    change({ backend: 'builtin', configId: 'cfg-c', modelId: 'model-c' }, null)
+
+    expect(JSON.parse(store.get(LAST_KEY)!)).toEqual({
+      backend: 'builtin',
+      configId: 'cfg-c',
+      modelId: 'model-c'
+    })
+  })
+
+  it('在已有会话上换模型：同样记（下次新会话按它预选）', () => {
+    const store = stubStorage()
+    const { slice } = makeStore()
+    const change = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string },
+      scope: string
+    ) => void
+
+    change({ backend: 'builtin', configId: 'cfg-b', modelId: 'model-b' }, OTHER)
+
+    expect(JSON.parse(store.get(LAST_KEY)!)).toEqual({
+      backend: 'builtin',
+      configId: 'cfg-b',
+      modelId: 'model-b'
+    })
+  })
+
+  it('清空选择（null）不动上次的记录', () => {
+    const store = stubStorage()
+    const { slice } = makeStore()
+    const change = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string } | null,
+      scope: string | null
+    ) => void
+
+    change(null, null)
+
+    expect(store.has(LAST_KEY)).toBe(false)
   })
 })

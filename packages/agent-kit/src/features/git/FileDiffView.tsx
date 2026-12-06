@@ -1,16 +1,31 @@
 /**
  * 「代码修改前后对比」：git 风格的 unified diff 视图。
  *
- * 两个来源共用这一个视图：
+ * 三个来源共用这一个视图：
  * - 工具卡（见 PartView 里的 `buildFileDiff`）：edit 的 old_string / new_string 做行级
  *   diff、write 的整文件当作「空 → 全文」的全量新增；
- * - 源代码管理面板：`git diff` 的原始文本解析出来的 hunks（见 `parseUnifiedDiff`）。
+ * - 源代码管理面板：`git diff` 的原始文本解析出来的 hunks（见 `parseUnifiedDiff`）；
+ * - 提交详情：`splitDiffByFile` 切出来的每个文件的 hunks。
+ *
+ * 观感对齐 GitHub：代码正文统一 `text-foreground`（靠整行底色区分增删，不再给正文染色），
+ * 行首一条增删色条，行内改动另加深一层底色，连续超过 4 行的上下文折成「N 行未修改」。
+ * **不再有横向滚动条**：长行默认原位折行（自动换行沿用编辑器的全局偏好）。
+ *
+ * `toolbar` 只在源代码管理面板里开：那边空间够，给「展开 / 收起全部未修改行、
+ * 统一 / 并排视图、折行、复制 diff 原文」这几颗快捷按钮。
  *
  * 不放进工具返回值、不送回模型：那样会把整文件灌进模型上下文。
  */
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { diffStat, type DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
+import { setWordWrap, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { useCodeFontZoom } from '@fizz/agent-kit/shared/lib/code-font'
+import { diffGutterWidth, diffRows, diffStat, type DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
+import { splitDiffRows } from '@fizz/agent-kit/shared/lib/diff-split'
+import { DiffSectionHeader, SplitRows, UnifiedRows, type SplitViewEntry } from '@fizz/agent-kit/features/git/DiffRows'
+import { DiffToolbar, type DiffViewMode } from '@fizz/agent-kit/features/git/DiffToolbar'
+import { useHighlightedHunks } from '@fizz/agent-kit/features/git/diff-highlight'
 
 /** `DiffHunk` 的定义搬到了 `lib/diff`（解析器和视图共用）；这里转出，保持老引用可用 */
 export type { DiffHunk }
@@ -39,12 +54,18 @@ export function DiffStat({ adds, dels }: { adds: number; dels: number }) {
   )
 }
 
+/** 分段控件里的一格（统一 / 并排）已随顶栏一起搬到 `DiffToolbar` */
+
 export function FileDiffView({
   path,
   hunks,
   deleted,
   hideHeader,
-  showScrollbar = false
+  headerStart,
+  toolbar,
+  rawText,
+  highlightPath,
+  fill
 }: {
   path: string
   hunks: DiffHunk[]
@@ -52,29 +73,93 @@ export function FileDiffView({
   deleted?: boolean
   /** 调用方自己已展示路径与增删计数时（如提交详情的文件行）隐藏文件头 */
   hideHeader?: boolean
+  /** 文件名左侧的操作（如工作区 diff 的刷新），避免调用方另占一行。 */
+  headerStart?: ReactNode
+  /** 显示 diff 快捷工具条（源代码管理面板里开；消息流卡片空间不够，不开） */
+  toolbar?: boolean
   /**
-   * 窄面板（文件面板 / 提交详情）里保留可见的横向滚动条。
+   * 铺满父容器：文件头固定在顶部，只有正文内部滚动。
    *
-   * 长行一律横向滚动，但隐藏滚动条时纯鼠标用户看不出右边还有内容。消息流工具卡外面
-   * 已有自己的滚动容器、留隐藏即可；面板里打开这一项，让「还能往右滚」一眼可见。
+   * 只给「标签页里的 diff」用（`FilesPanelFileBody`）——消息流工具卡与提交详情是随内容长的，
+   * 不能吃 `h-full`，否则一张卡会把整个气泡撑满。
    */
-  showScrollbar?: boolean
+  fill?: boolean
+  /** diff 原文，给工具条的「复制 diff」用；没有就不显示那颗按钮 */
+  rawText?: string
+  /** 真实文件路径（只用来按后缀挑语法高亮语言；`path` 可能是带「（提交 xxx）」的展示串） */
+  highlightPath?: string
 }) {
   const t = useT()
   const { adds, dels } = diffStat(hunks)
+  const wrap = useWordWrap() === 'on'
+  const [viewMode, setViewMode] = useState<DiffViewMode>('unified')
+  /** 折叠状态按 gap key 记：diff 刷新后 key 不变就保持展开，不会每轮把用户折回去 */
+  const [openGaps, setOpenGaps] = useState<readonly string[]>([])
+  // Ctrl/Cmd + 滚轮调字号（只给标签页里的 diff；普通滚轮照常滚动）
+  const { fontSize, containerRef } = useCodeFontZoom(Boolean(fill))
+  // 语法高亮只给面板（`toolbar` + 真实文件路径）；消息流工具卡不上色
+  const highlighted = useHighlightedHunks(
+    hunks,
+    highlightPath,
+    Boolean(toolbar && highlightPath)
+  )
+  const unified = useMemo(() => diffRows(highlighted), [highlighted])
+  const split = useMemo(() => splitDiffRows(highlighted), [highlighted])
+  // 并排不折行时，两侧的滚动区必须跨越所有 hunk，不能每个片段 / 每行各滚各的。
+  const splitEntries = useMemo(() => split.flatMap<SplitViewEntry>((rows, hi) => {
+    const header = hunks[hi]?.header
+    return header ? [{ kind: 'header', text: header }, ...rows] : rows
+  }), [split, hunks])
 
-  let oldNo = 1
-  let newNo = 1
+  // 行号列宽：按最大行号位数算（`ch` 随字号变，5 位数的行号也不会压到代码上）
+  const noWidth = useMemo(() => diffGutterWidth(hunks), [hunks])
+
+  const gapKeys = useMemo(() => {
+    const keys: string[] = []
+    for (const hunk of viewMode === 'unified' ? unified : split) {
+      for (const row of hunk) if (row.kind === 'gap') keys.push(row.key)
+    }
+    return keys
+  }, [unified, split, viewMode])
+  const allExpanded = gapKeys.length > 0 && gapKeys.every((key) => openGaps.includes(key))
+
+  const isOpen = (key: string): boolean => openGaps.includes(key)
+  const toggleGap = (key: string): void =>
+    setOpenGaps((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]))
+  const toggleAll = (): void =>
+    setOpenGaps((prev) => {
+      const rest = prev.filter((key) => !gapKeys.includes(key))
+      return allExpanded ? rest : [...rest, ...gapKeys]
+    })
 
   return (
-    <div className="overflow-hidden font-mono text-xs">
-      {/* 文件头：路径 + 增删计数 */}
+    <div
+      ref={containerRef}
+      className={cn(
+        'overflow-hidden font-mono text-xs',
+        fill && 'flex h-full min-h-0 flex-col'
+      )}
+    >
+      {/* 文件头：路径 + 增删计数（+ 面板里的快捷工具条）。`fill` 下固定，不跟正文滚动 */}
       {!hideHeader && (
-        <div className="flex items-center justify-between gap-2 px-2 py-1 text-muted-foreground">
-          <span className="truncate" title={path}>
+        <div className="flex shrink-0 items-center gap-2 px-2 py-1 text-muted-foreground">
+          {headerStart}
+          <span className="min-w-0 flex-1 truncate" title={path}>
             {path}
           </span>
           <DiffStat adds={adds} dels={dels} />
+          {toolbar && (
+            <DiffToolbar
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              wrap={wrap}
+              onToggleWrap={() => setWordWrap(wrap ? 'off' : 'on')}
+              gapCount={gapKeys.length}
+              allExpanded={allExpanded}
+              onToggleAll={toggleAll}
+              rawText={rawText}
+            />
+          )}
         </div>
       )}
 
@@ -89,94 +174,46 @@ export function FileDiffView({
       ) : (
         // 整块 diff 正文进内容白名单（styles.css）：挂在滚动容器上，跨行拖选才连得起来。
         // 行号 / 增删号 / ± 号各自带 `select-none`（utilities 层，压得住这条），不会被一起划中。
-        <div data-selectable className={cn('overflow-x-auto', !showScrollbar && 'no-scrollbar')}>
-          {/*
-            min-w-max：让整块内容按**最宽的那一行**撑开（而不是被滚动容器卡在可视宽度）。
-            里面的行都是块级盒子，宽度自动铺满这块内容宽 —— 增/删的行底色、片段头
-            的灰底才会一直铺到横向滚动的最右侧；否则滚到右边就只剩文字、没有底色。
-          */}
-          <div className="min-w-max">
-            {hunks.map((h, hi) => {
-              // git diff 的每个片段各有起点（@@ -a,b +c,d @@），按它对上行号；
-              // 工具卡的片段对比没有起点，就沿用老行为：整段从 1 连续累加
-              if (h.oldStart !== undefined) oldNo = h.oldStart
-              if (h.newStart !== undefined) newNo = h.newStart
-              return (
-                <div key={hi}>
-                  {h.header && (
-                    <div className="px-2 py-0.5 text-muted-foreground">
-                      {h.header}
-                    </div>
-                  )}
-                  {h.lines.map((l, li) => {
-                    const oldGutter = l.type === 'add' ? '' : String(oldNo++)
-                    const newGutter = l.type === 'del' ? '' : String(newNo++)
-                    return (
-                      <div
-                        key={li}
-                        className={cn(
-                          // w-full：宽度铺满外层 min-w-max 的整块内容，底色才会铺到横向
-                          // 滚动的最右侧（只靠内容撑宽的话，滚到右边就没底色了）
-                          'flex w-full',
-                          l.type === 'del' && 'bg-red-500/10',
-                          l.type === 'add' && 'bg-emerald-500/10'
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'w-9 shrink-0 select-none px-1 text-right tabular-nums',
-                            l.type === 'del'
-                              ? 'text-red-500/60'
-                              : l.type === 'add'
-                                ? 'text-emerald-500/60'
-                                : 'text-muted-foreground/40'
-                          )}
-                        >
-                          {oldGutter}
-                        </span>
-                        <span
-                          className={cn(
-                            'w-9 shrink-0 select-none px-1 text-right tabular-nums',
-                            l.type === 'del'
-                              ? 'text-red-500/60'
-                              : l.type === 'add'
-                                ? 'text-emerald-500/60'
-                                : 'text-muted-foreground/40'
-                          )}
-                        >
-                          {newGutter}
-                        </span>
-                        <span
-                          className={cn(
-                            'shrink-0 select-none px-1',
-                            l.type === 'del'
-                              ? 'text-red-500'
-                              : l.type === 'add'
-                                ? 'text-emerald-500'
-                                : 'text-muted-foreground/50'
-                          )}
-                        >
-                          {l.type === 'del' ? '−' : l.type === 'add' ? '+' : ' '}
-                        </span>
-                        <span
-                          className={cn(
-                            'whitespace-pre px-1',
-                            l.type === 'del'
-                              ? 'text-red-300'
-                              : l.type === 'add'
-                                ? 'text-emerald-300'
-                                : 'text-foreground/80'
-                          )}
-                        >
-                          {l.text === '' ? ' ' : l.text}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
+        //
+        // 滚动分两层：外层只管纵向（`fill` 时吃满剩余高度，滚动条照常显示，顶栏因此留在视野里），
+        // 统一视图内层只管横向；并排不折行由 SplitRows 的左右两栏各自横向滚。
+        // 横向滚动条隐藏，不占高度，也不会造成左右行高错位。
+        <div
+          data-selectable
+          // 行号栏是粘性的，底色必须实色（壁纸模式下 `--surface-1` 是半透明的）：
+          // 这个属性把它换回不透明主题色，见 `useColorTheme` 里 `[data-fizz-opaque]` 那段
+          data-fizz-opaque={fill ? '' : undefined}
+          className={fill ? 'min-h-0 flex-1 overflow-y-auto' : undefined}
+          // 字号只在正文上生效：文件头（路径 / 计数 / 图标）是 chrome，跟着放大只会挤掉路径
+          // `--diff-no-w`：行号列宽（按最大行号位数算，见上面 `noWidth`），`DiffRows` 里读它
+          style={
+            {
+              '--diff-no-w': noWidth,
+              ...(fill ? { fontSize: `${fontSize}px` } : null)
+            } as CSSProperties
+          }
+        >
+          {viewMode === 'split' ? (
+            <SplitRows rows={splitEntries} wrap={wrap} isOpen={isOpen} onToggleGap={toggleGap} />
+          ) : (
+            <div className="overflow-x-auto no-scrollbar">
+              <div className={wrap ? 'w-full' : 'min-w-max'}>
+                {hunks.map((hunk, hi) => (
+                  <div key={hi}>
+                    {hunk.header && <DiffSectionHeader text={hunk.header} />}
+                    <UnifiedRows
+                      rows={unified[hi] ?? []}
+                      wrap={wrap}
+                      // 折行时不会横向滚，只有关闭折行才挂粘性。
+                      stickyGutter={Boolean(fill) && !wrap}
+                      isOpen={isOpen}
+                      onToggleGap={toggleGap}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

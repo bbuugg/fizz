@@ -5,10 +5,10 @@
  *   → `TransferExportResult`（文件内容以 base64 回传，见 `_lib.ts` 的理由）
  *
  * 形态规则：
- * - `format: 'zip'`（缺省）→ 一个压缩包，里面每类一个 JSON（`api.json` / `hosts.json` /
+ * - `format: 'zip'`（缺省）→ 一个压缩包，里面每类一个 JSON（`hosts.json` /
  *   `scripts.json`）—— **与 dogi 的导出包同构**，互相都能读；
- * - `format: 'json'` → 单类一份纯 JSON（与从 dogi 包里解出来的 `api.json` 完全同构）。
- *   只勾了一类才允许，多类时要求 zip —— 一个 `.json` 里塞三类数据，那个文件谁都不认识。
+ * - `format: 'json'` → 单类一份纯 JSON（与从 dogi 包里解出来的 `hosts.json` 完全同构）。
+ *   只勾了一类才允许，多类时要求 zip —— 一个 `.json` 里塞两类数据，那个文件谁都不认识。
  */
 import { Buffer } from 'node:buffer'
 import { FILE_OF } from '@fizz/workspace'

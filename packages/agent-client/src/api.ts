@@ -129,14 +129,6 @@ import type {
 import type {
   AiPermissionMode,
   AiReasoningEffort,
-  ApiArrangeInput,
-  ApiGroup,
-  ApiGroupInput,
-  ApiGroupsAndRequests,
-  ApiHistoryEntry,
-  ApiHttpResponse,
-  ApiRequestEntry,
-  ApiSendInput,
   ScriptArrangeInput,
   ScriptEntry,
   ScriptGroup,
@@ -182,6 +174,7 @@ import type {
   ContainerProjectCreateInput,
   ContainerProjectUpdateInput,
   ContainerProjectsSnapshot,
+  ConversationTitleModelSetting,
   DockerConnectionSettings,
   DockerConnectionView,
   SystemMonitorSettings,
@@ -440,7 +433,7 @@ export const hostFetch: typeof fetch = (input, init) => {
   return impl(input, init);
 };
 
-/** File → 纯 base64（去掉 data URL 前缀）；上传协议的载荷编码（接口请求的 form-data 文件字段也用它） */
+/** File → 纯 base64（去掉 data URL 前缀）；上传协议的载荷编码 */
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1569,10 +1562,6 @@ export function createApi(
         body: JSON.stringify({ path, content }),
       }),
     /**
-     * 脚手架：给工作区新建一份模板文件（技能 SKILL.md / AGENTS.md 空骨架）。
-     * 斜线命令 `/create-skill` 已移除，目前没有界面入口；`/init` 也不走这条 ——
-     * 那份文档由模型读项目后自己写，服务端只给空模板的话用户拿到的是空骨架。
-     *
      * 与 `writeWorkspaceFile` 的分工：那条路**不 mkdir**、也不管覆盖，是「按已知路径
      * 写已知内容」；这条由服务端出正文、会建中间目录，且**已存在一律 409**
      * （`ApiError.status === 409`）。要覆盖就开编辑器改，别指望它。
@@ -1880,75 +1869,9 @@ export function createApi(
         { method: "POST" },
       ),
 
-    // ---------- 接口请求（api-client，Postman 式的 HTTP / WS 调试） ----------
-    //
-    // 请求由**服务端**发出（绕开渲染端 CORS）；集合 / 分组 / 历史落服务端数据目录，
-    // 经 state-ws 全量快照推给渲染端（这里的方法只在「改」时调一次，随后靠推送同步）。
-    /** 保存的接口请求集合 */
-    listApiRequests: () => request<ApiRequestEntry[]>(API_ROUTES.apiRequests),
-    /** 新建 / 更新一条请求（带 id 更新）→ 最新列表 */
-    saveApiRequest: (input: ApiRequestEntry) =>
-      request<ApiRequestEntry[]>(API_ROUTES.apiRequests, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    /** 删除一条请求 → 最新列表 */
-    deleteApiRequest: (id: string) =>
-      request<ApiRequestEntry[]>(
-        API_ROUTES.apiRequest.replace(":id", encodeURIComponent(id)),
-        {
-          method: "DELETE",
-        },
-      ),
-    /** 拖拽重排（分组树 + 请求归属）→ `{ groups, requests }` */
-    arrangeApi: (input: ApiArrangeInput) =>
-      request<ApiGroupsAndRequests>(API_ROUTES.apiArrange, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    /** 请求分组列表 */
-    listApiGroups: () => request<ApiGroup[]>(API_ROUTES.apiGroups),
-    /** 新建 / 更新一个分组（带 id 更新）→ 最新列表 */
-    saveApiGroup: (input: ApiGroupInput) =>
-      request<ApiGroup[]>(API_ROUTES.apiGroups, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    /** 删除一个分组（含多级子树）；`deleteRequests` = 连同子树内请求一起删 */
-    deleteApiGroup: (id: string, deleteRequests = false) =>
-      request<ApiGroupsAndRequests>(
-        `${API_ROUTES.apiGroup.replace(":id", encodeURIComponent(id))}${
-          deleteRequests ? "?deleteRequests=1" : ""
-        }`,
-        { method: "DELETE" },
-      ),
-    /** 请求历史（最新在前） */
-    listApiHistory: () => request<ApiHistoryEntry[]>(API_ROUTES.apiHistory),
-    /** 覆盖写入整段历史（渲染端裁剪后的窗口）→ 最新列表 */
-    saveApiHistory: (entries: ApiHistoryEntry[]) =>
-      request<ApiHistoryEntry[]>(API_ROUTES.apiHistory, {
-        method: "POST",
-        body: JSON.stringify(entries),
-      }),
-    /** 清空历史 → `[]` */
-    clearApiHistory: () =>
-      request<ApiHistoryEntry[]>(API_ROUTES.apiHistory, { method: "DELETE" }),
-    /** 执行一次 HTTP 请求（服务端发出）；`sendId` 供 `abortApiRequest` 取消 */
-    sendApiRequest: (input: ApiSendInput) =>
-      request<ApiHttpResponse>(API_ROUTES.apiSend, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    /** 取消进行中的请求（中断后 `sendApiRequest` 照常回 `status:0 + error`） */
-    abortApiRequest: (sendId: string) =>
-      request<{ ok: boolean }>(API_ROUTES.apiSendAbort, {
-        method: "POST",
-        body: JSON.stringify({ sendId }),
-      }),
-
     // ---------- 主机脚本（scripts，可在主机上一键执行的命令文本） ----------
     //
-    // 与接口请求同款管道：集合 / 分组落服务端数据目录，经 state-ws 全量快照推给渲染端
+    // 集合 / 分组落服务端数据目录，经 state-ws 全量快照推给渲染端
     // （这里的方法只在「改」时调一次，随后靠推送同步）。
     /** 保存的主机脚本集合 */
     listScripts: () => request<ScriptEntry[]>(API_ROUTES.scripts),
@@ -1991,7 +1914,7 @@ export function createApi(
 
     // ---------- 数据导入 / 导出（左下角菜单）----------
     //
-    // 三类数据（接口请求 / 主机 / 脚本）打包带走或导回。内容走 **base64 JSON**
+    // 两类数据（主机 / 脚本）打包带走或导回。内容走 **base64 JSON**
     // （desktop 的 IPC 桥 body 只支持字符串），所以这里不做二进制流。
     //
     // 导入分两步：`inspectTransfer` 先拿摘要（不写库）让用户勾选，`applyTransfer` 才真正写。
@@ -2064,6 +1987,17 @@ export function createApi(
       request<SubagentsResponse>(API_ROUTES.subagents, {
         method: "POST",
         body: JSON.stringify(patch),
+      }),
+
+    // ---------- 会话标题生成模型 ----------
+    /** 读全局标题生成模型；`null` = 没选（标题生成关闭） */
+    getConversationTitleModel: () =>
+      request<ConversationTitleModelSetting | null>(API_ROUTES.conversationTitleModel),
+    /** 存 / 清（传 `null`，= 关闭标题生成）全局标题生成模型 */
+    saveConversationTitleModel: (setting: ConversationTitleModelSetting | null) =>
+      request<ConversationTitleModelSetting | null>(API_ROUTES.conversationTitleModel, {
+        method: "POST",
+        body: JSON.stringify(setting ?? { configId: null }),
       }),
 
     // ---------- 浏览器（本机运行时） ----------

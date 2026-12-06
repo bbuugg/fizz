@@ -48,7 +48,7 @@
  * 把拖拽一起删掉，也别借这个口子把「+」搬回来。
  *
  * 整条侧栏的骨架（外壳 + 分区容器）**由宿主挑**（`shell`：不传时是
- * `shared/components/SidebarScaffold`，与「主机 / 接口请求 / 插件面」共用同一份）
+ * `shared/components/SidebarScaffold`，与「主机 / 插件面」共用同一份）
  * —— 本文件只填内容。手机壳在 `apps/mobile` 的 `Sidebar.tsx` 里挑另一个外壳
  * （同一个 `SidebarScaffold`，顶上多一行品牌），这里**不判断**自己长在哪一端。
  *
@@ -60,9 +60,9 @@
  * 同理删掉的还有它 `title` 里那句「还没有工作区…」提示：选工作区的入口在对话页输入框
  * 上方，跟这里没关系。
  *
- * ⚠️ 后来**主机 / 接口请求的顶栏也一并删了**（用户要求三条侧栏长得一样）：那两行写的是
- * 面板名（`主机` / `接口请求`），但用户点的是活动栏那颗图标，那行字只是把提示词又抄了一遍，
- * 还让三条侧栏的顶部差着一整条栏的高度。现在**三个侧栏的第一行都是分区标题** ——
+ * ⚠️ 后来**主机侧栏的顶栏也一并删了**（用户要求侧栏长得一样）：那行写的是
+ * 面板名（`主机`），但用户点的是活动栏那颗图标，那行字只是把提示词又抄了一遍，
+ * 还让几条侧栏的顶部差着一整条栏的高度。现在**每个侧栏的第一行都是分区标题** ——
  * 骨架里已经没有 `label` 这个东西了，见 `SidebarScaffold`。当前是哪个工作区也**没有丢**：
  * 看项目树里的高亮行，悬停任意项目行都能看到它的完整路径。
  */
@@ -148,7 +148,7 @@ import {
   SidebarGroup,
   SidebarRowsSkeleton,
 } from "@fizz/agent-kit/shared/components/SidebarGroups";
-// 侧栏骨架（外壳 + 顶部栏 + 分区容器）：与「主机 / 接口请求」共用同一份，
+// 侧栏骨架（外壳 + 顶部栏 + 分区容器）：与「主机」共用同一份，
 // 见 `shared/components/SidebarScaffold`。本侧栏**不传 `label`** —— 顶部那条
 // 「工作区」栏已整条删除，于是它渲染出来就是「没有顶部栏」的那一支。
 import { SidebarScaffold } from "@fizz/agent-kit/shared/components/SidebarScaffold";
@@ -184,7 +184,7 @@ import { HoverRevealRow, RowHoverActions } from "@fizz/agent-kit/shared/componen
 // 「更多」里 —— 那些事都归 `features/tasks/TriggersPanel` 那一页做。
 import { openTriggersTab } from "@fizz/agent-kit/shared/lib/tool-tabs";
 // ⚠️ 这里**不再** import `SidebarTopBar` —— 顶部那条「工作区」栏已整条删除（理由见文件头）。
-// 主机 / 接口请求 / 插件仍然用它（经由 `SidebarScaffold` 的 `label`），组件本身不动。
+// 主机 / 插件仍然用它（经由 `SidebarScaffold` 的 `label`），组件本身不动。
 import type { NewInWorkspaceKind } from "@fizz/agent-kit/shared/lib/new-in-workspace";
 
 /**
@@ -298,7 +298,7 @@ export interface AgentSidebarShellProps {
 }
 
 /**
- * 默认外壳（桌面 / web）：与「主机 / 接口请求 / 插件面」同一条 `SidebarScaffold`，
+ * 默认外壳（桌面 / web）：与「主机 / 插件面」同一条 `SidebarScaffold`，
  * **不带品牌行** —— 那两端的品牌在窗口顶栏，侧栏再画一遍就是重复。
  */
 const DefaultShell = ({
@@ -919,17 +919,24 @@ export function AgentSidebar({
       : undefined;
     /** 归档确认态（第一次点变成勾，再点才真归档；鼠标移开该行 = 反悔） */
     const confirmingArchive = pendingArchiveId === conversation.id;
-    const statusText = forking
+    /**
+     * 这两种「后台正在忙」都用行首图标槽转圈表示（`ConversationRowIcon` 的 `loading`），
+     * 不再各自往行里塞一个独立 spinner。`null` = 没在忙，往下走等确认 / 在跑 / 标题。
+     */
+    const busyText = forking
       ? t("正在分叉 ACP 会话…")
       : reloading
         ? reloadLabel
-        : waiting
-          ? waiting.kind === "confirm"
-            ? t("等待确认：{label}", { label: waiting.label })
-            : t("等待回答：{label}", { label: waiting.label })
-          : running
-            ? t("正在运行…")
-            : conversationTitle(conversation.title);
+        : null;
+    const statusText =
+      busyText ??
+      (waiting
+        ? waiting.kind === "confirm"
+          ? t("等待确认：{label}", { label: waiting.label })
+          : t("等待回答：{label}", { label: waiting.label })
+        : running
+          ? t("正在运行…")
+          : conversationTitle(conversation.title));
     return (
       <HoverRevealRow
         key={conversation.id}
@@ -958,7 +965,8 @@ export function AgentSidebar({
         title={statusText}
       >
         {/* 行首图标槽（类型 + 运行态），见 `ConversationRowIcon`：
-          会话分普通对话 / 外部 ACP 两种，在跑 / 等确认 / 等回答时临时盖掉类型图标。 */}
+          会话分普通对话 / 外部 ACP 两种，在跑 / 等确认 / 等回答时临时盖掉类型图标；
+          重载 / 分叉也共用这一格转圈（不另加 loading）。 */}
         <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
           <ConversationRowIcon
             backend={conversation.backend}
@@ -967,11 +975,8 @@ export function AgentSidebar({
             acpPreset={acpAgent?.preset}
             waiting={waiting}
             running={running}
-            loading={reloading || forking}
-            loadingLabel={
-              forking ? t("正在分叉 ACP 会话…")
-                : reloadLabel
-            }
+            loading={busyText !== null}
+            loadingLabel={busyText ?? undefined}
           />
           {/*
             定时任务跑出来的会话：**还没被点开过**就在图标右上角叠红点。
@@ -1069,6 +1074,8 @@ export function AgentSidebar({
             </button>
             {/*
               行尾「更多」：删除 +（仅 acp）重新加载会话都收进下拉，与项目行的「更多」同一套。
+              会话行**没有右键菜单** —— 这些动作只在悬停时露出的这一颗按钮里，右键菜单里只放
+              几项等于让用户猜「还有没有别的」，也不利于触屏（没有右键）。
               删除走弹窗（不再是「点两次就地确认」）：acp 会话要多一个「同时删除 agent 侧会话」
               的复选框，就地按钮塞不下这些信息，所以它本来也该有个「收起来」的地方。
               后两项**只有 acp 会话有**（内置 内置会话没有 agent 进程这个概念）：
@@ -1983,7 +1990,7 @@ export function AgentSidebar({
     <>
       {/*
         外壳（手机覆盖抽屉 / 桌面占位 + 宽度 + 遮罩 + 分区容器）由宿主挑（`shell`）：
-        不传时是 `DefaultShell`（`SidebarScaffold`，与「主机 / 接口请求 / 插件面」共用
+        不传时是 `DefaultShell`（`SidebarScaffold`，与「主机 / 插件面」共用
         同一份，免得手机抽屉那串类名各抄一遍）；手机在 `apps/mobile` 的 `Sidebar.tsx`
         里拼自己的外壳 —— 它的抽屉连窗口顶栏一起盖住，顶上要补一行品牌。
 

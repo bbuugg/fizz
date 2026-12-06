@@ -26,6 +26,7 @@ import { mermaid as mermaidPlugin } from '@streamdown/mermaid'
 import { cjk as cjkPlugin } from '@streamdown/cjk'
 import { MarkdownImage } from '@fizz/agent-kit/shared/ai-elements/markdown-image'
 import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
+import { QuoteCardElement, quoteCardsPlugin } from '@fizz/agent-kit/features/chat/quote-cards'
 import { mentionChipsPlugin } from '@fizz/agent-kit/shared/lib/streamdown-mentions'
 import { useCodeTheme } from '@fizz/agent-kit/shared/lib/code-theme'
 import '../ai-elements/message-image-grid.css'
@@ -96,8 +97,10 @@ const BASE_OPTIONS = {
   lineNumbers: false,
   controls: { table: false },
   parseMarkdownIntoBlocksFn: parseImageBlocks,
-  // 最后那个插件把正文里的 `@相对路径` 换成 `mention-chip`（见 `streamdown-mentions.ts`）
-  rehypePlugins: [...Object.values(defaultRehypePlugins), groupMarkdownImages, mentionChipsPlugin],
+  // 引用卡片与点名 chip 都排在默认插件**之后**：那一串里有一道 sanitize（allowlist），
+  // 先换成自定义标签会被它整块拆掉。点名插件跳过 `<a>`（它要的链接文字恰好是文件名），
+  // 所以引用链接先让点名过一遍、再交给引用插件换 chip，两者不会互相抢。
+  rehypePlugins: [...Object.values(defaultRehypePlugins), groupMarkdownImages, mentionChipsPlugin, quoteCardsPlugin],
   // 图片没有内置的放大预览，用自定义渲染补一个（保留 Streamdown 传来的 img className）。
   // ⚠️ Streamdown 的 `Components` 索引签名把自定义组件的 props 定成
   // `Record<string, unknown> & ExtraProps`，与标准 img props 类型不兼容（函数参数逆变），
@@ -108,7 +111,8 @@ const BASE_OPTIONS = {
   // 「chip 退化成一段文字」，不会丢内容。
   components: {
     img: MarkdownImage,
-    'mention-chip': MentionChipElement
+    'mention-chip': MentionChipElement,
+    'quote-card': QuoteCardElement
   } as unknown as Components
 } satisfies Partial<StreamdownProps>
 

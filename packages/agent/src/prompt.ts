@@ -25,7 +25,6 @@ export type {
 } from './model-messages'
 import { buildAgentTools, type AgentPermissionMode, type AgentToolOptions } from '@fizz/tools'
 import { buildSkillsPromptSection, type AgentSkill } from '@fizz/skills'
-import { buildProjectDocSection, type ProjectDoc } from './project-doc'
 import { getLanguage } from '@fizz/i18n'
 import { DEFAULT_MAX_STEPS } from '@fizz/contracts/agent-api'
 
@@ -153,10 +152,9 @@ export function stepBudgetReminder(state: StepBudgetState): string {
  * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
  * 见 skills.ts 的渐进式披露说明）。
  *
- * `projectDoc` 是全局 + 工作区根合并后的规则文档（调用方用 `readProjectDoc` 读好传进来）：
- * 非空时追加「项目约束文档」段落，把项目自己的规则全文喂给模型 —— 见 project-doc.ts
- * 里「为什么全文注入」的说明。它排在技能之前：全程适用的规则，比「有哪些技能」
- * 更该被先看到。
+ * ⚠️ **项目规则（AGENTS.md）不在这里拼**：注入归内置插件（`plugins/context-injection`，
+ * 显示名「上下文注入」），它自己读盘、拼段落、按开关决定注不注。这里只管「这段身份 +
+ * 工具约定 + 安全边界」的骨架，容器项目也一样 —— 它们由宿主额外渲染插件的提示词段。
  *
  * `previewPort` 只在**容器型项目**传（值 = 项目配置里那个容器内预览端口）：非 `undefined`
  * 时追加「预览服务端口」段落，告诉容器里的模型该监听哪个端口、该绑哪个地址 ——
@@ -174,7 +172,6 @@ export function buildAgentSystemPrompt(
   workspacePath: string,
   workspaceName: string,
   skills: AgentSkill[] = [],
-  projectDoc?: ProjectDoc | null,
   previewPort?: number,
   /**
    * 容器型项目传 true：追加「容器启动脚本」段落（`.fizz/container/start.mjs`）。
@@ -228,7 +225,6 @@ export function buildAgentSystemPrompt(
         '- 任务完成时用简洁的中文总结做了什么、验证结果如何、有何遗留。'
       ]
   lines.push('', buildPlanningSection())
-  if (projectDoc) lines.push('', buildProjectDocSection(projectDoc))
   const skillsSection = buildSkillsPromptSection(skills)
   if (skillsSection) lines.push('', skillsSection)
   if (previewPort !== undefined) lines.push('', buildPreviewPortSection(previewPort))

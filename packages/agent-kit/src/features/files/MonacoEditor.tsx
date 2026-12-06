@@ -26,7 +26,6 @@ import {
   type ComponentProps,
   type ReactNode,
   useEffect,
-  useMemo,
   useRef,
   useState
 } from 'react'
@@ -38,8 +37,9 @@ import {
   SelectValue
 } from '@fizz/ui/select'
 import { Spinner } from '@fizz/ui/spinner'
-import { scalePx } from '@fizz/agent-kit/shared/lib/ui-scale'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { languageOfFile } from '@fizz/agent-kit/shared/lib/code-language'
+import { loadCodeFontSize, subscribeCodeFontSize } from '@fizz/agent-kit/shared/lib/code-font'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
@@ -171,63 +171,13 @@ export const MONACO_LANGUAGES = [
   { value: 'cpp', label: 'C++' }
 ]
 
-/** 按文件扩展名推断 Monaco 语言（推断不出返回 undefined = plaintext） */
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  json: 'json',
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  jsx: 'javascript',
-  ts: 'typescript',
-  tsx: 'typescript',
-  html: 'html',
-  htm: 'html',
-  css: 'css',
-  scss: 'scss',
-  less: 'less',
-  xml: 'xml',
-  svg: 'xml',
-  md: 'markdown',
-  markdown: 'markdown',
-  yml: 'yaml',
-  yaml: 'yaml',
-  ini: 'ini',
-  properties: 'ini',
-  conf: 'ini',
-  env: 'ini',
-  sh: 'shell',
-  bash: 'shell',
-  zsh: 'shell',
-  bat: 'bat',
-  cmd: 'bat',
-  ps1: 'powershell',
-  sql: 'sql',
-  py: 'python',
-  go: 'go',
-  rs: 'rust',
-  java: 'java',
-  c: 'cpp',
-  h: 'cpp',
-  cpp: 'cpp',
-  hpp: 'cpp',
-  cc: 'cpp',
-  cs: 'csharp',
-  rb: 'ruby',
-  php: 'php',
-  lua: 'lua',
-  vue: 'html',
-  toml: 'ini',
-  dockerfile: 'dockerfile'
-}
-
-export function monacoLanguageOf(fileName: string | null): string {
-  if (!fileName) return 'plaintext'
-  const lower = fileName.toLowerCase()
-  if (lower === 'dockerfile') return 'dockerfile'
-  if (lower === 'makefile') return 'makefile'
-  const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : ''
-  return EXT_TO_LANGUAGE[ext] ?? 'plaintext'
-}
+/**
+ * 按文件扩展名推断 Monaco 语言。
+ *
+ * 表搬到了 `shared/lib/code-language.ts`：diff 的语法高亮也要按后缀认语言，
+ * 若在这里导出，会让那条依赖链把整个 Monaco 拖进去。
+ */
+export const monacoLanguageOf = languageOfFile
 
 /** Monaco 编辑器实例的最小接口（仅用到 getAction / layout） */
 type EditorInstance = {
@@ -327,14 +277,16 @@ const MonacoEditor = ({
   /** `beforeMount` 拿到的 monaco 命名空间（重算主题 / setTheme 用） */
   const monacoRef = useRef<Monaco | null>(null)
   /**
-   * 编辑器字号：**13px 是「16px 根字号下」的值**，跑一遍 `scalePx` 换算成当前根字号下的
-   * px —— 手机端根字号被抬到 18px（见 `styles.css` 的「手机端整体放大」），Monaco 这套
-   * px 选项不吃 rem，不换算就会变成「界面长大了、代码没长」。
+   * 编辑器字号：与 diff 面板**同一份偏好**（`shared/lib/code-font`）—— 缺省 15px
+   * （「16px 根字号下」的值，`loadCodeFontSize()` 内部过 `scalePx`），用户在 diff 里
+   * Ctrl+滚轮调过的值，文件标签当场跟上（`subscribeCodeFontSize`），同一段代码换个视图
+   * 不会变大小。
    *
-   * 只算一次（挂载时）：Monaco 本来就是把 `fontSize` 当**初始选项**收的，和终端那边
-   * `loadFontSize()` 挂载读一次同源；想再调有滚轮缩放（`mouseWheelZoom`）。
+   * ⚠️ 不要改回「挂载时 useMemo 读一次」：那样滚动 diff 之后已经打开的文件标签仍是旧字号，
+   * 看起来就是「同一个设置、两个大小」。
    */
-  const editorFontSize = useMemo(() => scalePx(13), [])
+  const [editorFontSize, setEditorFontSize] = useState<number>(() => loadCodeFontSize())
+  useEffect(() => subscribeCodeFontSize(setEditorFontSize), [])
   /** 编辑器所在容器：自己盯它的尺寸（见下面那个 ResizeObserver 的说明） */
   const containerRef = useRef<HTMLDivElement | null>(null)
   /** 上一次已同步过的容器尺寸，用来避免 layout → 尺寸回调 → layout 的来回触发 */

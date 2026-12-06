@@ -2,8 +2,8 @@
  * 引用消息的划选浮层：在消息里划选一段文字 → 浮出「引用 / 复制」两颗按钮。
  *
  * 点「引用」只把**原文**交出去，由调用方插到输入框光标处（`ComposerHandle.insertQuote`
- * → `composer-editor.tsx` 的 `insertQuoteBlock`）—— 引用是输入框里的一个引用块节点，
- * 发送时序列化成逐行 `> 原文`（见 `lib/composer-doc.ts`），不是另挂一份状态。
+ * → `composer-editor.tsx` 的 `insertQuoteBlock`）—— 引用是输入框里的一枚行内节点，
+ * 发送时序列化成一枚 `./fizz-quote?…` 链接（见 `lib/composer-doc.ts`），不是另挂一份状态。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,6 +12,8 @@ import { toast } from 'sonner'
 import { LiquidGlassSurface } from '@fizz/ui/liquid-glass'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import type { QuoteDraft } from '@fizz/contracts/quote-pointer'
+import { captureQuoteSelector } from '@fizz/agent-kit/shared/lib/quote-text'
 
 /** 浮层与选区之间的间距（px）：贴在选区下方时，按钮顶边停在选区底边下方这么远 */
 const TOOLBAR_GAP = 8
@@ -123,8 +125,13 @@ export function MessageQuoteLayer({
   onQuote,
   scopeRef
 }: {
-  /** 把划走的原文交出去（调用方插到输入框光标处） */
-  onQuote: (text: string) => void
+  /**
+   * 把划走的原文交出去（调用方插到输入框光标处）。
+   *
+   * 除了原文还带着**出处**（源消息 id + 那段在消息里的偏移 / 上下文 + 显示用的来源标签）——
+   * 没有它，输入框里的引用点一下就不知道要跳回哪儿。
+   */
+  onQuote: (quote: QuoteDraft) => void
   /**
    * 这一栏会话视图的根节点：分屏时两栏各挂一套浮层，而选区事件是**全局**的 ——
    * 必须只认「落在这棵子树里」的消息，否则两栏同时弹（叠在一起），顶层那颗按钮
@@ -148,8 +155,8 @@ export function MessageQuoteLayer({
   const [copied, setCopied] = useState(false)
   /** `open` 的镜像：事件回调里必须读**当下**的值，不能靠闭包（闭包永远是首帧那份） */
   const openRef = useRef(false)
-  /** 本次选区的正文；与浮层同生共死（点按钮时读它） */
-  const pendingRef = useRef<{ text: string } | null>(null)
+  /** 本次选区的正文 + 出处；与浮层同生共死（点按钮时读它） */
+  const pendingRef = useRef<{ text: string; draft: QuoteDraft } | null>(null)
   /** 浮层此刻展示的是哪段文字：同一段（滚动跟随）只挪位置，换了一段要重新走「落定」 */
   const shownTextRef = useRef<string | null>(null)
   /** 指针按着（拖选中）：这段时间一律不显示，松手才谈出现 */
@@ -229,6 +236,7 @@ export function MessageQuoteLayer({
     /** 量出来的落点 + 选区身份 */
     type Settled = {
       text: string
+      draft: QuoteDraft
       pos: { x: number; y: number; below: boolean }
     }
 
@@ -278,8 +286,30 @@ export function MessageQuoteLayer({
       // 下方优先；下方放不下才翻到上面，两边都没空间就收掉
       if (!fitsBelow && !fitsAbove) return null
       const below = fitsBelow
+      /*
+        出处：源消息 id + 那段在**渲染后正文**里的偏移 / 上下文（见 `quote-text.ts`）。
+        量不到（跨消息划选 / 没有 `data-quote-root`）就当普通引用 —— 还能引用，只是不可跳转。
+        `data-quote-source` 是纯显示用的来源标签（工具卡上的文件名），拿不到就空着。
+      */
+      const root = messageEl.querySelector<HTMLElement>('[data-quote-root]')
+      const selector = root ? captureQuoteSelector(root, range) : null
+      const messageId = messageEl.getAttribute('data-message-id') ?? ''
+      const draft: QuoteDraft = {
+        text,
+        mark:
+          selector && messageId
+            ? {
+                ...selector,
+                messageId,
+                source:
+                  el.closest('[data-quote-source]')?.getAttribute('data-quote-source') ?? '',
+                comment: ''
+              }
+            : null
+      }
       return {
         text,
+        draft,
         pos: {
           x: Math.round(rect.left + rect.width / 2),
           y: Math.round(below ? rect.bottom + TOOLBAR_GAP : rect.top - TOOLBAR_GAP),
@@ -305,7 +335,7 @@ export function MessageQuoteLayer({
       window.clearTimeout(exitTimerRef.current)
       exitTimerRef.current = 0
       shownTextRef.current = m.text
-      pendingRef.current = { text: m.text }
+      pendingRef.current = { text: m.text, draft: m.draft }
       place(m.pos)
       openRef.current = true
       setOpen(true)
@@ -323,7 +353,7 @@ export function MessageQuoteLayer({
       if (draggingRef.current) return close()
       const m = measure()
       if (!m) return close()
-      pendingRef.current = { text: m.text }
+      pendingRef.current = { text: m.text, draft: m.draft }
       // 同一段选区、只是位置变了（滚动 / 流式输出）：跟随，别重播一次出现动画
       if (openRef.current && shownTextRef.current === m.text) return place(m.pos)
       if (allowReveal) return reveal(m)
@@ -460,7 +490,7 @@ export function MessageQuoteLayer({
     const pending = pendingRef.current
     // 先收浮层、清选区（内容已经拿到手，高亮留着只碍眼），再交给调用方
     dismiss()
-    if (pending) onQuote(pending.text)
+    if (pending) onQuote(pending.draft)
   }
 
   const copy = (): void => {

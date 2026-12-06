@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context, PluginObject } from '@fizz/plugin'
+import { HOOKS, HooksService, createAppContext } from '@fizz/plugin'
 
 const runtime = vi.hoisted(() => ({ installed: false }))
 
@@ -21,7 +22,7 @@ vi.mock('@fizz/tools', async (importOriginal) => {
   }
 })
 
-import { webToolsPlugin } from './plugins'
+import { webToolsPlugin, wrapToolsWithHooks } from './plugins'
 
 /** 收集插件 apply 期间实际登记的工具名（挂载判据只体现在这一处） */
 function mounted(plugin: PluginObject): string[] {
@@ -49,5 +50,34 @@ describe('webToolsPlugin 的挂载判据', () => {
   it('装了浏览器运行时：仍然只挂 web_fetch（不再有 screenshot）', () => {
     runtime.installed = true
     expect(mounted(webToolsPlugin(''))).toEqual(['web_fetch'])
+  })
+})
+
+/**
+ * `tool:result` 是**异步** waterfall，而且要把本次入参带给监听器 —— 子目录规则靠这两点
+ * 才能现读文件、认出「刚读的是哪个路径」。同步 waterfall 会拿到 Promise 当结果，
+ * 监听器里的 await 也不会被等：症状是规则偶尔丢、偶尔把 `[object Promise]` 拼进正文。
+ */
+describe('wrapToolsWithHooks 的 tool:result', () => {
+  it('await 异步监听器，并把入参传给监听器', async () => {
+    const ctx = createAppContext('hooks-test')
+    const hooks = new HooksService(ctx)
+    ctx.on(HOOKS.toolResult, async (toolName, _output, input, next) => {
+      // 让出一次事件循环：同步实现会把还没跑完的 Promise 当成结果返回
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const out = (await (next as () => Promise<unknown>)()) as string
+      const path = (input as { path?: string }).path ?? ''
+      return `${out}|${path}|${toolName}`
+    })
+    const wrapped = wrapToolsWithHooks(
+      { read: { execute: async (input: { path: string }) => `out:${input.path}` } },
+      hooks
+    )
+
+    const result = await (
+      wrapped.read as { execute(input: unknown): Promise<unknown> }
+    ).execute({ path: 'a.ts' })
+
+    expect(result).toBe('out:a.ts|a.ts|read')
   })
 })
