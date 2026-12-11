@@ -171,7 +171,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     contextWindowOverride: scoped.contextWindow ?? null,
     /** 设置这个会话的实际上下文窗口；null = 恢复跟随当前模型上限 */
     setContextWindow: (contextWindow: number | null) =>
-      s.setContextWindow(contextWindow, conversationId),
+      s.setContextWindow(contextWindow, conversationId, draftTabKey),
     /** 改这个视图的会话的思考强度（新任务页 = 待定选择） */
     setReasoningEffort: (effort: AiReasoningEffort | null) =>
       draftTabKey ? s.setReasoningEffort(effort, conversationId, draftTabKey) : s.setReasoningEffort(effort, conversationId),

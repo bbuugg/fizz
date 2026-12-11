@@ -386,8 +386,8 @@ export interface ConversationSlice {
     scope?: string | null,
     draftTabKey?: string,
   ) => void;
-  /** 设置会话的实际上下文窗口；null = 恢复跟随模型上限。草稿页不支持单独设置。 */
-  setContextWindow: (contextWindow: number | null, scope?: string | null) => void;
+  /** 设置会话 / 新对话草稿的实际上下文窗口；null = 恢复跟随模型上限。 */
+  setContextWindow: (contextWindow: number | null, scope?: string | null, draftTabKey?: string) => void;
   /**
    * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
    *
