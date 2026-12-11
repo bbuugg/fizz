@@ -246,8 +246,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    * 抽屉是覆盖层（z-40）、面板是 dialog（z-50）：不收抽屉的话，面板会浮在半开的列表
    * 上面、背后还压着一层遮罩，看着像卡住。
    *
-   * 顶栏那颗搜索与快捷键分发共用这一条。前者点击时抽屉必然是关的，后者是外接键盘
-   * 按下的 —— 抽屉开着时多收一次而已，没有副作用（这也是它不带条件的原因）。
+   * 命令面板由快捷键与共享的 `requestCommandPalette()`（工作区下拉的「新建工作区」）
+   * 触发；手机版没有常驻按钮入口（用户要求）。抽屉开着时多收一次也没有副作用。
    */
   const openCommandPalette = useCallback((entry: CommandPaletteEntry = "root") => {
     if (paletteOpen) return;
@@ -390,7 +390,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const runShortcutAction = (action: AgentShortcutAction): void => {
     switch (action) {
       case "open-command-palette":
-        // 与顶栏那颗搜索同一条（收抽屉 + 开面板），别在这里只 setPaletteOpen
+        // 统一走这里（收抽屉 + 开面板），别在这里只 setPaletteOpen
         openCommandPalette();
         break;
       case "open-settings":
@@ -602,11 +602,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             data-mobile-sidebar-open={mobileSidebarOpen ? "" : undefined}
           >
             {/*
-          顶栏：**只有这一条** `h-11`（抽屉 / 当前标签 / 助手 / 更多，见 `MobileAppBar`）。
+          顶栏：**只有这一条** `h-11`（抽屉 / 助手，见 `MobileAppBar`）。
           本工程是**单标签**（`main.tsx` 调 `setSingleTabMode`）：既没有标签条，也没有标签列表。
         */}
-            {/* 顶栏那颗搜索是手机上命令面板的唯一入口（抽屉里那颗已移除，见 MobileAppBar） */}
-            <MobileAppBar onOpenCommandPalette={openCommandPalette} />
+            <MobileAppBar />
             {/*
               应用内更新提示：只在「有新版本待下载 / 已下载待安装」时弹一条常驻 toast。
               手机上宿主同样实现了 `appUpdate`（hosted `/m/` 没有，组件自己空转），

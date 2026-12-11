@@ -1,4 +1,4 @@
-/** 防回归：手机侧栏设置与定时任务的触摸区、图标和 AI 助手入口同大；顺序、焦点和窄屏换行不变。源码约束不代替真机验收。 */
+/** 防回归：手机版顶栏与抽屉都没有搜索按钮（不提供命令面板入口）；设置 / 定时任务触摸区、图标与 AI 助手入口同大，顺序、焦点和窄屏换行不变。源码约束不代替真机验收。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -13,6 +13,12 @@ describe('mobile sidebar footer', () => {
     expect(settings).toBeGreaterThan(-1)
     expect(tasks).toBeGreaterThan(settings)
     expect(monitor).toBeGreaterThan(tasks)
+  })
+
+  it('keeps the search button off mobile entirely', () => {
+    expect(appBar).not.toContain('<Search')
+    expect(appBar).not.toContain("tr('搜索')")
+    expect(source).not.toContain("tr('搜索')")
   })
 
   it('matches the AI assistant button and icon sizes without shrinking or losing focus indicators', () => {
