@@ -122,6 +122,8 @@ import { VirtualList } from '@fizz/agent-kit/shared/components/VirtualList';
 import {
   Archive,
   ArchiveRestore,
+  Bot,
+  Cpu,
   Folder,
   FolderInput,
   GitBranch,
@@ -159,6 +161,7 @@ import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { ConversationRowIcon } from "@fizz/agent-kit/features/chat/ConversationRowIcon";
 import { ConversationActivityWave } from "@fizz/agent-kit/features/chat/ConversationActivityWave";
 import { ConversationHoverCard } from "@fizz/agent-kit/features/chat/ConversationHoverCard";
+import { conversationRowMeta } from "@fizz/agent-kit/features/chat/conversation-row-meta";
 import { WorkspaceBadge } from "@fizz/agent-kit/features/chat/WorkspaceBadge";
 import { SidebarProjectFilter } from "@fizz/agent-kit/features/chat/SidebarProjectFilter";
 import {
@@ -894,7 +897,7 @@ export function AgentSidebar({
   const canOpenWorkspaceDir = !!getAgentHostOrNull()?.openFileManagerAt;
 
   /**
-   * 一条会话行（「会话」时间线与「已归档」组共用）：**三行**（项目+时间 / 标题 / 分支+图标），
+    * 一条会话行（「会话」时间线与「已归档」组共用）：**三行**（项目+时间 / 标题 / 分支或模型+图标），
    * 悬停从右侧弹出 `ConversationHoverCard`。
    *
    * `archived` 决定行内信息及「归档 / 取消归档」动作：桌面 hover 行尾按钮，手机只用长按
@@ -985,10 +988,11 @@ export function AgentSidebar({
     );
     /**
      * 第三行的 git 位（项目级）：分支名 / 分离头指针 / 远端 / 目录不在。
-     * 项目已被移除、探测还在路上、**项目不是 git 仓库** = `null`，这一格留空
-     * （口径见 `workspace-git-line.ts`）。
+     * 没有 Git 信息时显示会话自己的模型名，再回落到助手身份，不使用全局默认模型。
      */
     const gitLine = gitLineOf(workspace, gitInfos.get(workspaceId), t);
+    const rowMeta = conversationRowMeta({ conversation, models: app.models, acpAgents: app.acpAgents, gitLine, t });
+    const MetaIcon = rowMeta.kind === "git" ? GitBranch : rowMeta.kind === "model" ? Cpu : Bot;
     return (
       <div
         key={conversation.id}
@@ -1099,7 +1103,7 @@ export function AgentSidebar({
                   ) : (
                     /*
                        三行一条（照参考图的版式）：
-                       ① 项目 + 时间（运行中时替换成脑电波）；② 会话标题独占一行；③ 分支 + 类型图标（图标靠右）。
+                       ① 项目 + 时间（运行中时替换成脑电波）；② 会话标题独占一行；③ 分支或模型 + 类型图标（图标靠右）。
                       平铺列表没有项目分组兜底，归属与时间必须落在行自己身上；分支说明「这条会话
                       在哪个工作树里」，模型 / 来源这些低频信息放悬停详情卡（`ConversationHoverCard`）。
                     */
@@ -1172,21 +1176,18 @@ export function AgentSidebar({
                         所以不会再有「切回来先空一拍」；高度仍要钉住。）
                       */}
                       <div className="flex h-5 min-w-0 items-center gap-1.5 leading-5">
-                        {/* git 位：分支名用等宽；分离头指针 / 远端也写一句状态，
-                            让同一列的行竖直对齐。非 git 仓库、真读不到才留空。 */}
-                        {gitLine && (
+                        {/* Git 信息优先；无 Git 信息时用模型 / 助手填补，完整文本保留在 DOM。 */}
+                        <span
+                          className="flex min-w-0 items-center gap-1 text-[0.6875rem]"
+                          title={rowMeta.text}
+                        >
+                          <MetaIcon aria-hidden="true" className="size-3 shrink-0" />
                           <span
-                            className="flex min-w-0 items-center gap-1 text-[0.6875rem]"
-                            title={gitLine.text}
+                            className={cn("min-w-0 truncate", rowMeta.mono && "font-mono")}
                           >
-                            <GitBranch className="size-3 shrink-0" />
-                            <span
-                              className={cn("min-w-0 truncate", gitLine.mono && "font-mono")}
-                            >
-                              {gitLine.text}
-                            </span>
+                            {rowMeta.text}
                           </span>
-                        )}
+                        </span>
                          {/* 行尾动作区：置顶 + 类型 / 等待状态图标槽，运行中的脑电波在上方时间位。 */}
                         <span className="ml-auto flex shrink-0 items-center gap-2">
                           {/*
