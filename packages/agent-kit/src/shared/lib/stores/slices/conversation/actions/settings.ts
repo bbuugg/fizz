@@ -4,7 +4,7 @@
  */
 import type { AcpPermissionMode } from "@fizz/contracts/types";
 import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/agent-api";
-import { savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
+import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
   loadCompactionMaxOutputTokens,
   loadCompactionSafetyMargin,
@@ -70,10 +70,12 @@ export function createSettingsActions(
     setAcpPermissionMode: (mode, scope) => {
       const conversationId = resolveConvId(scope);
       if (!conversationId) return;
+      const conversation = get().conversations.find((c) => c.id === conversationId);
+      if (conversation?.backend === "acp" && conversation.configId) {
+        saveAcpPermissionMode(conversation.configId, mode);
+      }
       // 乐观更新会话列表（权限 pill 读的是会话对象），失败回滚；服务端标脏后推权威快照
-      const prev = get().conversations.find(
-        (c) => c.id === conversationId,
-      )?.acpPermissionMode;
+      const prev = conversation?.acpPermissionMode;
       const apply = (value: AcpPermissionMode | undefined): void =>
         set((state) => ({
           conversations: state.conversations.map((c) =>

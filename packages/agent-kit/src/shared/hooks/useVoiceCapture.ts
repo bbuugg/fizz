@@ -45,6 +45,8 @@ export interface UseVoiceCaptureResult {
   /** 返回 false = 没接管（本来就在听 / 不可用） */
   start: () => boolean
   stop: () => void
+  /** 消息已提交：立即关麦并丢弃尚未返回的识别结果 */
+  cancel: () => void
   /** 实际用的引擎（排障与界面提示用） */
   engine: VoiceEngine
 }
@@ -92,6 +94,7 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): UseVoiceCaptur
       interim: browser.interim,
       start: browser.start,
       stop: browser.stop,
+      cancel: browser.cancel,
       engine
     }
   }
@@ -101,6 +104,7 @@ export function useVoiceCapture(options: UseVoiceCaptureOptions): UseVoiceCaptur
     interim: '',
     start: () => false,
     stop: () => undefined,
+    cancel: () => undefined,
     engine
   }
 }

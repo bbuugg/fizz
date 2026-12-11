@@ -14,6 +14,7 @@ import type { AiModelEntry, QueuedMessage } from "@fizz/contracts/types";
 import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
 import { type BrowserSettings } from "@fizz/contracts";
 import { loadLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
+import { draftAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import { pruneAcpOptionValues } from "@fizz/agent-kit/shared/lib/acp-options";
 import {
   getCachedAcpCapabilities,
@@ -303,8 +304,8 @@ export function createConversationCore(deps: ConvDeps) {
       thought: sameAgent ? current.thought : null,
       // 用户改过的其它配置项：换模型重探仍保留（值是否还有效由 fill 里收敛）
       optionValues: sameAgent ? current.optionValues ?? {} : {},
-      // 权限答复档与模式 / 思考档同属「同一个 agent 的草稿选择」：换模型重探仍保留
-      permissionMode: sameAgent ? current.permissionMode : null,
+      // 同 Agent 换模型保留草稿选择；新草稿 / 切换 Agent 则读该 Agent 上次选的权限。
+      permissionMode: draftAcpPermissionMode(agentId, current),
     };
     /** 只写仍在看这个 agent + 模型的草稿；迟到的旧响应不能覆盖新选择。 */
     const fill = (probe: AcpProbeResult): void => {

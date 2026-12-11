@@ -10,6 +10,7 @@ import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../s
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
+import { draftAcpPermissionMode } from '@fizz/agent-kit/shared/lib/permission';
 
 /**
  * 会话建好之后下发档位（模式 / 思考档）的时限。
@@ -145,12 +146,11 @@ export function createConversationManageActions(
          *
          * 不能等建完再 PATCH：这一轮马上就发，权限请求一到服务端就是现取会话上的档 ——
          * 补发的那次请求只要晚一点，第一轮就按缺省的「逐次询问」答了（用户明明选了放行）。
+         * 还没懒探出草稿槽时也沿用该 Agent 上次的选择，不能让首帧直接发送漏掉权限。
          */
         const acpPermissionMode =
-          target?.backend === "acp" &&
-          draft &&
-          draft.agentId === target.configId
-            ? draft.permissionMode
+          target?.backend === "acp" && target.configId
+            ? draftAcpPermissionMode(target.configId, draft)
             : null;
         const created = await api.createConversation({
           workspaceId: wid,

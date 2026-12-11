@@ -683,7 +683,7 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       if (!sendDisabled && !sending) {
         event.preventDefault()
-        onSubmit()
+        submit()
         return true
       }
       return false
@@ -802,6 +802,17 @@ export function Composer({
    * 会话进行中（streaming）也能用：麦克风按钮不再禁用，按住说的字并进草稿、本轮结束自动发。
    */
   const voiceStartedByShortcutRef = useRef(false)
+  // 发送的是此刻草稿；终止采集并丢弃迟到的识别结果，不能再写回已清空的输入框。
+  const submit = (): void => {
+    voiceStartedByShortcutRef.current = false
+    voice.cancel()
+    onSubmit()
+  }
+  const enqueue = (): void => {
+    voiceStartedByShortcutRef.current = false
+    voice.cancel()
+    onEnqueue?.()
+  }
   /** 输入卡片本体：没有 `voiceScope` 的宿主靠「焦点在不在卡片里」判断语音广播归谁 */
   const rootRef = useRef<HTMLDivElement>(null)
   /**
@@ -1157,7 +1168,7 @@ export function Composer({
                       aria-label={primaryLabel}
                       aria-busy={showSending || undefined}
                       disabled={primaryDisabled}
-                      onClick={showStop ? onCancel : onSubmit}
+                      onClick={showStop ? onCancel : submit}
                       className={cn(
                         'flex h-8 w-8 items-center justify-center transition-colors hover:bg-white/15 disabled:cursor-not-allowed',
                         // 展开时右半那截会把圆角切成「左半」，收起时是整圆
@@ -1215,7 +1226,7 @@ export function Composer({
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent side="top" align="end" sideOffset={6} className="min-w-64">
-                          <DropdownMenuItem onSelect={onSubmit}>
+                          <DropdownMenuItem onSelect={submit}>
                             <Send className="size-3.5" />
                             <span className="flex min-w-0 flex-col gap-0.5">
                               <span>{tr('直接发送')}</span>
@@ -1224,7 +1235,7 @@ export function Composer({
                             </span>
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onSelect={() => onEnqueue?.()}
+                            onSelect={enqueue}
                             disabled={enqueueDisabled}
                           >
                             <Clock className="size-3.5" />

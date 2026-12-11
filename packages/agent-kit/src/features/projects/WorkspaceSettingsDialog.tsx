@@ -219,7 +219,7 @@ export function WorkspaceSettingsPages({
           )}
           {page.id === 'plugins' && <PluginsPanel app={app} scope="workspace" workspaceId={workspace.id} inlineSettings onBusyChange={busyHandlers.plugins} />}
           {page.id === 'container' && (dirMissing ? <UnavailableNotice workspace={workspace} /> : (
-            <WorkspaceContainerSettings app={app} workspace={workspace} onBusyChange={busyHandlers.container} />
+            <WorkspaceContainerSettings app={app} workspace={workspace} active={active === 'container'} onBusyChange={busyHandlers.container} />
           ))}
         </div>
       ))}

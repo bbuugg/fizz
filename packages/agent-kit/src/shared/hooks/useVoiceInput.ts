@@ -130,6 +130,8 @@ export interface UseVoiceInputResult {
   start: () => boolean
   /** 停止收听 */
   stop: () => void
+  /** 立即终止识别，并丢弃尚未确认的结果（消息提交时使用） */
+  cancel: () => void
 }
 
 export function useVoiceInput({
@@ -149,6 +151,7 @@ export function useVoiceInput({
   const silenceTimeoutRef = useRef(silenceTimeoutMs)
   /** 是不是「用户主动要停」（点停止钮 / 静音超时到点）。onend 靠它区分续听还是收尾 */
   const stopRequestedRef = useRef(false)
+  const cancelledRef = useRef(false)
   /** 续听重启定时器：浏览器遇停顿 onend 后，隔一小会儿再 start() */
   const restartTimerRef = useRef<number | null>(null)
   /** 静音超时定时器：这段时间没有新识别结果就停 */
@@ -309,6 +312,7 @@ export function useVoiceInput({
     rec.onaudiostart = engineAlive
     rec.onspeechstart = engineAlive
     rec.onresult = (e: SpeechRecognitionEvent) => {
+      if (cancelledRef.current) return
       clearStartTimer()
       let final = ''
       let interimText = ''
@@ -396,6 +400,7 @@ export function useVoiceInput({
     const rec = recRef.current
     if (!rec || listeningRef.current) return false
     stopRequestedRef.current = false
+    cancelledRef.current = false
     startExtendedRef.current = false
     clearRestartTimer()
     clearRetryTimer()
@@ -440,5 +445,19 @@ export function useVoiceInput({
     setInterim('')
   }
 
-  return { supported, listening, interim, start, stop }
+  const cancel = (): void => {
+    cancelledRef.current = true
+    stopRequestedRef.current = true
+    clearTimers()
+    try {
+      recRef.current?.abort()
+    } catch {
+      /* ignore */
+    }
+    listeningRef.current = false
+    setListening(false)
+    setInterim('')
+  }
+
+  return { supported, listening, interim, start, stop, cancel }
 }

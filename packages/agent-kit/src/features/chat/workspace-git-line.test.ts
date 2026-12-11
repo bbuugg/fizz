@@ -2,7 +2,7 @@
  * 防回归：会话行第三行的「git 位」只在真有 git 可说时才写字。
  *
  * 这条口径只在 `workspace-git-line.ts` 一份（行与悬停详情卡共用）。这里钉住的是：
- * 探测结果（分支 / 分离头指针）优先、静态属性（远端 / 容器 / 目录不在）兜底、
+ * 容器项目始终留空；其它项目探测结果（分支 / 分离头指针）优先、静态属性（远端 / 目录不在）兜底、
  * **非 git 仓库与什么都不知道时留空**（不再写一句「非 git 仓库」）；项目已被移除时也不补一句。
  */
 import { describe, expect, it } from "vitest";
@@ -42,13 +42,13 @@ describe("gitLineOf", () => {
     });
   });
 
-  it("容器项目：写「容器项目」", () => {
+  it("容器项目：不显示 git 位，也不拿缓存的分支兜底", () => {
+    const container = workspace({ container: { slug: "s1", image: "node", createdAt: 0 } });
     expect(
-      gitLineOf(workspace({ container: { slug: "s1", image: "node", createdAt: 0 } }), undefined, t),
-    ).toEqual({
-      text: "容器项目",
-      mono: false,
-    });
+      gitLineOf(container, undefined, t),
+    ).toBeNull();
+    expect(gitLineOf(container, { kind: "branch", name: "main" }, t)).toBeNull();
+    expect(gitLineOf(container, { kind: "detached" }, t)).toBeNull();
   });
 
   it("目录不在：写「目录不存在」", () => {

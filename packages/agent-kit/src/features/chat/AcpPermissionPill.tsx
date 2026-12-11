@@ -5,6 +5,7 @@ import { CHAT_ICON_PILL, PermissionPillContent } from "@fizz/agent-kit/features/
 import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
+import { draftAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 
 /** ACP 权限档的中文名（pill 的 tooltip / aria / 面板选项共用） */
 const ACP_PERMISSION_LABELS = {
@@ -27,7 +28,8 @@ function AcpPermissionIcon({ mode }: { mode: "confirm" | "allow" }) {
  * - **每次询问**（缺省）：agent 每次发 `session/request_permission` 都弹确认卡，由你挑；
  * - **自动放行本次**：服务端只选 Agent 提供的 allow_once；缺少时仍弹确认卡，不升级授权。
  *
- * 按**会话**记住（存会话配置，换会话要重选）。一轮运行中切换也有效：服务端在每次
+ * 当前档位存**会话**配置，同时按 Agent 记住选择供下次新建沿用；不覆盖其他已有会话。
+ * 一轮运行中切换也有效：服务端在每次
  * `session/request_permission` 到来时现取会话当前的模式，所以切到「自动放行本次」后
  * **本轮后续**的权限请求就不再弹卡（已经挂起等答复的那一张除外）。
  * ⚠️ ACP 没有运行时可设的「权限等级」：agent 自己配成 `deny` 时它根本不发请求，放宽无从谈起
@@ -46,11 +48,15 @@ export function AcpPermissionPill({ app }: { app: AgentApp }) {
   const conversation = app.conversations.find(
     (c) => c.id === app.activeConversationId,
   );
-  /** 草稿页（还没有会话）：选中 ACP agent 时照样要能选，值只在 `draftAcp` 上 */
+  /** 草稿页选中 ACP agent 就能选；尚未懒探出 `draftAcp` 时也显示已记住的权限。 */
   const isDraft = !conversation && app.chatTarget?.backend === "acp";
   if (conversation?.backend !== "acp" && !isDraft) return null;
   const draft = isDraft ? app.draftAcp : null;
-  const chosen = conversation ? conversation.acpPermissionMode : draft?.permissionMode;
+  const chosen = conversation
+    ? conversation.acpPermissionMode
+    : app.chatTarget?.backend === "acp" && app.chatTarget.configId
+      ? draftAcpPermissionMode(app.chatTarget.configId, draft)
+      : null;
   const mode: "confirm" | "allow" = chosen === "allow" ? "allow" : "confirm";
   const onValueChange = (value: string): void => {
     const next: "confirm" | "allow" = value === "allow" ? "allow" : "confirm";

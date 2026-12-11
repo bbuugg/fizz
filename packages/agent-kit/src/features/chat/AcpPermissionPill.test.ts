@@ -13,12 +13,13 @@
  * 3. 内置会话 / 草稿页选的是内置模型：不渲染（那是内置权限 pill 的位置）。
  * 4. ACP 与内置的权限菜单共用紧凑外观：小标题、无选项描述、右缘对齐并向左展开。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { AcpPermissionPill } from './AcpPermissionPill'
 import { PermissionPill } from './composer'
+import { saveAcpPermissionMode } from '@fizz/agent-kit/shared/lib/permission'
 
 type SelectProps = { value?: string; onValueChange?: (value: string) => void }
 type ContentProps = {
@@ -108,6 +109,7 @@ beforeEach(() => {
   mocks.content = null
   mocks.items = []
 })
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe('工具权限菜单统一外观与弹出方向', () => {
   it.each(['builtin', 'acp'] as const)('%s：小标题、紧凑列表、右缘对齐向左展开', (backend) => {
@@ -143,6 +145,23 @@ describe('工具权限菜单统一外观与弹出方向', () => {
 })
 
 describe('ACP 权限 pill：会话与草稿都常驻', () => {
+  it('尚未探测的新草稿显示已记住的权限，但旧会话和已选询问的草稿不跟着变', () => {
+    // 防回归：首帧还没有 draftAcp 时，显示的档位也必须和创建请求沿用的偏好一致。
+    const values = new Map<string, string>()
+    vi.stubGlobal('window', { localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    } })
+    saveAcpPermissionMode(AGENT, 'allow')
+
+    render(app({ activeConversationId: null, conversations: [], chatTarget: { backend: 'acp', configId: AGENT } }))
+    expect(mocks.select?.value).toBe('allow')
+    render(draftApp(null))
+    expect(mocks.select?.value).toBe('confirm')
+    render(app())
+    expect(mocks.select?.value).toBe('confirm')
+  })
+
   it('已有 ACP 会话：读会话上的档，改动写会话', () => {
     const state = app()
 

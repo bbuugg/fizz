@@ -21,11 +21,13 @@
  * 6. **空着的「其他」不许否掉已经选好的预设项**（`isQuestionAnswered`）：多选里勾了几项
  *    再点一下「其他补充…」却没打字，主按钮会从「提交」退回「下一题」、整题被打回未答，
  *    用户只能去点输入框右边那颗 ✕ 才恢复 —— 已选中的答案并没有被撤掉，这不该发生。
+ * 7. ACP 的固定枚举不能追加「其他」或把真实的 Other 值当哨兵，文本字段不应被丢弃。
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from '@fizz/contracts/types'
 import {
   OTHER_OPTION_LABEL,
+  buildFollowupAnswerItem,
   formatFollowupAnswer,
   getResumedFollowup,
   isUnansweredFollowup,
@@ -134,6 +136,56 @@ describe('normalizeFollowup · 「其他」只由界面加', () => {
     expect(
       labels({ questions: [{ question: '选一个', options: ['其他情况', '其他说明'] }] })
     ).toEqual(['其他情况', '其他说明'])
+  })
+})
+
+describe('normalizeFollowup · ACP 表单字段', () => {
+  it('保留显式文本字段以及可选标记，不因没有选项而丢题', () => {
+    const out = normalizeFollowup({ questions: [
+      { id: 'notes', question: '继续补充', options: [], input: 'text', optional: true }
+    ] })
+    expect(out.questions).toHaveLength(1)
+    expect(out.questions[0]).toMatchObject({ id: 'notes', input: 'text', optional: true })
+  })
+
+  it('封闭枚举里的 Other 是真实协议选项，不替换成自由输入哨兵', () => {
+    const out = normalizeFollowup({ questions: [
+      { question: '选一个', options: ['A', 'Other'], allowOther: false }
+    ] })
+    expect(out.questions[0]?.options.map((o) => o.label)).toEqual(['A', 'Other'])
+    expect(needsOtherOption(out.questions[0])).toBe(false)
+  })
+
+  it('封闭枚举中的中文「其他」算已答，提交时保留真实选项而非丢掉', () => {
+    const q = question({ allowOther: false, options: [{ label: 'A' }, { label: OTHER_OPTION_LABEL }] })
+    expect(isQuestionAnswered([OTHER_OPTION_LABEL], '', q)).toBe(true)
+    expect(buildFollowupAnswerItem(q, [OTHER_OPTION_LABEL], '旧的输入')).toEqual({
+      id: 'q1', question: '选一个', selected: [OTHER_OPTION_LABEL]
+    })
+  })
+
+  it('独立文本字段不需要勾哨兵即可作答，空白文本仍算未答', () => {
+    const q = question({ input: 'text', options: [], allowOther: false })
+    expect(needsOtherOption(q)).toBe(false)
+    expect(isQuestionAnswered([], '保留接口', q)).toBe(true)
+    expect(isQuestionAnswered([], '   ', q)).toBe(false)
+    expect(buildFollowupAnswerItem(q, [], ' 保留接口 ')).toEqual({
+      id: 'q1', question: '选一个', selected: [], other: '保留接口'
+    })
+  })
+})
+
+describe('buildFollowupAnswerItem · 原生 ask 行为不变', () => {
+  it('多选的选择与补充一起保留，哨兵本身不作为选项提交', () => {
+    expect(buildFollowupAnswerItem(question({ multiSelect: true }), ['React', OTHER_OPTION_LABEL], '导出 PDF')).toEqual({
+      id: 'q1', question: '选一个', selected: ['React'], other: '导出 PDF'
+    })
+  })
+
+  it('取消自由输入哨兵后，残留文本不参与提交', () => {
+    expect(buildFollowupAnswerItem(question(), ['React'], '旧的输入')).toEqual({
+      id: 'q1', question: '选一个', selected: ['React']
+    })
   })
 })
 
