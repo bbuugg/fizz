@@ -58,16 +58,21 @@ export interface SkillListResult {
 }
 
 /**
- * 单个技能的 SKILL.md 原文（设置页「技能」列表点开一行的 Markdown 预览用）。
+ * 单个技能的 SKILL.md，**已解析**成「frontmatter 投影 + 正文」。
  *
- * `content` 是**磁盘原文**（含 frontmatter），不做解析 —— 预览要让人看到文件里
- * 到底写了什么，列表里的 name / description 已经是解析过的投影了。
+ * 预览弹窗不再把磁盘原文整段丢给 Markdown 渲染：frontmatter 是给扫描器和模型看的元数据，
+ * 直接平铺进正文会变成「name: xxx description: …」一大段（用户报过）。解析口径与技能清单
+ * 同源（`parseSkillDoc`：块标量 / 折行都已展开），所以弹窗里的名字 / 描述与列表里看到的一致。
  */
 export interface SkillDocResult {
   /** 技能 id（SKILL.md 的绝对路径，与 `SkillInfo.id` 同一份） */
   id: string
   /** SKILL.md 绝对路径 */
   file: string
-  /** SKILL.md 全文 */
-  content: string
+  /** frontmatter 里的 name（没写就不给，界面退回扫描结果里的名字） */
+  name?: string
+  /** frontmatter 里的 description，完整未截断（列表里那份是截到 180 字的投影） */
+  description?: string
+  /** 剥掉 frontmatter 的正文 Markdown */
+  body: string
 }

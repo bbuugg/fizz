@@ -9,7 +9,7 @@
  * **只依赖 `@fizz/contracts` 的消息类型**，任何有消息流的宿主都能直接用。
  */
 import { Fragment, memo, useMemo, useState, type ReactNode } from 'react'
-import { Check, Copy, ArrowRightLeft, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react'
+import { ArrowUp, Check, Copy, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react'
 import { ShimmerLabel } from '@fizz/agent-kit/shared/ai-elements/shimmer-label'
 import { Button } from '@fizz/ui/button'
 import {
@@ -32,8 +32,10 @@ import {
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { useMessageDisplayPrefs } from '@fizz/agent-kit/shared/lib/message-display-prefs'
 import {
+  clipboardHtmlOf,
   coalescePartFragments,
   isAwaitingApproval,
+  isBlankPart,
   isErrorText,
   isStoppableToolRunning,
   textOf
@@ -45,7 +47,7 @@ import {
   isUnansweredFollowup
 } from '@fizz/agent-kit/shared/lib/ask-followup'
 import { formatMessageTime, formatMessageTimeExact } from '@fizz/agent-kit/shared/lib/message-time'
-import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
+import { writeClipboard, writeClipboardRich } from '@fizz/agent-kit/shared/lib/clipboard'
 import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -155,6 +157,8 @@ export interface MessagePartsProps {
   reloading?: boolean
   /** 消息 id 在流式结束后会替换；用稳定的消息作用域记住过程组 / 卡片的开合状态。 */
   foldStatePrefix?: string
+  /** 搜索目标正文临时铺开，不展开思考 / 工具，也不改用户保存的开合状态。 */
+  searchPartIndex?: number
 }
 
 /**
@@ -201,7 +205,8 @@ function MessagePartsInner({
   onContinue,
   onReload,
   reloading,
-  foldStatePrefix
+  foldStatePrefix,
+  searchPartIndex
 }: MessagePartsProps) {
   // 订阅语言：折叠条摘要（思考 ×N / 工具调用 ×N）在渲染期用 `t()` 算，切语言要跟着变
   const tr = useT()
@@ -292,6 +297,9 @@ function MessagePartsInner({
         onStopTurn={onStopTurn}
         key={`${message.id}-${partIndex}`}
         part={part}
+        findTextIndex={part.type === 'text' ? partIndex : undefined}
+        quoteSelectable={message.role === 'assistant'}
+        parseComposerContent={message.role === 'user'}
         onReload={partIndex === reloadErrorIndex ? onReload : undefined}
         reloading={reloading}
         reloadDisabled={streaming}
@@ -352,10 +360,6 @@ function MessagePartsInner({
   // 用户消息：原样铺开 —— 它只有正文，没有任何可折叠的过程
   if (message.role !== 'assistant') return renderAll()
 
-  // 空白文本（纯换行 / 空格）没有任何可见内容 —— 见函数头注释
-  const isBlankText = (part: AgentMessagePart): boolean =>
-    part.type === 'text' && !part.text.trim()
-
   /**
    * 最后一段有内容的正文的下标：**一轮结束后它留在明面上**，前面各段跟着过程一起收进
    * 折叠条。流式中它只有一个用途 —— 标出「过程段到哪里算落地了」（组抬头的进行中 / 耗时切换）。
@@ -368,7 +372,7 @@ function MessagePartsInner({
   /** 最后一个「有东西」的 part（空白文本不算）：判断哪一段过程是正在跑的尾巴 */
   let lastVisibleIndex = -1
   parts.forEach((part, i) => {
-    if (isBlankText(part)) return
+    if (isBlankPart(part)) return
     lastVisibleIndex = i
     if (part.type === 'text' && part.text.trim() && !isErrorText(part.text)) lastTextIndex = i
   })
@@ -386,6 +390,7 @@ function MessagePartsInner({
    */
   const foldable = (part: AgentMessagePart, partIndex: number): boolean => {
     if (part.type === 'text') {
+      if (partIndex === searchPartIndex) return false
       // 错误块永远明面显示（它身上有「重新加载」）
       if (isErrorText(part.text)) return false
       // 流式中每段正文都看得见；一轮结束后只留最后一段
@@ -472,7 +477,7 @@ function MessagePartsInner({
     const acpKind = tail.part.type === 'tool-call' ? tail.part.acpKind : undefined
     /*
      * 「这一组现在能不能停」的唯一判据，与工具卡头部那颗钮同源（`isStoppableToolRunning`：
-      * shell / web_fetch / 派活工具 `agent-*`，且已拿到完整入参、还没出结果）。
+      * run_command / web_fetch / 派活工具 `agent-*`，且已拿到完整入参、还没出结果）。
      *
      * 三条同时成立才给：
      * - `isStreamingLast`：历史里因中止 / 断线残留的未结算 part 也停在 `input-available`，
@@ -554,7 +559,7 @@ function MessagePartsInner({
   }
   for (let partIndex = 0; partIndex < parts.length; partIndex++) {
     const part = parts[partIndex]
-    if (isBlankText(part)) continue
+    if (isBlankPart(part)) continue
     if (foldable(part, partIndex)) {
       run.push({ part, partIndex })
       continue
@@ -622,6 +627,7 @@ export const MessageParts = memo(
     prev.total === next.total &&
     prev.streaming === next.streaming &&
     prev.foldStatePrefix === next.foldStatePrefix &&
+    prev.searchPartIndex === next.searchPartIndex &&
     prev.pendingConfirms === next.pendingConfirms &&
     prev.followup?.requests === next.followup?.requests &&
     !!prev.followup?.onResume === !!next.followup?.onResume
@@ -634,7 +640,7 @@ export const MessageParts = memo(
 export type DeleteMessageMode = 'single' | 'from'
 
 /**
- * 消息条上的操作按钮（复制 / 编辑 / 删除）。
+ * 消息条上的操作按钮（复制 / 回到上一条用户消息 / 编辑 / 删除）。
  *
  * 位置跟着消息自己的那一侧站：用户消息靠右（`self-end`），AI 消息靠左（`self-start`）——
  * `Message` 是纵向 flex，横向对齐就看 `self-*`。
@@ -656,8 +662,8 @@ export function MessageActionRow({
   onRetry,
   onDelete,
   onFork,
-  onConvertFromHere,
-  usageSlot
+  usageSlot,
+  onBackToPreviousUser
 }: {
   message: AgentChatMessage
   /** 含本条在内、会被一起删掉的消息条数 */
@@ -682,14 +688,6 @@ export function MessageActionRow({
   /** 不传 = 不渲染「从此签出」（会话分叉：以这条消息为终点开一个分支会话） */
   onFork?: () => void
   /**
-   * 不传 = 不渲染「从此转为内置 Agent 会话」。
-   *
-   * 只对 **ACP 会话**给：ACP 的历史在外部 agent 进程里、本进程改不了，但可以把它
-   * **复制**成一条内置（内置）会话 —— 以这条消息为终点，历史到这条为止（见
-   * `convertAcpConversation`）。它比「从此签出」更彻底：签出仍是同一种后端，转换是换后端。
-   */
-  onConvertFromHere?: () => void
-  /**
    * 「本轮用量」那颗图标（**渲染在这一排的最前面**，在「复制」之前）。
    *
    * 由调用方喂节点而不是在这里判 message：用量的数据来源与判据（内置 agent 看
@@ -697,6 +695,15 @@ export function MessageActionRow({
    * 跟着这一排一起显隐」这一件事。不传就不渲染。
    */
   usageSlot?: ReactNode
+  /**
+   * 「返回到上一条用户消息」：把这轮提问滚回视野（**只导航，不动历史**）。
+   *
+   * 只在**助手消息**上渲染 —— 用户消息自己就是那条「上一条」，没有可回的地方。
+   * 滚动与「展开被窗口裁掉的历史」都由 `MessageList` 的 `jumpToMessage` 负责（它拿着
+   * 滚动容器与 `visibleCount`），这里只负责摆一颗钮；不传就不渲染（前面没有用户消息 /
+   * 宿主不支持跳转）。
+   */
+  onBackToPreviousUser?: () => void
 }) {
   const tr = useT()
   const [copied, setCopied] = useState(false)
@@ -705,8 +712,16 @@ export function MessageActionRow({
   const copy = (): void => {
     // 复制给的是**看得懂的那一版**：点名链接还原成 `@路径`（与界面一致）
     const text = plainTextOfComposer(textOf(message))
-    if (!text) return
-    void writeClipboard(text).then(() => {
+    /**
+     * 带图的消息额外写一份 HTML：纯文本里没有图，只写文本的话复制完再粘进输入框图就丢了。
+     * 只有文字时仍走纯文本那条（少一次富文本写入，也不碰浏览器对 HTML 剪贴板的权限）。
+     */
+    const hasImage = message.parts.some(
+      (part) => part.type === 'file' && part.mediaType.startsWith('image/')
+    )
+    const html = hasImage ? clipboardHtmlOf(message) : ''
+    if (!text && !html) return
+    void (html ? writeClipboardRich({ text, html }) : writeClipboard(text)).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1200)
     })
@@ -774,6 +789,20 @@ export function MessageActionRow({
         {copied ? <Check className="size-4 text-emerald-500" /> : <Copy className="size-4" />}
       </button>
 
+      {/* 「返回到上一条用户消息」：读完一段长回答后回头看一眼问的是什么。
+          只导航、不动历史；`ArrowUp` 表示往上滚，与右侧目录的跳转是同一件事的两个入口。 */}
+      {message.role === 'assistant' && onBackToPreviousUser && (
+        <button
+          type="button"
+          title={tr('返回到上一条用户消息')}
+          aria-label={tr('返回到上一条用户消息')}
+          onClick={onBackToPreviousUser}
+          className={actionButton}
+        >
+          <ArrowUp className="size-4" />
+        </button>
+      )}
+
       {onFork && (
         <button
           type="button"
@@ -783,18 +812,6 @@ export function MessageActionRow({
           className={actionButton}
         >
           <GitBranch className="size-4" />
-        </button>
-      )}
-
-      {onConvertFromHere && (
-        <button
-          type="button"
-          title={tr('从此转为内置 Agent 会话：以这条消息为终点复制成一条内置会话（历史到这里为止）')}
-          aria-label={tr('从此转为内置 Agent 会话')}
-          onClick={onConvertFromHere}
-          className={actionButton}
-        >
-          <ArrowRightLeft className="size-4" />
         </button>
       )}
 

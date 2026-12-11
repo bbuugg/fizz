@@ -94,29 +94,8 @@ export function createConversationOpenActions(
        * 一次）。分屏时那等于「打开 B 就把 A 的 composer 改成 B 的设置」—— 用户报的
        * 「点一下标签两个标签模型同步」正是它。
        */
-      const stored = get().conversations.find((c) => c.id === conversationId);
-      /**
-       * 定时任务跑出来的会话（`unseen`）：**点开即算看过**。
-       *
-       * 本地先乐观清掉（红点立刻消失、侧栏不用等一个来回），服务端顺手落标记；
-       * fire-and-forget —— 这颗红点晚消失几毫秒没关系，但请求失败绝不能挡住打开会话。
-       * 应答是整份清单，直接覆盖（与归档 / 重命名同一条用法）。
-       *
-       * 只在这一处清：所有入口（侧栏行、定时任务管理页、深链、搜索结果）最终都走
-       * `openConversation`，别在各处再抄一遍。
-       */
-      if (stored?.unseen) {
-        const api = get().getApi();
-        set({
-          conversations: get().conversations.map((c) =>
-            c.id === conversationId ? { ...c, unseen: undefined } : c,
-          ),
-        });
-        void api
-          ?.markConversationSeen(conversationId)
-          .then((list) => set({ conversations: list }))
-          .catch(() => undefined);
-      }
+      // 已读由 useConversationSeenWatcher 统一确认：恢复焦点不代表用户真在前台查看，
+      // 而且当前会话就地结束时不会再次走 openConversation。
       if (existing) {
         /**
          * 现场还在内存里：**直接切过去**。切走期间这轮的 SSE 帧一直落在它自己的

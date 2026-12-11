@@ -75,7 +75,6 @@ export function ExpandableRowText({
       <p
         ref={ref}
         // 与聊天正文同性质的内容，要能选中
-        data-selectable
         role={clamped ? "button" : undefined}
         tabIndex={clamped ? 0 : undefined}
         onClick={clamped ? () => setOpen(true) : undefined}
@@ -103,7 +102,6 @@ export function ExpandableRowText({
             <DialogTitle>{t("消息内容")}</DialogTitle>
           </DialogHeader>
           <div
-            data-selectable
             className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap break-words text-sm"
           >
             {text}

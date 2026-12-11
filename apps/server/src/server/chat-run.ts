@@ -37,7 +37,7 @@ export interface ChatRun {
   /** 用户点「停止」时 abort 它（runAgent / runAcpAgent 的 signal） */
   controller: AbortController
   /**
-   * 正在执行的 shell 停止表（toolCallId → 只停它的 stop）。
+   * 正在执行的 run_command 停止表（toolCallId → 只停它的 stop）。
    * 由 tools 层的 per-command AbortController 经 runAgent → mountAssembly 注册，
    * `POST /api/chat/command/stop` 命中它 = 杀那一条命令的进程树，与整轮停止
    * （`controller`）互不影响。收尾时清空（chat-turn 的 .then 链）。
@@ -53,6 +53,18 @@ export interface ChatRun {
    * ACP 会话另有一套 `acpPermissionMode`，这条字段对它们无意义。
    */
   permissionMode: AiPermissionMode
+  /**
+   * 这一轮**活**的上下文窗口（token）。`runAgent` 拿 `getContextWindow` 现取 ——
+   * 用户在模型面板里调窗口时，`POST /api/chat/context-window` 改的就是这个字段，
+   * 下一个步骤边界的压缩判定与 `context-usage.size` 立刻按新值走。
+   *
+   * 只有内置 Agent 的轮次有值（ACP 自己管上下文）；没传时 getter 退回环境变量兜底。
+   */
+  contextWindow?: number
+  /** 模型窗口上限：运行中改窗口时按它 clamp，别让请求把窗口抬到模型实际支持之上 */
+  contextWindowMax?: number
+  /** 容器运行时的窗口转发器；准备期间尚未挂载时只记活值，开流后补齐最新值。 */
+  updateContextWindow?: (value: number) => Promise<boolean>
   /**
    * 运行中插话（steer）的收件箱：POST /api/chat/steer 把消息 push 进来，
    * agent 循环在下一个工具步骤边界经 `pollSteer` 消费（见 packages/agent 的
@@ -133,7 +145,9 @@ export function compactFrames(frames: ChatStreamFrame[]): ChatStreamFrame[] {
     if (
       event?.type === 'tool-call-delta' &&
       prevEvent?.type === 'tool-call-delta' &&
-      prevEvent.toolCallId === event.toolCallId
+      prevEvent.toolCallId === event.toolCallId &&
+      (!prevEvent.toolAdapterId || !event.toolAdapterId || prevEvent.toolAdapterId === event.toolAdapterId) &&
+      (!prevEvent.toolAdapterProfile || !event.toolAdapterProfile || prevEvent.toolAdapterProfile === event.toolAdapterProfile)
     ) {
       const toolName = prevEvent.toolName ?? event.toolName
       out[out.length - 1] = {
@@ -142,12 +156,18 @@ export function compactFrames(frames: ChatStreamFrame[]): ChatStreamFrame[] {
           type: 'tool-call-delta',
           toolCallId: event.toolCallId,
           ...(toolName ? { toolName } : {}),
+          ...(prevEvent.toolAdapterId ?? event.toolAdapterId
+            ? { toolAdapterId: prevEvent.toolAdapterId ?? event.toolAdapterId }
+            : {}),
+          ...(prevEvent.toolAdapterProfile ?? event.toolAdapterProfile
+            ? { toolAdapterProfile: prevEvent.toolAdapterProfile ?? event.toolAdapterProfile }
+            : {}),
           inputTextDelta: prevEvent.inputTextDelta + event.inputTextDelta
         }
       }
       continue
     }
-    // 工具输出增量（shell 实时输出）：同 toolCallId 同 stream 相邻合并。
+    // 工具输出增量（run_command 实时输出）：同 toolCallId 同 stream 相邻合并。
     // 命令输出帧是全场最密的（stdout 每秒多帧），不合并把 4000 帧上限刷爆后
     // 回放会把更早的帧挤掉。合并后回放内容守恒（纯字符串拼接）。
     if (
@@ -180,8 +200,13 @@ export function createRun(input: {
   acpTarget?: { agentId: string; conversationId: string }
   /** 这一轮助手消息的落盘 id（客户端给的；缺省收尾时自生成，见 ChatRun.assistantMessageId） */
   assistantMessageId?: string
+  /** 已落盘 / 写入 ACP 视图的本轮提问；与 start 一起回放，不能只靠另一次历史请求补齐。 */
+  userMessage?: AgentChatMessage
   /** 起始的活权限档（缺省 confirm，与 chat-turn 的 `input.permissionMode ?? 'confirm'` 一致） */
   permissionMode?: AiPermissionMode
+  /** 起始的活上下文窗口（内置 Agent 按模型与会话覆盖值解析好传进来） */
+  contextWindow?: number
+  contextWindowMax?: number
 }): ChatRun {
   const requestId = randomUUID()
   let resolveDone!: () => void
@@ -199,7 +224,9 @@ export function createRun(input: {
     steerInbox: [],
     commandStops: new Map(),
     permissionMode: input.permissionMode ?? 'confirm',
-    frames: [{ type: 'start', requestId }],
+    ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
+    ...(input.contextWindowMax !== undefined ? { contextWindowMax: input.contextWindowMax } : {}),
+    frames: [{ type: 'start', requestId, ...(input.userMessage ? { userMessage: input.userMessage } : {}) }],
     subscribers: new Set(),
     startedAt: Date.now(),
     done

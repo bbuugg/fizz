@@ -19,12 +19,13 @@
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
 import { loadPlugins } from '@fizz/plugin/loader'
-import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type UploadFileRef } from '@fizz/contracts/agent-api'
+import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type ConversationQueuePumpInput, type UploadFileRef } from '@fizz/contracts/agent-api'
 import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
   resolveContextWindow,
+  resolveEffectiveContextWindow,
   resolveModelSettings,
   type AgentStopReason
 } from '@fizz/contracts/types'
@@ -43,7 +44,7 @@ import { getAcpImageSupport, runAcpAgent } from '@fizz/acp'
 import { discoverServerPlugins, withRuntimeConfig } from './plugin-roots'
 import { refreshPluginModels } from './plugin-models'
 import { serverSkillsForAgent } from './skill-roots'
-import { scheduleConversationTitle } from './conversation-title'
+import { initialConversationTitle, scheduleConversationTitle } from './conversation-title'
 import {
   createAttachmentResolver,
   readAttachmentBytes,
@@ -52,6 +53,7 @@ import {
 import { acpPromptAttachments } from './acp-attachments'
 import { acpMcpServers } from './acp-mcp'
 import type {
+  AcpContextUsage,
   AgentChatMessage,
   AgentConversation,
   AgentStreamEvent,
@@ -60,10 +62,11 @@ import type {
   TurnUsage
 } from '@fizz/contracts/types'
 import type { AcpAgentConfig } from '@fizz/acp'
-import { domain, emitServerEvent, markDirty } from './state'
+import { conversationQueueDispatching, domain, store, emitServerEvent, markDirty } from './state'
 import { createConfirmGate, releaseConfirmsFor } from './confirm-gate'
 import { agentPrefs } from './prefs'
 import { createFollowupGate, releaseFollowupsFor } from './followup-gate'
+import { createElicitationGate } from './acp-elicitation-gate'
 import { startContainerTurn } from './container-projects/turn'
 import { buildCodingAssembly } from './profiles/coding'
 import { errorPart, excerptOf, foldEventIntoParts } from './agent-parts'
@@ -71,6 +74,7 @@ import {
   createRun,
   emit,
   finishRun,
+  findActiveByConversation,
   releaseConversationRunStart,
   reserveConversationRunStart,
   type ChatRun
@@ -79,10 +83,12 @@ import { startBackgroundTask } from './background-tasks'
 import { refreshAcpSessionState } from './acp-session-state'
 import { pickAcpAutoPermissionOption } from './acp-permission'
 import { appendAcpTranscript } from './acp-transcripts'
+import { recoverAcpConversation } from './acp-session-recovery'
 import { describeError } from './lib/http'
 import { buildAssistantMessage } from './assistant-message'
 import { createRemoteBackend } from './ssh/workspace-backend'
 import { isAiPermissionMode, resolvePermissionMode } from './permission-mode'
+import { dispatchConversationQueue } from './conversation-queue-pump'
 
 /** confirm 模式审批的缺省超时与等待体工厂迁到了 `./confirm-gate`(聊天 / 助手共用) */
 
@@ -145,12 +151,15 @@ export function persistAssistantMessage(
    * 被单轮步数上限截断时给（见 `AgentStopReason`）：落盘后刷新仍在，用户不会过一会儿
    * 又不知道为什么停的。与 `durationMs` 不互斥（一个说「为什么停」、一个说「花了多久」）。
    */
-  stop?: { stopReason: AgentStopReason; steps: number }
+  stop?: { stopReason: AgentStopReason; steps: number },
+  contextUsage?: AcpContextUsage,
+  agentTarget?: AgentChatMessage['agentTarget']
 ): void {
   try {
     domain.appendMessages(
       conversationId,
-      [buildAssistantMessage({ parts, usage, id, durationMs, ...(stop ?? {}) })],
+      [{ ...buildAssistantMessage({ parts, usage, id, durationMs, contextUsage, ...(stop ?? {}) }),
+        ...(agentTarget ? { agentTarget } : {}) }],
       // 标题：助手回复不改标题（由这一轮的用户消息决定）
       undefined,
       // 会话级用量统计：没有 `usage`（中止的轮次）就不累计
@@ -164,11 +173,16 @@ export function persistAssistantMessage(
 /**
  * 「一轮开始时的用户消息落盘 + 首轮自动标题」—— 本地一轮（`startTurn`）与容器型项目
  * （`container-projects/turn.ts`）**共用这一份**。两边各写一遍必然漂，而这里定下的正是
- * 「标题取什么」「acp 会话不落消息、只改标题」这类会被反复调整的口径。
+ * 「标题取什么」「统一历史如何落盘」这类会被反复调整的口径。
  *
  * 返回的 `conversationTitle` 是**广播用**的标题（首轮自动标题已算进去）：不能直接用
  * `conversation.title`（那是读会话时的快照），否则「新建会话的第一轮」推出去的通知
  * 标题永远是「新会话」。
+ *
+ * **发消息 = 取消归档**：归档的会话允许重新打开只读，用户一开口就说明它回到日常使用，
+ * 这里直接清掉 `archivedAt`（与侧栏「取消归档」同一个 `setConversationArchived`，
+ * 它刻意不动 `updatedAt`）。放在这一份里而不是 `appendMessages`：压缩等非用户动作
+ * 调 `appendMessages` 时不该改动归档态。
  */
 export function beginTurnUserMessage(
   input: ChatRequest,
@@ -182,29 +196,21 @@ export function beginTurnUserMessage(
     // 去重，起新一轮时不产生重复显示。普通轮缺省自生成。
     id: input.userMessageId ?? `u-${now}`,
     role: 'user',
+    agentTarget: { backend: conversation.backend ?? 'builtin', configId: conversation.configId, modelId: conversation.modelId },
     // files 在前、text 在后（附件展示在文本上方；客户端乐观消息用同一份 buildUserParts）
     parts: buildUserParts(text, files),
     createdAt: now
   }
-  const title =
-    conversation.messages.length === 0
-      ? (text || files[0]?.name || '').replace(/\s+/g, ' ').slice(0, 30)
-      : undefined
-  if (conversation.backend === 'acp') {
-    // acp 的 messages 恒为空，每轮都是「空历史」—— 标题只在该还是默认名时补一次
-    if (title && conversation.title === '新会话') {
-      try {
-        domain.renameConversation(conversation.id, title)
-      } catch {
-        // 标题设置失败不影响对话
-      }
+  const title = initialConversationTitle(conversation, text, files.map((file) => file.name))
+  // 归档会话被重新打开后发消息：用户已经在继续用它了，自动取消归档
+  if (conversation.archivedAt) {
+    try {
+      domain.setConversationArchived(conversation.id, false)
+    } catch {
+      // 取消归档失败不影响对话
     }
-    // 本地不落盘，但要留在进程内视图里：跑动中刷新只能靠它恢复用户这一半，
-    // 不能去 session/load（那会 teardown 正在跑的进程）。
-    appendAcpTranscript(conversation.id, [userMessage])
-  } else {
-    domain.appendMessages(conversation.id, [userMessage], title)
   }
+  domain.appendMessages(conversation.id, [userMessage], title)
   return { userMessage, ...(title ? { title } : {}), conversationTitle: title ?? conversation.title }
 }
 
@@ -277,6 +283,11 @@ export async function drainSteerInbox(
  */
 export async function startTurn(input: ChatRequest): Promise<StartTurnResult> {
   const conversationId = input.conversationId
+  const legacy = conversationId ? domain.getConversation(conversationId) : undefined
+  if (legacy?.backend === 'acp' && !legacy.unifiedTimeline && legacy.configId && legacy.acpSessionId) {
+    try { await recoverAcpConversation(legacy.configId, legacy.id) }
+    catch (error) { return { ok: false, status: 409, message: `原 Agent 历史恢复失败：${error instanceof Error ? error.message : String(error)}` } }
+  }
   if (conversationId && !reserveConversationRunStart(conversationId)) {
     return { ok: false, status: 409, message: '这个会话正在启动或回复中，请等待当前轮结束' }
   }
@@ -303,8 +314,21 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   const invalidFile = validateUploadFiles(files)
   if (invalidFile) return { ok: false, status: 400, message: invalidFile }
 
-  const conversation = domain.getConversation(input.conversationId)
+  let conversation = domain.getConversation(input.conversationId)
   if (!conversation) return { ok: false, status: 404, message: '会话不存在' }
+
+  // 与选择器 PATCH 共用领域变更；请求携带目标用于「刚选完立即发送」的兼容兜底。
+  if ((input.backend && input.backend !== conversation.backend) ||
+      (input.configId && input.configId !== conversation.configId)) {
+    try {
+      conversation = domain.setConversationTarget(conversation.id, {
+        backend: input.backend ?? conversation.backend, configId: input.configId,
+        modelId: input.modelId ?? null,
+      })
+    } catch (error) {
+      return { ok: false, status: 400, message: error instanceof Error ? error.message : String(error) }
+    }
+  }
 
   /**
    * 容器型项目：这一轮**不在宿主进程里跑**，宿主只当「帧的中继」（见
@@ -321,15 +345,13 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   const rejectTurn = (status: 400 | 404 | 500, message: string): StartTurnResult => {
     // 错误也落成**这一轮那条助手消息**（沿用客户端给的 id）：客户端收尾拉权威历史时
     // 把它换成本地已渲染的那条错误，id 一致就不会重挂载
-    if (!isAcpConversation) {
-      persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
-    }
+    persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
     return { ok: false, status, message }
   }
 
   /**
-   * 会话的工作区**必须真实存在**：会话创建时就绑死了归属（没选项目的那条路会先建一个
-   * 临时工作区再建会话，见 `POST /api/conversations`），所以走到这里找不到就是脏数据
+   * 会话的工作区**必须真实存在**：会话创建时就绑死了归属（`POST /api/conversations`
+   * 要求必须给 workspaceId），所以走到这里找不到就是脏数据
    * （项目被删、手改坏了数据文件）—— 明说 404，别静默降级成「没有目录的会话」。
    */
   const workspace = domain.getWorkspace(conversation.workspaceId)
@@ -365,18 +387,9 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   // 要等重启或打开设置页才看得到。
   await refreshPluginModels()
 
-  // acp 会话在创建时就锁定了 agent（configId = agent id）：换 agent 一律拒绝，模型可换
-  if (
-    backend === 'acp' &&
-    conversation.configId &&
-    input.configId &&
-    input.configId !== conversation.configId
-  ) {
-    return { ok: false, status: 400, message: 'ACP 会话已绑定 agent，不支持切换；要换 agent 请新建会话' }
-  }
-
   let modelConfig: AiModelConfig | undefined
   let acpAgent: AcpAgentConfig | undefined
+  let acpToolProfile: string | undefined
   const requestedConfigId = input.configId ?? conversation.configId
   const requestedModelId = input.modelId ?? conversation.modelId
   /**
@@ -401,6 +414,10 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         return rejectTurn(400, '这个会话没有可用的项目目录，不能用外部 Agent（ACP 需要目录）')
       }
       acpAgent = domain.resolveAcpAgent(requestedConfigId)
+      acpToolProfile = acpAgent.preset ?? (
+        acpAgent.type === 'opencode' ? 'open_code' :
+        acpAgent.type === 'pi' ? 'pi' : undefined
+      )
     } else {
       if (!requestedModelId) return rejectTurn(400, '会话还没有选择模型，请重新选择')
       modelConfig = domain.resolveModelConfig(requestedConfigId, requestedModelId)
@@ -431,7 +448,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
    * 首轮自动标题的后半段：`beginTurnUserMessage` 已把截断文本落盘（立刻有名字），
    * 这里再让模型润色一次。只在「这一轮刚写下占位标题」时排 —— 后续轮次 `autoTitle`
    * 为空。用哪档模型只认设置里的「标题生成模型」：没选就静默跳过，内置 / ACP 会话
-   * 同一口径（由 `conversation-title.ts` 解析）。失败只记日志，不影响对话。
+   * 同一口径（由 `conversation-title.ts` 解析）。失败记后台任务和应用日志，不影响对话。
    */
   if (autoTitle) {
     scheduleConversationTitle({
@@ -478,12 +495,37 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       ? resolveMaxSteps(input.maxSteps)
       : prefs.maxSteps
 
+  /**
+   * 起始窗口按「这一轮真正选中的模型」解析；会话覆盖值只会调低模型上限。
+   * 和权限档一样存到 run 上，让 `POST /api/chat/context-window` 能在轮中改活值。
+   * ACP 没有 server 侧窗口（`modelConfig` 为空），留空即可。
+   */
+  const initialContextWindow = modelConfig
+    ? resolveEffectiveContextWindow(
+        modelConfig.models,
+        modelConfig.model,
+        input.contextWindow ?? conversation.contextWindow,
+        defaultContextWindowFromEnv()
+      )
+    : undefined
+
   const run = createRun({
     conversationId: conversation.id,
     workspaceId: workspace.id,
     backend,
+    userMessage,
     // 起始活权限档：`runAgent` 拿 `() => run.permissionMode` 现取，POST /api/chat/permission 改它
     permissionMode,
+    contextWindow: initialContextWindow,
+    ...(modelConfig
+      ? {
+          contextWindowMax: resolveContextWindow(
+            modelConfig.models,
+            modelConfig.model,
+            defaultContextWindowFromEnv()
+          )
+        }
+      : {}),
     ...(backend === 'acp' && acpAgent
       ? { acpTarget: { agentId: acpAgent.id, conversationId: conversation.id } }
       : {}),
@@ -558,8 +600,19 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   })
   const requestFollowup = followupGate.requestFollowup
 
+  /**
+   * ACP agent 的结构化追问（elicitation）—— 复用与 `ask` 相同的表单卡与答复通道，
+   * 只在服务端把 ACP 的 form schema / 答复做双向映射（见 `acp-elicitation-gate`）。
+   */
+  const elicitationGate = createElicitationGate({
+    run,
+    conversationId: conversation.id,
+    title: conversationTitle
+  })
+
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
+  let turnContextUsage: AcpContextUsage | undefined
   /**
    * 这一轮的耗时（finish 帧的 `durationMs`）。收尾时挂到助手消息上，折叠条抬头才报得出
    * 「已工作 N 秒」（见 `AgentChatMessage.durationMs`）。
@@ -585,11 +638,33 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
   /** 收尾事件的 `error` 字段：`.then` 里是 runner 自报的错误，`.catch` 里是抛出来的 */
   let runError: string | undefined
 
-  const onEvent = (event: AgentStreamEvent): void => {
+  const onEvent = (rawEvent: AgentStreamEvent): void => {
+    // 让持久化消息携带明确的工具展示来源：ACP 按 agent config id 选择专属适配器，
+    // 旧消息没有该字段时仍由前端按 ACP metadata 做兼容推断。
+    const event = (rawEvent.type === 'tool-call' || rawEvent.type === 'tool-call-delta') && !rawEvent.toolAdapterId
+      ? {
+          ...rawEvent,
+          toolAdapterId: isAcpConversation
+            ? `acp:${acpAgent?.id ?? conversation.configId ?? 'unknown'}`
+            : 'builtin',
+          ...(isAcpConversation && acpToolProfile
+            ? { toolAdapterProfile: acpToolProfile }
+            : {})
+        }
+      : rawEvent
     if (event.type === 'context-usage' && isAcpConversation) {
       // ACP 上报的上下文占用：一并写进会话配置，刷新页面后圆环还能显示。
       // 值没变时 `setAcpContextUsage` 内部直接返回（不写盘、不标脏）；也刻意不动 updatedAt。
       domain.setAcpContextUsage(conversation.id, { used: event.used, size: event.size })
+    }
+    if (event.type === 'context-usage') {
+      // 内置 Agent 的 base 是手动压缩完整预算校验所需的数据；随助手消息落盘，
+      // 否则下一次手动压缩无法复用固定提示词 / 工具 schema 开销。
+      turnContextUsage = {
+        used: event.used,
+        size: event.size,
+        ...(event.base !== undefined ? { base: event.base } : {})
+      }
     }
     if (event.type === 'user-injected') {
       // 先记边界再 fold：fold 对这个类型是 no-op（agent-parts 的 if/else 链自然穿透），
@@ -836,7 +911,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       model: modelConfig!,
       skills,
       permissionMode,
-      // 命令沙箱：显式开启时 shell 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
+      // 命令沙箱：显式开启时 run_command 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
       sandboxMode: prefs.sandboxMode,
       ...(backend === 'builtin' && reasoningEffort ? { reasoningEffort } : {}),
       // 运行中活取权限档：用户在整轮中途切档时闸门立刻按新档裁决（改档端点改的就是 run 上这个字段）
@@ -847,7 +922,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       // 单条命令停止表（POST /api/chat/command/stop 命中它；run 级，收尾时清空）
       commandStops: run.commandStops,
       /**
-       * 后台命令（`shell` 的 `runInBackground`）：登记成一条**属于本会话**的
+       * 后台命令（`run_command` 的 `runInBackground`）：登记成一条**属于本会话**的
        * 后台任务，进程归登记表持有 —— 本轮的 abort 与超时都打不到它，这正是「dev server
        * 活过这一轮」的实现方式。
        *
@@ -934,20 +1009,18 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
             : {})
         }),
       /**
-       * 上下文窗口按「这一轮真正选中的模型」解析：`resolveModelConfig` 已经把
-       * `model` 覆盖成选中那个 id，所以直接用 `modelConfig.model` 查表即可。
-       * 模型没单独配窗口时退回环境变量兜底 / 默认 200k（见 defaultContextWindowFromEnv）。
+       * 活窗口：用户在轮中调模型面板的上下文滑块时，`POST /api/chat/context-window`
+       * 改的是 `run.contextWindow`；agent 的每个步骤边界现取，下一个边界就按新窗口判断压缩。
+       * 没在跑的轮次由下一轮开跑时的 `initialContextWindow` 自然带上新值。
        */
-      contextWindow: resolveContextWindow(
-        modelConfig!.models,
-        modelConfig!.model,
-        defaultContextWindowFromEnv()
-      ),
+      getContextWindow: () => run.contextWindow ?? defaultContextWindowFromEnv(),
       ...(maxRetries !== undefined ? { maxRetries } : {}),
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       compactionThreshold: prefs.compactionThreshold,
-      keepRecent: prefs.compactionKeepRecent,
+      compactionTarget: prefs.compactionTarget,
+      compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
+      compactionSafetyMargin: prefs.compactionSafetyMargin,
       signal: run.controller.signal,
       onEvent,
       // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）
@@ -978,11 +1051,23 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     acpTurnAttachments = await acpPromptAttachments(files)
   }
 
+  let acpDeliveryConfirmed = false
   const runner: Promise<RunAgentResult> =
     backend === 'acp' && acpAgent
       ? runAcpAgent({
           workspace,
           history: [...conversation.messages, userMessage],
+          ...(conversation.unifiedTimeline ? { handoff: {
+            ...conversation.acpBindings?.find((binding) => binding.agentId === acpAgent.id),
+            beforeDelivery: async (sessionId: string) => {
+              domain.updateAcpBinding(conversation.id, acpAgent.id, { sessionId, pending: true })
+              await store.flushConversation(conversation.id)
+            },
+            onDelivered: (sessionId: string, coveredThrough?: string) => {
+              acpDeliveryConfirmed = true
+              domain.updateAcpBinding(conversation.id, acpAgent.id, { sessionId, coveredThrough, pending: false })
+            },
+          } } : {}),
           agent: acpAgent,
           mcpServers: acpMcpServers(domain.listMcpServers(), conversation.mcpServerIds),
           conversationId: conversation.id,
@@ -994,7 +1079,18 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
           ...(conversation.acpThoughtLevel?.current
             ? { thoughtLevel: conversation.acpThoughtLevel.current }
             : {}),
+          // 其它会话配置（permission mode / sandbox / multitask 这类）：每轮 prompt 前幂等下发
+          ...(conversation.acpOptions?.options.length
+            ? {
+                configOptionValues: Object.fromEntries(
+                  conversation.acpOptions.options
+                    .filter((option) => option.current !== null)
+                    .map((option) => [option.configId, option.current as string | boolean])
+                )
+              }
+            : {}),
           requestPermission,
+          requestElicitation: elicitationGate.requestElicitation,
           onEvent,
           signal: run.controller.signal,
           // 会话绑定了 agent 侧 session（轮次被停过 / 服务重启过）→ 用 session/load
@@ -1018,13 +1114,13 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       : runAiSdkTurn()
 
   const persistAssistant = (parts: AgentChatMessage['parts']): void => {
-    // acp 会话的消息在 agent 侧，本地不落盘；但收尾要补进进程内视图，
-    // 这样「刚跑完就刷新」不会因为会话已 idle 而只能等下一次 session/load。
+    // ACP 收尾同样持久化进应用时间线；原生历史仅用于续接该 Agent。
     if (isAcpConversation) {
       appendAcpTranscript(conversation.id, [
         {
           id: input.assistantMessageId ?? `a-${Date.now()}`,
           role: 'assistant',
+          agentTarget: { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId },
           parts,
           createdAt: Date.now(),
           ...(turnUsage ? { usage: turnUsage } : {}),
@@ -1032,6 +1128,12 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
           ...(turnDurationMs != null ? { durationMs: turnDurationMs } : {})
         }
       ])
+      const saved = domain.getConversation(conversation.id)
+      const binding = saved?.acpBindings?.find((item) => item.agentId === acpAgent?.id)
+      // 初始化 / 调模型失败也会落错误消息，但未确认投递时不能越过尚未交接的历史。
+      if (acpDeliveryConfirmed && binding && !binding.pending) {
+        domain.updateAcpBinding(conversation.id, binding.agentId, { coveredThrough: saved?.messages.at(-1)?.id })
+      }
       return
     }
     /** 客户端给的这一轮助手消息 id（缺省自生成 —— 见 persistAssistantMessage） */
@@ -1043,7 +1145,9 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         turnUsage,
         baseId,
         turnDurationMs,
-        turnStop
+        turnStop,
+        turnContextUsage,
+        { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId }
       )
       return
     }
@@ -1075,6 +1179,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         messages.push({
           id: segmentId(segIndex) ?? `a-${Date.now()}-${messages.length}`,
           role: 'assistant',
+          agentTarget: { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId },
           parts: segment,
           createdAt: Date.now()
         })
@@ -1088,12 +1193,14 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       messages.push({
         id: segmentId(segIndex) ?? `a-${Date.now()}-${messages.length}`,
         role: 'assistant',
+        agentTarget: { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId },
         parts: tail,
         createdAt: Date.now(),
         // 整轮耗时与 `usage` 同口径：挂在尾段（有 usage 时它自带耗时，这里不重复）
         ...(turnUsage || turnDurationMs == null ? {} : { durationMs: turnDurationMs }),
         // 撞上限的标记同样挂尾段：它描述的是「这一轮怎么结束的」，不是某一段的事
-        ...(turnStop ?? {})
+        ...(turnStop ?? {}),
+        ...(turnContextUsage ? { contextUsage: turnContextUsage } : {})
       })
     }
     try {
@@ -1123,6 +1230,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
     .then((finishReason) => {
       gate.releaseAll()
       followupGate.releaseAll()
+      elicitationGate.releaseAll()
       // 单条命令停止表收场：run 结束后没有「在跑的命令」可停（留着只是延迟释放）
       run.commandStops.clear()
       // 插话收尾兜底的**广播段**（spec §1.4/§1.5）：剩余插话还没被任何边界消费。
@@ -1150,6 +1258,8 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
         }
       }
       finishRun(run, finishReason)
+      // 先落未读再广播：离线 / 切到其它会话也保留红点，正在看的客户端自行确认已读。
+      if (domain.getConversation(conversation.id)) domain.markConversationUnseen(conversation.id, requestId)
       // 运行态清单与「跑完了」都在 finishRun 之后发：此刻正文已落盘，客户端收到就能直接
       // 去拉权威历史（发早了会拉到半截）
       markDirty(['activeRuns'])
@@ -1168,19 +1278,49 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
       })
       // 广播完才起新一轮：兜底轮是独立的 run（自己的帧日志），这里不 await ——
       // 客户端通过 activeRuns 快照看到它，点开会话即可接上（与定时任务起的会话同一形态）
-      if (finishReason !== 'error' && finishReason !== 'aborted') {
-        drainSteerInbox(run, conversation, permissionMode).catch((err: unknown) =>
-          console.error('[server] 插话兜底异常：', err)
-        )
+      if (finishReason === 'aborted') {
+        domain.mutateConversationQueue(conversation.id, [{ type: 'pause', paused: true }])
+        emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
+      } else if (finishReason === 'error') {
+        if (domain.getConversationQueue(conversation.id).length > 0) {
+          domain.setConversationQueueFailure(conversation.id)
+          emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
+        }
+      } else {
+        void drainSteerInbox(run, conversation, permissionMode)
+          .then(() => pumpConversationQueue(conversation.id))
+          .catch((err: unknown) => console.error('[server] 续发待发送队列失败：', err))
       }
     })
 
   run.controller.signal.addEventListener('abort', () => {
     gate.releaseAll()
     followupGate.releaseAll()
+    elicitationGate.releaseAll()
     // 用户点了停止：意图是终止 —— 剩余插话一律丢弃（收尾链的兜底也会因 aborted 跳过）
     run.steerInbox.length = 0
   })
 
   return { ok: true, run }
+}
+
+/**
+ * 服务端队列泵：会话自然收尾后在服务端启动下一条，不依赖仍有浏览器订阅 SSE。
+ * 用户显式续发时可传 id / force；自动调用只遵守服务端持久化的暂停与失败状态。
+ */
+export async function pumpConversationQueue(
+  conversationId: string,
+  options: ConversationQueuePumpInput = {}
+): Promise<{ started: boolean }> {
+  return dispatchConversationQueue(conversationId, options, {
+    domain,
+    dispatching: conversationQueueDispatching,
+    isRunning: (id) => !!findActiveByConversation(id),
+    startTurn,
+    onQueueChanged: (id) => emitServerEvent({ type: 'conversation:queue-changed', conversationId: id }),
+    log: (message, error) => {
+      if (error === undefined) console.warn(`[server] ${message}`)
+      else console.error(`[server] ${message}：`, error)
+    }
+  })
 }

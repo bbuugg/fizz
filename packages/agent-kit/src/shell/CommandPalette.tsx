@@ -14,7 +14,6 @@
  * 不是单个 `mode` 枚举 —— 那等于「最多两级」，只能回根级。
  *
  * 现在 `push` 进下一级、`pop` 回上一级，想压多深都行。现成的链：
- * - `工作区 → 工作区清单页`（选中一个工作区，打开它的「创建新任务」页）
  * - `新建工作区 → 选择文件夹… → 目录页`（本地目录，选完登记工作区）
  * - `新建工作区 → 连接远端服务器… → 远端主机页 → 远端目录页`（选主机再选目录）
  * 每按一次 Esc 退一层（最内层 → … → 新建工作区 → 关面板），不是「一下跳回命令列表」。
@@ -45,7 +44,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatShortcut } from '@fizz/agent-kit/shared/lib/shortcuts'
-import { openFilesTab, openLogsTab, openSysmonTab, openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openFilesTab, openLogsTab, openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import type { HostConfig } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import {
@@ -62,11 +61,7 @@ import {
 import {
   ArrowLeft,
   ChevronRight,
-  Cloud,
   FileCode2,
-  Folder,
-  Gauge,
-  GitBranch,
   MessageSquare,
   MessageSquarePlus,
   Moon,
@@ -79,7 +74,7 @@ import {
   Settings,
   Sun
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CommandPaletteEntry } from '@fizz/agent-kit/shared/lib/command-palette'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { CommandPaletteSearch } from './CommandPaletteSearch'
@@ -87,16 +82,11 @@ import { CommandPaletteSearch } from './CommandPaletteSearch'
 /**
  * 面板里的一页。栈顶那页就是当前显示的内容 —— 「返回上一级」= pop 一层。
  *
- * 第 0 项恒为 `root`（命令列表）；面板一关栈就复位成 `[ROOT_PAGE]`。
+ * 第 0 项恒为 `root`（命令列表）；下次打开时按 `initialPage` 复位。
  */
 type PalettePage =
   | { kind: 'root' }
   | { kind: 'new-workspace' }
-  /**
-   * 工作区清单页：选中一个工作区 = 打开它的「创建新任务」页（与侧栏点项目行同一条路）。
-   * 根级「工作区」组里那条「工作区」压进来（在「新建工作区」上方）。
-   */
-  | { kind: 'workspaces' }
   | { kind: 'hosts' }
   | { kind: 'scripts' }
   | { kind: 'search-sessions' }
@@ -130,7 +120,6 @@ export function CommandPalette({
   open,
   onOpenChange,
   onOpenConversation,
-  onOpenWorkspace,
   shortcuts,
   theme,
   onToggleTheme,
@@ -155,13 +144,6 @@ export function CommandPalette({
   initialPage?: CommandPaletteEntry
   /** 打开一个会话：走宿主统一入口（跨项目先切项目、切到对话视图、写 URL） */
   onOpenConversation: (conversationId: string, workspaceId?: string) => void
-  /**
-   * 打开某个工作区的「创建新任务」页：切工作区 + 空态对话 + 占位标签 + 切到对话视图。
-   *
-   * 与侧栏点项目行走**同一条路**（宿主 `startDraftConversation`）。命令面板自己切不了
-   * 主区域标签，所以必须由宿主给这个回调，不能在这里直接 `selectWorkspace` 了事。
-   */
-  onOpenWorkspace: (workspaceId: string) => void
   /** 当前快捷键配置：给命令行展示组合键提示 */
   shortcuts: { action: string; accelerator: string }[]
   theme: 'dark' | 'light'
@@ -235,23 +217,10 @@ export function CommandPalette({
   const [rootQuery, setRootQuery] = useState('')
 
   /**
-   * 关面板时**只关、不动页面栈**。
-   *
-   * 原来关的一瞬间把栈弹回根级、并清词：那一刻 Dialog 还在播退出动画，内容却已经换成
-   * 根级清单（比二级页高），`DialogContent` 的高度过渡于是先把面板「长高」再消失 ——
-   * 用户看到的就是「点一下外面，面板先变高一下才关」。栈与输入现场留到**下一次打开**
-   * 的 `open` 跳变时再清（见下面的 effect），退出动画期间画面保持原样。
-   */
-  const handleOpenChange = (next: boolean): void => {
-    onOpenChange(next)
-  }
-
-  /**
    * 每次「从关到开」都把栈与输入现场复位（宿主若按 `key` 重挂组件，这一步天然不会跑）。
    *
-   * 为什么不放在关闭回调里：关闭回调发生在退出动画**之前**，换内容会让面板在消失前
-   * 先做一次高度过渡（见 `handleOpenChange` 的注释）。放在打开时清，画面已经重新出现，
-   * 高度变化是「这次打开」的，不会被看成「关的时候抽了一下」。
+   * Dialog 公共层已锁住退场高度，但不会冻结标题 / 页面内容；仍在打开时清现场，
+   * 避免二级页在淡出途中突然换成根级清单。这里不再承担量高度或调度动画的职责。
    */
   const wasOpen = useRef(open)
   useEffect(() => {
@@ -264,23 +233,6 @@ export function CommandPalette({
     }
     wasOpen.current = open
   }, [open, initialPage])
-
-  /**
-   * 打开后**强制一次空渲染**：让 `DialogContent` 的高度过渡先把基线量到。
-   *
-   * `DialogContent` 在 Radix Portal 里首次挂载时，`useHeightTransition` 的那一次 layout
-   * effect 可能还拿不到节点（ref 为空）；如果此后没有别的重渲染，它**第一次见到节点会是
-   * 用户第一次切二级页的那次渲染** —— 于是按「新节点」跳过动画。症状正是「第一次切二级
-   * 没有高度过渡，返回再切就有了」。
-   * 打开后隔一帧戳一次渲染，基线就在用户操作之前量好；已经有基线时这一步是 from=to
-   * 的直接落定，没有可见副作用。
-   */
-  const [, primeHeight] = useState(0)
-  useEffect(() => {
-    if (!open) return
-    const id = requestAnimationFrame(() => primeHeight((n) => n + 1))
-    return () => cancelAnimationFrame(id)
-  }, [open])
 
   /** 进下一级。每页都从空词开始：上一页的词留着也没处显示，还会把新页筛空 */
   const push = (next: PalettePage): void => {
@@ -307,33 +259,15 @@ export function CommandPalette({
     return cfg?.accelerator ? formatShortcut(cfg.accelerator) : undefined
   }
 
-  /**
-   * 执行命令：统一收口「跑完就关面板」。
-   *
-   * ⚠️ 走 `handleOpenChange` 而不是直接 `onOpenChange`：后者不复位页面栈，
-   * 从搜索结果里点开一条会话之后栈顶还停在 `search-sessions`，下次打开面板
-   * 直接进搜索页（看起来像「命令列表没了」）。
-   */
+  /** 执行命令前收起面板；页面与搜索词统一在下次打开时复位。 */
   const run = (action: () => void): (() => void) => {
     return () => {
-      handleOpenChange(false)
+      onOpenChange(false)
       action()
     }
   }
 
   const activeWorkspaceId = app.activeWorkspaceId
-
-  /**
-   * 「工作区」二级页的可选项：有真实目录、且不是临时任务的工作区。
-   *
-   * 与侧栏项目树同一口径（`path` 为空的历史空壳、`scratch` 的临时任务都不进列表）——
-   * 它们没有「新建会话」的语义，列出来只会让人以为是个能用的项目。
-   * 顺序直接用 `app.workspaces`（服务端数组顺序，与侧栏一致）。
-   */
-  const paletteWorkspaces = useMemo(
-    () => app.workspaces.filter((w) => w.path && !w.scratch),
-    [app.workspaces]
-  )
 
   /** 二级页面头部的「回上一级」按钮（主机 / 脚本 / 新建工作区 / 目录页四处同款） */
   const backButton = (
@@ -389,11 +323,6 @@ export function CommandPalette({
           title: t('新建工作区'),
           description: t('选择文件夹、从 Git 导入、连接远端服务器或新建容器型项目')
         }
-      case 'workspaces':
-        return {
-          title: t('工作区'),
-          description: t('选一个工作区，打开它的新建会话页面')
-        }
       case 'hosts':
         return { title: t('主机'), description: t('选一台主机，在内容区域打开它的终端') }
       case 'scripts':
@@ -428,12 +357,12 @@ export function CommandPalette({
 
   /**
    * 切去系统目录框：先收面板（两个模态叠着会互相抢 Esc 与焦点，系统框还常压在最上层），
-   * 拿到路径再当「选中」交出去；取消 = 什么都不发生（面板已经关了，栈也复位了）。
+   * 拿到路径再当「选中」交出去；取消 = 什么都不发生（页面栈在下次打开时复位）。
    */
   const pickNativeDir = async (onPicked: (path: string) => void): Promise<void> => {
     const fn = getAgentHostOrNull()?.pickLocalDirectory
     if (!fn) return
-    handleOpenChange(false)
+    onOpenChange(false)
     const path = await fn().catch(() => null)
     if (path) onPicked(path)
   }
@@ -441,7 +370,7 @@ export function CommandPalette({
   return (
     <CommandDialog
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={onOpenChange}
       title={pageMeta.title}
       description={pageMeta.description}
       // 面板里不摆关闭按钮：它紧贴搜索框右上角，既抢视觉焦点又和「Esc 关闭」重复
@@ -482,40 +411,16 @@ export function CommandPalette({
             <CommandEmpty>{t("没有匹配的命令。")}</CommandEmpty>
 
             {/*
-              工作区：两条 ——「工作区」（选一个，打开它的新建会话页）与「新建工作区」
-              （四条添加入口收在二级）。四条入口不平铺在根级：它们都是「加一个项目」的
-              一部分，一次只会做一件，铺开只把根级清单顶长。
-
-              「工作区」只在真有可选项目时出现（临时任务 / 空壳工作区不算）：一条零项目时
-              点进去是空列表，等于一个死入口。
+              「新建工作区」：四条添加入口收在二级。四条入口不平铺在根级：它们都是
+              「加一个项目」的一部分，一次只会做一件，铺开只把根级清单顶长。
+              （原先同一组还有一条「工作区」清单页 —— 选一个工作区打开它的新建会话页；
+              侧栏项目树已经承担了切换工作区，2026-12 用户要求把那条入口移除。）
 
               为什么值得在这里开一个口子：那四条入口原先只长在「开始新对话」页的工作区下拉
               底部（以及定时任务表单里），**空会话之外根本没有**。命令面板是「哪儿都能叫出来」
               的入口，加项目这种低频但急需的操作放这儿才找得到。
             */}
             <CommandGroup heading={t('工作区')}>
-              {paletteWorkspaces.length > 0 && (
-                <CommandItem
-                  keywords={[
-                    'workspace',
-                    'project',
-                    'switch',
-                    'open',
-                    '工作区',
-                    '项目',
-                    '打开',
-                    '切换'
-                  ]}
-                  onSelect={() => push({ kind: 'workspaces' })}
-                >
-                  <FolderTree />
-                  <span>{t('工作区')}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {paletteWorkspaces.length}
-                  </span>
-                  <ChevronRight />
-                </CommandItem>
-              )}
               <CommandItem
                 keywords={[
                   'workspace',
@@ -695,20 +600,6 @@ export function CommandPalette({
                   本机整盘
                 </span>
               </CommandItem>
-              {/* 系统监控 + 任务管理器：同样是全局单例面板，和文件管理一样落在「设置」组 ——
-                  它看的是服务端那台机器，跟项目 / 主机都无关，不连主机也该能打开。 */}
-              <CommandItem
-                keywords={['task', 'tasks', 'process', 'kill', 'monitor', '系统监控', '任务管理器', '进程', '结束进程', 'cpu', '内存']}
-                onSelect={run(() => {
-                  openSysmonTab()
-                })}
-              >
-                <Gauge />
-                <span>系统监控</span>
-                <span className="ml-auto max-w-40 truncate text-xs text-muted-foreground">
-                  任务管理器 · 可杀进程
-                </span>
-              </CommandItem>
               <CommandItem
                 keywords={['log', 'logs', '日志', '记录', 'event', 'trace', '排错']}
                 onSelect={run(() => {
@@ -723,53 +614,6 @@ export function CommandPalette({
               </CommandItem>
                 </>
               )}
-            </CommandGroup>
-          </CommandList>
-        </>
-      ) : page.kind === 'workspaces' ? (
-        <>
-          <CommandInput
-            leading={backButton}
-            placeholder={t('搜索工作区')}
-            value={keyword}
-            onValueChange={setKeyword}
-            autoFocus
-          />
-          {/* 清单在内存里（`app.workspaces`），过滤交给 cmdk；`value` 里带上路径，
-              敲目录名也能命中。右侧灰字是该工作区的位置（远端带上主机名）。 */}
-          <CommandList className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
-            <CommandEmpty>{t('没有匹配的工作区')}</CommandEmpty>
-            <CommandGroup>
-              {paletteWorkspaces.map((workspace) => {
-                const Icon = workspace.remote
-                  ? Cloud
-                  : workspace.isWorktree
-                    ? GitBranch
-                    : Folder
-                const hostName = workspace.remote
-                  ? app.sshHosts.find((host) => host.id === workspace.remote?.hostId)?.name
-                  : undefined
-                const hint = workspace.remote
-                  ? `${hostName ?? t('主机已删除')} · ${workspace.path}`
-                  : workspace.path
-                return (
-                  <CommandItem
-                    key={workspace.id}
-                    value={`工作区 ${workspace.name} ${workspace.path}`}
-                    keywords={['workspace', 'project', workspace.name, workspace.path]}
-                    onSelect={run(() => onOpenWorkspace(workspace.id))}
-                  >
-                    <Icon />
-                    <span className="truncate">{workspace.name}</span>
-                    <span
-                      className="ml-auto max-w-40 truncate text-xs text-muted-foreground"
-                      title={hint}
-                    >
-                      {hint}
-                    </span>
-                  </CommandItem>
-                )
-              })}
             </CommandGroup>
           </CommandList>
         </>
@@ -931,7 +775,7 @@ export function CommandPalette({
           source={page.source}
           leading={backButton}
           onPick={(path) => {
-            handleOpenChange(false)
+            onOpenChange(false)
             page.onPick(path)
           }}
         />
@@ -946,7 +790,7 @@ export function CommandPalette({
           leading={backButton}
           onPick={(path) => {
             // 选完先关面板再干活（与 `run` 同一条路），别让面板跟着切换页面闪一下
-            handleOpenChange(false)
+            onOpenChange(false)
             page.onPick(path)
           }}
         />

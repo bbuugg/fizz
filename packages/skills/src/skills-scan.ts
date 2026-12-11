@@ -106,14 +106,53 @@ function stripQuotes(value: string): string {
 }
 
 /**
+ * 块标量（`key: |` / `key: >`）：收集后面缩进的行，`>` 折成空格、空白行折成段落。
+ *
+ * 缩进按**所有非空行的公共缩进**裁掉（YAML 的块内容整体缩进多少都行），
+ * 遇到第一个不缩进的行就停 —— 返回停在哪，让调用方从那里接着扫下一个键。
+ */
+function blockScalar(
+  lines: string[],
+  start: number,
+  end: number,
+  folded: boolean
+): { value: string; next: number } {
+  const collected: string[] = []
+  let i = start
+  for (; i < end; i += 1) {
+    const line = lines[i] ?? ''
+    if (line.trim() && !/^[ \t]/.test(line)) break
+    collected.push(line)
+  }
+  const indents = collected
+    .filter((line) => line.trim())
+    .map((line) => /^[ \t]*/.exec(line)?.[0].length ?? 0)
+  const cut = indents.length ? Math.min(...indents) : 0
+  const text = collected.map((line) => line.slice(cut).trimEnd()).join('\n').trim()
+  if (!folded) return { value: text, next: i }
+  // `>` 是**折叠**：单换行变空格、空白行变段落分隔
+  const value = text
+    .split(/\n{2,}/)
+    .map((para) => para.replace(/\n/g, ' ').trim())
+    .join('\n\n')
+  return { value, next: i }
+}
+
+/**
  * 解析 SKILL.md：`---` 包裹的 frontmatter（取 name / description）+ 正文。
  *
- * 只认单行 `key: value`（够用；多行 YAML 块交给模型读正文去理解）。
+ * Agent Skills 的 frontmatter 是人手写的，三种值形态都要认（否则「描述」会变成一个
+ * `>` 或者半截句子）：
+ * - 单行 `key: value`（可带引号）；
+ * - 块标量 `key: |` / `key: >`（多行描述，见 `blockScalar`）；
+ * - 普通标量的缩进续行（YAML 的长句折行）。
+ *
+ * 缩进的键不解析（那是 `metadata:` 这类嵌套映射的子项），我们只用顶层 name / description。
  * 没有 frontmatter 也不算错 —— 名称退回目录名，描述退回正文首段。
  */
 export function parseSkillDoc(text: string): { name?: string; description?: string; body: string } {
-  // BOM 会让开头的 `---` 匹配不上，先去掉
-  const src = text.replace(/^\uFEFF/, '')
+  // BOM 会让开头的 `---` 匹配不上，CRLF 会让按行切出来的行尾带 `\r`，都先归一
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const lines = src.split('\n')
   if (lines[0]?.trim() !== '---') return { body: src }
 
@@ -121,9 +160,32 @@ export function parseSkillDoc(text: string): { name?: string; description?: stri
   if (end === -1) return { body: src }
 
   const meta: Record<string, string> = {}
-  for (const line of lines.slice(1, end)) {
-    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line.trim())
-    if (m && m[1]) meta[m[1].toLowerCase()] = stripQuotes(m[2])
+  for (let i = 1; i < end; i += 1) {
+    const line = lines[i] ?? ''
+    // 顶层键才解析：这一行以空白开头就是上面某个键的内容 / 嵌套映射
+    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line)
+    if (!m || !m[1]) continue
+    const key = m[1].toLowerCase()
+    const raw = (m[2] ?? '').trim()
+    const marker = raw[0]
+    if (marker === '|' || marker === '>') {
+      const { value, next } = blockScalar(lines, i + 1, end, marker === '>')
+      meta[key] = value
+      i = next - 1
+      continue
+    }
+    // 单行值后面若还有缩进的行，是这一段的长句折行，接上；遇到 `  key: v`（嵌套映射）就停
+    let value = stripQuotes(raw)
+    let next = i + 1
+    while (next < end) {
+      const cont = lines[next] ?? ''
+      if (!cont.trim() || !/^[ \t]/.test(cont)) break
+      if (/^[ \t]+[A-Za-z_][\w-]*\s*:/.test(cont)) break
+      value = `${value} ${cont.trim()}`.trim()
+      next += 1
+    }
+    meta[key] = value
+    i = next - 1
   }
   return {
     name: meta.name || undefined,
@@ -174,7 +236,7 @@ async function readSkillDir<S extends string>(
   return {
     id: normalizePath(file),
     name: (name || basename(dir)).trim(),
-    description: truncate(description || fallback || '（该技能没有写描述）', MAX_DESCRIPTION),
+    description: truncate(description || fallback || '(No description provided for this skill.)', MAX_DESCRIPTION),
     dir: resolve(dir),
     file: resolve(file),
     source,

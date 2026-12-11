@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunAgentOptions, RunAgentResult } from '@fizz/agent'
 import type { AgentToolOptions } from '@fizz/tools'
-import { CONTAINER_AGENT_TOOL_KEYS } from '@fizz/contracts/types'
+import { CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
 
 type Request = Readable & { method: string; url: string }
 type Response = EventEmitter & {
@@ -38,6 +38,7 @@ vi.mock('node:http', () => ({
 vi.mock('./runtime.mjs', () => ({
   ...mocks,
   CONTAINER_AGENT_TOOL_KEYS,
+  MIN_CONTEXT_WINDOW,
   resolveContextWindow: () => 200_000,
   defaultContextWindowFromEnv: () => 200_000
 }))
@@ -60,8 +61,10 @@ async function post(url: string, body: object, res = response()): Promise<Respon
 }
 
 const body = {
-  protocolVersion: 3,
+  protocolVersion: CONTAINER_PROTOCOL_VERSION,
   runId: 'run-1',
+  contextWindow: 64_000,
+  contextWindowMax: 100_000,
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
   history: [],
@@ -86,6 +89,28 @@ beforeEach(async () => {
 })
 
 describe('容器 Agent 装配', () => {
+  // 防回归：宿主会话覆盖值和运行中调整必须到容器 getter，不能只改宿主 run。
+  it('采用宿主解析的窗口，并在运行中通过控制端点更新 getter', async () => {
+    mocks.runAgent.mockImplementation(async (options) => {
+      expect(options.getContextWindow?.()).toBe(64_000)
+      const updated = await post('/runs/run-1/context-window', { contextWindow: 32_000 })
+      expect(updated.end).toHaveBeenCalledWith(JSON.stringify({ updated: true }))
+      expect(options.getContextWindow?.()).toBe(32_000)
+      await post('/runs/run-1/context-window', { contextWindow: 200_000 })
+      expect(options.getContextWindow?.()).toBe(100_000)
+      await post('/runs/run-1/context-window', { contextWindow: 1 })
+      expect(options.getContextWindow?.()).toBe(MIN_CONTEXT_WINDOW)
+      const invalid = await post('/runs/run-1/context-window', { contextWindow: 'bad' })
+      expect(invalid.writeHead).toHaveBeenCalledWith(400, expect.anything())
+      expect(options.getContextWindow?.()).toBe(MIN_CONTEXT_WINDOW)
+      return { finishReason: 'done' }
+    })
+    const res = await post('/runs', body)
+    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
+    const ended = await post('/runs/run-1/context-window', { contextWindow: 32_000 })
+    expect(ended.end).toHaveBeenCalledWith(JSON.stringify({ updated: false }))
+  })
+
   /**
    * 这条防的是「容器里每一轮都起不来」的回归：`todowrite` 由插件（`plugins/todowrite`，
    * 容器入口显式挂载）提供，不在 `buildAgentTools` 的产物里；把它写进
@@ -216,7 +241,7 @@ describe('容器 Agent 装配', () => {
         dir: '/workspace/.agents/skills/example',
         file: body.skills[0]!.path
       }])
-      const confirmation = options.requestConfirm!({ toolCallId: 'command-1', toolName: 'shell', command: 'pwd' })
+      const confirmation = options.requestConfirm!({ toolCallId: 'command-1', toolName: 'run_command', command: 'pwd' })
       const followup = mocks.buildAskFollowupTool.mock.calls[0]![0].ask({ question: '继续？' })
       const frames = res.write.mock.calls
         .map(([chunk]) => String(chunk))

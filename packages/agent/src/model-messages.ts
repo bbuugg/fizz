@@ -53,6 +53,8 @@ export type AgentMessagePart =
       toolCallId: string
       toolName: string
       input: unknown
+      toolAdapterId?: string
+      toolAdapterProfile?: string
       /**
        * 工具结果。**落盘形状是回填在 tool-call 上**（没有独立的 tool-result part，
        * 见 `apps/server/src/server/agent-parts.ts`），缺省 = 没有结果。
@@ -82,8 +84,8 @@ function dropCompactedParts(parts: AgentMessagePart[], through: string): AgentMe
   return end < 0 ? parts : parts.slice(end + 1)
 }
 
-export const STEP_BUDGET_MARKER = '【系统提示 · 步数预算】'
-const COMPACTION_MARKER = '【此前对话的压缩摘要】'
+export const STEP_BUDGET_MARKER = '[System notice: step budget]'
+const COMPACTION_MARKER = '[Compacted conversation history]'
 
 /** 系统合成的 user 提示不对应落盘用户消息，不能拿它作保留尾部的边界。 */
 export function isConversationUserMessage(message: ModelMessage): boolean {
@@ -97,8 +99,8 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
 export function compactionSummaryMessage(text: string): ModelMessage {
   return {
     role: 'user',
-    content: `${COMPACTION_MARKER}以下是早期对话的摘要：\n\n${text}` +
-      '\n\n（这是压缩摘要，不是新任务：不要复述或引用它，直接继续原来的工作。）'
+    content: `${COMPACTION_MARKER} Summary of earlier conversation:\n\n${text}` +
+      '\n\n(This is a history summary, not a new task. Do not repeat or quote it; continue the original work.)'
   }
 }
 
@@ -128,7 +130,7 @@ const MAX_STRUCTURED_OUTPUT_CHARS = 8000
 /**
  * 工具结果 -> 模型消息的输出结构（字符串走 text，其余序列化成 json；失败走 error-text）。
  *
- * 这里**不做落盘**：output-log（全文落盘 + 行号续读）只用于 shell /
+ * 这里**不做落盘**：output-log（全文落盘 + 行号续读）只用于 run_command /
  * web_fetch（见 @fizz/tools 的 output-log.ts），其余工具的超长输出要么靠自己的参数
  * 分页（read / grep），要么在这里按字符上限截断 —— 结构化结果至少
  * 要有上限，否则一个返回大数组的工具能把整轮上下文顶爆。
@@ -143,7 +145,7 @@ function toToolOutput(output: unknown, isError?: boolean): ToolResultOutput {
     const json = JSON.stringify(output) ?? String(output)
     value =
       json.length > MAX_STRUCTURED_OUTPUT_CHARS
-        ? `${json.slice(0, MAX_STRUCTURED_OUTPUT_CHARS)}\n…（结构化结果过长已截断：共 ${json.length} 字符，仅保留前 ${MAX_STRUCTURED_OUTPUT_CHARS}。请用更精确的参数收窄返回内容）`
+         ? `${json.slice(0, MAX_STRUCTURED_OUTPUT_CHARS)}\n… (Structured output truncated: ${json.length} characters total; first ${MAX_STRUCTURED_OUTPUT_CHARS} retained. Narrow the result with more specific parameters.)`
         : json
   }
   return isError ? { type: 'error-text', value } : { type: 'text', value }
@@ -223,9 +225,9 @@ async function resolveOne(
       const binary = atob(file.url.slice(prefix.length))
       if (binary.length) return { kind: 'inline', bytes: Uint8Array.from(binary, (char) => char.charCodeAt(0)) }
     }
-    return { kind: 'omit', note: `（附件「${file.name}」读取失败，未随本轮发送）` }
+    return { kind: 'omit', note: `(Attachment "${file.name}" could not be read and was not sent.)` }
   } catch {
-    return { kind: 'omit', note: `（附件「${file.name}」读取失败，未随本轮发送）` }
+    return { kind: 'omit', note: `(Attachment "${file.name}" could not be read and was not sent.)` }
   }
 }
 
@@ -246,7 +248,7 @@ export async function planAttachments(
   for (let i = files.length - 1; i >= 0; i--) {
     const file = files[i]
     if (budget && (seenInBatch.has(file.url) || (opts?.omitCounted && budget.counted.has(file.url)))) {
-      planned[i] = { file, resolved: { kind: 'omit', note: `（重复附件「${file.name}」本轮只发送一次）` } }
+      planned[i] = { file, resolved: { kind: 'omit', note: `(Duplicate attachment "${file.name}"; sent only once this turn.)` } }
       continue
     }
     const item = { file, resolved: await resolveOne(file, opts?.resolveAttachment) }
@@ -255,14 +257,14 @@ export async function planAttachments(
     seenInBatch.add(file.url)
     if (budget.counted.has(file.url)) continue
     if (item.resolved.kind === 'text' && item.resolved.text.length > budget.remainingTextChars) {
-      item.resolved = { kind: 'omit', note: `（文档「${file.name}」超出本轮文档文字上限，未随本轮发送）` }
+      item.resolved = { kind: 'omit', note: `(Document "${file.name}" exceeds this turn's text limit and was not sent.)` }
       continue
     }
     const size = item.resolved.kind === 'inline' ? item.resolved.bytes.byteLength : new TextEncoder().encode(item.resolved.text).byteLength
     if (size > budget.remainingBytes) {
       item.resolved = {
         kind: 'omit',
-        note: `（附件「${item.file.name}」超出本轮附件体积上限，未随本轮发送）`
+         note: `(Attachment "${item.file.name}" exceeds this turn's size limit and was not sent.)`
       }
       continue
     }
@@ -286,7 +288,7 @@ export function attachmentsToParts(
   const notes: string[] = []
   for (const { file, resolved } of planned) {
     if (resolved.kind === 'omit') {
-      notes.push(resolved.note ?? `（附件「${file.name}」未随本轮发送）`)
+       notes.push(resolved.note ?? `(Attachment "${file.name}" was not sent this turn.)`)
       continue
     }
     if (resolved.kind === 'text') {
@@ -423,7 +425,7 @@ export async function toModelMessageGroups(
       const omittedImages = entry?.omittedImages ?? 0
       const omittedNote =
         omittedImages > 0
-          ? `（用户发送了 ${omittedImages} 张图片，但当前模型未开启图片输入，这些图片已省略）`
+          ? `(${omittedImages} image(s) omitted because image input is disabled for the current model.)`
           : ''
       const { parts, notes } = attachmentsToParts(plannedByMessage.get(i) ?? [])
       if (parts.length === 0) {
@@ -457,7 +459,7 @@ export async function toModelMessageGroups(
             type: 'tool-result',
             toolCallId: id,
             toolName: call.toolName,
-            output: { type: 'error-text', value: '该工具调用未执行完成（被中止或对话已结束）' }
+             output: { type: 'error-text', value: 'This tool call did not complete (it was aborted or the conversation ended).' }
           })
         }
       }

@@ -47,6 +47,7 @@ import {
   type TouchEvent as ReactTouchEvent
 } from 'react'
 import {
+  AtSign,
   ChevronLeft,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -71,6 +72,7 @@ import {
   RefreshCw,
   Save,
   Scissors,
+  Search,
   WrapText,
   Eye,
   EyeOff,
@@ -81,6 +83,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@fizz/ui/button'
+import { Input } from '@fizz/ui/input'
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import {
   ResizableHandle,
@@ -127,9 +130,13 @@ import {
   matchesOpenFileRequest,
   useOpenFileRequest
 } from '@fizz/agent-kit/features/files/open-file'
+import {
+  consumeFilesContentSearch,
+  useFilesContentSearchRequest
+} from '@fizz/agent-kit/features/files/content-search-request'
 import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tree-prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentFsEntry, FsListResult } from '@fizz/contracts/agent-api'
+import type { AgentFsEntry, FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult } from '@fizz/contracts/agent-api'
 import type { GitChange } from '@fizz/git'
 import {
   ContextMenu,
@@ -139,11 +146,14 @@ import {
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useConversationPanelContext, useConversationPanelSession } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 // 只有要区分「409 = 同名冲突」这一种错误，才需要摸到 api 层的错误类型
 import { ApiError } from '@fizz/agent-client/api'
 import { FileTypeIcon, TreeRow, type TouchHandlers } from '@fizz/agent-kit/features/files/FileTreeRow'
+import { ContentSearchResults } from '@fizz/agent-kit/features/files/ContentSearchResults'
+import { fileRevealChannel } from '@fizz/agent-kit/features/files/file-reveal-channel'
+import { normalizeSearchPath } from '@fizz/agent-kit/features/files/content-search-path'
 import { PaneShell, SplitFrame } from '@fizz/agent-kit/features/files/FilesPanelLayout'
 
 interface DirState {
@@ -208,7 +218,9 @@ export function FilesPanel({
   panelKey,
   source,
   visible = true,
-  onOpenFile
+  reloadNonce = 0,
+  onOpenFile,
+  onInsertFile
 }: {
   app?: AgentApp
   /** 这个面板固定服务的工作区（按会话各挂一套：面板常驻，工作区不会中途变化） */
@@ -232,15 +244,19 @@ export function FilesPanel({
    * 同名 prop 一个语义。默认 `true`：不声明可见性的调用方（流程节点容器）保持原行为。
    */
   visible?: boolean
+  /** SidePanel context-menu refresh request; refreshes loaded tree nodes without resetting open documents. */
+  reloadNonce?: number
   /** Embedded workspaces can switch the tree column between files and Git while sharing this preview area. */
   /** 树里点开文件：由宿主负责（现在直接 openFileTabOf，它内部会切到新标签） */
   onOpenFile?: () => void
+  /** 将工作区相对路径作为文件点名插入本面板所属标签的输入框。 */
+  onInsertFile?: (path: string) => void
 }) {
-  const { openFileTabOf, remapFileTabsOf, closeFilesOf, panelOf } = useAppContext()
+  const { openFileTabOf, remapFileTabsOf, closeFilesOf } = useConversationPanelContext()
+  const panel = useConversationPanelSession(panelKey)
 
   /** 当前打开的文件路径（从面板现场按 sideTab 推导），用于树高亮 */
   const activePath = (() => {
-    const panel = panelKey ? panelOf(panelKey) : undefined
     if (!panel?.sideTab) return null
     const tab = panel.fileTabs.find((t) =>
       `file:${t.id}` === panel.sideTab || `diff:${t.id}` === panel.sideTab
@@ -249,6 +265,15 @@ export function FilesPanel({
   })()
 
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
+  const pendingMentionRef = useRef<string | null>(null)
+  // 等菜单释放焦点后再移交给输入框，键盘选菜单也不能被默认回焦抢回文件树。
+  const finishMenuFocus = (restore: boolean): boolean => {
+    const path = pendingMentionRef.current
+    if (path === null) return restore
+    pendingMentionRef.current = null
+    onInsertFile?.(path)
+    return false
+  }
 
   /**
    * 「折叠所有目录」按钮的状态：`null` = 现在没被按钮折叠过（按钮显示「折叠所有」）；
@@ -290,6 +315,16 @@ export function FilesPanel({
 
   /** 目录（树）加载失败的错误 —— 与某个文件标签自己的读写错误是两码事 */
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** 正文搜索：输入 / 结果 / 错误；`resultQuery` 是**产出当前结果**的查询（高亮与定位都读它） */
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  /** 搜索范围（相对工作区根的目录；空 = 整个工作区）。目录右键「在此目录中搜索」会填它。 */
+  const [searchPath, setSearchPath] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [searchResult, setSearchResult] = useState<FsContentSearchResult | null>(null)
+  const [resultQuery, setResultQuery] = useState('')
+  const searchSeqRef = useRef(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   /** 待确认刷新的脏标签：刷新要用磁盘上的最新内容覆盖本地未保存的改动，先问一句 */
   const [pendingReload, setPendingReload] = useState<string | null>(null)
   /** 图片放大预览的源（null = 关着）；点预览区里的图片时设成它的 URL */
@@ -759,6 +794,101 @@ export function FilesPanel({
   const canShowIgnored = !source && !!workspaceId
   const showIgnored = useShowIgnored()
 
+  /** 正文搜索入口的判据：只有工作区来源实现了它（容器来源没有对应的服务端接口） */
+  const canSearchContent = typeof fsSource?.searchContent === 'function'
+
+  /** 输入框刚挂载时 `autoFocus` 会处理；已经开着再按快捷键 / 点目录，得手动聚焦 */
+  const focusSearchInput = (): void => {
+    window.setTimeout(() => searchInputRef.current?.focus(), 0)
+  }
+
+  /**
+   * 打开正文搜索。`path` 给了就同时把搜索范围切到那个目录（目录右键「在此目录中搜索」用）。
+   * 不带 path 时**保留**当前范围：按快捷键只是想回来继续刚才的搜索。
+   */
+  const openSearch = (path?: string): void => {
+    if (path !== undefined) setSearchPath(path)
+    setSearchOpen(true)
+    focusSearchInput()
+  }
+
+  /** 收起搜索并清空现场：下次打开是一块干净的搜索框，不会莫名停在旧范围 / 旧结果上 */
+  const closeSearch = (): void => {
+    setSearchQuery('')
+    setSearchPath('')
+    setSearchResult(null)
+    setResultQuery('')
+    setSearchOpen(false)
+  }
+
+  /**
+   * 全局快捷键（Ctrl / ⌘ + Shift + F）递来的「打开正文搜索」请求（见
+   * `content-search-request.ts`）。
+   *
+   * 只认 `panelKey` 对得上的那一条：分屏 / 后台标签里可能同时挂着好几套文件面板，
+   * 谁先跑 effect 谁弹搜索框的话，用户会看着自己这一栏毫无反应。
+   *
+   * 先消费再打开：不消费的话每次重渲染都会把搜索框重新打开一遍；能力不可用时也要消费掉，
+   * 否则请求一直挂着，等 `fsSource` 就绪后会莫名弹一次。
+   *
+   * ⚠️ `openSearch` 每次渲染都是新函数，不能进依赖（每帧重跑）；它读的 setState 都是稳定的。
+   */
+  const contentSearchRequest = useFilesContentSearchRequest()
+  useEffect(() => {
+    if (!contentSearchRequest || !panelKey) return
+    if (contentSearchRequest.panelKey !== panelKey) return
+    consumeFilesContentSearch(contentSearchRequest.nonce)
+    if (!canSearchContent) {
+      toast.info(t('当前环境不支持搜索文件内容'))
+      return
+    }
+    openSearch()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentSearchRequest, panelKey, canSearchContent])
+
+  /**
+   * 正文搜索：300ms 防抖 + 序号丢弃过期响应。
+   *
+   * 少于 2 个字符不发请求：单字符几乎每个文件都命中，还会让 rg 白扫一遍仓库。
+   * 请求开始时**不清空**旧结果 —— 列表由 `loading` 盖住，避免每次按键都闪一下空白。
+   * 搜索范围也参与防抖与序号：改范围等于换了一次查询，旧范围的响应必须被丢弃。
+   */
+  useEffect(() => {
+    const seq = ++searchSeqRef.current
+    const needle = searchQuery.trim()
+    if (!searchOpen || !canSearchContent || needle.length < 2) {
+      setSearching(false)
+      setSearchResult(null)
+      setResultQuery('')
+      return
+    }
+    const scope = normalizeSearchPath(searchPath)
+    setSearching(true)
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fsSource?.searchContent?.(needle, {
+            ...(scope ? { path: scope } : {}),
+            limit: 200
+          })
+          if (searchSeqRef.current !== seq) return
+          setSearchResult(res ?? null)
+          setResultQuery(needle)
+          setSearching(false)
+        } catch (err) {
+          if (searchSeqRef.current !== seq) return
+          setSearchResult(null)
+          // 错误只走 toast，不在结果列表里贴内联错误条（服务端的「搜索范围不存在：x」
+          // 自带一个冒号，再套「搜索失败：」就成了两个冒号，读起来很别扭）。
+          // 固定 id 让连续输入期间的重复失败只更新同一条，不刷屏。
+          toast.error(err instanceof Error ? err.message : String(err), { id: 'content-search-error' })
+          setSearching(false)
+        }
+      })()
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery, searchPath, searchOpen, canSearchContent, fsSource])
+
   /**
    * 拉取一个目录的文件列表。
    *
@@ -918,6 +1048,13 @@ export function FilesPanel({
     refreshRef.current()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible])
+
+  const previousReloadNonceRef = useRef(reloadNonce)
+  useEffect(() => {
+    if (previousReloadNonceRef.current === reloadNonce) return
+    previousReloadNonceRef.current = reloadNonce
+    refreshRef.current()
+  }, [reloadNonce])
 
   /**
    * 「显示被忽略」开关翻面后重拉**已加载过的目录**（只重拉它们，别把整棵树推倒）。
@@ -1495,6 +1632,18 @@ export function FilesPanel({
     }
   }
 
+  /**
+   * 打开一条正文搜索命中：强制源码编辑态（md/html 也要落到 Monaco），再通过 channel
+   * 把「行 + 查询词」交给对应的文件标签去定位。channel 按 tabKey 认领，所以先拿 key。
+   */
+  const openSearchHit = (file: FsContentSearchFile, hit: FsContentSearchHit): void => {
+    if (!panelKey || !workspaceId) return
+    const tabKey = openFileTabOf(panelKey, file.path, { viewMode: 'edit' })
+    if (!tabKey) return
+    fileRevealChannel.request(tabKey, { line: hit.line, query: resultQuery })
+    onOpenFile?.()
+  }
+
   /** 一次操作要作用的条目：右键那一行在多选里 → 整批；否则只有它自己 */
   const targetsOf = (entry: AgentFsEntry): AgentFsEntry[] =>
     selection.some((s) => s.path === entry.path) ? selection : [entry]
@@ -1636,6 +1785,18 @@ export function FilesPanel({
     /** 「复制绝对路径」的拼接方（来源没提供 = 这个入口不渲染，见 `FilesSource.absolutePath`） */
     const absolutePathOf = fsSource?.absolutePath
     return [
+      ...(!bulk && entry.type === 'file' && onInsertFile
+        ? [
+            {
+              label: t('插入到输入框'),
+              icon: <AtSign className="size-4" />,
+              run: () => {
+                pendingMentionRef.current = entry.path
+                setMobileMenuEntry(null)
+              }
+            }
+          ]
+        : []),
       { label: bulk ? t('复制 {count} 项', { count: n }) : t('复制'), icon: <Copy className="size-4" />, run: () => handleCopy(targets) },
       { label: bulk ? t('剪切 {count} 项', { count: n }) : t('剪切'), icon: <Scissors className="size-4" />, run: () => handleCut(targets) },
       // 重命名只作用于单条；不支持 `move` 的来源（容器工作台）不渲染这个入口
@@ -1699,6 +1860,18 @@ export function FilesPanel({
           ]
         : []),
       // 文件夹：没有「选中它」的等价语义 —— 用户要的是进去看，所以走 openFileManagerAt（打开目录）
+      ...(!bulk && entry.type === 'dir' && canSearchContent
+        ? [
+            {
+              label: t('在此目录中搜索'),
+              icon: <Search className="size-4" />,
+              run: () => {
+                setMobileMenuEntry(null)
+                openSearch(entry.path)
+              }
+            }
+          ]
+        : []),
       ...(!bulk && entry.type === 'dir' && canOpenInFileManager
         ? [
             {
@@ -1911,7 +2084,9 @@ export function FilesPanel({
             }}
           >
             <ContextMenuTrigger asChild>{body}</ContextMenuTrigger>
-            <ContextMenuContent className="w-48">{contextMenuItems(entry)}</ContextMenuContent>
+            <ContextMenuContent className="w-48" finalFocus={(closeType) => finishMenuFocus(closeType === 'keyboard')}>
+              {contextMenuItems(entry)}
+            </ContextMenuContent>
           </ContextMenu>
         )}
         {/* 展开态由行首箭头表示，不再渲染「读取中 / 空文件夹」占位行：
@@ -2247,15 +2422,34 @@ export function FilesPanel({
   }, [])
 
 return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    /* `tabIndex=-1`：点面板里任何不可聚焦的地方（头部 / 空白）焦点都落回面板本身，
+       树上的方向键等键盘操作才有落点。Ctrl / ⌘ + Shift + F 已改由全局分发处理
+       （见 `content-search-request.ts`），不再依赖焦点停在面板里 */
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-col outline-none"
+      tabIndex={-1}
+    >
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 px-2"
+          className="flex shrink-0 items-center gap-1.5 px-2 py-2"
         >
-            <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
-              {rootLabel}
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
+            {rootLabel}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            {canSearchContent && (
+              <IconTip label={searchOpen ? t('关闭搜索') : t('搜索文件内容（Ctrl / ⌘ + Shift + F）')}>
+                <Button
+                  variant="ghost"
+                  className={cn('size-6! p-0!', searchOpen ? 'text-primary' : 'text-muted-foreground')}
+                  aria-label={searchOpen ? t('关闭搜索') : t('搜索文件内容（Ctrl / ⌘ + Shift + F）')}
+                  aria-pressed={searchOpen}
+                  onClick={() => (searchOpen ? closeSearch() : openSearch())}
+                >
+                  <Search className="size-3.5" />
+                </Button>
+              </IconTip>
+            )}
             {/* 桌面端头部只留两颗常驻开关：新建 / 上传 / 粘贴到根目录都收进了**文件树空白处的
                 右键菜单**（见 `blankMenuActions`）—— 根目录没有条目可右键这件事，改由「列表下方
                 那块留白」承担，头部不必再挤一排按钮。
@@ -2290,10 +2484,9 @@ return (
                 }
               >
                 <Button
-                  size="sm"
                   variant="ghost"
                   className={cn(
-                    'size-6 shrink-0 p-0',
+                    'size-6! p-0!',
                     showIgnored ? 'text-primary' : 'text-muted-foreground'
                   )}
                   aria-label={t("显示被忽略的文件")}
@@ -2308,10 +2501,9 @@ return (
                 没展开任何子目录时置灰（点了也没反应）；折叠后高亮，形态一眼可辨 */}
             <IconTip label={collapsedFrom ? t('展开折叠前的目录') : t('折叠所有目录')}>
               <Button
-                size="sm"
                 variant="ghost"
                 className={cn(
-                  'size-6 shrink-0 p-0',
+                  'size-6! p-0!',
                   collapsedFrom ? 'text-primary' : 'text-muted-foreground'
                 )}
                 aria-label={collapsedFrom ? t('展开折叠前的目录') : t('折叠所有目录')}
@@ -2327,15 +2519,83 @@ return (
               </Button>
             </IconTip>
             <IconTip label={t("刷新文件树")}>
-              <Button size="sm" variant="ghost" className="size-6 shrink-0 p-0 text-muted-foreground" aria-label={t("刷新文件树")} onClick={refresh}>
+              <Button variant="ghost" className="size-6! p-0! text-muted-foreground" aria-label={t("刷新文件树")} onClick={refresh}>
                 <RefreshCw className="size-3.5" />
               </Button>
             </IconTip>
+          </div>
+        </div>
+        {canSearchContent && searchOpen && (
+          <div className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchInputRef}
+                autoFocus
+                variant="muted"
+                value={searchQuery}
+                placeholder={t('输入关键字搜索文件内容（至少 2 个字符）')}
+                className="h-8 pr-7 pl-7 text-sm"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeSearch()
+                  }
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label={t('清除搜索')}
+                  className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+            {/* 搜索范围：默认整个工作区；目录右键「在此目录中搜索」会把它填成那个目录 */}
+            <div className="relative">
+              <FolderSearch className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                variant="muted"
+                value={searchPath}
+                placeholder={t('搜索范围（默认整个工作区）')}
+                title={t('搜索范围：相对工作区的目录，例如 src')}
+                aria-label={t('搜索范围')}
+                className="h-8 pr-7 pl-7 text-sm"
+                onChange={(e) => setSearchPath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeSearch()
+                  }
+                }}
+              />
+              {searchPath && (
+                <button
+                  type="button"
+                  aria-label={t('清除搜索范围')}
+                  className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                  onClick={() => setSearchPath('')}
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
           </div>
+        )}
         {/* 树的快捷键挂在列表这一层（不是整个面板）：右 Monaco 的文本编辑快捷键不能被吞掉。
             桌面端整块再套一层 ContextMenu：右击空白处弹「粘贴 / 复制当前路径 / 新建 / 上传 / 刷新」 */}
-        {isMobile ? (
+        {searchOpen && searchQuery.trim().length >= 2 ? (
+          <ContentSearchResults
+            query={resultQuery}
+            result={searchResult}
+            loading={searching}
+            onOpen={openSearchHit}
+          />
+        ) : isMobile ? (
           treeList
         ) : (
           <ContextMenu>
@@ -2363,6 +2623,7 @@ return (
         mobileMenuEntry={mobileMenuEntry}
         menuActionsOf={menuActionsOf}
         onCloseMobileMenu={() => setMobileMenuEntry(null)}
+        mobileMenuFinalFocus={() => finishMenuFocus(true)}
         uploadConflict={uploadConflict}
         onCloseUploadConflict={() => setUploadConflict(null)}
         uploading={uploading}

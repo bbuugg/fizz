@@ -113,6 +113,7 @@ export const SETTINGS: Record<string, string> = {
   '打开 / 关闭侧边栏': 'Toggle sidebar',
   '打开 / 关闭终端': 'Toggle terminal',
   '打开 / 关闭工作区文件': 'Toggle workspace files',
+  '在文件中查找': 'Find in files',
   '打开 / 关闭源代码管理': 'Toggle source control',
   '推送（源代码管理）': 'Push (source control)',
   '切换亮 / 暗主题': 'Toggle light / dark theme',

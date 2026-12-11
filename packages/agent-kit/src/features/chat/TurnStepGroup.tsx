@@ -39,9 +39,9 @@
  * 高度有界，抬头始终留在组顶、内容在框内自己滚；组在跑的时候新卡片会从底部冒出来，
  * 贴底跟随才能一直看到最新那一步（用户上滚即停跟、滚回底部自动恢复）。抬头本身**不吸顶**
  * —— 免得多条历史消息各有一个吸顶条互相叠。
- * 小框里的位置感由三件套兜住：滚动条不再藏（桌面鼠标下）、上 / 下边缘在那一侧还有内容时
- * 渐隐、右侧中部一组**上下步进钮**（到顶 / 到底，样式参考数字输入框的自绘步进）——
- * 用户反馈过「内容一多只能摸黑往下滚」。
+ * 小框里的位置感由两件事兜住：上 / 下边缘在那一侧还有内容时渐隐、右侧中部一组
+ * **上下步进钮**（到顶 / 到底，样式参考数字输入框的自绘步进）。滚动条保留，滚轮 /
+ * 触控滚动和原生滚动条都可用。
  * 这句「正在工作」挂的是 `live` 而不是 `active`（差在「工具出结果 → 模型生成下一次调用」
  * 那几秒），否则这行字会在两种文案之间反复横跳。
  *
@@ -139,7 +139,7 @@ export function TurnStepGroup({
    *
    * 只在「尾 part 是真在执行的、且支持单条停止」的工具上给（判据在 `message-parts.tsx`
    * 的 `groupHead`，与工具卡头部那颗钮同一套 `isStoppableToolRunning`）：
-    * `shell` / `web_fetch` / 派活工具（`agent-*`）。其它工具没有单条取消通道，
+   * `run_command` / `web_fetch` / 派活工具（`agent-*`）。其它工具没有单条取消通道，
    * 挂上去要么点了没反应、要么等于偷偷中止整轮。
    *
    * 为什么需要它：过程一旦折进组里，工具卡自己的头部（连同那颗停止钮）就被收起来了。
@@ -190,7 +190,7 @@ export function TurnStepGroup({
    * 组内滚动的**位置感**（用户反馈：16rem 的小框里内容一多，只能「摸黑」往下滚）。
    *
    * 三件事一起成立才有用：
-   * - 滚动条不再藏（见下面 scroller 的类名注释）；
+    * - 滚动条保留，让内容区有明确的滚动位置反馈；
    * - 上 / 下边缘在「那一侧还有内容」时渐隐；
    * - 右侧中部给一组**上下步进钮**（视觉参考数字输入框右侧的自绘步进：两颗 `flex-1`
    *   的 Chevron 叠在一列里），上 = 到顶、下 = 到底，到边界就按死。
@@ -418,10 +418,8 @@ export function TurnStepGroup({
             （`initial: 'instant'` 让展开那一刻就看见最新一步），用户上滚即停跟。
             `overflow-anchor: none` 关掉 Chromium 的滚动锚定 —— 它会在卡片变高时「帮忙」
             修位置，与贴底逻辑打架，造成偶发跳顶（与思考内容同一条）。
-            **不再挂 `no-scrollbar`**：用户反馈小框里完全看不出「还有多长、现在在哪」，
-            只能摸黑往下滚（终端长输出踩过同一条坑，最后也是把条画回来）。桌面鼠标下走
-            全局那条 10px 细条；触屏 / 窄屏本来就不画条，不占横向空间。
-            再补上 / 下边缘渐隐与右侧的上 / 下步进钮，见下面那几个浮动层。
+             保留原生滚动条，同时用右侧上下步进钮提供明确的到顶 / 到底入口；滚轮 / 触控滚动
+             仍可用，边缘渐隐提示当前还能否继续滚动，见下面的浮动层。
             `border-l + pl-3`：组内内容往右缩进一档并挂一条竖线，与组外正文分开 ——
             消息流里一眼能看出「这几张卡属于同一组」，与侧栏子列表同一做法。
             `ml-2`：竖线从最左缘再让出半个图标宽（`size-4` 的一半，同走 `--spacing` 倍率），
@@ -430,7 +428,7 @@ export function TurnStepGroup({
           <div
             ref={scrollRef}
             onScroll={syncEdges}
-            className="max-h-64 overflow-y-auto ml-2 border-l border-border pr-2 pl-3 [scrollbar-gutter:stable]"
+             className="max-h-64 overflow-y-auto ml-2 border-l border-border pr-10 pl-3"
             style={{ overflowAnchor: 'none' }}
           >
             <div ref={contentRef} className="flex flex-col gap-2">{children}</div>
@@ -443,10 +441,10 @@ export function TurnStepGroup({
           {!edges.bottom ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-background to-transparent" />
           ) : null}
-          {/* 滚动步进：右侧中部、上下两颗（视觉参考数字输入框右侧的自绘步进钮 ——
+          {/* 滚动步进 pill：右侧中部、上下两颗（视觉参考数字输入框右侧的自绘步进钮 ——
               两颗 `flex-1` 的 Chevron 叠在一列里，hover 才有底色，到边界就按死）。
-              只有内容真的溢出时才整组出现（`top && bottom` = 没得滚）。
-              `right-3` 让开桌面那条 10px 滚动条；容器垫一层半透明底 + 细描边 ——
+               只有内容真的溢出时才整组出现（`top && bottom` = 没得滚）。由 scroller 的
+               `pr-10` 为 pill 留位；容器垫一层半透明底 + 细描边 ——
               它浮在工具卡上面，纯图标压在深色卡片上会糊掉。 */}
           {!(edges.top && edges.bottom) ? (
             <span className="absolute right-3 top-1/2 z-10 flex h-12 w-5 -translate-y-1/2 flex-col overflow-hidden rounded-md bg-background/80 shadow-sm ring-1 ring-border/60 backdrop-blur-sm">

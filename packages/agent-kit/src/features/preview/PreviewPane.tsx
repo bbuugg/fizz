@@ -429,7 +429,7 @@ export function PreviewPane({ workspaceId }: { workspaceId: string }): ReactElem
    * `via` 只在 `publicUrl` 真有值时才可能是 `'public'`，否则分段控件的选中态会跟
    * 页面用的地址对不上。
    *
-   * 容器没在跑时两个地址都不用（**这个面板不负责启动容器**：起停都在项目菜单「容器状态」
+   * 容器没在跑时两个地址都不用（**这个面板不负责启动容器**：起停都在「项目设置」弹窗的「容器状态」
    * 和主区域的启动卡片上），下面走 `PreviewErrorPage`。
    */
   const via: Via = (choice ?? 'public') === 'public' && publicUrl ? 'public' : 'local'
@@ -611,7 +611,7 @@ export function PreviewPane({ workspaceId }: { workspaceId: string }): ReactElem
           />
         </div>
       ) : project?.state === 'starting' ? (
-        // 用户自己在别处（项目菜单 / 主区域卡片）点了启动：这里只**如实显示进度**，不参与启动
+        // 用户自己在别处（「项目设置」弹窗 / 主区域卡片）点了启动：这里只**如实显示进度**，不参与启动
         <PreviewErrorPage
           tone="wait"
           icon={<Loader2 className="size-6 animate-spin" />}
@@ -628,7 +628,7 @@ export function PreviewPane({ workspaceId }: { workspaceId: string }): ReactElem
           tone="wait"
           icon={<Loader2 className="size-6 animate-spin" />}
           title={t("容器正在停止")}
-          description={t("停好之后预览会回到「容器没有启动」。想继续看页面，等它停完再点一次启动（或去项目菜单的「容器状态 → 启动容器」）。")}
+          description={t("停好之后预览会回到「容器没有启动」。想继续看页面，等它停完再点一次启动（或去会话行右键的「项目设置 → 容器状态」里启动）。")}
           details={[
             { key: t('项目'), value: container.slug },
             { key: t('状态'), value: t('停止中（docker stop 优雅退出窗口）') }
@@ -647,7 +647,7 @@ export function PreviewPane({ workspaceId }: { workspaceId: string }): ReactElem
           tone="error"
           icon={<ServerCrash className="size-6" />}
           title={t("容器启动失败")}
-          description={t("预览要跑在容器里，容器没起来就没有页面可看。下面这段是启动时的原话，可以拿去搜或者贴给 agent；修好之后去项目菜单的「容器状态 → 启动容器」重试。")}
+          description={t("预览要跑在容器里，容器没起来就没有页面可看。下面这段是启动时的原话，可以拿去搜或者贴给 agent；修好之后在会话行右键的「项目设置 → 容器状态」里重试。")}
           details={[
             { key: t('原因'), value: project.error ?? t('服务端没有给出原因') },
             { key: t('项目'), value: `${container.slug} · ${container.image}` }
@@ -662,8 +662,8 @@ export function PreviewPane({ workspaceId }: { workspaceId: string }): ReactElem
             publicBlockedReason ??
             (t('预览页面跑在容器里，容器没起来就没有东西可看。') +
               (localUrl
-                ? t('可以直接切到「内网」看，或者去左侧项目菜单的「容器状态 → 启动容器」。')
-                : t('这个面板不会替你启动容器 —— 去左侧项目菜单的「容器状态 → 启动容器」。')))
+                ? t('可以直接切到「内网」看，或者去会话行右键的「项目设置 → 容器状态」里启动。')
+                : t('这个面板不会替你启动容器 —— 去会话行右键的「项目设置 → 容器状态」里启动。')))
           }
           // ⚠️ 明细里**不写端口**：端口是宿主侧的实现细节，用户要的是「能不能看到页面」，
           // 换一次容器映射就变一个数，写出来只会让人以为要自己记 / 自己转发。

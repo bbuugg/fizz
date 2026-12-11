@@ -65,7 +65,7 @@ describe('容器附件内联', () => {
   it('复用 15MB 整轮预算，优先保留最新附件', async () => {
     mocks.get.mockResolvedValue({ mediaType: 'image/png', bytes: new Uint8Array(5 * 1024 * 1024) })
     const inline = await inlineAttachments(['old', 'second', 'third', 'new'].map((id) => message(id)))
-    expect(inline[0]!.parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('本轮附件体积上限') })
+    expect(inline[0]!.parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining("exceeds this turn's size limit") })
     expect(inline.slice(1).every((item) => item.parts[0]?.type === 'file')).toBe(true)
   })
 })

@@ -41,9 +41,12 @@ import {
   ComposerEditor,
   ComposerEditorProvider,
   composerDocOf,
+  insertFileMention,
   insertMentionNode,
+  insertPastedText,
   insertPlainTextAt,
   insertQuoteBlock,
+  insertSnippetBlock,
   mentionRangeAtCaret,
   type ComposerHandle
 } from '@fizz/agent-kit/features/chat/composer-editor'
@@ -82,6 +85,44 @@ import {
 import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
+import { clipboardImages, stripImageAlts } from '@fizz/agent-kit/shared/lib/clipboard'
+import { fetchImageBlob, serverMediaBase } from '@fizz/agent-kit/shared/lib/media-url'
+
+/** 剪贴板里那串图片地址的文件名：优先用 URL 末段，拿不到就给个兜底名 */
+function clipboardImageName(url: string, mime: string): string {
+  try {
+    const last = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')
+    if (last) return last
+  } catch {
+    // 解析不了就落到兜底名
+  }
+  const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') || 'png'
+  return `clipboard.${ext}`
+}
+
+/**
+ * 把剪贴板 HTML 里挑出来的图片**下载成 File 再交给附件区**（复用同一条上传链路）。
+ *
+ * 复制消息时图片只存在于 HTML 的 `<img src>` 上，不会作为文件出现在剪贴板里；不补这一步，
+ * 粘贴进输入框就只剩文字。单张拉取失败（网络 / 权限）保留其余与正文，并明确提醒重传。
+ */
+async function attachClipboardImages(
+  urls: string[],
+  attach: (files: File[]) => void,
+): Promise<void> {
+  const files: File[] = []
+  for (const url of urls) {
+    try {
+      const blob = await fetchImageBlob(url)
+      if (!blob.type.startsWith('image/')) continue
+      files.push(new File([blob], clipboardImageName(url, blob.type), { type: blob.type }))
+    } catch {
+      // 拿不到字节：跳过这一张
+    }
+  }
+  if (files.length > 0) attach(files)
+  if (files.length < urls.length) toast.error(t('部分图片无法粘贴，请重新上传'))
+}
 
 /**
  * `@` 点名搜索的防抖窗口。
@@ -185,6 +226,8 @@ interface ComposerProps {
    * 这里还什么都没开始 —— 只是提交之后那一段空窗。不转圈的话用户会以为没点上而反复点。
    */
   sending?: boolean
+  /** 发送准备说明；不传时保留通用创建提示，不在组件内猜业务后端。 */
+  sendingHint?: string
   placeholder?: string
   /** 操作行左侧（附件） */
   leading?: ReactNode
@@ -275,6 +318,7 @@ export function Composer({
   sendDisabledHint,
   allowEmptySend,
   sending,
+  sendingHint,
   placeholder,
   leading,
   trailing,
@@ -410,10 +454,14 @@ export function Composer({
   const syncMentionFromEditor = (instance: Editor): void => {
     if (!onSearchFilesRef.current) return
     const range = mentionRangeAtCaret(instance)
-    setMentionRange(range)
+    setMentionRange((prev) =>
+      prev?.query === range?.query && prev?.from === range?.from && prev?.to === range?.to
+        ? prev
+        : range
+    )
     // 收起时把上一次的命中清掉：下次敲 `@` 不该先闪一眼旧列表
     if (!range) {
-      setMentionHits([])
+      setMentionHits((prev) => prev.length ? [] : prev)
       setMentionTruncated(false)
     }
   }
@@ -446,7 +494,7 @@ export function Composer({
       closeMention()
       return
     }
-    insertMentionNode(instance, mentionRange, hit.path)
+    insertMentionNode(instance, mentionRange, hit.path, hit.kind)
     closeMention()
   }
 
@@ -472,11 +520,13 @@ export function Composer({
 
   const keyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
   const pasteRef = useRef<(event: ClipboardEvent) => boolean>(() => false)
+  // useEditor 每次渲染都会求值 options，但只有初始化才需要读存档；输入回传不能反复解析整篇。
+  const [initialContent] = useState(() => parseComposerDoc(value))
 
   const editor = useEditor(
     {
       extensions: COMPOSER_EXTENSIONS,
-      content: parseComposerDoc(value),
+      content: initialContent,
       editable: !disabled,
       editorProps: {
         // 类名与 textarea 那版逐项对齐（见 `COMPOSER_EDITOR_CLASS`）
@@ -544,6 +594,14 @@ export function Composer({
       insertText: (text: string) => {
         const instance = editorApiRef.current
         if (instance) insertPlainTextAt(instance, text)
+      },
+      insertMention: (path) => {
+        const instance = editorApiRef.current
+        if (instance) insertFileMention(instance, path)
+      },
+      insertSnippet: (snippet) => {
+        const instance = editorApiRef.current
+        if (instance) insertSnippetBlock(instance, snippet)
       }
     }),
     []
@@ -646,10 +704,13 @@ export function Composer({
   }
 
   /**
-   * 粘贴：剪贴板里有**文件**（截图 / 复制的图片）就交给附件区；否则一律按纯文本插入。
+   * 粘贴：剪贴板里有**文件**（截图 / 复制的图片）就交给附件区；否则从 HTML 里捞我们自己
+   * 服务端的图片地址，**同时**把纯文本插进来；两样都没有才算不处理。
    *
-   * 按纯文本是为了守住 schema —— 粘进来的 HTML 一旦带标题 / 列表 / 粗体，正文形态
-   * 就悄悄变了（模型看到的输入也跟着变）。
+   * 纯文本是主路：粘进来的 HTML 一旦带标题 / 列表 / 粗体，正文形态就悄悄变了（模型看到的
+   * 输入也跟着变）。图片是例外 —— 复制带图的消息时，剪贴板里没有文件，图只存在于 HTML 的
+   * `<img src>`（`/api/uploads/...` 或工作区媒体地址），只插纯文本就会把图丢掉，所以这里
+   * 把地址捞出来单独下载成附件（见 `attachClipboardImages`）。
    */
   pasteRef.current = (event: ClipboardEvent): boolean => {
     const data = event.clipboardData
@@ -668,11 +729,31 @@ export function Composer({
       attachFilesRef.current(files)
       return true
     }
+    const attach = attachFilesRef.current
+    const images = attach ? clipboardImages(data.getData('text/html'), serverMediaBase(), location.href) : []
+    if (images.length > 0) {
+      /*
+       * 浏览器把选中的 `<img>` 序列化成纯文本时只留 alt（我们渲染附件的 alt 就是文件名），
+       * 不剔掉的话正文前面会多一行 `app-icon.png`（见 `stripImageAlts`）。
+       */
+      const text = stripImageAlts(
+        data.getData('text/plain'),
+        images.map((image) => image.alt),
+      )
+      event.preventDefault()
+      if (text) {
+        const instance = editorApiRef.current
+        if (instance) insertPlainTextAt(instance, text)
+      }
+      if (attach) void attachClipboardImages(images.map((image) => image.url), attach)
+      return true
+    }
     const text = data.getData('text/plain')
     if (!text) return false
     event.preventDefault()
     const instance = editorApiRef.current
-    if (instance) insertPlainTextAt(instance, text)
+    // 大段文本折成卡片块（判据见 `shared/lib/paste-block.ts`），短粘贴照旧进正文
+    if (instance) insertPastedText(instance, text)
     return true
   }
 
@@ -819,14 +900,14 @@ export function Composer({
   const primaryTip = showStop
     ? tr('停止本轮')
     : showSending
-      ? tr('正在创建会话…')
+      ? (sendingHint ?? tr('正在创建会话…'))
       : sendDisabled
         ? (sendDisabledHint ?? tr('暂时无法发送'))
         : sendTitle
   const primaryLabel = showStop
     ? tr('停止')
     : showSending
-      ? tr('正在创建会话')
+      ? (sendingHint ?? tr('正在创建会话'))
       : tr('发送')
   const primaryDisabled = showStop
     ? disabled
@@ -1173,13 +1254,16 @@ export function Composer({
           // 面板是受控 open，外部交互 / Esc 本来也关不掉它。
           initialFocus={false}
           role="listbox"
-          aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的文件')}
+          aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的文件或文件夹')}
           // 玻璃外壳与边缘流光（指针追踪）由 `useGlassPanel` 统一给
           {...paletteGlass.handlers}
           className={cn(
             // 与模型选择面板同一套：实色底 + 淡描边 + 景深投影来自 `useGlassPanel`，
             // `ring-0` 顶掉 `PopoverContent` 自带的淡 ring —— 勾边只留玻璃那一圈。
-            'flex max-h-64 w-[var(--anchor-width)] min-w-64 flex-col gap-0 overflow-hidden rounded-xl p-0 ring-0',
+            // 16rem 只是舒适上限；必须再按锚点侧的可用高度收缩，并让出外壳标题栏。
+            // 系统安全区已由 Popover 的 collisionPadding 扣除，不能只拿整窗高度封顶；
+            // desktop 标题栏是系统拖拽区，抬 z-index 也救不了伸进去的列表顶部。
+            'flex max-h-[min(16rem,max(0px,calc(var(--available-height,calc(100dvh_-_1rem))_-_var(--app-titlebar-height,0px))))] w-[var(--anchor-width)] min-w-64 flex-col gap-0 overflow-hidden rounded-xl p-0 ring-0',
             paletteGlass.className
           )}
         >

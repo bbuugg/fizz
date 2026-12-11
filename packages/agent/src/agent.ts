@@ -22,9 +22,9 @@ import {
 import {
   compactContext,
   compactionTailBudget,
+  compactionTargetTokens,
   compactionThresholdTokens,
   shouldCompact,
-  DEFAULT_KEEP_RECENT,
   type CompactResult
 } from './compaction'
 import {
@@ -140,7 +140,7 @@ export interface RunAgentOptions {
    */
   getPermissionMode?: () => AiPermissionMode
   /**
-    * 命令沙箱开关（设置 → AI → 偏好，默认 `off`）。开启后 `shell`（前台与后台）经平台
+    * 命令沙箱开关（设置 → AI → 偏好，默认 `off`）。开启后 `run_command`（前台与后台）经平台
    * 沙箱执行，只允许写工作区与临时目录；拿不到后端时**命令不执行**（fail closed）。
    * 只作用于本地工作区。
    */
@@ -157,7 +157,7 @@ export interface RunAgentOptions {
    */
   assemble?: (deps: AgentAssemblyDeps) => AgentAssembly | Promise<AgentAssembly>
   /**
-    * confirm 模式下执行破坏性操作（shell）前的请示。
+    * confirm 模式下执行破坏性操作（run_command）前的请示。
    *
    * ⚠️ **不传就等于 full**：`buildAgentTools` 里 `needConfirm = 权限是 confirm && 有回调`，
    * 所以调用方必须真的提供一个会等待用户的回调（桌面端走 IPC、服务端走 SSE+POST、
@@ -165,14 +165,14 @@ export interface RunAgentOptions {
    */
   requestConfirm?: (req: AgentConfirmInput) => Promise<boolean>
   /**
-    * 命令停止表（toolCallId → 只停那一条 shell 的 stop）。调用方创建
+    * 命令停止表（toolCallId → 只停那一条 run_command 的 stop）。调用方创建
    * （server 挂在 run 上：`run.commandStops`），runAgent 往里面登记 / 注销；
    * `POST /api/chat/command/stop` 与服务端外部的停止按钮命中它。不传 = 没有
    * 单条停止能力（与从前逐字节一致）。
    */
   commandStops?: Map<string, () => void>
   /**
-    * 后台命令登记：`shell` 带 `runInBackground` 时调它，拿到任务 id。
+    * 后台命令登记：`run_command` 带 `runInBackground` 时调它，拿到任务 id。
    *
    * 由 server 注入（它持有任务登记表，也知道这条命令属于哪个会话）；不传 = 不提供
    * 后台执行（工具会如实回绝）。进程归登记表持有，本轮的 signal / 超时都打不到它。
@@ -240,6 +240,16 @@ export interface RunAgentOptions {
    * 本包不碰领域配置。不传 = 环境变量 `FIZZ_CONTEXT_BUDGET` 兜底 / 默认 200k。
    */
   contextWindow?: number
+  /**
+   * 运行中**现取**的窗口，优先于 {@link contextWindow}。
+   *
+   * 给「用户在模型面板里调上下文窗口后立即生效」用：服务端把一条 run 的活窗口放在
+   * getter 后面，压缩触发线 / 目标 / `context-usage.size` 都在用到的那一刻现取 —— 下一个
+   * 工具步骤边界就按新窗口判断，不必等这一轮结束后下一轮才生效。
+   *
+   * 不传时行为完全同以前（用静态 `contextWindow`，再退回环境变量 / 默认 200k）。
+   */
+  getContextWindow?: () => number
   /** 追加在系统提示词末尾的调用方专属说明。 */
   extraPrompt?: string
   /**
@@ -248,14 +258,15 @@ export interface RunAgentOptions {
    */
   maxSteps?: number
   /**
-   * 上下文压缩时保留的最近消息条数。缺省 = `DEFAULT_KEEP_RECENT`（12）。
-   * 切点只落在安全边界（轮边界 / 步骤边界），不会拆开 tool-call / tool-result。
-   */
-  keepRecent?: number
-  /**
    * 触发压缩的窗口占用百分比（50..95，缺省 80）。由设置页偏好按轮传入。
    */
   compactionThreshold?: number
+  /** 压缩后的目标占窗口比例，默认 65%，且不会超过触发阈值。 */
+  compactionTarget?: number
+  /** 摘要生成 token 上限，默认 2048。 */
+  compactionMaxOutputTokens?: number
+  /** 压缩后估算安全余量，默认 1024。 */
+  compactionSafetyMargin?: number
   /**
    * 本轮是否已经压缩过、且不该再压（断点续跑时从外部带上）。普通调用不需要传。
    * 运行中的「压过之后能不能再压」由 `compactedTo` 判，不走这个开关。
@@ -415,7 +426,7 @@ function normalizeUsage(usage: unknown): RawUsage | null {
  *
  * 为什么是 1 秒：正常流式下一帧是几十毫秒级（思考 / 工具入参增量同频，见
  * `INPUT_DELTA_FLUSH_MS`），慢模型单 token 也就几百毫秒；而一次工具执行、一条
- * shell 命令、一次审批等待都是秒级起步。1s 既留得住慢模型的真实吐字间隔，
+ * run_command 命令、一次审批等待都是秒级起步。1s 既留得住慢模型的真实吐字间隔，
  * 又能把工具空窗整段剔掉。
  */
 const TPS_IDLE_GAP_MS = 1000
@@ -464,7 +475,7 @@ export function markTurnOutputDelta(
  * 这个事件算不算「模型在吐 token」—— 只认模型自己生成的增量。
  *
  * 刻意排除的几类：
- * - `tool-result` / `tool-output-delta`：**工具自己**在产出（shell 的 stdout 能流几十秒），
+ * - `tool-result` / `tool-output-delta`：**工具自己**在产出（run_command 的 stdout 能流几十秒），
  *   它不是模型的生成速度，计进去分母就又被工具时长污染；
  * - `file-part` / `subagent-*`：不是本轮主模型吐的字（子智能体的 token
  *   单独记在 `TurnUsage.subagents`，不并进父的 outputTokens），分子没有它们，分母也不能有；
@@ -724,7 +735,7 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
   // `container-projects/prompt.ts` 现挂同一个插件、把渲染结果带给容器。
   const base = deps.workspace.path
     ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [])
-    : '你是 Fizz 的对话助手。本会话没有绑定工作区，因此不能读写文件或执行命令，但可以使用 web_fetch 工具打开网页抓取资料；只能基于对话内容或抓取到的网页内容回答问题、整理思路。'
+    : 'You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.'
   // 「这轮有多少步」的约定：调用方没给预算就不追加 —— 说了也没有闸
   const budgetHint =
     typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
@@ -904,8 +915,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       const seconds = Math.round(subagentIdleTimeoutMs / 1000)
       const label = info.toolName ?? toolCallId
       watchdogFired =
-        `子智能体「${label}」超过 ${seconds} 秒没有任何进展，已中止本轮。` +
-        '可以重试；如果经常发生，请在设置 →「子智能体」里给它换一个更快的模型。'
+        `Subagent "${label}" made no progress for ${seconds} seconds; this turn was aborted. ` +
+        'You can retry. If this happens often, assign the subagent a faster model in Settings → Subagents.'
       console.error('[subagent] ' + watchdogFired)
       // 子 run 没有单独的取消句柄，只能中止整轮；这是有意取舍：
       // 宁可给一句明确错误，也不让父 agent 无限等一个已经卡死的子智能体。
@@ -1278,8 +1289,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         ...agentSetup,
         instructions:
           agentSetup.instructions +
-          '\n\n【能力限制】当前模型未启用工具调用：不要尝试调用任何工具，也不要输出工具调用的 JSON；' +
-          '只能基于对话内容直接回答，需要读写文件或执行命令时请让用户换一个开启了工具调用的模型。',
+          '\n\n[Capability limitation] Tool calling is disabled for this model. Do not attempt to call tools or output tool-call JSON. ' +
+          'Answer using only the conversation. If file access or command execution is needed, ask the user to switch to a model with tool calling enabled.',
         tools: toolsForModel
       }
   const baseTokens = await estimateBaseTokens(setupForModel.instructions, toolsForModel)
@@ -1309,6 +1320,13 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 压完仍在触发线以上（尾部最后一步自己就超了）时不再压：再切也是同一个切点。
    */
   let compactedTo: number | undefined = opts.compactedThisTurn ? Number.POSITIVE_INFINITY : undefined
+  /**
+   * `compactedTo` 是按**压缩当时**的窗口估出来的抑制状态。运行中图改窗口后，新窗口的
+   * 触发线更低、尾部预算更小，旧抑制不再适用 —— 记着那次压缩对应的窗口值，变了就作废，
+   * 否则「调低窗口立即生效」会被卡死（60k 的旧占用永远比不过 40k 窗口的 32k 触发线）。
+   * undefined = 本轮还没压过 / 抑制已作废。
+   */
+  let compactedAtWindow: number | undefined = undefined
   /** 首步失败没有续跑断点，但成功压缩后的输入仍必须跨重试保留。 */
   let compactedInput: EngineMessages | null = null
   let userMessageIds: string[] = []
@@ -1362,7 +1380,17 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       // 子智能体（subagent）：每次尝试都现建，和父 agent 同一节奏；不启用时 undefined，
       // 不挂 `agents` 也不传 `delegation`。
       // 工具调用关掉的模型也不挂子智能体 —— 派活本身就是一个工具，下发了也用不了。
-      const contextWindow = opts.contextWindow ?? defaultContextWindowFromEnv()
+      /**
+       * 窗口按「用到的那一刻」取值：用户在轮中调低窗口后，下一个步骤边界的压缩判定
+       * 和 `context-usage.size` 立刻跟着变（见 `getContextWindow` 的选项说明）。
+       */
+      const windowOf = (): number =>
+        opts.getContextWindow?.() ?? opts.contextWindow ?? defaultContextWindowFromEnv()
+      // compactedThisTurn=true 时抑制状态来自上一轮 / 上一条 run，按本轮起始窗口锚定；
+      // 否则等本轮真压过一次再记（见 runCompaction 里对 compactedAtWindow 的赋值）。
+      if (compactedTo !== undefined && compactedAtWindow === undefined) {
+        compactedAtWindow = windowOf()
+      }
       /** 本次尝试的**起点**：有断点就接着上一次失败的那一步，没断点才按老路走。 */
       /**
        * 内联附件（base64）的**整轮**预算：主历史的组装与运行中插话共用一份，
@@ -1391,9 +1419,14 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       contextTokens = baseTokens + estimateMessagesTokens(messages)
 
       /** 本轮还能不能再压一次（判据见 `compactedTo`） */
-      const mayCompactAgain = (): boolean =>
-        compactedTo === undefined ||
-        compactedTo < compactionThresholdTokens(contextWindow, opts.compactionThreshold)
+      const mayCompactAgain = (): boolean => {
+        const window = windowOf()
+        if (compactedTo !== undefined && compactedAtWindow !== window) {
+          // 运行中图改了窗口：旧抑制是按旧窗口算的，作废，按新窗口从头判一次
+          compactedTo = undefined
+        }
+        return compactedTo === undefined || compactedTo < compactionThresholdTokens(window, opts.compactionThreshold)
+      }
       /**
        * 跑一次上下文压缩：摘要逐帧推给前端（与思考同一套折叠块），压缩后的消息 =
        * 一条带框题的 user 摘要消息 + 原样保留的尾部。失败返回 undefined，保持原上下文。
@@ -1403,13 +1436,25 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
        */
       const runCompaction = async (input: EngineMessages): Promise<EngineMessages | undefined> => {
         if (!mayCompactAgain()) return undefined
+        // 这次压缩按同一个窗口值算：摘要请求是异步的，滑块途中再改也不能让预算与锚点错配
+        const compactionWindow = windowOf()
         let started = false
         const result: CompactResult | undefined = await compactContext({
           model: resolveModel(effectiveModel) as unknown as Parameters<typeof compactContext>[0]['model'],
           messages: input,
-          keepRecent: opts.keepRecent ?? DEFAULT_KEEP_RECENT,
           // 保留下来的尾部自己不能把窗口又顶回触发线上
-          maxTailTokens: compactionTailBudget(contextWindow, opts.compactionThreshold, baseTokens),
+          maxTailTokens: compactionTailBudget(
+            compactionWindow,
+            opts.compactionTarget,
+            baseTokens,
+            opts.compactionMaxOutputTokens,
+            opts.compactionSafetyMargin,
+            opts.compactionThreshold
+          ),
+          maxContextTokens: compactionTargetTokens(compactionWindow, opts.compactionTarget, opts.compactionThreshold),
+          baseTokens,
+          ...(opts.compactionMaxOutputTokens !== undefined ? { maxOutputTokens: opts.compactionMaxOutputTokens } : {}),
+          ...(opts.compactionSafetyMargin !== undefined ? { safetyMarginTokens: opts.compactionSafetyMargin } : {}),
           userMessageIds,
           signal: runSignal,
           /**
@@ -1421,7 +1466,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
             started = true
             emitEvent({ type: 'compaction-delta', delta: '', before })
           },
-          onDelta: (delta) => emitEvent({ type: 'compaction-delta', delta })
+          onDelta: (delta) => emitEvent({ type: 'compaction-delta', delta }),
+          onFailure: (message) => emitEvent({ type: 'error', message })
         })
         if (!result) {
           if (started) emitEvent({ type: 'compaction-abort' })
@@ -1429,6 +1475,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         }
         compactedInput = [compactionSummaryMessage(result.text), ...result.kept]
         compactedTo = baseTokens + estimateMessagesTokens(compactedInput)
+        compactedAtWindow = compactionWindow
         emitEvent({
           type: 'compaction-end',
           after: result.afterTokens,
@@ -1442,7 +1489,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       /** 开始前判断：用已有的真值 / 估算数，达到窗口阈值就先压缩再发第一次请求 */
       if (
         !resumeMessages &&
-        shouldCompact(contextTokens, contextWindow, opts.compactionThreshold)
+        shouldCompact(contextTokens, windowOf(), opts.compactionThreshold)
       ) {
         const compacted = await runCompaction(messages)
         if (compacted) {
@@ -1510,7 +1557,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               },
               signal: runSignal,
               /**
-                * 单条停止：派活卡上的停止钮与 `shell` 走**同一张表**、
+                * 单条停止：派活卡上的停止钮与 `run_command` 走**同一张表**、
                * 同一个 `POST /api/chat/command/stop` —— 停一个子智能体不必废掉整轮。
                */
               ...(opts.commandStops ? { commandStops: opts.commandStops } : {}),
@@ -1637,18 +1684,18 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           emitEvent({
             type: 'context-usage',
             used: observedContextTokens,
-            size: contextWindow,
+            size: windowOf(),
             base: baseTokens
           })
           /**
            * 轮中自动压缩：步边界发现占用到了触发线，就把切点之前的历史换成摘要。
-           * 一轮里可以压多次 —— 前提是上一次压缩把占用压回了触发线以下（见 `compactedTo`）。
+           * 一轮里可以压多次 —— 前提是上一次压缩把占用压回了触发线以下、或窗口变过（见 `compactedTo`）。
            *
            * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
            * 否则下一次重试会把已经压掉的旧历史又拉回来。
            */
           if (
-            shouldCompact(observedContextTokens, contextWindow, opts.compactionThreshold)
+            shouldCompact(observedContextTokens, windowOf(), opts.compactionThreshold)
           ) {
             const compacted = await runCompaction(next)
             if (compacted) {
@@ -1660,7 +1707,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               emitEvent({
                 type: 'context-usage',
                 used: contextTokens,
-                size: contextWindow,
+                size: windowOf(),
                 base: baseTokens
               })
             }
@@ -1711,14 +1758,14 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
             [
               steerText,
               omittedSteerImages > 0
-                ? `（有 ${omittedSteerImages} 张图片因当前模型未开启图片输入被省略）`
+                ? `(${omittedSteerImages} image(s) omitted because image input is disabled for the current model.)`
                 : ''
             ]
               .filter(Boolean)
               .join('\n') ||
             (steerFiles.length
-              ? '（本条插话只带了附件，没有文字说明）'
-              : '（本条插话没有可发送的内容）')
+              ? '(This follow-up contains attachments but no text.)'
+              : '(This follow-up has no sendable content.)')
           /**
            * 附件的投递与主历史同一套（`attachmentParts`）：没有公网地址时同样走内联字节，
            * 预算与主历史共用一份 —— 插话带的大图不会绕过整轮上限。
@@ -1745,11 +1792,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           steerContent.push({
             type: 'text',
             text:
-              `【用户在任务运行中的插话】${steerBody}\n` +
-              '（这是运行中插话，不是新任务：把它纳入当前任务一并处理 —— 需要回答就回答、' +
-              '要改方向就改方向，但继续完成你原本在做的事，不要把它当成新任务从头开始，也不要丢掉原任务。' +
-              '回复时不要在开头复述或引用这段插话的原文与上面这个框题 —— 用户已经看到自己写了什么；' +
-              '直接接着干活，至多一句话带过。）'
+              `[User follow-up while the task is running]\n${steerBody}\n` +
+              '(This is a follow-up during the current task, not a new task. Incorporate it into the ongoing work: answer it if needed or adjust direction, while continuing the original task. Do not restart from scratch or abandon the original task. ' +
+              'Do not begin your reply by repeating or quoting the follow-up or this heading; the user has already seen it. Continue working directly and mention it briefly at most.)'
           })
           next = [
             ...next,

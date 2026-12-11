@@ -343,6 +343,17 @@ export interface AgentHost {
    * 同步返回：drop 事件处理完 `dataTransfer` 就失效了，等不了异步。拿不到路径回空串。
    */
   getPathForFile?(file: File): string
+  /**
+   * 把一张 PNG 写进**系统剪贴板**（图片查看器右键「复制图片」用）。
+   *
+   * 只有 desktop 实现：Electron 渲染进程的 `navigator.clipboard.write` 写 image/png
+   * 不可靠（复制消息的 text/html 能用、图却进不去），系统剪贴板需由主进程
+   * `clipboard.writeImage` 写。入参是渲染端取好、转好的 **PNG 字节**。
+   *
+   * 不实现（web / mobile）= 退回 `navigator.clipboard.write`（浏览器端 Promise 形式可用）。
+   * 判据是「方法在不在」，不是平台字符串。
+   */
+  copyImageToClipboard?(png: Uint8Array): Promise<{ ok: boolean; error?: string }>
 
   // -------------------------------------------------------------------------
   // 传输类能力（都可选；不实现时 `web-host.ts` 回退到浏览器实现）

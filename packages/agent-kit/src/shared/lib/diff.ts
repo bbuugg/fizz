@@ -35,7 +35,8 @@ export interface DiffLine {
 /**
  * 一个 diff 片段。
  *
- * `header` 是 `@@ -a,b +c,d @@` 那一行（视图里灰底显示）；
+ * `header` 是 `@@ -a,b +c,d @@` 那一行 —— **只留在数据里**（`diffRefreshIsNoop` 之类的
+ * 对比要用），视图不画它：行号已经说清位置，那行只有计数。
  * `oldStart` / `newStart` 是这一段的起始行号 —— `git diff` 的多个 hunk 各有各的起点，
  * 缺省（工具卡那种片段对比）则沿用「整段从 1 连续累加」的老行为。
  */

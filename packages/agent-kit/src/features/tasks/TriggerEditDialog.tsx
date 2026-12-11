@@ -32,11 +32,10 @@
  * `ChatComposer` 同构 —— 卡片上方工具条（MCP）、卡片内底部左权限右模型、卡片下方那条
  * 工作区窄条。第一版把这四样平铺进卡片的同一行，一眼就能看出不是同一个控件。
  *
- * ## 工作区是可选的
+ * ## 工作区是必填的
  *
- * 与「新建会话时不选工作区」同义：不选 = **每次触发自动建一个临时工作区**（目录在
- * `<数据目录>/conversations/<会话 id>`，不进项目列表）。定时任务因此不再依附于某个项目 ——
- * 想让它去改某个仓库时再绑一个。
+ * 定时任务触发时会在绑定的工作区里起会话、改文件 —— 归属必须在保存时明确。
+ * 没选就提示先选一个（服务端同样会以 400 拒）。
  *
  * `trigger = null` 即新建。Radix 的 `DialogContent` 在关闭时会卸载，所以每次打开都是
  * 一棵新树、表单天然干净 —— 不需要「在同一张弹窗里切换编辑对象」时才需要的 `key` 重挂载。
@@ -124,7 +123,7 @@ export function TriggerEditDialog({
    */
   app: AgentApp
   triggers: TriggersState
-  /** 可绑的工作区（临时工作区已由调用方过滤掉：它们不该被手动选中） */
+  /** 可绑的工作区 */
   workspaces: AgentWorkspace[]
   /** 设置 →「AI 模型」里的配置清单（内置 agent 用的那些） */
   models: ModelView[]
@@ -198,8 +197,7 @@ export function TriggerEditDialog({
         </div>
 
         {/* 按钮落在滚动区之外：始终可见。提交按钮用 `form` 关联到表单（按钮不在 form 里，
-            但同一文档内合法），回车提交也走同一条路。
-            没有任何「必填的工作区」了：不绑也能建（每次触发自动建临时工作区） */}
+            但同一文档内合法），回车提交也走同一条路。工作区是必填项，校验在 submit 里做 */}
         <DialogFooter className="shrink-0">
           <Button type="submit" form={FORM_ID} disabled={triggers.busy}>
             {triggers.busy && <Loader2 className="size-4 animate-spin" />}
@@ -247,14 +245,13 @@ function TriggerForm({
 }) {
   const t = useT()
   /**
-   * 绑定的工作区；`null` = 不绑（每次触发自动建临时工作区）。
+   * 绑定的工作区；`null` = 还没选（保存时会被拦下）。
    *
-   * 新建默认不绑：定时任务不该为了「能跑起来」先逼用户挑一个项目，更不该悄悄在用户
-   * 正在用的仓库里改东西 —— 想让它改某个仓库时再明确绑一个。
+   * 新建默认不选：定时任务必须落在用户明确选的仓库里，不能替他挑一个，更不能把任务
+   * 悄悄挂到正在用的项目上。
    *
-   * 编辑时**绑的那个已经不在清单里**（项目被删 / 级联漏了）→ 当成没绑：下拉里本来
-   * 就选不中它（`WorkspacePicker` 找不到就显示「不选」），要是还把这个死 id 留着，
-   * 一点保存就会被服务端以「工作区不存在」打回。改成不绑 = 顺手把它解绑。
+   * 编辑时**绑的那个已经不在清单里**（项目被删 / 级联漏了）→ 退回「没选」：下拉里本来
+   * 就选不中它，要是还把这个死 id 留着，一点保存就会被服务端以「工作区不存在」打回。
    */
   const [workspaceId, setWorkspaceId] = useState<string | null>(
     editing?.workspaceId && workspaces.some((w) => w.id === editing.workspaceId)
@@ -369,6 +366,11 @@ function TriggerForm({
   const workspaceIsRemote = isRemoteWorkspace(selectedWorkspace)
 
   async function submit(): Promise<void> {
+    // 没选项目 = 不让存：定时任务必须知道去哪个目录里改东西
+    if (!workspaceId) {
+      toast.error(t('先选择一个项目：定时任务必须绑定工作区'))
+      return
+    }
     // 没选 = 不让存：触发时没人值守，存一条没有模型的任务只会变成「到点就报错」
     // （调度器不再回退到清单第一份，见 `scheduler` 的 `resolveHeadlessTarget`）
     // 校验失败统一 toast，弹窗里不再有内联错误区
@@ -393,8 +395,7 @@ function TriggerForm({
     const chosenMcpIds = mcpServerIds.filter((id) => mcpServers.some((s) => s.id === id))
     const ok = await triggers.saveTrigger({
       ...(editing ? { id: editing.id } : {}),
-      // 空 = 解绑（服务端按「不传即不绑」处理，更新时会真的清掉旧值）
-      ...(workspaceId ? { workspaceId } : {}),
+      workspaceId,
       name: name.trim() || t('定时任务'),
       ...(mode === 'cron' ? { cron: cron.trim() } : {}),
       ...(mode === 'at' && at !== null ? { at } : {}),
@@ -457,7 +458,7 @@ function TriggerForm({
            语音 / 发送两颗圆钮，它们属于「发送」这个动作，表单的提交在弹窗外面的 footer，
            所以这里不复制 —— 复制会出现两个提交入口）；
         4. 卡片**下方**那条工作区窄条（`bg-sidebar/60` + `mx-3` + 圆下角），
-           与聊天里「未指定工作区 / 选择工作区」那条**同一个东西、同一个位置**。
+           与聊天里「选择工作区」那条**同一个东西、同一个位置**。
       */}
       <div className="space-y-1.5">
         <Label htmlFor="trigger-prompt">{t('需求')}</Label>
@@ -557,10 +558,8 @@ function TriggerForm({
               onChange={setWorkspaceId}
               // 与同排的模型下拉一致向上弹（弹窗底部空间有限，向下会贴到按钮栏）
               side="top"
-              emptyLabel={t('每次运行自动创建')}
-              title={t(
-                '工作区：Agent 只能读写这个目录里的东西。不选 = 每次触发在数据目录下新建一个临时工作区（不进项目列表）'
-              )}
+              placeholder={t('选择工作区')}
+              title={t('工作区：Agent 只能读写这个目录里的东西。定时任务必须绑定一个项目')}
               // 与命令面板同一份动作（远端那条除外）：选择文件夹 / 从 Git 导入 / 新建容器型项目
               actions={pickerActions}
               onAction={onWorkspaceAction}
@@ -571,7 +570,7 @@ function TriggerForm({
         {selectedWorkspace?.dirMissing ? (
           <p className="flex items-start gap-1.5 text-xs leading-5 text-destructive">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            {t('这个工作区的目录已不存在（{path}），保存会被拒绝：请重新选择工作区，或改用「每次运行自动创建」。', {
+            {t('这个工作区的目录已不存在（{path}），保存会被拒绝：请重新选择工作区。', {
               path: selectedWorkspace.path
             })}
           </p>
@@ -582,13 +581,13 @@ function TriggerForm({
         {workspaceIsRemote ? (
           <p className="flex items-start gap-1.5 text-xs leading-5 text-destructive">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            {t('远端工作区首期不支持定时任务（触发时够不到 SSH 主机上的目录）：请改选本机工作区，或改用「每次运行自动创建」。')}
+            {t('远端工作区首期不支持定时任务（触发时够不到 SSH 主机上的目录）：请改选本机工作区。')}
           </p>
         ) : null}
         <p className="text-xs leading-5 text-muted-foreground">
           {workspaceId
             ? t('每次触发都跑在这个工作区。')
-            : t('不绑工作区：每次新建临时工作区（不进项目列表）。')}
+            : t('请先选择一个工作区：定时任务必须绑定项目。')}
           {isAcpTarget
             ? t('思考强度 / 浏览器 / MCP 只对内置模型生效。')
             : t('浏览器工具跑在服务端。')}

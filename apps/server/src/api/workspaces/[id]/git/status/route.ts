@@ -7,10 +7,11 @@
  * 解析器 —— 不用 simple-git 的 status()，原因见 git-panel.ts 头注释第 4 条。
  */
 import { domain } from '@/lib/server/state'
-import { gitExecFor, workspaceRepoRoot } from '@/lib/workspace-repo'
+import { gitExecFor, repoBackendFor, workspaceRepoRoot } from '@/lib/workspace-repo'
 import { jsonError } from '@/app/api/_lib/auth'
 import {
   git,
+  addChangeStats,
   gitRemotes,
   unquotePath,
   workspacePrefix,
@@ -136,8 +137,7 @@ export async function GET(
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
   const exec = gitExecFor(workspace)
-  // 临时工作区只认自己的仓库（否则会拿外层主目录仓库当自己的，status 要扫整个主目录
-  // 才回来 —— 面板就一直停在「读取仓库状态…」）。判据与理由在 workspace-repo.ts
+  // 仓库根由 `workspaceRepoRoot` 判定（见 workspace-repo.ts）
   const root = await workspaceRepoRoot(workspace, exec)
   if (!root) return Response.json(emptyStatus())
   /**
@@ -174,7 +174,11 @@ export async function GET(
     remotes,
     ...parsed,
     stashes: parseStashes(stashRes.stdout),
-    changes: prefix ? parsed.changes.filter((c) => c.path.startsWith(prefix)) : parsed.changes
+    changes: await addChangeStats(
+      root,
+      prefix ? parsed.changes.filter((c) => c.path.startsWith(prefix)) : parsed.changes,
+      { exec, prefix, backend: repoBackendFor(workspace, root) }
+    )
   }
   return Response.json(result)
 }

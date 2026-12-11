@@ -39,22 +39,13 @@ export async function POST(request: Request) {
   /**
    * 归属解析：
    *
-   * - 给了 `workspaceId` → 必须是登记过的项目；
-   * - **没给**（输入框下方「不选项目」直接发消息）→ 当场建一个**临时工作区**，目录
-   *   `<数据目录>/conversations/<年月日>/<会话 id>`，会话绑上去。会话的 `workspaceId` 落库后
-   *   不可改，所以「没选项目」只能在创建这一刻兑现，不能事后补绑。
+   * - **必须给 `workspaceId`**（必须是登记过、目录还在的项目）；
+   * - 没给 = 用户还没选项目：直接 400，由前端提示先选项目；会话归属必须在落库前明确。
    */
   const id = input.id ?? randomUUID()
-  let workspace = input.workspaceId ? domain.getWorkspace(input.workspaceId) : undefined
-  if (input.workspaceId && !workspace) return jsonError(400, '工作区不存在，请先创建工作区')
-  if (!workspace) {
-    try {
-      workspace = await domain.ensureScratchWorkspace(id)
-    } catch (err) {
-      const { status, message } = describeError(err)
-      return jsonError(status, message)
-    }
-  }
+  if (!input.workspaceId) return jsonError(400, '请先选择一个项目：会话必须归属某个项目')
+  const workspace = domain.getWorkspace(input.workspaceId)
+  if (!workspace) return jsonError(400, '工作区不存在，请先创建工作区')
   const workspaceId = workspace.id
   /**
    * 目录被删 / 被移走：登记表里还在，但建会话必然落空（要往目录里建 `.fizz/conversation/`，
@@ -128,13 +119,16 @@ export async function POST(request: Request) {
         configId: agent.id,
         acpSessionId: ready.sessionId,
         ...(ready.modes ? { acpModes: ready.modes } : {}),
-        ...(ready.thoughtLevel ? { acpThoughtLevel: ready.thoughtLevel } : {})
+        ...(ready.thoughtLevel ? { acpThoughtLevel: ready.thoughtLevel } : {}),
+        ...(ready.options.length ? { acpOptions: { options: ready.options } } : {})
       })
+      domain.adoptAcpTimeline(id, [])
+      domain.bindAcpSession(id, ready.sessionId)
       refreshAcpSessionState(id, agent.id)
       // `session/new` 之前那次 initialize 已经探测到「这个 agent 收不收图」，推一次
       // Agent 列表快照，输入区的回形针不用等下一轮对话就能按真实能力决定显不显示
       markDirty(['acpAgents'])
-      return Response.json({ ...conversation, messageCount: conversation.messages.length })
+      return Response.json({ ...domain.getConversation(id)!, messageCount: conversation.messages.length })
     } catch (err) {
       // 建会话失败 / 落库失败：把已 spawn 的 agent 进程收掉，别留孤儿进程
       abortAcpTurn(agent.id, id)

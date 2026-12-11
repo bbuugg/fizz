@@ -67,9 +67,11 @@ export interface AiModelSettings {
 export interface AiModelEntry {
   /** 上游模型 id（如 `gpt-4o`） */
   id: string
+  /** 用户可编辑的展示名；缺省或留空时显示 id，不参与上游请求与会话绑定。 */
+  name?: string
   /**
-   * 上下文窗口（token）。缺省 = `DEFAULT_CONTEXT_WINDOW` 兜底。
-   * 前端圆环的分母用它；ACP 会话不读它（上下文在 agent 侧管理）。
+   * 上下文窗口上限（token）。缺省 = `DEFAULT_CONTEXT_WINDOW` 兜底。
+   * 会话实际窗口可单独调低；ACP 会话不读它（上下文在 agent 侧管理）。
    */
   contextWindow?: number
   /** 进阶设置（工具 / 图片 / 思考 / 输出上限 / 协议覆盖）；缺省全部走默认值 */
@@ -177,6 +179,8 @@ export function withModelApiStyle(config: AiModelConfig): AiModelConfig {
  * 只在「这个模型没有单独配置」时生效；服务端的兜底值可用 `FIZZ_CONTEXT_BUDGET` 覆盖。
  */
 export const DEFAULT_CONTEXT_WINDOW = 200_000
+/** 最小会话上下文窗口（token）；模型上限低于此值时仍以模型上限为准。 */
+export const MIN_CONTEXT_WINDOW = 20_000
 
 /**
  * 解析某个模型的上下文窗口：显式配置 > 兜底值。
@@ -193,6 +197,24 @@ export function resolveContextWindow(
   return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
     ? Math.floor(fallback)
     : DEFAULT_CONTEXT_WINDOW
+}
+
+/**
+ * 解析会话实际使用的上下文窗口：会话覆盖值（若有）会限制在 20k 与模型上限之间。
+ * 无覆盖时跟随模型上限；模型未配置时使用 fallback。
+ */
+export function resolveEffectiveContextWindow(
+  models: readonly AiModelEntry[] | undefined,
+  modelId: string | undefined,
+  sessionWindow: number | null | undefined,
+  fallback: number = DEFAULT_CONTEXT_WINDOW
+): number {
+  const maximum = resolveContextWindow(models, modelId, fallback)
+  if (typeof sessionWindow !== 'number' || !Number.isFinite(sessionWindow) || sessionWindow <= 0) {
+    return maximum
+  }
+  const normalized = Math.floor(sessionWindow)
+  return Math.max(Math.min(maximum, MIN_CONTEXT_WINDOW), Math.min(maximum, normalized))
 }
 
 // ---------- 技能（类型已迁至 @fizz/skills） ----------
@@ -232,6 +254,14 @@ export type CommandSandboxMode = 'off' | 'workspace-write'
  * 运行时判断一律是 `=== 'acp'`（else 即内置 Agent），旧值不受影响。
  */
 export type AgentBackend = 'builtin' | 'acp'
+
+/** 一轮绑定的模型目标：configId 为内置模型配置 id 或 ACP agent id。 */
+export interface AgentTarget {
+  backend: AgentBackend
+  configId?: string
+  /** 内置为配置内的上游模型 id；ACP 为 agent 广告的模型 id。 */
+  modelId?: string
+}
 
 /**
  * 一轮内置 Agent 的思考强度（AI SDK `CallSettings.reasoning` 的取值）。
@@ -603,7 +633,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
   'edit',
   'glob',
   'grep',
-  'shell',
+  'run_command',
   'skill',
   'web_fetch',
   'ask'
@@ -617,7 +647,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 3
+export const CONTAINER_PROTOCOL_VERSION = 4
 
 /**
  * 创建容器型项目的入参。
@@ -676,6 +706,14 @@ export interface AgentWorkspace {
   /** 展示名（默认取目录名，可改） */
   name: string
   /**
+   * 项目图标：上传图片的 data URL（`data:image/<mime>;base64,...`），缺省 = 用首字母徽标。
+   * 走 JSON + base64 上传（桌面端 IPC 桥只认字符串），服务端按大小 / 类型校验后随工作区
+   * 记录一起落盘 —— 不额外写文件，删项目自然跟着没。
+   *
+   * ⚠️ `addWorkspace` 是逐字段重建整条记录，重命名时必须原样保留此字段。
+   */
+  iconData?: string
+  /**
    * 绝对路径。
    *
    * - 没有 `remote` 时是本机绝对路径；
@@ -712,15 +750,6 @@ export interface AgentWorkspace {
    * 否则容器型项目会静默降级成普通项目（症状：打开它不再起容器）。
    */
   container?: ContainerProjectConfig
-  /**
-   * **临时工作区**：用户在输入框下方没选项目就发消息时，服务端为这条会话自动建的目录
-   * （`<数据目录>/conversations/<年月日>/<会话 id>`）。
-   *
-   * 它与普通项目的区别只有一处 —— 侧栏不把它当项目列出来（否则每开一条无项目会话就
-   * 多一个 uuid 项目行），它的会话归到「临时会话」那一组。除此之外一切照旧：有真实
-   * 目录，文件工具 / 终端 / 技能都能用，会话文件落在它自己的 `.fizz/conversation/` 下。
-   */
-  scratch?: boolean
   /**
    * 有值 = **远端工作区**：目录在 `remote.hostId` 这台 SSH 主机上，`path` 是远端
    * POSIX 绝对路径。缺省 = 本机目录，行为与加这个字段之前逐字一致。
@@ -894,6 +923,8 @@ export type AgentStopReason = 'max-steps'
 /** Agent 聊天消息（与 AiChatMessage 同构，part 形状一致） */
 export interface AgentChatMessage {
   id: string
+  /** 产生此消息的目标；只作来源标记，不进入模型上下文。 */
+  agentTarget?: AgentTarget
   role: 'user' | 'assistant'
   parts: AgentMessagePart[]
   createdAt: number
@@ -913,9 +944,7 @@ export interface AgentChatMessage {
    * 因此耗时单独一个字段，`usage` 保持「有 token 才算有」（用量统计 / 消息底部那行
    * 不会被 0 token 污染）。渲染端读 `usage.durationMs ?? durationMs`。
    *
-   * ⚠️ 落盘口径：内置后端会随助手消息落盘（`chat-turn.ts` 的 `persistAssistantMessage`），
-   * 刷新后仍在；ACP 的消息本来就不落本地（真源在 agent 侧），这个字段只活在服务端的
-   * 进程内快照里 —— 重启后靠 `session/load` 重建的视图没有它，抬头退回计数摘要。
+   * 内置与 ACP 均随统一时间线落盘；旧 ACP 首次回放无法恢复之前未保存的耗时。
    */
   durationMs?: number
   /**
@@ -927,7 +956,7 @@ export interface AgentChatMessage {
    *
    * 口径见 `agent-kit/src/shared/lib/live-tps.ts`：分子按字符估算（CJK 加权），分母是
    * 「只累计有输出增量的时间片」。**只活在客户端本地消息上**：不落盘、不经服务端，
-   * 刷新 / `session/load` 重建历史后没有这个字段（与 `durationMs` 在 ACP 上的处境一致）。
+   * 刷新后没有这个字段。
    */
   estimatedUsage?: {
     /** 估算的生成速度（tok/s），与 `TurnUsage.tps` 同口径 */
@@ -948,8 +977,6 @@ export interface AgentChatMessage {
   stopReason?: AgentStopReason
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给：撞上限时用户要看「用满了多少」） */
   steps?: number
-  /** Local-only marker: animate a newly inserted optimistic user message; never sent to the server. */
-  animateOnSend?: boolean
   /**
    * 上下文占用快照（见流事件的 `context-usage`）。
    *
@@ -1004,7 +1031,7 @@ export interface UploadFileRef {
  *
  * 与 `AgentChatMessage` 的区别：它**还没发给模型**，因此不落消息历史（否则刷新后
  * 会看到两遍）。队列整体持久化在会话上（`AgentConversation.queuedMessages`），
- * 换设备 / 刷新都能续上，拖拽排序（见 `ConversationQueueInput`）也一并落服务端。
+ * 换设备 / 刷新都能续上，拖拽排序通过队列操作接口同步。
  */
 export interface QueuedMessage {
   /** 前端生成的稳定 id（本地 `nextLocalId('q')`），删除 / 排序 / 编辑都认它 */
@@ -1015,6 +1042,13 @@ export interface QueuedMessage {
   createdAt: number
   /** 附件（先上传拿到 url 的那份引用），随消息一起入队与发出 */
   files?: UploadFileRef[]
+  /**
+   * 入队时这条消息选中的模型目标。队列轮由服务端在上一轮收尾后派发，那时如果只按
+   * 会话落盘解析模型，会撞上「切模型的 PATCH 还没落盘 / 串行队列里排在后面」的竞态，
+   * 用旧模型跑（用户报过的 bug）。入队时把目标一并冻进消息，派发时显式带上，
+   * 与前台发送走同一条请求解析路径。
+   */
+  target?: AgentTarget
 }
 
 /**
@@ -1056,6 +1090,13 @@ export interface AcpModesState {
   /** 当前档；null = agent 没给 / 未知 */
   current: string | null
   /**
+   * 承载它的 configOptions 项的名字（如 "Session Mode" / "Permission Mode"）。
+   *
+   * 只有 configOptions 通道有；老式 Session Modes 没有名字，界面回落到本地文案
+   * （「模式」）。界面按它显示，**不替 agent 翻译** —— 否则同一列里只有这一项是中文。
+   */
+  name?: string
+  /**
    * 承载这个模式的通道（决定切换走哪条方法）：
    *
    * - **没有这个字段** = 规范的 **Session Modes**（`session/new` / `session/load` 应答里的
@@ -1083,8 +1124,39 @@ export interface AcpSelectOption {
 export interface AcpThoughtLevelState {
   /** 承载它的 config 选项 id（下发时回传） */
   configId: string
+  /** agent 给这个选择器的名字（如 "Reasoning effort"）；界面按它显示，不翻译 */
+  name?: string
   current: string | null
   options: AcpSelectOption[]
+}
+
+/**
+ * ACP configOptions 里的一个**通用**配置项（`permission_mode` / `sandbox` / `multitask`
+ * 这类语义由 agent 自己定义的项）。
+ *
+ * 与 `AcpModesState` / `AcpThoughtLevelState` 分开：那两类有固定的界面位置（模式 pill、
+ * 思考强度面板）；这里的项只按 agent 给的名字原样列进模型选择器的「选项」列 ——
+ * 客户端不猜语义、不替 agent 起中文名，只负责显示与回传。
+ *
+ * 下发同样走 `session/set_config_option`，`configId` 就是 agent 广告的选项 id。
+ */
+export interface AcpConfigOptionState {
+  /** 承载它的 config 选项 id（下发时回传） */
+  configId: string
+  /** agent 给的名字（原样展示，不翻译） */
+  name: string
+  description?: string
+  /** select = 下拉；boolean = 开关 */
+  kind: 'select' | 'boolean'
+  /** 当前值：select 是候选项的 value，boolean 是布尔；null = agent 没给 / 值已失效 */
+  current: string | boolean | null
+  /** select 的候选；boolean 为空数组 */
+  options: AcpSelectOption[]
+}
+
+/** ACP 会话的通用配置项快照（见 `AgentConversation.acpOptions`） */
+export interface AcpConfigOptionsState {
+  options: AcpConfigOptionState[]
 }
 
 /**
@@ -1225,6 +1297,19 @@ export function foldToolResult(
   }
 }
 
+/** 每个外部 Agent 的独立续接点。pending 表示投递结果不确定，下次必须新建原生会话。 */
+export interface ConversationAcpBinding {
+  agentId: string
+  sessionId?: string
+  coveredThrough?: string
+  pending?: boolean
+  modes?: AcpModesState
+  thoughtLevel?: AcpThoughtLevelState
+  /** 该 Agent 的通用配置意图；切回后与模式 / 思考档一起恢复。 */
+  options?: AcpConfigOptionsState
+  modelId?: string
+}
+
 export interface AgentConversation {
   id: string
   /** 所属工作区 id */
@@ -1233,11 +1318,14 @@ export interface AgentConversation {
   title: string
   /** 该会话的完整消息历史 */
   messages: AgentChatMessage[]
+  /** 新会话与已恢复的旧 ACP 会话使用本地统一时间线；缺省的旧 ACP 需先回放一次。 */
+  unifiedTimeline?: true
+  acpBindings?: ConversationAcpBinding[]
   /**
    * 该会话使用的后端与选中项 —— **按会话独立**，创建 / 选择时显式落库；
    * 不存在「跟随工作区 / 跟随默认」的回退（未绑定的会话发不了对话轮，服务端 400）。
    * `configId` 的含义由 `backend` 决定：`builtin` 下是 `AiModelConfig.id`，
-   * `acp` 下是 `AcpAgentConfig.id`（创建后锁定，不可换 agent）。
+   * `acp` 下是 `AcpAgentConfig.id`；空闲时可切换，原生会话分别保存在 acpBindings。
    */
   backend?: AgentBackend
   configId?: string
@@ -1249,6 +1337,8 @@ export interface AgentConversation {
    *   （那是 agent 侧的缺省，不是 Fizz 的设置）。
    */
   modelId?: string
+  /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
+  contextWindow?: number
   /**
    * 内置 Agent 这一轮用多强的思考（缺省 = 跟随模型，见 `AiReasoningEffort`）。
    * 按会话记住，切换模型不丢；ACP 会话不读这个字段（那边用 `acpThoughtLevel`）。
@@ -1257,13 +1347,8 @@ export interface AgentConversation {
   createdAt: number
   updatedAt: number
   /**
-   * ACP 会话绑定（`backend: 'acp'` 时有意义）：这个会话在 agent 侧的 session id。
-   *
-   * - **创建时确定类型**：`backend` 与 `configId`（acp 下 = agent id）建好后不可换，
-   *   能换的只有 `modelId`（agent 自己广告的模型，经 `session/set_config_option` 下发）；
-   * - **消息不落本地**：acp 会话的交互记录保存在 agent 侧（opencode 们自己管），
-   *   本地 `messages` 恒为空 —— 跨重启用 `session/load` 接回（后续接入）；
-   * - 内置会话没有这个字段，消息照旧全量落盘。
+   * 当前 ACP 目标的 session id（兼容视图）；切换时从 acpBindings 恢复。
+   * 应用时间线与外部原生历史独立，session/load 不得覆盖统一时间线。
    */
   acpSessionId?: string
   /**
@@ -1277,6 +1362,13 @@ export interface AgentConversation {
    * 写入时机同上。非 acp 会话 / agent 没广告该选项时缺省不写。
    */
   acpThoughtLevel?: AcpThoughtLevelState
+  /**
+   * ACP 会话的**其它 configOptions**（`permission_mode` / `sandbox` / `multitask` 这类）。
+   * 与模式 / 思考档分开存放：它们没有固定界面位置，按 agent 给的名字原样列在模型选择器
+   * 的「选项」列里。`current` 同样是用户意图，每轮发送前按它下发。
+   * 非 acp 会话 / agent 没广告这类选项时缺省不写。
+   */
+  acpOptions?: AcpConfigOptionsState
   /**
    * ACP 会话的权限答复策略（见 `AcpPermissionMode`）：缺省 `confirm`（逐次问用户），
    * `allow` = 应用层自动放行（不再弹确认卡）。按会话记住，存在 `config.json` 里。
@@ -1312,26 +1404,34 @@ export interface AgentConversation {
   /**
    * 待发送队列：会话进行中用户继续发的消息排在这里，本轮正常结束由泵**依次自动发出**。
    *
-   * - 顺序即发送顺序（拖拽排序后整体覆盖，见 `PATCH /api/conversations/:id/queue`）；
-   * - 每条都在前端生成 id（删除 / 编辑 / 排序都认它），服务端不解释、只原样存；
+    * - 顺序即发送顺序（排序以操作意图增量提交，见 `POST /api/conversations/:id/queue`）；
+    * - 每条都在前端生成 id（删除 / 编辑 / 排序都认它），服务端按 id 管理并持久化；
    * - 缺省 / 空数组 = 没有排队消息（存量会话天然落在这里，无需数据迁移）。
    *
-   * ⚠️ 队列发的只是**正文**：附件、MCP、模型等都在真正发出一轮时才取会话的当前设置 ——
- *   排队时记下的东西会被之后的选择污染。这是有意为之（入队时刻的上下文对用户没有意义）。
+    * 附件引用随队列项一起持久化；MCP、模型等仍在真正发出一轮时才取会话的当前设置 ——
+    * 排队时记下的东西会被之后的选择污染。这是有意为之（入队时刻的上下文对用户没有意义）。
    */
   queuedMessages?: QueuedMessage[]
+  /** 服务端队列泵的用户暂停开关；缺省为 false，队列自动运行。 */
+  queuePaused?: boolean
+  /** 服务端自动发送失败后的停链原因；显式继续后清除。 */
+  queuePausedReason?: 'failed'
+  /** 已由服务端启动的队列项 ID；防旧客户端整表同步时把已发消息重新放回队列。 */
+  queueDispatchedIds?: string[]
   /**
-   * 「**自己冒出来的**、用户还没点开过」（缺省 = 已看过 / 与用户无关）。
+   * 「有尚未查看的内容」（缺省 = 已看过）。
    *
-   * 只有一种会话会被打上它：**定时任务触发出来的那一轮** —— 它是自己到点冒出来的，
-   * 用户不会正盯着它（手动新建的会话不用标，因为那是用户自己点的）。
-   * 侧栏据此在会话行、以及它所属的工作区名上点一颗红点；用户点开这个会话时清掉
-   * （`openConversation` → `POST /api/conversations/:id/seen`）。
+   * 定时任务新建会话、以及任意会话的一轮结束时设为 true（含失败 / 中止）。
+   * 侧栏据此显示红点；客户端仅在会话内容已装载且确实显示在前台时清掉
+   * （`useConversationSeenWatcher` → `POST /api/conversations/:id/seen`）。
+   * 后台窗口 / 其它面板不能仅凭 activeConversationId 自动清除。
    *
    * 用布尔而不是「已读时间戳」：既不需要按时间排序，也不需要显示「何时读过」。
    * 存量会话没有这个字段 = 已看过，**无需数据迁移**。
    */
   unseen?: boolean
+  /** 产生未查看内容的轮次；已读确认带上它，防迟到请求清掉下一轮的红点。缺省兼容定时任务新建与旧数据。 */
+  unseenRunId?: string
   /**
    * 归档时间（毫秒；**缺省 = 未归档**）。
    *
@@ -1342,6 +1442,17 @@ export interface AgentConversation {
    * 存量会话天然没有这个字段 = 全部未归档，**无需数据迁移**。
    */
   archivedAt?: number
+  /**
+   * 置顶时间（毫秒；**缺省 = 未置顶**）。
+   *
+   * 置顶 = 「把它钉在侧栏时间线最上面」，不是归档 / 收藏：会话照常参与搜索，点开照常
+   * 续聊，取消置顶即回到按更新时间排队的位置（`setConversationPinned` 清掉这个字段）。
+   * 用时间戳而不是布尔，是因为**置顶区按它倒序排**（刚钉的排最前），布尔就只剩字典序。
+   *
+   * 排序口径：先置顶时间倒序、再更新时间倒序（见 `sidebar-conversations.ts`）。
+   * 存量会话天然没有这个字段 = 全部未置顶，**无需数据迁移**。
+   */
+  pinnedAt?: number
   totalUsage?: ConversationUsage
   /**
    * 分叉来源（「从此签出」的产物，见 `forkConversation`）。
@@ -1405,6 +1516,10 @@ export type AgentMessagePart =
       toolCallId: string
       toolName: string
       input: unknown
+      /** 工具展示适配器来源：`builtin` / `acp:<agent-config-id>`；缺省兼容旧历史。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份，用于选择该 agent 的参数字段适配器。 */
+      toolAdapterProfile?: string
       /**
        * **这一步在干什么**（一句话的自然语言标题）：由插件通过 `tool:annotate` 钩子给出
        * （内置实现见 `plugins/tool-intent`）。界面拿它当工具卡标题、工具名退到明细；
@@ -1556,7 +1671,7 @@ export interface SubagentDelegation {
  *
  * 常量放契约层是因为两端都要认它：`packages/agent` 造这句话，界面判断这句话。
  */
-export const DELEGATION_HANDLE_PREFIX = '已派出「'
+export const DELEGATION_HANDLE_PREFIX = '[Delegated: '
 
 /**
  * 子智能体内部的流事件（`subagent-event.event` 的形状）。
@@ -1655,6 +1770,10 @@ export type AgentStreamEvent =
       toolCallId: string
       /** 增量帧可能不带工具名（有的上游只在完整 tool-call 里给）：给了就补上 */
       toolName?: string
+      /** 工具展示适配器来源；与完整 tool-call 使用同一身份。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份。 */
+      toolAdapterProfile?: string
       /**
        * 入参文本的增量（JSON 片段，按 toolCallId 依次拼接）。
        * **可以为空串**：上游「入参开始流式生成」的那一帧（引擎的
@@ -1668,7 +1787,7 @@ export type AgentStreamEvent =
   | {
       /**
        * 工具**输出的流式增量**：命令执行期间 stdout / stderr 实时上来
-       * （shell 的实时输出）。与 `tool-call-delta` 的关系同 `text-delta`
+       * （run_command 的实时输出）。与 `tool-call-delta` 的关系同 `text-delta`
        * 之于 text part —— 增量只喂渲染，收敛以完整 `tool-result` 为准。
        *
        * 服务端 `foldEventIntoParts` 刻意不认它（不进落盘历史）：跑完 `tool-result`
@@ -1684,6 +1803,10 @@ export type AgentStreamEvent =
       toolCallId: string
       toolName: string
       input: unknown
+      /** UI 展示适配器来源；ACP 使用 `acp:<agent-config-id>`，缺省兼容旧事件。 */
+      toolAdapterId?: string
+      /** ACP agent 的稳定预设身份，用于选择该 agent 的参数字段适配器。 */
+      toolAdapterProfile?: string
       /** ACP 工具种类（toolCall.kind），见 AgentMessagePart 的 tool-call */
       acpKind?: string
       /** ACP 工具展示内容（toolCall.content 收窄），见 AgentMessagePart 的 tool-call */
@@ -1817,7 +1940,7 @@ export interface AgentConfirmOption {
   kind: AgentPermissionOptionKind
 }
 
-/** Agent 确认模式下 shell 执行前的主进程请示 */
+/** Agent 确认模式下 run_command 执行前的主进程请示 */
 export interface AgentConfirmRequest {
   /** 确认请求 id，回复时原样带回 */
   id: string
@@ -1946,6 +2069,12 @@ export interface ConversationFinishedEvent extends ConversationEventBase {
   finishedAt: number
 }
 
+/** 待发送队列发生变化；客户端据此重读服务端权威队列。 */
+export interface ConversationQueueChangedEvent {
+  type: 'conversation:queue-changed'
+  conversationId: string
+}
+
 /** 一个工具调用在等用户点头（内置工具审批与 ACP 权限共用） */
 export interface ConversationConfirmEvent extends ConversationEventBase {
   type: 'conversation:confirm'
@@ -2002,6 +2131,7 @@ export interface BackgroundTasksChangedEvent {
 export type ServerEvent =
   | ConversationStartedEvent
   | ConversationFinishedEvent
+  | ConversationQueueChangedEvent
   | ConversationConfirmEvent
   | ConversationConfirmResolvedEvent
   | ConversationFollowupEvent
@@ -2034,14 +2164,9 @@ export interface TaskTrigger {
   /**
    * 绑定的工作区（`AgentWorkspace.id`）。
    *
-   * **可选**：和「新建会话时不选工作区」同一套语义 —— 缺省 = 每次触发都新开一个临时
-   * 工作区（目录 `<数据目录>/conversations/<年月日>/<会话 id>`，带 `scratch` 标记、不进项目列表），
-   * 让这条任务在空目录里从头干。用户想让它去改某个仓库时才绑一个。
-   *
-   * 老记录一定带这个字段（那时是必填）；它指向的工作区被删掉时按「没绑」处理
-   * （触发时自动建临时工作区，不报错），免得删个项目就把定时任务悄悄弄死。
+   * **必填**：定时任务触发时会在这个工作区里起会话、写文件，归属必须在保存时明确。
    */
-  workspaceId?: string
+  workspaceId: string
   /** 展示名 */
   name: string
   /** 定时表达式：分 时 日 月 周（5 段，空格分隔）。由调度器按 cron 轮询调度 */
@@ -2167,8 +2292,8 @@ export interface TaskTriggerTemplate {
 export interface TaskTriggerInput {
   /** 带 id = 更新那条；不带 = 新建 */
   id?: string
-  /** 不传 = 每次触发自动建临时工作区（见 `TaskTrigger.workspaceId`）；更新时传空即解绑 */
-  workspaceId?: string
+  /** 绑定的工作区（必填：定时任务必须落在某个项目里） */
+  workspaceId: string
   name: string
   cron?: string
   at?: number
@@ -2473,7 +2598,7 @@ export const SUBAGENT_TOOL_KEYS = [
   'edit',
   'glob',
   'grep',
-  'shell',
+  'run_command',
   'skill',
   'web_fetch',
   'todowrite'
@@ -3087,4 +3212,34 @@ export interface CaptchaVerifyResponse {
   passToken?: string
   /** 失败时可直接展示的文案 */
   error?: string
+}
+
+/**
+ * ACP 工具内容（`toolCall.content`）跨多次 update 的合并口径。
+ *
+ * ACP 的 `tool_call_update` 只带变化字段，但真实 agent 并不都按「整份 content 替换」发：
+ * CodeBuddy 在初始 `tool_call` 里给 `{ type: 'diff' }`，跑完的 `tool_call_update` 却只再推
+ * 一份**结果文本** —— 直接后到覆盖，diff 就在工具完成的那一刻消失（文件改动汇总、卡片里
+ * 的前后对比、路径跳转全都没了）。
+ *
+ * 这里把 diff 当作这次调用的「事实」保留：后到的新 diff 按路径覆盖旧的，没带 diff 的
+ * update 只替换非 diff 内容（结果文本仍能显示，但不会把 diff 顶掉）。
+ */
+export function mergeAcpToolContent(
+  previous: AcpToolCallContent[] | undefined,
+  incoming: AcpToolCallContent[] | undefined,
+): AcpToolCallContent[] | undefined {
+  if (!incoming) return previous
+  if (!previous?.length) return incoming
+  const incomingDiffs = incoming.filter((item) => item.type === 'diff')
+  if (incomingDiffs.length === 0) {
+    const keptDiffs = previous.filter((item) => item.type === 'diff')
+    return keptDiffs.length ? [...keptDiffs, ...incoming] : incoming
+  }
+  // 同一路径的新 diff 覆盖旧的；不在本次清单里的旧 diff 保留（一次调用可能报多个文件）
+  const replaced = new Set(incomingDiffs.map((item) => item.path ?? ''))
+  const keptDiffs = previous.filter(
+    (item) => item.type === 'diff' && !replaced.has(item.path ?? ''),
+  )
+  return [...keptDiffs, ...incoming]
 }

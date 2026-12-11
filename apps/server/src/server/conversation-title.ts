@@ -4,7 +4,7 @@
  * 分工：`@fizz/agent` 的 `conversation-title.ts` 只负责「怎么问模型、怎么清洗」，
  * 这里负责「什么时候问、用哪档模型、写回前怎么防覆盖」。
  *
- * 三条硬口径：
+ * 四条硬口径：
  * 1. **落盘先截断、后台再润色**：`beginTurnUserMessage` 已经把首条消息的截断文本写进
  *    标题（立刻有名字），这里生成完只覆盖它 —— 所以会话从「新会话」直接变成截断名，
  *    再变成模型名，没有空窗。
@@ -15,39 +15,43 @@
  * 4. **标题生成模型没选就整个不跑**：设置里那一项就是开关，内置 / ACP 会话同一口径；
  *    不发请求、不回落会话自己的模型。
  *
- * 失败一律只记日志：这是锦上添花的后台请求，绝不能因为它让一轮对话失败或者弹出报错。
+ * 不阻塞对话，但要在后台任务与应用日志里留下状态和原因，不能再只往控制台写异常。
  */
 import { generateConversationTitle, resolveModel } from '@fizz/agent'
+import { splitPasteBlocks } from '@fizz/contracts'
 import { withModelApiStyle } from '@fizz/contracts/types'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AgentConversation } from '@fizz/contracts/types'
+import { appLog } from '@fizz/workspace'
 import { domain } from './state'
+import { startBackgroundTask } from './background-tasks'
 
 /** 同一会话同时只排一次（也防重复排程） */
 const inFlight = new Set<string>()
 
-/**
- * 解析「用哪档模型起名」：**只认设置里的标题生成模型**。
- *
- * 没选 = 标题生成整体关闭，**不回落**会话自己的模型 / 这一轮在用的模型（用户明确要求：
- * 这是独立开关，不是「可选覆盖」）。ACP 会话也一样 —— 选了这项它才起名。
- *
- * 设置指向的配置被删了同样按「没选」处理（设置页会提示重选）：不做隐式模型回退，
- * 否则用户以为已经关掉 / 换掉的那档模型其实还在后台悄悄花钱。
- */
-function resolveTitleModel(): AiModelConfig | null {
-  const setting = domain.getConversationTitleModel()
-  if (!setting) return null
-  try {
-    return domain.resolveModelConfig(setting.configId, setting.modelId)
-  } catch (err) {
-    // 留在日志里，别让「设了但一直不起名」变成查不出来的沉默
-    console.warn('[server] 会话标题模型不可用，跳过自动命名：', err)
-    return null
-  }
+/** ACP 的 messages 恒为空，只在默认标题尚未消费时认作首轮。返回值须与实际落盘一致。 */
+export function initialConversationTitle(
+  conversation: AgentConversation,
+  userText?: string,
+  fileNames: string[] = []
+): string | undefined {
+  const firstTurn = conversation.backend === 'acp'
+    ? conversation.title === '新会话'
+    : conversation.messages.length === 0
+  if (!firstTurn) return undefined
+  const text = (titleTextOf(userText ?? '').trim() || fileNames[0] || '').replace(/\s+/g, ' ')
+  return [...text].slice(0, 30).join('') || undefined
 }
 
-function isGenerating(conversationId: string): boolean {
-  return inFlight.has(conversationId)
+/**
+ * 标题只取**人写的那部分**：粘贴块的围栏行（前端 `composer-doc.ts` 写出的
+ * ` ```pasted-text ` / 收尾围栏）不能进标题，否则首条消息是「一大段粘进来的原文」时，
+ * 侧栏标题就是 `` ```pasted-text 第一行… ``。
+ *
+ * 复用 contracts 的文本协议，不依赖前端包（`@fizz/agent-kit`）：
+ * 围栏内的原文仍按普通正文参与截断，后面那句 `\s+ → 空格` 会把它压成一行。
+ */
+function titleTextOf(text: string): string {
+  return splitPasteBlocks(text).map((segment) => segment.text).join('\n')
 }
 
 export interface AutoConversationTitleInput {
@@ -62,39 +66,67 @@ export interface AutoConversationTitleInput {
 /**
  * 首轮写完用户消息后调一次：**不 await、不抛**。
  *
- * 调用点已经保证「这是本会话的第一条真实用户消息」（`beginTurnUserMessage` 只在
- * `messages.length === 0` 时返回标题），所以这里不再判重。
+ * 调用点已用 `initialConversationTitle` 判定首轮。没选模型整体关闭；配置失效与请求
+ * 失败则记为失败任务，不回落会话模型。任务可取消，且不受聊天连接 / 轮次结束影响。
  */
 export function scheduleConversationTitle(input: AutoConversationTitleInput): void {
   const { conversationId } = input
-  if (isGenerating(conversationId)) return
-  inFlight.add(conversationId)
-  void runAutoTitle(input).finally(() => {
-    inFlight.delete(conversationId)
-  })
-}
-
-async function runAutoTitle(input: AutoConversationTitleInput): Promise<void> {
   try {
-    // 请求发出前再确认一次：这一步之前用户可能已经改过名
-    const before = domain.getConversation(input.conversationId)
+    if (inFlight.has(conversationId)) return
+    const before = domain.getConversation(conversationId)
     if (!before || before.title !== input.placeholder) return
+    const setting = domain.getConversationTitleModel()
+    if (!setting) return
+    inFlight.add(conversationId)
 
-    // 没选标题生成模型 / 选的配置已失效 → 静默跳过（不回落这一轮的模型）
-    const modelConfig = resolveTitleModel()
-    if (!modelConfig) return
-    const title = await generateConversationTitle({
-      model: resolveModel(withModelApiStyle(modelConfig)),
-      ...(input.userText ? { userText: input.userText } : {}),
-      ...(input.fileNames && input.fileNames.length > 0 ? { fileNames: input.fileNames } : {})
+    startBackgroundTask({
+      sessionId: conversationId,
+      kind: 'conversation-title',
+      title: '生成会话标题',
+      detail: input.placeholder,
+      run: async (signal, log) => {
+        let apiKey: string | undefined
+        const context = `conversation=${conversationId} backend=${before.backend ?? 'builtin'} model=${setting.configId}/${setting.modelId}`
+        log(`开始生成标题：${context}`)
+        // 整项任务（含 SDK 重试 / 纠正重问）共用一个超时，避免上游挂住时永久占位。
+        const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+        try {
+          const modelConfig = domain.resolveModelConfig(setting.configId, setting.modelId)
+          apiKey = modelConfig.apiKey
+          const title = await generateConversationTitle({
+            model: resolveModel(withModelApiStyle(modelConfig)),
+            abortSignal,
+            ...(input.userText ? { userText: input.userText } : {}),
+            ...(input.fileNames?.length ? { fileNames: input.fileNames } : {})
+          })
+          abortSignal.throwIfAborted()
+          if (!title) throw new Error('标题模型未返回可用标题（空内容或答非所问），已保留原始标题')
+
+          // 取消 / 超时 / 用户改名 / 删除会话之后，迟到结果绝不能写回。
+          const latest = domain.getConversation(conversationId)
+          if (!latest || latest.title !== input.placeholder) {
+            log('会话已删除或标题已修改，忽略生成结果')
+            return
+          }
+          if (title !== input.placeholder) domain.renameConversation(latest.id, title, { touch: false })
+          log('标题生成完成')
+        } catch (err) {
+          if (signal.aborted) throw err
+          const raw = abortSignal.aborted
+            ? '标题生成超时（60 秒），已保留原始标题'
+            : err instanceof Error ? err.message : String(err)
+          // 不记录原始 SDK 异常对象（可能包含请求头 / 请求体）；已知密钥也从消息中移除。
+          const message = (apiKey ? raw.replaceAll(apiKey, '[redacted]') : raw).slice(0, 1000)
+          appLog.warn('agent', '自动命名会话失败，已保留原始标题', `${context}\n${message}`)
+          console.error(`[server] 自动命名会话失败：${context} ${message}`)
+          throw new Error(message)
+        } finally {
+          inFlight.delete(conversationId)
+        }
+      }
     })
-    if (!title || title === input.placeholder) return
-
-    // 生成期间可能已经改名 / 会话被删：只在标题仍是占位值时写
-    const latest = domain.getConversation(input.conversationId)
-    if (!latest || latest.title !== input.placeholder) return
-    domain.renameConversation(latest.id, title, { touch: false })
   } catch (err) {
-    console.error('[server] 自动命名会话失败：', err)
+    inFlight.delete(conversationId)
+    console.error('[server] 自动命名任务登记失败：', err)
   }
 }

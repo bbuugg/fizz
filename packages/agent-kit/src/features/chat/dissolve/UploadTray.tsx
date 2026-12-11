@@ -4,11 +4,16 @@
  * 控制器是命令式的：挂载时建一次，之后的进度 / 状态变化只走 `update`，不重建 DOM。
  * 这层只管三件 React 擅长的事：文件 id 变化时换实例、把可显示缩略图地址解析好、
  * 有新附件时把行滚到最右。
+ *
+ * 图片上传完成后点瓦片打开 `ImageViewer`（与消息里的图片、文件面板图片预览同一个组件）；
+ * 查看器挂在这一行上，附件被移除 / 发送清空时自动关掉。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { ChatAttachment } from '@fizz/agent-kit/shared/lib/attachments'
 import { loadMediaObjectUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { ImageViewer } from '@fizz/ui/image-viewer'
+import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import { prefersReducedMotion } from '@fizz/agent-kit/features/chat/dissolve/dissolve-engine'
 import {
   TILE_OPEN_MS,
@@ -65,26 +70,33 @@ function DissolveTileView({
   att,
   onRemove,
   onCancel,
-  onLeave
+  onLeave,
+  onOpenPreview
 }: {
   att: ChatAttachment
   onRemove: () => void
   onCancel: () => void
   onLeave: () => void
+  /** 完成态的图片被点击：交给这一行统一开的 `ImageViewer` */
+  onOpenPreview: (uri: string, name: string) => void
 }) {
   const tr = useT()
   const hostRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<ReturnType<typeof createDissolveTile> | null>(null)
   const uri = useDisplayUrl(att)
+  const previewable = att.uploaded && !att.error && att.mediaType.startsWith('image/') && !!uri
   const props: DissolveTileProps = {
     file: { id: att.id, name: att.name, size: att.size, uri },
     status: att.uploaded ? 'done' : att.error ? 'failed' : 'uploading',
     progress: att.progress / 100,
     spacing: 6,
+    previewable,
+    ...(previewable ? { onPreview: () => onOpenPreview(uri, att.name) } : {}),
     labels: {
       remove: tr('移除 {name}', { name: att.name }),
       uploading: tr('正在上传 {name}，点击取消', { name: att.name }),
-      failed: tr('{name} 上传失败', { name: att.name })
+      failed: tr('{name} 上传失败', { name: att.name }),
+      preview: tr('预览 · {name}', { name: att.name })
     },
     onRemove,
     onCancel,
@@ -140,6 +152,8 @@ export function DissolveAttachmentRow({
   const rowRef = useRef<HTMLDivElement>(null)
   const seenRef = useRef<Set<string>>(new Set())
   const tr = useT()
+  /** 点开大图的图片（带 id 是为了「附件被移除 / 发送清空」时自动关掉查看器） */
+  const [preview, setPreview] = useState<{ id: string; src: string; name: string } | null>(null)
   const idsKey = attachments.map((att) => att.id).join('|')
   const hasItems = attachments.length > 0
   /** 折叠前的高度（px）：空行没有内容，必须用移除前实测的值钉住 */
@@ -215,41 +229,61 @@ export function DissolveAttachmentRow({
    * 这时把行摘掉会连瓦片一起卸载（`destroy()` 会取消 burst），颗粒会半路消失。
    * 真正的卸载点是「条目也删掉了」—— 即 `onRemove` 已经回调、数组为空。
    */
+  /**
+   * 附件被移除（叉 / 发送成功清空 / 换会话）时把还开着的大图关掉：
+   * 对象 URL 可能随之失效，留一层空图浮层比直接消失更怪。
+   */
+  useEffect(() => {
+    if (preview && !attachments.some((att) => att.id === preview.id)) setPreview(null)
+  }, [attachments, preview])
+
   if (phase === 'done' && !hasItems) return null
   return (
-    <div
-      ref={wrapRef}
-      aria-hidden={phase !== 'idle' || undefined}
-      className="overflow-hidden"
-      style={{
-        height:
-          phase === 'idle' ? undefined : phase === 'pinned' ? lastHeightRef.current : 0,
-        // 与瓦片自己的补间同一条曲线，收起时不抢戏
-        transition: 'height 260ms cubic-bezier(0.32, 0.72, 0, 1)'
-      }}
-    >
+    <>
       <div
-        ref={rowRef}
-        role="list"
-        aria-label={tr('附件')}
-        className="flex min-w-0 items-start overflow-x-auto px-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        style={DISSOLVE_TOKENS}
+        ref={wrapRef}
+        aria-hidden={phase !== 'idle' || undefined}
+        className="overflow-hidden"
+        style={{
+          height:
+            phase === 'idle' ? undefined : phase === 'pinned' ? lastHeightRef.current : 0,
+          // 与瓦片自己的补间同一条曲线，收起时不抢戏
+          transition: 'height 260ms cubic-bezier(0.32, 0.72, 0, 1)'
+        }}
       >
-        {attachments.map((att) => (
-          <DissolveTileView
-            key={att.id}
-            att={att}
-            onRemove={() => onRemove(att.id)}
-            onCancel={() => onCancelUpload?.(att.id)}
-            onLeave={() => {
-              // 最后一条开始散开：行高度与颗粒动画同时收起
-              if (attachments.length <= 1) {
-                setPhase((cur) => (cur === 'idle' ? 'pinned' : cur))
-              }
-            }}
-          />
-        ))}
+        <div
+          ref={rowRef}
+          role="list"
+          aria-label={tr('附件')}
+          className="flex min-w-0 items-start overflow-x-auto px-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={DISSOLVE_TOKENS}
+        >
+          {attachments.map((att) => (
+            <DissolveTileView
+              key={att.id}
+              att={att}
+              onRemove={() => onRemove(att.id)}
+              onCancel={() => onCancelUpload?.(att.id)}
+              onOpenPreview={(src, name) => setPreview({ id: att.id, src, name })}
+              onLeave={() => {
+                // 最后一条开始散开：行高度与颗粒动画同时收起
+                if (attachments.length <= 1) {
+                  setPhase((cur) => (cur === 'idle' ? 'pinned' : cur))
+                }
+              }}
+            />
+          ))}
+        </div>
       </div>
-    </div>
+      <ImageViewer
+        src={preview?.src ?? ''}
+        alt={preview?.name}
+        open={preview !== null}
+        onCopy={() => copyImageToClipboard(preview?.src ?? '')}
+        onOpenChange={(open) => {
+          if (!open) setPreview(null)
+        }}
+      />
+    </>
   )
 }

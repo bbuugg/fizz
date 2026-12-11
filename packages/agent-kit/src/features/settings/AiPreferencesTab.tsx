@@ -35,14 +35,20 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
 import {
-  DEFAULT_COMPACTION_KEEP_RECENT,
+  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
+  DEFAULT_COMPACTION_SAFETY_MARGIN,
+  DEFAULT_COMPACTION_TARGET,
   DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_MAX_STEPS,
   DEFAULT_TOOL_CALL_CONCURRENCY,
-  MAX_COMPACTION_KEEP_RECENT,
+  MAX_COMPACTION_MAX_OUTPUT_TOKENS,
+  MAX_COMPACTION_SAFETY_MARGIN,
+  MAX_COMPACTION_TARGET,
   MAX_COMPACTION_THRESHOLD,
   MAX_MAX_STEPS,
-  MIN_COMPACTION_KEEP_RECENT,
+  MIN_COMPACTION_MAX_OUTPUT_TOKENS,
+  MIN_COMPACTION_SAFETY_MARGIN,
+  MIN_COMPACTION_TARGET,
   MIN_COMPACTION_THRESHOLD,
   MIN_MAX_STEPS
 } from '@fizz/contracts'
@@ -224,7 +230,10 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
           {tr('上下文压缩')}
         </div>
         <p className="text-xs leading-4 text-muted-foreground">
-          {tr('达到窗口占用阈值时自动把较早历史压成摘要；摘要像思考一样显示在消息里，刷新不丢')}
+          {tr('达到触发阈值时压缩较早历史；只有完整请求估算达到目标预算才会采用摘要，否则保留原上下文并报告原因。')}
+        </p>
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('压缩目标不会高于触发阈值；预算包含固定提示开销与估算安全余量。')}
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -249,24 +258,66 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
             </div>
           </div>
           <div className="space-y-1.5">
-            <p className="text-xs text-muted-foreground">{tr('保留最近消息数')}</p>
+            <p className="text-xs text-muted-foreground">{tr('压缩后目标（窗口占比）')}</p>
             <div className="flex items-center gap-2">
               <NumberField
                 variant="muted"
-                value={app.compactionKeepRecent}
-                min={MIN_COMPACTION_KEEP_RECENT}
-                max={MAX_COMPACTION_KEEP_RECENT}
+                value={app.compactionTarget}
+                min={MIN_COMPACTION_TARGET}
+                max={MAX_COMPACTION_TARGET}
                 onValueChange={(next) =>
-                  app.setCompactionKeepRecent(next ?? DEFAULT_COMPACTION_KEEP_RECENT)
+                  app.setCompactionTarget(next ?? DEFAULT_COMPACTION_TARGET)
                 }
                 invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-                  min: MIN_COMPACTION_KEEP_RECENT,
-                  max: MAX_COMPACTION_KEEP_RECENT
+                  min: MIN_COMPACTION_TARGET,
+                  max: MAX_COMPACTION_TARGET
                 })}
-                aria-label={tr('压缩保留消息数')}
+                aria-label={tr('压缩后目标（窗口占比）')}
                 className="w-28 font-mono"
               />
-              <span className="text-xs text-muted-foreground">{tr('条')}</span>
+              <span className="text-xs text-muted-foreground">%</span>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">{tr('摘要最大输出 token')}</p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={app.compactionMaxOutputTokens}
+                min={MIN_COMPACTION_MAX_OUTPUT_TOKENS}
+                max={MAX_COMPACTION_MAX_OUTPUT_TOKENS}
+                onValueChange={(next) =>
+                  app.setCompactionMaxOutputTokens(next ?? DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS)
+                }
+                invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: MIN_COMPACTION_MAX_OUTPUT_TOKENS,
+                  max: MAX_COMPACTION_MAX_OUTPUT_TOKENS
+                })}
+                aria-label={tr('摘要最大输出 token')}
+                className="w-28 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">token</span>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">{tr('估算安全余量')}</p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={app.compactionSafetyMargin}
+                min={MIN_COMPACTION_SAFETY_MARGIN}
+                max={MAX_COMPACTION_SAFETY_MARGIN}
+                onValueChange={(next) =>
+                  app.setCompactionSafetyMargin(next ?? DEFAULT_COMPACTION_SAFETY_MARGIN)
+                }
+                invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: MIN_COMPACTION_SAFETY_MARGIN,
+                  max: MAX_COMPACTION_SAFETY_MARGIN
+                })}
+                aria-label={tr('估算安全余量')}
+                className="w-28 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">token</span>
             </div>
           </div>
         </div>

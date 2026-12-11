@@ -11,10 +11,10 @@
  *
  * ## 工具集按 `scope` 二选一（两组互斥，profile 在 `profiles/`）
  *
- * - `project`（缺省）：`profiles/project-assistant.ts` —— 项目 / 模型 / MCP / ACP / 子智能体配置工具
- *   加 `web_fetch` 与 `shell`。**不挂文件读写工具**：助手是跨项目的，没有唯一工作区根，
- *   `read` / `write` / `edit` / `glob` / `grep` / `todo` 都缺席；要看 / 改文件走 shell。
- *   全局配置工具也只在这一支里（它们改的是网关 / key / 模型清单、MCP server 清单、
+ * - `project`（缺省）：`profiles/project-assistant.ts` —— 项目 / 主机脚本库 / 模型 / MCP / ACP / 子智能体配置工具
+ *   加 `web_fetch` 与 `run_command`。**不挂文件读写工具**：助手是跨项目的，没有唯一工作区根，
+ *   `read` / `write` / `edit` / `glob` / `grep` / `todo` 都缺席；要看 / 改文件走 run_command。
+ *   全局配置工具也只在这一支里（它们改的是主机脚本库、网关 / key / 模型清单、MCP server 清单、
  *   ACP agent 清单与子智能体配置，不属于任何单个工作区）；
  * - `terminal`：`profiles/terminal-assistant.ts` —— 绑定远端主机的文件工具与独立 SSH exec。
  *
@@ -261,8 +261,8 @@ async function startAssistantTurnReserved(
   /**
    * 两套身份的装配都在 `profiles/` 里（提示词 + 工具集），这里只把服务接上：
    * - `terminal`：绑定这轮固定目标的 SSH 文件与命令工具；
-   * - `project`：项目 / 模型 / MCP / ACP 配置工具 + `web_fetch` + `shell`，
-   *   **不挂文件读写工具**（助手是跨项目的，没有唯一工作区根；看 / 改文件走 shell）。
+   * - `project`：项目 / 主机脚本库 / 模型 / MCP / ACP 配置工具 + `web_fetch` + `run_command`，
+   *   **不挂文件读写工具**（助手是跨项目的，没有唯一工作区根；看 / 改文件走 run_command）。
    */
   const assemble =
     remote
@@ -337,6 +337,14 @@ async function startAssistantTurnReserved(
               // 与「设置 → MCP」那颗扳手按钮同源：连上、列完、立刻断开
               probe: (server) => probeMcpServerTools(server)
             },
+            hostScripts: {
+              list: () => domain.listScripts(),
+              listGroups: () => domain.listScriptGroups(),
+              save: (input) => domain.saveScript(input),
+              remove: (id) => domain.deleteScript(id),
+              saveGroup: (input) => domain.saveScriptGroup(input),
+              removeGroup: (id, deleteScripts) => domain.deleteScriptGroup(id, deleteScripts)
+            },
             acp: {
               list: () => domain.listAcpAgents(),
               save: (input) => domain.saveAcpAgent(input),
@@ -396,6 +404,10 @@ async function startAssistantTurnReserved(
     ),
     // 客户端偏好（设置页的「模型请求重试」）；不传 = 缺省 2 次
     ...(maxRetries !== undefined ? { maxRetries } : {}),
+    compactionThreshold: prefs.compactionThreshold,
+    compactionTarget: prefs.compactionTarget,
+    compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
+    compactionSafetyMargin: prefs.compactionSafetyMargin,
     signal: run.controller.signal,
     onEvent
   })

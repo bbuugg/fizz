@@ -11,14 +11,17 @@ import type {
   AiReasoningEffort,
   AskFollowupRequest,
   ChatStreamFrame,
+  ConversationHistoryResult,
   UploadFileRef,
 } from "@fizz/contracts/agent-api";
 import type {
+  AcpConfigOptionState,
   AcpModesState,
   AcpPermissionMode,
   AcpThoughtLevelState,
   AskFollowupAnswer,
   CommandSandboxMode,
+  AgentTarget,
   QueuedMessage,
 } from "@fizz/contracts/types";
 import { type BrowserSettings } from "@fizz/contracts";
@@ -33,12 +36,7 @@ export type { QueuedMessage };
  * `ScopedSettings`（按会话派生）。两处形状必须完全一致，否则 composer 的 pill
  * 在「焦点标签」与「非焦点标签」之间会显示成两种东西。
  */
-export type ChatTarget = {
-  backend: AgentBackend;
-  configId?: string;
-  /** 内置 下：这份配置里具体用哪个上游模型（`AiModelConfig.models` 的一项） */
-  modelId?: string;
-};
+export type ChatTarget = AgentTarget;
 
 /**
  * 某个会话「自己的现场」：模型 / 思考强度 / MCP / 浏览器偏好。
@@ -53,6 +51,8 @@ export type ChatTarget = {
 export interface ScopedSettings {
   chatTarget: ChatTarget | null;
   reasoningEffort: AiReasoningEffort | null;
+  /** 内置会话的显式窗口覆盖；null = 跟随模型上限。 */
+  contextWindow?: number | null;
   mcpServerIds: string[];
   /** 会话没设过时是 `null`（界面按常量默认 `DEFAULT_BROWSER_SETTINGS` 显示：关），与字段本身语义一致 */
   browserSettings: BrowserSettings | null;
@@ -77,6 +77,13 @@ export interface ScopedSettings {
  */
 export interface ConvSlice {
   messages: AgentChatMessage[];
+  /** Server-verified history window cursor; local to this in-memory conversation slice. */
+  historyCursor?: string | null;
+  historyStart?: number;
+  historyTotal?: number;
+  /** 游标覆盖的最后一条消息；不把后续乐观消息误当成已同步历史。 */
+  historyEndId?: string | null;
+  historyLoadingOlder?: boolean;
   /** ACP 换模型后的配置同步现场，只在内存中按会话隔离。 */
   acpConfigLoading?: boolean;
   acpConfigError?: string | null;
@@ -109,6 +116,8 @@ export interface ConvSlice {
   } | null;
   /** 最近收到 end 的轮次，仅存内存；防止 SSE 收尾后迟到的同轮运行广播触发恢复。 */
   lastFinishedRequestId: string | null;
+  /** 已通过权威正文装载的未查看轮次；仅内存，列表 WS 不能替代正文同步。 */
+  loadedUnseenRunId?: string | null;
   /** confirm 模式下等用户答复的审批（按到达顺序；同一时刻服务端只放一条） */
   pendingConfirms: AgentConfirmRequest[];
   /** 在等的 ask 提问（按 toolCallId 索引，供工具卡片渲染提问表单） */
@@ -223,10 +232,22 @@ export interface DraftAcpState {
   modes: AcpModesState | null;
   /** agent 广告的思考档；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;
+  /**
+   * agent 广告的**其它配置项**（permission mode / sandbox / multitask 这类）。
+   * 探测前为空数组；界面按它决定要不要画「选项」列。
+   */
+  options: AcpConfigOptionState[];
   /** 用户选中的模式 id；null = 跟随 agent 默认 */
   mode: string | null;
   /** 用户选中的思考档；null = 跟随 agent 默认 */
   thought: string | null;
+  /**
+   * 用户在草稿页改过的**其它配置项**（`configId → 值`）。
+   *
+   * 只记改过的项：没动过的项建会话后跟随 agent 自己的默认，不替它写一遍。
+   * 建会话成功后逐项下发（与 `mode` / `thought` 同一条路径）。
+   */
+  optionValues: Record<string, string | boolean>;
   /**
    * 用户选中的「权限」档（`null` = 缺省 `confirm`，每次询问）。
    *
@@ -305,8 +326,12 @@ export interface ConversationSlice {
   maxSteps: number;
   /** 上下文压缩阈值（窗口百分比，50..95）。随每轮请求带给服务端 */
   compactionThreshold: number;
-  /** 压缩时保留的最近消息条数（1..100）。随每轮请求带给服务端 */
-  compactionKeepRecent: number;
+  /** 压缩后上下文目标占窗口比例（20..80）。 */
+  compactionTarget: number;
+  /** 摘要生成 token 上限。 */
+  compactionMaxOutputTokens: number;
+  /** 压缩后估算安全余量。 */
+  compactionSafetyMargin: number;
 
   // ---------- slice 读写 ----------
   readSlice: (conversationId: string | null) => ConvSlice;
@@ -329,6 +354,7 @@ export interface ConversationSlice {
       configId?: string;
       modelId?: string;
     } | null,
+    contextWindow?: number,
   ) => void;
   /**
    * 取某个会话「自己的现场」（模型 / 思考强度 / MCP / 浏览器偏好）。
@@ -360,6 +386,8 @@ export interface ConversationSlice {
     scope?: string | null,
     draftTabKey?: string,
   ) => void;
+  /** 设置会话的实际上下文窗口；null = 恢复跟随模型上限。草稿页不支持单独设置。 */
+  setContextWindow: (contextWindow: number | null, scope?: string | null) => void;
   /**
    * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
    *
@@ -371,6 +399,15 @@ export interface ConversationSlice {
   setDraftAcpMode: (modeId: string | null, draftTabKey?: string) => void;
   /** 新任务页选思考档（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
   setDraftAcpThought: (value: string | null, draftTabKey?: string) => void;
+  /**
+   * 新任务页改**其它配置项**（permission mode / sandbox / multitask 这类）。
+   * 值必须在该项的候选里，否则忽略；只记用户改过的项，建会话后逐项下发。
+   */
+  setDraftAcpOption: (
+    configId: string,
+    value: string | boolean,
+    draftTabKey?: string
+  ) => void;
   /** 新任务页选权限答复档（null = 逐次询问）；没有 draftAcp 时忽略 */
   setDraftAcpPermissionMode: (mode: AcpPermissionMode | null, draftTabKey?: string) => void;
   /** 清掉草稿态（切回内置 agent / 建完会话后调） */
@@ -406,11 +443,14 @@ export interface ConversationSlice {
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
   setCompactionThreshold: (value: number) => void;
-  setCompactionKeepRecent: (value: number) => void;
+  setCompactionTarget: (value: number) => void;
+  setCompactionMaxOutputTokens: (value: number) => void;
+  setCompactionSafetyMargin: (value: number) => void;
   loadMessages: (
     conversationId: string,
     opts?: { loadError?: boolean },
-  ) => Promise<AgentConversation | null>;
+  ) => Promise<ConversationHistoryResult | null>;
+  loadOlderMessages: (conversationId: string) => Promise<number>;
   handleFrame: (
     conversationId: string,
     assistantId: string,
@@ -482,8 +522,8 @@ export interface ConversationSlice {
    */
   reloadConversation: (conversationId: string) => Promise<boolean>;
   /**
-   * 选中项目。`null` = **不选项目**（输入框下方那颗「未指定工作区」）—— 那只是界面上的
-   * 临时状态，发送时服务端会给会话建一个临时工作区并绑上去（见 `newConversation`）。
+   * 选中项目。`null` = **还没选**（输入框下方那颗工作区选择器）—— 只是界面上的临时
+   * 状态，发送 / 新建会话时会提示先选一个项目。
    */
   selectWorkspace: (workspaceId: string | null, openNewest?: boolean) => void;
   /**
@@ -515,7 +555,7 @@ export interface ConversationSlice {
   ) => Promise<{ ok: boolean; nextId: string | null }>;
   clearConversation: (id: string) => Promise<void>;
   /**
-   * 手动压缩上下文：与自动压缩共用服务端逻辑，只是由人点按钮触发。
+   * 压缩上下文：与自动压缩共用服务端逻辑，只是由人点按钮触发。
    * 流式摘要落成一条助手消息（与思考同款折叠块），结束后拉权威历史。
    */
   compactConversation: (scope?: string | null) => Promise<void>;
@@ -569,37 +609,16 @@ export interface ConversationSlice {
   /** 清空待发送队列（含解除失败暂停标记） */
   clearQueuedMessages: (scope?: string | null) => void;
   /**
-   * 会话分叉：fork **`scope` 那条会话**（不传 = 活跃会话）到某条消息（含），刷新列表并
+   * 会话分叉：fork **`scope` 那条会话**（不传 = 活跃会话）到某条消息（含；不传 = 完整历史），刷新列表并
    * 切到新会话。分屏时从非焦点标签点「从此签出」必须带上它，否则分叉的是焦点会话。
    * `opts.worktreeIdentifier` 给了就先在会话所属项目下建 worktree（标识即目录名
    * `<项目>/.worktree/<标识>`，也是新分支名的一部分），再把分叉挂到新工作区上。
    */
   forkConversation: (
-    upToMessageId: string,
+    upToMessageId?: string,
     opts?: { worktreeIdentifier?: string; worktreeName?: string },
     scope?: string | null,
   ) => Promise<void>;
-  /**
-   * 分叉指定 ACP 会话的完整 agent session，绑定到同工作区的新 ACP 会话。
-   * 返回新本地会话 id，由外壳打开独立标签；失败返回 null（具体原因进 error）。
-   */
-  forkAcpConversation: (conversationId: string) => Promise<string | null>;
-  /**
-   * 把一条 ACP 会话的内容转成**内置 agent 会话**：现拉 agent 侧转录 → 洗成内置格式 →
-   * 新建一条 内置会话（同工作区、带历史）→ 刷新列表并切过去。
-   * 成功 `true`；拉不到转录 / 建会话失败 `false`（原因进 error）。
-   *
-   * `upToMessageId` 传了 = **「从某条消息起转为内置」**：历史只保留到该条（含）为止
-   * （对应每条消息下方那颗按钮）；不传 = 整条会话全量转换（侧栏那一项）。
-   *
-   * `opts.worktreeIdentifier` 给了就先在**源会话所属**项目下建 worktree，再把新会话挂进
-   * 那个新工作区（与 `forkConversation` 同款）；不给则与原会话同工作区。
-   */
-  convertAcpConversation: (
-    conversationId: string,
-    upToMessageId?: string,
-    opts?: { worktreeIdentifier?: string; worktreeName?: string },
-  ) => Promise<boolean>;
   /**
    * 队列泵：把**`scope` 那条会话**（不传 = 活跃会话）队列里的下一条顶上来开跑。
    * 分屏时非焦点标签上的「继续发送」必须带上它。
@@ -607,7 +626,9 @@ export interface ConversationSlice {
    * `opts.force` = 无视用户的手动暂停（队列头部的「启动 / 立即发送」）。
    * 失败暂停（`queuePausedReason`）不靠它解除 —— 现存逻辑本来就是「泵一次即复位」。
    */
-  pump: (scope?: string | null, opts?: { force?: boolean }) => void;
+  pump: (scope?: string | null, opts?: { force?: boolean }) => Promise<void>;
+  /** WS 失效通知入口：等待未确认的本地队列操作后，安全合并服务端快照。 */
+  refreshConversationQueue: (conversationId: string) => Promise<void>;
   /**
    * 暂停 / 恢复队列自动发送（会话级，落 localStorage）。
    * 恢复时若本会话空闲且有存量，立刻顶下一条（点「启动」就得动起来）。

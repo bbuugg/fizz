@@ -404,7 +404,7 @@ function FollowupForm({
         title={tr('展开提问卡')}
         onClick={toggleCollapsed}
         {...lens}
-        className="group relative isolate flex w-full items-center gap-2 rounded-xl border border-border bg-card/70 px-3 py-2.5 text-left"
+        className="group relative isolate flex w-full items-center gap-2 rounded-xl border border-border bg-card/70 px-3 py-2.5 text-left shadow-lg"
       >
         {/* 左侧文字块：可能只有一行（没标题时就是题干），也可能两行。
             交给外层 `items-center` 让右边那组对**整条**居中，而不是对第一行文字居中对齐 */}
@@ -438,7 +438,7 @@ function FollowupForm({
     <div
       {...lens}
       className={cn(
-        'relative isolate flex max-h-[min(70vh,36rem)] flex-col rounded-xl border border-border bg-card/70 py-2.5',
+        'relative isolate flex max-h-[min(70vh,36rem)] flex-col rounded-xl border border-border bg-card/70 py-2.5 shadow-lg',
         // 多题：高度只给下限 —— 选项多了跟着长，但整体高度有上限（见下）
         multiple && 'min-h-[18rem]',
         // 宽度：输入框槽位里撑满；消息流里多题钉死（翻页不左右跳）、单题随内容

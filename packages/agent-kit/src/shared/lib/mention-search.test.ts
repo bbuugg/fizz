@@ -18,7 +18,7 @@ function recorder() {
     calls,
     search: async (query: string) => {
       calls.push(query)
-      return { entries: [{ path: `${query}.ts`, name: `${query}.ts` }] }
+      return { entries: [{ path: `${query}.ts`, name: `${query}.ts`, kind: 'file' as const }] }
     }
   }
 }
@@ -143,8 +143,12 @@ describe('createMentionSearcher', () => {
     const firstStarted = new Promise<void>((resolve) => {
       markFirstStarted = resolve
     })
-    let releaseFirst!: (result: { entries: Array<{ path: string; name: string }> }) => void
-    const firstResult = new Promise<{ entries: Array<{ path: string; name: string }> }>((resolve) => {
+    let releaseFirst!: (result: {
+      entries: Array<{ path: string; name: string; kind: 'file' | 'dir' }>
+    }) => void
+    const firstResult = new Promise<{
+      entries: Array<{ path: string; name: string; kind: 'file' | 'dir' }>
+    }>((resolve) => {
       releaseFirst = resolve
     })
     const searcher = createMentionSearcher({
@@ -155,7 +159,7 @@ describe('createMentionSearcher', () => {
           markFirstStarted()
           return await firstResult
         }
-        return { entries: [{ path: 'workspace-b.ts', name: 'b.ts' }] }
+        return { entries: [{ path: 'workspace-b.ts', name: 'b.ts', kind: 'file' as const }] }
       }
     })
 
@@ -164,7 +168,7 @@ describe('createMentionSearcher', () => {
     searcher.reset()
     await searcher.search('same')
 
-    releaseFirst({ entries: [{ path: 'workspace-a.ts', name: 'a.ts' }] })
+    releaseFirst({ entries: [{ path: 'workspace-a.ts', name: 'a.ts', kind: 'file' }] })
     await oldRequest
     await searcher.search('same')
 

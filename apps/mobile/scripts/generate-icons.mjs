@@ -26,12 +26,12 @@
  *
  * ## 两种底色，别搞混
  *
- * - **图标**：`ICON_BACKGROUND` = logo 圆盘边缘的青色。logo 是一张**圆形贴图**
- *   （圆盘直径 ≈ 画布 95%，四角透明），而安卓的启动图标永远得要一层底 ——
- *   自适应图标的 background 层是必需的，传统图标也会被启动器当方块画。
- *   以前这层用的是暗色 `#171717`，结果就是「青色圆盘浮在一块黑方块上」，
- *   在圆角 / 圆形遮罩下特别明显（用户报的「icon 有个黑色背景」）。
- *   换成圆盘自己的青后，两者连成一片，遮罩再裁也看不出接缝。
+ * - **图标**：`ICON_BACKGROUND` = logo 自身的深色圆角底（≈#111112）。新 logo
+ *   是一张**深色圆角方块 + 绿色嫩叶**的成品 app icon（四角透明），而安卓的启动
+ *   图标永远得要一层底 —— 自适应图标的 background 层是必需的，传统图标也会被
+ *   启动器当方块画。底色取图自身的深色，两者连成一片，遮罩再裁也看不出接缝。
+ *   旧 logo 是青色圆盘，曾用圆盘边缘的青 `#28D8D1` 作底色；换成现在的深色成品图
+ *   后必须同步改掉，否则会出现「青底上贴一块深色方块」的青边。
  * - **启动屏**：亮 / 暗两份，各取 `ui-tokens` 里对应主题的 `--background`
  *   （`oklch(1 0 0)` / `oklch(0.145 0 0)`），与状态栏那条、App 外壳底色是同一个颜色，
  *   冷启动时看不出拼缝。亮色那份写 `values/`、暗色那份写 `values-night/`，跟系统的
@@ -57,11 +57,12 @@ const source = join(root, 'assets', 'logo.png')
 const outDir = join(root, 'assets', 'android')
 
 /**
- * 图标底色 = `assets/logo.png` 圆盘边缘的青色（在 r≈232 的圈上取 16 个点求平均）。
- * 不是拍脑袋定的：圆盘本身是一圈从顶部的 `#69F3E3` 到底部的 `#04ADB2` 的渐变，
- * 取平均是为了让方图的四个角和圆盘边缘都差得不多。
+ * 图标底色 = `assets/logo.png` 自身的深色圆角底（≈#111112）。
+ * 换 logo 后这不再是「青色圆盘浮在青底上」：新图本身就是一张深色圆角方块 +
+ * 绿色嫩叶的成品 app icon，背景取它自己的深色，传统 / 自适应图标才不会在
+ * 深色方块外露出一圈旧品牌的青边。
  */
-const ICON_BACKGROUND = '#28D8D1'
+const ICON_BACKGROUND = '#111112'
 /**
  * 自适应图标的前景占比。启动器的可见区是 108dp 画布里的 72dp（66.7%），
  * 取 70% 让**圆盘本身**稍微超出遮罩 —— 遮罩裁掉的是圆盘边缘，图标看起来
@@ -262,8 +263,8 @@ writeFileSync(
   join(outDir, 'values', 'ic_launcher_background.xml'),
   `<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 自适应图标的背景层：取 logo 圆盘边缘的青，与前景的圆盘连成一片
-         （不要改回暗色，那会让图标看起来浮在一块黑底上）。见 scripts/generate-icons.mjs -->
+    <!-- 自适应图标的背景层：取 logo 自身的深色圆角底，与前景连成一片
+         （不要改回青色，那是旧 logo 圆盘的颜色，会在深色方块外露出一圈青边）。见 scripts/generate-icons.mjs -->
     <color name="ic_launcher_background">${ICON_BACKGROUND}</color>
 </resources>
 `,

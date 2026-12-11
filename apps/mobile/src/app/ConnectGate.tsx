@@ -285,8 +285,8 @@ export function ConnectGate({
 
   /**
    * 输入框的共用造型：比工作台的 `h-9 rounded-md` 高一点、圆一点。
-   * 底色 / 描边 / focus 态全交给 `Input` 自己（`border-input` → `focus-visible:border-ring`），
-   * 这里只改尺寸 —— 覆盖 `bg-*` 会和 `Input` 里的 `dark:bg-input/30` 抢同一属性，
+   * 用 `variant="muted"` 走灰底无描边的扁平形态；这里只覆盖尺寸 / 圆角，
+   * 不碰底色与描边 —— 覆盖 `bg-*` 会和变体里的 `bg-muted` 抢同一属性，
    * 谁赢取决于产物 CSS 顺序，不碰最稳。
    */
   const fieldClass = 'h-11 rounded-xl px-3.5'
@@ -348,6 +348,7 @@ export function ConnectGate({
               id="serverUrl"
               name="serverUrl"
               type="text"
+              variant="muted"
               inputMode="url"
               autoComplete="url"
               autoCapitalize="none"
@@ -371,6 +372,7 @@ export function ConnectGate({
                 id="password"
                 name="password"
                 type={showPassword ? 'text' : 'password'}
+                variant="muted"
                 placeholder="输入密码"
                 className={`${fieldClass} pr-11`}
                 autoComplete="current-password"

@@ -11,7 +11,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentChatMessage } from '@fizz/contracts/types'
 import type { ChatRunSummary } from '@fizz/contracts/agent-api'
 
-vi.mock('./state', () => ({ acpTranscripts: new Map() }))
+vi.mock('./state', () => ({ acpTranscripts: new Map(), domain: {
+  getConversation: vi.fn(), adoptAcpTimeline: vi.fn(), appendMessages: vi.fn(),
+} }))
 
 const { carryOverDurations, carryOverErrors, carryOverIds, setAcpTranscript, acpTranscriptView } =
   await import('./acp-transcripts')

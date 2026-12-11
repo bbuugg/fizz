@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 自适应图标的背景层：取 logo 圆盘边缘的青，与前景的圆盘连成一片
-         （不要改回暗色，那会让图标看起来浮在一块黑底上）。见 scripts/generate-icons.mjs -->
-    <color name="ic_launcher_background">#28D8D1</color>
+    <!-- 自适应图标的背景层：取 logo 自身的深色圆角底，与前景连成一片
+         （不要改回青色，那是旧 logo 圆盘的颜色，会在深色方块外露出一圈青边）。见 scripts/generate-icons.mjs -->
+    <color name="ic_launcher_background">#111112</color>
 </resources>

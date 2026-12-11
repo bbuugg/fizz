@@ -13,7 +13,7 @@ export function trackContainerCommandStop(
 ): void {
   if (
     event.type === 'tool-call' &&
-    (event.toolName === 'shell' || event.toolName === 'web_fetch' || event.toolName.startsWith('agent-'))
+    (event.toolName === 'run_command' || event.toolName === 'web_fetch' || event.toolName.startsWith('agent-'))
   ) {
     const toolCallId = event.toolCallId
     commandStops.set(toolCallId, () => {

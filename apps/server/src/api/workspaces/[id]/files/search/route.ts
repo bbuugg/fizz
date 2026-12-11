@@ -1,11 +1,11 @@
 /**
- * 按文件名搜索工作区里的文件：GET /api/workspaces/:id/files/search?q=&limit=
+ * 按名称搜索工作区里的**文件与文件夹**：GET /api/workspaces/:id/files/search?q=&limit=
  *
  * 输入区 `@` 点名的数据源（见 `packages/agent-kit/src/features/chat/file-mentions.tsx`）。
  * 数据来自 `workspace-file-index.ts` 的**缓存清单**（一次列举、多次按键复用），忽略规则
  * 是文件树那一套 —— 所以 `node_modules` / `dist` / `.gitignore` 里的东西不会把结果挤满。
  *
- * 只搜**文件名**（查询里带 `/` 时按相对路径匹配）。正文检索是 Agent 的 grep 工具，
+ * 只搜**名称**（查询里带 `/` 时按相对路径匹配）。正文检索是 Agent 的 grep 工具，
  * 不是这条轻量接口的职责。
  */
 import { domain } from '@/lib/server/state'

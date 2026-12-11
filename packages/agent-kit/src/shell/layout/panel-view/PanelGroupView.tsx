@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDrag, useDrop } from 'react-dnd';
-import { ChevronLeft, ChevronRight, Rows2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Rows2 } from 'lucide-react';
 import { Button } from '@fizz/ui/button'
 import {
   DropdownMenu,
@@ -12,7 +12,6 @@ import {
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
 import { registerPanelBody } from '../panel-bodies'
 import {
   groupZoneOf,
@@ -70,7 +69,7 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
   /**
    * 是否**多个分组**（数布局树的叶子）。
    * 只有多组时「关闭整组」才算一个真动作；单组时关掉它等于把面板关空、只留一个空组占位，
-   * 与逐个关标签没区别 —— 所以标签条行尾那颗 × 与右键里的「关闭整个组」都按它决定显不显示。
+   * 与逐个关标签没区别 —— 所以右键里的「关闭整个组」按它决定显不显示。
    */
   const canCloseGroup = collectGroupIds(state.layout).length > 1
 
@@ -232,13 +231,12 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
       onPointerDownCapture={() => focusGroup(groupId)}
     >
       {/*
-        标签条：左右滚动键（溢出时才有）+ 各标签 + 「全部标签」溢出菜单 + 关闭整组。
+        标签条：左右滚动键（溢出时才有）+ 各标签 + 「全部标签」溢出菜单。
         ⚠️ `relative z-10` 是必需的：标签内容层是 PanelView 根部的 `absolute z-0`，
         按绘制顺序它会盖住所有**普通流内**的内容（见 `PanelContentLayer` 的注释）。
 
         这里**没有**「新建对话」：标签不在这条标签条上创建（空态里那颗按钮才是入口），
-        把 + 摆在这儿只会让人以为「新标签从这里长出来」。行尾留给「关闭整组」——
-        与参考实现（dogi）一致：分组之后的整组退出入口在标签条上，而不是只藏在右键菜单里。
+        把 + 摆在这儿只会让人以为「新标签从这里长出来」。「关闭整个组」只留在标签右键菜单里。
       */}
       <div className={cn('relative z-10 flex shrink-0 items-center gap-1 px-1', STRIP_H)}>
         {/*
@@ -324,26 +322,6 @@ export function PanelGroupView({ groupId }: { groupId: string }) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-        )}
-        {/*
-          关闭整组：把这组里的标签全关掉。
-          ⚠️ **只有多个分组时才渲染**：单组时关掉整组只是把唯一的面板关空、留一个空组占位，
-          与「逐个关标签」没有区别，摆一颗 × 反而让人以为关掉后面板会消失。多组时它是
-          「退出这一格」的快捷入口（右键里的「关闭整个组」是同一个动作，也跟着这个条件走）。
-
-          ⚠️ 关掉后**这一格不会消失**：`panel-groups` 的 `alignToTabs` 会保留一个空组占位
-          （布局树不能是 `null`），组里那句「没有打开的标签」就是这个状态。把**最后一块**
-           面板也关空时，`PanelView` 会补一张「新对话」内容标签（会话同时退回空态）。
-        */}
-        {tabIds.length > 0 && canCloseGroup && (
-          <RowActionButton
-            className="flex size-6 shrink-0 items-center justify-center hover:text-destructive"
-            aria-label="关闭整个组"
-            title="关闭整个组"
-            onClick={() => closeGroupAndSync(groupId)}
-          >
-            <X className="size-4" />
-          </RowActionButton>
         )}
       </div>
 

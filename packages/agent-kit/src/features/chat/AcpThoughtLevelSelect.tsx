@@ -1,7 +1,8 @@
-import { Check, Loader2 } from "lucide-react";
+import { Check } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@fizz/ui/button";
+import { Loader } from "@fizz/agent-kit/shared/ai-elements/loader";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 
@@ -70,13 +71,13 @@ export function AcpThoughtLevelSelect({ app }: { app: AgentApp }) {
       <legend className="flex w-full items-center justify-between gap-2 text-xs font-medium">
         <span className="flex shrink-0 items-center gap-1">
           {t("思考强度")}
-          {switching && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />}
+          {switching && <Loader size={14} className="shrink-0" />}
         </span>
         <span className="truncate text-muted-foreground">{current?.name}</span>
       </legend>
       {loading ? (
         <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />
+          <Loader size={14} className="shrink-0" />
           {t("正在更新模型配置…")}
         </div>
       ) : error ? (

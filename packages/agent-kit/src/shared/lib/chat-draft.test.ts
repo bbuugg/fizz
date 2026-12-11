@@ -5,7 +5,7 @@
  * 所以把几条边界钉住。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearChatDraft, loadChatDraft, loadDraftWorkspace, saveChatDraft, saveDraftWorkspace, shouldClearChatDraft, storedNewChatDrafts } from './chat-draft'
+import { clearChatDraft, createChatDraftWriter, loadChatDraft, loadDraftWorkspace, saveChatDraft, saveDraftWorkspace, shouldClearChatDraft, storedNewChatDrafts } from './chat-draft'
 import { DRAFT_PANEL_SCOPE } from './panel-session'
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
@@ -130,5 +130,92 @@ describe('shouldClearChatDraft', () => {
   it('用户把内容全删了再发一遍 → 收草稿', () => {
     expect(shouldClearChatDraft('', '')).toBe(true)
     expect(shouldClearChatDraft('   ', '')).toBe(true)
+  })
+})
+
+// 防回归：连续打字 / 长按退格不能逐字同步写盘；补存、清空和换地址不能恢复过期正文。
+describe('合并草稿写入', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('连续输入只在时间窗结束后保存最新正文', () => {
+    const writer = createChatDraftWriter()
+    const write = vi.spyOn(storage, 'setItem')
+    writer.schedule('conv-a', 'a')
+    writer.schedule('conv-a', 'ab')
+    writer.schedule('conv-a', 'abc')
+    expect(write).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(200)
+    expect(write).toHaveBeenCalledExactlyOnceWith(`${PREFIX}conv-a`, 'abc')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('持续输入不会一直推迟保存，长按退格最后保存空内容', () => {
+    const writer = createChatDraftWriter()
+    writer.schedule('conv-a', 'abc')
+    vi.advanceTimersByTime(100)
+    writer.schedule('conv-a', 'ab')
+    vi.advanceTimersByTime(100)
+    expect(loadChatDraft('conv-a')).toBe('ab')
+    writer.schedule('conv-a', 'a')
+    writer.schedule('conv-a', '')
+    vi.advanceTimersByTime(200)
+    expect(loadChatDraft('conv-a')).toBeNull()
+  })
+
+  it('刷新 / 隐藏 / 卸载时可立即补存且不会重复写', () => {
+    const writer = createChatDraftWriter()
+    const write = vi.spyOn(storage, 'setItem')
+    writer.schedule('conv-a', '最后一笔')
+    writer.flush()
+    expect(loadChatDraft('conv-a')).toBe('最后一笔')
+    writer.flush()
+    vi.runAllTimers()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('发送清空 / 草稿搬迁取消旧写入，不让定时器把正文复活', () => {
+    const writer = createChatDraftWriter()
+    writer.schedule('draft:old', '已提交')
+    writer.cancel()
+    clearChatDraft('draft:old')
+    saveChatDraft('conv-new', '新写的正文')
+    vi.runAllTimers()
+    expect(loadChatDraft('draft:old')).toBeNull()
+    expect(loadChatDraft('conv-new')).toBe('新写的正文')
+  })
+
+  it('从侧栏关闭未发送草稿时，外部清理也撤掉待写内容，卸载不能复活已关闭的标签', () => {
+    const writer = createChatDraftWriter()
+    writer.schedule('draft:closed', '还没到写盘时机')
+    clearChatDraft('draft:closed')
+    writer.flush()
+    vi.runAllTimers()
+    expect(loadChatDraft('draft:closed')).toBeNull()
+    expect(storedNewChatDrafts()).not.toContain('draft:closed')
+  })
+
+  it('不同面板的待写草稿互不覆盖，仍保存工作区归属', () => {
+    const a = createChatDraftWriter()
+    const b = createChatDraftWriter()
+    saveDraftWorkspace('draft:a', 'ws-a')
+    a.schedule('draft:a', 'A')
+    b.schedule('draft:b', 'B')
+    a.flush()
+    expect(loadChatDraft('draft:b')).toBeNull()
+    vi.runAllTimers()
+    expect(loadChatDraft('draft:a')).toBe('A')
+    expect(loadChatDraft('draft:b')).toBe('B')
+    expect(loadDraftWorkspace('draft:a', null)).toBe('ws-a')
+    clearChatDraft('draft:a')
+  })
+
+  it('存储禁用时补存不抛异常，也不留下待写定时器', () => {
+    const writer = createChatDraftWriter()
+    storage.failWrites = true
+    writer.schedule('conv-a', '正文')
+    expect(() => writer.flush()).not.toThrow()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

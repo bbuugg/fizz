@@ -15,6 +15,7 @@ import type {
   AgentFsFile,
   AgentWorkspace,
   ConversationSummary,
+  FsContentSearchResult,
   FsListResult,
   FsScaffoldInput,
   FsScaffoldResult,
@@ -28,6 +29,7 @@ import type {
   WorkspaceCloneInput
 } from '@fizz/contracts/agent-api'
 import type { AcpProbeResult } from '@fizz/acp'
+import { setCachedAcpCapabilities } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
 import type { McpServerConfig, McpServerInput } from '@fizz/mcp'
 import type { SkillDocResult, SkillListResult } from '@fizz/skills'
 import type {
@@ -65,6 +67,7 @@ import type {
 } from '@fizz/contracts'
 import { getLanguage, setLanguage, t } from '@fizz/i18n'
 import { persistLanguage } from '@fizz/agent-kit/shared/lib/language'
+import { notifyWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'
 
 import type {
   GitActionInput,
@@ -98,6 +101,20 @@ const acpChecks = new Map<
   string,
   Promise<{ ok: boolean; error?: string; persisted: boolean }>
 >()
+
+/**
+ * 会改「当前分支 / 是不是仓库」的写操作：成功后要通知侧栏重查那一格 git 说明。
+ *
+ * 其余动作（暂存 / 提交 / 推送 / 贮藏 / 远端增删）不动这两个事实 —— 提交不会改分支名，
+ * 远端增删也不影响当前 HEAD，别为它们白起一次 `git status`。
+ */
+const BRANCH_AFFECTING_GIT_ACTIONS: ReadonlySet<GitActionInput['action']> = new Set([
+  'init',
+  'init-commit',
+  'checkout',
+  'create-branch',
+  'rename-branch'
+])
 
 /**
  * 文件树写操作（删除 / 复制）的结果。
@@ -194,6 +211,8 @@ export interface ServerListsSlice {
   renameConversation: (id: string, title: string) => Promise<void>
   /** 归档 / 取消归档（不删数据；侧栏据此把会话收进 / 放出「已归档」区） */
   archiveConversation: (id: string, archived: boolean) => Promise<void>
+  /** 置顶 / 取消置顶（只改侧栏时间线排序：先置顶时间倒序、再更新时间倒序） */
+  pinConversation: (id: string, pinned: boolean) => Promise<void>
 
   // ---------- 配置类动作（写成功刷一遍全量列表，失败写 error） ----------
   saveAcpAgent: (input: AcpAgentInput) => Promise<boolean>
@@ -434,6 +453,7 @@ export interface ServerListsSlice {
     input: ContainerProjectUpdateInput
   ) => Promise<boolean>
   renameWorkspace: (id: string, name: string) => Promise<boolean>
+  setWorkspaceIcon: (id: string, iconData: string | null) => Promise<boolean>
   deleteWorkspace: (
     id: string,
     options?: Parameters<AgentApi['deleteWorkspace']>[1]
@@ -471,6 +491,16 @@ export interface ServerListsSlice {
     conversationId: string,
     value: string
   ) => Promise<{ ok: boolean; error?: string }>
+  /**
+   * 切换 acp 会话的**其它配置项**（permission mode / sandbox / multitask 这类
+   * agent 自定义语义的项）。值与候选由 agent 广告，客户端只回传。
+   */
+  setAcpConfigOption: (
+    agentId: string,
+    conversationId: string,
+    configId: string,
+    value: string | boolean
+  ) => Promise<{ ok: boolean; error?: string }>
   deleteAcpAgentSession: (
     agentId: string,
     sessionId: string
@@ -498,6 +528,17 @@ export interface ServerListsSlice {
     query: string,
     limit?: number
   ) => Promise<FsSearchResult>
+  /**
+   * 按文件正文搜索工作区（文件面板的内容搜索）。
+   *
+   * 与 `searchWorkspaceFiles` 不同：失败**会抛**，面板用 toast 提示（结果列表仍显示空态），
+   * 不能把「没有匹配」和「接口挂了」混成同一个空列表。
+   */
+  searchWorkspaceFileContents: (
+    workspaceId: string,
+    query: string,
+    opts?: { path?: string; limit?: number }
+  ) => Promise<FsContentSearchResult>
   readWorkspaceFile: (workspaceId: string, path: string) => Promise<AgentFsFile | null>
   writeWorkspaceFile: (workspaceId: string, path: string, content: string) => Promise<string | null>
   /**
@@ -737,14 +778,14 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         // 落到它上面的话，恢复逻辑会把它的旧会话偷偷打开 —— 用户看到的就是
         // 「项目里没有会话，消息却显示出来了」（实测）。
         //
-        // `current === null`（用户没选项目）**保留**：那是一个真实意图（下一条消息会建
-        // 临时工作区），替他落到某个项目上等于把「不指定项目」这个选择吃掉。
+        // `current === null`（还没选项目）**保留**：那是界面上的真实状态，发送时会提示
+        // 先选一个项目；这里替他落到某个项目上等于把「还没选」这个事实吃掉。
         const current = get().activeWorkspaceId
         if (current && !nextWorkspaces.some((w) => w.id === current && w.path)) {
           set({
-            // 落到**真项目**上：临时工作区（scratch）是某条会话的私有目录，
-            // 拿它当「当前项目」会让人接着往里建第二条会话
-            activeWorkspaceId: nextWorkspaces.find((w) => w.path && !w.scratch)?.id ?? null
+            // 落到**真项目**上：path 为空的虚拟工作区没有目录，拿它当「当前项目」
+            // 会让人接着往里建会话
+            activeWorkspaceId: nextWorkspaces.find((w) => w.path)?.id ?? null
           })
         }
       } catch (err) {
@@ -819,6 +860,16 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       }
     },
 
+    pinConversation: async (id, pinned) => {
+      const api = get().getApi()
+      if (!api) return
+      try {
+        set({ conversations: await api.pinConversation(id, pinned) })
+      } catch (err) {
+        get().setError(errorMessage(err))
+      }
+    },
+
     // ---------- 配置类动作 ----------
     saveAcpAgent: (input) => withRefresh(() => requireApi().saveAcpAgent(input)),
     deleteAcpAgent: (id) => withRefresh(() => requireApi().deleteAcpAgent(id)),
@@ -854,14 +905,20 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       const task = (async (): Promise<AcpModelLoadError | null> => {
         try {
           const api = requireApi()
-          const choices = await api.probeAcpModels(agentId)
+          /**
+           * 用 `/capabilities` 而不是 `/models`：两者都要起一个 agent 进程问一次，
+           * 但 capabilities 的返回**包含**模型清单。顺带把完整能力存进进程内缓存，
+           * 选中同一个 agent 时 `probeDraftAcp` 直接命中，不再起第二个进程。
+           */
+          const probe = await api.probeAcpCapabilities(agentId)
           await api.saveAcpAgent({
             id: agent.id,
             name: agent.name,
             command: agent.command,
             args: agent.args,
-            models: choices.options
+            models: probe.models.options
           })
+          setCachedAcpCapabilities(agentId, undefined, probe)
           await get().refresh()
           return null
         } catch (err) {
@@ -1205,6 +1262,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       }
     },
     renameWorkspace: (id, name) => withRefresh(() => requireApi().renameWorkspace(id, name)),
+    setWorkspaceIcon: (id, iconData) => withRefresh(() => requireApi().setWorkspaceIcon(id, iconData)),
     deleteWorkspace: (id, options) =>
       withRefresh(() => requireApi().deleteWorkspace(id, options)),
 
@@ -1303,6 +1361,51 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       }
       return res
     },
+    setAcpConfigOption: async (agentId, conversationId, configId, value) => {
+      const state = get()
+      const api = state.getApi()
+      if (!api) return { ok: false, error: '未连接服务端' }
+      const conversation = state.conversations.find((c) => c.id === conversationId)
+      const prev = conversation?.acpOptions
+      const option = prev?.options.find((o) => o.configId === configId)
+      if (conversation?.backend !== 'acp' || conversation.configId !== agentId || !option) {
+        return { ok: false, error: t('这个 agent 不支持这个配置项') }
+      }
+      const valid =
+        option.kind === 'boolean'
+          ? typeof value === 'boolean'
+          : typeof value === 'string' && option.options.some((o) => o.value === value)
+      if (!valid) return { ok: false, error: t('这个配置项不支持所选值') }
+      const slice = state.slices[conversationId]
+      if (slice?.streaming || slice?.acpConfigLoading) {
+        return { ok: false, error: t('会话正忙，请稍后切换配置') }
+      }
+      if (option.current === value) return { ok: true }
+      const optimistic = {
+        options: prev!.options.map((item) =>
+          item.configId === configId ? { ...item, current: value } : item
+        )
+      }
+      set((s) => ({
+        conversations: s.conversations.map((c) =>
+          c.id === conversationId ? { ...c, acpOptions: optimistic } : c
+        )
+      }))
+      const res = await api
+        .setAcpAgentConfigOption(agentId, conversationId, configId, value)
+        .catch((err) => ({ ok: false, error: errorMessage(err) }))
+      if (!res.ok) {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            // 只撤回本次写入；迟到的失败不能覆盖 agent 刚推来的新清单
+            c.id === conversationId && c.backend === 'acp' && c.configId === agentId &&
+            c.modelId === conversation.modelId && c.acpOptions === optimistic
+              ? { ...c, acpOptions: prev } : c
+          )
+        }))
+      }
+      return res
+    },
     deleteAcpAgentSession: (agentId, sessionId) => {
       const api = get().getApi()
       if (!api) return Promise.resolve({ ok: false, supported: true, error: '未连接服务端' } as Awaited<ReturnType<AgentApi['deleteAcpAgentSession']>>)
@@ -1325,6 +1428,11 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       } catch {
         return { entries: [] }
       }
+    },
+    searchWorkspaceFileContents: async (workspaceId, query, opts) => {
+      const api = get().getApi()
+      if (!api || !workspaceId) throw new Error('未连接服务端')
+      return await api.searchWorkspaceFileContents(workspaceId, query, opts)
     },
     readWorkspaceFile: async (workspaceId, path) => {
       const api = get().getApi()
@@ -1464,7 +1572,12 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     gitAction: (workspaceId, input) =>
       requireApi()
         .gitAction(workspaceId, input)
-        .then((r) => r.output),
+        .then((r) => {
+          // 分支 / 仓库状态变了：侧栏那格是**按工作区缓存一次**的，不喊一声会一直显示旧值
+          if (BRANCH_AFFECTING_GIT_ACTIONS.has(input.action))
+            notifyWorkspaceGitChanged(workspaceId)
+          return r.output
+        }),
     createWorktree: async (workspaceId, input) => {
       const api = get().getApi()
       if (!api) return null

@@ -90,19 +90,30 @@ describe('链接形态的点名（输入框写出去的主路）', () => {
     expect(tree.children?.[0]).toEqual({
       type: 'element',
       tagName: 'mention-chip',
-      properties: { path: 'src/api/Tag.php', source: '@src/api/Tag.php' },
+      properties: { path: 'src/api/Tag.php', source: '@src/api/Tag.php', kind: 'file' },
       children: [{ type: 'text', value: '@src/api/Tag.php' }]
+    })
+  })
+
+  /** 目录在链接 URL 末尾带一个 `/`（见 `composer-doc.ts` 的 `mentionLinkOf`），解析时还原 */
+  it('目录链接（尾斜杠）标成 kind=dir', () => {
+    expect(mentionChipOfLink(link('./src/api/', 'api'))?.properties).toEqual({
+      path: 'src/api',
+      source: '@src/api',
+      kind: 'dir'
     })
   })
 
   it('渲染管线把 ./x 归一成 /x、空格编码成 %20 之后照样认', () => {
     expect(mentionChipOfLink(link('/src/a.ts', 'a.ts'))?.properties).toEqual({
       path: 'src/a.ts',
-      source: '@src/a.ts'
+      source: '@src/a.ts',
+      kind: 'file'
     })
     expect(mentionChipOfLink(link('/docs/My%20File.md', 'My File.md'))?.properties).toEqual({
       path: 'docs/My File.md',
-      source: '@docs/My File.md'
+      source: '@docs/My File.md',
+      kind: 'file'
     })
   })
 

@@ -1,0 +1,24 @@
+/*
+ * 只约束触屏上的自定义长按触发区，不全局禁选，也不阻断滚动或缩放。
+ *
+ * ⚠️ 必须用 `pointer: coarse`（**主**指针是触摸），不能用 `any-pointer: coarse`：
+ * 后者对「带触摸屏的笔记本 / 一体机」同样成立 —— 那些机器上主输入仍是鼠标，却会因为
+ * 这条规则让整个触发区（比如 git diff 正文）鼠标拖动也选不中（用户报过）。
+ *
+ * `[data-allow-select]` 是给「本来就要读 / 复制文本」的触发区留的出口（diff 正文）：
+ * 纯触屏上长按弹菜单与选字冲突时，仍以能选中为准。
+ */
+@media (pointer: coarse) {
+  .touch-menu-trigger:not([data-allow-select]) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* 会话行内重命名等编辑区域仍交给系统选字 / 复制 / 粘贴。 */
+  .touch-menu-trigger :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}

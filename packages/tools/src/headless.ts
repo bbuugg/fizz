@@ -38,7 +38,7 @@ export function abortableSleep(ms: number, abortSignal?: AbortSignal): Promise<v
 
 /** playwright 未安装时的统一可读报错（调用方不再各自 try/catch import） */
 const PW_MISSING =
-  'playwright 未安装。请在服务器环境执行 `npm i playwright && npx playwright install chromium` 后重试。'
+  'Playwright is not installed. Install it in the server environment with `npm i playwright && npx playwright install chromium`, then retry.'
 
 /**
  * 启动无头 chromium，**带超时**。
@@ -70,7 +70,7 @@ export async function launchHeadlessChromium(
       void launching.then((b) => b.close().catch(() => {})).catch(() => {})
       reject(
         new Error(
-          `无头 chromium 启动超过 ${timeout}ms 仍未完成（chromium 起不来时 launch 会永久挂住，这里强制收场）`
+          `Headless Chromium did not start within ${timeout}ms. A failed launch can hang indefinitely, so it was forcibly stopped.`
         )
       )
     }, timeout)

@@ -27,6 +27,7 @@ import { cjk as cjkPlugin } from '@streamdown/cjk'
 import { MarkdownImage } from '@fizz/agent-kit/shared/ai-elements/markdown-image'
 import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
 import { QuoteCardElement, quoteCardsPlugin } from '@fizz/agent-kit/features/chat/quote-cards'
+import { PasteCardElement, pasteCardsPlugin } from '@fizz/agent-kit/features/chat/paste-cards'
 import { mentionChipsPlugin } from '@fizz/agent-kit/shared/lib/streamdown-mentions'
 import { useCodeTheme } from '@fizz/agent-kit/shared/lib/code-theme'
 import '../ai-elements/message-image-grid.css'
@@ -97,22 +98,29 @@ const BASE_OPTIONS = {
   lineNumbers: false,
   controls: { table: false },
   parseMarkdownIntoBlocksFn: parseImageBlocks,
-  // 引用卡片与点名 chip 都排在默认插件**之后**：那一串里有一道 sanitize（allowlist），
-  // 先换成自定义标签会被它整块拆掉。点名插件跳过 `<a>`（它要的链接文字恰好是文件名），
-  // 所以引用链接先让点名过一遍、再交给引用插件换 chip，两者不会互相抢。
-  rehypePlugins: [...Object.values(defaultRehypePlugins), groupMarkdownImages, mentionChipsPlugin, quoteCardsPlugin],
   // 图片没有内置的放大预览，用自定义渲染补一个（保留 Streamdown 传来的 img className）。
   // ⚠️ Streamdown 的 `Components` 索引签名把自定义组件的 props 定成
   // `Record<string, unknown> & ExtraProps`，与标准 img props 类型不兼容（函数参数逆变），
   // 直接写会 TS2322；这里显式桥接到 `Components`，组件内部仍按标准 img props 使用。
-  //
-  // `mention-chip` 是上面那个插件注入的自定义标签：React 侧按同名 key 找渲染器，
-  // 找不到时会把标签原样渲染出来（`<mention-chip>@路径</mention-chip>`）—— 也就是
-  // 「chip 退化成一段文字」，不会丢内容。
   components: {
-    img: MarkdownImage,
+    img: MarkdownImage
+  } as unknown as Components
+} satisfies Partial<StreamdownProps>
+
+/**
+ * 输入框序列化出来的自定义内容：文件点名、消息引用和粘贴原文卡片。
+ *
+ * 这组 rehype 插件不能放进所有 Markdown 的公共配置：AI 回复可能复述相同的链接、
+ * `@路径` 或代码围栏，消息展示应该保持原文，不应被误转成用户输入控件。
+ */
+const COMPOSER_CONTENT_OPTIONS = {
+  // 这些插件必须排在默认插件（含 sanitize / harden）之后：自定义标签提前注入会被
+  // sanitize 当成未知标签拆掉。点名先处理链接，再由引用插件处理引用链接。
+  rehypePlugins: [mentionChipsPlugin, quoteCardsPlugin, pasteCardsPlugin],
+  components: {
     'mention-chip': MentionChipElement,
-    'quote-card': QuoteCardElement
+    'quote-card': QuoteCardElement,
+    'paste-card': PasteCardElement
   } as unknown as Components
 } satisfies Partial<StreamdownProps>
 
@@ -127,14 +135,25 @@ const BASE_PLUGINS = {
  * 当前主题下的 Streamdown 渲染选项：`shikiTheme` 与 `plugins.code` 都取同一对
  * `[亮, 暗]` Shiki 主题，换主题 / 改自定义代码色时会自动重建。
  */
-export function useStreamdownOptions(): Partial<StreamdownProps> {
+export function useStreamdownOptions({ parseComposerContent = false }: {
+  parseComposerContent?: boolean
+} = {}): Partial<StreamdownProps> {
   const { shiki } = useCodeTheme()
   return useMemo(
     () => ({
       ...BASE_OPTIONS,
+      rehypePlugins: [
+        ...Object.values(defaultRehypePlugins),
+        groupMarkdownImages,
+        ...(parseComposerContent ? COMPOSER_CONTENT_OPTIONS.rehypePlugins : [])
+      ],
+      components: {
+        ...BASE_OPTIONS.components,
+        ...(parseComposerContent ? COMPOSER_CONTENT_OPTIONS.components : {})
+      } as Components,
       shikiTheme: shiki,
       plugins: { ...BASE_PLUGINS, code: createCodePlugin({ themes: shiki }) }
     }),
-    [shiki]
+    [parseComposerContent, shiki]
   )
 }

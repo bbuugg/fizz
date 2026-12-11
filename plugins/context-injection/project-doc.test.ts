@@ -42,9 +42,9 @@ describe('readProjectDoc', () => {
     await writeFile(join(projectDir, 'docs', 'extra.md'), '- 导入来的规则', 'utf8')
     await writeFile(join(projectDir, 'AGENTS.md'), '# 项目\n\n@docs/extra.md', 'utf8')
 
-    const doc = await readProjectDoc(projectDir, 'zh')
+    const doc = await readProjectDoc(projectDir)
 
-    expect(doc?.sources.map((s) => s.label)).toEqual(['全局规则', '项目规则'])
+    expect(doc?.sources.map((s) => s.label)).toEqual(['Global rules', 'Project rules'])
     expect(doc?.text).toContain('全局规则')
     expect(doc?.text).toContain('导入来的规则')
     expect(doc?.truncated).toBe(false)
@@ -54,34 +54,34 @@ describe('readProjectDoc', () => {
     await writeFile(join(base, 'secret.md'), 'SECRET', 'utf8')
     await writeFile(join(projectDir, 'AGENTS.md'), '@../secret.md', 'utf8')
 
-    const doc = await readProjectDoc(projectDir, 'zh')
+    const doc = await readProjectDoc(projectDir)
 
-    expect(doc?.text).toContain('已跳过工作区外的导入')
+    expect(doc?.text).toContain('skipped import outside the workspace')
     expect(doc?.text).not.toContain('SECRET')
   })
 
   it('一份规则都没有时返回 null', async () => {
-    expect(await readProjectDoc(projectDir, 'zh')).toBeNull()
+    expect(await readProjectDoc(projectDir)).toBeNull()
   })
 
   it('过长按章节边界截断，并告诉模型去哪读全文', async () => {
     const body = Array.from({ length: 400 }, (_, i) => `## 小节 ${i}\n\n${'x'.repeat(80)}`)
     await writeFile(join(projectDir, 'AGENTS.md'), body.join('\n'), 'utf8')
 
-    const doc = await readProjectDoc(projectDir, 'zh')
+    const doc = await readProjectDoc(projectDir)
 
     expect(doc?.truncated).toBe(true)
     expect(doc?.section).toBeTruthy()
-    const section = buildProjectDocSection(doc!, 'zh')
+    const section = buildProjectDocSection(doc!)
     expect(section).toContain('<project-doc>')
-    expect(section).toContain('先用 read 读')
+    expect(section).toContain('read')
   })
 
-  it('英文界面下段落文案是英文', async () => {
+  it('always uses English wrapper text regardless of interface language', async () => {
     await writeFile(join(projectDir, 'AGENTS.md'), '- rule', 'utf8')
 
-    const doc = await readProjectDoc(projectDir, 'en')
-    const section = buildProjectDocSection(doc!, 'en')
+    const doc = await readProjectDoc(projectDir)
+    const section = buildProjectDocSection(doc!)
 
     expect(section).toContain('Project constraint document')
     expect(section).not.toContain('项目约束文档')
@@ -98,8 +98,7 @@ describe('readNestedProjectDocs', () => {
       projectDir,
       join(projectDir, 'src', 'a.ts'),
       loaded,
-      false,
-      'zh'
+      false
     )
     expect(first).toContain('SRC 规则')
     expect(first).toContain('path="src/AGENTS.md"')
@@ -108,8 +107,7 @@ describe('readNestedProjectDocs', () => {
       projectDir,
       join(projectDir, 'src', 'b.ts'),
       loaded,
-      false,
-      'zh'
+      false
     )
     expect(second).toBeNull()
   })
@@ -121,8 +119,7 @@ describe('readNestedProjectDocs', () => {
       projectDir,
       join(projectDir, 'a.ts'),
       new Set<string>(),
-      false,
-      'zh'
+      false
     )
     expect(extra).toBeNull()
   })
@@ -136,8 +133,7 @@ describe('readNestedProjectDocs', () => {
       projectDir,
       docPath,
       new Set<string>(),
-      false,
-      'zh'
+      false
     )
     expect(extra).toBeNull()
   })

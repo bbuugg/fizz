@@ -33,7 +33,6 @@ import {
   scriptsTabKey,
   settingsTabKey,
   sftpTabKey,
-  sysmonTabKey,
   triggersTabKey,
   tunnelTabKey,
 } from '@fizz/agent-kit/shared/lib/panel-tabs'
@@ -62,8 +61,6 @@ export type ToolTabKind =
   | 'triggers'
   /** 全局单例：服务端那台机器的**整盘文件管理器**（`files:list`） */
   | 'files'
-  /** 全局单例：服务端那台机器的**系统监控 + 任务管理器**（`sysmon:list`） */
-  | 'sysmon'
   /** 全局单例：**设置面板**（`settings:list`）—— 取代桌面端原来的独立设置窗口 */
   | 'settings'
 
@@ -362,29 +359,6 @@ export function openFilesTab(): string {
 }
 
 /**
- * 打开全局的**系统监控 + 任务管理器面板**（`sysmon:list`，**全局单例**）。
- *
- * 入口是状态栏那颗「系统监控」图标（文件管理的左边）。它看的是**服务端那台机器**的
- * CPU / 内存 / 磁盘 / 每个进程，与当前工作区、会话、SSH 主机都无关，所以与文件管理 /
- * 日志同一取舍：一份现场、一条标签，已在时只聚焦。
- *
- * ⚠️ 与状态栏右端那颗**监控徽标**（`SystemMonitorBadge`）是两个东西：那颗是「扫一眼」，
- * 走常驻采样器的快照；这个面板是「干活」用的，进程表是按需现采的。两条通路互不影响
- * （见 `apps/server/src/server/system-tasks/index.ts` 文件头的对照表）。
- */
-export function openSysmonTab(): string {
-  const key = sysmonTabKey()
-  tabs.set(key, {
-    key,
-    kind: 'sysmon',
-    label: '系统监控',
-    title: '系统监控 · 服务端这台机器的 CPU / 内存 / 磁盘，以及任务管理器（可结束进程）'
-  })
-  openTab(key)
-  return key
-}
-
-/**
  * 打开全局的**应用日志面板**（`logs:list`，**全局单例**）。
  *
  * 入口是标题栏项目名右侧那颗按钮（桌面端 `TitleBar` / Web 端 `WebTitleBar`）。
@@ -406,9 +380,9 @@ export function openLogsTab(): string {
 /**
  * 打开全局的**定时任务管理面板**（`triggers:list`，**全局单例**）。
  *
- * 入口是侧栏顶部那颗「定时任务」（原先它是折叠一块清单，现在改成开这个标签页）。
- * 已在面板里时是「聚焦已有标签」，不新开 —— 清单横跨所有项目，开两份只会互相看晕
- * （与日志 / 隧道同一取舍）。
+ * 入口是**底部状态栏菜单**里的「定时任务」（`SidebarMenu`，紧跟命令面板；它原先是侧栏
+ * 顶部的一颗按钮，再往前是侧栏里一块可折叠清单）。已在面板里时是「聚焦已有标签」，
+ * 不新开 —— 清单横跨所有项目，开两份只会互相看晕（与日志 / 隧道同一取舍）。
  */
 export function openTriggersTab(): string {
   const key = triggersTabKey()
@@ -416,7 +390,7 @@ export function openTriggersTab(): string {
     key,
     kind: 'triggers',
     label: '定时任务',
-    title: '定时任务 · 到点自动起一轮会话（可绑工作区，也可每次自动新建）'
+    title: '定时任务 · 到点在绑定的工作区内自动起一轮会话'
   })
   openTab(key)
   return key

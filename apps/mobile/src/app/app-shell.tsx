@@ -55,7 +55,6 @@ import {
   usePanelState,
 } from "@fizz/agent-kit/shared/lib/panel-store";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
-import type { NewInWorkspaceKind } from "@fizz/agent-kit/shared/lib/new-in-workspace";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import {
@@ -64,11 +63,7 @@ import {
 } from "@fizz/agent-kit/shared/lib/command-palette";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
-import { ImportConversationDialog } from "@fizz/agent-kit/features/projects/ImportConversationDialog";
-import { ManageWorktreeDialog } from "@fizz/agent-kit/features/projects/ManageWorktreeDialog";
-import { NewWorktreeDialog } from "@fizz/agent-kit/features/projects/NewWorktreeDialog";
 import { QuickActionsDialog } from "@fizz/agent-kit/features/projects/QuickActionsDialog";
-import { PluginsDialog } from "@fizz/agent-kit/features/projects/PluginsDialog";
 import { SettingsPage } from "@/app/SettingsPage";
 import { TooltipProvider } from "@fizz/ui/tooltip";
 import { ConfirmProvider } from "@fizz/agent-kit/shared/components/ConfirmProvider";
@@ -109,9 +104,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     theme,
     toggleTheme,
     openConversation,
-    newTarget,
-    openNewDialog,
-    closeNewDialog,
     settingsTab,
     clearSettingsTab,
     activePanel,
@@ -144,9 +136,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    */
   const appRef = useRef(app);
   appRef.current = app;
-
-  /** 对话结束 / 等你确认时的系统通知（挂在外壳，覆盖整个应用） */
-  useNotifyWatcher();
 
   /**
    * 安卓壳：启动时补一次系统通知授权。
@@ -218,16 +207,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    */
   useScreenAwake();
 
-  /** 「导入会话」的目标项目：项目「更多」菜单触发，弹窗挂在顶层（与三个新建弹窗同层） */
-  const [importWorkspaceId, setImportWorkspaceId] = useState<string | null>(
-    null,
-  );
-
-  /** 「项目插件」弹窗要看的项目（null = 关着）；插件按项目独立查看 / 启停 */
-  const [pluginsWorkspaceId, setPluginsWorkspaceId] = useState<string | null>(
-    null,
-  );
-
   /**
    * 落到「创建新任务」页（**不建会话**）：切到目标项目 + 清空当前会话 + 开占位标签 + 切视图。
    * 会话等第一句发送时才由 `runRound` 里的 `newConversation` 创建。
@@ -255,9 +234,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const workspaceAdd = useWorkspaceAddActions(app, (ws) =>
     startDraftConversation(ws.id),
   );
-  const importWorkspace = importWorkspaceId
-    ? (app.workspaces.find((w) => w.id === importWorkspaceId) ?? null)
-    : null;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -308,15 +284,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   /** 语音输入快捷键（按住说话）当前是否可用 —— desktop 宿主缺语音服务，收掉（见下面 onKey） */
   const voiceShortcutAvailable = getAgentHost().capabilities.voice;
 
-  /** 弹窗要用的项目对象（被删掉时回落成 null，弹窗里会显示「当前项目」并禁用提交） */
-  const newWorkspace = newTarget
-    ? (app.workspaces.find((w) => w.id === newTarget.workspaceId) ?? null)
-    : null;
-
   /** 侧栏抽屉开合：手机版侧栏**恒为覆盖抽屉**，开合状态在 Provider（对话工具条的汉堡键也读写它） */
   const mobileSidebarOpen = useMobileSidebarOpen();
   /** AI 助手浮层：状态是模块级的（顶栏那颗开关读写同一份） */
   const assistantOpen = useAssistantPanelOpen();
+
+  // 前台 App 不等于正文可见：侧栏把正文推走，设置 / 助手 / 命令面板盖住正文时不清未读。
+  // 通知仍覆盖整个应用，只有已读确认受此条件约束；手机面板只显示焦点组。
+  useNotifyWatcher({
+    contentVisible: !mobileSidebarOpen && !settingsOpen && !assistantOpen && !paletteOpen,
+    singlePane: true,
+  });
 
   /**
    * 换视图（切会话 / 开工具标签）时收起助手浮层。
@@ -656,18 +634,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   // 这里仍要显式打开新对话才切得过去（单标签模式下它是「替换」）。
                   openNewConversationTab();
                 }}
-                onNewInWorkspace={(
-                  kind: NewInWorkspaceKind,
-                  workspaceId: string,
-                ) => {
-                  // 会话不再弹窗：普通会话落到该项目的「创建新任务」页（类型在模型
-                  // 下拉里选，第一句发送时才建会话）；worktree 走各自的弹窗。
-                  if (kind === "conversation")
-                    startDraftConversation(workspaceId);
-                  else openNewDialog(kind, workspaceId);
-                }}
-                onImportInWorkspace={setImportWorkspaceId}
-                onManagePlugins={setPluginsWorkspaceId}
+                onWorkspaceCreated={startDraftConversation}
                 onOpenSettings={openSettings}
               />
               {/*
@@ -736,8 +703,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onOpenChange={setPaletteOpen}
               initialPage={paletteEntry}
               onOpenConversation={openConversation}
-              // 与桌面同一条路：选中工作区 = 打开它的「创建新任务」页
-              onOpenWorkspace={startDraftConversation}
               shortcuts={shortcuts}
               theme={theme}
               onToggleTheme={toggleTheme}
@@ -790,57 +755,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               挂在这里而不是面板里：选中一条时面板先关、弹窗再开，跟着面板走会被一起卸载。
             */}
             {workspaceAdd.dialogs}
-
-            {/*
-             {/* 项目插件：从项目「更多」菜单打开，看 / 启停**这个项目**的插件 */}
-            <PluginsDialog
-              app={app}
-              workspaceId={pluginsWorkspaceId}
-              open={!!pluginsWorkspaceId}
-              onClose={() => setPluginsWorkspaceId(null)}
-            />
-            <ImportConversationDialog
-              app={app}
-              workspace={importWorkspace}
-              open={!!importWorkspaceId}
-              onOpenChange={(open) => !open && setImportWorkspaceId(null)}
-              onImported={(ids) => {
-                // 多选导入：逐条建好，落点开**最后一条**新建的（列表里最新的一条）
-                const last = ids[ids.length - 1];
-                if (last)
-                  openConversation(last, importWorkspaceId ?? undefined);
-                setImportWorkspaceId(null);
-              }}
-            />
-            {/*
-              ⚠️ 这里**不再挂 `TriggerDialog`**：定时任务的新建统一走主区域的
-              `triggers:list` 面板（`TriggersPanel`，项目在表单里选）。项目行菜单里
-              那一项已删，`NewInWorkspaceKind` 里的 `"trigger"` 也一并去掉了。
-            */}
-            {/* 新建 worktree：源项目就是 newWorkspace；建好后选中新项目并落到它的对话初始页 */}
-            <NewWorktreeDialog
-              app={app}
-              workspace={newWorkspace}
-              open={newTarget?.kind === "worktree"}
-              onOpenChange={(open) => !open && closeNewDialog()}
-              onCreated={(created) => {
-                closeNewDialog();
-                // 新工作区建好后落到它的「创建新任务」页（不建空会话）
-                startDraftConversation(created.id);
-              }}
-            />
-            {/* 管理工作区：扫描项目 `.worktree/` 下既有的 worktree，导入与移除都在这一个弹窗里 */}
-            <ManageWorktreeDialog
-              app={app}
-              workspace={newWorkspace}
-              open={newTarget?.kind === "worktree-load"}
-              onOpenChange={(open) => !open && closeNewDialog()}
-              onLoaded={(created) => {
-                closeNewDialog();
-                // 导入的 worktree 同样落到「创建新任务」页
-                startDraftConversation(created.id);
-              }}
-            />
           </div>
         </DndProvider>
       </ConfirmProvider>

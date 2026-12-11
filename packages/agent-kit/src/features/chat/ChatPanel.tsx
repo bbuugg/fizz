@@ -29,10 +29,9 @@
  * （见 `EditMessageBar` 与 `MessageList` 的 `editingMessageId`）。
  */
 import { MessageSquare, Unplug } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { ChatSurface, CopyOnlyActions } from "@fizz/agent-kit/features/chat/chat-surface";
-import { ConvertAcpDialog } from "@fizz/agent-kit/features/chat/ConvertAcpDialog";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { MessageActionRow } from "@fizz/agent-kit/features/chat/message-parts";
 import { MessageQuoteLayer } from "@fizz/agent-kit/features/chat/quotes";
@@ -42,19 +41,20 @@ import {
   type WorkspaceFileOpener,
 } from "@fizz/agent-kit/features/files/open-file";
 import { workspaceRelativePath } from "@fizz/agent-kit/shared/lib/workspace-path";
-import { ArtifactChips } from "@fizz/agent-kit/shared/ai-elements/artifact-chips";
 import { useConfirm } from "@fizz/agent-kit/shared/components/ConfirmProvider";
 import {
   PromptInputProvider,
-  usePromptInputController,
+  usePromptInputActions,
 } from "@fizz/agent-kit/shared/ai-elements/prompt-input";
-import { presentedDocsOf } from "@fizz/agent-kit/shared/lib/artifacts";
+import { fileChangesOf } from "@fizz/agent-kit/shared/lib/file-changes";
+import { FileChangeSummary } from "@fizz/agent-kit/shared/ai-elements/file-change-summary";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { takePendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
-import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
+import { useConversationPanelContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
+import { hasPanelTabStrip } from "@fizz/agent-kit/shared/lib/panel-store";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { type AgentChatMessage } from "@fizz/contracts/types";
@@ -64,14 +64,15 @@ import { UsageRow } from "@fizz/agent-kit/features/chat/UsageRow";
 import { activeConversationIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
 // 输入区接线；两个编辑态类型由它自己导出，本文件持有对应的 state，形状必须是同一份
 import {
-  useMainComposerProps,
+  MainChatComposer,
+  type MainComposerOptions,
   type EditingMessage,
   type EditingSteer,
 } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
 
 // 供侧边栏「编辑并重发」在消息 hover 栏上复用：把消息文本灌进输入框并标记重发起点。
-// 通过 usePromptInputController 在 Provider 内取值，因此这里把逻辑拆到 ChatPanel 内层组件。
+// 通过 usePromptInputActions 在 Provider 内写草稿，不订阅逐字正文。
 
 /**
  * 对话面板：`PromptInputProvider` 必须在最外层 —— 侧栏「编辑并重发」要把文本灌进这里
@@ -79,9 +80,8 @@ import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment
  */
 /**
  * @param panelKey 这个 ChatPanel 所属**标签**的 key（`ConversationTab` 传它自己那颗标签的）。
- * 面板现场按标签存，消息下方的文档入口要把右侧「文件」面板挂出来，**必须挂在这个标签
- * 自己的面板上** —— 用 Provider 的 `showSideTab`（那是「当前会话的」）会在多标签 / 分屏下
- * 把面板开到别的标签上。
+ * 面板现场按标签存，消息下方的改动卡要把文件开在**这个标签自己的**文件面板上 —— 按
+ * 「当前会话」找面板会在多标签 / 分屏下开到别的标签上。
  * @param draftKey 输入草稿的存档键（**按会话**：会话 id，草稿页用常量作用域）。它是地址，
  * 跨刷新要能按同一条会话读回，所以不跟着标签 key 走。
  */
@@ -89,10 +89,12 @@ export function ChatPanel({
   app,
   panelKey,
   draftKey,
+  composerRef,
 }: {
   app: AgentApp;
   panelKey: string;
   draftKey: string;
+  composerRef?: RefObject<ComposerHandle | null>;
 }) {
   return (
     /*
@@ -101,7 +103,7 @@ export function ChatPanel({
       `draftKey` 绑到**会话**（地址）：刷新后 Provider 从 localStorage 按会话读回草稿。
     */
     <PromptInputProvider key={panelKey} draftKey={draftKey}>
-      <ChatPanelInner app={app} panelKey={panelKey} />
+      <ChatPanelInner app={app} panelKey={panelKey} composerRef={composerRef} />
     </PromptInputProvider>
   );
 }
@@ -118,15 +120,17 @@ export function ChatPanel({
 function ChatPanelInner({
   app,
   panelKey,
+  composerRef: externalComposerRef,
 }: {
   app: AgentApp;
   panelKey: string;
+  composerRef?: RefObject<ComposerHandle | null>;
 }) {
   const t = useT();
   /** 命令式二次确认（重试消息会不可逆地删历史，见 `onRetry`） */
   const confirm = useConfirm();
   const { messages, streaming, activeWorkspace } = app;
-  const { textInput } = usePromptInputController();
+  const textInput = usePromptInputActions();
   /**
    * 正在编辑重发的消息（null = 没在编辑）。编辑条引的是 `text`（原文），重发起点是 `id`。
    * ⚠️ 这个 id 是**某个会话里的消息 id**，所以连会话 id 一起记 —— 它只在那个会话里成立。
@@ -139,23 +143,15 @@ function ChatPanelInner({
   const [editingSteer, setEditingSteer] = useState<EditingSteer | null>(null);
   /** 「从此签出」弹窗的终点消息：非空 = 弹窗开着（见 renderActions 的 onFork） */
   const [forkTarget, setForkTarget] = useState<string | null>(null);
-  /**
-   * 「转为内置 Agent 会话」弹窗的终点消息：非空 = 弹窗开着（见 renderActions 的 onConvert）。
-   * 转换是形态变更、且要顺带选新会话落在哪个工作区（当前工作区分叉 / 新建 worktree），
-   * 所以先弹确认再执行（`ConvertAcpDialog`）。
-   */
-  const [convertTarget, setConvertTarget] = useState<string | null>(null);
 
   /**
-   * 面板动作（`showSideTabOf`）：消息下方的文档入口要先把**这个标签自己的**右侧「文件」
-   * 面板挂出来，再把「打开哪个文件」的请求交给它（见 `renderArtifacts` 与
-   * `features/files/open-file.ts`）。
+   * 面板动作（`openFileTabOf`）：消息下方的改动卡点文件名 → 在**这个标签自己的**右侧
+   * 「文件」面板里打开该文件（见 `renderArtifacts`）。
    *
-   * ⚠️ 用 `showSideTabOf(panelKey, …)` 而不是 `showSideTab(…)`：后者按「当前会话」找面板，
-   * 多标签 / 分屏下会把面板开到**别的**标签上（那个会话凭空多出一个文件面板，这个标签
-   * 却什么都没发生）。
+   * ⚠️ 用 `openFileTabOf(panelKey, …)` 而不是按「当前会话」找面板，多标签 / 分屏下会把
+   * 文件开到**别的**标签上（那个会话凭空多出一个文件标签，这个标签却什么都没发生）。
    */
-  const { openFileTabOf } = useAppContext();
+  const { openFileTabOf } = useConversationPanelContext();
 
   /**
    * 工具卡里「点文件名 → 在右侧文件面板里打开」的宿主通道（见 `features/files/open-file.ts`）。
@@ -222,7 +218,8 @@ function ChatPanelInner({
   const panelRootRef = useRef<HTMLDivElement>(null);
 
   // 队列「编辑」把消息写回输入框后，聚焦到输入框让用户接着改
-  const composerRef = useRef<ComposerHandle | null>(null);
+  const ownComposerRef = useRef<ComposerHandle | null>(null);
+  const composerRef = externalComposerRef ?? ownComposerRef;
 
   /**
    * 划选消息 → 点「引用」：把那段**插到光标处**（编辑器里的引用节点）。
@@ -271,10 +268,8 @@ function ChatPanelInner({
       textInput.setInput(prompt);
       composerRef.current?.focus();
     });
-    // 依赖里的 `textInput` 是整个对象：Provider 拿输入框**字符串**当 useMemo 依赖
-    // （prompt-input.tsx），所以每敲一个字它就换一个新引用，本 effect 会跟着重跑 ——
-    // 无害，重跑也只是 `takePendingDraft` 的一次空判（单槽取走即清）。
-  }, [app.activeConversationId, textInput]);
+    // textInput 只含稳定动作，逐字输入不会触发这段回填或重渲消息面板。
+  }, [app.activeConversationId, textInput, composerRef]);
 
   /**
    * 编辑态失效的两种情况，都在渲染期直接判掉（React 的「渲染时调整 state」写法：
@@ -352,7 +347,7 @@ function ChatPanelInner({
   };
 
   /** 输入区接线：发送走重发分支（有编辑起点）/ 插话分支（在编辑插话）还是普通发送 */
-  const composer = useMainComposerProps(app, {
+  const composerOptions: MainComposerOptions = {
     panelKey,
     composerRef,
     editing,
@@ -439,7 +434,7 @@ function ChatPanelInner({
       onStarted();
       clearDraftArea();
     },
-  });
+  };
 
   // 初始页：没打开任何会话时（点「新建会话」/ 首次进入），中央输入框 + 下方选工作空间。
   //
@@ -448,13 +443,25 @@ function ChatPanelInner({
   // 不绑项目直接聊 —— 多出去一屏拦一道，手机上是白占一屏。
   // 也正因为不再有那道 gate，「项目清单还没拉回来」不会被误判成「没有项目」，
   // 骨架屏（`NewTaskSkeleton`）随之没用，一并删了。
-  if (!app.activeConversationId) return <NewTaskView app={app} panelKey={panelKey} />;
+  if (!app.activeConversationId) return <NewTaskView app={app} panelKey={panelKey} composerRef={composerRef} />;
 
   return (
     <>
       <ChatSurface
         rootRef={panelRootRef}
+        // 顶栏工具条浮在对话列右上角时，「在会话中查找」要落在它下面 —— 否则正好
+        // 盖住终端 / 快捷功能那排按钮（见 `ChatFind` 的 `belowHeader`）。
+        findBelowHeader={hasPanelTabStrip()}
         list={{
+          /*
+           * 多标签端顶栏工具条**浮在对话列右上角**、不占高度（见 `ConversationTab` 的文件头）：
+           * 消息流要在顶部让出那一截，否则滚到顶时第一条会被浮层压住。单标签端（手机）顶栏
+           * 在正常流里，让了只是凭空多一段空白，所以传 `undefined` 退回 `MessageList` 的默认值。
+           * 这里那串类名是**抄的默认值**（只改 `py-1` 为 `pt-14 pb-1`），改默认值记得同步。
+           */
+          contentClassName: hasPanelTabStrip()
+            ? "mx-auto w-full px-2 pt-14 pb-1 sm:px-6 max-w-3xl"
+            : undefined,
           messages,
           // 消息区上拉刷新（`onRefresh` → `reloadConversation`）要知道重拉哪一条 ——
           // 多标签下同时挂着好几条会话，不能读「当前会话」
@@ -559,35 +566,44 @@ function ChatPanelInner({
             },
           },
           /**
-           * 消息下方的**文档入口**：本轮写出 / 改动的 markdown 文档（设计稿 /
-           * 方案 / 规格等）各渲染成一张文件卡，点开在右侧「文件」面板里读 ——
-           * 先是 `showSideTab('files')` 把面板挂出来（面板可能压根没开过），
-           * 再递一条「打开这个文件」的请求。请求是**先存后取**的，面板这一刻
-           * 才挂出来也不会丢（见 `features/files/open-file.ts`）。
+           * 消息下方的**本轮改动汇总**：本轮 `write` / `edit` 改了哪些文件、各增删多少行
+           * （识别见 `shared/lib/file-changes.ts`）。
+           *
+           * 点文件名 → 在右侧「文件」面板打开这份文件（源码进编辑态），文档预览在文件
+           * 面板内切换。同一路径只留一颗标签（复用由 `openFileTabOf` 负责）。
            *
            * 为什么挂在消息下方而不是正文里：正文是模型说的话，工具卡是过程
-           * （一轮结束还会被折叠）——「给你的交付物」需要一个稳定的位置。
+           * （一轮结束还会被折叠）——「这一轮动了什么」需要一个稳定的位置。
+           *
+           * 没有工作区目录（`fileWorkspaceId` 为空）时不传 `onOpen`：卡片里的文件名
+           * 保持普通文字，避免「点了没反应」。
            */
           renderArtifacts: (message) => {
-            const docs = presentedDocsOf(message);
-            if (docs.length === 0) return null;
+            const changes = fileChangesOf(message);
+            if (changes.length === 0) return null;
             return (
-              <ArtifactChips
-                docs={docs}
-                onOpen={(doc) => {
-                  /*
-                   * 与工具卡同一条归一化：`presentedDocsOf` 取的是工具入参原文，
-                   * 模型有时给绝对路径。不削掉工作区根的话，请求会带着面板读不了的
-                   * 路径进去 —— 面板打开、文件却打不开。
-                   *
-                   * 工作区按**这个会话**取（`fileWorkspaceId` / `fileWorkspaceRoot`），
-                   * 不是全局 `activeWorkspaceId`：分屏下点非焦点标签的文档时，两者可能
-                   * 不是同一个工作区，请求会没有面板认领。
-                   */
-                  const rel = workspaceRelativePath(doc.path, fileWorkspaceRoot);
-                  if (!fileWorkspaceId || !rel) return;
-                  openFileTabOf(panelKey, rel);
-                }}
+              <FileChangeSummary
+                changes={changes}
+                workspaceRoot={fileWorkspaceRoot}
+                onOpen={
+                  fileWorkspaceId
+                    ? (change) => {
+                        /*
+                         * 与工具卡同一条归一化：卡片可能给绝对路径，文件面板要的是工作区相对
+                         * 路径。落不到工作区里（卡片已标「项目外」、也不可点）时兜一次。
+                         *
+                         * 工作区按**这个会话**取（`fileWorkspaceId` / `fileWorkspaceRoot`），
+                         * 不是全局 `activeWorkspaceId`：分屏下点非焦点标签时，两者可能不是
+                         * 同一个工作区，文件会开到别人的面板里去。
+                         */
+                        const rel = workspaceRelativePath(change.path, fileWorkspaceRoot);
+                        if (!rel) return;
+                        openFileTabOf(panelKey, rel, {
+                          viewMode: "edit",
+                        });
+                      }
+                    : undefined
+                }
               />
             );
           },
@@ -597,7 +613,7 @@ function ChatPanelInner({
            * 现在由 `renderActions` 通过 `usageSlot` 塞进操作行（见下面两处）。
            * `renderFooter` 就此不用了。
            */
-          renderActions: ({ message, index, total }) => {
+          renderActions: ({ message, index, total, onBackToPreviousUser }) => {
             /*
              * 「本轮用量」那颗图标：所有**助手**消息都给（有真值 `usage`，或有客户端
              * 估算的 `estimatedUsage`）。内置 agent 每轮 finish 一定带 usage；ACP 没有
@@ -615,19 +631,17 @@ function ChatPanelInner({
                   durationMs={message.durationMs}
                 />
               ) : undefined;
-            // acp 会话的历史在 agent 侧，改不了也删不掉 —— 挂「复制」+「从此转为内置会话」
-            // （编辑 / 删除都给不了，见 `CopyOnlyActions`）
+            // ACP 保留只读历史操作；签出与内置会话共用同一入口和独立上下文语义。
             if (activeIsAcp) {
-              // 跑着 / 等答复时不给「从此转为内置 Agent 会话」：agent 侧那份转录还没落回
-              // session，作为终点的历史会缺一段（与侧栏那一项的禁用判据同一道理）。
               return (
                 <CopyOnlyActions
                   message={message}
                   index={index}
                   total={total}
                   usageSlot={usageSlot}
-                  onConvert={
-                    streaming ? undefined : () => setConvertTarget(message.id)
+                  onBackToPreviousUser={onBackToPreviousUser}
+                  onFork={
+                    streaming ? undefined : () => setForkTarget(message.id)
                   }
                 />
               );
@@ -640,6 +654,7 @@ function ChatPanelInner({
                 message={message}
                 deleteCount={total - index}
                 usageSlot={usageSlot}
+                onBackToPreviousUser={onBackToPreviousUser}
                 onRetry={
                   /*
                    * 「不改就重发」：与编辑重发同一条路（先删本条及其后的历史，再按原样发一轮），
@@ -737,11 +752,9 @@ function ChatPanelInner({
           // 消息目录：用户消息各占一段，悬停预览、点击跳转
           outline: true,
         }}
-        composer={{
-          ...composer,
-          // 语音快捷键只开**本标签**的麦：分屏时两栏的 Composer 都挂着监听（见 Composer 的 voiceScope）
-          voiceScope: panelKey
-        }}
+        composer={(render) => (
+          <MainChatComposer app={app} options={composerOptions} render={render} />
+        )}
         /* 工具卡里的文件名点开 → 右侧「文件」面板（见上面 workspaceFileOpener） */
         fileOpener={workspaceFileOpener}
         /* 输入框上方「后台任务」入口要按会话拉在跑的命令（子智能体入口不走它） */
@@ -759,16 +772,6 @@ function ChatPanelInner({
         open={forkTarget !== null}
         onOpenChange={(o) => {
           if (!o) setForkTarget(null);
-        }}
-      />
-      {/* 「转为内置 Agent 会话」确认弹窗：与「从此签出」同一个壳（选工作区 / 建 worktree） */}
-      <ConvertAcpDialog
-        app={app}
-        conversationId={app.activeConversationId ?? ""}
-        messageId={convertTarget}
-        open={convertTarget !== null}
-        onOpenChange={(o) => {
-          if (!o) setConvertTarget(null);
         }}
       />
     </>

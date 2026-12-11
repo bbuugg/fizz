@@ -21,6 +21,8 @@ export const AGENT: Record<string, string> = {
   '启用技能 {name}': 'Enable skill {name}',
   '查看技能 {name} 的内容': 'View the content of skill {name}',
   '查看 SKILL.md 内容': 'View SKILL.md content',
+  '打开目录': 'Open folder',
+  '在文件管理器中打开技能所在目录': 'Open the skill folder in the file manager',
   '没扫到技能。在任一位置放入': 'No skills found. Put a SKILL.md under any location',
   '后点「刷新」。': 'then click “Refresh”.',
   '没有匹配「{keyword}」的技能。': 'No skills match “{keyword}”.',
@@ -326,10 +328,16 @@ export const AGENT: Record<string, string> = {
   '模型不在这里加：保存后到列表里用「添加模型」或「从上游拉取」。': 'Models are not added here: after saving, use “Add model” or “Fetch from upstream” in the list.',
   '编辑模型': 'Edit model',
   '模型 id': 'Model id',
+  '模型名称': 'Model name',
+  '模型 {id} 的名称': 'Name for model {id}',
+  '默认使用模型 id，可自定义；留空恢复默认，不影响接口调用。': 'Defaults to the model id. Customize it or leave blank to reset; API calls are unaffected.',
+  '编辑模型名称 / id / 上下文窗口上限 / 输出上限 / 能力开关 / 接口风格': 'Edit model name / id / context window limit / output limit / capabilities / API style',
   '如 gpt-4o-mini、openrouter/anthropic/claude-3-haiku': 'e.g. gpt-4o-mini, openrouter/anthropic/claude-3-haiku',
   '上下文窗口（输入 + 输出共用的总上限，圆环分母）': 'Context window (combined input + output limit; usage-ring denominator)',
+  '上下文窗口上限': 'Context window limit',
   '要填正整数（token），留空 = 默认': 'Must be a positive integer (tokens); blank = default',
   '输入 + 输出共用；k = 1000（不是 1024）': 'Shared by input + output; k = 1000 (not 1024)',
+  '模型窗口上限；输入 + 输出共用；k = 1000（不是 1024）': 'Model context limit, shared by input and output; k = 1000 (not 1024)',
   '最大输出 token（单次回复上限）': 'Max output tokens (per-reply limit)',
   '留空 = 不限制（如 4000、64000）': 'Blank = unlimited (e.g. 4000, 64000)',
   '不限': 'Unlimited',
@@ -370,6 +378,12 @@ export const AGENT: Record<string, string> = {
   '重新读取这一面': 'Reload this surface',
   '重新读取（插件的 render 会在服务端再跑一次）': 'Reload (the plugin render runs again on the server)',
   '读取中…': 'Loading…',
+  '系统监控': 'System monitor',
+  '监控不可用': 'Monitor unavailable',
+  'CPU': 'CPU',
+  '内存': 'Memory',
+  '网速：下行 {down} · 上行 {up}': 'Network: down {down} · up {up}',
+  '系统监控与进程管理': 'System monitor and process manager',
   '插件界面加载失败': 'Failed to load the plugin UI',
   '插件界面崩了': 'The plugin UI crashed',
   '还没连上服务端': 'Not connected to the server yet',
@@ -452,10 +466,8 @@ export const AGENT: Record<string, string> = {
   '另有 {n} 条会话已被删除，不再列出。': '{n} more conversations were deleted and are no longer listed.',
   '跑出来的会话与手动新建的一样。': 'Runs produce the same conversations as manual ones.',
   '每次触发都落在上面那个工作区。': 'Each run happens in the workspace above.',
-  '每次触发新建临时工作区（不进项目列表）。':
-    'Each run creates a temporary workspace (not added to the project list).',
   '（已删除的项目）': '(deleted project)',
-  '每次运行自动创建': 'Auto-created for each run',
+  '（未绑定工作区）': '(no workspace bound)',
   'cron：{cron}': 'Cron: {cron}',
   '一次性：{at}': 'One-time: {at}',
   '未设置时间表': 'No schedule set',
@@ -463,6 +475,7 @@ export const AGENT: Record<string, string> = {
   '未选择（外部 Agent 已删除）': 'Not selected (external agent deleted)',
   '{name} · 跟随 agent 默认': '{name} · agent default',
   '未选择（配置已删除）': 'Not selected (config deleted)',
+  '刚刚': 'Just now',
   '{n} 秒前': '{n}s ago',
   '{n} 分钟前': '{n}m ago',
   '{n} 小时前': '{n}h ago',
@@ -481,14 +494,18 @@ export const AGENT: Record<string, string> = {
   '每天巡检依赖': 'Daily dependency check',
   '触发时用什么跑：内置模型（配置 → 模型），或外部 Agent（ACP，可跟随它自己的默认模型）':
     'What to run with: a built-in model (config → model), or an external agent (ACP, which may use its own default model)',
-  '这个工作区的目录已不存在（{path}），保存会被拒绝：请重新选择工作区，或改用「每次运行自动创建」。':
-    'This workspace directory no longer exists ({path}), so saving will be rejected: choose another workspace or use “Auto-created for each run”.',
-  '远端工作区首期不支持定时任务（触发时够不到 SSH 主机上的目录）：请改选本机工作区，或改用「每次运行自动创建」。':
-    'Remote workspaces are not supported by scheduled tasks yet (a run cannot reach directories on the SSH host): pick a local workspace or use “Auto-created for each run”.',
+  '这个工作区的目录已不存在（{path}），保存会被拒绝：请重新选择工作区。':
+    'This workspace directory no longer exists ({path}), so saving will be rejected: choose another workspace.',
+  '远端工作区首期不支持定时任务（触发时够不到 SSH 主机上的目录）：请改选本机工作区。':
+    'Remote workspaces are not supported by scheduled tasks yet (a run cannot reach directories on the SSH host): pick a local workspace.',
   '不适用（外部 Agent 自带）': 'Not applicable (the external agent brings its own)',
   '每次触发都跑在这个工作区。': 'Each run happens in this workspace.',
-  '不绑工作区：每次新建临时工作区（不进项目列表）。':
-    'No workspace: each run creates a temporary workspace (not added to the project list).',
+  '先选择一个项目：定时任务必须绑定工作区':
+    'Choose a project first: a scheduled task must be bound to a workspace',
+  '请先选择一个工作区：定时任务必须绑定项目。':
+    'Choose a workspace first: a scheduled task must be bound to a project',
+  '工作区：Agent 只能读写这个目录里的东西。定时任务必须绑定一个项目':
+    'Workspace: the agent can only read and write inside this directory. A scheduled task must be bound to a project',
   '思考强度 / 浏览器 / MCP 只对内置模型生效。':
     'Reasoning effort / browser / MCP only apply to built-in models.',
   '浏览器工具跑在服务端。':

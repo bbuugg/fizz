@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     : DEFAULT_LIMIT
 
   try {
-    return Response.json(domain.searchConversations(keyword, limit))
+    return Response.json(await domain.searchConversations(keyword, limit))
   } catch (err) {
     return fail(err)
   }

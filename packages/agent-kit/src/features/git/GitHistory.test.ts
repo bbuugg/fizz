@@ -1,11 +1,12 @@
-/** 防回归：提交时间可在触屏直接查看，详情加载中也可见；加载提示与首行内容缩进一致。 */
+/** 防回归：提交身份、真实提交时间及完整说明可直接查看；旧服务端、加载失败和文件树保持兼容。 */
 import { readFileSync } from 'node:fs'
 import { createElement, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLanguage } from '@fizz/i18n'
+import type { GitCommit, GitCommitDiffResult } from '@fizz/git'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { GitHistory } from './GitHistory'
+import { commitMessageText, GitHistory } from './GitHistory'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -24,30 +25,38 @@ function renderHistory({
   date = commit.date,
   expanded = true,
   loading = false,
-  error = null
+  error = null,
+  commitOverrides = {},
+  detailOverrides = {},
+  noDetail = false
 }: {
   date?: string
   expanded?: boolean
   loading?: boolean
   error?: string | null
+  commitOverrides?: Partial<GitCommit>
+  detailOverrides?: Partial<GitCommitDiffResult>
+  noDetail?: boolean
 } = {}) {
+  const item = { ...commit, date, ...commitOverrides }
   // Node 下不驱动 DOM：只控制历史区 / 指定提交的展开态，其余组件仍使用真实 React hooks。
   vi.mocked(useState)
     .mockImplementationOnce(() => [true, vi.fn()])
     .mockImplementationOnce(() => [expanded ? commit.hash : null, vi.fn()])
-    .mockImplementationOnce(() => [{ ...commit, date, files: [], diff: '' }, vi.fn()])
+    .mockImplementationOnce(() => [noDetail ? null : { ...item, files: [], diff: '', ...detailOverrides }, vi.fn()])
     .mockImplementationOnce(() => [loading, vi.fn()])
     .mockImplementationOnce(() => [error, vi.fn()])
   return renderToStaticMarkup(
     createElement(GitHistory, {
       app: { api: null } as unknown as AgentApp,
       workspaceId: 'workspace',
-      commits: [{ ...commit, date }],
+      commits: [item],
       busy: false,
       hasMore: false,
       loadingMore: false,
       onLoadMore: vi.fn(),
       onCheckout: vi.fn(),
+      onReset: vi.fn(),
       treeView: true
     })
   )
@@ -61,7 +70,8 @@ beforeEach(() => {
 describe('GitHistory commit time', () => {
   it('展开提交后直接显示到秒的本地时间，空提交也能查看', () => {
     const html = renderHistory()
-    expect(html).toContain('提交时间（本地）：2026-11-08 09:07:05')
+    expect(html).toContain('提交时间（本地）：')
+    expect(html).toContain('2026-11-08 09:07:05</time>')
     expect(html).toContain(`<time dateTime="${commit.date}"`)
   })
 
@@ -70,14 +80,15 @@ describe('GitHistory commit time', () => {
     { loading: false, error: '网络错误', text: '读取失败：网络错误' }
   ])('详情状态 $text 不影响查看时间', ({ loading, error, text }) => {
     const html = renderHistory({ loading, error })
-    expect(html).toContain('提交时间（本地）：2026-11-08 09:07:05')
+    expect(html).toContain('2026-11-08 09:07:05</time>')
     expect(html).toContain(text)
     expect(html.indexOf('</time>')).toBeLessThan(html.indexOf(text))
   })
 
   it('无法解析历史时间时保留原始值，不展示 NaN 或无效的 dateTime', () => {
     const html = renderHistory({ date: 'legacy-date' })
-    expect(html).toContain('提交时间（本地）：legacy-date')
+    expect(html).toContain('提交时间（本地）：')
+    expect(html).toContain('legacy-date')
     expect(html).not.toContain('NaN')
     expect(html).not.toContain('dateTime="legacy-date"')
   })
@@ -89,7 +100,90 @@ describe('GitHistory commit time', () => {
 
   it('英文界面翻译提交时间标签', () => {
     setLanguage('en')
-    expect(renderHistory()).toContain('Commit time (local): 2026-11-08 09:07:05')
+    const html = renderHistory()
+    expect(html).toContain('Commit time (local):')
+    expect(html).toContain('2026-11-08 09:07:05</time>')
+  })
+})
+
+describe('GitHistory commit metadata', () => {
+  it.each([{ loading: true }, { error: '网络错误' }, { noDetail: true }])('详情未就绪时也能直接查看列表里的身份、哈希及完整标题：%j', (state) => {
+    const html = renderHistory({ ...state, commitOverrides: { authorEmail: 'author@example.com' } })
+    expect(html).toContain('作者：')
+    expect(html).toContain('Test Author &lt;author@example.com&gt;')
+    expect(html).toContain('完整哈希：')
+    expect(html).toContain(commit.hash)
+    expect(html).toContain('提交信息：')
+  })
+
+  it('补齐详情身份与多行说明，按纯文本展示而非 HTML', () => {
+    const html = renderHistory({ detailOverrides: {
+      authorEmail: 'author@example.com', committer: 'Release Bot', committerEmail: 'bot@example.com',
+      body: '第一段\n\n<script>alert(1)</script>\nSigned-off-by: Test Author'
+    } })
+    expect(html).toContain('Test Author &lt;author@example.com&gt;')
+    expect(html).toContain('提交者：')
+    expect(html).toContain('Release Bot &lt;bot@example.com&gt;')
+    expect(html).toContain('第一段\n\n&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('whitespace-pre-wrap')
+    expect(html).toContain('break-all')
+  })
+
+  it('区分作者时间与实际提交时间；同人、同一时刻不重复展示', () => {
+    const committedDate = new Date(2026, 10, 9, 10, 8, 6).toISOString()
+    const html = renderHistory({ commitOverrides: { committedDate }, detailOverrides: { committer: commit.author } })
+    expect(html).toContain('2026-11-09 10:08:06</time>')
+    expect(html).toContain('作者时间（本地）：')
+    expect(html).toContain('2026-11-08 09:07:05</time>')
+    expect(html).not.toContain('提交者：')
+    expect(renderHistory({ commitOverrides: { committedDate: commit.date } })).not.toContain('作者时间（本地）：')
+    expect(renderHistory({ commitOverrides: { date: '2026-11-08T09:07:05+08:00', committedDate: '2026-11-08T01:07:05Z' } })).not.toContain('作者时间（本地）：')
+  })
+
+  it('邮箱不同也显示提交者；无姓名时仍展示邮箱，不生成 undefined', () => {
+    const html = renderHistory({ detailOverrides: { authorEmail: 'author@example.com', committer: commit.author, committerEmail: 'other@example.com' } })
+    expect(html).toContain('提交者：')
+    expect(html).toContain('other@example.com')
+    const emailOnly = renderHistory({ commitOverrides: { author: '', authorEmail: 'author@example.com' } })
+    expect(emailOnly).toContain('作者：')
+    expect(emailOnly).toContain('author@example.com')
+    expect(emailOnly).not.toContain('undefined')
+  })
+
+  it('汇总文件数和文本增删，二进制单独计数，不谎报空提交 / 纯合并的统计', () => {
+    const html = renderHistory({ detailOverrides: { files: [
+      { path: 'a.ts', status: 'M', insertions: 4, deletions: 2, binary: false },
+      { path: 'b.ts', status: 'A', insertions: 3, deletions: 0, binary: false },
+      { path: 'image.png', status: 'A', insertions: 0, deletions: 0, binary: true }
+    ] } })
+    expect(html).toContain('变更：3 个文件')
+    expect(html).toContain('新增 7 行')
+    expect(html).toContain('删除 2 行')
+    expect(html).toContain('二进制文件：1 个')
+    expect(renderHistory()).not.toContain('变更：0 个文件')
+    const binaryOnly = renderHistory({ detailOverrides: { files: [{ path: 'image.png', status: 'A', insertions: 0, deletions: 0, binary: true }] } })
+    expect(binaryOnly).toContain('二进制文件：1 个')
+    expect(binaryOnly).not.toContain('新增 0 行')
+  })
+
+  it('忽略上一次提交的陈旧详情，不把说明或统计挂到另一条提交上', () => {
+    const html = renderHistory({ detailOverrides: { hash: 'b'.repeat(40), body: '上一条提交正文', authorEmail: 'old@example.com' } })
+    expect(html).not.toContain('上一条提交正文')
+    expect(html).not.toContain('old@example.com')
+  })
+
+  it('收起时不显示元信息，英文标签完整翻译', () => {
+    expect(renderHistory({ expanded: false })).not.toContain('完整哈希：')
+    setLanguage('en')
+    const html = renderHistory({ detailOverrides: { committer: 'Release Bot', body: 'Body' } })
+    for (const label of ['Author:', 'Committer:', 'Full hash:', 'Commit message:']) expect(html).toContain(label)
+  })
+
+  it('复制信息使用完整标题加正文；兼容没有正文的旧接口', () => {
+    expect(commitMessageText({ subject: '标题', body: '说明\n\n附注\n' })).toBe('标题\n\n说明\n\n附注\n')
+    expect(commitMessageText({ subject: '标题' })).toBe('标题')
+    expect(commitMessageText({ subject: '', body: '说明' })).toBe('说明')
   })
 })
 

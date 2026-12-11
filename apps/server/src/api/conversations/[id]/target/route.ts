@@ -17,6 +17,8 @@ import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
+import { reserveConversationRunStart, releaseConversationRunStart } from '@/lib/server/chat-run'
+import { recoverAcpConversation } from '@/lib/server/acp-session-recovery'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function PATCH(
@@ -26,9 +28,23 @@ export async function PATCH(
   const { id } = await params
   const body = await parseJsonBody<ConversationTargetInput>(request)
   if (!body) return jsonError(400, '请求体不是合法 JSON')
+  let reserved = false
   try {
-    const before = domain.getConversation(id)
+    let before = domain.getConversation(id)
+    if (!before) return jsonError(404, '会话不存在')
+    const switching = (body.backend !== undefined && (body.backend ?? undefined) !== before.backend) ||
+      ((body.backend ?? before.backend) === 'acp' && body.configId !== undefined && (body.configId ?? undefined) !== before.configId)
+    if (switching) {
+      if (before.backend === 'acp' && !before.unifiedTimeline && before.configId && before.acpSessionId) {
+        await recoverAcpConversation(before.configId, id)
+        before = domain.getConversation(id)!
+      }
+      if (!reserveConversationRunStart(id)) return jsonError(409, '请等待当前轮结束后再切换 Agent')
+      reserved = true
+    }
     const next = domain.setConversationTarget(id, body)
+    // 切目标不启动新进程：直到真正发送才恢复 / 新建，并交接尚未见过的上下文。
+    if (switching) return Response.json({ conversation: next } satisfies ConversationTargetResult)
     if (next.backend === 'acp' && next.configId && typeof body.modelId === 'string' && next.modelId) {
       const workspace = domain.getWorkspace(next.workspaceId)
       if (!workspace?.path) return jsonError(400, 'ACP 会话需要绑定到有目录的工作区')
@@ -44,7 +60,8 @@ export async function PATCH(
         const current = domain.getConversation(id)!
         return Response.json({ acpSessionState: {
           modes: current.acpModes ?? null,
-          thoughtLevel: current.acpThoughtLevel ?? null
+          thoughtLevel: current.acpThoughtLevel ?? null,
+          options: current.acpOptions ?? null
         } } satisfies ConversationTargetResult)
       }
     }
@@ -73,5 +90,7 @@ export async function PATCH(
   } catch (err) {
     const { status, message } = describeError(err)
     return jsonError(status, message)
+  } finally {
+    if (reserved) releaseConversationRunStart(id)
   }
 }

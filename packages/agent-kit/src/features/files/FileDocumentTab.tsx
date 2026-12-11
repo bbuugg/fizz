@@ -43,7 +43,6 @@ import {
 } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import {
   previewKindOf,
-  isPreviewable,
   isEditable,
   isMediaKind,
   hasDualView
@@ -58,6 +57,8 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
 import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
+import { fileRevealChannel, type FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
+import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { workspaceSource, type FilesSource } from '@fizz/agent-kit/features/files/files-source'
 import { documentReloadTarget, fileTransferActions } from '@fizz/agent-kit/features/files/file-document-actions'
 
@@ -69,7 +70,10 @@ export function FileDocumentTab({
   visible,
   app,
   workspaceId,
-  source
+  reloadNonce = 0,
+  source,
+  onOpenInFiles,
+  onInsertSnippet
 }: {
   panelKey?: string
   tabKey: string
@@ -78,7 +82,12 @@ export function FileDocumentTab({
   visible: boolean
   app?: AgentApp
   workspaceId?: string
+  /** SidePanel 请求刷新时递增；复用文件自身未保存保护与重新读取逻辑 */
+  reloadNonce?: number
   source?: FilesSource
+  onOpenInFiles?: () => void
+  /** 右键「添加文本 / 选区到会话」（会话标签传；文件管理器等宿主不传） */
+  onInsertSnippet?: (snippet: EditorSnippet) => void
 }) {
   const tr = useT()
   const confirm = useConfirm()
@@ -93,10 +102,13 @@ export function FileDocumentTab({
   const wordWrap = useWordWrap()
   const [imageZoomSrc, setImageZoomSrc] = useState<string | null>(null)
   const [pendingReload, setPendingReload] = useState<string | null>(null)
+  const reloadRef = useRef<() => void>(() => {})
   const diffSeqRef = useRef(0)
   /** GitPanel 轮询发来的刷新命令（nonce 变化时重拉 diff） */
   const [diffRefreshNonce, setDiffRefreshNonce] = useState(0)
   const refreshCmd = refreshDiffsChannel.use(panelKey)
+  /** 正文搜索点中某一行发来的定位请求（按本标签的 tabKey 认领） */
+  const revealCmd = fileRevealChannel.use(tabKey)
 
   const isDiff = !!tab.diff
   const kind = isDiff ? null : previewKindOf(tab.path.split('/').pop() ?? tab.path)
@@ -108,7 +120,6 @@ export function FileDocumentTab({
    */
   const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
   const dirty = !isDiff && tab.content !== tab.savedContent
-  const showPreview = !isDiff && isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
   const editable = !isDiff && isEditable(kind)
 
   /** 首次挂载读一次文件内容 / 媒体 URL；diff 的内容走下面的 loadGitDiff */
@@ -195,6 +206,19 @@ export function FileDocumentTab({
       e.preventDefault()
       e.stopPropagation()
       void save()
+      return
+    }
+    /*
+      Alt+Z：切自动换行（VS Code 同一颗键）。
+      挂在本标签的**捕获**阶段，而不是只交给 Monaco 的 keybinding：Monaco 只在自己
+      聚焦时才收得到键，焦点落在标签条 / 工具栏按钮上时按了也该生效。捕获先于编辑器
+      自己的监听器，这里拦下并 `stopPropagation`，编辑器那颗同名快捷键不会再收一次
+      （否则切两下等于没切）。
+    */
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      e.stopPropagation()
+      setWordWrap(wordWrap === 'on' ? 'off' : 'on')
     }
   }
 
@@ -227,6 +251,11 @@ export function FileDocumentTab({
     if (!isDiff && tab.content !== tab.savedContent) setPendingReload(tab.path)
     else void reload()
   }
+  reloadRef.current = requestReload
+
+  useEffect(() => {
+    if (reloadNonce > 0) reloadRef.current()
+  }, [reloadNonce])
 
   const remoteWorkspace = !!workspaceId && !!app?.workspaces.find((w) => w.id === workspaceId)?.remote
   const { reveal: canReveal, download: canDownload } = fileTransferActions({
@@ -271,6 +300,17 @@ export function FileDocumentTab({
         </button>
       </div>
     ) : null
+
+  /**
+   * 正文搜索的定位请求：等标签可见、内容落地后再交给 Monaco。
+   *
+   * 隐藏标签在 SidePanel 里是 `display:none`，此时 reveal 的滚动位置会算错；新标签的
+   * 内容也是异步读的。条件不满足就先攥着，等 `visible` / `content` 变化后自然补上。
+   */
+  const reveal: FileRevealTarget | undefined =
+    revealCmd && !isDiff && visible && !tab.loading && tab.content !== ''
+      ? { line: revealCmd.payload.line, query: revealCmd.payload.query, nonce: revealCmd.nonce }
+      : undefined
 
   const openTab = isDiff ? null : {
     path: tab.path,
@@ -366,7 +406,7 @@ export function FileDocumentTab({
                 <Hash className="size-3.5" />
               </Button>
             </IconTip>
-            <IconTip label={wordWrap === 'on' ? tr('关闭自动换行') : tr('开启自动换行')}>
+            <IconTip label={wordWrap === 'on' ? tr('关闭自动换行（Alt+Z）') : tr('开启自动换行（Alt+Z）')}>
               <Button
                 size="sm"
                 variant="ghost"
@@ -404,12 +444,15 @@ export function FileDocumentTab({
         activeTab={openTab}
         diffTab={diffTab}
         diffHeaderStart={isDiff ? reloadButton : undefined}
+        onOpenInFiles={isDiff && !tab.diff?.deleted ? onOpenInFiles : undefined}
         panelError={panelError}
         fileName={fileName}
-        showPreview={showPreview}
         source={fsSource ?? undefined}
         wordWrap={wordWrap}
+        onWordWrapChange={setWordWrap}
         lineNumbers={lineNumbers}
+        reveal={reveal}
+        onInsertSnippet={onInsertSnippet}
         onChange={(content) => !isDiff && patch({ content })}
         onZoom={setImageZoomSrc}
       />

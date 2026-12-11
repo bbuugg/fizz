@@ -25,7 +25,7 @@ vi.mock('@fizz/ui/dialog', () => ({
 function render(detail: string | undefined = 'git status --short') {
   return renderToStaticMarkup(createElement(Tool, null,
     createElement(ToolHeader, {
-      title: '查看工作区状态', type: 'tool-shell', state: 'output-available', detail
+      title: '查看工作区状态', type: 'tool-run_command', state: 'output-available', detail
     })
   ))
 }
@@ -37,7 +37,7 @@ describe('工具全文弹窗', () => {
     const html = render()
     expect(html).toContain('data-tool-detail-dialog')
     expect(html).toMatch(/<button[^>]*aria-label="复制"/)
-    expect(html).toContain('data-selectable')
+    expect(html).not.toContain('select-none')
     expect(html).toContain('git status --short')
   })
 

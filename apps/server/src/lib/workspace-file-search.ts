@@ -107,6 +107,11 @@ export function rankWorkspaceFiles(
   scored.sort((a, b) => {
     if (a.score !== b.score) return a.score - b.score
     if (a.depth !== b.depth) return a.depth - b.depth
+    // 同层同分时目录在前：敲 `src` 时那枚文件夹就是用户要找的东西，
+    // 不该被同名/同前缀的文件（`src.md`、`src-map.ts`）挤到下面
+    const aDir = a.hit.kind === 'dir' ? 0 : 1
+    const bDir = b.hit.kind === 'dir' ? 0 : 1
+    if (aDir !== bDir) return aDir - bDir
     return a.hit.path < b.hit.path ? -1 : a.hit.path > b.hit.path ? 1 : 0
   })
   const page = scored.slice(0, max)

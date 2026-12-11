@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, SlidersHorizontal } from "lucide-react";
+import { AlertCircle, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@fizz/ui/dropdown-menu";
 import { CHAT_ICON_PILL } from "@fizz/agent-kit/features/chat/composer";
+import { Loader } from "@fizz/agent-kit/shared/ai-elements/loader";
 import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -86,7 +87,7 @@ function AcpModeControl({ app, state }: { app: AgentApp; state: ReturnType<typeo
     return <IconTip label={message}>
       <span className="inline-flex" role={loading ? "status" : "alert"}>
         <button type="button" disabled className={CHAT_ICON_PILL} aria-label={message} aria-busy={loading}>
-          {loading ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+          {loading ? <Loader size={14} className="shrink-0 text-muted-foreground" />
             : <AlertCircle aria-hidden className="size-3.5 shrink-0 text-destructive" />}
         </button>
       </span>
@@ -122,7 +123,7 @@ function AcpModeControl({ app, state }: { app: AgentApp; state: ReturnType<typeo
       <IconTip label={currentMode?.description ? `${label}：${currentMode.description}` : label}>
         <DropdownMenuTrigger asChild>
           <button type="button" className={CHAT_ICON_PILL} disabled={disabled} aria-label={label} aria-busy={switching}>
-            {switching ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+            {switching ? <Loader size={14} className="shrink-0 text-muted-foreground" />
               : <SlidersHorizontal aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
           </button>
         </DropdownMenuTrigger>

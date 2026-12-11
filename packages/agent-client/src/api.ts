@@ -35,8 +35,11 @@ import type {
   FmReadResult,
   FmRootsResult,
   FmTrashResult,
+  FmDownloadUrlInput,
+  FmDownloadUrlResult,
   FmUploadChunkInput,
   FmUploadInput,
+  FsContentSearchResult,
   FsScaffoldInput,
   FsScaffoldResult,
   FsUploadInput,
@@ -89,6 +92,11 @@ import type {
   ConversationSearchHit,
   ConversationTargetInput,
   ConversationTargetResult,
+  ConversationQueueInput,
+  ConversationQueueOperation,
+  ConversationQueuePumpInput,
+  ConversationQueuePumpResult,
+  ConversationQueueState,
   UsageSummary,
   SystemMetrics,
   SystemTaskKillInput,
@@ -125,6 +133,7 @@ import type {
   ForkResult,
   CommandStopResult,
   PermissionSetResult,
+  ContextWindowSetResult,
 } from "@fizz/contracts/agent-api";
 import type {
   AiPermissionMode,
@@ -141,7 +150,6 @@ import type {
   TransferInspectResult,
   TransferKind,
   AskFollowupAnswer,
-  QueuedMessage,
   HostConfig,
   HostArrangeInput,
   HostGroup,
@@ -155,6 +163,7 @@ import type {
   SubagentModelRef,
   TaskTrigger,
   TaskTriggerInput,
+  QueuedMessage,
 } from "@fizz/contracts/types";
 import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
 import type { ShellDetectResult } from "@fizz/shells";
@@ -937,6 +946,12 @@ export function createApi(
         method: "PATCH",
         body: JSON.stringify({ name }),
       }),
+    /** 设置 / 清除工作区图标（图片 data URL；传 null 清除） */
+    setWorkspaceIcon: (id: string, iconData: string | null) =>
+      request<AgentWorkspace>(`${API_ROUTES.workspaces}/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ iconData }),
+      }),
     /**
      * 在某个项目下按分支创建 git worktree，并登记成一个新的（worktree）项目。
      * 返回新建出来的那个工作区（前端据此选中它）。
@@ -1137,8 +1152,7 @@ export function createApi(
     /**
      * 服务器性能监控快照（当前值 + 近期曲线）。
      *
-     * `detail` = 追加磁盘分区占用 / Top 进程 / CPU 温度这些「较重」的采集 —— 侧栏常驻卡片
-     * 只走轻量（不传），打开详情弹窗再传 `true`，成本按需付（见 `SystemSnapshot` 注释）。
+     * `detail` = 追加磁盘分区占用（`fs.statfs`）；状态栏要显示磁盘时传 `true`。
      */
     getSystemMetrics: (detail?: boolean) =>
       request<SystemMetrics>(
@@ -1224,16 +1238,16 @@ export function createApi(
       }),
     createConversation: (input: {
       /**
-       * 会话归属的项目。**缺省 = 服务端建一个临时工作区**（目录
-       * `<数据目录>/conversations/<会话 id>`）并绑上去 —— 就是输入框下方没选项目时
-       * 直接发消息的那条路。会话的 workspaceId 落库后不可改，所以这一步必须发生在
-       * 创建时，不能事后补绑。
+       * 会话归属的项目（**必填**）：没选项目就不建会话，服务端会以 400 拒。
+       * 会话的 workspaceId 落库后不可改，所以必须在创建时给出。
        */
-      workspaceId?: string;
+      workspaceId: string;
       title?: string;
       backend?: AgentBackend;
       configId?: string;
       modelId?: string;
+      /** 内置会话的显式上下文窗口覆盖；缺省 = 跟随模型上限。 */
+      contextWindow?: number;
       /** 内置 Agent 的思考强度（缺省 = 跟随模型） */
       reasoningEffort?: AiReasoningEffort;
       /** 导入 agent 侧既有会话时带上它的 sessionId */
@@ -1312,6 +1326,20 @@ export function createApi(
           body: JSON.stringify({ conversationId, value }),
         },
       ),
+    /** 切换 acp 会话的其它配置项（permission mode / sandbox / multitask 这类） */
+    setAcpAgentConfigOption: (
+      id: string,
+      conversationId: string,
+      configId: string,
+      value: string | boolean,
+    ) =>
+      request<{ ok: boolean; error?: string }>(
+        API_ROUTES.acpAgentConfigOption.replace(":id", encodeURIComponent(id)),
+        {
+          method: "POST",
+          body: JSON.stringify({ conversationId, configId, value }),
+        },
+      ),
     /**
      * 删 ACP agent 侧的既有会话（删除会话弹窗勾选「同时删除 agent 侧会话」时调用）。
      * `supported: false` = agent 没广告 sessionCapabilities.delete，删不了 —— 前端提示后照常删本地。
@@ -1380,8 +1408,16 @@ export function createApi(
         API_ROUTES.acpAgentAuth.replace(":id", encodeURIComponent(id)),
         { method: "DELETE" },
       ),
-    getConversation: (id: string) =>
-      request<AgentConversation>(`${API_ROUTES.conversations}/${id}/messages`),
+    getConversation: (id: string, cursor?: string, older = false) => {
+      const query = new URLSearchParams();
+      query.set('window', 'true');
+      if (cursor) query.set('cursor', cursor);
+      if (older) query.set('older', 'true');
+      const suffix = query.size ? `?${query}` : '';
+      return request<import('@fizz/contracts/agent-api').ConversationHistoryResult>(
+        `${API_ROUTES.conversations}/${id}/messages${suffix}`,
+      );
+    },
     deleteConversation: (id: string) =>
       request<ConversationSummary[]>(`${API_ROUTES.conversations}/${id}`, {
         method: "DELETE",
@@ -1422,13 +1458,28 @@ export function createApi(
         },
       ),
     /**
-     * 标记会话「已看过」：清掉定时任务触发出来的那颗红点（见 `AgentConversation.unseen`）。
-     * 由 `openConversation` 顺手调用，幂等；应答同样是整份会话清单。
+     * 置顶 / 取消置顶会话（只影响侧栏时间线的排序，不动数据、不碰运行态）。
+     * 应答回整份会话清单，与归档 / 重命名 / 删除同一个用法。
      */
-    markConversationSeen: (id: string) =>
+    pinConversation: (id: string, pinned: boolean) =>
+      request<ConversationSummary[]>(
+        API_ROUTES.conversationPin.replace(":id", id),
+        {
+          method: "PATCH",
+          body: JSON.stringify({ pinned }),
+        },
+      ),
+    /**
+     * 标记会话「已看过」：清掉未查看内容的红点（见 `AgentConversation.unseen`）。
+     * 会话内容在前台显示后调用，幂等；应答同样是整份会话清单。
+     */
+    markConversationSeen: (id: string, unseenRunId?: string | null) =>
       request<ConversationSummary[]>(
         API_ROUTES.conversationSeen.replace(":id", id),
-        { method: "POST" },
+        {
+          method: "POST",
+          ...(unseenRunId !== undefined ? { body: JSON.stringify({ unseenRunId }) } : {}),
+        },
       ),
     /**
      * 设置 / 清除会话记住的模型（每个会话可选不同模型并持久化）。
@@ -1440,18 +1491,29 @@ export function createApi(
         body: JSON.stringify(target),
       }),
     /**
-     * 读待发送队列（会话进行中排队的消息，本轮结束由泵依次发）。
-     * 队列持久化在服务端：刷新 / 换设备都能续上，拖拽排序也跨端一致。
+     * 读服务端权威队列与自动发送状态。
      */
     getConversationQueue: (id: string) =>
-      request<{ items: QueuedMessage[] }>(
+      request<ConversationQueueState>(
         API_ROUTES.conversationQueue.replace(":id", id),
       ),
-    /** 覆盖待发送队列（**全量覆盖**；数组顺序就是发送顺序） */
+    /** 旧客户端兼容；新客户端优先使用按意图修改，避免整表覆盖多端并发变更。 */
     setConversationQueue: (id: string, items: QueuedMessage[]) =>
       request<null>(API_ROUTES.conversationQueue.replace(":id", id), {
         method: "PATCH",
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items } satisfies ConversationQueueInput),
+      }),
+    /** 以原子意图修改服务端队列，避免并发客户端整表覆盖。 */
+    mutateConversationQueue: (id: string, operations: ConversationQueueOperation[]) =>
+      request<ConversationQueueState>(API_ROUTES.conversationQueue.replace(":id", id), {
+        method: "POST",
+        body: JSON.stringify({ operations }),
+      }),
+    /** 服务端执行队首（或指定消息）；浏览器关闭后自然收尾仍由服务端队列泵接管。 */
+    pumpConversationQueue: (id: string, input: ConversationQueuePumpInput = {}) =>
+      request<ConversationQueuePumpResult>(API_ROUTES.conversationQueuePump.replace(":id", id), {
+        method: "POST",
+        body: JSON.stringify(input),
       }),
     /**
      * 探针：这个外部 Agent（ACP）**自己**能选哪些模型（设置页列候选用）。
@@ -1525,6 +1587,22 @@ export function createApi(
         `${API_ROUTES.workspaceFileSearch.replace(":id", id)}?q=${encodeURIComponent(query)}${
           limit ? `&limit=${limit}` : ""
         }`,
+      ),
+    /**
+     * 按文件**正文**搜索工作区（文件面板的内容搜索）。
+     *
+     * 与 `searchWorkspaceFiles` 是两条路：那条只认文件名 / 路径；这条查正文，按文件
+     * 分组返回命中行。远端工作区也是同一条接口（服务端换成 ssh 后端），前端不必区分。
+     */
+    searchWorkspaceFileContents: (
+      id: string,
+      query: string,
+      opts?: { path?: string; limit?: number },
+    ) =>
+      request<FsContentSearchResult>(
+        `${API_ROUTES.workspaceFileContentSearch.replace(":id", id)}?q=${encodeURIComponent(query)}${
+          opts?.path ? `&path=${encodeURIComponent(opts.path)}` : ""
+        }${opts?.limit ? `&limit=${opts.limit}` : ""}`,
       ),
     readWorkspaceFile: (id: string, path: string) =>
       request<AgentFsFile>(
@@ -2410,23 +2488,34 @@ export function createApi(
       }),
 
     /**
+     * 运行中改上下文窗口：把这一轮 run 上的活值改掉，agent 下一个步骤边界的
+     * 压缩判定与 `context-usage.size` 立刻按新窗口走（不必等下一轮）。
+     * 幂等：run 已结束 / ACP = `{ updated: false }`。
+     */
+    setChatContextWindow: (requestId: string, contextWindow: number | null) =>
+      request<ContextWindowSetResult>(API_ROUTES.chatContextWindow, {
+        method: "POST",
+        body: JSON.stringify({ requestId, contextWindow }),
+      }),
+
+    /**
      * 运行中插话（steer）：把一句话（可带附件）递给该会话正在跑的 run，agent 在下一个
      * 工具步骤边界把这整条按 user 消息注入当前轮。**409 = 当前没有运行中的任务** ——
      * 调用方（facade 的 `steer`）据此回落普通发送（附件一起带过去，零损失）。
      */
-    steer: (conversationId: string, text: string, files?: UploadFileRef[]) =>
+    steer: (conversationId: string, text: string, files?: UploadFileRef[], queuedMessageId?: string) =>
       request<SteerResult>(API_ROUTES.chatSteer, {
         method: "POST",
         body: JSON.stringify({
           conversationId,
           text,
           ...(files?.length ? { files } : {}),
+          ...(queuedMessageId ? { queuedMessageId } : {}),
         }),
       }),
 
     /**
-     * 重排还没生效的插话（**整份覆盖**：`ids` 就是新顺序，与队列的
-     * `setConversationQueue` 同语义）。收件箱在服务端的活跃 run 上，409 = 这一轮已经结束。
+     * 重排还没生效的插话（`ids` 就是新顺序）。收件箱在服务端的活跃 run 上，409 = 这一轮已经结束。
      */
     reorderSteers: (conversationId: string, ids: string[]) =>
       request<null>(API_ROUTES.chatSteer, {
@@ -2446,7 +2535,7 @@ export function createApi(
      *  缺省 = 原会话的工作区。 */
     forkConversation: (
       id: string,
-      upToMessageId: string,
+      upToMessageId?: string,
       workspaceId?: string,
     ) =>
       request<ForkResult>(API_ROUTES.conversationFork.replace(":id", id), {
@@ -2529,7 +2618,7 @@ export function createApi(
     },
 
     /**
-     * 手动压缩上下文：与 streamChat 同一套帧协议（compaction-delta / compaction-end），
+     * 压缩上下文：与 streamChat 同一套帧协议（compaction-delta / compaction-end），
      * 但服务端不跑 agent、不注册 run —— 断线即停。
      */
     async streamCompact(
@@ -2719,6 +2808,19 @@ export function createApi(
        */
       uploadChunk: (input: FmUploadChunkInput) =>
         request<FmOpResult>(FILES_API.uploadChunk, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+
+      /**
+       * 让服务端按链接下载到指定目录（`dir` 是服务端上的绝对路径）。
+       *
+       * 这趟下载是后台任务：默认等到完成；`background: true` 立刻回
+       * `{ detached: true, taskId }`。取消 / 转到后台走 `backgroundTask*` 那三条，
+       * 返回 `{ canceled: true }` 同样是正常结局（不该当错误弹红条）。
+       */
+      downloadUrl: (input: FmDownloadUrlInput) =>
+        request<FmDownloadUrlResult>(FILES_API.downloadUrl, {
           method: "POST",
           body: JSON.stringify(input),
         }),

@@ -11,6 +11,33 @@ import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
 
+/**
+ * 会话建好之后下发档位（模式 / 思考档）的时限。
+ *
+ * 这是「锦上添花」的一步：agent 不回包时宁可第一轮按默认档跑，也不能把整条新建链路
+ * 吊死 —— `runRound` 一直等 `newConversation` 返回，草稿标签的 `creating` 就永远清不掉，
+ * 之后每次点发送都会被静默拦下（表现为「发不出去，只能刷新」）。
+ */
+const ACP_CONFIG_APPLY_TIMEOUT_MS = 20_000;
+
+/** 到点就当「没改成」：超时不抛错，agent 保持它自己的默认档。 */
+function withSoftTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise<T | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    void promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 export function createConversationManageActions(
   ctx: ConvInternals,
 ): Pick<
@@ -77,13 +104,16 @@ export function createConversationManageActions(
       const api = get().getApi();
       if (!api) return settle(null);
       /**
-       * `wid` 为空 = 用户没选项目（输入框下方那颗「未指定工作区」）。**不是错误**：
-       * 服务端会当场建一个临时工作区（目录 `<数据目录>/conversations/<会话 id>`）再建会话，
-       * 返回的 `created.workspaceId` 就是它 —— 会话永远绑在真实工作区上。
+       * `wid` 必须落在一个真实项目上：**没选项目就不建会话**（服务端也会以 400 拒）。
+       * 「不选项目」只是输入框上的临时状态，不再是能落库的归属 —— 先提示用户选一个。
        */
       const sourceDraft = draftTabKey ? get().conversationDrafts[draftTabKey] : undefined;
       if (draftTabKey && !sourceDraft) return settle(null);
       const wid = workspaceId ?? (sourceDraft ? sourceDraft.workspaceId : get().activeWorkspaceId);
+      if (!wid) {
+        get().setError("先选择一个项目：会话必须归属某个项目");
+        return settle(null);
+      }
       /**
        * 目录不在了就别建：服务端 `POST /api/conversations` 也有同一道校验（那才是真拦），
        * 但它的错误要等一个往返才回来；这里先拦一道，让**所有入口**（侧栏「新建会话」按钮 /
@@ -123,8 +153,7 @@ export function createConversationManageActions(
             ? draft.permissionMode
             : null;
         const created = await api.createConversation({
-          // 缺省 = 服务端建临时工作区（见 api.createConversation 的注释）
-          ...(wid ? { workspaceId: wid } : {}),
+          workspaceId: wid,
           ...(clean ? { title: clean } : {}),
           ...(target ?? {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
@@ -156,12 +185,16 @@ export function createConversationManageActions(
         set((state) => ({
           conversations: [createdWithSettings, ...state.conversations],
         }));
-        // 没选项目：服务端刚建了个临时工作区 —— 清单不刷新的话顶栏 / 侧栏认不出它
-        if (!wid) set({ workspaces: await api.listWorkspaces() });
+        /**
+         * 会话已经落库、清单里可见：**建会话这一步到此结束** —— 先把 `creating` 放掉。
+         * 下面的档位下发是两次额外的 agent 往返，不该继续占着「正在启动 ACP 会话」的
+         * 转圈状态（那段一旦挂住，草稿标签就再也发不出消息）。
+         */
+        settle(created.id);
         /**
          * 新任务页选好的 ACP 档位：会话一建好就下发。agent 侧 `session/new` 给的默认档
          * 未必是用户选的那个，而这一轮马上就要发 —— 等下一轮再补就是「第一轮按错的档跑」。
-         * 失败不挡发送：pill 会显示回滚后的真实档，用户能看见。
+         * 失败 / 超时不挡发送：pill 会显示回滚后的真实档，用户能看见。
          */
         if (
           created.backend === "acp" &&
@@ -169,13 +202,26 @@ export function createConversationManageActions(
           draft.agentId === created.configId
         ) {
           if (draft.mode)
-            await get().setAcpAgentMode(draft.agentId, created.id, draft.mode);
-          if (draft.thought)
-            await get().setAcpThoughtLevel(
-              draft.agentId,
-              created.id,
-              draft.thought,
+            await withSoftTimeout(
+              get().setAcpAgentMode(draft.agentId, created.id, draft.mode),
+              ACP_CONFIG_APPLY_TIMEOUT_MS,
             );
+          if (draft.thought)
+            await withSoftTimeout(
+              get().setAcpThoughtLevel(
+                draft.agentId,
+                created.id,
+                draft.thought,
+              ),
+              ACP_CONFIG_APPLY_TIMEOUT_MS,
+            );
+          // 其它配置项（permission mode / sandbox / multitask 这类）：逐项下发，失败同样不挡发送
+          for (const [configId, value] of Object.entries(draft.optionValues ?? {})) {
+            await withSoftTimeout(
+              get().setAcpConfigOption(draft.agentId, created.id, configId, value),
+              ACP_CONFIG_APPLY_TIMEOUT_MS,
+            );
+          }
         }
         // 页面切换放到所有异步准备之后：否则新会话会先以空列表露出，档位设置结束后才出现
         // 乐观用户消息，造成消息区闪一下。等待期间用户若切走，迟到结果只并入清单、不抢焦点。
@@ -228,7 +274,9 @@ export function createConversationManageActions(
       if (!api) return;
       try {
         set({ conversations: await api.clearConversation(id) });
-        if (get().slices[id]) writeSlice(id, (s) => ({ ...s, messages: [] }));
+        if (get().slices[id]) writeSlice(id, (s) => ({
+          ...s, messages: [], historyCursor: null, historyStart: 0, historyTotal: 0, historyEndId: null,
+        }));
       } catch (err) {
         get().setError(errorMessage(err));
       }
@@ -255,10 +303,12 @@ export function createConversationManageActions(
         messages: [...s.messages, placeholder],
         streaming: true,
       }));
+      let compactionError: string | null = null;
       try {
         await api.streamCompact(conversationId, assistantId, (frame) => {
           const event = frame.type === "event" ? frame.event : undefined;
           if (!event) return;
+          if (event.type === "error") compactionError = event.message;
           writeSlice(conversationId, (s) => ({
             ...s,
             messages: s.messages.map((m) =>
@@ -283,11 +333,13 @@ export function createConversationManageActions(
           }));
         });
       } catch (err) {
-        get().setError(errorMessage(err));
+        compactionError = errorMessage(err);
       } finally {
         writeSlice(conversationId, (s) => ({ ...s, streaming: false }));
         await get().reloadConversation(conversationId);
       }
+      // 流里的错误先挂在临时占位消息上，会随上面的权威历史刷新移除；刷新结束后再交给全局常驻 toast。
+      if (compactionError) get().setError(compactionError);
     },
     deleteMessage: async (messageId, scope) => {
       // 分屏时删的是**本标签**那条会话里的消息，不是焦点会话的
@@ -334,6 +386,14 @@ export function createConversationManageActions(
       // 已经有一个删除在飞（另一个入口刚点的）：别在它上面再叠一次「删 + 发」——
       // 那样两条回拉会互相盖，历史可能停在错的那一份
       if (readSlice(conversationId).deleting) return false;
+      /**
+       * 这一轮还在跑：`deleteMessagesFrom` 会**静默早退**（它自己有守卫），随后 `send`
+       * 看到「在跑」就把它塞进队列 —— 结果是「历史没截断、消息排进了队」，和点这颗钮
+       * 的意思（从这里重新开始）完全两样。按钮在跑着时本来就隐藏，这里是兜底：
+       * 明确返回 `false`，让输入框把草稿与编辑态原样还给用户。
+       */
+      if (readSlice(conversationId).streaming || (conversationId && get().runningConversations[conversationId]))
+        return false;
       await get().deleteMessagesFrom(messageId, conversationId);
       return get().send(text, files, onStarted, conversationId);
     },

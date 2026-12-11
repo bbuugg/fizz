@@ -13,6 +13,7 @@
  * - `prompt()` 的语义统一成「整轮结束才 resolve」（v2 把 idle `state_update` 折算成 stop）。
  * - 权限选项 / 答复结构两个版本本来就同形，直接复用。
  */
+import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 
 /** 支持的 ACP 协议版本 */
 export type AcpProtocolVersion = 'v1' | 'v2'
@@ -191,6 +192,9 @@ export interface AcpConnectInput {
 /** 一个已建立的 ACP 连接（协议版本无关） */
 export interface AcpConnection {
   readonly version: AcpProtocolVersion
+  /** 可选原生历史注入。只由确实支持的适配器实现，不猜测 ACP 扩展 RPC。
+   * unsupported 必须保证零写入；抛错表示结果不确定，调用方不可继续 inline 重试。 */
+  injectHistory?(sessionId: string, messages: AgentChatMessage[]): Promise<'injected' | 'unsupported'>
   /** 发 initialize，返回规整后的能力；重复调用返回同一结果 */
   initialize(): Promise<AcpInitResult>
   newSession(cwd: string, mcpServers?: AcpMcpServer[]): Promise<AcpNewSessionResult>
@@ -201,8 +205,12 @@ export interface AcpConnection {
   closeSession(sessionId: string): Promise<void>
   /** `session/cancel`：取消该会话进行中的轮次（通知，不等回包） */
   cancelTurn(sessionId: string): Promise<void>
-  /** `session/set_config_option`；返回最新的 configOptions */
-  setConfigOption(sessionId: string, configId: string, value: string): Promise<unknown[] | null>
+  /** `session/set_config_option`；返回最新的 configOptions。boolean 项传布尔值 */
+  setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+  ): Promise<unknown[] | null>
   /** `session/set_mode`（仅 v1；v2 抛错） */
   setMode(sessionId: string, modeId: string): Promise<void>
   /** `session/list`（探针 / 导入用） */

@@ -71,12 +71,13 @@ afterEach(() => {
 const flush = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe('getWorkspaceFileIndex', () => {
-  it('本地优先用 ripgrep 一次性列全量', async () => {
+  it('本地优先用 ripgrep 一次性列全量，并从文件路径反推目录', async () => {
     listMock.mockResolvedValue(['src/a.php', 'b.ts'])
     const index = await getWorkspaceFileIndex(treeBackend({}), 'ws-1')
     expect(index.entries).toEqual([
-      { path: 'src/a.php', name: 'a.php' },
-      { path: 'b.ts', name: 'b.ts' }
+      { path: 'src/a.php', name: 'a.php', kind: 'file' },
+      { path: 'b.ts', name: 'b.ts', kind: 'file' },
+      { path: 'src', name: 'src', kind: 'dir' }
     ])
     expect(index.truncated).toBe(false)
   })
@@ -157,7 +158,7 @@ describe('getWorkspaceFileIndex', () => {
       node_modules: [{ name: 'dep.js', type: 'file' }]
     })
     const index = await getWorkspaceFileIndex(backend, 'ws-1')
-    expect(index.entries.map((e) => e.path)).toEqual(['src/a.ts'])
+    expect(index.entries.map((e) => e.path)).toEqual(['src/a.ts', 'src'])
   })
 
   it('远端走一次 find，不用为每个目录付往返', async () => {
@@ -167,7 +168,7 @@ describe('getWorkspaceFileIndex', () => {
       find: vi.fn(async () => ['r/a.ts', 'r/b.ts'])
     } as unknown as WorkspaceBackend
     const index = await getWorkspaceFileIndex(backend, 'ws-remote')
-    expect(index.entries.map((e) => e.path)).toEqual(['r/a.ts', 'r/b.ts'])
+    expect(index.entries.map((e) => e.path)).toEqual(['r/a.ts', 'r/b.ts', 'r'])
     expect(backend.readDir).not.toHaveBeenCalled()
   })
 })

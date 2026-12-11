@@ -11,7 +11,7 @@ import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { ApiError } from '@fizz/agent-client/api'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { FsListResult } from '@fizz/contracts/agent-api'
+import type { FsContentSearchResult, FsListResult } from '@fizz/contracts/agent-api'
 
 /**
  * 文件面板的**数据来源**抽象。
@@ -43,6 +43,16 @@ export interface FilesSource {
   /** 媒体文件的**可播放 URL**（图片 / 视频 / 音频预览用） */
   mediaUrl(path: string): Promise<string>
   read(path: string): Promise<{ content?: string; binary?: boolean; size?: number } | null>
+  /**
+   * 按文件正文搜索（文件面板的搜索框）。
+   *
+   * 只有工作区来源实现 —— 容器来源没有对应的服务端接口，面板据此不渲染搜索入口。
+   * 失败时**抛错**（面板用 toast 提示错误），不像文件名搜索那样静默返回空列表。
+   */
+  searchContent?(
+    query: string,
+    opts?: { path?: string; limit?: number }
+  ): Promise<FsContentSearchResult>
   /** 写文件；返回错误文本，null = 成功 */
   write(path: string, content: string): Promise<string | null>
   /** 删除文件或目录（递归）；返回错误文本，null = 成功。不支持时返回 '不支持' */
@@ -166,6 +176,11 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
       Promise.resolve<FsListResult>({ entries: [] }),
     mediaUrl: async (path) => (await getApp()?.fetchWorkspaceMedia(workspaceId, path)) ?? '',
     read: (path) => getApp()?.readWorkspaceFile(workspaceId, path) ?? Promise.resolve(null),
+    searchContent: async (query, opts) => {
+      const app = getApp()
+      if (!app) throw new Error(t('未连接'))
+      return app.searchWorkspaceFileContents(workspaceId, query, opts)
+    },
     write: (path, content) =>
       notifying('write', () =>
         getApp()?.writeWorkspaceFile(workspaceId, path, content) ?? Promise.resolve(t('未连接'))

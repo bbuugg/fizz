@@ -16,8 +16,8 @@
  * `docker ps` 里仍是 Up，但用户已经点了停止 —— 门必须收起对话面板、卡片写「停止中」，
  * 否则用户点了停止还停在对话里，看着像没停成（用户报过）。
  *
- * ⚠️ **打开项目不自动启动容器**：起停都由用户决定（卡片上的「启动 / 重试」，或侧栏项目菜单的
- * 「容器状态 → 启动容器」）。以前这里挂载时会对 `stopped` 发一次启动，用户报过「只是切到会话，
+ * ⚠️ **打开项目不自动启动容器**：起停都由用户决定（卡片上的「启动 / 重试」，或会话行
+ * 右键「项目设置」里的「容器状态」）。以前这里挂载时会对 `stopped` 发一次启动，用户报过「只是切到会话，
  * 过一会容器自己起来了」—— 白白占内存，也让「停止」变成一次性的。
  *
  * ⚠️ **卡片只在快照到手后才有意义**（`pending` = 还没有）：快照没到时不能下任何结论，
@@ -256,7 +256,6 @@ export function ContainerStartupView({
             <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
               <dt className="w-16 shrink-0 text-muted-foreground">镜像</dt>
               <dd
-                data-selectable
                 className="min-w-0 flex-1 font-mono break-all text-foreground/80"
               >
                 {project?.imageTag ?? workspace.container?.image}
@@ -265,9 +264,7 @@ export function ContainerStartupView({
             {dockerDown && reason && (
               <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
                 <dt className="w-16 shrink-0 text-muted-foreground">原因</dt>
-                {/* `data-selectable`：全局 body 禁选，这段 daemon 报错是给人复制去搜的（同上） */}
                 <dd
-                  data-selectable
                   className="min-w-0 flex-1 font-mono break-words text-foreground/80"
                 >
                   {reason}
@@ -443,7 +440,7 @@ export function ContainerStartupView({
  * 容器项目的门：**只按状态分流**，不主动启动。
  *
  * `running` → 渲染 `children`；否则渲染启动态卡片，等用户点「启动 / 重试」，
- * 或者从侧栏项目菜单的「容器状态」里启动。
+ * 或者从会话行右键「项目设置」里的「容器状态」启动。
  *
  * ⚠️ `workspaceId` **必须由调用方给**，不读 `app.activeWorkspaceId`：门挂在每个标签上
  * （见下面的 `ContainerTabGate`），标签可以来自别的工作区 —— 拿「当前工作区」判，会把

@@ -7,30 +7,34 @@
  */
 import { BranchTargetDialog } from '@fizz/agent-kit/features/chat/BranchTargetDialog'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export function ForkDialog({
   app,
+  conversationId,
   messageId,
   open,
   onOpenChange
 }: {
   app: AgentApp
-  /** 签出终点（含该条）；null = 弹窗关闭 */
-  messageId: string | null
+  /** 侧栏显式指定来源；消息面板默认使用自身会话作用域。 */
+  conversationId?: string
+  /** 签出终点（含该条）；不传 = 整条会话。 */
+  messageId?: string | null
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const t = useT()
   return (
     <BranchTargetDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="从此签出"
-      description="以这条消息为终点分出新会话，原会话不受影响。"
-      confirmLabel="签出"
-      busyLabel="签出中…"
+      title={t('从此签出')}
+      description={t('复制当前会话历史（或截至所选消息），创建独立分支；原会话不受影响。')}
+      confirmLabel={t('签出')}
+      busyLabel={t('签出中…')}
       onSubmit={async (target) => {
-        if (!messageId) return
-        await app.forkConversation(messageId, target)
+        await app.forkConversation(messageId ?? undefined, target, conversationId)
       }}
     />
   )

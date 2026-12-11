@@ -3,6 +3,7 @@
 import {
   createContext,
   useContext,
+  memo,
   type ComponentType,
   type ReactNode,
 } from 'react'
@@ -71,7 +72,7 @@ export function usePanelRegistry(): PanelRegistryRuntime {
 }
 
 /** 内容层的通用出口：具体 React 面板由外部贡献提供。 */
-export function PanelContentSlot({ tabKey, active }: PanelContentProps) {
+export const PanelContentSlot = memo(function PanelContentSlot({ tabKey, active }: PanelContentProps) {
   const { registry } = usePanelRegistry()
   const contribution = registry.resolve(tabKey)
   if (!contribution) {
@@ -83,7 +84,7 @@ export function PanelContentSlot({ tabKey, active }: PanelContentProps) {
   }
   const Content = contribution.Content
   return <Content tabKey={tabKey} active={active} />
-}
+})
 
 /** 标签条的通用出口：标签名、图标与状态由外部贡献负责。 */
 export function PanelTabMetaSlot({ tabKey, children }: PanelTabMetaProps) {

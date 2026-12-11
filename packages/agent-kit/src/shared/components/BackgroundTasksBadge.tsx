@@ -59,6 +59,7 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronRight,
+  Download,
   Eraser,
   FolderOpen,
   GitBranch,
@@ -439,6 +440,9 @@ export function BackgroundTasksBadge({
                     <div className="flex min-w-0 items-center gap-1">
                       {task.kind === 'git-clone' && (
                         <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                      )}
+                      {task.kind === 'file-download' && (
+                        <Download className="size-3 shrink-0 text-muted-foreground" />
                       )}
                       {/* 标题不占 flex-1：让后面的图标紧贴它，长标题自己截断（shrink 照旧生效） */}
                       <span

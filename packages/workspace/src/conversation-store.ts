@@ -1,11 +1,12 @@
 /**
  * 会话的**目录式**存储：每个会话在项目的 `<项目>/.fizz/conversation/<会话 id>/` 下
- * 落两份文件。
+ * 落配置、索引与历史三份文件（旧的合并格式仍可读）。
  *
  * - `config.json` —— 这个会话「用哪个模型 / 哪个外部 Agent」的配置
  *   （`backend` / `configId` / `modelId` / `mcpServerIds`）；用某个模型发消息、
  *   或在下拉里改选，都会更新它；
- * - `conversation.json` —— 会话数据（标题 / 消息 / 时间 / 用量 / 队列 / 归档时间）。
+ * - `conversation.json` —— 轻量索引（标题 / 消息数 / 时间 / 用量 / 队列 / 归档时间）。
+ * - `messages.json` —— 完整消息，打开会话才装载；只改标题或配置不重写历史。
  *
  * 为什么从 `agent-core.json` 里搬出来：会话是**跟着项目走**的资产，放在项目目录里可以
  * 随项目一起复制 / 备份 / 迁移；`agent-core.json` 只留「这台机器上有哪些工作区、模型、
@@ -16,9 +17,10 @@
  * `<数据目录>/conversations/<会话 id>/`。项目目录不存在时**绝不**递归创建它
  * （那会在磁盘上凭空长出一个空项目目录），只写兜底位置。
  */
-import { promises as fs } from 'node:fs'
+import { promises as fs, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
+  AcpConfigOptionsState,
   AcpContextUsage,
   AcpModesState,
   AcpPermissionMode,
@@ -28,6 +30,7 @@ import type {
   AgentConversation,
   AgentWorkspace,
   ConversationUsage,
+  ConversationAcpBinding,
   QueuedMessage
 } from '@fizz/contracts/types'
 
@@ -39,8 +42,83 @@ export const CONVERSATION_DIR = 'conversation'
 export const CONVERSATION_CONFIG_FILE = 'config.json'
 /** 会话的数据文件名 */
 export const CONVERSATION_DATA_FILE = 'conversation.json'
-/** 两份文件的结构版本（将来结构变更时用于迁移） */
-export const CONVERSATION_FILES_VERSION = 1
+/** 会话文件结构版本（将来结构变更时用于迁移） */
+export const CONVERSATION_FILES_VERSION = 2
+export const CONVERSATION_MESSAGES_FILE = 'messages.json'
+
+// 完整历史只在打开 / 搜索 / 用量统计时读。索引不持有强引用，最近 8 份保温。
+const recentMessages = new Map<string, AgentChatMessage[]>()
+const savedMessages = new Map<string, WeakRef<AgentChatMessage[]>>()
+const messageCounts = new WeakMap<AgentConversation, number>()
+const lazyMessagePaths = new WeakMap<AgentConversation, string>()
+const lazySnapshots = new Map<string, Set<WeakRef<AgentConversation>>>()
+
+function materializeMessages(conversation: AgentConversation, messages: AgentChatMessage[]) {
+  Object.defineProperty(conversation, 'messages', { enumerable: true, configurable: true, writable: true, value: messages })
+  messageCounts.delete(conversation)
+  lazyMessagePaths.delete(conversation)
+}
+
+function rememberMessages(path: string, messages: AgentChatMessage[]) {
+  recentMessages.delete(path)
+  recentMessages.set(path, messages)
+  savedMessages.set(path, new WeakRef(messages))
+  while (recentMessages.size > 8) recentMessages.delete(recentMessages.keys().next().value!)
+}
+
+function deferMessages(conversation: AgentConversation, path: string, count: number) {
+  let snapshots = lazySnapshots.get(path)
+  if (!snapshots) { snapshots = new Set(); lazySnapshots.set(path, snapshots) }
+  for (const ref of snapshots) if (!ref.deref()) snapshots.delete(ref)
+  snapshots.add(new WeakRef(conversation))
+  lazyMessagePaths.set(conversation, path)
+  messageCounts.set(conversation, count)
+  Object.defineProperty(conversation, 'messages', { enumerable: true, configurable: true,
+    get() {
+      const messages = messagesForScan(conversation)
+      // 一旦被业务读取就是一份固定快照，绝不能 GC 后又从同一路径读到新版历史。
+      materializeMessages(conversation, messages)
+      rememberMessages(path, messages)
+      return messages
+    }
+  })
+}
+
+/** 搜索 / 聚合只临时读取，不能把扫过的每一份历史都永久挂回会话索引。 */
+export function messagesForScan(conversation: AgentConversation): AgentChatMessage[] {
+  const path = lazyMessagePaths.get(conversation)
+  if (!path) return conversation.messages
+  const cached = recentMessages.get(path)
+  if (cached) return cached
+  const messages = JSON.parse(readFileSync(path, 'utf8')) as AgentChatMessage[]
+  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
+  rememberMessages(path, messages)
+  return messages
+}
+
+/** 批量检索用异步 I/O；只保留最近少量历史，不触发会话的同步访问器。 */
+export async function messagesForScanAsync(conversation: AgentConversation): Promise<AgentChatMessage[]> {
+  const path = lazyMessagePaths.get(conversation)
+  if (!path) return conversation.messages
+  const cached = recentMessages.get(path)
+  if (cached) return cached
+  const version = savedMessages.get(path)
+  const messages = JSON.parse(await fs.readFile(path, 'utf8')) as AgentChatMessage[]
+  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
+  if (lazyMessagePaths.get(conversation) !== path) return conversation.messages
+  // 读盘期间可能有新一轮落盘，不能把旧读结果盖回最新缓存。
+  if (savedMessages.get(path) === version) rememberMessages(path, messages)
+  return messages
+}
+
+export function conversationSummary(conversation: AgentConversation) {
+  const summary: Record<string, unknown> = {}
+  for (const key of Object.keys(conversation)) {
+    if (key !== 'messages') summary[key] = conversation[key as keyof AgentConversation]
+  }
+  return { ...summary, messageCount: messageCounts.get(conversation) ?? conversation.messages.length } as
+    Omit<AgentConversation, 'messages'> & { messageCount: number }
+}
 
 /** 隐藏目录自带一份 .gitignore：会话属于本地数据，不该被提交 */
 const GITIGNORE_CONTENT = '# Fizz 本地数据（工作区配置 / 会话记录，不入版本库）\n*\n'
@@ -51,11 +129,15 @@ interface ConversationConfigFile {
   backend?: AgentBackend
   configId?: string
   modelId?: string
+  /** 内置会话单独设置的上下文窗口；缺省 = 跟随模型上限 */
+  contextWindow?: number
   mcpServerIds?: string[]
   /** ACP 会话的 Session Modes 快照（见 AgentConversation.acpModes） */
   acpModes?: AcpModesState
   /** ACP 会话的思考档快照（见 AgentConversation.acpThoughtLevel） */
   acpThoughtLevel?: AcpThoughtLevelState
+  /** ACP 会话的其它配置项（见 AgentConversation.acpOptions） */
+  acpOptions?: AcpConfigOptionsState
   /** ACP 会话的权限答复策略（见 AgentConversation.acpPermissionMode） */
   acpPermissionMode?: AcpPermissionMode
   /** ACP agent 上报的上下文占用（见 AgentConversation.acpContextUsage） */
@@ -72,15 +154,23 @@ interface ConversationDataFile {
   createdAt: number
   updatedAt: number
   acpSessionId?: string
+  unifiedTimeline?: true
+  acpBindings?: ConversationAcpBinding[]
   queuedMessages?: QueuedMessage[]
+  queuePaused?: boolean
+  queuePausedReason?: 'failed'
+  queueDispatchedIds?: string[]
   archivedAt?: number
+  /** 置顶时间（见 `AgentConversation.pinnedAt`）；与 `archivedAt` 一样是**白名单**，漏了会重启丢 */
+  pinnedAt?: number
   /**
-   * 「定时任务起的会话，用户还没点开过」（见 `AgentConversation.unseen`）。
+   * 「有尚未查看的内容」（定时任务新建 / 任意一轮结束，见 `AgentConversation.unseen`）。
    *
    * ⚠️ 这一份是**白名单**：`splitConversation` / `mergeConversation` 都得认它，
    * 漏一处就会「重启后红点全没了」（写盘丢 / 读盘丢各是一种）。
    */
   unseen?: boolean
+  unseenRunId?: string
   totalUsage?: ConversationUsage
 }
 
@@ -212,11 +302,15 @@ function splitConversation(conversation: AgentConversation): {
     ...(conversation.backend ? { backend: conversation.backend } : {}),
     ...(conversation.configId ? { configId: conversation.configId } : {}),
     ...(conversation.modelId ? { modelId: conversation.modelId } : {}),
+    ...(typeof conversation.contextWindow === 'number' && Number.isFinite(conversation.contextWindow) && conversation.contextWindow > 0
+      ? { contextWindow: Math.floor(conversation.contextWindow) }
+      : {}),
     // 空数组与「没选」语义一致（都不接任何 MCP），不写空数组
     ...(conversation.mcpServerIds?.length ? { mcpServerIds: conversation.mcpServerIds } : {}),
     // ACP 运行态快照：缺省不写（存量会话 / 非 acp 会话天然没有）
     ...(conversation.acpModes ? { acpModes: conversation.acpModes } : {}),
     ...(conversation.acpThoughtLevel ? { acpThoughtLevel: conversation.acpThoughtLevel } : {}),
+    ...(conversation.acpOptions ? { acpOptions: conversation.acpOptions } : {}),
     ...(conversation.acpPermissionMode ? { acpPermissionMode: conversation.acpPermissionMode } : {}),
     ...(conversation.acpContextUsage ? { acpContextUsage: conversation.acpContextUsage } : {})
   }
@@ -229,10 +323,17 @@ function splitConversation(conversation: AgentConversation): {
     createdAt: conversation.createdAt,
     updatedAt: conversation.updatedAt,
     ...(conversation.acpSessionId ? { acpSessionId: conversation.acpSessionId } : {}),
+    ...(conversation.unifiedTimeline ? { unifiedTimeline: true } : {}),
+    ...(conversation.acpBindings?.length ? { acpBindings: conversation.acpBindings } : {}),
     ...(conversation.queuedMessages?.length ? { queuedMessages: conversation.queuedMessages } : {}),
+    ...(conversation.queuePaused ? { queuePaused: true } : {}),
+    ...(conversation.queuePausedReason ? { queuePausedReason: conversation.queuePausedReason } : {}),
+    ...(conversation.queueDispatchedIds?.length ? { queueDispatchedIds: conversation.queueDispatchedIds } : {}),
     ...(conversation.archivedAt ? { archivedAt: conversation.archivedAt } : {}),
+    ...(conversation.pinnedAt ? { pinnedAt: conversation.pinnedAt } : {}),
     // 「还没被点开」的红点标记：false / 缺省都不写（见 ConversationDataFile.unseen）
     ...(conversation.unseen ? { unseen: true } : {}),
+    ...(conversation.unseen && conversation.unseenRunId ? { unseenRunId: conversation.unseenRunId } : {}),
     ...(conversation.totalUsage ? { totalUsage: conversation.totalUsage } : {})
   }
   return { config, data }
@@ -261,9 +362,16 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     workspaceId: typeof data.workspaceId === 'string' ? data.workspaceId : '',
     title: typeof data.title === 'string' && data.title ? data.title : '新会话',
     messages: Array.isArray(data.messages) ? data.messages : [],
+    ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
+    ...(Array.isArray(data.acpBindings) ? { acpBindings: data.acpBindings.filter((b) =>
+      b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
+      (!b.coveredThrough || typeof b.coveredThrough === 'string')) } : {}),
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),
+    ...(typeof config.contextWindow === 'number' && Number.isFinite(config.contextWindow) && config.contextWindow > 0
+      ? { contextWindow: Math.floor(config.contextWindow) }
+      : {}),
     createdAt: typeof data.createdAt === 'number' ? data.createdAt : Date.now(),
     updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
     ...(typeof data.acpSessionId === 'string' && data.acpSessionId
@@ -275,6 +383,7 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     // ACP 运行态：读盘是「不可信输入」，只做形状存在性判断（更深校验留给 upsert 侧）
     ...(config.acpModes ? { acpModes: config.acpModes } : {}),
     ...(config.acpThoughtLevel ? { acpThoughtLevel: config.acpThoughtLevel } : {}),
+    ...(config.acpOptions ? { acpOptions: config.acpOptions } : {}),
     ...(config.acpPermissionMode === 'allow' || config.acpPermissionMode === 'confirm'
       ? { acpPermissionMode: config.acpPermissionMode }
       : {}),
@@ -282,9 +391,16 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(Array.isArray(data.queuedMessages) && data.queuedMessages.length
       ? { queuedMessages: data.queuedMessages }
       : {}),
+    ...(data.queuePaused === true ? { queuePaused: true } : {}),
+    ...(data.queuePausedReason === 'failed' ? { queuePausedReason: 'failed' as const } : {}),
+    ...(Array.isArray(data.queueDispatchedIds) && data.queueDispatchedIds.length
+      ? { queueDispatchedIds: data.queueDispatchedIds.filter((id) => typeof id === 'string').slice(-512) }
+      : {}),
     ...(typeof data.archivedAt === 'number' ? { archivedAt: data.archivedAt } : {}),
+    ...(typeof data.pinnedAt === 'number' ? { pinnedAt: data.pinnedAt } : {}),
     // 只认严格的 `true`：读盘是不可信输入，`"false"` / `1` 之类一律当没这个标记
     ...(data.unseen === true ? { unseen: true } : {}),
+    ...(data.unseen === true && typeof data.unseenRunId === 'string' ? { unseenRunId: data.unseenRunId } : {}),
     ...(data.totalUsage ? { totalUsage: data.totalUsage } : {})
   }
 }
@@ -296,13 +412,43 @@ async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> 
   await fs.rename(tmp, filePath)
 }
 
+/**
+ * 只改写 `conversation.json`，**不动** `config.json`。
+ *
+ * 装载期「认领」用（见 `JsonStore.loadConversationsFromDisk`）：只换 `workspaceId`，
+ * 没理由顺手按内存里的合并结果重写一遍模型配置 —— 那份配置可能是缺的 / 手改的，
+ * 重写等于替用户改配置。
+ */
+export async function rewriteConversationData(
+  root: string,
+  conversation: AgentConversation
+): Promise<void> {
+  await writeConversation(root, conversation, true)
+}
+
 /** 把一个会话写进它所属根目录下的会话目录（目录会就地补齐） */
-export async function writeConversation(root: string, conversation: AgentConversation): Promise<void> {
+export async function writeConversation(root: string, conversation: AgentConversation, dataOnly = false): Promise<void> {
   const { dir, configPath, dataPath } = conversationPaths(root, conversation.id)
   await fs.mkdir(dir, { recursive: true })
   const { config, data } = splitConversation(conversation)
-  await writeJsonAtomic(configPath, config)
-  await writeJsonAtomic(dataPath, data)
+  const messagesPath = join(dir, CONVERSATION_MESSAGES_FILE)
+  // 先落历史再落索引，失败时不能把旧消息替换成空历史。
+  if (savedMessages.get(messagesPath)?.deref() !== data.messages) {
+    // 覆盖磁盘前冻结仍活着的懒快照；否则未读旧快照会读到新版甚至已删除文件。
+    const snapshots = lazySnapshots.get(messagesPath)
+    const pending = snapshots ? [...snapshots].map(ref => ref.deref()).filter((item): item is AgentConversation =>
+      !!item && lazyMessagePaths.get(item) === messagesPath) : []
+    if (pending.length) {
+      const previous = await messagesForScanAsync(pending[0]!)
+      for (const snapshot of pending) materializeMessages(snapshot, previous)
+    }
+    lazySnapshots.delete(messagesPath)
+    await writeJsonAtomic(messagesPath, data.messages)
+    rememberMessages(messagesPath, data.messages)
+  }
+  if (!dataOnly) await writeJsonAtomic(configPath, config)
+  const { messages, ...metadata } = data
+  await writeJsonAtomic(dataPath, { ...metadata, messageCount: messages.length })
 }
 
 /** 读一个会话目录；目录不存在 / 数据文件不可用时返回 null */
@@ -317,7 +463,25 @@ export async function readConversationDir(dir: string): Promise<AgentConversatio
       // config.json 缺失 / 损坏：模型目标为空（界面显示「选择模型」），会话数据照常可用
       config = null
     }
-    return mergeConversation(config, data)
+    const rawData = data as { version?: number; messageCount?: number; messages?: AgentChatMessage[] }
+    const conversation = mergeConversation(config, data)
+    if (!conversation) return null
+    if ((rawData.version ?? 1) < 2 || Array.isArray(rawData.messages)) {
+      // 一次迁移一份，旧格式仍可读；迁移失败保留内存历史和原文件，不丢会话。
+      try {
+        const count = conversation.messages.length
+        await writeConversation(join(dir, '..'), conversation, true)
+        deferMessages(conversation, join(dir, CONVERSATION_MESSAGES_FILE), count)
+      }
+      catch (error) { console.error('[conversation] 历史拆分失败：', error) }
+      return conversation
+    }
+    const path = join(dir, CONVERSATION_MESSAGES_FILE)
+    // 不跨 JsonStore 实例沿用历史缓存：重新打开必须以磁盘为真源。
+    recentMessages.delete(path)
+    savedMessages.delete(path)
+    deferMessages(conversation, path, typeof rawData.messageCount === 'number' ? rawData.messageCount : 0)
+    return conversation
   } catch {
     return null
   }
@@ -325,6 +489,15 @@ export async function readConversationDir(dir: string): Promise<AgentConversatio
 
 /** 删掉一个会话目录（整个目录，含两份文件）；不存在时静默通过 */
 export async function removeConversationDir(dir: string): Promise<void> {
+  const path = join(dir, CONVERSATION_MESSAGES_FILE)
+  const snapshots = lazySnapshots.get(path)
+  for (const ref of snapshots ?? []) {
+    const snapshot = ref.deref()
+    if (snapshot && lazyMessagePaths.get(snapshot) === path) materializeMessages(snapshot, messagesForScan(snapshot))
+  }
+  lazySnapshots.delete(path)
+  recentMessages.delete(join(dir, CONVERSATION_MESSAGES_FILE))
+  savedMessages.delete(join(dir, CONVERSATION_MESSAGES_FILE))
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
 }
 

@@ -6,13 +6,14 @@
  */
 import type {
   AgentChatMessage,
-  AgentConversation,
+  ConversationHistoryResult,
   ChatRunSummary,
   ChatStreamFrame,
   UploadFileRef,
 } from "@fizz/contracts/agent-api";
 import type { QueuedMessage } from "@fizz/contracts/types";
 import { assistantSliceId, buildUserParts } from "@fizz/contracts/agent-api";
+import { resolveEffectiveContextWindow } from "@fizz/contracts/types";
 import {
   applyEvent,
   textOf,
@@ -32,6 +33,7 @@ import { loadQueue, loadQueuePaused, saveQueue } from "../storage";
 import { subscribing, reconciling, sleep, sleepReconnect } from "../reconnect";
 import { isSteerAssistant } from "../state";
 import type { ConvCore } from "./context";
+import type { ConvSlice } from "../types";
 
 /** 历史提供顺序；当前轮及更新代次的本地消息仍由直播持有，不能被旧快照覆盖。 */
 function mergeHistory(
@@ -39,6 +41,7 @@ function mergeHistory(
   local: AgentChatMessage[],
   assistantId?: string,
   preserveLocal = false,
+  replayIds = false,
 ): AgentChatMessage[] {
   const localById = new Map(local.map((m) => [m.id, m]));
   // 服务重启后运行中快照可能只含本轮提问。先按真实 id 锚定它在本地的位置，
@@ -56,16 +59,33 @@ function mergeHistory(
    * （用户报的「发出的消息跑到上一条 AI 回复上方」）。服务端 `carryOverIds` 已经在按轮
    * 换回原 id，这里是同一件事的第二道闸：漏了一条路也不至于把历史挂错位置。
    *
-   * 判据是「本地不短于历史，且前 history.length 条与历史**同角色**」——同角色序列
-   * （u/a 交替）对得上才认为本地那一段就是同一批历史，把被覆盖的前缀丢掉。对不上就
-   * 退回按 id 求差：宁可多挂一条，也不吃掉用户刚发的那条。
+   * 三条判据按「身份可信度」从高到低：
+   * 1. `replayIds`（旧 ACP transcript 回放）：id 本来就是现编的，同角色序列对得上就认；
+   * 2. 统一时间线：id 是稳定身份 —— 只要本地与历史**有任何一个 id 交集**，就老老实实
+   *    按 id 求差，绝不按角色猜（否则补回的旧轮次会吞掉恰好同角色的本轮提问和占位）；
+   * 3. 一个 id 都对不上（旧会话迁入时 `adoptAcpTimeline` 把整批 id 换成了回放 id）：
+   *    按「角色 + 正文」对齐**前缀**，只丢掉被历史覆盖的那一段。这里必须比角色严 ——
+   *    同角色不同正文的旧轮次不能吞，本轮乐观提问 / 直播占位也不能被当成旧历史丢掉。
    */
-  const covered =
-    ordered.length > 0 &&
-    local.length >= ordered.length &&
-    ordered.every((m, index) => local[index]?.role === m.role)
-      ? ordered.length
-      : 0;
+  const covered = (() => {
+    if (!ordered.length || !local.length) return 0
+    if (replayIds) {
+      return local.length >= ordered.length &&
+        ordered.every((m, index) => local[index]?.role === m.role)
+        ? ordered.length
+        : 0;
+    }
+    const knownIds = new Set(ordered.map((m) => m.id));
+    if (local.some((m) => knownIds.has(m.id))) return 0;
+    let aligned = 0;
+    while (aligned < local.length && aligned < ordered.length) {
+      const before = local[aligned];
+      const after = ordered[aligned];
+      if (before.role !== after.role || textOf(before) !== textOf(after)) break;
+      aligned += 1;
+    }
+    return aligned;
+  })();
   return [
     ...ordered.map((m) =>
       preserveLocal || (assistantId && isSteerAssistant(m, assistantId))
@@ -74,6 +94,21 @@ function mergeHistory(
     ),
     ...local.filter((m, index) => index >= covered && !known.has(m.id)),
   ];
+}
+
+/**
+ * 回放历史与本地是不是「已经是同一份」（本地条数不少于回放，且同位置角色一致）。
+ *
+ * 回放的消息 id 是现编的（`u-replay-N` / `a-replay-N`），内容再一样，按整份替换写回去也会
+ * 把每条消息的 id 换掉：React 把整段历史当新节点重挂载（图片重走骨架、列表跳一下），
+ * 观感就是「刚发完消息，一堆历史又出现了一遍」，本轮提问还可能被顶走。
+ *
+ * 只在本地**已经覆盖**回放时跳过重写；回放更长（本地确实缺消息）仍按权威历史采纳。
+ */
+function replayCoversLocal(history: AgentChatMessage[], local: AgentChatMessage[]): boolean {
+  if (!local.length || !history.length) return false
+  return local.length >= history.length &&
+    history.every((m, index) => local[index]?.role === m.role)
 }
 
 export function createConversationRunLoop(ctx: ConvCore) {
@@ -86,7 +121,9 @@ export function createConversationRunLoop(ctx: ConvCore) {
     markRunning,
     persistTarget,
     syncQueueToServer,
-    fetchQueue,
+    flushQueueWrites,
+    hasPendingQueueWrites,
+    refreshConversationQueue,
     guardTarget,
     waitConversationsLoaded,
     resolveConvId,
@@ -204,34 +241,20 @@ export function createConversationRunLoop(ctx: ConvCore) {
       let halted: "error" | "aborted" | null = null;
       for (;;) {
         /**
-         * 每次（重）接入前先把占位清空：回放是从帧日志**头部**开始的，清空后回放出来的
-         * parts 与断线前完全一致（服务端 `compactFrames` 只合并不丢帧，见
-         * `lib/server/chat-run.ts`）。不清就会把断线前那截又追加一遍，正文重复。
-         */
-        writeSlice(conversationId, (s) => ({
-          ...s,
-          // 插话拆分出的后继助手（`assistantSliceId()` 的形状，见 contracts）也是这一轮的
-          // 占位：回放会从帧日志头部重建整轮（含 user-injected 的拆分），不清会把
-          // 后继段里已有的 parts 又追加一遍
-          messages: s.messages.map((m) =>
-            isSteerAssistant(m, assistantId) ? { ...m, parts: [] } : m,
-          ),
-          /**
-           * 从这一刻到 `replay-end` 帧之间就是「回放窗口」：内容先塌（上面的清空）
-           * 后长（逐帧重建）。`MessageList` 据此把滚动跟随降级成瞬时贴底 —— 否则内容
-           * 一长高，库的 spring 就带着视口从上面一路滚下来（用户实测反馈的「列表像在
-           * 重新加载、一直从顶部往下滚」）。放在**清空的那一次写入**里，与清空同帧生效。
-           */
-          replaying: true,
-        }));
-
-        /**
-         * 这一条连接的帧合批器（见 `lib/frame-batch.ts`）。
+         * 从这一刻到 `replay-end` 帧之间就是「回放窗口」。`MessageList` 据此把滚动跟随
+         * 降级成瞬时贴底（见 chat-surface 的 `replaying`）。
          *
-         * ⚠️ **必须每次重连各建一个**：上一轮缓冲里的残留不能跨连接漏到下一轮 ——
-         * 下一轮开头刚把这一轮的 parts 清空，漏一帧过去就是「回放重建完又被追加一遍」。
+         * ⚠️ 这里**不再顺手清空这一轮的 parts**：清空与重建一起挪到 `flushReplay`（收到
+         * `replay-end` 那一刻），否则清空会先落一帧、回放又逐帧长回来 —— 用户看到的就是
+         * 「刷新后历史在眼前一帧一帧重演」（用户反馈的「页面上刷刷刷出现很多消息」）。
          */
-        const batch = createFrameBatcher((frame) => {
+        writeSlice(conversationId, (s) => (s.replaying ? s : { ...s, replaying: true }));
+
+        /** 回放帧缓冲；`null` = 回放已结束，之后的帧直接进合批器 */
+        let replayFrames: ChatStreamFrame[] | null = [];
+
+        /** 真的把一帧交给 store（所有权校验 + 收场原因记录，直播与回放共用一份） */
+        const deliver = (frame: ChatStreamFrame): void => {
           if (frame.type === "event" && frame.event?.type === "finish") {
             const reason = frame.event.finishReason;
             if (reason === "error") halted = "error";
@@ -239,7 +262,44 @@ export function createConversationRunLoop(ctx: ConvCore) {
           }
           if (get().getApi() === api && readSlice(conversationId).request?.controller === controller)
             handleFrame(conversationId, assistantId, frame);
-        });
+        };
+
+        /**
+         * 这一条连接的帧合批器（见 `lib/frame-batch.ts`）。
+         *
+         * ⚠️ **必须每次重连各建一个**：上一轮缓冲里的残留不能跨连接漏到下一轮 ——
+         * 下一轮开头刚把这一轮的 parts 清空，漏一帧过去就是「回放重建完又被追加一遍」。
+         */
+        const batch = createFrameBatcher(deliver);
+
+        /**
+         * 把攒下的回放帧**一次**落进 store：先清空这一轮已有的 parts、再按序 apply 整批、
+         * 最后撤掉 `replaying`。三步在同一个同步块里，React 只合成一次渲染 —— 刷新后
+         * 用户看到的是「现场直接以完整形态出现」，而不是逐帧重演。
+         *
+         * 清空仍在（回放从帧日志**头部**重建，不清会与本地那截重复），只是挪到了这一刻：
+         * 回放没走完（连接又断了）就不动本地内容，宁可停在旧画面也不白屏。
+         *
+         * 插话拆分出的后继助手（`assistantSliceId()` 的形状，见 contracts）也是这一轮的
+         * 占位：回放会从帧日志头部重建整轮（含 user-injected 的拆分），不清会把后继段里
+         * 已有的 parts 又追加一遍。
+         */
+        const flushReplay = (): void => {
+          const frames = replayFrames;
+          if (!frames) return;
+          replayFrames = null;
+          if (frames.length > 0) {
+            writeSlice(conversationId, (s) => ({
+              ...s,
+              messages: s.messages.map((m) =>
+                isSteerAssistant(m, assistantId) ? { ...m, parts: [] } : m,
+              ),
+            }));
+            for (const frame of frames) deliver(frame);
+          }
+          // `replay-end` 自身只负责撤掉 `replaying`（见 `handleFrame`）
+          deliver({ type: "replay-end", requestId });
+        };
 
         try {
           /**
@@ -259,11 +319,21 @@ export function createConversationRunLoop(ctx: ConvCore) {
                   s.reconnectNotice ? { ...s, reconnectNotice: null } : s,
                 );
               }
+              /**
+               * 回放窗口里的帧先攒着（整批落地，见 `flushReplay`）；`replay-end` 到达时才
+               * 一次性写进 store —— 这就是「刷新后不要逐帧重演」的全部机关。
+               */
+              if (replayFrames) {
+                if (frame.type === "replay-end") flushReplay();
+                else replayFrames.push(frame);
+                return;
+              }
               batch.push(frame);
             },
             controller.signal,
           );
           // 流关了：先把缓冲里的尾巴落干净再收场，别让最后几帧等 16ms 的定时器
+          flushReplay();
           batch.flush();
           if (readSlice(conversationId).request?.controller !== controller) return true;
           // 流正常关闭 = 收到过 end 帧（服务端把已结束的 run 回放完也会直接 close）
@@ -273,7 +343,10 @@ export function createConversationRunLoop(ctx: ConvCore) {
           /*
            * 断线也要先把已收到的帧落干净：用户看到的应该是「停在这一刻」，
            * 而不是回退到几帧之前（缓冲里那些帧还没写进 store）。
+           * 回放没走完也照样落地（`flushReplay` 自己会先清空再重建）：重接之后下一轮
+           * 回放会从头再来一遍，这里先让用户看到断点现场。
            */
+          flushReplay();
           batch.flush();
           if (get().getApi() !== api || readSlice(conversationId).request?.controller !== controller) return true;
           // 用户点了「停止」（或睡眠期间点了）：这条流是我们自己断的，照常收场
@@ -343,10 +416,33 @@ export function createConversationRunLoop(ctx: ConvCore) {
   ): void => {
     if (frame.type === "start") {
       // 回放 / 服务端确认的 requestId 落回当前轮（stop 用它调 /api/chat/abort）
-      writeSlice(conversationId, (s) => ({
-        ...s,
-        request: s.request ? { ...s.request, id: frame.requestId } : s.request,
-      }));
+      writeSlice(conversationId, (s) => {
+        let messages = s.messages;
+        const user = frame.userMessage;
+        // 服务端队列 / 另一端开跑没有本地乐观提问；历史请求也可能仍是上一轮快照。
+        // start 可重放，按权威 id 去重后插在本轮助手之前，不按正文合并、不拆成插话。
+        const inserted = !!user && !messages.some((m) => m.id === user.id);
+        if (inserted) {
+          const index = messages.findIndex((m) => m.id === assistantId);
+          if (index >= 0) {
+            messages = [...messages.slice(0, index), user, ...messages.slice(index)];
+          }
+        }
+        return {
+          ...s,
+          messages,
+          request: s.request ? { ...s.request, id: frame.requestId } : s.request,
+          /**
+           * 服务端（队列泵）替我们开跑的这条用户消息：这不是本地发起的轮次，没有
+           * `runRound` 那次落底信号，内容长高时列表不会主动跟到底 —— 用户报过
+           * 「队列里那条自动发出去了，消息区没跟着滚到新消息」。
+           *
+           * 补一次 `scrollResetSeq`：与「自己发的消息」同一口径，layout 阶段直接落底，
+           * 顺带把跟随状态重新打开。重放的 start 帧（消息已在）不再 bump，回放不会抖。
+           */
+          ...(inserted ? { scrollResetSeq: s.scrollResetSeq + 1 } : {}),
+        };
+      });
       return;
     }
     // confirm 模式下要执行破坏性操作：服务端在此**停住等答复**，
@@ -622,11 +718,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
     const pending: Promise<boolean> = Promise.resolve().then(async (): Promise<boolean> => {
       let allowQueuePump = false;
       if (fresh) {
-        const cached = readSlice(conversationId).queuedMessages;
-        void fetchQueue(conversationId).then((remote) => {
-          if (!remote || !current() || readSlice(conversationId).queuedMessages !== cached) return;
-          writeSlice(conversationId, (s) => ({ ...s, queuedMessages: remote }));
-          saveQueue(conversationId, remote);
+        void refreshConversationQueue(conversationId).then(() => {
+          if (!current()) return;
           // 队列可能晚于历史到达；只有本次已确认空闲，才允许自动续发。
           if (allowQueuePump && !get().runningConversations[conversationId]) pump(conversationId);
         });
@@ -655,7 +748,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
         if (get().runningConversations[conversationId] && !readSlice(conversationId).request)
           return restored;
 
-        if (conversation?.backend === "acp" && conversation.configId) {
+        if (conversation?.backend === "acp" && conversation.configId && !conversation.unifiedTimeline) {
           const cwd = get().workspaces.find((w) => w.id === conversation.workspaceId)?.path;
           if (!run && conversation.acpSessionId && !cwd) {
             throw new Error("工作区目录不可用，无法恢复会话");
@@ -663,22 +756,36 @@ export function createConversationRunLoop(ctx: ConvCore) {
           if (run || (conversation.acpSessionId && cwd)) {
             try {
               if (showRecovery) writeSlice(conversationId, (s) => ({ ...s, recoveryPhase: run ? "syncing" : "restoring" }));
-              const transcript = await api.getAcpTranscript(
-                conversation.configId, conversationId, conversation.acpSessionId ?? "", cwd ?? "",
-              );
-              if (!current()) return false;
-              // 以「读取历史时」的运行态为准，处理探测后恰好结束 / 开出下一轮的窗口。
-              if (transcript.run !== undefined) run = transcript.run;
-              const active = run;
-              writeSlice(conversationId, (s) => ({
-                ...s,
-                messages: active
-                  ? mergeHistory(transcript.messages, s.messages, s.request?.assistantId, generation !== s.loadGen)
-                  : generation === s.loadGen || (!s.streaming && !s.messages.some((m) => m.role === "user"))
-                    ? transcript.messages
-                    : s.messages,
-                error: null,
-              }));
+              if (!conversation.unifiedTimeline) {
+                const transcript = await api.getAcpTranscript(
+                  conversation.configId, conversationId, conversation.acpSessionId ?? "", cwd ?? "",
+                );
+                if (!current()) return false;
+                // 以「读取历史时」的运行态为准，处理探测后恰好结束 / 开出下一轮的窗口。
+                if (transcript.run !== undefined) run = transcript.run;
+                const active = run;
+                writeSlice(conversationId, (s) => {
+                  const replaceTranscript = !active && (generation === s.loadGen ||
+                    (!s.streaming && !s.messages.some((m) => m.role === "user")));
+                  /**
+                   * 本地已经覆盖了这份回放（同条数、同角色）就原样保留：回放的 id 是现编的，
+                   * 照它重写等于把整段历史换一遍 id —— 界面上「一堆历史又重新出现」，
+                   * 本轮提问 / 直播落点也会被挤走（用户报过「发完消息历史被顶上来」）。
+                   * 只有本地确实比回放短（缺更早的历史）时才采纳回放。
+                   */
+                  const messages = replayCoversLocal(transcript.messages, s.messages)
+                    ? s.messages
+                    : active
+                      ? mergeHistory(transcript.messages, s.messages, s.request?.assistantId, generation !== s.loadGen, true)
+                      : replaceTranscript ? transcript.messages : s.messages;
+                  return {
+                    ...s,
+                    messages,
+                    ...(replaceTranscript ? { loadedUnseenRunId: fetched?.unseenRunId ?? null } : {}),
+                    error: null,
+                  };
+                });
+              }
               restored = true;
             } catch (err) {
               if (!run) throw err;
@@ -732,7 +839,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
   const loadMessages = async (
     conversationId: string,
     opts?: { loadError?: boolean; resetScroll?: boolean; keepLoading?: boolean },
-  ): Promise<AgentConversation | null> => {
+  ): Promise<ConversationHistoryResult | null> => {
     const api = get().getApi();
     if (!api) return null;
     if (!get().slices[conversationId]) writeSlice(conversationId, (s) => s);
@@ -743,18 +850,41 @@ export function createConversationRunLoop(ctx: ConvCore) {
       messageLoads.get(conversationId) === token && !!get().slices[conversationId];
     get().setBusy(true);
     try {
-      const conversation = await api.getConversation(conversationId);
+      const previousCursor = readSlice(conversationId).historyCursor;
+      const conversation = await api.getConversation(conversationId, previousCursor ?? undefined);
       if (!current()) return null;
+      if (readSlice(conversationId).historyCursor !== previousCursor) return null;
       const known = new Set(conversation.messages.map((m) => m.id));
       writeSlice(conversationId, (s) => ({
         ...s,
-        // ACP 详情里的 messages 恒为空，不是可以覆盖 transcript 的权威历史。
-        messages: conversation.backend === "acp"
+        // 尚未迁入的旧 ACP 详情没有历史，不能覆盖 transcript；统一时间线直接读本地。
+        messages: conversation.backend === "acp" && !conversation.unifiedTimeline
           ? s.messages
-          : s.streaming || s.request || gen !== s.loadGen
-            ? mergeHistory(conversation.messages, s.messages, s.request?.assistantId, gen !== s.loadGen)
-            : conversation.messages,
+          : conversation.historySync?.mode === "append"
+            ? appendHistory(
+                s.messages, conversation.messages, s,
+                s.request?.assistantId, gen !== s.loadGen,
+              )
+            : conversation.historySync?.mode === "prepend"
+              ? [...conversation.messages, ...s.messages]
+              : conversation.historySync?.mode === "reset"
+                ? s.streaming || s.request || gen !== s.loadGen
+                  ? mergeHistory(conversation.messages, s.messages, s.request?.assistantId, gen !== s.loadGen)
+                  : conversation.messages
+                : s.streaming || s.request || gen !== s.loadGen
+                  ? mergeHistory(conversation.messages, s.messages, s.request?.assistantId, gen !== s.loadGen)
+                  : conversation.messages,
+        ...(conversation.historySync ? {
+          historyCursor: conversation.historySync.cursor,
+          historyStart: conversation.historySync.start,
+          historyTotal: conversation.historySync.total,
+          historyEndId: conversation.historySync.mode === "prepend" ? s.historyEndId
+            : conversation.messages.at(-1)?.id ?? (conversation.historySync.mode === "reset" ? null : s.historyEndId),
+        } : {}),
         pendingSteers: s.pendingSteers.filter((m) => !known.has(m.id)),
+        ...((conversation.backend !== "acp" || conversation.unifiedTimeline) && gen === s.loadGen
+          ? { loadedUnseenRunId: conversation.unseenRunId ?? null }
+          : {}),
         error: null,
         scrollResetSeq: opts?.resetScroll ? s.scrollResetSeq + 1 : s.scrollResetSeq,
       }));
@@ -788,10 +918,46 @@ export function createConversationRunLoop(ctx: ConvCore) {
     }
   };
 
-  const patchQueue = (conversationId: string, next: QueuedMessage[]): void => {
+  const loadOlderMessages = async (conversationId: string): Promise<number> => {
+    const api = get().getApi();
+    const slice = get().slices[conversationId];
+    if (!api || !slice?.historyCursor || !slice.historyStart || slice.historyLoadingOlder) return 0;
+    writeSlice(conversationId, (s) => ({ ...s, historyLoadingOlder: true }));
+    try {
+      const page = await api.getConversation(conversationId, slice.historyCursor, true);
+      if (get().getApi() !== api) return 0;
+      const current = get().slices[conversationId];
+      if (!current || current.historyCursor !== slice.historyCursor || current.loadGen !== slice.loadGen) return 0;
+      if (!page.historySync || !["prepend", "reset"].includes(page.historySync.mode)) return 0;
+      const historySync = page.historySync;
+      writeSlice(conversationId, (s) => ({
+        ...s,
+        messages: historySync.mode === "prepend" ? [...page.messages, ...s.messages]
+          : s.streaming || s.request ? mergeHistory(page.messages, s.messages, s.request?.assistantId) : page.messages,
+        historyCursor: historySync.cursor,
+        historyStart: historySync.start,
+        historyTotal: historySync.total,
+        historyEndId: historySync.mode === "reset" ? page.messages.at(-1)?.id ?? null : s.historyEndId,
+      }));
+      return page.messages.length;
+    } catch (err) {
+      writeSlice(conversationId, (s) => ({ ...s, error: errorMessage(err) }));
+      return 0;
+    } finally {
+      if (get().getApi() === api && get().slices[conversationId])
+        writeSlice(conversationId, (s) => ({ ...s, historyLoadingOlder: false }));
+    }
+  };
+
+  const patchQueue = (
+    conversationId: string,
+    next: QueuedMessage[],
+    extra: import('@fizz/contracts/agent-api').ConversationQueueOperation[] = [],
+  ): void => {
+    const previous = readSlice(conversationId).queuedMessages;
     writeSlice(conversationId, (s) => ({ ...s, queuedMessages: next }));
     saveQueue(conversationId, next);
-    syncQueueToServer(conversationId, next);
+    syncQueueToServer(conversationId, next, previous, extra);
   };
 
   /**
@@ -829,30 +995,29 @@ export function createConversationRunLoop(ctx: ConvCore) {
    * `scope` 不传 = 活跃会话；分屏时非焦点标签的续跑带上自己的 id —— 队列是**那条会话
    * 自己的事**，用户此刻在看哪块不该决定它跑不跑。
    */
-  const pump = (
+  const pump = async (
     scope?: string | null,
     opts?: { force?: boolean },
-  ): void => {
+  ): Promise<void> => {
     const conversationId = resolveConvId(scope);
     if (!conversationId) return;
     if (get().runningConversations[conversationId]) return;
     if (readSlice(conversationId).preparingSend) return;
-    // 用户手动暂停：自动链到此为止（队列原样留着）。`force` 是用户点「启动 / 立即发送」
-    // 的那一下，属于显式动作，不该被自己的暂停拦住。
     if (!opts?.force && readSlice(conversationId).queuePaused) return;
-    const queue = readSlice(conversationId).queuedMessages;
-    const next = queue[0];
-    if (!next) return;
-    // 有下一条要发：失败暂停的标记就地解除（继续执行 = 用户拍板过了）
-    writeSlice(conversationId, (s) => ({ ...s, queuePausedReason: null }));
-    // 等确认开跑才摘队首：ACP 准备失败仍未发送，不能把这条需求吃掉。
-    void get().runRound(next.text, next.files, () => {
-      patchQueue(conversationId, readSlice(conversationId).queuedMessages.filter((m) => m.id !== next.id));
-    }, conversationId).then((started) => {
-      if (!started && get().slices[conversationId]?.queuedMessages.some((m) => m.id === next.id)) {
-        writeSlice(conversationId, (s) => ({ ...s, queuePausedReason: "failed" }));
-      }
-    });
+    const api = get().getApi();
+    if (!api) return;
+    try {
+      do {
+        await flushQueueWrites(conversationId);
+      } while (hasPendingQueueWrites(conversationId));
+      // 等待期间可能暂停、开始新一轮或断开；不得拿点击时的旧现场继续派发。
+      if (get().getApi() !== api || get().runningConversations[conversationId] || readSlice(conversationId).preparingSend) return;
+      if (!opts?.force && readSlice(conversationId).queuePaused) return;
+      // 客户端只请求服务端派发；浏览器断开后队列仍由服务端在自然收尾时续发。
+      await api.pumpConversationQueue(conversationId, { force: opts?.force });
+    } catch (err) {
+      get().setError(errorMessage(err));
+    }
   };
 
   /**
@@ -878,19 +1043,29 @@ export function createConversationRunLoop(ctx: ConvCore) {
     try {
       for (let i = 0; i < 4; i += 1) {
         try {
-          const conversation: AgentConversation =
-            await api.getConversation(conversationId);
+          const conversation: ConversationHistoryResult =
+            await api.getConversation(conversationId, readSlice(conversationId).historyCursor ?? undefined);
           const live = readSlice(conversationId);
-          const last = conversation.messages[conversation.messages.length - 1];
+          const messages = conversation.historySync?.mode === "append"
+            ? appendHistory(live.messages, conversation.messages, live)
+            : conversation.messages;
+          const last = messages[messages.length - 1];
           if (
             gen === live.loadGen &&
             !live.streaming &&
             last?.role === "assistant" &&
-            conversation.messages.length > dropped.baseCount
+            (conversation.historySync?.total ?? messages.length) > dropped.baseCount
           ) {
             writeSlice(conversationId, (s) => ({
               ...s,
-              messages: conversation.messages,
+              messages,
+              ...(conversation.historySync ? {
+                historyCursor: conversation.historySync.cursor,
+                historyStart: conversation.historySync.start,
+                historyTotal: conversation.historySync.total,
+                historyEndId: conversation.messages.at(-1)?.id ??
+                  (conversation.historySync.mode === "reset" ? null : s.historyEndId),
+              } : {}),
               droppedRound: null,
               error: null,
             }));
@@ -980,7 +1155,12 @@ export function createConversationRunLoop(ctx: ConvCore) {
           return draft ? { conversationDrafts: { ...s.conversationDrafts, [draftTabKey]: { ...draft, creating } } } : s;
         });
       };
-      if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) return false;
+      if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) {
+        // 不能静默丢：上一次点击的建会话还在途中（服务端握手最长 60s），
+        // 直接吞掉会表现为「点了发送完全没反应」。给一句提示，用户知道要等。
+        get().setError("正在创建会话，请稍候…");
+        return false;
+      }
       setCreating(true);
       try {
         conversationId = await get().newConversation(
@@ -1010,6 +1190,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
       markNewConversation(conversationId, sourceTabKey ?? null);
     }
 
+    if (readSlice(conversationId).preparingSend) return false;
     const conversation = get().conversations.find((c) => c.id === conversationId);
     if (conversation?.backend === "acp" && conversation.acpSessionId) {
       const id = conversationId;
@@ -1041,10 +1222,24 @@ export function createConversationRunLoop(ctx: ConvCore) {
       }
     }
 
+    /**
+     * 内置路：同一个会话**只能有一条本地直播**。
+     *
+     * 分屏下两个面板能同时拿到同一条会话的输入框，两边都会先通过 `send` 的
+     * `runningConversations` 判断、再各写一对乐观消息 —— 第二份最终被服务端的
+     * 「启动位」拒掉（409）。与其让它先落两条假消息、再绕一圈回滚，不如在这里就按
+     * 「本轮在跑」处理：**转进待发送队列**，内容一个字不丢，本轮自然收尾后自动顶上。
+     * （`send` 的入队判断是同步的，这一层是给绕过它 / 两个面板同帧提交兜底。）
+     */
+    if (readSlice(conversationId).streaming || get().runningConversations[conversationId]) {
+      get().enqueueMessage(trimmed, files, conversationId);
+      onStarted?.();
+      return true;
+    }
+
     const userMessage: AgentChatMessage = {
       id: nextLocalId("u"),
       role: "user",
-      animateOnSend: true,
       // files 在前、text 在后（与服务端落盘同一份 buildUserParts，两端形状才不会漂）
       parts: buildUserParts(trimmed, files),
       createdAt: Date.now(),
@@ -1053,6 +1248,16 @@ export function createConversationRunLoop(ctx: ConvCore) {
     const controller = new AbortController();
     // 模型 / 思考强度按会话取（见上面 `scoped`）；其余是全局偏好，仍从 store 现取
     const { chatTarget, reasoningEffort } = scoped;
+    // 未显式覆盖时不把客户端的 fallback 塞进请求；服务端可能有 FIZZ_CONTEXT_BUDGET，
+    // 由服务端按配置解析模型上限 / 环境兜底。显式覆盖才随请求发送以覆盖 PATCH 竞态。
+    const contextWindow = chatTarget?.backend === "builtin" && scoped.contextWindow != null
+      ? resolveEffectiveContextWindow(
+          get().models.find((model) => model.id === chatTarget.configId)?.models,
+          chatTarget.modelId,
+          scoped.contextWindow,
+          get().defaultContextWindow ?? undefined,
+        )
+      : undefined;
     const {
       permissionMode,
       confirmTimeoutMin,
@@ -1065,11 +1270,22 @@ export function createConversationRunLoop(ctx: ConvCore) {
     // 这个配置的值」。
     if (chatTarget?.configId) {
       rememberTarget(chatTarget);
-      persistTarget(conversationId, chatTarget);
+      /**
+       * **目标没变就别再 PATCH 一遍**。
+       *
+       * 以前每次发送都无条件写：ACP 那条 PATCH 会去 agent 上 `set_model`（要 load 一次原生
+       * 会话），跟正在跑的这一轮抢同一条连接 —— 输入框旁那颗模式 pill 会一直转「正在读取
+       * 这个外部 Agent 的模式…」，直到本轮结束才回来（用户报过）。目标没变就什么都不用做；
+       * 本轮请求本身也带着 backend / configId / modelId，服务端开会话时会应用。
+       */
+      const stored = get().conversations.find((c) => c.id === conversationId);
+      const unchanged = !!stored && stored.backend === chatTarget.backend &&
+        stored.configId === chatTarget.configId && stored.modelId === chatTarget.modelId;
+      if (!unchanged) persistTarget(conversationId, chatTarget);
     }
     // 用户消息 + 空助手消息落进**这个会话自己的现场**；从现在起它就是真源
     // 对账基准：这一轮开跑前本地有多少条消息（断线失败后拿它判断服务端有没有存下这一轮）
-    const baseCount = readSlice(conversationId).messages.length;
+    const baseCount = readSlice(conversationId).messages.length + (readSlice(conversationId).historyStart ?? 0);
     /**
      * 新一轮开跑时，把上一轮**遗留的插话**转入待发送队列（见 settleRound 的说明：
      * 只有「用户点了停止」与「断线丢了事件」会留下来）。它们已经不在服务端收件箱里，
@@ -1085,6 +1301,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
         {
           id: assistantId,
           role: "assistant",
+          ...(chatTarget ? { agentTarget: chatTarget } : {}),
           parts: [],
           createdAt: Date.now(),
         },
@@ -1192,6 +1409,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
           ...(chatTarget?.backend !== "acp" && reasoningEffort
             ? { reasoningEffort }
             : {}),
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
           // 选了 ACP agent 就走外部进程（configId 此时是 ACP agent id）
           ...(chatTarget
             ? {
@@ -1224,43 +1442,61 @@ export function createConversationRunLoop(ctx: ConvCore) {
        */
       if (!controller.signal.aborted) {
         /**
-         * 连接断了 ≠ 这一轮没跑。run 的生命周期不挂在客户端连接上（POST /api/chat 一断，
-         * 服务端照样把这一轮跑完并落盘，见 `app/api/chat/route.ts` 顶部）—— 页面切到后台
-         * （标签页冻结 / 电脑休眠 / 网络切换）时断的正是这条 SSE。
+         * 409 = 服务端已经有一条 run 在跑（另一个标签页 / 另一端 / 队列泵刚起来的），
+         * 这一轮**没被接住**：用户消息压根没落盘（`startTurn` 在抢启动位时就返回了）。
          *
-         * 先查一眼：服务端还挂着这条 run 就**转交 attachRun 续接**（复用现在这条占位消息，
-         * 断线它会自动重接），而不是把半截现场标成失败。以前这里直接渲染「网络错误」并
-         * 复位现场，用户只能刷新整页才能把这一轮接回来。
+         * 所以绝不能走下面「断线交接」那条路 —— `attachRun` 接的是**别人那一轮**，
+         * 本地这两条乐观消息在收尾拉权威历史时会整条消失（用户看到「发出去了又没了」）。
+         * 正确处置是撤回乐观消息、转进待发送队列：内容不丢，那一轮收尾时服务端自己会
+         * 把它泵上去（`chat-turn` 的收尾钩子，不依赖本连接还在不在）。
          */
-        const alive = await peekActiveRun(conversationId);
-        if (alive) {
-          handedOff = true;
-          await attachRun(conversationId, {
-            requestId: alive.requestId,
-            assistantId,
-            handoff: true,
-          });
-        } else {
-          failed = true;
-          const message = errorMessage(err);
-          /**
-           * 先把错误渲染出来（马上能看到发生了什么），同时**记下待对账**：服务端那轮
-           * 很可能在断线期间跑完并落盘了（`peekActiveRun` 查不到只说明「现在没有在跑的
-           * run」—— 它刚结束、或已经被 retention 清掉，两种都查不到）。对账会用服务端
-           * 权威历史把这条错误换成真正的回复，不用刷新页面。
-           */
+        if (httpStatusOf(err) === 409) {
           writeSlice(conversationId, (s) => ({
             ...s,
-            droppedRound: { baseCount },
-            messages: s.messages.map((m) =>
-              m.id === assistantId
-                ? {
-                    ...m,
-                    parts: applyEvent(m.parts, { type: "error", message }),
-                  }
-                : m,
+            messages: s.messages.filter(
+              (m) => m.id !== userMessage.id && m.id !== assistantId,
             ),
           }));
+          get().enqueueMessage(trimmed, files, conversationId);
+        } else {
+          /**
+           * 连接断了 ≠ 这一轮没跑。run 的生命周期不挂在客户端连接上（POST /api/chat 一断，
+           * 服务端照样把这一轮跑完并落盘，见 `app/api/chat/route.ts` 顶部）—— 页面切到后台
+           * （标签页冻结 / 电脑休眠 / 网络切换）时断的正是这条 SSE。
+           *
+           * 先查一眼：服务端还挂着这条 run 就**转交 attachRun 续接**（复用现在这条占位消息，
+           * 断线它会自动重接），而不是把半截现场标成失败。
+           */
+          const alive = await peekActiveRun(conversationId);
+          if (alive) {
+            handedOff = true;
+            await attachRun(conversationId, {
+              requestId: alive.requestId,
+              assistantId,
+              handoff: true,
+            });
+          } else {
+            failed = true;
+            const message = errorMessage(err);
+            /**
+             * 先把错误渲染出来（马上能看到发生了什么），同时**记下待对账**：服务端那轮
+             * 很可能在断线期间跑完并落盘了（`peekActiveRun` 查不到只说明「现在没有在跑的
+             * run」—— 它刚结束、或已经被 retention 清掉，两种都查不到）。对账会用服务端
+             * 权威历史把这条错误换成真正的回复，不用刷新页面。
+             */
+            writeSlice(conversationId, (s) => ({
+              ...s,
+              droppedRound: { baseCount },
+              messages: s.messages.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      parts: applyEvent(m.parts, { type: "error", message }),
+                    }
+                  : m,
+              ),
+            }));
+          }
         }
       }
     } finally {
@@ -1405,6 +1641,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
     handleFrame,
     loadConversation,
     loadMessages,
+    loadOlderMessages,
     patchQueue,
     peekActiveRun,
     pump,
@@ -1412,4 +1649,41 @@ export function createConversationRunLoop(ctx: ConvCore) {
     runRound,
     settleRound,
   };
+}
+
+/**
+ * append 是「游标之后的权威历史」，不是「本地列表之后的新消息」。
+ * 已同步窗口 + 服务端增量先定顺序，再接尚未落盘的本地尾巴；否则漏收的上一轮回复
+ * 会被 push 到本轮用户消息后面。用游标尾消息定位边界，不按列表长度或角色猜位置：
+ * 重置分页窗口时，合并逻辑可能还保留着窗口之前的本地历史。
+ * 统一时间线按真实 id 去重，不套用旧 ACP 回放按角色覆盖前缀的兼容启发式。
+ */
+function appendHistory(
+  local: AgentChatMessage[], additions: AgentChatMessage[],
+  window: Pick<ConvSlice, "historyEndId" | "historyTotal" | "historyStart">,
+  assistantId?: string, preserveLocal = false,
+): AgentChatMessage[] {
+  if (!additions.length) return local;
+  /**
+   * 锚点找不到（本地那份整批换了 id）时**不能**退化成「已同步 0 条」：那会把服务端增量
+   * 当成整段历史放在最前面，本地旧历史（含上一条 AI 回复）全被甩到它后面 —— 用户看到的
+   * 就是「新消息跑到了上方」。退回「已同步窗口长度」，至少保持本地历史在前、增量接在后面。
+   */
+  const anchored = window.historyEndId
+    ? local.findIndex((message) => message.id === window.historyEndId)
+    : -1;
+  const syncedCount = anchored >= 0
+    ? anchored + 1
+    : (window.historyTotal ?? 0) - (window.historyStart ?? 0);
+  const history = [...local.slice(0, syncedCount), ...additions];
+  const localById = new Map(local.map((message) => [message.id, message]));
+  const known = new Set(history.map((message) => message.id));
+  return [
+    ...history.map((message) =>
+      preserveLocal || (assistantId && isSteerAssistant(message, assistantId))
+        ? localById.get(message.id) ?? message
+        : message,
+    ),
+    ...local.slice(syncedCount).filter((message) => !known.has(message.id)),
+  ];
 }

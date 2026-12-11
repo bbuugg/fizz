@@ -145,3 +145,19 @@
     opacity: 1;
   }
 }
+
+/* 会话侧栏时间位的运行态脑电波：滚动虚线沿着波形移动。 */
+@keyframes eeg-wave {
+  to {
+    stroke-dashoffset: -34;
+  }
+}
+
+@layer utilities {
+  .animate-eeg-wave {
+    @media (prefers-reduced-motion: no-preference) {
+      stroke-dasharray: 8 26;
+      animation: eeg-wave 1.6s linear infinite;
+    }
+  }
+}

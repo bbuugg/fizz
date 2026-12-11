@@ -12,9 +12,9 @@ function deps(): ProjectToolsDeps {
     },
     domainApi: { listWorkspaces: () => [], getWorkspace: unused },
     triggers: {
-      list: () => [{ id: 'task-1', name: '日报', prompt: '输出日报', cron: '0 9 * * *', enabled: true }],
+      list: () => [{ id: 'task-1', workspaceId: 'workspace-1', name: '日报', prompt: '输出日报', cron: '0 9 * * *', enabled: true }],
       create: unused, remove: unused,
-      update: vi.fn(async (input) => ({ id: input.id, name: '日报', cron: '0 9 * * *', enabled: input.enabled ?? true }))
+      update: vi.fn(async (input) => ({ id: input.id, workspaceId: 'workspace-1', name: '日报', cron: '0 9 * * *', enabled: input.enabled ?? true }))
     }
   }
 }
@@ -40,9 +40,9 @@ describe('助手项目工具精简与定时任务启停合并', () => {
     const result = JSON.parse(await run(instance, { id: 'task-1', enabled }))
     expect(instance.triggers.update).toHaveBeenCalledWith({ id: 'task-1', enabled })
     expect(instance.requestConfirm).toHaveBeenCalledWith(expect.objectContaining({
-      toolName: 'update_task_trigger', command: expect.stringContaining(enabled ? '启用' : '停用')
+      toolName: 'update_task_trigger', command: expect.stringContaining(enabled ? 'Enable' : 'Disable')
     }))
-    expect(result).toMatchObject({ ok: true, name: '日报', cron: '0 9 * * *', enabled })
+    expect(result).toMatchObject({ ok: true, workspaceId: 'workspace-1', name: '日报', cron: '0 9 * * *', enabled })
   })
 
   it('仍可同时改内容与启停', async () => {
@@ -54,15 +54,15 @@ describe('助手项目工具精简与定时任务启停合并', () => {
   it('只读 / 拒绝 / 无审批通道均不修改任务', async () => {
     const readonly = deps()
     readonly.permissionMode = 'readonly'
-    expect(await run(readonly, { id: 'task-1', enabled: false })).toContain('只读模式')
+    expect(await run(readonly, { id: 'task-1', enabled: false })).toContain('read-only')
     expect(readonly.triggers.update).not.toHaveBeenCalled()
     const refused = deps()
     refused.requestConfirm = vi.fn(async () => false)
-    expect(await run(refused, { id: 'task-1', enabled: false })).toContain('用户拒绝')
+    expect(await run(refused, { id: 'task-1', enabled: false })).toContain('user denied')
     expect(refused.triggers.update).not.toHaveBeenCalled()
     const noChannel = deps()
     delete noChannel.requestConfirm
-    expect(await run(noChannel, { id: 'task-1', enabled: false })).toContain('需要用户确认')
+    expect(await run(noChannel, { id: 'task-1', enabled: false })).toContain('requires user confirmation')
     expect(noChannel.triggers.update).not.toHaveBeenCalled()
   })
 })

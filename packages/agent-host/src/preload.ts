@@ -126,6 +126,10 @@ export function createAgentTransportBridge(): AgentTransportBridge {
     openPath: (path: string) =>
       ipcRenderer.invoke(AGENT_IPC.openPath, path) as Promise<{ ok: boolean; error?: string }>,
 
+    // PNG 字节走结构化克隆到主进程，由主进程 clipboard.writeImage 写系统剪贴板
+    copyImage: (png: Uint8Array) =>
+      ipcRenderer.invoke(AGENT_IPC.copyImage, png) as Promise<{ ok: boolean; error?: string }>,
+
     openWs: (input: WsOpenRequest) =>
       ipcRenderer.invoke(AGENT_IPC.wsOpen, input) as Promise<WsOpenResult>,
 

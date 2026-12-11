@@ -27,6 +27,8 @@ describe('normalizePrefsPatch（写入口）', () => {
       'fizz.web.maxRetries': '8',
       // 任意 localStorage key 不能借这个接口进 CoreData
       'fizz.web.sidebarWidth': '320',
+      // 已移除的旧压缩选项也不再进入同步偏好
+      'fizz.web.compactionKeepRecent': '12',
       'fizz.debug.sse': '1'
     })
     expect(patch).toEqual({ 'fizz.web.maxRetries': '8' })
@@ -48,6 +50,15 @@ describe('normalizePrefsPatch（写入口）', () => {
     expect(normalizePrefsPatch({ 'fizz.web.maxRetries': '1e9' })).toEqual({ 'fizz.web.maxRetries': '1000' })
     expect(normalizePrefsPatch({ 'fizz.web.maxSteps': '0' })).toEqual({ 'fizz.web.maxSteps': '1' })
     expect(normalizePrefsPatch({ 'fizz.web.confirmTimeout': '3.6' })).toEqual({ 'fizz.web.confirmTimeout': '4' })
+    expect(normalizePrefsPatch({
+      'fizz.web.compactionTarget': '99',
+      'fizz.web.compactionMaxOutputTokens': '100',
+      'fizz.web.compactionSafetyMargin': '12000'
+    })).toEqual({
+      'fizz.web.compactionTarget': '80',
+      'fizz.web.compactionMaxOutputTokens': '256',
+      'fizz.web.compactionSafetyMargin': '10000'
+    })
   })
 
   it('空串对数字是非法值（设置页清空输入框不等于 0）', () => {
@@ -131,6 +142,7 @@ describe('isPrefKey', () => {
   it('只认白名单', () => {
     expect(isPrefKey('fizz.web.maxRetries')).toBe(true)
     expect(isPrefKey('fizz.web.sidebarWidth')).toBe(false)
+    expect(isPrefKey('fizz.web.compactionKeepRecent')).toBe(false)
   })
 
   it('归一化后一定落在默认值或合法值上', () => {

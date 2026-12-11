@@ -57,18 +57,21 @@ import {
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
+  sameDiffTab,
+  shouldRefreshPanelGit,
   terminalTabKey,
   withSideTab,
   type FilePanelTab,
   type PanelSession,
+  type PanelGitScope,
   type PanelTabKey,
   type SideTabKey,
   type TerminalTab
 } from '@fizz/agent-kit/shared/lib/panel-session'
 import {
   AppContext,
-  type AppContextValue,
-  type NewDialogKind
+  ConversationPanelContext,
+  type AppContextValue
 } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { askTabCloseGuards } from '@fizz/agent-kit/shared/lib/tab-close'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
@@ -202,18 +205,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [app]
   )
 
-  // ---- 项目树「新建」弹窗的目标：几份共用一个状态，天然互斥 ----
-  // worktree 与 worktree-load 是「新建工作区 / 管理工作区」两个弹窗，同属一个二级菜单
-  const [newTarget, setNewTarget] = useState<{
-    kind: NewDialogKind
-    workspaceId: string
-  } | null>(null)
-  const openNewDialog = useCallback(
-    (kind: NewDialogKind, workspaceId: string): void => setNewTarget({ kind, workspaceId }),
-    []
-  )
-  const closeNewDialog = useCallback((): void => setNewTarget(null), [])
-
   /**
    * ---- 「打开设置并落到某个分组」：**主区域的一条标签**（`settings:list`），任何宽度
    * 都走这条 —— 标签条在窄屏也在（见 `AppShell` 的 `openSettings` 注释），按 `isMobile()`
@@ -244,6 +235,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    */
   const panelSessionsRef = useRef<Record<string, PanelSession>>({})
   const [, bumpPanelSessions] = useReducer((n: number) => n + 1, 0)
+  const panelSessionListenersRef = useRef(new Map<string, Set<() => void>>())
+  const subscribePanelSession = useCallback((key: string, listener: () => void): (() => void) => {
+    const listeners = panelSessionListenersRef.current
+    const current = listeners.get(key) ?? new Set<() => void>()
+    current.add(listener)
+    listeners.set(key, current)
+    return () => {
+      current.delete(listener)
+      if (current.size === 0) listeners.delete(key)
+    }
+  }, [])
   /** 渲染期读到的现场（真源是 ref，这个别名只是让下面的读取不用到处写 `.current`） */
   const panelSessions = panelSessionsRef.current
   /**
@@ -262,6 +264,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const next = updater(prev)
       if (next === prev) return
       panelSessionsRef.current = next
+      const keys = new Set([...Object.keys(prev), ...Object.keys(next)])
+      for (const key of keys) {
+        if (prev[key] === next[key]) continue
+        panelSessionListenersRef.current.get(key)?.forEach((listener) => listener())
+      }
       bumpPanelSessions()
     },
     []
@@ -280,14 +287,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 绑上它的薄壳，供快捷键 / 命令面板 / 外壳用；标签自己的操作一律走 `xxxOf(标签 key, …)`。
    */
    useConversationTabsVersion()
-   const focusedTab = useActiveTabKey()
-   const sessionKey = focusedTab && conversationOfTab(focusedTab) !== undefined ? focusedTab : null
+  const focusedTab = useActiveTabKey()
+  const sessionKey = focusedTab && conversationOfTab(focusedTab) !== undefined ? focusedTab : null
+  const sessionKeyRef = useRef(sessionKey)
+  sessionKeyRef.current = sessionKey
    const conversationDrafts = useAgentStore((s) => s.conversationDrafts)
    const focusedDraft = sessionKey ? conversationDrafts[sessionKey] : undefined
    const focusedWorkspaceId = focusedDraft ? focusedDraft.workspaceId : app.activeWorkspaceId
-   const focusedWorkspace = app.workspaces.find((w) => w.id === focusedWorkspaceId)
-   const draftWorkspaceList = Object.entries(conversationDrafts).map(([key, draft]) => `${key}=${draft.workspaceId ?? ''}`).join('\n')
-   const draftScopeList = Object.values(conversationDrafts).map((draft) => draft.storageScope).join('\n')
+  const focusedWorkspace = app.workspaces.find((w) => w.id === focusedWorkspaceId)
+  const draftWorkspaceList = Object.entries(conversationDrafts).map(([key, draft]) => `${key}=${draft.workspaceId ?? ''}`).join('\n')
+  const draftScopeList = Object.values(conversationDrafts).map((draft) => draft.storageScope).join('\n')
   const activePanel = sessionKey ? panelSessions[sessionKey] : undefined
   const sideTab = activePanel?.sideTab ?? null
   /**
@@ -332,13 +341,14 @@ const containerWorkspaceIdList = app.workspaces
      * 新对话内容还没有会话，落到现场已有的 / 当前选中的工作区。
    */
   function blankPanelFor(tabKey: string): PanelSession {
+    const data = useAgentStore.getState()
     // 工作区 / cwd 的解析统一走纯函数（列表没就绪时会得到 null，见下面补算的 effect）
     const { workspaceId, cwd } = resolvePanelWorkspace(
       conversationOfTab(tabKey) ?? null,
       '',
-      app.conversations,
-      app.workspaces,
-       conversationDrafts[tabKey] ? conversationDrafts[tabKey].workspaceId : app.activeWorkspaceId
+      data.conversations,
+      data.workspaces,
+      data.conversationDrafts[tabKey] ? data.conversationDrafts[tabKey].workspaceId : data.activeWorkspaceId
     )
     return {
       id: `panel-${++panelSeq}`,
@@ -381,10 +391,7 @@ const containerWorkspaceIdList = app.workspaces
         return { ...prev, [key]: next }
       })
     },
-    // blankPanelFor 每次渲染都是新引用，但它只读 app 的当前值 —— 用这几条稳定串驱动即可
-    // （`workspacePathList` 也要在：路径晚于工作区 id 到达时，新建现场得拿到新路径）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-     [conversationIdList, workspaceIdList, workspacePathList, app.activeWorkspaceId, draftWorkspaceList]
+    [commitPanelSessions]
   )
 
   /**
@@ -396,8 +403,8 @@ const containerWorkspaceIdList = app.workspaces
    *
    * 列表一到就把现场补算一次。两种情况要修：
    * - `cwd` 为空（列表晚到 / 建现场那一刻还解析不出来）；
-   * 现场绑的 `workspaceId` **已经不在清单里**（旧临时工作区被丢弃、项目被删）——
-   *   只看「cwd 非空就跳过」的话，这种现场会一直挂着一条死路径，>点终端后 PTY 在
+   * 现场绑的 `workspaceId` **已经不在清单里**（项目被删 / 工作区被移除）——
+   *   只看「cwd 非空就跳过」的话，这种现场会一直挂着一条死路径，点终端后 PTY 在
    *   不存在的目录里起不来（用户看到的还是「打不开」）。
    *
    * 已有且仍有效（工作区在清单里、cwd 非空）的现场一律不动 —— 终端 / 文件树的现场
@@ -441,7 +448,7 @@ const containerWorkspaceIdList = app.workspaces
      * 「新对话」页换了目标工作区 → 把新对话面板的**归属**跟着换（只改归属，现场不动）。
    *
      * 新对话标签的 key 是稳定的身份，现场挂在它下面：`activeWorkspaceId` 一变（工作区入口里
-   * 换项目 / 点开别的工作区的对话 / 发消息时服务端建临时工作区）**不能**让现场换地方，
+   * 换项目 / 点开别的工作区的对话）**不能**让现场换地方，
    * 否则右侧面板整块卸载、终端 PTY 被 kill（用户报的「选个工作区，终端历史全没了」）。
    *
    * 所以只改归属：已经开着的终端各自记着自己的 `cwd`（`TerminalTab.cwd`），继续跑；
@@ -570,7 +577,7 @@ const containerWorkspaceIdList = app.workspaces
 
   /**
    * 一轮对话结束后（以及切到别的会话时）刷一次当前工作区的 git 状态。
-   * 只在**没在跑**的时候刷 —— 正流式时文件还在变，查了也是白查。
+   * 切会话不受运行态限制；留在同一会话时，只在轮末刷，不随流式增量反复请求。
    */
   const gitStatusRef = useRef(app.gitStatus)
   gitStatusRef.current = app.gitStatus
@@ -592,23 +599,30 @@ const containerWorkspaceIdList = app.workspaces
    * 应用树每帧重渲，见那边的投影缓存），`app.streaming` 会停在最后一次非切片
    * 变更时的值。需要切片状态的组件一律按选择器订阅。
    */
-  const activeGeneralConversationId = app.activeConversationId
+  const gitConversationId = sessionKey ? conversationOfTab(sessionKey) ?? null : null
   const chatStreaming = useAgentStore(
     (state) =>
-      (activeGeneralConversationId
-        ? state.slices[activeGeneralConversationId]?.streaming
+      (gitConversationId
+        ? state.slices[gitConversationId]?.streaming
         : false) ?? false
   )
+  const previousGitScope = useRef<PanelGitScope | null>(null)
   useEffect(() => {
-    // 没有承载当前会话的标签 = 没有现场可写（只开着工具标签时）
-    if (!sessionKey) return
-    if (chatStreaming || !gitWorkspaceId || !gitWorkspacePath) return
+    const scope = {
+      panelKey: sessionKey, conversationId: gitConversationId,
+      workspaceId: gitWorkspaceId, cwd: gitWorkspacePath
+    }
+    const previous = previousGitScope.current
+    previousGitScope.current = scope
+    if (!sessionKey || !shouldRefreshPanelGit(previous, scope, chatStreaming)) return
     let cancelled = false
+    let completed = false
     void gitStatusRef
       .current(gitWorkspaceId)
       .then((status) => {
         if (cancelled) return
-        patchActivePanel({
+        patchPanelOf(sessionKey, (base) => ({
+          ...base,
           gitChanges: status.isRepo
             ? { count: status.changes.length, truncated: status.truncated }
             : null,
@@ -617,16 +631,18 @@ const containerWorkspaceIdList = app.workspaces
           gitBranch: status.isRepo
             ? (status.branch ?? (status.detached ? 'HEAD（分离）' : null))
             : null
-        })
+        }))
       })
       .catch(() => undefined)
+      .finally(() => { completed = true })
     return () => {
       cancelled = true
+      // 未完成的请求既然作废，下次必须补刷（也覆盖 StrictMode 的 effect 重放）。
+      if (!completed) previousGitScope.current = null
     }
-    // app / patchActivePanel 每次渲染都是新引用，进依赖会让 effect 每帧重跑；
-    // 这里靠 sessionKey 驱动（sessionKey 变 = 切了会话）
+    // 不依赖 app；标签身份、会话指向或工作区变化都算切换，旧请求由 cleanup 作废。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatStreaming, sessionKey, gitWorkspaceId, gitWorkspacePath])
+  }, [chatStreaming, sessionKey, gitConversationId, gitWorkspaceId, gitWorkspacePath])
 
   /**
    * 回收失效的面板现场：标签关了，它的现场就没（终端记录、挂出标记、git 信息一起走）。
@@ -700,7 +716,7 @@ const containerWorkspaceIdList = app.workspaces
    * 返回这颗标签的 key。
    */
   const openFileTabOf = useCallback(
-    (targetKey: string | null, path: string): string | null => {
+    (targetKey: string | null, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }): string | null => {
       if (!targetKey || !path) return null
       // 不支持预览的文件（pdf / zip …）就地拦下，别在面板里显示空壳
       if (!canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
@@ -712,26 +728,47 @@ const containerWorkspaceIdList = app.workspaces
         const existing = base.fileTabs.find((t) => !t.diff && t.path === path)
         if (existing) {
           tabKey = fileTabKey(existing.id)
-          return focusTab(base, tabKey)
+          const fileTabs = options?.viewMode
+            ? base.fileTabs.map((tab) => tab.id === existing.id ? { ...tab, viewMode: options.viewMode! } : tab)
+            : base.fileTabs
+          return focusTab({ ...base, fileTabs }, tabKey)
         }
         const id = `file-${++fileSeqRef.current}`
         tabKey = fileTabKey(id)
-        return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path)] }, tabKey)
+        const fileTab = newFileTab(id, path)
+        if (options?.viewMode) fileTab.viewMode = options.viewMode
+        return focusTab({ ...base, fileTabs: [...base.fileTabs, fileTab] }, tabKey)
       })
       return tabKey
     },
     [patchPanelOf]
   )
 
-  /** 打开一个 git diff 标签（工作区 / 暂存） */
+  /**
+   * 打开一个 git diff 标签（工作区 / 暂存）。
+   *
+   * **同一份 diff 只留一颗标签**（同路径 + 同一侧）：重复点击只激活已有的那颗，
+   * 不再越点越多。这与文件标签同一条规矩，终端是唯一的多开例外。
+   */
   const openDiffTabOf = useCallback(
-    (targetKey: string | null, path: string, staged: boolean, deleted: boolean): string | null => {
+    (targetKey: string | null, path: string, staged: boolean, deleted: boolean, openPath?: string): string | null => {
       if (!targetKey || !path) return null
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
+        const existing = sameDiffTab(base, path, staged)
+        if (existing) {
+          tabKey = diffTabKey(existing.id)
+          // 同一文件换了入口时「删除态 / 打开路径」可能更新；其余字段别动（会打断 diff 刷新）
+          const diff = existing.diff!
+          if (diff.deleted === deleted && diff.openPath === openPath) return focusTab(base, tabKey)
+          const fileTabs = base.fileTabs.map((t) =>
+            t.id === existing.id ? { ...t, diff: { ...diff, deleted, openPath } } : t
+          )
+          return focusTab({ ...base, fileTabs }, tabKey)
+        }
         const id = `diff-${++fileSeqRef.current}`
         tabKey = diffTabKey(id)
-        const diff = { staged, deleted, hunks: [] as unknown[], diffText: null }
+        const diff = { staged, deleted, openPath, hunks: [] as unknown[], diffText: null }
         return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
       })
       return tabKey
@@ -739,15 +776,23 @@ const containerWorkspaceIdList = app.workspaces
     [patchPanelOf]
   )
 
-  /** 打开一个历史提交的 diff 标签（只读快照，不随工作区刷新） */
+  /**
+   * 打开一个历史提交的 diff 标签（只读快照，不随工作区刷新）。
+   * 同一提交的同一文件同样复用已有标签 —— 「同内容只留一颗」。
+   */
   const openCommitDiffTabOf = useCallback(
-    (targetKey: string | null, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]): string | null => {
+    (targetKey: string | null, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[], openPath?: string): string | null => {
       if (!targetKey || !path) return null
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
+        const existing = sameDiffTab(base, path, false, commit.hash)
+        if (existing) {
+          tabKey = diffTabKey(existing.id)
+          return focusTab(base, tabKey)
+        }
         const id = `diff-${++fileSeqRef.current}`
         tabKey = diffTabKey(id)
-        const diff = { staged: false, deleted: false, hunks, diffText: null, commit }
+        const diff = { staged: false, deleted: false, openPath, hunks, diffText: null, commit }
         return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
       })
       return tabKey
@@ -988,9 +1033,14 @@ const containerWorkspaceIdList = app.workspaces
    * 详见 `shared/lib/terminal-input.ts`（运行脚本那条路一直用的是同一份实现）。
    */
   const runQuickCommand = useCallback(
-    async (command: string): Promise<void> => {
-       if (!focusedWorkspace?.path) throw new Error('没有选中的工作区')
-      const id = openTerminalTab()
+    async (command: string, panelKey?: string, requestedWorkspaceId?: string): Promise<void> => {
+      const tab = activeTabKey()
+      const targetKey = panelKey ?? (tab && isConversationTabKey(tab) ? tab : sessionKeyRef.current)
+      const data = useAgentStore.getState()
+      const workspaceId = requestedWorkspaceId ?? panelSessionsRef.current[targetKey ?? '']?.workspaceId ?? data.activeWorkspaceId
+      const workspace = data.workspaces.find((item) => item.id === workspaceId)
+      if (!workspace?.path) throw new Error('没有选中的工作区')
+      const id = openTerminalTabOf(targetKey)
       /*
        * 没开成（这个现场没有可用目录）要说清原因：以前不管开没开成都返回一个 id，
        * 这里只会干等 5 秒再报「终端打开超时」—— 用户看到的就是「快捷操作超时」，
@@ -1023,7 +1073,7 @@ const containerWorkspaceIdList = app.workspaces
       // 多行命令逐行回车（CR）：直接把 `\n` 写进 PTY 会被 PowerShell 倒序执行，见上
       proc.write(toTerminalInput(command))
     },
-     [focusedWorkspace?.path, openTerminalTab]
+     [openTerminalTabOf]
   )
 
   // ---- 工作区快捷功能：状态声明已上移到终端那一段之前（见上方注释），这里只管加载 ----
@@ -1140,9 +1190,6 @@ const containerWorkspaceIdList = app.workspaces
     triggers,
     openConversation,
     deleteConversation,
-    newTarget,
-    openNewDialog,
-    closeNewDialog,
     settingsTab,
     openSettingsTab,
     clearSettingsTab,
@@ -1193,5 +1240,42 @@ const containerWorkspaceIdList = app.workspaces
     canTerminal
   })
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  const conversationPanelValue = useStableShallow({
+    terminalShells,
+    defaultTerminalShellId,
+    sshHosts: app.sshHosts,
+    sftpRealpath: app.sftpRealpath,
+    handleTerminalReady,
+    openSettingsTab,
+    setQuickManageOpen,
+    panelOf,
+    patchPanelOf,
+    showSideTabOf,
+    toggleSideTabOf,
+    closeSideTabOf,
+    collapseSidePanelOf,
+    toggleSidePanelOf,
+    reorderSideTabOf,
+    openTerminalTabOf,
+    toggleTerminalPanelOf,
+    openFileTabOf,
+    openDiffTabOf,
+    openCommitDiffTabOf,
+    patchFileTabOf,
+    closeFileTabOf,
+    requestCloseFileTabOf,
+    remapFileTabsOf,
+    closeFilesOf,
+    runQuickCommand,
+    quickSnapshots: quickConfigs,
+    subscribePanelSession,
+  })
+
+  return (
+    <AppContext.Provider value={value}>
+      <ConversationPanelContext.Provider value={conversationPanelValue}>
+        {children}
+      </ConversationPanelContext.Provider>
+    </AppContext.Provider>
+  )
 }

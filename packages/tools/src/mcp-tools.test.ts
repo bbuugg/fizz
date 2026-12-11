@@ -101,16 +101,16 @@ describe('describeMcpChanges', () => {
       env: { OTHER_TOKEN: 'super-secret' }
     })
     const changes = describeMcpChanges(current, next)
-    expect(changes).toContain('启动命令改为 uvx')
-    expect(changes).toContain('环境变量改为 OTHER_TOKEN')
-    expect(changes.join('、')).not.toContain('super-secret')
+    expect(changes).toContain('Change launch command to uvx')
+    expect(changes).toContain('Replace environment variables: OTHER_TOKEN')
+    expect(changes.join(';')).not.toContain('super-secret')
   })
 
   it('清空环境变量 / 换传输方式都能被描述出来', () => {
     const current = stdioFixture()
     const changes = describeMcpChanges(current, mergeMcpServerInput(current, { env: null, transport: 'sse', url: 'https://x/mcp' }))
-    expect(changes).toContain('清空环境变量')
-    expect(changes).toContain('传输方式改为 sse')
+    expect(changes).toContain('Clear environment variables')
+    expect(changes).toContain('Change transport to sse')
   })
 })
 

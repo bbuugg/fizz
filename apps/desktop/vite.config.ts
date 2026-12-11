@@ -1,25 +1,8 @@
-import { readdirSync, readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
-
-/**
- * 构建开始时清掉 `assets/`（里面全部是带哈希的产物，旧哈希零引用）。
- *
- * ⚠️ emptyOutDir 必须保持 false：整目录清连 public 拷来的 monaco-editor（600+ 文件）
- * 一起删，会撞上 IDE 的批量删除保护；但**过期哈希产物也不能留** —— 渲染端每次构建
- * 都生成一套新哈希，electron-builder 又把 out 目录整棵收进安装包（files 里的 `out/**`），
- * 实测残留曾累积到 110MB 死重（73 个旧文件：7 个 3.9MB 的旧 vendor、历代 index / shiki chunk…）。
- */
-function cleanStaleAssets(assetsDir: string): Plugin {
-  return {
-    name: 'clean-stale-assets',
-    buildStart() {
-      rmSync(assetsDir, { recursive: true, force: true })
-    }
-  }
-}
+import { defineConfig } from 'vite'
 
 /**
  * 把目录下的模块逐条映射成 alias。
@@ -58,7 +41,7 @@ export default defineConfig({
         .version
     )
   },
-  plugins: [react(), tailwindcss(), cleanStaleAssets(resolve(import.meta.dirname, 'out/renderer/assets'))],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       // 无业务原语（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）
@@ -106,9 +89,7 @@ export default defineConfig({
   },
   build: {
     outDir: resolve(import.meta.dirname, 'out/renderer'),
-    // 不清空（保住 public 拷来的 monaco-editor，见 cleanStaleAssets 的注释）：
-    // assets 的过期哈希产物由该插件在构建开始时清掉。
-    emptyOutDir: false,
+    emptyOutDir: true,
     sourcemap: false,
     // 拆大依赖到独立 vendor chunk：主 chunk 变小、可并行下载，且 vendor 不随业务变动而失效缓存。
     // 仅改构建配置，零运行时风险。

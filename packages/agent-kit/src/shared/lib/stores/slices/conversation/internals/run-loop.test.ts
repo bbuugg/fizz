@@ -17,9 +17,12 @@
  * `loadConversation` 时清单**已经** loaded，于是那条分支根本不进，空态必闪。
  *
  * 这里钉住：`peekActiveRun` 还没返回的那段窗口里，切片必须是 `loading: true`。
+ * 已读轮次必须随权威正文落地；ACP 详情的空 messages 不能冒充已完成 transcript 恢复。
+ * 统一时间线的 reset / 全量历史按稳定 id 合并，不能套用旧 ACP 回放的同角色覆盖规则。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage, ConversationHistoryResult } from '@fizz/contracts/agent-api'
+import { assistantSliceId } from '@fizz/contracts/agent-api'
 import { createConversationSlice } from '../index'
 import { emptySlice } from '../state'
 import type { ConvSlice } from '../types'
@@ -175,6 +178,60 @@ describe('loadConversation · ACP 装载窗口', () => {
     // 回放落地、装载标记撤掉
     expect(read(CONVERSATION_ID).messages).toEqual([replayAssistant])
     expect(read(CONVERSATION_ID).loading).toBe(false)
+  })
+})
+
+describe('正文装载与未查看轮次', () => {
+  it('内置历史落地后才记录本次装载的轮次，旧响应不能冒领更新的轮次', async () => {
+    const gate = deferred<unknown>()
+    const api = { getConversation: vi.fn(() => gate.promise) }
+    const { state, read, slice } = makeStore(api)
+    const load = slice.loadMessages as (id: string) => Promise<unknown>
+    const loading = load(CONVERSATION_ID)
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).toBeUndefined()
+    gate.resolve({ id: CONVERSATION_ID, backend: 'builtin', messages: [replayAssistant], unseenRunId: 'run-old' })
+    await loading
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).toBe('run-old')
+    expect(read(CONVERSATION_ID).messages).toEqual([replayAssistant])
+    const conversations = state.conversations as { unseenRunId?: string }[]
+    conversations[0].unseenRunId = 'run-new'
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).not.toBe(conversations[0].unseenRunId)
+  })
+
+  it('ACP 先读到未查看标记也不能已读，必须等待 transcript 成功恢复', async () => {
+    const gate = deferred<{ messages: AgentChatMessage[] }>()
+    const api = {
+      activeRun: vi.fn(async () => ({ run: null })),
+      getConversation: vi.fn(async () => ({ id: CONVERSATION_ID, backend: 'acp', configId: 'cfg-1', acpSessionId: 'sess-1', workspaceId: 'ws-1', messages: [], unseenRunId: 'run-new' })),
+      getAcpTranscript: vi.fn(() => gate.promise)
+    }
+    const { loadConversation, read } = makeStore(api)
+    const loading = loadConversation(CONVERSATION_ID)
+    await vi.waitFor(() => expect(api.getAcpTranscript).toHaveBeenCalledTimes(1))
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).toBeUndefined()
+    gate.resolve({ messages: [replayAssistant] })
+    await loading
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).toBe('run-new')
+    expect(read(CONVERSATION_ID).messages).toEqual([replayAssistant])
+  })
+
+  it('ACP 旧装载被新一轮挡住、没有采纳 transcript 时不能记录已同步轮次', async () => {
+    const gate = deferred<{ messages: AgentChatMessage[] }>()
+    const api = {
+      activeRun: vi.fn(async () => ({ run: null })),
+      getConversation: vi.fn(async () => ({ id: CONVERSATION_ID, backend: 'acp', configId: 'cfg-1', acpSessionId: 'sess-1', workspaceId: 'ws-1', messages: [], unseenRunId: 'run-old' })),
+      getAcpTranscript: vi.fn(() => gate.promise)
+    }
+    const { loadConversation, read, slice } = makeStore(api)
+    const loading = loadConversation(CONVERSATION_ID)
+    await vi.waitFor(() => expect(api.getAcpTranscript).toHaveBeenCalledTimes(1))
+    const write = slice.writeSlice as (id: string, update: (current: ConvSlice) => ConvSlice) => void
+    const currentUser: AgentChatMessage = { id: 'u-new', role: 'user', parts: [{ type: 'text', text: '新一轮' }], createdAt: 2 }
+    write(CONVERSATION_ID, (current) => ({ ...current, loadGen: current.loadGen + 1, streaming: true, messages: [currentUser] }))
+    gate.resolve({ messages: [replayAssistant] })
+    await loading
+    expect(read(CONVERSATION_ID).messages).toEqual([currentUser])
+    expect(read(CONVERSATION_ID).loadedUnseenRunId).toBeUndefined()
   })
 })
 
@@ -611,8 +668,9 @@ describe('loadConversation · 收尾恰好发生在装载途中', () => {
  * 本地那一整段历史就被当成「历史里没有的新消息」接在了末尾 —— 界面读作「刚发出的消息
  * 下面又跟了一整套旧对话」，直到这一轮结束走「整份替换」才复位。
  *
- * 服务端已经按轮把 id 换回去了（`carryOverIds`），这里钉住**第二道闸**：角色序列对得上
- * 时，本地那一段算「已被历史覆盖」，只接真正的尾巴，绝不整段重复。
+ * 服务端已经按轮把 id 换回去了（`carryOverIds`），这里钉住**第二道闸**：角色序列对得上、
+ * 且本地条数不少于回放时，本地那一段算「已被历史覆盖」——整份保留本地那份，绝不整段重复，
+ * 也不把真实 id 换成回放现编的 id；只有回放更长（本地确实缺历史）才采纳回放。
  */
 describe('mergeHistory · 快照 id 与本地历史对不上时不能重复挂一整段', () => {
   it('角色序列对得上就只接尾巴，历史在前、直播在后', async () => {
@@ -657,19 +715,235 @@ describe('mergeHistory · 快照 id 与本地历史对不上时不能重复挂�
       loadGen: 1
     }
     state.runningConversations = { [CONVERSATION_ID]: true }
+    const local = slices[CONVERSATION_ID].messages
 
     gate.resolve({ run: { requestId: 'r-1', assistantMessageId: 'a-live' } })
     await done
 
-    // 没有多出来的旧对话：本地那两轮被判成「已被历史覆盖」，只接本轮直播那条
-    expect(read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
-      'u-replay-1',
-      'a-replay-2',
-      'u-2',
-      'a-live'
-    ])
+    /**
+     * 没有多出来的旧对话：本地那份已经**覆盖**了回放（条数更多、角色一致），整份保留 ——
+     * 既不会把旧历史重复挂到末尾，也不把真实 id 换成回放现编的 id（换 id 会让整段历史
+     * 被 React 当新节点重挂载：图片重走骨架、列表跳一下）。
+     */
+    expect(read(CONVERSATION_ID).messages).toEqual(local)
     expect(read(CONVERSATION_ID).messages.find((m) => m.id === 'a-live')?.parts).toEqual([
       { type: 'text', text: '直播出来的正文' }
+    ])
+  })
+})
+
+/** 防回归：分页增量是服务端历史的后缀，不是本地乐观消息之后的新消息。 */
+describe('loadMessages · 分页增量与本轮消息的顺序', () => {
+  const message = (id: string, role: AgentChatMessage['role'], text = id): AgentChatMessage => ({
+    id, role, parts: [{ type: 'text', text }], createdAt: 1,
+  })
+  const previous = [message('u-old', 'user'), message('a-old', 'assistant')]
+  const currentUser = message('u-now', 'user')
+  const currentAssistant = message('a-live', 'assistant', '正在生成的完整正文')
+  const missingReply = message('a-old-tail', 'assistant')
+
+  async function fixture(start = 0) {
+    const response: ConversationHistoryResult = {
+      id: CONVERSATION_ID, backend: 'acp', unifiedTimeline: true,
+      workspaceId: 'ws-1', title: '分页测试', createdAt: 1, updatedAt: 1,
+      messages: previous,
+      historySync: { mode: 'reset', cursor: 'cursor-before', start, total: start + previous.length },
+    }
+    const api = { getConversation: vi.fn(async (): Promise<ConversationHistoryResult> => response) }
+    const store = makeStore(api)
+    const load = store.slice.loadMessages as (id: string) => Promise<unknown>
+    const write = store.slice.writeSlice as (id: string, update: (s: ConvSlice) => ConvSlice) => void
+    await load(CONVERSATION_ID)
+    const local = [...previous, currentUser, currentAssistant]
+    write(CONVERSATION_ID, (s) => ({
+      ...s, messages: local, streaming: true,
+      request: { id: 'run-current', assistantId: currentAssistant.id, controller: new AbortController() },
+    }))
+    const append = (messages: AgentChatMessage[], total = start + previous.length + messages.length): ConversationHistoryResult => ({
+      ...response, messages,
+      historySync: { mode: 'append', cursor: 'cursor-after', start, total },
+    })
+    return { ...store, api, load, write, append, local }
+  }
+
+  it.each([0, 80])('补回的上一轮回复必须在本轮提问之前（窗口起点 %s）', async (start) => {
+    const f = await fixture(start)
+    f.api.getConversation.mockResolvedValueOnce(f.append([missingReply]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
+    ])
+    expect(f.local.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-now', 'a-live'])
+    expect(f.read(CONVERSATION_ID).messages.at(-1)).toBe(currentAssistant)
+    expect(f.read(CONVERSATION_ID).historyStart).toBe(start)
+    expect(f.read(CONVERSATION_ID).historyTotal).toBe(start + 3)
+  })
+
+  it('增量已经包含本轮提问时，按服务端顺序合并且不复制乐观消息', async () => {
+    const f = await fixture()
+    f.api.getConversation.mockResolvedValueOnce(f.append([missingReply, currentUser]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
+    ])
+    f.api.getConversation.mockResolvedValueOnce(f.append([], 4))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
+    ])
+  })
+
+  it('迟到的上一代加载不能覆盖本轮正文，但仍须把旧回复放回提问前', async () => {
+    const f = await fixture()
+    const gate = deferred<ConversationHistoryResult>()
+    f.api.getConversation.mockImplementationOnce(() => gate.promise)
+    const loading = f.load(CONVERSATION_ID)
+    f.write(CONVERSATION_ID, (s) => ({ ...s, loadGen: s.loadGen + 1 }))
+    gate.resolve(f.append([missingReply, currentUser, { ...currentAssistant, parts: [] }]))
+    await loading
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
+    ])
+    expect(f.read(CONVERSATION_ID).messages.at(-1)).toBe(currentAssistant)
+  })
+
+  it('服务端补回另一轮时，不能仅因角色相同就吃掉本轮乐观消息', async () => {
+    const f = await fixture()
+    f.api.getConversation.mockResolvedValueOnce(f.append([
+      message('u-remote', 'user'), message('a-remote', 'assistant'),
+    ]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'u-remote', 'a-remote', 'u-now', 'a-live',
+    ])
+  })
+
+  /** 防回归：唤醒后游标失效，reset 补回的一轮与本地新一轮同角色，不能吞掉新提问及直播落点。 */
+  it.each(['reset', 'full'] as const)('%s 补回旧历史时不能按角色覆盖本轮，后续增量仍写入原助手', async (mode) => {
+    const f = await fixture()
+    const response = {
+      ...f.append([...previous, message('u-remote', 'user'), message('a-remote', 'assistant')]),
+      historySync: mode === 'reset'
+        ? { mode: 'reset' as const, cursor: 'cursor-reset', start: 0, total: 4 }
+        : undefined,
+    }
+    f.api.getConversation.mockResolvedValueOnce(response)
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'u-remote', 'a-remote', 'u-now', 'a-live',
+    ])
+    const handleFrame = f.slice.handleFrame as ReturnType<typeof createConversationRunLoop>['handleFrame']
+    handleFrame(CONVERSATION_ID, 'a-live', {
+      type: 'event', requestId: 'run-current', event: { type: 'text-delta', delta: '，继续回复' },
+    })
+    expect(f.read(CONVERSATION_ID).messages.at(-1)?.parts).toEqual([
+      { type: 'text', text: '正在生成的完整正文，继续回复' },
+    ])
+    expect(f.read(CONVERSATION_ID).messages[3].parts).toEqual(response.messages[3].parts)
+  })
+
+  it('上翻历史时游标失效触发 reset，也不能吃掉同角色的本轮消息', async () => {
+    const f = await fixture(80)
+    f.api.getConversation.mockResolvedValueOnce({
+      ...f.append([...previous, message('u-remote', 'user'), message('a-remote', 'assistant')]),
+      historySync: { mode: 'reset', cursor: 'cursor-reset', start: 80, total: 84 },
+    })
+    const loadOlder = f.slice.loadOlderMessages as ReturnType<typeof createConversationRunLoop>['loadOlderMessages']
+    await loadOlder(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'u-remote', 'a-remote', 'u-now', 'a-live',
+    ])
+    expect(f.read(CONVERSATION_ID).messages.at(-1)).toBe(currentAssistant)
+    expect(f.read(CONVERSATION_ID).historyLoadingOlder).toBe(false)
+  })
+
+  it('游标重置保留了已加载的更早历史后，下一次增量仍紧接已同步窗口末尾', async () => {
+    const f = await fixture(80)
+    const older = [message('u-older', 'user'), message('a-older', 'assistant')]
+    f.write(CONVERSATION_ID, (s) => ({ ...s, messages: [...older, ...s.messages] }))
+    const reset: ConversationHistoryResult = {
+      ...f.append(previous),
+      historySync: { mode: 'reset', cursor: 'cursor-reset', start: 80, total: 82 },
+    }
+    f.api.getConversation.mockResolvedValueOnce(reset)
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-older', 'a-older', 'u-old', 'a-old', 'u-now', 'a-live',
+    ])
+    f.api.getConversation.mockResolvedValueOnce(f.append([missingReply, currentUser]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-older', 'a-older', 'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
+    ])
+  })
+
+  it('已在本地的上一轮拆分回复也采用增量顺序，当前轮及插话回复保留直播版本', async () => {
+    const f = await fixture()
+    const previousReply = message('a-previous', 'assistant', '本地旧正文')
+    const steeredReply = message(assistantSliceId('a-live', 'u-steer'), 'assistant', '插话后的直播正文')
+    f.write(CONVERSATION_ID, (s) => ({
+      ...s, messages: [...previous, previousReply, currentUser, currentAssistant, steeredReply],
+    }))
+    f.api.getConversation.mockResolvedValueOnce(f.append([
+      { ...previousReply, parts: [{ type: 'text', text: '落盘正文' }] }, missingReply,
+      currentUser, { ...currentAssistant, parts: [] }, { ...steeredReply, parts: [] },
+    ]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-previous', 'a-old-tail', 'u-now', 'a-live', steeredReply.id,
+    ])
+    expect(f.read(CONVERSATION_ID).messages[2].parts).toEqual([{ type: 'text', text: '落盘正文' }])
+    expect(f.read(CONVERSATION_ID).messages.at(-2)).toBe(currentAssistant)
+    expect(f.read(CONVERSATION_ID).messages.at(-1)).toBe(steeredReply)
+  })
+
+  /**
+   * 防回归：服务端历史**整批换了 id** 时，本地那份不能当成「历史里没有的新消息」接在末尾。
+   *
+   * 旧 ACP 会话迁入统一时间线走的是 `adoptAcpTimeline`，服务端会把回放现编的 id 写进时间线
+   * （`u-replay-N` / `a-replay-N`），而浏览器本地那份仍是迁移前的 id。空闲回收 / 服务重启
+   * 之后重新拉历史（reset 窗口），两批 id 一个都对不上 —— 只按 id 求差时本地那整段旧历史
+   * 被当成新消息追加到末尾，界面读作「刚发出的消息下面又跟了一整套旧对话」，也就是用户报的
+   * 「发出的消息跑到上一条 AI 回复上方」。
+   *
+   * 判据：id 完全无交集时按「角色 + 正文」对齐前缀，只丢掉被历史覆盖的那一段，
+   * 本轮乐观提问与直播占位仍然留在末尾。同角色但正文不同的旧轮次不会被误吞。
+   */
+  it('服务端历史整批换了 id 时按正文对齐前缀，不把本地旧历史接到末尾', async () => {
+    const f = await fixture()
+    const renamed = [
+      message('u-replay-1', 'user', 'u-old'),
+      message('a-replay-2', 'assistant', 'a-old'),
+      message('a-replay-3', 'assistant', 'a-old-tail'),
+    ]
+    f.api.getConversation.mockResolvedValueOnce({
+      ...f.append(renamed),
+      historySync: { mode: 'reset', cursor: 'cursor-reset', start: 0, total: renamed.length },
+    })
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-replay-1', 'a-replay-2', 'a-replay-3', 'u-now', 'a-live',
+    ])
+  })
+
+  /**
+   * 防回归：分页游标的尾消息在本地找不到时，不能退化成「已同步 0 条」。
+   *
+   * `historyEndId` 指向的是服务端上一次同步到的消息；本地那份如果整批换了 id（同上），
+   * `findIndex` 返回 -1，旧的 `+ 1` 恰好算成 0 —— 服务端增量被当成整段历史放在最前面，
+   * 本地旧历史（含上一条 AI 回复）全被甩到它后面。用户看到的就是「新消息跑到了上方」。
+   * 找不到锚点时退回「已同步窗口长度」，至少保持本地历史在前、增量接在它后面。
+   */
+  it('游标尾消息在本地找不到时，仍保持本地历史在前、增量接在后面', async () => {
+    const f = await fixture()
+    f.write(CONVERSATION_ID, (s) => ({
+      ...s,
+      historyCursor: 'cursor-ghost', historyStart: 0, historyTotal: 2, historyEndId: 'a-ghost',
+    }))
+    f.api.getConversation.mockResolvedValueOnce(f.append([missingReply]))
+    await f.load(CONVERSATION_ID)
+    expect(f.read(CONVERSATION_ID).messages.map((m) => m.id)).toEqual([
+      'u-old', 'a-old', 'a-old-tail', 'u-now', 'a-live',
     ])
   })
 })

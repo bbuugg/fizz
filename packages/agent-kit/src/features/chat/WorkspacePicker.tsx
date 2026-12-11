@@ -21,40 +21,39 @@
  * 底部一整组动作只切一条上边线。这些**全部在 `PickerPanel` 那套原语里定型**：以后凡是
  * 「点开能搜、能滚、底部带几条动作」的选择器都该用它，长相自然一致。本文件只负责：
  * 把 `app` 里的数据灌进去、按搜索词筛好、把动作项翻成 `PickerAction`。
+ * 中间的搜索框 + 清单与侧栏项目筛选共用同一份 `WorkspacePickerList`。
  *
- * 「未指定工作区」与添加类动作**同属底部那一组**，中间不再切一刀：它也是一次「选择」
- * （选「不用现成目录」），和「加一个新目录」是同一层动作（2026-11 用户要求）。
+ * 「新建工作区」「选择文件夹」这类添加动作**同属底部那一组**：面板底部只放「做点什么」，
+ * 选项目本身是上面那一列。
  */
 import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
 import {
   PickerAction,
-  PickerEmpty,
   PickerFooter,
-  PickerItem,
   PickerLabel,
-  PickerList,
-  PickerPanel,
-  PickerSearch
+  PickerPanel
 } from '@fizz/ui/picker-panel'
-import { ChevronDown, Folder, FolderMinus, FolderOpen, FolderPlus } from 'lucide-react'
+import { ChevronDown, Folder, FolderOpen, FolderPlus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CHAT_PILL } from '@fizz/agent-kit/features/chat/composer'
+import { WorkspaceBadge } from '@fizz/agent-kit/features/chat/WorkspaceBadge'
+import { WorkspacePickerList } from '@fizz/agent-kit/features/chat/workspace-picker-list'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { t } from '@fizz/i18n'
 
 export interface WorkspacePickerProps {
-  /** 选中的工作区 id；`null` = 不用现成工作区（真正落地时自动建一个临时目录） */
+  /** 选中的工作区 id；`null` = 还没选（发送 / 保存时会被拦下） */
   value: string | null
-  /** 可选项：**由调用方筛好**（临时工作区不该出现在下拉里，见 ChatPanel） */
+  /** 可选项：由调用方筛好（虚拟工作区不出现） */
   workspaces: AgentWorkspace[]
-  onChange: (id: string | null) => void
-  /** 「不选」那一项的文案：聊天是「未指定工作区」，定时任务是「每次运行自动创建」 */
-  emptyLabel?: string
-  /** 触发器悬停说明（讲清「不选」到底会发生什么） */
+  onChange: (id: string) => void
+  /** 还没选时触发器上的提示文案 */
+  placeholder?: string
+  /** 触发器悬停说明（讲清选中的工作区意味着什么） */
   title?: string
   /**
    * 底部固定的动作项（选择文件夹 / 从 Git 导入…），点中走 `onAction`、不改变 value。
@@ -69,6 +68,13 @@ export interface WorkspacePickerProps {
    * 具体「怎么开面板」不归本组件管 —— 聊天里是 `requestCommandPalette('new-workspace')`。
    */
   onNewWorkspace?: () => void
+  /**
+   * 行尾 hover 出现的「项目设置」齿轮。不传就不画（定时任务表单等没有设置宿主的场景）。
+   *
+   * 只在聊天「开始新对话」页的工作区入口里接：那里由 `WorkspaceSelect` 自己挂
+   * `WorkspaceSettingsDialog`，所以手机上也有入口。
+   */
+  onManage?: (workspace: AgentWorkspace) => void
   /**
    * 远端工作区所在主机的展示名（从 SSH 主机清单里查）。返回空 = 主机已删除
    * （此时显示「主机已删除」，`dirMissing` 的文案也不一样）。
@@ -130,8 +136,7 @@ function splitGraphemes(text: string): string[] {
  * 工作区 pill：一个下拉选「这条消息 / 这次运行落在哪个工作区」。
  *
  * 聊天里它挂在输入卡片**下面**、只在空会话出现；定时任务表单里它是普通的一颗 pill。
- * 两者语义一致：**`null` 不是一种归属**，只是「还没选」—— 真正的落地动作（建临时
- * 工作区）在服务端，前端只负责把这个意图送出去。
+ * 两者语义一致：**必须选一个项目** —— 没选时发送 / 保存会被拦下。
  *
  * 不长成下拉的 `Select` 也一样叫 Picker：这里四个选择器按「选什么」命名，不按控件形态。
  */
@@ -140,11 +145,12 @@ export function WorkspacePicker({
   workspaces,
   onChange,
   // 默认值在调用时求值：`t()` 读当前语言，切成英文后父级重渲染就会跟着变
-  emptyLabel = t('未指定工作区'),
+  placeholder = t('选择工作区'),
   title = t('工作区：Agent 只能读写这个目录里的东西'),
   actions,
   onAction,
   onNewWorkspace,
+  onManage,
   remoteHostName,
   variant = 'pill',
   side = 'bottom',
@@ -158,7 +164,7 @@ export function WorkspacePicker({
   const [query, setQuery] = useState('')
 
   const current = value ? workspaces.find((workspace) => workspace.id === value) : undefined
-  const label = current?.name ?? emptyLabel
+  const label = current?.name ?? placeholder
 
   /** 名字 / 目录路径 / 远端主机名，任一处命中即保留（不区分大小写） */
   const keyword = query.trim().toLowerCase()
@@ -415,7 +421,8 @@ export function WorkspacePicker({
             >
               {current?.name ?? ''}
             </span>
-            {/* 图标窗：demo 里是彩色贴纸，这里用设计系统的文件夹图标，尺寸按同一比例。
+            {/* 图标窗：原型贴纸是 64.97 / 48 = 1.354em，比 0.85em 的文字高；
+                白边 / 圆角 / 轻阴影只包在标题入口，不能改侧栏与清单的小号徽标。
                 位置固定在最左边（与 demo 的 `.itm-icon-window` 一致），空态时右边留空位。 */}
             <span
               aria-hidden
@@ -423,7 +430,16 @@ export function WorkspacePicker({
               style={{ left: '0.1em', width: '1.354em' }}
             >
               <span ref={iconRef} className="inline-flex origin-center will-change-transform">
-                <Folder className="size-[0.9em] shrink-0" />
+                {current ? (
+                  <span
+                    className="inline-flex size-[1.354em] shrink-0 -rotate-8 bg-white shadow-sm"
+                    style={{ padding: '0.075em', borderRadius: '0.26em' }}
+                  >
+                    <WorkspaceBadge name={current.name} iconData={current.iconData} className="size-full rounded-[inherit] text-[0.62em] [&_img]:rounded-[inherit]" />
+                  </span>
+                ) : (
+                  <Folder className="size-[0.9em] shrink-0" />
+                )}
               </span>
             </span>
             {/* 文字层：**字号比标题小一档**（`0.85em`）—— token 高度按标题字号定死 1.333em，
@@ -432,22 +448,29 @@ export function WorkspacePicker({
                 truncate 文本、末尾收省略号 —— flex 里逐个 char 没法用 `text-overflow`。 */}
             <span
               ref={textRef}
-              className="pointer-events-none absolute inset-y-0 flex items-center overflow-hidden text-[0.85em] leading-none whitespace-nowrap"
+              className="pointer-events-none absolute inset-y-0 flex items-center overflow-hidden leading-none whitespace-nowrap"
               style={{ left: '1.614em', right: '0.28em' }}
             >
-              {nameOverflows ? (
-                <span className="min-w-0 flex-1 truncate leading-[1.5]">{current?.name}</span>
-              ) : (
-                nameChars.map((char, index) => (
-                  <span
-                    key={`${index}:${char}`}
-                    data-morph-char
-                    className="inline-block shrink-0 will-change-transform"
-                  >
-                    {char === ' ' ? '\u00a0' : char}
-                  </span>
-                ))
-              )}
+              {/* 字号只缩内层，外层 left / right 的 em 才仍与图标窗、量宽预算同源，避免挤进贴纸。
+                  trim 直接给文字块：支持时按字形居中，不支持时回落到原有行盒居中。 */}
+              <span
+                className={cn(
+                  'inline-block text-[0.85em] leading-[1.5] [text-box:trim-both_cap_alphabetic]',
+                  nameOverflows && 'min-w-0 flex-1 truncate'
+                )}
+              >
+                {nameOverflows ? current?.name : (
+                  nameChars.map((char, index) => (
+                    <span
+                      key={`${index}:${char}`}
+                      data-morph-char
+                      className="inline-block will-change-transform"
+                    >
+                      {char === ' ' ? '\u00a0' : char}
+                    </span>
+                  ))
+                )}
+              </span>
             </span>
           </button>
         ) : (
@@ -460,7 +483,11 @@ export function WorkspacePicker({
             aria-label={t('工作区')}
             title={current ? `${current.name}\n${title}` : title}
           >
-            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+            {current ? (
+              <WorkspaceBadge name={current.name} iconData={current.iconData} className="size-3.5" />
+            ) : (
+              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
             <span className="truncate">{label}</span>
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
           </button>
@@ -480,95 +507,80 @@ export function WorkspacePicker({
         collisionPadding={8}
         header={<PickerLabel>{t('选择工作区')}</PickerLabel>}
         footer={
-          <PickerFooter>
-            {/* 「不选」与下面几条添加动作**同属一组**，中间不切分隔线（见文件头注释） */}
-            <PickerAction
-              icon={<FolderMinus />}
-              active={value === null}
-              onClick={() => {
-                close()
-                // 判据是 `value === null`（真的没选），不是 `current` —— 后者在「选中的那个
-                // 已不在清单里」时也是 undefined，那样点一下不会把那个死 id 清掉
-                if (value !== null) onChange(null)
-              }}
-            >
-              {emptyLabel}
-            </PickerAction>
-            {onNewWorkspace ? (
-              <PickerAction
-                icon={<FolderPlus />}
-                // 先关面板：命令面板会盖在这块上面，留着只会两层面板叠着
-                onClick={() => {
-                  close()
-                  onNewWorkspace()
-                }}
-              >
-                {t('新建工作区')}
-              </PickerAction>
-            ) : null}
-            {(actions ?? []).map((action) => (
-              <PickerAction
-                key={action.value}
-                icon={action.icon}
-                // 先关面板：这些动作会开自己的弹窗 / 系统目录框，面板留着只会压在上面
-                onClick={() => {
-                  close()
-                  onAction?.(action.value)
-                }}
-              >
-                {action.label}
-              </PickerAction>
-            ))}
-          </PickerFooter>
+          onNewWorkspace || actions?.length ? (
+            <PickerFooter>
+              {onNewWorkspace ? (
+                <PickerAction
+                  icon={<FolderPlus />}
+                  // 先关面板：命令面板会盖在这块上面，留着只会两层面板叠着
+                  onClick={() => {
+                    close()
+                    onNewWorkspace()
+                  }}
+                >
+                  {t('新建工作区')}
+                </PickerAction>
+              ) : null}
+              {(actions ?? []).map((action) => (
+                <PickerAction
+                  key={action.value}
+                  icon={action.icon}
+                  // 先关面板：这些动作会开自己的弹窗 / 系统目录框，面板留着只会压在上面
+                  onClick={() => {
+                    close()
+                    onAction?.(action.value)
+                  }}
+                >
+                  {action.label}
+                </PickerAction>
+              ))}
+            </PickerFooter>
+          ) : undefined
         }
       >
-        <PickerSearch
+        <WorkspacePickerList
           // 打开面板即可打字（桌面上搜索框就是唯一的入口）。
           // 手机上**不**自动聚焦：软键盘会在面板定位之后才弹出，Radix 算出的可用高度
           // 里没有它 —— 面板会被顶到键盘底下。那边点一下输入框再搜。
           autoFocus={!isMobile}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('搜索工作区')}
-          aria-label={t('搜索工作区')}
-        />
-        <PickerList>
-          {filtered.map((workspace) => {
-            const selected = workspace.id === value
-            // 远端主机 / 目录不可用两条提示合成一段，挤在名字右边（面板只有 18rem 宽）
-            const hint = [
-              workspace.remote ? `· ${remoteHostName?.(workspace) ?? t('主机已删除')}` : '',
+          keyword={query}
+          onKeywordChange={setQuery}
+          searchPlaceholder={t('搜索工作区')}
+          searchLabel={t('搜索工作区')}
+          workspaces={filtered}
+          activeId={value}
+          iconOf={(workspace) => <WorkspaceBadge name={workspace.name} iconData={workspace.iconData} />}
+          onSelect={(workspace) => {
+            // 选中即生效：先关面板再改归属（父级会顺手回空会话）。
+            // 点中的就是当前那个 → 只关面板：`selectWorkspace` 会再落一次盘，
+            // 而这一行只在空会话出现，重复选同一个本来就没有意义。
+            close()
+            if (workspace.id !== value) onChange(workspace.id)
+          }}
+          metaOf={(workspace) => {
+            // 位置紧跟在名字后面：远端给主机名（目录在另一台机器上），本地给目录路径；
+            // 目录不可用再补一句。面板只有 18rem 宽，超长由整行截断。
+            const parts = [
+              workspace.remote ? remoteHostName?.(workspace) ?? t('主机已删除') : '',
               workspace.dirMissing
                 ? workspace.remote
                   ? t('（远端目录不可用）')
                   : t('（目录不存在）')
                 : ''
-            ]
-              .filter(Boolean)
-              .join(' ')
-            return (
-              <PickerItem
-                key={workspace.id}
-                value={workspace.id}
-                icon={<Folder />}
-                hint={hint || undefined}
-                active={selected}
-                // 选中即生效：先关面板再改归属（父级会顺手回空会话 / 建临时工作区）。
-                // 点中的就是当前那个 → 只关面板：`selectWorkspace` 会再落一次盘，
-                // 而这一行只在空会话出现，重复选同一个本来就没有意义。
-                onSelect={() => {
+            ].filter(Boolean)
+            if (!workspace.remote && !workspace.dirMissing) return workspace.path
+            return parts.join(' · ') || undefined
+          }}
+          onSettings={
+            onManage
+              ? (workspace) => {
                   close()
-                  if (!selected) onChange(workspace.id)
-                }}
-              >
-                {workspace.name}
-              </PickerItem>
-            )
-          })}
-          {filtered.length ? null : (
-            <PickerEmpty>{keyword ? t('没有匹配的工作区') : t('还没有工作区')}</PickerEmpty>
-          )}
-        </PickerList>
+                  onManage(workspace)
+                }
+              : undefined
+          }
+          empty={keyword ? t('没有匹配的工作区') : t('还没有工作区')}
+        />
       </PickerPanel>
     </Popover>
   )

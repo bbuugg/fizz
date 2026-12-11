@@ -12,30 +12,37 @@
  * 整条侧栏的骨架（外壳宽度 / 手机抽屉 + 分区容器）交给
  * `shared/components/SidebarScaffold`，三个功能区侧栏共用同一份；这里只声明内容。
  *
- * **一个**分区（`SectionShell`），自上而下：
+ * **一个**分区（`SectionShell`），顶部是**搜索行**（`SidebarGroup` 的 `header`）：
+ * 搜索框吃剩余宽度，右侧一排 `size-6` 图标钮 —— 隧道、脚本、新建（下拉选「主机 / 分组」）。
+ * 与 AI Agent 侧栏的「搜索 + 筛选 + 新对话」逐像素同构，切过去文字不会左右挪。
  *
- * 1. 顶部动作（`SidebarActions`）：「新建主机 / 隧道 / 脚本」—— 与 AI Agent 的
- *    「新对话 / 定时任务」同一套版式（整行、带图标、带文字）；
- * 2. **一块**可折叠的内容组（`SidebarGroup`）：「主机与终端」，组内自己滚，外层只在
- *    窗口过矮时兜底滚一次。标题行右侧那颗图标按钮是「新建分组」。
+ * 下面就是主机 / 终端的分组树（组内自己滚，外层只在窗口过矮时兜底滚一次）。
+ * 传了 `header` 的组**不折叠**：顶部搜索行常驻，藏起来只会让人以为主机没了。
+ *
+ * 搜索按**名称**过滤（主机 / 终端名 + 分组名），口径见 `host-search.ts`：分组名命中 =
+ * 整棵子树保留，条目名命中 = 保留祖先链，搜索期间强制展开、并禁掉拖拽（落点按完整清单算，
+ * 与眼前筛过的列表对不上）。
  *
  * ## 脚本已经搬去主区域了
  *
  * 它原先是下面那块可折叠组，260px 宽只塞得下名字 + 一颗「运行」，描述 / 正文 /
  * 分组层级全看不见。现在它是主区域的**单例标签页**（`features/scripts/ScriptsPanel`，
- * 由 `openScriptsTab()` 打开），入口是顶部动作区「隧道」下面那颗「脚本」。
+ * 由 `openScriptsTab()` 打开），入口是搜索行右侧那颗「脚本」图标。
  *
  * 它仍从这条侧栏进（而不是占一个独立的功能区图标）：用的场景就是「连主机之前先挑一段
  * 命令」，入口贴着主机清单才顺手；但脚本本身横跨所有主机（同一段命令可以选任意机器跑），
  * 所以清单归主区域那一页管。
  *
- * 组标签的折叠箭头排在名字**后面**、hover / 键盘聚焦才浮现（见 `SectionHeader`）；
- * 折叠只切内容、不动布局高度，状态只在内存里（刷新即回默认展开）。
  * 分区的「收起 / 关闭侧栏」按钮也不出现在这条侧栏里（收起 / 展开走活动栏那颗当前功能区的
  * 图标，手机另有遮罩可点，见 `ActivityBar`）。
  *
- * 分区标题「主机与终端」用的还是这个功能区的名字 + 它实际装的两类东西（SSH 主机 + 本地
- * 终端）—— 两类东西并列时叫「主机与终端」本来就比只叫「主机」准确。
+ * ## 分组展开 / 收起是**高度过渡**
+ *
+ * 子树始终挂载，外层 `grid-template-rows` 在 `0fr` / `1fr` 之间过渡（见 `TREE_COLLAPSE`）：
+ * 条件渲染（`{expanded && <div>}`）是「整块出现 / 消失」，没有动画；`max-height` 又因为
+ * 内容高度不定，写死上限会让动画在中段停住。收起时挂 `inert`，内容不会被 Tab 到。
+ *
+ * 展开态只在内存里（刷新回默认收起）。
  *
  * ## 两类条目，同一份清单
  *
@@ -90,7 +97,6 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { useDrag } from 'react-dnd'
 import {
   ChevronRight,
-  CirclePlus,
   Cloud,
   Copy,
   FileCode2,
@@ -140,15 +146,12 @@ import {
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { SidebarScaffold } from '@fizz/agent-kit/shared/components/SidebarScaffold'
+import { SearchField } from '@fizz/ui/search-field'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { SectionContent, SectionShell } from '@fizz/agent-kit/shared/components/StackedSections'
-// 顶部动作区 + 内容组：与 AI Agent 侧栏共用同一份（版式、高度策略都在那边）
-import {
-  SidebarAction,
-  SidebarActions,
-  SidebarGroup,
-  SidebarRowsSkeleton
-} from '@fizz/agent-kit/shared/components/SidebarGroups'
+// 内容组：与 AI Agent 侧栏共用同一份（高度策略、折叠过渡都在那边）
+import { SidebarGroup, SidebarRowsSkeleton } from '@fizz/agent-kit/shared/components/SidebarGroups'
+import { filterHostTree } from '@fizz/agent-kit/features/hosts/host-search'
 import {
   openHostTab,
   openLocalTerminalTab,
@@ -159,7 +162,7 @@ import {
 import { HostDialog } from '@fizz/agent-kit/features/hosts/HostDialog'
 import { hostSummary } from '@fizz/agent-kit/features/hosts/host-format'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { ROW_ACTION_CLASS, RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
+import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
 import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
 import {
@@ -228,6 +231,24 @@ const HOST_ACTION = cn(
  */
 const SUB_TREE = 'ml-3.5 flex flex-col gap-0.5 border-l border-border pl-2.5'
 
+/**
+ * 顶部搜索行右侧的图标按钮：与 AI Agent 侧栏「新对话」那颗**逐像素同款**
+ * （`size-6` 方块、hover 底色；触摸端放大到 `size-8`，比 28px 的搜索框略高一点，
+ * 换来能点准的面积 —— 两者都在 36px 的行里居中，不会看着错位）。
+ */
+const HEADER_ICON =
+  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-8'
+
+/**
+ * 分组子树的展开 / 收起动画：`grid-template-rows` 在 `0fr` 与 `1fr` 之间过渡。
+ *
+ * 不用条件渲染（`{expanded && <div>}`）：那样是「整块出现 / 消失」，没有动画。
+ * 也不用 `max-height`：内容高度不定，写死上限会让动画在中段就「停住」。
+ * 内容始终挂载、外层 `0fr` + `overflow-hidden` 裁掉，收起时靠 `inert` 摘出 Tab 链。
+ */
+const TREE_COLLAPSE =
+  'grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none'
+
 export function HostsSidebar({
   app,
   width,
@@ -253,6 +274,8 @@ export function HostsSidebar({
 
   /** 显式展开的分组（缺省全收起，与脚本面板一致） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  /** 顶部搜索词：按主机 / 终端 / 分组名过滤（口径见 `host-search.ts`） */
+  const [searchQuery, setSearchQuery] = useState('')
   /** 新建（id 空）/ 重命名分组；`parentId` 只在新建子分组时带 */
   const [groupEdit, setGroupEdit] = useState<{ id?: string; name: string; parentId?: string } | null>(
     null
@@ -336,6 +359,19 @@ export function HostsSidebar({
   const ungrouped = useMemo(() => collectUngrouped(hosts, groups), [hosts, groups])
   /** 完整的块结构（拖拽落点计算一律用它，与显示行的展开状态无关） */
   const blocks = useMemo(() => flattenBlocks(groupTree, ungrouped), [groupTree, ungrouped])
+
+  /**
+   * 搜索过滤：**显示用**过滤后的树，**拖拽落点仍用完整树**（`blocks`）——
+   * 筛选只是视图，重排的坐标必须始终是全量清单，否则「搜索时拖一下，顺序写到看不见的
+   * 那些条目中间」会很难解释。搜索期间干脆禁掉拖拽（见 `renderGroupNode`）。
+   */
+  const searching = searchQuery.trim().length > 0
+  const filtered = useMemo(
+    () => filterHostTree(groupTree, ungrouped, searchQuery),
+    [groupTree, ungrouped, searchQuery]
+  )
+  const visibleTree = searching ? filtered.tree : groupTree
+  const visibleUngrouped = searching ? filtered.ungrouped : ungrouped
 
   /** 把树摊平成显示行（分组在前，未分组主机平铺在最后） */
   const toggleExpand = (id: string): void => {
@@ -537,6 +573,8 @@ export function HostsSidebar({
       key={host.id}
       host={host}
       hasGroup={hasGroup}
+      // 搜索期间禁拖：落点按完整清单算，与眼前这份筛过的列表对不上
+      dragDisabled={searching}
       onOpen={() => (host.kind === 'local' ? openLocalHost(host) : openHost(host))}
       onSftp={openSftp}
       onTunnels={openTunnels}
@@ -552,13 +590,19 @@ export function HostsSidebar({
   const renderGroupNode = (node: HostGroupNode): ReactNode => {
     const group = node.group
     const isEmpty = node.items.length === 0 && node.children.length === 0
-    const isExpanded = expanded.has(group.id)
+    // 搜索时**强制展开**：命中藏在收起的分组里等于没搜到
+    const isExpanded = searching || expanded.has(group.id)
     return (
       <div key={group.id} className="flex flex-col gap-0.5">
         <GroupRow
           node={node}
           expanded={isExpanded}
-          onToggle={() => toggleExpand(group.id)}
+          collapsible={!searching}
+          // 搜索时点箭头也不该收起（收起就看不见命中了），折叠入口整个失效
+          onToggle={() => {
+            if (!searching) toggleExpand(group.id)
+          }}
+          dragDisabled={searching}
           onAddHost={() => openForm(null, group.id)}
           onNewSub={() => {
             setGroupEdit({ name: '', parentId: group.id })
@@ -576,10 +620,20 @@ export function HostsSidebar({
           onDropHost={dropHost}
           onDropGroup={dropGroup}
         />
-        {!isEmpty && isExpanded && (
-          <div className={SUB_TREE}>
-            {node.children.map(renderGroupNode)}
-            {node.items.map((h) => renderHost(h, true))}
+        {/*
+          子树**始终挂载**（`0fr` 时被裁掉）：这是展开 / 收起有动画的前提，
+          收起后内容仍在 DOM 里，靠 `inert` 挡住 Tab 与读屏。
+        */}
+        {!isEmpty && (
+          <div
+            className={TREE_COLLAPSE}
+            style={{ gridTemplateRows: isExpanded ? '1fr' : '0fr' }}
+            inert={!isExpanded}
+          >
+            <div className={cn(SUB_TREE, 'min-h-0 overflow-hidden')}>
+              {node.children.map(renderGroupNode)}
+              {node.items.map((h) => renderHost(h, true))}
+            </div>
           </div>
         )}
       </div>
@@ -596,8 +650,8 @@ export function HostsSidebar({
       同一份 —— 这里只声明内容。
 
       版式与 AI Agent 侧栏**同构**（`shared/components/SidebarGroups`）：
-      一个 `SectionShell` 里自上而下是「顶部动作 → 主机与终端组」，
-      组可折叠、自己滚，外层只在窗口极矮时兜底滚一次。
+      一个 `SectionShell` 里只有一块内容组，顶部那行是**搜索 + 隧道 / 脚本 / 新建**
+      （组自己的 `header`，不折叠），清单在下面自己滚，外层只在窗口极矮时兜底滚一次。
 
       ⚠️ 弹窗挂在骨架**外面**（同一个 fragment 里并列，见文件末尾）：它们既不属于任何一个
       分区，也不该让这层骨架重新长出各功能区特有的东西 —— 见 `SidebarScaffold` 里那条说明。
@@ -609,34 +663,12 @@ export function HostsSidebar({
         onMobileOpenChange={onMobileOpenChange}
       >
         {/*
-          主机 / 终端：**一个**分区装一块可折叠内容组。
-          脚本已经不在这里了（它是主区域的 `scripts:list` 标签页，入口在上面的动作区），
+          主机 / 终端：**一个**分区装一块内容组。
+          脚本已经不在这里了（它是主区域的 `scripts:list` 标签页，入口在搜索行右侧），
           所以这块组自己吃满剩下的高度 —— `size="fill"` + `grow={1}`，不再需要与别的组
           按权重分。
         */}
         <SectionShell minHeight={200}>
-          {/*
-            顶部动作：新建主机 / 隧道 / 脚本。原先这几颗挤在「主机与终端」的标题行右侧
-            —— 标题行本来就只有 260px 宽，几颗图标把标题挤得只剩几个字。现在与 AI Agent
-            侧栏同款：提到分区顶部、与下面的内容组分隔开（`SidebarActions`）。
-
-            「新建分组」不在这一排：它是**分组**的操作，跟着「主机与终端」那行更顺
-            （那颗图标按钮在下面 `SidebarGroup` 的 `extra` 里）。
-
-            「隧道」是全局单例面板（隧道列表横跨多台主机），所以这里不带主机、纯打开列表
-            —— 与命令面板那个入口同一个落点；给单台机器配隧道仍走主机行的右键菜单。
-
-            「脚本」同样是全局单例面板（`scripts:list`，清单在主区域那一页），这里只负责
-            把标签打开 —— 与「隧道」并列，因为两者都是「主机之外的那一类东西」。
-          */}
-          <SidebarActions>
-            {/* 图标与 AI Agent 的「新对话」同一颗 `CirclePlus`：同是「从无到有」的
-                动作，行首图标一致，四条侧栏的动作区看起来才是一套 */}
-            <SidebarAction icon={CirclePlus} label={t('新建主机')} onClick={() => openForm(null)} />
-            <SidebarAction icon={Network} label={t('隧道')} onClick={openTunnelPanel} />
-            <SidebarAction icon={FileCode2} label={t('脚本')} onClick={() => openScriptsTab()} />
-          </SidebarActions>
-
           <SectionContent>
             {/*
               **外层兜底滚动容器**（与 AI Agent 侧栏同构）：组自己滚，这层只在窗口极矮、
@@ -647,39 +679,92 @@ export function HostsSidebar({
             */}
             <div className="flex min-h-0 flex-1 flex-col overflow-auto no-scrollbar px-2">
               <SidebarGroup
-                title={t('主机与终端')}
-                count={hosts.length}
-                alignIndent
+                // 传 `header` 就恒展开（见 `SidebarGroup` 的说明）：顶部搜索行不折叠，
+                // 折叠对「每天都在用的主机清单」没有意义，藏起来只会让人以为主机没了。
+                header={
+                  /*
+                    与 AI Agent 侧栏的会话头部**逐像素同构**：搜索框吃剩余宽度，
+                    右侧一排 `size-6` 图标钮。横向不加内边距 —— 行的底色从容器内缘
+                    （8px）铺到内缘，搜索框的底色也必须从 8px 起，否则 hover 时露出两套边。
+                  */
+                  <div className="mb-2 flex h-9 shrink-0 items-center gap-1.5">
+                    <div className="min-w-0 flex-1">
+                      <SearchField size="xs" className="px-0 py-0">
+                        <input
+                          value={searchQuery}
+                          onChange={(event) => setSearchQuery(event.target.value)}
+                          placeholder={t('搜索主机')}
+                          aria-label={t('搜索主机')}
+                        />
+                      </SearchField>
+                    </div>
+                    {/* 隧道 / 脚本：全局单例面板，与主机清单无关，所以是「打开面板」而不是
+                        「针对某台机器」；针对单机的入口仍在主机行右键菜单里。 */}
+                    <IconTip label={t('隧道')}>
+                      <button
+                        type="button"
+                        aria-label={t('隧道')}
+                        onClick={openTunnelPanel}
+                        className={HEADER_ICON}
+                      >
+                        <Network className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+                      </button>
+                    </IconTip>
+                    <IconTip label={t('脚本')}>
+                      <button
+                        type="button"
+                        aria-label={t('脚本')}
+                        onClick={() => openScriptsTab()}
+                        className={HEADER_ICON}
+                      >
+                        <FileCode2 className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+                      </button>
+                    </IconTip>
+                    {/*
+                      新建：下拉选「主机」还是「分组」。合成一颗是刻意的 —— 两件事同属
+                      「往清单里加东西」，分开两颗会跟隧道 / 脚本挤成一排四颗，搜索框被压窄。
+                    */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={t('新建')}
+                          title={t('新建')}
+                          className={HEADER_ICON}
+                        >
+                          <Plus className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-44">
+                        <DropdownMenuItem onSelect={() => openForm(null)}>
+                          <Server className="size-3.5" />
+                          {t('新建主机')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setGroupEdit({ name: '' })}>
+                          <FolderPlus className="size-3.5" />
+                          {t('新建分组')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                }
                 size="fill"
                 grow={1}
                 className="pb-2"
-                // 标题行右侧的「新建分组」：放在分组这一行的行尾才找得到（它建的是
-                // 下面树里的分组）。**用行尾动作钮那套小按钮**（`RowActionButton`，
-                // 与分组行右侧那颗「+」同一个水底）：标题行只有 32px 高、标签是 12px 灰字，
-                // 一颗 28px 的 ghost Button 贴上去比标题还抢眼。
-                // 与分组行那颗「+」的唯一差别是**不藏起来**：那颗是行内快捷方式（行本身
-                // 可点、右键菜单是主入口），这颗是「新建分组」现在唯一的入口。
-                extra={
-                  <IconTip label={t('新建分组')}>
-                    <RowActionButton
-                      aria-label={t('新建分组')}
-                      className="shrink-0"
-                      onClick={() => setGroupEdit({ name: '' })}
-                    >
-                      <FolderPlus className="size-3.5" />
-                    </RowActionButton>
-                  </IconTip>
-                }
               >
                 {/* 清单没落地 = 加载窗口：上骨架，别先闪空态。加载失败（app.error）
                     回退真实空态，错误信息另有横幅展示 */}
                 {!app.hostsLoaded && !app.error ? (
                   <SidebarRowsSkeleton rows={2} />
+                ) : searching && filtered.total === 0 ? (
+                  <div className="px-2 py-6 text-center text-xs leading-5 text-muted-foreground">
+                    {t('没有匹配的主机')}
+                  </div>
                 ) : (
                   <div className="flex flex-col gap-0.5">
                     {/* 分组树（递归：每层子树自带左侧竖线）+ 未分组条目平铺在最下面 */}
-                    {groupTree.map(renderGroupNode)}
-                    {ungrouped.map((h) => renderHost(h, false))}
+                    {visibleTree.map(renderGroupNode)}
+                    {visibleUngrouped.map((h) => renderHost(h, false))}
                   </div>
                 )}
               </SidebarGroup>
@@ -880,6 +965,8 @@ export function HostsSidebar({
 function GroupRow({
   node,
   expanded,
+  collapsible = true,
+  dragDisabled,
   onToggle,
   onAddHost,
   onNewSub,
@@ -891,6 +978,10 @@ function GroupRow({
 }: {
   node: HostGroupNode
   expanded: boolean
+  /** 搜索中：树被强制展开，箭头藏起来（点了也没反应，不如不画） */
+  collapsible?: boolean
+  /** 搜索中：落点按完整清单算，与眼前筛过的列表对不上，干脆不许拖 */
+  dragDisabled?: boolean
   onToggle: () => void
   onAddHost: () => void
   onNewSub: () => void
@@ -908,9 +999,10 @@ function GroupRow({
     () => ({
       type: DND_GROUP,
       item: { id: group.id },
+      canDrag: () => !dragDisabled,
       collect: (m) => ({ isDragging: m.isDragging() })
     }),
-    [group.id]
+    [group.id, dragDisabled]
   )
 
   const { ref, over, after } = useRowDrop<HTMLDivElement>(
@@ -929,9 +1021,10 @@ function GroupRow({
       <ContextMenuTrigger asChild>
         <div
           ref={ref}
-          onClick={onToggle}
+          onClick={collapsible ? onToggle : undefined}
           className={cn(
-            'group/grp relative flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm text-foreground transition-colors hover:bg-primary-soft',
+            'group/grp relative flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-sm text-foreground transition-colors hover:bg-primary-soft',
+            collapsible ? 'cursor-pointer' : 'cursor-default',
             isDragging && 'opacity-40',
             over && 'bg-primary/10'
           )}
@@ -954,13 +1047,18 @@ function GroupRow({
           <button
             type="button"
             aria-label={expanded ? t('收起分组') : t('展开分组')}
+            // 搜索中树被强制展开：箭头藏起来（点了也没反应，不如不画）
+            aria-hidden={!collapsible}
+            tabIndex={collapsible ? undefined : -1}
             onClick={(e) => {
               e.stopPropagation()
               onToggle()
             }}
             className={cn(
               'shrink-0 rounded transition-opacity hover:bg-foreground/10',
-              'opacity-0 group-hover/grp:opacity-100 focus-visible:opacity-100 max-md:opacity-100'
+              collapsible
+                ? 'opacity-0 group-hover/grp:opacity-100 focus-visible:opacity-100 max-md:opacity-100'
+                : 'pointer-events-none opacity-0'
             )}
           >
             {/* 空分组：箭头压暗表示「点了也不会展开」。⚠️ 压暗要落在**图标**上，
@@ -1045,6 +1143,7 @@ function GroupRow({
 function HostRow({
   host,
   hasGroup,
+  dragDisabled,
   onOpen,
   onSftp,
   onTunnels,
@@ -1057,6 +1156,8 @@ function HostRow({
 }: {
   host: HostConfig
   hasGroup: boolean
+  /** 搜索中：见 `GroupRow` 的同名属性 */
+  dragDisabled?: boolean
   onOpen: () => void
   onSftp: (host: SshHostConfig) => void
   onTunnels: (host: SshHostConfig) => void
@@ -1084,9 +1185,10 @@ function HostRow({
     () => ({
       type: DND_HOST,
       item: { id: host.id },
+      canDrag: () => !dragDisabled,
       collect: (m) => ({ isDragging: m.isDragging() })
     }),
-    [host.id]
+    [host.id, dragDisabled]
   )
 
   const { ref, over, after } = useRowDrop<HTMLDivElement>(

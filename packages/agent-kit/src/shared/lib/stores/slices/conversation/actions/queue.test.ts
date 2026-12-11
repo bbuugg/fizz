@@ -14,23 +14,37 @@
  *
  * 现在的口径：**队列自己跑到底**（`pump(conversationId)`），焦点只影响「屏幕上显示谁」。
  *
- * ## 钉住三件事
+ * ## 钉住四件事
  *
  * 1. `pump(非焦点会话)` 发的是**那条会话**的队首（以前发的是焦点会话的队首）；
  * 2. 不传 scope 时仍是活跃会话（内部调用点的默认值不变）；
  * 3. `sendQueuedMessage(id, 会话)` 落到那条会话上。
+ * 4. 派发不能越过未确认的修改；WS 回读不能覆盖本地仍在提交的队列。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
+import type { ConversationQueueOperation, ConversationQueueState } from '@fizz/contracts/agent-api'
+import { ApiError } from '@fizz/agent-client/api'
 
 const FOCUS = 'conv-a'
 const OTHER = 'conv-b'
 
+/** 测试沿用 ES2022 编译目标，不为 Promise.withResolvers 升级三端的运行时要求。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
 function makeStore() {
   const api = {
-    setConversationQueue: vi.fn(async () => ({ ok: true })),
+    mutateConversationQueue: vi.fn(async (_id: string, _operations: ConversationQueueOperation[]): Promise<ConversationQueueState> => ({ items: [], paused: false, pausedReason: null })),
+    getConversationQueue: vi.fn(async (_id: string): Promise<ConversationQueueState> => ({ items: [], paused: false, pausedReason: null })),
+    pumpConversationQueue: vi.fn(async () => ({ started: true })),
     setConversationTarget: vi.fn(async () => ({ ok: true })),
-    abort: vi.fn(async () => ({ ok: true })),
+    abort: vi.fn(async (): Promise<{ aborted?: boolean; ok?: boolean }> => ({ ok: true })),
+    // 兜底停止成功后要拉权威历史（`stopConversation` 的「本地没有 request」分支）
+    getConversation: vi.fn(async () => ({ messages: [], backend: 'builtin' as const })),
     // 运行中「点队列发送」= 插话：投进服务端收件箱，回一条带 id 的消息
     steer: vi.fn(async (_id: string, text: string) => ({
       message: {
@@ -58,7 +72,7 @@ function makeStore() {
     slices: {},
     getApi: () => api,
     setBusy: () => undefined,
-    setError: () => undefined
+    setError: vi.fn()
   }
   const state: Record<string, unknown> = { ...boot, activeConversationId: null }
   const set = (partial: unknown): void => {
@@ -92,7 +106,7 @@ function makeStore() {
   state.runRound = runRound
 
   const readSlice = slice.readSlice as (id: string | null) => {
-    queuedMessages: { id: string; text: string; files: [] }[]
+    queuedMessages: { id: string; text: string; files: []; createdAt: number }[]
     pendingSteers: { id: string }[]
     queuePausedReason: string | null
     queuePaused: boolean
@@ -124,7 +138,7 @@ function makeStore() {
     pump: slice.pump as (
       scope?: string | null,
       opts?: { force?: boolean }
-    ) => void,
+    ) => Promise<void>,
     setQueuePaused: slice.setQueuePaused as (
       paused: boolean,
       scope?: string | null
@@ -134,34 +148,37 @@ function makeStore() {
       scope?: string | null
     ) => Promise<boolean>,
     stopConversation: slice.stopConversation as (id: string) => Promise<void>,
+    updateQueuedMessage: slice.updateQueuedMessage as (id: string, text: string, scope: string) => void,
+    removeQueuedMessage: slice.removeQueuedMessage as (id: string, scope: string) => void,
+    enqueueMessage: slice.enqueueMessage as (text: string, files: [], scope: string) => void,
+    refreshConversationQueue: slice.refreshConversationQueue as (id: string) => Promise<void>,
+    clearAllLocalState: slice.clearAllLocalState as () => void,
+    dropSlice: slice.dropSlice as (id: string) => void,
     writeSlice
   }
 }
 
-describe('pump：队列不看焦点', () => {
-  it('非焦点会话的队列自己往下跑：发的是那条会话的队首', () => {
-    const { runRound, readSlice, queueIn, pump } = makeStore()
+describe('pump：服务端按会话派发', () => {
+  it('非焦点会话把自己的队列交给服务端，不依赖当前焦点', async () => {
+    const { api, runRound, readSlice, queueIn, pump } = makeStore()
     queueIn(OTHER, ['第二条', '第三条'])
 
     // 用户此刻在看 A（焦点），B 的第一轮刚收尾
-    pump(OTHER)
+    await pump(OTHER)
 
-    expect(runRound).toHaveBeenCalledTimes(1)
-    // 关键：scope 是 B —— 以前这里发的是 A 的队首，B 的队列原地卡住
-    expect(runRound.mock.calls[0][0]).toBe('第二条')
-    expect(runRound.mock.calls[0][3]).toBe(OTHER)
-    expect(readSlice(OTHER).queuedMessages.map((m) => m.text)).toEqual(['第三条'])
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(OTHER, { force: undefined })
+    expect(runRound).not.toHaveBeenCalled()
+    expect(readSlice(OTHER).queuedMessages.map((m) => m.text)).toEqual(['第二条', '第三条'])
   })
 
-  it('不传 scope 时仍按活跃会话（内部调用点的默认值不变）', () => {
-    const { runRound, readSlice, queueIn, pump } = makeStore()
+  it('不传 scope 时仍按活跃会话（内部调用点的默认值不变）', async () => {
+    const { api, runRound, queueIn, pump } = makeStore()
     queueIn(FOCUS, ['A 队首'])
 
-    pump()
+    await pump()
 
-    expect(runRound.mock.calls[0][0]).toBe('A 队首')
-    expect(runRound.mock.calls[0][3]).toBe(FOCUS)
-    expect(readSlice(FOCUS).queuedMessages).toEqual([])
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(FOCUS, { force: undefined })
+    expect(runRound).not.toHaveBeenCalled()
   })
 
   it('那条会话正在跑就不动队列（不会并发两轮）', () => {
@@ -175,24 +192,26 @@ describe('pump：队列不看焦点', () => {
     expect(readSlice(OTHER).queuedMessages.map((m) => m.text)).toEqual(['第二条'])
   })
 
-  it('队列空 / 没有会话都是 no-op', () => {
-    const { runRound, pump } = makeStore()
-    pump(OTHER)
-    pump(null)
+  it('空队列仍让服务端检查权威队列；没有会话才是 no-op', async () => {
+    const { api, runRound, pump } = makeStore()
+    await pump(OTHER)
+    await pump(null)
     expect(runRound).not.toHaveBeenCalled()
+    expect(api.pumpConversationQueue).toHaveBeenCalledTimes(1)
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(OTHER, { force: undefined })
   })
 })
 
 describe('sendQueuedMessage：作用域', () => {
   it('在非焦点标签点「立刻发」：发的是本标签那条，不是焦点会话的', async () => {
-    const { runRound, readSlice, queueIn, sendQueuedMessage } = makeStore()
+    const { api, runRound, readSlice, queueIn, sendQueuedMessage } = makeStore()
     queueIn(FOCUS, ['A 的消息'])
     queueIn(OTHER, ['B 的消息'])
 
     await sendQueuedMessage('conv-b-q0', OTHER)
 
-    expect(runRound.mock.calls[0][0]).toBe('B 的消息')
-    expect(runRound.mock.calls[0][3]).toBe(OTHER)
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(OTHER, { id: 'conv-b-q0', force: true })
+    expect(runRound).not.toHaveBeenCalled()
     // A 的队列原封不动
     expect(readSlice(FOCUS).queuedMessages.map((m) => m.text)).toEqual(['A 的消息'])
   })
@@ -200,7 +219,7 @@ describe('sendQueuedMessage：作用域', () => {
 
 describe('setQueuePaused：手动暂停掐住自动链', () => {
   it('暂停后 pump 不再自动发，队列原样留着', () => {
-    const { readSlice, runRound, queueIn, pump, setQueuePaused } = makeStore()
+    const { api, readSlice, runRound, queueIn, pump, setQueuePaused } = makeStore()
     queueIn(OTHER, ['第二条'])
     setQueuePaused(true, OTHER)
 
@@ -208,36 +227,38 @@ describe('setQueuePaused：手动暂停掐住自动链', () => {
     pump(OTHER)
 
     expect(runRound).not.toHaveBeenCalled()
+    expect(api.pumpConversationQueue).not.toHaveBeenCalled()
     expect(readSlice(OTHER).queuedMessages.map((m) => m.text)).toEqual(['第二条'])
     expect(readSlice(OTHER).queuePaused).toBe(true)
   })
 
-  it('force 无视暂停（「立即发送 / 启动」是显式动作），但开关不被悄悄改掉', () => {
-    const { readSlice, runRound, queueIn, pump, setQueuePaused } = makeStore()
+  it('force 无视暂停（「立即发送 / 启动」是显式动作），但开关不被悄悄改掉', async () => {
+    const { api, readSlice, runRound, queueIn, pump, setQueuePaused } = makeStore()
     queueIn(FOCUS, ['A 队首'])
     setQueuePaused(true, FOCUS)
 
-    pump(FOCUS, { force: true })
+    await pump(FOCUS, { force: true })
 
-    expect(runRound.mock.calls[0][0]).toBe('A 队首')
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(FOCUS, { force: true })
+    expect(runRound).not.toHaveBeenCalled()
     expect(readSlice(FOCUS).queuePaused).toBe(true)
   })
 
-  it('恢复暂停时若空闲，立刻顶下一条（点「启动」就得动起来）', () => {
-    const { readSlice, runRound, queueIn, setQueuePaused } = makeStore()
+  it('恢复暂停时若空闲，立刻顶下一条（点「启动」就得动起来）', async () => {
+    const { api, readSlice, runRound, queueIn, setQueuePaused } = makeStore()
     queueIn(FOCUS, ['A 队首'])
     setQueuePaused(true, FOCUS)
     expect(runRound).not.toHaveBeenCalled()
 
     setQueuePaused(false, FOCUS)
 
-    expect(runRound).toHaveBeenCalledTimes(1)
-    expect(runRound.mock.calls[0][0]).toBe('A 队首')
+    await vi.waitFor(() => expect(api.pumpConversationQueue).toHaveBeenCalledWith(FOCUS, { force: true }))
+    expect(runRound).not.toHaveBeenCalled()
     expect(readSlice(FOCUS).queuePaused).toBe(false)
   })
 
   it('暂停只掐自动链：本会话正在跑的那轮不受影响', () => {
-    const { state, runRound, queueIn, pump, setQueuePaused } = makeStore()
+    const { state, api, runRound, queueIn, pump, setQueuePaused } = makeStore()
     queueIn(FOCUS, ['第二条'])
     state.runningConversations = { [FOCUS]: true }
 
@@ -245,6 +266,7 @@ describe('setQueuePaused：手动暂停掐住自动链', () => {
     pump(FOCUS)
 
     expect(runRound).not.toHaveBeenCalled()
+    expect(api.pumpConversationQueue).not.toHaveBeenCalled()
   })
 })
 
@@ -258,7 +280,7 @@ describe('sendQueuedMessage：跑着时 = 插话', () => {
     const started = await sendQueuedMessage('conv-a-q0', FOCUS)
 
     expect(started).toBe(true)
-    expect(api.steer).toHaveBeenCalledWith(FOCUS, '插话的内容', [])
+    expect(api.steer).toHaveBeenCalledWith(FOCUS, '插话的内容', [], 'conv-a-q0')
     expect(runRound).not.toHaveBeenCalled()
     expect(readSlice(FOCUS).queuedMessages).toEqual([])
     expect(readSlice(FOCUS).pendingSteers.map((m) => m.id)).toEqual(['steer-1'])
@@ -297,5 +319,208 @@ describe('stopConversation：手动停止掐住队列自动续发', () => {
     expect(readSlice(FOCUS).queuedMessages.map((m) => m.text)).toEqual([
       '停下来别发'
     ])
+  })
+
+  /**
+   * 回归：本地没有 `request` 不代表服务端没在跑 —— 这一轮可能是队列泵 / 定时任务 /
+   * 另一个端起的，本端还没 attach 回来。以前这里直接 `return`，「停止」是空操作
+   * （进程继续跑、端口继续占）。
+   */
+  it('本地还没有这一轮的现场时，按会话 id 兜底停服务端那一轮', async () => {
+    const { api, state, stopConversation } = makeStore()
+    state.runningConversations = { [FOCUS]: true }
+    api.abort.mockResolvedValueOnce({ aborted: true })
+
+    await stopConversation(FOCUS)
+
+    expect(api.abort).toHaveBeenCalledWith('', FOCUS)
+    // 停完拉一次权威历史：服务端 abort 会等这一轮落盘才应答，此时才能看到已生成的部分
+    expect(api.getConversation).toHaveBeenCalledWith(FOCUS, undefined)
+    expect(state.runningConversations).toEqual({})
+  })
+})
+
+describe('队列提交与派发顺序', () => {
+  it.each(['pump', 'manual', 'steer'] as const)('%s 等待此前编辑确认后才派发', async (mode) => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    if (mode === 'steer') store.state.runningConversations = { [FOCUS]: true }
+    const sent = mode === 'pump'
+      ? store.pump(FOCUS)
+      : store.sendQueuedMessage('conv-a-q0', FOCUS)
+    await Promise.resolve()
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    expect(store.api.steer).not.toHaveBeenCalled()
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await sent
+    await vi.waitFor(() => expect(mode === 'steer' ? store.api.steer : store.api.pumpConversationQueue).toHaveBeenCalledTimes(1))
+    if (mode === 'steer') expect(store.api.steer).toHaveBeenCalledWith(FOCUS, '新需求', [], 'conv-a-q0')
+  })
+
+  it('编辑保存失败时阻止派发并保留本地需求，显式重试先补交修改', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    store.api.mutateConversationQueue.mockRejectedValue(new Error('offline'))
+    store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    expect(await store.sendQueuedMessage('conv-a-q0', FOCUS)).toBe(false)
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    expect(store.readSlice(FOCUS).queuedMessages[0].text).toBe('新需求')
+    store.api.mutateConversationQueue.mockResolvedValue({ items: [], paused: false, pausedReason: null })
+    expect(await store.sendQueuedMessage('conv-a-q0', FOCUS)).toBe(true)
+    expect(store.api.mutateConversationQueue.mock.lastCall?.[1]).toContainEqual({ type: 'update', item: expect.objectContaining({ text: '新需求' }) })
+  })
+
+  it('等待提交期间被删除的指定条目不能继续发送', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    const sent = store.sendQueuedMessage('conv-a-q0', FOCUS)
+    store.removeQueuedMessage('conv-a-q0', FOCUS)
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    expect(await sent).toBe(false)
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    expect(store.api.steer).not.toHaveBeenCalled()
+  })
+
+  it.each(['pump', 'manual'] as const)('%s 等待期间的后续编辑也必须先确认', async (mode) => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    const sent = mode === 'pump' ? store.pump(FOCUS) : store.sendQueuedMessage('conv-a-q0', FOCUS)
+    store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    await vi.waitFor(() => expect(store.api.mutateConversationQueue).toHaveBeenCalledTimes(1))
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await sent
+    expect(store.api.pumpConversationQueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('自动派发等待编辑确认时又暂停，不得继续派发', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    const sent = store.pump(FOCUS)
+    store.setQueuePaused(true, FOCUS)
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await sent
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    expect(store.readSlice(FOCUS).queuePaused).toBe(true)
+  })
+
+  it.each(['edit', 'remove'] as const)('插话 409 回落派发前也等待期间的 %s 确认', async (operation) => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    store.state.runningConversations = { [FOCUS]: true }
+    const steer = deferred<void>()
+    store.api.steer.mockImplementationOnce(async () => {
+      await steer.promise
+      throw new ApiError('本轮已结束', 409)
+    })
+    const sent = store.sendQueuedMessage('conv-a-q0', FOCUS)
+    await vi.waitFor(() => expect(store.api.steer).toHaveBeenCalledTimes(1))
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    if (operation === 'edit') store.updateQueuedMessage('conv-a-q0', '新需求', FOCUS)
+    else store.removeQueuedMessage('conv-a-q0', FOCUS)
+    store.state.runningConversations = {}
+    steer.resolve(undefined)
+    await vi.waitFor(() => expect(store.api.mutateConversationQueue).toHaveBeenCalledTimes(1))
+    expect(store.api.pumpConversationQueue).not.toHaveBeenCalled()
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await sent
+    expect(store.api.pumpConversationQueue).toHaveBeenCalledTimes(operation === 'edit' ? 1 : 0)
+  })
+
+  it.each(['reset', 'drop'] as const)('%s 后旧会话的待提交意图不能被重新发送', async (mode) => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['旧需求'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    store.updateQueuedMessage('conv-a-q0', '旧连接的修改', FOCUS)
+    await vi.waitFor(() => expect(store.api.mutateConversationQueue).toHaveBeenCalledTimes(1))
+    store.enqueueMessage('旧连接的新增', [], FOCUS)
+    if (mode === 'reset') store.clearAllLocalState()
+    else store.dropSlice(FOCUS)
+    store.queueIn(FOCUS, ['新现场'])
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await store.pump(FOCUS)
+    expect(store.api.mutateConversationQueue).toHaveBeenCalledTimes(1)
+    expect(store.readSlice(FOCUS).queuedMessages.map((item) => item.text)).toEqual(['新现场'])
+  })
+})
+
+describe('队列 WS 回读与乐观操作', () => {
+  it('旧快照回到途中新增 C / D，不能覆盖本地顺序或生成漏掉 C 的重排', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['A', 'B'])
+    const old = deferred<ConversationQueueState>()
+    store.api.getConversationQueue.mockReturnValueOnce(old.promise)
+    const refreshed = store.refreshConversationQueue(FOCUS)
+    await vi.waitFor(() => expect(store.api.getConversationQueue).toHaveBeenCalledTimes(1))
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    store.enqueueMessage('C', [], FOCUS)
+    old.resolve({ items: [
+      { id: 'conv-a-q0', text: 'A', createdAt: 0 },
+      { id: 'conv-a-q1', text: 'B', createdAt: 1 }
+    ], paused: false, pausedReason: null })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.readSlice(FOCUS).queuedMessages.map((item) => item.text)).toEqual(['A', 'B', 'C'])
+    store.enqueueMessage('D', [], FOCUS)
+    const expected = store.readSlice(FOCUS).queuedMessages
+    store.api.getConversationQueue.mockResolvedValue({ items: expected, paused: false, pausedReason: null })
+    pending.resolve({ items: [], paused: false, pausedReason: null })
+    await refreshed
+    expect(store.readSlice(FOCUS).queuedMessages.map((item) => item.text)).toEqual(['A', 'B', 'C', 'D'])
+    const reorders = store.api.mutateConversationQueue.mock.calls.flatMap(([, operations]) => operations).filter((operation) => operation.type === 'reorder')
+    expect(reorders.at(-1)).toEqual({ type: 'reorder', ids: expected.map((item) => item.id) })
+  })
+
+  it('入队时把当前会话的模型目标冻进队列项，切模型后入队的消息带新目标', () => {
+    const store = makeStore()
+    store.state.conversations = [
+      { id: FOCUS, backend: 'builtin', workspaceId: 'ws-1', title: 'A', configId: 'cfg-new', modelId: 'model-new' }
+    ]
+    store.state.models = [{ id: 'cfg-new', models: [{ id: 'model-new' }] }]
+    store.enqueueMessage('切模型后发', [], FOCUS)
+    const item = store.readSlice(FOCUS).queuedMessages[0] as unknown as {
+      target?: { backend: string; configId?: string; modelId?: string }
+    }
+    expect(item.target).toEqual({ backend: 'builtin', configId: 'cfg-new', modelId: 'model-new' })
+  })
+
+  it('提交失败时 WS 回读也不能抹掉本地缓存', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['A'])
+    store.api.mutateConversationQueue.mockRejectedValue(new Error('offline'))
+    store.enqueueMessage('C', [], FOCUS)
+    await store.refreshConversationQueue(FOCUS)
+    expect(store.readSlice(FOCUS).queuedMessages.map((item) => item.text)).toEqual(['A', 'C'])
+    expect(store.api.getConversationQueue).not.toHaveBeenCalled()
+  })
+
+  it('回读刚开始就新增消息，必须先等待修改确认再请求快照', async () => {
+    const store = makeStore()
+    store.queueIn(FOCUS, ['A'])
+    const pending = deferred<ConversationQueueState>()
+    store.api.mutateConversationQueue.mockReturnValueOnce(pending.promise)
+    const refreshed = store.refreshConversationQueue(FOCUS)
+    store.enqueueMessage('C', [], FOCUS)
+    const items = store.readSlice(FOCUS).queuedMessages
+    store.api.getConversationQueue.mockResolvedValue({ items, paused: false, pausedReason: null })
+    await vi.waitFor(() => expect(store.api.mutateConversationQueue).toHaveBeenCalledTimes(1))
+    expect(store.api.getConversationQueue).not.toHaveBeenCalled()
+    pending.resolve({ items, paused: false, pausedReason: null })
+    await refreshed
+    expect(store.readSlice(FOCUS).queuedMessages).toEqual(items)
   })
 })

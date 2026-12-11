@@ -13,8 +13,8 @@
  * `<quote-card>` 会被 sanitize 当成未知标签拆掉；而 `./fizz-quote?…` 会被 harden 归一成
  * `/fizz-quote?…`（两种前缀 `quoteMarkOfLink` 都认）。
  *
- * chip 是**行内**的（`span` / `button` 包在段落里）：一行可以有多个、前后继续写字，
- * 太长就截断 —— 引用不该一条占一行。
+ * chip 是**可折行的行内文字**：先按 20rem 预算生成省略预览，再由浏览器利用当前行余量、
+ * 必要时逐字折行；原文后的批注仍接在后面，和输入框里的引用保持一致。
  *
  * 外观与输入框里的引用 chip、以及正文里的 `@文件` 同一档：**无底色、无边框**，只有主色
  * 文字 + 引号图标，可跳转时 hover 加下划线。引用够长了，再垫一块底只会把整段正文切碎。
@@ -24,6 +24,7 @@ import { Quote } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { quoteMarkOfLink, quoteMarkOfText, type QuoteMark } from '@fizz/contracts/quote-pointer'
+import { useQuotePreview } from './quote-preview'
 
 /** hast 节点的最小形状（只声明这里用到的字段） */
 interface HastNode {
@@ -155,8 +156,8 @@ const toNumber = (value: unknown): number => {
 /**
  * `<quote-card>` 的 React 渲染。
  *
- * - **行内** chip（`inline-block`）：一行可以排多个，长了截断 —— 与正文同一行读下去；
- * - 文字**优先显示批注**：加了批注就是为了说明「为什么引用它」，原文仍在 tooltip 里；
+ * - **行内可折行**：先按与输入框相同的文字宽度预算缩短预览，再用当前行余量并允许长词折行；
+ * - 原文预览后显示批注，与输入框的顺序一致；
  * - 前面一枚引号图标，后面一句可读文字，点一下跳回源消息、那段原文会闪烁高亮；
  * - **不垫底色**（与 `FileMentionChip` 同档）：`bg-transparent p-0`，只靠主色文字区分。
  *
@@ -167,6 +168,10 @@ export function QuoteCardElement(props: Record<string, unknown>) {
   const jump = useQuoteJump()
   const text = typeof props.text === 'string' ? props.text : ''
   const comment = typeof props.comment === 'string' ? props.comment : ''
+  /** 输入框同样把引用与批注压成单行，再交给浏览器自然折行。 */
+  const displayText = text.replace(/\s+/g, ' ').trim()
+  const displayComment = comment.replace(/\s+/g, ' ').trim()
+  const preview = useQuotePreview(displayText || t('（空引用）'))
   const source = typeof props.source === 'string' ? props.source : ''
   const messageId = typeof props.messageId === 'string' ? props.messageId : ''
   const mark: QuoteMark = {
@@ -179,38 +184,43 @@ export function QuoteCardElement(props: Record<string, unknown>) {
     source,
     comment
   }
-  /** 一行文字：有批注显示批注，没有才显示原文（原文仍在 tooltip 里） */
-  const label = (comment || text).replace(/\s+/g, ' ').trim()
   /** 没有出处（跨消息划选 / 老草稿）的引用点不动，就别给手型光标 —— 按了没反应更糟 */
   const canJump = messageId ? jump : null
   const onJump = () => canJump?.(mark)
   const className = cn(
-    'mx-0.5 inline-block max-w-[20rem] overflow-hidden text-ellipsis whitespace-nowrap bg-transparent p-0 align-baseline text-left text-sm text-primary',
+    'mx-0.5 inline whitespace-normal break-all bg-transparent p-0 align-baseline text-left text-sm text-primary',
     canJump ? 'cursor-pointer underline-offset-2 hover:underline' : ''
   )
   const title = source ? `${source} · ${text}` : text
   const body = (
     <>
       <Quote aria-hidden="true" className="mr-0.5 inline size-3 align-[-0.15em]" />
-      {label || t('（空引用）')}
+      <span className="sr-only">{displayText || t('（空引用）')}</span>
+      <span ref={preview.ref} aria-hidden="true" className="select-none">{preview.text}</span>
     </>
   )
-  if (!canJump) {
-    return (
-      <span className={className} data-quote-card="" title={title}>
-        {body}
-      </span>
-    )
-  }
   return (
-    <button
-      type="button"
-      onClick={onJump}
-      data-quote-card=""
-      title={title}
-      className={className}
-    >
-      {body}
-    </button>
+    <>
+      {canJump ? (
+        <button
+          type="button"
+          onClick={onJump}
+          data-quote-card=""
+          title={title}
+          className={cn(className, 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
+        >
+          {body}
+        </button>
+      ) : (
+        <span data-quote-card="" title={title} className={className}>
+          {body}
+        </span>
+      )}
+      {displayComment && (
+        <span className="mx-0.5 inline whitespace-normal break-all text-foreground" title={comment}>
+          {displayComment}
+        </span>
+      )}
+    </>
   )
 }

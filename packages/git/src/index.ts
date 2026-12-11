@@ -8,6 +8,7 @@
  */
 export * from './types'
 export * from './git-panel'
+export * from './change-stats'
 
 /*
  * worktree.ts 里也有个 `git()`（execFile 零依赖版，`(args, options)` 签名），与 git-panel.ts

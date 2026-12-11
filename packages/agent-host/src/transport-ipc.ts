@@ -20,7 +20,7 @@
  * （选工作区目录要的是**本机**真实路径，渲染进程给不了），所以一并注册在这里，
  * 桌面端不必再单独维护一套 IPC。
  */
-import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'electron'
+import { BrowserWindow, ClipboardItem, clipboard, dialog, ipcMain, shell, type WebContents } from 'electron'
 import { promises as fs } from 'node:fs'
 import {
   AGENT_IPC,
@@ -429,6 +429,27 @@ export function registerAgentTransportIpc(): void {
       })
       // shell.openPath 成功返回空字符串，失败返回错误消息
       return result ? { ok: false, error: result } : { ok: true }
+    }
+  )
+
+  /**
+   * 图片查看器「复制图片」：渲染端写 image/png 到剪贴板不可靠，改由主进程直接写系统剪贴板。
+   * 入参是渲染端取好、转好的 PNG 字节（Uint8Array 经结构化克隆过来）。
+   *
+   * Electron 44 起 `clipboard.writeImage` 已移除，统一走新的 `clipboard.write(ClipboardItem[])`
+   * —— 与浏览器端 `navigator.clipboard.write` 同款，但这是主进程原生 API，写 image/png 可靠。
+   */
+  ipcMain.handle(
+    AGENT_IPC.copyImage,
+    async (_event, png: Uint8Array): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        if (!png?.length) return { ok: false, error: '图片数据为空' }
+        const item = new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })
+        await clipboard.write([item])
+        return { ok: true }
+      } catch (err: unknown) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     }
   )
 

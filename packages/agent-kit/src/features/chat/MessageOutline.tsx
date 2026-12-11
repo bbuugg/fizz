@@ -43,7 +43,7 @@
  */
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LiquidGlassEdgeLight, clearLiquidLens, trackLiquidLens } from '@fizz/ui/liquid-glass'
+import { LiquidGlassEdgeLight, clearLiquidLens, trackLiquidLens, GLASS_PANEL_CLASS } from '@fizz/ui/liquid-glass'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { textOf } from '@fizz/agent-kit/shared/lib/parts'
 import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
@@ -70,9 +70,11 @@ function findScroller(panel: HTMLElement): HTMLElement | null {
 
 export function MessageOutline({
   messages,
+  renderedStart = 0,
   onJump
 }: {
   messages: AgentChatMessage[]
+  renderedStart?: number
   /** 点某一条：把那条消息滚到可视区顶部（由 ChatPanel 实现） */
   onJump: (messageId: string) => void
 }) {
@@ -169,12 +171,12 @@ export function MessageOutline({
      * 已摘除的节点（rect 全 0，二分直接失效），这时就地重建一次 —— `isConnected`
      * 是纯属性读取，不触发布局。
      */
-    let els = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]'))
+    let els = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-anchor]'))
     let raf = 0
     const update = (): void => {
       raf = 0
       if (els.length > 0 && (!els[0].isConnected || !els[els.length - 1].isConnected)) {
-        els = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]'))
+        els = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-anchor]'))
       }
       if (els.length === 0) {
         setActiveId(null)
@@ -193,7 +195,7 @@ export function MessageOutline({
           hi = mid - 1
         }
       }
-      setActiveId(found >= 0 ? (els[found].dataset.messageId ?? null) : null)
+      setActiveId(found >= 0 ? (els[found].dataset.messageAnchor ?? null) : null)
     }
     const onScroll = (): void => {
       if (!raf) raf = requestAnimationFrame(update)
@@ -208,7 +210,7 @@ export function MessageOutline({
       ro.disconnect()
       if (raf) cancelAnimationFrame(raf)
     }
-  }, [allIdsKey])
+  }, [allIdsKey, renderedStart])
 
   /**
    * 「点别处收起」——**只服务手指**：鼠标有 pointerleave，触屏展开后没有任何「移开」动作，
@@ -232,7 +234,16 @@ export function MessageOutline({
 
   return (
     <div
-      className="pointer-events-none absolute inset-y-0 left-0 right-0 z-10 flex items-center justify-end"
+      /*
+       * 展开后要**压过**对话页那排浮在顶部的工具条（快捷功能 / 终端…，`z-20`）——
+       * 卡片顶到右上角时否则会被按钮盖住一截。收起时仍留在 `z-10`：那条 20px 的窄带
+       * 在长会话里会顶到最上面，比工具条高就会吃掉最右那颗按钮的点击。
+       * （`ChatFind` 同样是打开时才提到 `z-30`，见 `ConversationTab` 的文件头。）
+       */
+      className={cn(
+        'pointer-events-none absolute inset-y-0 left-0 right-0 flex items-center justify-end',
+        open ? 'z-30' : 'z-10'
+      )}
       /*
        * 右缘距离用**内联 style** 而不是任意值类（`pr-[max(...)]`）：那个值里有嵌套的逗号，
        * 交给 Tailwind 扫描生成不如直接写进 style 稳；`--rail-inset` 与滚动条那条 media
@@ -262,7 +273,10 @@ export function MessageOutline({
           // `relative isolate`：边缘流光的 `z-10` 要压在内容之上、又不能漏到卡片外面
           'pointer-events-auto relative isolate flex max-h-full max-w-[calc(100%-1.5rem)] touch-manipulation flex-col rounded-2xl',
           'transition-[width,background-color,box-shadow,padding] duration-200 ease-out',
-          open ? 'w-72 bg-popover p-2 shadow-lg ring-1 ring-border' : 'w-5'
+          // 展开态的外壳与「模型选择」那颗 Popover 同一套（`GLASS_PANEL_CLASS`）：
+          // 实色 `--popover` 底 + 淡描边 + 景深投影。原先的 `shadow-lg ring-1 ring-border`
+          // 是一圈中性灰细边，和弹层不是一种材质。`isolate` 里面已带，不必重复。
+          open ? cn('w-72 p-2', GLASS_PANEL_CLASS) : 'w-5'
         )}
         onPointerEnter={(event) => {
           trackLiquidLens(event)

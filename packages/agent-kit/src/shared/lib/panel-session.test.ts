@@ -6,6 +6,7 @@
  * 现场于是被建成 `cwd: null` 并缓存；列表到达后必须能用同一个解析函数把路径补上。
  *
  * `resolvePanelGitWorkspace` 防止切换会话后拿全局工作区查 Git，导致入口显示了另一仓库的分支与改动。
+ * `shouldRefreshPanelGit` 防止切到正在生成的会话时跳过刷新，以及同标签换会话时漏刷。
  * `resolvePanelWorkspace` 的第一个参数是**标签指向的会话 id**（新对话内容传 `null`）—— 不是标签 key。
  */
 import { describe, expect, it } from 'vitest'
@@ -21,6 +22,8 @@ import {
   resolvePanelWorkspace,
   resolveTerminalCwd,
   retargetPanelWorkspace,
+  sameDiffTab,
+  shouldRefreshPanelGit,
   withoutMounted,
   type FilePanelTab,
   type PanelSession
@@ -85,7 +88,7 @@ describe('resolvePanelWorkspace', () => {
 
   /**
    * 刷新后仍打不开终端的另一半原因：现场 / 持久化的 `activeWorkspaceId` 指向**已被删掉**
-   * 的工作区（旧临时工作区被丢弃、项目被删）。优先级最高的候选不在清单里时，必须退到
+   * 的工作区。优先级最高的候选不在清单里时，必须退到
    * 下一个仍在清单里的候选，否则补算永远得不到路径。
    */
   it('现场里的工作区已被删除时退到当前选中（拿得到目录）', () => {
@@ -124,6 +127,34 @@ describe('resolvePanelGitWorkspace', () => {
       workspaceId: 'w-b',
       cwd: 'D:/b'
     })
+  })
+})
+
+describe('shouldRefreshPanelGit', () => {
+  const scope = { panelKey: 'chat:7', conversationId: 'c-a', workspaceId: 'w-a', cwd: 'D:/a' }
+
+  it('首次显示或从侧栏 / 标签切到正在生成的会话也要刷新', () => {
+    expect(shouldRefreshPanelGit(null, scope, true)).toBe(true)
+    expect(shouldRefreshPanelGit({ ...scope, panelKey: 'chat:8', conversationId: 'c-b' }, scope, true)).toBe(true)
+  })
+
+  it('同一标签换了会话、草稿落位以及工作区变化时都刷新', () => {
+    expect(shouldRefreshPanelGit({ ...scope, conversationId: 'c-b' }, scope, true)).toBe(true)
+    expect(shouldRefreshPanelGit({ ...scope, conversationId: null }, scope, true)).toBe(true)
+    expect(shouldRefreshPanelGit(scope, { ...scope, workspaceId: 'w-b' }, true)).toBe(true)
+    expect(shouldRefreshPanelGit(scope, { ...scope, cwd: 'D:/moved' }, true)).toBe(true)
+  })
+
+  it('同会话开始 / 持续生成不加刷，轮末仍刷新', () => {
+    expect(shouldRefreshPanelGit(scope, { ...scope }, true)).toBe(false)
+    expect(shouldRefreshPanelGit(scope, { ...scope }, false)).toBe(true)
+  })
+
+  it('工具标签或无目录时不查，目录就绪后补刷', () => {
+    expect(shouldRefreshPanelGit(scope, { ...scope, panelKey: null }, false)).toBe(false)
+    expect(shouldRefreshPanelGit(scope, { ...scope, workspaceId: '' }, false)).toBe(false)
+    expect(shouldRefreshPanelGit(scope, { ...scope, cwd: null }, false)).toBe(false)
+    expect(shouldRefreshPanelGit({ ...scope, cwd: null }, scope, true)).toBe(true)
   })
 })
 
@@ -308,3 +339,56 @@ function panel(overrides: Partial<PanelSession>): PanelSession {
     ...overrides
   }
 }
+
+/**
+ * `sameDiffTab` 是「同一份 diff 只留一颗」的判据（2026-12 用户报「同一个文件的 diff
+ * 越点越多」）。同路径 + 同一侧命中；提交 diff 按 hash 区分；普通文件标签不参与。
+ */
+describe('sameDiffTab', () => {
+  const diffTab = (id: string, path: string, diff: FilePanelTab['diff']): FilePanelTab => ({
+    id,
+    path,
+    diff,
+    viewMode: 'edit',
+    content: '',
+    savedContent: '',
+    loading: false,
+    saving: false,
+    mediaUrl: null,
+    mediaLoading: false,
+    error: null
+  })
+  const plainDiff = (staged: boolean): NonNullable<FilePanelTab['diff']> => ({
+    staged,
+    deleted: false,
+    hunks: null,
+    diffText: null
+  })
+
+  it('同路径同侧的 diff 命中已有标签', () => {
+    const session = panel({ fileTabs: [diffTab('diff-1', 'src/a.ts', plainDiff(false))] })
+    expect(sameDiffTab(session, 'src/a.ts', false)?.id).toBe('diff-1')
+  })
+
+  it('暂存 / 未暂存是两份不同的 diff，各自命中自己那颗', () => {
+    const session = panel({ fileTabs: [diffTab('diff-1', 'src/a.ts', plainDiff(false))] })
+    expect(sameDiffTab(session, 'src/a.ts', true)).toBeUndefined()
+    expect(sameDiffTab(session, 'src/a.ts', false)?.id).toBe('diff-1')
+  })
+
+  it('提交 diff 按 hash 区分，不与工作区 diff 互串', () => {
+    const commit = { hash: 'abc123', short: 'abc123', label: 'fix: x' }
+    const session = panel({
+      fileTabs: [diffTab('diff-2', 'src/a.ts', { ...plainDiff(false), commit })]
+    })
+    expect(sameDiffTab(session, 'src/a.ts', false, 'abc123')?.id).toBe('diff-2')
+    expect(sameDiffTab(session, 'src/a.ts', false, 'def456')).toBeUndefined()
+    expect(sameDiffTab(session, 'src/a.ts', false)).toBeUndefined()
+  })
+
+  it('普通文件标签不参与 diff 复用（文件视图与 diff 视图分开）', () => {
+    const session = panel({ fileTabs: [diffTab('file-1', 'src/a.ts', undefined)] })
+    expect(sameDiffTab(session, 'src/a.ts', false)).toBeUndefined()
+    expect(sameDiffTab(panel({ fileTabs: [] }), 'src/a.ts', false)).toBeUndefined()
+  })
+})

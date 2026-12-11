@@ -328,66 +328,12 @@
 }
 
 /*
- * ════ 文本选中：应用默认「不可选」，内容区显式放开 ════
- *
- * 这是个**桌面软件**（web / desktop / mobile 三端共用这一份样式），不是文档页面：
- * 侧栏条目、标签条、工具条、表头、按钮、菜单、状态栏这些**界面文字**被鼠标划中只会
- * 留下一片蓝色选区，没有任何用处，还让界面「像网页」。所以这里把默认翻过来 ——
- * 整个 body 禁选，再给「用户真的会想复制」的内容区显式放开。
- *
- * 默认禁选挂 **body 而不是 `#root`**：Radix 的 Dialog / DropdownMenu / Select / Tooltip
- * 和 sonner 的 toast 都是 portal 到 `document.body` 的，挂 `#root` 会漏掉这一整层弹窗。
- *
- * ⚠️ 整段写在 `@layer base` 里是**故意**的：Tailwind 的 utilities 层高于 base，于是组件上
- * 现成的 `select-none`（diff 行号、代码块行号、菜单项、avatar…）照旧压得住下面这些宽口径的
- * 白名单选择器 —— 白名单容器里的行号不会被一起划中，正是想要的。若挪到分层之外，
- * 未分层 CSS 会反压 utilities，行号就跟着可选了。
- *
- * 放开选中分三档，按「这块内容长什么样」挑：
- *   1) 结构性的内容锚点，下面已经写好，组件侧不用动：
- *      `.sd-md`（助手 / 用户正文、思考、md 预览，含其中的行内 `<code>`）、`pre`（代码块、
- *      工具输出、报错明细）、表单控件、sonner toast；
- *   2) 内容不在 `pre` / `.sd-md` 里、但确实是「内容」的元素 → 挂 `data-selectable`
- *      属性（跨行拖选的场景挂在**容器**上，例如 FileDiffView 的 diff 正文）；
- *   3) 输入与可编辑区由 `input` / `textarea` / `[contenteditable]` 通配覆盖，无需标注。
- *
- * ⚠️ 白名单里**刻意没有 `code`**：行内 `<code>` 在弹窗说明里成片出现（「建议先把
- * `<code>.gitignore</code>` 加进去」这种），放开它会让一句话里「只有代码片段能选中、
- * 周围的字选不中」，拖选出来是断的。正文里的行内代码由 `.sd-md` 覆盖，不受影响。
- *
- * ⚠️ xterm（`.xterm`）与 Monaco（`.monaco-editor`）**刻意不在这里管**：两者都自带选区模型
- * 与 `user-select` 声明（xterm.css 自己就写了 `.xterm{user-select:none}`），靠自己的 DOM 层
- * 做选中与复制，外部规则别去碰（xterm 的复制走 `term.getSelection()`，与浏览器原生选区无关）。
- * 手机上的选字走键盘栏的「选择」+ 方向键（`TerminalPanel` 的选区模式，直接驱动 `term.select()`），
- * **不是**放开 `user-select` 的结果 —— 给 `.xterm` 加 `user-select:text` 不会让原生长按生效，
- * 只会把浏览器合成的鼠标事件放进来，跟单指滚动手势打架。
- * `FileHtmlPreview` 是 sandbox iframe（独立文档，宿主 CSS 到不了里面）、`BrowserPane` 是
- * screencast 图片帧（根本没有文本），两者天然不受影响。
+ * 三端界面文字默认可选中，包括 portal 到 body 的弹窗、菜单和 toast；不再维护内容白名单。
+ * 只设置 body，不用通配符强压子元素：拖拽手柄与 xterm / Monaco 保留各自的交互和选区模型。
+ * 手机终端仍通过键盘栏「选择」+ 方向键驱动 term.select()，不改成浏览器原生选区。
  */
 @layer base {
   body {
-    -webkit-user-select: none;
-    user-select: none;
-  }
-
-  /* 内容白名单：正文 / 思考 / md 预览、代码与工具输出、显式标注的内容块 */
-  .sd-md,
-  pre,
-  [data-selectable] {
-    -webkit-user-select: text;
-    user-select: text;
-  }
-
-  /* 表单控件与可编辑区：禁选会让光标定位 / 三击全选 / 拖选文本一起失效 */
-  input,
-  textarea,
-  [contenteditable]:not([contenteditable='false']) {
-    -webkit-user-select: text;
-    user-select: text;
-  }
-
-  /* toast 是 portal 到 body 的：报错文本必须能选中复制 */
-  [data-sonner-toast] {
     -webkit-user-select: text;
     user-select: text;
   }

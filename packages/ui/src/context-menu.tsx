@@ -6,6 +6,7 @@ import { resolveCollisionPadding } from "./safe-area"
 import { stopPortalClick } from "./portal-click-guard"
 import { useGlassPanel } from "./liquid-glass"
 import { asChildSlot } from "./polymorphic"
+import { TOUCH_MENU_TRIGGER_CLASS } from "./touch-menu"
 
 function ContextMenu({
   ...props
@@ -23,7 +24,7 @@ function ContextMenuTrigger({
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
       {...asChildSlot(asChild, children, false)}
-      className={cn("select-none", className)}
+      className={cn(TOUCH_MENU_TRIGGER_CLASS, className)}
       {...props}
     />
   )
@@ -64,6 +65,7 @@ function ContextMenuRadioGroup({
 
 function ContextMenuContent({
   className,
+  positionerClassName,
   children,
   side,
   align,
@@ -83,7 +85,15 @@ function ContextMenuContent({
     | "sideOffset"
     | "collisionPadding"
     | "collisionBoundary"
-  >) {
+  > & {
+    /**
+     * 盖在 Positioner（portal 到 body）上的额外样式，主要用来抬高 `z-index`。
+     * 普通 `className` 只到 Popup、被 Positioner 的层叠上下文关在里面，改不到它 ——
+     * 图片查看器的浮层是 z-[100]，右键菜单要盖过它就得从这里抬高（传 z-[110]）。
+     * cn 会消解掉默认的 z-50，不会两个 z 类叠加。不传则维持 z-50。
+     */
+    positionerClassName?: string
+  }) {
   // 液态玻璃外壳与指针追踪（边缘流光）由 Hook 统一给
   const glass = useGlassPanel(props)
   return (
@@ -97,7 +107,7 @@ function ContextMenuContent({
         sideOffset={sideOffset}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         collisionBoundary={collisionBoundary}
-        className="isolate z-50 outline-none"
+        className={cn("isolate z-50 outline-none", positionerClassName)}
       >
         <ContextMenuPrimitive.Popup
           {...props}
@@ -159,7 +169,7 @@ function ContextMenuItem({
         onSelect?.(event)
       }}
       className={cn(
-        "group/context-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/context-menu-item relative flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -180,7 +190,7 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-sm outline-hidden focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -245,7 +255,7 @@ function ContextMenuCheckboxItem({
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -286,7 +296,7 @@ function ContextMenuRadioItem({
         onSelect?.(event)
       }}
       className={cn(
-        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default items-center gap-1.5 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

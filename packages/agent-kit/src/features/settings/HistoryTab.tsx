@@ -1,14 +1,15 @@
 /**
- * 设置 →「历史会话」：管理**已归档**的会话。
+ * 设置 →「历史会话」：**整理**已归档的会话。
  *
- * ## 为什么在这里
+ * ## 和侧栏的「已归档」组怎么分工
  *
- * 归档是「我把它收起来了」的存量数据，属于「清理 / 找回」这一类动作，与「今天在干什么」
- * 无关。它原先在侧栏占着一整组（先是在项目树下面一段滚动区，后来变成侧栏顶上可折叠的
- * 一组），侧栏的宽度和高度都是最贵的资源：一个只在找回旧会话时才用到的清单，不该每天
- * 占着半屏，也不该让人每次找项目都从上往下划过它。
+ * 侧栏底部那一组（默认收起）是**找回**入口：刚归档的那条，点开就能看，不用进设置。
+ * 这一页管**整理**：按项目分组、整组清空、一条条彻底删除。两处共用同一份
+ * `app.conversations`，归档状态只有 `archivedAt` 一个真源 —— 不会出现「这边取消了、
+ * 那边还列着」。
  *
- * 所以：侧栏不再有「历史会话」组，入口收敛到设置里的这一页（同一个面板的「会话」分组）。
+ * 为什么整理动作不放进侧栏：清空 / 彻底删除要看清「删的是哪一批」，还需要成组的
+ * 上下文；侧栏 260px 宽放不下，也不该让一条不可逆的动作贴着高频的会话行。
  *
  * ## 交互
  *
@@ -26,11 +27,11 @@
  *
  * ## 分组
  *
- * 按项目分组（`app.workspaces` 的顺序），临时工作区的会话单列成「临时会话」，项目已经
- * 被删掉的归档会话兜到「未知项目」—— 那条记录还在库里，**不能因为找不到项目就丢掉**。
+ * 按项目分组（`app.workspaces` 的顺序），项目已经被删掉的归档会话兜到「未知项目」——
+ * 那条记录还在库里，**不能因为找不到项目就丢掉**。
  */
 import { useMemo, useState } from 'react'
-import { Archive, ArchiveRestore, Folder, Loader2, MessageSquare } from 'lucide-react'
+import { Archive, ArchiveRestore, Folder, Loader2 } from 'lucide-react'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
@@ -45,11 +46,10 @@ type ArchivedConversation = AgentApp['conversations'][number]
 /** 项目已经被删掉的归档会话兜到这一组 */
 const ORPHAN_NAME = '未知项目'
 
-/** 一个分组（项目 / 临时会话 / 未知项目） */
+/** 一个分组（项目 / 未知项目） */
 interface HistoryGroup {
   id: string
   name: string
-  scratch: boolean
   list: ArchivedConversation[]
 }
 
@@ -76,7 +76,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
   /**
    * 分桶：项目 id → 会话。
    *
-   * 顺序在渲染处决定（项目树顺序 → 临时会话 → 未知项目），这里只管归类；
+   * 顺序在渲染处决定（项目树顺序 → 未知项目），这里只管归类；
    * 桶内已经是归档时间倒序（沿 `archived` 的排列顺序 push 即可）。
    */
   const byWorkspace = useMemo(() => {
@@ -89,28 +89,19 @@ export function HistoryTab({ app }: { app: AgentApp }) {
     return map
   }, [archived])
 
-  /** 分组：项目（有归档的才列）→ 临时会话 → 未知项目 */
+  /** 分组：项目（有归档的才列）→ 未知项目 */
   const groups = useMemo<HistoryGroup[]>(() => {
     const known = app.workspaces
-      .filter((workspace) => !workspace.scratch && byWorkspace.has(workspace.id))
+      .filter((workspace) => byWorkspace.has(workspace.id))
       .map((workspace) => ({
         id: workspace.id,
         name: workspace.name,
-        scratch: false,
         list: byWorkspace.get(workspace.id) ?? []
       }))
-    // 临时会话合并成一组：一条会话一个 uuid 目录，按工作区分组会列出一长串同名组
-    const scratchList = app.workspaces
-      .filter((workspace) => workspace.scratch)
-      .flatMap((workspace) => byWorkspace.get(workspace.id) ?? [])
-      .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))
-    const scratch = scratchList.length
-      ? [{ id: '__scratch__', name: '临时会话', scratch: true, list: scratchList }]
-      : []
     const orphans = [...byWorkspace.keys()]
       .filter((id) => !app.workspaces.some((workspace) => workspace.id === id))
-      .map((id) => ({ id, name: ORPHAN_NAME, scratch: false, list: byWorkspace.get(id) ?? [] }))
-    return [...known, ...scratch, ...orphans]
+      .map((id) => ({ id, name: ORPHAN_NAME, list: byWorkspace.get(id) ?? [] }))
+    return [...known, ...orphans]
   }, [app.workspaces, byWorkspace])
 
   /**
@@ -268,11 +259,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
                       setPendingClear((cur) => (cur === group.id ? null : cur))
                     }}
                   >
-                    {group.scratch ? (
-                      <MessageSquare className="size-3.5 shrink-0" />
-                    ) : (
-                      <Folder className="size-3.5 shrink-0" />
-                    )}
+                    <Folder className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">{tr(group.name)}</span>
                     <span className="shrink-0 tabular-nums">（{group.list.length}）</span>
                     <button

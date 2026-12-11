@@ -4,8 +4,8 @@
  * ## 为什么代码在这里而不是 `@fizz/agent`
  *
  * 插件目录由 jiti **现场跑源码**，打包后解析不到 workspace 包（`@fizz/*`），所以这段
- * 逻辑只能跟着插件走。宿主只提供两样坐标：工作区根（`ctx.workspace`）与界面语言
- * （`ctx.locale`）—— 规则读不读、什么时候读，全由插件自己决定（用户可关）。
+ * 逻辑只能跟着插件走。宿主只提供工作区根（`ctx.workspace`）；规则读不读、什么时候读，
+ * 全由插件自己决定（用户可关）。
  *
  * ## 两类文档
  *
@@ -20,9 +20,6 @@
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-
-/** 界面语言（与宿主的 `LocaleService.language` 同值域；插件不 import `@fizz/i18n`） */
-export type DocLanguage = 'zh' | 'en'
 
 /** 依次尝试的文件名：AGENTS.md 为主，CLAUDE.md 作兼容回落 */
 const DOC_NAMES = ['AGENTS.md', 'CLAUDE.md'] as const
@@ -52,10 +49,7 @@ const SKIP_DIR_NAMES = new Set([
   '.cache'
 ])
 
-const LABELS: Record<DocLanguage, { global: string; project: string }> = {
-  zh: { global: '全局规则', project: '项目规则' },
-  en: { global: 'Global rules', project: 'Project rules' }
-}
+const LABELS = { global: 'Global rules', project: 'Project rules' }
 
 /** 合并后的来源（提示词里要列给模型看，截断时也靠它指路） */
 export interface ProjectDocSource {
@@ -147,8 +141,7 @@ interface ImportScope {
 async function expandImports(
   text: string,
   file: string,
-  scope: ImportScope,
-  lang: DocLanguage
+  scope: ImportScope
 ): Promise<string> {
   if (scope.depth >= MAX_IMPORT_DEPTH) return text
   const out: string[] = []
@@ -161,11 +154,7 @@ async function expandImports(
     const target = match[1].replace(/^['"]|['"]$/g, '')
     const abs = isAbsolute(target) ? resolve(target) : resolve(dirname(file), target)
     if (!isInside(scope.boundary, abs)) {
-      out.push(
-        lang === 'en'
-          ? `<!-- skipped import outside the workspace: @${target} -->`
-          : `<!-- 已跳过工作区外的导入：@${target} -->`
-      )
+      out.push(`<!-- skipped import outside the workspace: @${target} -->`)
       continue
     }
     if (scope.seen.has(abs)) continue
@@ -180,7 +169,7 @@ async function expandImports(
     }
     scope.seen.add(abs)
     scope.count.value += 1
-    out.push(await expandImports(imported, abs, { ...scope, depth: scope.depth + 1 }, lang))
+    out.push(await expandImports(imported, abs, { ...scope, depth: scope.depth + 1 }))
   }
   return out.join('\n')
 }
@@ -194,8 +183,7 @@ interface LoadedDoc {
 /** 在某个目录里按 `AGENTS.md` → `CLAUDE.md` 顺序取第一份可读文档，并展开导入 */
 async function loadDocInDir(
   dir: string,
-  scope: ImportScope,
-  lang: DocLanguage
+  scope: ImportScope
 ): Promise<LoadedDoc | null> {
   for (const name of DOC_NAMES) {
     // 路径来自用户的工作区（运行时才知道），不是构建期输入：显式让 Turbopack 别跟踪
@@ -204,7 +192,7 @@ async function loadDocInDir(
     const raw = await readDocFile(file)
     if (!raw) continue
     scope.seen.add(file)
-    const text = await expandImports(raw, file, { ...scope, depth: 0 }, lang)
+    const text = await expandImports(raw, file, { ...scope, depth: 0 })
     return { file, name, text }
   }
   return null
@@ -215,8 +203,7 @@ async function loadDocInDir(
  * 每轮现读一次：用户改完 AGENTS.md，下一轮就生效，不需要缓存失效逻辑。
  */
 export async function readProjectDoc(
-  workspacePath: string,
-  lang: DocLanguage
+  workspacePath: string
 ): Promise<ProjectDoc | null> {
   if (!workspacePath) return null
   const seen = new Set<string>()
@@ -224,12 +211,12 @@ export async function readProjectDoc(
   const pieces: Array<{ label: string; doc: LoadedDoc }> = []
 
   const globalDir = resolveGlobalConfigDir()
-  const global = await loadDocInDir(globalDir, { boundary: globalDir, seen, count, depth: 0 }, lang)
-  if (global) pieces.push({ label: LABELS[lang].global, doc: global })
+  const global = await loadDocInDir(globalDir, { boundary: globalDir, seen, count, depth: 0 })
+  if (global) pieces.push({ label: LABELS.global, doc: global })
 
   const root = resolve(workspacePath)
-  const project = await loadDocInDir(root, { boundary: root, seen, count, depth: 0 }, lang)
-  if (project) pieces.push({ label: LABELS[lang].project, doc: project })
+  const project = await loadDocInDir(root, { boundary: root, seen, count, depth: 0 })
+  if (project) pieces.push({ label: LABELS.project, doc: project })
 
   if (pieces.length === 0) return null
 
@@ -237,7 +224,7 @@ export async function readProjectDoc(
   const merged =
     pieces.length === 1
       ? pieces[0].doc.text
-      : pieces.map(({ label, doc }) => `### ${label}（${doc.file}）\n\n${doc.text}`).join('\n\n')
+       : pieces.map(({ label, doc }) => `### ${label} (${doc.file})\n\n${doc.text}`).join('\n\n')
   const primary = project ?? global ?? pieces[0].doc
   const { text: body, section } = truncateAtSection(merged, MAX_DOC_CHARS)
   return {
@@ -261,8 +248,7 @@ export async function readNestedProjectDocs(
   workspacePath: string,
   targetPath: string,
   loaded: Set<string>,
-  isDirectory: boolean,
-  lang: DocLanguage
+  isDirectory: boolean
 ): Promise<string | null> {
   if (!workspacePath) return null
   const root = resolve(workspacePath)
@@ -299,8 +285,7 @@ export async function readNestedProjectDocs(
       const expanded = await expandImports(
         raw,
         file,
-        { boundary: root, seen: new Set(loaded), count: { value: 0 }, depth: 0 },
-        lang
+        { boundary: root, seen: new Set(loaded), count: { value: 0 }, depth: 0 }
       )
       const { text, section } = truncateAtSection(expanded, MAX_NESTED_CHARS)
       const dirLabel = toPosixRelative(root, current) || '.'
@@ -308,18 +293,12 @@ export async function readNestedProjectDocs(
       const percent = truncated ? Math.round((text.length / expanded.length) * 100) : 100
       const note = !truncated
         ? ''
-        : lang === 'en'
-          ? `\n\n(This document is long; the above is the first ${percent}%` +
-            (section ? ` (up to “${section}”)` : '') +
-            `. Use read on ${rel} if you need the rest.)`
-          : `\n\n（该文档过长，以上为前 ${percent}%` +
-            (section ? `（截至「${section}」）` : '') +
-            `；需要时用 read 读 ${rel} 补全。）`
+        : `\n\n(This document is long; the above is the first ${percent}%` +
+          (section ? ` (up to “${section}”)` : '') +
+          `. Use read on ${rel} if you need the rest.)`
       blocks.push(
         `<nested-project-doc path="${rel}" dir="${dirLabel}">\n` +
-          (lang === 'en'
-            ? `These are the rules of ${dirLabel}; they apply only to that directory and its children. When they conflict with a broader rule, the more specific one wins.\n\n`
-            : `这是 ${dirLabel} 目录的规则，只作用于该目录及其子目录；与上层规则冲突时以更具体的这份为准。\n\n`) +
+          `These are the rules of ${dirLabel}; they apply only to that directory and its children. When they conflict with a broader rule, the more specific one wins.\n\n` +
           `${text}${note}\n` +
           `</nested-project-doc>`
       )
@@ -335,52 +314,29 @@ export async function readNestedProjectDocs(
  * 措辞刻意做三件事：① 说明优先级高于本文其它约定；② 要求动手前先读完；
  * ③ 声明不要擅自修改（它是项目维护者的文档，不是 agent 的产出物）。
  */
-export function buildProjectDocSection(doc: ProjectDoc, lang: DocLanguage): string {
-  const en = lang === 'en'
-  const sourceList = doc.sources.map((s) => `${s.label} (${s.file})`).join(', ')
-  const sourceZh = doc.sources.map((s) => `${s.label}（${s.file}）`).join('、')
-  const sourceLine = en
-    ? doc.sources.length > 1
-      ? `Merged this time: ${sourceList}`
-      : `Source: ${doc.file}`
-    : doc.sources.length > 1
-      ? `本次合并了：${sourceZh}`
-      : `来源：${doc.file}`
-  const lines = en
-    ? [
-        `Project constraint document: \`${doc.name}\` (${doc.file})`,
-        sourceLine,
-        'These are **rules the project maintainers/users wrote for the AI** (build and verification steps, code conventions, forbidden actions, past pitfalls).',
-        'They take priority over every other general convention in this prompt — when they conflict, follow the document; read it fully before acting.',
-        'When topics conflict, priority is: subdirectory rules > project rules > global rules.',
-        'Do not modify these files unless the user explicitly asks.',
-        '',
-        '<project-doc>',
-        doc.text,
-        '</project-doc>'
-      ]
-    : [
-        `项目约束文档：\`${doc.name}\`（${doc.file}）`,
-        sourceLine,
-        '这是**项目维护者 / 用户写给 AI 的规则**（构建与验证方式、代码约定、禁止事项、踩过的坑）。',
-        '它的优先级高于本提示词里其它一切通用约定 —— 与之冲突时以它为准；动手前先完整读一遍。',
-        '同一主题出现冲突时，优先顺序：子目录规则 > 项目规则 > 全局规则。',
-        '除非用户明确要求，不要修改这些文件。',
-        '',
-        '<project-doc>',
-        doc.text,
-        '</project-doc>'
-      ]
+export function buildProjectDocSection(doc: ProjectDoc): string {
+  const sourceList = doc.sources.map((source) => `${source.label} (${source.file})`).join(', ')
+  const sourceLine = doc.sources.length > 1
+    ? `Merged this time: ${sourceList}`
+    : `Source: ${doc.file}`
+  const lines = [
+    `Project constraint document: \`${doc.name}\` (${doc.file})`,
+    sourceLine,
+    'These are **rules the project maintainers/users wrote for the AI** (build and verification steps, code conventions, forbidden actions, past pitfalls).',
+    'They take priority over every other general convention in this prompt — when they conflict, follow the document; read it fully before acting.',
+    'When topics conflict, priority is: subdirectory rules > project rules > global rules.',
+    'Do not modify these files unless the user explicitly asks.',
+    '',
+    '<project-doc>',
+    doc.text,
+    '</project-doc>'
+  ]
   if (doc.truncated) {
     const percent = Math.round((doc.text.length / doc.totalChars) * 100)
     lines.push(
-      en
-        ? `⚠️ This document is too long (${doc.totalChars} chars); the text above is only the first ${percent}%` +
-            (doc.section ? ` (up to “${doc.section}”)` : '') +
-            `. If this task may touch later sections, read ${doc.file} with read first — do not guess.`
-        : `⚠️ 该文档过长（共 ${doc.totalChars} 字符），以上只是前 ${percent}%` +
-            (doc.section ? `（截至「${doc.section}」）` : '') +
-            `。若这次任务可能涉及后面的章节，先用 read 读 ${doc.file} 补全，别凭猜测动手。`
+      `⚠️ This document is too long (${doc.totalChars} chars); the text above is only the first ${percent}%` +
+        (doc.section ? ` (up to “${doc.section}”)` : '') +
+        `. If this task may touch later sections, read ${doc.file} with read first — do not guess.`
     )
   }
   return lines.join('\n')

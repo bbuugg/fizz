@@ -19,7 +19,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const conversation = domain.getConversation(id)
+  const conversation = await domain.readConversation(id)
   if (!conversation) return jsonError(404, '会话不存在')
   return Response.json(conversation)
 }

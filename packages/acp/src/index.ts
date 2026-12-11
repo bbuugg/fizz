@@ -8,3 +8,4 @@
 export * from './types'
 export * from './acp'
 export * from './protocol'
+export * from './handoff'

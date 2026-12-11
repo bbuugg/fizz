@@ -73,10 +73,13 @@ function LineText({ line }: { line: DiffRowLine }) {
 }
 
 /**
- * 统一视图的一行：旧行号 / 新行号 / 增删号 / 正文。
+ * 统一视图的一行：行号（一列或两列）/ 增删号 / 正文。
  *
- * `sticky` 打开时（面板里关掉折行、真的会出现横向滚动）三格粘在左边，代码从它们底下滑过。
- * 三格因此必须是**实色底**：粘性元素下方的正文若还透出来，读起来比不粘更糟
+ * 单列时只留「这一行在结果文件里的位置」：上下文 / 新增用新行号，删除行用旧行号。
+ * 双列时左旧右新（GitHub 的口径），由 diff 顶栏那颗开关的全局偏好决定（见 `diff-prefs`）。
+ *
+ * `sticky` 打开时（面板里关掉折行、真的会出现横向滚动）行号与增删号粘在左边，代码从它们
+ * 底下滑过。它们因此必须是**实色底**：粘性元素下方的正文若还透出来，读起来比不粘更糟
  * （实色由 `bg-surface-1` + 面板根上的 `data-fizz-opaque` 保证，壁纸模式下也是实的）。
  *
  * 行号列宽走 `--diff-no-w`（`FileDiffView` 按最大行号位数算出来，单位 `ch`）：写死 `w-9`
@@ -85,14 +88,23 @@ function LineText({ line }: { line: DiffRowLine }) {
 function LineView({
   line,
   wrap,
-  sticky
+  sticky,
+  singleGutter
 }: {
   line: DiffRowLine
   wrap: boolean
   sticky?: boolean
+  singleGutter?: boolean
 }) {
+  /** 单列口径：新增 / 上下文走新文件，删除行退回旧文件 */
+  const number = singleGutter ? line.newNo ?? line.oldNo : line.oldNo
   return (
     <div className={cn('flex w-full', toneOf(line.type))}>
+      {/*
+        ⚠️ 行号 / 增删号必须 `select-none`：它们是排版用的角标，不是内容 ——
+        拖选一段代码时把它们一起复制进去，粘到编辑器里就是一堆「108 +」前缀（用户报过）。
+        正文那格不受影响，正常可选中。
+      */}
       <span
         className={cn(
           'w-[var(--diff-no-w,2.25rem)] shrink-0 select-none border-l-2 px-1 text-right tabular-nums text-muted-foreground',
@@ -100,22 +112,27 @@ function LineView({
           sticky && 'sticky left-0 z-10 bg-surface-1'
         )}
       >
-        {line.oldNo ?? ''}
+        {number ?? ''}
       </span>
-      <span
-        className={cn(
-          'w-[var(--diff-no-w,2.25rem)] shrink-0 select-none px-1 text-right tabular-nums text-muted-foreground',
-          sticky && 'sticky left-[var(--diff-no-w,2.25rem)] z-10 bg-surface-1'
-        )}
-      >
-        {line.newNo ?? ''}
-      </span>
+      {!singleGutter && (
+        <span
+          className={cn(
+            'w-[var(--diff-no-w,2.25rem)] shrink-0 select-none px-1 text-right tabular-nums text-muted-foreground',
+            sticky && 'sticky left-[var(--diff-no-w,2.25rem)] z-10 bg-surface-1'
+          )}
+        >
+          {line.newNo ?? ''}
+        </span>
+      )}
       <span
         className={cn(
           // 空白也占一个等宽字符；否则 sticky 底色与代码起点会在未修改行缩进去。
           'w-[calc(1ch+0.5rem)] shrink-0 select-none whitespace-pre px-1 text-center',
           signTone(line.type),
-          sticky && 'sticky left-[calc(var(--diff-no-w,2.25rem)*2)] z-10 bg-surface-1'
+          sticky &&
+            (singleGutter
+              ? 'sticky left-[var(--diff-no-w,2.25rem)] z-10 bg-surface-1'
+              : 'sticky left-[calc(var(--diff-no-w,2.25rem)*2)] z-10 bg-surface-1')
         )}
       >
         {signOf(line.type)}
@@ -138,6 +155,7 @@ function SplitCell({ line, side, wrap = true }: { line?: DiffRowLine; side: 'lef
   if (!line) return <div className={cn('min-w-0 bg-muted/30', !wrap && 'h-lh')} />
   return (
     <div className={cn('flex min-w-0', wrap ? ['border-l-2', borderOf(line.type)] : 'h-lh', toneOf(line.type))}>
+      {/* 行号 / 增删号同样 `select-none`（理由见 `LineView`）：复制时只要代码 */}
       <span className={cn(
         'shrink-0 select-none px-1 text-right tabular-nums text-muted-foreground',
         wrap
@@ -181,7 +199,7 @@ function GapView({
         aria-expanded={open}
         className="flex w-full items-center border-l-2 border-transparent bg-muted/40 py-1 text-left text-muted-foreground hover:bg-muted/60"
       >
-        {/* 同 @@ 区段标题：整行保留点击区，只把图标与文案粘在横向滚动的左边缘。 */}
+        {/* 整行保留点击区，只把图标与文案粘在横向滚动的左边缘。 */}
         <span className="sticky left-0 inline-flex items-center gap-1 px-2">
           {open ? (
             <ChevronDown className="size-3.5 shrink-0" />
@@ -200,6 +218,7 @@ export function UnifiedRows({
   rows,
   wrap,
   stickyGutter,
+  singleGutter,
   isOpen,
   onToggleGap
 }: {
@@ -207,6 +226,8 @@ export function UnifiedRows({
   wrap: boolean
   /** 行号栏是否粘住左边缘（会横向滚动时开；折行时开了也没效果，索性不开） */
   stickyGutter?: boolean
+  /** 只显示一列行号（见 `diff-prefs`）；并排视图不用这个 */
+  singleGutter?: boolean
   isOpen: (key: string) => boolean
   onToggleGap: (key: string) => void
 }) {
@@ -214,7 +235,7 @@ export function UnifiedRows({
     <>
       {rows.map((row, i) =>
         row.kind === 'line' ? (
-          <LineView key={i} line={row} wrap={wrap} sticky={stickyGutter} />
+          <LineView key={i} line={row} wrap={wrap} sticky={stickyGutter} singleGutter={singleGutter} />
         ) : (
           <GapView
             key={row.key}
@@ -223,7 +244,13 @@ export function UnifiedRows({
             onToggle={() => onToggleGap(row.key)}
           >
             {row.lines.map((line, li) => (
-              <LineView key={li} line={line} wrap={wrap} sticky={stickyGutter} />
+              <LineView
+                key={li}
+                line={line}
+                wrap={wrap}
+                sticky={stickyGutter}
+                singleGutter={singleGutter}
+              />
             ))}
           </GapView>
         )
@@ -241,25 +268,17 @@ function SplitRowView({ row }: { row: DiffSplitRow }) {
   )
 }
 
-/** 区段标题与行号一样只在横向固定，不改变正文的纵向滚动。 */
-export function DiffSectionHeader({ text }: { text: string }) {
-  return (
-    <div className="w-full bg-muted/40 py-0.5 text-muted-foreground">
-      <span className="sticky left-0 inline-block px-2">{text}</span>
-    </div>
-  )
-}
-
-/** 仅供排版：标题插在片段之间，不改变 shared/lib/diff-split 的领域数据。 */
-export type SplitViewEntry = DiffSplitEntry | { kind: 'header'; text: string }
-
+/**
+ * 并排排布。**不画 hunk 头**（`@@ -0,0 +1,29 @@` 那行）：行号本身已经说清位置，
+ * 那行只有计数、看完一无所得，用户明确要求去掉。
+ */
 export function SplitRows({
   rows,
   wrap = true,
   isOpen,
   onToggleGap
 }: {
-  rows: readonly SplitViewEntry[]
+  rows: readonly DiffSplitEntry[]
   wrap?: boolean
   isOpen: (key: string) => boolean
   onToggleGap: (key: string) => void
@@ -279,9 +298,7 @@ export function SplitRows({
           className="min-w-0 overflow-x-auto no-scrollbar focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <div className="min-w-max">
-            {rows.map((row, i) => row.kind === 'header' ? (
-              <DiffSectionHeader key={i} text={row.text} />
-            ) : row.kind === 'row' ? (
+            {rows.map((row, i) => row.kind === 'row' ? (
               <SplitCell key={i} line={row[side]} side={side} wrap={false} />
             ) : (
               <GapView key={row.key} count={row.count} open={isOpen(row.key)} onToggle={() => onToggleGap(row.key)}>
@@ -297,9 +314,7 @@ export function SplitRows({
   return (
     <>
       {rows.map((row, i) =>
-        row.kind === 'header' ? (
-          <DiffSectionHeader key={i} text={row.text} />
-        ) : row.kind === 'row' ? (
+        row.kind === 'row' ? (
           <SplitRowView key={i} row={row} />
         ) : (
           <GapView

@@ -27,6 +27,8 @@ import {
 import { initConversationActivity } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { notify } from '@fizz/agent-kit/shared/lib/notify'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useConversationSeenWatcher } from '@fizz/agent-kit/shared/hooks/use-conversation-seen-watcher'
+import type { ConversationSeenView } from '@fizz/agent-kit/shared/lib/conversation-seen'
 
 /**
  * 挂上对话的系统通知监听。**不需要返回值**，挂一次即可。
@@ -34,7 +36,9 @@ import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
  * 放在外壳里调而不是放进对话 slice：通知要覆盖**整个应用** ——
  * 用户切到设置页时另一条会话跑完了也该收到。
  */
-export function useNotifyWatcher(): void {
+export function useNotifyWatcher(view: ConversationSeenView): void {
+  // 已读确认不受通知开关影响，三端外壳共用同一个挂载点。
+  useConversationSeenWatcher(view)
   /**
    * 点通知要「选中会话」，正好是 `useAppContext()` 的 `openConversation`。
    *

@@ -206,13 +206,17 @@
    * `color-mix()` 的 `var()` 在声明它的元素上解析，预览卡只带 `data-theme` 时若继承
    * `<html>` 的已计算值，强调色换成卡片自己的、这几档还停在当前页面那套。
    *
-   * 按「用在哪」选档，别直接拿 `--primary` 铺大面积（浅色下 #0e9cd8 当文字只有 ~3:1）：
+   * 按「用在哪」选档，别直接拿 `--primary` 铺大面积（默认主题的强调色是中间调，铺满
+   * 一整块会压住内容；当正文色也不够松弛）：
    *   soft   极淡底色：选中的侧栏行 / 强调块（约 13% 主题色）
    *   subtle 稍强底色：hover / 次级强调底
    *   line   描边 / 下划线 / 左侧色条 / 分隔（约 45%）
    *   strong 小面积文字 / 图标：往 `--foreground` 压，浅色下变深、深色下变亮
+   *
+   * 默认主题的招牌色是品牌绿 `#00875f`（白字在其上 4.5:1，刚好够 AA）；
+   * 暗色版是同一色相、同一色度把亮度提一档（oklch 的 L 0.5518 → 0.75）。
    */
-  --primary: oklch(0.6547 0.1372 235.41);
+  --primary: #00875f;
   --primary-foreground: oklch(0.985 0 0);
   --ring: var(--primary);
   --sidebar-primary: var(--primary);
@@ -305,7 +309,9 @@
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.75 0.13 235.41);
+  /* 焦点环 / 侧栏强调色**跟 `--primary` 走**（与 `:root` 同一写法）：这里以前写的是
+     默认蓝色字面量，于是换主题后暗色下的焦点环还是蓝的 —— 强调色换了它不跟就是两套色。 */
+  --ring: var(--primary);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -313,7 +319,7 @@
   --chart-5: oklch(0.269 0 0);
   --sidebar: oklch(0.235 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.75 0.13 235.41);
+  --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: oklch(0.145 0 0);
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
@@ -327,9 +333,9 @@
  */
 .dark,
 .dark[data-theme] {
-  /* 暗色下的默认强调色：与 :root 同一个色相（235.41），亮度提一档 —— 深底上直接用
-     亮色版的 #0e9cd8 会发闷。文字反过来压深色，才够对比。主题块会再覆盖它自己的那份。 */
-  --primary: oklch(0.75 0.13 235.41);
+  /* 暗色下的默认强调色：与 :root 同一色相 / 色度（163.87），亮度提一档 —— 深底上直接
+     用亮色版的 #00875f 会发闷。文字反过来压深色，才够对比。主题块会再覆盖它自己的那份。 */
+  --primary: oklch(0.75 0.1178 163.87);
   --primary-foreground: oklch(0.145 0 0);
   /* 深底上阴影本来就看不出来，同样的 alpha 会更「糊」—— 抬到 1.3 补偿 */
   --fizz-shadow-alpha: 1.3;

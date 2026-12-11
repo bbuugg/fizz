@@ -170,7 +170,7 @@ async function htmlToMarkdown(html: string): Promise<string> {
     turndownMod = await import('turndown')
   } catch {
     throw new Error(
-      'turndown 未安装（HTML→Markdown 转换器）。请在服务器环境执行 `npm i turndown` 后重试。'
+      'turndown is not installed (HTML-to-Markdown converter). Install it in the server environment with `npm i turndown`, then retry.'
     )
   }
   const TurndownService = (turndownMod as { default?: unknown }).default ?? turndownMod
@@ -198,20 +198,20 @@ async function formatPage(
   const clipped = p.markdown.length > clampedMax
   const md = clipped ? p.markdown.slice(0, clampedMax) : p.markdown
   const linkSection = p.links.length
-    ? `\n\n## 页面内链接（前 ${Math.min(p.links.length, MAX_LINKS)} 条）\n` +
+    ? `\n\n## Page links (first ${Math.min(p.links.length, MAX_LINKS)})\n` +
       p.links
         .slice(0, MAX_LINKS)
         .map((l) => `- [${l.text}](${l.href})`)
         .join('\n')
     : ''
-  const header = `# ${p.title || '(无标题)'}\n源地址：${p.finalUrl}（抓取自 ${requestedUrl}）\n`
+  const header = `# ${p.title || '(untitled)'}\nSource URL: ${p.finalUrl} (requested: ${requestedUrl})\n`
   const full = `${header}\n${md}${linkSection}`
   return summarizeLongOutput(full, {
     backend,
     tool: 'web_fetch',
     detail: p.finalUrl,
     extra: clipped
-      ? `正文按你给的 maxChars=${clampedMax} 裁到了开头这段；想要更靠后的内容就用 read 的 offset/limit 翻落盘文件，或把 maxChars 调大（上限 100000）重抓。`
+      ? `The page was clipped to the first ${clampedMax} characters per maxChars. To inspect later content, use read with offset/limit on the saved file, or increase maxChars (maximum 100000) and fetch again.`
       : undefined
   })
 }
@@ -223,7 +223,7 @@ async function formatPage(
  */
 class BrowserRuntimeMissingError extends Error {
   constructor() {
-    super('内置浏览器（Playwright headless shell）未安装')
+    super('The bundled browser (Playwright headless shell) is not installed.')
     this.name = 'BrowserRuntimeMissingError'
   }
 }
@@ -254,7 +254,7 @@ async function fetchByBrowser(
     // 给 SPA / 懒加载一点渲染时间（可中止：用户点停止时不必干等这 800ms）
     await abortableSleep(800, abortSignal)
     if (abortSignal?.aborted) {
-      throw new Error('web_fetch 抓取已被用户中止（点了「停止」）。')
+      throw new Error('web_fetch was stopped by the user.')
     }
     const data = (await page.evaluate(BROWSER_EXTRACT)) as {
       title: string
@@ -308,7 +308,7 @@ async function fetchByHttp(
     // 超时要能认出来：调用方据此告诉模型「换镜像 / 调大 timeoutMs，别原样重试」，
     // 而用户点停止则是另一句（直接收场）。
     if (timedOut) {
-      throw new Error(`web_fetch fetch 超时（timeout ${timeout}ms 内未拿到响应）`)
+      throw new Error(`web_fetch fetch timed out without a response within ${timeout}ms`)
     }
     throw err
   } finally {
@@ -324,7 +324,7 @@ async function fetchByHttp(
  * 落在工作区内 read 才读得回来（数据目录在 resolveInside 边界外，见 output-log.ts）。
  */
 /**
- * 单条抓取的停止钩子（与 `shell` 的 `onCommandStart/End` 同一形状）：
+ * 单条抓取的停止钩子（与 `run_command` 的 `onCommandStart/End` 同一形状）：
  * 登记 `toolCallId → 中止这一条的函数`，宿主据此让「停止」只停这一次抓取，整轮继续。
  */
 export interface WebFetchStopHooks {
@@ -352,24 +352,24 @@ export function buildWebFetchTool(
    * （理由见文件头「没装浏览器 = 只有一个引擎」），description 也换成单引擎版本。
    */
   const browserEngine = browserRuntimeInfo().installed
-  const urlField = z.string().describe('要抓取的网页 URL，必须是 http(s)，如 https://example.com')
+  const urlField = z.string().describe('Web page URL to fetch; must use http(s), e.g. https://example.com')
   const timeoutField = z
     .number()
     .optional()
-    .describe('页面加载超时（毫秒），默认 30000，最大 60000')
+    .describe('Page-load timeout in milliseconds; default 30000, maximum 60000')
   const maxCharsField = z
     .number()
     .optional()
     .describe(
-      `返回 Markdown 的最大字符数，默认 ${DEFAULT_MAX_CHARS}，范围 1000–100000。` +
-        '默认值已够判断页面内容；一般不要调大 —— 需要看某一段时用落盘文件的 offset/limit 更省。'
+      `Maximum Markdown characters to return; default ${DEFAULT_MAX_CHARS}, range 1000–100000. ` +
+        'The default is usually enough to understand the page; avoid increasing it. Use offset/limit on the saved file to inspect a specific section.'
     )
 
   return {
     web_fetch: tool({
       description: browserEngine
-        ? '抓取网页并整理成结构化 Markdown 返回给模型。默认用 Node 原生 fetch 取静态 HTML（更快更轻量）；设置 engine="browser" 则改用 Playwright 无头浏览器跑 JS 渲染（适合 SPA / 动态内容、搜索结果页）。适合：联网查资料、读文档 / 博客 / 文章、从网页提取链接继续深挖。页面过长时会只回开头结尾，并把全文落盘到工作区文件（结果里给出相对路径与行号）；其余部分用 read 的 offset/limit 接着读，也可以用 grep 检索。只读、不写任何文件。browser 引擎需要内置浏览器运行时（headless shell），由用户在「设置 → 浏览器」里安装 —— 没装时这个引擎会直接告诉你改用 fetch，不会自行下载。'
-        : '抓取网页并整理成结构化 Markdown 返回给模型。用 Node 原生 fetch 取静态 HTML（这台机器没装内置浏览器，所以只有这一个引擎，不需要浏览器）。适合：联网查资料、读文档 / 博客 / 文章、从网页提取链接继续深挖。拿不到 JS 渲染后的内容（SPA / 纯前端渲染的页面）—— 抓到正文为空时不要反复重试同一个地址，换可达的静态页面或镜像。页面过长时会只回开头结尾，并把全文落盘到工作区文件（结果里给出相对路径与行号）；其余部分用 read 的 offset/limit 接着读，也可以用 grep 检索。只读、不写任何文件。',
+        ? 'Fetch a web page and return structured Markdown. By default, Node fetch retrieves static HTML (faster and lighter); set engine="browser" to render JavaScript with a headless Playwright browser (useful for SPAs, dynamic content, and search-result pages). Use it for web research, documentation, blog posts, articles, or following links. Long pages are clipped to the beginning and end, with the full text saved to a workspace file; the result includes its relative path and line numbers. Read the rest with read offset/limit or search it with grep. Read-only; it does not write files. The browser engine requires the bundled browser runtime (headless shell), which the user installs in Settings → Browser. If it is not installed, this engine tells you to use fetch and does not download it.'
+        : 'Fetch a web page and return structured Markdown using Node fetch for static HTML. This machine has no bundled browser runtime, so this is the only available engine. Use it for web research, documentation, blog posts, articles, or following links. If JavaScript-rendered content (such as an SPA) is missing or empty, do not repeatedly retry the same URL; try an accessible static page or mirror. Long pages are clipped to the beginning and end, with the full text saved to a workspace file; the result includes its relative path and line numbers. Read the rest with read offset/limit or search it with grep. Read-only; it does not write files.',
       // 两个 schema 是**不同形状**（有没有 engine 取决运行时），所以 execute 里显式标注入参
       inputSchema: browserEngine
         ? z.object({
@@ -377,7 +377,7 @@ export function buildWebFetchTool(
             engine: z
               .enum(['browser', 'fetch'])
               .optional()
-              .describe('抓取引擎：browser=用 Playwright 无头浏览器跑 JS 渲染；fetch=用 Node 原生 fetch 取静态 HTML（默认）。拿不到 JS 渲染内容时改用 browser。'),
+              .describe('Fetch engine: browser = render JavaScript with a headless Playwright browser; fetch = retrieve static HTML with Node fetch (default). If JavaScript-rendered content is missing, switch to browser.'),
             timeoutMs: timeoutField,
             maxChars: maxCharsField
           })
@@ -414,13 +414,13 @@ export function buildWebFetchTool(
         try {
           target = new URL(url)
           if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-            return `web_fetch 拒绝抓取非 http(s) 地址：${url}（协议：${target.protocol}）`
+            return `web_fetch cannot fetch non-http(s) URLs: ${url} (protocol: ${target.protocol})`
           }
         } catch {
-          return `web_fetch 收到非法 URL：${url}。请传入形如 https://example.com 的完整地址。`
+          return `web_fetch received an invalid URL: ${url}. Provide a complete URL such as https://example.com.`
         }
 
-        if (signal.aborted) return 'web_fetch 已被中止（未发起请求）。'
+        if (signal.aborted) return 'web_fetch was aborted before the request started.'
 
         try {
           const page =
@@ -432,39 +432,39 @@ export function buildWebFetchTool(
           // 缺运行时：给能执行的下一步，别让模型以为「换个 URL 再试 browser」就行
           if (err instanceof BrowserRuntimeMissingError) {
             return (
-              `web_fetch 的 browser 引擎需要内置浏览器（Playwright headless shell，约 150MB），` +
-              `这台机器上还没装，web_fetch 不会替你下载。两条路：` +
-              `① 用 engine="fetch" 重抓（文档站 / 博客这类静态 HTML 够用；别原样重试 browser 引擎）；` +
-              `② 告诉用户去「设置 → 浏览器」点「安装」，装好后重试。`
+              `The web_fetch browser engine requires the bundled browser (Playwright headless shell, about 150 MB), ` +
+              `which is not installed on this machine; web_fetch will not download it. Options: ` +
+              `1. Retry with engine="fetch" (static HTML is usually enough for documentation sites and blogs; do not retry browser unchanged). ` +
+              `2. Ask the user to install it from Settings → Browser, then retry.`
             )
           }
           // 先剥掉 playwright 附带的终端样式（Call log 是灰字），再做超时判定：
           // 判据看的是错误码与 timeout 字样，样式字节对正则没影响，但多余的 ESC 会让
-          // 模型看到 `[2m` 这种残渣（与 shell 同一个问题，见 ansi.ts）
+          // 模型看到 `[2m` 这种残渣（与 run_command 同一个问题，见 ansi.ts）
           const msg = pageErrorMessage(err)
           // 用户主动点了「停止」（单条或整轮）：别当成抓取失败，模型据此直接收场、不要重试
           if (signal.aborted) {
-            return 'web_fetch 已被用户中止（点了「停止」），本轮不再重试。'
+            return 'The user stopped web_fetch; do not retry it this turn.'
           }
           // 超时单独说清：国内访问境外站点（google / github 等）时 connect 阶段就可能
           // 挂到超时，这时重试通常没用，模型该换可达的镜像源或改用 fetch 引擎。
           // 两种引擎的超时都收敛成同一句带「timeout」的文案（见 fetchByHttp / fetchByBrowser）。
           if (/timeout|超时|timed out/i.test(msg)) {
             return (
-              `web_fetch 抓取 ${url} 超时（${timeout}ms 内没拿到响应）。` +
-              `常见原因是该站点在本机网络不可达（如境外站点被墙）或响应极慢；` +
-              `不要原样重试，可改抓可达的镜像 / 文档站，或把 timeoutMs 调大（上限 60000）再试一次。`
+              `web_fetch timed out fetching ${url} (no response within ${timeout}ms). ` +
+              `The site may be unreachable from this machine or responding very slowly. ` +
+              `Do not retry unchanged; try an accessible mirror/documentation site or increase timeoutMs (maximum 60000) once.`
             )
           }
           // 目录在、可执行文件缺（卸载被打断 / 杀软清掉了）：同样不是「换个 URL」能解决的，
           // 让用户去设置里点一次「安装」把它补回来
           if (/Executable doesn't exist|executable doesn't exist|Failed to launch/i.test(msg)) {
             return (
-              `web_fetch 的 browser 引擎启动失败：内置浏览器的可执行文件缺失或不完整（${msg}）。` +
-              `请让用户到「设置 → 浏览器」点「安装」修好运行时后再试；这期间可先用 engine="fetch"。`
+              `The web_fetch browser engine failed to start because its bundled executable is missing or incomplete (${msg}). ` +
+              `Ask the user to repair it from Settings → Browser, then retry. Use engine="fetch" in the meantime.`
             )
           }
-          return `web_fetch 抓取 ${url} 失败：${msg}`
+          return `web_fetch failed to fetch ${url}: ${msg}`
         } finally {
           // 无论成功 / 失败 / 中止都要注销，否则停止表会一直挂着一个已经结束的条目
           if (toolCallId) stopHooks.onEnd?.(toolCallId)

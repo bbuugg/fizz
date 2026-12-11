@@ -28,7 +28,7 @@ import {
   type NodeViewProps
 } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { Pencil, Quote } from 'lucide-react'
+import { FileText, Pencil, Quote, X } from 'lucide-react'
 import {
   createContext,
   useContext,
@@ -37,15 +37,22 @@ import {
   type ReactNode
 } from 'react'
 import { Button } from '@fizz/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { Textarea } from '@fizz/ui/textarea'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { mentionNameOf, mentionTokenAt } from '@fizz/agent-kit/shared/lib/file-mentions'
 import {
   quoteBlockOf,
   type ComposerDoc,
   type ComposerQuoteAttrs
 } from '@fizz/agent-kit/shared/lib/composer-doc'
+import { snippetParagraphsOf, type EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
+import {
+  pasteBlockOf,
+  pastePreviewOf,
+  pasteStatsOf
+} from '@fizz/agent-kit/shared/lib/paste-block'
 import type { QuoteDraft, QuoteMark } from '@fizz/contracts/quote-pointer'
 import { useQuotePreview } from './quote-preview'
 
@@ -65,6 +72,13 @@ export interface ComposerHandle {
   insertQuote: (quote: QuoteDraft) => void
   /** 把一段纯文字插到光标处（换行按段落断开） */
   insertText: (text: string) => void
+  /** 文件面板点名：在光标后插入文件节点，不替换已选中的草稿文字 */
+  insertMention: (path: string) => void
+  /**
+   * 编辑器「添加文本 / 选区到会话」：插文件 chip + 一段围栏代码（形状见
+   * `shared/lib/editor-snippet.ts`）。同样不替换已有选中文字。
+   */
+  insertSnippet: (snippet: EditorSnippet) => void
 }
 
 /**
@@ -95,12 +109,14 @@ export function ComposerEditorProvider({
 }
 
 /**
- * 行内点名：一枚 atom 节点（`@文件名`）。
+ * 行内点名：一枚 atom 节点（图标 + 文件名）。
  *
- * ⚠️ 外壳必须是**纯文字 span**：`inline-flex` 或里面垫图标会让这枚内联盒子的基线落到
- * 图标底边，整块在行里偏高（用户报过）。这里连内边距都不给，观感与正文完全一致，
- * 只靠主色 + hover 下划线标识。
+ * ⚠️ 外壳必须是**纯文字 span**，图标用 `inline-block` + 负的 `vertical-align` 贴在基线上：
+ * 直接上 `inline-flex` 会让整个内联盒子的基线落到图标底边，整块在行里偏高（用户报过）。
  * 长文件名用 break-all：先接着当前行排，再按字符拆行，不整枚跳到下一行或横向溢出。
+ *
+ * 目录只做展示（文件夹图标），**不做可点**：文件面板的「打开」只认文件，给个手型光标
+ * 却弹「不支持预览」比不可点更糟。
  *
  * `cursor-pointer` **只在真的能点开文件时**加：没有打开通道（片段渲染 / 项目管理助手）
  * 时它只是一段文字，给个手型光标等于骗人。
@@ -109,25 +125,30 @@ function MentionView({ node }: NodeViewProps) {
   const t = useT()
   const onOpenMention = useContext(MentionOpenContext)
   const path = String(node.attrs.path ?? '')
+  const kind = node.attrs.kind === 'dir' ? 'dir' : 'file'
   const name = mentionNameOf(path)
+  const openable = kind === 'file' && !!onOpenMention
   return (
     <NodeViewWrapper
       as="span"
       className={
-        onOpenMention
+        openable
           ? 'inline cursor-pointer whitespace-normal break-all text-primary underline-offset-2 hover:underline'
-          : 'inline whitespace-normal break-all text-primary underline-offset-2 hover:underline'
+          : 'inline whitespace-normal break-all text-primary'
       }
       // 点一下打开文件；不 preventDefault 的话点下去光标会先落进节点旁边，看起来像「点错了」。
       // 没有打开通道（片段渲染 / 项目管理助手）时就不拦，让光标能落在它旁边。
       onMouseDown={(event: ReactMouseEvent) => {
-        if (!onOpenMention) return
+        if (!openable) return
         event.preventDefault()
         onOpenMention(path)
       }}
-      title={onOpenMention ? t('在文件面板中打开 {path}', { path }) : path}
+      title={openable ? t('在文件面板中打开 {path}', { path }) : path}
     >
-      @{name}
+      <span className="mr-0.5 inline-block align-[-0.125em]" aria-hidden="true">
+        <FileTypeIcon name={name} kind={kind} className="size-[1em]" />
+      </span>
+      {name}
     </NodeViewWrapper>
   )
 }
@@ -149,7 +170,14 @@ const MentionNode = Node.create({
    */
   selectable: false,
   addAttributes() {
-    return { path: { default: '' } }
+    return {
+      path: { default: '' },
+      /**
+       * `file` / `dir`：决定图标（文件夹 vs 按类型）与「能不能点开」。
+       * 老草稿 / 老消息没有这个属性，按文件处理。
+       */
+      kind: { default: 'file' }
+    }
   },
   /**
    * 光标紧贴点名时，退格 / Delete 一次删掉整枚节点。
@@ -174,14 +202,24 @@ const MentionNode = Node.create({
     return [
       {
         tag: 'span[data-mention]',
-        getAttrs: (element) => ({ path: (element as HTMLElement).getAttribute('data-mention') ?? '' })
+        getAttrs: (element) => {
+          const el = element as HTMLElement
+          return {
+            path: el.getAttribute('data-mention') ?? '',
+            kind: el.getAttribute('data-mention-kind') === 'dir' ? 'dir' : 'file'
+          }
+        }
       }
     ]
   },
   renderHTML({ HTMLAttributes }) {
     return [
       'span',
-      mergeAttributes({ 'data-mention': HTMLAttributes.path, class: 'text-primary' }),
+      mergeAttributes({
+        'data-mention': HTMLAttributes.path,
+        'data-mention-kind': HTMLAttributes.kind,
+        class: 'text-primary'
+      }),
       `@${mentionNameOf(String(HTMLAttributes.path ?? ''))}`
     ]
   },
@@ -394,7 +432,155 @@ const QuoteNode = Node.create({
 })
 
 /**
- * 输入框的扩展集：**只有**段落 / 文字 / 撤销重做，加上我们自己那两种节点。
+ * 粘贴的一大段原文：**行内**紧凑 chip，能和提示词排在同一句里。
+ *
+ * ## 为什么是行内
+ *
+ * 早先是块级卡片（独占一行、两行高），用户嫌「一行只能放一个、光标还经常找不到」。
+ * 改成行内 chip 后能和正文混排，光标在它前后自然流动；原文仍完整存在节点 attrs 里，
+ * 序列化时由 `composer-doc.ts` 从段落拆成围栏块（发给模型的原文不受影响）。
+ *
+ * ## 三个动作
+ *
+ * - 点预览：弹层看全文（长文本在输入框里看不全）；
+ * - 弹层里「粘贴原文至输入框」：把 chip 原地拆回普通段落，要改原文时走这条；
+ * - chip 右侧 X（hover 显形）/ 弹层里「删除」：整枚删掉。
+ *
+ * 行内 atom 的退格 / Delete 由 ProseMirror 天然处理（光标贴住 chip 按一下即删），
+ * 不再需要块级那版自定义快捷键。
+ */
+function PasteBlockView({ node, editor, getPos, deleteNode }: NodeViewProps) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const text = typeof node.attrs.text === 'string' ? node.attrs.text : ''
+  const preview = pastePreviewOf(text)
+  const stats = pasteStatsOf(text)
+
+  /** 按钮上的 mousedown 一律拦下：光标不该因为点 chip 动作而跳到别处 */
+  const keepSelection = (event: ReactMouseEvent) => event.preventDefault()
+
+  const expand = (): void => {
+    // 先关弹层：chip 一换掉，这颗节点连同 Popover 一起被卸载，别在卸载后再 setState
+    setOpen(false)
+    const pos = typeof getPos === 'function' ? getPos() : undefined
+    if (typeof pos === 'number') expandPasteBlockAt(editor, pos)
+  }
+
+  return (
+    <NodeViewWrapper as="span" data-paste-block="" className="align-baseline">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverAnchor asChild>
+          <span className="group/paste inline-flex max-w-[min(100%,22rem)] items-center gap-1 rounded-md border border-border bg-card py-0.5 pr-1 pl-1.5 align-baseline text-sm">
+            <FileText aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+            <button
+              type="button"
+              title={t('预览原文')}
+              onMouseDown={keepSelection}
+              onClick={() => setOpen(true)}
+              className="min-w-0 max-w-[14rem] cursor-pointer truncate text-left font-medium text-foreground"
+            >
+              {preview || t('粘贴的原文')}
+            </button>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })}
+            </span>
+            {/* 触屏没有 hover：删除在预览弹层里也有一颗，这里只在指针设备上显形 */}
+            <Button
+              aria-label={t('删除')}
+              title={t('删除')}
+              className="size-4 shrink-0 rounded p-0 text-muted-foreground opacity-0 transition-opacity group-hover/paste:opacity-100 focus-visible:opacity-100 [&>svg]:size-3"
+              variant="ghost"
+              onMouseDown={keepSelection}
+              onClick={() => deleteNode()}
+            >
+              <X />
+            </Button>
+          </span>
+        </PopoverAnchor>
+        <PopoverContent side="top" align="start" className="w-[min(34rem,calc(100vw-2rem))] gap-2">
+          <div className="text-xs text-muted-foreground">
+            {t('粘贴的原文')} · {t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })}
+          </div>
+          <div className="max-h-[46vh] overflow-y-auto rounded-md border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {text}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={expand}>
+              {t('粘贴原文至输入框')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setOpen(false)
+                deleteNode()
+              }}
+            >
+              {t('删除')}
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </NodeViewWrapper>
+  )
+}
+
+/**
+ * 粘贴块节点定义（与 `ComposerPasteNode` 同形：原文整段在 `text` 属性里）。
+ *
+ * **行内** atom：做成 chip 跟提示词排在同一句里（块级卡片独占一行、光标还容易找不到，
+ * 用户报过）。序列化时由 `composer-doc.ts` 把它从段落里拆成围栏块，原文照样完整。
+ */
+const PasteBlockNode = Node.create({
+  name: 'paste',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  /**
+   * 与行内节点同一条：`selectable` 开着会冒出选中描边，打字时还可能被「替换选中内容」
+   * 吃掉整块。删除走卡片上的 X 与下面那两条退格快捷键。
+   */
+  selectable: false,
+  draggable: false,
+  addAttributes() {
+    return {
+      text: { default: '' }
+    }
+  },
+  /** 光标在段落最边上时，退格 / Delete 一次删掉相邻的整块 */
+  // 行内 atom：退格 / Delete 由 ProseMirror 天然处理（光标贴住 chip 按一下即删），
+  // 不再需要块级那版「删相邻块」的自定义快捷键。
+  parseHTML() {
+    return [
+      {
+        tag: 'div[data-paste-block]',
+        getAttrs: (element) => ({ text: (element as HTMLElement).textContent ?? '' })
+      }
+    ]
+  },
+  renderHTML({ HTMLAttributes }) {
+    // 只用于复制 / 调试：正文形态由 `composer-doc.ts` 的围栏块负责，不走 DOM 序列化
+    return [
+      'div',
+      mergeAttributes({ 'data-paste-block': '' }),
+      String(HTMLAttributes.text ?? '')
+    ]
+  },
+  // Tiptap 的 text/plain 剪贴板不走 renderHTML；atom 没有子文本，必须显式提供原文。
+  renderText({ node }) {
+    return String(node.attrs.text ?? '')
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(PasteBlockView)
+  }
+})
+
+/**
+ * 输入框的扩展集：**只有**段落 / 文字 / 撤销重做，加上我们自己那三种节点。
+ *
+ * `trailingNode` **要开着**（StarterKit 默认就是开）：文档末尾是粘贴块时，它会自动补一个
+ * 空段落 —— 块级 atom 后面本来没有可落光标的位置，不补的话贴完卡片就没处写提示词。
+ * 只有「段落 + 粘贴块」两种块，所以它不会在别的场景凭空加段落。
  *
  * StarterKit 里其余节点全部关掉 —— 关掉不是「用不上」，而是**不许出现**：
  * 粘进来的内容一旦带标题 / 列表，序列化出去的正文就会多出 `# `、`- `，模型看到的
@@ -418,11 +604,11 @@ export const COMPOSER_EXTENSIONS = [
     listKeymap: false,
     orderedList: false,
     strike: false,
-    trailingNode: false,
     underline: false
   }),
   MentionNode,
-  QuoteNode
+  QuoteNode,
+  PasteBlockNode
 ]
 
 /**
@@ -474,19 +660,82 @@ export function mentionRangeAtCaret(editor: Editor): { query: string; from: numb
   }
 }
 
-/** 选中文件：把正在敲的 `@词` 换成点名节点（末尾补一个空格，方便接着写） */
+/** 选中文件 / 文件夹：把正在敲的 `@词` 换成点名节点（末尾补一个空格，方便接着写） */
 export function insertMentionNode(
   editor: Editor,
   range: { from: number; to: number },
-  path: string
+  path: string,
+  kind: 'file' | 'dir' = 'file'
 ): void {
   editor
     .chain()
     .focus()
     .insertContentAt({ from: range.from, to: range.to }, [
-      { type: 'mention', attrs: { path } },
+      { type: 'mention', attrs: { path, kind } },
       { type: 'text', text: ' ' }
     ])
+    .run()
+}
+
+/** 外部文件面板的点名不消费 `@搜索词`，也不覆盖输入框里尚被选中的文字。 */
+export function insertFileMention(editor: Editor, path: string, kind: 'file' | 'dir' = 'file'): void {
+  if (!editor.isEditable || !path) return
+  const at = editor.state.selection.to
+  insertMentionNode(editor, { from: at, to: at }, path, kind)
+}
+
+/**
+ * 编辑器右键「添加文本 / 选区到会话」：在光标后插文件 chip + 围栏代码。
+ *
+ * 不替换选中的草稿文字（与点名同一个理由）：插进来的是**多个块**，在文字块中间替换选区
+ * 会把段落拆成什么样，不值得赌；用户随后的输入自然接在代码块后面。
+ */
+export function insertSnippetBlock(editor: Editor, snippet: EditorSnippet): void {
+  if (!editor.isEditable) return
+  const blocks = snippetParagraphsOf(snippet)
+  if (!blocks.length) return
+  const at = editor.state.selection.to
+  editor.chain().focus().insertContentAt(at, blocks).run()
+}
+
+/**
+ * 粘贴一段文本：够长就折成卡片块，短的就还是普通正文。
+ *
+ * 判据与卡片预览都在 `shared/lib/paste-block.ts`（纯函数，能单测）。块插在**当前选区**处：
+ * 用户选中一段再粘贴时，那段被替换掉，与浏览器的粘贴语义一致。
+ */
+export function insertPastedText(editor: Editor, text: string): void {
+  if (!text || !editor.isEditable) return
+  const block = pasteBlockOf(text)
+  if (!block) {
+    insertPlainTextAt(editor, text)
+    return
+  }
+  // 行内 atom：插在光标处，光标自然落在 chip 之后，接着写提示词即可（不再需要补空段落）
+  editor.chain().focus().insertContent(block).run()
+  editor.commands.focus()
+}
+
+/**
+ * 卡片上的「粘贴原文至输入框」：把块原地拆回普通段落（每行一段，空行留空段落）。
+ *
+ * 不复用 `insertPlainTextAt`：那是「在光标处插入」，这里要**替换**一个已经存在的块，
+ * 位置由卡片自己（`getPos`）给，用户的光标可能在别处。
+ */
+export function expandPasteBlockAt(editor: Editor, pos: number): void {
+  if (!editor.isEditable) return
+  const node = editor.state.doc.nodeAt(pos)
+  if (!node || node.type.name !== 'paste') return
+  const text = String(node.attrs.text ?? '')
+  const blocks = text
+    .split('\n')
+    .map((line) =>
+      line ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph' }
+    )
+  editor
+    .chain()
+    .focus()
+    .insertContentAt({ from: pos, to: pos + node.nodeSize }, blocks)
     .run()
 }
 

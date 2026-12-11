@@ -75,9 +75,7 @@ function chromeManifest(): Plugin {
  * - `base: '/'`：扩展页面在 `chrome-extension://<id>/index.html`，绝对路径照样对；
  * - 不做 `/api` 代理：请求全部是**跨源**打到用户登录时填的服务端（扩展有
  *   `host_permissions`，不受 CORS 约束）。dev 端口 5190 只用于调样式，登录页照常填地址；
- * - `emptyOutDir: true`：dist 里只有本工程产物（monaco 从 `public/` 拷进来，不是 dist
- *   里长出来的），整目录清干净最省事。web / desktop 那套 `cleanStaleAssets` 是因为它们的
- *   monaco 早就躺进 dist 了，才不敢整目录清。
+ * - `emptyOutDir: true`：整目录清干净，避免带哈希的旧产物残留累积。
  */
 export default defineConfig({
   root: APP_ROOT,

@@ -16,7 +16,7 @@
  * 一起删了，不再保留「某些分区可折叠」的开关。
  *
  * ⚠️ 后来 `SectionHeader` 又长出了一个 `onToggle`，但它服务的**不是分区**，而是同一个
- * 滚动区里的**内容组**（AI Agent 侧栏的临时任务 / 工作区 / 定时任务）：折叠只切内容、
+ * 滚动区里的**内容组**（如 AI Agent 侧栏的工作区列表）：折叠只切内容、
  * 不动布局高度、状态由调用方存内存（不落盘）。所以上面这三条教训依然成立 ——
  * 别把这个 prop 当成「分区折叠回来了」到处挂：
  *
@@ -120,7 +120,7 @@ export function SectionShell({
  * 分区标题：默认是**一行静态标签**（不是按钮、不带箭头、点不动）。
  *
  * 形态对齐 shadcn 的 `SidebarGroupLabel`（12px、`font-medium`、`px-2`、`h-8`、灰字），
- * 这样它与「临时会话 / 归档里的项目名」那些组内小标签是同一档 —— 侧栏里只有
+ * 这样它与「归档里的项目名」那些组内小标签是同一档 —— 侧栏里只有
  * **一档标题**，层级靠缩进和分隔线表达，不靠字号。
  *
  * 曾经是 15px 深色 + 一颗折叠箭头，还专门写过「字号只能有一档」的注释去压制两档字号；
@@ -134,7 +134,7 @@ export function SectionShell({
  *
  * 文件头说的「分区不折叠」针对的是 `SectionShell` 那种**按高度瓜分**的分区：它的折叠态
  * 曾经落盘、又和项目行箭头抢同一套视觉语言。这里给的是另一种东西 —— 同**一个**滚动区里
- * 的内容组（临时任务 / 工作区 / 定时任务），折叠**只切内容、不动布局高度**、状态由调用方
+ * 的内容组（如工作区列表），折叠**只切内容、不动布局高度**、状态由调用方
  * 存在内存里（不落盘，刷新即回默认展开）。
  *
  * 所以别把它当成「分区折叠回来了」：`SectionShell` 依然没有折叠能力，高度也不参与分配。
@@ -224,8 +224,8 @@ export function SectionHeader({
         // 见 `ResizeHandle` 里同类注释，不能靠「后写的赢」）：
         // 平时 = 折叠按钮的 pointer；拖动中 = grab
         collapsible && !dragging && "cursor-pointer",
-        dragging && "cursor-grab",
-        draggable && "touch-none select-none [-webkit-touch-callout:none]",
+        dragging && "cursor-grab select-none [-webkit-touch-callout:none]",
+        draggable && "touch-none",
         className,
       )}
       // 用 div + role 而不是 <button>：`extra` 里就是按钮，button 套 button 是非法结构

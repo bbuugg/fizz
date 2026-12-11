@@ -1,11 +1,13 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
-import { ChatComposer } from "@fizz/agent-kit/features/chat/chat-surface";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
+import { hasPanelTabStrip } from "@fizz/agent-kit/shared/lib/panel-store";
 import { WorkspaceSelect } from "@fizz/agent-kit/features/chat/WorkspaceSelect";
-import { useMainComposerProps } from "@fizz/agent-kit/features/chat/use-main-composer-props";
+import { MainChatComposer } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
 import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
+import type { RefObject } from "react";
+import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 
 /**
  * 初始页：标题句（工作区入口内嵌）+ 中央输入框。
@@ -24,13 +26,17 @@ import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
  *
  * 手机键盘弹起会缩布局视口（见 `apps/mobile` 的 `interactive-widget=resizes-content`），
  * 这个 `flex-1` 容器可能比「标题 + 输入框」还矮。用 `justify-center` 时，内容会**同时向
- * 上下两侧溢出**：上沿画到 `ConversationTab` 的 `ViewHeader` 底下 —— header 是透明的，
- * 两行字直接叠在一起。所以改成容器 `overflow-y-auto` + 子块 `my-auto`：空间够时居中，
- * 不够时 auto margin 归零、内容从顶部开始并随容器滚动，永远不会越过 header。
+ * 上下两侧溢出**：上沿画到页顶，和顶栏叠在一起。所以改成容器 `overflow-y-auto` + 子块
+ * `my-auto`：空间够时居中，不够时 auto margin 归零、内容从顶部开始并随容器滚动。
+ *
+ * 多标签端顶栏是**浮层**（不占高度，见 `ConversationTab` 的文件头），所以这里还要多让
+ * 一截 `pt-14`：否则内容顶到最上面会从按钮下面穿出来。单标签端（手机）顶栏在正常流里，
+ * 用回 16px。
  */
 export function NewTaskView({
   app,
-  panelKey
+  panelKey,
+  composerRef
 }: {
   app: AgentApp
   /**
@@ -39,6 +45,7 @@ export function NewTaskView({
    * 指向了一条会话，现场原地不动。
    */
   panelKey: string
+  composerRef?: RefObject<ComposerHandle | null>
 }) {
   const t = useT()
   const draft = useAttachmentDraft(app)
@@ -56,17 +63,20 @@ export function NewTaskView({
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto">
       {/* `shrink-0`：空间不足时保持内容原高、交给外层滚动，别让 flex 把它压扁 */}
-      <div className="my-auto w-full max-w-2xl shrink-0 pb-20 pt-4">
+      <div
+        className={`my-auto w-full max-w-2xl shrink-0 pb-20 ${hasPanelTabStrip() ? 'pt-14' : 'pt-4'}`}
+      >
         <div className="mb-3 flex flex-wrap items-baseline justify-center gap-x-1 text-center text-xl font-semibold">
           <span>{before.trim()}</span>
           <WorkspaceSelect app={app} variant="inline" />
           <span>{after.trim()}</span>
         </div>
         {/* 草稿在「确认开跑」后才清：建 ACP 会话要先起外部进程，失败时输入框必须还在 */}
-        <ChatComposer
-          voiceScope={panelKey}
-          {...useMainComposerProps(app, {
+        <MainChatComposer
+          app={app}
+          options={{
             panelKey,
+            composerRef,
             attachments: draft.attachments,
             onPickFiles: draft.onPickFiles,
             onAttachFiles: draft.onPickFiles,
@@ -91,7 +101,7 @@ export function NewTaskView({
                 panelKey,
               )
             }
-          })}
+          }}
         />
       </div>
     </div>

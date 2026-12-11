@@ -77,7 +77,7 @@ import {
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { runUpload } from '@fizz/agent-kit/shared/lib/file-transfer/engine'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useTerminalActions, type TerminalAction } from '@fizz/agent-kit/features/terminal/terminal-actions'
@@ -501,8 +501,8 @@ export function TerminalPanel({
    * 说清「屏幕上的输出也会清空」。读的是 ref，登记只随 `tabKey` 变 —— 进程起停不需要重登记。
    */
   const confirm = useConfirm()
-  const { app } = useAppContext()
-  const sshHost = sshHostId ? app.sshHosts.find((host) => host.id === sshHostId) : undefined
+  const { sshHosts, sftpRealpath } = useConversationPanelContext()
+  const sshHost = sshHostId ? sshHosts.find((host) => host.id === sshHostId) : undefined
   const sshCharset: SshCharset =
     sshHost && 'charset' in sshHost ? (sshHost.charset ?? 'utf-8') : 'utf-8'
   useEffect(() => {
@@ -1513,6 +1513,21 @@ export function TerminalPanel({
           connectSettled = true
           setConnectProgress(null)
           if (tabKey) setTerminalPhase(tabKey, 'alive')
+          /**
+           * shell 起来了：再量一次布局并把**当前**行列回写 PTY。
+           *
+           * 建连那段时间布局还在变（面板刚展开、字体刚量完），而 `resize` 在 WS 打开前
+           * 到不了服务端 —— PTY 会停在「开进程时那个偏小的尺寸」上。表现是第一次打开
+           * 终端跑 htop 只占半屏（xterm 的网格已经 fit 大了，只有 PTY 还是旧行列），
+           * 拖一下面板宽度才恢复（用户报过）。这里以「shell 就绪」为准再对齐一次，
+           * 与 ResizeObserver 里那条路完全同一个动作，重复调用无害。
+           */
+          try {
+            fit.fit()
+          } catch {
+            // 容器此刻不可测（标签刚被切走 / 面板宽度为 0）：ResizeObserver 那条路还会补
+          }
+          proc.resize(term.cols, term.rows)
         }
         /**
          * 运行脚本：终端就绪时把待写入的脚本输入（逐行回车）写进 PTY，写一次即清空。
@@ -1705,7 +1720,7 @@ export function TerminalPanel({
     void (async () => {
       try {
         // 家目录是兜底初值；用户上次改过的话按他上次的来
-        const home = await app.sftpRealpath(hostId)
+        const home = await sftpRealpath(hostId)
         setSftpDrop((p) =>
           p ? { ...p, dir: lastUploadDirRef.current || home, phase: 'ready' } : p
         )

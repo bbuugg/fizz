@@ -1,51 +1,13 @@
-/**
- * `samePath` 的归一化判据（纯函数，vitest 覆盖）。
- *
- * 用途见 `apps/server/src/api/workspaces/[id]/git/status/route.ts`：判断 `repoRoot()`
- * 返回的仓库根**是不是工作区自己**。临时会话（`scratch`）目录落在数据目录里
- * （`~/.fizz-server/conversations/<年月日>/<会话 id>`），而数据目录常常落在用户主目录 ——
- * 主目录一旦被 `git init` 过（dotfiles 仓库，很常见），`repoRoot()` 就会返回主目录。
- * 那时若把它当仓库，`git status --untracked-files=all` 会在**整个主目录**上枚举未跟踪
- * 文件：面板永远停在「读取仓库状态…」，会话 JSON 还会被列成待提交改动。
- *
- * 所以这条判据错一次的代价是「面板卡死 / 用户把数据目录提交进仓库」，这里钉住它：
- * 1. 同一目录的不同写法（分隔符 / 末尾斜杠 / Windows 大小写）必须算同一个；
- * 2. 形近的兄弟目录不能误判（`/home/a` 与 `/home/ab`）—— 所以不能用 `startsWith`。
- */
+/** 防回归：Git 面板正确解析命令输出，并保留可注入的远端执行入口。 */
 import { describe, expect, it, vi } from 'vitest'
 import {
+  commitShow,
   git,
+  gitLog,
   parseLogOutput,
   parseRemoteV,
-  samePath,
   type GitExec
 } from './git-panel'
-
-describe('samePath', () => {
-  it('同一目录的不同写法算同一个（分隔符 / 末尾斜杠）', () => {
-    // Windows 才允许 `\` 作分隔符；POSIX 上 `\` 是合法文件名字符，不能拿它当同义写法
-    if (process.platform === 'win32') {
-      expect(samePath('C:/Users/a/repo', 'C:\\Users\\a\\repo\\')).toBe(true)
-      expect(samePath('C:\\Users\\a\\repo', 'C:/Users/a/repo')).toBe(true)
-    } else {
-      expect(samePath('/home/a/repo', '/home/a/repo/')).toBe(true)
-    }
-  })
-
-  it('大小写：Windows 不敏感，其它平台敏感（两个不同目录）', () => {
-    const insensitive = process.platform === 'win32'
-    expect(samePath('/home/A/repo', '/home/a/repo')).toBe(insensitive)
-  })
-
-  it('父子 / 兄弟目录不算同一个', () => {
-    expect(samePath('/home/a', '/home/a/repo')).toBe(false)
-    expect(samePath('/home/a', '/home/ab')).toBe(false)
-  })
-
-  it('相对路径先按 cwd 解析再比（调用方传谁都行，不要求预先 resolve）', () => {
-    expect(samePath('.', process.cwd())).toBe(true)
-  })
-})
 
 /**
  * 远端工作区的 Git 面板把命令原样发到 SSH 主机上跑（见 `apps/server/.../git-exec.ts`），
@@ -95,6 +57,57 @@ describe('parseLogOutput', () => {
 
   it('空仓库（git log 失败时的空 stdout）是空列表', () => {
     expect(parseLogOutput('')).toEqual([])
+  })
+
+  it('保留作者时间，同时读取作者邮箱与实际提交时间', async () => {
+    const fields = ['a'.repeat(40), 'aaaaaaa', '张三', '2026-11-07T10:00:00+08:00', '修复登录', 'author@example.com', '2026-11-08T12:00:00+08:00']
+    const exec = vi.fn<GitExec>(async () => ({ ok: true, stdout: fields.join('\u001f') + '\n', stderr: '' }))
+    expect(await gitLog('/srv/app', 20, exec, 40)).toEqual([{
+      hash: fields[0], short: fields[1], author: fields[2], date: fields[3], subject: fields[4],
+      authorEmail: fields[5], committedDate: fields[6]
+    }])
+    const args = exec.mock.calls[0]![1]
+    expect(args).toContain('--skip=40')
+    expect(args.find((arg) => arg.startsWith('--format='))).toContain('%ae')
+    expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cI')
+  })
+})
+
+describe('commitShow 元信息', () => {
+  it('完整保留多行说明和作者 / 提交者身份，不把正文中的字段分隔符当作新字段', async () => {
+    const body = '修复分页\n\n保留正文中的\u001f与中文 <tag>\nSigned-off-by: 张三 <author@example.com>\n'
+    const meta = ['a'.repeat(40), 'aaaaaaa', '张三', '2026-11-07T10:00:00+08:00', '修复登录', 'author@example.com', '2026-11-08T12:00:00+08:00', '李四', 'committer@example.com', body].join('\0') + '\0\n'
+    const exec = vi.fn<GitExec>(async (_cwd, args) => ({
+      ok: true,
+      stdout: args.includes('-s') ? meta : '',
+      stderr: ''
+    }))
+    expect(await commitShow('/srv/app', 'HEAD', exec)).toEqual({
+      hash: 'a'.repeat(40), short: 'aaaaaaa', author: '张三', date: '2026-11-07T10:00:00+08:00', subject: '修复登录',
+      authorEmail: 'author@example.com', committedDate: '2026-11-08T12:00:00+08:00',
+      committer: '李四', committerEmail: 'committer@example.com', body,
+      files: [], diff: ''
+    })
+    expect(exec).toHaveBeenCalledTimes(4)
+    const args = exec.mock.calls.find(([, args]) => args.includes('-s'))![1]
+    const format = args.find((arg) => arg.startsWith('--format='))!
+    for (const field of ['%ae', '%cI', '%cn', '%ce', '%b', '%x00']) expect(format).toContain(field)
+  })
+
+  it('单行提交没有正文，文件状态与增删统计保持原样', async () => {
+    const exec = vi.fn<GitExec>(async (_cwd, args) => ({
+      ok: true,
+      stdout: args.includes('-s')
+        ? ['a'.repeat(40), 'aaaaaaa', '张三', '2026-11-07T10:00:00+08:00', '修复登录', '', '', '', '', ''].join('\0') + '\0\n'
+        : args.includes('--name-status') ? 'M\tapp.ts\n'
+          : args.includes('--numstat') ? '3\t1\tapp.ts\n' : 'diff text',
+      stderr: ''
+    }))
+    const result = await commitShow('/srv/app', 'HEAD', exec)
+    expect(result.subject).toBe('修复登录')
+    expect(result.body).toBe('')
+    expect(result.files).toEqual([{ path: 'app.ts', status: 'M', insertions: 3, deletions: 1, binary: false }])
+    expect(result.diff).toBe('diff text')
   })
 })
 

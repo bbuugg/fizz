@@ -31,6 +31,12 @@ import type {
 
 const CLIENT_INFO = { name: 'Fizz Server', version: '0.1.0' }
 
+/**
+ * v2 initialize 广告的 client 能力。字段名是 `capabilities`（不是 v1 的 `clientCapabilities`），
+ * 且 `form` 必须显式给对象：省略 / null / 空对象都会被当成不支持。
+ */
+export const V2_CLIENT_CAPABILITIES = { elicitation: { form: {} } }
+
 /** v2 权限请求 → 规范化结构（v2 把细节放在 `subject` 里） */
 function normalizePermission(params: any): AcpPermissionRequest {
   const subject = params?.subject ?? {}
@@ -215,6 +221,7 @@ class V2Connection implements AcpConnection {
     const response = await this.ctx.request(acpV2.methods.agent.initialize, {
       protocolVersion: acpV2.PROTOCOL_VERSION,
       info: CLIENT_INFO,
+      capabilities: V2_CLIENT_CAPABILITIES,
     } as any)
     const caps = (response as any)?.capabilities
     const sessionCaps = caps?.session
@@ -337,12 +344,14 @@ class V2Connection implements AcpConnection {
   async setConfigOption(
     sessionId: string,
     configId: string,
-    value: string,
+    value: string | boolean,
   ): Promise<unknown[] | null> {
     const response = (await this.ctx.request(
       acpV2.methods.agent.session.setConfigOption,
-      // v2 的 value 带 `type: 'id'` 判别式（v1 是裸 string）
-      { sessionId, configId, value, type: 'id' },
+      // v2 的 value 带判别式：字符串是 `type: 'id'`，布尔项是 `type: 'boolean'`
+      typeof value === 'boolean'
+        ? { sessionId, configId, value, type: 'boolean' }
+        : { sessionId, configId, value, type: 'id' },
     )) as any
     return (response?.configOptions as unknown[]) ?? null
   }

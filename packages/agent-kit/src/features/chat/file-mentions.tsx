@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react'
 import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useWorkspaceFileOpener } from '@fizz/agent-kit/features/files/open-file'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
@@ -46,7 +46,7 @@ export function useFileMentions({
   /** 本输入框所属**标签**的 key：点开点名时文件要落进这颗标签自己的面板 */
   panelKey: string
 }) {
-  const { openFileTabOf } = useAppContext()
+  const { openFileTabOf } = useConversationPanelContext()
   const appRef = useRef(app)
   appRef.current = app
   const workspaceIdRef = useRef(workspaceId)
@@ -129,11 +129,12 @@ export function FileMentionList({
     >
       {hits.length === 0 ? (
         <p className="px-2 py-1.5 text-xs text-muted-foreground">
-          {loading ? t('正在搜索文件…') : t('没有匹配的文件')}
+          {loading ? t('正在搜索文件或文件夹…') : t('没有匹配的文件或文件夹')}
         </p>
       ) : (
         hits.map((hit, index) => {
           const dir = mentionDirOf(hit.path)
+          const isDir = hit.kind === 'dir'
           return (
             <button
               key={hit.path}
@@ -148,9 +149,10 @@ export function FileMentionList({
                 index === activeIndex ? 'bg-foreground/10' : 'hover:bg-foreground/5'
               )}
             >
-              <FileTypeIcon name={hit.name} />
+              <FileTypeIcon name={hit.name} kind={hit.kind} />
               <span className="max-w-[14rem] shrink-0 truncate text-sm text-foreground">
                 {hit.name}
+                {isDir && <span className="text-muted-foreground">/</span>}
               </span>
               {dir && (
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
@@ -174,6 +176,9 @@ export function FileMentionList({
  * 消息里的点名：正文里的**点名链接**（`[Tag.php](./src/api/Tag.php)`）被认出来之后
  * （见 `lib/streamdown-mentions.ts` 的 `mentionChipOfLink`），点一下在右侧文件面板打开它。
  *
+ * 与输入框里的点名同一套观感：**图标 + 文件名**，没有 `@` 前缀。目录只做展示（文件夹
+ * 图标、不可点）—— 文件面板的「打开」只认文件。
+ *
  * ⚠️ 用可拆行的纯文字 span，不用原生 button / inline-flex：按钮仍是原子盒子，长文件名
  * 会整枚换行。span + break-all 先利用当前行剩余空间，保持文字基线，并保留按钮键盘语义。
  * 完整路径放进 `title`，鼠标悬停能看到。
@@ -181,27 +186,50 @@ export function FileMentionList({
  * 没有宿主通道（容器工作台的片段渲染、项目管理助手）时**退回纯文字** —— 一个点了没反应
  * 的按钮比不可点更糟。
  */
-export function FileMentionChip({ path, source }: { path: string; source?: string }) {
+export function FileMentionChip({
+  path,
+  source,
+  kind = 'file'
+}: {
+  path: string
+  source?: string
+  kind?: 'file' | 'dir'
+}) {
   const t = useT()
   const opener = useWorkspaceFileOpener()
-  const name = mentionNameOf(path)
-  if (!opener) return <span className="inline whitespace-normal break-all">{source ?? `@${path}`}</span>
+  const name = mentionNameOf(path) || path
+  const open = kind === 'file' ? opener : null
+  const content = (
+    <>
+      <span className="mr-0.5 inline-block align-[-0.125em]" aria-hidden="true">
+        <FileTypeIcon name={name} kind={kind} className="size-[1em]" />
+      </span>
+      {name}
+    </>
+  )
+  if (!open) {
+    return (
+      <span className="inline whitespace-normal break-all text-primary" title={source ?? path}>
+        {content}
+      </span>
+    )
+  }
   return (
     <span
       role="button"
       tabIndex={0}
-      onClick={() => opener.open(path)}
+      onClick={() => open.open(path)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
-          opener.open(path)
+          open.open(path)
         }
       }}
       title={t('在文件面板中打开 {path}', { path })}
       // 与输入框里的点名同一套观感：只靠**文字颜色**标识，悬停才出下划线，没有底色边框。
       className="mx-0.5 inline cursor-pointer whitespace-normal break-all rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
     >
-      @{name}
+      {content}
     </span>
   )
 }
@@ -209,12 +237,13 @@ export function FileMentionChip({ path, source }: { path: string; source?: strin
 /**
  * `mention-chip` 元素的 React 渲染器（注册在 `lib/streamdown.ts` 的 `components` 里）。
  *
- * 属性是 rehype 阶段原样塞进去的（`path` / `source`），这里只做类型收窄 —— 拿不到路径
- * 就退回原文，绝不渲染一个空按钮。
+ * 属性是 rehype 阶段原样塞进去的（`path` / `source` / `kind`），这里只做类型收窄 —— 拿不到
+ * 路径就退回原文，绝不渲染一个空按钮。
  */
 export function MentionChipElement(props: Record<string, unknown>) {
   const path = typeof props.path === 'string' ? props.path : ''
   const source = typeof props.source === 'string' ? props.source : undefined
+  const kind = props.kind === 'dir' ? 'dir' : 'file'
   if (!path) return <>{source ?? null}</>
-  return <FileMentionChip path={path} source={source} />
+  return <FileMentionChip path={path} source={source} kind={kind} />
 }

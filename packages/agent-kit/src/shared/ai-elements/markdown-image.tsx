@@ -22,6 +22,7 @@ import { ImageViewer } from '@fizz/ui/image-viewer'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { saveImageLocally } from '@fizz/agent-kit/shared/lib/image-download'
+import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import { fetchServerScreenshot, isServerScreenshotUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
@@ -194,6 +195,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
         open={zoomOpen}
         onOpenChange={setZoomOpen}
         onDownload={download}
+        onCopy={() => copyImageToClipboard(mediaUrl, currentScreenshot?.blob)}
       />
     </span>
   )

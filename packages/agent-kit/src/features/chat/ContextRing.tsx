@@ -12,7 +12,7 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import {
   DEFAULT_CONTEXT_WINDOW,
   findModelEntry,
-  resolveContextWindow,
+  resolveEffectiveContextWindow,
 } from "@fizz/contracts/types";
 import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
 
@@ -22,7 +22,7 @@ import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
  * 按会话类型分两条数据来源：
  * - **内置 agent（内置）**：分子取最近一条助手消息落盘的 `usage.contextTokens`
  *   —— 就是 `calculateContextTokens`：**最后一次请求上游真实上报的 input + output**
- *   （不是本地按字符估的量）；分母取该会话选中模型的窗口（`resolveContextWindow`）。
+ *   （不是本地按字符估的量）；分母取该会话实际窗口（不超过模型上限）。
  * - **ACP**：分子 / 分母都取 agent 自己上报的 `contextUsage`（session/update 的 usage_update
  *   的 `used` / `size`）。这份数据 `session/load` 拿不到，**没推过就整个不渲染**（不画空环）。
  *
@@ -31,6 +31,7 @@ import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
  */
 export function ContextRing({ app }: { app: AgentApp }) {
   const t = useT();
+  const loadDefaultContextWindow = app.loadDefaultContextWindow;
   const isAcp = turnIsAcp(app);
   // 弹出面板的液态玻璃外壳与边缘光圈（指针追踪）由 Hook 统一给
   const glass = useGlassPanel();
@@ -39,11 +40,11 @@ export function ContextRing({ app }: { app: AgentApp }) {
   );
 
   /**
-   * 内置 agent 的分母 = **这个会话选中的模型自己配的窗口**（`model.contextWindow`）；
-   * 模型没单独配就用**兜底窗口**（服务端 `FIZZ_CONTEXT_BUDGET` > 200k，见
+   * 内置 agent 的上限 = **这个会话选中的模型自己配的窗口**（`model.contextWindow`）；
+   * 会话可单独调低。模型没单独配就用**兜底窗口**（服务端 `FIZZ_CONTEXT_BUDGET` > 200k，见
    * `GET /api/chat/context`）。
    *
-   * `windowFromModel` 只用来在卡片上说明这个分母的来源（模型自己声明 / 兜底值）。
+   * `windowFromModel` 只用来判断是否需要拉服务端兜底上限。
    * ACP 不用它：窗口由 agent 在上报里给。
    */
   const config = app.models.find((m) => m.id === app.chatTarget?.configId);
@@ -53,9 +54,10 @@ export function ContextRing({ app }: { app: AgentApp }) {
     typeof configuredWindow === "number" &&
     Number.isFinite(configuredWindow) &&
     configuredWindow > 0;
-  const localContextWindow = resolveContextWindow(
+  const localContextWindow = resolveEffectiveContextWindow(
     config?.models,
     modelId,
+    app.contextWindowOverride,
     app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
   );
   /**
@@ -65,8 +67,8 @@ export function ContextRing({ app }: { app: AgentApp }) {
    */
   useEffect(() => {
     // ACP 用不到兜底窗口（分母来自 agent 上报的 size），别为它白拉一次
-    if (!isAcp && !windowFromModel) void app.loadDefaultContextWindow();
-  }, [isAcp, windowFromModel, app.loadDefaultContextWindow]);
+    if (!isAcp && !windowFromModel) void loadDefaultContextWindow();
+  }, [isAcp, windowFromModel, loadDefaultContextWindow]);
 
   /** 内置 agent：上一轮的完整用量 —— 从后往前找第一条带 usage 的助手消息（同时要它的 createdAt） */
   const lastUsageMessage = useMemo(() => {
@@ -262,7 +264,7 @@ export function ContextRing({ app }: { app: AgentApp }) {
               onClick={() => void app.compactConversation()}
             >
               <Layers className="size-3.5" />
-              {t("手动压缩上下文")}
+              {t("压缩上下文")}
             </Button>
           )}
         </div>

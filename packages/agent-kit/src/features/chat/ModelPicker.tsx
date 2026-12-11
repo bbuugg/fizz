@@ -40,7 +40,7 @@
  * （`acpDisabledReason`）—— 外部 agent 是服务端本机 spawn 的进程，够不到 SSH 主机上的目录；
  * 容器里则是内置 Agent 运行时、没有 ACP 客户端。
  */
-import { Bot, ChevronLeft, RefreshCw, Settings } from 'lucide-react'
+import { Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react'
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -49,6 +49,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
+import { TOUCH_MENU_TRIGGER_CLASS } from '@fizz/ui/touch-menu'
 import {
   PickerFooter,
   PickerItem,
@@ -59,7 +60,7 @@ import {
   PickerSearch
 } from '@fizz/ui/picker-panel'
 import type { AgentBackend } from '@fizz/contracts/types'
-import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, resolveContextWindow } from '@fizz/contracts/types'
 import type { AcpAgentView, ModelView } from '@fizz/contracts/agent-api'
 import appLogo from '@fizz/agent-kit/shared/assets/logo.png'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
@@ -83,11 +84,6 @@ export interface ModelTarget {
 /** 二级面板代表的那个「agent」：内置 agent，或某个外部 ACP agent */
 type PickerGroup = { kind: 'builtin' } | { kind: 'acp'; agentId: string }
 
-/** 一份配置下能选的模型 id 清单 */
-function catalogOf(config: ModelView): string[] {
-  return (config.models ?? []).map((model) => model.id)
-}
-
 /**
  * 把目标解析成给人看的标签；**目标已失效返回 `null`**（配置 / agent / 模型被删）。
  *
@@ -110,8 +106,10 @@ export function modelTargetLabel(
   }
   const config = models.find((m) => m.id === target.configId)
   if (!config) return null
-  if (!target.modelId || !catalogOf(config).includes(target.modelId)) return null
-  return withProvider ? `${config.name} · ${target.modelId}` : target.modelId
+  const entry = findModelEntry(config.models, target.modelId)
+  if (!entry) return null
+  const name = entry.name || entry.id
+  return withProvider ? `${config.name} · ${name}` : name
 }
 
 /** 二级里的一行（小标题不进这里：它们不是可选项） */
@@ -162,12 +160,12 @@ function PickerGroupHeader({
           aria-label={t('返回')}
           title={t('返回')}
           onClick={onBack}
-          className="-ml-1 rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
+          className="-ml-1 shrink-0 rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
           <ChevronLeft className="size-3.5" />
         </button>
       ) : null}
-      {icon}
+      {icon ? <span className="flex shrink-0 items-center">{icon}</span> : null}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {action}
     </div>
@@ -236,8 +234,11 @@ export interface ModelPickerProps {
   /**
    * 固定在面板底部的附加区块：**不随模型列表滚动**（列表在它上方单独滚）。
    *
-   * 目前只有会话输入框的 `ModelSelect` 用它放「思考强度」（切模型时立刻跟着变），
+   * 目前只有会话输入框的 `ModelSelect` 用它放「思考强度 / 上下文窗口」，
    * 定时任务表单 / 项目助手面板不传 —— 那些地方没有这个设置。
+   *
+   * ⚠️ 只在**内置模型二级**渲染：一级在选 agent、ACP 二级是外部 agent 的清单，
+   * 把内置模型的设置挂在那些地方会被理解成「对当前 agent 也生效」。
    */
   footer?: ReactNode
   /**
@@ -247,6 +248,13 @@ export interface ModelPickerProps {
    * 一选就关会让用户每次都重新打开。
    */
   closeOnSelect?: boolean
+  /**
+   * 二级（某个 ACP agent 的模型列表）右侧的附加列。
+   *
+   * 用来放这个 agent 广告的其它 configOptions（permission mode / sandbox / multitask
+   * 这类）；返回 `null` 时右列不占位置。内置二级不调用 —— 那些配置只属于外部 agent。
+   */
+  asideForAcpAgent?: (agent: AcpAgentView) => ReactNode
 }
 
 export function ModelPicker({
@@ -265,7 +273,8 @@ export function ModelPicker({
   onOpenSettings,
   onLoadAcpModels,
   footer,
-  closeOnSelect = true
+  closeOnSelect = true,
+  asideForAcpAgent
 }: ModelPickerProps) {
   // 订阅语言：下面所有 t() 都是渲染期求值的
   useT()
@@ -276,6 +285,13 @@ export function ModelPicker({
   const keyword = query.trim().toLowerCase()
   /** 当前进到哪个二级组；`null` = 停在一级。会话已创建时由 `lockedGroup` 接管 */
   const [group, setGroup] = useState<PickerGroup | null>(null)
+  /**
+   * 手机上「选项」是否占满列表区。
+   *
+   * 窄屏放不下左右两列，右列会挤掉模型列表，所以手机改成**一个入口切换两个视图**：
+   * header 右侧的「选项」按钮把列表换成配置项，返回箭头切回列表。桌面仍是右列常驻。
+   */
+  const [mobileAsideOpen, setMobileAsideOpen] = useState(false)
 
   /**
    * 会话已创建时锁死的那一组：ACP 会话 → 它绑定的 agent；内置会话 → 内置 Agent。
@@ -375,10 +391,12 @@ export function ModelPicker({
   const enterGroup = (next: PickerGroup): void => {
     setGroup(next)
     setQuery('')
+    setMobileAsideOpen(false)
   }
   const leaveGroup = (): void => {
     setGroup(null)
     setQuery('')
+    setMobileAsideOpen(false)
   }
 
   /** 打开设置里对应的分组：面板先关（设置是弹窗，留着它只会压在新弹窗下面） */
@@ -402,6 +420,30 @@ export function ModelPicker({
         onClick={(event) => {
           event.stopPropagation()
           openSettings(tab)
+        }}
+        className="rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
+      >
+        <Settings className="size-3.5" />
+      </button>
+    )
+  }
+
+  /**
+   * 一级标题行尾的设置入口。
+   *
+   * 一级同时含内置 Agent 与各外部 Agent，没有「当前组」可对应，所以落在设置首页
+   * （AI 模型）—— 设置弹窗自带导航，要配外部 Agent 在那里切一下即可。
+   */
+  const settingsEntry = (): ReactNode => {
+    if (!onOpenSettings) return null
+    return (
+      <button
+        type="button"
+        title={t('打开设置')}
+        aria-label={t('打开设置')}
+        onClick={(event) => {
+          event.stopPropagation()
+          openSettings('models')
         }}
         className="rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
       >
@@ -440,12 +482,12 @@ export function ModelPicker({
   /** 内置模型：按配置分段（二级里给模型列表用） */
   const builtinSections: PickerSection[] = []
   for (const config of models) {
-    const catalog = catalogOf(config)
+    const catalog = config.models ?? []
     // 没有任何模型的配置不可选（服务端会拒绝），列表里干脆不出现
     if (!catalog.length) continue
-    const rows: PickerRow[] = catalog.map((modelId) => ({
+    const rows: PickerRow[] = catalog.map(({ id: modelId, name }) => ({
       key: `builtin:${config.id}:${modelId}`,
-      label: modelId,
+      label: name || modelId,
       // 窗口一并显示：圆环的分母就是它，选之前就能对上预期
       hint: formatContextWindow(
         resolveContextWindow(config.models, modelId, defaultContextWindow)
@@ -455,7 +497,7 @@ export function ModelPicker({
         value?.backend === 'builtin' &&
         value.configId === config.id &&
         value.modelId === modelId,
-      search: `${config.name} ${modelId}`.toLowerCase(),
+      search: `${config.name} ${name || ''} ${modelId}`.toLowerCase(),
       onSelect: () => pick({ backend: 'builtin', configId: config.id, modelId })
     }))
     builtinSections.push({ key: config.id, name: config.name, rows })
@@ -655,7 +697,7 @@ export function ModelPicker({
         }}
       >
         <TooltipTrigger asChild>
-          <span className="block select-none truncate" {...touchTipHandlers(row)}>
+          <span className={cn(TOUCH_MENU_TRIGGER_CLASS, 'block truncate')} {...touchTipHandlers(row)}>
             {row.label}
           </span>
         </TooltipTrigger>
@@ -694,6 +736,28 @@ export function ModelPicker({
 
   const level2Acp = activeGroup?.kind === 'acp'
   const level2Label = level2Acp && activeAcpAgent ? `${activeAcpAgent.name}（ACP）` : builtinLabel
+  /** 二级右列：只有 ACP 的二级才有（配置项属于外部 agent）；返回 null 就不占位置 */
+  const aside =
+    atLevel2 && activeAcpAgent && asideForAcpAgent
+      ? asideForAcpAgent(activeAcpAgent)
+      : null
+
+  /**
+   * `PickerPanel` 的 key（切换组时整块重挂载，见下面那段注释）。
+   *
+   * **只在打开期间更新，关场里冻住**：Base UI 关闭浮层时会把节点留到退场动画结束，
+   * 而关闭这一拍同时会 `setGroup(null)`、开跑又会把 `agentLocked` 打开 —— 两者都能让
+   * `activeGroup` 变化。key 一变，正在退场的 Popup 就被整个换成新节点，新节点从全不透明
+   * 重新播退场动画：用户看到的是「面板又弹了一下才消失」（点发送时最明显 —— 外点关闭
+   * 与开跑是同一拍）。下一次打开本来就是重新挂载，key 在那一帧更新不会多出第二次动画。
+   */
+  const groupKey = activeGroup
+    ? activeGroup.kind === 'builtin'
+      ? 'builtin'
+      : `acp:${activeGroup.agentId}`
+    : 'level1'
+  const panelKeyRef = useRef(groupKey)
+  if (open) panelKeyRef.current = groupKey
 
   return (
     <Popover
@@ -702,8 +766,11 @@ export function ModelPicker({
         setOpen(next)
         // 打开时落在当前目标所在的那一层（选过的模型接着换）；还没选过 / 目标失效才
         // 从「选哪个 agent」开始。会话已创建的由 `lockedGroup` 直接接管二级。
-        setGroup(next ? groupOfTarget() : null)
+        // ⚠️ 关闭时**不清** `group`：退场动画还挂在这个节点上，清掉会让它先换一副
+        // 头 / 底部再消失；下一次打开本来就会重新算。
+        if (next) setGroup(groupOfTarget())
         setQuery('')
+        setMobileAsideOpen(false)
       }}
     >
       <PopoverTrigger asChild>
@@ -730,10 +797,20 @@ export function ModelPicker({
       </PopoverTrigger>
       {/* 与另外两颗 pill 同款：向上弹 + 6px 间距（贴边时 Radix 自动翻转） */}
       <PickerPanel
+        // 切换组时整块重挂载：`useHeightTransition` 首帧不动画，高度直接落到新内容，
+        // 不会出现「一级高度 → 空列表 → 加载完的列表」两段动画叠在一起（看着就是闪）。
+        // ⚠️ 用冻结的 key（见 `panelKeyRef`）：关场里不能再换，否则退场动画会重播一遍
+        key={panelKeyRef.current}
         side="top"
         align="end"
         sideOffset={6}
         collisionPadding={8}
+        // 有右列时加宽（左列 18rem + 右列 14rem）。断点用 `md`：与 `useIsMobile`
+        // （<768px）同一个判据，否则 640–767px 会「加宽了但右列没渲染」，留一片空白。
+        className={cn(
+          'transition-[width] duration-150 ease-out',
+          aside && 'md:w-[32rem]'
+        )}
         header={
           atLevel2 ? (
             // 二级：agent 名（+ 返回 / 设置）固定在面板最上方，搜索框紧贴在它下面
@@ -743,75 +820,114 @@ export function ModelPicker({
               }
               label={level2Label}
               action={
-                level2Acp ? (
-                  <span className="flex items-center gap-1">
-                    {activeAcpAgent ? refreshAcp(activeAcpAgent) : null}
-                    {gear('acp')}
-                  </span>
-                ) : (
-                  gear('models')
-                )
+                <span className="flex items-center gap-1">
+                  {/* 手机：右列放不下，改成一个入口切到「选项」视图（返回箭头切回列表） */}
+                  {isMobile && aside && !mobileAsideOpen ? (
+                    <button
+                      type="button"
+                      aria-label={t('选项')}
+                      title={t('选项')}
+                      onClick={() => setMobileAsideOpen(true)}
+                      className="rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
+                    >
+                      <SlidersHorizontal className="size-3.5" />
+                    </button>
+                  ) : null}
+                  {level2Acp ? (
+                    <>
+                      {activeAcpAgent ? refreshAcp(activeAcpAgent) : null}
+                      {gear('acp')}
+                    </>
+                  ) : (
+                    gear('models')
+                  )}
+                </span>
               }
-              onBack={agentLocked ? undefined : leaveGroup}
+              onBack={
+                isMobile && mobileAsideOpen
+                  ? () => setMobileAsideOpen(false)
+                  : agentLocked
+                    ? undefined
+                    : leaveGroup
+              }
             />
           ) : (
-            <PickerGroupHeader label={t('选择 Agent')} />
+            <PickerGroupHeader label={t('选择 Agent')} action={settingsEntry()} />
           )
         }
         footer={
-          footer ? <PickerFooter className="px-3">{footer}</PickerFooter> : undefined
+          // 底部区块只属于**内置模型**的二级（思考强度 / 上下文窗口）：一级在选 agent、
+          // ACP 二级看的是外部 agent 的清单，把内置模型的设置挂在那里会误导成「它对这个
+          // agent 也生效」。ACP 的配置走右侧列（`asideForAcpAgent`）。
+          footer && atLevel2 && activeGroup?.kind === 'builtin' ? (
+            <PickerFooter className="px-3">{footer}</PickerFooter>
+          ) : undefined
         }
       >
         {atLevel2 ? (
-          <>
-            <PickerSearch
-              // 桌面端进二级即可打字；手机上不聚焦（软键盘会把面板顶到键盘底下）
-              autoFocus={!isMobile}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('搜索模型 / Agent')}
-              aria-label={t('搜索模型 / Agent')}
-            />
-            <PickerList>
-              {level2Acp ? (
-                <>
-                  {activeAcpLoadError && (
-                    <PickerNote title={activeAcpLoadError.detail}>
-                      {activeAcpLoadError.detail
-                        ? activeAcpLoadError.message
-                        : t('模型清单加载失败：{error}', { error: activeAcpLoadError.message })}
-                    </PickerNote>
-                  )}
-                  {level2AcpRows.length ? (
-                    level2AcpRows.map((row) => (
-                      <PickerItem
-                        key={row.key}
-                        value={row.key}
-                        title={row.title}
-                        hint={row.hint}
-                                      active={row.active}
-                        onSelect={row.onSelect}
-                      >
-                        {rowLabel(row)}
-                      </PickerItem>
-                    ))
-                  ) : activeAcpAgent &&
-                    loadingAcp !== activeAcpAgent.id &&
-                    !acpLoadErrors[activeAcpAgent.id] ? (
-                    <PickerNote>
-                      {keyword ? t('没有匹配的模型') : t('它没有可选的模型')}
-                    </PickerNote>
-                  ) : null}
-                </>
-              ) : visibleBuiltinSections.length ? (
-                visibleBuiltinSections.map((section) => renderSection(section))
-              ) : (
-                <PickerNote>
-                  {keyword ? t('没有匹配的模型') : t('还没有模型配置')}
-                </PickerNote>
-              )}
-            </PickerList>
-          </>
+          isMobile && mobileAsideOpen && aside ? (
+            // 手机：选项视图占满列表区（返回箭头切回模型列表）
+            <div className="flex min-h-0 flex-1 flex-col">{aside}</div>
+          ) : (
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            {/* 桌面：模型列表宽度**固定**（18rem），右列出现 / 消失都不该让列表宽度变 */}
+            <div className="flex min-h-0 flex-1 flex-col md:flex-none md:w-72 md:shrink-0">
+              <PickerSearch
+                // 桌面端进二级即可打字；手机上不聚焦（软键盘会把面板顶到键盘底下）
+                autoFocus={!isMobile}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t('搜索模型 / Agent')}
+                aria-label={t('搜索模型 / Agent')}
+              />
+              <PickerList>
+                {level2Acp ? (
+                  <>
+                    {activeAcpLoadError && (
+                      <PickerNote title={activeAcpLoadError.detail}>
+                        {activeAcpLoadError.detail
+                          ? activeAcpLoadError.message
+                          : t('模型清单加载失败：{error}', { error: activeAcpLoadError.message })}
+                      </PickerNote>
+                    )}
+                    {level2AcpRows.length ? (
+                      level2AcpRows.map((row) => (
+                        <PickerItem
+                          key={row.key}
+                          value={row.key}
+                          title={row.title}
+                          hint={row.hint}
+                          active={row.active}
+                          onSelect={row.onSelect}
+                        >
+                          {rowLabel(row)}
+                        </PickerItem>
+                      ))
+                    ) : activeAcpAgent &&
+                      loadingAcp !== activeAcpAgent.id &&
+                      !acpLoadErrors[activeAcpAgent.id] ? (
+                      <PickerNote>
+                        {keyword ? t('没有匹配的模型') : t('它没有可选的模型')}
+                      </PickerNote>
+                    ) : null}
+                  </>
+                ) : visibleBuiltinSections.length ? (
+                  visibleBuiltinSections.map((section) => renderSection(section))
+                ) : (
+                  <PickerNote>
+                    {keyword ? t('没有匹配的模型') : t('还没有模型配置')}
+                  </PickerNote>
+                )}
+              </PickerList>
+            </div>
+            {aside && !isMobile ? (
+              // 右列自己滚：高度跟左列列表走
+              <div className="flex min-h-0 w-56 shrink-0 flex-col border-l border-border/70 bg-muted/40">
+                {aside}
+              </div>
+            ) : null}
+          </div>
+          )
         ) : (
           /*
             一级不设搜索框：只回答「用哪个 agent」，条目本来就少（内置 + 几个 ACP）。

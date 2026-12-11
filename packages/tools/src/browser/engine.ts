@@ -141,7 +141,7 @@ export async function ensureBrowserSession(
 ): Promise<BrowserSession> {
   let session = browserSessions.get(sessionId)
   if (session && !session.isAlive()) {
-    await browserSessions.close(sessionId, '会话已失效，重建').catch(() => {})
+      await browserSessions.close(sessionId, 'Session expired; restarting').catch(() => {})
     session = undefined
   }
   if (!session) session = browserSessions.create(sessionId, createBrowserSessionHandlers())
@@ -254,7 +254,7 @@ export class BrowserSession {
       }
     }
 
-    throw new Error(`没有可用的浏览器。${failures.join('；')}`)
+    throw new Error(`No browser is available. ${failures.join('; ')}`)
   }
 
   /** 一次启动尝试：成功即把本会话的 browser/context/page 装配好并开播；失败抛错由调用方收尾 */
@@ -297,7 +297,7 @@ export class BrowserSession {
     this.page = null
   }
 
-  async close(reason = '用户关闭'): Promise<void> {
+  async close(reason = 'Closed by the user'): Promise<void> {
     if (this.closed) return
     this.closed = true
     await this.stopScreencast().catch(() => {})
@@ -328,7 +328,7 @@ export class BrowserSession {
   }
 
   getPage(): Page {
-    if (!this.page) throw new Error('浏览器尚未启动')
+    if (!this.page) throw new Error('The browser has not started.')
     return this.page
   }
 
@@ -337,7 +337,7 @@ export class BrowserSession {
     this.contextBound = true
     this.context?.on('page', (p) => void this.adoptPage(p))
     this.browser?.on('disconnected', () => {
-      if (!this.closed) void this.close('浏览器进程已退出')
+      if (!this.closed) void this.close('The browser process exited')
     })
   }
 
@@ -376,7 +376,7 @@ export class BrowserSession {
       if (this.closed || page !== this.page) return
       void page.opener().then((opener) => {
         if (opener && !opener.isClosed()) return this.adoptPage(opener)
-        return this.close('页面已关闭')
+        return this.close('The page was closed')
       })
     })
   }
@@ -523,7 +523,7 @@ export class BrowserSession {
   }
 
   async navigate(url: string): Promise<void> {
-    if (!this.page) throw new Error('浏览器尚未启动')
+    if (!this.page) throw new Error('The browser has not started.')
     const target = normalizeUrl(url)
     this.loading = true
     this.pushState()
@@ -618,7 +618,7 @@ export class BrowserSessionManager {
    * （`api/conversations/[id]/browser-data/route.ts`）。**顺序不能反** —— 先 `close`
    * 再删目录，否则 Windows 上文件被占着，`rm` 会只成功一半、留下坏 profile。
    */
-  async purge(id: string, reason = '会话已删除'): Promise<void> {
+  async purge(id: string, reason = 'Conversation deleted'): Promise<void> {
     await this.close(id, reason).catch(() => {})
     await removeBrowserProfileDir(browserProfileDirOf(id))
   }
@@ -627,7 +627,7 @@ export class BrowserSessionManager {
   async closeAll(): Promise<void> {
     const all = [...this.sessions.values()]
     this.sessions.clear()
-    await Promise.all(all.map((s) => s.close('应用退出').catch(() => {})))
+    await Promise.all(all.map((s) => s.close('Application exiting').catch(() => {})))
   }
 }
 
@@ -638,7 +638,7 @@ export class BrowserSessionManager {
  * `apps/server/src/server/browser-runtime.ts` 的卸载流程），面板会自己收起。
  * 目录清单取自**磁盘**而不是会话池，残留的孤儿 profile 也一并清掉。
  */
-export async function purgeAllBrowserProfiles(reason = '网站数据已清除'): Promise<void> {
+export async function purgeAllBrowserProfiles(reason = 'Website data cleared'): Promise<void> {
   for (const id of browserSessions.list()) {
     await browserSessions.close(id, reason).catch(() => undefined)
   }

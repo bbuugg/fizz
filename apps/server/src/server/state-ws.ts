@@ -44,6 +44,7 @@ import { spawn } from 'node:child_process'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { GitStatus } from '@fizz/git'
 import type { ServerEvent } from '@fizz/contracts/types'
+import { diffList, type ConversationSummary } from '@fizz/contracts'
 import { listServerSkills } from './skill-roots'
 import { acpAgentViews } from './acp-agent-views'
 import { domain, eventBus, markDirty, stateBus, triggerDomain } from './state'
@@ -151,7 +152,7 @@ async function buildHealth(): Promise<{
   const skills = await listServerSkills(workspaces[0]?.path)
   return {
     name: 'fizz-server',
-    version: '0.0.42',
+    version: '0.0.43',
     hasModels: models.length > 0,
     workspaceCount: workspaces.length,
     conversationCount: conversations.length,
@@ -196,6 +197,8 @@ function buildGitStatus(): Promise<GitStatus> {
 const wss = new WebSocketServer({ noServer: true })
 /** 当前连着的客户端。所有域都是全局的，没有「按连接订阅」这回事 */
 const clients = new Set<WebSocket>()
+const conversationBaselines = new WeakMap<WebSocket, ConversationSummary[]>()
+const patchClients = new WeakSet<WebSocket>()
 
 /** 算某个 key 的快照（只认 `GLOBAL_KEYS` 里的域） */
 async function snapshotForKey(key: string): Promise<unknown> {
@@ -205,9 +208,13 @@ async function snapshotForKey(key: string): Promise<unknown> {
 }
 
 function send(ws: WebSocket, message: unknown): void {
+  sendEncoded(ws, JSON.stringify(message))
+}
+
+function sendEncoded(ws: WebSocket, message: string): void {
   if (ws.readyState === ws.OPEN) {
     try {
-      ws.send(JSON.stringify(message))
+      ws.send(message)
     } catch {
       // 发送失败（连接正在关）：忽略，close 会清场
     }
@@ -216,8 +223,33 @@ function send(ws: WebSocket, message: unknown): void {
 
 /** 把某个 key 的快照推给所有连接（没有按 id 订阅的域了，见文件头） */
 function broadcast(key: string, data: unknown): void {
+  if (key === 'conversations') {
+    const next = data as ConversationSummary[]
+    const encoded = new Map<ConversationSummary[], string | null>()
+    let full: string | undefined
+    for (const ws of clients) {
+      const previous = conversationBaselines.get(ws)
+      // init 还没完成时不要抢先发增量；init 在发送前重新取最新清单。
+      if (!previous || previous === next) continue
+      if (!patchClients.has(ws)) {
+        full ??= JSON.stringify({ type: 'snapshot', key, data })
+        sendEncoded(ws, full)
+        conversationBaselines.set(ws, next)
+        continue
+      }
+      if (!encoded.has(previous)) {
+        const patch = diffList(previous, next)
+        encoded.set(previous, patch.upsert.length || patch.remove.length
+          ? JSON.stringify({ type: 'list-patch', key, ...patch }) : null)
+      }
+      const message = encoded.get(previous)
+      if (message) sendEncoded(ws, message)
+      conversationBaselines.set(ws, next)
+    }
+    return
+  }
   const message = JSON.stringify({ type: 'snapshot', key, data })
-  for (const ws of clients) send(ws, JSON.parse(message))
+  for (const ws of clients) sendEncoded(ws, message)
 }
 
 /** 连接建立：先把所有全局域全量推下去 */
@@ -227,14 +259,23 @@ async function sendInit(ws: WebSocket): Promise<void> {
   )
   const snapshots: Record<string, unknown> = {}
   for (const [key, value] of entries) snapshots[key] = value
+  const conversations = domain.listConversations()
+  snapshots.conversations = conversations
+  conversationBaselines.set(ws, conversations)
   send(ws, { type: 'init', snapshots })
 }
 
 function onConnect(ws: WebSocket): void {
   clients.add(ws)
   void sendInit(ws)
-  // 客户端目前**不发任何消息**（域都是全局的，`init` 已全量下发）。
-  // 以后真要按需订阅，再在这里补 `sub` 分支。
+  // 增量显式协商，旧版桌面 / 手机仍收 snapshot，不能升级服务端就让旧客户端停更。
+  ws.on('message', raw => {
+    if ((Array.isArray(raw) ? raw.reduce((size, part) => size + part.byteLength, 0) : raw.byteLength) > 256) return
+    try {
+      const message = JSON.parse(raw.toString())
+      if (message.type === 'capabilities' && message.listPatch === true) patchClients.add(ws)
+    } catch { /* 不认的上行帧不影响状态连接 */ }
+  })
   ws.on('close', () => {
     clients.delete(ws)
   })
@@ -247,14 +288,16 @@ function onConnect(ws: WebSocket): void {
 
 const pending = new Set<string>()
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushing = false
 
 function scheduleFlush(): void {
-  if (flushTimer) return
+  if (flushTimer || flushing) return
   flushTimer = setTimeout(flush, 30)
 }
 
 async function flush(): Promise<void> {
   flushTimer = null
+  flushing = true
   const keys = [...pending]
   pending.clear()
   await Promise.all(
@@ -270,6 +313,8 @@ async function flush(): Promise<void> {
       }
     })
   )
+  flushing = false
+  if (pending.size) scheduleFlush()
 }
 
 stateBus.on('dirty', (keys: Iterable<string>) => {

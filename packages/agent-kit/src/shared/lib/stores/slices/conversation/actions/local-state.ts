@@ -14,10 +14,11 @@ export function createLocalStateActions(
   ConversationSlice,
   "clearAllLocalState"
 > {
-  const { set, get } = ctx;
+  const { set, get, clearQueueSyncState } = ctx;
 
   return {
     clearAllLocalState: () => {
+      clearQueueSyncState();
       clearAllQueues();
       for (const draft of Object.values(get().conversationDrafts)) saveDraftWorkspace(draft.storageScope, null);
       // 草稿页那份待定选择（模型 / MCP / 浏览器偏好）也要复位：登出后换个账号进来，

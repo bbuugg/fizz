@@ -6,6 +6,7 @@ import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { SortableRow } from "@fizz/agent-kit/shared/components/SortableRow";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
+import { plainTextOfComposer } from "@fizz/agent-kit/shared/lib/composer-doc";
 import { type QueuedMessage } from "@fizz/contracts/types";
 import { ExpandableRowText } from "@fizz/agent-kit/features/chat/ExpandableRowText";
 import { RowIconButton } from "@fizz/agent-kit/features/chat/RowIconButton";
@@ -42,6 +43,12 @@ export function QueuedRow({
   onEdit: (item: QueuedMessage) => void;
 }) {
   const t = useT();
+  /**
+   * 队列行与确认框都是给人看的一版：粘贴块的围栏在这里要剥掉（否则列表第一行是
+   * 围栏标记 `pasted-text`），点名链接同理还原成 `@路径` —— 与消息目录 / 复制同一套
+   * `plainTextOfComposer`。入队与发送用的仍是原始 `item.text`，不动。
+   */
+  const displayText = plainTextOfComposer(item.text);
   /** 投递中：➤ 转圈，同一行的编辑 / 删除一并锁住（避免投递和改写撞在一起） */
   const [sending, setSending] = useState(false);
   const onSend = useCallback(async (): Promise<void> => {
@@ -63,13 +70,13 @@ export function QueuedRow({
     const ok = await confirm({
       title: t("删除这条待发送消息？"),
       description: (
-        <span className="whitespace-pre-wrap break-words">{item.text}</span>
+        <span className="whitespace-pre-wrap break-words">{displayText}</span>
       ),
       confirmLabel: t("删除"),
       destructive: true,
     });
     if (ok) app.removeQueuedMessage(item.id);
-  }, [app, confirm, item.id, item.text]);
+  }, [app, confirm, item.id, displayText]);
   return (
     <SortableRow
       id={item.id}
@@ -80,7 +87,7 @@ export function QueuedRow({
       }
     >
       <ExpandableRowText
-        text={item.text}
+        text={displayText}
         className="text-sm text-muted-foreground"
       />
       <RowIconButton

@@ -31,7 +31,7 @@ describe('入库容器运行时的附件行为', () => {
       resolveAttachment: async () => ({ kind: 'text', text: 'a'.repeat(100_000) })
     })
     expect(tooLong.parts).toEqual([])
-    expect(tooLong.notes[0]).toContain('文档文字上限')
+    expect(tooLong.notes[0]).toContain("exceeds this turn's text limit")
   })
 
   it('重复文档读取前去重，从新到旧串行解析', async () => {
@@ -51,7 +51,7 @@ describe('入库容器运行时的附件行为', () => {
     })
     expect(calls).toEqual(['new', 'old'])
     expect(result.parts).toEqual([{ type: 'text', text: 'old' }, { type: 'text', text: 'new' }])
-    expect(result.notes[0]).toContain('重复附件')
+    expect(result.notes[0]).toContain('Duplicate attachment')
   })
 
   it('base64 图片和 PDF 还原为二进制，保留非 UTF-8 字节', async () => {
@@ -69,7 +69,7 @@ describe('入库容器运行时的附件行为', () => {
   it.each(['/api/uploads/image.png', 'https://cdn.example/image.png'])('绝不将 %s 当模型 URL 发送', async (url) => {
     const result = await conversion.attachmentParts([{ name: 'image.png', mediaType: 'image/png', url }])
     expect(result.parts).toEqual([])
-    expect(result.notes[0]).toContain('读取失败')
+    expect(result.notes[0]).toContain('could not be read')
   })
 
   it('data URL 仍受整轮字节预算约束', async () => {
@@ -77,6 +77,6 @@ describe('入库容器运行时的附件行为', () => {
       { name: 'image.png', mediaType: 'image/png', url: 'data:image/png;base64,AID/' }
     ], { budget: conversion.createInlineBudget(2) })
     expect(result.parts).toEqual([])
-    expect(result.notes[0]).toContain('本轮附件体积上限')
+    expect(result.notes[0]).toContain("exceeds this turn's size limit")
   })
 })

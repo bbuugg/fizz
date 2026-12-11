@@ -42,19 +42,19 @@ export function isValidCron(expr: string): boolean {
  * 定时任务无人值守,建的时候不拦,就只能在到点那一刻于调度器深处炸掉 —— 用户看到的只是
  * 「这条任务从此不动,也不知道为什么」。
  *
- * 不绑工作区(每次触发自动建临时工作区)不归这里管:那条路不依赖任何用户目录。
+ * 保存和触发时都要求有效的工作区绑定。
  */
 export async function requireUsableTriggerWorkspace(workspaceId: string): Promise<AgentWorkspace> {
   const ws = domain.getWorkspace(workspaceId)
   if (!ws) throw new Error(`项目不存在:${workspaceId}`)
   // 远端工作区首期不支持定时 / 触发（与调度器同一判据，错误必须在保存时就看得见）
   if (isRemoteWorkspace(ws)) {
-    throw new Error('远端工作区首期不支持定时任务，请改用本机工作区或「每次运行自动创建」')
+    throw new Error('远端工作区首期不支持定时任务，请改用本机工作区')
   }
   // `path` 为空的虚拟工作区(「任务」/「项目助手」)没有目录概念,跳过
   if (ws.path && !(await domain.isWorkspaceDirAvailable(ws.path))) {
     throw new Error(
-      `工作区目录不存在:${ws.path}(可能已被删除或移动),请重新选择工作区或改用「每次运行自动创建」`
+      `工作区目录不存在:${ws.path}(可能已被删除或移动),请重新选择工作区`
     )
   }
   return ws
@@ -65,11 +65,11 @@ export async function requireUsableTriggerWorkspace(workspaceId: string): Promis
  * 与调度器写的回执(lastTriggeredAt / lastConversationId …)。
  */
 export function buildTriggerRecord(body: TaskTriggerInput, existing?: TaskTrigger): TaskTrigger {
+  // 工作区必填：在落库前拒绝缺少归属的任务，避免到触发时才失败。
+  if (!body.workspaceId) throw new Error('请选择一个项目：定时任务必须绑定工作区')
   return {
     id: existing?.id ?? randomUUID(),
-    // 不传 = 不绑工作区(每次触发自动建临时工作区)。这里用条件展开而不是 `?? existing`,
-    // 因为「解绑」是一条合法改动:更新时把值改成空必须能真的清掉。
-    ...(body.workspaceId ? { workspaceId: body.workspaceId } : {}),
+    workspaceId: body.workspaceId,
     name: body.name.trim(),
     ...(body.cron ? { cron: body.cron.trim() } : {}),
     ...(body.at !== undefined ? { at: body.at } : {}),

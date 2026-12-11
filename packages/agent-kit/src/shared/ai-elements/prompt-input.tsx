@@ -36,6 +36,7 @@ import {
 } from "@fizz/ui/select";
 import {
   clearChatDraft,
+  createChatDraftWriter,
   loadChatDraft,
   saveChatDraft,
 } from "@fizz/agent-kit/shared/lib/chat-draft";
@@ -92,6 +93,19 @@ export type TextInputContext = {
   setInput: (v: string) => void;
   clear: () => void;
 };
+
+type PromptInputActions = Pick<TextInputContext, "setInput" | "clear"> & {
+  getInput: () => string;
+};
+
+const PromptInputActionsContext = createContext<PromptInputActions | null>(null);
+
+/** 消息编辑 / 回填只需要稳定动作，不订阅每个按键的正文。 */
+export function usePromptInputActions() {
+  const actions = useContext(PromptInputActionsContext);
+  if (!actions) throw new Error("Wrap your component inside <PromptInputProvider> to use usePromptInputActions().");
+  return actions;
+}
 
 export type PromptInputControllerProps = {
   textInput: TextInputContext;
@@ -169,6 +183,7 @@ export function PromptInputProvider({
   // onStarted 可能仍持有「新对话」时的回调，但此时草稿已迁到会话键；读当前地址，不能清旧键。
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
+  const [draftWriter] = useState(createChatDraftWriter);
   /**
    * 存档键换了地址：旧键下的存档作废，输入框里现有的内容落到新键上。
    *
@@ -187,29 +202,49 @@ export function PromptInputProvider({
     const prev = prevDraftKeyRef.current;
     if (prev === draftKey) return;
     prevDraftKeyRef.current = draftKey;
+    draftWriter.cancel();
     if (prev) clearChatDraft(prev);
     if (draftKey) saveChatDraft(draftKey, textInputRef.current);
-  }, [draftKey]);
+  }, [draftKey, draftWriter]);
   /**
-   * 写入发生在 `setInput` / `clear` 里而不是 effect 里：输入是逐字发生的，effect 要等
-   * 提交后才跑，用户敲完立刻刷新可能丢最后一笔；同步写一条短字符串的代价可以忽略。
+   * 按键只更新内存并合并排队，不能逐字同步写 localStorage 阻塞输入。
+   * 离开 / 隐藏页面和面板卸载时补存，发送清空则立即撤掉待写内容并删除存档。
    */
+  useEffect(() => {
+    const flush = () => draftWriter.flush();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      flush();
+    };
+  }, [draftWriter]);
   const setInput = useCallback(
     (value: string) => {
       textInputRef.current = value;
       setTextInput(value);
       const key = draftKeyRef.current;
-      if (key) saveChatDraft(key, value);
+      if (key) draftWriter.schedule(key, value);
     },
-    []
+    [draftWriter]
   );
   const clearInput = useCallback(() => {
     // 同步更新，避免已排队的迁移 effect 在下一次渲染前又把刚发出的正文存回去。
     textInputRef.current = "";
     setTextInput("");
+    draftWriter.cancel();
     const key = draftKeyRef.current;
     if (key) clearChatDraft(key);
-  }, []);
+  }, [draftWriter]);
+  const actions = useMemo<PromptInputActions>(() => ({
+    setInput,
+    clear: clearInput,
+    getInput: () => textInputRef.current,
+  }), [setInput, clearInput]);
 
   // ----- attachments state (global when wrapped)
   const [attachmentFiles, setAttachmentFiles] = useState<
@@ -311,11 +346,13 @@ export function PromptInputProvider({
   );
 
   return (
-    <PromptInputController.Provider value={controller}>
-      <ProviderAttachmentsContext.Provider value={attachments}>
-        {children}
-      </ProviderAttachmentsContext.Provider>
-    </PromptInputController.Provider>
+    <PromptInputActionsContext.Provider value={actions}>
+      <PromptInputController.Provider value={controller}>
+        <ProviderAttachmentsContext.Provider value={attachments}>
+          {children}
+        </ProviderAttachmentsContext.Provider>
+      </PromptInputController.Provider>
+    </PromptInputActionsContext.Provider>
   );
 }
 
@@ -363,7 +400,7 @@ export function PromptInputAttachment({
       <HoverCardTrigger asChild>
         <div
           className={cn(
-            "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-md border border-border px-1.5 font-medium text-sm transition-all hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
+            "group relative flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-1.5 font-medium text-sm transition-all hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
             className
           )}
           key={data.id}

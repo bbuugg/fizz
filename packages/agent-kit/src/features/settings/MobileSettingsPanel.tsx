@@ -47,7 +47,7 @@
  * 半透明底会**叠两次**，中间那 250ms 那一块会明显比两边实（闪一下）。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { SettingsDetailHeader, SettingsNavList } from '@fizz/ui/settings-navigation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type {
   SettingsCommonProps,
@@ -159,7 +159,7 @@ export function MobileSettingsPanel({
    * 点一项：`action` 项就地执行，其余切到内容页（内容占一屏，所以顺手收起菜单）。
    * 动作项不参与选中态（`tab` 不变），点完停在哪还在哪。
    */
-  const pick = (item: SettingsNavItem): void => {
+  const pick = (item: Pick<SettingsNavItem, 'id' | 'action'>): void => {
     if (item.action) {
       item.action()
       return
@@ -188,6 +188,7 @@ export function MobileSettingsPanel({
         同时已经跑出裁切框。宽屏时它退成左侧定宽栏，不位移。
       */}
       <nav
+        aria-label={tr('设置')}
         className={cn(
           /*
            * 横向**不留** padding（只有 `py-2`）：菜单项自己带 `px-2`，横向留白统一由
@@ -209,38 +210,7 @@ export function MobileSettingsPanel({
         {/* 分组列表自己滚。菜单底边不再放版本号 / 仓库那一行（手机上一屏本来就紧，
             版本号在「通用」里能看到，也不必在这里抢一行高度） */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto no-scrollbar">
-          {groups.map((group) => (
-            <div key={group.title ?? group.items[0]?.id}>
-              {group.title && (
-                <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-                  {group.title}
-                </div>
-              )}
-              {group.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => pick(item)}
-                  className={cn(
-                    'mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left text-sm transition-colors',
-                    tab === item.id
-                      ? 'bg-primary-subtle text-foreground'
-                      : item.tone === 'destructive'
-                        ? // 底色照旧走行 hover（`bg-destructive/10` 在暗色下几乎是透明的，见 `RowAction` 文件头），
-                          // 红色只负责「这是什么性质的动作」，不负责「按钮在哪」
-                          'text-destructive hover:bg-primary-soft'
-                        : 'text-muted-foreground hover:bg-primary-soft hover:text-foreground'
-                  )}
-                >
-                  {/* 图标用 currentColor 描边，选中 / 悬停的颜色变化自动跟随按钮文字色 */}
-                  <item.icon className="size-4 shrink-0 mr-1.5" />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {/* 只有会进二级页的项才给箭头；动作项（如「退出」）点了就执行，别暗示还有下一层 */}
-                  {!item.action && <ChevronRight className="size-4 shrink-0 opacity-50" />}
-                </button>
-              ))}
-            </div>
-          ))}
+          <SettingsNavList groups={groups} value={tab} drillDown onSelect={pick} />
         </div>
       </nav>
 
@@ -274,24 +244,7 @@ export function MobileSettingsPanel({
       >
         {/* 宿主没接管标题栏时（窄屏 web 的弹窗）才画在这里 */}
         {!onDetailChange && (
-          <div className="mb-2 flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label={tr('返回设置')}
-              title={tr('返回设置')}
-              onClick={back}
-              /*
-               * `-ml-2`（不是 `-ml-1`）：`ChevronLeft` 的可见笔画在 24 viewBox 里只占
-               * 中间一段（x≈8~16），16px 渲染时笔画左缘比图标盒子再缩 ~5.3px。盒子放到
-               * 12px，笔画才落在 ~17px，和二级内容的 16px 只差 1px —— 用盒子对齐会看着
-               * 箭头整体偏右。按钮的可点区域仍然在内容左缘之外，不影响点击。
-               */
-              className="-ml-2 mr-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <span className="truncate text-sm font-medium">{currentLabel}</span>
-          </div>
+          <SettingsDetailHeader title={currentLabel} backLabel={tr('返回设置')} onBack={back} />
         )}
 
         {/*

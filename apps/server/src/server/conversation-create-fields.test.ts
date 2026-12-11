@@ -16,6 +16,7 @@ import { conversationCreateFields } from './conversation-create-fields'
 describe('conversationCreateFields：新建会话要落哪些字段', () => {
   it('草稿页选的 MCP 与开的浏览器必须一起落库', () => {
     const fields = conversationCreateFields({
+      workspaceId: 'ws-1',
       mcpServerIds: ['chrome-devtools', 'filesystem'],
       browserSettings: { enabled: true, channel: 'bundled' }
     })
@@ -25,25 +26,27 @@ describe('conversationCreateFields：新建会话要落哪些字段', () => {
   })
 
   it('显式的空选择保留为空数组（= 一个都不用），不能当成「没传」', () => {
-    expect(conversationCreateFields({ mcpServerIds: [] }).mcpServerIds).toEqual([])
+    expect(conversationCreateFields({ workspaceId: 'ws-1', mcpServerIds: [] }).mcpServerIds).toEqual([])
   })
 
   it.each(['allow', 'confirm'] as const)('ACP 分叉继承权限答复策略：%s', (acpPermissionMode) => {
-    expect(conversationCreateFields({ backend: 'acp', acpPermissionMode }))
+    expect(conversationCreateFields({ workspaceId: 'ws-1', backend: 'acp', acpPermissionMode }))
       .toEqual({ backend: 'acp', acpPermissionMode })
   })
 
   it('非法的 ACP 权限答复策略不进入落库参数', () => {
-    expect(conversationCreateFields({ acpPermissionMode: 'invalid' as never })).toEqual({})
+    expect(conversationCreateFields({ workspaceId: 'ws-1', acpPermissionMode: 'invalid' as never })).toEqual({})
   })
 
   it('没给的字段一律不出现，免得覆盖会话已有的值', () => {
-    expect(conversationCreateFields({ title: '新会话' })).toEqual({ title: '新会话' })
+    expect(conversationCreateFields({ workspaceId: 'ws-1', title: '新会话' })).toEqual({ title: '新会话' })
   })
 
   it('模型 / 思考强度 / 首条消息照常透传', () => {
     const fields = conversationCreateFields({
+      workspaceId: 'ws-1',
       modelId: 'gpt-5',
+      contextWindow: 48_000,
       reasoningEffort: 'high',
       messages: [
         { id: 'm1', role: 'user', parts: [{ type: 'text', text: '你好' }], createdAt: 1 }
@@ -51,6 +54,7 @@ describe('conversationCreateFields：新建会话要落哪些字段', () => {
     })
 
     expect(fields.modelId).toBe('gpt-5')
+    expect(fields.contextWindow).toBe(48_000)
     expect(fields.reasoningEffort).toBe('high')
     expect(fields.messages).toHaveLength(1)
   })

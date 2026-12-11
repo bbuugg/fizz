@@ -7,17 +7,25 @@
 import type {
   AgentBackend,
   AgentChatMessage,
+  ConversationQueueOperation,
   AiReasoningEffort,
 } from "@fizz/contracts/agent-api";
 import type { AiModelEntry, QueuedMessage } from "@fizz/contracts/types";
 import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
 import { type BrowserSettings } from "@fizz/contracts";
 import { loadLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
+import { pruneAcpOptionValues } from "@fizz/agent-kit/shared/lib/acp-options";
+import {
+  getCachedAcpCapabilities,
+  setCachedAcpCapabilities,
+} from "@fizz/agent-kit/shared/lib/acp-capability-cache";
 import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import type { AcpProbeResult } from "@fizz/acp";
 import { emptySlice, SLICE_KEEP } from "../state";
 import type { ConvSlice, ScopedSettings, DraftAcpState } from "../types";
 import type { ConvDeps } from "./context";
+import { saveQueue, saveQueuePaused } from "../storage";
+import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
 
 export function createConversationCore(deps: ConvDeps) {
   const { set, get, api } = deps;
@@ -46,6 +54,19 @@ export function createConversationCore(deps: ConvDeps) {
   const readSlice = (conversationId: string | null): ConvSlice =>
     (conversationId && get().slices[conversationId]) || emptySlice();
 
+  const queueMutationChains = new Map<string, Promise<void>>();
+  const pendingQueueOperations = new Map<string, ConversationQueueOperation[]>();
+  const queueLocalRevisions = new Map<string, number>();
+  const queueRefreshTokens = new Map<string, object>();
+
+  /** 登出 / 删除会话同时撤销尚未发送的意图；旧请求返回也不能认领新现场的队列。 */
+  const clearQueueSyncState = (conversationId?: string): void => {
+    for (const map of [queueMutationChains, pendingQueueOperations, queueLocalRevisions, queueRefreshTokens]) {
+      if (conversationId === undefined) map.clear();
+      else map.delete(conversationId);
+    }
+  };
+
   /**
    * 写某个会话的现场：patch 拿旧现场返回新现场。从 `get()` 的最新值出发计算，
    * 同一帧多次写同会话链式正确。
@@ -62,6 +83,7 @@ export function createConversationCore(deps: ConvDeps) {
   /** 整个丢掉一个会话的现场（删除会话 / 断开连接用） */
 
   const dropSlice = (conversationId: string): void => {
+    clearQueueSyncState(conversationId);
     if (!(conversationId in get().slices)) return;
     set((state) => {
       const next = { ...state.slices };
@@ -162,12 +184,13 @@ export function createConversationCore(deps: ConvDeps) {
     const s = get();
     if (!conversationId && draftTabKey) return s.conversationDrafts[draftTabKey]?.settings ?? s.draftSettings;
     const conv = conversationId
-      ? s.conversations.find((c) => c.id === conversationId)
+      ? itemById(s.conversations, conversationId)
       : undefined;
     if (!conv) return { ...s.draftSettings };
     return {
       chatTarget: targetFromConversation(conv),
       reasoningEffort: conv.reasoningEffort ?? null,
+      contextWindow: conv.contextWindow ?? null,
       mcpServerIds: conv.mcpServerIds ?? [],
       browserSettings: conv.browserSettings ?? null,
     };
@@ -211,9 +234,9 @@ export function createConversationCore(deps: ConvDeps) {
    *
    * **ACP 也照样预选**（以前刻意排除，理由是「开新页就要起一个进程探档位」）：
    * 用户每次新会话都要把外部 Agent 重新点一遍，代价比一次探测大得多。探测现在挪到
-   * **ACP 档位 pill 真正显示时**（`AcpModePill` 的懒触发），而且按 agent+模型缓存，
-   * 所以这里只写一个目标、不起任何进程。远端 / 容器型工作区里 ACP 根本不可选，
-   * 这种工作区下仍然什么都不预选。
+   * **模型选择器的「选项」列真正显示时**（`AcpOptionsPanel` 的懒触发），而且按
+   * agent+模型缓存，所以这里只写一个目标、不起任何进程。远端 / 容器型工作区里 ACP
+   * 根本不可选，这种工作区下仍然什么都不预选。
    */
 
   const preferredTarget = (workspaceId = get().activeWorkspaceId): {
@@ -275,8 +298,11 @@ export function createConversationCore(deps: ConvDeps) {
       agentId, ...(modelId ? { modelId } : {}), loading: true, error: null,
       modes: sameAgent ? current.modes : null,
       thoughtLevel: sameAgent ? current.thoughtLevel : null,
+      options: sameAgent ? current.options : [],
       mode: sameAgent ? current.mode : null,
       thought: sameAgent ? current.thought : null,
+      // 用户改过的其它配置项：换模型重探仍保留（值是否还有效由 fill 里收敛）
+      optionValues: sameAgent ? current.optionValues ?? {} : {},
       // 权限答复档与模式 / 思考档同属「同一个 agent 的草稿选择」：换模型重探仍保留
       permissionMode: sameAgent ? current.permissionMode : null,
     };
@@ -285,8 +311,11 @@ export function createConversationCore(deps: ConvDeps) {
       writeDraftAcp((draft) => matches(draft) && draft ? {
         ...draft, loading: false, error: null,
         modes: probe.modes, thoughtLevel: probe.thoughtLevel,
+        // 旧服务端可能不返回 options：按「没有其它配置项」处理，别让界面拿到 undefined
+        options: probe.options ?? [],
         mode: probe.modes?.available.some((o) => o.id === draft.mode) ? draft.mode : null,
         thought: probe.thoughtLevel?.options.some((o) => o.value === draft.thought) ? draft.thought : null,
+        optionValues: pruneAcpOptionValues(probe.options, draft.optionValues),
       } : draft, draftTabKey);
     };
     const fail = (reason: string): void => {
@@ -295,6 +324,16 @@ export function createConversationCore(deps: ConvDeps) {
 
     const hit = draftAcpCache.get(key);
     if (!same) writeDraftAcp(() => seed, draftTabKey);
+    /**
+     * 模型清单那次探针（`loadAcpModels` 走 `/capabilities`）顺带拿到的能力：
+     * 直接填，不再为「选中同一个 agent」起第二个进程。
+     */
+    const cached = getCachedAcpCapabilities(agentId, modelId);
+    if (cached) {
+      draftAcpCache.set(key, { ok: true, value: cached });
+      fill(cached);
+      return;
+    }
     if (hit && !(hit instanceof Promise)) {
       if (hit.ok) {
         fill(hit.value);
@@ -334,6 +373,8 @@ export function createConversationCore(deps: ConvDeps) {
       try {
         const res = await api.probeAcpCapabilities(agentId, modelId);
         draftAcpCache.set(key, { ok: true, value: res });
+        // 反向也存一份：下次模型清单加载（或另一颗草稿）可以直接复用
+        setCachedAcpCapabilities(agentId, modelId, res);
         return res;
       } catch (err) {
         const reason = errorMessage(err);
@@ -360,6 +401,7 @@ export function createConversationCore(deps: ConvDeps) {
 
   const targetWrites = new Map<string, Promise<unknown>>();
   const targetRequests = new Map<string, symbol>();
+  const switchingTargets = new Set<string>();
 
   /**
    * 把模型选择持久化到会话；ACP 同步回传的能力，并在模型卡内报告失败。
@@ -375,11 +417,21 @@ export function createConversationCore(deps: ConvDeps) {
       configId?: string;
       modelId?: string;
     } | null,
+    contextWindow?: number,
   ): void => {
     const api = get().getApi();
     if (!api) return;
+    // 切 Agent 的握手期间冻结目标；同 Agent 的快速换模型仍走下方串行队列。
+    if (switchingTargets.has(conversationId)) return;
     const request = Symbol();
+    const before = get().conversations.find((conversation) => conversation.id === conversationId);
+    const switching = !!before && (before.backend !== target?.backend ||
+      (target?.backend === 'acp' && before.configId !== target.configId));
     targetRequests.set(conversationId, request);
+    if (switching) {
+      switchingTargets.add(conversationId);
+      writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: true, loadGen: slice.loadGen + 1 }));
+    }
     if (target?.backend === 'acp') {
       writeSlice(conversationId, (slice) => ({ ...slice, acpConfigLoading: true, acpConfigError: null }));
     }
@@ -392,6 +444,8 @@ export function createConversationCore(deps: ConvDeps) {
                 backend: target?.backend,
                 configId: target?.configId,
                 modelId: target?.modelId,
+                ...(switching ? { acpModes: undefined, acpThoughtLevel: undefined, acpSessionId: undefined, acpContextUsage: undefined } : {}),
+                ...(contextWindow !== undefined ? { contextWindow } : {}),
               }
             : c,
         ),
@@ -405,6 +459,7 @@ export function createConversationCore(deps: ConvDeps) {
               backend: target.backend,
               configId: target.configId ?? null,
               modelId: target.modelId ?? null,
+              ...(contextWindow !== undefined ? { contextWindow } : {}),
             }
           : { backend: null, configId: null, modelId: null },
       );
@@ -413,6 +468,15 @@ export function createConversationCore(deps: ConvDeps) {
     const write = (previous ? previous.then(send, send) : send())
       .then((result) => {
         if (targetRequests.get(conversationId) !== request) return;
+        if (result?.conversation) {
+          const conversation = result.conversation;
+          const { messages, ...summary } = conversation;
+          set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId
+            ? { ...c, ...summary, messageCount: messages.length }
+            : c) }));
+          writeSlice(conversationId, (slice) => slice.streaming || slice.request
+            ? slice : { ...slice, messages });
+        }
         const snapshot = result?.acpSessionState;
         if (snapshot) {
           set((state) => ({ conversations: state.conversations.map((c) =>
@@ -423,6 +487,10 @@ export function createConversationCore(deps: ConvDeps) {
         }
       })
       .catch((error) => {
+        if (targetRequests.get(conversationId) === request && switching && before) {
+          set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId ? before : c) }));
+          writeSlice(conversationId, (slice) => ({ ...slice, error: errorMessage(error) }));
+        }
         if (targetRequests.get(conversationId) === request && target?.backend === 'acp') {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigError: errorMessage(error) }));
         }
@@ -430,7 +498,11 @@ export function createConversationCore(deps: ConvDeps) {
       .finally(() => {
         if (targetRequests.get(conversationId) !== request) return;
         targetRequests.delete(conversationId);
-        targetWrites.delete(conversationId);
+        if (switching) {
+          switchingTargets.delete(conversationId);
+          writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: false }));
+        }
+        if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
         if (get().slices[conversationId]?.acpConfigLoading) {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigLoading: false }));
         }
@@ -465,6 +537,34 @@ export function createConversationCore(deps: ConvDeps) {
       .setConversationTarget(conversationId, { reasoningEffort: effort })
       .then(applyLocal)
       .catch(() => undefined);
+  };
+
+  /** 把本会话上下文窗口覆盖值同步到清单，并与模型切换共用串行写队列。 */
+  const persistContextWindow = (
+    conversationId: string,
+    contextWindow: number | null,
+  ): void => {
+    const api = get().getApi();
+    if (!api) return;
+    const applyLocal = (): void => {
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === conversationId
+            ? { ...c, contextWindow: contextWindow ?? undefined }
+            : c,
+        ),
+      }));
+    };
+    applyLocal();
+    const send = () => api.setConversationTarget(conversationId, { contextWindow });
+    const previous = targetWrites.get(conversationId);
+    let write: Promise<unknown>;
+    write = (previous ? previous.then(send, send) : send())
+      .catch(() => undefined)
+      .finally(() => {
+        if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
+      });
+    targetWrites.set(conversationId, write);
   };
 
   /**
@@ -518,38 +618,104 @@ export function createConversationCore(deps: ConvDeps) {
       .catch(() => undefined);
   };
 
-  /** 拉某个会话的完整消息（列表接口刻意不带消息体）。结果写进**该会话自己的 slice** */
+  /** 串行提交意图；只有成功确认的前缀才能移除，失败后保留供下一次修改 / 显式派发重试。 */
+  const submitQueueOperations = (conversationId: string): Promise<void> => {
+    const previous = queueMutationChains.get(conversationId) ?? Promise.resolve();
+    const pending = pendingQueueOperations.get(conversationId);
+    const write = previous.catch(() => undefined).then(async () => {
+      if (!pending?.length || pendingQueueOperations.get(conversationId) !== pending) return;
+      const batch = pending.slice();
+      const api = get().getApi();
+      if (!api) throw new Error("未连接服务端");
+      await api.mutateConversationQueue(conversationId, batch);
+      if (pendingQueueOperations.get(conversationId) !== pending) return;
+      pending.splice(0, batch.length);
+      if (!pending.length) pendingQueueOperations.delete(conversationId);
+    });
+    queueMutationChains.set(conversationId, write);
+    const cleanup = (): void => {
+      if (queueMutationChains.get(conversationId) === write) queueMutationChains.delete(conversationId);
+    };
+    // 后台同步失败不弹错；派发入口会等待同一 Promise 并报告失败，不能发送旧需求。
+    void write.then(cleanup, cleanup);
+    return write;
+  };
 
-  const fetchQueue = async (
-    conversationId: string,
-  ): Promise<QueuedMessage[] | null> => {
-    const api = get().getApi();
-    if (!api) return null;
-    try {
-      const { items } = await api.getConversationQueue(conversationId);
-      return items;
-    } catch {
-      return null;
+  const flushQueueWrites = async (conversationId: string): Promise<void> => {
+    let write = queueMutationChains.get(conversationId);
+    if (!write && pendingQueueOperations.get(conversationId)?.length) write = submitQueueOperations(conversationId);
+    while (write) {
+      await write;
+      const next = queueMutationChains.get(conversationId);
+      if (next === write) break;
+      write = next;
     }
   };
 
-  /**
-   * 把队列同步到服务端（**尽力而为**：失败只留本地缓存，绝不打断界面）。
-   *
-   * 每次变更都整份写（PATCH 是全量覆盖语义）—— 队列很短（几条短文本）、变更都是
-   * 人肉触发的（加 / 删 / 编辑 / 拖完放手），不值得为它做 debounce 或增量协议。
-   * 缓存在**本函数调用之前**就落好了，所以这里失败也只是「不跨端」，队列不丢。
-   */
+  /** await 返回调用方前仍可能追加操作；派发必须在同一同步段现查，再调用 API。 */
+  const hasPendingQueueWrites = (conversationId: string): boolean =>
+    !!pendingQueueOperations.get(conversationId)?.length;
+
+  /** 乐观修改先落缓存，再按会话串行提交；失败的意图不能被 WS 权威快照抹掉。 */
 
   const syncQueueToServer = (
     conversationId: string,
     items: QueuedMessage[],
+    previous: QueuedMessage[] = [],
+    extra: ConversationQueueOperation[] = [],
   ): void => {
+    const before = new Map(previous.map((item) => [item.id, item]));
+    const after = new Map(items.map((item) => [item.id, item]));
+    const operations: ConversationQueueOperation[] = [];
+    for (const item of previous) {
+      if (!after.has(item.id)) operations.push({ type: 'remove', id: item.id });
+    }
+    for (const item of items) {
+      const old = before.get(item.id);
+      if (!old) operations.push({ type: 'enqueue', item });
+      else if (JSON.stringify(old) !== JSON.stringify(item)) operations.push({ type: 'update', item });
+    }
+    if (items.map((item) => item.id).join('\0') !== previous.map((item) => item.id).join('\0')) {
+      operations.push({ type: 'reorder', ids: items.map((item) => item.id) });
+    }
+    operations.push(...extra);
+    if (operations.length === 0) return;
+    const pending = pendingQueueOperations.get(conversationId) ?? [];
+    pending.push(...operations);
+    pendingQueueOperations.set(conversationId, pending);
+    queueLocalRevisions.set(conversationId, (queueLocalRevisions.get(conversationId) ?? 0) + 1);
+    void submitQueueOperations(conversationId);
+  };
+
+  /** 回读前等本地意图落定；GET 途中又有修改就重读，绝不覆盖未确认的内容 / 顺序 / 暂停。 */
+  const refreshConversationQueue = async (conversationId: string): Promise<void> => {
     const api = get().getApi();
-    if (!api) return;
-    void api.setConversationQueue(conversationId, items).catch(() => {
-      // 服务端不可用（未连接 / 离线 / 5xx）：缓存已落好，静默即可
-    });
+    if (!api || !get().slices[conversationId]) return;
+    const token = {};
+    queueRefreshTokens.set(conversationId, token);
+    const current = (): boolean => get().getApi() === api &&
+      queueRefreshTokens.get(conversationId) === token && !!get().slices[conversationId];
+    try {
+      while (current()) {
+        const revision = queueLocalRevisions.get(conversationId);
+        await flushQueueWrites(conversationId);
+        if (!current()) return;
+        if (revision !== queueLocalRevisions.get(conversationId)) continue;
+        const remote = await api.getConversationQueue(conversationId);
+        if (!current()) return;
+        if (revision !== queueLocalRevisions.get(conversationId)) continue;
+        writeSlice(conversationId, (s) => ({
+          ...s, queuedMessages: remote.items, queuePaused: remote.paused, queuePausedReason: remote.pausedReason,
+        }));
+        saveQueue(conversationId, remote.items);
+        saveQueuePaused(conversationId, remote.paused);
+        return;
+      }
+    } catch {
+      // 离线 / 写入失败保留乐观现场和缓存，不能用旧快照反向覆盖。
+    } finally {
+      if (queueRefreshTokens.get(conversationId) === token) queueRefreshTokens.delete(conversationId);
+    }
   };
 
   /**
@@ -674,10 +840,14 @@ export function createConversationCore(deps: ConvDeps) {
     markRunning,
     persistTarget,
     persistReasoningEffort,
+    persistContextWindow,
     persistMcp,
     persistBrowserSettings,
-    fetchQueue,
     syncQueueToServer,
+    flushQueueWrites,
+    hasPendingQueueWrites,
+    clearQueueSyncState,
+    refreshConversationQueue,
     syncSteerOrder,
     guardTarget,
     waitConversationsLoaded,

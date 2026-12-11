@@ -5,14 +5,14 @@ import type { AgentChatMessage } from '@fizz/contracts/types'
 
 const history: AgentChatMessage[] = [{ id: 'a1', role: 'assistant', createdAt: 1, parts: [
   { type: 'text', text: '修改完成，未验证' },
-  { type: 'tool-call', toolCallId: 't1', toolName: 'shell', input: { command: 'typecheck' },
+  { type: 'tool-call', toolCallId: 't1', toolName: 'run_command', input: { command: 'typecheck' },
     output: `${'x'.repeat(9000)}TS2322` }
 ] }]
 
 describe('会话证据摊平', () => {
   it('长命令日志保留中段错误与尾部退出状态，且不超预算', () => {
     const text = `${'start\n'.repeat(1000)}error TS2322: incompatible type\n${'noise\n'.repeat(1000)}[exit code: 1]`
-    const summary = summarizeToolEvidence('shell', text, 2000)
+    const summary = summarizeToolEvidence('run_command', text, 2000)
     expect(summary).toContain('error TS2322')
     expect(summary).toContain('[exit code: 1]')
     expect(summary.length).toBeLessThanOrEqual(2000)
@@ -30,9 +30,9 @@ describe('会话证据摊平', () => {
 
   it('落盘形态（工具结果挂在 tool-result 上）也能摊平', () => {
     const entries = historyEvidence([{ id: 'a2', role: 'assistant', createdAt: 2, parts: [
-      { type: 'tool-result', toolCallId: 't2', toolName: 'shell', output: { exitCode: 1 } }
+      { type: 'tool-result', toolCallId: 't2', toolName: 'run_command', output: { exitCode: 1 } }
     ] }])
     expect(entries).toEqual([{ messageId: 'a2', toolCallId: 't2',
-      text: JSON.stringify({ toolName: 'shell', output: { exitCode: 1 } }) }])
+      text: JSON.stringify({ toolName: 'run_command', output: { exitCode: 1 } }) }])
   })
 })

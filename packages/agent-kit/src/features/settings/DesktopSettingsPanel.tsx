@@ -13,7 +13,8 @@
  * （手机版没有「快捷键」，见 `sections.ts`）。
  */
 import { useState } from 'react'
-import { useLanguage } from '@fizz/agent-kit/shared/lib/language'
+import { SettingsNavList } from '@fizz/ui/settings-navigation'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type {
   SettingsCommonProps,
@@ -41,7 +42,7 @@ export function DesktopSettingsPanel({
     /** 打开时落在哪个分组（模型选择下拉的设置入口用）；只在挂载时生效一次 */
     initialTab?: SettingsTabId
   }) {
-  useLanguage()
+   const tr = useT()
   const groups = buildSettingsGroups(common.app, platform)
   // 受控时以宿主为准（设置标签把它提在标签层，见 `SettingsSelectionProps`）；不受控时
   // 自己管。两者都过一遍 `resolveInitialTab`：传进来的分组若在这台宿主上不存在
@@ -57,32 +58,9 @@ export function DesktopSettingsPanel({
     <div className={cn('flex min-h-0 flex-1 gap-2 pr-2', className)}>
       {/* 菜单列：**分组列表可滚，底部那行不动**（版本号 / 仓库常驻可见，别跟着滚走）。
           顶部与右侧内容卡片的 p-4 对齐；水平内边距也交给这一列，不再在根上叠一层。 */}
-      <nav className="flex w-44 shrink-0 flex-col pl-2 pr-1 py-2">
+      <nav aria-label={tr('设置')} className="flex w-44 shrink-0 flex-col pl-2 pr-1 py-2">
         <div className="min-h-0 flex-1 space-y-4 overflow-auto no-scrollbar">
-          {groups.map((group) => (
-            <div key={group.title}>
-              <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-                {group.title}
-              </div>
-              {group.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectTab(item.id)}
-                  className={cn(
-                    'mb-0.5 flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                    tab === item.id
-                      ? 'bg-primary-subtle text-foreground'
-                      : 'text-muted-foreground hover:bg-primary-soft hover:text-foreground'
-                  )}
-                >
-                  {/* 图标用 currentColor 描边，选中 / 悬停的颜色变化自动跟随按钮文字色 */}
-                  <item.icon className="size-4 shrink-0 mr-1.5" />
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                </button>
-              ))}
-            </div>
-          ))}
+          <SettingsNavList groups={groups} value={tab} onSelect={(item) => selectTab(item.id)} />
         </div>
         <SettingsFooter onOpenGeneral={() => selectTab('general')} />
       </nav>

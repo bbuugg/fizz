@@ -341,6 +341,7 @@ export function ScriptsPanel() {
             对着空清单给一个搜索框，只会让人以为「东西被筛掉了」 */}
         {!isEmpty && (
           <Input
+            variant="muted"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索脚本（名称 / 描述 / 正文）…"

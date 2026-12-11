@@ -9,21 +9,35 @@
  *
  * 观感对齐 GitHub：代码正文统一 `text-foreground`（靠整行底色区分增删，不再给正文染色），
  * 行首一条增删色条，行内改动另加深一层底色，连续超过 4 行的上下文折成「N 行未修改」。
- * **不再有横向滚动条**：长行默认原位折行（自动换行沿用编辑器的全局偏好）。
+ * 长行默认沿用编辑器的全局折行偏好；消息流工具卡固定不折行，超宽内容横向滚动。
  *
  * `toolbar` 只在源代码管理面板里开：那边空间够，给「展开 / 收起全部未修改行、
  * 统一 / 并排视图、折行、复制 diff 原文」这几颗快捷按钮。
  *
+ * 正文支持右键菜单（复制选中内容 / 全选）：Electron 壳没有原生右键菜单，Web 端虽有
+ * 但和本仓其它面板不一致 —— 统一走 `@fizz/ui/context-menu`，三端行为一样。
+ *
  * 不放进工具返回值、不送回模型：那样会把整文件灌进模型上下文。
  */
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Copy, TextSelect } from 'lucide-react'
+import { toast } from 'sonner'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@fizz/ui/context-menu'
 import { setWordWrap, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { setDiffSingleGutter, useDiffSingleGutter } from '@fizz/agent-kit/shared/lib/diff-prefs'
 import { useCodeFontZoom } from '@fizz/agent-kit/shared/lib/code-font'
 import { diffGutterWidth, diffRows, diffStat, type DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import { splitDiffRows } from '@fizz/agent-kit/shared/lib/diff-split'
-import { DiffSectionHeader, SplitRows, UnifiedRows, type SplitViewEntry } from '@fizz/agent-kit/features/git/DiffRows'
+import { SplitRows, UnifiedRows } from '@fizz/agent-kit/features/git/DiffRows'
 import { DiffToolbar, type DiffViewMode } from '@fizz/agent-kit/features/git/DiffToolbar'
 import { useHighlightedHunks } from '@fizz/agent-kit/features/git/diff-highlight'
 
@@ -63,8 +77,10 @@ export function FileDiffView({
   hideHeader,
   headerStart,
   toolbar,
+  wordWrap,
   rawText,
   highlightPath,
+  onOpenInFiles,
   fill
 }: {
   path: string
@@ -77,6 +93,8 @@ export function FileDiffView({
   headerStart?: ReactNode
   /** 显示 diff 快捷工具条（源代码管理面板里开；消息流卡片空间不够，不开） */
   toolbar?: boolean
+  /** 覆盖全局折行偏好；消息列表里的工具 diff 固定不折行，改用横向滚动查看长行。 */
+  wordWrap?: boolean
   /**
    * 铺满父容器：文件头固定在顶部，只有正文内部滚动。
    *
@@ -88,10 +106,15 @@ export function FileDiffView({
   rawText?: string
   /** 真实文件路径（只用来按后缀挑语法高亮语言；`path` 可能是带「（提交 xxx）」的展示串） */
   highlightPath?: string
+  /** 在工作区文件面板打开当前文件并进入编辑模式。 */
+  onOpenInFiles?: () => void
 }) {
   const t = useT()
   const { adds, dels } = diffStat(hunks)
-  const wrap = useWordWrap() === 'on'
+  const globalWordWrap = useWordWrap()
+  const wrap = wordWrap ?? (globalWordWrap === 'on')
+  /** 统一视图的行号列数（单列 / 双列），全局偏好；顶栏那颗开关也能改 */
+  const singleGutter = useDiffSingleGutter()
   const [viewMode, setViewMode] = useState<DiffViewMode>('unified')
   /** 折叠状态按 gap key 记：diff 刷新后 key 不变就保持展开，不会每轮把用户折回去 */
   const [openGaps, setOpenGaps] = useState<readonly string[]>([])
@@ -106,13 +129,42 @@ export function FileDiffView({
   const unified = useMemo(() => diffRows(highlighted), [highlighted])
   const split = useMemo(() => splitDiffRows(highlighted), [highlighted])
   // 并排不折行时，两侧的滚动区必须跨越所有 hunk，不能每个片段 / 每行各滚各的。
-  const splitEntries = useMemo(() => split.flatMap<SplitViewEntry>((rows, hi) => {
-    const header = hunks[hi]?.header
-    return header ? [{ kind: 'header', text: header }, ...rows] : rows
-  }), [split, hunks])
+  const splitEntries = useMemo(() => split.flat(), [split])
 
   // 行号列宽：按最大行号位数算（`ch` 随字号变，5 位数的行号也不会压到代码上）
   const noWidth = useMemo(() => diffGutterWidth(hunks), [hunks])
+
+  /**
+   * 右键菜单的「复制选中内容」必须在**打开菜单那一刻**把文本抓下来：
+   * 菜单项拿焦点后浏览器会把选区收掉，点下去再读 `getSelection()` 已经是空的。
+   * 只认落在正文里的选区 —— 别处（聊天消息 / 文件树）选中的内容不能在这里被复制走。
+   */
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const [selectionText, setSelectionText] = useState('')
+  const captureSelection = (): void => {
+    const body = bodyRef.current
+    const selection = window.getSelection()
+    if (!body || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setSelectionText('')
+      return
+    }
+    const inside = body.contains(selection.anchorNode) && body.contains(selection.focusNode)
+    setSelectionText(inside ? selection.toString() : '')
+  }
+  const copySelection = (): void => {
+    if (!selectionText) return
+    void writeClipboard(selectionText).then(() => toast.success(t('已复制')))
+  }
+  /** 全选正文：行号 / 增删号是 `select-none`，所以复制出去只有代码本身。 */
+  const selectAll = (): void => {
+    const body = bodyRef.current
+    const selection = window.getSelection()
+    if (!body || !selection) return
+    const range = document.createRange()
+    range.selectNodeContents(body)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
 
   const gapKeys = useMemo(() => {
     const keys: string[] = []
@@ -154,10 +206,13 @@ export function FileDiffView({
               onViewModeChange={setViewMode}
               wrap={wrap}
               onToggleWrap={() => setWordWrap(wrap ? 'off' : 'on')}
+              singleGutter={singleGutter}
+              onToggleSingleGutter={() => setDiffSingleGutter(!singleGutter)}
               gapCount={gapKeys.length}
               allExpanded={allExpanded}
               onToggleAll={toggleAll}
               rawText={rawText}
+              onOpenInFiles={onOpenInFiles}
             />
           )}
         </div>
@@ -172,49 +227,65 @@ export function FileDiffView({
           {t('没有可展示的文本差异（二进制文件，或只有权限 / 模式变化）')}
         </div>
       ) : (
-        // 整块 diff 正文进内容白名单（styles.css）：挂在滚动容器上，跨行拖选才连得起来。
-        // 行号 / 增删号 / ± 号各自带 `select-none`（utilities 层，压得住这条），不会被一起划中。
-        //
         // 滚动分两层：外层只管纵向（`fill` 时吃满剩余高度，滚动条照常显示，顶栏因此留在视野里），
         // 统一视图内层只管横向；并排不折行由 SplitRows 的左右两栏各自横向滚。
         // 横向滚动条隐藏，不占高度，也不会造成左右行高错位。
-        <div
-          data-selectable
-          // 行号栏是粘性的，底色必须实色（壁纸模式下 `--surface-1` 是半透明的）：
-          // 这个属性把它换回不透明主题色，见 `useColorTheme` 里 `[data-fizz-opaque]` 那段
-          data-fizz-opaque={fill ? '' : undefined}
-          className={fill ? 'min-h-0 flex-1 overflow-y-auto' : undefined}
-          // 字号只在正文上生效：文件头（路径 / 计数 / 图标）是 chrome，跟着放大只会挤掉路径
-          // `--diff-no-w`：行号列宽（按最大行号位数算，见上面 `noWidth`），`DiffRows` 里读它
-          style={
-            {
-              '--diff-no-w': noWidth,
-              ...(fill ? { fontSize: `${fontSize}px` } : null)
-            } as CSSProperties
-          }
-        >
-          {viewMode === 'split' ? (
-            <SplitRows rows={splitEntries} wrap={wrap} isOpen={isOpen} onToggleGap={toggleGap} />
-          ) : (
-            <div className="overflow-x-auto no-scrollbar">
-              <div className={wrap ? 'w-full' : 'min-w-max'}>
-                {hunks.map((hunk, hi) => (
-                  <div key={hi}>
-                    {hunk.header && <DiffSectionHeader text={hunk.header} />}
-                    <UnifiedRows
-                      rows={unified[hi] ?? []}
-                      wrap={wrap}
-                      // 折行时不会横向滚，只有关闭折行才挂粘性。
-                      stickyGutter={Boolean(fill) && !wrap}
-                      isOpen={isOpen}
-                      onToggleGap={toggleGap}
-                    />
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div
+              ref={bodyRef}
+              onContextMenuCapture={captureSelection}
+              // 代码正文必须能拖选：`ContextMenuTrigger` 自带 `touch-menu-trigger`，触屏媒体
+              // 查询会禁掉选择（见 `packages/ui/src/touch-menu.css`），这里显式留出口。
+              data-allow-select=""
+              // 行号栏是粘性的，底色必须实色（壁纸模式下 `--surface-1` 是半透明的）：
+              // 这个属性把它换回不透明主题色，见 `useColorTheme` 里 `[data-fizz-opaque]` 那段
+              data-fizz-opaque={fill ? '' : undefined}
+              className={fill ? 'min-h-0 flex-1 overflow-y-auto' : undefined}
+              // 字号只在正文上生效：文件头（路径 / 计数 / 图标）是 chrome，跟着放大只会挤掉路径
+              // `--diff-no-w`：行号列宽（按最大行号位数算，见上面 `noWidth`），`DiffRows` 里读它
+              style={
+                {
+                  '--diff-no-w': noWidth,
+                  ...(fill ? { fontSize: `${fontSize}px` } : null)
+                } as CSSProperties
+              }
+            >
+              {viewMode === 'split' ? (
+                <SplitRows rows={splitEntries} wrap={wrap} isOpen={isOpen} onToggleGap={toggleGap} />
+              ) : (
+                <div className="overflow-x-auto no-scrollbar">
+                  <div className={wrap ? 'w-full' : 'min-w-max'}>
+                    {hunks.map((hunk, hi) => (
+                      <UnifiedRows
+                        key={hi}
+                        rows={unified[hi] ?? []}
+                        wrap={wrap}
+                        // 折行时不会横向滚，只有关闭折行才挂粘性。
+                        stickyGutter={Boolean(fill) && !wrap}
+                        singleGutter={singleGutter}
+                        isOpen={isOpen}
+                        onToggleGap={toggleGap}
+                      />
+                    ))}
                   </div>
-                ))}
-              </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent className="w-44">
+            {/* 没有选区时「复制」点了也没内容，直接置灰 */}
+            <ContextMenuItem disabled={!selectionText} onClick={copySelection}>
+              <Copy className="size-3.5" />
+              {t('复制')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={selectAll}>
+              <TextSelect className="size-3.5" />
+              {t('全选')}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
       )}
     </div>
   )

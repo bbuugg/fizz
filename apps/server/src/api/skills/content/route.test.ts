@@ -43,14 +43,21 @@ beforeEach(() => {
     roots: [],
     settings: { disabled: [], extraDirs: [] }
   })
-  mock.read.mockResolvedValue('# demo\n')
+  mock.read.mockResolvedValue('---\nname: demo\ndescription: 演示技能\n---\n\n# demo\n')
 })
 
 describe('技能内容路由', () => {
-  it('扫到的技能返回 SKILL.md 原文', async () => {
+  it('扫到的技能把 SKILL.md 解析成 frontmatter 投影 + 正文', async () => {
     const res = await get(SKILL_FILE)
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ id: SKILL_FILE, file: SKILL_FILE, content: '# demo\n' })
+    // frontmatter 不再原样塞进正文：预览直接渲染 body，name / description 单独给
+    expect(await res.json()).toEqual({
+      id: SKILL_FILE,
+      file: SKILL_FILE,
+      name: 'demo',
+      description: '演示技能',
+      body: '# demo'
+    })
     expect(mock.read).toHaveBeenCalledWith(SKILL_FILE, 'utf8')
   })
 

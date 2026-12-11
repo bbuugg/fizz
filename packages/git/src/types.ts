@@ -21,6 +21,17 @@ export interface GitChange {
   origPath?: string
   index: string
   worktree: string
+  /** 暂存区相对 HEAD 的增删统计；旧服务端 / 统计不可用时缺省。 */
+  indexStat?: GitLineStat
+  /** 工作区相对暂存区的增删统计；未跟踪文本按全文新增计。 */
+  worktreeStat?: GitLineStat
+}
+
+/** 文件的文本增删规模；二进制不展示虚假的 +0 / −0。 */
+export interface GitLineStat {
+  insertions: number
+  deletions: number
+  binary: boolean
 }
 
 /** 一条贮藏（`git stash list` 里的一行） */
@@ -85,8 +96,12 @@ export interface GitCommit {
   short: string
   subject: string
   author: string
-  /** 提交时间（ISO 8601） */
+  /** 作者邮箱；可选以兼容旧服务端。 */
+  authorEmail?: string
+  /** 作者时间（ISO 8601，%aI）；rebase 后不一定等于提交时间。 */
   date: string
+  /** 实际提交时间（ISO 8601，%cI）；旧服务端未提供时回退到 date。 */
+  committedDate?: string
 }
 
 /** `GET .../git/log` 应答 */
@@ -113,16 +128,16 @@ export interface GitDiffResult {
  * `git show` —— 现在面板里点开就有。diff 仍返回**文本**（客户端 `parseUnifiedDiff`），
  * 与单文件 diff 同一个契约形状，不另造一套结构。
  */
-export interface GitCommitDiffResult {
-  hash: string
-  short: string
-  author: string
-  date: string
-  subject: string
+export interface GitCommitDiffResult extends GitCommit {
+  /** 实际提交者；可能与原作者不同（如代为应用补丁）。 */
+  committer?: string
+  committerEmail?: string
+  /** subject 之后的完整多行正文（%b）；旧服务端可能未提供。 */
+  body?: string
   /**
    * 这次提交改了哪些文件（按 `git show --numstat` 的顺序）。
-   * 空提交 / 纯 merge（合并提交默认不产出 diff）可能是空数组 —— 那时 UI 明说「没有文件改动」，
-   * 不要渲染一个空的 diff 区让人以为加载失败。
+   * 空提交 / 纯 merge（合并提交默认不产出 diff）可能是空数组，只展示元信息，
+   * 不据此断言合并提交没有改动。
    */
   files: GitCommitFileStat[]
   /** 二进制文件 / 无差异 / 过大时为 ``（客户端按空 diff 提示） */
@@ -130,31 +145,40 @@ export interface GitCommitDiffResult {
 }
 
 /** 一次提交里一个文件的改动统计 */
-export interface GitCommitFileStat {
+export interface GitCommitFileStat extends GitLineStat {
   path: string
   /** git 的状态字母：`A` 新增 / `M` 修改 / `D` 删除 / `R` 重命名 / `C` 复制 */
   status: string
   /** `R` / `C` 时的旧路径；其余情况没有 */
   oldPath?: string
-  insertions: number
-  deletions: number
-  /** 二进制文件：numstat 那一行是 `-\t-\tpath`，两个计数都得是 0 而不是 NaN */
-  binary: boolean
 }
 
 /**
  * `POST .../git/action` 请求体（一次一个动作）。
  *
- * 刻意**不提供 `--force` 推送、也不提供 `reset --hard` 这类丢改动的操作**：
- * 面板能改仓库状态，但不会悄悄毁掉用户手上的工作。
+ * 刻意**不提供 `--force` 推送**：面板能改仓库状态，但不会悄悄毁掉用户手上的工作。
  *
- * `delete-branch` 的 `force`（= `-D`）是唯一一处显式的破坏性开关，因为删分支这个意图
- * 本身就是「扔掉这条线」，而「还没合并」恰恰是最常见的正当删除场景。它的边界在于：
- * 必须由用户在确认框里勾选，且文案写清「删完只剩 reflog（默认约 90 天）能找回」。
+ * 破坏性的动作只有两处，都必须由用户在确认框里**显式挑档位 / 勾选项**才发得出去：
+ * `reset`（soft / mixed / hard）与 `delete-branch` 的 `force`（= `-D`）。它们的文案要写清
+ * 「丢的是哪一份、还能不能从 reflog（默认约 90 天）找回」。
  */
 export type GitActionInput =
   /** 在**还不是仓库**的工作区目录里 `git init`（唯一不要求已是仓库的动作） */
   | { action: 'init' }
+  /**
+   * **把当前分支重置到某次提交**（`git reset <mode> <ref>`），历史提交右键菜单用。
+   * 破坏性，界面必须先确认：
+   * - `mode: 'soft'`：只移动 HEAD，**暂存区与工作区都不动** —— 那次提交之后的改动
+   *   留在暂存区（已暂存），适合「撤销提交但保留改动」；
+   * - `mode: 'mixed'`（git 默认）：HEAD 与暂存区回到那次提交，**工作区文件不动** ——
+   *   那次提交之后的提交从分支上消失（reflog 里还在），原来的改动全变成未暂存；
+   * - `mode: 'hard'`：HEAD、暂存区、工作区**一起**回到那次提交 —— 未提交的改动直接丢失，
+   *   已提交的部分只剩 reflog 能找回。
+   *
+   * `ref` 只认「能解析成一次提交」的写法（分支名 / tag / 短哈希），由服务端 `rev-parse`
+   * 校验，拒绝让它变成任意 pathspec。
+   */
+  | { action: 'reset'; ref: string; mode: 'soft' | 'mixed' | 'hard' }
   /**
    * `git init` + 把目录里现有的内容**全部提交一次**（=「初始化仓库并做第一次提交」）。
    *

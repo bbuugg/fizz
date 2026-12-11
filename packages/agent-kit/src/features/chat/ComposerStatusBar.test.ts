@@ -12,6 +12,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { PanelSession } from '@fizz/agent-kit/shared/lib/panel-session'
+import { notifyWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'
 import { ComposerStatusBar } from './ComposerStatusBar'
 
 const TAB = 'chat:7'
@@ -45,7 +46,8 @@ vi.mock('react', async (importOriginal) => {
   }
 })
 vi.mock('@fizz/agent-kit/shared/hooks/use-app-context', () => ({
-  useAppContext: () => mocks.context
+  useConversationPanelContext: () => mocks.context,
+  useConversationPanelSession: (key: string) => (mocks.context.panelOf as (key: string) => PanelSession | undefined)(key),
 }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
 vi.mock('@fizz/agent-kit/features/chat/ContextRing', () => ({ ContextRing: () => null }))
@@ -188,6 +190,32 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
     mocks.effects[0]()
     expect(render()).toContain('data-slot="skeleton"')
     expect(gitStatus).toHaveBeenLastCalledWith('another-workspace')
+  })
+
+  it('面板里切分支的广播会触发重查，不用等轮末', async () => {
+    const { app, gitStatus } = setup()
+    const render = trackRenders(app)
+    render()
+    mocks.effects[0]!()
+    await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(1))
+
+    // 订阅广播 → 自增号变了 → 下一次渲染的取数 effect 再拉一次
+    mocks.effects[1]!()
+    notifyWorkspaceGitChanged('remote')
+    render()
+    mocks.effects[0]!()
+    await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(2))
+  })
+
+  it('新对话页一条工作区都没选时，git 入口置灰且不响应点击', () => {
+    const { app, panel } = setup()
+    // 标题句里还没挑项目：面板现场与全局都没有工作区 —— 面板里无事可做，入口应置灰
+    panel.workspaceId = ''
+    app.activeWorkspaceId = ''
+    app.activeWorkspace = null
+    const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
+    expect(html).toContain('disabled')
+    expect(html).toContain('先在标题里选一个工作区')
   })
 
   it('面板现场还没就绪时 git 入口仍可点，并回退到全局工作区拉状态', async () => {
