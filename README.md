@@ -117,6 +117,8 @@ No root, Termux or computer is needed, but model and API services still require 
 
 </details>
 
+To prepare a release, run `npm run version:set -- v0.1.3`. Before writing any version files, it checks Termux's ARM64 and x86_64 proot indices, downloads both packages to verify their SHA-256 hashes, and verifies the corresponding upstream source tag. It then updates the Android launcher's pinned version, hashes and source notice together with the application versions. This requires access to Termux and the public GitHub API; network errors, mismatched architectures or failed verification stop the command before version files are written. Commit the launcher changes along with the version files before pushing a tag. The workflow consumes these pinned inputs; it does not download an unchecked “latest” proot or automatically upgrade GitHub Actions majors.
+
 ### First turn
 
 1. Add a model under **Settings → AI → Models**: provider, API key, model name. OpenAI-compatible gateways also need a baseURL.
