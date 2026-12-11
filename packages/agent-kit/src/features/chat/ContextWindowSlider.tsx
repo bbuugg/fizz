@@ -66,7 +66,7 @@ export function ContextWindowSlider({
   }
 
   return (
-    <div className="space-y-2 border-t border-border/60 pt-3">
+    <div className="space-y-2 border-t border-border/60 py-3">
       <div className="flex items-baseline justify-between gap-3">
         <span id={labelId} className="text-xs font-medium text-foreground">
           {t('本会话上下文窗口')}

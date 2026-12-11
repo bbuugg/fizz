@@ -141,6 +141,7 @@ export function createConversationManageActions(
         const mcpServerIds = target?.mcpServerIds ?? draftSettings.mcpServerIds;
         const browserSettings = draftSettings.browserSettings;
         const reasoningEffort = draftSettings.reasoningEffort;
+        const contextWindow = target?.backend === 'builtin' ? draftSettings.contextWindow : null;
         /**
          * 新任务页选好的「权限答复」档：**随创建请求一起落库**（服务端建会话时就认它）。
          *
@@ -159,6 +160,7 @@ export function createConversationManageActions(
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...(contextWindow != null ? { contextWindow } : {}),
           ...(acpPermissionMode ? { acpPermissionMode } : {}),
         });
         /**
@@ -175,6 +177,7 @@ export function createConversationManageActions(
           ...(target?.configId ? { configId: target.configId } : {}),
           ...(target?.modelId ? { modelId: target.modelId } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
+          ...(contextWindow != null ? { contextWindow } : {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
           ...(acpPermissionMode ? { acpPermissionMode } : {}),

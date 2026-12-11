@@ -52,9 +52,13 @@ export function createTargetsActions(
       }
       persistReasoningEffort(conversationId, effort);
     },
-    setContextWindow: (contextWindow, scope) => {
+    setContextWindow: (contextWindow, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
-      if (!conversationId) return;
+      if (!conversationId) {
+        if (scopedSettingsOf(null, draftTabKey).chatTarget?.backend !== "builtin") return;
+        writeDraftSettings({ contextWindow }, draftTabKey);
+        return;
+      }
       persistContextWindow(conversationId, contextWindow);
 
       /**
@@ -84,7 +88,22 @@ export function createTargetsActions(
       rememberTarget(target);
       const conversationId = resolveConvId(scope);
       if (!conversationId) {
-        writeDraftSettings({ chatTarget: target }, draftTabKey);
+        const current = scopedSettingsOf(null, draftTabKey);
+        const config = target?.backend === "builtin"
+          ? ctx.get().models.find((model) => model.id === target.configId)
+          : undefined;
+        const maximum = target?.backend === "builtin"
+          ? resolveContextWindow(
+              config?.models,
+              target.modelId,
+              ctx.get().defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+            )
+          : undefined;
+        const contextWindow =
+          current.contextWindow != null && maximum !== undefined && current.contextWindow > maximum
+            ? maximum
+            : current.contextWindow;
+        writeDraftSettings({ chatTarget: target, ...(contextWindow !== current.contextWindow ? { contextWindow } : {}) }, draftTabKey);
       } else {
         // persist* 会先乐观改清单：下拉 / pill 立刻生效，不用等往返
         const existing = ctx.get().conversations.find((conversation) => conversation.id === conversationId);

@@ -65,10 +65,10 @@ export function ModelSelect({ app }: { app: AgentApp }) {
       : undefined
 
   /**
-   * 下拉底部「思考强度」的显示条件：只有这一轮确实会走**内置模型**才出现。
+   * 下拉底部「思考强度」的显示条件：当前选中目标确实会走**内置模型**才出现。
    *
    * - ACP 会话一律没有（`activeConversation.backend === 'acp'`）：即使绑定的 agent
-    *   被删，仍要先切到内置模型，档位才会生效；
+   *   被删，仍要先切到内置模型，档位才会生效；
    * - 切到外部 Agent（ACP）→ 使用同一卡片内的能力驱动面板；
    * - 选中的配置还没有具体模型 → 隐藏（没有可作用的档位）。
    *
@@ -79,7 +79,7 @@ export function ModelSelect({ app }: { app: AgentApp }) {
     app.chatTarget?.backend === 'builtin' &&
     !!app.chatTarget.configId &&
     !!app.chatTarget.modelId
-  const showContextWindow = !!activeConversation && showReasoningEffort
+  const showContextWindow = showReasoningEffort
   const selectedModelConfig = showContextWindow
     ? app.models.find((model) => model.id === app.chatTarget?.configId)
     : undefined

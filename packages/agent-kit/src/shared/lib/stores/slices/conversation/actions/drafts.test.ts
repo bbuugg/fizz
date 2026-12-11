@@ -32,6 +32,50 @@ beforeEach(() => { clearAcpCapabilityCache() })
 afterEach(() => { resetLayout([]); vi.unstubAllGlobals() })
 
 describe('每颗新对话自己的现场', () => {
+  it('上下文窗口只写本草稿，随创建请求落库且清单不依赖服务端回显', async () => {
+    const { store, api } = makeStore()
+    store.getState().createConversationDraft('a')
+    store.getState().createConversationDraft('b')
+    const target = { backend: 'builtin' as const, configId: 'cfg', modelId: 'model' }
+    store.getState().setChatTarget(target, null, 'a')
+    agentAppFrom(store.getState(), null, 'a').setContextWindow(48_000)
+    expect(store.getState().scopedSettingsOf(null, 'a').contextWindow).toBe(48_000)
+    expect(store.getState().scopedSettingsOf(null, 'b').contextWindow).toBeUndefined()
+    expect(store.getState().draftSettings.contextWindow).toBeUndefined()
+    api.createConversation.mockResolvedValueOnce({ id: 'created', workspaceId: 'ws-a' })
+    await store.getState().newConversation('ws-a', undefined, target, undefined, 'a')
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({ contextWindow: 48_000 }))
+    expect(store.getState().scopedSettingsOf('created').contextWindow).toBe(48_000)
+  })
+
+  it('草稿恢复模型上限后创建不传覆盖值', async () => {
+    const { store, api } = makeStore()
+    store.getState().createConversationDraft('a')
+    const app = agentAppFrom(store.getState(), null, 'a')
+    app.setChatTarget({ backend: 'builtin', configId: 'cfg', modelId: 'model' })
+    app.setContextWindow(48_000)
+    expect(store.getState().scopedSettingsOf(null, 'a').contextWindow).toBe(48_000)
+    app.setContextWindow(null)
+    await store.getState().newConversation('ws-a', undefined, { backend: 'builtin', configId: 'cfg', modelId: 'model' }, undefined, 'a')
+    expect(api.createConversation.mock.calls[0][0]).not.toHaveProperty('contextWindow')
+  })
+
+  it('草稿切小模型时收窄窗口，创建 ACP 时不携带内置窗口', async () => {
+    const { store, api } = makeStore()
+    store.getState().createConversationDraft('a')
+    store.setState({ models: [{ id: 'cfg', models: [
+      { id: 'large', contextWindow: 128_000 },
+      { id: 'small', contextWindow: 32_000 },
+    ] }] as AgentStore['models'] })
+    const app = agentAppFrom(store.getState(), null, 'a')
+    app.setChatTarget({ backend: 'builtin', configId: 'cfg', modelId: 'large' })
+    app.setContextWindow(96_000)
+    app.setChatTarget({ backend: 'builtin', configId: 'cfg', modelId: 'small' })
+    expect(store.getState().scopedSettingsOf(null, 'a').contextWindow).toBe(32_000)
+    await store.getState().newConversation('ws-a', undefined, { backend: 'acp', configId: 'agent' }, undefined, 'a')
+    expect(api.createConversation.mock.calls[0][0]).not.toHaveProperty('contextWindow')
+  })
+
   it('从标签视图修改通用配置只写本草稿，创建时向对应会话下发', async () => {
     const { store, api } = makeStore()
     api.probeAcpCapabilities.mockResolvedValue({
