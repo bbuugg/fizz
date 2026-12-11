@@ -1,4 +1,4 @@
-/** 防回归：手机文件树的独立长按菜单也要屏蔽原生选择 / callout，且不吞桌面右键或触摸滚动。 */
+/** 防回归：手机长按屏蔽原生选择 / callout，但不误伤触屏笔记本鼠标选字、可选文本区、行内编辑或滚动。 */
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -16,8 +16,13 @@ describe('TreeRow 手机长按', () => {
 
   it('共享样式只在触屏触发区禁选，且不误伤行内编辑或滚动', () => {
     const css = readFileSync(new URL('../../../../ui/src/touch-menu.css', import.meta.url), 'utf8')
-    expect(css).toMatch(/@media\s*\(any-pointer:\s*coarse\)/)
-    expect(css).toMatch(/\.touch-menu-trigger\s*\{[^}]*-webkit-user-select:\s*none;[^}]*user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+    // 按主指针判断：触屏笔记本不能仅因存在触屏就被禁选。
+    expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)/)
+    expect(css).not.toMatch(/any-pointer\s*:/)
+    // diff 等显式允许选字的触发区必须排除，不能退回整个触发区禁选。
+    expect(css).toMatch(/\.touch-menu-trigger:not\(\[data-allow-select\]\)\s*\{[^}]*-webkit-user-select:\s*none;[^}]*user-select:\s*none;[^}]*-webkit-touch-callout:\s*none;/)
+    expect(css).not.toMatch(/\.touch-menu-trigger\s*\{[^}]*user-select:\s*none;/)
     expect(css).toMatch(/\.touch-menu-trigger\s+:where\(input,\s*textarea,\s*\[contenteditable\]:not\(\[contenteditable="false"\]\)\)\s*\{[^}]*user-select:\s*text;[^}]*-webkit-touch-callout:\s*default;/)
     expect(css).not.toMatch(/touch-action\s*:/)
   })
