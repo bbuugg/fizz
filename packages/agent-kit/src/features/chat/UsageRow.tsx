@@ -7,13 +7,14 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { type TurnUsage } from "@fizz/contracts/types";
 
 /**
- * 一轮结束后的**用量统计**：一颗图标按钮，点击出卡片（TPS / 各项 token / 缓存命中率 / 耗时）。
+ * 一轮结束后的**用量统计**：悬停图标即出卡片（TPS / 各项 token / 缓存命中率 / 耗时）。
  *
  * 为什么从「一整行文字」改成「一颗图标 + 按需卡片」（用户要求）：那一行（输入 / 输出 /
  * 合计 / 思考 / 缓存 / 耗时）比正文还宽，每条助手消息下面都挂一条，把消息列表压得很碎；
  * 而这些数字是**偶尔核对**的元信息，不是每次都要读的正文。收成一颗图标后，
  * 它和「复制 / 编辑 / 删除」那排操作按钮**同一形态、同一套样式**，视觉上归为「操作」而不是「内容」。
- * 仅点击打开：避免鼠标经过操作行就弹出统计，也让触屏与键盘使用同一条交互链路。
+ * 鼠标悬停即开、离开图标与卡片即关；复用 Popover 的安全移动区，允许移入卡片核对数字。
+ * 触屏与键盘仍可点击打开，悬停不抢焦点，Escape 可关闭。
  *
  * 图标沿用圆环那套（`Gauge`）：它与输入框那栏的上下文用量圆环是「同一类信息」的两种粒度
  * —— 那颗是「整个会话的上下文占用」，这颗是「这一轮的账目」。
@@ -81,18 +82,17 @@ export function UsageRow({
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
+      <PopoverTrigger asChild openOnHover delay={0} closeDelay={0}>
         {/* 与 `MessageActionRow` 里的复制按钮同一套样式（无边框、hover 底色） */}
         <button
           type="button"
-          title={estimating ? t("本轮用量（估算）") : t("本轮用量")}
           aria-label={estimating ? t("本轮用量（估算）") : t("本轮用量")}
           className="rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
-          <Gauge className="size-4" />
+          <Gauge aria-hidden="true" className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-64 p-4">
+      <PopoverContent side="top" align="start" initialFocus={false} className="w-64 p-4">
         <div className="space-y-1.5 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-foreground">
             <Gauge className="size-3.5" />

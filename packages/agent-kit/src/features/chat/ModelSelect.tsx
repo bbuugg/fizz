@@ -150,7 +150,6 @@ export function ModelSelect({ app }: { app: AgentApp }) {
                   <ContextWindowSlider
                     maximum={contextWindowMaximum}
                     value={effectiveContextWindow}
-                    override={app.contextWindowOverride}
                     onChange={app.setContextWindow}
                   />
                 )}

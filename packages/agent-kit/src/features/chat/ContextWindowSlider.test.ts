@@ -1,4 +1,4 @@
-/** 回归：会话窗口滑块不得低于 20k、不得越过模型上限，并且只在提交时保存。 */
+/** 回归：窗口滑块保持范围与提交语义，移除说明和恢复按钮后仍可拖到模型上限。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -32,7 +32,6 @@ function render(props: Partial<ComponentProps<typeof ContextWindowSlider>> = {})
   const html = renderToStaticMarkup(createElement(ContextWindowSlider, {
     maximum: 200_000,
     value: 200_000,
-    override: null,
     onChange,
     ...props,
   }))
@@ -45,7 +44,7 @@ beforeEach(() => {
 
 describe('ContextWindowSlider', () => {
   it('limits the slider to a 20k minimum and the selected model maximum', () => {
-    const { slider, html } = render({ maximum: 200_000, value: 80_000, override: 80_000 })
+    const { slider, html } = render({ maximum: 200_000, value: 80_000 })
     expect(MIN_CONTEXT_WINDOW).toBe(20_000)
     expect(slider?.min).toBe(20)
     expect(slider?.max).toBe(200)
@@ -54,8 +53,11 @@ describe('ContextWindowSlider', () => {
       'aria-valuetext': '80,000 tokens',
     })
     expect(slider?.thumbProps?.['aria-labelledby']).toBeTruthy()
-    expect(slider?.thumbProps?.['aria-describedby']).toBeTruthy()
-    expect(html).toContain('最小 20k，模型上限 200k tokens；运行中下一步生效，未运行时下轮生效')
+    expect(slider?.thumbProps?.['aria-describedby']).toBeUndefined()
+    expect(html).not.toContain('运行中下一步生效')
+    expect(html).not.toContain('恢复模型上限')
+    expect(html).toContain('本会话上下文窗口')
+    expect(html).toContain('80,000 tokens')
   })
 
   it('keeps a non-round model cap reachable and restores follow-model behavior at the cap', () => {
@@ -63,7 +65,7 @@ describe('ContextWindowSlider', () => {
     expect(contextWindowSliderPosition(32_768, 32_768)).toBe(33)
     expect(contextWindowAtSliderPosition(33, 32_768)).toBe(32_768)
 
-    const { slider, onChange } = render({ maximum: 32_768, value: 32_000, override: 32_000 })
+    const { slider, onChange } = render({ maximum: 32_768, value: 32_000 })
     slider?.onValueCommitted?.([33])
     expect(onChange).toHaveBeenCalledWith(null)
     slider?.onValueCommitted?.([25])

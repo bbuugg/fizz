@@ -1,7 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Button } from '@fizz/ui/button'
 import { Slider } from '@fizz/ui/slider'
-import { formatContextWindow } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
 
@@ -24,18 +22,15 @@ export function contextWindowAtSliderPosition(position: number, maximum: number)
 export function ContextWindowSlider({
   maximum,
   value,
-  override,
   onChange,
 }: {
   maximum: number
   /** Effective session value, already capped at the selected model's maximum. */
   value: number
-  override: number | null
   onChange: (value: number | null) => void
 }) {
   const t = useT()
   const labelId = useId()
-  const helpId = useId()
   const [previewPosition, setPreviewPosition] = useState<number | null>(null)
 
   useEffect(() => {
@@ -94,31 +89,8 @@ export function ContextWindowSlider({
         thumbProps={{
           'aria-labelledby': labelId,
           'aria-valuetext': `${previewWindow.toLocaleString()} tokens`,
-          'aria-describedby': helpId,
         }}
       />
-      <div className="flex items-start justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-        <p id={helpId}>
-          {t('最小 {min}，模型上限 {max} tokens；运行中下一步生效，未运行时下轮生效', {
-            min: formatContextWindow(MIN_CONTEXT_WINDOW),
-            max: formatContextWindow(maximum),
-          })}
-        </p>
-        {override !== null && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="-mt-1 h-7 shrink-0 px-2 text-xs"
-            onClick={() => {
-              setPreviewPosition(null)
-              onChange(null)
-            }}
-          >
-            {t('恢复模型上限')}
-          </Button>
-        )}
-      </div>
     </div>
   )
 }
