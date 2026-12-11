@@ -11,9 +11,9 @@ const arch = { arm64: ['aarch64', 'arm64-v8a'], amd64: ['x86_64', 'x86_64'] }[pr
 if (!arch) throw new Error('运行环境只支持 arm64 / amd64')
 const [termuxArch, abi] = arch
 const packages = [
-  ['proot', '5.1.107.104', 'p', {
-    aarch64: 'deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db',
-    x86_64: '4d921259207f8eb12e454771de21591427233a8a06cdd1352a33673d658d0eef'
+  ['proot', '5.1.107.105', 'p', {
+    aarch64: 'da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439',
+    x86_64: '34ffe5451db21351365202c4932b0713d668628c34aad4a04046fe2dacc9e388'
   }],
   ['libtalloc', '2.5.0', 'libt', {
     aarch64: '556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7',
@@ -72,7 +72,7 @@ const noticeEnd = tallocHeader.indexOf('*/')
 if (noticeEnd === -1) throw new Error('libtalloc 版权声明缺失')
 await writeFile('notices/libtalloc-notice.txt', tallocHeader.slice(0, noticeEnd + 2) + '\n')
 await writeFile('notices/SOURCES.txt', `Android launcher components (run as separate processes):
-PRoot 5.1.107.104, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.104
+PRoot 5.1.107.105, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.105
 libtalloc 2.5.0, LGPL-3.0-or-later: https://download.samba.org/pub/talloc/talloc-2.5.0.tar.gz
 libandroid-shmem 0.7, BSD-3-Clause: https://github.com/termux/libandroid-shmem/tree/v0.7
 Termux build recipes and Android patches: https://github.com/termux/termux-packages
