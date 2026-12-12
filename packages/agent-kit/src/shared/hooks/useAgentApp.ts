@@ -346,6 +346,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     selectWorkspace: draftTabKey
       ? (workspaceId: string | null, _openNewest = true) => s.selectDraftWorkspace(draftTabKey, workspaceId)
       : s.selectWorkspace,
+    /** 新建工作区只设置新标签，不通过来源草稿的作用域包装。 */
+    selectDraftWorkspace: s.selectDraftWorkspace,
     /** 打开某个会话（会拉完整消息）；传 null 回到空态 */
     openConversation: s.openConversation,
     /** 会话历史加载失败后的重试（重跑 loadConversation） */

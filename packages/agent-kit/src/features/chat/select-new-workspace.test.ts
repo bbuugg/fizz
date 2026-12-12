@@ -1,7 +1,5 @@
-// 防止新建 / 登记工作区后选中时顺手打开该工作区的旧会话：
-// selectWorkspace 默认 openNewest=true，与紧随其后的 openConversation(null) 两步竞速。
-// 同时钉住「要开新对话标签」：只退空态时主区域可能还停在文件 / 终端标签上。
-import { describe, expect, it, vi } from 'vitest'
+// 防回归：新工作区只写新标签的草稿，不修改来源草稿的工作区与正文，也不打开旧会话。
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 
@@ -11,22 +9,30 @@ vi.mock('./conversation-tabs', () => ({ openNewConversationTab: tabs.openNewConv
 import { selectNewWorkspace } from './select-new-workspace'
 
 describe('selectNewWorkspace', () => {
-  it('选中工作区时关掉 openNewest，再回到空会话', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    tabs.openNewConversationTab.mockReturnValue('chat:new')
+  })
+
+  it('只设置新标签的工作区，不能调用来源草稿的 selectWorkspace', () => {
     const app = {
       selectWorkspace: vi.fn(),
+      selectDraftWorkspace: vi.fn(),
       openConversation: vi.fn().mockResolvedValue(undefined),
     } as unknown as AgentApp
     const workspace = { id: 'ws-new' } as AgentWorkspace
 
     selectNewWorkspace(app, workspace)
 
-    expect(app.selectWorkspace).toHaveBeenCalledWith('ws-new', false)
+    expect(app.selectWorkspace).not.toHaveBeenCalled()
+    expect(app.selectDraftWorkspace).toHaveBeenCalledWith('chat:new', 'ws-new')
     expect(app.openConversation).toHaveBeenCalledWith(null)
   })
 
   it('顺手开一颗新对话标签（主区域可能停在别的标签上）', () => {
     const app = {
       selectWorkspace: vi.fn(),
+      selectDraftWorkspace: vi.fn(),
       openConversation: vi.fn().mockResolvedValue(undefined),
     } as unknown as AgentApp
     tabs.openNewConversationTab.mockClear()
