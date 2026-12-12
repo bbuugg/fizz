@@ -41,7 +41,7 @@ import {
   spawnBackgroundShell
 } from '@fizz/tools'
 import { getAcpImageSupport, runAcpAgent } from '@fizz/acp'
-import { discoverServerPlugins, withRuntimeConfig } from './plugin-roots'
+import { discoverChatPlugins, withRuntimeConfig } from './plugin-roots'
 import { refreshPluginModels } from './plugin-models'
 import { serverSkillsForAgent } from './skill-roots'
 import { initialConversationTitle, scheduleConversationTitle } from './conversation-title'
@@ -820,26 +820,24 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
      * 只记一行日志（`loadPlugins` 内部逐项 try/catch），绝不因为一个坏插件拖垮整轮对话。
      *
      * 停用清单按来源分开（内置 / 用户级认全局偏好，项目级认项目偏好），组装规则只有一份：
-     * `discoverServerPlugins`（见 `plugin-roots.ts`）—— 这里、插件路由、模型收集共用它，
+     * `discoverChatPlugins`（见 `plugin-roots.ts`）沿用同一份发现规则并筛选远端可用插件，
      * 免得某处漏扫了内置插件。
      */
-    // 远端工作区首期不加载项目级 / 用户级插件：它们的工具与配置都按本地路径装配
-    // （工作区级插件要读 `<工作区>/.fizz`），远端下只会拿 POSIX 路径当本地路径用。
-    if (!remoteWorkspace) {
-      try {
-        const descriptors = await discoverServerPlugins({
-          workspaceId: workspace.id,
-          workspacePath: workspace.path
-        })
-        // 运行时配置（plugins.yml + 设置页里填的值）在挂载前合上：插件读 `config.xxx`
-        const { loaded, errors } = await loadPlugins(withRuntimeConfig(descriptors.filter((d) => d.enabled)))
-        for (const err of errors) console.warn('[server] 插件加载失败（已跳过）：', err)
-        for (const item of loaded) {
-          plugins.push({ plugin: item.plugin, config: item.config })
-        }
-      } catch (err) {
-        console.warn('[server] 插件发现失败（继续跑内置能力）：', err)
+    // 远端只加载与本地目录无关的内置时间感知，其余插件仍跳过。
+    try {
+      const descriptors = await discoverChatPlugins({
+        workspaceId: workspace.id,
+        workspacePath: workspace.path,
+        remote: !!remoteWorkspace
+      })
+      // 运行时配置（plugins.yml + 设置页里填的值）在挂载前合上：插件读 `config.xxx`
+      const { loaded, errors } = await loadPlugins(withRuntimeConfig(descriptors))
+      for (const err of errors) console.warn('[server] 插件加载失败（已跳过）：', err)
+      for (const item of loaded) {
+        plugins.push({ plugin: item.plugin, config: item.config })
       }
+    } catch (err) {
+      console.warn('[server] 插件发现失败（继续跑内置能力）：', err)
     }
 
     /**
