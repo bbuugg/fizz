@@ -6,10 +6,16 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { ContextWindowSlider } from './ContextWindowSlider'
 import { ModelSelect } from './ModelSelect'
 
-const mocks = vi.hoisted(() => ({ slider: null as ComponentProps<typeof ContextWindowSlider> | null }))
+const mocks = vi.hoisted(() => ({
+  slider: null as ComponentProps<typeof ContextWindowSlider> | null,
+  picker: null as { onChange?: (target: unknown) => void } | null,
+}))
 
 vi.mock('@fizz/agent-kit/features/chat/ModelPicker', () => ({
-  ModelPicker: ({ footer }: { footer?: import('react').ReactNode }) => footer ?? null,
+  ModelPicker: (props: { footer?: import('react').ReactNode; onChange?: (target: unknown) => void }) => {
+    mocks.picker = props
+    return props.footer ?? null
+  },
 }))
 vi.mock('@fizz/agent-kit/features/chat/ReasoningEffortPanel', () => ({ ReasoningEffortPanel: () => null }))
 vi.mock('@fizz/agent-kit/features/chat/AcpOptionsPanel', () => ({ AcpOptionsPanel: () => null, acpOptionsState: vi.fn() }))
@@ -33,13 +39,14 @@ function render(patch: Partial<AgentApp> = {}) {
     chatTarget: { backend: 'builtin', configId: 'cfg', modelId: 'model' },
     contextWindowOverride: 80_000,
     setContextWindow: vi.fn(),
+    setChatTarget: vi.fn(),
     ...patch,
   } as unknown as AgentApp
   const html = renderToStaticMarkup(createElement(ModelSelect, { app }))
   return { app, html, slider: mocks.slider }
 }
 
-beforeEach(() => { mocks.slider = null })
+beforeEach(() => { mocks.slider = null; mocks.picker = null })
 
 describe('模型选择面板的上下文窗口', () => {
   it('草稿选好内置模型即可显示，沿用该草稿的值和保存入口', () => {
@@ -67,5 +74,22 @@ describe('模型选择面板的上下文窗口', () => {
   ] as AgentApp['chatTarget'][] )('目标未选完整或为 ACP 时不显示：%j', (chatTarget) => {
     render({ chatTarget })
     expect(mocks.slider).toBeNull()
+  })
+})
+
+/** 防回归：探测在途不能把模型选择锁死；连点的中间那几次由 store 合并（见 `persistTarget`）。 */
+describe('探测在途时切换模型', () => {
+  const next = { backend: 'builtin', configId: 'cfg', modelId: 'next' } as const
+
+  it('ACP 配置还在读：照常切', () => {
+    const { app } = render({ acpConfigLoading: true })
+    mocks.picker?.onChange?.(next)
+    expect(app.setChatTarget).toHaveBeenCalledWith(next)
+  })
+
+  it('切 Agent 的握手期间仍然冻结', () => {
+    const { app } = render({ preparingSend: true })
+    mocks.picker?.onChange?.(next)
+    expect(app.setChatTarget).not.toHaveBeenCalled()
   })
 })

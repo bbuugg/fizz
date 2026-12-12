@@ -453,7 +453,14 @@ export function createConversationCore(deps: ConvDeps) {
       }));
     };
     applyLocal();
-    const send = () => api.setConversationTarget(
+    const send = () => {
+      /**
+       * 排队期间已经被更新的一笔覆盖（用户连点几个模型）→ 直接跳过：不为中间那次选择
+       * 白跑一次探测（ACP 要起进程）。第一笔已经在飞、取消不了，但它回来的结果同样会被
+       * `targetRequests` 判成过期而丢弃，最终落定的只有用户最后一次选择。
+       */
+      if (targetRequests.get(conversationId) !== request) return Promise.resolve(null);
+      return api.setConversationTarget(
         conversationId,
         target
           ? {
@@ -464,6 +471,7 @@ export function createConversationCore(deps: ConvDeps) {
             }
           : { backend: null, configId: null, modelId: null },
       );
+    };
     // 同一会话的快速切换串行发出，服务端最终模型必须是用户最后一次选择。
     const previous = targetWrites.get(conversationId);
     const write = (previous ? previous.then(send, send) : send())

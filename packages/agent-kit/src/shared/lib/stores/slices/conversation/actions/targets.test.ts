@@ -588,3 +588,43 @@ describe('setChatTarget：选中即记住上次的模型', () => {
     expect(store.has(LAST_KEY)).toBe(false)
   })
 })
+
+/**
+ * 防回归：探测在途时用户可以继续点别的模型（UI 不再锁）。
+ *
+ * 同会话的写入本来就串行排队，这里再加一条：**排队期间已经被覆盖的那一笔直接跳过**，
+ * 不为中间那次选择白跑一次探测（ACP 要起进程）。第一笔在飞取消不了，但它的回包会被
+ * `targetRequests` 判成过期而丢弃。
+ */
+describe('persistTarget：连点模型只落最后一次', () => {
+  function stubStorage(): void {
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => undefined,
+    })
+  }
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('中间那一笔不发请求，最终落定的是最后一次选择', async () => {
+    stubStorage()
+    const { api, slice } = makeStore()
+    const gate = deferred<ConversationTargetResult | null>()
+    api.setConversationTarget.mockImplementationOnce(() => gate.promise)
+    const change = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string },
+      scope: string
+    ) => void
+
+    change({ backend: 'builtin', configId: 'cfg-b', modelId: 'model-b' }, FOCUS)
+    change({ backend: 'builtin', configId: 'cfg-c', modelId: 'model-c' }, FOCUS)
+    change({ backend: 'builtin', configId: 'cfg-a', modelId: 'model-a' }, FOCUS)
+    gate.resolve(null)
+
+    // 第一笔（在飞）+ 最后一笔；中间那笔被跳过
+    await vi.waitFor(() => expect(api.setConversationTarget).toHaveBeenCalledTimes(2))
+    expect(api.setConversationTarget.mock.calls.at(-1)?.[1]).toMatchObject({
+      configId: 'cfg-a',
+      modelId: 'model-a',
+    })
+  })
+})
