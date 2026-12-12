@@ -12,15 +12,17 @@
  * 选择器规则塞进产物 —— LightningCSS 对非法**选择器**不报警，只有非法**声明值**才报，
  * 所以这类脏规则会静悄悄地留在 CSS 里（真要去翻，搜产物里的 `data-size` 就能看到那条）。
  *
- * Monaco 资源不走 CDN：loader.config 指向本地静态目录 /monaco-editor/vs
+ * Monaco 资源不走 CDN：`vs` 指向本地静态目录 `/monaco-editor/vs`
  * （由 scripts/copy-monaco.cjs 在 dev / build 前复制到 public/monaco-editor）。
+ * 这份路径配置搬到了 `shared/lib/monaco-loader`，编辑器与启动预热（`useMonacoWarmup`）
+ * 共用同一份，这里只负责在模块加载时先把它设好。
  *
  * 加载态：`@monaco-editor/react` 在 `editor.main` 落地前会把 `loading` 节点塞进一个
  * 居中容器（`height/width:100%` + `justify-center items-center`），默认值是**裸的
  * `"Loading..."` 文本** —— 既没样式、也不跟语言走。这里换成 shadcn 的 `Spinner` +
  * 一句 `加载中…`（这条文案在 `i18n` 里有英文对照，别写死）。
  */
-import Editor, { loader } from '@monaco-editor/react'
+import Editor from '@monaco-editor/react'
 import { Braces, Check, Code, Copy, Download, Hash, Lock, WrapText } from 'lucide-react'
 import {
   type ComponentProps,
@@ -50,20 +52,10 @@ import {
   useThemeRevision
 } from '@fizz/agent-kit/shared/lib/code-theme'
 import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
+import { configureMonacoLoader } from '@fizz/agent-kit/shared/lib/monaco-loader'
 
-loader.config({
-  paths: {
-    // Monaco 静态目录挂在站点根：web（http）下用绝对路径 `/monaco-editor/vs`；
-    // 桌面端是 `file://` 加载（loadFile），绝对路径会被解析成文件系统根
-    // （`file:///C:/monaco-editor/...`）→ ERR_FILE_NOT_FOUND，必须相对 index.html 解析
-    // （public/monaco-editor 会随构建拷到 renderer 产物旁边）。
-    // 若以后 web 配了 basePath，`/monaco-editor/vs` 这里要跟着加前缀。
-    vs:
-      window.location.protocol === 'file:'
-        ? new URL('monaco-editor/vs/', document.baseURI).href
-        : '/monaco-editor/vs'
-  }
-})
+// 模块加载时先设好 vs 路径（与启动预热共用，见 `monaco-loader.ts`）
+configureMonacoLoader()
 
 /**
  * Chrome 扩展（MV3）下的 worker 引导壳替换。

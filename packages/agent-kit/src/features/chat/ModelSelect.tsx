@@ -21,7 +21,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
 import { ContextWindowSlider } from '@fizz/agent-kit/features/chat/ContextWindowSlider'
-import { AcpOptionsPanel, acpOptionsState } from '@fizz/agent-kit/features/chat/AcpOptionsPanel'
+import { AcpOptionsPanel } from '@fizz/agent-kit/features/chat/AcpOptionsPanel'
 import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
@@ -98,13 +98,16 @@ export function ModelSelect({ app }: { app: AgentApp }) {
         app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
       )
     : undefined
+
   return (
     <ModelPicker
       models={app.models}
       acpAgents={app.acpAgents}
       value={app.chatTarget}
       onChange={(target) => {
-        if (!app.acpConfigLoading && !app.preparingSend) app.setChatTarget(target)
+        // 探测在途也允许换：同会话的切换本来就串行排队，且只应用最后一次的回包
+        // （见 `persistTarget`），中间那几次连请求都不发。切 Agent 的握手期间才冻结。
+        if (!app.preparingSend) app.setChatTarget(target)
       }}
       // 本轮结束前不能换 Agent；同一 Agent 的模型仍按既有规则下一轮生效。
       // ⚠️ 不要带 `preparingSend`：切 agent 的握手里它也会被置 true（`persistTarget`
@@ -125,19 +128,9 @@ export function ModelSelect({ app }: { app: AgentApp }) {
       closeOnSelect={false}
       // ACP agent 的会话配置（模式 / 思考强度 / 其它 configOptions）：
       // 进它的二级时在右侧列出来，切换立刻下发 / 记进草稿。
-      // ⚠️ 只有真有内容（或正在探测）才返回节点：返回一个「渲染结果是 null」的组件
-      // 也会让 `ModelPicker` 认为有右列，加宽后留一片空白。
-      asideForAcpAgent={(agent) => {
-        const state = acpOptionsState(app, agent)
-        const visible =
-          state.needsProbe ||
-          !!state.loading ||
-          !!state.error ||
-          (state.modes?.available.length ?? 0) > 0 ||
-          (state.thought?.options.length ?? 0) > 0 ||
-          state.options.length > 0
-        return visible ? <AcpOptionsPanel app={app} agent={agent} /> : null
-      }}
+      // ⚠️ **始终返回**：右列常驻，宽度不随内容伸缩。有些模型本来没有任何选项，
+      // 若按内容决定列在不在，切换模型时整块列表会先胀后缩、闪一下；空就空在列里。
+      asideForAcpAgent={(agent) => <AcpOptionsPanel app={app} agent={agent} />}
       {...(showReasoningEffort
         ? {
             footer: (
