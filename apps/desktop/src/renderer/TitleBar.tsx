@@ -7,14 +7,12 @@
  * 左侧：品牌区（应用 logo + 名字，从 AI Agent 侧栏顶部搬过来的 —— 侧栏收起后整条会消失，
  * 品牌不该跟着没）。品牌右侧是**菜单条**（目前只有「视图」：放大 / 缩小 / 重置缩放 / 全屏 / 窗口置顶）。
  *
- * 右侧：**AI 助手**开关键（靠窗口控制键左侧）。助手是全局右侧
- * 停靠面板，入口放窗口级 chrome 上才哪儿都能点到；web 的 `WebTitleBar` 也是同一位置
- * （右上角）。窗口置顶在「视图」菜单里（带勾选），不再是独立图钉键。
+ * 窗口置顶在「视图」菜单里（带勾选），不再是独立图钉键。
  *
  * 「应用日志」入口**已从这里移走**，下沉到**底部状态栏最右端**（`LogsButton`）—— 它低频、
  * 属全局工具，交给状态栏的 `actions` 槽。
  *
- * 窗口级工具只留「菜单条 + AI 助手」（窗口控制键除外），**中间**是命令面板的搜索框。
+ * 窗口级工具只留菜单条与命令面板的搜索框（窗口控制键除外）。
  * 除此之外刻意不再放别的功能入口：侧边栏折叠在各侧栏自己身上（AgentSidebar /
  * HostsSidebar 里那颗按钮），退出走系统窗口控制与菜单。
  *
@@ -26,8 +24,8 @@
  * 没有 window.api.app.platform）。
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Copy, Minus, Sparkles, Square, X } from 'lucide-react'
-import { AppBrand, setAssistantPanelOpen, useAssistantPanelOpen } from '@fizz/agent-kit'
+import { Copy, Minus, Square, X } from 'lucide-react'
+import { AppBrand } from '@fizz/agent-kit'
 import { MobileSidebarToggle } from '@fizz/agent-kit/shell/layout/MobileSidebarToggle'
 import { TitleBarSearch } from '@fizz/agent-kit/shell/layout/TitleBarSearch'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -71,8 +69,6 @@ export function TitleBar() {
    * 重启后仍是上次退出时的状态。
    */
   const [onTop, setOnTop] = useState(() => window.fizzWindow.loadMainAlwaysOnTop())
-  // 助手开关：模块级单例状态，与 app-shell 里那份是同一个（同一份 bundle，见 index.ts 导出说明）
-  const assistantOpen = useAssistantPanelOpen()
   /** 「视图」菜单开合（受控：Alt+V 要在渲染端把它打开） */
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
 
@@ -262,28 +258,10 @@ export function TitleBar() {
         动了 —— 空白处必须留给窗口拖拽（顶栏整条是 `app-drag`，见文件头）。
 
         窄到手机宽度（`<md`）时这层改为**靠右**：搜索框只剩一颗图标（文字隐藏、宽度收到
-        `w-7`），再居中就会孤零零飘在中间；贴到右端与 AI 助手入口挨着，视觉上并进右侧那组
-        窗口级按钮。宽屏仍是居中一条横贯的框。
+        `w-7`），宽屏仍是居中一条横贯的框。
       */}
       <div className="flex min-w-0 flex-1 items-center justify-end px-2 md:justify-center">
         <TitleBarSearch className="app-no-drag w-7 max-md:bg-transparent max-md:hover:bg-foreground/10 md:w-full md:max-w-xs" />
-      </div>
-
-      {/*
-        AI 助手（右上角，靠窗口控制键左侧）：全局右侧停靠面板的入口。桌面上直接调
-        `setAssistantPanelOpen` 读写与 app-shell 同一份单例状态，AppShell 会跟着重渲染。
-        `app-no-drag` 必须加：否则点它会变成拖窗口。样式复用同条的 `TitleBarButton`。
-      */}
-      <div className="app-no-drag flex items-center">
-        <TitleBarButton
-          title={assistantOpen ? '关闭 AI 助手' : '打开 AI 助手'}
-          active={assistantOpen}
-          // 与搜索图标同形：24px 高 + 圆角，上下各留 4px（不再贴满标题栏整高）
-          inset
-          onClick={() => setAssistantPanelOpen(!assistantOpen)}
-        >
-          <Sparkles className="size-3.5" />
-        </TitleBarButton>
       </div>
 
       {!IS_MAC && (
@@ -323,15 +301,12 @@ export function TitleBar() {
 function TitleBarButton({
   title,
   destructive,
-  active,
   inset = false,
   onClick,
   children
 }: {
   title: string
   destructive?: boolean
-  /** 开关类按钮的开启态（目前只有 AI 助手）：图标用主题色，与 web 端 `AiAssistantButton` 一致 */
-  active?: boolean
   /**
    * 与顶栏那颗搜索图标同形：高度收到 `h-6`、`rounded-md`，上下各留 4px。
    *
@@ -343,7 +318,7 @@ function TitleBarButton({
   children: ReactNode
 }) {
   /**
-   * 开启态 / 普通态统一用「淡前景色」hover（与搜索图标一致）。
+   * 控制按钮统一用「淡前景色」hover（与搜索图标一致）。
    *
    * `inset` 时宽度也跟搜索图标一致（`w-7`）：图标只有 14px，`w-11` 会在左右各多出
    * 15px 空白，看起来像「图标缩在中间」。窗口控制键要保持 44px 的点击宽度，不开 `inset`。
@@ -355,17 +330,14 @@ function TitleBarButton({
     <button
       type="button"
       title={title}
-      aria-pressed={active}
       onClick={onClick}
       className={
-        active
-          ? `${base} text-primary hover:bg-foreground/10 hover:text-primary`
-          : destructive
-            // shadcn v4 没有 --destructive-foreground token（Button 的 destructive 变体也是
-            // bg-destructive text-white）：写 text-destructive-foreground 会因 token 缺失
-            // 静默不生成，图标停在灰色
-            ? `${base} text-muted-foreground hover:bg-destructive hover:text-white`
-            : `${base} text-muted-foreground hover:bg-foreground/10 hover:text-foreground`
+        destructive
+          // shadcn v4 没有 --destructive-foreground token（Button 的 destructive 变体也是
+          // bg-destructive text-white）：写 text-destructive-foreground 会因 token 缺失
+          // 静默不生成，图标停在灰色
+          ? `${base} text-muted-foreground hover:bg-destructive hover:text-white`
+          : `${base} text-muted-foreground hover:bg-foreground/10 hover:text-foreground`
       }
     >
       {children}

@@ -47,11 +47,19 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', storage)
 })
 
-it('SSH 目标与会话一起落盘恢复，旧存档不凭空绑定目标', () => {
-  saveAssistantConversation('ssh', turn('日志'), 100, { hostId: 'h1', cwd: '/var/log' })
-  saveAssistantConversation('old', turn('项目'), 101)
-  expect(loadAssistantStore().conversations.ssh.remoteTarget).toEqual({ hostId: 'h1', cwd: '/var/log' })
-  expect(loadAssistantStore().conversations.old.remoteTarget).toBeUndefined()
+it('忽略旧存档中的 SSH 执行目标', () => {
+  storage.setItem('fizz.agent.assistant.conversations.v2', JSON.stringify({
+    activeId: 'ssh',
+    conversations: {
+      ssh: {
+        sessionId: 'ssh', messages: turn('日志'), updatedAt: 100,
+        remoteTarget: { hostId: 'h1', cwd: '/var/log' }
+      },
+      old: { sessionId: 'old', messages: turn('项目'), updatedAt: 101 }
+    }
+  }))
+  expect(loadAssistantStore().conversations.ssh).not.toHaveProperty('remoteTarget')
+  expect(loadAssistantStore().conversations.old).not.toHaveProperty('remoteTarget')
 })
 
 afterEach(() => {

@@ -6,11 +6,9 @@
  * 用户要的是「在任意标签页上挂载」——终端标签是最需要的那一类:看着一台机器的输出,
  * 想让 AI 直接接手排查。所以每个终端标签可以展开一个助手,它:
  *
- * - 从标签元数据取得默认 SSH 主机与目录，助手经服务端独立 exec / SFTP 操作远端；
- * - 会话池与项目助手共享；远端目标随会话保存，不随终端标签切换；
- * - 作用域是 `terminal` —— 只有远端文件与命令工具，**没有**项目管理工具。
- *
- * 全局面板(app-shell 右侧停靠那份)仍然只装项目配置工具。
+ * - 助手绑定打开该标签时的可见 xterm，命令与按键由这个终端实际接收；
+ * - 请求期间目标固定，不随标签焦点变化；
+ * - 作用域是 `terminal` —— 只有当前终端工具，**没有**项目管理工具。
  *
  * ## 入口进终端的**悬浮球**
  *
@@ -92,7 +90,7 @@ export function TerminalTabView({ tabKey, children }: { tabKey: string; children
   /**
    * 塞进终端悬浮球圆环里的那一项（「AI 终端助手」）。
    *
-   * 展开后不再显示 —— 收起动作由 aside 顶栏那颗「收起助手面板」负责，
+    * 展开后不再显示 —— 收起动作由 aside 顶栏的收起按钮负责，
    * 同一个动作不摆两处（与 `SidebarTopBar` 那条注释同一条理由）。
    * 用 `useMemo` 定住数组引用：上下文值每次渲染都换新数组会让 `TerminalPanel` 里
    * 那层 `fabActions` 的 memo 每帧失效。
@@ -164,7 +162,6 @@ export function TerminalTabView({ tabKey, children }: { tabKey: string; children
           >
             <AssistantPanel
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
-              scope="terminal"
               boundTerminalTabKey={tabKey}
               onClose={() => setOpen(false)}
             />

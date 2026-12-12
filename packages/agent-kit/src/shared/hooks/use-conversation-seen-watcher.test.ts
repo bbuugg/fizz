@@ -8,14 +8,14 @@ const mobileShell = readFileSync(new URL('../../../../../apps/mobile/src/app/app
 const sharedShell = readFileSync(new URL('../../shell/app-shell.tsx', import.meta.url), 'utf8')
 
 describe('conversation seen visibility wiring', () => {
-  it('手机外壳显式排除侧栏、设置、助手和命令面板，并只认焦点组', () => {
-    expect(mobileShell).toContain('contentVisible: !mobileSidebarOpen && !settingsOpen && !assistantOpen && !paletteOpen')
+  it('手机外壳显式排除侧栏、设置和命令面板，并只认焦点组', () => {
+    expect(mobileShell).toContain('contentVisible: !mobileSidebarOpen && !settingsOpen && !paletteOpen')
     expect(mobileShell).toContain('singlePane: true')
     expect(mobileShell).not.toContain('useNotifyWatcher()')
   })
 
-  it('共享外壳只在窄屏排除抽屉与助手，不误伤桌面停靠面板', () => {
-    expect(sharedShell).toContain('contentVisible: !paletteOpen && !(isMobile && (mobileSidebarOpen || assistantOpen))')
+  it('共享外壳只在窄屏排除抽屉，不误伤桌面内容', () => {
+    expect(sharedShell).toContain('contentVisible: !paletteOpen && !(isMobile && mobileSidebarOpen)')
     expect(sharedShell).not.toContain('useNotifyWatcher()')
   })
 

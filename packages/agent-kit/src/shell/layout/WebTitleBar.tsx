@@ -27,14 +27,9 @@
  * 想让出横向空间就是连竖带侧栏一起收 —— 它们读的是**同一份状态**
  * （`app/layout/mobile-sidebar.ts` 的抽屉开关，竖条在不在由它派生），所以不存在不同步。
  *
- * ## 右上角的「AI 助手」
- *
- * 助手开关放这儿（`AiAssistantButton`）—— 顶栏右侧本就留白，把「全局主操作」放右上角比
- * 压在底栏角落顺手，且手机、桌面浏览器同一份顶栏、两端一致。「应用日志」则**下沉到底部
- * 状态栏最右端**（`LogsButton`）：它低频、且属于「全局工具」，交给状态栏的 `actions` 槽。
+ * 「应用日志」在底部状态栏最右端（`LogsButton`），属于低频全局工具。
  */
 import { AppBrand } from '@fizz/agent-kit/shared/components/AppBrand'
-import { AiAssistantButton } from './AiAssistantButton'
 import { MobileSidebarToggle } from './MobileSidebarToggle'
 import { TitleBarSearch } from './TitleBarSearch'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -49,7 +44,7 @@ export function WebTitleBar({ className }: { className?: string }) {
       {/* 品牌区：`size-4.5` / `text-xs` 是给 36px 高的顶栏挑的（与 desktop 标题栏一致） */}
       <AppBrand iconClassName="size-4.5" nameClassName="text-xs" />
       {/*
-        中间：命令面板的搜索框（点击弹出面板，见 `TitleBarSearch`）。夹在品牌与助手之间
+        中间：命令面板的搜索框（点击弹出面板，见 `TitleBarSearch`）。夹在品牌之后
         居中 —— 顶栏是整窗唯一横贯的一条，搜索放正中符合「找东西去顶部」的预期。
         窄屏（<768px）收成一颗放大镜图标：这条顶栏在窄屏也渲染，入口不能跟着消失
         （手机 app 那边另有 `MobileAppBar` 的搜索，两者互不影响）。
@@ -57,8 +52,6 @@ export function WebTitleBar({ className }: { className?: string }) {
       <div className="flex min-w-0 flex-1 justify-center px-2">
         <TitleBarSearch className="w-7 md:w-full md:max-w-xs" />
       </div>
-      {/* 右上角：AI 助手开关（全局右侧停靠面板）。手机上也渲染，面板以整屏浮层呈现 */}
-      <AiAssistantButton />
     </header>
   )
 }

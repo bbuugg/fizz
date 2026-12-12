@@ -104,6 +104,7 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  MessageCircle,
   Network,
   Pencil,
   Plus,
@@ -161,6 +162,9 @@ import {
 } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { HostDialog } from '@fizz/agent-kit/features/hosts/HostDialog'
 import { hostSummary } from '@fizz/agent-kit/features/hosts/host-format'
+import { useWorkspaceAddActions } from '@fizz/agent-kit/features/chat/workspace-add-actions'
+import { startHostAiConversation } from '@fizz/agent-kit/features/hosts/start-host-ai-conversation'
+import { ServerDirPicker } from '@fizz/agent-kit/shared/components/ServerDirPicker'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
 import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
@@ -283,9 +287,15 @@ export function HostsSidebar({
   /** 待确认删除的分组 + 「是否连同组内主机一起删」 */
   const [pendingGroupDelete, setPendingGroupDelete] = useState<HostGroup | null>(null)
   const [deleteGroupHosts, setDeleteGroupHosts] = useState(false)
+  /** 当前从主机右键菜单发起远端 AI 对话时选中的主机 */
+  const [aiChatHostId, setAiChatHostId] = useState<string | null>(null)
   /** 「移动到…」弹窗 */
   const [moveTarget, setMoveTarget] = useState<HostGroup | null>(null)
   const [moveParent, setMoveParent] = useState<string>(TOP_GROUP)
+
+  const workspaceAddActions = useWorkspaceAddActions(app, (workspace) => {
+    startHostAiConversation(app, workspace)
+  })
 
   const openForm = (target: HostConfig | null, groupId?: string): void => {
     setEditing(target)
@@ -578,6 +588,7 @@ export function HostsSidebar({
       onOpen={() => (host.kind === 'local' ? openLocalHost(host) : openHost(host))}
       onSftp={openSftp}
       onTunnels={openTunnels}
+      onAiChat={host.kind === 'local' ? undefined : () => setAiChatHostId(host.id)}
       onEdit={() => openForm(host)}
       onDuplicate={() => void app.duplicateSshHost(host.id)}
       onMoveOut={() => moveOutOfGroup(host)}
@@ -784,6 +795,18 @@ export function HostsSidebar({
         editing={editing}
         defaultGroupId={formGroupId}
         onOpenChange={setFormOpen}
+      />
+
+      {workspaceAddActions.dialogs}
+      <ServerDirPicker
+        source={aiChatHostId ? workspaceAddActions.remoteDirSource(aiChatHostId) : undefined}
+        open={aiChatHostId !== null}
+        onOpenChange={(open) => { if (!open) setAiChatHostId(null) }}
+        title={t('选择远端工作目录')}
+        description={t('选定目录后会创建远端工作区并打开新对话。')}
+        onPick={(path) => {
+          if (aiChatHostId) workspaceAddActions.addRemoteWorkspace(aiChatHostId, path)
+        }}
       />
 
       {/* 删除条目：二次确认（SSH 说清连带影响 —— 用了它当跳板的主机会被摘掉跳板） */}
@@ -1147,6 +1170,7 @@ function HostRow({
   onOpen,
   onSftp,
   onTunnels,
+  onAiChat,
   onEdit,
   onDuplicate,
   onMoveOut,
@@ -1161,6 +1185,7 @@ function HostRow({
   onOpen: () => void
   onSftp: (host: SshHostConfig) => void
   onTunnels: (host: SshHostConfig) => void
+  onAiChat?: () => void
   onEdit: () => void
   /** 复制成新条目（服务端克隆，凭据一起带走；名字自动加「副本」后缀） */
   onDuplicate: () => void
@@ -1321,6 +1346,12 @@ function HostRow({
           <ContextMenuItem onSelect={() => onSftp(host)}>
             <FolderOpen className="size-3.5" />
             {t('SFTP 文件管理')}
+          </ContextMenuItem>
+        )}
+        {!isLocal && onAiChat && (
+          <ContextMenuItem onSelect={onAiChat}>
+            <MessageCircle className="size-3.5" />
+            {t('AI 对话')}
           </ContextMenuItem>
         )}
         {/* 隧道：同样只有 SSH 主机能承载（本机终端没有可复用的 SSH 连接）。

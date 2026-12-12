@@ -23,8 +23,6 @@ import {
   setSidebarCollapsed,
   useSidebarCollapsed,
 } from "@fizz/agent-kit/shared/lib/sidebar-collapsed";
-import { toggleAssistantPanel, useAssistantPanelOpen } from "@fizz/agent-kit/shared/lib/assistant-panel";
-import { AssistantPanel } from "@fizz/agent-kit/features/projects/AssistantPanel";
 import { APP_EVENTS, type VoiceShortcutDetail } from "@fizz/agent-kit/shared/lib/app-events";
 import {
   findShortcutByEvent,
@@ -338,8 +336,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    * `sidebarVisible` 已经把「这个功能区没有侧边栏」也算进去了 —— 外壳只认它。
    */
   const { activity, sidebarVisible } = useActiveActivity();
-  /** AI 助手面板开关(全局,记 localStorage;见 lib/assistant-panel.ts) */
-  const assistantOpen = useAssistantPanelOpen();
   // 手机形态下侧栏是**覆盖抽屉**，没有「收起」这回事：折叠态只在非手机形态生效。
   // 开合状态在 Provider（对话工具条的汉堡按钮也要开它）
   const isMobile = useIsMobile();
@@ -350,15 +346,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // 桌面 / web 不看这份状态：那儿横向不紧张，竖条与侧栏各自常驻。
   const mobileSidebarOpen = useMobileSidebarOpen();
   const railHidden = isMobile && !mobileSidebarOpen;
-  // 窄屏抽屉 / 整屏助手遮住正文时不能已读；桌面停靠侧栏和助手不影响分屏会话可见性。
+  // 窄屏抽屉 / 命令面板遮住正文时不能已读。
   useNotifyWatcher({
-    contentVisible: !paletteOpen && !(isMobile && (mobileSidebarOpen || assistantOpen)),
+    contentVisible: !paletteOpen && !(isMobile && mobileSidebarOpen),
   });
-  /**
-   * 助手面板是否**右侧停靠**（手机形态是整屏浮层，不占工作行宽度）。
-   * 主区与助手之间的间隙怎么分，看下面 `main` / `aside` 的注释。
-   */
-  const assistantDocked = assistantOpen && !isMobile;
   /** desktop 宿主自带原生标题栏（另一棵树），web 这边自己画一条 `WebTitleBar` */
   const isDesktopHost = getAgentHost().capabilities.nativeTitleBar;
   /*
@@ -386,25 +377,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     "fizz.agent.sidebarWidth",
     220,
   );
-
-  /** 可拖拽的 AI 助手面板宽度（跨会话记住） */
-  const [assistantWidth, setAssistantWidth] = usePersistedNumber(
-    "fizz.agent.assistantWidth",
-    384,
-  );
-
-  /**
-   * 助手面板正在拖宽度。
-   *
-   * 只用于给 aside 挂 `pointer-events-none`：面板里一旦有 `<iframe>` / `<webview>`
-   * （预览、消息里的 artifact），指针**向右**一进 guest，window 上的 `pointermove` 就被它
-   * 吞掉 —— 宽度卡在原地，等指针离开 guest 又猛跳一段，看着就是「不跟手」。抓手在面板
-   * 左缘，所以只有向右拖（变窄）会踩到；向左拖是指针离开面板，一切正常。
-   *
-   * 跨源 guest 上 `setPointerCapture` 在部分 Chromium 里也无效，只能靠这一层挡
-   * （与 `SidePanel` / `TerminalTabView` 同一条，那边注释更完整）。
-   */
-  const [assistantResizing, setAssistantResizing] = useState(false);
 
   /**
    * 全局错误 → 右下角 toast（不自动隐藏）。
@@ -483,9 +455,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       case "toggle-git":
         if (hasDirectory) toggleSideTab("git");
         else toast.error("源代码管理不可用：请先选中有目录的工作区");
-        break;
-      case "toggle-assistant":
-        toggleAssistantPanel();
         break;
       case "toggle-theme":
         toggleTheme();
@@ -778,77 +747,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           视觉上就是那道留白。
         */}
               {/*
-          右内边距 = 与助手面板之间那条间隙的**主区一侧**：助手停靠时各让 4px
-          （`pr-1` + aside 的 `pl-1`），合起来 8px，拖拽线正好落在正中 —— 早先两边
-          各给 8px（`pr-2` + `px-2`），中间空出 16px，看着像两块面板分家了。
-          助手没停靠时这 8px 只是窗口右缘留白，与 aside 的 `pr-2` 同宽。
+          右内边距给主区与窗口边缘留出一致的 8px 间隔。
         */}
               <main
                 className={cn(
                   "flex min-w-0 flex-1 flex-col",
-                  assistantDocked ? "pr-1" : "pr-2",
+                   "pr-2",
                   isMobile && "pl-2",
                 )}
               >
                 {children}
               </main>
 
-              {/*
-          AI 助手：**全局**面板 —— 与当前标签无关。开关记在
-          localStorage（lib/assistant-panel.ts），重开保持，入口在顶栏右上角。
-          对话本身也持久化（store 里一份 + 本地存档一份，收起 / 刷新都接着聊；
-          清空走面板右上角的「清除对话」），见 AssistantPanel 文件头。
-
-          - **桌面 / 宽屏**：右侧停靠（带左缘拖拽条改宽度）。面板 + 侧栏 + 对话三栏并排。
-          - **手机**：三栏挤不下，改为**浮层**盖住工作行 —— 之前手机上整块不渲染，
-            顶栏那颗助手键就点了没反应（死键）；浮层形态下它才真正可用。
-            ⚠️ 用 `absolute`（基准是工作行），**不要** `fixed`：`fixed inset-0` 会把顶栏
-            一起盖掉，品牌、侧栏开关、助手开关全都看不见，界面上像「整块换了」。
-            浮层盖不到顶栏，开 / 收都交给顶栏那颗开关；面板内**不再**另放收起键
-            （全局形态只有这一个入口，见 AssistantPanel 的顶栏注释）。
-        */}
-              {assistantOpen &&
-                (isMobile ? (
-                  <div className="absolute inset-0 z-50 flex flex-col bg-surface-1">
-                    <AssistantPanel
-                      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-                      scope="project"
-                    />
-                  </div>
-                ) : (
-                  <>
-                    {/* 助手面板左缘拖拽条：放在 aside 外面（否则会被面板 overflow 裁掉）；
-                  面板在拖拽条右侧，向左拖才是增大宽度 → invert */}
-                    <ResizeHandle
-                      invert
-                      width={assistantWidth}
-                      min={320}
-                      max={640}
-                      onResize={setAssistantWidth}
-                      onDragStart={() => setAssistantResizing(true)}
-                      onDragEnd={() => setAssistantResizing(false)}
-                      onDoubleClick={() => setAssistantWidth(384)}
-                    />
-                    {/*
-                左 4px = 与 main 的 `pr-1` 合成 8px 间隙（拖拽线居中）；右 8px = 窗口右缘
-                留白，与助手收起时 main 的 `pr-2` 同宽。两处一起改才对称，别只调一边。
-              */}
-                    <aside
-                      className={cn(
-                        "hidden shrink-0 flex-col pl-1 pr-2 md:flex",
-                        // 拖拽中不吃指针事件：面板里的 iframe / webview 会吞掉 pointermove
-                        // （见上面 `assistantResizing` 的注释）
-                        assistantResizing && "pointer-events-none",
-                      )}
-                      style={{ width: assistantWidth }}
-                    >
-                      <AssistantPanel
-                        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-surface-1"
-                        scope="project"
-                      />
-                    </aside>
-                  </>
-                ))}
             </div>
 
             {/*
@@ -879,7 +789,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               /*
                 右端 `actions` 槽：**后台任务** + **SFTP 传输**两个清单入口 + **更新指示条**
                 （有事才出现的信息位）+ 文件管理 / 应用日志两颗入口。
-                AI 助手已上移到顶栏右上角（见 AiAssistantButton）。
                 更新指示条点它只打开设置（不直接下载，理由见 AppUpdateBadge 文件头）。
                 两颗清单徽标放最左（紧贴 spacer）：它们比「有新版本」更常用，点开都是一张
                 清单；靠右留给「定位到别处去」的入口，日志压在最末。

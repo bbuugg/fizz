@@ -1,15 +1,13 @@
 /**
  * AI 助手会话的本地存档（localStorage）。
  *
- * ## 为什么是「一个池子」而不是「每个面板一格」
+ * ## 为什么是「一个池子」而不是「每个终端标签一格」
  *
- * 从前按 `panelKey` 存（全局面板 `'global'` + 每个终端标签各一格），结果是：
- * 在终端助手里聊的和在项目助手里聊的是两个**互不相干**的抽屉，谁也看不到谁；而且终端标签
- * 那格因为 key 是**本次运行内的序号**（重启后 `local:3` 会分给另一条终端）压根不敢落盘。
+ * 终端标签 key 是**本次运行内的序号**（重启后 `local:3` 会分给另一条终端），因此不能用它
+ * 当存档键；一份会话池可供各终端助手实例切换与续聊。
  *
  * 现在存的是一个**会话池**：`{ activeId, conversations }`。会话 id 就是 `sessionId`
- * （客户端生成的 run 注册表键，服务端不认识它），任何助手面板都能打开池子里的任何一段 ——
- * 「保存下来 + 助手间共享 + 支持切换」这三件事就是这一份数据撑起来的。
+ * （客户端生成的 run 注册表键，服务端不认识它），助手实例共用池子里的历史会话。
  *
  * ## 存什么、不存什么
  *
@@ -25,7 +23,7 @@
  * - 整份 JSON 超过 {@link MAX_CHARS} 就先丢老会话、再对半砍最新那份的消息。
  * 任何一步失败（配额满 / 隐私模式禁用 storage）都只静默放弃落盘 —— 内存里的现场不受影响。
  */
-import type { AgentChatMessage, AssistantRemoteTarget } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 
 /** 会话池存档 */
 const STORAGE_KEY = 'fizz.agent.assistant.conversations.v2'
@@ -42,8 +40,6 @@ export interface AssistantConversationRecord {
   messages: AgentChatMessage[]
   /** 最后写入时间：排序 + 「丢最老的」用 */
   updatedAt: number
-  /** 显式绑定的远端目标，随会话保存；旧存档没有此字段，首次发送时绑定。 */
-  remoteTarget?: AssistantRemoteTarget
 }
 
 export interface AssistantStore {
@@ -63,11 +59,7 @@ function normalize(entry: unknown): AssistantConversationRecord | null {
   return {
     sessionId: rec.sessionId,
     messages: rec.messages as AgentChatMessage[],
-    updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : 0,
-    ...(rec.remoteTarget && typeof rec.remoteTarget.hostId === 'string' && rec.remoteTarget.hostId &&
-      (rec.remoteTarget.cwd === undefined || typeof rec.remoteTarget.cwd === 'string')
-      ? { remoteTarget: { hostId: rec.remoteTarget.hostId, ...(rec.remoteTarget.cwd ? { cwd: rec.remoteTarget.cwd } : {}) } }
-      : {})
+    updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : 0
   }
 }
 
@@ -154,8 +146,7 @@ function writeStore(store: AssistantStore, keepId?: string): boolean {
 export function saveAssistantConversation(
   sessionId: string,
   messages: AgentChatMessage[],
-  updatedAt: number,
-  remoteTarget?: AssistantRemoteTarget
+  updatedAt: number
 ): void {
   const store = loadAssistantStore()
   if (messages.length === 0) delete store.conversations[sessionId]
@@ -163,8 +154,7 @@ export function saveAssistantConversation(
     store.conversations[sessionId] = {
       sessionId,
       messages: messages.slice(-MAX_MESSAGES),
-      updatedAt,
-      ...(remoteTarget ? { remoteTarget } : {})
+      updatedAt
     }
   if (store.activeId === sessionId && !store.conversations[sessionId]) store.activeId = null
   writeStore(store, sessionId)

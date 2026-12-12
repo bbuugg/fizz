@@ -75,11 +75,10 @@ describe('assistant slice · 停止', () => {
     const { slice, read } = makeStore({ stopCommand, streamAssistant, abort: vi.fn().mockResolvedValue({}) })
     const other = slice.ensureAssistantSession()
     const owner = slice.newAssistantSession()
-    const sending = slice.sendAssistant('日志', 'terminal', undefined, { hostId: 'h1', cwd: '/srv/app' })
+    const sending = slice.sendAssistant('日志', 'project')
     slice.switchAssistantSession(other)
     await slice.stopAssistantCommand('tool-1', owner)
     expect(stopCommand).toHaveBeenCalledWith('ssh-run', 'tool-1')
-    expect(read(owner).remoteTarget).toEqual({ hostId: 'h1', cwd: '/srv/app' })
     slice.switchAssistantSession(owner)
     slice.stopAssistant()
     await sending
@@ -132,28 +131,15 @@ describe('assistant slice · 停止', () => {
   })
 })
 
-describe('assistant slice · SSH 目标', () => {
-  it('首次发送绑定目标，后续标签提供的目标不能覆盖；显式改目标才生效', async () => {
-    const streamAssistant = vi.fn().mockResolvedValue(undefined)
-    const { slice, read } = makeStore({ streamAssistant })
-    const id = slice.ensureAssistantSession()
-    await slice.sendAssistant('第一句', 'terminal', undefined, { hostId: 'h1', cwd: '/srv/app' })
-    await slice.sendAssistant('第二句', 'terminal', undefined, { hostId: 'h2', cwd: '/etc' })
-    expect(streamAssistant.mock.calls[1][0].remoteTarget).toEqual({ hostId: 'h1', cwd: '/srv/app' })
-    slice.setAssistantRemoteTarget({ hostId: 'h2', cwd: '/etc' })
-    await slice.sendAssistant('第三句', 'terminal')
-    expect(streamAssistant.mock.calls[2][0].remoteTarget).toEqual({ hostId: 'h2', cwd: '/etc' })
-    expect(read(id).remoteTarget?.hostId).toBe('h2')
-  })
-
-  it('没有 SSH 目标时不发送、不追加消息', async () => {
+describe('assistant slice · 终端绑定', () => {
+  it('没有绑定的可见终端时不发送、不追加消息', async () => {
     const streamAssistant = vi.fn()
     const { slice, read } = makeStore({ streamAssistant })
     const id = slice.ensureAssistantSession()
     await slice.sendAssistant('运行命令', 'terminal')
     expect(streamAssistant).not.toHaveBeenCalled()
     expect(read(id).messages).toEqual([])
-    expect(read(id).error).toContain('SSH')
+    expect(read(id).error).toContain('终端')
   })
 })
 

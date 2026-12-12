@@ -74,6 +74,13 @@ interface FizzState {
     }
   >
   pendingFollowups: Map<string, { requestId: string; resolve: (answer: AskFollowupAnswer | null) => void }>
+  pendingClientTools: Map<
+    string,
+    {
+      requestId: string
+      resolve: (payload: { ok: boolean; result?: unknown; error?: string }) => void
+    }
+  >
 }
 
 const GLOBAL_KEY = '__FIZZ_STATE__'
@@ -211,6 +218,14 @@ async function getState(): Promise<FizzState> {
     }
   >()
 
+  const pendingClientTools = new Map<
+    string,
+    {
+      requestId: string
+      resolve: (payload: { ok: boolean; result?: unknown; error?: string }) => void
+    }
+  >()
+
   const state: FizzState = {
     envFile,
     stateBus,
@@ -228,7 +243,8 @@ async function getState(): Promise<FizzState> {
     triggerDomain,
     token,
     pendingConfirms,
-    pendingFollowups
+    pendingFollowups,
+    pendingClientTools
   }
   ;(globalThis as Record<string, unknown>)[GLOBAL_KEY] = state
   return state
@@ -237,6 +253,7 @@ async function getState(): Promise<FizzState> {
 const _state = await getState()
 _state.chatRuns.startingByConversation ??= new Set()
 _state.conversationQueueDispatching ??= new Set()
+_state.pendingClientTools ??= new Map()
 
 // ---------------------------------------------------------------------------
 // 对外导出：全部从 globalThis 单例取，保证跨加载器一致
@@ -302,3 +319,4 @@ export const TOKEN = _state.token
 
 export const pendingConfirms = _state.pendingConfirms
 export const pendingFollowups = _state.pendingFollowups
+export const pendingClientTools = _state.pendingClientTools

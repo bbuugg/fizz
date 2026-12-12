@@ -571,7 +571,7 @@ export function TerminalPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabKey])
 
-  /** 可见性变化时自报「我现在被看着」—— 全局助手的工具目标缺省取它 */
+  /** 可见性变化时自报「我现在被看着」—— 脚本面板的默认执行目标取它 */
   useEffect(() => {
     if (!tabKey) return
     if (!visible) return

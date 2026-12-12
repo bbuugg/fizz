@@ -16,7 +16,7 @@
  *   `read` / `write` / `edit` / `glob` / `grep` / `todo` 都缺席；要看 / 改文件走 run_command。
  *   全局配置工具也只在这一支里（它们改的是主机脚本库、网关 / key / 模型清单、MCP server 清单、
  *   ACP agent 清单与子智能体配置，不属于任何单个工作区）；
- * - `terminal`：`profiles/terminal-assistant.ts` —— 绑定远端主机的文件工具与独立 SSH exec。
+ * - `terminal`：`profiles/terminal-assistant.ts` —— 请求端绑定的可见 xterm 工具。
  *
  * 两套 profile 的产物都交给 `runAgent` 的同一条装配管线（审批壳 / 钩子 / 提示词渲染），
  * 与主会话没有第二条链路。
@@ -42,13 +42,12 @@ import {
   buildProjectAssistantAssembly
 } from './profiles/project-assistant'
 import { buildTerminalAssistantAssembly } from './profiles/terminal-assistant'
+import { buildClientToolset, createClientToolGate } from './client-tool-gate'
 import { domain, markDirty } from './state'
 import { probeModelsFromUpstream } from './model-probe'
 import { refreshPluginModels } from './plugin-models'
 import { createConfirmGate } from './confirm-gate'
 import { agentPrefs } from './prefs'
-import { createAssistantBackend, startAssistantCommand, waitAssistantCommand } from './ssh/assistant-backend'
-import { sftpService } from './ssh/sftp'
 import { errorPart, foldEventIntoParts } from './agent-parts'
 import { createProject, createWorktree, getDefaultProjectsRoot, isInsideProjectsRoot, removeProject } from './projects'
 import {
@@ -100,6 +99,10 @@ export async function startAssistantTurn(input: AssistantSendInput): Promise<Sta
   if (input.scope !== undefined && input.scope !== 'project' && input.scope !== 'terminal') {
     return { ok: false, status: 400, message: 'scope 非法' }
   }
+  if (input.clientTools !== undefined && (!Array.isArray(input.clientTools) || input.clientTools.length > 32 ||
+    input.clientTools.some((spec) => !spec || typeof spec.name !== 'string'))) {
+    return { ok: false, status: 400, message: 'clientTools 非法或数量过多' }
+  }
   if (!reserveConversationRunStart(input.sessionId)) {
     return { ok: false, status: 409, message: '这个助手会话正在启动或回复中，请等待当前轮结束' }
   }
@@ -115,34 +118,8 @@ async function startAssistantTurnReserved(
   text: string
 ): Promise<StartAssistantTurnResult> {
   const scope = input.scope ?? 'project'
-  // 在创建 run 前完成目标校验，失败时不遗留占着 sessionId 的活跃 run。
-  let remote: { backend: ReturnType<typeof createAssistantBackend>; hostLabel: string } | undefined
-  if (scope === 'terminal') {
-    const target = input.remoteTarget
-    if (!target || typeof target.hostId !== 'string' || !target.hostId.trim()) {
-      return { ok: false, status: 400, message: '终端助手需要绑定 SSH 主机，请先选择执行目标' }
-    }
-    const host = domain.listSshHosts().find((h) => h.id === target.hostId)
-    if (!host || host.kind === 'local') {
-      return { ok: false, status: 404, message: 'SSH 主机不存在或已被删除，请重新选择执行目标' }
-    }
-    if (target.cwd !== undefined && (typeof target.cwd !== 'string' ||
-      (target.cwd !== '' && !target.cwd.startsWith('/')) || /[\0\r\n]/.test(target.cwd))) {
-      return { ok: false, status: 400, message: '工作目录必须是远端 POSIX 绝对路径' }
-    }
-    try {
-      const cwd = await sftpService.realpath(host.id, target.cwd)
-      const stat = await sftpService.stat(host.id, cwd)
-      if (stat?.type !== 'dir') {
-        return { ok: false, status: 400, message: '远端工作目录不存在或不是目录' }
-      }
-      remote = {
-        backend: createAssistantBackend(host.id, cwd),
-        hostLabel: `${host.name} (${host.username}@${host.host}:${host.port})`
-      }
-    } catch (err) {
-      return { ok: false, status: 400, message: describeError(err).message }
-    }
+  if (scope === 'terminal' && !input.clientTools?.length) {
+    return { ok: false, status: 400, message: '终端助手需要绑定一条可用的可见终端' }
   }
 
   // 插件注册的模型：解析前刷新（与 chat-turn 同一口径）
@@ -213,7 +190,7 @@ async function startAssistantTurnReserved(
   const gate = createConfirmGate({
     run,
     ownerKey: input.sessionId,
-    title: remote ? `SSH 助手 · ${remote.hostLabel}` : '项目助手',
+    title: scope === 'terminal' ? '终端助手' : '项目助手',
     confirmTimeoutMs: prefs.confirmTimeoutMs
   })
 
@@ -221,7 +198,7 @@ async function startAssistantTurnReserved(
    * 这一轮的作用域:**两组工具互斥**,由请求显式声明(见 `AssistantSendInput.scope`)。
    *
    * - `project`(缺省):项目管理助手 —— 只有项目工具;
-   * - `terminal`:终端标签内嵌的助手 —— 只有远端文件与命令工具。
+    * - `terminal`:终端标签内嵌的助手 —— 只有发起请求的可见终端工具。
    *
    * 为什么互斥而不是「都挂上,用不到的模型自己不用」:工具就是模型的行动能力边界。
    * 全局助手挂着一堆远端文件与命令工具,模型迟早会去试;而那条终端根本不是这个面板
@@ -254,53 +231,27 @@ async function startAssistantTurnReserved(
   // 起始活权限档写回 run：上面 createRun 缺省是 confirm，这里用请求里的档位对齐，
   // 之后 POST /api/chat/permission 改的也是它（工具闸每次经 getter 现取）
   run.permissionMode = permissionMode
+  const clientToolGate = scope === 'terminal' ? createClientToolGate({ run }) : undefined
 
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
 
   /**
    * 两套身份的装配都在 `profiles/` 里（提示词 + 工具集），这里只把服务接上：
-   * - `terminal`：绑定这轮固定目标的 SSH 文件与命令工具；
+    * - `terminal`：绑定这轮发起标签的可见终端工具；
    * - `project`：项目 / 主机脚本库 / 模型 / MCP / ACP 配置工具 + `web_fetch` + `run_command`，
    *   **不挂文件读写工具**（助手是跨项目的，没有唯一工作区根；看 / 改文件走 run_command）。
    */
   const assemble =
-    remote
+    scope === 'terminal'
       ? (deps: AgentAssemblyDeps) =>
           buildTerminalAssistantAssembly({
-            hostLabel: remote.hostLabel,
-            backend: {
-              ...remote.backend,
-              exec: (command, options = {}) => waitAssistantCommand({
-                backend: remote.backend,
-                sessionId: input.sessionId,
-                hostLabel: remote.hostLabel,
-                command,
-                options
-              })
-            },
-            options: {
+            hostLabel: '发起本轮对话的终端',
+            tools: buildClientToolset(input.clientTools ?? [], clientToolGate!, {
               permissionMode,
               getPermissionMode: () => run.permissionMode,
-              // 用 runAgent 包过的那一份：审批卡的步骤标题（label）由它补（见 @fizz/agent）
-              requestConfirm: (req) => (deps.requestConfirm ?? gate.requestConfirm)({
-                ...req,
-                // 先写清「在哪台机器、哪个根」，引擎会把模型那一步的标题再追加在后面
-                label: `SSH ${remote.hostLabel} · ${remote.backend.root}`
-              }),
-              onCommandStart: (id, stop) => run.commandStops.set(id, stop),
-              onCommandEnd: (id) => { run.commandStops.delete(id) },
-              onCommandOutput: (id, stream, delta) => onEvent({
-                type: 'tool-output-delta', toolCallId: id, stream, delta
-              }),
-              onBackgroundCommand: async ({ command, cwd }) => {
-                const task = startAssistantCommand({
-                  backend: remote.backend, sessionId: input.sessionId,
-                  hostLabel: remote.hostLabel, command, options: { cwd, timeoutMs: 0 }
-                })
-                return { id: task.id }
-              }
-            }
+              requestConfirm: deps.requestConfirm ?? gate.requestConfirm
+            })
           })
       : (deps: AgentAssemblyDeps) =>
           buildProjectAssistantAssembly({
@@ -428,6 +379,7 @@ async function startAssistantTurnReserved(
     })
     .then((finishReason) => {
       gate.releaseAll()
+      clientToolGate?.releaseAll()
       run.commandStops.clear()
       finishRun(run, finishReason ?? 'error')
       markDirty(['activeRuns'])
@@ -435,6 +387,7 @@ async function startAssistantTurnReserved(
 
   run.controller.signal.addEventListener('abort', () => {
     gate.releaseAll()
+    clientToolGate?.releaseAll()
   })
 
   return { ok: true, run }

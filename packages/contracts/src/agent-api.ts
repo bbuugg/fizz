@@ -829,6 +829,8 @@ export const API_ROUTES = {
    * 服务端解开 await，把答案作为工具结果回给模型，**同一个回合继续往下跑**。
    */
   chatFollowup: "/api/chat/followup",
+  /** 客户端执行助手工具后的结果回填。 */
+  chatClientToolResult: "/api/chat/client-tool-result",
   /** GET /api/chat/context：返回默认上下文窗口（模型没单独配窗口时前端圆环的分母）。 */
   chatContext: "/api/chat/context",
 
@@ -1965,13 +1967,6 @@ export function assistantSliceId(
 
 // ---------- AI 助手 ----------
 
-/** 终端助手的远端执行目标；只传已保存的主机 id，凭据留在服务端。 */
-export interface AssistantRemoteTarget {
-  hostId: string;
-  /** 远端 POSIX 绝对目录；缺省使用 SSH 登录目录。 */
-  cwd?: string;
-}
-
 /** 发一句话给项目助手(POST /api/assistant;会话 id 来自先 POST conversations 新建) */
 export interface AssistantSendInput {
   /**
@@ -2002,21 +1997,18 @@ export interface AssistantSendInput {
    *
    * - `'project'`(缺省):项目管理助手。挂项目 / 定时任务与全局配置工具、web_fetch、
     *   不限工作区目录的本机 run_command；不挂文件读写工具，也不操作交互式终端;
-   * - `'terminal'`: 绑定 remoteTarget 的 SSH 助手，文件走 SFTP、命令走独立 SSH exec；
-   *   不挂项目管理工具，也不操作用户的交互式终端。
+    * - `'terminal'`: 绑定本轮发起标签对应的可见终端，不挂项目管理工具。
    *
    * 显式字段:两组工具的取舍是产品语义(面板挂在哪),不该由可缺省的隐式条件决定。
    */
   scope?: "project" | "terminal";
-  /** terminal 作用域必填；每轮开始时固定，不跟随焦点标签变化。 */
-  remoteTarget?: AssistantRemoteTarget;
   /**
    * 这一轮助手的**工具权限档**（与主会话 `ChatRequest.permissionMode` 同一套语义）。
    *
    * 缺省 `confirm` —— 助手面板是「一句话就让 agent 动手」的入口，默认裸跑不合适。
    *
    * 落地范围**随 scope 不同**：
-     * - `terminal`：远端 read / glob / grep 只读；write / edit / run_command 走 guardWrite；
+      * - `terminal`：终端输入与按键走权限闸；
    * - `project`：配置改动走 guardMutation。两者都是 readonly 拒绝、confirm 审批、full 放行。
    */
   permissionMode?: AiPermissionMode;
@@ -2029,6 +2021,24 @@ export interface AssistantSendInput {
    * 只对可重试的请求错误生效（网络中断 / 上游空响应），判据全在 `@fizz/agent` 的外层循环里。
    */
   maxRetries?: number;
+  /** 工具由发起请求的客户端执行（例如向绑定的 xterm 写入终端操作）。 */
+  clientTools?: ClientToolSpec[];
+}
+
+/** 客户端执行工具的声明；JSON Schema 随请求发送给模型，执行仍留在客户端。 */
+export interface ClientToolSpec {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  /** 标记会改变外部状态、需要走服务端权限闸的工具。 */
+  mutating?: boolean;
+}
+
+export interface ClientToolResultInput {
+  callId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
 }
 
 export interface ChatStartInfo {
@@ -2092,6 +2102,7 @@ export type ChatStreamFrameType =
   | "confirm-resolved"
   | "ask-followup"
   | "ask-followup-resolved"
+  | "client-tool-call"
   | "replay-end"
   | "end";
 
@@ -2112,6 +2123,10 @@ export interface ChatStreamFrame {
   followup?: AskFollowupRequest;
   /** type === 'ask-followup-resolved' 时：哪一次提问（对应 AskFollowupRequest.id） */
   followupId?: string;
+  /** type === 'client-tool-call' 时：客户端执行的调用 id、名称与入参 */
+  clientToolCallId?: string;
+  clientToolName?: string;
+  clientToolInput?: unknown;
   /** 发起提问的工具调用 id（渲染端据此把卡片定位到对话流的正确位置） */
   toolCallId?: string;
   /** type === 'end' 时的结束原因 */

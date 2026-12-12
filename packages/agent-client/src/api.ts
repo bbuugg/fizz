@@ -87,6 +87,7 @@ import type {
   ChatStreamFrame,
   CommandHistoryEntry,
   ConfirmReplyInput,
+  ClientToolResultInput,
   ConversationSummary,
   ConversationInput,
   ConversationSearchHit,
@@ -2573,6 +2574,13 @@ export function createApi(
         body: JSON.stringify(body),
       });
     },
+
+    /** 回填一次客户端工具的执行结果。 */
+    resolveClientTool: (input: ClientToolResultInput) =>
+      request<{ resolved: boolean }>(API_ROUTES.chatClientToolResult, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
 
     /**
      * 答复一次 ask 提问（同 confirm 的反向通道约定）。

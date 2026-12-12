@@ -18,7 +18,6 @@ export type AgentShortcutAction =
   | 'toggle-files'
   | 'search-files-content'
   | 'toggle-git'
-  | 'toggle-assistant'
   | 'open-workspace-in-file-manager'
   | 'git-push'
   | 'toggle-theme'
@@ -62,7 +61,6 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
    */
   { action: 'search-files-content', label: '在文件中查找', defaultAccelerator: 'CommandOrControl+Shift+F' },
   { action: 'toggle-git', label: '打开 / 关闭源代码管理', defaultAccelerator: 'CommandOrControl+Alt+G' },
-  { action: 'toggle-assistant', label: '打开 / 关闭 AI 助手', defaultAccelerator: 'CommandOrControl+Alt+H' },
   { action: 'open-workspace-in-file-manager', label: '用文件管理器打开工作区', defaultAccelerator: 'CommandOrControl+Shift+E' },
   // 面板级动作：不在 app-shell 的全局分发里（见 PANEL_SCOPED_SHORTCUT_ACTIONS），
   // 由源代码管理面板自己在可见时挂 window 监听 —— 所以焦点在面板里任何地方都生效。

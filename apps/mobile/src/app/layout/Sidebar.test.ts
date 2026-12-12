@@ -1,4 +1,4 @@
-/** 防回归：手机版顶栏与抽屉都没有搜索按钮（不提供命令面板入口）；设置 / 定时任务触摸区、图标与 AI 助手入口同大，顺序、焦点和窄屏换行不变。源码约束不代替真机验收。 */
+/** 防回归：手机版不提供搜索 / 全局助手入口；抽屉的设置 / 定时任务触摸区、图标尺寸、顺序与窄屏换行不变。源码约束不代替真机验收。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -21,18 +21,20 @@ describe('mobile sidebar footer', () => {
     expect(source).not.toContain("tr('搜索')")
   })
 
-  it('matches the AI assistant button and icon sizes without shrinking or losing focus indicators', () => {
+  it('keeps footer buttons and icons aligned without shrinking or losing focus indicators', () => {
     const targetSize = appBar.match(/const BAR_BUTTON = '([^']+)'/)?.[1].match(/\bsize-\d+/)?.[0]
-    const iconSize = appBar.match(/<Sparkles className="(size-\d+)"/)?.[1]
+    const iconSizes = [...source.matchAll(/<(?:Settings|CalendarClock) aria-hidden className="(size-\d+) shrink-0"/g)]
+      .map(([, size]) => size)
     expect(targetSize).toBe('size-10')
-    expect(iconSize).toBe('size-5')
+    expect(iconSizes).toEqual(['size-5', 'size-5'])
+    expect(appBar).not.toContain('AI 助手')
     const buttons = [...source.matchAll(/<button\b[\s\S]*?<\/button>/g)].map(([button]) => button)
     expect(buttons).toHaveLength(2)
     for (const button of buttons) {
       expect(button).toContain(`${targetSize} shrink-0`)
       expect(button).not.toContain('min-h-[44px]')
       expect(button).not.toContain('min-w-[44px]')
-      expect(button).toContain(`${iconSize} shrink-0`)
+      expect(button).toMatch(/(?:Settings|CalendarClock) aria-hidden className="size-5 shrink-0"/)
       expect(button).toContain('focus-visible:ring-2')
     }
   })
