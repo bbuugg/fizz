@@ -42,16 +42,14 @@ import {
   attachmentParts,
   buildAgentSystemPrompt,
   createInlineBudget,
-  STEP_BUDGET_MARKER,
-  stepBudgetHint,
   stepBudgetRemaining,
-  stepBudgetReminder,
-  stepBudgetWarnSteps,
   modelUserMessageIds,
   toModelMessageGroups,
   type ResolveAttachment
 } from './prompt'
 import { compactionSummaryMessage } from './model-messages'
+import { applyStepContext } from './step-context'
+import type { StepContextInput, StepTiming } from '@fizz/plugin'
 import {
   fileToolsPlugin,
   rawToolsPlugin,
@@ -322,48 +320,6 @@ type EngineMessages = Parameters<typeof runEngine>[0]['messages']
  */
 const FORCE_FINAL_TEXT_STEP = true
 
-/**
- * 把「步数预算提醒」放进消息尾部：**有旧的就原地换掉，没有才追加**。
- *
- * 为什么必须幂等：`prepareStep` 返回的 messages 会一路带到后面的步骤，所以上一步注入的
- * 提醒本来就还在数组里。直接 push 会在 8 个边界上堆出 8 条互相矛盾的「还剩 N 步」。
- *
- * 按**内容标记**找、不记下标：数组会被插话 / 预算提醒改写，下标一失效就再也找不回来。
- *
- * 替换发生在**尾部**：前缀缓存命中的是「提醒之前」的那一段，被作废的只有这条提醒本身
- * （几十个 token），所以每步更新一次是划算的 —— 换来的是模型看到的数字永远准确。
- */
-export function applyStepBudgetReminder(
-  messages: EngineMessages,
-  text: string | null
-): EngineMessages {
-  if (!text) return messages
-  const isReminder = (message: EngineMessages[number]): boolean => {
-    if (message.role !== 'user') return false
-    const content = message.content
-    if (typeof content === 'string') return content.startsWith(STEP_BUDGET_MARKER)
-    if (!Array.isArray(content)) return false
-    const first = content[0] as { type?: unknown; text?: unknown } | undefined
-    return (
-      first?.type === 'text' &&
-      typeof first.text === 'string' &&
-      first.text.startsWith(STEP_BUDGET_MARKER)
-    )
-  }
-  const reminder = {
-    role: 'user',
-    content: [{ type: 'text', text }]
-  } as EngineMessages[number]
-  const out = [...messages]
-  for (let i = out.length - 1; i >= 0; i -= 1) {
-    if (!isReminder(out[i])) continue
-    out[i] = reminder
-    return out
-  }
-  out.push(reminder)
-  return out
-}
-
 /** 累加两段用量（断点续跑：失败那几段白烧的 token 也要算进 finish 帧） */
 function mergeRawUsage(a: RawUsage | null, b: RawUsage | null): RawUsage | null {
   if (!a) return b
@@ -633,11 +589,8 @@ export interface AgentAssemblyDeps {
    */
   evidence?: () => readonly ConversationEvidence[]
   /**
-   * 本轮的**工具步数预算**（`runAgent` 的 `opts.maxSteps`）。给了就在系统提示词末尾追加
-   * 一段「这轮有 N 步」的约定（见 `stepBudgetHint`）。
-   *
-   * 只放**常量预算**：剩余步数每步都变，进系统提示词会让上游前缀缓存从第一个 token 起
-   * 全部失效（见 `stepBudgetHint` 的警告）；动态的那部分走步骤边界的 `stepBudgetReminder`。
+   * 本轮的工具步数预算。宿主执行硬限制，临近上限的提示由时间感知插件在步骤边界注入，
+   * 不再往系统提示词里追加预算正文。
    */
   maxSteps?: number
   /** 子智能体能力；不传 = 一个派活工具都不挂 */
@@ -736,15 +689,10 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
   const base = deps.workspace.path
     ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [])
     : 'You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.'
-  // 「这轮有多少步」的约定：调用方没给预算就不追加 —— 说了也没有闸
-  const budgetHint =
-    typeof deps.maxSteps === 'number' && Number.isFinite(deps.maxSteps)
-      ? stepBudgetHint(Math.max(1, Math.trunc(deps.maxSteps)))
-      : ''
   const extraPrompt = deps.extraPrompt?.trim() ? '\n\n' + deps.extraPrompt.trim() : ''
 
   return {
-    instructions: base + budgetHint + extraPrompt,
+    instructions: base + extraPrompt,
     plugins,
     capabilities: {
       ...(deps.subagents ? { subagents: deps.subagents } : {})
@@ -861,6 +809,8 @@ function resolveSubagentIdleTimeoutMs(): number {
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   // 整轮计时的起点（用量统计里的耗时 / TPS 都以它为基准）
   const startedAt = Date.now()
+  const monotonicStartedAt = performance.now()
+  let previousStepTiming: StepTiming | undefined
   /** 这一轮的 id：`turn:start` / `turn:finish` 钩子与排障日志用它串起同一轮 */
   const turnId = `turn-${startedAt.toString(36)}-${++turnSeq}`
 
@@ -1573,8 +1523,6 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       const stepsAtAttemptStart = resumeSteps
       /** 本次尝试的步数预算（续跑会扣掉已跑的，见下面的 `maxSteps`） */
       const attemptBudget = Math.max(1, (opts.maxSteps ?? MAX_STEPS) - resumeSteps)
-      /** 提醒从「还剩几步」开始出现（绝对值与比例取小，见 `stepBudgetWarnSteps`） */
-      const warnAt = stepBudgetWarnSteps(attemptBudget)
       /**
        * 有没有工具可「禁」：`tool_choice: 'none'` 在**一个工具都没下发**时是非法请求
        * （OpenAI 明确报 tool_choice is only allowed when tools are specified）。
@@ -1610,13 +1558,13 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         /**
          * 工具步骤边界（下一次请求之前）。这里是唯一能安全介入的位置：
          * 1. 推一帧 `context-usage`，让圆环在一轮之内也走；
-         * 2. 步数预算提醒：进了提醒区就往尾部放一条「还剩几步」（原地更新，见
-         *    `applyStepBudgetReminder`）；剩最后一步时顺手把它钉成纯文本；
+         * 2. 插件步骤上下文（时间 / 临近上限的预算）进消息尾部；最后一步由宿主钉成纯文本；
          * 3. 消费一条运行中插话，追加成 user 消息。
          *
          * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
          */
-        onStepBoundary: async ({ messages: current, stepNumber, measurement }) => {
+        onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep }) => {
+          if (previousStep) previousStepTiming = previousStep
           let next = current
           /**
            * 记下断点：这一步已经跑完（`current` 里含它的 assistant 消息与工具结果），
@@ -1712,24 +1660,16 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               })
             }
           }
-          /**
-           * 步数预算提醒：进了提醒区就在**消息尾部**放一条（并原地更新上一条）。
-           *
-           * 为什么是 user 消息、且必须带框题：模型天然把「最后一条 user 消息」当当前任务，
-           * 裸着放一句「快收尾」会被当成新指令、把正在做的事丢掉 —— 与插话注入踩过的坑
-           * 完全一样（见下面那段框题说明）。
-           *
-           * 为什么不改 `system`：那是请求最前面的几 k token，一动前缀缓存就整段失效。
-           * 放在尾部只影响尾部的几条消息，成本可忽略。
-           */
-          const remainingNow = stepBudgetRemaining({ maxSteps: attemptBudget, used: stepNumber })
-          if (remainingNow <= warnAt) {
-            next = applyStepBudgetReminder(
-              next,
-              stepBudgetReminder({ maxSteps: attemptBudget, used: stepNumber })
-            )
-            // 提醒也算「这一步之前就有的」：下一步的「新增尾巴」估算从它之后算起
+          // 插件只返回文本，不接触完整历史；无插件 = 无注入，预算硬闸仍独立生效。
+          // 在压缩之后、checkpoint 之前挂：续跑带实际发出的内容，合成 user 消息不作压缩轮边界。
+          const stepInfo: StepContextInput = {
+            usedSteps: stepsAtAttemptStart + stepNumber,
+            maxSteps: opts.maxSteps ?? MAX_STEPS,
+            elapsedMs: Math.max(0, performance.now() - monotonicStartedAt),
+            ...(previousStepTiming ? { previousStep: previousStepTiming } : {})
           }
+          const stepText = agentSetup.hooks.waterfall(HOOKS.stepContext, [stepInfo], () => '')
+          next = applyStepContext(next, stepText)
 
           const steer = (await opts.pollSteer?.()) ?? null
           if (!steer) return checkpoint(next)

@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   rawToolsPlugin: vi.fn(),
   conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() },
   todowritePlugin: { name: 'todowrite', apply: vi.fn() },
-  toolIntentPlugin: { name: 'tool-intent', apply: vi.fn() }
+  toolIntentPlugin: { name: 'tool-intent', apply: vi.fn() },
+  timeAwarenessPlugin: { name: 'time-awareness', apply: vi.fn() }
 }))
 
 vi.mock('node:http', () => ({
@@ -139,13 +140,23 @@ describe('容器 Agent 装配', () => {
       { plugin: mocks.conversationHistoryPlugin },
       { plugin: mocks.todowritePlugin },
       // 请求里没带 toolIntent = 缺省开（与旧宿主行为一致）
-      { plugin: mocks.toolIntentPlugin }
+      { plugin: mocks.toolIntentPlugin },
+      { plugin: mocks.timeAwarenessPlugin }
     ])
     const [name, tools, registration] = mocks.rawToolsPlugin.mock.calls[0]!
     expect(name).toBe('container:tools')
     expect(Object.keys(tools).sort()).toEqual([...CONTAINER_AGENT_TOOL_KEYS].sort())
     expect(registration).toMatchObject({ origin: 'builtin' })
     expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
+  })
+
+  // 防回归：宿主关闭插件后，容器不能因为自己没有加载器又默认挂回去。
+  it('时间感知插件遵循宿主传入的启停状态', async () => {
+    await post('/runs', { ...body, timeAwareness: false })
+    const options = mocks.runAgent.mock.calls[0]![0]
+    if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
+    const assembly = await options.assemble!({ workspace: options.scope.workspace })
+    expect(assembly.plugins).not.toContainEqual({ plugin: mocks.timeAwarenessPlugin })
   })
 
   it('把已启用的子智能体能力和当前用户图片接入 runAgent 装配', async () => {

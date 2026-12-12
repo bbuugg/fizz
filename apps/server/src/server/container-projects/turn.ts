@@ -86,6 +86,8 @@ interface ContainerRunBody {
    * 缺省（老请求）= 开，与拆分前「引擎恒注入」的行为一致。
    */
   toolIntent?: boolean
+  /** 时间与步数感知插件是否启用（同一份设置页结论）；缺省开。 */
+  timeAwareness?: boolean
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -699,6 +701,9 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       const toolIntentEnabled = descriptors.some(
         (plugin) => plugin.id === 'tool-intent' && plugin.enabled
       )
+      const timeAwarenessEnabled = descriptors.some(
+        (plugin) => plugin.id === 'time-awareness' && plugin.enabled
+      )
 
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))
@@ -718,6 +723,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           skills,
           // 工具意图插件（内置）：容器没有插件加载器，按宿主设置传结论
           toolIntent: toolIntentEnabled,
+          timeAwareness: timeAwarenessEnabled,
           ...(subagents ? { subagents } : {})
         },
         onEvent,

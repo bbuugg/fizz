@@ -5,6 +5,7 @@ import { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
 
 const mock = vi.hoisted(() => ({
   ready: vi.fn(), fetch: vi.fn(), createRun: vi.fn(), finishRun: vi.fn(),
+  descriptors: [] as Array<{ id: string; enabled: boolean }>,
   conversation: { id: 'conv', workspaceId: 'ws', backend: 'builtin', configId: 'cfg', modelId: 'model', contextWindow: 48_000, messages: [] },
   model: { id: 'cfg', name: 'Model', kind: 'openai-compatible', model: 'model', models: [{ id: 'model', contextWindow: 100_000 }] } as AiModelConfig,
 }))
@@ -28,7 +29,7 @@ vi.mock('../chat-turn', () => ({
 vi.mock('../confirm-gate', () => ({ DEFAULT_CONFIRM_TIMEOUT_MS: 100, createConfirmGate: () => ({ releaseAll: vi.fn(), requestConfirm: vi.fn() }) }))
 vi.mock('../followup-gate', () => ({ createFollowupGate: () => ({ releaseAll: vi.fn(), requestFollowup: vi.fn() }) }))
 vi.mock('../conversation-title', () => ({ scheduleConversationTitle: vi.fn() }))
-vi.mock('../plugin-roots', () => ({ discoverServerPlugins: async () => [] }))
+vi.mock('../plugin-roots', () => ({ discoverServerPlugins: async () => mock.descriptors }))
 vi.mock('./prompt', () => ({ renderContextInjectionPrompt: async () => '' }))
 vi.mock('./lifecycle', () => ({ ensureContainerAgentReady: mock.ready }))
 vi.mock('./skills', () => ({ containerSkillList: async () => [] }))
@@ -44,6 +45,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mock.descriptors = []
   vi.stubGlobal('fetch', mock.fetch)
   mock.ready.mockResolvedValue({ port: 8080, health: { protocolVersion: CONTAINER_PROTOCOL_VERSION }, skillMounts: [] })
   mock.createRun.mockImplementation((input) => ({
@@ -55,6 +57,21 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('容器上下文窗口', () => {
+  // 防回归：时间感知在容器里必须跟随设置页插件开关，不能另起一份真源。
+  it('把时间感知插件的启停结论传入容器请求体', async () => {
+    for (const enabled of [true, false]) {
+      mock.descriptors = [{ id: 'time-awareness', enabled }]
+      mock.fetch.mockImplementation(async () => new Response('data: {"type":"done","result":{"finishReason":"done"}}\n\n'))
+      const finished = deferred<void>()
+      mock.finishRun.mockImplementation(() => finished.resolve())
+      const result = await startContainerTurn({ conversationId: 'conv', text: 'hi' })
+      if (!result.ok) throw new Error(result.message)
+      await finished.promise
+      const request = mock.fetch.mock.calls.at(-1)!
+      expect(JSON.parse(String(request[1].body))).toMatchObject({ timeAwareness: enabled })
+    }
+  })
+
   it('起跑沿用会话覆盖，准备期间的修改进入请求体，开流后串行转发并清理', async () => {
     const ready = deferred<{ port: number; health: { protocolVersion: number }; skillMounts: [] }>()
     mock.ready.mockReturnValueOnce(ready.promise)

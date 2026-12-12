@@ -16,6 +16,7 @@
  */
 import type { FilePart, ImagePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
+import { STEP_CONTEXT_MARKER } from './step-context'
 
 /**
  * Agent 消息（渲染端历史的结构化镜像，与 `@fizz/contracts/types.AgentMessagePart`
@@ -84,6 +85,7 @@ function dropCompactedParts(parts: AgentMessagePart[], through: string): AgentMe
   return end < 0 ? parts : parts.slice(end + 1)
 }
 
+// 兼容旧的预算提醒；新的插件状态统一用 STEP_CONTEXT_MARKER。
 export const STEP_BUDGET_MARKER = '[System notice: step budget]'
 const COMPACTION_MARKER = '[Compacted conversation history]'
 
@@ -93,7 +95,7 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
   const text = typeof message.content === 'string'
     ? message.content
     : message.content.find((part) => part.type === 'text')?.text ?? ''
-  return !text.startsWith(STEP_BUDGET_MARKER) && !text.startsWith(COMPACTION_MARKER)
+  return !text.startsWith(STEP_BUDGET_MARKER) && !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER)
 }
 
 export function compactionSummaryMessage(text: string): ModelMessage {

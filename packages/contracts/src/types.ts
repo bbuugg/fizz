@@ -655,7 +655,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 4
+export const CONTAINER_PROTOCOL_VERSION = 5
 
 /**
  * 创建容器型项目的入参。

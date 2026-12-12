@@ -16,6 +16,7 @@ import {
   type ToolSet
 } from 'ai'
 import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
+import type { StepTiming } from '@fizz/plugin'
 
 /** 一个工具步结束、下一步请求之前：可以改写下一步的 messages（插话注入） */
 export interface EngineStepBoundary {
@@ -25,6 +26,8 @@ export interface EngineStepBoundary {
   stepNumber: number
   /** 上一步请求 + 输出的原始测量，含工具结果；与当前消息版本显式关联。 */
   measurement?: EngineContextMeasurement
+  /** 上一步从实际请求前到本批工具全部结束的墙钟测量。 */
+  previousStep?: StepTiming
 }
 
 export interface EngineContextMeasurement {
@@ -226,7 +229,36 @@ function errorText(err: unknown): string {
  * - `finish` / `finish-step` part 带 usage：前者是整轮累计，后者是单步 —— 别混用。
  */
 export function runEngine(opts: AgentEngineOptions): AgentEngine {
-  const tools = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
+  let stepStartedAt = performance.now()
+  let toolTimings: StepTiming['tools'] = []
+  let previousStep: StepTiming | undefined
+  const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
+  const tools: ToolSet = {}
+  // 计时包在并发闸外：耗时包含排队、审批和执行。用调用 ID 标识，不能按工具名配对。
+  for (const [name, tool] of Object.entries(limited)) {
+    const execute = tool.execute
+    if (typeof execute !== 'function') {
+      tools[name] = tool
+      continue
+    }
+    tools[name] = {
+      ...tool,
+      execute: async (input, context) => {
+        const startedAt = performance.now()
+        const records = toolTimings
+        const record = { toolCallId: context?.toolCallId ?? '', toolName: name, durationMs: 0, failed: false }
+        records.push(record)
+        try {
+          return await execute(input, context)
+        } catch (error) {
+          record.failed = true
+          throw error
+        } finally {
+          record.durationMs = Math.max(0, performance.now() - startedAt)
+        }
+      }
+    } as ToolSet[string]
+  }
   let requestMessages = opts.messages
   let contextMeasurement: EngineContextMeasurement | undefined
 
@@ -266,6 +298,10 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
         }
       : {}),
     onStepEnd: (step) => {
+      previousStep = {
+        durationMs: Math.max(0, performance.now() - stepStartedAt),
+        tools: toolTimings.map((tool) => ({ ...tool }))
+      }
       contextMeasurement = {
         messages: [...requestMessages, ...step.response.messages],
         usage: step.usage,
@@ -273,8 +309,16 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
       }
     },
     prepareStep: async ({ messages, stepNumber }) => {
-      const next = await opts.onStepBoundary?.({ messages, stepNumber, measurement: contextMeasurement })
+      const next = await opts.onStepBoundary?.({
+        messages,
+        stepNumber,
+        measurement: contextMeasurement,
+        ...(previousStep ? { previousStep } : {})
+      })
       requestMessages = next?.messages ?? messages
+      // 压缩 / 插话 / 插件准备不冒充模型请求耗时；它们仍计入整轮经过时间。
+      stepStartedAt = performance.now()
+      toolTimings = []
       if (!next) return undefined
       return {
         ...(next.messages ? { messages: next.messages } : {}),

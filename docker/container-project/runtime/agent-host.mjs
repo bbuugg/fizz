@@ -36,7 +36,8 @@ import {
   CONTAINER_AGENT_TOOL_KEYS,
   conversationHistoryPlugin,
   todowritePlugin,
-  toolIntentPlugin
+  toolIntentPlugin,
+  timeAwarenessPlugin
 } from './runtime.mjs'
 
 /** 容器内监听端口（宿主侧由 `docker run -p 127.0.0.1:<分配>:8080` 映射过来） */
@@ -44,7 +45,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 4
+const PROTOCOL_VERSION = 5
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -199,7 +200,8 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
       { plugin: conversationHistoryPlugin },
       { plugin: todowritePlugin },
       // 工具意图：跟随宿主设置（`/runs` 的 toolIntent；缺省开，与旧宿主行为一致）
-      ...(body.toolIntent === false ? [] : [{ plugin: toolIntentPlugin }])
+      ...(body.toolIntent === false ? [] : [{ plugin: toolIntentPlugin }]),
+      ...(body.timeAwareness === false ? [] : [{ plugin: timeAwarenessPlugin }])
     ],
     ...(body.subagents?.ids?.length
       ? {

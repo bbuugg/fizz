@@ -9,6 +9,7 @@
     "context-injection",
     "conversation-history",
     "todowrite",
-    "tool-intent"
+    "tool-intent",
+    "time-awareness"
   ]
 }
