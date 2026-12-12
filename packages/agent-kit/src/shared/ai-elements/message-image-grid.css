@@ -1,10 +1,17 @@
+/* 消息图片预览框：尺寸由组件的 `--img-width` / `--img-ratio` 决定（见 lib/message-image-size.ts）。
+   加载前回落 16rem × 4:3 的占位框，onLoad 后过渡到真实比例 —— 固定 15rem 方框会让宽图上下、
+   竖图左右留出大片空白。 */
 [data-message-image] {
   position: relative;
   display: inline-block;
-  block-size: 15rem;
-  min-block-size: 15rem;
   flex-shrink: 0;
   vertical-align: top;
+  inline-size: var(--img-width, 16rem);
+  max-inline-size: 100%;
+  aspect-ratio: var(--img-ratio, 4 / 3);
+  transition:
+    inline-size 180ms ease-out,
+    aspect-ratio 180ms ease-out;
 }
 
 [data-message-image] > img {
@@ -16,6 +23,18 @@
   object-fit: contain;
 }
 
+/* 加载失败：不留一整块空框，压成一行提示（高度由内容撑开）。
+   这里的 display 必须写在 CSS 里 —— 未分层样式压过 Tailwind utilities 的 `flex`。 */
+[data-message-image][data-image-error] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  aspect-ratio: auto;
+  inline-size: min(16rem, 100%);
+  block-size: auto;
+}
+
 .message-image-grid {
   display: grid;
   inline-size: 36rem;
@@ -24,8 +43,15 @@
   gap: 0.5rem;
 }
 
+/* 多图网格是画廊：统一格子高度并裁切填满，免得每格比例不同把行撑得参差不齐。 */
 .message-image-grid > [data-message-image] {
   inline-size: 100%;
   min-inline-size: 0;
   margin-block: 0;
+  aspect-ratio: auto;
+  block-size: 10rem;
+}
+
+.message-image-grid > [data-message-image] > img {
+  object-fit: cover;
 }
