@@ -37,7 +37,7 @@ export interface ItemMenuProps {
   entry: BrowserEntry
   /** 这一项动作要作用的路径（右键的那个一定包含；多选时是整批） */
   targets: string[]
-  /** 目录进入 / 文件默认动作（本地是预览，SFTP 是下载） */
+  /** 目录进入 / 文件默认动作（预览） */
   onOpen?: () => void
   onPreview?: () => void
   onEdit?: () => void

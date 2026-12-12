@@ -4,6 +4,8 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const HOSTS: Record<string, string> = {
+  '远端文件分片响应异常，已停止预览': 'Invalid remote file chunk response; preview stopped',
+  '文件超过 32MB 预览上限，请下载后打开': 'This file exceeds the 32MB preview limit. Download it to open locally.',
   '请选择主机': 'Choose a host',
   '默认工作目录': 'Default working directory',
   '主机': 'Hosts',

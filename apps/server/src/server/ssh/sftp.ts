@@ -570,7 +570,8 @@ class SftpService {
               ...(typeof st.uid === 'number' ? { uid: st.uid } : {}),
               ...(typeof st.gid === 'number' ? { gid: st.gid } : {}),
               size: st.isDirectory() ? 0 : Number(st.size) || 0,
-              mtime: st.mtime ? new Date(st.mtime).getTime() : 0
+              // ssh2 的 mtime 为 Unix 秒；SftpEntry 与前端 Date 都要求毫秒。
+              mtime: typeof st.mtime === 'number' ? st.mtime * 1000 : 0
             }
           } catch {
             // 见上：单条失败降级，不放倒整份列表

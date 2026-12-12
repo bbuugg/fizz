@@ -4,7 +4,7 @@
  * 本地文件管理器与 SFTP 面板都渲染这一个组件，差别只剩：
  * - `browser` 背后的 `BrowserSource`（I/O）；
  * - 少量额外入口（远程下载 / 回收站 / 跳转路径 / 复制到…）；
- * - 文件的「打开」动作（本地预览，SFTP 下载）。
+ * - 文件的「打开」动作（由各端接入预览弹窗）。
  *
  * 通用弹窗（新建 / 改名 / 删除确认 / 属性 / 压缩 / 解压 / 远程下载）也在这里，避免两个
  * 面板各写一套文案与按钮。
@@ -52,7 +52,7 @@ export interface FileBrowserProps {
   browser: FileBrowserController
   title?: React.ReactNode
   loadingText?: string
-  /** 双击文件（本地预览；SFTP 下载） */
+  /** 双击文件（预览） */
   onOpenFile?: (entry: BrowserEntry) => void
   /** 右键「编辑」 */
   onEdit?: (entry: BrowserEntry) => void

@@ -336,7 +336,6 @@ export function GitHistory({
   const [openHash, setOpenHash] = useState<string | null>(null)
   const [detail, setDetail] = useState<GitCommitDiffResult | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   /** 按 hash 缓存取回的结果（内存里，不落盘：一次会话内反复展开同一条是主要场景） */
   const [cache] = useState(() => new Map<string, GitCommitDiffResult>())
 
@@ -355,18 +354,15 @@ export function GitHistory({
   useEffect(() => {
     if (!openHash || !gitApi) {
       setDetail(null)
-      setError(null)
       return
     }
     const hit = cache.get(openHash)
     if (hit) {
       setDetail(hit)
-      setError(null)
       return
     }
     let alive = true
     setLoading(true)
-    setError(null)
     setDetail(null)
     gitApi
       .gitCommit(workspaceId, openHash)
@@ -377,7 +373,7 @@ export function GitHistory({
       })
       .catch((err: unknown) => {
         if (!alive) return
-        setError(err instanceof Error ? err.message : String(err))
+        toast.error(t('读取失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -411,7 +407,7 @@ export function GitHistory({
               {commits.map((c) => {
                const expanded = openHash === c.hash
                // 切换提交后 effect 尚未清空旧详情的那一帧，也不能显示上一条的作者 / 正文 / 文件。
-               const currentDetail = expanded && !loading && !error && detail?.hash === c.hash ? detail : null
+               const currentDetail = expanded && !loading && detail?.hash === c.hash ? detail : null
               return (
                 <div key={c.hash}>
                   {/*
@@ -509,10 +505,6 @@ export function GitHistory({
                       {loading ? (
                         <div className="flex items-center gap-2 pl-10 pr-2 py-1.5 text-sm text-muted-foreground">
                           <Loader2 className="size-3.5 animate-spin" /> {t('读取这次提交…')}
-                        </div>
-                      ) : error ? (
-                        <div className="px-2 py-1.5 text-sm text-destructive">
-                          {t('读取失败：{error}', { error })}
                         </div>
                       ) : currentDetail ? (
                         <CommitDetail

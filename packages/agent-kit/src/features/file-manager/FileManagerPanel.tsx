@@ -5,7 +5,7 @@
  * 历史、剪贴板、拖拽、框选、右键菜单、工具栏、通用弹窗全在 `features/file-browser/`，
  * 与 SFTP 面板共用同一份实现。
  *
- * 预览 / 编辑 / 压缩 / 解压 / 远程下载是本地独有（服务端 `/api/files/*` 才有这些能力），
+ * 编辑 / 压缩 / 解压 / 远程下载是本地独有（服务端 `/api/files/*` 才有这些能力），
  * 由 `BrowserSource` 的可选方法驱动显隐。
  */
 import { useMemo, useRef, useState } from 'react'

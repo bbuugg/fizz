@@ -45,6 +45,18 @@ function fakeApi(overrides: Partial<AgentApi> = {}): AgentApi {
 }
 
 describe('createSftpBrowserSource', () => {
+  it('预览能力使用 SFTP 分片，不走下载或本地文件 API', async () => {
+    const sftpDownloadChunk = vi.fn(async () => ({ dataBase64: btoa('hello'), eof: true }))
+    const source = createSftpBrowserSource(host, () => fakeApi({ sftpDownloadChunk }))
+    expect(await source.preview?.read('/x/a.txt', new AbortController().signal)).toEqual({
+      content: 'hello', encoding: 'utf8', truncated: false
+    })
+    expect(sftpDownloadChunk).toHaveBeenCalledWith(
+      expect.objectContaining({ hostId: host.id, path: '/x/a.txt', offset: 0 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+  })
+
   it('过滤 . 与 ..，并把点开头的项标成隐藏', async () => {
     const source = createSftpBrowserSource(host, () => fakeApi())
     const listing = await source.list('/x')

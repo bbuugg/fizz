@@ -44,7 +44,7 @@ export interface BrowserToolbarProps {
   uploadMenuExtra?: React.ReactNode
   /** 常用位置下拉底部额外项（本地：回收站） */
   placesMenuExtra?: React.ReactNode
-  /** 工具栏末尾的额外入口（SFTP：跳转路径） */
+  /** 视图切换之前的额外入口（SFTP：跳转路径） */
   extra?: React.ReactNode
   onPickFiles: () => void
   onPickDir: () => void
@@ -230,12 +230,14 @@ export function BrowserToolbar({
           </DropdownMenu>
         </div>
       ) : null}
-      <ToolButton
-        icon={viewIsGrid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
-        label={viewIsGrid ? '切换为列表视图' : '切换为网格视图'}
-        onClick={() => browser.setView(viewIsGrid ? 'list' : 'grid')}
-      />
       {extra}
+      <div className="ml-auto flex shrink-0 items-center">
+        <ToolButton
+          icon={viewIsGrid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
+          label={viewIsGrid ? '切换为列表视图' : '切换为网格视图'}
+          onClick={() => browser.setView(viewIsGrid ? 'list' : 'grid')}
+        />
+      </div>
     </div>
   )
 }

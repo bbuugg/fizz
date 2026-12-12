@@ -35,7 +35,7 @@ import {
   DialogTitle
 } from '@fizz/ui/dialog'
 import type { FmArchiveEntry } from '@fizz/contracts/agent-api'
-import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
+import type { BrowserEntry, BrowserPreviewSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   setWordWrap,
@@ -53,10 +53,13 @@ import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-h
 
 export function FilePreviewDialog({
   entry,
+  source,
   onClose,
   onEdit
 }: {
   entry: BrowserEntry | null
+  /** 缺省使用本地文件 API；远端传独立数据源，绝不把远端路径交给本地 API。 */
+  source?: BrowserPreviewSource
   onClose: () => void
   /** 打开「编辑」（没有可编辑文本时不传 / 不显示按钮） */
   onEdit?: (entry: BrowserEntry) => void
@@ -88,16 +91,21 @@ export function FilePreviewDialog({
   const [archive, setArchive] = useState<FmArchiveEntry[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** HTML 相对资源也绑定这一份读取生命周期，切文件后旧回调不能借用新 signal。 */
+  const [contentSignal, setContentSignal] = useState<AbortSignal | null>(null)
 
   /** HTML 预览的相对资源解析源（绝对路径 → 当前文件所在目录） */
   const htmlTarget = useMemo(() => {
     if (!entry || previewKind !== 'html') return undefined
     return htmlPreviewTargetFor(entry, (path) => {
+      if (source) {
+        return source.mediaUrl(path, contentSignal ?? AbortSignal.abort())
+      }
       const api = apiRef.current
       if (!api) return Promise.reject(new Error('还没连上服务端，稍后再试'))
       return api.files.mediaUrl(path)
     })
-  }, [entry, previewKind])
+  }, [entry, previewKind, source, contentSignal])
 
   // 换文件 / 关闭：把上一份状态清干净（objectURL 必须 revoke，否则每看一张图漏一份内存）
   useEffect(() => {
@@ -106,17 +114,22 @@ export function FilePreviewDialog({
     setArchive(null)
     setError(null)
     setLoading(false)
+    setContentSignal(null)
     if (!entry || entry.isDir) return
 
     let revoked: string | null = null
     let cancelled = false
+    const controller = new AbortController()
+    setContentSignal(controller.signal)
     const path = entry.path
 
     void (async () => {
       setLoading(true)
       try {
         if (isMedia) {
-          const url = await files().mediaUrl(path)
+          const url = source
+            ? await source.mediaUrl(path, controller.signal, entry.size)
+            : await files().mediaUrl(path)
           if (cancelled) {
             URL.revokeObjectURL(url)
             return
@@ -126,12 +139,13 @@ export function FilePreviewDialog({
           return
         }
         if (kind === 'archive') {
-          const result = await files().archive(path)
+          if (source && !source.archive) return
+          const result = await (source ? source.archive!(path) : files().archive(path))
           if (!cancelled) setArchive(result.entries)
           return
         }
         if (editable) {
-          const result = await files().read(path)
+          const result = await (source ? source.read(path, controller.signal) : files().read(path))
           if (cancelled) return
           if (result.encoding === 'base64') {
             setError('这个文件看起来是二进制，不能用文本方式预览')
@@ -151,14 +165,16 @@ export function FilePreviewDialog({
 
     return () => {
       cancelled = true
+      controller.abort()
       if (revoked) URL.revokeObjectURL(revoked)
     }
-  }, [entry, kind, isMedia, editable])
+  }, [entry, kind, isMedia, editable, source])
 
   const download = async (): Promise<void> => {
     if (!entry) return
     try {
-      await files().download(entry.path, entry.name)
+      if (source) await source.download(entry)
+      else await files().download(entry.path, entry.name)
     } catch (err) {
       toast.error('下载失败：' + (err instanceof Error ? err.message : String(err)))
     }
