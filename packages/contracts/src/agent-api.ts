@@ -2103,6 +2103,7 @@ export type ChatStreamFrameType =
   | "ask-followup"
   | "ask-followup-resolved"
   | "client-tool-call"
+  | "client-tool-cancel"
   | "replay-end"
   | "end";
 
@@ -2127,6 +2128,8 @@ export interface ChatStreamFrame {
   clientToolCallId?: string;
   clientToolName?: string;
   clientToolInput?: unknown;
+  /** 客户端调用的绝对截止时间（含传输/排队）；过期的调用不得再写入终端。 */
+  clientToolDeadline?: number;
   /** 发起提问的工具调用 id（渲染端据此把卡片定位到对话流的正确位置） */
   toolCallId?: string;
   /** type === 'end' 时的结束原因 */
@@ -2475,6 +2478,11 @@ export type AcpAgentInput = {
   /** 启动命令（会 spawn 成子进程，工作目录是会话所属工作区） */
   command: string;
   args?: string[];
+  /**
+   * 启动子进程时追加 / 覆盖的环境变量（其余继承服务端环境）。
+   * 不传 = 沿用原有；传空对象 = 清空。
+   */
+  env?: Record<string, string>;
   /** @deprecated 兼容旧客户端的适配身份；不影响模式 / 思考档 UI。不传保留旧值。 */
   type?: AcpAgentType;
   /**

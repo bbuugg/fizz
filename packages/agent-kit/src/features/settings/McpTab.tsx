@@ -30,6 +30,7 @@ import {
   DialogTitle
 } from '@fizz/ui/dialog'
 import { formatCommandArgs, parseCommandArgs } from '@fizz/agent-kit/shared/lib/command-args'
+import { formatKvLines, parseKvLines } from '@fizz/agent-kit/shared/lib/kv-lines'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -46,22 +47,6 @@ import {
 
 /** 某个 server 的工具探测状态：还没问 / 正在问 / 结果 */
 type ToolsState = { infos: McpToolInfo[]; errors: string[] } | 'loading'
-
-/** 表单里那两坨多行键值对（环境变量 / 请求头）都用 `K=V` 一行一个的文本框编辑 */
-function parseKvLines(text: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const line of text.split('\n')) {
-    const eq = line.indexOf('=')
-    if (eq > 0) out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim()
-  }
-  return out
-}
-
-function formatKvLines(kv?: Record<string, string>): string {
-  return Object.entries(kv ?? {})
-    .map(([k, v]) => `${k}=${v}`)
-    .join('\n')
-}
 
 export function McpTab({ app }: { app: AgentApp }) {
   const tr = useT()

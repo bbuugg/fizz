@@ -39,6 +39,7 @@ async function runCheck(
     })
     const view = domain.recordAcpAgentCheck(id, {
       expectedKey,
+      expectedEnv: agent.env ?? {},
       health: { status: 'ok', checkedAt: Date.now() },
       models: choices.options
     })
@@ -48,6 +49,7 @@ async function runCheck(
     const detail = err instanceof AcpSpawnError ? err.detail : undefined
     const view = domain.recordAcpAgentCheck(id, {
       expectedKey,
+      expectedEnv: agent.env ?? {},
       health: {
         status: 'error',
         checkedAt: Date.now(),

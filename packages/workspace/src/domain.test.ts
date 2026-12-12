@@ -960,6 +960,79 @@ describe('ACP agent 检测状态', () => {
   })
 })
 
+/**
+ * 防的回归：配置里的启动环境变量被**编辑一下名字就丢掉**，或者改完变量还挂着旧的
+ * 「检测正常」。
+ *
+ * - 不传 `env` 必须沿用旧值（设置页 / 工具都是「只传要改的字段」）；
+ * - 传空对象才是清空，且不落空对象；
+ * - env 一变，上次检测结论就过期（它描述的是另一套启动配置）。
+ */
+describe('ACP 启动环境变量', () => {
+  it('落盘后能读回；不传沿用旧值，空对象清空且不落空字段', () => {
+    const agent = domain.saveAcpAgent({
+      name: 'Pi',
+      command: 'pi-acp',
+      env: { PI_ACP_PI_COMMAND: '/opt/node/bin/pi' }
+    })
+    expect(agent.env).toEqual({ PI_ACP_PI_COMMAND: '/opt/node/bin/pi' })
+
+    const renamed = domain.saveAcpAgent({ id: agent.id, name: 'Pi 改名', command: 'pi-acp' })
+    expect(renamed.env).toEqual({ PI_ACP_PI_COMMAND: '/opt/node/bin/pi' })
+
+    const cleared = domain.saveAcpAgent({ id: agent.id, name: 'Pi', command: 'pi-acp', env: {} })
+    expect(cleared.env).toBeUndefined()
+    expect(domain.listAcpAgents().find((item) => item.id === agent.id)).not.toHaveProperty('env')
+  })
+
+  it('键去空白、空键丢弃', () => {
+    const agent = domain.saveAcpAgent({
+      name: 'Pi',
+      command: 'pi-acp',
+      env: { '  PATH  ': '/custom/bin', '  ': 'x' }
+    })
+    expect(agent.env).toEqual({ PATH: '/custom/bin' })
+  })
+
+  it('env 变了清空检测结论；只改名字时保留', () => {
+    const agent = domain.saveAcpAgent({
+      name: 'Pi',
+      command: 'pi-acp',
+      env: { PI_ACP_PI_COMMAND: '/opt/node/bin/pi' }
+    })
+    domain.recordAcpAgentCheck(agent.id, {
+      expectedKey: acpAgentKey(agent),
+      expectedEnv: agent.env,
+      health: { status: 'ok', checkedAt: 123 }
+    })
+
+    const renamed = domain.saveAcpAgent({
+      id: agent.id,
+      name: 'Pi 改名',
+      command: 'pi-acp',
+      env: { PI_ACP_PI_COMMAND: '/opt/node/bin/pi' }
+    })
+    expect(renamed.health?.status).toBe('ok')
+
+    const changed = domain.saveAcpAgent({
+      id: agent.id,
+      name: 'Pi',
+      command: 'pi-acp',
+      env: { PI_ACP_PI_COMMAND: '/other/pi' }
+    })
+    expect(changed.health).toBeUndefined()
+
+    // 检测跑完时环境变量已经被改掉：旧结论不能再写回去（与「命令被改」同一条理由）
+    expect(() =>
+      domain.recordAcpAgentCheck(agent.id, {
+        expectedKey: acpAgentKey(agent),
+        expectedEnv: { PI_ACP_PI_COMMAND: '/opt/node/bin/pi' },
+        health: { status: 'ok', checkedAt: 456 }
+      })
+    ).toThrow('已被修改')
+  })
+})
+
 /** 防回归：图标走 addWorkspace 逐字段重建，改名不能把它抹掉（同 container 那个坑）。 */
 describe('项目图标', () => {
   it('设图标后改名仍保留；显式传 null 清除', async () => {

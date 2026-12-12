@@ -1101,24 +1101,49 @@ function resolveWindowsCommand(command: string): {
   return { command, viaCmd: true };
 }
 
+/**
+ * agent 配置里的 env 合并进服务端环境：**同名覆盖**，其余继承。
+ *
+ * 为什么不能只传 `agent.env`：spawn 的 `env` 是整份环境（不是增量），只传自定义项
+ * 会把 PATH / HOME / 临时目录全抹掉 —— agent 立刻变成一个「什么都找不到」的子进程。
+ *
+ * 没有配置（或全是空值）时返回 `undefined`：spawn 收到 `undefined` 才是「继承」语义，
+ * 返回 `process.env` 的浅拷贝只是白白复制一遍。
+ */
+export function mergeAgentEnv(
+  env?: Record<string, string>,
+): NodeJS.ProcessEnv | undefined {
+  if (!env) return undefined;
+  const entries = Object.entries(env).filter(([key]) => key.trim() !== "");
+  if (!entries.length) return undefined;
+  return {
+    ...process.env,
+    ...Object.fromEntries(entries.map(([key, value]) => [key.trim(), value])),
+  };
+}
+
 /** Windows 的 .cmd/.bat（含无扩展名的全局 CLI 别名）不能直接 spawn，要包一层 cmd.exe */
 function spawnCommand(
   command: string,
   args: string[],
   cwd: string,
+  env?: Record<string, string>,
 ): ChildProcess {
   const resolved = resolveWindowsCommand(command);
+  const spawnEnv = mergeAgentEnv(env);
   if (resolved.viaCmd) {
     return spawn("cmd.exe", ["/c", resolved.command, ...args], {
       cwd,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      ...(spawnEnv ? { env: spawnEnv } : {}),
     });
   }
   return spawn(resolved.command, args, {
     cwd,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    ...(spawnEnv ? { env: spawnEnv } : {}),
   });
 }
 
@@ -2219,7 +2244,7 @@ async function openProbeConnection(
   agent: AcpAgentConfig,
 ): Promise<{ connection: AcpConnection; proc: ChildProcess }> {
   // 探针进程的 cwd 用主目录：列 / 删会话不需要真实项目
-  const proc = spawnCommand(agent.command, agent.args ?? [], homedir());
+  const proc = spawnCommand(agent.command, agent.args ?? [], homedir(), agent.env);
   const toAgent = Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>;
   const fromAgent = Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>;
   const factory = resolveAcpFactory(agent.protocolVersion);
@@ -2655,7 +2680,7 @@ function getOrCreateEntry(opts: {
   }
   // 「任务」会话没有工作区目录：agent 进程的 cwd 兜底到主目录
   const cwd = opts.workspacePath || homedir();
-  const proc = spawnCommand(opts.agent.command, opts.agent.args ?? [], cwd);
+  const proc = spawnCommand(opts.agent.command, opts.agent.args ?? [], cwd, opts.agent.env);
   entry = {
     agentId: opts.agent.id,
     conversationId: opts.conversationId,

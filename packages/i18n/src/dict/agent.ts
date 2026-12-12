@@ -262,6 +262,8 @@ export const AGENT: Record<string, string> = {
   '同一个命令（含参数）只能添加一次。': 'The same command (including arguments) can only be added once.',
   '名称，如 Codex CLI': 'Name, e.g. Codex CLI',
   '启动命令，如 codex-acp': 'Command, e.g. codex-acp',
+  '这些变量在启动 agent 时追加 / 覆盖服务端环境，其余继承。CLI 不在服务端 PATH 上时就靠它。':
+    'These variables are added on top of / override the server environment when launching the agent; everything else is inherited. Use this when the CLI is not on the server’s PATH.',
   '检测已安装的 ACP agent': 'Detected ACP agents',
   '这些是服务端 PATH 上找到的命令。勾选要添加的条目，点「添加」一次写进去；已经添加过的会自动勾上并标注。': 'These commands were found on the server PATH. Check the ones to add and click “Add”; already-added ones are checked and marked.',
   '探测失败：{error}': 'Detection failed: {error}',
