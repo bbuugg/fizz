@@ -2,9 +2,15 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const source = readFileSync(new URL('./composer.tsx', import.meta.url), 'utf8')
+/**
+ * 读源码比对代码片段：**先归一化换行**。仓库在 Windows 上检出是 CRLF，直接按 `\n`
+ * 断言会在本机全红（Linux CI 反而绿），与代码本身无关。
+ */
+const readSource = (file: URL): string => readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+
+const source = readSource(new URL('./composer.tsx', import.meta.url))
 const panel = source.slice(source.indexOf('{(paletteVisible || mentionOpen) && ('), source.indexOf('</PopoverContent>', source.indexOf('{(paletteVisible || mentionOpen) && (')))
-const files = readFileSync(new URL('./file-mentions.tsx', import.meta.url), 'utf8')
+const files = readSource(new URL('./file-mentions.tsx', import.meta.url))
 
 describe('composer stops voice input on send', () => {
   it('回车、发送按钮与发送菜单共用关麦后的提交入口', () => {
