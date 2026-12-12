@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { WorkspacePicker } from "@fizz/agent-kit/features/chat/WorkspacePicker";
 import { WorkspaceSettingsDialog } from "@fizz/agent-kit/features/projects/WorkspaceSettingsDialog";
+import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { requestCommandPalette } from "@fizz/agent-kit/shared/lib/command-palette";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -68,8 +69,8 @@ export function WorkspaceSelect({
         onOpenChange={(open) => {
           if (!open) setSettingsId(null);
         }}
-        // 设置里新建 worktree → 直接切过去（与「新建工作区」落点一致）；导入会话 → 打开最后一条
-        onWorkspaceCreated={(workspace) => app.selectWorkspace(workspace.id, false)}
+        // 设置里新建 worktree → 与「新建工作区」同一个落点：切过去并开一颗它的新对话标签
+        onWorkspaceCreated={(workspace) => selectNewWorkspace(app, workspace)}
         onImported={(ids) => {
           const last = ids[ids.length - 1];
           if (last) void app.openConversation(last);
