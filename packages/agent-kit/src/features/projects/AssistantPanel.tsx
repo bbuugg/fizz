@@ -473,7 +473,7 @@ export function AssistantPanel({
           /** 编辑时把焦点还给输入框（`startEdit` / `cancelEdit` 用） */
           composerRef,
           variant: 'panel',
-          // 窄面板：输入框初始收成一行高（内容变长仍会自己长高）
+          // 窄面板：输入框初始收成两行高（内容变长仍会自己长高）
           compact: true,
           // 工具权限：与主会话同一颗 pill（`PermissionPill`，图标编码档位、档名进 tooltip）。
           // 助手面板是「一句话就让 agent 动手」的入口，没有这一档就等于默认裸跑 ——

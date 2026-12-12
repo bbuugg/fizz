@@ -636,7 +636,7 @@ export function ComposerEditor({
        */
       className={
         compact
-          ? '[&_.ProseMirror]:min-h-[calc(1lh_+_1.25rem)]'
+          ? '[&_.ProseMirror]:min-h-[calc(2lh_+_1.25rem)]'
           : '[&_.ProseMirror]:min-h-[72px]'
       }
     />

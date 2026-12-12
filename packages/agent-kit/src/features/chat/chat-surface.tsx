@@ -1319,7 +1319,7 @@ export interface ChatComposerProps {
    */
   onOpenQuote?: (mark: import('@fizz/contracts/quote-pointer').QuoteMark) => void
   variant?: ChatComposerVariant
-  /** 紧凑输入框（初始高度一行）—— 窄面板里的助手用，见 Composer 的 compact */
+  /** 紧凑输入框（初始高度两行）—— 窄面板里的助手用，见 Composer 的 compact */
   compact?: boolean
   /**
    * 语音快捷键的作用域（本输入框所属的标签 key）：`voiceStart / Stop` 广播里带着
