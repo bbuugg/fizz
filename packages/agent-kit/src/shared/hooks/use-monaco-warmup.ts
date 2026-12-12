@@ -18,22 +18,26 @@ import { configureMonacoLoader } from '@fizz/agent-kit/shared/lib/monaco-loader'
 /** 模块级只跑一次：两份 app-provider（web/desktop、mobile）都挂这个 hook 也不会重复 */
 let started = false
 
-export function useMonacoWarmup(): void {
-  useEffect(() => {
+/** 独立调度函数便于用 node 假时钟验证 effect 的 setup / cleanup 重入。 */
+export function scheduleMonacoWarmup(): (() => void) | undefined {
+  if (started) return
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  configureMonacoLoader()
+
+  const run = (): void => {
     if (started) return
-    if (typeof window === 'undefined' || typeof document === 'undefined') return
     started = true
-    configureMonacoLoader()
+    void loader.init().catch(() => undefined)
+  }
 
-    const run = (): void => {
-      void loader.init().catch(() => undefined)
-    }
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(run, { timeout: 5000 })
+    return () => window.cancelIdleCallback(id)
+  }
+  const timer = window.setTimeout(run, 3000)
+  return () => window.clearTimeout(timer)
+}
 
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(run, { timeout: 5000 })
-      return () => window.cancelIdleCallback(id)
-    }
-    const timer = window.setTimeout(run, 3000)
-    return () => window.clearTimeout(timer)
-  }, [])
+export function useMonacoWarmup(): void {
+  useEffect(scheduleMonacoWarmup, [])
 }
