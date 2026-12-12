@@ -89,7 +89,7 @@ export function createConversationManageActions(
       );
       get().openConversation(newest?.id ?? null);
     },
-    newConversation: async (workspaceId, title, target, done, draftTabKey) => {
+    newConversation: async (workspaceId, title, target, done, draftTabKey, options) => {
       /**
        * `done` 只调一次（成功 / 失败都要调，见接口注释）。`settle` 收成幂等：早退的几条
        * 分支都从同一个出口走，漏一条就等于「转圈永远不停」。
@@ -189,9 +189,8 @@ export function createConversationManageActions(
           conversations: [createdWithSettings, ...state.conversations],
         }));
         /**
-         * 会话已经落库、清单里可见：**建会话这一步到此结束** —— 先把 `creating` 放掉。
-         * 下面的档位下发是两次额外的 agent 往返，不该继续占着「正在启动 ACP 会话」的
-         * 转圈状态（那段一旦挂住，草稿标签就再也发不出消息）。
+         * 会话已经落库、清单里可见，先通知调用方。发送入口仍需等档位下发和进程检测，
+         * 由它保留草稿的发送中状态，直到首条消息就绪或准备失败。
          */
         settle(created.id);
         /**
@@ -229,6 +228,7 @@ export function createConversationManageActions(
         // 页面切换放到所有异步准备之后：否则新会话会先以空列表露出，档位设置结束后才出现
         // 乐观用户消息，造成消息区闪一下。等待期间用户若切走，迟到结果只并入清单、不抢焦点。
         if (
+          options?.activate !== false &&
           resolveConvId(undefined) === sourceConversationId &&
           get().activeWorkspaceId === sourceWorkspaceId &&
           (!draftTabKey || activeTabKey() === draftTabKey)
@@ -242,8 +242,6 @@ export function createConversationManageActions(
         }
         // 只消费本次创建的草稿；等待期间新选的档位属于下一次创建。
         if (!draftTabKey && draft && get().draftAcp === draft) set({ draftAcp: null });
-        // 会话已经建好、界面立刻就能用：档位下发在上面（要等 agent 应答），那几百毫秒
-        // 不该继续转圈 —— 用户已经从「空态页」切进会话里了
         return settle(created.id);
       } catch (err) {
         get().setError(errorMessage(err));

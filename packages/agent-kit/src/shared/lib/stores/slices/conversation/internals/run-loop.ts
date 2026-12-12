@@ -28,8 +28,9 @@ import {
 import { httpStatusOf } from "@fizz/agent-client/api";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { markNewConversation } from "@fizz/agent-kit/features/chat/conversation-tab-handoff";
+import { activeTabKey } from "@fizz/agent-kit/shared/lib/panel-store";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
-import { loadQueue, loadQueuePaused, saveQueue } from "../storage";
+import { loadQueue, loadQueuePaused, saveQueue, saveActiveConversationId, saveActiveWorkspaceId } from "../storage";
 import { subscribing, reconciling, sleep, sleepReconnect } from "../reconnect";
 import { isSteerAssistant } from "../state";
 import type { ConvCore } from "./context";
@@ -1135,34 +1136,38 @@ export function createConversationRunLoop(ctx: ConvCore) {
     if (!guardTarget(scoped.chatTarget)) return false;
 
     let conversationId = resolveConvId(scope);
-    if (!conversationId) {
-      // 「开始新对话」页发送即建会话：会话类型在创建时就按当前选中的目标定死 ——
-      // 选的是 ACP agent（或其模型）就是 acp 会话（agent 从此绑定、acpSessionId 后续回填），
-      // 选的是 AI 模型（或默认）就是内置 agent 会话。类型落库后不能再换，模型可换。
-      const { chatTarget } = scoped;
-      /**
-       * 建会话这段空窗要让输入框看得见（发送钮转圈）：ACP 要起外部 agent 进程 +
-       * `session/new` 才拿得到会话，几秒钟界面毫无反应，用户会以为没点上而反复点。
-       *
-       * ⚠️ 用 `done` 回调收尾，**不能用 `finally` 把 `await` 包起来** —— `newConversation`
-       * 建完会话还要下发 ACP 档位（又一次进程往返），而这一刻界面已经从空态页切进会话、
-       * 用户消息也快落屏了，再转圈就是「转得比实际久」。
-       */
-      const setCreating = (creating: boolean): void => {
-        if (!draftTabKey) { set({ creatingConversation: creating }); return; }
-        set((s) => {
-          const draft = s.conversationDrafts[draftTabKey];
-          return draft ? { conversationDrafts: { ...s.conversationDrafts, [draftTabKey]: { ...draft, creating } } } : s;
-        });
-      };
-      if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) {
-        // 不能静默丢：上一次点击的建会话还在途中（服务端握手最长 60s），
-        // 直接吞掉会表现为「点了发送完全没反应」。给一句提示，用户知道要等。
-        get().setError("正在创建会话，请稍候…");
-        return false;
-      }
-      setCreating(true);
-      try {
+    let revealConversation: (() => void) | undefined;
+    let finishCreating: (() => void) | undefined;
+    try {
+      if (!conversationId) {
+        const sourceConversationId = resolveConvId(undefined);
+        const sourceWorkspaceId = get().activeWorkspaceId;
+        // 「开始新对话」页发送即建会话：会话类型在创建时就按当前选中的目标定死 ——
+        // 选的是 ACP agent（或其模型）就是 acp 会话（agent 从此绑定、acpSessionId 后续回填），
+        // 选的是 AI 模型（或默认）就是内置 agent 会话。类型落库后不能再换，模型可换。
+        const { chatTarget } = scoped;
+        /**
+         * 建会话这段空窗要让输入框看得见（发送钮转圈）：ACP 要起外部 agent 进程 +
+         * `session/new` 才拿得到会话，几秒钟界面毫无反应，用户会以为没点上而反复点。
+         *
+         * 档位下发和进程检测也属于发送准备；直到首条消息就绪前始终保留草稿与转圈，
+         * 既不闪空态，也不能让重复点击再建一条会话。任何准备失败都在 finally 收尾。
+         */
+        const setCreating = (creating: boolean): void => {
+          if (!draftTabKey) { set({ creatingConversation: creating }); return; }
+          set((s) => {
+            const draft = s.conversationDrafts[draftTabKey];
+            return draft ? { conversationDrafts: { ...s.conversationDrafts, [draftTabKey]: { ...draft, creating } } } : s;
+          });
+        };
+        if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) {
+          // 不能静默丢：上一次点击的建会话还在途中（服务端握手最长 60s），
+          // 直接吞掉会表现为「点了发送完全没反应」。给一句提示，用户知道要等。
+          get().setError("正在创建会话，请稍候…");
+          return false;
+        }
+        setCreating(true);
+        finishCreating = () => setCreating(false);
         conversationId = await get().newConversation(
           undefined,
           undefined,
@@ -1173,53 +1178,62 @@ export function createConversationRunLoop(ctx: ConvCore) {
                 ...(chatTarget.modelId ? { modelId: chatTarget.modelId } : {}),
               }
             : undefined,
-          () => setCreating(false),
+          undefined,
           draftTabKey,
+          { activate: false },
         );
-      } catch (err) {
-        // `newConversation` 自己兜了错，理论到不了这里；真到了也别把转圈留在屏幕上
-        setCreating(false);
-        throw err;
+        if (!conversationId) return false;
+        const createdId = conversationId;
+        revealConversation = () => {
+          // 先有首条消息，再改变可见会话和标签指向；后台完成只绑定原标签，不抢焦点。
+          const created = get().conversations.find((c) => c.id === createdId);
+          if (created && resolveConvId(undefined) === sourceConversationId &&
+            get().activeWorkspaceId === sourceWorkspaceId &&
+            (!draftTabKey || activeTabKey() === draftTabKey)) {
+            set({ activeWorkspaceId: created.workspaceId, activeConversationId: createdId });
+            saveActiveWorkspaceId(created.workspaceId);
+            saveActiveConversationId(createdId);
+          }
+          markNewConversation(createdId, sourceTabKey ?? null);
+        };
       }
-      if (!conversationId) return false;
-      /**
-       * 这条会话是**从「新对话」页发出来的**：给标签层留一枚记号，让发出消息的那颗草稿
-       * 标签指向它（而不是另开一颗）。建会话是异步的（ACP 要起进程），用户可能已经切去
-       * 看别的标签 —— 标签层不能靠新对话内容此刻是不是焦点来判（见 `conversation-tab-handoff.ts`）。
-       */
-      markNewConversation(conversationId, sourceTabKey ?? null);
-    }
 
-    if (readSlice(conversationId).preparingSend) return false;
-    const conversation = get().conversations.find((c) => c.id === conversationId);
-    if (conversation?.backend === "acp" && conversation.acpSessionId) {
-      const id = conversationId;
-      const slice = readSlice(id);
-      if (slice.preparingSend || slice.streaming || get().runningConversations[id]) return false;
-      // 先占发送位，再跨异步边界；重复点击不能排出第二次恢复或第二个 prompt。
-      writeSlice(id, (s) => ({ ...s, preparingSend: true, error: null }));
-      const current = (): boolean => get().getApi() === api && !!get().slices[id]?.preparingSend;
-      try {
-        const recovery = recoveries.get(id);
-        if (recovery && !(await recovery)) return false;
-        if (!current() || readSlice(id).streaming || get().runningConversations[id]) return false;
-        const { sessions } = await api.listAcpProcesses();
-        if (!current()) return false;
-        // 检测往返期间也可能有人点了重载；旧的进程快照不能越过后来开始的恢复。
-        const concurrentRecovery = recoveries.get(id);
-        if (concurrentRecovery && !(await concurrentRecovery)) return false;
-        if (!current()) return false;
-        const ready = sessions.some((entry) => entry.agentId === conversation.configId &&
-          entry.conversationId === id && entry.alive && entry.sessionId === conversation.acpSessionId);
-        if (!ready && !(await loadConversation(id, { resetScroll: false }))) return false;
-        // 恢复可能接上另一端正在跑的轮次；保留草稿，让用户决定之后如何发送。
-        if (!current() || readSlice(id).streaming || get().runningConversations[id]) return false;
-      } catch (err) {
-        if (current()) writeSlice(id, (s) => ({ ...s, error: errorMessage(err) }));
-        return false;
-      } finally {
-        if (current()) writeSlice(id, (s) => ({ ...s, preparingSend: false }));
+      if (readSlice(conversationId).preparingSend) return false;
+      const conversation = get().conversations.find((c) => c.id === conversationId);
+      if (conversation?.backend === "acp" && conversation.acpSessionId) {
+        const id = conversationId;
+        const slice = readSlice(id);
+        if (slice.preparingSend || slice.streaming || get().runningConversations[id]) return false;
+        // 先占发送位，再跨异步边界；重复点击不能排出第二次恢复或第二个 prompt。
+        writeSlice(id, (s) => ({ ...s, preparingSend: true, error: null }));
+        const current = (): boolean => get().getApi() === api && !!get().slices[id]?.preparingSend;
+        try {
+          const recovery = recoveries.get(id);
+          if (recovery && !(await recovery)) return false;
+          if (!current() || readSlice(id).streaming || get().runningConversations[id]) return false;
+          const { sessions } = await api.listAcpProcesses();
+          if (!current()) return false;
+          // 检测往返期间也可能有人点了重载；旧的进程快照不能越过后来开始的恢复。
+          const concurrentRecovery = recoveries.get(id);
+          if (concurrentRecovery && !(await concurrentRecovery)) return false;
+          if (!current()) return false;
+          const ready = sessions.some((entry) => entry.agentId === conversation.configId &&
+            entry.conversationId === id && entry.alive && entry.sessionId === conversation.acpSessionId);
+          if (!ready && !(await loadConversation(id, { resetScroll: false }))) return false;
+          // 恢复可能接上另一端正在跑的轮次；保留草稿，让用户决定之后如何发送。
+          if (!current() || readSlice(id).streaming || get().runningConversations[id]) return false;
+        } catch (err) {
+          if (current()) writeSlice(id, (s) => ({ ...s, error: errorMessage(err) }));
+          return false;
+        } finally {
+          if (current()) writeSlice(id, (s) => ({ ...s, preparingSend: false }));
+        }
       }
+    } finally {
+      finishCreating?.();
+      // 新会话尚未绑定，切片错误在草稿页不可见；准备失败仍需给用户明确反馈。
+      const error = revealConversation && conversationId ? readSlice(conversationId).error : null;
+      if (error) get().setError(error);
     }
 
     /**
@@ -1328,6 +1342,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
       ...(straySteers.length > 0 ? { pendingSteers: [] } : {}),
       request: { id: "", controller, assistantId },
     }));
+    revealConversation?.();
     if (straySteers.length > 0) {
       const adopted: QueuedMessage[] = straySteers.map((message) => {
         const files = fileRefsOfParts(message.parts);

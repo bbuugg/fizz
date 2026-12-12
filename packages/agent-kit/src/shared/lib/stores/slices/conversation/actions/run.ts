@@ -43,7 +43,7 @@ export function createRunActions(
         return true;
       }
       /**
-       * 兜底熄转圈：`runRound` 的每条出口都已收（建会话的 `done` / 守卫早退），这里
+       * 兜底熄转圈：`runRound` 的准备阶段已用 finally 收尾，这里
        * 再加一层 —— 转圈卡住比不转更糟（按钮一直不可点 = 输入框废了），宁可多熄一次。
        */
       try {

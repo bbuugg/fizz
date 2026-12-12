@@ -4,6 +4,7 @@
  * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
  * 发送前的进程准备只影响发送钮，不能让消息列表进入骨架 / 顶部恢复提示。
  * 服务端队列开跑时，即使历史还是上一轮的快照，也必须从 start 帧补齐用户消息。
+ * 新建 ACP 首次发送：进程准备完成、首条消息落地前不激活或绑定草稿，避免闪空态。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
@@ -13,6 +14,8 @@ import type { AgentChatMessage, AgentConversation, ChatRequest, ChatRunSummary, 
 import type { QueuedMessage } from '@fizz/contracts/types'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { createConversationSlice } from '../index'
+import { activeTabKey, resetLayout } from '@fizz/agent-kit/shared/lib/panel-store'
+import { conversationOfTab, openNewConversationTab, subscribeConversationDrafts } from '@fizz/agent-kit/features/chat/conversation-tabs'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -610,12 +613,12 @@ describe('ACP · 发送前准备', () => {
     f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {},
       draftSettings: { chatTarget: { backend: 'acp', configId: 'cfg' },
         mcpServerIds: [], reasoningEffort: null, browserSettings: null } })
-    const visibleStates: Array<{ loading: boolean; phase: string | null }> = []
+    const visibleStates: Array<{ loading: boolean; phase: string | null; count: number }> = []
     let activated = false
     const unsubscribe = f.store.subscribe((state) => {
       if (state.activeConversationId !== f.id) return
       const slice = state.slices[f.id]
-      visibleStates.push({ loading: slice?.loading ?? true, phase: slice?.recoveryPhase ?? null })
+      visibleStates.push({ loading: slice?.loading ?? true, phase: slice?.recoveryPhase ?? null, count: slice?.messages.length ?? 0 })
       if (!activated) {
         activated = true
         state.openConversation(f.id)
@@ -632,19 +635,92 @@ describe('ACP · 发送前准备', () => {
       expect(f.read().loading).toBe(false)
       expect(f.read().recoveryPhase).toBeNull()
       expect(f.stream).not.toHaveBeenCalled()
+      expect(f.store.getState().activeConversationId).toBeNull()
+      expect(f.store.getState().creatingConversation).toBe(true)
       check.resolve(alive)
       await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
       expect(f.started).toHaveBeenCalledOnce()
       expect(f.api.activeRun).not.toHaveBeenCalled()
       expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
       expect(visibleStates.length).toBeGreaterThan(0)
-      expect(visibleStates.every((state) => !state.loading && state.phase === null)).toBe(true)
+      expect(visibleStates.every((state) => !state.loading && state.phase === null && state.count >= 2)).toBe(true)
+      expect(f.store.getState().creatingConversation).toBe(false)
     } finally {
       unsubscribe()
       created.resolve(f.conversation)
       check.resolve(alive)
       f.connection.resolve()
       await pending
+    }
+  })
+
+  it.each([false, true])('首条消息就绪后才绑定原草稿；准备期间切走=%s 不抢焦点', async (switchAway) => {
+    const f = sendingFixture()
+    const check = deferred<Awaited<ReturnType<typeof f.api.listAcpProcesses>>>()
+    const alive = await f.api.listAcpProcesses()
+    const createConversation = vi.fn(async () => f.conversation)
+    Object.assign(f.api, { createConversation })
+    f.api.listAcpProcesses.mockImplementation(() => check.promise)
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {},
+      draftSettings: { chatTarget: { backend: 'acp', configId: 'cfg' },
+        mcpServerIds: [], reasoningEffort: null, browserSettings: null } })
+    const source = openNewConversationTab()
+    f.store.getState().createConversationDraft(source)
+    f.store.getState().setChatTarget({ backend: 'acp', configId: 'cfg' }, null, source)
+    const boundMessages: AgentChatMessage[][] = []
+    const unsubscribe = subscribeConversationDrafts((event) => {
+      if (event.type !== 'drop' || event.tabKey !== source) return
+      boundMessages.push(f.read().messages)
+      f.store.getState().dropConversationDraft(source)
+    })
+    const pending = f.store.getState().send('首条提问', undefined, f.started, null, source)
+    try {
+      await vi.waitFor(() => expect(f.read().preparingSend).toBe(true))
+      expect(conversationOfTab(source)).toBeNull()
+      expect(f.store.getState().activeConversationId).toBeNull()
+      expect(f.started).not.toHaveBeenCalled()
+      expect(f.store.getState().conversationDrafts[source]?.creating).toBe(true)
+      expect(await f.store.getState().send('重复点击', undefined, undefined, null, source)).toBe(false)
+      expect(createConversation).toHaveBeenCalledOnce()
+      const other = switchAway ? openNewConversationTab() : source
+      check.resolve(alive)
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
+      expect(conversationOfTab(source)).toBe(f.id)
+      expect(activeTabKey()).toBe(other)
+      expect(f.store.getState().activeConversationId).toBe(switchAway ? null : f.id)
+      expect(boundMessages).toHaveLength(1)
+      expect(boundMessages[0].map((m) => m.role)).toEqual(['user', 'assistant'])
+      expect(boundMessages[0][0].parts).toEqual([{ type: 'text', text: '首条提问' }])
+      expect(f.started).toHaveBeenCalledOnce()
+      expect(f.store.getState().conversationDrafts[source]).toBeUndefined()
+    } finally {
+      unsubscribe()
+      check.resolve(alive)
+      f.connection.resolve()
+      await pending
+      resetLayout([])
+    }
+  })
+
+  it('草稿首次发送准备失败时保留原草稿、停止转圈并显示错误', async () => {
+    const f = sendingFixture()
+    Object.assign(f.api, { createConversation: vi.fn(async () => f.conversation) })
+    f.api.listAcpProcesses.mockRejectedValue(new Error('进程检测失败'))
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {} })
+    const source = openNewConversationTab()
+    f.store.getState().createConversationDraft(source)
+    f.store.getState().setChatTarget({ backend: 'acp', configId: 'cfg' }, null, source)
+    try {
+      expect(await f.store.getState().send('保留这条提问', undefined, f.started, null, source)).toBe(false)
+      expect(conversationOfTab(source)).toBeNull()
+      expect(f.store.getState().activeConversationId).toBeNull()
+      expect(f.store.getState().conversationDrafts[source]?.creating).toBe(false)
+      expect(f.read().preparingSend).toBe(false)
+      expect(f.store.getState().setError).toHaveBeenCalledWith('进程检测失败')
+      expect(f.started).not.toHaveBeenCalled()
+      expect(f.stream).not.toHaveBeenCalled()
+    } finally {
+      resetLayout([])
     }
   })
 
