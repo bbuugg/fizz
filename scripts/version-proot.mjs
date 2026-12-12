@@ -21,6 +21,11 @@ export async function refreshProotInputs(text, { fetchImpl = globalThis.fetch } 
     return Buffer.from(await response.arrayBuffer())
   }
 
+  async function probe(url) {
+    const response = await fetchImpl(url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) })
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+  }
+
   const inputs = await Promise.all(ARCHITECTURES.map(async (arch) => {
     const bytes = await download(`${REPOSITORY}/dists/stable/main/binary-${arch}/Packages.gz`)
     const index = gunzipSync(bytes).toString('utf8').replaceAll('\r\n', '\n')
@@ -57,10 +62,8 @@ export async function refreshProotInputs(text, { fetchImpl = globalThis.fetch } 
       }
     }),
     (async () => {
-      const bytes = await download(`https://api.github.com/repos/termux/proot/git/ref/tags/v${version}`)
-      if (JSON.parse(bytes.toString('utf8')).ref !== `refs/tags/v${version}`) {
-        throw new Error(`proot ${version}: 上游源码 tag 不匹配`)
-      }
+      // 走归档地址而不是 GitHub API：未认证 API 只有 60 次/小时配额，发版时常见 403。
+      await probe(`https://github.com/termux/proot/archive/refs/tags/v${version}.tar.gz`)
     })()
   ])
 
