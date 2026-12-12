@@ -1,5 +1,5 @@
 /**
- * 手机版的 Dialog 形态：**窄屏是底部抽屉**（shadcn Drawer / vaul），
+ * 手机版的 Dialog 形态：**窄屏是底部抽屉**（Base UI Drawer），
  * **宽到桌面尺寸时退回居中弹窗**（Radix，与 web / desktop 逐字同源）。
  *
  * 手机版会弹的原语级弹窗有几十处（新建会话 / 插件 / 工作区设置 /
@@ -9,7 +9,7 @@
  *
  * 所以这里不在几十个共享组件里逐个加「手机走抽屉」的分支（那些组件 web / desktop
  * 也在用，不能动），而是在 `vite.config.ts` 里把 `@fizz/ui/dialog` 这个**入口**
- * 换成本文件：导出名与 Radix 版一一对应，内部换成 `@fizz/ui/drawer`（vaul）。
+ * 换成本文件：导出名与 Radix 版一一对应，内部换成 `@fizz/ui/drawer`（Base UI Drawer）。
  * 共享组件一行不改，手机端所有 Dialog 自动变成底部抽屉。
  *
  * ## 为什么宽屏要换回居中弹窗
@@ -56,8 +56,8 @@
  * 另一种形态 —— 这正是想要的。
  *
  * ⚠️ 组件的 props 类型按**窄的那一套**（`open` / `onOpenChange` / `children` 等）声明：
- * 调用方只传这几样，两种形态都收得下；vaul 专有的 `snapPoints` / `shouldScaleBackground`
- * 这里不暴露 —— 暴露了在居中弹窗形态下也无处可施，不如让类型当场报错。
+ * 调用方只传这几样，两种形态都收得下；Base UI Drawer 专有的 `snapPoints` /
+ * `swipeDirection` 这里不暴露 —— 暴露了在居中弹窗形态下也无处可施，不如让类型当场报错。
  */
 
 import * as React from 'react'
@@ -104,9 +104,7 @@ function Dialog({ children, ...props }: DialogProps) {
       {modal ? (
         <Desktop.Dialog {...props}>{children}</Desktop.Dialog>
       ) : (
-        <Drawer {...props} repositionInputs={false}>
-          {children}
-        </Drawer>
+        <Drawer {...props}>{children}</Drawer>
       )}
     </SheetFormContext.Provider>
   )
@@ -114,13 +112,17 @@ function Dialog({ children, ...props }: DialogProps) {
 
 function DialogTrigger(props: React.ComponentProps<typeof DrawerTrigger>) {
   const modal = useIsSheetForm()
-  return modal ? <Desktop.DialogTrigger {...props} /> : <DrawerTrigger {...props} />
+  // 两种形态的 Trigger 各有状态型 props（如 DrawerHandle / 状态泛型），这里按目标组件断言。
+  return modal ? (
+    <Desktop.DialogTrigger {...(props as React.ComponentProps<typeof Desktop.DialogTrigger>)} />
+  ) : (
+    <DrawerTrigger {...props} />
+  )
 }
 
 function DialogPortal(props: React.ComponentProps<typeof DrawerPortal>) {
   const modal = useIsSheetForm()
-  // 两个库的 `container` 类型不同（vaul 收 Element/DocumentFragment，Base UI 收
-  // HTMLElement/ShadowRoot/ref），这里只做转交，直接按目标组件的类型断言。
+  // 两种形态的 `Portal` 类型不同，这里只做转交，直接按目标组件的类型断言。
   return modal ? (
     <Desktop.DialogPortal {...(props as React.ComponentProps<typeof Desktop.DialogPortal>)} />
   ) : (
@@ -130,7 +132,11 @@ function DialogPortal(props: React.ComponentProps<typeof DrawerPortal>) {
 
 function DialogClose(props: React.ComponentProps<typeof DrawerClose>) {
   const modal = useIsSheetForm()
-  return modal ? <Desktop.DialogClose {...props} /> : <DrawerClose {...props} />
+  return modal ? (
+    <Desktop.DialogClose {...(props as React.ComponentProps<typeof Desktop.DialogClose>)} />
+  ) : (
+    <DrawerClose {...props} />
+  )
 }
 
 function DialogOverlay(props: React.ComponentProps<typeof DrawerOverlay>) {
@@ -151,7 +157,14 @@ function DialogContent({
   // 这里再拼一遍只会漂开。
   if (modal) {
     return (
-      <Desktop.DialogContent className={className} showCloseButton={showCloseButton} {...props}>
+      <Desktop.DialogContent
+        className={className as React.ComponentProps<typeof Desktop.DialogContent>['className']}
+        showCloseButton={showCloseButton}
+        {...(props as Omit<
+          React.ComponentProps<typeof Desktop.DialogContent>,
+          'className' | 'showCloseButton'
+        >)}
+      >
         {children}
       </Desktop.DialogContent>
     )

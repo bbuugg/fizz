@@ -112,12 +112,12 @@ describe('tool display adapters', () => {
   })
 
   it.each([
-    ['open_code', { filePath: 'a.ts' }, ['path', 'filePath']],
-    ['pi', { path: 'a.ts' }, ['path']],
-    ['claude_code', { file_path: 'a.ts' }, ['file_path']],
+    ['open_code', { filePath: 'a.ts' }, ['path', 'filePath'], ['newString']],
+    ['pi', { path: 'a.ts' }, ['path'], ['newText']],
+    ['claude_code', { file_path: 'a.ts' }, ['file_path'], ['new_string']],
     // CodeBuddy 的 Edit / MultiEdit 都是 kind=edit + file_path
-    ['code_buddy', { file_path: 'a.ts' }, ['file_path']]
-  ] as const)('maps %s edit fields from its declared input schema', (profile, input, pathFields) => {
+    ['code_buddy', { file_path: 'a.ts' }, ['file_path'], ['new_string']]
+  ] as const)('maps %s edit fields from its declared input schema', (profile, input, pathFields, textFields) => {
     const display = toolDisplayOf(call({
       toolAdapterId: 'acp:configured-agent',
       toolAdapterProfile: profile,
@@ -128,7 +128,7 @@ describe('tool display adapters', () => {
     expect(display.value).toBe('a.ts')
     expect(display.filePath).toBe('a.ts')
     expect(display.previewDetailFields).toEqual(pathFields)
-    expect(display.previewTextFields).toBeUndefined()
+    expect(display.previewTextFields).toEqual(textFields)
   })
 
   it('maps CodeBuddy MultiEdit / Write by its declared tool names', () => {

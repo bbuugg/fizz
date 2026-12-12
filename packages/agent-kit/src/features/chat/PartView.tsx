@@ -56,7 +56,7 @@ import {
   isBlankText,
   isErrorText,
   isDuplicateToolErrorText,
-  partialJsonString,
+  streamingToolPreview,
   toolCardHead,
   type ToolCallPart,
   toolDetailOf,
@@ -374,40 +374,6 @@ function delegationPromptOf(input: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const text = raw.trim()
   return text || undefined
-}
-
-/**
- * 入参**流式生成期**的预览：从半截 JSON 里抠出「主入参」（明细）+「正在写的内容」。
- *
- * 与 `buildFileDiff` 的分工：那个吃完整 `input`、生成前后对比；这个吃 `inputText`、
- * 只给一坨正在变长的文本。两者不会同时命中（有 `inputText` 就说明还没收口）。
- * 返回 null = 抠不出可看的东西，调用方按普通卡渲染（不展开空壳）。
- */
-function renderStreamingPreview(part: AgentMessagePart): { detail?: string; text?: string } | null {
-  const raw = (part as { inputText?: unknown }).inputText
-  if (typeof raw !== 'string' || !raw.trim()) return null
-  if (part.type !== 'tool-call') return null
-  const display = toolDisplayOf(part)
-  const pick = (fields: readonly string[] | undefined): string | undefined => {
-    for (const field of fields ?? []) {
-      const value = partialJsonString(raw, field)
-      if (value?.trim()) return value
-    }
-    return undefined
-  }
-  const detailValue = pick(display.previewDetailFields)
-  const detail = detailValue ? `${display.detailPrefix ?? ''}${detailValue}` : undefined
-  const content = pick(display.previewTextFields)
-  // 命令类：明细在触发行右侧单行截断显示（见 ToolHeaderProps.detail），这里再往内容区
-  // 铺一份完整命令 —— 头部那截会被省略号切掉，展开后要能看到原文。
-  if (display.semantic === 'command' && detail) return { detail, text: detail }
-  if (detail || content) {
-    return {
-      ...(detail ? { detail } : {}),
-      ...(content ? { text: content } : {})
-    }
-  }
-  return null
 }
 
 /**
@@ -1216,7 +1182,7 @@ function PartViewInner({
   // 入参还在流式生成：卡片直接铺「正在写什么」（半截 JSON 抠出来的内容，一帧帧变长）。
   // 完整 tool-call 到达后 inputText 被清掉（见 lib/parts.ts），自动回到下面的直显分支。
   if (streamingInput) {
-    const preview = renderStreamingPreview(part)
+    const preview = streamingToolPreview(part)
     return (
       <ToolCallCard
         type={`tool-${part.toolName}` as ToolUIPart['type']}

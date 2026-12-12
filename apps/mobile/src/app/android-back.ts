@@ -20,7 +20,7 @@
  * ## 行为 = App 内的一条「返回栈」，不是见到返回就退出
  *
  * 按顺序问，第一个认领的赢：
- * 1. 有浮层（Dialog / AlertDialog / vaul 抽屉 / 下拉 / 图片预览）→ 关掉最上面那层；
+ * 1. 有浮层（Dialog / AlertDialog / 底部抽屉 / 下拉 / 图片预览）→ 关掉最上面那层；
  * 2. 组件注册的处理器，后注册的先问 —— 设置页（先退二级页、再关整页）、侧栏抽屉；
  * 3. 都没有 → `minimizeApp()`：**挪到后台**而不是 `exitApp()` 杀进程 —— 与其它 App
  *    的返回一致，从最近任务回来还是原样。
@@ -42,17 +42,22 @@ const handlers = new Set<BackHandler>()
 /**
  * 能「吃掉一次返回」的浮层。
  *
- * - `[role="dialog"][data-state="open"]`：Radix Dialog；vaul 抽屉的底层就是
- *   Radix 的 Content，`data-state` 是它自己的稳定钩子；
+ * - `[data-slot="dialog-content"][data-open]`：Base UI 的居中 Dialog（宽屏形态）；
+ * - `[data-slot="drawer-content"][data-open]`：Base UI Drawer（手机底部抽屉）；
  * - `[role="alertdialog"]`：`ConfirmProvider` 那类命令式确认框；
- * - `[role="dialog"][aria-modal="true"]`：`ImageViewer`（自绘浮层，没有 `data-state`）；
+ * - `[role="dialog"][aria-modal="true"]`：`ImageViewer`（自绘浮层，没有 `data-open`）；
  * - `menu` / `listbox`：下拉菜单与选择器 —— 与系统一致，先收浮层再退页面。
+ *
+ * Base UI 用 `data-open`（不是 Radix 的 `data-state="open"`）；popup / 菜单只在打开时
+ * 挂载，`data-slot` 选择器本身就代表「有一层开着」。
  */
 const OVERLAY_SELECTOR = [
-  '[role="dialog"][data-state="open"]',
-  '[role="alertdialog"][data-state="open"]',
-  '[data-vaul-drawer][data-state="open"]',
+  '[data-slot="dialog-content"][data-open]',
+  '[data-slot="drawer-content"][data-open]',
+  '[role="alertdialog"][data-open]',
   '[role="dialog"][aria-modal="true"]',
+  '[data-slot="popover-content"]',
+  '[data-slot="dropdown-menu-content"]',
   '[role="menu"][data-state="open"]',
   '[role="listbox"][data-state="open"]'
 ].join(',')
@@ -60,12 +65,11 @@ const OVERLAY_SELECTOR = [
 /**
  * 关掉最上面的浮层。
  *
- * Radix 的 `DismissableLayer`（Dialog / AlertDialog / 下拉 / vaul 都走它）在
- * `ownerDocument` 上以**捕获**监听 `Escape`，且只让**最上层**那一个响应 —— 与真键盘
- * 按 Esc 完全同一条路。安卓返回不会产生键盘事件，这里补一次。
+ * Base UI 的浮层（Dialog / Drawer / 下拉）在 `ownerDocument` 上监听 `Escape`，
+ * 且只让**最上层**那一个响应 —— 与真键盘按 Esc 完全同一条路。安卓返回不会产生
+ * 键盘事件，这里补一次。
  *
- * `cancelable` 必须为 true：浮层可以在 `onEscapeKeyDown` 里 `preventDefault()`
- * 明确拒绝关闭（不可取消的弹窗），合成的事件也要遵守这个约定。
+ * `cancelable` 必须为 true：浮层可以拒绝关闭（不可取消的弹窗），合成的事件也要遵守。
  */
 function dismissTopOverlay(): boolean {
   if (!document.querySelector(OVERLAY_SELECTOR)) return false

@@ -140,12 +140,19 @@ import { toast } from "sonner";
 import { getAgentHostOrNull } from "@fizz/agent-client/host";
 import { Button } from "@fizz/ui/button";
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
+  ContextMenu as ContextMenuRoot,
+  ContextMenuContent as DesktopContextMenuContent,
+  ContextMenuItem as DesktopContextMenuItem,
+  ContextMenuSeparator as DesktopContextMenuSeparator,
+  ContextMenuTrigger as DesktopContextMenuTrigger,
 } from "@fizz/ui/context-menu";
+import {
+  ActionDrawer,
+  ActionDrawerContent,
+  ActionDrawerItem,
+  ActionDrawerSeparator,
+  ActionDrawerTrigger,
+} from "@fizz/ui/action-drawer";
 import { Input } from "@fizz/ui/input";
 import { SearchField } from "@fizz/ui/search-field";
 import {
@@ -289,6 +296,11 @@ const HOVER_CARD_OPEN_DELAY = 450;
  */
 const HOVER_CARD_WARM_MS = 400;
 
+/** 标题与取消文案只供抽屉使用；桌面仍然保留原生的右键菜单根。 */
+function DesktopContextMenu({ children }: { title: string; cancelLabel: string; children: ReactNode }) {
+  return <ContextMenuRoot>{children}</ContextMenuRoot>;
+}
+
 /** 容器运行态只在项目图标左上角占一个点，具体状态通过悬停提示与无障碍描述提供。 */
 const CONTAINER_STATUS_DOT: Record<ContainerProjectState["state"], { label: string; className: string }> = {
   running: { label: "容器运行中", className: "bg-emerald-500" },
@@ -309,6 +321,7 @@ export function AgentSidebar({
   onMobileOpenChange,
   onNavigate,
   shell,
+  conversationMenu = "context",
 }: {
   app: AgentApp;
   /**
@@ -354,9 +367,16 @@ export function AgentSidebar({
    * 手机在 `apps/mobile` 的 `Sidebar.tsx` 里挑自己的外壳（多一行品牌区）。
    */
   shell?: ComponentType<AgentSidebarShellProps>;
+  /** 由宿主选择形态：手机版会话长按从底部弹抽屉，桌面保留右键菜单。 */
+  conversationMenu?: "context" | "drawer";
 }) {
   /** 外壳：宿主挑；不传就是桌面 / web 的默认骨架（见 prop 注释） */
   const Shell = shell ?? DefaultShell;
+  const ContextMenu = conversationMenu === "drawer" ? ActionDrawer : DesktopContextMenu;
+  const ContextMenuTrigger = conversationMenu === "drawer" ? ActionDrawerTrigger : DesktopContextMenuTrigger;
+  const ContextMenuContent = conversationMenu === "drawer" ? ActionDrawerContent : DesktopContextMenuContent;
+  const ContextMenuItem = conversationMenu === "drawer" ? ActionDrawerItem : DesktopContextMenuItem;
+  const ContextMenuSeparator = conversationMenu === "drawer" ? ActionDrawerSeparator : DesktopContextMenuSeparator;
   const t = useT();
   /**
    * 「本连接在跑的会话」单独订阅（不用 `app.runningConversations`）：
@@ -1007,11 +1027,12 @@ export function AgentSidebar({
           两张卡会同时贴在侧栏右缘。
         */}
         <HoverCard
+          open={conversationMenu === "drawer" ? false : undefined}
           openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}
           closeDelay={0}
           onOpenChange={handleHoverCardOpenChange}
         >
-          <ContextMenu>
+          <ContextMenu title={conversationTitle(conversation.title)} cancelLabel={t("取消")}>
             <HoverCardTrigger asChild>
               <ContextMenuTrigger asChild>
                 <HoverRevealRow
@@ -1301,7 +1322,7 @@ export function AgentSidebar({
               </ContextMenuTrigger>
             </HoverCardTrigger>
             {/*
-              右键菜单：会话行的**主入口**（触屏长按同一套）。
+              会话行操作入口：桌面右键菜单 / 手机版长按底部抽屉，共用操作项。
               - 「新建会话」按**这一行的项目**回填新任务页（项目已被移除时不显示 —— 没得回填）；
               - 「打开工作区目录」是项目级动作，但平铺之后会话行才是最常点的地方；
                 目录不存在的会话（虚拟工作区 / 已删除项目）不显示这一组，也不留空分隔线；
@@ -1327,7 +1348,7 @@ export function AgentSidebar({
                   <ContextMenuSeparator />
                 </>
               )}
-              {canOpenWorkspaceDir && workspace && workspace.path && !workspace.remote ? (
+              {conversationMenu === "context" && canOpenWorkspaceDir && workspace && workspace.path && !workspace.remote ? (
                 <>
                   <OpenWorkspaceItems path={workspace.path} variant="context" />
                   <ContextMenuSeparator />

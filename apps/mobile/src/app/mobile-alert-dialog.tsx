@@ -18,7 +18,7 @@
  * - `size`（`default` / `sm`）是桌面居中卡片的尺寸档，抽屉恒满宽，这里收下但不往下传
  *   （传给 DOM 会变成非法属性）。
  * - `AlertDialogAction` / `Cancel` 在抽屉里换成 `DrawerClose` + `Button`：Radix 的
- *   Action / Cancel 必须挂在 AlertDialog 的根里，vaul 的树里取不到那个 Context。
+ *   Action / Cancel 必须挂在 AlertDialog 的根里，抽屉的树里取不到那个 Context。
  *   点击仍然「先答复再关」——`DrawerClose` 与 Action 的自动关闭语义一致。
  *
  * 宽屏（`min-width: 640px` 且有鼠标）整棵交回 Radix 版，与 web / desktop 逐字同源。
@@ -52,7 +52,7 @@ import {
   useModalFormQuery,
 } from './mobile-sheet'
 
-/** 两种形态都认的根属性（Radix AlertDialog 与 vaul Drawer 的交集，按窄的那一套声明） */
+/** 两种形态都认的根属性（Radix AlertDialog 与 Base UI Drawer 的交集，按窄的那一套声明） */
 type AlertDialogProps = {
   open?: boolean
   defaultOpen?: boolean
@@ -68,9 +68,7 @@ function AlertDialog({ children, ...props }: AlertDialogProps) {
       {modal ? (
         <Desktop.AlertDialog {...props}>{children}</Desktop.AlertDialog>
       ) : (
-        <Drawer {...props} repositionInputs={false}>
-          {children}
-        </Drawer>
+        <Drawer {...props}>{children}</Drawer>
       )}
     </SheetFormContext.Provider>
   )
@@ -78,13 +76,18 @@ function AlertDialog({ children, ...props }: AlertDialogProps) {
 
 function AlertDialogTrigger(props: React.ComponentProps<typeof DrawerTrigger>) {
   const modal = useIsSheetForm()
-  return modal ? <Desktop.AlertDialogTrigger {...props} /> : <DrawerTrigger {...props} />
+  return modal ? (
+    <Desktop.AlertDialogTrigger
+      {...(props as React.ComponentProps<typeof Desktop.AlertDialogTrigger>)}
+    />
+  ) : (
+    <DrawerTrigger {...props} />
+  )
 }
 
 function AlertDialogPortal(props: React.ComponentProps<typeof DrawerPortal>) {
   const modal = useIsSheetForm()
-  // 两个库的 `container` 类型不同（vaul 收 Element/DocumentFragment，Base UI 收
-  // HTMLElement/ShadowRoot/ref），这里只做转交，直接按目标组件的类型断言。
+  // 两种形态的 `Portal` 类型不同，这里只做转交，直接按目标组件的类型断言。
   return modal ? (
     <Desktop.AlertDialogPortal {...(props as React.ComponentProps<typeof Desktop.AlertDialogPortal>)} />
   ) : (
@@ -111,13 +114,22 @@ function AlertDialogContent({
   const modal = useIsSheetForm()
   if (modal) {
     return (
-      <Desktop.AlertDialogContent className={className} size={size} {...props}>
+      <Desktop.AlertDialogContent
+        className={
+          className as React.ComponentProps<typeof Desktop.AlertDialogContent>['className']
+        }
+        size={size}
+        {...(props as Omit<
+          React.ComponentProps<typeof Desktop.AlertDialogContent>,
+          'className' | 'size'
+        >)}
+      >
         {children}
       </Desktop.AlertDialogContent>
     )
   }
   // role="alertdialog"：与桌面版同一套语义（屏幕阅读器按「警报对话框」播报）。
-  // vaul 的 Content 把 props 展开在自己那串 data-vaul-* 之后，role 不会被盖掉。
+  // 抽屉的 Popup 把 props 展开在自己那串 data-* 之后，role 不会被盖掉。
   return (
     <SheetContent
       role="alertdialog"

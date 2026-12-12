@@ -190,6 +190,7 @@ export function Sidebar({
       onOpenConversation={openConversation}
       onDeleteConversation={deleteConversation}
       onWorkspaceCreated={onWorkspaceCreated}
+      conversationMenu="drawer"
       // 手机形态恒为抽屉，宽度用不到 —— 强制抽屉后共享组件的桌面分支永远不会走
       width={0}
       mobileOpen={mobileSidebarOpen}

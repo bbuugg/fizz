@@ -8,6 +8,7 @@
  * `@fizz/agent-kit`，不许从本包导出。
  */
 export * from './accordion'
+export * from './action-drawer'
 export * from './alert'
 export * from './alert-dialog'
 export * from './aspect-ratio'
