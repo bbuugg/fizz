@@ -22,6 +22,7 @@
  * 4. `setChatTarget(target, null)` 只改草稿，一个会话都不碰；
  * 5. 不传 scope 的旧调用行为不变（作用于焦点会话）。
  * 6. ACP 的 MCP 选择同样写草稿 / 会话并持久化，不能因后端类型被丢弃。
+ * 7. 快速切模跳过中间请求时，不能丢失中间已经收窄的上下文窗口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
@@ -604,6 +605,26 @@ describe('persistTarget：连点模型只落最后一次', () => {
     })
   }
   afterEach(() => { vi.unstubAllGlobals() })
+
+  it('跳过小窗口模型的请求，仍将已收窄的窗口随最终模型保存', async () => {
+    stubStorage()
+    const { api, slice, conversationOf } = makeStore()
+    conversationOf(FOCUS).contextWindow = 96_000
+    const gate = deferred<ConversationTargetResult | null>()
+    api.setConversationTarget.mockReturnValueOnce(gate.promise)
+    const change = slice.setChatTarget as (target: typeof DRAFT_TARGET, scope: string) => void
+
+    change({ backend: 'builtin', configId: 'cfg-b', modelId: 'model-b' }, FOCUS)
+    change({ ...DRAFT_TARGET }, FOCUS)
+    change({ backend: 'builtin', configId: 'cfg-a', modelId: 'model-a' }, FOCUS)
+    expect(conversationOf(FOCUS).contextWindow).toBe(64_000)
+    gate.resolve(null)
+
+    await vi.waitFor(() => expect(api.setConversationTarget).toHaveBeenCalledTimes(2))
+    expect(api.setConversationTarget).toHaveBeenLastCalledWith(FOCUS, expect.objectContaining({
+      modelId: 'model-a', contextWindow: 64_000,
+    }))
+  })
 
   it('中间那一笔不发请求，最终落定的是最后一次选择', async () => {
     stubStorage()
