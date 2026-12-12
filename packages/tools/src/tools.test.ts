@@ -10,10 +10,18 @@
  * 读后写 / 严格唯一匹配的行为都在下面钉住。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { resolve as absolute } from 'node:path'
 import { resolveInside, type WorkspaceBackend } from '@fizz/contracts/workspace'
 import { applyLiteralEdit, buildAgentTools, buildAssistantShellTools, globToRegExpSource, type AgentToolOptions } from './tools'
 
 const ROOT = '/root'
+
+/**
+ * 绝对路径期望值：助手 cwd 与 `resolveInside` 都走 `node:path`，Windows 上会把
+ * `/root/x` 解析成 `<盘符>:\\root\\x`。断言不能写死 POSIX 字面量，否则本机全红、
+ * Linux CI 反而绿。
+ */
+const at = (p: string): string => absolute(ROOT, p)
 
 function fakeBackend(kind: 'local' | 'remote' = 'local'): WorkspaceBackend {
   return {
@@ -72,7 +80,7 @@ describe('全局助手命令工具与工作区 Agent 隔离', () => {
     const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
     await run(tools, 'run_command', { command: 'pwd', workdir })
     expect(backend.exec).toHaveBeenCalledWith('pwd', expect.objectContaining({
-      cwd: workdir === '' ? ROOT : workdir.startsWith('/') ? workdir : '/outside'
+      cwd: at(workdir)
     }))
     expect(backend.resolve).not.toHaveBeenCalled()
     expect(Object.keys(tools)).toEqual(['run_command'])
@@ -139,7 +147,7 @@ describe('全局助手命令工具与工作区 Agent 隔离', () => {
     await expect(run(agent, 'run_command', { command: 'pwd', workdir: '/outside' })).rejects.toThrow()
     await run(agent, 'run_command', { command: 'pwd', workdir: 'src' })
     expect(backend.exec).toHaveBeenCalledTimes(2)
-    expect(backend.exec).toHaveBeenLastCalledWith('pwd', expect.objectContaining({ cwd: '/root/src' }))
+    expect(backend.exec).toHaveBeenLastCalledWith('pwd', expect.objectContaining({ cwd: at('src') }))
   })
 
   it('助手在任意 cwd 下仍传递超时与停止回调，权限批准后才运行', async () => {
@@ -153,7 +161,7 @@ describe('全局助手命令工具与工作区 Agent 隔离', () => {
     await run(tools, 'run_command', { command: 'build', workdir: '/outside', timeoutMs: 10000 })
     expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'run_command', command: 'build' }))
     expect(backend.exec).toHaveBeenCalledWith('build', expect.objectContaining({
-      cwd: '/outside', timeoutMs: 10000, signal: expect.objectContaining({ aborted: true })
+      cwd: at('/outside'), timeoutMs: 10000, signal: expect.objectContaining({ aborted: true })
     }))
     expect(onCommandEnd).toHaveBeenCalledExactlyOnceWith('call-1')
   })
@@ -167,7 +175,7 @@ describe('全局助手命令工具与工作区 Agent 隔离', () => {
     const supported = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend, onBackgroundCommand })
     expect(await run(supported, 'run_command', { command: 'watch', workdir: '/outside', run_in_background: true }))
       .toContain('task-1')
-    expect(onBackgroundCommand).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/outside' }))
+    expect(onBackgroundCommand).toHaveBeenCalledWith(expect.objectContaining({ cwd: at('/outside') }))
     expect(backend.exec).not.toHaveBeenCalled()
   })
 })
