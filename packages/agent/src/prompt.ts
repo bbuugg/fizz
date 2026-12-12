@@ -4,7 +4,6 @@
  */
 /** Agent 消息 / 历史转换已抽到独立文件（对 ai 只有 type-only import，可被验证脚本独立加载） */
 import type { AgentMessagePart } from './model-messages'
-import { STEP_BUDGET_MARKER } from './model-messages'
 export type { AgentMessagePart } from './model-messages'
 export {
   attachmentParts,
@@ -70,11 +69,9 @@ export type AgentStreamEvent =
  *
  * ⚠️ **只能放常量预算，绝不能放「还剩几步」**：系统提示词是请求最前面的那几 k token，
  * 一旦它随步数变化，上游前缀缓存就从第一个 token 起全部失效 —— 每一步都按全价重读整段
- * 历史（第 N 步的成本本来就是第 1 步的 N 倍，再乘一次就是灾难）。动态的剩余步数走
- * `stepBudgetReminder`（步骤边界注入到消息尾部，只影响尾部那一小段前缀）。
+ * 历史（第 N 步的成本本来就是第 1 步的 N 倍，再乘一次就是灾难）。
  *
- * 由 `assembleStandard` 按调用方传入的 `maxSteps` 追加（见那里的说明），
- * 一轮只出现一次。
+ * 只供独立子智能体使用；主 Agent 的预算提示归时间感知插件，仅临近上限时注入尾部。
  */
 export function stepBudgetHint(maxSteps: number): string {
   return [
@@ -85,17 +82,6 @@ export function stepBudgetHint(maxSteps: number): string {
     '  - do **not** skip necessary verification just to save steps (that trades a wrong answer for a cheap one).'
   ].join('\n')
 }
-
-/**
- * 步骤边界注入的「预算提醒」的固定前缀。
- *
- * 两个用途：
- * 1. 模型一眼看出这是**系统提示**而不是用户的新指令（框题必须明确，否则它会把「快收尾」
- *    当成新任务，把正在做的事丢掉 —— 与插话注入踩过的坑完全一样）；
- * 2. `agent.ts` 据此在消息数组里**找到上一次那条提醒并原地替换**（幂等）。不能记下标：
- *    数组会被插话 / 预算提醒改写，下标一失效就会堆出好几条互相矛盾的提醒。
- */
-export { STEP_BUDGET_MARKER } from './model-messages'
 
 /** 预算提醒要用到的两个数 */
 export interface StepBudgetState {
@@ -108,29 +94,6 @@ export interface StepBudgetState {
 /** 还剩几步（含即将发出的这一步）：`1` = 这次就是最后一步 */
 export function stepBudgetRemaining(state: StepBudgetState): number {
   return state.maxSteps - state.used
-}
-
-/**
- * 提醒从「还剩几步」开始出现。绝对值与比例取小的那个，再夹进 [3, 8]：
- * - 预算很小（比如 12）时按比例只有 1~2 步，来不及收尾；
- * - 预算很大（500）时按 8 步收尾又太仓促，所以取 15%。
- */
-export function stepBudgetWarnSteps(maxSteps: number): number {
-  return Math.max(3, Math.min(8, Math.ceil(maxSteps * 0.15)))
-}
-
-/**
- * 注入给模型的一条预算提醒（步骤边界、消息尾部）。
- *
- * `remaining <= 1` 时是「最后一步」的硬口吻：**明确禁止再调工具**（`agent.ts` 同时会把
- * 这一步的 `toolChoice` 钉成 `'none'`，两边一起说才不会出现「提示说别调、模型还是调了」）。
- */
-export function stepBudgetReminder(state: StepBudgetState): string {
-  const remaining = stepBudgetRemaining(state)
-  if (remaining <= 1) {
-    return `${STEP_BUDGET_MARKER} This is the **last step** of this turn (${state.used} / ${state.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.`
-  }
-  return `${STEP_BUDGET_MARKER} ${state.used} / ${state.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). If you cannot finish, say so in one sentence and let the user decide whether to continue. Do not repeat this notice.`
 }
 
 /**

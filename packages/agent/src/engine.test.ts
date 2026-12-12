@@ -7,8 +7,9 @@
  * 内部又暗打 3 次，真实请求数是两层**相乘**（并发满时越重试越堵）。
  * 详见 `engine.ts` 里 `maxRetries: 0` 的那段注释。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelMessage } from 'ai'
+import type { StepTiming } from '@fizz/plugin'
 
 const { streamText } = vi.hoisted(() => ({ streamText: vi.fn() }))
 
@@ -33,6 +34,7 @@ function fakeStream() {
 }
 
 describe('runEngine 交给 streamText 的参数', () => {
+  afterEach(() => vi.restoreAllMocks())
   beforeEach(() => {
     streamText.mockReset()
     streamText.mockReturnValue(fakeStream())
@@ -122,5 +124,50 @@ describe('runEngine 交给 streamText 的参数', () => {
     await engine.done
 
     expect(peak).toBe(1)
+  })
+
+  /** 防回归：同名工具并行不能串账，异常也必须完成计时，且工具总和不是步骤墙钟时间。 */
+  it('测量完整步骤与并行同名工具，保留调用 ID 和失败状态', async () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    let timing: StepTiming | undefined
+    const observed: Array<StepTiming | undefined> = []
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    streamText.mockImplementation((options) => ({
+      fullStream: (async function* () {
+        await options.prepareStep({ messages: [], stepNumber: 0 })
+        now = 100
+        const first = options.tools.work.execute({ fail: false }, { toolCallId: 'a' })
+        now = 200
+        const second = options.tools.work.execute({ fail: true }, { toolCallId: 'b' })
+        now = 1200
+        release()
+        await Promise.allSettled([first, second])
+        options.onStepEnd({ response: { messages: [] }, usage: {} })
+        now = 1500
+        await options.prepareStep({ messages: [], stepNumber: 1 })
+        yield { type: 'finish', finishReason: 'stop' }
+      })()
+    }))
+    const engine = runEngine({ model: {} as never, system: 'SYS', messages: [], maxSteps: 2,
+      tools: { work: { execute: async (input: { fail: boolean }) => {
+        await hold
+        if (input.fail) throw new Error('failed')
+        return 'ok'
+      } } as never },
+      onStepBoundary: (info) => {
+        observed.push(info.previousStep)
+        timing = info.previousStep
+        if (info.stepNumber === 0) now = 50 // 边界准备时间不算进步骤耗时
+      }
+    })
+    for await (const _event of engine.events) { /* consume */ }
+    await engine.done
+    expect(observed[0]).toBeUndefined()
+    expect(timing).toEqual({ durationMs: 1150, tools: [
+      { toolCallId: 'a', toolName: 'work', durationMs: 1100, failed: false },
+      { toolCallId: 'b', toolName: 'work', durationMs: 1000, failed: true }
+    ] })
   })
 })

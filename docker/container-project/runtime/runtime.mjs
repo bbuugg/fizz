@@ -99,7 +99,7 @@ var CONTAINER_AGENT_TOOL_KEYS = [
 * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
 * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
 */
-var CONTAINER_PROTOCOL_VERSION = 4;
+var CONTAINER_PROTOCOL_VERSION = 5;
 /**
 * 派活工具（`agent-<id>`）交回父模型的**句柄**开头。
 *
@@ -670,6 +670,24 @@ function quotesToPlainText(text) {
 		return quote.comment ? `${lines}\n批注：${flattenLabel(quote.comment)}` : lines;
 	}));
 }
+// packages/agent/src/step-context.ts
+var STEP_CONTEXT_MARKER = "[System notice: step context]";
+function applyStepContext(messages, text) {
+	const isContext = (message) => {
+		if (message.role !== "user") return false;
+		return (typeof message.content === "string" ? message.content : message.content.find((part) => part.type === "text")?.text ?? "").startsWith(STEP_CONTEXT_MARKER);
+	};
+	const index = messages.findLastIndex(isContext);
+	if (!text) return index < 0 ? messages : messages.filter((message) => !isContext(message));
+	const reminder = {
+		role: "user",
+		content: `${STEP_CONTEXT_MARKER} Runtime status, not a new user request. Continue the original task; do not repeat this notice.\n${text}`
+	};
+	const out = [...messages];
+	if (index < 0) out.push(reminder);
+	else out[index] = reminder;
+	return out;
+}
 // packages/agent/src/model-messages.ts
 /**
 * 轮内压缩：摘要已经覆盖了「`retainedFrom` 那一轮里、到 `through` 这条调用为止」的过程，
@@ -681,13 +699,12 @@ function dropCompactedParts(parts, through) {
 	const end = parts.findIndex((part) => part.type === "tool-call" && part.toolCallId === through);
 	return end < 0 ? parts : parts.slice(end + 1);
 }
-var STEP_BUDGET_MARKER = "[System notice: step budget]";
 var COMPACTION_MARKER = "[Compacted conversation history]";
 /** 系统合成的 user 提示不对应落盘用户消息，不能拿它作保留尾部的边界。 */
 function isConversationUserMessage(message) {
 	if (message.role !== "user") return false;
 	const text = typeof message.content === "string" ? message.content : message.content.find((part) => part.type === "text")?.text ?? "";
-	return !text.startsWith("[System notice: step budget]") && !text.startsWith(COMPACTION_MARKER);
+	return !text.startsWith("[System notice: step budget]") && !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER);
 }
 function compactionSummaryMessage(text) {
 	return {
@@ -2428,6 +2445,8 @@ var HOOKS = {
 	turnStart: "turn:start",
 	/** 一轮收尾（emit，参数 `TurnFinishPayload`） */
 	turnFinish: "turn:finish",
+	/** 每次模型请求前：参数 StepContextInput，waterfall 返回要放进消息尾部的文本（空串 = 不注入）。 */
+	stepContext: "step:context",
 	/** 会话一轮开跑（emit，参数 `ConversationStartedPayload`） */
 	conversationStarted: "conversation:started",
 	/** 会话一轮收尾（落盘之后；emit，参数 `ConversationFinishedPayload`） */
@@ -6317,11 +6336,9 @@ var MAX_STEPS = 80;
 *
 * ⚠️ **只能放常量预算，绝不能放「还剩几步」**：系统提示词是请求最前面的那几 k token，
 * 一旦它随步数变化，上游前缀缓存就从第一个 token 起全部失效 —— 每一步都按全价重读整段
-* 历史（第 N 步的成本本来就是第 1 步的 N 倍，再乘一次就是灾难）。动态的剩余步数走
-* `stepBudgetReminder`（步骤边界注入到消息尾部，只影响尾部那一小段前缀）。
+* 历史（第 N 步的成本本来就是第 1 步的 N 倍，再乘一次就是灾难）。
 *
-* 由 `assembleStandard` 按调用方传入的 `maxSteps` 追加（见那里的说明），
-* 一轮只出现一次。
+* 只供独立子智能体使用；主 Agent 的预算提示归时间感知插件，仅临近上限时注入尾部。
 */
 function stepBudgetHint(maxSteps) {
 	return [
@@ -6335,25 +6352,6 @@ function stepBudgetHint(maxSteps) {
 /** 还剩几步（含即将发出的这一步）：`1` = 这次就是最后一步 */
 function stepBudgetRemaining(state) {
 	return state.maxSteps - state.used;
-}
-/**
-* 提醒从「还剩几步」开始出现。绝对值与比例取小的那个，再夹进 [3, 8]：
-* - 预算很小（比如 12）时按比例只有 1~2 步，来不及收尾；
-* - 预算很大（500）时按 8 步收尾又太仓促，所以取 15%。
-*/
-function stepBudgetWarnSteps(maxSteps) {
-	return Math.max(3, Math.min(8, Math.ceil(maxSteps * .15)));
-}
-/**
-* 注入给模型的一条预算提醒（步骤边界、消息尾部）。
-*
-* `remaining <= 1` 时是「最后一步」的硬口吻：**明确禁止再调工具**（`agent.ts` 同时会把
-* 这一步的 `toolChoice` 钉成 `'none'`，两边一起说才不会出现「提示说别调、模型还是调了」）。
-*/
-function stepBudgetReminder(state) {
-	const remaining = stepBudgetRemaining(state);
-	if (remaining <= 1) return `${STEP_BUDGET_MARKER} This is the **last step** of this turn (${state.used} / ${state.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.`;
-	return `${STEP_BUDGET_MARKER} ${state.used} / ${state.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). If you cannot finish, say so in one sentence and let the user decide whether to continue. Do not repeat this notice.`;
 }
 /**
 * 构建 Agent 系统提示词：说明工作区、工具约定与安全边界。
@@ -8005,7 +8003,40 @@ function errorText(err) {
 * - `finish` / `finish-step` part 带 usage：前者是整轮累计，后者是单步 —— 别混用。
 */
 function runEngine(opts) {
-	const tools = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0);
+	let stepStartedAt = performance.now();
+	let toolTimings = [];
+	let previousStep;
+	const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0);
+	const tools = {};
+	for (const [name, tool] of Object.entries(limited)) {
+		const execute = tool.execute;
+		if (typeof execute !== "function") {
+			tools[name] = tool;
+			continue;
+		}
+		tools[name] = {
+			...tool,
+			execute: async (input, context) => {
+				const startedAt = performance.now();
+				const records = toolTimings;
+				const record = {
+					toolCallId: context?.toolCallId ?? "",
+					toolName: name,
+					durationMs: 0,
+					failed: false
+				};
+				records.push(record);
+				try {
+					return await execute(input, context);
+				} catch (error) {
+					record.failed = true;
+					throw error;
+				} finally {
+					record.durationMs = Math.max(0, performance.now() - startedAt);
+				}
+			}
+		};
+	}
 	let requestMessages = opts.messages;
 	let contextMeasurement;
 	const result = streamText({
@@ -8036,6 +8067,10 @@ function runEngine(opts) {
 			...opts.modelSettings.reasoningEffort !== void 0 ? { reasoning: opts.modelSettings.reasoningEffort } : {}
 		} : {},
 		onStepEnd: (step) => {
+			previousStep = {
+				durationMs: Math.max(0, performance.now() - stepStartedAt),
+				tools: toolTimings.map((tool) => ({ ...tool }))
+			};
 			contextMeasurement = {
 				messages: [...requestMessages, ...step.response.messages],
 				usage: step.usage,
@@ -8046,9 +8081,12 @@ function runEngine(opts) {
 			const next = await opts.onStepBoundary?.({
 				messages,
 				stepNumber,
-				measurement: contextMeasurement
+				measurement: contextMeasurement,
+				...previousStep ? { previousStep } : {}
 			});
 			requestMessages = next?.messages ?? messages;
+			stepStartedAt = performance.now();
+			toolTimings = [];
 			if (!next) return void 0;
 			return {
 				...next.messages ? { messages: next.messages } : {},
@@ -8610,6 +8648,7 @@ var SETTINGS = {
 	"打开 / 关闭侧边栏": "Toggle sidebar",
 	"打开 / 关闭终端": "Toggle terminal",
 	"打开 / 关闭工作区文件": "Toggle workspace files",
+	"在文件中查找": "Find in files",
 	"打开 / 关闭源代码管理": "Toggle source control",
 	"推送（源代码管理）": "Push (source control)",
 	"切换亮 / 暗主题": "Toggle light / dark theme",
@@ -9395,6 +9434,7 @@ var CHAT = {
 	"助手的提问（无待作答表单）": "Assistant question (no form to answer)",
 	"助手的提问（请在输入框里作答）": "Assistant question (answer in the input box)",
 	"多选": "Multiple choice",
+	"可选": "Optional",
 	"其他": "Other",
 	"其他补充…": "Something else…",
 	"其他（自由输入）": "Other (free input)",
@@ -10233,6 +10273,10 @@ var WORKSPACE = {
 	"停止「{name}」的容器？": "Stop the container for “{name}”?",
 	"会停掉这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。停着的时候不占内存，下次打开这个项目会自动重新启动。": "This stops the container and interrupts running conversations (project files under /workspace are unaffected). A stopped container uses no memory; opening this project again will start it automatically.",
 	"停止容器": "Stop container",
+	"确认启动吗？": "Confirm start?",
+	"确认停止吗？": "Confirm stop?",
+	"确认重启吗？": "Confirm restart?",
+	"会停掉这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。停着的时候不占内存，需要时请手动启动。": "This stops the container and interrupts running conversations (project files under /workspace are unaffected). A stopped container uses no memory; start it manually when needed.",
 	"「{name}」的容器已停止": "Container for “{name}” stopped",
 	"停止容器失败：{error}": "Failed to stop container: {error}",
 	"有会话正在运行…": "A conversation is running…",
@@ -10291,6 +10335,7 @@ var WORKSPACE = {
 	"已用 {name} 打开：{path}": "Opened {path} with {name}",
 	"打开文件管理器失败": "Failed to open the file manager",
 	"当前环境不支持在文件管理器中打开": "This environment does not support opening in the file manager",
+	"当前环境不支持搜索文件内容": "This environment does not support searching file contents",
 	"关闭未保存的文件？": "Close unsaved file?",
 	"「{name}」有未保存的改动，关闭标签会丢弃它们。": "“{name}” has unsaved changes; closing the tab will discard them.",
 	"丢弃并关闭": "Discard and close",
@@ -10816,43 +10861,6 @@ function attemptFailure(message) {
 	err.isRetryable = true;
 	return err;
 }
-/**
-* 把「步数预算提醒」放进消息尾部：**有旧的就原地换掉，没有才追加**。
-*
-* 为什么必须幂等：`prepareStep` 返回的 messages 会一路带到后面的步骤，所以上一步注入的
-* 提醒本来就还在数组里。直接 push 会在 8 个边界上堆出 8 条互相矛盾的「还剩 N 步」。
-*
-* 按**内容标记**找、不记下标：数组会被插话 / 预算提醒改写，下标一失效就再也找不回来。
-*
-* 替换发生在**尾部**：前缀缓存命中的是「提醒之前」的那一段，被作废的只有这条提醒本身
-* （几十个 token），所以每步更新一次是划算的 —— 换来的是模型看到的数字永远准确。
-*/
-function applyStepBudgetReminder(messages, text) {
-	if (!text) return messages;
-	const isReminder = (message) => {
-		if (message.role !== "user") return false;
-		const content = message.content;
-		if (typeof content === "string") return content.startsWith(STEP_BUDGET_MARKER);
-		if (!Array.isArray(content)) return false;
-		const first = content[0];
-		return first?.type === "text" && typeof first.text === "string" && first.text.startsWith("[System notice: step budget]");
-	};
-	const reminder = {
-		role: "user",
-		content: [{
-			type: "text",
-			text
-		}]
-	};
-	const out = [...messages];
-	for (let i = out.length - 1; i >= 0; i -= 1) {
-		if (!isReminder(out[i])) continue;
-		out[i] = reminder;
-		return out;
-	}
-	out.push(reminder);
-	return out;
-}
 /** 累加两段用量（断点续跑：失败那几段白烧的 token 也要算进 finish 帧） */
 function mergeRawUsage(a, b) {
 	if (!a) return b;
@@ -11032,11 +11040,8 @@ function assembleStandard(deps) {
 		...deps.plugins ?? [],
 		{ plugin: webToolsPlugin(deps.workspace.path, stopHooks, deps.workspaceBackend) }
 	];
-	const base = deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? []) : "You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.";
-	const budgetHint = typeof deps.maxSteps === "number" && Number.isFinite(deps.maxSteps) ? stepBudgetHint(Math.max(1, Math.trunc(deps.maxSteps))) : "";
-	const extraPrompt = deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : "";
 	return {
-		instructions: base + budgetHint + extraPrompt,
+		instructions: (deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? []) : "You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.") + (deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : ""),
 		plugins,
 		capabilities: { ...deps.subagents ? { subagents: deps.subagents } : {} }
 	};
@@ -11116,6 +11121,8 @@ function resolveSubagentIdleTimeoutMs() {
 /** 跑一轮对话，把事件按顺序回调出去；返回值是这一轮的终态 */
 async function runAgent(opts) {
 	const startedAt = Date.now();
+	const monotonicStartedAt = performance.now();
+	let previousStepTiming;
 	/** 这一轮的 id：`turn:start` / `turn:finish` 钩子与排障日志用它串起同一轮 */
 	const turnId = `turn-${startedAt.toString(36)}-${++turnSeq}`;
 	/**
@@ -11719,8 +11726,6 @@ async function runAgent(opts) {
 			const stepsAtAttemptStart = resumeSteps;
 			/** 本次尝试的步数预算（续跑会扣掉已跑的，见下面的 `maxSteps`） */
 			const attemptBudget = Math.max(1, (opts.maxSteps ?? MAX_STEPS) - resumeSteps);
-			/** 提醒从「还剩几步」开始出现（绝对值与比例取小，见 `stepBudgetWarnSteps`） */
-			const warnAt = stepBudgetWarnSteps(attemptBudget);
 			/**
 			* 有没有工具可「禁」：`tool_choice: 'none'` 在**一个工具都没下发**时是非法请求
 			* （OpenAI 明确报 tool_choice is only allowed when tools are specified）。
@@ -11745,13 +11750,13 @@ async function runAgent(opts) {
 				/**
 				* 工具步骤边界（下一次请求之前）。这里是唯一能安全介入的位置：
 				* 1. 推一帧 `context-usage`，让圆环在一轮之内也走；
-				* 2. 步数预算提醒：进了提醒区就往尾部放一条「还剩几步」（原地更新，见
-				*    `applyStepBudgetReminder`）；剩最后一步时顺手把它钉成纯文本；
+				* 2. 插件步骤上下文（时间 / 临近上限的预算）进消息尾部；最后一步由宿主钉成纯文本；
 				* 3. 消费一条运行中插话，追加成 user 消息。
 				*
 				* ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
 				*/
-				onStepBoundary: async ({ messages: current, stepNumber, measurement }) => {
+				onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep }) => {
+					if (previousStep) previousStepTiming = previousStep;
 					let next = current;
 					/**
 					* 记下断点：这一步已经跑完（`current` 里含它的 assistant 消息与工具结果），
@@ -11833,13 +11838,14 @@ async function runAgent(opts) {
 							});
 						}
 					}
-					if (stepBudgetRemaining({
-						maxSteps: attemptBudget,
-						used: stepNumber
-					}) <= warnAt) next = applyStepBudgetReminder(next, stepBudgetReminder({
-						maxSteps: attemptBudget,
-						used: stepNumber
-					}));
+					const stepInfo = {
+						usedSteps: stepsAtAttemptStart + stepNumber,
+						maxSteps: opts.maxSteps ?? MAX_STEPS,
+						elapsedMs: Math.max(0, performance.now() - monotonicStartedAt),
+						...previousStepTiming ? { previousStep: previousStepTiming } : {}
+					};
+					const stepText = agentSetup.hooks.waterfall(HOOKS.stepContext, [stepInfo], () => "");
+					next = applyStepContext(next, stepText);
 					const steer = await opts.pollSteer?.() ?? null;
 					if (!steer) return checkpoint(next);
 					steered = true;
@@ -12475,4 +12481,28 @@ var tool_intent_default = {
 		});
 	}
 };
-export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, todowrite_default as todowritePlugin, tool_intent_default as toolIntentPlugin };
+// plugins/time-awareness/index.ts
+/** 延续原预算阈值：总量 15%，夹进 [3, 8]。续跑始终传整轮总量。 */
+function renderStepContext(info) {
+	const seconds = (ms) => `${(Math.max(0, ms) / 1e3).toFixed(1)} s`;
+	const lines = [];
+	if (info.previousStep) {
+		lines.push(`Previous completed step: ${seconds(info.previousStep.durationMs)}. Turn elapsed: ${seconds(info.elapsedMs)}.`, "Wall-clock durations include waiting, not pure model reasoning or CPU time. Parallel tool durations must not be summed.");
+		for (const tool of info.previousStep.tools) lines.push(`- ${tool.toolName} [${tool.toolCallId}]: ${seconds(tool.durationMs)}${tool.failed ? " (failed)" : ""}`);
+	}
+	const remaining = info.maxSteps - info.usedSteps;
+	if (remaining <= Math.max(3, Math.min(8, Math.ceil(info.maxSteps * .15)))) lines.push(remaining <= 1 ? `Step budget: This is the **last step** of this turn (${info.usedSteps} / ${info.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.` : `Step budget: ${info.usedSteps} / ${info.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). Do not skip necessary verification. If you cannot finish, say so and let the user decide whether to continue.`);
+	return lines.join("\n");
+}
+var time_awareness_default = {
+	name: "time-awareness",
+	inject: [],
+	apply(ctx) {
+		ctx.inject(["hooks"], (c) => {
+			c.hooks.on("step:context", (info, next) => {
+				return [next(), renderStepContext(info)].filter(Boolean).join("\n\n");
+			});
+		});
+	}
+};
+export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, conversation_history_default as conversationHistoryPlugin, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, time_awareness_default as timeAwarenessPlugin, todowrite_default as todowritePlugin, tool_intent_default as toolIntentPlugin };

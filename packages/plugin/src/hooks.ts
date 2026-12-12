@@ -62,6 +62,8 @@ export const HOOKS = {
   turnStart: 'turn:start',
   /** 一轮收尾（emit，参数 `TurnFinishPayload`） */
   turnFinish: 'turn:finish',
+  /** 每次模型请求前：参数 StepContextInput，waterfall 返回要放进消息尾部的文本（空串 = 不注入）。 */
+  stepContext: 'step:context',
   /** 会话一轮开跑（emit，参数 `ConversationStartedPayload`） */
   conversationStarted: 'conversation:started',
   /** 会话一轮收尾（落盘之后；emit，参数 `ConversationFinishedPayload`） */
@@ -148,6 +150,29 @@ export interface TurnFinishPayload {
 
 export type TurnStartListener = (payload: TurnStartPayload) => void
 export type TurnFinishListener = (payload: TurnFinishPayload) => void
+
+/** 宿主测量墙钟耗时，插件只负责呈现；并发工具分别记账，不能相加冒充步骤耗时。 */
+export interface StepTiming {
+  durationMs: number
+  tools: Array<{
+    toolCallId: string
+    toolName: string
+    /** execute 入口到返回 / 抛错，包含审批和其它等待，不等于 CPU 时间。 */
+    durationMs: number
+    failed: boolean
+  }>
+}
+
+export interface StepContextInput {
+  /** 整轮已完成的步骤，续跑不会重置。 */
+  usedSteps: number
+  maxSteps: number
+  /** 整轮经过时间，包含重试退避、压缩和等待。 */
+  elapsedMs: number
+  previousStep?: StepTiming
+}
+
+export type StepContextListener = (info: StepContextInput, next: () => string) => string
 
 /**
  * 会话状态钩子的公共坐标。
