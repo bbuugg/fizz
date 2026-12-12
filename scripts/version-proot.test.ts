@@ -20,9 +20,12 @@ function fixture({ armVersion = '5.1.107.106', x86Version = armVersion, corrupt 
   const binaries = { aarch64: Buffer.from('arm package'), x86_64: Buffer.from('x86 package') }
   const hashes = Object.fromEntries(Object.entries(binaries).map(([arch, bytes]) =>
     [arch, createHash('sha256').update(bytes).digest('hex')]))
-  const fetchImpl = vi.fn(async (url: string) => {
-    if (url.includes('/git/ref/tags/')) {
-      return Response.json({ ref: `refs/tags/v${armVersion}` }, { status: missingSource ? 404 : 200 })
+  const fetchImpl = vi.fn(async (url: string, init?: { method?: string }) => {
+    // 未认证的 GitHub API 有 60 次/小时配额，发版时会被 403 挡住。
+    if (url.includes('api.github.com')) throw new Error(`不应调用 GitHub API: ${url}`)
+    if (url.includes('/archive/refs/tags/')) {
+      expect(init?.method).toBe('HEAD')
+      return new Response(null, { status: missingSource ? 404 : 200 })
     }
     for (const [arch, version] of [['aarch64', armVersion], ['x86_64', x86Version]]) {
       if (url.endsWith(`/binary-${arch}/Packages.gz`)) {
@@ -87,8 +90,8 @@ describe('version:set proot preflight', () => {
     ['Version: 5.1.107.106', 'Version: 5.1.107.106-1']
   ])('rejects unexpected repository metadata: %s', async (before, after) => {
     const f = fixture()
-    const fetchImpl = async (url: string) => {
-      const response = await f.fetchImpl(url)
+    const fetchImpl = async (url: string, init?: { method?: string }) => {
+      const response = await f.fetchImpl(url, init)
       if (!url.endsWith('Packages.gz')) return response
       const index = gunzipSync(Buffer.from(await response.arrayBuffer())).toString('utf8')
       return new Response(gzipSync(index.replace(before, after)))
