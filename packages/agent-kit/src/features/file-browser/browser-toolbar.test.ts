@@ -28,4 +28,12 @@ describe('文件浏览器窄面板工具栏', () => {
     // 多级路径溢出时只做内部滚动，不画横向滚动条
     expect(toolbar).toContain('overflow-x-auto no-scrollbar')
   })
+
+  it('视图切换位于额外入口之后，并在换行时保持靠右', () => {
+    const extra = toolbar.indexOf('{extra}')
+    const view = toolbar.indexOf("label={viewIsGrid ? '切换为列表视图' : '切换为网格视图'}")
+    expect(extra).toBeGreaterThan(-1)
+    expect(view).toBeGreaterThan(extra)
+    expect(toolbar.slice(extra, view)).toContain('ml-auto flex shrink-0 items-center')
+  })
 })

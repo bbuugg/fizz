@@ -70,6 +70,14 @@ export interface UploadTask {
   total: number
 }
 
+/** 预览只读能力；URL 由弹窗释放，不提供的方法不得回落到本机文件 API。 */
+export interface BrowserPreviewSource {
+  read(path: string, signal: AbortSignal): Promise<{ content: string; encoding: 'utf8' | 'base64'; truncated: boolean }>
+  mediaUrl(path: string, signal: AbortSignal, size?: number): Promise<string>
+  download(entry: BrowserEntry): Promise<void>
+  archive?(path: string): Promise<{ entries: import('@fizz/contracts/agent-api').FmArchiveEntry[] }>
+}
+
 /**
  * 文件浏览器的数据源。
  *
@@ -99,6 +107,7 @@ export interface BrowserSource {
   copy?(path: string, destDir: string): Promise<void>
   move?(path: string, destDir: string): Promise<void>
   download?(entries: BrowserEntry[]): Promise<void>
+  preview?: BrowserPreviewSource
   /**
    * 上传一批本地文件到 `dir`。
    *

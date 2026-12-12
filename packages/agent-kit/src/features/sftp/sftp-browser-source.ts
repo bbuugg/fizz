@@ -3,9 +3,8 @@
  *
  * ## 与本地不同的三处（都是服务端能力决定的，不是偷懒）
  *
- * - **没有预览 / 编辑 / 压缩 / 解压 / 新建空文件 / 回收站 / 批量重命名**：服务端只有
- *   list / mkdir / rename / remove / copy / move / 分片读写，没有 stat / 整文件读写 /
- *   归档接口。共享层按「方法不存在」自动隐藏这些入口。
+ * - **预览走有界分片读取**；仍不提供编辑 / 压缩 / 解压 / 新建空文件 / 回收站 /
+ *   批量重命名。共享层按「方法不存在」自动隐藏这些入口。
  * - **删除即永久**：SFTP 没有回收站，`canTrash` 不设。
  * - **上传进度归传输徽标**：`runUpload` 的进度在状态栏，不往面板底部再画一条。
  */
@@ -15,6 +14,7 @@ import { runDownload, runUpload } from '@fizz/agent-kit/shared/lib/file-transfer
 import { createBlobSink } from '@fizz/agent-kit/shared/lib/file-transfer/sink'
 import { joinSftpPath, normalizeSftpPath } from '@fizz/agent-kit/shared/lib/sftp-path'
 import { dirOf, nameOf } from '@fizz/agent-kit/features/file-browser/paths'
+import { createSftpPreviewSource } from './sftp-preview'
 import type { SftpEntry } from '@fizz/contracts/agent-api'
 import type { SshHostConfig } from '@fizz/contracts/types'
 import type {
@@ -103,7 +103,7 @@ export function createSftpBrowserSource(
     else if (!count.fail) toast.info(`文件夹「${entry.name}」是空的`)
   }
 
-  return {
+  const source: BrowserSource = {
     key: `sftp:${host.id}`,
 
     startPath: realpath,
@@ -190,4 +190,6 @@ export function createSftpBrowserSource(
       }
     }
   }
+  source.preview = createSftpPreviewSource(host.id, getApi, (entries) => source.download!(entries))
+  return source
 }

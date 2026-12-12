@@ -1,16 +1,19 @@
-/** 防回归：提交身份、真实提交时间及完整说明可直接查看；旧服务端、加载失败和文件树保持兼容。 */
+/** 防回归：提交元信息保持兼容；详情读取失败只发 toast，不在提交列表嵌入长错误，失效请求不提示。 */
 import { readFileSync } from 'node:fs'
-import { createElement, useState } from 'react'
+import { createElement, useEffect, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import { setLanguage } from '@fizz/i18n'
 import type { GitCommit, GitCommitDiffResult } from '@fizz/git'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { commitMessageText, GitHistory } from './GitHistory'
 
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
+
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
-  return { ...react, useState: vi.fn(react.useState) }
+  return { ...react, useState: vi.fn(react.useState), useEffect: vi.fn(react.useEffect) }
 })
 
 const commit = {
@@ -25,18 +28,18 @@ function renderHistory({
   date = commit.date,
   expanded = true,
   loading = false,
-  error = null,
   commitOverrides = {},
   detailOverrides = {},
-  noDetail = false
+  noDetail = false,
+  api = null
 }: {
   date?: string
   expanded?: boolean
   loading?: boolean
-  error?: string | null
   commitOverrides?: Partial<GitCommit>
   detailOverrides?: Partial<GitCommitDiffResult>
   noDetail?: boolean
+  api?: AgentApp['api']
 } = {}) {
   const item = { ...commit, date, ...commitOverrides }
   // Node 下不驱动 DOM：只控制历史区 / 指定提交的展开态，其余组件仍使用真实 React hooks。
@@ -45,10 +48,9 @@ function renderHistory({
     .mockImplementationOnce(() => [expanded ? commit.hash : null, vi.fn()])
     .mockImplementationOnce(() => [noDetail ? null : { ...item, files: [], diff: '', ...detailOverrides }, vi.fn()])
     .mockImplementationOnce(() => [loading, vi.fn()])
-    .mockImplementationOnce(() => [error, vi.fn()])
   return renderToStaticMarkup(
     createElement(GitHistory, {
-      app: { api: null } as unknown as AgentApp,
+      app: { api } as unknown as AgentApp,
       workspaceId: 'workspace',
       commits: [item],
       busy: false,
@@ -64,6 +66,8 @@ function renderHistory({
 
 beforeEach(() => {
   vi.mocked(useState).mockClear()
+  vi.mocked(useEffect).mockClear()
+  vi.mocked(toast.error).mockClear()
   setLanguage('zh')
 })
 
@@ -75,14 +79,11 @@ describe('GitHistory commit time', () => {
     expect(html).toContain(`<time dateTime="${commit.date}"`)
   })
 
-  it.each([
-    { loading: true, error: null, text: '读取这次提交…' },
-    { loading: false, error: '网络错误', text: '读取失败：网络错误' }
-  ])('详情状态 $text 不影响查看时间', ({ loading, error, text }) => {
-    const html = renderHistory({ loading, error })
+  it('详情加载不影响查看时间', () => {
+    const html = renderHistory({ loading: true })
     expect(html).toContain('2026-11-08 09:07:05</time>')
-    expect(html).toContain(text)
-    expect(html.indexOf('</time>')).toBeLessThan(html.indexOf(text))
+    expect(html).toContain('读取这次提交…')
+    expect(html.indexOf('</time>')).toBeLessThan(html.indexOf('读取这次提交…'))
   })
 
   it('无法解析历史时间时保留原始值，不展示 NaN 或无效的 dateTime', () => {
@@ -106,8 +107,44 @@ describe('GitHistory commit time', () => {
   })
 })
 
+describe('GitHistory 读取错误通知', () => {
+  const message = "fatal: unable to access 'https://github.com/bbuugg/fizz.git/': Couldn't connect to server\nfatal: could not fetch from promisor remote"
+
+  it('不把读取错误嵌入提交详情，列表元信息仍可查看', () => {
+    const html = renderHistory({ noDetail: true })
+    expect(html).not.toContain('读取失败：')
+    expect(html).not.toContain('promisor remote')
+    expect(html).toContain('完整哈希：')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('当前详情请求失败时只触发一次 toast，保留原始错误', async () => {
+    const gitCommit = vi.fn().mockRejectedValue(new Error(message))
+    renderHistory({ api: { gitCommit } as unknown as AgentApp['api'], noDetail: true })
+    const effect = vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.includes('workspace'))![0]
+    const cleanup = effect()
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    expect(toast.error).toHaveBeenCalledWith(`读取失败：${message}`)
+    expect(gitCommit).toHaveBeenCalledWith('workspace', commit.hash)
+    cleanup?.()
+  })
+
+  it('收起、切换提交或卸载后的过期请求不再弹 toast', async () => {
+    let reject!: (reason: unknown) => void
+    const pending = new Promise<never>((_, fail) => { reject = fail })
+    renderHistory({ api: { gitCommit: vi.fn(() => pending) } as unknown as AgentApp['api'], noDetail: true })
+    const effect = vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.includes('workspace'))![0]
+    const cleanup = effect()
+    cleanup?.()
+    reject(new Error(message))
+    await pending.catch(() => undefined)
+    await Promise.resolve()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
 describe('GitHistory commit metadata', () => {
-  it.each([{ loading: true }, { error: '网络错误' }, { noDetail: true }])('详情未就绪时也能直接查看列表里的身份、哈希及完整标题：%j', (state) => {
+  it.each([{ loading: true }, { noDetail: true }])('详情未就绪时也能直接查看列表里的身份、哈希及完整标题：%j', (state) => {
     const html = renderHistory({ ...state, commitOverrides: { authorEmail: 'author@example.com' } })
     expect(html).toContain('作者：')
     expect(html).toContain('Test Author &lt;author@example.com&gt;')

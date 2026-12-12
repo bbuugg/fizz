@@ -5,7 +5,7 @@
  * 网格/列表、面包屑、前进后退、框选、多选、剪贴板、拖拽移动、键盘快捷键、右键菜单、
  * 图标操作栏与本地文件管理器**是同一份实现**（`features/file-browser/`）。
  *
- * 远端能力差异（没有预览/编辑/压缩/解压/新建空文件/回收站/批量重命名）由数据源的可选
+ * 远端能力差异（没有编辑/压缩/解压/新建空文件/回收站/批量重命名）由数据源的可选
  * 方法自动隐藏入口；「复制到…/移动到…」与「跳转路径」作为额外入口保留。
  *
  * ⚠️ `app` 不进依赖：数据源靠 `apiRef` 读最新值，`useFileBrowser` 只在 `source.key`
@@ -22,6 +22,7 @@ import { FileBrowser } from '@fizz/agent-kit/features/file-browser/file-browser'
 import { useFileBrowser } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { createSftpBrowserSource } from '@fizz/agent-kit/features/sftp/sftp-browser-source'
+import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
 import type { SshHostConfig } from '@fizz/contracts/types'
 
 export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element {
@@ -40,6 +41,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
     [host.id, host.name, host.username, host.host, host.port]
   )
   const browser = useFileBrowser(source)
+  const [previewEntry, setPreviewEntry] = useState<BrowserEntry | null>(null)
 
   /** 本主机有上传在跑：顶住「同一台主机不要并发刷连接」 */
   const uploading = useAgentStore((s) =>
@@ -72,7 +74,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
         browser={browser}
         loadingText="正在连接…"
         uploadDisabled={browser.loading || Boolean(browser.error) || uploading}
-        onOpenFile={(entry) => void browser.download([entry])}
+        onOpenFile={setPreviewEntry}
         toolbarExtra={
           <ToolButton
             icon={<FolderSearch className="size-4" />}
@@ -92,6 +94,13 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
             </ContextMenuItem>
           </>
         )}
+      />
+
+      <FilePreviewDialog
+        key={source.key}
+        entry={previewEntry}
+        source={source.preview}
+        onClose={() => setPreviewEntry(null)}
       />
 
       <NameDialog
