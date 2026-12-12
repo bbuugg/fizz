@@ -8,6 +8,7 @@
  * 于是出现「文字写『读取』、图标是扳手」。修法是把类别从抬头一路带到头部
  * （`toolCardHead` → `ToolCallCard` → `ToolHeader` → `toolHeadIcon` 的兜底档），
  * 这里钉住第一步：抬头必须**把类别一起交出来**，否则后面几跳拿不到它。
+ * 流式编辑预览还必须只解一层 JSON；转义跨增量时不能闪出乱码或误改正文里的字面反斜杠。
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from '@fizz/contracts/types'
@@ -18,6 +19,8 @@ import {
   isBlankText,
   isBlankPart,
   isDuplicateToolErrorText,
+  partialJsonString,
+  streamingToolPreview,
   toolCardHead,
   toolDetailOf,
   toolLabel,
@@ -33,6 +36,88 @@ const toolCall = (toolName: string, acpKind?: string): ToolCallPart =>
     ...(acpKind ? { acpKind } : {}),
     input: {}
   }) as ToolCallPart
+
+describe('partialJsonString · 流式正文只解一层 JSON', () => {
+  it.each([
+    '第一行\n\t第二行\r\n第三行',
+    String.raw`const value = "a\nb"; const path = "C:\new\test";`,
+    '引号 " 与反斜杠 \\，中文与 😀',
+    '<script>not HTML</script>\n  保留缩进',
+    '',
+  ])('完整与未闭合正文都还原成原始内容：%j', (content) => {
+    const raw = JSON.stringify({ new_string: content })
+    expect(partialJsonString(raw, 'new_string')).toBe(content)
+    expect(partialJsonString(raw.slice(0, -2), 'new_string')).toBe(content)
+  })
+
+  it('识别 Unicode 编码的换行、制表符与中文，但不递归解码正文里的转义', () => {
+    expect(partialJsonString(String.raw`{"new_string":"a\u000ab\u0009\u4e2d\u6587`, 'new_string'))
+      .toBe('a\nb\t中文')
+    expect(partialJsonString(String.raw`{"new_string":"a\\nb`, 'new_string')).toBe(String.raw`a\nb`)
+    expect(partialJsonString(String.raw`{"new_string":"\\u000a`, 'new_string')).toBe(String.raw`\u000a`)
+  })
+
+  it('在每个增量边界等待未完成的转义与代理对，不闪出半个字符', () => {
+    const raw = String.raw`{"new_string":"a\n\u4e2d\ud83d\ude00\\n"}`
+    const content = 'a\n中😀\\n'
+    for (let end = raw.indexOf(':') + 2; end <= raw.length; end += 1) {
+      const value = partialJsonString(raw.slice(0, end), 'new_string')
+      expect(value).toBeDefined()
+      expect(content.startsWith(value!)).toBe(true)
+      expect(value).not.toMatch(/[\ud800-\udbff]$/)
+    }
+    expect(partialJsonString(raw, 'new_string')).toBe(content)
+  })
+
+  it('只定位顶层属性，不把旧正文、嵌套对象或普通字符串误认成字段', () => {
+    expect(partialJsonString('{"old_string":"new_string","new_string":"a\\nb"}', 'new_string')).toBe('a\nb')
+    expect(partialJsonString('{"meta":{"new_string":"wrong"},"new_string":"right"}', 'new_string')).toBe('right')
+    expect(partialJsonString('{"old_string":"new_string"', 'new_string')).toBeUndefined()
+    expect(partialJsonString('{"new_string":null}', 'new_string')).toBeUndefined()
+    expect(partialJsonString('{"new_string" "wrong"}', 'new_string')).toBeUndefined()
+  })
+})
+
+describe('streamingToolPreview · 编辑文件的流式正文', () => {
+  it('只展示新正文并保留真实换行，不展示 JSON 外壳或旧正文', () => {
+    const content = 'const value = "a\\nb";\n  下一行 😀'
+    const raw = JSON.stringify({ file_path: 'src/a.ts', old_string: '不要显示旧正文', new_string: content })
+    let parts: AgentMessagePart[] = []
+    for (const chunk of raw) {
+      parts = applyEvent(parts, {
+        type: 'tool-call-delta', toolCallId: 'edit-1', toolName: 'edit',
+        toolAdapterId: 'builtin', inputTextDelta: chunk,
+      })
+      const preview = streamingToolPreview(parts[0])
+      if (preview?.text !== undefined) expect(content.startsWith(preview.text)).toBe(true)
+    }
+    expect(streamingToolPreview(parts[0])).toEqual({ detail: 'src/a.ts', text: content })
+    expect((parts[0] as ToolCallPart).inputText).toBe(raw)
+  })
+
+  it('也预览写入正文，保留开头的换行与缩进', () => {
+    expect(streamingToolPreview({
+      ...toolCall('write'), toolAdapterId: 'builtin',
+      inputText: String.raw`{"file_path":"a.ts","content":"\n  `,
+    })).toEqual({ detail: 'a.ts', text: '\n  ' })
+  })
+
+  it('正式参数到达后结束流式预览，不再次解码已经解析的字符串', () => {
+    const input = { file_path: 'a.ts', new_string: 'a\\nb\nnext' }
+    const parts = applyEvent([], {
+      type: 'tool-call', toolCallId: 'edit-1', toolName: 'edit', toolAdapterId: 'builtin', input,
+    })
+    expect(streamingToolPreview(parts[0])).toBeNull()
+    expect((parts[0] as ToolCallPart).input).toEqual(input)
+  })
+
+  it('未知外部工具不猜正文 schema，也不尝试反复解码任意输出', () => {
+    expect(streamingToolPreview({
+      ...toolCall('edit', 'edit'), toolAdapterId: 'acp:custom',
+      inputText: String.raw`{"new_string":"a\nb`,
+    })).toBeNull()
+  })
+})
 
 describe('toolCardHead · 类别随抬头一起出去', () => {
   it('ACP 工具（只有类别）：acpKind 原样带出', () => {

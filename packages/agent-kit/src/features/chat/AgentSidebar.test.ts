@@ -1,4 +1,4 @@
-/** 防回归：侧栏窗口化后不再逐行测量动画；保留改名、归档与触屏交互。源码约束不代替浏览器布局验收。 */
+/** 防回归：侧栏窗口化后保留改名、归档；手机版长按必须走底部抽屉。源码约束不代替浏览器布局验收。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -6,6 +6,7 @@ const source = readFileSync(new URL('./AgentSidebar.tsx', import.meta.url), 'utf
 const filter = readFileSync(new URL('./SidebarProjectFilter.tsx', import.meta.url), 'utf8')
 const badge = readFileSync(new URL('./WorkspaceBadge.tsx', import.meta.url), 'utf8')
 const details = readFileSync(new URL('./ConversationHoverCard.tsx', import.meta.url), 'utf8')
+const mobileSidebar = readFileSync(new URL('../../../../../apps/mobile/src/app/layout/Sidebar.tsx', import.meta.url), 'utf8')
 const restore = source.slice(source.indexOf('aria-label={t("取消归档")}'), source.indexOf('<ArchiveRestore className='))
 const archive = source.slice(source.indexOf('aria-label={t("归档会话")}'), source.indexOf('<Archive className=', source.indexOf('aria-label={t("归档会话")}')))
 const menu = source.slice(source.indexOf('<ContextMenuContent'), source.indexOf('</ContextMenuContent>'))
@@ -92,6 +93,13 @@ describe('sidebar touch layout contracts', () => {
     expect(source).not.toContain('pendingArchiveId')
     expect(source).not.toContain('confirmingArchive')
     expect(archive).toContain('app.archiveConversation(conversation.id, true)')
+  })
+
+  it('lets the mobile shell choose a bottom drawer without changing desktop context menus', () => {
+    expect(mobileSidebar).toContain('conversationMenu="drawer"')
+    expect(source).toContain('conversationMenu = "context"')
+    expect(source).toContain('conversationMenu === "drawer" ? ActionDrawer : DesktopContextMenu')
+    expect(source).toContain('title={conversationTitle(conversation.title)}')
   })
 
   it('keeps the search toolbar compact without losing its gap above the list', () => {

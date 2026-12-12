@@ -819,7 +819,7 @@ export function previewValue(value: unknown, max = 2000): string {
   return raw.length > max ? `${raw.slice(0, max)}\n${t('…（已截断）')}` : raw
 }
 
-/** JSON 字符串里的转义 → 真字符（只覆盖模型写文件时真会用的那几个） */
+/** JSON 字符串里的单字符转义；只解传输层，不递归解正文里的反斜杠。 */
 const JSON_UNESCAPE: Record<string, string> = {
   n: '\n',
   t: '\t',
@@ -834,33 +834,96 @@ const JSON_UNESCAPE: Record<string, string> = {
 /**
  * 从**可能截断**的入参 JSON 文本里抠一个字符串字段的值（工具入参流式生成期用）。
  *
- * 那时候的入参是半截 JSON（`JSON.parse` 必抛），所以不追求解析出完整对象 ——
- * 按 `"key": "` 定位后一路扫到**未转义的**收尾引号，扫到末尾仍没闭合就取到末尾。
+ * 只定位顶层字符串属性，跳过正文与嵌套值，避免旧正文里出现同名词时取错字段。
+ * 参数未闭合也能预览；末尾尚未到齐的转义 / Unicode 代理对留到下一帧再显示。
  * 只喂渲染，抠不出来返回 undefined（调用方据此回退）；这份文本永不落盘，
  * 收口时以完整 `tool-call` 的 `input` 为准。
  */
 export function partialJsonString(text: string, key: string): string | undefined {
-  const head = text.indexOf(`"${key}"`)
-  if (head < 0) return undefined
-  let i = head + key.length + 2
-  // 跳过冒号与空白
-  while (i < text.length && /[\s:]/.test(text[i])) i += 1
-  if (text[i] !== '"') return undefined
-  let out = ''
-  for (i += 1; i < text.length; i += 1) {
+  let depth = 0
+  let previous = ''
+  for (let i = 0; i < text.length; i += 1) {
     const ch = text[i]
-    if (ch === '\\') {
-      const next = text[i + 1]
-      // 半截转义序列（文本正好停在反斜杠上）：就此收尾，别把孤立的反斜杠画出来
-      if (next === undefined) break
-      out += JSON_UNESCAPE[next] ?? next
-      i += 1
+    if (/\s/.test(ch)) continue
+    if (ch === '"') {
+      let end = i + 1
+      for (; end < text.length; end += 1) {
+        if (text[end] === '\\') end += 1
+        else if (text[end] === '"') break
+      }
+      if (end >= text.length) return undefined
+      if (depth === 1 && (previous === '{' || previous === ',')) {
+        let name: unknown
+        try { name = JSON.parse(text.slice(i, end + 1)) } catch { return undefined }
+        if (name === key) {
+          let start = end + 1
+          while (start < text.length && /\s/.test(text[start])) start += 1
+          if (text[start++] !== ':') return undefined
+          while (start < text.length && /\s/.test(text[start])) start += 1
+          return text[start] === '"' ? jsonStringPrefix(text, start) : undefined
+        }
+      }
+      i = end
+      previous = '"'
       continue
     }
-    if (ch === '"') break
-    out += ch
+    if (ch === '{' || ch === '[') depth += 1
+    else if (ch === '}' || ch === ']') depth -= 1
+    previous = ch
+  }
+  return undefined
+}
+
+/** 从开引号起读一个 JSON 字符串前缀；完整字符串与 JSON.parse 的解码结果一致。 */
+function jsonStringPrefix(text: string, start: number): string {
+  let out = ''
+  let highSurrogate = ''
+  for (let i = start + 1; i < text.length; i += 1) {
+    let ch = text[i]
+    if (ch === '"') return out + highSurrogate
+    if (ch === '\\') {
+      const next = text[i + 1]
+      if (next === undefined) break
+      if (next === 'u') {
+        const hex = text.slice(i + 2, i + 6)
+        if (!/^[\da-f]{4}$/i.test(hex)) break
+        ch = String.fromCharCode(parseInt(hex, 16))
+        i += 5
+      } else {
+        if (!Object.hasOwn(JSON_UNESCAPE, next)) break
+        ch = JSON_UNESCAPE[next]
+        i += 1
+      }
+    }
+    // 增量也可能恰好切在原始 emoji 的两个 UTF-16 code unit 中间。
+    if (highSurrogate) {
+      out += highSurrogate
+      highSurrogate = ''
+    }
+    const code = ch.charCodeAt(0)
+    if (code >= 0xd800 && code <= 0xdbff) highSurrogate = ch
+    else out += ch
   }
   return out
+}
+
+/** 流式入参预览只读适配器声明的字段；正式 input 到达后不再解析、不修改原始 part。 */
+export function streamingToolPreview(part: AgentMessagePart): { detail?: string; text?: string } | null {
+  if (part.type !== 'tool-call' || typeof part.inputText !== 'string' || !part.inputText.trim()) return null
+  const display = toolDisplayOf(part)
+  const pick = (fields: readonly string[] | undefined, allowWhitespace = false): string | undefined => {
+    for (const field of fields ?? []) {
+      const value = partialJsonString(part.inputText!, field)
+      if (value !== undefined && (allowWhitespace ? value.length > 0 : value.trim().length > 0)) return value
+    }
+    return undefined
+  }
+  const detailValue = pick(display.previewDetailFields)
+  const detail = detailValue ? `${display.detailPrefix ?? ''}${detailValue}` : undefined
+  const content = pick(display.previewTextFields, true)
+  if (display.semantic === 'command' && detail) return { detail, text: detail }
+  if (detail || content) return { ...(detail ? { detail } : {}), ...(content ? { text: content } : {}) }
+  return null
 }
 
 /**

@@ -6,9 +6,8 @@
  * 手柄、满宽内容区、底部动作行的具体类名只写在这里，两边都别各抄一份 —— 抄了之后
  * 「取消排最前」「三颗按钮竖排」这类规则迟早只改到一边（见 `apps/mobile/src/styles.css`）。
  *
- * 形态判据为什么是 `min-width: 640px and (hover: hover)`、为什么关掉 vaul 的
- * `repositionInputs`、宽屏为什么要退回居中弹窗：见 `mobile-dialog.tsx` 文件头，
- * 那段是这套做法的主文档，这里不重复。
+ * 形态判据为什么是 `min-width: 640px and (hover: hover)`、宽屏为什么要退回居中弹窗：
+ * 见 `mobile-dialog.tsx` 文件头，那段是这套做法的主文档，这里不重复。
  */
 import * as React from 'react'
 import { orderDialogActions } from '@fizz/ui/dialog-actions'
@@ -32,7 +31,7 @@ export const MODAL_FORM_QUERY = '(min-width: 640px) and (hover: hover)'
  * 当前这棵弹窗是哪种形态。由根（Dialog / AlertDialog）写、其余原语读。
  *
  * 走 Context 而不是让每个组件各自调一次 hook：形态一旦分叉，`Content` 落在
- * `Drawer` 的根里就会直接抛错（Radix / vaul 都拿 Context 校验父子关系）。根与子孙
+ * `Drawer` 的根里就会直接抛错（Base UI 拿 Context 校验父子关系）。根与子孙
  * 必须看到**同一个**值；各调一次 hook 只是「大概率同一拍」。
  *
  * Dialog 与 AlertDialog 共用同一个 Context 是安全的：两边算出来的都是同一个媒体查询的
@@ -88,8 +87,8 @@ export function SheetContent({
   return (
     <DrawerContentPrimitive
       data-mobile-dialog=""
-      // 共享 Drawer 默认 80dvh；调用方有 85dvh 的弹窗，抬到 90 才不裁掉底部按钮
-      className="data-[vaul-drawer-direction=bottom]:max-h-[90dvh]"
+      // 调用方有 85dvh 的弹窗；抬到 90 才不裁掉底部按钮
+      className="max-h-[90dvh]"
       {...props}
     >
       <div

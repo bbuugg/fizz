@@ -74,8 +74,8 @@ function startsInHorizontalScroller(target: Element): boolean {
 /**
  * 当前有没有盖在抽屉之上的弹层。
  *
- * 手机上的 Dialog 已被 `vite.config.ts` 换成底部抽屉（vaul），所以除了 Radix 的
- * `role="dialog"` 还要认 vaul / 手机抽屉的标记 —— 只查 touch 目标本身不够：
+ * 手机上的 Dialog 已被 `vite.config.ts` 换成底部抽屉（Base UI Drawer），所以除了浮层的
+ * `role="dialog"` 还要认抽屉 / 手机弹窗的标记 —— 只查 touch 目标本身不够：
  * 弹层的遮罩是内容的**兄弟节点**，手指落上去时 `closest` 找不到那个 role。
  *
  * 下拉菜单 / 选择器是 `role="menu"` / `role="listbox"`（不是 dialog），也要算弹层：
@@ -83,12 +83,12 @@ function startsInHorizontalScroller(target: Element): boolean {
  * 96px 就会被当成「右滑开抽屉」（用户反馈）。同理，菜单里任何按钮上的横向拖动
  * 也不该触发全局手势。
  *
- * `data-slot` 是兜底：`data-state` 在关闭动画期间会变成 `closed`，而弹层此时还挂在
- * DOM 里；只要这块面板还看得见，起手就该交回给它。
+ * `data-slot` 是兜底：关闭动画期间浮层节点还在 DOM 里；只要这块面板还看得见，
+ * 起手就该交回给它。
  */
 function hasOpenLayer(): boolean {
   return !!document.querySelector(
-    '[role="dialog"], [role="alertdialog"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="popover-content"], [data-mobile-dialog], [data-vaul-drawer]'
+    '[role="dialog"], [role="alertdialog"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="popover-content"], [data-slot="drawer-content"], [data-mobile-dialog]'
   )
 }
 

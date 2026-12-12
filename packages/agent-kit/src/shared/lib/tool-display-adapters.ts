@@ -183,6 +183,7 @@ const ACP_PRESET_SCHEMAS: Record<string, {
   write: readonly string[]
   execute: readonly string[]
   content: readonly string[]
+  replacement: readonly string[]
 }> = {
   open_code: {
     filePath: ['path', 'filePath'],
@@ -191,7 +192,8 @@ const ACP_PRESET_SCHEMAS: Record<string, {
     edit: ['edit'],
     write: ['write'],
     execute: ['shell', 'bash'],
-    content: ['content']
+    content: ['content'],
+    replacement: ['newString']
   },
   pi: {
     filePath: ['path'],
@@ -200,7 +202,8 @@ const ACP_PRESET_SCHEMAS: Record<string, {
     edit: ['edit'],
     write: ['write'],
     execute: ['bash'],
-    content: ['content']
+    content: ['content'],
+    replacement: ['newText']
   },
   claude_code: {
     filePath: ['file_path'],
@@ -209,7 +212,8 @@ const ACP_PRESET_SCHEMAS: Record<string, {
     edit: ['edit'],
     write: ['write'],
     execute: ['bash'],
-    content: ['content']
+    content: ['content'],
+    replacement: ['new_string']
   },
   /**
    * CodeBuddy（`codebuddy --acp`）：工具名与 Claude Code 同源（`Read` / `Edit` / `Write` /
@@ -224,7 +228,8 @@ const ACP_PRESET_SCHEMAS: Record<string, {
     edit: ['edit', 'multiedit'],
     write: ['write'],
     execute: ['bash', 'powershell'],
-    content: ['content']
+    content: ['content'],
+    replacement: ['new_string']
   }
 }
 
@@ -262,7 +267,8 @@ function acpPreset(profile: string): ToolDisplayAdapter['resolve'] {
         ...(isExecute ? { detailPrefix: '$ ' } : { filePath: value })
       } : title ? { detail: title } : {}),
       previewDetailFields: fields,
-      ...(isWrite ? { previewTextFields: schema.content } : {})
+      ...(isWrite ? { previewTextFields: schema.content } :
+        isEdit && name !== 'multiedit' ? { previewTextFields: schema.replacement } : {})
     }
   }
 }
