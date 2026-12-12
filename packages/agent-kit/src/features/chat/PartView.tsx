@@ -15,7 +15,7 @@
  * 我们的事件模型是服务端自定义的 `AgentMessagePart`，这里负责把它翻译成
  * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
  */
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { CheckCircle2, Circle, CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
 import { downloadFile } from '@fizz/agent-client/download-file'
 import { hostFetch } from '@fizz/agent-client/api'
@@ -26,6 +26,8 @@ import { useOpenSubagent } from '@fizz/agent-kit/features/chat/subagent-view'
 import type { ToolUIPart } from 'ai'
 import { useStickToBottom } from 'use-stick-to-bottom'
 import { saveImageLocally } from '@fizz/agent-kit/shared/lib/image-download'
+import { fitMessageImageSize } from '@fizz/agent-kit/shared/lib/message-image-size'
+import '@fizz/agent-kit/shared/ai-elements/message-image-grid.css'
 import { AskFollowupCard } from '@fizz/agent-kit/shared/ai-elements/followup-card'
 import { useConversationOptional } from '@fizz/agent-kit/shared/ai-elements/conversation'
 import { MessageResponse } from '@fizz/agent-kit/shared/ai-elements/message'
@@ -1431,6 +1433,7 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
   const isImage = part.mediaType.startsWith('image/')
   const [src, setSrc] = useState('')
   const [loadedSrc, setLoadedSrc] = useState('')
+  const [intrinsic, setIntrinsic] = useState<{ width: number; height: number } | null>(null)
   const [failed, setFailed] = useState(false)
   /** 全屏查看器开关：点图打开 */
   const [zoomOpen, setZoomOpen] = useState(false)
@@ -1442,6 +1445,7 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
     let alive = true
     setSrc('')
     setLoadedSrc('')
+    setIntrinsic(null)
     setFailed(false)
     loadMediaObjectUrl(part.url)
       .then((resolved) => {
@@ -1484,7 +1488,11 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
   }
   if (failed) {
     return (
-      <span data-message-image="" className="flex h-60 w-64 max-w-full items-center justify-center gap-1 rounded-lg text-xs text-muted-foreground">
+      <span
+        data-message-image=""
+        data-image-error=""
+        className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground"
+      >
         <ImageOff className="size-3.5" />
         {tr('图片加载失败')}
       </span>
@@ -1500,15 +1508,27 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
       })
       .finally(() => setDownloading(false))
   }
+  const box = fitMessageImageSize(intrinsic?.width ?? 0, intrinsic?.height ?? 0)
+  const boxStyle = {
+    '--img-width': box ? `${box.width}px` : undefined,
+    '--img-ratio': box ? `${box.ratio}` : undefined
+  } as CSSProperties
   return (
     <>
-      <span data-message-image="" className="relative block h-60 w-64 max-w-full overflow-hidden rounded-lg">
+      <span
+        data-message-image=""
+        style={boxStyle}
+        className="relative overflow-hidden rounded-lg"
+      >
         {(!src || loadedSrc !== src) && <ImageLoadingGrid />}
         {src && (
           <img
             src={src}
             alt={part.name}
-            onLoad={() => setLoadedSrc(src)}
+            onLoad={(e) => {
+              setIntrinsic({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })
+              setLoadedSrc(src)
+            }}
             onError={() => setFailed(true)}
             onClick={() => setZoomOpen(true)}
             className={cn('absolute inset-0 size-full cursor-zoom-in object-contain', loadedSrc !== src && 'invisible')}
