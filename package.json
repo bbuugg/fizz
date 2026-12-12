@@ -1,6 +1,6 @@
 {
   "name": "fizz",
-  "version": "0.0.43",
+  "version": "0.0.44",
   "description": "Fizz",
   "private": true,
   "type": "module",
