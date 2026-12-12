@@ -173,3 +173,14 @@ export async function discoverServerPlugins(opts: {
     globalSettings: domain.getGlobalPluginSettings()
   })
 }
+
+/** 远端只挂与本地工作区无关的内置时间感知；不能把远端 POSIX 路径交给本地发现器。 */
+export async function discoverChatPlugins(opts: {
+  workspaceId?: string
+  workspacePath?: string
+  remote?: boolean
+}): Promise<PluginDescriptor[]> {
+  const descriptors = await discoverServerPlugins(opts.remote ? {} : opts)
+  return descriptors.filter((plugin) => plugin.enabled && (!opts.remote ||
+    (plugin.source === 'builtin' && plugin.id === 'time-awareness')))
+}
