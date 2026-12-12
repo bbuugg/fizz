@@ -4,8 +4,8 @@
  * 应用外壳：侧栏抽屉 + 手机顶栏 + 主区域 + 全局弹窗（设置 / 命令面板 / 快捷功能管理 / 三个「新建」）。
  *
  * 本工程是**手机壳**（`apps/mobile`），这里按手机形态**写死**，不跟随窗口宽度：
- * 顶栏恒为 `MobileAppBar`、侧栏恒为覆盖抽屉（设置入口在抽屉左下角）、AI 助手恒为
- * 整屏浮层。共享组件（`packages/agent-kit`）自己的形态判断不归这里管 —— 在真机上
+ * 顶栏恒为 `MobileAppBar`、侧栏恒为覆盖抽屉（设置入口在抽屉左下角）。共享组件
+ * (`packages/agent-kit`) 自己的形态判断不归这里管 —— 在真机上
  * 它们同样落在手机分支。
  *
  * 只做**界面外壳**，不含数据层 —— 那些在 `useAppContext()` 里。主区域渲染
@@ -35,12 +35,6 @@ import {
 } from "@fizz/agent-kit/shared/lib/shortcuts";
 import { setPendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
 import type { ProjectUiAction } from "@fizz/agent-kit/shared/lib/tool-actions";
-import {
-  setAssistantPanelOpen,
-  toggleAssistantPanel,
-  useAssistantPanelOpen,
-} from "@fizz/agent-kit/shared/lib/assistant-panel";
-import { AssistantPanel } from "@fizz/agent-kit/features/projects/AssistantPanel";
 import { Sidebar } from "@/app/layout/Sidebar";
 import { useAndroidBackHandler } from "@/app/android-back";
 import { useSidebarSwipe } from "@/app/use-sidebar-swipe";
@@ -50,9 +44,7 @@ import {
   openLocalTerminalTab,
 } from "@fizz/agent-kit/shared/lib/tool-tabs";
 import {
-  activeTabKey,
   cycleTab,
-  usePanelState,
 } from "@fizz/agent-kit/shared/lib/panel-store";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
@@ -286,42 +278,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   /** 侧栏抽屉开合：手机版侧栏**恒为覆盖抽屉**，开合状态在 Provider（对话工具条的汉堡键也读写它） */
   const mobileSidebarOpen = useMobileSidebarOpen();
-  /** AI 助手浮层：状态是模块级的（顶栏那颗开关读写同一份） */
-  const assistantOpen = useAssistantPanelOpen();
-
-  // 前台 App 不等于正文可见：侧栏把正文推走，设置 / 助手 / 命令面板盖住正文时不清未读。
+  // 前台 App 不等于正文可见：侧栏把正文推走，设置 / 命令面板盖住正文时不清未读。
   // 通知仍覆盖整个应用，只有已读确认受此条件约束；手机面板只显示焦点组。
   useNotifyWatcher({
-    contentVisible: !mobileSidebarOpen && !settingsOpen && !assistantOpen && !paletteOpen,
+    contentVisible: !mobileSidebarOpen && !settingsOpen && !paletteOpen,
     singlePane: true,
-  });
-
-  /**
-   * 换视图（切会话 / 开工具标签）时收起助手浮层。
-   *
-   * 手机上助手是**整屏**的：留着它，用户从抽屉里点开的会话会被盖住，看起来像「点了没反应」。
-   * 桌面是右侧停靠，不存在这个问题，所以这条只在手机壳里。首次渲染不触发 ——
-   * 上次退出时开着的助手要能原样恢复。
-   */
-  const panelState = usePanelState();
-  const activeKey = activeTabKey(panelState);
-  const lastActiveKey = useRef(activeKey);
-  useEffect(() => {
-    if (lastActiveKey.current === activeKey) return;
-    lastActiveKey.current = activeKey;
-    setAssistantPanelOpen(false);
-  }, [activeKey]);
-
-  /**
-   * 安卓返回：助手浮层盖在正文上时，先收浮层。
-   *
-   * 注册在抽屉那条**之前** —— 处理器栈是「后注册的先问」，抽屉要压在助手之上
-   * （抽屉开着时返回先收抽屉，见下面那条）。两条都是浮层，谁在上面谁先被问。
-   */
-  useAndroidBackHandler(() => {
-    if (!assistantOpen) return false;
-    setAssistantPanelOpen(false);
-    return true;
   });
 
   /**
@@ -411,9 +372,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       case "toggle-git":
         if (hasDirectory) toggleSideTab("git");
         else toast.error("源代码管理不可用：请先选中有目录的工作区");
-        break;
-      case "toggle-assistant":
-        toggleAssistantPanel();
         break;
       case "toggle-theme":
         toggleTheme();
@@ -577,7 +535,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             键盘弹起时原生把布局视口一起缩，`100%` 跟着缩，输入框自然留在键盘上方。
             这里**没有** JS 写 `--app-height` 的那一步（为什么，见上面 `useKeyboardInset` 的注释）。 */}
           {/*
-        外层竖向两段：**顶栏**（`MobileAppBar`）在上，**工作行**（侧栏抽屉 / 主区 / 助手浮层）
+        外层竖向两段：**顶栏**（`MobileAppBar`）在上，**工作行**（侧栏抽屉 / 主区）
         居中。手机版没有底部导航条，设置入口在抽屉左下角（见 `layout/Sidebar.tsx`）。
       */}
           {/*
@@ -602,7 +560,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             data-mobile-sidebar-open={mobileSidebarOpen ? "" : undefined}
           >
             {/*
-          顶栏：**只有这一条** `h-11`（抽屉 / 助手，见 `MobileAppBar`）。
+          顶栏：**只有这一条** `h-11`（见 `MobileAppBar`）。
           本工程是**单标签**（`main.tsx` 调 `setSingleTabMode`）：既没有标签条，也没有标签列表。
         */}
             <MobileAppBar />
@@ -649,27 +607,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         */}
               <main
                 data-mobile-push=""
-                // `relative` 是助手浮层的定位基准（`absolute inset-0` 盖住正文，
-                // **盖不到**顶栏 —— 收起交给顶栏那颗开关，与共享外壳同一套形态）
                 className="relative flex min-w-0 flex-1 flex-col bg-background transition-transform duration-200"
                 // 底部手势条安全区由画布自己让：没有底部导航条了，这里补上原来那条的
                 // padding-bottom，内容不会压在系统手势条下面。
                 style={{ paddingBottom: "var(--safe-area-inset-bottom, 0px)" }}
               >
                 {children}
-                {/*
-                AI 助手：手机版是**整屏浮层**，只盖正文（顶栏那颗 Sparkles 开关随时点得到）。
-                ⚠️ 用 `absolute` 而不是 `fixed`：`fixed inset-0` 会把顶栏一起盖掉，
-                开关跟着消失，界面上像「整块换了」。
-              */}
-                {assistantOpen && (
-                  <div className="absolute inset-0 z-50 flex flex-col bg-background">
-                    <AssistantPanel
-                      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-                      scope="project"
-                    />
-                  </div>
-                )}
               </main>
             </div>
 

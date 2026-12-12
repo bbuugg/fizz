@@ -22,7 +22,7 @@ import { useSyncExternalStore } from 'react'
 
 const KEY = 'fizz.web.terminalAssistantWidth'
 
-/** 再窄消息就折行了：消息区与全局面板取同一个下限（app-shell 的 `min={320}`） */
+/** 消息区仍可读的最小面板宽度 */
 export const TERMINAL_ASSISTANT_MIN_WIDTH = 320
 /** 分屏时留给终端的最小宽：与 `SidePanel` 的 `MIN_CONTENT_WIDTH` 一致（只用来算分屏阈值） */
 export const TERMINAL_MIN_WIDTH = 320

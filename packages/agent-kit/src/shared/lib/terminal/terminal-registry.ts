@@ -39,7 +39,7 @@ export interface TerminalHandle {
 }
 
 const terminals = new Map<string, TerminalHandle>()
-/** 最近一次「被看着」的终端（`visible` 的 TerminalPanel 自报）—— 全局助手的目标缺省 */
+/** 最近一次「被看着」的终端（`visible` 的 TerminalPanel 自报） */
 let activeTabKey: string | null = null
 
 export function registerTerminal(handle: TerminalHandle): void {
@@ -55,6 +55,11 @@ export function unregisterTerminal(tabKey: string): void {
 
 export function getTerminal(tabKey: string): TerminalHandle | undefined {
   return terminals.get(tabKey)
+}
+
+/** 已登记终端的展示快照；不暴露写入句柄给清单调用方。 */
+export function listTerminalSummaries(): Array<Pick<TerminalHandle, 'tabKey' | 'title' | 'kind'>> {
+  return [...terminals.values()].map(({ tabKey, title, kind }) => ({ tabKey, title, kind }))
 }
 
 /**

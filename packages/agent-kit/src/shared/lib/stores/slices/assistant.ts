@@ -3,8 +3,7 @@
  *
  * ## 一个**共享的会话池**，不再是「一个面板一份」
  *
- * - `assistantConversations`：会话 id（= `sessionId`）→ 现场。全局面板、每个终端标签内嵌的
- *   助手**共用这一个池子** —— 在终端助手里聊的，打开项目助手照样能看到、能接着聊；
+ * - `assistantConversations`：会话 id（= `sessionId`）→ 现场。终端标签内嵌的助手共享一个会话池；
  * - `assistantActiveId`：当前在看哪一段。切换器改的就是它，所有面板一起跟着换（同一份
  *   状态，不存在「这个面板在看 A、那个在看 B」）。
  * - 落盘在 `lib/assistant-history.ts`（localStorage，会话池 + activeId）。**不再只放内存**：
@@ -30,7 +29,6 @@
 import type { StateCreator } from 'zustand'
 import type {
   AgentChatMessage,
-  AssistantRemoteTarget,
   AgentConfirmRequest,
   ChatStreamFrame
 } from '@fizz/contracts/agent-api'
@@ -46,6 +44,7 @@ import {
   saveAssistantConversation
 } from '@fizz/agent-kit/shared/lib/assistant-history'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
+import { clientToolsFor, handleClientToolCall } from '@fizz/agent-kit/shared/lib/client-tools'
 
 /** 一段助手会话的现场 */
 export interface AssistantSessionState {
@@ -80,8 +79,6 @@ export interface AssistantSessionState {
   scrollResetSeq: number
   /** 最后更新时间（会话切换器按它排序；落盘时一起存） */
   updatedAt: number
-  /** 会话绑定的远端目标，不随挂载位置或焦点标签变化。 */
-  remoteTarget?: AssistantRemoteTarget
 }
 
 const emptySession = (): AssistantSessionState => ({
@@ -105,7 +102,7 @@ const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 /** 还没落盘的那份快照（会话 id → 内容）；页面被关掉时用它补最后一次写 */
 const pendingWrites = new Map<
   string,
-  { messages: AgentChatMessage[]; updatedAt: number; remoteTarget?: AssistantRemoteTarget }
+  { messages: AgentChatMessage[]; updatedAt: number }
 >()
 
 /** 立刻把待写的快照落盘（关页面 / 切到后台时调，别丢最后几百毫秒的回答） */
@@ -115,7 +112,7 @@ function flushPendingWrites(): void {
     const timer = persistTimers.get(id)
     if (timer) clearTimeout(timer)
     persistTimers.delete(id)
-    saveAssistantConversation(id, entry.messages, entry.updatedAt, entry.remoteTarget)
+    saveAssistantConversation(id, entry.messages, entry.updatedAt)
   }
   pendingWrites.clear()
 }
@@ -152,7 +149,6 @@ function hydrate(): {
       sessionId: entry.sessionId,
       messages: entry.messages,
       updatedAt: entry.updatedAt,
-      ...(entry.remoteTarget ? { remoteTarget: entry.remoteTarget } : {})
     }
   }
   // 存档里的 activeId 可能指向一段已空（没消息就没落盘）的会话：那种情况按「没有当前会话」
@@ -182,20 +178,17 @@ export interface AssistantSlice {
   deleteAssistantSession(sessionId: string): void
   /** 改当前会话的输入框草稿（不落盘，只为「收起再展开」保住半句话） */
   setAssistantDraft(text: string): void
-  /** 用户显式改目标；运行中拒绝改动。 */
-  setAssistantRemoteTarget(target: AssistantRemoteTarget): void
   /**
    * 在当前会话里发一句话。
    * `scope` 决定挂哪组工具（互斥）：`'project'` 只有项目工具，`'terminal'` 只有该终端的工具。
-    * `remoteTarget` 是显式远端执行目标，首次绑定后以会话保存的目标为准。
-   * `permissionMode` 是这一轮的工具权限档（输入框左侧那颗 pill）；不传 = 服务端按 `confirm`。
+    * `permissionMode` 是这一轮的工具权限档（输入框左侧那颗 pill）；不传 = 服务端按 `confirm`。
    */
   sendAssistant(
     text: string,
     scope: 'project' | 'terminal',
     target?: AssistantTarget,
-    remoteTarget?: AssistantRemoteTarget,
-    permissionMode?: AiPermissionMode
+    permissionMode?: AiPermissionMode,
+    boundTerminalTabKey?: string
   ): Promise<void>
   /** 停掉当前会话正在跑的那一轮 */
   stopAssistant(sessionId?: string): void
@@ -220,8 +213,8 @@ export interface AssistantSlice {
     text: string,
     scope: 'project' | 'terminal',
     target?: AssistantTarget,
-    remoteTarget?: AssistantRemoteTarget,
-    permissionMode?: AiPermissionMode
+    permissionMode?: AiPermissionMode,
+    boundTerminalTabKey?: string
   ): Promise<boolean>
   /**
    * 删掉一条历史消息（`single` = 只删本条，`from` = 本条及其后全部）。
@@ -257,14 +250,13 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
     cancelPersist(id)
     pendingWrites.set(id, {
       messages: session.messages, updatedAt: session.updatedAt,
-      ...(session.remoteTarget ? { remoteTarget: session.remoteTarget } : {})
     })
     persistTimers.set(
       id,
       setTimeout(() => {
         persistTimers.delete(id)
         pendingWrites.delete(id)
-        saveAssistantConversation(id, session.messages, session.updatedAt, session.remoteTarget)
+        saveAssistantConversation(id, session.messages, session.updatedAt)
       }, PERSIST_DELAY)
     )
   }
@@ -460,24 +452,16 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       writeSession(activeId, (s) => (s.draft === text ? s : { ...s, draft: text }), false)
     },
 
-    setAssistantRemoteTarget: (target) => {
-      const key = get().assistantActiveId
-      if (!key || !target.hostId) return
-      writeSession(key, (s) => s.streaming ? s : { ...s, remoteTarget: { ...target }, error: null })
-    },
-
-    sendAssistant: async (text, scope, target, remoteTarget, permissionMode) => {
+    sendAssistant: async (text, scope, target, permissionMode, boundTerminalTabKey) => {
       const api = get().getApi()
       if (!api) return
       // 没有当前会话就先建一个（正常路径上挂载时已经 ensure 过）
       const key = get().ensureAssistantSession()
       const current = get().assistantConversations[key]
       if (!current || current.streaming) return
-      // 拍下本次发送的目标；await 停止收尾期间切标签也不能换主机。
-      const selectedTarget = current.remoteTarget ?? remoteTarget
-      const executionTarget = scope === 'terminal' && selectedTarget ? { ...selectedTarget } : undefined
-      if (scope === 'terminal' && !executionTarget?.hostId) {
-        writeSession(key, (s) => ({ ...s, error: '请先选择 SSH 执行目标' }))
+      const clientTools = scope === 'terminal' ? clientToolsFor(boundTerminalTabKey) : undefined
+      if (scope === 'terminal' && !clientTools?.length) {
+        writeSession(key, (s) => ({ ...s, error: '请先打开一条可用的终端，再使用终端助手' }))
         return
       }
       /**
@@ -506,7 +490,6 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       const assistantId = nextLocalId('a')
       writeSession(sessionId, (s) => ({
         ...s,
-        ...(executionTarget ? { remoteTarget: executionTarget } : {}),
         streaming: true,
         request: { id: '', assistantId, controller },
         error: null,
@@ -534,7 +517,7 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
             scope,
             // 面板的模型偏好:带了就让服务端严格解析(悬空给 400 人话),不带走服务端缺省
             ...(target ? { configId: target.configId, modelId: target.modelId } : {}),
-            ...(executionTarget ? { remoteTarget: executionTarget } : {}),
+            ...(clientTools ? { clientTools } : {}),
             // 工具权限档:服务端据此给客户端工具(以及项目工具的 readonly)套闸
             ...(permissionMode ? { permissionMode } : {}),
             /**
@@ -544,7 +527,13 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
              */
             maxRetries: get().maxRetries
           },
-          (frame) => handleFrame(sessionId, assistantId, frame),
+          (frame) => {
+            if (frame.type === 'client-tool-call') {
+              void handleClientToolCall(frame, api, boundTerminalTabKey)
+              return
+            }
+            handleFrame(sessionId, assistantId, frame)
+          },
           controller.signal
         )
         // 收尾：历史在本地，不做服务端对账，把「正在回复」撤掉即可
@@ -577,13 +566,13 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       await get().getApi()?.stopCommand(request.id, toolCallId).catch(() => undefined)
     },
 
-    resendAssistantMessage: async (messageId, text, scope, target, remoteTarget, permissionMode) => {
+    resendAssistantMessage: async (messageId, text, scope, target, permissionMode, boundTerminalTabKey) => {
       const key = get().assistantActiveId
       if (!key) return false
       const current = get().assistantConversations[key]
       // 跑着不发：截断放在这里做，一旦放行就是「先删后发」——所以守卫必须在切片之前
       if (!current || current.streaming) return false
-      if (scope === 'terminal' && !(current.remoteTarget ?? remoteTarget)?.hostId) return false
+      if (scope === 'terminal' && !clientToolsFor(boundTerminalTabKey)?.length) return false
       const index = current.messages.findIndex((m) => m.id === messageId)
       if (index < 0) return false
       /**
@@ -596,7 +585,7 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
        * 的「已发出」回包晚一整轮 —— 面板据此清草稿时，输入框会在整个回复期间一直挂着
        * 已经发出去的文本（用户报的就是这个）。发起即返回，失败由会话自己的 `error` 承载。
        */
-      void get().sendAssistant(text, scope, target, remoteTarget, permissionMode)
+        void get().sendAssistant(text, scope, target, permissionMode, boundTerminalTabKey)
       return true
     },
 

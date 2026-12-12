@@ -1,24 +1,20 @@
 /**
  * AI 助手面板。
  *
- * ## 两种挂载形态（工具集**互斥**，由 `scope` 决定）
+ * ## 标签页内嵌
  *
- * - **全局**（`scope = 'project'`）：挂在 app-shell 右侧停靠。只挂项目管理工具
- *   （建 / 删项目、worktree、定时任务…），**没有终端工具** —— 它没有绑定任何终端。
- * - **标签页内嵌**（`scope = 'terminal'`）：绑定保存的 SSH 主机，文件走 SFTP、命令走
- *   独立 exec。会话目标一经选定便不跟随标签变化，用户可以显式更改；没有项目工具。
+ * 绑定当前可见的 xterm，读取与输入都直接作用于用户眼前的终端；没有项目工具。
  *
  * ## 会话是**共享的一份池子**，不是「一个面板一段」
  *
- * 两种形态读写的是同一份 `assistantConversations` + `assistantActiveId`（见
- * `slices/assistant.ts`）：在终端助手里聊的内容，打开项目助手照样看得到、能接着聊；
+ * 面板读写 `assistantConversations` + `assistantActiveId`（见 `slices/assistant.ts`）：
  * 顶栏那个下拉能在历史会话之间切换，也可以开一段新的。落盘在 localStorage
  * （`lib/assistant-history.ts`），重启后仍在同一段上。
  *
  * 挂载只 `ensureAssistantSession`（有当前会话就复用），卸载**不**清 —— 收起 / 展开、
  * 切标签都保持同一段对话。
  *
- * 其余（消息渲染 / 消息操作行 / 审批卡 / 模型 pill）两种形态完全一致。
+ * 消息渲染、消息操作行、审批卡与模型选择沿用普通会话组件。
  *
  * ## 消息可以编辑 / 删除（与主会话同款）
  *
@@ -28,18 +24,15 @@
  * 助手不成立。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
 import {
   Check,
   ChevronDown,
   PanelRightClose,
   Plus,
-  Sparkles,
   Terminal,
   Trash2
 } from 'lucide-react'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
-import { setAssistantPanelOpen } from '@fizz/agent-kit/shared/lib/assistant-panel'
 import { assistantConversationTitle } from '@fizz/agent-kit/shared/lib/assistant-history'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import {
@@ -49,7 +42,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/assistant-target'
 import { ChatSurface } from '@fizz/agent-kit/features/chat/chat-surface'
 import { ComposerDock } from '@fizz/agent-kit/features/chat/ComposerDock'
-import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { clientToolsFor } from '@fizz/agent-kit/shared/lib/client-tools'
 import { ConfirmQueue } from '@fizz/agent-kit/features/chat/ConfirmCard'
 import { PermissionPill } from '@fizz/agent-kit/features/chat/composer'
 import type { ComposerHandle } from '@fizz/agent-kit/features/chat/composer-editor'
@@ -59,12 +52,8 @@ import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { textOf } from '@fizz/agent-kit/shared/lib/parts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import type { AgentChatMessage, AssistantRemoteTarget } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import { Button } from '@fizz/ui/button'
-import { Input } from '@fizz/ui/input'
-import { Label } from '@fizz/ui/label'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -91,20 +80,16 @@ function shortTime(ts: number): string {
 
 export function AssistantPanel({
   className,
-  /** 工具作用域：`project` = 只有项目工具；`terminal` = 只有该终端的工具 */
-  scope,
-   /** `scope === 'terminal'` 时：只用于读取打开终端时的主机元数据和语音作用域。 */
+  /** 本轮绑定的终端标签，也用作语音会话作用域。 */
   boundTerminalTabKey,
-  /** 内嵌形态：收起面板（全局形态不传，收起走顶栏那颗全局开关） */
+  /** 收起嵌入的终端助手面板。 */
   onClose
 }: {
   className?: string
-  scope: 'project' | 'terminal'
   boundTerminalTabKey?: string
   onClose?: () => void
 }) {
   const tr = useT()
-  const embedded = scope === 'terminal'
   const conversations = useAgentStore((s) => s.assistantConversations)
   const activeId = useAgentStore((s) => s.assistantActiveId)
   const ensureAssistantSession = useAgentStore((s) => s.ensureAssistantSession)
@@ -112,8 +97,6 @@ export function AssistantPanel({
   const switchAssistantSession = useAgentStore((s) => s.switchAssistantSession)
   const deleteAssistantSession = useAgentStore((s) => s.deleteAssistantSession)
   const setAssistantDraft = useAgentStore((s) => s.setAssistantDraft)
-  const setAssistantRemoteTarget = useAgentStore((s) => s.setAssistantRemoteTarget)
-  const sshHosts = useAgentStore((s) => s.sshHosts)
   const sendAssistant = useAgentStore((s) => s.sendAssistant)
   const resendAssistantMessage = useAgentStore((s) => s.resendAssistantMessage)
   const deleteAssistantMessage = useAgentStore((s) => s.deleteAssistantMessage)
@@ -150,8 +133,8 @@ export function AssistantPanel({
   /**
    * 挂载 = **确保有当前会话**，不是「开新会话」；卸载也不清。
    *
-   * ⚠️ 依赖只有这个函数：面板重渲染不该动对话。全局面板由 app-shell 按开关条件渲染、
-   * 内嵌的由 TerminalTabView 按展开状态渲染 —— 所以「重新挂载」恰好就是用户眼里的
+    * ⚠️ 依赖只有这个函数：面板重渲染不该动对话。面板由 TerminalTabView 按展开状态渲染，
+    * 所以「重新挂载」恰好就是用户眼里的
    * 「重新打开」，而这里要保证的正是「重开还在」。
    */
   useEffect(() => {
@@ -205,43 +188,7 @@ export function AssistantPanel({
    */
   const draft = session?.draft ?? ''
   const streaming = !!session?.streaming
-  const toolTab = boundTerminalTabKey ? getToolTab(boundTerminalTabKey) : undefined
-  const remoteTarget: AssistantRemoteTarget | undefined = session?.remoteTarget ??
-    (toolTab?.sshHostId ? { hostId: toolTab.sshHostId, ...(toolTab.cwd ? { cwd: toolTab.cwd } : {}) } : undefined)
-  const remoteHost = sshHosts.find((host) => host.id === remoteTarget?.hostId && host.kind !== 'local')
-  const targetReady = !!remoteTarget && !!remoteHost
-  const [targetDialog, setTargetDialog] = useState(false)
-  const [targetHostId, setTargetHostId] = useState('')
-  const [targetCwd, setTargetCwd] = useState('')
-  const [savingTarget, setSavingTarget] = useState(false)
-  const openTargetDialog = (): void => {
-    setTargetHostId(remoteTarget?.hostId ?? '')
-    setTargetCwd(remoteTarget?.cwd ?? '')
-    setTargetDialog(true)
-  }
-  const saveRemoteTarget = async (): Promise<void> => {
-    if (!session || streaming || !targetHostId || savingTarget) return
-    const owner = session.sessionId
-    const cwd = targetCwd.trim()
-    if (cwd && (!cwd.startsWith('/') || /[\0\r\n]/.test(cwd))) {
-      toast.error(tr('工作目录必须是远端 POSIX 绝对路径'))
-      return
-    }
-    setSavingTarget(true)
-    try {
-      const path = await app.sftpRealpath(targetHostId, cwd || undefined)
-      // 确认它是可访问目录，避免把文件路径设成默认工作目录。
-      await app.sftpList(targetHostId, path)
-      const state = useAgentStore.getState()
-      if (state.assistantActiveId !== owner || state.assistantConversations[owner]?.streaming) return
-      setAssistantRemoteTarget({ hostId: targetHostId, cwd: path })
-      setTargetDialog(false)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSavingTarget(false)
-    }
-  }
+  const terminalReady = !!clientToolsFor(boundTerminalTabKey)?.length
   const hasMessages = (session?.messages.length ?? 0) > 0
   /** 「删除这段会话」的二次确认（与设置里删模型 / 删密钥同一个弹窗） */
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -299,7 +246,7 @@ export function AssistantPanel({
 
   const submit = (): void => {
     const text = draft.trim()
-    if (!text || streaming || (embedded && (!targetReady || savingTarget))) return
+    if (!text || streaming || !terminalReady) return
     const resendTarget = activeEditing
     if (resendTarget) {
       /**
@@ -311,10 +258,10 @@ export function AssistantPanel({
       void resendAssistantMessage(
         resendTarget.id,
         text,
-        scope,
+        'terminal',
         target ?? undefined,
-        remoteTarget,
-        permissionMode
+        permissionMode,
+        boundTerminalTabKey
       ).then(
         (ok) => {
           if (ok) setAssistantDraft('')
@@ -326,28 +273,17 @@ export function AssistantPanel({
     }
     void sendAssistant(
       text,
-      scope,
+      'terminal',
       target ?? undefined,
-      remoteTarget,
-      permissionMode
+      permissionMode,
+      boundTerminalTabKey
     )
     setAssistantDraft('')
   }
 
   const closePanel = (): void => {
-    if (onClose) onClose()
-    else setAssistantPanelOpen(false)
+    onClose?.()
   }
-
-  /** 可选为执行目标的主机（本机终端不能当远端目标） */
-  const targetHosts = sshHosts.filter((h) => h.kind !== 'local')
-  /**
-   * 主机下拉的可见标题（`items` 与选项共用同一份，避免两处字面量漂移）。
-   * Base UI 不给 `items` 时触发器里显示的是原始主机 id。
-   */
-  const targetHostItems: Record<string, string> = Object.fromEntries(
-    targetHosts.map((host) => [host.id, host.name])
-  )
 
   return (
     <div className={className}>
@@ -364,7 +300,7 @@ export function AssistantPanel({
             <button
               type="button"
               aria-label="切换助手会话"
-              title={`${embedded ? '终端助手' : '项目助手'} · ${activeTitle}`}
+              title={`终端助手 · ${activeTitle}`}
               className="flex min-w-0 max-w-56 items-center gap-1 rounded-md px-1.5 py-1 text-left text-sm text-foreground transition-colors hover:bg-accent/60 data-popup-open:bg-accent/60"
             >
               <span className="truncate">{activeTitle}</span>
@@ -416,7 +352,7 @@ export function AssistantPanel({
           >
             <Trash2 className="size-4 text-muted-foreground" />
           </Button>
-          {embedded && (
+          {onClose && (
             <Button
               size="icon-sm"
               variant="ghost"
@@ -429,59 +365,6 @@ export function AssistantPanel({
           )}
         </div>
       </div>
-
-      {embedded && (
-        <div className="space-y-1 border-b px-3 pb-2 text-xs">
-          <button type="button" className="flex w-full min-w-0 items-center gap-1 text-left text-foreground"
-            disabled={streaming || savingTarget} onClick={openTargetDialog} title={tr('选择 SSH 执行目标')}>
-            <Terminal className="size-3.5 shrink-0" />
-            <span className="truncate">{remoteHost?.name ?? tr(remoteTarget ? '主机已从清单里删除' : '请先选择 SSH 执行目标')}</span>
-            <ChevronDown className="size-3 shrink-0" />
-          </button>
-          <div className="truncate font-mono text-muted-foreground" title={remoteTarget?.cwd}>
-            {remoteTarget?.cwd ?? tr('SSH 登录目录')}
-          </div>
-          <div className="text-muted-foreground">{tr('独立 SSH 执行，不读取或输入当前终端')}</div>
-        </div>
-      )}
-
-      <Dialog open={targetDialog} onOpenChange={(open) => { if (!savingTarget) setTargetDialog(open) }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{tr('选择 SSH 执行目标')}</DialogTitle>
-            <DialogDescription>{tr('目标随助手保存，每条命令独立执行。')}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>{tr('SSH 主机')}</Label>
-              <Select
-                value={targetHostId}
-                items={targetHostItems}
-                onValueChange={(id) => { setTargetHostId(id); setTargetCwd('') }}
-                disabled={savingTarget}
-              >
-                <SelectTrigger><SelectValue placeholder={tr('请选择主机')} /></SelectTrigger>
-                <SelectContent>
-                  {targetHosts.map((host) => (
-                    <SelectItem key={host.id} value={host.id}>{host.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="assistant-remote-cwd">{tr('默认工作目录')}</Label>
-              <Input id="assistant-remote-cwd" value={targetCwd} onChange={(event) => setTargetCwd(event.target.value)}
-                placeholder={tr('留空使用 SSH 登录目录')} disabled={savingTarget} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" disabled={savingTarget} onClick={() => setTargetDialog(false)}>{tr('取消')}</Button>
-            <Button disabled={!targetHostId || savingTarget || streaming} onClick={() => void saveRemoteTarget()}>
-              {tr(savingTarget ? '连接中…' : '保存')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <ConfirmDeleteDialog
         open={confirmDelete}
@@ -529,18 +412,12 @@ export function AssistantPanel({
             ) : undefined,
           emptyState: (
             <div className="flex flex-col items-center gap-2 text-center">
-              {embedded ? (
-                <Terminal className="size-8 opacity-40" />
-              ) : (
-                <Sparkles className="size-8 opacity-40" />
-              )}
+              <Terminal className="size-8 opacity-40" />
               <div className="text-sm font-medium">
-                {embedded ? tr('让助手管理远端文件与命令') : '让助手帮你管项目'}
+                {tr('让助手查看并操作当前终端')}
               </div>
               <div className="max-w-64 text-xs text-muted-foreground">
-                {embedded
-                  ? tr('试试：「读取配置文件」「搜索错误日志」「在远端运行构建」')
-                  : '试试:「列出我的项目」「把 github.com/xxx/yyy 克隆到默认目录」「打开某个项目」'}
+                {tr('试试：「读取终端输出」「运行检查命令」「发送 Ctrl-C」')}
               </div>
             </div>
           ),
@@ -578,15 +455,13 @@ export function AssistantPanel({
           onSubmit: submit,
           onCancel: stopTurn,
           streaming,
-          disabled: embedded && (!targetReady || savingTarget),
+            disabled: !terminalReady,
           above: session ? <ComposerDock app={app} conversationId={session.sessionId} subagents={[]} onOpenSubagent={() => undefined} /> : undefined,
           // 占位文案只留「要它干什么」这半句：面板最窄 320px，带上
           // 「(Enter 发送,Shift+Enter 换行)」会折成两行 —— 而紧凑态空态高度被钉成一行，
           // 折行的那半截就被裁掉了。Enter 发送 / Shift+Enter 换行是 Composer 的固定行为
           // （见其文件头注释），面板里不再用占位文案复述。
-          placeholder: embedded
-            ? tr('让助手读写远端文件 / 执行命令…')
-            : tr('让助手创建 / 打开 / 删除项目…'),
+          placeholder: tr('让助手读取或操作当前终端…'),
           /**
            * 卡片内（`header` 槽）：编辑重发时那条「编辑消息」提示条 —— 与消息列表里
            * 该条的描边压暗是一对标识，写明「重发会删掉本条及其后的消息」。

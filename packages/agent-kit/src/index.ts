@@ -60,15 +60,6 @@ export { AppBrand, APP_NAME } from '@fizz/agent-kit/shared/components/AppBrand'
 export { openFilesTab, openLogsTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 
 /**
- * AI 助手面板的开关状态（模块级 + 订阅）。
- *
- * desktop 自绘标题栏（独立 React 树）要放一颗「AI 助手」按钮、直接读写这份状态 ——
- * 与 `openLogsTab` 同一个理由。状态是模块级单例，标题栏与 app-shell 在同一份 bundle 里，
- * 因此两边读写的是同一个开关。
- */
-export { setAssistantPanelOpen, useAssistantPanelOpen } from '@fizz/agent-kit/shared/lib/assistant-panel'
-
-/**
  * 下拉菜单原语：desktop 标题栏的 Window 菜单要用（标题栏是独立的一棵 React 树，
  * 不能从 app-shell 里拿组件）。与 Tooltip 同样是「供宿主复用的浮层原语」。
  */

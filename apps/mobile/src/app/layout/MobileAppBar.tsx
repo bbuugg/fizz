@@ -12,7 +12,7 @@
  * - **左**：抽屉开关（唯一的侧栏入口，见 `mobile-sidebar.ts`）；
  * - **中**：留白。会话名在**会话内容的工具条**里（`ConversationTab` 的 `ViewHeader`），
  *   这里再显示一遍就是同一行字出现两次；
- * - **右**：后台任务徽标、SFTP 传输徽标、AI 助手开关（前两个有事才出现，见下）。
+ * - **右**：后台任务徽标、SFTP 传输徽标（有事才出现，见下）。
  *   命令面板入口在抽屉左下角（`layout/Sidebar.tsx`），不放这里 —— 顶栏已够挤。
  *
  * ## 单标签：没有标签条，也没有标签列表
@@ -28,10 +28,6 @@
  * `LogsPanel`）。设置走抽屉左下角那一颗，不在这条顶栏上 —— 同一个动作两个入口，
  * 点了一个的人会以为另一个没反应。
  *
- * **AI 助手**是**有**的（曾经撤掉过，用户要回来了）：整屏浮层挂在 `app-shell` 的
- * `main` 里，开关就是这条顶栏右侧那颗 Sparkles —— 与桌面共用同一份模块级状态
- * （`assistant-panel.ts`），所以「手机开着的助手，桌面端刷新也是开着的」。
- *
  * ⚠️ 别再在顶栏上挂「标签 / 多窗口」那类按钮：一旦有入口，用户就会以为后台还有别的
  * 标签在跑 —— 而单标签模式下它们真的不存在（`openTab` 已经把旧的收起了）。
  * **后台任务徽标是例外**：它显示的是服务端真实在跑的任务（别的会话、别的客户端起的也算），
@@ -45,7 +41,7 @@
  * ⚠️ 本工程是**手机壳**：从 `app-shell.tsx` 到这里都按手机形态写死，不再按窗口宽度
  * 分岔（共享组件内部的 `useIsMobile` 是它们自己的事，真机上同样落在手机分支）。
  */
-import { Menu, Sparkles } from 'lucide-react'
+import { Menu } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   setMobileSidebarOpen,
@@ -54,12 +50,6 @@ import {
 import { BackgroundTasksBadge } from '@fizz/agent-kit/shared/components/BackgroundTasksBadge'
 import { TransferBadge } from '@fizz/agent-kit/shared/components/TransferBadge'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
-import {
-  setAssistantPanelOpen,
-  useAssistantPanelOpen
-} from '@fizz/agent-kit/shared/lib/assistant-panel'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /** 顶栏上按钮的统一尺寸：`size-10` 在 18px 根字号下约 45px，够触摸目标推荐值 */
 const BAR_BUTTON = 'size-10! shrink-0 p-0! text-muted-foreground hover:text-foreground'
@@ -67,8 +57,6 @@ const BAR_BUTTON = 'size-10! shrink-0 p-0! text-muted-foreground hover:text-fore
 export function MobileAppBar() {
   const { app } = useAppContext()
   const sidebarOpen = useMobileSidebarOpen()
-  const assistantOpen = useAssistantPanelOpen()
-  const tr = useT()
 
   return (
     <header
@@ -112,22 +100,6 @@ export function MobileAppBar() {
         贴屏幕底缘、没有收起态，正好压在内容右下角。搬到顶栏后与桌面同一份组件。
       */}
       <TransferBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
-
-      {/*
-        AI 助手开关：颜色即状态（收起灰 / 展开主题色），
-        与桌面那颗 `AiAssistantButton` 同一套语义，只是尺寸按手机的触摸目标放大。
-        助手是整屏浮层、只盖正文，所以这颗键开着也点得到（收起走它）。
-      */}
-      <Button
-        variant="ghost"
-        className={cn(BAR_BUTTON, assistantOpen && 'text-primary hover:text-primary')}
-        aria-label={assistantOpen ? tr('关闭 AI 助手') : tr('打开 AI 助手')}
-        aria-expanded={assistantOpen}
-        title={assistantOpen ? tr('关闭 AI 助手') : tr('打开 AI 助手')}
-        onClick={() => setAssistantPanelOpen(!assistantOpen)}
-      >
-        <Sparkles className="size-5" />
-      </Button>
 
     </header>
   )
