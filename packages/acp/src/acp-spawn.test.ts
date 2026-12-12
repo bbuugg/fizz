@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AcpSpawnError, describeSpawnError, resolveProbeCwd } from './acp'
+import { AcpSpawnError, describeSpawnError, mergeAgentEnv, resolveProbeCwd } from './acp'
 
 /** 造一个确定不存在的路径（不碰磁盘：只拼字符串） */
 function missingPath(): string {
@@ -57,5 +57,31 @@ describe('describeSpawnError', () => {
   it('不是 ENOENT 的错误原样抛出（别改写 agent 自己的报错）', () => {
     const err = Object.assign(new Error('initialize 失败'), { code: 'ERR_ACP' })
     expect(describeSpawnError(err, 'codebuddy', tmpdir())).toBe(err)
+  })
+})
+
+/**
+ * 防的回归：给 agent 配了环境变量，启动时把服务端环境**整份替换**掉了。
+ *
+ * spawn 的 `env` 是整份环境而不是增量 —— 只传用户填的几项，PATH / HOME / TEMP 全没了，
+ * 任何 CLI 都会立刻变成「命令找不到」。
+ */
+describe('mergeAgentEnv', () => {
+  it('没配 / 空对象 → undefined（继承服务端环境）', () => {
+    expect(mergeAgentEnv(undefined)).toBeUndefined()
+    expect(mergeAgentEnv({})).toBeUndefined()
+    expect(mergeAgentEnv({ '  ': 'x' })).toBeUndefined()
+  })
+
+  it('追加 / 覆盖自定义项，其余沿用 process.env', () => {
+    const env = mergeAgentEnv({ FIZZ_TEST_ONLY: 'v', PATH: '/custom/bin' })
+    expect(env?.FIZZ_TEST_ONLY).toBe('v')
+    expect(env?.PATH).toBe('/custom/bin')
+    // 没被覆盖的键仍然来自服务端环境
+    expect(env?.HOME).toBe(process.env.HOME)
+  })
+
+  it('键去两端空白（粘贴进来的行常带缩进）', () => {
+    expect(mergeAgentEnv({ '  TOKEN  ': 'abc' })?.TOKEN).toBe('abc')
   })
 })

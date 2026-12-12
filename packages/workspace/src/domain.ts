@@ -289,6 +289,30 @@ function toAcpView(agent: AcpAgentConfig): AcpAgentView {
   return { ...agent }
 }
 
+/**
+ * 环境变量归一：键去两端空白、丢掉空键；**值保持原样**（有的 token 带空格 / 特殊字符，
+ * 一 trim 就把用户填的东西改了）。
+ *
+ * 全空返回 `undefined`：空对象与「没配」语义相同，不落盘就不会在数据文件里留一个
+ * 什么都没写的字段。
+ */
+function normalizeAcpEnv(env?: Record<string, string>): Record<string, string> | undefined {
+  if (!env) return undefined
+  const entries = Object.entries(env)
+    .map(([key, value]) => [key.trim(), value] as const)
+    .filter(([key]) => key !== '')
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
+/** 两份环境变量是否等价（键的顺序不算差异） */
+function sameAcpEnv(a?: Record<string, string>, b?: Record<string, string>): boolean {
+  const canonical = (env?: Record<string, string>): string =>
+    JSON.stringify(
+      Object.entries(normalizeAcpEnv(env) ?? {}).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+    )
+  return canonical(a) === canonical(b)
+}
+
 // ---------- SSH 主机（视图 / 归一化 / 凭据加密） ----------
 
 /** 判一条落盘主机是不是本机终端（`kind === 'local'`；老数据没有 kind = SSH 主机） */
@@ -1895,10 +1919,15 @@ export class AgentDomain {
     const protocolVersion = input.protocolVersion ?? existing?.protocolVersion
     const command = input.command.trim()
     const args = input.args ?? existing?.args ?? []
-    // 命令 / 参数没变才保留上次检测结论；改过就必须回到「未检测」——
-    // 旧结果描述的是另一条命令，继续显示「正常 / 失败」会误导。
+    // 环境变量：不传沿用旧值（编辑只改名字时别把配好的变量抹掉）；传空对象 = 清空
+    const env = normalizeAcpEnv(input.env ?? existing?.env)
+    // 命令 / 参数 / 环境变量没变才保留上次检测结论；改过就必须回到「未检测」——
+    // 旧结果描述的是另一套启动配置，继续显示「正常 / 失败」会误导（环境变量配错
+    // 恰恰是启动失败最常见的原因之一）。
     const health =
-      existing && acpAgentKey(existing) === acpAgentKey({ command, args })
+      existing &&
+      acpAgentKey(existing) === acpAgentKey({ command, args }) &&
+      sameAcpEnv(existing.env, env)
         ? existing.health
         : undefined
     // 同一个 agent 只留一条：命令 + 参数完全相同就算同一条（名称不参与判重）。
@@ -1915,6 +1944,7 @@ export class AgentDomain {
       name,
       command,
       args,
+      ...(env ? { env } : {}),
       ...(type ? { type } : {}),
       ...(preset ? { preset } : {}),
       ...(protocolVersion ? { protocolVersion } : {}),
@@ -1933,17 +1963,30 @@ export class AgentDomain {
   /**
    * 记录一次「检测可用性」的结果：健康状态与（成功时的）模型清单**一次写入**。
    *
-   * `expectedKey` 是检测开始时的命令身份。检测要真起一次 agent 进程，期间用户可能
-   * 已经在另一个客户端改了命令 —— 这时旧结果不能记到新配置头上，直接拒绝写入。
+   * `expectedKey` / `expectedEnv` 是检测开始时的启动配置身份。检测要真起一次 agent
+   * 进程，期间用户可能已经在另一个客户端改了命令或环境变量 —— 这时旧结果不能记到
+   * 新配置头上，直接拒绝写入。
    */
   recordAcpAgentCheck(
     id: string,
-    input: { expectedKey: string; health: AcpAgentHealth; models?: AcpModelOption[] }
+    input: {
+      expectedKey: string
+      /**
+       * 检测开始时的环境变量快照；**不传 = 不校验**（调用方拿不到配置时才这么用）。
+       * 服务端检测一律传（没配就是 `{}`）—— 否则「检测期间新加了环境变量」会漏掉。
+       */
+      expectedEnv?: Record<string, string>
+      health: AcpAgentHealth
+      models?: AcpModelOption[]
+    }
   ): AcpAgentView {
     const current = this.store.snapshot().acpAgents.find((agent) => agent.id === id)
     if (!current) throw new Error('所选 ACP agent 不存在或已被删除，请重新选择')
-    if (acpAgentKey(current) !== input.expectedKey) {
-      throw new Error('检测期间该 ACP agent 的启动命令已被修改，请重试')
+    if (
+      acpAgentKey(current) !== input.expectedKey ||
+      (input.expectedEnv !== undefined && !sameAcpEnv(current.env, input.expectedEnv))
+    ) {
+      throw new Error('检测期间该 ACP agent 的启动配置（命令 / 参数 / 环境变量）已被修改，请重试')
     }
     const next: AcpAgentConfig = {
       ...current,

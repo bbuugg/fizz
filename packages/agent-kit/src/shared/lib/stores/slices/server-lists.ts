@@ -228,10 +228,13 @@ export interface ServerListsSlice {
   /**
    * 检测某个 ACP agent 能否正常启动并完成握手，**结果由服务端落盘**。
    *
-   * 成功时会顺带刷新模型缓存；返回 `ok` 与失败原因，错误同时写进该 agent 的
-   * `health`（界面刷新后仍能恢复）。不走全局 error：设置页在行内展示。
+   * 成功时会顺带刷新模型缓存；返回 `ok`、失败原因与排查细节（`detail`：启动命令 /
+   * 工作目录），错误摘要同时写进该 agent 的 `health`（刷新后仍能恢复）。
+   * 不走全局 error：设置页在检测结束时用 toast 提示。
    */
-  checkAcpAgent: (agentId: string) => Promise<{ ok: boolean; error?: string; persisted: boolean }>
+  checkAcpAgent: (
+    agentId: string
+  ) => Promise<{ ok: boolean; error?: string; detail?: string; persisted: boolean }>
   /** 探一次 agent 的完整能力（含登录方式），设置页登录用；失败写 error 并抛给调用方 */
   probeAcpCapabilities: (agentId: string) => Promise<AcpProbeResult>
   /** 用 agent 广告的某种方式登录；成功 / 失败都写全局 error（失败），返回是否成功 */
@@ -940,6 +943,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       const task = (async (): Promise<{
         ok: boolean
         error?: string
+        detail?: string
         persisted: boolean
       }> => {
         try {
@@ -955,10 +959,11 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
             : {
                 ok: false,
                 persisted: true,
-                ...(result.error ? { error: result.error } : {})
+                ...(result.error ? { error: result.error } : {}),
+                ...(result.agent.health?.detail ? { detail: result.agent.health.detail } : {})
               }
         } catch (err) {
-          // 连请求都没跑完：服务端没机会写 health，界面只能就地提示
+          // 连请求都没跑完：服务端没机会写 health，界面只能就地用 toast 提示
           return { ok: false, error: errorMessage(err), persisted: false }
         } finally {
           acpChecks.delete(agentId)

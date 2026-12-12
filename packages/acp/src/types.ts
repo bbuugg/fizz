@@ -19,6 +19,16 @@ export interface AcpAgentConfig {
   /** 可执行文件（绝对路径或 PATH 可解析名；Windows 下 npm 脚本需 .cmd 后缀） */
   command: string
   args: string[]
+  /**
+   * 启动 agent 进程时**追加 / 覆盖**的环境变量（其余项继承服务端 `process.env`）。
+   *
+   * 典型用途：全局安装的 CLI 装在不属于服务端 PATH 的目录（如面板托管的 node bin），
+   * agent 自己再 spawn 同目录的伙伴命令（`pi-acp` → `pi`）时找不到 —— 在这里给它
+   * `PI_ACP_PI_COMMAND` 这类变量即可，不用去改服务进程的 PATH。
+   *
+   * 缺省 = 完全继承；`{}` 与缺省等价（落盘时不保留空对象）。
+   */
+  env?: Record<string, string>
   /** @deprecated 旧适配身份，仅兼容内部资源安装，不控制 UI；新配置使用 preset。 */
   type?: AcpAgentType
   /**

@@ -39,6 +39,8 @@ import {
 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
+import { Textarea } from '@fizz/ui/textarea'
+import { toast } from 'sonner'
 import {
   Select,
   SelectContent,
@@ -69,6 +71,7 @@ import {
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatCommandArgs, parseCommandArgs } from '@fizz/agent-kit/shared/lib/command-args'
+import { formatKvLines, parseKvLines } from '@fizz/agent-kit/shared/lib/kv-lines'
 import { formatDuration } from '@fizz/agent-kit/shared/lib/duration'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type {
@@ -89,6 +92,11 @@ export function AcpTab({ app }: { app: AgentApp }) {
   const [acpName, setAcpName] = useState('')
   const [acpCommand, setAcpCommand] = useState('')
   const [acpArgs, setAcpArgs] = useState('')
+  /**
+   * 表单里的环境变量（`K=V` 每行一个）：给 agent 进程补 / 覆盖服务端环境。
+   * 典型用途是 CLI 装在不属于服务端 PATH 的目录，agent 自己再去 spawn 伙伴命令。
+   */
+  const [acpEnv, setAcpEnv] = useState('')
   /** 表单里的协议版本：`v1` = stable（缺省）；`v2` = draft（会话恢复走 resume） */
   const [acpProtocol, setAcpProtocol] = useState<AcpProtocolVersion>('v1')
   /**
@@ -121,8 +129,6 @@ export function AcpTab({ app }: { app: AgentApp }) {
   const [deleteTarget, setDeleteTarget] = useState<AcpAgentView | null>(null)
   /** 正在检测可用性的 agent id（可同时检测不同 agent；同一行按钮显示转圈） */
   const [checkingIds, setCheckingIds] = useState<string[]>([])
-  /** 检测请求本身失败（网络 / 服务端不可达）时的兜底错误；正常检测失败由服务端 health 提供 */
-  const [checkErrors, setCheckErrors] = useState<Record<string, string>>({})
 
   /** 常驻进程诊断区：展开状态 / 快照 / 错误 */
   const [processesOpen, setProcessesOpen] = useState(false)
@@ -216,6 +222,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
     setAcpName(agent?.name ?? '')
     setAcpCommand(agent?.command ?? '')
     setAcpArgs(formatCommandArgs(agent?.args ?? []))
+    setAcpEnv(formatKvLines(agent?.env))
     setAcpProtocol(agent?.protocolVersion ?? 'v1')
     // 老数据没有 `preset`：按命令补一次，之后这条配置的身份就固定了
     setAcpPresetId(agent ? agent.preset ?? findAcpPreset(agent.command)?.id ?? null : null)
@@ -243,6 +250,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
     setAcpName(preset.name)
     setAcpCommand(preset.command)
     setAcpArgs(formatCommandArgs(preset.args))
+    setAcpEnv('')
     setAcpProtocol('v1')
     // 身份随预设一起定下来：之后在表单里改命令 / 参数，它仍然是这个 agent
     setAcpPresetId(preset.id)
@@ -257,11 +265,14 @@ export function AcpTab({ app }: { app: AgentApp }) {
    */
   const saveAcpAgent = async (): Promise<void> => {
     if (!acpCommand.trim() || duplicate) return
+    // 清空文本框 = 传空对象，服务端据此把已配的环境变量清掉（不传才是「沿用」）
+    const env = parseKvLines(acpEnv)
     const ok = await app.saveAcpAgent({
       ...(editingId ? { id: editingId } : {}),
       name: acpName.trim() || acpCommand.trim(),
       command: acpCommand.trim(),
       args: draftArgs,
+      env,
       ...(acpPresetId ? { preset: acpPresetId } : {}),
       protocolVersion: acpProtocol
     })
@@ -281,23 +292,20 @@ export function AcpTab({ app }: { app: AgentApp }) {
   /**
    * 检测一个已添加的 agent 能不能正常启动。
    *
-   * 服务端会在同一次探针里刷新模型缓存并落盘 `health`；这里只负责当前行的转圈与
-   * **请求本身**失败（断网 / 服务不可达）的兜底错误 —— 那是「没问成」，不是 agent 的病。
+   * 服务端会在同一次探针里刷新模型缓存并落盘 `health`；失败原因（含命令 / 工作目录等
+   * 排查细节）**只用 toast 提示一次**，列表里不再堆错误文本 —— 那行红字会一直挂着，
+   * 把一行配置撑成三行。列表里保留红色状态图标，仍可点它重试。
    */
   const checkAgent = async (agent: AcpAgentView): Promise<void> => {
     setCheckingIds((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]))
-    setCheckErrors((prev) => {
-      if (prev[agent.id] === undefined) return prev
-      const next = { ...prev }
-      delete next[agent.id]
-      return next
-    })
     const result = await app.checkAcpAgent(agent.id)
     setCheckingIds((prev) => prev.filter((id) => id !== agent.id))
-    // 服务端已经记下结论的失败由 agent.health 展示；只有请求本身失败才需要本地兜底，
-    // 否则用户改完命令后健康状态已清空，本地错误还会把那一行染红。
-    if (!result.ok && result.error && !result.persisted) {
-      setCheckErrors((prev) => ({ ...prev, [agent.id]: result.error! }))
+    if (!result.ok) {
+      toast.error(tr('检测失败：{error}', { error: result.error ?? tr('未知原因') }), {
+        description: result.detail,
+        // 每条 agent 一条独立 toast：同时检测多个时不要把上一条覆盖掉
+        id: `acp-check-${agent.id}`
+      })
     }
   }
 
@@ -412,11 +420,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
       {app.acpAgents.map((agent) => {
         const checking = checkingIds.includes(agent.id)
         const health = agent.health
-        const localError = checkErrors[agent.id]
-        const failed = health?.status === 'error' || Boolean(localError)
-        const errorText = health?.status === 'error' ? health.error : localError
-        const errorDetail = health?.status === 'error' ? health.detail : undefined
-        const errorTitle = [errorText, errorDetail].filter(Boolean).join('\n')
+        const failed = health?.status === 'error'
         const checkedAt = health?.status === 'ok' ? health.checkedAt : undefined
         return (
           <div key={agent.id} className="rounded-md border border-border/60">
@@ -430,12 +434,6 @@ export function AcpTab({ app }: { app: AgentApp }) {
                 <div className="truncate font-mono text-xs text-muted-foreground">
                   {agent.command} {agent.args.join(' ')}
                 </div>
-                {/* 触屏没有 hover：失败原因除了 tooltip，也在行内留一行可读的摘要 */}
-                {failed && errorText && (
-                  <div className="truncate text-[0.6875rem] text-destructive" title={errorTitle}>
-                    {tr('检测失败：{error}', { error: errorText })}
-                  </div>
-                )}
               </div>
               {/* 可用性检测：结果由服务端落盘，刷新 / 换客户端后仍能恢复 */}
               <Tooltip>
@@ -472,14 +470,6 @@ export function AcpTab({ app }: { app: AgentApp }) {
                   ) : failed ? (
                     <div className="space-y-1">
                       <div className="font-medium">{tr('检测失败')}</div>
-                      {errorText && (
-                        <div className="whitespace-pre-wrap break-words text-xs">{errorText}</div>
-                      )}
-                      {errorDetail && (
-                        <div className="whitespace-pre-wrap break-words font-mono text-[0.6875rem] text-muted-foreground">
-                          {errorDetail}
-                        </div>
-                      )}
                       <div className="text-xs text-muted-foreground">{tr('点击重试')}</div>
                     </div>
                   ) : checkedAt !== undefined ? (
@@ -738,6 +728,18 @@ export function AcpTab({ app }: { app: AgentApp }) {
               value={acpArgs}
               onChange={(e) => setAcpArgs(e.target.value)}
             />
+            <div className="space-y-1">
+              <Textarea
+                variant="muted"
+                rows={3}
+                placeholder={tr('环境变量（K=V 每行一个，可留空）') + '\nPI_ACP_PI_COMMAND=/path/to/pi'}
+                value={acpEnv}
+                onChange={(e) => setAcpEnv(e.target.value)}
+              />
+              <div className="text-xs text-muted-foreground">
+                {tr('这些变量在启动 agent 时追加 / 覆盖服务端环境，其余继承。CLI 不在服务端 PATH 上时就靠它。')}
+              </div>
+            </div>
             <div className="space-y-1">
               <div className="text-xs text-muted-foreground">
                 {tr('协议版本：v1 是稳定版；v2 仍是 draft（会话恢复走 session/resume，且没有 set_mode）')}
