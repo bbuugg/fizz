@@ -1,13 +1,13 @@
 /**
  * AI 通用设置（导航上：设置 → AI → 通用）：从「通用」组里抽出来的、**只作用于 AI 的那几条**
- * —— 工具权限 + 命令沙箱 + 工具调用并发 + 工具步数上限 + 消息展开与折叠 +
+ * —— 命令沙箱 + 工具调用并发 + 工具步数上限 + 消息展开与折叠 +
  * 命令审批超时 + 模型请求重试。
  *
  * 为什么单开一页而不是留在通用里：通用里真正「跟 AI 无关」的只剩通知 / 常亮 / 监控 / 更新
  * 那几项，而守在通用里找「它能改什么、能跑多快」的正好是 AI 组里的这些配置。现在
  * 设置 → AI → 通用 就是「这套 AI 怎么干活、消息怎么展示」的唯一入口。
  *
- * ⚠️ 导航上叫「通用」不叫「偏好」：这一页装的是 AI 的**默认行为**（权限档 / 并发 / 步数 /
+ * ⚠️ 导航上叫「通用」不叫「偏好」：这一页装的是 AI 的**默认行为**（沙箱 / 并发 / 步数 /
  * 意图 / 消息折叠），不是个人口味，叫「偏好」会让人以为里面是主题、字号。**tab id 仍是
  * `ai-prefs`**，别跟着改（`SettingsContent` / `types.ts` 都按它分发）。
  *
@@ -26,13 +26,11 @@ import {
   Layers,
   MessageSquareText,
   RotateCcw,
-  ShieldCheck,
   Shrink,
   Timer
 } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
 import {
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
@@ -131,27 +129,9 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
   const tr = useT()
   const messageDisplayPrefs = useMessageDisplayPrefs()
   const saveMessageDisplay = (next: MessageDisplayPrefs): void => saveMessageDisplayPrefs(next)
-  const current = permissionOption(app.permissionMode)
 
   return (
     <div className="space-y-6">
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <ShieldCheck className="size-3.5" />
-          {tr('工具权限')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('查看与搜索始终允许；改动立即生效')}
-        </p>
-        <Segmented
-          ariaLabel={tr('工具权限')}
-          value={app.permissionMode}
-          onChange={app.setPermissionMode}
-          options={permissionOptions()}
-        />
-        {current && <p className="text-xs leading-4 text-muted-foreground">{current.hint}</p>}
-      </section>
-
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Box className="size-3.5" />
