@@ -24,6 +24,7 @@ import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'
+import { useMonacoWarmup } from '@fizz/agent-kit/shared/hooks/use-monaco-warmup'
 import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
@@ -80,6 +81,8 @@ let panelSeq = 0
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const app = useAgentApp()
   const { mode: themeMode, theme, setMode: setThemeMode } = useTheme()
+  // 首屏之后空闲时预取 Monaco 的 vs 资源：第一次打开文件 / diff 不用再等下载
+  useMonacoWarmup()
   /** 切换主题（快捷键 / 命令面板用）：在亮暗之间切；「跟随系统」态下切成明确的一方 */
   const toggleTheme = useCallback(
     () => setThemeMode(theme === 'dark' ? 'light' : 'dark'),
