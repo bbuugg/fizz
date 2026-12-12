@@ -1,10 +1,12 @@
-/** 防回归：MCP 改动不打断运行轮次；恢复失败区分连接与历史错误并清理进程。全部使用假进程/连接。 */
+/** 防回归：MCP 改动不打断运行轮次；恢复失败清理进程，唤醒回放不能混进新回复。全部使用假进程/连接。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
 import type { AcpConnection, AcpMcpServer, AcpTurnSource } from './protocol/types'
 import type { RunAcpAgentOptions } from './acp'
+import type { AgentStreamEvent } from '@fizz/contracts/types'
+import { ManualTurnSource } from './protocol/manual'
 
 const mock = vi.hoisted(() => ({ connection: null as unknown as AcpConnection }))
 vi.mock('node:child_process', () => ({
@@ -18,7 +20,7 @@ vi.mock('./protocol', async (importOriginal) => ({
   resolveAcpFactory: () => ({ connect: async () => mock.connection }),
 }))
 
-import { createAcpSession, disposeAcpSessions, replayAcpSession, runAcpAgent, setAcpSessionMode } from './acp'
+import { createAcpSession, disposeAcpSessions, listAcpProcesses, replayAcpSession, runAcpAgent, setAcpSessionMode } from './acp'
 
 const servers: AcpMcpServer[] = [{
   type: 'http', name: 'docs', url: 'https://example.com/mcp',
@@ -51,7 +53,111 @@ beforeEach(() => {
     login: vi.fn(), logout: vi.fn(), close: vi.fn(),
   }
 })
-afterEach(() => { disposeAcpSessions(); vi.restoreAllMocks() })
+afterEach(() => { disposeAcpSessions(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+describe('ACP 唤醒回放与新轮次隔离', () => {
+  const textUpdate = (text: string) => ({
+    sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
+  })
+
+  function replaySource(reply = '本轮回复') {
+    const source = new ManualTurnSource('session', async () => {
+      source.handleUpdate(textUpdate(reply))
+      return 'end_turn'
+    })
+    const result = { source, configOptions: null,
+      modes: { currentModeId: 'build', availableModes: [{ id: 'build' }, { id: 'plan' }] } }
+    vi.mocked(mock.connection.resumeSession).mockImplementation(async () => {
+      source.handleUpdate(textUpdate('上一轮回复'))
+      return result
+    })
+    return source
+  }
+
+  it('切模式自动唤醒后再发送，不把恢复回放当成新回复', async () => {
+    replaySource()
+    expect(await setAcpSessionMode(agent.id, 'conversation', 'plan', {
+      agent, workspacePath: '/workspace', loadSessionId: 'session', mcpServers: servers,
+    })).toEqual({ ok: true })
+    const events: AgentStreamEvent[] = []
+    expect((await runAcpAgent({ ...options, onEvent: (event) => events.push(event) })).finishReason).toBe('done')
+    expect(events.filter((event) => event.type === 'text-delta')).toEqual([
+      { type: 'text-delta', delta: '本轮回复' },
+    ])
+    expect(mock.connection.resumeSession).toHaveBeenCalledTimes(1)
+    expect(mock.connection.newSession).not.toHaveBeenCalled()
+  })
+
+  it('空闲超过回收时限后唤醒，只向本轮事件流发送新回复', async () => {
+    vi.useFakeTimers()
+    await runAcpAgent(options)
+    await vi.advanceTimersByTimeAsync(11 * 60_000)
+    expect(listAcpProcesses()).toEqual([])
+    expect(mock.connection.close).toHaveBeenCalledTimes(1)
+    replaySource()
+    expect(await setAcpSessionMode(agent.id, 'conversation', 'plan', {
+      agent, workspacePath: '/workspace', loadSessionId: 'session', mcpServers: servers,
+    })).toEqual({ ok: true })
+    const events: AgentStreamEvent[] = []
+    await runAcpAgent({ ...options, loadSessionId: 'session', onEvent: (event) => events.push(event) })
+    expect(events.filter((event) => event.type === 'text-delta')).toEqual([
+      { type: 'text-delta', delta: '本轮回复' },
+    ])
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(1)
+    expect(mock.connection.resumeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('恢复后的配置同步也可能排入回放，清理边界必须在配置同步之后', async () => {
+    const source = replaySource()
+    const events: AgentStreamEvent[] = []
+    await runAcpAgent({ ...options, loadSessionId: 'session', modeId: 'plan',
+      onSessionCreated: () => {
+        vi.mocked(mock.connection.setMode).mockImplementationOnce(async () => {
+          source.handleUpdate(textUpdate('配置同步期间的旧回复'))
+        })
+      },
+      onEvent: (event) => events.push(event),
+    })
+    expect(mock.connection.setMode).toHaveBeenCalledWith('session', 'plan')
+    expect(events.filter((event) => event.type === 'text-delta')).toEqual([
+      { type: 'text-delta', delta: '本轮回复' },
+    ])
+  })
+
+  it('复用常驻来源时也丢掉空闲残留和旧 stop，但不丢本轮及时到达的内容', async () => {
+    const source = replaySource()
+    await runAcpAgent({ ...options, loadSessionId: 'session' })
+    source.handleUpdate(textUpdate('上一轮回复'))
+    source.stop('end_turn')
+    const events: AgentStreamEvent[] = []
+    await runAcpAgent({ ...options, onEvent: (event) => events.push(event) })
+    expect(events.filter((event) => event.type === 'text-delta')).toEqual([
+      { type: 'text-delta', delta: '本轮回复' },
+    ])
+    expect(source.drainAll()).toEqual([])
+  })
+
+  it('历史读取仍保留回放，新回复即使与历史完全相同也不能按文字去重', async () => {
+    const source = replaySource('上一轮回复')
+    const messages = await replayAcpSession({ agent, conversationId: 'conversation',
+      workspacePath: '/workspace', sessionId: 'session', mcpServers: servers })
+    expect(messages[0].parts).toEqual([{ type: 'text', text: '上一轮回复' }])
+    // 模拟空闲时残留的同文通知；随后 prompt 真的再次回答同样的内容。
+    source.handleUpdate(textUpdate('上一轮回复'))
+    const events: AgentStreamEvent[] = []
+    mock.connection.injectHistory = vi.fn(async () => {
+      source.handleUpdate(textUpdate('上一轮回复'))
+      return 'injected' as const
+    })
+    const history = [{ ...options.history[0], id: 'old' }, ...options.history]
+    await runAcpAgent({ ...options, history, handoff: {
+      sessionId: 'session', beforeDelivery: vi.fn(async () => {}), onDelivered: vi.fn(),
+    }, onEvent: (event) => events.push(event) })
+    expect(events.filter((event) => event.type === 'text-delta')).toEqual([
+      { type: 'text-delta', delta: '上一轮回复' },
+    ])
+  })
+})
 
 describe('ACP 会话引擎 MCP 链路', () => {
   /** 防回归：原生历史注入优先，明确不支持才 inline；结果未知不能双重投递。 */
