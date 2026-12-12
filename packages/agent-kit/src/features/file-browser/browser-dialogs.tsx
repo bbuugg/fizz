@@ -1,5 +1,5 @@
 /**
- * 文件管理器的几个小弹窗：改名 / 新建 / 删除确认 / 压缩 / 解压 / 属性。
+ * 共享文件浏览器的几个小弹窗：改名 / 新建 / 删除确认 / 压缩 / 解压 / 属性。
  *
  * 全部是**受控**的纯展示组件（`open` + 回调），状态留在面板里 —— 与项目里其它弹窗
  * 同一套写法，好处是「取消」不会在组件内部留下半截输入。
@@ -19,8 +19,9 @@ import {
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
-import type { FmEntry } from '@fizz/contracts/agent-api'
-import { formatSize, formatTime } from '@fizz/agent-kit/features/file-manager/file-kind'
+import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
+import { formatSize, formatTime } from '@fizz/agent-kit/features/file-browser/file-kind'
+import { formatMode } from '@fizz/agent-kit/features/file-browser/file-mode'
 
 /** 新建 / 改名共用的输入弹窗 */
 export function NameDialog({
@@ -327,7 +328,7 @@ export function ExtractDialog({
   onConfirm
 }: {
   open: boolean
-  archive: FmEntry | null
+  archive: BrowserEntry | null
   defaultTarget: string
   onOpenChange: (open: boolean) => void
   onConfirm: (target: string) => void
@@ -385,12 +386,12 @@ export function ExtractDialog({
   )
 }
 
-/** 属性：路径 / 大小 / 修改时间 / 类型 */
+/** 属性：路径 / 大小 / 修改时间 / 类型（远端另有权限与属主） */
 export function PropertiesDialog({
   entry,
   onClose
 }: {
-  entry: FmEntry | null
+  entry: BrowserEntry | null
   onClose: () => void
 }): React.JSX.Element {
   return (
@@ -408,6 +409,20 @@ export function PropertiesDialog({
           <dd className="font-mono break-all">{entry?.path}</dd>
           <dt className="text-muted-foreground">类型</dt>
           <dd>{entry?.isDir ? '文件夹' : entry?.isLink ? '链接 / 文件' : '文件'}</dd>
+          {entry?.mode != null ? (
+            <>
+              <dt className="text-muted-foreground">权限</dt>
+              <dd className="font-mono">{formatMode(entry.mode, entry.isDir, entry.isLink)}</dd>
+            </>
+          ) : null}
+          {entry?.uid != null || entry?.gid != null ? (
+            <>
+              <dt className="text-muted-foreground">属主</dt>
+              <dd className="font-mono">
+                {entry?.uid ?? '-'}:{entry?.gid ?? '-'}
+              </dd>
+            </>
+          ) : null}
           <dt className="text-muted-foreground">大小</dt>
           <dd>{entry?.isDir ? '-' : formatSize(entry?.size ?? 0)}</dd>
           <dt className="text-muted-foreground">修改时间</dt>

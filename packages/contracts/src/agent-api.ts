@@ -3198,6 +3198,15 @@ export interface SftpEntry {
    * 文件树用它决定要不要再 `stat` 一次跟随链接问出真实类型；其余消费方可以忽略。
    */
   isSymlink?: boolean;
+  /**
+   * lstat 的 `st_mode`（含文件类型位）。列表视图用它画 `drwxr-xr-x`；
+   * 老服务端可能不带 —— 缺省时界面不显示权限列。
+   */
+  mode?: number;
+  /** 属主 uid（数字；解析成用户名要额外查 /etc/passwd，暂不做） */
+  uid?: number;
+  /** 属组 gid（同上） */
+  gid?: number;
   /** 目录恒为 0；文件取 lstat 的字节数 */
   size: number;
   /** 最后修改时间（毫秒时间戳；取不到时为 0） */
