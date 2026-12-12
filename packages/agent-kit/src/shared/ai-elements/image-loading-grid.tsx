@@ -79,7 +79,7 @@ export function ImageLoadingGrid() {
   return (
     <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center rounded-lg bg-muted text-muted-foreground">
       <span className="sr-only">{tr('加载中…')}</span>
-      <canvas ref={canvas} aria-hidden="true" width={SIZE} height={SIZE} className="block aspect-square h-auto w-full max-w-60" />
+      <canvas ref={canvas} aria-hidden="true" width={SIZE} height={SIZE} className="block max-h-full max-w-full" />
     </span>
   )
 }
