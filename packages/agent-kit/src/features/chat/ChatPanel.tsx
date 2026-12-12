@@ -55,6 +55,7 @@ import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-edit
 import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
 import { useConversationPanelContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import { hasPanelTabStrip } from "@fizz/agent-kit/shared/lib/panel-store";
+import { useMobileConversationHeaderSlot } from "@fizz/agent-kit/shared/lib/mobile-conversation-header";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { type AgentChatMessage } from "@fizz/contracts/types";
@@ -127,6 +128,13 @@ function ChatPanelInner({
   composerRef?: RefObject<ComposerHandle | null>;
 }) {
   const t = useT();
+  /**
+   * 工具条浮在消息面板上方时（PC 多标签端、手机壳都是），消息区要在顶部让出那一截，
+   * 否则滚到顶时第一条会被浮层压住。手机壳的标题虽然挪进了顶栏（不占正文），
+   * 但工具按钮仍浮在消息面板上，所以这里照样避让。
+   */
+  const mobileHeaderSlot = useMobileConversationHeaderSlot();
+  const floatingHeader = hasPanelTabStrip() || mobileHeaderSlot !== null;
   /** 命令式二次确认（重试消息会不可逆地删历史，见 `onRetry`） */
   const confirm = useConfirm();
   const { messages, streaming, activeWorkspace } = app;
@@ -449,17 +457,17 @@ function ChatPanelInner({
     <>
       <ChatSurface
         rootRef={panelRootRef}
-        // 顶栏工具条浮在对话列右上角时，「在会话中查找」要落在它下面 —— 否则正好
+        // 顶栏工具条浮在对话列上方时，「在会话中查找」要落在它下面 —— 否则正好
         // 盖住终端 / 快捷功能那排按钮（见 `ChatFind` 的 `belowHeader`）。
-        findBelowHeader={hasPanelTabStrip()}
+        findBelowHeader={floatingHeader}
         list={{
           /*
-           * 多标签端顶栏工具条**浮在对话列右上角**、不占高度（见 `ConversationTab` 的文件头）：
-           * 消息流要在顶部让出那一截，否则滚到顶时第一条会被浮层压住。单标签端（手机）顶栏
-           * 在正常流里，让了只是凭空多一段空白，所以传 `undefined` 退回 `MessageList` 的默认值。
-           * 这里那串类名是**抄的默认值**（只改 `py-1` 为 `pt-14 pb-1`），改默认值记得同步。
+           * 工具条**浮在**消息面板上方、不占高度（多标签端与手机壳的 `ViewHeader` 都是
+           * `absolute top-0`）：消息流要在顶部让出那一截，否则滚到顶时第一条会被浮层
+           * 压住。单标签但**不在手机壳里**（扩展侧栏）没有浮层，传 `undefined` 退回默认值。
+           * 这串类名是**抄的默认值**（只改 `py-1` 为 `pt-14 pb-1`），改默认值记得同步。
            */
-          contentClassName: hasPanelTabStrip()
+          contentClassName: floatingHeader
             ? "mx-auto w-full px-2 pt-14 pb-1 sm:px-6 max-w-3xl"
             : undefined,
           messages,

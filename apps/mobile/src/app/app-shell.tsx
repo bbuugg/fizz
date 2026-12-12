@@ -560,7 +560,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             data-mobile-sidebar-open={mobileSidebarOpen ? "" : undefined}
           >
             {/*
-          顶栏：**只有这一条** `h-11`（见 `MobileAppBar`）。
+          顶栏：**只有这一条** `h-11`（见 `MobileAppBar`）。会话标题并进这条、
+          紧挨菜单按钮；工具按钮不在这条栏里，它们浮在正文的消息面板上。
           本工程是**单标签**（`main.tsx` 调 `setSingleTabMode`）：既没有标签条，也没有标签列表。
         */}
             <MobileAppBar />

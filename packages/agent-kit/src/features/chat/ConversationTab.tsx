@@ -4,26 +4,27 @@
  * 一个对话标签的内容：工作区工具条（`ViewHeader`）+ 对话面板（`ChatPanel`）+
  * 该会话自己的右侧多标签面板（终端 / 工作区文件 / 源代码管理 / 浏览器）。
  *
- * ## 会话名只显示一次；工具条浮在对话列右上角
+ * ## 会话名只显示一次；工具条浮在内容上方
  *
  * 多标签端的**标签条**（`PanelGroupView` 的 `h-9`）本来就用会话名当标签标题，对话页顶栏
  * 再写一遍是同一行字出现两次 —— 所以多标签端把 `ViewHeader` 的 `title` 置空，只留右侧
  * 操作区。手机壳是单标签模式（没有标签条，见 `panel-store` 的 `hasPanelTabStrip`），
- * 那边没有别处显示名字，顶栏照旧显示。
+ * 名字由手机顶栏那个槽位显示（见下）。
  *
  * 工具条也从「横跨整个内容区」改成**只待在对话列里**：原先它在对话列与右侧面板上方各
  * 占一截，展开面板时面板的标签条被顶下去一截，等于给面板挖掉一条。多标签端把它
- * `absolute` 浮在对话列右上角（`ViewHeader` 的 `overlay`：空白区不吃指针，滚轮 / 选中
- * 照常落到下面的消息区），面板因此吃满整个高度；`ChatPanel` 给消息流留了顶部避让
- * （`pt-14`），滚上去的内容仍从浮层下面穿过。会话内查找 `ChatFind` 是同一角上的另一层
- * 浮层（`z-30`），打开时盖住这排按钮，属于预期。
+ * `absolute` 浮在对话列上方（`ViewHeader` 的 `overlay`：空白区不吃指针，滚轮 / 选中
+ * 照常落到下面的消息区），面板因此吃满整个高度；`ChatPanel` 给消息流留了顶部避让。
+ * 会话内查找 `ChatFind` 是同一角上的另一层浮层（`z-30`），打开时盖住这排按钮，属于预期。
  *
- * 单标签端（手机）没有右侧面板的「抢高度」问题，也可能随时进入窄屏 / 键盘顶起的布局，
- * 所以工具条留在正常流内、不去浮在内容上 —— 免得标题和消息叠在一起。
+ * 手机壳没有标签条，顶栏里也没有工具按钮：本组件把**标题**portal 进手机顶栏的具名
+ * 槽位（紧挨菜单按钮），工具按钮仍留在正文里、`absolute` 浮在消息面板上方 —— 与 PC
+ * 多标签端的浮层是同一套。单标签但**不在手机壳里**（扩展侧栏）没有槽位，标题与按钮
+ * 一起留在正常流里的工具条中。
  *
  * ⚠️ 窄容器下（`SidePanel` 的**覆盖**形态，容器 < 760px，见那边的文件头）面板是盖在内容
- * 列上的，于是也会盖住这排按钮（手机上打开终端后标题暂时看不见）—— 关面板走面板自己
- * 标签条上的收起按钮。别为了「按钮永远可见」把工具条提到面板之上：标题会压到终端上。
+ * 列上的，于是手机顶栏那排按钮也会被盖住（打开终端后标题暂时看不见）—— 关面板走面板
+ * 自己标签条上的收起按钮。别为了「按钮永远可见」把顶栏提到面板之上：标题会压到终端上。
  *
  * ## 与旧 `ChatView` 的关系
  *
@@ -57,6 +58,7 @@
  * 这两处菜单可能显示的是焦点标签的工作区 —— 第一版接受这个边界（切换标签会同步工作区）。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Box,
   Check,
@@ -128,6 +130,7 @@ import { toast } from 'sonner'
 import { openExternal } from '@fizz/agent-client/web-host'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 
 export function ConversationTab({
   tabKey,
@@ -638,28 +641,41 @@ export function ConversationTab({
    * 名字只能靠顶栏。渲染期现取（模块级开关由手机壳在启动时设好，不需要订阅）。
    */
   const tabStrip = hasPanelTabStrip()
+  /**
+   * 手机壳的顶栏槽位（见 `mobile-conversation-header` 的文件头）：
+   * 有槽位、且这颗标签正显示时，把**标题** portal 进顶栏（紧挨菜单按钮右侧）；
+   * 工具按钮仍留在正文里、浮在消息面板上（与 PC 的 `ViewHeader` 浮层同一套）。
+   * 非活动标签（单标签模式下的隐藏标签）不能进槽位，否则顶栏会显示另一条会话的标题。
+   */
+  const mobileHeaderSlot = useMobileConversationHeaderSlot()
+  const titleInHeaderBar = !tabStrip && active && mobileHeaderSlot !== null
+  /** 工具条浮在消息面板上的两种情形：PC 多标签端、手机壳（标题已挪进顶栏） */
+  const floatingTools = tabStrip || titleInHeaderBar
+  const titleNode = listsLoading ? <Skeleton className="h-5 w-36" /> : headerTitle
+  const titleHint =
+    conversationId && workspace ? `${workspaceName}（${workspace.path}）` : undefined
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
+      {/* 标题进顶栏：这里只送一段文字，`ViewHeader` 的工具按钮不跟着走 */}
+      {titleInHeaderBar && mobileHeaderSlot
+        ? createPortal(
+            <div className="min-w-0 truncate text-sm font-medium" title={titleHint}>
+              {titleNode}
+            </div>,
+            mobileHeaderSlot
+          )
+        : null}
       {/* 内容区：左边对话、右边多标签面板；工具条在对话列里（见文件头） */}
       <div ref={contentRef} className="relative flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <ViewHeader
-            overlay={tabStrip}
-            className={tabStrip ? 'absolute inset-x-0 top-0 z-20' : undefined}
-            /* 会话名在标签条上；单标签端（手机）没有标签条，名字只能留在这儿 */
-            title={
-              tabStrip ? null : listsLoading ? (
-                <Skeleton className="h-5 w-36" />
-              ) : (
-                headerTitle
-              )
-            }
-            titleHint={
-              !tabStrip && conversationId && workspace
-                ? `${workspaceName}（${workspace.path}）`
-                : undefined
-            }
+            <ViewHeader
+              overlay={floatingTools}
+              className={floatingTools ? 'absolute inset-x-0 top-0 z-20' : undefined}
+            /* 会话名在标签条上 / 手机顶栏槽位里；只有「不在手机壳的单标签端」（扩展侧栏）
+               才把名字留在这条工具条里。 */
+            title={floatingTools ? null : titleNode}
+            titleHint={floatingTools ? undefined : titleHint}
             /* 分支与文件入口集中在 composer 下方状态条，顶栏只留工具。 */
             trailing={
               <>
@@ -881,7 +897,7 @@ export function ConversationTab({
                 )}
               </>
             }
-          />
+            />
           <ChatPanel app={app} panelKey={key} draftKey={app.chatDraftScope} composerRef={composerRef} />
         </div>
         <SidePanel

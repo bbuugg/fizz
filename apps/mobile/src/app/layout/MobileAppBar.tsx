@@ -10,10 +10,18 @@
  * `layout/Sidebar.tsx`）：
  *
  * - **左**：抽屉开关（唯一的侧栏入口，见 `mobile-sidebar.ts`）；
- * - **中**：留白。会话名在**会话内容的工具条**里（`ConversationTab` 的 `ViewHeader`），
- *   这里再显示一遍就是同一行字出现两次；
+ * - **中**：当前会话的标题。标题只有 `ConversationTab` 知道（会话名 / 草稿 / 工作区
+ *   兜底都归它），所以由它用 portal 送进 `shared/lib/mobile-conversation-header.ts`
+ *   的具名槽位。**工具按钮不在这里** —— 快捷功能 / 终端 / 文件那些入口浮在消息列表
+ *   面板上（与 PC 的 `ViewHeader` 浮层同一套），别再往顶栏里塞；
  * - **右**：后台任务徽标、SFTP 传输徽标（有事才出现，见下）。
  *   命令面板入口在抽屉左下角（`layout/Sidebar.tsx`），不放这里 —— 顶栏已够挤。
+ *
+ * ## 只有这一条，标题与菜单同一行
+ *
+ * 原先会话名在正文上方另起一行（`ViewHeader` 的标题），菜单按钮在上、标题在下一行，
+ * 一条 44px 的 chrome 白白多出来。现在标题并入顶栏、紧挨菜单按钮右侧；正文里只留
+ * 浮在消息区上的工具按钮，不占高度。
  *
  * ## 单标签：没有标签条，也没有标签列表
  *
@@ -41,12 +49,14 @@
  * ⚠️ 本工程是**手机壳**：从 `app-shell.tsx` 到这里都按手机形态写死，不再按窗口宽度
  * 分岔（共享组件内部的 `useIsMobile` 是它们自己的事，真机上同样落在手机分支）。
  */
+import { useCallback } from 'react'
 import { Menu } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   setMobileSidebarOpen,
   useMobileSidebarOpen
 } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
+import { setMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 import { BackgroundTasksBadge } from '@fizz/agent-kit/shared/components/BackgroundTasksBadge'
 import { TransferBadge } from '@fizz/agent-kit/shared/components/TransferBadge'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
@@ -57,6 +67,15 @@ const BAR_BUTTON = 'size-10! shrink-0 p-0! text-muted-foreground hover:text-fore
 export function MobileAppBar() {
   const { app } = useAppContext()
   const sidebarOpen = useMobileSidebarOpen()
+
+  /**
+   * 会话顶栏槽位：`ConversationTab` 在单标签模式下把 `ViewHeader` portal 到这里。
+   * ref 回调必须稳定（见 `PanelView` 里 `registerPanelBody` 的同一条理由），
+   * 否则每次重渲染都会「注销 → 重新登记」一遍，槽里的内容白白重挂。
+   */
+  const headerSlotRef = useCallback((node: HTMLDivElement | null) => {
+    setMobileConversationHeaderSlot(node)
+  }, [])
 
   return (
     <header
@@ -80,8 +99,8 @@ export function MobileAppBar() {
         <Menu className="size-5" />
       </Button>
 
-      {/* 中段留白：会话名由正文里的工具条显示（见文件头），顶栏不再重复 */}
-      <div className="min-w-0 flex-1" />
+      {/* 会话标题的槽位（由 ConversationTab portal 进来；没有会话标签时为空） */}
+      <div ref={headerSlotRef} className="flex min-w-0 flex-1 items-center" />
 
       {/*
         后台任务徽标（与桌面状态栏同一份组件）：没任务时回 null，跑着时「转圈 + 后台 N」，
