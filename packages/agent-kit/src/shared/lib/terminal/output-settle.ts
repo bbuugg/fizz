@@ -34,6 +34,8 @@ export interface OutputProbe {
 }
 
 export interface SettleOptions {
+  /** 取消只停止采集/等待，不向正在运行的终端进程发送按键。 */
+  signal?: AbortSignal
   /**
    * 输出安静多久算「停了」。
    *
@@ -53,8 +55,19 @@ export type SettleReason = 'idle' | 'timeout'
 
 const DEFAULT_POLL_MS = 100
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const cancel = (): void => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
 }
 
 /**
@@ -66,22 +79,24 @@ function sleep(ms: number): Promise<void> {
 export async function waitForOutputToSettle(
   probe: OutputProbe,
   baselineSeq: number,
-  { idleMs, maxMs, pollMs = DEFAULT_POLL_MS, now = Date.now }: SettleOptions
+  { idleMs, maxMs, pollMs = DEFAULT_POLL_MS, now = Date.now, signal }: SettleOptions
 ): Promise<SettleReason> {
   const startedAt = now()
   // `maxMs <= 0`（调用方显式要 0）就别等了：直接按超时收场，行为与从前的 `sleep(0)` 一致
   while (true) {
+    signal?.throwIfAborted()
     const at = now()
     const elapsed = at - startedAt
     const idle = typeof idleMs === 'function' ? idleMs(elapsed) : idleMs
     if (probe.outputSeq() > baselineSeq && at - probe.lastOutputAt() >= idle) return 'idle'
     if (elapsed >= maxMs) return 'timeout'
     // 最后一跳不要睡过头：剩余时间比 pollMs 短就按剩余时间睡
-    await sleep(Math.min(pollMs, maxMs - elapsed))
+    await sleep(Math.min(pollMs, maxMs - elapsed), signal)
   }
 }
 
 export interface NewOutputOptions {
+  signal?: AbortSignal
   /** 等多久还没新输出就放弃 */
   maxMs: number
   pollMs?: number
@@ -97,13 +112,14 @@ export interface NewOutputOptions {
 export async function waitForNewOutput(
   probe: OutputProbe,
   baselineSeq: number,
-  { maxMs, pollMs = DEFAULT_POLL_MS, now = Date.now }: NewOutputOptions
+  { maxMs, pollMs = DEFAULT_POLL_MS, now = Date.now, signal }: NewOutputOptions
 ): Promise<boolean> {
   const startedAt = now()
   while (true) {
+    signal?.throwIfAborted()
     if (probe.outputSeq() > baselineSeq) return true
     const elapsed = now() - startedAt
     if (elapsed >= maxMs) return false
-    await sleep(Math.min(pollMs, maxMs - elapsed))
+    await sleep(Math.min(pollMs, maxMs - elapsed), signal)
   }
 }

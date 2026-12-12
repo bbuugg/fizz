@@ -94,6 +94,14 @@ export function listTerminalToolSpecs(tabKey: string | null | undefined): Client
 }
 
 const tails = new Map<string, Promise<void>>()
+/** 按句柄而非标签记录已交付偏移；标签关闭后可自动回收，重建终端不继承旧游标。 */
+const consumedOffsets = new WeakMap<TerminalHandle, number>()
+
+function readDelta(handle: TerminalHandle, since: number): ReturnType<TerminalHandle['readSince']> {
+  const delta = handle.readSince(since)
+  consumedOffsets.set(handle, delta.offset)
+  return delta
+}
 
 /** 把 task 挂到 `key` 那条队列的队尾（同一条终端上的调用必须串行，见文件头） */
 function serializeOn<T>(key: string, task: () => Promise<T> | T): Promise<T> {
@@ -144,7 +152,7 @@ function formatDelta(text: string, truncated: boolean): string {
  * 3. 安静判定靠 `outputSeq` / `lastOutputAt`，**必须在本轮写入之前取基线** ——
  *    写进去之后 shell 会先回显命令，那次回显本身就是一段输出。
  */
-async function runInTerminal(boundTabKey: string, input: Record<string, unknown>): Promise<string> {
+async function runInTerminal(boundTabKey: string, input: Record<string, unknown>, options: TerminalToolOptions): Promise<string> {
   const command = input.command
   if (typeof command !== 'string' || !command.trim()) throw new Error('command 不能为空')
   const handle = requireTerminal(boundTabKey)
@@ -160,9 +168,10 @@ async function runInTerminal(boundTabKey: string, input: Record<string, unknown>
   handle.write(toTerminalInput(command.replace(/(?:\r?\n)+$/, '')))
   const settled = await waitForOutputToSettle(handle, baselineSeq, {
     idleMs: idleWindow,
-    maxMs
+    maxMs,
+    ...(options.signal ? { signal: options.signal } : {})
   })
-  const { text, truncated } = handle.readSince(baselineOffset)
+  const { text, truncated } = readDelta(handle, baselineOffset)
   if (!text.trim()) return TERMINAL_NO_OUTPUT
   const delta = formatDelta(text, truncated)
   // 到上限还在往外吐：别让模型把半截输出当成「跑完了」
@@ -195,13 +204,14 @@ function listTerminalSessions(boundTabKey: string): string {
  *
  * `waitMs: 0` = 立刻返回当前屏幕（明确的「就看一眼」）。
  */
-async function readTerminalOutput(boundTabKey: string, input: Record<string, unknown>): Promise<string> {
+async function readTerminalOutput(boundTabKey: string, input: Record<string, unknown>, options: TerminalToolOptions): Promise<string> {
   const handle = requireTerminal(boundTabKey)
   const maxChars = typeof input.maxChars === 'number' && Number.isFinite(input.maxChars)
     ? Math.max(1, Math.min(Math.round(input.maxChars), MAX_READ_CHARS))
     : DEFAULT_READ_CHARS
   const tail = (): string => {
     const text = handle.read(maxChars)
+    consumedOffsets.set(handle, handle.outputOffset())
     return text.trim() ? text : TERMINAL_EMPTY
   }
   const waitMs = Math.min(Math.max(0, typeof input.waitMs === 'number' && Number.isFinite(input.waitMs)
@@ -210,10 +220,13 @@ async function readTerminalOutput(boundTabKey: string, input: Record<string, unk
   if (waitMs <= 0) return tail()
 
   const baselineSeq = handle.outputSeq()
-  const baselineOffset = handle.outputOffset()
+  const currentOffset = handle.outputOffset()
+  const baselineOffset = Math.min(consumedOffsets.get(handle) ?? currentOffset, currentOffset)
+  const unread = baselineOffset < currentOffset
   const deadline = Date.now() + waitMs
-  const appeared = await waitForNewOutput(handle, baselineSeq, {
-    maxMs: Math.min(FIRST_OUTPUT_MS, waitMs)
+  const appeared = unread || await waitForNewOutput(handle, baselineSeq, {
+    maxMs: Math.min(FIRST_OUTPUT_MS, waitMs),
+    ...(options.signal ? { signal: options.signal } : {})
   })
   if (!appeared) {
     return (
@@ -222,11 +235,12 @@ async function readTerminalOutput(boundTabKey: string, input: Record<string, unk
       tail()
     )
   }
-  const settled = await waitForOutputToSettle(handle, baselineSeq, {
+  const settled = await waitForOutputToSettle(handle, unread ? baselineSeq - 1 : baselineSeq, {
     idleMs: idleWindow,
-    maxMs: Math.max(0, deadline - Date.now())
+    maxMs: Math.max(0, deadline - Date.now()),
+    ...(options.signal ? { signal: options.signal } : {})
   })
-  const { text, truncated } = handle.readSince(baselineOffset)
+  const { text, truncated } = readDelta(handle, baselineOffset)
   if (!text.trim()) return tail()
   const delta = formatDelta(text, truncated)
   return settled === 'timeout'
@@ -244,10 +258,15 @@ function sendKeys(boundTabKey: string, input: Record<string, unknown>): string {
 
 type TerminalToolName = 'list_terminal_sessions' | 'run_in_terminal' | 'read_terminal_output' | 'send_keys'
 
+export interface TerminalToolOptions {
+  signal?: AbortSignal
+  deadline?: number
+}
+
 /** 工具名 → 实现。新增工具时 `TERMINAL_TOOL_SPECS` 与这里两处都要加 */
 const IMPLEMENTATIONS: Record<
   TerminalToolName,
-  (boundTabKey: string, input: Record<string, unknown>) => Promise<string> | string
+  (boundTabKey: string, input: Record<string, unknown>, options: TerminalToolOptions) => Promise<string> | string
 > = {
   list_terminal_sessions: (key) => listTerminalSessions(key),
   read_terminal_output: readTerminalOutput,
@@ -263,12 +282,18 @@ const IMPLEMENTATIONS: Record<
 export async function callTerminalTool(
   name: string,
   input: Record<string, unknown>,
-  boundTabKey: string
+  boundTabKey: string,
+  options: TerminalToolOptions = {}
 ): Promise<string> {
   if (!boundTabKey) throw new Error('本轮助手没有绑定可见终端')
   const impl = IMPLEMENTATIONS[name as TerminalToolName]
   if (!impl) throw new Error(`未知的终端工具：${name}`)
-  return SERIALIZED_TOOLS.has(name)
-    ? serializeOn(boundTabKey, () => impl(boundTabKey, input ?? {}))
-    : impl(boundTabKey, input ?? {})
+  const execute = (): Promise<string> | string => {
+    options.signal?.throwIfAborted()
+    if (options.deadline !== undefined && Date.now() >= options.deadline) {
+      throw new Error('客户端工具调用已超时，未执行')
+    }
+    return impl(boundTabKey, input ?? {}, options)
+  }
+  return SERIALIZED_TOOLS.has(name) ? serializeOn(boundTabKey, execute) : execute()
 }

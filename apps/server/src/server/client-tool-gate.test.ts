@@ -1,5 +1,5 @@
-/** 防回归：客户端工具请求/结果经过 run 级 pending 表，并与普通工具共用三档审批语义。 */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+/** 防回归：客户端调用串行下发、超时/结束会通知客户端取消，并与普通工具共用三档审批语义。 */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClientToolSpec } from '@fizz/contracts/agent-api'
 import type { ChatRun } from './chat-run'
 
@@ -21,6 +21,47 @@ describe('client tool gate', () => {
   beforeEach(() => {
     mocks.pendingClientTools.clear()
     mocks.emit.mockClear()
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('下一次调用在前一个回填后才开始计时，拿到完整超时预算', async () => {
+    vi.useFakeTimers()
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun, timeoutMs: 1000 })
+    const first = gate.invoke('read_terminal_output', {})
+    const second = gate.invoke('run_in_terminal', {})
+    const rejected = expect(second).rejects.toThrow('超时')
+    await vi.advanceTimersByTimeAsync(900)
+    const call = mocks.emit.mock.calls[0]?.[1]
+    mocks.pendingClientTools.get(call.clientToolCallId)?.resolve({ ok: true, result: 'done' })
+    await first
+    await vi.advanceTimersByTimeAsync(900)
+    expect(mocks.pendingClientTools.size).toBe(1)
+    await vi.advanceTimersByTimeAsync(100)
+    await rejected
+  })
+
+  it('排队时间不占下一次调用的超时预算，结束后不再下发排队项', async () => {
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+    const first = gate.invoke('read_terminal_output', {})
+    const second = gate.invoke('run_in_terminal', { command: 'deploy' })
+    const completed = Promise.allSettled([first, second])
+    expect(mocks.emit).toHaveBeenCalledTimes(1)
+    gate.releaseAll()
+    await completed
+    expect(mocks.emit.mock.calls.map(([, frame]) => frame.type)).toEqual(['client-tool-call', 'client-tool-cancel'])
+  })
+
+  it('超时会通知客户端取消对应调用', async () => {
+    vi.useFakeTimers()
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun, timeoutMs: 1000 })
+    const result = gate.invoke('read_terminal_output', {})
+    const rejected = expect(result).rejects.toThrow('超时')
+    const call = mocks.emit.mock.calls[0]?.[1]
+    await vi.advanceTimersByTimeAsync(1000)
+    await rejected
+    expect(mocks.emit).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      type: 'client-tool-cancel', clientToolCallId: call.clientToolCallId,
+    }))
   })
 
   it('将调用挂在请求 id 下，等待客户端结果并可按请求释放', async () => {

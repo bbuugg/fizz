@@ -1,8 +1,8 @@
 /**
  * 防回归：终端助手只能向请求绑定的可见 xterm 写入、增量从原始输出缓冲取、
- * 同一终端的调用保持串行。
+ * 同一终端的调用保持串行，取消后不再写入，增量续读不漏掉调用间隙的日志。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const registry = vi.hoisted(() => ({
   liveTerminal: vi.fn(),
@@ -40,7 +40,8 @@ function makeHandle(tabKey: string, kind: 'ssh' | 'local') {
       offset: state.offset,
       truncated: false
     })),
-    state
+    state,
+    append,
   }
 }
 
@@ -57,6 +58,59 @@ describe('terminal assistant xterm tools', () => {
     )
     registry.listTerminals.mockReturnValue([terminalA, terminalB])
     registry.getActiveTerminalTabKey.mockReturnValue('tab-a')
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('调用在客户端队列中过期后，不再写入终端', async () => {
+    vi.useFakeTimers()
+    const first = callTerminalTool('run_in_terminal', { command: 'build' }, 'tab-a')
+    const second = callTerminalTool('send_keys', { keys: 'Enter' }, 'tab-a', { deadline: Date.now() + 100 })
+    const rejected = expect(second).rejects.toThrow('超时')
+    await vi.runAllTimersAsync()
+    await first
+    await rejected
+    expect(terminalA.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('间隙日志读过后推进游标，下一次不重复返回', async () => {
+    vi.useFakeTimers()
+    await callTerminalTool('run_in_terminal', { command: 'build', waitMs: 0 }, 'tab-a')
+    terminalA.append('first chunk\n')
+    const first = callTerminalTool('read_terminal_output', { waitMs: 1000 }, 'tab-a')
+    await vi.runAllTimersAsync()
+    expect(await first).toContain('first chunk')
+    terminalA.append('second chunk\n')
+    const second = callTerminalTool('read_terminal_output', { waitMs: 1000 }, 'tab-a')
+    await vi.runAllTimersAsync()
+    expect(await second).toContain('second chunk')
+    expect(await second).not.toContain('first chunk')
+  })
+
+  it('停止后取消等待和排队命令，不向已经启动的进程发送 Ctrl-C', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const first = callTerminalTool('run_in_terminal', { command: 'build', waitMs: 45_000 }, 'tab-a', { signal: controller.signal })
+    const second = callTerminalTool('run_in_terminal', { command: 'deploy' }, 'tab-a', { signal: controller.signal })
+    const completed = Promise.allSettled([first, second])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(terminalA.write).toHaveBeenCalledTimes(1)
+    controller.abort()
+    await vi.runAllTimersAsync()
+    expect((await completed).map((result) => result.status)).toEqual(['rejected', 'rejected'])
+    expect(terminalA.write.mock.calls.map(([data]) => data)).toEqual(['build\r'])
+  })
+
+  it('续读包含两次调用之间产生的错误，不只返回调用后的新日志', async () => {
+    vi.useFakeTimers()
+    await callTerminalTool('run_in_terminal', { command: 'build', waitMs: 0 }, 'tab-a')
+    terminalA.append('ERROR: compile failed\n')
+    const reading = callTerminalTool('read_terminal_output', { waitMs: 1000 }, 'tab-a')
+    setTimeout(() => terminalA.append('build finished\n'), 100)
+    await vi.runAllTimersAsync()
+    const result = await reading
+    expect(result).toContain('ERROR: compile failed')
+    expect(result).toContain('build finished')
+    expect(result).not.toContain('build\n')
   })
 
   it('只为已存活的绑定标签声明工具', () => {
