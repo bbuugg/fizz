@@ -198,19 +198,20 @@ async function startAssistantTurnReserved(
    * 这一轮的作用域:**两组工具互斥**,由请求显式声明(见 `AssistantSendInput.scope`)。
    *
    * - `project`(缺省):项目管理助手 —— 只有项目工具;
-    * - `terminal`:终端标签内嵌的助手 —— 只有发起请求的可见终端工具。
+   * - `terminal`:终端标签内嵌的助手 —— 只有发起请求的可见终端工具。
    *
    * 为什么互斥而不是「都挂上,用不到的模型自己不用」:工具就是模型的行动能力边界。
-   * 全局助手挂着一堆远端文件与命令工具,模型迟早会去试;而那条终端根本不是这个面板
-   * 的语境(它属于某个终端标签)。反过来,一条绑定终端的会话里出现 create_project,
-   * 用户看到的就是「让助手看下日志,它却在建目录」。边界交给装配层,不交给提示词。
+   * 项目管理工具里根本没有终端操作,而终端工具也只能作用于用户眼前那条终端;反过来,
+   * 一条绑定终端的会话里出现 create_project,用户看到的就是「让助手看下日志,它却在建
+   * 目录」。边界交给装配层,不交给提示词。
    */
 
   /**
    * 这一轮的工具权限档(客户端在助手输入框左侧那颗 pill 上选的;没带 = `confirm`)。
    *
    * 两种作用域**同一套三档**,别按一个想:
-   * - `terminal`(远端文件与命令):写文件与执行命令走 `guardWrite`；
+   * - `terminal`(客户端终端工具):闸在 `buildClientToolset`，依据是客户端声明在
+   *   `ClientToolSpec.mutating` 上的标记；
    * - `project`(项目 / 模型 / MCP / ACP 配置工具):闸在 `guardMutation`。
    * 两边都是 `readonly` 拒绝、`confirm` 弹卡、`full` 直接放行 —— 用户在输入框选的哪一档，
    * 对助手的所有工具生效（2026-11 反馈过「部分工具不受 pill 控制」，就是因为
@@ -247,6 +248,7 @@ async function startAssistantTurnReserved(
       ? (deps: AgentAssemblyDeps) =>
           buildTerminalAssistantAssembly({
             hostLabel: '发起本轮对话的终端',
+            specs: input.clientTools ?? [],
             tools: buildClientToolset(input.clientTools ?? [], clientToolGate!, {
               permissionMode,
               getPermissionMode: () => run.permissionMode,

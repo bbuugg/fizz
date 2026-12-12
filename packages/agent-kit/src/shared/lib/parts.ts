@@ -598,6 +598,13 @@ export const TOOL_LABELS: Record<string, string> = {
   glob: '查找文件',
   grep: '搜索内容',
   run_command: '执行命令',
+  // 终端助手（客户端执行）的四个工具。名字与 run_command 刻意分开：前者在**用户
+  // 眼前那条终端**里敲（等同人手输入），后者是服务端起一个子进程，失败面完全不同，
+  // 卡片上混成同一个名字会让人分不清命令到底跑在哪。
+  run_in_terminal: '在终端执行',
+  read_terminal_output: '读取终端输出',
+  send_keys: '发送按键',
+  list_terminal_sessions: '列出终端会话',
   // Agent 维护的任务清单（`todo` 是 2026-11 之前的旧名，界面不再兼容）
   todowrite: '更新待办清单',
   // 全局只读工具：不依赖工作区，任何会话（含未绑定目录的「任务」会话）都可用

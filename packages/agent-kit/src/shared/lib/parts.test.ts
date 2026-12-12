@@ -177,6 +177,16 @@ describe('待办清单工具名 · 当前注册名与未知名兜底', () => {
   })
 })
 
+/** 终端助手的四个客户端工具必须有中文名：漏一个，卡片标题就会是 `run_in_terminal`。 */
+describe('终端助手工具名', () => {
+  it('四个工具都有中文标签', () => {
+    expect(toolLabel('run_in_terminal')).toBe('在终端执行')
+    expect(toolLabel('read_terminal_output')).toBe('读取终端输出')
+    expect(toolLabel('send_keys')).toBe('发送按键')
+    expect(toolLabel('list_terminal_sessions')).toBe('列出终端会话')
+  })
+})
+
 /**
  * 审批挂起期间的工具卡状态。
  *

@@ -4,21 +4,8 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const HOSTS: Record<string, string> = {
-  '选择 SSH 执行目标': 'Choose SSH execution target',
-  '请先选择 SSH 执行目标': 'Choose an SSH execution target first',
-  'SSH 登录目录': 'SSH login directory',
-  '独立 SSH 执行，不读取或输入当前终端': 'Independent SSH execution; does not read or type into this terminal',
-  '目标随助手保存，每条命令独立执行。': 'The target is saved with this assistant; each command runs independently.',
   '请选择主机': 'Choose a host',
   '默认工作目录': 'Default working directory',
-  '留空使用 SSH 登录目录': 'Leave empty to use the SSH login directory',
-  '工作目录必须是远端 POSIX 绝对路径': 'The working directory must be an absolute remote POSIX path',
-  'AI 对话': 'AI conversation',
-  '选择远端工作目录': 'Choose a remote working directory',
-  '选定目录后会创建远端工作区并打开新对话。': 'A remote workspace will be created and a new conversation opened for the selected directory.',
-  '让助手管理远端文件与命令': 'Let the assistant manage remote files and commands',
-  '试试：「读取配置文件」「搜索错误日志」「在远端运行构建」': 'Try: “Read the config file”, “Search error logs”, or “Run a build remotely”',
-  '让助手读写远端文件 / 执行命令…': 'Read or write remote files / run commands…',
   '主机': 'Hosts',
   '新建终端': 'New terminal',
   '清屏': 'Clear',

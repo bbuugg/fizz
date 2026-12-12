@@ -28,7 +28,11 @@ function makeHandle(
     read: () => '',
     write: () => {},
     focus: () => {},
-    isAlive: () => alive
+    isAlive: () => alive,
+    outputSeq: () => 0,
+    lastOutputAt: () => 0,
+    outputOffset: () => 0,
+    readSince: () => ({ text: '', offset: 0, truncated: false })
   }
 }
 

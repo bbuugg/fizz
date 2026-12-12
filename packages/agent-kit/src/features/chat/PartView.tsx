@@ -65,6 +65,7 @@ import {
   toolOutputText,
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
+import { isTerminalTool, terminalOutputForDisplay } from '@fizz/agent-kit/shared/lib/terminal/display'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { todoItemsOf, todoProgress } from '@fizz/agent-kit/shared/lib/todo-list'
 import { isAcpToolDisplaySource, toolDisplayOf } from '@fizz/agent-kit/shared/lib/tool-display-adapters'
@@ -663,6 +664,43 @@ function renderAdaptedDirect(
   output: unknown
 ): DirectResult | null {
   if (part.type !== 'tool-call' || part.acpContent?.length) return null
+  const input = (part.input ?? {}) as Record<string, unknown>
+  const str = (value: unknown): string | undefined =>
+    typeof value === 'string' && value.trim() ? value : undefined
+
+  /**
+   * 终端工具（`run_in_terminal` / `read_terminal_output` / `send_keys` /
+   * `list_terminal_sessions`，客户端在用户眼前那条终端里执行）。
+   *
+   * 结果是一段**终端原始文本**，不是结构化对象 —— 走下面的通用分支会掉进「Parameters /
+   * Result 两坨 JSON」的兜底卡：终端输出被 `JSON.stringify` 当 JSON 高亮，数字全被拆成
+   * 独立 span（用户看到的「满屏乱跳的数字」，`x86_64` 还会被切成 `x` + `86` + `_` + `64`）。
+   *
+   * 所以按 `bash` 的样子直显：`$ 命令` 铺在内容区第一行，后面接结果文本。
+   * 两处与 bash 不同：
+   * - **命令什么都没输出时不铺内容区**：工具会回一句「（等待期内没有捕获到新输出…）」，
+   *   那是给模型的（免得它以为调用失败），摆给用户看就是一句废话；
+   * - `send_keys` 只显示按了什么键：它的结果是一句固定回执，对用户没有信息量。
+   */
+  if (isTerminalTool(part.toolName)) {
+    const command = str(input.command)
+    const keys = str(input.keys)
+    const body =
+      part.isError === true || !hasOutput || part.toolName === 'send_keys'
+        ? null
+        : terminalOutputForDisplay(toolOutputText(output) ?? '')
+    // 命令在触发行右侧已截断显示，内容区第一行再铺一份完整的（这条链路没有 diff 视图）
+    const echoed = command ? (body ? `$ ${command}\n${body}` : `$ ${command}`) : body
+    return {
+      ...(command
+        ? { detail: `$ ${command}` }
+        : keys
+          ? { detail: t('按键 {keys}', { keys }) }
+          : {}),
+      content: echoed ? <AcpTextBlock text={echoed} singleLine /> : null
+    }
+  }
+
   const display = toolDisplayOf(part)
   if (display.semantic === 'generic' || !display.value || !display.detail) return null
 
