@@ -25,12 +25,20 @@ export function createClientToolGate(input: {
   timeoutMs?: number
 }): ClientToolGate {
   const timeoutMs = input.timeoutMs ?? CLIENT_TOOL_TIMEOUT_MS
-  const invoke = (name: string, toolInput: unknown): Promise<unknown> => {
+  let closed = false
+  let tail: Promise<unknown> | undefined
+  const dispatch = (name: string, toolInput: unknown): Promise<unknown> => {
+    if (closed) return Promise.reject(new Error('对话已结束，客户端工具调用被取消'))
     const callId = randomUUID()
     return new Promise((resolve, reject) => {
+      let settled = false
       const settle = (payload: { ok: boolean; result?: unknown; error?: string }): void => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         pendingClientTools.delete(callId)
+        // 超时/结束时同步撤销客户端等待和队列，不能只释放服务端 pending。
+        if (!payload.ok) emit(input.run, { type: 'client-tool-cancel', requestId: input.run.requestId, clientToolCallId: callId })
         if (payload.ok) resolve(payload.result ?? '（无返回值）')
         else reject(new Error(payload.error || '客户端工具执行失败'))
       }
@@ -45,7 +53,8 @@ export function createClientToolGate(input: {
           requestId: input.run.requestId,
           clientToolCallId: callId,
           clientToolName: name,
-          clientToolInput: toolInput ?? null
+          clientToolInput: toolInput ?? null,
+          clientToolDeadline: Date.now() + timeoutMs
         })
       } catch (error) {
         settle({ ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -53,8 +62,16 @@ export function createClientToolGate(input: {
     })
   }
   return {
-    invoke,
-    releaseAll: () => releaseClientToolsFor(input.run.requestId, '对话已结束，客户端工具调用被取消')
+    // 服务端先串行下发，避免客户端串行排队吃掉后续调用的 60s 执行预算。
+    invoke: (name, toolInput) => {
+      const run = tail ? tail.then(() => dispatch(name, toolInput)) : dispatch(name, toolInput)
+      tail = run.catch(() => undefined)
+      return run
+    },
+    releaseAll: () => {
+      closed = true
+      releaseClientToolsFor(input.run.requestId, '对话已结束，客户端工具调用被取消')
+    }
   }
 }
 

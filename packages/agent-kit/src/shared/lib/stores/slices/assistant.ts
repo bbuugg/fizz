@@ -44,7 +44,7 @@ import {
   saveAssistantConversation
 } from '@fizz/agent-kit/shared/lib/assistant-history'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
-import { clientToolsFor, handleClientToolCall } from '@fizz/agent-kit/shared/lib/client-tools'
+import { clientToolsFor, createClientToolHandler } from '@fizz/agent-kit/shared/lib/client-tools'
 
 /** 一段助手会话的现场 */
 export interface AssistantSessionState {
@@ -487,6 +487,7 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       const stillLive = (): boolean =>
         get().assistantConversations[sessionId]?.sessionId === sessionId
       const controller = new AbortController()
+      const handleClientTool = createClientToolHandler(api, boundTerminalTabKey, controller.signal)
       const assistantId = nextLocalId('a')
       writeSession(sessionId, (s) => ({
         ...s,
@@ -528,8 +529,8 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
             maxRetries: get().maxRetries
           },
           (frame) => {
-            if (frame.type === 'client-tool-call') {
-              void handleClientToolCall(frame, api, boundTerminalTabKey)
+            if (frame.type === 'client-tool-call' || frame.type === 'client-tool-cancel') {
+              void handleClientTool(frame)
               return
             }
             handleFrame(sessionId, assistantId, frame)
@@ -552,6 +553,9 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
              */
             error: controller.signal.aborted ? null : errorMessage(err)
           }))
+      } finally {
+        // 流正常结束/报错也必须撤销本轮等待，不留下跨轮次的终端写入。
+        controller.abort()
       }
     },
 
