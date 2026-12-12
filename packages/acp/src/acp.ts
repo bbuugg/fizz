@@ -2890,7 +2890,7 @@ export async function runAcpAgent(
       // 1. 已加载的（打开会话时 load 过）→ 直接复用；
       // 2. 进程 / 会话还活着 → 直接复用活会话（**不做 load**：load 会在同一进程上二次建连）；
       // 3. 绑定了 sessionId 但进程 / 会话已没 → session/load 恢复上下文（停止 / 重启后不失忆）；
-      //    load 回放的历史在轮次前 drain 掉 —— 视图由打开会话时的 transcript 端点负责；
+      //    load 回放统一在发送 prompt 前 drain 掉 —— 视图由 transcript / 应用时间线负责；
       //    load 失败（agent 不支持 / 会话已失效）→ 退回 session/new。
       let source: AcpTurnSource;
       let fresh = false;
@@ -2906,7 +2906,6 @@ export async function runAcpAgent(
             loadSessionId,
             opts.mcpServers,
           );
-          source.drainAll();
           // 档位也可能在 load 回包里被刷新（甚至被 agent 重置）：回写会话，界面据此更新
           opts.onSessionCreated?.({
             sessionId: source.sessionId,
@@ -2993,6 +2992,10 @@ export async function runAcpAgent(
        * 而 `session/load` / `session/resume` 那条手写通道靠 `ManualTurnSource.fail`（进程退出时调）。
        * 少了它，下面那句 `await ... nextUpdate()` 会永远挂着 —— 界面一直「思考中」。
        */
+      // 无论来源是本轮 load、切档自动激活还是常驻复用，prompt 前的队列都不属于本轮。
+      // 必须等配置同步 / 历史交接完成后再清：它们也可能带来回放通知或残留 stop。
+      // 清理与 prompt 之间不插 await，避免误丢 prompt 立即产生的首段新输出。
+      source.drainAll();
       promptSent = true;
       void source.prompt(prompt).catch(() => undefined);
       for (;;) {
