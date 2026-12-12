@@ -470,12 +470,16 @@ export function AcpTab({ app }: { app: AgentApp }) {
                   ) : failed ? (
                     <div className="space-y-1">
                       <div className="font-medium">{tr('检测失败')}</div>
-                      <div className="text-xs text-muted-foreground">{tr('点击重试')}</div>
+                      {/* tooltip 是反色底（bg-foreground / text-background）：这里不能再用
+                          text-muted-foreground（那是给普通底色用的灰，亮暗两种主题都会糊掉），
+                          用透明度压一档即可（与模型选择器 tooltip 的次要行同一做法） */}
+                      <div className="text-xs opacity-80">{tr('点击重试')}</div>
                     </div>
                   ) : checkedAt !== undefined ? (
                     <div className="space-y-1">
                       <div>{tr('检测正常')}</div>
-                      <div className="text-xs text-muted-foreground">
+                      {/* 同上：反色底上的次要行用 opacity，不用 text-muted-foreground */}
+                      <div className="text-xs opacity-80">
                         {tr('上次检测：{time}', { time: formatCheckedAt(checkedAt) })}
                       </div>
                     </div>
