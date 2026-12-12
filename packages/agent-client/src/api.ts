@@ -2812,7 +2812,7 @@ export function createApi(
        *
        * 为什么不能只靠 `upload`：整文件 base64 在 700MB 这种量级上拼不出字符串（见
        * contracts 的 `FM_UPLOAD_CHUNK_BYTES`）。分片怎么切、怎么串行由调用方决定
-       * （`file-manager/use-file-manager.ts`），这里只负责打一次请求。
+       * （`file-browser/use-file-browser.ts`），这里只负责打一次请求。
        */
       uploadChunk: (input: FmUploadChunkInput) =>
         request<FmOpResult>(FILES_API.uploadChunk, {

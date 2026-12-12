@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
-import type { FmEntry } from '@fizz/contracts/agent-api'
+import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   setWordWrap,
@@ -32,8 +32,8 @@ import {
   previewKindOf
 } from '@fizz/agent-kit/shared/lib/preview'
 import { FileContentView } from '@fizz/agent-kit/features/files/FileContentView'
-import { ConfirmDialog } from '@fizz/agent-kit/features/file-manager/FileDialogs'
-import { canEditText, kindOf } from '@fizz/agent-kit/features/file-manager/file-kind'
+import { ConfirmDialog } from '@fizz/agent-kit/features/file-browser/browser-dialogs'
+import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
 import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-html-preview'
 
 export function FileEditorDialog({
@@ -41,7 +41,7 @@ export function FileEditorDialog({
   onClose,
   onSaved
 }: {
-  entry: FmEntry | null
+  entry: BrowserEntry | null
   onClose: () => void
   /** 保存成功后通知外面刷新目录 */
   onSaved?: () => void

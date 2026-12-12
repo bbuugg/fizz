@@ -34,7 +34,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
-import type { FmArchiveEntry, FmEntry } from '@fizz/contracts/agent-api'
+import type { FmArchiveEntry } from '@fizz/contracts/agent-api'
+import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   setWordWrap,
@@ -47,7 +48,7 @@ import {
   canEditText,
   formatSize,
   kindOf
-} from '@fizz/agent-kit/features/file-manager/file-kind'
+} from '@fizz/agent-kit/features/file-browser/file-kind'
 import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-html-preview'
 
 export function FilePreviewDialog({
@@ -55,13 +56,13 @@ export function FilePreviewDialog({
   onClose,
   onEdit
 }: {
-  entry: FmEntry | null
+  entry: BrowserEntry | null
   onClose: () => void
   /** 打开「编辑」（没有可编辑文本时不传 / 不显示按钮） */
-  onEdit?: (entry: FmEntry) => void
+  onEdit?: (entry: BrowserEntry) => void
 }): React.JSX.Element {
   const { app } = useAppContext()
-  /** api 的最新值（不进依赖数组，见 use-file-manager 文件头） */
+  /** api 的最新值（不进依赖数组，见 use-file-browser 文件头） */
   const apiRef = useRef(app.api)
   apiRef.current = app.api
 

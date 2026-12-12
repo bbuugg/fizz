@@ -565,6 +565,10 @@ class SftpService {
               path: full,
               isDir: st.isDirectory(),
               isSymlink: st.isSymbolicLink(),
+              // lstat 已经拿到了，顺手带回去给列表视图画权限（不多一次远端调用）
+              ...(typeof st.mode === 'number' ? { mode: st.mode } : {}),
+              ...(typeof st.uid === 'number' ? { uid: st.uid } : {}),
+              ...(typeof st.gid === 'number' ? { gid: st.gid } : {}),
               size: st.isDirectory() ? 0 : Number(st.size) || 0,
               mtime: st.mtime ? new Date(st.mtime).getTime() : 0
             }

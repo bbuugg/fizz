@@ -1,0 +1,273 @@
+/**
+ * 共享浏览器的右键菜单项（条目 / 空白处 / 回收站）。
+ *
+ * ⚠️ 这里**不返回 `<ContextMenu>`**：整个内容区只有**一个** Radix 菜单根（见
+ * `browser-content.tsx`）。Radix 的 `ContextMenuTrigger` 在子元素 `preventDefault()` 后
+ * 会跳过「打开菜单」，所以条目上不许自己包 trigger，也不许在 `onContextMenu` 里
+ * preventDefault。
+ */
+import {
+  ClipboardPaste,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileArchive,
+  FilePenLine,
+  FilePlus2,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Info,
+  ListChecks,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  Trash2
+} from 'lucide-react'
+import {
+  ContextMenuItem,
+  ContextMenuSeparator
+} from '@fizz/ui/context-menu'
+import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
+import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
+
+export interface ItemMenuProps {
+  entry: BrowserEntry
+  /** 这一项动作要作用的路径（右键的那个一定包含；多选时是整批） */
+  targets: string[]
+  /** 目录进入 / 文件默认动作（本地是预览，SFTP 是下载） */
+  onOpen?: () => void
+  onPreview?: () => void
+  onEdit?: () => void
+  onRename?: () => void
+  onCopy?: () => void
+  onCut?: () => void
+  onPaste?: () => void
+  onDownload?: () => void
+  onCompress?: () => void
+  onExtract?: () => void
+  onTrash?: () => void
+  onDeleteForever?: () => void
+  onProperties?: () => void
+  /** 各端额外项（SFTP 的「复制到… / 移动到…」） */
+  extra?: React.ReactNode
+}
+
+export function ItemMenuItems({
+  entry,
+  targets,
+  onOpen,
+  onPreview,
+  onEdit,
+  onRename,
+  onCopy,
+  onCut,
+  onPaste,
+  onDownload,
+  onCompress,
+  onExtract,
+  onTrash,
+  onDeleteForever,
+  onProperties,
+  extra
+}: ItemMenuProps): React.JSX.Element {
+  const kind = kindOf(entry.name, entry.isDir)
+  const isArchive = !entry.isDir && kind === 'archive'
+  const editable = !entry.isDir && canEditText(entry.name, kind)
+  const many = targets.length > 1
+  const hasOpenSection = entry.isDir ? Boolean(onOpen) : Boolean(onPreview)
+  const hasEditSection = editable && Boolean(onEdit)
+
+  return (
+    <>
+      {entry.isDir && onOpen ? (
+        <ContextMenuItem onSelect={onOpen}>
+          <FolderOpen className="size-3.5" />
+          打开
+        </ContextMenuItem>
+      ) : null}
+      {!entry.isDir && onPreview ? (
+        <ContextMenuItem onSelect={onPreview}>
+          <Eye className="size-3.5" />
+          预览
+        </ContextMenuItem>
+      ) : null}
+      {hasEditSection ? (
+        <ContextMenuItem onSelect={onEdit}>
+          <FilePenLine className="size-3.5" />
+          编辑
+        </ContextMenuItem>
+      ) : null}
+      {hasOpenSection || hasEditSection ? <ContextMenuSeparator /> : null}
+
+      {onRename ? (
+        <ContextMenuItem onSelect={onRename} disabled={many}>
+          <Pencil className="size-3.5" />
+          重命名
+        </ContextMenuItem>
+      ) : null}
+      {onCopy ? (
+        <ContextMenuItem onSelect={onCopy}>
+          <Copy className="size-3.5" />
+          {many ? `复制 ${targets.length} 项` : '复制'}
+        </ContextMenuItem>
+      ) : null}
+      {onCut ? (
+        <ContextMenuItem onSelect={onCut}>
+          <Scissors className="size-3.5" />
+          {many ? `剪切 ${targets.length} 项` : '剪切'}
+        </ContextMenuItem>
+      ) : null}
+      {onPaste ? (
+        <ContextMenuItem onSelect={onPaste}>
+          <ClipboardPaste className="size-3.5" />
+          粘贴到当前目录
+        </ContextMenuItem>
+      ) : null}
+      {extra}
+
+      <ContextMenuSeparator />
+      {onDownload ? (
+        <ContextMenuItem onSelect={onDownload}>
+          <Download className="size-3.5" />
+          {many ? `下载 ${targets.length} 项` : '下载'}
+        </ContextMenuItem>
+      ) : null}
+      {onCompress ? (
+        <ContextMenuItem onSelect={onCompress}>
+          <FileArchive className="size-3.5" />
+          {many ? `压缩 ${targets.length} 项为 zip` : '压缩为 zip'}
+        </ContextMenuItem>
+      ) : null}
+      {isArchive && onExtract ? (
+        <ContextMenuItem onSelect={onExtract}>
+          <FolderInput className="size-3.5" />
+          解压到…
+        </ContextMenuItem>
+      ) : null}
+
+      <ContextMenuSeparator />
+      {onProperties ? (
+        <ContextMenuItem onSelect={onProperties} disabled={many}>
+          <Info className="size-3.5" />
+          属性
+        </ContextMenuItem>
+      ) : null}
+      {onTrash ? (
+        <ContextMenuItem onSelect={onTrash} className="text-destructive">
+          <Trash2 className="size-3.5" />
+          {many ? `把 ${targets.length} 项移到回收站` : '移到回收站'}
+        </ContextMenuItem>
+      ) : null}
+      {onDeleteForever ? (
+        <ContextMenuItem onSelect={onDeleteForever} className="text-destructive">
+          <Trash2 className="size-3.5" />
+          {onTrash
+            ? many
+              ? `彻底删除 ${targets.length} 项…`
+              : '彻底删除…'
+            : many
+              ? `删除 ${targets.length} 项…`
+              : '删除…'}
+        </ContextMenuItem>
+      ) : null}
+    </>
+  )
+}
+
+export interface BlankMenuProps {
+  path: string
+  showHidden: boolean
+  hasClipboard: boolean
+  clipboardCount: number
+  onNewFile?: () => void
+  onNewDir?: () => void
+  onPaste?: () => void
+  onRefresh: () => void
+  onSelectAll: () => void
+  onToggleHidden: () => void
+}
+
+/** 空白处右键：都是「对当前目录做什么」 */
+export function BlankMenuItems({
+  path,
+  showHidden,
+  hasClipboard,
+  clipboardCount,
+  onNewFile,
+  onNewDir,
+  onPaste,
+  onRefresh,
+  onSelectAll,
+  onToggleHidden
+}: BlankMenuProps): React.JSX.Element {
+  const hasCreate = Boolean(onNewDir || onNewFile)
+  return (
+    <>
+      {onNewDir ? (
+        <ContextMenuItem onSelect={onNewDir}>
+          <FolderPlus className="size-3.5" />
+          新建文件夹
+        </ContextMenuItem>
+      ) : null}
+      {onNewFile ? (
+        <ContextMenuItem onSelect={onNewFile}>
+          <FilePlus2 className="size-3.5" />
+          新建文件
+        </ContextMenuItem>
+      ) : null}
+      {onPaste ? (
+        <ContextMenuItem onSelect={onPaste} disabled={!hasClipboard}>
+          <ClipboardPaste className="size-3.5" />
+          {clipboardCount ? `粘贴 ${clipboardCount} 项` : '粘贴'}
+        </ContextMenuItem>
+      ) : null}
+      {hasCreate || onPaste ? <ContextMenuSeparator /> : null}
+      <ContextMenuItem onSelect={onRefresh}>
+        <RefreshCw className="size-3.5" />
+        刷新
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={onSelectAll}>
+        <ListChecks className="size-3.5" />
+        全选
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={onToggleHidden}>
+        {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+        {showHidden ? '不显示隐藏文件' : '显示隐藏文件'}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem disabled className="font-mono text-[10px] text-muted-foreground">
+        <span className="max-w-52 truncate" title={path}>
+          {path}
+        </span>
+      </ContextMenuItem>
+    </>
+  )
+}
+
+/** 回收站条目 / 空白处的共用动作（还原、彻底删除） */
+export function TrashMenuItems({
+  count,
+  onRestore,
+  onDelete
+}: {
+  count: number
+  onRestore: () => void
+  onDelete: () => void
+}): React.JSX.Element {
+  return (
+    <>
+      <ContextMenuItem onSelect={onRestore}>
+        <RotateCcw className="size-3.5" />
+        {count > 1 ? `还原 ${count} 项` : '还原'}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={onDelete} className="text-destructive">
+        <Trash2 className="size-3.5" />
+        {count > 1 ? `彻底删除 ${count} 项…` : '彻底删除…'}
+      </ContextMenuItem>
+    </>
+  )
+}

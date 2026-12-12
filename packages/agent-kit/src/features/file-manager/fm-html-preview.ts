@@ -7,11 +7,10 @@
  *
  * 路径统一按 `/` 处理：Windows 的反斜杠会让 `FileHtmlPreview` 的 `dirOf` 认不出目录。
  */
-import type { FmEntry } from '@fizz/contracts/agent-api'
 import type { HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
 
 export function htmlPreviewTargetFor(
-  entry: FmEntry,
+  entry: { path: string },
   mediaUrl: (path: string) => Promise<string>
 ): { path: string; source: HtmlPreviewSource } {
   const slash = entry.path.replace(/\\/g, '/')

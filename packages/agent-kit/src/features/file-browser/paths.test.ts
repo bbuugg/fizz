@@ -7,7 +7,7 @@
  * 不出来，所以按平台各测一遍。
  */
 import { describe, expect, it } from 'vitest'
-import { breadcrumbOf, dirOf, isInsideDir, joinFsPath, nameOf } from './fm-paths'
+import { breadcrumbOf, dirOf, isInsideDir, joinFsPath, nameOf } from './paths'
 
 describe('dirOf：取所在目录', () => {
   it('Windows', () => {
@@ -83,11 +83,16 @@ describe('breadcrumbOf：面包屑', () => {
     ])
   })
 
-  it('POSIX 从根开始', () => {
+  it('POSIX 从根开始，根自己是第一颗可点面包屑', () => {
     expect(breadcrumbOf('/a/b')).toEqual([
+      { label: '/', path: '/' },
       { label: 'a', path: '/a' },
       { label: 'b', path: '/a/b' }
     ])
+  })
+
+  it('POSIX 根目录只有一颗根面包屑（否则会被当成「加载中」）', () => {
+    expect(breadcrumbOf('/')).toEqual([{ label: '/', path: '/' }])
   })
 
   it('空路径没有面包屑', () => {

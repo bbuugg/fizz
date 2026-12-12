@@ -1,7 +1,7 @@
 /**
  * 文件管理器的**纯路径工具**（零 React、零 IO）。
  *
- * 单独拆一个文件不是为了好看：这些函数要能被 vitest 直接测（`use-file-manager.ts`
+ * 单独拆一个文件不是为了好看：这些函数要能被 vitest 直接测（`use-file-browser.ts`
  * 一导进来就带着 React 与 `@fizz/agent-client`），而它们又刚好是**最容易出错**的地方 ——
  * 同一份逻辑要同时伺候 `C:\a\b` 与 `/a/b` 两种路径，写错一个分隔符就是「拖到文件夹上
  * 什么都没发生」或「把目录挪进它自己里面」。
@@ -27,10 +27,18 @@ export function breadcrumbOf(path: string): { label: string; path: string }[] {
   if (!path) return []
   // Windows：`C:\a\b` → 段 `C:` / `a` / `b`，逐段拼回时用 `\` 分隔
   const win = /^[a-zA-Z]:/.test(path)
+  // UNC（`\\server\share`）按 Windows 风格处理，但不补 POSIX 根面包屑
+  const unc = path.startsWith('\\\\')
   const sep = win ? '\\' : '/'
   const parts = path.split(/[\\/]/).filter(Boolean)
   const crumbs: { label: string; path: string }[] = []
   let acc = win ? '' : '/'
+  /*
+   * POSIX 的 `/` 是一个**真实可跳转的层级**：不补这一颗，`/home` 就会被当成顶层，
+   * 「上一级」按钮直接禁用，用户永远回不到 `/`（跳到 `/` 后面包屑还会因为空数组
+   * 显示成「加载中…」）。Windows 的盘符本身就是第一颗，不需要补。
+   */
+  if (!win && !unc) crumbs.push({ label: '/', path: '/' })
   parts.forEach((part, i) => {
     if (win && i === 0) {
       acc = `${part}\\`
