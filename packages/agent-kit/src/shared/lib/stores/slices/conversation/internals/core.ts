@@ -426,6 +426,8 @@ export function createConversationCore(deps: ConvDeps) {
     if (switchingTargets.has(conversationId)) return;
     const request = Symbol();
     const before = get().conversations.find((conversation) => conversation.id === conversationId);
+    // 中间切模可能被跳过，但它乐观收窄的窗口已是最终选择的一部分，必须随最后一笔落盘。
+    const nextContextWindow = contextWindow ?? before?.contextWindow;
     const switching = !!before && (before.backend !== target?.backend ||
       (target?.backend === 'acp' && before.configId !== target.configId));
     targetRequests.set(conversationId, request);
@@ -467,7 +469,7 @@ export function createConversationCore(deps: ConvDeps) {
               backend: target.backend,
               configId: target.configId ?? null,
               modelId: target.modelId ?? null,
-              ...(contextWindow !== undefined ? { contextWindow } : {}),
+              ...(nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
             }
           : { backend: null, configId: null, modelId: null },
       );
