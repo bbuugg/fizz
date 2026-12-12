@@ -7,16 +7,18 @@
  * 2. **其它 configOptions**（`permission mode` / `sandbox` / `multitask` 这类）—— 语义由
  *    agent 定义，客户端不猜、不翻译，agent 给什么名字就显示什么。
  *
- * 没有任何一项时整列不出现（`null`），面板不会留一条空白。
+ * **ACP 二级里这一列常驻**，宽度不随内容伸缩：有些模型本来就没有任何 configOptions，
+ * 若按内容决定列在不在，切换模型时整块列表会先胀后缩、闪一下。所以列框始终立着，
+ * 没有配置项时内容区留空。
  *
  * 数据来源有两条：
  * - 已有 ACP 会话 → `conversation.acpModes` / `conversation.acpOptions`（用户意图，切换立刻落盘）；
  * - 「开始新对话」页 → `draftAcp`（用户改过的值记在 `optionValues`，建会话后下发）。
  *
- * 草稿页的能力探测（`probeDraftAcp`）也挂在这里：以前由模式 pill 的显示触发，pill 并进来
- * 之后，打开模型选择器看到这一列就是「现在需要知道这个 agent 有什么」的时刻。
+ * 草稿页的能力探测（`probeDraftAcp`）挂在这里：打开模型选择器进到 ACP 二级就是「现在需要
+ * 知道这个 agent 有什么」的时刻。
  */
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
@@ -29,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from '@fizz/ui/dropdown-menu'
 import { Switch } from '@fizz/ui/switch'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Loader } from '@fizz/agent-kit/shared/ai-elements/loader'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -141,6 +144,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
   const { conversation, draft, modes, thought, options, values, loading, error, disabled, needsProbe } = state
   const targetModelId = app.chatTarget?.backend === 'acp' ? app.chatTarget.modelId : undefined
   const probe = app.probeDraftAcp
+  const busy = loading || needsProbe
 
   useEffect(() => {
     if (!needsProbe) return
@@ -232,12 +236,8 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
       })
   }
 
-  const hasContent =
-    modeChoices.length > 0 || thoughtChoices.length > 0 || options.length > 0
-  // 探测在途（`needsProbe` 是刚挂载、effect 还没写回 seed 的那一帧）也把列立起来，
-  // 否则右列会先空一帧再出内容
-  const busy = loading || needsProbe
-  if (!hasContent && !busy && !error) return null
+  /** 加载完了但一个配置项都没有（有些模型本来就没有）→ 列里给空状态，不留一片纯空 */
+  const empty = modeChoices.length === 0 && thoughtChoices.length === 0 && options.length === 0
 
   return (
     <div
@@ -256,14 +256,34 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-1 pb-1.5">
         {busy ? (
-          <div role="status" className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground">
-            <Loader size={14} className="shrink-0" />
-            {t('正在读取这个外部 Agent 的配置…')}
+          <div
+            role="status"
+            aria-label={t('正在读取这个外部 Agent 的配置…')}
+            className="flex flex-1 items-center justify-center py-2 text-muted-foreground"
+          >
+            <Loader size={16} />
           </div>
         ) : error ? (
-          <p role="alert" className="px-2.5 py-2 text-xs break-words text-destructive">
-            {t('读取配置失败：{error}', { error })}
-          </p>
+          // 与设置页同一款错误块：图标 + 边框底纹，比一行红字清楚，也适合这条窄列
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive"
+          >
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <div className="font-medium">{t('读取配置失败')}</div>
+              <div className="break-words">{error}</div>
+            </div>
+          </div>
+        ) : empty ? (
+          <Empty className="flex-1 gap-2 p-3">
+            <EmptyHeader className="gap-1.5">
+              <EmptyMedia variant="icon">
+                <SlidersHorizontal />
+              </EmptyMedia>
+              <EmptyTitle className="text-xs">{t('没有可配置项')}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
         ) : (
           <>
             {modeChoices.length > 0 ? (

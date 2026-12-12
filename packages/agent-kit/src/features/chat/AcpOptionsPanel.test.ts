@@ -33,3 +33,80 @@ describe('ACP 选项键盘边界（纯事件桩，不渲染 DOM）', () => {
     expect(event.preventDefault).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * 防回归：ACP 二级里这一列**常驻**，宽度不随内容伸缩。按内容决定列在不在的话，切到没有
+ * configOptions 的模型时，模型列表会先被加宽、回来又缩回去，看起来闪一下。
+ *
+ * 纯 props 树检查（仓库只有 node 环境，不渲染 DOM）。
+ */
+describe('ACP 选项列常驻、内容按状态收敛', () => {
+  const tree = (appOverride: Record<string, unknown> = {}): unknown =>
+    AcpOptionsPanel({
+      app: {
+        conversations: [{ id: 'conv', backend: 'acp', configId: 'agent' }],
+        activeConversationId: 'conv',
+        ...appOverride,
+      } as unknown as AgentApp,
+      agent: { id: 'agent' } as AcpAgentView,
+    })
+
+  /** 收集节点树里所有 `role`（组件是纯 props 结构，没有 DOM 环境） */
+  const collectRoles = (node: unknown, acc: string[] = []): string[] => {
+    if (node === null || node === undefined || typeof node !== 'object') return acc
+    if (Array.isArray(node)) {
+      for (const child of node) collectRoles(child, acc)
+      return acc
+    }
+    const props = (node as { props?: Record<string, unknown> }).props
+    if (!props) return acc
+    if (typeof props.role === 'string') acc.push(props.role)
+    collectRoles(props.children, acc)
+    return acc
+  }
+
+  /** 收集节点树里的纯文本（`useT` 在测试里就是原样返回中文，见文件头的 mock） */
+  const collectText = (node: unknown, acc: string[] = []): string[] => {
+    if (typeof node === 'string') {
+      acc.push(node)
+      return acc
+    }
+    if (node === null || node === undefined || typeof node !== 'object') return acc
+    if (Array.isArray(node)) {
+      for (const child of node) collectText(child, acc)
+      return acc
+    }
+    const props = (node as { props?: Record<string, unknown> }).props
+    if (props) collectText(props.children, acc)
+    return acc
+  }
+
+  it('没有任何配置项：列在，内容区给空状态', () => {
+    const node = tree()
+    expect(node).not.toBeNull()
+    expect(collectRoles(node)).not.toContain('status')
+    expect(collectText(node)).toContain('没有可配置项')
+  })
+
+  it('加载中：列在，内容换成居中 loading', () => {
+    expect(collectRoles(tree({ acpConfigLoading: true }))).toContain('status')
+  })
+
+  it('读取失败：列在，显示错误', () => {
+    expect(collectRoles(tree({ acpConfigError: 'boom' }))).toContain('alert')
+  })
+
+  it('有配置项：不显示 loading', () => {
+    const node = tree({
+      conversations: [
+        {
+          id: 'conv',
+          backend: 'acp',
+          configId: 'agent',
+          acpModes: { current: 'build', available: [{ id: 'build' }] },
+        },
+      ],
+    })
+    expect(collectRoles(node)).not.toContain('status')
+  })
+})
