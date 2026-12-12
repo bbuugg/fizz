@@ -530,12 +530,10 @@ export interface ConversationSlice {
    * 建一条会话，返回新会话 id（失败 `null`，原因进 `error`）。
    *
    * `done` 是调用方给的「这次创建已经收尾」回调：**成功、失败都会调一次**，参数是
-   * 新会话 id（失败为 `null`）。异步建会话的入口（`runRound` 的「发送即建会话」）靠它
-   * 收掉「正在创建」的转圈 —— 从按键到会话真正可用的那段空窗，ACP 要起外部 agent
-   * 进程 + `session/new`，几百毫秒到几秒，比内置模型那次往返明显得多。
+   * 新会话 id（失败为 `null`）。成功通知只表示会话已落库；ACP 档位下发仍可能在等待。
    *
-   * ⚠️ 在 `runRound` 里不要用 `await` 包着这份 Promise 去收尾：那要等整条建会话链路
-   * 走完，而转圈的作用是「告诉用户点了有用」，越早熄越好。
+   * `activate: false` 用于「发送即建会话」：调用方等首条消息落地后再激活 / 绑定标签，
+   * 准备期间保持草稿的发送中状态，不能先展示空消息列表。
    */
   newConversation: (
     workspaceId?: string,
@@ -549,6 +547,7 @@ export interface ConversationSlice {
     },
     done?: (conversationId: string | null) => void,
     draftTabKey?: string,
+    options?: { activate?: boolean },
   ) => Promise<string | null>;
   deleteConversation: (
     id: string,
