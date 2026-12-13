@@ -23,7 +23,7 @@
  * 另一个地方含糊带过。确认后调 `onDelete(target, force)`，真正的命令与刷新在调用方。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Copy, GitBranch, GitBranchPlus, Pencil, Trash2 } from 'lucide-react'
+import { ChevronDown, Copy, GitBranch, GitBranchPlus, Pencil, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { GitBranchesResult } from '@fizz/git'
 import {
@@ -231,6 +231,11 @@ export function BranchPicker({
   const match = (name: string): boolean => !keyword || name.toLowerCase().includes(keyword)
   const local = (branches?.branches ?? []).filter(match)
   const remote = (branches?.remotes ?? []).filter(match)
+  const tags = (branches?.tags ?? []).filter((tag) => match(tag.name))
+  const selectedBaseTag = newFrom.startsWith('refs/tags/')
+    ? branches?.tags.find((tag) => `refs/tags/${tag.name}` === newFrom)
+    : undefined
+  const newFromLabel = selectedBaseTag?.name ?? newFrom
   /**
    * 还没有任何提交（`git init` 之后）：`git branch` 一条 ref 都没有，`checkout -b` 只是给
    * 这根「未出生」的分支改个名 —— 命令返回成功，但分支清单依然空白。服务端现在直接拒
@@ -245,6 +250,7 @@ export function BranchPicker({
     branches !== null &&
     branches.branches.length === 0 &&
     branches.remotes.length === 0 &&
+    (branches.tags?.length ?? 0) === 0 &&
     branch !== null
 
   /** 确认框里显示的分支全名（远端带上远端名，免得看不出推的是哪条） */
@@ -269,6 +275,10 @@ export function BranchPicker({
     close()
     // 点中的就是当前那个：只关面板，不重复检出
     if (ref === branch) return
+    const selectedTag = ref.startsWith('refs/tags/')
+      ? branches?.tags?.find((tag) => `refs/tags/${tag.name}` === ref)
+      : undefined
+    if (selectedTag && selectedTag.commit === branches?.head) return
     await onCheckout(ref)
   }
 
@@ -320,9 +330,9 @@ export function BranchPicker({
    * 复制分支名：走 promise 而不是 void 一把梭 —— 剪贴板在非安全上下文 / 无焦点时会拒，
    * 静默失败的话用户以为已经复制到了。
    */
-  const copyBranch = (name: string): void => {
+  const copyBranch = (name: string, kind: 'branch' | 'tag' = 'branch'): void => {
     writeClipboard(name).then(
-      () => toast.success(tr('已复制分支名')),
+      () => toast.success(kind === 'tag' ? tr('已复制标签名') : tr('已复制分支名')),
       (err: unknown) =>
         toast.error(
           tr('复制失败：{error}', { error: err instanceof Error ? err.message : String(err) })
@@ -330,16 +340,16 @@ export function BranchPicker({
     )
   }
 
-  /** 行尾动作（复制分支名）：复制面板里显示的那条 ref（远端含远端名），排在铅笔左侧 */
-  const copyAction = (name: string): React.ReactNode => (
-    <IconTip label={tr('复制分支名')}>
+  /** 行尾动作：复制面板里显示的分支 / 标签名，远端分支含远端名。 */
+  const copyAction = (name: string, kind: 'branch' | 'tag' = 'branch'): React.ReactNode => (
+    <IconTip label={kind === 'tag' ? tr('复制标签名') : tr('复制分支名')}>
       <button
         type="button"
-        aria-label={tr('复制分支名 {name}', { name })}
+        aria-label={kind === 'tag' ? tr('复制标签名 {name}', { name }) : tr('复制分支名 {name}', { name })}
         // 行本身是「切换到这条分支」：不拦的话点复制会顺手触发检出
         onClick={(e) => {
           e.stopPropagation()
-          copyBranch(name)
+          copyBranch(name, kind)
         }}
         className={iconActionClass}
       >
@@ -476,7 +486,7 @@ export function BranchPicker({
                   >
                     <GitBranch className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 truncate text-left">
-                      {tr('起点：{from}', { from: newFrom || tr('当前 HEAD') })}
+                      {tr('起点：{from}', { from: newFromLabel || tr('当前 HEAD') })}
                     </span>
                     <ChevronDown
                       className={cn(
@@ -535,8 +545,8 @@ export function BranchPicker({
               autoFocus={!isMobile}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={pickingBase ? tr('搜索起点分支') : tr('搜索分支')}
-              aria-label={pickingBase ? tr('搜索起点分支') : tr('搜索分支')}
+              placeholder={pickingBase ? tr('搜索起点分支或标签') : tr('搜索分支或标签')}
+              aria-label={pickingBase ? tr('搜索起点分支或标签') : tr('搜索分支或标签')}
             />
           ) : null}
           <PickerList>
@@ -603,12 +613,28 @@ export function BranchPicker({
                     <BranchName name={name} />
                   </PickerItem>
                 ))}
+                {tags.length ? <PickerLabel>{tr('标签')}</PickerLabel> : null}
+                {tags.map((tag) => (
+                  <PickerItem
+                    key={`base-tag:${tag.name}`}
+                    value={`base-tag:${tag.name}`}
+                    icon={<Tag />}
+                    reserveCheck={false}
+                    active={newFrom === `refs/tags/${tag.name}`}
+                    onSelect={() => {
+                      setNewFrom(`refs/tags/${tag.name}`)
+                      setPickingBase(false)
+                    }}
+                  >
+                    <BranchName name={tag.name} />
+                  </PickerItem>
+                ))}
               </TooltipProvider>
             ) : loading && branches === null ? (
               // 只在「手上还没有任何清单」时摆骨架屏：重开面板刷新时旧清单原样留着、
               // 数据到了原地替换 —— 否则每次打开都先切骨架屏再长回列表，高度来回跳。
               <BranchListSkeleton />
-            ) : local.length === 0 && remote.length === 0 ? (
+            ) : local.length === 0 && remote.length === 0 && tags.length === 0 ? (
               // 搜索没命中按一行显示（用户正敲字，面板跟着缩是预期）；
               // 其余空态按骨架屏的高度占位 —— 加载完没分支时面板高度不变。
               !keyword || noCommits ? (
@@ -710,6 +736,20 @@ export function BranchPicker({
                     onSelect={() => void select(name)}
                   >
                     <BranchName name={name} />
+                  </PickerItem>
+                ))}
+                {tags.length ? <PickerLabel>{tr('标签')}</PickerLabel> : null}
+                {tags.map((tag) => (
+                  <PickerItem
+                    key={`tag:${tag.name}`}
+                    value={`tag:${tag.name}`}
+                    icon={<Tag />}
+                    reserveCheck={false}
+                    active={tag.commit === branches?.head}
+                    action={copyAction(tag.name, 'tag')}
+                    onSelect={() => void select(`refs/tags/${tag.name}`)}
+                  >
+                    <BranchName name={tag.name} />
                   </PickerItem>
                 ))}
               </TooltipProvider>

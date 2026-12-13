@@ -83,11 +83,20 @@ export interface GitStatusResult {
   stashes: GitStashEntry[]
 }
 
-/** `GET .../git/branches` 应答：本地分支 + 远端分支（都用来检出） */
+/** `GET .../git/branches` 应答：本地 / 远端分支与可检出的标签 */
+export interface GitTagRef {
+  name: string
+  /** 标签最终指向的 commit；非 commit 标签不会出现在列表中。 */
+  commit: string
+}
+
 export interface GitBranchesResult {
   current: string | null
+  /** 当前 HEAD 的完整提交哈希；可用于标记当前检出的标签。 */
+  head: string | null
   branches: string[]
   remotes: string[]
+  tags: GitTagRef[]
 }
 
 /** 一条提交（历史列表用；不返回父提交链，够「看历史 + 检出某次提交」） */
