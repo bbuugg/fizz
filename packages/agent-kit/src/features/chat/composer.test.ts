@@ -1,4 +1,4 @@
-/** 防回归：建议浮层的布局边界，以及所有发送入口都必须关闭语音输入。源码约束不代替浏览器验收。 */
+/** 防回归：入队时旧草稿不再占高、建议浮层的布局边界、发送关闭语音输入。源码约束不代替浏览器验收。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -11,6 +11,22 @@ const readSource = (file: URL): string => readFileSync(file, 'utf8').replace(/\r
 const source = readSource(new URL('./composer.tsx', import.meta.url))
 const panel = source.slice(source.indexOf('{(paletteVisible || mentionOpen) && ('), source.indexOf('</PopoverContent>', source.indexOf('{(paletteVisible || mentionOpen) && (')))
 const files = readSource(new URL('./file-mentions.tsx', import.meta.url))
+
+describe('入队时旧草稿与新队列不叠加占高', () => {
+  it('在绘制前把清空后的草稿同步到 Tiptap，编辑器自身输入仍跳过回灌', () => {
+    const sync = source.slice(0, source.indexOf('editor.commands.setContent(parseComposerDoc(value)'))
+    const effect = sync.slice(sync.lastIndexOf('use', sync.lastIndexOf('if (!editor) return')))
+    expect(effect).toContain('useLayoutEffect(')
+    expect(effect).toContain('if (value === lastEmitted.current) return')
+  })
+
+  it('附件清空后立即卸载预览行，手动移除最后一张仍由 onLeave 启动折叠', () => {
+    const tray = readSource(new URL('./dissolve/UploadTray.tsx', import.meta.url))
+    expect(tray).toMatch(/if \(!hasItems\) return null/)
+    expect(tray).not.toContain('prevCountRef')
+    expect(tray.slice(tray.indexOf('onLeave={() =>'))).toContain("'pinned'")
+  })
+})
 
 describe('composer stops voice input on send', () => {
   it('回车、发送按钮与发送菜单共用关麦后的提交入口', () => {

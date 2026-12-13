@@ -1,0 +1,102 @@
+/* 胶囊在固定高度内展开，始终由上方的原生输入框接收点击和键盘事件。 */
+.otp-pill {
+  position: relative;
+  height: 3.75rem;
+  width: 100%;
+  max-width: 23.5rem;
+  margin-inline: auto;
+  color: var(--foreground);
+  --otp-surface: color-mix(in oklab, var(--foreground) 5%, var(--muted));
+}
+
+.otp-pill::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--background);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 10px 18px -12px rgb(0 0 0 / 22%);
+}
+
+.otp-pill::before,
+.otp-pill .otp-pill-field {
+  width: min(100%, 11rem);
+  height: 100%;
+  margin-inline: auto;
+}
+
+.otp-pill-label {
+  position: absolute;
+  inset: 0.375rem;
+  margin-inline: auto;
+  max-width: 10.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  background: var(--otp-surface);
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 1rem;
+  pointer-events: none;
+}
+
+.otp-pill-label svg { width: 1.125rem; height: 1.125rem; }
+.otp-pill[data-phase='success'] .otp-pill-label { background: var(--color-emerald-700, #047857); color: white; }
+
+.otp-pill-cells {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1.6%;
+  width: 100%;
+  height: 100%;
+  padding: 0.375rem;
+  opacity: 0;
+  transform: scaleX(.65);
+}
+
+.otp-pill-cell {
+  display: grid;
+  place-items: center;
+  border-radius: 0.875rem;
+  background: var(--otp-surface);
+  font-size: 1.375rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.otp-pill-cell:first-child { border-radius: 2rem 0.875rem 0.875rem 2rem; }
+.otp-pill-cell:last-child { border-radius: 0.875rem 2rem 2rem 0.875rem; }
+.otp-pill-cell[data-active='true'] { box-shadow: inset 0 0 0 2px currentColor; }
+.otp-pill-cell i { width: 1px; height: 1.25rem; background: currentColor; }
+
+.otp-pill:is([data-phase='error'], [data-phase='input']:is(:focus-within, [data-filled='true'])) {
+  &::before, & .otp-pill-field { width: 100%; }
+  & .otp-pill-cells { opacity: 1; transform: none; }
+  & .otp-pill-label { opacity: 0; transform: scale(.8); }
+}
+
+.otp-pill[data-phase='error'] .otp-pill-cell {
+  color: var(--destructive);
+  background: color-mix(in oklab, var(--destructive) 12%, var(--background));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .otp-pill::before, .otp-pill .otp-pill-field { transition: width .32s cubic-bezier(.22, 1, .36, 1); }
+  .otp-pill-label { transition: opacity .16s, transform .22s, background-color .2s; }
+  .otp-pill-cells { transition: opacity .18s, transform .28s cubic-bezier(.22, 1, .36, 1); }
+  .otp-pill-cell { transition: box-shadow .12s, background-color .15s; }
+  .otp-pill-cell span { animation: otp-digit .15s ease-out; }
+  .otp-pill[data-phase='verifying'] svg { animation: otp-spin .75s linear 6; }
+  .otp-pill[data-phase='error'] { animation: otp-shake .32s ease-in-out .08s; }
+}
+
+@keyframes otp-digit { from { opacity: 0; transform: translateY(.35rem); } }
+@keyframes otp-spin { to { transform: rotate(1turn); } }
+@keyframes otp-shake {
+  20% { transform: translateX(-.4rem); }
+  40% { transform: translateX(.4rem); }
+  60% { transform: translateX(-.25rem); }
+  80% { transform: translateX(.15rem); }
+}

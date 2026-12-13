@@ -275,10 +275,7 @@ export function useMainComposerProps(
     // 直接用 Fragment 包住即可，插话与队列两组行照样共用同一个 manager。
     header: (
       <>
-        {/*
-          行本身常驻（空列表时自己渲染 null）：最后一条附件的移除是「颗粒散开 + 整行
-          高度收拢」两步，如果按 `length > 0` 在这里卸载，收起动画根本没机会播。
-        */}
+        {/* 预览行自己区分手动移除的退场动画与发送时的立即清空。 */}
         {opts.onRemoveAttachment ? (
           <AttachmentPreviewRow
             attachments={opts.attachments ?? []}

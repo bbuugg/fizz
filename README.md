@@ -192,7 +192,11 @@ npm run build:web
 
 **Where do API keys go?** Into the data directory, encrypted with AES-256-GCM by a key from `FIZZ_SECRET_KEY` or `secret.key`. Browser responses carry `hasApiKey` / `envKeys`, never plaintext.
 
-**Who is it for?** One person, or a small team sharing one machine. Auth is single-user: one password, a JWT, a slide captcha and per-IP rate limiting. There are no accounts or per-user isolation. Put HTTPS in front of it before exposing it.
+**Who is it for?** One person, or a small team sharing one machine. Auth is single-user with a password, optional TOTP, JWTs, a slide captcha and per-IP rate limiting. There are no accounts or per-user isolation. Put HTTPS in front of it before exposing it.
+
+**How do I enable two-factor authentication?** On a server with login enabled, open **Settings → General → Login security**. In Microsoft Authenticator select **Add account → Other account**, scan the QR code, save the 10 single-use recovery codes offline and confirm the six-digit code. A code works only once, so wait for the next one when signing in again. Changing the authenticator or recovery codes signs remote clients out. Desktop's local workspace stays connected.
+
+If you lose your phone, sign in with the password and a recovery code. Within 10 minutes, use the same session to replace your authenticator in settings. Confirm your password again and verify the new device. Back up the data directory (including `auth-totp.json`) and the encryption key securely. Keep server and phone clocks synchronized.
 
 **Can I connect from my phone?** Yes — the Android client can either point at this server or run the whole backend on the device. There is no iOS build.
 

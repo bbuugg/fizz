@@ -10,11 +10,12 @@
  * `POST /api/auth/captcha/verify` 上拖滑块换来的**一次性票据**，这里消费并作废（过期 / 已用
  * 都 fail-closed）。
  *
- * 校验通过签发 JWT，返回 `{ token }`；校验失败 / 未启用登录都回 401，失败体带 `code`
+ * 校验通过后，已绑定验证器时只返回短期 `{ challenge }`，否则返回 `{ token }`。失败体带 `code`
  * （`'captcha' | 'credentials' | 'rate-limited'`）—— 前端据此决定要不要重新弹验证码，
  * 还是把错误交给全局提示。本接口**不对自身鉴权**（否则永远登不进去）。
  */
 import { authEnabled, signJwt } from '@/lib/auth-jwt'
+import { totp } from '@/lib/server/auth-totp'
 import { isPasswordHash, setStoredPassword, verifyPassword } from '@/lib/auth-password'
 import { captchaEnabled, consumeCaptchaPass } from '@/lib/captcha'
 import {
@@ -40,8 +41,8 @@ export async function POST(request: Request): Promise<Response> {
   // 这里仍然签一个 token 返回，让前端「登录 → 存 token → 拉 health」的连接流程照常走，
   // 服务端对这类请求也一律放行。
   if (!authEnabled()) {
-    const token = await signJwt()
-    return Response.json({ token })
+    const token = await signJwt(totp.revision)
+    return Response.json({ token }, { headers: { 'cache-control': 'no-store' } })
   }
 
   // 限流：拦「拿固定账号反复试密码」的暴力破解。放在凭据比对**之前**，
@@ -70,9 +71,14 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: '密码不能为空', code: 'credentials' }, { status: 401 })
   }
 
+  if (!stored && totp.enabled) {
+    return Response.json({ error: '请先恢复登录密码配置', code: 'credentials' }, { status: 401 })
+  }
   if (!stored) {
     // 首次登录：这次输入的密码就是新密码（只落哈希）
-    await setStoredPassword(password)
+    if (!(await setStoredPassword(password))) {
+      return Response.json({ error: '请重新登录', code: 'credentials' }, { status: 401 })
+    }
   } else if (isPasswordHash(stored)) {
     if (!(await verifyPassword(password, stored))) {
       return Response.json({ error: '密码错误', code: 'credentials' }, { status: 401 })
@@ -82,12 +88,20 @@ export async function POST(request: Request): Promise<Response> {
     if (!safeEqual(password, stored)) {
       return Response.json({ error: '密码错误', code: 'credentials' }, { status: 401 })
     }
-    await setStoredPassword(password)
+    if (!(await setStoredPassword(password))) {
+      return Response.json({ error: '请重新登录', code: 'credentials' }, { status: 401 })
+    }
   }
 
-  // 登录成功：清掉这个 IP 的失败计数，免得正常用户手滑几次后被自己之前的失败拖住
+  if (isPasswordHash(stored) && stored !== process.env.FIZZ_AUTH_PASS) {
+    return Response.json({ error: '请重新登录', code: 'credentials' }, { status: 401 })
+  }
+  const headers = { 'cache-control': 'no-store' }
+  if (totp.enabled) return Response.json({ challenge: totp.startLogin() }, { headers })
+
+  // 只在全部验证通过后清除失败计数。
   if (rateLimitEnabled()) getLoginRateLimiter().reset(clientIp)
 
-  const token = await signJwt()
-  return Response.json({ token })
+  const token = await signJwt(totp.revision)
+  return Response.json({ token }, { headers })
 }

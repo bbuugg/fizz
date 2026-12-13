@@ -10,6 +10,7 @@
  * - `assistant-store.ts` —— 项目管理助手的会话持久化（一实体一文件,不进会话树）。
  */
 export { JsonStore, SecretBox, resolveDataDir, newId } from './store'
+export { AuthFactorStore, type AuthFactorState, type AuthFactor } from './auth-factor-store'
 export type { CoreData, StoredSshHost } from './store'
 export { AgentDomain } from './domain'
 export type { ResolvedSshHost, PluginModelEntry } from './domain'

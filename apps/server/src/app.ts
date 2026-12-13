@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { serveStatic } from '@hono/node-server/serve-static'
-import { authEnabled, extractTokenFromRequest, verifyJwt } from './lib/auth-jwt'
+import { authEnabled, extractTokenFromRequest, verifiedSessionIds, verifyJwt } from './lib/auth-jwt'
+import { totp } from './server/auth-totp'
 import { resolveClientIp, setClientIp } from './lib/rate-limit'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
 
@@ -147,7 +148,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       if (isPublicPath(c.req.path)) return next()
       if (!authEnabled()) return next()
       const token = extractTokenFromRequest(c.req.raw)
-      if (!token || !(await verifyJwt(token))) return unauthorized()
+      const claims = token && await verifyJwt(token, totp)
+      if (!claims) return unauthorized()
+      if (claims.jti) verifiedSessionIds.set(c.req.raw, claims.jti)
       return next()
     })
   }

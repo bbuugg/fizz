@@ -83,7 +83,7 @@ import {
   Terminal
 } from 'lucide-react'
 import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
 import { clipboardImages, stripImageAlts } from '@fizz/agent-kit/shared/lib/clipboard'
 import { fetchImageBlob, serverMediaBase } from '@fizz/agent-kit/shared/lib/media-url'
@@ -563,7 +563,8 @@ export function Composer({
    * 判据是「与编辑器自己最后吐出去的那份不同」—— 用户打字时 `onChange` 会让 `value`
    * 跟着变，那一份不能回灌（会上演「每次敲字都重建文档」：光标跳、撤销栈炸）。
    */
-  useEffect(() => {
+  // 队列与编辑器在同一张卡片里。绘制前同步草稿，避免新队列和旧多行正文同时占高。
+  useLayoutEffect(() => {
     if (!editor) return
     if (value === lastEmitted.current) return
     editor.commands.setContent(parseComposerDoc(value), { emitUpdate: false })

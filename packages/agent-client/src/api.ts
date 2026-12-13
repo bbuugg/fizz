@@ -11,6 +11,10 @@
  */
 import {
   API_ROUTES,
+  type ChangePasswordInput,
+  type TotpInput,
+  type TotpResult,
+  type TotpStatus,
   FILES_API,
   normalizeUploadMediaType,
   speechModelPath,
@@ -527,16 +531,20 @@ export function createApi(
     health: () => request<HealthInfo>(API_ROUTES.health),
 
     /**
-     * 设置登录密码（单用户）：只需新密码，登录态本身就是身份证明。
+     * 设置登录密码（单用户）：启用双重验证后还需要当前动态口令或恢复码。
      *
      * ⚠️ 服务端不会回 401（密码类错误一律 400）—— 401 会触发全局「登录已过期」收场，
      * 把桌面端整个清空。
      */
-    changePassword: (input: { newPassword: string }) =>
+    changePassword: (input: ChangePasswordInput) =>
       request<{ ok: true }>(API_ROUTES.authPassword, {
         method: "POST",
         body: JSON.stringify(input),
       }),
+
+    totpStatus: () => request<TotpStatus>(API_ROUTES.authTotp),
+    manageTotp: (input: TotpInput) =>
+      request<TotpResult>(API_ROUTES.authTotp, { method: 'POST', body: JSON.stringify(input) }),
 
     // ---------- 客户端偏好（服务端权威的一份） ----------
 
