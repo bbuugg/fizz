@@ -880,7 +880,8 @@ export function ModelPicker({
                 placeholder={t('搜索模型 / Agent')}
                 aria-label={t('搜索模型 / Agent')}
               />
-              <PickerList>
+              {/* 保持模型结果区的基础高度；筛选只剩一两项时面板不应突然塌得过矮。 */}
+              <PickerList className="min-h-32">
                 {level2Acp ? (
                   <>
                     {activeAcpLoadError && (
