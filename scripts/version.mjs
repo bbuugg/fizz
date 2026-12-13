@@ -5,6 +5,10 @@
  *   npm run version:set -- v0.1.3
  *   npm run version:set -- 0.1.3
  *
+ * 写版本号前检查 Termux proot 的双架构索引、包校验值和源码 tag，自动更新 Android
+ * 启动器的锁定输入与来源声明；联网失败或校验不符直接退出，不开始写版本号。
+ * Actions 从启动器脚本取这些输入，无需把 proot 版本再抄进工作流。
+ *
  * 改这些地方：
  *   · 根 package.json
  *   · 所有 apps/<name>/package.json
@@ -19,6 +23,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { refreshProotInputs } from './version-proot.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -37,6 +42,17 @@ if (!raw) {
 const version = raw.replace(/^v/i, '')
 if (!SEMVER.test(version)) {
   fail(`不是合法的版本号：${raw}。示例：v0.1.3 / 1.2.0 / 1.2.0-beta.1`)
+}
+
+// 网络预检必须在任何版本文件写入之前完成，失败时保留当前发布配置。
+const prootFile = join(ROOT, 'apps/mobile/runtime/prepare-launcher.mjs')
+const prootBefore = readFileSync(prootFile, 'utf8')
+let proot
+console.log('[version] 检查 Termux proot 双架构输入与源码…')
+try {
+  proot = await refreshProotInputs(prootBefore)
+} catch (error) {
+  fail(`proot 检查失败，未写入版本号：${error instanceof Error ? error.message : error}`)
 }
 
 const changed = []
@@ -143,6 +159,12 @@ replaceInFile(
 )
 
 // ---- 汇总 ------------------------------------------------------------------
+if (proot.text !== prootBefore) {
+  writeFileSync(prootFile, proot.text)
+  console.log(`[version] 已更新 proot 锁定输入与来源：${proot.previous} -> ${proot.version}`)
+} else {
+  console.log(`[version] proot ${proot.version} 双架构输入与源码检查通过，无需更新`)
+}
 if (changed.length > 0) {
   console.log(`[version] 已更新到 ${version}：`)
   for (const line of changed) console.log(`  · ${line}`)
