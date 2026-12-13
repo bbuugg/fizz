@@ -36,10 +36,7 @@ export function useConversationSeenWatcher({ contentVisible, singlePane = false 
   ))
   const tracker = useRef<ReturnType<typeof createConversationSeenTracker> | null>(null)
   if (!tracker.current) {
-    tracker.current = createConversationSeenTracker(async (id, runId) => {
-      const api = useAgentStore.getState().getApi()
-      if (api) await api.markConversationSeen(id, runId)
-    })
+    tracker.current = createConversationSeenTracker(useAgentStore.getState().markConversationSeen)
   }
 
   useEffect(() => {

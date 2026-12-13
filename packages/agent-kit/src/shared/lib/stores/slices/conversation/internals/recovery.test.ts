@@ -2,6 +2,7 @@
  * 回归：刷新恢复必须先补齐历史，再回放同一轮并续上直播。
  * 用受控 Promise 模拟历史、运行态与 SSE 的不同到达顺序，不起服务器、不启动 agent。
  * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
+ * 收尾时迟到的 HTTP 清单不能把 WS 已清掉的红点写回来。
  * 发送前的进程准备只影响发送钮，不能让消息列表进入骨架 / 顶部恢复提示。
  * 服务端队列开跑时，即使历史还是上一轮的快照，也必须从 start 帧补齐用户消息。
  * 新建 ACP 首次发送：进程准备完成、首条消息落地前不激活或绑定草稿，避免闪空态。
@@ -602,6 +603,23 @@ describe('ACP · 发送前准备', () => {
     const send = () => f.store.getState().send('新提问', undefined, started, f.id)
     return { ...f, stream, started, send, targetWrites }
   }
+
+  it('已读推送先于收尾清单返回时，旧清单不能恢复红点', async () => {
+    const f = sendingFixture()
+    const list = deferred<AgentConversation[]>()
+    f.api.listConversations.mockReturnValueOnce(list.promise)
+    f.connection.resolve()
+    const sending = f.store.getState().runRound('新提问', undefined, undefined, f.id)
+    await vi.waitFor(() => expect(f.api.listConversations).toHaveBeenCalledOnce())
+    const unread = { ...f.conversation, unseen: true, unseenRunId: 'new-run' }
+    f.store.setState({ conversations: [{ ...unread, messageCount: 4 }] })
+    const seen = { ...f.conversation, messageCount: 4, title: '最新标题' }
+    f.store.setState({ conversations: [seen] })
+    list.resolve([unread])
+    await sending
+    expect(f.store.getState().conversations[0].unseen).toBeUndefined()
+    expect(f.store.getState().conversations[0].title).toBe('最新标题')
+  })
 
   it('草稿首次发送在创建 / 检测期间只转发送钮，激活标签也不能触发恢复历史', async () => {
     const f = sendingFixture()

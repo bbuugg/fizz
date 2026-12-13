@@ -185,9 +185,16 @@ export function createConversationManageActions(
         // 刚创建的会话没有历史，空现场已经就绪。先建立现场再暴露到清单 / 标签，
         // 否则标签对齐会把它当成首次打开的旧会话，发送前就亮骨架并重启 ACP 回放。
         writeSlice(created.id, (s) => s);
-        set((state) => ({
-          conversations: [createdWithSettings, ...state.conversations],
-        }));
+        set(({ conversations }) => {
+          // WS 可能先于创建响应抵达。保留已推送的位置和字段，只补齐缺少的创建信息。
+          const existing = conversations.find((c) => c.id === created.id);
+          if (!existing) return { conversations: [createdWithSettings, ...conversations] };
+          return {
+            conversations: conversations.map((c) =>
+              c === existing ? { ...createdWithSettings, ...c } : c,
+            ),
+          };
+        });
         /**
          * 会话已经落库、清单里可见，先通知调用方。发送入口仍需等档位下发和进程检测，
          * 由它保留草稿的发送中状态，直到首条消息就绪或准备失败。

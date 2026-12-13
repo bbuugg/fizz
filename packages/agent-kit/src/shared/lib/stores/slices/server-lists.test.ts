@@ -1,4 +1,4 @@
-/** 防回归：模式 / 思考档保存失败只能撤回自己的乐观更新，不能覆盖新配置或其他会话。 */
+/** 防回归：已读确认只清同轮红点，模式 / 思考档保存失败只能撤回自己的乐观更新。 */
 import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { AgentApi } from '@fizz/agent-client/api'
@@ -13,7 +13,7 @@ vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ persistLanguage: vi.fn()
 function setup() {
   let finish!: (result: { ok: boolean; error?: string }) => void
   const save = () => new Promise<{ ok: boolean; error?: string }>((done) => { finish = done })
-  const api = { setAcpAgentThoughtLevel: vi.fn(save), setAcpAgentMode: vi.fn(save) }
+  const api = { setAcpAgentThoughtLevel: vi.fn(save), setAcpAgentMode: vi.fn(save), markConversationSeen: vi.fn() }
   const thought = { configId: 'vendor-effort', current: 'fast', options: [
     { value: 'fast', name: '快速' }, { value: 'deep', name: '深入' },
   ] }
@@ -33,6 +33,48 @@ function setup() {
   store.setState(initial as unknown as Partial<AgentStore>)
   return { store, api, thought, modes, finish: (result: { ok: boolean; error?: string }) => finish(result) }
 }
+
+describe('会话已读确认', () => {
+  it.each(['run-1', null])('服务端已读不再推送时，只清本轮红点，保留最新清单字段 (%s)', async (runId) => {
+    const { store, api } = setup()
+    const [conv, other] = store.getState().conversations
+    const unread = { ...conv, unseen: true, unseenRunId: runId ?? undefined }
+    store.setState({ conversations: [unread, other] })
+    api.markConversationSeen.mockResolvedValue([conv])
+    const pending = store.getState().markConversationSeen('conv', runId)
+    store.setState({ conversations: [{ ...unread, title: '新标题' }, other] })
+    await pending
+    expect(api.markConversationSeen).toHaveBeenCalledExactlyOnceWith('conv', runId)
+    expect(store.getState().conversations).toStrictEqual([{ ...conv, title: '新标题' }, other])
+  })
+
+  it('旧确认晚到时保留新一轮红点', async () => {
+    const { store, api } = setup()
+    const [conv] = store.getState().conversations
+    store.setState({ conversations: [{ ...conv, unseen: true, unseenRunId: 'run-1' }] })
+    api.markConversationSeen.mockResolvedValue([conv])
+    const pending = store.getState().markConversationSeen('conv', 'run-1')
+    const next = [{ ...conv, unseen: true, unseenRunId: 'run-2' }]
+    store.setState({ conversations: next })
+    await pending
+    expect(store.getState().conversations).toBe(next)
+  })
+
+  it('服务端未确认或连接已切换时保留红点', async () => {
+    const { store, api } = setup()
+    const [conv] = store.getState().conversations
+    const unread = [{ ...conv, unseen: true, unseenRunId: 'run-1' }]
+    store.setState({ conversations: unread })
+    api.markConversationSeen.mockResolvedValueOnce([{ ...conv, unseen: true, unseenRunId: 'run-2' }])
+    await store.getState().markConversationSeen('conv', 'run-1')
+    expect(store.getState().conversations).toBe(unread)
+    api.markConversationSeen.mockResolvedValueOnce([conv])
+    const pending = store.getState().markConversationSeen('conv', 'run-1')
+    store.setState({ getApi: () => null })
+    await pending
+    expect(store.getState().conversations).toBe(unread)
+  })
+})
 
 describe('ACP 思考档保存', () => {
   it('失败时恢复已确认档位，其他会话不受影响', async () => {
