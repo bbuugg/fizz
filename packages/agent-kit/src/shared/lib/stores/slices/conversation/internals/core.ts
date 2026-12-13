@@ -447,7 +447,7 @@ export function createConversationCore(deps: ConvDeps) {
                 backend: target?.backend,
                 configId: target?.configId,
                 modelId: target?.modelId,
-                ...(switching ? { acpModes: undefined, acpThoughtLevel: undefined, acpSessionId: undefined, acpContextUsage: undefined } : {}),
+                ...(switching ? { acpModes: undefined, acpThoughtLevel: undefined, acpOptions: undefined, acpSessionId: undefined, acpContextUsage: undefined } : {}),
                 ...(contextWindow !== undefined ? { contextWindow } : {}),
               }
             : c,
@@ -476,8 +476,10 @@ export function createConversationCore(deps: ConvDeps) {
     };
     // 同一会话的快速切换串行发出，服务端最终模型必须是用户最后一次选择。
     const previous = targetWrites.get(conversationId);
-    const write = (previous ? previous.then(send, send) : send())
-      .then((result) => {
+    const save = previous ? previous.then(send, send) : send();
+    targetWrites.set(conversationId, save);
+    void save
+      .then(async (result) => {
         if (targetRequests.get(conversationId) !== request) return;
         if (result?.conversation) {
           const conversation = result.conversation;
@@ -488,11 +490,38 @@ export function createConversationCore(deps: ConvDeps) {
           writeSlice(conversationId, (slice) => slice.streaming || slice.request
             ? slice : { ...slice, messages });
         }
-        const snapshot = result?.acpSessionState;
+        let snapshot = result?.acpSessionState;
+        // 切 Agent 只保存绑定，不激活正式会话。用模型探针补齐右栏，保留绑定中已有的选择。
+        const bound = result?.conversation;
+        if (switching && !snapshot && bound?.backend === 'acp' && bound.configId && bound.modelId) {
+          // 握手已结束，读取选项期间允许继续切模型，不让下一笔写入等待探针。
+          switchingTargets.delete(conversationId);
+          writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: false }));
+          try {
+            const probe = getCachedAcpCapabilities(bound.configId, bound.modelId) ??
+              await api.probeAcpCapabilities(bound.configId, bound.modelId);
+            if (targetRequests.get(conversationId) !== request) return;
+            setCachedAcpCapabilities(bound.configId, bound.modelId, probe);
+            const binding = bound.acpBindings?.find((item) => item.agentId === bound.configId);
+            const restored = binding?.modelId === bound.modelId ? bound : undefined;
+            snapshot = {
+              modes: restored?.acpModes ?? probe.modes,
+              thoughtLevel: restored?.acpThoughtLevel ?? probe.thoughtLevel,
+              options: restored?.acpOptions ?? { options: probe.options ?? [] },
+            };
+          } catch (error) {
+            // 目标已经保存成功，探测失败只提示配置错误，不能回滚目标。
+            if (targetRequests.get(conversationId) === request) {
+              writeSlice(conversationId, (slice) => ({ ...slice, acpConfigError: errorMessage(error) }));
+            }
+            return;
+          }
+        }
         if (snapshot) {
           set((state) => ({ conversations: state.conversations.map((c) =>
             c.id === conversationId && c.backend === target?.backend && c.configId === target?.configId && c.modelId === target?.modelId
-              ? { ...c, acpModes: snapshot.modes ?? undefined, acpThoughtLevel: snapshot.thoughtLevel ?? undefined }
+              ? { ...c, acpModes: snapshot.modes ?? undefined, acpThoughtLevel: snapshot.thoughtLevel ?? undefined,
+                  ...(snapshot.options !== undefined ? { acpOptions: snapshot.options ?? undefined } : {}) }
               : c
           ) }));
         }
@@ -509,16 +538,14 @@ export function createConversationCore(deps: ConvDeps) {
       .finally(() => {
         if (targetRequests.get(conversationId) !== request) return;
         targetRequests.delete(conversationId);
-        if (switching) {
-          switchingTargets.delete(conversationId);
+        if (switching && switchingTargets.delete(conversationId)) {
           writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: false }));
         }
-        if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
+        if (targetWrites.get(conversationId) === save) targetWrites.delete(conversationId);
         if (get().slices[conversationId]?.acpConfigLoading) {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigLoading: false }));
         }
       });
-    targetWrites.set(conversationId, write);
   };
 
   /** 把会话的思考强度持久化（fire-and-forget，同 persistTarget 的约定） */
