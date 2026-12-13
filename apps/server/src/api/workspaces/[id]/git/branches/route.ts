@@ -1,5 +1,5 @@
 /**
- * 源代码管理（git）：分支清单（本地 + 远端，检出用）。
+ * 源代码管理（git）：本地 / 远端分支与标签清单。
  * GET /api/workspaces/:id/git/branches[?prune=1]
  *
  * `prune=1` 时顺带`git fetch --prune --all`，把远端已删的分支从列表里抹掉。
@@ -9,7 +9,7 @@
 import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage, workspaceRepoRoot } from '@/lib/workspace-repo'
 import { jsonError } from '@/app/api/_lib/auth'
-import { git, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
+import { git, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
 
 export async function GET(
   request: Request,
@@ -29,15 +29,21 @@ export async function GET(
     await pruneRemoteRefs(root, 15_000, exec)
   }
 
-  const [local, remote, current] = await Promise.all([
+  const [local, remote, current, head, tagRefs] = await Promise.all([
     git(root, ['for-each-ref', 'refs/heads', '--format=%(refname:short)'], exec),
     git(root, ['for-each-ref', 'refs/remotes', '--format=%(refname:short)'], exec),
-    git(root, ['branch', '--show-current'], exec)
+    git(root, ['branch', '--show-current'], exec),
+    git(root, ['rev-parse', '--verify', 'HEAD'], exec),
+    git(root, [
+      'for-each-ref', 'refs/tags',
+      '--format=%(refname:short)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)'
+    ], exec)
   ])
   const lines = (text: string): string[] =>
     text.split('\n').map((s) => s.trim()).filter(Boolean)
   const result: GitBranchesResult = {
     current: current.stdout.trim() || null,
+    head: head.ok ? head.stdout.trim() || null : null,
     branches: lines(local.stdout),
     /*
      * ⚠️ 过滤掉 `refs/remotes/<remote>/HEAD`。
@@ -47,7 +53,8 @@ export async function GET(
      * 判永远判不到，列表里会多出一条叫 `origin` 的假分支，点它等于检出 `origin/HEAD`
      * （还会进分离头指针）。远端跟踪分支的短名一定带 `<remote>/`，按「有没有 `/`」判最稳。
      */
-    remotes: lines(remote.stdout).filter((r) => r.includes('/') && !r.endsWith('/HEAD'))
+    remotes: lines(remote.stdout).filter((r) => r.includes('/') && !r.endsWith('/HEAD')),
+    tags: tagRefs.ok ? parseTagRefs(tagRefs.stdout) : []
   }
   return Response.json(result)
 }

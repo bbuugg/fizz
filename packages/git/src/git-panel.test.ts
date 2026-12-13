@@ -4,6 +4,7 @@ import {
   commitShow,
   git,
   gitLog,
+  parseTagRefs,
   parseLogOutput,
   parseRemoteV,
   type GitExec
@@ -70,6 +71,23 @@ describe('parseLogOutput', () => {
     expect(args).toContain('--skip=40')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%ae')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cI')
+  })
+})
+
+describe('parseTagRefs', () => {
+  it('读取轻量与附注标签的 commit，并跳过非 commit 标签', () => {
+    const light = 'a'.repeat(40)
+    const tagObject = 'b'.repeat(40)
+    const peeled = 'c'.repeat(40)
+    expect(parseTagRefs([
+      `v1.0\0${light}\0commit\0\0`,
+      `v2.0\0${tagObject}\0tag\0${peeled}\0commit`,
+      `blob-tag\0${tagObject}\0blob\0\0`,
+      '',
+    ].join('\n'))).toEqual([
+      { name: 'v1.0', commit: light },
+      { name: 'v2.0', commit: peeled },
+    ])
   })
 })
 

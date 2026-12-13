@@ -737,7 +737,12 @@ export function GitPanel({
     }, undefined, 'commit')
   }
 
-  const branchLabel = status?.branch ?? (status?.detached ? t('分离头指针') : t('（无分支）'))
+  const checkedOutTag = branches?.tags.find((tag) => tag.commit === branches.head)
+  const branchLabel = status?.branch ?? (
+    status?.detached
+      ? checkedOutTag ? t('标签：{name}', { name: checkedOutTag.name }) : t('分离头指针')
+      : t('（无分支）')
+  )
   /** 贮藏栈（最近一次在前）；不是仓库 / 还没加载完时是空数组 */
   const stashes = status?.stashes ?? []
   const canCommit = !!message.trim() && stagedChanges.length > 0 && !busy

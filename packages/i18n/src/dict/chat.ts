@@ -542,6 +542,13 @@ export const CHAT: Record<string, string> = {
   '正在上传 {name}，点击取消': 'Uploading {name} — click to cancel',
   '{name} 上传失败': '{name} failed to upload',
   '分支': 'Branch',
+  '标签': 'Tag',
+  '搜索分支或标签': 'Search branches or tags',
+  '搜索起点分支或标签': 'Search base branch or tag',
+  '标签：{name}': 'Tag: {name}',
+  '复制标签名': 'Copy tag name',
+  '复制标签名 {name}': 'Copy tag name {name}',
+  '已复制标签名': 'Tag name copied',
   '默认模型': 'Default model',
   '尚未检出分支': 'No branch checked out',
   // 会话行第三行的「git 位」：没有分支可写时写状态（见 features/chat/workspace-git-line.ts）

@@ -37,7 +37,7 @@
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { simpleGit, type SimpleGit } from 'simple-git'
-import type { GitCommitDiffResult, GitCommitFileStat, GitLogResult } from './types'
+import type { GitCommitDiffResult, GitCommitFileStat, GitLogResult, GitTagRef } from './types'
 
 // 见头注释第 3 条：进程级兜底禁用 git 的终端凭据提示
 if (process.env.GIT_TERMINAL_PROMPT === undefined) {
@@ -65,6 +65,18 @@ export type GitExec = (
   args: string[],
   opts?: { timeoutMs?: number }
 ) => Promise<GitRun>
+
+/** 解析 `for-each-ref` 输出；过滤非 commit 标签，并取 annotated tag 的 peeled commit。 */
+export function parseTagRefs(output: string): GitTagRef[] {
+  return output
+    .split('\n')
+    .map((line) => {
+      const [name, object, objectType, peeled, peeledType] = line.split('\0')
+      const commit = peeledType === 'commit' ? peeled : objectType === 'commit' ? object : ''
+      return name && commit ? { name, commit } : null
+    })
+    .filter((tag): tag is GitTagRef => tag !== null)
+}
 
 /**
  * 造一个面向某目录的 simple-git 客户端。每次调用新建一个实例：
