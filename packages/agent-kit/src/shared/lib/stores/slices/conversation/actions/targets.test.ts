@@ -337,6 +337,23 @@ describe('setChatTarget：作用域', () => {
 
 // 防回归：模型卡只能用当前模型的档位，迟到响应不能串会话、串模型或复活已删除的能力。
 describe('ACP 模型卡配置同步', () => {
+  const options = [{ configId: 'fast', name: 'Fast', kind: 'boolean' as const, current: true, options: [] }]
+
+  it('已有会话首次切到 ACP 模型，一次点击就填充右栏', async () => {
+    const { api, slice, conversationOf } = makeStore()
+    const target = { backend: 'acp' as const, configId: 'opencode', modelId: 'model-first' }
+    api.setConversationTarget.mockResolvedValueOnce({ conversation: {
+      ...target, id: OTHER, workspaceId: 'ws', title: '对话', messages: [], createdAt: 0, updatedAt: 0,
+    } })
+    api.probeAcpCapabilities.mockResolvedValueOnce({ ...capability(['high']), options })
+    const change = slice.setChatTarget as (value: typeof target, scope: string) => void
+    change(target, OTHER)
+    await vi.waitFor(() => expect(conversationOf(OTHER).acpOptions).toEqual({ options }))
+    expect(conversationOf(OTHER).acpThoughtLevel).toEqual(effort(['high']))
+    expect(api.setConversationTarget).toHaveBeenCalledTimes(1)
+    expect(api.probeAcpCapabilities).toHaveBeenCalledWith('opencode', 'model-first')
+  })
+
   it.each([{ loading: true, error: null }, { loading: false, error: '读取失败' }, { loading: false, error: null }])(
     '模式草稿拒绝未就绪配置或无效候选：%j', ({ loading, error }) => {
       const { state, slice } = makeStore()
@@ -373,13 +390,34 @@ describe('ACP 模型卡配置同步', () => {
     api.setConversationTarget.mockReturnValueOnce(first.promise)
     change({ backend: 'acp', configId: 'agent', modelId: 'new-model' }, OTHER)
     expect((state.slices as Record<string, { acpConfigLoading: boolean }>)[OTHER].acpConfigLoading).toBe(true)
-    first.resolve({ acpSessionState: { modes: null, thoughtLevel: effort(['medium', 'max']) } })
+    first.resolve({ acpSessionState: { modes: null, thoughtLevel: effort(['medium', 'max']), options: { options } } })
     await vi.waitFor(() => expect(conversationOf(OTHER).acpThoughtLevel).toEqual(effort(['medium', 'max'])))
-    api.setConversationTarget.mockResolvedValueOnce({ acpSessionState: { modes: null, thoughtLevel: null } })
+    expect(conversationOf(OTHER).acpOptions).toEqual({ options })
+    api.setConversationTarget.mockResolvedValueOnce({ acpSessionState: { modes: null, thoughtLevel: null, options: null } })
     change({ backend: 'acp', configId: 'agent', modelId: 'plain' }, OTHER)
     await vi.waitFor(() => expect(conversationOf(OTHER).acpThoughtLevel).toBeUndefined())
+    expect(conversationOf(OTHER).acpOptions).toBeUndefined()
     expect(api.probeAcpCapabilities).not.toHaveBeenCalled()
     expect(conversationOf(FOCUS).modelId).toBe('model-a')
+  })
+
+  it('首次探测未完成时仍能换模型，迟到的选项不能覆盖新模型', async () => {
+    const { api, slice, conversationOf } = makeStore()
+    const target = { backend: 'acp' as const, configId: 'opencode', modelId: 'slow' }
+    const probe = deferred<AcpProbeResult>()
+    api.probeAcpCapabilities.mockReturnValueOnce(probe.promise)
+    api.setConversationTarget.mockResolvedValueOnce({ conversation: {
+      ...target, id: OTHER, workspaceId: 'ws', title: '对话', messages: [], createdAt: 0, updatedAt: 0,
+    } }).mockResolvedValueOnce({ acpSessionState: { modes: null, thoughtLevel: effort(['max']), options: null } })
+    const change = slice.setChatTarget as (value: typeof target, scope: string) => void
+    change(target, OTHER)
+    await vi.waitFor(() => expect(api.probeAcpCapabilities).toHaveBeenCalled())
+    change({ ...target, modelId: 'latest' }, OTHER)
+    await vi.waitFor(() => expect(conversationOf(OTHER).acpThoughtLevel).toEqual(effort(['max'])))
+    probe.resolve({ ...capability(['low']), options })
+    await probe.promise
+    expect(conversationOf(OTHER).acpOptions).toBeUndefined()
+    expect(conversationOf(OTHER).modelId).toBe('latest')
   })
 
   it('快速换模型串行保存，旧响应不能覆盖最终模型和思考档', async () => {
