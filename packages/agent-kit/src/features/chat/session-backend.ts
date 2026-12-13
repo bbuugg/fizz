@@ -66,13 +66,10 @@ export function attachmentsSupported(app: AgentApp): boolean {
   const conversation = app.conversations.find(
     (c) => c.id === app.activeConversationId,
   );
-  const backend = conversation
-    ? conversation.backend
-    : app.chatTarget?.backend;
-  if (backend !== "acp") return true;
-  const agentId = conversation
-    ? conversation.configId
-    : app.chatTarget?.configId;
+  // 附件属于下一条消息，按预选目标判断。当前轮的插话和审批仍由原会话绑定决定。
+  const target = app.chatTarget ?? conversation;
+  if (target?.backend !== "acp") return true;
+  const agentId = target.configId;
   if (!agentId) return true;
   return app.acpAgents.find((a) => a.id === agentId)?.imageInput !== false;
 }

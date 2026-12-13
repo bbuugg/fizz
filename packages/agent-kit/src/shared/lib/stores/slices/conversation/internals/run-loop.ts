@@ -416,6 +416,25 @@ export function createConversationRunLoop(ctx: ConvCore) {
     frame: ChatStreamFrame,
   ): void => {
     if (frame.type === "start") {
+      // start 可能早于会话清单推送。先对齐已确认的绑定，再消费相同的预选，避免接着入队用回旧 Agent。
+      const started = frame.userMessage?.agentTarget;
+      const pending = readSlice(conversationId).nextAgentTarget;
+      const confirmed = pending && started && pending.backend === started.backend &&
+        pending.configId === started.configId && pending.modelId === started.modelId;
+      if (confirmed) {
+        set((state) => ({
+          conversations: state.conversations.map((c) => {
+            if (c.id !== conversationId || (c.backend === started.backend && c.configId === started.configId)) return c;
+            const binding = started.backend === 'acp'
+              ? c.acpBindings?.find((b) => b.agentId === started.configId) : undefined;
+            return {
+              ...c, backend: started.backend, configId: started.configId, modelId: started.modelId,
+              acpSessionId: binding?.sessionId, acpModes: binding?.modes, acpOptions: binding?.options,
+              acpThoughtLevel: binding?.thoughtLevel, acpContextUsage: undefined,
+            };
+          }),
+        }));
+      }
       // 回放 / 服务端确认的 requestId 落回当前轮（stop 用它调 /api/chat/abort）
       writeSlice(conversationId, (s) => {
         let messages = s.messages;
@@ -432,6 +451,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
         return {
           ...s,
           messages,
+          ...(confirmed && s.nextAgentTarget === pending ? { nextAgentTarget: undefined } : {}),
           request: s.request ? { ...s.request, id: frame.requestId } : s.request,
           /**
            * 服务端（队列泵）替我们开跑的这条用户消息：这不是本地发起的轮次，没有
@@ -1127,6 +1147,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
      */
     const draftTabKey = !resolveConvId(scope) ? sourceTabKey : undefined;
     if (draftTabKey && !get().conversationDrafts[draftTabKey]) return false;
+    const nextAgentTarget = readSlice(resolveConvId(scope)).nextAgentTarget;
     const scoped = get().scopedSettingsOf(resolveConvId(scope), draftTabKey);
 
     /**
@@ -1142,9 +1163,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
       if (!conversationId) {
         const sourceConversationId = resolveConvId(undefined);
         const sourceWorkspaceId = get().activeWorkspaceId;
-        // 「开始新对话」页发送即建会话：会话类型在创建时就按当前选中的目标定死 ——
-        // 选的是 ACP agent（或其模型）就是 acp 会话（agent 从此绑定、acpSessionId 后续回填），
-        // 选的是 AI 模型（或默认）就是内置 agent 会话。类型落库后不能再换，模型可换。
+        // 「开始新对话」页发送即建会话，按当前选择建立首个 Agent 绑定。
         const { chatTarget } = scoped;
         /**
          * 建会话这段空窗要让输入框看得见（发送钮转圈）：ACP 要起外部 agent 进程 +
@@ -1200,7 +1219,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
 
       if (readSlice(conversationId).preparingSend) return false;
       const conversation = get().conversations.find((c) => c.id === conversationId);
-      if (conversation?.backend === "acp" && conversation.acpSessionId) {
+      // 预选了另一个 Agent 时，无需为即将离开的 ACP 绑定恢复进程。
+      if (!nextAgentTarget && conversation?.backend === "acp" && conversation.acpSessionId) {
         const id = conversationId;
         const slice = readSlice(id);
         if (slice.preparingSend || slice.streaming || get().runningConversations[id]) return false;
@@ -1295,7 +1315,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
       const stored = get().conversations.find((c) => c.id === conversationId);
       const unchanged = !!stored && stored.backend === chatTarget.backend &&
         stored.configId === chatTarget.configId && stored.modelId === chatTarget.modelId;
-      if (!unchanged) persistTarget(conversationId, chatTarget);
+      // 运行中预选的跨 Agent 目标随本次请求直接应用，避免 PATCH 与 startTurn 争用启动锁。
+      if (!unchanged && !nextAgentTarget) persistTarget(conversationId, chatTarget);
     }
     // 用户消息 + 空助手消息落进**这个会话自己的现场**；从现在起它就是真源
     // 对账基准：这一轮开跑前本地有多少条消息（断线失败后拿它判断服务端有没有存下这一轮）

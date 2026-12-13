@@ -25,6 +25,7 @@ vi.mock('@fizz/agent-kit/features/chat/ContextWindowSlider', () => ({
     return createElement('span', null, '本会话上下文窗口')
   },
 }))
+vi.mock('@fizz/agent-kit/shared/hooks/useIsMobile', () => ({ useIsMobile: () => false }))
 vi.mock('@fizz/agent-kit/shared/hooks/use-app-context', () => ({
   useConversationPanelContext: () => ({ openSettingsTab: vi.fn() }),
 }))
@@ -72,9 +73,21 @@ describe('工作区的模型选择范围', () => {
     expect(mocks.picker?.lockedAgent).toBeUndefined()
   })
 
+  it('本地会话生成中仍可选择下一条消息的 Agent', () => {
+    const { app } = render({
+      activeConversationId: 'busy', streaming: true, runningConversations: { busy: true },
+      conversations: [{ id: 'busy', backend: 'builtin', workspaceId: 'local' }] as AgentApp['conversations'],
+      workspaces,
+    })
+    const target = { backend: 'acp', configId: 'agent' }
+    expect(mocks.picker).toMatchObject({ agentLocked: false, showAcp: true })
+    mocks.picker?.onChange?.(target)
+    expect(app.setChatTarget).toHaveBeenCalledWith(target)
+  })
+
   it('本地项目仍可返回一级切换 Agent', () => {
     render({ workspaces, activeWorkspaceId: 'local' })
-    expect(mocks.picker).toMatchObject({ showAcp: true, agentLocked: false })
+    expect(mocks.picker).toMatchObject({ desktopColumns: true, showAcp: true, agentLocked: false })
   })
 })
 

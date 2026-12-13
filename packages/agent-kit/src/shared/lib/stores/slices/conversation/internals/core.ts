@@ -189,7 +189,8 @@ export function createConversationCore(deps: ConvDeps) {
       : undefined;
     if (!conv) return { ...s.draftSettings };
     return {
-      chatTarget: targetFromConversation(conv),
+      // 服务端清单只描述当前绑定。排队和手动发送都要带上本会话预选的下一轮目标。
+      chatTarget: targetFromConversation(s.slices[conv.id]?.nextAgentTarget ?? conv),
       reasoningEffort: conv.reasoningEffort ?? null,
       contextWindow: conv.contextWindow ?? null,
       mcpServerIds: conv.mcpServerIds ?? [],
@@ -424,12 +425,23 @@ export function createConversationCore(deps: ConvDeps) {
     if (!api) return;
     // 切 Agent 的握手期间冻结目标；同 Agent 的快速换模型仍走下方串行队列。
     if (switchingTargets.has(conversationId)) return;
-    const request = Symbol();
     const before = get().conversations.find((conversation) => conversation.id === conversationId);
     // 中间切模可能被跳过，但它乐观收窄的窗口已是最终选择的一部分，必须随最后一笔落盘。
     const nextContextWindow = contextWindow ?? before?.contextWindow;
     const switching = !!before && (before.backend !== target?.backend ||
       (target?.backend === 'acp' && before.configId !== target.configId));
+    const slice = readSlice(conversationId);
+    if (switching && target && (slice.streaming || get().runningConversations[conversationId])) {
+      // 保留本轮的 ACP 绑定、审批和历史。下一条消息已有完整目标，服务端在启动时切换。
+      writeSlice(conversationId, (s) => ({ ...s, nextAgentTarget: target }));
+      return;
+    }
+    if (slice.nextAgentTarget) {
+      writeSlice(conversationId, (s) => ({ ...s, nextAgentTarget: undefined }));
+      if (before && before.backend === target?.backend && before.configId === target?.configId &&
+          before.modelId === target?.modelId) return;
+    }
+    const request = Symbol();
     targetRequests.set(conversationId, request);
     if (switching) {
       switchingTargets.add(conversationId);

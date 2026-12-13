@@ -1,7 +1,16 @@
 /** 回归：ACP 工具条不隐藏 MCP；发送准备要说明启动 / 恢复，不能只转圈或把恢复说成创建。 */
 import { describe, expect, it } from 'vitest'
 import type { AgentApp } from '../../shared/hooks/useAgentApp'
-import { composerSendingState, composerToolbarState } from './session-backend'
+import { attachmentsSupported, composerSendingState, composerToolbarState, turnIsAcp } from './session-backend'
+
+it('图片附件按新预选的 Agent 判断，运行中的插话仍依据当前绑定', () => {
+  const app = {
+    activeConversationId: 'c', conversations: [{ id: 'c', backend: 'builtin' }],
+    chatTarget: { backend: 'acp', configId: 'text' }, acpAgents: [{ id: 'text', imageInput: false }],
+  } as AgentApp
+  expect(attachmentsSupported(app)).toBe(false)
+  expect(turnIsAcp(app)).toBe(false)
+})
 
 describe('composerSendingState', () => {
   const draft: Parameters<typeof composerSendingState>[0] = {
