@@ -58,6 +58,7 @@ import {
   type WakeLockMode
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { AppUpdateSection } from './AppUpdateSection'
+import { NotificationSoundSettings } from './NotificationSoundSettings'
 import {
   Segmented,
   type SegmentedOption
@@ -158,7 +159,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
       return
     }
     saveNotifyEnabled(true)
-    if (permission !== 'granted') {
+    if (supported && permission !== 'granted') {
       const result = await requestNotifyPermission()
       setPermission(result)
     }
@@ -243,25 +244,14 @@ export function GeneralTab({ app }: { app: AgentApp }) {
           {tr('后台走系统通知，前台走应用内提示。')}
           {nativeShell && tr(' 安卓端为本地通知，App 被系统清理后收不到。')}
         </p>
-        {supported ? (
+        <div className="flex items-center gap-3">
+          <Switch id="notify-enabled" aria-label={tr('结束通知')} checked={notifyEnabled} onCheckedChange={onToggle} />
+          <label htmlFor="notify-enabled" className="text-xs text-muted-foreground">
+            {!notifyEnabled ? tr('已关闭') : permission === 'granted' ? tr('已开启') : tr('已开启（前台为应用内提示）')}
+          </label>
+        </div>
+        {notifyEnabled && (supported ? (
           <>
-            <div className="flex items-center gap-3">
-              <Switch
-                id="notify-enabled"
-                checked={notifyEnabled}
-                onCheckedChange={onToggle}
-              />
-              {/* 开关 = 总偏好。授权只决定**后台**那条系统通知能不能发：前台的应用内
-                  toast 不需要任何授权，所以「未授权」不等于「已关闭」，别再拿 permission
-                  —— 只看权限的话，「授权了但把开关关了」会与偏好自相矛盾 */}
-              <label htmlFor="notify-enabled" className="text-xs text-muted-foreground">
-                {!notifyEnabled
-                  ? tr('已关闭')
-                  : permission === 'granted'
-                    ? tr('已开启')
-                    : tr('已开启（前台为应用内提示）')}
-              </label>
-            </div>
             {permission === 'denied' && (
               <p className="text-xs leading-4 text-muted-foreground">
                 {nativeShell
@@ -292,7 +282,8 @@ export function GeneralTab({ app }: { app: AgentApp }) {
           <p className="text-xs leading-4 text-muted-foreground">
             {tr('浏览器不支持系统通知，只有前台提示')}
           </p>
-        )}
+        ))}
+        {notifyEnabled && <NotificationSoundSettings nativeShell={nativeShell} />}
       </section>
 
       <section className="space-y-2">

@@ -16,6 +16,7 @@ import type { ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { t } from '@fizz/i18n'
 import { Progress } from '@fizz/ui/progress'
+import { monitorTrend } from './monitor-trend'
 
 /**
  * 负载分级：按百分比把指标分成「正常 / 偏高 / 很高」三档，每档一个语义色。
@@ -81,27 +82,23 @@ export const pct = (n: number): number => Math.round(n)
 export const pctText = (n: number | null): string => (n == null ? '—' : `${pct(n)}%`)
 
 // ---------------------------------------------------------------------------
-// 迷你趋势折线：内联 SVG，两条线（CPU 实线 / 内存虚线），viewBox 横向拉伸
+// 迷你趋势折线：单实线或实线 + 虚线，viewBox 横向拉伸
 // ---------------------------------------------------------------------------
 
 export function Sparkline({
-  cpu,
-  mem,
+  label,
+  solid,
+  dashed = [],
+  scale = 'percent',
   height = 44
 }: {
-  cpu: number[]
-  mem: number[]
+  label: string
+  solid: (number | undefined)[]
+  dashed?: (number | undefined)[]
+  scale?: 'percent' | 'auto'
   height?: number
 }) {
-  const n = Math.max(cpu.length, mem.length, 2)
-  const toPoints = (arr: number[]): string =>
-    arr
-      .map((v, i) => {
-        const x = (i / (n - 1)) * 100
-        const y = height - (Math.min(Math.max(v, 0), 100) / 100) * height
-        return `${x.toFixed(2)},${y.toFixed(2)}`
-      })
-      .join(' ')
+  const { solidPath, dashedPath } = monitorTrend(solid, dashed, height, scale)
 
   return (
     <svg
@@ -110,23 +107,25 @@ export function Sparkline({
       style={{ height }}
       className="w-full"
       role="img"
-      aria-label="CPU 与内存近期占用趋势"
+      aria-label={label}
     >
-      <polyline
-        points={toPoints(cpu)}
+      <path
+        d={solidPath}
         fill="none"
         stroke="var(--foreground)"
         strokeWidth={1.5}
         vectorEffect="non-scaling-stroke"
       />
-      <polyline
-        points={toPoints(mem)}
-        fill="none"
-        stroke="var(--muted-foreground)"
-        strokeWidth={1.5}
-        strokeDasharray="3 3"
-        vectorEffect="non-scaling-stroke"
-      />
+      {dashedPath && (
+        <path
+          d={dashedPath}
+          fill="none"
+          stroke="var(--muted-foreground)"
+          strokeWidth={1.5}
+          strokeDasharray="3 3"
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
     </svg>
   )
 }

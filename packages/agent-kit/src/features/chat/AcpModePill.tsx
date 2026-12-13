@@ -29,7 +29,8 @@ function acpModeState(app: AgentApp) {
       ? app.draftAcp : null;
   const agentId = conversation?.backend === "acp" ? conversation.configId : draft?.agentId;
   const agent = app.acpAgents.find((a) => a.id === agentId);
-  const modes = conversation?.acpModes ?? draft?.modes;
+  const modeOption = conversation?.acpModes ?? draft?.modes;
+  const modes = modeOption?.configId ? modeOption : undefined;
   const chosen = draft?.mode ?? modes?.current;
   const currentId = modes?.available.some((mode) => mode.id === chosen) ? chosen : modes?.current;
   const loading = !!draft?.loading || (!!conversation && !!app.acpConfigLoading);

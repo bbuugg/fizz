@@ -1,11 +1,11 @@
 /**
  * waitingIndicatorSlot 的判据：本轮还没有任何 part → 就是在等模型（显示状态行）；
  * 尾段自己有「正在进行」的观感（正文在流 / 思考在闪 / 工具在跑）→ 只占位撑高度。
- * 防回归：工具之后的空格 / 零宽正文不渲染，不能把底部等待提示也遮掉。
+ * 防回归：正文停更后补回等待提示，继续出字或收尾时撤销。工具后的空白仍然跳过。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMessagePart } from '@fizz/contracts/types'
-import { waitingIndicatorSlot } from './waiting-indicator'
+import { scheduleTextPause, waitingIndicatorSlot } from './waiting-indicator'
 import { applyEvent } from './parts'
 
 const text = (value = '你好'): AgentMessagePart => ({ type: 'text', text: value })
@@ -16,6 +16,50 @@ const toolOnce = (output?: string): AgentMessagePart => ({
   toolName: 'read',
   input: {},
   ...(output === undefined ? {} : { output })
+})
+
+describe('正文输出间隙', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('正文停更后恢复提示，新正文到达时立刻撤掉上一帧的提示', () => {
+    const parts = [reasoning(), text('我会先查一下。')]
+    expect(waitingIndicatorSlot(parts, parts)).toBe('status')
+    const next = applyEvent(parts, { type: 'text-delta', delta: '查到了。' })
+    expect(waitingIndicatorSlot(next, parts)).toBe('placeholder')
+    expect(waitingIndicatorSlot(applyEvent(parts, { type: 'reasoning-delta', delta: '继续' }), parts))
+      .toBe('placeholder')
+  })
+
+  it('从最后一次出字重新计时，满一秒才提示', () => {
+    vi.useFakeTimers()
+    const onPause = vi.fn()
+    const parts = [text()]
+    const cancel = scheduleTextPause(parts, onPause)
+    vi.advanceTimersByTime(800)
+    cancel?.()
+    const next = applyEvent(parts, { type: 'text-delta', delta: '！' })
+    scheduleTextPause(next, onPause)
+    vi.advanceTimersByTime(999)
+    expect(onPause).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(onPause).toHaveBeenCalledExactlyOnceWith(next)
+  })
+
+  it('进入工具、思考、压缩或结束时取消计时，旧提示不会重新出现', () => {
+    vi.useFakeTimers()
+    const onPause = vi.fn()
+    const parts = [text()]
+    const cancel = scheduleTextPause(parts, onPause)
+    cancel?.()
+    const pending: AgentMessagePart[] = [toolOnce(), reasoning(), { type: 'compaction-summary', text: '' }]
+    for (const part of pending) {
+      const next = [...parts, part]
+      expect(waitingIndicatorSlot(next, parts)).toBe('placeholder')
+      expect(scheduleTextPause(next, onPause)).toBeUndefined()
+    }
+    vi.advanceTimersByTime(2000)
+    expect(onPause).not.toHaveBeenCalled()
+  })
 })
 
 describe('waitingIndicatorSlot', () => {

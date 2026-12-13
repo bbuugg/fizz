@@ -51,10 +51,11 @@ describe('ACP 模式路由', () => {
     expect(mock.refresh).toHaveBeenCalledWith('conv', 'agent')
   })
 
-  it('当前快照走旧 Session Modes 时，不能把过期 configId 补回去', async () => {
-    mock.snapshot.mockReturnValue({ modes: { available, current: 'vendor:plan' } })
+  it('切换响应移除 mode 时不再保存旧模式', async () => {
+    mock.snapshot.mockReturnValue({ modes: null, configOptionsKnown: true })
     await POST(request(), params())
-    expect(mock.save).toHaveBeenCalledWith('conv', { acpModes: { current: 'vendor:plan', available } })
+    expect(mock.save).not.toHaveBeenCalled()
+    expect(mock.refresh).toHaveBeenCalledWith('conv', 'agent')
   })
 
   it('Agent 拒绝时不保存也不刷新', async () => {

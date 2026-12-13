@@ -29,6 +29,14 @@ describe('ACP 配置快照合并', () => {
     const mode: AcpModesState = { configId: 'mode', available: [{ id: 'build' }], current: 'build' }
     expect(mergeAcpModes(mode, null, true)).toBeUndefined()
   })
+  it('完整配置没有 mode 时清除历史 Session Modes，保留有效的思考档选择', () => {
+    const acpModes = { available: [{ id: 'high' }], current: 'high' }
+    expect(mergeAcpModes(acpModes as AcpModesState, null, false)).toBeUndefined()
+    mock.getConversation.mockReturnValue({ backend: 'acp', configId: 'agent', acpModes, acpThoughtLevel: thought() })
+    mock.snapshot.mockReturnValue({ modes: null, thoughtLevel: thought(['low', 'high'], 'high'), configOptionsKnown: true })
+    refreshAcpSessionState('conv', 'agent')
+    expect(mock.save).toHaveBeenCalledWith('conv', { acpModes: null, acpThoughtLevel: thought() })
+  })
   it('完整配置没有思考档时显式清除落盘旧值，并订阅后续通知', () => {
     mock.snapshot.mockReturnValue({ modes: null, thoughtLevel: null, configOptionsKnown: true })
     refreshAcpSessionState('conv', 'agent')
@@ -51,7 +59,7 @@ describe('ACP 配置快照合并', () => {
       configId: 'mode', name: 'Old', available: [{ id: 'build' }], current: 'build',
     }
     expect(mergeAcpModes(prev, { ...prev, name: 'Session Mode' })?.name).toBe('Session Mode')
-    expect(mergeAcpModes(prev, { available: [{ id: 'build' }], current: 'build' })?.name)
+    expect(mergeAcpModes(prev, { configId: 'mode', available: [{ id: 'build' }], current: 'build' })?.name)
       .toBeUndefined()
   })
   it('思考档名字同样跟 agent 最新清单走', () => {

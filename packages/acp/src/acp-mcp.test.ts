@@ -40,7 +40,7 @@ beforeEach(() => {
     nextUpdate: vi.fn(async () => ({ kind: 'stop' as const, stopReason: 'end_turn' })),
     drainAll: vi.fn(() => []),
   }
-  const result = { source, configOptions: null, modes: null }
+  const result = { source, configOptions: null }
   mock.connection = {
     version: 'v1',
     initialize: vi.fn(async () => ({
@@ -49,7 +49,7 @@ beforeEach(() => {
     })),
     newSession: vi.fn(async () => result), resumeSession: vi.fn(async () => result),
     forkSession: vi.fn(async () => result), closeSession: vi.fn(), cancelTurn: vi.fn(),
-    setConfigOption: vi.fn(), setMode: vi.fn(), listSessions: vi.fn(), deleteSession: vi.fn(),
+    setConfigOption: vi.fn(), listSessions: vi.fn(), deleteSession: vi.fn(),
     login: vi.fn(), logout: vi.fn(), close: vi.fn(),
   }
 })
@@ -65,8 +65,10 @@ describe('ACP 唤醒回放与新轮次隔离', () => {
       source.handleUpdate(textUpdate(reply))
       return 'end_turn'
     })
-    const result = { source, configOptions: null,
-      modes: { currentModeId: 'build', availableModes: [{ id: 'build' }, { id: 'plan' }] } }
+    const result = { source, configOptions: [{
+      id: 'mode', type: 'select', category: 'mode', currentValue: 'build',
+      options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }],
+    }] }
     vi.mocked(mock.connection.resumeSession).mockImplementation(async () => {
       source.handleUpdate(textUpdate('上一轮回复'))
       return result
@@ -112,13 +114,14 @@ describe('ACP 唤醒回放与新轮次隔离', () => {
     const events: AgentStreamEvent[] = []
     await runAcpAgent({ ...options, loadSessionId: 'session', modeId: 'plan',
       onSessionCreated: () => {
-        vi.mocked(mock.connection.setMode).mockImplementationOnce(async () => {
+        vi.mocked(mock.connection.setConfigOption).mockImplementationOnce(async () => {
           source.handleUpdate(textUpdate('配置同步期间的旧回复'))
+          return null
         })
       },
       onEvent: (event) => events.push(event),
     })
-    expect(mock.connection.setMode).toHaveBeenCalledWith('session', 'plan')
+    expect(mock.connection.setConfigOption).toHaveBeenCalledWith('session', 'mode', 'plan')
     expect(events.filter((event) => event.type === 'text-delta')).toEqual([
       { type: 'text-delta', delta: '本轮回复' },
     ])

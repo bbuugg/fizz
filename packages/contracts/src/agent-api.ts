@@ -405,9 +405,8 @@ export const API_ROUTES = {
    */
   acpAgentSessions: "/api/acp/agents/:id/sessions",
   /**
-   * acp 会话的权限档位（ACP Session Modes）：GET 查询（?conversationId=），
-   * POST 切换（body: { conversationId, modeId }）。只对已激活的会话有效；
-   * agent 没广告档位时 GET 返回 `{ supported: false }`，界面据此隐藏切换 pill。
+   * ACP configOptions 的 `mode`，GET 查询已激活的会话（?conversationId=），
+   * POST 切换（body: { conversationId, modeId }）。未提供该项时 GET 返回 `{ supported: false }`。
    */
   acpAgentMode: "/api/acp/agents/:id/mode",
   /**
@@ -1644,13 +1643,16 @@ export interface SystemSnapshot {
 }
 
 /**
- * 历史曲线上的一个点：只留画 CPU / 内存**两条趋势线**用得着的字段。
+ * 历史曲线上的一个点，CPU、内存和网速使用同一采样时间。
  * 服务端在环形缓冲里保留最近约 6 分钟（180 个点 × 2s）。
  */
 export interface SystemSample {
   at: number;
   cpuLoad: number;
   memUsedPercent: number;
+  /** 下行、上行速率（字节/秒）。仅 detail=1 且有相邻两帧网卡计数时提供。 */
+  rxPerSec?: number;
+  txPerSec?: number;
 }
 
 /** `GET /api/system` 的应答体 */

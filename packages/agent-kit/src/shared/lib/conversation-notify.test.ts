@@ -95,6 +95,23 @@ describe('conversationNotify · 用户正看着这一屏', () => {
   })
 })
 
+describe('conversationNotify · 音效与跨窗口去重', () => {
+  it('区分完成、出错、待办，手动停止不响', () => {
+    expect(conversationNotify(finishedEvent(), null).options.sound).toBe('done')
+    expect(conversationNotify(finishedEvent({ finishReason: 'error' }), null).options.sound).toBe('error')
+    expect(conversationNotify(finishedEvent({ finishReason: 'aborted' }), null).options.sound).toBeNull()
+    expect(conversationNotify(confirmEvent(), null).options.sound).toBe('wait')
+    expect(conversationNotify(followupEvent(), null).options.sound).toBe('wait')
+  })
+
+  it('去重键不随窗口变化，同一轮的多份审批与下一轮完成各有自己的键', () => {
+    const id = (event: ConversationConfirmEvent | ConversationFinishedEvent) => conversationNotify(event, null).options.eventId
+    expect(id(confirmEvent())).toBe(conversationNotify(confirmEvent(), CONV).options.eventId)
+    expect(id(confirmEvent())).not.toBe(id(confirmEvent({ id: 'confirm-2' })))
+    expect(id(finishedEvent())).not.toBe(id(finishedEvent({ requestId: 'req-2' })))
+  })
+})
+
 describe('conversationNotify · 内容与 tag', () => {
   it('审批优先给命令，没有命令退回工具名', () => {
     expect(conversationNotify(confirmEvent(), null).options.body).toBe('等待你确认：rm -rf build')

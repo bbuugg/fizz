@@ -84,7 +84,7 @@ import {
   ThinkingRow,
   type MessageFollowupBridge
 } from '@fizz/agent-kit/features/chat/message-parts'
-import { waitingIndicatorSlot } from '@fizz/agent-kit/shared/lib/waiting-indicator'
+import { scheduleTextPause, waitingIndicatorSlot } from '@fizz/agent-kit/shared/lib/waiting-indicator'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import type { AgentConfirmRequest } from '@fizz/contracts/types'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
@@ -838,8 +838,6 @@ export function MessageList({
                   message.role === 'assistant'
                     ? `turn:${previousMessage?.role === 'user' ? previousMessage.id : message.createdAt}`
                     : undefined
-                /** 状态槽的三种落法见 `waitingIndicatorSlot`（真状态行 / 隐形占位） */
-                const waitingSlot = waitingIndicatorSlot(message.parts)
                 const previousUserId =
                   message.role === 'assistant' ? previousUserMessageId(fullIndex) : undefined
                 const actions =
@@ -964,16 +962,14 @@ export function MessageList({
                         ⚠️ 槽位只挂在**最后一条助手消息**上（`isStreamingLast`）：历史消息后面
                         不能留一片空白。整轮结束时槽位跟着撤掉，那一下由下面的操作行接上。
                       */}
-                      {streaming &&
-                      message.role === 'assistant' &&
-                      isStreamingLast &&
-                      waitingSlot !== 'hidden' ? (
-                        waitingSlot === 'status' ? (
-                          <StreamingStatusNotice retryNotice={retryNotice} reconnectNotice={reconnectNotice} />
-                        ) : (
-                          <ThinkingRow placeholder />
-                        )
-                      ) : null}
+                      {isStreamingLast && message.role === 'assistant' && (
+                        <StreamingStatusNotice
+                          parts={message.parts}
+                          waitingForUser={!!pendingConfirms?.length || !!Object.keys(followup?.requests ?? {}).length}
+                          retryNotice={retryNotice}
+                          reconnectNotice={reconnectNotice}
+                        />
+                      )}
                     </MessageContent>
 
                     {/* 本轮改动汇总：紧贴正文之下（结果）。「本轮用量」不在这里 —— 它是操作行
@@ -1156,13 +1152,23 @@ function RetryRow({ notice }: { notice: RetryNoticeView }) {
  * - 其余：普通「正在思考…」。
  */
 function StreamingStatusNotice({
+  parts,
+  waitingForUser,
   retryNotice,
   reconnectNotice
 }: {
+  parts: AgentChatMessage['parts']
+  waitingForUser: boolean
   retryNotice: RetryNoticeView | null
   reconnectNotice: { attempt: number } | null
 }) {
   const tr = useT()
+  const [pausedSnapshot, setPausedSnapshot] = useState<AgentChatMessage['parts'] | null>(null)
+  const canWait = !waitingForUser && !retryNotice && !reconnectNotice
+  useEffect(() => {
+    if (canWait) return scheduleTextPause(parts, setPausedSnapshot)
+  }, [parts, canWait])
+
   if (reconnectNotice) {
     return (
       <div
@@ -1181,7 +1187,7 @@ function StreamingStatusNotice({
   if (retryNotice) {
     return <RetryRow notice={retryNotice} />
   }
-  return <ThinkingRow />
+  return <ThinkingRow placeholder={waitingForUser || waitingIndicatorSlot(parts, pausedSnapshot) === 'placeholder'} />
 }
 
 /**

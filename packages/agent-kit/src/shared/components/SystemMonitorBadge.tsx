@@ -10,6 +10,7 @@ import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import { LOAD_TEXT_CLASS, loadLevel, pct } from '@fizz/agent-kit/shared/components/monitor-parts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { SysmonPanel } from '@fizz/agent-kit/features/system-tasks/SysmonPanel'
+import { appendNetworkSample, type NetworkSample } from '@fizz/agent-kit/features/system-tasks/network-history'
 import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { useGlassPanel } from '@fizz/ui/liquid-glass'
 
@@ -29,6 +30,7 @@ export function SystemMonitorBadge({
   const hasApi = Boolean(api)
   const [open, setOpen] = useState(false)
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null)
+  const [networkSamples, setNetworkSamples] = useState<NetworkSample[]>([])
   const [error, setError] = useState<string | null>(null)
   const intervalMs = refreshIntervalMs ?? DEFAULT_INTERVAL_MS
 
@@ -42,6 +44,7 @@ export function SystemMonitorBadge({
         const next = await apiRef.current!.getSystemMetrics(false)
         if (!stopped) {
           setMetrics(next)
+          setNetworkSamples((samples) => appendNetworkSample(samples, next.snapshot))
           setError(null)
         }
       } catch (err) {
@@ -108,7 +111,7 @@ export function SystemMonitorBadge({
           tabIndex={0}
           className="no-scrollbar h-full overflow-y-auto overscroll-contain px-0 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {open && <SysmonPanel />}
+          {open && <SysmonPanel initialNetworkSamples={networkSamples} />}
         </div>
       </PopoverContent>
     </Popover>

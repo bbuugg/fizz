@@ -1,4 +1,4 @@
-/** 防回归：收起待发送列表时隐藏详情，展开后恢复；队列状态与操作入口保持可见。 */
+/** 防回归：刷新恢复期间不误显「发送下一条」；恢复后收起列表仍保留状态与操作。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -33,7 +33,7 @@ function elements(node: ReactNode): Element[] {
   })
 }
 
-function fixture() {
+function fixture(overrides: Partial<AgentApp> = {}) {
   const app = {
     pendingSteers: [],
     queuedMessages: [{ id: 'queued-1', text: 'hello', attachments: [] }],
@@ -43,12 +43,39 @@ function fixture() {
     pump: vi.fn(),
     setQueuePaused: vi.fn(),
     clearQueuedMessages: vi.fn(),
+    ...overrides,
   } as unknown as AgentApp
   const render = () => QueuedMessages({ app, onEdit: vi.fn() })
-  return { render }
+  return { app, render }
 }
 
 beforeEach(() => { state.collapsed = false })
+
+describe('待发送列表恢复', () => {
+  it('缓存队列先到时只显示骨架，确认仍在运行后显示暂停，结束后才显示发送下一条', () => {
+    const { app, render } = fixture({ messagesLoading: true, queuePaused: false, queuePausedReason: null })
+    const loading = elements(render())
+    expect(loading.some((el) => el.type === 'button')).toBe(false)
+    expect(loading.some((el) => el.props['aria-busy'] === true)).toBe(true)
+    expect(loading.some((el) => el.props.id === 'queued-messages-test')).toBe(false)
+
+    app.messagesLoading = false
+    app.streaming = true
+    const labels = () => elements(render()).filter((el) => el.type === 'button')
+      .flatMap((el) => Children.toArray(el.props.children as ReactNode))
+    expect(labels()).toContain('暂停')
+    expect(labels()).not.toContain('发送下一条')
+    app.streaming = false
+    expect(labels()).toContain('发送下一条')
+  })
+
+  it('加载时不提前展示缓存的暂停和失败操作，空队列不占位', () => {
+    const { app, render } = fixture({ messagesLoading: true })
+    expect(elements(render()).some((el) => el.type === 'button')).toBe(false)
+    app.queuedMessages = []
+    expect(render()).toBeNull()
+  })
+})
 
 describe('待发送列表收起', () => {
   it('折叠时收起详情但保留队列状态和操作，展开后恢复详情', () => {

@@ -31,6 +31,7 @@
  * `refreshNativePermission()` / `requestNativePermission()` 负责真正问系统。
  */
 import type { LocalNotificationsPlugin, LocalNotificationSchema } from '@capacitor/local-notifications'
+import { t } from '@fizz/i18n'
 // `PermissionState` 只在 `@capacitor/core` 里导出（插件只是 import 它，没有再导出）
 import type { PermissionState } from '@capacitor/core'
 
@@ -84,21 +85,24 @@ async function loadApi(): Promise<{ plugin: LocalNotificationsPlugin }> {
 }
 
 /** 渠道建好一次就够（插件内部是幂等的，但没必要每次都跨桥调用） */
-let channelReady = false
+const readyChannels = new Set<string>()
 
-async function ensureChannel(instance: LocalNotificationsPlugin): Promise<void> {
-  if (channelReady) return
+async function ensureChannel(instance: LocalNotificationsPlugin, silent: boolean): Promise<string> {
+  // Android 8+ 渠道创建后不能逐条改声音，静音使用独立的低重要性渠道。
+  const id = silent ? `${CHANNEL_ID}-quiet` : CHANNEL_ID
+  if (readyChannels.has(id)) return id
   await instance.createChannel({
-    id: CHANNEL_ID,
-    name: 'Fizz 提醒',
-    description: '回合结束与等待审批',
+    id,
+    name: silent ? t('Fizz 静默提醒') : t('Fizz 提醒'),
+    description: t('回合结束与等待审批'),
     // 4 = IMPORTANCE_HIGH：横幅 + 声音，否则用户不打开 App 就看不到
-    importance: 4,
+    importance: silent ? 2 : 4,
     // 1 = 锁屏上也显示内容（这些通知就是给人看结果的）
     visibility: 1,
-    vibration: true
+    vibration: !silent
   })
-  channelReady = true
+  readyChannels.add(id)
+  return id
 }
 
 /**
@@ -196,6 +200,7 @@ async function ensureActionListener(instance: LocalNotificationsPlugin): Promise
 }
 
 export interface NativeNotificationInput {
+  silent?: boolean
   title: string
   body?: string
   /** 同 tag 的通知互相替换（任务 / 会话维度） */
@@ -274,7 +279,7 @@ export async function sendNativeNotification(input: NativeNotificationInput): Pr
     let state = permission
     if (state !== 'granted') state = await refreshNativePermission()
     if (state !== 'granted') return false
-    await ensureChannel(plugin)
+    const channelId = await ensureChannel(plugin, input.silent === true)
     await ensureActionListener(plugin)
 
     const id = idOf(input.tag ?? input.title)
@@ -283,7 +288,7 @@ export async function sendNativeNotification(input: NativeNotificationInput): Pr
       id,
       title: input.title,
       body: input.body ?? '',
-      channelId: CHANNEL_ID,
+      channelId,
       // 点掉之后从通知中心移除
       autoCancel: true
     }

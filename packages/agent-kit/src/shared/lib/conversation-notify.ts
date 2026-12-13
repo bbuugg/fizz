@@ -21,6 +21,7 @@ import type {
   ServerEvent
 } from '@fizz/contracts/types'
 import { truncateText } from '@fizz/agent-kit/shared/lib/notify'
+import type { SoundEvent } from './notification-sound'
 
 /** 值得发一条通知的三类会话事件（其余事件本模块一律不管，见 `isConversationNotifyEvent`） */
 export type ConversationNotifyEvent = Extract<
@@ -53,6 +54,9 @@ export interface ConversationNotifyOptions {
   tag: string
   /** 用户此刻正看着这个会话（= 前台不必再弹 toast，见文件头） */
   alreadyInView: boolean
+  sound: SoundEvent | null
+  /** 同一事件在不同窗口有相同的 id，不能拿会被复用的通知 tag 去重。 */
+  eventId: string
 }
 
 export interface ConversationNotifyPayload {
@@ -92,17 +96,17 @@ function finishedBody(event: Extract<ConversationNotifyEvent, { type: 'conversat
 /**
  * 把一条会话事件翻译成通知内容。
  *
- * @param activeConversationId 「当前会话」（= 焦点标签正显示的那条，`app.activeConversationId`）。
- *   `null` = 面板上停的是工具标签 / 草稿，那就没人正看着任何会话，`alreadyInView` 自然为 false。
+ * @param visibleConversationId 事件所在会话可见时传它的 id，否则传 null。
  */
 export function conversationNotify(
   event: ConversationNotifyEvent,
-  activeConversationId: string | null
+  visibleConversationId: string | null
 ): ConversationNotifyPayload {
   const conversationId = event.conversationId
   // 标题：服务端把会话标题一起带来了（清单快照可能还没到，见 `ConversationEventBase.title`）
   const title = truncateText(event.title, 40)
-  const alreadyInView = activeConversationId === conversationId
+  const alreadyInView = visibleConversationId === conversationId
+  const key = `${event.type}:${conversationId}:${event.requestId}`
 
   if (event.type === 'conversation:confirm') {
     return {
@@ -111,6 +115,8 @@ export function conversationNotify(
         title,
         body: `等待你确认：${confirmBody(event.confirm)}`,
         tag: `conv:${conversationId}:confirm`,
+        sound: 'wait',
+        eventId: `${key}:${event.confirm.id}`,
         alreadyInView
       }
     }
@@ -122,6 +128,8 @@ export function conversationNotify(
         title,
         body: `AI 有一个问题待回答：${questionBody(event.followup)}`,
         tag: `conv:${conversationId}:followup`,
+        sound: 'wait',
+        eventId: `${key}:${event.followup.id}`,
         alreadyInView
       }
     }
@@ -131,6 +139,8 @@ export function conversationNotify(
     options: {
       title,
       body: finishedBody(event),
+      sound: event.finishReason === 'aborted' ? null : event.finishReason === 'error' ? 'error' : 'done',
+      eventId: key,
       // 同一会话连续跑多轮时顶掉上一轮，不堆叠
       tag: `conv:${conversationId}`,
       alreadyInView

@@ -142,6 +142,7 @@ export interface RemoteAccessInput {
 export interface SystemNotice {
   title: string
   body: string
+  silent?: boolean
 }
 
 /** 「关于」弹窗的应用信息（主进程组装，见 WINDOW_IPC.loadAppInfo） */

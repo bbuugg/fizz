@@ -87,7 +87,7 @@ describe('ACP 模式保存', () => {
     expect(store.getState().conversations[1].acpModes).toBe(modes)
   })
 
-  it.each([undefined, { current: 'new', available: [{ id: 'new', name: '新模式' }] }])(
+  it.each([undefined, { configId: 'new-mode', current: 'new', available: [{ id: 'new', name: '新模式' }] }])(
     '旧失败不能恢复换模型后已移除或替换的模式：%j', async (nextModes) => {
       const { store, finish } = setup()
       const pending = store.getState().setAcpAgentMode('agent', 'conv', 'plan')

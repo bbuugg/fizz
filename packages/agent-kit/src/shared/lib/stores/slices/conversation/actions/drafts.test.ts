@@ -194,7 +194,7 @@ describe('每颗新对话自己的现场', () => {
     store.getState().createConversationDraft('b')
     let release!: () => void
     const probe: AcpProbeResult = {
-      modes: { current: 'ask', available: [{ id: 'ask', name: 'Ask' }, { id: 'code', name: 'Code' }] },
+      modes: { configId: 'mode', current: 'ask', available: [{ id: 'ask', name: 'Ask' }, { id: 'code', name: 'Code' }] },
       thoughtLevel: null, models: { configId: null, current: null, options: [] }, options: [], authMethods: [],
     }
     api.probeAcpCapabilities.mockImplementationOnce(async () => {

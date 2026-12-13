@@ -51,7 +51,8 @@ import {
   type DesktopAppInfo,
   type DesktopThemeMode,
   type RemoteAccessInput,
-  type RemoteAccessState
+  type RemoteAccessState,
+  type SystemNotice
 } from '../shared/window'
 
 /** 托盘 / 退出菜单里的名字；dev 实例带后缀，两个实例同时跑时能分清 */
@@ -418,7 +419,7 @@ function registerWindowIpc(): void {
    * 一条应用内 toast（见 `@fizz/agent-kit` 的 `shared/lib/notify.ts`）。前台判定必须在主进程做，
    * 渲染端的 document.hasFocus() 在窗口隐藏时不可靠。点通知把窗口拉回前台。
    */
-  ipcMain.handle(WINDOW_IPC.notify, (_e, notice: { title: string; body: string }) => {
+  ipcMain.handle(WINDOW_IPC.notify, (_e, notice: SystemNotice) => {
     if (!Notification.isSupported()) return false
     const win = mainWindow
     const inForeground = !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
@@ -426,7 +427,8 @@ function registerWindowIpc(): void {
     try {
       const notification = new Notification({
         title: notice.title,
-        body: notice.body
+        body: notice.body,
+        silent: notice.silent === true
       })
       notification.on('click', () => {
         const target = mainWindow

@@ -11,7 +11,7 @@ import { AcpOptionsPanel } from './AcpOptionsPanel'
 describe('ACP 选项键盘边界（纯事件桩，不渲染 DOM）', () => {
   const panel = () => AcpOptionsPanel({
     app: {
-      conversations: [{ id: 'conv', backend: 'acp', configId: 'agent', acpModes: { current: 'build', available: [{ id: 'build' }] } }],
+      conversations: [{ id: 'conv', backend: 'acp', configId: 'agent', acpModes: { configId: 'mode', current: 'build', available: [{ id: 'build' }] } }],
       activeConversationId: 'conv',
     } as unknown as AgentApp,
     agent: { id: 'agent' } as AcpAgentView,
@@ -88,6 +88,13 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
     expect(collectText(node)).toContain('没有可配置项')
   })
 
+  it('旧会话只有无 configId 的模式时显示空状态', () => {
+    const node = tree({ conversations: [{ id: 'conv', backend: 'acp', configId: 'agent',
+      acpModes: { current: 'high', available: [{ id: 'high', name: 'Thinking: high' }] },
+    }] })
+    expect(collectText(node)).toContain('没有可配置项')
+  })
+
   it('加载中：列在，内容换成居中 loading', () => {
     expect(collectRoles(tree({ acpConfigLoading: true }))).toContain('status')
   })
@@ -103,7 +110,7 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
           id: 'conv',
           backend: 'acp',
           configId: 'agent',
-          acpModes: { current: 'build', available: [{ id: 'build' }] },
+          acpModes: { configId: 'mode', current: 'build', available: [{ id: 'build' }] },
         },
       ],
     })

@@ -2,7 +2,7 @@
  * 模型选择器右侧的「选项」列：ACP agent 的**会话级配置**。
  *
  * 两块内容，顺序固定：
- * 1. **模式**（Session Modes / `category: 'mode'`）—— 以前是输入框上方那颗独立的 pill，
+ * 1. **模式**（`category: 'mode'`）—— 以前是输入框上方那颗独立的 pill，
  *    现在并进这一列：改模型和改模式是同一件事的两面，放一起少一次来回；
  * 2. **其它 configOptions**（`permission mode` / `sandbox` / `multitask` 这类）—— 语义由
  *    agent 定义，客户端不猜、不翻译，agent 给什么名字就显示什么。
@@ -120,9 +120,8 @@ export function acpOptionsState(app: AgentApp, agent: AcpAgentView) {
     app.draftAcp?.agentId === agent.id && app.draftAcp.modelId === target.modelId
       ? app.draftAcp
       : null
-  const modes: AcpModesState | null = isConversation
-    ? conversation.acpModes ?? null
-    : draft?.modes ?? null
+  const modeOption = isConversation ? conversation.acpModes : draft?.modes
+  const modes: AcpModesState | null = modeOption?.configId ? modeOption : null
   const thought: AcpThoughtLevelState | null = isConversation
     ? conversation.acpThoughtLevel ?? null
     : draft?.thoughtLevel ?? null
@@ -286,13 +285,11 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
           </Empty>
         ) : (
           <>
-            {modeChoices.length > 0 ? (
+            {modes && modeChoices.length > 0 ? (
               <OptionRow
                 option={{
-                  configId: '__mode',
-                  // 名字跟 agent 走：configOptions 通道带名字就用它（如 "Session Mode"），
-                  // 老式 Session Modes 没有名字才回落到本地文案
-                  name: modes?.name ?? t('模式'),
+                  configId: modes.configId,
+                  name: modes.name ?? t('模式'),
                   kind: 'select',
                   current: modeValue,
                   options: modeChoices,

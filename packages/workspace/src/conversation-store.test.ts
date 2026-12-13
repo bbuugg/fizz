@@ -40,6 +40,22 @@ it('写盘不改写消息属性，旧快照与新历史相互隔离', async () =
   expect(old.messages).toHaveLength(1)
 })
 
+/** 防回归：旧版 modes 不能从会话配置或切换 Agent 时的绑定快照重新出现。 */
+it('读取会话时跳过没有 configId 的旧模式，保留 configOptions 模式', async () => {
+  const dir = join(fallbackConversationRoot(dataDir), 'acp')
+  await mkdir(dir, { recursive: true })
+  const legacy = { current: 'high', available: [{ id: 'high' }] }
+  const mode = { ...legacy, configId: 'vendor.mode' }
+  await fs.writeFile(join(dir, 'config.json'), JSON.stringify({ backend: 'acp', acpModes: legacy }))
+  await fs.writeFile(join(dir, 'conversation.json'), JSON.stringify({
+    version: 1, id: 'acp', workspaceId: 'w', messages: [],
+    acpBindings: [{ agentId: 'old', modes: legacy }, { agentId: 'new', modes: mode }],
+  }))
+  const conversation = await readConversationDir(dir)
+  expect(conversation?.acpModes).toBeUndefined()
+  expect(conversation?.acpBindings?.map((binding) => binding.modes)).toEqual([undefined, mode])
+})
+
 describe('历史存储扩展性', () => {
   it('旧格式迁移保留全部消息，失败保留原文件，下次扫描可重试', async () => {
     const root = fallbackConversationRoot(dataDir)

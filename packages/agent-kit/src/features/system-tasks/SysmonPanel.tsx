@@ -62,6 +62,7 @@ import {
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   LOAD_TEXT_CLASS,
   Sparkline,
@@ -72,6 +73,7 @@ import {
   loadLevel,
   pct
 } from '@fizz/agent-kit/shared/components/monitor-parts'
+import { networkSeries, type NetworkSample } from './network-history'
 import type { SysmonController, TaskSortKey } from '@fizz/agent-kit/features/system-tasks/use-sysmon'
 import {
   SYSMON_INTERVALS,
@@ -134,8 +136,8 @@ function cpuTextClass(percent: number): string {
   return 'text-foreground/80'
 }
 
-export function SysmonPanel(): React.JSX.Element {
-  const sysmon = useSysmon()
+export function SysmonPanel({ initialNetworkSamples }: { initialNetworkSamples: NetworkSample[] }): React.JSX.Element {
+  const sysmon = useSysmon(initialNetworkSamples)
   const [target, setTarget] = useState<SystemTaskProcess | null>(null)
   const tasks = sysmon.tasks
 
@@ -360,6 +362,7 @@ function CoreStrip({ values }: { values: number[] }): React.JSX.Element | null {
 }
 
 function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element {
+  const t = useT()
   const metrics = sysmon.metrics
   const snapshot = metrics?.snapshot
   const history = metrics?.history ?? []
@@ -407,9 +410,8 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
           {snapshot.cpuBrand || 'CPU'} · {snapshot.cpuCores} 核
           {snapshot.cpuSpeedGHz != null ? ` · ${snapshot.cpuSpeedGHz.toFixed(2)} GHz` : ''}
         </div>
-        {/* 只画 CPU 一条线：内存有自己那张卡，两条线挤在这个高度里只会互相看不清 */}
         <div className="bg-background/40 px-1 py-0.5">
-          <Sparkline cpu={history.map((h) => h.cpuLoad)} mem={[]} height={30} />
+          <Sparkline label={t('CPU 近期占用趋势')} solid={history.map((h) => h.cpuLoad)} height={30} />
         </div>
         <CoreStrip values={snapshot.cpuLoadPerCore} />
       </StatCard>
@@ -417,24 +419,26 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
       {/* 内存 */}
       <StatCard
         icon={<MemoryStick className="size-3" />}
-        title="内存"
+        title={t('内存')}
         right={
           <span className={LOAD_TEXT_CLASS[loadLevel(snapshot.memUsedPercent)]}>
             {pct(snapshot.memUsedPercent)}%
           </span>
         }
       >
-        <UsageBar
-          label="物理内存"
-          used={snapshot.memUsed}
-          total={snapshot.memTotal}
-          percent={snapshot.memUsedPercent}
-        />
-        <div className="flex justify-between text-[0.625rem] text-muted-foreground">
-          <span>可用 {formatBytes(snapshot.memAvailable)}</span>
+        <div className="flex justify-between gap-1 text-[0.625rem] text-muted-foreground">
+          <span className="truncate">{t('物理内存')}</span>
+          <span className="shrink-0 tabular-nums text-foreground">
+            {formatBytes(snapshot.memUsed)} / {formatBytes(snapshot.memTotal)}
+          </span>
+        </div>
+        <div className="bg-background/40 px-1 py-0.5">
+          <Sparkline label={t('内存近期占用趋势')} solid={history.map((h) => h.memUsedPercent)} height={30} />
+        </div>
+        <div className="flex flex-wrap justify-between gap-x-1 text-[0.625rem] text-muted-foreground">
+          <span>{t('可用 {size}', { size: formatBytes(snapshot.memAvailable) })}</span>
           <span>
-            fizz {formatBytes(snapshot.process.rss)} · 堆{' '}
-            {formatBytes(snapshot.process.heapUsed)}
+            fizz {formatBytes(snapshot.process.rss)} · {t('堆 {size}', { size: formatBytes(snapshot.process.heapUsed) })}
           </span>
         </div>
       </StatCard>
@@ -465,24 +469,34 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
 
       {/* 网络：平台或容器读不到累计计数时隐藏，不用空卡占位 */}
       {net && (
-        <StatCard icon={<Network className="size-3" />} title="网络">
+        <StatCard icon={<Network className="size-3" />} title={t('网络')}>
           <div className="space-y-1 text-[0.6875rem]">
             <div className="flex items-baseline justify-between">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <i aria-hidden="true" className="h-0.5 w-3 bg-foreground" />
                 <ArrowDown className="size-3" />
-                下行
+                {t('下行')}
               </span>
               <span className="font-mono tabular-nums">{formatRate(net.rxPerSec)}</span>
             </div>
             <div className="flex items-baseline justify-between">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <i aria-hidden="true" className="h-0 w-3 border-t border-dashed border-muted-foreground" />
                 <ArrowUp className="size-3" />
-                上行
+                {t('上行')}
               </span>
               <span className="font-mono tabular-nums">{formatRate(net.txPerSec)}</span>
             </div>
-            <div className="flex justify-between text-[0.625rem] text-muted-foreground">
-              <span>累计 ↓ {formatBytes(net.rxTotal)}</span>
+            <div className="bg-background/40 px-1 py-0.5">
+              <Sparkline
+                label={t('近期网速趋势，实线为下行，虚线为上行')}
+                {...networkSeries(snapshot.net ? history : [], sysmon.networkSamples)}
+                scale="auto"
+                height={30}
+              />
+            </div>
+            <div className="flex flex-wrap justify-between text-[0.625rem] text-muted-foreground">
+              <span>{t('累计 ↓ {size}', { size: formatBytes(net.rxTotal) })}</span>
               <span>↑ {formatBytes(net.txTotal)}</span>
             </div>
           </div>

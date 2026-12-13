@@ -64,19 +64,6 @@ export interface AcpPermissionReply {
   optionId?: string
 }
 
-/** 会话模式（`session/new.modes` 或 v2 的 configOptions category=mode） */
-export interface AcpSessionModeInfo {
-  id: string
-  name?: string
-  description?: string
-}
-
-/** 会话模式快照 */
-export interface AcpModesSnapshot {
-  availableModes: AcpSessionModeInfo[]
-  currentModeId: string | null
-}
-
 /** 轮次里流动的一条消息（与 acp.ts 的 TurnMessage 同形） */
 export type AcpTurnMessage =
   | { kind: 'session_update'; update: { sessionUpdate: string; [key: string]: unknown } }
@@ -119,7 +106,6 @@ export interface AcpInitResult {
 export interface AcpNewSessionResult {
   source: AcpTurnSource
   configOptions: unknown[] | null
-  modes: AcpModesSnapshot | null
 }
 
 /** agent 广告的一种登录方式（两版字段名不同，这里统一成 `id`） */
@@ -155,11 +141,7 @@ export type AcpElicitationReply =
   | { action: 'cancel' }
 
 /** `session/load`（v1）或 `session/resume`（v2）的结果 */
-export interface AcpResumeResult {
-  source: AcpTurnSource
-  configOptions: unknown[] | null
-  modes: AcpModesSnapshot | null
-}
+export type AcpResumeResult = AcpNewSessionResult
 
 /** agent 侧既有会话的一行（session/list） */
 export interface AcpSessionInfo {
@@ -211,8 +193,6 @@ export interface AcpConnection {
     configId: string,
     value: string | boolean,
   ): Promise<unknown[] | null>
-  /** `session/set_mode`（仅 v1；v2 抛错） */
-  setMode(sessionId: string, modeId: string): Promise<void>
   /** `session/list`（探针 / 导入用） */
   listSessions(cwd?: string): Promise<AcpSessionInfo[]>
   /** `session/delete`（探针 / 删除用） */
