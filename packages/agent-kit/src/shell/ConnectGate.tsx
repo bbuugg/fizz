@@ -39,6 +39,8 @@ import logoSrc from '@fizz/agent-kit/shared/assets/logo.png'
 import { useErrorToast } from '@fizz/agent-kit/shared/hooks/use-error-toast'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useCaptcha } from '@fizz/agent-kit/shared/components/captcha'
+import { TotpLogin, type LoginChallenge } from '@fizz/agent-kit/shared/components/TotpLogin'
+import type { LoginResult } from '@fizz/contracts/agent-api'
 import { resolveServerUrl, type Connection } from '@fizz/agent-client/api'
 // 服务端地址只认 `setServerBase()` 那一份覆盖（各端 `main.tsx` 在 render 之前注入）：
 // 不自己读 env / localStorage，也不读某个宿主的 `loadConnection` —— 各端 localStorage
@@ -74,6 +76,7 @@ export function ConnectGate({
   const t = useT()
   const formRef = useRef<HTMLFormElement>(null)
   const [showPassword, setShowPassword] = useState(false)
+  const [pending, setPending] = useState<LoginChallenge | null>(null)
   const [busy, setBusy] = useState(false)
   /**
    * `busy` 的即时副本。同一个事件里要「先 await 拿验证码、再决定发不发登录请求」，
@@ -151,7 +154,13 @@ export function ConnectGate({
         setLocalError(body?.error ?? '登录失败')
         return
       }
-      const { token } = (await res.json()) as { token: string }
+      const result = (await res.json()) as LoginResult
+      if ('challenge' in result) {
+        setShowPassword(false)
+        setPending({ challenge: result.challenge, base })
+        return
+      }
+      const { token } = result
       // 拿到 JWT 即视为连接成功：交给上层存连接信息 + 拉 health 校验。
       // serverBase 随连接一起落盘 —— 后续 API / SSE / WS 全靠它才不会打到页面自己的 origin
       await onConnect({ token, ...(base ? { serverBase: base } : {}) })
@@ -227,14 +236,23 @@ export function ConnectGate({
       <div className="relative w-full max-w-sm animate-in fade-in slide-in-from-bottom-2 [animation-duration:500ms]">
         {/* 浮岛卡片：与工作台主区域同源（border + bg-card + 项目圆角），只多一档轻阴影 */}
         <div className="rounded-lg bg-card p-8 shadow-sm">
-          {/* 品牌区：与侧栏同一份 logo 素材，居中放大 */}
+          {/* 品牌区：与侧栏同一份 logo 素材，居中放大。验证码步骤只留 logo */}
           <div className="flex flex-col items-center text-center">
             <img src={logoSrc} alt="" className="size-16" />
-            <h1 className="mt-4 text-xl font-semibold tracking-tight">{t('登录 Fizz')}</h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">{t('自托管的 AI Agent 工作台')}</p>
+            {!pending && (
+              <>
+                <h1 className="mt-4 text-xl font-semibold tracking-tight">{t('登录 Fizz')}</h1>
+                <p className="mt-1.5 text-sm text-muted-foreground">{t('自托管的 AI Agent 工作台')}</p>
+              </>
+            )}
           </div>
 
-          <form
+          {pending ? (
+            <TotpLogin pending={pending} onConnect={onConnect} onBack={(message) => {
+              setPending(null)
+              setLocalError(message ?? null)
+            }} />
+          ) : <form
             ref={formRef}
             onSubmit={submit}
             className="mt-8 space-y-4"
@@ -278,7 +296,7 @@ export function ConnectGate({
               {busy && <Loader2 className="animate-spin" />}
               {busy ? t('登录中…') : t('登录')}
             </Button>
-          </form>
+          </form>}
         </div>
       </div>
 

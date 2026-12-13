@@ -1,5 +1,5 @@
 /**
- * 设置登录密码：`POST /api/auth/password`，body `{ newPassword }`。
+ * 设置登录密码：`POST /api/auth/password`，已开启双重验证时另验动态口令或恢复码。
  *
  * 单用户系统里**不校验旧密码**：调用方必须已经登录（web 带 JWT；桌面端走进程内直连，
  * 只有本应用的渲染端能摸到这个路由），「证明自己是这台机器的主人」已经由通道本身给出。
@@ -15,9 +15,10 @@
  */
 import { authEnabled } from '@/lib/auth-jwt'
 import { setStoredPassword } from '@/lib/auth-password'
+import { totp } from '@/lib/server/auth-totp'
 
 export async function POST(request: Request): Promise<Response> {
-  const body = (await request.json().catch(() => null)) as { newPassword?: unknown } | null
+  const body = (await request.json().catch(() => null)) as { newPassword?: unknown; code?: unknown } | null
   const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : ''
 
   if (!authEnabled()) {
@@ -27,6 +28,12 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: '新密码不能为空' }, { status: 400 })
   }
 
-  await setStoredPassword(newPassword)
+  if (totp.enabled && (typeof body?.code !== 'string' || !totp.consume(body.code))) {
+    return Response.json({ error: '口令无效或已使用，请重试' }, { status: 400 })
+  }
+  const revision = totp.revision
+  if (!(await setStoredPassword(newPassword, () => revision === totp.revision))) {
+    return Response.json({ error: '认证设置已更改，请重试' }, { status: 400 })
+  }
   return Response.json({ ok: true })
 }

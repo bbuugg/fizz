@@ -1,5 +1,6 @@
 import type { URL } from 'node:url'
 import { authEnabled, verifyJwt } from '@/lib/auth-jwt'
+import { totp } from './auth-totp'
 
 /**
  * 校验一条 WS 升级请求的鉴权。`null` = 通过；否则返回要回给客户端的失败原因。
@@ -14,7 +15,7 @@ export async function verifyWsToken(url: URL): Promise<string | null> {
   if (!authEnabled()) return null
   const token = url.searchParams.get('token') ?? ''
   if (!token) return '缺少 token'
-  const claims = await verifyJwt(token)
+  const claims = await verifyJwt(token, totp)
   if (!claims) return 'token 无效或已过期'
   return null
 }

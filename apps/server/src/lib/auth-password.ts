@@ -89,10 +89,13 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 
 /** 把明文密码哈希后写进当前进程的 `FIZZ_AUTH_PASS`，并交给持久化回调 */
-export async function setStoredPassword(password: string): Promise<void> {
+export async function setStoredPassword(password: string, stillValid = () => true): Promise<boolean> {
+  const previous = process.env.FIZZ_AUTH_PASS
   const hash = await hashPassword(password)
+  if (previous !== process.env.FIZZ_AUTH_PASS || !stillValid()) return false
   process.env.FIZZ_AUTH_PASS = hash
   await persister?.(hash)
+  return true
 }
 
 type PasswordPersister = (hash: string) => void | Promise<void>

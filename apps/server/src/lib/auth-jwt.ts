@@ -7,7 +7,7 @@
  *
  * 设计要点（对应需求）：
  * - 登录成功后签发 JWT，payload 里带 `sub`（单用户固定 `fizz`）与过期时间；
- * - 校验只验签名与有效期。曾经的「IP 绑定」已移除：IP 随网络漂移（DHCP / 手机网络 / 双栈切换）
+ * - 校验签名、有效期与双重验证版本。曾经的「IP 绑定」已移除：IP 随网络漂移（DHCP / 手机网络 / 双栈切换）
  *   会造成无谓掉线，而同网攻击者本来就同 IP —— 防泄露交给短有效期 + 会话管理（见 auth-jwt 历史）。
  * - 所有 HTTP 接口由 Hono 的鉴权中间件统一拦（除登录接口本身），所有 WS 由各自的 upgrade
  *   处理器调用 `verifyWsToken` 拦。
@@ -70,16 +70,17 @@ function tokenTtlSec(): number {
 }
 
 export interface JwtClaims {
+  jti?: string
   sub: string
   exp: number
 }
 
 /** 签发 JWT（HS256）。单用户系统，`sub` 固定为 `fizz`。 */
-export async function signJwt(): Promise<string> {
+export async function signJwt(revision: string, jti = crypto.randomUUID()): Promise<string> {
   const secret = signingSecret()
   const header = { alg: 'HS256', typ: 'JWT' }
   const now = Math.floor(Date.now() / 1000)
-  const payload = { sub: 'fizz', iat: now, exp: now + tokenTtlSec() }
+  const payload = { sub: 'fizz', iat: now, exp: now + tokenTtlSec(), revision, jti }
   const data = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`
   const key = await crypto.subtle.importKey(
     'raw',
@@ -93,7 +94,7 @@ export async function signJwt(): Promise<string> {
 }
 
 /** 校验 JWT：签名 / 过期都过才返回 claims，否则 null */
-export async function verifyJwt(token: string): Promise<JwtClaims | null> {
+export async function verifyJwt(token: string, revisions: { readonly revision: string }): Promise<JwtClaims | null> {
   const secret = signingSecret()
   const parts = token.split('.')
   if (parts.length !== 3) return null
@@ -109,8 +110,11 @@ export async function verifyJwt(token: string): Promise<JwtClaims | null> {
   if (!ok) return null
   try {
     const payload = JSON.parse(dec.decode(b64urlToBytes(p))) as Record<string, unknown>
+    // 验签期间可能换绑，await 后现取。老版本无此字段，仅在从未配置过的实例上兼容。
+    if ((payload.revision ?? '') !== revisions.revision) return null
     if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) return null
     return {
+      jti: typeof payload.jti === 'string' ? payload.jti : undefined,
       sub: typeof payload.sub === 'string' ? payload.sub : '',
       exp: payload.exp
     }
@@ -118,6 +122,9 @@ export async function verifyJwt(token: string): Promise<JwtClaims | null> {
     return null
   }
 }
+
+/** 仅由鉴权中间件写入的已验签会话标识。进程内直连没有远程登录会话。 */
+export const verifiedSessionIds = new WeakMap<Request, string>()
 
 /** 从标准 `Request` 取 Bearer 头或 `?token=` 查询参数里的 token */
 export function extractTokenFromRequest(request: Request): string | null {

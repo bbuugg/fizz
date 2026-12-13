@@ -128,15 +128,10 @@ function DissolveTileView({
  * 单行横向滚动（与参考实现一致）：瓦片固定 72px，多了就横滑，不换行把输入框顶高。
  * 没有 `onAdd` 那颗虚线加号 —— 本仓的添加入口是左侧回形针，再摆一颗只会出现两个入口。
  *
- * ## 最后一条消失时为什么要单独折叠高度
- *
- * 瓦片自己的退场是「宽度收 0 + 颗粒散开」，但行本身还有一整行高度。如果在条目被删掉的
- * 那一帧直接 `return null`，输入卡片会**瞬间跳高**一截（这就是「很生硬」的来源）。
- * 所以行一直挂到折叠完成为止：先从实测高度「钉住」，下一帧补间到 0，最后才卸载。
- * 最后一条**开始散开**（`onLeave`）时就同步折叠 —— 颗粒画在 fixed 覆盖层上，不会被
- * 这层 `overflow-hidden` 裁掉；等 `onRemove` 再收会晚一整段动画，中间还留一条空白。
+ * 手动移除最后一张时，`onLeave` 启动高度折叠，颗粒散完才由 `onRemove` 删除条目。
+ * 发送、入队或换会话时直接清空列表，空行必须当帧释放高度。
  */
-type CollapsePhase = 'idle' | 'pinned' | 'closing' | 'done'
+type CollapsePhase = 'idle' | 'pinned' | 'closing'
 
 export function DissolveAttachmentRow({
   attachments,
@@ -156,34 +151,13 @@ export function DissolveAttachmentRow({
   const [preview, setPreview] = useState<{ id: string; src: string; name: string } | null>(null)
   const idsKey = attachments.map((att) => att.id).join('|')
   const hasItems = attachments.length > 0
-  /** 折叠前的高度（px）：空行没有内容，必须用移除前实测的值钉住 */
   const lastHeightRef = useRef(0)
-  const prevCountRef = useRef(attachments.length)
-  const [phase, setPhase] = useState<CollapsePhase>(hasItems ? 'idle' : 'done')
+  const [phase, setPhase] = useState<CollapsePhase>('idle')
 
-  /**
-   * 每次「完全展开」时记录整行高度（包含 py）。
-   * ⚠️ 只在 `idle` 时测：折叠到一半（height 0）时测出来的是 0，下次收起就没有起点。
-   */
+  // 折叠过程中追加或替换附件，新瓦片不能继承上一张的零高度。
   useLayoutEffect(() => {
-    if (hasItems && phase === 'idle' && wrapRef.current) {
-      lastHeightRef.current = wrapRef.current.getBoundingClientRect().height
-    }
-  })
-
-  /**
-   * 列表从「有」变成「空」：没有 onLeave 信号（发送成功 / 换会话清空）时也要折叠，
-   * 否则同样是一帧消失。用 layout effect 是为了在浏览器绘制之前钉住旧高度，不闪。
-   */
-  useLayoutEffect(() => {
-    const hadItems = prevCountRef.current > 0
-    prevCountRef.current = attachments.length
-    if (hasItems) {
-      setPhase('idle')
-    } else if (hadItems) {
-      setPhase((cur) => (cur === 'idle' ? 'pinned' : cur))
-    }
-  }, [hasItems, attachments.length])
+    setPhase('idle')
+  }, [idsKey])
 
   /** 钉住一帧之后再把高度补间到 0（同一帧从 auto 改 0 不会过渡） */
   useEffect(() => {
@@ -196,13 +170,6 @@ export function DissolveAttachmentRow({
       cancelAnimationFrame(outer)
       cancelAnimationFrame(inner)
     }
-  }, [phase])
-
-  /** 高度补间的时长（与下面 transition 同步），结束后卸载 */
-  useEffect(() => {
-    if (phase !== 'closing') return
-    const timer = setTimeout(() => setPhase('done'), 280)
-    return () => clearTimeout(timer)
   }, [phase])
 
   /**
@@ -225,11 +192,6 @@ export function DissolveAttachmentRow({
   }, [idsKey])
 
   /**
-   * ⚠️ 高度收完（`done`）也**不能**立刻卸载：瓦片自己的散开动画还在 fixed 覆盖层上跑，
-   * 这时把行摘掉会连瓦片一起卸载（`destroy()` 会取消 burst），颗粒会半路消失。
-   * 真正的卸载点是「条目也删掉了」—— 即 `onRemove` 已经回调、数组为空。
-   */
-  /**
    * 附件被移除（叉 / 发送成功清空 / 换会话）时把还开着的大图关掉：
    * 对象 URL 可能随之失效，留一层空图浮层比直接消失更怪。
    */
@@ -237,7 +199,7 @@ export function DissolveAttachmentRow({
     if (preview && !attachments.some((att) => att.id === preview.id)) setPreview(null)
   }, [attachments, preview])
 
-  if (phase === 'done' && !hasItems) return null
+  if (!hasItems) return null
   return (
     <>
       <div
@@ -267,8 +229,9 @@ export function DissolveAttachmentRow({
               onOpenPreview={(src, name) => setPreview({ id: att.id, src, name })}
               onLeave={() => {
                 // 最后一条开始散开：行高度与颗粒动画同时收起
-                if (attachments.length <= 1) {
-                  setPhase((cur) => (cur === 'idle' ? 'pinned' : cur))
+                if (attachments.length === 1 && wrapRef.current) {
+                  lastHeightRef.current = wrapRef.current.getBoundingClientRect().height
+                  setPhase('pinned')
                 }
               }}
             />

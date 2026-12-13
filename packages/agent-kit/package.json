@@ -58,6 +58,7 @@
     "lucide-react": "^1.48.0",
     "motion": "^13.4.0",
     "nanoid": "^3.3.19",
+    "qrcode.react": "^4.2.0",
     "react-day-picker": "^10.0.1",
     "react-dnd": "^16.0.1",
     "react-dnd-html5-backend": "^16.0.1",

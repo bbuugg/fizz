@@ -3,7 +3,7 @@ import { Play, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { DEFAULT_PREFS, NOTIFY_STYLES, NOTIFY_TIMINGS, normalizePref, type PrefKey } from '@fizz/contracts'
 import { Button } from '@fizz/ui/button'
-import { NativeSelect, NativeSelectOption } from '@fizz/ui/native-select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { Slider } from '@fizz/ui/slider'
 import { Switch } from '@fizz/ui/switch'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -25,6 +25,27 @@ const events: Record<SoundEvent, string> = {
 
 function useSoundPref(key: PrefKey) {
   return normalizePref(key, usePreference(key, DEFAULT_PREFS[key]))
+}
+
+function SoundSelect({ pref, label, value, items }: {
+  pref: 'fizz.web.notifyStyle' | 'fizz.web.notifyTiming'
+  label: string
+  value: string
+  items: { value: string; label: string }[]
+}) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <label htmlFor={pref} className="block">{label}</label>
+      <Select value={value} items={items} onValueChange={(next) => setPreference(pref, next)}>
+        <SelectTrigger id={pref} variant="muted" className="w-full">
+          <SelectValue className="min-w-0 truncate" />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  )
 }
 
 function CustomSound() {
@@ -101,18 +122,18 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
       </div>
       {enabled && <>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1.5">
-            <span>{tr('音效风格')}</span>
-            <NativeSelect className="w-full" value={style} onChange={(e) => setPreference('fizz.web.notifyStyle', e.target.value)}>
-              {NOTIFY_STYLES.map((id) => <NativeSelectOption key={id} value={id}>{tr(styles[id])}</NativeSelectOption>)}
-            </NativeSelect>
-          </label>
-          <label className="space-y-1.5">
-            <span>{tr('播放时机')}</span>
-            <NativeSelect className="w-full" value={timing} onChange={(e) => setPreference('fizz.web.notifyTiming', e.target.value)}>
-              {NOTIFY_TIMINGS.map((id) => <NativeSelectOption key={id} value={id}>{tr(timings[id])}</NativeSelectOption>)}
-            </NativeSelect>
-          </label>
+          <SoundSelect
+            pref="fizz.web.notifyStyle"
+            value={style}
+            label={tr('音效风格')}
+            items={NOTIFY_STYLES.map((value) => ({ value, label: tr(styles[value]) }))}
+          />
+          <SoundSelect
+            pref="fizz.web.notifyTiming"
+            value={timing}
+            label={tr('播放时机')}
+            items={NOTIFY_TIMINGS.map((value) => ({ value, label: tr(timings[value]) }))}
+          />
         </div>
         {style === 'custom' && <CustomSound />}
         <div className="flex items-center gap-3">

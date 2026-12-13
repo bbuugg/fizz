@@ -19,7 +19,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Activity, Bell, Copy, ExternalLink, Globe, Languages, Mic, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { Input } from '@fizz/ui/input'
+import { LoginSecurity } from './LoginSecurity'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
@@ -350,12 +350,6 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
   /** 端口是**草稿**：改完点应用（或拨开关）才落到主进程。`null` 只会在清空时短暂出现 */
   const [portDraft, setPortDraft] = useState<number | null>(() => initial?.port ?? 7801)
   const [busy, setBusy] = useState(false)
-  /**
-   * 远程访问密码（浏览器登录用）：**只有一个新密码输入框**，保存即生效。
-   * 不校验旧密码、也不再弹二次确认 —— 单用户 + 已登录的通道就是身份证明。
-   */
-  const [passwordDraft, setPasswordDraft] = useState('')
-  const [passwordBusy, setPasswordBusy] = useState(false)
 
   /** 图标按钮：把一段文本复制到剪贴板（`label` 同时用于提示与无障碍名） */
   const copyButton = (text: string, label: string): ReactNode => (
@@ -377,7 +371,7 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
     </IconTip>
   )
 
-  if (!save) return null
+  if (!save) return <LoginSecurity app={app} />
 
   /**
    * 要列出来的地址。`urls` 是主进程按网卡现算的；`state.url` 那条兜底只为**热更新时
@@ -414,34 +408,6 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
       </IconTip>
     </div>
   )
-
-  /**
-   * 保存密码：只发新密码，服务端只落哈希。
-   *
-   * ⚠️ 服务端这条路由**不会回 401**（密码类错误是 400）—— 401 会被客户端当成「登录已过期」，
-   * 清空整个界面退回登录页，桌面端会直接变成一片空白（旧密码校验踩过这个坑）。
-   */
-  const submitPassword = async (): Promise<void> => {
-    const api = app.api
-    if (!api) {
-      toast.error(tr('服务端未连接'))
-      return
-    }
-    if (!passwordDraft) {
-      toast.error(tr('新密码不能为空'))
-      return
-    }
-    setPasswordBusy(true)
-    try {
-      await api.changePassword({ newPassword: passwordDraft })
-      toast.success(tr('密码已更新'))
-      setPasswordDraft('')
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : tr('修改密码失败'))
-    } finally {
-      setPasswordBusy(false)
-    }
-  }
 
   /**
    * 把主进程带回来的原始错误翻成人话。
@@ -537,33 +503,7 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
             */}
             {addressRow(`http://127.0.0.1:${state.port}`, true)}
           </div>
-          <div className="space-y-1">
-            <div className="text-muted-foreground">{tr('浏览器登录用（只存哈希）')}</div>
-            <div className="flex items-center gap-2">
-              <Input
-                variant="muted"
-                type="password"
-                autoComplete="new-password"
-                value={passwordDraft}
-                onChange={(e) => setPasswordDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void submitPassword()
-                }}
-                placeholder={tr('新密码')}
-                aria-label={tr('新密码')}
-                className="h-7 min-w-0 flex-1"
-                disabled={passwordBusy}
-              />
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void submitPassword()}
-                disabled={passwordBusy || !passwordDraft}
-              >
-                {passwordBusy ? tr('保存中…') : tr('保存密码')}
-              </Button>
-            </div>
-          </div>
+          <LoginSecurity app={app} />
           {!state.webServed && (
             <div className="text-muted-foreground">
               {tr('没找到 web 产物')}（<code>apps/web/dist</code>）：{tr('浏览器打开只有接口、没有界面。先在仓库根跑一次')} <code>npm run build:web</code> {tr('再开关一次这里。')}

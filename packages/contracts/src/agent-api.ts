@@ -55,6 +55,28 @@ import type { BrowserRuntime, BrowserSettings } from "./browser";
 /** 所有接口都挂在这个前缀下（反代好配） */
 export const API_PREFIX = "/api";
 
+/** 密码验证成功后，启用双重验证的服务器只签发短期登录挑战。 */
+export type LoginResult = { token: string } | { challenge: string };
+export interface TotpStatus {
+  available: boolean;
+  hasPassword: boolean;
+  enabled: boolean;
+  recoveryRemaining: number;
+  /** 刚通过恢复码登录的当前会话，可在核对密码后换绑。 */
+  canReplace: boolean;
+}
+export type TotpAction = 'bind' | 'regenerate' | 'disable';
+export type TotpInput =
+  | { action: TotpAction; password: string; code?: string }
+  | { action: 'confirm'; id: string; code?: string };
+export interface TotpDraft {
+  id: string;
+  recoveryCodes: string[];
+  /** 仅在绑定时返回，二维码由客户端本地生成。 */
+  uri?: string;
+}
+export type TotpResult = TotpDraft | { ok: true };
+
 /** `POST /api/auth/password` 的请求体 */
 export interface ChangePasswordInput {
   /**
@@ -64,6 +86,8 @@ export interface ChangePasswordInput {
    * 桌面端走进程内直连），再要一次旧密码只会把忘了密码的用户卡死。
    */
   newPassword: string;
+  /** 已开启双重验证时必须提供。 */
+  code?: string;
 }
 
 /** `POST /api/auth/password` 的成功应答 */
@@ -78,6 +102,8 @@ export const API_ROUTES = {
    * 需要已登录（桌面端进程内直连天然满足）；只校验新密码非空，不校验旧密码。
    */
   authPassword: "/api/auth/password",
+  authTotp: "/api/auth/totp",
+  authLoginTotp: "/api/auth/login/totp",
   models: "/api/models",
   /**
    * 向模型上游要一份「可选模型清单」（设置页 →「从上游拉取」）：
