@@ -1,4 +1,5 @@
 import { ImageViewer } from '@fizz/ui/image-viewer'
+import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import {
@@ -19,6 +20,7 @@ export function FilesPanelOverlays({
   mobileMenuEntry = null,
   menuActionsOf = () => [],
   onCloseMobileMenu = () => {},
+  mobileMenuFinalFocus,
   uploadConflict = null,
   onCloseUploadConflict = () => {},
   uploading = [],
@@ -47,6 +49,7 @@ export function FilesPanelOverlays({
   mobileMenuEntry?: AgentFsEntry | null
   menuActionsOf?: (entry: AgentFsEntry) => MenuAction[]
   onCloseMobileMenu?: () => void
+  mobileMenuFinalFocus?: () => boolean
   uploadConflict?: { dir: string; files: File[] } | null
   onCloseUploadConflict?: () => void
   uploading?: File[]
@@ -77,7 +80,7 @@ export function FilesPanelOverlays({
   return (
     <>
       <Sheet open={mobileMenuEntry !== null} onOpenChange={(open) => !open && onCloseMobileMenu()}>
-        <SheetContent side="bottom">
+        <SheetContent side="bottom" finalFocus={mobileMenuFinalFocus}>
           <SheetHeader>
             <SheetTitle className="text-left">
               {mobileMenuEntry?.name}
@@ -239,6 +242,7 @@ export function FilesPanelOverlays({
         alt={fileName ?? 'preview'}
         open={imageZoomSrc !== null}
         onOpenChange={onImageZoomOpenChange}
+        onCopy={() => copyImageToClipboard(imageZoomSrc ?? '')}
       />
     </>
   )

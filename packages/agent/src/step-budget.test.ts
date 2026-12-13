@@ -11,8 +11,7 @@
  *    push 会在 8 个边界上堆出 8 条互相矛盾的「还剩 N 步」。
  * 3. **靠下标找回上一条提醒**：插话 / 预算提醒会改写消息数组，下标一失效就又变回 append。
  */
-import { afterEach, describe, expect, it } from 'vitest'
-import { setLanguage } from '@fizz/i18n'
+import { describe, expect, it } from 'vitest'
 import {
   STEP_BUDGET_MARKER,
   stepBudgetHint,
@@ -22,21 +21,12 @@ import {
 } from './prompt'
 import { applyStepBudgetReminder } from './agent'
 
-afterEach(() => setLanguage('zh'))
-
 describe('系统提示词里的预算说明', () => {
-  it('只说总量，绝不出现「还剩」', () => {
+  it('always uses English and mentions only the total budget', () => {
     const hint = stepBudgetHint(80)
     expect(hint).toContain('80')
-    expect(hint).toContain('步')
-    expect(hint).not.toContain('还剩')
-  })
-
-  it('切成英文后换一份文案（同一段约定两种语言都有）', () => {
-    setLanguage('en')
-    const hint = stepBudgetHint(40)
-    expect(hint).toContain('40 tool steps')
-    expect(hint).not.toContain('步工具预算')
+    expect(hint).toContain('tool steps')
+    expect(hint).not.toContain('8 left')
   })
 })
 
@@ -58,14 +48,14 @@ describe('预算提醒', () => {
   it('最后一步是「不许再调工具」的硬口吻，且带固定标记', () => {
     const text = stepBudgetReminder({ maxSteps: 80, used: 79 })
     expect(text.startsWith(STEP_BUDGET_MARKER)).toBe(true)
-    expect(text).toContain('最后一步')
-    expect(text).toContain('不要再调用任何工具')
+    expect(text).toContain('last step')
+    expect(text).toContain('Do not call any more tools')
   })
 
-  it('提醒区里报的是「已用 / 总量 / 还剩」三个数', () => {
+  it('reminder reports used, total, and remaining counts in English', () => {
     const text = stepBudgetReminder({ maxSteps: 80, used: 74 })
     expect(text).toContain('74 / 80')
-    expect(text).toContain('还剩 6 步')
+    expect(text).toContain('6 left')
   })
 })
 
@@ -86,30 +76,30 @@ describe('applyStepBudgetReminder', () => {
   it('再次注入是原地替换，不会堆出两条', () => {
     // ⚠️ 认的是**固定标记**（真实提醒都以它开头）：不带标记的 user 消息一律当普通消息，
     // 绝不替换 —— 否则一句用户自己说的「还剩 8 步」会被系统提示顶掉。
-    const first = applyStepBudgetReminder([user('历史')], `${STEP_BUDGET_MARKER}还剩 8 步`)
-    const second = applyStepBudgetReminder(first, `${STEP_BUDGET_MARKER}还剩 7 步`)
+    const first = applyStepBudgetReminder([user('history')], `${STEP_BUDGET_MARKER} 8 left`)
+    const second = applyStepBudgetReminder(first, `${STEP_BUDGET_MARKER} 7 left`)
     expect(second).toHaveLength(2)
-    expect(textOf(second[1])).toBe(`${STEP_BUDGET_MARKER}还剩 7 步`)
-    expect(second.filter((m) => textOf(m).includes('还剩'))).toHaveLength(1)
+    expect(textOf(second[1])).toBe(`${STEP_BUDGET_MARKER} 7 left`)
+    expect(second.filter((m) => textOf(m).includes('left'))).toHaveLength(1)
   })
 
   it('不带标记的普通 user 消息不会被顶掉', () => {
-    const out = applyStepBudgetReminder([user('还剩 8 步吗？')], `${STEP_BUDGET_MARKER}还剩 3 步`)
+    const out = applyStepBudgetReminder([user('Is 8 steps left?')], `${STEP_BUDGET_MARKER} 3 left`)
     expect(out).toHaveLength(2)
-    expect(textOf(out[0])).toBe('还剩 8 步吗？')
+    expect(textOf(out[0])).toBe('Is 8 steps left?')
   })
 
   it('数组被改写（插话 / 新消息）后仍按内容标记找回旧提醒', () => {
     // 改写后的形状：新消息顶上来、旧提醒被挪到中间，顺序与插入时完全不同
     const rewritten = [
-      user('新消息'),
-      user(`${STEP_BUDGET_MARKER}还剩 8 步`),
-      user('用户插话')
+      user('new message'),
+      user(`${STEP_BUDGET_MARKER} 8 left`),
+      user('user interjection')
     ]
-    const out = applyStepBudgetReminder(rewritten, `${STEP_BUDGET_MARKER}还剩 3 步`)
+    const out = applyStepBudgetReminder(rewritten, `${STEP_BUDGET_MARKER} 3 left`)
     expect(out).toHaveLength(3)
-    expect(textOf(out[1])).toBe(`${STEP_BUDGET_MARKER}还剩 3 步`)
-    expect(textOf(out[2])).toBe('用户插话')
+    expect(textOf(out[1])).toBe(`${STEP_BUDGET_MARKER} 3 left`)
+    expect(textOf(out[2])).toBe('user interjection')
   })
 
   it('不传文案时原样返回（不进提醒区就一个字都不动）', () => {

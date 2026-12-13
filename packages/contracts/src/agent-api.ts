@@ -10,6 +10,7 @@
  * 断线重连与事件 id，且能直接穿过反向代理。
  */
 import type {
+  AcpConfigOptionsState,
   AcpModesState,
   AcpPermissionMode,
   AcpThoughtLevelState,
@@ -222,9 +223,8 @@ export const API_ROUTES = {
    * 系统监控 + 任务管理器：GET /api/system/tasks → `SystemTaskList`（进程清单）。
    *
    * ⚠️ 与上面的 `/api/system` **不是一条采集通路**：那个是「常驻采样器 + 快照」，
-   * 只用 `node:os`、零子进程，服务状态栏那颗徽标每 2s 读它；这一条是**按需**的，
-   * 每请求现采一次进程表（`ps` / `tasklist`），只为「打开任务管理器标签页」这件事服务。
-   * 两条互不影响：关掉监控条不会让任务管理器变空，反之亦然。
+   * 这条是**按需**的，每请求现采一次进程表（`ps` / `tasklist`）。客户端只在系统监控弹层
+   * 打开时请求它；关闭弹层即停止进程列表轮询。
    */
   systemTasks: "/api/system/tasks",
   /**
@@ -236,11 +236,11 @@ export const API_ROUTES = {
    */
   systemTaskKill: "/api/system/tasks/kill",
   /**
-   * 服务器性能监控偏好（总开关）：GET / POST `/api/system/settings` →
-   * `SystemMonitorSettings`（POST 不传 `enabled` = 保留原样）。
+   * 服务器性能监控偏好（总开关与刷新间隔）：GET / POST `/api/system/settings` →
+   * `SystemMonitorSettings`（POST 不传 `enabled` / `refreshIntervalMs` = 保留原样）。
    *
    * ⚠️ 与上面的 `/api/system`（只读监控快照）是两个路径：这条读写偏好。关掉后
-   * 服务端采样器**立即停**（省掉每 ~2s 一次的采集开销），状态栏也不再渲染监控条。
+   * 服务端采样器**立即停**，状态栏也不再渲染监控条；`refreshIntervalMs` 控制前端刷新节奏。
    */
   systemSettings: "/api/system/settings",
   /**
@@ -336,6 +336,11 @@ export const API_ROUTES = {
    */
   conversationArchive: "/api/conversations/:id/archive",
   /**
+   * 置顶 / 取消置顶会话：PATCH /api/conversations/:id/pin（body: { pinned: boolean }）。
+   * 置顶只是一枚时间戳（`pinnedAt`），侧栏按「先置顶时间倒序、再更新时间倒序」排。
+   */
+  conversationPin: "/api/conversations/:id/pin",
+  /**
    * 清除**这一个会话**的网站数据：DELETE /api/conversations/:id/browser-data。
    *
    * 内置浏览器给每个会话一份持久化 profile（Cookie / 登录态 / localStorage / HTTP 缓存），
@@ -353,18 +358,16 @@ export const API_ROUTES = {
    * 应答回整份会话清单，与归档 / 重命名同一个用法。
    */
   conversationSeen: "/api/conversations/:id/seen",
-  /**
-   * 待发送队列（会话进行中排队的消息）：GET 读、PATCH 全量覆盖（拖拽排序后整体写回）。
-   * 队列持久化在服务端：刷新 / 换设备都能续上，排序也跨端一致。
-   */
+  /** 待发送队列及自动续发状态：GET 读取，POST 提交原子操作。 */
   conversationQueue: "/api/conversations/:id/queue",
+  conversationQueuePump: "/api/conversations/:id/queue/pump",
   /**
    * 会话分叉（「从此签出」）：POST /api/conversations/:id/fork
    *
    * body `ForkInput`。以 `upToMessageId`（含该条）为终点复制出一个新会话，
    * 原会话不动 —— 之后各自独立，类似 `git checkout -b`。返回 `ForkResult`
    * （新会话的 Summary，客户端随后自己 loadMessages）。会话运行中拒绝（409）；
-   * ACP 会话不支持（历史在 agent 侧，客户端会把按钮置灰，服务端同样拦一道）。
+   * 内置与 ACP 共用统一时间线，新分支不复用原生执行上下文。
    */
   conversationFork: "/api/conversations/:id/fork",
   /**
@@ -414,6 +417,15 @@ export const API_ROUTES = {
    */
   acpAgentThoughtLevel: "/api/acp/agents/:id/thought-level",
   /**
+   * acp 会话的**其它 configOptions**（`permission_mode` / `sandbox` / `multitask` 这类
+   * agent 自定义语义的项）：POST /api/acp/agents/:id/config-option
+   * （body: `{ conversationId, configId, value }`）。
+   *
+   * 与 `acpAgentThoughtLevel` 同形：只操作已激活的会话，成功后把用户选的值持久化到
+   * 会话配置（`acpOptions`），下一轮发送前按它下发。
+   */
+  acpAgentConfigOption: "/api/acp/agents/:id/config-option",
+  /**
    * 打开 acp 会话时的视图恢复：GET /api/acp/agents/:id/transcript?conversationId=&sessionId=&cwd=
    *
    * 服务端 session/load 该会话并把历史回放转成 AgentStreamEvent 一次性返回；
@@ -455,9 +467,17 @@ export const API_ROUTES = {
    *
    * 输入区 `@` 点名用的那条：**文件名子串匹配（不区分大小写）**，忽略规则与文件树一致
    * （`.gitignore` + 默认黑名单），所以 `node_modules` 里那几万个文件不会把结果挤满。
-   * 不是全文检索 —— 正文搜索走的是 Agent 的 grep 工具 / 会话搜索那两条路。
+   * 不是全文检索 —— 正文检索走下面的 `workspaceFileContentSearch`。
    */
   workspaceFileSearch: "/api/workspaces/:id/files/search",
+  /**
+   * 按文件**正文**搜索工作区：GET /api/workspaces/:id/files/content-search?q=&path=&limit=
+   *
+   * 文件面板的内容搜索用：查的是文件里有没有这段文字（字面量、不区分大小写），
+   * 返回按文件分组的命中行。底层复用 `WorkspaceBackend.search`，本地 / 远端工作区
+   * 同一套、忽略规则与文件树一致。`path` = 搜索起点（相对工作区根，缺省整个工作区）。
+   */
+  workspaceFileContentSearch: "/api/workspaces/:id/files/content-search",
   /** 读取工作区文件（文本，编辑器用）：GET /api/workspaces/:id/files/read?path=相对路径 */
   workspaceFileRead: "/api/workspaces/:id/files/read",
   /**
@@ -526,7 +546,7 @@ export const API_ROUTES = {
   workspaceGitAction: "/api/workspaces/:id/git/action",
   skills: "/api/skills",
   /**
-   * 单个技能的 SKILL.md 原文：GET ?id=<技能 id> → `SkillDocResult`。
+   * 单个技能的 SKILL.md（已解析）：GET ?id=<技能 id> → `SkillDocResult`。
    *
    * id 就是 SKILL.md 的绝对路径，但服务端**只认自己扫出来的那份**（请求里的路径不当
    * 路径用），扫不到一律 404 —— 否则这条路等于开放任意文件读取。
@@ -736,7 +756,7 @@ export const API_ROUTES = {
   upload: "/api/uploads",
   /** 发一轮对话，响应是 SSE 流 */
   chat: "/api/chat",
-  /** 手动压缩上下文（SSE，帧协议与 chat 相同）：POST /api/chat/compact */
+  /** 压缩上下文（SSE，帧协议与 chat 相同）：POST /api/chat/compact */
   chatCompact: "/api/chat/compact",
   /**
    * 中止一轮对话：POST /api/chat/abort
@@ -773,7 +793,7 @@ export const API_ROUTES = {
    */
   chatConfirm: "/api/chat/confirm",
   /**
-    * 单条命令停止（shell 执行期间）：POST /api/chat/command/stop
+    * 单条命令停止（run_command 执行期间）：POST /api/chat/command/stop
    *
    * body `CommandStopInput`（requestId + toolCallId）。与 confirm 同款「另开的
    * 一条 HTTP 请求」：SSE 只有下行，停一条在跑的命令要一条并行上行。命中就杀
@@ -792,6 +812,16 @@ export const API_ROUTES = {
    * （`{ updated: false }`）。
    */
   chatPermission: "/api/chat/permission",
+  /**
+   * 运行中改上下文窗口：POST /api/chat/context-window
+   *
+   * body `ContextWindowSetInput`（requestId + contextWindow）。滑块松手时写会话配置供
+   * 下一轮使用；若这一轮还在跑，另发这条请求改 run 上的活值 —— `runAgent` 在每个步骤
+   * 边界现取，下一次压缩判定与 `context-usage.size` 就按新窗口走。
+   * 按模型上限 clamp；run 不存在 / 已结束 = 幂等空成功（`{ updated: false }`）。
+   * 只对内置 Agent 有意义（ACP 的上下文由 agent 自己管）。
+   */
+  chatContextWindow: "/api/chat/context-window",
   /**
    * 答复一次 ask 提问（同 confirm 的反向通道约定）。
    *
@@ -1074,6 +1104,8 @@ export interface UpstreamModelsResult {
 export interface WorkspaceInput {
   id?: string;
   name?: string;
+  /** 项目图标 data URL；`null` = 清除 */
+  iconData?: string | null;
   /** 服务端可见的绝对路径（服务端只允许访问显式登记过的目录） */
   path: string;
   /** 工作区默认后端（会话未显式指定时使用）；桌面端桥接时透传 */
@@ -1090,13 +1122,8 @@ export interface WorkspaceInput {
    */
   container?: ContainerProjectConfig;
   /**
-   * 临时工作区（无项目会话自动建的那个目录）。只有服务端懒创建时会置位，
-   * 界面上「选目录 / 导入」这些入口都不会传它。
-   */
-  scratch?: boolean;
-  /**
    * 远端工作区：目录在指定 SSH 主机上，`path` 是远端 POSIX 绝对路径。
-   * 与本机的 worktree / 容器 / 临时工作区互斥。
+   * 与本机的 worktree / 容器互斥。
    */
   remote?: RemoteWorkspaceRef;
 }
@@ -1104,6 +1131,15 @@ export interface WorkspaceInput {
 /** 重命名工作区（PATCH /api/workspaces/:id） */
 export interface WorkspaceRenameInput {
   name: string;
+}
+
+/**
+ * 更新工作区设置（PATCH /api/workspaces/:id）：改名与改图标共用这一个端点。
+ * 两者至少给一个；`iconData` 传 `null` / 空串表示清除图标。
+ */
+export interface WorkspaceUpdateInput {
+  name?: string;
+  iconData?: string | null;
 }
 
 /**
@@ -1194,7 +1230,7 @@ export interface BackgroundTaskView {
    * 会话归属在登记那一刻**固定死**，之后切会话 / 改名 / 归档都不改。
    */
   sessionId?: string;
-  /** 任务种类（决定图标与文案）：`git-clone` / `agent-command` */
+  /** 任务种类（决定图标与文案）：`git-clone` / `file-download` / `agent-command` */
   kind: string;
   /** 一行标题，如 `克隆 owner/repo` */
   title: string;
@@ -1359,6 +1395,8 @@ export interface ConversationInput {
   configId?: string;
   /** `builtin` 后端下选中的上游模型（`AiModelConfig.models` 的一项） */
   modelId?: string;
+  /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
+  contextWindow?: number;
   /** 内置 Agent 的思考强度（缺省 = 跟随模型）；ACP 会话忽略 */
   reasoningEffort?: AiReasoningEffort;
   /**
@@ -1372,6 +1410,8 @@ export interface ConversationInput {
    */
   acpModes?: AcpModesState;
   acpThoughtLevel?: AcpThoughtLevelState;
+  /** 导入既有会话时可带上的通用配置项快照（`session/new` / `load` 的产物） */
+  acpOptions?: AcpConfigOptionsState;
   /** ACP 会话的权限答复策略（缺省 `confirm`）；见 `AcpPermissionMode` */
   acpPermissionMode?: AcpPermissionMode;
   /**
@@ -1387,7 +1427,7 @@ export interface ConversationInput {
   /**
    * 一次性覆盖消息（桌面端桥接用「渲染端为真值」的整体保存）。
    * 不传 = 沿用已有消息；传了 = 整体替换。普通 web/cli 创建会话时不要传。
-   * ⚠️ `backend: 'acp'` 的会话消息不落本地，传了也会被忽略。
+   * ACP 时间线由服务端维护；客户端传入的 messages 被忽略，避免覆盖多 Agent 历史。
    */
   messages?: AgentChatMessage[];
   /**
@@ -1399,6 +1439,15 @@ export interface ConversationInput {
    */
   unseen?: boolean;
 }
+
+/** 视图历史同步；游标校验已下载窗口，编辑或删除会使窗口失效。 */
+export interface ConversationHistorySync {
+  cursor: string;
+  start: number;
+  total: number;
+  mode: "reset" | "append" | "prepend";
+}
+export type ConversationHistoryResult = AgentConversation & { historySync?: ConversationHistorySync };
 
 /** 会话列表不带消息体（消息可能很大，列表只要元信息） */
 export type ConversationSummary = Omit<AgentConversation, "messages"> & {
@@ -1552,13 +1601,11 @@ export interface SystemNodeProcess {
  * 性能监控快照：当前时刻的全部指标。
  *
  * 采集策略（见 `apps/server/src/server/services/system-monitor.ts`）：
- * - **轻量字段**（CPU 负载 / 内存 / OS / fizz 自身进程）由常驻采样器每 ~2s 用
- *   `node:os` 算好，接口直接用；
+ * - **轻量字段**（CPU 负载 / 内存 / 网速 / OS / fizz 自身进程）由常驻采样器用
+ *   `node:os` 与可用的系统计数器算好，接口直接用；
  * - **磁盘**（`disks`）只在 `?detail=1` 时用 `fs.statfs` 现采，平时为空数组。
  *
- * 全部走 Node 内置 API：**无子进程、无 `systeminformation`、无 `ps`**。
- * 网络速率 / Top 进程 / CPU 温度 / swap **已移除** —— 它们要么需要子进程（`ps`、
- * PowerShell）、要么 Node 不暴露，与「轻量常驻监控」的目标冲突。
+ * 指标采集不启动子进程，不使用 `systeminformation` 或 `ps`。
  */
 export interface SystemSnapshot {
   /** 采样时间（Date.now()） */
@@ -1586,6 +1633,8 @@ export interface SystemSnapshot {
   // ---- 磁盘（仅 detail=1 填充）----
   /** 各磁盘分区占用；非 detail 为空数组 */
   disks: SystemDiskUsage[];
+  /** 网卡速率（Linux 可用时）；其它平台或容器不提供时为 null */
+  net: SystemTaskNet | null;
 
   // ---- 系统 / 进程（静态或廉价）----
   os: SystemOsInfo;
@@ -1842,6 +1891,8 @@ export interface ChatRequest {
    * 缺失或不在清单里 → 400（不存在「配置默认模型」）。`acp` 下可省（省 = agent 自己的默认）。
    */
   modelId?: string;
+  /** 内置 Agent 本轮使用的上下文窗口；服务端会按模型窗口上限收敛。 */
+  contextWindow?: number;
   /**
    * 本轮思考强度覆盖（仅 `builtin`）。缺省 = 用会话记住的 `reasoningEffort`。
    * 请求里带一份是为了避免「刚点完 pill 立刻发送」时 PATCH 还没落盘、这一轮按旧档跑。
@@ -1950,7 +2001,7 @@ export interface AssistantSendInput {
    * 这一轮助手的**作用域** —— 决定挂哪一组工具,两组**互斥**:
    *
    * - `'project'`(缺省):项目管理助手。挂项目 / 定时任务与全局配置工具、web_fetch、
-   *   不限工作区目录的本机 shell；不挂文件读写工具，也不操作交互式终端;
+    *   不限工作区目录的本机 run_command；不挂文件读写工具，也不操作交互式终端;
    * - `'terminal'`: 绑定 remoteTarget 的 SSH 助手，文件走 SFTP、命令走独立 SSH exec；
    *   不挂项目管理工具，也不操作用户的交互式终端。
    *
@@ -1965,7 +2016,7 @@ export interface AssistantSendInput {
    * 缺省 `confirm` —— 助手面板是「一句话就让 agent 动手」的入口，默认裸跑不合适。
    *
    * 落地范围**随 scope 不同**：
-    * - `terminal`：远端 read / glob / grep 只读；write / edit / shell 走 guardWrite；
+     * - `terminal`：远端 read / glob / grep 只读；write / edit / run_command 走 guardWrite；
    * - `project`：配置改动走 guardMutation。两者都是 readonly 拒绝、confirm 审批、full 放行。
    */
   permissionMode?: AiPermissionMode;
@@ -2023,7 +2074,7 @@ export interface AcpTranscriptResult {
 
 /**
  * SSE 帧类型（`event:` 字段），data 统一是 `ChatStreamFrame`。
- * - `start`：服务端已接受请求，带上 requestId（客户端据此绑定后续事件与中止）
+ * - `start`：服务端已接受请求，带上 requestId 与本轮用户消息（接入方先补齐提问再显示回复）
  * - `event`：一轮里的流事件，与桌面端的 `AgentStreamEvent` 完全一致
  * - `confirm`：confirm 模式下要执行破坏性操作，**等用户答复**（客户端 POST `/api/chat/confirm`）
  * - `confirm-resolved`：某次审批已有结果（本端答复、其它端答复、或超时），客户端据此撤卡片
@@ -2047,6 +2098,8 @@ export type ChatStreamFrameType =
 export interface ChatStreamFrame {
   type: ChatStreamFrameType;
   requestId: string;
+  /** type === 'start' 时的本轮用户消息；队列 / 另一端发起时补入，按 id 去重。旧服务端可缺省。 */
+  userMessage?: AgentChatMessage;
   /** type === 'event' 时有值 */
   event?: AgentStreamEvent;
   /** type === 'confirm' 时有值：待批准的请求（形状与桌面端 `agent:confirm` 一致） */
@@ -2087,7 +2140,7 @@ export interface ConfirmReplyInput {
 /**
  * 单条命令停止（POST /api/chat/command/stop）。
  *
-  * `toolCallId` = 这次 shell 的 toolCallId（前端从工具卡 part 上拿）；
+   * `toolCallId` = 这次 run_command 的 toolCallId（前端从工具卡 part 上拿）；
  * 它不是 ACP / 整轮的停止，命中就只杀那一条命令的进程树。
  */
 export interface CommandStopInput {
@@ -2114,6 +2167,20 @@ export interface PermissionSetInput {
 
 /** 结果：`false` = 没命中（run 不存在 / 已结束），幂等空成功 */
 export interface PermissionSetResult {
+  updated: boolean;
+}
+
+/**
+ * 运行中改上下文窗口：requestId + 新的窗口（token，服务端按模型上限 clamp）。
+ * `null` = 恢复模型上限（服务端按本轮模型的上限解析，避免客户端拿不到环境变量兜底值时猜）。
+ */
+export interface ContextWindowSetInput {
+  requestId: string;
+  contextWindow: number | null;
+}
+
+/** 结果：`false` = 没命中（run 不存在 / 已结束 / 非内置 Agent），幂等空成功 */
+export interface ContextWindowSetResult {
   updated: boolean;
 }
 
@@ -2151,6 +2218,8 @@ export interface SteerInput {
    * 工具步骤边界把这整条 push 进模型上下文 —— 模型当场就能看到图。
    */
   files?: UploadFileRef[];
+  /** 队列项转成插话时一并出队，避免本轮收尾的服务端泵重复派发它。 */
+  queuedMessageId?: string;
 }
 
 /** 插话已递进收件箱：`message` 是之后会随切片一起落盘的那条 user 消息（含 id） */
@@ -2168,7 +2237,7 @@ export interface SteerRemoveResult {
 /**
  * 重排还没生效的插话（PATCH /api/chat/steer）。
  *
- * `ids` 是**新顺序**，语义与队列的 `PATCH /api/conversations/:id/queue` 一致：
+ * `ids` 是**新顺序**；服务端仅重排现存项，未列出的并发新增项保留在尾部：
  * **整份覆盖**，数组顺序就是生效顺序（收件箱里每条都是独立的 user 消息，
  * 谁先被边界消费谁先进入上下文）。
  *
@@ -2182,7 +2251,8 @@ export interface SteerReorderInput {
 
 /** 会话分叉（POST /api/conversations/:id/fork）：以该条消息（含）为终点签出新会话 */
 export interface ForkInput {
-  upToMessageId: string;
+  /** 含该条；不传 = 完整历史（侧栏签出）。 */
+  upToMessageId?: string;
   /**
    * 分叉出的新会话挂在**哪个工作区**下；缺省 = 原会话的工作区。
    *
@@ -2208,6 +2278,16 @@ export interface ConversationArchiveInput {
 }
 
 /**
+ * 置顶 / 取消置顶会话（PATCH /api/conversations/:id/pin）。
+ *
+ * `pinned: true` 落一个 `pinnedAt` 时间戳；`false` 清掉它（回到按更新时间排队的位置）。
+ * 重复置顶会**刷新**时间戳（与终端历史「去重置顶」同一口径）：再点一次 = 钉到最前。
+ */
+export interface ConversationPinInput {
+  pinned: boolean;
+}
+
+/**
  * 设置 / 清除会话记住的目标（PATCH /api/conversations/:id/target）。
  * 字段显式传 `null` = 清除该项绑定（界面需要重新选择）；`undefined` = 不动该项。
  * 不存在「回到默认」—— 清除后就是未绑定，服务端会拒绝无绑定的对话轮。
@@ -2220,6 +2300,8 @@ export interface ConversationTargetInput {
   configId?: string | null;
   /** `ai-sdk` 下：这份配置里选中的上游模型（`AiModelConfig.models` 的一项） */
   modelId?: string | null;
+  /** 内置 Agent 会话的实际上下文窗口；`null` = 恢复跟随模型上限。 */
+  contextWindow?: number | null;
   /**
    * 内置 Agent 的思考强度。`undefined` = 不动；`null` = 清除（跟随模型默认）。
    * ACP 会话忽略本字段。
@@ -2241,23 +2323,50 @@ export interface ConversationTargetInput {
 
 /** ACP 空闲换模型后的完整会话档位；null 明确清除，缺省表示本次未同步。 */
 export interface ConversationTargetResult {
+  /** 切换 Agent 后的权威目标与运行态；同模型调参时可省略。 */
+  conversation?: AgentConversation;
   acpSessionState?: {
     modes: AcpModesState | null;
     thoughtLevel: AcpThoughtLevelState | null;
+    /** 通用 configOptions（permission mode / sandbox / multitask 这类） */
+    options?: AcpConfigOptionsState | null;
   };
 }
 
-/**
- * 覆盖某个会话的待发送队列：PATCH /api/conversations/:id/queue
- *
- * `items` 是**全量覆盖**（不是「加一条 / 删一条」）：前端维护好整个新清单再发，
- * 数组顺序就是发送顺序 —— 拖拽排序后直接按新顺序写回即可。
- *
- * ⚠️ 队列发出去的只是消息正文：附件 / MCP / 模型都在真正发出那一轮才取会话的当前
- * 设置，入队时记下的上下文会被之后的选择污染。这是有意为之。
- */
+/** 队列状态从服务端读取；自动发送与暂停状态不依赖某个浏览器实例。 */
+export interface ConversationQueueState {
+  items: QueuedMessage[];
+  paused: boolean;
+  pausedReason: 'failed' | null;
+}
+
+/** 旧客户端兼容：PATCH 全量覆盖时仍过滤已由服务端派发的消息 id。 */
 export interface ConversationQueueInput {
   items: QueuedMessage[];
+}
+
+/** 单条 / 排序变更均按意图提交，避免旧客户端的整表覆盖复活已发消息。 */
+export type ConversationQueueOperation =
+  | { type: 'enqueue'; item: QueuedMessage }
+  | { type: 'remove'; id: string }
+  | { type: 'update'; item: QueuedMessage }
+  | { type: 'reorder'; ids: string[] }
+  | { type: 'clear' }
+  | { type: 'pause'; paused: boolean };
+
+export interface ConversationQueueMutationInput {
+  operations: ConversationQueueOperation[];
+}
+
+export interface ConversationQueuePumpInput {
+  /** 显式发某条队列消息；省略时按队首续发。 */
+  id?: string;
+  /** 用户主动点「继续 / 发送」时可越过暂停标记。 */
+  force?: boolean;
+}
+
+export interface ConversationQueuePumpResult {
+  started: boolean;
 }
 
 // ---------- 工作区文件树 / 媒体（桌面 Agent 文件面板在 web 上的对等能力） ----------
@@ -2285,8 +2394,15 @@ export interface FsReadResult extends AgentFsFile {}
  */
 export interface FsSearchHit {
   path: string
-  /** 最后一段（文件名）：列表与点名片上显示的就是它 */
+  /** 最后一段（文件名 / 目录名）：列表与点名片上显示的就是它 */
   name: string
+  /**
+   * 文件还是目录。
+   *
+   * `@` 浮层同时列两者（敲 `@src` 要能点到文件夹），图标按它区分：
+   * 目录画文件夹，文件按扩展名。路径本身不带尾斜杠，只能靠这个字段判。
+   */
+  kind: 'file' | 'dir'
 }
 
 /** GET /api/workspaces/:id/files/search?q=... 应答 */
@@ -2297,6 +2413,30 @@ export interface FsSearchResult {
    *
    * 与 `FsListResult.truncated` 同一条理由：静默截断等于「我明明有这个文件，搜不到」，
    * 必须透给界面说一句「只显示了前 N 个」。
+   */
+  truncated?: boolean
+}
+
+/** 正文搜索的一条命中行（`line` 从 1 开始；`text` 已 trimEnd、可能被截断） */
+export interface FsContentSearchHit {
+  line: number
+  text: string
+}
+
+/** 正文搜索里一个命中的文件；`path` 是相对工作区根的路径（'/' 分隔） */
+export interface FsContentSearchFile {
+  path: string
+  hits: FsContentSearchHit[]
+}
+
+/** GET /api/workspaces/:id/files/content-search?q=... 应答 */
+export interface FsContentSearchResult {
+  files: FsContentSearchFile[]
+  /**
+   * 命中总数到上限、只返回了前一批。
+   *
+   * 与 `FsSearchResult.truncated` 同一语义：静默截断会让用户以为「就这么多」，
+   * 界面要明确说「结果较多，仅显示前 N 处」。
    */
   truncated?: boolean
 }
@@ -3270,6 +3410,8 @@ export const FILES_API = {
   upload: '/api/files/upload',
   /** POST `FmUploadChunkInput` → `FmOpResult`（分片上传：客户端串行发，单片上限 `FM_UPLOAD_CHUNK_BYTES`） */
   uploadChunk: '/api/files/upload/chunk',
+  /** POST `FmDownloadUrlInput` → `FmDownloadUrlResult`（服务端按链接下载到指定目录） */
+  downloadUrl: '/api/files/download-url',
   /** GET → `FmTrashResult`（回收站清单） */
   trash: '/api/files/trash',
   /** GET `?path=` → `FmArchiveResult`（压缩包内的条目清单） */
@@ -3435,6 +3577,43 @@ export interface FmUploadChunkInput {
   /** 目标已存在时是否覆盖（只在 `index === 0` 时判） */
   overwrite?: boolean;
 }
+
+/**
+ * `POST /api/files/download-url` 的请求体：让**服务端**按链接下载到指定目录。
+ *
+ * 和浏览器「另存为」的区别：文件直接落在服务端那台机器上（远程工作区 / 容器宿主
+ * 场景下这才是用户要的位置），大文件也不经过渲染进程内存。
+ *
+ * ⚠️ 这是一条后台任务（`startBackgroundTask`）：大文件可能下几分钟，连接断了不能
+ * 把它打断。取消 / 转到后台一律走 `backgroundTaskCancel` / `backgroundTaskDetach`。
+ */
+export interface FmDownloadUrlInput {
+  /** 目标**目录**绝对路径（必须已存在） */
+  dir: string;
+  /** http / https 链接 */
+  url: string;
+  /** 保存的文件名（单层）；缺省从链接的最后一段推断 */
+  name?: string;
+  /** 同名文件是否覆盖：缺省 false，服务端回 **409**，交给用户决定 */
+  overwrite?: boolean;
+  /**
+   * 后台任务 id：渲染端生成（`crypto.randomUUID()`）后，取消 / 转到后台都用它。
+   * 不传则服务端随机生成。
+   */
+  taskId?: string;
+  /** 立刻回包、只在后台下载（缺省 false = 请求方在这里等结果） */
+  background?: boolean;
+}
+
+/**
+ * `POST /api/files/download-url` 的应答。
+ *
+ * 等待完成 → 带最终路径；取消 / 转到后台都是**正常结局**，不该按错误处理。
+ */
+export type FmDownloadUrlResult =
+  | FmOpResult
+  | { canceled: true }
+  | { detached: true; taskId: string };
 
 /** 回收站里的一项 */
 export interface FmTrashItem {

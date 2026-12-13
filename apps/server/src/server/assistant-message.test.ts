@@ -124,15 +124,15 @@ describe('buildAssistantMessage · 子智能体记录收敛', () => {
 })
 
 describe('buildAssistantMessage · 上下文占用快照', () => {
-  it('手动压缩落盘时把压缩后的占用带上，刷新后圆环不退回旧值', () => {
+  it('落盘上下文占用及固定开销估算，供刷新后的圆环与手动压缩复用', () => {
     const message = buildAssistantMessage({
       parts: [{ type: 'compaction-summary', text: '摘要', after: 12_000 }],
       id: 'a-1',
       now: 1,
-      contextUsage: { used: 12_000, size: 200_000 }
+      contextUsage: { used: 12_000, size: 200_000, base: 4_000 }
     })
 
-    expect(message.contextUsage).toEqual({ used: 12_000, size: 200_000 })
+    expect(message.contextUsage).toEqual({ used: 12_000, size: 200_000, base: 4_000 })
     expect(message.usage).toBeUndefined()
   })
 })

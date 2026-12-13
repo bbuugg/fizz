@@ -13,8 +13,17 @@ export function createRunActions(
   ConversationSlice,
   "send" | "steer" | "stop" | "stopConversation" | "stopCommand"
 > {
-  const { set, get, api, readSlice, writeSlice, markRunning, runRound, resolveConvId } =
-    ctx;
+  const {
+    set,
+    get,
+    api,
+    readSlice,
+    writeSlice,
+    markRunning,
+    runRound,
+    resolveConvId,
+    loadMessages,
+  } = ctx;
 
   return {
     send: async (text, files, onStarted, scope, sourceTabKey) => {
@@ -93,8 +102,8 @@ export function createRunActions(
     },
 
     stopConversation: async (conversationId: string) => {
-      const current = readSlice(conversationId).request;
-      if (!current) return;
+      const slice = readSlice(conversationId);
+      const current = slice.request;
       /**
        * 手动停止 = 自动续发到此为止：队列原样留着，等用户自己点「启动 / 发送下一条」。
        *
@@ -103,10 +112,26 @@ export function createRunActions(
        * 「自然收尾」分支去 `pump()` —— 那一瞬间队列已经被顶上去了（随后这里再清
        * `request`，还会把新一轮的现场抹掉）。先落 `queuePaused`，`pump` 就地认得它。
        */
-      if (readSlice(conversationId).queuedMessages.length > 0) {
+      if (slice.queuedMessages.length > 0) {
         get().setQueuePaused(true, conversationId);
       }
       const api = get().getApi();
+      /**
+       * 本地没有这一轮的现场（`request`）不代表服务端没在跑：这一轮可能是队列泵 /
+       * 定时任务 / 另一个端起的，本端还没 attach 回来（`useAttachRemoteRun` 有一段
+       * 往返窗口）。只认 `current.id` 的话这里就是空操作 —— 进程还在跑、端口还占着，
+       * 用户点了「停止」却什么也没停。按会话 id 兜底，服务端那边有就不会放过。
+       */
+      if (!current) {
+        const result = api
+          ? await api.abort("", conversationId).catch(() => undefined)
+          : undefined;
+        if (!result?.aborted) return;
+        markRunning(conversationId, false);
+        // 服务端会等这一轮**真正收尾并落盘**才应答：此刻拉历史才拿得到已生成的部分
+        await loadMessages(conversationId);
+        return;
+      }
       // 先让服务端停下 Agent 循环，再断开 HTTP（顺序反了会留下孤儿循环）。
       // 服务端在 abort 时会把正等着的审批按拒绝解开（否则工具会卡到超时）
       if (current.id) await api?.abort(current.id).catch(() => undefined);

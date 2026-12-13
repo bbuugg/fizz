@@ -105,6 +105,8 @@ export interface FilePanelTab {
   diff?: {
     staged: boolean
     deleted: boolean
+    /** 工作区相对路径；Git diff 自身的 path 可能相对仓库根。 */
+    openPath?: string
     hunks: unknown[] | null
     diffText: string | null
     commit?: { hash: string; short: string; label: string }
@@ -177,6 +179,26 @@ export function isTabMounted(panel: PanelSession, key: PanelTabKey): boolean {
   if (key === 'files') return panel.filesMounted
   if (key === 'git') return panel.gitMounted
   return false
+}
+
+/**
+ * 同一份 diff 是否已经开着（同路径 + 同一侧；历史提交 diff 还要同一个提交）。
+ *
+ * 与文件标签同一条规矩：**同内容只留一颗**，重复点只激活不再新开。终端是唯一的例外
+ * （一个会话可以开多条，见 `TerminalTab`）。暂存 / 未暂存是两份不同的 diff，
+ * 各自留一颗；同一路径的文件标签不参与（文件视图与 diff 视图是两件事）。
+ */
+export function sameDiffTab(
+  panel: PanelSession,
+  path: string,
+  staged: boolean,
+  commitHash?: string
+): FilePanelTab | undefined {
+  return panel.fileTabs.find((tab) => {
+    if (!tab.diff || tab.path !== path) return false
+    if (tab.diff.commit) return commitHash !== undefined && tab.diff.commit.hash === commitHash
+    return commitHash === undefined && tab.diff.staged === staged
+  })
 }
 
 /** 挂出 files / git / browser / preview（已挂出时原样返回，避免无谓的新对象） */
@@ -358,8 +380,8 @@ export function retargetPanelWorkspace(
  * 用本函数把缺目录的现场补算一次即可。
  *
  * ⚠️ 候选要**取第一个仍在清单里的**，不能只认优先级最高的那个：持久化的
- * `activeWorkspaceId` / 现场里的 `workspaceId` 可能指向已经被删掉的工作区（旧临时
- * 工作区被丢弃、项目被删）。只认最高优先级的话，解析结果永远是空路径 —— 补算也救不回来。
+ * `activeWorkspaceId` / 现场里的 `workspaceId` 可能指向已经移除的项目。
+ * 只认最高优先级的话，解析结果永远是空路径 —— 补算也救不回来。
  * 清单还没到（一个都不在）时保留最高优先级的 id，`cwd` 留给下一次补算。
  */
 export function resolvePanelWorkspace(
@@ -400,6 +422,28 @@ export function resolvePanelGitWorkspace(
       ? (workspaces.find((workspace) => workspace.id === workspaceId)?.path ?? null)
       : null
   }
+}
+
+/** Git 刷新目标：标签身份与会话指向都要比较，不能拿工作区相同当作没切会话。 */
+export interface PanelGitScope {
+  panelKey: string | null
+  conversationId: string | null
+  workspaceId: string
+  cwd: string | null
+}
+
+/** 切会话时立即刷新（即使它正在生成）；同一会话开始生成不加刷，轮末仍刷新。 */
+export function shouldRefreshPanelGit(
+  previous: PanelGitScope | null,
+  next: PanelGitScope,
+  streaming: boolean
+): boolean {
+  if (!next.panelKey || !next.workspaceId || !next.cwd) return false
+  return !streaming || !previous ||
+    previous.panelKey !== next.panelKey ||
+    previous.conversationId !== next.conversationId ||
+    previous.workspaceId !== next.workspaceId ||
+    previous.cwd !== next.cwd
 }
 
 /**

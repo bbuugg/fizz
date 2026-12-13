@@ -106,6 +106,12 @@ function newUploadId(): string {
   return `upload-${uuid ?? `${Date.now()}-${++uploadSeq}`}`
 }
 
+/** 远程下载的后台任务 id（同一条兜底：file:// 下没有 `crypto.randomUUID`） */
+function newDownloadTaskId(): string {
+  const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
+  return `download-${uuid ?? `${Date.now()}-${++uploadSeq}`}`
+}
+
 /**
  * 把一个文件落到 `dir/name`：小文件一次性传，大文件切成分片串行传。
  *
@@ -665,6 +671,41 @@ export function useFileManager() {
   }, [])
 
   /**
+   * 远程下载：让服务端按链接把文件拉到**当前目录**。
+   *
+   * 这是一条后台任务（大文件要下几分钟），所以这里可能等一会儿：进度在状态栏那张
+   * 任务清单里，用户可以在那里取消或「转到后台」。取消 / 转后台都是正常结局。
+   */
+  const downloadUrl = useCallback(
+    async (url: string, name?: string): Promise<boolean> => {
+      const trimmed = name?.trim()
+      try {
+        const result = await filesApi().downloadUrl({
+          dir: path,
+          url,
+          ...(trimmed ? { name: trimmed } : {}),
+          taskId: newDownloadTaskId()
+        })
+        if ('canceled' in result) {
+          toast.info('已取消下载')
+          return false
+        }
+        if ('detached' in result) {
+          toast.info('已转到后台下载，进度见状态栏')
+          return false
+        }
+        toast.success(`已下载到 ${result.paths?.[0] ?? path}`)
+        reload({ silent: true })
+        return true
+      } catch (err) {
+        toast.error(`下载失败：${messageOf(err)}`)
+        return false
+      }
+    },
+    [path, reload]
+  )
+
+  /**
    * 上传一批本地文件到当前目录。**可并发**：传着传着再拖一批进来，两条各自推进。
    *
    * 文件夹上传（`webkitRelativePath`）的两步走：先把相对路径里的**各级目录**建出来
@@ -786,6 +827,7 @@ export function useFileManager() {
     extract,
     writeText,
     download,
+    downloadUrl,
     upload
   }
 }

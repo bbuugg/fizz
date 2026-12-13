@@ -11,11 +11,10 @@
  * 新建 / 编辑按钮（表单见 `TriggerEditDialog`）。侧栏顶部那颗「定时任务」改成**开这个
  * 标签页**，项目行菜单里那一项删掉 —— 新建只有这一处入口。
  *
- * ## 归属：工作区是**可选**的
+ * ## 归属：工作区是**必填**的
  *
- * 定时任务是「什么时候起一轮会话」的规则，不该被某个项目绑架：不绑工作区时，**每次触发
- * 都新建一个临时工作区**（与「新建会话不选工作区」同一套）。所以清单里有一组
- * 「每次运行自动创建」排在最前，那是正常状态、不是缺字段。
+ * 定时任务触发时会在这个项目里起会话、改文件，所以每条任务都必须绑定一个工作区。
+ * 清单按项目分组；绑的项目后来被删了的，兜到「（已删除的项目）」那组并提示用户重新选择。
  *
  * ## 数据
  *
@@ -47,7 +46,7 @@ import {
   Timer,
   TriangleAlert
 } from 'lucide-react'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import { findModelEntry, type AiModelEntry, type TaskTrigger } from '@fizz/contracts/types'
 import { t as translate } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import { Switch } from '@fizz/ui/switch'
@@ -63,6 +62,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { permissionOption } from '@fizz/agent-kit/shared/lib/permission'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
+import { relativeTime } from '@fizz/agent-kit/shared/lib/relative-time'
 import { TriggerEditDialog } from '@fizz/agent-kit/features/tasks/TriggerEditDialog'
 import { reasoningEffortLabel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
 
@@ -80,12 +80,8 @@ const SIDE_BY_SIDE_MIN_WIDTH = 860
 /** 「已删除的项目」的兜底名：任务绑了工作区、而那个工作区后来被删了 */
 const ORPHAN_NAME = '（已删除的项目）'
 
-/**
- * 「不绑工作区」那一桶的 key —— 这些任务每次触发都自建临时工作区，
- * 与「绑了某个项目」在观感上是两类东西，清单里单独归一组、排在最前。
- */
-const AUTO_GROUP = '__auto__'
-const AUTO_GROUP_NAME = '每次运行自动创建'
+/** 工作区绑定缺失时提示用户重新编辑选择。 */
+const UNBOUND_NAME = '（未绑定工作区）'
 
 /** 触发方式对应的行首图标（cron / 一次性 / 老记录） */
 function triggerIcon(trigger: TaskTrigger) {
@@ -126,7 +122,7 @@ function scheduleText(trigger: TaskTrigger): string {
  */
 function modelTextOf(
   template: TaskTrigger['template'],
-  models: { id: string; name: string }[],
+  models: { id: string; name: string; models?: AiModelEntry[] }[],
   acpAgents: { id: string; name: string; models?: { value: string; name: string }[] }[]
 ): string {
   const { configId, modelId } = template
@@ -140,18 +136,9 @@ function modelTextOf(
   }
   if (!modelId) return translate('未选择')
   const config = models.find((m) => m.id === configId)
-  return config ? `${config.name} · ${modelId}` : translate('未选择（配置已删除）')
-}
-
-/** 相对时间（本地时钟驱动，秒级刷新） */
-function relativeTime(from: number, now: number): string {
-  const seconds = Math.max(0, Math.floor((now - from) / 1000))
-  if (seconds < 60) return translate('{n} 秒前', { n: seconds })
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return translate('{n} 分钟前', { n: minutes })
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return translate('{n} 小时前', { n: hours })
-  return translate('{n} 天前', { n: Math.floor(hours / 24) })
+  return config
+    ? `${config.name} · ${findModelEntry(config.models, modelId)?.name || modelId}`
+    : translate('未选择（配置已删除）')
 }
 
 /** 「上次触发」那半句：没触发过 / 已停用各有各的说法 */
@@ -205,12 +192,12 @@ export function TriggersPanel() {
 
   /**
    * 按工作区分桶（同桶内按创建时间倒序，比服务端返回顺序稳定）。
-   * 没绑工作区的归到 `AUTO_GROUP` —— 它们不是「归属丢了」，而是**故意不绑**。
+   * 老记录没绑工作区的归到 `UNBOUND_NAME`，与「绑了但项目已删」一起兜到最后。
    */
   const byWorkspace = useMemo(() => {
     const map = new Map<string, TaskTrigger[]>()
     for (const trigger of triggers.list) {
-      const key = trigger.workspaceId ?? AUTO_GROUP
+      const key = trigger.workspaceId || UNBOUND_NAME
       const list = map.get(key) ?? []
       list.push(trigger)
       map.set(key, list)
@@ -220,23 +207,19 @@ export function TriggersPanel() {
   }, [triggers.list])
 
   /**
-   * 分组顺序：「自动创建」那组排最前（最常见、也最不需要解释），再按项目树顺序列出
-   * 有任务的项目，最后把「绑的项目已经没了」的兜到最后。
-   * 那句「（已删除的项目）」不能省 —— 兜不住就等于这条记录从界面上凭空消失。
+   * 分组顺序：按项目树顺序列出有任务的项目，最后把「绑的项目已经没了 / 老记录没绑」的兜到最后。
+   * 那句兜底名不能省 —— 兜不住就等于这条记录从界面上凭空消失。
    */
   const groups = useMemo(() => {
-    const auto = byWorkspace.has(AUTO_GROUP)
-      ? [{ id: AUTO_GROUP, name: AUTO_GROUP_NAME }]
-      : []
     const known = app.workspaces
       .filter((workspace) => byWorkspace.has(workspace.id))
       .map((workspace) => ({ id: workspace.id, name: workspace.name }))
     const orphans = [...byWorkspace.keys()]
       .filter(
-        (id) => id !== AUTO_GROUP && !app.workspaces.some((workspace) => workspace.id === id)
+        (id) => !app.workspaces.some((workspace) => workspace.id === id)
       )
       .map((id) => ({ id, name: ORPHAN_NAME }))
-    return [...auto, ...known, ...orphans]
+    return [...known, ...orphans]
   }, [app.workspaces, byWorkspace])
 
   /** 选中的那条：列表里被删（或从没选过）时自动回落到第一条，右列不至于空着 */
@@ -286,7 +269,7 @@ export function TriggersPanel() {
 
   /**
    * 选中那条绑的工作区**目录没了**（服务端巡检标的 `dirMissing`）：调度器到点会拒跑
-   * （见 `scheduler.processFire`：不退化到临时工作区，免得产物落到别处还显示「跑完了」）。
+   * （见 `scheduler.processFire`：不退化到别的目录，免得产物落到别处还显示「跑完了」）。
    * 这里明说一句，否则用户只会看到「这条任务再也不动了」。
    */
   const selectedWorkspaceMissing = !!(
@@ -295,11 +278,11 @@ export function TriggersPanel() {
   )
 
   /**
-   * 归属那一行的文案：没绑 = 「每次运行自动创建」（这是**正常状态**，不是缺失）；
-   * 绑了但项目已被删 = 兜底名（触发时会自动退化成临时工作区，见调度器）。
+   * 归属那一行的文案：绑了但项目已被删 = 兜底名（调度器会拒跑并提示重新选择）；
+   * 老记录没绑 = 「（未绑定工作区）」。
    */
   const workspaceNameOf = (id?: string): string => {
-    if (!id) return t(AUTO_GROUP_NAME)
+    if (!id) return t(UNBOUND_NAME)
     return app.workspaces.find((w) => w.id === id)?.name ?? t(ORPHAN_NAME)
   }
 
@@ -348,7 +331,7 @@ export function TriggersPanel() {
               <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
               <PanelHeaderActionLabel>{t('刷新')}</PanelHeaderActionLabel>
             </Button>
-            {/* 不再要求「先有项目」：不绑工作区也能建（每次触发自动建临时工作区） */}
+            {/* 工作区必填：先有项目才能建任务（新建弹窗里没选就提示） */}
             <Button size="sm" aria-label={t('新建定时任务')} onClick={openCreate}>
               <Plus className="size-4" />
               <PanelHeaderActionLabel>{t('新建定时任务')}</PanelHeaderActionLabel>
@@ -364,7 +347,7 @@ export function TriggersPanel() {
           sideBySide ? 'flex-row' : 'flex-col'
         )}
       >
-        {/* 左列：按归属（工作区 / 自动创建）分组的清单 */}
+        {/* 左列：按归属（工作区）分组的清单 */}
         <div
           className={cn(
             'min-h-0 flex-1 overflow-auto rounded-lg border',
@@ -390,7 +373,7 @@ export function TriggersPanel() {
             <div className="flex flex-col gap-1 p-2">
               {groups.map((group) => (
                 <div key={group.id} className="flex flex-col gap-0.5">
-                  {/* 归属分组：「自动创建」那组不是项目，图标也换掉，别让人以为点它是个目录 */}
+                  {/* 归属分组：统一用目录图标（兜底组也用，颜色已经区分出来） */}
                   <div
                     className={cn(
                       'flex h-7 items-center gap-1.5 px-2 text-xs font-medium',
@@ -399,17 +382,9 @@ export function TriggersPanel() {
                         : 'text-muted-foreground'
                     )}
                   >
-                    {group.id === AUTO_GROUP ? (
-                      <FolderPlus className="size-3.5 shrink-0" />
-                    ) : (
-                      <Folder className="size-3.5 shrink-0" />
-                    )}
+                    <Folder className="size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">
-                      {group.id === AUTO_GROUP
-                        ? t(AUTO_GROUP_NAME)
-                        : group.name === ORPHAN_NAME
-                          ? t(ORPHAN_NAME)
-                          : group.name}
+                      {group.name === ORPHAN_NAME ? t(ORPHAN_NAME) : group.name}
                     </span>
                     <span className="shrink-0 tabular-nums">
                       {byWorkspace.get(group.id)?.length ?? 0}
@@ -725,9 +700,7 @@ export function TriggersPanel() {
               <p className="flex items-start gap-1.5 rounded-md border border-dashed px-3 py-2 text-xs leading-5 text-muted-foreground">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                 {t('跑出来的会话与手动新建的一样。')}
-                {selected.workspaceId
-                  ? t('每次触发都落在上面那个工作区。')
-                  : t('每次触发新建临时工作区（不进项目列表）。')}
+                {t('每次触发都落在上面那个工作区。')}
               </p>
             </div>
           )}
@@ -735,14 +708,13 @@ export function TriggersPanel() {
       </div>
 
       {/*
-        新建 / 编辑弹窗：工作区 / 权限 / 模型（含外部 Agent）/ MCP 都与「新建会话」同一套数据源，
-        临时工作区不进下拉（那是自动建的，不该被手动选中）。
+        新建 / 编辑弹窗：工作区 / 权限 / 模型（含外部 Agent）/ MCP 都与「新建会话」同一套数据源。
       */}
       <TriggerEditDialog
         // 只为工作区下拉里那四个添加入口（选目录 / Git / 远端 / 容器）要它
         app={app}
         triggers={triggers}
-        workspaces={app.workspaces.filter((workspace) => workspace.path && !workspace.scratch)}
+        workspaces={app.workspaces.filter((workspace) => workspace.path)}
         models={app.models}
         acpAgents={app.acpAgents}
         mcpServers={app.mcpServers}

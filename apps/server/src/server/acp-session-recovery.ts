@@ -1,8 +1,9 @@
 /**
  * ACP 会话恢复的唯一编排入口：旧 restart 与 transcript 共用回放和历史快照。
  * 空闲回放占用与发消息相同的启动位；运行中只读快照，不 teardown 正在工作的进程。
+ * 普通刷新优先复用活进程及其历史快照；显式重启 / 进程已退出 / 快照缺失才回放。
  */
-import { replayAcpSession } from '@fizz/acp'
+import { listAcpProcesses, replayAcpSession } from '@fizz/acp'
 import type { AcpTranscriptResult } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
 import { ensurePiConfirmExtension } from '@/lib/server/acp-extension'
@@ -46,10 +47,27 @@ export async function recoverAcpConversation(
   const existing = recoveries.get(conversationId)
   if (existing) return existing
 
+  // 应用时间线一旦落盘，读取历史不再要求目标 Agent 活着；新目标可能还没建原生 session。
+  if (conversation.unifiedTimeline && !options.restartOnly) {
+    return { messages: conversation.messages, run: null }
+  }
+
   // 只信服务端会话记录，不用调用方传来的 sessionId / cwd 覆盖恢复目标。
   if (!conversation.acpSessionId) {
     if (options.restartOnly) return acpTranscriptView(conversationId, null)
     throw new AcpSessionRecoveryError(400, '尚未建立 Agent 会话，无需恢复历史')
+  }
+  // 快照的生命周期属于服务端，不属于浏览器连接。普通刷新不该为读取历史拆掉活进程。
+  // 必须在在途恢复检查之后：显式重启进行中时，刷新也要等新进程与新快照就绪。
+  if (!options.restartOnly && getAcpTranscript(conversationId) !== undefined) {
+    const live = listAcpProcesses().some((process) =>
+      process.agentId === agentId && process.conversationId === conversationId &&
+      process.sessionId === conversation.acpSessionId && process.alive,
+    )
+    if (live) {
+      domain.adoptAcpTimeline(conversationId, getAcpTranscript(conversationId) ?? [])
+      return acpTranscriptView(conversationId, null)
+    }
   }
   const workspace = domain.getWorkspace(conversation.workspaceId)
   if (!workspace?.path) {
@@ -84,7 +102,8 @@ export async function recoverAcpConversation(
         carryOverDurations(before, messages)
       }
       refreshAcpSessionState(conversationId, agentId)
-      setAcpTranscript(conversationId, [...messages, ...appended])
+      // 显式重启只恢复原生进程，不能把其中一个 Agent 的历史当成整条应用时间线。
+      if (!conversation.unifiedTimeline) setAcpTranscript(conversationId, [...messages, ...appended])
       return acpTranscriptView(conversationId, null)
     } finally {
       releaseConversationRunStart(conversationId)

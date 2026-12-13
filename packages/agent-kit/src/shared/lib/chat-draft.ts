@@ -21,6 +21,8 @@
 const PREFIX = 'fizz.agent.chat.draft.v1:'
 const WORKSPACE_PREFIX = 'fizz.agent.chat.draftWorkspace.v1:'
 const draftWorkspaces = new Map<string, string | null>()
+/** 只登记尚未落盘的写入，让侧栏关闭草稿等外部清理也能撤销定时器。 */
+const pendingDraftWrites = new Map<string, Set<() => void>>()
 
 /** 草稿地址随机生成，不含运行期标签 key；刷新后按地址恢复正文与目标工作区。 */
 export function storedNewChatDrafts(): string[] {
@@ -97,12 +99,51 @@ export function saveChatDraft(key: string, text: string): void {
 /** 清掉这个标签的草稿（发送成功 / 手动清空时调；`saveChatDraft(key, '')` 的显式版本） */
 export function clearChatDraft(key: string): void {
   if (!key) return
+  for (const cancel of pendingDraftWrites.get(key) ?? []) cancel()
   draftWorkspaces.delete(key)
   try {
     localStorage.removeItem(storageKey(key))
     localStorage.removeItem(WORKSPACE_PREFIX + key)
   } catch {
     // 同上：删不掉也不影响当前会话
+  }
+}
+
+/**
+ * 每个输入面板独立合并写盘。首笔起 200ms 固定窗口（不是一直被连打推迟的防抖），
+ * 让按键先完成；页面隐藏 / 离开与卸载时 flush，发送清空 / 地址迁移前 cancel。
+ * 只延后存储，输入框内存状态仍立即更新。
+ */
+export function createChatDraftWriter() {
+  let pending: { key: string; text: string } | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cancel = (): void => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (pending) {
+      const writers = pendingDraftWrites.get(pending.key)
+      writers?.delete(cancel)
+      if (!writers?.size) pendingDraftWrites.delete(pending.key)
+    }
+    pending = null
+  }
+  const flush = (): void => {
+    const draft = pending
+    cancel()
+    if (draft) saveChatDraft(draft.key, draft.text)
+  }
+  return {
+    schedule(key: string, text: string): void {
+      if (!key) return
+      if (pending && pending.key !== key) flush()
+      pending = { key, text }
+      let writers = pendingDraftWrites.get(key)
+      if (!writers) pendingDraftWrites.set(key, writers = new Set())
+      writers.add(cancel)
+      timer ??= setTimeout(flush, 200)
+    },
+    flush,
+    cancel,
   }
 }
 

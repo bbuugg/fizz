@@ -29,6 +29,16 @@ import type {
 
 const CLIENT_INFO = { name: 'Fizz Server', version: '0.1.0' }
 
+/**
+ * v1 initialize 广告的 client 能力。`elicitation.form` 必须显式给出：按 ACP 规范，
+ * client 没广告它时 agent 根本不会发 `elicitation/create`（发了 client 也要回 -32601）。
+ * Claude Code 的 `AskUserQuestion` 正是靠这一项决定是否启用。
+ */
+export const V1_CLIENT_CAPABILITIES = {
+  session: { configOptions: {} },
+  elicitation: { form: {} }
+}
+
 /** v1 权限请求 → 规范化结构 */
 function normalizePermission(params: any): AcpPermissionRequest {
   const toolCall = params?.toolCall ?? {}
@@ -144,7 +154,7 @@ class V1Connection implements AcpConnection {
     if (this.init) return this.init
     const response = await this.ctx.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: { session: { configOptions: {} } },
+      clientCapabilities: V1_CLIENT_CAPABILITIES,
       clientInfo: CLIENT_INFO,
     })
     const caps = (response as any)?.agentCapabilities
@@ -263,12 +273,14 @@ class V1Connection implements AcpConnection {
   async setConfigOption(
     sessionId: string,
     configId: string,
-    value: string,
+    value: string | boolean,
   ): Promise<unknown[] | null> {
+    // v1 的字符串值是裸 string；布尔项必须带 `type: 'boolean'` 判别式
     const response = (await this.ctx.request(acp.methods.agent.session.setConfigOption, {
       sessionId,
       configId,
       value,
+      ...(typeof value === 'boolean' ? { type: 'boolean' } : {}),
     })) as any
     return (response?.configOptions as unknown[]) ?? null
   }

@@ -23,10 +23,15 @@
  * 5. 不传 scope 的旧调用行为不变（作用于焦点会话）。
  * 6. ACP 的 MCP 选择同样写草稿 / 会话并持久化，不能因后端类型被丢弃。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
 import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/contracts/agent-api'
 import type { AcpProbeResult } from '@fizz/acp'
+import { clearAcpCapabilityCache } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
+
+// 能力缓存是模块级的（产品里跟页面同寿）：用例之间必须清，否则上一个用例的探测结果
+// 会让下一个用例的「探测中」直接变成「已完成」。
+beforeEach(() => { clearAcpCapabilityCache() })
 
 const FOCUS = 'conv-a'
 const OTHER = 'conv-b'
@@ -46,13 +51,14 @@ const effort = (values: string[], current = values[0]) => ({
 })
 const capability = (values: string[]): AcpProbeResult => ({
   models: { configId: null, options: [], current: null }, modes: null,
-  thoughtLevel: values.length ? effort(values) : null, authMethods: [],
+  thoughtLevel: values.length ? effort(values) : null, options: [], authMethods: [],
 })
 
 /** 两条会话 + 一份不同的草稿：三者各不相同，断言才有意义 */
 function makeStore() {
   const api = {
     setConversationTarget: vi.fn<(id: string, target: ConversationTargetInput) => Promise<ConversationTargetResult | null>>(async () => null),
+    setChatContextWindow: vi.fn(async (_requestId: string, _window: number) => ({ updated: true })),
     probeAcpCapabilities: vi.fn<(agentId: string, modelId?: string) => Promise<AcpProbeResult>>(),
   }
   const conversations = [
@@ -80,7 +86,7 @@ function makeStore() {
   const models = [
     { id: 'cfg-a', name: 'A', models: [{ id: 'model-a', name: 'model-a' }] },
     { id: 'cfg-b', name: 'B', models: [{ id: 'model-b', name: 'model-b' }] },
-    { id: 'cfg-c', name: 'C', models: [{ id: 'model-c', name: 'model-c' }] }
+    { id: 'cfg-c', name: 'C', models: [{ id: 'model-c', name: 'model-c', contextWindow: 64_000 }] }
   ]
   const boot = {
     conversations,
@@ -170,6 +176,37 @@ describe('scopedSettingsOf：按会话取现场', () => {
 })
 
 describe('setChatTarget：作用域', () => {
+  it('切换握手冻结发送和重复选取，完成后保留统一历史标记并解除冻结', async () => {
+    const { api, slice, conversationOf, state } = makeStore()
+    const pending = deferred<ConversationTargetResult>()
+    api.setConversationTarget.mockReturnValueOnce(pending.promise)
+    const change = slice.setChatTarget as (target: { backend: 'acp'; configId: string; modelId?: string }, scope: string) => void
+    change({ backend: 'acp', configId: 'agent' }, OTHER)
+    const view = () => (state.slices as Record<string, { preparingSend: boolean; messages: unknown[] }>)[OTHER]
+    expect(view().preparingSend).toBe(true)
+    change({ backend: 'acp', configId: 'agent', modelId: 'other-model' }, OTHER)
+    expect(api.setConversationTarget).toHaveBeenCalledTimes(1)
+    const messages = [{ id: 'from-other-agent', role: 'user' as const, parts: [], createdAt: 0 }]
+    pending.resolve({ conversation: { ...conversationOf(OTHER), id: OTHER, workspaceId: 'ws', title: '对话',
+      backend: 'acp', configId: 'agent', messages, createdAt: 0, updatedAt: 0,
+      unifiedTimeline: true, acpBindings: [{ agentId: 'agent' }] } })
+    await vi.waitFor(() => expect(view().preparingSend).toBe(false))
+    expect(view().messages).toEqual(messages)
+    expect(conversationOf(OTHER)).toHaveProperty('unifiedTimeline', true)
+    expect(conversationOf(OTHER)).not.toHaveProperty('messages')
+  })
+  it('Agent 切换失败回滚目标，保留原时间线，不污染焦点会话', async () => {
+    const { api, slice, conversationOf, state } = makeStore()
+    const before = { ...conversationOf(OTHER) }
+    api.setConversationTarget.mockRejectedValueOnce(new Error('当前轮仍在运行'))
+    const change = slice.setChatTarget as (target: { backend: 'acp'; configId: string }, scope: string) => void
+    change({ backend: 'acp', configId: 'agent' }, OTHER)
+    expect(conversationOf(OTHER).backend).toBe('acp')
+    await vi.waitFor(() => expect(conversationOf(OTHER)).toEqual(before))
+    expect(conversationOf(FOCUS).backend).toBe('builtin')
+    expect((state.slices as Record<string, { error: string }>)[OTHER].error).toBe('当前轮仍在运行')
+  })
+
   it('在某个会话上选模型：只写那条会话，草稿与别的会话都不动', () => {
     const { state, api, slice, conversationOf } = makeStore()
     const setChatTarget = slice.setChatTarget as (
@@ -226,6 +263,74 @@ describe('setChatTarget：作用域', () => {
       FOCUS,
       expect.objectContaining({ configId: 'cfg-c', modelId: 'model-c' })
     )
+  })
+
+  it('切换到较小模型时，把显式会话窗口收窄到新上限', () => {
+    const { api, slice, conversationOf } = makeStore()
+    conversationOf(OTHER).contextWindow = 96_000
+    const setChatTarget = slice.setChatTarget as (
+      target: { backend: string; configId: string; modelId: string },
+      scope?: string | null
+    ) => void
+
+    setChatTarget({ ...DRAFT_TARGET }, OTHER)
+
+    expect(conversationOf(OTHER).contextWindow).toBe(64_000)
+    expect(api.setConversationTarget).toHaveBeenCalledWith(
+      OTHER,
+      expect.objectContaining({ modelId: 'model-c', contextWindow: 64_000 })
+    )
+    expect(conversationOf(FOCUS).contextWindow).toBeUndefined()
+  })
+
+  it('上下文窗口覆盖只写指定会话；null 恢复跟随模型上限', async () => {
+    const { api, slice, conversationOf } = makeStore()
+    const setContextWindow = slice.setContextWindow as (
+      contextWindow: number | null,
+      scope?: string | null
+    ) => void
+
+    setContextWindow(32_000, OTHER)
+    expect(conversationOf(OTHER).contextWindow).toBe(32_000)
+    expect(conversationOf(FOCUS).contextWindow).toBeUndefined()
+    expect(api.setConversationTarget).toHaveBeenCalledWith(OTHER, { contextWindow: 32_000 })
+
+    setContextWindow(null, OTHER)
+    expect(conversationOf(OTHER).contextWindow).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(api.setConversationTarget).toHaveBeenLastCalledWith(OTHER, { contextWindow: null })
+    })
+  })
+
+  /**
+   * 防回归：滑块松手时只改会话配置 = 「下一轮生效」，而用户期望运行中立刻生效。
+   * 该会话有在跑的 request 时必须再发一条上行，把活窗口写到那条 run 上。
+   */
+  it('运行中改窗口会把活值也发给服务端；恢复上限发解析后的模型上限', () => {
+    const { state, api, slice } = makeStore()
+    // OTHER 这一轮正在跑；按 scope 找它的 requestId，不能串到焦点会话 FOCUS
+    state.slices = { [OTHER]: { request: { id: 'run-b' } } }
+    const setContextWindow = slice.setContextWindow as (
+      contextWindow: number | null,
+      scope?: string | null
+    ) => void
+
+    setContextWindow(32_000, OTHER)
+    expect(api.setChatContextWindow).toHaveBeenCalledWith('run-b', 32_000)
+
+    // null = 恢复模型上限：原样透传，由服务端按模型上限解析
+    setContextWindow(null, OTHER)
+    expect(api.setChatContextWindow).toHaveBeenLastCalledWith('run-b', null)
+  })
+
+  it('没有在跑的轮次时不发运行中请求', () => {
+    const { api, slice } = makeStore()
+    const setContextWindow = slice.setContextWindow as (
+      contextWindow: number | null,
+      scope?: string | null
+    ) => void
+    setContextWindow(32_000, OTHER)
+    expect(api.setChatContextWindow).not.toHaveBeenCalled()
   })
 })
 

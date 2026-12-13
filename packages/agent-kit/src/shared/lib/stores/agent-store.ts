@@ -28,7 +28,7 @@ import { watchConversationPrefs } from '@fizz/agent-kit/shared/lib/stores/slices
 import { watchPermissionMode } from '@fizz/agent-kit/shared/lib/permission'
 import { watchStoredLanguage } from '@fizz/agent-kit/shared/lib/language'
 import { applyServerPrefs, configurePrefsSync } from '@fizz/agent-kit/shared/lib/prefs-sync'
-import { getSnapshot, subscribe } from '@fizz/agent-kit/shared/lib/state-ws'
+import { getSnapshot, subscribe, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 import { createConnectionSlice, type ConnectionSlice } from '@fizz/agent-kit/shared/lib/stores/slices/connection'
 import { createServerListsSlice, type ServerListsSlice } from '@fizz/agent-kit/shared/lib/stores/slices/server-lists'
 import { createConversationSlice, type ConversationSlice } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
@@ -115,6 +115,12 @@ subscribeConversationDrafts((event) => {
   const store = useAgentStore.getState()
   if (event.type === 'open') store.createConversationDraft(event.tabKey, event.storageScope)
   else store.dropConversationDraft(event.tabKey)
+})
+
+/** 队列可能由另一个设备或服务端自动泵修改；事件只作失效信号，详情仍从 API 取权威值。 */
+subscribeServerEvent((event) => {
+  if (event.type !== 'conversation:queue-changed') return
+  void useAgentStore.getState().refreshConversationQueue(event.conversationId)
 })
 
 /**

@@ -20,14 +20,19 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
 import { FileDiffView } from '@fizz/agent-kit/features/git/FileDiffView'
 import { ChangeTreeList } from '@fizz/agent-kit/features/git/GitChangeTree'
+import type { CommitResetTarget } from '@fizz/agent-kit/features/git/reset-policy'
 import { splitDiffByFile } from '@fizz/agent-kit/shared/lib/git-commit-diff'
 import { changeTreeIndent } from '@fizz/agent-kit/shared/lib/git-change-tree'
 import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import { statusTone } from '@fizz/agent-kit/features/git/ChangeRow'
+import { FileLineStat } from '@fizz/agent-kit/features/git/FileLineStat'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -37,6 +42,8 @@ export interface CommitDiffOpenTarget {
   hash: string
   short: string
   path: string
+  /** 工作区相对路径；打开当前文件编辑时使用。 */
+  openPath?: string
   /** 重命名 / 复制时带旧名的完整 label（`old → new`），其余就是 path */
   label: string
   /** 从这次提交的 unified diff 里切出来的该文件片段（空 = 二进制 / 纯 mode 变更） */
@@ -65,13 +72,18 @@ function copyHash(text: string, kind: 'full' | 'short'): void {
   )
 }
 
-/** 复制提交信息（subject）；空 subject 与剪贴板失败都明确提示 */
-function copyCommitMessage(subject: string): void {
-  if (!subject) {
+/** 展开内容和复制入口共用完整信息；旧接口没有正文时仍能复制标题。 */
+export function commitMessageText(commit: Pick<GitCommitDiffResult, 'subject' | 'body'>): string {
+  return [commit.subject, commit.body].filter(Boolean).join('\n\n')
+}
+
+/** 空提交信息与剪贴板失败都明确提示。 */
+function copyCommitMessage(message: string): void {
+  if (!message) {
     toast.error(t('没有可复制的提交信息'))
     return
   }
-  writeClipboard(subject).then(
+  writeClipboard(message).then(
     () => toast.success(t('已复制提交信息')),
     (err: unknown) =>
       toast.error(
@@ -87,9 +99,8 @@ function commitFileLabel(file: GitCommitFileStat, treeView: boolean): string {
   return file.oldPath ? `${base(file.oldPath)} → ${base(file.path)}` : base(file.path)
 }
 
-/** 时间取自历史列表，不依赖详情请求；触屏展开后也能直接查看。 */
+/** 时间来自列表或已就绪的详情；触屏展开后也能直接查看，不依赖悬停提示。 */
 function CommitTime({ date }: { date: string }) {
-  const t = useT()
   if (!date) return null
   const parsed = new Date(date)
   const valid = !Number.isNaN(parsed.getTime())
@@ -97,11 +108,72 @@ function CommitTime({ date }: { date: string }) {
   const localTime = valid
     ? `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`
     : date
-  const label = t('提交时间（本地）：{time}', { time: localTime })
+  return valid ? <time dateTime={date}>{localTime}</time> : <>{date}</>
+}
+
+function CommitMetadataRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="select-text py-1 pl-10 pr-2 text-xs tabular-nums text-muted-foreground">
-      {valid ? <time dateTime={date}>{label}</time> : label}
+    <div className="break-words">
+      <dt className="inline">{label}</dt>{' '}
+      <dd className="inline">{children}</dd>
     </div>
+  )
+}
+
+function commitIdentity(name: string, email?: string): string {
+  return name && email ? `${name} <${email}>` : name || email || ''
+}
+
+/** 列表元信息立即可见，详情只补充当前提交；长文本换行，不改变文件树的布局。 */
+function CommitMetadata({ commit, detail }: { commit: GitCommit; detail: GitCommitDiffResult | null }) {
+  const t = useT()
+  const meta = detail ?? commit
+  const authorEmail = meta.authorEmail || commit.authorEmail
+  const author = commitIdentity(meta.author, authorEmail)
+  const committer = detail ? commitIdentity(detail.committer ?? '', detail.committerEmail) : ''
+  const date = meta.committedDate || commit.committedDate || meta.date
+  const differentAuthorDate = meta.date && date && meta.date !== date && Date.parse(meta.date) !== Date.parse(date)
+  const files = detail?.files ?? []
+  const textFiles = files.filter((file) => !file.binary)
+  const binaryCount = files.length - textFiles.length
+  const message = commitMessageText(meta)
+  return (
+    <dl className="select-text space-y-1 py-1 pl-10 pr-2 text-xs text-muted-foreground">
+      {author && <CommitMetadataRow label={t('作者：')}>{author}</CommitMetadataRow>}
+      {committer && committer !== author && (
+        <CommitMetadataRow label={t('提交者：')}>{committer}</CommitMetadataRow>
+      )}
+      {date && (
+        <CommitMetadataRow label={t('提交时间（本地）：')}>
+          <span className="tabular-nums"><CommitTime date={date} /></span>
+        </CommitMetadataRow>
+      )}
+      {differentAuthorDate && (
+        <CommitMetadataRow label={t('作者时间（本地）：')}>
+          <span className="tabular-nums"><CommitTime date={meta.date} /></span>
+        </CommitMetadataRow>
+      )}
+      <CommitMetadataRow label={t('完整哈希：')}>
+        <span className="break-all font-mono">{commit.hash}</span>
+      </CommitMetadataRow>
+      {message && (
+        <CommitMetadataRow label={t('提交信息：')}>
+          <span className="whitespace-pre-wrap text-foreground">{message}</span>
+        </CommitMetadataRow>
+      )}
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
+          <dt>{t('变更：{count} 个文件', { count: files.length })}</dt>
+          <dd className="flex flex-wrap gap-x-2 gap-y-1">
+            {textFiles.length > 0 && <>
+              <span className="text-emerald-500">{t('新增 {count} 行', { count: textFiles.reduce((sum, file) => sum + file.insertions, 0) })}</span>
+              <span className="text-red-500">{t('删除 {count} 行', { count: textFiles.reduce((sum, file) => sum + file.deletions, 0) })}</span>
+            </>}
+            {binaryCount > 0 && <span>{t('二进制文件：{count} 个', { count: binaryCount })}</span>}
+          </dd>
+        </div>
+      )}
+    </dl>
   )
 }
 
@@ -187,16 +259,7 @@ function CommitDetail({
             <span className="min-w-0 flex-1 truncate font-mono" title={fullLabel}>
               {label}
             </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">
-              {file.binary ? (
-                <span className="text-muted-foreground">{t('二进制')}</span>
-              ) : (
-                <>
-                  <span className="text-emerald-500">+{file.insertions}</span>{' '}
-                  <span className="text-red-500">−{file.deletions}</span>
-                </>
-              )}
-            </span>
+            <FileLineStat stat={file} />
           </button>
         </div>
         {expanded && (
@@ -242,6 +305,7 @@ export function GitHistory({
   loadingMore,
   onLoadMore,
   onCheckout,
+  onReset,
   treeView,
   onOpenCommitDiff
 }: {
@@ -256,6 +320,12 @@ export function GitHistory({
   loadingMore: boolean
   onLoadMore: () => void
   onCheckout: (hash: string) => void
+  /**
+   * 右键「重置到此提交」挑完档位后交给调用方（确认框与真正的 git 调用都在 GitPanel，
+   * 那里才有 `run()` 的 busy / toast / 刷新）。**这里不直接发请求**：
+   * hard 会丢未提交的改动，必须先过确认框。
+   */
+  onReset: (target: CommitResetTarget) => void
   /** 文件清单树状还是平铺（跟随面板头部那颗「按目录树显示」的偏好） */
   treeView: boolean
   /** 点提交里的文件 → 在右侧文件面板打开它的 diff */
@@ -339,7 +409,9 @@ export function GitHistory({
           {commits.length > 0 && (
             <>
               {commits.map((c) => {
-              const expanded = openHash === c.hash
+               const expanded = openHash === c.hash
+               // 切换提交后 effect 尚未清空旧详情的那一帧，也不能显示上一条的作者 / 正文 / 文件。
+               const currentDetail = expanded && !loading && !error && detail?.hash === c.hash ? detail : null
               return (
                 <div key={c.hash}>
                   {/*
@@ -369,7 +441,7 @@ export function GitHistory({
                           <span className="shrink-0 font-mono text-muted-foreground">{c.short}</span>
                           <span
                             className="min-w-0 flex-1 truncate"
-                            title={`${c.subject}\n${c.author} · ${c.date}`}
+                            title={`${c.subject}\n${commitIdentity(c.author, c.authorEmail)} · ${c.committedDate || c.date}`}
                           >
                             {c.subject}
                           </span>
@@ -390,7 +462,7 @@ export function GitHistory({
                         <Copy className="size-3.5" />
                         {t('复制短哈希（{short}）', { short: c.short })}
                       </ContextMenuItem>
-                      <ContextMenuItem onSelect={() => copyCommitMessage(c.subject)}>
+                      <ContextMenuItem onSelect={() => copyCommitMessage(commitMessageText(currentDetail ?? c))}>
                         <Copy className="size-3.5" />
                         {t('复制提交信息')}
                       </ContextMenuItem>
@@ -398,11 +470,42 @@ export function GitHistory({
                       <ContextMenuItem disabled={busy} onSelect={() => onCheckout(c.hash)}>
                         {t('检出这次提交（分离头指针）')}
                       </ContextMenuItem>
+                      {                      /*
+                        重置三档各自说清后果（文案在 reset-policy.ts，确认框也用同一份）：
+                        soft 只挪 HEAD（改动留在暂存区）、mixed 连暂存区一起回到目标、
+                        hard 连工作区一起丢 —— 代价差得很远，菜单里必须能看出区别。
+                      */}
+                      <ContextMenuSub>
+                        <ContextMenuSubTrigger disabled={busy}>
+                          {t('重置到此提交')}
+                        </ContextMenuSubTrigger>
+                        <ContextMenuSubContent className="w-64">
+                          <ContextMenuItem
+                            disabled={busy}
+                            onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'soft' })}
+                          >
+                            {t('软重置（只移动 HEAD，改动保持已暂存）')}
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            disabled={busy}
+                            onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'mixed' })}
+                          >
+                            {t('混合重置（保留工作区改动）')}
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'hard' })}
+                          >
+                            {t('硬重置（丢弃所有改动）')}
+                          </ContextMenuItem>
+                        </ContextMenuSubContent>
+                      </ContextMenuSub>
                     </ContextMenuContent>
                   </ContextMenu>
                   {expanded && (
                     <>
-                      <CommitTime date={c.date} />
+                      <CommitMetadata commit={c} detail={currentDetail} />
                       {loading ? (
                         <div className="flex items-center gap-2 pl-10 pr-2 py-1.5 text-sm text-muted-foreground">
                           <Loader2 className="size-3.5 animate-spin" /> {t('读取这次提交…')}
@@ -411,9 +514,9 @@ export function GitHistory({
                         <div className="px-2 py-1.5 text-sm text-destructive">
                           {t('读取失败：{error}', { error })}
                         </div>
-                      ) : detail ? (
+                      ) : currentDetail ? (
                         <CommitDetail
-                          detail={detail}
+                          detail={currentDetail}
                           treeView={treeView}
                           onOpenDiff={onOpenCommitDiff}
                         />

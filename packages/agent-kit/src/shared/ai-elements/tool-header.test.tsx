@@ -27,7 +27,7 @@ describe('工具调用头部单行居中对齐', () => {
         <Tool>
           <ToolHeader
             title="执行命令"
-            type="tool-shell"
+            type="tool-run_command"
             state="input-available"
             detail="$ npm run typecheck"
           />
@@ -55,7 +55,7 @@ describe('工具调用头部单行居中对齐', () => {
         <Tool>
           <ToolHeader
             title="执行命令"
-            type="tool-shell"
+            type="tool-run_command"
             state="input-available"
             detail="$ npm run typecheck"
             onStop={() => {}}

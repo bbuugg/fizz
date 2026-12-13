@@ -54,6 +54,109 @@ beforeEach(() => {
 afterEach(() => { disposeAcpSessions(); vi.restoreAllMocks() })
 
 describe('ACP 会话引擎 MCP 链路', () => {
+  /** 防回归：原生历史注入优先，明确不支持才 inline；结果未知不能双重投递。 */
+  it.each(['injected', 'unsupported'] as const)('交接优先原生注入：%s', async (delivery) => {
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    const beforeDelivery = vi.fn(async () => {})
+    const onDelivered = vi.fn()
+    mock.connection.injectHistory = vi.fn(async () => {
+      expect(beforeDelivery).toHaveBeenCalledWith('session')
+      expect(result.source.prompt).not.toHaveBeenCalled()
+      return delivery
+    })
+    const previous = { ...options.history[0], id: 'previous', parts: [{ type: 'text' as const, text: 'previous answer' }] }
+    const outcome = await runAcpAgent({ ...options, history: [previous, ...options.history],
+      handoff: { beforeDelivery, onDelivered } })
+    expect(outcome.finishReason).toBe('done')
+    expect(mock.connection.injectHistory).toHaveBeenCalledWith('session', [previous])
+    const prompt = vi.mocked(result.source.prompt).mock.calls[0][0]
+    expect(JSON.stringify(prompt).includes('conversation_handoff')).toBe(delivery === 'unsupported')
+    expect(onDelivered).toHaveBeenCalledWith('session', 'user')
+  })
+
+  it('切回已有目标只交接增量，连续下一轮不重复交接', async () => {
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    mock.connection.injectHistory = vi.fn(async () => 'injected' as const)
+    const beforeDelivery = vi.fn(async () => {})
+    const onDelivered = vi.fn()
+    await runAcpAgent({ ...options, handoff: { beforeDelivery, onDelivered } })
+    const delta = { ...options.history[0], id: 'delta' }
+    await runAcpAgent({ ...options, history: [...options.history, delta, { ...delta, id: 'next' }],
+      handoff: { sessionId: 'session', coveredThrough: 'user', beforeDelivery, onDelivered } })
+    expect(mock.connection.injectHistory).toHaveBeenCalledExactlyOnceWith('session', [delta])
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(1)
+    expect(result.source.prompt).toHaveBeenCalledTimes(2)
+    await runAcpAgent({ ...options, history: [...options.history, delta],
+      handoff: { sessionId: 'session', coveredThrough: 'user', beforeDelivery, onDelivered } })
+    expect(mock.connection.injectHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('原生注入结果未知不 inline 重试，下次用新原生会话完整交接', async () => {
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    mock.connection.injectHistory = vi.fn(async () => { throw new Error('connection lost') })
+    const handoff = { beforeDelivery: vi.fn(async () => {}), onDelivered: vi.fn() }
+    const history = [{ ...options.history[0], id: 'old' }, ...options.history]
+    expect((await runAcpAgent({ ...options, history, handoff })).finishReason).toBe('error')
+    expect(result.source.prompt).not.toHaveBeenCalled()
+    expect(handoff.onDelivered).not.toHaveBeenCalled()
+    mock.connection.injectHistory = vi.fn(async () => 'injected' as const)
+    await runAcpAgent({ ...options, history, loadSessionId: 'session',
+      handoff: { ...handoff, sessionId: 'session', coveredThrough: 'old', pending: true } })
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(2)
+    expect(mock.connection.resumeSession).not.toHaveBeenCalled()
+    expect(mock.connection.injectHistory).toHaveBeenCalledWith('session', [history[0]])
+  })
+
+  it('原生恢复失败后丢弃覆盖锚点，向新会话完整交接', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(mock.connection.resumeSession).mockRejectedValueOnce(new Error('session missing'))
+    mock.connection.injectHistory = vi.fn(async () => 'injected' as const)
+    const history = [{ ...options.history[0], id: 'old' }, ...options.history]
+    await runAcpAgent({ ...options, history, loadSessionId: 'missing', handoff: {
+      sessionId: 'missing', coveredThrough: 'old', beforeDelivery: vi.fn(async () => {}), onDelivered: vi.fn(),
+    } })
+    expect(mock.connection.injectHistory).toHaveBeenCalledWith('session', [history[0]])
+  })
+
+  it.each([
+    'session in use', 'connection lost', 'authentication required',
+    'authentication method not supported', 'model not supported', 'session authentication token expired',
+  ])('恢复错误 %s 不应擅自建新会话', async (message) => {
+    vi.mocked(mock.connection.resumeSession).mockRejectedValueOnce(new Error(message))
+    const onDelivered = vi.fn()
+    expect((await runAcpAgent({ ...options, loadSessionId: 'session', handoff: {
+      sessionId: 'session', beforeDelivery: vi.fn(async () => {}), onDelivered,
+    } })).finishReason).toBe('error')
+    expect(mock.connection.newSession).not.toHaveBeenCalled()
+    expect(onDelivered).not.toHaveBeenCalled()
+  })
+
+  it('原生注入挂起时停止仍可收场，并保留 pending 供下次新建', async () => {
+    const controller = new AbortController()
+    const onDelivered = vi.fn()
+    mock.connection.injectHistory = vi.fn(() => new Promise<'injected' | 'unsupported'>(() => {}))
+    const task = runAcpAgent({ ...options, signal: controller.signal,
+      history: [{ ...options.history[0], id: 'old' }, ...options.history],
+      handoff: { beforeDelivery: vi.fn(async () => {}), onDelivered } })
+    await vi.waitFor(() => expect(mock.connection.injectHistory).toHaveBeenCalled())
+    controller.abort()
+    expect((await task).finishReason).toBe('aborted')
+    expect(onDelivered).not.toHaveBeenCalled()
+  })
+
+  it('投递账本写盘失败时不能注入历史或发送 prompt', async () => {
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    mock.connection.injectHistory = vi.fn(async () => 'injected' as const)
+    const onDelivered = vi.fn()
+    expect((await runAcpAgent({ ...options,
+      history: [{ ...options.history[0], id: 'old' }, ...options.history],
+      handoff: { beforeDelivery: async () => { throw new Error('disk full') }, onDelivered },
+    })).finishReason).toBe('error')
+    expect(mock.connection.injectHistory).not.toHaveBeenCalled()
+    expect(result.source.prompt).not.toHaveBeenCalled()
+    expect(onDelivered).not.toHaveBeenCalled()
+  })
+
   it('配置未变时复用活会话，不重启也不重复恢复', async () => {
     expect((await runAcpAgent(options)).finishReason).toBe('done')
     expect(mock.connection.newSession).toHaveBeenCalledWith('/workspace', servers)

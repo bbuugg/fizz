@@ -6,6 +6,7 @@
  * 2. 模型条目的 `settings` 用「缺省不落盘」口径（`true` = 删键）。写成 `settings.toolCall = true`
  *    会让数据文件里堆一堆无意义的显式 true，而设置页判的是「有没有这个键」。
  * 3. `summarizeModelConfig` 是给模型看的视图，**绝不能**把 apiKey 明文带出去。
+ * 4. 改窗口或能力时不能丢设置页保存的展示名；默认名称在换 id 时跟随新 id。
  */
 import { describe, expect, it } from 'vitest'
 import type { AiModelEntry } from '@fizz/contracts/types'
@@ -53,6 +54,13 @@ describe('addModelEntries', () => {
 })
 
 describe('patchModelEntry', () => {
+  it('修改窗口时保留自定义名称，默认名称在换 id 时同步', () => {
+    expect(patchModelEntry([{ id: 'a', name: '主力' }], 'a', { contextWindow: 128_000 })?.models)
+      .toEqual([{ id: 'a', name: '主力', contextWindow: 128_000 }])
+    expect(patchModelEntry([{ id: 'a', name: 'a' }], 'a', { id: 'b' })?.models)
+      .toEqual([{ id: 'b', name: 'b' }])
+  })
+
   it('改 id 时窗口与设置整条搬走，其余条目不动', () => {
     const patched = patchModelEntry(fixture(), 'gpt-4o', { id: 'gpt-4.1' })
     expect(patched?.models.map((m) => m.id)).toEqual(['gpt-4.1', 'gpt-4o-mini'])

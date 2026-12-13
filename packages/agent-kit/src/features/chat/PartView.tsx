@@ -53,6 +53,7 @@ import {
   isCommandRunning,
   isStoppableToolName,
   isStoppableToolRunning,
+  isBlankText,
   isErrorText,
   isDuplicateToolErrorText,
   partialJsonString,
@@ -66,9 +67,11 @@ import {
 } from '@fizz/agent-kit/shared/lib/parts'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { todoItemsOf, todoProgress } from '@fizz/agent-kit/shared/lib/todo-list'
+import { isAcpToolDisplaySource, toolDisplayOf } from '@fizz/agent-kit/shared/lib/tool-display-adapters'
 import { diffLines } from '@fizz/agent-kit/shared/lib/diff'
 import { collapsedBody, shouldRefreshSnapshot } from '@fizz/agent-kit/shared/lib/collapse-swap'
 import { loadMediaObjectUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
+import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import type { AgentMessagePart, SubagentDelegation, TodoItem } from '@fizz/contracts/types'
 // 值导入：派活句柄的前缀是契约常量（引擎造这句话，界面认这句话）
 import { DELEGATION_HANDLE_PREFIX } from '@fizz/contracts/types'
@@ -310,7 +313,7 @@ function ToolCallCard({
  * 这张卡操作的是**哪个工作区文件**：内置 `read` / `write` / `edit` 的 `file_path`。
  *
  * 只认这三个工具：它们的明细位就是「对哪个文件干的」，点开那个文件是扫对话流时最自然的
- * 下一步。`glob` / `grep` 的明细是**模式**（不是一个文件），`shell` 是命令 —— 都不该有
+ * 下一步。`glob` / `grep` 的明细是**模式**（不是一个文件），`run_command` 是命令 —— 都不该有
  * 这颗入口。ACP 的外部 agent 也不认：它的入参字段名各家不同（`file_path` / `filePath` /
  * 只有 `title`），猜错就会把「打开 A」做成「打开 B」。
  *
@@ -319,11 +322,7 @@ function ToolCallCard({
  */
 function fileTargetOf(part: AgentMessagePart): string | undefined {
   if (part.type !== 'tool-call') return undefined
-  // ACP 的工具名可能恰好叫 read / write / edit，字段却不是我们的（见上面的说明）
-  if (part.acpKind || (part.acpContent?.length ?? 0) > 0) return undefined
-  if (part.toolName !== 'read' && part.toolName !== 'write' && part.toolName !== 'edit') return undefined
-  const input = part.input as { file_path?: unknown } | undefined
-  return typeof input?.file_path === 'string' && input.file_path.trim() ? input.file_path : undefined
+  return toolDisplayOf(part).filePath
 }
 
 /**
@@ -387,18 +386,24 @@ function delegationPromptOf(input: unknown): string | undefined {
 function renderStreamingPreview(part: AgentMessagePart): { detail?: string; text?: string } | null {
   const raw = (part as { inputText?: unknown }).inputText
   if (typeof raw !== 'string' || !raw.trim()) return null
-  const path =
-    partialJsonString(raw, 'path') ||
-    partialJsonString(raw, 'file_path') ||
-    partialJsonString(raw, 'filePath')
-  const command = partialJsonString(raw, 'command') || partialJsonString(raw, 'cmd')
-  const content = partialJsonString(raw, 'content') || partialJsonString(raw, 'newText')
+  if (part.type !== 'tool-call') return null
+  const display = toolDisplayOf(part)
+  const pick = (fields: readonly string[] | undefined): string | undefined => {
+    for (const field of fields ?? []) {
+      const value = partialJsonString(raw, field)
+      if (value?.trim()) return value
+    }
+    return undefined
+  }
+  const detailValue = pick(display.previewDetailFields)
+  const detail = detailValue ? `${display.detailPrefix ?? ''}${detailValue}` : undefined
+  const content = pick(display.previewTextFields)
   // 命令类：明细在触发行右侧单行截断显示（见 ToolHeaderProps.detail），这里再往内容区
   // 铺一份完整命令 —— 头部那截会被省略号切掉，展开后要能看到原文。
-  if (command) return { detail: `$ ${command}`, text: `$ ${command}` }
-  if (path || content) {
+  if (display.semantic === 'command' && detail) return { detail, text: detail }
+  if (detail || content) {
     return {
-      ...(path ? { detail: path } : {}),
+      ...(detail ? { detail } : {}),
       ...(content ? { text: content } : {})
     }
   }
@@ -450,7 +455,7 @@ function StreamingInputBlock({ text, label, mono = true }: {
 }
 
 /**
- * shell 运行中的**实时输出区**（stdout / stderr 合并纯文本）。
+ * run_command 运行中的**实时输出区**（stdout / stderr 合并纯文本）。
  *
  * - stderr 行首的 `[stderr] ` 前缀已在 parts 层加好（见 `appendStreamChunk`）——
  *   这里只负责展示，不再解析一次；
@@ -554,8 +559,6 @@ function AcpTextBlock({ text, singleLine }: { text: string; singleLine?: boolean
   if (singleLine) {
     return (
       <div
-        // 工具输出（脚本 / 命令结果）：不是 <pre>，靠 data-selectable 进 styles.css 的内容白名单
-        data-selectable
         className="overflow-x-auto overflow-y-auto no-scrollbar whitespace-pre rounded-md bg-muted/50 px-2 py-1.5 font-mono text-xs max-h-48"
         title={text}
       >
@@ -590,7 +593,7 @@ type DirectResult = {
  * 优先级：diff / text 内容块 → 输出（execute / terminal 类）。
  */
 function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
-  if (part.type !== 'tool-call') return null
+  if (part.type !== 'tool-call' || !isAcpToolDisplaySource(part)) return null
   const nodes: ReactNode[] = []
   const content = Array.isArray(part.acpContent) ? part.acpContent : []
   /** 这张卡里有没有 diff 内容（决定头部要不要显示 `+N −M`，0/0 也要显示） */
@@ -611,7 +614,10 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
         <div key={`diff-${i}`} className="max-h-72 overflow-y-auto no-scrollbar">
           <FileDiffView
             path={item.path ?? ''}
-            hunks={[{ header: `@@ ${item.path ?? 'diff'} @@`, lines }]}
+            // 文件名已在卡片头部与 diff 文件头各显示一次；单 hunk 不需要额外抬头，
+            // 整行 hunk header 去掉，避免多一行重复信息（内置 write / edit 同口径）
+            hunks={[{ lines }]}
+            wordWrap={false}
           />
         </div>
       )
@@ -648,94 +654,54 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
         />
       )
     }
-    // type === 'terminal' 只有 terminalId（输出在 rawOutput / 后续 content 里）：不单独渲染，
+    // type === 'terminal' 只有 terminalId（包括 _meta 扩展的输出已在协议层转成 content）：不单独渲染，
     // 交给下面的 execute 分支直显输出
   }
 
-  // 明细：默认给 agent 的标题；命令执行类优先入参里的命令
-  //（agent 标题常带「Bash: 」前缀 / 是整段脚本，命令本身更干净）
-  let detail = part.title
-  if (nodes.length === 0 && (part.acpKind === 'execute' || content.some((i) => i?.type === 'terminal'))) {
-    const input = part.input as { command?: string; cmd?: string; title?: string } | undefined
-    const command = input?.command ?? input?.cmd ?? input?.title
-    if (command) detail = `$ ${command}`
+  // 命令明细只读取来源适配器声明的字段；通用 ACP 调用用 agent 提供的标题兜底。
+  const display = toolDisplayOf(part)
+  const detail = display.detail
+  const command = display.semantic === 'command' ? display.value : undefined
+  if (nodes.length === 0 && (display.semantic === 'command' || content.some((i) => i?.type === 'terminal'))) {
     // output 是 tool-result 回填进来的（contracts 的 tool-call 形状没声明）：运行时一定在
     // 失败时只留命令回声：错误正文由外层统一的 `⚠️` 块渲染，别再拼一遍
     const outputText =
       part.isError === true
         ? null
         : toolOutputText((part as { output?: unknown }).output)
-    // 命令在触发行右侧已截断显示（见 ToolHeaderProps.detail）：内容区再回声一份完整的，
-    // 长命令在头部只剩半截时，展开就能看到跑的到底是什么。
-    const echoed = [command ? `$ ${command}` : '', outputText ?? ''].filter(Boolean).join('\n')
-    if (echoed) nodes.push(<AcpTextBlock key="output" text={echoed} singleLine />)
+    if (outputText) nodes.push(<AcpTextBlock key="output" text={outputText} singleLine />)
   }
 
-  if (nodes.length === 0 && !detail) return null
+  // 不管输出来自 content 还是 rawOutput，都回声完整命令（多行不能拿头部的一行 detail 顶替）。
+  if (command) nodes.unshift(<AcpTextBlock key="command" text={`$ ${command}`} singleLine />)
+  // 只有头部 detail 不能算直显内容，否则会吞掉通用参数/结构化结果，展开后只剩空白。
+  if (nodes.length === 0) return null
   return {
-    content: nodes.length > 0 ? <>{nodes}</> : null,
+    content: <>{nodes}</>,
     detail,
     ...(sawDiff ? { stat: { adds, dels } } : {})
   }
 }
 
 /**
- * 收集**内置**工具的可直显内容（与 ACP 的直显同一观感）：每个工具挑最有信息量的
+ * 收集**适配器声明了可读主值**的工具的可直显内容（与 ACP 的直显同一观感）：每个工具挑最有信息量的
  * 入参做主入参 → `detail`（工具名后面截断显示），结果抠成人话文本留在内容区。
  * 返回 null = 覆盖不到（回退通用折叠卡）。
  *
- * 文件类工具（write / edit）不走这里 —— 它们由 buildFileDiff
- * 生成前后对比，在直显分支里铺。
+ * 内置文件类工具（write / edit）不走这里 —— 它们由 builtinFileDiff 生成前后对比，
+ * 在直显分支里铺；外部 agent 的同名工具不会误用这条 diff 逻辑。
  */
-function renderBuiltinDirect(
+function renderAdaptedDirect(
   part: AgentMessagePart,
   hasOutput: boolean,
   output: unknown
 ): DirectResult | null {
   if (part.type !== 'tool-call' || part.acpContent?.length) return null
-  const input = (part.input ?? {}) as Record<string, unknown>
-  const str = (value: unknown): string | undefined =>
-    typeof value === 'string' && value.trim() ? value : undefined
+  const display = toolDisplayOf(part)
+  if (display.semantic === 'generic' || !display.value || !display.detail) return null
 
-  let subject: string | undefined
-  const name = part.toolName
-  switch (name) {
-    case 'shell':
-      subject = str(input.command)
-      break
-    case 'read':
-      subject = str(input.file_path)
-      break
-    case 'glob':
-      subject = str(input.pattern) ?? str(input.query)
-      break
-    case 'grep':
-      subject = str(input.pattern) ?? str(input.query) ?? str(input.keyword)
-      break
-    case 'skill':
-      subject = str(input.name) ?? str(input.skill) ?? str(input.path)
-      break
-    case 'web_fetch':
-      subject = str(input.url)
-      break
-    case 'screenshot':
-      subject = str(input.url)
-      break
-    case 'task_wait':
-      // 明细就是 taskId：一眼能对上上面那张派活卡
-      subject = str(input.taskId)
-      break
-    case 'task_cancel':
-      // 批量时是数组：一行列出来，能对上 task_list / 派活卡
-      subject = Array.isArray(input.taskIds) ? input.taskIds.join('、') : undefined
-      break
-    default:
-      return null
-  }
-  if (!subject) return null
-
-  const isExec = name === 'shell'
-  const detail = isExec ? `$ ${subject}` : subject
+  const { semantic, detail } = display
+  const isExec = semantic === 'command'
   /**
    * 工具失败时**不再铺结果正文**：外层直显分支已经会渲染那条 `⚠️` 错误；
    * 这里再把 `output`（就是错误文本）拼进去，同一句话会出现两次。
@@ -744,7 +710,7 @@ function renderBuiltinDirect(
   if (part.isError === true) return { content: null, detail }
   // 结果文本：抠不出来（结构化对象 / 还没结果）就不硬造一块 —— 有结果才给
   const outputText = toolOutputText(output)
-  if (name === 'task_wait') {
+  if (semantic === 'task-wait') {
     return {
       content: outputText ? (
         <MessageResponse className="px-2 py-1.5 tracking-[0.02em]">
@@ -754,9 +720,9 @@ function renderBuiltinDirect(
       detail
     }
   }
-  // shell 的结果文本只有 stdout / stderr / 退出码标记（与 dsh 的 renderResult 一致），
+  // run_command 的结果文本只有 stdout / stderr / 退出码标记（与 dsh 的 renderResult 一致），
   // 不带命令行 —— 所以这里必须补一行 `$ 命令`，否则用户看不出这条输出来自哪条命令。
-  const echo = isExec ? `$ ${subject}` : ''
+  const echo = isExec ? detail : ''
   if (outputText) {
     const text = isExec ? `${echo}\n${outputText}` : outputText
     return { content: <AcpTextBlock text={text} singleLine />, detail }
@@ -783,15 +749,16 @@ function isToolResultEmpty(output: unknown): boolean {
  * 错误正文旁的恢复入口由会话宿主提供：只重拉历史 / 续接运行，不重发问题。
  * 历史错误与没有会话恢复通道的宿主只显示正文；消息区空态仍保留独立入口。
  */
-function ErrorTextBlock({ text, onReload, reloading, reloadDisabled }: {
+function ErrorTextBlock({ text, onReload, reloading, reloadDisabled, findTextIndex }: {
   text: string
   onReload?: () => void
   reloading?: boolean
   reloadDisabled?: boolean
+  findTextIndex?: number
 }) {
   const tr = useT()
   return (
-    <div>
+    <div data-find-text={findTextIndex}>
       <MessageResponse className="inline tracking-[0.02em] [&>p:last-child]:inline">{text}</MessageResponse>
       {onReload ? (
         <Button
@@ -819,6 +786,12 @@ export interface PartViewProps {
   onStopTool?: (toolCallId: string) => void
   onStopTurn?: () => void
   part: AgentMessagePart
+  /** 仅宿主消息的正文有搜索锚点，工具内嵌的文本不参与会话查找。 */
+  findTextIndex?: number
+  /** 只有助手普通正文文本可通过选区浮层引用 / 复制；用户文本与过程内容不传。 */
+  quoteSelectable?: boolean
+  /** 只有用户正文需要还原输入框写入的引用 / 文件点名 / 粘贴原文。 */
+  parseComposerContent?: boolean
   /** 由会话宿主绑定目标会话；不从全局焦点推断。 */
   onReload?: () => void
   reloading?: boolean
@@ -861,6 +834,9 @@ function PartViewInner({
   onStopTool,
   onStopTurn,
   part,
+  findTextIndex,
+  quoteSelectable,
+  parseComposerContent = false,
   onReload,
   reloading,
   reloadDisabled,
@@ -918,21 +894,30 @@ function PartViewInner({
 
   if (part.type === 'text') {
     /*
-     * ⚠️ 只有空白的文本 part 直接不渲染（别改成渲染空元素）。
+     * ⚠️ 只有不可见字符的文本 part 直接不渲染（别改成渲染空元素）。
      *
      * 模型在工具调用之间经常只吐几个换行（实测一条消息 22 个文本 part 里 21 个是
-     * `"\n\n\n"`）：它们自身高度是 0，看着"没东西"，但**照样是 MessageContent 里
-     * 的一个 flex 子项、照样吃掉一个 gap-2(8px)** —— 于是每个思考条的下面都比上面
-     * 多出 8px，整列横条看着"思考条偏上、工具条偏下"。渲染层直接返回 null 就没有
-     * 盒子，gap 也就不会为它留空。
+     * `"\n\n\n"`），ACP 那边还会出现 `"\u200b"`（零宽空格，`trim()` 不认它）：它们自身
+     * 高度是 0，看着"没东西"，但**照样是 MessageContent 里的一个 flex 子项、照样吃掉一个
+     * gap-2(8px)** —— 于是每个思考条 / 工具条的下面都比上面多出一段空白。渲染层直接返回
+     * null 就没有盒子，gap 也就不会为它留空（判空见 `isBlankText`）。
      */
-    if (!part.text.trim()) return null
+    if (isBlankText(part.text)) return null
     // 最新错误可由宿主提供重拉通道，历史错误保持只读。
     if (isErrorText(part.text)) {
-      return <ErrorTextBlock text={part.text} onReload={onReload} reloading={reloading} reloadDisabled={reloadDisabled} />
+      return <ErrorTextBlock text={part.text} onReload={onReload} reloading={reloading} reloadDisabled={reloadDisabled} findTextIndex={findTextIndex} />
     }
     // tracking 只加在正文上（思考 / 工具横条是 text-sm 的紧凑行，隔着 MessageContent 一起加会显得散）
-    return <MessageResponse className="tracking-[0.02em]">{part.text}</MessageResponse>
+    return (
+      <MessageResponse
+        data-find-text={findTextIndex}
+        data-quote-selectable={quoteSelectable ? '' : undefined}
+        parseComposerContent={parseComposerContent}
+        className="tracking-[0.02em]"
+      >
+        {part.text}
+      </MessageResponse>
+    )
   }
 
   if (part.type === 'reasoning') {
@@ -1018,7 +1003,7 @@ function PartViewInner({
   const { state, hasOutput, output, isError, streamingInput } = toolState(part)
 
   // 工具卡头部的停止钮**只给真有「单条取消」通道的工具**（`isStoppableToolName`：
-  // shell / web_fetch / 派活工具 `agent-*`）：其它工具没有这条通道，
+  // run_command / web_fetch / 派活工具 `agent-*`）：其它工具没有这条通道，
   // 在它们上面挂停止钮要么是空操作、要么等于偷偷中止整轮，语义不诚实 —— 所以干脆不显示，
   // 要停整轮用输入框那颗停止钮。
   //
@@ -1192,7 +1177,7 @@ function PartViewInner({
     )
   }
 
-  // shell **运行中**（还没有 tool-result）：铺实时输出区 + 单条命令停止。
+  // run_command **运行中**（还没有 tool-result）：铺实时输出区 + 单条命令停止。
   // 结果到达后 hasOutput 变 true，本分支让位给下面的直显分支（结果文本），
   // liveOutput 也已被 parts 层清口（见 applyEvent 的 tool-result case）。
   //
@@ -1253,21 +1238,21 @@ function PartViewInner({
   const fileDiff = builtinFileDiff(part)
   // ACP 工具：diff / 文本 / 命令+输出 直显（renderAcpDirect 判据见函数注释）
   const acpDirect = renderAcpDirect(part)
-  // 内置工具：与 ACP 统一 —— 主入参 + 结果文本直显（文件类走上面的 diff）
-  const builtinDirect = fileDiff || acpDirect ? null : renderBuiltinDirect(part, hasOutput, output)
+  // 通用语义：命令 / 搜索 / 文件路径 / 结果文本按适配器描述直显（ACP content 仍按协议块渲染）
+  const adaptedDirect = fileDiff || acpDirect ? null : renderAdaptedDirect(part, hasOutput, output)
 
   // 直显分支：有可直显内容（diff / 文本 / 命令）时不铺「输入 / 输出 JSON」，展开直接是
   // diff 对比或人话文本 —— 但外壳仍是同一个 ToolCallCard，头部 / 折叠行为与兜底卡完全一致
   // （默认收起、点头部展开，头部样式与思考条同口径）。命令 / 主入参走头部明细（detail，
   // 截断 + Tooltip），内容区只在真有东西时才铺边框盒，避免「还在跑、没输出」时
   // 展开出一片空白。
-  if (acpDirect || fileDiff || builtinDirect) {
-    const detail = fileDiff ? fileDiff.path : (acpDirect?.detail ?? builtinDirect?.detail)
+  if (acpDirect || fileDiff || adaptedDirect) {
+    const detail = fileDiff ? fileDiff.path : (acpDirect?.detail ?? adaptedDirect?.detail)
     const head = cardHead(part, detail)
     // 改动量（`+N −M`）：内置 edit / write 取入参 diff，ACP 取 acpContent 里那份 diff 的统计 ——
     // 两边都与内容区那份 diff 同源，不会出现「头上 +0 −0、点开一大片」的错位
     const stat = fileDiff ? diffStat(fileDiff.hunks) : (acpDirect?.stat ?? null)
-    const hasBody = Boolean(isError || fileDiff || acpDirect?.content || builtinDirect?.content)
+    const hasBody = Boolean(isError || fileDiff || acpDirect?.content || adaptedDirect?.content)
     return (
       <ToolCallCard
         type={`tool-${part.toolName}` as ToolUIPart['type']}
@@ -1298,11 +1283,11 @@ function PartViewInner({
               // 工具卡里的 diff 只给一个固定视口：长文件不把整条消息撑高；
               // 滚动条隐藏（no-scrollbar），内容仍可滚轮 / 触控滚动。
               <div className="max-h-72 overflow-y-auto no-scrollbar">
-                <FileDiffView key="diff" {...fileDiff} />
+                <FileDiffView key="diff" {...fileDiff} wordWrap={false} />
               </div>
             )}
             {acpDirect?.content}
-            {builtinDirect?.content}
+            {adaptedDirect?.content}
           </div>
         )}
       </ToolCallCard>
@@ -1410,6 +1395,7 @@ export const PartView = memo(
   PartViewInner,
   (prev, next) =>
     prev.part === next.part &&
+    prev.findTextIndex === next.findTextIndex &&
     prev.onStopTool === next.onStopTool &&
     prev.onStopTurn === next.onStopTurn &&
     prev.onReload === next.onReload &&
@@ -1531,6 +1517,7 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
         open={zoomOpen}
         onOpenChange={setZoomOpen}
         onDownload={download}
+        onCopy={() => copyImageToClipboard(src)}
       />
     </>
   )

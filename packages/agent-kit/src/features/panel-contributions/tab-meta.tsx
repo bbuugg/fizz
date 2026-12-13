@@ -3,7 +3,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import {
   Cloud,
-  Gauge,
   FileCode2,
   FolderOpen,
   MessageCircleQuestion,
@@ -46,7 +45,6 @@ import {
   isScriptsTabKey,
   isSettingsTabKey,
   isSftpTabKey,
-  isSysmonTabKey,
   isTriggersTabKey,
   isTunnelTabKey,
   sftpHostIdOfTabKey,
@@ -179,15 +177,6 @@ export function useTabMeta(): (key: string) => TabMeta {
           label: t(tool?.label ?? '文件管理'),
           title: t(tool?.title ?? '文件管理'),
           icon: <FolderTree className="size-3.5 shrink-0" />
-        }
-      }
-      if (isSysmonTabKey(key)) {
-        // 系统监控 + 任务管理器：全局单例（`sysmon:list`），看的是服务端那台机器
-        const tool = getToolTab(key)
-        return {
-          label: t(tool?.label ?? '系统监控'),
-          title: t(tool?.title ?? '系统监控'),
-          icon: <Gauge className="size-3.5 shrink-0" />
         }
       }
       if (isTriggersTabKey(key)) {

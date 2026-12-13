@@ -16,13 +16,29 @@ export function activeConversationIsAcp(app: AgentApp): boolean {
  * 直接选外部 Agent（见 ModelSelect 的 ACP 组），所以这一支不是兜底，是新任务页的正路：
  * 选中即写 `chatTarget`，档位由 `probeDraftAcp` 探回来（见 `AcpModePill` 的草稿分支）。
  */
-export function turnIsAcp(app: AgentApp): boolean {
+export function turnIsAcp(app: Pick<AgentApp, 'conversations' | 'activeConversationId' | 'chatTarget'>): boolean {
   const conversation = app.conversations.find(
     (c) => c.id === app.activeConversationId,
   );
   return conversation
     ? conversation.backend === "acp"
     : app.chatTarget?.backend === "acp";
+}
+
+/** 发送前的准备不是生成中，也不等于能力探测；提示必须跟本标签的后端和会话阶段走。 */
+export function composerSendingState(
+  app: Pick<AgentApp, 'conversations' | 'activeConversationId' | 'chatTarget' | 'preparingSend' | 'creatingConversation'>,
+): { sending: boolean; sendingHint?: string } {
+  const sending = app.preparingSend || (!app.activeConversationId && app.creatingConversation);
+  if (!sending) return { sending: false };
+  const sendingHint = turnIsAcp(app)
+    ? app.activeConversationId
+      ? '正在检查或恢复 ACP 会话…'
+      : '正在启动 ACP 会话并应用配置…'
+    : app.activeConversationId
+      ? '正在准备发送…'
+      : '正在创建会话…';
+  return { sending: true, sendingHint };
 }
 
 /** MCP 对两种后端都可选；内置浏览器只在新建 ACP 时保留同高占位。 */

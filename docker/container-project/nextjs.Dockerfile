@@ -6,7 +6,7 @@
 #
 # 与 `vite.Dockerfile` 同一套玩法，只是换了一个栈：
 # - 内置一份 Next.js（App Router）+ TS + Tailwind v4 + lucide-react 模板
-#   （`docker/container-project/starter-nextjs`），并在**构建时**装好依赖 ——
+#   （`docker/container-project/starter-nextjs`，仅保留极简欢迎页），并在**构建时**装好依赖 ——
 #   空工作区首次启动直接铺开就能跑，不依赖外网、不用等 npm install；
 # - 设 `FIZZ_CONTAINER_AUTOSTART=dev`：容器启动时若工作区没有 `.fizz/container/start.mjs`，
 #   `bootstrap.mjs` 会拉起 `/app/autostart.mjs`（铺模板 → 装依赖 → `npm run dev`）。

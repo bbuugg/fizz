@@ -19,6 +19,8 @@ describe('并排视图折行按钮', () => {
             onViewModeChange={() => {}}
             wrap={wrap}
             onToggleWrap={() => {}}
+            singleGutter={false}
+            onToggleSingleGutter={() => {}}
             gapCount={0}
             allExpanded={false}
             onToggleAll={() => {}}
@@ -31,5 +33,64 @@ describe('并排视图折行按钮', () => {
       expect(button).toContain(`aria-pressed="${wrap}"`)
       expect(html).not.toContain('并排视图固定折行')
     }
+  })
+
+  it('单列行号开关只在统一视图出现，选中态跟随偏好', () => {
+    const unified = renderToStaticMarkup(
+      <TooltipProvider>
+        <DiffToolbar
+          viewMode="unified"
+          onViewModeChange={() => {}}
+          wrap={false}
+          onToggleWrap={() => {}}
+          singleGutter
+          onToggleSingleGutter={() => {}}
+          gapCount={0}
+          allExpanded={false}
+          onToggleAll={() => {}}
+        />
+      </TooltipProvider>
+    )
+    const button = unified.match(/<button\b[^>]*aria-label="切换为双列行号"[^>]*>/)?.[0]
+    expect(button).toBeDefined()
+    expect(button).toContain('aria-pressed="true"')
+
+    const split = renderToStaticMarkup(
+      <TooltipProvider>
+        <DiffToolbar
+          viewMode="split"
+          onViewModeChange={() => {}}
+          wrap={false}
+          onToggleWrap={() => {}}
+          singleGutter
+          onToggleSingleGutter={() => {}}
+          gapCount={0}
+          allExpanded={false}
+          onToggleAll={() => {}}
+        />
+      </TooltipProvider>
+    )
+    expect(split).not.toContain('切换为双列行号')
+    expect(split).not.toContain('切换为单列行号')
+  })
+
+  it('提供跳转到文件面板编辑当前文件的操作', () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <DiffToolbar
+          viewMode="unified"
+          onViewModeChange={() => {}}
+          wrap={false}
+          onToggleWrap={() => {}}
+          singleGutter={false}
+          onToggleSingleGutter={() => {}}
+          gapCount={0}
+          allExpanded={false}
+          onToggleAll={() => {}}
+          onOpenInFiles={() => {}}
+        />
+      </TooltipProvider>
+    )
+    expect(html).toContain('aria-label="在文件面板中打开并编辑"')
   })
 })

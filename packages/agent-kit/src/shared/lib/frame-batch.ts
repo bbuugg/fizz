@@ -54,7 +54,9 @@ export function mergeDeltaFrames(
   if (
     a.type === 'tool-call-delta' &&
     b.type === 'tool-call-delta' &&
-    a.toolCallId === b.toolCallId
+    a.toolCallId === b.toolCallId &&
+    (!a.toolAdapterId || !b.toolAdapterId || a.toolAdapterId === b.toolAdapterId) &&
+    (!a.toolAdapterProfile || !b.toolAdapterProfile || a.toolAdapterProfile === b.toolAdapterProfile)
   ) {
     const toolName = a.toolName ?? b.toolName
     return {
@@ -63,6 +65,12 @@ export function mergeDeltaFrames(
         type: 'tool-call-delta',
         toolCallId: b.toolCallId,
         ...(toolName ? { toolName } : {}),
+        ...(a.toolAdapterId ?? b.toolAdapterId
+          ? { toolAdapterId: a.toolAdapterId ?? b.toolAdapterId }
+          : {}),
+        ...(a.toolAdapterProfile ?? b.toolAdapterProfile
+          ? { toolAdapterProfile: a.toolAdapterProfile ?? b.toolAdapterProfile }
+          : {}),
         inputTextDelta: a.inputTextDelta + b.inputTextDelta
       }
     }

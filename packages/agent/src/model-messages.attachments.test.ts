@@ -33,7 +33,7 @@ const user = (parts: Array<{ type: 'text'; text: string } | { type: 'file'; url:
 describe('不传 resolveAttachment：不回退到 URL', () => {
   it('普通地址只生成附件读取失败说明', async () => {
     const messages = await toModelMessages([user([{ type: 'file', ...PIC }, { type: 'file', ...PDF }])])
-    expect(messages[0].content).toContain('读取失败')
+    expect(messages[0].content).toContain('could not be read')
     expect(messages[0].content).not.toContain('/api/uploads/')
   })
 
@@ -51,7 +51,7 @@ describe('不传 resolveAttachment：不回退到 URL', () => {
       resolveAttachment: async () => undefined
     })
     expect(result.parts).toEqual([])
-    expect(result.notes.join()).toContain('读取失败')
+    expect(result.notes.join()).toContain('could not be read')
   })
 })
 
@@ -108,10 +108,10 @@ describe('内联 / 省略的形状', () => {
     const messages = await toModelMessages(
       [user([{ type: 'text', text: '这张图里是什么' }, { type: 'file', ...PIC }])],
       {
-        resolveAttachment: async () => ({ kind: 'omit', note: '（附件「a.png」读取失败）' })
+        resolveAttachment: async () => ({ kind: 'omit', note: '(Attachment "a.png" could not be read.)' })
       }
     )
-    expect(messages[0].content).toBe('这张图里是什么\n（附件「a.png」读取失败）')
+    expect(messages[0].content).toBe('这张图里是什么\n(Attachment "a.png" could not be read.)')
   })
 
   it('resolveAttachment 抛错不炸整轮', async () => {
@@ -120,7 +120,7 @@ describe('内联 / 省略的形状', () => {
         throw new Error('disk gone')
       }
     })
-    expect(String(messages[0].content)).toContain('读取失败')
+    expect(String(messages[0].content)).toContain('could not be read')
   })
 })
 
@@ -130,7 +130,7 @@ describe('整轮内联预算', () => {
     const budget = createInlineBudget()
     const resolveAttachment = async (): Promise<ResolvedAttachment> => ({ kind: 'text', text: '文'.repeat(60_000) })
     const result = await planAttachments(files, { resolveAttachment, budget })
-    expect(result[0].resolved).toMatchObject({ kind: 'omit', note: expect.stringContaining('文档文字上限') })
+    expect(result[0].resolved).toMatchObject({ kind: 'omit', note: expect.stringContaining('text limit') })
     expect(result[1].resolved.kind).toBe('text')
     expect(budget.remainingTextChars).toBe(40_000)
     await planAttachments([files[1]], { resolveAttachment, budget })
@@ -168,7 +168,7 @@ describe('整轮内联预算', () => {
       { resolveAttachment: inlineBig, inlineBudget: budget }
     )
     // 旧的那条：只剩一行说明（两张 10MB 塞不进 15MB）
-    expect(String(messages[0].content)).toContain('超出本轮附件体积上限')
+    expect(String(messages[0].content)).toContain('exceeds this turn\'s size limit')
     // 新的那条：仍是 image part
     const content = messages[1].content as Array<Record<string, unknown>>
     expect(content[0]).toMatchObject({ type: 'image' })
@@ -210,7 +210,7 @@ describe('整轮内联预算', () => {
         : []
     )
     expect(inlineParts).toHaveLength(1)
-    expect(String(messages[0]?.content)).toContain('重复附件')
+    expect(String(messages[0]?.content)).toContain('Duplicate attachment')
     expect(budget.remainingBytes).toBe(5 * 1024 * 1024)
   })
 
@@ -227,7 +227,7 @@ describe('整轮内联预算', () => {
     })
 
     expect(parts).toHaveLength(0)
-    expect(notes.join(' ')).toContain('重复附件')
+    expect(notes.join(' ')).toContain('Duplicate attachment')
   })
 
   it('默认上限是 15MB', () => {
@@ -252,6 +252,6 @@ describe('模型不收图片', () => {
     expect(content).toHaveLength(2)
     expect(content[0]).toMatchObject({ type: 'file', filename: 'b.pdf' })
     expect(content[1]).toMatchObject({ type: 'text' })
-    expect(String(content[1].text)).toContain('未开启图片输入')
+    expect(String(content[1].text)).toContain('image input is disabled')
   })
 })

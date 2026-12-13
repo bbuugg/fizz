@@ -45,6 +45,7 @@
  */
 import {
   useEffect,
+  memo,
   useRef,
 } from 'react'
 import { findShortcutByEvent, isShortcutRecording, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
@@ -61,7 +62,7 @@ import { useGroupActions } from './panel-view/group-actions'
 import { PanelContentLayer } from './panel-view/PanelContentLayer'
 import { PaneNodeView } from './panel-view/PaneNodeView'
 
-export function PanelView() {
+export const PanelView = memo(function PanelView() {
   const state = usePanelState()
   const { closeAndSync } = useGroupActions()
 
@@ -129,4 +130,4 @@ export function PanelView() {
       <PanelContentLayer state={state} />
     </div>
   )
-}
+})

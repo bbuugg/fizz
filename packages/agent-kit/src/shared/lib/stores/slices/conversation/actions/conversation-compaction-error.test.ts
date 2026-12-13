@@ -1,0 +1,59 @@
+/** 防回归：压缩流的失败提示要在历史刷新之后上报，不能随临时助手占位消息一起消失。 */
+import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import { describe, expect, it, vi } from 'vitest'
+import { createConversationManageActions } from './conversation-manage'
+import type { ConvInternals } from '../internals/context'
+
+describe('手动压缩错误提示', () => {
+  it.each(['stream-error', 'request-error', 'success'] as const)('%s：失败在历史刷新后上报，成功不弹错误', async (result) => {
+    const order: string[] = []
+    const message = '压缩无法满足 token 预算；为避免丢失当前任务或不完整步骤，原上下文未改动。'
+    let conversationSlice = { messages: [], streaming: false }
+    const state = {
+      runningConversations: {},
+      getApi: () => ({
+        streamCompact: vi.fn(async (
+          _conversationId: string,
+          _assistantMessageId: string | undefined,
+          onFrame: (frame: ChatStreamFrame) => void
+        ) => {
+          if (result === 'request-error') throw new Error(message)
+          if (result === 'stream-error') {
+            onFrame({
+              type: 'event',
+              requestId: 'compact-1',
+              event: { type: 'error', message }
+            })
+          }
+        })
+      }),
+      reloadConversation: vi.fn(async () => {
+        order.push('reload')
+      }),
+      setError: vi.fn(() => {
+        order.push('error')
+      })
+    }
+    const context = {
+      get: () => state,
+      set: vi.fn(),
+      resolveConvId: () => 'conv-1',
+      readSlice: () => conversationSlice,
+      writeSlice: (_id: string, update: (slice: typeof conversationSlice) => typeof conversationSlice) => {
+        conversationSlice = update(conversationSlice)
+      }
+    } as unknown as ConvInternals
+    const actions = createConversationManageActions(context)
+
+    await actions.compactConversation('conv-1')
+
+    expect(conversationSlice.streaming).toBe(false)
+    if (result === 'success') {
+      expect(order).toEqual(['reload'])
+      expect(state.setError).not.toHaveBeenCalled()
+    } else {
+      expect(order).toEqual(['reload', 'error'])
+      expect(state.setError).toHaveBeenCalledWith(message)
+    }
+  })
+})

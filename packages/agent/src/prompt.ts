@@ -25,7 +25,6 @@ export type {
 } from './model-messages'
 import { buildAgentTools, type AgentPermissionMode, type AgentToolOptions } from '@fizz/tools'
 import { buildSkillsPromptSection, type AgentSkill } from '@fizz/skills'
-import { getLanguage } from '@fizz/i18n'
 import { DEFAULT_MAX_STEPS } from '@fizz/contracts/agent-api'
 
 /**
@@ -78,21 +77,13 @@ export type AgentStreamEvent =
  * 一轮只出现一次。
  */
 export function stepBudgetHint(maxSteps: number): string {
-  return getLanguage() === 'en'
-    ? [
-        '',
-        `- This turn has a budget of **${maxSteps} tool steps** (1 step = one model request + one round of tool execution; several parallel tool calls in one batch still count as 1 step). When the budget runs out the turn is stopped immediately and you get no chance to reply — so plan for it:`,
-        '  - do the work that answers the user first, verification second, extra exploration last;',
-        '  - as the budget runs low, stop opening new threads and land the answer: what is done, what is left, what you would do next;',
-        '  - do **not** skip necessary verification just to save steps (that trades a wrong answer for a cheap one).'
-      ].join('\n')
-    : [
-        '',
-        `- 本轮有 **${maxSteps} 步**工具预算（1 步 = 一次模型请求 + 一轮工具执行；一次并行下发多个工具调用也只算 1 步）。预算用完会被立即停下、来不及再说一句话，所以要按预算规划：`,
-        '  - 先做「回答用户问题必需」的事，验证其次，额外的探索最后；',
-        '  - 快用完时停止开新战线，把结论落地：做完了什么、还差什么、下一步打算怎么做；',
-        '  - 但**不要为了省步数跳过必要的验证**（那是拿错误答案换便宜）。'
-      ].join('\n')
+  return [
+    '',
+    `- This turn has a budget of **${maxSteps} tool steps** (1 step = one model request + one round of tool execution; several parallel tool calls in one batch still count as 1 step). When the budget runs out the turn is stopped immediately and you get no chance to reply — so plan for it:`,
+    '  - do the work that answers the user first, verification second, extra exploration last;',
+    '  - as the budget runs low, stop opening new threads and land the answer: what is done, what is left, what you would do next;',
+    '  - do **not** skip necessary verification just to save steps (that trades a wrong answer for a cheap one).'
+  ].join('\n')
 }
 
 /**
@@ -137,13 +128,9 @@ export function stepBudgetWarnSteps(maxSteps: number): number {
 export function stepBudgetReminder(state: StepBudgetState): string {
   const remaining = stepBudgetRemaining(state)
   if (remaining <= 1) {
-    return getLanguage() === 'en'
-      ? `${STEP_BUDGET_MARKER} This is the **last step** of this turn (${state.used} / ${state.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.`
-      : `${STEP_BUDGET_MARKER}这是本轮的**最后一步**（已用 ${state.used} / ${state.maxSteps} 步）。**不要再调用任何工具**，现在就用文字收尾：做完了什么、还差什么、下一步打算怎么做。`
+    return `${STEP_BUDGET_MARKER} This is the **last step** of this turn (${state.used} / ${state.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.`
   }
-  return getLanguage() === 'en'
-    ? `${STEP_BUDGET_MARKER} ${state.used} / ${state.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). If you cannot finish, say so in one sentence and let the user decide whether to continue. Do not repeat this notice.`
-    : `${STEP_BUDGET_MARKER}已用 ${state.used} / ${state.maxSteps} 步，还剩 ${remaining} 步。不要再开新战线：把手上的事做完并把结论落地（做完了什么 / 还差什么 / 下一步）。真做不完就一句话说清、把是否继续交给用户。不要复述这段提示。`
+  return `${STEP_BUDGET_MARKER} ${state.used} / ${state.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). If you cannot finish, say so in one sentence and let the user decide whether to continue. Do not repeat this notice.`
 }
 
 /**
@@ -196,34 +183,18 @@ export function buildAgentSystemPrompt(
    * 提示词只写 schema 里**装不下**的东西：身份、跨工具的使用约定、安全边界。
    * opencode / pi agent 都是这个取舍 —— 工具用法写在工具自己的 description 里。
    */
-  const en = getLanguage() === 'en'
-  const lines = en
-    ? [
-        `You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
-        'Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.',
-        'Conventions:',
-        '- Always use paths relative to the workspace root;',
-        '- Call tools directly. Never narrate calls or results in prose such as “[calling tool xxx]”;',
-         '- For oversized output (shell / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. ' +
-          'To read the middle, call read on that path with offset/limit, or search it with grep — do not stop at the summary and do not re-run the command or re-fetch the page for the same content;',
-        '- Before dangerous operations (rm -rf, git push --force, deleting/overwriting files), explain the impact first;',
-         '- After editing, verify with shell when possible — prefer the project’s own typecheck/lint, the fastest static check;',
-        '- When done, summarize concisely what you did, how you verified it, and what remains.'
-      ]
-    : [
-        `你是一个运行在 Fizz 中的 AI Agent（编程与运维助手），工作区是「${workspaceName}」（${workspacePath}）。`,
-        '你的职责：理解用户意图，主动使用工具在工作区内完成开发与运维任务。',
-        '使用约定：',
-        '- 所有路径一律使用相对工作区根目录的路径；',
-        '- 需要工具时直接调用，不要在正文里用「[调用工具 xxx]」这类文字复述调用过程或结果；',
-         '- 超长输出（shell / web_fetch）只回「开头 + 结尾」，但全文已落盘到结果里给出的那' +
-          '个工作区文件（.fizz/tool-output/ 下），里面写着路径、全文行数与本次返回了哪几行。' +
-          '需要中段时用 read 传那个 file_path 加 offset / limit 按行读回来，或 grep 检索它 ——' +
-          '不要停在摘要上、也不要为同一段内容反复重跑命令或重新抓页面；',
-        '- 危险操作（rm -rf、git push --force、删除 / 覆盖文件）先说明影响再执行；',
-         '- 改完文件后尽量用 shell 验证 —— 优先跑项目自带的类型检查 / lint，这是最快的静态验证；',
-        '- 任务完成时用简洁的中文总结做了什么、验证结果如何、有何遗留。'
-      ]
+  const lines = [
+    `You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
+    'Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.',
+    'Conventions:',
+    '- Always use paths relative to the workspace root;',
+    '- Call tools directly. Never narrate calls or results in prose such as “[calling tool xxx]”;',
+    '- For oversized output (run_command / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. ' +
+      'To read the middle, call read on that path with offset/limit, or search it with grep — do not stop at the summary and do not re-run the command or re-fetch the page for the same content;',
+    '- Before dangerous operations (rm -rf, git push --force, deleting/overwriting files), explain the impact first;',
+    '- After editing, verify with run_command when possible — prefer the project’s own typecheck/lint, the fastest static check;',
+    '- When done, summarize concisely what you did, how you verified it, and what remains.'
+  ]
   lines.push('', buildPlanningSection())
   const skillsSection = buildSkillsPromptSection(skills)
   if (skillsSection) lines.push('', skillsSection)
@@ -249,23 +220,11 @@ export function buildAgentSystemPrompt(
  *    容器里**（与「本机直接跑没事」的直觉相反，是 docker 的经典坑）。
  */
 function buildPreviewPortSection(previewPort: number): string {
-  if (getLanguage() === 'en') {
-    return [
-      '## Preview service port',
-      `This workspace runs in a container. The platform has exposed container port ${previewPort} — users see a fixed domain; the port is assigned by the platform and you neither need to care about nor change it.`,
-      `For users to see your page in the “Preview” tab, the service must listen on container port ${previewPort} and bind to \`0.0.0.0\` — with \`127.0.0.1\` / \`localhost\` docker port forwarding cannot reach the container, and the page will be blank with no error.`,
-      `Always use ${previewPort} for ports in startup scripts/config (e.g. \`PORT=${previewPort} npm run dev\`, \`--port ${previewPort}\`); never substitute 3000 / 5173 / 8000.`
-    ].join('\n')
-  }
   return [
-    '## 预览服务端口',
-    `这个工作区跑在容器里。平台已经把容器内的 ${previewPort} 端口接出去了 —— 用户那边看到的是` +
-      '一条固定域名，端口由平台分配，你不用关心也不需要改它。',
-    `想让用户在「预览」标签里看到你的页面，服务必须监听容器内的 ${previewPort}，` +
-      '并且要绑 `0.0.0.0` —— 绑 `127.0.0.1` / `localhost` 时 docker 的端口转发进不到' +
-      '容器里，页面会一片空白而且没有任何报错。',
-    `启动脚本 / 配置里的端口一律用 ${previewPort}（例如 \`PORT=${previewPort} npm run dev\`、` +
-      `\`--port ${previewPort}\`），不要顺手换成 3000 / 5173 / 8000 这类端口。`
+    '## Preview service port',
+    `This workspace runs in a container. The platform has exposed container port ${previewPort} — users see a fixed domain; the port is assigned by the platform and you neither need to care about nor change it.`,
+    `For users to see your page in the “Preview” tab, the service must listen on container port ${previewPort} and bind to \`0.0.0.0\` — with \`127.0.0.1\` / \`localhost\` docker port forwarding cannot reach the container, and the page will be blank with no error.`,
+    `Always use ${previewPort} for ports in startup scripts/config (e.g. \`PORT=${previewPort} npm run dev\`, \`--port ${previewPort}\`); never substitute 3000 / 5173 / 8000.`
   ].join('\n')
 }
 
@@ -285,60 +244,28 @@ function buildPreviewPortSection(previewPort: number): string {
  * 是**互斥**的（有脚本就听脚本的），模型好心写一个脚本反而会把开箱能跑的模板顶掉。
  */
 function buildContainerStartSection(previewPort?: number, autoStart?: string): string {
-  const en = getLanguage() === 'en'
-  const lines = en
-    ? [
-        '## Container startup script',
-        'This workspace runs in a container. On every start the container first runs `.fizz/container/start.mjs` (skipped if absent), then starts the Agent service itself.',
-        '- To make a service **start automatically with the container** (dev server / background job / one-time setup), write that file. Restart the container (stop then start) for changes to take effect;',
-        '- The script runs in a **child process** in the background: exceptions, syntax errors, and non-zero exits do **not** affect the container or Agent startup. They only go to container logs (the launcher records a `[fizz-start]` line; the script’s own output goes to the log unchanged);',
-        '- This is suitable for **long-running services** (`npm run dev`, `node server.js`) and also one-time actions (installing dependencies, migrations) — make the latter idempotent yourself;',
-        '- Only `.fizz/container/start.mjs` (ESM) and `.fizz/container/start.cjs` (CJS) are recognized; `.js` is not executed. The script’s working directory is the workspace root `/workspace`, so relative paths work.'
-      ]
-    : [
-        '## 容器启动脚本',
-        '这个工作区跑在容器里。容器每次启动会先执行 `.fizz/container/start.mjs`（不存在就跳过），' +
-          '再启动 Agent 服务本身。',
-        '- 想让某个服务**随容器自动起来**（开发服务器 / 后台任务 / 一次性初始化），就写这个文件；' +
-          '改完需要重启容器才生效（停止再启动）；',
-        '- 脚本在**子进程**里后台执行：抛错、语法错误、非 0 退出都**不会**影响容器与 Agent 启动，' +
-          '只会写进容器日志（启动器会记一行 `[fizz-start]` 前缀的结果，脚本自己的输出原样进日志）；',
-        '- 所以这里适合放**常驻服务**（`npm run dev`、`node server.js`），也放得下一次性动作' +
-          '（装依赖、跑迁移），后者请自己保证幂等；',
-        '- 只认 `.fizz/container/start.mjs`（ESM）与 `.fizz/container/start.cjs`（CJS）两个文件名，' +
-          '`.js` 不会被执行；脚本的工作目录是工作区根 `/workspace`，用相对路径即可。'
-      ]
+  const lines = [
+    '## Container startup script',
+    'This workspace runs in a container. On every start the container first runs `.fizz/container/start.mjs` (skipped if absent), then starts the Agent service itself.',
+    '- To make a service **start automatically with the container** (dev server / background job / one-time setup), write that file. Restart the container (stop then start) for changes to take effect;',
+    '- The script runs in a **child process** in the background: exceptions, syntax errors, and non-zero exits do **not** affect the container or Agent startup. They only go to container logs (the launcher records a `[fizz-start]` line; the script’s own output goes to the log unchanged);',
+    '- This is suitable for **long-running services** (`npm run dev`, `node server.js`) and also one-time actions (installing dependencies, migrations) — make the latter idempotent yourself;',
+    '- Only `.fizz/container/start.mjs` (ESM) and `.fizz/container/start.cjs` (CJS) are recognized; `.js` is not executed. The script’s working directory is the workspace root `/workspace`, so relative paths work.'
+  ]
   if (previewPort !== undefined) {
-    lines.push(
-      en
-        ? `- A service started by the script must listen on the preview port ${previewPort} and bind to \`0.0.0.0\` to be visible to users.`
-        : `- 脚本里起的服务若要对用户可见，必须监听上面说的预览端口 ${previewPort} 并绑 \`0.0.0.0\`。`
-    )
+    lines.push(`- A service started by the script must listen on the preview port ${previewPort} and bind to \`0.0.0.0\` to be visible to users.`)
   }
   if (autoStart) {
     lines.push(
       '',
-      en
-        ? `**This image already has autostart; do not write a startup script**: when the workspace has no \`.fizz/container/start.mjs\`, container startup prepares the template (only if there is no \`package.json\`) and runs \`npm run ${autoStart}\`` +
-            (previewPort === undefined
-              ? ''
-              : `; the image supplies framework-specific arguments that bind the service to \`0.0.0.0\` port ${previewPort}`) +
-            '. The service itself listens on the preview port.'
-        : `**这个镜像已经自带自动启动，不需要你写启动脚本**：工作区没有 \`.fizz/container/start.mjs\` 时，` +
-            `容器启动会自动准备模板（仅当工作区还没有 \`package.json\`）并执行 \`npm run ${autoStart}\`` +
-            (previewPort === undefined
-              ? ''
-              : `，启动参数由镜像自带（按各自框架的 CLI 口径）把服务绑到 \`0.0.0.0\` 的 ${previewPort} 端口`) +
-            '，服务本身就监听预览端口。',
-      en
-        ? '- Writing a startup script **overrides** autostart (only one runs), so write one only when you really need a different command;'
-        : `- 写启动脚本会**顶掉**自动启动（容器只跑其中一个），所以只有确实要换启动命令时才写；`,
-      en
-        ? '- If the dev server dies or breaks: check the `[fizz-start]` lines in the container log first, fix it, then restart the container;'
-        : '- dev server 挂了或改坏了：先看容器日志里 `[fizz-start]` 那几行，修好后重启容器即可；',
-      en
-        ? '- On the first start of an empty workspace, logs will show template setup and dependency installation — that is normal.'
-        : '- 空工作区第一次启动时日志里会出现「铺模板」和「安装依赖」，属于正常流程。'
+      `**This image already has autostart; do not write a startup script**: when the workspace has no \`.fizz/container/start.mjs\`, container startup prepares the template (only if there is no \`package.json\`) and runs \`npm run ${autoStart}\`` +
+        (previewPort === undefined
+          ? ''
+          : `; the image supplies framework-specific arguments that bind the service to \`0.0.0.0\` port ${previewPort}`) +
+        '. The service itself listens on the preview port.',
+      '- Writing a startup script **overrides** autostart (only one runs), so write one only when you really need a different command;',
+      '- If the dev server dies or breaks: check the `[fizz-start]` lines in the container log first, fix it, then restart the container;',
+      '- On the first start of an empty workspace, logs will show template setup and dependency installation — that is normal.'
     )
   }
   return lines.join('\n')
@@ -353,25 +280,13 @@ function buildContainerStartSection(previewPort?: number, autoStart?: string): s
  * 以及「清单是给自己对进度用的、不是给用户看的交付物」这个边界。
  */
 function buildPlanningSection(): string {
-  if (getLanguage() === 'en') {
-    return [
-      'Task planning (multi-step tasks):',
-      '- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;',
-      '- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;',
-      '- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;',
-      '- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;',
-      '- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply.'
-    ].join('\n')
-  }
   return [
-    '任务规划（多步骤任务）：',
-    '- 对三步以上、值得规划的非琐碎任务、用户提出的多项任务或明确的待办请求，主动使用 `todowrite`。每项都填写 content、priority（high/medium/low）、status；',
-    '- **规划是动态的，不是一次定死**：边做边维护清单 —— 完成一项就更新它的状态、把下一项设为进行中。' +
-      '更关键的是，做到某一步时如果发现**后面的安排不对 / 偏离了用户目标 / 冒出了新需求**，' +
-      '要主动回头改写后续条目（增、删、改、换序都行），而不是硬按最初的清单跑完；',
-    '- 同一时刻只留一条进行中；清单要具体到「一句话一个动作」，不要写成泛泛的大阶段；',
-    '- 实时更新状态，不要集中批量标完成。只有实际工作与必要验证均完成后才标 completed；阻塞或部分完成时保持 in_progress 并添加阻塞跟进项。新指令纳入清单，用户命令（参数和顺序）原样保留，不再需要的任务标 cancelled；',
-    '- 简单任务、单步操作不要用清单；清单是给你自己对进度用的，不必在正文里复述一遍它。'
+    'Task planning (multi-step tasks):',
+    '- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;',
+    '- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;',
+    '- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;',
+    '- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;',
+    '- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply.'
   ].join('\n')
 }
 
@@ -410,7 +325,7 @@ export function adaptAgentPart(
         type: 'tool-result',
         toolCallId: String(part.toolCallId),
         toolName: String(part.toolName),
-        output: `工具执行失败: ${describeError(part.error)}`,
+        output: `Tool execution failed: ${describeError(part.error)}`,
         isError: true
       }
     case 'error':

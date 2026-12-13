@@ -1,6 +1,7 @@
 /**
  * Dissolve 上传瓦片：72px 圆角卡片在上传时由颗粒逐颗拼合，完成才露出右上的移除钮；
  * 取消（上传中点瓦片）/ 移除（右上叉）/ 失败（抖动 + 染红）都以颗粒散开收场。
+ * 完成后的图片还可点整张瓦片打开大图预览（`previewable` + `onPreview`，PDF / 文档不挂）。
  *
  * 效果照搬 https://leibox.pantoria.cn/docs/animations/upload-tile（dissolve-ui@0.0.6，
  * MIT，见 `dissolve-engine.ts` 头部声明）。这里只做 React 世界与 canvas 之间那层控制器：
@@ -94,6 +95,8 @@ export interface DissolveTileLabels {
   remove: string
   uploading: string
   failed: string
+  /** 完成后的图片点开大图（`aria-label`）；不给就退回文件名 */
+  preview?: string
 }
 
 export interface DissolveTileProps {
@@ -104,6 +107,15 @@ export interface DissolveTileProps {
   /** 瓦片之间的额外间距（px）：加到宿主宽度里，由 CSS 过渡带出「长出来」的入场 */
   spacing?: number
   labels: DissolveTileLabels
+  /**
+   * 完成态可点开预览（只有图片给 true）。
+   *
+   * 上传中点瓦片仍然是「取消上传」；预览只挂在 `done` 之后的图片瓦片上 —— 两个动作
+   * 挤在同一个热区里，靠状态区分，不会互相误触。
+   */
+  previewable?: boolean
+  /** 完成态的图片被点击 / 回车 / 空格（`previewable` 为真时才回调） */
+  onPreview?: () => void
   /** 散开动画结束后才回调（调用方在这里把附件从状态里删掉） */
   onRemove: () => void
   /** 上传中点击瓦片：先中断网络请求（不动状态），动画收场后再由 onRemove 删除 */
@@ -191,8 +203,10 @@ export function createDissolveTile(
   face.setAttribute('aria-hidden', 'true')
   asm.setAttribute('aria-hidden', 'true')
 
-  box.append(spot, face, asm, cross)
-  host.append(box)
+  box.append(spot, face, asm)
+  // 移除钮挂在宿主上、与 box 平级：完成态 box 本身是「打开预览」的按钮，
+  // 把真正的 <button> 嵌在 role="button" 里会让读屏把两个动作混成一个
+  host.append(box, cross)
 
   function decorate(): void {
     cross.setAttribute('aria-label', props.labels.remove)
@@ -399,6 +413,7 @@ export function createDissolveTile(
     props.onLeave?.()
     box.removeAttribute('role')
     box.tabIndex = -1
+    cross.style.visibility = 'hidden'
     cross.style.pointerEvents = 'none'
     cross.tabIndex = -1
     if (reduce()) {
@@ -450,9 +465,17 @@ export function createDissolveTile(
   function markDone(): void {
     if (phase === 'done' || phase === 'gone') return
     phase = 'done'
-    box.removeAttribute('role')
-    box.tabIndex = -1
-    box.setAttribute('aria-label', file.name)
+    if (props.previewable) {
+      // 完成后的图片：整张瓦片变成「打开预览」的按钮（右上角的叉仍然只管移除）
+      box.setAttribute('role', 'button')
+      box.tabIndex = 0
+      box.setAttribute('aria-label', props.labels.preview ?? file.name)
+      box.style.cursor = 'zoom-in'
+    } else {
+      box.removeAttribute('role')
+      box.tabIndex = -1
+      box.setAttribute('aria-label', file.name)
+    }
     cross.tabIndex = 0
     cross.style.visibility = 'visible'
     cross.style.pointerEvents = 'auto'
@@ -502,6 +525,12 @@ export function createDissolveTile(
   }
 
   const onBoxClick = (event: MouseEvent): void => {
+    if (phase === 'done') {
+      // 完成态的瓦片不再有上传可取消；图片在这里打开大图预览
+      if (props.previewable) props.onPreview?.()
+      return
+    }
+    if (phase !== 'uploading') return
     const rect = box.getBoundingClientRect()
     const scale = rect.width / OUT || 1
     cancel({
@@ -510,7 +539,15 @@ export function createDissolveTile(
     })
   }
   const onBoxKey = (event: KeyboardEvent): void => {
-    if (phase !== 'uploading' || event.target !== box) return
+    if (event.target !== box) return
+    if (phase === 'done') {
+      if (props.previewable && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault()
+        props.onPreview?.()
+      }
+      return
+    }
+    if (phase !== 'uploading') return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       cancel({ x: OUT / 2, y: OUT / 2 })
@@ -606,6 +643,7 @@ export function createDissolveTile(
       sc.dispose()
       burst?.cancel()
       box.remove()
+      cross.remove()
       delete host.dataset.dissolve
       host.removeAttribute('role')
       host.removeAttribute('aria-label')

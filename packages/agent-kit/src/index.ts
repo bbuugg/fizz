@@ -57,7 +57,7 @@ export { AppBrand, APP_NAME } from '@fizz/agent-kit/shared/components/AppBrand'
  * desktop 自绘标题栏是独立的一棵 React 树，点不到 `app-shell` 内部的东西 ——
  * 它的日志入口只能直接调这个函数（与 `AppBrand` 同一个理由）。
  */
-export { openFilesTab, openLogsTab, openSysmonTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+export { openFilesTab, openLogsTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 
 /**
  * AI 助手面板的开关状态（模块级 + 订阅）。

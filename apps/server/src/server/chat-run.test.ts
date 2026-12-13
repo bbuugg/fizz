@@ -1,8 +1,9 @@
 /**
  * 帧日志压缩的等价性：相邻文本 delta 必须合并，合并后回放出的文本与合并前逐字一致。
+ * 服务端队列启动的轮次必须在可回放的 start 帧里携带用户消息，不能只直播助手回复。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage, ChatStreamFrame } from '@fizz/contracts/agent-api'
 import type { ChatRun } from './chat-run'
 import { chatRuns } from './state'
 
@@ -15,12 +16,41 @@ vi.mock('./state', () => ({
   }
 }))
 
-const { compactFrames, reserveConversationRunStart, releaseConversationRunStart, stopConversationRun } =
+const { createRun, attach, compactFrames, reserveConversationRunStart, releaseConversationRunStart, stopConversationRun } =
   await import('./chat-run')
 
 function frame(event: ChatStreamFrame['event']): ChatStreamFrame {
   return { type: 'event', requestId: 'req-1', event }
 }
+
+describe('createRun · 用户消息同步', () => {
+  it('首帧携带完整用户消息，后接入与重连都能在回复前回放它', () => {
+    const userMessage: AgentChatMessage = {
+      id: 'u-queued', role: 'user', createdAt: 123,
+      parts: [
+        { type: 'file', name: 'queue.png', mediaType: 'image/png', url: '/api/uploads/queue.png' },
+        { type: 'text', text: '继续处理队列' },
+      ],
+    }
+    const run = createRun({
+      conversationId: 'conv-queued', workspaceId: 'ws', backend: 'builtin', userMessage,
+    })
+    const expected = { type: 'start', requestId: run.requestId, userMessage }
+    try {
+      expect(run.frames[0]).toEqual(expected)
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const subscriber = { push: vi.fn(), close: vi.fn() }
+        const frames = attach(run, subscriber)
+        expect(frames[0]).toEqual(expected)
+        run.subscribers.delete(subscriber)
+      }
+    } finally {
+      chatRuns.runs.delete(run.requestId)
+      chatRuns.activeByConversation.delete(run.conversationId)
+      chatRuns.doneResolves.delete(run.requestId)
+    }
+  })
+})
 
 describe('compactFrames', () => {
   it('相邻文本 delta 合并，回放文本与合并前逐字一致', () => {
@@ -31,6 +61,34 @@ describe('compactFrames', () => {
     ])
 
     expect(merged).toEqual([frame({ type: 'text-delta', delta: '你好世界' })])
+  })
+
+  it('retains tool adapter identity while coalescing streamed tool input', () => {
+    const merged = compactFrames([
+      frame({
+        type: 'tool-call-delta', toolCallId: 'call-1', toolName: 'read',
+        toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'open_code', inputTextDelta: '{"pa'
+      }),
+      frame({
+        type: 'tool-call-delta', toolCallId: 'call-1', inputTextDelta: 'th":"a.ts"}'
+      })
+    ])
+
+    expect(merged).toEqual([frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolName: 'read',
+      toolAdapterId: 'acp:agent-1', toolAdapterProfile: 'open_code',
+      inputTextDelta: '{"path":"a.ts"}'
+    })])
+  })
+
+  it('does not coalesce tool input deltas with conflicting adapter identities', () => {
+    const first = frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolAdapterId: 'builtin', inputTextDelta: '{'
+    })
+    const second = frame({
+      type: 'tool-call-delta', toolCallId: 'call-1', toolAdapterId: 'acp:agent-1', inputTextDelta: '}'
+    })
+    expect(compactFrames([first, second])).toEqual([first, second])
   })
 })
 

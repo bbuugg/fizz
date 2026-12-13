@@ -90,7 +90,7 @@ export function ensureChromiumReady(
   onLine?: LineSink
 ): Promise<void> {
   if (abortSignal?.aborted) {
-    return Promise.reject(new Error('chromium 下载前已被中止（用户点了停止）。'))
+    return Promise.reject(new Error('Chromium download was stopped before it started.'))
   }
   const dir = headlessShellDir()
   if (dir !== undefined && existsSync(dir)) return Promise.resolve()
@@ -160,13 +160,13 @@ function downloadChromiumHeadlessShell(
   } catch (err) {
     return Promise.reject(
       new Error(
-        `playwright-core 未安装（解析其安装 CLI 失败：${String(err)}）。请先执行 npm i playwright && npx playwright install chromium-headless-shell。`
+        `playwright-core is not installed (failed to resolve its installer CLI: ${String(err)}). Install it with npm i playwright && npx playwright install chromium-headless-shell.`
       )
     )
   }
   if (!existsSync(cli)) {
     return Promise.reject(
-      new Error(`playwright-core 的安装 CLI 不存在：${cli}（打包态请确认 asarUnpack 里有 playwright-core）。请手动执行 npx playwright install chromium-headless-shell 后重试。`)
+      new Error(`The playwright-core installer CLI does not exist: ${cli}. In packaged builds, verify that playwright-core is included in asarUnpack. Run npx playwright install chromium-headless-shell manually, then retry.`)
     )
   }
 
@@ -201,12 +201,12 @@ function downloadChromiumHeadlessShell(
       // 那一轮对话点停止毫无反应，界面看着像卡死（用户实测卡过 5 分钟以上）。
       settled = true
       child.kill()
-      reject(new Error('chromium headless shell 下载已被用户中止（点了「停止」）。'))
+      reject(new Error('The Chromium headless shell download was stopped by the user.'))
     }
     // 入口已判过一次 aborted，但「判定 → spawn」之间仍可能被 abort，所以这里再兜一层
     if (abortSignal?.aborted) {
       child.kill()
-      reject(new Error('chromium headless shell 下载已被用户中止（点了「停止」）。'))
+      reject(new Error('The Chromium headless shell download was stopped by the user.'))
       return
     }
     abortSignal?.addEventListener('abort', onAbort, { once: true })
@@ -227,7 +227,7 @@ function downloadChromiumHeadlessShell(
     child.on('error', (err) => {
       if (settled) return
       finish(() =>
-        reject(new Error(`chromium headless shell 下载进程启动失败：${String(err)}`))
+        reject(new Error(`Failed to start the Chromium headless shell download process: ${String(err)}`))
       )
     })
     child.on('exit', (code) => {
@@ -236,13 +236,13 @@ function downloadChromiumHeadlessShell(
         finish(() => resolve())
         return
       }
-      const reason = timedOut ? '超时（10 分钟）' : `exit ${code}`
+      const reason = timedOut ? 'timed out after 10 minutes' : `exit code ${code}`
       finish(() =>
         reject(
           new Error(
-            `chromium headless shell 下载失败（${reason}）。网络受限时可设置镜像后重试，` +
-              `例如 PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/ 。` +
-              `下载器输出尾部：${outTail.trim() || '（无）'}`
+            `Chromium headless shell download failed (${reason}). If network access is restricted, configure a mirror and retry, ` +
+              `for example PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/. ` +
+              `Installer output tail: ${outTail.trim() || '(none)'}`
           )
         )
       )
@@ -321,10 +321,9 @@ export async function uninstallChromium(): Promise<void> {
   const dir = headlessShellDir()
   if (!dir) {
     throw new Error(
-      '无法定位自带浏览器的安装目录（playwright-core 未安装或版本解析失败）。可直接删除 ms-playwright 目录下的 chromium_headless_shell-* 。'
+      'Could not locate the bundled browser installation directory (playwright-core may be missing or its version could not be resolved). You can delete chromium_headless_shell-* under the ms-playwright directory manually.'
     )
   }
   await rm(dir, { recursive: true, force: true })
   sizeCache.clear()
 }
-

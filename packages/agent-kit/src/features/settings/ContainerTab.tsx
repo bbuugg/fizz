@@ -112,9 +112,7 @@ function ImageRow({
   /**
    * 复制报错原文。
    *
-   * 为什么除了「可选」还要一个按钮：全局 `body` 是 `user-select: none`（`styles.css` 的
-   * 白名单制，见文件头注释），下面那块补了 `data-selectable` 让手选也能选；但 docker
-   * 的报错动辄十几行、还带长 URL，拖选到一半松手就得重来，按钮更省事。
+   * docker 的报错动辄十几行、还带长 URL，除了直接拖选，也提供按钮一键复制完整报错。
    */
   const copyError = (): void => {
     if (!info.error) return
@@ -188,15 +186,9 @@ function ImageRow({
             : tr('尚未构建：首次启动容器型项目时会自动构建')}
       </div>
 
-      {/*
-        `data-selectable`：全局 `body` 是 `user-select: none`，只有 `.sd-md` / `pre` /
-        显式标注的块能选中（见 `apps/<端>/src/styles.css` 的「放开选中分三档」）。报错是 `<p>`
-        不在 `pre` 里，不标注就一个字都选不中（用户报过「构建报错不能复制」）。
-      */}
       {info.error && (
         <div className="flex items-start gap-2 rounded-md bg-destructive/10 px-2 py-1.5">
           <p
-            data-selectable
             className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs leading-5 text-destructive"
           >
             {info.error}

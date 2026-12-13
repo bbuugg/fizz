@@ -33,6 +33,13 @@
  * 上浮。**关闭时先播退场再卸载** —— 所以这里不能在 `open` 为假时直接 `return null`（内容没了
  * 就没得退出场）。用户自己拨的缩放 / 旋转 `transform` 仍在 `<img>` 的 style 上，动画只挂在它
  * 外层容器，两者互不打架（同一元素上挂 motion 会跟手写的 transform 抢）。
+ *
+ * ⚠️ **玻璃工具条的祖先不能动 `opacity`**：透明度小于 1 的祖先会成为新的 backdrop root，
+ * `LiquidGlassSurface` 的 `backdrop-filter` 就只采样到这个透明组、而不是背后的图片 —— 整段
+ * 出现动画里工具条是一层没有磨砂的透明色，动画走完才「啪」地变成液态玻璃（用户报过；引用
+ * 浮层 `quotes.tsx` 与终端悬浮球踩过同一个坑）。所以：
+ * - 遮罩的黑色底**单独一层**做淡入，容器自身始终保持 `opacity: 1`；
+ * - 工具条出现只上浮（`y`），淡出只留在退场方向（那时本来就该越来越透）。
  */
 import {
   useCallback,
@@ -44,8 +51,16 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Copy, Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { toast } from 'sonner'
 import { cn } from "cn"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger
+} from './context-menu'
+import { LiquidGlassSurface } from './liquid-glass'
 
 /** 缩放上下限：太小看不清、太大像素糊成马赛克，都没有意义 */
 const MIN_SCALE = 0.2
@@ -66,11 +81,13 @@ export interface ImageViewerProps {
   onOpenChange: (open: boolean) => void
   /** 传了才在工具条里多一颗「下载」 */
   onDownload?: () => void
+  /** 业务层负责取字节与写剪贴板；不传则不显示复制项。 */
+  onCopy?: () => Promise<void>
 }
 
 /** 工具条按钮的共用样式 */
 const TOOLBAR_BTN =
-  'flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+  'flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-40'
 
 type Transform = { x: number; y: number; scale: number; rotation: number }
 
@@ -91,9 +108,11 @@ type Gesture =
       cy: number
     }
 
-export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageViewerProps) {
+export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }: ImageViewerProps) {
   /** 仅用于工具条上的百分比与按钮禁用态；手势期间涨幅直接写 DOM，不回 React */
   const [scale, setScale] = useState(1)
+  /** 复制图片往返期间禁掉菜单项，免得连点叠出多次写入 */
+  const [copying, setCopying] = useState(false)
   const [dragging, setDragging] = useState(false)
   const overlayRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -152,6 +171,16 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageV
     setDragging(false)
     commit()
   }, [commit])
+
+  /** 右键菜单：复制图片本体（桌面端 / 浏览器都能用，安全上下文下才可用） */
+  const copyImage = useCallback(() => {
+    if (copying || !onCopy) return
+    setCopying(true)
+    void onCopy()
+      .then(() => toast.success('已复制图片'))
+      .catch(() => toast.error('复制失败：这张图可能不允许跨域读取，可改用「下载」'))
+      .finally(() => setCopying(false))
+  }, [copying, onCopy])
 
   // 打开 / 换图即复位，免得残留上一张的缩放角度（图片挂载后再落一次 transform）
   useEffect(() => {
@@ -246,10 +275,19 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageV
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.pointerType === 'mouse' && e.button !== 0) return
-    // 工具条上的按钮不参与手势
-    if ((e.target as HTMLElement).closest('[data-image-viewer-toolbar]')) return
     const el = overlayRef.current
     if (!el) return
+    /**
+     * 只处理**落在遮罩 / 图片本身**的指针：`target` 必须在 overlay 的 DOM 子树里。
+     *
+     * 右键菜单的 Popup 虽然 DOM portal 到 body，但在 **React 树**里仍是本组件的后代 ——
+     * 菜单项的 pointerdown 会按 React 树冒泡到这里。若在这里 `setPointerCapture`，指针就被
+     * overlay 抢走：菜单项收不到 click（「复制图片 / 下载图片」点了没反应），click 反而落到
+     * 遮罩上把预览关了（用户报过）。菜单项 DOM 不在 overlay 子树里，用 `contains` 一眼排除。
+     */
+    if (!(e.target instanceof Node) || !el.contains(e.target)) return
+    // 工具条上的按钮不参与手势
+    if ((e.target as HTMLElement).closest('[data-image-viewer-toolbar]')) return
     e.stopPropagation()
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId)
@@ -304,7 +342,11 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageV
       suppressClick.current = false
       return
     }
-    if (e.target === overlayRef.current) onOpenChange(false)
+    // 遮罩底是单独一层（见下面的注释），点它也算点空白处
+    const target = e.target as HTMLElement
+    if (target === overlayRef.current || target.dataset.imageViewerBackdrop !== undefined) {
+      onOpenChange(false)
+    }
   }
 
   // 没有 document（SSR）就不渲染；全部 hook 都已调用，此处才可提前返回
@@ -323,93 +365,133 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload }: ImageV
           onPointerMove={onPointerMove}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: 'easeOut' }}
+          // 容器自身**不做 opacity 动画**：它是玻璃工具条的祖先，透明祖先会变成
+          // backdrop root（见文件头），磨砂整段失效。淡入淡出交给下面那层黑底。
           style={{ touchAction: 'none', overscrollBehavior: 'none' }}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 select-none"
+          className="fixed inset-0 z-[100] flex items-center justify-center"
         >
-          {/* 图片外层只做**进出场**（淡入 + 轻微放大）；用户拨的 transform 在下面的 `<img>` 上 */}
+          {/* 黑底单独一层：只有它淡入淡出，玻璃工具条的祖先链始终保持不透明 */}
+          <motion.div
+            aria-hidden
+            data-image-viewer-backdrop
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="absolute inset-0 bg-black/80"
+          />
+
+          {/* 图片外层只做**进出场**（淡入 + 轻微放大）；用户拨的 transform 在下面的 `<img>` 上。
+              带 `relative`：压在黑底之上，也把点击热区与遮罩底分开。 */}
           <motion.div
             initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="flex items-center justify-center"
+            className="relative flex items-center justify-center"
           >
-            <img
-              ref={imgRef}
-              src={src}
-              alt={alt ?? ''}
-              draggable={false}
-              onClick={(e) => {
-                e.stopPropagation()
-                suppressClick.current = false
-              }}
-              onDragStart={(e) => e.preventDefault()}
-              style={{
-                transform: `translate3d(${tf.current.x}px, ${tf.current.y}px, 0) scale(${tf.current.scale}) rotate(${tf.current.rotation}deg)`,
-                // 拖拽时去掉过渡，跟手；否则留 150ms 让按钮缩放 / 旋转有平滑感
-                transition: dragging ? 'none' : 'transform 150ms ease',
-                willChange: 'transform'
-              }}
-              className={cn(
-                'max-h-[92vh] max-w-[92vw] touch-none object-contain select-none',
-                dragging ? 'cursor-grabbing' : 'cursor-grab'
-              )}
-            />
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <img
+                  ref={imgRef}
+                  src={src}
+                  alt={alt ?? ''}
+                  draggable={false}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    suppressClick.current = false
+                  }}
+                  onDragStart={(e) => e.preventDefault()}
+                  style={{
+                    transform: `translate3d(${tf.current.x}px, ${tf.current.y}px, 0) scale(${tf.current.scale}) rotate(${tf.current.rotation}deg)`,
+                    // 拖拽时去掉过渡，跟手；否则留 150ms 让按钮缩放 / 旋转有平滑感
+                    transition: dragging ? 'none' : 'transform 150ms ease',
+                    willChange: 'transform'
+                  }}
+                  className={cn(
+                    'max-h-[92vh] max-w-[92vw] touch-none object-contain select-none',
+                    dragging ? 'cursor-grabbing' : 'cursor-grab'
+                  )}
+                />
+              </ContextMenuTrigger>
+              {/* 右键菜单：复制图片本体 / 下载 / 关闭。复制走 `navigator.clipboard.write`，
+                  桌面端（Electron）就是系统剪贴板里的图像，可以直接粘进聊天框或文档。 */}
+              <ContextMenuContent className="w-44" positionerClassName="z-[110]">
+                {onCopy && (
+                  <ContextMenuItem disabled={copying} onClick={copyImage}>
+                    <Copy className="size-3.5" />
+                    复制图片
+                  </ContextMenuItem>
+                )}
+                {onDownload && (
+                  <ContextMenuItem onClick={onDownload}>
+                    <Download className="size-3.5" />
+                    下载图片
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem onClick={() => onOpenChange(false)}>
+                  <X className="size-3.5" />
+                  关闭
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           </motion.div>
 
           {/* 底部悬浮工具条：所有操作都在这里（图片右上角不再挂任何按钮）。
               居中用外层静态盒子的 `-translate-x-1/2`，上浮动画挂在内层 motion —— 同一元素上
-              motion 的 y 会把 Tailwind 的 translate 顶掉。 */}
+              motion 的 y 会把 Tailwind 的 translate 顶掉。
+
+              ⚠️ 出现方向**只上浮、不动透明度**（`opacity` 恒为 1，只有退场才淡出）：
+              透明祖先会让玻璃的 `backdrop-filter` 采样不到背后的图片，整段上浮期间工具条
+              是一块没有磨砂的透明色（见文件头）。 */}
           <div className="absolute bottom-6 left-1/2 -translate-x-1/2">
             <motion.div
               data-image-viewer-toolbar
               onClick={stop}
-              initial={{ opacity: 0, y: 12 }}
+              initial={{ opacity: 1, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 12 }}
               transition={{ duration: 0.2, delay: 0.04, ease: 'easeOut' }}
-              className="flex items-center gap-0.5 rounded-full border border-border bg-popover/95 px-1.5 py-1 shadow-lg backdrop-blur"
             >
-              <button type="button" title="缩小" aria-label="缩小" className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
-                <ZoomOut className="size-4" />
-              </button>
-              <span ref={percentRef} className="w-12 select-none text-center text-xs tabular-nums text-muted-foreground">
-                {Math.round(scale * 100)}%
-              </span>
-              <button type="button" title="放大" aria-label="放大" className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
-                <ZoomIn className="size-4" />
-              </button>
-
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
-
-              <button type="button" title="向左旋转" aria-label="向左旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
-                <RotateCcw className="size-4" />
-              </button>
-              <button type="button" title="向右旋转" aria-label="向右旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
-                <RotateCw className="size-4" />
-              </button>
-
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
-
-              <button type="button" title="重置（适应窗口）" aria-label="重置" className={TOOLBAR_BTN} onClick={reset}>
-                <Maximize className="size-4" />
-              </button>
-
-              {onDownload && (
-                <button type="button" title="下载" aria-label="下载" className={TOOLBAR_BTN} onClick={onDownload}>
-                  <Download className="size-4" />
+              {/* 复用发送钮 / 引用浮层的玻璃材质；动画留在外层，按钮不再各铺实色底。 */}
+              <LiquidGlassSurface className="flex items-center gap-0.5 px-1.5 py-1 text-foreground">
+                <button type="button" title="缩小" aria-label="缩小" className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
+                  <ZoomOut className="size-4" />
                 </button>
-              )}
+                <span ref={percentRef} className="w-12 text-center text-xs tabular-nums text-foreground">
+                  {Math.round(scale * 100)}%
+                </span>
+                <button type="button" title="放大" aria-label="放大" className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
+                  <ZoomIn className="size-4" />
+                </button>
 
-              <span className="mx-1 h-5 w-px shrink-0 bg-border" />
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
 
-              <button type="button" title="关闭" aria-label="关闭" className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
-                <X className="size-4" />
-              </button>
+                <button type="button" title="向左旋转" aria-label="向左旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
+                  <RotateCcw className="size-4" />
+                </button>
+                <button type="button" title="向右旋转" aria-label="向右旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
+                  <RotateCw className="size-4" />
+                </button>
+
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
+
+                <button type="button" title="重置（适应窗口）" aria-label="重置" className={TOOLBAR_BTN} onClick={reset}>
+                  <Maximize className="size-4" />
+                </button>
+
+                {onDownload && (
+                  <button type="button" title="下载" aria-label="下载" className={TOOLBAR_BTN} onClick={onDownload}>
+                    <Download className="size-4" />
+                  </button>
+                )}
+
+                <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
+
+                <button type="button" title="关闭" aria-label="关闭" className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
+                  <X className="size-4" />
+                </button>
+              </LiquidGlassSurface>
             </motion.div>
           </div>
         </motion.div>

@@ -6,6 +6,7 @@
  * - 普通链接 / 普通引用块（用户历史消息里的 `> 原文`、不是我们写的）被误认成引用；
  * - 引用原文或批注被吞掉（chip 只剩来源标签 / 空标签）。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { quoteCardsPlugin, quoteCardOf } from './quote-cards'
 import { quoteLinkOf, quoteMarkTextOf } from '@fizz/contracts/quote-pointer'
@@ -61,6 +62,8 @@ const pointerLine = () =>
 
 /** 链接里取出 href（客户端写出去的是相对地址，harden 之后会变成 / 开头） */
 const hrefOf = (value: string): string => value.slice(value.indexOf('](') + 2, -1)
+const quoteCardsSource = readFileSync(new URL('./quote-cards.tsx', import.meta.url), 'utf8')
+const quoteCardView = quoteCardsSource.slice(quoteCardsSource.indexOf('export function QuoteCardElement('))
 
 describe('quoteCardOf（行内链接）', () => {
   it('认得出我们写出去的引用链接，批注跟着进 chip', () => {
@@ -141,5 +144,22 @@ describe('quoteCardsPlugin', () => {
     expect(first?.children?.[0]).toEqual({ type: 'text', value: '看下 ' })
     expect(first?.children?.[2]).toEqual({ type: 'text', value: ' 这句' })
     expect(second?.tagName).toBe('p')
+  })
+})
+
+describe('消息中的引用排版', () => {
+  it('复用输入框的宽度预算，并允许长引用在当前行内折行', () => {
+    expect(quoteCardView).toContain('useQuotePreview(displayText || t(\'（空引用）\'))')
+    expect(quoteCardView).toContain('mx-0.5 inline whitespace-normal break-all')
+    for (const forbidden of ['inline-block', 'whitespace-nowrap', 'text-ellipsis', 'overflow-hidden']) {
+      expect(quoteCardView).not.toContain(forbidden)
+    }
+  })
+
+  it('显示顺序与输入框相同：引用原文预览后接批注，完整原文仍可访问', () => {
+    expect(quoteCardView).toContain('<span className="sr-only">{displayText || t(\'（空引用）\')}</span>')
+    expect(quoteCardView.indexOf('{preview.text}')).toBeLessThan(quoteCardView.indexOf('{displayComment}'))
+    expect(quoteCardView).toContain('title={title}')
+    expect(quoteCardView).toContain('focus-visible:outline focus-visible:outline-2')
   })
 })

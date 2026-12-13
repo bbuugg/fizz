@@ -27,15 +27,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await parseJsonBody<TaskTriggerInput>(request)
   if (!body) return jsonError(400, '缺少请求体')
-  // 工作区可选:不选 = 每次触发自动建临时工作区(与「新建会话不选工作区」同一套语义)。
-  // 给了就必须是登记过的**且目录还在** —— 与新建会话同一套判据:定时任务无人值守,
-  // 建的时候不拦,就只能在到点那一刻于调度器深处炸掉,用户还看不出是哪一步错了。
-  if (body.workspaceId) {
-    try {
-      await requireUsableTriggerWorkspace(body.workspaceId)
-    } catch (err) {
-      return fail(err)
-    }
+  // 工作区必填：定时任务触发时要在这个目录里起会话、写文件，归属必须明确。
+  // 还必须「登记过 + 目录还在」—— 定时任务无人值守，建的时候不拦，就只能在到点
+  // 那一刻于调度器深处炸掉，用户还看不出是哪一步错了。
+  if (!body.workspaceId) {
+    return jsonError(400, '请选择一个项目：定时任务必须绑定工作区')
+  }
+  try {
+    await requireUsableTriggerWorkspace(body.workspaceId)
+  } catch (err) {
+    return fail(err)
   }
   if (!body.name?.trim()) return jsonError(400, '请填写名称')
   // 目标必须明确选过：触发时没人值守，缺了只会在调度器里报错（不存在「第一份可用配置」兜底）。

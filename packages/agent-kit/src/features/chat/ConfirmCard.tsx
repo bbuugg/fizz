@@ -1,7 +1,7 @@
 /**
  * 命令执行审批卡（confirm 模式）。
  *
- * 服务端在要执行破坏性操作（`shell`）或 ACP agent 发来
+ * 服务端在要执行破坏性操作（`run_command`）或 ACP agent 发来
  * 权限请求（`session/request_permission`）时**停住等答复**，流里推一帧 `confirm`；
  * 这里渲染成一张卡，用户点选后 POST 回去，流才继续。
  *
@@ -251,7 +251,7 @@ function ConfirmShell({ children }: { children: ReactNode }) {
   return (
     <div
       {...lens}
-      className="relative isolate flex max-h-[min(70vh,36rem)] w-full flex-col rounded-xl border border-border bg-card/70 py-2.5"
+      className="relative isolate flex max-h-[min(70vh,36rem)] w-full flex-col rounded-xl border border-border bg-card/70 py-2.5 shadow-lg"
     >
       {children}
       {/* 边缘流光：指针在卡片上移动时只亮边框那一圈（与提问卡 / 输入卡片同一套） */}

@@ -5,7 +5,7 @@
 #   docker build -t fizz/agent-vite:latest -f docker/container-project/vite.Dockerfile .
 #
 # 与 `node.Dockerfile` 的差别不是语言版本，而是**开箱即用**：
-# - 内置一份 Vite + React + TS + Tailwind v4 模板（`docker/container-project/starter`），
+# - 内置一份极简欢迎页：Vite + React + TS + Tailwind v4 模板（`docker/container-project/starter`），
 #   并在**构建时**装好依赖 —— 空工作区首次启动直接铺开就能跑，不依赖外网、不用等 npm install；
 # - 设 `FIZZ_CONTAINER_AUTOSTART=dev`：容器启动时若工作区没有 `.fizz/container/start.mjs`，
 #   `bootstrap.mjs` 会拉起 `/app/autostart.mjs`（铺模板 → 装依赖 → `npm run dev`）。

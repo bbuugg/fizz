@@ -51,6 +51,8 @@ interface FizzState {
     /** requestId → finishRun 时要 resolve 的那个函数 */
     doneResolves: Map<string, () => void>
   }
+  /** 正在由服务端从队列启动的会话；跨 tsx / Turbopack 模块缓存共享，防止重复派发。 */
+  conversationQueueDispatching: Set<string>
   /**
    * ACP 会话的**进程内视图快照**：conversationId → 已折叠好的消息。
    *
@@ -144,13 +146,14 @@ async function getState(): Promise<FizzState> {
    * 这样所有经领域对象（`AgentDomain` / `TriggerDomain`）的写入都会触发前端状态推送，
    * 而不用在每个路由里手动标记。读（`snapshot` / `dataDir`）原样转发。
    */
-  function makeLiveStore(base: JsonStore, onChange: () => void): JsonStore {
+  function makeLiveStore(base: JsonStore, onChange: (conversationOnly: boolean, countChanged: boolean) => void): JsonStore {
     return new Proxy(base, {
       get(target, prop, receiver) {
         if (prop === 'mutate') {
-          return (fn: (data: CoreData) => void): CoreData => {
-            const result = target.mutate(fn)
-            onChange()
+          return (fn: (data: CoreData) => void, options?: { conversationOnly?: boolean }): CoreData => {
+            const count = target.snapshot().conversations.length
+            const result = target.mutate(fn, options)
+            onChange(!!options?.conversationOnly, count !== result.conversations.length)
             return result
           }
         }
@@ -159,7 +162,8 @@ async function getState(): Promise<FizzState> {
     }) as unknown as JsonStore
   }
 
-  const store = makeLiveStore(await JsonStore.open(), () => stateBus.emit('dirty', STORE_KEYS))
+  const store = makeLiveStore(await JsonStore.open(), (conversationOnly, countChanged) =>
+    stateBus.emit('dirty', conversationOnly ? (countChanged ? ['conversations', 'health'] : ['conversations']) : STORE_KEYS))
   const domain = new AgentDomain(store)
   /**
    * 工具描述 / 系统提示词按界面语言生成：进程启动时先把语言同步进 i18n 单例，
@@ -217,6 +221,7 @@ async function getState(): Promise<FizzState> {
       startingByConversation: new Set(),
       doneResolves: new Map()
     },
+    conversationQueueDispatching: new Set(),
     acpTranscripts: new Map(),
     store,
     domain,
@@ -231,6 +236,7 @@ async function getState(): Promise<FizzState> {
 
 const _state = await getState()
 _state.chatRuns.startingByConversation ??= new Set()
+_state.conversationQueueDispatching ??= new Set()
 
 // ---------------------------------------------------------------------------
 // 对外导出：全部从 globalThis 单例取，保证跨加载器一致
@@ -249,6 +255,7 @@ export function emitServerEvent(event: ServerEvent): void {
 
 /** 对话 run 注册表（跨加载器共享，见 `FizzState.chatRuns` 的说明） */
 export const chatRuns = _state.chatRuns
+export const conversationQueueDispatching = _state.conversationQueueDispatching
 
 /** ACP 会话的进程内视图快照（见 `FizzState.acpTranscripts` 的说明） */
 export const acpTranscripts = _state.acpTranscripts

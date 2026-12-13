@@ -47,7 +47,8 @@ function makeApi() {
     // 收尾时 `attachRun` 的探测：null = 这条会话没有在跑的 run
     activeRun: vi.fn(async () => ({ run: null })),
     // 打开会话顺带同步队列
-    getConversationQueue: vi.fn(async () => ({ items: [] }))
+    getConversationQueue: vi.fn(async () => ({ items: [], paused: false, pausedReason: null })),
+    pumpConversationQueue: vi.fn(async () => ({ started: false }))
   }
 }
 
@@ -115,6 +116,16 @@ function open(
 }
 
 describe('openConversation：已是当前会话时的早退', () => {
+  it('仅恢复会话不提前清未读：内容是否在前台可见由共用 watcher 确认', async () => {
+    const api = { ...makeApi(), markConversationSeen: vi.fn().mockResolvedValue([]) }
+    const { state, slice, sliceOf } = makeStore(api)
+    state.conversations = (state.conversations as { id: string }[]).map((c) => ({ ...c, unseen: true }))
+    open(slice, CONVERSATION_ID)
+    await vi.waitFor(() => expect(sliceOf(CONVERSATION_ID)?.loading).toBe(false))
+    expect(api.markConversationSeen).not.toHaveBeenCalled()
+    expect((state.conversations as { unseen?: boolean }[])[0].unseen).toBe(true)
+  })
+
   it('本地现场没建时必须装载（否则消息区永远停在骨架屏）', async () => {
     const api = makeApi()
     const { state, slice, sliceOf } = makeStore(api)
@@ -129,7 +140,7 @@ describe('openConversation：已是当前会话时的早退', () => {
     await vi.waitFor(() => {
       expect(sliceOf(CONVERSATION_ID)?.loading).toBe(false)
     })
-    expect(api.getConversation).toHaveBeenCalledWith(CONVERSATION_ID)
+    expect(api.getConversation).toHaveBeenCalledWith(CONVERSATION_ID, undefined)
   })
 
   it('现场还在时仍然早退，不重复重拉', async () => {

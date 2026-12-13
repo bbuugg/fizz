@@ -267,7 +267,6 @@ function DetailDialog({
         <div className="relative max-h-[60vh] overflow-hidden rounded-md bg-muted/50">
           <pre
             // 全局默认禁选（styles.css 的白名单制）：这块是要拿去复制 / 贴给别人的，显式放开
-            data-selectable
             // 折行显示：长参数 / 代码宁可换行也不要横向拖动
             className="max-h-[60vh] overflow-auto px-2 py-1.5 font-mono text-xs leading-5 whitespace-pre-wrap break-all"
           >
@@ -515,7 +514,7 @@ function ToolHeadLabel({
  *
  */
 const TOOL_HEAD_ICONS: Record<string, LucideIcon> = {
-  shell: SquareTerminalIcon,
+  run_command: SquareTerminalIcon,
   read: FileTextIcon,
   write: FilePlusIcon,
   edit: FilePenIcon,
@@ -561,10 +560,10 @@ const ACP_KIND_ICONS: Record<string, LucideIcon> = {
  * 工具名 + ACP 类别 → 头部图标；认不出的一律扳手。
  *
  * 顺序是**工具名优先、类别兜底**：
- * - 内置工具（`shell` / `read` / 派活 `agent-*` …）只靠名字，图标一个都不变；
+ * - 内置工具（`run_command` / `read` / 派活 `agent-*` …）只靠名字，图标一个都不变；
  * - 外部 Agent 报了 `name` 且命中表时照名字走（不同 agent 可能复用 `read` 之类的名字）；
  * - 名字认不出（多半是占位名 `"tool"` 或各家自己的命名）再看 `acpKind`，最后才扳手。
- *   ⚠️ 别把顺序倒过来：`kind` 是粗类别，命中它会把 `shell`、派活卡这些各有专门字形的
+ *   ⚠️ 别把顺序倒过来：`kind` 是粗类别，命中它会把 `run_command`、派活卡这些各有专门字形的
  *   工具压成「一类一个图标」。
  *
  * 导出给过程分组的抬头用（`TurnStepGroup` 的 `kind + toolName + acpKind`）：那里与这里

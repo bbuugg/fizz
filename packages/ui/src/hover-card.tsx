@@ -65,12 +65,23 @@ function HoverCardContent({
   side,
   alignOffset,
   collisionPadding,
+  /**
+   * 定位策略。Base UI 默认 `absolute` —— 浮层坐标按**文档**算，落在视口外的卡片会把
+   * 文档撑出纵向滚动条（侧栏滚到底部、悬停在最后几行时最明显：卡片弹在视口下沿之外，
+   * 整页就多出一条不该有的滚动条，滚一下又消失）。
+   * 这里默认 `fixed`：只相对视口，永远不影响文档高度。Radix 的 Popper 也是 fixed，
+   * 与 `tooltip.tsx` 同一个理由（那边注释里有更完整的复现）。
+   */
+  positionMethod = "fixed",
   ...props
 }: PreviewCardPrimitive.Popup.Props &
   Pick<
     PreviewCardPrimitive.Positioner.Props,
     "side" | "align" | "alignOffset" | "sideOffset" | "collisionPadding"
-  >) {
+  > & {
+    /** 见上：缺省 `fixed`（与 Radix 行为一致，且不会撑出文档滚动条） */
+    positionMethod?: PreviewCardPrimitive.Positioner.Props["positionMethod"]
+  }) {
   return (
     <PreviewCardPrimitive.Portal data-slot="hover-card-portal">
       <PreviewCardPrimitive.Positioner
@@ -78,6 +89,7 @@ function HoverCardContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
+        positionMethod={positionMethod}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         className="isolate z-50"
       >

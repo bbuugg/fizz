@@ -30,8 +30,12 @@
  * 设置是常驻的那一颗。原先它挂在抽屉头右上角（与品牌两端对齐），后来按用户要求
  * 挪到左下角 —— 低频入口放在底部，不与品牌抢顶行。
  *
- * **系统监控**（CPU / 内存 / 进程表）跟在设置右边同一行：它原本是桌面底部状态栏的一颗
- * （`SysmonButton`），手机壳没有那条栏。诊断类入口低频、全局、与当前会话无关，
+ * **定时任务**（`CalendarClock`）紧挨在设置右边：web / desktop 那颗在底部状态栏菜单里
+ * （`SidebarMenu`，紧跟命令面板），手机壳没有那条栏，所以落在这排。它同样是全局、低频、
+ * 与当前会话无关的入口，点完顺手收起抽屉。
+ *
+ * **系统监控**（CPU / 内存 / 进程表）跟在定时任务右边；窄抽屉放不下时自然换行：桌面在底部状态栏显示监控徽标，
+ * 手机壳没有那条栏。诊断类入口低频、全局、与当前会话无关，
  * 和设置同属「一周点一次」的东西，放一起最不占地方。跑着的后台任务另有常驻位 ——
  * 顶栏那颗徽标（见 `MobileAppBar`），它是「随时要看」的，不能也塞进抽屉。
  *
@@ -40,7 +44,7 @@
  * AI 助手左边），抽屉里不再留第二颗 —— 同一个动作两个入口，点了一个会以为另一个没反应。
  */
 import { useMemo, useRef } from 'react'
-import { Gauge, Settings } from 'lucide-react'
+import { CalendarClock, Settings } from 'lucide-react'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import {
   AgentSidebar,
@@ -48,10 +52,10 @@ import {
 } from '@fizz/agent-kit/features/chat/AgentSidebar'
 import { SidebarScaffold } from '@fizz/agent-kit/shared/components/SidebarScaffold'
 import { setMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
-import { openSysmonTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openTriggersTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { SystemMonitorBadge } from '@fizz/agent-kit/shared/components/SystemMonitorBadge'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { AppBrand } from '@fizz/agent-kit/shared/components/AppBrand'
-import type { NewInWorkspaceKind } from '@fizz/agent-kit/shared/lib/new-in-workspace'
 
 /**
  * 手机的外壳：共享骨架 + 顶上那行品牌（`h-11` 与 `MobileAppBar` 同高，两行对齐），
@@ -70,6 +74,7 @@ function MobileShell({
   onOpenSettings: () => void
 }) {
   const tr = useT()
+  const { app } = useAppContext()
   return (
     <SidebarScaffold
       width={width}
@@ -96,38 +101,40 @@ function MobileShell({
       footer={
         <div className="flex flex-col">
           {footer}
-          <div className="flex shrink-0 items-center gap-0.5 px-2 py-1.5">
+          <div className="flex flex-wrap shrink-0 items-center gap-1 px-2 py-1.5">
             <button
               type="button"
               aria-label={tr('设置')}
               title={tr('设置')}
               onClick={onOpenSettings}
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Settings className="size-5" />
+              <Settings aria-hidden className="size-5 shrink-0" />
             </button>
             {/*
-              系统监控（+ 任务管理器）：桌面在底部状态栏那颗 `SysmonButton`，手机壳没有
-              那条栏（`--status-bar-height: 0`）。它和设置一样是低频、全局、与当前会话无关的
-              入口，所以并排放在抽屉左下角这一行。
-
-              ⚠️ 点它要**先收抽屉**：面板是主区域的内容（单标签模式下等于替换当前视图），
-              抽屉还开着的话会把刚打开的面板整个盖住，看起来像「点了没反应」。
-              `PanelView` 早就接好了这条标签（`isSysmonTabKey` → `SysmonPanel`，窄屏会
-              隐藏几列进程表），缺的只是入口。
+              定时任务：web / desktop 的入口是底部状态栏菜单里的一项（`SidebarMenu`，紧跟
+              命令面板），手机壳没有那条栏，所以落在抽屉左下角这一排 —— 与设置 / 系统监控
+              同属「全局、低频、与当前会话无关」的东西。点完顺手收起抽屉，和选会话一致。
             */}
             <button
               type="button"
-              aria-label={tr('系统监控')}
-              title={tr('系统监控')}
+              aria-label={tr('定时任务')}
+              title={tr('打开定时任务管理（增删改、跨项目）')}
               onClick={() => {
+                openTriggersTab()
                 setMobileSidebarOpen(false)
-                openSysmonTab()
               }}
-              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Gauge className="size-5" />
+              <CalendarClock aria-hidden className="size-5 shrink-0" />
             </button>
+            {/* 手机没有底部状态栏；复用同一颗监控入口，点开后再加载进程列表。 */}
+            {app.systemMonitorSettings?.enabled !== false && (
+              <SystemMonitorBadge
+                api={app.api}
+                refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
+              />
+            )}
           </div>
         </div>
       }
@@ -140,21 +147,15 @@ function MobileShell({
 export interface SidebarProps {
   /** 落到**空态**对话页（初始页）—— 添加项目成功后的落点 */
   onOpenChatView: () => void
-  /** 项目行上的新建入口：会话落到新建任务页，其余走各自弹窗（都在 AppShell） */
-  onNewInWorkspace: (kind: NewInWorkspaceKind, workspaceId: string) => void
-  /** 项目「更多」菜单里的「导入会话」：打开导入弹窗 */
-  onImportInWorkspace: (workspaceId: string) => void
-  /** 项目「更多」菜单里的「插件」：打开该项目级的插件弹窗 */
-  onManagePlugins: (workspaceId: string) => void
+  /** 项目设置创建 / 导入工作区后的落点。 */
+  onWorkspaceCreated: (workspaceId: string) => void
   /** 抽屉左下角的设置入口（手机版没有底部导航，这里是唯一常驻入口） */
   onOpenSettings: () => void
 }
 
 export function Sidebar({
   onOpenChatView,
-  onNewInWorkspace,
-  onImportInWorkspace,
-  onManagePlugins,
+  onWorkspaceCreated,
   onOpenSettings
 }: SidebarProps) {
   const {
@@ -188,9 +189,7 @@ export function Sidebar({
       onOpenChatView={onOpenChatView}
       onOpenConversation={openConversation}
       onDeleteConversation={deleteConversation}
-      onNewInWorkspace={onNewInWorkspace}
-      onImportInWorkspace={onImportInWorkspace}
-      onManagePlugins={onManagePlugins}
+      onWorkspaceCreated={onWorkspaceCreated}
       // 手机形态恒为抽屉，宽度用不到 —— 强制抽屉后共享组件的桌面分支永远不会走
       width={0}
       mobileOpen={mobileSidebarOpen}

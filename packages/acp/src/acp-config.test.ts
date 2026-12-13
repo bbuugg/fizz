@@ -21,7 +21,8 @@ vi.mock('./protocol', async (importOriginal) => ({
 }))
 import {
   createAcpSession, disposeAcpSessions, getAcpSessionSnapshot, probeAcpCapabilities,
-  runAcpAgent, setAcpSessionConfigListener, setAcpSessionModel, setAcpSessionThoughtLevel, setAcpSessionMode, getAcpSessionModes,
+  runAcpAgent, setAcpSessionConfigListener, setAcpSessionConfigOption, setAcpSessionModel,
+  setAcpSessionThoughtLevel, setAcpSessionMode, getAcpSessionModes,
 } from './acp'
 
 const agent = { id: 'opencode', name: 'OpenCode', command: 'mock-agent', args: [], type: 'opencode' as const }
@@ -103,7 +104,9 @@ describe('ACP 模式通道', () => {
     let configOptions = [models(), mode, effort()]
     vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({ source, configOptions, modes: legacy }))
     vi.mocked(mock.connection.setConfigOption).mockImplementation(async (_session, id, value) => {
-      configOptions = configOptions.map((option) => option.id === id ? { ...option, currentValue: value } : option)
+      // 这个用例只涉及字符串项；协议签名扩成 string | boolean 后在这里收窄
+      const next = String(value)
+      configOptions = configOptions.map((option) => option.id === id ? { ...option, currentValue: next } : option)
       return configOptions
     })
     await runAcpAgent({ ...options, modelId: 'model-b', modeId: 'plan', thoughtLevel: 'high' })
@@ -250,5 +253,141 @@ describe('ACP 模型与思考档配置', () => {
     expect(created.thoughtLevel?.options.map((o) => o.value)).toEqual(['medium', 'max'])
     const probe = await probeAcpCapabilities({ agent, workspacePath: '/workspace', modelId: 'plain' })
     expect(probe.thoughtLevel).toBeNull()
+  })
+
+  it('思考档名字原样保留，界面不替 agent 翻译', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+      source, modes: null,
+      configOptions: [models(), { ...effort(), name: 'Reasoning effort' }],
+    })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.thoughtLevel?.name).toBe('Reasoning effort')
+  })
+})
+
+/**
+ * 防回归：其它 configOptions（permission mode / sandbox / multitask 这类）不能被当成
+ * 未知项丢掉 —— 以前只解析 model / thought_level / mode，agent 广告的其余配置在界面上
+ * 完全不可见，也改不了。
+ */
+describe('ACP 其它 configOptions', () => {
+  const sandbox = {
+    id: 'sandbox', name: 'Sandbox', type: 'select', currentValue: 'local',
+    options: [
+      { value: 'local', name: 'Local Environment' },
+      { value: 'full', name: 'Full' },
+    ],
+  }
+  const multitask = { id: 'multitask', name: 'Multitask', type: 'boolean', currentValue: false }
+  const permission = {
+    id: 'permission_mode', name: 'Permission Mode', type: 'select', currentValue: 'ask',
+    options: [
+      { value: 'ask', name: 'Always Ask' },
+      { value: 'yolo', name: 'Bypass' },
+    ],
+  }
+  const extras = [permission, sandbox, multitask]
+
+  it('按 agent 名字原样进快照，且不与模型 / 思考档 / 模式重复', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+      source, modes: null,
+      configOptions: [models(), effort(), permission, sandbox, multitask],
+    })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.map((o) => [o.configId, o.kind, o.current]))
+      .toEqual([
+        ['permission_mode', 'select', 'ask'],
+        ['sandbox', 'select', 'local'],
+        ['multitask', 'boolean', false],
+      ])
+    // 专用通道仍然各就各位
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.thoughtLevel?.configId).toBe('effort')
+  })
+
+  it('select 与 boolean 都走 set_config_option，响应里的完整清单覆盖本地', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+      source, modes: null,
+      configOptions: [models(), effort(), ...extras],
+    })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    vi.mocked(mock.connection.setConfigOption).mockResolvedValueOnce([
+      models(), effort(), { ...permission, currentValue: 'yolo' }, sandbox, multitask,
+    ])
+    expect(await setAcpSessionConfigOption(agent.id, 'conv', 'permission_mode', 'yolo'))
+      .toEqual({ ok: true })
+    expect(mock.connection.setConfigOption).toHaveBeenLastCalledWith('session', 'permission_mode', 'yolo')
+
+    vi.mocked(mock.connection.setConfigOption).mockResolvedValueOnce([
+      models(), effort(), { ...permission, currentValue: 'yolo' }, sandbox, { ...multitask, currentValue: true },
+    ])
+    expect(await setAcpSessionConfigOption(agent.id, 'conv', 'multitask', true))
+      .toEqual({ ok: true })
+    expect(mock.connection.setConfigOption).toHaveBeenLastCalledWith('session', 'multitask', true)
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.find((o) => o.configId === 'multitask')?.current)
+      .toBe(true)
+  })
+
+  it('值不在 agent 广告的候选里就拒绝，不替它猜', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+      source, modes: null,
+      configOptions: [models(), effort(), ...extras],
+    })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect((await setAcpSessionConfigOption(agent.id, 'conv', 'sandbox', 'invented')).ok).toBe(false)
+    expect((await setAcpSessionConfigOption(agent.id, 'conv', 'sandbox', true)).ok).toBe(false)
+    expect((await setAcpSessionConfigOption(agent.id, 'conv', 'multitask', 'true')).ok).toBe(false)
+    expect((await setAcpSessionConfigOption(agent.id, 'conv', 'missing', 'x')).ok).toBe(false)
+    expect(mock.connection.setConfigOption).not.toHaveBeenCalled()
+  })
+
+  it('每轮发送前按会话记住的值幂等下发', async () => {
+    let current: any[] = [models(), effort(), ...extras]
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: current })
+    vi.mocked(mock.connection.setConfigOption).mockImplementation(async (_session, id, value) => {
+      current = current.map((option) => option.id === id ? { ...option, currentValue: value } : option)
+      return current
+    })
+    await runAcpAgent({ ...options, configOptionValues: { sandbox: 'full', multitask: true } })
+    expect(mock.connection.setConfigOption).toHaveBeenCalledWith('session', 'sandbox', 'full')
+    expect(mock.connection.setConfigOption).toHaveBeenCalledWith('session', 'multitask', true)
+  })
+
+  it('手动与每轮重放共用空响应回填，false 不能被当成未设置', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: extras })
+    vi.mocked(mock.connection.setConfigOption).mockResolvedValue(null)
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    const listener = vi.fn()
+    setAcpSessionConfigListener(agent.id, 'conv', listener)
+    expect(await setAcpSessionConfigOption(agent.id, 'conv', 'multitask', true)).toEqual({ ok: true })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.find((o) => o.configId === 'multitask')?.current).toBe(true)
+    await runAcpAgent({ ...options, configOptionValues: { multitask: false, sandbox: true, permission_mode: 'invalid' } })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.find((o) => o.configId === 'multitask')?.current).toBe(false)
+    expect(mock.connection.setConfigOption).toHaveBeenCalledTimes(2)
+    expect(mock.connection.setConfigOption).toHaveBeenLastCalledWith('session', 'multitask', false)
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it('重放每写一项后按新能力验证下一项，失败也不阻止后续合法项', async () => {
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: extras })
+    vi.mocked(mock.connection.setConfigOption)
+      .mockRejectedValueOnce(new Error('sandbox rejected'))
+      .mockResolvedValueOnce([{ ...multitask, currentValue: true }])
+    await runAcpAgent({ ...options, configOptionValues: { sandbox: 'full', multitask: true, permission_mode: 'yolo' } })
+    expect(mock.connection.setConfigOption).toHaveBeenCalledTimes(2)
+    expect(mock.connection.setConfigOption).toHaveBeenLastCalledWith('session', 'multitask', true)
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.map((o) => o.configId)).toEqual(['multitask'])
+  })
+
+  it('configOptions 的模式项保留 agent 给的名字（界面不能单独把它翻译成中文）', async () => {
+    const namedMode = {
+      id: 'session_mode', category: 'mode', type: 'select', name: 'Session Mode',
+      currentValue: 'build',
+      options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }],
+    }
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+      source, modes: null, configOptions: [namedMode],
+    })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes?.name).toBe('Session Mode')
   })
 })

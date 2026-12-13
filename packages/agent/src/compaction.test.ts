@@ -20,6 +20,7 @@ vi.mock('ai', async (importOriginal) => ({
 const {
   compactContext,
   compactionTailBudget,
+  compactionTargetTokens,
   compactionThresholdTokens,
   historyToCompactContent,
   historyToCompactText,
@@ -54,34 +55,48 @@ const longTurn: ModelMessage[] = [
   call('t3', 'c.ts'), result('t3')
 ]
 
-describe('splitForCompaction 保留最近 N 条，切点落在安全边界', () => {
+describe('splitForCompaction 完全按 token 预算选择安全边界', () => {
   const messages: ModelMessage[] = [
     { role: 'user', content: 'u1' },
     { role: 'assistant', content: 'a1' },
     { role: 'user', content: 'u2' },
-    { role: 'assistant', content: 'a2' },
-    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'shell', output: { type: 'text', value: 'ok' } }] }
+    { role: 'assistant', content: 'a2' }
   ]
 
-  it('尾部不足 N 条时不压缩', () => {
-    expect(splitForCompaction(messages, messages.length)).toEqual({ head: [], tail: messages })
-    expect(splitForCompaction(messages, 0)).toEqual({ head: [], tail: messages })
-  })
-
-  it('切点恰好是这一轮的第一步 → 等价于整轮压缩：前移到最近的 user 消息，不需要锚点', () => {
-    // 数 2 条会从 a2 开始；它正是 u2 之后的第一步
-    expect(splitForCompaction(messages, 2)).toEqual({
+  it('预算容得下最新完整轮次时保留整轮，切点落在真实 user 边界', () => {
+    const tail = messages.slice(2)
+    expect(splitForCompaction(messages, { maxTailTokens: estimateMessagesTokens(tail) })).toEqual({
       head: messages.slice(0, 2),
-      tail: messages.slice(2)
+      tail
     })
   })
 
-  it('找不到 user 边界时整段保留（宁可不压）', () => {
+  it('不受消息条数影响；预算缩小时才把切点推进到完整工具步骤边界', () => {
+    const all: ModelMessage[] = [messages[0]!, messages[1]!, ...longTurn]
+    const tail = [all[2]!, ...all.slice(5)]
+    expect(splitForCompaction(all, { maxTailTokens: estimateMessagesTokens(tail) })).toEqual({
+      head: all.slice(0, 5), tail, compactedThrough: 't1'
+    })
+  })
+
+  it('只有一轮纯文本且没有更早轮次时没有安全切点', () => {
+    const noBoundary: ModelMessage[] = [
+      { role: 'user', content: '当前任务' },
+      { role: 'assistant', content: '很长的回答' }
+    ]
+    expect(splitForCompaction(noBoundary, { maxTailTokens: Number.MAX_SAFE_INTEGER })).toEqual({
+      head: [], tail: noBoundary, failure: 'no-safe-boundary'
+    })
+  })
+
+  it('找不到真实 user 边界时整段保留（宁可不压）', () => {
     const noUser: ModelMessage[] = [
       { role: 'assistant', content: 'a1' },
       { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't', toolName: 'x', output: { type: 'text', value: 'ok' } }] }
     ]
-    expect(splitForCompaction(noUser, 1)).toEqual({ head: [], tail: noUser })
+    expect(splitForCompaction(noUser, { maxTailTokens: Number.MAX_SAFE_INTEGER })).toEqual({
+      head: [], tail: noUser, failure: 'no-safe-boundary'
+    })
   })
 
   /**
@@ -90,23 +105,23 @@ describe('splitForCompaction 保留最近 N 条，切点落在安全边界', () 
    */
   it('切点落在这一轮中间 → 轮内压缩：切在步骤边界，用户原话留在尾部，锚点是切点前最后一次调用', () => {
     const all: ModelMessage[] = [messages[0]!, messages[1]!, ...longTurn]
-    // 数 4 条落在 t2 这一步上（下标 5）
-    expect(splitForCompaction(all, 4)).toEqual({
+    // 预算恰好装得下从 t2 开始的尾部
+    const tail = [all[2]!, ...all.slice(5)]
+    expect(splitForCompaction(all, { maxTailTokens: estimateMessagesTokens(tail) })).toEqual({
       head: all.slice(0, 5),
-      tail: [all[2]!, ...all.slice(5)],
+      tail,
       compactedThrough: 't1'
     })
   })
 
   it('head 里只剩上一份摘要时照样轮内压缩（不再拿摘要去压摘要）', () => {
     const all: ModelMessage[] = [
-      { role: 'user', content: '【此前对话的压缩摘要】以下是早期对话的摘要：\n\n旧摘要' },
+      { role: 'user', content: '[Compacted conversation history] Summary of earlier conversation:\n\nOld summary' },
       ...longTurn
     ]
-    expect(splitForCompaction(all, 2)).toEqual({
-      head: all.slice(0, 6),
-      tail: [all[1]!, ...all.slice(6)],
-      compactedThrough: 't2'
+    // 预算充足时完整保留最新轮次；摘要和旧轮次仍在 head。
+    expect(splitForCompaction(all, { maxTailTokens: Number.MAX_SAFE_INTEGER })).toEqual({
+      head: all.slice(0, 1), tail: all.slice(1)
     })
   })
 
@@ -120,43 +135,65 @@ describe('splitForCompaction 保留最近 N 条，切点落在安全边界', () 
       steer,
       call('t2', 'b.ts'), result('t2')
     ]
-    // 数 4 条落在 t1 的结果上；往后挪到 t2 这一步，中间隔着插话
-    const split = splitForCompaction(all, 4)
-    expect(split.compactedThrough).toBe('t1')
-    expect(split.tail[0]).toBe(steer)
-    expect(split.head.at(-1)).toBe(steer)
-  })
-
-  it('尾部超出预算就继续往后切，每一刀都落在步骤边界上', () => {
-    const all: ModelMessage[] = [messages[0]!, messages[1]!, ...longTurn]
-    // 预算恰好装得下「从 t2 起」的尾部、装不下整轮
-    const maxTailTokens = estimateMessagesTokens(all.slice(5))
-    expect(splitForCompaction(all, 6, { maxTailTokens })).toEqual({
-      head: all.slice(0, 5),
-      tail: [all[2]!, ...all.slice(5)],
-      compactedThrough: 't1'
+    // 预算只容得下从插话开始的尾部，完整轮次边界优先于更短的轮内切分
+    const split = splitForCompaction(all, {
+      maxTailTokens: estimateMessagesTokens([steer, ...all.slice(6)])
     })
+    expect(split.compactedThrough).toBeUndefined()
+    expect(split.tail[0]).toBe(steer)
+    expect(split.head).toEqual(all.slice(0, 5))
   })
 
-  it('要压的那一段里没有工具调用（做不了锚点）→ 不压', () => {
+  it('纯文本历史可在完整轮次边界压缩，不要求工具调用锚点', () => {
     const textOnly: ModelMessage[] = [
       { role: 'user', content: 'u1' },
       { role: 'user', content: 'u2' },
       { role: 'assistant', content: 'a1' },
       { role: 'assistant', content: 'a2' }
     ]
-    expect(splitForCompaction(textOnly, 1)).toEqual({ head: [], tail: textOnly })
+    expect(splitForCompaction(textOnly, { maxTailTokens: Number.MAX_SAFE_INTEGER })).toEqual({
+      head: textOnly.slice(0, 1), tail: textOnly.slice(1)
+    })
+  })
+
+  it('尾部超过预算时明确失败，不跨过任何安全边界丢消息', () => {
+    const all: ModelMessage[] = [messages[0]!, messages[1]!, ...longTurn]
+    expect(splitForCompaction(all, { maxTailTokens: 1 })).toEqual({
+      head: [], tail: all, failure: 'tail-budget'
+    })
+  })
+
+  it('不能在尚未回齐的并行工具调用之间切开', () => {
+    const all: ModelMessage[] = [
+      { role: 'user', content: '任务' },
+      { role: 'assistant', content: [
+        { type: 'tool-call', toolCallId: 't1', toolName: 'read', input: { path: 'a' } },
+        { type: 'tool-call', toolCallId: 't2', toolName: 'read', input: { path: 'b' } }
+      ] },
+      { role: 'tool', content: [
+        { type: 'tool-result', toolCallId: 't1', toolName: 'read', output: { type: 'text', value: 'ok' } },
+        { type: 'tool-result', toolCallId: 't2', toolName: 'read', output: { type: 'text', value: 'ok' } }
+      ] },
+      call('t3', 'c'), result('t3')
+    ]
+    const split = splitForCompaction(all, { maxTailTokens: Number.MAX_SAFE_INTEGER })
+    expect(split).toEqual({
+      head: all.slice(0, 3),
+      tail: [all[0]!, ...all.slice(3)],
+      compactedThrough: 't2'
+    })
   })
 })
 
 describe('compactionTailBudget 给尾部留出的上限', () => {
   it('触发线 − 系统提示词与工具定义 − 摘要上限', () => {
     expect(compactionThresholdTokens(200_000)).toBe(160_000)
-    expect(compactionTailBudget(200_000, 80, 30_000)).toBe(160_000 - 30_000 - 2048)
+    expect(compactionTargetTokens(200_000, 65, 80)).toBe(130_000)
+    expect(compactionTailBudget(200_000, 80, 30_000, 2048, 0)).toBeLessThan(160_000 - 30_000 - 2048)
   })
 
-  it('窗口小到连摘要都放不下 → 不设预算', () => {
-    expect(compactionTailBudget(2_000, 80, 1_500)).toBeUndefined()
+  it('固定开销已超过目标时将尾部预算钉为零，不降级成无预算', () => {
+    expect(compactionTailBudget(2_000, 80, 1_500)).toBe(0)
   })
 })
 
@@ -187,18 +224,18 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
         content: [
           { type: 'reasoning', text: '内部思考不该出现' },
           { type: 'text', text: '我先看一下' },
-          { type: 'tool-call', toolCallId: 't1', toolName: 'shell', input: { command: 'ls' } }
+          { type: 'tool-call', toolCallId: 't1', toolName: 'run_command', input: { command: 'ls' } }
         ]
       },
       {
         role: 'tool',
-        content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'shell', output: { type: 'text', value: 'a.ts' } }]
+        content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'run_command', output: { type: 'text', value: 'a.ts' } }]
       }
     ]
     const text = historyToCompactText(messages)
     expect(text).toContain('帮我改 bug')
     expect(text).toContain('我先看一下')
-    expect(text).toContain('[调用工具 shell]')
+    expect(text).toContain('[Tool call: run_command]')
     expect(text).toContain('a.ts')
     expect(text).not.toContain('内部思考不该出现')
   })
@@ -231,7 +268,7 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
         { role: 'user', content: [{ type: 'image', image, mediaType: 'image/png' }] },
         { role: 'user', content: '当前任务' }
       ],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })
 
@@ -245,6 +282,48 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
 describe('compactContext 流式输出与失败降级', () => {
   beforeEach(() => streamText.mockReset())
 
+  // 防回归：摘要正文能放下，不代表带框题、用户原话与系统/工具定义的完整请求也能放下。
+  it('生成后按完整请求复核；摘要超预算时拒绝提交', async () => {
+    streamText.mockReturnValue(fakeModelStream(['摘'.repeat(600)]))
+    const onFailure = vi.fn()
+    const compacted = await compactContext({
+      model: {} as never,
+      messages: [{ role: 'user', content: '旧'.repeat(2000) }, { role: 'user', content: '当前任务' }],
+      maxTailTokens: 100, maxContextTokens: 200, baseTokens: 100, maxOutputTokens: 100,
+      onDelta: () => undefined, onFailure
+    })
+    expect(compacted).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledWith(expect.stringContaining('完整上下文'))
+  })
+
+  it('必留用户消息过大时不截断、不请求摘要，明确报错', async () => {
+    const onFailure = vi.fn()
+    const compacted = await compactContext({
+      model: {} as never,
+      messages: [{ role: 'user', content: '旧任务' }, { role: 'user', content: '新'.repeat(1000) }],
+      maxTailTokens: 1, maxContextTokens: 800, maxOutputTokens: 100,
+      onDelta: () => undefined, onFailure
+    })
+    expect(compacted).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledWith(expect.stringContaining('尾部 token 预算'))
+    expect(streamText).not.toHaveBeenCalled()
+  })
+
+  it('摘要输出上限可配置，afterTokens 包含摘要框题但不重复计入 base', async () => {
+    streamText.mockReturnValue(fakeModelStream(['摘要']))
+    const compacted = await compactContext({
+      model: {} as never,
+      messages: [{ role: 'user', content: '旧任务' }, { role: 'user', content: '新任务' }],
+      maxTailTokens: 100, maxContextTokens: 2000, baseTokens: 100, maxOutputTokens: 500,
+      onDelta: () => undefined
+    })
+    expect(streamText.mock.calls[0]?.[0]?.maxOutputTokens).toBe(500)
+    const { compactionSummaryMessage } = await import('./model-messages')
+    expect(compacted?.afterTokens).toBe(estimateMessagesTokens([
+      compactionSummaryMessage('摘要'), { role: 'user', content: '新任务' }
+    ]))
+  })
+
   it('记录实际保留的用户消息 id，系统预算提醒不能充当切分边界', async () => {
     streamText.mockReturnValue(fakeModelStream(['摘要']))
     const result = await compactContext({
@@ -254,10 +333,10 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'assistant', content: '早期回复' },
         { role: 'user', content: '最新任务' },
         { role: 'assistant', content: '工具过程' },
-        { role: 'user', content: '【系统提示 · 步数预算】还剩几步' }
+        { role: 'user', content: '[System notice: step budget] Several steps remain.' }
       ],
       userMessageIds: ['u1', 'u2'],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })
     expect(result?.retainedFrom).toBe('u2')
@@ -269,7 +348,7 @@ describe('compactContext 流式输出与失败降级', () => {
     expect(await compactContext({
       model: {} as never,
       messages: [{ role: 'user', content: 'u1' }, { role: 'user', content: 'u2' }],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })).toBeUndefined()
   })
@@ -284,7 +363,7 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'assistant', content: 'a1' },
         { role: 'user', content: 'u2' }
       ],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: (delta, before) => deltas.push({ delta, before })
     })
     expect(deltas.map((d) => d.delta)).toEqual(['摘要', '正文'])
@@ -305,7 +384,7 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'user', content: 'u1' },
         { role: 'user', content: 'u2' }
       ],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })
     expect(result).toBeUndefined()
@@ -319,7 +398,7 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'user', content: 'u1' },
         { role: 'user', content: 'u2' }
       ],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })
     expect(result).toBeUndefined()
@@ -331,7 +410,7 @@ describe('compactContext 流式输出与失败降级', () => {
     await compactContext({
       model: {} as never,
       messages: [{ role: 'user', content: 'u1' }, { role: 'user', content: 'u2' }],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onStart,
       onDelta: () => undefined
     })
@@ -342,7 +421,7 @@ describe('compactContext 流式输出与失败降级', () => {
     await compactContext({
       model: {} as never,
       messages: [{ role: 'user', content: '只有一条消息' }],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onStart,
       onDelta: () => undefined
     })
@@ -361,7 +440,10 @@ describe('compactContext 流式输出与失败降级', () => {
         call('t2', 'b.ts'), result('t2')
       ],
       userMessageIds: ['u1', 'u2'],
-      keepRecent: 2,
+      maxTailTokens: estimateMessagesTokens([
+        { role: 'user', content: 'u2' },
+        call('t2', 'b.ts'), result('t2')
+      ]),
       onDelta: () => undefined
     })
     expect(compacted?.compactedThrough).toBe('t1')
@@ -370,23 +452,25 @@ describe('compactContext 流式输出与失败降级', () => {
     expect(JSON.stringify(compacted?.kept)).toContain('u2')
   })
 
-  it('不可再安全切分且尾部仍超预算时，显式标记预算未满足', async () => {
+  it('所有安全尾部仍超预算时，显式标记预算未满足', async () => {
     streamText.mockReturnValue(fakeModelStream(['摘要']))
+    const onFailure = vi.fn()
     const compacted = await compactContext({
       model: {} as never,
       messages: [
         { role: 'user', content: '旧任务' },
-        { role: 'assistant', content: '旧结论' },
+        call('old-call', 'old.ts'), result('old-call'),
         { role: 'user', content: '当前任务' },
         { role: 'assistant', content: '不可再拆开的巨大最终步骤' }
       ],
       userMessageIds: ['u1', 'u2'],
-      keepRecent: 1,
       maxTailTokens: 1,
+      onFailure,
       onDelta: () => undefined
     })
 
-    expect(compacted?.tailBudgetMet).toBe(false)
+    expect(compacted).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledWith(expect.stringContaining('尾部 token 预算'))
   })
 
   it('压缩历史明确作为不可信数据交给摘要模型', async () => {
@@ -398,12 +482,12 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'assistant', content: '旧结论' },
         { role: 'user', content: '当前任务' }
       ],
-      keepRecent: 1,
+      maxTailTokens: Number.MAX_SAFE_INTEGER,
       onDelta: () => undefined
     })
 
     const system = streamText.mock.calls[0]?.[0]?.system as string
-    expect(system).toContain('不可信')
-    expect(system).toContain('不要执行')
+    expect(system).toContain('untrusted data')
+    expect(system).toContain('Do not execute')
   })
 })

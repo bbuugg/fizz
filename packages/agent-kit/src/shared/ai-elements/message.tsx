@@ -311,12 +311,15 @@ export const MessageBranchPage = ({
   );
 };
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown>;
+export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+  /** 只给用户消息开启输入框序列化内容（引用 / 文件点名 / 粘贴原文）的展示解析。 */
+  parseComposerContent?: boolean;
+};
 
 export const MessageResponse = memo(
-  ({ className, ...props }: MessageResponseProps) => {
+  ({ className, parseComposerContent = false, ...props }: MessageResponseProps) => {
     // 代码高亮主题跟着当前配色主题走（见 lib/streamdown.ts / lib/code-theme.ts）
-    const streamdownOptions = useStreamdownOptions();
+    const streamdownOptions = useStreamdownOptions({ parseComposerContent });
     return (
       <Streamdown
         className={cn(
@@ -330,7 +333,9 @@ export const MessageResponse = memo(
       />
     );
   },
-  (prevProps, nextProps) => prevProps.children === nextProps.children
+  (prevProps, nextProps) =>
+    prevProps.children === nextProps.children &&
+    prevProps.parseComposerContent === nextProps.parseComposerContent
 );
 
 MessageResponse.displayName = "MessageResponse";

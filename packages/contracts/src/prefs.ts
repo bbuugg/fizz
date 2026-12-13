@@ -54,8 +54,12 @@ export const PREF_KEYS = [
   'fizz.web.toolCallConcurrency',
   /** 上下文压缩阈值：窗口占用百分比（50..95，默认 80） */
   'fizz.web.compactionThreshold',
-  /** 上下文压缩时保留的最近消息条数（1..100，默认 12） */
-  'fizz.web.compactionKeepRecent',
+  /** 压缩后完整上下文目标占窗口比例（20..80，默认 65） */
+  'fizz.web.compactionTarget',
+  /** 摘要最大生成 token 数（256..8192，默认 2048） */
+  'fizz.web.compactionMaxOutputTokens',
+  /** 本地 token 估算安全余量（0..10000，默认 1024） */
+  'fizz.web.compactionSafetyMargin',
 
   // ---- B：与设备形态无关的用户偏好 ----
   /** 默认 shell 的 id（**服务端机器**上的 shell，所以要跟着服务端走；空串 = 自动探测） */
@@ -96,14 +100,20 @@ export const PREF_KEYS = [
 
 export type PrefKey = (typeof PREF_KEYS)[number]
 
-/** 上下文压缩的两个缺省值：设置页、服务端归一化与 agent 运行时共用一份 */
+/** 上下文压缩参数的缺省值：设置页、服务端归一化与 agent 运行时共用一份 */
 export const DEFAULT_COMPACTION_THRESHOLD = 80
-export const DEFAULT_COMPACTION_KEEP_RECENT = 12
+export const DEFAULT_COMPACTION_TARGET = 65
+export const DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048
+export const DEFAULT_COMPACTION_SAFETY_MARGIN = 1024
 /** 阈值下限/上限：太低会频繁花一次模型请求去压缩，太高则压缩来不及生效 */
 export const MIN_COMPACTION_THRESHOLD = 50
 export const MAX_COMPACTION_THRESHOLD = 95
-export const MIN_COMPACTION_KEEP_RECENT = 1
-export const MAX_COMPACTION_KEEP_RECENT = 100
+export const MIN_COMPACTION_TARGET = 20
+export const MAX_COMPACTION_TARGET = 80
+export const MIN_COMPACTION_MAX_OUTPUT_TOKENS = 256
+export const MAX_COMPACTION_MAX_OUTPUT_TOKENS = 8192
+export const MIN_COMPACTION_SAFETY_MARGIN = 0
+export const MAX_COMPACTION_SAFETY_MARGIN = 10000
 
 /** 一份完整的偏好（服务端 `CoreData.prefs` 与 `prefs` 快照域的形状） */
 export type PrefsSnapshot = Record<PrefKey, string>
@@ -216,7 +226,9 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
   'fizz.web.compactionThreshold': intInRange(MIN_COMPACTION_THRESHOLD, MAX_COMPACTION_THRESHOLD),
-  'fizz.web.compactionKeepRecent': intInRange(MIN_COMPACTION_KEEP_RECENT, MAX_COMPACTION_KEEP_RECENT),
+  'fizz.web.compactionTarget': intInRange(MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET),
+  'fizz.web.compactionMaxOutputTokens': intInRange(MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS),
+  'fizz.web.compactionSafetyMargin': intInRange(MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN),
 
   'fizz.agent.terminalShell': shellId,
   'fizz.web.terminalCopyOnSelect': bool,
@@ -254,7 +266,9 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.maxSteps': '80',
   'fizz.web.toolCallConcurrency': '3',
   'fizz.web.compactionThreshold': String(DEFAULT_COMPACTION_THRESHOLD),
-  'fizz.web.compactionKeepRecent': String(DEFAULT_COMPACTION_KEEP_RECENT),
+  'fizz.web.compactionTarget': String(DEFAULT_COMPACTION_TARGET),
+  'fizz.web.compactionMaxOutputTokens': String(DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS),
+  'fizz.web.compactionSafetyMargin': String(DEFAULT_COMPACTION_SAFETY_MARGIN),
 
   'fizz.agent.terminalShell': '',
   'fizz.web.terminalCopyOnSelect': '1',

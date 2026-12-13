@@ -14,10 +14,11 @@
     />
     <title>Fizz</title>
     <!--
-      「装到主屏」那一套：manifest + 图标（`public/icon-192.png` / `icon-512.png`，都是从
-      `apps/desktop/resources/app-icon.png`（512×512）裁出来的同一枚标记）+ Service Worker
+      「装到主屏」那一套：manifest + 图标（`public/icon-192.png` / `icon-512.png`，从仓库根
+      `resources/app-icon.png` 缩放而来，与桌面 / 安卓图标同一枚标记）+ Service Worker
       （`public/sw.js`，注册在 client-root.tsx）。三个缺一个都装不上 —— 之前只有注册调用、
-      缺文件与 manifest，等于空转。
+      缺文件与 manifest，等于空转。换 logo 时只改 `resources/app-icon.png` 再跑根的
+      `npm run icons`（含这几张 PWA 图）。
     -->
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/icon-192.png" />

@@ -3,11 +3,13 @@
  * 用受控 Promise 模拟历史、运行态与 SSE 的不同到达顺序，不起服务器、不启动 agent。
  * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
  * 发送前的进程准备只影响发送钮，不能让消息列表进入骨架 / 顶部恢复提示。
+ * 服务端队列开跑时，即使历史还是上一轮的快照，也必须从 start 帧补齐用户消息。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { AgentChatMessage, AgentConversation, ChatRequest, ChatRunSummary, ChatStreamFrame } from '@fizz/contracts/agent-api'
+import { ApiError } from '@fizz/agent-client/api'
+import type { AgentChatMessage, AgentConversation, ChatRequest, ChatRunSummary, ChatStreamFrame, ConversationHistoryResult } from '@fizz/contracts/agent-api'
 import type { QueuedMessage } from '@fizz/contracts/types'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { createConversationSlice } from '../index'
@@ -49,7 +51,11 @@ function fixture(backend: 'builtin' | 'acp') {
       onFrame({ type: 'replay-end', requestId: run.requestId })
       await connection.promise
     }),
-    getConversationQueue: vi.fn(async (): Promise<{ items: QueuedMessage[] }> => ({ items: [] })),
+    getConversationQueue: vi.fn(async (): Promise<{ items: QueuedMessage[]; paused: boolean; pausedReason: 'failed' | null }> => ({
+      items: [], paused: false, pausedReason: null
+    })),
+    mutateConversationQueue: vi.fn(async () => ({ items: [], paused: false, pausedReason: null })),
+    pumpConversationQueue: vi.fn(async () => ({ started: false })),
     listAcpProcesses: vi.fn(async (): ReturnType<AgentApi['listAcpProcesses']> => ({ sessions: [{
       agentId: 'cfg', conversationId: id, sessionId: 'session',
       alive: true, running: false, pid: 1, idleMs: 0, uptimeMs: 1,
@@ -76,6 +82,136 @@ function fixture(backend: 'builtin' | 'acp') {
 }
 
 describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
+  it('队列开跑的 start 帧先补齐用户消息及附件，再承接回复，不依赖历史刷新', async () => {
+    const f = fixture(backend)
+    const previous = HISTORY.slice(0, 2)
+    const userMessage: AgentChatMessage = {
+      id: 'u-queued', role: 'user', createdAt: 2,
+      parts: [
+        { type: 'file', name: 'queue.png', mediaType: 'image/png', url: '/api/uploads/queue.png' },
+        { type: 'text', text: '下一条排队消息' },
+      ],
+    }
+    f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: previous }))
+    f.store.setState({ activeConversationId: 'another-conversation' })
+    f.api.getConversation.mockResolvedValue({ ...f.conversation, messages: backend === 'acp' ? [] : previous })
+    f.api.getAcpTranscript.mockResolvedValue({ messages: previous, run: f.run })
+    let atStart: AgentChatMessage[] | undefined
+    const unsubscribe = f.store.subscribe((state) => {
+      const messages = state.slices[f.id]?.messages
+      if (!atStart && messages?.some((m) => m.id === userMessage.id)) atStart = messages
+    })
+    f.api.attachRun.mockImplementation(async (_id, onFrame) => {
+      onFrame({ type: 'start', requestId: f.run.requestId, userMessage })
+      onFrame({ type: 'event', requestId: f.run.requestId, event: { type: 'text-delta', delta: '队列回复' } })
+      onFrame({ type: 'replay-end', requestId: f.run.requestId })
+      await f.connection.promise
+    })
+    const pending = f.store.getState().loadConversation(f.id, { remoteRequestId: f.run.requestId })
+    try {
+      await vi.waitFor(() => expect(f.text()).toEqual([{ type: 'text', text: '队列回复' }]))
+      expect(atStart?.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-queued', 'a-live'])
+      expect(atStart?.at(-1)?.parts).toEqual([])
+      expect(f.read().messages.find((m) => m.id === userMessage.id)).toEqual(userMessage)
+      expect(f.store.getState().activeConversationId).toBe('another-conversation')
+
+      // 重连 / 回放 start 时按消息 id 去重，不清掉已经生成的助手正文，也不再补落底信号。
+      const seqBeforeReplay = f.read().scrollResetSeq
+      f.store.getState().handleFrame(f.id, 'a-live', {
+        type: 'start', requestId: f.run.requestId, userMessage,
+      })
+      expect(f.read().messages.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-queued', 'a-live'])
+      expect(f.text()).toEqual([{ type: 'text', text: '队列回复' }])
+      expect(f.read().scrollResetSeq).toBe(seqBeforeReplay)
+    } finally {
+      unsubscribe()
+      await f.finish()
+      await pending
+    }
+  })
+
+  /**
+   * 防回归：队列消息由服务端自动发出时，这条用户消息是随 `start` 帧补进来的，本地没有
+   * `runRound` 那次落底信号。不补 bump 的表现是「队列里那条自动发出去了，消息区没跟着
+   * 滚到最新」。重放同一帧（消息已在）不能再 bump，否则重连会把正在翻历史的用户拽到底。
+   */
+  it('服务端代发轮次的 start 帧补一次落底信号，重放同一帧不再 bump', () => {
+    const f = fixture(backend)
+    const userMessage: AgentChatMessage = {
+      id: 'u-queued', role: 'user', createdAt: 2,
+      parts: [{ type: 'text', text: '排队消息' }],
+    }
+    f.store.getState().writeSlice(f.id, (s) => ({
+      ...s,
+      messages: [...HISTORY.slice(0, 2), message('a-live', 'assistant', '')],
+    }))
+    const before = f.read().scrollResetSeq
+    f.store.getState().handleFrame(f.id, 'a-live', {
+      type: 'start', requestId: f.run.requestId, userMessage,
+    })
+    expect(f.read().messages.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-queued', 'a-live'])
+    expect(f.read().scrollResetSeq).toBe(before + 1)
+
+    f.store.getState().handleFrame(f.id, 'a-live', {
+      type: 'start', requestId: f.run.requestId, userMessage,
+    })
+    expect(f.read().scrollResetSeq).toBe(before + 1)
+  })
+
+  /**
+   * 防回归：会话进行中刷新页面，接回的回放不能「一帧一帧重演」。
+   *
+   * 回放从帧日志头部重建整轮。以前帧一到就落 store，长的一轮（几十个工具步骤）在屏幕上
+   * 就是逐条往外冒、列表一路往下滚（用户反馈的「刷刷刷出现很多消息」）。现在回放帧攒到
+   * `replay-end` 才在同一个同步块里一次落地：之前一帧都不写，之后现场直接是完整的。
+   */
+  it('回放帧攒到 replay-end 一次落地，不逐帧重演', async () => {
+    const f = fixture(backend)
+    let emit!: (frame: ChatStreamFrame) => void
+    f.api.attachRun.mockImplementation(async (_id, onFrame) => {
+      emit = onFrame
+      onFrame({ type: 'start', requestId: f.run.requestId })
+      onFrame({ type: 'event', requestId: f.run.requestId, event: { type: 'text-delta', delta: '第一段' } })
+      onFrame({ type: 'event', requestId: f.run.requestId, event: { type: 'text-delta', delta: '第二段' } })
+      await f.connection.promise
+    })
+    const pending = f.store.getState().loadConversation(f.id, { remoteRequestId: f.run.requestId })
+    try {
+      await vi.waitFor(() => expect(f.read().replaying).toBe(true))
+      await vi.waitFor(() => expect(f.api.attachRun).toHaveBeenCalledTimes(1))
+      // 回放还没放完：三帧都到了，一帧都不落
+      expect(f.text()).toEqual([])
+
+      // replay-end 一到，整批同步落地 —— 不用等任何异步，也不会先出现「只有第一段」
+      emit({ type: 'replay-end', requestId: f.run.requestId })
+      expect(f.text()).toEqual([{ type: 'text', text: '第一段第二段' }])
+      expect(f.read().replaying).toBe(false)
+
+      // 回放结束后的直播帧照常即到即落
+      emit({ type: 'event', requestId: f.run.requestId, event: { type: 'text-delta', delta: '直播' } })
+      await vi.waitFor(() =>
+        expect(f.text()).toEqual([{ type: 'text', text: '第一段第二段直播' }])
+      )
+    } finally {
+      await f.finish()
+      await pending
+    }
+  })
+
+  it('start 不重复插入乐观消息或历史消息，也不按相同正文误删不同提问', () => {
+    const f = fixture(backend)
+    const userMessage = message('u-queued', 'user', '相同的正文')
+    const assistant = message('a-live', 'assistant', '已有回复')
+    const previous = message('u-old', 'user', '相同的正文')
+    f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: [previous, userMessage, assistant] }))
+    const before = f.read().messages
+    f.store.getState().handleFrame(f.id, assistant.id, {
+      type: 'start', requestId: f.run.requestId, userMessage,
+    })
+    expect(f.read().messages).toBe(before)
+    expect(f.read().messages).toEqual([previous, userMessage, assistant])
+  })
+
   it('空现场恢复完整历史、已输出正文与后续增量，loading 不等生成结束', async () => {
     const f = fixture(backend)
     let restored = false
@@ -90,6 +226,22 @@ describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
 
       f.emit({ type: 'event', requestId: f.run.requestId, event: { type: 'text-delta', delta: '，继续输出' } })
       await vi.waitFor(() => expect(f.text()).toEqual([{ type: 'text', text: '已经生成，继续输出' }]))
+    } finally {
+      await f.finish()
+      await pending
+    }
+  })
+
+  it('ACP 统一时间线从会话消息接口同步后不再重复拉 transcript', async () => {
+    const f = fixture('acp')
+    f.conversation.unifiedTimeline = true
+    f.conversation.messages = HISTORY
+    const pending = f.store.getState().loadConversation(f.id)
+    try {
+      await vi.waitFor(() => expect(f.api.attachRun).toHaveBeenCalledTimes(1))
+      expect(f.api.getConversation).toHaveBeenCalledTimes(1)
+      expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
+      expect(f.read().messages.map((m) => m.id)).toEqual(['u-old', 'a-old', 'u-now', 'a-live'])
     } finally {
       await f.finish()
       await pending
@@ -218,7 +370,7 @@ describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
   it('后台标签直接恢复时也要恢复这条会话的待发送队列', async () => {
     const f = fixture(backend)
     const queue = [{ id: 'q-remote', text: '下一条', createdAt: 2 }]
-    f.api.getConversationQueue.mockResolvedValue({ items: queue })
+      f.api.getConversationQueue.mockResolvedValue({ items: queue, paused: false, pausedReason: null })
     const pending = f.store.getState().loadConversation(f.id)
     try {
       await vi.waitFor(() => expect(f.read().queuedMessages).toEqual(queue))
@@ -398,6 +550,29 @@ describe('ACP · 历史来源与轮次边界', () => {
     expect(f.read().request?.id).toBe('r-new')
     expect(f.api.attachRun).not.toHaveBeenCalled()
   })
+
+  /**
+   * 防回归：回放与本地**已经是同一份**时不能整份重写。
+   *
+   * 回放的消息 id 是现编的（`u-replay-N` / `a-replay-N`）：内容一模一样，按整份替换写回去
+   * 也会把每条消息的 id 换掉，React 会把整段历史当新节点重挂载（图片重走骨架、列表跳一下），
+   * 观感就是「刚发完消息，一堆历史又出现了一遍」（用户报过）。本地已经覆盖回放就保留原对象。
+   */
+  it('回放与本地已对齐时保留本地消息对象，不按回放 id 重写', async () => {
+    const f = fixture('acp')
+    f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: HISTORY }))
+    const before = f.read().messages
+    f.api.activeRun.mockResolvedValue({ run: null })
+    f.api.getAcpTranscript.mockResolvedValue({
+      messages: HISTORY.map((m) => ({ ...m, id: `replay-${m.id}` })),
+      run: null,
+    })
+
+    await f.store.getState().loadConversation(f.id)
+
+    expect(f.read().messages).toBe(before)
+    expect(f.read().messages.map((m) => m.id)).toEqual(HISTORY.map((m) => m.id))
+  })
 })
 
 /** 回归：进程被回收后的发送必须等历史恢复；准备失败不能清草稿、吃队列或混入上一轮。 */
@@ -414,14 +589,15 @@ describe('ACP · 发送前准备', () => {
       await f.connection.promise
       return 'new-run'
     })
+    /** 目标写回（PATCH）：`runRound` 只在目标真的变了时才该调它，见下面的回归测试 */
+    const targetWrites = vi.fn(async () => ({ ok: true }))
     Object.assign(f.api, {
       streamChat: stream,
-      setConversationTarget: vi.fn(async () => [f.conversation]),
-      setConversationQueue: vi.fn(async () => ({ ok: true })),
+      setConversationTarget: targetWrites,
     })
     const started = vi.fn()
     const send = () => f.store.getState().send('新提问', undefined, started, f.id)
-    return { ...f, stream, started, send }
+    return { ...f, stream, started, send, targetWrites }
   }
 
   it('草稿首次发送在创建 / 检测期间只转发送钮，激活标签也不能触发恢复历史', async () => {
@@ -549,6 +725,101 @@ describe('ACP · 发送前准备', () => {
     } finally {
       f.connection.resolve()
       await pending
+    }
+  })
+
+  /**
+   * 防回归：目标没变时**不要再 PATCH 一遍**。
+   *
+   * ACP 那条 PATCH 会去 agent 上 `set_model`（要 load 一次原生会话），跟正在跑的这一轮抢同
+   * 一条连接 —— 输入框旁那颗模式 pill 会一直转「正在读取这个外部 Agent 的模式…」，直到本轮
+   * 结束才回来（用户报过）。本轮请求本身已经带着 backend / configId / modelId。
+   */
+  it('目标没变时发送不再重复写回会话目标', async () => {
+    const f = sendingFixture()
+    const pending = f.send()
+    try {
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledTimes(1))
+      expect(f.targetWrites).not.toHaveBeenCalled()
+    } finally {
+      f.connection.resolve()
+      await pending
+    }
+  })
+
+  /** 防回归：真实发送占位建立后，运行探测触发的分页同步不能把上一轮回复接到本轮后面。 */
+  it('发送后并发恢复统一时间线，补回旧回复仍在本轮提问前且直播不被接管', async () => {
+    const f = sendingFixture()
+    f.conversation.unifiedTimeline = true
+    f.store.getState().writeSlice(f.id, (s) => ({
+      ...s, historyCursor: 'cursor-before', historyStart: 40, historyTotal: 42,
+    }))
+    const sending = f.send()
+    try {
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
+      const input = f.stream.mock.calls[0][0]
+      const user = f.read().messages.find((m) => m.id === input.userMessageId)!
+      const page: ConversationHistoryResult = {
+        ...f.conversation, messages: [message('a-old-tail', 'assistant'), user],
+        historySync: { mode: 'append', cursor: 'cursor-after', start: 40, total: 44 },
+      }
+      f.api.getConversation.mockResolvedValueOnce(page)
+      f.api.activeRun.mockResolvedValue({ run: {
+        ...f.run, requestId: 'new-run', assistantMessageId: input.assistantMessageId,
+      } })
+      await f.store.getState().loadConversation(f.id, { remoteRequestId: 'new-run' })
+      expect(f.read().messages.map((m) => m.id)).toEqual([
+        'u-old', 'a-old', 'a-old-tail', input.userMessageId, input.assistantMessageId,
+      ])
+      await vi.waitFor(() => expect(f.read().messages.at(-1)?.parts).toEqual([{ type: 'text', text: '新一轮回复' }]))
+      expect(f.api.getConversation).toHaveBeenCalledWith(f.id, 'cursor-before')
+      expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
+      expect(f.api.attachRun).not.toHaveBeenCalled()
+      expect(f.read().streaming).toBe(true)
+    } finally {
+      f.connection.resolve()
+      await sending
+    }
+  })
+
+  /** 防回归：发送后唤醒 / 补历史触发 reset，旧轮次同角色也不能覆盖新轮次，后续 SSE 必须继续写原消息。 */
+  it('进程退出后发送，迟到的历史重置保留提问、回复身份和后续输出', async () => {
+    const f = sendingFixture()
+    f.conversation.unifiedTimeline = true
+    f.api.listAcpProcesses.mockResolvedValue({ sessions: [] })
+    f.api.getConversation.mockResolvedValue({ ...f.conversation, messages: HISTORY.slice(0, 2) })
+    let emit!: (frame: ChatStreamFrame) => void
+    f.stream.mockImplementation(async (_input, onFrame) => {
+      emit = onFrame
+      onFrame({ type: 'start', requestId: 'new-run' })
+      onFrame({ type: 'event', requestId: 'new-run', event: { type: 'text-delta', delta: '本轮输出' } })
+      await f.connection.promise
+      return 'new-run'
+    })
+    const sending = f.send()
+    try {
+      await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
+      await vi.waitFor(() => expect(f.read().messages.at(-1)?.parts).toEqual([{ type: 'text', text: '本轮输出' }]))
+      const input = f.stream.mock.calls[0][0]
+      const history = [...HISTORY.slice(0, 2), message('u-missed', 'user'), message('a-missed', 'assistant')]
+      const page: ConversationHistoryResult = {
+        ...f.conversation, messages: history,
+        historySync: { mode: 'reset', cursor: 'cursor-reset', start: 0, total: history.length },
+      }
+      f.api.getConversation.mockResolvedValueOnce(page)
+      f.api.activeRun.mockResolvedValue({ run: { ...f.run, requestId: 'new-run', assistantMessageId: input.assistantMessageId } })
+      await f.store.getState().loadConversation(f.id, { remoteRequestId: 'new-run' })
+      expect(f.read().messages.map((m) => m.id)).toEqual([
+        'u-old', 'a-old', 'u-missed', 'a-missed', input.userMessageId, input.assistantMessageId,
+      ])
+      emit({ type: 'event', requestId: 'new-run', event: { type: 'text-delta', delta: '，继续输出' } })
+      await vi.waitFor(() => expect(f.read().messages.at(-1)?.parts).toEqual([{ type: 'text', text: '本轮输出，继续输出' }]))
+      expect(f.read().messages.at(-2)?.parts).toEqual([{ type: 'text', text: '新提问' }])
+      expect(f.read().messages[3]).toBe(history[3])
+      expect(f.api.attachRun).not.toHaveBeenCalled()
+    } finally {
+      f.connection.resolve()
+      await sending
     }
   })
 
@@ -683,14 +954,13 @@ describe('ACP · 发送前准备', () => {
     expect(f.store.getState().slices[f.id]).toBeUndefined()
   })
 
-  it('队列发送的准备失败时不能把尚未发出的队首吃掉', async () => {
+  it('客户端只委托服务端派发，队列项由服务端结果决定是否出队', async () => {
     const f = sendingFixture()
-    f.api.listAcpProcesses.mockRejectedValue(new Error('offline'))
     f.connection.resolve()
     const queued = { id: 'q-preserve', text: '排队的提问', createdAt: 2 }
     f.store.getState().writeSlice(f.id, (s) => ({ ...s, queuedMessages: [queued] }))
     f.store.getState().pump(f.id)
-    await vi.waitFor(() => expect(f.read().queuePausedReason).toBe('failed'))
+    await vi.waitFor(() => expect(f.api.pumpConversationQueue).toHaveBeenCalledWith(f.id, { force: undefined }))
     expect(f.read().queuedMessages).toEqual([queued])
     expect(f.stream).not.toHaveBeenCalled()
   })
@@ -835,5 +1105,78 @@ describe('历史响应的并发保护', () => {
     f.store.getState().writeSlice(f.id, (s) => ({ ...s, messages: HISTORY }))
     await f.store.getState().loadMessages(f.id)
     expect(f.read().messages).toEqual(HISTORY)
+  })
+})
+
+/**
+ * 回归：发送撞上服务端 409（这个会话已经有一条 run 在跑）时，用户写的内容不能被吃掉。
+ *
+ * 409 意味着这一轮**根本没有落盘**（`startTurn` 在抢会话启动位那一步就返回了）。以前的
+ * 处置只看「服务端还有没有活跃 run」——有就当成断线交接：`attachRun` 接的是**别人那一轮**，
+ * 本地那两条乐观消息在收尾拉权威历史时整条消失，用户看到的是「发出去了、又没了」。
+ */
+describe('发送撞上服务端 409', () => {
+  function builtinFixture() {
+    const f = fixture('builtin')
+    // 让这条会话的模型目标「活着」（guardTarget 不允许拿悬空目标开跑）
+    f.conversation.modelId = 'model-a'
+    f.store.setState({
+      models: [
+        {
+          id: 'cfg',
+          name: 'Cfg',
+          kind: 'openai',
+          model: 'model-a',
+          models: [{ id: 'model-a', name: 'A' }],
+          hasApiKey: false,
+          createdAt: 1,
+          updatedAt: 1
+        }
+      ]
+    })
+    const stream = vi.fn(async () => {
+      throw new ApiError('这个会话正在启动或回复中，请等待当前轮结束', 409)
+    })
+    Object.assign(f.api, {
+      streamChat: stream,
+      setConversationTarget: vi.fn(async () => ({ ok: true }))
+    })
+    const started = vi.fn()
+    return { ...f, stream, started }
+  }
+
+  it('撤回乐观消息并转入待发送队列，界面跟着服务端复位', async () => {
+    const f = builtinFixture()
+    expect(await f.store.getState().send('撞上的一轮', undefined, f.started, f.id)).toBe(true)
+    // 已经「发出去了」：草稿可以清（内容已经落在队列里，看得见）
+    expect(f.started).toHaveBeenCalledOnce()
+    // 乐观消息撤干净，列表回到发送前
+    expect(f.read().messages.map((m) => m.id)).toEqual(HISTORY.map((m) => m.id))
+    // 内容进了队列，而不是留在本地等刷新时消失
+    expect(f.read().queuedMessages.map((m) => m.text)).toEqual(['撞上的一轮'])
+    expect(f.read().streaming).toBe(false)
+    expect(f.read().request).toBeNull()
+    expect(f.store.getState().runningConversations[f.id]).toBeUndefined()
+    // 队列要同步到服务端：这样那一轮自然收尾时服务端才会自动泵上去
+    await vi.waitFor(() => expect(f.api.mutateConversationQueue).toHaveBeenCalled())
+  })
+
+  /**
+   * 同一会话只能有一条本地直播：分屏下两个面板同帧提交时，第二份以前会先落一对乐观
+   * 消息、再被服务端 409 拒掉。现在在写消息之前就让路 —— 直接入队，不发第二次 POST。
+   */
+  it('本地已经在直播这一轮时直接入队，不再发第二次请求', async () => {
+    const f = builtinFixture()
+    f.store.getState().writeSlice(f.id, (s) => ({
+      ...s,
+      streaming: true,
+      request: { id: 'r-live', assistantId: 'a-live', controller: new AbortController() }
+    }))
+
+    expect(await f.store.getState().send('分屏里的第二份', undefined, f.started, f.id)).toBe(true)
+
+    expect(f.stream).not.toHaveBeenCalled()
+    expect(f.read().queuedMessages.map((m) => m.text)).toEqual(['分屏里的第二份'])
+    expect(f.started).toHaveBeenCalledOnce()
   })
 })

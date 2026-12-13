@@ -6,7 +6,7 @@
  *
  * ## 为什么挂在 `tool:call` 上，而不是包一层执行器
  *
- * `shell` 里已经有输出落盘（`.fizz/tool-output/`）、进程树 kill、
+ * `run_command` 里已经有输出落盘（`.fizz/tool-output/`）、进程树 kill、
  * `guardWrite` 审批、`onCommandOutput` 流式回调。改那条路等于把这些全部重做一遍。
  * `tool:call` 是公共咽喉：
  *
@@ -74,13 +74,13 @@
 import { spawnSync } from 'node:child_process'
 
 /**
- * 会跑 shell 命令的工具 → 改写它的 `command` 字段，其余入参原样透传。
+ * 命令执行工具 → 改写它的 `command` 字段，其余入参原样透传。
  *
  * ⚠️ 名字必须与 `packages/tools/src/tools.ts` 里的注册名**逐字一致**：钩子按下发的
  * 工具名匹配，匹配不上一律原样放行 —— 不报错、不打日志，症状是「开关打开了，命令照旧直跑」。
  * 工具名必须与注册处保持一致，否则插件会静默失效。
  */
-export const SHELL_TOOLS = new Set(['shell'])
+export const COMMAND_TOOLS = new Set(['run_command'])
 
 /** 重写缓存上限（命令串 → 改写后的命令串）。纯函数，同一进程内可复用 */
 const CACHE_MAX = 200
@@ -210,12 +210,12 @@ function rewriteCommand(
  * ```
  *
  * 它默认宿主是 Claude Code，而我们的接入方式是本插件（不装它的 hook），所以这行是**常态**。
- * 关键问题是它**不会白打**：`shell` 把 stdout 与 stderr 一起拼进
+ * 关键问题是它**不会白打**：`run_command` 把 stdout 与 stderr 一起拼进
  * 工具结果（`packages/tools/src/tools.ts`），于是**每一条被改写的命令都多付一行 + 一条
  * 无用的行动建议**，纯噪音、纯 token。
  *
  * rtk 认 `RTK_SUPPRESS_HOOK_WARNING`（实测 `=1` 后 stdout/stderr 都干净，改写结果与退出码
- * 不变），但它是**进程级**开关：插件能改的只有命令串，而 `shell` 是拿
+ * 不变），但它是**进程级**开关：插件能改的只有命令串，而 `run_command` 是拿
  * `process.env` 起子进程的 —— 所以只能往服务端进程的环境里塞一次，让所有子命令继承。
  * 这个键只有 rtk 会读，对别的命令无副作用。
  *
@@ -278,7 +278,7 @@ export default {
          */
         const current = next()
         if (!current || typeof current !== 'object') return current
-        if (!SHELL_TOOLS.has(toolName)) return current
+        if (!COMMAND_TOOLS.has(toolName)) return current
 
         const command = (current as { command?: unknown }).command
         if (typeof command !== 'string' || !command.trim()) return current

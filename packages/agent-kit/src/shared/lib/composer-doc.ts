@@ -11,6 +11,7 @@
  * | --- | --- |
  * | 点名（文件） | `[basename](./相对路径)` |
  * | 引用 | `[原文](./fizz-quote?…)`（行内链接，协议见 `@fizz/contracts/quote-pointer`） |
+ * | 粘贴的原文 | ` ```pasted-text ` 围栏块（原文逐行照抄；节点是**行内**，序列化时从所在段落拆出） |
  * | 普通文字 | 原样 |
  *
  * 这里只做**纯 JSON 与字符串**的互转，不引 Tiptap / 不碰 React —— 节点形状与
@@ -38,6 +39,7 @@
  * 照旧认：解析成一枚「只有原文、没有出处」的引用 chip，内容不丢。
  */
 import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
+import { PASTE_BLOCK_INFO, pasteFenceText, readPasteBlock, splitPasteBlocks } from '@fizz/contracts'
 import {
   quoteLinkOf,
   quoteMarkOfLink,
@@ -51,10 +53,14 @@ export interface ComposerTextNode {
   text: string
 }
 
-/** 行内点名（atom）：只带路径，显示成 `@文件名` */
+/** 行内点名（atom）：显示成图标 + 文件名（目录用文件夹图标） */
 export interface ComposerMentionNode {
   type: 'mention'
-  attrs: { path: string }
+  attrs: {
+    path: string
+    /** 目录才带；缺省 = 文件（兼容老草稿 / 老消息） */
+    kind?: 'file' | 'dir'
+  }
 }
 
 /**
@@ -82,11 +88,38 @@ export interface ComposerQuoteNode {
   }
 }
 
-export type ComposerInlineNode = ComposerTextNode | ComposerMentionNode | ComposerQuoteNode
+export type ComposerInlineNode =
+  | ComposerTextNode
+  | ComposerMentionNode
+  | ComposerQuoteNode
+  | ComposerPasteNode
 
 export interface ComposerParagraphNode {
   type: 'paragraph'
   content?: ComposerInlineNode[]
+}
+
+/**
+ * **粘贴的大段原文**：**行内** atom（一枚 chip，能和提示词排在同一句里）。
+ *
+ * 为什么是行内而不是块级卡片：块级节点独占一行、卡片前后只能另起段落，用户嫌
+ * 「一行只能放一个、光标还容易找不到」。行内 chip 能像引用 / 点名那样和正文混排，
+ * 光标在它前后自然流动。
+ *
+ * 原文整段存在 attrs 里，**序列化时从所在段落拆出来写成围栏块**（见 `serializeComposerDoc`）
+ * —— 不写 XML 标签：消息正文走 Streamdown，未知标签会被 sanitize 拆掉；围栏是 markdown
+ * 原生块，过了 sanitize 还在 `pre > code` 上，消息区能再换成折叠卡片；原文里出现闭合
+ * 标签也不会把块截断（围栏长度由 `codeFenceOf` 按正文里最长的反引号算）。
+ *
+ * 发给模型时看到的就是这个围栏（info string 是 `pasted-text`），「以下是我粘进来的
+ * 原文」这条边界对模型同样清楚。
+ */
+export interface ComposerPasteNode {
+  type: 'paste'
+  attrs: {
+    /** 原文（`\n` 分行；末尾空行已在插入时归一，段内空行 / 缩进原样保留） */
+    text: string
+  }
 }
 
 /** 一条引用的出处处境；没有出处时除原文外全空 */
@@ -103,6 +136,7 @@ export const EMPTY_QUOTE_ATTRS: ComposerQuoteAttrs = {
   comment: ''
 }
 
+/** 块级只有段落：粘贴块是**行内**节点，落在段落里（见 `ComposerPasteNode`） */
 export type ComposerBlockNode = ComposerParagraphNode
 
 /** 与 Tiptap 的 `JSONContent` 同形，`editor.commands.setContent(doc)` 可以直接吃 */
@@ -111,13 +145,17 @@ export interface ComposerDoc {
   content: ComposerBlockNode[]
 }
 
-/** 工作区相对路径的规范形态：正斜杠、无前导 `./` / `/` */
+/** 工作区相对路径的规范形态：正斜杠、无前导 `./` / `/`、无尾斜杠 */
 function normalizePath(path: string): string {
   return path
     .replace(/\\/g, '/')
     .replace(/^(?:\.\/)+/, '')
     .replace(/^\/+/, '')
+    .replace(/\/+$/, '')
 }
+
+/** 兼容现有消费方；文本协议真源在 contracts，服务端也复用。 */
+export { PASTE_BLOCK_INFO, codeFenceOf } from '@fizz/contracts'
 
 /** 一行引用：`>` 或 `> 内容`（`>x` 不算 —— 那是用户手打的正文，不能悄悄变成引用块） */
 const QUOTE_LINE = /^>(?: (.*))?$/
@@ -141,14 +179,40 @@ function unescapeLabel(text: string): string {
 /**
  * 一个路径写成点名链接的形态：`[文件名](./相对路径)`。
  *
+ * 目录在 URL 末尾保留一个 `/`（`[src](./src/)`）：那是**唯一**能把它带到正文里的地方 ——
+ * 草稿、历史消息存的都是一段文本，不写进链接的话重新解析时就分不出 `src` 是文件夹还是
+ * 没扩展名的文件。`mentionPathOfLink` 读回来时会把尾斜杠去掉并还原出 `kind`。
+ *
  * 路径里有空白或括号时用 `<...>` 包住 URL（CommonMark 的写法，渲染后 URL 里的空格会
  * 变成 `%20`，解析时再 `decodeURIComponent` 还原）。
  */
-export function mentionLinkOf(path: string): string {
+export function mentionLinkOf(path: string, kind: 'file' | 'dir' = 'file'): string {
   const clean = normalizePath(path)
-  const name = mentionNameOf(clean)
-  const url = /[\s()<>]/.test(clean) ? `<./${clean}>` : `./${clean}`
-  return `[${escapeLabel(name)}](${url})`
+  if (!clean) return ''
+  const url = `./${clean}${kind === 'dir' ? '/' : ''}`
+  return `[${escapeLabel(mentionNameOf(clean))}](${/[\s()<>]/.test(url) ? `<${url}>` : url})`
+}
+
+/** 链接里的尾斜杠就是「目录」记号；其余情况一律当文件 */
+function mentionNodeOfLink(
+  label: string,
+  url: string
+): { path: string; kind: 'file' | 'dir' } | null {
+  const href = url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url
+  if (!href) return null
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(href)) return null
+  if (href.startsWith('#') || href.startsWith('..')) return null
+  if (!href.startsWith('./') && !href.startsWith('/')) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(href)
+  } catch {
+    return null
+  }
+  const kind: 'file' | 'dir' = /\/$/.test(decoded) ? 'dir' : 'file'
+  const path = normalizePath(decoded)
+  if (!path) return null
+  return mentionNameOf(path) === unescapeLabel(label) ? { path, kind } : null
 }
 
 /**
@@ -161,20 +225,7 @@ export function mentionLinkOf(path: string): string {
  * 3. `label` 必须等于路径的最后一段 —— 这正是不用再猜的那条判据。
  */
 export function mentionPathOfLink(label: string, url: string): string | null {
-  const href = url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url
-  if (!href) return null
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(href)) return null
-  if (href.startsWith('#') || href.startsWith('..')) return null
-  if (!href.startsWith('./') && !href.startsWith('/')) return null
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(href)
-  } catch {
-    return null
-  }
-  const path = normalizePath(decoded)
-  if (!path) return null
-  return mentionNameOf(path) === unescapeLabel(label) ? path : null
+  return mentionNodeOfLink(label, url)?.path ?? null
 }
 
 /** 一行正文 → 行内节点（只切我们自己写出去的那种链接，其余原样是文字） */
@@ -187,8 +238,8 @@ function parseInline(line: string): ComposerInlineNode[] {
     const href = match[2] ?? ''
     // 引用与点名都是我们自己写出去的链接形态，先认引用（它的 label 是任意原文）
     const quote = quoteMarkOfLink(label, href)
-    const path = quote ? null : mentionPathOfLink(label, href)
-    if (!quote && !path) continue
+    const mention = quote ? null : mentionNodeOfLink(label, href)
+    if (!quote && !mention) continue
     if (start > cursor) nodes.push({ type: 'text', text: line.slice(cursor, start) })
     nodes.push(
       quote
@@ -207,7 +258,11 @@ function parseInline(line: string): ComposerInlineNode[] {
               comment: quote.comment
             }
           }
-        : { type: 'mention', attrs: { path: path! } }
+        : {
+            type: 'mention',
+            // 文件不带 kind：绝大多数点名都是文件，老草稿也长这样
+            attrs: mention!.kind === 'dir' ? { path: mention!.path, kind: 'dir' } : { path: mention!.path }
+          }
     )
     cursor = start + match[0].length
   }
@@ -232,7 +287,37 @@ function paragraphOf(content: ComposerInlineNode[]): ComposerParagraphNode {
 export function parseComposerDoc(text: string): ComposerDoc {
   const blocks: ComposerBlockNode[] = []
   const lines = text.split('\n')
+  let fence: { char: string; length: number } | undefined
   for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    // 普通代码围栏内是不透明源码：不能把 >、文件链接或嵌套 pasted-text 变成节点。
+    // 未闭合时保护到文末；闭合只认同字符且不短于开头的围栏（允许至多三个前导空格）。
+    if (fence) {
+      blocks.push(paragraphOf(line ? [{ type: 'text', text: line }] : []))
+      const close = /^ {0,3}(`{3,}|~{3,})[\t ]*$/.exec(line)?.[1]
+      if (close && close[0] === fence.char && close.length >= fence.length) fence = undefined
+      continue
+    }
+    // 粘贴块先于引用 / 链接判定：围栏块里的任何内容都只属于它自己
+    const pasted = readPasteBlock(lines, index)
+    if (pasted) {
+      const pasteNode: ComposerPasteNode = { type: 'paste', attrs: { text: pasted.text } }
+      // 行内 chip 尽量并回上一段；空段落代表用户输入的换行，不能拿来放卡片。
+      const previous = blocks[blocks.length - 1]
+      if (previous?.content?.length) {
+        previous.content = [...previous.content, pasteNode]
+      } else {
+        blocks.push(paragraphOf([pasteNode]))
+      }
+      index = pasted.end
+      continue
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (open && (open[1]![0] !== '`' || !open[2]!.includes('`'))) {
+      fence = { char: open[1]![0]!, length: open[1]!.length }
+      blocks.push(paragraphOf([{ type: 'text', text: line }]))
+      continue
+    }
     if (QUOTE_LINE.test(lines[index] ?? '')) {
       const quoted: string[] = []
       /** 旧版块引用的出处写在末行指针里；有就还原成可跳转的引用 */
@@ -267,12 +352,13 @@ export function parseComposerDoc(text: string): ComposerDoc {
   return { type: 'doc', content: blocks }
 }
 
-/** 段落里的一行 → 文本（点名 / 引用写成链接，其余原样） */
+/** 段落里的一行 → 文本（点名 / 引用写成链接，其余原样；粘贴块不会走到这里，见 `blockText`） */
 function inlineText(node: ComposerParagraphNode): string {
   return (node.content ?? [])
     .map((inline) => {
       if (inline.type === 'text') return inline.text
-      if (inline.type === 'mention') return mentionLinkOf(inline.attrs.path)
+      if (inline.type === 'mention') return mentionLinkOf(inline.attrs.path, inline.attrs.kind)
+      if (inline.type === 'paste') return '' // 粘贴块由 `blockText` 拆成独立围栏，不进这一行
       return quoteLinkOf({
         ...inline.attrs,
         messageId: inline.attrs.messageId ?? '',
@@ -283,8 +369,30 @@ function inlineText(node: ComposerParagraphNode): string {
     .join('')
 }
 
+/**
+ * 段落 → 正文：段落里若夹着**行内粘贴块**，把它从行里拆出来写成独立围栏块
+ * （前后文字各成一行，顺序不变）。这是「行内 chip」与「块级围栏序列化」之间的桥 ——
+ * 编辑器里能混排，发给模型时原文仍是完整的 ` ```pasted-text ` 块。
+ */
 function blockText(block: ComposerBlockNode): string {
-  return inlineText(block)
+  const content = block.content ?? []
+  const segments: string[] = []
+  let buffer: ComposerInlineNode[] = []
+  const flush = (): void => {
+    if (!buffer.length) return
+    segments.push(inlineText({ type: 'paragraph', content: buffer }))
+    buffer = []
+  }
+  for (const inline of content) {
+    if (inline.type === 'paste') {
+      flush()
+      segments.push(pasteFenceText(inline.attrs.text))
+    } else {
+      buffer.push(inline)
+    }
+  }
+  flush()
+  return segments.join('\n')
 }
 
 /**
@@ -324,16 +432,33 @@ export function quoteBlockOf(text: string, mark: Omit<QuoteMark, 'text'> | null 
  * 又长又吵；还原成 `@src/api/Tag.php` 与用户在输入框里看到的一致。
  * 引用链接还原成 `> 原文`、旧版指针行整行去掉 —— 人读的那一份里本来就该看出「这是引用」，
  * 而不是一串 percent-encoded 参数。
+ *
+ * 粘贴块的围栏**拆掉、只留原文**：给复制的是内容本身，围栏是机器边界（再发出去时
+ * 编辑器会按长度重新折块）。原文按不透明片段保留，只转换块外的点名 / 引用。
  */
 export function plainTextOfComposer(text: string): string {
-  if (!text.includes('](') && !text.includes('fizz-quote')) return text
-  const withoutPointers = text
+  if (!text.includes('](') && !text.includes('fizz-quote') && !text.includes(PASTE_BLOCK_INFO)) {
+    return text
+  }
+  return splitPasteBlocks(text)
+    .flatMap((segment) => {
+      const value = segment.type === 'paste' ? segment.text : plainTextOutsidePaste(segment.text)
+      return value === null ? [] : [value]
+    })
+    .join('\n')
+}
+
+/** 只处理非粘贴块的正文；不能对原文片段调用。 */
+function plainTextOutsidePaste(text: string): string | null {
+  const lines = text
     .split('\n')
     .filter((line) => {
       const quoted = QUOTE_LINE.exec(line)
       return !(quoted && quoteMarkOfText(quoted[1] ?? ''))
     })
-    .join('\n')
+  // 只有指针的片段整行移除，不能变成一个额外空行；原本就为空的正文片段仍保留。
+  if (lines.length === 0) return null
+  const withoutPointers = lines.join('\n')
   return withoutPointers.replace(LINK_RUN, (whole: string, label: string, url: string) => {
     const path = mentionPathOfLink(label, url)
     if (path) return `@${path}`

@@ -24,8 +24,12 @@ export function createQueueActions(
     writeSlice,
     syncSteerOrder,
     patchQueue,
+    syncQueueToServer,
+    flushQueueWrites,
+    hasPendingQueueWrites,
     runRound,
     resolveConvId,
+    scopedSettingsOf,
   } = ctx;
 
   return {
@@ -34,11 +38,19 @@ export function createQueueActions(
       // 分屏时排队也要排到本标签的会话：`send` 会把本标签的会话 id 传进来
       const conversationId = resolveConvId(scope);
       if (!conversationId) return;
+      /**
+       * 把**这一刻**的模型目标冻进队列项。队列轮由服务端在上一轮收尾后派发，若那时
+       * 才按会话落盘解析，切模型的 PATCH 可能还没到（或排在串行队列后面），就会用旧
+       * 模型跑。带上目标后与前台发送走同一条请求解析路径，切完模型入队的消息即用新模型。
+       * 没有会话 / 目标失效（如被删）时不带，服务端自然回落会话落盘值。
+       */
+      const chatTarget = scopedSettingsOf(conversationId).chatTarget;
       const item: QueuedMessage = {
         id: nextLocalId("q"),
         text,
         createdAt: Date.now(),
         ...(files && files.length > 0 ? { files } : {}),
+        ...(chatTarget ? { target: { ...chatTarget } } : {}),
       };
       patchQueue(conversationId, [
         ...readSlice(conversationId).queuedMessages,
@@ -57,8 +69,14 @@ export function createQueueActions(
       const conversationId = resolveConvId(scope);
       if (!conversationId) return;
       if (readSlice(conversationId).queuePaused === paused) return;
-      writeSlice(conversationId, (s) => ({ ...s, queuePaused: paused }));
+      writeSlice(conversationId, (s) => ({
+        ...s,
+        queuePaused: paused,
+        ...(!paused ? { queuePausedReason: null } : {}),
+      }));
       saveQueuePaused(conversationId, paused);
+      const queue = readSlice(conversationId).queuedMessages;
+      syncQueueToServer(conversationId, queue, queue, [{ type: "pause", paused }]);
       if (!paused) get().pump(conversationId, { force: true });
     },
     removeQueuedMessage: (id, scope) => {
@@ -131,8 +149,18 @@ export function createQueueActions(
     sendQueuedMessage: async (id, scope) => {
       const conversationId = resolveConvId(scope);
       if (!conversationId) return false;
-      const queue = readSlice(conversationId).queuedMessages;
-      const item = queue.find((m) => m.id === id);
+      const api = get().getApi();
+      if (!api) return false;
+      try {
+        do {
+          await flushQueueWrites(conversationId);
+        } while (hasPendingQueueWrites(conversationId));
+      } catch (err) {
+        get().setError(errorMessage(err));
+        return false;
+      }
+      if (get().getApi() !== api) return false;
+      const item = readSlice(conversationId).queuedMessages.find((m) => m.id === id);
       if (!item) return false;
       // 手动拍板要发：失败暂停的标记解除
       writeSlice(conversationId, (s) => ({ ...s, queuePausedReason: null }));
@@ -142,13 +170,12 @@ export function createQueueActions(
        * 失败时条目原样留在队列里（用户不会看见「点了一下就没了」）。
        */
       if (get().runningConversations[conversationId]) {
-        const api = get().getApi();
-        if (!api) return false;
         try {
           const { message } = await api.steer(
             conversationId,
             item.text,
             item.files ?? [],
+            item.id,
           );
           patchQueue(
             conversationId,
@@ -168,20 +195,24 @@ export function createQueueActions(
               !readSlice(conversationId).queuedMessages.some((m) => m.id === id)
             )
               return true;
+            let started: Awaited<ReturnType<typeof api.pumpConversationQueue>>;
+            try {
+              do {
+                await flushQueueWrites(conversationId);
+              } while (hasPendingQueueWrites(conversationId));
+              if (get().getApi() !== api) return false;
+              if (get().runningConversations[conversationId] ||
+                !readSlice(conversationId).queuedMessages.some((m) => m.id === id)) return true;
+              started = await api.pumpConversationQueue(conversationId, { id, force: true });
+            } catch (pumpError) {
+              get().setError(errorMessage(pumpError));
+              return false;
+            }
+            if (!started.started) return false;
             patchQueue(
               conversationId,
               readSlice(conversationId).queuedMessages.filter((m) => m.id !== id),
             );
-            void get()
-              .runRound(item.text, item.files, undefined, conversationId)
-              .then((started) => {
-                if (!started) {
-                  patchQueue(conversationId, [
-                    ...readSlice(conversationId).queuedMessages,
-                    item,
-                  ]);
-                }
-              });
             return true;
           }
           get().setError(errorMessage(err));
@@ -189,24 +220,20 @@ export function createQueueActions(
         }
       }
 
-      // 没在跑：立刻开新一轮（先出队，失败再放回队尾）
+      // 没在跑：交给服务端按该 id 派发，避免与自然收尾时的自动泵发生竞态。
+      let started: Awaited<ReturnType<typeof api.pumpConversationQueue>>;
+      try {
+        started = await api.pumpConversationQueue(conversationId, { id, force: true });
+      } catch (pumpError) {
+        get().setError(errorMessage(pumpError));
+        return false;
+      }
+      if (!started.started) return false;
       patchQueue(
         conversationId,
-        queue.filter((m) => m.id !== id),
+        readSlice(conversationId).queuedMessages.filter((m) => m.id !== id),
       );
-      const started = await get().runRound(
-        item.text,
-        item.files,
-        undefined,
-        conversationId,
-      );
-      if (!started) {
-        patchQueue(conversationId, [
-          ...readSlice(conversationId).queuedMessages,
-          item,
-        ]);
-      }
-      return started;
+      return true;
     },
     /**
      * 立刻发送一条还没发出去的插话（行的 ➤）：与 `sendQueuedMessage` 同款 ——
@@ -248,7 +275,7 @@ export function createQueueActions(
       const conversationId = resolveConvId(scope);
       if (!conversationId) return;
       writeSlice(conversationId, (s) => ({ ...s, queuePausedReason: null }));
-      patchQueue(conversationId, []);
+      patchQueue(conversationId, [], [{ type: "clear" }]);
     },
     removeSteer: async (messageId, scope) => {
       const conversationId = resolveConvId(scope);

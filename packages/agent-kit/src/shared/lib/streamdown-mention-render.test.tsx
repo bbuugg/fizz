@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Streamdown, defaultRehypePlugins } from 'streamdown'
 import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
+import { MessageResponse } from '@fizz/agent-kit/shared/ai-elements/message'
 import { WorkspaceFileOpenerProvider } from '@fizz/agent-kit/features/files/open-file'
+import { quoteLinkOf } from '@fizz/contracts/quote-pointer'
 import { mentionChipsPlugin } from './streamdown-mentions'
 
 function render(text: string, withOpener = true, production = false): string {
@@ -40,16 +42,25 @@ function render(text: string, withOpener = true, production = false): string {
   )
 }
 
+function renderMessageResponse(text: string, parseComposerContent = false): string {
+  return renderToStaticMarkup(
+    <WorkspaceFileOpenerProvider value={{ root: '/ws', open: () => {} }}>
+      <MessageResponse parseComposerContent={parseComposerContent}>{text}</MessageResponse>
+    </WorkspaceFileOpenerProvider>
+  )
+}
+
 describe('消息里的点名 chip', () => {
-  it('@路径 被渲染成有按钮语义的行内文字（可拆行，基线与正文对齐）', () => {
+  it('@路径 被渲染成「图标 + 文件名」的行内 chip（可拆行，不再显示 @）', () => {
     const html = render('看一下 @src/api/Tag.php 这个文件')
     expect(html).toContain('<span role="button" tabindex="0"')
     expect(html).not.toContain('<button')
-    expect(html).toContain('@Tag.php')
+    expect(html).toContain('Tag.php')
+    expect(html).not.toContain('@Tag.php')
     // 完整路径进 title，鼠标悬停能看到
     expect(html).toContain('src/api/Tag.php')
-    // ⚠️ 不许出现图标 / flex：那会让基线落到图标底边，整块在行里偏高
-    expect(html).not.toContain('<svg')
+    // 文件类型图标是用户要的；只要**外壳**仍是 inline（图标自带 inline-block 包一层）
+    expect(html).toContain('<svg')
     expect(html).not.toContain('inline-flex')
   })
 
@@ -57,14 +68,22 @@ describe('消息里的点名 chip', () => {
     const html = render('看一下 @src/api/Tag.php 这个文件', false)
     expect(html).not.toContain('<button')
     expect(html).not.toContain('role="button"')
-    expect(html).toContain('@src/api/Tag.php')
+    expect(html).toContain('Tag.php')
   })
 
   it('链接形态的点名穿过真实渲染管线（含默认 harden）仍是 chip，不会被挡成 Blocked URL', () => {
     const html = render('看一下 [Tag.php](./src/api/Tag.php) 这个文件', true, true)
     expect(html).not.toContain('Blocked URL')
     expect(html).toContain('<span role="button" tabindex="0"')
-    expect(html).toContain('@Tag.php')
+    expect(html).toContain('Tag.php')
+    expect(html).not.toContain('@Tag.php')
+  })
+
+  it('目录点名用文件夹图标且不可点（文件面板只认文件）', () => {
+    const html = render('看一下 [src](./src/) 这个目录', true, true)
+    expect(html).toContain('lucide-folder')
+    expect(html).toContain('src')
+    expect(html).not.toContain('role="button"')
   })
 
   it('长英文文件名有无打开通道都保持完整，并具备行内逐字断行规则', () => {
@@ -75,7 +94,7 @@ describe('消息里的点名 chip', () => {
       expect(html).toContain('inline')
       expect(html).toContain('whitespace-normal break-all')
       expect(html).not.toContain('<button')
-      expect(html).not.toContain('inline-block')
+      expect(html).not.toContain('inline-flex')
       expect(html).not.toContain('whitespace-nowrap')
     }
   })
@@ -84,5 +103,41 @@ describe('消息里的点名 chip', () => {
     const html = render('[点这里](./src/api/Tag.php)', true, true)
     expect(html).not.toContain('mention-chip')
     expect(html).not.toContain('@Tag.php')
+  })
+})
+
+describe('MessageResponse 中输入框专用内容的解析范围', () => {
+  const composerContent = [
+    '文件 @src/api/Tag.php',
+    quoteLinkOf({
+      messageId: 'm1',
+      text: '被引用内容',
+      start: 0,
+      end: 5,
+      prefix: '',
+      suffix: '',
+      source: 'Tag.php',
+      comment: ''
+    }),
+    '```pasted-text\n粘贴原文内容\n```'
+  ].join('\n\n')
+
+  it('默认不把普通 Markdown 中的相似内容转成输入框专用卡片', () => {
+    const html = renderMessageResponse(composerContent)
+
+    expect(html).toContain('@src/api/Tag.php')
+    expect(html).not.toContain('role="button"')
+    expect(html).toContain('被引用内容')
+    expect(html).not.toContain('data-quote-card=""')
+    expect(html).not.toContain('data-paste-card=""')
+  })
+
+  it('显式开启时仍解析用户输入中携带的引用、文件点名和粘贴原文', () => {
+    const html = renderMessageResponse(composerContent, true)
+
+    expect(html).toContain('role="button"')
+    expect(html).toContain('data-quote-card=""')
+    expect(html).not.toContain('/fizz-quote?')
+    expect(html).toContain('data-paste-card=""')
   })
 })

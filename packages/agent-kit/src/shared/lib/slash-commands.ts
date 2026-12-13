@@ -11,7 +11,7 @@
  * 不再占一个斜线命令。整套解析 / 分发 / 浮层 / 补全保留：往数组里加命令即生效。
  */
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { getLanguage, t } from '@fizz/i18n'
+import { t } from '@fizz/i18n'
 
 /** 命令执行时拿到的上下文：app 门面 + 会话是否在跑（可用性与行为都看它） */
 export interface SlashCommandContext {
@@ -184,20 +184,11 @@ export function builtinSlashCommands(ctx: SlashCommandContext): SlashCommand[] {
  * 边界同样写死：只提交这次改动相关的文件（无关文件 / 密钥 / 构建产物不碰）、
  * **不 push**（提交与推送是两个决定）、失败要贴 git 的原话而不是一句「提交失败」。
  *
- * 语言跟随界面：英文界面下整条提示词与生成的提交信息都用英文（仓库既有风格只决定
- * 格式，如 Conventional Commits，不决定语言）。
+ * 提示词固定为英文；仓库既有风格只决定格式（如 Conventional Commits），不决定语言。
  */
-const GIT_COMMIT_PROMPT_ZH = `为当前工作区做一次提交。
-
-先跑 \`git status\` 与 \`git diff\` 看清工作区与暂存区的全部改动，并用 \`git log\` 参考仓库既有的提交信息风格。只暂存这次改动相关的文件；提交前再次检查暂存区，确保无关文件、密钥和构建产物没有被提交。提交信息由你根据改动生成，跟随仓库既有风格。不要 push；没有可提交的改动就直接说，不要造空提交。完成后告诉我提交 hash 与提交信息；失败时贴出 Git 的原始错误。`
-
-const GIT_COMMIT_PROMPT_EN = `Make one commit for the current workspace.
+const GIT_COMMIT_PROMPT = `Make one commit for the current workspace.
 
 Run \`git status\` and \`git diff\` to inspect all working-tree and staged changes, and \`git log\` to follow the repo's existing commit-message style. Stage only files related to this change; before committing, recheck the staged changes and ensure unrelated files, secrets and build artifacts are excluded. Generate the commit message from the changes and follow the repo's existing style; write the message in English. Do not push. If there is nothing to commit, say so and do not create an empty commit. When done, report the commit hash and message; on failure, include Git's original error.`
-
-function gitCommitPrompt(): string {
-  return getLanguage() === 'en' ? GIT_COMMIT_PROMPT_EN : GIT_COMMIT_PROMPT_ZH
-}
 
 /**
  * `/git-commit` 的执行：发一条提示词，让模型自己在工作区里提交。
@@ -211,6 +202,6 @@ async function runGitCommit(c: SlashCommandContext): Promise<void> {
     c.app.setError(t('先选一个有磁盘目录的项目（内置「任务」没有目录，提交不了）'))
     return
   }
-  const ok = await c.app.send(gitCommitPrompt())
+  const ok = await c.app.send(GIT_COMMIT_PROMPT)
   if (!ok) c.app.setError(t('没能发出 /git-commit：这一下被拦住了（没有可用会话），稍后再试'))
 }

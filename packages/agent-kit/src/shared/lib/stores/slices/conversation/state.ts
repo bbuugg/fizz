@@ -24,6 +24,11 @@ export function isSteerAssistant(m: AgentChatMessage, assistantId: string): bool
 
 export const emptySlice = (): ConvSlice => ({
   messages: [],
+  historyCursor: null,
+  historyStart: 0,
+  historyTotal: 0,
+  historyEndId: null,
+  historyLoadingOlder: false,
   streaming: false,
   preparingSend: false,
   replaying: false,

@@ -11,12 +11,27 @@
  * 消息 / 停止 / 队列 / 签出作用到焦点标签上。
  *
  * 同时防止工作区读回全局焦点，导致分支 / 本地远端标识与文件操作串到其他标签。
+ * 还要保证切换焦点 / 其它会话流式更新不发布新视图快照，而本标签的消息、运行态与配置照常更新。
  * 这里只测投影函数本身（纯函数，不渲染 hook），store 用 Proxy 假件：读到的每个方法
  * 都是记录调用的桩，于是「传了什么参数」一目了然。
  */
 import { describe, expect, it } from 'vitest'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
-import { agentAppFrom } from './useAgentApp'
+import { agentAppFrom, createAgentAppViewSnapshot, createAgentShellSnapshot, sameAgentAppView } from './useAgentApp'
+
+it('外壳订阅忽略流式切片，但连接、焦点、草稿与权限变化正常发布', () => {
+  const base = { slices: {}, runningConversations: {}, activeConversationId: null, permissionMode: 'confirm',
+    conversationDrafts: {}, connected: false } as unknown as AgentStore
+  const snapshot = createAgentShellSnapshot()
+  expect(snapshot(base)).toBe(base)
+  expect(snapshot({ ...base, slices: {}, runningConversations: { a: true } })).toBe(base)
+  for (const extra of [{ activeConversationId: 'changed' }, { permissionMode: 'full' as const },
+    { conversationDrafts: {} }, { connected: true }]) {
+    const next = { ...base, ...extra }
+    expect(snapshot(next)).toBe(next)
+    snapshot(base)
+  }
+})
 
 const VIEW = 'conv-b'
 
@@ -94,6 +109,7 @@ describe('agentAppFrom：读的是本视图那条会话的现场', () => {
     b.selectWorkspace('ws-b', false)
     b.setDraftAcpMode('code')
     b.setDraftAcpThought('high')
+    b.setDraftAcpOption('sandbox', true)
     b.setDraftAcpPermissionMode('allow')
     void b.probeDraftAcp('agent')
     void b.send('hello')
@@ -104,6 +120,7 @@ describe('agentAppFrom：读的是本视图那条会话的现场', () => {
     expect(argsOf('selectDraftWorkspace')).toEqual(['b', 'ws-b'])
     expect(argsOf('setDraftAcpMode')).toEqual(['code', 'b'])
     expect(argsOf('setDraftAcpThought')).toEqual(['high', 'b'])
+    expect(argsOf('setDraftAcpOption')).toEqual(['sandbox', true, 'b'])
     expect(argsOf('setDraftAcpPermissionMode')).toEqual(['allow', 'b'])
     expect(argsOf('probeDraftAcp')).toEqual(['agent', undefined, 'b'])
     expect(argsOf('send')).toEqual(['hello', undefined, undefined, null, 'b'])
@@ -146,6 +163,89 @@ describe('agentAppFrom：读的是本视图那条会话的现场', () => {
     expect(agentAppFrom(store, VIEW).activeWorkspaceId).toBe('')
     expect(agentAppFrom(store, VIEW).activeWorkspace).toBeNull()
     expect(agentAppFrom(store, null).activeWorkspaceId).toBe('focus-workspace')
+  })
+})
+
+describe('sameAgentAppView：隐藏标签只响应自己的现场变化', () => {
+  it('无关切片更新在投影前短路，不反复派生所有字段', () => {
+    let projections = 0
+    const { store } = makeStore({ getApi: () => null, scopedSettingsOf: () => { projections++; return SCOPED } })
+    // 真 store 的根字段可枚举，模拟它的更新方式。
+    const base = { ...Object.fromEntries(['slices', 'conversations', 'workspaces', 'models', 'acpAgents',
+      'mcpServers', 'runningConversations', 'getApi', 'scopedSettingsOf'].map(key => [key, store[key as keyof AgentStore]])) } as unknown as AgentStore
+    const snapshot = createAgentAppViewSnapshot(VIEW)
+    const first = snapshot(base)
+    snapshot({ ...base, slices: { ...base.slices, other: {} as never } })
+    expect(projections).toBe(1)
+    expect(snapshot({ ...base, runningConversations: { other: true } })).toBe(first)
+    expect(projections).toBe(1)
+  })
+  it('忽略别的会话切片与全局运行集合，但保留本会话现场变化', () => {
+    const shared = {
+      slices: { [VIEW]: SLICE_B },
+      conversations: [],
+      workspaces: [],
+      models: [],
+      acpAgents: [],
+      mcpServers: [],
+      getApi: () => null,
+      scopedSettingsOf: () => ({
+        ...SCOPED,
+        chatTarget: SCOPED.chatTarget ? { ...SCOPED.chatTarget } : null,
+        mcpServerIds: [...SCOPED.mcpServerIds],
+      }),
+    }
+    const before = agentAppFrom(makeStore({
+      ...shared,
+      runningConversations: {},
+    }).store, VIEW)
+    const unrelated = agentAppFrom(makeStore({
+      ...shared,
+      slices: { ...shared.slices, 'conv-other': { streaming: true } },
+      runningConversations: { 'conv-other': true },
+    }).store, VIEW)
+    const ownChange = agentAppFrom(makeStore({
+      ...shared,
+      slices: { [VIEW]: { streaming: true } },
+      runningConversations: {},
+    }).store, VIEW)
+
+    expect(sameAgentAppView(before, unrelated)).toBe(true)
+    expect(sameAgentAppView(before, ownChange)).toBe(false)
+  })
+
+  it('缓存同一快照与无关会话更新，本会话消息 / 运行态 / 模型变化仍发布', () => {
+    const base = makeStore({ getApi: () => null }).store
+    const snapshot = createAgentAppViewSnapshot(VIEW, 'chat:1')
+    const before = snapshot(base)
+    expect(snapshot(base)).toBe(before)
+    const update = (extra: Record<string, unknown>) => new Proxy(base, {
+      get(target, key: string) { return key in extra ? extra[key] : Reflect.get(target, key) },
+    })
+    const refocused = update({ activeConversationId: 'conv-other', activeWorkspaceId: 'other-workspace' })
+    expect(snapshot(refocused)).toBe(before)
+    expect(snapshot(update({ slices: { [VIEW]: SLICE_B, other: { streaming: true } } }))).toBe(before)
+    expect(snapshot(update({ runningConversations: { other: true } }))).toBe(before)
+    const running = snapshot(update({ runningConversations: { [VIEW]: true } }))
+    expect(running).not.toBe(before)
+    expect(running.runningConversations[VIEW]).toBe(true)
+    const messages = snapshot(update({ slices: { [VIEW]: { messages: [{ id: 'new-message' }] } } }))
+    expect(messages).not.toBe(before)
+    expect(messages.messages[0]?.id).toBe('new-message')
+    const model = snapshot(update({ scopedSettingsOf: () => ({ ...SCOPED, chatTarget: { ...SCOPED.chatTarget, configId: 'new' } }) }))
+    expect(model.chatTarget?.configId).toBe('new')
+  })
+
+  it('两个相同设置的草稿仍保留各自动作身份', () => {
+    const { store, calls } = makeStore({
+      getApi: () => null,
+      conversationDrafts: {},
+    })
+    const a = createAgentAppViewSnapshot(null, 'chat:a')(store)
+    const b = createAgentAppViewSnapshot(null, 'chat:b')(store)
+    a.send('a')
+    b.send('b')
+    expect(calls.filter((call) => call.fn === 'send').map((call) => call.args[4])).toEqual(['chat:a', 'chat:b'])
   })
 })
 

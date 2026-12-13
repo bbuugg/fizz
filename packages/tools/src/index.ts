@@ -8,7 +8,7 @@
  *   由调用方注入答复通道）；
  * - `web-fetch.ts` —— 联网抓取（Playwright 渲染 + turndown 转 Markdown，
  *   两者都走动态 import，没装时给可读错误）；
- * - `output-log.ts` —— 超预算的 **shell / web_fetch 输出**把**全文**落进工作区的
+ * - `output-log.ts` —— 超预算的 **run_command / web_fetch 输出**把**全文**落进工作区的
  *   `.fizz/tool-output/`（返回相对路径 + 全文行数 + 本次返回哪几行）；续读不靠专用工具，
  *   模型用本来就有的 `read`（offset/limit 按行翻）或 `grep`（关键词检索）——
  *   早先那套 `read_log` 工具已移除，理由见该文件顶部。其余工具靠自己的分页参数，不走这里。
@@ -21,6 +21,8 @@
  *   `guardMutation` 的审批口径；
  * - `mcp-tools.ts` —— MCP 配置工具组（server 的列 / 增 / 改 / 删 + 连上列它的工具）。
  *   同样**只挂给全局 AI 助手**：它只写配置，让 MCP 生效仍然是会话级勾选；
+ * - `host-script-tools.ts` —— 全局主机脚本库的列 / 读 / 增 / 改 / 删与分组管理。
+ *   只读写脚本配置，不连接主机、不执行命令；只挂给全局 AI 助手；
  * - `playwright-browsers.ts` —— 打包态（Electron）下把 playwright 指到随包分发的
  *   chromium（`extraResources` 拷进来的 headless shell），dev / server / cli 不受影响。
  */
@@ -38,6 +40,7 @@ export * from './ansi'
 export * from './project-tools'
 export * from './model-tools'
 export * from './mcp-tools'
+export * from './host-script-tools'
 export * from './playwright-browsers'
 export * from './browser'
 export * from './sandbox'

@@ -17,7 +17,7 @@ import { basename } from 'node:path'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { resolveInside } from '@fizz/contracts/workspace'
-import { tr } from '@fizz/i18n'
+
 
 /** 技能清单文件名（扫描逻辑在 skills-scan.ts，这里只做转出方便调用方） */
 export { SKILL_FILE } from './skills-scan'
@@ -56,10 +56,10 @@ async function listSkillEntries(dir: string): Promise<string[]> {
 
 async function readSkillText(abs: string): Promise<string> {
   const buf = await fs.readFile(abs)
-  if (buf.includes(0)) throw new Error(`不能以文本方式读取：${basename(abs)}`)
+  if (buf.includes(0)) throw new Error(`Cannot read binary file as text: ${basename(abs)}`)
   const text = buf.toString('utf8')
   return text.length > MAX_SKILL_CHARS
-    ? `${text.slice(0, MAX_SKILL_CHARS)}\n…（内容过长，已截断，共 ${text.length} 字符）`
+    ? `${text.slice(0, MAX_SKILL_CHARS)}\n… (truncated; ${text.length} characters total)`
     : text
 }
 
@@ -72,7 +72,7 @@ function findSkill(skills: AgentSkill[], name: string): AgentSkill {
     skills.find((s) => s.name.toLowerCase().includes(key) && key.length > 0)
   if (hit) return hit
   throw new Error(
-    `没有名为「${name}」的技能。可用技能：${skills.map((s) => s.name).join('、') || '（无）'}`
+    `No skill named "${name}". Available skills: ${skills.map((s) => s.name).join(', ') || '(none)'}`
   )
 }
 
@@ -86,13 +86,13 @@ export function buildReadSkillTool(skills: AgentSkill[]): ToolSet {
   return {
     skill: tool({
       description:
-        '读取某个技能的完整说明（SKILL.md 正文）。系统提示词里列出了可用技能与它们的用途；判断任务与某个技能相关时，先调用本工具读说明，再按说明里的步骤执行。也可以用 file 参数读技能目录内的其它文件（如 references/xxx.md、scripts/xxx.mjs）。',
+        'Read a skill’s full instructions (the SKILL.md body). The system prompt lists available skills and their purposes. When a task relates to a skill, read its instructions before acting and follow them. Use the optional file parameter to read other files inside the skill directory (for example references/xxx.md or scripts/xxx.mjs).',
       inputSchema: z.object({
-        name: z.string().describe('技能名称（系统提示词里列出的名字）'),
+        name: z.string().describe('Skill name (as listed in the system prompt)'),
         file: z
           .string()
           .optional()
-          .describe('技能目录内的相对路径；缺省读 SKILL.md 本身')
+          .describe('Relative path inside the skill directory; defaults to SKILL.md')
       }),
       execute: async ({ name, file }) => {
         const skill = findSkill(skills, name)
@@ -103,7 +103,7 @@ export function buildReadSkillTool(skills: AgentSkill[]): ToolSet {
         } catch (err) {
           if (file) {
             throw new Error(
-              `读取技能内文件失败（${file}）：${err instanceof Error ? err.message : String(err)}`
+              `Failed to read skill file (${file}): ${err instanceof Error ? err.message : String(err)}`
             )
           }
           throw err
@@ -111,13 +111,13 @@ export function buildReadSkillTool(skills: AgentSkill[]): ToolSet {
 
         const entries = await listSkillEntries(skill.dir)
         const header = [
-          `技能：${skill.name}`,
-          `用途：${skill.description}`,
-          `目录：${skill.dir}`,
-          entries.length ? `目录内容：${entries.join('、')}` : '',
+          `Skill: ${skill.name}`,
+          `Purpose: ${skill.description}`,
+          `Directory: ${skill.dir}`,
+          entries.length ? `Directory contents: ${entries.join(', ')}` : '',
           file
-            ? `（以下为技能内文件 ${file} 的内容）`
-            : '（以下为 SKILL.md 全文，请按其中的步骤执行）'
+            ? `(Contents of skill file ${file} follow.)`
+            : '(Full SKILL.md content follows. Follow its instructions.)'
         ]
           .filter(Boolean)
           .join('\n')
@@ -133,24 +133,13 @@ export function buildReadSkillTool(skills: AgentSkill[]): ToolSet {
  */
 export function buildSkillsPromptSection(skills: AgentSkill[]): string {
   if (skills.length === 0) return ''
-  return tr(
-    [
-      '## 可用技能（Skills）',
-      '用户在本机安装了一些技能，每个技能是一份带步骤的说明（可能还带脚本与参考资料）：',
-      ...skills.map((s) => `- ${s.name}：${s.description}`),
-      '使用约定：',
-      '- 判断任务与某个技能相关时，**先调用 skill 读它的完整说明，再严格按说明执行**；不要凭技能名猜做法；',
-      '- 技能说明里提到的脚本 / 参考资料，用 skill 的 file 参数读取，或用 shell 以绝对路径执行；',
-      '- 技能与当前任务无关时不要提及，也不要在正文里罗列技能清单。'
-    ].join('\n'),
-    [
-      '## Available skills',
-      'The user installed skills on this machine. Each skill is a step-by-step guide (possibly with scripts and references):',
-      ...skills.map((s) => `- ${s.name}: ${s.description}`),
-      'Conventions:',
-      '- When a task relates to a skill, **first call skill to read its full instructions, then follow them strictly**; do not guess from the name;',
-      '- Read scripts/references mentioned by a skill with skill’s file parameter, or run them via shell with an absolute path;',
-      '- Do not mention skills unrelated to the current task and do not list them in the reply.'
-    ].join('\n')
-  )
+  return [
+    '## Available skills',
+    'The user installed skills on this machine. Each skill is a step-by-step guide (possibly with scripts and references):',
+    ...skills.map((skill) => `- ${skill.name}: ${skill.description}`),
+    'Conventions:',
+    '- When a task relates to a skill, **first call skill to read its full instructions, then follow them strictly**; do not guess from the name;',
+    '- Read scripts/references mentioned by a skill with skill’s file parameter, or run them via run_command with an absolute path;',
+    '- Do not mention skills unrelated to the current task and do not list them in the reply.'
+  ].join('\n')
 }

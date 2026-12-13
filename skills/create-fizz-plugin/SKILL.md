@@ -160,7 +160,7 @@ waterfall（拦截改写）用 **around 范式**：先 `next()` 放行拿到下�
 ```ts
 export default function (ctx) {
   ctx.hooks.on('tool:call', (name, input, next) => {
-    if (name === 'shell') console.log('要跑命令了', input)
+    if (name === 'run_command') console.log('要跑命令了', input)
     return next() // around：放行后再返回；不调 next() 就直接返回自己的值 = 中断
   })
 }
@@ -316,7 +316,7 @@ export default {
    | 处理途中调 `toast(message, kind?)`（`onAction` 的参数之一） / 返回 `toasts` | 宿主用 **sonner** 弹（success / error / info / warning；封顶 5 条）。`message` 字段就是 `toast(message, 'success')` 的糖 |
    | 什么都不返回 | 前端自己重新拉一遍 |
 
-   ⚠️ `openView` / `openDialog` 是**请求**不是命令：块里没有「开标签 / 弹窗」这种语义，那是宿主的能力，插件只能请求。事务性的破坏操作仍然**要两步**（没有「确认弹框」这一种形态）：第一次点击只切到确认态（一条 `note` + 确认 / 取消两个按钮），真的执行放在确认那一步 —— 见 `~/.fizz/plugins/redis/index.ts` 的删 key。
+   ⚠️ `openView` / `openDialog` 是**请求**不是命令：块里没有「开标签 / 弹窗」这种语义，那是宿主的能力，插件只能请求。事务性的破坏操作仍然**要两步**（没有「确认弹框」这一种形态）：第一次点击只切到确认态（一条 `note` + 确认 / 取消两个按钮），真的执行放在确认那一步。
 4. **面的参数（`params`）= 一个面开出多屏**：`render(ctx)` 的 `ctx.params` 与 `onAction` 的 `params` 是**打开这一屏时带的参数**（如「哪个连接」）。宿主只负责原样带回，插件自己区分实例 —— 于是「每个连接一个管理页」就是**同一个 view 面 + 不同参数**，写一遍代码开 N 个标签。列表里点一条时：
 
    ```ts
@@ -342,7 +342,7 @@ export default {
 
 服务端 `render()` 吐 `UiBlock[]` 是默认路线；要拖拽画布、富交互这类块表达不了的界面，就写**前端半**。两者可以共存：服务端半继续提供工具 / 钩子 / `ctx.rpc` 处理器。
 
-**先读仓库里的 `plugins/redis/`**：`plugin.json`（清单）+ `index.ts`（服务端半，只有 rpc）+ `client.jsx`（前端半源码）+ `client.js`（构建产物），是双面包的参考实现。
+**先读 `assets/client-bundle-template.js`**：契约、`ctx.rpc`、`injectStyle`、`dispose` 都在里面写全了；清单形态见下面的 `plugin.json` 示例。
 
 ```json
 {

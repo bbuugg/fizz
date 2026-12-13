@@ -10,7 +10,7 @@
  * 浏览器认为没变化，压根不会触发过渡（`interpolate-size: allow-keywords` 也只解决
  * 「从定值过渡到 auto」，auto → auto 仍然不动）。所以只能量出来再手动过渡 —— 也就是 FLIP：
  *
- * 1. 读**旧高度**：动画在跑时取 `getBoundingClientRect()` 的**插值**（连续输入时不回跳），
+ * 1. 读**旧高度**：动画在跑时取 `offsetHeight` 的**插值**（不混入入退场缩放），
  *    否则取上一轮记下的目标高度（DOM 已经更新过了，读不到旧值）；
  * 2. 清掉动画期间写下的行内 `height`（清成 `''` 而不是 `'auto'` —— 调用方可能用
  *    `h-[32rem]` 这类类名定高，清成 auto 会把定高也冲掉），量出**新高度**；
@@ -21,9 +21,9 @@
  * 首帧不动：浮层每次打开都是新挂载，Radix 自己有 open 动画，两段一起放会打架。
  * `prefers-reduced-motion` 下直接落定，不折腾。
  *
- * **关场里一律不动画**（见 {@link isClosingHost}）：Base UI 卸载浮层前会等这个元素上的
- * **所有**动画结束，多补的这段高度过渡会把节点拖过退场 keyframes —— `animate-out` 默认
- * `fill-mode: none`，一结束就弹回不透明，看着就是「关掉 → 又亮着弹一下 → 才消失」。
+ * **关场锁住最后可见高度，不再动画**：保存 / 关闭常和清空表单同批提交，清掉 height
+ * 会让面板在淡出途中塌缩。监听 Base UI 状态属性（它自己更新时外层不一定重渲染），
+ * 并取消未结束的高度过渡，让节点仍按退场动画准时卸载。重新打开 / 卸载后解除锁定。
  */
 import * as React from 'react'
 
@@ -47,42 +47,44 @@ export function useHeightTransition<T extends HTMLElement>(
   /** 上一段动画的目标高度：没有动画在跑时它就是当前高度 */
   const lastHeight = React.useRef<number | null>(null)
   const timer = React.useRef<number | null>(null)
-
-  /**
-   * 必须把返回的 callback 接到 DOM ref：Portal 首次会在外层 layout effect 跑完后才
-   * 挂载节点，单读 ref.current 会漏记初始高度，把第一次切页误当成「首帧不动画」。
-   * 挂载时立即记高度，卸载时清掉旧基准；callback 身份稳定，普通重渲染不重新初始化。
-   */
-  const attach = React.useCallback((el: T | null): void => {
-    ref.current = el
-    lastHeight.current = el?.offsetHeight ?? null
-    if (timer.current !== null) {
-      window.clearTimeout(timer.current)
-      timer.current = null
-    }
-  }, [ref])
+  const locked = React.useRef<{ overflow: string } | null>(null)
+  const disconnect = React.useRef<(() => void) | null>(null)
 
   // 每次渲染都跑：内容变没变只有量了才知道（高度是算出来的，props 上看不出来）
-  React.useLayoutEffect(() => {
+  const update = React.useCallback(() => {
     const el = ref.current
     if (!el) return
 
-    // 关场里内容怎么变都无所谓了（整块正在淡出）：把行内高度与过渡清干净，
-    // 让节点按退场动画的时间准时卸载，别多留一段
     if (isClosingHost(el)) {
-      lastHeight.current = null
+      if (locked.current) return
+      const height = timer.current !== null
+        ? el.offsetHeight
+        : (lastHeight.current ?? el.offsetHeight)
+      locked.current = { overflow: el.style.overflow }
       if (timer.current !== null) {
         window.clearTimeout(timer.current)
         timer.current = null
       }
+      // 不启动新的 CSS transition，否则 Base UI 会把高度动画也计入退场等待。
+      el.style.transition = 'none'
+      el.style.height = `${height}px`
+      el.style.overflow = 'clip'
+      return
+    }
+
+    // 退场结束前快速重开（或 keepMounted）：新一轮首帧直接用新内容，不继承旧锁。
+    if (locked.current) {
+      el.style.overflow = locked.current.overflow
+      locked.current = null
       el.style.height = ''
       el.style.transition = ''
+      lastHeight.current = el.offsetHeight
       return
     }
 
     const from =
       timer.current !== null
-        ? el.getBoundingClientRect().height
+        ? el.offsetHeight
         : (lastHeight.current ?? el.offsetHeight)
 
     el.style.transition = 'none'
@@ -91,6 +93,11 @@ export function useHeightTransition<T extends HTMLElement>(
     lastHeight.current = to
 
     const settle = (): void => {
+      // 定时器与关闭可能落在同一帧；不能在观察器锁高前先把旧尺寸丢掉。
+      if (isClosingHost(el)) {
+        update()
+        return
+      }
       el.style.height = ''
       el.style.transition = ''
       if (timer.current !== null) {
@@ -115,10 +122,49 @@ export function useHeightTransition<T extends HTMLElement>(
 
     if (timer.current !== null) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(settle, duration + 24)
-  })
+  }, [ref, duration])
+
+  /** Portal 可能晚于外层 effect 挂载，必须在 callback ref 里记录基准并绑定观察器。 */
+  const attach = React.useCallback((el: T | null): void => {
+    disconnect.current?.()
+    disconnect.current = null
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    if (ref.current && locked.current) {
+      ref.current.style.height = ''
+      ref.current.style.transition = ''
+      ref.current.style.overflow = locked.current.overflow
+    }
+    locked.current = null
+    ref.current = el
+    lastHeight.current = el?.offsetHeight ?? null
+    if (!el) return
+
+    const stateObserver = new MutationObserver(update)
+    stateObserver.observe(el, {
+      attributes: true,
+      attributeFilter: ['data-closed', 'data-ending-style'],
+    })
+    // 子组件自己的 state、异步内容、窗口缩放不一定让浮层外壳重渲染，也要更新关闭基准。
+    // 过渡期间不覆盖目标高度，避免 ResizeObserver 把动画中间帧误记为下一次起点。
+    const sizeObserver = new ResizeObserver(() => {
+      if (isClosingHost(el)) update()
+      else if (timer.current === null && !locked.current) lastHeight.current = el.offsetHeight
+    })
+    sizeObserver.observe(el)
+    disconnect.current = () => {
+      stateObserver.disconnect()
+      sizeObserver.disconnect()
+    }
+  }, [ref, update])
+
+  React.useLayoutEffect(update)
 
   React.useEffect(
     () => () => {
+      disconnect.current?.()
       if (timer.current !== null) window.clearTimeout(timer.current)
     },
     []

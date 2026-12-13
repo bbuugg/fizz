@@ -1,13 +1,13 @@
 /** 防回归：模型换档清除已失效的思考档，未知配置不误清，空闲通知也要持久化且不串会话。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
 
 const mock = vi.hoisted(() => ({
   snapshot: vi.fn(), listen: vi.fn(), getConversation: vi.fn(), save: vi.fn()
 }))
 vi.mock('@fizz/acp', () => ({ getAcpSessionSnapshot: mock.snapshot, setAcpSessionConfigListener: mock.listen }))
 vi.mock('@/lib/server/state', () => ({ domain: { getConversation: mock.getConversation, setAcpSessionState: mock.save } }))
-import { mergeAcpModes, mergeAcpThoughtLevel, refreshAcpSessionState } from './acp-session-state'
+import { mergeAcpModes, mergeAcpOptions, mergeAcpThoughtLevel, refreshAcpSessionState } from './acp-session-state'
 
 const thought = (values = ['low', 'high'], current = values[0]): AcpThoughtLevelState => ({
   configId: 'effort', current, options: values.map((value) => ({ value, name: value }))
@@ -45,5 +45,49 @@ describe('ACP 配置快照合并', () => {
     mock.save.mockClear()
     refreshAcpSessionState('conv', 'different-agent')
     expect(mock.save).not.toHaveBeenCalled()
+  })
+  it('模式名字跟着 agent 最新清单走，老通道不会把旧名字带回来', () => {
+    const prev: AcpModesState = {
+      configId: 'mode', name: 'Old', available: [{ id: 'build' }], current: 'build',
+    }
+    expect(mergeAcpModes(prev, { ...prev, name: 'Session Mode' })?.name).toBe('Session Mode')
+    expect(mergeAcpModes(prev, { available: [{ id: 'build' }], current: 'build' })?.name)
+      .toBeUndefined()
+  })
+  it('思考档名字同样跟 agent 最新清单走', () => {
+    const prev: AcpThoughtLevelState = {
+      configId: 'effort', name: 'Old', current: 'low',
+      options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }],
+    }
+    expect(
+      mergeAcpThoughtLevel(prev, { ...prev, name: 'Reasoning effort' })?.name
+    ).toBe('Reasoning effort')
+  })
+  it('其它配置项同样保留用户选择，失效值回落 agent 当前值', () => {
+    const sandbox = (current = 'local'): AcpConfigOptionState => ({
+      configId: 'sandbox', name: 'Sandbox', kind: 'select', current,
+      options: [{ value: 'local', name: 'Local' }, { value: 'full', name: 'Full' }],
+    })
+    const prev = { options: [sandbox('full')] }
+    expect(mergeAcpOptions(prev, [sandbox('local')])?.options[0].current).toBe('full')
+    expect(
+      mergeAcpOptions(prev, [{ ...sandbox('local'), options: [{ value: 'local', name: 'Local' }] }])
+        ?.options[0].current
+    ).toBe('local')
+    expect(mergeAcpOptions(prev, null)).toBe(prev)
+    expect(mergeAcpOptions(prev, null, true)).toBeUndefined()
+    expect(mergeAcpOptions(prev, [])).toBe(prev)
+    expect(mergeAcpOptions(prev, [], true)).toBeUndefined()
+  })
+  it('刷新时把其它配置项一并写回会话', () => {
+    const options: AcpConfigOptionState[] = [
+      { configId: 'multitask', name: 'Multitask', kind: 'boolean', current: true, options: [] },
+    ]
+    mock.snapshot.mockReturnValue({ modes: null, thoughtLevel: null, options, configOptionsKnown: true })
+    refreshAcpSessionState('conv', 'agent')
+    expect(mock.save).toHaveBeenCalledWith(
+      'conv',
+      expect.objectContaining({ acpOptions: { options } })
+    )
   })
 })

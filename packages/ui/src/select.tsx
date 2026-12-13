@@ -265,7 +265,7 @@ function SelectItem({
         // `cursor-pointer` 而不是 shadcn 原样的 `cursor-default`：这一排 pill / 下拉里的
         // 每一项都是「点一下就生效」的动作，鼠标移上去该给出可点的反馈（2026-11 用户要求）。
         // 禁用项不受影响 —— 它们走 `data-disabled:pointer-events-none`，根本吃不到指针。
-        "relative flex w-full cursor-pointer text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex w-full cursor-pointer text-sm outline-hidden data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         rich
           ? // 富行：勾改成绝对定位到右上，所以右侧留 pr-10。**选中不铺底色**（只有勾），
             // 底色留给 hover / 键盘焦点 —— 两件事共用一个视觉就分不清「我选的」和「光标在哪」

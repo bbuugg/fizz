@@ -20,6 +20,7 @@
  * 4. 新建 ACP 会话时，草稿选中的 MCP 要提交给服务端，并保留在会话清单中。
  * 5. 创建请求等待期间切到其他标签，迟到的创建结果不能抢走焦点及工作区。
  * 6. 激活新会话之前必须已有空现场，不能把新建误当首次历史恢复而闪骨架。
+ * 7. 没选项目时**不建会话**：提示先选一个项目（会话必须归属某个项目）。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
@@ -76,7 +77,7 @@ function makeStore(draftTarget: Record<string, unknown>) {
     setAcpAgentMode: vi.fn(async () => ({ ok: true })),
     setAcpThoughtLevel: vi.fn(async () => ({ ok: true })),
     setBusy: () => undefined,
-    setError: () => undefined
+    setError: vi.fn()
   }
   const state: Record<string, unknown> = { ...boot, activeConversationId: null, activeWorkspaceId: null }
   const set = (partial: unknown): void => {
@@ -103,7 +104,11 @@ function makeStore(draftTarget: Record<string, unknown>) {
   const draftOf = (): Record<string, unknown> => state.draftSettings as Record<string, unknown>
 
   const newConversation = slice.newConversation as (
-    workspaceId: string | undefined, title: string | undefined, target: typeof ACP_TARGET
+    workspaceId: string | undefined,
+    title: string | undefined,
+    target: typeof ACP_TARGET,
+    done?: (conversationId: string | null) => void,
+    draftTabKey?: string,
   ) => Promise<string | null>
 
   return {
@@ -260,6 +265,37 @@ describe('newConversation：异步创建与标签焦点隔离', () => {
     expect(state.activeConversationId).toBe('conv-acp')
   })
 
+  /**
+   * 防回归：档位下发是**建会话之后**的两次 agent 往返，不能继续占着草稿标签的
+   * `creating` 状态。之前 `done` 排在 `setAcpAgentMode` / `setAcpThoughtLevel` 之后，
+   * 任一往返挂住 → `creating` 永远为 true → 该标签后续每次发送都被静默拦掉，
+   * 用户只能刷新页面（表现为「发送没反应、也不能新建」）。
+   */
+  it('档位下发挂住时也要先放掉建会话的转圈', async () => {
+    const { state, newConversation, setAcpAgentMode } = makeStore(ACP_TARGET)
+    state.conversationDrafts = {
+      'tab-1': {
+        workspaceId: LOCAL_WS.id,
+        acp: { agentId: 'agent-a', mode: 'plan', thought: 'deep' }
+      }
+    }
+    let resolveMode!: (value: { ok: boolean }) => void
+    setAcpAgentMode.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveMode = resolve
+    }))
+    const done = vi.fn()
+
+    const creating = newConversation(LOCAL_WS.id, undefined, ACP_TARGET, done, 'tab-1')
+    await vi.waitFor(() => expect(setAcpAgentMode).toHaveBeenCalledOnce())
+
+    // 会话已经落库：此时必须已经放掉 `creating`，不能等档位应答。
+    expect(done).toHaveBeenCalledWith('conv-acp')
+
+    resolveMode({ ok: true })
+    expect(await creating).toBe('conv-acp')
+    expect(done).toHaveBeenCalledTimes(1)
+  })
+
   it('档位准备期间用户切走后，迟到的创建结果不抢回焦点', async () => {
     const { state, newConversation, setAcpAgentMode } = makeStore(ACP_TARGET)
     state.draftAcp = { agentId: 'agent-a', mode: 'plan', thought: 'deep' }
@@ -320,23 +356,16 @@ describe('newConversation：异步创建与标签焦点隔离', () => {
     expect(state.activeWorkspaceId).toBe(REMOTE_WS.id)
   })
 
-  it('等待临时工作区清单刷新时切走，刷新结束后也不能抢焦点', async () => {
+  it('没选项目时不建会话，提示先选一个项目', async () => {
     const { state, api, newConversation } = makeStore(ACP_TARGET)
-    let resolveWorkspaces!: (workspaces: Awaited<ReturnType<typeof api.listWorkspaces>>) => void
-    api.listWorkspaces.mockImplementationOnce(() => new Promise((resolve) => {
-      resolveWorkspaces = resolve
-    }))
 
-    // undefined 对应发送时未选工作区，服务端创建临时工作区后还需刷新清单。
-    const creating = newConversation(undefined, undefined, ACP_TARGET)
-    await vi.waitFor(() => expect(api.listWorkspaces).toHaveBeenCalledOnce())
-    state.activeConversationId = 'conv-other'
-    state.activeWorkspaceId = REMOTE_WS.id
-    resolveWorkspaces([LOCAL_WS, REMOTE_WS])
+    const created = await newConversation(undefined, undefined, ACP_TARGET)
 
-    expect(await creating).toBe('conv-acp')
-    expect(state.activeConversationId).toBe('conv-other')
-    expect(state.activeWorkspaceId).toBe(REMOTE_WS.id)
+    expect(created).toBeNull()
+    expect(api.createConversation).not.toHaveBeenCalled()
+    expect(state.setError).toHaveBeenCalledWith(
+      expect.stringContaining('先选择一个项目')
+    )
   })
 
   it('只下发发起创建时的 ACP 档位，保留等待期间新选的草稿档位', async () => {
@@ -356,5 +385,57 @@ describe('newConversation：异步创建与标签焦点隔离', () => {
     expect(setAcpAgentMode).toHaveBeenCalledWith('agent-a', 'conv-acp', 'plan')
     expect(setAcpThoughtLevel).toHaveBeenCalledWith('agent-a', 'conv-acp', 'deep')
     expect(state.draftAcp).toBe(nextDraft)
+  })
+})
+
+/**
+ * 回归：**这一轮还在跑时点「编辑并重发」不能删历史**。
+ *
+ * `deleteMessagesFrom` 自己有「在跑就不删」的守卫，会静默早退；随后 `send` 看到会话在跑
+ * 又把它塞进待发送队列 —— 结果是「历史一点没截断、消息莫名其妙排了队」，和这颗钮
+ * 「从这里重新开始」的意思完全两样。按钮在跑着时本来就隐藏，这里是兜底：
+ * 必须明确返回 `false`，让输入框把草稿与编辑态原样还给用户。
+ */
+describe('resendMessage：本轮在跑时不截断历史', () => {
+  it('streaming 时直接返回 false，不删消息也不发新一轮', async () => {
+    const { state } = makeStore(BUILTIN_TARGET)
+    const id = 'conv-running'
+    const conversation = {
+      id,
+      workspaceId: LOCAL_WS.id,
+      backend: 'builtin',
+      configId: 'cfg-a',
+      modelId: 'model-a',
+      title: '跑着的会话',
+      createdAt: 1,
+      updatedAt: 1
+    }
+    Object.assign(state, { conversations: [conversation], runningConversations: {} })
+    const writeSlice = state.writeSlice as (
+      conversationId: string,
+      patch: (s: Record<string, unknown>) => Record<string, unknown>
+    ) => void
+    writeSlice(id, (s) => ({
+      ...s,
+      streaming: true,
+      messages: [
+        { id: 'u-1', role: 'user', parts: [{ type: 'text', text: '原来那句' }], createdAt: 1 }
+      ]
+    }))
+    const deleteMessagesFrom = vi.fn()
+    const send = vi.fn()
+    Object.assign(state, { deleteMessagesFrom, send })
+
+    const resend = state.resendMessage as (
+      messageId: string,
+      text: string,
+      files: undefined,
+      onStarted: undefined,
+      scope: string
+    ) => Promise<boolean>
+
+    expect(await resend('u-1', '改过的一句', undefined, undefined, id)).toBe(false)
+    expect(deleteMessagesFrom).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
   })
 })

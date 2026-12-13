@@ -62,11 +62,11 @@ describe('/git-commit', () => {
     const prompt = String(send.mock.calls[0]?.[0] ?? '')
     expect(prompt).toContain('git status')
     expect(prompt).toContain('git log')
-    expect(prompt).toContain('提交信息由你根据改动生成')
-    expect(prompt).toContain('不要 push')
+    expect(prompt).toContain('Generate the commit message from the changes')
+    expect(prompt).toContain('Do not push')
   })
 
-  it('界面是英文时，命令文案与提交提示词都用英文', async () => {
+  it('commit prompt stays English while the command label follows the interface language', async () => {
     setLanguage('en')
     const { ctx, send } = makeContext()
     const command = builtinSlashCommands(ctx).find((c) => c.name === 'git-commit')

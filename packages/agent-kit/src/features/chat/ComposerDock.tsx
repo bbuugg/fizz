@@ -5,10 +5,10 @@
  *
  * ## 位置
  *
- * 挂在输入框上方那一行的**右端**，与左边「浏览器 / MCP」那条能力开关同排（对齐由
- * `chat-surface.tsx` 的 `above` 壳保证，`justify-between`）。两者都是「这个会话现在还有什么」
- * 的常驻状态，各占一行会白吃掉 32px；而且工具栏在没装浏览器 / 没配 MCP 时整条不渲染，
- * 那时这一排会自然退回左边，不会孤零零飘在右边。
+ * 挂在输入框上方那一行的**右端**，与左边「浏览器 / MCP」那条能力开关同排（外层壳是
+ * `justify-between`，dock 自己再带 `ml-auto`）。两者都是「这个会话现在还有什么」的常驻
+ * 状态，各占一行会白吃掉 32px。工具栏没装浏览器 / 没配 MCP 时整条不渲染 —— 这时不能
+ * 让药丸退回左边（`justify-between` 只有一个子项时不会靠右），`ml-auto` 保证它仍贴在右端。
  *
  * ## 为什么从「常驻卡片」改成「药丸 + 弹出面板」
  *
@@ -627,7 +627,7 @@ export function ComposerDock({
   }
 
   return (
-    <div ref={setRootEl} className="flex shrink-0 flex-wrap items-center gap-1.5">
+    <div ref={setRootEl} className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
       {hasSubagents ? (
         <Popover
           open={open === 'subagents'}

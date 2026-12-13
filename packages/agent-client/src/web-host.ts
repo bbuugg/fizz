@@ -36,6 +36,7 @@ import {
   type ZmodemFile
 } from './host'
 import { createLiveness } from './terminal-liveness'
+import { createPendingResize } from './terminal-resize'
 
 // 传输契约的真源在 `host.ts`（它属于宿主能力面），这里只做转出，避免两处定义漂移
 export type {
@@ -200,6 +201,14 @@ function openTerminalWs(wsUrl: string): TerminalProcess {
   const progressSubs = new Set<(progress: SshConnectProgress) => void>()
   /** WS 就绪前的输入先攒着（xterm 建好那一刻用户就可能敲键）；二进制（ZMODEM）同样入队 */
   let queue: Array<string | Uint8Array> = []
+  /**
+   * WS 就绪前最后一次 resize 请求（只留最新一份，见 `terminal-resize.ts`）。
+   *
+   * 终端建好到握手完成之间布局还会变（面板刚展开 / 字体量完），那时 `resize` 帧发不出去。
+   * 以前直接丢掉，PTY 就停在连接时那个偏小的尺寸上 —— 第一次打开终端跑 htop 只有半屏，
+   * 拖一下面板宽度才恢复（用户报过）。和输入同一条约定：先攒着，连上立刻补发。
+   */
+  const pendingResize = createPendingResize()
   let exited = false
   /** 我们自己主动关的（换会话 / 收工）：那不算 shell 退出，不能再报一次 */
   let closedByUs = false
@@ -245,6 +254,13 @@ function openTerminalWs(wsUrl: string): TerminalProcess {
   })
 
   ws.onopen = () => {
+    /**
+     * **先补尺寸、再补输入**：PTY 先按新行列重排，后面那些输入的换行 / 回显宽度才是对的
+     * （反过来发，头几行会按旧宽度折行）。建连时 URL 里带的是当时的 cols/rows，可能已经
+     * 过期了 —— 那一帧是「开进程用的初值」，不是最终尺寸。
+     */
+    const size = pendingResize.take()
+    if (size) ws.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }))
     const pending = queue
     queue = []
     for (const chunk of pending) sendInput(chunk)
@@ -294,7 +310,10 @@ function openTerminalWs(wsUrl: string): TerminalProcess {
     resize: (nextCols, nextRows) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols: nextCols, rows: nextRows }))
+        return
       }
+      // 还在 CONNECTING：留最新一份，`onopen` 里补发（丢了就是「PTY 永远小一号」）
+      pendingResize.remember({ cols: nextCols, rows: nextRows })
     },
     kill: () => {
       if (closedByUs) return

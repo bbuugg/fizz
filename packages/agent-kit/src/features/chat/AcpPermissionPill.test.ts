@@ -90,6 +90,8 @@ function draftApp(permissionMode: 'confirm' | 'allow' | null) {
       error: null,
       modes: null,
       thoughtLevel: null,
+      options: [],
+      optionValues: {},
       mode: null,
       thought: null,
       permissionMode,

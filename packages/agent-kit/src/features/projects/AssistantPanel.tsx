@@ -517,7 +517,10 @@ export function AssistantPanel({
           streaming,
           // 自己发送 / 开始新一轮时同帧落底（seq 在切片里 bump，流式追加不碰它）
           resetKey: `${session?.sessionId ?? ''}#${session?.scrollResetSeq ?? 0}`,
-          contentClassName: 'mx-auto w-full px-4 py-4 max-w-3xl',
+          // 消息列左右收窄一档（px-2，与移动端消息壳同档）：没有目录横杠就不必再给
+          // 右侧让 95% 的余量，消息内容贴近面板两侧。
+          contentClassName: 'mx-auto w-full px-2 py-4 max-w-3xl',
+          fullWidthMessages: true,
           error:
             session?.error && !streaming ? (
               <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -549,7 +552,7 @@ export function AssistantPanel({
            *
            * 不接「从此签出」：助手没有会话分叉的语义（`onFork` 不传即不渲染）。
            */
-          renderActions: ({ message, index, total }) => {
+          renderActions: ({ message, index, total, onBackToPreviousUser }) => {
             // 正在编辑的那条不挂：标识交给「输入框里的编辑条 + 这条的描边」，
             // 操作行再杵着只会多一个能点的入口（再点一次「编辑」没意义，
             // 「删除」正对着要重发的内容）
@@ -562,6 +565,7 @@ export function AssistantPanel({
                 // 只有工具调用、没有正文的那条不给编辑（灌进输入框只会是一段空草稿）
                 onEdit={text ? () => startEdit(message) : undefined}
                 onDelete={(mode) => deleteAssistantMessage(message.id, mode)}
+                onBackToPreviousUser={onBackToPreviousUser}
               />
             )
           },

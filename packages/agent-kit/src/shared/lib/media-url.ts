@@ -11,6 +11,33 @@ import { hostFetch, resolveServerUrl } from '@fizz/agent-client/api'
 
 const objectUrlCache = new Map<string, string>()
 
+/** 剪贴板中的服务端路径不能以 Capacitor 页面地址为基准。desktop 保留 file: 基准供 IPC 识别。 */
+export function serverMediaBase(): string {
+  return getServerBaseOverride() || getAgentHostOrNull()?.loadConnection()?.serverBase || location.href
+}
+
+/** 业务层取图片字节：只把本服务端媒体交给宿主，外链 / blob 绝不携带凭据。 */
+export async function fetchImageBlob(src: string): Promise<Blob> {
+  const host = getAgentHostOrNull()
+  const base = serverMediaBase()
+  const url = new URL(src, base)
+  const own = url.protocol !== 'blob:' && url.protocol !== 'data:' &&
+    url.origin === new URL(base).origin &&
+    /^\/api\/(?:uploads\/|screenshots\/|workspaces\/[^/]+\/media(?:\/|$))/.test(url.pathname)
+  let res: Response
+  if (own) {
+    const path = url.pathname + url.search
+    const token = host?.loadConnection()?.token
+    res = await hostFetch(host?.capabilities.localMediaFetch ? path : resolveServerUrl(
+      getServerBaseOverride() || host?.loadConnection()?.serverBase || undefined, path
+    ), { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  } else {
+    res = await globalThis.fetch(src)
+  }
+  if (!res.ok) throw new Error(`媒体加载失败（HTTP ${res.status}）`)
+  return res.blob()
+}
+
 // Match the server screenshot route exactly; never route absolute/external URLs through desktop IPC.
 const SCREENSHOT_URL_RE = /^\/api\/screenshots\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp)$/
 

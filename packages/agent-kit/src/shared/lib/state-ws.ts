@@ -14,6 +14,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { ServerEvent } from '@fizz/contracts/types'
+import { applyListPatch, type ConversationSummary } from '@fizz/contracts'
 import { openStateSocket, type StateSocket } from '@fizz/agent-client/web-host'
 
 /** 各数据域的最新快照（key → 数据） */
@@ -53,14 +54,19 @@ function ensureSocket(): void {
   }
   socket = s
   connecting = false
+  const advertise = () => s.send(JSON.stringify({ type: 'capabilities', listPatch: true }))
+  s.onOpen(advertise)
 
   s.onMessage((data) => {
+    if (socket !== s) return
     let msg: {
       type?: string
       snapshots?: Record<string, unknown>
       key?: string
       data?: unknown
       event?: ServerEvent
+      upsert?: ConversationSummary[]
+      remove?: string[]
     }
     try {
       msg = JSON.parse(data as string)
@@ -68,10 +74,17 @@ function ensureSocket(): void {
       return
     }
     if (msg.type === 'init' && msg.snapshots) {
+      advertise()
       for (const [k, v] of Object.entries(msg.snapshots)) snapshots.set(k, v)
       emitAll()
     } else if (msg.type === 'snapshot' && typeof msg.key === 'string') {
       snapshots.set(msg.key, msg.data)
+      emit(msg.key)
+    } else if (msg.type === 'list-patch' && msg.key === 'conversations' &&
+      Array.isArray(msg.upsert) && Array.isArray(msg.remove)) {
+      const previous = snapshots.get(msg.key) as ConversationSummary[] | undefined
+      if (!previous) return
+      snapshots.set(msg.key, applyListPatch(previous, { upsert: msg.upsert, remove: msg.remove }))
       emit(msg.key)
     } else if (msg.type === 'event' && msg.event) {
       // 瞬时事件：不存快照，直接转给订阅者（谁收到谁处理）

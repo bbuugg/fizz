@@ -17,10 +17,17 @@
 export interface SystemMonitorSettings {
   /** 总闸门：关掉后服务端不采样、状态栏也不显示监控条 */
   enabled: boolean
+  /** 状态栏与进程面板的自动刷新间隔（毫秒） */
+  refreshIntervalMs: 1_000 | 2_000 | 3_000 | 5_000 | 10_000
 }
 
-/** 默认开 —— 与「没这个开关之前一直采着」的老行为一致，不做静默的能力变更 */
-export const DEFAULT_SYSTEM_MONITOR_SETTINGS: SystemMonitorSettings = { enabled: true }
+export const SYSTEM_MONITOR_REFRESH_INTERVALS = [1_000, 2_000, 3_000, 5_000, 10_000] as const
+
+/** 默认开且 3 秒刷新 —— 与旧的任务面板节奏一致 */
+export const DEFAULT_SYSTEM_MONITOR_SETTINGS: SystemMonitorSettings = {
+  enabled: true,
+  refreshIntervalMs: 3_000
+}
 
 /** 收敛：手改坏的数据文件 / 老版本缺字段都不该让读接口抛错（同 `normalizeBrowserSettings`）。 */
 export function normalizeSystemMonitorSettings(value: unknown): SystemMonitorSettings {
@@ -29,6 +36,11 @@ export function normalizeSystemMonitorSettings(value: unknown): SystemMonitorSet
     enabled:
       typeof raw?.enabled === 'boolean'
         ? raw.enabled
-        : DEFAULT_SYSTEM_MONITOR_SETTINGS.enabled
+        : DEFAULT_SYSTEM_MONITOR_SETTINGS.enabled,
+    refreshIntervalMs: SYSTEM_MONITOR_REFRESH_INTERVALS.includes(
+      raw?.refreshIntervalMs as (typeof SYSTEM_MONITOR_REFRESH_INTERVALS)[number]
+    )
+      ? (raw!.refreshIntervalMs as SystemMonitorSettings['refreshIntervalMs'])
+      : DEFAULT_SYSTEM_MONITOR_SETTINGS.refreshIntervalMs
   }
 }

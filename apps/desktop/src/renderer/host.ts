@@ -882,6 +882,11 @@ export const desktopHost: AgentHost = {
    */
   getPathForFile: (file) => window.fizzHost.getPathForFile(file),
   /**
+   * 图片查看器右键「复制图片」：渲染端写 image/png 到剪贴板不可靠，交给主进程
+   * `clipboard.writeImage`（见 agent-host 的 AGENT_IPC.copyImage）。
+   */
+  copyImageToClipboard: (png) => window.fizzHost.copyImage(png),
+  /**
    * ZMODEM（rz/sz）的文件能力：全部走主进程的系统对话框 / 写盘
    * （`agent:zmodem:*` 三条通道，见 agent-host 的 transport-ipc）。
    */

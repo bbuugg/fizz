@@ -3,18 +3,20 @@
  * 同项目两个草稿并发创建时，迟到的响应不能把用户从另一颗标签拉走。
  * 只用假 API 与内存 store，不起服务、不启动 ACP 进程。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { createConversationSlice } from '../index'
 import type { AcpProbeResult } from '@fizz/acp'
+import { clearAcpCapabilityCache } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
+import { agentAppFrom } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { activeTabKey, openTab, resetLayout } from '@fizz/agent-kit/shared/lib/panel-store'
 
 function makeStore() {
   const api = {
     createConversation: vi.fn(async (input) => ({ id: 'created', workspaceId: 'ws-a', ...input })),
     probeAcpCapabilities: vi.fn(async (): Promise<AcpProbeResult> => ({
-      modes: null, thoughtLevel: null, models: { configId: null, current: null, options: [] }, authMethods: [],
+      modes: null, thoughtLevel: null, models: { configId: null, current: null, options: [] }, options: [], authMethods: [],
     })),
   }
   const store = createStore<AgentStore>((set, get, apiStore) => ({
@@ -26,9 +28,32 @@ function makeStore() {
   return { store, api }
 }
 
+beforeEach(() => { clearAcpCapabilityCache() })
 afterEach(() => { resetLayout([]); vi.unstubAllGlobals() })
 
 describe('每颗新对话自己的现场', () => {
+  it('从标签视图修改通用配置只写本草稿，创建时向对应会话下发', async () => {
+    const { store, api } = makeStore()
+    api.probeAcpCapabilities.mockResolvedValue({
+      modes: null, thoughtLevel: null, models: { configId: null, current: null, options: [] }, authMethods: [],
+      options: [{ configId: 'multitask', name: 'Multitask', kind: 'boolean', current: false, options: [] }],
+    })
+    const setOption = vi.fn(async () => ({ ok: true }))
+    store.setState({ setAcpConfigOption: setOption })
+    const target = { backend: 'acp' as const, configId: 'agent' }
+    for (const key of ['a', 'b']) {
+      store.getState().createConversationDraft(key)
+      store.getState().setChatTarget(target, null, key)
+      await store.getState().probeDraftAcp('agent', undefined, key)
+    }
+    agentAppFrom(store.getState(), null, 'a').setDraftAcpOption('multitask', true)
+    expect(store.getState().conversationDrafts.a.acp?.optionValues).toEqual({ multitask: true })
+    expect(store.getState().conversationDrafts.b.acp?.optionValues).toEqual({})
+    expect(store.getState().draftAcp).toBeNull()
+    await store.getState().newConversation('ws-a', undefined, target, undefined, 'a')
+    expect(setOption).toHaveBeenCalledExactlyOnceWith('agent', 'created', 'multitask', true)
+  })
+
   it('非安全上下文也能新建，存档地址互不相同且不使用运行期标签编号', () => {
     vi.stubGlobal('crypto', undefined)
     const { store } = makeStore()
@@ -102,19 +127,18 @@ describe('每颗新对话自己的现场', () => {
     store.getState().createConversationDraft('a')
     store.getState().createConversationDraft('b')
     store.getState().setMcpServerIds(['mcp-a'], null, 'a')
-    store.getState().selectDraftWorkspace('a', null)
+    store.getState().selectDraftWorkspace('a', 'ws-a')
     openTab('a')
     let release!: () => void
     api.createConversation.mockImplementationOnce(async (input) => {
       await new Promise<void>((resolve) => { release = resolve })
-      return { id: 'created', workspaceId: 'scratch', ...input }
+      return { id: 'created', workspaceId: 'ws-a', ...input }
     })
-    Object.assign(api, { listWorkspaces: async () => [] })
     const pending = store.getState().newConversation(undefined, undefined, undefined, undefined, 'a')
     openTab('b')
     release()
     await pending
-    expect(api.createConversation).toHaveBeenCalledWith({ mcpServerIds: ['mcp-a'] })
+    expect(api.createConversation).toHaveBeenCalledWith({ workspaceId: 'ws-a', mcpServerIds: ['mcp-a'] })
     expect(activeTabKey()).toBe('b')
     expect(store.getState().activeConversationId).toBeNull()
   })
@@ -127,7 +151,7 @@ describe('每颗新对话自己的现场', () => {
     let release!: () => void
     const probe: AcpProbeResult = {
       modes: { current: 'ask', available: [{ id: 'ask', name: 'Ask' }, { id: 'code', name: 'Code' }] },
-      thoughtLevel: null, models: { configId: null, current: null, options: [] }, authMethods: [],
+      thoughtLevel: null, models: { configId: null, current: null, options: [] }, options: [], authMethods: [],
     }
     api.probeAcpCapabilities.mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => { release = resolve })
@@ -152,6 +176,55 @@ describe('每颗新对话自己的现场', () => {
     store.getState().dropConversationDraft('a')
     expect(store.getState().conversationDrafts.a).toBeUndefined()
     expect(store.getState().conversationDrafts.b.acp?.agentId).toBe('agent-a')
+  })
+
+  it('预选 ACP 草稿在首次探测启动前切权限，选择仍随该草稿创建会话', async () => {
+    const { store, api } = makeStore()
+    store.setState({ activeWorkspaceId: 'ws-a' })
+    store.getState().createConversationDraft('acp-draft')
+    store.getState().createConversationDraft('other-draft')
+
+    let finishProbe!: () => void
+    api.probeAcpCapabilities.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { finishProbe = resolve })
+      return {
+        modes: null,
+        thoughtLevel: null,
+        models: { configId: null, current: null, options: [] },
+        options: [],
+        authMethods: [],
+      }
+    })
+
+    const target = { backend: 'acp' as const, configId: 'agent-a', modelId: 'model-x' }
+    // 模拟从“上次使用的目标”预选进来的 ACP：建草稿时有 target，但懒探尚未运行，acp 为 null。
+    const draft = store.getState().conversationDrafts['acp-draft']
+    store.setState({ conversationDrafts: {
+      ...store.getState().conversationDrafts,
+      'acp-draft': { ...draft, settings: { ...draft.settings, chatTarget: target } },
+    } })
+
+    // 权限 pill 会先于 AcpModePill 的懒探 effect 可点；第一次 setter 自己必须建立探测草稿。
+    store.getState().setDraftAcpPermissionMode('allow', 'acp-draft')
+    expect(store.getState().conversationDrafts['acp-draft'].acp).toMatchObject({
+      agentId: 'agent-a', loading: true, permissionMode: 'allow',
+    })
+    expect(store.getState().conversationDrafts['other-draft'].acp).toBeNull()
+
+    finishProbe()
+    await vi.waitFor(() => expect(store.getState().conversationDrafts['acp-draft'].acp?.loading).toBe(false))
+    await store.getState().newConversation('ws-a', undefined, target, undefined, 'acp-draft')
+
+    expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({
+      backend: 'acp',
+      configId: 'agent-a',
+      acpPermissionMode: 'allow',
+    }))
+    expect(store.getState().conversations[0]).toMatchObject({
+      id: 'created',
+      acpPermissionMode: 'allow',
+    })
+    expect(store.getState().conversationDrafts['other-draft'].acp).toBeNull()
   })
 
   it('模型清单晚到时补齐所有空草稿，即使焦点是旧会话也不漏补，不覆盖手选模型', () => {

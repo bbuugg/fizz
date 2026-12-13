@@ -31,20 +31,18 @@ import type {
 /**
  * 创建会话的原始请求体。
  *
- * 与 `ConversationInput` 的差别只有两项：`id` / `workspaceId` 由路由解析（工作区可能要先
- * 建临时目录），不从这里过。
+ * 与 `ConversationInput` 的差别只有 `id`：由路由生成后单独拼进去。
  */
 export interface ConversationCreateBody {
   id?: string
-  /**
-   * 会话归属的项目。**缺省 = 用户没选项目**：路由会当场建一个临时工作区再绑上去
-   * （见 `ensureScratchWorkspace`），所以它不是 `conversationCreateFields` 的字段。
-   */
-  workspaceId?: string
+  /** 会话归属的项目（必填）：没选项目不许建会话 */
+  workspaceId: string
   title?: string
   backend?: 'builtin' | 'acp'
   configId?: string
   modelId?: string
+  /** 内置会话的显式上下文窗口覆盖；缺省 = 跟随模型上限。 */
+  contextWindow?: number
   reasoningEffort?: AiReasoningEffort
   acpSessionId?: string
   /** ACP 分叉 / 导入时继承原会话的权限答复策略。 */
@@ -74,6 +72,7 @@ export function conversationCreateFields(
     ...(body.backend ? { backend: body.backend } : {}),
     ...(body.configId ? { configId: body.configId } : {}),
     ...(body.modelId ? { modelId: body.modelId } : {}),
+    ...(typeof body.contextWindow === 'number' ? { contextWindow: body.contextWindow } : {}),
     ...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
     ...(body.acpSessionId ? { acpSessionId: body.acpSessionId } : {}),
     ...(body.acpPermissionMode === 'allow' || body.acpPermissionMode === 'confirm'

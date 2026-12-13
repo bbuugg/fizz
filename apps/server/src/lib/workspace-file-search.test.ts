@@ -117,9 +117,14 @@ describe('searchWorkspaceFiles', () => {
     expect(result.entries.map((e) => e.name)).toEqual(['config.js', 'c-o-n-f-i-g.js'])
   })
 
-  it('查询为空时列最浅的一批文件（刚敲下 @ 也有东西可选）', async () => {
+  it('查询为空时列最浅的一批（刚敲下 @ 也有东西可选，目录在前）', async () => {
     const result = await searchWorkspaceFiles(fakeBackend(TREE), '')
-    expect(result.entries[0]?.path).toBe('README.md')
+    expect(result.entries[0]).toMatchObject({ path: 'src', kind: 'dir' })
+  })
+
+  it('文件夹也能搜到（@api 能点中 src/api 目录）', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), 'api')
+    expect(result.entries).toEqual([{ path: 'src/api', name: 'api', kind: 'dir' }])
   })
 
   it('带 / 的查询按相对路径精确匹配（不给子序列留后门）', async () => {

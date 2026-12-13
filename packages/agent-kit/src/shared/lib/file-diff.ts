@@ -8,20 +8,20 @@
  * ⚠️ **ACP 的外部 agent 不走这里**：不少 agent 会把工具名原样报成 `edit` / `write`
  * （见 packages/acp 的 acpToolName），但入参字段是它们自己的（常见 `filePath`，甚至只有
  * `title`），照内置字段拼出来就是一个空对比 —— 卡片头上显示 `+0 −0`、正文多一块空 diff，
- * 而真正的改动在 `acpContent` 的 diff 里。所以有 `acpKind` 或 `acpContent` 的一律交给
- * ACP 那条直显路径（`renderAcpDirect`）。
+ * 而真正的改动在 `acpContent` 的 diff 里。适配器来源不是 `builtin` 时一律交给外部
+ * agent 的直显路径（`renderAcpDirect` 或通用适配器）。
  */
-import { t } from '@fizz/i18n'
 import { diffLines, type DiffHunk } from './diff'
 import type { AgentMessagePart } from '@fizz/contracts/types'
+import { toolDisplayAdapterIdOf } from './tool-display-adapters'
 
 export function builtinFileDiff(part: AgentMessagePart): {
   path: string
   hunks: DiffHunk[]
 } | null {
   if (part.type !== 'tool-call') return null
-  // ACP 的改动在 acpContent 里已经给全了，不走内置入参（见文件头）
-  if (part.acpKind || (part.acpContent?.length ?? 0) > 0) return null
+  // 只有内置适配器声明的输入形状才按内置字段生成 diff；外部 Agent 由自己的适配器处理。
+  if (toolDisplayAdapterIdOf(part) !== 'builtin') return null
   const p = part as { toolName?: string; input?: unknown }
   const input = p.input as
     | {
@@ -38,18 +38,13 @@ export function builtinFileDiff(part: AgentMessagePart): {
   if (name === 'edit') {
     return {
       path,
-      hunks: [
-        {
-          header: t('@@ 编辑 {index} @@', { index: 1 }),
-          lines: diffLines(input.old_string ?? '', input.new_string ?? '')
-        }
-      ]
+      hunks: [{ lines: diffLines(input.old_string ?? '', input.new_string ?? '') }]
     }
   }
   if (name === 'write' && typeof input.content === 'string') {
     return {
       path,
-      hunks: [{ header: t('@@ 新建 / 覆盖 @@'), lines: diffLines('', input.content) }]
+      hunks: [{ lines: diffLines('', input.content) }]
     }
   }
   return null

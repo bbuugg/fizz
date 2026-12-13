@@ -20,24 +20,25 @@ import { AcpPermissionPill } from '@fizz/agent-kit/features/chat/AcpPermissionPi
 import { ContextRing } from '@fizz/agent-kit/features/chat/ContextRing'
 import { turnIsAcp } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useConversationPanelContext, useConversationPanelSession } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { subscribeWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'
 import { PermissionPill } from '@fizz/agent-kit/features/chat/composer'
 
 /**
- * git 分支 pill（**常驻、任何时候都可点**）。
+ * git 分支 pill（**有工作区就可点，没有工作区置灰**）。
  *
  * 点击 = 打开 / 收起**本标签**的「源代码管理」侧栏。切分支、建分支、暂存、提交这些操作
- * 都在面板里，横条上只展示当前分支（没有工作区 / 不是仓库时仍可点开面板，由面板给出
- * 「初始化仓库」等入口）。
+ * 都在面板里，横条上只展示当前分支（不是仓库时仍可点开面板，由面板给出「初始化仓库」等
+ * 入口）；**一条工作区都没有**时（新对话页还没挑项目）面板里无事可做，置灰并给出提示。
  *
  * `panelKey` = 本标签的 key。面板现场按标签存，所以它必须由宿主（`ConversationTab`）
  * 一路传下来 —— 从 `app.activeConversationId` 反推是错的：那会把别的标签的面板改掉。
  */
 function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
   const tr = useT()
-  const { panelOf, patchPanelOf, toggleSideTabOf } = useAppContext()
-  const panel = panelOf(panelKey)
+  const { patchPanelOf, toggleSideTabOf } = useConversationPanelContext()
+  const panel = useConversationPanelSession(panelKey)
   /**
    * 工作区优先取**本标签面板现场**的那一份（分屏下两个标签可能来自不同工作区），
    * 面板现场还没建好时回退到全局那份 —— 刷新恢复的窗口里 `panelOf` 会短暂返回
@@ -53,6 +54,13 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
   /** 仅当前标签 / 工作区首次加载显示骨架，后续刷新保留现有状态。 */
   const [branchLoading, setBranchLoading] = useState(false)
   const loadedScope = useRef<{ workspaceId: string; panelKey: string } | null>(null)
+  /**
+   * 「git 事实变了」的自增号：在**源代码管理**面板里切分支 / 初始化仓库时重查一次。
+   *
+   * 以前这里只跟工作区切换与「轮末」（`app.streaming` 变 false）走，于是在面板里切完分支，
+   * 横条上还挂着旧名字，得等到下一轮结束才换过来（用户报「分支显示不及时」）。
+   */
+  const [factsRevision, setFactsRevision] = useState(0)
 
   const applyStatus = (status: Awaited<ReturnType<typeof app.gitStatus>>): void => {
     patchPanelOf(panelKey, (base) => ({
@@ -107,14 +115,27 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, panelKey, app.streaming])
+  }, [workspaceId, panelKey, app.streaming, factsRevision])
+
+  /** 面板里换了分支 / 初始化了仓库（`gitAction` 广播）→ 只重查本标签这个工作区 */
+  useEffect(
+    () =>
+      subscribeWorkspaceGitChanged((changed) => {
+        if (changed === workspaceId) setFactsRevision((value) => value + 1)
+      }),
+    [workspaceId],
+  )
 
   const label = branch ?? tr('Git')
   /**
-   * 入口永远可点：即便当前还不是 git 仓库，GitPanel 里也有「初始化仓库」入口；
-   * 刷新恢复的前几帧工作区还没就绪，若据此置灰，用户看到的就是「git 被禁用但明明是仓库」。
+   * **没选工作区就置灰**（新对话页最常见：标题句里还没挑项目）。
+   *
+   * 有工作区时入口永远可点：即便当前还不是 git 仓库，GitPanel 里也有「初始化仓库」入口；
+   * 刷新恢复的前几帧工作区还没就绪的情况由上面的「面板现场回退到全局」兜住，不会误禁用。
+   * 但**一条工作区都没有**时面板里什么都做不了（没有目录可以初始化仓库）——留着可点只会
+   * 让人点进去看到一片「没有工作区」的空面板。
    */
-
+  const disabled = !workspaceId
 
   return (
     <div className="flex min-w-0 items-center text-sm text-muted-foreground">
@@ -125,10 +146,16 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
       */}
       <button
         type="button"
-        onClick={() => toggleSideTabOf(panelKey, 'git')}
-        title={tr('打开源代码管理（Git）面板')}
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return
+          toggleSideTabOf(panelKey, 'git')
+        }}
+        title={disabled ? tr('先在标题里选一个工作区') : tr('打开源代码管理（Git）面板')}
         className={
-          'flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground'
+          disabled
+            ? 'flex h-6 min-w-0 cursor-not-allowed items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left opacity-50'
+            : 'flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground'
         }
       >
         <GitBranch className="size-3.5 shrink-0" />
@@ -162,7 +189,7 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
  */
 function WorkspaceLocationPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
   const tr = useT()
-  const { toggleSideTabOf } = useAppContext()
+  const { toggleSideTabOf } = useConversationPanelContext()
   const workspace = app.activeWorkspace
   if (!workspace?.path) return null
   const remote = workspace.remote

@@ -13,16 +13,23 @@
  * 一次就全在手里，装了十几个以后靠它找比上下翻快。
  *
  * **点一行 → 弹窗预览 SKILL.md**：列表里只有 name / description（扫出来的投影），
- * 正文按需去服务端取（`app.readSkill`，只认扫出来的 id，见 `/api/skills/content`），
- * 拿回来交给 `MessageResponse`（与对话正文同一套 Streamdown 渲染）做 Markdown 预览。
+ * 正文按需去服务端取（`app.readSkill`，只认扫出来的 id，见 `/api/skills/content`）。
+ * 回包已经是**解析过的**（frontmatter 拆成 name / description，正文只留 Markdown）——
+ * frontmatter 是元数据，直接平铺会变成「name: xxx description: …」一大段（用户报过）。
+ * 正文交给 `MessageResponse`（与对话正文同一套 Streamdown 渲染）做 Markdown 预览。
+ *
+ * 弹窗里那颗「打开目录」只在宿主有本机文件系统时出现（desktop；web 没有本机，
+ * 给一个必然失败的按钮没有意义，见 `AgentHost.openPath`）。
  */
 import { useState } from 'react'
-import { Check, Eye, Folder, FolderPlus, RotateCw, Search, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Check, Eye, Folder, FolderOpen, FolderPlus, RotateCw, Search, X } from 'lucide-react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
-import type { SkillInfo } from '@fizz/skills'
+import type { SkillDocResult, SkillInfo } from '@fizz/skills'
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { MessageResponse } from '@fizz/agent-kit/shared/ai-elements/message'
 import { useDirectoryPicker } from '@fizz/agent-kit/shared/hooks/use-directory-picker'
 import { errorMessage } from '@fizz/agent-kit/shared/lib/stores/shared'
@@ -41,12 +48,12 @@ export function SkillsTab({ app }: { app: AgentApp }) {
   const [keyword, setKeyword] = useState('')
   /**
    * SKILL.md 预览弹窗：点那一行才去拉正文（列表里没有正文，只有描述）。
-   * `content === null` 就是「还在读」，`error` 单独存 —— 读失败时弹窗不关，
+   * `doc === null` 就是「还在读」，`error` 单独存 —— 读失败时弹窗不关，
    * 让人看到原因（多半是技能刚被删掉，点「刷新」即可）。
    */
   const [preview, setPreview] = useState<{
     skill: SkillInfo
-    content: string | null
+    doc: SkillDocResult | null
     error: string | null
   } | null>(null)
 
@@ -65,15 +72,15 @@ export function SkillsTab({ app }: { app: AgentApp }) {
   }
 
   /**
-   * 打开一行 → 去服务端拉那段 SKILL.md 原文。
+   * 打开一行 → 去服务端拉这条 SKILL.md（已解析成名字 / 描述 / 正文）。
    * 回包时用 id 对一下：连着点两行、前一个请求后到，别把内容写进另一行的弹窗。
    */
   const openPreview = (skill: SkillInfo): void => {
-    setPreview({ skill, content: null, error: null })
+    setPreview({ skill, doc: null, error: null })
     void app.readSkill(skill.id).then(
       (doc) =>
         setPreview((cur) =>
-          cur && cur.skill.id === skill.id ? { ...cur, content: doc.content } : cur
+          cur && cur.skill.id === skill.id ? { ...cur, doc } : cur
         ),
       (err) =>
         setPreview((cur) =>
@@ -81,6 +88,20 @@ export function SkillsTab({ app }: { app: AgentApp }) {
         )
     )
   }
+
+  /**
+   * 在系统文件管理器里打开技能目录（只有 desktop 宿主有本机文件系统）。
+   * 弹窗里那颗按钮只在 `host.openPath` 存在时渲染，这里的兜底只是给类型收口。
+   */
+  const openSkillDir = (dir: string): void => {
+    const host = getAgentHostOrNull()
+    if (!host?.openPath) return
+    void host.openPath(dir).then((result) => {
+      if (!result.ok) toast.error(tr('打开目录失败：{error}', { error: result.error ?? dir }))
+    })
+  }
+  /** 宿主能不能打开本机目录（web 端没有本机概念，别给必然失败的按钮） */
+  const canOpenDir = !!getAgentHostOrNull()?.openPath
 
   const extraDirs = app.skills?.settings.extraDirs ?? []
   const roots = app.skills?.roots ?? []
@@ -274,18 +295,46 @@ export function SkillsTab({ app }: { app: AgentApp }) {
       >
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle className="truncate pr-8">{preview?.skill.name}</DialogTitle>
-            <DialogDescription className="truncate font-mono text-[0.6875rem]">
-              {preview?.skill.file}
+            {/* 标题优先用 frontmatter 里的 name（扫描结果里的名字可能是目录名兜底） */}
+            <DialogTitle className="truncate pr-8">
+              {preview?.doc?.name ?? preview?.skill.name}
+            </DialogTitle>
+            {/* 路径 + 「打开目录」一行：目录只在 desktop 能开（web 没有本机文件系统）。
+                `DialogDescription` 本身是个 <p>，按钮是行内元素，不违反内容模型 */}
+            <DialogDescription className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-[0.6875rem]">
+                {preview?.skill.file}
+              </span>
+              {preview && canOpenDir && (
+                <button
+                  type="button"
+                  title={tr('在文件管理器中打开技能所在目录')}
+                  aria-label={tr('在文件管理器中打开技能所在目录')}
+                  onClick={() => openSkillDir(preview.skill.dir)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <FolderOpen className="size-3" />
+                  {tr('打开目录')}
+                </button>
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-[60vh] overflow-y-auto rounded-md border border-border/60 px-3 py-2">
             {preview?.error ? (
               <p className="py-6 text-center text-xs text-muted-foreground">{preview.error}</p>
-            ) : preview?.content == null ? (
+            ) : !preview?.doc ? (
               <p className="py-6 text-center text-xs text-muted-foreground">{tr('读取中…')}</p>
             ) : (
-              <MessageResponse>{preview.content}</MessageResponse>
+              <>
+                {/* frontmatter 的 description 是「这个技能干什么用」的说明，与正文分开摆：
+                    它属于元信息，混进正文首段会让人以为那是技能自己写的内容 */}
+                {preview.doc.description ? (
+                  <p className="mb-2 whitespace-pre-line border-b border-border/60 pb-2 text-xs leading-relaxed text-muted-foreground">
+                    {preview.doc.description}
+                  </p>
+                ) : null}
+                <MessageResponse>{preview.doc.body}</MessageResponse>
+              </>
             )}
           </div>
         </DialogContent>

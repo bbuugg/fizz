@@ -7,14 +7,17 @@
  *    工作区列表就是权限边界（桌面端由本机用户自己选目录，无所谓）。
  */
 import { promises as fs } from 'node:fs'
+import { conversationSummary, messagesForScanAsync } from './conversation-store'
 import { isAbsolute, resolve } from 'node:path'
 import type {
+  AcpConfigOptionsState,
   AcpContextUsage,
   AcpModesState,
   AcpPermissionMode,
   AcpThoughtLevelState,
   AgentConversation,
   AgentChatMessage,
+  AgentTarget,
   AgentWorkspace,
   ScriptEntry,
   ScriptGroup,
@@ -48,6 +51,7 @@ import type {
   TransferPayload,
   TurnUsage
 } from '@fizz/contracts/types'
+import type { ConversationQueueOperation } from '@fizz/contracts/agent-api'
 import {
   normalizeReasoningEffort
 } from '@fizz/contracts/types'
@@ -95,7 +99,6 @@ import type {
 import {
   newId,
   JsonStore,
-  scratchWorkspacePath,
   type StoredHost,
   type StoredLocalHost,
   type StoredSshHost
@@ -106,7 +109,7 @@ import { acpAgentKey } from '@fizz/contracts/agent-api'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
 
 /**
- * 归一化模型清单：每个条目只保留 `{ id, contextWindow?, settings? }`。
+ * 归一化模型清单：每个条目只保留 `{ id, name?, contextWindow?, settings? }`。
  *
  * 丢空 id / 重复 id（保留首次出现）、非正窗口、坏字段 —— 手改坏了一个值不该让整份
  * 配置存不下去 / 读不出来。旧格式（`models: string[]` + 两张 map）**不再兼容**。
@@ -122,6 +125,8 @@ export function normalizeModelEntries(raw: unknown): AiModelEntry[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const entry: AiModelEntry = { id }
+    const name = typeof value.name === 'string' ? value.name.trim() : ''
+    if (name) entry.name = name
     const window = value.contextWindow
     if (typeof window === 'number' && Number.isFinite(window) && window > 0) {
       entry.contextWindow = Math.floor(window)
@@ -152,6 +157,12 @@ function normalizeModelSettings(raw: unknown): AiModelSettings | undefined {
     entry.apiStyle = value.apiStyle
   }
   return Object.keys(entry).length ? entry : undefined
+}
+
+function normalizePositiveWindow(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  const normalized = Math.floor(value)
+  return normalized > 0 ? normalized : undefined
 }
 
 /** 客户端可见的模型视图：抹掉明文密钥 */
@@ -196,12 +207,33 @@ function sanitizeQueue(items: unknown): QueuedMessage[] {
     if (!item || typeof item.id !== 'string' || !item.id) continue
     if (seen.has(item.id)) continue
     const text = typeof item.text === 'string' ? item.text.slice(0, QUEUE_TEXT_LIMIT) : ''
-    if (!text.trim()) continue
+    const files = Array.isArray(item.files)
+      ? item.files.filter((file) =>
+          !!file && typeof file.name === 'string' && typeof file.mediaType === 'string' &&
+          typeof file.url === 'string'
+        ).slice(0, 20)
+      : []
+    if (!text.trim() && files.length === 0) continue
+    // 入队时冻结的模型目标：队列轮在服务端派发时显式带上，避免按会话落盘旧值解析
+    const rawTarget = item.target
+    const target: AgentTarget | undefined = rawTarget && typeof rawTarget === 'object' &&
+      (rawTarget.backend === 'builtin' || rawTarget.backend === 'acp') &&
+      typeof rawTarget.configId === 'string' && rawTarget.configId
+      ? {
+          backend: rawTarget.backend,
+          configId: rawTarget.configId,
+          ...(typeof rawTarget.modelId === 'string' && rawTarget.modelId
+            ? { modelId: rawTarget.modelId }
+            : {})
+        }
+      : undefined
     seen.add(item.id)
     out.push({
       id: item.id,
       text,
-      createdAt: Number.isFinite(item.createdAt) ? Number(item.createdAt) : Date.now()
+      createdAt: Number.isFinite(item.createdAt) ? Number(item.createdAt) : Date.now(),
+      ...(files.length ? { files } : {}),
+      ...(target ? { target } : {})
     })
   }
   return out
@@ -416,6 +448,11 @@ export function sameWorkspacePath(a: string, b: string): boolean {
 }
 
 export class AgentDomain {
+  private conversationIndexSource?: AgentConversation[]
+  private conversationIndex = new Map<string, AgentConversation>()
+  private summarySource?: AgentConversation[]
+  private summaries: ConversationSummary[] = []
+  private summaryCache = new WeakMap<AgentConversation, ConversationSummary>()
   /** 插件注册的模型配置（内存态，随插件刷新整体替换） */
   private externalModels: PluginModelEntry[] = []
 
@@ -436,7 +473,7 @@ export class AgentDomain {
       d.conversations = exists
         ? d.conversations.map((c) => (c.id === next.id ? next : c))
         : [...d.conversations, next]
-    })
+    }, { conversationOnly: true })
     this.store.writeConversation(next)
     return next
   }
@@ -651,7 +688,7 @@ export class AgentDomain {
       const host = data.sshHosts.find((h) => h.id === hostId)
       if (!host) throw new Error('所选 SSH 主机不存在或已被删除')
       if (isStoredLocal(host)) throw new Error('本机终端配置不能作为远端工作区的主机')
-      // 远端首期不支持 worktree / 容器 / 临时工作区：这些流程都假定目录在本机
+      // 远端首期不支持 worktree / 容器：这些流程都假定目录在本机
       if (input.isWorktree ?? prev?.isWorktree ?? byPath?.isWorktree) {
         throw new Error('远端工作区不支持 worktree')
       }
@@ -660,9 +697,6 @@ export class AgentDomain {
       }
       if (input.container ?? prev?.container ?? byPath?.container) {
         throw new Error('远端工作区不支持容器')
-      }
-      if (input.scratch ?? prev?.scratch ?? byPath?.scratch) {
-        throw new Error('远端工作区不支持临时工作区标记')
       }
     } else {
       // 本机路径仍要当场 stat：工作区清单就是服务端的路径白名单。
@@ -677,6 +711,14 @@ export class AgentDomain {
       input.parentWorkspaceId ?? byPath?.parentWorkspaceId ?? prev?.parentWorkspaceId
     // 容器型项目配置：重命名 / 换目录都走这里，必须**原样带过去**，否则静默降级成普通项目
     const carried = pickContainer(input.container, prev?.container, byPath?.container)
+    /*
+     * 项目图标同样走逐字段重建：更新时没显式传就保留原值，否则一次改名就把图标抹掉
+     * （与 container 那坑同一类）。入参 null / 空串 = 用户清除图标，不写字段。
+     */
+    const iconData =
+      input.iconData !== undefined
+        ? input.iconData || undefined
+        : (prev?.iconData ?? byPath?.iconData)
     /*
      * 落盘用哪一串路径写法。
      *
@@ -704,9 +746,7 @@ export class AgentDomain {
       ...(parentWorkspaceId ? { parentWorkspaceId } : {}),
       ...(remote && remote.hostId ? { remote } : {}),
       ...(carried ? { container: carried } : {}),
-      // 临时工作区标记：只有服务端懒创建时带；重命名 / 重新登记要原样保留，
-      // 否则它会突然出现在侧栏的项目列表里
-      ...((input.scratch ?? prev?.scratch ?? byPath?.scratch) ? { scratch: true } : {}),
+      ...(iconData ? { iconData } : {}),
       createdAt: byPath?.createdAt ?? prev?.createdAt ?? now,
       /*
        * 按 id 更新（重命名 / 换目录）时**保留**「已移除」标记：否则一次 PATCH 就把项目
@@ -725,28 +765,6 @@ export class AgentDomain {
     // 本地项目在 `.fizz/conversation/` 建目录；远端落本机 `conversations/remote/<id>/`
     await this.store.ensureConversationDir(workspace)
     return workspace
-  }
-
-  /**
-   * 给「没选项目」的会话建一个**临时工作区**：目录
-   * `<数据目录>/conversations/<年月日>/<会话 id>`（如 `conversations/20261122/<id>`）。
-   *
-   * 按**本地日期**分组：以前所有临时会话直接在 `conversations/` 下堆一层 uuid 目录，
-   * 时间久了完全没法在文件管理器里按天找。目录名是紧凑的 `YYYYMMDD`，一天一个目录。
-   * 日期取创建这一刻的本地时间（用户看的是本机日历，不是 UTC）。
-   *
-   * 为什么不提前建：用户只是没选项目，可能下一秒就选了 —— 在界面上建会在数据目录里
-   * 攒一堆空目录。真正的时机是**发送**：服务端 `POST /api/conversations` 收到空
-   * `workspaceId` 时，先用这条会话的 id 建目录、登记成临时工作区，再把会话绑上去。
-   * 一条会话一个目录，名字与 id 对得上，出问题好找。
-   *
-   * 目录先建再登记：`addWorkspace` 要求目录真实存在（工作区清单就是服务端的权限边界）。
-   * 登记出来的工作区带 `scratch` 标记，侧栏不把它当项目列出来。
-   */
-  async ensureScratchWorkspace(conversationId: string): Promise<AgentWorkspace> {
-    const path = scratchWorkspacePath(this.store.dataDir, conversationId)
-    await fs.mkdir(path, { recursive: true })
-    return this.addWorkspace({ path, name: '临时会话', scratch: true })
   }
 
   /**
@@ -806,9 +824,9 @@ export class AgentDomain {
     const now = Date.now()
     this.store.mutate((d) => {
       d.workspaces = d.workspaces.map((w) => (ids.has(w.id) ? { ...w, removedAt: now } : w))
-      // 定时任务只清「绑在这个工作区上」的那些；**没绑工作区的别动** —— 它们本来就不属于
-      // 任何项目（每次触发自建临时工作区），`ids.has(undefined)` 会永远是 false，但这里
-      // 显式判一下，免得将来有人把 `ids` 换成别的形状时把它们一起扫掉
+      // 定时任务只清「绑在这个工作区上」的那些；老记录没有 workspaceId 的也保留 ——
+      // 它们本来就不属于任何项目，`ids.has(undefined)` 会永远是 false，但这里显式判一下，
+      // 免得将来有人把 `ids` 换成别的形状时把它们一起扫掉
       d.taskTriggers = d.taskTriggers.filter((t) => !t.workspaceId || !ids.has(t.workspaceId))
       // 插件偏好按 workspaceId 归集：**留着**，项目加回来时偏好（面板布局 / 上次选的页）
       // 还在，才算「原样接回来」
@@ -862,11 +880,18 @@ export class AgentDomain {
    * 工具调用的参数是 JSON（搜「src/foo.ts」会命中一堆噪声）。
    * 只搜用户真正看到过的文字，搜出来的结果才符合直觉。
    */
-  private messageText(message: AgentChatMessage): string {
-    return message.parts
+  private messageTextCache = new WeakMap<AgentChatMessage['parts'], { text: string; lower: string }>()
+
+  private messageText(message: AgentChatMessage): { text: string; lower: string } {
+    const cached = this.messageTextCache.get(message.parts)
+    if (cached) return cached
+    const text = message.parts
       .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
       .map((part) => part.text)
       .join('\n')
+    const entry = { text, lower: text.toLowerCase() }
+    this.messageTextCache.set(message.parts, entry)
+    return entry
   }
 
   /**
@@ -892,10 +917,18 @@ export class AgentDomain {
   }
 
   listConversations(): ConversationSummary[] {
-    return this.store
-      .snapshot()
-      .conversations.map(({ messages, ...rest }) => ({ ...rest, messageCount: messages.length }))
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    const conversations = this.store.snapshot().conversations
+    if (this.summarySource === conversations) return this.summaries
+    this.summarySource = conversations
+    this.summaries = conversations.map(conversation => {
+      let summary = this.summaryCache.get(conversation)
+      if (!summary) {
+        summary = conversationSummary(conversation)
+        this.summaryCache.set(conversation, summary)
+      }
+      return summary
+    }).sort((a, b) => b.updatedAt - a.updatedAt)
+    return this.summaries
   }
 
   /** 会话全集（**含完整消息体**）——桌面端引导加载时用。列表该不该带消息由调用端决定 */
@@ -904,7 +937,20 @@ export class AgentDomain {
   }
 
   getConversation(id: string): AgentConversation | undefined {
-    return this.store.snapshot().conversations.find((c) => c.id === id)
+    const conversations = this.store.snapshot().conversations
+    if (this.conversationIndexSource !== conversations) {
+      this.conversationIndexSource = conversations
+      this.conversationIndex = new Map(conversations.map(conversation => [conversation.id, conversation]))
+    }
+    return this.conversationIndex.get(id)
+  }
+
+  /** HTTP 历史只读窗口异步取消息，不把打开过的每条会话都永久装回内存索引。 */
+  async readConversation(id: string): Promise<AgentConversation | undefined> {
+    const conversation = this.getConversation(id)
+    if (!conversation) return undefined
+    const { messageCount: _count, ...metadata } = conversationSummary(conversation)
+    return { ...metadata, messages: await messagesForScanAsync(conversation) }
   }
 
   /**
@@ -921,49 +967,55 @@ export class AgentDomain {
    * - 每个会话**最多出 1 条结果**（取该会话里最靠后、也就是最新的那条命中）——
    *   同一个会话刷出十条片段没有意义，用户要找的是「哪个会话」。
    *
-   * 数据量级：会话都在内存里（JsonStore 一份全表），几百条会话 × 几千条消息
-   * 仍是一次线性扫描，完全不需要倒排索引；真到扛不住的量级再上索引。
+   * 标题优先且按最近更新时间扫描，结果满额即停；历史按需异步读取，不把全库消息装回索引。
    */
-  searchConversations(
+  async searchConversations(
     keyword: string,
     limit = 20
-  ): ConversationSearchHit[] {
+  ): Promise<ConversationSearchHit[]> {
     const query = keyword.trim().toLowerCase()
     if (!query) return []
 
     const titleHits: ConversationSearchHit[] = []
     const messageHits: ConversationSearchHit[] = []
 
-    for (const conversation of this.store.snapshot().conversations) {
+    const conversations = [...this.store.snapshot().conversations].sort((a, b) => b.updatedAt - a.updatedAt)
+    for (const conversation of conversations) {
       const titleMatched = conversation.title.toLowerCase().includes(query)
       if (titleMatched) {
         titleHits.push({
           conversationId: conversation.id,
           title: conversation.title,
           workspaceId: conversation.workspaceId,
-          messageCount: conversation.messages.length,
+          messageCount: conversationSummary(conversation).messageCount,
           updatedAt: conversation.updatedAt,
           ...(conversation.archivedAt ? { archived: true } : {}),
           where: 'title'
         })
         // 标题已经命中就不再报正文结果（否则一个会话出两条）
-        continue
+        if (titleHits.length >= limit) return titleHits.slice(0, limit)
       }
+    }
+
+    for (const conversation of conversations) {
+      if (conversation.title.toLowerCase().includes(query)) continue
 
       /**
        * 从**后往前**找第一条命中的消息：消息数组按时间升序，末尾就是最新的，
        * 「最新命中的那条」最可能是用户此刻在找的。
        */
-      for (let i = conversation.messages.length - 1; i >= 0; i--) {
-        const message = conversation.messages[i]!
-        const text = this.messageText(message)
-        const index = text.toLowerCase().indexOf(query)
+      const messages = await messagesForScanAsync(conversation)
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (i % 1000 === 0) await new Promise<void>(resolve => setImmediate(resolve))
+        const message = messages[i]!
+        const { text, lower } = this.messageText(message)
+        const index = lower.indexOf(query)
         if (index < 0) continue
         messageHits.push({
           conversationId: conversation.id,
           title: conversation.title,
           workspaceId: conversation.workspaceId,
-          messageCount: conversation.messages.length,
+          messageCount: messages.length,
           updatedAt: conversation.updatedAt,
           ...(conversation.archivedAt ? { archived: true } : {}),
           messageId: message.id,
@@ -973,6 +1025,9 @@ export class AgentDomain {
         })
         break
       }
+      if (titleHits.length + messageHits.length >= limit) break
+      // 热缓存命中时 await Promise 只让出微任务；每个会话也让出一次事件循环给 SSE / WS。
+      await new Promise<void>(resolve => setImmediate(resolve))
     }
 
     const byRecency = (a: ConversationSearchHit, b: ConversationSearchHit): number =>
@@ -991,8 +1046,7 @@ export class AgentDomain {
    * 加它 —— 但那样**按天分不出来**：那个数只知道会话一共烧了多少，不知道是哪天烧的。
    * 消息上的 `usage` 带 `createdAt`，是唯一能按时间切分的粒度。
    *
-   * 代价是要扫全部消息。数据量级：JsonStore 本来就把全部会话装在内存里（一次 snapshot），
-   * 再多一遍线性遍历聊天的消息不改变量级。真到扛不住（几万条消息）再考虑落一份日聚合表。
+   * 逐会话异步读取并按不可变消息数组 / 会话版本缓存聚合值；重复请求不重扫消息。
    *
    * ## 为什么按「会话最后活跃日」而不是「每条消息各自的日子」
    *
@@ -1000,7 +1054,10 @@ export class AgentDomain {
    * 准确，但一个会话会散在多行里、界面还得把它折叠回去。当前选前者：趋势图看的是
    * 「哪天最费」，跨夜会话的归并误差可接受；真要精确得再改成逐条累加。
    */
-  aggregateUsage(days = 30, limit = 20): UsageSummary {
+  private usageCache = new WeakMap<AgentConversation, { usage: UsageBucket; lastUsedAt: number }>()
+  private messageUsageCache = new WeakMap<AgentChatMessage[], { usage: UsageBucket; lastUsedAt: number }>()
+
+  async aggregateUsage(days = 30, limit = 20): Promise<UsageSummary> {
     const now = Date.now()
     const dayCount = Number.isFinite(days) ? Math.min(Math.max(Math.floor(days), 1), 365) : 30
     // 保留的会话条数：只给「最费的那几个」，够用户认出烧钱的大户就行
@@ -1049,16 +1106,28 @@ export class AgentDomain {
       }
       // 取这个会话**最后一次有 usage 的时间**作为归属日：一个会话只落一行，
       // 而不是每条消息各自落一行（理由见上方注释）
-      let lastUsedAt = 0
-
-      for (const message of conversation.messages) {
-        const usage = message.usage
-        // 只看助手消息：用户消息没有 usage，且把一轮的用量记在助手侧才与模型的口径一致
-        if (!usage || message.role !== 'assistant') continue
-        accumulate(bucket, usage)
-        accumulate(total, usage)
-        if (message.createdAt > lastUsedAt) lastUsedAt = message.createdAt
+      let cached = this.usageCache.get(conversation)
+      if (!cached) {
+        const messages = await messagesForScanAsync(conversation)
+        cached = this.messageUsageCache.get(messages)
+        if (!cached) {
+          cached = { usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, lastUsedAt: 0 }
+          for (let i = 0; i < messages.length; i++) {
+            const message = messages[i]!
+            if (message.usage && message.role === 'assistant') {
+              accumulate(cached.usage, message.usage)
+              cached.lastUsedAt = Math.max(cached.lastUsedAt, message.createdAt)
+            }
+            if (i > 0 && i % 1000 === 0) await new Promise<void>(resolve => setImmediate(resolve))
+          }
+          this.messageUsageCache.set(messages, cached)
+        }
+        this.usageCache.set(conversation, cached)
+        await new Promise<void>(resolve => setImmediate(resolve))
       }
+      const { lastUsedAt } = cached
+      accumulate(bucket, cached.usage)
+      accumulate(total, cached.usage)
 
       if (bucket.totalTokens <= 0) continue
       conversations.push(bucket)
@@ -1110,10 +1179,8 @@ export class AgentDomain {
     /**
      * 工作区校验：**每条会话都必须绑一个登记过的工作区**。
      *
-     * 「不选项目」不是一种归属 —— 那只是输入框上的临时状态，发送时服务端会先建一个
-     * 临时工作区（`ensureScratchWorkspace`，目录在数据目录的
-     * `conversations/<年月日>/<会话 id>`）再建会话。所以这里不需要放行任何哨兵值：
-     * 走到这儿还没有工作区就是调用方漏了那一步。
+     * 「不选项目」不是一种归属 —— 那只是输入框上的临时状态，发送前前端就会拦下并
+     * 提示先选项目；走到这儿还没有工作区就是调用方漏了那一步。
      */
     const knownWorkspace = Boolean(this.getWorkspace(input.workspaceId))
     if (input.id && !prev) {
@@ -1125,8 +1192,9 @@ export class AgentDomain {
     }
 
     const now = Date.now()
-    // acp 会话的消息保存在 agent 侧、本地恒为空：整体覆盖消息对它无意义，直接忽略
+    // ACP 时间线由服务端维护，不接受客户端整份覆盖。
     const isAcp = (input.backend ?? prev?.backend) === 'acp'
+    const replacesHistory = !isAcp && Array.isArray(input.messages)
     /**
      * 查重兜底：同一个 ACP agent 的同一个会话只能绑到**一个**本地会话上。
      * 走到导入弹窗的查重之外还拦一道（别的客户端 / 并发导入），错误信息给人话。
@@ -1135,9 +1203,8 @@ export class AgentDomain {
     if (input.acpSessionId && !prev) {
       const dup = data.conversations.find(
         (c) =>
-          c.backend === 'acp' &&
-          c.configId === input.configId &&
-          c.acpSessionId === input.acpSessionId
+          (c.backend === 'acp' && c.configId === input.configId && c.acpSessionId === input.acpSessionId) ||
+          c.acpBindings?.some((b) => b.agentId === input.configId && b.sessionId === input.acpSessionId)
       )
       if (dup) {
         throw new Error('该 ACP 会话已导入过：同一个 agent 会话只能绑定一个本地会话')
@@ -1148,15 +1215,22 @@ export class AgentDomain {
       input.reasoningEffort !== undefined
         ? normalizeReasoningEffort(input.reasoningEffort)
         : prev?.reasoningEffort
+    const nextContextWindow =
+      input.contextWindow !== undefined
+        ? normalizePositiveWindow(input.contextWindow) ?? prev?.contextWindow
+        : prev?.contextWindow
     const conversation: AgentConversation = {
       id: input.id ?? prev?.id ?? newId(),
       workspaceId: input.workspaceId,
       title: input.title?.trim() || prev?.title || '新会话',
       // 显式给 messages 就整体覆盖（桌面端保存本地真值用）；否则沿用已有
-      messages: isAcp ? [] : Array.isArray(input.messages) ? input.messages : (prev?.messages ?? []),
+      messages: isAcp ? (prev?.messages ?? []) : Array.isArray(input.messages) ? input.messages : (prev?.messages ?? []),
+      ...((!prev && !input.acpSessionId) || prev?.unifiedTimeline ? { unifiedTimeline: true as const } : {}),
+      ...(!replacesHistory && prev?.acpBindings ? { acpBindings: prev.acpBindings } : {}),
       backend: input.backend ?? prev?.backend,
       configId: input.configId ?? prev?.configId,
       modelId: input.modelId ?? prev?.modelId,
+      ...(nextContextWindow !== undefined ? { contextWindow: nextContextWindow } : {}),
       ...(nextReasoningEffort ? { reasoningEffort: nextReasoningEffort } : {}),
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
@@ -1174,6 +1248,7 @@ export class AgentDomain {
         : {}),
       // 「还没被用户看过」的红点标记：不传 = 沿用（见 ConversationInput.unseen）
       ...((input.unseen ?? prev?.unseen) ? { unseen: true } : {}),
+      ...((input.unseen ?? prev?.unseen) && prev?.unseenRunId ? { unseenRunId: prev.unseenRunId } : {}),
       // ACP 运行态：创建时由服务端 session/new 的产物带进来；不传 = 沿用已有
       ...(isAcp
         ? {
@@ -1183,6 +1258,9 @@ export class AgentDomain {
               : {}),
             ...((input.acpThoughtLevel ?? prev?.acpThoughtLevel)
               ? { acpThoughtLevel: input.acpThoughtLevel ?? prev?.acpThoughtLevel }
+              : {}),
+            ...((input.acpOptions ?? prev?.acpOptions)
+              ? { acpOptions: input.acpOptions ?? prev?.acpOptions }
               : {}),
             ...((input.acpPermissionMode ?? prev?.acpPermissionMode)
               ? { acpPermissionMode: input.acpPermissionMode ?? prev?.acpPermissionMode }
@@ -1213,7 +1291,8 @@ export class AgentDomain {
     const next: AgentConversation = {
       ...existing,
       title: title ?? existing.title,
-      messages: [...existing.messages, ...messages],
+      messages: [...existing.messages, ...messages.map((message) => message.agentTarget || message.role !== 'assistant'
+        ? message : { ...message, agentTarget: { backend: existing.backend ?? 'builtin', configId: existing.configId, modelId: existing.modelId } })],
       ...(totalUsage ? { totalUsage } : {}),
       updatedAt: Date.now()
     }
@@ -1260,34 +1339,40 @@ export class AgentDomain {
    * - 新 id、标题 = `原标题（分支）`；**不复制** queuedMessages（新分支从空队列开始）；
    * - 记 `forkedFrom` 元数据，侧栏据此显示「分支自 xxx」。
    *
-   * ACP 会话不支持（历史在外部 agent 进程里，协议上克隆不了上下文）；运行中的会话
-   * 由路由层拦（domain 不持有 run 注册表）。
+   * 只复制统一时间线和用户设置，不复制原生 session / bindings / 同步游标。
+   * ACP 分支首次发送时通过交接建立独立上下文；旧会话必须先迁入历史。
+   * 运行中的会话由路由层拦（domain 不持有 run 注册表）。
    */
   forkConversation(
     id: string,
-    upToMessageId: string,
+    upToMessageId?: string,
     /** 分叉出的新会话所在工作区；缺省 = 原会话的工作区（「签出 + 新建 worktree」时传 worktree 项目的 id） */
     targetWorkspaceId?: string
   ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
-    if (existing.backend === 'acp') {
-      throw new Error('ACP 会话不支持签出（上下文在外部 agent 进程里）')
+    if (existing.backend === 'acp' && !existing.unifiedTimeline) {
+      throw new Error('请先恢复会话历史再签出')
     }
     const workspaceId = targetWorkspaceId ?? existing.workspaceId
     if (!this.getWorkspace(workspaceId)) throw new Error('工作区不存在')
-    const cut = existing.messages.findIndex((m) => m.id === upToMessageId)
+    const cut = upToMessageId === undefined
+      ? existing.messages.length - 1
+      : existing.messages.findIndex((m) => m.id === upToMessageId)
     if (cut < 0) throw new Error('消息不存在')
     const now = Date.now()
-    // 先按普通创建落盘（messages 整体传入），再把分叉专属的字段补上 —— 组合两个
-    // 既有原语，不给 ConversationInput 契约加分叉专用字段
+    // 普通创建只接收设置；历史在领域层从服务端真源复制，避免 ACP 客户端覆盖历史。
     const created = this.saveConversation({
       workspaceId,
       title: `${existing.title}（分支）`,
       backend: existing.backend,
       configId: existing.configId,
       modelId: existing.modelId,
-      messages: existing.messages.slice(0, cut + 1),
+      contextWindow: existing.contextWindow,
+      acpModes: existing.acpModes,
+      acpThoughtLevel: existing.acpThoughtLevel,
+      acpOptions: existing.acpOptions,
+      acpPermissionMode: existing.acpPermissionMode,
       // 思考强度跟着分叉走：分支是「接着这个方向干」，不是一个全新的会话
       reasoningEffort: existing.reasoningEffort,
       mcpServerIds: existing.mcpServerIds,
@@ -1296,8 +1381,10 @@ export class AgentDomain {
     })
     return this.commitConversation({
       ...created,
+      messages: structuredClone(existing.messages.slice(0, cut + 1)),
+      unifiedTimeline: true,
       ...(existing.totalUsage ? { totalUsage: existing.totalUsage } : {}),
-      forkedFrom: { conversationId: id, upToMessageId, createdAt: now }
+      forkedFrom: { conversationId: id, upToMessageId: existing.messages[cut].id, createdAt: now }
     })
   }
 
@@ -1323,17 +1410,49 @@ export class AgentDomain {
   }
 
   /**
-   * 把会话标记成「用户已经看过了」：清掉 `unseen`（定时任务触发的红点）。
+   * 置顶 / 取消置顶会话。
+   *
+   * 置顶只是给会话打一个 `pinnedAt` 时间戳（侧栏据此把它钉在时间线最上面、按置顶时间
+   * 倒序排，见 `sidebar-conversations.ts`），**不动 `updatedAt`**：与归档同一个理由 ——
+   * 置顶是「排序」不是「说话」，动了 `updatedAt` 会让取消置顶的会话掉到列表很下面。
+   *
+   * 重复置顶**刷新时间戳**（再钉一次 = 排到最前，与终端历史的「去重置顶」同口径）；
+   * 已经没置顶时再取消是无副作用的空操作（不写盘）。
+   */
+  setConversationPinned(id: string, pinned: boolean): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    if (!pinned && !existing.pinnedAt) return existing
+    const next: AgentConversation = {
+      ...existing,
+      // `undefined` 会在 JSON 落盘时被丢弃 = 清除
+      pinnedAt: pinned ? Date.now() : undefined
+    }
+    return this.commitConversation(next)
+  }
+
+  /** 一轮结束后复用现有红点；不依赖在线客户端，也不改变会话排序。 */
+  markConversationUnseen(id: string, runId?: string): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    if (existing.unseen && existing.unseenRunId === runId) return existing
+    return this.commitConversation({ ...existing, unseen: true, unseenRunId: runId })
+  }
+
+  /**
+   * 把会话标记成「用户已经看过了」：清掉 `unseen`（未查看内容的红点）。
    *
    * 幂等且**不动 `updatedAt`**：点开一个会话会让列表按最近更新重排的话，用户只是
    * 「看一眼就跑完的任务」，那个会话就莫名跳到项目最上面。已经清过就直接返回，不写盘。
    */
-  markConversationSeen(id: string): AgentConversation {
+  markConversationSeen(id: string, observedRunId?: string | null): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
     if (!existing.unseen) return existing
+    // undefined = 兼容旧客户端无条件确认；null = 看到了尚无轮次标记的定时任务新会话。
+    if (observedRunId !== undefined && (existing.unseenRunId ?? null) !== observedRunId) return existing
     // 解构丢弃 `unseen`（`undefined` 落盘时字段消失 = 清除，与其他可选字段同一手法）
-    const { unseen: _cleared, ...rest } = existing
+    const { unseen: _cleared, unseenRunId: _clearedRun, ...rest } = existing
     return this.commitConversation(rest)
   }
 
@@ -1345,8 +1464,11 @@ export class AgentDomain {
    * - 去重 + 剔除空串，避免前端重复点选把清单写脏；
    * - 剔除**已不存在的** server id（设置里被删掉的）：留着也不会被接上，纯垃圾数据。
    *
-   * ⚠️ acp 会话的 `configId`（= agent）在创建时就锁定了：这里拒绝换 agent，
-   * 只允许换 `modelId`（agent 自己广告的模型，经 session/set_config_option 下发）。
+   * 切换目标只切活动绑定；历史、应用会话 id 与各 Agent 的续接点不变。
+   *
+   * 刻意**不动 `updatedAt`**：切模型 / 思考强度 / 上下文窗口是配置操作，不是一次对话。
+   * 侧栏按 `updatedAt` 倒序排，刷新它会让用户只是换了个模型的会话跳到列表最上面。
+   * 会话的更新时间只由真正的对话事件推进——发新消息与消息收尾都走 `appendMessages`。
    */
   setConversationTarget(
     id: string,
@@ -1354,6 +1476,7 @@ export class AgentDomain {
       backend?: AgentConversation['backend'] | null
       configId?: string | null
       modelId?: string | null
+      contextWindow?: number | null
       reasoningEffort?: AgentConversation['reasoningEffort'] | null
       mcpServerIds?: string[] | null
       acpPermissionMode?: AcpPermissionMode | null
@@ -1363,14 +1486,31 @@ export class AgentDomain {
   ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
-    if (
-      existing.backend === 'acp' &&
-      target.configId !== undefined &&
-      target.configId !== null &&
-      target.configId !== existing.configId
-    ) {
-      throw new Error('ACP 会话已绑定 agent，不支持切换；要换 agent 请新建会话')
+    const backend = target.backend === undefined ? existing.backend : target.backend ?? undefined
+    const configId = target.configId === undefined ? existing.configId : target.configId ?? undefined
+    const changed = backend !== existing.backend || (backend === 'acp' && configId !== existing.configId)
+    if (changed && existing.backend === 'acp' && !existing.unifiedTimeline && existing.acpSessionId) {
+      throw new Error('切换 Agent 前必须先恢复原会话历史')
     }
+    if (backend === 'acp') {
+      const workspace = this.getWorkspace(existing.workspaceId)
+      if (!workspace?.path || workspace.remote || workspace.container) {
+        throw new Error('外部 Agent（ACP）只能用于有目录的本地工作区')
+      }
+      if (configId) this.resolveAcpAgent(configId)
+    }
+    const bindings = [...(existing.acpBindings ?? [])]
+    if (changed && existing.backend === 'acp' && existing.configId) {
+      const index = bindings.findIndex((binding) => binding.agentId === existing.configId)
+      const saved = {
+        ...(index >= 0 ? bindings[index] : {}), agentId: existing.configId,
+        sessionId: existing.acpSessionId, modes: existing.acpModes,
+        thoughtLevel: existing.acpThoughtLevel, options: existing.acpOptions, modelId: existing.modelId,
+      }
+      if (index >= 0) bindings[index] = saved
+      else bindings.push(saved)
+    }
+    const binding = changed && backend === 'acp' ? bindings.find((b) => b.agentId === configId) : undefined
     // 只保留真实存在的 MCP server（顺带去重 / 去空）。三态与其它字段一致：
     // `undefined` = 不动；`null` = 清除（等价于 `[]`）；数组 = 全量覆盖。
     const knownMcpIds = new Set(this.listMcpServers().map((s) => s.id))
@@ -1382,11 +1522,27 @@ export class AgentDomain {
               (target.mcpServerIds ?? []).filter((x) => x && knownMcpIds.has(x))
             )
           ]
+    const nextContextWindow =
+      target.contextWindow === undefined
+        ? existing.contextWindow
+        : target.contextWindow === null
+          ? undefined
+          : normalizePositiveWindow(target.contextWindow)
     const next: AgentConversation = {
       ...existing,
+      ...(changed ? {
+        unifiedTimeline: true as const,
+        acpBindings: bindings,
+        acpSessionId: binding?.sessionId,
+        acpModes: binding?.modes,
+        acpThoughtLevel: binding?.thoughtLevel,
+        acpOptions: binding?.options,
+        acpContextUsage: undefined,
+      } : {}),
       backend: target.backend === undefined ? existing.backend : (target.backend ?? undefined),
       configId: target.configId === undefined ? existing.configId : (target.configId ?? undefined),
-      modelId: target.modelId === undefined ? existing.modelId : (target.modelId ?? undefined),
+      modelId: target.modelId === undefined ? (changed ? binding?.modelId : existing.modelId) : (target.modelId ?? undefined),
+      contextWindow: nextContextWindow,
       // 思考强度：`undefined` = 不动；`null` = 清除（跟随模型默认）。非法值一律当清除。
       ...(target.reasoningEffort !== undefined
         ? { reasoningEffort: normalizeReasoningEffort(target.reasoningEffort) }
@@ -1406,7 +1562,7 @@ export class AgentDomain {
               : undefined
           }
         : {}),
-      updatedAt: Date.now()
+      // 不动 updatedAt：配置操作不该让会话在侧栏跳位（见方法注释）
     }
     return this.commitConversation(next)
   }
@@ -1423,7 +1579,12 @@ export class AgentDomain {
    */
   setAcpSessionState(
     id: string,
-    patch: { acpModes?: AcpModesState | null; acpThoughtLevel?: AcpThoughtLevelState | null }
+    patch: {
+      acpModes?: AcpModesState | null
+      acpThoughtLevel?: AcpThoughtLevelState | null
+      /** 其它 configOptions（permission mode / sandbox / multitask 这类） */
+      acpOptions?: AcpConfigOptionsState | null
+    }
   ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
@@ -1445,11 +1606,15 @@ export class AgentDomain {
     const thoughtSame =
       patch.acpThoughtLevel === undefined ||
       JSON.stringify(patch.acpThoughtLevel ?? undefined) === JSON.stringify(existing.acpThoughtLevel)
-    if (modesSame && thoughtSame) return existing
+    const optionsSame =
+      patch.acpOptions === undefined ||
+      JSON.stringify(patch.acpOptions ?? undefined) === JSON.stringify(existing.acpOptions)
+    if (modesSame && thoughtSame && optionsSame) return existing
     const next: AgentConversation = {
       ...existing,
       ...(patch.acpModes !== undefined ? { acpModes: patch.acpModes ?? undefined } : {}),
-      ...(patch.acpThoughtLevel !== undefined ? { acpThoughtLevel: patch.acpThoughtLevel ?? undefined } : {})
+      ...(patch.acpThoughtLevel !== undefined ? { acpThoughtLevel: patch.acpThoughtLevel ?? undefined } : {}),
+      ...(patch.acpOptions !== undefined ? { acpOptions: patch.acpOptions ?? undefined } : {})
     }
     return this.commitConversation(next)
   }
@@ -1477,26 +1642,33 @@ export class AgentDomain {
   bindAcpSession(id: string, acpSessionId: string): void {
     const existing = this.getConversation(id)
     if (!existing || existing.backend !== 'acp') return
-    if (existing.acpSessionId === acpSessionId) return
-    this.commitConversation({ ...existing, acpSessionId, updatedAt: Date.now() })
+    if (existing.acpSessionId === acpSessionId && existing.acpBindings?.some((b) => b.agentId === existing.configId && b.sessionId === acpSessionId)) return
+    this.updateAcpBinding(id, existing.configId!, { sessionId: acpSessionId })
   }
 
-  /**
-   * 覆盖待发送队列（**全量覆盖**；拖拽排序后前端把整个新清单发来）。
-   *
-   * 数组顺序就是发送顺序 —— 泵（前端）只按顺序取，服务端不参与调度，只管存。
-   * 空数组 = 清空（字段写回 undefined，不留空数组）。
-   */
-  setConversationQueue(id: string, items: QueuedMessage[]): AgentConversation {
-    const existing = this.getConversation(id)
-    if (!existing) throw new Error('会话不存在')
-    const nextQueue = sanitizeQueue(items)
-    const next: AgentConversation = {
-      ...existing,
-      ...(nextQueue.length ? { queuedMessages: nextQueue } : { queuedMessages: undefined }),
-      updatedAt: Date.now()
+  /** 服务端交接账本；pending 在发给外部进程前先 flush，结果不确定时不复用原生会话。 */
+  updateAcpBinding(id: string, agentId: string, patch: Partial<NonNullable<AgentConversation['acpBindings']>[number]>): void {
+    const conversation = this.getConversation(id)
+    if (!conversation) return
+    const bindings = [...(conversation.acpBindings ?? [])]
+    const index = bindings.findIndex((binding) => binding.agentId === agentId)
+    const next = { ...(index >= 0 ? bindings[index] : {}), ...patch, agentId }
+    if (index >= 0) bindings[index] = next
+    else bindings.push(next)
+    this.commitConversation({ ...conversation, acpBindings: bindings,
+      ...(conversation.backend === 'acp' && conversation.configId === agentId ? { acpSessionId: next.sessionId } : {}) })
+  }
+
+  /** 旧 ACP 只允许首次从原生回放迁入；之后外部单条时间线不得覆盖应用时间线。 */
+  adoptAcpTimeline(id: string, messages: AgentChatMessage[]): void {
+    const conversation = this.getConversation(id)
+    if (!conversation || conversation.unifiedTimeline) return
+    this.commitConversation({ ...conversation, messages, unifiedTimeline: true })
+    if (conversation.configId && conversation.acpSessionId) {
+      this.updateAcpBinding(id, conversation.configId, {
+        sessionId: conversation.acpSessionId, coveredThrough: messages.at(-1)?.id,
+      })
     }
-    return this.commitConversation(next)
   }
 
   /** 读待发送队列（缺字段 / 脏数据一律归一成空数组） */
@@ -1505,17 +1677,126 @@ export class AgentDomain {
     return existing ? sanitizeQueue(existing.queuedMessages) : []
   }
 
+  /** 旧客户端兼容的全量覆盖；已派发的 id 永远不能被整表回写复活。 */
+  setConversationQueue(id: string, items: QueuedMessage[]): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    const dispatched = new Set(existing.queueDispatchedIds ?? [])
+    const nextQueue = sanitizeQueue(items).filter((item) => !dispatched.has(item.id))
+    // 不动 updatedAt：更新队列是状态操作，不是一次对话（见 setConversationTarget 注释）
+    return this.commitConversation({
+      ...existing,
+      ...(nextQueue.length ? { queuedMessages: nextQueue } : { queuedMessages: undefined })
+    })
+  }
+
+  /** 队列与服务端自动续发状态的权威快照。 */
+  getConversationQueueState(id: string): {
+    items: QueuedMessage[]
+    paused: boolean
+    pausedReason: 'failed' | null
+  } {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    return {
+      items: sanitizeQueue(existing.queuedMessages),
+      paused: existing.queuePaused === true,
+      pausedReason: existing.queuePausedReason ?? null
+    }
+  }
+
+  /** 按操作意图更新队列，避免多端整表覆盖互相丢消息。 */
+  mutateConversationQueue(id: string, operations: ConversationQueueOperation[]): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    let items = sanitizeQueue(existing.queuedMessages)
+    let paused = existing.queuePaused === true
+    let pausedReason = existing.queuePausedReason
+    const dispatched = new Set(existing.queueDispatchedIds ?? [])
+
+    for (const operation of operations) {
+      switch (operation.type) {
+        case 'enqueue':
+          if (!dispatched.has(operation.item.id) && !items.some((item) => item.id === operation.item.id)) {
+            items = sanitizeQueue([...items, operation.item])
+          }
+          break
+        case 'remove':
+          items = items.filter((item) => item.id !== operation.id)
+          break
+        case 'update':
+          items = sanitizeQueue(items.map((item) => item.id === operation.item.id
+            ? operation.item
+            : item
+          ))
+          break
+        case 'reorder': {
+          const index = new Map(items.map((item) => [item.id, item]))
+          const ordered = operation.ids.flatMap((itemId) => {
+            const item = index.get(itemId)
+            if (!item) return []
+            index.delete(itemId)
+            return [item]
+          })
+          items = [...ordered, ...index.values()]
+          break
+        }
+        case 'clear':
+          items = []
+          pausedReason = undefined
+          break
+        case 'pause':
+          paused = operation.paused
+          if (!paused) pausedReason = undefined
+          break
+      }
+    }
+
+    const next: AgentConversation = {
+      ...existing,
+      ...(items.length ? { queuedMessages: items } : { queuedMessages: undefined }),
+      ...(paused ? { queuePaused: true } : { queuePaused: undefined }),
+      ...(pausedReason ? { queuePausedReason: pausedReason } : { queuePausedReason: undefined })
+    }
+    return this.commitConversation(next)
+  }
+
+  /** 服务端启动队列项后原子出队并记账，阻止旧客户端缓存将它复活。 */
+  markConversationQueueItemDispatched(id: string, itemId: string): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    const dispatched = [...new Set([...(existing.queueDispatchedIds ?? []), itemId])].slice(-512)
+    const next: AgentConversation = {
+      ...existing,
+      queuedMessages: sanitizeQueue(existing.queuedMessages).filter((item) => item.id !== itemId),
+      queueDispatchedIds: dispatched,
+      queuePausedReason: undefined
+    }
+    if (!next.queuedMessages?.length) next.queuedMessages = undefined
+    return this.commitConversation(next)
+  }
+
+  /** 自动队列失败停链；剩余消息留在队列里，显式恢复后才重试。 */
+  setConversationQueueFailure(id: string): AgentConversation {
+    const existing = this.getConversation(id)
+    if (!existing) throw new Error('会话不存在')
+    if (existing.queuePausedReason === 'failed') return existing
+    return this.commitConversation({ ...existing, queuePausedReason: 'failed' })
+  }
+
   /** 清空会话（保留会话本身，删掉全部消息；保留标题与后端配置） */
   clearConversation(id: string): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
-    // acp 会话的消息在 agent 侧：本地没有可清的东西，「清空」= 语义不成立
+    // ACP 目标暂保留原有编辑限制；切到内置后编辑会作废全部原生续接点。
     if (existing.backend === 'acp') {
       throw new Error('ACP 会话的消息保存在 agent 侧，本地不支持清空；要重新开始请新建会话')
     }
     const next: AgentConversation = {
       ...existing,
       messages: [],
+      acpBindings: undefined,
+      acpSessionId: undefined,
       totalUsage: undefined,
       updatedAt: Date.now()
     }
@@ -1538,7 +1819,7 @@ export class AgentDomain {
   deleteMessage(id: string, messageId: string): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
-    // acp 会话的消息在 agent 侧，本地没有可删的对象
+    // ACP 目标暂保留原有编辑限制，不能只删本地而保留未裁剪的原生历史。
     if (existing.backend === 'acp') {
       throw new Error('ACP 会话的消息保存在 agent 侧，本地不支持删除单条消息')
     }
@@ -1547,6 +1828,8 @@ export class AgentDomain {
     const next: AgentConversation = {
       ...existing,
       messages: kept,
+      acpBindings: undefined,
+      acpSessionId: undefined,
       updatedAt: Date.now()
     }
     return this.commitConversation(next)
@@ -1571,6 +1854,8 @@ export class AgentDomain {
     const next: AgentConversation = {
       ...existing,
       messages: kept,
+      acpBindings: undefined,
+      acpSessionId: undefined,
       updatedAt: Date.now()
     }
     return this.commitConversation(next)

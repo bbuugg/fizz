@@ -9,20 +9,98 @@
  * 2. 启动装配能扫到这份目录（主机 / 工作区记录都不参与）；
  * 3. 本地工作区缺失目录时的兜底语义**逐字不变**。
  */
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
 import type { AgentWorkspace } from '@fizz/contracts/types'
 import {
   conversationRootFor,
   fallbackConversationRoot,
   listRemoteConversations,
   remoteConversationRoot,
-  writeConversation
+  writeConversation,
+  messagesForScanAsync,
+  readConversationDir
 } from './conversation-store'
 import { AgentDomain } from './domain'
 import { JsonStore } from './store'
+
+/** 防回归：落盘不能把调用方的不可变快照改成会随磁盘变化的访问器。 */
+it('写盘不改写消息属性，旧快照与新历史相互隔离', async () => {
+  const root = fallbackConversationRoot(dataDir)
+  const messages = [{ id: 'm', role: 'user' as const, createdAt: 1, parts: [] }]
+  const old = { id: 'snapshot', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2, messages }
+  await writeConversation(root, old)
+  expect(Object.getOwnPropertyDescriptor(old, 'messages')?.value).toBe(messages)
+  const next = { ...old, messages: [...messages, { ...messages[0], id: 'new' }] }
+  await writeConversation(root, next)
+  expect(old.messages).toBe(messages)
+  expect(old.messages).toHaveLength(1)
+})
+
+describe('历史存储扩展性', () => {
+  it('旧格式迁移保留全部消息，失败保留原文件，下次扫描可重试', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const dir = join(root, 'legacy')
+    await mkdir(dir, { recursive: true })
+    const legacy = { version: 1, id: 'legacy', workspaceId: 'w', title: 'legacy', createdAt: 1, updatedAt: 2,
+      messages: [{ id: 'm', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'keep me' }] }] }
+    await fs.writeFile(join(dir, 'conversation.json'), JSON.stringify(legacy))
+    const writer = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(new Error('disk full'))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect((await readConversationDir(dir))?.messages).toEqual(legacy.messages)
+      expect(JSON.parse(await fs.readFile(join(dir, 'conversation.json'), 'utf8'))).toEqual(legacy)
+    } finally { writer.mockRestore(); log.mockRestore() }
+    expect((await readConversationDir(dir))?.messages).toEqual(legacy.messages)
+    expect(JSON.parse(await fs.readFile(join(dir, 'conversation.json'), 'utf8'))).toMatchObject({ version: 2, messageCount: 1 })
+    expect((await readConversationDir(dir))?.messages).toEqual(legacy.messages)
+  })
+  it('尚未读取正文的旧快照也不能随同路径后续写盘漂移', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const conversation = { id: 'unread', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2,
+      messages: [{ id: 'old', role: 'user' as const, createdAt: 1, parts: [] }] }
+    await writeConversation(root, conversation)
+    const loaded = (await readConversationDir(join(root, 'unread')))!
+    await writeConversation(root, { ...conversation, messages: [{ ...conversation.messages[0]!, id: 'new' }] })
+    expect(loaded.messages[0]?.id).toBe('old')
+  })
+  it('异步检索不把扫过的历史固定到索引，失败后可以重试', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const conversation = { id: 'scan', workspaceId: 'w', title: 'scan', createdAt: 1, updatedAt: 2,
+      messages: [{ id: 'm', role: 'user' as const, createdAt: 1, parts: [] }] }
+    await writeConversation(root, conversation)
+    const loaded = (await readConversationDir(join(root, 'scan')))!
+    const reader = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('temporary read error'))
+    try {
+      await expect(messagesForScanAsync(loaded)).rejects.toThrow('temporary read error')
+      expect(await messagesForScanAsync(loaded)).toEqual(conversation.messages)
+      expect(Object.getOwnPropertyDescriptor(loaded, 'messages')?.get).toBeTypeOf('function')
+    } finally { reader.mockRestore() }
+  })
+  it('扫描与摘要不读取消息体，元数据修改不重写消息文件', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const conversation = { id: 'lazy', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2,
+      messages: [{ id: 'm', role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: 'history' }] }] }
+    await writeConversation(root, conversation)
+    expect(JSON.parse(await fs.readFile(join(root, 'lazy', 'conversation.json'), 'utf8'))).not.toHaveProperty('messages')
+    const reader = vi.spyOn(fs, 'readFile')
+    try {
+      const store = await JsonStore.open(dataDir)
+      expect(new AgentDomain(store).listConversations()[0].messageCount).toBe(1)
+      expect(reader.mock.calls.some(([path]) => String(path).endsWith('/messages.json'))).toBe(false)
+      const loaded = new AgentDomain(store).getConversation('lazy')!
+      expect(loaded.messages).toEqual(conversation.messages)
+      const writer = vi.spyOn(fs, 'writeFile')
+      try {
+        await writeConversation(root, { ...loaded, title: 'new' })
+        expect(writer.mock.calls.some(([path]) => String(path).endsWith('/messages.json.tmp'))).toBe(false)
+      } finally { writer.mockRestore() }
+    } finally { reader.mockRestore() }
+  })
+})
 
 let dataDir: string
 
@@ -86,8 +164,37 @@ describe('远端会话的落盘与启动装配', () => {
     await reopened.flush()
   })
 
-  it('writeConversation 写进远端根后，listRemoteConversations 立刻能扫到', async () => {
-    const { root } = await conversationRootFor(remoteWorkspace('w9'), dataDir, { create: true })
+  /**
+   * 防回归：`pinnedAt` 在 `ConversationDataFile` 的**白名单**里（写盘 / 读盘各一处），
+   * 漏一处就是「重启后置顶全没了」；另外置顶不能刷新 `updatedAt`（它只是排序动作），
+   * 否则取消置顶的会话会掉到列表很下面。
+   */
+  it('置顶时间随会话落盘、重启后读回，且不动 updatedAt', async () => {
+    const store = await JsonStore.open(dataDir)
+    const domain = new AgentDomain(store)
+    const projectDir = join(dataDir, 'pin-proj')
+    await mkdir(projectDir, { recursive: true })
+    const ws = await domain.addWorkspace({ path: projectDir })
+    const conversation = domain.saveConversation({ workspaceId: ws.id, title: '要钉住的' })
+
+    const pinned = domain.setConversationPinned(conversation.id, true)
+    expect(typeof pinned.pinnedAt).toBe('number')
+    expect(pinned.updatedAt).toBe(conversation.updatedAt)
+    await store.flush()
+
+    const reopened = await JsonStore.open(dataDir)
+    const reloaded = new AgentDomain(reopened)
+    expect(reloaded.getConversation(conversation.id)?.pinnedAt).toBe(pinned.pinnedAt)
+
+    // 取消置顶 = 清字段（落盘丢弃 undefined），重启后回到「没钉过」
+    reloaded.setConversationPinned(conversation.id, false)
+    await reopened.flush()
+    const third = await JsonStore.open(dataDir)
+    expect(new AgentDomain(third).getConversation(conversation.id)?.pinnedAt).toBeUndefined()
+    await third.flush()
+  })
+
+  it('writeConversation 写进远端根后，listRemoteConversations 立刻能扫到', async () => {    const { root } = await conversationRootFor(remoteWorkspace('w9'), dataDir, { create: true })
     await writeConversation(root, {
       id: 'c9',
       workspaceId: 'w9',

@@ -18,22 +18,14 @@
  * 只剩对话一块，`view-state.ts` 也一并删了。**别再为了「以后可能加视图」把它加回来** ——
  * 单视图时那层状态唯一的作用是让每个入口都多写一句 `setActiveView('chat')`。
  */
-import { createContext, useContext } from 'react'
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'
-import type { NewInWorkspaceKind } from '@fizz/agent-kit/shared/lib/new-in-workspace'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
 import type { FilePanelTab, PanelSession, PanelTabKey, SideTabKey } from '@fizz/agent-kit/shared/lib/panel-session'
-
-/**
- * 「新建弹窗」的目标种类 —— 直接复用侧栏的 `NewInWorkspaceKind`：
- * 两边本来描述的就是同一批入口（会话 / 工作区），
- * 之前各写一份字面量联合，新增一项就要改三处、漏一处就是类型报错或弹错窗。
- */
-export type NewDialogKind = NewInWorkspaceKind
 
 export interface AppContextValue {
   /** 数据层（连接 / 工作区 / 会话 / 消息 / 模型 / 技能…） */
@@ -62,13 +54,6 @@ export interface AppContextValue {
    * 返回**是否真删掉了**：失败时弹窗不该关，留给用户重试。
    */
   deleteConversation: (conversationId: string) => Promise<boolean>
-  /** 项目树「新建」弹窗的目标（状态放这里天然互斥） */
-  newTarget: {
-    kind: NewDialogKind
-    workspaceId: string
-  } | null
-  openNewDialog: (kind: NewDialogKind, workspaceId: string) => void
-  closeNewDialog: () => void
   /**
    * 「打开设置并落到某个分组」的请求 —— **只有 `apps/mobile` 会用到非 null 值**
    * （它的设置是整页 `SettingsPage`，需要「请求了哪一页」来决定首屏落点）。
@@ -171,11 +156,11 @@ export interface AppContextValue {
   /** 指定标签的顶栏「终端」主按钮语义 */
   toggleTerminalPanelOf: (key: string) => void
   /** 打开一个文件标签（同 path 复用、只激活不重读）；返回标签 key */
-  openFileTabOf: (key: string, path: string) => string | null
+  openFileTabOf: (key: string, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }) => string | null
   /** 打开一个 git diff 标签（工作区 / 暂存） */
-  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean) => string | null
+  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean, openPath?: string) => string | null
   /** 打开一个历史提交的 diff 标签（只读快照） */
-  openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[]) => string | null
+  openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[], openPath?: string) => string | null
   /** 就地改一颗文件标签的内容 / 视图状态 */
   patchFileTabOf: (key: string, tabKey: string, patch: Partial<FilePanelTab>) => void
   /** 裸关一颗文件标签（程序性动作，不弹确认） */
@@ -215,11 +200,70 @@ export interface AppContextValue {
   canTerminal: boolean
 }
 
+/**
+ * 面板内容要用的动作与设备信息，独立于焦点会话的全局应用投影。
+ * 面板现场变更按标签订阅，切换焦点不广播给所有面板内容。
+ */
+export type ConversationPanelContextValue = Pick<
+  AppContextValue,
+  | 'terminalShells'
+  | 'defaultTerminalShellId'
+  | 'handleTerminalReady'
+  | 'openSettingsTab'
+  | 'setQuickManageOpen'
+  | 'panelOf'
+  | 'patchPanelOf'
+  | 'showSideTabOf'
+  | 'toggleSideTabOf'
+  | 'closeSideTabOf'
+  | 'collapseSidePanelOf'
+  | 'toggleSidePanelOf'
+  | 'reorderSideTabOf'
+  | 'openTerminalTabOf'
+  | 'toggleTerminalPanelOf'
+  | 'openFileTabOf'
+  | 'openDiffTabOf'
+  | 'openCommitDiffTabOf'
+  | 'patchFileTabOf'
+  | 'closeFileTabOf'
+  | 'requestCloseFileTabOf'
+  | 'remapFileTabsOf'
+  | 'closeFilesOf'
+> & {
+  runQuickCommand: (command: string, panelKey?: string, workspaceId?: string) => Promise<void>
+  sshHosts: AppContextValue['app']['sshHosts']
+  sftpRealpath: AppContextValue['app']['sftpRealpath']
+  quickSnapshots: Record<string, WorkspaceConfigSnapshot | null>
+  subscribePanelSession: (key: string, listener: () => void) => () => void
+}
+
 export const AppContext = createContext<AppContextValue | null>(null)
+export const ConversationPanelContext = createContext<ConversationPanelContextValue | null>(null)
 
 /** 各页面 / 外壳取应用状态。必须在 `AppProvider` 之下使用。 */
 export function useAppContext(): AppContextValue {
   const value = useContext(AppContext)
   if (!value) throw new Error('useAppContext 必须在 <AppProvider> 内使用')
   return value
+}
+
+/** 对话标签及其子面板使用的稳定动作上下文。 */
+export function useConversationPanelContext(): ConversationPanelContextValue {
+  const value = useContext(ConversationPanelContext)
+  if (!value) throw new Error('useConversationPanelContext 必须在 <AppProvider> 内使用')
+  return value
+}
+
+/** 只订阅指定标签的面板现场，避免一个会话保存文件时重渲其它隐藏会话。 */
+export function useConversationPanelSession(key: string | undefined): PanelSession | undefined {
+  const { subscribePanelSession, panelOf } = useConversationPanelContext()
+  const subscribe = useCallback(
+    (listener: () => void) => key ? subscribePanelSession(key, listener) : () => {},
+    [subscribePanelSession, key],
+  )
+  const getSnapshot = useCallback(
+    () => key ? panelOf(key) : undefined,
+    [panelOf, key],
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

@@ -33,11 +33,11 @@ describe('trackContainerCommandStop', () => {
     const stops = new Map<string, () => void>()
     const noop = vi.fn()
     trackContainerCommandStop({
-      type: 'tool-call', toolCallId: 'shell-1', toolName: 'shell', input: '{}'
+      type: 'tool-call', toolCallId: 'command-1', toolName: 'run_command', input: '{}'
     }, stops, noop)
     trackContainerCommandStop({
-      type: 'tool-result', toolCallId: 'shell-1', toolName: 'shell', output: 'done'
+      type: 'tool-result', toolCallId: 'command-1', toolName: 'run_command', output: 'done'
     }, stops, noop)
-    expect(stops.has('shell-1')).toBe(false)
+    expect(stops.has('command-1')).toBe(false)
   })
 })

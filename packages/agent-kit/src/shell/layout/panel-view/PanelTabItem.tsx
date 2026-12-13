@@ -351,6 +351,17 @@ export function PanelTabItem({
             关闭右侧标签
           </ContextMenuItem>
         )}
+        {/*
+          「关闭全部标签」：关的是**本组**的全部标签（包括当前这颗），不是整个视图 ——
+          多组分屏时另外几组原样留着。与「关闭整个组」的区别只是语义入口：单组时
+          `canCloseGroup` 为假、那条不显示，而「把这一组清空」在只有一组时同样需要。
+          只剩一个标签时它和上面的「关闭」完全等价，不再重复列一条。
+        */}
+        {tabCount > 1 && (
+          <ContextMenuItem onSelect={() => onClose(groupTabIds)}>
+            关闭全部标签
+          </ContextMenuItem>
+        )}
         {canCloseGroup && (
           <>
             <ContextMenuSeparator />

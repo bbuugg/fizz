@@ -7,11 +7,14 @@
  *
  * ## 渐变底是可选的，别默认加
  *
- * 名字用 `pe-*` 让出一段，但不同行的让位时机不同：git 行是**hover 就一律让位**
- * （`group-hover/row:pe-*`），此时浮层再自带底色，就会把行的 hover 底色（`hover:bg-foreground/10`）
- * 在行尾盖掉一截，看着像灰底断了一块 —— 旧 `ChangeRow` 特意去掉底色正是为此。
- * 真正需要遮住短名字尾巴的场景（`PanelTab` 只在截断时才让位）由调用方自己传
- * `bg-gradient-to-l from-* from-70% to-transparent`，这里不替所有行做决定。
+ * 名字用 `pe-*` 让出一段，但「让位」和「遮底」是两件不同的事：让位靠 `pe-*` 把文字
+ * 截在浮层左边，遮底靠浮层自己的 `from-*` 渐变盖住滚动时从按钮下面扫过去的尾巴。
+ *
+ * 需要哪种由调用方决定，这里不替所有行做决定：
+ * - git 面板的文件行 / 目录行、标签条上的标签：行在滚动容器里，文字会从按钮底下穿过，
+ *   所以传 `bg-gradient-to-l from-surface-1（或 from-background）from-70% to-transparent`；
+ * - 代价是渐变的不透明段会盖掉行的 hover 底色一截（`hover:bg-foreground/10`），
+ *   静态不滚动的行可以不加。
  *
  * ## group 必须是**命名** group
  *
@@ -25,7 +28,7 @@
  * 基座的 `opacity-0` 会让按钮**永远隐形**。所以浮层补 `[@media(hover:none)]` 常显 ——
  * 判的是**能力**而不是视口宽度（触屏笔记本既窄又有鼠标）。
  */
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 
@@ -72,23 +75,30 @@ export function RowHoverActions({
  * 名字那个元素必须带 `data-name-text`（`hover-reveal.ts` 靠它定位）。
  * 行自己的布局类（高度 / 间距 / hover 底色）从 `className` 传进来。
  */
-export function HoverRevealRow({
-  actions,
-  actionsClassName,
-  className,
-  children,
-  onMouseEnter,
-  onMouseLeave,
-  ...rest
-}: ComponentPropsWithoutRef<'div'> & {
-  /** 右侧浮层内容；不传就只保留名字跑马灯 */
-  actions?: ReactNode
-  /** 浮层自己的类名（覆盖渐变取色 / 内边距） */
-  actionsClassName?: string
-}) {
+export const HoverRevealRow = forwardRef<
+  HTMLDivElement,
+  ComponentPropsWithoutRef<'div'> & {
+    /** 右侧浮层内容；不传就只保留名字跑马灯 */
+    actions?: ReactNode
+    /** 浮层自己的类名（覆盖渐变取色 / 内边距） */
+    actionsClassName?: string
+  }
+>(function HoverRevealRow(
+  {
+    actions,
+    actionsClassName,
+    className,
+    children,
+    onMouseEnter,
+    onMouseLeave,
+    ...rest
+  },
+  ref
+) {
   return (
     <div
       {...rest}
+      ref={ref}
       onMouseEnter={(event) => {
         onMouseEnter?.(event)
         revealTruncatedName(event.currentTarget)
@@ -103,4 +113,4 @@ export function HoverRevealRow({
       {actions != null && <RowHoverActions className={actionsClassName}>{actions}</RowHoverActions>}
     </div>
   )
-}
+})

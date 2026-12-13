@@ -19,6 +19,7 @@ import {
   Presentation,
   type LucideIcon
 } from 'lucide-react'
+import { isEditable, previewKindOf } from '@fizz/agent-kit/shared/lib/preview'
 
 /** 文件大类（决定图标、预览方式、能否当文本编辑） */
 export type FileKind =
@@ -161,6 +162,20 @@ export function canPreview(kind: FileKind): boolean {
 /** 能不能当文本就地编辑（预览里的「编辑」按钮） */
 export function isTextual(kind: FileKind): boolean {
   return kind === 'text' || kind === 'code' || kind === 'markdown'
+}
+
+/**
+ * 能不能用 Monaco 打开编辑。
+ *
+ * 比 `isTextual` 宽一点，口径与工作区文件面板对齐：
+ * - svg 在文件管理器里按图片预览，但它本身是文本，可以编辑；
+ * - 未知扩展名（`.vue`、无扩展名脚本…）按普通文本处理 —— 真二进制由 `/api/files/read`
+ *   的 NUL 判定挡在保存之前，不会把乱码写回磁盘。
+ */
+export function canEditText(name: string, kind: FileKind): boolean {
+  if (isTextual(kind)) return true
+  if (kind === 'image' && extOf(name) === 'svg') return true
+  return kind === 'other' && isEditable(previewKindOf(name))
 }
 
 /** 类型 → 图标 + 配色（配色走 Tailwind 语义色，深浅主题都不用单独适配） */

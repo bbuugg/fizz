@@ -1,6 +1,6 @@
 {
   "name": "fizz",
-  "version": "0.0.42",
+  "version": "0.0.43",
   "description": "Fizz",
   "private": true,
   "type": "module",
@@ -14,6 +14,7 @@
     "check:scope": "node scripts/check-conversation-scope.mjs",
     "version:set": "node scripts/version.mjs",
     "ui:add": "shadcn add -c packages/ui",
+    "icons": "node scripts/generate-icons.mjs",
     "copy:monaco": "node scripts/copy-monaco.cjs",
     "build:plugins": "node scripts/build-plugin-client.mjs",
     "dev:web": "npm run copy:monaco && vite -c apps/web/vite.config.ts",

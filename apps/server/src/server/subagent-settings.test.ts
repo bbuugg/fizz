@@ -22,10 +22,10 @@ describe('builtinSubagentViews', () => {
       enabled: [],
       overrides: {
         explorer: { id: 'explorer', name: '新名', description: '新用途', tools: [] },
-        reviewer: { id: 'reviewer', name: '审查', description: '审查代码', tools: ['shell', 'read', 'invalid', 'read'], instructions: '新指令' }
+        reviewer: { id: 'reviewer', name: '审查', description: '审查代码', tools: ['run_command', 'read', 'invalid', 'read'], instructions: '新指令' }
       }
     })
     expect(views[0]).toMatchObject({ name: '新名', tools: [], instructions: SUBAGENT_SPECS.explorer.instructions, overridden: true })
-    expect(views[1]).toMatchObject({ tools: ['read', 'shell'], instructions: '新指令', overridden: true })
+    expect(views[1]).toMatchObject({ tools: ['read', 'run_command'], instructions: '新指令', overridden: true })
   })
 })

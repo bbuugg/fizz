@@ -41,17 +41,20 @@ const SKIP_TAGS = new Set(['code', 'pre', 'a'])
  * `source` 写成 `@路径`：选中复制时拿到的仍是可读的点名，不会复制出一串 markdown 链接。
  */
 export function mentionChipOfLink(node: HastNode): HastNode | null {
-  const href = typeof node.properties?.href === 'string' ? node.properties.href : ''
+  const rawHref = typeof node.properties?.href === 'string' ? node.properties.href : ''
+  const href = rawHref.startsWith('<') && rawHref.endsWith('>') ? rawHref.slice(1, -1) : rawHref
   const children = node.children ?? []
   // 链接文字里混了别的元素（粗体 / 图片）就不是我们写出去的那种点名
   if (!href || children.some((child) => child.type !== 'text')) return null
   const label = children.map((child) => child.value ?? '').join('')
   const path = mentionPathOfLink(label, href)
   if (!path) return null
+  // 目录在链接 URL 末尾带一个 `/`（见 `composer-doc.ts` 的 `mentionLinkOf`）
+  const kind = /\/$/.test(href) ? 'dir' : 'file'
   return {
     type: 'element',
     tagName: 'mention-chip',
-    properties: { path, source: `@${path}` },
+    properties: { path, source: `@${path}`, kind },
     children: [{ type: 'text', value: `@${path}` }]
   }
 }

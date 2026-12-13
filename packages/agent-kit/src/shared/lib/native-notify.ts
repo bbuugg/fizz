@@ -222,33 +222,43 @@ export interface NativeNotificationInput {
  * 前台，异步桥接还没回来）。
  */
 let nativeAppActive = true
+const appStateListeners = new Set<() => void>()
+
+/** 已读确认也要在原生 App 回前台时触发，不能只等 WebView 的 visibilitychange。 */
+export function subscribeNativeAppState(listener: () => void): () => void {
+  appStateListeners.add(listener)
+  return () => { appStateListeners.delete(listener) }
+}
 
 /** 同步读「App 在前台吗」（非原生壳恒为 true，调用方只在原生分支用它） */
 export function isNativeAppForeground(): boolean {
   return nativeAppActive
 }
 
-/** App 状态监听只挂一次 */
-let appStateTracking = false
+/** App 状态监听只挂一次；共用初始化 Promise，调用方才能等初始前后台状态就绪。 */
+let appStateTracking: Promise<void> | null = null
 
 /**
  * 开始跟踪 App 前后台。由 `ensureNativeNotifyReady()` 在启动时调（**不受通知偏好
  * 影响** —— 前台判定本身与要不要通知无关）。
  */
-export async function ensureNativeAppStateTracking(): Promise<void> {
-  if (!isNativeShell() || appStateTracking) return
-  appStateTracking = true
-  try {
-    const { App } = await import('@capacitor/app')
-    // 先取一次当前状态：监听器只报「变化」，启动时若已经是后台就漏了
-    const state = await App.getState()
-    nativeAppActive = state.isActive
-    await App.addListener('appStateChange', ({ isActive }) => {
-      nativeAppActive = isActive
-    })
-  } catch {
-    // 桥还没就绪 / 插件没装：保持 true（按前台处理，退化成原来的行为）
-  }
+export function ensureNativeAppStateTracking(): Promise<void> {
+  if (!isNativeShell()) return Promise.resolve()
+  return appStateTracking ??= (async () => {
+    try {
+      const { App } = await import('@capacitor/app')
+      // 先取一次当前状态：监听器只报「变化」，启动时若已经是后台就漏了
+      const state = await App.getState()
+      nativeAppActive = state.isActive
+      for (const listener of appStateListeners) listener()
+      await App.addListener('appStateChange', ({ isActive }) => {
+        nativeAppActive = isActive
+        for (const listener of appStateListeners) listener()
+      })
+    } catch {
+      // 桥还没就绪 / 插件没装：保持 true（按前台处理，退化成原来的行为）
+    }
+  })()
 }
 
 /**

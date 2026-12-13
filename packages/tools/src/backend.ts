@@ -342,7 +342,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       if (opts?.maxBytes) {
         const st = await fs.stat(p)
         if (st.size > opts.maxBytes) {
-          throw new Error(`文件过大（${st.size} 字节，超过 ${opts.maxBytes} 字节上限）`)
+          throw new Error(`File is too large (${st.size} bytes; maximum is ${opts.maxBytes} bytes).`)
         }
       }
       return fs.readFile(p)
@@ -379,6 +379,10 @@ export function createLocalBackend(root: string): WorkspaceBackend {
 
     async search(opts: WorkspaceSearchOptions): Promise<WorkspaceSearchFile[]> {
       const start = resolveInside(base, opts.subPath)
+      // 起点先确认存在：rg 的 `cwd` 就是起点，目录不存在时 spawn 报的是
+      // `spawn ... rg.exe ENOENT`（看起来像二进制丢了，排查方向完全错）
+      const startStat = await fs.stat(start).catch(() => null)
+      if (!startStat) throw new Error(`Path does not exist: ${opts.subPath || '.'} (relative to the workspace root).`)
       // 有随包 ripgrep 就走它；context > 0 的形态 rg 这条简单管道不出，退回 JS
       if (opts.context === 0) {
         const viaRg = await ripgrepSearch({
@@ -404,8 +408,6 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       const fileRe = opts.filePattern
         ? new RegExp(opts.filePattern, opts.caseInsensitive ? 'i' : '')
         : null
-      const st = await fs.stat(start).catch(() => null)
-      if (!st) throw new Error(`路径不存在：${opts.subPath || '.'}（相对于工作区根）`)
       const acc: WorkspaceSearchFile[] = []
       let hits = 0
       const pushFile = (file: string, fileHits: WorkspaceSearchFile['hits'], source?: string[]): void => {
@@ -447,7 +449,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
           if (ent.isFile()) await scan(abs, rel)
         }
       }
-      if (st.isFile()) {
+      if (startStat.isFile()) {
         // 显式点名文件 = 明确意图：不走忽略规则（与改造前一致）
         await scan(start, relPathOf(base, start))
       } else {
@@ -468,7 +470,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
       if (viaRg) return viaRg
       const re = globToRegExp(opts.pattern)
       const st = await fs.stat(start).catch(() => null)
-      if (!st) throw new Error(`路径不存在：${opts.subPath || '.'}（相对于工作区根）`)
+      if (!st) throw new Error(`Path does not exist: ${opts.subPath || '.'} (relative to the workspace root).`)
       const out: string[] = []
       const walk = async (dir: string): Promise<void> => {
         if (out.length >= opts.maxResults) return

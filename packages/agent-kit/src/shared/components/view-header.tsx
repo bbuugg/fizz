@@ -23,6 +23,14 @@
  * 早先最左有一颗 `PanelLeft`（打开侧栏抽屉）。手机上侧栏的入口已经收拢到底部状态栏
  * （「侧栏」直接拉出当前功能区的抽屉、「功能区」开功能区列表）—— 顶栏这颗是第三个
  * 入口，纯冗余，且它把标题往右挤了一格。拆掉之后手机与桌面的顶栏长得一样。
+ *
+ * ## `overlay`：整条工具条当浮层用
+ *
+ * 对话页在多标签端把会话名留给标签条，工具条只剩右侧按钮，并且要**浮在消息区上方**
+ * （不占高度、右侧面板才能吃满高度，见 `ConversationTab`）。浮层状态下空白区必须让
+ * 指针穿过去（滚轮 / 文本选中落到下面），所以 `overlay` 只做两件事：整条
+ * `pointer-events-none`、右侧操作区 `pointer-events-auto`。定位与层级仍由调用方的
+ * `className` 给。
  */
 import type { ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -35,9 +43,14 @@ export function ViewHeader({
   subtitleHint,
   leading,
   trailing,
+  overlay = false,
   className
 }: {
-  /** 名字（会被截断，长名字靠 `titleHint` 看全） */
+  /**
+   * 名字（会被截断，长名字靠 `titleHint` 看全）。
+   *
+   * 传 `null` = 这处不该再重复名字（例如会话名已经在标签条上），左侧整块留空。
+   */
   title: ReactNode
   /** 名字的 hover 提示 */
   titleHint?: string
@@ -54,6 +67,8 @@ export function ViewHeader({
   leading?: ReactNode
   /** 右侧操作区 */
   trailing?: ReactNode
+  /** 整条是浮层：空白区不吃指针，只有操作区接事件（见文件头） */
+  overlay?: boolean
   className?: string
 }) {
   const hasSubtitle = subtitle !== undefined && subtitle !== null && subtitle !== false
@@ -63,6 +78,7 @@ export function ViewHeader({
         'flex shrink-0 gap-1 p-2 sm:px-3',
         // 只有一栏时按钮与名字垂直居中；两栏时按钮顶对齐，免得被第二行拖着往下沉
         hasSubtitle ? 'items-start' : 'items-center',
+        overlay && 'pointer-events-none',
         className
       )}
     >
@@ -86,9 +102,13 @@ export function ViewHeader({
       {/*
         `min-h-8` 不能省：右侧按钮全是条件渲染的（没选工作区 / 虚拟工作区时终端、文件、
         源码管理、快捷功能整组消失），若高度跟着内容走，顶栏会比有按钮时矮 12px ——
-        切到「未指定工作区」的草稿页时整条顶栏轻微一跳。固定成按钮的高度即可。
+        切到「还没选工作区」的草稿页时整条顶栏轻微一跳。固定成按钮的高度即可。
       */}
-      <div className="flex min-h-8 shrink-0 items-center gap-2">{trailing}</div>
+      <div
+        className={cn('flex min-h-8 shrink-0 items-center gap-2', overlay && 'pointer-events-auto')}
+      >
+        {trailing}
+      </div>
     </header>
   )
 }

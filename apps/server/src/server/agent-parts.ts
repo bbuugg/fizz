@@ -6,7 +6,7 @@
  * 纯内存操作:不 emit、不落盘 —— 事件下发与持久化由调用方自己做。
  */
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, foldCompactionEvent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import { appendPartDelta, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 
 /**
  * 错误占位的文本 part（`⚠️ ` 前缀，渲染成醒目的一段）。
@@ -55,10 +55,20 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
     const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
     if (index >= 0) {
       const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
+      const acpContent = mergeAcpToolContent(call.acpContent, event.acpContent)
       parts[index] = {
         ...call,
         toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : event.toolName,
         input: { ...(call.input ?? {}), ...(event.input ?? {}) },
+        ...(event.toolAdapterId || call.toolAdapterId
+          ? { toolAdapterId: event.toolAdapterId ?? call.toolAdapterId }
+          : {}),
+        ...(event.toolAdapterProfile || call.toolAdapterProfile
+          ? { toolAdapterProfile: event.toolAdapterProfile ?? call.toolAdapterProfile }
+          : {}),
+        ...(event.acpKind || call.acpKind ? { acpKind: event.acpKind ?? call.acpKind } : {}),
+        // 完成时的结果文本不能把前面已经收到的 diff 顶掉（见 mergeAcpToolContent）
+        ...(acpContent ? { acpContent } : {}),
         // agent 的展示标题单独存(ACP 的 title 不是工具名,可能是整段命令)
         ...(event.title || call.title ? { title: event.title ?? call.title } : {}),
         // 步骤标题（插件 `tool:annotate`）：后到的覆盖，落盘后刷新仍能显示
@@ -70,6 +80,10 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         input: event.input,
+        ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
+        ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
+        ...(event.acpKind ? { acpKind: event.acpKind } : {}),
+        ...(event.acpContent ? { acpContent: event.acpContent } : {}),
         ...(event.title ? { title: event.title } : {}),
         ...(event.label ? { label: event.label } : {})
       })

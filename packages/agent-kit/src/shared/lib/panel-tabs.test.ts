@@ -24,7 +24,6 @@ import {
   pluginTabKey,
   scriptsTabKey,
   sftpTabKey,
-  sysmonTabKey,
   triggersTabKey,
   tunnelTabKey,
 } from './panel-tabs'
@@ -39,7 +38,6 @@ const cases: Array<[name: string, key: string]> = [
   ['隧道', tunnelTabKey()],
   ['应用日志', logsTabKey()],
   ['文件管理', filesTabKey()],
-  ['系统监控', sysmonTabKey()],
   ['定时任务', triggersTabKey()]
 ]
 

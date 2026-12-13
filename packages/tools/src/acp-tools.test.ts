@@ -153,7 +153,7 @@ describe('probe_acp_models', () => {
   it('未知 id 不探测', async () => {
     const instance = deps()
     const out = await run(instance, 'probe_acp_models', { id: 'nope' })
-    expect(out).toContain('没有 id 为 nope')
+    expect(out).toContain('No ACP agent has id nope')
     expect(instance.acp.probeModels).not.toHaveBeenCalled()
   })
 })
@@ -171,7 +171,7 @@ describe('权限档：与输入框那颗 pill 同一口径', () => {
     const instance = deps()
     instance.permissionMode = 'readonly'
     const out = await run(instance, 'create_acp_agent', { name: 'X', command: 'x-acp' })
-    expect(out).toContain('只读模式')
+    expect(out).toContain('read-only')
     expect(instance.requestConfirm).not.toHaveBeenCalled()
     expect(instance.acp.save).not.toHaveBeenCalled()
   })
@@ -194,14 +194,14 @@ describe('create_acp_agent', () => {
     const instance = deps({}, true)
     delete instance.requestConfirm
     const out = await run(instance, 'create_acp_agent', { name: 'X', command: 'x-acp' })
-    expect(out).toContain('需要用户确认')
+    expect(out).toContain('requires user confirmation')
     expect(instance.acp.save).not.toHaveBeenCalled()
   })
 
   it('用户拒绝时不落盘', async () => {
     const instance = deps({}, false)
     const out = await run(instance, 'create_acp_agent', { name: 'X', command: 'x-acp' })
-    expect(out).toContain('用户拒绝')
+    expect(out).toContain('user denied')
     expect(instance.acp.save).not.toHaveBeenCalled()
   })
 
@@ -217,14 +217,14 @@ describe('create_acp_agent', () => {
       command: 'gemini',
       args: ['--acp']
     })
-    expect(out).toContain('外部 Agent')
-    expect(out).toContain('新建会话')
+    expect(out).toContain('External Agent')
+    expect(out).toContain('creating a conversation')
   })
 
   it('缺命令时直接回绝，不弹审批', async () => {
     const instance = deps()
     const out = await run(instance, 'create_acp_agent', { name: 'X', command: '  ' })
-    expect(out).toContain('需要 command')
+    expect(out).toContain('command is required')
     expect(instance.requestConfirm).not.toHaveBeenCalled()
   })
 })
@@ -232,7 +232,7 @@ describe('create_acp_agent', () => {
 describe('update_acp_agent', () => {
   it('不存在的 id 报「现有哪几个」而不是抛错', async () => {
     const out = await run(deps(), 'update_acp_agent', { id: 'nope', name: 'X' })
-    expect(out).toContain('没有 id 为 nope')
+    expect(out).toContain('No ACP agent has id nope')
     expect(out).toContain('a1')
   })
 
@@ -277,14 +277,14 @@ describe('update_acp_agent', () => {
     const confirm = instance.requestConfirm as unknown as {
       mock: { calls: Array<[{ command: string }]> }
     }
-    expect(confirm.mock.calls[0][0].command).toContain('新增 1 个模型')
+    expect(confirm.mock.calls[0][0].command).toContain('add 1 model(s)')
 
     const reset = deps()
     await run(reset, 'update_acp_agent', { id: 'a2', models: [] })
     const resetConfirm = reset.requestConfirm as unknown as {
       mock: { calls: Array<[{ command: string }]> }
     }
-    expect(resetConfirm.mock.calls[0][0].command).toContain('模型清单重设为 0 个')
+    expect(resetConfirm.mock.calls[0][0].command).toContain('replace the model list with 0 model(s)')
   })
 
   it('models 与 addModels 同时传直接回绝，不弹审批', async () => {
@@ -294,7 +294,7 @@ describe('update_acp_agent', () => {
       models: [],
       addModels: [{ value: 'm-c', name: 'Model C' }]
     })
-    expect(out).toContain('只能传一个')
+    expect(out).toContain('not both')
     expect(instance.requestConfirm).not.toHaveBeenCalled()
     expect(instance.acp.save).not.toHaveBeenCalled()
   })

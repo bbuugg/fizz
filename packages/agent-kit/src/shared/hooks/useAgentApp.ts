@@ -10,14 +10,15 @@
  * - `useAgentAppView(id)`：绑定指定会话，**不挂副作用** —— 主区域每个对话标签一份，
  *   这样多个标签能各自显示自己那条会话的消息与流式状态（见 `agentAppFrom` 的说明）。
  *
- * 订阅方式是**整店订阅**（`useAgentStore()` 无 selector）：hook 本身随任何状态变化重渲，
- * 但 `useAgentApp()` 的返回值在「只有切片变化」时保持旧引用（流式期间不再把整个应用
- * 树按帧拖下水，见它末尾的投影缓存）；`useAgentAppView(id)` 不缓存，始终是最新现场。
+ * 全局壳层在订阅边界过滤仅切片变化的快照；会话视图也订阅同一 store，但只在
+ * 自己的投影字段变化时发布新引用。这样每条会话仍拿到最新现场，隐藏标签不会被其它会话
+ * 的流式帧与运行态更新拖着重渲。
  * 只需要其中一两个字段的组件仍可改用 selector（如 `useAgentStore(s => s.activeWorkspaceId)`）。
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
+import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
 import { setUnauthorizedHandler } from "@fizz/agent-client/api";
 import {
   initConversationActivity,
@@ -51,6 +52,7 @@ import type {
 } from "@fizz/contracts";
 import { DEFAULT_BROWSER_SETTINGS } from "@fizz/contracts";
 import { DRAFT_PANEL_SCOPE } from '@fizz/agent-kit/shared/lib/panel-session';
+import { isConversationRunLoaded } from '@fizz/agent-kit/shared/lib/conversation-seen';
 export type { QueuedMessage };
 
 /**
@@ -94,7 +96,7 @@ export type { QueuedMessage };
  * 「读焦点当默认目标」的写法（新增动作漏传 scope 会在那里红）。
  *
  * 少数几个本来就收 `id` 参数的（`clearConversation` / `reloadConversation` /
- * `convertAcpConversation` / `deleteConversation`），作用域由调用方传的 id 决定，
+ * `deleteConversation`），作用域由调用方传的 id 决定，
  * 这里原样透传 —— 传 `app.activeConversationId` 就是本标签那条。
  */
 export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKey?: string) {
@@ -112,7 +114,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
   // 工作区也是视图现场：分屏下不能把焦点会话的目录 / 本地远端归属投影给其他标签。
   // 清单尚未载入时宁可没有工作区，也不能回落到别人的工作区。
   const workspaceId = conversationId
-    ? (s.conversations.find((c) => c.id === conversationId)?.workspaceId ?? '')
+     ? (itemById(s.conversations, conversationId)?.workspaceId ?? '')
     : draft ? draft.workspaceId : s.activeWorkspaceId;
 
   return {
@@ -165,6 +167,11 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     chatTarget: scoped.chatTarget,
     /** 这个视图的会话的思考强度（内置 Agent；null = 跟随模型默认） */
     reasoningEffort: scoped.reasoningEffort,
+    /** 这个视图的会话显式设置的上下文窗口；null = 跟随当前模型上限 */
+    contextWindowOverride: scoped.contextWindow ?? null,
+    /** 设置这个会话的实际上下文窗口；null = 恢复跟随当前模型上限 */
+    setContextWindow: (contextWindow: number | null) =>
+      s.setContextWindow(contextWindow, conversationId),
     /** 改这个视图的会话的思考强度（新任务页 = 待定选择） */
     setReasoningEffort: (effort: AiReasoningEffort | null) =>
       draftTabKey ? s.setReasoningEffort(effort, conversationId, draftTabKey) : s.setReasoningEffort(effort, conversationId),
@@ -213,7 +220,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 保存界面语言（同时切本机 i18n 单例） */
     saveLanguage: s.saveLanguage,
     activeWorkspace:
-      s.workspaces.find((w) => w.id === workspaceId) ?? null,
+      (workspaceId ? itemById(s.workspaces, workspaceId) : undefined) ?? null,
     activeWorkspaceId: workspaceId,
     /** 这个视图所属的会话（见 agentAppFrom 的说明：标签视图里就是标签自己那条） */
     activeConversationId: conversationId,
@@ -237,7 +244,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
       activeSlice?.loading ??
       (!!conversationId &&
         (!s.conversationsLoaded ||
-          s.conversations.some((c) => c.id === conversationId))),
+          !!itemById(s.conversations, conversationId))),
     /**
      * 正在删消息（「仅本条」/「本条及其后」/ 编辑重发里的那一步）：消息区挂「正在删除…」
      * 并暂时不收点击 —— 删除完成后要整体回拉历史，中途再点只会让两边互相盖。
@@ -315,11 +322,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
       s.setQueuePaused(paused, conversationId),
     /** 清空待发送队列（失败暂停后的一键清空） */
     clearQueuedMessages: () => s.clearQueuedMessages(conversationId),
-    /** 会话分叉（从此签出）：fork 本标签的会话到某条消息（含）并切到新会话 */
+    /** 统一签出：默认 fork 本标签；侧栏显式指定 scope；不传终点则复制完整历史。 */
     forkConversation: (
-      upToMessageId: string,
+      upToMessageId?: string,
       opts?: { worktreeIdentifier?: string; worktreeName?: string },
-    ) => s.forkConversation(upToMessageId, opts, conversationId),
+      scope?: string | null,
+    ) => s.forkConversation(upToMessageId, opts, scope === undefined ? conversationId : scope),
     /** 队列链为什么停了：'failed' = 上轮失败已暂停（头部提示 + 一键继续/清空） */
     queuePausedReason: activeSlice?.queuePausedReason ?? null,
     /**
@@ -392,6 +400,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     renameConversation: s.renameConversation,
     /** 归档 / 取消归档会话（不删数据；侧栏据此收进 / 放出「已归档」区） */
     archiveConversation: s.archiveConversation,
+    /** 置顶 / 取消置顶会话（只改侧栏时间线排序） */
+    pinConversation: s.pinConversation,
     /** 统一 ACP 恢复：空闲时重连并同步历史，运行中只合并快照和接回直播。 */
     reloadAcpSession: s.reloadAcpSession,
     /**
@@ -399,13 +409,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * acp 走 session/load 回放。错误块那颗「重新加载」按钮与标签右键的「刷新」都走它。
      */
     reloadConversation: s.reloadConversation,
-    /** ACP 整会话分叉：返回新会话 id，调用方通过外壳打开对应标签 */
-    forkAcpConversation: s.forkAcpConversation,
-    /** ACP 会话 → 内置 Agent 会话：拉 agent 侧转录、洗成内置格式、新建一条会话并切过去 */
-    convertAcpConversation: s.convertAcpConversation,
     /** 清空会话（保留会话本身） */
     clearConversation: s.clearConversation,
-    /** 手动压缩上下文：摘要流式落成一条助手消息，触发时机由人决定 */
+    /** 压缩上下文：摘要流式落成一条助手消息，触发时机由人决定 */
     compactConversation: () => s.compactConversation(conversationId),
     /** 删除单条消息（后面的消息保留）。分屏时删的是本标签会话里的那条 */
     deleteMessage: (messageId: string) =>
@@ -424,11 +430,19 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     listWorkspaceFiles: s.listWorkspaceFiles,
     /** 按文件名搜索工作区里的文件（输入区 `@` 点名） */
     searchWorkspaceFiles: s.searchWorkspaceFiles,
+    /** 按文件正文搜索（文件面板的内容搜索）；失败会抛，面板自己显示错误 */
+    searchWorkspaceFileContents: s.searchWorkspaceFileContents,
     listAcpAgentSessions: s.listAcpAgentSessions,
     listAcpAgentModes: s.listAcpAgentModes,
     setAcpAgentMode: s.setAcpAgentMode,
     /** 切换 acp 会话的思考档（configOptions 的 thought_level，pi 用它） */
     setAcpThoughtLevel: s.setAcpThoughtLevel,
+    /** 切换 acp 会话的其它配置项（permission mode / sandbox / multitask 这类） */
+    setAcpConfigOption: s.setAcpConfigOption,
+    /** 草稿页改其它配置项（还没建会话；建会话后逐项下发） */
+    setDraftAcpOption: draftTabKey
+      ? (configId: string, value: string | boolean) => s.setDraftAcpOption(configId, value, draftTabKey)
+      : s.setDraftAcpOption,
     deleteAcpAgentSession: s.deleteAcpAgentSession,
     /** 读一个工作区文本文件（二进制/过大返回 null） */
     readWorkspaceFile: s.readWorkspaceFile,
@@ -485,8 +499,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     setMaxSteps: s.setMaxSteps,
     compactionThreshold: s.compactionThreshold,
     setCompactionThreshold: s.setCompactionThreshold,
-    compactionKeepRecent: s.compactionKeepRecent,
-    setCompactionKeepRecent: s.setCompactionKeepRecent,
+    compactionTarget: s.compactionTarget,
+    setCompactionTarget: s.setCompactionTarget,
+    compactionMaxOutputTokens: s.compactionMaxOutputTokens,
+    setCompactionMaxOutputTokens: s.setCompactionMaxOutputTokens,
+    compactionSafetyMargin: s.compactionSafetyMargin,
+    setCompactionSafetyMargin: s.setCompactionSafetyMargin,
     /**
      * 选本轮后端：`{backend:'acp', configId:<agent id>}` 或 `{backend:'builtin', configId:<model id>}`。
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。
@@ -602,6 +620,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     updateContainerProject: s.updateContainerProject,
     /** 重命名项目（只改展示名） */
     renameWorkspace: s.renameWorkspace,
+    /** 设置 / 清除项目图标（图片 data URL；null 清除），成功后刷新列表 */
+    setWorkspaceIcon: s.setWorkspaceIcon,
     /**
      * 在某个项目下创建 worktree（= 一个新的 worktree 项目）。
      * 成功时刷新列表并**返回新项目**（调用方据此选中它、跳到它的对话页）；失败返回 null。
@@ -686,6 +706,73 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
 
 export type AgentApp = ReturnType<typeof agentAppFrom>;
 
+function sameShallowValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
+  }
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const prototype = Object.getPrototypeOf(a);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  if (Object.getPrototypeOf(b) !== prototype) return false;
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const keys = Object.keys(aRecord);
+  return keys.length === Object.keys(bRecord).length &&
+    keys.every((key) => Object.is(aRecord[key], bRecord[key]));
+}
+
+/**
+ * 浅比较两个会话视图的投影结果。`agentAppFrom` 每次都会新建一批带固定作用域的动作闭包；
+ * 闭包调用的 store action 本身是稳定的，所以比较视图状态时忽略函数字段即可。
+ */
+export function sameAgentAppView(a: AgentApp, b: AgentApp): boolean {
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const keys = Object.keys(bRecord);
+  if (Object.keys(aRecord).length !== keys.length) return false;
+  for (const key of keys) {
+    // 会话视图只消费本会话运行态；其它会话的变化由侧栏自己的订阅处理。
+    if (key === "runningConversations") {
+      const id = b.activeConversationId;
+      if (id && !!a.runningConversations[id] !== !!b.runningConversations[id]) return false;
+      continue;
+    }
+    const left = aRecord[key];
+    const right = bRecord[key];
+    if (typeof left === "function" && typeof right === "function") continue;
+    // scopedSettingsOf 会重新派生目标对象与缺省空数组，其它字段均由 store 保持引用。
+    const derived = key === "chatTarget" || key === "mcpServerIds";
+    if (!(derived ? sameShallowValue(left, right) : Object.is(left, right))) return false;
+  }
+  return true;
+}
+
+/** 每个标签独享缓存；同一 store 快照只投影一次，无关更新继续沿用旧视图引用。 */
+export function createAgentAppViewSnapshot(conversationId: string | null, tabKey?: string) {
+  let previousState: AgentStore | undefined;
+  let previousView: AgentApp | undefined;
+  return (state: AgentStore): AgentApp => {
+    if (state === previousState && previousView) return previousView;
+    if (previousState && previousView &&
+      (!conversationId || state.slices[conversationId] === previousState.slices[conversationId]) &&
+      (!conversationId || !!state.runningConversations[conversationId] === !!previousState.runningConversations[conversationId]) &&
+      Object.keys(state).length === Object.keys(previousState).length &&
+      Object.keys(state).every((key) => key === 'slices' || key === 'runningConversations' ||
+        (conversationId && (key === 'activeConversationId' || key === 'activeWorkspaceId')) ||
+        (key === 'conversationDrafts' && tabKey && conversationId === null &&
+          state.conversationDrafts[tabKey] === previousState!.conversationDrafts[tabKey]) ||
+        Object.is(state[key as keyof AgentStore], previousState![key as keyof AgentStore]))) {
+      previousState = state;
+      return previousView;
+    }
+    const next = agentAppFrom(state, conversationId, tabKey);
+    previousState = state;
+    if (!previousView || !sameAgentAppView(previousView, next)) previousView = next;
+    return previousView;
+  };
+}
+
 /**
  * 登录失效的「收口窗口」（毫秒）。
  *
@@ -701,6 +788,18 @@ export type AgentApp = ReturnType<typeof agentAppFrom>;
  * 那一批请求的尾随 catch，又短到用户不会觉得「卡了一下才提示」。
  */
 const SESSION_EXPIRED_SWEEP_MS = [0, 60, 180, 400] as const;
+
+/** 外壳在订阅边界就过滤消息帧，而不是重渲整份 Provider 后才冻结 app。 */
+export function createAgentShellSnapshot() {
+  let previous: AgentStore | undefined;
+  return (state: AgentStore): AgentStore => {
+    if (previous && Object.keys(state).length === Object.keys(previous).length &&
+      Object.keys(state).every(key => key === 'slices' || key === 'runningConversations' ||
+        Object.is(state[key as keyof AgentStore], previous![key as keyof AgentStore]))) return previous;
+    previous = state;
+    return state;
+  };
+}
 
 /** 固定 id：窗口内再来几条 401 也只是把同一条顶到最新，不会叠成一摞 */
 const SESSION_EXPIRED_TOAST_ID = "fizz-session-expired";
@@ -769,13 +868,16 @@ export function useRecoveringConversations(): Record<string, NonNullable<ConvSli
  * 补接断线、自动恢复上次会话，都只在这里挂一次。`useAgentAppView` 刻意不碰它们：
  * 每个对话标签各挂一份全局副作用会重复订阅、重复对账。
  *
- * 整店订阅（`useAgentStore()` 无 selector）：本 hook 仍会随任何状态变化重渲染，
- * 但**返回值在「只有切片变化」时保持旧引用**（见函数末尾的投影缓存）。外壳 / 侧栏 /
+ * 消息帧在订阅快照边界短路，且**返回值在「只有切片变化」时保持旧引用**。外壳 / 侧栏 /
  * 面板骨架读的都是非切片状态，冻结它换来的是「流式期间整个应用不再每帧重渲」；
  * 会话正文那一路走 `useAgentAppView(id)`，始终是最新现场。
  */
 export function useAgentApp(): AgentApp {
-  const s = useAgentStore();
+  const getSnapshot = useMemo(() => {
+    const snapshot = createAgentShellSnapshot();
+    return () => snapshot(useAgentStore.getState());
+  }, []);
+  const s = useSyncExternalStore(useAgentStore.subscribe, getSnapshot, getSnapshot);
 
   // 全局状态 WS：服务端改了就推，前端不再轮询（绑定一次；退订随卸载）
   useEffect(() => useAgentStore.getState().bindStateWs(), []);
@@ -966,13 +1068,26 @@ export function useAgentApp(): AgentApp {
 }
 
 /**
- * 单会话视图：绑定**指定会话**，**不挂任何全局副作用**（那些只在 `useAgentApp` 里挂一次）。
+ * 单会话视图：绑定**指定会话**，只在本视图投影变化时重渲，**不挂任何全局副作用**
+ * （那些只在 `useAgentApp` 里挂一次）。
  *
  * 主区域每个对话标签一份。见 `agentAppFrom` 的文件头说明。
  */
-export function useAgentAppView(conversationId: string | null, tabKey?: string): AgentApp {
-  const s = useAgentStore();
-  return agentAppFrom(s, conversationId, tabKey);
+export function useAgentAppView(conversationId: string | null, tabKey?: string, active = true): AgentApp {
+  const cached = useRef<AgentApp | undefined>(undefined);
+  const getSnapshot = useMemo(() => {
+    const snapshot = createAgentAppViewSnapshot(conversationId, tabKey);
+    return () => {
+      if (!active && cached.current?.activeConversationId === conversationId) return cached.current;
+      return cached.current = snapshot(useAgentStore.getState());
+    };
+  }, [conversationId, tabKey, active]);
+  const subscribe = useMemo(() => active ? useAgentStore.subscribe : () => () => {}, [active]);
+  return useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getSnapshot,
+  );
 }
 
 /**
@@ -1005,18 +1120,31 @@ export function useAttachRemoteRun(conversationId: string | null): void {
   const locallyRunning = useAgentStore((s) =>
     !!conversationId && !!s.runningConversations[conversationId],
   );
+  const unseenRunId = useAgentStore((s) =>
+    s.conversations.find((conversation) => conversation.id === conversationId)?.unseenRunId,
+  );
   useEffect(() => {
     if (!conversationId) return;
     initConversationActivity();
     const store = useAgentStore.getState();
     if (store.runningConversations[conversationId]) return;
     const existing = store.slices[conversationId];
-    if (!running && existing) return;
+    // 重连可能只补到了完成清单，正文仍是断线前缓存；先装载对应轮次再允许确认已读。
+    if (!running && existing && isConversationRunLoaded(unseenRunId, existing)) return;
     void store.loadConversation(conversationId, {
-      resetScroll: !existing,
+      /*
+       * 服务端正在跑的这一轮（队列泵 / 另一端发起）要落底：它不是本地发的，没有
+       * `runRound` 的 `scrollResetSeq`，只靠内容长高跟随的话，消息比一屏高、或者
+       * 跟随状态刚在一轮收尾时被压下去，就会停在旧位置（用户报过「队列消息发出去了
+       * 但没滚到新消息」）。
+       *
+       * 只在 `running` 时强制；跑完的轮次（unseenRunId 那一路）仍按原口径 ——
+       * 用户可能正翻在历史里，后台跑完不能把他拽到底部。
+       */
+      resetScroll: running || !existing,
       // 本轮 SSE 可能先于运行态广播收尾；由 store 按 end 的 requestId 去重旧通知。
       remoteRequestId: running ? requestId : undefined,
     });
     // 旧订阅收场后再看一次：下一轮 started 可能早于上一轮 SSE 关闭到达。
-  }, [conversationId, running, requestId, locallyRunning]);
+  }, [conversationId, running, requestId, locallyRunning, unseenRunId]);
 }

@@ -10,6 +10,7 @@
  * - 消息一旦入箱就一定会被处理：边界消费（绝大多数）或收尾兜底起新一轮（撞
  *   maxSteps 预算 / 极窄竞态），abort 时清箱丢弃（用户意图是终止）。
  */
+import { randomUUID } from 'node:crypto'
 import {
   buildUserParts,
   type SteerInput,
@@ -17,7 +18,7 @@ import {
   type SteerReorderInput
 } from '@fizz/contracts/agent-api'
 import { resolveModelSettings, type AgentChatMessage } from '@fizz/contracts/types'
-import { domain } from '@/lib/server/state'
+import { domain, emitServerEvent } from '@/lib/server/state'
 import { findActiveByConversation } from '@/lib/server/chat-run'
 import { validateUploadFiles } from '@/lib/server/upload/index'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
@@ -66,12 +67,33 @@ export async function POST(request: Request) {
   }
 
   const message: AgentChatMessage = {
-    id: `u-${Date.now()}`,
+    /**
+     * ⚠️ 必须是**真随机** id：客户端按 id 去重 `user-injected`（回放里同一帧会再来一次），
+     * 以前用 `Date.now()` —— 同毫秒内两条插话（两个标签页 / 队列里连点两条）撞成同一个 id，
+     * 后一条在时间线上被当成「已经插过」静默丢掉，模型却收到了。保留 `u-` 前缀（角色约定）。
+     */
+    id: `u-${randomUUID()}`,
     role: 'user',
     // 附件在前、文字在后 —— 与 startTurn 落盘的 user 消息同一份拼装（buildUserParts），
     // 客户端回显与模型看到的顺序才不会两样
     parts: buildUserParts(text, files),
     createdAt: Date.now()
+  }
+  // 队列「立即发送」转成插话时，先在同一同步区间从服务端队列移除，再放入收件箱。
+  // 否则 run 恰好此刻收尾，自动队列泵可能先于客户端后续 PATCH 再派发同一条。
+  if (body.queuedMessageId) {
+    try {
+      const queued = domain.getConversationQueueState(body.conversationId).items
+      if (!queued.some((item) => item.id === body.queuedMessageId)) {
+        return jsonError(409, '该队列消息已被其他操作处理，请刷新队列后重试')
+      }
+      domain.mutateConversationQueue(body.conversationId, [
+        { type: 'remove', id: body.queuedMessageId }
+      ])
+      emitServerEvent({ type: 'conversation:queue-changed', conversationId: body.conversationId })
+    } catch (err) {
+      return jsonError(400, err instanceof Error ? err.message : '无法从队列转为插话')
+    }
   }
   run.steerInbox.push(message)
   return Response.json({ ok: true, message })

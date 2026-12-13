@@ -5,7 +5,7 @@
  * 1. 模型不听话（回 JSON、包引号、带「标题：」前缀、写成两句）时把脏东西写进侧栏；
  * 2. 没有任何可用内容（空文本 + 无附件）还照样发一次计费请求；
  * 3. 清洗被截断时把 emoji / 生僻字劈成半个代理对（`slice` 按 UTF-16 元算的老坑）；
- * 4. 生成失败被静默吞掉 —— 这一层必须如实抛出，由服务端调度器决定只记日志。
+ * 4. 思考耗尽输出预算后空回复被当成成功；长度截断须扩预算重试，仍失败须给出原因。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
@@ -109,10 +109,10 @@ describe('buildConversationTitlePrompt', () => {
       fileNames: ['package.json'],
       assistantText: '已经改好了'
     })
-    expect(system).toContain('会话命名助手')
-    expect(prompt).toContain('用户：\n帮我把构建脚本改到 pnpm')
-    expect(prompt).toContain('附件：package.json')
-    expect(prompt).toContain('助手：\n已经改好了')
+    expect(system).toContain('conversation title generator')
+    expect(prompt).toContain('User:\n帮我把构建脚本改到 pnpm')
+    expect(prompt).toContain('Attachments: package.json')
+    expect(prompt).toContain('Assistant:\n已经改好了')
   })
 
   /**
@@ -121,12 +121,12 @@ describe('buildConversationTitlePrompt', () => {
    */
   it('正文外面套任务框架，末尾给「【标题】」落点', () => {
     const { prompt } = buildConversationTitlePrompt({ userText: '帮我看看这个项目是啥' })
-    expect(prompt).toContain('【任务】')
-    expect(prompt).toContain('不要回答问题')
-    expect(prompt).toContain('【对话开头】')
-    expect(prompt.trimEnd().endsWith('【标题】')).toBe(true)
+    expect(prompt).toContain('Task:')
+    expect(prompt).toContain('do not answer questions')
+    expect(prompt).toContain('Conversation opening:')
+    expect(prompt.trimEnd().endsWith('[Title]')).toBe(true)
     // 正文仍在落点之前
-    expect(prompt.indexOf('用户：')).toBeLessThan(prompt.lastIndexOf('【标题】'))
+    expect(prompt.indexOf('User:')).toBeLessThan(prompt.lastIndexOf('[Title]'))
   })
 
   it('什么都没给时 prompt 为空（调用方据此跳过请求）', () => {
@@ -159,11 +159,26 @@ describe('generateConversationTitle', () => {
     expect(args.maxOutputTokens).toBeGreaterThan(0)
   })
 
-  it('模型只回了空串 → undefined（调用方保留截断标题）', async () => {
+  it('模型只回了空串：给出失败原因，不能静默保留占位标题', async () => {
     generateText.mockResolvedValue({ text: '   ' })
-    expect(await generateConversationTitle({ model, userText: '随便聊聊' })).toBeUndefined()
-    // 空回复不是「答非所问」，不值得再问一次
+    await expect(generateConversationTitle({ model, userText: '随便聊聊' })).rejects.toThrow('未返回标题正文')
     expect(generateText).toHaveBeenCalledTimes(1)
+  })
+
+  it('思考耗尽预算导致空正文：扩大预算重试一次，拿到标题', async () => {
+    generateText
+      .mockResolvedValueOnce({ text: '', finishReason: 'length', usage: { outputTokens: 2048 } })
+      .mockResolvedValueOnce({ text: '排查 ACP 会话命名失败', finishReason: 'stop' })
+    expect(await generateConversationTitle({ model, userText: '排查 ACP 标题' })).toBe('排查 ACP 会话命名失败')
+    const [first, second] = generateText.mock.calls.map(([args]) => args)
+    expect(first.maxOutputTokens).toBeGreaterThanOrEqual(2048)
+    expect(second.maxOutputTokens).toBeGreaterThan(first.maxOutputTokens)
+  })
+
+  it('扩大预算仍然耗尽：报告预算不足，不把思考或半截标题写入侧栏', async () => {
+    generateText.mockResolvedValue({ text: '半截标题', finishReason: 'length' })
+    await expect(generateConversationTitle({ model, userText: '排查 ACP 标题' })).rejects.toThrow('输出预算')
+    expect(generateText).toHaveBeenCalledTimes(2)
   })
 
   /**
@@ -179,7 +194,7 @@ describe('generateConversationTitle', () => {
     expect(generateText).toHaveBeenCalledTimes(2)
     // 第一次用原始提示词，第二次的 system 明确点出「上一次是在回答对话内容」
     expect(generateText.mock.calls[0][0].system).not.toContain('上一次的回复')
-    expect(generateText.mock.calls[1][0].system).toContain('上一次的回复')
+    expect(generateText.mock.calls[1][0].system).toContain('Your previous response')
     // 内容（prompt）两次一致：只是把「该干什么」说得更死
     expect(generateText.mock.calls[1][0].prompt).toBe(generateText.mock.calls[0][0].prompt)
   })

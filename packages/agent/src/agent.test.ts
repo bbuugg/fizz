@@ -84,7 +84,7 @@ describe('runAgent 的失败提示', () => {
   it('轮前压缩后首步失败，整轮重试复用压缩快照而不重复压缩', async () => {
     let attempts = 0
     streamText.mockImplementation((opts: { system: string }) => {
-      if (opts.system.includes('对话压缩器')) return {
+      if (opts.system.includes('conversation summarizer')) return {
         textStream: (async function* () { yield '早期摘要' })(),
         finishReason: Promise.resolve('stop')
       }
@@ -96,16 +96,18 @@ describe('runAgent 的失败提示', () => {
     const events: AgentStreamEvent[] = []
     const result = await runAgent({
       ...baseOptions((event) => events.push(event)),
-      contextWindow: 1,
-      keepRecent: 1,
+      contextWindow: 2_000,
+      compactionTarget: 65,
+      compactionMaxOutputTokens: 256,
+      compactionSafetyMargin: 0,
       history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务' }] },
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
         { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
         { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '最新要求' }] }
       ]
     })
     expect(result.finishReason).toBe('done')
-    const calls = streamText.mock.calls.filter(([opts]) => !opts.system.includes('对话压缩器'))
+    const calls = streamText.mock.calls.filter(([opts]) => !opts.system.includes('conversation summarizer'))
     expect(calls).toHaveLength(2)
     expect(calls[1]![0].messages).toEqual(calls[0]![0].messages)
     expect(JSON.stringify(calls[1]![0].messages)).not.toContain('要被摘要的任务')
@@ -115,17 +117,22 @@ describe('runAgent 的失败提示', () => {
 
   it('摘要流部分输出后失败，广播取消事件而不提交截断锚点', async () => {
     streamText.mockImplementation((opts: { system: string }) => {
-      if (opts.system.includes('对话压缩器')) return {
+      if (opts.system.includes('conversation summarizer')) return {
         textStream: (async function* () { yield '半份摘要'; throw new Error('network down') })()
       }
       return fakeStream([{ type: 'text-delta', text: '继续原上下文' }, { type: 'finish', finishReason: 'stop' }])
     })
     const events: AgentStreamEvent[] = []
     await runAgent({
-      ...baseOptions((event) => events.push(event)), contextWindow: 1, keepRecent: 1,
-      history: ['u1', 'u2'].map((id) => ({
-        id, role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: id }]
-      }))
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 2_000,
+      compactionTarget: 65,
+      compactionMaxOutputTokens: 256,
+      compactionSafetyMargin: 0,
+      history: [
+        { id: 'u1', role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: 'u'.repeat(7_200) }] },
+        { id: 'u2', role: 'user' as const, createdAt: 2, parts: [{ type: 'text' as const, text: 'u2' }] }
+      ]
     })
     expect(events.some((e) => e.type === 'compaction-abort')).toBe(true)
     expect(events.some((e) => e.type === 'compaction-end')).toBe(false)
@@ -156,7 +163,7 @@ describe('runAgent 的失败提示', () => {
     const returned: Array<{ messages?: unknown[] }> = []
     streamText.mockImplementation(
       (opts: { system: string; prepareStep?: (args: { messages: unknown[]; stepNumber: number }) => Promise<unknown> }) => {
-        if (opts.system.includes('对话压缩器')) {
+        if (opts.system.includes('conversation summarizer')) {
           return {
             textStream: (async function* () { yield '早期摘要' })(),
             finishReason: Promise.resolve('stop')
@@ -201,8 +208,10 @@ describe('runAgent 的失败提示', () => {
        * 无插件的自造装配 —— 按宿主口径取窗口会把「第二次压缩」测丢。
        */
       contextWindow: 2300,
-      keepRecent: 2,
-      history: [
+       compactionTarget: 65,
+       compactionMaxOutputTokens: 256,
+       compactionSafetyMargin: 0,
+       history: [
         { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: OLD }] },
         { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
         { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '当前任务' }] }
@@ -211,7 +220,7 @@ describe('runAgent 的失败提示', () => {
     type End = Extract<AgentStreamEvent, { type: 'compaction-end' }>
     const ends = events.filter((e): e is End => e.type === 'compaction-end')
     expect(ends).toHaveLength(2)
-    // 第一次：当前这一轮还不满 N 条 → 整轮压缩
+    // 第一次：当前轮次完整保留，较早轮次被摘要
     expect(ends[0]).toMatchObject({ retainedFrom: 'u2' })
     expect(ends[0]).not.toHaveProperty('compactedThrough')
     // 第二次：head 里只剩上一份摘要 → 切进步骤边界，锚点是 t1
@@ -263,7 +272,7 @@ describe('runAgent 的失败提示', () => {
   it('摘要请求一发出就先推一帧空的 compaction-delta（带 before），界面不必等到第一个字', async () => {
     const order: string[] = []
     streamText.mockImplementation((opts: { system: string }) => {
-      if (opts.system.includes('对话压缩器')) {
+      if (opts.system.includes('conversation summarizer')) {
         order.push('request')
         return {
           textStream: (async function* () { yield '早期摘要' })(),
@@ -275,10 +284,12 @@ describe('runAgent 的失败提示', () => {
     const events: AgentStreamEvent[] = []
     await runAgent({
       ...baseOptions((event) => { events.push(event); order.push(`event:${event.type}`) }),
-      contextWindow: 1,
-      keepRecent: 1,
+      contextWindow: 2_000,
+      compactionTarget: 65,
+      compactionMaxOutputTokens: 256,
+      compactionSafetyMargin: 0,
       history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务' }] },
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
         { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '最新要求' }] }
       ]
     })
@@ -293,9 +304,119 @@ describe('runAgent 的失败提示', () => {
   it('没有东西可压时不发任何压缩事件（也不发空首帧）', async () => {
     streamText.mockImplementation(() => fakeStream([{ type: 'text-delta', text: '完成' }, { type: 'finish', finishReason: 'stop' }]))
     const events: AgentStreamEvent[] = []
-    await runAgent({ ...baseOptions((event) => events.push(event)), contextWindow: 1 })
+    await runAgent({ ...baseOptions((event) => events.push(event)), contextWindow: 100_000 })
     expect(events.filter((e) => e.type.startsWith('compaction'))).toEqual([])
     expect(streamText).toHaveBeenCalledTimes(1)
+  })
+
+  /**
+   * 防回归：用户在轮中调上下文窗口必须下一步生效。以前 `contextWindow` 在每轮开头
+   * 就被取成常量，滑块改的值只能等下一轮；现在 `getContextWindow` 在用到时现取。
+   */
+  it('getContextWindow 在轮中被改时，下一个步骤边界的 context-usage.size 立即跟着变', async () => {
+    let liveWindow = 100_000
+    streamText.mockImplementation(
+      (opts: { prepareStep?: (args: { messages: unknown[]; stepNumber: number }) => Promise<unknown> }) => ({
+        fullStream: (async function* () {
+          yield { type: 'tool-call', toolCallId: 't1', toolName: 'echo', input: { path: 'a.ts' } }
+          yield { type: 'tool-result', toolCallId: 't1', toolName: 'echo', output: 'ok' }
+          // 模拟用户在步骤之间把窗口从 100k 调到 40k
+          liveWindow = 40_000
+          await opts.prepareStep?.({ messages: [], stepNumber: 1 })
+          yield { type: 'finish', finishReason: 'stop' }
+        })()
+      })
+    )
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 100_000,
+      getContextWindow: () => liveWindow,
+      history: []
+    })
+    type Usage = Extract<AgentStreamEvent, { type: 'context-usage' }>
+    const usage = events.filter((e): e is Usage => e.type === 'context-usage')
+    expect(usage.length).toBeGreaterThan(0)
+    expect(usage.at(-1)).toMatchObject({ size: 40_000 })
+  })
+
+  /**
+   * 防回归：轮中调低窗口后，上一次压缩留下的抑制状态必须作废。
+   *
+   * 旧实现拿「旧窗口下算出来的 compactedTo」比「新窗口的触发线」：窗口调低后触发线变小，
+   * 比较恒为 false，于是 runCompaction 直接返回 —— 即便上下文继续增长，后面再也不压。
+   * 这里复现用户报的「先压到 ~60% → 窗口从 2300 调到 1200 → 再越过新线」的场景。
+   */
+  it('成功压缩后调低窗口，后续越过新触发线时仍能再压一次', async () => {
+    const OLD = 'w'.repeat(4000)   // ≈ 1000 token
+    const STEP1 = 'y'.repeat(4000) // ≈ 1000 token
+    const STEP2 = 'z'.repeat(1600) // ≈ 400 token，新窗口下尾部预算足够保留最后一步
+    const step = (id: string, file: string, value: string) => [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: id, toolName: 'echo', input: { path: file } }]
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: id, toolName: 'echo', output: { type: 'text', value } }]
+      }
+    ]
+    /** 每个步骤边界 onStepBoundary 实际交还给引擎的消息 */
+    const returned: Array<{ messages?: unknown[] }> = []
+    let liveWindow = 2300
+    streamText.mockImplementation(
+      (opts: { system: string; prepareStep?: (args: { messages: unknown[]; stepNumber: number }) => Promise<unknown> }) => {
+        if (opts.system.includes('conversation summarizer')) {
+          return {
+            textStream: (async function* () { yield '早期摘要' })(),
+            finishReason: Promise.resolve('stop')
+          }
+        }
+        return {
+          fullStream: (async function* () {
+            yield { type: 'tool-call', toolCallId: 't1', toolName: 'echo', input: { path: 'a.ts' } }
+            yield { type: 'tool-result', toolCallId: 't1', toolName: 'echo', output: { type: 'text', value: STEP1 } }
+            const first = await opts.prepareStep?.({
+              messages: [
+                { role: 'user', content: OLD },
+                { role: 'assistant', content: '早期回复' },
+                { role: 'user', content: '当前任务' },
+                ...step('t1', 'a.ts', STEP1)
+              ],
+              stepNumber: 1
+            })
+            returned.push(first as { messages?: unknown[] })
+            // 第一次压缩完成后，用户把窗口从 2300 调到 1200（新触发线 960）
+            liveWindow = 1200
+            yield { type: 'tool-call', toolCallId: 't2', toolName: 'echo', input: { path: 'b.ts' } }
+            yield { type: 'tool-result', toolCallId: 't2', toolName: 'echo', output: { type: 'text', value: STEP2 } }
+            await opts.prepareStep?.({
+              messages: [...(returned[0]?.messages ?? []), ...step('t2', 'b.ts', STEP2)],
+              stepNumber: 2
+            })
+            yield { type: 'finish', finishReason: 'stop' }
+          })()
+        }
+      }
+    )
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 2300,
+      getContextWindow: () => liveWindow,
+      compactionTarget: 65,
+      compactionMaxOutputTokens: 256,
+      compactionSafetyMargin: 0,
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: OLD }] },
+        { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
+        { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '当前任务' }] }
+      ]
+    })
+    type End = Extract<AgentStreamEvent, { type: 'compaction-end' }>
+    const ends = events.filter((e): e is End => e.type === 'compaction-end')
+    expect(ends).toHaveLength(2)
+    expect(events.filter((e) => e.type === 'compaction-abort')).toHaveLength(0)
   })
 
   it('流内已报错且整轮无内容时，只下发一条错误（不再追加「上游返回空响应」）', async () => {
@@ -683,7 +804,7 @@ describe('TurnUsage.tps · 端到端', () => {
 /**
  * 「什么算模型在吐 token」的唯一判据（`isOutputDelta`）。
  *
- * 分母只认它放行的帧：工具自己产出的内容（shell 的实时 stdout）、子智能体的事件、
+ * 分母只认它放行的帧：工具自己产出的内容（run_command 的实时 stdout）、子智能体的事件、
  * 上游的空占位帧都不许进 —— 否则分母又会被「不是模型生成的东西」污染回去。
  */
 describe('isOutputDelta · 只认模型自己生成的增量', () => {
@@ -697,7 +818,7 @@ describe('isOutputDelta · 只认模型自己生成的增量', () => {
     ['工具入参开始帧', { type: 'tool-call-delta', toolCallId: 't1', inputTextDelta: '' }, false],
     // 有的上游不发入参增量，完整 tool-call 是它吐过字的唯一证据
     ['完整工具调用', { type: 'tool-call', toolCallId: 't1', toolName: 'echo', input: {} }, true],
-    // shell 实时 stdout：工具在产出，不是模型的生成速度
+    // run_command 实时 stdout：工具在产出，不是模型的生成速度
     [
       '工具输出增量',
       { type: 'tool-output-delta', toolCallId: 't1', stream: 'stdout', delta: 'ok' },

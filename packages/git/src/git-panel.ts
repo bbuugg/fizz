@@ -36,7 +36,6 @@
  */
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { resolve } from 'node:path'
 import { simpleGit, type SimpleGit } from 'simple-git'
 import type { GitCommitDiffResult, GitCommitFileStat, GitLogResult } from './types'
 
@@ -197,26 +196,6 @@ export async function gitRemotes(
   return res.ok ? parseRemoteV(res.stdout) : []
 }
 
-/**
- * 两个路径是不是**同一个目录**（归一化后比较）。
- *
- * 归一三件事：相对路径按 cwd 解析（`cwd` 是进程级常量，不会变）、分隔符统一成 `/`、
- * 去掉末尾斜杠；Windows 额外做大小写折叠（NTFS 不敏感），其它平台保持敏感
- * （`/home/A` 与 `/home/a` 确实是两个目录）。
- *
- * ⚠️ 别改成 `startsWith` —— `/home/a` 会把 `/home/ab` 判成子目录。要用「相对路径是否为空」
- * 之类的语义就另写函数，这里只回答「同不同一个目录」。
- *
- * 用在 status 路由判断 `repoRoot()` 返回的根**是不是工作区自己**（见该路由注释）。
- */
-export function samePath(a: string, b: string): boolean {
-  const norm = (p: string): string =>
-    resolve(p).replace(/[\\/]+$/, '').replace(/\\/g, '/')
-  const x = norm(a)
-  const y = norm(b)
-  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
-}
-
 /** 工作区相对仓库根的前缀（工作区指向仓库子目录时用来过滤改动列表） */
 export async function workspacePrefix(
   workspacePath: string,
@@ -340,23 +319,27 @@ export function parseNameStatusLine(
   return { path, status }
 }
 
-/** 解析 `git show -s --format=%H<US>%h<US>%an<US>%aI<US>%s` 的第一行 */
-function parseCommitMeta(line: string): Omit<GitCommitDiffResult, 'files' | 'diff'> {
-  const [hash = '', short = '', author = '', date = '', subject = ''] = line.split(FIELD_SEP)
-  return { hash, short, author, date, subject }
+/** 详情包含多行正文，用 NUL 分字段；不能按换行切首行或沿用列表的 US 分隔符。 */
+function parseCommitMeta(stdout: string): Omit<GitCommitDiffResult, 'files' | 'diff'> {
+  const [hash = '', short = '', author = '', date = '', subject = '', authorEmail = '', committedDate = '', committer = '', committerEmail = '', body = ''] = stdout.split('\0')
+  return { hash, short, author, date, subject, authorEmail, committedDate, committer, committerEmail, body }
 }
 
 /**
- * 解析 `git log --format=%H<US>%h<US>%an<US>%aI<US>%s` 的每一行（单测覆盖）。
+ * 解析列表的单行元信息；保留原五字段顺序，尾部追加邮箱和实际提交时间。
  * 提交说明按整行取 `%s`，其中不会出现 `\x1f`，所以直接按分隔符切是安全的。
  */
 export function parseLogOutput(stdout: string): GitLogResult['commits'] {
   const out: GitLogResult['commits'] = []
   for (const line of stdout.split('\n')) {
     if (!line) continue
-    const [hash = '', short = '', author = '', date = '', subject = ''] = line.split(FIELD_SEP)
+    const [hash = '', short = '', author = '', date = '', subject = '', authorEmail, committedDate] = line.split(FIELD_SEP)
     if (!hash) continue
-    out.push({ hash, short, author, date, subject })
+    out.push({
+      hash, short, author, date, subject,
+      ...(authorEmail ? { authorEmail } : {}),
+      ...(committedDate ? { committedDate } : {})
+    })
   }
   return out
 }
@@ -380,7 +363,7 @@ export async function gitLog(
       '-n',
       String(limit),
       ...(skip > 0 ? [`--skip=${skip}`] : []),
-      `--format=%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s`
+      `--format=%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s${FIELD_SEP}%ae${FIELD_SEP}%cI`
     ],
     exec
   )
@@ -411,7 +394,7 @@ export async function commitShow(
   exec: GitExec = localGitExec
 ): Promise<GitCommitDiffResult> {
   const [meta, nameStatus, numstat, diff] = await Promise.all([
-    git(cwd, ['show', '-s', `--format=%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s`, rev], exec),
+    git(cwd, ['show', '-s', '--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%ae%x00%cI%x00%cn%x00%ce%x00%b%x00', rev], exec),
     git(cwd, ['show', '--name-status', '--format=', '-M', rev], exec),
     git(cwd, ['show', '--numstat', '--format=', '-M', rev], exec),
     git(cwd, ['show', '-p', '--no-color', '--no-ext-diff', '--no-textconv', '--format=', '-M', rev], exec)
@@ -442,5 +425,5 @@ export async function commitShow(
       ...(hit?.oldPath ? { oldPath: hit.oldPath } : {})
     })
   }
-  return { ...parseCommitMeta(meta.stdout.split('\n')[0] ?? ''), files, diff: diff.ok ? diff.stdout : '' }
+  return { ...parseCommitMeta(meta.stdout), files, diff: diff.ok ? diff.stdout : '' }
 }

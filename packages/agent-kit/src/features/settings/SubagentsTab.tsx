@@ -105,7 +105,7 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
   const subagentModelChoices = (app.models ?? []).flatMap((config) =>
     (config.models ?? []).map((model) => ({
       value: `${config.id}::${model.id}`,
-      label: `${config.name} · ${model.id}`
+      label: `${config.name} · ${model.name || model.id}`
     }))
   )
   /**

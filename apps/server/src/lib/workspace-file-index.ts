@@ -80,10 +80,35 @@ function trimCache(): void {
   }
 }
 
+/**
+ * 文件路径 → 条目清单：文件本身 + 由路径**推导出来的所有祖先目录**。
+ *
+ * 为什么要推目录：`rg --files` / 远端的 `find` 都只列文件，而 `@` 点名要能点到文件夹。
+ * 从文件路径反推父目录不需要额外的磁盘往返，还天然遵守了同一套忽略规则 —— 整棵被忽略
+ * 的目录（`node_modules` / `dist`）里不会有文件，也就不可能冒出对应的目录条目。
+ * 代价是**空目录**不会出现（没有任何文件能反推出它）；在 `@` 里点名一个空目录也没有
+ * 可做的事，这个取舍可以接受。
+ */
+function entriesOfPaths(paths: readonly string[]): FsSearchHit[] {
+  const dirs = new Set<string>()
+  const files: FsSearchHit[] = []
+  for (const path of paths) {
+    files.push({ path, name: nameOf(path), kind: 'file' })
+    let cut = path.indexOf('/')
+    while (cut > 0) {
+      dirs.add(path.slice(0, cut))
+      cut = path.indexOf('/', cut + 1)
+    }
+  }
+  const entries: FsSearchHit[] = files
+  for (const dir of dirs) entries.push({ path: dir, name: nameOf(dir), kind: 'dir' })
+  return entries
+}
+
 function toEntries(paths: readonly string[], limit: number): BuiltIndex {
   const kept = paths.slice(0, limit)
   return {
-    entries: kept.map((path) => ({ path, name: nameOf(path) })),
+    entries: entriesOfPaths(kept),
     truncated: paths.length >= limit
   }
 }
@@ -118,7 +143,7 @@ async function listRemote(
  */
 async function walkEntries(backend: WorkspaceBackend): Promise<BuiltIndex> {
   const ignore = await backend.ignoreChecker()
-  const entries: FsSearchHit[] = []
+  const files: string[] = []
   const frontier: string[] = ['']
   let visited = 0
   let truncated = false
@@ -148,8 +173,8 @@ async function walkEntries(backend: WorkspaceBackend): Promise<BuiltIndex> {
           dirs.push(rel)
           continue
         }
-        entries.push({ path: rel, name: entry.name })
-        if (entries.length >= FILE_INDEX_MAX_ENTRIES) {
+        files.push(rel)
+        if (files.length >= FILE_INDEX_MAX_ENTRIES) {
           truncated = true
           break
         }
@@ -158,7 +183,7 @@ async function walkEntries(backend: WorkspaceBackend): Promise<BuiltIndex> {
       frontier.push(...dirs)
     }
   }
-  return { entries, truncated: truncated || frontier.length > 0 }
+  return { entries: entriesOfPaths(files), truncated: truncated || frontier.length > 0 }
 }
 
 /**

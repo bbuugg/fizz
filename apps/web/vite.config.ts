@@ -1,25 +1,8 @@
-import { readdirSync, readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
-
-/**
- * 构建开始时清掉 `assets/`（里面全部是带哈希的产物，旧哈希零引用）。
- *
- * ⚠️ emptyOutDir 必须保持 false：整目录清连 public 拷来的 monaco-editor（600+ 文件）
- * 一起删，会撞上 IDE 的批量删除保护；但**过期哈希产物也不能留** —— 渲染端每次构建
- * 都生成一套新哈希，桌面端打包还会把整个 dist 当 extraResources 收进安装包，实测
- * 残留曾累积到 46.7MB 死重（49 个旧文件）。
- */
-function cleanStaleAssets(assetsDir: string): Plugin {
-  return {
-    name: 'clean-stale-assets',
-    buildStart() {
-      rmSync(assetsDir, { recursive: true, force: true })
-    }
-  }
-}
+import { defineConfig } from 'vite'
 
 /**
  * 把目录下的模块逐条映射成 alias。
@@ -64,7 +47,7 @@ export default defineConfig({
         .version
     )
   },
-  plugins: [react(), tailwindcss(), cleanStaleAssets(resolve(import.meta.dirname, 'dist/assets'))],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       // `@` 指本 app 的 src：外壳（`src/app/`）就在这里，与 tsconfig 的 paths 一致
@@ -120,9 +103,7 @@ export default defineConfig({
   },
   build: {
     outDir: resolve(import.meta.dirname, 'dist'),
-    // 不清空（保住 public 拷来的 monaco-editor，见 cleanStaleAssets 的注释）：
-    // assets 的过期哈希产物由该插件在构建开始时清掉。
-    emptyOutDir: false,
+    emptyOutDir: true,
     // 不开 sourcemap：shiki 的语言分包本来就多，加上 .map 会让产物文件数炸到几百个
     sourcemap: false,
     // 拆大依赖到独立 vendor chunk：主 chunk 变小、可并行下载，且 vendor 不随业务变动而失效缓存。

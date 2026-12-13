@@ -59,7 +59,7 @@ function baseCandidates(kind: AiProviderKind, baseURL: string | undefined): stri
   const given = trimBase(baseURL)
   if (!given) {
     const fallback = DEFAULT_BASE[kind]
-    if (!fallback) throw new Error('这个服务商必须填 Base URL 才能拉模型')
+     if (!fallback) throw new Error('This provider requires a Base URL to fetch models.')
     return [fallback]
   }
   let pathname = ''
@@ -67,7 +67,7 @@ function baseCandidates(kind: AiProviderKind, baseURL: string | undefined): stri
     // 用 URL 解析看 pathname，避免把 `host:port` 里的冒号当成路径
     pathname = new URL(given).pathname.replace(/\/+$/, '')
   } catch {
-    throw new Error(`Base URL 不是合法的地址：${given}`)
+    throw new Error(`Invalid Base URL: ${given}`)
   }
   return pathname ? [given] : [given, `${given}/v1`]
 }
@@ -102,7 +102,7 @@ function idsFromGoogle(payload: unknown): string[] {
 
 /** 打一次 `{base}/models` 并解析。失败一律抛 ProbeError（带「要不要换地址再试」） */
 async function fetchModels(kind: AiProviderKind, base: string, apiKey: string): Promise<string[]> {
-  const what = kind === 'google' ? 'Google' : kind === 'anthropic' ? 'Anthropic' : '模型网关'
+  const what = kind === 'google' ? 'Google' : kind === 'anthropic' ? 'Anthropic' : 'model gateway'
   const url = new URL(`${base}/models`)
   const headers: Record<string, string> = {}
   if (kind === 'anthropic') {
@@ -123,8 +123,8 @@ async function fetchModels(kind: AiProviderKind, base: string, apiKey: string): 
     const timeout = err instanceof Error && err.name === 'TimeoutError'
     throw new ProbeError(
       timeout
-        ? `连接 ${what} 超时（${TIMEOUT_MS / 1000}s）：${url.origin}`
-        : `连不上 ${what}（${url.origin}）：${err instanceof Error ? err.message : String(err)}`,
+        ? `Timed out connecting to ${what} (${TIMEOUT_MS / 1000}s): ${url.origin}`
+        : `Could not connect to ${what} (${url.origin}): ${err instanceof Error ? err.message : String(err)}`,
       true
     )
   }
@@ -134,7 +134,7 @@ async function fetchModels(kind: AiProviderKind, base: string, apiKey: string): 
     const body = await res.text().catch(() => '')
     const snippet = body.replace(/\s+/g, ' ').slice(0, 200)
     throw new ProbeError(
-      `${what} 返回 ${res.status}${snippet ? `：${snippet}` : ''}`,
+      `${what} returned ${res.status}${snippet ? `: ${snippet}` : ''}`,
       // 404 = 路径不对，值得试带 /v1 的那个；其余（401/403/429…）换个地址也一样
       res.status === 404
     )
@@ -144,13 +144,13 @@ async function fetchModels(kind: AiProviderKind, base: string, apiKey: string): 
   try {
     payload = await res.json()
   } catch {
-    throw new ProbeError(`${what} 的响应不是 JSON（${url.origin}${url.pathname}）`, true)
+    throw new ProbeError(`${what} returned a non-JSON response (${url.origin}${url.pathname}).`, true)
   }
 
   const ids = kind === 'google' ? idsFromGoogle(payload) : idsFromData(payload)
   if (!ids.length) {
     throw new ProbeError(
-      `${what} 返回的清单是空的（${url.origin}${url.pathname}）—— 地址对不对？key 有权限吗？`,
+      `${what} returned an empty model list (${url.origin}${url.pathname}). Check the URL and API key permissions.`,
       true
     )
   }
@@ -178,5 +178,5 @@ export async function probeUpstreamModels(input: UpstreamModelsInput): Promise<s
       if (!hasNext || !worthRetry) throw probe
     }
   }
-  throw lastError ?? new Error('拉取模型清单失败')
+  throw lastError ?? new Error('Failed to fetch the model list.')
 }

@@ -17,8 +17,13 @@
  * ⚠️ 明文模型 `apiKey` 只经这条 `127.0.0.1` 回环请求进容器、只活在容器进程的内存里：
  * 不写进容器环境变量、不落容器磁盘、不进镜像（容器内不持久化任何密钥）。
  */
-import { buildAgentSystemPrompt, type RunAgentResult } from '@fizz/agent'
-import { CONTAINER_ENV_IMAGES, CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
+import { buildAgentSystemPrompt, defaultContextWindowFromEnv, type RunAgentResult } from '@fizz/agent'
+import {
+  CONTAINER_ENV_IMAGES,
+  CONTAINER_PROTOCOL_VERSION,
+  resolveContextWindow,
+  resolveEffectiveContextWindow
+} from '@fizz/contracts/types'
 import type {
   AgentChatMessage,
   AgentConfirmInput,
@@ -39,6 +44,7 @@ import {
   beginTurnUserMessage,
   drainSteerInbox,
   historyForTurn,
+  pumpConversationQueue,
   persistAssistantMessage,
   type StartTurnResult
 } from '../chat-turn'
@@ -64,6 +70,9 @@ interface ContainerRunBody {
   /** 这一轮的 run id：答复 / 中止都按它寻址（盒子内同一时刻只认它） */
   runId: string
   model: AiModelConfig
+  /** 宿主按本轮模型、会话覆盖和环境变量解析；容器不再独立猜测窗口。 */
+  contextWindow: number
+  contextWindowMax: number
   history: AgentChatMessage[]
   evidenceHistory?: AgentChatMessage[]
   /** 宿主组装好的系统提示词（容器不重新拼：提示词是「服务端口径」，只有一份） */
@@ -146,7 +155,7 @@ async function abortContainerRun(port: number, runId: string): Promise<void> {
 /**
  * 停掉容器里正在跑的那条命令（工具卡上的停止钮）。
  *
- * 容器型的 `shell` 在容器里跑，宿主的 `run.commandStops` 杀不到它的进程 ——
+ * 容器型的 `run_command` 在容器里跑，宿主的 `run.commandStops` 杀不到它的进程 ——
  * 必须转发给容器的 `/runs/:id/command-stop`。旧镜像没有这个端点，会 404：只记日志，
  * 不影响这一轮（用户还可以用整轮停止兜底）。
  */
@@ -209,6 +218,24 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
     )
   }
 
+  // /runs 回应头到达时容器 run 已登记。串行转发避免连续拖滑块的请求乱序覆盖。
+  let windowWrites: Promise<unknown> = Promise.resolve()
+  const updateContextWindow = (contextWindow: number): Promise<boolean> => {
+    const write = windowWrites.then(async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/runs/${encodeURIComponent(runId)}/context-window`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contextWindow }),
+        signal: AbortSignal.timeout(10_000)
+      })
+      if (!res.ok) throw new Error(`容器上下文窗口更新失败（HTTP ${res.status}）`)
+      return (await res.json() as { updated: boolean }).updated === true
+    })
+    windowWrites = write.catch(() => undefined)
+    return write
+  }
+  run.updateContextWindow = updateContextWindow
+
   let finished: RunAgentResult | undefined
   /**
    * 分派一帧。
@@ -220,7 +247,7 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
   const dispatch = (frame: ContainerFrame): void => {
     if (frame.type === 'event') {
       /**
-       * 单条工具的「停止」入口：容器里的 `shell` / `web_fetch` 在容器内跑，
+       * 单条工具的「停止」入口：容器里的 `run_command` / `web_fetch` 在容器内跑，
        * 宿主够不到它的进程 / 连接 —— 收到 `tool-call` 就在 `run.commandStops` 挂一个**转发器**，让
        * `POST /api/chat/command/stop` 与本地一轮走同一张表、同一个路由（不必新增契约）。
        * `tool-result` 到了就摘掉（命令已经结束，再点停止没有意义）。
@@ -259,6 +286,13 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
   const decoder = new TextDecoder()
   let buffer = ''
   try {
+    // 准备阶段 / POST /runs 在途时滑块也可改；补发 body 快照之后的最新活值。
+    if (run.contextWindow !== undefined && run.contextWindow !== ctx.body.contextWindow) {
+      await updateContextWindow(run.contextWindow).catch((err) => {
+        // 设置转发失败不能丢弃已经开跑的 SSE 轮次；后续滑块操作仍可重试。
+        console.warn('[server] 容器起跑时同步上下文窗口失败：', err)
+      })
+    }
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
@@ -281,6 +315,7 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
       }
     }
   } finally {
+    if (run.updateContextWindow === updateContextWindow) run.updateContextWindow = undefined
     reader.releaseLock()
   }
 
@@ -347,7 +382,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     return rejectTurn(400, describeError(err).message)
   }
 
-  // 首轮自动标题：与本地一轮同一份口径（截断文本已落盘，这里后台润色；失败只记日志）
+  // 首轮自动标题：与本地一轮同一份口径（后台润色；状态 / 失败原因走后台任务）
   // 用哪档模型只认设置里的「标题生成模型」，没选就不发请求
   const inputText = input.text?.trim()
   if (autoTitle) {
@@ -387,8 +422,14 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     conversationId: conversation.id,
     workspaceId: workspace.id,
     backend,
+    userMessage,
     // 起始活权限档：宿主侧的中继按它修正容器发来的审批（见下面 confirmFromContainer）
     permissionMode,
+    contextWindow: resolveEffectiveContextWindow(
+      modelConfig.models, modelConfig.model,
+      input.contextWindow ?? conversation.contextWindow, defaultContextWindowFromEnv()
+    ),
+    contextWindowMax: resolveContextWindow(modelConfig.models, modelConfig.model, defaultContextWindowFromEnv()),
     ...(input.assistantMessageId ? { assistantMessageId: input.assistantMessageId } : {})
   })
   const requestId = run.requestId
@@ -519,6 +560,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       }
     }
     finishRun(run, finishReason)
+    // 与本地 / ACP 一轮一致：未读落盘，不靠发起请求的客户端还在线。
+    if (domain.getConversation(conversation.id)) domain.markConversationUnseen(conversation.id, requestId)
     markDirty(['activeRuns'])
     const excerpt = excerptOf(assistantParts)
     emitServerEvent({
@@ -531,10 +574,18 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       ...(excerpt ? { excerpt } : {}),
       finishedAt: Date.now()
     })
-    if (finishReason !== 'error' && finishReason !== 'aborted') {
-      drainSteerInbox(run, conversation, permissionMode).catch((err: unknown) =>
-        console.error('[server] 插话兜底异常：', err)
-      )
+    if (finishReason === 'aborted') {
+      domain.mutateConversationQueue(conversation.id, [{ type: 'pause', paused: true }])
+      emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
+    } else if (finishReason === 'error') {
+      if (domain.getConversationQueue(conversation.id).length > 0) {
+        domain.setConversationQueueFailure(conversation.id)
+        emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
+      }
+    } else {
+      void drainSteerInbox(run, conversation, permissionMode)
+        .then(() => pumpConversationQueue(conversation.id))
+        .catch((err: unknown) => console.error('[server] 续发待发送队列失败：', err))
     }
   }
 
@@ -659,6 +710,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           protocolVersion: CONTAINER_PROTOCOL_VERSION,
           runId: requestId,
           model: modelConfig,
+          contextWindow: run.contextWindow!,
+          contextWindowMax: run.contextWindowMax!,
           history,
           evidenceHistory: conversation.messages,
           systemPrompt,

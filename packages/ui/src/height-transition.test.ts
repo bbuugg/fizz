@@ -1,5 +1,5 @@
 /**
- * 防回归：Portal 在外层 layout effect 之后才挂载时，首次从 Agent 页切到模型页也必须有高度动画。
+ * 防回归：Portal 首次切页必须有高度动画；保存清空内容、Base UI 独立关闭时，退场高度不能塌缩。
  * 在 Node 中捕获 ref / effect 回调，用尺寸假件重放挂载时序，不引入 DOM 测试环境。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +29,7 @@ function panel(initialHeight: number, attributes: string[] = []) {
     get height() { return height },
     set height(value: string) { height = value; writes.push(value) },
     transition: '',
+    overflow: '',
   }
   const node = {
     style,
@@ -43,6 +44,7 @@ function panel(initialHeight: number, attributes: string[] = []) {
     resize: (value: number) => { naturalHeight = value },
     /** 进入关场（Base UI 关闭浮层时挂 `data-closed`） */
     close: () => { attributes.push('data-closed') },
+    reopen: () => { attributes.splice(0, attributes.length) },
   }
 }
 
@@ -60,16 +62,30 @@ function owner() {
 }
 
 let reducedMotion = false
+let mutationCallbacks: Array<() => void> = []
+let resizeCallbacks: Array<() => void> = []
 beforeEach(() => {
   hooks.index = 0
   hooks.refs = []
   hooks.layout = null
   reducedMotion = false
+  mutationCallbacks = []
+  resizeCallbacks = []
   vi.useFakeTimers()
   vi.stubGlobal('window', {
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
     matchMedia: () => ({ matches: reducedMotion }),
+  })
+  vi.stubGlobal('MutationObserver', class {
+    constructor(callback: () => void) { mutationCallbacks.push(callback) }
+    observe() {}
+    disconnect() {}
+  })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resizeCallbacks.push(callback) }
+    observe() {}
+    disconnect() {}
   })
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -148,7 +164,7 @@ describe('浮层高度过渡', () => {
    * 不透明（`animate-out` 默认 `fill-mode: none`）—— 表现就是「关掉 → 又弹开 → 才消失」。
    * 用户报的是「新建工作区」弹窗（底部多一条「这个工作区不是 git 仓库」的提示）。
    */
-  it('关场里内容变了也不起高度过渡', () => {
+  it('关场里内容变了仍保留关闭前高度，不起高度过渡', () => {
     const host = owner()
     const first = host.render()
     const element = panel(120)
@@ -159,10 +175,9 @@ describe('浮层高度过渡', () => {
     element.resize(240)
     host.render().commit()
 
-    // 只会把行内高度清空（`''`），不会再写一个起始像素值把过渡带起来
-    expect(element.writes.filter((value) => value !== '')).toEqual([])
-    expect(element.style.height).toBe('')
-    expect(element.style.transition).toBe('')
+    expect(element.style.height).toBe('120px')
+    expect(element.style.transition).toBe('none')
+    expect(element.style.overflow).toBe('clip')
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -180,8 +195,97 @@ describe('浮层高度过渡', () => {
     element.close()
     host.render().commit()
 
+    expect(element.style.height).toBe('320px')
+    expect(element.style.transition).toBe('none')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('关闭途中取高度过渡的当前尺寸，但不把退场缩放乘进布局高度', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    first.attach(element.node)
+    first.commit()
+    element.resize(320)
+    host.render().commit()
+    // 假定高度过渡走到 200px，同时 zoom-out 把视觉矩形缩到 190px。
+    element.style.height = '200px'
+    element.node.getBoundingClientRect = () => ({ height: 190 }) as DOMRect
+    element.close()
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.height).toBe('200px')
+    vi.runAllTimers()
+    expect(element.style.height).toBe('200px')
+  })
+
+  it('减少动态效果时关闭也锁高度，不因禁用高度动画而塌缩', () => {
+    reducedMotion = true
+    const host = owner()
+    const first = host.render()
+    const element = panel(240)
+    first.attach(element.node)
+    first.commit()
+    element.close()
+    element.resize(80)
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.height).toBe('240px')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('Base UI 自己关闭、外层不重渲染时，也锁住旧高度直到卸载', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(240)
+    first.attach(element.node)
+    first.commit()
+
+    element.close()
+    element.resize(80)
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.height).toBe('240px')
+    element.resize(400)
+    host.render().commit()
+    vi.runAllTimers()
+    expect(element.style.height).toBe('240px')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('子组件独立改变高度后，关闭基准也跟着更新', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    first.attach(element.node)
+    first.commit()
+    element.resize(280)
+    resizeCallbacks.forEach((callback) => callback())
+    vi.runAllTimers()
+
+    element.close()
+    element.resize(80)
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.height).toBe('280px')
+  })
+
+  it('退场未结束就重新打开时，解锁高度和裁切，不从旧表单高度过渡', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(240)
+    element.style.overflow = 'auto'
+    first.attach(element.node)
+    first.commit()
+    element.close()
+    element.resize(80)
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.height).toBe('240px')
+
+    element.reopen()
+    mutationCallbacks.forEach((callback) => callback())
     expect(element.style.height).toBe('')
     expect(element.style.transition).toBe('')
+    expect(element.style.overflow).toBe('auto')
     expect(vi.getTimerCount()).toBe(0)
+    element.resize(160)
+    host.render().commit()
+    expect(element.writes.slice(-2)).toEqual(['80px', '160px'])
   })
 })

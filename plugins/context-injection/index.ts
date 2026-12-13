@@ -9,7 +9,7 @@
  *    `CLAUDE.md`，含 `@导入` 展开、按章节截断、子目录规则按需加载。**读取与渲染全在
  *    本目录的 `project-doc.ts`**（它不依赖任何 `@fizz/*` 包：插件由 jiti 现场跑源码）。
  *
- * 宿主只提供两样坐标：工作区（`ctx.workspace`）与界面语言（`ctx.locale`）。
+ * 宿主只提供工作区坐标（`ctx.workspace`）。
  *
  * ## 为什么用 `ctx.prompt.section` 而不是 `prompt:render` 钩子
  *
@@ -44,8 +44,7 @@
 import {
   buildProjectDocSection,
   readNestedProjectDocs,
-  readProjectDoc,
-  type DocLanguage
+  readProjectDoc
 } from './project-doc'
 
 const ICON = `data:image/svg+xml,${encodeURIComponent(
@@ -82,7 +81,6 @@ interface PluginCtx {
     ): unknown
   }
   workspace: { path: string; label: string; remote: boolean; resolve(input: string): string }
-  locale: { language: DocLanguage }
   hooks: {
     on(
       name: string,
@@ -158,13 +156,13 @@ export default {
      * 根文档：正文到渲染时才读（函数段），因为 `apply` 是同步的、读盘是异步的。
      * 远端工作区不读：`path` 是远端主机的路径，本地 `fs` 读不到（还会误撞同名目录）。
      */
-    ctx.inject(['prompt', 'workspace', 'locale'], (c) => {
+    ctx.inject(['prompt', 'workspace'], (c) => {
       if (c.workspace.remote) return
       c.prompt.section(
         'project-doc',
         async () => {
-          const doc = await readProjectDoc(c.workspace.path, c.locale.language)
-          return doc ? buildProjectDocSection(doc, c.locale.language) : ''
+          const doc = await readProjectDoc(c.workspace.path)
+          return doc ? buildProjectDocSection(doc) : ''
         },
         { priority: 1 }
       )
@@ -174,7 +172,7 @@ export default {
      * 子目录规则：`read` 返回后现读目标目录链上的 `AGENTS.md`，追加到结果末尾。
      * `loaded` 是这一轮的去重集合（fiber 每轮重建），同一份文档只进一次上下文。
      */
-    ctx.inject(['hooks', 'workspace', 'locale'], (c) => {
+    ctx.inject(['hooks', 'workspace'], (c) => {
       if (c.workspace.remote) return
       const loaded = new Set<string>()
       const appendNestedDocs = async (
@@ -191,8 +189,7 @@ export default {
           c.workspace.path,
           c.workspace.resolve(target),
           loaded,
-          false,
-          c.locale.language
+          false
         ).catch(() => null)
         return extra ? `${result}\n\n${extra}` : result
       }

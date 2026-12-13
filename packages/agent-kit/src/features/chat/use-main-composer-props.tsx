@@ -1,14 +1,14 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
-import { useRef, type RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import {
   AttachmentPreviewRow,
   AttachmentUploadButton,
 } from "@fizz/agent-kit/features/chat/attachments";
-import { type ChatComposerProps } from "@fizz/agent-kit/features/chat/chat-surface";
+import { ChatComposer, type ChatComposerProps } from "@fizz/agent-kit/features/chat/chat-surface";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 import { ConfirmQueue } from "@fizz/agent-kit/features/chat/ConfirmCard";
 import { ModelSelect } from "@fizz/agent-kit/features/chat/ModelSelect";
-import { usePromptInputController } from "@fizz/agent-kit/shared/ai-elements/prompt-input";
+import { usePromptInputActions, usePromptInputController } from "@fizz/agent-kit/shared/ai-elements/prompt-input";
 import {
   type ChatAttachment,
 } from "@fizz/agent-kit/shared/lib/attachments";
@@ -25,14 +25,25 @@ import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { useIsMobile } from "@fizz/agent-kit/shared/hooks/useIsMobile";
 import { type AgentChatMessage } from "@fizz/contracts/types";
-import { AcpModePill } from "@fizz/agent-kit/features/chat/AcpModePill";
 import { ComposerStatusBar } from "@fizz/agent-kit/features/chat/ComposerStatusBar";
 import { EditMessageBar } from "@fizz/agent-kit/features/chat/EditMessageBar";
 import { McpSelect } from "@fizz/agent-kit/features/chat/McpSelect";
 import { QueuedMessages } from "@fizz/agent-kit/features/chat/QueuedMessages";
 import { SteerEditBar } from "@fizz/agent-kit/features/chat/SteerEditBar";
-import { attachmentsSupported } from "@fizz/agent-kit/features/chat/session-backend";
+import { attachmentsSupported, composerSendingState } from "@fizz/agent-kit/features/chat/session-backend";
 import { AskFollowupPanel } from "@fizz/agent-kit/shared/ai-elements/followup-card";
+
+export type MainComposerOptions = Parameters<typeof useMainComposerProps>[1];
+
+/** 逐字草稿订阅只放在这个叶子组件，不能把 hook 拉回消息面板或初始页。 */
+export function MainChatComposer({ app, options, render }: {
+  app: AgentApp;
+  options: MainComposerOptions;
+  render?: (props: ChatComposerProps) => ReactNode;
+}) {
+  const props = useMainComposerProps(app, options);
+  return render ? render(props) : <ChatComposer {...props} />;
+}
 
 /**
  * 主会话输入区的接线：草稿（`PromptInputProvider`）/ 发送 / 停止 / 两侧 pill。
@@ -116,11 +127,11 @@ export function useMainComposerProps(
    * 这期间用户可能已经在输入框里改了字 —— 只有「还是提交的那一份」才清，
    * 别把人新敲的内容一起抹掉。
    */
-  const latestDraftRef = useRef(textInput.value);
-  latestDraftRef.current = textInput.value;
+  const { getInput } = usePromptInputActions();
   const ownRef = useRef<ComposerHandle | null>(null);
   const composerRef = opts.composerRef ?? ownRef;
   const { streaming } = app;
+  const { sending, sendingHint } = composerSendingState(app);
   const running = streaming;
   /**
    * 正在等用户回答的提问（`ask`）。服务端一次只挂一个；真有多条就
@@ -170,7 +181,7 @@ export function useMainComposerProps(
     // 比的是**两边都 trim 过**的内容：提交出去的是 trim 后的正文，而输入框里往往还留着
     // 尾随空格 / 换行（顺手回车、粘贴带换行、输入法上屏）—— 直接比原文会判成「用户又改过」，
     // 于是消息发出去了、输入框却没清空。判据见 `shouldClearChatDraft`。
-    if (shouldClearChatDraft(latestDraftRef.current, draft)) textInput.clear();
+    if (shouldClearChatDraft(getInput(), draft)) textInput.clear();
   };
 
   /**
@@ -187,6 +198,7 @@ export function useMainComposerProps(
     (draftTrimmed.startsWith("/") && slashDispatchOf(draftTrimmed).kind !== "text");
 
   return {
+    voiceScope: opts.panelKey,
     value: textInput.value,
     onChange: textInput.setInput,
     onSubmit: () => {
@@ -226,7 +238,7 @@ export function useMainComposerProps(
     enqueueDisabled,
     onCancel: () => void app.stop(),
     streaming,
-    // 没有工作区也能聊（无项目会话）：不再按 `!activeWorkspace` 整体禁用输入框
+    // 未选项目时仍允许先写需求；发送时校验项目归属并提示选择。
     disabled: false,
     // 上传中的附件禁发（Enter 与发送钮一起拦）
     sendDisabled: (opts.attachments ?? []).some((a) => !a.uploaded && !a.error),
@@ -242,9 +254,10 @@ export function useMainComposerProps(
      * 新建会话，以及已有 ACP 会话发送前的检测 / 恢复期间，发送钮转圈并拦住重复提交。
      * 准备失败时不触发 onStarted，正文、附件与引用继续留在输入框里。
      */
-    sending: app.preparingSend || (!app.activeConversationId && app.creatingConversation),
-    // 提示语不按工作区分支：没选项目也能聊（发送时服务端建临时工作区），
-    // 换一句「不指定项目」的文案只会让人以为这里少了什么。
+    sending,
+    sendingHint: sendingHint ? t(sendingHint) : undefined,
+    // 提示语不按工作区分支：界面统一说「想让我帮你做什么」，
+    // 没选项目会在发送时被拦下并提示先选，不必在这里换一句文案。
     placeholder: t(
       isMobile ? "想让我帮你做什么…" : "想让我帮你做什么…（Enter 发送，Shift+Enter 换行）",
     ),
@@ -370,13 +383,13 @@ export function useMainComposerProps(
     trailing: (
       <>
         {/*
-          会随 Agent 切换而**出现 / 消失**的入口一律排在模型选择**左边**：
-          模式（opencode 风格：build / plan）与思考档（pi 风格）都是 ACP 才有的，
-          挂在模型右侧时，一切换 Agent 整排 pill 就把模型选择器往左挤一截。
-          放左边之后模型 / 发送那一侧的位置稳定，变化只发生在左侧。
-          两者没有对应能力时都返回 null。
+          会随 Agent 切换而**出现 / 消失**的入口一律排在模型选择**左边**，
+          否则一切换 Agent 整排 pill 就把模型选择器往左挤一截。放左边之后模型 / 发送
+          那一侧的位置稳定，变化只发生在左侧。
+
+          模式（opencode 风格：build / plan）已并进模型选择器的「选项」列（见
+          `AcpOptionsPanel`）—— 改模型与改模式是同一件事的两面，放一起少一次来回。
         */}
-        <AcpModePill app={app} />
         <ModelSelect app={app} />
       </>
     ),

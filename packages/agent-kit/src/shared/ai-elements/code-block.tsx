@@ -41,7 +41,6 @@ const lineNumberTransformer: ShikiTransformer = {
           "min-w-10",
           "mr-4",
           "text-right",
-          "select-none",
           "text-muted-foreground",
         ],
       },

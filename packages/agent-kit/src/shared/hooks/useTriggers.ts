@@ -15,7 +15,7 @@ import { initStateClient, subscribe, getSnapshot } from '@fizz/agent-kit/shared/
 
 export interface TriggersState {
   api: AgentApi | null
-  /** 全量（面板按归属分组展示时自己筛；不绑工作区的那些也在里面） */
+  /** 全量（面板按归属分组展示时自己筛） */
   list: TaskTrigger[]
   loading: boolean
   busy: boolean

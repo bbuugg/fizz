@@ -61,6 +61,7 @@ import {
   listConversationsIn,
   listRemoteConversations,
   removeConversationDir,
+  rewriteConversationData,
   writeConversation as writeConversationToRoot
 } from './conversation-store'
 
@@ -272,7 +273,7 @@ function detectDefaultLanguage(): AppLanguage {
 
 function emptyData(): CoreData {
   return {
-    version: 4,
+    version: 5,
     models: [],
     acpAgents: [],
     mcpServers: [],
@@ -425,25 +426,6 @@ export function resolveDataDir(): string {
   return process.env.FIZZ_DATA_DIR?.trim() || join(homedir(), '.fizz-server')
 }
 
-/**
- * 临时工作区在数据目录里的落点：`<数据目录>/conversations/<年月日>/<会话 id>`（如 `20261122`）。
- *
- * 建临时工作区（`ensureScratchWorkspace`）按这条规则拼路径。
- *
- * 日期用**本地时间**（用户看的是本机日历）；月 / 日补零保证排序。
- */
-export function scratchWorkspacePath(
-  dataDir: string,
-  conversationId: string,
-  at: number | Date = Date.now()
-): string {
-  const date = at instanceof Date ? at : new Date(at)
-  const year = String(date.getFullYear())
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return join(dataDir, 'conversations', `${year}${month}${day}`, conversationId)
-}
-
 // ---------- 密钥加解密 ----------
 
 const ENC_PREFIX = 'enc:v1:'
@@ -534,7 +516,7 @@ export class JsonStore {
     try {
       const raw = JSON.parse(await fs.readFile(this.filePath, 'utf8')) as Partial<CoreData>
       this.data = {
-        version: 4,
+        version: 5,
         /**
          * 模型配置：读盘时**就把清单归一化一遍**（`AiModelEntry[]`）。
          *
@@ -630,10 +612,36 @@ export class JsonStore {
     }
     // 远端工作区的会话固定落在 `conversations/remote/*`：单独扫，别依赖工作区记录还在
     for (const c of await listRemoteConversations(this.dataDir)) merged.set(c.id, c)
+    /**
+     * 认领：从某个工作区目录扫出来的会话，一律归给**这个目录对应的工作区**。
+     *
+     * 会话文件写在项目目录里，里头记着**创建时**的 `workspaceId`；而项目 id 会变 —— 换过
+     * 数据目录（`Fizz Dev` / 安装版 / dev:stack 各一份 `agent-core.json`）、重装、手删过
+     * `agent-core.json`（读失败会整份回落空数据）都算。不认领的话这批会话永远挂着旧 id，
+     * 侧栏只能把它们当成「已删除的项目」，每次启动被扫回来占一大片；`addWorkspace` 那句
+     * 「重新加回同一目录还能看到历史」也就落空了。
+     *
+     * 判据用**物理位置**而不是文件里的 id：写入时根目录就是按会话自己的 `workspaceId` 算的
+     * （`writeConversationNow`），所以「文件在谁的目录里就是谁的」才是真源。只有写盘时
+     * 目录缺失、落到兜底目录（`<数据目录>/conversations`）的那些仍按文件里的 id，那批在
+     * 上面的兜底扫描里已经原样收下，这里不碰。
+     */
     for (const workspace of this.data.workspaces) {
       const { root, fallback } = await conversationRootFor(workspace, this.dataDir)
       if (fallback) continue
-      for (const c of await listConversationsIn(root)) merged.set(c.id, c)
+      for (const conversation of await listConversationsIn(root)) {
+        if (conversation.workspaceId === workspace.id) {
+          merged.set(conversation.id, conversation)
+          continue
+        }
+        const claimed: AgentConversation = { ...conversation, workspaceId: workspace.id }
+        merged.set(claimed.id, claimed)
+        // 立刻回写磁盘：只在内存里改的话，下次启动还得再认领一遍，别处按会话找目录
+        // 也仍会拿到旧归属
+        await rewriteConversationData(root, claimed).catch((err) =>
+          console.error('[conversation] 认领写盘失败：', err)
+        )
+      }
     }
     this.data.conversations = [...merged.values()]
   }
@@ -645,9 +653,9 @@ export class JsonStore {
   }
 
   /** 改数据并落盘（同步语义，避免并发写互相覆盖） */
-  mutate(fn: (data: CoreData) => void): CoreData {
+  mutate(fn: (data: CoreData) => void, options?: { conversationOnly?: boolean }): CoreData {
     fn(this.data)
-    this.schedulePersist()
+    if (!options?.conversationOnly) this.schedulePersist()
     return this.data
   }
 
@@ -660,18 +668,46 @@ export class JsonStore {
    * 串行之后每次写都等上一次 rename 完再写 tmp，同时也天然保证「后写的快照是新的」。
    */
   private writing: Promise<void> = Promise.resolve()
+  private persistQueued = false
 
   private schedulePersist(): void {
-    this.writing = this.writing.then(() => this.persist())
+    if (this.persistQueued) return
+    this.persistQueued = true
+    this.writing = this.writing.then(() => {
+      this.persistQueued = false
+      return this.persist()
+    })
   }
 
   /**
    * 会话文件的写盘队列（与 `writing` 同构、分开串行）。
    *
-   * 会话一个一条目录、文件互不相干，但共用同一条队列足够（写入量小），也避免
-   * 同一会话的两个文件（config.json / conversation.json）被并发写坏。
+   * 同会话严格串行，不同会话至多两份并发；慢磁盘上的一段大历史不能堵住全部会话。
    */
-  private convWriting: Promise<void> = Promise.resolve()
+  private convWriting = new Map<string, Promise<void>>()
+  private activeConversationWrites = 0
+  private conversationWriteWaiters: Array<() => void> = []
+  private pendingConversations = new Map<string, { conversation: AgentConversation }>()
+
+  private enqueueConversation(id: string, operation: () => Promise<void>): Promise<void> {
+    const pending = (this.convWriting.get(id) ?? Promise.resolve()).then(async () => {
+      if (this.activeConversationWrites >= 2) {
+        await new Promise<void>(resolve => this.conversationWriteWaiters.push(resolve))
+      } else this.activeConversationWrites += 1
+      try { await operation() }
+      finally {
+        const next = this.conversationWriteWaiters.shift()
+        if (next) next() // 直接移交名额，防止新任务插队超额并发。
+        else this.activeConversationWrites -= 1
+      }
+    })
+    const settled = pending.catch((err) => console.error('[conversation] 写盘失败：', err))
+    this.convWriting.set(id, settled)
+    void settled.then(() => {
+      if (this.convWriting.get(id) === settled) this.convWriting.delete(id)
+    })
+    return pending
+  }
 
   /**
    * 等**全部**在途写盘落地（agent-core.json + 所有会话目录）—— 退出钩子专用。
@@ -684,9 +720,9 @@ export class JsonStore {
   async flush(): Promise<void> {
     for (;;) {
       const core = this.writing
-      const conversations = this.convWriting
-      await Promise.all([core, conversations])
-      if (core === this.writing && conversations === this.convWriting) return
+      const conversations = [...this.convWriting.values()]
+      await Promise.all([core, ...conversations])
+      if (core === this.writing && !this.convWriting.size) return
     }
   }
 
@@ -709,9 +745,28 @@ export class JsonStore {
    * 为准，下一次改动会再写一遍。
    */
   writeConversation(conversation: AgentConversation): void {
-    this.convWriting = this.convWriting
-      .then(() => this.writeConversationNow(conversation))
-      .catch((err) => console.error('[conversation] 写盘失败：', err))
+    const existing = this.pendingConversations.get(conversation.id)
+    if (existing) { existing.conversation = conversation; return }
+    const entry = { conversation }
+    this.pendingConversations.set(conversation.id, entry)
+    void this.enqueueConversation(conversation.id, () => {
+        if (this.pendingConversations.get(conversation.id) === entry)
+          this.pendingConversations.delete(conversation.id)
+        return this.writeConversationNow(entry.conversation)
+      }).catch(() => {}) // enqueue 已记录；普通后台写入不向调用方抛错。
+  }
+
+  /**
+   * 确认当前会话快照已写盘。外部副作用前用它持久化投递账本，失败必须上抛；
+   * 普通 flush 只等待后台队列，不能把已吞掉的写盘错误当作成功确认。
+   */
+  flushConversation(id: string): Promise<void> {
+    const conversation = this.data.conversations.find((item) => item.id === id)
+    if (!conversation) return Promise.reject(new Error('会话不存在'))
+    // 确认是队列屏障，后续修改不能合并进屏障之前的任务。
+    this.pendingConversations.delete(id)
+    // 调用方拿原始 promise；队列自身在 enqueue 内恢复，确认失败仍必须上抛。
+    return this.enqueueConversation(id, () => this.writeConversationNow(conversation))
   }
 
   /** 立即写一个会话（等待落盘；装载期迁移用） */
@@ -728,15 +783,14 @@ export class JsonStore {
    * 若等到队列跑起来才查 `workspaces`，记录已经没了，会算不出会话在项目里的位置。
    */
   deleteConversationFiles(conversation: AgentConversation): void {
+    this.pendingConversations.delete(conversation.id)
     const workspace = this.data.workspaces.find((w) => w.id === conversation.workspaceId)
     const dataDir = this.dataDir
-    this.convWriting = this.convWriting
-      .then(async () => {
+    void this.enqueueConversation(conversation.id, async () => {
         const { root } = await conversationRootFor(workspace, dataDir)
         await removeConversationDir(join(root, conversation.id))
         await removeConversationDir(join(fallbackConversationRoot(dataDir), conversation.id))
-      })
-      .catch((err) => console.error('[conversation] 删除目录失败：', err))
+      }).catch(() => {})
   }
 
   /**

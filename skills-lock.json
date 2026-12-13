@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "ai-logo-maker": {
+      "commit": "72ab17c027f0919114df433f4b85a2c4d9dc79fd",
+      "computedHash": "18468c6a7ea98acb7b7b36d54bc259b7d9afa812de7ff5c45b5886eec5aa1a3a",
+      "skillPath": "skills/ai-logo-maker/SKILL.md",
+      "source": "beatra-ai/ai-logo-maker-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

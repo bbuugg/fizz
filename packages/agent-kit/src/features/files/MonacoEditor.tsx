@@ -25,6 +25,7 @@ import { Braces, Check, Code, Copy, Download, Hash, Lock, WrapText } from 'lucid
 import {
   type ComponentProps,
   type ReactNode,
+  useCallback,
   useEffect,
   useRef,
   useState
@@ -41,12 +42,14 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { languageOfFile } from '@fizz/agent-kit/shared/lib/code-language'
 import { loadCodeFontSize, subscribeCodeFontSize } from '@fizz/agent-kit/shared/lib/code-font'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import {
   buildMonacoTheme,
   readSyntaxColors,
   useThemeRevision
 } from '@fizz/agent-kit/shared/lib/code-theme'
+import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
 
 loader.config({
   paths: {
@@ -179,11 +182,40 @@ export const MONACO_LANGUAGES = [
  */
 export const monacoLanguageOf = languageOfFile
 
-/** Monaco 编辑器实例的最小接口（仅用到 getAction / layout） */
+/** Monaco 编辑器实例的最小接口（仅用到工具栏动作、右键菜单、布局与定位） */
+type SelectionRange = {
+  startLineNumber: number
+  startColumn: number
+  endLineNumber: number
+  endColumn: number
+}
+type EditorModel = {
+  getLineCount: () => number
+  getLineContent: (line: number) => string
+  getValue: () => string
+  getValueInRange: (range: SelectionRange) => string
+}
 type EditorInstance = {
   getAction: (id: string) => { run: () => void } | null
   layout: () => void
   updateOptions: (options: { fontFamily?: string }) => void
+  getModel: () => EditorModel | null
+  getSelection: () => SelectionRange | null
+  /** 注册右键菜单项；返回的 dispose 用来在文案 / 回调变化时换掉旧项 */
+  addAction: (descriptor: {
+    id: string
+    label: string
+    precondition?: string
+    contextMenuGroupId?: string
+    contextMenuOrder?: number
+    run: (editor: NonNullable<EditorInstance>) => void
+  }) => { dispose: () => void }
+  /** 注册快捷键（Monaco standalone 没有 toggleWordWrap 命令，Alt+Z 得我们自己接） */
+  addCommand: (keybinding: number, handler: () => void) => unknown
+  setSelection: (selection: SelectionRange) => void
+  setPosition: (position: { lineNumber: number; column: number }) => void
+  revealLineInCenter: (line: number) => void
+  focus: () => void
 } | null
 
 /** 亮/暗跟随 <html> 的 dark 类（与 applyThemeClass 一致），MutationObserver 实时切主题 */
@@ -236,6 +268,18 @@ export interface MonacoEditorProps {
   onDownload?: () => void
   /** 是否显示顶部工具栏（语言标签 / 各切换按钮 / toolbar / actions），默认 true */
   showHeader?: boolean
+  /**
+   * 打开后定位到某一行（正文搜索结果用）：滚到该行居中并选中命中的文字。
+   * 按 `nonce` 去重，同一个请求只处理一次；内容还是空的时候先不动，等 `value` 落地。
+   */
+  reveal?: FileRevealTarget
+  /**
+   * 工作区相对路径：右键「添加文本 / 选区到会话」要带出处。
+   * 不给就不注册那两项菜单（文件管理器弹窗没有会话可加）。
+   */
+  path?: string
+  /** 右键「添加文本 / 选区到会话」的落点（插到当前对话的输入框） */
+  onInsertSnippet?: (snippet: EditorSnippet) => void
 }
 
 const MonacoEditor = ({
@@ -256,9 +300,14 @@ const MonacoEditor = ({
   showCopyButton = false,
   showDownloadButton = false,
   onDownload,
-  showHeader = true
+  showHeader = true,
+  reveal,
+  path,
+  onInsertSnippet
 }: MonacoEditorProps) => {
   const tr = useT()
+  /** 切语言后右键菜单文案要跟着换：`addAction` 的 label 是注册时定的，得重注册 */
+  const uiLanguage = useLanguage()
   const isDark = useIsDarkTheme()
   /** 配色主题的 revision：换主题 / 改代码色时重算 Monaco 主题 */
   const revision = useThemeRevision()
@@ -274,6 +323,8 @@ const MonacoEditor = ({
   const [mounted, setMounted] = useState(false)
 
   const editorRef = useRef<EditorInstance>(null)
+  /** 已经处理过的 reveal nonce（同一请求只定位一次） */
+  const revealedNonceRef = useRef<number | null>(null)
   /** `beforeMount` 拿到的 monaco 命名空间（重算主题 / setTheme 用） */
   const monacoRef = useRef<Monaco | null>(null)
   /**
@@ -294,6 +345,15 @@ const MonacoEditor = ({
 
   const handleEditorDidMount = (editor: unknown): void => {
     editorRef.current = editor as EditorInstance
+    // Alt+Z 切自动换行：Monaco standalone **没有**这条命令（`toggleWordWrap` 是 VS Code
+    // 那边注册的，整个包里搜不到），键位得我们自己接。只在这里挂一次 —— 放进依赖会
+    // 随每次文案 / 回调变化重复注册，同一个键绑两遍等于按一下切两次（看起来没反应）。
+    const monaco = monacoRef.current
+    if (monaco) {
+      editorRef.current?.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () =>
+        toggleWordWrapRef.current()
+      )
+    }
     setMounted(true)
   }
 
@@ -353,6 +413,43 @@ const MonacoEditor = ({
     editorRef.current?.getAction('editor.action.formatDocument')?.run()
   }
 
+  /**
+   * 正文搜索的定位请求：滚到目标行并选中命中文字。
+   *
+   * 命中列不直接用结果里的 `text`（服务端按 `MAX_LINE_CHARS` 截断过，前缀对不上会偏），
+   * 而是从模型里取**整行**再按关键字找。内容为空说明还在加载，等 `value` 落地后
+   * 这个 effect 会因为依赖变化再跑一次。
+   */
+  const revealNonce = reveal?.nonce
+  const revealLine = reveal?.line
+  const revealQuery = reveal?.query
+  useEffect(() => {
+    if (!mounted || revealNonce === undefined || !value) return
+    if (revealedNonceRef.current === revealNonce) return
+    const editor = editorRef.current
+    const model = editor?.getModel()
+    if (!editor || !model) return
+    const line = Math.min(Math.max(1, Math.floor(revealLine ?? 1)), model.getLineCount())
+    const text = model.getLineContent(line)
+    const query = revealQuery ?? ''
+    const index = query ? text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()) : -1
+    // 藏在 display:none 里的标签尺寸是 5×5，先按容器真实尺寸重排再算滚动位置
+    editor.layout()
+    if (index >= 0) {
+      editor.setSelection({
+        startLineNumber: line,
+        startColumn: index + 1,
+        endLineNumber: line,
+        endColumn: index + 1 + query.length
+      })
+    } else {
+      editor.setPosition({ lineNumber: line, column: 1 })
+    }
+    editor.revealLineInCenter(line)
+    editor.focus()
+    revealedNonceRef.current = revealNonce
+  }, [mounted, value, revealNonce, revealLine, revealQuery])
+
   /** 切换行号：内部状态先动（不受控时立即生效），再通知外部（受控时由外部改回来） */
   const toggleLineNumbers = (): void => {
     const next = !showLineNumbers
@@ -360,11 +457,24 @@ const MonacoEditor = ({
     onLineNumbersChange?.(next)
   }
 
-  const toggleWordWrap = (): void => {
-    const next = wordWrap === 'on' ? 'off' : 'on'
+  /**
+   * 切换自动换行。
+   *
+   * 走 `wordWrapRef`：Alt+Z 的处理器在 `onMount` 里注册一次，闭包里捕到的 `wordWrap`
+   * 永远是挂载那一刻的值 —— 连按两次会算成同一个 next，表现为「第一次有效、第二次没反应」。
+   * 换行是受控偏好（`editor-view-prefs`），所以照旧回调出去由外部落盘。
+   */
+  const wordWrapRef = useRef(wordWrap)
+  wordWrapRef.current = wordWrap
+  const onWordWrapChangeRef = useRef(onWordWrapChange)
+  onWordWrapChangeRef.current = onWordWrapChange
+  const toggleWordWrap = useCallback((): void => {
+    const next: 'on' | 'off' = wordWrapRef.current === 'on' ? 'off' : 'on'
     setInnerWordWrap(next)
-    onWordWrapChange?.(next)
-  }
+    onWordWrapChangeRef.current?.(next)
+  }, [])
+  const toggleWordWrapRef = useRef(toggleWordWrap)
+  toggleWordWrapRef.current = toggleWordWrap
 
   useEffect(() => {
     setCurrentLanguage(language)
@@ -374,6 +484,78 @@ const MonacoEditor = ({
     setCurrentLanguage(lang)
     onLanguageChange?.(lang)
   }
+
+  /**
+   * 右键菜单：切换自动换行 / 添加文本到会话 / 添加选区到会话。
+   *
+   * 后两项**不是** Monaco 出厂能力 —— `Add to Chat` / `Add Selection to Chat` 是 VS Code
+   * Copilot / Cursor 在产品层注册的 action，standalone 版里没有，所以只能自己 `addAction`。
+   * 换行那项同理：`toggleWordWrap` 连命令都不存在（见 `onMount` 的说明），菜单项也得自己挂。
+   * 三项都挂在 `1_modification` 组（格式化在同一组），右键菜单里挨着编辑类命令。
+   *
+   * label 在注册那一刻就定型了：切界面语言要重注册，所以依赖带 `uiLanguage`；
+   * `currentLanguage` 进依赖是因为代码围栏的 info string 用的是它。
+   *
+   * 回调走 ref 而不是依赖：调用方（`ConversationTab`）每次渲染都会给一个新函数，
+   * 流式输出时一秒能渲染几十次 —— 进依赖就是每秒几十次「销毁 + 重建」菜单项。
+   */
+  const canInsertSnippet = typeof onInsertSnippet === 'function'
+  const onInsertSnippetRef = useRef(onInsertSnippet)
+  onInsertSnippetRef.current = onInsertSnippet
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!mounted || !editor) return
+    const actions = [
+      // 换行不依赖有没有会话可加：任何宿主（文件管理器弹窗 / 脚本编辑）都该有这一项
+      editor.addAction({
+        id: 'fizz.toggleWordWrap',
+        label: tr('切换自动换行（Alt+Z）'),
+        contextMenuGroupId: '1_modification',
+        contextMenuOrder: 1.0,
+        run: () => toggleWordWrapRef.current()
+      })
+    ]
+    if (canInsertSnippet && path) {
+      actions.push(
+        editor.addAction({
+          id: 'fizz.addTextToConversation',
+          label: tr('添加文本到会话'),
+          contextMenuGroupId: '1_modification',
+          contextMenuOrder: 1.1,
+          run: (target) => {
+            const model = target.getModel()
+            if (!model) return
+            onInsertSnippetRef.current?.({ path, text: model.getValue(), language: currentLanguage })
+          }
+        }),
+        editor.addAction({
+          id: 'fizz.addSelectionToConversation',
+          label: tr('添加选区到会话'),
+          // 没选中时这项灰着，不给用户点出一条空消息
+          precondition: 'editorHasSelection',
+          contextMenuGroupId: '1_modification',
+          contextMenuOrder: 1.2,
+          run: (target) => {
+            const model = target.getModel()
+            const selection = target.getSelection()
+            if (!model || !selection) return
+            const text = model.getValueInRange(selection)
+            if (!text) return
+            onInsertSnippetRef.current?.({
+              path,
+              text,
+              startLine: selection.startLineNumber,
+              endLine: selection.endLineNumber,
+              language: currentLanguage
+            })
+          }
+        })
+      )
+    }
+    return () => {
+      for (const action of actions) action.dispose()
+    }
+  }, [mounted, canInsertSnippet, uiLanguage, currentLanguage, path, tr])
 
   const handleCopy = (): void => {
     void writeClipboard(value || '')
@@ -449,7 +631,7 @@ const MonacoEditor = ({
           {showWordWrapToggle && (
             <button
               type="button"
-              title="切换自动换行"
+              title="切换自动换行（Alt+Z）"
               aria-label="切换自动换行"
               className={cn(toolBtn, wordWrap === 'off' && 'opacity-40')}
               onClick={toggleWordWrap}
@@ -533,6 +715,8 @@ const MonacoEditor = ({
             fontSize: editorFontSize,
             mouseWheelZoom: true,
             minimap: { enabled: false },
+            // 文件编辑不展示诊断标记，避免缺少项目上下文时满屏误报；保留语言服务的补全与格式化。
+            renderValidationDecorations: 'off',
             readOnly,
             wordWrap,
             lineNumbers: showLineNumbers ? 'on' : 'off',

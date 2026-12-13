@@ -25,7 +25,7 @@ export type ConversationPanelPlatform = 'desktop' | 'mobile'
  *
  * - 没有标签时提供一个新对话内容；
  * - 当前会话变化时对齐会话标签；
- * - 会话从清单消失时关闭对应标签；
+ * - 会话从清单消失（**删除**；归档不算）时关闭对应标签；
  * - 用户关光面板后把当前会话退回空态。
  *
  * 这些动作都属于会话功能，不属于面板壳层的布局职责。组件本身不渲染内容，
@@ -78,12 +78,17 @@ export function ConversationPanelLifecycle({
     })
   }, [activeConversationId, platform])
 
-  /** 会话被删除或归档后，回收仍指向它的标签，并纠正当前会话。 */
+  /**
+   * 会话被删除后回收仍指向它的标签，并纠正当前会话。
+   *
+   * **归档不算「没了」**：归档只是从时间线挪进「已归档」组，用户仍要能重新打开读它
+   * （打开后发一条消息会自动取消归档，见 `beginTurnUserMessage`）。所以这里按
+   * **全部**会话判存活 —— 早先按 `!archivedAt` 过滤，结果是「点开归档会话的瞬间
+   * 标签被回收、面板弹回空态」，看起来像打不开。
+   */
   useEffect(() => {
     if (!app.conversationsLoaded) return
-    const alive = new Set(
-      app.conversations.filter((conversation) => !conversation.archivedAt).map((conversation) => conversation.id)
-    )
+    const alive = new Set(app.conversations.map((conversation) => conversation.id))
     const stale = staleConversationTabs(alive)
     if (stale.length) closeTabs(stale)
 

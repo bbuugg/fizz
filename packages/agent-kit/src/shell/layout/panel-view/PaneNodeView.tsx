@@ -7,7 +7,8 @@ import {
 } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
-import { Splitter } from './Splitter'
+import { Splitter } from '@fizz/agent-kit/shared/components/PaneSplitter'
+import { resizeSplit } from '@fizz/agent-kit/shared/lib/panel-store'
 import { PanelGroupView } from './PanelGroupView'
 
 /**
@@ -79,7 +80,7 @@ export function PaneNodeView({ node }: { node: PaneNode }): ReactNode {
           </div>
           {/* 分隔条排在内容**后面**：`index` 的语义仍是「children[index] 与 [index+1] 之间」 */}
           {split && i < children.length - 1 && (
-            <Splitter split={split} index={i} containerRef={containerRef} />
+            <Splitter split={split} index={i} containerRef={containerRef} onResize={resizeSplit} />
           )}
         </Fragment>
       ))}

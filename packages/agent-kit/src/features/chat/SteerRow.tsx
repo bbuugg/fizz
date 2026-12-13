@@ -7,6 +7,7 @@ import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { SortableRow } from "@fizz/agent-kit/shared/components/SortableRow";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
+import { plainTextOfComposer } from "@fizz/agent-kit/shared/lib/composer-doc";
 import { type AgentChatMessage } from "@fizz/contracts/types";
 import { ExpandableRowText } from "@fizz/agent-kit/features/chat/ExpandableRowText";
 import { RowIconButton } from "@fizz/agent-kit/features/chat/RowIconButton";
@@ -44,7 +45,8 @@ export function SteerRow({
 }) {
   const t = useT();
   const fileCount = fileRefsOfParts(item.parts).length;
-  const body = textOf(item) || (fileCount > 0 ? t("（仅附件）") : t("（空消息）"));
+  // 给人看的一版：粘贴块的围栏剥掉、点名链接还原成 `@路径`（发送仍用原始 parts）
+  const body = plainTextOfComposer(textOf(item)) || (fileCount > 0 ? t("（仅附件）") : t("（空消息）"));
   /** 移除前二次确认（同队列删除）：移除 = 这条既不会在边界注入、也不会被发出去，误点即丢 */
   const confirm = useConfirm();
   const onRemove = useCallback(async (): Promise<void> => {

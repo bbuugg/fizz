@@ -193,7 +193,7 @@ async function processFire(
     return { skipped: '一次性任务已经触发过' }
   }
 
-  // 模型先校验：没选 / 被删的任务在这里就拒跑，不往下建临时工作区（否则每轮都
+  // 模型先校验：没选 / 被删的任务在这里就拒跑，不往下解析工作区 / 建会话（否则每轮都
   // 在数据目录里留一个空目录，还得靠用户自己发现「怎么什么都没跑」）
   const target = resolveHeadlessTarget(trigger)
 
@@ -220,47 +220,45 @@ async function processFire(
   }
 
   /**
-   * 工作区解析：绑了就落在绑的那个；**没绑（或绑的那个已被删）就当场建一个临时工作区**
-   * —— 与「新建会话时不选工作区」同一套（`ensureScratchWorkspace`：目录在
-   * `<数据目录>/conversations/<年月日>/<会话 id>`，带 `scratch` 标记、不进项目列表）。
+   * 工作区解析：定时任务**必须**绑定一个登记过、目录还在的工作区。
    *
-   * 临时工作区按**会话 id** 命名，所以会话 id 得先定下来（`saveConversation` 接受显式 id）。
-   * 每次触发都是一个新目录 —— 定时任务之间不共享状态，正是「从零干一遍」的语义。
-   *
-   * 绑的工作区**已经在库里找不到**（老数据 / 手工改过库 / 删除时漏了级联）时退化成临时
-   * 工作区、只打一行警告，不抛错：抛错的表现就是「这条定时任务从此再也不动，而且没人看得见」。
-   * 正常删项目走的是 `deleteWorkspace` 的级联（绑在它上面的定时任务一起清掉），不会走到这儿。
+   * 缺少绑定或绑定的项目已经找不到时明确报错，让用户编辑任务重新选。
+   * 抛出去由 `fireTrigger` 的 catch 记日志 —— 任务保持原样，等用户修好。
    */
   const conversationId = randomUUID()
-  let workspace = trigger.workspaceId ? domain.getWorkspace(trigger.workspaceId) : undefined
-  if (!workspace && trigger.workspaceId) {
-    console.warn(
-      `[triggers] 定时任务「${trigger.name}」绑的工作区已不存在（${trigger.workspaceId}），本次改用临时工作区`
+  if (!trigger.workspaceId) {
+    throw new Error(
+      `定时任务「${trigger.name}」没有绑定工作区：请编辑它并选择一个工作区`
+    )
+  }
+  const workspace = domain.getWorkspace(trigger.workspaceId)
+  if (!workspace) {
+    throw new Error(
+      `定时任务「${trigger.name}」绑的工作区已不存在（${trigger.workspaceId}）：请编辑它并重新选择工作区`
     )
   }
   /**
    * 绑的工作区**还在登记表里、目录却没了**（被删 / 被移走 / 换了位置）：拒跑。
    *
-   * 这里**不**退化到临时工作区 —— 绑项目就是为了在那个仓库里干活，退化等于让它在空目录里
+   * 这里也**不**退化到别的目录 —— 绑项目就是为了在那个仓库里干活，退化等于让它在空目录里
    * 「跑成功」：产物落在别处，用户看到的是「跑完了但什么都没变」，比不跑更难查。
    * 也不静默放行到 `startTurn`：那时错误发生在会话深处，只是又一个看不到的失败。
    *
    * 与新建会话（`POST /api/conversations`）同一条判据、同一句人话；`path` 为空的虚拟工作区
-   * 没有目录概念，跳过。抛出去由 `fireTrigger` 的 catch 记日志 —— 任务保持原样，等用户修好。
+   * 没有目录概念，跳过。
    */
   // 远端工作区首期不支持定时任务：无人值守时无法给出「主机不可达」的交互反馈，
   // 静默失败比明确拒绝更难查。明确报错，任务保持原样等用户改绑本机工作区。
-  if (workspace && isRemoteWorkspace(workspace)) {
+  if (isRemoteWorkspace(workspace)) {
     throw new Error(
       `定时任务「${trigger.name}」绑定的工作区在远端主机上：首期不支持定时任务，请改绑本机工作区`
     )
   }
-  if (workspace?.path && !(await domain.isWorkspaceDirAvailable(workspace.path))) {
+  if (workspace.path && !(await domain.isWorkspaceDirAvailable(workspace.path))) {
     throw new Error(
       `定时任务「${trigger.name}」绑定的工作区目录不存在：${workspace.path}（可能已被删除或移动）：请编辑它重新选择工作区`
     )
   }
-  workspace ??= await domain.ensureScratchWorkspace(conversationId)
   // 外部 Agent 要一个真实 cwd 才能起进程（与 chat-turn 同一条判据）：虚拟工作区
   // （`path` 为空）在这里就拒跑，别等建完会话再 400
   if (target.backend === 'acp' && !workspace.path) {

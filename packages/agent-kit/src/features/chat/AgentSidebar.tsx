@@ -1,51 +1,91 @@
 /**
- * 左侧栏：工作区 + 会话（与桌面端的 AgentPanel 同构，只是不做文件树 / 终端）。
+ * 左侧栏：会话 + 已归档（与桌面端的 AgentPanel 同构，只是不做文件树 / 终端）。
  * 工作区就是 Agent 的边界，所以这里也是「权限可见范围」的入口。
  *
  * ## 版式
  *
  * **一个**分区（`SectionShell`），自上而下：
  *
- * 1. 顶部两颗**动作**（`SidebarActions`，固定不滚，底部留一段 `pb-2` 与内容组分隔）：
- *    「新对话」= 不指定项目直接开会话；「定时任务」= **开主区域的定时任务管理标签页**
- *    （`triggers:list`，CRUD 全在那页，见 `features/tasks/TriggersPanel`）；
- * 2. 两块**可折叠的内容组**（`SidebarGroup`）：任务（临时会话）→ 工作区（项目树）。
- *    顺序固定、各自独立展开（与 VSCode 侧栏一致，展开不会重排）；展开组用
- *    `size="fill"` 吃剩余高度，于是只展开上面那组时下面那组的标题被挤到底部；
- *    两组都展开时按上次的位置分（拖过就按记住的像素，落 localStorage、刷新恢复；
- *    没拖过 1:1），交界处可拖动改比例。
- *    组内自己滚，外层仍留一个滚动容器，只作窗口过矮时的兜底。
+ * 1. 「**会话**」组（`SidebarGroup`，`size="fill"`）：**所有项目的会话平铺成一条时间线**，
+ *    按最近更新倒序，**没有项目分组、也不再支持折叠**（头部不是组标签，见下）。
+ *    头部从左到右：**搜索框**（按标题筛时间线与归档）、`ListFilter`（打开项目筛选面板，
+ *    「所有项目 / 某个项目」，可搜索）、「新对话」（开「创建新任务」页；图标与标签栏那颗
+ *    新对话标签同一颗 `MessageSquarePlus`；**筛着某个项目时新任务页直接回填那个项目**）。
+ *    每行上方的项目徽标点一下也能直接把列表筛到那个项目（含 worktree 子树）。
+ *    **筛选 / 搜索对下面的「已归档」同样生效** —— 两组是同一个列表的两个区段，
+ *    口径只有 `sidebar-conversations.ts` 那一份。
+ *    **排序**：先置顶时间倒序、再更新时间倒序（置顶只改排序、不另起分组：
+ *    会话仍是同一条时间线，行尾图钉钮 + 右键都能钉，见 `sidebar-conversations.ts`）。
+ * 2. 「**已归档**」组（默认收起、**仍然可折叠**，`size="half"`）：归档过的会话按归档时间倒序，
+ *    行与时间线同构（项目徽标 + 标题 + 时间），点开即看；桌面行尾可取消归档，手机通过
+ *    长按菜单归档 / 取消归档。**这一组常驻** —— 一条归档都没有时标题照样在（展开是一句
+ *    空态），归档 / 取消归档因此只改条目、不动侧栏布局。
+ *    展开后拖它的标题行可以改这一组的高度（拖过之后定高、组内自己滚）。
+ *
+ * 会话组吃满剩余高度，归档组按内容高度最多占一半；组内自己滚，外层仍留一个滚动容器，
+ * 只作窗口过矮时的兜底。
+ *
+ * ## 会话行的三行版式（照参考图）
+ *
+ * ① 项目徽标 + 项目名 + 右侧时间 → ② 会话标题**独占一行** → ③ git 位 + 行尾动作（图钉 / 类型图标，
+ * 置顶后图钉常显）。
+ * 以前「类型图标 + 标题」挤在同一行，标题一长就被图标切掉两个字；
+ * 项目名与时间也各自占位又把标题压短。三段拆开之后每一行只回答一件事。
+ *
+ * 第三行**不是只有 git 仓库才有**：有分支写分支名（等宽），分离头指针 / 远端 / 容器 /
+ * 目录不在也各写一句状态，好让同一列的行在竖直方向上对齐（口径只在 `workspace-git-line.ts`
+ * 一份，行与悬停详情卡共用）。**不是 git 仓库就整段留空** —— 没有 git 可讲，写一句状态
+ * 只是每行重复一次否定；真读不到（普通本地项目还在探测）同样留空，别猜。
+ *
+ * 字号与配色（2026-12 用户反馈，调过三轮）：标题 **13.5px**（`text-[0.84375rem]`，写 rem
+ * 是因为仓库禁止 `text-[Npx]`，不是笔误）—— 14px 略大、13px 略小，取中间那半档；
+ * `leading-5` 把行高钉在 20px，字号收半档时行高 / 行距不跟着塌。值写死不走
+ * `--fizz-text-scale`：标题只需要「比 11px 的元信息明显大一档」，不跟主题细微缩放。
+ * 整行**常态是一档次要灰** —— 项目名 / 时间 / 分支不再各写一份 `text-muted-foreground`，
+ * 全跟着行继承；hover / 选中才整行升到 `text-foreground`。别把标题单独写回
+ * `text-foreground`：那样「灰色内容、hover 整行变黑」就只剩半行变黑。
+ * 灰色只有一档，不要叠 `/70`。时间线与「已归档」共用同一个行组件 —— 别给某一组单独调。
+ *
+ * 悬停行时从**右侧**弹出详情卡（`ConversationHoverCard`：标题 / 项目 / 分支 / 模型 /
+ * 来源）。侧栏窄，模型和来源塞进常态行只会挤掉标题，而它们又都是「看一眼就走」的信息。
  *
  * 动作区与内容组这两个组件在 `shared/components/SidebarGroups`，**主机侧栏用的是同一份**
  * （那边是「新建主机 / 新建分组 / 隧道」+「主机与终端 / 脚本」）—— 改版式改那一份，
  * 别在这里或 `HostsSidebar` 里各写一遍。
  *
- * 组标签的折叠箭头排在名字**后面**、hover / 键盘聚焦才浮现（见 `SectionHeader`）；
- * 项目行的展开箭头同理，PC 上平时隐身。
+ * 组标签的折叠箭头排在名字**后面**、hover / 键盘聚焦才浮现（见 `SectionHeader`）。
+ * 顺序是「正在用的东西优先」：会话（时间线）→ 已归档（存量）。折叠只切内容、
+ * 不动布局高度，状态只在内存里（见 `SectionHeader` 的 `onToggle`）。
  *
- * 顺序是「正在用的东西优先」：任务（刚发生的）→ 工作区（常驻项目）。折叠只切内容、
- * 不动布局高度，状态只在内存里（见 `SectionHeader` 的 `onToggle`）。**不可拖拽、不分权重**
- * （见 `docs/lessons/ui.md` §92）。
+ * ## 为什么不再按项目折叠成树
  *
- * ## 「已归档」不在侧栏（也别再搬回来）
+ * 用户要的是「会话全部展开」：项目树把会话藏在一层可折叠行下面，项目一多就得逐个点开
+ * 才能看到自己刚才在聊什么。现在项目只当**筛选条件**（`sidebar-conversations.ts` 里
+ * 算范围），不再在侧栏里占行。别再把这个列表按项目重新分组 —— 那会把「一眼看全」
+ * 和筛选两件事又拆成两套入口。
  *
- * 归档清单现在在 **设置 →「历史会话」**（`features/settings/HistoryTab`）。它搬过三次家：
- * 项目树下面常驻的一段滚动区 → 「工作区」标签行右侧一颗 `History` 图标 + 弹窗 → 侧栏顶部
- * 独立成一组 → 设置里的一页。最后一趟的理由是：归档是「清理 / 找回」的存量数据，
- * 而侧栏的宽度和高度是全局最贵的资源 —— 一个只在找回旧会话时才用的清单，不该每天占着
- * 半屏，也不该让人每次找项目都从上往下划过它。
- * 底下的 git 告警行走**外壳**的 `footer` 槽（滚动区**外面**，不跟着滚）。
+ * ## 侧栏不再列项目行（项目动作改走「项目设置」弹窗）
  *
- * ## 添加项目不在侧栏（加号已删除）
+ * 项目徽标已经落在每条会话行上，「看有哪些项目」靠筛选面板就够；再列一整组项目行，
+ * 等于把同一条信息画两遍，还占着侧栏最贵的高度。但项目级动作（改名 / worktree /
+ * 容器 / 插件 / 导入会话 / 移除工作区）需要一个落点 —— 现在统一收在**会话行右键 →
+ * 「项目设置…」**打开的 `WorkspaceSettingsDialog` 里。低频、破坏性大的动作不进高频菜单，
+ * 一次误点不该删掉一个项目。
  *
- * 「选择目录 / 从 Git 导入 / 新建容器型项目」三个入口都在**「开始新对话」页的工作区下拉**里
- * （`ChatPanel` 的 `WorkspaceSelect` → `WorkspacePicker` 的 `actions`），侧栏不再有那颗「+」。
- * 侧栏是「看现有项目」的地方，加项目要选目录 / 填仓库地址 / 起容器，那是新建会话页面的活。
- *
+ * 顶部的「选择目录 / 从 Git 导入 / 新建容器型项目」仍然只在**「开始新对话」页的工作区下拉**
+ * 里（`ChatPanel` 的 `WorkspaceSelect` → `WorkspacePicker` 的 `actions`），侧栏不设「+」。
  * **唯一的例外是「把目录拖进来」**（只在桌面端出现，见 `handleDrop`）：那是被动接收 ——
  * 不占标签行的图标位、不需要弹窗，用户手边现成的目录拖过来就该是项目。判据是宿主有没有
- * `getPathForFile`，web / mobile 拿不到本机路径，那边自然没有这条路。别因为「加号删了」
- * 把拖拽一起删掉，也别借这个口子把「+」搬回来。
+ * `getPathForFile`，web / mobile 拿不到本机路径，那边自然没有这条路。
+ *
+ * ## 已归档为什么回到侧栏（与设置里的「历史会话」并存）
+ *
+ * 归档曾是「只在找回旧会话时才用」的存量数据，所以整组搬进了 设置 →「历史会话」。
+ * 现在它回到侧栏底部、**默认收起**：折叠后只占一行组标题，展开才是清单 —— 既不挡
+ * 日常的会话时间线，又不用为了「刚才归档的那条」专门进一次设置。设置里那一页仍然保留：
+ * 批量清空、按项目分组这些**整理**动作在那边做得开。
+ *
+ * 底下的 git 告警行走**外壳**的 `footer` 槽（滚动区**外面**，不跟着滚）。
  *
  * 整条侧栏的骨架（外壳 + 分区容器）**由宿主挑**（`shell`：不传时是
  * `shared/components/SidebarScaffold`，与「主机 / 插件面」共用同一份）
@@ -55,96 +95,93 @@
  * ## 顶部那条「工作区」栏已经删掉（别再搬回来）
  *
  * 它当初只有一个用途：给「定时任务 / 刷新列表」两颗**面板级**按钮当底座。那两颗已经
- * 下移到「项目」分区标题栏右侧（操作贴着它所作用的清单，见 `features/hosts/HostsSidebar`），
+ * 下移到「会话」分区标题栏右侧（操作贴着它所作用的清单，见 `features/hosts/HostsSidebar`），
  * 顶部栏就只剩「工作区」三个字 —— 一块**恒为空白**的 32px 带宽，还占着侧栏最贵的位置。
+ * 「定时任务」后来继续下移到**底部状态栏的菜单**（`SidebarMenu`，紧跟命令面板）：它是
+ * 全局入口，不该跟着侧栏一起收起。
  * 同理删掉的还有它 `title` 里那句「还没有工作区…」提示：选工作区的入口在对话页输入框
  * 上方，跟这里没关系。
  *
  * ⚠️ 后来**主机侧栏的顶栏也一并删了**（用户要求侧栏长得一样）：那行写的是
- * 面板名（`主机`），但用户点的是活动栏那颗图标，那行字只是把提示词又抄了一遍，
- * 还让几条侧栏的顶部差着一整条栏的高度。现在**每个侧栏的第一行都是分区标题** ——
- * 骨架里已经没有 `label` 这个东西了，见 `SidebarScaffold`。当前是哪个工作区也**没有丢**：
- * 看项目树里的高亮行，悬停任意项目行都能看到它的完整路径。
+ * 面板名（`主机`），但用户点的是活动栏那颗图标，那行字只是把提示词又抄了一遍。
+ * 现在**每个侧栏的第一行都是分区标题** —— 骨架里已经没有 `label` 这个东西了，
+ * 见 `SidebarScaffold`。当前是哪个工作区也**没有丢**：每行会话的项目徽标就是归属，
+ * 筛选面板里还能看到全部项目。
  */
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
-  type Dispatch,
   type DragEvent,
   type ReactNode,
-  type SetStateAction,
 } from "react";
+import { VirtualList } from '@fizz/agent-kit/shared/components/VirtualList';
 import {
   Archive,
-  ArrowRightLeft,
-  CalendarClock,
-  Check,
-  ChevronRight,
-  CirclePlus,
-  Cloud,
-  Container,
-  Download,
+  ArchiveRestore,
   Folder,
   FolderInput,
   GitBranch,
-  Loader2,
-  MoreHorizontal,
   MessageSquarePlus,
   Pencil,
-  Play,
-  Puzzle,
-  RefreshCw,
+  Pin,
+  PinOff,
   RotateCw,
-  ShieldQuestion,
   SlidersHorizontal,
-  Square,
   Trash2,
   AlertTriangle,
-  Clock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getAgentHostOrNull } from "@fizz/agent-client/host";
 import { Button } from "@fizz/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "@fizz/ui/dropdown-menu";
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@fizz/ui/context-menu";
 import { Input } from "@fizz/ui/input";
-import { Skeleton } from "@fizz/ui/skeleton";
+import { SearchField } from "@fizz/ui/search-field";
 import {
-  OpenWorkspaceItems,
-  canOpenWorkspaceDir,
-} from "@fizz/agent-kit/features/projects/OpenWorkspaceItems";
-import { ContainerSettingsDialog } from "@fizz/agent-kit/features/projects/ContainerSettingsDialog";
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@fizz/ui/hover-card";
+import { GLASS_PANEL_CLASS } from "@fizz/ui/liquid-glass";
+import { OpenWorkspaceItems } from "@fizz/agent-kit/features/projects/OpenWorkspaceItems";
 import { DeleteConversationDialog } from "@fizz/agent-kit/features/chat/DeleteConversationDialog";
 import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
-import { ConvertAcpDialog } from "@fizz/agent-kit/features/chat/ConvertAcpDialog";
-import { TypingBubble } from "@fizz/agent-kit/features/chat/TypingBubble";
+import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { ConversationRowIcon } from "@fizz/agent-kit/features/chat/ConversationRowIcon";
+import { ConversationActivityWave } from "@fizz/agent-kit/features/chat/ConversationActivityWave";
+import { ConversationHoverCard } from "@fizz/agent-kit/features/chat/ConversationHoverCard";
+import { WorkspaceBadge } from "@fizz/agent-kit/features/chat/WorkspaceBadge";
+import { SidebarProjectFilter } from "@fizz/agent-kit/features/chat/SidebarProjectFilter";
+import {
+  gitLineOf,
+  type WorkspaceGitInfo,
+} from "@fizz/agent-kit/features/chat/workspace-git-line";
+import {
+  archivedSidebarConversations,
+  descendantWorkspaceIds,
+  groupWorktreesByParent,
+  visibleSidebarConversations,
+} from "@fizz/agent-kit/features/chat/sidebar-conversations";
 import { Loader } from "@fizz/agent-kit/shared/ai-elements/loader";
-import { WorkspaceDeleteDialog } from "@fizz/agent-kit/features/projects/WorkspaceDeleteDialog";
+import { WorkspaceSettingsDialog } from "@fizz/agent-kit/features/projects/WorkspaceSettingsDialog";
 import { GitInstallDialog } from "@fizz/agent-kit/features/projects/GitInstallDialog";
 import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
-import { useConfirm } from "@fizz/agent-kit/shared/components/ConfirmProvider";
 import {
   SectionContent,
   SectionShell,
 } from "@fizz/agent-kit/shared/components/StackedSections";
-// 内容组（任务 / 工作区）与顶部动作区：与「主机」侧栏共用同一份，见
+// 内容组（会话 / 已归档）：与「主机」侧栏共用同一份，见
 // `shared/components/SidebarGroups` —— 高度策略（封顶 / 吃剩余）也在那边，这里不再各写一遍。
 import {
-  SidebarAction,
-  SidebarActions,
   SidebarGroup,
   SidebarRowsSkeleton,
 } from "@fizz/agent-kit/shared/components/SidebarGroups";
@@ -155,132 +192,34 @@ import { SidebarScaffold } from "@fizz/agent-kit/shared/components/SidebarScaffo
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { conversationTitle } from "@fizz/agent-kit/shared/lib/conversation-title";
+import { relativeTime } from "@fizz/agent-kit/shared/lib/relative-time";
 import { firstDroppedDirectoryPath } from "@fizz/agent-kit/shared/lib/dropped-directory";
-import { ROW_ACTION_CLASS } from "@fizz/agent-kit/shared/components/RowAction";
+import { subscribeWorkspaceGitChanged } from "@fizz/agent-kit/shared/lib/workspace-git-changed";
+import {
+  ROW_ACTION_CLASS,
+  ROW_ACTION_REVEAL_CLASS,
+} from "@fizz/agent-kit/shared/components/RowAction";
 import type { AgentWorkspace } from "@fizz/contracts/agent-api";
 import type { GitStatus } from "@fizz/git";
-import type {
-  ContainerProjectState,
-  ContainerProjectsSnapshot,
-} from "@fizz/contracts/types";
 import { useRecoveringConversations, useRunningConversations } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useAgentStore } from "@fizz/agent-kit/shared/lib/stores/agent-store";
 import { recoveryStatusText } from "@fizz/agent-kit/shared/lib/stores/slices/conversation";
-import { useStateValue } from "@fizz/agent-kit/shared/lib/state-ws";
+import { initStateClient, subscribeServerEvent, useStateValue } from "@fizz/agent-kit/shared/lib/state-ws";
 import {
   getActivity,
   useActivities,
   type ConversationWaiting,
 } from "@fizz/agent-kit/shared/lib/conversation-activity";
-// 会话 / 项目行共用的「hover 浮层 + 名字跑马灯」（见 shared/components/HoverRevealRow）
-import { HoverRevealRow, RowHoverActions } from "@fizz/agent-kit/shared/components/HoverRevealRow";
+// 会话行共用的「名字跑马灯 + group/row」（见 shared/components/HoverRevealRow）
+import { HoverRevealRow } from "@fizz/agent-kit/shared/components/HoverRevealRow";
 // 已去掉 next/image：SPA 下用原生 <img>
-// 左下角「菜单」按钮已经搬到**底部状态栏**（AppShell 渲染，见 StatusBar）：
-// 侧栏一收起就整条消失，而菜单是全局入口（设置 / 命令面板 / 主题），不该跟着没
-// 「定时任务」这颗按钮的落点变过两次：Popover（`TriggersStatusMenu`）→ 下方可折叠分区
-// （`TriggersSection`）→ **现在直接开主区域的 `triggers:list` 标签页**（`openTriggersTab`）。
-// 侧栏 260px 宽只够看名字和开关，改不了 cron / prompt / 归属项目，新建还得绕到项目行的
-// 「更多」里 —— 那些事都归 `features/tasks/TriggersPanel` 那一页做。
-import { openTriggersTab } from "@fizz/agent-kit/shared/lib/tool-tabs";
+// 「定时任务」的落点变过几次：Popover（`TriggersStatusMenu`）→ 下方可折叠分区
+// （`TriggersSection`）→ 本侧栏顶部动作 → **现在是底部状态栏菜单里的一项**（`SidebarMenu`，
+// 紧跟命令面板，打开主区域的 `triggers:list`）。侧栏 260px 宽只够看名字和开关，改不了
+// cron / prompt / 归属项目 —— 那些事都归 `features/tasks/TriggersPanel` 那一页做。
 // ⚠️ 这里**不再** import `SidebarTopBar` —— 顶部那条「工作区」栏已整条删除（理由见文件头）。
 // 主机 / 插件仍然用它（经由 `SidebarScaffold` 的 `label`），组件本身不动。
-import type { NewInWorkspaceKind } from "@fizz/agent-kit/shared/lib/new-in-workspace";
-
-/**
- * 项目行上的几种「新建」：各自弹一个对应功能的弹窗（会话不弹窗，直接落初始页）。
- * 类型定义在 `lib/new-in-workspace.ts`（应用层概念，外壳与 useAppContext 共用）。
- */
-export type { NewInWorkspaceKind } from "@fizz/agent-kit/shared/lib/new-in-workspace";
-
-/**
- * worktree 项目归属的父项目 id：
- * 优先用登记的 `parentWorkspaceId`（创建时写入，父项目改名 / 路径变化都不受影响）；
- * 老数据没这个字段（加字段前建的 worktree），按目录约定 `<父目录>/.worktree/<标识>`
- * 回退推断。都认不出返回 null（调用方把 worktree 退回顶层，别让它从列表里消失）。
- */
-function worktreeParentId(
-  worktree: AgentWorkspace,
-  all: AgentWorkspace[],
-): string | null {
-  if (
-    worktree.parentWorkspaceId &&
-    all.some((w) => w.id === worktree.parentWorkspaceId)
-  ) {
-    return worktree.parentWorkspaceId;
-  }
-  const parent = all.find(
-    (w) =>
-      !w.isWorktree &&
-      (worktree.path.startsWith(`${w.path}/.worktree/`) ||
-        worktree.path.startsWith(`${w.path}\\.worktree\\`)),
-  );
-  return parent?.id ?? null;
-}
-
-/*
- * 两块内容组的高度策略（任务恒封顶、工作区吃剩余高度，以及「上面的组不能改吃剩余高度」
- * 的原因）已经收进 `shared/components/SidebarGroups` —— 那两条类名和主机侧栏是同一份，
- * 别再在这里写回来。
- */
-
-/**
- * 列表加载骨架屏（刷新后的加载窗口）：形状对齐「项目组标题 + 两个项目行 + 各两条会话」。
- * 刻意不渲染真实空态文案（「还没有工作区 / 还没有项目」）—— 那是**加载完成后**才成立的
- * 结论，列表请求没落地前摆出来就是一次闪屏（先空态、后内容）。
- */
-function SidebarListSkeleton() {
-  return (
-    <div
-      className="flex flex-col gap-2 px-1 pt-3"
-      aria-busy="true"
-      aria-hidden="true"
-    >
-      <Skeleton className="h-3 w-12" />
-      {[0, 1].map((i) => (
-        <div key={i} className="flex flex-col gap-1.5">
-          <Skeleton className="h-8 w-full rounded-md" />
-          <div className="flex flex-col gap-1 pl-3">
-            <Skeleton className="h-6 w-[85%] rounded-md" />
-            <Skeleton className="h-6 w-[68%] rounded-md" />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/**
- * 容器运行态 → 侧栏项目名后面那颗小圆点的颜色与人话。
- *
- * 只画在**容器型项目**上：普通项目没有「容器在不在跑」这回事，给个灰点只会让人以为
- * 项目坏了。颜色沿用项目里已有的语义（`emerald-500` = 运行中、`destructive` = 出错）：
- * `running` 绿 / `starting` 黄（呼吸）/ `stopping` 琥珀（呼吸，和启动中同色但文案不同）/
- * `error` 红 / `stopped` 灰。
- */
-const CONTAINER_STATE_TONE: Record<
-  ContainerProjectState["state"],
-  { dot: string; text: string; short: string }
-> = {
-  running: { dot: "bg-emerald-500", text: "容器运行中", short: "运行中" },
-  starting: {
-    dot: "bg-amber-500 animate-pulse",
-    text: "容器启动中…",
-    short: "启动中",
-  },
-  stopping: {
-    dot: "bg-amber-500 animate-pulse",
-    text: "容器正在停止…",
-    short: "停止中",
-  },
-  error: { dot: "bg-destructive", text: "容器启动失败", short: "启动失败" },
-  stopped: {
-    dot: "bg-muted-foreground/35",
-    text: "容器已停止",
-    short: "已停止",
-  },
-};
-
 /**
  * 外壳拿到的 props：`children` 是分区内容、`footer` 是常驻底行（git 告警），
  * 其余三个是宿主的形态参数 —— 原样转给 `SidebarScaffold` 就行。
@@ -319,43 +258,39 @@ const DefaultShell = ({
 );
 
 /**
- * 任务组拖出来的像素高度（刷新恢复）。
+ * 会话行**进出列表**的过渡：高度 `0 ↔ auto`，顺带淡入淡出。
  *
- * 只存**高度**，不存折叠态：折叠态落盘后，改默认值 / 挪走内容会把东西永久藏起来
- * （见 `StackedSections` 文件头的教训）。读回时只认正数，坏数据当「没拖过」。
+ * 归档 / 取消归档会让一行在两组之间「消失 + 出现」：高度是从行自己身上收回 / 撑开的，
+ * 所以下面的行按正常文档流连续上移 / 下移，**不需要 FLIP**（每行一次 `layout` 测量在
+ * 流式期间要按 token 重跑，几十行加起来会跟流式抢帧）。
+ *
+ * 曲线与 `duration-200` 那套组折叠（`SidebarGroups`）同一档，别单独调成弹性的 ——
+ * 同一列里两种节奏看着像两个控件在动。
  */
-const TASKS_HEIGHT_KEY = "fizz.web.agentSidebarTasksHeight";
 
-function readStoredTasksHeight(): number | undefined {
-  try {
-    const raw = localStorage.getItem(TASKS_HEIGHT_KEY);
-    if (raw === null) return undefined;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : undefined;
-  } catch {
-    return undefined;
-  }
-}
+/**
+ * 悬停详情卡**首次**弹出的悬停延迟（ms）：指针扫过列表时不该每行都闪一张卡。
+ *
+ * 只在「卡片凉着」时才等这么久；弹出来过就立刻切（见 `hoverCardWarm`），
+ * 否则换行会「先收起 → 再等 450ms 重开」，看着就是卡片闪了一下。
+ */
+const HOVER_CARD_OPEN_DELAY = 450;
 
-function storeTasksHeight(height: number | undefined): void {
-  try {
-    if (height === undefined) localStorage.removeItem(TASKS_HEIGHT_KEY);
-    else localStorage.setItem(TASKS_HEIGHT_KEY, String(Math.round(height)));
-  } catch {
-    // localStorage 不可用 / 配额满：本次会话内仍然生效
-  }
-}
+/**
+ * 卡片收起来之后仍算「热」的时长（ms）。
+ *
+ * 换行时是**旧卡先收、新卡再开**（两行各一颗 `HoverCard`），新卡的 `openDelay` 要读到
+ * 「热」才会是 0；旧卡一收就把热清掉的话，新卡又得等 450ms。所以留这一段余温接住换行；
+ * 真的离开列表超过这么久，才回到「要悬停等一下」的状态，避免扫过列表时到处弹卡。
+ */
+const HOVER_CARD_WARM_MS = 400;
 
 export function AgentSidebar({
   app,
   onOpenChatView,
   onOpenConversation,
   onDeleteConversation,
-  onNewInWorkspace,
-  /** 项目「更多」菜单里的「导入会话」：由 AgentApp 弹出导入弹窗（状态集中在外壳） */
-  onImportInWorkspace,
-  /** 项目「更多」菜单里的「插件」：打开该项目级的插件弹窗（看 / 启停这个项目的插件） */
-  onManagePlugins,
+  onWorkspaceCreated,
   width,
   mobileOpen,
   onMobileOpenChange,
@@ -376,24 +311,13 @@ export function AgentSidebar({
    * 页面停在一个不存在的会话上还报「无会话」。侧栏只管调用，不自己拼导航。
    */
   onDeleteConversation: (conversationId: string) => Promise<boolean>;
+  /** 项目设置内创建 / 导入 worktree 后，外壳打开它的初始页。 */
+  onWorkspaceCreated: (workspaceId: string) => void;
   /**
-    * 项目行行尾的「新建」入口与「更多」菜单里的几项。
-   *
-   * - `conversation`：**不弹窗** —— 落到该项目的「创建新任务」页，会话等第一句发送时才建
-   * - `worktree*`：由 `AgentApp` 弹出对应的新建弹窗
-   *   （定时任务不在项目行上了：它不再依附项目，入口只有顶部那颗按钮 → 主区域面板）
-   *
-   * 弹窗挂在顶层而不是侧栏内部：状态集中一处好收。
-   */
-  onNewInWorkspace: (kind: NewInWorkspaceKind, workspaceId: string) => void;
-  /** 项目「更多」菜单里的「导入会话」：打开导入弹窗（选 ACP agent → 拉取会话） */
-  onImportInWorkspace: (workspaceId: string) => void;
-  /** 项目「更多」菜单里的「插件」：打开该项目级的插件弹窗（按项目看 / 启停） */
-  onManagePlugins: (workspaceId: string) => void;
-  /**
-   * 切到**空态**的对话视图（初始页）。调用方是「新对话」按钮与项目行（点一下 = 落到那个
-   * 项目的初始页）—— 落点都是**不带任何会话 id** 的空态（调用方刚 openConversation(null)，
-   * 带旧 id 会被「URL → 状态」effect 当深链重新打开，把上一个项目的会话拉回来）。
+   * 切到**空态**的对话视图（初始页）。调用方是「会话」组标题右侧那颗「新对话」
+   * 按钮 —— 落点都是
+   * **不带任何会话 id** 的空态（调用方刚 openConversation(null)，带旧 id 会被
+   * 「URL → 状态」effect 当深链重新打开，把上一个项目的会话拉回来）。
    * 实现见 AppShell。
    */
   onOpenChatView: () => void;
@@ -403,7 +327,7 @@ export function AgentSidebar({
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
   /**
-   * 用户**选中**了什么之后调一下（会话行 / 顶部的「新对话」）。
+   * 用户**选中**了什么之后调一下（会话行 / 「会话」组标题的「新对话」）。
    * 手机壳用它顺手收起抽屉（`onMobileOpenChange(false)`）；桌面 / web 不传。
    *
    * 侧栏**不自己判断**自己是不是手机形态（早先这里读 `useIsMobile`）：
@@ -436,50 +360,24 @@ export function AgentSidebar({
   const [pendingDeleteConversation, setPendingDeleteConversation] = useState<
     AgentApp["conversations"][number] | null
   >(null);
-  /** 分叉期间持续显示进度；ref 在 React 重渲染前就挡住重复提交。 */
-  const [forkingIds, setForkingIds] = useState<Set<string>>(() => new Set());
-  const forkingIdsRef = useRef(new Set<string>());
-  /** 要「转为内置 Agent 会话」的会话：非空 = 确认弹窗开着（见会话行「更多」那一项） */
-  const [convertTarget, setConvertTarget] = useState<
+  /** 侧栏签出指定会话的完整历史，不受焦点标签影响。 */
+  const [forkTarget, setForkTarget] = useState<
     AgentApp["conversations"][number] | null
   >(null);
-  /** 展开了**项目子树**的项目 id 列表（子树里是该项目的会话列表） */
-  const [expanded, setExpanded] = useState<string[]>([]);
   /**
-   * 项目子树展开动画结束的计数（滚动定位靠它再跑一次）。
+   * **项目筛选**：`null` = 所有项目；有值 = 只看这个项目（含它的 worktree 子树）。
    *
-   * 子树收起后**仍挂载**（只是裁到 0 高 + `inert`，见 `renderWorkspaceRow` 的过渡）：
-   * 于是「选中会话所在的项目刚被撑开」时，行这一拍就查得到，但外层 `scrollHeight`
-   * 还没长到位 —— 那次 effect 先不滚，等 `onTransitionEnd` 把这里 +1 再补算一次。
+   * 会话已经平铺成一条时间线，项目不再是分组、而是这一条筛选条件。只存内存
+   * （刷新回到「所有项目」）—— 筛选是临时视角，不该像偏好一样被记住。
    */
-  const [subtreeSettledTick, setSubtreeSettledTick] = useState(0);
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
   /**
-   * 待确认移除的工作区（null = 没有弹窗）。
+   * **会话搜索词**：只匹配标题（不匹配项目名 —— 那是筛选的事），大小写不敏感。
    *
-   * ⚠️ 这里不能像会话删除那样「点两次就地确认」：移除工作区会带走**整棵 worktree 子树**
-   * 和它们的定时任务（`domain.deleteWorkspace`），误点代价比删一个会话大得多，必须用弹窗
-   * 把「连带动什么、什么不会动」讲清楚。会话本身不会跟着消失 —— 项目加回来就还在。
+   * 与项目筛选同一套作用范围（时间线 + 已归档两个区段一起收窄），只存内存。
+   * 头部不再是折叠标签而是这颗搜索框，所以它替代的是原来「会话 (n)」那一行。
    */
-  const [pendingRemove, setPendingRemove] = useState<AgentWorkspace | null>(
-    null,
-  );
-  /** 正在启动容器的项目 id（menu 项显示「启动中…」并禁用，防连点） */
-  const [startingContainer, setStartingContainer] = useState<string | null>(
-    null,
-  );
-  /** 正在重启容器的项目 id（menu 项显示「重启中…」并禁用，防连点） */
-  const [rebuildingContainer, setRebuildingContainer] = useState<string | null>(
-    null,
-  );
-  /** 正在停止容器的项目 id（menu 项显示「停止中…」并禁用，防连点） */
-  const [stoppingContainer, setStoppingContainer] = useState<string | null>(
-    null,
-  );
-  /** 「容器设置」弹窗要改的那个项目（null = 关着） */
-  const [settingsWorkspace, setSettingsWorkspace] =
-    useState<AgentWorkspace | null>(null);
-  /** 命令式确认（重启容器会中断会话，见 `restartContainer`） */
-  const confirm = useConfirm();
+  const [searchQuery, setSearchQuery] = useState("");
   /**
    * 会话运行态（服务端事件驱动）整张表。
    *
@@ -489,37 +387,11 @@ export function AgentSidebar({
   const activities = useActivities();
 
   /**
-   * 切换工作区 / 打开某个会话时把它所在的项目展开：从别处切过来、
-   * 或在一个**收起的**项目里新建了会话，都要能立刻看到它。
-   *
-   * 依赖只放「选中态」的两个 id（工作区 + 会话）：新建会话时目标工作区往往
-   * 就是当前这个（工作区 id 没变，光靠它触发不了），靠「选中会话 id 变了」补上这一路。
-   * effect 只在依赖变化时运行，普通重渲染 / WS 推送都不会把手动收起的项目又撑开。
-   */
-  useEffect(() => {
-    const id = app.activeConversationId ? app.activeWorkspaceId : null;
-    if (!id) return;
-    // 选中 worktree 时，除了它自己，父项目链路也要一并展开，否则那一行藏在收起的父项目里
-    setExpanded((prev) => {
-      const next = [...prev];
-      let cur: string | undefined = id;
-      while (cur && !next.includes(cur)) {
-        next.push(cur);
-        const ws = app.workspaces.find((w) => w.id === cur);
-        cur = ws?.isWorktree
-          ? (worktreeParentId(ws, app.workspaces) ?? undefined)
-          : undefined;
-      }
-      return next.length === prev.length ? prev : next;
-    });
-  }, [app.activeWorkspaceId, app.activeConversationId]);
-
-  /**
    * 「定位到当前会话」：选中态变化（新建会话 / 从别处切过来）时把会话行滚进可视区。
    *
-   * 行可能这一拍还没渲染出来 —— 所在项目正被上面的 effect 撑开，`expanded` 的更新要
-   * 下一次提交才落地 —— 所以记一个「待滚动」id：节点出现的那次渲染再滚，滚完即清。
-   * 「行本来就在可视区」时是 no-op（点行切换不会瞎跳）。
+   * 记一个「待滚动」id：行这一拍可能还没渲染出来（列表还在加载 / 刚切换筛选），
+   * 节点出现的那次渲染再滚，滚完即清。「行本来就在可视区」时是 no-op
+   * （点行切换不会瞎跳）。
    *
    * ⚠️ 这里**不能换成 `node.scrollIntoView(...)`**（含 `block: 'nearest'`）：它会滚动
    * **所有可滚动祖先、两个轴都滚**。侧栏折叠时，外壳那条 36px 窄条
@@ -528,9 +400,8 @@ export function AgentSidebar({
    * 也跟着左移 24px（「刷新后侧栏刚出来就向左一跳」就是这么来的）。
    * 所以自己按最近边算纵向偏移，只动**纵向** `scrollTop`。
    *
-   * 内容组各自「组内滚」（封顶 / 吃剩余高度，见 `SidebarGroups` 的高度策略）之后，
-   * 行可能同时被两层容器夹住（组内 + 外层列表），
-   * 所以从行往上逐层补差：**内层先滚，外层再按内层滚完的新位置补**，一次到位。
+   * 行可能同时被两层容器夹住（会话组内 + 外层列表），所以从行往上逐层补差：
+   * **内层先滚，外层再按内层滚完的新位置补**，一次到位。
    */
   const listRef = useRef<HTMLDivElement>(null);
   const pendingScrollRef = useRef<string | null>(null);
@@ -539,8 +410,7 @@ export function AgentSidebar({
    *
    * ⚠️ 不能拿 `pendingScrollRef` 自己当「上次选中」比较：滚完它会被清成 null，
    * 而这段代码每次渲染都跑 —— 下一次任意重渲染都会把同一个会话重新标成「待滚动」。
-   * 展开别的工作区恰好会触发下面那个 effect（依赖 `expanded`），于是滚动条被拽回
-   * 当前会话（用户报过）。只在**选中 id 真变了**时才重新排队。
+   * 只在**选中 id 真变了**时才重新排队。
    */
   const lastActiveConversationRef = useRef<string | null>(null);
   if (lastActiveConversationRef.current !== app.activeConversationId) {
@@ -555,27 +425,12 @@ export function AgentSidebar({
       `[data-conversation-id="${CSS.escape(id)}"]`,
     );
     if (!scroller || !node) return;
-    /*
-     * 行所在的项目子树还在收起 / 展开动画里：此刻外层 scrollHeight 还没长到位，
-     * 现在滚会滚错位置。收着就等它展开（那次 effect 会因为 `expanded` 变化重跑），
-     * 展开中则等 `onTransitionEnd` 推 `subtreeSettledTick` 再来。
-     */
-    for (let el = node.parentElement; el; el = el.parentElement) {
-      if (el.hasAttribute("data-subtree")) {
-        if (el.dataset.open !== "true") return;
-        const box = el.firstElementChild as HTMLElement | null;
-        if (box && box.scrollHeight > box.clientHeight + 1) return;
-      }
-      if (el === scroller) break;
-    }
     pendingScrollRef.current = null;
     // `block: 'nearest'` 的等价物：行在可视区内就不动，越出哪条边就补哪条的差额。
     // 逐层向上（组内滚动容器 → 外层列表），到 `scroller` 为止就停 —— 再往上就是
     // 侧栏外壳那条窄条，横向一跳就是上面说的老 bug。
     for (let el = node.parentElement; el; el = el.parentElement) {
-      // 子树那条裁剪盒不是滚动容器：高度动画期间它只是暂时装不下内容，别把 scrollTop
-      // 打到它上面（会把子树整体滚偏）
-      if (!el.hasAttribute("data-subtree-box") && el.scrollHeight > el.clientHeight + 1) {
+      if (el.scrollHeight > el.clientHeight + 1) {
         const box = el.getBoundingClientRect();
         const row = node.getBoundingClientRect();
         if (row.top < box.top) el.scrollTop += row.top - box.top;
@@ -584,18 +439,13 @@ export function AgentSidebar({
       }
       if (el === scroller) break;
     }
-  }, [
-    app.activeConversationId,
-    expanded,
-    app.conversations,
-    subtreeSettledTick,
-  ]);
+  }, [app.activeConversationId, app.conversations, projectFilter]);
 
   /**
-   * 按工作区归类**未归档**会话，组内按最近更新排序（最近在用的在最上面）。
+   * 按工作区归类**未归档**会话，组内按最近更新排序。
    *
-   * 归档的会话不进这里（它们在 设置 →「历史会话」，见 `features/settings/HistoryTab`）：
-   * 项目树只留「还在用的」，否则归堆一长串旧会话把当前项目埋掉。
+   * 会话列表本身已经平铺（`visibleConversations`），这份索引只做**聚合**：
+   * 筛选面板里每个项目行尾的会话数。归档的不进这里 —— 筛选面板数的是「还能接着聊的」。
    */
   const byWorkspace = useMemo(() => {
     const map = new Map<string, typeof app.conversations>();
@@ -610,112 +460,121 @@ export function AgentSidebar({
     return map;
   }, [app.conversations]);
 
-  /**
-   * 临时工作区：用户「不选项目」发消息时服务端自动建的目录（`conversations/<会话 id>`）。
-   *
-   * 它们不进项目树（见上面 `projects` 的过滤），会话统一归到末尾那组「临时会话」——
-   * 一条会话一个 uuid 目录，混进项目树会让人以为那是个真项目。
-   */
-  const scratchIds = useMemo(
-    () => new Set(app.workspaces.filter((w) => w.scratch).map((w) => w.id)),
+  /** 工作区索引：会话行徽标显示所属项目名 */
+  const workspaceById = useMemo(
+    () => new Map(app.workspaces.map((workspace) => [workspace.id, workspace])),
     [app.workspaces],
   );
+
   /**
-   * 远端（SSH）工作区的 id 集合：这些工作区里的会话行首图标用云。
-   *
-   * 临时会话（`scratch`）也在里面 —— 它们可以挂在远端工作区下，但没有项目行可挂云图标，
-   * 位置信息只能落到会话行自己身上。预生成 Set，避免每一行每一帧 find 一遍。
+   * 生效中的筛选：用户选的项目如果刚被移除（清单里已经没有了），按「所有项目」处理 ——
+   * 否则列表会静默空掉，而筛选按钮还亮着。
    */
-  const remoteWorkspaceIds = useMemo(
-    () => new Set(app.workspaces.filter((w) => w.remote).map((w) => w.id)),
-    [app.workspaces],
+  const activeFilter = useMemo(
+    () =>
+      projectFilter && workspaceById.has(projectFilter) ? projectFilter : null,
+    [projectFilter, workspaceById],
   );
-  /** 临时会话（未归档）：按最近更新排序，与项目树里的组同一套顺序 */
-  const scratchConversations = useMemo(() => {
-    const list: AgentApp["conversations"] = [];
-    for (const id of scratchIds) list.push(...(byWorkspace.get(id) ?? []));
-    return list.sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [scratchIds, byWorkspace]);
+
   /**
-   * 有「跑完还没被点开」的会话的工作区（`AgentConversation.unseen`，只有定时任务会写）。
-   *
-   * 用途是**项目名上那颗红点**：一条任务跑出来的会话藏在某个项目下面，
-   * 项目收起来的时候光看会话行是发现不了的。已归档的不算 —— 它已经收进设置页了，
-   * 再为它点亮一个「项目里有新东西」的红点纯属误导。
+   * 平铺后的会话列表：未归档、按最近更新倒序；筛选时把项目 + worktree 子树一起算进来，
+   * 搜索词再按标题收窄（口径在 `sidebar-conversations.ts`，单测在那里）。
    */
-  const unseenWorkspaceIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const c of app.conversations) {
-      if (c.unseen && !c.archivedAt) set.add(c.workspaceId);
+  const visibleConversations = useMemo(
+    () =>
+      visibleSidebarConversations({
+        conversations: app.conversations,
+        workspaces: app.workspaces,
+        filterWorkspaceId: activeFilter,
+        query: searchQuery,
+      }),
+    [app.conversations, app.workspaces, activeFilter, searchQuery],
+  );
+
+  /**
+   * 已归档的会话：按**归档时间**倒序（最近归档的在前）。
+   *
+   * 打开一条归档会话**不会**自动把它捞回来 —— 那会让「归档」变成「暂存」。
+   * 想让它回到时间线，点行尾的「取消归档」。
+   */
+  const archivedConversations = useMemo(
+    () =>
+      archivedSidebarConversations({
+        conversations: app.conversations,
+        workspaces: app.workspaces,
+        // 筛选 / 搜索对两组是同一件事：筛了项目、搜了标题，归档区段也一起收窄
+        filterWorkspaceId: activeFilter,
+        query: searchQuery,
+      }),
+    [app.conversations, app.workspaces, activeFilter, searchQuery],
+  );
+
+  /**
+   * 选中会话落到筛选范围之外（从定时任务 / 历史 / 别处打开）时松掉筛选，
+   * 否则「打开了会话却看不见它」。
+   *
+   * ⚠️ 只在**选中会话 id 变了**时判断：用户点行内徽标把列表筛到另一个项目时，
+   * 当前选中会话本来就还在范围外，按「筛选一变就检查」写会立刻把刚设的筛选清掉。
+   */
+  const lastFilteredActiveRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = app.activeConversationId;
+    if (!activeFilter) {
+      lastFilteredActiveRef.current = id;
+      return;
     }
-    return set;
-  }, [app.conversations]);
-  /** 「任务」组里有没有没看过的（那一组没有项目行，红点只能挂在组标签上） */
-  const tasksHaveUnseen = scratchConversations.some((c) => c.unseen);
+    if (id === lastFilteredActiveRef.current) return;
+    lastFilteredActiveRef.current = id;
+    if (!id) return;
+    const conversation = app.conversations.find((item) => item.id === id);
+    if (!conversation) return;
+    const scope = descendantWorkspaceIds(activeFilter, app.workspaces);
+    if (!scope.has(conversation.workspaceId)) setProjectFilter(null);
+  }, [app.activeConversationId, app.conversations, app.workspaces, activeFilter]);
+
   /**
-   * 两块内容组（任务 / 工作区）的展开态与高度。
+   * 新建工作区后**自动把侧栏筛到它**。
    *
-   * **顺序固定、各自独立展开**（与 VSCode 侧栏一致）：点哪组只切那组的展开态，
-   * 不会把组挪位置；两组可以同时展开，展开组都用 `size="fill"` 吃剩余高度，
-   * 于是只展开上面那组时，下面那组的标题自然被挤到底部。
+   * 「加一个工作区」的入口散在三处（侧栏拖拽、命令面板的四条、定时任务表单），
+   * 但落点只有一个：`app.workspaces` 里多一条。逐个入口的回调里去设筛选要改五处，
+   * 以后加第六个入口又会漏 —— 所以这里只盯清单本身：**比上一份多出来的 id** 就是刚建的。
    *
-   * 两组都展开时：**还没拖过**就按 1:1 分；拖过「工作区」那行标题之后，任务组固定到
-   * 拖出来的像素高度（`tasksHeight`），工作区自动吃掉剩余部分。
-   *
-   * **收起再展开另存的高度不变**：只剩任务组展开时高度值照传、由 `solo` 让它吃满
-   * （basis 仍是记住的像素）；工作区再展开回来，两组仍按上次的位置分（没拖过就是
-   * 1:1，不是「谁刚展开谁拿 3/4」）—— 且因为 basis 不变、只变 grow，展开动画单调，
-   * 不会先冲高再缩回。
-   *
-   * **高度落盘、折叠态只存内存**：拖出来的任务组高度写到 localStorage（刷新恢复）；
-   * 折叠态不持久化 —— 改默认值 / 挪走内容之后老数据会把东西永久藏起来，而入口可能
-   * 已经不在（`StackedSections` 文件头记着这个教训）。
+   * 两个不能省的判断：
+   * - 首趟全量刷新不算「新增」：`conversationsLoaded` 之前清单是空的，加载完所有 id 都
+   *   是「多出来的」，不挡就会把筛选锁到随便某个项目上。基线在第一次拿到清单时建立，
+   *   之后才比较；
+   * - 筛选是内存态，用户手动清掉后同一条不会又被设回来（它的 id 已经在基线里了）。
    */
-  const [tasksOpen, setTasksOpen] = useState(true);
-  const [workspacesOpen, setWorkspacesOpen] = useState(true);
-  const [tasksHeight, setTasksHeight] = useState<number | undefined>(readStoredTasksHeight);
+  const knownWorkspacesRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!app.conversationsLoaded) return;
+    const ids = new Set(app.workspaces.map((workspace) => workspace.id));
+    const known = knownWorkspacesRef.current;
+    knownWorkspacesRef.current = ids;
+    if (!known) return;
+    // 一次刷新里可能多出好几条（极少）：取最后一个 —— 刚建的那条总排在末尾
+    let added: string | null = null;
+    for (const id of ids) if (!known.has(id)) added = id;
+    if (added) setProjectFilter(added);
+  }, [app.conversationsLoaded, app.workspaces]);
+
+  /** 「已归档」组默认收起：不找回旧会话时它只占一行组标题 */
+  const [archivedOpen, setArchivedOpen] = useState(false);  /**
+   * 「已归档」组被拖出来的高度（px）；`undefined` = 没拖过。
+   *
+   * 没拖过时按内容高度、最多占一半；拖过之后固定成像素值（组内自己滚），差额由上面
+   * 吃满剩余高度的会话组吸收。只存内存：与展开态同一口径（刷新回默认）。
+   */
+  const [archivedHeight, setArchivedHeight] = useState<number | undefined>(undefined);
   /**
-   * 正在拖「工作区」的标题行：任务组才是被改高度的那组，据此关掉它的高度过渡。
-   * 手势发生在下面那组上，所以这份状态只能放在父组件这一层。
+   * 「项目设置」弹窗要改的那个项目的 **id**（null = 关着）：入口在会话行右键菜单里。
+   *
+   * 存 id 而不是对象：改名 / 目录状态都是服务端回包刷新 `app.workspaces` 之后才准，
+   * 存快照会让弹窗一直显示旧名字（改完还亮着「保存」）。
    */
-  const [groupsResizing, setGroupsResizing] = useState(false);
-  /**
-   * 拖动中的最新高度：松手那一刻才落盘。每帧写 localStorage 会拖慢指针，而
-   * `onResizeDraggingChange(false)` 只告诉你「结束了」，不带最终值。
-   */
-  const tasksHeightRef = useRef<number | undefined>(tasksHeight);
-  const resizeTasks = (height: number): void => {
-    tasksHeightRef.current = height;
-    setTasksHeight(height);
-  };
-  const handleGroupsResizingChange = (dragging: boolean): void => {
-    setGroupsResizing(dragging);
-    if (!dragging) storeTasksHeight(tasksHeightRef.current);
-  };
-  /** 只有两组都展开时，任务组才需要「固定高度 + 可拖标题行」（只剩它时吃满剩余高度） */
-  const tasksResizable = tasksOpen && workspacesOpen;
+  const [workspaceSettingsId, setWorkspaceSettingsId] = useState<string | null>(null);
 
-  /** 点组标题：只切展开态 —— 拖出来的高度不清，再展开时要回到那个位置 */
-  const toggleTasks = (): void => {
-    setTasksOpen((v) => !v);
-  };
-  const toggleWorkspaces = (): void => {
-    setWorkspacesOpen((v) => !v);
-  };
-
-  /** 待确认归档的会话 id：第一次点 = 进入确认态，再点 = 真归档，鼠标移开该行 = 反悔 */
-  const [pendingArchiveId, setPendingArchiveId] = useState<string | null>(null);
-
-  /** 容器型项目的能力开关 + 各项目运行态（随 state ws 的 `containerProjects` 域下发） */
-  const containerProjects = useStateValue<ContainerProjectsSnapshot>(
-    "containerProjects",
-    {
-      available: false,
-      projects: [],
-    },
-  );
-
-  /** git 不可用教程弹窗（侧栏「项目」分组标题旁的告警图标点开） */
+  /** git 不可用教程弹窗（底栏那颗红色告警图标点开） */
   const [gitDialogOpen, setGitDialogOpen] = useState(false);
   /**
    * 服务端 git 可用性（随全局状态快照下发；默认 available 让连接建立前的空档不误报）。
@@ -724,42 +583,217 @@ export function AgentSidebar({
   const git = useStateValue<GitStatus>("git", { available: true });
 
   /**
-   * 项目分组：**顶层只放普通项目**（非 worktree、有真实目录），worktree 按父项目 id 分桶
-   * 挂到各自父项目的子树里（`worktreesByParent`）—— 这样侧栏是「项目 → worktree → 会话」
-   * 三级，而不是把 worktree 也平铺成一排看不出从属的项目。
+   * 每个项目的 git 事实（行内第三行 + 悬停详情卡）：`Map<工作区 id, WorkspaceGitInfo>`。
+   *
+   * 三种都记：有分支、分离头指针、不是仓库。「不是仓库」也要落下，否则这一格永远空着、
+   * 和别的行对不齐（见 `workspace-git-line.ts`）。
+   */
+  const [gitInfos, setGitInfos] = useState<Map<string, WorkspaceGitInfo>>(() => new Map());
+  /** 已经发过请求的工作区 id：workspaces 快照每次刷新都是新数组，别重复打同一批 */
+  const branchRequests = useRef<Set<string>>(new Set());
+  /**
+   * 每个工作区的**请求代号**：分支切换 / 初始化仓库会连发两次 `git status`，
+   * 先发的那次可能后到、把新分支盖回旧值 —— 回包时代号对不上就丢掉。
+   */
+  const gitRequestSeq = useRef<Map<string, number>>(new Map());
+  /** 收到「git 事实变了」时自增，只为把下面那个探测 effect 重新跑一遍 */
+  const [gitFactsRevision, setGitFactsRevision] = useState(0);
+
+  /**
+   * 让某个项目的 git 事实重新查一遍（真正的值仍以 `git status` 为准，这里只负责失效）。
+   *
+   * 三个来源共用：面板里换了分支 / 初始化仓库、某个会话跑完一轮（agent 很可能刚切过分支）、
+   * 窗口回到前台（在终端 / 外部编辑器里切的，那两条路不发任何事件）。
+   */
+  const refreshGitFacts = useCallback((workspaceId: string) => {
+    // 从「已请求」集合里放回去；顺便抬代号，让还在路上的旧回包作废
+    branchRequests.current.delete(workspaceId);
+    gitRequestSeq.current.set(
+      workspaceId,
+      (gitRequestSeq.current.get(workspaceId) ?? 0) + 1,
+    );
+    setGitFactsRevision((value) => value + 1);
+  }, []);
+
+  /**
+   * 「源代码管理」面板里换了分支 / 初始化了仓库 → 本项目那一格得重查。
+   *
+   * 这里的探测按工作区**只取一次**（见下面 effect），没有这条通知，用户在会话页切完
+   * 分支回到侧栏看到的还是旧分支名。通知只带工作区 id，真正的值仍以 `git status` 为准。
+   */
+  useEffect(
+    () => subscribeWorkspaceGitChanged(refreshGitFacts),
+    [refreshGitFacts],
+  );
+
+  /**
+   * 一轮对话跑完 → agent 这一轮很可能 checkout / 建了分支，把**那一轮所在项目**重查一次。
+   *
+   * 以前这里只在「面板里切分支」时才失效，于是让 agent 干完活回来，行里的分支名一直是旧的。
+   * 事件只带会话 id，工作区要现读会话清单（`app` 闭包里的那份会过期）。
+   */
+  useEffect(() => {
+    initStateClient();
+    return subscribeServerEvent((event) => {
+      if (event.type !== "conversation:finished") return;
+      const workspaceId = useAgentStore
+        .getState()
+        .conversations.find((item) => item.id === event.conversationId)?.workspaceId;
+      if (workspaceId) refreshGitFacts(workspaceId);
+    });
+  }, [refreshGitFacts]);
+
+  /**
+   * 回到前台补一次：分支也可能是在终端 / 外部编辑器里切的。只重查**当前会话**所在项目
+   * —— 一次 focus 一个 `git status`（远端 / 容器项目在下面那个 effect 里本来就跳过）。
+   */
+  useEffect(() => {
+    const wake = (): void => {
+      if (document.visibilityState !== "visible") return;
+      const state = useAgentStore.getState();
+      const workspaceId = state.conversations.find(
+        (item) => item.id === state.activeConversationId,
+      )?.workspaceId;
+      if (workspaceId) refreshGitFacts(workspaceId);
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [refreshGitFacts]);
+
+  /**
+   * 详情卡是否「热」着（弹出过、或刚收起来不久）。
+   *
+   * 卡片仍然是**每行一颗** `HoverCard`（弹层锚点就是那一行，位置由 Base UI 自己算，
+   * 不接管 `open`），这里只把「换行要立刻切」落成**延迟参数**：热着的时候 `openDelay`
+   * 压到 0（`closeDelay` 本来就恒为 0）—— 旧卡当场收、新卡当场来，不会出现
+   * 「先收起 → 再等 450ms 重新弹出」那一段空档。
+   *
+   * 必须是 state 而不是 ref：延迟是渲染期读的，ref 变了其它行不会重渲染，
+   * 指针已经落到下一行时它手里还是旧的 450ms。
+   */
+  const [hoverCardWarm, setHoverCardWarm] = useState(false);
+  /** 「热」状态的到期计时：离开列表后过一小会儿回到需要悬停等待的状态 */
+  const hoverCardWarmTimer = useRef<number | null>(null);
+
+  /**
+   * 任意一行弹出 / 收起时调：
+   * - 弹出 = 热着（并取消上一行排下的「凉下来」）；
+   * - 收起 = 留 `HOVER_CARD_WARM_MS` 的余温 —— 换行时旧卡先收、新卡才开，就靠这一段接上。
+   */
+  const handleHoverCardOpenChange = (open: boolean): void => {
+    if (hoverCardWarmTimer.current !== null) {
+      window.clearTimeout(hoverCardWarmTimer.current);
+      hoverCardWarmTimer.current = null;
+    }
+    if (open) {
+      setHoverCardWarm(true);
+      return;
+    }
+    hoverCardWarmTimer.current = window.setTimeout(() => {
+      hoverCardWarmTimer.current = null;
+      setHoverCardWarm(false);
+    }, HOVER_CARD_WARM_MS);
+  };
+
+  /** 侧栏卸载时别留一个回来乱设状态的计时器 */
+  useEffect(
+    () => () => {
+      if (hoverCardWarmTimer.current !== null) window.clearTimeout(hoverCardWarmTimer.current);
+    },
+    [],
+  );
+
+  /**
+   * git 事实是**项目级**的（一次 `git status` 只答一个项目），所以按工作区去重、每个取一次：
+   * 侧栏挂载 / 新增项目时补齐；返回的三态（分支 / 分离头指针 / 非仓库）都落进 `gitInfos`，
+   * 只有请求失败才留空 —— **别猜**一个「main」糊上去。
+   *
+   * 跳过远端 / 容器 / 目录不在的项目：远端要起 SSH（整条侧栏会一起等），容器项目没有
+   * git 概念，目录不在连 status 都跑不通。
+   *
+   * `gitFactsRevision` 是「面板里改过分支 / 初始化了仓库」的重跑开关：收到通知时对应
+   * 工作区已经被放回待取队列，effect 再跑一遍就只补那一个。
+   *
+   * ⚠️ 依赖只有工作区清单、git 可用性、重跑开关；`app.gitStatus` 是 store 上的稳定方法，
+   * `app` 本身每帧都是新对象，不能进依赖数组（见文件头那条前端铁律）。
+   */
+  useEffect(() => {
+    if (!git.available) return;
+    // 只取「真有会话的项目」：侧栏不显示的项目没必要为了一行分支去起一次 git 进程
+    const used = new Set(app.conversations.map((item) => item.workspaceId));
+    for (const workspace of app.workspaces) {
+      if (!used.has(workspace.id)) continue;
+      if (
+        !workspace.path ||
+        workspace.remote ||
+        workspace.container ||
+        workspace.dirMissing
+      )
+        continue;
+      if (branchRequests.current.has(workspace.id)) continue;
+      branchRequests.current.add(workspace.id);
+      const seq = (gitRequestSeq.current.get(workspace.id) ?? 0) + 1;
+      gitRequestSeq.current.set(workspace.id, seq);
+      void app.gitStatus(workspace.id)
+        .then((status) => {
+          // 这个工作区又发过新请求（切了分支 / 又初始化了一次）：旧回包直接丢
+          if (gitRequestSeq.current.get(workspace.id) !== seq) return;
+          // 三种都记下来：非仓库 / 分离头指针也要在第三行写一句，别让这一格空着
+          const info: WorkspaceGitInfo = status.isRepo
+            ? status.branch
+              ? { kind: "branch", name: status.branch }
+              : { kind: "detached" }
+            : { kind: "not-repo" };
+          setGitInfos((prev) => new Map(prev).set(workspace.id, info));
+        })
+        .catch(() => {
+          /* 读不到（目录刚被移走等）：这一格留空，不打扰用户 */
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.workspaces, app.conversations, git.available, gitFactsRevision]);
+
+  /**
+   * 项目清单（只喂给筛选面板：它是「所有项目 / 某个项目」的选项与行尾数字）：
+   * **顶层只列普通项目**（非 worktree、有真实目录），worktree 不单独出现 ——
+   * 它已经算进父项目的范围（`descendantWorkspaceIds`），再列一遍会让项目数翻倍。
    *
    * 只列绑定了真实目录的工作区：防御历史数据 —— 「仅对话」模式移除前，服务端会自动补建
    * 一个 `path: ''` 的内置工作区，老库里那一行还在，列出来是个点进去什么都干不了的空壳。
-   *
-   * 父项目不在了（被移除）的 worktree 退回顶层，别让它从列表里消失。
    */
-  const { projects, worktreesByParent } = useMemo(() => {
-    const byParent = new Map<string, AgentWorkspace[]>();
+  const projects = useMemo(() => {
+    const byParent = groupWorktreesByParent(app.workspaces);
+    const nested = new Set<string>();
+    for (const list of byParent.values())
+      for (const child of list) nested.add(child.id);
     const top: AgentWorkspace[] = [];
     for (const w of app.workspaces) {
       if (!w.path) continue;
-      // 临时工作区（「不选项目」发消息时自动建的 `conversations/<会话 id>`）不进项目树：
-      // 一条会话一个 uuid 目录，摆成项目行会立刻把列表淹掉；它的会话归到末尾「临时会话」组
-      if (w.scratch) continue;
-      if (!w.isWorktree) {
-        top.push(w);
-        continue;
-      }
-      const parentId = worktreeParentId(w, app.workspaces);
-      // 父项目存在就挂进去（worktree 也可以再套 worktree，渲染是递归的）；
-      // 找不到父项目则退回顶层
-      if (parentId && app.workspaces.some((x) => x.id === parentId)) {
-        const list = byParent.get(parentId) ?? [];
-        list.push(w);
-        byParent.set(parentId, list);
-      } else {
-        top.push(w);
-      }
+      if (!w.isWorktree || !nested.has(w.id)) top.push(w);
     }
-    for (const list of byParent.values())
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    return { projects: top, worktreesByParent: byParent };
+    return top;
   }, [app.workspaces]);
+
+  /** 每个顶层项目（含 worktree 子树）里未归档的会话数：筛选面板的行尾数字 */
+  const conversationCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const project of projects) {
+      let total = 0;
+      for (const id of descendantWorkspaceIds(project.id, app.workspaces))
+        total += byWorkspace.get(id)?.length ?? 0;
+      counts.set(project.id, total);
+    }
+    return counts;
+  }, [projects, app.workspaces, byWorkspace]);
+  /** 「所有项目」那一行的数字（未归档会话总数） */
+  const totalConversationCount = useMemo(
+    () => app.conversations.filter((conversation) => !conversation.archivedAt).length,
+    [app.conversations],
+  );
 
   /**
    * 「把目录拖进侧栏 → 直接登记成项目」。
@@ -838,51 +872,22 @@ export function AgentSidebar({
     });
   };
 
-  /** 一个「id 列表」型展开态的开关 —— 项目树里四份展开态共用这同一段逻辑 */
-  const toggler =
-    (set: Dispatch<SetStateAction<string[]>>) =>
-    (id: string): void =>
-      set((prev) =>
-        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-      );
-
-  /** 项目子树：展开后露出这个项目下的会话列表 */
-  const toggleExpand = toggler(setExpanded);
+  /** desktop 宿主才有「打开目录」能力；web 上右键菜单不显示那一组（也不留孤立分隔线） */
+  const canOpenWorkspaceDir = !!getAgentHostOrNull()?.openFileManagerAt;
 
   /**
-   * 行尾小按钮：平时隐形，hover 所在行才浮现；触摸设备（没有 hover 能力）常显。
+   * 一条会话行（「会话」时间线与「已归档」组共用）：**三行**（项目+时间 / 标题 / 分支+图标），
+   * 悬停从右侧弹出 `ConversationHoverCard`。
    *
-   * 底色（`hover:bg-foreground/10`）现在来自 `shared/components/RowAction` 的共用底板 ——
-   * 以前每处各写一份字面量，标签那颗就是这么漂成 `hover:bg-destructive/10` 的（暗色下
-   * 几乎看不见）。这里只额外补「显形」那部分，**不能**把它们写进共用底板：标签那边的
-   * 显形由外层浮层负责，按钮自己必须是常显的。
-   *
-   * ⚠️ 触发行现在带的是**命名** group `group/row`（`HoverRevealRow` 加的）：裸 `group-hover:`
-   * 会被外层任意 `.group` 误触发，见 `shared/lib/hover-reveal-arrow.ts`。
-   */
-  const rowAction = cn(
-    ROW_ACTION_CLASS,
-    "opacity-0 transition-opacity group-hover/row:opacity-100 [@media(hover:none)]:opacity-100",
-  );
-
-  /**
-   * 项目子树的缩进容器：缩进 + 左侧一条竖线（shadcn `SidebarMenuSub` 的形态）。
-   *
-   * 三级（项目 → worktree → 会话）靠 DOM 嵌套累积，竖线跟着一层层往里画 ——
-   * 原来只有 `pl-3`，层级多了就只剩「文字往右挪」，看不出谁挂在谁下面。
-   * 竖线用 `--border`（在侧栏内已被 `[data-fizz-sidebar]` 重指到 `--sidebar-border`）。
-   */
-  const subList = "ml-3.5 flex flex-col gap-0.5 border-l border-border pl-2.5";
-
-  /**
-   * 一条会话行（「项目」组、「已归档」组的会话列表共用）。
-   *
-   * 归档与否只影响两处：行首图标（归档的用 Archive 而不是会话图标）与行尾的
-   * 归档 / 取回按钮；两边的交互完全一样（都能点开、都能改名、都能删）。
+   * `archived` 决定行内信息及「归档 / 取消归档」动作：桌面 hover 行尾按钮，手机只用长按
+   * 菜单；两处都直接执行，不再二次确认。归档行的项目徽标不再当筛选入口 —— 时间线里根本
+   * 没有归档会话，点了只会看到空列表。
+   * 其余交互完全一样：都能点开、都能改名、都能删、都能进「项目设置」。
    */
   const renderConversationRow = (
     conversation: AgentApp["conversations"][number],
     workspaceId: string,
+    archived = false,
   ): ReactNode => {
     const activeConversation = conversation.id === app.activeConversationId;
     const renaming = renamingId === conversation.id;
@@ -891,7 +896,7 @@ export function AgentSidebar({
      * 别的会话在等确认，这里照样看得到 —— 不再只反映「本标签页发起的轮次」。
      */
     const activity = getActivity(conversation.id);
-    // 「在等用户」优先于「在跑」：这时正卡住不动，转圈会让人以为还在干活
+    // 「在等用户」优先于「在跑」：等待态在右下角提示，时间位继续显示最近更新时间。
     const waiting = activity.waiting;
     const running =
       !waiting &&
@@ -906,1016 +911,645 @@ export function AgentSidebar({
     const recoveryPhase = recoveringConversations[conversation.id];
     const reloading = !!recoveryPhase;
     const reloadLabel = t(recoveryStatusText(recoveryPhase ?? null));
-    const forking = forkingIds.has(conversation.id);
-    /**
-     * 临时会话（`scratch` 工作区）的目录：`<数据目录>/conversations/<会话 id>`。
-     *
-     * 项目树里的那条「打开工作区目录」挂在**项目行**上，而临时工作区刻意不摆成项目行
-     * （见上面 `projects` 的过滤）—— 于是这些会话的目录在侧栏就没有落点。补在会话行
-     * 自己的「更多」里，与会话一一对应，一条会话一个目录。
-     */
-    const scratchPath = scratchIds.has(workspaceId)
-      ? app.workspaces.find((w) => w.id === workspaceId)?.path
-      : undefined;
-    /** 归档确认态（第一次点变成勾，再点才真归档；鼠标移开该行 = 反悔） */
-    const confirmingArchive = pendingArchiveId === conversation.id;
     /**
      * 这两种「后台正在忙」都用行首图标槽转圈表示（`ConversationRowIcon` 的 `loading`），
      * 不再各自往行里塞一个独立 spinner。`null` = 没在忙，往下走等确认 / 在跑 / 标题。
      */
-    const busyText = forking
-      ? t("正在分叉 ACP 会话…")
-      : reloading
+    const busyText = reloading
         ? reloadLabel
         : null;
-    const statusText =
-      busyText ??
-      (waiting
-        ? waiting.kind === "confirm"
-          ? t("等待确认：{label}", { label: waiting.label })
-          : t("等待回答：{label}", { label: waiting.label })
-        : running
-          ? t("正在运行…")
-          : conversationTitle(conversation.title));
-    return (
-      <HoverRevealRow
-        key={conversation.id}
-        data-conversation-id={conversation.id}
-        onClick={() => {
-          onOpenConversation(conversation.id, workspaceId);
-          setPendingArchiveId(null);
-          onNavigate?.();
-        }}
-        onMouseLeave={() => {
-          // 点了归档但鼠标移开 = 反悔，退回普通状态（与删除的二次确认同一套交互）。
-          // 名字的跑马灯复位由 `HoverRevealRow` 代劳，这里只管这一条。
-          if (pendingArchiveId === conversation.id) setPendingArchiveId(null);
-        }}
-        className={cn(
-          // 缩进交给下面那个「图标槽」占位（不再写 pl-*），标题才能和工作区名称同列。
-          // `relative` / `group/row` 由 `HoverRevealRow` 提供（行尾浮层与跑马灯都靠它）。
-          // `px-2` 对齐 shadcn `SidebarMenuButton` 的水平内边距（项目行 / 分组标签同值）
-          "flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm transition-colors",
-          // 选中 / hover 走**主题色深浅度**（soft 底、subtle 更强），不再是中性灰 ——
-          // 深浅度令牌见 styles.css 的 --primary-*，随用户选的主题色自动变。
-          activeConversation
-            ? "bg-primary-subtle text-foreground"
-            : "text-foreground hover:bg-primary-soft",
-        )}
-        title={statusText}
+    /*
+     * 项目身份：平铺之后每行都要回答「这条会话属于哪儿」。
+     * - 工作区已被移除（会话文件还在）写「已删除的项目」，别让历史会话凭空消失；
+     * - 点徽标 = 把列表筛到这个项目（再点一次取消），比去顶部的筛选面板快。
+     */
+    const workspace = workspaceById.get(workspaceId);
+    const projectLabel = workspace
+      ? workspace.name
+      : t("（已删除的项目）");
+    // 未查看提示只锚定项目名左侧图标；普通 / 归档 / 已删除项目共用，不随文字长度移动。
+    const projectIcon = (
+      <span
+        data-slot="conversation-project-icon"
+        className="relative inline-flex shrink-0"
       >
-        {/* 行首图标槽（类型 + 运行态），见 `ConversationRowIcon`：
-          会话分普通对话 / 外部 ACP 两种，在跑 / 等确认 / 等回答时临时盖掉类型图标；
-          重载 / 分叉也共用这一格转圈（不另加 loading）。 */}
-        <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-          <ConversationRowIcon
-            backend={conversation.backend}
-            remote={remoteWorkspaceIds.has(workspaceId)}
-            acpCommand={acpAgent?.command}
-            acpPreset={acpAgent?.preset}
-            waiting={waiting}
-            running={running}
-            loading={busyText !== null}
-            loadingLabel={busyText ?? undefined}
-          />
-          {/*
-            定时任务跑出来的会话：**还没被点开过**就在图标右上角叠红点。
-            绝对定位使它不参与行内排版，不再挤占标题宽度；点开即清（`openConversation`）。
-          */}
-          {conversation.unseen && (
-            <span
-              role="img"
-              aria-label={t("未查看")}
-              title={t("定时任务起的会话，还没点开过")}
-              className="absolute -right-0.5 -top-0.5 z-10 size-1.5 rounded-full bg-destructive"
-            />
-          )}
-        </span>
-        {renaming ? (
-          <Input
-            autoFocus
-            value={renameTitle}
-            onChange={(e) => setRenameTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                void app.renameConversation(conversation.id, renameTitle);
-                setRenamingId(null);
-              } else if (e.key === "Escape") {
-                setRenamingId(null);
-              }
-            }}
-            onBlur={() => setRenamingId(null)}
-            // 行内编辑的描边用主题色：默认的 `--input` 灰在侧栏底色上几乎看不出来「正在改哪一行」
-            className="h-6 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm focus-visible:border-primary"
-          />
+        {workspace ? (
+          <WorkspaceBadge name={workspace.name} iconData={workspace.iconData} />
         ) : (
-          // 平时**不留**内边距（标题吃满整行宽度），只在浮层要压上来时才让出 `pe-20`。
-          // `data-name-text`：被挤成省略号时由 `HoverRevealRow` 滑到行尾
+          <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-muted">
+            <Folder className="size-3" />
+          </span>
+        )}
+        {conversation.unseen && (
           <span
-            data-name-text
-            className="min-w-0 flex-1 truncate transition-[padding] group-hover/row:pe-20 [@media(hover:none)]:pe-20"
-          >
-            {conversationTitle(conversation.title)}
-          </span>
+            role="img"
+            aria-label={t("未查看")}
+            title={t("有未查看的内容")}
+            className="absolute -right-0.5 -top-0.5 z-10 size-1.5 rounded-full bg-destructive"
+          />
         )}
-        {/*
-          行尾动作：**绝对定位**在行尾、hover 整行才浮现。
-
-          这些按钮此前留在 flex 流里，即使 `opacity-0`（只是不可见）**照样各占一格**，
-          侧栏本来就窄，三个图标位 + 间隙把会话名截得只剩几个字 —— 悬停才出现的按钮却
-          全程在吃宽度。改成浮层后：宽度只在需要时借，标题平时能吃满整行；hover 时靠标题
-          的 `pe-*` 让位（浮层自带从 sidebar 底色渐隐过去，文字不会硬贴在按钮下面）。
-          重命名进行中不渲染浮层：输入框需要那整行宽度，也避免「改名改到一半被删掉」。
-
-          ⚠️ 归档的会话**不出现在项目树里**（见文件头），它们只在 设置 →「历史会话」
-          里，那行的动作是「取消归档 / 彻底删除」（`features/settings/HistoryTab`）。
-        */}
-        {renaming ? null : (
-          <RowHoverActions className="bg-gradient-to-l from-sidebar from-70% to-transparent">
-            {/* 归档走「点两次就地确认」：第一次点变成确认图标（勾），再点才真归档，
-                鼠标移开该行即反悔（见行上的 onMouseLeave）。取消归档可逆，所以那一侧
-                在设置页里保持一键直达，不套这套确认。 */}
-            <button
-              type="button"
-              aria-label={confirmingArchive ? t("确认归档") : t("归档会话")}
-              onClick={(e) => {
-                e.stopPropagation();
-                setRenamingId(null);
-                if (confirmingArchive) {
-                  setPendingArchiveId(null);
-                  void app.archiveConversation(conversation.id, true);
-                } else {
-                  setPendingArchiveId(conversation.id);
-                }
-              }}
-              className={cn(
-                rowAction,
-                confirmingArchive &&
-                  "bg-amber-500/10 text-amber-500 hover:bg-amber-500/20",
-              )}
-            >
-              {confirmingArchive ? (
-                <Check className="size-3.5" />
-              ) : (
-                <Archive className="size-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              aria-label={t("重命名会话")}
-              onClick={(e) => {
-                e.stopPropagation();
-                setRenamingId(conversation.id);
-                setRenameTitle(conversation.title);
-              }}
-              className={rowAction}
-            >
-              <Pencil className="size-3.5" />
-            </button>
-            {/*
-              行尾「更多」：删除 +（仅 acp）重新加载会话都收进下拉，与项目行的「更多」同一套。
-              会话行**没有右键菜单** —— 这些动作只在悬停时露出的这一颗按钮里，右键菜单里只放
-              几项等于让用户猜「还有没有别的」，也不利于触屏（没有右键）。
-              删除走弹窗（不再是「点两次就地确认」）：acp 会话要多一个「同时删除 agent 侧会话」
-              的复选框，就地按钮塞不下这些信息，所以它本来也该有个「收起来」的地方。
-              后两项**只有 acp 会话有**（内置 内置会话没有 agent 进程这个概念）：
-              重启 = 杀 agent 进程、保留 sessionId，下一轮 session/load 接回原上下文（是重连不是新建）；
-              重新加载 = 当场再 load 一次、拿 agent 侧回放把消息列表整体重建（视图与 agent 侧对齐）。
-            */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={t("更多操作")}
-                  onClick={(e) => e.stopPropagation()}
-                  className={rowAction}
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                sideOffset={4}
-                className="min-w-40"
-              >
-                {/*
-                  临时会话的「打开会话目录」：它的工作区不摆成项目行，项目树里那条
-                  「打开工作区目录」在这里没有落点，所以挂到会话行自己的「更多」里。
-                  `canOpenWorkspaceDir()` 与组件本身判的是同一个能力（web 宿主没有），
-                  连分隔线一起判 —— 只判组件会在 web 的菜单顶上留一条孤线。
-                */}
-                {scratchPath && canOpenWorkspaceDir() && (
-                  <>
-                    <OpenWorkspaceItems
-                      path={scratchPath}
-                      label={t("打开会话目录")}
-                    />
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-                {isAcp && (
-                  <DropdownMenuItem
-                    // 主动重连在空闲时提供；其他恢复入口运行中只取快照并续上直播。
-                    disabled={running || !!waiting || reloading || forking}
-                    title={t("重新连接 Agent 并同步聊天记录，保留原会话和上下文")}
-                    aria-busy={reloading}
-                    onSelect={() => {
-                      if (useAgentStore.getState().slices[conversation.id]?.recoveryPhase) return;
-                      void app
-                        .reloadAcpSession(conversation.id)
-                        .then((ok) => {
-                          if (ok) toast.success(t("已重新加载会话"));
-                          else toast.error(t("重新加载会话失败：{error}", {
-                            error: useAgentStore.getState().slices[conversation.id]?.error ?? t("未知错误"),
-                          }));
-                        })
-                        .catch((err: unknown) => {
-                          toast.error(t("重新加载会话失败：{error}", {
-                            error: err instanceof Error ? err.message : String(err),
-                          }));
-                        });
-                    }}
-                  >
-                    {reloading ? (
-                      <Loader size={16} className="size-4" />
-                    ) : (
-                      <RotateCw className="size-4" />
-                    )}
-                    {reloading ? reloadLabel : t("重新加载会话")}
-                  </DropdownMenuItem>
-                )}
-                {isAcp && (
-                  <DropdownMenuItem
-                    disabled={
-                      running || !!waiting || reloading || forking ||
-                      !conversation.configId || !conversation.acpSessionId
-                    }
-                    onSelect={() => {
-                      if (forkingIdsRef.current.has(conversation.id)) return;
-                      forkingIdsRef.current.add(conversation.id);
-                      setForkingIds(new Set(forkingIdsRef.current));
-                      void app.forkAcpConversation(conversation.id)
-                        .then((id) => {
-                          if (!id) return; // 具体原因通过全局 error toast 展示。
-                          onOpenConversation(id, conversation.workspaceId);
-                          onNavigate?.();
-                          toast.success(t("已创建 ACP 分支会话"));
-                        })
-                        .catch((err: unknown) => {
-                          toast.error(t("分叉 ACP 会话失败：{error}", {
-                            error: err instanceof Error ? err.message : String(err),
-                          }));
-                        })
-                        .finally(() => {
-                          forkingIdsRef.current.delete(conversation.id);
-                          setForkingIds(new Set(forkingIdsRef.current));
-                        });
-                    }}
-                  >
-                    {forking ? <Loader size={16} className="size-4" /> : <GitBranch className="size-4" />}
-                    {forking ? t("正在分叉…") : t("分叉 ACP 会话")}
-                  </DropdownMenuItem>
-                )}
-                {isAcp && (
-                  <DropdownMenuItem
-                    // 仅空闲且恢复完成后转换，避免读取尚未落定的历史。
-                    disabled={running || !!waiting || reloading || forking}
-                    // 转换是形态变更、且要先确认（顺带选新会话落在哪个工作区），所以开弹窗而不是直接转
-                    onSelect={() => setConvertTarget(conversation)}
-                  >
-                    <ArrowRightLeft className="size-4" />
-                    {t("转换为内置 Agent 会话")}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  variant="destructive"
-                  disabled={forking}
-                  onSelect={() => {
-                    setRenamingId(null);
-                    setPendingDeleteConversation(conversation);
-                  }}
-                >
-                  <Trash2 className="size-4" />
-                  {t("删除会话")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </RowHoverActions>
-        )}
-      </HoverRevealRow>
+      </span>
     );
-  };
-
-  /**
-   * 一个项目（含它下面的 worktree 子项目）里**有没有会话在跑 / 在等**。
-   *
-   * 会话行的转圈是逐行看的；项目这一层要汇总，否则子项目一折叠，子树里的会话行整个看不见，
-   * 只剩项目行的图标能透出「下面还有东西在跑 / 还卡在等确认」。
-   *
-   * 口径与会话行（`renderConversationRow`）完全一致，且沿用它的优先级：
-   * 卡在等确认 / 等回答的会话**不算**「在干活」（转圈会让人以为还在跑），
-   * 所以先挑一个待办态，没有待办再看有没有在跑的。子项目算进父项目，因为它们渲染在父项目
-   * 的子树里。
-   */
-  const workspaceActivity = (
-    workspaceId: string,
-  ): { running: boolean; waiting: ConversationWaiting | null } => {
-    // 展开成「自己 + 全部后代 worktree」的工作区 id（BFS + seen：worktree 还能再套 worktree，
-    // seen 兜住万一出现环的情况，不让它转不出来）
-    const ids = [workspaceId];
-    const seen = new Set(ids);
-    for (let i = 0; i < ids.length; i++) {
-      for (const child of worktreesByParent.get(ids[i]) ?? []) {
-        if (seen.has(child.id)) continue;
-        seen.add(child.id);
-        ids.push(child.id);
-      }
-    }
-    let running = false;
-    let waiting: ConversationWaiting | null = null;
-    for (const id of ids) {
-      for (const conversation of byWorkspace.get(id) ?? []) {
-        const activity = getActivity(conversation.id);
-        if (activity.waiting) {
-          if (!waiting) waiting = activity.waiting;
-          continue;
-        }
-        // 与会话行同一个兜底：本标签页发起的轮次（`runningConversations`）也算在跑
-        if (activity.running || runningConversations[conversation.id])
-          running = true;
-      }
-    }
-    return { running, waiting };
-  };
-
-  /**
-   * 启动某个容器型项目的容器（服务端 `startContainerProject`：确保镜像 → 起容器 → 等容器内
-   * agent 就绪，可能几分钟）。
-   *
-   * **手动启动入口之一**（另一个是主区域的启动卡片）。打开项目不再自动启动 —— 用户要求
-   * 「切到会话别自己起」。失败原因落在快照的 `error` 里（接口不抛错），这里统一提示。
-   */
-  const startContainer = async (workspace: AgentWorkspace): Promise<void> => {
-    const api = app.api;
-    if (!api) {
-      toast.error(t("还没有连接到服务端"));
-      return;
-    }
-    setStartingContainer(workspace.id);
-    try {
-      const { snapshot } = await api.startContainerProject(workspace.id);
-      const failure = snapshot.projects.find(
-        (p) => p.workspaceId === workspace.id,
-      )?.error;
-      if (failure) toast.error(t("容器没起来：{error}", { error: failure }));
-      else toast.success(t("「{name}」的容器已启动", { name: workspace.name }));
-    } catch (err) {
-      toast.error(
-        t("启动容器失败：{error}", { error: err instanceof Error ? err.message : String(err) }),
-      );
-    } finally {
-      setStartingContainer(null);
-    }
-  };
-
-  /**
-   * 重启某个容器型项目的容器（服务端 `rebuildContainerProject`：停 → 删 → 起）。
-   *
-   * 为什么放在项目「更多」里：这是**项目级**动作（与当前看哪个会话无关），容器被弄脏 /
-   * 镜像重建后要它生效时，用户第一反应就是在项目上找。以前只有 设置 →「容器」里那张
-   * 「N 个项目在用这个镜像」的表能点到 —— 得先知道它属于哪个镜像，基本找不到。
-   *
-   * 会中断正在跑的会话，所以先确认；`/workspace` 挂载里的项目文件不受影响。
-   * 失败原因有两种来源：接口本身报错（id 不对等）与「容器没起来」（落在快照的 `error` 里
-   * —— `rebuildContainerProject` 与 `start` 同约定，不抛错），两种都要告诉用户。
-   */
-  const restartContainer = async (workspace: AgentWorkspace): Promise<void> => {
-    const api = app.api;
-    if (!api) {
-      toast.error(t("还没有连接到服务端"));
-      return;
-    }
-    const ok = await confirm({
-      title: t("重启「{name}」的容器？", { name: workspace.name }),
-      description:
-        t("会在服务端停掉并重新创建这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。重建要等几十秒到几分钟，取决于镜像是否已经就绪。"),
-      confirmLabel: t("重启容器"),
-      destructive: true,
-    });
-    if (!ok) return;
-    setRebuildingContainer(workspace.id);
-    try {
-      const { snapshot } = await api.rebuildContainerProject(workspace.id);
-      const failure = snapshot.projects.find(
-        (p) => p.workspaceId === workspace.id,
-      )?.error;
-      if (failure) toast.error(t("容器没起来：{error}", { error: failure }));
-      else toast.success(t("「{name}」的容器已重启", { name: workspace.name }));
-    } catch (err) {
-      toast.error(
-        t("重启容器失败：{error}", { error: err instanceof Error ? err.message : String(err) }),
-      );
-    } finally {
-      setRebuildingContainer(null);
-    }
-  };
-
-  /**
-   * 停掉某个容器型项目的容器（服务端 `stopContainerProject`：`docker stop`，**不删** ——
-   * 端口映射与 `/workspace` 挂载都留着，下次启动走 `docker start` 冷启动）。
-   *
-   * 这是容器**唯一**的停止入口：服务端没有闲置自动停，起停都由用户决定。
-   * 停完这个项目会退回启动态卡片，**不会**再被自动拉起 —— 想继续用要自己点「启动容器」。
-   *
-   * 会中断正在跑的会话，所以先确认；`/workspace` 里的项目文件不受影响。
-   */
-  const stopContainer = async (workspace: AgentWorkspace): Promise<void> => {
-    const api = app.api;
-    if (!api) {
-      toast.error(t("还没有连接到服务端"));
-      return;
-    }
-    const ok = await confirm({
-      title: t("停止「{name}」的容器？", { name: workspace.name }),
-      description:
-        t("会停掉这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。停着的时候不占内存，下次打开这个项目会自动重新启动。"),
-      confirmLabel: t("停止容器"),
-      destructive: true,
-    });
-    if (!ok) return;
-    setStoppingContainer(workspace.id);
-    try {
-      await api.stopContainerProject(workspace.id);
-      toast.success(t("「{name}」的容器已停止", { name: workspace.name }));
-    } catch (err) {
-      toast.error(
-        t("停止容器失败：{error}", { error: err instanceof Error ? err.message : String(err) }),
-      );
-    } finally {
-      setStoppingContainer(null);
-    }
-  };
-
-  /** 一个项目（工作区）行 + 它展开的**项目子树**（会话列表） */
-  const renderWorkspaceRow = (workspace: AgentWorkspace): ReactNode => {
-    const isActive = workspace.id === app.activeWorkspaceId;
-    const isExpanded = expanded.includes(workspace.id);
-    const renaming = renamingId === workspace.id;
-    const list = byWorkspace.get(workspace.id) ?? [];
-    /** 这个项目下挂的 worktree 子项目（递归成下一级） */
-    const childWorktrees = worktreesByParent.get(workspace.id) ?? [];
-    /** 子树里有会话在跑 / 在等 → 项目行的图标跟着转（与会话行同款），tooltip 也带上说明 */
-    const wsActivity = workspaceActivity(workspace.id);
-    const wsStatus = wsActivity.waiting
-      ? t(wsActivity.waiting.kind === "confirm" ? "等待确认：{label}" : "等待回答：{label}", { label: wsActivity.waiting.label })
-      : wsActivity.running
-        ? t("有会话正在运行…")
-        : null;
     /**
-     * 这个工作区的目录不在了（服务端巡检置位，见 `AgentWorkspace.dirMissing`）。
-     * 只影响**往这个目录里放东西**的动作（新建会话 / 定时任务）：
-     * 打开它已有的会话不拦（历史还能看）。
+     * 第三行的 git 位（项目级）：分支名 / 分离头指针 / 远端 / 容器 / 目录不在。
+     * 项目已被移除、探测还在路上、**项目不是 git 仓库** = `null`，这一格留空
+     * （口径见 `workspace-git-line.ts`）。
      */
-    const wsMissing = !!workspace.dirMissing;
-    /**
-     * 远端工作区：`path` 是远端 POSIX 目录，所在主机的名字从 SSH 清单现查
-     * （主机被删时 `undefined`，界面显示「主机已删除」而不是冻结旧快照）。
-     */
-    const remoteHostName = workspace.remote
-      ? app.sshHosts.find((host) => host.id === workspace.remote?.hostId)?.name
-      : undefined;
-    const locationLabel = workspace.remote
-      ? `${remoteHostName ?? t("主机已删除")} · ${workspace.path}`
-      : workspace.path;
-    const missingHint = workspace.remote
-      ? t("远端目录不可用：{path}（目录不存在，或主机当前不可达）", { path: workspace.path })
-      : t("工作区目录不存在：{path}（可能已被删除或移动）", { path: workspace.path });
-    /** 这个项目容器的状态（非容器型项目 / 快照还没到 = `undefined`）：只有 `running` 能「停止」 */
-    const containerProject = workspace.container
-      ? containerProjects.projects.find((p) => p.workspaceId === workspace.id)
-      : undefined;
-    const containerState = containerProject?.state;
+    const gitLine = gitLineOf(workspace, gitInfos.get(workspaceId), t);
     return (
-      <div key={workspace.id}>
+      <div
+        key={conversation.id}
+        // 窗口内行不能从高度 0 入场，否则测量与滚动占位会互相追逐。
+        className="overflow-hidden"
+      >
         {/*
-          点整行 = **落到这个项目的「开始新会话」页**：切工作区 + 空态对话 + 写 /chat 的 URL
-          （与行尾「新建会话」按钮同款落点）。展开 / 折叠只走名称旁的箭头按钮 ——
-          选工作区 / 切视图不再绑在展开动作上，反过来也一样。
-        */}
-        <HoverRevealRow
-          onClick={() => {
-            // 正在重命名时不跳转：点输入框不该把页面切走
-            if (renaming) return;
-            app.selectWorkspace(workspace.id, false);
-            app.openConversation(null);
-            onOpenChatView();
-          }}
-          // `relative` / `group/row` 与「hover 滑到行尾」都由 `HoverRevealRow` 提供
-          className={cn(
-            "flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-sm text-foreground transition-colors",
-            // 当前项目铺一层主题色淡底；hover 用稍强的那一档（与会话行同一套深浅度令牌）
-            isActive
-              ? "bg-primary-soft hover:bg-primary-subtle"
-              : "hover:bg-primary-soft",
-          )}
-          title={
-            wsMissing
-              ? t("{path} — 目录不可用（可能已被删除或移动）", { path: locationLabel })
-              : wsStatus
-                ? `${locationLabel} — ${wsStatus}`
-                : locationLabel
-          }
-        >
-          {/* 行首图标：本项目（含 worktree 子项目）里有会话在跑就换成转圈、卡在等确认 / 等回答时
-              换成盾牌问号 —— 都与会话行同一套；都停下来才回到类型图标（worktree 子项目用分支图标，
-              普通项目用目录图标）。 */}
-          <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-            {wsActivity.waiting ? (
-              <ShieldQuestion
-                className="size-4 shrink-0 text-amber-500"
-                aria-label={
-                  wsActivity.waiting.kind === "confirm" ? t("等待确认") : t("等待回答")
-                }
-              />
-            ) : wsActivity.running ? (
-              // 与会话行同一套打字气泡（项目级聚合态也是「有人在跑」）
-              <TypingBubble />
-            ) : wsMissing ? (
-              // 目录不在了：**保留图标形状**（还看得出是不是 worktree / 远端），把颜色换成 error。
-              // 排在「等确认 / 运行中」之后 —— 那两个是瞬时活动态，比「目录没了」更该抢眼。
-              workspace.remote ? (
-                <Cloud className="size-4 shrink-0 text-destructive" aria-label={t("远端目录不可用")} />
-              ) : workspace.isWorktree ? (
-                <GitBranch className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
-              ) : (
-                <Folder className="size-4 shrink-0 text-destructive" aria-label={t("工作区目录不存在")} />
-              )
-            ) : workspace.remote ? (
-              <Cloud
-                className={cn("size-4 shrink-0", isActive ? "text-primary" : "text-muted-foreground")}
-              />
-            ) : workspace.isWorktree ? (
-              <GitBranch
-                className={cn(
-                  "size-4 shrink-0",
-                  isActive ? "text-primary" : "text-muted-foreground",
-                )}
-              />
-            ) : (
-              <Folder
-                className={cn(
-                  "size-4 shrink-0",
-                  isActive ? "text-primary" : "text-muted-foreground",
-                )}
-              />
-            )}
-            {unseenWorkspaceIds.has(workspace.id) && (
-              <span
-                role="img"
-                aria-label={t("有未查看的任务会话")}
-                title={t("这个项目里有定时任务起的会话还没点开")}
-                className="absolute -right-0.5 -top-0.5 z-10 size-1.5 rounded-full bg-destructive"
-              />
-            )}
-          </span>
+          `open` 不接管（弹层锚点 / 定位由 Base UI 按这一行算）；只在「已经弹出过」之后
+          把延迟压到 0 —— 指针换到另一行时旧卡立刻收、新卡立刻来，看着就是卡片切过去。
 
-          {/*
-            名称与展开箭头包在同一个 flex 容器里，让「箭头跟着名称长度走」这条规则仍然成立，
-            同时把行尾让位（`group-hover/row:pe-14`）作用在**箭头之后** —— 否则箭头会被浮在
-            行尾的按钮压住。
-            - 以前两者是这一行的同级 flex 子项；
-            - 而且 `truncate` 对内联元素**不生效**，长名字会直接溢出、压在箭头上，
-              看起来像「展开/折叠图标不见了」。
-            名称**不要**给 `flex-1`：它按自身宽度占位，箭头才会随名字长度往右走，
-            最长只能顶到右侧那排按钮之前（再长就截断成省略号，不溢出）。
-          */}
-          <div className="flex min-w-0 items-center gap-1.5 transition-[padding] group-hover/row:pe-14 [@media(hover:none)]:pe-14">
-            {renaming ? (
-              <Input
-                autoFocus
-                value={renameTitle}
-                onChange={(e) => setRenameTitle(e.target.value)}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    void app.renameWorkspace(workspace.id, renameTitle);
-                    setRenamingId(null);
-                  } else if (e.key === "Escape") {
-                    setRenamingId(null);
-                  }
-                }}
-                onBlur={() => setRenamingId(null)}
-                // 与上面会话行内改名同一套：描边走主题色（默认 `--input` 灰看不清）
-                className="h-6 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm focus-visible:border-primary"
-              />
-            ) : (
-              // `data-name-text`：被 `group-hover/row:pe-14` 挤成省略号时由 `HoverRevealRow`
-              // 滑到行尾
-              <span data-name-text className="min-w-0 truncate">
-                {workspace.name}
-              </span>
-            )}
-            {/* 容器型项目的容器状态点：绿=运行中 / 黄=启动中 / 黄=停止中 / 红=出错 / 灰=已停止。
-                非容器项目、没有 docker（快照 `available === false`）或快照还没到时
-                `containerState` 是 `undefined`，这里什么都不画 —— 一个「未知」的灰点
-                和「已停止」分不开，反而误导。 */}
-            {containerState && (
-              <IconTip label={t(CONTAINER_STATE_TONE[containerState].text)}>
-                <span
-                  aria-label={t(CONTAINER_STATE_TONE[containerState].text)}
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    CONTAINER_STATE_TONE[containerState].dot,
-                  )}
-                />
-              </IconTip>
-            )}
-            {/*
-              展开 / 收起箭头：跟着项目名走，但**在 PC 上平时隐身**，hover 整行（或键盘聚焦到
-              这颗按钮）才浮现 —— 与会话行、行尾那两个按钮同一套「要用才出现」的规矩，
-              项目清单本来就窄，一排常显的箭头会跟文件夹图标抢注意力。
-              触摸端没有 hover 态，用 `[@media(hover:none)]:opacity-100` 常显（那时它就是唯一能展开的手势入口）。
-              `focus-visible` 单独给：键盘 Tab 上来时必须看得见焦点落在哪儿。
-            */}
-            <button
-              type="button"
-              aria-label={isExpanded ? t("收起项目") : t("展开项目")}
-              aria-expanded={isExpanded}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleExpand(workspace.id);
-              }}
-              className={cn(
-                "shrink-0 rounded transition-opacity hover:bg-foreground/10",
-                "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
-              )}
-            >
-              {/* 单一箭头 + 旋转过渡：比切换两张图标顺滑 */}
-              <ChevronRight
-                className={cn(
-                  "size-4 transition-transform duration-200",
-                  isExpanded && "rotate-90",
-                )}
-              />
-            </button>
-          </div>
-          {/*
-            行尾两个按钮（新建会话 / 更多）**绝对定位**在行右侧、hover 整行才浮现 ——
-            与会话行同一套做法（同一个 `RowHoverActions`）。留在 flex 流里的话，即便 `opacity-0`
-            也照样占一格，侧栏本来就窄，悬停才出现的按钮却全程在吃项目名的宽度。
-            平时项目名吃满整行；hover 时上面的 `group-hover/row:pe-14` 让出按钮那一段，
-            浮层自带的渐隐底色保证文字不会硬贴在按钮下面。重命名中不渲染：输入框要那整行宽度。
-          */}
-          {renaming ? null : (
-            <RowHoverActions className="bg-gradient-to-l from-sidebar from-70% to-transparent pl-3 pr-1.5">
-              {/*
-                「新建会话」从下拉里提出来常驻行尾：它是这个项目最高频的一个动作，
-                每次都要展开「更多」才能碰到，不值当。点开即落到中央输入框的开始新会话页，
-                没有弹窗（所以这里不需要像删除那样二次确认）。
-              */}
-              <IconTip label={wsMissing ? missingHint : t("新建会话")}>
-                <button
-                  type="button"
-                  aria-label={t("新建会话")}
-                  // 用 aria-disabled 而不是 disabled：真 disabled 的按钮不派发指针事件，
-                  // 悬停提示和「为什么点不动」就都看不到了 —— 点一下给一句人话更有用
-                  aria-disabled={wsMissing}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (wsMissing) {
-                      toast.error(missingHint);
-                      return;
-                    }
-                    // 只落到这个项目的「创建新任务」页：不弹 dialog、也不建会话。
-                    // 会话类型（内置 agent / ACP）在页面的模型下拉里选，第一句发送时才建会话。
-                    app.selectWorkspace(workspace.id, false);
-                    app.openConversation(null);
-                    onOpenChatView();
+          `closeDelay` 恒为 0：留任何一段余量，换行时旧卡都还没走、新卡已经到了，
+          两张卡会同时贴在侧栏右缘。
+        */}
+        <HoverCard
+          openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}
+          closeDelay={0}
+          onOpenChange={handleHoverCardOpenChange}
+        >
+          <ContextMenu>
+            <HoverCardTrigger asChild>
+              <ContextMenuTrigger asChild>
+                <HoverRevealRow
+                  data-conversation-id={conversation.id}
+                  onClick={() => {
+                    onOpenConversation(conversation.id, workspaceId);
+                    onNavigate?.();
                   }}
                   className={cn(
-                    rowAction,
-                    wsMissing && "cursor-not-allowed text-muted-foreground/50",
+                    // `relative` / `group/row` 由 `HoverRevealRow` 提供（跑马灯与 hover 态都靠它）。
+                    // `px-2` 对齐 shadcn `SidebarMenuButton` 的水平内边距（项目行 / 分组标签同值）
+                    "flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-[0.84375rem] leading-5 transition-colors",
+                    // 常态整行是**一档次要灰**（行内元信息不再各自上色，全跟着行继承）：
+                    // hover / 选中才整行升到前景色，读起来像「这一行醒了」，也避免标题比
+                    // 项目名 / 时间亮出一个层级。灰色只有一档，别叠 `/70` 这类半透明。
+                    // 底色走**主题色深浅度**（soft 底、subtle 更强），随用户选的主题色自动变。
+                    activeConversation
+                      ? "bg-primary-subtle text-foreground"
+                      : "text-muted-foreground hover:bg-primary-soft hover:text-foreground",
                   )}
                 >
-                  <MessageSquarePlus className="size-3.5" />
-                </button>
-              </IconTip>
-              {/* 「更多」：打开工作区目录、新建定时任务 / worktree、
-                  重命名、导入会话、插件、移除工作区都收进下拉里。 */}
-              <DropdownMenu>
-                <IconTip label={t("更多操作")}>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={t("更多操作")}
-                      onClick={(e) => e.stopPropagation()}
-                      className={rowAction}
-                    >
-                      <MoreHorizontal className="size-3.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                </IconTip>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={4}
-                  className="min-w-40"
-                >
-                  {/*
-                    ⚠️ 下面这组「作用在这个项目的目录上」的动作（打开目录 / 定时任务 /
-                    worktree），在 `wsMissing` 时一并禁用 —— 目录都没了，打不开也建不出来。
-                    **重命名 / 导入会话 / 插件 / 移除工作区几项不禁**：那些是纯数据，
-                    移除是唯一的出路（用户得能把这条失效记录拿掉）。
-                  */}
-                  {/* 「打开工作区目录」：从对话标签顶栏搬来的（原来那颗分裂按钮）。
-                      它是**项目级**动作（开的是这个工作区目录，与当前看哪个会话无关），
-                      摆在项目行的「更多操作」里才找得到；web 宿主没这个能力时整项不渲染。 */}
-                  {/* 远端工作区：打开本机目录 / 文件管理器没有意义（目录在另一台机器上） */}
-                  {!workspace.remote && (
-                    <OpenWorkspaceItems path={workspace.path} disabled={wsMissing} />
-                  )}
-                  {/*
-                    容器型项目的「预览」**不在这里**：它已经搬进会话右侧的 SidePanel
-                    （对话标签顶栏那颗按钮，见 `ConversationTab` 的 `containerPreview`）——
-                    预览是「一边和 agent 说话、一边看页面」的动作，与对话强绑定，
-                    不该从项目行的菜单里另开一个主区域标签。
-                  */}
-                  {/*
-                    ⚠️ 这里**不再有「定时任务」**：新建定时任务统一走主区域的
-                    `triggers:list` 面板（侧栏顶部那颗同名按钮 → 面板里的「新建定时任务」，
-                    项目在那个表单里选）。入口按项目分散过一次就很难找回来 ——
-                    到底在哪个项目里建的、和另一条什么关系，只能挨个点开看。
-                    ⚠️ 也**不再有「新建流程」**：流程功能已删除。
-                  */}
-                  {/*
-                    worktree 收进「工作区」二级菜单：新建（建目录 + 建分支）与加载（登记 `.worktree/`
-                    下既有的目录）是同一件事的两种来源，摆在一层里才看得出是一对。
-                  */}
-                  {/* worktree 是 git 目录概念，远端工作区首期不支持 */}
-                  {!workspace.remote && (
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger>
-                        <GitBranch className="size-4" />
-                        {t("工作区")}
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        <DropdownMenuItem
-                          disabled={wsMissing}
-                          onSelect={() =>
-                            onNewInWorkspace("worktree", workspace.id)
-                          }
-                        >
-                          <GitBranch className="size-4" />
-                          {t("新建工作区")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={wsMissing}
-                          onSelect={() =>
-                            onNewInWorkspace("worktree-load", workspace.id)
-                          }
-                        >
-                          <Folder className="size-4" />
-                          {t("管理工作区")}
-                        </DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  )}
-                  {/*
-                    容器型项目专属：**容器状态**二级菜单 —— 启动 / 停止 / 重启 / 设置。
-                    这几项都是「项目级」动作（与当前看哪个会话无关），收在一组里才看得出是
-                    一件事的四种操作；一级项右侧直接写当前状态，不展开也知道容器在不在跑。
-                    没有 docker 时整项不渲染。
-                  */}
-                  {workspace.container && containerProjects.available && (
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger disabled={wsMissing}>
-                        <Container className="size-4" />
-                        {t("容器状态")}
-                        {containerState && (
-                          <span className="mr-1 flex flex-1 items-center justify-end gap-1.5 text-xs text-muted-foreground">
-                            <span
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                CONTAINER_STATE_TONE[containerState].dot,
-                              )}
-                            />
-                            {t(CONTAINER_STATE_TONE[containerState].short)}
+                  {archived ? (
+                    /*
+                      归档行只留**三个元素**：项目图标 + 会话名 + 右端的时间。
+                      右端那一格平时是时间，hover 整行时**原地换成「取消归档」**（和上面时间线
+                      行尾图标换归档按钮同一套做法，不多占一格、也不把标题挤短）。
+                      分支 / 模型 / 来源这些低频信息收进悬停详情卡（`ConversationHoverCard`）——
+                      归档组是「翻旧账」的地方，一行能多看几条。
+                    */
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      {projectIcon}
+                      {renaming ? (
+                        <Input
+                          autoFocus
+                          value={renameTitle}
+                          onChange={(e) => setRenameTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              void app.renameConversation(conversation.id, renameTitle);
+                              setRenamingId(null);
+                            } else if (e.key === "Escape") {
+                              setRenamingId(null);
+                            }
+                          }}
+                          onBlur={() => setRenamingId(null)}
+                          // 与常态标题同占 20px（含边框），改名不撑高归档行。
+                          className="h-5 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm leading-none focus-visible:border-primary"
+                        />
+                      ) : (
+                        <span data-name-text className="h-5 min-w-0 flex-1 truncate leading-5">
+                          {conversationTitle(conversation.title)}
+                        </span>
+                      )}
+                      {renaming ? null : (
+                        // 桌面 hover / 聚焦时换成取消归档；触摸端始终保留时间，动作在长按菜单中。
+                        <span className="relative ml-auto flex h-4 shrink-0 items-center justify-end">
+                          <span
+                            className={cn(
+                              "text-[0.6875rem] tabular-nums transition-opacity",
+                              // 与时间线那一格同一个口径：键盘焦点判 `focus-visible`，
+                              // 鼠标点过行内按钮（这里是「取消归档」）不该把时间一直藏着。
+                              "[@media(hover:hover)]:group-hover/row:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]/row:opacity-0",
+                            )}
+                          >
+                            {relativeTime(conversation.updatedAt, Date.now(), t)}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={t("取消归档")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingId(null);
+                              void app.archiveConversation(conversation.id, false);
+                            }}
+                            className={cn(
+                              ROW_ACTION_CLASS,
+                              ROW_ACTION_REVEAL_CLASS,
+                              "absolute top-1/2 right-0 size-5 -translate-y-1/2 flex items-center justify-center",
+                              "[@media(hover:none)]:hidden",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto",
+                            )}
+                          >
+                            <ArchiveRestore className="size-3.5 shrink-0" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    /*
+                       三行一条（照参考图的版式）：
+                       ① 项目 + 时间（运行中时替换成脑电波）；② 会话标题独占一行；③ 分支 + 类型图标（图标靠右）。
+                      平铺列表没有项目分组兜底，归属与时间必须落在行自己身上；分支说明「这条会话
+                      在哪个工作树里」，模型 / 来源这些低频信息放悬停详情卡（`ConversationHoverCard`）。
+                    */
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        {/*
+                          项目徽标：有项目 = 可点的筛选入口；项目已删除只做展示，
+                          用 `<span>` 而不是 `disabled` 按钮 —— 点它应该继续冒泡去打开这条会话。
+                        */}
+                        {workspace ? (
+                          <button
+                            type="button"
+                            title={t("只看这个项目")}
+                            onClick={(e) => {
+                              // 点项目徽标只切筛选，不打开这条会话
+                              e.stopPropagation();
+                              setProjectFilter((current) =>
+                                current === workspace.id ? null : workspace.id,
+                              );
+                            }}
+                            className="flex min-w-0 items-center gap-1.5 rounded px-0.5 text-[0.6875rem] transition-colors hover:bg-foreground/5"
+                          >
+                            {projectIcon}
+                            <span className="truncate">{projectLabel}</span>
+                          </button>
+                        ) : (
+                          <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-[0.6875rem]">
+                            {projectIcon}
+                            <span className="truncate">{projectLabel}</span>
                           </span>
                         )}
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="min-w-48">
-                        {/* 这个项目实际用的镜像 tag：环境 id 只是分类，镜像名在这里才看得到 */}
-                        <DropdownMenuLabel className="max-w-64 truncate font-mono text-[11px] font-normal text-muted-foreground">
-                          {t("镜像")} · {containerProject?.imageTag ?? workspace.container.image}
-                        </DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          disabled={
-                            wsMissing ||
-                            startingContainer === workspace.id ||
-                            // 停止中不给启动：服务端那条路要等 `docker stop` 落地，
-                            // 点下去只会转很久，看着像又卡住了
-                            containerState === "stopping" ||
-                            containerState === "running" ||
-                            containerState === "starting"
-                          }
-                          onSelect={() => void startContainer(workspace)}
-                        >
-                          {startingContainer === workspace.id ? (
-                            <Loader2 className="size-4 animate-spin" />
+                        <span className="ml-auto inline-flex h-4 min-w-8 shrink-0 items-center justify-end text-[0.6875rem] tabular-nums">
+                          {running ? (
+                            <ConversationActivityWave />
                           ) : (
-                            <Play className="size-4" />
+                            relativeTime(conversation.updatedAt, Date.now(), t)
                           )}
-                          {startingContainer === workspace.id
-                            ? t("启动中…")
-                            : t("启动容器")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={
-                            wsMissing ||
-                            stoppingContainer === workspace.id ||
-                            // `stopping` 也算「不在跑」：本地忙态在请求返回后就清了，但优雅退出
-                            // 窗口里快照仍报 `stopping`（服务端按 slug 合并，点第二次也只是复用
-                            // 同一个 promise，不会真发两条 `docker stop`）
-                            containerState !== "running"
-                          }
-                          onSelect={() => void stopContainer(workspace)}
-                        >
-                          {stoppingContainer === workspace.id ||
-                          containerState === "stopping" ? (
-                            <Loader2 className="size-4 animate-spin" />
-                          ) : (
-                            <Square className="size-4" />
-                          )}
-                          {stoppingContainer === workspace.id ||
-                          containerState === "stopping"
-                            ? t("停止中…")
-                            : t("停止容器")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={
-                            wsMissing ||
-                            rebuildingContainer === workspace.id ||
-                            // 重启 = 停 + 删 + 起：正在停的时候点它只会把「停」再等一遍
-                            containerState === "stopping"
-                          }
-                          onSelect={() => void restartContainer(workspace)}
-                        >
-                          {rebuildingContainer === workspace.id ? (
-                            <Loader2 className="size-4 animate-spin" />
-                          ) : (
-                            <RotateCw className="size-4" />
-                          )}
-                          {rebuildingContainer === workspace.id
-                            ? t("重启中…")
-                            : t("重启容器")}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          disabled={wsMissing}
-                          onSelect={() => setSettingsWorkspace(workspace)}
-                        >
-                          <SlidersHorizontal className="size-4" />
-                          {t("容器设置…")}
-                        </DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
+                        </span>
+                      </div>
+                      {renaming ? (
+                        <Input
+                          autoFocus
+                          value={renameTitle}
+                          onChange={(e) => setRenameTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              void app.renameConversation(conversation.id, renameTitle);
+                              setRenamingId(null);
+                            } else if (e.key === "Escape") {
+                              setRenamingId(null);
+                            }
+                          }}
+                          onBlur={() => setRenamingId(null)}
+                          // 与标题同占 20px（含边框）；主题色描边标出正在改名的行。
+                          className="h-5 min-w-0 rounded border-primary px-1.5 py-0 text-sm leading-none focus-visible:border-primary"
+                        />
+                      ) : (
+                        // `data-name-text`：被挤成省略号时由 `HoverRevealRow` 滑到行尾
+                        <span data-name-text className="h-5 min-w-0 truncate leading-5">
+                          {conversationTitle(conversation.title)}
+                        </span>
+                      )}
+                      {/*
+                        第三行**恒占 20px**（`h-5 leading-5`），不随 git 数据到场而变化。
+                        侧栏首次挂载时 `gitInfos` 还是空的（探测在路上）、探测失败的项目永远
+                        空着：以前没钉高度，空着时只有行尾图标槽的 16px，分支名一到就变成
+                        文字行高 20px —— 整列按「每行 +4px」往下长，滚动位置也跟着跳。
+                        钉死之后分支的显示与否只换内容、不改行高。
+                        （切功能区不再重挂侧栏，见 `shell/layout/Sidebar.tsx` 的「保持挂载」，
+                        所以不会再有「切回来先空一拍」；高度仍要钉住。）
+                      */}
+                      <div className="flex h-5 min-w-0 items-center gap-1.5 leading-5">
+                        {/* git 位：分支名用等宽；分离头指针 / 远端 / 容器也写一句状态，
+                            让同一列的行竖直对齐。非 git 仓库、真读不到才留空。 */}
+                        {gitLine && (
+                          <span
+                            className="flex min-w-0 items-center gap-1 text-[0.6875rem]"
+                            title={gitLine.text}
+                          >
+                            <GitBranch className="size-3 shrink-0" />
+                            <span
+                              className={cn("min-w-0 truncate", gitLine.mono && "font-mono")}
+                            >
+                              {gitLine.text}
+                            </span>
+                          </span>
+                        )}
+                         {/* 行尾动作区：置顶 + 类型 / 等待状态图标槽，运行中的脑电波在上方时间位。 */}
+                        <span className="ml-auto flex shrink-0 items-center gap-2">
+                          {/*
+                            置顶位**常驻定宽**（16px，空着也占位）：钉住的常显（兼作「这条被
+                            置顶了」的标记，图标用实心），没钉的只在 hover / 聚焦时才浮现。
+                            不留「hover 才撑宽」的写法 —— 那会让同一行的分支名在指针移进移出时
+                            左右跳（行里唯一会变宽的就是这一格）。
+
+                            ⚠️ 只出现在**时间线**这一支：已归档行是两行版式、也没这个动作
+                            （归档区按归档时间排，置顶对它是无意义的排序）。
+
+                            改名时**留空格子**（`invisible`）而不是不渲染：这一格是定宽的，
+                            少一格会让分支名在改名开始时左右跳一下。
+                          */}
+                          <button
+                            type="button"
+                            aria-label={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
+                            aria-pressed={!!conversation.pinnedAt}
+                            title={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenamingId(null);
+                              void app.pinConversation(
+                                conversation.id,
+                                !conversation.pinnedAt,
+                              );
+                            }}
+                            className={cn(
+                              // 与右侧归档钮**同一个盒子**：外框 20px（`size-5` + `p-0.5`），
+                              // 再用 `-m-0.5` 把布局占位收成 16px —— 定宽格不会被撑宽，
+                              // hover 底色 / 可点面积 / 图标到边的距离两颗按钮才会一致。
+                              // 不复用 `ROW_ACTION_CLASS`：它带触摸端的 `p-1.5`，会把 14px
+                              // 图标顶出盒子（这一颗不在触摸端隐藏，钉住时常显）。
+                              "flex size-5 -m-0.5 shrink-0 items-center justify-center rounded p-0.5 text-muted-foreground transition-[background-color,color,opacity] hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                              // 钉住 = 一直可见（兼作标记）；没钉 = 只有 hover / 聚焦才浮现，
+                              // 触摸端没有 hover，统一收进长按菜单（与归档那颗同一个口径）。
+                              conversation.pinnedAt
+                                ? "text-foreground"
+                                : cn(
+                                    ROW_ACTION_REVEAL_CLASS,
+                                    "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto [@media(hover:none)]:hidden",
+                                  ),
+                              renaming && "invisible",
+                            )}
+                          >
+                            <Pin
+                              className={cn(
+                                "size-3.5 shrink-0",
+                                conversation.pinnedAt && "fill-current",
+                              )}
+                            />
+                          </button>
+                          <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+                            {/* 常态是类型 / 运行态图标；hover 整行时**原位换成归档按钮** ——
+                                不再用「给浮层让位」把标题挤短，也不额外占一格。
+
+                                ⚠️ 键盘焦点必须用 `:focus-visible`，**不是** `focus-within`：
+                                Windows 上鼠标点一下行内任何按钮（置顶 / 项目徽标 / 归档）都会
+                                让那颗按钮拿到焦点，`focus-within` 于是把图标一直藏着 —— 指针
+                                移开以后那颗 agent 标识就「没了」（2026-12 用户报的就是这个）。
+                                `focus-visible` 只在键盘导航时命中，鼠标点完图标照旧回来。 */}
+                            <span
+                              className={cn(
+                                "absolute inset-0 flex items-center justify-center transition-opacity",
+                                // 改名时没有按钮可换，图标就别消失（否则 hover 一下图标位空着）
+                                !renaming &&
+                                  "[@media(hover:hover)]:group-hover/row:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]/row:opacity-0",
+                              )}
+                            >
+                              <ConversationRowIcon
+                                backend={conversation.backend}
+                                acpCommand={acpAgent?.command}
+                                acpPreset={acpAgent?.preset}
+                                waiting={waiting}
+                                running={running}
+                                showRunningIndicator={false}
+                                loading={busyText !== null}
+                                loadingLabel={busyText ?? undefined}
+                              />
+                            </span>
+                            {renaming ? null : (
+                              <button
+                                type="button"
+                                aria-label={t("归档会话")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(null);
+                                  void app.archiveConversation(conversation.id, true);
+                                }}
+                                className={cn(
+                                  ROW_ACTION_CLASS,
+                                  ROW_ACTION_REVEAL_CLASS,
+                                  // `-inset-0.5`：可点面积比 16px 的图标位略大一圈，仍在行的 padding 内。
+                                  // 平时必须 `pointer-events-none`：隐形按钮不能挡住「点行打开会话」。
+                                  "absolute -inset-0.5 flex items-center justify-center",
+                                  "[@media(hover:none)]:hidden",
+                                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto",
+                                )}
+                              >
+                                <Archive className="size-3.5 shrink-0" />
+                              </button>
+                            )}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
                   )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
+  
+                </HoverRevealRow>
+              </ContextMenuTrigger>
+            </HoverCardTrigger>
+            {/*
+              右键菜单：会话行的**主入口**（触屏长按同一套）。
+              - 「新建会话」按**这一行的项目**回填新任务页（项目已被移除时不显示 —— 没得回填）；
+              - 「打开工作区目录」是项目级动作，但平铺之后会话行才是最常点的地方；
+                目录不存在的会话（虚拟工作区 / 已删除项目）不显示这一组，也不留空分隔线；
+              - 「项目设置…」是**项目级动作的唯一入口**（改名 / worktree / 容器 / 插件 /
+                导入 / 移除）：低频且破坏性大，收进弹窗，不和高频项挤在一张菜单里；
+              - 重命名走行内输入（菜单关掉后那行当场切成输入框）；
+              - 「置顶 / 取消置顶」只在时间线这一支有：归档区按归档时间排，置顶对它是无意义的排序；
+              - 「归档 / 取消归档」直接执行，手机不再在列表放按钮；
+               - 所有会话共用「从此签出」；ACP 额外提供重新加载。
+            */}
+            <ContextMenuContent className="w-48">
+              {workspace && (
+                <>
+                  <ContextMenuItem
                     onSelect={() => {
-                      setRenameTitle(workspace.name);
-                      setRenamingId(workspace.id);
+                      setRenamingId(null);
+                      startNewConversationIn(workspace.id);
                     }}
                   >
-                    <Pencil className="size-4" />
-                    {t("重命名")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => onImportInWorkspace(workspace.id)}
-                  >
-                    <Download className="size-4" />
-                    {t("导入会话")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => onManagePlugins(workspace.id)}
-                  >
-                    <Puzzle className="size-4" />
-                    {t("插件")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onSelect={() => setPendingRemove(workspace)}
-                  >
-                    <Trash2 className="size-4" />
-                    {t("移除工作区")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </RowHoverActions>
-          )}
-        </HoverRevealRow>
-
-        {/*
-          项目子树：这个项目的会话**排在一条列表**里，行首图标标明是什么会话类型。
-
-          刻意不分子分组、不给三个箭头：一个项目下的东西本来就该一眼看全。
-          顺序固定为会话（按时间倒序）。
-
-          最后再递归渲染这个项目下的 **worktree 子项目**（每个自己又是一整行 + 子树），
-          于是侧栏天然形成「项目 → worktree → 会话」三级；缩进靠 DOM 嵌套的 pl-3 累积。
-
-          展开 / 收起走 `grid-template-rows: 0fr ↔ 1fr` 的轨道过渡：内容高度由会话行
-          撑开、事先量不到，而 `height: auto` 不参与过渡。子树收起后**仍挂载**（裁到
-          0 高 + `inert` + `aria-hidden`，见 `SidebarGroups` 的同一套做法），收起的
-          动画才能真的播出来。⚠️ 收起后仍挂载意味着「定位到当前会话」那一拍会把行查到，
-          所以滚动 effect 要先等子树展开到位（`data-subtree` 判断 + `onTransitionEnd`）。
-        */}
-        <div
-          data-subtree=""
-          data-open={isExpanded ? "true" : "false"}
-          inert={!isExpanded}
-          aria-hidden={!isExpanded}
-          onTransitionEnd={(e) => {
-            // 只认本层轨道过渡结束（子树的 transitionend 会冒泡上来）
-            if (e.target !== e.currentTarget || e.propertyName !== "grid-template-rows") return;
-            // 展开落定：把「待滚动」的补算推一次，这一刻外层 scrollHeight 才是终值
-            if (isExpanded) setSubtreeSettledTick((v) => v + 1);
-          }}
-          onTransitionCancel={(e) => {
-            // 动画被打断（快速连点）：同样推一次，免得待滚动的行一直排着
-            if (e.target !== e.currentTarget || e.propertyName !== "grid-template-rows") return;
-            if (isExpanded) setSubtreeSettledTick((v) => v + 1);
-          }}
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
-            isExpanded ? "opacity-100" : "opacity-0",
-          )}
-          style={{ gridTemplateRows: isExpanded ? "1fr" : "0fr" }}
-        >
-          <div
-            data-subtree-box=""
-            // 子树与上下行的间距与会话行之间保持同一档（父级 gap-0.5 = 2px）：
-            // 这里再补 `mb-*` 会让两个工作区之间明显比两个任务之间松
-            className={cn("mt-0.5 min-h-0 overflow-hidden", subList)}
-          >
-            {list.map((conversation) =>
-              renderConversationRow(conversation, workspace.id),
+                    <MessageSquarePlus className="size-4" />
+                    {t("新建会话")}
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                </>
+              )}
+              {canOpenWorkspaceDir && workspace && workspace.path && !workspace.remote ? (
+                <>
+                  <OpenWorkspaceItems path={workspace.path} variant="context" />
+                  <ContextMenuSeparator />
+                </>
+              ) : null}
+              {!archived && (
+                <ContextMenuItem
+                  onSelect={() => {
+                    setRenamingId(null);
+                    void app.pinConversation(conversation.id, !conversation.pinnedAt);
+                  }}
+                >
+                  {conversation.pinnedAt ? (
+                    <PinOff className="size-4" />
+                  ) : (
+                    <Pin className="size-4" />
+                  )}
+                  {conversation.pinnedAt ? t("取消置顶") : t("置顶")}
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem
+                onSelect={() => {
+                  setRenamingId(null);
+                  void app.archiveConversation(conversation.id, !archived);
+                }}
+              >
+                {archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                {archived ? t("取消归档") : t("归档会话")}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onSelect={() => {
+                  setRenamingId(conversation.id);
+                  setRenameTitle(conversation.title);
+                }}
+              >
+                <Pencil className="size-4" />
+                {t("重命名会话")}
+              </ContextMenuItem>
+              {/* 项目还在才有设置可改；项目已被移除的会话只剩「打开 / 改名 / 删除」 */}
+              {workspace && (
+                <ContextMenuItem onSelect={() => setWorkspaceSettingsId(workspace.id)}>
+                  <SlidersHorizontal className="size-4" />
+                  {t("项目设置")}
+                </ContextMenuItem>
+              )}
+              {isAcp && <ContextMenuSeparator />}
+              {isAcp && (
+                <ContextMenuItem
+                  // 主动重连在空闲时提供；其他恢复入口运行中只取快照并续上直播。
+                  disabled={running || !!waiting || reloading}
+                  title={t("重新连接 Agent 并同步聊天记录，保留原会话和上下文")}
+                  aria-busy={reloading}
+                  onSelect={() => {
+                    if (useAgentStore.getState().slices[conversation.id]?.recoveryPhase) return;
+                    void app
+                      .reloadAcpSession(conversation.id)
+                      .then((ok) => {
+                        if (ok) toast.success(t("已重新加载会话"));
+                        else toast.error(t("重新加载会话失败：{error}", {
+                          error: useAgentStore.getState().slices[conversation.id]?.error ?? t("未知错误"),
+                        }));
+                      })
+                      .catch((err: unknown) => {
+                        toast.error(t("重新加载会话失败：{error}", {
+                          error: err instanceof Error ? err.message : String(err),
+                        }));
+                      });
+                  }}
+                >
+                  {reloading ? (
+                    <Loader size={16} className="size-4" />
+                  ) : (
+                    <RotateCw className="size-4" />
+                  )}
+                  {reloading ? reloadLabel : t("重新加载会话")}
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem
+                disabled={running || !!waiting || reloading}
+                onSelect={() => setForkTarget(conversation)}
+              >
+                <GitBranch className="size-4" />
+                {t("从此签出")}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  setRenamingId(null);
+                  setPendingDeleteConversation(conversation);
+                }}
+              >
+                <Trash2 className="size-4" />
+                {t("删除会话")}
+              </ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+          {/*
+            悬停详情卡：从行右侧弹出（侧栏窄，塞进行里会把标题挤没）。
+            数据都来自这一行自己的会话 + 项目；分支是项目级现值。
+            外壳与「模型选择」那颗 Popover 同一套（`GLASS_PANEL_CLASS`）：实色 `--popover`
+            底 + 淡描边 + 顶部镜面高光与景深投影，不再用默认的 `--border` 实线细边。
+          */}
+          <HoverCardContent
+            side="right"
+            align="start"
+            sideOffset={10}
+            className={cn(
+              "w-72 rounded-xl",
+              GLASS_PANEL_CLASS,
+              // 卡片不做进出动画：换行时旧卡必须**当场**消失、新卡当场出现。
+              // 留着 `data-open:animate-in` / `data-closed:animate-out` 的话，换行会看到
+              // 旧卡淡出、新卡淡入两张叠在一起（`!` 是唯一能压掉那两条原始类的办法）。
+              "animate-none!",
             )}
-            {childWorktrees.map((child) => renderWorkspaceRow(child))}
-          </div>
-        </div>
+          >
+            <ConversationHoverCard
+              app={app}
+              conversation={conversation}
+              workspace={workspace}
+              gitLine={gitLine}
+            />
+          </HoverCardContent>
+        </HoverCard>
       </div>
     );
   };
 
   /**
-   * 两块内容组按**固定顺序**渲染（任务在前、工作区在后）：展开 / 收起不会重排，
-   * 与 VSCode 侧栏一致。展开组吃剩余高度，所以只展开上面那组时，下面那组的标题
-   * 会被挤到底部；两组都展开时按上次的位置分（没拖过就 1:1，拖过按记住的像素
-   * 高度），拖「工作区」那行标题即可改比例。
+   * 「新对话」：进「创建新任务」页，**不建会话** —— 会话等用户发出第一句时才建
+   * （见 `runRound` 里的 `newConversation`）。以前这里直接建，点一下就多一条空会话。
+   *
+   * 回填哪个项目由调用方给：组标题那颗按当前**筛选条件**，会话行右键菜单按那一行
+   * 自己的项目 —— 用户在 A 的某条会话上右键「新建会话」，十有八九是要接着在 A 里干活。
+   *
+   * ⚠️ `selectWorkspace` 必须在 `onOpenChatView` **之前**调：后者新建的草稿标签按
+   * `activeWorkspaceId` 取默认项目（`openNewConversationTab` → `newDraft`），倒过来写
+   * 新标签就落到上一个项目上了。
    */
+  const startNewConversationIn = (workspaceId: string | null): void => {
+    app.selectWorkspace(workspaceId, false);
+    app.openConversation(null);
+    onOpenChatView();
+    onNavigate?.();
+  };
+
+  /** 「会话」组标题那颗「新对话」：回填当前筛选到的项目（没筛选 = 不指定） */
+  const startNewConversation = (): void => startNewConversationIn(activeFilter);
 
   /**
-   * 任务（临时会话）：用户没选项目时发的消息，服务端为每条会话建了一个临时工作区
-   * （`<数据目录>/conversations/<会话 id>`）—— 有真实目录，只是不摆成项目行。
-   * 排在项目们上面：它们是「刚发生的」，而且没有项目行可以挂。
+   * 会话（**平铺**）：所有项目的未归档会话并成一条时间线，按最近更新倒序。
    *
-   * 标签就叫「任务」（不再叫「临时任务」）：它与顶部那颗「新对话」是一对 ——
-   * 不在任何项目里开的对话落到这里，名字短一点才和下面的「工作区」同档。
+   * 头部是**搜索 + 筛选 + 新对话**（不是可折叠的组标签）：项目不再是分组、只是筛选条件
+   * （`SidebarProjectFilter` 打开「所有项目 / 某个项目」，行内的项目徽标也能一键筛过去），
+   * 搜索词按标题再收窄（两个区段同一口径，见 `sidebar-conversations.ts`）。
    *
-   * 空着也渲染（一句空态；数量为 0 时**不显示括号数字**，见 `SectionHeader`）：
-   * 否则点完「新对话」看不出东西落在哪儿。
+   * 空着也渲染（否则点完「新对话」看不出东西落在哪儿）；搜索 / 筛选无命中时写
+   * 「没有匹配的会话」而不是「还没有会话」—— 后者会让用户以为会话被删了。筛到的项目
+   * 本身一条会话都没有时改给一颗「显示全部会话」，一键松掉筛选（见下面空态）。
    */
-  const taskGroup = (
+  const conversationGroup = (
     <SidebarGroup
-      title={t("任务")}
-      count={scratchConversations.length}
-      // 组收起时也得看得见「有一轮跑出来的还没看」
-      dot={tasksHaveUnseen}
-      alignIndent
-      open={tasksOpen}
-      onToggle={toggleTasks}
-      // 展开时吃满剩余高度；只展开这一组时下面那行标题自然沉到底部
+      // 吃满剩余高度：归档组默认收起，整块高度都留给时间线
       size="fill"
-      // 记住的高度**一直传**（工作区收起时也不清）：`SidebarGroup` 在只剩本组时把它
-      // 当弹性基准（`1 1 Hpx`）继续长满，另一组再展开只改 grow、basis 恒为 H ——
-      // 展开动画单调，不会先冲高再缩回（见 `SidebarGroup` 的 `height` 注释）
-      height={tasksHeight}
-      // 工作区收起时本组是唯一展开的组：吃满剩余高度
-      solo={!tasksResizable}
-      // 被「工作区」标题行的拖动改高度时关掉过渡，否则 basis 会追着指针慢慢滑
-      resizing={groupsResizing}
+      /*
+        这组**不折叠**：传 `header` 就恒展开（见 `SidebarGroup` 的 `header` 注释）。
+        头部不是一行标签，而是 [搜索] [筛选项目] [新对话] 三件作用于这份清单的东西：
+        搜索 / 筛选决定看哪些会话，新对话从当前这屏（可能已筛到某个项目）开始。
+        桌面图标钮保持紧凑；触摸端用 size-8（比 28px 的搜索框略高，换可点面积），
+        不再放大整行，和列表留开间距。
+        新对话用主区域标签栏那颗标签的同一颗 `MessageSquarePlus`
+        （见 `panel-contributions/tab-meta`）：点它出来的就是那条标签。
+      */
+      header={
+        /*
+          横向**不加内边距**：这一行要和下面的会话行走同一条「块」边界 —— 行的底色
+          （hover / 选中）从容器内缘（8px）铺到内缘，搜索框的底色也必须从 8px 起，
+          否则一 hover 就露出两套左右边（差 8px，正是「不 hover 看着对齐、一 hover 就歪」
+          的来源）。文字 / 图标仍落在 16px：靠 `SearchField` 壳自己的 `px-2.5` 和按钮
+          的 24px 方块居中，别在这里补 `px-2`。
+        */
+        <div className="mb-2 flex h-9 shrink-0 items-center gap-1.5">
+          <div className="min-w-0 flex-1">
+            <SearchField
+              size="xs"
+              // 字号沿用 text-sm，高度取侧栏专用的 28px（不再叠加触摸端高度）。
+              className="px-0 py-0"
+            >
+              <input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t("搜索会话")}
+                aria-label={t("搜索会话")}
+              />
+            </SearchField>
+          </div>
+          <SidebarProjectFilter
+            value={activeFilter}
+            projects={projects}
+            totalCount={totalConversationCount}
+            countOf={(workspaceId) => conversationCounts.get(workspaceId) ?? 0}
+            onChange={setProjectFilter}
+            // 没有会话的「空项目」也能从这里进项目设置（移除工作区的唯一入口在那儿）
+            onManage={(workspace) => setWorkspaceSettingsId(workspace.id)}
+            remoteHostName={(workspace) =>
+              app.sshHosts.find((host) => host.id === workspace.remote?.hostId)?.name ?? null
+            }
+          />
+          <button
+            type="button"
+            aria-label={t("新对话")}
+            title={t("新对话")}
+            onClick={startNewConversation}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-8"
+          >
+            <MessageSquarePlus className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+          </button>
+        </div>
+      }
       // 横向 padding 不在这里加：行自己带 `px-2`，容器也带 `px-2`，
       // 这里再叠一层就把行推到 24px、和 16px 的标签文字错开（见下方容器注释）
       className="pb-1"
     >
       {!app.conversationsLoaded && !app.error ? (
-        <SidebarRowsSkeleton rows={2} />
+        // `variant="conversation"`：骨架按会话行的三行版式（76px）排，别用单行的那套
+        <SidebarRowsSkeleton rows={4} variant="conversation" />
       ) : (
         <div className="flex flex-col gap-0.5">
-          {scratchConversations.map((conversation) =>
-            renderConversationRow(conversation, conversation.workspaceId),
+          {/* 只挂载视口附近的行，空态与组容器保持原位。 */}
+          <VirtualList items={visibleConversations} estimatedHeight={78}
+            activeId={app.activeConversationId}
+            // 搜索是逐字符过滤：每敲一个字都滑一次会很吵，输入中只保留「不闪」的即时结果
+            animateReorder={!searchQuery.trim()}
+            renderItem={(conversation) => renderConversationRow(conversation, conversation.workspaceId)} />
+          {visibleConversations.length === 0 && (
+            <div className="px-2 py-6 text-center text-xs leading-5 text-muted-foreground">
+              {/*
+                筛到一个**根本没有会话**的项目时，别写「没有匹配的会话」—— 没有搜索词就
+                「匹配」不上，用户会以为自己搜错了，真正的原因是他把范围缩到了空项目。
+                给一颗「显示全部会话」直接松掉筛选。
+              */}
+              {activeFilter && conversationCounts.get(activeFilter) === 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setProjectFilter(null)}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  {t("显示全部会话")}
+                </Button>
+              ) : activeFilter || searchQuery.trim()
+                ? t("没有匹配的会话")
+                : t("还没有会话")}
+            </div>
           )}
         </div>
       )}
@@ -1923,66 +1557,45 @@ export function AgentSidebar({
   );
 
   /**
-   * 工作区（项目树）。展开一个项目会露出它的**项目子树**：会话排成一条列表
-   * （靠行首图标区分类型），worktree 子项目递归成下一级。
+   * 已归档（**存量清单**）：按归档时间倒序，行与时间线同构（项目徽标 + 标题 + 时间）。
    *
-   * ⚠️ 标签行右侧**没有任何图标**（加号 / 刷新都删了）：
-   * - 「添加项目」搬到了「开始新对话」页的工作区下拉（`ChatPanel` 的
-   *   `WorkspaceSelect`）—— 加项目要选目录 / 填仓库地址 / 起容器，那是新建
-   *   会话页面的活；侧栏只管**看现有项目**，两处都摆一份迟早会漂。
-   * - 「刷新列表」本来就没有：清单靠状态 WS 推送，而「重新拉一遍」的正路是
-   *   起始页（那页的模型下拉会重新加载配置与外部 Agent 清单），并且它就在用户
-   *   手边。侧栏再摆一颗同功能的图标，只是让几颗图标挤在 260px 宽的标签行里
-   *   （用户反馈「看不懂右边这三颗」）。
+   * 默认**收起**（展开态只存内存）：不找回旧会话时它只占一行组标题。
    *
-   * 唯一接得住「加项目」的是**拖拽**（见上面 `handleDrop`）：不占图标位、不要弹窗。
+   * ⚠️ **这组常驻**，一条归档都没有时也画标题（展开是一句空态）。曾经是「有归档才出现」，
+   * 后果是「归档第一条」时侧栏底部凭空多出一行、「取消归档最后一条」时整组连标题一起消失
+   * —— 归档 / 取消归档会把布局和滚动位置抖两次，热路径上最不该动的东西偏偏动了。
+   * 常驻之后这两个动作只改条目、不动布局（也不动展开态 / 拖出来的高度，组不卸载）。
+   *
+   * 展开后**标题行就是高度把手**（`resizeSelf`）：上下拖改的是这组自己的高度，拖过之后
+   * 固定成像素值、组内自己滚，差额由上面的会话组（`fill`）吸收。
+   *
+   * 不再按项目分组：归档是「我把它收起来了」的线性记录，按项目再摊一遍反而更难找。
+   * 批量清空、按项目整理这些动作在 设置 →「历史会话」（`features/settings/HistoryTab`）。
    */
-  const workspaceGroup = (
+  const archivedGroup = (
     <SidebarGroup
-      title={t("工作区")}
-      count={projects.length}
+      title={t("已归档")}
+      count={archivedConversations.length}
       alignIndent
-      open={workspacesOpen}
-      onToggle={toggleWorkspaces}
-      // 展开时吃剩余高度、超出才在组内滚；任务组拖高度时由它吸收差额
-      size="fill"
-      // 两组都展开时，本组标题行就是交界处的抓手：上下拖改任务组的高度
-      resizeAbove={tasksResizable ? resizeTasks : undefined}
-      onResizeDraggingChange={handleGroupsResizingChange}
+      open={archivedOpen}
+      onToggle={() => setArchivedOpen((open) => !open)}
+      // 内容多高就多高、最多占一半；会话组是 fill，差额由它吸收
+      size="half"
+      // 拖过标题行之后改成定高（`flex: 0 0 Hpx`），再拖还是这个把手
+      height={archivedHeight}
+      resizeSelf={setArchivedHeight}
       className="pb-2"
-      /*
-        拖拽落点挂在**内容容器**上，不挂标题行：标题行是「上下拖改两组高度」的抓手
-        （`resizeAbove`），两种拖拽挤在同一块会互相抢指针。子元素上的 dragover 会冒泡到
-        这里，所以整个列表区（含空白）都能接住。
-      */
-      contentProps={{
-        onDragEnter: handleDragEnter,
-        onDragOver: handleDragOver,
-        onDragLeave: handleDragLeave,
-        onDrop: handleDrop,
-        className: dropReady
-          ? "relative bg-primary-soft ring-1 ring-inset ring-primary"
-          : undefined,
-      }}
     >
-      {/* 落点提示覆盖在列表中央，不参与布局；pointer-events-none 保证不会接管拖拽事件 */}
-      {dropReady && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-          <span className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs text-foreground shadow-sm">
-            <FolderInput className="size-3.5 shrink-0 text-muted-foreground" />
-            {t("松开鼠标，把这个目录添加为项目")}
-          </span>
-        </div>
-      )}
-      {/* 刷新后的加载窗口：列表请求还没落地 —— 上骨架屏，别闪「还没有项目」。
-          加载失败（app.error）时回退真实空态，错误信息另有横幅展示 */}
-      {!app.conversationsLoaded && !app.error ? (
-        <SidebarListSkeleton />
-      ) : (
-        <div className="flex flex-col gap-0.5">
-          {projects.map((workspace) => renderWorkspaceRow(workspace))}
-        </div>
-      )}
+      <div className="flex flex-col gap-0.5">
+        <VirtualList items={archivedConversations} estimatedHeight={34} enabled={archivedOpen}
+          activeId={app.activeConversationId}
+          animateReorder={!searchQuery.trim()}
+          renderItem={(conversation) => renderConversationRow(conversation, conversation.workspaceId, true)} />
+        {/*
+          空态**什么都不画**：组标题常驻（见上面那段注释），展开一个空的归档组就是一片空白，
+          比「还没有归档的会话」更干净 —— 那行字本来也只是占位，用户明确要求去掉。
+        */}
+      </div>
     </SidebarGroup>
   );
 
@@ -2002,8 +1615,7 @@ export function AgentSidebar({
         「头顶有一条看不见的栏」，纯占地方 —— 骨架里就不补。
       */}
       {/*
-        **一个**分区装两块内容组：任务 / 项目树（外加顶部两颗动作）。
-        归档清单已经搬进 设置 →「历史会话」（见文件头）。
+        **一个**分区装两块内容组：会话时间线 / 已归档清单（外加顶部两颗动作）。
         git 告警走外壳的 `footer` 槽：它**只反映服务端状态**、不属于任何一个列表，
         所以不进分区、也不进那个滚动容器。
       */}
@@ -2037,10 +1649,8 @@ export function AgentSidebar({
         }
       >
         {/*
-          **一个分区**（`SectionShell`）装两块动作（顶部）+ 两块内容组：任务 → 工作区。
-          它们原先各是一个 `SectionShell`（按 `grow` 权重分高度、各滚各的），
-          现在合成一个：两块组都是 `fill`，两组都展开时默认 1:1，拖「工作区」那行
-          标题改比例（高度只存内存）。
+          **一个分区**（`SectionShell`）装两块内容组：
+          会话（平铺时间线，吃剩余高度）→ 已归档（存量清单，默认收起）。
 
           ⚠️ 外层仍然必须是 `SectionShell`，**不能换成裸 `div.flex-1`**：它提供的
           `flex: 1 1 0` 内联样式里还带着 `minHeight` 兜底，那是这条链上唯一的高度下限。
@@ -2048,124 +1658,87 @@ export function AgentSidebar({
           没拿到确定高度），会直接塌成 0 —— 表现就是「标题还在、里面的东西全没了」。
         */}
         <SectionShell minHeight={200}>
-          {/*
-            顶部两个动作入口（`SidebarActions`，贴在清单最上方、与下面两块内容组分开）：
-
-            - 「新对话」= 打开**不指定项目**的「创建新任务」页（**不建会话**，等第一句话发送时
-              才建 —— 早期版本一点就落一条空会话，用户明确要求改掉）。它原先藏在「临时会话」
-              组标签的 hover 加号里（要先把鼠标移上去才看得见），现在提到顶层 ——
-              这是侧栏里最高频的「从零开始」；
-            - 「定时任务」= 打开主区域那张定时任务管理页，数量挂在它右边（**0 条不显示数字**）。
-              入口常显，不能等有任务了才出现 —— 它也是「新建第一条」的入口。
-
-            形态（h-8、圆角、hover 底色、行首图标、与组标签的区分、`pb-2` 的间隔）都在
-            `SidebarGroups` 的 `SidebarAction` 里，**主机侧栏用的是同一份**。
-          */}
-          <SidebarActions>
-            <SidebarAction
-              icon={CirclePlus}
-              label={t("新对话")}
-              onClick={() => {
-                app.selectWorkspace(null, false);
-                // 只进「创建新任务」页，**不建会话** —— 会话等用户发出第一句时才建
-                // （`runRound` 里的 `newConversation`）。以前这里直接建，点一下就多一条空会话。
-                app.openConversation(null);
-                onOpenChatView();
-                onNavigate?.();
-              }}
-            />
-            {/*
-              定时任务：**开主区域的「定时任务」标签页**（全局单例 `triggers:list`），
-              不再是侧栏里一个可折叠的清单。
-
-              原先是「折叠一块 260px 宽的看板」：每行只塞得下名字 + 开关 + 两颗小图标，
-              cron / prompt / MCP 全看不见，新建还得绕到「项目行 → 更多」里。现在 CRUD
-              全在那一页做，这里只留一个「打开」的入口 —— 数字只在有条目时给
-              （0 条时括号里的数字是噪音，与各分组标签同一口径）。
-
-              ⚠️ 别把它改回折叠清单、也别在这里加「新建」：新建要填需求 / 权限 / 模型，
-              那是面板的事。
-            */}
-            <SidebarAction
-              icon={CalendarClock}
-              label={t("定时任务")}
-              title={t("打开定时任务管理（增删改、跨项目）")}
-              onClick={() => {
-                openTriggersTab();
-                onNavigate?.();
-              }}
-            />
-          </SidebarActions>
-
           <SectionContent>
             {/*
-              **外层兜底滚动容器**：上面那两颗动作按钮固定，从这里往下滚。
-              它同时是两块内容组的**纵向 flex 容器**：两组**固定顺序、各自独立展开**，
-              展开的那组（`size="fill"`）吃剩余高度，所以只展开上面那组时，下面那组的
-              32px 标题会被挤到底部；两组都展开时按上次的位置分（没拖过就 1:1）、
-              交界处可拖。
-              空间够的时候外层根本滚不动、也不会有「下面空着、里面却已经滚」；
-              只有窗口极矮（展开组的最小高度都放不下）时这层才兜底滚一次
-              （`docs/lessons/ui.md` §92 坑二讲的就是这个双层关系：内层必须有高度上限，
-              否则两层都"能滚"就成了滚到一半卡住）。
+              **外层兜底滚动容器**：会话组的头部（搜索 / 筛选 / 新对话）固定在这条链的
+              顶上，从这里往下滚。里面是两块内容组，顺序固定：会话（平铺时间线，吃剩余
+              高度）→ 已归档（存量清单，默认收起）。空间够的时候外层根本滚不动；只有窗口
+              极矮时这层才兜底滚一次（`docs/lessons/ui.md` §92 坑二：内层必须有高度上限，
+              否则两层都「能滚」就成了滚到一半卡住）。
 
               横向间距**只有容器这一层 `px-2`**（8px）：
               - 组标签由 `SectionHeader` 自己带 `px-2`，文字落在 16px；
-              - 行（会话 / 项目 / 空态）也各自带 `px-2`，内容同样落在 16px。
-
+              - 行（会话 / 归档 / 空态）也各自带 `px-2`，内容同样落在 16px。
               所以 `SidebarGroup` 的 `className` **只加纵向的 `pb-*`**，绝不能再加
-              `px-2` —— 叠上去行就到 24px，和 16px 的标签文字错开 8px，看起来就是
-              「下面的内容和栏标题没对齐」（主机侧栏同样是组不带横向 padding）。
-              这与 §92 的坑是同一类：横向缩进只该由一层负责，层数一多就漂。
-
-              默认两组都展开；展开态与拖出来的高度只在内存里（刷新回默认，不落盘 ——
-              落盘的折叠态会把内容永久藏起来）。拖出来的高度**不随折叠丢失**，
-              再展开回来会落回刚才拖到的位置。
+              `px-2` —— 叠上去行就到 24px，和 16px 的标签文字错开 8px。
             */}
             <div
               ref={listRef}
-              className="flex min-h-0 flex-1 flex-col overflow-auto no-scrollbar px-2"
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={cn(
+                "relative flex min-h-0 flex-1 flex-col overflow-auto no-scrollbar px-2",
+                // 拖目录进来：整块列表区都是落点（归档组收起时也能添加）
+                dropReady && "bg-primary-soft ring-1 ring-inset ring-primary",
+              )}
             >
-              {/*
-                固定顺序：任务 → 工作区（与 VSCode 侧栏一致，展开不重排）。
-                两个元素的内容与注释在 `return` 之前的 `taskGroup` / `workspaceGroup` 里。
-              */}
-              {taskGroup}
-              {workspaceGroup}
+              {conversationGroup}
+              {archivedGroup}
 
               {/*
-                ⚠️「定时任务」**不在侧栏的清单里了**：顶部那颗同名按钮改成直接开主区域的
-                `triggers:list` 标签页（CRUD 全在那一页，见 `features/tasks/TriggersPanel`）。
-                侧栏这块 260px 宽的地方只够看名字和开关，改不了 cron / prompt / MCP，
-                新建还得绕到项目行的「更多」里 —— 那两件事都搬走了。
-
-                ⚠️「已归档」也不在这里：归档清单在 设置 →「历史会话」
-                （`features/settings/HistoryTab`）—— 它是存量数据，不该每天占着侧栏。
+                ⚠️「定时任务」**不在侧栏的清单里、也不在侧栏里留按钮**：入口是底部状态栏
+                菜单里的一项（`SidebarMenu`，紧跟命令面板），开主区域的 `triggers:list`
+                标签页（CRUD 全在那一页，见 `features/tasks/TriggersPanel`）。
               */}
             </div>
           </SectionContent>
+
+          {/*
+            拖拽落点提示：**整块居中**（上下左右都居中），不是贴在列表顶上的一条。
+
+            - 位置：`SectionShell` 本来就是 `relative`，提示挂在它的**内容层之外**（与
+              `SectionContent` 同级）居中；别挪进上面那个 `overflow-auto` 容器 ——
+              滚动容器里的绝对定位子元素会跟着内容一起滚走，列表一长提示就不在视口里
+              了（`sticky top-0` 也只能贴顶，居不了中）。
+            - `pointer-events-none`：它盖在列表上方，不能挡住 `dragover` / `drop`
+              （拖放的监听挂在下面那个滚动容器上）。
+            - 提示只表达「松手就添加」，尺寸仍是一颗紧凑的胶囊；别放大成整块遮罩，
+              否则会像「页面被禁用了」。
+          */}
+          {dropReady && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-3">
+              <span className="flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs leading-5 text-foreground shadow-sm">
+                <FolderInput className="size-3.5 shrink-0 text-muted-foreground" />
+                {/*
+                  文本**换行、不截断**：窄侧栏里宁可折成两行，也别把「添加为项目」
+                  吃掉 —— 这一句就是整个提示的语义，截断了只剩「松开鼠标，把这个目录…」。
+                  换行后仍居中（`min-w-0` 让它在 flex 行里能收缩，`text-center` 管行内对齐）。
+                */}
+                <span className="min-w-0 text-center text-balance">{t("松开鼠标，把这个目录添加为项目")}</span>
+              </span>
+            </div>
+          )}
         </SectionShell>
       </Shell>
-      {/* 容器设置（内存 / CPU 上限）：改完可选「仅保存」（下次启动生效）或「保存并重启」 */}
-      <ContainerSettingsDialog
+      {/* 项目设置：会话行右键 →「项目设置…」（改名 / worktree / 容器 / 插件 / 移除） */}
+      <WorkspaceSettingsDialog
         app={app}
-        workspace={settingsWorkspace}
+        workspace={
+          workspaceSettingsId ? workspaceById.get(workspaceSettingsId) ?? null : null
+        }
         onOpenChange={(open) => {
-          if (!open) setSettingsWorkspace(null);
+          if (!open) setWorkspaceSettingsId(null);
+        }}
+        onWorkspaceCreated={(workspace) => onWorkspaceCreated(workspace.id)}
+        onImported={(ids, workspaceId) => {
+          const last = ids[ids.length - 1];
+          if (last) onOpenConversation(last, workspaceId);
         }}
       />
 
-      {/* 移除工作区的二次确认（与设置 →「工作区」里的移除共用同一个弹窗） */}
-      <WorkspaceDeleteDialog
-        workspace={pendingRemove}
-        onCancel={() => setPendingRemove(null)}
-        onConfirm={(workspace, options) => {
-          setPendingRemove(null);
-          void app.deleteWorkspace(workspace.id, options);
-        }}
-      />
-
-      {/* git 不可用教程：侧栏「项目」分组标题旁的红色告警图标点开 */}
+      {/* git 不可用教程：底栏那颗红色告警图标点开 */}
       <GitInstallDialog
         open={gitDialogOpen}
         onOpenChange={setGitDialogOpen}
@@ -2186,13 +1759,12 @@ export function AgentSidebar({
         }}
       />
 
-      {/* 「转为内置 Agent 会话」确认弹窗：与「从此签出」同一个壳（选工作区 / 建 worktree） */}
-      <ConvertAcpDialog
+      <ForkDialog
         app={app}
-        conversationId={convertTarget?.id ?? ""}
-        open={convertTarget !== null}
+        conversationId={forkTarget?.id}
+        open={forkTarget !== null}
         onOpenChange={(o) => {
-          if (!o) setConvertTarget(null);
+          if (!o) setForkTarget(null);
         }}
       />
 

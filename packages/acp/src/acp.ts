@@ -20,7 +20,9 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
+import { canRecreateSession, historySince, renderHandoff } from './handoff';
 import type {
+  AcpConfigOptionState,
   AcpModesState,
   AcpSelectOption,
   AcpThoughtLevelState,
@@ -43,6 +45,7 @@ import {
   resolveAcpFactory,
   type AcpAuthMethod,
   type AcpConnection,
+  type AcpInitResult,
   type AcpElicitationReply,
   type AcpElicitationRequest,
   type AcpMcpServer,
@@ -55,8 +58,79 @@ import {
 /** 没人答复审批时的缺省兜底（与桌面端一致；0 = 不超时，随请求可配） */
 const DEFAULT_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
 
+/**
+ * 起进程 / 握手（`initialize`、`session/new`、`session/load`）的时限。
+ *
+ * 这些请求**没有协议级超时**：agent 进程活着但一个包都不回时，Promise 会永远挂着 ——
+ * 用户侧表现为「发送后一直转圈」，等空闲回收（10 分钟）把它拆掉才弹出
+ * `ACP connection closed`。低配机器上 `pi` 冷启动慢是常态，所以给足 60s；
+ * 超时就按「启动失败」收场并杀掉进程，让用户看到能重试的错误。
+ */
+const ACP_HANDSHAKE_TIMEOUT_MS = 60_000;
+
+/**
+ * 会话建好后下发档位（`session/set_config_option` / `session/set_mode`）的时限。
+ *
+ * 档位是「锦上添花」：agent 不回包时宁可本轮先按默认档跑，也不能把整轮 prompt
+ * 吊在这上面（`applyAcp*` 会吞掉超时只记日志；对外 setter 返回 `ok: false`）。
+ */
+const ACP_CONFIG_TIMEOUT_MS = 20_000;
+
 function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * 起进程 / 握手失败：进程已不可复用，**不允许**再走「load 失败 → 退回 session/new」那条兜底
+ * （在同一个卡死 / 已退出的进程上重试只会再卡一个时限）。
+ */
+class AcpConnectError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AcpConnectError";
+  }
+}
+
+/** 握手 / 配置请求超时（继承自 {@link AcpConnectError}：同样不可复用） */
+class AcpTimeoutError extends AcpConnectError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AcpTimeoutError";
+  }
+}
+
+/** 递归看 `cause`：`loadTurnSource` 会把底层错误包一层再抛 */
+function isAcpConnectFailure(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const value = err as { name?: unknown; cause?: unknown };
+  if (value.name === "AcpConnectError" || value.name === "AcpTimeoutError") return true;
+  return value.cause ? isAcpConnectFailure(value.cause) : false;
+}
+
+/**
+ * 给「协议上没有 deadline」的往返加一个时限。
+ *
+ * 超时抛 {@link AcpTimeoutError}；原 Promise 后续的 reject 已被 `race` 订阅，
+ * 不会变成 unhandledRejection。计时器 `unref`：测试 / CLI 进程不会被它吊住。
+ */
+function withAcpTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new AcpTimeoutError(message)), ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/** 秒数只用于文案，别把 60000 直接怼给用户 */
+function secondsOf(ms: number): number {
+  return Math.round(ms / 1000);
 }
 
 /** 历史里最后一条用户文本：ACP 侧自己保留上下文，只发这一句（同桌面端） */
@@ -118,9 +192,18 @@ export interface AcpToolCallMemory {
   name?: string;
   /** agent 给的展示标题（同上，权限请求里常常不带） */
   title?: string;
+  /** 原始协议 content；display-only terminal 的派生文本只在发事件时拼入，避免重复累积。 */
   content?: AcpToolCallContent[];
+  terminal?: AcpTerminalMemory;
 }
 export type AcpInputMemory = Map<string, AcpToolCallMemory>;
+
+interface AcpTerminalMemory {
+  id: string;
+  stdout: string;
+  exitCode?: number;
+  signal?: string | null;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -184,6 +267,53 @@ function normalizeAcpContent(value: unknown): AcpToolCallContent[] | undefined {
   return out;
 }
 
+/**
+ * Pi 等 agent 的 display-only terminal 扩展：命令在 title，输出在 _meta.terminal_output，
+ * 不是 terminal/output RPC，也没有 rawOutput。按 terminal_id 隔离并累积增量，实时和回放共用。
+ */
+function mergeAcpTerminal(
+  previous: AcpTerminalMemory | undefined,
+  content: AcpToolCallContent[] | undefined,
+  meta: unknown,
+): AcpTerminalMemory | undefined {
+  const info = isRecord(meta) && isRecord(meta.terminal_info) ? meta.terminal_info : undefined;
+  const reference = content?.find((item) => item.type === "terminal" && item.terminalId);
+  const outputMeta = isRecord(meta) && isRecord(meta.terminal_output) ? meta.terminal_output : undefined;
+  const exitMeta = isRecord(meta) && isRecord(meta.terminal_exit) ? meta.terminal_exit : undefined;
+  const declaredIds = [
+    reference?.terminalId,
+    typeof info?.terminal_id === "string" ? info.terminal_id : undefined,
+    typeof outputMeta?.terminal_id === "string" ? outputMeta.terminal_id : undefined,
+    typeof exitMeta?.terminal_id === "string" ? exitMeta.terminal_id : undefined,
+  ].filter((value): value is string => Boolean(value));
+  // 一个 toolCallId 只绑定一条 terminal；不要把并发工具的输出串进来。
+  if (previous && declaredIds.some((value) => value !== previous.id)) return previous;
+  const id = reference?.terminalId ??
+    (typeof info?.terminal_id === "string" ? info.terminal_id : undefined) ??
+    (typeof outputMeta?.terminal_id === "string" ? outputMeta.terminal_id : undefined) ??
+    (typeof exitMeta?.terminal_id === "string" ? exitMeta.terminal_id : undefined) ??
+    previous?.id;
+  if (!id) return previous;
+  const terminal = previous?.id === id ? { ...previous } : { id, stdout: "" };
+  if (outputMeta?.terminal_id === id && typeof outputMeta.data === "string") terminal.stdout += outputMeta.data;
+  if (exitMeta?.terminal_id === id) {
+    if (typeof exitMeta.exit_code === "number" && Number.isFinite(exitMeta.exit_code)) terminal.exitCode = exitMeta.exit_code;
+    if (typeof exitMeta.signal === "string" || exitMeta.signal === null) terminal.signal = exitMeta.signal;
+  }
+  return terminal;
+}
+
+/** 下发完整文本快照而不是增量，让现有 ACP content 合并逻辑同时适用于流式和回放。 */
+function acpContentWithTerminal(
+  content: AcpToolCallContent[] | undefined,
+  terminal: AcpTerminalMemory | undefined,
+): AcpToolCallContent[] | undefined {
+  if (!terminal?.stdout) return content;
+  // 这里的 content 始终是协议原始内容（memory 不保存派生文本），所以可以安全地保留
+  // 同一帧显式携带的文本，再追加当前 terminal 的完整输出快照。
+  return [...(content ?? []), { type: "content", content: { type: "text", text: terminal.stdout } }];
+}
+
 /** 这些字段只说明「在哪跑」，不说明「干了什么」—— 用来判断参数是不是「聊胜于无」 */
 const THIN_INPUT_KEYS = new Set(["cwd"]);
 
@@ -213,6 +343,20 @@ const acpTitle = (title: unknown): string | undefined =>
 /** 程序化工具名（`name`）：与 `acpToolName` 的区别是**不给占位名** —— 没有就返回空 */
 const acpName = (name: unknown): string | undefined =>
   typeof name === "string" && name ? name : undefined;
+
+/**
+ * CodeBuddy 的 v1 `tool_call` **不填 `name`**，把程序化工具名放在
+ * `_meta["codebuddy.ai/toolName"]` 里（如 `Edit` / `Write` / `MultiEdit` / `Bash`）。
+ *
+ * 不读它的话，Fizz 这边所有 CodeBuddy 工具都落成占位名 `tool`：
+ * 卡片标题只能靠 kind 猜、专属适配器（`code_buddy` 的参数字段表）匹配不上，
+ * 文件路径也就没有 `filePath`，工具卡里的文件名点不进文件面板。
+ */
+const acpMetaToolName = (meta: unknown): string | undefined => {
+  if (!isRecord(meta)) return undefined;
+  const name = meta["codebuddy.ai/toolName"];
+  return typeof name === "string" && name ? name : undefined;
+};
 
 /**
  * 把这次 update 带的入参并进记忆里（后到的覆盖先到的）。
@@ -339,13 +483,15 @@ export function toAcpStreamEvent(
       const toolCallId = String(update.toolCallId ?? "");
       const kind = typeof update.kind === "string" ? update.kind : undefined;
       const content = normalizeAcpContent(update.content);
+      const terminal = mergeAcpTerminal(undefined, content, update._meta);
+      const displayContent = acpContentWithTerminal(content, terminal);
       const input = mergeAcpInput(
         memory,
         toolCallId,
         update.rawInput,
         update.title,
       );
-      const name = acpName(update.name);
+      const name = acpName(update.name) ?? acpMetaToolName(update._meta);
       const title = acpTitle(update.title);
       if (memory && toolCallId) {
         memory.set(toolCallId, {
@@ -354,16 +500,17 @@ export function toAcpStreamEvent(
           ...(name ? { name } : {}),
           ...(title ? { title } : {}),
           ...(content ? { content } : {}),
+          ...(terminal ? { terminal } : {}),
         });
       }
       return [
         {
           type: "tool-call",
           toolCallId,
-          toolName: acpToolName(update.name),
+          toolName: acpToolName(name),
           input,
           ...(kind ? { acpKind: kind } : {}),
-          ...(content ? { acpContent: content } : {}),
+          ...(displayContent ? { acpContent: displayContent } : {}),
           ...(acpTitle(update.title) ? { title: acpTitle(update.title) } : {}),
         },
       ];
@@ -388,19 +535,23 @@ export function toAcpStreamEvent(
       );
       const kind = typeof update.kind === "string" ? update.kind : undefined;
       const content = normalizeAcpContent(update.content);
-      const name = acpName(update.name);
+      const terminal = mergeAcpTerminal(before?.terminal, content, update._meta);
+      const terminalChanged = terminal?.stdout !== before?.terminal?.stdout;
+      const displayContent = acpContentWithTerminal(content ?? before?.content, terminal);
+      const name = acpName(update.name) ?? acpMetaToolName(update._meta);
       const title = acpTitle(update.title);
       const inputChanged =
         beforeInputJson === null || beforeInputJson !== JSON.stringify(merged);
       const contentChanged =
         (!!content && beforeContentJson !== JSON.stringify(content)) ||
-        (!!kind && before?.kind !== kind);
-      // 名字 / 标题只补记忆（权限请求要回查），不再单独推事件：
-      // 它们不是「卡片内容变了」，多发一帧只会让前端白白合并一次。
+        (!!kind && before?.kind !== kind) || terminalChanged;
+      // Pi 先发 title=bash，随后才补实际命令；名字/标题变化也必须推送，否则卡片永远停在占位标题。
       const identityChanged =
         (!!name && before?.name !== name) ||
         (!!title && before?.title !== title);
-      if (memory && (inputChanged || contentChanged || identityChanged)) {
+      const terminalStateChanged = terminalChanged || terminal?.id !== before?.terminal?.id ||
+        terminal?.exitCode !== before?.terminal?.exitCode || terminal?.signal !== before?.terminal?.signal;
+      if (memory && (inputChanged || contentChanged || identityChanged || terminalStateChanged)) {
         memory.set(toolCallId, {
           input: merged,
           ...(kind || before?.kind ? { kind: kind ?? before?.kind } : {}),
@@ -409,19 +560,18 @@ export function toAcpStreamEvent(
           ...(content || before?.content
             ? { content: content ?? before?.content }
             : {}),
+          ...(terminal ? { terminal } : {}),
         });
       }
-      if (inputChanged || contentChanged) {
+      if (inputChanged || contentChanged || identityChanged) {
         events.push({
           type: "tool-call",
           toolCallId,
-          toolName: acpToolName(update.name),
+          toolName: acpToolName(name ?? before?.name),
           input: merged,
           ...(kind || before?.kind ? { acpKind: kind ?? before?.kind } : {}),
-          ...(content || before?.content
-            ? { acpContent: content ?? before?.content }
-            : {}),
-          ...(acpTitle(update.title) ? { title: acpTitle(update.title) } : {}),
+          ...(displayContent ? { acpContent: displayContent } : {}),
+          ...(title || before?.title ? { title: title ?? before?.title } : {}),
         });
       }
       // 结果只在终态出：中间态（pending/in_progress）出了会让结果重复
@@ -430,8 +580,12 @@ export function toAcpStreamEvent(
         events.push({
           type: "tool-result",
           toolCallId,
-          toolName: acpToolName(update.name),
-          output: update.rawOutput ?? {},
+          toolName: acpToolName(name ?? before?.name),
+          output: update.rawOutput ?? (terminal ? {
+            stdout: terminal.stdout,
+            ...(terminal.exitCode !== undefined ? { exitCode: terminal.exitCode } : {}),
+            ...(terminal.signal !== undefined ? { signal: terminal.signal } : {}),
+          } : {}),
           isError: status === "failed",
         });
       }
@@ -518,6 +672,12 @@ interface AcpSessionEntry {
    * 优先取老式那个（`snapshotOf`），取不到才用这里。null = agent 不走 configOptions 通道。
    */
   modeOptionSelector: AcpModeOptionSelector | null;
+  /**
+   * agent 广告的**其它 configOptions**（`permission_mode` / `sandbox` / `multitask` 这类
+   * 语义由 agent 自定义的项）。模式 / 模型 / 思考档各有自己的选择器，这里只收剩下的。
+   * 客户端不解释语义，按 agent 给的名字原样列进「选项」列。
+   */
+  extraOptions: AcpConfigOptionState[];
   /**
    * agent 在 `initialize` 里广告的**输入形态能力**（`promptCapabilities`）。
    *
@@ -677,6 +837,8 @@ function pickModelSelector(
 interface AcpThoughtLevelSelector {
   /** 承载思考档的那个 config 选项 id（下发时回传） */
   configId: string;
+  /** agent 给这个选择器的名字（原样展示，不翻译） */
+  name?: string;
   current: string | null;
   options: AcpSelectOption[];
 }
@@ -716,6 +878,9 @@ function pickThoughtLevelSelector(
     if (!options.length) continue;
     return {
       configId: option.id,
+      ...(typeof option.name === "string" && option.name.trim()
+        ? { name: option.name.trim() }
+        : {}),
       current:
         typeof option.currentValue === "string" ? option.currentValue : null,
       options,
@@ -727,6 +892,8 @@ function pickThoughtLevelSelector(
 /** 某个会话上「模式选择器（configOptions 通道）」+ 当前值（内部形态：configId 一定存在） */
 interface AcpModeOptionSelector {
   configId: string;
+  /** agent 给这个选择器的名字（原样展示，不翻译） */
+  name?: string;
   current: string | null;
   options: AcpSelectOption[];
 }
@@ -766,12 +933,96 @@ function pickModeOptionSelector(
     if (!options.length) continue;
     return {
       configId: option.id,
+      // 名字原样给界面：同一列里其它项都是 agent 的英文名，这一项不能单独被翻译成中文
+      ...(typeof option.name === "string" && option.name.trim()
+        ? { name: option.name.trim() }
+        : {}),
       current:
         typeof option.currentValue === "string" ? option.currentValue : null,
       options,
     };
   }
   return null;
+}
+
+const MAX_EXTRA_CONFIG_OPTIONS = 16;
+const MAX_CONFIG_TEXT_LENGTH = 256;
+const MAX_CONFIG_DESCRIPTION_LENGTH = 1024;
+
+/**
+ * 从 `configOptions` 里挑出**没有被专用选择器消费**的项。
+ *
+ * `permission_mode` / `sandbox` / `multitask` 这类配置的语义由 agent 自己定义，客户端
+ * 不猜、不翻译 —— agent 报什么名字就显示什么，值原样回传。模型 / 模式 / 思考档各有自己
+ * 的界面位置，按 `configId` 排除掉（`consumed`），同一项不会在两处出现。
+ *
+ * 只收 `select`（有候选的）与 `boolean`：其它形态（未来的新类型）无法渲染，先不收。
+ */
+function pickExtraConfigOptions(
+  configOptions: acp.SessionConfigOption[] | null | undefined,
+  consumed: ReadonlySet<string>,
+): AcpConfigOptionState[] {
+  const out: AcpConfigOptionState[] = [];
+  const seen = new Set<string>();
+  for (const option of configOptions ?? []) {
+    if (option.type !== "select" && option.type !== "boolean") continue;
+    const configId = typeof option.id === "string" ? option.id.trim() : "";
+    if (!configId || configId.length > MAX_CONFIG_TEXT_LENGTH) continue;
+    if (consumed.has(configId) || seen.has(configId)) continue;
+    const name =
+      typeof option.name === "string" && option.name.trim()
+        ? option.name.trim().slice(0, MAX_CONFIG_TEXT_LENGTH)
+        : configId;
+    const description =
+      typeof option.description === "string" && option.description.trim()
+        ? option.description.trim().slice(0, MAX_CONFIG_DESCRIPTION_LENGTH)
+        : undefined;
+    if (option.type === "boolean") {
+      seen.add(configId);
+      out.push({
+        configId,
+        name,
+        ...(description ? { description } : {}),
+        kind: "boolean",
+        current: typeof option.currentValue === "boolean" ? option.currentValue : null,
+        options: [],
+      });
+    } else {
+      const flat: { value?: unknown; name?: unknown; description?: unknown }[] = [];
+      for (const entry of option.options ?? []) {
+        if (Array.isArray((entry as { options?: unknown[] }).options)) {
+          flat.push(...((entry as { options: typeof flat }).options ?? []));
+        } else {
+          flat.push(entry);
+        }
+      }
+      const choices = flat
+        .filter((o) => typeof o.value === "string" && o.value)
+        .map((o) => ({
+          value: String(o.value),
+          name: typeof o.name === "string" && o.name ? o.name : String(o.value),
+          ...(typeof o.description === "string" && o.description
+            ? { description: o.description }
+            : {}),
+        }));
+      if (!choices.length) continue;
+      seen.add(configId);
+      out.push({
+        configId,
+        name,
+        ...(description ? { description } : {}),
+        kind: "select",
+        current:
+          typeof option.currentValue === "string" &&
+          choices.some((choice) => choice.value === option.currentValue)
+            ? option.currentValue
+            : null,
+        options: choices,
+      });
+    }
+    if (out.length === MAX_EXTRA_CONFIG_OPTIONS) break;
+  }
+  return out;
 }
 
 /**
@@ -789,13 +1040,34 @@ function pickModeOptionSelector(
  */
 function updateConfigOptions(entry: AcpSessionEntry, raw: unknown[] | null | undefined): boolean {
   if (!Array.isArray(raw)) return false;
-  const before = JSON.stringify([entry.configOptionsKnown, entry.modelSelector, entry.thoughtLevelSelector, entry.modeOptionSelector]);
+  const before = JSON.stringify([
+    entry.configOptionsKnown,
+    entry.modelSelector,
+    entry.thoughtLevelSelector,
+    entry.modeOptionSelector,
+    entry.extraOptions,
+  ]);
   const options = raw as acp.SessionConfigOption[];
   entry.configOptionsKnown = true;
   entry.modelSelector = pickModelSelector(options);
   entry.thoughtLevelSelector = pickThoughtLevelSelector(options);
   entry.modeOptionSelector = pickModeOptionSelector(options);
-  if (before !== JSON.stringify([true, entry.modelSelector, entry.thoughtLevelSelector, entry.modeOptionSelector])) {
+  // 专用通道已经消费掉的项不再重复列进「其它选项」
+  const consumed = new Set<string>();
+  if (entry.modelSelector) consumed.add(entry.modelSelector.configId);
+  if (entry.thoughtLevelSelector) consumed.add(entry.thoughtLevelSelector.configId);
+  if (entry.modeOptionSelector) consumed.add(entry.modeOptionSelector.configId);
+  entry.extraOptions = pickExtraConfigOptions(options, consumed);
+  if (
+    before !==
+    JSON.stringify([
+      true,
+      entry.modelSelector,
+      entry.thoughtLevelSelector,
+      entry.modeOptionSelector,
+      entry.extraOptions,
+    ])
+  ) {
     entry.onConfigOptionsChanged?.();
   }
   return true;
@@ -854,8 +1126,8 @@ function spawnCommand(
  * 探针的 cwd：给过来的路径**不是现存目录**就退回主目录。
  *
  * 为什么必须判：`/api/acp/agents/:id/models`、`/capabilities` 两个接口把「登记表里第一个
- * 工作区」当 cwd 传进来，而登记表里常年躺着已经被删掉的「临时会话」（scratch，目录在
- * `<数据目录>/conversations/<年月日>/<会话 id>`，会话一删目录就没了）。目录不存在时 `spawn` 报的是
+ * 工作区」当 cwd 传进来，而登记表里的目录可能早就被删掉 / 移走了（工作区记录仍在）。
+ * 目录不存在时 `spawn` 报的是
  * **`spawn codebuddy ENOENT`** —— libuv 在 chdir 失败时也回 ENOENT，而报错里只有命令名，
  * 看着像「命令没装 / 系统坏了」。用户侧的表现是：**设置页里所有 ACP agent 都拉不到模型，
  * 换一台数据目录干净的机器（比如服务器）又全好**。
@@ -1005,6 +1277,40 @@ function ensureAcpIdleTimer(): void {
 }
 
 /**
+ * 把握手失败翻译成能定位的文案。
+ *
+ * 进程在握手期间退出时，SDK 只会抛一句 `ACP connection closed` —— 用户完全看不出
+ * 是「agent 启动就崩了」（pi 遇到启动诊断 error、没配模型时正是这样 `exit(1)`），
+ * 还是「连接被主动关掉」。这里补上退出码 / 信号，并统一成 {@link AcpConnectError}
+ * 以便上层拒绝「退回 session/new」的兜底重试。
+ */
+function describeHandshakeFailure(
+  err: unknown,
+  entry: AcpSessionEntry,
+  agent: AcpAgentConfig,
+): Error {
+  if (err instanceof AcpConnectError) return err;
+  if (entry.spawnError) return entry.spawnError;
+  const code = entry.proc.exitCode;
+  const signal = entry.proc.signalCode;
+  const detail = describeError(err);
+  if (code !== null || signal !== null) {
+    return new AcpConnectError(
+      `启动 ${agent.name} 失败：agent 进程在握手期间退出（${signal ? `信号 ${signal}` : `退出码 ${code}`}）`,
+      { cause: err instanceof Error ? err : undefined },
+    );
+  }
+  /*
+   * 进程还活着、只是握手本身报错（协议不匹配 / 认证失败…）：保留 SDK 原文，不再包一层
+   * 「启动 X 失败」—— 外层（`loadTurnSource` / `runAcpAgent`）已经会写明「启动或连接失败」，
+   * 叠起来同一句话说三遍。
+   */
+  return new AcpConnectError(detail, {
+    cause: err instanceof Error ? err : undefined,
+  });
+}
+
+/**
  * 建立到 agent 进程的协议连接（v1 / v2 由 `agent.protocolVersion` 决定），并完成
  * initialize。连接生命周期 = 会话生命周期，挂到 entry 上直到 teardown。
  *
@@ -1076,8 +1382,21 @@ async function connectAdapter(
     spawnFailed,
   ]);
   entry.connection = connection;
-  // initialize 也要和 spawn 错误赛跑：进程起不来时请求可能永远等不到回包
-  const init = await Promise.race([connection.initialize(), spawnFailed]);
+  /**
+   * initialize 也要和 spawn 错误赛跑：进程起不来时请求可能永远等不到回包。
+   * 再加一道时限：进程**活着但不回包**（pi 卡在启动诊断 / 机器内存吃紧）时，
+   * 只赛跑 spawn 的 `'error'` 永远等不到结果。
+   */
+  let init: AcpInitResult;
+  try {
+    init = await withAcpTimeout(
+      Promise.race([connection.initialize(), spawnFailed]),
+      ACP_HANDSHAKE_TIMEOUT_MS,
+      `启动 ${agent.name} 超时：${secondsOf(ACP_HANDSHAKE_TIMEOUT_MS)} 秒内没有完成 ACP 握手（进程可能已卡住）`,
+    );
+  } catch (err) {
+    throw describeHandshakeFailure(err, entry, agent);
+  }
   if (spawnError) throw spawnError;
   entry.authMethods = init.authMethods;
   entry.promptCapabilities =
@@ -1103,7 +1422,20 @@ async function ensureSession(
   const connection =
     entry.connection ?? (await connectAdapter(entry, agent));
   // 「任务」会话没有工作区目录：ACP agent 仍要一个合法 cwd，落到主目录
-  const result = await connection.newSession(workspacePath || homedir(), mcpServers);
+  let result: Awaited<ReturnType<AcpConnection["newSession"]>>;
+  try {
+    result = await withAcpTimeout(
+      connection.newSession(workspacePath || homedir(), mcpServers),
+      ACP_HANDSHAKE_TIMEOUT_MS,
+      `创建 ${agent.name} 会话超时：${secondsOf(ACP_HANDSHAKE_TIMEOUT_MS)} 秒内 session/new 没有应答`,
+    );
+  } catch (err) {
+    if (err instanceof AcpConnectError) throw err;
+    throw new AcpConnectError(
+      `创建 ${agent.name} 会话失败：${describeError(err)}`,
+      { cause: err instanceof Error ? err : undefined },
+    );
+  }
   entry.source = result.source;
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
   const configOptions = (result.configOptions as acp.SessionConfigOption[] | null) ?? null;
@@ -1160,10 +1492,28 @@ async function loadTurnSource(
   } catch (err) {
     throw new Error(`Agent 启动或连接失败：${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
-  const result = await connection.resumeSession(sessionId, workspacePath || homedir(), mcpServers)
-    .catch((err: unknown) => {
-      throw new Error(`原会话历史加载失败：${err instanceof Error ? err.message : String(err)}`, { cause: err });
-    });
+  let result: Awaited<ReturnType<AcpConnection["resumeSession"]>>;
+  try {
+    result = await withAcpTimeout(
+      connection.resumeSession(sessionId, workspacePath || homedir(), mcpServers),
+      ACP_HANDSHAKE_TIMEOUT_MS,
+      `恢复 ${agent.name} 会话超时：${secondsOf(ACP_HANDSHAKE_TIMEOUT_MS)} 秒内 session/load 没有应答`,
+    );
+  } catch (err) {
+    /**
+     * 进程已退出 / 握手类失败 → 标成 `AcpConnectError`：上层（`runAcpAgent`）据此**拒绝**
+     * 「退回 session/new」—— 在同一个死进程上重试只会再卡一个时限。
+     * 其余失败（agent 不认识这个 sessionId 等）保持原样，仍可退回新会话。
+     */
+    const connectFailure =
+      isAcpConnectFailure(err) ||
+      entry.proc.exitCode !== null ||
+      entry.proc.signalCode !== null;
+    const message = `原会话历史加载失败：${describeError(err)}`;
+    throw connectFailure
+      ? new AcpConnectError(message, { cause: err instanceof Error ? err : undefined })
+      : new Error(message, { cause: err instanceof Error ? err : undefined });
+  }
   entry.source = result.source;
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
   const configOptions = (result.configOptions as acp.SessionConfigOption[] | null) ?? null;
@@ -1199,10 +1549,11 @@ export function getAcpSessionModes(
   };
 }
 
-/** 从 entry 组装界面用的运行态快照（modes / thoughtLevel）；两者都可能为 null */
+/** 从 entry 组装界面用的运行态快照（modes / thoughtLevel / 其它配置项） */
 function snapshotOf(entry: AcpSessionEntry): {
   modes: AcpModesState | null;
   thoughtLevel: AcpThoughtLevelState | null;
+  options: AcpConfigOptionState[];
 } {
   const modeOption = entry.modeOptionSelector;
   const modes: AcpModesState | null = modeOption
@@ -1214,6 +1565,7 @@ function snapshotOf(entry: AcpSessionEntry): {
         })),
         current: modeOption.current,
         configId: modeOption.configId,
+        ...(modeOption.name ? { name: modeOption.name } : {}),
       }
     : entry.availableModes.length
       ? {
@@ -1229,11 +1581,12 @@ function snapshotOf(entry: AcpSessionEntry): {
   const thoughtLevel: AcpThoughtLevelState | null = selector
     ? {
         configId: selector.configId,
+        ...(selector.name ? { name: selector.name } : {}),
         current: selector.current,
         options: selector.options,
       }
     : null;
-  return { modes, thoughtLevel };
+  return { modes, thoughtLevel, options: entry.extraOptions };
 }
 
 /**
@@ -1246,6 +1599,8 @@ export function getAcpSessionSnapshot(
 ): {
   modes: AcpModesState | null;
   thoughtLevel: AcpThoughtLevelState | null;
+  /** 其它 configOptions（permission mode / sandbox / multitask 这类） */
+  options: AcpConfigOptionState[];
   configOptionsKnown: boolean;
 } | null {
   const entry = sessions.get(`${agentId}::${conversationId}`);
@@ -1389,10 +1744,18 @@ export async function setAcpSessionMode(
     }
     try {
       if (inSessionModes) {
-        await connection.setMode(sessionId, modeId);
+        await withAcpTimeout(
+          connection.setMode(sessionId, modeId),
+          ACP_CONFIG_TIMEOUT_MS,
+          `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+        );
         entry.currentModeId = modeId;
       } else if (modeOption) {
-        const configOptions = await connection.setConfigOption(sessionId, modeOption.configId, modeId);
+        const configOptions = await withAcpTimeout(
+          connection.setConfigOption(sessionId, modeOption.configId, modeId),
+          ACP_CONFIG_TIMEOUT_MS,
+          `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+        );
         if (!updateConfigOptions(entry, configOptions)) {
           entry.modeOptionSelector = { ...(entry.modeOptionSelector ?? modeOption), current: modeId };
           entry.onConfigOptionsChanged?.();
@@ -1448,12 +1811,68 @@ export async function setAcpSessionThoughtLevel(
     if (!selector) return { ok: false, error: "这个 agent 不支持思考档" };
     if (!selector.options.some((option) => option.value === value)) return { ok: false, error: "当前模型不支持这个思考档" };
     try {
-      const configOptions = await connection.setConfigOption(sessionId, selector.configId, value);
+      const configOptions = await withAcpTimeout(
+        connection.setConfigOption(sessionId, selector.configId, value),
+        ACP_CONFIG_TIMEOUT_MS,
+        `切换思考档超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+      );
       if (!updateConfigOptions(entry, configOptions)) {
         entry.thoughtLevelSelector = { ...(entry.thoughtLevelSelector ?? selector), current: value };
         entry.onConfigOptionsChanged?.();
       }
       return { ok: true };
+    } catch (err) {
+      return { ok: false, error: describeError(err) };
+    }
+  };
+  const queued = entry.chain.then(change, change);
+  entry.chain = queued.catch(() => undefined);
+  return queued;
+}
+
+/**
+ * 按 agent 广告的能力切换**其它 configOption**（`permission_mode` / `sandbox` / `multitask`
+ * 这类语义由 agent 自定义的项）。
+ *
+ * 与 `setAcpSessionThoughtLevel` 同形：运行中拒绝，会话未激活时给 `activate` 则自动激活；
+ * 值必须是 agent 当前广告的候选（select）或布尔（boolean），否则拒绝，不替 agent 猜。
+ */
+export async function setAcpSessionConfigOption(
+  agentId: string,
+  conversationId: string,
+  configId: string,
+  value: string | boolean,
+  activate?: AcpActivateInfo,
+): Promise<{ ok: boolean; error?: string }> {
+  const key = `${agentId}::${conversationId}`;
+  const busy = "当前轮次正在生成，请结束后再切换配置";
+  if (sessions.get(key)?.turn) return { ok: false, error: busy };
+  if (activate) {
+    const err = await ensureActivated(agentId, conversationId, activate);
+    if (err) return { ok: false, error: err };
+  }
+  const entry = sessions.get(key);
+  if (entry?.turn) return { ok: false, error: busy };
+  if (!entry || !entry.connection) {
+    return {
+      ok: false,
+      error: "会话未激活（先在会话里发一条消息，或重新打开会话）",
+    };
+  }
+  const sessionId = entry.source?.sessionId ?? activate?.loadSessionId;
+  if (!sessionId) {
+    return {
+      ok: false,
+      error: "会话未激活（先在会话里发一条消息，或重新打开会话）",
+    };
+  }
+  const change = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (sessions.get(key) !== entry || entry.turn) {
+      return { ok: false, error: "会话状态已变化，请稍后重试" };
+    }
+    await applyAcpModel(entry, activate?.modelId);
+    try {
+      return await writeAcpExtraOption(entry, sessionId, configId, value);
     } catch (err) {
       return { ok: false, error: describeError(err) };
     }
@@ -1514,10 +1933,10 @@ async function applyAcpModel(
   const sessionId = sessionIdOf(entry);
   if (!connection || !sessionId) return;
   try {
-    const configOptions = await connection.setConfigOption(
-      sessionId,
-      selector.configId,
-      modelId,
+    const configOptions = await withAcpTimeout(
+      connection.setConfigOption(sessionId, selector.configId, modelId),
+      ACP_CONFIG_TIMEOUT_MS,
+      `切换模型超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
     );
     // 响应带回完整的 configOptions（改一项可能影响别的项），以它为准
     if (!updateConfigOptions(entry, configOptions)) {
@@ -1560,14 +1979,18 @@ async function applyAcpMode(
   try {
     if (inSessionModes) {
       // 规范通道：session/new 的 modes 字段
-      await connection.setMode(sessionId, modeId);
+      await withAcpTimeout(
+        connection.setMode(sessionId, modeId),
+        ACP_CONFIG_TIMEOUT_MS,
+        `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+      );
       entry.currentModeId = modeId;
     } else if (modeOption) {
       // configOptions 通道（opencode 的 category='mode'）
-      const configOptions = await connection.setConfigOption(
-        sessionId,
-        modeOption.configId,
-        modeId,
+      const configOptions = await withAcpTimeout(
+        connection.setConfigOption(sessionId, modeOption.configId, modeId),
+        ACP_CONFIG_TIMEOUT_MS,
+        `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
       );
       if (!updateConfigOptions(entry, configOptions)) {
         entry.modeOptionSelector = { ...(entry.modeOptionSelector ?? modeOption), current: modeId };
@@ -1596,10 +2019,10 @@ async function applyAcpThoughtLevel(
   const sessionId = sessionIdOf(entry);
   if (!connection || !sessionId) return;
   try {
-    const configOptions = await connection.setConfigOption(
-      sessionId,
-      selector.configId,
-      value,
+    const configOptions = await withAcpTimeout(
+      connection.setConfigOption(sessionId, selector.configId, value),
+      ACP_CONFIG_TIMEOUT_MS,
+      `切换思考档超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
     );
     if (!updateConfigOptions(entry, configOptions)) {
       entry.thoughtLevelSelector = { ...(entry.thoughtLevelSelector ?? selector), current: value };
@@ -1608,6 +2031,67 @@ async function applyAcpThoughtLevel(
     console.log(`[acp] 思考档已切到 ${value}`);
   } catch (err) {
     console.warn(`[acp] 切换思考档失败（${value}）：`, err);
+  }
+}
+
+/** 通用配置的唯一写入原语：现取能力校验、超时、完整响应刷新与空响应回填两条路径共用。 */
+async function writeAcpExtraOption(
+  entry: AcpSessionEntry,
+  sessionId: string,
+  configId: string,
+  value: string | boolean,
+): Promise<{ ok: boolean; error?: string }> {
+  const option = entry.extraOptions.find((item) => item.configId === configId);
+  if (!option) return { ok: false, error: "这个 agent 不支持这个配置项" };
+  if (option.kind === "boolean") {
+    if (typeof value !== "boolean") return { ok: false, error: "这个配置项需要开关值" };
+  } else if (
+    typeof value !== "string" ||
+    !option.options.some((choice) => choice.value === value)
+  ) {
+    return { ok: false, error: "这个配置项不支持所选值" };
+  }
+  const connection = entry.connection;
+  if (!connection) return { ok: false, error: "会话未激活（先在会话里发一条消息，或重新打开会话）" };
+  const configOptions = await withAcpTimeout(
+    connection.setConfigOption(sessionId, configId, value),
+    ACP_CONFIG_TIMEOUT_MS,
+    `切换配置超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+  );
+  if (!updateConfigOptions(entry, configOptions)) {
+    entry.extraOptions = entry.extraOptions.map((item) =>
+      item.configId === configId ? { ...item, current: value } : item,
+    );
+    entry.onConfigOptionsChanged?.();
+  }
+  return { ok: true };
+}
+
+/**
+ * 把会话记住的**其它配置项**（permission mode / sandbox / multitask 这类）逐项下发给
+ * agent（`session/set_config_option`）。
+ *
+ * 幂等 / 静默跳过语义同 `applyAcpMode`：已经是这个值就不发；值已不在 agent 广告的候选里
+ * （换了模型 / agent 更新过）也不发 —— 宁可用 agent 默认，别把它弄成报错状态。
+ * 每项下发后以 agent 回传的完整 configOptions 为准重新解析，后面的项按最新能力判断。
+ */
+async function applyAcpExtraOptions(
+  entry: AcpSessionEntry,
+  values: Readonly<Record<string, string | boolean>> | undefined,
+): Promise<void> {
+  if (!values) return;
+  for (const [configId, value] of Object.entries(values)) {
+    const option = entry.extraOptions.find((item) => item.configId === configId);
+    if (!option || option.current === value) continue;
+    const sessionId = sessionIdOf(entry);
+    if (!sessionId) continue;
+    try {
+      const result = await writeAcpExtraOption(entry, sessionId, configId, value);
+      if (!result.ok) continue;
+      console.log(`[acp] 配置 ${configId} 已切到 ${String(value)}`);
+    } catch (err) {
+      console.warn(`[acp] 切换配置失败（${configId}=${String(value)}）：`, err);
+    }
   }
 }
 
@@ -1671,6 +2155,8 @@ export interface AcpProbeResult {
   modes: AcpModesState | null;
   /** agent 广告的思考档快照；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;
+  /** agent 广告的其它配置项（permission mode / sandbox / multitask 这类）；没广告则为空 */
+  options: AcpConfigOptionState[];
   /** agent 广告的登录方式（空 = 不需要认证） */
   authMethods: AcpAuthMethod[];
 }
@@ -2027,6 +2513,8 @@ export interface AcpSessionReadyInfo {
   modes: AcpModesState | null;
   /** agent 广告的思考档快照；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;
+  /** agent 广告的其它配置项（permission mode / sandbox / multitask 这类）；没广告则为空 */
+  options: AcpConfigOptionState[];
 }
 
 /**
@@ -2072,6 +2560,14 @@ export interface AcpPromptAttachment {
 export interface RunAcpAgentOptions {
   workspace: AgentWorkspace;
   history: AgentChatMessage[];
+  /** 统一时间线的投递账本；旧调用方不传则保持原行为。 */
+  handoff?: {
+    sessionId?: string;
+    coveredThrough?: string;
+    pending?: boolean;
+    beforeDelivery: (sessionId: string) => Promise<void>;
+    onDelivered: (sessionId: string, coveredThrough?: string) => void;
+  };
   agent: AcpAgentConfig;
   conversationId: string;
   requestId: string;
@@ -2097,6 +2593,11 @@ export interface RunAcpAgentOptions {
   modeId?: string;
   /** 会话记住的思考档（thought_level configOption）；空 = 用它的默认 */
   thoughtLevel?: string;
+  /**
+   * 会话记住的**其它 configOptions**（`configId → 值`，permission mode / sandbox /
+   * multitask 这类）。每轮 prompt 前逐项幂等下发；没广告 / 值已失效的项静默跳过。
+   */
+  configOptionValues?: Record<string, string | boolean>;
   onEvent?: (event: AgentStreamEvent) => void;
   /**
    * ACP 权限请求的审批通道：agent 给的选项原样上送界面，用户挑中的 optionId 原样回传。
@@ -2170,6 +2671,7 @@ function getOrCreateEntry(opts: {
     thoughtLevelSelector: null,
     configOptionsKnown: false,
     modeOptionSelector: null,
+    extraOptions: [],
     promptCapabilities: null,
     authMethods: [],
     createdAt: Date.now(),
@@ -2358,6 +2860,17 @@ export async function runAcpAgent(
         return { finishReason: "aborted" };
       }
       let loadSessionId = opts.loadSessionId;
+      if (opts.handoff && (opts.handoff.pending ||
+          (current.source && current.source.sessionId !== opts.handoff.sessionId))) {
+        // 上次投递结果未知 / 绑定已失效：不能向旧原生上下文重复注入。
+        const previous = current;
+        teardown(key);
+        current = getOrCreateEntry({ agent: opts.agent, conversationId: opts.conversationId, workspacePath: opts.workspace.path });
+        current.chain = previous.chain;
+        current.turn = previous.turn;
+        previous.turn = null;
+        loadSessionId = undefined;
+      }
       if (current.source && current.mcpConfigHash !== mcpConfigHash(opts.mcpServers)) {
         // 已等上一轮收场，此刻才重启。保留 sessionId 恢复上下文，同时移交串行链和审批上下文。
         loadSessionId = current.source.sessionId;
@@ -2380,6 +2893,7 @@ export async function runAcpAgent(
       //    load 回放的历史在轮次前 drain 掉 —— 视图由打开会话时的 transcript 端点负责；
       //    load 失败（agent 不支持 / 会话已失效）→ 退回 session/new。
       let source: AcpTurnSource;
+      let fresh = false;
       const liveSource = current.source;
       if (liveSource) {
         source = liveSource;
@@ -2399,11 +2913,17 @@ export async function runAcpAgent(
             ...snapshotOf(current),
           });
         } catch (err) {
+          /**
+           * 握手超时 / 进程在握手期间退出：**不能**退回 session/new —— 那个进程已经不可用，
+           * 再试只会重走一遍同样的 60 秒。直接交给外层收场（并杀进程）。
+           */
+          if (isAcpConnectFailure(err) || (opts.handoff && !canRecreateSession(err))) throw err;
           // agent 不支持 `session/load`（或该会话在 agent 侧已不存在）：退回 session/new，
           // 否则整轮会直接报错。ensureSession 会复用此刻已建立的连接，不再二次建连。
           console.warn(
             `[acp:${opts.agent.name}] session/load 失败，退回 session/new：${describeError(err)}`,
           );
+          fresh = true;
           source = await ensureSession(
             current,
             opts.workspace.path,
@@ -2413,6 +2933,7 @@ export async function runAcpAgent(
           );
         }
       } else {
+        fresh = true;
         source = await ensureSession(
           current,
           opts.workspace.path,
@@ -2427,6 +2948,7 @@ export async function runAcpAgent(
       await applyAcpModel(current, opts.modelId);
       await applyAcpMode(current, opts.modeId);
       await applyAcpThoughtLevel(current, opts.thoughtLevel);
+      await applyAcpExtraOptions(current, opts.configOptionValues);
       /**
        * 建会话 / 恢复 / 下档位期间用户点了停止：这一轮还没发出去，直接收场。
        * 有活会话时 `onAbort` 已经保留了进程；没有活会话时那个半成品进程已被拆掉。
@@ -2434,6 +2956,34 @@ export async function runAcpAgent(
       if (opts.signal?.aborted) {
         emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
         return { finishReason: "aborted" };
+      }
+      if (opts.handoff) {
+        const previous = opts.history.slice(0, -1);
+        const messages = historySince(previous,
+          !fresh && !opts.handoff.pending && source.sessionId === opts.handoff.sessionId
+            ? opts.handoff.coveredThrough : undefined);
+        // 先可靠落盘，再触碰外部历史；异常不做 inline 重试，下一轮新建会话。
+        const ready = await Promise.race([
+          opts.handoff.beforeDelivery(source.sessionId).then(() => true), abortGate,
+        ]);
+        if (ready === null) {
+          emit({ type: 'finish', finishReason: 'aborted', durationMs: elapsedMs() });
+          return { finishReason: 'aborted' };
+        }
+        if (messages.length) {
+          const delivery = current.connection?.injectHistory
+            ? await Promise.race([current.connection.injectHistory(source.sessionId, messages), abortGate])
+            : 'unsupported';
+          if (delivery === null) {
+            emit({ type: 'finish', finishReason: 'aborted', durationMs: elapsedMs() });
+            return { finishReason: 'aborted' };
+          }
+          if (delivery === 'unsupported') prompt.unshift({ type: 'text', text: renderHandoff(messages) });
+        }
+        if (opts.signal?.aborted) {
+          emit({ type: 'finish', finishReason: 'aborted', durationMs: elapsedMs() });
+          return { finishReason: 'aborted' };
+        }
       }
       /**
        * 不 await prompt：它在整轮结束才 resolve，内容是靠 nextUpdate() 逐条取的。
@@ -2453,6 +3003,7 @@ export async function runAcpAgent(
         // null = 被中止（abortGate 先落地）
         if (!message) break;
         if (message.kind === "stop") {
+          opts.handoff?.onDelivered(source.sessionId, opts.history.at(-1)?.id);
           const cancelled = message.stopReason === "cancelled";
           emit({
             type: "finish",
@@ -2480,6 +3031,8 @@ export async function runAcpAgent(
         emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
         return { finishReason: "aborted" };
       }
+      // 握手超时 / 进程在握手期间退出：进程已经不可复用，杀掉等下一轮重建
+      if (isAcpConnectFailure(err)) forceTeardown = true;
       emit({ type: "error", message });
       emit({ type: "finish", finishReason: "error", durationMs: elapsedMs() });
       return { finishReason: "error", error: message };
@@ -2544,6 +3097,34 @@ function appendDeltaPart(
 }
 
 /**
+ * ACP 工具内容（`toolCall.content`）跨多次 update 的合并。
+ *
+ * 与 `@fizz/contracts/types` 的 `mergeAcpToolContent` 同一口径，这里不能 import 它：
+ * ACP 是外部协议层，`check:boundaries` 不许它反向依赖 contracts（只能 `import type`）。
+ *
+ * 为什么要合并：CodeBuddy 在初始 `tool_call` 里给 `{ type: 'diff' }`，跑完的
+ * `tool_call_update` 只再推一份结果文本 —— 直接后到覆盖，diff 在工具完成那一刻消失。
+ * 新 diff 按路径覆盖旧的；没带 diff 的 update 只替换非 diff 内容。
+ */
+function mergeAcpToolContent(
+  previous: AcpToolCallContent[] | undefined,
+  incoming: AcpToolCallContent[] | undefined,
+): AcpToolCallContent[] | undefined {
+  if (!incoming) return previous;
+  if (!previous?.length) return incoming;
+  const incomingDiffs = incoming.filter((item) => item.type === "diff");
+  if (incomingDiffs.length === 0) {
+    const keptDiffs = previous.filter((item) => item.type === "diff");
+    return keptDiffs.length ? [...keptDiffs, ...incoming] : incoming;
+  }
+  const replaced = new Set(incomingDiffs.map((item) => item.path ?? ""));
+  const keptDiffs = previous.filter(
+    (item) => item.type === "diff" && !replaced.has(item.path ?? ""),
+  );
+  return [...keptDiffs, ...incoming];
+}
+
+/**
  * 一帧流事件折进 parts（与 app/api/chat 里 onEvent 的折叠同一套语义）。
  * 回放专用：把 toAcpStreamEvent 的输出攒成可渲染的消息。
  */
@@ -2568,6 +3149,7 @@ function foldReplayPart(
         { type: "tool-call" }
       >;
       const next = [...parts];
+      const acpContent = mergeAcpToolContent(call.acpContent, event.acpContent);
       next[index] = {
         ...call,
         toolName:
@@ -2575,12 +3157,16 @@ function foldReplayPart(
             ? call.toolName
             : event.toolName,
         input: { ...(call.input ?? {}), ...(event.input ?? {}) },
+        ...(event.toolAdapterId || call.toolAdapterId
+          ? { toolAdapterId: event.toolAdapterId ?? call.toolAdapterId }
+          : {}),
+        ...(event.toolAdapterProfile || call.toolAdapterProfile
+          ? { toolAdapterProfile: event.toolAdapterProfile ?? call.toolAdapterProfile }
+          : {}),
         ...(event.acpKind || call.acpKind
           ? { acpKind: event.acpKind ?? call.acpKind }
           : {}),
-        ...(event.acpContent || call.acpContent
-          ? { acpContent: event.acpContent ?? call.acpContent }
-          : {}),
+        ...(acpContent ? { acpContent } : {}),
         ...(event.title || call.title
           ? { title: event.title ?? call.title }
           : {}),
@@ -2594,6 +3180,8 @@ function foldReplayPart(
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         input: event.input,
+        ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
+        ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
         ...(event.acpKind ? { acpKind: event.acpKind } : {}),
         ...(event.acpContent ? { acpContent: event.acpContent } : {}),
         ...(event.title ? { title: event.title } : {}),
@@ -2643,9 +3231,10 @@ function foldReplayPart(
  * 打开会话时的视图恢复：`session/load` 的回放 → **结构化消息**（含用户消息，
  * 界面直接 setMessages 渲染）。
  *
- * 先拆掉该会话可能还活着的 entry（刷新前 / 别的标签页留下的）：回放必须从干净的
+ * 强制回放先拆掉该会话可能还活着的 entry：回放必须从干净的
  * 进程 + `session/load` 开始 —— ActiveSession 不回放历史，没有它的进程收不到回放。
- * 代价是每次打开都会重拉一次 agent 进程（加载完它就常驻，后续轮次复用）。
+ * 代价是重拉一次 agent 进程（加载完它就常驻，后续轮次复用）。普通刷新由服务端的
+ * recoverAcpConversation 优先返回活进程对应的历史快照，不应直接调用这条强制回放路径。
  *
  * ⚠️ 用户消息要自己接：`toAcpStreamEvent` 只认 agent_message_chunk / 工具那几种
  * （实时轮次里用户消息由本地负责，转换函数里被忽略），但 load 回放会带上
@@ -2725,6 +3314,10 @@ async function replayAcpSessionOnce(opts: {
   const inputMemory: AcpInputMemory = new Map();
   const messages: AgentChatMessage[] = [];
   const now = Date.now();
+  const toolAdapterProfile = opts.agent.preset ?? (
+    opts.agent.type === "opencode" ? "open_code" :
+    opts.agent.type === "pi" ? "pi" : undefined
+  );
   let seq = 0;
   /**
    * 用户消息按 ACP 的 `messageId` 分组（协议：同一条消息的所有 chunk 共享同一 id，
@@ -2805,7 +3398,14 @@ async function replayAcpSessionOnce(opts: {
     // 两条用户消息之间的所有 assistant update 都归入同一条助手消息。
     const last = messages[messages.length - 1];
     let target = last?.role === "assistant" ? last : undefined;
-    for (const event of events) {
+    for (const rawEvent of events) {
+      const event = rawEvent.type === "tool-call"
+        ? {
+            ...rawEvent,
+            toolAdapterId: `acp:${opts.agent.id}`,
+            ...(toolAdapterProfile ? { toolAdapterProfile } : {}),
+          }
+        : rawEvent
       // 上下文占用不是消息内容：挂到当前助手消息的 `contextUsage` 上（回放里带它，
       // 刷新后圆环才能恢复）。还没有助手消息就先不挂 —— 不为它单独造一条空消息。
       if (event.type === "context-usage") {

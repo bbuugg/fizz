@@ -9,8 +9,12 @@
  *
  * ## 项的顺序
  *
- * 命令面板 → **导入 / 导出** → 断开连接（仅 web）→ **设置**。设置压最后：它是低频入口
- * （改模型、配 token），上面几项是随手要点的，不该被一个低频项压在最上面。
+ * 命令面板 → **定时任务** → 导入 / 导出 → 断开连接（仅 web）→ **设置**。设置压最后：它是
+ * 低频入口（改模型、配 token），上面几项是随手要点的，不该被一个低频项压在最上面。
+ *
+ * 「定时任务」紧跟命令面板：两者都是「在状态栏点一下、去主区域开点东西」，同属一层导航。
+ * 它原先是侧栏顶部的动作按钮，侧栏一收就跟着没了；状态栏常驻、又正好是全局入口的落点，
+ * 于是搬到这里 —— 侧栏顶部**不再留同名按钮**，同一动作不留两处入口。
  *
  * 「导入 / 导出」是一个子菜单（导出数据… / 导入数据…），对齐 dogi 的「左下角菜单」——
  * 两件事本来就是一类（同一份数据的进出），分成两个平级入口反而像两件不相干的事。
@@ -28,6 +32,7 @@
 import { useState } from 'react'
 import {
   ArrowRightLeft,
+  CalendarClock,
   Command,
   FileDown,
   FileUp,
@@ -49,6 +54,7 @@ import { Button } from '@fizz/ui/button'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { DataTransferDialog, type TransferMode } from '@fizz/agent-kit/features/transfer/DataTransferDialog'
+import { openTriggersTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { getAgentHost } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
@@ -87,6 +93,11 @@ export function SidebarMenu({
           <DropdownMenuItem onSelect={onOpenCommandPalette}>
             <Command className="size-4" />
             {tr('命令面板')}
+          </DropdownMenuItem>
+          {/* 定时任务：开主区域的全局管理面板（全局单例 `triggers:list`，CRUD 全在那页） */}
+          <DropdownMenuItem onSelect={() => openTriggersTab()}>
+            <CalendarClock className="size-4" />
+            {tr('定时任务')}
           </DropdownMenuItem>
           {/*
             导入 / 导出：两类数据（主机 / 脚本）打包带走或导回。

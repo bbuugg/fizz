@@ -60,7 +60,7 @@ function draftApp(): AgentApp {
   return app({ activeConversationId: null, conversations: [],
     chatTarget: { backend: 'acp', configId: 'agent', modelId: 'model' },
     draftAcp: { agentId: 'agent', modelId: 'model', loading: false, error: null, modes,
-      mode: 'vendor:build', thoughtLevel: null, thought: null, permissionMode: null },
+      mode: 'vendor:build', thoughtLevel: null, thought: null, options: [], optionValues: {}, permissionMode: null },
   })
 }
 beforeEach(() => { mocks.error.mockReset() })

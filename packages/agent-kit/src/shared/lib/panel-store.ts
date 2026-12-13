@@ -76,6 +76,18 @@ export function setSingleTabMode(on: boolean): void {
   singleTab = on
 }
 
+/**
+ * 当前端是不是**多标签形态**（主区域有一条标签条，里面可能有第二颗标签）。
+ *
+ * 与 `singleTab` 互逆，单独开一个具名 getter 是因为调用方问的不是「单标签开关」，
+ * 而是「别处还有没有地方能显示这个会话的名字」：会话标签条上的标签名就是会话名，
+ * 所以对话页的顶栏工具条在**多标签端**可以不再重复显示它（见 `ConversationTab`）。
+ * 手机壳（单标签）没有标签条，名字只能留在顶栏。
+ */
+export function hasPanelTabStrip(): boolean {
+  return !singleTab
+}
+
 function emit(): void {
   for (const listener of listeners) listener()
 }

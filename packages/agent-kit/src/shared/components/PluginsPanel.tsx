@@ -16,7 +16,7 @@
  * 插件的生效时机**按能力分**（面板里有说明，别写混）：
  * - 工具 / 提示词 / 钩子挂在 turn context 上 → **下一轮对话**；
  *
- * 插件的**设置项**（`ctx.ui.setting`）在卡片上的「配置」按钮打开的**弹窗**里编辑：值存在服务端
+ * 插件的**设置项**（`ctx.ui.setting`）由卡片上的「配置」打开：全局设置用弹窗，项目设置原地编辑。值存在服务端
  * （密钥项加密，且只回 `hasValue`），保存后立刻生效（挂载缓存指纹里含设置值）。
  *
  * 为什么设置是弹窗、列表是栅格：插件多起来之后（尤其像 OSS 那样十项设置的），内联表单会把一列
@@ -27,6 +27,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type InputHTMLAttributes } from 'react'
 import {
+  ArrowLeft,
   Copy,
   Folder,
   FolderOpen,
@@ -112,7 +113,7 @@ function committedValue(item: PluginSettingView): string | number | boolean {
 }
 
 /**
- * 插件设置项的表单**本体**（渲染在「配置」弹窗里；以前是内联在列表卡片里的）。
+ * 插件设置项的表单**本体**（全局设置用配置弹窗，项目设置用原地配置页）。
  *
  * 交互取舍：
  * - 开关 / 下拉**即时保存**（一次交互就是一个值，没有「改了一半」的状态）；
@@ -125,20 +126,23 @@ function committedValue(item: PluginSettingView): string | number | boolean {
  * 输入框在桌面端是定宽（`w-52` = 208px）、标签占剩余宽度；手机弹窗去掉内边距后只剩 260px 上下，
  * 一左一右摆下来标签被压成几十像素宽，标题和说明各自折成好几行 —— 用户反馈的「挤压变形」就是它。
  * 所以窄屏一律 `flex-col`：标签一行、控件整行铺满（`w-full sm:w-52`），
- * 到 `sm`（≥640px，弹窗已是 40rem 宽）才恢复左右布局。**别把 `w-52` 写回无条件的类**。
+ * 全局配置到 `sm`（≥640px，弹窗已是 40rem 宽）才恢复左右布局；窄版项目配置始终单列。
+ * **别把 `w-52` 写回无条件的类**。
  */
-function PluginSettingsForm({
+export function PluginSettingsForm({
   settings,
-  onSave
+  onSave,
+  stacked = false
 }: {
   settings: PluginSettingView[]
   onSave: (patch: Record<string, string | number | boolean | null>) => Promise<void>
+  /** 嵌入窄版项目设置时，桌面端也按单列排表单，不按整个视口宽度切回双列。 */
+  stacked?: boolean
 }) {
-  const tr = useT()
   return (
     <div className="min-w-0 space-y-3">
       {settings.map((item) => (
-        <PluginSettingRow key={item.id} item={item} onSave={onSave} />
+        <PluginSettingRow key={item.id} item={item} onSave={onSave} stacked={stacked} />
       ))}
     </div>
   )
@@ -146,10 +150,12 @@ function PluginSettingsForm({
 
 function PluginSettingRow({
   item,
-  onSave
+  onSave,
+  stacked
 }: {
   item: PluginSettingView
   onSave: (patch: Record<string, string | number | boolean | null>) => Promise<void>
+  stacked: boolean
 }) {
   const tr = useT()
   const committed = committedValue(item)
@@ -209,7 +215,7 @@ function PluginSettingRow({
   if (item.type === 'select') {
     const current = String(committed ?? '')
     return (
-      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+      <div className={cn('flex flex-col gap-1.5', !stacked && 'sm:flex-row sm:items-center sm:gap-2')}>
         {label}
         <Select
           value={current || undefined}
@@ -217,7 +223,7 @@ function PluginSettingRow({
           disabled={busy}
           onValueChange={(next) => void push({ [item.id]: next })}
         >
-          <SelectTrigger className="h-7 w-full shrink-0 text-xs sm:w-40" aria-label={item.title}>
+          <SelectTrigger className={cn('h-7 w-full shrink-0 text-xs', !stacked && 'sm:w-40')} aria-label={item.title}>
             <SelectValue placeholder={tr('未设置')} />
           </SelectTrigger>
           <SelectContent>
@@ -281,9 +287,9 @@ function PluginSettingRow({
   }
 
   return (
-    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-2">
+    <div className={cn('flex flex-col gap-1.5', !stacked && 'sm:flex-row sm:items-start sm:gap-2')}>
       {label}
-      <div className="flex w-full shrink-0 items-center gap-1 sm:w-auto">
+      <div className={cn('flex w-full shrink-0 items-center gap-1', !stacked && 'sm:w-auto')}>
         <Input
           type={item.secret ? 'password' : item.type === 'number' ? 'number' : 'text'}
           value={draft}
@@ -305,7 +311,7 @@ function PluginSettingRow({
             // Enter 等同失焦（不然得先点别处才保存，很别扭）
             if (e.key === 'Enter') e.currentTarget.blur()
           }}
-          className="h-7 w-full text-xs sm:w-52"
+          className={cn('h-7 w-full text-xs', !stacked && 'sm:w-52')}
         />
         {item.secret && item.hasValue && (
           <Button
@@ -328,13 +334,18 @@ export function PluginsPanel({
   app,
   scope,
   workspaceId,
-  className
+  className,
+  inlineSettings = false,
+  onBusyChange
 }: {
   app: AgentApp
   scope: PluginScope
   /** `scope === 'workspace'` 必填：管哪个项目（服务端按它扫目录、存启停） */
   workspaceId?: string | null
   className?: string
+  /** 项目设置内用原地配置页，不叠加插件配置弹窗；全局设置保留原行为。 */
+  inlineSettings?: boolean
+  onBusyChange?: (busy: boolean) => void
 }) {
   const tr = useT()
   const [data, setData] = useState<PluginsResponse | null>(null)
@@ -355,10 +366,13 @@ export function PluginsPanel({
   const [installing, setInstalling] = useState(false)
   /** 正在装插件根里声明过的 npm 依赖（pnpm 可能跑几十秒） */
   const [syncingDeps, setSyncingDeps] = useState(false)
+  const [savingConfig, setSavingConfig] = useState(0)
   /** 待确认卸载的插件 id —— 卸载是**删磁盘上的文件**，所以两步：先点一次出确认 */
   const [pendingUninstall, setPendingUninstall] = useState<string | null>(null)
   /** 选本地文件的隐藏 input（常挂树上、靠 ref 触发：每次新建 input 在 Safari 上会掉权限） */
   const installInputRef = useRef<HTMLInputElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const returnFocusPluginRef = useRef<string | null>(null)
   /** 代次防护：作用域 / 项目切换时旧响应可能后到，直接丢弃（脏展示很难查） */
   const loadGenRef = useRef(0)
   /**
@@ -370,6 +384,21 @@ export function PluginsPanel({
   const dataRef = useRef<PluginsResponse | null>(null)
   /** 启停保存的串行链（见 `busyIds` 的说明） */
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve())
+
+  const busy = installing || syncingDeps || savingConfig > 0 || busyIds.length > 0
+  useEffect(() => {
+    onBusyChange?.(busy)
+    return () => onBusyChange?.(false)
+  }, [busy, onBusyChange])
+
+  useEffect(() => {
+    if (!inlineSettings || configPluginId !== null || !returnFocusPluginRef.current) return
+    const id = returnFocusPluginRef.current
+    const trigger = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[data-plugin-config]') ?? [])]
+      .find((button) => button.dataset.pluginConfig === id)
+    trigger?.focus()
+    returnFocusPluginRef.current = null
+  }, [inlineSettings, configPluginId])
 
   const targetId = scope === 'workspace' ? (workspaceId ?? null) : null
   /** 拉不了就没有可管理的东西（项目弹窗传了空 id / 没连接） */
@@ -419,7 +448,7 @@ export function PluginsPanel({
     if (scope === 'global') return api.listGlobalPlugins()
     if (!targetId) return Promise.reject(new Error(tr('还没选择项目')))
     return api.listPlugins(targetId)
-  }, [api, scope, targetId])
+  }, [api, scope, targetId, tr])
 
   const load = useCallback(async (): Promise<void> => {
     if (!ready) return
@@ -433,7 +462,7 @@ export function PluginsPanel({
     } finally {
       if (gen === loadGenRef.current) setLoading(false)
     }
-  }, [ready, fetchList, applyData])
+  }, [ready, fetchList, applyData, tr])
 
   // 只在**作用域 / 目标项目**变化时清空（`load` 的依赖已经收敛到 `api` + 这两项，不会
   // 被对话推送带着重跑；清空自然也只该跟它们走）。
@@ -607,8 +636,13 @@ export function PluginsPanel({
     patch: Record<string, string | number | boolean | null>
   ): Promise<void> => {
     if (!api) throw new Error(tr('未连接服务端'))
-    await api.savePluginConfig(pluginId, patch, targetId ?? undefined)
-    await load()
+    setSavingConfig((count) => count + 1)
+    try {
+      await api.savePluginConfig(pluginId, patch, targetId ?? undefined)
+      await load()
+    } finally {
+      setSavingConfig((count) => count - 1)
+    }
   }
 
   const copyText = async (text: string, what: string): Promise<void> => {
@@ -658,14 +692,26 @@ export function PluginsPanel({
   const configSettings = configPlugin ? (data?.ui[configPlugin.id]?.settings ?? []) : []
   const configIcon = configPlugin ? data?.ui[configPlugin.id]?.icon : undefined
 
+  if (inlineSettings && configPlugin && configSettings.length > 0) {
+    return (
+      <section className="min-w-0 space-y-4" aria-busy={busy || undefined}>
+        <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfigPluginId(null)}>
+          <ArrowLeft className="size-3.5" />{tr('返回插件列表')}
+        </Button>
+        <h2 className="break-words text-sm font-medium">{configPlugin.name}</h2>
+        <PluginSettingsForm stacked key={configPlugin.id} settings={configSettings} onSave={(patch) => saveSettings(configPlugin.id, patch)} />
+      </section>
+    )
+  }
+
   return (
     /* `@container`：下面插件列表的列数按**这个面板自己的宽度**算，不看视口（理由见列表那段） */
-    <div className={cn('@container space-y-3', className)}>
+    <div ref={listRef} className={cn('@container space-y-3', className)}>
       {/* 窄屏（手机）**上下排**：说明文字占满一行、按钮组落到下一行右对齐。
           左右并排时那段说明只剩 ~90px 宽，每行挤两三个字，整段被拉成一长条 —— 就是「挤压变形」的观感。 */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+      <div className={cn('flex flex-col gap-2', !inlineSettings && 'sm:flex-row sm:items-start sm:justify-between sm:gap-3')}>
         <p className="text-xs leading-4 text-muted-foreground">{tr(copy.intro)}</p>
-        <div className="flex shrink-0 items-center gap-1.5 max-sm:justify-end">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {/* 选本地插件目录：隐藏 input 常挂树上、靠 ref 触发（每次新建 input 在 Safari
               上会掉权限，见 FilesPanel 那处的同款注释）。`webkitdirectory` 让浏览器
               只允许选目录，`multiple` 保证整个目录的文件都进 FileList。 */}
@@ -748,7 +794,6 @@ export function PluginsPanel({
                   <span
                     className="min-w-0 flex-1 truncate font-mono text-[0.6875rem]"
                     title={root.dir}
-                    data-selectable
                   >
                     {root.dir}
                   </span>
@@ -909,7 +954,6 @@ export function PluginsPanel({
                   <span
                     className="min-w-0 truncate font-mono text-[0.625rem] text-muted-foreground"
                     title={plugin.file}
-                    data-selectable
                   >
                     {plugin.file}
                   </span>
@@ -974,7 +1018,11 @@ export function PluginsPanel({
                     variant="outline"
                     className="h-6 gap-1 px-2 text-[0.625rem]"
                     title={tr('编辑这个插件的设置项')}
-                    onClick={() => setConfigPluginId(plugin.id)}
+                    data-plugin-config={plugin.id}
+                    onClick={() => {
+                      returnFocusPluginRef.current = plugin.id
+                      setConfigPluginId(plugin.id)
+                    }}
                   >
                     <SlidersHorizontal className="size-3" />
                     {tr('配置')}
@@ -1031,7 +1079,7 @@ export function PluginsPanel({
 
       {/* 设置项编辑弹窗：高度封顶 + 内部滚动，十项设置（如 OSS）也放得下；值随 `data` 刷新而更新
           （见上面 configPlugin 的说明），所以保存后不必关弹窗也能看到新状态。 */}
-      {configPlugin && configSettings.length > 0 && (
+      {!inlineSettings && configPlugin && configSettings.length > 0 && (
         <Dialog
           open
           onOpenChange={(open) => {

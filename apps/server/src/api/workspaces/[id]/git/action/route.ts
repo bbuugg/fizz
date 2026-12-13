@@ -4,9 +4,10 @@
  *
  * 四条约束（与原路由一致）：
  * 1. 只操作工作区指向的仓库
- * 2. 不做 force push、不做 reset --hard
+ * 2. 不做 force push；`reset`（mixed / hard）与删分支一样是**显式破坏性动作**，
+ *    确认全在界面，服务端只执行
  * 3. GIT_TERMINAL_PROMPT=0：需要凭据的推送立刻失败
- * 4. 破坏性动作（回滚、删分支）服务端只负责把 git 的原话带回，**不做二次确认** ——
+ * 4. 破坏性动作（回滚、重置、删分支）服务端只负责把 git 的原话带回，**不做二次确认** ——
  *    确认是界面的事（用户在面板上点的），服务端再问一遍只会让接口没法给脚本 / 外部调用用。
  */
 import { isAbsolute } from 'node:path'
@@ -113,8 +114,7 @@ export async function POST(
   // 初始化是唯一「还不是仓库也要能跑」的动作
   if (body.action === 'init' || body.action === 'init-commit') {
     if (!workspace.path) return jsonError(400, '这个工作区没有目录，无法初始化 git 仓库')
-    // 用 workspaceRepoRoot 而不是 repoRoot：临时工作区落在别人仓库的子目录里时，
-    // 「已经是仓库了」这个判断会让它永远 init 不了（见 lib/workspace-repo.ts）
+    // 用 workspaceRepoRoot 而不是 repoRoot：与 status 面板同一套「仓库根」判据
     if (body.action === 'init-commit' && (await workspaceRepoRoot(workspace, exec))) {
       return jsonError(400, '这个工作区已经是 git 仓库了')
     }
@@ -355,6 +355,32 @@ export async function POST(
         return jsonError(500, res.stderr || res.stdout || '删除远端分支失败')
       }
       return Response.json({ output: `已删除远端分支 ${remote}/${branch}` })
+    }
+
+    case 'reset': {
+      const ref = (body.ref ?? '').trim()
+      if (!ref || ref.startsWith('-')) return jsonError(400, '缺少要重置到的提交')
+      // 三档都按原本的 git 语义执行；未知值一律落回 mixed（git 默认，最保守）
+      const mode = body.mode === 'hard' || body.mode === 'soft' ? body.mode : 'mixed'
+      /*
+       * 只接受「能解析成一次提交」的引用：分支名 / tag / 短哈希都认。
+       * 不校验就直接拼进命令行的话，`ref` 可能是任意 revision 表达式；
+       * `^{commit}` 顺带把 tree / blob 这类非提交对象挡在外面（reset 到它们没有意义）。
+       */
+      const verify = await gitAt(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+      const commit = verify.stdout.trim()
+      if (!verify.ok || !commit) return jsonError(400, `${ref} 不是一次提交：无法重置到这里`)
+      // 硬重置丢掉未提交的改动这件事由界面确认；服务端只执行并把 git 的结果带回去
+      const res = await gitAt(root, ['reset', `--${mode}`, commit])
+      if (!res.ok) return jsonError(500, outputOf(res) || `git reset --${mode} 失败`)
+      const short = commit.slice(0, 8)
+      return Response.json({
+        output: mode === 'hard'
+          ? `已硬重置到 ${short}：未提交的改动已丢弃`
+          : mode === 'soft'
+            ? `已软重置到 ${short}：改动保留在暂存区（已暂存）`
+            : `已混合重置到 ${short}：改动保留在工作区（未暂存）`
+      })
     }
 
     case 'rollback': {

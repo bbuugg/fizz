@@ -31,7 +31,7 @@ export interface MountedPlugin {
 const BUILTIN_ORIGIN: ToolOrigin = 'builtin'
 
 /**
- * 文件 / 命令工具插件（glob / read / write / shell …）。
+ * 文件 / 命令工具插件（glob / read / write / run_command …）。
  * `root` 为空（未绑定工作区的「任务」会话）时**不注册任何工具** —— 与从前的行为一致，
  * 避免工具拿空路径当 cwd 乱写文件。
  */
@@ -62,7 +62,7 @@ export function fileToolsPlugin(root: string, options: AgentToolOptions): Plugin
  */
 export function webToolsPlugin(
   root: string,
-  /** 单条抓取的停止钩子（与 shell 同一张表，见 agent.ts 的 commandStops） */
+  /** 单条抓取的停止钩子（与 run_command 同一张表，见 agent.ts 的 commandStops） */
   stopHooks: Parameters<typeof buildWebFetchTool>[1] = {},
   /** 落盘后端（远端工作区把超长正文写回远端）；不传 = 用 root 现建本地后端 */
   backend?: WorkspaceBackend
@@ -205,17 +205,16 @@ async function guardToolCall(
 ): Promise<string | null> {
   if (mode === 'readonly') {
     return (
-      `当前是只读模式：已拒绝调用「${name}」（插件 ${source} 声明它会改动外部状态）。` +
-      '请把这一点告诉用户 —— 他可以在「设置 → 通用」里把权限切换成「确认模式」或「完全访问」，' +
-      '不要反复尝试同类操作。'
+      `The current permission mode is read-only: call "${name}" from plugin ${source} was denied because it declares that it modifies external state. ` +
+      'Tell the user they can switch to Confirm or Full Access in Settings → General. Do not repeatedly retry similar operations.'
     )
   }
   if (mode !== 'confirm') return null
   if (!deps.requestConfirm) {
     // 见 wrapToolsWithApproval 的说明：这里刻意失败关闭
     return (
-      `「${name}」（插件 ${source}）需要用户确认，但当前环境没有可用的确认通道（无界面 / 未接入审批），` +
-      '已取消这次调用。请告诉用户这次没有执行。'
+      `"${name}" from plugin ${source} requires user confirmation, but no confirmation channel is available in this environment (no UI or approval integration). ` +
+      'The call was cancelled. Tell the user it was not executed.'
     )
   }
   const approved = await deps.requestConfirm({
@@ -225,7 +224,7 @@ async function guardToolCall(
   })
   return approved
     ? null
-    : `用户拒绝了这次调用：未执行「${name}」。请询问用户接下来希望怎么做，不要擅自重试同一步。`
+    : `The user denied this call; "${name}" was not executed. Ask the user what they would like to do next; do not retry the same step on your own.`
 }
 
 /**

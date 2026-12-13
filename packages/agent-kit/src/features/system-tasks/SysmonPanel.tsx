@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 系统监控 + 任务管理器面板（`sysmon:list`，全局单例）。
+ * 状态栏监控弹层内的系统详情与任务管理器内容。
  *
  * ## 这一页为什么长这样
  *
@@ -16,30 +16,15 @@
  * 两套零件也复用状态栏那颗徽标的（`shared/components/monitor-parts`）：同一块界面里的
  * 「75% 转黄、90% 转红」只有一份实现，不然两处慢慢就会漂成两种标准。
  *
- * ## 与状态栏那颗监控徽标的关系（需求里的「独立」）
+ * ## 与状态栏指标的关系
  *
- * 面板**不读**徽标的任何状态、也不影响它的采样：徽标走常驻采样器（关掉开关就停采），
- * 面板走按需现采（关掉标签就没请求）。所以「关掉系统监控开关」不会让这里变空，
- * 反过来在这里杀掉一个进程也不会让徽标显示出任何变化 —— 它们是同一台机器的两个视角。
+ * 指标复用状态栏的服务端快照；本面板只在弹层打开时挂载，因此进程列表请求也只在
+ * 弹层打开时执行，关闭后组件卸载、自动刷新立即停止。
  *
- * ## 布局上的一条硬约束
+ * ## 窄版弹层布局
  *
- * **桌面（≥ sm）上进程表必须吃掉剩余全部高度并自己滚**（`min-h-0 flex-1 overflow-auto`）。
- * 上面那排卡片是 `shrink-0`：一张几十行的表如果能把这排卡片顶出视野，用户想对照
- * 「现在 CPU 多少」就得先滚回去 —— 而这正是看进程表时最常做的动作。
- *
- * **手机（< sm）反过来：整个面板是一个滚动容器**。窄屏上卡片是单列，主机信息条与工具栏
- * 还会换行，四张卡就够把一屏占满 —— 再让进程表「自己滚」，它等于永远待在视野外。所以
- * 窄屏把限高去掉（根节点 `overflow-y-auto`、进程区不再 `flex-1`），从上一直滚到表。
- *
- * ⚠️ **进程表在手机上必须塞得进 360–430px**：根节点是 `overflow-y-auto`，按 CSS 规范
- * 另一轴会变成 `auto` —— 表稍微宽一点，整页就会出现**左右滚动条**（2026-11 就是这么报的）。
- * 所以窄屏只留「名称 / PID / CPU % / 内存 % / 结束」，且数值列宽降一档（`w-12`/`w-14`）、
- * 名称列内边距收成 `px-1.5`。加列 / 加宽之前先按 360px 算一遍总宽，别再往表里塞绝对
- * 值列（内存 / 状态 / 累计 CPU / 用户都是 `sm:` / `md:` / `lg:` 才回来的）。
- * ⚠️ **表头与表体的列必须同进同出**：`ProcessTableHead` 的每颗 `<th>` 要和 `ProcessTable` /
- * 骨架屏里对应的 `<td>` 用同一套 `hidden …:table-cell`。少藏一个表头列，窄屏下表比表体
- * 多一列，表格算法就会在右侧留一条空白列 —— 表现为「右边一大块边距、左边没有」。
+ * 弹层约 440×560，监控指标按两列排列，进程表位于下方并在独立横向滚动区内浏览。
+ * 进程表保留完整字段，命令行列固定宽度并截断过长内容。
  *
  * ## CPU 百分比的口径
  *
@@ -120,7 +105,6 @@ function isCritical(name: string): boolean {
   return CRITICAL_NAMES.has(name.toLowerCase())
 }
 
-/** 状态 → 文案 */
 const STATE_LABEL: Record<SystemTaskState, string> = {
   running: '运行',
   sleeping: '休眠',
@@ -130,11 +114,11 @@ const STATE_LABEL: Record<SystemTaskState, string> = {
 }
 
 const STATE_CLASS: Record<SystemTaskState, string> = {
-  running: 'text-foreground/90',
+  running: 'text-foreground',
   sleeping: 'text-muted-foreground',
   stopped: 'text-amber-500',
   zombie: 'text-destructive',
-  unknown: 'text-muted-foreground/70'
+  unknown: 'text-muted-foreground'
 }
 
 /**
@@ -173,26 +157,32 @@ export function SysmonPanel(): React.JSX.Element {
     (serverPlatform === '' && (source === 'cim' || source === 'tasklist'))
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-background sm:overflow-hidden">
+    <div className="flex min-h-full flex-col">
       <HostBar sysmon={sysmon} />
       <StatCards sysmon={sysmon} />
 
-      {/* 进程区：工具栏 + 表。桌面下自己滚；窄屏随整页一起滚（见文件头） */}
       <ProcessToolbar sysmon={sysmon} />
-      <div className="sm:min-h-0 sm:flex-1 sm:overflow-auto">
-        {sysmon.loading ? (
-          // 骨架屏而不是转圈：形状先摆出来，数据一到原地替换（见 ProcessTableSkeleton）
-          <ProcessTableSkeleton sysmon={sysmon} />
-        ) : sysmon.error && !tasks ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-            <span className="text-destructive">读取失败：{sysmon.error}</span>
-            <Button size="sm" variant="outline" onClick={() => void sysmon.refresh()}>
-              重试
-            </Button>
-          </div>
-        ) : (
-          <ProcessTable sysmon={sysmon} onKill={setTarget} />
-        )}
+      <div className="min-w-0 px-3 pb-3">
+        <div
+          role="region"
+          aria-label="进程列表，可左右滚动"
+          tabIndex={0}
+          className="max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {sysmon.loading ? (
+            // 首次采集时显示骨架；后续刷新保留上次表格和进程数。
+            <ProcessTableSkeleton sysmon={sysmon} />
+          ) : sysmon.error && !tasks ? (
+            <div className="flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+              <span className="text-destructive">读取失败：{sysmon.error}</span>
+              <Button size="sm" variant="outline" onClick={() => void sysmon.refresh()}>
+                重试
+              </Button>
+            </div>
+          ) : (
+            <ProcessTable sysmon={sysmon} onKill={setTarget} />
+          )}
+        </div>
       </div>
 
       <KillDialog
@@ -223,54 +213,46 @@ function HostBar({ sysmon }: { sysmon: SysmonController }): React.JSX.Element {
   const stale = sysmon.error !== null
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
-      <span className="inline-flex items-center gap-1.5">
+    <div className="flex shrink-0 flex-col gap-1 border-b border-border/50 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5">
         <Server className="size-3.5 shrink-0" />
-        <span className="font-medium text-foreground">{snapshot?.os.hostname || '服务端'}</span>
-      </span>
-      {snapshot ? (
-        <>
-          <span>
+        <span
+          className="truncate font-medium text-foreground"
+          title={snapshot?.os.hostname || '服务端'}
+        >
+          {snapshot?.os.hostname || '服务端'}
+        </span>
+        {snapshot && (
+          <span className="min-w-0 truncate text-[0.625rem]">
             {snapshot.os.distro || snapshot.os.platform}
             {snapshot.os.release ? ` · ${snapshot.os.release}` : ''}
           </span>
-          <span>{snapshot.os.arch}</span>
-          <span>fizz 已运行 {formatUptime(snapshot.process.uptimeSeconds)}</span>
-        </>
-      ) : (
-        // 首帧指标还没到（`/api/system` 通常几十毫秒，但网络慢 / 正好在重连时会有一瞬），
-        // 用两条灰条占位 —— 否则这一行只有主机名，右边的状态与间隔选择会整体左移再弹回去
-        <>
-          <span className="h-2.5 w-40 animate-pulse rounded bg-foreground/10" />
-          <span className="h-2.5 w-16 animate-pulse rounded bg-foreground/10" />
-          <span className="h-2.5 w-24 animate-pulse rounded bg-foreground/10" />
-        </>
-      )}
-
-      <span className="ml-auto inline-flex items-center gap-2">
-        {/* 采集状态：只有一件事要看 —— 现在这帧是不是新的 */}
+        )}
         <span
           className={cn(
-            'inline-flex items-center gap-1',
+            'ml-auto inline-flex shrink-0 items-center gap-1',
             stale ? 'text-destructive' : 'text-muted-foreground'
           )}
           title={stale ? sysmon.error ?? '' : snapshot ? '最近一次采集成功' : '正在读取'}
         >
           <Activity className={cn('size-3', !stale && !sysmon.paused && 'animate-pulse')} />
-          {stale ? '采集失败' : !snapshot ? '读取中' : sysmon.paused ? '已暂停' : '实时'}
+          {stale ? '失败' : !snapshot ? '读取中' : sysmon.paused ? '暂停' : '实时'}
         </span>
-        {sysmon.lastAt && (
-          <span className="font-mono tabular-nums" title="本机收到最后一帧的时刻">
-            {new Date(sysmon.lastAt).toLocaleTimeString('zh-CN', { hour12: false })}
-          </span>
+        {snapshot && (
+          <span className="shrink-0">· {formatUptime(snapshot.process.uptimeSeconds)}</span>
         )}
+      </div>
 
+      <div className="flex items-center justify-between gap-2">
         {/* 采集间隔换挡（只影响前端轮询节奏；进程表本来就是按请求现采） */}
         <span className="inline-flex items-center gap-0.5">
           {SYSMON_INTERVALS.map((ms) => (
             <button
               key={ms}
               type="button"
+              aria-pressed={ms === sysmon.intervalMs}
+              aria-label={`每 ${ms < 1000 ? `${ms} 毫秒` : `${ms / 1000} 秒`}刷新`}
+              title={`每 ${ms < 1000 ? `${ms} 毫秒` : `${ms / 1000} 秒`}刷新`}
               onClick={() => sysmon.setInterval(ms)}
               className={cn(
                 'cursor-pointer rounded px-1.5 py-0.5 tabular-nums transition-colors',
@@ -283,25 +265,28 @@ function HostBar({ sysmon }: { sysmon: SysmonController }): React.JSX.Element {
             </button>
           ))}
         </span>
-
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          title={sysmon.paused ? '继续自动刷新' : '暂停自动刷新'}
-          onClick={() => sysmon.setPaused(!sysmon.paused)}
-        >
-          {sysmon.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          title="立即刷新"
-          disabled={sysmon.refreshing}
-          onClick={() => void sysmon.refresh()}
-        >
-          <RefreshCw className={cn('size-3', sysmon.refreshing && 'animate-spin')} />
-        </Button>
-      </span>
+        <span className="inline-flex items-center">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={sysmon.paused ? '继续自动刷新' : '暂停自动刷新'}
+            title={sysmon.paused ? '继续自动刷新' : '暂停自动刷新'}
+            onClick={() => sysmon.setPaused(!sysmon.paused)}
+          >
+            {sysmon.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="立即刷新"
+            title="立即刷新"
+            disabled={sysmon.refreshing}
+            onClick={() => void sysmon.refresh()}
+          >
+            <RefreshCw className={cn('size-3', sysmon.refreshing && 'animate-spin')} />
+          </Button>
+        </span>
+      </div>
     </div>
   )
 }
@@ -378,12 +363,12 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
   const metrics = sysmon.metrics
   const snapshot = metrics?.snapshot
   const history = metrics?.history ?? []
-  const net = sysmon.tasks?.net ?? null
+  const net = metrics?.snapshot.net ?? sysmon.tasks?.net ?? null
 
   if (!snapshot) {
     // 占位卡也照真卡片的骨架长（标题 + 数值 + 两条内容），比四个纯灰方块更像「在加载」
     return (
-      <div className="grid shrink-0 gap-2 p-2 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-2 gap-2 px-3 py-2">
         {[0, 1, 2, 3].map((index) => (
           <div
             key={index}
@@ -407,7 +392,7 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
   const shownDisks = disks.slice(0, 3)
 
   return (
-    <div className="grid shrink-0 gap-2 p-2 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid shrink-0 grid-cols-2 gap-2 px-3 py-2">
       {/* CPU */}
       <StatCard
         icon={<Cpu className="size-3" />}
@@ -478,9 +463,9 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
         )}
       </StatCard>
 
-      {/* 网络 */}
-      <StatCard icon={<Network className="size-3" />} title="网络">
-        {net ? (
+      {/* 网络：平台或容器读不到累计计数时隐藏，不用空卡占位 */}
+      {net && (
+        <StatCard icon={<Network className="size-3" />} title="网络">
           <div className="space-y-1 text-[0.6875rem]">
             <div className="flex items-baseline justify-between">
               <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -501,15 +486,8 @@ function StatCards({ sysmon }: { sysmon: SysmonController }): React.JSX.Element 
               <span>↑ {formatBytes(net.txTotal)}</span>
             </div>
           </div>
-        ) : (
-          <div className="py-2 text-[0.625rem] leading-relaxed text-muted-foreground">
-            当前平台读不到网卡速率。
-            <br />
-            服务端只在 Linux 上汇总 <code className="font-mono">/proc/net/dev</code>（排除
-            lo）—— Windows / macOS 上没有不额外起进程的读取办法。
-          </div>
-        )}
-      </StatCard>
+        </StatCard>
+      )}
     </div>
   )
 }
@@ -524,35 +502,33 @@ function ProcessToolbar({ sysmon }: { sysmon: SysmonController }): React.JSX.Ele
   const truncated = sysmon.tasks?.truncated ?? false
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5">
-      <div className="relative w-56 max-w-[50vw]">
-        <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={sysmon.query}
-          onChange={(event) => sysmon.setQuery(event.target.value)}
-          placeholder="按名称 / 命令行 / 用户 / PID 筛选"
-          className="h-7 pl-7 text-xs"
-        />
-      </div>
+    <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={sysmon.query}
+            onChange={(event) => sysmon.setQuery(event.target.value)}
+            aria-label="按名称、命令行、用户或 PID 筛选进程"
+            variant="muted"
+            placeholder="筛选进程"
+            className="h-8 pl-8 text-sm"
+          />
+        </div>
 
-      <span className="inline-flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-        {/* 每轮都在采（`ps` / PowerShell 要 0.6~2s），给一个「在动」的信号：
-            没有它的话，点完刷新只能靠数字变没变去猜有没有生效 */}
-        {sysmon.pulling && <RefreshCw className="size-3 animate-spin" />}
-        {sysmon.loading ? (
-          <span className="inline-block h-2.5 w-16 animate-pulse rounded bg-foreground/10" />
-        ) : (
-          <>
-            {sysmon.query.trim() ? `${shown} / ${total}` : total} 个进程
-            {truncated && sysmon.tasks ? `（只列前 ${sysmon.tasks.processes.length} 个）` : ''}
-          </>
-        )}
-      </span>
+        <span className="shrink-0 whitespace-nowrap text-right text-[0.6875rem] text-muted-foreground">
+          {sysmon.tasks
+            ? `${sysmon.query.trim() ? `${shown} / ` : ''}${total} 个进程${truncated ? `（只列前 ${sysmon.tasks.processes.length} 个）` : ''}`
+            : sysmon.error
+              ? '读取失败'
+              : '读取中…'}
+        </span>
+      </div>
 
       {/* 平台限制说明放这里而不是弹窗：它是这一页的常态，不是异常 */}
       {sysmon.tasks?.note && (
         <span
-          className="max-w-full truncate text-[0.625rem] text-muted-foreground/80"
+          className="max-w-full truncate text-[0.625rem] text-muted-foreground"
           title={sysmon.tasks.note}
         >
           · {sysmon.tasks.note}
@@ -587,6 +563,7 @@ function SortHeader({
   const active = sortKey != null && sysmon.sortKey === sortKey
   return (
     <th
+      scope="col"
       className={cn(
         'whitespace-nowrap px-2 py-1.5 text-[0.625rem] font-medium uppercase tracking-wide',
         align === 'right' ? 'text-right' : 'text-left',
@@ -625,26 +602,42 @@ function SortHeader({
  */
 function ProcessTableHead({ sysmon }: { sysmon: SysmonController }): React.JSX.Element {
   return (
-    <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
-      <tr>
-        <SortHeader label="名称 / 命令行" sortKey="name" sysmon={sysmon} />
-        <SortHeader label="PID" sortKey="pid" sysmon={sysmon} align="right" className="w-16" />
-        <SortHeader label="用户" sysmon={sysmon} className="hidden w-28 md:table-cell" />
-        <SortHeader
-          label="CPU %"
-          sortKey="cpu"
-          sysmon={sysmon}
-          align="right"
-          className="w-16"
-          title="单核 100% 为满；多线程进程可以超过 100"
-        />
-        <SortHeader label="内存 %" sortKey="mem" sysmon={sysmon} align="right" className="w-16" />
-        <SortHeader label="内存" sortKey="rss" sysmon={sysmon} align="right" className="hidden w-20 sm:table-cell" />
-        <SortHeader label="状态" sysmon={sysmon} className="hidden w-16 sm:table-cell" />
-        <SortHeader label="累计 CPU" sysmon={sysmon} align="right" className="hidden w-20 lg:table-cell" />
-        <th className="w-10 px-1 py-1.5" />
-      </tr>
-    </thead>
+    <>
+      <caption className="sr-only">进程列表</caption>
+      <colgroup>
+        <col className="w-48" />
+        <col className="w-16" />
+        <col className="w-28" />
+        <col className="w-16" />
+        <col className="w-16" />
+        <col className="w-20" />
+        <col className="w-16" />
+        <col className="w-20" />
+        <col className="w-10" />
+      </colgroup>
+      <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
+        <tr>
+          <SortHeader label="名称 / 命令行" sortKey="name" sysmon={sysmon} className="w-48 px-0" />
+          <SortHeader label="PID" sortKey="pid" sysmon={sysmon} align="right" className="w-16" />
+          <SortHeader label="用户" sysmon={sysmon} className="w-28" />
+          <SortHeader
+            label="CPU %"
+            sortKey="cpu"
+            sysmon={sysmon}
+            align="right"
+            className="w-16"
+            title="单核 100% 为满；多线程进程可以超过 100"
+          />
+          <SortHeader label="内存 %" sortKey="mem" sysmon={sysmon} align="right" className="w-16" />
+          <SortHeader label="内存" sortKey="rss" sysmon={sysmon} align="right" className="w-20" />
+          <SortHeader label="状态" sysmon={sysmon} className="w-16" />
+          <SortHeader label="累计 CPU" sysmon={sysmon} align="right" className="w-20" />
+          <th scope="col" className="w-10 px-1 py-1.5">
+            <span className="sr-only">操作</span>
+          </th>
+        </tr>
+      </thead>
+    </>
   )
 }
 
@@ -666,34 +659,34 @@ const SKELETON_NAME_WIDTHS = ['w-3/5', 'w-2/5', 'w-4/5', 'w-1/3', 'w-1/2', 'w-2/
 function ProcessTableSkeleton({ sysmon }: { sysmon: SysmonController }): React.JSX.Element {
   return (
     <>
-      <table className="w-full border-collapse text-xs">
+      <table className="w-[47.5rem] min-w-full table-fixed border-collapse text-xs">
         <ProcessTableHead sysmon={sysmon} />
         <tbody>
           {SKELETON_NAME_WIDTHS.map((width, index) => (
             <tr key={index} className="border-b border-border/30">
-              <td className="min-w-0 max-w-0 px-1.5 py-1.5 sm:px-2">
+              <td className="w-48 max-w-48 overflow-hidden px-0 py-1.5">
                 <div className={cn('h-3 animate-pulse rounded bg-foreground/10', width)} />
                 <div className="mt-1 h-2 w-2/3 animate-pulse rounded bg-foreground/[0.06]" />
               </td>
-              <td className="px-1.5 py-1.5 sm:px-2">
+              <td className="px-1 py-1.5">
                 <div className="ml-auto h-3 w-10 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="hidden px-2 py-1.5 md:table-cell">
+              <td className="px-2 py-1.5">
                 <div className="h-3 w-16 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="px-1.5 py-1.5 sm:px-2">
+              <td className="px-1 py-1.5">
                 <div className="ml-auto h-3 w-8 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="px-1.5 py-1.5 sm:px-2">
+              <td className="px-1 py-1.5">
                 <div className="ml-auto h-3 w-8 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="hidden px-2 py-1.5 sm:table-cell">
+              <td className="px-1 py-1.5">
                 <div className="ml-auto h-3 w-12 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="hidden px-2 py-1.5 sm:table-cell">
+              <td className="px-2 py-1.5">
                 <div className="h-3 w-8 animate-pulse rounded bg-foreground/10" />
               </td>
-              <td className="hidden px-2 py-1.5 lg:table-cell">
+              <td className="px-1 py-1.5">
                 <div className="ml-auto h-3 w-10 animate-pulse rounded bg-foreground/10" />
               </td>
               <td className="px-1 py-1.5" />
@@ -730,7 +723,7 @@ function ProcessTable({
   }
 
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-[47.5rem] min-w-full table-fixed border-collapse text-xs">
       <ProcessTableHead sysmon={sysmon} />
       <tbody>
         {rows.map((proc) => (
@@ -741,7 +734,10 @@ function ProcessTable({
               proc.self && 'bg-destructive/5'
             )}
           >
-            <td className="min-w-0 max-w-0 px-1.5 py-1 sm:px-2">
+            <th
+              scope="row"
+              className="w-48 max-w-48 overflow-hidden px-0 py-1 text-left font-normal"
+            >
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-medium" title={proc.name}>
                   {proc.name}
@@ -760,17 +756,14 @@ function ProcessTable({
                   {proc.cmdline}
                 </div>
               )}
-            </td>
-            <td className="px-1.5 py-1 text-right font-mono tabular-nums text-muted-foreground sm:px-2">
+            </th>
+            <td className="px-1 py-1 text-right font-mono tabular-nums text-muted-foreground">
               {proc.pid}
             </td>
-            <td
-              className="hidden max-w-0 truncate px-2 py-1 text-muted-foreground md:table-cell"
-              title={proc.user}
-            >
+            <td className="max-w-32 truncate px-2 py-1 text-muted-foreground" title={proc.user}>
               {proc.user || '—'}
             </td>
-            <td className="px-1.5 py-1 text-right font-mono tabular-nums sm:px-2">
+            <td className="px-1 py-1 text-right font-mono tabular-nums">
               {/* windowMs = 0 说明还没采到第二帧，此时的 0 是「不知道」而不是「没用 CPU」 */}
               {windowMs === 0 ? (
                 <span className="text-muted-foreground">—</span>
@@ -778,24 +771,18 @@ function ProcessTable({
                 <span className={cpuTextClass(proc.cpuPercent)}>{proc.cpuPercent.toFixed(1)}</span>
               )}
             </td>
-            <td className="px-1.5 py-1 text-right font-mono tabular-nums sm:px-2">
+            <td className="px-1 py-1 text-right font-mono tabular-nums">
               <span className={LOAD_TEXT_CLASS[loadLevel(proc.memPercent)]}>
                 {proc.memPercent.toFixed(1)}
               </span>
             </td>
-            <td className="hidden whitespace-nowrap px-2 py-1 text-right font-mono tabular-nums text-muted-foreground sm:table-cell">
+            <td className="whitespace-nowrap px-2 py-1 text-right font-mono tabular-nums text-muted-foreground">
               {formatBytes(proc.rss)}
             </td>
-            <td
-              className={cn(
-                'hidden whitespace-nowrap px-2 py-1 sm:table-cell',
-                STATE_CLASS[proc.state]
-              )}
-              title={proc.rawState}
-            >
+            <td className={cn('whitespace-nowrap px-2 py-1', STATE_CLASS[proc.state])} title={proc.rawState}>
               {STATE_LABEL[proc.state]}
             </td>
-            <td className="hidden whitespace-nowrap px-2 py-1 text-right font-mono tabular-nums text-muted-foreground lg:table-cell">
+            <td className="whitespace-nowrap px-2 py-1 text-right font-mono tabular-nums text-muted-foreground">
               {formatUptime(proc.cpuSeconds)}
             </td>
             <td className="px-1 py-1 text-right">
@@ -808,6 +795,7 @@ function ProcessTable({
                   !proc.self && 'hover:bg-destructive/15 hover:text-destructive'
                 )}
                 disabled={proc.self || sysmon.killingPid === proc.pid}
+                aria-label={`结束 ${proc.name}（pid ${proc.pid}）`}
                 title={
                   proc.self
                     ? '这是承载界面的 fizz 进程，不能从这里结束'

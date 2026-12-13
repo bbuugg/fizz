@@ -1,11 +1,12 @@
 /**
  * 手机端虚拟键盘缺修饰键 / 功能键：底部快捷键条的「粘连修饰键」与按键合成。
  *
- * 从 `TerminalPanel` 拆出来的原因很单纯：这些是**纯函数 + 一个无状态按钮**，
+ * 从 `TerminalPanel` 拆出来的原因很单纯：这些是**纯函数 + 虚拟按键交互**，
  * 跟终端的会话生命周期、PTY、xterm 实例毫无关系。
  */
-import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { createMobileKeyRepeat } from '@fizz/agent-kit/features/terminal/terminal-mobile-key-repeat'
 
 /** 手机端虚拟键盘缺修饰键 / 功能键：底部快捷键条用的「粘连」修饰键状态。 */
 export type ModsState = { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }
@@ -58,11 +59,6 @@ export function transformChar(data: string, m: ModsState): string {
 
 export const hasAnyMod = (m: ModsState): boolean => m.ctrl || m.alt || m.shift || m.meta
 
-/** 长按开始连发的等待时间 */
-const REPEAT_DELAY = 400
-/** 连发间隔 */
-const REPEAT_INTERVAL = 70
-
 /** 手机端底部快捷键条上的单个键（粘连修饰键高亮） */
 export function MobileKey({
   label,
@@ -80,50 +76,28 @@ export function MobileKey({
   repeat?: boolean
   className?: string
 }) {
-  const holdTimer = useRef<number | null>(null)
-  const repeatTimer = useRef<number | null>(null)
-  /** 这一轮按下已经进入连发：用来吞掉松手时浏览器补发的那次 click */
-  const repeating = useRef(false)
   const onClickRef = useRef(onClick)
   onClickRef.current = onClick
+  const keyRepeat = useMemo(() => createMobileKeyRepeat(() => onClickRef.current()), [])
 
-  const clearTimers = useCallback(() => {
-    if (holdTimer.current !== null) {
-      window.clearTimeout(holdTimer.current)
-      holdTimer.current = null
+  useEffect(() => {
+    if (!repeat) return
+    const stop = (): void => keyRepeat.stop()
+    const onVisibilityChange = (): void => {
+      if (document.hidden) stop()
     }
-    if (repeatTimer.current !== null) {
-      window.clearInterval(repeatTimer.current)
-      repeatTimer.current = null
+    window.addEventListener('blur', stop)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      stop()
+      window.removeEventListener('blur', stop)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [])
+  }, [keyRepeat, repeat])
 
-  useEffect(() => clearTimers, [clearTimers])
-
-  const start = useCallback(() => {
-    clearTimers()
-    repeating.current = false
-    holdTimer.current = window.setTimeout(() => {
-      holdTimer.current = null
-      repeating.current = true
-      onClickRef.current()
-      if (repeat) {
-        repeatTimer.current = window.setInterval(() => onClickRef.current(), REPEAT_INTERVAL)
-      }
-    }, REPEAT_DELAY)
-  }, [clearTimers, repeat])
-
-  const stop = useCallback(() => {
-    clearTimers()
-  }, [clearTimers])
-
-  const handleClick = useCallback(() => {
-    if (repeating.current) {
-      repeating.current = false
-      return
-    }
-    onClickRef.current()
-  }, [])
+  const stop = useCallback((e: ReactPointerEvent<HTMLButtonElement>): void => {
+    keyRepeat.stop(e.pointerId)
+  }, [keyRepeat])
 
   /**
    * 按下时 `preventDefault()`，**别让按钮抢走终端的焦点**。
@@ -133,28 +107,30 @@ export function MobileKey({
    * 继续聚焦（键盘不动），原本没聚焦也不会被按钮或终端抢回来 —— 按键只发字节，不碰
    * 输入状态。`click` 不受影响（不是 compatibility mouse event）。
    */
-  const onPointerDown = repeat
-    ? (e: ReactPointerEvent<HTMLButtonElement>): void => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return
-        e.preventDefault()
-        start()
-      }
-    : (e: ReactPointerEvent<HTMLButtonElement>): void => e.preventDefault()
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (e.button !== 0 || !e.isPrimary) return
+    e.preventDefault()
+    if (repeat) {
+      // 按住期间稳定接收松手 / 取消，即使手指移到按钮外也不会漏掉结束事件。
+      e.currentTarget.setPointerCapture(e.pointerId)
+      keyRepeat.start(e.pointerId)
+    }
+  }
 
   return (
     <button
       type="button"
       aria-label={ariaLabel ?? label}
       aria-pressed={active}
-      onClick={repeat ? handleClick : onClick}
+      onClick={repeat ? (e) => keyRepeat.click(e.detail) : onClick}
       onPointerDown={onPointerDown}
       onPointerUp={repeat ? stop : undefined}
       onPointerLeave={repeat ? stop : undefined}
       onPointerCancel={repeat ? stop : undefined}
-      onContextMenu={repeat ? (e) => e.preventDefault() : undefined}
+      onLostPointerCapture={repeat ? stop : undefined}
+      onContextMenu={(e) => e.preventDefault()}
       className={cn(
-        'flex h-8 w-full min-w-0 select-none items-center justify-center px-0.5 text-xs font-medium transition-colors',
-        repeat && 'touch-manipulation',
+        'flex h-8 w-full min-w-0 touch-none select-none items-center justify-center px-0.5 text-xs font-medium transition-colors [-webkit-touch-callout:none]',
         className,
         active
           ? 'bg-primary text-primary-foreground'

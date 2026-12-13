@@ -39,7 +39,7 @@ export async function GET(request: Request) {
   const days = positiveInt(url.searchParams.get('days'), DEFAULT_DAYS, MAX_DAYS)
   const limit = positiveInt(url.searchParams.get('limit'), DEFAULT_LIMIT, MAX_LIMIT)
   try {
-    return Response.json(domain.aggregateUsage(days, limit))
+    return Response.json(await domain.aggregateUsage(days, limit))
   } catch (err) {
     return fail(err)
   }

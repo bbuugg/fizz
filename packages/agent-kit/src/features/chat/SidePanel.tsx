@@ -4,8 +4,8 @@
  * 右侧**多标签面板**：与根应用（dogi `features/agent/SidePanel.tsx`）同一套结构与交互。
  *
  * 面板本身不认识任何具体内容：终端 / 工作区文件 / 源代码管理都只是挂上来的一个标签，
- * 以后再加别的视图（日志、预览…）不用改这个组件。它只负责：可拖宽度、展开 / 收起动画、
- * 标签条（切换 + 关闭）、以及把内容**常挂载**住。
+ * 以后再加别的视图（日志、预览…）不用改这个组件。它负责：可拖宽度、展开 / 收起动画、
+ * 标签组与分栏布局、以及把内容**常挂载**住。
  *
  * 四条硬约束（都是踩出来的，与根应用一致）：
  * 1. 标签内容一律**常挂载**，非活动的用 `hidden` 藏起来 —— 终端卸载等于 xterm 重建、
@@ -36,32 +36,51 @@
  * 推出来（`userWidth === null`），所以它天生跟 scope 走 —— 换会话不会把上一个会话的状态
  * 带过来（那正是「切会话面板先撑满再弹回」的成因）。
  *
- * ## 标签可以拖拽重排
+ * ## 标签支持拖拽排序、分组与分栏
  *
- * 拖一颗标签到另一颗的左 / 右半边 = 插到它前 / 后（侧栏没有分组，所以主区域那套
- * before/inside/after 三档在这里收成两档）。顺序只报给调用方（`onReorder`），由它写回
- * 面板现场的 `tabOrder` —— 本组件自己不留顺序，也不切焦点。
+ * 标签两侧 = 同组排序或跨组移动，中间 = 并入目标组；拖到组内容四边 = 拆分出新栏。
+ * 分栏树与组归属在组件状态中维护，标签内容单独固定在一层渲染，移动分组时不卸载终端与编辑器。
+ * 平铺的标签顺序仍通过 `onReorder` 同步给调用方。
  *
  * ⚠️ 拖拽源用的是 `SIDE_TAB_TYPE`（见 `lib/dnd-context.ts`），**不能复用主区域的
  * `PANEL_TAB_TYPE`**：同一个 manager 上同 type 的话，把侧栏标签拖到主区域标签条上会被当成
- * 分组移动（`moveTab` 拿到一个不属于它的 key）。触摸端拖不动（HTML5 后端的限制，与主区域
- * 标签条同一取舍）。
+ * 分组移动（`moveTab` 拿到一个不属于它的 key）。触摸端不支持 HTML5 原生拖拽，与主区域
+ * 标签条同一取舍。
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useDrag, useDrop } from 'react-dnd'
-import { X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDrag, useDragLayer, useDrop } from 'react-dnd'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RefreshCw, Split, X } from 'lucide-react'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger
+} from '@fizz/ui/context-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { ResizeHandle } from '@fizz/agent-kit/shared/components/ResizeHandle'
+import { Splitter } from '@fizz/agent-kit/shared/components/PaneSplitter'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import {
+  groupZoneOf,
   horizontalRatio,
   SIDE_TAB_TYPE,
   useDndRef,
-  type SideTabDragItem
+  zoneOf,
+  type SideTabDragItem,
+  type TabDropZone,
+  type GroupDropZone
 } from '@fizz/agent-kit/shared/lib/dnd-context'
+import { activateTab, alignToTabs, groupOfTab, initialState, moveGroupToGroup, moveTabToGroup, reorderInGroup, splitTabToGroup, type PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
+import { collectGroupIds, firstGroupId, updateSizes, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { sideTabCloseKeys, type SideTabCloseAction } from '@fizz/agent-kit/features/chat/side-panel-actions'
 
 export interface SidePanelTab {
   /** 唯一 key，同时作为「活动标签」的标识 */
@@ -74,119 +93,402 @@ export interface SidePanelTab {
   /** 标签内容（常挂载；自己能撑满高度即可） */
   content: ReactNode
   /** 关闭该标签；不传则不显示关闭按钮 */
-  onClose?: () => void
+  onClose?: () => void | Promise<void>
+  /** 刷新该标签内容（调用方负责守卫与具体刷新语义） */
+  onReload?: () => void | Promise<void>
+  /** 内容刷新代号；remount 模式用于重建标签内容，signal 模式交给内容组件自行刷新 */
+  reloadNonce?: number
+  reloadMode?: 'remount' | 'signal'
   /** 未保存标记（图标左上角黄点，不占位） */
   dirty?: boolean
 }
-
-/** 拖拽落点：指针在目标标签左半 / 右半 → 插到它前 / 后 */
-type SideTabDropSide = 'before' | 'after'
 
 /**
  * 标签条上的**一颗可拖拽标签**。
  *
  * 抽成组件而不是在父层 `tabs.map` 里内联，是因为每颗标签都要自己持有 `useDrag` /
- * `useDrop`（落区高亮是**每颗**的状态）。语义上只有一件事：把它拖到另一颗的左 / 右半边
- * 就是插到那颗的前 / 后 —— 侧栏没有「分组」，所以主区域那套 before/inside/after 三档在这里
- * 收成两档。
+ * `useDrop`（落区高亮是**每颗**的状态）。两侧是排序落点，中间是并入目标组。
  *
- * ⚠️ 触摸端拖不动（HTML5 后端的限制，与主区域标签条同一取舍：那边靠右键菜单里的「移动 /
- * 分离」兜底）。侧栏标签没有右键菜单，手机上想换顺序暂时只能关掉重开。
+ * ⚠️ 触摸端拖不动（HTML5 后端的限制，与主区域标签条同一取舍）。右键菜单可关闭 / 刷新，
+ * 但不提供拖拽操作；触屏端仍可通过标签点击切换。
  */
 function SideTabItem({
   tab,
+  dragType,
   active,
   onActivate,
-  onReorder,
-  onElement
+  tabKeys,
+  onDropTab,
+  onCloseKeys,
+  onElement,
+  onMove,
+  otherGroups
 }: {
   tab: SidePanelTab
+  dragType: string
   active: boolean
   onActivate: () => void
-  onReorder: (fromKey: string, targetKey: string, at: SideTabDropSide) => void
+  onDropTab: (item: SideTabDragItem, targetKey: string, zone: TabDropZone) => void
+  tabKeys: string[]
+  onCloseKeys: (keys: string[]) => void
   /** 把节点交回父层：标签条的「把激活标签滚进视口」要用 */
   onElement: (el: HTMLDivElement | null) => void
+  onMove: (zone: GroupDropZone, targetGroupId?: string) => void
+  otherGroups: Array<{ id: string; label: string }>
 }) {
   const elRef = useRef<HTMLDivElement | null>(null)
-  const [side, setSide] = useState<SideTabDropSide | null>(null)
+  const [dropZone, setDropZone] = useState<TabDropZone | null>(null)
 
   /**
    * 回调走 ref：`useDrag` / `useDrop` 必须用「工厂函数 + 显式 deps」（见
    * `PanelTabItem` 的那段长注释），把每帧都是新引用的回调写进 deps 会让 handlerId
    * 漂掉、落点直接失效。
    */
-  const reorderRef = useRef(onReorder)
-  reorderRef.current = onReorder
+  const dropTabRef = useRef(onDropTab)
+  dropTabRef.current = onDropTab
 
   const [{ isDragging }, dragRef] = useDrag<SideTabDragItem, void, { isDragging: boolean }>(
     () => ({
-      type: SIDE_TAB_TYPE,
+      type: dragType,
       item: { key: tab.key },
       collect: (monitor) => ({ isDragging: monitor.isDragging() })
     }),
-    [tab.key]
+    [tab.key, dragType]
   )
 
   const [{ isOver }, dropRef] = useDrop<SideTabDragItem, void, { isOver: boolean }>(
     () => ({
-      accept: SIDE_TAB_TYPE,
+      accept: dragType,
       drop: (item, monitor) => {
         // 落点已被更内层的目标处理过就别重复
         if (monitor.didDrop()) return
-        setSide(null)
-        if (item.key === tab.key) return
-        // 落点按**松手那一刻**的指针位置重算，别用 hover 留下的 state（可能差一帧）
-        const at: SideTabDropSide = horizontalRatio(monitor, elRef.current) < 0.5 ? 'before' : 'after'
-        reorderRef.current(item.key, tab.key, at)
+        setDropZone(null)
+        if (!item.groupId && item.key === tab.key) return
+        dropTabRef.current(item, tab.key, zoneOf(horizontalRatio(monitor, elRef.current)))
       },
       hover: (item, monitor) => {
-        if (item.key === tab.key) {
-          setSide(null)
+        if (!item.groupId && item.key === tab.key) {
+          setDropZone(null)
           return
         }
-        setSide(horizontalRatio(monitor, elRef.current) < 0.5 ? 'before' : 'after')
+        const zone = zoneOf(horizontalRatio(monitor, elRef.current))
+        setDropZone(zone)
       },
       collect: (monitor) => ({ isOver: monitor.isOver() })
     }),
-    [tab.key]
+    [tab.key, dragType]
   )
 
   // 指针离开本标签时清掉落点提示（`hover` 只在指针仍在本标签上时触发）
   useEffect(() => {
-    if (!isOver) setSide(null)
+    if (!isOver) setDropZone(null)
   }, [isOver])
 
   const setRef = useDndRef<HTMLDivElement>(dragRef, dropRef, (node) => {
     elRef.current = node
     onElement(node)
   })
+  const tr = useT()
+  const close = (action: SideTabCloseAction): void => {
+    onCloseKeys(sideTabCloseKeys(tabKeys, tab.key, action))
+  }
 
   return (
-    <PanelTab
-      ref={setRef}
-      active={active}
-      label={tab.label}
-      title={tab.title}
-      icon={tab.icon}
-      onActivate={onActivate}
-      onClose={tab.onClose}
-      dirty={tab.dirty}
-      className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40')}
-    >
-      {/*
-        落点提示：插到左 / 右的一条 2px 主色竖线，画在标签**外侧**的间隙里（`-left-1` /
-        `-right-1`）—— 画在内侧会压住图标或关闭 ×，而且贴着圆角看着像标签自己长了条边。
-      */}
-      {side && (
-        <span
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
-            side === 'before' ? '-left-1' : '-right-1'
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <PanelTab
+          ref={setRef}
+          active={active}
+          label={tab.label}
+          title={tab.title}
+          icon={tab.icon}
+          onActivate={onActivate}
+          onClose={tab.onClose}
+          dirty={tab.dirty}
+          className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40', dropZone === 'inside' && 'ring-1 ring-primary/60')}
+        >
+          {/*
+            落点提示：插到左 / 右的一条 2px 主色竖线，画在标签**外侧**的间隙里（`-left-1` /
+            `-right-1`）—— 画在内侧会压住图标或关闭 ×，而且贴着圆角看着像标签自己长了条边。
+          */}
+          {(dropZone === 'before' || dropZone === 'after') && (
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
+                dropZone === 'before' ? '-left-1' : '-right-1'
+              )}
+            />
           )}
-        />
-      )}
-    </PanelTab>
+        </PanelTab>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-48">
+        {tabKeys.length > 1 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger><Split className="size-4" />{tr('拆分')}</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              <ContextMenuItem onSelect={() => onMove('up')}><ArrowUp className="size-4" />{tr('向上拆分')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => onMove('down')}><ArrowDown className="size-4" />{tr('向下拆分')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => onMove('left')}><ArrowLeft className="size-4" />{tr('向左拆分')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => onMove('right')}><ArrowRight className="size-4" />{tr('向右拆分')}</ContextMenuItem>
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        {otherGroups.length > 0 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>{tr('移动到组')}</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {otherGroups.map((group) => <ContextMenuItem key={group.id} onSelect={() => onMove('center', group.id)}>{group.label}</ContextMenuItem>)}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        <ContextMenuItem onSelect={() => void tab.onReload?.()}>
+          <RefreshCw className="size-4" />
+          {tr('刷新')}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => close('current')}>
+          <X className="size-4" />
+          {tr('关闭')}
+        </ContextMenuItem>
+        {tabKeys.length > 1 && (
+          <ContextMenuItem onSelect={() => close('others')}>
+            {tr('关闭其他标签')}
+          </ContextMenuItem>
+        )}
+        {otherGroups.length > 0 && (
+          <ContextMenuItem onSelect={() => onCloseKeys(tabKeys)}>{tr('关闭整个组')}</ContextMenuItem>
+        )}
+        {tabKeys.indexOf(tab.key) > 0 && (
+          <ContextMenuItem onSelect={() => close('left')}>
+            {tr('关闭左侧标签')}
+          </ContextMenuItem>
+        )}
+        {tabKeys.indexOf(tab.key) < tabKeys.length - 1 && (
+          <ContextMenuItem onSelect={() => close('right')}>
+            {tr('关闭右侧标签')}
+          </ContextMenuItem>
+        )}
+        {tabKeys.length > 1 && (
+          <ContextMenuItem onSelect={() => close('all')}>
+            {tr('关闭全部标签')}
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+function SidePanelGroup({
+  dragType,
+  groupId,
+  group,
+  tabs,
+  onSelect,
+  onDropTab,
+  onDropGroup,
+  onCloseKeys,
+  tabElRefs,
+  onCollapse,
+  onContentHost,
+  otherGroups,
+  focused,
+  visible
+}: {
+  dragType: string
+  groupId: string
+  group: PanelState['groups'][string]
+  tabs: SidePanelTab[]
+  onSelect: (key: string) => void
+  onDropTab: (item: SideTabDragItem, targetKey: string, zone: TabDropZone) => void
+  onDropGroup: (item: SideTabDragItem, groupId: string, zone: GroupDropZone) => void
+  onCloseKeys: (keys: string[]) => void
+  tabElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>
+  onCollapse?: () => void
+  onContentHost: (groupId: string, node: HTMLDivElement | null) => void
+  otherGroups: Array<{ id: string; label: string }>
+  focused: boolean
+  visible: boolean
+}) {
+  const tr = useT()
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const dropGroupLatest = useRef(onDropGroup)
+  dropGroupLatest.current = onDropGroup
+  const [dropZone, setDropZone] = useState<GroupDropZone | null>(null)
+  const [{ isOver }, bodyDropRef] = useDrop<SideTabDragItem, void, { isOver: boolean }>(
+    () => ({
+      accept: dragType,
+      drop: (item, monitor) => {
+        if (monitor.didDrop()) return
+        const rect = bodyRef.current?.getBoundingClientRect()
+        const point = monitor.getClientOffset()
+        if (!rect || !point) return
+        dropGroupLatest.current(item, groupId, groupZoneOf(rect, point.x, point.y))
+        setDropZone(null)
+      },
+      hover: (_item, monitor) => {
+        const rect = bodyRef.current?.getBoundingClientRect()
+        const point = monitor.getClientOffset()
+        if (rect && point) setDropZone(groupZoneOf(rect, point.x, point.y))
+      },
+      collect: (monitor) => ({ isOver: monitor.isOver() })
+    }),
+    [groupId, dragType]
+  )
+  const setBodyRef = useDndRef<HTMLDivElement>(bodyDropRef, (node) => {
+    bodyRef.current = node
+  })
+  const [, groupDragRef] = useDrag<SideTabDragItem, void>(() => ({
+    type: dragType,
+    item: { key: group.tabIds[0] ?? '', groupId },
+    canDrag: group.tabIds.length > 0
+  }), [dragType, groupId, group.tabIds[0], group.tabIds.length])
+  const setStripRef = useDndRef<HTMLDivElement>(groupDragRef)
+  useEffect(() => {
+    if (!isOver) setDropZone(null)
+  }, [isOver])
+  const groupTabs = group.tabIds.flatMap((key) => {
+    const tab = tabs.find((candidate) => candidate.key === key)
+    return tab ? [tab] : []
+  })
+  const contentHostRef = useCallback((node: HTMLDivElement | null) => {
+    onContentHost(groupId, node)
+  }, [groupId, onContentHost])
+
+  useEffect(() => {
+    if (!group.activeTabId) return
+    const el = tabElRefs.current.get(group.activeTabId)
+    const strip = bodyRef.current?.querySelector<HTMLElement>('[data-side-tab-strip]')
+    if (!el || !strip) return
+    const stripRect = strip.getBoundingClientRect()
+    const tabRect = el.getBoundingClientRect()
+    if (tabRect.left < stripRect.left) strip.scrollLeft += tabRect.left - stripRect.left
+    else if (tabRect.right > stripRect.right) strip.scrollLeft += tabRect.right - stripRect.right
+  }, [group.activeTabId, tabElRefs, visible])
+
+  return (
+    <div
+      ref={setBodyRef}
+      className={cn('relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isOver && 'ring-1 ring-inset ring-primary/40')}
+    >
+      <div className={cn('relative z-10 flex h-9 shrink-0 items-center gap-1 px-2', focused && 'bg-background')}>
+        <div ref={setStripRef} data-side-tab-strip className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+          {groupTabs.map((tab) => (
+            <SideTabItem
+              key={tab.key}
+              tab={tab}
+              dragType={dragType}
+              active={tab.key === group.activeTabId}
+              onActivate={() => onSelect(tab.key)}
+              onDropTab={onDropTab}
+              onMove={(zone, targetGroupId) => onDropGroup({ key: tab.key }, targetGroupId ?? groupId, zone)}
+              otherGroups={otherGroups}
+              tabKeys={group.tabIds}
+              onCloseKeys={onCloseKeys}
+              onElement={(el) => {
+                if (el) tabElRefs.current.set(tab.key, el)
+                else tabElRefs.current.delete(tab.key)
+              }}
+            />
+          ))}
+        </div>
+        {onCollapse && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={tr('收起面板')}
+                title={tr('收起面板')}
+                className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                onClick={onCollapse}
+              >
+                <X className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{tr('收起面板')}</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+      <div
+        ref={contentHostRef}
+        className="relative min-h-0 flex-1 overflow-hidden"
+      >
+        {/*
+          落区提示：四边 = **半格**高亮块（与 `PanelGroupView` 同一套样式）。
+          不能画成 1/4 —— 拆分落值永远是 1:1，提示画四分之一会让人以为会按 1:3 分
+          （用户报过「上下分栏，分割线却偏上」：其实那条线只是这个提示的下沿）。
+        */}
+        {dropZone && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-20">
+            {dropZone === 'center' ? (
+              <div className="absolute inset-0 rounded-lg ring-2 ring-primary/40 ring-inset" />
+            ) : (
+              <div
+                className={cn(
+                  'absolute rounded-lg bg-primary/10 ring-2 ring-primary/40 ring-inset',
+                  dropZone === 'left' && 'inset-y-0 left-0 w-1/2',
+                  dropZone === 'right' && 'inset-y-0 right-0 w-1/2',
+                  dropZone === 'up' && 'inset-x-0 top-0 h-1/2',
+                  dropZone === 'down' && 'inset-x-0 bottom-0 h-1/2'
+                )}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SidePanelContentSlot({
+  tab,
+  rect,
+  active,
+  dragging,
+  onFocus
+}: {
+  tab: SidePanelTab
+  rect?: { left: number; top: number; width: number; height: number }
+  active: boolean
+  dragging: boolean
+  onFocus: () => void
+}) {
+  return (
+    <div
+      className={cn('absolute overflow-hidden', !active && 'hidden')}
+      onPointerDownCapture={onFocus}
+      onFocusCapture={onFocus}
+      style={rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height, pointerEvents: active && !dragging ? 'auto' : 'none' } : { display: 'none' }}
+    >
+      {tab.content}
+    </div>
+  )
+}
+
+function SidePanelPane({
+  node,
+  renderGroup,
+  onResize,
+  onDraggingChange
+}: {
+  node: PaneNode
+  renderGroup: (groupId: string) => ReactNode
+  onResize: (splitId: string, sizes: number[]) => void
+  onDraggingChange: (dragging: boolean) => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  if (node.type === 'leaf') return <div className="flex min-h-0 min-w-0 flex-1">{renderGroup(node.groupId)}</div>
+  return (
+    <div ref={containerRef} className={cn('flex min-h-0 min-w-0 flex-1', node.direction === 'row' ? 'flex-row' : 'flex-col')}>
+      {node.children.map((child, index) => (
+        <Fragment key={child.id}>
+          <div className="flex min-h-0 min-w-0" style={{ flexGrow: node.sizes[index] ?? 1, flexBasis: 0 }}>
+            <SidePanelPane node={child} renderGroup={renderGroup} onResize={onResize} onDraggingChange={onDraggingChange} />
+          </div>
+          {index < node.children.length - 1 && <Splitter split={node} index={index} containerRef={containerRef} onResize={onResize} onDraggingChange={onDraggingChange} />}
+        </Fragment>
+      ))}
+    </div>
   )
 }
 
@@ -230,6 +532,7 @@ export function useContainerWidth(): [React.RefCallback<HTMLDivElement>, number]
 export function SidePanel({
   open,
   tabs,
+  onCloseKeys,
   activeKey,
   onSelect,
   onCollapse,
@@ -242,6 +545,8 @@ export function SidePanel({
   /** 是否展开：收起只把宽度裁到 0，标签一个不关、内容全部保留 */
   open: boolean
   tabs: SidePanelTab[]
+  /** 批量关闭入口；调用方按标签逐个执行关闭守卫 */
+  onCloseKeys: (keys: string[]) => void
   /** 活动标签 key（展开时才有意义） */
   activeKey: string | null
   onSelect: (key: string) => void
@@ -250,8 +555,8 @@ export function SidePanel({
   /**
    * 拖拽重排：把 `fromKey` 挪到 `targetKey` 的前 / 后。
    *
-   * 不传 = 标签不可拖（顺序只由打开先后决定）。顺序落盘在面板现场的 `tabOrder` 里，
-   * 所以「按会话各记一份」是天然的 —— 刷新后标签本来就是新的，不需要跨刷新保留。
+   * 不传时分组内仍可拖拽排序 / 分栏；只是不会同步更新调用方的平铺 `tabOrder`。
+   * 当前排序属于内存中的面板现场，刷新后由调用方传入的标签顺序重新初始化。
    */
   onReorder?: (fromKey: string, targetKey: string, at: 'before' | 'after') => void
   /** 内容区实测宽度：算默认宽度与拖拽上限 */
@@ -278,6 +583,9 @@ export function SidePanel({
   className?: string
 }) {
   const isMobile = useIsMobile()
+  // 多个对话可同时分屏；files / browser 等 key 在各 SidePanel 中重复，不能只按 key 隔离。
+  const panelId = useId()
+  const dragType = `${SIDE_TAB_TYPE}/${panelId}`
   /**
    * 用户为**这个 scope** 拖过的宽度；`null` = 没拖过（展开时按容器一半给）。
    *
@@ -288,8 +596,26 @@ export function SidePanel({
    * 天然不串。
    */
   const userWidth = usePanelWidth(scope)
+  const [panelState, setPanelState] = useState<PanelState>(() => initialState(tabs.map((tab) => tab.key)))
+  const keysSignature = JSON.stringify(tabs.map((tab) => tab.key))
+  const tabKeys = useMemo<string[]>(() => JSON.parse(keysSignature), [keysSignature])
+  const aligned = useMemo(() => alignToTabs(panelState, tabKeys), [panelState, tabKeys])
+  useEffect(() => {
+    setPanelState((current) => {
+      const next = alignToTabs(current, tabKeys)
+      return activeKey ? activateTab(next, activeKey) : next
+    })
+  }, [activeKey, tabKeys])
+  const selectTab = (key: string): void => {
+    setPanelState((current) => activateTab(alignToTabs(current, tabKeys), key))
+    onSelect(key)
+  }
+  const changePanelState = (update: (current: PanelState) => PanelState): void => {
+    setPanelState((current) => update(alignToTabs(current, tabKeys)))
+  }
   /** 正在拖动：拖动期间关掉宽度过渡（见文件头约束 3） */
   const [dragging, setDragging] = useState(false)
+  const [resizingSplit, setResizingSplit] = useState(false)
 
   /**
    * 上一次渲染的容器宽度。ref **只在 effect 里推进**（渲染期不写 ref）：于是「本次提交
@@ -334,35 +660,117 @@ export function SidePanel({
     setPanelWidth(scope, next)
   }
 
-  /** 标签条（横向滚动容器）与每个标签元素的 ref：用来把激活的标签滚进视口 */
-  const tabStripRef = useRef<HTMLDivElement | null>(null)
+  /** 每颗标签的元素 ref：各组的活动标签要滚回自己的可视区域 */
   const tabElRefs = useRef(new Map<string, HTMLDivElement>())
-
-  /**
-   * 激活的标签若被横向滚出视口，把它滚回可见。
-   *
-   * 最典型的触发：标签开了一长排，从左侧会话栏 / 对话里的入口点回一个**早就开着、但标签
-   * 没露出来**的标签 —— 只有标签条自己滚过去，界面才不会看起来像「点了没反应」。
-   *
-   * 手法与 `FilesPanel` 同一份：只改标签条自己的 `scrollLeft`，**不用 `scrollIntoView`**
-   * （它会把外层纵向滚动容器一起带走 —— 这里外面还套着可拖宽的 `ResizablePanel`）。
-   *
-   * `open` / `parked` 也在依赖里：面板收起（宽度裁到 0）或停放（`display:none`）期间挂出
-   * 一个标签，等它重新可见后同样要滚进来 —— 那两种状态下量到的宽度都是 0，滚了也没意义。
-   */
-  useEffect(() => {
-    if (!activeKey) return
-    const strip = tabStripRef.current
-    const el = tabElRefs.current.get(activeKey)
-    if (!strip || !el || strip.clientWidth === 0) return
-    const stripRect = strip.getBoundingClientRect()
-    const elRect = el.getBoundingClientRect()
-    if (elRect.left < stripRect.left) {
-      strip.scrollTo({ left: strip.scrollLeft + (elRect.left - stripRect.left), behavior: 'smooth' })
-    } else if (elRect.right > stripRect.right) {
-      strip.scrollTo({ left: strip.scrollLeft + (elRect.right - stripRect.right), behavior: 'smooth' })
+  const panelRootRef = useRef<HTMLDivElement | null>(null)
+  const contentHostsRef = useRef(new Map<string, HTMLDivElement>())
+  const [contentRects, setContentRects] = useState<Record<string, { left: number; top: number; width: number; height: number }>>({})
+  const registerContentHost = useCallback((groupId: string, node: HTMLDivElement | null): void => {
+    if (node) contentHostsRef.current.set(groupId, node)
+    else contentHostsRef.current.delete(groupId)
+  }, [])
+  useLayoutEffect(() => {
+    const root = panelRootRef.current
+    if (!root) return
+    const measure = (): void => {
+      const rootRect = root.getBoundingClientRect()
+      const next: typeof contentRects = {}
+      for (const [groupId, host] of contentHostsRef.current) {
+        const rect = host.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) continue
+        next[groupId] = {
+          left: rect.left - rootRect.left - root.clientLeft,
+          top: rect.top - rootRect.top - root.clientTop,
+          width: rect.width,
+          height: rect.height
+        }
+      }
+      setContentRects((previous) => {
+        const keys = Object.keys(next)
+        if (keys.length === Object.keys(previous).length && keys.every((key) => {
+          const a = next[key]
+          const b = previous[key]
+          return b && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5
+        })) return previous
+        return next
+      })
     }
-  }, [activeKey, open, parked])
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    for (const host of contentHostsRef.current.values()) observer.observe(host)
+    measure()
+    return () => observer.disconnect()
+   }, [aligned.layout, open, parked])
+  const dropTab = (item: SideTabDragItem, targetKey: string, zone: TabDropZone): void => {
+    const targetGroup = Object.values(aligned.groups).find((group) => group.tabIds.includes(targetKey))
+    if (!targetGroup || !groupOfTab(aligned, item.key)) return
+    if (item.groupId) {
+      dropIntoGroup(item, targetGroup.id, 'center')
+      return
+    }
+    if (item.key === targetKey) return
+    if (zone === 'inside') {
+      const sourceGroupId = groupOfTab(aligned, item.key)
+      changePanelState((current) => sourceGroupId === targetGroup.id
+        ? activateTab(current, item.key)
+        : moveTabToGroup(current, item.key, targetGroup.id))
+      if (sourceGroupId !== targetGroup.id) {
+        const lastKey = targetGroup.tabIds[targetGroup.tabIds.length - 1]
+        if (lastKey && lastKey !== item.key) onReorder?.(item.key, lastKey, 'after')
+      }
+      selectTab(item.key)
+      return
+    }
+    const sourceGroupId = groupOfTab(aligned, item.key)
+    if (sourceGroupId === targetGroup.id) {
+      const idx = targetGroup.tabIds.indexOf(targetKey) + (zone === 'after' ? 1 : 0)
+      changePanelState((current) => reorderInGroup(current, targetGroup.id, item.key, idx))
+    } else {
+      const idx = targetGroup.tabIds.indexOf(targetKey) + (zone === 'after' ? 1 : 0)
+      changePanelState((current) => moveTabToGroup(current, item.key, targetGroup.id, idx))
+    }
+    selectTab(item.key)
+    // Keep legacy caller order in sync when supplied; caller continues to own the tab inventory.
+    onReorder?.(item.key, targetKey, zone === 'before' ? 'before' : 'after')
+  }
+
+  const dropIntoGroup = (item: SideTabDragItem, groupId: string, zone: GroupDropZone): void => {
+    const sourceGroupId = groupOfTab(aligned, item.key)
+    if (!sourceGroupId) return
+    if (item.groupId) {
+      if (item.groupId === groupId) return
+      const moving = aligned.groups[item.groupId]
+      if (!moving) return
+      changePanelState((current) => moveGroupToGroup(current, item.groupId!, groupId, zone))
+      if (moving.activeTabId) selectTab(moving.activeTabId)
+      return
+    }
+    if (sourceGroupId === groupId && zone === 'center') {
+      changePanelState((current) => activateTab(current, item.key))
+      selectTab(item.key)
+      return
+    }
+    if (zone === 'center') {
+      changePanelState((current) => moveTabToGroup(current, item.key, groupId))
+    } else {
+      changePanelState((current) => splitTabToGroup(current, item.key, groupId, zone))
+    }
+    selectTab(item.key)
+    const target = aligned.groups[groupId]
+    const at = target?.tabIds[target.tabIds.length - 1]
+    if (at && at !== item.key) onReorder?.(item.key, at, 'after')
+  }
+
+  const resizeSplit = (splitId: string, sizes: number[]): void => {
+    setPanelState((current) => ({ ...current, layout: updateSizes(current.layout, splitId, sizes) }))
+  }
+  /**
+   * 拖拽标签时让内容层让开指针，保证拖到组车身时不会被 iframe / webview 吞掉 dragover。
+   * 与主区域 PanelContentLayer 使用同一个全局 monitor 约定。
+   */
+  const draggingTab = useDragLayer(
+    (monitor) => monitor.isDragging() && String(monitor.getItemType()).startsWith(`${SIDE_TAB_TYPE}/`)
+  )
 
   return (
     // 停放中的面板整体 `hidden`（display:none）：不占位、不渲染，但组件不卸载
@@ -406,59 +814,60 @@ export function SidePanel({
         {/* 内容区固定宽度：外层只裁剪、不动里面的排版（见文件头约束 2）。
             覆盖形态下它铺满整个容器，左边框会变成一条贴在屏幕边缘的多余竖线 —— 那时不给。 */}
         <div
+          ref={panelRootRef}
           style={{ width }}
           className={cn(
-            'flex h-full flex-col bg-surface-1 shadow-2xl',
+            'relative flex h-full flex-col overflow-hidden bg-surface-1 shadow-2xl',
             !overlay && 'border-l border-border/70'
           )}
         >
-          {/* 标签条：左边各标签（图标 + 短名 + 悬停出现的关闭），右边收起面板 */}
-          <div className="flex h-9 shrink-0 items-center gap-1 px-2">
-            {/*
-              标签多了要**横向滚动**，不能把它们一起压窄：标签本身 `shrink-0`，滚动交给
-              这一层（与主区域 `PanelView` 的标签条同一口径）。右侧收起按钮在滚动区之外，
-              始终固定在行尾。
-            */}
-            <div
-              ref={tabStripRef}
-              className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
-            >
-              {tabs.map((tab) => (
-                <SideTabItem
-                  key={tab.key}
-                  tab={tab}
-                  active={tab.key === activeKey}
-                  onActivate={() => onSelect(tab.key)}
-                  onReorder={onReorder ?? (() => {})}
-                  onElement={(el) => {
-                    if (el) tabElRefs.current.set(tab.key, el)
-                    else tabElRefs.current.delete(tab.key)
-                  }}
-                />
-              ))}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <SidePanelPane
+              node={aligned.layout}
+              onResize={resizeSplit}
+              onDraggingChange={setResizingSplit}
+              renderGroup={(groupId) => {
+                const group = aligned.groups[groupId]
+                if (!group) return null
+                return (
+                  <SidePanelGroup
+                    dragType={dragType}
+                    groupId={groupId}
+                    group={group}
+                    tabs={tabs}
+                    onSelect={selectTab}
+                    onDropTab={dropTab}
+                    onDropGroup={dropIntoGroup}
+                    onCloseKeys={onCloseKeys}
+                    tabElRefs={tabElRefs}
+                    onContentHost={registerContentHost}
+                    focused={groupId === aligned.activeGroupId}
+                    visible={open && !parked}
+                    otherGroups={collectGroupIds(aligned.layout).filter((id) => id !== groupId).map((id) => ({
+                      id,
+                      label: aligned.groups[id].tabIds.map((key) => tabs.find((tab) => tab.key === key)?.label ?? key).join(' · ')
+                    }))}
+                    onCollapse={groupId === firstGroupId(aligned.layout) ? onCollapse : undefined}
+                  />
+                )
+              }}
+            />
+            <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+              {tabs.map((tab) => {
+                const groupId = groupOfTab(aligned, tab.key)
+                const group = groupId ? aligned.groups[groupId] : undefined
+                return (
+                  <SidePanelContentSlot
+                    key={`${tab.key}:${tab.reloadMode === 'remount' ? tab.reloadNonce ?? 0 : 0}`}
+                    tab={tab}
+                    rect={groupId ? contentRects[groupId] : undefined}
+                    active={Boolean(group && group.activeTabId === tab.key)}
+                    dragging={draggingTab || dragging || resizingSplit}
+                    onFocus={() => selectTab(tab.key)}
+                  />
+                )
+              })}
             </div>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="收起面板"
-                  title="收起面板"
-                  className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
-                  onClick={onCollapse}
-                >
-                  <X className="size-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">收起面板</TooltipContent>
-            </Tooltip>
-          </div>
-          {/* 内容区：所有标签都挂在这里，非活动的藏起来但**不卸载**（见文件头约束 1） */}
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {tabs.map((tab) => (
-              <div key={tab.key} className={cn('h-full', tab.key !== activeKey && 'hidden')}>
-                {tab.content}
-              </div>
-            ))}
           </div>
         </div>
       </div>

@@ -14,9 +14,11 @@
  * | 新建文件 / 文件夹 / 重命名 / 批量重命名 | 批量重命名 -> `名字 (1).ext`、`名字 (2).ext`… |
  * | 删除 → 回收站 / 彻底删除 / 还原 / 清空 | 回收站是**自己的**（数据目录下），不用系统回收站 |
  * | 上传（文件 / 文件夹，拖拽） | JSON + base64（desktop 的 IPC 桥只认字符串，见 AGENTS.md） |
+ * | 远程下载（输入链接） | 服务端直接拉到当前目录；大文件走后台任务（状态栏可取消） |
  * | 下载（文件 / 目录） | 目录由服务端现场打 zip |
  * | 压缩（zip）/ 解压（zip / tar / tar.gz / gz） | 解压挡 zip-slip；xz / bz2 / 7z / rar 不支持 |
- * | 预览 | 图片 / 视频 / 音频 / PDF / 压缩包目录 / 文本（可就地编辑） |
+ * | 预览 | 图片 / 视频 / 音频 / PDF / 压缩包目录 / 文本（markdown / html 渲染、源码只读 Monaco） |
+ * | 编辑 | 文本 / 代码 / markdown / html / svg 用 Monaco 编辑，支持源码 / 预览切换与 Ctrl+S |
  * | Office 预览 | **不做**（要 LibreOffice 转码），给下载与「本机应用打开」两条路 |
  *
  * ## 这一层只管「画」
@@ -56,15 +58,19 @@ import {
   Eye,
   EyeOff,
   FileArchive,
+  FilePenLine,
   FilePlus2,
   FolderDown,
   FolderInput,
+  FolderOpen,
   FolderPlus,
+  Globe,
   HardDrive,
   Home,
   Info,
   LayoutGrid,
   List,
+  ListChecks,
   ListOrdered,
   Loader2,
   Pencil,
@@ -97,12 +103,15 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
   CompressDialog,
   ConfirmDialog,
+  DownloadUrlDialog,
   ExtractDialog,
   NameDialog,
   PropertiesDialog
 } from '@fizz/agent-kit/features/file-manager/FileDialogs'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
+import { FileEditorDialog } from '@fizz/agent-kit/features/file-manager/FileEditorDialog'
 import {
+  canEditText,
   formatSize,
   formatTime,
   iconOf,
@@ -370,6 +379,7 @@ function ItemMenuItems({
   entry,
   targets,
   onPreview,
+  onEdit,
   onRename,
   onCopy,
   onCut,
@@ -385,6 +395,7 @@ function ItemMenuItems({
   /** 这一项动作要作用的路径（右键的那个一定包含；多选时是整批） */
   targets: string[]
   onPreview: () => void
+  onEdit: () => void
   onRename: () => void
   onCopy: () => void
   onCut: () => void
@@ -397,10 +408,20 @@ function ItemMenuItems({
   onProperties: () => void
 }): React.JSX.Element {
   const isArchive = !entry.isDir && kindOf(entry.name, false) === 'archive'
+  const editable = !entry.isDir && canEditText(entry.name, kindOf(entry.name, false))
   const many = targets.length > 1
   return (
     <>
-      <ContextMenuItem onSelect={onPreview}>{entry.isDir ? '打开' : '预览'}</ContextMenuItem>
+      <ContextMenuItem onSelect={onPreview}>
+        {entry.isDir ? <FolderOpen className="size-3.5" /> : <Eye className="size-3.5" />}
+        {entry.isDir ? '打开' : '预览'}
+      </ContextMenuItem>
+      {editable ? (
+        <ContextMenuItem onSelect={onEdit}>
+          <FilePenLine className="size-3.5" />
+          编辑
+        </ContextMenuItem>
+      ) : null}
       <ContextMenuSeparator />
       {/* 重命名是单条动作：多选时不给（批量重命名在操作栏 / 选中后右键仍是这一项） */}
       <ContextMenuItem onSelect={onRename} disabled={many}>
@@ -494,6 +515,7 @@ function BlankMenuItems({
           刷新
         </ContextMenuItem>
         <ContextMenuItem onSelect={onSelectAll} disabled={!trashCount}>
+          <ListChecks className="size-3.5" />
           全选
         </ContextMenuItem>
         <ContextMenuSeparator />
@@ -523,7 +545,10 @@ function BlankMenuItems({
         <RefreshCw className="size-3.5" />
         刷新
       </ContextMenuItem>
-      <ContextMenuItem onSelect={onSelectAll}>全选</ContextMenuItem>
+      <ContextMenuItem onSelect={onSelectAll}>
+        <ListChecks className="size-3.5" />
+        全选
+      </ContextMenuItem>
       <ContextMenuItem onSelect={onToggleHidden}>
         {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
         {showHidden ? '不显示隐藏文件' : '显示隐藏文件'}
@@ -586,9 +611,11 @@ export function FileManagerPanel(): React.JSX.Element {
     null | { kind: 'delete' | 'delete-forever' | 'empty-trash' | 'delete-trash'; paths?: string[]; ids?: string[] }
   >(null)
   const [compressOpen, setCompressOpen] = useState(false)
+  const [downloadUrlOpen, setDownloadUrlOpen] = useState(false)
   const [extractEntry, setExtractEntry] = useState<FmEntry | null>(null)
   const [propsEntry, setPropsEntry] = useState<FmEntry | null>(null)
   const [previewEntry, setPreviewEntry] = useState<FmEntry | null>(null)
+  const [editorEntry, setEditorEntry] = useState<FmEntry | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const dirInputRef = useRef<HTMLInputElement | null>(null)
@@ -885,6 +912,7 @@ export function FileManagerPanel(): React.JSX.Element {
           entry={entry}
           targets={targets}
           onPreview={() => openEntry(entry)}
+          onEdit={() => setEditorEntry(entry)}
           onRename={() => setNameDialog({ kind: 'rename', entry })}
           onCopy={() => fm.copySelection(targets)}
           onCut={() => fm.cutSelection(targets)}
@@ -923,9 +951,9 @@ export function FileManagerPanel(): React.JSX.Element {
   const menuItems = renderMenuItems()
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="@container/file-manager flex h-full min-h-0 flex-col bg-background">
       {/* ---------- 工具栏 ---------- */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-2 py-1.5">
+      <div className="flex flex-wrap shrink-0 items-center gap-1 px-2 py-1.5 @2xl/file-manager:flex-nowrap">
         <ToolButton icon={<ArrowLeft className="size-4" />} label="后退" onClick={fm.back} disabled={!fm.canBack || inTrash} />
         <ToolButton icon={<ArrowRight className="size-4" />} label="前进" onClick={fm.forward} disabled={!fm.canForward || inTrash} />
         <ToolButton icon={<ArrowUp className="size-4" />} label="上一级" onClick={fm.goUp} disabled={!fm.canUp || inTrash} />
@@ -980,7 +1008,7 @@ export function FileManagerPanel(): React.JSX.Element {
         />
 
         {/* 面包屑（可点，横向溢出时自己滚） */}
-        <div className="mx-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto rounded-md bg-secondary/60 px-2 py-1">
+        <div className="mx-0 flex basis-full min-w-24 flex-1 items-center gap-0.5 overflow-x-auto rounded-md bg-secondary/60 px-2 py-1 @2xl/file-manager:basis-auto @2xl/file-manager:mx-1">
           {inTrash ? (
             <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium">
               <Trash2 className="size-3.5 text-amber-500" />
@@ -1084,6 +1112,11 @@ export function FileManagerPanel(): React.JSX.Element {
                   <DropdownMenuItem onSelect={pickDir}>
                     <FolderDown className="size-3.5" />
                     上传文件夹
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setDownloadUrlOpen(true)}>
+                    <Globe className="size-3.5" />
+                    远程下载
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1245,7 +1278,7 @@ export function FileManagerPanel(): React.JSX.Element {
           <div
             ref={containerRef}
             tabIndex={0}
-            className="relative min-h-0 flex-1 overflow-auto outline-none select-none"
+            className="relative min-h-0 flex-1 overflow-auto outline-none"
             onKeyDown={onKeyDown}
             onPointerDown={onContentPointerDown}
             onPointerMove={onContentPointerMove}
@@ -1592,9 +1625,29 @@ export function FileManagerPanel(): React.JSX.Element {
         }}
       />
 
+      <DownloadUrlDialog
+        open={downloadUrlOpen}
+        dirPath={fm.path}
+        onOpenChange={setDownloadUrlOpen}
+        onConfirm={(url, name) => void fm.downloadUrl(url, name)}
+      />
+
       <PropertiesDialog entry={propsEntry} onClose={() => setPropsEntry(null)} />
 
-      <FilePreviewDialog entry={previewEntry} onClose={() => setPreviewEntry(null)} />
+      <FilePreviewDialog
+        entry={previewEntry}
+        onClose={() => setPreviewEntry(null)}
+        onEdit={(target) => {
+          setPreviewEntry(null)
+          setEditorEntry(target)
+        }}
+      />
+
+      <FileEditorDialog
+        entry={editorEntry}
+        onClose={() => setEditorEntry(null)}
+        onSaved={() => fm.reload({ silent: true })}
+      />
     </div>
   )
 }
@@ -1646,4 +1699,3 @@ function TrashRow({
     </div>
   )
 }
-

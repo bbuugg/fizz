@@ -58,17 +58,30 @@ function CommandDialog({
     <Dialog
       {...props}
       onOpenChange={(open, eventDetails) => {
-        onOpenChange?.(open)
-        if (open || eventDetails.reason !== "escape-key" || !onEscapeKeyDown) return
-        const event = eventDetails.event as KeyboardEvent
-        const original = event.preventDefault.bind(event)
-        let prevented = false
-        event.preventDefault = () => {
-          prevented = true
-          original()
+        /*
+          Esc 先交给 `onEscapeKeyDown` 判：**它先决定「关不关」，再通知宿主**
+          —— 顺序反了（先 `onOpenChange`）时宿主已经把受控 `open` 置 false，
+          二级页再 `preventDefault()` 也拦不住，面板会直接关掉（2026-12 用户报
+          「进入下级后按 Esc 直接关了面板」）。
+
+          Base UI 的关闭走 Root 的 `onOpenChange`（reason 为 `escape-key`），
+          回调里对原生事件 `preventDefault()` 等于 `eventDetails.cancel()` —— 弹层不关。
+        */
+        if (!open && eventDetails.reason === 'escape-key' && onEscapeKeyDown) {
+          const event = eventDetails.event as KeyboardEvent
+          const original = event.preventDefault.bind(event)
+          let prevented = false
+          event.preventDefault = () => {
+            prevented = true
+            original()
+          }
+          onEscapeKeyDown(event)
+          if (prevented) {
+            eventDetails.cancel()
+            return
+          }
         }
-        onEscapeKeyDown(event)
-        if (prevented) eventDetails.cancel()
+        onOpenChange?.(open)
       }}
     >
       <DialogHeader className="sr-only">
@@ -86,6 +99,14 @@ function CommandDialog({
         */
         className={cn("top-[10vh] translate-y-0 overflow-hidden p-0", className)}
         showCloseButton={showCloseButton}
+        onFocus={(event) => {
+          // 换页卸载搜索框后，Base UI 会把焦点恢复到 Popup（下一帧还会再恢复一次）。
+          // Popup 在 cmdk 根外，↑↓ / Enter 到不了列表；把这种回退交回 cmdk，
+          // 不用延时抢焦点，也不接管 cmdk 的键盘导航。子控件已有焦点时不干预。
+          if (event.target === event.currentTarget) {
+            event.currentTarget.querySelector<HTMLElement>('[cmdk-root]')?.focus({ preventScroll: true })
+          }
+        }}
       >
         <Command
           // 搜索框的高 / 图标尺寸由 `CommandInput` 自己给，这里只调列表与分组的内边距。
@@ -227,7 +248,7 @@ function CommandItem({
          *    —— 比面板底色只亮一点点，选中行几乎看不出来（用户实测反馈）。
          *    subtle 落在 0.278，与侧栏选中行同一档，暗色下才分得清。
          */
-        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-primary-subtle data-[selected=true]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-primary-subtle data-[selected=true]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
       {...props}

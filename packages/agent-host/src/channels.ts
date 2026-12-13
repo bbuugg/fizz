@@ -20,6 +20,14 @@ export const AGENT_IPC = {
   openExternal: 'agent:system:openExternal',
   /** 系统默认程序打开本地路径（快捷功能 path） */
   openPath: 'agent:system:openPath',
+  /**
+   * 把一张 PNG 写进**系统剪贴板**（图片查看器右键「复制图片」用）。
+   *
+   * 走主进程 `clipboard.writeImage`：Electron 渲染进程的 `navigator.clipboard.write`
+   * 写 image/png 不可靠（text/html 能用、图进不去），系统剪贴板只有主进程能稳定写。
+   * 入参是**原始 PNG 字节**，渲染端不做 base64，结构化克隆直接传 Uint8Array。
+   */
+  copyImage: 'agent:clipboard:copyImage',
   /** 本机 PTY 终端（桌面端工作区内嵌终端用；web 走服务端 WS，不经 IPC） */
   ptyOpen: 'agent:pty:open',
   ptyWrite: 'agent:pty:write',
@@ -269,6 +277,11 @@ export interface AgentTransportBridge {
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>
   /** 用系统默认程序打开本地路径（文件夹 / 文件均可），失败返回 error */
   openPath(path: string): Promise<{ ok: boolean; error?: string }>
+  /**
+   * 把 PNG 字节写进系统剪贴板（主进程 `clipboard.writeImage`），失败返回 error。
+   * 渲染端写 image/png 不可靠，图片查看器的「复制图片」走这条。
+   */
+  copyImage(png: Uint8Array): Promise<{ ok: boolean; error?: string }>
   /** 打开一条 WebSocket（主进程侧建连；失败返回 error） */
   openWs(input: WsOpenRequest): Promise<WsOpenResult>
   /** 发一帧上行 */

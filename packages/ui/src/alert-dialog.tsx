@@ -4,6 +4,7 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
 
 import { Button } from "./button"
 import { orderDialogActions } from "./dialog-actions"
+import { useHeightTransition } from "./height-transition"
 import { useGlassPanel } from "./liquid-glass"
 import { asChildSlot } from "./polymorphic"
 
@@ -64,11 +65,14 @@ function AlertDialogContent({
 }: AlertDialogPrimitive.Popup.Props & {
   size?: "default" | "sm"
 }) {
+  const contentRef = React.useRef<HTMLDivElement | null>(null)
+  const attachContent = useHeightTransition(contentRef)
   const glass = useGlassPanel(props)
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Popup
+        ref={attachContent}
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(

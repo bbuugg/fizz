@@ -5,7 +5,7 @@
  * - **中文是源文案**，也是默认语言；英文走 `EN` 字典（key 就是中文原文）；
  * - 未翻译的条目自动回落到中文，新增界面文案不会因为漏翻而变成空白；
  * - 零 React / 零 Node 依赖：服务端工具描述与前端组件共用同一份 `t()`；
- * - 需要「中英成对」的静态长文案（工具描述 / 系统提示词）用 `tr(zh, en)`，不必进字典。
+ * - 界面文案使用 `t()`；模型提示词使用固定英文文案，不随界面语言变化。
  *
  * 语言是**进程级 / 页面级单例**：设置页改完立刻 `setLanguage`，订阅者重渲染；
  * 服务端在构建工具 / 提示词前从 `CoreData` 同步一次（见 `apps/server` 的启动段）。
@@ -27,6 +27,7 @@ const listeners = new Set<() => void>()
 export function getLanguage(): AppLanguage {
   return current
 }
+
 
 export function setLanguage(next: AppLanguage): void {
   const normalized = normalizeLanguage(next)

@@ -21,7 +21,6 @@ import {
   type SubagentSettings
 } from '@fizz/contracts/types'
 import type { ModelView } from '@fizz/contracts/agent-api'
-import { tr } from '@fizz/i18n'
 import { guardMutation, type MutationGuardDeps } from './project-tools'
 
 export interface SubagentToolsDeps extends MutationGuardDeps {
@@ -39,25 +38,22 @@ export const SUBAGENT_TOOLS = [
 
 const definitionFields = {
   name: z.string().trim().min(1).max(SUBAGENT_NAME_MAX)
-    .describe(tr('显示名称', 'Display name')),
+    .describe('Display name'),
   description: z.string().trim().min(1).max(SUBAGENT_DESCRIPTION_MAX)
-    .describe(tr('用途：写清什么任务应交给它，父模型据此决定是否派活', 'Purpose: explain which tasks should be delegated to it')),
+    .describe('Purpose: explain which tasks should be delegated to it'),
   instructions: z.string().max(SUBAGENT_INSTRUCTIONS_MAX).optional()
-    .describe(tr('系统提示词补充；空字符串清除（内置项恢复默认指令）', 'Additional system instructions; an empty string clears them (built-ins restore default instructions)')),
+    .describe('Additional system instructions; an empty string clears them (built-ins restore default instructions)'),
   tools: z.array(z.enum(SUBAGENT_TOOL_KEYS))
-    .describe(tr('工具白名单，整份替换；[] 表示不给工具', 'Tool allowlist, replaced as a whole; [] grants no tools'))
+    .describe('Tool allowlist, replaced as a whole; [] grants no tools')
 }
 const preferenceFields = {
-  enabled: z.boolean().optional().describe(tr('是否允许父模型派活；新建默认关闭', 'Allow delegation by the parent model; new entries default to disabled')),
+  enabled: z.boolean().optional().describe('Allow delegation by the parent model; new entries default to disabled'),
   maxSteps: z.number().int().min(SUBAGENT_MIN_STEPS).max(SUBAGENT_MAX_STEPS).nullable().optional()
-    .describe(tr('步数上限；null 恢复默认', 'Step limit; null restores the default')),
+    .describe('Step limit; null restores the default'),
   model: z.object({
     modelConfigId: z.string().trim().min(1),
     modelId: z.string().trim().min(1)
-  }).nullable().optional().describe(tr(
-    '专用模型，两个 id 从 list_model_configs 获取；null 清除专用模型，回到全局子智能体模型 → 父模型',
-    'Dedicated model; obtain both ids from list_model_configs. null clears it, falling back to the global subagent model, then the parent model'
-  ))
+  }).nullable().optional().describe('Dedicated model; obtain both ids from list_model_configs. null clears it, falling back to the global subagent model, then the parent model')
 }
 const createSchema = z.object({ ...definitionFields, ...preferenceFields })
 const updateSchema = z.object({
@@ -70,7 +66,7 @@ const updateSchema = z.object({
 })
 type SubagentPatch = Omit<z.infer<typeof updateSchema>, 'id'>
 
-const NOTE = '已保存到「设置 → 子智能体」。启用后，工作区内置 Agent 会在后续轮次按需派活；配置不会让当前助手获得派活工具，也不会中止已经运行的子智能体。'
+const NOTE = 'Saved to Settings → Subagents. When enabled, workspace Agents may delegate to it in later turns. This configuration does not add delegation tools to the current assistant and does not stop running subagents.'
 
 function findDefinition(deps: SubagentToolsDeps, settings: SubagentSettings, id: string) {
   return deps.subagents.builtins(settings).find((item) => item.id === id)
@@ -103,14 +99,14 @@ function summarize(deps: SubagentToolsDeps, settings: SubagentSettings, id: stri
 }
 
 function missing(id: string): string {
-  return `没有 id 为 ${id} 的子智能体。先用 list_subagents 查看现有 id。`
+  return `No subagent has id ${id}. Use list_subagents to see available ids.`
 }
 
 function validateModel(deps: SubagentToolsDeps, input: SubagentPatch): string | undefined {
   if (!input.model) return
   const config = deps.subagents.listModels().find((item) => item.id === input.model?.modelConfigId)
   if (!config?.models.some((item) => item.id === input.model?.modelId)) {
-    return '专用模型不存在。先用 list_model_configs 获取配置 id 和该配置下的模型 id。'
+    return 'The dedicated model does not exist. Use list_model_configs to get a configuration id and one of its model ids.'
   }
 }
 
@@ -162,10 +158,7 @@ function settingsPatch(settings: SubagentSettings, def: SubagentDefinition, inpu
 export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
   return {
     list_subagents: tool({
-      description: tr(
-        '列出内置和自定义子智能体的完整配置、id、启用状态、工具、步数和模型来源。改删前先查 id；这不是正在运行的子智能体清单。',
-        'List built-in and custom subagent configurations, ids, enabled states, tools, step limits and model sources. Look up ids before editing or deleting. This is not the running-task list.'
-      ),
+      description: 'List built-in and custom subagent configurations, ids, enabled states, tools, step limits and model sources. Look up ids before editing or deleting. This is not the running-task list.',
       inputSchema: z.object({}),
       execute: async () => {
         const settings = deps.subagents.get()
@@ -178,7 +171,7 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
       }
     }),
     get_subagent: tool({
-      description: tr('按 id 查看一个子智能体的完整生效配置（只读）。', 'Read the full effective configuration of one subagent by id (read-only).'),
+      description: 'Read the full effective configuration of one subagent by id (read-only).',
       inputSchema: z.object({ id: z.string().trim().min(1) }),
       execute: async ({ id }) => {
         const result = summarize(deps, deps.subagents.get(), id)
@@ -186,28 +179,25 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
       }
     }),
     create_subagent: tool({
-      description: tr(
-        '创建自定义子智能体。必须明确名称、用途和工具白名单（允许 []）；id 自动生成，默认不启用，只有用户要求启用时才传 enabled=true。可选指令、专用模型和步数。写操作遵循当前权限档；配置供后续工作区 Agent 轮次使用。',
-        'Create a custom subagent with an explicit name, purpose and tool allowlist ([] is allowed). An id is generated automatically. Disabled by default; set enabled=true only when requested. Optional instructions, dedicated model and step limit. Writes follow the current permission mode; configuration is for subsequent workspace Agent turns.'
-      ),
+      description: 'Create a custom subagent with an explicit name, purpose and tool allowlist ([] is allowed). An id is generated automatically. Disabled by default; set enabled=true only when requested. Optional instructions, dedicated model and step limit. Writes follow the current permission mode; configuration is for subsequent workspace Agent turns.',
       inputSchema: createSchema,
       execute: async (raw, options) => {
         const parsed = createSchema.safeParse(raw)
-        if (!parsed.success) return `子智能体参数无效：${parsed.error.message}`
+        if (!parsed.success) return `Invalid subagent parameters: ${parsed.error.message}`
         const input = parsed.data
         const invalid = validateModel(deps, input)
         if (invalid) return invalid
         if ((deps.subagents.get().definitions?.length ?? 0) >= SUBAGENT_MAX_DEFINITIONS) {
-          return `最多只能创建 ${SUBAGENT_MAX_DEFINITIONS} 个自定义子智能体。`
+          return `You can create at most ${SUBAGENT_MAX_DEFINITIONS} custom subagents.`
         }
         const refused = await guardMutation(deps, {
-          needsConfirm: true, denied: '子智能体未创建',
-          command: `创建子智能体「${input.name}」（${input.enabled ? '启用' : '不启用'}，工具：${input.tools.join(' / ') || '无'}）`,
+          needsConfirm: true, denied: 'The subagent was not created',
+          command: `Create subagent "${input.name}" (${input.enabled ? 'enabled' : 'disabled'}, tools: ${input.tools.join(' / ') || 'none'})`,
           toolCallId: options.toolCallId, toolName: 'create_subagent'
         })
         if (refused) return refused
         const settings = deps.subagents.get()
-        if ((settings.definitions?.length ?? 0) >= SUBAGENT_MAX_DEFINITIONS) return `最多只能创建 ${SUBAGENT_MAX_DEFINITIONS} 个自定义子智能体。`
+        if ((settings.definitions?.length ?? 0) >= SUBAGENT_MAX_DEFINITIONS) return `You can create at most ${SUBAGENT_MAX_DEFINITIONS} custom subagents.`
         const invalidNow = validateModel(deps, input)
         if (invalidNow) return invalidNow
         let id: string
@@ -226,23 +216,20 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
       }
     }),
     update_subagent: tool({
-      description: tr(
-        '修改或启停内置 / 自定义子智能体。只传要改的字段，其余保持原样；tools 整份替换、[] 清空，instructions="" 清除自定义指令（内置项恢复默认指令），model=null 清除专用模型，maxSteps=null 恢复默认。先用 list_subagents 获取 id，模型 id 用 list_model_configs 查询。写操作遵循当前权限档，不影响已运行子智能体。',
-        'Edit or enable/disable a built-in or custom subagent. Omitted fields are preserved. tools replaces the allowlist ([] clears it); instructions="" clears custom instructions (built-ins restore defaults), model=null clears the dedicated model, maxSteps=null restores the default. Get ids from list_subagents and model ids from list_model_configs. Writes follow current permissions and do not affect running tasks.'
-      ),
+      description: 'Edit or enable/disable a built-in or custom subagent. Omitted fields are preserved. tools replaces the allowlist ([] clears it); instructions="" clears custom instructions (built-ins restore defaults), model=null clears the dedicated model, maxSteps=null restores the default. Get ids from list_subagents and model ids from list_model_configs. Writes follow current permissions and do not affect running tasks.',
       inputSchema: updateSchema,
       execute: async (raw, options) => {
         const parsed = updateSchema.safeParse(raw)
-        if (!parsed.success) return `子智能体参数无效：${parsed.error.message}`
+        if (!parsed.success) return `Invalid subagent parameters: ${parsed.error.message}`
         const { id, ...input } = parsed.data
         const current = findDefinition(deps, deps.subagents.get(), id)
         if (!current) return missing(id)
-        if (!Object.values(input).some((value) => value !== undefined)) return '请提供至少一个要修改的字段。'
+        if (!Object.values(input).some((value) => value !== undefined)) return 'Provide at least one field to update.'
         const invalid = validateModel(deps, input)
         if (invalid) return invalid
         const refused = await guardMutation(deps, {
-          needsConfirm: true, denied: '子智能体未修改',
-          command: `修改子智能体「${current.name}」：${JSON.stringify(input)}`,
+          needsConfirm: true, denied: 'The subagent was not updated',
+          command: `Update subagent "${current.name}": ${JSON.stringify(input)}`,
           toolCallId: options.toolCallId, toolName: 'update_subagent'
         })
         if (refused) return refused
@@ -256,17 +243,14 @@ export function buildSubagentTools(deps: SubagentToolsDeps): ToolSet {
       }
     }),
     delete_subagent: tool({
-      description: tr(
-        '删除一个自定义子智能体及其启用状态、专用模型和步数设置，不影响其他子智能体或已运行子智能体。内置项不能删除，请用 update_subagent 的 enabled=false 停用。写操作遵循当前权限档。',
-        'Delete a custom subagent and its enabled state, dedicated model and step settings, preserving other subagents and running tasks. Built-ins cannot be deleted; disable them with update_subagent enabled=false. Writes follow the current permission mode.'
-      ),
+      description: 'Delete a custom subagent and its enabled state, dedicated model and step settings, preserving other subagents and running tasks. Built-ins cannot be deleted; disable them with update_subagent enabled=false. Writes follow the current permission mode.',
       inputSchema: z.object({ id: z.string().trim().min(1) }),
       execute: async ({ id }, options) => {
-        if (BUILTIN_SUBAGENT_IDS.includes(id)) return '内置子智能体不能删除。请用 update_subagent 并传 enabled=false 停用。'
+        if (BUILTIN_SUBAGENT_IDS.includes(id)) return 'Built-in subagents cannot be deleted. Disable one with update_subagent and enabled=false.'
         const current = findDefinition(deps, deps.subagents.get(), id)
         if (!current) return missing(id)
         const refused = await guardMutation(deps, {
-          needsConfirm: true, denied: '子智能体未删除', command: `删除自定义子智能体「${current.name}」（${id}）`,
+          needsConfirm: true, denied: 'The subagent was not deleted', command: `Delete custom subagent "${current.name}" (${id})`,
           toolCallId: options.toolCallId, toolName: 'delete_subagent'
         })
         if (refused) return refused

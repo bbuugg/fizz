@@ -1,29 +1,35 @@
 /**
  * 会话详情那颗「模型 / 后端」pill —— `ModelPicker` 的**会话版薄壳**。
  *
- * 职责只有三件，别往这里加第四件：
+ * 主要职责：
  * 1. 把 `app` 里的清单灌给 `ModelPicker`（`models` / `acpAgents` / 默认窗口）；
- * 2. 按**活动会话**算出「该不该锁后端」：会话已创建时 `agentLocked` 让面板直接进二级
- *    （内置会话 → 内置模型，ACP 会话 → 它绑定的那个 agent），一级不再出现；
- * 3. 读写 `chatTarget`（`setChatTarget` 会顺手探 ACP 档位、把目标持久化到会话目录）。
- *    思考强度面板也在这里挂到下拉底部：它和 `chatTarget` 同源，选完模型要立刻跟着变。
+ * 2. 空闲时可切换 Agent，运行中仍锁定本轮后端；工作区限制始终生效；
+ * 3. 读写 `chatTarget`（`setChatTarget` 会顺手探 ACP 档位、把目标持久化到会话目录），
+ *    并把思考强度 / 会话上下文窗口控制放在模型选择器底部，让它们随当前目标即时变化。
  *
  * 控件本身（分组 / 齿轮 / 手机拍平 / 勾选）全在 `ModelPicker` 里，定时任务表单复用的
  * 就是同一份 —— 那边没有 `AgentApp`，只多了一层局部状态。
  */
-import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
+import {
+  DEFAULT_CONTEXT_WINDOW,
+  isContainerWorkspace,
+  isRemoteWorkspace,
+  resolveContextWindow,
+  resolveEffectiveContextWindow,
+} from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
-import { AcpThoughtLevelSelect, acpThoughtLevelState } from '@fizz/agent-kit/features/chat/AcpThoughtLevelSelect'
-import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { ContextWindowSlider } from '@fizz/agent-kit/features/chat/ContextWindowSlider'
+import { AcpOptionsPanel, acpOptionsState } from '@fizz/agent-kit/features/chat/AcpOptionsPanel'
+import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
 
 export function ModelSelect({ app }: { app: AgentApp }) {
   // 订阅语言：tooltip 文案是渲染期求值的
   useT()
-  const { openSettingsTab } = useAppContext()
+  const { openSettingsTab } = useConversationPanelContext()
 
   const activeConversation = app.conversations.find((c) => c.id === app.activeConversationId)
   // acp 会话绑定的 agent 被删了（会话里记的还是旧 id）→ 当作没锁：`lockedAgent` 为
@@ -44,29 +50,25 @@ export function ModelSelect({ app }: { app: AgentApp }) {
    *   （建会话接口按同一条判据拒掉，见 `apps/server/src/api/conversations/route.ts`）；
    * - 容器型：容器里跑的是我们自己的内置 Agent 运行时，没有 ACP 客户端（容器轮次入口按
    *   `workspace.container` 拒掉，见 `apps/server/src/server/container-projects/turn.ts`）。
-   *
-   * 只对**空态**生效：已有会话时 ACP 组本来就不出（换后端 = 新建会话）。
    */
   const workspace = app.workspaces.find(
     (w) => w.id === (activeConversation?.workspaceId ?? app.activeWorkspaceId)
   )
-  const acpDisabledReason = !activeConversation
-    ? isRemoteWorkspace(workspace)
+  const acpDisabledReason = isRemoteWorkspace(workspace)
+    ? t(
+        '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。'
+      )
+    : isContainerWorkspace(workspace)
       ? t(
-          '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。'
+          '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。'
         )
-      : isContainerWorkspace(workspace)
-        ? t(
-            '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。'
-          )
-        : undefined
-    : undefined
+      : undefined
 
   /**
    * 下拉底部「思考强度」的显示条件：只有这一轮确实会走**内置模型**才出现。
    *
    * - ACP 会话一律没有（`activeConversation.backend === 'acp'`）：即使绑定的 agent
-   *   被删、下拉临时退回内置清单，这一轮的 backend 也已经锁死，档位不会生效；
+    *   被删，仍要先切到内置模型，档位才会生效；
    * - 切到外部 Agent（ACP）→ 使用同一卡片内的能力驱动面板；
    * - 选中的配置还没有具体模型 → 隐藏（没有可作用的档位）。
    *
@@ -77,19 +79,40 @@ export function ModelSelect({ app }: { app: AgentApp }) {
     app.chatTarget?.backend === 'builtin' &&
     !!app.chatTarget.configId &&
     !!app.chatTarget.modelId
-  const showAcpThought = acpThoughtLevelState(app).visible
-
+  const showContextWindow = !!activeConversation && showReasoningEffort
+  const selectedModelConfig = showContextWindow
+    ? app.models.find((model) => model.id === app.chatTarget?.configId)
+    : undefined
+  const contextWindowMaximum = showContextWindow
+    ? resolveContextWindow(
+        selectedModelConfig?.models,
+        app.chatTarget?.modelId,
+        app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      )
+    : undefined
+  const effectiveContextWindow = showContextWindow
+    ? resolveEffectiveContextWindow(
+        selectedModelConfig?.models,
+        app.chatTarget?.modelId,
+        app.contextWindowOverride,
+        app.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      )
+    : undefined
   return (
     <ModelPicker
       models={app.models}
       acpAgents={app.acpAgents}
       value={app.chatTarget}
-      onChange={app.setChatTarget}
-      // 会话已创建：一级（内置 / 哪个 ACP agent）锁死，打开直接进二级
-      agentLocked={!!activeConversation}
+      onChange={(target) => {
+        if (!app.acpConfigLoading && !app.preparingSend) app.setChatTarget(target)
+      }}
+      // 本轮结束前不能换 Agent；同一 Agent 的模型仍按既有规则下一轮生效。
+      // ⚠️ 不要带 `preparingSend`：切 agent 的握手里它也会被置 true（`persistTarget`
+      // 用它挡并发），但那只是「正在应用选择」，不是「这一轮在跑」—— 带上它会让
+      // 二级的返回按钮在选择的一瞬间消失、请求回来又出现。
+      agentLocked={!!activeConversation && (app.streaming || !!app.runningConversations[activeConversation.id])}
       {...(lockedAgent ? { lockedAgent } : {})}
-      // 一级里出不出 ACP 组：空态（还没建会话）才有得选
-      showAcp={!activeConversation}
+      showAcp
       {...(acpDisabledReason ? { acpDisabledReason } : {})}
       emptyTitle={t('这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）')}
       // `defaultContextWindow` 是 `number | null`（服务端没配就是 null），
@@ -100,16 +123,41 @@ export function ModelSelect({ app }: { app: AgentApp }) {
       onLoadAcpModels={app.loadAcpModels}
       // 选完模型不关闭：底部思考强度要能接着调；首次选模型时面板也会当场出现
       closeOnSelect={false}
+      // ACP agent 的会话配置（模式 / 思考强度 / 其它 configOptions）：
+      // 进它的二级时在右侧列出来，切换立刻下发 / 记进草稿。
+      // ⚠️ 只有真有内容（或正在探测）才返回节点：返回一个「渲染结果是 null」的组件
+      // 也会让 `ModelPicker` 认为有右列，加宽后留一片空白。
+      asideForAcpAgent={(agent) => {
+        const state = acpOptionsState(app, agent)
+        const visible =
+          state.needsProbe ||
+          !!state.loading ||
+          !!state.error ||
+          (state.modes?.available.length ?? 0) > 0 ||
+          (state.thought?.options.length ?? 0) > 0 ||
+          state.options.length > 0
+        return visible ? <AcpOptionsPanel app={app} agent={agent} /> : null
+      }}
       {...(showReasoningEffort
         ? {
             footer: (
-              <ReasoningEffortPanel
-                value={app.reasoningEffort}
-                onChange={app.setReasoningEffort}
-              />
+              <div className="space-y-3">
+                <ReasoningEffortPanel
+                  value={app.reasoningEffort}
+                  onChange={app.setReasoningEffort}
+                />
+                {showContextWindow && contextWindowMaximum !== undefined && effectiveContextWindow !== undefined && (
+                  <ContextWindowSlider
+                    maximum={contextWindowMaximum}
+                    value={effectiveContextWindow}
+                    override={app.contextWindowOverride}
+                    onChange={app.setContextWindow}
+                  />
+                )}
+              </div>
             ),
           }
-         : showAcpThought ? { footer: <AcpThoughtLevelSelect app={app} /> } : {})}
+        : {})}
     />
   )
 }

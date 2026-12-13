@@ -2,6 +2,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { previewKindOf } from '@fizz/agent-kit/shared/lib/preview'
+import { TOUCH_MENU_TRIGGER_CLASS } from '@fizz/ui/touch-menu'
 import {
   ChevronDown,
   ChevronRight,
@@ -24,20 +25,38 @@ export interface TouchHandlers {
   onTouchMove: (e: ReactTouchEvent) => void
 }
 
-export function FileTypeIcon({ name }: { name: string }) {
+export function FileTypeIcon({
+  name,
+  kind = 'file',
+  className
+}: {
+  name: string
+  /** 目录画文件夹图标；缺省按文件名判类型 */
+  kind?: 'file' | 'dir'
+  /** 覆盖默认的 `size-4` / 颜色（点名 chip 里要跟着字号缩放） */
+  className?: string
+}) {
+  if (kind === 'dir') {
+    return <Folder className={cn('size-4 shrink-0 text-primary/80', className)} />
+  }
   const lower = name.toLowerCase()
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : ''
-  if (ext === 'json' || ext === 'jsonc') return <FileJson className="size-4 shrink-0 text-amber-500" />
-  const kind = previewKindOf(name)
-  if (kind === 'image' || kind === 'svg') return <FileImage className="size-4 shrink-0 text-emerald-500" />
-  if (kind === 'video') return <FileVideo className="size-4 shrink-0 text-violet-500" />
-  if (kind === 'audio') return <FileAudio className="size-4 shrink-0 text-pink-500" />
+  if (ext === 'json' || ext === 'jsonc')
+    return <FileJson className={cn('size-4 shrink-0 text-amber-500', className)} />
+  const preview = previewKindOf(name)
+  if (preview === 'image' || preview === 'svg')
+    return <FileImage className={cn('size-4 shrink-0 text-emerald-500', className)} />
+  if (preview === 'video')
+    return <FileVideo className={cn('size-4 shrink-0 text-violet-500', className)} />
+  if (preview === 'audio')
+    return <FileAudio className={cn('size-4 shrink-0 text-pink-500', className)} />
   // md 与 html 都是「可预览也能改」的文本，用同一支文档图标。
-  if (kind === 'markdown' || kind === 'html') return <FileCode2 className="size-4 shrink-0 text-sky-500" />
+  if (preview === 'markdown' || preview === 'html')
+    return <FileCode2 className={cn('size-4 shrink-0 text-sky-500', className)} />
   if (ext === 'ts' || ext === 'tsx' || ext === 'js' || ext === 'jsx') {
-    return <FileCode className="size-4 shrink-0 text-sky-500" />
+    return <FileCode className={cn('size-4 shrink-0 text-sky-500', className)} />
   }
-  return <FileText className="size-4 shrink-0 text-muted-foreground" />
+  return <FileText className={cn('size-4 shrink-0 text-muted-foreground', className)} />
 }
 
 /**
@@ -77,9 +96,15 @@ export function TreeRow({
     <div
       {...touch}
       {...rest}
+      onContextMenu={(event) => {
+        // 手机独立长按弹 Sheet，不经过 ContextMenuTrigger，原生菜单需要在行上拦截。
+        if (touch) event.preventDefault()
+        rest.onContextMenu?.(event)
+      }}
       style={{ paddingLeft: treeIndent(depth, 14, 8), ...rest.style }}
       className={cn(
         'flex items-center gap-1.5 py-1 pr-2 text-sm',
+        touch && TOUCH_MENU_TRIGGER_CLASS,
         active ? 'bg-primary/15 text-foreground' : 'text-foreground',
         selected && 'bg-primary/20 text-foreground ring-1 ring-primary/40 ring-inset',
         'hover:bg-foreground/10',

@@ -1,25 +1,9 @@
-import { readFileSync, readdirSync, rmSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { SPLASH_LOGO_DP } from './scripts/splash-brand.mjs'
-
-/**
- * 构建开始时清掉 `assets/`（里面全部是带哈希的产物，旧哈希零引用）。
- *
- * ⚠️ `emptyOutDir` 必须保持 false：整目录清会把 public 拷来的 monaco-editor 一起删，
- * 撞上 IDE 的批量删除保护；但过期哈希产物也不能留（每次构建一套新哈希）。
- * 与 `apps/web` / `apps/desktop` 的同名插件逐字同源。
- */
-function cleanStaleAssets(assetsDir: string): Plugin {
-  return {
-    name: 'clean-stale-assets',
-    buildStart() {
-      rmSync(assetsDir, { recursive: true, force: true })
-    }
-  }
-}
 
 /**
  * hosted 版（挂在 server 的 `/m/`）才注入 PWA 的 manifest / 图标 / 主题色 —— 让手机浏览器
@@ -112,7 +96,7 @@ function moduleAliases(dir: string, prefix: string): Record<string, string> {
  *    于是移动端可以单独演进（自己的外壳、自己的入口）。
  * 3. dev 端口用 5180，避开 web 5178 / desktop 5175 / web preview 5179。
  *
- * 其余（alias 表、`base: '/'`、chunk 拆分、cleanStaleAssets）与 web 逐字同源。
+ * 其余（alias 表、`base: '/'`、chunk 拆分）与 web 逐字同源。
  *
  * 另有一档 **`--mode hosted`**：构建「server 托管」版本（挂到 server 的 `/m/`，手机浏览器
  * 显式访问，不按设备自动跳转）。与 APK 版的差异只有三处：`base=/m/`、
@@ -172,7 +156,6 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       // 首屏启动屏的 logo（见 bootSplashLogo）：构建 / dev 都要先换上
       bootSplashLogo(),
-      cleanStaleAssets(resolve(import.meta.dirname, hosted ? 'dist-server/assets' : 'dist/assets')),
       // hosted 版挂上 PWA 头（manifest / 图标），APK 版不挂 —— 见 hostedPwaHead 的说明
       ...(hosted ? [hostedPwaHead()] : [])
     ],
@@ -234,8 +217,7 @@ export default defineConfig(({ mode }) => {
     build: {
       // hosted 版输出到 dist-server：与 APK 的 dist/ 彻底分家，cap sync 永远不会拿到 base=/m/ 的产物
       outDir: resolve(import.meta.dirname, hosted ? 'dist-server' : 'dist'),
-      // 不清空（保住 public 拷来的 monaco-editor，见 cleanStaleAssets 的注释）
-      emptyOutDir: false,
+      emptyOutDir: true,
       sourcemap: false,
       chunkSizeWarningLimit: 900,
       rollupOptions: {

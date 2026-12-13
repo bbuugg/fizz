@@ -1,5 +1,5 @@
 /**
- * 工作区 Agent 工具集：读 / 写 / 编辑 / 查文件（glob）/ 查内容（grep）/ 执行命令（shell）。
+ * 工作区 Agent 工具集：读 / 写 / 编辑 / 查文件（glob）/ 查内容（grep）/ 执行命令（run_command）。
  *
  * 工具名、参数名、默认值、返回值信封与错误文案保持固定形状：同一段提示词、
  * 同一套模型习惯可以直接沿用。
@@ -13,7 +13,7 @@
  *
  * 所有工具都绑定一个工作区根目录（root），文件路径经 `resolveInside` 越界校验后落盘。
  *
- * 权限：**会改动东西的工具**（write / edit / shell）统一走 `guardWrite` 一道闸 ——
+ * 权限：**会改动东西的工具**（write / edit / run_command）统一走 `guardWrite` 一道闸 ——
  * - `readonly`：直接回绝（不落盘、不执行），并告诉模型让用户去切换模式；
  * - `confirm`：经 requestConfirm 弹卡片等用户点「允许」，被拒绝就当次调用放弃；
  *   没有可用的 requestConfirm 通道时**按拒绝处理**（fail-closed）；
@@ -32,7 +32,6 @@ import type {
   WorkspaceExecResult,
   WorkspaceSearchFile
 } from '@fizz/contracts/workspace'
-import { tr } from '@fizz/i18n'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
 import { stripAnsi } from './ansi'
 import { createOutputDecoder } from './output-decoder'
@@ -60,7 +59,7 @@ export type AgentPermissionMode = 'full' | 'confirm' | 'readonly'
  * 单个文件整体读入的上限（字节）：超过就不当文本处理。
  *
  * 超限只有「读不动」这一个理由（模型自己也读不动这么大一段），按行分段用
- * read 的 offset/limit 即可，不走 output-log（那里只留给 shell）。
+ * read 的 offset/limit 即可，不走 output-log（那里只留给 run_command）。
  */
 const MAX_FILE_BYTES = 8_000_000
 
@@ -88,7 +87,7 @@ function versionOf(stat: { size: number; mtimeMs?: number }): string {
 }
 
 export interface AgentToolOptions {
-  /** 确认模式下 shell 执行前需用户批准（整轮固定的静态档） */
+  /** 确认模式下 run_command 执行前需用户批准（整轮固定的静态档） */
   permissionMode: AgentPermissionMode
   /**
    * **运行中实时读取权限档**（优先于上面的静态 `permissionMode`）。
@@ -99,7 +98,7 @@ export interface AgentToolOptions {
    */
   getPermissionMode?: () => AgentPermissionMode
   /**
-   * 命令沙箱开关（设置 → AI → 偏好，默认 `off`）。开启后 `shell` 经平台沙箱执行，
+   * 命令沙箱开关（设置 → AI → 偏好，默认 `off`）。开启后 `run_command` 经平台沙箱执行，
    * 只允许写工作区与临时目录；**只作用于本地工作区**（远端首期不隔离）。
    *
    * 与权限档正交：权限档决定「要不要问」，它决定「批准之后能写哪」。
@@ -122,7 +121,7 @@ export interface AgentToolOptions {
     sandboxRequestedMode?: SandboxMode
   }) => Promise<boolean>
   /**
-   * `shell` 每次**启动命令前**调用：`stop` 由调用方持有，调用即杀
+   * `run_command` 每次**启动命令前**调用：`stop` 由调用方持有，调用即杀
    * 这条命令的进程树（工具结果收尾成「已中止」）。整轮 abort 仍走
    * `options.abortSignal`（tools 内部把它联动到同一个 per-command controller）。
    * 不传 = 没有单条停止能力（行为与加这些回调之前逐字节一致）。
@@ -133,7 +132,7 @@ export interface AgentToolOptions {
   /** 命令执行期间的 stdout / stderr 实时增量（纯转发，不缓存） */
   onCommandOutput?: (toolCallId: string, stream: 'stdout' | 'stderr', chunk: string) => void
   /**
-   * `shell` 带 `run_in_background: true` 时调用：把它登记成一条**后台任务**。
+   * `run_command` 带 `run_in_background: true` 时调用：把它登记成一条**后台任务**。
    * 不传 = 没有后台执行能力（工具会如实回绝）。
    */
   onBackgroundCommand?: (req: {
@@ -177,7 +176,7 @@ export function filterToolSet(tools: ToolSet, include?: string[]): ToolSet {
   if (!include) return tools
   const missing = include.filter((k) => !(k in tools))
   if (missing.length > 0) {
-    throw new Error(`includeTools 里有不存在的工具：${missing.join(', ')}（现有：${Object.keys(tools).join(', ')}）`)
+    throw new Error(`includeTools contains unknown tools: ${missing.join(', ')} (available: ${Object.keys(tools).join(', ')}).`)
   }
   const out: ToolSet = {}
   for (const k of include) out[k] = tools[k]
@@ -315,11 +314,11 @@ export interface BackgroundShellHandle {
 }
 
 /**
- * 起一条**脱离当前回合**的 shell 命令：不设超时、不挂 per-tool-call 取消，
+ * 起一条**脱离当前回合**的命令：不设超时、不挂 per-tool-call 取消，
  * 生命周期由调用方（后台任务登记表）持有。
  *
  * 与 `runCommand` 的差别只有三点：不缓存输出（调用方自己按环形缓冲留）、不设超时、
- * 不返回拼好的字符串。**shell 判定共用 `resolveShellSpawn`**，所以「直接跑」与
+ * 不返回拼好的字符串。**命令执行判定共用 `resolveShellSpawn`**，所以「直接跑」与
  * 「丢后台跑」对同一条命令的解释完全一致。
  *
  * 为什么这个函数在 tools 里而不是在服务端：shell 探测（Git Bash / pwsh / bash）是这一层
@@ -441,7 +440,7 @@ export async function spawnBackgroundShell(
 // ---------- 工具集 ----------
 
 /**
- * 把后端执行结果拼成 `shell` 的模型可见文本：
+ * 把后端执行结果拼成 `run_command` 的模型可见文本：
  * stdout、`[stderr]` 段、`[exit code: N]` 标记；全空写 `(no output)`。
  *
  * 非 0 退出码**不是**工具错误（模型自己决定怎么办）；只有启动失败这种基础设施问题才抛错。
@@ -480,16 +479,13 @@ async function formatShellOutput(
   if (result.sandbox?.denied) {
     // 模型看不到内核语义，必须直说「是沙箱挡的」以及能做什么，否则只会反复重试
     markers.push(
-      tr(
-        '[沙箱：workspace-write 下这条命令的写入被拒绝] 只能写工作区与临时目录；需要越界时请用户关闭「命令沙箱」，或把操作挪进工作区。',
-        '[sandbox: file access denied under workspace-write] Only the workspace and temp dirs are writable; ask the user to turn off the command sandbox or move the work inside the workspace.'
-      )
+      '[sandbox: file access denied under workspace-write] Only the workspace and temp dirs are writable; ask the user to turn off the command sandbox or move the work inside the workspace.'
     )
   }
   const full = markers.length ? `${body.trimEnd()}\n${markers.join('\n')}` : body.trimEnd()
   return summarizeLongOutput(full, {
     backend,
-    tool: 'shell',
+    tool: 'run_command',
     detail: command.slice(0, 200)
   })
 }
@@ -500,16 +496,16 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
 }
 
 /**
- * 全局助手的本机 shell：root 只是默认 cwd，不是文件访问边界。
- * 独立入口只暴露 shell，不给普通 Agent 增加可关闭工作区路径校验的选项。
+ * 全局助手的本机命令执行工具：root 只是默认 cwd，不是文件访问边界。
+ * 独立入口只暴露 run_command，不给普通 Agent 增加可关闭工作区路径校验的选项。
  * 没有工作区，超长输出只截断；权限审批、取消与超时仍走同一份命令实现。
  */
 export function buildAssistantShellTools(
   defaultCwd: string,
   opts: Omit<AgentToolOptions, 'includeTools' | 'sandboxMode' | 'skills'>
 ): ToolSet {
-  if (opts.backend?.kind === 'remote') throw new Error('全局助手 shell 只支持本机后端')
-  return buildTools(defaultCwd, { ...opts, includeTools: ['shell'], sandboxMode: undefined }, 'assistant')
+  if (opts.backend?.kind === 'remote') throw new Error('The global assistant command tool only supports a local backend.')
+  return buildTools(defaultCwd, { ...opts, includeTools: ['run_command'], sandboxMode: undefined }, 'assistant')
 }
 
 /** 内部共用命令生命周期；只有助手专用入口能选择不绑定工作区的 shell 语义。 */
@@ -530,16 +526,6 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
   const bashPath = isWin && !winSandboxShell ? gitBashPath() : null
   const shellNote =
     backend.kind === 'remote'
-      ? '命令运行在远端 Linux 主机的 POSIX shell（bash/sh）中：可以用 ls / grep / sed / find / cat、管道与 Unix 语法；路径是远端主机上的绝对路径。'
-      : isWin
-        ? bashPath
-          ? '命令运行在 Git Bash（POSIX）环境：可以用 ls / grep / sed / find / cat / 管道等 Unix 工具与语法；Windows 路径建议写成 C:/xxx 或 /c/xxx 形式。'
-          : winSandboxShell
-            ? '命令运行在 PowerShell（文件沙箱下 Git Bash 无法启动，只能用 PowerShell）：用 Get-ChildItem / Get-Content / Select-String / Copy-Item 与管道；不要用 ls / grep / sed / awk / cat、`&&`、`2>/dev/null`；串联多步命令用 `;`，路径写成 C:/xxx。'
-            : '命令运行在 PowerShell 环境（未检测到 Git Bash）。'
-        : '命令运行在 bash 环境。'
-  const shellNoteEn =
-    backend.kind === 'remote'
       ? 'Commands run in a POSIX shell (bash/sh) on the remote Linux host: ls / grep / sed / find / cat, pipes, and Unix syntax are available; paths are absolute paths on that host.'
       : isWin
         ? bashPath
@@ -554,9 +540,6 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
    * 它会把内核的 permission denied 当成命令写错，换个写法反复重试。
    */
   const sandboxNote = sandboxPolicy
-    ? '\n本次命令在文件沙箱中执行：只能写工作区与临时目录，越界写入会被系统拒绝；确实需要越界时，带 sandbox_permissions + justification 申请一次放宽（会弹卡片问用户）。'
-    : ''
-  const sandboxNoteEn = sandboxPolicy
     ? '\nCommands run in a file sandbox: only the workspace and temp dirs are writable; writes elsewhere are denied. If a write outside is genuinely required, ask once via sandbox_permissions + justification (the user gets a confirmation card).'
     : ''
 
@@ -583,18 +566,18 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
     // 每次调用现取：用户在一轮中途切了权限档时这里立刻按新档裁决
     const mode = currentMode()
     if (mode === 'readonly') {
-      return `当前是只读模式：${denied}。请把这一点告诉用户（他可以在「设置 → 通用」里把权限切换成「确认模式」或「完全访问」），不要反复尝试同类操作。`
+      return `The current permission mode is read-only: ${denied}. Tell the user they can switch to Confirm or Full Access in Settings → General. Do not repeatedly retry similar operations.`
     }
     if (mode !== 'confirm') return null
     // 没有审批通道时**失败关闭**：与 `guardMutation` / ACP 同一条口径。
     // 曾经这里直接放行 —— 那等于「没人能点允许」的环境反而裸跑改动类工具，方向是反的。
     if (!opts.requestConfirm) {
-      return `「${req.toolName}」需要用户确认，但当前环境没有可用的确认通道（无界面 / 未接入审批），已取消这次调用。请告诉用户这次没有执行，不要重试。`
+      return `"${req.toolName}" requires user confirmation, but no confirmation channel is available in this environment (no UI or approval integration). The call was cancelled. Tell the user it was not executed; do not retry.`
     }
     const approved = await opts.requestConfirm(req)
     return approved
       ? null
-      : `用户拒绝了这次调用：${denied}。请询问用户接下来希望怎么做，不要擅自重试同一步。`
+      : `The user denied this call: ${denied}. Ask the user what they would like to do next; do not retry the same step on your own.`
   }
 
   /**
@@ -696,10 +679,10 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         const refuse = await checkObserved(abs, display)
         if (refuse) throw new Error(refuse)
 
-        const refused = await guardWrite('文件未写入', {
+        const refused = await guardWrite('The file was not written', {
           toolCallId: options.toolCallId,
           toolName: 'write',
-          command: `写入文件 ${display}（${content.length} 字符）`
+          command: `Write file ${display} (${content.length} characters)`
         })
         if (refused) return refused
 
@@ -747,10 +730,10 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         const before = await readTextFile(backend, abs, display)
         const { text, count } = applyLiteralEdit(before, old_string, new_string, replaceAll, display)
 
-        const refused = await guardWrite('文件未被编辑', {
+        const refused = await guardWrite('The file was not edited', {
           toolCallId: options.toolCallId,
           toolName: 'edit',
-          command: `编辑文件 ${display}（${count} 处替换）`
+          command: `Edit file ${display} (${count} replacement(s))`
         })
         if (refused) return refused
 
@@ -878,21 +861,9 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
       }
     }),
 
-    shell: tool({
+    run_command: tool({
       description:
-        tr(
-          (shellScope === 'assistant'
-            ? '在本机任意目录下执行 shell 命令并返回输出（stdout + stderr），不受工作区边界限制。workdir 可为任意本机绝对路径，也可用 .. 等相对路径；不传时使用助手的默认项目根目录，相对路径也以它为基准。适用于查看 / 修改文件、构建 / 测试 / git 操作等。命令默认超时 120 秒。超长输出仅截断、不落盘，请用命令参数缩小输出。'
-            : '在工作区目录下执行 shell 命令并返回输出（stdout + stderr）。适用于运行构建 / 测试 / git 操作 / 安装依赖 / 启动服务等。命令默认超时 120 秒。' +
-              '输出超过一个工具结果的预算时会被完整落盘到工作区的 .fizz/tool-output/ 下，结果里给出相对路径、全文行数与本次返回了哪几行；' +
-              '其余部分用 read 传那个 path 加 offset / limit 按行接着读，也可以用 grep 检索（常见于构建 / 测试的完整日志）。') +
-            '注意这是真实执行环境，删除、覆盖、危险命令（rm -rf、git push --force 等）前先说明影响。' +
-            '需要在**本轮结束后继续跑**的进程（dev server / watch / 长构建）把 run_in_background 设为 true：' +
-            '调用会立刻返回一个后台任务 id，它不受本轮超时与停止影响，输出显示在输入框上方的任务面板里；' +
-            '当前这一轮就要用它的输出时**不要**开这个开关。' +
-            shellNote +
-            sandboxNote,
-          (shellScope === 'assistant'
+        (shellScope === 'assistant'
             ? 'Run a shell command in any local directory and return stdout + stderr, without workspace boundary checks. workdir accepts any local absolute path or relative paths including ..; omitted or relative paths use the assistant default projects directory as their base. Use it to inspect / edit files, build, test, or run git. Default timeout is 120 seconds. Long output is clipped, not saved; narrow the output with command options. '
             : 'Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds. ' +
               'If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; ' +
@@ -900,9 +871,8 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
             'This is a real execution environment: explain the impact before deleting, overwriting, or running dangerous commands (rm -rf, git push --force, etc.). ' +
             'Set run_in_background: true for processes that must keep running after this turn (dev servers, watchers, long builds): the call returns a background task id immediately, ' +
             'it is not affected by this turn\'s timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output.' +
-            shellNoteEn +
-            sandboxNoteEn
-        ),
+            shellNote +
+            sandboxNote,
       inputSchema: z.object({
         // 不设 description：「这一步做什么」统一由引擎注入的 `intent` 表达，
         // 两个字段并存时模型只会填一个，另一个必填就会把整次调用卡在校验阶段。
@@ -946,7 +916,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
 
         const guardRequest = {
           toolCallId: options.toolCallId,
-          toolName: 'shell',
+          toolName: 'run_command',
           command
         }
 
@@ -964,7 +934,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         if (escalation) {
           // 只读档没有「放宽」可谈：照旧走 guardWrite 回绝（那里不弹卡，只回一句说明）
           if (currentMode() === 'readonly') {
-            const refused = await guardWrite('命令未运行', guardRequest)
+            const refused = await guardWrite('The command was not run', guardRequest)
             if (refused) return refused
           }
           /*
@@ -973,7 +943,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
            */
           // 提权必须有确认通道：没有就按拒绝（与 guardWrite 同一条 fail-closed 口径）
           if (opts.requestConfirm === undefined) {
-            return '「shell」需要用户确认，但当前环境没有可用的确认通道（无界面 / 未接入审批），已取消这次调用。请告诉用户这次没有执行，不要重试。'
+            return '"run_command" requires user confirmation, but no confirmation channel is available in this environment (no UI or approval integration). The call was cancelled. Tell the user it was not executed; do not retry.'
           }
           const approved = await opts.requestConfirm({
             ...guardRequest,
@@ -982,14 +952,14 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
           })
           if (!approved) {
             return (
-              '用户拒绝了放宽沙箱的申请，命令**没有**执行。请告诉用户，并尽量在沙箱允许的范围内' +
-              '（只写工作区与临时目录）完成这一步，不要反复申请。'
+              'The user denied the sandbox access request; the command was **not** executed. Tell the user and, if possible, complete this step within the sandbox ' +
+              '(write only to the workspace and temporary directories). Do not repeatedly request broader access.'
             )
           }
           // 只在**这一次调用**内放宽：不写设置、不记「始终允许」
           callSandbox = sandboxPolicyForMode(escalation.mode, backend.root)
         } else {
-          const refused = await guardWrite('命令未运行', guardRequest)
+          const refused = await guardWrite('The command was not run', guardRequest)
           if (refused) return refused
         }
         const callSandboxMode: SandboxMode = callSandbox?.mode ?? 'danger-full-access'
@@ -1010,10 +980,10 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         if (runInBackground) {
           // 远端只有显式接入任务登记通道才支持后台执行，绝不回落到本机 spawn。
           if (backend.kind === 'remote' && !opts.onBackgroundCommand) {
-            return '远端工作区首期不支持后台执行（run_in_background），命令**没有**启动。请改为普通执行（受本轮超时约束），或让用户在远端自己开一个终端。'
+            return 'Background execution (run_in_background) is not supported for remote workspaces yet; the command was **not** started. Run it in the foreground (subject to this turn’s timeout), or ask the user to start it in a terminal on the remote host.'
           }
           if (!opts.onBackgroundCommand) {
-            return '当前环境不支持后台执行（没有任务登记通道），命令**没有**启动。请改为普通执行，或让用户自己开一个终端。'
+            return 'Background execution is not supported in this environment (no background-task registration channel); the command was **not** started. Run it in the foreground or ask the user to start it in a terminal.'
           }
           const started = await opts.onBackgroundCommand({
             command,
@@ -1023,10 +993,10 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
             sandboxMode: callSandboxMode
           })
           return [
-            `已在后台启动：${command}`,
-            `任务 id：${started.id}`,
-            '它不占本轮的超时与停止；输出显示在输入框上方的任务面板里（用户可随时停止）。',
-            '本轮不要再等它的输出 —— 需要结果时用普通执行，或先做别的、稍后再看面板。'
+            `Started in the background: ${command}`,
+            `Task ID: ${started.id}`,
+            'It is not limited by this turn’s timeout or cancellation. Output appears in the task panel above the input, where the user can stop it.',
+            'Do not wait for its output in this turn. Run a foreground command when you need an immediate result, or continue other work and check the task panel later.'
           ].join('\n')
         }
 

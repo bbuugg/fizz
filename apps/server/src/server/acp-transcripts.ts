@@ -1,25 +1,17 @@
 /**
- * ACP 会话的进程内视图快照。
- *
- * ACP 的消息真源在 agent 侧（本地 `conversation.messages` 恒为空），打开会话本应走
- * `session/load`。但 `replayAcpSession` 的第一件事是 teardown 同 key 的进程 —— 这一轮
- * 还在跑时刷新页面，回放会把正在跑的 ACP 子进程杀掉，SDK 那边就报
- * `ACP connection closed`。
- *
- * 所以这里按 conversationId 留一份「已经折叠成前端消息」的视图：
- * - 每轮开始时补上用户消息，轮次收尾时补上助手消息；
- * - 空闲时 `session/load` 成功后用它整体重建（agent 侧仍是权威）；
- * - 跑动中的刷新只读它（配合 chat-run 的帧日志 attach 当前轮），不触发任何 ACP 调用。
- *
- * 只在内存里：服务端重启后连同 run 一起消失，下一次空闲打开会话会重新 load。
+ * ACP 时间线读取入口。新会话直接读本地统一历史；旧会话首次 session/load 迁入本地。
+ * 进程内快照仅用于兼容尚未迁入的旧会话，不能覆盖多 Agent 的应用时间线。
+ * 跑动中的读取配合 chat-run 帧日志恢复当前轮，不为读历史 teardown Agent。
  */
 import type { AgentChatMessage } from '@fizz/contracts/types'
 import { ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 import type { AcpTranscriptResult, ChatRunSummary } from '@fizz/contracts/agent-api'
-import { acpTranscripts } from './state'
+import { acpTranscripts, domain } from './state'
 
 /** 取一份快照（只读；调用方不要原地修改消息）。没有记录时返回 undefined */
 export function getAcpTranscript(conversationId: string): AgentChatMessage[] | undefined {
+  const conversation = domain.getConversation(conversationId)
+  if (conversation?.unifiedTimeline) return conversation.messages.slice()
   const cached = acpTranscripts.get(conversationId)
   return cached ? cached.slice() : undefined
 }
@@ -38,11 +30,12 @@ export function acpTranscriptView(
   }
 }
 
-/** `session/load` 完成后整体替换快照（agent 侧权威视图） */
+/** 首次 `session/load` 完成后迁入本地；已有统一历史时不覆盖。 */
 export function setAcpTranscript(
   conversationId: string,
   messages: AgentChatMessage[]
 ): void {
+  domain.adoptAcpTimeline(conversationId, messages)
   acpTranscripts.set(conversationId, messages.slice())
 }
 
@@ -52,6 +45,7 @@ export function appendAcpTranscript(
   messages: AgentChatMessage[]
 ): void {
   if (!messages.length) return
+  domain.appendMessages(conversationId, messages)
   const cached = acpTranscripts.get(conversationId)
   acpTranscripts.set(conversationId, [...(cached ?? []), ...messages])
 }

@@ -250,6 +250,7 @@ export function ConnectGate({
                   id="password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
+                  variant="muted"
                   placeholder={t('输入密码')}
                   className="pr-10"
                   autoComplete="current-password"

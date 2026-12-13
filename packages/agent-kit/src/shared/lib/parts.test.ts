@@ -10,10 +10,16 @@
  * 这里钉住第一步：抬头必须**把类别一起交出来**，否则后面几跳拿不到它。
  */
 import { describe, expect, it } from 'vitest'
+import type { AgentMessagePart } from '@fizz/contracts/types'
 import {
+  applyEvent,
+  clipboardHtmlOf,
   isAwaitingApproval,
+  isBlankText,
+  isBlankPart,
   isDuplicateToolErrorText,
   toolCardHead,
+  toolDetailOf,
   toolLabel,
   toolState,
   type ToolCallPart
@@ -34,7 +40,43 @@ describe('toolCardHead · 类别随抬头一起出去', () => {
   })
 
   it('内置工具：没有类别就不凭空造一个', () => {
-    expect(toolCardHead(toolCall('shell'), undefined).acpKind).toBeUndefined()
+    expect(toolCardHead(toolCall('run_command'), undefined).acpKind).toBeUndefined()
+  })
+})
+
+describe('工具流式入参展示来源', () => {
+  it('内置 read 的流式路径只使用内置 schema 字段', () => {
+    const parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      toolAdapterId: 'builtin',
+      inputTextDelta: '{"file_path":"src/app.ts"}'
+    })
+    expect(parts[0]).toMatchObject({
+      type: 'tool-call',
+      toolAdapterId: 'builtin'
+    })
+    expect(toolDetailOf(parts[0] as ToolCallPart)).toBe('src/app.ts')
+  })
+
+  it('未知 ACP 来源不会从同名工具的任意 path 字段推断明细', () => {
+    const parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'read',
+      toolAdapterId: 'acp:custom',
+      inputTextDelta: '{"path":"src/app.ts"}'
+    })
+    expect(toolDetailOf(parts[0] as ToolCallPart)).toBeUndefined()
+  })
+
+  it('保留正文中看起来像工具路由的普通文本', () => {
+    const parts = applyEvent([], {
+      type: 'text-delta',
+      delta: '说明文字：assistant to=read file_path=notes.txt'
+    })
+    expect(parts).toEqual([{ type: 'text', text: '说明文字：assistant to=read file_path=notes.txt' }])
   })
 })
 
@@ -60,14 +102,14 @@ describe('待办清单工具名 · 当前注册名与未知名兜底', () => {
  */
 describe('isAwaitingApproval · 审批挂起按 toolCallId 命中', () => {
   it('命中：同一 toolCallId 在审批表里', () => {
-    const part = toolCall('shell')
+    const part = toolCall('run_command')
     // 它同时也是「会被误判成执行中」的那一档，这正是要修的前提
     expect(toolState(part).state).toBe('input-available')
     expect(isAwaitingApproval(part, new Set(['call-1']))).toBe(true)
   })
 
   it('未命中 / 没有审批现场：不误伤别的工具卡', () => {
-    const part = toolCall('shell')
+    const part = toolCall('run_command')
     expect(isAwaitingApproval(part, new Set(['call-2']))).toBe(false)
     expect(isAwaitingApproval(part, undefined)).toBe(false)
   })
@@ -90,5 +132,91 @@ describe('isDuplicateToolErrorText · ACP 错误正文去重', () => {
 
   it('不隐藏与错误输出不同的过程文本', () => {
     expect(isDuplicateToolErrorText('partial stdout', { error: 'command failed' })).toBe(false)
+  })
+})
+
+/**
+ * 防回归：只有零宽字符的文本 part 不能被当成「有正文」渲染。
+ *
+ * `'\u200b'.trim()` 还是它自己（零宽空格不算空白字符），于是这种 part 会渲染成一个空
+ * `<p>`，并作为 MessageContent 的 flex 子项吃掉一个 gap —— 表现就是「工具条下面多出一段
+ * 空白」（ACP 会话里实测出现过）。
+ */
+describe('isBlankText', () => {
+  it('空白与零宽字符都算空', () => {
+    expect(isBlankText('')).toBe(true)
+    expect(isBlankText('\n\n  ')).toBe(true)
+    expect(isBlankText('\u200b')).toBe(true)
+    expect(isBlankText('\u200b\n\u200b')).toBe(true)
+    expect(isBlankText('\ufeff')).toBe(true)
+  })
+
+  it('有真内容就不算空（零宽字符夹在正文里照常保留）', () => {
+    expect(isBlankText('a')).toBe(false)
+    expect(isBlankText('\u200b可\u200b')).toBe(false)
+    expect(isBlankText(' 好的 ')).toBe(false)
+  })
+})
+
+/**
+ * 防回归：工具调用之间的**零宽文本 part** 必须被当成空，否则会打断连续工具调用的
+ * stepgroup 分组 —— 一轮里全是工具调用时，用户看到的是被切成好几个折叠条。
+ * ACP 会话在工具间吐 `\u200b`，而 `message-parts.tsx` 早先本地用 `!text.trim()` 判空，
+ * 不认零宽，于是零宽 part 成了「可见正文」把两组工具切开。判空统一走这里。
+ */
+describe('isBlankPart · 零宽文本不算可見正文', () => {
+  const textPart = (text: string): AgentMessagePart => ({ type: 'text', text })
+
+  it('零宽 / 纯空白 text part 算空', () => {
+    expect(isBlankPart(textPart('\u200b'))).toBe(true)
+    expect(isBlankPart(textPart('\n\n  '))).toBe(true)
+    expect(isBlankPart(textPart('\ufeff'))).toBe(true)
+  })
+
+  it('有内容的 text part 不算空', () => {
+    expect(isBlankPart(textPart('hi'))).toBe(false)
+    expect(isBlankPart(textPart('\u200b可\u200b'))).toBe(false)
+  })
+
+  it('非 text part（工具调用 / 思考）一律不算空文本', () => {
+    expect(isBlankPart(toolCall('read'))).toBe(false)
+    expect(isBlankPart({ type: 'reasoning', text: '' })).toBe(false)
+  })
+})
+
+/**
+ * 防回归：消息下方那颗「复制」只写纯文本，带图的消息复制完再粘进输入框就把图丢了。
+ *
+ * `clipboardHtmlOf` 负责把图按 `<img src>` 一起交出去（正文要转义、换行要留），
+ * 粘贴侧再由 `clipboardImageUrls` 认出来重新挂成附件。
+ */
+describe('clipboardHtmlOf', () => {
+  it('图片附件带 src，非图片附件不带；正文转义且保留换行', () => {
+    expect(
+      clipboardHtmlOf({
+        id: 'm-1',
+        role: 'user',
+        createdAt: 1,
+        parts: [
+          { type: 'file', url: '/api/uploads/a.png', mediaType: 'image/png', name: 'a.png' },
+          { type: 'file', url: '/api/uploads/b.pdf', mediaType: 'application/pdf', name: 'b.pdf' },
+          { type: 'text', text: '看图 <b>别当真</b>\n第二行' }
+        ]
+      })
+    ).toBe(
+      '<p><img src="/api/uploads/a.png" alt="a.png"></p>' +
+        '<p>看图 &lt;b&gt;别当真&lt;/b&gt;<br>第二行</p>'
+    )
+  })
+
+  it('只有空白正文时不产出段落', () => {
+    expect(
+      clipboardHtmlOf({
+        id: 'm-2',
+        role: 'assistant',
+        createdAt: 1,
+        parts: [{ type: 'text', text: '\u200b\n' }]
+      })
+    ).toBe('')
   })
 })

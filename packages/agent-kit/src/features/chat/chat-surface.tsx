@@ -54,7 +54,8 @@ import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
-  ConversationScrollButton
+  ConversationScrollButton,
+  useConversation
 } from '@fizz/agent-kit/shared/ai-elements/conversation'
 import { Message, MessageContent } from '@fizz/agent-kit/shared/ai-elements/message'
 import { Skeleton } from '@fizz/ui/skeleton'
@@ -91,6 +92,9 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { recoveryStatusText } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { shouldAutoReloadEmptyConversation } from './chat-surface-state'
+import { DeferredMessage } from '@fizz/agent-kit/shared/components/DeferredMessage'
+import type { MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
+import { modelTargetLabel } from './ModelPicker'
 
 // ---------------------------------------------------------------------------
 // 消息列表
@@ -100,6 +104,15 @@ import { shouldAutoReloadEmptyConversation } from './chat-surface-state'
 const INITIAL_VISIBLE_MESSAGES = 40
 /** 每次「加载更早」追加的条数 */
 const LOAD_OLDER_STEP = 40
+
+/** 搜索挂载正文前先退出贴底，不能等 scroll 事件与 ResizeObserver 赛跑。 */
+function SearchScrollGuard({ target }: { target: MessageSearchHit | null }) {
+  const { holdScroll } = useConversation()
+  useLayoutEffect(() => {
+    if (target) holdScroll()
+  }, [target, holdScroll])
+  return null
+}
 /**
  * 引用高亮**闪两下**（包络见 `shared/lib/quote-flash.ts`）：点引用跳过去之后，不闪的话
  * 用户很容易看漏那一段（它可能就夹在两段长代码中间）。
@@ -263,6 +276,20 @@ export interface MessageListProps {
    * 只写 `sm:px-6` 的话手机上消息会**左右贴边**（用户报过「左边没有边距」）。
    */
   contentClassName?: string
+  /**
+   * 「在会话中查找」那条浮层要不要落在顶栏工具条下面（见 `ChatFind` 的 `belowHeader`）。
+   * 多标签端的 `ViewHeader` 浮在消息区顶部，查找条贴顶会盖住终端 / 快捷功能那排按钮。
+   */
+  findBelowHeader?: boolean
+  /**
+   * 消息宽度铺满 `contentClassName` 的内缘，不再按 ai-elements 的默认 `max-w-[95%]` 收一档。
+   *
+   * 给没有消息目录横杠（`outline === false`）的窄面板用：那种面板里内容右缘并不存在
+   * 需要让位的横杠，95% 只是凭空在右边多出一条空白 —— 与下方输入框无法逐像素对齐
+   * （AI 助手面板报过「消息列表左右边距大、和输入框不齐」）。有横杠时别开，那 5% 是
+   * 留给横杠列的余量。
+   */
+  fullWidthMessages?: boolean
   /** 消息流**之前**的内容；临时状态提示请用 `overlay`，避免挤动消息。 */
   header?: ReactNode
   /** 消息区顶部的悬浮提示；与删除 / 恢复进度纵向排列，不参与消息流布局。 */
@@ -294,13 +321,14 @@ export interface MessageListProps {
    */
   pendingConfirms?: AgentConfirmRequest[]
   /**
-   * 消息下方的**文档入口**（本轮写出的 markdown 文档，见
-   * `shared/lib/artifacts.ts`）。返回 null 则不渲染。
+   * 消息下方的**本轮改动汇总卡**（数据见 `shared/lib/file-changes.ts`）。
+   * 返回 null 则不渲染。
    *
    * ⚠️ 这里**不再有 `renderFooter`**（原先放「本轮用量」那一行）：2026-10 用户要求把
    * 用量收成一颗图标、与「复制」并排在同一行里，于是它改走 `renderActions` 的
-   * `usageSlot`（见 `MessageActionRow`）。**别再往正文下方加常驻的一行元信息** ——
-   * 那种行比正文还宽，每条消息下面挂一条会把列表压得很碎，用户已明确不接受。
+   * `usageSlot`（见 `MessageActionRow`）。**别再把「一行元信息」挂到正文下方** ——
+   * 那种行比正文还宽，每条消息下面挂一条会把列表压得很碎，用户已明确不接受；
+   * **卡片形态**的汇总（有边框、可折叠、只在有内容时出现）不受此限。
    */
   renderArtifacts?: (message: AgentChatMessage) => ReactNode
   /**
@@ -357,6 +385,13 @@ export interface MessageActionArgs {
   index: number
   /** 消息总条数（`deleteCount` 由此算出：含本条在内会被一起删掉的条数） */
   total: number
+  /**
+   * 把**上一条用户消息**滚进视野（助手消息才有；用户消息 / 前面没有用户消息时不传）。
+   *
+   * 由 `MessageList` 现算：它拿着滚动容器与被窗口裁掉的历史，点下去会先展开再滚，
+   * 宿主不用自己找 DOM。语义是**只导航**，不删消息、不改历史。
+   */
+  onBackToPreviousUser?: () => void
 }
 
 /**
@@ -374,6 +409,7 @@ export function MessageList({
   replaying = false,
   resetKey,
   contentClassName = 'mx-auto w-full px-2 py-1 sm:px-6 max-w-3xl',
+  fullWidthMessages = false,
   header,
   overlay,
   error,
@@ -390,9 +426,12 @@ export function MessageList({
   retryNotice = null,
   reconnectNotice = null,
   onContinueMessage,
+  findBelowHeader = false,
   quoteJumpRef
 }: MessageListProps) {
   const tr = useT()
+  const models = useAgentStore((s) => s.models)
+  const acpAgents = useAgentStore((s) => s.acpAgents)
   /**
    * 重拉这条会话（与标签右键的「刷新」同一个 action）。
    *
@@ -402,6 +441,8 @@ export function MessageList({
    */
   const recoveryPhase = useAgentStore((s) => conversationId ? s.slices[conversationId]?.recoveryPhase ?? null : null)
   const recoveryError = useAgentStore((s) => conversationId ? s.slices[conversationId]?.error ?? null : null)
+  const historyStart = useAgentStore((s) => conversationId ? s.slices[conversationId]?.historyStart ?? 0 : 0)
+  const historyLoadingOlder = useAgentStore((s) => conversationId ? s.slices[conversationId]?.historyLoadingOlder ?? false : false)
   const reloading = !!recoveryPhase
   // 删除后的回拉可能同时处于恢复阶段，只显示一条最直接的进度，避免浮层重复。
   const progressText = deleting
@@ -446,22 +487,27 @@ export function MessageList({
    * `data-message-id` 找。
    */
   const panelRef = useRef<HTMLDivElement>(null)
+  const [jumpTarget, setJumpTarget] = useState<{ id: string; quote?: QuoteMark } | null>(null)
+  const [searchTarget, setSearchTarget] = useState<MessageSearchHit | null>(null)
+  const searchLoadingRef = useRef<string | null>(null)
+  const searchEnabledRef = useRef(false)
 
   /**
-   * 「下拉加载更早的消息」：历史一次性都在 store 里（服务端返回完整历史），这里只控制
-   * **渲染多少条**，避免一进长会话就挂出几百条消息（代码高亮 / 图片 / 工具卡全部展开）。
-   * 默认只渲染最近 `INITIAL_VISIBLE_MESSAGES` 条，滚到顶部继续往下拉再追加一批。
+   * 只渲染已下载窗口中的最近消息；窗口用完后再从服务端取上一页，不预先下载整段历史。
    *
    * 切换会话要复位 —— 否则在一条长会话里展开到 200 条，切去另一条也直接渲染 200 条。
    */
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_MESSAGES)
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE_MESSAGES)
+    setJumpTarget(null)
+    setSearchTarget(null)
   }, [conversationId])
 
   const baseMessages = messages
   /** 还没渲染出来的更早消息条数（0 = 全部已渲染） */
   const hiddenCount = Math.max(0, baseMessages.length - visibleCount)
+  const canLoadOlder = historyStart > 0
   const visibleMessages = hiddenCount > 0 ? baseMessages.slice(hiddenCount) : baseMessages
   const displayMessages = visibleMessages
   /** 渲染条数（用于「流式末条」的判断） */
@@ -471,6 +517,21 @@ export function MessageList({
    * 必须是**完整列表**口径 —— 删除「本条及其后」的条数靠 `total - index` 算，按窗口算会少删。
    */
   const fullTotal = baseMessages.length
+
+  /**
+   * 这条**助手**消息对应的上一条用户消息 id。
+   *
+   * 相邻一条通常就是用户消息；中间可能夹着插话 / 补答等多条用户消息，往回找最近一条
+   * 才算「这一轮问的是什么」。找不到（历史窗口正好从一条助手消息开始）就返回 `undefined`
+   * —— 那个 id 在本地没有，按钮点了也滚不过去，不如不摆。
+   */
+  const previousUserMessageId = (index: number): string | undefined => {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const candidate = baseMessages[i]
+      if (candidate?.role === 'user') return candidate.id
+    }
+    return undefined
+  }
 
   /**
    * 空态自动补拉：本屏已经绑了会话、又没在装载 / 生成 / 重放 / 删除 / 报错，却一条消息
@@ -522,12 +583,24 @@ export function MessageList({
    * —— 否则新内容插在可视区上方，用户正看着的那条会被顶走。
    */
   const anchorRef = useRef<{ height: number; top: number } | null>(null)
+  const panelConversationId = useRef(conversationId)
+  panelConversationId.current = conversationId
   const loadOlder = useCallback(() => {
-    if (visibleCount >= baseMessages.length) return
+    if (visibleCount < baseMessages.length) {
+      const el = panelRef.current?.querySelector<HTMLElement>('[data-message-scroll]')
+      if (el) anchorRef.current = { height: el.scrollHeight, top: el.scrollTop }
+      setVisibleCount(Math.min(baseMessages.length, visibleCount + LOAD_OLDER_STEP))
+      return
+    }
+    if (!conversationId || !canLoadOlder || historyLoadingOlder) return
     const el = panelRef.current?.querySelector<HTMLElement>('[data-message-scroll]')
     if (el) anchorRef.current = { height: el.scrollHeight, top: el.scrollTop }
-    setVisibleCount(Math.min(baseMessages.length, visibleCount + LOAD_OLDER_STEP))
-  }, [baseMessages.length, visibleCount])
+    void useAgentStore.getState().loadOlderMessages(conversationId).then((count) => {
+      if (count && panelConversationId.current === conversationId)
+        setVisibleCount((value) => value + count)
+      else anchorRef.current = null
+    })
+  }, [baseMessages.length, canLoadOlder, conversationId, historyLoadingOlder, visibleCount])
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current
@@ -542,7 +615,7 @@ export function MessageList({
   const olderSentinelRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const node = olderSentinelRef.current
-    if (!node || hiddenCount === 0) return
+    if (!node || (hiddenCount === 0 && !canLoadOlder)) return
     const root = panelRef.current?.querySelector<HTMLElement>('[data-message-scroll]') ?? null
     const observer = new IntersectionObserver(
       (entries) => {
@@ -553,24 +626,30 @@ export function MessageList({
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [hiddenCount, loadOlder])
+  }, [canLoadOlder, hiddenCount, loadOlder])
 
-  /** 消息目录点击：目标被窗口裁掉时先全部展开，再滚到它（消息上的 `scroll-mt-6` 留边距） */
+  /** 只展开到目标所在的一批；离屏正文仍不实例化。 */
   const jumpToMessage = useCallback(
     (messageId: string): void => {
       const index = messages.findIndex((message) => message.id === messageId)
-      if (index >= 0 && index < baseMessages.length - visibleCount) {
-        setVisibleCount(baseMessages.length)
-      }
-      requestAnimationFrame(() => {
-        const node = panelRef.current?.querySelector(
-          `[data-message-id="${CSS.escape(messageId)}"]`
-        )
-        node?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
+      if (index < 0) return
+      setVisibleCount((current) => Math.max(current, baseMessages.length - index + LOAD_OLDER_STEP))
+      setJumpTarget({ id: messageId })
     },
-    [messages, visibleCount, baseMessages.length]
+    [messages, baseMessages.length]
   )
+
+  /** 搜索只负责挂载目标，精确滚动交给 ChatFind；不复用会滚到消息顶部的 jumpToMessage。 */
+  const revealSearchMatch = useCallback((hit: MessageSearchHit | null): void => {
+    if (hit) {
+      const index = messages.findIndex(message => message.id === hit.messageId)
+      if (index < 0) return
+      anchorRef.current = null
+      setVisibleCount(current => Math.max(current, baseMessages.length - index + LOAD_OLDER_STEP))
+    }
+    setJumpTarget(null)
+    setSearchTarget(hit)
+  }, [messages, baseMessages.length])
 
   /**
    * 跳到一条**引用**：展开被裁掉的历史 → 滚到源消息 → 把被引用的那段高亮一小会儿。
@@ -585,22 +664,27 @@ export function MessageList({
   const revealQuote = useCallback(
     (mark: QuoteMark): void => {
       const index = messages.findIndex((message) => message.id === mark.messageId)
-      if (index >= 0 && index < baseMessages.length - visibleCount) {
-        setVisibleCount(baseMessages.length)
-      }
-      requestAnimationFrame(() => {
-        const root = panelRef.current?.querySelector<HTMLElement>(
-          `[data-message-id="${CSS.escape(mark.messageId)}"] [data-quote-root]`
-        )
-        if (!root) return
-        const range = resolveQuoteRange(root, mark)
-        highlightQuote(range)
-        const target = range?.startContainer.parentElement ?? root
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      })
+      if (index < 0) return
+      setVisibleCount((current) => Math.max(current, baseMessages.length - index + LOAD_OLDER_STEP))
+      setJumpTarget({ id: mark.messageId, quote: mark })
     },
-    [messages, visibleCount, baseMessages.length]
+    [messages, baseMessages.length]
   )
+
+  useLayoutEffect(() => {
+    if (!jumpTarget) return
+    const anchor = panelRef.current?.querySelector<HTMLElement>(`[data-message-anchor="${CSS.escape(jumpTarget.id)}"]`)
+    if (!anchor) return
+    // 目标通过 eager 在本次提交中挂载，不能赌 rAF 会等待另一次 React 提交。
+    const root = anchor.querySelector<HTMLElement>('[data-quote-root]')
+    const range = jumpTarget.quote && root ? resolveQuoteRange(root, jumpTarget.quote) : null
+    if (jumpTarget.quote) highlightQuote(range)
+    const target = range?.startContainer.parentElement ?? anchor
+    target.scrollIntoView({ behavior: 'instant', block: jumpTarget.quote ? 'center' : 'start' })
+    // 再滚一次以吸收附近懒挂载产生的高度修正。
+    const frame = requestAnimationFrame(() => target.scrollIntoView({ behavior: 'instant', block: jumpTarget.quote ? 'center' : 'start' }))
+    return () => cancelAnimationFrame(frame)
+  }, [jumpTarget])
 
   /** 输入框里的引用 chip 要跳转：把本栏的 `revealQuote` 交给 `ChatSurface`（它渲染输入框） */
   useEffect(() => {
@@ -645,6 +729,7 @@ export function MessageList({
          */
         smoothResize={streaming && !replaying && !loading}
       >
+        <SearchScrollGuard target={searchTarget} />
         {/* 面板一窄，目录那列横杠就贴着面板右缘，而**用户消息是右对齐的**（ai-elements 的
             `ml-auto`）、操作行也靠在消息右缘 —— 不让开位置，横杠正好压在用户消息下面那排
             按钮（删除）上，点不动（手机上必现）。所以窄面板要给内容补右内边距：
@@ -720,18 +805,24 @@ export function MessageList({
           ) : (
             <>
               {/* 顶部哨兵：还有更早的消息没渲染时挂在这里，滚到顶自动再展开一批 */}
-              {hiddenCount > 0 && (
+              {(hiddenCount > 0 || canLoadOlder) && (
                 <div ref={olderSentinelRef} className="flex justify-center pb-3">
                   <button
                     type="button"
                     onClick={loadOlder}
+                    disabled={historyLoadingOlder}
                     className="rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
                   >
-                    {tr('加载更早的消息（还有 {count} 条）', { count: hiddenCount })}
+                    {historyLoadingOlder
+                      ? tr('正在加载更早的消息…')
+                      : tr('加载更早的消息（还有 {count} 条）', { count: hiddenCount + historyStart })}
                   </button>
                 </div>
               )}
               {displayMessages.map((message, index) => {
+                return <DeferredMessage key={message.id} id={message.id}
+                  eager={message.id === jumpTarget?.id || message.id === searchTarget?.messageId || index >= total - 2}>
+                  {() => {
                 const isStreamingLast = streaming && index === total - 1
                 /** 完整列表里的下标（窗口裁掉了更早的那些，见 `fullTotal`） */
                 const fullIndex = hiddenCount + index
@@ -742,14 +833,24 @@ export function MessageList({
                  * 是发送请求时就确定并由服务端复用的，所以用它作为折叠状态的逻辑作用域。
                  * 窗口从助手消息开始时才退回 createdAt，避免把相邻轮次混在一起。
                  */
-                const previousMessage = displayMessages[index - 1]
+                 const previousMessage = baseMessages[fullIndex - 1]
                 const foldStatePrefix =
                   message.role === 'assistant'
                     ? `turn:${previousMessage?.role === 'user' ? previousMessage.id : message.createdAt}`
                     : undefined
                 /** 状态槽的三种落法见 `waitingIndicatorSlot`（真状态行 / 隐形占位） */
                 const waitingSlot = waitingIndicatorSlot(message.parts)
-                const actions = renderActions?.({ message, index: fullIndex, total: fullTotal }) ?? null
+                const previousUserId =
+                  message.role === 'assistant' ? previousUserMessageId(fullIndex) : undefined
+                const actions =
+                  renderActions?.({
+                    message,
+                    index: fullIndex,
+                    total: fullTotal,
+                    ...(previousUserId
+                      ? { onBackToPreviousUser: () => jumpToMessage(previousUserId) }
+                      : {})
+                  }) ?? null
                 /*
                  * 流式末条**不渲染操作行**（连占位也不）—— 用户明确要求「不要占位」。
                  *
@@ -785,10 +886,16 @@ export function MessageList({
                     // 桌面窄分栏会被判成「宽」（95% 叠上通道）、手机反而被多让一次，两头都不对。
                     className={cn(
                       'mb-6 scroll-mt-6',
-                      message.animateOnSend && 'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-200',
+                      // 没有横杠列的面板按内缘铺满，与输入框左右对齐（见 fullWidthMessages）
+                      fullWidthMessages && 'max-w-full',
                       outline && '@max-[820px]:max-w-full @min-[820px]:max-w-[95%]'
                     )}
                   >
+                    {message.role === 'assistant' && message.agentTarget && (
+                      <div className="text-xs text-muted-foreground">
+                        {modelTargetLabel(models, acpAgents, message.agentTarget, true) ?? message.agentTarget.configId}
+                      </div>
+                    )}
                     {/* 正文 15px：ai-elements 默认是 text-base(16px)，用户反馈偏大，收一档。
                         层级仍高于思考 / 工具 / 代码（都是 text-sm 14px）。
                         正在编辑的那条加 `ring` 描边并压暗 —— 圆角沿用用户气泡自身的
@@ -830,6 +937,7 @@ export function MessageList({
                           streaming={streaming}
                           followup={followup}
                           pendingConfirms={pendingConfirms}
+                          searchPartIndex={message.id === searchTarget?.messageId ? searchTarget.partIndex : undefined}
                           onReload={conversationId ? refreshConversation : undefined}
                           reloading={reloading}
                           onContinue={
@@ -868,11 +976,11 @@ export function MessageList({
                       ) : null}
                     </MessageContent>
 
-                    {/* 文档入口：紧贴正文之下（交付物）。「本轮用量」不在这里 —— 它是操作行
+                    {/* 本轮改动汇总：紧贴正文之下（结果）。「本轮用量」不在这里 —— 它是操作行
                         最前面那颗图标（见 `renderActions` / `MessageActionRow`）。
 
-                        ⚠️ **本轮没结束时一律不渲染**：`write` 一返回 `presentedDocsOf`
-                        就能认出文档，但流式期间把卡片挂出来会让「交付物」在模型还没说完时
+                        ⚠️ **本轮没结束时一律不渲染**：`write` 一返回 `fileChangesOf`
+                        就能认出改动，但流式期间把卡片挂出来会让「改了什么」在模型还没说完时
                         提前出现（还会把下面的内容高度顶一下）。等这一轮真正落定（`isStreamingLast`
                         为假）再显示 —— 与操作行 / 用量的出现时机一致。 */}
                     {!isStreamingLast && renderArtifacts?.(message)}
@@ -881,7 +989,9 @@ export function MessageList({
                     {actions && showActions ? actions : null}
                   </Message>
                 )
-              })}
+                  }}
+                </DeferredMessage>
+               })}
             </>
           )}
         </ConversationContent>
@@ -908,14 +1018,34 @@ export function MessageList({
       )}
 
       {/* 消息目录：右缘一列横杠，hover 展开成摘要清单（见 MessageOutline） */}
-      {outline ? <MessageOutline messages={messages} onJump={jumpToMessage} /> : null}
+      {outline ? <MessageOutline messages={messages} renderedStart={hiddenCount} onJump={jumpToMessage} /> : null}
 
       {/* 会话内查找（Ctrl/Cmd+F）：浮在消息区右上角，不开时不占位（见 chat-find.tsx） */}
       <ChatFind
         panelRef={panelRef}
         messages={messages}
-        // 查找扫的是 DOM：先把被「加载更早」裁掉的历史展开，否则搜不到旧消息
-        onSearchActive={() => setVisibleCount(baseMessages.length)}
+        belowHeader={findBelowHeader}
+        onRevealMatch={revealSearchMatch}
+        // 补齐数据供纯文本检索，但不展开全部正文；只在命中跳转时挂载目标。
+        onSearchActive={(enabled) => {
+          searchEnabledRef.current = enabled
+          if (!enabled) return
+          if (!conversationId || searchLoadingRef.current === conversationId) return
+          searchLoadingRef.current = conversationId
+          void (async () => {
+            try {
+              while (searchEnabledRef.current && panelConversationId.current === conversationId &&
+                (useAgentStore.getState().slices[conversationId]?.historyStart ?? 0) > 0) {
+                const count = await useAgentStore.getState().loadOlderMessages(conversationId)
+                if (!count || panelConversationId.current !== conversationId) break
+              }
+            } catch (error) {
+              if (searchEnabledRef.current) toast.error(error instanceof Error ? error.message : tr('未知错误'))
+            } finally {
+              if (searchLoadingRef.current === conversationId) searchLoadingRef.current = null
+            }
+          })()
+        }}
       />
     </div>
     </QuoteJumpProvider>
@@ -1058,23 +1188,25 @@ function StreamingStatusNotice({
  * 只有「复制」的操作行：容器工作台的历史消息在容器里，改不了也删不掉，
  * 所以 `onEdit` / `onDelete` 都不给（见 `MessageActionRow`）。
  *
- * `onConvert` 可选传入额外挂一颗「从此转为内置 Agent 会话」（只有 ACP 会话用得上）。
+ * `onFork` 可选传入「从此签出」（ACP 与内置会话同一语义）。
  * `usageSlot` 可选传入「本轮用量」那颗图标（与主会话同形：挨在复制左边）。
  */
 export function CopyOnlyActions({
   message,
   index,
   total,
-  onConvert,
-  usageSlot
-}: MessageActionArgs & { onConvert?: () => void; usageSlot?: ReactNode }): ReactNode {
+  onFork,
+  usageSlot,
+  onBackToPreviousUser
+}: MessageActionArgs & { onFork?: () => void; usageSlot?: ReactNode }): ReactNode {
   // 含本条在内、从本条往后的消息条数（与主会话同口径）
   return (
     <MessageActionRow
       message={message}
       deleteCount={total - index}
-      onConvertFromHere={onConvert}
+      onFork={onFork}
       usageSlot={usageSlot}
+      onBackToPreviousUser={onBackToPreviousUser}
     />
   )
 }
@@ -1121,11 +1253,12 @@ export interface ChatComposerProps {
   /**
    * 提交后到「这一轮真的开跑」之间，把发送钮换成转圈（且不可点）。
    *
-   * 只该在这个等待真的明显时才传：目前唯一的使用者是「开始新对话」页选 ACP 后发送 ——
-   * 服务端要先起外部 agent 进程、`session/new` 拿到档位才建会话，几百毫秒到几秒，
-   * 这段时间界面完全没反应，用户会以为没点上而反复点。内置模型那次往返很快，不必转。
+   * 新建 ACP 要起进程并建立会话；已有 ACP 会话也可能需要检测 / 恢复。
+   * 等待时禁重复提交，但不清空或禁用输入。
    */
   sending?: boolean
+  /** 准备阶段的说明：输入框内可见，同时用于发送钮 tooltip 与无障碍名称。 */
+  sendingHint?: string
   placeholder?: string
   /** 操作行左侧（工作区 / 权限） */
   leading?: ReactNode
@@ -1215,6 +1348,7 @@ export function ChatComposer({
   sendDisabledHint,
   allowEmptySend,
   sending,
+  sendingHint,
   placeholder,
   leading,
   trailing,
@@ -1280,6 +1414,7 @@ export function ChatComposer({
             sendDisabledHint={sendDisabledHint}
             allowEmptySend={allowEmptySend}
             sending={sending}
+            sendingHint={sendingHint}
             placeholder={placeholder}
             leading={leading}
             trailing={trailing}
@@ -1318,7 +1453,8 @@ export interface ChatSurfaceProps {
   list: Omit<MessageListProps, 'renderActions'> & {
     renderActions?: (args: MessageActionArgs) => ReactNode
   }
-  composer: ChatComposerProps
+  /** 函数槽把草稿订阅放进独立输入组件，逐字更新不再向消息列表传播。 */
+  composer: ChatComposerProps | ((render: (props: ChatComposerProps) => ReactNode) => ReactNode)
   /**
    * 这棵会话视图的根节点。
    *
@@ -1345,6 +1481,12 @@ export interface ChatSurfaceProps {
    * 本会话的后台任务语义。子智能体入口不依赖它（数据来自 `list.messages`）。
    */
   app?: AgentApp
+  /**
+   * 顶栏工具条是不是**浮在**消息区上面（多标签端的 `ViewHeader` 是 `absolute top-0`）。
+   * 是的话「在会话中查找」那条要落在它下面，别盖住终端 / 快捷功能那排按钮
+   * （见 `ChatFind` 的 `belowHeader`）。
+   */
+  findBelowHeader?: boolean
 }
 
 /**
@@ -1375,7 +1517,8 @@ export function ChatSurface({
   between,
   fileOpener,
   app,
-  rootRef
+  rootRef,
+  findBelowHeader
 }: ChatSurfaceProps) {
   /** 正在看的子智能体：工具调用 id + 兜底快照 */
   const [viewing, setViewing] = useState<{
@@ -1433,6 +1576,25 @@ export function ChatSurface({
    */
   const runningSubagents = collectRunningSubagents(list.messages, list.streaming)
 
+  const renderComposer = (props: ChatComposerProps): ReactNode => (
+    <ChatComposer
+      {...props}
+      onOpenQuote={props.onOpenQuote ?? openQuote}
+      // 工具栏与活动入口共享一行；量宽度与审批 cover 的让位规则保持一致。
+      above={
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          {props.above}
+          <ComposerDock
+            app={app}
+            conversationId={conversationId}
+            subagents={runningSubagents}
+            onOpenSubagent={openSubagent}
+          />
+        </div>
+      }
+    />
+  )
+
   return (
     <div ref={rootRef} className="relative flex min-h-0 flex-1 flex-col">
       {/*
@@ -1443,38 +1605,12 @@ export function ChatSurface({
       <WorkspaceFileOpenerProvider value={fileOpener ?? null}>
         <SubagentViewProvider value={openSubagent}>
           <MessageFoldStateProvider key={conversationId ?? 'no-conversation'}>
-            <MessageList {...list} quoteJumpRef={quoteJumpRef} />
+            <MessageList {...list} findBelowHeader={findBelowHeader} quoteJumpRef={quoteJumpRef} />
           </MessageFoldStateProvider>
         </SubagentViewProvider>
       </WorkspaceFileOpenerProvider>
       {between}
-      <ChatComposer
-        {...composer}
-        // 输入框里的引用 chip 点一下要跳回消息区；调用方自己给了通道就听它的
-        onOpenQuote={composer.onOpenQuote ?? openQuote}
-        /*
-         * 会话活动入口（子智能体 / 后台任务）与工具栏**同一行、靠右**：两者都是「这个
-         * 会话现在还有什么」的常驻状态，各占一行会白吃掉输入框上方 32px。左手是
-         * 「这一轮装什么能力」（浏览器 / MCP），右手是「后台还有几个活在跑」。
-         *
-         * `justify-between` 只有一个子项时退回靠左 —— 浏览器没装、也没配 MCP 时
-         * `ComposerToolbar` 整条不渲染（返回 null），这时药丸不该孤零零飘在右边。
-         *
-         * ⚠️ 这一行同时是 `ComposerDock` **量宽度的地方**（它取父元素宽度算「输入框的
-         * 一半」），所以它必须铺满与输入框卡片同宽的那条壳，别给它加 `w-fit` / 居中。
-         */
-        above={
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            {composer.above}
-            <ComposerDock
-              app={app}
-              conversationId={conversationId}
-              subagents={runningSubagents}
-              onOpenSubagent={openSubagent}
-            />
-          </div>
-        }
-      />
+      {typeof composer === 'function' ? composer(renderComposer) : renderComposer(composer)}
       {viewing ? (
         /*
          * 铺满整个 surface（含输入框）：`z-20` 高于消息区与输入区，低于 Dialog 的 portal。

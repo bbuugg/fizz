@@ -151,7 +151,7 @@ export function useGroupActions(): GroupActions {
   )
 
   /**
-   * 关掉**整组**（标签条行尾那颗 ×，以及右键菜单的「关闭整个组」）。
+   * 关掉**整组**（标签右键菜单的「关闭整个组」）。
    *
    * 复用 `requestCloseGroup` 而不是 `requestCloseTabs(group.tabIds)`：读的是 store 里的现值，
    * 不依赖调用方渲染时的那份 `group`（标签条上的点击可能发生在「上一次渲染之后」）。

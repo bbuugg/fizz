@@ -6,11 +6,12 @@
  * bridge 那样容器写盘 / 宿主读盘）：容器型项目的对话是**实时双向**的 —— 要问用户审批、
  * 要能中途「停止」，poll 文件要多绕两跳（见 spec §3.2）。
  *
- * 四条路由：
+ * 控制路由：
  * - `GET  /health`          —— 握手（版本核对 / envId / 挂载点）
  * - `POST /runs`            —— 起一轮（响应是 SSE，帧见下）
  * - `POST /runs/:id/answer` —— 用户对审批 / 追问的答复
  * - `POST /runs/:id/abort`  —— 中止（必须能打断 `await`，见下）
+ * - `POST /runs/:id/context-window` —— 更新运行中上下文窗口
  *
  * 帧（`data:` 行的 JSON，宿主逐条转发进 `ChatStreamFrame` 那条通道）：
  * `{ type:'event', event }`（AgentStreamEvent）/ `{ type:'confirm-request', confirm }` /
@@ -31,8 +32,7 @@ import {
   buildWebFetchTool,
   buildAskFollowupTool,
   filterToolSet,
-  resolveContextWindow,
-  defaultContextWindowFromEnv,
+  MIN_CONTEXT_WINDOW,
   CONTAINER_AGENT_TOOL_KEYS,
   conversationHistoryPlugin,
   todowritePlugin,
@@ -44,7 +44,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 3
+const PROTOCOL_VERSION = 4
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -240,6 +240,11 @@ async function handleRuns(req, res) {
     sendJson(res, 400, { error: '缺少 runId' })
     return
   }
+  if (!Number.isFinite(body.contextWindow) || body.contextWindow <= 0 ||
+      !Number.isFinite(body.contextWindowMax) || body.contextWindowMax < body.contextWindow) {
+    sendJson(res, 400, { error: '缺少合法的 contextWindow / contextWindowMax' })
+    return
+  }
   if (runs.has(runId)) {
     sendJson(res, 409, { error: `runId 已在跑：${runId}` })
     return
@@ -250,6 +255,8 @@ async function handleRuns(req, res) {
     runId,
     res: null,
     controller,
+    contextWindow: body.contextWindow,
+    contextWindowMax: body.contextWindowMax,
     /** 容器挂起的审批：id → resolve(approved) */
     pendingConfirms: new Map(),
     /** 容器挂起的追问：id → resolve(answer | null) */
@@ -318,11 +325,6 @@ async function handleRuns(req, res) {
   }
 
   const model = body.model ?? {}
-  const contextWindow = resolveContextWindow(
-    model.contextWindows,
-    model.model,
-    defaultContextWindowFromEnv()
-  )
 
   /** 这一轮完成的信号：`runAgent` 自己返回，或 abort 抢先（`undefined` = 被 abort 打断） */
   const agentPromise = runAgent({
@@ -336,11 +338,11 @@ async function handleRuns(req, res) {
     // 与工具装配一致：权限权威在宿主 confirmFromContainer 的实时档位检查。
     permissionMode: 'confirm',
     requestConfirm,
-    // 普通 shell/web_fetch 与派活卡上的单任务停止共用容器内同一张表。
+    // 普通 run_command/web_fetch 与派活卡上的单任务停止共用容器内同一张表。
     commandStops: run.commandStops,
     // 装配产物在起跑前定稿：白名单漂移必须在开流前报错，而不是等模型请求回来
     assemble: () => assembly,
-    contextWindow,
+    getContextWindow: () => run.contextWindow,
     signal: controller.signal,
     onEvent: (event) => writeFrame(run, { type: 'event', event })
   }).catch((err) => ({ finishReason: 'error', error: describeError(err) }))
@@ -463,6 +465,30 @@ async function handleCommandStop(req, res, id) {
   sendJson(res, 200, { stopped: true })
 }
 
+// ---------- 路由：POST /runs/:id/context-window ----------
+
+/** 运行中调整窗口：宿主已按模型上限 / 最小窗口夹取，容器仍校验输入和本轮上限。 */
+async function handleContextWindow(req, res, id) {
+  let body
+  try {
+    body = JSON.parse(await readBody(req))
+  } catch {
+    sendJson(res, 400, { error: '请求体不是合法 JSON' })
+    return
+  }
+  if (!Number.isFinite(body?.contextWindow) || body.contextWindow <= 0) {
+    sendJson(res, 400, { error: '缺少合法的 contextWindow' })
+    return
+  }
+  const run = runs.get(id)
+  if (!run || run.finished) {
+    sendJson(res, 200, { updated: false })
+    return
+  }
+  run.contextWindow = Math.min(run.contextWindowMax, Math.max(MIN_CONTEXT_WINDOW, Math.round(body.contextWindow)))
+  sendJson(res, 200, { updated: true })
+}
+
 // ---------- 分发 ----------
 
 const server = createServer(async (req, res) => {
@@ -471,10 +497,11 @@ const server = createServer(async (req, res) => {
     const path = url.pathname
     if (req.method === 'GET' && path === '/health') return handleHealth(req, res)
 
-    // `/runs/<id>/answer`、`/runs/<id>/abort`、`/runs/<id>/command-stop`：id 是宿主 encodeURIComponent 过的
-    const match = /^\/runs\/([^/]+)\/(answer|abort|command-stop)$/.exec(path)
+    // 各条 `/runs/<id>/...` 控制端点：id 是宿主 encodeURIComponent 过的
+    const match = /^\/runs\/([^/]+)\/(answer|abort|command-stop|context-window)$/.exec(path)
     if (req.method === 'POST' && match) {
       const id = decodeURIComponent(match[1])
+      if (match[2] === 'context-window') return handleContextWindow(req, res, id)
       if (match[2] === 'answer') return handleAnswer(req, res, id)
       if (match[2] === 'command-stop') return handleCommandStop(req, res, id)
       return handleAbort(req, res, id)

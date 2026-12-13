@@ -16,6 +16,7 @@ export type AgentShortcutAction =
   | 'toggle-sidebar-alt'
   | 'toggle-terminal'
   | 'toggle-files'
+  | 'search-files-content'
   | 'toggle-git'
   | 'toggle-assistant'
   | 'open-workspace-in-file-manager'
@@ -51,6 +52,15 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
   { action: 'toggle-sidebar-alt', label: '打开 / 关闭侧边栏', defaultAccelerator: 'Alt+1' },
   { action: 'toggle-terminal', label: '打开 / 关闭终端', defaultAccelerator: 'CommandOrControl+Alt+T' },
   { action: 'toggle-files', label: '打开 / 关闭工作区文件', defaultAccelerator: 'CommandOrControl+Alt+F' },
+  /*
+   * 「在文件中查找」（VS Code 同一颗键）：打开**当前对话标签**右侧文件面板的正文搜索。
+   *
+   * 全局分发（不是面板级）：原先 FilesPanel 只在面板根节点的 onKeyDown 里听这颗键，
+   * 焦点在对话正文 / 输入框里时按了没反应。现在由 app-shell 接住，再按**发起方标签**
+   * 把请求递给那一个面板（见 `features/files/content-search-request.ts`）——
+   * 分屏下别的标签也挂着文件面板，不能谁先跑 effect 谁弹搜索框。
+   */
+  { action: 'search-files-content', label: '在文件中查找', defaultAccelerator: 'CommandOrControl+Shift+F' },
   { action: 'toggle-git', label: '打开 / 关闭源代码管理', defaultAccelerator: 'CommandOrControl+Alt+G' },
   { action: 'toggle-assistant', label: '打开 / 关闭 AI 助手', defaultAccelerator: 'CommandOrControl+Alt+H' },
   { action: 'open-workspace-in-file-manager', label: '用文件管理器打开工作区', defaultAccelerator: 'CommandOrControl+Shift+E' },

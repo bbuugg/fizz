@@ -64,7 +64,7 @@ describe('子智能体配置工具', () => {
       builtin: false, enabled: true, modelSource: 'subagent',
       model: { modelConfigId: 'config-1', modelId: 'model-1' }
     })
-    expect(list.availableTools).toContain('shell')
+    expect(list.availableTools).toContain('run_command')
     expect(instance.requestConfirm).not.toHaveBeenCalled()
     expect(instance.subagents.save).not.toHaveBeenCalled()
   })
@@ -92,7 +92,7 @@ describe('子智能体配置工具', () => {
     expect(result.subagent.id).toMatch(/^custom-[0-9a-f]{8}$/)
     expect(instance.subagents.get()).toMatchObject({ ...before, definitions: expect.arrayContaining([custom]) })
     expect(instance.subagents.get().definitions).toHaveLength(2)
-    expect(result.note).toContain('后续轮次')
+    expect(result.note).toContain('later turns')
     expect(instance.requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'create_subagent', toolCallId: 'call-1' }))
   })
 
@@ -135,7 +135,7 @@ describe('子智能体配置工具', () => {
     await run(instance, 'update_subagent', { id: 'explorer', name: '侦察员', tools: [] })
     expect(instance.subagents.get().overrides?.explorer).toMatchObject({ name: '侦察员', tools: [], instructions: '默认指令 explorer' })
     expect(instance.subagents.get().maxSteps).toMatchObject({ explorer: 9, reviewer: 23 })
-    expect(await run(instance, 'delete_subagent', { id: 'explorer' })).toContain('不能删除')
+    expect(await run(instance, 'delete_subagent', { id: 'explorer' })).toContain('cannot be deleted')
     expect(instance.subagents.get().overrides?.explorer).toBeDefined()
   })
 
@@ -156,7 +156,7 @@ describe('子智能体配置工具', () => {
 
   it.each(['update_subagent', 'delete_subagent'])('%s 对未知 id 不审批、不写盘', async (name) => {
     const instance = deps()
-    expect(await run(instance, name, { id: 'missing', name: '新名' })).toContain('没有 id')
+    expect(await run(instance, name, { id: 'missing', name: '新名' })).toContain('No subagent has id')
     expect(instance.requestConfirm).not.toHaveBeenCalled()
     expect(instance.subagents.save).not.toHaveBeenCalled()
   })
@@ -170,21 +170,21 @@ describe('子智能体配置工具', () => {
     { name: '名字', description: '用途', tools: [], model: { modelId: 'model-1' } }
   ])('无效参数直接拒绝，不让归一化悄悄丢字段', async (input) => {
     const instance = deps()
-    expect(await run(instance, 'create_subagent', input)).toContain('参数无效')
+    expect(await run(instance, 'create_subagent', input)).toContain('Invalid subagent parameters')
     expect(instance.subagents.save).not.toHaveBeenCalled()
     expect(instance.requestConfirm).not.toHaveBeenCalled()
   })
 
   it('不存在的模型、空更新都不写盘', async () => {
     const instance = deps()
-    expect(await run(instance, 'update_subagent', { id: custom.id, model: { modelConfigId: 'nope', modelId: 'model-1' } })).toContain('模型不存在')
-    expect(await run(instance, 'update_subagent', { id: custom.id })).toContain('至少一个')
+    expect(await run(instance, 'update_subagent', { id: custom.id, model: { modelConfigId: 'nope', modelId: 'model-1' } })).toContain('dedicated model does not exist')
+    expect(await run(instance, 'update_subagent', { id: custom.id })).toContain('at least one field')
     expect(instance.subagents.save).not.toHaveBeenCalled()
   })
 
   it('达到数量上限时不静默丢弃新建项', async () => {
     const instance = deps({ definitions: Array.from({ length: SUBAGENT_MAX_DEFINITIONS }, (_, i) => ({ ...custom, id: `custom-${i}` })) })
-    expect(await run(instance, 'create_subagent', { name: '新', description: '用途', tools: [] })).toContain(`最多只能创建 ${SUBAGENT_MAX_DEFINITIONS}`)
+    expect(await run(instance, 'create_subagent', { name: '新', description: '用途', tools: [] })).toContain(`at most ${SUBAGENT_MAX_DEFINITIONS} custom subagents`)
     expect(instance.subagents.save).not.toHaveBeenCalled()
   })
 
@@ -198,12 +198,12 @@ describe('子智能体配置工具', () => {
       if (mode === 'full') expect(instance.subagents.save).toHaveBeenCalledOnce()
       else {
         expect(instance.subagents.save).not.toHaveBeenCalled()
-        expect(out).toContain(mode === 'readonly' ? '只读模式' : '需要用户确认')
+        expect(out).toContain(mode === 'readonly' ? 'read-only' : 'requires user confirmation')
       }
     }
     const refused = deps()
     refused.requestConfirm = vi.fn(async () => false)
-    expect(await run(refused, name, input)).toContain('用户拒绝')
+    expect(await run(refused, name, input)).toContain('denied')
     expect(refused.subagents.save).not.toHaveBeenCalled()
   })
 

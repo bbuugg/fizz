@@ -33,8 +33,8 @@ export { filterToolSet } from '@fizz/tools'
 /** 工具白名单（宿主与容器**共用一份**，避免两边名单漂移） */
 export { CONTAINER_AGENT_TOOL_KEYS } from '@fizz/contracts/types'
 
-/** 上下文窗口解析（按会话选中的模型解析好传进 `runAgent`，压缩阈值与宿主同一口径） */
-export { resolveContextWindow } from '@fizz/contracts/types'
+/** 窗口下限与解析工具；主轮窗口由宿主解析，通过控制端点更新容器活值。 */
+export { resolveContextWindow, MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
 
 /** 上下文窗口没配时的环境变量兜底（`FIZZ_CONTEXT_BUDGET`，与 `runAgent` 同源） */
 export { defaultContextWindowFromEnv } from '@fizz/agent'

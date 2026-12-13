@@ -17,9 +17,8 @@
  *
  * ## 搜索范围
  *
- * 直接扫滚动容器（`[data-message-scroll]`）里的文本节点，所以用户消息、助手正文、
- * 代码块、工具卡内容、思考内容都能搜到；按钮里的文字（「复制」「展开」）跳过 ——
- * 那是控件标签，不是会话内容。找不到时也不额外渲染，避免把 UI 噪声当结果。
+ * 只检索用户 / 助手的 text 正文（包括尚未挂载的历史），不检索思考、工具、摘要和附件。
+ * 当前命中按正文 part 定位；临时铺开这段正文，不展开工具过程，再由文本节点建立 Range。
  *
  * ## 为什么每次重算都要重建 Range
  *
@@ -32,6 +31,8 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import '@fizz/agent-kit/features/chat/chat-find.css'
+import { matchTextChunks, searchMessages, type MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
+import { revealSearchRange, trackSearchMatch } from './chat-find-dom'
 
 /** 重算匹配的最小间隔（ms）：流式期间靠它把「每帧重扫」压成「每 250ms 扫一次」 */
 const RECOLLECT_MIN_MS = 250
@@ -66,28 +67,13 @@ function highlightApi(): {
   registry: { set: (name: string, value: unknown) => void; delete: (name: string) => void }
   Highlight: new (...ranges: Range[]) => unknown
 } | null {
-  const registry = (CSS as unknown as {
+  const registry = (globalThis.CSS as unknown as {
     highlights?: { set: (name: string, value: unknown) => void; delete: (name: string) => void }
-  }).highlights
+  } | undefined)?.highlights
   const Highlight = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown })
     .Highlight
   if (!registry || !Highlight) return null
   return { registry, Highlight }
-}
-
-/** 把 Range 滚到滚动容器正中（`.scroll-mt-6` 那套是给「滚到顶部」用的，这里要居中） */
-function revealRange(range: Range, panel: HTMLElement | null): void {
-  const scroll = panel?.querySelector('[data-message-scroll]')
-  if (!(scroll instanceof HTMLElement)) return
-  const rect = range.getBoundingClientRect()
-  if (rect.width === 0 && rect.height === 0) {
-    // 命中在折叠块里 / 刚被重渲染掉：退回「把宿主元素滚进视口」的粗略定位
-    range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
-    return
-  }
-  const box = scroll.getBoundingClientRect()
-  const top = scroll.scrollTop + (rect.top - box.top) - (scroll.clientHeight - rect.height) / 2
-  scroll.scrollTop = Math.max(0, top)
 }
 
 export interface ChatFindProps {
@@ -96,13 +82,20 @@ export interface ChatFindProps {
   /** 消息列表：变化即视为「内容可能变了」，触发重算（内部已节流） */
   messages: AgentChatMessage[]
   /**
-   * 开始搜索时回调：消息区默认只渲染最近一批（长会话），而查找扫的是**当前 DOM** ——
-   * 不先把更早的展开，搜索会漏掉它们。由 `MessageList` 负责展开全部。
+    * 开始搜索时补取更早的数据，不要求挂载它们的正文。
    */
-  onSearchActive?: () => void
+  onSearchActive?: (active: boolean) => void
+   onRevealMatch?: (hit: MessageSearchHit | null) => void
+  /**
+   * 顶栏工具条是不是**浮在**消息区上面（多标签端的 `ViewHeader` 是 `absolute top-0`，
+   * 44px 高）。是的话查找条要落在它下面 —— 两者都贴 `top-2` 时，查找条（z-30）正好
+   * 盖住工具条右侧那排按钮（终端 / 快捷功能），点了没反应。
+   * 单标签端（手机）工具条在正常流里、不占消息区顶部，贴顶即可。
+   */
+  belowHeader?: boolean
 }
 
-export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) {
+export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch, belowHeader }: ChatFindProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [count, setCount] = useState(0)
@@ -114,7 +107,11 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
   const [revealSeq, setRevealSeq] = useState(0)
 
   const inputRef = useRef<HTMLInputElement>(null)
-  const rangesRef = useRef<Range[]>([])
+  const hitsRef = useRef<MessageSearchHit[]>([])
+  const revealRef = useRef(onRevealMatch)
+  revealRef.current = onRevealMatch
+  const searchActiveRef = useRef(onSearchActive)
+  searchActiveRef.current = onSearchActive
   /** 本实例的 highlight 所有权凭据 */
   const idRef = useRef(Symbol('chat-find'))
   const openRef = useRef(false)
@@ -172,40 +169,36 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
   }, [scopeOf])
 
   /**
-   * 收集当前 DOM 里所有命中（按文档顺序，一条 Range 一个命中）。
-   *
-   * ⚠️ 只在**单个文本节点内**匹配：markdown 会把 `**粗**体` 这类切成多个文本节点，
-   * 跨节点的词组（「粗体」两个字分属两个节点）搜不到。要跨节点就得先把整段拼成一条
-   * 字符串、再映射回节点，每次重扫都多一层映射 —— 「搜会话内容」用不上，接受这个限制。
+   * 只量目标正文 part，跨粗体 / 代码高亮文本节点匹配，过程文字不会挤占命中序号。
    */
-  const collect = useCallback((): Range[] => {
+  const collect = useCallback((hit: MessageSearchHit): Range[] => {
     const scroll = panelRef.current?.querySelector('[data-message-scroll]')
     const needle = query.trim().toLowerCase()
-    if (!scroll || needle.length === 0) return []
-    const walker = document.createTreeWalker(scroll, NodeFilter.SHOW_TEXT, {
+    const message = scroll?.querySelector(`[data-message-id="${CSS.escape(hit.messageId)}"]`)
+    const root = message?.querySelector(`[data-find-text="${hit.partIndex}"]`)
+    if (!root || needle.length === 0) return []
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node: Node): number {
-        if (!node.nodeValue || node.nodeValue.trim() === '') return NodeFilter.FILTER_REJECT
+        // 行内节点之间的纯空格也要保留，否则「foo bar」会被拼成「foobar」。
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT
         const parent = node.parentElement
         // 控件标签 / 显式标注跳过的区域不算「会话内容」
-        if (!parent || parent.closest('button, [data-find-skip]')) return NodeFilter.FILTER_REJECT
+        if (!parent || parent.closest('button, [role="button"], [data-find-skip], [hidden], [aria-hidden="true"], script, style')) return NodeFilter.FILTER_REJECT
         return NodeFilter.FILTER_ACCEPT
       }
     })
-    const ranges: Range[] = []
+    const nodes: Node[] = []
     let node = walker.nextNode()
-    while (node && ranges.length < MAX_MATCHES) {
-      const text = (node.nodeValue ?? '').toLowerCase()
-      let from = text.indexOf(needle)
-      while (from !== -1 && ranges.length < MAX_MATCHES) {
-        const range = document.createRange()
-        range.setStart(node, from)
-        range.setEnd(node, from + needle.length)
-        ranges.push(range)
-        from = text.indexOf(needle, from + needle.length)
-      }
+    while (node) {
+      nodes.push(node)
       node = walker.nextNode()
     }
-    return ranges
+    return matchTextChunks(nodes.map(node => node.nodeValue ?? ''), needle, MAX_MATCHES).map(match => {
+      const range = document.createRange()
+      range.setStart(nodes[match.startChunk], match.startOffset)
+      range.setEnd(nodes[match.endChunk], match.endOffset)
+      return range
+    })
   }, [panelRef, query])
 
   const openFind = useCallback((): void => {
@@ -221,6 +214,8 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
 
   const closeFind = useCallback((): void => {
     setOpen(false)
+    wantRevealRef.current = false
+    revealRef.current?.(null)
     // 只清自己的：另一个面板可能在用同一批 highlight 名（见 highlightOwner）
     if (highlightOwner === idRef.current) {
       highlightOwner = null
@@ -230,10 +225,16 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
     }
   }, [])
 
+  const searching = open && query.trim().length > 0
+  useEffect(() => {
+    searchActiveRef.current?.(searching)
+    return () => searchActiveRef.current?.(false)
+  }, [searching])
+
   /** 上下跳（`delta` = ±1，越界环绕） */
   const goto = useCallback(
     (delta: number): void => {
-      const total = rangesRef.current.length
+      const total = hitsRef.current.length
       if (total === 0) return
       const current = activeRef.current
       const next =
@@ -313,14 +314,18 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
     const delay = elapsed >= RECOLLECT_MIN_MS ? 0 : RECOLLECT_MIN_MS - elapsed
     const timer = window.setTimeout(() => {
       lastCollectAtRef.current = Date.now()
-      const ranges = collect()
-      rangesRef.current = ranges
-      setCount(ranges.length)
+      const previousHit = hitsRef.current[activeRef.current]
+      const hits = searchMessages(messages, query, MAX_MATCHES)
+      hitsRef.current = hits
+      setCount(hits.length)
       const needle = query.trim()
       const queryChanged = lastQueryRef.current !== needle
+      if (queryChanged) wantRevealRef.current = true
       lastQueryRef.current = needle
       const current = activeRef.current
-      const next = ranges.length === 0 ? -1 : queryChanged || current < 0 ? 0 : Math.min(current, ranges.length - 1)
+      const retained = previousHit ? hits.findIndex(hit => hit.messageId === previousHit.messageId && hit.partIndex === previousHit.partIndex && hit.occurrence === previousHit.occurrence) : -1
+      const next = hits.length === 0 ? -1 : queryChanged || current < 0 ? 0 : retained >= 0 ? retained : Math.min(current, hits.length - 1)
+      if (previousHit && retained < 0 && next >= 0) wantRevealRef.current = true
       setActive(next)
       setRevision((value) => value + 1)
     }, delay)
@@ -330,26 +335,33 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
   // 绘制高亮 + 需要时把当前命中滚进视口
   useEffect(() => {
     if (!open) return
-    const ranges = rangesRef.current
     const index = activeRef.current
-    const api = highlightApi()
-    if (api && highlightOwner === idRef.current) {
-      api.registry.set(HL_ALL, new api.Highlight(...ranges))
-      api.registry.set(HL_ACTIVE, index >= 0 && ranges[index] ? new api.Highlight(ranges[index]) : new api.Highlight())
-    } else if (!api) {
-      // 老内核没有 Highlight API：至少把当前命中选进原生选区（`::selection` 会上色）
-      const range = index >= 0 ? ranges[index] : undefined
-      if (range) {
+    const hit = hitsRef.current[index]
+    if (!hit || wantRevealRef.current) revealRef.current?.(hit ?? null)
+    const scroll = panelRef.current?.querySelector<HTMLElement>('[data-message-scroll]')
+    if (!scroll) return
+    // 正文提交与虚拟占位重排都可能晚于两帧；短暂跟踪布局，并在切换命中时取消旧任务。
+    return trackSearchMatch(scroll, (reveal) => {
+      const ranges = hit ? collect(hit) : []
+      // 不把找不到的第 N 个命中偷偷降级成最后一个，否则切换计数会变、位置却不动。
+      const range = hit ? ranges[hit.occurrence] : undefined
+      const api = highlightApi()
+      if (api && highlightOwner === idRef.current) {
+        api.registry.set(HL_ALL, new api.Highlight(...ranges))
+        api.registry.set(HL_ACTIVE, range ? new api.Highlight(range) : new api.Highlight())
+      } else if (!api && range) {
+        // 老内核没有 Highlight API：至少把当前命中选进原生选区。
         const selection = window.getSelection()
         selection?.removeAllRanges()
         selection?.addRange(range)
       }
-    }
-    if (wantRevealRef.current && index >= 0 && ranges[index]) {
-      wantRevealRef.current = false
-      revealRange(ranges[index], panelRef.current)
-    }
-  }, [open, active, revision, revealSeq, panelRef])
+      if (!range) return false
+      if (!reveal) return true
+      const revealed = revealSearchRange(range, scroll)
+      if (revealed) wantRevealRef.current = false
+      return revealed
+    }, wantRevealRef.current, () => { wantRevealRef.current = false })
+  }, [open, active, revision, revealSeq, panelRef, collect])
 
   if (!open) return null
 
@@ -357,7 +369,9 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
   return (
     <div
       role="search"
-      className="absolute top-2 right-2 z-30 flex max-w-[calc(100%_-_1rem)] items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 py-1 pr-1 pl-1.5 text-popover-foreground shadow-md backdrop-blur-sm animate-in fade-in slide-in-from-top-1 duration-150"
+      className={`absolute right-2 z-30 flex max-w-[calc(100%_-_1rem)] items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 py-1 pr-1 pl-1.5 text-popover-foreground shadow-md backdrop-blur-sm animate-in fade-in slide-in-from-top-1 duration-150 ${
+        belowHeader ? 'top-12' : 'top-2'
+      }`}
     >
       <Search className="size-3.5 shrink-0 text-muted-foreground" />
       <input
@@ -365,7 +379,6 @@ export function ChatFind({ panelRef, messages, onSearchActive }: ChatFindProps) 
         value={query}
         onChange={(event) => {
           const value = event.target.value
-          if (value.trim()) onSearchActive?.()
           setQuery(value)
         }}
         onKeyDown={(event) => {

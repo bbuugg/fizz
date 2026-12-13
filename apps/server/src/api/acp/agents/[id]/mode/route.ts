@@ -57,11 +57,14 @@ export async function POST(
     const prev = domain.getConversation(conversationId)
     // 快照已知时连同通道一起采用，不能把旧 configId 补回当前的 Session Modes。
     const configId = snap ? snap.modes?.configId : prev?.acpModes?.configId
+    // 名字用 agent 最新报的；未激活时沿用会话里记的（界面按它显示，不能凭空丢掉）
+    const name = snap ? snap.modes?.name : prev?.acpModes?.name
     domain.setAcpSessionState(conversationId, {
       acpModes: {
         available: snap?.modes?.available ?? prev?.acpModes?.available ?? [],
         current: modeId,
-        ...(configId ? { configId } : {})
+        ...(configId ? { configId } : {}),
+        ...(name ? { name } : {})
       }
     })
     refreshAcpSessionState(conversationId, id)

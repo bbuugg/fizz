@@ -1,6 +1,6 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
-import { Clock, Pause, Play } from "lucide-react";
-import { useCallback } from "react";
+import { ChevronDown, ChevronUp, Clock, Pause, Play } from "lucide-react";
+import { useCallback, useId, useState } from "react";
 import { useConfirm } from "@fizz/agent-kit/shared/components/ConfirmProvider";
 import { supportsTouch } from "@fizz/agent-kit/shared/lib/supports-touch";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
@@ -36,6 +36,8 @@ export function QueuedMessages({
   onEditSteer?: (item: AgentChatMessage) => void;
 }) {
   const t = useT();
+  const listId = useId();
+  const [collapsed, setCollapsed] = useState(false);
   const steers = app.pendingSteers;
   const items = app.queuedMessages;
   const total = steers.length + items.length;
@@ -70,13 +72,28 @@ export function QueuedMessages({
    */
   if (total === 0) return null;
   return (
-    <div className="flex flex-col border-b border-border px-3 py-2">
-      <span className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Clock className="size-3.5" />
-        <span className="min-w-0 flex-1">
-          {t("待发送 · {count} 条", { count: total })}
-          {app.queuePaused && items.length > 0 ? ` · ${t("已暂停自动发送")}` : ""}
-        </span>
+    <div className="flex flex-col px-3 py-2">
+      <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          aria-label={t(collapsed ? "展开待发送列表" : "收起待发送列表")}
+          title={t(collapsed ? "展开待发送列表" : "收起待发送列表")}
+          onClick={() => setCollapsed((current) => !current)}
+          className="group flex min-w-0 flex-1 items-center gap-1.5 rounded text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Clock className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            {t("待发送 · {count} 条", { count: total })}
+            {app.queuePaused && items.length > 0 ? ` · ${t("已暂停自动发送")}` : ""}
+          </span>
+          {collapsed ? (
+            <ChevronUp className="size-3.5 shrink-0 transition-colors group-hover:text-primary" />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0 transition-colors group-hover:text-primary" />
+          )}
+        </button>
         {/*
           启停开关（只对队列项有意义，插话已经投递出去了）：
           - 暂停中 → 「启动」：解除暂停 + 立刻发下一条
@@ -106,10 +123,10 @@ export function QueuedMessages({
                 : t("发送下一条")}
           </button>
         )}
-      </span>
+      </div>
       {/* 失败停链提示（spec §3）：上一轮失败后队列静默停住没人知道，这里把状态
         挑明，并把「继续 / 清空」两个决定递到用户手边 */}
-      {app.queuePausedReason === "failed" && (
+      {!collapsed && app.queuePausedReason === "failed" && (
         <div className="mb-1 flex items-center gap-2 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
           <span className="min-w-0 flex-1 truncate">{t("上轮失败，队列已暂停")}</span>
           <button
@@ -135,6 +152,8 @@ export function QueuedMessages({
         `overscroll-contain`：滚到边界时别把页面 / 消息列表一起牵着滚（手机上很明显）。
       */}
       <div
+        id={listId}
+        hidden={collapsed}
         className={cn(
           LIST_HEIGHT_CLASS,
           "overflow-y-auto overscroll-contain pr-0.5",

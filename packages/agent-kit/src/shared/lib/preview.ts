@@ -39,6 +39,12 @@ export function previewKindOf(fileName: string): PreviewKind | null {
   return null
 }
 
+/** SVG 编辑预览使用当前源码；调用方在内容变化或卸载时释放 URL。 */
+export function createSvgPreview(content: string): { url: string; dispose: () => void } {
+  const url = URL.createObjectURL(new Blob([content], { type: 'image/svg+xml' }))
+  return { url, dispose: () => URL.revokeObjectURL(url) }
+}
+
 /** 是否支持预览（svg 也支持，但它是纯文本，只是两种形态都可用） */
 export function isPreviewable(kind: PreviewKind | null | undefined): boolean {
   return kind === 'image' || kind === 'svg' || kind === 'video' || kind === 'audio' ||

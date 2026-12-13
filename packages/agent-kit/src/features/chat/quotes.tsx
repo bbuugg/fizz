@@ -93,6 +93,22 @@ const EXIT_MS = 160
 const TOOLBAR_BUTTON =
   'flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs font-medium transition-colors hover:bg-white/25 hover:text-foreground dark:hover:bg-white/10'
 
+/** 仅允许选区完全落在同一块助手输出文本内，避免引用用户消息、思考或工具过程。 */
+export function isQuoteSelectionAllowed(
+  messageRole: string | null,
+  startRoot: Element | null,
+  endRoot: Element | null,
+  commonAncestor: Node | null
+): boolean {
+  return (
+    messageRole === 'assistant' &&
+    startRoot !== null &&
+    startRoot === endRoot &&
+    commonAncestor !== null &&
+    startRoot.contains(commonAncestor)
+  )
+}
+
 /**
  * 消息区划选 → 浮出「引用 / 复制」两颗按钮。
  *
@@ -255,8 +271,18 @@ export function MessageQuoteLayer({
       const node = range.startContainer
       const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
       if (!el || el.closest('input, textarea, [contenteditable="true"]')) return null
-      const messageEl = el.closest('[data-message-id]')
+      const startRoot = el.closest('[data-quote-selectable]')
+      const endNode = range.endContainer
+      const endEl = endNode.nodeType === Node.ELEMENT_NODE ? (endNode as Element) : endNode.parentElement
+      const endRoot = endEl?.closest('[data-quote-selectable]') ?? null
+      const messageEl = startRoot?.closest('[data-message-id]') ?? null
       if (!messageEl) return null
+      if (!isQuoteSelectionAllowed(
+        messageEl.getAttribute('data-role'),
+        startRoot,
+        endRoot,
+        range.commonAncestorContainer
+      )) return null
       /*
         分屏：两个 `ChatPanel` 的浮层都在监听同一个全局选区。只认**自己这一栏**里的
         消息元素 —— 否则两栏都会 `reveal`、toolbar 叠在同一处，点上面那颗「引用」写进

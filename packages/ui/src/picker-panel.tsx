@@ -234,6 +234,7 @@ function PickerItem({
   icon,
   hint,
   action,
+  floatingAction,
   active = false,
   reserveCheck = true,
   className,
@@ -252,6 +253,17 @@ function PickerItem({
    */
   action?: React.ReactNode
   /**
+   * 浮在**行最右侧**的动作层（设置 / 删除这类 hover 才出现的按钮）：绝对定位、不占布局，
+   * 不 hover 时行里不留空位 —— 与主机列表行尾那组按钮同一做法（`HostsSidebar`）。
+   *
+   * 位置**不避让**行尾那枚勾：浮层压在最右侧（盖住勾位，勾在那底下也就看不见了），
+   * 悬停出现的东西不被「占位的勾」往左推（2026-12 用户要求）。显隐由调用方控制。
+   *
+   * 触屏（`hover:none`）没有 hover、按钮常显，压上去会永久盖住勾：那里自动退回**常规流**
+   * 排在勾右侧，文本让出宽度，勾照常可见。
+   */
+  floatingAction?: React.ReactNode
+  /**
    * 那枚勾**没选中时也占一格**（默认 true）：切换选中项时行宽不跳，适合名称长度差异大的
    * 列表（工作区 / 模型）。false = 只有选中那一行才画出勾，其它行不留空位
    * （分支清单这类，右侧删除 / 改名按钮已经占着，勾位白留反而更碎）。
@@ -261,14 +273,26 @@ function PickerItem({
   return (
     <CommandItem
       {...props}
-      className={cn('group cursor-pointer gap-2.5 rounded-lg px-2.5 py-1.5 text-sm', className)}
+      className={cn('group relative cursor-pointer gap-2.5 rounded-lg px-2.5 py-1.5 text-sm', className)}
     >
       {icon ? (
         <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span
+        // `data-name-text`：被截断时由 `hover-reveal.ts` 滑到行尾（与侧栏会话行同一套跑马灯）
+        data-name-text
+        className={cn(
+          'min-w-0 flex-1 truncate',
+          // 桌面：浮层绝对定位压在行最右侧（含 16px 渐隐过渡），文本让出 `pe-9` 把尾巴停在
+          // 浮层左缘，跑马灯滑出来的内容不会被渐隐底压住。
+          // 触屏浮层回到常规流（见下），文本宽度由 flex 自己让，不额外补 padding。
+          floatingAction && 'transition-[padding] group-hover:pe-9'
+        )}
+      >
+        {children}
+      </span>
       {hint ? (
         <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{hint}</span>
       ) : null}
@@ -276,6 +300,31 @@ function PickerItem({
       {reserveCheck || active ? (
         <span className="flex size-4 shrink-0 items-center justify-center">
           {active ? <CheckIcon className="size-4 text-foreground" /> : null}
+        </span>
+      ) : null}
+      {floatingAction ? (
+        <span
+          className={cn(
+            // 桌面：贴行最右侧（盖住勾位），hover 出现的按钮不避让那枚占位的勾、不被往左挤
+            'pointer-events-none absolute inset-y-0 right-0 flex items-center pl-4 pr-1.5',
+            // 渐隐底色是**不透明**的，方角会把行自己的 `rounded-lg` 右圆角盖成直角 ——
+            // 半径与行一致，两段圆弧正好重合（与 `HostsSidebar` 行尾浮层同一处理）
+            'rounded-r-lg',
+            // 底色必须与行**当下**的底色一致，否则会跳出一块色差：
+            // 行的选中 / hover 底色由 cmdk 的 `data-[selected]` 给（`primary-subtle`），
+            // 触屏没有 hover、未选中的行露的是面板底色（`popover`）
+            'bg-gradient-to-l from-popover from-70% to-transparent',
+            'group-hover:from-primary-subtle group-data-[selected=true]:from-primary-subtle',
+            'opacity-0 transition-opacity',
+            'group-hover:pointer-events-auto group-hover:opacity-100',
+            // 触屏：按钮常显，再压在行上就会盖住勾（勾是选中态唯一的提示）——
+            // 回到**常规流**排在勾右侧，文本由 flex 自己让出宽度；绝对定位那套渐隐底随之下岗
+            '[@media(hover:none)]:static [@media(hover:none)]:bg-none',
+            '[@media(hover:none)]:pl-0 [@media(hover:none)]:pr-0',
+            '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+          )}
+        >
+          {floatingAction}
         </span>
       ) : null}
     </CommandItem>
@@ -306,8 +355,8 @@ function PickerFooter({
  * 底部动作行（普通按钮，不走 cmdk —— 它不进方向键的遍历范围）。
  *
  * 行高与 `PickerItem` **必须一致**（32px）：两组行贴在一条分隔线两侧，差 4px 一眼就能
- * 看出是两套东西。`active` 与 `PickerItem` 同一个含义：`未指定工作区` 这种「也是一种
- * 选择」的动作行靠它打勾，勾的占位尺寸也一致。
+ * 看出是两套东西。`active` 与 `PickerItem` 同一个含义：动作行也可能是一种「选择」，
+ * 靠它打勾，勾的占位尺寸也一致。
  */
 function PickerAction({
   icon,
@@ -324,7 +373,7 @@ function PickerAction({
       type="button"
       {...props}
       className={cn(
-        'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:pointer-events-none disabled:opacity-50',
+        'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:pointer-events-none disabled:opacity-50',
         className
       )}
     >
