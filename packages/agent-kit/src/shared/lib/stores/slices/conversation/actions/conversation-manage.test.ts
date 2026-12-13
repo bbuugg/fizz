@@ -21,6 +21,7 @@
  * 5. 创建请求等待期间切到其他标签，迟到的创建结果不能抢走焦点及工作区。
  * 6. 激活新会话之前必须已有空现场，不能把新建误当首次历史恢复而闪骨架。
  * 7. 没选项目时**不建会话**：提示先选一个项目（会话必须归属某个项目）。
+ * 8. WS 先推送新会话时，创建响应不能让侧栏重复显示同一条会话或覆盖较新的字段。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
@@ -159,6 +160,25 @@ describe('selectWorkspace：远端工作区清掉草稿上的 ACP 目标', () =>
     selectWorkspace(LOCAL_WS.id, false)
 
     expect(draftOf().chatTarget).toEqual(ACP_TARGET)
+  })
+})
+
+describe('newConversation：创建响应与会话清单同步', () => {
+  it('WS 先到时保留同 ID 会话的位置与最新字段，并补齐草稿设置', async () => {
+    const { state, api, draftOf, newConversation } = makeStore(ACP_TARGET)
+    draftOf().mcpServerIds = ['mcp-files']
+    const creating = newConversation(LOCAL_WS.id, undefined, ACP_TARGET)
+    // 创建请求已经发出，在 await 恢复前模拟 WS 先更新清单。
+    const other = { id: 'other', workspaceId: LOCAL_WS.id }
+    const pushed = { ...ACP_TARGET, id: 'conv-acp', workspaceId: LOCAL_WS.id, title: '最新标题', modelId: 'model-y' }
+    state.conversations = [other, pushed]
+
+    expect(await creating).toBe('conv-acp')
+    expect(api.createConversation).toHaveBeenCalledOnce()
+    expect(state.conversations).toEqual([
+      other,
+      expect.objectContaining({ ...pushed, mcpServerIds: ['mcp-files'] })
+    ])
   })
 })
 

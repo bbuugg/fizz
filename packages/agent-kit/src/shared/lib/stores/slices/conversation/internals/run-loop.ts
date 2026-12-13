@@ -1536,7 +1536,10 @@ export function createConversationRunLoop(ctx: ConvCore) {
       markRunning(conversationId, false);
       // 标题 / 消息数 / 排序都变了，收流后同步一次列表
       try {
-        set({ conversations: await api.listConversations() });
+        // 收尾清单可能晚于已读推送 / 本地确认，不能用旧快照把红点写回来。
+        const before = get().conversations;
+        const conversations = await api.listConversations();
+        if (get().getApi() === api && get().conversations === before) set({ conversations });
       } catch {
         // 列表刷新失败不影响本轮结果
       }

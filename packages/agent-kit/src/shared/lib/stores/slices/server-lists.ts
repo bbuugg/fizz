@@ -208,6 +208,7 @@ export interface ServerListsSlice {
   bindStateWs: () => () => void
 
   // ---------- 会话清单 ----------
+  markConversationSeen: (id: string, runId: string | null) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
   /** 归档 / 取消归档（不删数据；侧栏据此把会话收进 / 放出「已归档」区） */
   archiveConversation: (id: string, archived: boolean) => Promise<void>
@@ -843,6 +844,17 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     },
 
     // ---------- 会话清单 ----------
+    markConversationSeen: async (id, runId) => {
+      const api = requireApi()
+      const response = await api.markConversationSeen(id, runId)
+      // 服务端已读时幂等请求不会再推 WS。只采信目标会话的已读结果，保留最新清单及新轮次。
+      if (get().getApi() !== api || !response.some((c) => c.id === id && !c.unseen)) return
+      const { conversations } = get()
+      const current = conversations.find((c) => c.id === id)
+      if (!current?.unseen || (current.unseenRunId ?? null) !== runId) return
+      const { unseen: _seen, unseenRunId: _run, ...seen } = current
+      set({ conversations: conversations.map((c) => c === current ? seen : c) })
+    },
     renameConversation: async (id, title) => {
       const api = get().getApi()
       if (!api || !title.trim()) return

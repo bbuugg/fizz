@@ -85,7 +85,7 @@ export function unseenConversationsInView(
   })
 }
 
-/** 应答清单不回写：避免旧 HTTP 快照把较新的 WS 未读 / 队列状态盖掉。 */
+/** 只合并同一会话同一轮的在途确认，已读结果由清单 store 按轮次更新。 */
 export function createConversationSeenTracker(markSeen: (id: string, runId: string | null) => Promise<unknown>) {
   const pending = new Set<string>()
   return async (conversations: readonly UnseenConversation[], foreground: boolean): Promise<void> => {
