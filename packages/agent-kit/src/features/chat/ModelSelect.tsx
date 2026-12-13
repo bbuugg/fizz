@@ -32,36 +32,19 @@ export function ModelSelect({ app }: { app: AgentApp }) {
   const { openSettingsTab } = useConversationPanelContext()
 
   const activeConversation = app.conversations.find((c) => c.id === app.activeConversationId)
-  // acp 会话绑定的 agent 被删了（会话里记的还是旧 id）→ 当作没锁：`lockedAgent` 为
-  // undefined 时两组全出，用户能看到「原来那个已经不在清单里」并重选
-  const lockedAgent =
-    activeConversation?.backend === 'acp'
-      ? app.acpAgents.find((a) => a.id === activeConversation.configId)
-      : undefined
-
   /**
    * 这条「下一轮」属于哪个工作区：有会话按**会话自己的** `workspaceId`（分屏下两个标签
    * 可能来自不同工作区），没有会话就是输入框下方选的那个。
    *
-   * 两类工作区**不能选外部 Agent（ACP）**，判据与服务端一致，ACP 分组整组不可选、只留
-   * 一行说明（不直接隐藏，免得用户以为自己没配好）：
-   *
-   * - 远端：ACP 是服务端在本机 `spawn` 的进程、cwd 指向工作区目录，SSH 主机上的目录够不着
-   *   （建会话接口按同一条判据拒掉，见 `apps/server/src/api/conversations/route.ts`）；
-   * - 容器型：容器里跑的是我们自己的内置 Agent 运行时，没有 ACP 客户端（容器轮次入口按
-   *   `workspace.container` 拒掉，见 `apps/server/src/server/container-projects/turn.ts`）。
+   * SSH 和容器项目只支持内置 Agent，草稿也直接进入模型列表，忽略上个项目的 ACP 选择。
    */
   const workspace = app.workspaces.find(
     (w) => w.id === (activeConversation?.workspaceId ?? app.activeWorkspaceId)
   )
-  const acpDisabledReason = isRemoteWorkspace(workspace)
-    ? t(
-        '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。'
-      )
-    : isContainerWorkspace(workspace)
-      ? t(
-          '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。'
-        )
+  const builtinOnly = isRemoteWorkspace(workspace) || isContainerWorkspace(workspace)
+  const lockedAgent =
+    !builtinOnly && activeConversation?.backend === 'acp'
+      ? app.acpAgents.find((a) => a.id === activeConversation.configId)
       : undefined
 
   /**
@@ -103,7 +86,7 @@ export function ModelSelect({ app }: { app: AgentApp }) {
     <ModelPicker
       models={app.models}
       acpAgents={app.acpAgents}
-      value={app.chatTarget}
+      value={builtinOnly && app.chatTarget?.backend === 'acp' ? null : app.chatTarget}
       onChange={(target) => {
         // 探测在途也允许换：同会话的切换本来就串行排队，且只应用最后一次的回包
         // （见 `persistTarget`），中间那几次连请求都不发。切 Agent 的握手期间才冻结。
@@ -113,11 +96,11 @@ export function ModelSelect({ app }: { app: AgentApp }) {
       // ⚠️ 不要带 `preparingSend`：切 agent 的握手里它也会被置 true（`persistTarget`
       // 用它挡并发），但那只是「正在应用选择」，不是「这一轮在跑」—— 带上它会让
       // 二级的返回按钮在选择的一瞬间消失、请求回来又出现。
-      agentLocked={!!activeConversation && (app.streaming || !!app.runningConversations[activeConversation.id])}
-      {...(lockedAgent ? { lockedAgent } : {})}
-      showAcp
-      {...(acpDisabledReason ? { acpDisabledReason } : {})}
-      emptyTitle={t('这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）')}
+      agentLocked={builtinOnly || (!!activeConversation && (app.streaming || !!app.runningConversations[activeConversation.id]))}
+      lockedAgent={lockedAgent}
+      showAcp={!builtinOnly}
+      emptyLabel={builtinOnly ? t('选择模型') : undefined}
+      emptyTitle={builtinOnly ? t('选择模型') : t('这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）')}
       // `defaultContextWindow` 是 `number | null`（服务端没配就是 null），
       // 这里转成 undefined 让 `ModelPicker` 走它自己的 DEFAULT_CONTEXT_WINDOW 兜底
       defaultContextWindow={app.defaultContextWindow ?? undefined}

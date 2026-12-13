@@ -1,4 +1,4 @@
-/** 防回归：新对话选定内置模型即可调窗口，不依赖会话已创建；ACP / 未选模型时仍隐藏。 */
+/** 防回归：SSH / 容器项目直接进入内置模型且不能返回一级；选好内置模型即可调窗口。 */
 import { createElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { ModelSelect } from './ModelSelect'
 
 const mocks = vi.hoisted(() => ({
   slider: null as ComponentProps<typeof ContextWindowSlider> | null,
-  picker: null as { onChange?: (target: unknown) => void } | null,
+  picker: null as { onChange?: (target: unknown) => void; lockedAgent?: unknown } | null,
 }))
 
 vi.mock('@fizz/agent-kit/features/chat/ModelPicker', () => ({
@@ -47,6 +47,36 @@ function render(patch: Partial<AgentApp> = {}) {
 }
 
 beforeEach(() => { mocks.slider = null; mocks.picker = null })
+
+describe('工作区的模型选择范围', () => {
+  const workspaces = [
+    { id: 'ssh', remote: { hostId: 'host' } },
+    { id: 'container', container: {} },
+    { id: 'local' },
+  ] as AgentApp['workspaces']
+
+  it.each(['ssh', 'container'])('%s 草稿未选模型时也直接锁定内置二级', (activeWorkspaceId) => {
+    render({ workspaces, activeWorkspaceId, chatTarget: null })
+    expect(mocks.picker).toMatchObject({ showAcp: false, agentLocked: true, value: null })
+    expect(mocks.picker).not.toHaveProperty('acpDisabledReason')
+  })
+
+  it('按会话自己的工作区限制选择，旧 ACP 目标不能带入内置二级', () => {
+    render({
+      workspaces, activeWorkspaceId: 'local', activeConversationId: 'existing',
+      conversations: [{ id: 'existing', workspaceId: 'ssh', backend: 'acp', configId: 'agent' }] as AgentApp['conversations'],
+      acpAgents: [{ id: 'agent' }] as AgentApp['acpAgents'],
+      chatTarget: { backend: 'acp', configId: 'agent' },
+    })
+    expect(mocks.picker).toMatchObject({ showAcp: false, agentLocked: true, value: null })
+    expect(mocks.picker?.lockedAgent).toBeUndefined()
+  })
+
+  it('本地项目仍可返回一级切换 Agent', () => {
+    render({ workspaces, activeWorkspaceId: 'local' })
+    expect(mocks.picker).toMatchObject({ showAcp: true, agentLocked: false })
+  })
+})
 
 describe('模型选择面板的上下文窗口', () => {
   it('草稿选好内置模型即可显示，沿用该草稿的值和保存入口', () => {
