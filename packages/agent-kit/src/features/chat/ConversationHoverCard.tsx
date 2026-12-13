@@ -1,8 +1,8 @@
 /**
  * 会话行的**悬停详情卡**（侧栏 time line / 已归档两组共用）。
  *
- * 侧栏只有 260px 宽：项目、标题、分支已经占满三行，模型 / 来源这些「看一眼就走」的
- * 信息再塞进去只会把标题挤成两个字。所以它们放在悬停时从**行右侧**弹出的卡片里
+ * 侧栏只有 260px 宽：项目、标题、分支（无 Git 信息时为模型 / 助手）已经占满三行，
+ * 完整模型 / 来源信息放在悬停时从**行右侧**弹出的卡片里
  * （`HoverCard` 的 `side="right"`）—— 不占常态宽度，也不打断视线。
  *
  * ## 只显示**真的知道**的东西
@@ -17,7 +17,6 @@
  * ⚠️ 这里不读 `app.activeConversationId`、也不发请求：卡片是纯展示，数据由行传进来。
  */
 import { ArrowRightLeft, Cpu, GitBranch } from "lucide-react";
-import { findModelEntry } from "@fizz/contracts/types";
 import type { AgentWorkspace } from "@fizz/contracts/agent-api";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -25,6 +24,7 @@ import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { conversationTitle } from "@fizz/agent-kit/shared/lib/conversation-title";
 import { WorkspaceBadge } from "@fizz/agent-kit/features/chat/WorkspaceBadge";
 import type { GitLineInfo } from "@fizz/agent-kit/features/chat/workspace-git-line";
+import { conversationModelName } from "@fizz/agent-kit/features/chat/conversation-row-meta";
 
 /** 网关地址只留主机名：完整 URL 太长，用户认的是域名 */
 function providerHost(baseURL: string | undefined): string | null {
@@ -54,15 +54,12 @@ export function ConversationHoverCard({
   const modelConfig = isAcp
     ? undefined
     : app.models.find((config) => config.id === conversation.configId);
-  const modelEntry = findModelEntry(modelConfig?.models, conversation.modelId);
   /*
    * 内置会话：模型清单里的显示名（它才是用户认得的那串字），缺了退回 modelId；
    * ACP 会话：`modelId` 是 agent 自己广告的值，没选过就写「默认模型」（那是 agent 侧
    * 的缺省，不是 Fizz 的设置）。
    */
-  const modelName = isAcp
-    ? (conversation.modelId ?? t("默认模型"))
-    : (modelEntry?.name ?? conversation.modelId ?? null);
+  const modelName = conversationModelName(conversation, app.models) ?? (isAcp ? t("默认模型") : null);
   const providerName = isAcp
     ? app.acpAgents.find((agent) => agent.id === conversation.configId)?.name
     : modelConfig
