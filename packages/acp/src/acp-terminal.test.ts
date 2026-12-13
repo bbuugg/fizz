@@ -115,7 +115,7 @@ beforeEach(() => {
     nextUpdate: vi.fn(async () => ({ kind: 'stop' as const, stopReason: 'end_turn' })),
     drainAll: vi.fn(() => []),
   }
-  const result = { source, configOptions: null, modes: null }
+  const result = { source, configOptions: null }
   mock.connection = {
     version: 'v1',
     initialize: vi.fn(async () => ({
@@ -124,7 +124,7 @@ beforeEach(() => {
     })),
     newSession: vi.fn(async () => result), resumeSession: vi.fn(async () => result),
     forkSession: vi.fn(async () => result), closeSession: vi.fn(), cancelTurn: vi.fn(),
-    setConfigOption: vi.fn(), setMode: vi.fn(), listSessions: vi.fn(), deleteSession: vi.fn(),
+    setConfigOption: vi.fn(), listSessions: vi.fn(), deleteSession: vi.fn(),
     login: vi.fn(), logout: vi.fn(), close: vi.fn(),
   }
 })

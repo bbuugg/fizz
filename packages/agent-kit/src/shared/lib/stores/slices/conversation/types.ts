@@ -228,7 +228,7 @@ export interface DraftAcpState {
   loading: boolean;
   /** 探针失败的原因（agent 起不来 / 超时）；pill 退化成「默认档」 */
   error: string | null;
-  /** agent 广告的 Session Modes；没广告则 null */
+  /** configOptions 中的模式快照，没广告则 null */
   modes: AcpModesState | null;
   /** agent 广告的思考档；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;

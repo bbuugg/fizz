@@ -1153,7 +1153,7 @@ export function createApi(
     /**
      * 服务器性能监控快照（当前值 + 近期曲线）。
      *
-     * `detail` = 追加磁盘分区占用（`fs.statfs`）；状态栏要显示磁盘时传 `true`。
+     * `detail` = 追加磁盘分区占用和网速历史，打开系统监控面板时传 `true`。
      */
     getSystemMetrics: (detail?: boolean) =>
       request<SystemMetrics>(

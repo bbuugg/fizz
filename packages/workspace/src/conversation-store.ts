@@ -132,7 +132,7 @@ interface ConversationConfigFile {
   /** 内置会话单独设置的上下文窗口；缺省 = 跟随模型上限 */
   contextWindow?: number
   mcpServerIds?: string[]
-  /** ACP 会话的 Session Modes 快照（见 AgentConversation.acpModes） */
+  /** ACP configOptions 的模式快照（见 AgentConversation.acpModes） */
   acpModes?: AcpModesState
   /** ACP 会话的思考档快照（见 AgentConversation.acpThoughtLevel） */
   acpThoughtLevel?: AcpThoughtLevelState
@@ -365,7 +365,8 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
     ...(Array.isArray(data.acpBindings) ? { acpBindings: data.acpBindings.filter((b) =>
       b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
-      (!b.coveredThrough || typeof b.coveredThrough === 'string')) } : {}),
+      (!b.coveredThrough || typeof b.coveredThrough === 'string'))
+      .map((b) => b.modes && !b.modes.configId ? { ...b, modes: undefined } : b) } : {}),
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),
@@ -381,7 +382,8 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
       ? { mcpServerIds: config.mcpServerIds }
       : {}),
     // ACP 运行态：读盘是「不可信输入」，只做形状存在性判断（更深校验留给 upsert 侧）
-    ...(config.acpModes ? { acpModes: config.acpModes } : {}),
+    // 旧版 Session Modes 缺少 configId，不能作为 configOptions 展示或重发。
+    ...(config.acpModes?.configId ? { acpModes: config.acpModes } : {}),
     ...(config.acpThoughtLevel ? { acpThoughtLevel: config.acpThoughtLevel } : {}),
     ...(config.acpOptions ? { acpOptions: config.acpOptions } : {}),
     ...(config.acpPermissionMode === 'allow' || config.acpPermissionMode === 'confirm'

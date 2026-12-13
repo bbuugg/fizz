@@ -69,7 +69,7 @@ const DEFAULT_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
 const ACP_HANDSHAKE_TIMEOUT_MS = 60_000;
 
 /**
- * 会话建好后下发档位（`session/set_config_option` / `session/set_mode`）的时限。
+ * 会话建好后下发档位（`session/set_config_option`）的时限。
  *
  * 档位是「锦上添花」：agent 不回包时宁可本轮先按默认档跑，也不能把整轮 prompt
  * 吊在这上面（`applyAcp*` 会吞掉超时只记日志；对外 setter 返回 `ok: false`）。
@@ -642,13 +642,6 @@ interface AcpSessionEntry {
   /** 上次成功 new/load 时的 MCP 配置摘要；不保存或打印明文凭据。 */
   mcpConfigHash: string | null;
   /**
-   * Agent 广告的模式（旧 ACP Session Modes，可选能力）与当前值。
-   * 只做**记录与切换**（`session/set_mode`），不做任何语义映射 —— 问不问、怎么问，
-   * 策略完全在 agent 侧；档位的名字 / 描述原样给到界面。
-   */
-  availableModes: acp.SessionMode[];
-  currentModeId: string | null;
-  /**
    * agent 广告的「模型选择器」（可选能力）。
    *
    * ACP 没有独立的「列模型」方法：stable 协议把它放在 `session/new` 的
@@ -665,12 +658,7 @@ interface AcpSessionEntry {
   configOptionsKnown: boolean;
   /** 服务端订阅这条常驻会话的配置变化，空闲时也同步到会话清单。 */
   onConfigOptionsChanged?: () => void;
-  /**
-   * agent 广告的「模式选择器」（configOptions 的 `category: 'mode'`，**opencode 用它**）。
-   *
-   * 与老式的 `availableModes`（`session/new.modes` 字段）是**两种并存**的通道；快照
-   * 优先取老式那个（`snapshotOf`），取不到才用这里。null = agent 不走 configOptions 通道。
-   */
+  /** 模式只认 configOptions 的 `category: 'mode'`，与模型、思考档独立。 */
   modeOptionSelector: AcpModeOptionSelector | null;
   /**
    * agent 广告的**其它 configOptions**（`permission_mode` / `sandbox` / `multitask` 这类
@@ -898,20 +886,13 @@ interface AcpModeOptionSelector {
   options: AcpSelectOption[];
 }
 
-/**
- * 从 `configOptions` 里挑出 **`category: 'mode'` 的模式选择器**。
- *
- * stable ACP 把「模式」也规范成 configOptions 的一种语义分类，与老式的 `session/new.modes`
- * 字段**并存**：agent 用哪个都行 —— **opencode 走这里**（`{ id: 'mode', name: 'Session Mode',
- * currentValue: 'build', options: [build, plan] }`，它的 `modes` 字段是 null），pi 走 `modes`。
- * 切换方式也不同：这里走 `session/set_config_option`，不是 `session/set_mode`。
- */
+/** 从 `configOptions` 里挑出 `category: 'mode'` 的模式选择器。 */
 function pickModeOptionSelector(
   configOptions: acp.SessionConfigOption[] | null | undefined,
 ): AcpModeOptionSelector | null {
   for (const option of configOptions ?? []) {
     if (option.type !== "select") continue;
-    if (option.category !== "mode") continue;
+    if (option.category !== "mode" || !option.id) continue;
     const flat: { value?: unknown; name?: unknown; description?: unknown }[] =
       [];
     for (const entry of option.options ?? []) {
@@ -1463,32 +1444,17 @@ async function ensureSession(
   }
   entry.source = result.source;
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
-  const configOptions = (result.configOptions as acp.SessionConfigOption[] | null) ?? null;
-  updateConfigOptions(entry, configOptions);
-  // 旧 Session Modes（可选能力）：只记录，切换走 setAcpSessionMode
-  entry.availableModes = (result.modes?.availableModes ?? []) as acp.SessionMode[];
-  entry.currentModeId = result.modes?.currentModeId ?? null;
-  if (entry.availableModes.length) {
-    console.log(
-      `[acp:${agent.name}] 可用档位：${entry.availableModes.map((m) => `${m.id}(${m.name})`).join(", ")}；当前 ${entry.currentModeId}`,
-    );
-  }
-  // 可选模型（可选能力）：agent 在 configOptions 里广告，切换见 applyAcpModel
-  entry.modelSelector = pickModelSelector(configOptions as acp.SessionConfigOption[] | null);
+  updateConfigOptions(entry, result.configOptions);
   if (entry.modelSelector) {
     console.log(
       `[acp:${agent.name}] 可选模型：${entry.modelSelector.options.map((o) => `${o.value}(${o.name})`).join(", ")}；当前 ${entry.modelSelector.current}`,
     );
   }
-  // 可选思考档（`pi` 用它）：同一份 configOptions 里 category='thought_level'
-  entry.thoughtLevelSelector = pickThoughtLevelSelector(configOptions as acp.SessionConfigOption[] | null);
   if (entry.thoughtLevelSelector) {
     console.log(
       `[acp:${agent.name}] 思考档：${entry.thoughtLevelSelector.options.map((o) => `${o.value}(${o.name})`).join(", ")}；当前 ${entry.thoughtLevelSelector.current}`,
     );
   }
-  // 可选「模式」（configOptions 的 `category: 'mode'`，**opencode 用它**）
-  entry.modeOptionSelector = pickModeOptionSelector(configOptions as acp.SessionConfigOption[] | null);
   if (entry.modeOptionSelector) {
     console.log(
       `[acp:${agent.name}] 模式（configOptions）：${entry.modeOptionSelector.options.map((o) => `${o.value}(${o.name})`).join(", ")}；当前 ${entry.modeOptionSelector.current}`,
@@ -1502,7 +1468,7 @@ async function ensureSession(
 /**
  * 用 `session/load`（v1）/ `session/resume`（v2）恢复一个**绑定的既有会话**：agent 侧按
  * sessionId 找回自己的上下文，历史以 session/update 回放进队列。加载完顺手把响应里的
- * configOptions / modes 补进各选择器（与 session/new 对齐）。
+ * configOptions 补进各选择器（与 session/new 对齐）。
  */
 async function loadTurnSource(
   entry: AcpSessionEntry,
@@ -1541,18 +1507,12 @@ async function loadTurnSource(
   }
   entry.source = result.source;
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
-  const configOptions = (result.configOptions as acp.SessionConfigOption[] | null) ?? null;
-  updateConfigOptions(entry, configOptions);
-  // 恢复响应里同样可能带旧 Session Modes：没有记录过就补上
-  if (result.modes?.availableModes?.length && entry.availableModes.length === 0) {
-    entry.availableModes = result.modes.availableModes as acp.SessionMode[];
-    entry.currentModeId = result.modes.currentModeId ?? null;
-  }
+  updateConfigOptions(entry, result.configOptions);
   return result.source;
 }
 
 /**
- * 查某个 ACP 会话的模式（优先 configOptions，兼容旧 Session Modes）。
+ * 查某个 ACP 会话的模式（configOptions）。
  * 只读已激活会话的记录 —— **不起进程**：agent 没在跑 / 没广告档位时返回
  * `supported: false`，界面据此隐藏档位切换 pill。
  */
@@ -1592,16 +1552,7 @@ function snapshotOf(entry: AcpSessionEntry): {
         configId: modeOption.configId,
         ...(modeOption.name ? { name: modeOption.name } : {}),
       }
-    : entry.availableModes.length
-      ? {
-          available: entry.availableModes.map((m) => ({
-            id: m.id,
-            ...(m.name ? { name: m.name } : {}),
-            ...(m.description ? { description: m.description } : {}),
-          })),
-          current: entry.currentModeId,
-        }
-      : null;
+    : null;
   const selector = entry.thoughtLevelSelector;
   const thoughtLevel: AcpThoughtLevelState | null = selector
     ? {
@@ -1615,7 +1566,7 @@ function snapshotOf(entry: AcpSessionEntry): {
 }
 
 /**
- * 读某个 acp 会话的运行态快照（Session Modes + 思考档），供「打开会话 / 建会话后刷新会话配置」用。
+ * 读某个 acp 会话的运行态快照（configOptions），供「打开会话 / 建会话后刷新会话配置」用。
  * 只读已激活会话的记录、**不起进程**；没有 entry 返回 null（与 `getAcpSessionModes` 同一风格）。
  */
 export function getAcpSessionSnapshot(
@@ -1722,10 +1673,26 @@ async function ensureActivated(
   return null;
 }
 
+async function sendAcpMode(
+  entry: AcpSessionEntry,
+  connection: AcpConnection,
+  sessionId: string,
+  modeOption: AcpModeOptionSelector,
+  modeId: string,
+): Promise<void> {
+  const configOptions = await withAcpTimeout(
+    connection.setConfigOption(sessionId, modeOption.configId, modeId),
+    ACP_CONFIG_TIMEOUT_MS,
+    `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
+  );
+  if (!updateConfigOptions(entry, configOptions) && entry.modeOptionSelector === modeOption) {
+    entry.modeOptionSelector = { ...modeOption, current: modeId };
+    entry.onConfigOptionsChanged?.();
+  }
+}
+
 /**
- * 切换 ACP 会话模式，优先 configOptions，缺少它时兼容旧 Session Modes：
- * - configOptions 的 `category: 'mode'` → `session/set_config_option`；
- * - 没有以上能力时才兼容旧 Session Modes（`session/new.modes`）→ `session/set_mode`。
+ * 切换 ACP 会话的 `category: 'mode'` 配置项。
  *
  * 会话未激活时若给了 `activate` 信息则**自动激活**（与「重新打开会话」同一条路径：
  * spawn agent 进程 + session/load 恢复上下文），激活后立即切换——用户切档不再被
@@ -1763,29 +1730,11 @@ export async function setAcpSessionMode(
     // 空闲时先恢复所选模型，并与模型 / 思考档共用串行链；生成中保留即时切模式能力。
     if (!entry.turn) await applyAcpModel(entry, activate?.modelId);
     const modeOption = entry.modeOptionSelector;
-    const inSessionModes = !modeOption && entry.availableModes.some((m) => m.id === modeId);
-    if (!inSessionModes && !modeOption?.options.some((o) => o.value === modeId)) {
+    if (!modeOption?.options.some((o) => o.value === modeId)) {
       return { ok: false, error: "这个 agent 没有这个模式" };
     }
     try {
-      if (inSessionModes) {
-        await withAcpTimeout(
-          connection.setMode(sessionId, modeId),
-          ACP_CONFIG_TIMEOUT_MS,
-          `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
-        );
-        entry.currentModeId = modeId;
-      } else if (modeOption) {
-        const configOptions = await withAcpTimeout(
-          connection.setConfigOption(sessionId, modeOption.configId, modeId),
-          ACP_CONFIG_TIMEOUT_MS,
-          `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
-        );
-        if (!updateConfigOptions(entry, configOptions)) {
-          entry.modeOptionSelector = { ...(entry.modeOptionSelector ?? modeOption), current: modeId };
-          entry.onConfigOptionsChanged?.();
-        }
-      }
+      await sendAcpMode(entry, connection, sessionId, modeOption, modeId);
       return { ok: true };
     } catch (err) {
       return { ok: false, error: describeError(err) };
@@ -1988,40 +1937,12 @@ async function applyAcpMode(
 ): Promise<void> {
   if (!modeId) return;
   const modeOption = entry.modeOptionSelector;
-  const inSessionModes = !modeOption && entry.availableModes.some((m) => m.id === modeId);
-  const inModeOption = !!modeOption?.options.some((o) => o.value === modeId);
-  if (!inSessionModes && !inModeOption) return;
-  // 幂等：已经是这个档就不发请求
-  if (
-    inSessionModes
-      ? entry.currentModeId === modeId
-      : modeOption?.current === modeId
-  )
-    return;
+  if (!modeOption || modeOption.current === modeId || !modeOption.options.some((o) => o.value === modeId)) return;
   const connection = entry.connection;
   const sessionId = sessionIdOf(entry);
   if (!connection || !sessionId) return;
   try {
-    if (inSessionModes) {
-      // 规范通道：session/new 的 modes 字段
-      await withAcpTimeout(
-        connection.setMode(sessionId, modeId),
-        ACP_CONFIG_TIMEOUT_MS,
-        `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
-      );
-      entry.currentModeId = modeId;
-    } else if (modeOption) {
-      // configOptions 通道（opencode 的 category='mode'）
-      const configOptions = await withAcpTimeout(
-        connection.setConfigOption(sessionId, modeOption.configId, modeId),
-        ACP_CONFIG_TIMEOUT_MS,
-        `切换模式超时：${secondsOf(ACP_CONFIG_TIMEOUT_MS)} 秒内没有应答`,
-      );
-      if (!updateConfigOptions(entry, configOptions)) {
-        entry.modeOptionSelector = { ...(entry.modeOptionSelector ?? modeOption), current: modeId };
-        entry.onConfigOptionsChanged?.();
-      }
-    }
+    await sendAcpMode(entry, connection, sessionId, modeOption, modeId);
     console.log(`[acp] 模式已切到 ${modeId}`);
   } catch (err) {
     console.warn(`[acp] 切换模式失败（${modeId}）：`, err);
@@ -2176,7 +2097,7 @@ export async function probeAcpModels(opts: {
  */
 export interface AcpProbeResult {
   models: AcpModelChoices;
-  /** agent 广告的 Session Modes 快照；没广告则 null */
+  /** configOptions 的模式快照；没广告则 null */
   modes: AcpModesState | null;
   /** agent 广告的思考档快照；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;
@@ -2534,7 +2455,7 @@ async function handlePermission(
 export interface AcpSessionReadyInfo {
   /** agent 侧的 session id */
   sessionId: string;
-  /** agent 广告的 Session Modes 快照；没广告则 null */
+  /** configOptions 的模式快照；没广告则 null */
   modes: AcpModesState | null;
   /** agent 广告的思考档快照；没广告则 null */
   thoughtLevel: AcpThoughtLevelState | null;
@@ -2614,7 +2535,7 @@ export interface RunAcpAgentOptions {
   confirmTimeoutMs?: number;
   /** 会话记住的模型（agent 广告的 configOptions 里的一项值）；空 = 用它的默认 */
   modelId?: string;
-  /** 会话记住的模式（按实际 configOptions / Session Modes 能力）；空 = 用它的默认 */
+  /** 会话记住的模式（configOptions）；空 = 用它的默认 */
   modeId?: string;
   /** 会话记住的思考档（thought_level configOption）；空 = 用它的默认 */
   thoughtLevel?: string;
@@ -2690,8 +2611,6 @@ function getOrCreateEntry(opts: {
     connection: null,
     source: null,
     mcpConfigHash: null,
-    availableModes: [],
-    currentModeId: null,
     modelSelector: null,
     thoughtLevelSelector: null,
     configOptionsKnown: false,

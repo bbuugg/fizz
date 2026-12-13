@@ -1,5 +1,5 @@
 /**
- * ACP 会话模式：优先 configOptions 的 mode，兼容旧 Session Modes，不解释为权限档。
+ * ACP 会话模式：仅使用 configOptions 的 mode，不解释为权限档。
  *
  * GET  /api/acp/agents/:id/mode?conversationId=<会话 id>   → 查询档位与当前档
  * POST /api/acp/agents/:id/mode  { conversationId, modeId } → 切换档位
@@ -53,20 +53,10 @@ export async function POST(
   const result = await setAcpSessionMode(id, conversationId, modeId, activate)
   if (result.ok) {
     // 持久化用户选的档：清单以 agent 当前广告的为准，`current` 记用户意图（下一轮下发 / 刷新后仍在）
-    const snap = getAcpSessionSnapshot(id, conversationId)
-    const prev = domain.getConversation(conversationId)
-    // 快照已知时连同通道一起采用，不能把旧 configId 补回当前的 Session Modes。
-    const configId = snap ? snap.modes?.configId : prev?.acpModes?.configId
-    // 名字用 agent 最新报的；未激活时沿用会话里记的（界面按它显示，不能凭空丢掉）
-    const name = snap ? snap.modes?.name : prev?.acpModes?.name
-    domain.setAcpSessionState(conversationId, {
-      acpModes: {
-        available: snap?.modes?.available ?? prev?.acpModes?.available ?? [],
-        current: modeId,
-        ...(configId ? { configId } : {}),
-        ...(name ? { name } : {})
-      }
-    })
+    const modes = getAcpSessionSnapshot(id, conversationId)?.modes
+    if (modes?.configId && modes.available.some((mode) => mode.id === modeId)) {
+      domain.setAcpSessionState(conversationId, { acpModes: { ...modes, current: modeId } })
+    }
     refreshAcpSessionState(conversationId, id)
   }
   return Response.json(result)

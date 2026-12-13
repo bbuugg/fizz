@@ -73,7 +73,7 @@ beforeEach(() => {
     nextUpdate: vi.fn(async () => ({ kind: 'stop' as const, stopReason: 'end_turn' })),
     drainAll: vi.fn(() => []),
   }
-  const result = { source, configOptions: [], modes: null }
+  const result = { source, configOptions: [] }
   mock.connection = {
     version: 'v1',
     initialize: vi.fn(async () => ({
@@ -91,7 +91,6 @@ beforeEach(() => {
     closeSession: vi.fn(),
     cancelTurn: vi.fn(async () => {}),
     setConfigOption: vi.fn(async () => []),
-    setMode: vi.fn(),
     listSessions: vi.fn(),
     deleteSession: vi.fn(),
     login: vi.fn(),

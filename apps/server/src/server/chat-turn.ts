@@ -1073,7 +1073,7 @@ async function startTurnReserved(input: ChatRequest): Promise<StartTurnResult> {
           confirmTimeoutMs,
           ...(requestedModelId ? { modelId: requestedModelId } : {}),
           // 会话记住的模式 / 思考档：每轮发送前幂等下发（load 之后 agent 重置了也会补回）
-          ...(conversation.acpModes?.current ? { modeId: conversation.acpModes.current } : {}),
+          ...(conversation.acpModes?.configId && conversation.acpModes.current ? { modeId: conversation.acpModes.current } : {}),
           ...(conversation.acpThoughtLevel?.current
             ? { thoughtLevel: conversation.acpThoughtLevel.current }
             : {}),

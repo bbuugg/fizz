@@ -1,5 +1,5 @@
 /**
- * ACP 会话运行态（Session Modes / 思考档）的**刷新合并规则**。
+ * ACP 会话运行态（configOptions）的**刷新合并规则**。
  *
  * 会话里记的 `current` 是**用户意图**，不是 agent 的运行时状态：`session/new` 与
  * `session/load` 会带上 agent 侧的清单与它自己的当前值，直接覆盖会把用户选的档冲掉
@@ -18,26 +18,18 @@ import type {
 import { getAcpSessionSnapshot, setAcpSessionConfigListener } from '@fizz/acp'
 import { domain } from '@/lib/server/state'
 
-/** 合并 Session Modes 快照（保留用户选的档，见文件头规则） */
+/** 合并 configOptions 的模式快照（保留用户选的档，见文件头规则） */
 export function mergeAcpModes(
   prev: AcpModesState | undefined,
   incoming: AcpModesState | null,
   configOptionsKnown = false
 ): AcpModesState | undefined {
-  // Session Modes 与 configOptions 是两条通道，完整配置只能明确移除后者。
-  if (!incoming) return configOptionsKnown && prev?.configId ? undefined : prev
+  if (!incoming) return !configOptionsKnown && prev?.configId ? prev : undefined
   const current =
-    prev?.current && incoming.available.some((m) => m.id === prev.current)
+    prev?.configId === incoming.configId && prev.current && incoming.available.some((m) => m.id === prev.current)
       ? prev.current
       : incoming.current
-  // configId 表示「这条模式走 configOptions 通道」（opencode），必须跟着 incoming 一起换；
-  // name 同理（同一列里要显示 agent 的原名，不能沿用旧通道的名字）
-  return {
-    available: incoming.available,
-    current,
-    ...(incoming.configId ? { configId: incoming.configId } : {}),
-    ...(incoming.name ? { name: incoming.name } : {})
-  }
+  return { ...incoming, current }
 }
 
 /** 合并思考档快照（同上） */

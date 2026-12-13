@@ -43,6 +43,8 @@ import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { getAgentHost } from '@fizz/agent-client/host'
 import { readPref, subscribePrefs, writePref } from './prefs-sync'
+import { claimNotification } from './notification-claim'
+import { canPlaySound, chooseSound, playSound, type SoundEvent } from './notification-sound'
 import {
   cachedNativePermission,
   ensureNativeAppStateTracking,
@@ -288,6 +290,8 @@ export function summarizeForNotify(text: string | undefined | null, max = 160): 
 // ---------------------------------------------------------------------------
 
 export interface NotifyOptions {
+  eventId: string
+  sound: SoundEvent | null
   /** 标题：一句话说清发生了什么 */
   title: string
   /** 正文：补充信息（失败原因、回复摘…）。过长会被 `summarizeForNotify` 摘要 */
@@ -320,7 +324,7 @@ export interface NotifyOptions {
  * 与系统通知 `tag` 的语义一致，不会在右下角堆一串同义的。
  * `id` 加 `notify:` 前缀，免得和别处的 toast id 撞上。
  */
-export function notifyInApp({ title, body, tag, onClick }: NotifyOptions): void {
+export function notifyInApp({ title, body, tag, onClick }: Omit<NotifyOptions, 'sound' | 'eventId'>): void {
   const description = body ? summarizeForNotify(body, 120) : ''
   toast(title, {
     ...(tag ? { id: `notify:${tag}` } : {}),
@@ -345,63 +349,69 @@ export function notifyInApp({ title, body, tag, onClick }: NotifyOptions): void 
  * 返回系统通知实例或 `null`，调用方一般不用管返回值（留它是给将来想做
  * 「通知里带按钮」之类扩展的）。
  */
-export function notify(options: NotifyOptions): Notification | null {
+export async function notify(options: NotifyOptions): Promise<Notification | null> {
   if (!enabled) return null
-  const { title, body, tag, onClick, alreadyInView } = options
+  const { title, body, tag, onClick, alreadyInView = false, sound, eventId } = options
+  const native = isNativeShell()
+  const inBackground = document.visibilityState === 'hidden' ||
+    (native ? !isNativeAppForeground() : !document.hasFocus())
+  const host = getAgentHost()
+  const backgroundTab = inBackground && !native && !host.notify
+  // Desktop 只有主进程能确认是否在后台。先按可能需要发系统通知准备，收到结果再决定应用内播放。
+  const choice = chooseSound(sound, !!host.notify || inBackground, alreadyInView)
+  const claim = await claimNotification(eventId, choice?.event ?? null, backgroundTab)
+  if (!enabled || claim === 'duplicate') return null
+  const audible = claim === 'play' ? chooseSound(sound, !!host.notify || inBackground, alreadyInView) : null
+  // 有可用的应用音效就让系统静音。没有手势解锁时，后台交给系统发声。
+  const appAudio = canPlaySound()
+  const silent = !audible || appAudio
 
   // 桌面端走主进程通知通道：渲染端的 Web Notification 在 Electron 里拿不到 OS 级通知
   // （权限恒为 default、授权框被静默），而主进程的 Notification 可靠、前台判定也在那边
   // （托盘隐藏 / 多窗口，渲染端看不全），点通知 = 把主窗口拉回前台。
   // tag / onClick 仅 web 端生效。
-  const host = getAgentHost()
   if (host.notify) {
     // 它返回 false = 主进程没发：窗口在前台（用户正看着）/ 系统通知不可用 /
     // 创建失败。三种都该由应用内 toast 顶上，否则这条事件就白瞎了 ——
     // 唯一的例外是 `alreadyInView`：他正看着这一屏，飘 toast 才是多余。
-    void host
-      .notify({ title, body: body ? summarizeForNotify(body) : '' })
-      .then((sent) => {
-        if (!sent && !alreadyInView) notifyInApp(options)
-      })
+    const sent = await host.notify({ title, body: body ? summarizeForNotify(body) : '', silent }).catch(() => false)
+    const desktopSound = audible && chooseSound(sound, sent || inBackground, alreadyInView)
+    if (desktopSound && appAudio && enabled) void playSound(desktopSound)
+    if (!sent && enabled && (!alreadyInView || inBackground)) notifyInApp(options)
     return null
   }
-
-  // 「后台」按**页面维度**判（这里没有窗口可问）：不可见，或者可见但窗口没聚焦
-  // （并排放两个浏览器窗口时 visibilityState 仍是 visible，人却在另一个窗口里干活）。
-  const visibility = typeof document !== 'undefined' ? document.visibilityState : 'visible'
-  const focused = typeof document !== 'undefined' ? document.hasFocus() : false
-  const inBackground = visibility === 'hidden' || !focused
 
   // 安卓壳：WebView 没有 Notification API，系统通知只能走 Capacitor 的本地通知。
   // 「后台」用原生 `appStateChange` 判（`isNativeAppForeground()`）；WebView 的
   // `visibilityState` 在切 App 后仍常常是 `'visible'`，只信它会把系统通知吞成一条
   // 看不见的应用内 toast（见 `native-notify.ts` 那段注释）。两者取或：哪个说后台都算后台。
-  if (isNativeShell()) {
-    if (visibility === 'hidden' || !isNativeAppForeground()) {
-      // 原生通道是异步的：先当「发出去了」，真发失败（没授权 / 桥不可用）再补一条应用内提示
-      void sendNativeNotification({
-        title,
-        body: body ? summarizeForNotify(body) : undefined,
-        tag,
-        onClick
-      }).then((sent) => {
-        if (!sent && !alreadyInView) notifyInApp(options)
-      })
-      return null
-    }
-    if (alreadyInView) return null
-    notifyInApp(options)
+  if (native && inBackground) {
+    const sent = await sendNativeNotification({
+      title,
+      body: body ? summarizeForNotify(body) : undefined,
+      tag,
+      onClick,
+      silent: !audible
+    })
+    if (!sent && enabled) notifyInApp(options)
     return null
   }
 
+  if (audible && appAudio) void playSound(audible)
   // web 端：只有「后台 + 已授权」才发系统通知。
-  const canSystemNotify = notifySupported() && Notification.permission === 'granted'
-  if (canSystemNotify && inBackground) {
-    const notificationOptions: NotificationOptions = {}
+  if (!native && inBackground && notifyPermission() === 'granted') {
+    const notificationOptions: NotificationOptions = { silent }
     if (body) notificationOptions.body = summarizeForNotify(body)
     if (tag) notificationOptions.tag = tag
 
-    const instance = new Notification(title, notificationOptions)
+    let instance: Notification
+    try {
+      instance = new Notification(title, notificationOptions)
+    } catch {
+      // 部分移动浏览器有 Notification 接口，却不允许页面直接构造通知。
+      notifyInApp(options)
+      return null
+    }
 
     if (onClick) {
       instance.onclick = () => {
@@ -420,7 +430,7 @@ export function notify(options: NotifyOptions): Notification | null {
 
   // 前台（或系统通知不可用）：用户正看着这一屏就静默收场 —— 结果就在眼前，
   // 右下角再飘一条纯属打扰；否则应用内 toast
-  if (alreadyInView) return null
+  if (alreadyInView && !inBackground) return null
   notifyInApp(options)
   return null
 }

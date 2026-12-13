@@ -1079,7 +1079,7 @@ export interface AcpContextUsage {
   base?: number
 }
 
-/** ACP Session Modes 里的一个档位（agent 在 session/new·load 里广告，名字 / 语义全由 agent 自定义） */
+/** ACP configOptions 的 mode 候选，名字和语义由 agent 定义。 */
 export interface AcpModeOption {
   id: string
   name?: string
@@ -1090,30 +1090,17 @@ export interface AcpModeOption {
  * ACP 会话的「模式」快照（落会话配置，见 `AgentConversation.acpModes`）。
  *
  * - 选项语义由 Agent 定义，界面统一叫「模式」，不与客户端权限答复混用；
- * - 数据有两个来源，由 `configId` 区分（见下）；
+ * - 只取 `configOptions` 中 `category: 'mode'` 的选择器；
  * - `current` 记的是**用户意图**（用户选的档）而非 agent 的运行时状态 —— 每轮发送前按它下发。
  */
 export interface AcpModesState {
   available: AcpModeOption[]
   /** 当前档；null = agent 没给 / 未知 */
   current: string | null
-  /**
-   * 承载它的 configOptions 项的名字（如 "Session Mode" / "Permission Mode"）。
-   *
-   * 只有 configOptions 通道有；老式 Session Modes 没有名字，界面回落到本地文案
-   * （「模式」）。界面按它显示，**不替 agent 翻译** —— 否则同一列里只有这一项是中文。
-   */
+  /** agent 给这个选择器的名字，界面按原名展示。 */
   name?: string
-  /**
-   * 承载这个模式的通道（决定切换走哪条方法）：
-   *
-   * - **没有这个字段** = 规范的 **Session Modes**（`session/new` / `session/load` 应答里的
-   *   `modes.availableModes`）→ 切换走 `session/set_mode`；
-   * - **有这个字段** = configOptions 里的 `category: 'mode'` 选项（**opencode 就是这么给的**：
-   *   `{ id: 'mode', name: 'Session Mode', currentValue: 'build' }`）→ 切换走
-   *   `session/set_config_option`，这里的值就是那个选项的 id。
-   */
-  configId?: string
+  /** `session/set_config_option` 使用的配置项 id。 */
+  configId: string
 }
 
 /** ACP configOptions 里的一个下拉项（thought_level 的候选用） */
@@ -1126,7 +1113,6 @@ export interface AcpSelectOption {
 /**
  * ACP 会话的思考档（`thought_level` configOption）快照。
  *
- * 与 `AcpModesState` 分开：`pi` 这类 agent 用 configOptions 而不是 Session Modes 表达思考档，
  * 下发走 `session/set_config_option`。`current` 同样是**用户意图**。
  */
 export interface AcpThoughtLevelState {
@@ -1360,7 +1346,7 @@ export interface AgentConversation {
    */
   acpSessionId?: string
   /**
-   * ACP 会话的模式快照（configOptions 或旧 Session Modes；见 `AcpModesState`）。
+   * ACP 会话的模式快照（configOptions；见 `AcpModesState`）。
    * 在 `session/new`（新建会话）与 `session/load`（打开会话）时写入，用户切换时更新 `current`。
    * 非 acp 会话 / agent 没广告档位时缺省不写。
    */

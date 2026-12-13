@@ -80,6 +80,13 @@ export const PREF_KEYS = [
   'fizz.file-manager.show-hidden',
   /** 通知总闸门（'1' / '0'）：系统授权是每台设备各问一次的，不在这一层 */
   'fizz.web.notify',
+  'fizz.web.notifySound',
+  'fizz.web.notifyStyle',
+  'fizz.web.notifyTiming',
+  'fizz.web.notifyVolume',
+  'fizz.web.notifyDone',
+  'fizz.web.notifyWait',
+  'fizz.web.notifyError',
   /** 语音输入连续静音超时（**秒**，0 = 不自动停；合法区间 [0, 3600]） */
   'fizz.web.voiceSilenceTimeout',
   /** 语音走哪条链路：`auto` / `local`（本机模型转写）/ `browser`（浏览器自带识别） */
@@ -174,6 +181,9 @@ function oneOf(values: readonly string[]): PrefCodec {
   return (raw) => (typeof raw === 'string' && values.includes(raw) ? raw : null)
 }
 
+export const NOTIFY_STYLES = ['glass', 'drop', 'wood', 'digital', 'minimal', 'custom'] as const
+export const NOTIFY_TIMINGS = ['unseen', 'always', 'background'] as const
+
 const bool = oneOf(['0', '1'])
 
 /** shell id 只认 `pwsh` / `wsl` / `gitbash` / 绝对路径这类：挡住换行与控制字符 */
@@ -243,6 +253,13 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.file-manager.view': oneOf(['list', 'grid']),
   'fizz.file-manager.show-hidden': bool,
   'fizz.web.notify': bool,
+  'fizz.web.notifySound': bool,
+  'fizz.web.notifyStyle': oneOf(NOTIFY_STYLES),
+  'fizz.web.notifyTiming': oneOf(NOTIFY_TIMINGS),
+  'fizz.web.notifyVolume': intInRange(0, 100),
+  'fizz.web.notifyDone': bool,
+  'fizz.web.notifyWait': bool,
+  'fizz.web.notifyError': bool,
   'fizz.web.voiceSilenceTimeout': intAtLeast(0, 3600),
   // auto = 本机后端可用就用本机（桌面端浏览器识别不可用），否则回落浏览器
   'fizz.web.voiceBackend': oneOf(['auto', 'local', 'browser']),
@@ -284,6 +301,13 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.file-manager.show-hidden': '0',
   // 老读侧是 `getItem() !== '0'` → 没存过 = 开
   'fizz.web.notify': '1',
+  'fizz.web.notifySound': '1',
+  'fizz.web.notifyStyle': 'glass',
+  'fizz.web.notifyTiming': 'unseen',
+  'fizz.web.notifyVolume': '50',
+  'fizz.web.notifyDone': '1',
+  'fizz.web.notifyWait': '1',
+  'fizz.web.notifyError': '1',
   'fizz.web.voiceSilenceTimeout': '60',
   'fizz.web.voiceBackend': 'auto',
   'fizz.web.voiceLanguage': 'auto',

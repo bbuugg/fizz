@@ -22,6 +22,19 @@ import {
 } from './prefs'
 
 describe('normalizePrefsPatch（写入口）', () => {
+  it('通知音量夹在 0–100，只同步合法的音效选项，不同步自定义文件', () => {
+    expect(normalizePrefsPatch({
+      'fizz.web.notifyVolume': -1,
+      'fizz.web.notifyStyle': 'custom',
+      'fizz.web.notifyTiming': 'unknown',
+      'fizz.web.notifyError': '0',
+      'fizz.web.notifyFile': 'local'
+    })).toEqual({ 'fizz.web.notifyVolume': '0', 'fizz.web.notifyStyle': 'custom', 'fizz.web.notifyError': '0' })
+    expect(normalizePref('fizz.web.notifyVolume', 120)).toBe('100')
+    expect(normalizePref('fizz.web.notifyStyle', 'unknown')).toBe('glass')
+    expect(normalizePref('fizz.web.notifyTiming', undefined)).toBe('unseen')
+  })
+
   it('只收白名单里的 key', () => {
     const patch = normalizePrefsPatch({
       'fizz.web.maxRetries': '8',

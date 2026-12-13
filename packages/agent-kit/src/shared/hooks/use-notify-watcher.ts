@@ -28,7 +28,10 @@ import { initConversationActivity } from '@fizz/agent-kit/shared/lib/conversatio
 import { notify } from '@fizz/agent-kit/shared/lib/notify'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useConversationSeenWatcher } from '@fizz/agent-kit/shared/hooks/use-conversation-seen-watcher'
-import type { ConversationSeenView } from '@fizz/agent-kit/shared/lib/conversation-seen'
+import { conversationSeenBlockers, conversationTabsInView, type ConversationSeenView } from '@fizz/agent-kit/shared/lib/conversation-seen'
+import { conversationOfTab } from '@fizz/agent-kit/features/chat/conversation-tabs'
+import { getPanelState } from '@fizz/agent-kit/shared/lib/panel-store'
+import { listenForAudioUnlock } from '@fizz/agent-kit/shared/lib/notification-sound'
 
 /**
  * 挂上对话的系统通知监听。**不需要返回值**，挂一次即可。
@@ -45,14 +48,8 @@ export function useNotifyWatcher(view: ConversationSeenView): void {
    * 这里不再自己拼 URL：前端路由已移除，点通知与在侧栏点那一行走的是同一条路。
    */
   const { openConversation } = useAppContext()
-  /**
-   * 当前会话：用来判断「用户是不是正看着出事的那一屏」。
-   *
-   * ⚠️ 必须在这里（hook 里）取：事件回调可能被 `notify` 内部的异步（desktop 问主进程）
-   * 推后执行，那一刻已经不能再调 hook。靠把它放进 effect 依赖，
-   * 让订阅回调的闭包每次换会话后都换新值。
-   */
-  const activeConversationId = useAppContext().app.activeConversationId
+  const { contentVisible, singlePane = false } = view
+  useEffect(listenForAudioUnlock, [])
 
   /**
    * 对话侧：直接消费服务端事件。
@@ -68,8 +65,10 @@ export function useNotifyWatcher(view: ConversationSeenView): void {
     return subscribeServerEvent((event) => {
       // 只认「审批 / 提问 / 跑完」三类；其余（预览文件变化、后台任务清单、各种 *-resolved）跳过
       if (!isConversationNotifyEvent(event)) return
-      const { conversationId, options } = conversationNotify(event, activeConversationId)
-      notify({ ...options, onClick: () => openConversation(conversationId) })
+      const visible = contentVisible && !conversationSeenBlockers.getSnapshot() &&
+        conversationTabsInView(getPanelState(), singlePane).some((key) => conversationOfTab(key) === event.conversationId)
+      const { conversationId, options } = conversationNotify(event, visible ? event.conversationId : null)
+      void notify({ ...options, onClick: () => openConversation(conversationId) })
     })
-  }, [openConversation, activeConversationId])
+  }, [openConversation, contentVisible, singlePane])
 }

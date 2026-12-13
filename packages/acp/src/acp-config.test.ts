@@ -5,7 +5,11 @@ import { PassThrough } from 'node:stream'
 import type { AcpConnection, AcpConnectionHandlers, AcpTurnSource } from './protocol/types'
 import type { RunAcpAgentOptions } from './acp'
 
-const mock = vi.hoisted(() => ({ connection: null as unknown as AcpConnection, handlers: null as unknown as AcpConnectionHandlers }))
+// 模拟旧 agent 的额外字段和方法，断言即便仍存在也不会读旧模式或调用 set_mode。
+const mock = vi.hoisted(() => ({
+  connection: null as unknown as AcpConnection & { setMode: ReturnType<typeof vi.fn> },
+  handlers: null as unknown as AcpConnectionHandlers,
+}))
 vi.mock('node:child_process', () => ({
   spawn: vi.fn(() => Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
@@ -37,7 +41,7 @@ describe('ACP 模式通道', () => {
   const legacy = { currentModeId: 'build', availableModes: [{ id: 'build', name: '旧构建' }, { id: 'plan', name: '旧规划' }] }
 
   it('两种通道同时提供时，快照、查询与切换都优先 configOptions', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: [mode], modes: legacy })
+    vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({ source, configOptions: [mode], modes: legacy }))
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes?.configId).toBe('vendor.mode')
     expect(getAcpSessionModes(agent.id, 'conv').modes[0].name).toBe('构建')
@@ -47,12 +51,13 @@ describe('ACP 模式通道', () => {
     expect(mock.connection.setMode).not.toHaveBeenCalled()
   })
 
-  it('只有旧 Session Modes 时仍通过 set_mode 切换', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: [], modes: legacy })
-    await createAcpSession({ agent: { ...agent, type: 'generic' }, conversationId: 'conv', workspacePath: '/workspace' })
-    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes?.available).toEqual(legacy.availableModes)
-    expect(await setAcpSessionMode(agent.id, 'conv', 'plan')).toEqual({ ok: true })
-    expect(mock.connection.setMode).toHaveBeenCalledWith('session', 'plan')
+  it('只有旧 Session Modes 时也不展示、不切换、不重发', async () => {
+    vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({ source, configOptions: null, modes: legacy }))
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes).toBeNull()
+    expect((await setAcpSessionMode(agent.id, 'conv', 'plan')).ok).toBe(false)
+    await runAcpAgent({ ...options, modeId: 'plan' })
+    expect(mock.connection.setMode).not.toHaveBeenCalled()
     expect(mock.connection.setConfigOption).not.toHaveBeenCalled()
   })
 
@@ -67,21 +72,42 @@ describe('ACP 模式通道', () => {
     expect(listener).toHaveBeenCalledTimes(2)
   })
 
-  it('完整配置移除 mode 时回落到独立的旧 Session Modes', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: [mode], modes: legacy })
+  it('空数组也是完整配置，新建会话不补旧模式', async () => {
+    vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({ source, configOptions: [], modes: legacy }))
+    const ready = await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(ready.modes).toBeNull()
+    expect((await setAcpSessionMode(agent.id, 'conv', 'plan')).ok).toBe(false)
+    expect(mock.connection.setMode).not.toHaveBeenCalled()
+  })
+
+  it('配置通知移除 mode 后也不回退到旧模式', async () => {
+    vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({ source, configOptions: [mode], modes: legacy }))
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    mock.handlers.onConfigOptions?.('session', [models()])
+    expect(getAcpSessionModes(agent.id, 'conv').supported).toBe(false)
+    mock.handlers.onConfigOptions?.('session', [mode])
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes?.configId).toBe(mode.id)
     mock.handlers.onConfigOptions?.('session', [])
-    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes).toEqual({ available: legacy.availableModes, current: 'build' })
-    expect((await setAcpSessionMode(agent.id, 'conv', 'plan')).ok).toBe(true)
-    expect(mock.connection.setMode).toHaveBeenCalledWith('session', 'plan')
-    expect(mock.connection.setConfigOption).not.toHaveBeenCalled()
+    expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes).toBeNull()
+    expect((await setAcpSessionMode(agent.id, 'conv', 'plan')).ok).toBe(false)
+    expect(mock.connection.setMode).not.toHaveBeenCalled()
+  })
+
+  it('恢复会话时有思考档但没有 mode，只下发思考档，忽略历史 modeId', async () => {
+    vi.mocked(mock.connection.resumeSession).mockImplementationOnce(async () => ({
+      source, configOptions: [models(), effort()], modes: legacy,
+    }))
+    await runAcpAgent({ ...options, loadSessionId: 'session', modeId: 'plan', thoughtLevel: 'high' })
+    expect(mock.connection.setMode).not.toHaveBeenCalled()
+    expect(mock.connection.setConfigOption).toHaveBeenCalledWith('session', 'effort', 'high')
+    expect(getAcpSessionSnapshot(agent.id, 'conv')).toMatchObject({ modes: null, thoughtLevel: { current: 'high' } })
   })
 
   it('configOptions 存在时，不允许切到仅旧通道提供的模式', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
+    vi.mocked(mock.connection.newSession).mockImplementationOnce(async () => ({
       source, configOptions: [mode],
       modes: { ...legacy, availableModes: [...legacy.availableModes, { id: 'legacy-only', name: '旧通道独有' }] },
-    })
+    }))
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     expect((await setAcpSessionMode(agent.id, 'conv', 'legacy-only')).ok).toBe(false)
     await runAcpAgent({ ...options, modeId: 'legacy-only' })
@@ -90,7 +116,7 @@ describe('ACP 模式通道', () => {
   })
 
   it('恢复响应立即提供模式和思考档，不必等待后续通知', async () => {
-    vi.mocked(mock.connection.resumeSession).mockResolvedValueOnce({ source, configOptions: [mode, effort()], modes: legacy })
+    vi.mocked(mock.connection.resumeSession).mockResolvedValueOnce({ source, configOptions: [mode, effort()] })
     await runAcpAgent({ ...options, loadSessionId: 'session' })
     expect(mock.connection.resumeSession).toHaveBeenCalled()
     expect(mock.connection.newSession).not.toHaveBeenCalled()
@@ -118,7 +144,7 @@ describe('ACP 模式通道', () => {
 
   it('未激活时恢复后先应用所选模型，再验证该模型的模式', async () => {
     vi.mocked(mock.connection.resumeSession).mockResolvedValueOnce({
-      source, configOptions: [models(), { ...mode, options: [mode.options[0]] }], modes: null,
+      source, configOptions: [models(), { ...mode, options: [mode.options[0]] }],
     })
     vi.mocked(mock.connection.setConfigOption)
       .mockResolvedValueOnce([models('model-b'), { ...mode, currentValue: 'plan', options: [mode.options[1]] }])
@@ -133,7 +159,7 @@ describe('ACP 模式通道', () => {
 
   it('空闲切模式排在换模型之后，使用返回的新候选项', async () => {
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, configOptions: [models(), { ...mode, options: [mode.options[0]] }], modes: null,
+      source, configOptions: [models(), { ...mode, options: [mode.options[0]] }],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     let finish!: (value: unknown[] | null) => void
@@ -150,7 +176,7 @@ describe('ACP 模式通道', () => {
   })
 
   it('生成期间仍可立即切模式，不被整轮串行队列阻塞', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: [mode], modes: null })
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: [mode] })
     vi.mocked(mock.connection.setConfigOption).mockResolvedValueOnce([{ ...mode, currentValue: 'plan' }])
     let finish!: (message: { kind: 'stop'; stopReason: string }) => void
     vi.mocked(source.nextUpdate).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
@@ -181,7 +207,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   source = { sessionId: 'session', prompt: vi.fn(async () => {}),
     nextUpdate: vi.fn(async () => ({ kind: 'stop' as const, stopReason: 'end_turn' })), drainAll: vi.fn(() => []) }
-  const result = { source, configOptions: [models(), effort()], modes: null }
+  const result = { source, configOptions: [models(), effort()] }
   mock.connection = {
     version: 'v1', initialize: vi.fn(async () => ({ promptImage: null, canList: false, canDelete: false,
       canFork: false, canClose: false, canCancel: true, authMethods: [] })),
@@ -257,8 +283,7 @@ describe('ACP 模型与思考档配置', () => {
 
   it('思考档名字原样保留，界面不替 agent 翻译', async () => {
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, modes: null,
-      configOptions: [models(), { ...effort(), name: 'Reasoning effort' }],
+      source, configOptions: [models(), { ...effort(), name: 'Reasoning effort' }],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     expect(getAcpSessionSnapshot(agent.id, 'conv')?.thoughtLevel?.name).toBe('Reasoning effort')
@@ -290,8 +315,7 @@ describe('ACP 其它 configOptions', () => {
 
   it('按 agent 名字原样进快照，且不与模型 / 思考档 / 模式重复', async () => {
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, modes: null,
-      configOptions: [models(), effort(), permission, sandbox, multitask],
+      source, configOptions: [models(), effort(), permission, sandbox, multitask],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     expect(getAcpSessionSnapshot(agent.id, 'conv')?.options.map((o) => [o.configId, o.kind, o.current]))
@@ -306,7 +330,7 @@ describe('ACP 其它 configOptions', () => {
 
   it('select 与 boolean 都走 set_config_option，响应里的完整清单覆盖本地', async () => {
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, modes: null,
+      source,
       configOptions: [models(), effort(), ...extras],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
@@ -329,7 +353,7 @@ describe('ACP 其它 configOptions', () => {
 
   it('值不在 agent 广告的候选里就拒绝，不替它猜', async () => {
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, modes: null,
+      source,
       configOptions: [models(), effort(), ...extras],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
@@ -342,7 +366,7 @@ describe('ACP 其它 configOptions', () => {
 
   it('每轮发送前按会话记住的值幂等下发', async () => {
     let current: any[] = [models(), effort(), ...extras]
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: current })
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: current })
     vi.mocked(mock.connection.setConfigOption).mockImplementation(async (_session, id, value) => {
       current = current.map((option) => option.id === id ? { ...option, currentValue: value } : option)
       return current
@@ -353,7 +377,7 @@ describe('ACP 其它 configOptions', () => {
   })
 
   it('手动与每轮重放共用空响应回填，false 不能被当成未设置', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: extras })
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: extras })
     vi.mocked(mock.connection.setConfigOption).mockResolvedValue(null)
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     const listener = vi.fn()
@@ -368,7 +392,7 @@ describe('ACP 其它 configOptions', () => {
   })
 
   it('重放每写一项后按新能力验证下一项，失败也不阻止后续合法项', async () => {
-    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, modes: null, configOptions: extras })
+    vi.mocked(mock.connection.newSession).mockResolvedValueOnce({ source, configOptions: extras })
     vi.mocked(mock.connection.setConfigOption)
       .mockRejectedValueOnce(new Error('sandbox rejected'))
       .mockResolvedValueOnce([{ ...multitask, currentValue: true }])
@@ -385,7 +409,7 @@ describe('ACP 其它 configOptions', () => {
       options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }],
     }
     vi.mocked(mock.connection.newSession).mockResolvedValueOnce({
-      source, modes: null, configOptions: [namedMode],
+      source, configOptions: [namedMode],
     })
     await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     expect(getAcpSessionSnapshot(agent.id, 'conv')?.modes?.name).toBe('Session Mode')

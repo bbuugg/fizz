@@ -307,8 +307,8 @@ async function tick(s: MonitorState): Promise<void> {
     }
 
     const net = await readNetworkCounters()
+    const previous = s.netPrev
     if (net) {
-      const previous = s.netPrev
       const seconds = previous ? Math.max(0.001, (now - previous.at) / 1000) : 0
       s.live.net = {
         rxPerSec: previous ? Math.round(Math.max(0, net.rx - previous.rx) / seconds) : 0,
@@ -322,7 +322,13 @@ async function tick(s: MonitorState): Promise<void> {
       s.netPrev = null
     }
 
-    s.history.push({ at: now, cpuLoad: s.live.cpuLoad, memUsedPercent: s.live.memUsedPercent })
+    // 首帧或网卡计数中断时留空，避免把缺少基准画成网速归零。
+    const sample: SystemSample = { at: now, cpuLoad: s.live.cpuLoad, memUsedPercent: s.live.memUsedPercent }
+    if (previous && s.live.net) {
+      sample.rxPerSec = s.live.net.rxPerSec
+      sample.txPerSec = s.live.net.txPerSec
+    }
+    s.history.push(sample)
     if (s.history.length > HISTORY_LEN) {
       s.history.splice(0, s.history.length - HISTORY_LEN)
     }
@@ -339,17 +345,20 @@ async function tick(s: MonitorState): Promise<void> {
 /**
  * 取一份性能指标：当前快照 + 近期历史。
  *
- * `detail = true` 时额外现采磁盘（`fs.statfs`，便宜），合进返回的快照。
+ * `detail = true` 时额外现采磁盘，并返回网速历史，常驻状态栏保持原有响应大小。
  * 未启动会兜底拉起再取 —— background 正常情况下已经启动，这里是双保险。
  */
 export async function getSystemMetrics(detail: boolean): Promise<SystemMetrics> {
   const s = getState()
   if (!s.started) startSystemMonitor()
   const snapshot = buildSnapshot(s)
+  const history = detail
+    ? s.history.map((sample) => ({ ...sample }))
+    : s.history.map(({ at, cpuLoad, memUsedPercent }) => ({ at, cpuLoad, memUsedPercent }))
   if (detail) await attachDetail(snapshot)
   return {
     snapshot,
-    history: s.history.map((x) => ({ ...x })),
+    history,
     sampleIntervalMs: s.intervalMs
   }
 }

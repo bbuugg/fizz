@@ -1,6 +1,7 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import { ChevronDown, ChevronUp, Clock, Pause, Play } from "lucide-react";
 import { useCallback, useId, useState } from "react";
+import { Skeleton } from "@fizz/ui/skeleton";
 import { useConfirm } from "@fizz/agent-kit/shared/components/ConfirmProvider";
 import { supportsTouch } from "@fizz/agent-kit/shared/lib/supports-touch";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
@@ -71,6 +72,25 @@ export function QueuedMessages({
    * 功能上「没消息就什么都不渲染」不变，只是把返回挪到 Hook 后面。
    */
   if (total === 0) return null;
+  // 刷新时缓存队列先到。等历史和运行状态恢复后，才能决定标题和每行的发送行为。
+  if (app.messagesLoading) {
+    const bar = "rounded bg-foreground/10 motion-reduce:animate-none forced-colors:border";
+    return (
+      <div aria-busy={true} aria-hidden={true} className="flex flex-col px-3 py-2">
+        <div className="mb-1 flex h-5 items-center justify-between">
+          <Skeleton className={cn(bar, "h-3 w-24")} />
+          {items.length > 0 && <Skeleton className={cn(bar, "h-4 w-16")} />}
+        </div>
+        {!collapsed && Array.from({ length: Math.min(total, 3) }, (_, index) => (
+          <div key={index} className="flex h-7 items-center gap-1.5 px-1">
+            <Skeleton className={cn(bar, "size-3.5")} />
+            <Skeleton className={cn(bar, "h-3", index === 1 ? "w-1/3" : "w-1/2")} />
+            <Skeleton className={cn(bar, "ml-auto h-3 w-14")} />
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col px-3 py-2">
       <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">

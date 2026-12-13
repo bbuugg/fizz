@@ -341,7 +341,7 @@ describe('ACP 模型卡配置同步', () => {
     '模式草稿拒绝未就绪配置或无效候选：%j', ({ loading, error }) => {
       const { state, slice } = makeStore()
       const draft = { agentId: 'agent', modelId: 'model', loading, error,
-        modes: { current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }, { id: 'vendor:plan', name: '规划' }] },
+        modes: { configId: 'mode', current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }, { id: 'vendor:plan', name: '规划' }] },
         mode: 'vendor:build', thoughtLevel: null, thought: null }
       state.draftAcp = draft
       const select = slice.setDraftAcpMode as (value: string | null) => void
@@ -353,7 +353,7 @@ describe('ACP 模型卡配置同步', () => {
   it('模式草稿保留原始值，允许清除选择；不触碰任何已有会话', () => {
     const { state, slice, api, conversationOf } = makeStore()
     state.draftAcp = { agentId: 'agent', modelId: 'model', loading: false, error: null,
-      modes: { current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }] },
+      modes: { configId: 'mode', current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }] },
       mode: null, thoughtLevel: null, thought: null }
     const select = slice.setDraftAcpMode as (value: string | null) => void
     select('vendor:build')

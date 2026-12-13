@@ -310,8 +310,9 @@ export function HostMonitorBadge({
                 </div>
                 <div className="bg-muted/20 px-1.5 py-1">
                   <Sparkline
-                    cpu={history.map((h) => h.cpuPercent)}
-                    mem={history.map((h) => h.memPercent)}
+                    label={t('CPU 与内存近期占用趋势')}
+                    solid={history.map((h) => h.cpuPercent)}
+                    dashed={history.map((h) => h.memPercent)}
                   />
                 </div>
               </div>

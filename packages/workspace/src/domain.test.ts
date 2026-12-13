@@ -744,6 +744,7 @@ describe('MCP server 保存', () => {
  */
 describe('ACP 运行态同步 · 不动 updatedAt', () => {
   const modes = (current: string) => ({
+    configId: 'mode',
     available: [
       { id: 'build', name: 'Build' },
       { id: 'plan', name: 'Plan' }

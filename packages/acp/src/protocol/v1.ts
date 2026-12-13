@@ -18,7 +18,6 @@ import type {
   AcpElicitationRequest,
   AcpInitResult,
   AcpMcpServer,
-  AcpModesSnapshot,
   AcpNewSessionResult,
   AcpPermissionRequest,
   AcpResumeResult,
@@ -62,19 +61,6 @@ function normalizePermission(params: any): AcpPermissionRequest {
 function toOutcome(reply: { approved: boolean; optionId?: string }): acp.RequestPermissionResponse {
   if (reply.optionId) return { outcome: { outcome: 'selected', optionId: reply.optionId } }
   return { outcome: { outcome: 'cancelled' } }
-}
-
-/** v1 的 modes 字段 → 快照 */
-function normalizeModes(modes: any): AcpModesSnapshot | null {
-  if (!modes) return null
-  return {
-    availableModes: (modes.availableModes ?? []).map((m: any) => ({
-      id: m.id,
-      ...(m.name ? { name: m.name } : {}),
-      ...(m.description ? { description: m.description } : {}),
-    })),
-    currentModeId: modes.currentModeId ?? null,
-  }
 }
 
 /** v1 的 authMethods（字段名是 `id`）→ 统一结构 */
@@ -196,7 +182,6 @@ class V1Connection implements AcpConnection {
     return {
       source: wrapActiveSession(session),
       configOptions: (session.newSessionResponse?.configOptions as unknown[]) ?? null,
-      modes: normalizeModes(session.modes),
     }
   }
 
@@ -224,7 +209,6 @@ class V1Connection implements AcpConnection {
     return {
       source,
       configOptions: response?.configOptions ?? null,
-      modes: normalizeModes(response?.modes),
     }
   }
 
@@ -238,7 +222,6 @@ class V1Connection implements AcpConnection {
     return {
       source: this.manualSource(forkedId),
       configOptions: response?.configOptions ?? null,
-      modes: normalizeModes(response?.modes),
     }
   }
 
@@ -283,10 +266,6 @@ class V1Connection implements AcpConnection {
       ...(typeof value === 'boolean' ? { type: 'boolean' } : {}),
     })) as any
     return (response?.configOptions as unknown[]) ?? null
-  }
-
-  async setMode(sessionId: string, modeId: string): Promise<void> {
-    await this.ctx.request(acp.methods.agent.session.setMode, { sessionId, modeId })
   }
 
   async listSessions(cwd?: string): Promise<AcpSessionInfo[]> {

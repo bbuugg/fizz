@@ -297,7 +297,7 @@ export interface AgentHost {
    * web 不实现）。返回是否真的弹了 —— **false（在前台 / 系统不支持 / 失败）时**
    * `lib/notify.ts` 会改发一条应用内 toast，调用方不用管。
    */
-  notify?(notice: { title: string; body: string }): Promise<boolean>
+  notify?(notice: { title: string; body: string; silent?: boolean }): Promise<boolean>
 
   // -------------------------------------------------------------------------
   // 应用内自动更新（只有 desktop 打包版实现）：静默只查，下载必须用户点

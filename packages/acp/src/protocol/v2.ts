@@ -257,8 +257,6 @@ class V2Connection implements AcpConnection {
     return {
       source: wrapActiveSession(session, this.normalizerFor(session.sessionId)),
       configOptions: ((session as any).configOptions as unknown[]) ?? null,
-      // v2 没有独立的 modes 字段：模式是 configOptions 里 category='mode' 的一项
-      modes: null,
     }
   }
 
@@ -287,7 +285,6 @@ class V2Connection implements AcpConnection {
     return {
       source,
       configOptions: (response?.configOptions as unknown[]) ?? null,
-      modes: null,
     }
   }
 
@@ -301,7 +298,6 @@ class V2Connection implements AcpConnection {
     return {
       source: this.manualSource(forkedId),
       configOptions: (response?.configOptions as unknown[]) ?? null,
-      modes: null,
     }
   }
 
@@ -354,12 +350,6 @@ class V2Connection implements AcpConnection {
         : { sessionId, configId, value, type: 'id' },
     )) as any
     return (response?.configOptions as unknown[]) ?? null
-  }
-
-  async setMode(): Promise<void> {
-    // v2 移除了 session/set_mode：模式统一走 session/set_config_option。
-    // 上层（setAcpSessionMode）在 v2 下本来就走 modeOptionSelector 的分支，不会调到这里。
-    throw new Error('ACP v2 不支持 session/set_mode（请改用 set_config_option）')
   }
 
   async listSessions(cwd?: string): Promise<AcpSessionInfo[]> {

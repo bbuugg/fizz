@@ -36,6 +36,7 @@ import type {
 } from '@fizz/contracts/agent-api'
 import { SYSTEM_MONITOR_REFRESH_INTERVALS } from '@fizz/contracts'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { updateNetworkReading, type NetworkReading, type NetworkSample } from './network-history'
 
 /** 可选轮询间隔（毫秒） */
 export const SYSMON_INTERVALS = SYSTEM_MONITOR_REFRESH_INTERVALS
@@ -75,6 +76,7 @@ export interface SysmonController {
   // ---- 数据 ----
   metrics: SystemMetrics | null
   tasks: SystemTaskList | null
+  networkSamples: NetworkSample[]
   /** 轮询失败的最后一条消息（成功一次就清空） */
   error: string | null
   /**
@@ -127,7 +129,7 @@ const DEFAULT_DIR: Record<TaskSortKey, TaskSortDir> = {
   name: 'asc'
 }
 
-export function useSysmon(): SysmonController {
+export function useSysmon(initialNetworkSamples: NetworkSample[]): SysmonController {
   const { app } = useAppContext()
   const apiRef = useRef(app.api)
   apiRef.current = app.api
@@ -136,8 +138,13 @@ export function useSysmon(): SysmonController {
   /** 只在「有没有 api」这件事翻转时才重启轮询（见文件头第 1 条） */
   const hasApi = Boolean(app.api)
 
-  const [metrics, setMetrics] = useState<SystemMetrics | null>(null)
-  const [tasks, setTasks] = useState<SystemTaskList | null>(null)
+  // 只在打开时接过状态栏的历史，之后随面板一起刷新或暂停。
+  const [{ data: metrics, samples: metricSamples }, setMetrics] = useState<NetworkReading<SystemMetrics>>({
+    data: null, samples: initialNetworkSamples
+  })
+  const [{ data: tasks, samples: taskSamples }, setTasks] = useState<NetworkReading<SystemTaskList>>({
+    data: null, samples: []
+  })
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [pulling, setPulling] = useState(false)
@@ -188,14 +195,14 @@ export function useSysmon(): SysmonController {
 
     const metricsTask = api.getSystemMetrics(true).then(
       (next) => {
-        setMetrics(next)
+        setMetrics((prev) => updateNetworkReading(prev, next))
         return null
       },
       (err: unknown) => messageOf(err)
     )
     const tasksTask = api.listSystemTasks().then(
       (next) => {
-        setTasks(next)
+        setTasks((prev) => updateNetworkReading(prev, next))
         return null
       },
       (err: unknown) => messageOf(err)
@@ -303,6 +310,7 @@ export function useSysmon(): SysmonController {
   return {
     metrics,
     tasks,
+    networkSamples: metrics?.snapshot.net ? metricSamples : taskSamples,
     error,
     loading: tasks === null && error === null,
     refreshing,
