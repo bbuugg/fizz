@@ -21,9 +21,8 @@
  * 这比原来「一个面板里铺满所有配置的模型」少一层噪音：模型动辄几十个，
  * 一级只回答「用哪个 agent」，二级才回答「用它的哪个模型」。
  *
- * **会话一建好，一级就被锁死**（`agentLocked`）：内置会话打开直接落在「内置 Agent」
- * 的二级，ACP 会话直接落在它绑定的 agent 的二级，且没有返回 —— 换 agent = 新建会话。
- * 二级里换模型仍然可以，下一轮生效。
+ * 运行中或工作区只支持内置 Agent 时（`agentLocked`），直接进入对应的模型列表，
+ * 隐藏返回一级的按钮。运行中选择的模型下一轮生效。
  *
  * ## 搜索
  *
@@ -35,10 +34,6 @@
  *
  * 二级标题行尾挂一枚齿轮，按当前组跳到对应的设置页（内置 → AI 模型，ACP → 外部 Agent）。
  * 一级不再放配置入口（用户要求去掉底部那两行）。
- *
- * 唯一的例外是**远端 / 容器型工作区**：ACP agent 不出现在一级，只留一行说明
- * （`acpDisabledReason`）—— 外部 agent 是服务端本机 spawn 的进程，够不到 SSH 主机上的目录；
- * 容器里则是内置 Agent 运行时、没有 ACP 客户端。
  */
 import { Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react'
 import type {
@@ -185,29 +180,10 @@ export interface ModelPickerProps {
    * 不传 = 没锁到某个具体 agent（内置会话 / 还没建会话）。
    */
   lockedAgent?: AcpAgentView
-  /**
-   * 会话已创建：一级「内置 Agent / 哪个 ACP agent」**不能再改** ——
-   * 打开面板直接落在二级（内置会话 → 内置模型，ACP 会话 → 它绑定的 agent），
-   * 也不给返回箭头。二级里换模型仍然可以（下一轮生效）。
-   *
-   * 不传 / false = 还没有会话（输入框空态、定时任务表单），从一级开始选。
-   */
+  /** 直接进入 lockedAgent 的二级（未指定时为内置模型），不允许返回一级。 */
   agentLocked?: boolean
-  /** 一级是否显示「外部 Agent（ACP）」分组：已有内置会话时为 false（换类型 = 新建会话） */
+  /** 一级是否显示外部 Agent（ACP）。 */
   showAcp?: boolean
-  /**
-   * 非空 = **一级的外部 Agent（ACP）分组不可选**，组内只留这一行说明（远端 / 容器型）。
-   *
-   * 为什么不直接 `showAcp={false}`：整组凭空消失，用户只会以为是自己没配好；而
-   * 分组标题行上还挂着设置齿轮（配置入口），留着它 + 一句「为什么不能选」才解释得通。
-   *
-   * 判据在调用方（`ModelSelect` 看当前工作区是不是远端 / 容器型）：ACP 要 `spawn` 一个
-   * **本机**进程、cwd 就是工作区目录 —— 远端目录在 SSH 主机上够不着（服务端建会话时
-   * 拒掉，见 `apps/server/src/api/conversations/route.ts`）；容器里跑的是内置 Agent
-   * 运行时、没有 ACP 客户端（容器轮次入口拒掉，见
-   * `apps/server/src/server/container-projects/turn.ts`）。
-   */
-  acpDisabledReason?: string
   /** 触发器上是否带「配置名 · 」前缀（默认不带，只有模型名 —— 位置窄） */
   showProvider?: boolean
   /** 还没选 / 目标失效时触发器上的文案 */
@@ -265,7 +241,6 @@ export function ModelPicker({
   lockedAgent,
   agentLocked = false,
   showAcp = true,
-  acpDisabledReason,
   showProvider = false,
   emptyLabel,
   emptyTitle,
@@ -283,7 +258,7 @@ export function ModelPicker({
   /** 搜索词：只活在一次打开 / 这一层里（进二级、关面板都清空） */
   const [query, setQuery] = useState('')
   const keyword = query.trim().toLowerCase()
-  /** 当前进到哪个二级组；`null` = 停在一级。会话已创建时由 `lockedGroup` 接管 */
+  /** 当前进到哪个二级组；`null` = 停在一级。锁定时由 `lockedGroup` 接管 */
   const [group, setGroup] = useState<PickerGroup | null>(null)
   /**
    * 手机上「选项」是否占满列表区。
@@ -293,11 +268,6 @@ export function ModelPicker({
    */
   const [mobileAsideOpen, setMobileAsideOpen] = useState(false)
 
-  /**
-   * 会话已创建时锁死的那一组：ACP 会话 → 它绑定的 agent；内置会话 → 内置 Agent。
-   * 绑定的 agent 被删了（会话里记的还是旧 id）就退回一级，让用户能看到
-   * 「原来那个已经不在清单里」并重选（与旧版「当作没锁」同一条兜底）。
-   */
   const lockedGroup: PickerGroup | null = agentLocked
     ? lockedAgent
       ? { kind: 'acp', agentId: lockedAgent.id }
@@ -376,7 +346,7 @@ export function ModelPicker({
    *
    * 选完模型关掉面板、再打开时要回到刚才那份清单（接着换模型），而不是每次都退回
    * 「选哪个 Agent」重来一遍。目标已失效（配置 / agent 被删）或还没选过 → 一级。
-   * 会话已创建时 `lockedGroup` 会接管，这里算出来的值不起作用。
+   * 锁定时 `lockedGroup` 会接管，这里算出来的值不起作用。
    */
   const groupOfTarget = (): PickerGroup | null => {
     if (!value?.configId) return null
@@ -581,9 +551,8 @@ export function ModelPicker({
 
   /** 一级：内置 Agent 的文案（触发器、标题、一级条目共用） */
   const builtinLabel = t('内置 Agent')
-
-  /** 一级：ACP agent 行（远端 / 容器型工作区整组不可选，只留说明） */
-  const level1Agents = showAcp && !acpDisabledReason ? acpAgents : []
+  const builtinOnly = agentLocked && !showAcp
+  const searchLabel = builtinOnly ? t('搜索模型') : t('搜索模型 / Agent')
 
   /** 二级：内置模型（按配置分段，搜索按配置名 / 模型名过滤） */
   const visibleBuiltinSections = keyword
@@ -765,7 +734,7 @@ export function ModelPicker({
       onOpenChange={(next) => {
         setOpen(next)
         // 打开时落在当前目标所在的那一层（选过的模型接着换）；还没选过 / 目标失效才
-        // 从「选哪个 agent」开始。会话已创建的由 `lockedGroup` 直接接管二级。
+        // 从「选哪个 agent」开始。锁定时由 `lockedGroup` 直接接管二级。
         // ⚠️ 关闭时**不清** `group`：退场动画还挂在这个节点上，清掉会让它先换一副
         // 头 / 底部再消失；下一次打开本来就会重新算。
         if (next) setGroup(groupOfTarget())
@@ -778,7 +747,7 @@ export function ModelPicker({
             必须和另外两个 pill 对齐 */}
         <button
           type="button"
-          aria-label={t('选择后端')}
+          aria-label={builtinOnly ? t('选择模型') : t('选择后端')}
           title={fullLabel ?? emptyTitle ?? t('这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）')}
           className={CHAT_PILL}
         >
@@ -844,7 +813,7 @@ export function ModelPicker({
                 </span>
               }
               onBack={
-                isMobile && mobileAsideOpen
+                isMobile && mobileAsideOpen && aside
                   ? () => setMobileAsideOpen(false)
                   : agentLocked
                     ? undefined
@@ -877,8 +846,8 @@ export function ModelPicker({
                 autoFocus={!isMobile}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder={t('搜索模型 / Agent')}
-                aria-label={t('搜索模型 / Agent')}
+                placeholder={searchLabel}
+                aria-label={searchLabel}
               />
               {/* 保持模型结果区的基础高度；筛选只剩一两项时面板不应突然塌得过矮。 */}
               <PickerList className="min-h-32">
@@ -956,11 +925,8 @@ export function ModelPicker({
                 {builtinLabel}
               </PickerItem>
 
-              {showAcp && acpDisabledReason ? (
-                // 远端工作区：ACP 整组不可选，只留一行说明
-                <PickerNote>{acpDisabledReason}</PickerNote>
-              ) : showAcp ? (
-                level1Agents.map((agent) => {
+              {showAcp ? (
+                acpAgents.map((agent) => {
                   const active = value?.backend === 'acp' && value.configId === agent.id
                   return (
                     <PickerItem

@@ -432,6 +432,7 @@ export const CHAT: Record<string, string> = {
   '外部 Agent（ACP）': 'External agents (ACP)',
   '选择后端': 'Select backend',
   '选择 Agent': 'Choose an agent',
+  '选择模型': 'Choose a model',
   '这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）': 'Which model / external agent to use this turn (applies next turn)',
   '跟随 agent 默认': 'Follow agent default',
   '还没有模型配置': 'No model configs yet',
@@ -440,12 +441,9 @@ export const CHAT: Record<string, string> = {
   '正在重新加载模型清单…': 'Reloading model list…',
   '模型清单加载失败：{error}': 'Failed to load models: {error}',
   '重新加载模型清单': 'Reload model list',
+  '搜索模型': 'Search models',
   '搜索模型 / Agent': 'Search models / agents',
   '没有匹配的模型': 'No matching models',
-  '远端工作区不能用外部 Agent（ACP）：它要在服务端本机起一个进程，够不到 SSH 主机上的目录。请用内置模型。':
-    'External agents (ACP) are not available in a remote workspace: they run as a process on the server machine and cannot reach directories on the SSH host. Use a built-in model.',
-  '容器型项目不能用外部 Agent（ACP）：容器里跑的是内置 Agent 运行时，没有 ACP 客户端。请用内置模型。':
-    'External agents (ACP) are not available in container projects: the container runs the built-in Agent runtime and has no ACP client. Use a built-in model.',
   '发送（本轮结束后自动执行）': 'Send (runs automatically after this turn)',
   '松开以添加附件': 'Release to attach',
   '停止录音': 'Stop recording',
