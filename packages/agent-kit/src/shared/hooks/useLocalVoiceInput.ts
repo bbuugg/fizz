@@ -72,6 +72,8 @@ export interface UseLocalVoiceInputResult {
   interim: string
   start: () => boolean
   stop: () => void
+  /** 立即释放采集与连接，不再等待或接收最终文本 */
+  cancel: () => void
 }
 
 export function useLocalVoiceInput({
@@ -230,12 +232,12 @@ export function useLocalVoiceInput({
     const socket = openSpeechSocket()
     socketRef.current = socket
     socket.onMessage((data, binary) => {
-      if (binary) return
+      if (binary || socketRef.current !== socket) return
       handleServerMessage(String(data))
     })
     socket.onClose((reason) => {
       // 服务端主动断开（进程重启 / 鉴权失败）：只要还在收就报错收场
-      if (!listeningRef.current) return
+      if (!listeningRef.current || socketRef.current !== socket) return
       fail(reason || '语音通道已断开')
     })
     const startMessage: SpeechClientMessage = {
@@ -249,7 +251,7 @@ export function useLocalVoiceInput({
         const capture = await startPcmCapture({
           ...(microphoneId ? { deviceId: microphoneId } : {}),
           onChunk: (pcm) => {
-            if (!listeningRef.current) return
+            if (!listeningRef.current || socketRef.current !== socket) return
             if (sentBytesRef.current > SPEECH_MAX_BYTES) {
               fail('单次录音不能超过 5 分钟')
               return
@@ -258,19 +260,21 @@ export function useLocalVoiceInput({
             flushAudio()
           },
           onLevel: (level) => {
+            if (socketRef.current !== socket) return
             if (level >= SILENCE_LEVEL) lastVoiceAtRef.current = Date.now()
           },
           onEnded: () => {
-            if (listeningRef.current) stop()
+            if (listeningRef.current && socketRef.current === socket) stop()
           }
         })
         // 采集是异步就绪的：这中间用户可能已经松手了
-        if (!listeningRef.current) {
+        if (!listeningRef.current || socketRef.current !== socket) {
           capture.stop()
           return
         }
         captureRef.current = capture
       } catch (error) {
+        if (socketRef.current !== socket) return
         fail(error instanceof Error ? error.message : String(error))
       }
     })()
@@ -292,7 +296,7 @@ export function useLocalVoiceInput({
     }
   }, [])
 
-  return { supported, ready, listening, interim, start, stop }
+  return { supported, ready, listening, interim, start, stop, cancel: teardown }
 }
 
 /** 提供给调用方判断音量阈值（设置页的「测试麦克风」也用它） */

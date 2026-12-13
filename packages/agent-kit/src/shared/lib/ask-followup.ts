@@ -3,7 +3,7 @@
  *
  * 模型给的是任意 JSON，这里规整成能渲染出一张可用卡片的结构；缺字段就兜底。
  */
-import type { AgentMessagePart, AskFollowupAnswer } from '@fizz/contracts/types'
+import type { AgentMessagePart, AskFollowupAnswer, FollowupAnswerItem } from '@fizz/contracts/types'
 
 export interface NormalizedOption {
   label: string
@@ -16,6 +16,9 @@ export interface NormalizedQuestion {
   header: string
   options: NormalizedOption[]
   multiSelect: boolean
+  input?: 'text'
+  allowOther?: boolean
+  optional?: boolean
   /**
    * 模型自己写过一项「其他」（`其他` / `其它` / `other` / `其他（请说明）`）。
    *
@@ -75,10 +78,11 @@ export function isYesNoQuestion(q: NormalizedQuestion): boolean {
  * 一个自由输入的出口」，不再看选项里有没有其他类项（那种情况下会有两个「其他」：
  * React 按 label 做 key 直接报重复 key，勾选状态也会串）。
  *
- * 不补的只有一种：是/否题（语义封闭，多一个开放输入只会让答案变模糊）。
+ * ACP 固定枚举与独立文本字段不补。普通 ask 是/否题也不补（语义封闭）。
  * 例外 —— 模型自己写过「其他」的是/否题照补（`otherRequested`）：它本来就想让用户自己写。
  */
 export function needsOtherOption(q: NormalizedQuestion): boolean {
+  if (q.input === 'text' || q.allowOther === false) return false
   if (q.otherRequested) return true
   return !isYesNoQuestion(q)
 }
@@ -99,11 +103,32 @@ export function needsOtherOption(q: NormalizedQuestion): boolean {
  */
 export function isQuestionAnswered(
   selected: readonly string[] | undefined,
-  otherText: string | undefined
+  otherText: string | undefined,
+  question?: NormalizedQuestion
 ): boolean {
+  if (question?.input === 'text') return !!otherText?.trim()
   const sel = selected ?? []
+  if (question && !needsOtherOption(question)) return sel.length > 0
   const hasOther = sel.includes(OTHER_OPTION_LABEL)
   return sel.some((label) => label !== OTHER_OPTION_LABEL) || (hasOther && !!otherText?.trim())
+}
+
+/** 提交与「已答」用同一套字段语义：固定枚举中的「其他」是真选项，文本题无需哨兵。 */
+export function buildFollowupAnswerItem(
+  question: NormalizedQuestion,
+  selected: readonly string[] = [],
+  otherText = ''
+): FollowupAnswerItem {
+  const hasSentinel = needsOtherOption(question)
+  const other = question.input === 'text' || (hasSentinel && selected.includes(OTHER_OPTION_LABEL))
+    ? otherText.trim()
+    : ''
+  return {
+    id: question.id,
+    question: question.question,
+    selected: question.input === 'text' ? [] : selected.filter((label) => !hasSentinel || label !== OTHER_OPTION_LABEL),
+    ...(other ? { other } : {})
+  }
 }
 
 /** 模型给的是任意 JSON，这里做一次防御式归一化（缺字段也要能渲染出一张能用的卡） */
@@ -119,6 +144,8 @@ export function normalizeFollowup(input: unknown): NormalizedFollowup {
     if (!question) return
     const header = typeof q.header === 'string' && q.header.trim() ? q.header.trim() : `问题 ${i + 1}`
     const multiSelect = q.multiSelect === true
+    const input = q.input === 'text' ? 'text' : undefined
+    const allowOther = typeof q.allowOther === 'boolean' ? q.allowOther : undefined
     const options: NormalizedOption[] = []
     /**
      * 同一题里同名选项只留第一条。
@@ -149,7 +176,7 @@ export function normalizeFollowup(input: unknown): NormalizedFollowup {
         if (!label) continue
         sawOption = true
         /**
-         * 「其他」类的项**一律剔除**，改成界面统一追加的那一个哨兵。
+         * 普通 ask 的「其他」类项剔除，改成界面统一追加的哨兵；ACP 封闭枚举原样保留。
          *
          * 自由输入框只在 `label === OTHER_OPTION_LABEL` 时才展开（见 `followup-card.tsx`
          * 的 `otherSelected`）。模型写「其他（请说明）」时，留着它只是个普通选项 ——
@@ -157,7 +184,7 @@ export function normalizeFollowup(input: unknown): NormalizedFollowup {
          * 同一张卡上两道题两种行为，全看模型怎么措辞。这个出口该不该有是界面的事，
          * 所以选项里不放任何模型写的「其他」，只留 `otherRequested` 这个意图。
          */
-        if (isOtherLabel(label)) {
+        if (allowOther !== false && isOtherLabel(label)) {
           otherRequested = true
           continue
         }
@@ -174,15 +201,18 @@ export function normalizeFollowup(input: unknown): NormalizedFollowup {
     }
     /**
      * 一个可用项都没有：模型没给选项的题渲染不出来，直接丢；
-     * 但**只给了「其他」的题要留下** —— 题干还在，卡片就渲染成一个自由输入。
+     * 但**只给了「其他」的题与显式文本字段要留下** —— 题干还在，卡片就渲染成自由输入。
      */
-    if (!sawOption) return
+    if (!sawOption && input !== 'text') return
     questions.push({
       id: (typeof q.id === 'string' && q.id.trim()) || `q${i + 1}`,
       question,
       header,
       options,
       multiSelect,
+      input,
+      allowOther,
+      optional: q.optional === true,
       otherRequested
     })
   })

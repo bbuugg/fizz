@@ -200,6 +200,7 @@ import {
   ROW_ACTION_REVEAL_CLASS,
 } from "@fizz/agent-kit/shared/components/RowAction";
 import type { AgentWorkspace } from "@fizz/contracts/agent-api";
+import type { ContainerProjectState, ContainerProjectsSnapshot } from "@fizz/contracts/types";
 import type { GitStatus } from "@fizz/git";
 import { useRecoveringConversations, useRunningConversations } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
@@ -284,6 +285,15 @@ const HOVER_CARD_OPEN_DELAY = 450;
  * 真的离开列表超过这么久，才回到「要悬停等一下」的状态，避免扫过列表时到处弹卡。
  */
 const HOVER_CARD_WARM_MS = 400;
+
+/** 容器运行态只在项目图标左上角占一个点，具体状态通过悬停提示与无障碍描述提供。 */
+const CONTAINER_STATUS_DOT: Record<ContainerProjectState["state"], { label: string; className: string }> = {
+  running: { label: "容器运行中", className: "bg-emerald-500" },
+  starting: { label: "容器启动中…", className: "bg-amber-500" },
+  stopping: { label: "容器正在停止…", className: "bg-amber-500" },
+  stopped: { label: "容器已停止", className: "bg-muted-foreground" },
+  error: { label: "容器启动失败", className: "bg-destructive" },
+};
 
 export function AgentSidebar({
   app,
@@ -581,6 +591,12 @@ export function AgentSidebar({
    * 探测的是服务端机器，git 操作 / 建 worktree 都发生在那边。
    */
   const git = useStateValue<GitStatus>("git", { available: true });
+  // 复用服务端状态推送；整条侧栏订阅一次，不为每条会话另开轮询。
+  const containerSnapshot = useStateValue<ContainerProjectsSnapshot>("containerProjects", { available: false, projects: [] });
+  const containerStates = useMemo(
+    () => new Map(containerSnapshot.projects.map((project) => [project.workspaceId, project.state])),
+    [containerSnapshot.projects],
+  );
 
   /**
    * 每个项目的 git 事实（行内第三行 + 悬停详情卡）：`Map<工作区 id, WorkspaceGitInfo>`。
@@ -789,10 +805,12 @@ export function AgentSidebar({
     }
     return counts;
   }, [projects, app.workspaces, byWorkspace]);
-  /** 「所有项目」那一行的数字（未归档会话总数） */
+   /** 「所有项目」那一行的数字：只数仍登记工作区的未归档会话，与列表显示口径一致。 */
   const totalConversationCount = useMemo(
-    () => app.conversations.filter((conversation) => !conversation.archivedAt).length,
-    [app.conversations],
+    () => app.conversations.filter((conversation) =>
+      !conversation.archivedAt && workspaceById.has(conversation.workspaceId),
+    ).length,
+    [app.conversations, workspaceById],
   );
 
   /**
@@ -920,14 +938,20 @@ export function AgentSidebar({
         : null;
     /*
      * 项目身份：平铺之后每行都要回答「这条会话属于哪儿」。
-     * - 工作区已被移除（会话文件还在）写「已删除的项目」，别让历史会话凭空消失；
+     * - 已删除工作区的会话在列表筛选阶段隐藏；这里保留缺失项目的防御性兜底；
      * - 点徽标 = 把列表筛到这个项目（再点一次取消），比去顶部的筛选面板快。
      */
     const workspace = workspaceById.get(workspaceId);
     const projectLabel = workspace
       ? workspace.name
       : t("（已删除的项目）");
-    // 未查看提示只锚定项目名左侧图标；普通 / 归档 / 已删除项目共用，不随文字长度移动。
+    const containerState = containerSnapshot.available ? containerStates.get(workspaceId) : undefined;
+    const containerStatus = workspace?.container
+      ? containerState
+        ? CONTAINER_STATUS_DOT[containerState]
+        : { label: "容器状态暂不可用", className: "bg-muted-foreground" }
+      : null;
+    // 提示都锚定项目图标；未查看提示在右上角，容器状态在左上角，避免两点重叠。
     const projectIcon = (
       <span
         data-slot="conversation-project-icon"
@@ -940,6 +964,15 @@ export function AgentSidebar({
             <Folder className="size-3" />
           </span>
         )}
+        {containerStatus && (
+          <IconTip label={t(containerStatus.label)}>
+            <span
+              role="img"
+              aria-label={t(containerStatus.label)}
+              className={cn("absolute -left-0.5 -top-0.5 z-10 size-1.5 rounded-full", containerStatus.className)}
+            />
+          </IconTip>
+        )}
         {conversation.unseen && (
           <span
             role="img"
@@ -951,7 +984,7 @@ export function AgentSidebar({
       </span>
     );
     /**
-     * 第三行的 git 位（项目级）：分支名 / 分离头指针 / 远端 / 容器 / 目录不在。
+     * 第三行的 git 位（项目级）：分支名 / 分离头指针 / 远端 / 目录不在。
      * 项目已被移除、探测还在路上、**项目不是 git 仓库** = `null`，这一格留空
      * （口径见 `workspace-git-line.ts`）。
      */
@@ -1139,7 +1172,7 @@ export function AgentSidebar({
                         所以不会再有「切回来先空一拍」；高度仍要钉住。）
                       */}
                       <div className="flex h-5 min-w-0 items-center gap-1.5 leading-5">
-                        {/* git 位：分支名用等宽；分离头指针 / 远端 / 容器也写一句状态，
+                        {/* git 位：分支名用等宽；分离头指针 / 远端也写一句状态，
                             让同一列的行竖直对齐。非 git 仓库、真读不到才留空。 */}
                         {gitLine && (
                           <span

@@ -6,7 +6,7 @@
  *   + 底部「‹ ● ● ● › 提交 / 跳过」（见 `FollowupForm` 文件头）；
  *   非「是/否」型题目在选项末尾追加一行「其他补充…」（铅笔图标），点开就地变成输入框，
  *   允许用户不选预设项而是自己写内容（答案经 `other` 字段回传给模型）。这一项**恒由界面
- *   追加**：模型自己写的「其他」「其他（请说明）」在归一化时就被剔除了（理由见
+ *   追加**（ACP 固定枚举除外）：模型自己写的「其他」「其他（请说明）」在归一化时就被剔除了（理由见
  *   `ask-followup.ts` 的 `NormalizedQuestion.otherRequested`）。
  *   **多题时一题一屏、底部左右切换**（不再把题目竖着摞成一条长卡，见 `FollowupForm` 文件头）；
  *   右上角那颗 `⌄` 能把整张卡收成「输入框那么高的窄条」（见 `FollowupForm` 的「折叠按钮」）；
@@ -16,7 +16,7 @@
  *   看每题选了什么，不给对话流留大卡片；
  * - **退回兜底**：出错 / 已中止 / 入参解析不出题 → 普通一行说明。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -34,6 +34,7 @@ import {
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
+import { Textarea } from '@fizz/ui/textarea'
 import {
   Collapsible,
   CollapsibleContent,
@@ -46,6 +47,7 @@ import {
   // 哨兵 label 与「要不要补这一项」的判据都在 ask-followup：那两件事与归一化去重
   // 是同一个问题的两面（同题不能有两个「其他」），分开写一定会漂
   OTHER_OPTION_LABEL as OTHER_LABEL,
+  buildFollowupAnswerItem,
   isQuestionAnswered,
   needsOtherOption,
   normalizeFollowup,
@@ -224,7 +226,8 @@ function FollowupForm({
 }) {
   const tr = useT()
   const [selected, setSelected] = useState<Record<string, string[]>>({})
-  /** 「其他」里用户自己写的内容，按题 id 存 */
+  const textInputId = useId()
+  /** 「其他」或独立文本字段的内容，按题 id 存，翻题不丢。 */
   const [otherText, setOtherText] = useState<Record<string, string>>({})
   /** 当前显示第几题（0 基）。题目集合变了也不会越界 —— 下面用 `index` 夹一次。 */
   const [page, setPage] = useState(0)
@@ -273,11 +276,11 @@ function FollowupForm({
    * 已经选好的预设项** —— 否则多选时点一下「其他补充…」就会把「提交」打回「下一题」。
    */
   const isAnswered = (q: NormalizedQuestion): boolean =>
-    isQuestionAnswered(selected[q.id], otherText[q.id])
+    isQuestionAnswered(selected[q.id], otherText[q.id], q)
+  const isComplete = (q: NormalizedQuestion): boolean => !!q.optional || isAnswered(q)
 
-  const canSubmit = questions.length > 0 && questions.every(isAnswered)
-  const answeredCount = questions.filter(isAnswered).length
-  const remaining = questions.length - answeredCount
+  const canSubmit = questions.length > 0 && questions.every(isComplete)
+  const remaining = questions.filter((q) => !isComplete(q)).length
 
   const go = (next: number): void => {
     const clamped = Math.max(0, Math.min(questions.length - 1, next))
@@ -291,7 +294,7 @@ function FollowupForm({
   const goNextUnanswered = (): void => {
     for (let step = 1; step < questions.length; step++) {
       const i = (index + step) % questions.length
-      if (!isAnswered(questions[i])) {
+      if (!isComplete(questions[i])) {
         go(i)
         return
       }
@@ -305,7 +308,7 @@ function FollowupForm({
   const toggle = (q: NormalizedQuestion, label: string): void => {
     const cur = selected[q.id] ?? []
     // 勾上「其他」= 接下来要打字，把焦点交给它那个输入框（见文件头）
-    if (label === OTHER_LABEL && !cur.includes(OTHER_LABEL)) focusPendingRef.current = q.id
+    if (needsOtherOption(q) && label === OTHER_LABEL && !cur.includes(OTHER_LABEL)) focusPendingRef.current = q.id
     setSelected((prev) => {
       const prevCur = prev[q.id] ?? []
       if (q.multiSelect) {
@@ -321,30 +324,16 @@ function FollowupForm({
   const submit = (): void => {
     if (!canSubmit) return
     onResolve({
-      answers: questions.map((q) => {
-        const sel = selected[q.id] ?? []
-        // 「其他」被取消（点了输入框右边那颗 ✕）就**不带**这段文字：
-        // 输入框里的内容还留在 state 里（用户可能只是想换回预设项），
-        // 但只要哨兵不在 `selected` 里，它就不是这次作答的一部分。
-        const other = sel.includes(OTHER_LABEL) ? (otherText[q.id] ?? '').trim() : ''
-        return {
-          id: q.id,
-          question: q.question,
-          // 预设项里不保留「其他」这个哨兵：它是 UI 细节，不是模型给的真实选项
-          selected: sel.filter((x) => x !== OTHER_LABEL),
-          ...(other ? { other } : {})
-        }
-      })
+      answers: questions.map((q) => buildFollowupAnswerItem(q, selected[q.id], otherText[q.id]))
     })
   }
 
-  // 是/否题不加「其他」（模型明确要过则是/否题除外，判据在 needsOtherOption 里）；
-  // 模型自己写的「其他」类项已经在归一化时剔除，所以这里那一个恒是唯一的哨兵，
-  // `otherSelected` 也就只可能对应它。
+  // ACP 固定枚举不加「其他」，其中同名真实选项也不能当成哨兵。
+  // 普通 ask 仍沿用自动追加规则（判据在 needsOtherOption 里）。
   // 它**不进 `current.options`**：序号行是「模型给的选项」，自由输入是另一类出口，
   // 混在一起会让「第 5 个选项」这个位置看着像模型也给了它。
   const wantOther = needsOtherOption(current)
-  const otherSelected = (selected[current.id] ?? []).includes(OTHER_LABEL)
+  const otherSelected = wantOther && (selected[current.id] ?? []).includes(OTHER_LABEL)
 
   /**
    * 折叠 / 展开。开合让卡片高度突增突降，先 `holdScroll()` 退出自动贴底 ——
@@ -502,13 +491,36 @@ function FollowupForm({
               {tr('多选')}
             </span>
           )}
+          {current.optional && (
+            <span className="mt-0.5 shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+              {tr('可选')}
+            </span>
+          )}
           {/* 题干**换行不截断**：这是用户真正要读的内容，截断等于把问题吃掉一半 */}
-          <span className="min-w-0 grow break-words text-sm text-foreground">{current.question}</span>
+          {current.input === 'text' ? (
+            <label htmlFor={textInputId} className="min-w-0 grow break-words text-sm text-foreground">
+              {current.question}
+            </label>
+          ) : (
+            <span className="min-w-0 grow break-words text-sm text-foreground">{current.question}</span>
+          )}
           {/* 既没有整体描述也没有题号计数时，上面那一行不渲染 —— 折叠钮落在这里（仍是卡的右上角） */}
           {!(title || multiple) && <span className="-mt-1 shrink-0">{collapseButton}</span>}
         </div>
         {/* `px-1` + 行内 `px-2` = 与题面那一行的 `px-3` 同一条左边界 */}
         <div className="flex min-h-0 grow flex-col overflow-y-auto overscroll-contain overflow-x-hidden px-1">
+          {current.input === 'text' && (
+            <div className="px-2 py-2">
+              <Textarea
+                id={textInputId}
+                name={current.id}
+                required={!current.optional}
+                value={otherText[current.id] ?? ''}
+                onChange={(e) => setOtherText((prev) => ({ ...prev, [current.id]: e.target.value }))}
+                rows={3}
+              />
+            </div>
+          )}
           {current.options.map((opt, i) => {
             const checked = (selected[current.id] ?? []).includes(opt.label)
             return (
@@ -621,7 +633,7 @@ function FollowupForm({
                   key={q.id}
                   type="button"
                   aria-label={isAnswered(q) ? tr('第 {index} 题（已作答）', { index: i + 1 }) : tr('第 {index} 题（未作答）', { index: i + 1 })}
-                  aria-current={i === index}
+                  aria-current={i === index ? 'step' : undefined}
                   title={q.header || q.question}
                   onClick={() => go(i)}
                   className={cn(
@@ -701,6 +713,7 @@ export function AskFollowupPanel({
   }))
   return (
     <FollowupForm
+      key={request.id}
       title={request.title ?? ''}
       questions={questions}
       fill
@@ -825,7 +838,7 @@ function AnswerSummary({
                   {other && (
                     <span className="inline-flex max-w-full items-center gap-1 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-xs text-foreground">
                       <span className="min-w-0 truncate">
-                        {tr(OTHER_LABEL)}：{other}
+                        {q.input === 'text' ? other : `${tr(OTHER_LABEL)}：${other}`}
                       </span>
                     </span>
                   )}

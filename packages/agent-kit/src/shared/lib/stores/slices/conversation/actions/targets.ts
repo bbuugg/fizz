@@ -22,6 +22,7 @@ import {
 } from "@fizz/contracts";
 import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from "@fizz/contracts/types";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
+import { saveAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
 
@@ -148,6 +149,8 @@ export function createTargetsActions(
       // await 前同步写入 seed），再写权限档，避免这段首帧窗口吞选择。
       const target = scopedSettingsOf(null, draftTabKey).chatTarget;
       const current = draftAcpOf(draftTabKey);
+      const agentId = target?.backend === "acp" ? target.configId : current?.agentId;
+      if (agentId) saveAcpPermissionMode(agentId, mode);
       if (
         target?.backend === "acp" &&
         target.configId &&

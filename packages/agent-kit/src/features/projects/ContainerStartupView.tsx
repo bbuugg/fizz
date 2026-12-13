@@ -40,6 +40,8 @@ import { useStateSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
 import { useTabConversation } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
+import { containerWorkspaceOfTab } from './container-tab-workspace'
 
 /**
  * 哪些状态才允许渲染 children（多标签面板）。
@@ -525,16 +527,12 @@ export function ContainerProjectGate({
 }
 
 /**
- * 标签 → 它所属的工作区 id：**只有真实会话标签才可能属于某个容器项目**，其余一律
- * `null`（= 不过门）：
+ * 标签 → 它所属的工作区 id：会话与草稿都要在显示输入框前过门，工具标签不过门：
  *
- * - **对话标签**：它指向的会话自己的 `workspaceId`。只有它天然绑定一个项目 —— 也就只有
- *   它该被那个项目的容器状态拦住。
- * - **「新对话」内容标签**（还没指向任何会话）：**恒 `null`**。它还没有会话、也还没有
- *   归属项目，用户正是在这一页上挑项目。拿「当前工作区」判它，会让站在容器项目里的人
- *   **永远看不到**「开始新对话」页：草稿标签被顶成容器卡片，而关掉它 `PanelView` 又会
- *   立刻补一张 —— 表现为「一张关不掉的容器卡片」（用户报过）。「关掉所有标签 → 新对话
- *   标签 → 开始新对话」是**与工作区无关**的固定落点，不能由项目状态改写。
+ * - **对话标签**：它指向的会话自己的 `workspaceId`，不受其他标签的项目选择影响。
+ * - **「新对话」内容标签**（还没指向任何会话）：按这颗标签的草稿 `workspaceId` 判定。
+ *   容器未运行时先显示启动页，就绪后才显示输入页，不能等首条消息建成会话后才拦。
+ *   未选项目则放行；**不读全局焦点工作区**，分屏里的草稿各有自己的项目选择。
  * - **工具标签**（主机终端 / 本机终端 / SFTP / 脚本 / 插件 / 日志 / 隧道）：
  *   一律 `null`。它们是**独立功能**（「主机与终端」里那条本机终端就是**宿主 shell**），
  *   只是把内容摆进主区域当标签用，与任何会话 / 项目都没有关系 —— 不能因为当前项目是
@@ -559,11 +557,10 @@ export function ContainerTabGate({
   children: ReactNode
 }) {
   const { app } = useAppContext()
-  // 订阅「这颗标签指向哪条会话」：草稿页发出第一条消息后它就归属某个项目了，门要跟着变
+  // 草稿与会话都按标签自己的项目过门；首条消息发出后归属来源从草稿切为会话。
   const conversationId = useTabConversation(tabKey)
-  const workspaceId = conversationId
-    ? (app.conversations.find((c) => c.id === conversationId)?.workspaceId ?? null)
-    : null
+  const draftWorkspaceId = useAgentStore((state) => state.conversationDrafts[tabKey]?.workspaceId)
+  const workspaceId = containerWorkspaceOfTab(conversationId, app.conversations, draftWorkspaceId)
   return (
     <ContainerProjectGate app={app} workspaceId={workspaceId}>
       {children}

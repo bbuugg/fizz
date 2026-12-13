@@ -35,6 +35,7 @@ export const CHAT: Record<string, string> = {
   '助手的提问（无待作答表单）': 'Assistant question (no form to answer)',
   '助手的提问（请在输入框里作答）': 'Assistant question (answer in the input box)',
   '多选': 'Multiple choice',
+  '可选': 'Optional',
   '其他': 'Other',
   '其他补充…': 'Something else…',
   '其他（自由输入）': 'Other (free input)',

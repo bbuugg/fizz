@@ -4,7 +4,7 @@
  * 展示只放「怎么显示」；真正的语义在服务端 / `tools.ts` 的 `guardWrite` 里。
  * 持久化直接落 localStorage（key 沿用旧 web-host 的，已存的设置不丢）。
  */
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AcpPermissionMode, AiPermissionMode } from '@fizz/contracts/types'
 import { t } from '@fizz/i18n'
 import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 
@@ -22,6 +22,28 @@ export function loadPermissionMode(): AiPermissionMode {
 export function savePermissionMode(mode: AiPermissionMode): void {
   // 写盘即广播：别的窗口（desktop 的设置窗口）会收到 storage 事件，见 prefs-sync
   writePref(PERMISSION_KEY, mode)
+}
+
+/** ACP 权限偏好只用于新会话，按 Agent 隔离；不覆盖已有会话各自落盘的授权。 */
+const ACP_PERMISSION_KEY = 'fizz.web.acpPermissionMode:'
+
+/** 没选过 / 存坏了仍逐次询问，不能因为内置 Agent 是 full 就自动放行 ACP。 */
+export function loadAcpPermissionMode(agentId: string): 'allow' | null {
+  return readPref(`${ACP_PERMISSION_KEY}${agentId}`) === 'allow' ? 'allow' : null
+}
+
+export function saveAcpPermissionMode(agentId: string, mode: AcpPermissionMode | null): void {
+  writePref(`${ACP_PERMISSION_KEY}${agentId}`, mode === 'allow' ? 'allow' : 'confirm')
+}
+
+/** 草稿已有选择（包括 null = 询问）时优先；尚未懒探才读上次的偏好，不为读权限启动进程。 */
+export function draftAcpPermissionMode(
+  agentId: string,
+  draft: { agentId: string; permissionMode?: AcpPermissionMode | null } | null | undefined,
+): 'allow' | null {
+  return draft?.agentId === agentId
+    ? draft.permissionMode === 'allow' ? 'allow' : null
+    : loadAcpPermissionMode(agentId)
 }
 
 /**

@@ -1,6 +1,6 @@
-/** 项目设置内的容器页：运行操作与限额表单共处一页，破坏性操作原地确认。 */
-import { useEffect, useRef, useState } from 'react'
-import { Loader2, Play, RotateCw, Square } from 'lucide-react'
+/** 项目设置内的容器页：运行操作与限额表单共处一页；与移除工作区一致，原位二次点击确认。 */
+import { useEffect, useId, useRef, useState } from 'react'
+import { Check, Loader2, Play, RotateCw, Square } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@fizz/ui/button'
 import type { AgentWorkspace } from '@fizz/contracts/agent-api'
@@ -19,32 +19,30 @@ const CONTAINER_LABEL: Record<ContainerProjectState['state'], string> = {
   stopped: '容器已停止'
 }
 
-export function WorkspaceContainerSettings({ app, workspace, onBusyChange }: {
+export function WorkspaceContainerSettings({ app, workspace, active, onBusyChange }: {
   app: AgentApp
   workspace: AgentWorkspace
+  active: boolean
   onBusyChange: (busy: boolean) => void
 }) {
   const tr = useT()
   const [busy, setBusy] = useState<'start' | 'stop' | 'restart' | null>(null)
-  const [confirmation, setConfirmation] = useState<'stop' | 'restart' | null>(null)
+  const [confirmation, setConfirmation] = useState<'start' | 'stop' | 'restart' | null>(null)
   const [formBusy, setFormBusy] = useState(false)
-  const stopButtonRef = useRef<HTMLButtonElement>(null)
-  const restartButtonRef = useRef<HTMLButtonElement>(null)
-  const previousConfirmationRef = useRef<typeof confirmation>(null)
+  const runningRef = useRef(false)
+  const descriptionId = useId()
   const snapshot = useStateValue<ContainerProjectsSnapshot>('containerProjects', { available: false, projects: [] })
   const project = snapshot.projects.find((item) => item.workspaceId === workspace.id)
   const state = project?.state
 
   useEffect(() => {
-    const previous = previousConfirmationRef.current
-    if (!confirmation && previous) {
-      (previous === 'stop' ? stopButtonRef : restartButtonRef).current?.focus()
-    }
-    previousConfirmationRef.current = confirmation
-  }, [confirmation])
+    setConfirmation(null)
+  }, [active, state, snapshot.available, formBusy, workspace.id])
 
   const run = async (action: 'start' | 'stop' | 'restart'): Promise<void> => {
-    if (busy || formBusy || !app.api) return
+    if (!active || busy || formBusy || runningRef.current || !app.api) return
+    runningRef.current = true
+    setConfirmation(null)
     setBusy(action)
     try {
       const result = action === 'start'
@@ -56,13 +54,13 @@ export function WorkspaceContainerSettings({ app, workspace, onBusyChange }: {
       if (failure) toast.error(tr('容器没起来：{error}', { error: failure }))
       else {
         toast.success(tr(action === 'start' ? '「{name}」的容器已启动' : action === 'stop' ? '「{name}」的容器已停止' : '「{name}」的容器已重启', { name: workspace.name }))
-        setConfirmation(null)
       }
     } catch (err) {
       toast.error(tr(action === 'start' ? '启动容器失败：{error}' : action === 'stop' ? '停止容器失败：{error}' : '重启容器失败：{error}', {
         error: err instanceof Error ? err.message : String(err)
       }))
     } finally {
+      runningRef.current = false
       setBusy(null)
     }
   }
@@ -76,42 +74,41 @@ export function WorkspaceContainerSettings({ app, workspace, onBusyChange }: {
     >
       {!snapshot.available ? (
         <p className="text-xs text-muted-foreground">{tr('容器服务不可用，请检查服务端 Docker 配置。')}</p>
-      ) : confirmation ? (
-        <section className="space-y-3 rounded-md border border-border p-3" aria-labelledby="container-action-title">
-          <h3 id="container-action-title" className="text-sm font-medium">
-            {tr(confirmation === 'stop' ? '停止「{name}」的容器？' : '重启「{name}」的容器？', { name: workspace.name })}
-          </h3>
-          <p id="container-action-description" className="text-xs leading-5 text-muted-foreground">
-            {tr(confirmation === 'stop'
-              ? '会停掉这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。停着的时候不占内存，下次打开这个项目会自动重新启动。'
-              : '会在服务端停掉并重新创建这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。重建要等几十秒到几分钟，取决于镜像是否已经就绪。')}
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button size="sm" variant="ghost" autoFocus disabled={busy !== null} onClick={() => setConfirmation(null)}>{tr('取消')}</Button>
-            <Button size="sm" variant="destructive" aria-describedby="container-action-description" disabled={busy !== null} onClick={() => void run(confirmation)}>
-              {busy && <Loader2 className="size-3.5 animate-spin" />}
-              {tr(confirmation === 'stop' ? '停止容器' : '重启容器')}
-            </Button>
-          </div>
-          {project?.error && <p role="alert" className="break-words text-xs text-destructive">{project.error}</p>}
-        </section>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={!app.api || busy !== null || formBusy || state === 'running' || state === 'starting' || state === 'stopping'} onClick={() => void run('start')}>
-            {busy === 'start' ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}{tr('启动容器')}
-          </Button>
-          <Button ref={stopButtonRef} size="sm" variant="outline" disabled={!app.api || busy !== null || formBusy || state !== 'running'} onClick={() => setConfirmation('stop')}>
-            <Square className="size-3.5" />{tr('停止容器')}
-          </Button>
-          <Button ref={restartButtonRef} size="sm" variant="outline" disabled={!app.api || busy !== null || formBusy || state === 'starting' || state === 'stopping'} onClick={() => setConfirmation('restart')}>
-            <RotateCw className="size-3.5" />{tr('重启容器')}
-          </Button>
+          {([
+            { action: 'start', label: '启动容器', confirm: '确认启动吗？', pending: '启动中…', Icon: Play, unavailable: state === 'running' || state === 'starting' || state === 'stopping' },
+            { action: 'stop', label: '停止容器', confirm: '确认停止吗？', pending: '停止中…', Icon: Square, unavailable: state !== 'running' },
+            { action: 'restart', label: '重启容器', confirm: '确认重启吗？', pending: '重启中…', Icon: RotateCw, unavailable: state === 'starting' || state === 'stopping' },
+          ] as const).map(({ action, label, confirm, pending, Icon, unavailable }) => (
+            <Button
+              key={action} type="button" size="sm"
+              variant={confirmation === action ? 'destructive' : 'outline'}
+              disabled={!active || !app.api || busy !== null || formBusy || unavailable}
+              aria-describedby={confirmation === action && action !== 'start' ? descriptionId : undefined}
+              onMouseLeave={() => setConfirmation(null)}
+              onBlur={() => setConfirmation(null)}
+              onClick={() => {
+                if (confirmation === action) void run(action)
+                else setConfirmation(action)
+              }}
+            >
+              {busy === action ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : confirmation === action ? <Check aria-hidden className="size-3.5" /> : <Icon aria-hidden className="size-3.5" />}
+              <span aria-live="polite">{tr(busy === action ? pending : confirmation === action ? confirm : label)}</span>
+            </Button>
+          ))}
+          {(confirmation === 'stop' || confirmation === 'restart') && (
+            <p id={descriptionId} className="w-full text-xs leading-5 text-muted-foreground">
+              {tr(confirmation === 'stop'
+                ? '会停掉这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。停着的时候不占内存，需要时请手动启动。'
+                : '会在服务端停掉并重新创建这个容器，正在跑的会话会中断（/workspace 里的项目文件不受影响）。重建要等几十秒到几分钟，取决于镜像是否已经就绪。')}
+            </p>
+          )}
           {project?.error && <p role="alert" className="w-full break-words text-xs text-destructive">{project.error}</p>}
         </div>
       )}
-      {/* 确认态只隐藏表单，不卸载未保存的内存 / CPU 草稿。 */}
       {snapshot.available && (
-        <div hidden={confirmation !== null}>
+        <div>
           <fieldset disabled={busy !== null} className="min-w-0 border-0 p-0">
             <legend className="sr-only">{tr('容器设置')}</legend>
             <ContainerSettingsForm app={app} workspace={workspace} onBusyChange={setFormBusy} />

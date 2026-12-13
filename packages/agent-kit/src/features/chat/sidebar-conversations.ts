@@ -83,8 +83,8 @@ export function descendantWorkspaceIds(
  * 侧栏要显示的会话：未归档，**先置顶时间倒序、再更新时间倒序**（见下方 `.sort` 的注释）；
  * `filterWorkspaceId` 非空时只留该项目（含 worktree 子树）里的会话。
  *
- * 分组用的 `workspaceId` 找不到对应工作区时**照样保留**（项目被移除但会话文件还在）——
- * 列表会把它标成「已删除的项目」，别让历史会话凭空消失。
+ * `workspaceId` 找不到对应工作区时不显示（包括置顶、归档与搜索结果）；
+ * 这里只筛选视图，不删除历史会话文件。目录缺失但工作区仍登记的会话不受影响。
  */
 /**
  * 标题搜索：空词 = 不过滤。只匹配**标题**（用户自己起的名字），不匹配项目名 ——
@@ -106,6 +106,7 @@ function matchesQuery(title: string | null | undefined, keyword: string): boolea
  * `filterWorkspaceId` 与时间线**同一套口径**（项目 + worktree 子树）：筛了项目却只在
  * 上面那条列表生效、归档组照样列全部，等于筛选没生效 —— 两组是同一个列表的两个区段，
  * 不是两个互不相干的清单。`query`（标题搜索）同理，两组也要一起收窄。
+ * 与时间线一样，已删除工作区的会话不再显示。
  */
 export function archivedSidebarConversations({
   conversations,
@@ -119,6 +120,7 @@ export function archivedSidebarConversations({
   /** 标题搜索词；空 = 不过滤 */
   query?: string;
 }): ConversationSummary[] {
+  const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
   const scope = filterWorkspaceId
     ? descendantWorkspaceIds(filterWorkspaceId, workspaces)
     : null;
@@ -126,6 +128,7 @@ export function archivedSidebarConversations({
   return conversations
     .filter(
       (conversation) =>
+        workspaceIds.has(conversation.workspaceId) &&
         !!conversation.archivedAt &&
         matchesQuery(conversation.title, keyword) &&
         (!scope || scope.has(conversation.workspaceId)),
@@ -145,6 +148,7 @@ export function visibleSidebarConversations({
   /** 标题搜索词；空 = 不过滤 */
   query?: string;
 }): ConversationSummary[] {
+  const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
   const scope = filterWorkspaceId
     ? descendantWorkspaceIds(filterWorkspaceId, workspaces)
     : null;
@@ -152,6 +156,7 @@ export function visibleSidebarConversations({
   return conversations
     .filter(
       (conversation) =>
+        workspaceIds.has(conversation.workspaceId) &&
         !conversation.archivedAt &&
         matchesQuery(conversation.title, keyword) &&
         (!scope || scope.has(conversation.workspaceId)),

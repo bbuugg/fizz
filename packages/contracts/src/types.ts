@@ -307,13 +307,15 @@ export function normalizeReasoningEffort(value: unknown): AiReasoningEffort | un
 export interface FollowupOption {
   label: string
   description?: string
+  /** ACP 枚举的协议值；不填时与 label 相同，展示标题不能代替它回传。 */
+  value?: string
 }
 
 /**
  * 一道题：由主进程归一化后发给渲染端。
  *
  * `id` 由主进程补齐（模型没给就按 `q1`/`q2`... 生成），渲染端/工具结果都靠它对齐。
- * `multiSelect` 区分单选 / 多选；`options` 已是纯 `label`+`description` 形态。
+ * `multiSelect` 区分单选 / 多选；ACP 文本字段由 `input` 显式标注。
  */
 export interface FollowupQuestion {
   id: string
@@ -322,6 +324,12 @@ export interface FollowupQuestion {
   header: string
   options: FollowupOption[]
   multiSelect: boolean
+  /** 独立文本字段，不渲染选项或「其他」哨兵。 */
+  input?: 'text'
+  /** ACP 固定枚举为 false；未指定时沿用 ask 的自动追加规则。 */
+  allowOther?: boolean
+  /** ACP schema 中未列入 required 的字段可留空。 */
+  optional?: boolean
 }
 
 /**
@@ -345,12 +353,12 @@ export interface AskFollowupRequest {
 }
 
 /** 单题答案：选中项的 label 列表。
- *  `other` = 用户选了「其他」并自行输入的内容（非是/否题才有；此时 `selected` 可能为空）。 */
+ *  `other` = 用户选了「其他」或在独立文本字段填写的内容（此时 `selected` 可能为空）。 */
 export interface FollowupAnswerItem {
   id: string
   question: string
   selected: string[]
-  /** 用户通过「其他」自由填写的内容 */
+  /** 用户通过「其他」或独立文本字段自由填写的内容 */
   other?: string
 }
 

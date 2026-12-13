@@ -33,18 +33,20 @@ function optionsOf(prop: Record<string, any>): FollowupOption[] {
   const src = prop.type === 'array' ? prop.items : prop
   if (!src || typeof src !== 'object') return []
   if (Array.isArray(src.enum)) {
-    return src.enum
-      .filter((value: unknown) => typeof value === 'string')
-      .map((label: string) => ({ label }))
+    return src.enum.flatMap((value: unknown, index: number) =>
+      typeof value === 'string'
+        ? [{ label: text(src.enumNames?.[index]) ?? value, value }]
+        : [])
   }
   const choices = Array.isArray(src.oneOf)
     ? src.oneOf
     : Array.isArray(src.anyOf) ? src.anyOf : []
   return choices.flatMap((choice: Record<string, any>) => {
+    if (typeof choice?.const !== 'string') return []
     const label = text(choice?.title) ?? text(choice?.const)
     if (!label) return []
     const description = text(choice?.description)
-    return [{ label, ...(description ? { description } : {}) }]
+    return [{ label, value: choice.const, ...(description ? { description } : {}) }]
   })
 }
 
@@ -61,14 +63,21 @@ export function elicitationToFollowup(
     ? (schema as Record<string, unknown>).properties
     : undefined
   if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return null
+  const required = new Set(Array.isArray((schema as Record<string, unknown>).required)
+    ? (schema as { required: unknown[] }).required
+    : [])
   const questions: FollowupQuestion[] = Object.entries(properties).map(([key, raw]) => {
     const prop = raw && typeof raw === 'object' ? raw as Record<string, any> : {}
+    const options = optionsOf(prop)
     return {
       id: key,
       question: text(prop.description) ?? text(prop.title) ?? key,
       header: (text(prop.title) ?? key).slice(0, 12),
-      options: optionsOf(prop),
-      multiSelect: prop.type === 'array'
+      options,
+      multiSelect: prop.type === 'array',
+      allowOther: false,
+      optional: !required.has(key),
+      ...(!options.length && prop.type === 'string' ? { input: 'text' as const } : {})
     }
   })
   if (questions.length === 0) return null
@@ -89,13 +98,20 @@ export function followupAnswerToElicitationContent(
   answer: AskFollowupAnswer,
   questions: readonly FollowupQuestion[]
 ): Record<string, unknown> {
-  const multi = new Set(questions.filter((question) => question.multiSelect).map((question) => question.id))
+  const byId = new Map(questions.map((question) => [question.id, question]))
   const content: Record<string, unknown> = {}
   for (const item of answer.answers) {
-    // 表单的「其他补充」填了内容时以它为准，否则用选中的预设项。
-    const picked = item.other !== undefined && item.other !== '' ? [item.other] : item.selected
+    const question = byId.get(item.id)
+    if (!question) continue
+    const selected = item.selected.map((label) =>
+      question.options.find((option) => option.label === label)?.value ?? label)
+    const other = item.other?.trim()
+    // 多选补充追加而非覆盖；独立文本字段按自己的 property 名回填，不碰其他题的选择。
+    const picked = other
+      ? question.multiSelect ? [...selected, other] : [other]
+      : selected
     if (picked.length === 0) continue
-    content[item.id] = multi.has(item.id) ? picked : picked[0]
+    content[item.id] = question.multiSelect ? picked : picked[0]
   }
   return content
 }

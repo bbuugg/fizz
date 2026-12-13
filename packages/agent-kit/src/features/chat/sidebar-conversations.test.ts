@@ -3,6 +3,7 @@
  *
  * 这几条用例钉住的是：归档会话不进列表、「已归档」组只收归档的并按归档时间倒序、
  * 项目筛选要带上 worktree 子树、worktree 老数据能按目录约定认出父项目、
+ * 已删除工作区的会话在时间线 / 归档 / 搜索中都隐藏（不修改历史数据），
  * 筛选到已不存在的项目时列表为空而不是把全部会话放出来；拖动归档区高度不能触发行重排动画。
  */
 import { describe, expect, it } from "vitest";
@@ -257,6 +258,30 @@ describe("visibleSidebarConversations", () => {
     });
 
     expect(list).toEqual([]);
+  });
+});
+
+describe.each([
+  ["时间线", visibleSidebarConversations, undefined],
+  ["归档", archivedSidebarConversations, 100],
+] as const)("已删除工作区的会话（%s）", (_name, select, archivedAt) => {
+  it.each([undefined, "match"])("无筛选或搜索命中也不显示，且不删除原始会话：query=%s", (query) => {
+    const conversations = [
+      conversation("match-existing", "existing", 10, archivedAt),
+      conversation("match-deleted", "deleted", 20, archivedAt, 50),
+    ];
+    const workspaces = [workspace("existing", "/existing")];
+    expect(select({ conversations, workspaces, filterWorkspaceId: null, query }).map((item) => item.id))
+      .toEqual(["match-existing"]);
+    expect(conversations.map((item) => item.id)).toEqual(["match-existing", "match-deleted"]);
+    expect(select({ conversations, workspaces, filterWorkspaceId: "deleted", query })).toEqual([]);
+  });
+
+  it("工作区删除后立即隐藏；目录缺失或父项目删除但自身仍登记的 worktree 继续显示", () => {
+    const conversations = [conversation("history", "existing", 10, archivedAt)];
+    const workspaces = [workspace("existing", "/existing", { dirMissing: true, isWorktree: true, parentWorkspaceId: "deleted" })];
+    expect(select({ conversations, workspaces, filterWorkspaceId: null })).toEqual(conversations);
+    expect(select({ conversations, workspaces: [], filterWorkspaceId: null })).toEqual([]);
   });
 });
 
