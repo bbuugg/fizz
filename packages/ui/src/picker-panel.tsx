@@ -82,6 +82,7 @@ function PickerPanel({
   children,
   header,
   footer,
+  wrapCommand,
   className,
   ...props
 }: React.ComponentProps<typeof PopoverContent> & {
@@ -89,12 +90,19 @@ function PickerPanel({
   header?: React.ReactNode
   /** 底部固定区（`PickerFooter`）；不传 = 没有这一块 */
   footer?: React.ReactNode
+  /** 可在列表两侧放置独立控件，让它们的方向键和回车不触发 Command 选项。 */
+  wrapCommand?: (command: React.ReactNode) => React.ReactNode
 }) {
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const attachPanel = useHeightTransition(panelRef)
   // 玻璃外壳（底 / 描边 / 景深 + 跟随指针的边缘流光）与指针追踪统一由 Hook 给，
   // 调用方的同名处理器会在写光圈位置之后接着执行
   const glass = useGlassPanel(props)
+  const command = (
+    <Command shouldFilter={false} className="h-auto min-h-0 flex-1 gap-0 bg-transparent">
+      {children}
+    </Command>
+  )
 
   return (
     <PopoverContent
@@ -114,9 +122,7 @@ function PickerPanel({
     >
       {glass.edge}
       {header}
-      <Command shouldFilter={false} className="h-auto min-h-0 flex-1 gap-0 bg-transparent">
-        {children}
-      </Command>
+      {wrapCommand ? wrapCommand(command) : command}
       {footer}
     </PopoverContent>
   )
@@ -235,6 +241,7 @@ function PickerItem({
   hint,
   action,
   floatingAction,
+  hoverAction,
   active = false,
   reserveCheck = true,
   className,
@@ -263,6 +270,8 @@ function PickerItem({
    * 排在勾右侧，文本让出宽度，勾照常可见。
    */
   floatingAction?: React.ReactNode
+  /** 行尾勾选左侧的悬停动作；带渐变遮罩，并为名称滚动让出空间。 */
+  hoverAction?: React.ReactNode
   /**
    * 那枚勾**没选中时也占一格**（默认 true）：切换选中项时行宽不跳，适合名称长度差异大的
    * 列表（工作区 / 模型）。false = 只有选中那一行才画出勾，其它行不留空位
@@ -288,7 +297,8 @@ function PickerItem({
           // 桌面：浮层绝对定位压在行最右侧（含 16px 渐隐过渡），文本让出 `pe-9` 把尾巴停在
           // 浮层左缘，跑马灯滑出来的内容不会被渐隐底压住。
           // 触屏浮层回到常规流（见下），文本宽度由 flex 自己让，不额外补 padding。
-          floatingAction && 'transition-[padding] group-hover:pe-9'
+          floatingAction && 'transition-[padding] group-hover:pe-9',
+          hoverAction && 'transition-[padding] group-hover:pe-14'
         )}
       >
         {children}
@@ -297,6 +307,17 @@ function PickerItem({
         <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{hint}</span>
       ) : null}
       {action ? <span className="flex shrink-0 items-center">{action}</span> : null}
+      {hoverAction ? (
+        <span
+          className={cn(
+            'pointer-events-none absolute inset-y-0 right-7 flex items-center rounded-r-lg bg-gradient-to-l from-popover from-70% to-transparent pl-4 pr-1.5 opacity-0 transition-opacity',
+            'group-hover:from-primary-subtle group-data-[selected=true]:from-primary-subtle group-hover:pointer-events-auto group-hover:opacity-100',
+            '[@media(hover:none)]:static [@media(hover:none)]:bg-none [@media(hover:none)]:pl-0 [@media(hover:none)]:pr-0 [@media(hover:none)]:opacity-100',
+          )}
+        >
+          {hoverAction}
+        </span>
+      ) : null}
       {reserveCheck || active ? (
         <span className="flex size-4 shrink-0 items-center justify-center">
           {active ? <CheckIcon className="size-4 text-foreground" /> : null}

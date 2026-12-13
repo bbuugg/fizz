@@ -84,6 +84,8 @@ export interface ConvSlice {
   /** 游标覆盖的最后一条消息；不把后续乐观消息误当成已同步历史。 */
   historyEndId?: string | null;
   historyLoadingOlder?: boolean;
+  /** 运行中跨 Agent 的预选。入队时随消息保存，普通发送时由 startTurn 在启动锁内应用。 */
+  nextAgentTarget?: ChatTarget;
   /** ACP 换模型后的配置同步现场，只在内存中按会话隔离。 */
   acpConfigLoading?: boolean;
   acpConfigError?: string | null;

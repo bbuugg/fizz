@@ -47,8 +47,10 @@ export function ContextRing({ app }: { app: AgentApp }) {
    * `windowFromModel` 只用来判断是否需要拉服务端兜底上限。
    * ACP 不用它：窗口由 agent 在上报里给。
    */
-  const config = app.models.find((m) => m.id === app.chatTarget?.configId);
-  const modelId = app.chatTarget?.modelId;
+  // 跨 Agent 预选仅影响下一条消息，当前上下文用量仍属于已经绑定的模型。
+  const target = conversation ?? app.chatTarget;
+  const config = app.models.find((m) => m.id === target?.configId);
+  const modelId = target?.modelId;
   const configuredWindow = findModelEntry(config?.models, modelId)?.contextWindow;
   const windowFromModel =
     typeof configuredWindow === "number" &&

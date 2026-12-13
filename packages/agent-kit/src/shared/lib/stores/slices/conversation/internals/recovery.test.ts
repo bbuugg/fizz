@@ -604,6 +604,43 @@ describe('ACP · 发送前准备', () => {
     return { ...f, stream, started, send, targetWrites }
   }
 
+  it('运行中预选新 Agent 只影响之后入队的消息，切回原 Agent 可撤销预选', () => {
+    const f = sendingFixture()
+    const next = { backend: 'acp', configId: 'new', modelId: 'm' } as const
+    f.store.setState({ runningConversations: { [f.id]: true }, acpAgents: [
+      ...f.store.getState().acpAgents, { id: 'new', name: 'new agent', command: 'mock-agent', args: [] },
+    ] })
+    const state = f.store.getState()
+    state.enqueueMessage('第一条', [], f.id)
+    state.setChatTarget(next, f.id)
+    state.enqueueMessage('第二条', [], f.id)
+    expect(f.read().queuedMessages.map((item) => item.target)).toEqual([{ backend: 'acp', configId: 'cfg' }, next])
+    expect(f.store.getState().conversations[0]).toMatchObject({ configId: 'cfg', acpSessionId: 'session' })
+    expect(f.read().preparingSend).toBe(false)
+    state.setChatTarget({ backend: 'acp', configId: 'cfg' }, f.id)
+    expect(f.read().nextAgentTarget).toBeUndefined()
+    expect(f.targetWrites).not.toHaveBeenCalled()
+  })
+
+  it('预选跨 Agent 后等本轮结束再发，启动时携带目标，不恢复旧进程或并发 PATCH', async () => {
+    const f = sendingFixture()
+    const next = { backend: 'acp', configId: 'new', modelId: 'm' } as const
+    f.store.setState({ runningConversations: { [f.id]: true }, acpAgents: [
+      ...f.store.getState().acpAgents, { id: 'new', name: 'new agent', command: 'mock-agent', args: [] },
+    ] })
+    f.store.getState().setChatTarget(next, f.id)
+    f.store.setState({ runningConversations: {} })
+    f.stream.mockImplementationOnce(async (_input, emit) => {
+      emit({ type: 'start', requestId: 'run', userMessage: { ...message('new-user', 'user'), agentTarget: next } })
+      return 'run'
+    })
+    await f.send()
+    expect(f.stream.mock.calls[0][0]).toMatchObject(next)
+    expect(f.read().nextAgentTarget).toBeUndefined()
+    expect(f.api.listAcpProcesses).not.toHaveBeenCalled()
+    expect(f.targetWrites).not.toHaveBeenCalled()
+  })
+
   it('已读推送先于收尾清单返回时，旧清单不能恢复红点', async () => {
     const f = sendingFixture()
     const list = deferred<AgentConversation[]>()

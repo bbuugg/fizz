@@ -168,6 +168,15 @@ describe('松手后的拇指位置', () => {
 })
 
 describe('内置八档兼容', () => {
+  it('宽屏列表保留八档，当前值和默认值各只勾选一项', () => {
+    for (const value of ['high', 'provider-default'] as const) {
+      const html = renderToStaticMarkup(createElement(ReasoningEffortPanel, { list: true, value, onChange: vi.fn() }))
+      expect(html.match(/type="radio"/g)).toHaveLength(8)
+      expect(html.match(/checked=""/g)).toHaveLength(1)
+      expect(html).toContain(`checked="" value="${value === 'high' ? 'high' : 'default'}"`)
+    }
+  })
+
   it('原八档和值语义不变，provider-default 仍显示默认且默认提交 null', () => {
     const onChange = vi.fn()
     renderToStaticMarkup(createElement(ReasoningEffortPanel, { value: 'high', onChange }))
