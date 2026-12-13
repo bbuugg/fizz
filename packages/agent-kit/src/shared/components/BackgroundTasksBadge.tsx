@@ -13,7 +13,7 @@
  * 位置在**右端 `actions` 槽**（`app-shell.tsx`）：左边留给系统监控这类常驻读数，右边的
  * 「更新 / 日志」是偶发操作；后台任务夹在 spacer 之后第一颗，不跟左侧读数抢位置。
  *
- * 徽标样式套 `STATUS_ITEM_CLASS`，与底栏其它条目（系统监控等）对齐。
+ * 入口样式套 `STATUS_ITEM_CLASS`，图标与文件管理同为 `size-4`，数量叠在右上角。
  *
  * ## 手机上它也在，只是换了条栏
  *
@@ -368,19 +368,19 @@ export function BackgroundTasksBadge({
         <button
           type="button"
           aria-label={running > 0 ? `后台任务：${running} 项运行中` : `后台任务：${finished} 项已结束`}
-          className={cn(STATUS_ITEM_CLASS, 'gap-1')}
+          className={cn(STATUS_ITEM_CLASS, 'relative')}
         >
           {running > 0 ? (
-            <>
-              <Loader2 className="size-3 animate-spin" />
-              <span className="tabular-nums">后台 {running}</span>
-            </>
+            <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin" />
           ) : (
-            <>
-              <ListChecks className="size-3" />
-              <span className="tabular-nums">任务 {finished}</span>
-            </>
+            <ListChecks aria-hidden="true" className="size-4 shrink-0" />
           )}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-[0.5625rem] leading-3.5 font-medium text-primary-foreground tabular-nums"
+          >
+            {running > 0 ? running : finished}
+          </span>
         </button>
       </PopoverTrigger>
 

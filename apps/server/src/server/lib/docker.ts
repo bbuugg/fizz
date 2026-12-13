@@ -41,8 +41,13 @@ import {
  */
 let connectionSettings: DockerConnectionSettings = { ...DEFAULT_DOCKER_CONNECTION_SETTINGS }
 
-/** 进程内唯一的 dockerode 实例（连接是**惰性**的：`new Docker()` 不碰 socket） */
+/** 普通 API 共用的 dockerode 实例（连接是**惰性**的：`new Docker()` 不碰 socket） */
 let instance: Docker | null = null
+/** 事件流是长连接，不应被普通 API 的空闲超时周期性掐断。 */
+let eventInstance: Docker | null = null
+const DOCKER_REQUEST_TIMEOUT_MS = 30_000
+// docker-modem 支持建连超时，dockerode 的类型声明尚未暴露这个字段。
+const DOCKER_CONNECTION_LIMIT = { connectionTimeout: DOCKER_REQUEST_TIMEOUT_MS }
 
 /** 当前实例实际连的端点（设置页展示用；`DOCKER_HOST` 覆盖时就是那个环境值） */
 let instanceEndpoint: string | null = null
@@ -68,6 +73,7 @@ export function configureDockerConnection(settings: DockerConnectionSettings): v
   }
   connectionSettings = next
   instance = null
+  eventInstance = null
   instanceEndpoint = null
   dockerVersionCache = null
   lastDockerError = undefined
@@ -104,20 +110,23 @@ export function dockerEndpoint(): string {
  * 按当前设置造客户端。`DOCKER_HOST` 是 docker 自己的约定，**用户显式设了就以它为准**；
  * 其余情况照设置页（`auto` 交给 dockerode 的默认值 + 下面那层候选探测）。
  */
-function buildClient(): { client: Docker; endpoint: string } {
+function buildClient(timeout = DOCKER_REQUEST_TIMEOUT_MS): { client: Docker; endpoint: string } {
+  // docker-modem 的 timeout 会真正 destroy 请求，不是只让调用方停止等的 Promise.race。
+  // connectionTimeout 同时约束 socket 建连；事件流只保留建连超时，不限制空闲时长。
+  const limits = { timeout, ...DOCKER_CONNECTION_LIMIT }
   const env = process.env.DOCKER_HOST?.trim()
-  if (env) return { client: new Docker(), endpoint: env }
+  if (env) return { client: new Docker(limits), endpoint: env }
   const s = connectionSettings
   if (s.mode === 'socket' && s.socketPath) {
-    return { client: new Docker({ socketPath: s.socketPath }), endpoint: s.socketPath }
+    return { client: new Docker({ ...limits, socketPath: s.socketPath }), endpoint: s.socketPath }
   }
   if (s.mode === 'tcp' && s.host) {
     return {
-      client: new Docker({ host: s.host, port: s.port, protocol: 'http' }),
+      client: new Docker({ ...limits, host: s.host, port: s.port, protocol: 'http' }),
       endpoint: `tcp://${s.host}:${s.port}`
     }
   }
-  return { client: new Docker(), endpoint: 'auto' }
+  return { client: new Docker(limits), endpoint: 'auto' }
 }
 
 function client(): Docker {
@@ -127,6 +136,18 @@ function client(): Docker {
     instanceEndpoint = built.endpoint
   }
   return instance
+}
+
+function eventsClient(): Docker {
+  // 自动探测命中 fallback 时，长连接也必须使用实际选中的 socket。
+  if (!eventInstance) {
+    const fallbackSocket = connectionSettings.mode === 'auto' && !process.env.DOCKER_HOST?.trim() &&
+      instanceEndpoint !== 'auto' ? instanceEndpoint : null
+    eventInstance = fallbackSocket
+      ? new Docker({ socketPath: fallbackSocket, timeout: 0, ...DOCKER_CONNECTION_LIMIT })
+      : buildClient(0).client
+  }
+  return eventInstance
 }
 
 /** socket 层连不上的 errno（Docker Desktop 没启动 / 管道不存在 / 没权限） */
@@ -287,11 +308,14 @@ async function probeFallbackSockets(): Promise<string | null> {
   if (connectionSettings.mode !== 'auto') return null
   for (const socketPath of fallbackDockerSockets()) {
     if (shouldSkipSocketProbe(socketPath)) continue
-    const candidate = new Docker({ socketPath })
+    const candidate = new Docker({
+      socketPath, timeout: DOCKER_REQUEST_TIMEOUT_MS, ...DOCKER_CONNECTION_LIMIT
+    })
     try {
       const info = await candidate.version()
       instance = candidate
       instanceEndpoint = socketPath
+      eventInstance = null
       return info?.Version || 'unknown'
     } catch {
       // 这个 socket 也不通，继续
@@ -843,7 +867,7 @@ export function watchDockerEvents(onEvent: (event: DockerEvent) => void): Docker
     }
     let next: NodeJS.ReadableStream
     try {
-      next = await client().getEvents({ filters: { type: ['container', 'image'] } })
+      next = await eventsClient().getEvents({ filters: { type: ['container', 'image'] } })
     } catch (err) {
       if (stopped) return
       if (lastOutcome !== 'down') {

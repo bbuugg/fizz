@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto'
 import { connect as netConnect } from 'node:net'
 import { request as httpRequest } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import type {
   AgentWorkspace,
   ContainerProjectState,
@@ -61,7 +62,7 @@ import { skillMountKey, skillMountsOf } from './skill-mounts'
 import { previewKeyError } from './preview-key'
 import { normalizeCpus, normalizeMemoryLimitMb, resourceInputError } from './resources'
 import {
-  containerImageBuildLog,
+  containerProjectImageBuildLog,
   containerImageTag,
   ensureContainerImage,
   imageOutOfDate
@@ -119,7 +120,7 @@ export interface StartResult {
 /** 按 slug 记的瞬时启动态（不落盘、进程重启即丢） */
 const live = new Map<string, LiveState>()
 /** 正在启动的那些（按 slug 合并，**并发调用只会真的起一次**） */
-const starting = new Map<string, Promise<StartResult>>()
+const starting = new Map<string, { promise: Promise<StartResult>; controller: AbortController }>()
 /** 正在停的那些（按 slug 合并：连点「停止容器」只发一条 `docker stop`） */
 const stopping = new Map<string, Promise<void>>()
 
@@ -278,15 +279,18 @@ function isNameConflict(err: unknown): boolean {
  * 第二次还撞名 = 那个容器删不掉（`Removal In Progress` / daemon 忙），这时给一句能照做的人话，
  * 别再抛 docker 的原文。
  */
-async function createOrReplace(spec: CreateContainerSpec): Promise<void> {
+async function createOrReplace(spec: CreateContainerSpec, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
   try {
     await createContainer(spec)
     return
   } catch (err) {
     if (!isNameConflict(err)) throw err
   }
+  signal.throwIfAborted()
   // `removeContainer` 自己吞错（收尾动作的约定，见 `lib/docker.ts`），所以下面再失败就直接报出去
   await removeContainer(spec.name)
+  signal.throwIfAborted()
   try {
     await createContainer(spec)
   } catch (err) {
@@ -427,8 +431,19 @@ async function createSpecOf(ws: AgentWorkspace): Promise<CreateContainerSpec> {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return delay(ms, undefined, { signal })
+}
+
+/** 镜像构建是多个项目共享的：只取消本项目的等待，不能杀掉别人还在用的 build。 */
+function waitForImage(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = (): void => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    // 两个分支都消费共享 promise，取消后它失败也不能产生 unhandled rejection。
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    if (signal.aborted) abort()
+  })
 }
 
 /**
@@ -440,14 +455,17 @@ function sleep(ms: number): Promise<void> {
  */
 async function waitHealth(
   port: number | undefined,
-  timeoutMs = wakeTimeoutMs()
+  timeoutMs = wakeTimeoutMs(),
+  signal?: AbortSignal
 ): Promise<AgentHealth | null> {
   if (port === undefined) return null
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    signal?.throwIfAborted()
     try {
+      const timeout = AbortSignal.timeout(Math.max(1, Math.min(3_000, deadline - Date.now())))
       const res = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(3_000)
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout
       })
       if (res.ok) {
         try {
@@ -459,7 +477,8 @@ async function waitHealth(
     } catch {
       // 还没起来（进程刚起 / 端口还没通）：继续等
     }
-    await sleep(500)
+    signal?.throwIfAborted()
+    await sleep(Math.min(500, Math.max(1, deadline - Date.now())), signal)
   }
   return null
 }
@@ -488,7 +507,8 @@ function isDockerConnectionFailure(err: unknown, message: string): boolean {
  * 拼出来只会多一段噪音。顺手记进 docker 的「不可用原因」—— 这是快照里
  * `dockerUnavailableReason` 唯一的运行期来源，卡片上那张「连不上 docker 引擎」靠它。
  */
-async function recordFailure(slug: string, err: unknown): Promise<void> {
+async function recordFailure(slug: string, err: unknown, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return
   const message = err instanceof Error ? err.message : String(err)
   if (isDockerConnectionFailure(err, message)) {
     noteDockerFailure(err instanceof Error || typeof err === 'string' ? err : new Error(message))
@@ -497,6 +517,7 @@ async function recordFailure(slug: string, err: unknown): Promise<void> {
   }
   // 容器可能压根没建起来：`containerLogs` 取不到时返回空串，别把原始错误盖掉
   const tail = (await containerLogs(containerNameOf(slug), 50)).trim()
+  if (signal.aborted) return
   setLive(slug, {
     error: tail ? `${message}\n\n容器日志（尾部 50 行）：\n${tail}` : message
   })
@@ -531,15 +552,17 @@ function dockerDownReason(): string {
  * （`ensureContainerAgentReady` → 对话链路）本来就要这两样，再各跑一次 `docker ps` /
  * HTTP 就是每条消息白付的两次往返。失败时返回空对象（原因在 `live.error` 里）。
  */
-async function doStart(ws: AgentWorkspace): Promise<StartResult> {
+async function doStart(ws: AgentWorkspace, signal: AbortSignal): Promise<StartResult> {
   const cfg = ws.container!
   const slug = cfg.slug
   const name = containerNameOf(slug)
   try {
     const version = await dockerVersion()
+    signal.throwIfAborted()
     if (!version) throw new Error(dockerDownReason())
 
     let info = (await listProjectContainers()).get(slug)
+    signal.throwIfAborted()
     /*
      * label 索引里没有 ≠ 这个名字没被占用（三种成因见 `containerByName`）。再按名字探一次，
      * 否则下一步 `docker run --name` 会撞 409，而且每次都撞同一个。
@@ -550,6 +573,7 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
     let adopted = false
     if (!info) {
       info = await containerByName(name)
+      signal.throwIfAborted()
       adopted = info !== undefined
     }
 
@@ -561,7 +585,8 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
     // 发消息都闪出启动页那张卡，用户报过「每次发消息都先切到检查环境的页面」。
     if (info?.running) {
       const port = info.ports.get(8080)
-      const health = await waitHealth(port, 5_000)
+      const health = await waitHealth(port, 5_000, signal)
+      signal.throwIfAborted()
       if (health) {
         clearLive(slug)
         /**
@@ -612,8 +637,10 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
           // 指纹检测失败：按容器还在走老路，别把能 start 的拦在门外
         }
       }
+      signal.throwIfAborted()
       if (rebuild) {
         await removeContainer(name)
+        signal.throwIfAborted()
         info = undefined
       }
     }
@@ -623,25 +650,38 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
       setLive(slug, { phase: 'run' })
       try {
         await startContainer(name)
+        signal.throwIfAborted()
       } catch {
+        signal.throwIfAborted()
         // 上一次创建 **半途失败**（两个 `-p` 撞了同一个宿主端口就会这样）会留下一个
         // Created 状态、端口绑定是坏的容器：`start` 每次都以同一个错误失败，用户点
         // 「重新唤醒」永远起不来。删掉按新参数重建，别把半成品卡在那儿。
         await removeContainer(name)
+        signal.throwIfAborted()
         setLive(slug, { phase: 'image' })
-        await ensureContainerImage(cfg.image)
+        await waitForImage(ensureContainerImage(cfg.image), signal)
+        signal.throwIfAborted()
         setLive(slug, { phase: 'run' })
-        await createOrReplace(await createSpecOf(ws))
+        const spec = await createSpecOf(ws)
+        signal.throwIfAborted()
+        await createOrReplace(spec, signal)
+        signal.throwIfAborted()
         created = true
         await startContainer(name)
+        signal.throwIfAborted()
       }
     } else {
       setLive(slug, { phase: 'image' })
-      await ensureContainerImage(cfg.image)
+      await waitForImage(ensureContainerImage(cfg.image), signal)
+      signal.throwIfAborted()
       setLive(slug, { phase: 'run' })
-      await createOrReplace(await createSpecOf(ws))
+      const spec = await createSpecOf(ws)
+      signal.throwIfAborted()
+      await createOrReplace(spec, signal)
+      signal.throwIfAborted()
       created = true
       await startContainer(name)
+      signal.throwIfAborted()
     }
 
     /*
@@ -664,9 +704,11 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
     // 端口**现读**（刚 run 出来的映射、或冷启动时当初定下的映射都走这里）；
     // 索引里没有就按名字再问一次 —— 同上，label 不是唯一真相
     const after = (await listProjectContainers()).get(slug) ?? (await containerByName(name))
+    signal.throwIfAborted()
     const port = after?.ports.get(8080)
     if (port === undefined) throw new Error('容器没有把 agent 端口（8080）映射到宿主')
-    const health = await waitHealth(port)
+    const health = await waitHealth(port, wakeTimeoutMs(), signal)
+    signal.throwIfAborted()
     if (!health) {
       throw new Error(
         `等待容器内 agent 服务就绪超时（${Math.round(wakeTimeoutMs() / 1000)}s）—— 镜像可能没有正确启动`
@@ -680,7 +722,8 @@ async function doStart(ws: AgentWorkspace): Promise<StartResult> {
     const skillMounts = created || info?.spec === specOf(cfg) ? mountedSkillDirs() : []
     return { port, health, skillMounts }
   } catch (err) {
-    await recordFailure(slug, err)
+    // 用户停止不是启动失败；停止流程拥有现场清理权，旧启动不能盖掉 stopping / 新状态。
+    if (!signal.aborted) await recordFailure(slug, err, signal)
     return {}
   }
 }
@@ -709,8 +752,6 @@ export async function startContainerProject(
   options?: { quiet?: boolean }
 ): Promise<StartResult> {
   const { ws, cfg } = containerConfigOf(workspaceId)
-  const running = starting.get(cfg.slug)
-  if (running) return running
   // 停止还在路上时先等它退干净：`docker start` 撞上正在退出的同名容器会直接失败
   // （`stopContainerProject` 那边已经把 `stopping` 推给前端了，界面这段时间显示「停止中」）
   const stoppingNow = stopping.get(cfg.slug)
@@ -718,12 +759,17 @@ export async function startContainerProject(
     await stoppingNow
     // 等的那一下里可能已经有人起了（连点 / 另一条按需拉起的路）：让它说了算
     const started = starting.get(cfg.slug)
-    if (started) return started
+    if (started) return started.promise
   }
+  const running = starting.get(cfg.slug)
+  if (running) return running.promise
   // quiet：不为「探 docker / 读现有容器」这一下改快照（见上面的注释）
   if (!options?.quiet) setLive(cfg.slug, { phase: 'prepare' })
-  const promise = doStart(ws).finally(() => starting.delete(cfg.slug))
-  starting.set(cfg.slug, promise)
+  const controller = new AbortController()
+  const promise = doStart(ws, controller.signal).finally(() => {
+    if (starting.get(cfg.slug)?.controller === controller) starting.delete(cfg.slug)
+  })
+  starting.set(cfg.slug, { promise, controller })
   return promise
 }
 
@@ -898,7 +944,11 @@ export async function stopContainerProject(workspaceId: string): Promise<void> {
   const pending = stopping.get(cfg.slug)
   if (pending) return pending
   setLive(cfg.slug, { stopping: true })
+  const startup = starting.get(cfg.slug)
+  startup?.controller.abort(new Error('用户停止了容器启动'))
   const promise = (async () => {
+    // 先阻止旧流程继续创建 / 拉起，再停容器。Docker 写请求不做 Promise.race，须等实际收场。
+    await startup?.promise
     await stopContainer(containerNameOf(cfg.slug)).catch(() => undefined)
     // 清掉 `stopping`（`clearLive` 自己会 markDirty），再推一次让快照按 `docker ps` 现读
     clearLive(cfg.slug)
@@ -1084,7 +1134,7 @@ function stateOf(
     // ⚠️ 只有 `image` 带构建日志：`prepare` / `run` / `health` 期间那份日志是**上一次**
     // 构建留下的旧内容，带上它会让人以为「现在正在构建」。
     const log =
-      liveState.phase === 'image' ? containerImageBuildLog(cfg.image).join('\n') : ''
+      liveState.phase === 'image' ? containerProjectImageBuildLog(cfg.image).join('\n') : ''
     return {
       ...base,
       state: 'starting',

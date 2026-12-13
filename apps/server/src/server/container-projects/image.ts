@@ -116,6 +116,14 @@ export function containerImageBuildLog(key: ContainerImageKey): string[] {
   return [...(buildLogs.get(key) ?? [])]
 }
 
+/** 项目准备镜像时包含依赖层进度；设置页仍按镜像分别取原始日志。 */
+export function containerProjectImageBuildLog(envId: ContainerEnvId): string[] {
+  if (inFlight.has(envId) && buildingKeys.has('base') && !buildingKeys.has(envId)) {
+    return ['正在准备基础镜像 fizz/agent-runtime:latest', ...containerImageBuildLog('base')].slice(-400)
+  }
+  return containerImageBuildLog(envId)
+}
+
 /**
  * 「构建日志有新行」的回调（`state-ws` 用它把 `containerProjects` 标脏）。
  *

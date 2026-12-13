@@ -7,9 +7,30 @@
  * - CLI 走 context（`~/.docker/desktop/docker.sock`）能连，Fizz 却检测不到容器环境。
  *
  * 这条测试钉住候选表：漏掉 Desktop 那条，上面的事故就会原样复现。
+ * 同时防止短请求永久挂起：短请求必须限时，事件长连接不能继承短请求的空闲超时。全程 mock。
  */
-import { describe, expect, it } from 'vitest'
+import { PassThrough } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fallbackDockerSockets, shouldSkipSocketProbe } from './docker'
+
+const mocks = vi.hoisted(() => ({ options: [] as Array<{ timeout?: number }>, events: vi.fn() }))
+vi.mock('dockerode', () => ({
+  default: class {
+    constructor(public options: { timeout?: number } = {}) { mocks.options.push(options) }
+    version() { return Promise.resolve({ Version: '28' }) }
+    getEvents() { return mocks.events() }
+    getContainer() {
+      return { start: () => new Promise<void>((_resolve, reject) => {
+        if (this.options.timeout) setTimeout(() => reject(new Error('socket timeout')), this.options.timeout)
+      }) }
+    }
+    getImage() {
+      return { inspect: () => new Promise<void>((_resolve, reject) => {
+        if (this.options.timeout) setTimeout(() => reject(new Error('socket timeout')), this.options.timeout)
+      }) }
+    }
+  }
+}))
 
 describe('fallbackDockerSockets', () => {
   it('Linux：优先 Docker Desktop 的用户 socket，再试 rootless', () => {
@@ -47,5 +68,47 @@ describe('shouldSkipSocketProbe', () => {
   it('POSIX socket 仍然按存在性跳过，避免无谓的 ENOENT 日志', () => {
     expect(shouldSkipSocketProbe('/home/u/.docker/desktop/docker.sock', neverExists)).toBe(true)
     expect(shouldSkipSocketProbe('/home/u/.docker/desktop/docker.sock', () => true)).toBe(false)
+  })
+})
+
+describe('Docker 请求超时', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    mocks.options.length = 0
+    mocks.events.mockReset()
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('daemon 接受连接但不回 start 时，不会一直挂住', async () => {
+    const docker = await import('./docker')
+    let message: string | undefined
+    const request = docker.startContainer('demo').catch((err: Error) => { message = err.message })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(message).toContain('socket timeout')
+    await request
+  })
+
+  it('镜像 inspect 也必须限时，否则构建后指纹检查会一直卡住', async () => {
+    const docker = await import('./docker')
+    let done = false
+    const request = docker.imageExists('demo').then(() => { done = true })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(done).toBe(true)
+    await request
+  })
+
+  it('事件流使用相同端点但不设置短请求的空闲超时', async () => {
+    const docker = await import('./docker')
+    docker.configureDockerConnection({ mode: 'socket', socketPath: '/mock/docker.sock', host: '', port: 2375 })
+    mocks.events.mockResolvedValue(new PassThrough())
+    const watcher = docker.watchDockerEvents(vi.fn())
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.options).toContainEqual(expect.objectContaining({ socketPath: '/mock/docker.sock', timeout: 0 }))
+      expect(mocks.options).toContainEqual(expect.objectContaining({ socketPath: '/mock/docker.sock', timeout: 30_000 }))
+    } finally {
+      watcher.stop()
+    }
   })
 })
