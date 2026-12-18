@@ -1,10 +1,12 @@
-/** 收藏是本机偏好。只保存身份，名称、可用范围与实际选项始终读当前模型清单。 */
+/** 收藏通过服务端偏好同步。只保存身份，实际选项始终读当前模型清单。 */
 import { useSyncExternalStore } from 'react'
+import { readPref, subscribePrefs, writePref } from '../../shared/lib/prefs-sync'
 
 const storageKey = 'fizz.web.modelFavorites'
 const listeners = new Set<() => void>()
 const empty = new Set<string>()
-let snapshot: ReadonlySet<string> | undefined
+let snapshot: ReadonlySet<string> = empty
+let cached: string | null = null
 
 export function favoriteKey(backend: 'builtin' | 'acp', configId: string, modelId?: string): string {
   return JSON.stringify([backend, configId, modelId ?? null])
@@ -21,9 +23,11 @@ export function filterModelSections<Row extends { key: string; search: string }>
 }
 
 export function readFavorites(): ReadonlySet<string> {
-  if (!snapshot) {
+  const raw = readPref(storageKey)
+  if (raw !== cached) {
+    cached = raw
     try {
-      const ids: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
+      const ids: unknown = JSON.parse(raw ?? '[]')
       snapshot = Array.isArray(ids) ? new Set(ids.filter((id) => typeof id === 'string')) : empty
     } catch {
       snapshot = empty
@@ -32,22 +36,12 @@ export function readFavorites(): ReadonlySet<string> {
   return snapshot
 }
 
-function notify() {
-  for (const listener of listeners) listener()
-}
-
-function onStorage(event: StorageEvent) {
-  if (event.key !== storageKey && event.key !== null) return
-  snapshot = undefined
-  notify()
-}
-
 function subscribe(listener: () => void) {
-  if (!listeners.size) window.addEventListener('storage', onStorage)
+  const unsubscribe = subscribePrefs(storageKey, listener)
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
-    if (!listeners.size) window.removeEventListener('storage', onStorage)
+    unsubscribe()
   }
 }
 
@@ -60,10 +54,7 @@ export function toggleModelFavorite(key: string) {
   if (next.has(key)) next.delete(key)
   else next.add(key)
   snapshot = next
-  try {
-    localStorage.setItem(storageKey, JSON.stringify([...next]))
-  } catch {
-    // 禁用存储时仍可在本次会话内使用。
-  }
-  notify()
+  writePref(storageKey, JSON.stringify([...next]))
+  cached = readPref(storageKey)
+  for (const listener of listeners) listener()
 }

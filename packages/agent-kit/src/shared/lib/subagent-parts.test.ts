@@ -99,6 +99,26 @@ describe('applyEvent · 子智能体过程', () => {
     expect(delegation.endedAt! - delegation.startedAt).toBe(1500)
   })
 
+  it('后台收场：background → done 落终态与结论，并保留 taskId', () => {
+    const parts = foldAll([
+      start,
+      { type: 'subagent-end', toolCallId: 'parent-1', status: 'background', durationMs: 10, taskId: 'parent-1' },
+      {
+        type: 'subagent-end',
+        toolCallId: 'parent-1',
+        status: 'done',
+        durationMs: 2000,
+        taskId: 'parent-1',
+        result: '后台结论'
+      }
+    ])
+    const delegation = delegationOf(parts)
+    expect(delegation.status).toBe('done')
+    expect(delegation.result).toBe('后台结论')
+    expect(delegation.backgroundTaskId).toBe('parent-1')
+    expect(delegation.endedAt! - delegation.startedAt).toBe(2000)
+  })
+
   it('找不到派活卡的事件不影响其它 part（不串台）', () => {
     const other = applyEvent([call], { ...start, toolCallId: 'parent-999' })
     expect(other[0]).toBe(call)

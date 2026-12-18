@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/contracts/workspace'
 import { ripgrepListFiles } from '@fizz/tools'
+import { searchWorkspaceFiles } from './workspace-file-search'
 import {
   FILE_INDEX_MAX_AGE_MS,
   FILE_INDEX_TTL_MS,
@@ -80,6 +81,24 @@ describe('getWorkspaceFileIndex', () => {
       { path: 'src', name: 'src', kind: 'dir' }
     ])
     expect(index.truncated).toBe(false)
+  })
+
+  it('旧索引未命中时同一次查询等刷新，连续未命中不反复扫描', async () => {
+    listMock.mockResolvedValueOnce(['a.ts']).mockResolvedValue(['src/NewFile.ts'])
+    const backend = treeBackend({})
+    await getWorkspaceFileIndex(backend, 'ws-1')
+    clock += FILE_INDEX_TTL_MS + 1
+    const search = (q: string) => searchWorkspaceFiles(backend, q, { cacheKey: 'ws-1' })
+    expect((await search('newf')).entries[0]?.path).toBe('src/NewFile.ts')
+    await search('missing')
+    await search('missing2')
+    expect(listMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('根目录读取失败不能缓存成空工作区', async () => {
+    listMock.mockResolvedValue(null)
+    await expect(getWorkspaceFileIndex(treeBackend({}), 'ws-1')).rejects.toThrow('ENOENT')
+    expect(peekWorkspaceFileIndex('ws-1')).toBeUndefined()
   })
 
   it('TTL 内不重复列举（按键共用一份清单）', async () => {

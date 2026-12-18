@@ -44,13 +44,15 @@ export function createQueueActions(
        * 模型跑。带上目标后与前台发送走同一条请求解析路径，切完模型入队的消息即用新模型。
        * 没有会话 / 目标失效（如被删）时不带，服务端自然回落会话落盘值。
        */
-      const chatTarget = scopedSettingsOf(conversationId).chatTarget;
+      const { chatTarget, acpOverrides, reasoningEffort, contextWindow } = scopedSettingsOf(conversationId);
       const item: QueuedMessage = {
         id: nextLocalId("q"),
         text,
         createdAt: Date.now(),
         ...(files && files.length > 0 ? { files } : {}),
         ...(chatTarget ? { target: { ...chatTarget } } : {}),
+        ...(chatTarget?.backend === 'builtin' ? { reasoningEffort, contextWindow: contextWindow ?? null } : {}),
+        ...(acpOverrides ? { acpOverrides } : {}),
       };
       patchQueue(conversationId, [
         ...readSlice(conversationId).queuedMessages,

@@ -23,7 +23,7 @@
  * 另一个地方含糊带过。确认后调 `onDelete(target, force)`，真正的命令与刷新在调用方。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Copy, GitBranch, GitBranchPlus, Pencil, Tag, Trash2 } from 'lucide-react'
+import { ArrowDownUp, Check, ChevronDown, ChevronLeft, Copy, GitBranch, GitBranchPlus, GitCompare, GitMerge, Pencil, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { GitBranchesResult } from '@fizz/git'
 import {
@@ -48,14 +48,13 @@ import {
   PickerItem,
   PickerLabel,
   PickerList,
+  VirtualPickerList,
   PickerPanel,
   PickerSearch
 } from '@fizz/ui/picker-panel'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@fizz/ui/tooltip'
 import { CHAT_PILL } from '@fizz/agent-kit/features/chat/composer'
 import { NotARepoState } from '@fizz/agent-kit/features/git/NotARepoState'
-import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
-import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -119,6 +118,29 @@ function BranchName({ name }: { name: string }) {
  */
 const BRANCH_PLACEHOLDER_HEIGHT = 24 + 3 * 32
 
+/** 虚拟列表的固定行高（rem）：标题与 PickerLabel 的 h-6 一致，分支行与 PickerItem 的 h-8 一致。 */
+const BRANCH_LABEL_REM = 1.5
+const BRANCH_ROW_REM = 2
+
+/** 列表里的一项（分组标题或分支行）：只给可见范围造 JSX，几百条分支才不卡。 */
+interface BranchEntry {
+  key: string
+  /** 占位高度（rem） */
+  rem: number
+  render: () => React.ReactNode
+}
+
+/** 分支列表只提供行数据，滚动窗口由 UI 虚拟列表统一管理。 */
+function BranchVirtualList({ entries }: { entries: BranchEntry[] }) {
+  return (
+    <PickerList data-branch-scroll="">
+      <VirtualPickerList items={entries} getItemKey={entry => entry.key}
+        estimateSize={entry => entry.rem * 16} initialHeight={400} overscan={4}
+        scrollSelector="[data-branch-scroll]" renderItem={entry => entry.render()} />
+    </PickerList>
+  )
+}
+
 /**
  * 读分支清单时的骨架屏：按 `PickerItem` 的几何摆几行（32px 行高、16px 图标位、文字条），
  * 数据到了原地替换 —— 比一行「读取分支…」更像列表正在长出来。
@@ -175,6 +197,12 @@ export interface BranchPickerProps {
   onDelete?: (target: BranchDeleteTarget, force: boolean) => void | Promise<void>
   /** 本地分支改名（`git branch -m`）；不传 = 不画铅笔 */
   onRename?: (from: string, to: string) => void | Promise<void>
+  /** 把这条引用合并到当前分支；不传 = 二级菜单不出现「合并」 */
+  onMerge?: (ref: string) => void | Promise<void>
+  /** 把当前分支变基到这条引用；不传 = 二级菜单不出现「变基」 */
+  onRebase?: (ref: string) => void | Promise<void>
+  /** 把当前分支与这条引用做比较；不传 = 二级菜单不出现「比较」 */
+  onCompare?: (ref: string) => void | Promise<void>
   side?: 'top' | 'bottom'
   align?: 'start' | 'end' | 'center'
 }
@@ -196,6 +224,9 @@ export function BranchPicker({
   onInit,
   onDelete,
   onRename,
+  onMerge,
+  onRebase,
+  onCompare,
   side = 'bottom',
   align = 'start'
 }: BranchPickerProps) {
@@ -215,6 +246,8 @@ export function BranchPicker({
   /** 正在改名的本地分支（null = 没开弹窗）；输入值单独存，取消即丢 */
   const [renameTarget, setRenameTarget] = useState<string | null>(null)
   const [renameName, setRenameName] = useState('')
+  /** 二级视图：当前展开操作菜单的分支 / 标签（null = 一级分支列表） */
+  const [detail, setDetail] = useState<{ kind: 'local' | 'remote' | 'tag'; name: string } | null>(null)
 
   const text = label ?? branch ?? emptyLabel ?? tr('Git')
 
@@ -224,6 +257,7 @@ export function BranchPicker({
     setNewName('')
     setNewFrom('')
     setPickingBase(false)
+    setDetail(null)
     setQuery('')
   }
 
@@ -258,17 +292,6 @@ export function BranchPicker({
     deleteTarget?.kind === 'remote'
       ? `${deleteTarget.remote}/${deleteTarget.branch}`
       : (deleteTarget?.name ?? '')
-
-  /**
-   * 行尾动作按钮：与会话行同一套「hover 整行才浮现」的底板（`RowAction`）。
-   * 只改 `opacity`，不挪布局 —— 槽位一直占着（`PickerItem` 的 `action`）。
-   * 触摸设备没有 hover 态，常显。
-   */
-  const iconActionClass = cn(
-    ROW_ACTION_CLASS,
-    'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
-  )
-  const deleteClass = cn(iconActionClass, 'hover:text-destructive')
 
   const select = async (ref: string): Promise<void> => {
     if (busy) return
@@ -326,6 +349,210 @@ export function BranchPicker({
     await onRename(from, renameTo)
   }
 
+  const labelEntry = (key: string, text: string): BranchEntry => ({
+    key,
+    rem: BRANCH_LABEL_REM,
+    render: () => <PickerLabel className="h-6 pt-1.5 pb-0.5 font-normal">{text}</PickerLabel>
+  })
+
+  const baseEntries: BranchEntry[] = []
+  if (isRepo && creating && pickingBase) {
+    baseEntries.push({
+      key: 'base:head',
+      rem: BRANCH_ROW_REM,
+      render: () => (
+        <PickerItem
+          value="base:head"
+          icon={<GitBranch />}
+          reserveCheck={false}
+          active={newFrom === ''}
+          className="h-8"
+          onSelect={() => {
+            setNewFrom('')
+            setPickingBase(false)
+          }}
+        >
+          {tr('当前 HEAD')}
+        </PickerItem>
+      )
+    })
+    if (local.length) {
+      baseEntries.push(labelEntry('label:local', tr('本地分支')))
+      for (const name of local) {
+        baseEntries.push({
+          key: `base-local:${name}`,
+          rem: BRANCH_ROW_REM,
+          render: () => (
+            <PickerItem
+              value={`base-local:${name}`}
+              icon={<GitBranch />}
+              reserveCheck={false}
+              active={newFrom === name}
+              className="h-8"
+              onSelect={() => {
+                setNewFrom(name)
+                setPickingBase(false)
+              }}
+            >
+              <BranchName name={name} />
+            </PickerItem>
+          )
+        })
+      }
+    }
+    if (remote.length) {
+      baseEntries.push(labelEntry('label:remote', tr('远端分支')))
+      for (const name of remote) {
+        baseEntries.push({
+          key: `base-remote:${name}`,
+          rem: BRANCH_ROW_REM,
+          render: () => (
+            <PickerItem
+              value={`base-remote:${name}`}
+              icon={<GitBranch />}
+              reserveCheck={false}
+              active={newFrom === name}
+              className="h-8"
+              onSelect={() => {
+                setNewFrom(name)
+                setPickingBase(false)
+              }}
+            >
+              <BranchName name={name} />
+            </PickerItem>
+          )
+        })
+      }
+    }
+    if (tags.length) {
+      baseEntries.push(labelEntry('label:tags', tr('标签')))
+      for (const tag of tags) {
+        baseEntries.push({
+          key: `base-tag:${tag.name}`,
+          rem: BRANCH_ROW_REM,
+          render: () => (
+            <PickerItem
+              value={`base-tag:${tag.name}`}
+              icon={<Tag />}
+              reserveCheck={false}
+              active={newFrom === `refs/tags/${tag.name}`}
+              className="h-8"
+              onSelect={() => {
+                setNewFrom(`refs/tags/${tag.name}`)
+                setPickingBase(false)
+              }}
+            >
+              <BranchName name={tag.name} />
+            </PickerItem>
+          )
+        })
+      }
+    }
+  }
+
+  const listEntries: BranchEntry[] = []
+  if (isRepo && !(creating && pickingBase)) {
+    if (local.length) {
+      listEntries.push(labelEntry('label:local', tr('本地分支')))
+      for (const name of local) {
+        listEntries.push(
+          /* 行内改名（与侧栏会话行同一套：Enter 提交、Esc / 失焦取消）。
+             这一行**不走 PickerItem**：cmdk 的行会把输入框里的键盘抢去做「选中 = 检出」。 */
+          renameTarget === name
+            ? {
+                key: `local:${name}`,
+                rem: BRANCH_ROW_REM,
+                render: () => (
+                  <div className="flex h-8 items-center gap-2.5 px-2.5 py-1">
+                    <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+                      <GitBranch />
+                    </span>
+                    <Input
+                      autoFocus
+                      value={renameName}
+                      onChange={(e) => setRenameName(e.target.value)}
+                      onKeyDown={(e) => {
+                        // 别让 cmdk 根的键盘处理抢走回车 / 方向键
+                        e.stopPropagation()
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void submitRename()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          cancelRename()
+                        }
+                      }}
+                      onBlur={cancelRename}
+                      // 描边主题色（与会话行内改名一致）：默认 `--input` 灰看不出正在改哪行
+                      className="h-6 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm focus-visible:border-primary"
+                    />
+                  </div>
+                )
+              }
+            : {
+                key: `local:${name}`,
+                rem: BRANCH_ROW_REM,
+                render: () => (
+                  <PickerItem
+                    value={`local:${name}`}
+                    icon={<GitBranch />}
+                    reserveCheck={false}
+                    active={name === branch}
+                    className="h-8"
+                    /* 点一行进二级操作菜单（检出 / 合并 / 变基 / 重命名…），不再直接检出 */
+                    onSelect={() => setDetail({ kind: 'local', name })}
+                  >
+                    <BranchName name={name} />
+                  </PickerItem>
+                )
+              }
+        )
+      }
+    }
+    if (remote.length) {
+      listEntries.push(labelEntry('label:remote', tr('远端分支')))
+      for (const name of remote) {
+        listEntries.push({
+          key: `remote:${name}`,
+          rem: BRANCH_ROW_REM,
+          render: () => (
+            <PickerItem
+              value={`remote:${name}`}
+              icon={<GitBranch />}
+              reserveCheck={false}
+              active={name === branch}
+              className="h-8"
+              onSelect={() => setDetail({ kind: 'remote', name })}
+            >
+              <BranchName name={name} />
+            </PickerItem>
+          )
+        })
+      }
+    }
+    if (tags.length) {
+      listEntries.push(labelEntry('label:tags', tr('标签')))
+      for (const tag of tags) {
+        listEntries.push({
+          key: `tag:${tag.name}`,
+          rem: BRANCH_ROW_REM,
+          render: () => (
+            <PickerItem
+              value={`tag:${tag.name}`}
+              icon={<Tag />}
+              reserveCheck={false}
+              active={tag.commit === branches?.head}
+              className="h-8"
+              onSelect={() => setDetail({ kind: 'tag', name: tag.name })}
+            >
+              <BranchName name={tag.name} />
+            </PickerItem>
+          )
+        })
+      }
+    }
+  }
+
   /**
    * 复制分支名：走 promise 而不是 void 一把梭 —— 剪贴板在非安全上下文 / 无焦点时会拒，
    * 静默失败的话用户以为已经复制到了。
@@ -340,66 +567,24 @@ export function BranchPicker({
     )
   }
 
-  /** 行尾动作：复制面板里显示的分支 / 标签名，远端分支含远端名。 */
-  const copyAction = (name: string, kind: 'branch' | 'tag' = 'branch'): React.ReactNode => (
-    <IconTip label={kind === 'tag' ? tr('复制标签名') : tr('复制分支名')}>
-      <button
-        type="button"
-        aria-label={kind === 'tag' ? tr('复制标签名 {name}', { name }) : tr('复制分支名 {name}', { name })}
-        // 行本身是「切换到这条分支」：不拦的话点复制会顺手触发检出
-        onClick={(e) => {
-          e.stopPropagation()
-          copyBranch(name, kind)
-        }}
-        className={iconActionClass}
-      >
-        <Copy className="size-3.5" />
-      </button>
-    </IconTip>
+  /** 二级视图里那条引用的 ref（标签带 `refs/tags/` 前缀） */
+  const detailRef = detail
+    ? detail.kind === 'tag'
+      ? `refs/tags/${detail.name}`
+      : detail.name
+    : ''
+  /** 二级视图指向的就是当前所在的分支 / 标签：检出 / 合并 / 变基都没有意义 */
+  const detailIsCurrent = !!detail && (
+    (detail.kind === 'local' && detail.name === branch) ||
+    (detail.kind === 'tag' &&
+      branches?.tags?.find((tag) => tag.name === detail.name)?.commit === branches?.head)
   )
-
-  /** 行尾动作（删除）：不看 `onDelete` 就给不画 */
-  const deleteAction = (
-    target: BranchDeleteTarget,
-    ariaName: string
-  ): React.ReactNode => (
-    <IconTip label={tr('删除分支')}>
-      <button
-        type="button"
-        aria-label={ariaName}
-        disabled={busy}
-        // 行本身是「切换到这条分支」：不拦的话点垃圾桶会顺手触发检出
-        onClick={(e) => {
-          e.stopPropagation()
-          setDeleteForce(false)
-          setDeleteTarget(target)
-        }}
-        className={deleteClass}
-      >
-        <Trash2 className="size-3.5" />
-      </button>
-    </IconTip>
-  )
-
-  /** 行尾动作（改名）：只对本地分支有意义，排在垃圾桶左侧 */
-  const renameAction = (name: string): React.ReactNode => (
-    <IconTip label={tr('重命名分支')}>
-      <button
-        type="button"
-        aria-label={tr('重命名分支 {name}', { name })}
-        disabled={busy}
-        // 同行内嵌按钮：不拦的话点铅笔会顺手把这条分支检出
-        onClick={(e) => {
-          e.stopPropagation()
-          setRenameName(name)
-          setRenameTarget(name)
-        }}
-        className={iconActionClass}
-      >
-        <Pencil className="size-3.5" />
-      </button>
-    </IconTip>
-  )
+  /** 二级操作执行后收起面板（与原来点行直接检出同一套收场） */
+  const runDetail = (action: () => void | Promise<void>): void => {
+    setDetail(null)
+    close()
+    void action()
+  }
 
   return (
     <>
@@ -452,7 +637,21 @@ export function BranchPicker({
           align={align}
           sideOffset={6}
           collisionPadding={8}
-          footer={
+          header={detail ? (
+            <div className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+              <button
+                type="button"
+                aria-label={tr('返回')}
+                title={tr('返回')}
+                onClick={() => setDetail(null)}
+                className="flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-foreground/10 hover:text-foreground"
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+              <span className="min-w-0 flex-1 truncate">{detail.name}</span>
+            </div>
+          ) : undefined}
+          footer={detail ? undefined : (
             creating ? (
               <PickerFooter>
                 <form
@@ -538,9 +737,9 @@ export function BranchPicker({
                 </PickerAction>
               </PickerFooter>
             )
-          }
+          )}
         >
-          {isRepo ? (
+          {isRepo && !detail ? (
             <PickerSearch
               autoFocus={!isMobile}
               value={query}
@@ -549,11 +748,108 @@ export function BranchPicker({
               aria-label={pickingBase ? tr('搜索起点分支或标签') : tr('搜索分支或标签')}
             />
           ) : null}
-          <PickerList>
-            {!isRepo ? (
-              // 非仓库态与 `GitPanel` 的整页空态**同一份实现**（图标 + 说明 + 初始化按钮 +
-              // .gitignore 提醒）：这一步唯一的动作就是初始化，不该缩成一行灰字
-              onInit ? (
+          {isRepo && detail ? (
+            <PickerList>
+              <PickerAction
+                icon={<Check />}
+                disabled={busy || detailIsCurrent}
+                onClick={() => runDetail(() => select(detailRef))}
+              >
+                {tr('检出')}
+              </PickerAction>
+              {onCompare && !detailIsCurrent ? (
+                <PickerAction
+                  icon={<GitCompare />}
+                  disabled={busy}
+                  onClick={() => runDetail(() => onCompare(detailRef))}
+                >
+                  {tr('与当前分支比较')}
+                </PickerAction>
+              ) : null}
+              {onMerge ? (
+                <PickerAction
+                  icon={<GitMerge />}
+                  disabled={busy || detailIsCurrent}
+                  onClick={() => runDetail(() => onMerge(detailRef))}
+                >
+                  {tr('合并到当前分支')}
+                </PickerAction>
+              ) : null}
+              {onRebase ? (
+                <PickerAction
+                  icon={<ArrowDownUp />}
+                  disabled={busy || detailIsCurrent}
+                  onClick={() => runDetail(() => onRebase(detailRef))}
+                >
+                  {tr('将当前分支变基到此引用')}
+                </PickerAction>
+              ) : null}
+              {onCreate ? (
+                <PickerAction
+                  icon={<GitBranchPlus />}
+                  disabled={busy || noCommits}
+                  onClick={() => {
+                    setDetail(null)
+                    setNewName('')
+                    setNewFrom(detailRef)
+                    setPickingBase(false)
+                    setCreating(true)
+                  }}
+                >
+                  {tr('从此分支新建分支…')}
+                </PickerAction>
+              ) : null}
+              {detail.kind === 'local' && onRename ? (
+                <PickerAction
+                  icon={<Pencil />}
+                  disabled={busy}
+                  onClick={() => {
+                    setDetail(null)
+                    setRenameName(detail.name)
+                    setRenameTarget(detail.name)
+                  }}
+                >
+                  {tr('重命名分支')}
+                </PickerAction>
+              ) : null}
+              <PickerAction
+                icon={<Copy />}
+                onClick={() => copyBranch(detail.name, detail.kind === 'tag' ? 'tag' : 'branch')}
+              >
+                {detail.kind === 'tag' ? tr('复制标签名') : tr('复制分支名')}
+              </PickerAction>
+              {detail.kind === 'local' && onDelete && detail.name !== branch ? (
+                <PickerAction
+                  icon={<Trash2 />}
+                  disabled={busy}
+                  onClick={() => {
+                    setDetail(null)
+                    setDeleteForce(false)
+                    setDeleteTarget({ kind: 'local', name: detail.name })
+                  }}
+                >
+                  {tr('删除分支')}
+                </PickerAction>
+              ) : null}
+              {detail.kind === 'remote' && onDelete ? (
+                <PickerAction
+                  icon={<Trash2 />}
+                  disabled={busy}
+                  onClick={() => {
+                    setDetail(null)
+                    setDeleteForce(false)
+                    setDeleteTarget({ kind: 'remote', ...splitRemoteBranch(detail.name) })
+                  }}
+                >
+                  {tr('删除分支')}
+                </PickerAction>
+              ) : null}
+            </PickerList>
+          ) : !isRepo ? (
+            // 非仓库态与 `GitPanel` 的整页空态**同一份实现**（图标 + 说明 + 初始化按钮 +
+            // .gitignore 提醒）：这一步唯一的动作就是初始化，不该缩成一行灰字
+            <PickerList>
+              {onInit ? (
                 <NotARepoState
                   className="py-4"
                   busy={busy}
@@ -562,82 +858,27 @@ export function BranchPicker({
                 />
               ) : (
                 <PickerEmpty>{tr('当前工作区还不是 Git 仓库')}</PickerEmpty>
-              )
-            ) : creating && pickingBase ? (
-              /*
-                挑起点：复用主列表（本地 / 远端分组 + 搜索），选中即回到表单。
-                这里不摆改名 / 删除按钮 —— 这一步只是选一个 ref。
-              */
-              <TooltipProvider delayDuration={400}>
-                <PickerItem
-                  value="base:head"
-                  icon={<GitBranch />}
-                  reserveCheck={false}
-                  active={newFrom === ''}
-                  onSelect={() => {
-                    setNewFrom('')
-                    setPickingBase(false)
-                  }}
-                >
-                  {tr('当前 HEAD')}
-                </PickerItem>
-                {local.length ? <PickerLabel>{tr('本地分支')}</PickerLabel> : null}
-                {local.map((name) => (
-                  <PickerItem
-                    key={`base-local:${name}`}
-                    value={`base-local:${name}`}
-                    icon={<GitBranch />}
-                    reserveCheck={false}
-                    active={newFrom === name}
-                    onSelect={() => {
-                      setNewFrom(name)
-                      setPickingBase(false)
-                    }}
-                  >
-                    <BranchName name={name} />
-                  </PickerItem>
-                ))}
-                {remote.length ? <PickerLabel>{tr('远端分支')}</PickerLabel> : null}
-                {remote.map((name) => (
-                  <PickerItem
-                    key={`base-remote:${name}`}
-                    value={`base-remote:${name}`}
-                    icon={<GitBranch />}
-                    reserveCheck={false}
-                    active={newFrom === name}
-                    onSelect={() => {
-                      setNewFrom(name)
-                      setPickingBase(false)
-                    }}
-                  >
-                    <BranchName name={name} />
-                  </PickerItem>
-                ))}
-                {tags.length ? <PickerLabel>{tr('标签')}</PickerLabel> : null}
-                {tags.map((tag) => (
-                  <PickerItem
-                    key={`base-tag:${tag.name}`}
-                    value={`base-tag:${tag.name}`}
-                    icon={<Tag />}
-                    reserveCheck={false}
-                    active={newFrom === `refs/tags/${tag.name}`}
-                    onSelect={() => {
-                      setNewFrom(`refs/tags/${tag.name}`)
-                      setPickingBase(false)
-                    }}
-                  >
-                    <BranchName name={tag.name} />
-                  </PickerItem>
-                ))}
-              </TooltipProvider>
-            ) : loading && branches === null ? (
-              // 只在「手上还没有任何清单」时摆骨架屏：重开面板刷新时旧清单原样留着、
-              // 数据到了原地替换 —— 否则每次打开都先切骨架屏再长回列表，高度来回跳。
+              )}
+            </PickerList>
+          ) : creating && pickingBase ? (
+            /*
+              挑起点：复用主列表（本地 / 远端分组 + 搜索），选中即回到表单。
+              这里不摆改名 / 删除按钮 —— 这一步只是选一个 ref。
+            */
+            <TooltipProvider delayDuration={400}>
+              <BranchVirtualList entries={baseEntries} />
+            </TooltipProvider>
+          ) : loading && branches === null ? (
+            // 只在「手上还没有任何清单」时摆骨架屏：重开面板刷新时旧清单原样留着、
+            // 数据到了原地替换 —— 否则每次打开都先切骨架屏再长回列表，高度来回跳。
+            <PickerList>
               <BranchListSkeleton />
-            ) : local.length === 0 && remote.length === 0 && tags.length === 0 ? (
-              // 搜索没命中按一行显示（用户正敲字，面板跟着缩是预期）；
-              // 其余空态按骨架屏的高度占位 —— 加载完没分支时面板高度不变。
-              !keyword || noCommits ? (
+            </PickerList>
+          ) : local.length === 0 && remote.length === 0 && tags.length === 0 ? (
+            // 搜索没命中按一行显示（用户正敲字，面板跟着缩是预期）；
+            // 其余空态按骨架屏的高度占位 —— 加载完没分支时面板高度不变。
+            <PickerList>
+              {!keyword || noCommits ? (
                 <div
                   className="flex items-center justify-center"
                   style={{ minHeight: BRANCH_PLACEHOLDER_HEIGHT }}
@@ -650,111 +891,15 @@ export function BranchPicker({
                 </div>
               ) : (
                 <PickerEmpty>{tr('没有匹配的分支')}</PickerEmpty>
-              )
-            ) : (
-              /* 一颗 provider 管整张列表：提示只在名字真被截断时才挂（见 `BranchName`），
-                 `delayDuration` 给 400ms —— 鼠标扫过一行不该立刻冒气泡 */
-              <TooltipProvider delayDuration={400}>
-                {local.length ? <PickerLabel>{tr('本地分支')}</PickerLabel> : null}
-                {local.map((name) =>
-                  /* 行内改名（与侧栏会话行同一套：Enter 提交、Esc / 失焦取消）。
-                     这一行**不走 PickerItem**：cmdk 的行会把输入框里的键盘抢去做「选中 = 检出」。 */
-                  renameTarget === name ? (
-                    <div key={`local:${name}`} className="flex items-center gap-2.5 px-2.5 py-1">
-                      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
-                        <GitBranch />
-                      </span>
-                      <Input
-                        autoFocus
-                        value={renameName}
-                        onChange={(e) => setRenameName(e.target.value)}
-                        onKeyDown={(e) => {
-                          // 别让 cmdk 根的键盘处理抢走回车 / 方向键
-                          e.stopPropagation()
-                          if (e.key === 'Enter') {
-                            e.preventDefault()
-                            void submitRename()
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault()
-                            cancelRename()
-                          }
-                        }}
-                        onBlur={cancelRename}
-                        // 描边主题色（与会话行内改名一致）：默认 `--input` 灰看不出正在改哪行
-                        className="h-6 min-w-0 flex-1 rounded border-primary px-1.5 py-0 text-sm focus-visible:border-primary"
-                      />
-                    </div>
-                  ) : (
-                    <PickerItem
-                      key={`local:${name}`}
-                      value={`local:${name}`}
-                      icon={<GitBranch />}
-                      reserveCheck={false}
-                      active={name === branch}
-                      /*
-                        行尾动作：复制 + 铅笔（改名）+ 垃圾桶（删除）。复制与改名都在，
-                        删不了「当前所在的分支」（git 会拒），但**改名可以改当前分支**
-                        （HEAD 跟着改名，不切走）。
-                      */
-                      action={
-                        <span className="flex items-center gap-0.5">
-                          {copyAction(name)}
-                          {onRename ? renameAction(name) : null}
-                          {onDelete && name !== branch
-                            ? deleteAction(
-                                { kind: 'local', name },
-                                tr('删除分支 {name}', { name })
-                              )
-                            : null}
-                        </span>
-                      }
-                      onSelect={() => void select(name)}
-                    >
-                      <BranchName name={name} />
-                    </PickerItem>
-                  )
-                )}
-                {remote.length ? <PickerLabel>{tr('远端分支')}</PickerLabel> : null}
-                {remote.map((name) => (
-                  <PickerItem
-                    key={`remote:${name}`}
-                    value={`remote:${name}`}
-                    icon={<GitBranch />}
-                    reserveCheck={false}
-                    active={name === branch}
-                    action={
-                      <span className="flex items-center gap-0.5">
-                        {copyAction(name)}
-                        {onDelete
-                          ? deleteAction(
-                              { kind: 'remote', ...splitRemoteBranch(name) },
-                              tr('删除远端分支 {name}', { name })
-                            )
-                          : null}
-                      </span>
-                    }
-                    onSelect={() => void select(name)}
-                  >
-                    <BranchName name={name} />
-                  </PickerItem>
-                ))}
-                {tags.length ? <PickerLabel>{tr('标签')}</PickerLabel> : null}
-                {tags.map((tag) => (
-                  <PickerItem
-                    key={`tag:${tag.name}`}
-                    value={`tag:${tag.name}`}
-                    icon={<Tag />}
-                    reserveCheck={false}
-                    active={tag.commit === branches?.head}
-                    action={copyAction(tag.name, 'tag')}
-                    onSelect={() => void select(`refs/tags/${tag.name}`)}
-                  >
-                    <BranchName name={tag.name} />
-                  </PickerItem>
-                ))}
-              </TooltipProvider>
-            )}
-          </PickerList>
+              )}
+            </PickerList>
+          ) : (
+            /* 一颗 provider 管整张列表：提示只在名字真被截断时才挂（见 `BranchName`），
+               `delayDuration` 给 400ms —— 鼠标扫过一行不该立刻冒气泡 */
+            <TooltipProvider delayDuration={400}>
+              <BranchVirtualList entries={listEntries} />
+            </TooltipProvider>
+          )}
         </PickerPanel>
       </Popover>
 

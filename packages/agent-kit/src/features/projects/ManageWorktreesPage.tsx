@@ -1,8 +1,7 @@
 /**
  * 管理工作区内容页：新建通过页内入口打开弹窗，移除仍在当前页确认。
  *
- * 在「项目设置 → 工作区 → 管理工作区」内嵌显示：扫描**当前项目**目录下 `.worktree/`
- * 里既有的 worktree（本仓库的 worktree 落点约定，见 `NewWorktreePage`），一个清单里
+ * 在「项目设置 → 工作区 → 管理工作区」内嵌显示新旧目录中的工作树，一个清单里
  * 同时管两件事：
  *
  * - **导入**：还没登记过的目录（别处手工 `git worktree add` 出来的、换机器只带过来目录的）
@@ -43,7 +42,7 @@ export function ManageWorktreesPage({
 }): ReactNode {
   const tr = useT()
   const [entries, setEntries] = useState<WorktreeScanEntry[] | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<WorktreeScanEntry | null>(null)
   const [loading, setLoading] = useState(false)
   const [operating, setOperating] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -100,7 +99,7 @@ export function ManageWorktreesPage({
     setOperating(true)
     try {
       // 失败时 app.error 里有服务端给的原话，弹窗留着让用户改完重试
-      const created = await app.loadWorktree(workspace.id, { identifier: selected })
+      const created = await app.loadWorktree(workspace.id, { identifier: selected.identifier, path: selected.path })
       if (created) {
         setSelected(null)
         onLoaded?.(created)
@@ -211,7 +210,7 @@ export function ManageWorktreesPage({
             {firstScan && (
               <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
-                {tr('正在读取 .worktree/ 目录…')}
+                {tr('正在读取工作树…')}
               </div>
             )}
 
@@ -234,10 +233,10 @@ export function ManageWorktreesPage({
                   const loadedWs = entry.workspaceId ? findWorkspace(entry.workspaceId) : null
                   // 不是 git worktree 的目录不给导入：登记进去只会在侧栏多一个坏项目
                   const selectable = !entry.workspaceId && entry.isWorktree
-                  const checked = selected === entry.identifier
+                  const checked = selected?.path === entry.path
                   return (
                     <div
-                      key={entry.identifier}
+                      key={entry.path}
                       className={cn(
                         'flex items-center gap-2 rounded px-1.5 py-1 text-xs',
                         checked && 'bg-primary/10 text-foreground'
@@ -247,7 +246,7 @@ export function ManageWorktreesPage({
                         type="button"
                         aria-pressed={checked}
                         disabled={!selectable || busy}
-                        onClick={() => setSelected(selectable ? entry.identifier : null)}
+                        onClick={() => setSelected(selectable ? entry : null)}
                         className={cn(
                           'flex min-w-0 flex-1 items-center gap-2 rounded text-left hover:bg-foreground/5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent',
                           loadedWs && 'cursor-default'
@@ -269,7 +268,7 @@ export function ManageWorktreesPage({
                             {entry.identifier}
                           </span>
                           <span className="block w-full truncate text-muted-foreground">
-                            {entry.branch ? tr('分支 {branch}', { branch: entry.branch }) : entry.path}
+                            {entry.branch && `${tr('分支 {branch}', { branch: entry.branch })} · `}{entry.path}
                           </span>
                         </span>
                       </button>
@@ -310,7 +309,7 @@ export function ManageWorktreesPage({
                   </EmptyMedia>
                   <EmptyTitle>{tr('还没有工作区')}</EmptyTitle>
                   <EmptyDescription>
-                    {tr('这个项目的 .worktree/ 目录是空的')}
+                    {tr('这个项目还没有工作树')}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>

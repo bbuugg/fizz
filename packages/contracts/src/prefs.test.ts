@@ -63,6 +63,15 @@ describe('normalizePrefsPatch（写入口）', () => {
     expect(normalizePrefsPatch({ 'fizz.web.maxRetries': '1e9' })).toEqual({ 'fizz.web.maxRetries': '1000' })
     expect(normalizePrefsPatch({ 'fizz.web.maxSteps': '0' })).toEqual({ 'fizz.web.maxSteps': '1' })
     expect(normalizePrefsPatch({ 'fizz.web.confirmTimeout': '3.6' })).toEqual({ 'fizz.web.confirmTimeout': '4' })
+    expect(normalizePrefsPatch({ 'fizz.web.backgroundHardTimeout': '45' })).toEqual({
+      'fizz.web.backgroundHardTimeout': '45'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.backgroundHardTimeout': '0' })).toEqual({
+      'fizz.web.backgroundHardTimeout': '1'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.backgroundHardTimeout': '999999999' })).toEqual({
+      'fizz.web.backgroundHardTimeout': '525600'
+    })
     expect(normalizePrefsPatch({
       'fizz.web.compactionTarget': '99',
       'fizz.web.compactionMaxOutputTokens': '100',
@@ -89,6 +98,32 @@ describe('normalizePrefsPatch（写入口）', () => {
   it('terminalShell 空串是合法值（自动探测），带换行的注入串不是', () => {
     expect(normalizePrefsPatch({ 'fizz.agent.terminalShell': '' })).toEqual({ 'fizz.agent.terminalShell': '' })
     expect(normalizePrefsPatch({ 'fizz.agent.terminalShell': 'pwsh\nrm -rf /' })).toEqual({})
+  })
+
+  it('浏览器收藏夹：只留 http(s) 的 origin+pathname，去重并限制 60 条，非法项判非法', () => {
+    const patch = normalizePrefsPatch({
+      'fizz.web.browserBookmarks': JSON.stringify([
+        'https://user:pass@Example.com/a?token=1#frag',
+        'https://example.com/a',
+        'http://localhost:5173/b'
+      ])
+    })
+    expect(patch).toEqual({
+      'fizz.web.browserBookmarks': JSON.stringify([
+        'https://example.com/a',
+        'http://localhost:5173/b'
+      ])
+    })
+    // 非 http(s) 协议 / 非数组 / 非字符串项：整个值判非法，保留服务端原值
+    expect(normalizePrefsPatch({ 'fizz.web.browserBookmarks': JSON.stringify(['javascript:alert(1)']) })).toEqual({})
+    expect(normalizePrefsPatch({ 'fizz.web.browserBookmarks': '{"a":1}' })).toEqual({})
+    expect(normalizePrefsPatch({ 'fizz.web.browserBookmarks': '[1]' })).toEqual({})
+    expect(normalizePrefsPatch({ 'fizz.web.browserBookmarks': 'not json' })).toEqual({})
+    const many = JSON.stringify(Array.from({ length: 70 }, (_, i) => `https://example.com/${i}`))
+    expect(
+      JSON.parse(normalizePrefsPatch({ 'fizz.web.browserBookmarks': many })['fizz.web.browserBookmarks']!)
+    ).toHaveLength(60)
+    expect(DEFAULT_PREFS['fizz.web.browserBookmarks']).toBe('[]')
   })
 
   it('提交 9 个 key 就改 9 个（这是「不为每项开接口」的前提）', () => {
@@ -136,6 +171,8 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     expect(DEFAULT_PREFS['fizz.web.notify']).toBe('1')
     // 语音静音超时默认 60 秒
     expect(DEFAULT_PREFS['fizz.web.voiceSilenceTimeout']).toBe('60')
+    // 超时转后台的命令默认硬上限 30 分钟
+    expect(DEFAULT_PREFS['fizz.web.backgroundHardTimeout']).toBe('30')
   })
 
   it('命令沙箱只认 off / workspace-write（默认 off）', () => {

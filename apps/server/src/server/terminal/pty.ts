@@ -1,20 +1,20 @@
 /**
- * 服务端 PTY 终端会话：给 web 端「服务端终端」用。
- *
- * 桌面端的终端不在这里 —— 那是本机 PTY，跑在 agent-host 的主进程里（IPC 桥）；
- * web 端碰不到服务端的交互式 shell 常规 HTTP，所以由这里 spawn + WS 转发。
- *
- * 与根应用 `src/main/services/terminal/sessions.ts` 同一思路的极简版：
- * 只需要 spawn / write / resize / kill，不做输出缓冲（WS 在线直传，断线即丢，
- * 重开终端 = 新会话 —— 对「在工作区里敲命令」的场景够用）。
+ * 三端会话终端共用的 PTY 进程层。连接管理、保活和屏幕快照由 persistent.ts 负责。
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as pty from 'node-pty'
 import { appLog, killPtyTree, startTerminalTranscript } from '@fizz/workspace'
 import { resolveShell } from '@fizz/shells'
+import {
+  feedTerminalOutput,
+  finishTerminalAgentStatus,
+  registerTerminalIdentity,
+  unregisterTerminalIdentity
+} from './agent-status'
+import { withCliAgentHooks } from './agent-hooks'
 
 /** 必须是 256 色终端，否则 htop / lazygit 这类 ncurses 程序会渲染成黑白（与根应用一致） */
 const TERM_TYPE = 'xterm-256color'
@@ -70,6 +70,33 @@ function safeCwd(cwd: string): string {
   return homedir()
 }
 
+/**
+ * Windows 上把 CLI agent 的主进程换成 PowerShell 包装：
+ * `codex` / `claude` 常是 `.cmd` / shim（npm、pnpm、mise），ConPTY 直接 CreateProcess 启动
+ * 批处理会把参数拼错（实测 mise 报 `batch file arguments are invalid`）。用 PowerShell 的
+ * 调用运算符解析 PATH 上的命令并转发参数，codex 退出后 PowerShell 也退出（PTY 仍直接结束）。
+ */
+function resolveWindowsPowerShell(): string {
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const candidate = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+  return existsSync(candidate) ? candidate : 'powershell.exe'
+}
+
+function psSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`
+}
+
+function buildWindowsAgentLaunch(agent: { command: string; args: string[] }): {
+  file: string
+  args: string[]
+} {
+  const invocation = [`& ${psSingleQuote(agent.command)}`, ...agent.args.map(psSingleQuote)].join(' ')
+  return {
+    file: resolveWindowsPowerShell(),
+    args: ['-NoLogo', '-NoProfile', '-Command', `${invocation}; exit $LASTEXITCODE`]
+  }
+}
+
 /** 活跃会话表：id → pty 进程（kill / 收尾用） */
 const sessions = new Map<string, pty.IPty>()
 
@@ -97,10 +124,22 @@ export function openTerminalSession(
      * `shellId` / `args` / `cwd` 都不再参与（见 `TerminalContainerTarget` 的说明）。
      */
     container?: TerminalContainerTarget
+    /** 显式指定终端 id（保活会话的 tab id；不传自行生成） */
+    terminalId?: string
+    /** 终端身份：注入 FIZZ_* 环境变量，供 CLI agent hook / 编排层识别 */
+    conversationId?: string
+    workspaceId?: string
+    /** 直接由 CLI agent 启动（目录 id / 显示名 / 首条 prompt） */
+    agentId?: string
+    agentName?: string
+    prompt?: string
+    launchedAgent?: boolean
+    /** 直接把 CLI agent 当 PTY 主进程启动（不套 shell；退出 agent 即结束终端） */
+    agentCommand?: { command: string; args: string[] }
   },
   handlers: TerminalHandlers
 ): TerminalSession {
-  const id = `term-${randomBytes(8).toString('hex')}`
+  const id = options.terminalId ?? `term-${randomBytes(8).toString('hex')}`
   // shell 由 id 解析（认不出来回落平台默认）；args 一起用上 —— Git Bash 要 `--login -i`
   const shell = resolveShell(options.shellId)
   // 额外启动参数接在 shell 自带 args 之后（用户自定义优先，不能把 `--login -i` 顶掉）
@@ -118,38 +157,78 @@ export function openTerminalSession(
    *    `echo $$` 取一次记下）。
    */
   const containerTarget = options.container
-  const command = containerTarget ? 'docker' : shell.command
-  const spawnArgs = containerTarget
-    ? ['exec', '-i', '-t', containerTarget.name, containerTarget.shellPath ?? '/bin/bash', '-l']
-    : args
-  const spawnCwd = containerTarget ? process.cwd() : cwd
+  let directAgent = options.agentCommand
+  // 交互式 CLI agent 干完一轮不会退出进程：启动时按 agent 类型接上完成 hook（claude / codex）
+  if (directAgent && options.agentId) {
+    try {
+      directAgent = withCliAgentHooks(options.agentId, directAgent)
+    } catch (error) {
+      appLog.warn('terminal', `CLI agent hook 安装失败（${options.agentId}）`, error instanceof Error ? error.message : String(error))
+    }
+  }
+  const windowsAgent =
+    directAgent && process.platform === 'win32' ? buildWindowsAgentLaunch(directAgent) : undefined
+  const command = windowsAgent
+    ? windowsAgent.file
+    : directAgent
+      ? directAgent.command
+      : containerTarget
+        ? 'docker'
+        : shell.command
+  const spawnArgs = windowsAgent
+    ? windowsAgent.args
+    : directAgent
+      ? directAgent.args
+      : containerTarget
+        ? ['exec', '-i', '-t', containerTarget.name, containerTarget.shellPath ?? '/bin/bash', '-l']
+        : args
+  const spawnCwd = containerTarget && !directAgent ? process.cwd() : cwd
   /** 已经主动 kill 过：`onExit` 据此区分「自己退的」与「被关掉的」（只为日志文案） */
   let killed = false
-  const proc = pty.spawn(command, spawnArgs, {
-    name: TERM_TYPE,
-    cols: Math.max(2, Math.floor(options.cols)),
-    rows: Math.max(2, Math.floor(options.rows)),
-    cwd: spawnCwd,
-    // encoding: null → onData 收原始 Buffer，ANSI 转义 / 中文多字节都按字节保真
-    encoding: null,
-    env: { ...process.env, TERM: TERM_TYPE, COLORTERM: 'truecolor' } as Record<string, string>
+  const identityEnv = registerTerminalIdentity({
+    terminalId: id,
+    ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+    ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+    ...(options.agentId ? { agentId: options.agentId } : {}),
+    ...(options.agentName ? { agentName: options.agentName } : {}),
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...(options.prompt ? { prompt: options.prompt } : {}),
+    ...(options.launchedAgent ? { launchedAgent: true } : {})
   })
+  let proc: pty.IPty
+  try {
+    proc = pty.spawn(command, spawnArgs, {
+      name: TERM_TYPE,
+      cols: Math.max(2, Math.floor(options.cols)),
+      rows: Math.max(2, Math.floor(options.rows)),
+      cwd: spawnCwd,
+      // encoding: null → onData 收原始 Buffer，ANSI 转义 / 中文多字节都按字节保真
+      encoding: null,
+      env: { ...process.env, TERM: TERM_TYPE, COLORTERM: 'truecolor', ...identityEnv } as Record<string, string>
+    })
+  } catch (error) {
+    unregisterTerminalIdentity(id)
+    throw error
+  }
   sessions.set(id, proc)
   // 记进应用日志（日志面板的「终端」Tab）：**打开事件 + 整场输入输出**（转录持续回填到
   // 这一条上，见 `transcript.ts` 的「一次会话一条日志」）。
   // 这里是全 App 唯一开出「本机 PTY」的地方（web 的服务端终端、桌面端的本机终端、
   // 输入框那条 agent 终端都走它），所以日志只在这一处打就够，别在 ws.ts 等调用方各打一份
   // （那样同一条终端会因为入口不同而重复 / 漏记）。
+  const autoCommand = directAgent ? undefined : options.autoCommand
   const transcript = startTerminalTranscript(
     'terminal',
     `打开终端 ${id}`,
     [
-      containerTarget
-        ? `容器: ${containerTarget.name}（docker exec ${containerTarget.shellPath ?? '/bin/bash'}）`
-        : `shell: ${shell.command}${args.length ? ` ${args.join(' ')}` : ''}`,
-      containerTarget ? '工作目录: /workspace（容器内挂载点）' : `工作目录: ${cwd}`,
+      ...(directAgent
+        ? [`agent: ${directAgent.command}${directAgent.args.length ? ` ${directAgent.args.join(' ')}` : ''}`, `工作目录: ${cwd}`]
+        : [containerTarget
+            ? `容器: ${containerTarget.name}（docker exec ${containerTarget.shellPath ?? '/bin/bash'}）`
+            : `shell: ${shell.command}${args.length ? ` ${args.join(' ')}` : ''}`,
+          containerTarget ? '工作目录: /workspace（容器内挂载点）' : `工作目录: ${cwd}`]),
       `尺寸: ${Math.floor(options.cols)}×${Math.floor(options.rows)}`,
-      ...(options.autoCommand ? [`自动执行: ${options.autoCommand}`] : [])
+      ...(autoCommand ? [`自动执行: ${autoCommand}`] : [])
     ].join('\n'),
     // 会话 id：整场输入输出除了回填日志条目，还落一份 `<dataDir>/logs/terminal/<id>.log`
     id
@@ -158,6 +237,7 @@ export function openTerminalSession(
   /** PTY 输出 → 转录 + 前端（抽成具名函数：从前台组探测要"扣住"输出那段历史留下的入口） */
   const dispatchData = (data: Buffer): void => {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as string)
+    feedTerminalOutput(id, buf)
     transcript.output(buf)
     handlers.onData(buf)
   }
@@ -165,6 +245,7 @@ export function openTerminalSession(
   proc.onExit(({ exitCode }) => {
     sessions.delete(id)
     clearAutoTimer()
+    finishTerminalAgentStatus(id, exitCode)
     // 「程序跑完自己退了」与「用户关掉终端」都会到这里 —— 后者 kill() 已经把 killed 置位，
     // 两边都只记一条，不重复（`appLog` 是模块级单例，前端按 seq 覆盖同一条）。
     const how = killed ? '已关闭' : '已退出'
@@ -183,8 +264,8 @@ export function openTerminalSession(
       autoTimer = undefined
     }
   }
-  if (options.autoCommand) {
-    const command = options.autoCommand
+  if (autoCommand) {
+    const command = autoCommand
     autoTimer = setTimeout(() => {
       autoTimer = undefined
       try {

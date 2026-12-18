@@ -1,26 +1,28 @@
 "use client";
 
 /**
- * 一个对话标签的内容：工作区工具条（`ViewHeader`）+ 对话面板（`ChatPanel`）+
- * 该会话自己的右侧多标签面板（终端 / 工作区文件 / 源代码管理 / 浏览器）。
+ * 一个对话标签的内容：对话面板（`ChatPanel`）+ 该会话自己的右侧多标签面板
+ * （终端 / 工作区文件 / 源代码管理 / 浏览器 / 预览）。
  *
- * ## 会话名只显示一次；工具条浮在内容上方
+ * ## 会话名只显示一次
  *
- * 多标签端的**标签条**（`PanelGroupView` 的 `h-9`）本来就用会话名当标签标题，对话页顶栏
- * 再写一遍是同一行字出现两次 —— 所以多标签端把 `ViewHeader` 的 `title` 置空，只留右侧
- * 操作区。手机壳是单标签模式（没有标签条，见 `panel-store` 的 `hasPanelTabStrip`），
+ * 多标签端的**标签条**（`PanelGroupHeader`）本来就用会话名当标签标题，对话页顶栏
+ * 再写一遍是同一行字出现两次 —— 所以多标签端不再渲染 `ViewHeader`。
+ * 手机壳是单标签模式（没有标签条，见 `panel-store` 的 `hasPanelTabStrip`），
  * 名字由手机顶栏那个槽位显示（见下）。
  *
- * 工具条也从「横跨整个内容区」改成**只待在对话列里**：原先它在对话列与右侧面板上方各
- * 占一截，展开面板时面板的标签条被顶下去一截，等于给面板挖掉一条。多标签端把它
- * `absolute` 浮在对话列上方（`ViewHeader` 的 `overlay`：空白区不吃指针，滚轮 / 选中
- * 照常落到下面的消息区），面板因此吃满整个高度；`ChatPanel` 给消息流留了顶部避让。
- * 会话内查找 `ChatFind` 是同一角上的另一层浮层（`z-30`），打开时盖住这排按钮，属于预期。
+ * ## 操作入口在标签条右端（面板自己注册菜单）
  *
- * 手机壳没有标签条，顶栏里也没有工具按钮：本组件把**标题**portal 进手机顶栏的具名
- * 槽位（紧挨菜单按钮），工具按钮仍留在正文里、`absolute` 浮在消息面板上方 —— 与 PC
- * 多标签端的浮层是同一套。单标签但**不在手机壳里**（扩展侧栏）没有槽位，标题与按钮
- * 一起留在正常流里的工具条中。
+ * 快捷功能 / 终端 / 浏览器 / 预览 / 面板开关不再浮在消息列表右上角：本组件把它们
+ * 整理成操作项，用 `useRegisterPanelActions` 登记到 `panel-actions`；壳层在标签条
+ * 右端画**一颗**唯一的圆形入口（`PanelActionsMenu` → 液态拉出下拉菜单），手机壳则
+ * 挂在 `MobileAppBar` 上。消息区顶部因此不再被浮层占着（`ChatPanel` 不用再让出
+ * `pt-14`），切换标签时壳层按活动标签显示各自面板登记的菜单。
+ *
+ * 手机壳没有标签条，顶栏里也没有工具按钮：本组件把**标题** portal 进手机顶栏的具名
+ * 槽位（紧挨菜单按钮），操作入口由 `MobileAppBar` 渲染。单标签但**不在手机壳里**
+ * （没有槽位，例如单独渲染这个标签的测试）没有别处显示名字：退回把 `ViewHeader`
+ * （标题 + 同一颗操作入口）留在正常流里。
  *
  * ⚠️ 窄容器下（`SidePanel` 的**覆盖**形态，容器 < 760px，见那边的文件头）面板是盖在内容
  * 列上的，于是手机顶栏那排按钮也会被盖住（打开终端后标题暂时看不见）—— 关面板走面板
@@ -57,57 +59,60 @@
  * 同一工作区开多个对话标签时完全准确；若两个分屏标签来自**不同**工作区，非焦点那个的
  * 这两处菜单可能显示的是焦点标签的工作区 —— 第一版接受这个边界（切换标签会同步工作区）。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type {
+  CliAgentCatalogEntry,
+  TerminalAgentStatus,
+  TerminalSessionSummary
+} from '@fizz/contracts/agent-api'
 import {
   Box,
+  Bot,
   Check,
-  ChevronDown,
-  FileDiff,
-  FileText,
   Files,
   GitBranch,
   Globe,
   MonitorPlay,
   PanelRightClose,
   PanelRightOpen,
-  SquareTerminal
+  Settings2,
+  SquareTerminal,
+  Terminal,
+  Zap
 } from 'lucide-react'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@fizz/ui/dropdown-menu'
-import { Button } from '@fizz/ui/button'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { ChatPanel } from '@fizz/agent-kit/features/chat/ChatPanel'
 import type { ComposerHandle } from '@fizz/agent-kit/features/chat/composer-editor'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
-import { MobilePanelMenu } from '@fizz/agent-kit/features/chat/MobilePanelMenu'
 import { FilesPanel } from '@fizz/agent-kit/features/files/FilesPanel'
-import { FileDocumentTab } from '@fizz/agent-kit/features/files/FileDocumentTab'
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { GitPanel } from '@fizz/agent-kit/features/git/GitPanel'
 import {
-  diffTabKey,
-  fileTabKey,
-  isDiffTabKey,
-  isFileTabKey
+  browserTabKey,
+  closeAllBrowserTabs,
+  closePanelTab,
+  isBrowserTabKey,
+  resetBrowserTabsForNewSession,
+  syncBrowserTabs
 } from '@fizz/agent-kit/shared/lib/panel-session'
-import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
 import { SidePanel, useContainerWidth, type SidePanelTab } from '@fizz/agent-kit/features/chat/SidePanel'
 import { TerminalPanel } from '@fizz/agent-kit/features/terminal/TerminalPanel'
 import { BrowserPane } from '@fizz/agent-kit/features/chat/BrowserPane'
+import { useBrowserSession } from '@fizz/agent-kit/features/chat/use-browser-session'
+import { serviceUrls } from './browser-utils'
 import { PreviewPane } from '@fizz/agent-kit/features/preview/PreviewPane'
 import { ViewHeader } from '@fizz/agent-kit/shared/components/view-header'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
-import { WorkspaceQuickActions } from '@fizz/agent-kit/features/projects/WorkspaceQuickActions'
+import { QUICK_ACTION_ICONS, runQuickAction } from '@fizz/agent-kit/shared/lib/quick-actions'
+import { PanelActionsMenu } from '@fizz/agent-kit/shell/layout/panel-view/PanelActionsMenu'
+import {
+  useRegisterPanelActions,
+  type PanelActionItem
+} from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
 import {
   isTerminalTabKey,
+  restoreTerminals,
   orderTabs,
   terminalTabKey
 } from '@fizz/agent-kit/shared/lib/panel-session'
@@ -123,14 +128,15 @@ import {
 } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useAgentAppView, useAttachRemoteRun } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
+import { useStateSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
 import { setTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
-import { askTabCloseGuards, registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { toast } from 'sonner'
 import { openExternal } from '@fizz/agent-client/web-host'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
+import { StreamdownCodeRunProvider } from '@fizz/agent-kit/shared/lib/streamdown-code-run'
 
 export function ConversationTab({
   tabKey,
@@ -161,25 +167,21 @@ export function ConversationTab({
     setQuickManageOpen,
     patchPanelOf,
     showSideTabOf,
+    openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,
     collapseSidePanelOf,
     toggleSidePanelOf,
     reorderSideTabOf,
     openTerminalTabOf,
-    toggleTerminalPanelOf,
-    openFileTabOf,
-    openDiffTabOf,
-    openCommitDiffTabOf,
-    patchFileTabOf,
-    requestCloseFileTabOf,
-    closeFileTabOf
+    toggleTerminalPanelOf
   } = ctx
 
   /** 只看这一个会话的数据（不挂副作用，见文件头） */
   const app = useAgentAppView(conversationId, tabKey, active)
   // 直接连到本标签的输入框，不按全局焦点找会话；草稿 → 会话时手柄仍属于同一标签。
   const composerRef = useRef<ComposerHandle | null>(null)
+  const [services, setServices] = useState<string[]>([])
   const isMobile = useIsMobile()
   const [sideTabReloads, setSideTabReloads] = useState<Record<string, number>>({})
   const reloadSideTab = (key: string): void => {
@@ -209,10 +211,7 @@ export function ConversationTab({
    *
    * - `beforeClose`：会话正在跑 → **三选一**（仅关闭标签 / 取消 / 停止并关闭），
    *   只有选「停止并关闭」才先停这一条会话。
-   * - `beforeReload`：**只拦「面板里挂着终端」**。重挂会卸载 `ConversationTab`，连带右侧
-   *   面板里的 `TerminalPanel` 一起卸载 —— 它们的 cleanup 会 kill 掉 PTY。会话本身
-   *   （消息、正在跑的回合、后台会话）都在 store 里，重挂只是换一份视图，所以**不**因为
-   *   「正在生成」而拦（那会是一个没有后果的确认框）。
+   * - 会话终端刷新时只解绑，重挂后用原有终端 ID 接回。
    *
    * ⚠️ 「是否在跑」「停会话」「终端条数」都走 ref：登记只随标签变（标签常挂载，每次流式
    * 状态变化 / 面板变更都重登记没有意义，还会在弹窗 await 期间把守卫换掉）。判「在跑」用
@@ -241,7 +240,7 @@ export function ConversationTab({
           description:
             terminals > 0
               ? tr(
-                  '「仅关闭标签」时这一轮会在后台继续，随时点左侧那条会话就能回来；但标签右侧面板里挂着的 {count} 条终端会一起结束。',
+                  '仅关闭标签后，这一轮和 {count} 条终端会在后台继续运行。',
                   { count: terminals }
                 )
               : tr('「仅关闭标签」时这一轮会在后台继续，随时点左侧那条会话就能回来。'),
@@ -263,7 +262,7 @@ export function ConversationTab({
       },
       beforeReload: async () => {
         const terminals = guardRef.current.terminals
-        if (terminals === 0) return 'reload'
+        if (conversationId || terminals === 0) return 'reload'
         const ok = await confirm({
           title: tr('刷新这个对话？'),
           description: tr('这个标签右侧面板里挂着的 {count} 条终端会一起重开，里面正在运行的进程会一起结束。', { count: terminals }),
@@ -279,6 +278,115 @@ export function ConversationTab({
   const [contentRef, contentWidth] = useContainerWidth()
   const panel = useConversationPanelSession(key)
   const sideTab = panel?.sideTab ?? null
+  /**
+   * 浏览器：一个会话共用一条浏览器连接（所有浏览器侧栏标签共用同一份 WS 状态）。
+   * 只有存在浏览器标签时才连接 —— 没开浏览器面板的会话不订阅 WS、也不拉起浏览器。
+   * `browserVisible` 决定连上时是否自动启动：浏览器面板正被看着才自动拉起，后台标签只订阅。
+   */
+  const browserTabs = panel?.browserTabs ?? []
+  const browserSessionId = conversationId ?? key
+  const browserVisible = active && sideTab !== null && isBrowserTabKey(sideTab)
+  const browser = useBrowserSession(browserSessionId, browserTabs.length > 0, browserVisible)
+  const pendingNewBrowserTabFocus = useRef(false)
+  const pendingNewBrowserTabTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      clearTimeout(pendingNewBrowserTabTimer.current)
+    },
+    []
+  )
+  /** 引擎页面清单是浏览器标签的真源：页面增减 / 标题变化时对账到侧栏标签 */
+  const engineTabs = browser.state?.tabs
+  const engineTabsKey =
+    engineTabs?.map((tab) => `${tab.id}\u0000${tab.title}\u0000${tab.url}`).join('\u0001') ?? ''
+  const engineActiveTab = browser.state?.activeTab
+  const previousEngineActiveTab = useRef<{ session: string; tab: number | undefined }>({
+    session: '',
+    tab: undefined
+  })
+  useEffect(() => {
+    if (!engineTabs) return
+    const previous = previousEngineActiveTab.current
+    const sessionChanged = previous.session !== browserSessionId
+    const followActive =
+      !sessionChanged && previous.tab !== undefined && previous.tab !== engineActiveTab
+    previousEngineActiveTab.current = { session: browserSessionId, tab: engineActiveTab }
+    patchPanelOf(key, (base) => {
+      const before = new Set(base.browserTabs.map((tab) => tab.id))
+      const next = syncBrowserTabs(base, engineTabs, {
+        activeTab: engineActiveTab,
+        focusNew: pendingNewBrowserTabFocus.current,
+        followActive
+      })
+      if (next === base) return null
+      if (
+        pendingNewBrowserTabFocus.current &&
+        next.browserTabs.some((tab) => !before.has(tab.id))
+      ) {
+        pendingNewBrowserTabFocus.current = false
+        clearTimeout(pendingNewBrowserTabTimer.current)
+      }
+      return next
+    })
+    // 只在引擎页面清单 / 活动页变化时对账；state 里的 loading / busy 等高频变化不触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineTabsKey, engineActiveTab, browserSessionId, key, patchPanelOf])
+  /** 浏览器会话关闭 / 停止：清掉所有已绑定引擎页面的侧栏标签（占位标签留着显示原因） */
+  const browserClosed = browser.closed
+  useEffect(() => {
+    if (!browserClosed) return
+    patchPanelOf(key, (base) =>
+      base.browserTabs.some((tab) => tab.engineTabId !== null) ? closeAllBrowserTabs(base) : null
+    )
+  }, [browserClosed, key, patchPanelOf])
+  /** 草稿会话的临时浏览器数据：关闭最后一个浏览器标签 / 关闭标签 / 转正式会话时清掉 */
+  const browserStarted = browser.started
+  const draftStartedRef = useRef(false)
+  const draftCleanupIdRef = useRef<string | null>(null)
+  const wasDraftRef = useRef(false)
+  useEffect(() => {
+    if (!conversationId) {
+      wasDraftRef.current = true
+      draftCleanupIdRef.current = key
+      if (browserStarted) draftStartedRef.current = true
+      return
+    }
+    if (wasDraftRef.current && draftCleanupIdRef.current && draftStartedRef.current) {
+      const api = useAgentStore.getState().getApi()
+      void api?.clearConversationBrowserData(draftCleanupIdRef.current).catch(() => undefined)
+      patchPanelOf(key, (base) => resetBrowserTabsForNewSession(base))
+    }
+    wasDraftRef.current = false
+    draftStartedRef.current = false
+    draftCleanupIdRef.current = null
+  }, [conversationId, key, browserStarted, patchPanelOf])
+  useEffect(
+    () => () => {
+      if (!wasDraftRef.current || !draftCleanupIdRef.current || !draftStartedRef.current) return
+      const api = useAgentStore.getState().getApi()
+      void api?.clearConversationBrowserData(draftCleanupIdRef.current).catch(() => undefined)
+    },
+    []
+  )
+  const previousBrowserTabCount = useRef(0)
+  useEffect(() => {
+    const count = browserTabs.length
+    if (
+      !conversationId &&
+      wasDraftRef.current &&
+      previousBrowserTabCount.current > 0 &&
+      count === 0 &&
+      draftStartedRef.current
+    ) {
+      const id = draftCleanupIdRef.current
+      draftStartedRef.current = false
+      if (id) {
+        const api = useAgentStore.getState().getApi()
+        void api?.clearConversationBrowserData(id).catch(() => undefined)
+      }
+    }
+    previousBrowserTabCount.current = count
+  }, [conversationId, browserTabs.length])
   /**
    * 「侧栏停在源代码管理这一页」**且**「这个会话标签正被看着」。
    *
@@ -300,6 +408,32 @@ export function ConversationTab({
   const workspaceId = conversation?.workspaceId ?? app.activeWorkspaceId ?? ''
   const quickSnapshot = ctx.quickSnapshots[workspaceId] ?? null
   const workspace = app.workspaces.find((w) => w.id === workspaceId)
+  const canRestore = !!conversation && !!workspace && !!app.api
+  const terminalSessions = useStateSnapshot<TerminalSessionSummary[]>('terminalSessions')
+  const terminalAgents = useStateSnapshot<TerminalAgentStatus[]>('terminalAgents') ?? []
+  const cliAgentsSnapshot = useStateSnapshot<CliAgentCatalogEntry[]>('cliAgents')
+  const cliAgents = cliAgentsSnapshot ?? []
+  const terminalIds = conversationId
+    ? (terminalSessions ?? [])
+        .filter((t) => t.kind === 'conversation' && t.ownerId === conversationId)
+        .map((t) => t.id)
+        .join(',')
+    : ''
+  useEffect(() => {
+    if (!conversationId || !canRestore || active === false) return
+    let generation = 0
+    const load = () => {
+      const request = ++generation
+      void useAgentStore.getState().getApi()?.listConversationTerminals(conversationId).then(tabs => {
+        if (request === generation) patchPanelOf(key, base => restoreTerminals(base, tabs))
+      }).catch(error => {
+        if (request === generation) console.warn('恢复会话终端失败', error)
+      })
+    }
+    load()
+    window.addEventListener('online', load)
+    return () => { generation++; window.removeEventListener('online', load) }
+  }, [conversationId, canRestore, active, key, patchPanelOf, terminalIds])
   /**
    * 工作区名；找不到 workspace 行只可能是清单还没拉回来，给个中性名字顶着。
    */
@@ -324,6 +458,15 @@ export function ConversationTab({
    * 只剩**浏览器画面**仍按本机预览通道工作，远端下不露头。
    */
   const isRemote = !!workspace?.remote
+  /**
+   * 对话里命令类代码块的「运行」按钮：复用工作区快捷功能的执行通道（在工作区目录里
+   * 新开一条终端跑命令，不占用已有终端）。远端工作区开的不是本地 PTY、写不进命令，
+   * 与快捷功能一致地不提供入口。
+   */
+  const runCodeCommand = useCallback(
+    (command: string) => runQuickCommand(command, key, workspaceId),
+    [runQuickCommand, key, workspaceId]
+  )
   /** 面板里已挂出的终端条数：顶栏终端按钮右上角挂个徽标（0 条不挂） */
   const terminalCount = panel?.terminals.length ?? 0
 
@@ -335,14 +478,19 @@ export function ConversationTab({
    */
   const containerPreview = workspace?.container !== undefined
 
+  /** 面板里已挂出的浏览器标签条数 */
+  const browserCount = browserTabs.length
+  /** 终端 / 浏览器之外的已挂出面板数（文件 / Git / 预览） */
+  const mountedPanelCount =
+    (panel?.filesMounted ? 1 : 0) +
+    (panel?.gitMounted ? 1 : 0) +
+    (panel?.previewMounted && containerPreview ? 1 : 0)
+
   /**
    * 列表加载窗口（与 Sidebar / ChatPanel 同一判据）：刷新后工作区列表没落地之前，
    * 「未选择工作区」这个结论**不成立** —— 顶栏标题先上骨架屏，别闪占位文案。
    */
   const listsLoading = !app.conversationsLoaded && !app.error
-
-  /** ACP 会话：浏览器面板等能力要按后端隐藏（名字徽标已去掉，见 `afterTitle`） */
-  const isAcpConversation = conversation?.backend === 'acp'
 
   /**
    * 「选择终端」菜单里打勾的那一项：**上次用过并被记住的 shell**（`terminalShellId`）；
@@ -373,8 +521,7 @@ export function ConversationTab({
       ...(panel?.terminals ?? []).map((t) => terminalTabKey(t.id)),
       ...(panel?.filesMounted ? ['files'] : []),
       ...(panel?.gitMounted ? ['git'] : []),
-      ...(panel?.fileTabs ?? []).map((t) => (t.diff ? diffTabKey(t.id) : fileTabKey(t.id))),
-      ...(panel?.browserMounted ? ['browser'] : []),
+      ...(panel?.browserTabs ?? []).map((t) => browserTabKey(t.id)),
       // 预览只在容器型项目下挂得出来：项目从容器改成普通 / 被删掉时，别把这条标签
       // 恢复成一个点开只有「这个项目已经不存在」的壳
       ...(panel?.previewMounted && containerPreview ? ['preview'] : [])
@@ -391,19 +538,78 @@ export function ConversationTab({
        * 远端工作区：侧栏终端走 SSH 主机那条通道，`tab.cwd` 是远端 POSIX 目录。
        * 此时不再传 `workspaceId`（SSH 终端的命令历史是全局一份，不挂项目）。
        */
-      const sshHostId = workspace?.remote?.hostId
-      const label =
+      const sshHostId = tab.sshHostId ?? workspace?.remote?.hostId
+      const rawAgentStatus = terminalAgents.find((status) => status.terminalId === tab.id)
+      // agent 退出回到 shell 后状态保留但 active=false：标签要回退成普通终端名，不能一直挂着 Codex CLI
+      const agentStatus = rawAgentStatus && rawAgentStatus.active !== false ? rawAgentStatus : undefined
+      /**
+       * 状态快照可能比标签晚到（或服务端状态缺失）：终端标签创建时已经记了 `agentId`，
+       * 这时直接按目录补出显示名，别在多终端场景退化成「终端 N」。
+       * 已明确退出（active=false）的仍回退成普通终端名。
+       */
+      const agentName =
+        agentStatus?.agentName ??
+        (!rawAgentStatus && tab.agentId
+          ? cliAgents.find((agent) => agent.id === tab.agentId)?.name ?? tab.agentId
+          : undefined)
+      const agentStateText = agentStatus
+        ? agentStatus.state === 'working'
+          ? tr('工作中')
+          : agentStatus.state === 'waiting'
+            ? tr('等待中')
+            : agentStatus.state === 'done'
+              ? tr('已完成')
+              : agentStatus.state === 'error'
+                ? tr('出错')
+                : tr('空闲')
+        : undefined
+      const agentDotClass = agentStatus
+        ? agentStatus.state === 'working'
+          ? 'bg-amber-500'
+          : agentStatus.state === 'waiting'
+            ? 'bg-blue-500'
+            : agentStatus.state === 'error'
+              ? 'bg-red-500'
+              : agentStatus.state === 'done'
+                ? 'bg-green-500'
+                : 'bg-muted-foreground'
+        : ''
+      const baseLabel =
         panel.terminals.length > 1
           ? tr('终端 {index}', { index: panel.terminals.indexOf(tab) + 1 })
           : tr('终端')
+      const label = agentName
+        ? `${agentName}${agentStateText ? ` · ${agentStateText}` : ''}`
+        : baseLabel
+      const baseTitle = agentName
+        ? `${tr('终端 · {cwd}', { cwd: tab.cwd })} · ${agentName}${agentStateText ? ` · ${agentStateText}` : ''}`
+        : isContainerTerminal ? tr('终端 · 容器内') : tr('终端 · {cwd}', { cwd: tab.cwd })
       return {
         key: tabKey,
         label,
-        title: isContainerTerminal ? tr('终端 · 容器内') : tr('终端 · {cwd}', { cwd: tab.cwd }),
-        icon: isContainerTerminal ? <Box className="size-4" /> : <SquareTerminal className="size-4" />,
+        title: baseTitle,
+        icon: agentStatus ? (
+          <span className="relative inline-flex">
+            {isContainerTerminal ? <Box className="size-4" /> : <SquareTerminal className="size-4" />}
+            <span
+              className={`absolute -right-0.5 -top-0.5 size-1.5 rounded-full ${agentDotClass}`}
+            />
+          </span>
+        ) : isContainerTerminal ? (
+          <Box className="size-4" />
+        ) : (
+          <SquareTerminal className="size-4" />
+        ),
         content: (
           <TerminalPanel
             key={tab.id}
+            persistent={{
+              terminalId: tab.id,
+              conversationId,
+              workspaceId,
+              resume: tab.resume,
+              ...(tab.agentId ? { agentId: tab.agentId } : {})
+            }}
             cwd={tab.cwd}
             // 停用时不抢焦点（否则切回来会直接抢走输入焦点）
             visible={sideTab === tabKey}
@@ -414,18 +620,20 @@ export function ConversationTab({
             containerWorkspaceId={sshHostId ? undefined : tab.containerWorkspaceId}
             containerShell={sshHostId ? undefined : tab.containerShell}
             onReady={(proc) => handleTerminalReady(tab.id, proc)}
+            onOutput={sshHostId || isContainerTerminal ? undefined : output => {
+              const urls = serviceUrls(output)
+              if (urls.length) setServices(old => urls.every(url => old.includes(url)) ? old : [...new Set([...urls, ...old])].slice(0, 12))
+            }}
           />
         ),
-        onClose: () => closeSideTabOf(key, tabKey),
-        onReload: async () => {
-          const ok = await confirm({
-            title: tr('刷新终端标签？'),
-            description: tr('刷新会关闭并重开这条终端，正在运行的进程也会结束。'),
-            confirmLabel: tr('刷新'),
-            destructive: true
-          })
-          if (ok) reloadSideTab(tabKey)
+        onClose: async () => {
+          if (conversationId && app.api) {
+            try { await app.api.closeConversationTerminal(conversationId, tab.id, true) }
+            catch (error) { toast.error(String(error)); return }
+          }
+          closeSideTabOf(key, tabKey)
         },
+        onReload: () => reloadSideTab(tabKey),
         reloadMode: 'remount'
       }
     }
@@ -445,6 +653,10 @@ export function ConversationTab({
             onInsertFile={(path) => {
               if (isMobile) collapseSidePanelOf(key)
               requestAnimationFrame(() => composerRef.current?.insertMention(path))
+            }}
+            onInsertSnippet={(snippet: EditorSnippet) => {
+              if (isMobile) collapseSidePanelOf(key)
+              requestAnimationFrame(() => composerRef.current?.insertSnippet(snippet))
             }}
           />
         ),
@@ -474,80 +686,75 @@ export function ConversationTab({
                 gitBranch: info?.branch ?? null
               }))
             }
-            onOpenDiff={(path, staged, deleted, openPath) => {
-              if (key) openDiffTabOf(key, path, staged, deleted, openPath)
-            }}
-            onOpenCommitDiff={(target) => {
-              if (key) openCommitDiffTabOf(key, target.path, { hash: target.hash, short: target.short, label: target.label }, target.hunks, target.openPath)
-            }}
-            onDiffsRefresh={(changes) => {
-              if (key) refreshDiffsChannel.request(key, changes ?? null)
-            }}
-          />
-        ),
-        onClose: () => closeSideTabOf(key, tabKey),
-        onReload: () => reloadSideTab(tabKey),
-        reloadMode: 'signal'
-      }
-    }
-    if ((isFileTabKey(tabKey) || isDiffTabKey(tabKey)) && panel) {
-      // 标签 key 是身份（不透明 id），path 从登记表取 —— 重命名改 path 不改 key，组件不重挂
-      const docTab = panel.fileTabs.find((t) =>
-        isDiffTabKey(tabKey) ? diffTabKey(t.id) === tabKey : fileTabKey(t.id) === tabKey
-      )
-      if (!docTab) return { key: tabKey, label: tabKey, title: tabKey, icon: null, content: null }
-      const name = docTab.path.split('/').pop() ?? docTab.path
-      const scope = docTab.diff?.commit
-        ? tr('提交 {short}', { short: docTab.diff.commit.short })
-        : docTab.diff?.staged
-          ? tr('已暂存')
-          : docTab.diff
-            ? tr('未暂存')
-            : null
-      const dirty = !docTab.diff && docTab.content !== docTab.savedContent
-      return {
-        key: tabKey,
-        label: scope ? `${name} · ${scope}` : name,
-        title: docTab.diff?.commit?.label ?? docTab.path,
-        dirty,
-        icon: docTab.diff ? <FileDiff className="size-4" /> : <FileText className="size-4" />,
-        content: (
-          <FileDocumentTab
-            panelKey={key}
-            tabKey={tabKey}
-            tab={docTab}
-            patch={(patch) => patchFileTabOf(key, tabKey, patch)}
-            visible={active && sideTab === tabKey}
-            app={app}
-            workspaceId={workspaceId}
-            reloadNonce={sideTabReloads[tabKey] ?? 0}
             onInsertSnippet={(snippet: EditorSnippet) => {
               if (isMobile) collapseSidePanelOf(key)
               requestAnimationFrame(() => composerRef.current?.insertSnippet(snippet))
             }}
-            onOpenInFiles={docTab.diff && !docTab.diff.deleted && key
-              ? () => openFileTabOf(key, docTab.diff?.openPath ?? docTab.path, { viewMode: 'edit' })
-              : undefined}
           />
         ),
-        onClose: () => requestCloseFileTabOf(key, tabKey),
+        onClose: () => closeSideTabOf(key, tabKey),
         onReload: () => reloadSideTab(tabKey),
         reloadMode: 'signal'
       }
     }
-    if (tabKey === 'browser') {
+    if (isBrowserTabKey(tabKey) && panel) {
+      const browserTab = panel.browserTabs.find((t) => browserTabKey(t.id) === tabKey)
+      if (!browserTab) {
+        return {
+          key: tabKey,
+          label: tr('未知标签'),
+          title: tabKey,
+          icon: null,
+          content: null,
+          onClose: () => closeSideTabOf(key, tabKey)
+        }
+      }
+      const label =
+        browserTab.title.trim() ||
+        (!browserTab.url || browserTab.url === 'about:blank' ? tr('新标签页') : browserTab.url)
       return {
         key: tabKey,
-        label: tr('浏览器'),
-        title: tr('浏览器画面'),
+        label,
+        title: browserTab.url || tr('浏览器'),
         icon: <Globe className="size-4" />,
-        /*
-         * 不传「正被看着」这类信号、也不给面板内关闭按钮：浏览器**不自动启动**了，面板里
-         * 给一颗「启动浏览器」按钮由用户点（见 `BrowserPane` 文件头）；收起面板就是关标签
-         * （标签条上的 X 一步到位），顶栏再放一颗只是重复。
-         */
-        content: <BrowserPane conversationId={conversationId ?? key} reloadNonce={sideTabReloads[tabKey] ?? 0} />,
-        onClose: () => closeSideTabOf(key, tabKey),
+        content: (
+          <BrowserPane
+            key={browserTab.id}
+            conversationId={conversationId ?? key}
+            engineTabId={browserTab.engineTabId}
+            browser={browser}
+            visible={active && sideTab === tabKey}
+            services={services}
+            workspaceId={workspaceId}
+            onInsert={() => { if (isMobile) collapseSidePanelOf(key) }}
+            onNewTab={() => {
+              pendingNewBrowserTabFocus.current = true
+              clearTimeout(pendingNewBrowserTabTimer.current)
+              pendingNewBrowserTabTimer.current = setTimeout(() => {
+                pendingNewBrowserTabFocus.current = false
+              }, 2500)
+            }}
+            sendToAI={conversationId ? (text, started) => app.send(text, undefined, started) : undefined}
+            toolsEnabled={app.browserSettings.enabled && !workspace?.remote}
+            enableTools={workspace?.remote ? undefined : () => app.saveBrowserSettings({ enabled: true })}
+            composerRef={composerRef}
+            reloadNonce={sideTabReloads[tabKey] ?? 0}
+          />
+        ),
+        onClose: async () => {
+          const last = (panel.browserTabs?.length ?? 0) <= 1
+          const target = browserTab.engineTabId ?? browser.state?.tabs[0]?.id ?? null
+          if (target !== null && browser.state) {
+            if (last) await browser.request(target, { op: 'stop' })
+            else if (browserTab.engineTabId !== null)
+              await browser.request(browserTab.engineTabId, {
+                op: 'tab',
+                action: 'close',
+                id: browserTab.engineTabId
+              })
+          }
+          patchPanelOf(key, (base) => closePanelTab(base, tabKey))
+        },
         onReload: () => reloadSideTab(tabKey),
         reloadMode: 'signal'
       }
@@ -580,15 +787,8 @@ export function ConversationTab({
   }
 
   const closeSideTabs = async (keys: string[]): Promise<void> => {
-    // Resolve all document guards before mutating tabs; each canceled document remains open.
-    const documentKeys = keys.filter((targetKey) => isFileTabKey(targetKey) || isDiffTabKey(targetKey))
-    const approvedDocuments = new Set(await askTabCloseGuards(documentKeys))
     for (const targetKey of keys) {
       const target = tabs.find((tab) => tab.key === targetKey)
-      if (documentKeys.includes(targetKey)) {
-        if (approvedDocuments.has(targetKey)) closeFileTabOf(key, targetKey)
-        continue
-      }
       await target?.onClose?.()
     }
   }
@@ -597,7 +797,7 @@ export function ConversationTab({
    * 面板级快捷键「关闭侧栏标签」（默认 Ctrl / ⌘ + Alt + W，设置 → 快捷键里可改）。
    *
    * 关的就是**正看着的那一颗**，并且走的正是它自己的 `onClose` —— 与点标签行尾那颗 ×
-   * 完全等价：终端会被 kill、脏文件要先过 `requestCloseFileTabOf` 的确认守卫。
+   * 完全等价：终端会被 kill；文件面板内未保存的标签由面板自己的关闭守卫确认。
    *
    * 与 `PanelView` 的「关闭当前标签」同一套机制（`PANEL_SCOPED_SHORTCUT_ACTIONS`：全局
    * 分发器放行、由面板自己在可见时挂 window 监听），区别是要自己多判两件事：
@@ -631,10 +831,13 @@ export function ConversationTab({
    * 快捷功能的系统能力。`openExternal` 直接用 web-host 的实现；`openPath` 没有实现
    * （浏览器碰不到本机文件系统），保留一条明确的错误而不是删掉这个动作。
    */
-  const openPath = async (path: string): Promise<{ ok: boolean; error?: string }> => ({
-    ok: false,
-    error: tr('浏览器里打不开本机路径：{path}（这个动作需要在宿主机上执行）', { path })
-  })
+  const openPath = useCallback(
+    async (path: string): Promise<{ ok: boolean; error?: string }> => ({
+      ok: false,
+      error: tr('浏览器里打不开本机路径：{path}（这个动作需要在宿主机上执行）', { path })
+    }),
+    [tr]
+  )
 
   /**
    * 多标签端 = 主区域有标签条（会话名在那儿）；手机壳是单标签模式，**没有标签条**，
@@ -643,21 +846,257 @@ export function ConversationTab({
   const tabStrip = hasPanelTabStrip()
   /**
    * 手机壳的顶栏槽位（见 `mobile-conversation-header` 的文件头）：
-   * 有槽位、且这颗标签正显示时，把**标题** portal 进顶栏（紧挨菜单按钮右侧）；
-   * 工具按钮仍留在正文里、浮在消息面板上（与 PC 的 `ViewHeader` 浮层同一套）。
+   * 有槽位、且这颗标签正显示时，把**标题** portal 进顶栏（紧挨菜单按钮右侧）。
    * 非活动标签（单标签模式下的隐藏标签）不能进槽位，否则顶栏会显示另一条会话的标题。
    */
   const mobileHeaderSlot = useMobileConversationHeaderSlot()
   const titleInHeaderBar = !tabStrip && active && mobileHeaderSlot !== null
-  /** 工具条浮在消息面板上的两种情形：PC 多标签端、手机壳（标题已挪进顶栏） */
-  const floatingTools = tabStrip || titleInHeaderBar
+  /** 标题与操作入口已经有别处显示（标签条 / 手机顶栏）：这里不用再渲染 ViewHeader */
+  const headerElsewhere = tabStrip || titleInHeaderBar
   const titleNode = listsLoading ? <Skeleton className="h-5 w-36" /> : headerTitle
   const titleHint =
     conversationId && workspace ? `${workspaceName}（${workspace.path}）` : undefined
 
+  /**
+   * 面板操作菜单（快捷功能 / 终端 / 浏览器 / 预览 / 面板开关）：登记给壳层，由标签条右端
+   * （手机壳是顶栏）那颗唯一的入口展开。数组必须引用稳定 —— 流式输出期间本组件每帧
+   * 都会重渲染，每次换新数组会让标签条跟着每一帧重渲染（见 `panel-actions.ts`）。
+   */
+  const quickActions = useMemo(
+    () => quickSnapshot?.config.quickActions ?? [],
+    [quickSnapshot]
+  )
+  const panelActions = useMemo<PanelActionItem[]>(() => {
+    const items: PanelActionItem[] = []
+    if (!hasDirectory) return items
+
+    // 快捷功能（二级菜单）：一级只占一行「快捷功能」；二级上方是已添加的快捷操作、
+    // 底部是「管理快捷功能…」（0 条时也保留管理入口，它是这个功能唯一的入口）
+    if (!isRemote) {
+      const quickItems: PanelActionItem[] = quickActions.map((action) => {
+        const Icon = QUICK_ACTION_ICONS[action.kind]
+        return {
+          id: `quick:${action.id}`,
+          label: action.label,
+          hint: action.description,
+          icon: <Icon />,
+          onSelect: () => {
+            void runQuickAction(action, {
+              workspacePath: workspace!.path,
+              runCommand: (command) => runQuickCommand(command, key, workspaceId),
+              openExternal,
+              openPath
+            }).then((error) => {
+              if (error) toast.error(tr('「{name}」执行失败：{error}', { name: action.label, error }))
+            })
+          }
+        }
+      })
+      if (quickItems.length === 0) {
+        quickItems.push({
+          id: 'quick:none',
+          label: tr('还没有快捷功能'),
+          disabled: true,
+          onSelect: () => undefined
+        })
+      }
+      quickItems.push({ kind: 'separator', id: 'sep:quick-manage' })
+      quickItems.push({
+        id: 'quick:manage',
+        label: tr('管理快捷功能…'),
+        icon: <Settings2 />,
+        onSelect: () => setQuickManageOpen(true)
+      })
+      items.push({
+        id: 'quick',
+        label: tr('快捷功能'),
+        icon: <Zap />,
+        trailing:
+          quickActions.length > 0 ? (
+            <span className="text-xs tabular-nums">{quickActions.length}</span>
+          ) : undefined,
+        children: quickItems
+      })
+    }
+
+    // 终端开关（右侧徽标 = 面板里已挂出的终端条数）
+    // 文案始终以「终端」为主语：正看着终端时点它仍然是收起（`toggleTerminalPanelOf`），
+    // 但不再跟着侧栏状态改叫「收起面板」——「收起面板」只留给最尾部那颗面板开关，
+    // 否则菜单里会出现两颗同名项（用户以为终端条数丢了）。
+    items.push({
+      id: 'terminal:toggle',
+      label:
+        terminalCount > 0
+          ? tr('终端（已开 {count} 条）', { count: terminalCount })
+          : isRemote
+            ? tr('远端终端')
+            : tr('终端'),
+      icon: <SquareTerminal />,
+      badge: terminalCount,
+      trailing:
+        terminalCount > 0 ? (
+          <span className="min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
+            {terminalCount}
+          </span>
+        ) : undefined,
+      disabled: !workspaceId,
+      onSelect: () => toggleTerminalPanelOf(key)
+    })
+
+    // 选择终端（二级菜单，与 Git 分支选择器同款钻入）：紧跟终端开关下方；
+    // 远端工作区只有一种终端（SSH 到那台主机），没有可选项
+    if (!isRemote) {
+      const shells: PanelActionItem[] = []
+      if (containerPreview) {
+        shells.push({
+          id: 'terminal:container',
+          label: tr('容器终端'),
+          icon: <Box />,
+          trailing: activeTerminalIsContainer ? <Check /> : undefined,
+          disabled: !workspaceId,
+          onSelect: () => {
+            if (workspaceId) openTerminalTabOf(key, null, { workspaceId })
+          }
+        })
+      }
+      if (terminalShells && terminalShells.shells.length > 0) {
+        for (const shell of terminalShells.shells) {
+          shells.push({
+            id: `terminal:shell:${shell.id}`,
+            label: shell.name,
+            trailing: shell.id === checkedShellId ? <Check /> : undefined,
+            onSelect: () => {
+              // 选谁就记住谁：下次（任何会话的）新终端都用它。
+              setTerminalShell(shell.id)
+              openTerminalTabOf(key, shell.id)
+            }
+          })
+        }
+      } else {
+        shells.push({
+          id: 'terminal:shells-empty',
+          label: terminalShells ? tr('没有检测到可选的终端') : tr('正在检测终端…'),
+          disabled: true,
+          onSelect: () => undefined
+        })
+      }
+      const currentShell = activeTerminalIsContainer
+        ? tr('容器终端')
+        : terminalShells?.shells.find((shell) => shell.id === checkedShellId)?.name
+      if (cliAgentsSnapshot !== undefined) {
+        const agentItems: PanelActionItem[] = cliAgents
+          .filter((agent) => agent.installed !== false)
+          .map((agent) => ({
+            id: `terminal:agent:${agent.id}`,
+            label: agent.name,
+            hint: agent.description,
+            disabled: !workspaceId,
+            onSelect: () => {
+              if (workspaceId) openTerminalTabOf(key, null, undefined, agent.id)
+            }
+          }))
+        if (agentItems.length === 0) {
+          agentItems.push({
+            id: 'terminal:agents-empty',
+            label: tr('未安装'),
+            disabled: true,
+            onSelect: () => undefined
+          })
+        }
+        items.push({
+          id: 'terminal:agents',
+          label: tr('运行 CLI Agent'),
+          icon: <Bot />,
+          disabled: !workspaceId,
+          children: agentItems
+        })
+      }
+      items.push({
+        id: 'terminal:shells',
+        label: tr('选择终端'),
+        icon: <Terminal />,
+        trailing: currentShell ? (
+          <span className="max-w-[88px] truncate text-xs">{currentShell}</span>
+        ) : undefined,
+        children: shells
+      })
+    }
+
+    if (!isRemote) {
+      items.push({
+        id: 'browser',
+        label: tr('浏览器'),
+        icon: <Globe />,
+        badge: browserCount,
+        trailing:
+          browserCount > 0 ? (
+            <span className="min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
+              {browserCount}
+            </span>
+          ) : undefined,
+        disabled: !workspaceId,
+        onSelect: () => openBrowserTabOf(key)
+      })
+    }
+    if (containerPreview) {
+      items.push({
+        id: 'preview',
+        label: sideTab === 'preview' ? tr('收起预览') : tr('预览（容器页面）'),
+        icon: <MonitorPlay />,
+        disabled: !workspaceId,
+        onSelect: () => toggleSideTabOf(key, 'preview')
+      })
+    }
+    // 展开 / 收起面板：固定放最尾部
+    if (tabKeys.length > 0) {
+      items.push({
+        id: 'panel:toggle',
+        label: sideTab !== null ? tr('收起面板') : tr('展开面板'),
+        icon: sideTab !== null ? <PanelRightClose /> : <PanelRightOpen />,
+        badge: mountedPanelCount,
+        trailing:
+          mountedPanelCount > 0 ? (
+            <span className="min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
+              {mountedPanelCount}
+            </span>
+          ) : undefined,
+        onSelect: () => toggleSidePanelOf(key)
+      })
+    }
+    return items
+  }, [
+    activeTerminalIsContainer,
+    browserCount,
+    checkedShellId,
+    cliAgents,
+    cliAgentsSnapshot,
+    containerPreview,
+    hasDirectory,
+    isRemote,
+    key,
+    mountedPanelCount,
+    openBrowserTabOf,
+    openPath,
+    openTerminalTabOf,
+    quickActions,
+    runQuickCommand,
+    setQuickManageOpen,
+    sideTab,
+    tabKeys.length,
+    terminalCount,
+    terminalShells,
+    toggleSidePanelOf,
+    toggleSideTabOf,
+    toggleTerminalPanelOf,
+    tr,
+    workspace?.path,
+    workspaceId
+  ])
+  useRegisterPanelActions(key, panelActions)
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
-      {/* 标题进顶栏：这里只送一段文字，`ViewHeader` 的工具按钮不跟着走 */}
+      {/* 标题进顶栏：这里只送一段文字 */}
       {titleInHeaderBar && mobileHeaderSlot
         ? createPortal(
             <div className="min-w-0 truncate text-sm font-medium" title={titleHint}>
@@ -666,239 +1105,21 @@ export function ConversationTab({
             mobileHeaderSlot
           )
         : null}
-      {/* 内容区：左边对话、右边多标签面板；工具条在对话列里（见文件头） */}
+      {/* 内容区：左边对话、右边多标签面板 */}
       <div ref={contentRef} className="relative flex min-h-0 flex-1">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {!headerElsewhere && (
             <ViewHeader
-              overlay={floatingTools}
-              className={floatingTools ? 'absolute inset-x-0 top-0 z-20' : undefined}
-            /* 会话名在标签条上 / 手机顶栏槽位里；只有「不在手机壳的单标签端」（扩展侧栏）
-               才把名字留在这条工具条里。 */
-            title={floatingTools ? null : titleNode}
-            titleHint={floatingTools ? undefined : titleHint}
-            /* 分支与文件入口集中在 composer 下方状态条，顶栏只留工具。 */
-            trailing={
-              <>
-                {hasDirectory && !isRemote && (
-                  /* ⚡ 快捷功能：**始终渲染**（0 条时也是唯一入口），增删改在它下拉的最底部 */
-                  <WorkspaceQuickActions
-                    workspaceId={workspaceId}
-                    workspacePath={workspace!.path}
-                    actions={quickSnapshot?.config.quickActions ?? []}
-                    onRunCommand={(command) => runQuickCommand(command, key, workspaceId)}
-                    onOpenExternal={openExternal}
-                    onOpenPath={openPath}
-                    onManage={() => setQuickManageOpen(true)}
-                  />
-                )}
-                {hasDirectory && (
-                  /* 分裂按钮：左半开/收终端，右半箭头弹 shell 菜单 —— 选一项就新开一条终端。
-                     徽章挂在整组右上角（不是左半按钮上）：挂左半会被紧挨着的下拉按钮盖住一半。 */
-                  <div className="relative flex items-center">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={cn(
-                            'relative h-7! w-8! p-0!',
-                            // 远端工作区只有一种终端（SSH 到那台主机），没有 shell 可选，
-                            // 右侧箭头下拉不渲染 —— 这一颗就按整颗按钮的圆角收口
-                            isRemote ? undefined : 'rounded-r-none border-r-0',
-                            isTerminalTabKey(sideTab) ? 'text-primary' : undefined
-                          )}
-                          aria-label={isRemote ? tr('远端终端') : tr('终端')}
-                          disabled={!workspaceId}
-                          onClick={() => toggleTerminalPanelOf(key)}
-                        >
-                          <SquareTerminal className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">
-                        {isTerminalTabKey(sideTab)
-                          ? tr('收起面板')
-                          : terminalCount > 0
-                            ? tr('终端（已开 {count} 条）', { count: terminalCount })
-                            : isRemote
-                              ? tr('远端终端')
-                              : tr('终端')}
-                      </TooltipContent>
-                    </Tooltip>
-                    {/*
-                      远端工作区下拉整块不渲染：能选的只有「本机 shell」和「容器终端」，
-                      两者都连不到远端主机；那颗主按钮已经开的是 SSH 终端。
-                    */}
-                    {!isRemote && (
-                      <DropdownMenu>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="outline"
-                                className="h-7! w-5! rounded-l-none p-0! data-popup-open:bg-accent"
-                                aria-label={tr('选择终端')}
-                                disabled={!workspaceId}
-                              >
-                                <ChevronDown className="size-3.5" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">{tr('选择终端')}</TooltipContent>
-                        </Tooltip>
-                        <DropdownMenuContent
-                          align="end"
-                          className="w-48"
-                          /* 选完 shell 焦点别弹回工具栏按钮：终端面板打开时会自己 focus */
-                          finalFocus={false}
-                        >
-                          <DropdownMenuLabel className="text-xs text-muted-foreground">{tr('选择终端')}</DropdownMenuLabel>
-                          {/*
-                            容器型项目才有这一项：开的是容器内的终端（服务端 `docker exec`），
-                            不是宿主 shell。放最上面 —— 这类项目里它是常用项，宿主 shell 是例外。
-                          */}
-                          {containerPreview && (
-                            <>
-                              <DropdownMenuItem
-                                onSelect={() =>
-                                  workspaceId && openTerminalTabOf(key, null, { workspaceId })
-                                }
-                              >
-                                <Box className="size-3.5" />
-                                <span className="truncate">{tr('容器终端')}</span>
-                                {activeTerminalIsContainer && <Check className="ml-auto size-3.5" />}
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                            </>
-                          )}
-                          {terminalShells && terminalShells.shells.length > 0 ? (
-                            terminalShells.shells.map((shell) => (
-                              <DropdownMenuItem
-                                key={shell.id}
-                                onSelect={() => {
-                                  // 选谁就记住谁：下次（任何会话的）新终端都用它。
-                                  // 显式默认终端设置已去掉，偏好就靠这一次选择累积。
-                                  setTerminalShell(shell.id)
-                                  openTerminalTabOf(key, shell.id)
-                                }}
-                              >
-                                <span className="truncate">{shell.name}</span>
-                                {shell.id === checkedShellId && <Check className="ml-auto size-3.5" />}
-                              </DropdownMenuItem>
-                            ))
-                          ) : (
-                            <DropdownMenuItem disabled className="text-xs text-muted-foreground">
-                              {terminalShells ? tr('没有检测到可选的终端') : tr('正在检测终端…')}
-                            </DropdownMenuItem>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    {/* 面板里开着几条终端：收起面板时才知道「回去」有几条。挂在整组右上角，
-                        `z-10` 保证不被紧挨着的下拉按钮压住。 */}
-                    {terminalCount > 0 && (
-                      <span className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 min-w-4 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
-                        {terminalCount}
-                      </span>
-                    )}
-                  </div>
-                )}
-                {/*
-                  浏览器画面：Agent 调 `browser_*` 时会自动挂出来（见 `app-shell` 的
-                  `browser-active`），这颗按钮是「收起来之后想再看一眼」的**手动入口** ——
-                  与 Agent 共用同一个浏览器，面板里能自己点、自己输地址（见 `BrowserPane`）。
-
-                  ⚠️ 只在真实会话里给：草稿标签没有会话，面板会连到一个不存在的
-                  `agent-browser:` 会话（只显示「浏览器未启动」）。发出第一条消息后标签指向
-                  真实会话，按钮自然出现。
-
-                  ⚠️ ACP 会话不给：运行的是外部 Agent，`browser_*` 那套工具它根本用不上，
-                  这颗入口点开只会是个永远「未启动」的空面板。
-                */}
-                {conversationId && !isAcpConversation && !isRemote && (
-                  <div className="hidden sm:flex">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={cn('h-7! w-8! p-0!', sideTab === 'browser' && 'text-primary')}
-                          aria-label={tr('浏览器')}
-                          disabled={!workspaceId}
-                          onClick={() => toggleSideTabOf(key, 'browser')}
-                        >
-                          <Globe className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">
-                        {sideTab === 'browser' ? tr('收起面板') : tr('浏览器画面')}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                )}
-                {/* 容器型项目才有「预览」：在会话面板里直接看容器跑起来的页面。
-                    桌面端是 `<webview>`（不受 X-Frame-Options 限制），web / 手机端退回 iframe。 */}
-                {containerPreview && (
-                  <div className="hidden sm:flex">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={cn('h-7! w-8! p-0!', sideTab === 'preview' && 'text-primary')}
-                          aria-label={tr('预览')}
-                          disabled={!workspaceId}
-                          onClick={() => toggleSideTabOf(key, 'preview')}
-                        >
-                          <MonitorPlay className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">
-                        {sideTab === 'preview' ? tr('收起面板') : tr('预览（容器页面）')}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                )}
-                {/* 「门」按钮：不挂新标签，只开关面板 */}
-                {hasDirectory && tabKeys.length > 0 && (
-                  <div className="hidden sm:flex">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={cn('h-7! w-8! p-0!', sideTab !== null && 'text-primary')}
-                          aria-label={tr('展开/收起面板')}
-                          aria-pressed={sideTab !== null}
-                          onClick={() => toggleSidePanelOf(key)}
-                        >
-                          {sideTab !== null ? (
-                            <PanelRightClose className="size-4" />
-                          ) : (
-                            <PanelRightOpen className="size-4" />
-                          )}
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">
-                        {sideTab !== null ? tr('收起面板') : tr('展开面板')}
-                      </TooltipContent>
-                    </Tooltip>
-                  </div>
-                )}
-                {/* 手机顶栏的溢出菜单：预览 / 浏览器 / 面板开关。
-                    文件与 Git 统一从 composer 下方状态条进入。 */}
-                {hasDirectory && (
-                  <MobilePanelMenu
-                    sideTab={sideTab}
-                    /* 一个标签都没挂出来时没有「展开面板」可展开 —— 桌面那颗按钮是这么判的，
-                       菜单里的这一项也得跟着判，否则手机上会出现一颗点开没反应的开关。 */
-                    canExpandPanel={tabKeys.length > 0}
-                    showPreview={containerPreview}
-                    showBrowser={!isRemote && !!conversationId && !isAcpConversation}
-                    onTogglePreview={() => toggleSideTabOf(key, 'preview')}
-                    onToggleBrowser={() => toggleSideTabOf(key, 'browser')}
-                    onTogglePanel={() => toggleSidePanelOf(key)}
-                  />
-                )}
-              </>
-            }
+              title={titleNode}
+              titleHint={titleHint}
+              trailing={<PanelActionsMenu tabKey={key} />}
             />
-          <ChatPanel app={app} panelKey={key} draftKey={app.chatDraftScope} composerRef={composerRef} />
+          )}
+          <StreamdownCodeRunProvider
+            onRunCommand={hasDirectory && !isRemote ? runCodeCommand : null}
+          >
+            <ChatPanel app={app} panelKey={key} draftKey={app.chatDraftScope} composerRef={composerRef} active={active} />
+          </StreamdownCodeRunProvider>
         </div>
         <SidePanel
           open={sideTab !== null && tabs.length > 0}

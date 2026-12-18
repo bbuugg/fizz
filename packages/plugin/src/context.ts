@@ -253,8 +253,8 @@ export class Context {
    * 会话证据源（`ctx.conversation`）：只有**正在跑的一轮对话**才提供。
    *
    * 给的是当前会话可回溯的原始证据（压缩前的历史 + 本轮已发生的工具过程），只读、
-   * 不能按会话 id 取别处的东西。内置插件 `plugins/conversation-history` 靠它实现
-   * `history_search` / `history_read`。
+   * 不能按会话 id 取别处的东西。内置历史 MCP 使用同一证据源实现
+   * `read_handoff_history`。
    *
    * 没提供时这里抛错（与 tools / workspace 同款）：设置页 inspect、长驻 context
    * 都不在某一轮里，想用它的那一半请写 `ctx.inject(['conversation', ...], …)`。

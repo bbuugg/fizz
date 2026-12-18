@@ -20,8 +20,7 @@ type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }> & {
 
 /**
  * 剥开工具结果的包装。结果在不同位置形状不同（回填在 tool-call 上的可能是字符串、
- * 也可能是 `{output: …}`），逐层剥到最里层 —— 与 `lib/tool-actions.ts` 的
- * `extractTargets` 同一套口径，别再写第二套。
+ * 也可能是 `{output: …}`），逐层剥到最里层。
  */
 function unwrapToolOutput(output: unknown): unknown {
   let candidate = output

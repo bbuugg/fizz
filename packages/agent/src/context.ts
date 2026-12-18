@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { DEFAULT_CONTEXT_WINDOW } from '@fizz/contracts/types'
 import type { AiModelConfig } from '@fizz/contracts/types'
 import type { ModelMessage } from 'ai'
+import { toolOutputFiles, toolOutputText } from './tool-output'
 
 /**
  * pi 的 `calculateContextTokens`（`core/compaction/compaction.ts`）：把一条助手消息的
@@ -111,17 +112,6 @@ export function estimateTokens(text: string): number {
 /** 一张图按 1200 token 估（pi 的 `ESTIMATED_IMAGE_CHARS = 4800` 字符 ÷ 4） */
 const ESTIMATED_IMAGE_TOKENS = 1200
 
-/** 工具结果的文本值（AI SDK 的 `output` 有 text / json / error-text 几种形状） */
-function toolOutputText(output: unknown): string {
-  if (typeof output === 'string') return output
-  if (output && typeof output === 'object') {
-    const o = output as { type?: string; value?: unknown }
-    if ((o.type === 'text' || o.type === 'error-text') && typeof o.value === 'string') return o.value
-    if (o.type === 'json') return JSON.stringify(o.value ?? null)
-  }
-  return output === undefined ? '' : JSON.stringify(output)
-}
-
 /**
  * 一条消息的 token 数，口径对齐 pi 的 `estimateTokens`（哪些部分算、哪些不算）：
  * 正文 + 思考 + toolCall 的 `name` 与 `JSON.stringify(arguments)` + 工具结果正文；
@@ -145,6 +135,9 @@ function estimateMessageTokens(m: ModelMessage): number {
       case 'image':
         tokens += ESTIMATED_IMAGE_TOKENS
         break
+      case 'file':
+        if (String(part.mediaType ?? '').startsWith('image/')) tokens += ESTIMATED_IMAGE_TOKENS
+        break
       case 'tool-call':
         tokens += estimateTokens(
           String(part.toolName ?? '') + JSON.stringify(part.input ?? {})
@@ -152,6 +145,7 @@ function estimateMessageTokens(m: ModelMessage): number {
         break
       case 'tool-result':
         tokens += estimateTokens(toolOutputText(part.output))
+        tokens += toolOutputFiles(part.output).filter(file => /^image(?:\/|$)/.test(file.mediaType)).length * ESTIMATED_IMAGE_TOKENS
         break
       default:
         break
@@ -265,8 +259,22 @@ export async function estimateBaseTokens(
   tools: Record<string, unknown>
 ): Promise<number> {
   let total = estimateTokens(instructions)
-  for (const tool of Object.values(tools)) total += estimateTokens(await toolToText(tool))
+  for (const tool of Object.values(tools)) {
+    // 渐进加载（内置插件 mcp-tool-search / AI SDK deferLoading）：这些工具的 schema 本轮
+    // 默认不下发，由 tool_call 分发执行。算进来会让圆环虚高。
+    if (isDeferredTool(tool)) continue
+    total += estimateTokens(await toolToText(tool))
+  }
   return total
+}
+
+/** AI SDK 的 `deferLoading: true`：工具定义默认不随请求下发 */
+function isDeferredTool(tool: unknown): boolean {
+  return (
+    !!tool &&
+    typeof tool === 'object' &&
+    (tool as { deferLoading?: unknown }).deferLoading === true
+  )
 }
 
 /**

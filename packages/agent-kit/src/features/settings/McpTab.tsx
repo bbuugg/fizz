@@ -5,9 +5,7 @@
  * 三种传输方式：`stdio`（本地子进程，填命令 / 参数 / 环境变量）、`http`（Streamable HTTP，
  * 填地址 / 请求头）、`sse`（旧版 HTTP+SSE，服务端还在用时选它）。表单按方式换字段。
  *
- * ⚠️ 这里**没有启用 / 停用开关**：是否启用是**会话级**的选择 —— 每个会话在
- * `ChatPanel` 输入框上方的工具条里自己挑要用哪几个（McpSelect），选中的才注入工具集。
- * 本页只回答「配了什么」。
+ * 内置会话历史回溯在此全局授权。外部服务由会话工具条（McpSelect）选择。
  *
  * 「看工具」入口只保留每个 server 自己的按钮（扳手图标）：连它一个、列出它提供的工具
  * （服务端列完就断开它），工具清单以 Dialog 呈现。
@@ -15,7 +13,10 @@
  * 编辑复用新增那个表单弹窗：同一个 POST 路由，带 id 即更新、不带即新建
  * （服务端 `saveMcpServer` 约定，见 packages/workspace/src/domain.ts）。
  */
-import { useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { toast } from 'sonner'
+import { Switch } from '@fizz/ui/switch'
+import type { HistoryMcpSettings } from '@fizz/contracts/types'
 import { Loader2, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
@@ -35,18 +36,69 @@ import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDe
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-// 只引 `/types` 子路径：这三个是纯函数，`@fizz/mcp` 根入口会把 MCP SDK 拖进浏览器产物
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { openExternal } from '@fizz/agent-client/web-host'
+// 只引 `/types` 子路径：这些是纯函数，`@fizz/mcp` 根入口会把 MCP SDK 拖进浏览器产物
 import {
   isStdioMcpServer,
   mcpServerSummary,
   normalizeMcpTransport,
-  type McpServerConfig,
+  type McpAuthMode,
+  type McpServerInput,
+  type McpServerView,
   type McpToolInfo,
   type McpTransport
 } from '@fizz/mcp/types'
 
 /** 某个 server 的工具探测状态：还没问 / 正在问 / 结果 */
 type ToolsState = { infos: McpToolInfo[]; errors: string[] } | 'loading'
+
+function HistoryMcp({ api }: Pick<AgentApp, 'api'>) {
+  const tr = useT()
+  const id = useId()
+  const [settings, setSettings] = useState<HistoryMcpSettings>()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    setSettings(undefined)
+    setFailed(false)
+    api?.getHistoryMcp().then(value => { if (active) setSettings(value) }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [api])
+  const update = async (key: keyof HistoryMcpSettings, checked: boolean) => {
+    if (!api || !settings || saving) return
+    setSaving(true)
+    try {
+      setSettings(await api.saveHistoryMcp({ [key]: checked }))
+    } catch {
+      toast.error(tr('保存历史回溯设置失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <fieldset className="space-y-2 rounded-md border p-3">
+    <legend className="px-1 text-sm font-medium">{tr('会话历史回溯')}</legend>
+    <p className="text-xs text-muted-foreground">{tr('内置 MCP · 在当前会话中搜索消息、分页读取工具记录。')}</p>
+    {failed && <p role="alert" className="text-xs text-destructive">{tr('无法加载历史回溯设置')}</p>}
+    {(['builtin', 'acp'] as const).map(key => <div key={key} className="flex items-center gap-3">
+      <div className="flex-1">
+        <label htmlFor={`${id}-${key}`} className="text-sm text-foreground">{key === 'builtin' ? tr('内置 Agent（含容器）') : tr('外部 Agent（ACP）')}</label>
+        {key === 'acp' && <p id={`${id}-hint`} className="text-xs text-muted-foreground">{tr('允许支持 HTTP MCP 的外部 Agent 读取本轮之前的对话和工具记录，内容可能发送给其模型服务商。')}</p>}
+      </div>
+      <Switch id={`${id}-${key}`} aria-describedby={key === 'acp' ? `${id}-hint` : undefined}
+        checked={settings?.[key] ?? false} disabled={!settings || saving} onCheckedChange={checked => void update(key, checked)} />
+    </div>)}
+    {settings?.acp && <div className="flex items-center gap-3 border-t pt-2">
+      <div className="flex-1">
+        <label className="text-sm text-foreground" htmlFor={`${id}-scope`}>{tr('仅本次交接')}</label>
+        <p id={`${id}-scope-hint`} className="text-xs text-muted-foreground">{tr('只允许回查本轮交接区间内的消息。没有新增交接时不可回查。')}</p>
+      </div>
+      <Switch id={`${id}-scope`} aria-describedby={`${id}-scope-hint`} checked={!!settings.incrementalOnly}
+        disabled={saving} onCheckedChange={checked => void update('incrementalOnly', checked)} />
+    </div>}
+  </fieldset>
+}
 
 export function McpTab({ app }: { app: AgentApp }) {
   const tr = useT()
@@ -56,17 +108,58 @@ export function McpTab({ app }: { app: AgentApp }) {
   const [mcpName, setMcpName] = useState('')
   /** 当前选的传输方式（决定表单显示命令组还是地址组）；存量配置没有这一项 = stdio */
   const [mcpTransport, setMcpTransport] = useState<McpTransport>('stdio')
+  /** `http` / `sse` 的鉴权方式：无鉴权（静态请求头）或 OAuth */
+  const [mcpAuth, setMcpAuth] = useState<McpAuthMode>('none')
   const [mcpCommand, setMcpCommand] = useState('')
   const [mcpArgs, setMcpArgs] = useState('')
   const [mcpEnv, setMcpEnv] = useState('')
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpHeaders, setMcpHeaders] = useState('')
+  /** 正在发起授权 / 注销（按钮防连点） */
+  const [oauthBusy, setOauthBusy] = useState(false)
+  /** 已打开浏览器、正在等回调的 server id（轮询授权状态） */
+  const [oauthPendingId, setOauthPendingId] = useState<string | null>(null)
   /** 正在展示工具清单的 server id（Dialog，同时只开一个） */
   const [toolsServerId, setToolsServerId] = useState<string | null>(null)
   /** server id → 它自己的工具（按需拉，拉过就留着） */
   const [tools, setTools] = useState<Record<string, ToolsState>>({})
   /** 待确认删除的 MCP server（二次确认弹窗；null = 关着） */
-  const [deleteTarget, setDeleteTarget] = useState<McpServerConfig | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<McpServerView | null>(null)
+  const api = app.api
+  const refresh = app.refresh
+
+  // 浏览器里授权完成后轮询状态：变为已授权就刷新清单（WS 断线时的兜底，正常也会被快照推到）
+  useEffect(() => {
+    if (!oauthPendingId || !api) return
+    let active = true
+    const deadline = Date.now() + 5 * 60 * 1000
+    const timer = setInterval(() => {
+      if (!active) return
+      if (Date.now() > deadline) {
+        active = false
+        clearInterval(timer)
+        setOauthPendingId(null)
+        void api.cancelMcpOAuth(oauthPendingId).catch(() => undefined)
+        return
+      }
+      void api
+        .getMcpOAuthStatus(oauthPendingId)
+        .then((status) => {
+          if (!active || !status.authorized) return
+          active = false
+          clearInterval(timer)
+          setOauthPendingId(null)
+          toast.success(tr('OAuth 授权成功'))
+          void refresh()
+        })
+        .catch(() => undefined)
+    }, 2000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+    // ⚠️ app 每次渲染都是新对象，不能进依赖；api / refresh 是稳定引用
+  }, [oauthPendingId, api, refresh])
 
   /** 连一个 server 列它的工具（服务端连上、列完、断开） */
   const loadTools = async (id: string): Promise<void> => {
@@ -93,6 +186,7 @@ export function McpTab({ app }: { app: AgentApp }) {
   const resetMcpDraft = (): void => {
     setMcpName('')
     setMcpTransport('stdio')
+    setMcpAuth('none')
     setMcpCommand('')
     setMcpArgs('')
     setMcpEnv('')
@@ -100,11 +194,131 @@ export function McpTab({ app }: { app: AgentApp }) {
     setMcpHeaders('')
   }
 
+  /**
+   * 把表单当前内容组装成保存入参（非法时返回 null）。
+   * 保存与「未保存直接点去授权」共用同一份，避免两条路字段拼装跑偏。
+   */
+  const buildMcpInput = (): McpServerInput | null => {
+    const stdio = mcpTransport === 'stdio'
+    const env = parseKvLines(mcpEnv)
+    const headers = parseKvLines(mcpHeaders)
+    // 两条校验各管各的：stdio 缺命令 / http·sse 缺地址，其余字段一概不发过去
+    if (stdio ? !mcpCommand.trim() : !mcpUrl.trim()) return null
+    const editing = editingId ? app.mcpServers.find((s) => s.id === editingId) : undefined
+    return {
+      ...(editing ? { id: editing.id } : {}),
+      // 名称留空就拿「命令 / 地址」顶上，总得有个能认出来的标题
+      name: mcpName.trim() || (stdio ? mcpCommand.trim() : mcpUrl.trim()),
+      transport: mcpTransport,
+      ...(stdio
+        ? {
+            command: mcpCommand.trim(),
+            args: parseCommandArgs(mcpArgs),
+            ...(Object.keys(env).length ? { env } : {})
+          }
+        : {
+            url: mcpUrl.trim(),
+            ...(mcpAuth === 'none' && Object.keys(headers).length ? { headers } : {}),
+            ...(mcpAuth === 'oauth' ? { auth: 'oauth' as const } : {})
+          })
+    }
+  }
+
+  /** 丢掉某个 server 的工具清单缓存（目标改了 / 重新保存后） */
+  const dropToolsCache = (serverId: string): void => {
+    setTools((prev) => {
+      if (!(serverId in prev)) return prev
+      const next = { ...prev }
+      delete next[serverId]
+      return next
+    })
+  }
+
+  /**
+   * 自动保存表单（发起 OAuth 前用）：新建时拿到 id 并切到编辑态，保持弹窗打开。
+   * 失败时返回 null（错误由 store 统一记录）。
+   */
+  const persistMcpDraft = async (): Promise<McpServerView | null> => {
+    const input = buildMcpInput()
+    if (!input) return null
+    const saved = await app.saveMcpServer(input)
+    if (!saved) return null
+    setEditingId(saved.id)
+    dropToolsCache(saved.id)
+    return saved
+  }
+
+  /** 发起 OAuth：表单还没保存过就先自动保存；拿到授权链接后打开系统浏览器并等待回调 */
+  const authorize = async (): Promise<void> => {
+    if (oauthBusy) return
+    setOauthBusy(true)
+    try {
+      if (!mcpUrl.trim()) {
+        toast.error(tr('请先填写服务地址'))
+        return
+      }
+      let target = oauthTarget
+      let force = !!target?.oauth?.authorized || !!target?.oauth?.needsReauth
+      if (!target) {
+        const saved = await persistMcpDraft()
+        if (!saved) {
+          toast.error(tr('保存 MCP 设置失败'))
+          return
+        }
+        target = saved
+        // 刚自动保存：新配置没有旧 token（换了地址时服务端也已清掉旧授权）
+        force = false
+      }
+      const result = await app.startMcpOAuth(target.id, force)
+      if (result.authorized) {
+        toast.success(tr('OAuth 授权成功'))
+        await app.refresh()
+        return
+      }
+      if (!result.authorizationUrl) {
+        toast.error(tr('未获取到授权链接'))
+        return
+      }
+      const opened = await openExternal(result.authorizationUrl)
+      if (!opened.ok) {
+        toast.error(opened.error ?? tr('无法打开浏览器'))
+        return
+      }
+      setOauthPendingId(target.id)
+      toast.message(tr('请在浏览器中完成授权'))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setOauthBusy(false)
+    }
+  }
+
+  /** 取消等待中的 OAuth：立刻停止轮询并清掉服务端待办 state（旧回调再来按失效拒绝） */
+  const cancelOAuth = (serverId: string): void => {
+    setOauthPendingId((prev) => (prev === serverId ? null : prev))
+    void app.cancelMcpOAuth(serverId).catch(() => undefined)
+  }
+
+  /** 注销 OAuth：清掉 token 与客户端注册信息 */
+  const revokeOAuth = async (serverId: string): Promise<void> => {
+    if (oauthBusy) return
+    setOauthBusy(true)
+    try {
+      if (await app.revokeMcpOAuth(serverId)) {
+        setOauthPendingId((prev) => (prev === serverId ? null : prev))
+        toast.success(tr('已注销 OAuth 授权'))
+      }
+    } finally {
+      setOauthBusy(false)
+    }
+  }
+
   /** 打开表单弹窗：给了 `server` 就是编辑（预填它当前的配置），不给就是新增（空表单） */
-  const openMcpForm = (server?: McpServerConfig): void => {
+  const openMcpForm = (server?: McpServerView): void => {
     setEditingId(server?.id ?? null)
     setMcpName(server?.name ?? '')
     setMcpTransport(normalizeMcpTransport(server?.transport))
+    setMcpAuth(server?.auth === 'oauth' ? 'oauth' : 'none')
     setMcpCommand(server?.command ?? '')
     setMcpArgs(formatCommandArgs(server?.args ?? []))
     setMcpEnv(formatKvLines(server?.env))
@@ -126,47 +340,47 @@ export function McpTab({ app }: { app: AgentApp }) {
    * 配置本身只有「配了什么」这一层含义。
    */
   const saveMcpServer = async (): Promise<void> => {
-    const stdio = mcpTransport === 'stdio'
-    const env = parseKvLines(mcpEnv)
-    const headers = parseKvLines(mcpHeaders)
-    // 两条校验各管各的：stdio 缺命令 / http·sse 缺地址，其余字段一概不发过去
-    if (stdio ? !mcpCommand.trim() : !mcpUrl.trim()) return
-    const editing = editingId ? app.mcpServers.find((s) => s.id === editingId) : undefined
-    const ok = await app.saveMcpServer({
-      ...(editing ? { id: editing.id } : {}),
-      // 名称留空就拿「命令 / 地址」顶上，总得有个能认出来的标题
-      name: mcpName.trim() || (stdio ? mcpCommand.trim() : mcpUrl.trim()),
-      transport: mcpTransport,
-      ...(stdio
-        ? {
-            command: mcpCommand.trim(),
-            args: parseCommandArgs(mcpArgs),
-            ...(Object.keys(env).length ? { env } : {})
-          }
-        : {
-            url: mcpUrl.trim(),
-            ...(Object.keys(headers).length ? { headers } : {})
-          })
-    })
-    if (ok) {
-      closeMcpForm()
-      resetMcpDraft()
-      // 目标改了（命令 / 地址），之前探到的工具清单就作废了：丢掉缓存，下次点「工具」重新拉
-      if (editing) {
-        setTools((prev) => {
-          const next = { ...prev }
-          delete next[editing.id]
-          return next
-        })
-      }
-    }
+    const input = buildMcpInput()
+    if (!input) return
+    const saved = await app.saveMcpServer(input)
+    if (!saved) return
+    closeMcpForm()
+    resetMcpDraft()
+    // 目标改了（命令 / 地址），之前探到的工具清单就作废了：丢掉缓存，下次点「工具」重新拉
+    dropToolsCache(saved.id)
+    if (editingId) dropToolsCache(editingId)
   }
 
   const toolsServer = app.mcpServers.find((s) => s.id === toolsServerId) ?? null
   const toolsProbe = toolsServerId ? tools[toolsServerId] : undefined
+  /** 表单里当前指向的、已保存且可发起 OAuth 的 server（改了地址 / 方式就等保存后再授权） */
+  const editingServer = editingId ? app.mcpServers.find((s) => s.id === editingId) : undefined
+  const oauthTarget =
+    editingServer &&
+    editingServer.auth === 'oauth' &&
+    mcpAuth === 'oauth' &&
+    mcpTransport !== 'stdio' &&
+    normalizeMcpTransport(editingServer.transport) === mcpTransport &&
+    (editingServer.url ?? '').trim() === mcpUrl.trim()
+      ? editingServer
+      : null
+  const oauthStatusText = (server: McpServerView): string =>
+    oauthPendingId === server.id
+      ? tr('正在等待浏览器授权…')
+      : server.oauth?.authorized
+        ? tr('OAuth 已授权')
+        : server.oauth?.needsReauth
+          ? tr('OAuth 需重新授权')
+          : tr('OAuth 未授权')
+  /** 当前表单正在等待回调的 server id（自动保存后 editingId 已指向新 server） */
+  const waitingOAuthId =
+    oauthPendingId && (oauthPendingId === oauthTarget?.id || oauthPendingId === editingId)
+      ? oauthPendingId
+      : null
 
   return (
     <div className="space-y-3">
+      <HistoryMcp api={app.api} />
       <p className="text-xs leading-4 text-muted-foreground">
         {tr('在输入框上方工具条里按会话启用')}
       </p>
@@ -180,6 +394,25 @@ export function McpTab({ app }: { app: AgentApp }) {
                 {!isStdioMcpServer(server) && (
                   <Badge variant="outline" className="h-4 shrink-0 px-1 text-[0.625rem]">
                     {server.transport}
+                  </Badge>
+                )}
+                {server.auth === 'oauth' && (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      'h-4 shrink-0 px-1 text-[0.625rem]',
+                      server.oauth?.authorized
+                        ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                        : server.oauth?.needsReauth
+                          ? 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                          : 'text-muted-foreground'
+                    )}
+                  >
+                    {server.oauth?.authorized
+                      ? tr('OAuth 已授权')
+                      : server.oauth?.needsReauth
+                        ? tr('OAuth 需重新授权')
+                        : tr('OAuth 未授权')}
                   </Badge>
                 )}
                 <div className="truncate font-mono text-xs text-muted-foreground">
@@ -223,7 +456,7 @@ export function McpTab({ app }: { app: AgentApp }) {
 
       {app.mcpServers.length === 0 && (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          {tr('还没有 MCP server。')}
+          {tr('还没有外部 MCP server。')}
         </p>
       )}
 
@@ -321,13 +554,76 @@ export function McpTab({ app }: { app: AgentApp }) {
                   value={mcpUrl}
                   onChange={(e) => setMcpUrl(e.target.value)}
                 />
-                <Textarea
-                  variant="muted"
-                  rows={3}
-                  placeholder={tr('请求头（K=V 每行一个，可留空）') + '\nAuthorization=Bearer ...'}
-                  value={mcpHeaders}
-                  onChange={(e) => setMcpHeaders(e.target.value)}
-                />
+                <div className="min-w-0 space-y-2">
+                  <Segmented
+                    ariaLabel={tr('授权方式')}
+                    fullWidth
+                    value={mcpAuth}
+                    onChange={(value) => setMcpAuth(value as McpAuthMode)}
+                    options={[
+                      { value: 'none', label: tr('无鉴权') },
+                      { value: 'oauth', label: 'OAuth' }
+                    ]}
+                  />
+                  {mcpAuth === 'oauth' && (
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 px-2.5 py-2">
+                      <span className="min-w-0 text-xs text-muted-foreground">
+                        {waitingOAuthId
+                          ? tr('正在等待浏览器授权…')
+                          : oauthTarget
+                            ? oauthStatusText(oauthTarget)
+                            : tr('OAuth 未授权')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {waitingOAuthId ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => cancelOAuth(waitingOAuthId)}
+                          >
+                            {tr('取消')}
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={oauthBusy || !mcpUrl.trim()}
+                              onClick={() => void authorize()}
+                            >
+                              {oauthTarget?.oauth?.authorized || oauthTarget?.oauth?.needsReauth
+                                ? tr('重新授权')
+                                : tr('去授权')}
+                            </Button>
+                            {oauthTarget?.oauth?.authorized && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="text-muted-foreground hover:text-destructive"
+                                disabled={oauthBusy}
+                                onClick={() => void revokeOAuth(oauthTarget.id)}
+                              >
+                                {tr('注销')}
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {mcpAuth === 'none' && (
+                  <Textarea
+                    variant="muted"
+                    rows={3}
+                    placeholder={tr('请求头（K=V 每行一个，可留空）') + '\nAuthorization=Bearer ...'}
+                    value={mcpHeaders}
+                    onChange={(e) => setMcpHeaders(e.target.value)}
+                  />
+                )}
               </>
             )}
 

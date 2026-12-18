@@ -131,7 +131,7 @@ function ContextMenuContent({
             //
             // 滚动下放到内层 `overflow-y-auto`（见下面）：外壳只当定高的 flex，
             // 流光相对面板定位，不会跟着菜单项滚走。
-            "relative z-50 flex max-h-[min(var(--available-height),calc(100vh_-_2rem))] max-w-[calc(100vw_-_1rem)] min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "relative z-50 flex max-h-[min(var(--available-height),calc(100vh_-_2rem))] max-w-[calc(100vw_-_1rem)] min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
             glass.className,
             className
           )}
@@ -222,7 +222,7 @@ function ContextMenuSubContent({
           data-slot="context-menu-sub-content"
           // 与一级菜单同一套玻璃外壳 + 边缘流光（滚动同样下放到内层）
           className={cn(
-            "relative z-50 flex min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "relative z-50 flex min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
             glass.className,
             className
           )}

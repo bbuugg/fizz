@@ -19,6 +19,10 @@ import {
   type GitExec,
   type GitRun
 } from '@fizz/git'
+import { writeGitWorkbench, type GitWorkbenchAction, type GitTaskActionInput } from '@fizz/git'
+import { startBackgroundTask } from '@/lib/server/background-tasks'
+import { serializeGitWrite } from '@/lib/git-write-queue'
+import { maskRepoUrl } from '@fizz/git'
 import {
   gitExecFor,
   notRepoMessage,
@@ -27,6 +31,7 @@ import {
 } from '@/lib/workspace-repo'
 import { domain } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
+import { selectedRoot } from '@/lib/git-repositories'
 
 function invalidRelPath(p: string): string | null {
   if (!p) return '路径不能为空'
@@ -97,14 +102,58 @@ async function commitEverythingRemote(
   }
 }
 
-export async function POST(
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params
+  const workspace = domain.getWorkspace(id)
+  if (!workspace) return jsonError(404, '工作区不存在')
+  const body = await parseJsonBody<GitTaskActionInput>(request.clone())
+  if (!body || typeof body.action !== 'string') return jsonError(400, '缺少 Git 动作')
+  const baseExec = gitExecFor(workspace)
+  const root = await selectedRoot(workspace, request) ?? workspace.path
+  if (!root) return jsonError(400, '工作区没有目录')
+  const common = await baseExec(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const queueKey = `${workspace.remote?.hostId ?? 'local'}:${common.ok ? common.stdout.trim() : root}`
+  try {
+    const task = startBackgroundTask({
+      id: body.taskId,
+      kind: 'git-action', title: `Git · ${body.action}`, detail: root,
+      run: async (signal, log) => serializeGitWrite(queueKey, signal, async () => {
+        log(`Git ${body.action}`)
+        const exec: GitExec = async (cwd, args, opts) => {
+          signal.throwIfAborted()
+          // 提交说明和冲突正文不进入日志；URL 先脱敏。
+          log(maskRepoUrl(`git ${args.map((arg, i) => args[i - 1] === '-m' ? '[message]' : arg).join(' ')}`))
+          return baseExec(cwd, args, { ...opts, signal, onLine: (line) => {
+            for (const item of maskRepoUrl(line).split(/[\r\n]+/).filter(Boolean)) log(item)
+          } })
+        }
+        const response = await executeAction(request, context, exec)
+        const value = await response.json()
+        if (!response.ok) throw Object.assign(new Error(value.error || 'Git operation failed'), { status: response.status })
+        log('Git operation complete')
+        return { value, result: value.output, summary: { workspaceId: id } }
+      })
+    })
+    const outcome = await task.wait()
+    if (outcome.detached) return Response.json({ output: 'Git operation continues in background', detached: true, taskId: task.id }, { status: 202 })
+    if (outcome.status !== 'done') return jsonError(400, outcome.error || 'Git operation canceled')
+    return Response.json(outcome.value)
+  } catch (error) {
+    const raw = error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : 400
+    const status = raw === 401 || raw === 403 || raw === 404 || raw === 409 || raw === 500 || raw === 502 ? raw : 400
+    return jsonError(status, error instanceof Error ? error.message : 'Git operation failed')
+  }
+}
+
+async function executeAction(
   request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
+  providedExec?: GitExec
 ) {
   const { id } = await params
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
-  const exec = gitExecFor(workspace)
+  const exec = providedExec ?? gitExecFor(workspace)
   /** 本请求内的 git 执行入口：本地 / 远端由 `exec` 决定，下面的命令不用关心在哪跑 */
   const gitAt = (cwd: string, args: string[]): Promise<GitRun> => git(cwd, args, exec)
 
@@ -113,6 +162,7 @@ export async function POST(
 
   // 初始化是唯一「还不是仓库也要能跑」的动作
   if (body.action === 'init' || body.action === 'init-commit') {
+    if (new URL(request.url).searchParams.has('repo')) return jsonError(400, '只能初始化工作区根目录')
     if (!workspace.path) return jsonError(400, '这个工作区没有目录，无法初始化 git 仓库')
     // 用 workspaceRepoRoot 而不是 repoRoot：与 status 面板同一套「仓库根」判据
     if (body.action === 'init-commit' && (await workspaceRepoRoot(workspace, exec))) {
@@ -157,10 +207,17 @@ export async function POST(
     return Response.json({ output })
   }
 
-  const root = await workspaceRepoRoot(workspace, exec)
+  const root = await selectedRoot(workspace, request)
   if (!root) return jsonError(400, notRepoMessage(workspace))
   /** 回滚里涉及「删未跟踪文件 / 判断目录」的少量文件操作：远端走 SFTP，本机走 fs */
   const backend = repoBackendFor(workspace, root)
+
+  if (['fetch', 'amend', 'merge', 'rebase', 'cherry-pick', 'revert', 'operation', 'apply-hunk', 'resolve-conflict'].includes(body.action)) {
+    try {
+      const output = await writeGitWorkbench(root, body as GitWorkbenchAction, exec, backend)
+      return Response.json({ output })
+    } catch (error) { return jsonError(400, error instanceof Error ? error.message : 'Git operation failed') }
+  }
 
   switch (body.action) {
     case 'stage': {

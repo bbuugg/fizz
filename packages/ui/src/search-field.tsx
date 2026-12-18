@@ -65,7 +65,7 @@ function SearchField({
   children: React.ReactElement<{ className?: string }>
 }) {
   return (
-    <div data-slot="search-field" className={cn('shrink-0 px-2 py-1', className)}>
+    <div data-slot="search-field" className={cn('shrink-0 p-2', className)}>
       <div
         data-slot="search-field-shell"
         className={cn(

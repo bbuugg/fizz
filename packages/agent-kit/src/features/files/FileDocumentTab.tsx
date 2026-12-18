@@ -33,6 +33,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
+import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import {
@@ -61,6 +62,11 @@ import { fileRevealChannel, type FileRevealTarget } from '@fizz/agent-kit/featur
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { workspaceSource, type FilesSource } from '@fizz/agent-kit/features/files/files-source'
 import { documentReloadTarget, fileTransferActions } from '@fizz/agent-kit/features/files/file-document-actions'
+import {
+  SaveFileDialog,
+  type SaveFileDirSource,
+  type SaveFileResult
+} from '@fizz/agent-kit/features/file-manager/SaveFileDialog'
 
 export function FileDocumentTab({
   panelKey,
@@ -73,7 +79,8 @@ export function FileDocumentTab({
   reloadNonce = 0,
   source,
   onOpenInFiles,
-  onInsertSnippet
+  onInsertSnippet,
+  onDraftSaved
 }: {
   panelKey?: string
   tabKey: string
@@ -88,6 +95,8 @@ export function FileDocumentTab({
   onOpenInFiles?: () => void
   /** 右键「添加文本 / 选区到会话」（会话标签传；文件管理器等宿主不传） */
   onInsertSnippet?: (snippet: EditorSnippet) => void
+  /** 临时文件草稿保存成功：把当前标签落成真实路径 */
+  onDraftSaved?: (path: string, content: string) => void
 }) {
   const tr = useT()
   const confirm = useConfirm()
@@ -102,6 +111,7 @@ export function FileDocumentTab({
   const wordWrap = useWordWrap()
   const [imageZoomSrc, setImageZoomSrc] = useState<string | null>(null)
   const [pendingReload, setPendingReload] = useState<string | null>(null)
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const reloadRef = useRef<() => void>(() => {})
   const diffSeqRef = useRef(0)
   /** GitPanel 轮询发来的刷新命令（nonce 变化时重拉 diff） */
@@ -111,8 +121,10 @@ export function FileDocumentTab({
   const revealCmd = fileRevealChannel.use(tabKey)
 
   const isDiff = !!tab.diff
-  const kind = isDiff ? null : previewKindOf(tab.path.split('/').pop() ?? tab.path)
-  const fileName = tab.path.split('/').pop() ?? tab.path
+  const draft = isDiff ? undefined : tab.draft
+  const isDraft = !!draft
+  const fileName = draft ? draft.name : (tab.path.split('/').pop() ?? tab.path)
+  const kind = isDiff ? null : previewKindOf(fileName)
   /**
    * 纯源码（kind=null）没有预览形态，一律按编辑态处理。
    * 兼容早期把这类标签的 viewMode 初始化成 'preview' 的现场 —— 否则 Monaco 的 header
@@ -120,11 +132,13 @@ export function FileDocumentTab({
    */
   const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
   const dirty = !isDiff && tab.content !== tab.savedContent
-  const editable = !isDiff && isEditable(kind)
+  /** 草稿在整颗标签生命周期里都算未保存（即使还没输入内容，也还没落盘） */
+  const unsaved = isDraft || dirty
+  const editable = !isDiff && (isDraft || isEditable(kind))
 
   /** 首次挂载读一次文件内容 / 媒体 URL；diff 的内容走下面的 loadGitDiff */
   useEffect(() => {
-    if (isDiff || !fsSource) return
+    if (isDiff || isDraft || !fsSource) return
     if (tab.path.split('/').length === 0) return
     let cancelled = false
     if (isMediaKind(kind)) {
@@ -145,7 +159,7 @@ export function FileDocumentTab({
     return () => { cancelled = true }
     // 只在挂载 / 换 path 时读一次；patch 每次渲染都是新引用，进依赖会每帧重读
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.path, fsSource, isDiff])
+  }, [tab.path, fsSource, isDiff, isDraft])
 
   useEffect(() => {
     if (!refreshCmd || !isDiff) return
@@ -158,7 +172,7 @@ export function FileDocumentTab({
     const currentApp = appRef.current
     if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId) return
     const seq = ++diffSeqRef.current
-    void currentApp.gitDiff(workspaceId, tab.path, tab.diff?.staged ?? false).then((result) => {
+    void currentApp.gitDiff(workspaceId, tab.path, tab.diff?.staged ?? false, tab.diff?.repo).then((result) => {
       if (diffSeqRef.current !== seq) return
       if (diffRefreshIsNoop(
         { diffText: tab.diff?.diffText ?? null, hunks: (tab.diff?.hunks as DiffHunk[] | null) ?? null, deleted: tab.diff?.deleted ?? false, loading: tab.loading, error: tab.error },
@@ -173,7 +187,7 @@ export function FileDocumentTab({
     })
     return () => { diffSeqRef.current += 1 }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.path, tab.diff?.staged, tab.diff?.commit, isDiff, workspaceId, diffRefreshNonce])
+  }, [tab.path, tab.diff?.staged, tab.diff?.commit, tab.diff?.repo, isDiff, workspaceId, diffRefreshNonce])
 
   /** 脏文件关标签先确认（登记到通用关闭守卫表，SidePanel 的 × 会 await 它） */
   useEffect(() => {
@@ -191,7 +205,60 @@ export function FileDocumentTab({
     })
   }, [tabKey, isDiff, tab.content, tab.savedContent, fileName, confirm, tr])
 
+  const saveDirSource = useMemo<SaveFileDirSource | null>(() => {
+    if (!fsSource) return null
+    const normalize = (dir: string): string =>
+      dir
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '')
+        .replace(/\/{2,}/g, '/')
+    return {
+      list: async (dir) => {
+        const result = await fsSource.list(normalize(dir))
+        return {
+          path: normalize(dir),
+          entries: result.entries.map((entry) => ({
+            name: entry.name,
+            path: entry.path,
+            isDir: entry.type === 'dir'
+          }))
+        }
+      },
+      parent: (dir) => {
+        const normalized = normalize(dir)
+        const at = normalized.lastIndexOf('/')
+        return at < 0 ? '' : normalized.slice(0, at)
+      },
+      normalize,
+      display: (dir) => dir || '/'
+    }
+  }, [fsSource])
+
+  /** 草稿另存：重名检测交给服务端独占创建；列表只用于浏览，不能据它判断文件不存在。 */
+  const saveDraftAs = async (
+    dir: string,
+    name: string,
+    overwrite: boolean
+  ): Promise<SaveFileResult> => {
+    if (!fsSource?.saveAs) return { ok: false, error: tr('当前文件来源不可用') }
+    const normalizedDir = dir
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/\/{2,}/g, '/')
+    const path = normalizedDir ? `${normalizedDir}/${name}` : name
+    const result = await fsSource.saveAs(path, tab.content, overwrite)
+    if (!result.ok) return result
+    return { ok: true, path }
+  }
+
   const save = async (): Promise<void> => {
+    if (isDraft) {
+      if (tab.saving) return
+      setSaveDialogOpen(true)
+      return
+    }
     if (!fsSource || isDiff || tab.content === tab.savedContent || tab.saving) return
     const { path, content } = tab
     patch({ saving: true, error: null })
@@ -248,7 +315,8 @@ export function FileDocumentTab({
   }
 
   const requestReload = (): void => {
-    if (!isDiff && tab.content !== tab.savedContent) setPendingReload(tab.path)
+    if (isDiff || isDraft) return
+    if (tab.content !== tab.savedContent) setPendingReload(tab.path)
     else void reload()
   }
   reloadRef.current = requestReload
@@ -266,39 +334,15 @@ export function FileDocumentTab({
   const panelError = tab.error
 
   const viewModeToggle =
-    !isDiff && hasDualView(kind) ? (
-      <div className="flex shrink-0 items-center gap-0.5 rounded border border-border/70 p-0.5">
-        <button
-          type="button"
-          title={tr('预览')}
-          aria-label={tr('预览')}
-          aria-pressed={viewMode === 'preview'}
-          onClick={() => patch({ viewMode: 'preview' })}
-          className={cn(
-            'inline-flex size-6 items-center justify-center rounded transition-colors',
-            viewMode === 'preview'
-              ? 'bg-primary/15 text-primary'
-              : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
-          )}
-        >
-          <Eye className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          title={tr('编辑源码')}
-          aria-label={tr('编辑源码')}
-          aria-pressed={viewMode === 'edit'}
-          onClick={() => patch({ viewMode: 'edit' })}
-          className={cn(
-            'inline-flex size-6 items-center justify-center rounded transition-colors',
-            viewMode === 'edit'
-              ? 'bg-primary/15 text-primary'
-              : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
-          )}
-        >
-          <Pencil className="size-3.5" />
-        </button>
-      </div>
+    !isDiff && !isDraft && hasDualView(kind) ? (
+      <SegmentedToggle
+        value={viewMode}
+        onChange={(next) => patch({ viewMode: next })}
+        options={[
+          { value: 'preview', label: tr('预览'), icon: <Eye className="size-4" /> },
+          { value: 'edit', label: tr('编辑源码'), icon: <Pencil className="size-4" /> }
+        ]}
+      />
     ) : null
 
   /**
@@ -336,16 +380,16 @@ export function FileDocumentTab({
     commit: tab.diff.commit
   } : null
 
-  const reloadButton = documentReloadTarget(tab.diff) !== null ? (
+  const reloadButton = !isDraft && documentReloadTarget(tab.diff) !== null ? (
     <IconTip label={tr('刷新')}>
       <Button
-        size="sm"
+        size="icon-sm"
         variant="ghost"
-        className="size-6 shrink-0 p-0 text-muted-foreground"
+        className="size-7! text-muted-foreground"
         aria-label={tr('刷新')}
         onClick={requestReload}
       >
-        <RefreshCw className="size-3.5" />
+        <RefreshCw />
       </Button>
     </IconTip>
   ) : null
@@ -362,31 +406,31 @@ export function FileDocumentTab({
     <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
       {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
           行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
-      {showToolbar && <div className="flex h-9 shrink-0 items-center gap-1.5 px-2">
+      {showToolbar && <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto px-2 no-scrollbar">
         {reloadButton}
-        {!isDiff && canReveal && (
+        {!isDiff && !isDraft && canReveal && (
           <IconTip label={tr('在文件管理器中显示')}>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="size-6 shrink-0 p-0 text-muted-foreground"
+              className="size-7! text-muted-foreground"
               aria-label={tr('在文件管理器中显示')}
               onClick={() => void fsSource?.revealInFileManager?.(tab.path)}
             >
-              <FolderSearch className="size-3.5" />
+              <FolderSearch />
             </Button>
           </IconTip>
         )}
-        {!isDiff && canDownload && (
+        {!isDiff && !isDraft && canDownload && (
           <IconTip label={tr('下载')}>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="size-6 shrink-0 p-0 text-muted-foreground"
+              className="size-7! text-muted-foreground"
               aria-label={tr('下载')}
               onClick={() => void fsSource?.download?.(tab.path, fileName)}
             >
-              <Download className="size-3.5" />
+              <Download />
             </Button>
           </IconTip>
         )}
@@ -396,38 +440,38 @@ export function FileDocumentTab({
           <>
             <IconTip label={lineNumbers ? tr('隐藏行号') : tr('显示行号')}>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="ghost"
-                className={cn('size-6 shrink-0 p-0', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
+                className={cn('size-7!', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
                 aria-label={tr('切换行号')}
                 aria-pressed={lineNumbers}
                 onClick={() => setLineNumbers(!lineNumbers)}
               >
-                <Hash className="size-3.5" />
+                <Hash />
               </Button>
             </IconTip>
             <IconTip label={wordWrap === 'on' ? tr('关闭自动换行（Alt+Z）') : tr('开启自动换行（Alt+Z）')}>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="ghost"
-                className={cn('size-6 shrink-0 p-0', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
+                className={cn('size-7!', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
                 aria-label={tr('切换自动换行')}
                 aria-pressed={wordWrap === 'on'}
                 onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
               >
-                <WrapText className="size-3.5" />
+                <WrapText />
               </Button>
             </IconTip>
             <IconTip label={getAgentHostOrNull()?.platform === 'web' ? tr('保存') : tr('保存（Ctrl+S）')}>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="ghost"
-                className={cn('size-6 shrink-0 p-0', dirty ? 'text-primary' : 'text-muted-foreground')}
+                className={cn('size-7!', unsaved ? 'text-primary' : 'text-muted-foreground')}
                 aria-label={tr('保存')}
-                disabled={!dirty || tab.saving}
+                disabled={(!unsaved && !isDraft) || tab.saving}
                 onClick={() => void save()}
               >
-                {tab.saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+                {tab.saving ? <Loader2 className="animate-spin" /> : <Save />}
               </Button>
             </IconTip>
           </>
@@ -464,6 +508,19 @@ export function FileDocumentTab({
         imageZoomSrc={imageZoomSrc}
         fileName={fileName}
         onImageZoomOpenChange={(open) => { if (!open) setImageZoomSrc(null) }}
+      />
+
+      <SaveFileDialog
+        open={saveDialogOpen}
+        initialDir={draft?.dir ?? ''}
+        defaultName={draft?.name ?? '未命名.txt'}
+        dirSource={saveDirSource}
+        onOpenChange={setSaveDialogOpen}
+        onSave={saveDraftAs}
+        onSaved={(path) => {
+          toast.success(tr('已保存'))
+          onDraftSaved?.(path, tab.content)
+        }}
       />
     </div>
   )

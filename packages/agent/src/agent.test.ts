@@ -33,8 +33,13 @@ vi.mock('./retry', async (importOriginal) => ({
   sleepWithSignal: async () => true
 }))
 
-const { buildTurnUsage, createTurnGenClock, isOutputDelta, markTurnOutputDelta, runAgent } =
-  await import('./agent')
+const {
+  buildTurnUsage,
+  createTurnGenClock,
+  isOutputDelta,
+  markTurnOutputDelta,
+  runAgent
+} = await import('./agent')
 
 /** 造一份 AI SDK 的 fullStream：parts 就是上游依次吐出来的东西 */
 function fakeStream(parts: unknown[]) {
@@ -694,6 +699,30 @@ describe('runAgent 的失败提示', () => {
    *
    * 这里走真实链路（`runAgent` + 假时钟），钉住「工具执行的 30 秒不进分母」。
    */
+describe('内置历史 MCP', () => {
+  it.each([true, false])('不依赖插件加载器，按开关注册并能找回本轮工具输出（%s）', async historyMcp => {
+    streamText.mockReset().mockReturnValue(fakeStream([
+      { type: 'tool-call', toolCallId: 'fresh', toolName: 'echo', input: {} },
+      { type: 'tool-result', toolCallId: 'fresh', toolName: 'echo', output: '刚执行完' },
+      { type: 'text-delta', text: 'done' },
+      { type: 'finish', finishReason: 'stop' }
+    ]))
+    await runAgent({ ...baseOptions(() => {}), historyMcp, evidenceHistory: [
+      { id: 'prior', role: 'user', parts: [{ type: 'text', text: '压缩之前' }], createdAt: 1 }
+    ] })
+    const tools = streamText.mock.calls[0]![0].tools
+    if (!historyMcp) {
+      expect(tools?.read_handoff_history).toBeUndefined()
+      return
+    }
+    expect(tools.history_search).toBeUndefined()
+    expect(tools.history_read).toBeUndefined()
+    const read = tools.read_handoff_history.execute
+    expect(await read({ action: 'search', query: '压缩之前', limit: 1 })).toMatchObject([{ messageId: 'prior' }])
+    expect(await read({ action: 'read', toolCallId: 'fresh', offset: 0, limit: 1000 })).toMatchObject({ text: expect.stringContaining('刚执行完') })
+  })
+})
+
 describe('上下文圆环 · 收尾回归', () => {
   it('自定义 profile 也装配 todowrite，而不是只在文件工具 profile 中出现', async () => {
     streamText.mockImplementation((options) => {
@@ -971,3 +1000,4 @@ describe('装配失败时的 context 清理', () => {
     expect(disposed).toBe(true)
   })
 })
+

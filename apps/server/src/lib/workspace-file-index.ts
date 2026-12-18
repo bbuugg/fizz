@@ -145,20 +145,27 @@ async function walkEntries(backend: WorkspaceBackend): Promise<BuiltIndex> {
   const ignore = await backend.ignoreChecker()
   const files: string[] = []
   const frontier: string[] = ['']
+  let incomplete = false
   let visited = 0
   let truncated = false
   while (frontier.length > 0 && !truncated) {
     const batch = frontier.splice(0, WALK_CONCURRENCY)
     const listings = await Promise.all(
       batch.map((relDir) =>
-        // 读不动的目录（权限 / 竞态删除）跳过，别拖垮整次遍历
-        backend.readDir(backend.resolve(relDir), { withSize: false }).catch(() => null)
+        backend.readDir(backend.resolve(relDir), { withSize: false }).catch((error) => {
+          // 根目录失败时没有可用清单，交给浮层重试。子目录失败仅标记索引不完整。
+          if (!relDir) throw error
+          return null
+        })
       )
     )
     for (let i = 0; i < batch.length && !truncated; i++) {
       const relDir = batch[i]!
       const listing = listings[i]
-      if (!listing) continue
+      if (!listing) {
+        incomplete = true
+        continue
+      }
       const dirs: string[] = []
       for (const entry of listing) {
         visited += 1
@@ -183,7 +190,7 @@ async function walkEntries(backend: WorkspaceBackend): Promise<BuiltIndex> {
       frontier.push(...dirs)
     }
   }
-  return { entries: entriesOfPaths(files), truncated: truncated || frontier.length > 0 }
+  return { entries: entriesOfPaths(files), truncated: incomplete || truncated || frontier.length > 0 }
 }
 
 /**
@@ -224,6 +231,19 @@ function rebuild(key: string, backend: WorkspaceBackend): Promise<WorkspaceFileI
     })
   inflight.set(key, task)
   return task
+}
+
+/** 未命中时允许提前刷新；同一份清单最多每 3 秒尝试一次，复用正在进行的重建。 */
+const lastRefresh = new WeakMap<WorkspaceFileIndex, number>()
+export async function refreshOnMiss(backend: WorkspaceBackend, key: string, index: WorkspaceFileIndex) {
+  const current = cache.get(key)
+  if (current !== index) return current ?? getWorkspaceFileIndex(backend, key)
+  const running = inflight.get(key)
+  if (running) return running
+  const now = Date.now()
+  if (now - (lastRefresh.get(index) ?? index.builtAt) < 3000) return index
+  lastRefresh.set(index, now)
+  return rebuild(key, backend)
 }
 
 /**

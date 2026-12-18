@@ -86,6 +86,8 @@ export interface AcpTurnSource {
 
 /** initialize 后 agent 广告的能力（已规整成跨版本字段） */
 export interface AcpInitResult {
+  /** 仅在对端明确支持时注册 HTTP 历史 MCP。 */
+  mcpHttp?: boolean
   /** 是否收图片输入；null = agent 没广告（未知，不等于不支持） */
   promptImage: boolean | null
   /** 是否支持列会话（session/list） */

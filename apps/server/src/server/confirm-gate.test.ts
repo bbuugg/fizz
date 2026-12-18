@@ -33,6 +33,7 @@ function makeRun(): ChatRun {
   return {
     requestId: 'req-gate',
     commandStops: new Map<string, () => void>(),
+    commandDetaches: new Map(),
     frames: [],
     subscribers: new Set(),
     controller: new AbortController()

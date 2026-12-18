@@ -19,6 +19,7 @@ import { domain } from '../state'
 import { containerNameOf } from '../container-projects/root'
 import { handleTerminalChannel, type TerminalChannelSession } from './channel'
 import { openTerminalSession } from './pty'
+import { buildCliAgentArgv, getCliAgent } from './agent-catalog'
 
 /**
  * 解析 `?args=`（JSON 字符串数组）。只认「字符串数组」这一种形状，
@@ -64,6 +65,15 @@ export function handleTerminalUpgrade(
    */
   const containerWorkspaceId = url.searchParams.get('container') ?? undefined
   const containerShell = url.searchParams.get('containerShell') ?? undefined
+  const terminalId = url.searchParams.get('terminalId') || undefined
+  const conversationId = url.searchParams.get('conversationId') || undefined
+  const workspaceId = url.searchParams.get('workspaceId') || undefined
+  const agentId = url.searchParams.get('agent') || undefined
+  const prompt = url.searchParams.get('prompt') || undefined
+  const agent = agentId ? getCliAgent(agentId) : undefined
+  // 显式 agent 终端：直接以 CLI agent 为主进程启动（不套 shell），退出 agent 即结束终端
+  const agentCommand = agent ? buildCliAgentArgv(agent, prompt) : undefined
+  const resolvedAutoCommand = agentCommand ? undefined : autoCommand
 
   handleTerminalChannel({
     req,
@@ -97,8 +107,16 @@ export function handleTerminalUpgrade(
           rows: Number.isFinite(rows) ? rows : 24,
           shellId,
           ...(args ? { args } : {}),
-          ...(autoCommand ? { autoCommand } : {}),
-          ...(container ? { container } : {})
+          ...(resolvedAutoCommand ? { autoCommand: resolvedAutoCommand } : {}),
+          ...(container ? { container } : {}),
+          ...(terminalId ? { terminalId } : {}),
+          ...(conversationId ? { conversationId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(agentId ? { agentId } : {}),
+          ...(agent ? { agentName: agent.name } : {}),
+          ...(agentCommand ? { agentCommand } : {}),
+          ...(prompt ? { prompt } : {}),
+          ...(agent ? { launchedAgent: true } : {})
         },
         sink
       )

@@ -41,8 +41,23 @@ export const FILES_SINGLE_PANE_BELOW_WIDTH =
   FILES_PANE_MIN_WIDTH + FILES_PANE_EDITOR_MIN_WIDTH
 /** 没拖过时在宽容器下的取值（上限） */
 const FILES_PANE_DEFAULT_MAX = 240
+/** 没拖过时的默认占比（容器窄于 600 时生效） */
+const FILES_PANE_DEFAULT_RATIO = 0.4
 /** 容器宽度还没量到时的兜底（`useContainerWidth` 首帧就是 0） */
 const FALLBACK_CONTAINER_WIDTH = 640
+
+/**
+ * 上面两条规则（默认 40% 夹到 [140, 240]、上限留出编辑区）的 CSS 等价写法。
+ *
+ * 文件面板的左栏直接用它们当 `width` / `max-width`，**不要**在渲染时拿
+ * `useContainerWidth` 量到的宽度来算像素值：容器尺寸变化后 ResizeObserver 晚一帧才
+ * 更新 state，那一帧里左栏已按旧值/新值跳一次、右栏跟着回弹（拖侧栏时每帧闪一下）。
+ * 交给浏览器按当前容器同帧解析百分比就没有这个问题。
+ */
+export const FILES_PANE_DEFAULT_WIDTH_CSS =
+  `clamp(${FILES_PANE_MIN_WIDTH}px, ${FILES_PANE_DEFAULT_RATIO * 100}%, ${FILES_PANE_DEFAULT_MAX}px)`
+export const FILES_PANE_MAX_WIDTH_CSS =
+  `max(${(1 - FILES_PANE_DEFAULT_RATIO) * 100}%, calc(100% - ${FILES_PANE_EDITOR_MIN_WIDTH}px))`
 
 const listeners = new Set<() => void>()
 
@@ -85,7 +100,10 @@ export function setFilesPaneWidth(width: number): void {
  */
 export function defaultFilesPaneWidth(containerWidth: number): number {
   if (containerWidth <= 0) return FILES_PANE_DEFAULT_MAX
-  return Math.max(FILES_PANE_MIN_WIDTH, Math.min(FILES_PANE_DEFAULT_MAX, Math.round(containerWidth * 0.4)))
+  return Math.max(
+    FILES_PANE_MIN_WIDTH,
+    Math.min(FILES_PANE_DEFAULT_MAX, Math.round(containerWidth * FILES_PANE_DEFAULT_RATIO))
+  )
 }
 
 /**
@@ -101,7 +119,7 @@ export function defaultFilesPaneWidth(containerWidth: number): number {
  */
 export function maxFilesPaneWidth(containerWidth: number): number {
   const w = containerWidth > 0 ? containerWidth : FALLBACK_CONTAINER_WIDTH
-  const editorMin = Math.min(FILES_PANE_EDITOR_MIN_WIDTH, Math.round(w * 0.4))
+  const editorMin = Math.min(FILES_PANE_EDITOR_MIN_WIDTH, Math.round(w * FILES_PANE_DEFAULT_RATIO))
   return Math.max(FILES_PANE_MIN_WIDTH, w - editorMin)
 }
 

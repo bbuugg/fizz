@@ -20,7 +20,7 @@ vi.mock('./protocol', async (importOriginal) => ({
   resolveAcpFactory: () => ({ connect: async () => mock.connection }),
 }))
 
-import { createAcpSession, disposeAcpSessions, listAcpProcesses, replayAcpSession, runAcpAgent, setAcpSessionMode } from './acp'
+import { acpBrowserAccess, acpHistoryAccess, acpWorkersAccess, setAcpBrowserEndpoint, setAcpHistoryEndpoint, setAcpWorkersEndpoint, createAcpSession, disposeAcpSessions, listAcpProcesses, replayAcpSession, runAcpAgent, setAcpSessionMode } from './acp'
 
 const servers: AcpMcpServer[] = [{
   type: 'http', name: 'docs', url: 'https://example.com/mcp',
@@ -53,7 +53,83 @@ beforeEach(() => {
     login: vi.fn(), logout: vi.fn(), close: vi.fn(),
   }
 })
-afterEach(() => { disposeAcpSessions(); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { setAcpHistoryEndpoint(); setAcpBrowserEndpoint(); setAcpWorkersEndpoint(); disposeAcpSessions(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+describe('ACP 历史 MCP 的授权区间', () => {
+  it('只在当前 prompt 内开放，跨轮复用会话，查询次数独立于交接回执', async () => {
+    let enabled = true
+    setAcpHistoryEndpoint(() => enabled ? 'http://127.0.0.1/mcp' : undefined)
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    let auth = ''
+    const reads: unknown[] = []
+    vi.mocked(result.source.prompt).mockImplementation(async () => {
+      const server = vi.mocked(mock.connection.newSession).mock.calls[0]?.[1]?.at(-1)
+      if (server?.type !== 'http' || server.name !== 'fizz-history') throw new Error('Missing history server')
+      auth = server.headers[0]!.value
+      const turn = acpHistoryAccess(auth)?.turn
+      reads.push(turn?.queries, turn?.evidence())
+      if (turn) turn.queries++
+      enabled = false
+      reads.push(acpHistoryAccess(auth))
+      enabled = true
+    })
+    const events: AgentStreamEvent[] = []
+    const history = [{ ...options.history[0]!, id: 'old' }, ...options.history]
+    const handoff = { sessionId: 'session', coveredThrough: 'old', beforeDelivery: vi.fn(async () => {}),
+      onDelivered: vi.fn(), historyEvidence: (id: string) => [{ messageId: 'old', text: id }] }
+    for (let i = 0; i < 2; i++) {
+      await runAcpAgent({ ...options, history, handoff, onEvent: event => events.push(event) })
+      expect(acpHistoryAccess(auth)?.turn).toBeUndefined()
+      expect(acpHistoryAccess('other')).toBeUndefined()
+    }
+    const oneTurn = [0, [{ messageId: 'old', text: 'session' }], undefined]
+    expect(reads).toEqual([...oneTurn, ...oneTurn])
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(1)
+    expect(events.at(-1)).toMatchObject({ type: 'finish', historyReceipt: { queries: 1, status: 'used', scope: 'prior' } })
+    expect(events.at(-1)).not.toHaveProperty('handoff')
+    disposeAcpSessions()
+    expect(acpHistoryAccess(auth)).toBeUndefined()
+  })
+  it('仅本次交接时不得回查锚点之前的消息，连续发送无新增时不开放', async () => {
+    setAcpHistoryEndpoint(() => 'http://127.0.0.1/mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    const result = await vi.mocked(mock.connection.resumeSession).getMockImplementation()!('session', '/workspace')
+    const read = vi.fn(() => [])
+    vi.mocked(result.source.prompt).mockImplementation(async () => {
+      const server = vi.mocked(mock.connection.resumeSession).mock.calls[0]?.[2]?.at(-1)
+      if (server?.type === 'http') acpHistoryAccess(server.headers[0]!.value)?.turn?.evidence()
+    })
+    const events: AgentStreamEvent[] = []
+    for (const coveredThrough of ['old', 'delta']) {
+      await runAcpAgent({ ...options, loadSessionId: 'session', onEvent: event => events.push(event),
+        history: ['old', 'delta', 'new'].map(id => ({ ...options.history[0]!, id })), handoff: {
+          sessionId: 'session', coveredThrough, historyScope: 'incremental', historyEvidence: read,
+          beforeDelivery: async () => {}, onDelivered: vi.fn()
+        } })
+    }
+    expect(read).toHaveBeenCalledExactlyOnceWith('session', 1)
+    expect(events.at(-1)).toMatchObject({ historyReceipt: { status: 'empty', queries: 0 } })
+  })
+  it('对端明确拒绝历史配置，移除该项重试一次，后续沿用原生会话', async () => {
+    setAcpHistoryEndpoint(() => 'http://127.0.0.1/mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    vi.mocked(mock.connection.newSession).mockRejectedValueOnce(new Error('Unsupported MCP server: fizz-history'))
+    expect((await runAcpAgent(options)).finishReason).toBe('done')
+    await runAcpAgent(options)
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(2)
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
+    expect(mock.connection.resumeSession).not.toHaveBeenCalled()
+  })
+  it('未声明 HTTP 时照常交接，不向适配器发送历史入口', async () => {
+    setAcpHistoryEndpoint(() => 'http://127.0.0.1/mcp')
+    await runAcpAgent(options)
+    expect(mock.connection.newSession).toHaveBeenCalledWith('/workspace', servers)
+  })
+})
 
 describe('ACP 唤醒回放与新轮次隔离', () => {
   const textUpdate = (text: string) => ({
@@ -174,13 +250,18 @@ describe('ACP 会话引擎 MCP 链路', () => {
       return delivery
     })
     const previous = { ...options.history[0], id: 'previous', parts: [{ type: 'text' as const, text: 'previous answer' }] }
-    const outcome = await runAcpAgent({ ...options, history: [previous, ...options.history],
+    const events: AgentStreamEvent[] = []
+    const outcome = await runAcpAgent({ ...options, history: [previous, ...options.history], onEvent: (event) => events.push(event),
       handoff: { beforeDelivery, onDelivered } })
     expect(outcome.finishReason).toBe('done')
     expect(mock.connection.injectHistory).toHaveBeenCalledWith('session', [previous])
     const prompt = vi.mocked(result.source.prompt).mock.calls[0][0]
     expect(JSON.stringify(prompt).includes('conversation_handoff')).toBe(delivery === 'unsupported')
     expect(onDelivered).toHaveBeenCalledWith('session', 'user')
+    expect(events.at(-1)).toMatchObject({ type: 'finish', handoff: { mode: 'initial', messages: 1,
+      delivery: delivery === 'injected' ? 'native' : 'text',
+      ...(delivery === 'unsupported' ? { preview: expect.stringContaining('previous answer') } : {}),
+    } })
   })
 
   it('切回已有目标只交接增量，连续下一轮不重复交接', async () => {
@@ -190,13 +271,17 @@ describe('ACP 会话引擎 MCP 链路', () => {
     const onDelivered = vi.fn()
     await runAcpAgent({ ...options, handoff: { beforeDelivery, onDelivered } })
     const delta = { ...options.history[0], id: 'delta' }
-    await runAcpAgent({ ...options, history: [...options.history, delta, { ...delta, id: 'next' }],
+    const events: AgentStreamEvent[] = []
+    const onEvent = (event: AgentStreamEvent) => events.push(event)
+    await runAcpAgent({ ...options, onEvent, history: [...options.history, delta, { ...delta, id: 'next' }],
       handoff: { sessionId: 'session', coveredThrough: 'user', beforeDelivery, onDelivered } })
     expect(mock.connection.injectHistory).toHaveBeenCalledExactlyOnceWith('session', [delta])
     expect(mock.connection.newSession).toHaveBeenCalledTimes(1)
     expect(result.source.prompt).toHaveBeenCalledTimes(2)
-    await runAcpAgent({ ...options, history: [...options.history, delta],
+    expect(events.at(-1)).toMatchObject({ type: 'finish', handoff: { mode: 'incremental', messages: 1 } })
+    await runAcpAgent({ ...options, onEvent, history: [...options.history, delta],
       handoff: { sessionId: 'session', coveredThrough: 'user', beforeDelivery, onDelivered } })
+    expect(events.at(-1)).not.toHaveProperty('handoff')
     expect(mock.connection.injectHistory).toHaveBeenCalledTimes(1)
   })
 
@@ -205,12 +290,16 @@ describe('ACP 会话引擎 MCP 链路', () => {
     mock.connection.injectHistory = vi.fn(async () => { throw new Error('connection lost') })
     const handoff = { beforeDelivery: vi.fn(async () => {}), onDelivered: vi.fn() }
     const history = [{ ...options.history[0], id: 'old' }, ...options.history]
-    expect((await runAcpAgent({ ...options, history, handoff })).finishReason).toBe('error')
+    const events: AgentStreamEvent[] = []
+    const onEvent = (event: AgentStreamEvent) => events.push(event)
+    expect((await runAcpAgent({ ...options, history, handoff, onEvent })).finishReason).toBe('error')
+    expect(events.at(-1)).toMatchObject({ type: 'finish', handoff: { mode: 'unconfirmed' } })
     expect(result.source.prompt).not.toHaveBeenCalled()
     expect(handoff.onDelivered).not.toHaveBeenCalled()
     mock.connection.injectHistory = vi.fn(async () => 'injected' as const)
-    await runAcpAgent({ ...options, history, loadSessionId: 'session',
+    await runAcpAgent({ ...options, history, loadSessionId: 'session', onEvent,
       handoff: { ...handoff, sessionId: 'session', coveredThrough: 'old', pending: true } })
+    expect(events.at(-1)).toMatchObject({ type: 'finish', handoff: { mode: 'rebuilt', messages: 1 } })
     expect(mock.connection.newSession).toHaveBeenCalledTimes(2)
     expect(mock.connection.resumeSession).not.toHaveBeenCalled()
     expect(mock.connection.injectHistory).toHaveBeenCalledWith('session', [history[0]])
@@ -403,5 +492,97 @@ describe('ACP 会话引擎 MCP 链路', () => {
     } else {
       expect(mock.connection.newSession).toHaveBeenCalledWith('/workspace', servers)
     }
+  })
+})
+
+describe('ACP 协作 MCP', () => {
+  it('会话开启协作且对端支持 HTTP MCP 时注入 fizz-workers，token 只在会话内有效', async () => {
+    setAcpWorkersEndpoint(() => 'http://127.0.0.1/workers-mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    let authorization = ''
+    let activeDuringTurn: ReturnType<typeof acpWorkersAccess>
+    vi.mocked(result.source.prompt).mockImplementationOnce(async () => {
+      const server = vi.mocked(mock.connection.newSession).mock.calls[0]?.[1]?.find((item) => item.name === 'fizz-workers')
+      if (server?.type !== 'http') throw new Error('Missing workers server')
+      expect(server.url).toBe('http://127.0.0.1/workers-mcp')
+      authorization = server.headers[0]!.value
+      activeDuringTurn = acpWorkersAccess(authorization)
+    })
+    expect((await runAcpAgent({ ...options, collaborationEnabled: true })).finishReason).toBe('done')
+    expect(activeDuringTurn).toEqual({ conversationId: 'conversation', active: true, turnId: options.requestId })
+    expect(acpWorkersAccess(authorization)).toEqual({ conversationId: 'conversation', active: false, turnId: undefined })
+    expect(acpWorkersAccess('Bearer wrong')).toBeUndefined()
+    disposeAcpSessions()
+    expect(acpWorkersAccess(authorization)).toBeUndefined()
+  })
+
+  it('协作开关关闭或对端不支持 HTTP 时不注入 fizz-workers', async () => {
+    setAcpWorkersEndpoint(() => 'http://127.0.0.1/workers-mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    await runAcpAgent({ ...options, collaborationEnabled: false })
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
+
+    disposeAcpSessions()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: false })
+    await runAcpAgent({ ...options, collaborationEnabled: true })
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
+  })
+})
+
+describe('ACP 浏览器 MCP', () => {
+  it('会话开启浏览器且对端支持 HTTP MCP 时注入 fizz-browser，token 只在会话内有效', async () => {
+    setAcpBrowserEndpoint(() => 'http://127.0.0.1/browser-mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    const result = await vi.mocked(mock.connection.newSession).getMockImplementation()!('/workspace')
+    let authorization = ''
+    let activeDuringTurn: ReturnType<typeof acpBrowserAccess>
+    vi.mocked(result.source.prompt).mockImplementationOnce(async () => {
+      const server = vi.mocked(mock.connection.newSession).mock.calls[0]?.[1]?.find((item) => item.name === 'fizz-browser')
+      if (server?.type !== 'http') throw new Error('Missing browser server')
+      expect(server.url).toBe('http://127.0.0.1/browser-mcp')
+      authorization = server.headers[0]!.value
+      activeDuringTurn = acpBrowserAccess(authorization)
+    })
+    expect((await runAcpAgent({ ...options, browserEnabled: true })).finishReason).toBe('done')
+    expect(activeDuringTurn).toEqual({ conversationId: 'conversation', active: true, turnId: options.requestId })
+    expect(acpBrowserAccess(authorization)).toEqual({ conversationId: 'conversation', active: false, turnId: undefined })
+    expect(acpBrowserAccess('Bearer wrong')).toBeUndefined()
+    disposeAcpSessions()
+    expect(acpBrowserAccess(authorization)).toBeUndefined()
+  })
+
+  it('浏览器开关关闭或对端不支持 HTTP 时不注入 fizz-browser', async () => {
+    setAcpBrowserEndpoint(() => 'http://127.0.0.1/browser-mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    await runAcpAgent({ ...options, browserEnabled: false })
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
+
+    disposeAcpSessions()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: false })
+    await runAcpAgent({ ...options, browserEnabled: true })
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
+  })
+
+  it('浏览器开关打开后触发会话重启并带上 fizz-browser，对端拒绝时移除重试一次', async () => {
+    setAcpBrowserEndpoint(() => 'http://127.0.0.1/browser-mcp')
+    const init = await mock.connection.initialize()
+    vi.mocked(mock.connection.initialize).mockResolvedValue({ ...init, mcpHttp: true })
+    await runAcpAgent({ ...options, browserEnabled: false })
+    expect(mock.connection.newSession).toHaveBeenCalledWith('/workspace', servers)
+
+    await runAcpAgent({ ...options, browserEnabled: true })
+    expect(mock.connection.resumeSession).toHaveBeenCalledTimes(1)
+    const resumed = vi.mocked(mock.connection.resumeSession).mock.calls[0]?.[2]
+    expect(resumed?.some((item) => item.name === 'fizz-browser')).toBe(true)
+
+    disposeAcpSessions()
+    vi.mocked(mock.connection.newSession).mockRejectedValueOnce(new Error('Unsupported MCP server: fizz-browser'))
+    expect((await runAcpAgent({ ...options, browserEnabled: true })).finishReason).toBe('done')
+    expect(mock.connection.newSession).toHaveBeenLastCalledWith('/workspace', servers)
   })
 })

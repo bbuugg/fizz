@@ -1,5 +1,7 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
-import { useRef, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { GoalTaskCard } from './GoalTaskCard'
 import {
   AttachmentPreviewRow,
   AttachmentUploadButton,
@@ -96,6 +98,7 @@ export function useMainComposerProps(
     onAttachFiles?: (files: File[]) => void;
     /** 从预览行移除一条附件 */
     onRemoveAttachment?: (id: string) => void;
+    onClearAttachments?: () => void;
     /** 上传中点击瓦片取消上传（散开动画结束后再由 onRemoveAttachment 删条目） */
     onCancelUpload?: (id: string) => void;
     /** 队列「编辑」写回时还原附件（seed 用来生成稳定的附件 id） */
@@ -120,6 +123,9 @@ export function useMainComposerProps(
   },
 ): ChatComposerProps {
   const t = useT()
+  const confirm = useConfirm()
+  const [commandPending, setCommandPending] = useState(false)
+  const commandLock = useRef(false)
   const isMobile = useIsMobile()
   const { textInput } = usePromptInputController();
   /**
@@ -138,7 +144,7 @@ export function useMainComposerProps(
    * 先答当前这条，答复后下一条自然顶上来。
    */
   const pendingFollowup = Object.values(app.followupRequests)[0] ?? null;
-  const slashContext: SlashCommandContext = { app, running };
+  const slashContext: SlashCommandContext = { app, running, confirm, panelKey: opts.panelKey };
   /**
    * 命令分发（submit 路径）：浮层只在「前缀输入阶段」开着，带了参数后 Enter 走的
    * 就是这里 —— 例如 `/{命令} 参数` 若不在这里接住会被当正文发出去。
@@ -154,10 +160,20 @@ export function useMainComposerProps(
     resolveSlashDispatchFor(text, builtinSlashCommands(slashContext), (c) =>
       c.available ? c.available(slashContext) : true,
     );
-  const dispatchSlashCommand = (text: string): boolean => {
+  const dispatchSlashCommand = (text: string, draft = text): boolean => {
     const outcome = slashDispatchOf(text);
     if (outcome.kind === "run") {
-      outcome.command.run(slashContext, outcome.args);
+      if (commandLock.current) return true
+      if (outcome.command.name === 'goal' && opts.attachments?.length) {
+        app.setError(t('请先移除附件，再启动目标；相关文件可在目标中描述'))
+        return true
+      }
+      commandLock.current = true
+      setCommandPending(true)
+      void Promise.resolve().then(() => outcome.command.run(slashContext, outcome.args))
+        .then(ok => { if (ok !== false) clearDraftAfterStarted(draft) })
+        .catch(error => app.setError(error instanceof Error ? error.message : String(error)))
+        .finally(() => { commandLock.current = false; setCommandPending(false) })
       return true;
     }
     if (outcome.kind === "reject") {
@@ -166,6 +182,7 @@ export function useMainComposerProps(
     }
     return false;
   };
+  slashContext.execute = (command, args) => { dispatchSlashCommand(`/${command.name} ${args}`.trim(), getInput()) }
 
   /**
    * 「这一轮确认开跑」后才收草稿。
@@ -201,6 +218,7 @@ export function useMainComposerProps(
     voiceScope: opts.panelKey,
     value: textInput.value,
     onChange: textInput.setInput,
+    onClearAttachments: opts.onClearAttachments,
     onSubmit: () => {
       const trimmed = textInput.value.trim();
       // 「只发附件、不打字」也放行（附件本身就是有效内容）：空正文守卫不能把
@@ -215,7 +233,6 @@ export function useMainComposerProps(
         !opts.editingSteer &&
         dispatchSlashCommand(trimmed)
       ) {
-        textInput.clear();
         return;
       }
       opts.onSubmit(trimmed, () => clearDraftAfterStarted(trimmed));
@@ -254,7 +271,7 @@ export function useMainComposerProps(
      * 新建会话，以及已有 ACP 会话发送前的检测 / 恢复期间，发送钮转圈并拦住重复提交。
      * 准备失败时不触发 onStarted，正文、附件与引用继续留在输入框里。
      */
-    sending,
+    sending: sending || commandPending,
     sendingHint: sendingHint ? t(sendingHint) : undefined,
     // 提示语不按工作区分支：界面统一说「想让我帮你做什么」，
     // 没选项目会在发送时被拦下并提示先选，不必在这里换一句文案。
@@ -275,6 +292,7 @@ export function useMainComposerProps(
     // 直接用 Fragment 包住即可，插话与队列两组行照样共用同一个 manager。
     header: (
       <>
+        <GoalTaskCard app={app} />
         {/* 预览行自己区分手动移除的退场动画与发送时的立即清空。 */}
         {opts.onRemoveAttachment ? (
           <AttachmentPreviewRow

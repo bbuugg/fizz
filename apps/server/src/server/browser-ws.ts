@@ -57,10 +57,10 @@ function handleConnection(ws: WebSocket, url: URL): void {
   /**
    * `autostart=1`：连上就把浏览器拉起来。
    *
-   * 面板**不再自动启动**了（打开标签只是订阅），这个参数现在只有一处会用：`closed`
-   * 之后用户在面板里点「启动浏览器」——那条旧连接已经被我们 `ws.close()` 掉，发不出
-   * `ensure`，只能重连一次并把 `autostart` 带上（见 `BrowserPane` 的 `restartBrowser`）。
-   * 平时手动启动走的是连接上的 `ensure` 消息，与这里无关。
+   * 面板**正被看着**时（打开浏览器标签 / 切回浏览器面板）连接就带这个参数：装了内置浏览器
+   * 直接启动，没装由 `blockedByMissingRuntime` 回一条带原因的 `closed`（不会静默下载）。
+   * 后台标签只订阅不带它，避免刷新页面给每个开过浏览器标签的会话白起一个 Playwright。
+   * `closed` 之后用户在面板里点「启动浏览器」也是重连一次并带上它（旧连接已被关掉）。
    */
   const autostart = url.searchParams.get('autostart') === '1'
 
@@ -96,6 +96,8 @@ function handleConnection(ws: WebSocket, url: URL): void {
     })
   }
 
+  /** 这条连接当前订阅了哪些标签的可视推流（断开时逐个退订，避免隐藏标签一直推帧） */
+  const watched = new Set<number>()
   ws.on('message', async (raw: unknown, isBinary: boolean) => {
     if (isBinary) return
     let message: BrowserClientMessage
@@ -104,10 +106,35 @@ function handleConnection(ws: WebSocket, url: URL): void {
     } catch {
       return
     }
-    // 会话还没拉起时，第一条控制消息（输网址 / 点按钮 / 发键盘鼠标）按需把它建起来：
-    // 这样用户不依赖 Agent 也能手动浏览。建不起来（没装浏览器等）通知前端显示失败。
-    // 没装运行时同样先拦（否则这条 `navigate` 会触发一次静默下载）。
-    if (blockedByMissingRuntime(ws, sessionId)) return
+    if (!message || typeof message !== 'object') return
+    if (message.type === 'watch') {
+      const active = browserSessions.get(sessionId)
+      if (!active?.isAlive()) return
+      if (message.watching) {
+        if (watched.has(message.tab)) return
+        watched.add(message.tab)
+        active.watchTab(message.tab, true)
+      } else {
+        if (!watched.delete(message.tab)) return
+        active.watchTab(message.tab, false)
+      }
+      return
+    }
+    if (message.type === 'command') {
+      const request = message.request
+      const active = browserSessions.get(sessionId)
+      try {
+        if (!active?.isAlive()) throw new Error('Browser closed')
+        const result = await active.command(message.tab, message.command)
+        sendJson(ws, { type: 'result', sessionId, request, result })
+      } catch (error) {
+        sendJson(ws, { type: 'result', sessionId, request, error: String(error).split('\n')[0].slice(0, 300) })
+      }
+      return
+    }
+    if (message.type !== 'ensure' && !browserSessions.get(sessionId)?.isAlive()) return
+    // 仅显式启动时检查安装状态。鼠标移动等高频消息不触发启动，也不查磁盘。
+    if (message.type === 'ensure' && blockedByMissingRuntime(ws, sessionId)) return
     let session: Awaited<ReturnType<typeof ensureBrowserSession>> | undefined
     try {
       session = await ensureBrowserSession(sessionId)
@@ -115,33 +142,44 @@ function handleConnection(ws: WebSocket, url: URL): void {
       sendJson(ws, { type: 'closed', sessionId, reason: '浏览器启动失败' })
       return
     }
+    if (!session.acceptsInput('tab' in message ? message.tab : undefined)) return
+    session.activity()
     switch (message.type) {
       // 面板只是「要求拉起」：上面的 ensure 已经做完了，这里什么都不用做
       case 'ensure':
         break
       case 'input':
-        void session.dispatchInput(message.event)
+        void session.dispatchInput(message.event, message.tab).catch(() => {})
         break
       case 'navigate':
-        void session.navigate(message.url)
+        if (typeof message.url === 'string' && (/^https?:\/\//i.test(message.url) || message.url === 'about:blank')) {
+          void session.navigate(message.url, message.tab).catch(() => {})
+        }
         break
       case 'back':
-        void session.goBack()
+        void session.goBack(message.tab)
         break
       case 'forward':
-        void session.goForward()
+        void session.goForward(message.tab)
         break
       case 'reload':
-        void session.reload()
+        void session.reload(message.tab)
         break
       case 'setViewportMode':
-        void session.setViewportMode(message.mode)
+        void session.setViewportMode(message.mode, message.tab).catch(() => {})
         break
     }
   })
 
   const cleanup = (): void => {
     unsubscribe()
+    if (watched.size) {
+      const active = browserSessions.get(sessionId)
+      if (active?.isAlive()) {
+        for (const tab of watched) active.watchTab(tab, false)
+      }
+      watched.clear()
+    }
   }
   ws.on('close', cleanup)
   ws.on('error', cleanup)
@@ -168,7 +206,7 @@ export function handleBrowserUpgrade(
   void (async () => {
     try {
       if (auth) {
-        const err = await verifyWsToken(url)
+        const err = await verifyWsToken(url, socket)
         if (err) {
           rejectSocket(socket, 'HTTP/1.1 401 Unauthorized\r\n\r\n')
           return

@@ -10,7 +10,8 @@
  * `@fizz/git` 里（白名单形状），这里只负责转成 400。
  */
 import { domain } from '@/lib/server/state'
-import { gitExecFor, notRepoMessage, workspaceRepoRoot } from '@/lib/workspace-repo'
+import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
+import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
 import { commitShow, isSafeRev, type GitCommitDiffResult } from '@fizz/git'
 
@@ -25,7 +26,7 @@ export async function GET(
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
   const exec = gitExecFor(workspace)
-  const root = await workspaceRepoRoot(workspace, exec)
+  const root = await selectedRoot(workspace, request)
   if (!root) return jsonError(400, notRepoMessage(workspace))
 
   const rev = (new URL(request.url).searchParams.get('hash') ?? '').trim()

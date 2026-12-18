@@ -147,6 +147,12 @@ describe('isOutsideWorkspace', () => {
     expect(isOutsideWorkspace('src/a.ts', 'd:/repo')).toBe(false)
   })
 
+  it('汇总卡对越界相对路径标记项目外，保留原文且不提供跳转', () => {
+    expect(isOutsideWorkspace('../dt/a.php', '/repo')).toBe(true)
+    expect(fileChangeDisplayPath('../dt/a.php', '/repo')).toBe('../dt/a.php')
+    expect(isOutsideWorkspace('src/../a.php', '/repo')).toBe(false)
+  })
+
   it('别的目录 / 不知道工作区根时的绝对路径算项目外', () => {
     expect(isOutsideWorkspace('d:/other/src/a.ts', 'd:/repo')).toBe(true)
     expect(isOutsideWorkspace('d:/repo/src/a.ts', '')).toBe(true)

@@ -26,6 +26,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { asSchema, streamText, type FlexibleSchema } from 'ai'
 import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
 import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
+import type { BackgroundTaskDetail, BackgroundTaskView, BackgroundTaskStatus } from '@fizz/contracts/agent-api'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import {
   applyBuiltinOverride,
@@ -34,10 +35,31 @@ import {
   resolveMaxSteps,
   SUBAGENT_SPECS
 } from './subagents'
+import type { AgentTaskBridge } from './task-bridge'
 
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
   streamText: vi.fn()
+}))
+
+/** 捕获子智能体内部工具的 hooks：用例手动触发 onCommandStart，验证停止表归属 */
+const toolHooks = vi.hoisted(() => ({
+  agentOptions: undefined as
+    | {
+        onCommandStart?: (
+          id: string,
+          stop: () => void,
+          detach?: () => Promise<{ id: string } | null>
+        ) => void
+        onCommandEnd?: (id: string) => void
+      }
+    | undefined,
+  webFetchHooks: undefined as
+    | {
+        onStart?: (id: string, stop: () => void) => void
+        onEnd?: (id: string) => void
+      }
+    | undefined
 }))
 
 /**
@@ -45,15 +67,21 @@ vi.mock('ai', async (importOriginal) => ({
  * 用例能看出「写 / 命令 / 联网」都真的传给了子 run。
  */
 vi.mock('@fizz/tools', () => ({
-  buildAgentTools: () => ({
-    read: {},
-    write: {},
-    edit: {},
-    glob: {},
-    grep: {},
-    run_command: {}
-  }),
-  buildWebFetchTool: () => ({ web_fetch: {} }),
+  buildAgentTools: (_workspacePath: string, options: unknown) => {
+    toolHooks.agentOptions = options as typeof toolHooks.agentOptions
+    return {
+      read: {},
+      write: {},
+      edit: {},
+      glob: {},
+      grep: {},
+      run_command: {}
+    }
+  },
+  buildWebFetchTool: (_workspacePath: string, hooks: unknown) => {
+    toolHooks.webFetchHooks = hooks as typeof toolHooks.webFetchHooks
+    return { web_fetch: {} }
+  },
   filterToolSet: (_all: Record<string, unknown>, names: readonly string[]) =>
     Object.fromEntries(names.map((name) => [name, {}])),
   createLocalBackend: () => {
@@ -66,9 +94,14 @@ vi.mock('./resolve-model', () => ({ resolveModel: (config: unknown) => config })
 
 type DelegationTool = {
   description: string
-  inputSchema: FlexibleSchema<{ task: string; summary?: string; images?: string[] }>
+  inputSchema: FlexibleSchema<{
+    task: string
+    summary?: string
+    images?: string[]
+    run_in_background?: boolean
+  }>
   execute: (
-    input: { task: string; summary?: string; images?: string[] },
+    input: { task: string; summary?: string; images?: string[]; run_in_background?: boolean },
     options: { toolCallId: string }
   ) => Promise<string>
 }
@@ -125,31 +158,6 @@ function hangingStream(signal: AbortSignal | undefined) {
   }
 }
 
-/**
- * 吐一帧正文后挂住，直到测试放行；**不响应 abort**。
- *
- * 用来制造「取消请求发出时还没结束、但实际收尾已经赢了」那一瞬：真实链路里
- * `isFinished()` 判定与 `abort()` 生效之间没有原子性，先到的可能是子智能体自己的完成。
- */
-function gatedStream(text: string) {
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  return {
-    release: () => release(),
-    stream: {
-      fullStream: (async function* () {
-        yield { type: 'start-step' }
-        yield { type: 'text-delta', text }
-        await gate
-      })(),
-      text: Promise.resolve(text),
-      totalUsage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
-    }
-  }
-}
-
 /** 永远不结束、也不响应 abort 的流（用来验证 task_wait 的超时文案） */
 function neverStream() {
   return {
@@ -159,6 +167,173 @@ function neverStream() {
     })(),
     text: Promise.resolve(''),
     totalUsage: Promise.resolve({})
+  }
+}
+
+/** 正常收尾的子 run：最后正文就是结论 */
+function resolvedStream(text: string) {
+  return {
+    fullStream: (async function* () {
+      yield { type: 'start-step' }
+      yield { type: 'text-delta', text }
+    })(),
+    text: Promise.resolve(text),
+    totalUsage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+  }
+}
+
+/**
+ * 测试用任务桥接：内存里实现 startSubagentTask / listTasks / getTaskDetail / cancelTask / waitTasks。
+ * 语义对齐 server 的 createAgentTaskBridge + background-tasks（取消即 abort 并按 canceled 收场）。
+ */
+function makeTestBridge() {
+  interface Entry {
+    id: string
+    subagentId: string
+    name: string
+    summary: string
+    task: string
+    startedAt: number
+    status: BackgroundTaskStatus
+    finishedAt?: number
+    result?: string
+    error?: string
+    attachedToTurn: boolean
+    controller: AbortController
+    done: Promise<void>
+  }
+  const entries = new Map<string, Entry>()
+  const acknowledged: string[] = []
+  const waiters = new Set<() => void>()
+  const notify = (): void => {
+    for (const wake of [...waiters]) wake()
+  }
+  const toView = (entry: Entry): BackgroundTaskView => ({
+    id: entry.id,
+    kind: 'subagent',
+    title: entry.name,
+    detail: entry.summary,
+    status: entry.status,
+    startedAt: entry.startedAt,
+    ...(entry.finishedAt ? { finishedAt: entry.finishedAt } : {}),
+    ...(entry.error ? { error: entry.error } : {}),
+    cancelable: entry.status === 'running',
+    logCount: 0,
+    ...(entry.result !== undefined ? { hasResult: true } : {}),
+    attachedToTurn: entry.attachedToTurn
+  })
+  const cancelEntry = async (entry: Entry): Promise<BackgroundTaskView> => {
+    if (entry.status !== 'running') return toView(entry)
+    entry.controller.abort()
+    await entry.done
+    return toView(entry)
+  }
+  const bridge: AgentTaskBridge = {
+    startSubagentTask: (input) => {
+      const controller = new AbortController()
+      const entry: Entry = {
+        id: input.id ?? `task-${entries.size + 1}`,
+        subagentId: input.subagentId,
+        name: input.name,
+        summary: input.summary,
+        task: input.task,
+        startedAt: input.startedAt,
+        status: 'running',
+        attachedToTurn: input.attachedToTurn ?? true,
+        controller,
+        done: Promise.resolve()
+      }
+      entries.set(entry.id, entry)
+      notify()
+      entry.done = (async () => {
+        try {
+          const outcome = await input.run({
+            signal: controller.signal,
+            log: () => undefined
+          })
+          if (controller.signal.aborted) {
+            entry.status = 'canceled'
+            if (outcome?.result !== undefined) entry.result = outcome.result
+          } else if (outcome?.status === 'failed' || outcome?.status === 'canceled') {
+            entry.status = outcome.status
+            entry.result = outcome.result
+            if (outcome.error) entry.error = outcome.error
+          } else {
+            entry.status = 'done'
+            entry.result = outcome?.result
+          }
+        } catch (err) {
+          entry.status = controller.signal.aborted ? 'canceled' : 'failed'
+          if (!controller.signal.aborted) {
+            entry.error = err instanceof Error ? err.message : String(err)
+          }
+        } finally {
+          entry.finishedAt = Date.now()
+          notify()
+        }
+      })()
+      let detached = false
+      return {
+        id: entry.id,
+        cancel: () => cancelEntry(entry),
+        detach: () => {
+          detached = true
+          entry.attachedToTurn = false
+          notify()
+        },
+        isAttachedToTurn: () => !detached
+      }
+    },
+    listTasks: () => [...entries.values()].map(toView),
+    getTaskDetail: (id): BackgroundTaskDetail | null => {
+      const entry = entries.get(id)
+      if (!entry) return null
+      return {
+        task: toView(entry),
+        logs: [],
+        ...(entry.result !== undefined ? { result: entry.result } : {})
+      }
+    },
+    cancelTask: async (id) => {
+      const entry = entries.get(id)
+      if (!entry) return null
+      return await cancelEntry(entry)
+    },
+    waitTasks: (ids, mode, timeoutMs) => {
+      if (ids.length === 0) return Promise.resolve()
+      const finished = (id: string): boolean => {
+        const entry = entries.get(id)
+        return !entry || entry.status !== 'running'
+      }
+      const ready = (): boolean =>
+        mode === 'all' ? ids.every(finished) : ids.some(finished)
+      if (ready()) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const done = (): void => {
+          waiters.delete(onChange)
+          if (timer) clearTimeout(timer)
+          resolve()
+        }
+        const onChange = (): void => {
+          if (ready()) done()
+        }
+        waiters.add(onChange)
+        timer = setTimeout(done, timeoutMs)
+      })
+    },
+    acknowledgeTaskResult: (ids) => {
+      acknowledged.push(...ids)
+    }
+  }
+  return {
+    bridge,
+    view: (id: string): BackgroundTaskView | undefined => {
+      const entry = entries.get(id)
+      return entry ? toView(entry) : undefined
+    },
+    entries,
+    acknowledged
   }
 }
 
@@ -192,6 +367,9 @@ function build(
       read?: (url: string) => Promise<{ mediaType: string; bytes: Uint8Array } | null>
     }
     backend?: WorkspaceBackend
+    taskBridge?: AgentTaskBridge
+    commandDetaches?: Map<string, () => Promise<{ id: string } | null>>
+    permissionMode?: 'full' | 'confirm' | 'readonly'
   } = {}
 ): Built {
   const events: AgentStreamEvent[] = []
@@ -210,6 +388,9 @@ function build(
     todowrite: { execute: vi.fn() },
     emit: (event) => events.push(event),
     ...(extra.parent ? { signal: extra.parent.signal } : {}),
+    ...(extra.permissionMode ? { permissionMode: extra.permissionMode } : {}),
+    ...(extra.taskBridge ? { taskBridge: extra.taskBridge } : {}),
+    ...(extra.commandDetaches ? { commandDetaches: extra.commandDetaches } : {}),
     commandStops,
     stats: makeDelegationStats()
   })
@@ -251,9 +432,17 @@ function lastRunArgs(): {
   return calls[calls.length - 1]?.[0] as never
 }
 
-/** 派活：立即返回句柄（子智能体还在后台跑） */
-function delegate(built: Built, task = '看看 auth 的入口在哪', toolCallId = 'parent-1') {
-  return (built.tools['agent-explorer'] as DelegationTool).execute({ task }, { toolCallId })
+/** 默认前台派活：等子智能体跑完，直接拿结论 */
+function delegate(
+  built: Built,
+  task = '看看 auth 的入口在哪',
+  toolCallId = 'parent-1',
+  extra: { summary?: string; run_in_background?: boolean } = {}
+) {
+  return (built.tools['agent-explorer'] as DelegationTool).execute(
+    { task, ...extra },
+    { toolCallId }
+  )
 }
 
 /** 领结论 */
@@ -279,7 +468,7 @@ function listTasks(built: Built) {
   return (built.tools.task_list as ListTool).execute({})
 }
 
-/** 派活 + 立刻领结论：绝大多数用例关心的是结论，不关心中间那段 */
+/** 默认前台派活 + 直接拿结论 */
 async function runDelegation(
   text: string,
   maxSteps?: Partial<Record<SubagentId, number>>
@@ -287,8 +476,7 @@ async function runDelegation(
   const built = build({ ...(maxSteps ? { maxSteps } : {}) })
   vi.mocked(streamText).mockClear()
   vi.mocked(streamText).mockReturnValue(fakeStream(text) as never)
-  await delegate(built)
-  const out = await wait(built)
+  const out = await delegate(built)
   return { out, events: built.events }
 }
 
@@ -313,182 +501,243 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
   })
 })
 
-/**
- * 派活不再阻塞父轮。
- *
- * 防的是回退：`execute` 一旦又开始 `await` 子 run，父模型就得等它跑完才能发下一步请求，
- * 「同时我自己看看这个文件」重新变成排队 —— 并行能力白给。
- */
-describe('派活不阻塞父轮', () => {
-  it('子智能体还在跑时 execute 就已经返回句柄，句柄里带 taskId 与领取方式', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+describe('默认前台派活', () => {
+  it('默认等待子智能体跑完，直接把结论作为工具结果返回（不返回句柄）', async () => {
     const built = build()
-    vi.mocked(streamText).mockImplementation(
-      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
-    )
-
-    const handle = await delegate(built)
-
-    // 流还挂着，句柄已经回来了 —— 这一步不等子智能体
-    expect(handle).toContain('parent-1')
-    expect(handle).toContain('task_wait')
-    // 没有 `subagent-end`：它确实还在跑，不是「跑完了被藏起来」
-    expect(built.events.some((e) => e.type === 'subagent-end')).toBe(false)
-    await built.settle()
+    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    const out = await delegate(built)
+    expect(out).toBe('结论在 src/auth.ts')
+    expect(out).not.toContain('task_wait')
+    const end = built.events.find((e) => e.type === 'subagent-end')
+    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('done')
   })
 
-  it('派活工具的说明里写清了「立即返回 + 结论靠 task_wait 领」', () => {
-    const built = build()
-    const tool = built.tools['agent-explorer'] as DelegationTool
-
-    // 这两句是行为契约：少了模型会「派完就当自己有结论了」，或者干等在那儿
-    expect(tool.description).toContain('immediately')
+  it('派活说明写清了默认前台 + run_in_background 后台', () => {
+    const tool = build().tools['agent-explorer'] as DelegationTool
+    expect(tool.description).toContain('foreground by default')
+    expect(tool.description).toContain('run_in_background')
     expect(tool.description).toContain('task_wait')
-    expect(tool.description).toContain('Collect every delegated task before finishing this turn')
   })
 
-  it('task_wait 能领到结论（结论没丢）', async () => {
-    const built = build()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论在 src/auth.ts') as never)
-    await delegate(built)
+  it('task_wait 能领到结论（后台模式）', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    await delegate(built, '查入口', 'p1', { run_in_background: true })
+    await vi.waitFor(() => expect(test.view('p1')?.status).toBe('done'))
+    expect(await wait(built, 'p1')).toContain('结论在 src/auth.ts')
+    // 结果已被 task_wait 领取：通知主智能体自动唤醒的那条 pending 要被消费（bridge 收到 ack）
+    expect(test.acknowledged).toEqual(['p1'])
+  })
 
-    expect(await wait(built)).toContain('结论在 src/auth.ts')
+  it('没有任务桥接时 run_in_background 明确拒绝，不启动子 run', async () => {
+    const built = build()
+    vi.mocked(streamText).mockClear()
+    const out = await delegate(built, '长任务', 'p1', { run_in_background: true })
+    expect(out).toContain('not supported')
+    expect(streamText).not.toHaveBeenCalled()
+  })
+
+  it('confirm 档禁止后台子智能体', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'confirm' })
+    vi.mocked(streamText).mockClear()
+    const out = await delegate(built, '长任务', 'p1', { run_in_background: true })
+    expect(out).toContain('confirm permission mode')
+    expect(streamText).not.toHaveBeenCalled()
   })
 
   it('task_wait 认不出的 taskId 要说清当前有哪些在跑，而不是一句「没有」', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await delegate(built)
-
+    await delegate(built, '慢活', 'p1', { run_in_background: true })
     const out = await wait(built, 'task-typo')
     expect(out).toContain('Unknown taskId')
-    expect(out).toContain('parent-1')
+    expect(out).toContain('p1')
+    await cancel(built, { taskIds: ['p1'] })
+  })
+})
+
+describe('run_in_background 后台派活', () => {
+  it('立即返回句柄、登记后台任务；父轮 abort 不中止，结论可由 task_wait 领取', async () => {
+    const parent = new AbortController()
+    const test = makeTestBridge()
+    const built = build({ parent, taskBridge: test.bridge, permissionMode: 'full' })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(streamText).mockImplementation((() => ({
+      fullStream: (async function* () {
+        yield { type: 'start-step' }
+        await gate
+        yield { type: 'text-delta', text: '后台结论' }
+      })(),
+      text: Promise.resolve('后台结论'),
+      totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+    })) as never)
+
+    const handle = await delegate(built, '慢活', 'p1', { summary: '慢活', run_in_background: true })
+    expect(handle).toContain('p1')
+    expect(handle).toContain('task_wait')
+    expect(test.view('p1')?.status).toBe('running')
+    const end = built.events.find((e) => e.type === 'subagent-end')
+    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('background')
+    expect(end && end.type === 'subagent-end' ? end.taskId : null).toBe('p1')
+
+    parent.abort()
+    release()
+    await vi.waitFor(() => expect(test.view('p1')?.status).toBe('done'))
+    expect(await wait(built, 'p1')).toContain('后台结论')
+    // 后台运行期间过程事件照常转发（子智能体页面实时显示），终态仍带一份结论兜底
+    const deltas = built.events.flatMap((e) =>
+      e.type === 'subagent-event' && e.event.type === 'text-delta' ? [e.event.delta] : []
+    )
+    expect(deltas.join('')).toContain('后台结论')
+    const settled = built.events.filter((e) => e.type === 'subagent-end').at(-1)
+    expect(settled?.type === 'subagent-end' ? settled.status : null).toBe('done')
+    expect(settled?.type === 'subagent-end' ? settled.result : null).toBe('后台结论')
+    expect(settled?.type === 'subagent-end' ? settled.taskId : null).toBe('p1')
+  })
+
+  it('后台任务不随父轮 settle 中止', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    vi.mocked(streamText).mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    await delegate(built, '长任务', 'p1', { run_in_background: true })
     await built.settle()
+    expect(test.view('p1')?.status).toBe('running')
+    await cancel(built, { taskIds: ['p1'] })
   })
 })
 
 /**
  * 批量领取：派了几条就一次领回来。
  *
- * 防的是回退到「一次只领一个 taskId」：先领的那条要是很慢，另外两条早就跑完的结论
- * 也只能陪着干等，三个 60 秒时间片叠起来把父轮拖成三分钟。
- * 现在的契约：`task_wait` 收 `taskIds` 数组，默认 `any`（谁先好先交谁，并带回此刻
- * 已就绪的全部），不传 taskIds 就是领取所有未领取的。
+ * 契约：`task_wait` 收 `taskIds` 数组，默认 `any`（谁先好先交谁，并带回此刻已就绪的全部），
+ * 不传 taskIds 就是领取本轮新建的所有未领取后台任务。
  */
-describe('批量领取子智能体结论', () => {
+describe('批量领取后台任务结果', () => {
   it('默认 any：已跑完的立刻交回，不为还在跑的那条干等', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build({ ids: ['explorer', 'reviewer'] })
+    const test = makeTestBridge()
+    const built = build({
+      ids: ['explorer', 'reviewer'],
+      taskBridge: test.bridge,
+      permissionMode: 'full'
+    })
     vi.mocked(streamText).mockReset()
     vi.mocked(streamText)
       .mockImplementationOnce(
         ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
       )
-      .mockReturnValueOnce(fakeStream('快结论：auth 在 src/auth.ts') as never)
+      .mockReturnValueOnce(resolvedStream('快结论：auth 在 src/auth.ts') as never)
 
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '慢活', summary: '慢活' },
+      { task: '慢活', summary: '慢活', run_in_background: true },
       { toolCallId: 'p1' }
     )
     await (built.tools['agent-reviewer'] as DelegationTool).execute(
-      { task: '快活', summary: '快活' },
+      { task: '快活', summary: '快活', run_in_background: true },
       { toolCallId: 'p2' }
     )
+    await vi.waitFor(() => expect(test.view('p2')?.status).toBe('done'))
 
-    // 等 p2 自己落地（刻意不走 task_wait：要保持「未领取」）
-    await vi.waitFor(async () => {
-      expect(await listTasks(built)).toContain('Completed')
-    })
-
-    // p1 永远不结束：这里能在测试超时前返回，就说明没有为它等满 60 秒
     const out = await waitMany(built, { taskIds: ['p1', 'p2'] })
-
     expect(out).toContain('[1 completed]')
     expect(out).toContain('快结论：auth 在 src/auth.ts')
     expect(out).toContain('[Still running]')
     expect(out).toContain('p1')
-    await built.settle()
+    // 只 ack 实际领回结果的任务，仍在跑的 p1 保留后续完成通知
+    expect(test.acknowledged).toEqual(['p2'])
+    await cancel(built, { taskIds: ['p1'] })
   })
 
-  it('不传 taskIds：一次领回所有还没领取的结论', async () => {
-    const built = build({ ids: ['explorer', 'reviewer'] })
+  it('不传 taskIds：一次领回本轮所有还没领取的结论', async () => {
+    const test = makeTestBridge()
+    const built = build({
+      ids: ['explorer', 'reviewer'],
+      taskBridge: test.bridge,
+      permissionMode: 'full'
+    })
     vi.mocked(streamText).mockReset()
     vi.mocked(streamText)
-      .mockReturnValueOnce(fakeStream('结论甲') as never)
-      .mockReturnValueOnce(fakeStream('结论乙') as never)
+      .mockReturnValueOnce(resolvedStream('结论甲') as never)
+      .mockReturnValueOnce(resolvedStream('结论乙') as never)
 
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '甲', summary: '甲' },
+      { task: '甲', summary: '甲', run_in_background: true },
       { toolCallId: 'p1' }
     )
     await (built.tools['agent-reviewer'] as DelegationTool).execute(
-      { task: '乙', summary: '乙' },
+      { task: '乙', summary: '乙', run_in_background: true },
       { toolCallId: 'p2' }
     )
-    await vi.waitFor(async () => {
-      expect((await listTasks(built)).match(/Completed/g)?.length).toBe(2)
+    await vi.waitFor(() => {
+      expect(test.view('p1')?.status).toBe('done')
+      expect(test.view('p2')?.status).toBe('done')
     })
 
     const out = await waitMany(built)
     expect(out).toContain('结论甲')
     expect(out).toContain('结论乙')
-    // 两条都领走了：不传 taskIds 再来一次没有可领的
     expect(await waitMany(built)).toContain('already been collected')
-    await built.settle()
   })
 
   it('mode=all：等到全部（或超时）才返回，超时也把已完成的带上', async () => {
     vi.useFakeTimers()
-    const built = build({ ids: ['explorer', 'reviewer'] })
+    const test = makeTestBridge()
+    const built = build({
+      ids: ['explorer', 'reviewer'],
+      taskBridge: test.bridge,
+      permissionMode: 'full'
+    })
     try {
       vi.mocked(streamText).mockReset()
       vi.mocked(streamText)
-        .mockImplementationOnce(
-          ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
-        )
-        .mockReturnValueOnce(fakeStream('快结论') as never)
+        .mockReturnValueOnce(neverStream() as never)
+        .mockReturnValueOnce(resolvedStream('快结论') as never)
 
       await (built.tools['agent-explorer'] as DelegationTool).execute(
-        { task: '慢活', summary: '慢活' },
+        { task: '慢活', summary: '慢活', run_in_background: true },
         { toolCallId: 'p1' }
       )
       await (built.tools['agent-reviewer'] as DelegationTool).execute(
-        { task: '快活', summary: '快活' },
+        { task: '快活', summary: '快活', run_in_background: true },
         { toolCallId: 'p2' }
       )
 
       const pending = waitMany(built, { taskIds: ['p1', 'p2'], mode: 'all' })
-      // all 会一直等到慢的那条 —— 超时后仍要把已完成的结论交回
       await vi.advanceTimersByTimeAsync(60_000)
       const out = await pending
-
       expect(out).toContain('快结论')
       expect(out).toContain('Still running')
       expect(out).toContain('Waited 1m this call')
     } finally {
       vi.useRealTimers()
     }
-    await built.settle()
   })
 
   it('批量里混入不存在的 id：能领的照常领，失配的单独说明', async () => {
-    const built = build()
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockReset()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论在 src/auth.ts') as never)
-    await delegate(built)
+    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    await delegate(built, '查入口', 'p1', { run_in_background: true })
+    await vi.waitFor(() => expect(test.view('p1')?.status).toBe('done'))
 
-    const out = await waitMany(built, { taskIds: ['parent-1', 'nope'] })
-
+    const out = await waitMany(built, { taskIds: ['p1', 'nope'] })
     expect(out).toContain('结论在 src/auth.ts')
     expect(out).toContain('Unknown taskIds: nope')
   })
 
   it('工具说明写清了「一次可以传多个 / 默认谁先好先交谁」', () => {
-    const tool = build().tools.task_wait as WaitTool
-
+    const test = makeTestBridge()
+    const tool = build({ taskBridge: test.bridge }).tools.task_wait as WaitTool
     expect(tool.description).toContain('multiple taskIds')
     expect(tool.description).toContain('mode=any')
     expect(tool.description).toContain('not 1 minute per task')
@@ -496,46 +745,7 @@ describe('批量领取子智能体结论', () => {
 })
 
 /**
- * 父轮收尾要把没领的派活掐掉。
- *
- * 不掐的话子 run 继续烧 token、`subagent-end` 发往一个已经关掉的事件通道 ——
- * 派活卡在界面上永远转圈，用户以为还在跑。
- */
-describe('父轮收尾 · 没被领走的派活', () => {
-  it('掐掉未领的派活，收成 aborted，并留一行日志（不许静默丢掉）', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
-    vi.mocked(streamText).mockImplementation(
-      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
-    )
-    await delegate(built)
-
-    await built.settle()
-
-    const end = built.events.find((e) => e.type === 'subagent-end')
-    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
-    // 「派了但结论没人领」= 白跑一趟，必须留得下痕迹
-    expect(warn.mock.calls.some((args) => String(args[0]).includes('没被领走'))).toBe(true)
-  })
-
-  it('领过的派活不再算「白跑」，settle 是空操作（不给用户刷日志）', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论') as never)
-    await delegate(built)
-    await wait(built)
-
-    await built.settle()
-
-    expect(warn.mock.calls.some((args) => String(args[0]).includes('没被领走'))).toBe(false)
-  })
-})
-
-/**
  * 设置页的步数上限要真的走到 `stepCountIs` 上。
- *
- * 防的是「设置页存了、引擎没读」这种最常见的断链：UI 上看着是 30，跑起来还是 24，
- * 用户只会觉得「设了没用」。
  */
 describe('子智能体步数上限 · 设置 → 引擎', () => {
   it('没设过就用规格默认值（两端同一个真源）', () => {
@@ -545,7 +755,6 @@ describe('子智能体步数上限 · 设置 → 引擎', () => {
 
   it('设置页给的数优先', () => {
     expect(resolveMaxSteps('explorer', { explorer: 30 })).toBe(30)
-    // 只管自己那一个 id：另一个子智能体不受影响
     expect(resolveMaxSteps('reviewer', { explorer: 30 })).toBe(SUBAGENT_META.reviewer.defaultMaxSteps)
   })
 
@@ -573,13 +782,7 @@ describe('子智能体步数上限 · 设置 → 引擎', () => {
 })
 
 /**
- * 派活卡上的停止钮：只停这一个子智能体，父轮继续。
- *
- * 防的是三件事，任一漏掉都表现为「点了没反应 / 停错了东西」：
- * 1. 派活后没把 stop 登记进 run 的 `commandStops` —— 前端点了后端查不到，
- *    `POST /api/chat/command/stop` 返回 `{ stopped: false }`；
- * 2. 登记了但没注销 —— 跑完之后那颗 stop 还挂在表里，成了点了不响的按钮；
- * 3. 把「用户主动停」当成失败 —— 父模型会换个姿势再派一次，正是用户刚掐掉的活。
+ * 前台子智能体的单条停止：只停这一个子智能体，父轮继续。
  */
 describe('子智能体单条停止', () => {
   it('停止钮命中：abort 这一个子 run，收成 aborted 并注销停止表', async () => {
@@ -588,14 +791,10 @@ describe('子智能体单条停止', () => {
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await delegate(built)
-
-    // 登记发生在 execute 的同步段里，不必等异步
-    const stop = built.commandStops.get('parent-1')
-    expect(typeof stop).toBe('function')
-    stop?.()
-    // 交给父上下文的是「用户中止」，不是「执行失败」
-    const out = await wait(built)
+    const pending = delegate(built)
+    await vi.waitFor(() => expect(typeof built.commandStops.get('parent-1')).toBe('function'))
+    built.commandStops.get('parent-1')?.()
+    const out = await pending
 
     expect(out).toContain('user stopped')
     expect(out).not.toContain('subagent failed')
@@ -604,258 +803,204 @@ describe('子智能体单条停止', () => {
     expect(built.commandStops.has('parent-1')).toBe(false)
   })
 
-  it('父轮中止仍然带走子 run（signal 取或没丢）', async () => {
+  it('父轮收尾 settle 会兜底中止仍在前台运行的子智能体', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const built = build()
+    vi.mocked(streamText).mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    const pending = delegate(built)
+    await built.settle()
+    expect(await pending).toContain('user stopped')
+    const end = built.events.find((e) => e.type === 'subagent-end')
+    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
+  })
+
+  it('父轮中止仍然带走前台子 run（signal 取或没丢）', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const parent = new AbortController()
     const built = build({ parent })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await delegate(built)
-
+    const pending = delegate(built)
     parent.abort()
-
-    expect(await wait(built)).toContain('user stopped')
+    expect(await pending).toContain('user stopped')
     const end = built.events.find((e) => e.type === 'subagent-end')
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
   })
 })
 
-/**
- * 主模型自己结束子智能体 + 「还在跑」要说清总时长。
- *
- * 用户报的两个问题：
- * 1. 领结论超时只显示「已等 60 秒」，看不出子智能体其实已经跑了十分钟 —— 模型与用户
- *    都判断不了「该继续等还是该放弃」；
- * 2. 主 Agent 没有任何工具能结束一个子智能体，只能干等超时或停掉整轮。
- */
-describe('子智能体总时长与主动取消', () => {
+describe('后台任务等待与取消', () => {
   it('task_wait 超时同时报「已运行」与「本次等待」', async () => {
     vi.useFakeTimers()
+    const test = makeTestBridge()
     try {
-      const built = build()
+      const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
       vi.mocked(streamText).mockClear()
       vi.mocked(streamText).mockReturnValue(neverStream() as never)
-      await delegate(built)
+      await delegate(built, '慢活', 'p1', { run_in_background: true })
 
-      const pending = wait(built)
+      const pending = wait(built, 'p1')
       await vi.advanceTimersByTimeAsync(60_000)
       const out = await pending
-
       expect(out).toContain('still running')
-      // 子智能体从派出去那一刻开始算，不是本次等待的 60 秒
       expect(out).toContain('elapsed 1m')
       expect(out).toContain('waited 1m this call')
-      // 要给模型一条「别干等」的出路
       expect(out).toContain('task_cancel')
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('task_cancel 结束还在跑的子智能体：收成 aborted，并带上总运行时长', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
-    vi.mocked(streamText).mockClear()
+  it('task_cancel 结束还在跑的后台子智能体，状态收成 canceled', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await delegate(built)
-
-    const out = await cancel(built)
-
+    await delegate(built, '查入口', 'p1', { summary: '查入口', run_in_background: true })
+    const out = await cancel(built, { taskIds: ['p1'] })
     expect(out).toContain('Stopped')
     expect(out).toContain('侦察')
-    const end = built.events.find((e) => e.type === 'subagent-end')
-    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
-    // 停止表随终态一起注销（与用户点停止钮同一条路）
-    expect(built.commandStops.has('parent-1')).toBe(false)
+    expect(test.view('p1')?.status).toBe('canceled')
   })
 
   it('一次可以结束多个：taskIds 批量取消', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build({ ids: ['explorer', 'reviewer'] })
+    const test = makeTestBridge()
+    const built = build({
+      ids: ['explorer', 'reviewer'],
+      taskBridge: test.bridge,
+      permissionMode: 'full'
+    })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '查 auth', summary: '查 auth 入口' },
+      { task: '查 auth', summary: '查 auth 入口', run_in_background: true },
       { toolCallId: 'p1' }
     )
     await (built.tools['agent-reviewer'] as DelegationTool).execute(
-      { task: '复核登录', summary: '复核登录改动' },
+      { task: '复核登录', summary: '复核登录改动', run_in_background: true },
       { toolCallId: 'p2' }
     )
-
     const out = await cancel(built, { taskIds: ['p1', 'p2'] })
-
-    expect(out).toContain('Stopped 2 subagent(s)')
+    expect(out).toContain('Stopped 2 task(s)')
     expect(out).toContain('查 auth 入口')
     expect(out).toContain('复核登录改动')
-    const ends = built.events.filter((e) => e.type === 'subagent-end')
-    expect(ends).toHaveLength(2)
-    expect(ends.every((e) => e.type === 'subagent-end' && e.status === 'aborted')).toBe(true)
+    expect(test.view('p1')?.status).toBe('canceled')
+    expect(test.view('p2')?.status).toBe('canceled')
   })
 
   it('没传 taskIds 时列出在跑的任务，而不是误伤全部', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: 'a', summary: '甲' },
-      { toolCallId: 'p1' }
-    )
-
+    await delegate(built, 'a', 'p1', { summary: '甲', run_in_background: true })
     const out = await cancel(built, {})
-
     expect(out).toContain('No taskIds were provided')
     expect(out).toContain('p1')
     expect(await listTasks(built)).toContain('Running')
-    await built.settle()
+    await cancel(built, { taskIds: ['p1'] })
   })
 
   it('批量里混入不存在的 id：能结束的照常结束，失配的单独说明', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
-    await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: 'a', summary: '甲' },
-      { toolCallId: 'p1' }
-    )
-
+    await delegate(built, 'a', 'p1', { summary: '甲', run_in_background: true })
     const out = await cancel(built, { taskIds: ['p1', 'nope'] })
-
-    expect(out).toContain('Stopped 1 subagent(s)')
+    expect(out).toContain('Stopped 1 task(s)')
     expect(out).toContain('Unknown taskIds: nope')
   })
 
-  it('已经跑完的子智能体不会被 task_cancel 丢掉结论', async () => {
-    const built = build()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论在 src/auth.ts') as never)
-    await delegate(built)
-    expect(await wait(built)).toContain('结论在 src/auth.ts')
-
-    const out = await cancel(built)
+  it('已经跑完的后台任务不会被 task_cancel 丢掉结论', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    await delegate(built, '查入口', 'p1', { run_in_background: true })
+    expect(await wait(built, 'p1')).toContain('结论在 src/auth.ts')
+    const out = await cancel(built, { taskIds: ['p1'] })
     expect(out).toContain('already finished')
     expect(out).toContain('task_wait')
-  })
-
-  it('取消请求输给收尾时：结论仍然有效，不标「已取消」', async () => {
-    const built = build()
-    const gated = gatedStream('结论在 src/auth.ts')
-    vi.mocked(streamText).mockReturnValue(gated.stream as never)
-    await delegate(built)
-
-    // 取消发出时它还在跑；abort 生效前它自己收尾了（假流不响应 abort，正是这个竞态）
-    const cancelling = cancel(built)
-    gated.release()
-    const out = await cancelling
-
-    // 归到「已经跑完，结论还在」：模型不会把有效结论当成作废而重新派活
-    expect(out).toContain('already finished')
-    expect(out).toContain('task_wait')
-    const list = await listTasks(built)
-    expect(list).toContain('Completed')
-    expect(list).not.toContain('Cancelled')
-    expect(list).toContain('result unclaimed')
-    await built.settle()
-  })
-
-  it('被 task_cancel 的子智能体不算「结论白跑」：settle 不留告警', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const built = build()
-    vi.mocked(streamText).mockImplementation(
-      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
-    )
-    await delegate(built)
-    await cancel(built)
-    await built.settle()
-
-    const warnings = vi.mocked(console.warn).mock.calls.map((call) => String(call[0]))
-    expect(warnings.some((line) => line.includes('结论没被领走'))).toBe(false)
   })
 })
 
 /**
- * 同时派多个后台子智能体时，模型回来要能分清「哪条是哪条」。
- *
- * 只有 taskId + 子智能体类型时，三条「侦察」摆在一起还是认不出谁在查 auth、谁在查构建；
- * 所以每条派活在派发时都要带一句很短的说明，`task_list` 把它与状态 / 时长一起列出来。
+ * 列出后台任务：同时派多条时，模型靠它分清谁是谁。
  */
-describe('列出后台子智能体', () => {
-  it('用派发时的简短说明区分多个子智能体，并给出状态与时长', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build({ ids: ['explorer', 'reviewer'] })
+describe('列出后台任务', () => {
+  it('用派发时的简短说明区分多个后台子智能体，并给出状态与时长', async () => {
+    const test = makeTestBridge()
+    const built = build({
+      ids: ['explorer', 'reviewer'],
+      taskBridge: test.bridge,
+      permissionMode: 'full'
+    })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '读 auth 相关文件并汇总入口', summary: '查 auth 入口' },
+      { task: '读 auth 相关文件并汇总入口', summary: '查 auth 入口', run_in_background: true },
       { toolCallId: 'p1' }
     )
     await (built.tools['agent-reviewer'] as DelegationTool).execute(
-      { task: '复核这次登录改动', summary: '复核登录改动' },
+      { task: '复核这次登录改动', summary: '复核登录改动', run_in_background: true },
       { toolCallId: 'p2' }
     )
-
     const out = await listTasks(built)
     expect(out).toContain('p1')
     expect(out).toContain('查 auth 入口')
     expect(out).toContain('p2')
     expect(out).toContain('复核登录改动')
     expect(out).toContain('Running')
-    await built.settle()
+    await cancel(built, { taskIds: ['p1', 'p2'] })
   })
 
   it.each([undefined, '', '   '])('说明缺失或空白时通过 schema 校验并回退到任务首行（%j）', async (summary) => {
-    const built = build()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    vi.mocked(streamText).mockReturnValue(resolvedStream('ok') as never)
     const tool = built.tools['agent-explorer'] as DelegationTool
     const parsed = await asSchema(tool.inputSchema).validate!({
       task: '先看 src/auth.ts\n再看 index.ts',
+      run_in_background: true,
       ...(summary !== undefined ? { summary } : {})
     })
     expect(parsed.success).toBe(true)
     if (!parsed.success) throw parsed.error
-    await tool.execute(parsed.value, { toolCallId: 'p1' })
-
+    await tool.execute(parsed.value as { task: string; run_in_background?: boolean }, { toolCallId: 'p1' })
     expect(await listTasks(built)).toContain('先看 src/auth.ts')
-    await wait(built, 'p1')
-    await built.settle()
   })
 
   it('派发说明超过 20 字时按 20 字截断（与工具描述的口径一致）', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    const built = build()
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     vi.mocked(streamText).mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '查入口', summary: '一二三四五六七八九十一二三四五六七八九十末尾不要' },
+      { task: '查入口', summary: '一二三四五六七八九十一二三四五六七八九十末尾不要', run_in_background: true },
       { toolCallId: 'p1' }
     )
-
     const out = await listTasks(built)
     expect(out).toContain('一二三四五六七八九十一二三四五六七八九十')
     expect(out).not.toContain('末尾不要')
     await cancel(built, { taskIds: ['p1'] })
-    await built.settle()
   })
 
   it('跑完的标「已完成」并提示结论还没领', async () => {
-    const built = build()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论在 src/auth.ts') as never)
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     await (built.tools['agent-explorer'] as DelegationTool).execute(
-      { task: '查入口', summary: '查入口' },
+      { task: '查入口', summary: '查入口', run_in_background: true },
       { toolCallId: 'p1' }
     )
-
-    // 等子 run 落地（刻意不走 task_wait：要验证「未领取」那一句）
     await vi.waitFor(async () => {
       expect(await listTasks(built)).toContain('Completed')
     })
@@ -864,8 +1009,11 @@ describe('列出后台子智能体', () => {
     expect(out).toContain('task_wait')
   })
 
-  it('还没派过活时说清楚，而不是返回一张空表', async () => {
-    expect(await listTasks(build())).toContain('No subagents have been delegated')
+  it('还没跑过任务时说清楚，而不是返回一张空表', async () => {
+    const test = makeTestBridge()
+    expect(await listTasks(build({ taskBridge: test.bridge }))).toContain(
+      'No background tasks have been started'
+    )
   })
 })
 
@@ -893,10 +1041,7 @@ describe('自定义子智能体', () => {
     const built = build({ ids: ['explorer', def.id, 'ghost'], definitions: [def] })
     expect(Object.keys(built.tools)).toEqual([
       'agent-explorer',
-      `agent-${def.id}`,
-      'task_wait',
-      'task_cancel',
-      'task_list'
+      `agent-${def.id}`
     ])
   })
 
@@ -932,12 +1077,7 @@ describe('读图子智能体（image_reader）', () => {
 
   it('挂出来的派活工具不受工具集影响（读图子智能体也挂全部工具）', () => {
     const built = build({ ids: ['image_reader'] })
-    expect(Object.keys(built.tools)).toEqual([
-      'agent-image_reader',
-      'task_wait',
-      'task_cancel',
-      'task_list'
-    ])
+    expect(Object.keys(built.tools)).toEqual(['agent-image_reader'])
   })
 
   it('按每个子智能体的白名单裁剪：explorer 默认只读 + web_fetch', async () => {
@@ -945,7 +1085,6 @@ describe('读图子智能体（image_reader）', () => {
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
-    await wait(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual([
       'glob',
@@ -970,28 +1109,62 @@ describe('读图子智能体（image_reader）', () => {
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
-    await wait(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['run_command', 'todowrite', 'write'])
   })
 
-  it('不传 images 时取本轮附件，图片作为首条消息的 ImagePart 排在问题之前', async () => {
+  it('勾选执行命令时自动带上后台任务管理工具（不用用户手动勾）', async () => {
+    const { bridge } = makeTestBridge()
+    const built = build({
+      ids: ['explorer'],
+      taskBridge: bridge,
+      overrides: {
+        explorer: {
+          id: 'explorer',
+          name: '侦察',
+          description: '要跑命令',
+          tools: ['run_command']
+        }
+      }
+    })
+    vi.mocked(streamText).mockClear()
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    await delegate(built)
+
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual([
+      'run_command',
+      'task_cancel',
+      'task_list',
+      'task_wait'
+    ])
+  })
+
+  it('没勾执行命令不会额外带后台任务管理工具', async () => {
+    const { bridge } = makeTestBridge()
+    const built = build({ ids: ['explorer'], taskBridge: bridge })
+    vi.mocked(streamText).mockClear()
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    await delegate(built)
+
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['glob', 'grep', 'read', 'web_fetch'])
+  })
+
+  it('不传 images 时取本轮附件，图片作为首条消息的 FilePart 排在问题之前', async () => {
     const built = build({
       ids: ['image_reader'],
       images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) }
     })
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('报错是 EACCES，权限不够。') as never)
-    await (built.tools['agent-image_reader'] as DelegationTool).execute(
+    const out = await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '这张图里的报错是什么原因' },
       { toolCallId: 'p1' }
     )
-    const out = await wait(built, 'p1')
 
     const args = lastRunArgs()
     const content = args.messages[0].content as Array<{ type: string; mediaType?: string; text?: string }>
     expect(Array.isArray(content)).toBe(true)
-    expect(content[0]).toMatchObject({ type: 'image', mediaType: 'image/png' })
+    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
     expect(content[content.length - 1]?.type).toBe('text')
     // 图片是输入、不是工具结果：读图默认零工具，图片仍能正常喂进去
     expect(args.tools).toEqual({})
@@ -1012,11 +1185,10 @@ describe('读图子智能体（image_reader）', () => {
       { task: '比较这两张截图' },
       { toolCallId: 'p1' }
     )
-    await wait(built, 'p1')
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string }>
     expect(read.mock.calls.map(([url]) => url)).toEqual(['/api/uploads/one.png', '/api/uploads/two.png'])
-    expect(content.filter((part) => part.type === 'image')).toHaveLength(2)
+    expect(content.filter((part) => part.type === 'file')).toHaveLength(2)
   })
 
   it('显式给工作区路径也能读；越界 / 非图片被跳过并写进任务说明', async () => {
@@ -1030,11 +1202,10 @@ describe('读图子智能体（image_reader）', () => {
       { task: '设计稿有几个区块', images: ['shots/ui.png', '../secret.png', 'notes.txt'] },
       { toolCallId: 'p1' }
     )
-    await wait(built, 'p1')
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string; text?: string }>
     // 只有一张真的进了消息
-    expect(content.filter((part) => part.type === 'image')).toHaveLength(1)
+    expect(content.filter((part) => part.type === 'file')).toHaveLength(1)
     const text = content[content.length - 1]?.text ?? ''
     expect(text).toContain('设计稿有几个区块')
     // 没带上的必须说出来：静默丢掉会让它把「没看到」编成结论
@@ -1063,10 +1234,9 @@ describe('读图子智能体（image_reader）', () => {
       { task: '看看设计稿', images: [path] },
       { toolCallId: 'p1' }
     )
-    await wait(built, 'p1')
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string }>
-    expect(content.filter((part) => part.type === 'image')).toHaveLength(1)
+    expect(content.filter((part) => part.type === 'file')).toHaveLength(1)
   })
 
   it('一张都没拿到就当场拒绝，不空跑一次子 run', async () => {
@@ -1108,7 +1278,6 @@ describe('读图子智能体（image_reader）', () => {
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
-    await wait(built)
 
     expect(lastRunArgs().model).toBe(own)
   })
@@ -1118,7 +1287,6 @@ describe('读图子智能体（image_reader）', () => {
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
-    await wait(built)
 
     // build() 里的父模型是空对象：没配 perIdModels 时必须原样传下去
     expect(lastRunArgs().model).toEqual({})
@@ -1183,5 +1351,170 @@ describe('内置子智能体覆盖', () => {
     expect(tool.description).toContain('[Subagent: 侦察（改）]')
     expect(tool.description).toContain('自定义派活描述')
     expect(tool.description).toContain('immediately')
+  })
+})
+
+
+/**
+ * 前台运行中的子智能体手动转后台：
+ * 保留同一个 run，转后台后父轮 abort 不再带走它，后续过程事件仍继续转发，结论落到后台任务。
+ */
+describe('子智能体转后台', () => {
+  it('前台运行中手动转后台：发 background 终态并带 taskId，父轮 abort 不再带走它，结论落到任务', async () => {
+    const parent = new AbortController()
+    const commandDetaches = new Map<string, () => Promise<{ id: string } | null>>()
+    const test = makeTestBridge()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const streamArgs: Array<{ abortSignal?: AbortSignal }> = []
+    vi.mocked(streamText).mockImplementation(((args: { abortSignal?: AbortSignal }) => {
+      streamArgs.push(args)
+      return {
+        fullStream: (async function* () {
+          yield { type: 'start-step' }
+          await gate
+          yield { type: 'text-delta', text: '后台结论' }
+        })(),
+        text: Promise.resolve('后台结论'),
+        totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+      }
+    }) as never)
+
+    const built = build({
+      parent,
+      taskBridge: test.bridge,
+      commandDetaches,
+      permissionMode: 'full'
+    })
+    const pending = delegate(built)
+    await vi.waitFor(() => expect(typeof commandDetaches.get('parent-1')).toBe('function'))
+    const res = await commandDetaches.get('parent-1')!()
+    expect(res).toEqual({ id: 'parent-1' })
+    const handleOut = await pending
+    expect(handleOut).toContain('task_wait')
+
+    const end = built.events.find((e) => e.type === 'subagent-end')
+    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('background')
+    expect(end && end.type === 'subagent-end' ? end.taskId : null).toBe('parent-1')
+    expect(test.view('parent-1')?.status).toBe('running')
+
+    parent.abort()
+    expect(streamArgs[0]?.abortSignal?.aborted).toBe(false)
+    await built.settle()
+    const eventCountAtDetach = built.events.length
+    release()
+    await vi.waitFor(() => expect(test.view('parent-1')?.status).toBe('done'))
+    expect(await wait(built, 'parent-1')).toContain('后台结论')
+    const lateDeltas = built.events
+      .slice(eventCountAtDetach)
+      .flatMap((e) => (e.type === 'subagent-event' && e.event.type === 'text-delta' ? [e.event.delta] : []))
+    expect(lateDeltas.join('')).toContain('后台结论')
+    // 转后台后收场仍补发一条带结论的终态事件，派活卡不再永久停在「后台运行中」
+    const settled = built.events.slice(eventCountAtDetach).filter((e) => e.type === 'subagent-end').at(-1)
+    expect(settled?.type === 'subagent-end' ? settled.status : null).toBe('done')
+    expect(settled?.type === 'subagent-end' ? settled.result : null).toBe('后台结论')
+    expect(settled?.type === 'subagent-end' ? settled.taskId : null).toBe('parent-1')
+  })
+
+  it('confirm 档禁止把前台子智能体转后台', async () => {
+    const commandDetaches = new Map<string, () => Promise<{ id: string } | null>>()
+    const test = makeTestBridge()
+    vi.mocked(streamText).mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    const built = build({
+      taskBridge: test.bridge,
+      commandDetaches,
+      permissionMode: 'confirm'
+    })
+    const pending = delegate(built)
+    await vi.waitFor(() => expect(typeof commandDetaches.get('parent-1')).toBe('function'))
+    expect(await commandDetaches.get('parent-1')!()).toBeNull()
+    built.commandStops.get('parent-1')?.()
+    expect(await pending).toContain('user stopped')
+    const end = built.events.find((e) => e.type === 'subagent-end')
+    expect(end && end.type === 'subagent-end' ? end.status : null).toBe('aborted')
+    expect(test.view('parent-1')).toBeUndefined()
+  })
+})
+
+/**
+ * 防回归：后台子智能体内部 `run_command` / `web_fetch` 的停止回调曾被登记进父轮
+ * 共享的 `commandStops` 表；父轮点停止时 `abortRun` 会遍历这张表，把后台子智能体
+ * 正在跑的命令一起杀掉，子智能体随后收尾并触发完成通知，把主智能体又唤醒。
+ */
+describe('后台子智能体的内部命令不挂父轮停止表', () => {
+  it('run_in_background 子智能体内部命令不登记到父轮停止表', async () => {
+    const test = makeTestBridge()
+    vi.mocked(streamText).mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    await delegate(built, '长任务', 'p1', { run_in_background: true })
+
+    const stopCommand = vi.fn()
+    const stopFetch = vi.fn()
+    toolHooks.agentOptions?.onCommandStart?.('inner-cmd-1', stopCommand, async () => ({ id: 'd1' }))
+    toolHooks.webFetchHooks?.onStart?.('inner-fetch-1', stopFetch)
+    expect(built.commandStops.has('inner-cmd-1')).toBe(false)
+    expect(built.commandStops.has('inner-fetch-1')).toBe(false)
+
+    // 模拟父轮停止：abortRun 遍历父轮 commandStops，不能碰到后台子智能体内部命令
+    for (const stop of built.commandStops.values()) stop()
+    expect(stopCommand).not.toHaveBeenCalled()
+    expect(stopFetch).not.toHaveBeenCalled()
+    expect(test.view('p1')?.status).toBe('running')
+
+    await cancel(built, { taskIds: ['p1'] })
+  })
+
+  it('前台转后台时，已登记的内部命令从父轮停止表摘掉，之后新起的也不再登记', async () => {
+    const parent = new AbortController()
+    const commandDetaches = new Map<string, () => Promise<{ id: string } | null>>()
+    const test = makeTestBridge()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(streamText).mockImplementation((() => ({
+      fullStream: (async function* () {
+        yield { type: 'start-step' }
+        await gate
+        yield { type: 'text-delta', text: '后台结论' }
+      })(),
+      text: Promise.resolve('后台结论'),
+      totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+    })) as never)
+    const built = build({
+      parent,
+      taskBridge: test.bridge,
+      commandDetaches,
+      permissionMode: 'full'
+    })
+    const pending = delegate(built)
+    await vi.waitFor(() => expect(typeof commandDetaches.get('parent-1')).toBe('function'))
+
+    const stopBefore = vi.fn()
+    toolHooks.agentOptions?.onCommandStart?.('inner-1', stopBefore, async () => ({ id: 'd1' }))
+    expect(built.commandStops.get('inner-1')).toBe(stopBefore)
+    expect(commandDetaches.has('inner-1')).toBe(true)
+
+    expect(await commandDetaches.get('parent-1')!()).toEqual({ id: 'parent-1' })
+    expect(built.commandStops.has('inner-1')).toBe(false)
+    expect(commandDetaches.has('inner-1')).toBe(false)
+
+    const stopAfter = vi.fn()
+    toolHooks.agentOptions?.onCommandStart?.('inner-2', stopAfter)
+    expect(built.commandStops.has('inner-2')).toBe(false)
+
+    for (const stop of built.commandStops.values()) stop()
+    expect(stopBefore).not.toHaveBeenCalled()
+    expect(stopAfter).not.toHaveBeenCalled()
+
+    await pending
+    release()
+    await vi.waitFor(() => expect(test.view('parent-1')?.status).toBe('done'))
   })
 })

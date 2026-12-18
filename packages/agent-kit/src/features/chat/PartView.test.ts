@@ -16,7 +16,7 @@ describe('ACP 工具展开内容', () => {
   const acpDirect = source.slice(source.indexOf('function renderAcpDirect('), source.indexOf('function renderAdaptedDirect('))
 
   it('完整命令独立回声，不限于没有 content 输出的分支', () => {
-    expect(acpDirect).toMatch(/\n  if \(command\) nodes\.unshift\(<AcpTextBlock key="command" text=\{`\$ \$\{command\}`\}/)
+    expect(acpDirect).toMatch(/\n  if \(command\) nodes\.unshift\(<TerminalOutput key="command" text=\{`\$ \$\{command\}`\}/)
   })
 
   it('没有实际内容时回退，不能只凭头部 detail 生成空直显区域', () => {

@@ -9,7 +9,7 @@ import { defineConfig } from 'vite'
  * `SyntaxError: Named export 'x' not found`（`cron-parser` 实测如此，server 端已踩过）。
  * 与 `apps/server/vite.config.ts` 共用同一份清单，别只改一边。
  */
-const BUNDLED_DEPS = ['cron-parser', 'luxon']
+const BUNDLED_DEPS = ['cron-parser', 'luxon', '@xterm/headless', '@xterm/addon-serialize']
 
 /**
  * desktop 主进程构建：ESM（Electron 28+ 原生支持）。

@@ -42,15 +42,46 @@ export function pasteBlockOf(text: string): ComposerPasteNode | null {
   return { type: 'paste', attrs: { text: normalizePasteText(text) } }
 }
 
-/** 卡片标题：第一个非空行，压成一行、超长省略（与引用 chip 的预览同一档长度） */
+/**
+ * 卡片标题：第一个非空行，压成一行、超长省略（与引用 chip 的预览同一档长度）。
+ *
+ * 逐字符扫描而不是 `split('\n')` / `replace(/\s+/g)` 整段处理：粘贴的原文可能有几十万
+ * 字符，卡片收起时只需要一行预览，不能为它分配一整份行数组（滚动时组件重挂会反复算）。
+ */
 export function pastePreviewOf(text: string, maxChars = PREVIEW_MAX_CHARS): string {
-  const first = text.split('\n').find((line) => line.trim()) ?? ''
-  const flat = first.replace(/\s+/g, ' ').trim()
-  return flat.length > maxChars ? `${flat.slice(0, maxChars)}…` : flat
+  let index = 0
+  while (index < text.length) {
+    while (index < text.length && /\s/.test(text[index]!)) index += 1
+    if (index >= text.length) return ''
+    const lineEnd = text.indexOf('\n', index)
+    const end = lineEnd === -1 ? text.length : lineEnd
+    let preview = ''
+    let pendingSpace = false
+    while (index < end) {
+      const char = text[index]!
+      if (/\s/.test(char)) {
+        if (preview.length > 0) pendingSpace = true
+        index += 1
+        continue
+      }
+      if (pendingSpace) {
+        if (preview.length >= maxChars) return `${preview.slice(0, maxChars)}…`
+        preview += ' '
+        pendingSpace = false
+      }
+      if (preview.length >= maxChars) return `${preview.slice(0, maxChars)}…`
+      preview += char
+      index += 1
+    }
+    return preview
+  }
+  return ''
 }
 
 /** 卡片角落的统计：`{行} 行 · {字} 字` */
 export function pasteStatsOf(text: string): { lines: number; chars: number } {
-  const lines = text ? text.split('\n').length : 0
+  if (!text) return { lines: 0, chars: 0 }
+  let lines = 1
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines += 1
   return { lines, chars: text.length }
 }

@@ -2,13 +2,11 @@
 
 import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@fizz/ui/collapsible";
+  TraceCollapsible, TraceIcon, TraceTitle, TraceLine,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+} from "@fizz/ui/trace";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
-import { REVEAL_ON_HOVER_ARROW } from "@fizz/agent-kit/shared/lib/hover-reveal-arrow";
-import { BrainIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import {
   createContext,
@@ -21,7 +19,6 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 import { useStickToBottom } from "use-stick-to-bottom";
-import { ShimmerLabel } from "@fizz/agent-kit/shared/ai-elements/shimmer-label";
 import { reasoningPreview } from "@fizz/agent-kit/shared/lib/preview-text";
 import { useStreamdownOptions } from "@fizz/agent-kit/shared/lib/streamdown";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -44,7 +41,7 @@ export const useReasoning = () => {
   return context;
 };
 
-export type ReasoningProps = ComponentProps<typeof Collapsible> & {
+export type ReasoningProps = ComponentProps<typeof TraceCollapsible> & {
   isStreaming?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
@@ -112,20 +109,20 @@ export const Reasoning = memo(
       <ReasoningContext.Provider
         value={{ isStreaming, isOpen, setIsOpen, duration }}
       >
-        <Collapsible
-          className={cn("not-prose my-1", className)}
+        <TraceCollapsible
+          className={cn("not-prose", className)}
           onOpenChange={handleOpenChange}
           open={isOpen}
           {...props}
         >
           {children}
-        </Collapsible>
+        </TraceCollapsible>
       </ReasoningContext.Provider>
     );
   }
 );
 
-export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger> & {
+export type ReasoningTriggerProps = ComponentProps<typeof TraceCollapsibleTrigger> & {
   /** 触发行左侧图标：思考用脑子，压缩摘要换一个（其余样式完全一致） */
   icon?: ReactNode;
   getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
@@ -298,14 +295,14 @@ export const ReasoningPreview = memo(function ReasoningPreview({
  */
 const defaultGetThinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (isStreaming) {
-    return <ShimmerLabel>{t('正在思考…')}</ShimmerLabel>;
+    return t('正在思考…');
   }
   // ⚠️ 只有「正在流式」才该显示闪烁的「正在思考…」。原来 `duration === 0` 也走这个分支，
   // 于是思考不到 1 秒就结束时，收起后头部会一直闪着「Thinking...」（像还没想完）。
   if (duration === undefined || duration === 0) {
-    return <p>{t('思考了几秒')}</p>;
+    return t('思考了几秒');
   }
-  return <p>{t('思考了 {seconds} 秒', { seconds: duration })}</p>;
+  return t('思考了 {seconds} 秒', { seconds: duration });
 };
 
 export const ReasoningTrigger = memo(
@@ -318,65 +315,26 @@ export const ReasoningTrigger = memo(
     previewLineKey,
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming, isOpen, duration } = useReasoning();
-    // 订阅语言：memo 组件不订阅的话，切语言时这行字不会跟着变（见 defaultGetThinkingMessage）
+    const { isStreaming, duration } = useReasoning();
     useT();
-
-    /*
-     * ⚠️ `flex w-fit` 而不是 `inline-flex`（别改回去）：
-     * inline-flex 是**行内级**盒子，会落进块级父元素的行盒里，被父级 line-height
-     * （这里是 15px 正文的 22.5px）撑到 24.5px —— 触发器本身只有 20px，
-     * 多出来的 4.5px 全掉在**下方**，于是这条「思考了几秒」看着比工具条偏上、
-     * 与下一条的间距也比上一条松（工具条是 display:flex 的 20px 盒子，没有行盒）。
-     * `flex` 让它变成块级盒子、脱离行盒，`w-fit` 保住「触发区只占内容宽度」。
-     */
-    const content = children ?? (
-      <>
-        {icon ?? <BrainIcon className="size-4 shrink-0" />}
-        {/* 预览在时标题不许被压缩（min-w-0 留给预览那一格，它自己横向滚动） */}
-        <span className={cn("truncate", previewText != null && "shrink-0")}>
-          {getThinkingMessage(isStreaming, duration)}
-        </span>
-        {previewText != null ? (
-          /*
-           * 折叠 + 流式时的行内实时预览：横向跟最新字、纵向跟最新行（换行滚一格）。
-           * 窗口的宽度由流内的当前行撑出（`min-w-0 flex-1` 与触发器的 `w-fit max-w-full`
-           * 搭配：文字短时整行贴合内容、右侧箭头紧跟，长了就顶满并把旧字从左边推出）。
-           * 实现与坑见 `ReasoningPreview`。
-           */
-          <ReasoningPreview
-            text={previewText}
-            lineKey={previewLineKey ?? -1}
-          />
-        ) : null}
-        <ChevronRightIcon
-          className={cn(
-            REVEAL_ON_HOVER_ARROW,
-            "size-4 shrink-0",
-            isOpen ? "rotate-90" : "rotate-0"
-          )}
-        />
-      </>
-    );
-
     return (
-      <CollapsibleTrigger
-        className={cn(
-          // `group/row`：箭头 hover 显示按「这一行」算（消息气泡自带裸 group，用裸 group-hover
-          // 会变成整条消息一起亮，见 REVEAL_ON_HOVER_ARROW）
-          "group/row flex w-fit max-w-full items-center gap-2 text-left text-muted-foreground text-sm transition-colors hover:text-foreground",
-          className
-        )}
-        {...props}
-      >
-        {content}
-      </CollapsibleTrigger>
+      <TraceCollapsibleTrigger className={className} {...props}>
+        <TraceLine status={isStreaming ? "running" : undefined}>
+          {icon && <TraceIcon>{icon}</TraceIcon>}
+          <TraceTitle className={cn(previewText != null && "shrink-0")}>
+            {children ?? getThinkingMessage(isStreaming, duration)}
+          </TraceTitle>
+          {previewText != null && (
+            <ReasoningPreview text={previewText} lineKey={previewLineKey ?? -1} />
+          )}
+        </TraceLine>
+      </TraceCollapsibleTrigger>
     );
   }
 );
 
 export type ReasoningContentProps = ComponentProps<
-  typeof CollapsibleContent
+  typeof TraceCollapsibleContent
 > & {
   children: string;
 };
@@ -390,14 +348,7 @@ export const ReasoningContent = memo(
     const streamdownOptions = useStreamdownOptions();
 
     return (
-      <CollapsibleContent
-        className={cn(
-          "mt-4 text-sm",
-          "data-closed:fade-out-0 data-closed:slide-out-to-top-2 data-closed:animate-out data-open:slide-in-from-top-2 text-muted-foreground outline-none data-open:animate-in",
-          className
-        )}
-        {...props}
-      >
+      <TraceCollapsibleContent className={cn("text-sm", className)} {...props}>
         <div
           ref={scrollRef}
           className="max-h-[20rem] overflow-y-auto pr-2 no-scrollbar"
@@ -418,7 +369,7 @@ export const ReasoningContent = memo(
             >{children}</Streamdown>
           </div>
         </div>
-      </CollapsibleContent>
+      </TraceCollapsibleContent>
     );
   }
 );

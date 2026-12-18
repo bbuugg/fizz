@@ -75,6 +75,7 @@ import {
 } from '@fizz/agent-kit/shared/components/PanelHeader'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { tunnelName, tunnelSummary } from '@fizz/agent-kit/features/tunnels/tunnel-format'
 import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -120,19 +121,6 @@ function typeIcon(type: SshTunnelType): typeof MoveRight {
   if (type === 'remote') return MoveLeft
   if (type === 'dynamic') return Shuffle
   return MoveRight
-}
-
-/** 一行的转发摘要（与运行日志同风格，见服务端 `ssh/tunnels.ts`） */
-function tunnelSummary(tunnel: SshTunnel): string {
-  const bind = `${tunnel.bindHost}:${tunnel.bindPort || '自动'}`
-  if (tunnel.type === 'dynamic') return `SOCKS5 ${bind}`
-  const target = `${tunnel.targetHost ?? '?'}:${tunnel.targetPort ?? '?'}`
-  return tunnel.type === 'remote' ? `${bind} → 服务端 ${target}` : `${bind} → ${target}`
-}
-
-/** 隧道名字（备注优先） */
-function tunnelName(tunnel: SshTunnel): string {
-  return tunnel.label?.trim() || tunnelSummary(tunnel)
 }
 
 function isLoopback(host: string): boolean {

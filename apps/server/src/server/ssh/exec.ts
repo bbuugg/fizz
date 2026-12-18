@@ -291,6 +291,7 @@ class RemoteExecService {
           // 没有 exit 事件就关了 = 链路先断（远端重启 / 网络抖动），不能当成「退出码 0」
           finish(exitSeen ? 'exit' : 'error', exitSeen ? undefined : '连接已断开')
         })
+        if (opts.stdin !== undefined) stream.end(opts.stdin)
       })
     } catch (err) {
       finish('error', err instanceof Error ? err.message : String(err))

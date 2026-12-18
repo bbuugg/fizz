@@ -22,7 +22,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ): Promise<Response> {
   const { id } = await params
-  if (!domain.getConversation(id)) return jsonError(404, '会话不存在')
+  // 草稿会话还没有 conversation 记录，浏览器面板用标签 key（`chat:<n>`）当临时会话 id。
+  if (!domain.getConversation(id) && !/^chat:\d+$/.test(id)) return jsonError(404, '会话不存在')
   /**
    * `purge` 内部先 `close` 再删目录 —— 顺序不能反（Windows 上被占着的 profile 删不干净，
    * 会留下半份坏数据）。失败也按成功回：目录里可能有一个杀不掉的子进程占着文件，

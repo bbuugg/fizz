@@ -21,6 +21,7 @@
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { AcpAgentConfig } from '@fizz/acp'
+import { appLog } from '@fizz/workspace'
 
 /**
  * 仓库里随代码走的扩展源码（相对仓库根 / 打包资源目录的路径）。
@@ -111,6 +112,10 @@ export function ensurePiConfirmExtension(
       console.warn(
         `[acp:pi] 找不到扩展源码 ${PI_CONFIRM_EXTENSION_REL}，跳过安装（pi 将不会询问权限）`
       )
+      appLog.warn(
+        'agent',
+        `[acp:pi] 找不到扩展源码 ${PI_CONFIRM_EXTENSION_REL}，跳过安装（pi 将不会询问权限）`
+      )
       return { status: 'missing-source' }
     }
     mkdirSync(dirname(target), { recursive: true })
@@ -123,6 +128,11 @@ export function ensurePiConfirmExtension(
     return { status: 'installed', path: target }
   } catch (err) {
     console.warn('[acp:pi] 安装权限扩展失败：', err)
+    appLog.warn(
+      'agent',
+      '[acp:pi] 安装权限扩展失败',
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
     return { status: 'failed', error: err instanceof Error ? err.message : String(err) }
   }
 }

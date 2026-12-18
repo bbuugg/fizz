@@ -51,6 +51,8 @@ export interface ConversationCreateBody {
   mcpServerIds?: string[]
   /** 「开始新对话」页开的浏览器（开关 + 来源）；缺省 = 全局默认（关） */
   browserSettings?: BrowserSettings
+  /** 协作开关（按会话）：打开后允许 worker_* / fizz-workers 工具 */
+  collaborationEnabled?: boolean
   messages?: AgentChatMessage[]
 }
 
@@ -80,6 +82,9 @@ export function conversationCreateFields(
       : {}),
     ...(Array.isArray(body.mcpServerIds) ? { mcpServerIds: body.mcpServerIds } : {}),
     ...(body.browserSettings ? { browserSettings: body.browserSettings } : {}),
+    ...(typeof body.collaborationEnabled === 'boolean'
+      ? { collaborationEnabled: body.collaborationEnabled }
+      : {}),
     ...(Array.isArray(body.messages) ? { messages: body.messages } : {})
   }
 }

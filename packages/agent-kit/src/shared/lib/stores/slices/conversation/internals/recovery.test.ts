@@ -1,5 +1,6 @@
 /**
  * 回归：刷新恢复必须先补齐历史，再回放同一轮并续上直播。
+ * 切会话时首批历史与落底信号必须同时发布，避免先闪出第一条消息。
  * 用受控 Promise 模拟历史、运行态与 SSE 的不同到达顺序，不起服务器、不启动 agent。
  * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
  * 收尾时迟到的 HTTP 清单不能把 WS 已清掉的红点写回来。
@@ -86,6 +87,26 @@ function fixture(backend: 'builtin' | 'acp') {
 }
 
 describe.each(['builtin', 'acp'] as const)('%s · 刷新恢复', (backend) => {
+  it.each([true, false])('首次展示历史时同步处理落底，收尾不重复定位（resetScroll=%s）', async (resetScroll) => {
+    const f = fixture(backend)
+    f.api.activeRun.mockResolvedValue({ run: null })
+    f.api.getAcpTranscript.mockResolvedValue({ messages: HISTORY, run: null })
+    const before = f.read().scrollResetSeq
+    const expected = before + Number(resetScroll)
+    let firstVisible: number | undefined
+    const unsubscribe = f.store.subscribe((state) => {
+      const slice = state.slices[f.id]
+      if (slice?.messages.length) firstVisible ??= slice.scrollResetSeq
+    })
+    try {
+      await f.store.getState().loadConversation(f.id, resetScroll ? undefined : { resetScroll: false })
+      expect(firstVisible).toBe(expected)
+      expect(f.read().scrollResetSeq).toBe(expected)
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('队列开跑的 start 帧先补齐用户消息及附件，再承接回复，不依赖历史刷新', async () => {
     const f = fixture(backend)
     const previous = HISTORY.slice(0, 2)
@@ -619,6 +640,29 @@ describe('ACP · 发送前准备', () => {
     expect(f.read().preparingSend).toBe(false)
     state.setChatTarget({ backend: 'acp', configId: 'cfg' }, f.id)
     expect(f.read().nextAgentTarget).toBeUndefined()
+    expect(f.targetWrites).not.toHaveBeenCalled()
+  })
+
+  it('预选的档位按消息冻结，前台发送取最新选择，不写入当前 Agent', async () => {
+    const f = sendingFixture()
+    const scope = { conversationId: f.id }
+    f.store.setState({ runningConversations: { [f.id]: true }, acpAgents: [
+      ...f.store.getState().acpAgents, { id: 'next', name: 'next', command: 'mock-agent', args: [] },
+    ] })
+    Object.assign(f.api, { probeAcpCapabilities: async () => ({ modes: null, options: [],
+      thoughtLevel: { current: 'low', options: [{ value: 'high' }, { value: 'low' }] } }) })
+    const state = f.store.getState()
+    state.setChatTarget({ backend: 'acp', configId: 'next', modelId: 'm' }, f.id)
+    await state.probeDraftAcp('next', 'm', scope)
+    state.setDraftAcpThought('high', scope)
+    state.enqueueMessage('排队', [], f.id)
+    state.setDraftAcpThought('low', scope)
+    expect(f.read().queuedMessages[0]).toMatchObject({ acpOverrides: { thoughtLevel: 'high' } })
+    expect(f.store.getState().draftAcp).toBeNull()
+    f.connection.resolve()
+    f.store.setState({ runningConversations: {} })
+    await f.send()
+    expect(f.stream.mock.calls[0][0]).toMatchObject({ configId: 'next', acpOverrides: { thoughtLevel: 'low' } })
     expect(f.targetWrites).not.toHaveBeenCalled()
   })
 

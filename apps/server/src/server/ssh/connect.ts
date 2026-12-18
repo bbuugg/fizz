@@ -8,8 +8,15 @@
  *
  * 凭据解密在 `@fizz/workspace` 的 `resolveSshHost` 里做，这里只拿明文用、不落盘。
  *
- * ⚠️ 不做主机指纹校验（TOFU）：本服务是**本机 / 私有部署**的，工作区列表本身就是权限
- * 边界；手指纹校验要配一套 known_hosts 存储与「是否信任」交互，不在本次移植范围内。
+ * 主机密钥校验（TOFU）：每一跳都在 ssh2 的 `hostVerifier` 里现算指纹并与信任库比对。
+ * 已信任且一致 → 放行；指纹变更 → fail closed（疑似中间人）；未知 → 经全局状态 WS
+ * 弹对话框问用户，批准后按「仅本次运行 / 永久」决定只记内存还是落库。失败一律拒绝，绝不静默放行。
+ *
+ * 所有调用方（终端 / SFTP / 隧道 / exec / 监控 / git / 远程工作区）第一次连一台未信任
+ * 主机都会走同一个闸门、弹同一个对话框 —— 没有「无界面调用方跳过确认」的旁路。
+ * 唯一的例外是**无人值守且当前没有任何前端 WS 连接**（如无人值守的后台同步）：
+ * 对话框没人收到，闸门超时后按拒绝处理（fail closed）。这种场景若要连新主机，
+ * 需先用交互终端确认一次，或经管理 API 预置信任。
  */
 import type { Duplex } from 'node:stream'
 import { Client, type ConnectConfig } from 'ssh2'
@@ -17,6 +24,13 @@ import type { SshConnectStage } from '@fizz/contracts/agent-api'
 import type { ResolvedSshHost } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { domain } from '../state'
+import { algorithmOfKey, fingerprintOfKey } from './host-key'
+import {
+  findSessionTrustedHostKey,
+  HOST_KEY_PROMPT_TIMEOUT_MS,
+  isHostKeyRejected,
+  requestHostKeyCheck
+} from './host-key-gate'
 
 /** 建连失败时写进应用日志的标号（成功那条在 `connectWithJumps` 末尾记，两处共用） */
 const STAGE = 'ssh'
@@ -24,8 +38,16 @@ const STAGE = 'ssh'
 /** 跳板链最大深度（含目标本身）；病态配置直接拒绝而不是无限展开 */
 const MAX_CHAIN_DEPTH = 8
 
-/** 单跳建连超时 */
+/** 已信任主机的单跳建连超时 */
 const READY_TIMEOUT_MS = 20_000
+
+/**
+ * ssh2 的 readyTimeout 只在认证成功时清除，**不会因用户慢慢点确认而暂停**。
+ * 未知主机要走 TOFU 弹窗（权威截止时间 HOST_KEY_PROMPT_TIMEOUT_MS），所以把
+ * readyTimeout 放宽到「弹窗超时 + 握手余量」，由闸门自己的超时先到并处理。
+ */
+const HANDSHAKE_BUFFER_MS = 20_000
+const UNKNOWN_HOST_READY_TIMEOUT_MS = HOST_KEY_PROMPT_TIMEOUT_MS + HANDSHAKE_BUFFER_MS
 
 /**
  * 连接阶段真源在 `@fizz/contracts/agent-api`（渲染端也用同一套枚举）。
@@ -88,6 +110,118 @@ export function buildHopConfig(hop: ResolvedSshHost, sock?: Duplex): ConnectConf
   return config
 }
 
+/** 主机密钥校验失败的原因，用来把 ssh2 那句笼统的 "Host key verification failed" 补成可操作提示 */
+export type HostKeyRejectReason = 'mismatch' | 'timeout' | 'cancelled' | 'rejected'
+
+/** 被哪台主机（host:port）的密钥校验拒绝：挂在抛出的 Error 上供调用方（如监控）识别并停重试 */
+export interface HostKeyRejectionMeta {
+  host: string
+  port: number
+}
+
+type HostKeyError = Error & { hostKeyRejection?: HostKeyRejectionMeta }
+
+/** 若错误来自主机密钥校验（变更 / 拒绝 / 超时 / 取消），返回对应主机身份；否则 null */
+export function hostKeyRejectionOf(err: unknown): HostKeyRejectionMeta | null {
+  return err instanceof Error ? ((err as HostKeyError).hostKeyRejection ?? null) : null
+}
+
+/**
+ * 带主机密钥校验的连接参数：在 `buildHopConfig` 之上装 async `hostVerifier` 并按
+ * 「是否已信任」放宽 readyTimeout。原 `buildHopConfig` 保持不动（其单测依赖它）。
+ *
+ * ⚠️ verifier 内**重新读信任库**（TOCTOU）：预查只用来定 readyTimeout，真正的放行 /
+ * 拒绝以验证时刻读到的指纹为准。
+ */
+function buildVerifiedHopConfig(
+  hop: ResolvedSshHost,
+  sock: Duplex | undefined,
+  detail: string | undefined,
+  signal: AbortSignal | undefined,
+  onReject: (reason: HostKeyRejectReason) => void,
+  promptOnRejected: boolean
+): ConnectConfig {
+  const config = buildHopConfig(hop, sock)
+  const port = hop.port || 22
+  const label = detail ?? `${hop.username}@${hop.host}:${port}`
+  const known =
+    domain.findTrustedHostKey(hop.host, port) ?? findSessionTrustedHostKey(hop.host, port)
+  config.readyTimeout = known ? READY_TIMEOUT_MS : UNKNOWN_HOST_READY_TIMEOUT_MS
+
+  config.hostVerifier = (key: Buffer, cb: (ok: boolean) => void) => {
+    if (signal?.aborted) {
+      onReject('cancelled')
+      cb(false)
+      return
+    }
+    const fingerprint = fingerprintOfKey(key)
+    const algorithm = algorithmOfKey(key)
+    const stored =
+      domain.findTrustedHostKey(hop.host, port) ?? findSessionTrustedHostKey(hop.host, port)
+    if (stored) {
+      if (stored.fingerprint === fingerprint) {
+        cb(true)
+        return
+      }
+      appLog.error(
+        STAGE,
+        'SSH 主机密钥变更',
+        `${label}\n原信任 ${stored.fingerprint}（${stored.algorithm}）\n实到 ${fingerprint}（${algorithm}）\n疑似中间人攻击，已拒绝连接`
+      )
+      onReject('mismatch')
+      cb(false)
+      return
+    }
+
+    requestHostKeyCheck({
+      host: hop.host,
+      port,
+      fingerprint,
+      algorithm,
+      ...(promptOnRejected ? { force: true } : {}),
+      ...(detail ? { hopLabel: detail } : {}),
+      ...(signal ? { signal } : {})
+    })
+      .then((decision) => {
+        if (decision.approved) {
+          // 仅本次运行只在闸门内存里记指纹；只有永久信任（remember 缺省 / true）才落库
+          if (decision.remember !== false) {
+            domain.trustHostKey({ host: hop.host, port, fingerprint, algorithm })
+          }
+          cb(true)
+          return
+        }
+        if (decision.reason === 'timeout' || decision.reason === 'cancelled' || decision.reason === 'mismatch') {
+          onReject(decision.reason)
+        } else {
+          onReject('rejected')
+        }
+        cb(false)
+      })
+      .catch(() => {
+        onReject('rejected')
+        cb(false)
+      })
+  }
+  return config
+}
+
+/** 把主机密钥拒绝原因拼进 ssh2 的错误文案，让无界面调用方也知道下一步怎么做 */
+function withHostKeyHint(message: string, reason?: HostKeyRejectReason): string {
+  switch (reason) {
+    case 'mismatch':
+      return `${message}：主机密钥已变更，疑似中间人攻击，已拒绝`
+    case 'timeout':
+      return `${message}：等待主机密钥确认超时（请先用终端连接这台主机，在弹窗中确认信任后重试）`
+    case 'cancelled':
+      return `${message}：连接已取消`
+    case 'rejected':
+      return `${message}：用户拒绝信任该主机密钥`
+    default:
+      return message
+  }
+}
+
 /**
  * 建立到目标主机的连接（必要时经跳板链）。
  *
@@ -96,7 +230,16 @@ export function buildHopConfig(hop: ResolvedSshHost, sock?: Duplex): ConnectConf
  */
 export async function connectWithJumps(
   host: ResolvedSshHost,
-  opts: { onStage?: StageReporter } = {}
+  opts: {
+    onStage?: StageReporter
+    /** 取消信号：abort 时立刻拒绝在途的主机密钥确认（terminal kill 时传） */
+    signal?: AbortSignal
+    /**
+     * 显式用户操作（打开 SSH 终端）：忽略该主机此前的拒绝记录，重新弹确认框。
+     * 后台自动重试（监控 / SFTP / 巡检）一律不传，避免反复弹框。
+     */
+    promptOnRejected?: boolean
+  } = {}
 ): Promise<ConnectedChain> {
   const chain = resolveChain(host)
   const total = chain.length
@@ -127,14 +270,42 @@ export async function connectWithJumps(
   /** 连接单跳；返回 ready 的 Client。`sock` 为上一跳开出的转发通道（首跳为空） */
   const connectHop = (hop: ResolvedSshHost, index: number, sock?: Duplex): Promise<Client> =>
     new Promise<Client>((resolve, reject) => {
-      const client = new Client()
-      clients.push(client)
+      if (opts.signal?.aborted) {
+        reject(new Error('连接已取消'))
+        return
+      }
+      const port = hop.port || 22
       let settled = false
+      let hostKeyRejectReason: HostKeyRejectReason | undefined
       const fail = (err: Error | string): void => {
         if (settled) return
         settled = true
-        reject(err instanceof Error ? err : new Error(err))
+        const error = err instanceof Error ? err : new Error(err)
+        if (hostKeyRejectReason) {
+          ;(error as HostKeyError).hostKeyRejection = { host: hop.host, port }
+        }
+        reject(error)
       }
+      // 此前已被拒绝 / 取消 / 超时过且不是显式用户重试：不必再握手去问一遍，
+      // 直接 fail closed（监控 / 巡检的定时重连不会反复弹窗、也不白连远端）。
+      if (
+        !opts.promptOnRejected &&
+        !domain.findTrustedHostKey(hop.host, port) &&
+        !findSessionTrustedHostKey(hop.host, port) &&
+        isHostKeyRejected(hop.host, port)
+      ) {
+        hostKeyRejectReason = 'rejected'
+        const message = withHostKeyHint(`连接 ${hop.username}@${hop.host}:${port} 失败`, 'rejected')
+        if (index === 0) {
+          fail(message)
+        } else {
+          const via = chain[index - 1]
+          fail(`经跳板机 ${via.username}@${via.host} 连接 ${hop.host}:${port} 失败：${message}`)
+        }
+        return
+      }
+      const client = new Client()
+      clients.push(client)
       const detail = hopDetail(hop, index)
       client
         .on('connect', () => opts.onStage?.('handshake', detail))
@@ -144,17 +315,29 @@ export async function connectWithJumps(
           resolve(client)
         })
         .on('error', (err: Error) => {
+          const message = withHostKeyHint(err.message, hostKeyRejectReason)
           if (index === 0) {
-            fail(err.message)
+            fail(message)
             return
           }
           const via = chain[index - 1]
           fail(
-            `经跳板机 ${via.username}@${via.host} 连接 ${hop.host}:${hop.port || 22} 失败：${err.message}`
+            `经跳板机 ${via.username}@${via.host} 连接 ${hop.host}:${hop.port || 22} 失败：${message}`
           )
         })
-        .on('close', () => fail('连接在建立过程中被关闭'))
-        .connect(buildHopConfig(hop, sock))
+        .on('close', () => fail(withHostKeyHint('连接在建立过程中被关闭', hostKeyRejectReason)))
+        .connect(
+          buildVerifiedHopConfig(
+            hop,
+            sock,
+            detail,
+            opts.signal,
+            (reason) => {
+              hostKeyRejectReason = reason
+            },
+            opts.promptOnRejected === true
+          )
+        )
     })
 
   let upstream: Duplex | undefined

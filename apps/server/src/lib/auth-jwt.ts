@@ -64,7 +64,7 @@ export function authEnabled(): boolean {
 }
 
 /** token 有效期（秒），可用 `FIZZ_TOKEN_TTL` 覆盖（单位分钟，默认 30） */
-function tokenTtlSec(): number {
+export function tokenTtlSec(): number {
   const min = Number(process.env.FIZZ_TOKEN_TTL ?? '')
   return Number.isFinite(min) && min > 0 ? Math.trunc(min * 60) : 30 * 60
 }
@@ -76,10 +76,9 @@ export interface JwtClaims {
 }
 
 /** 签发 JWT（HS256）。单用户系统，`sub` 固定为 `fizz`。 */
-export async function signJwt(revision: string, jti = crypto.randomUUID()): Promise<string> {
+export async function signJwt(revision: string, jti = crypto.randomUUID(), now = Math.floor(Date.now() / 1000)): Promise<string> {
   const secret = signingSecret()
   const header = { alg: 'HS256', typ: 'JWT' }
-  const now = Math.floor(Date.now() / 1000)
   const payload = { sub: 'fizz', iat: now, exp: now + tokenTtlSec(), revision, jti }
   const data = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`
   const key = await crypto.subtle.importKey(
@@ -112,7 +111,7 @@ export async function verifyJwt(token: string, revisions: { readonly revision: s
     const payload = JSON.parse(dec.decode(b64urlToBytes(p))) as Record<string, unknown>
     // 验签期间可能换绑，await 后现取。老版本无此字段，仅在从未配置过的实例上兼容。
     if ((payload.revision ?? '') !== revisions.revision) return null
-    if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) return null
+    if (typeof payload.exp !== 'number' || payload.exp <= Math.floor(Date.now() / 1000)) return null
     return {
       jti: typeof payload.jti === 'string' ? payload.jti : undefined,
       sub: typeof payload.sub === 'string' ? payload.sub : '',

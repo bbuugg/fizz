@@ -68,6 +68,8 @@ export function toCdpCommand(input: BrowserInputEvent, buttonsMask: number): Cdp
       }
     }
 
+    case 'touch':
+      return { method: 'Input.dispatchTouchEvent', params: { type: input.type, touchPoints: input.type === 'touchEnd' ? [] : [{ x: input.x, y: input.y }] } }
     case 'wheel':
       return {
         method: 'Input.dispatchMouseEvent',

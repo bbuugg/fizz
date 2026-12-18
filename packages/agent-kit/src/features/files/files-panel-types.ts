@@ -16,6 +16,8 @@ export interface OpenTab {
   mediaUrl: string | null
   mediaLoading: boolean
   error: string | null
+  /** 尚未落盘的临时文件草稿：保存时再选目录和文件名 */
+  draft?: { name: string; dir?: string }
 }
 
 /** Git diff 与文件共用预览标签条，但按暂存状态和路径保持独立身份。 */

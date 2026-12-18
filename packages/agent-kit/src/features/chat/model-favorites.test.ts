@@ -1,5 +1,7 @@
 /** 防回归：同名模型跨 Agent 收藏互不影响，搜索或配置被移除时只列当前仍可选的收藏。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { applyServerPrefs, configurePrefsSync } from '../../shared/lib/prefs-sync'
+import { normalizePrefsPatch } from '@fizz/contracts'
 import { favoriteKey, filterModelSections, readFavorites, toggleModelFavorite } from './model-favorites'
 
 const builtin = favoriteKey('builtin', 'a', 'same')
@@ -27,13 +29,30 @@ describe('跨 Agent 的模型收藏', () => {
     expect(favoriteKey('acp', 'a:b', 'c')).not.toBe(favoriteKey('acp', 'a', 'b:c'))
   })
 
-  it('读取已保存的收藏，增删只改对应模型并写回本机', () => {
-    const storage = { getItem: () => JSON.stringify([builtin]), setItem: vi.fn() }
+  it('旧客户端已迁移其他偏好时仍合并收藏，取消后新客户端能恢复服务端结果', async () => {
+    const key = 'fizz.web.modelFavorites'
+    const data = new Map([['fizz.web.prefsSyncedOnce', '1'], [key, JSON.stringify([builtin])]])
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v) }
+    vi.stubGlobal('window', { localStorage: storage })
     vi.stubGlobal('localStorage', storage)
-    expect(readFavorites()).toEqual(new Set([builtin]))
-    toggleModelFavorite(acp)
-    expect(readFavorites()).toEqual(new Set([builtin, acp]))
-    toggleModelFavorite(builtin)
-    expect(storage.setItem).toHaveBeenLastCalledWith('fizz.web.modelFavorites', JSON.stringify([acp]))
+    vi.useFakeTimers()
+    let server = { [key]: JSON.stringify([acp]) }
+    configurePrefsSync(async patch => { server = { ...server, ...normalizePrefsPatch(patch) } })
+    try {
+      applyServerPrefs(server)
+      await vi.runAllTimersAsync()
+      expect(new Set(JSON.parse(server[key]!))).toEqual(new Set([builtin, acp]))
+      toggleModelFavorite(builtin)
+      await vi.runAllTimersAsync()
+      expect(server[key]).toBe(JSON.stringify([acp]))
+      data.clear()
+      applyServerPrefs(server)
+      expect(readFavorites()).toEqual(new Set([acp]))
+      applyServerPrefs({ [key]: '[]' })
+      expect(readFavorites().size).toBe(0)
+    } finally {
+      configurePrefsSync(null)
+      vi.useRealTimers()
+    }
   })
 })

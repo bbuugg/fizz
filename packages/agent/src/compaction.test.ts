@@ -1,5 +1,5 @@
 /**
- * 上下文压缩的纯逻辑与流式降级。
+ * 上下文压缩的纯逻辑与流式降级，含富工具结果图片不能丢失或文本化的回归。
  *
  * 防的回归：
  * 1. 切点落在 tool-call / tool-result 中间 —— 下一轮 provider 400，或模型以为工具全被中止；
@@ -38,6 +38,23 @@ function fakeModelStream(chunks: string[], finishReason = 'stop') {
     })()
   }
 }
+
+it('压缩保留工具结果中的原生图片，transcript 不含图片编码', () => {
+  const data = 'IMAGE_BASE64_PAYLOAD'.repeat(500)
+  const content = historyToCompactContent([{
+    role: 'tool', content: [{ type: 'tool-result', toolCallId: 'shot', toolName: 'browser_take_screenshot',
+      output: { type: 'content', value: [
+        { type: 'text', text: 'Screenshot evidence' },
+        { type: 'file', mediaType: 'image/png', data: { type: 'data', data } }
+      ] }
+    }]
+  }])
+  expect(content).toContainEqual({ type: 'file', mediaType: 'image/png', data })
+  const text = content.filter(part => part.type === 'text').map(part => part.text).join('\n')
+  expect(text).toContain('Screenshot evidence')
+  expect(text).not.toContain('IMAGE_BASE64_PAYLOAD')
+  expect(text).toContain('shot')
+})
 
 const call = (id: string, file: string): ModelMessage => ({
   role: 'assistant',
@@ -248,13 +265,13 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
         role: 'user',
         content: [
           { type: 'text', text: '请记住图里的文字' },
-          { type: 'image', image, mediaType: 'image/png' },
+          { type: 'file', data: image, mediaType: 'image/png' },
           { type: 'file', data: file, mediaType: 'application/pdf', filename: 'spec.pdf' }
         ]
       }
     ])
 
-    expect(content.some((part) => part.type === 'image' && part.image === image)).toBe(true)
+    expect(content.some((part) => part.type === 'file' && part.mediaType === 'image/png' && part.data === image)).toBe(true)
     expect(content.some((part) => part.type === 'file' && part.data === file)).toBe(true)
     expect(content.some((part) => part.type === 'text' && part.text.includes('spec.pdf'))).toBe(true)
   })
@@ -265,7 +282,7 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
     const result = await compactContext({
       model: {} as never,
       messages: [
-        { role: 'user', content: [{ type: 'image', image, mediaType: 'image/png' }] },
+        { role: 'user', content: [{ type: 'file', data: image, mediaType: 'image/png' }] },
         { role: 'user', content: '当前任务' }
       ],
       maxTailTokens: Number.MAX_SAFE_INTEGER,
@@ -274,7 +291,7 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
 
     expect(result?.text).toBe('图片摘要')
     expect(streamText.mock.calls[0]?.[0]?.messages[0]?.content).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'image', image })
+      expect.objectContaining({ type: 'file', mediaType: 'image/png', data: image })
     ]))
   })
 })

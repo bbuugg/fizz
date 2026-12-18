@@ -23,7 +23,7 @@ import {
   sshTerminalWsPath
 } from '@fizz/contracts/agent-api'
 import { agentBrowserSessionId } from '@fizz/contracts'
-import type { Connection } from './api'
+import { createApi, reportUnauthorized, type Connection } from './api'
 import { normalizeServerBase, getServerBaseOverride } from './server-base'
 import {
   getAgentHostOrNull,
@@ -37,6 +37,17 @@ import {
 } from './host'
 import { createLiveness } from './terminal-liveness'
 import { createPendingResize } from './terminal-resize'
+import { connectTerminal, type PersistentOptions } from './persistent-terminal'
+export type { PersistentOptions, TerminalControl } from './persistent-terminal'
+
+export function openConversationTerminal(options: PersistentOptions): TerminalProcess {
+  return connectTerminal(options, path => {
+    const host = getAgentHostOrNull()
+    if (host?.openConversationTerminalSocket) return host.openConversationTerminalSocket(path)
+    const connection = requireConnection()
+    return createWorkbenchSocket(wsUrlFor(connection, `${path}&token=${encodeURIComponent(connection.token)}`))
+  })
+}
 
 // 传输契约的真源在 `host.ts`（它属于宿主能力面），这里只做转出，避免两处定义漂移
 export type {
@@ -411,7 +422,7 @@ function browserOpenSshTerminal({ hostId, cols, rows, cwd }: SshTerminalOpenOpti
  * （与后端引擎、Agent 工具是同一个会话）。token 走查询参数（浏览器 WebSocket 拿不到
  * 自定义请求头）。会话不存在时服务端会带原因 close，UI 据此显示「浏览器未启动」。
  *
- * `autostart=1` = 连上就把浏览器拉起来（只有面板「启动浏览器」后的那次重连会带）。
+ * `autostart=1` = 连上就把浏览器拉起来（浏览器面板正被看着时由调用方带上）。
  */
 /**
  * 语音转写 WS（浏览器兜底）：同源打 `/api/speech/stream`。
@@ -574,6 +585,12 @@ function browserOpenStateSocket(): StateSocket {
   ws.onclose = (event) => {
     if (closedByUs) return
     closeSubs.forEach((cb) => cb(event.reason || '状态连接已断开'))
+    // WS 断开本身也可能只是网络波动。只在原登录仍在使用且 HTTP 确认 401 后退出。
+    const check = createApi(connection, undefined, () => {
+      const active = loadConnection()
+      if (active?.token === connection.token && active.serverBase === connection.serverBase) reportUnauthorized()
+    })
+    void check.health().catch(() => {})
   }
   ws.onerror = () => undefined
 

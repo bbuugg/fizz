@@ -1,15 +1,12 @@
 /**
- * `liveTerminal` / `focusTerminal` 的行为契约。
+ * `liveTerminal` 的行为契约。
  *
- * 前者决定「命令面板就地运行脚本」写不写得进去：错判的后果是脚本被静默丢进一个不存在 /
- * 已退出 / 根本不是主机的终端。所以边界逐条固定下来：必须登记过、必须是终端（容器工作台
- * 不算）、必须还活着。
- *
- * 后者只回答「焦点有没有交到那条终端手上」，没有就不做声（弹窗退场后再补一拍是调用方的事）。
+ * 决定 AI 终端工具能否拿到一条可写终端：错判的后果是工具绑到一个不存在 / 已退出 /
+ * 根本不是主机的终端。所以边界逐条固定下来：必须登记过、必须是终端（容器工作台不算）、
+ * 必须还活着。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
-  focusTerminal,
   liveTerminal,
   registerTerminal,
   unregisterTerminal,
@@ -27,7 +24,6 @@ function makeHandle(
     kind,
     read: () => '',
     write: () => {},
-    focus: () => {},
     isAlive: () => alive,
     outputSeq: () => 0,
     lastOutputAt: () => 0,
@@ -54,7 +50,7 @@ describe('liveTerminal', () => {
     expect(liveTerminal('host:h1#1')?.tabKey).toBe('host:h1#1')
   })
 
-  it('本机终端同样可写（当前视图是本机终端时就地跑）', () => {
+  it('本机终端同样可写', () => {
     register(makeHandle('local:1', 'local'))
     expect(liveTerminal('local:1')?.tabKey).toBe('local:1')
   })
@@ -91,18 +87,5 @@ describe('liveTerminal', () => {
     register(makeHandle('host:h1#1', 'ssh'))
     unregisterTerminal('host:h1#1')
     expect(liveTerminal('host:h1#1')).toBeNull()
-  })
-})
-
-describe('focusTerminal', () => {
-  it('把焦点交给登记在册的那条终端', () => {
-    const focus = vi.fn()
-    register({ ...makeHandle('host:h1#1', 'ssh'), focus })
-    focusTerminal('host:h1#1')
-    expect(focus).toHaveBeenCalledTimes(1)
-  })
-
-  it('没登记的标签什么也不做（弹窗退场后补拍时那条标签可能已经关了）', () => {
-    expect(() => focusTerminal('host:gone#9')).not.toThrow()
   })
 })

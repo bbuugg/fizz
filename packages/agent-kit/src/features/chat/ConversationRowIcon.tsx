@@ -33,6 +33,7 @@ export function ConversationRowIcon({
   waiting = null,
   running = false,
   showRunningIndicator = true,
+  showAcpIdentity = true,
   loading = false,
   loadingLabel,
   className
@@ -48,6 +49,11 @@ export function ConversationRowIcon({
   running?: boolean
   /** 是否在图标位显示运行态；侧栏把它放在时间位时设为 false。 */
   showRunningIndicator?: boolean
+  /**
+   * 是否画 ACP agent 的身份图标（默认 true）。侧栏已用层叠图标（`ConversationAcpAgentStack`）
+   * 展示「用过的外部 agent」时传 false，免得身份图标与那一摞重复；等待 / 运行 / 后台状态照常显示。
+   */
+  showAcpIdentity?: boolean
   /** 后台正在忙（重载 / 分叉）：优先盖掉所有状态，否则看起来像没反应 */
   loading?: boolean
   /** loading 的提示与读屏标签：重载 / 分叉 / 生成标题语义不同，由调用方给 */
@@ -87,6 +93,7 @@ export function ConversationRowIcon({
     return <TypingBubble className={className} />
   }
   if (backend === 'acp') {
+    if (!showAcpIdentity) return null
     // 知道是哪个 agent 就画它的品牌图标（认不出 / 已被删 → 通用 Bot）
     if (acpCommand || acpPreset) {
       return (

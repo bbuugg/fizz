@@ -10,6 +10,7 @@
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError } from '@/app/api/_lib/auth'
 import { dropHostMonitor } from '@/lib/server/ssh/monitor'
+import { terminalSessions } from '@/lib/server/terminal/persistent'
 import { tunnelManager } from '@/lib/server/ssh/tunnels'
 
 export async function DELETE(
@@ -26,6 +27,7 @@ export async function DELETE(
     for (const hostId of doomed) {
       tunnelManager.stopByHost(hostId)
       dropHostMonitor(hostId)
+      terminalSessions.closeHost(hostId)
     }
     return Response.json(next)
   } catch (err) {

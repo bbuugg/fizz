@@ -1,9 +1,7 @@
 /**
  * 扫 PATH 上已装的 ACP agent（只读探测）。
  *
- * 两个调用方共用这一份：`GET /api/acp/detect`（设置页「一键添加」）与项目助手的
- * `detect_acp_agents` 工具。**候选清单只写在这里** —— 参数写错的表现是「用户点了添加、
- * 一发消息就报未知参数」，所以每条 `args` 都必须是该 CLI 真实存在的 ACP 入口，
+ * 每条 `args` 都必须是该 CLI 真实存在的 ACP 入口，
  * 改之前先确认。
  */
 import { spawn } from 'node:child_process'

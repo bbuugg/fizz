@@ -9,12 +9,18 @@
  * - `url` 留空 = 同源；填了地址就是跨源，需要 server 侧自行处理跨域。
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
+import type { PluginConversationTask } from '@fizz/contracts'
+import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/git'
 import {
   API_ROUTES,
+  FS_UPLOAD_CHUNK_BYTES,
+  FS_UPLOAD_MAX_BYTES,
   type ChangePasswordInput,
   type TotpInput,
   type TotpResult,
   type TotpStatus,
+  type LoginSessionsResult,
+  type RevokeLoginInput,
   FILES_API,
   normalizeUploadMediaType,
   speechModelPath,
@@ -47,6 +53,7 @@ import type {
   FsScaffoldInput,
   FsScaffoldResult,
   FsUploadInput,
+  FsUploadChunkInput,
 } from "@fizz/contracts/agent-api";
 import type {
   SftpAbortInput,
@@ -91,6 +98,9 @@ import type {
   ChatStreamFrame,
   CommandHistoryEntry,
   ConfirmReplyInput,
+  HostKeyCheckReplyInput,
+  TrustedHostKeyInput,
+  TrustedHostKeyView,
   ClientToolResultInput,
   ConversationSummary,
   ConversationInput,
@@ -116,6 +126,8 @@ import type {
   FsMkdirResult,
   FsWorkspaceMkdirInput,
   HealthInfo,
+  McpOAuthStartResult,
+  McpOAuthStatusResult,
   McpServerToolsResult,
   ModelInput,
   ModelView,
@@ -124,6 +136,8 @@ import type {
   UploadFileRef,
   UploadInput,
   UploadResult,
+  GitCommitMessageInput,
+  GitCommitMessageResult,
   WorkspaceCloneInput,
   WorkspaceCloneResult,
   BackgroundTasksResult,
@@ -137,6 +151,7 @@ import type {
   SteerRemoveResult,
   ForkResult,
   CommandStopResult,
+  CommandDetachResult,
   PermissionSetResult,
   ContextWindowSetResult,
 } from "@fizz/contracts/agent-api";
@@ -172,7 +187,7 @@ import type {
 } from "@fizz/contracts/types";
 import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
 import type { ShellDetectResult } from "@fizz/shells";
-import type { McpServerConfig, McpServerInput, McpToolInfo } from "@fizz/mcp";
+import type { McpServerInput, McpServerView, McpToolInfo } from "@fizz/mcp";
 import type { SkillDocResult, SkillListResult } from "@fizz/skills";
 import type {
   BrowserRuntimeResult,
@@ -189,6 +204,7 @@ import type {
   ContainerProjectUpdateInput,
   ContainerProjectsSnapshot,
   ConversationTitleModelSetting,
+  HistoryMcpSettings,
   DockerConnectionSettings,
   DockerConnectionView,
   SystemMonitorSettings,
@@ -471,6 +487,11 @@ function pathQuery(base: string, path?: string): string {
   return `${base}?path=${encodeURIComponent(path)}`;
 }
 
+function gitRoute(path: string, repo?: string): string {
+  if (!repo || repo === '.') return path
+  return `${path}${path.includes('?') ? '&' : '?'}repo=${encodeURIComponent(repo)}`
+}
+
 export function createApi(
   connection: Connection,
   fetchImpl: typeof fetch = hostFetch,
@@ -543,6 +564,9 @@ export function createApi(
       }),
 
     totpStatus: () => request<TotpStatus>(API_ROUTES.authTotp),
+    loginSessions: () => request<LoginSessionsResult>(API_ROUTES.authSessions),
+    revokeLogin: (input: RevokeLoginInput) =>
+      request<LoginSessionsResult>(API_ROUTES.authSessions, { method: 'POST', body: JSON.stringify(input) }),
     manageTotp: (input: TotpInput) =>
       request<TotpResult>(API_ROUTES.authTotp, { method: 'POST', body: JSON.stringify(input) }),
 
@@ -1632,6 +1656,28 @@ export function createApi(
       file: File,
       overwrite = false,
     ): Promise<void> => {
+      // 空文件或超过一次性上限：走分片（空文件也要靠首片空片把文件建出来）
+      if (file.size === 0 || file.size > FS_UPLOAD_MAX_BYTES) {
+        const totalBytes = file.size;
+        const count = Math.max(1, Math.ceil(totalBytes / FS_UPLOAD_CHUNK_BYTES));
+        for (let index = 0; index < count; index++) {
+          const start = index * FS_UPLOAD_CHUNK_BYTES;
+          const end = Math.min(start + FS_UPLOAD_CHUNK_BYTES, totalBytes);
+          const input: FsUploadChunkInput = {
+            path,
+            index,
+            dataBase64: await fileToBase64(file.slice(start, end)),
+            totalBytes,
+            last: index === count - 1,
+            ...(overwrite ? { overwrite: true } : {}),
+          };
+          await request<null>(API_ROUTES.workspaceFileUploadChunk.replace(":id", id), {
+            method: "POST",
+            body: JSON.stringify(input),
+          });
+        }
+        return;
+      }
       const input: FsUploadInput = {
         path,
         dataBase64: await fileToBase64(file),
@@ -1643,10 +1689,10 @@ export function createApi(
       });
     },
 
-    writeWorkspaceFile: (id: string, path: string, content: string) =>
+    writeWorkspaceFile: (id: string, path: string, content: string, overwrite?: boolean) =>
       request<null>(API_ROUTES.workspaceFileRead.replace(":id", id), {
         method: "POST",
-        body: JSON.stringify({ path, content }),
+        body: JSON.stringify({ path, content, overwrite }),
       }),
     /**
      * 与 `writeWorkspaceFile` 的分工：那条路**不 mkdir**、也不管覆盖，是「按已知路径
@@ -1770,39 +1816,47 @@ export function createApi(
 
     // ---------- 源代码管理（git，见 apps/server/src/routes/git.ts） ----------
     /** 仓库状态：分支 / ahead-behind / 暂存·未暂存·未跟踪（不是仓库时 `isRepo: false`） */
-    gitStatus: (id: string) =>
+    gitRepositories: (id: string) => request<string[]>(API_ROUTES.workspaceGitRepositories.replace(':id', id)),
+    gitStatus: (id: string, repo?: string) =>
       request<GitStatusResult>(
-        API_ROUTES.workspaceGitStatus.replace(":id", id),
+        gitRoute(API_ROUTES.workspaceGitStatus.replace(":id", id), repo),
       ),
     /** 单文件 diff 的**原始 unified 文本**（未跟踪的新文件由服务端补「空 → 全文」） */
-    gitDiff: (id: string, path: string, staged: boolean) =>
+    gitDiff: (id: string, path: string, staged: boolean, repo?: string) =>
       request<GitDiffResult>(
-        `${API_ROUTES.workspaceGitDiff.replace(":id", id)}?path=${encodeURIComponent(path)}&staged=${staged ? "1" : "0"}`,
+        gitRoute(`${API_ROUTES.workspaceGitDiff.replace(":id", id)}?path=${encodeURIComponent(path)}&staged=${staged ? "1" : "0"}`, repo),
       ),
     /**
      * 分支清单。`prune = true` 时服务端顺带 `git fetch --prune --all`：
      * 只在用户手动点刷新时开（远端 fetch 要走网络，面板自己刷新时带上会拖慢每一次操作）。
      */
-    gitBranches: (id: string, prune = false) =>
+    gitBranches: (id: string, prune = false, repo?: string) =>
       request<GitBranchesResult>(
-        `${API_ROUTES.workspaceGitBranches.replace(":id", id)}${prune ? "?prune=1" : ""}`,
+        gitRoute(`${API_ROUTES.workspaceGitBranches.replace(":id", id)}${prune ? "?prune=1" : ""}`, repo),
       ),
-    gitLog: (id: string, limit = 30, skip = 0) =>
+    gitLog: (id: string, limit = 30, skip = 0, repo?: string) =>
       request<GitLogResult>(
-        `${API_ROUTES.workspaceGitLog.replace(":id", id)}?limit=${limit}${skip > 0 ? `&skip=${skip}` : ""}`,
+        gitRoute(`${API_ROUTES.workspaceGitLog.replace(":id", id)}?limit=${limit}${skip > 0 ? `&skip=${skip}` : ""}`, repo),
       ),
     /** 一次提交的元信息 + 文件清单 + unified 文本（历史面板点开某次提交时取） */
-    gitCommit: (id: string, hash: string) =>
+    gitCommit: (id: string, hash: string, repo?: string) =>
       request<GitCommitDiffResult>(
-        `${API_ROUTES.workspaceGitCommit.replace(":id", id)}?hash=${encodeURIComponent(hash)}`,
+        gitRoute(`${API_ROUTES.workspaceGitCommit.replace(":id", id)}?hash=${encodeURIComponent(hash)}`, repo),
+      ),
+    generateGitCommitMessage: (id: string, input: GitCommitMessageInput, repo?: string) =>
+      request<GitCommitMessageResult>(
+        gitRoute(API_ROUTES.workspaceGitCommitMessage.replace(":id", id), repo),
+        { method: "POST", body: JSON.stringify(input) },
       ),
     /** 写操作：暂存 / 取消暂存 / 提交 / 检出 / 推送（失败抛 `ApiError`，消息就是 git 的原话） */
-    gitAction: (id: string, input: GitActionInput) =>
+    gitWorkbench: (id: string, query: GitWorkbenchQuery, repo?: string) =>
+      request<GitWorkbenchResult>(gitRoute(`${API_ROUTES.workspaceGitWorkbench.replace(':id', id)}?${new URLSearchParams(Object.entries(query).filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]))}`, repo)),
+    gitAction: (id: string, input: GitActionInput, repo?: string) =>
       request<GitActionResult>(
-        API_ROUTES.workspaceGitAction.replace(":id", id),
+        gitRoute(API_ROUTES.workspaceGitAction.replace(":id", id), repo),
         {
           method: "POST",
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, taskId: (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` }),
         },
       ),
 
@@ -1840,16 +1894,45 @@ export function createApi(
       }),
 
     // ---------- MCP server（配置在服务端，Agent 在服务端连这些 server：stdio / http / sse） ----------
-    listMcpServers: () => request<McpServerConfig[]>(API_ROUTES.mcpServers),
+    getHistoryMcp: () => request<HistoryMcpSettings>(API_ROUTES.historyMcp),
+    saveHistoryMcp: (patch: Partial<HistoryMcpSettings>) =>
+      request<HistoryMcpSettings>(API_ROUTES.historyMcp, { method: 'PATCH', body: JSON.stringify(patch) }),
+    listMcpServers: () => request<McpServerView[]>(API_ROUTES.mcpServers),
     saveMcpServer: (input: McpServerInput) =>
-      request<McpServerConfig[]>(API_ROUTES.mcpServers, {
+      request<McpServerView[]>(API_ROUTES.mcpServers, {
         method: "POST",
         body: JSON.stringify(input),
       }),
     deleteMcpServer: (id: string) =>
-      request<McpServerConfig[]>(`${API_ROUTES.mcpServers}/${id}`, {
+      request<McpServerView[]>(`${API_ROUTES.mcpServers}/${id}`, {
         method: "DELETE",
       }),
+    /** 发起 OAuth 授权（force = 重新授权）；已授权时直接回 authorized: true */
+    startMcpOAuth: (id: string, force?: boolean) =>
+      request<McpOAuthStartResult>(
+        API_ROUTES.mcpServerOAuthStart.replace(":id", id),
+        {
+          method: "POST",
+          ...(force ? { body: JSON.stringify({ force: true }) } : {}),
+        },
+      ),
+    /** 取消等待中的 OAuth 授权（清理服务端待办 state） */
+    cancelMcpOAuth: (id: string) =>
+      request<{ ok: true }>(
+        API_ROUTES.mcpServerOAuthCancel.replace(":id", id),
+        { method: "POST" },
+      ),
+    /** 查询某个 MCP server 的 OAuth 授权状态（轮询用；不含 token） */
+    getMcpOAuthStatus: (id: string) =>
+      request<McpOAuthStatusResult>(
+        API_ROUTES.mcpServerOAuth.replace(":id", id),
+      ),
+    /** 注销 OAuth：清掉该 server 的 token / 客户端注册信息，返回最新列表 */
+    revokeMcpOAuth: (id: string) =>
+      request<McpServerView[]>(
+        API_ROUTES.mcpServerOAuth.replace(":id", id),
+        { method: "DELETE" },
+      ),
     /** 构建工具集并返回工具信息 / 连接错误（MCP 设置页预览；只读，不建会话） */
     listMcpTools: () =>
       request<{ infos: McpToolInfo[]; errors: string[] }>(API_ROUTES.mcpTools),
@@ -2302,6 +2385,15 @@ export function createApi(
         body: JSON.stringify(input),
       }),
 
+    listPluginTasks: (conversationId: string) =>
+      request<PluginConversationTask[]>(`/api/conversations/${encodeURIComponent(conversationId)}/plugin-tasks`),
+
+    controlPluginTask: (conversationId: string, input: {
+      id: string; action: 'pause' | 'resume' | 'stop'; authorized?: boolean;
+    }) => request<PluginConversationTask>(`/api/conversations/${encodeURIComponent(conversationId)}/plugin-tasks`, {
+      method: 'POST', body: JSON.stringify(input),
+    }),
+
     /**
      * 同步一个插件根的 npm 依赖（`plugin.json` 的 `dependencies`）。
      *
@@ -2327,6 +2419,16 @@ export function createApi(
      */
     listTerminalShells: () =>
       request<ShellDetectResult>(API_ROUTES.terminalShells),
+
+    listConversationTerminals: (id: string) =>
+      request<import('@fizz/contracts/agent-api').ConversationTerminal[]>(
+        `/api/conversations/${encodeURIComponent(id)}/terminals`,
+      ),
+    closeConversationTerminal: (id: string, terminalId: string, force = false) =>
+      request<{ closed: boolean }>(
+        `/api/conversations/${encodeURIComponent(id)}/terminals?terminalId=${encodeURIComponent(terminalId)}${force ? '&force=1' : ''}`,
+        { method: 'DELETE' },
+      ),
 
     // ---------- 终端命令历史（按项目，落 <项目>/.fizz/terminal-history.json） ----------
     /** 全部历史（最新在前）：预测与终端面板的历史管理共用 */
@@ -2487,6 +2589,16 @@ export function createApi(
       }),
 
     /**
+     * 把一条正在前台等待的命令 / 子智能体转到后台（不杀进程，任务继续跑）。
+     * 幂等：已结束 / 不允许转后台（远端工作区、confirm 档转子智能体）= `{ detached: false }`。
+     */
+    detachCommand: (requestId: string, toolCallId: string) =>
+      request<CommandDetachResult>(API_ROUTES.chatCommandDetach, {
+        method: "POST",
+        body: JSON.stringify({ requestId, toolCallId }),
+      }),
+
+    /**
      * 运行中切换权限档：把该 run 的**活档**改掉，闸门下一次工具调用立刻按新档裁决
      * （不必等下一轮）。幂等：run 已结束 = `{ updated: false }`。
      */
@@ -2598,6 +2710,38 @@ export function createApi(
       return request<{ resolved: boolean }>(API_ROUTES.chatFollowup, {
         method: "POST",
         body: JSON.stringify({ id, answer } satisfies FollowupReplyInput),
+      });
+    },
+
+    /**
+     * 答复一次 SSH 主机密钥确认（TOFU 首次信任）：对话框下行走全局状态 WS，
+     * 这个 POST 是把用户的「是 / 否」送回服务端解铃。`resolved: false` = 待决已失效。
+     * `remember: false` = 仅本次服务运行期信任（不落盘），缺省 = 永久保存。
+     */
+    resolveHostKeyCheck: (id: string, approved: boolean, remember?: boolean) =>
+      request<{ resolved: boolean }>(API_ROUTES.sshHostKeyCheck, {
+        method: "POST",
+        body: JSON.stringify({
+          id,
+          approved,
+          ...(remember === undefined ? {} : { remember }),
+        } satisfies HostKeyCheckReplyInput),
+      }),
+
+    /** 已信任主机密钥清单（管理界面展示 / 撤销） */
+    listTrustedHostKeys: () => request<TrustedHostKeyView[]>(API_ROUTES.sshHostKeys),
+    /** 预置 / 更新一条信任（按 host:port upsert） */
+    trustHostKey: (input: TrustedHostKeyInput) =>
+      request<TrustedHostKeyView[]>(API_ROUTES.sshHostKeys, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    /** 撤销一条信任 */
+    untrustHostKey: (host: string, port?: number) => {
+      const query = new URLSearchParams({ host });
+      if (port !== undefined) query.set("port", String(port));
+      return request<TrustedHostKeyView[]>(`${API_ROUTES.sshHostKeys}?${query.toString()}`, {
+        method: "DELETE",
       });
     },
 

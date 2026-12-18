@@ -1,5 +1,6 @@
 import {
   ClipboardPaste,
+  FilePenLine,
   FilePlus2,
   FolderPlus,
   Loader2,
@@ -43,6 +44,7 @@ export function MobileFilesHeaderActions({
   uploadTarget,
   clipboardLabel,
   onNewFile,
+  onNewDraft,
   onNewFolder,
   onUpload,
   onPasteRoot,
@@ -54,6 +56,7 @@ export function MobileFilesHeaderActions({
   /** 剪贴板里待粘贴内容的说明；没有剪贴板时为 null */
   clipboardLabel: string | null
   onNewFile: () => void
+  onNewDraft?: () => void
   onNewFolder: () => void
   onUpload: () => void
   onPasteRoot: () => void
@@ -62,54 +65,63 @@ export function MobileFilesHeaderActions({
     <>
       <IconTip label="在根目录新建文件">
         <Button
-          size="sm"
+          size="icon-sm"
           variant="ghost"
-          className="size-6 shrink-0 p-0 text-muted-foreground"
+          className="size-7! text-muted-foreground"
           aria-label="在根目录新建文件"
           onClick={onNewFile}
         >
-          <FilePlus2 className="size-3.5" />
+          <FilePlus2 />
         </Button>
       </IconTip>
+      {onNewDraft && (
+        <IconTip label="新建临时文件">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="size-7! text-muted-foreground"
+            aria-label="新建临时文件"
+            onClick={onNewDraft}
+          >
+            <FilePenLine />
+          </Button>
+        </IconTip>
+      )}
       <IconTip label="在根目录新建文件夹">
         <Button
-          size="sm"
+          size="icon-sm"
           variant="ghost"
-          className="size-6 shrink-0 p-0 text-muted-foreground"
+          className="size-7! text-muted-foreground"
           aria-label="在根目录新建文件夹"
           onClick={onNewFolder}
         >
-          <FolderPlus className="size-3.5" />
+          <FolderPlus />
         </Button>
       </IconTip>
       {canUpload && (
         <IconTip label={`上传文件（到 ${uploadTarget || '根目录'}）`}>
           <Button
-            size="sm"
+            size="icon-sm"
             variant="ghost"
-            className="size-6 shrink-0 p-0 text-muted-foreground"
+            className="size-7! text-muted-foreground"
             aria-label="上传文件"
             disabled={uploading}
             onClick={onUpload}
           >
-            {uploading ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Upload className="size-3.5" />
-            )}
+            {uploading ? <Loader2 className="animate-spin" /> : <Upload />}
           </Button>
         </IconTip>
       )}
       {clipboardLabel !== null && (
         <IconTip label={`粘贴到根目录（剪贴板：${clipboardLabel}）`}>
           <Button
-            size="sm"
+            size="icon-sm"
             variant="ghost"
-            className="size-6 shrink-0 p-0 text-primary"
+            className="size-7! text-primary"
             aria-label="粘贴到根目录"
             onClick={onPasteRoot}
           >
-            <ClipboardPaste className="size-3.5" />
+            <ClipboardPaste />
           </Button>
         </IconTip>
       )}

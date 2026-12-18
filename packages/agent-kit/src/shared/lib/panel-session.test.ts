@@ -13,7 +13,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   aliveTabs,
+  browserTabKey,
+  closeAllBrowserTabs,
   closePanelTab,
+  commitDraftTab,
+  ensureBrowserPanelTab,
   fileTabKey,
   focusTab,
   isTabMounted,
@@ -21,8 +25,11 @@ import {
   resolvePanelGitWorkspace,
   resolvePanelWorkspace,
   resolveTerminalCwd,
+  resetBrowserTabsForNewSession,
+  restoreTerminals,
   retargetPanelWorkspace,
   sameDiffTab,
+  syncBrowserTabs,
   shouldRefreshPanelGit,
   withoutMounted,
   type FilePanelTab,
@@ -34,6 +41,31 @@ const workspaces = [
   { id: 'w-b', path: 'D:/b' }
 ]
 const conversations = [{ id: 'c-a', workspaceId: 'w-a' }]
+
+describe('restoreTerminals', () => {
+  const tab = { id: 'term-a', cwd: '/work', shellId: null }
+  it('恢复时打开第一条，重复响应不重复建标签', () => {
+    const next = restoreTerminals(panel({ sideTab: null, terminals: [] }), [tab])
+    expect(next.sideTab).toBe('terminal:term-a')
+    expect(next.terminals).toEqual([{ ...tab, resume: true }])
+    expect(restoreTerminals(next, [tab])).toBe(next)
+  })
+  it('清单迟到时保留用户刚开的终端和当前焦点', () => {
+    const current = { ...tab, id: 'term-b' }
+    const next = restoreTerminals(panel({ sideTab: 'terminal:term-b', terminals: [current] }), [tab, current])
+    expect(next.sideTab).toBe('terminal:term-b')
+    expect(next.terminals).toEqual([{ ...current, resume: true }, { ...tab, resume: true }])
+  })
+  it('清单里消失的终端不自动关标签（连接断开后要留着按 Enter 重连）', () => {
+    const pending = { ...tab, id: 'term-b' }
+    const base = panel({ sideTab: 'terminal:term-a', terminals: [tab, pending], tabOrder: ['terminal:term-a', 'terminal:term-b'] })
+    const restored = restoreTerminals(base, [tab, pending])
+    const next = restoreTerminals(restored, [])
+    expect(next.terminals).toEqual([{ ...tab, resume: true }, { ...pending, resume: true }])
+    expect(next.sideTab).toBe('terminal:term-a')
+    expect(next.tabOrder).toEqual(['terminal:term-a', 'terminal:term-b'])
+  })
+})
 
 /** `retargetPanelWorkspace`：换工作区只改归属，终端一个不落（PTY 不重开） */
 describe('retargetPanelWorkspace', () => {
@@ -332,7 +364,7 @@ function panel(overrides: Partial<PanelSession>): PanelSession {
     filesMounted: false,
     gitMounted: false,
     fileTabs: [] as FilePanelTab[],
-    browserMounted: false,
+    browserTabs: [],
     previewMounted: false,
     gitChanges: null,
     gitBranch: null,
@@ -365,6 +397,13 @@ describe('sameDiffTab', () => {
     diffText: null
   })
 
+  it('子仓库同路径同侧的 diff 互相独立', () => {
+    const session = panel({ fileTabs: ['api', 'web'].map(repo =>
+      diffTab(repo, 'src/a.ts', { ...plainDiff(false), repo })) })
+    expect(sameDiffTab(session, 'src/a.ts', false, undefined, 'web')?.id).toBe('web')
+    expect(sameDiffTab(session, 'src/a.ts', false)).toBeUndefined()
+  })
+
   it('同路径同侧的 diff 命中已有标签', () => {
     const session = panel({ fileTabs: [diffTab('diff-1', 'src/a.ts', plainDiff(false))] })
     expect(sameDiffTab(session, 'src/a.ts', false)?.id).toBe('diff-1')
@@ -390,5 +429,271 @@ describe('sameDiffTab', () => {
     const session = panel({ fileTabs: [diffTab('file-1', 'src/a.ts', undefined)] })
     expect(sameDiffTab(session, 'src/a.ts', false)).toBeUndefined()
     expect(sameDiffTab(panel({ fileTabs: [] }), 'src/a.ts', false)).toBeUndefined()
+  })
+})
+/**
+ * 临时文件草稿落盘：保存成功后同一颗标签（或已有同路径标签）要接住内容，
+ * 别留下重复标签或让草稿继续指着空路径。
+ */
+describe('commitDraftTab', () => {
+  const plainTab = (id: string, path: string, extra: Partial<FilePanelTab> = {}): FilePanelTab => ({
+    id,
+    path,
+    viewMode: 'edit',
+    content: '',
+    savedContent: '',
+    loading: false,
+    saving: false,
+    mediaUrl: null,
+    mediaLoading: false,
+    error: null,
+    ...extra
+  })
+
+  it('目标路径没开标签时原地转成真实文件标签，key 不变', () => {
+    const draft = plainTab('file-1', '', { draft: { name: '未命名.txt', dir: 'notes' }, content: 'hello' })
+    const session = panel({
+      fileTabs: [draft],
+      tabOrder: ['file:file-1'],
+      sideTab: 'file:file-1'
+    })
+    const next = commitDraftTab(session, 'file:file-1', 'notes/a.txt', 'hello')
+    expect(next.fileTabs).toHaveLength(1)
+    expect(next.fileTabs[0]).toMatchObject({
+      id: 'file-1',
+      path: 'notes/a.txt',
+      content: 'hello',
+      savedContent: 'hello'
+    })
+    expect(next.fileTabs[0].draft).toBeUndefined()
+    expect(next.sideTab).toBe('file:file-1')
+    expect(next.tabOrder).toEqual(['file:file-1'])
+  })
+
+  it('目标路径已有标签时合并内容并移除草稿标签', () => {
+    const existing = plainTab('file-2', 'notes/a.txt', { content: 'old', savedContent: 'old' })
+    const draft = plainTab('file-1', '', { draft: { name: '未命名.txt' }, content: 'new' })
+    const session = panel({
+      fileTabs: [draft, existing],
+      tabOrder: ['file:file-1', 'file:file-2'],
+      sideTab: 'file:file-1'
+    })
+    const next = commitDraftTab(session, 'file:file-1', 'notes/a.txt', 'new')
+    expect(next.fileTabs.map((t) => t.id)).toEqual(['file-2'])
+    expect(next.fileTabs[0]).toMatchObject({ content: 'new', savedContent: 'new' })
+    expect(next.sideTab).toBe('file:file-2')
+    expect(next.tabOrder).toEqual(['file:file-2'])
+  })
+
+  it('找不到草稿标签时原样返回', () => {
+    const session = panel({ fileTabs: [plainTab('file-1', 'src/a.ts')] })
+    expect(commitDraftTab(session, 'file:file-1', 'src/b.ts', 'x')).toBe(session)
+  })
+})
+
+/**
+ * 浏览器标签：多颗侧栏标签与引擎页面清单（`state.tabs`）双向对账的回归用例。
+ *
+ * 防的是「新建引擎页面侧栏不补标签 / 关闭页面后留下死标签 / Agent 切页把用户焦点抢走 /
+ * 占位标签一直绑不上引擎页面」几类问题；全部走纯函数，不连接浏览器。
+ */
+describe('syncBrowserTabs', () => {
+  const engine = (id: number, title = '', url = 'about:blank') => ({ id, title, url })
+  const createId = () => {
+    let n = 0
+    return () => `new-${++n}`
+  }
+
+  it('占位标签优先绑定 activeTab，聚焦不变', () => {
+    const session = panel({
+      sideTab: 'files',
+      filesMounted: true,
+      browserTabs: [{ id: 'b-1', engineTabId: null, title: '', url: '' }],
+      tabOrder: ['files', 'browser:b-1']
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'One', 'https://one.test'), engine(2, 'Two', 'https://two.test')],
+      { activeTab: 2, createId: createId() }
+    )
+    expect(next.browserTabs).toEqual([
+      { id: 'b-1', engineTabId: 2, title: 'Two', url: 'https://two.test' },
+      { id: 'new-1', engineTabId: 1, title: 'One', url: 'https://one.test' }
+    ])
+    // 不抢焦点：用户还停在文件标签上
+    expect(next.sideTab).toBe('files')
+    expect(aliveTabs(next)).toEqual(['files', 'browser:b-1', 'browser:new-1'])
+  })
+
+  it('引擎新增页面自动补侧栏标签，标题 / URL 变化就地更新', () => {
+    const session = panel({
+      browserTabs: [{ id: 'b-1', engineTabId: 1, title: 'Old', url: 'https://old.test' }],
+      tabOrder: ['browser:b-1'],
+      sideTab: 'browser:b-1'
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'New', 'https://new.test'), engine(2, 'Two', 'https://two.test')],
+      { createId: createId(), focusNew: true }
+    )
+    expect(next.sideTab).toBe('browser:new-1')
+    expect(next.browserTabs[0]).toMatchObject({ title: 'New', url: 'https://new.test' })
+    expect(next.browserTabs[1]).toMatchObject({
+      id: 'new-1',
+      engineTabId: 2,
+      title: 'Two'
+    })
+  })
+
+  it('followActive 切活动页时把正在看浏览器的焦点切到对应标签', () => {
+    const session = panel({
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['browser:b-1', 'browser:b-2'],
+      sideTab: 'browser:b-1'
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'One', 'https://one.test'), engine(2, 'Two', 'https://two.test')],
+      { activeTab: 2, followActive: true }
+    )
+    expect(next.sideTab).toBe('browser:b-2')
+  })
+
+  it('followActive 新增活动页时自动切到新补出的浏览器标签', () => {
+    const session = panel({
+      browserTabs: [{ id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' }],
+      tabOrder: ['browser:b-1'],
+      sideTab: 'browser:b-1'
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'One', 'https://one.test'), engine(2, 'Two', 'https://two.test')],
+      { activeTab: 2, followActive: true, createId: createId() }
+    )
+    expect(next.sideTab).toBe('browser:new-1')
+  })
+
+  it('followActive 在用户停在文件标签时不抢焦点', () => {
+    const session = panel({
+      filesMounted: true,
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['files', 'browser:b-1', 'browser:b-2'],
+      sideTab: 'files'
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'One', 'https://one.test'), engine(2, 'Two', 'https://two.test')],
+      { activeTab: 2, followActive: true }
+    )
+    expect(next).toBe(session)
+    expect(next.sideTab).toBe('files')
+  })
+
+  it('未要求 followActive 时活动页变化不抢焦点', () => {
+    const session = panel({
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['browser:b-1', 'browser:b-2'],
+      sideTab: 'browser:b-1'
+    })
+    const next = syncBrowserTabs(
+      session,
+      [engine(1, 'One', 'https://one.test'), engine(2, 'Two', 'https://two.test')],
+      { activeTab: 2 }
+    )
+    expect(next).toBe(session)
+    expect(next.sideTab).toBe('browser:b-1')
+  })
+
+  it('引擎关闭页面时移除对应侧栏标签，焦点退到剩余最后一个', () => {
+    const session = panel({
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['browser:b-1', 'browser:b-2'],
+      sideTab: 'browser:b-2'
+    })
+    const next = syncBrowserTabs(session, [engine(1, 'One', 'https://one.test')])
+    expect(next.browserTabs.map((tab) => tab.id)).toEqual(['b-1'])
+    expect(next.tabOrder).toEqual(['browser:b-1'])
+    expect(next.sideTab).toBe('browser:b-1')
+  })
+
+  it('引擎页面全部关闭时清掉侧栏标签并收起面板', () => {
+    const session = panel({
+      filesMounted: false,
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['browser:b-1', 'browser:b-2'],
+      sideTab: 'browser:b-2'
+    })
+    const next = syncBrowserTabs(session, [])
+    expect(next.browserTabs).toEqual([])
+    expect(next.tabOrder).toEqual([])
+    expect(next.sideTab).toBeNull()
+  })
+
+  it('清单没变时原样返回，避免无谓提交重渲染', () => {
+    const session = panel({
+      browserTabs: [{ id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' }],
+      tabOrder: ['browser:b-1'],
+      sideTab: 'browser:b-1'
+    })
+    expect(syncBrowserTabs(session, [engine(1, 'One', 'https://one.test')])).toBe(session)
+  })
+})
+
+describe('ensureBrowserPanelTab / closeAllBrowserTabs', () => {
+  it('没有浏览器标签时建一颗占位并聚焦；已有则聚焦最后一颗', () => {
+    const first = ensureBrowserPanelTab(panel({}), () => 'b-1')
+    expect(first.browserTabs).toEqual([{ id: 'b-1', engineTabId: null, title: '', url: '' }])
+    expect(first.sideTab).toBe('browser:b-1')
+    expect(first.tabOrder).toEqual(['browser:b-1'])
+
+    const second = ensureBrowserPanelTab(
+      { ...first, browserTabs: [...first.browserTabs, { id: 'b-2', engineTabId: 2, title: 'Two', url: '' }] },
+      () => 'should-not-use'
+    )
+    expect(second.browserTabs).toHaveLength(2)
+    expect(second.sideTab).toBe('browser:b-2')
+  })
+
+  it('全部关闭时清掉标签并切到剩余标签', () => {
+    const session = panel({
+      filesMounted: true,
+      tabOrder: ['files', 'browser:b-1'],
+      sideTab: 'browser:b-1',
+      browserTabs: [{ id: 'b-1', engineTabId: 1, title: '', url: '' }]
+    })
+    const next = closeAllBrowserTabs(session)
+    expect(next.browserTabs).toEqual([])
+    expect(next.tabOrder).toEqual(['files'])
+    expect(next.sideTab).toBe('files')
+  })
+
+  it('草稿转正式会话时收敛成一颗占位标签并保留焦点', () => {
+    const session = panel({
+      browserTabs: [
+        { id: 'b-1', engineTabId: 1, title: 'One', url: 'https://one.test' },
+        { id: 'b-2', engineTabId: 2, title: 'Two', url: 'https://two.test' }
+      ],
+      tabOrder: ['browser:b-1', 'browser:b-2'],
+      sideTab: 'browser:b-1'
+    })
+    const next = resetBrowserTabsForNewSession(session)
+    expect(next.browserTabs).toEqual([{ id: 'b-1', engineTabId: null, title: '', url: '' }])
+    expect(next.sideTab).toBe('browser:b-1')
+    expect(next.tabOrder).toEqual(['browser:b-1'])
   })
 })

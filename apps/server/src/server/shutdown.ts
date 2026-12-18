@@ -28,6 +28,8 @@
  * 「没落盘就退了」，跟没这个文件一样，而不是「永远退不出去」。
  */
 
+import { appLog } from '@fizz/workspace'
+
 /** 已在某个 Server 上装过（类型上的标记，运行时就是个布尔） */
 const STEP_TIMEOUT_MS = 5_000
 /** 整个收尾流程的硬上限：超时后无条件退出，不跟任何一步较劲 */
@@ -50,6 +52,11 @@ async function step(label: string, run: () => Promise<void> | void, timeoutMs = 
     console.log(`[shutdown] ${label}：完成`)
   } catch (err) {
     console.error(`[shutdown] ${label}：失败（继续退出）——`, err instanceof Error ? err.message : err)
+    appLog.error(
+      'system',
+      `收尾步骤「${label}」失败（继续退出）`,
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
   }
 }
 
@@ -91,6 +98,13 @@ export async function runShutdown(
   await step('停止性能监控采样器', async () => {
     const { stopSystemMonitor } = await import('./services/system-monitor')
     stopSystemMonitor()
+  })
+
+  // 3.55 收掉内置浏览器与 Playwright MCP 子进程：都是独立进程，不关会变孤儿
+  await step('关闭内置浏览器与 MCP 子进程', async () => {
+    const { browserSessions, closeAllBrowserBridges } = await import('@fizz/tools')
+    await closeAllBrowserBridges()
+    await browserSessions.closeAll()
   })
 
   // 3.6 断开 SSH 主机监控的连接（每条都是真实 socket，不关会拖着进程不退出）
@@ -195,11 +209,17 @@ export function installShutdownHandlers(closeServer: () => Promise<void> | void)
   // （uncaughtException 里 return 之后 Node 会照常退出，所以这里主动走一遍收尾）
   process.on('uncaughtException', (err) => {
     console.error('[server] 未捕获异常：', err)
+    appLog.error('system', '未捕获异常', err.stack ?? err.message)
     void runShutdown(closeServer, 'uncaughtException')
   })
   // 未处理的拒绝只记日志：不值得为一轮对话的某个边缘 case 把整个服务停掉
   process.on('unhandledRejection', (reason) => {
     console.error('[server] 未处理的 Promise 拒绝：', reason)
+    appLog.error(
+      'system',
+      '未处理的 Promise 拒绝',
+      reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)
+    )
   })
 }
 

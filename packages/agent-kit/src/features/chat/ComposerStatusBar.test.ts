@@ -8,7 +8,7 @@
  * 同一工作区首次加载后，轮末刷新不能把分支与改动数重新替换成骨架屏。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement } from 'react'
+import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { PanelSession } from '@fizz/agent-kit/shared/lib/panel-session'
@@ -50,13 +50,17 @@ vi.mock('@fizz/agent-kit/shared/hooks/use-app-context', () => ({
   useConversationPanelSession: (key: string) => (mocks.context.panelOf as (key: string) => PanelSession | undefined)(key),
 }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
+vi.mock('@fizz/agent-kit/shared/components/IconTip', () => ({
+  IconTip: ({ label, children }: { label: string; children: ReactNode }) =>
+    createElement('div', { 'data-tip': label }, children)
+}))
 vi.mock('@fizz/agent-kit/features/chat/ContextRing', () => ({ ContextRing: () => null }))
 vi.mock('@fizz/agent-kit/features/chat/AcpPermissionPill', () => ({ AcpPermissionPill: () => null }))
 vi.mock('@fizz/agent-kit/features/chat/composer', () => ({ PermissionPill: () => null }))
 vi.mock('@fizz/agent-kit/features/chat/session-backend', () => ({ turnIsAcp: () => false }))
 
 function setup() {
-  const remote = { id: 'remote', path: '/srv/project', remote: { hostId: 'ssh-b' } }
+  const remote = { id: 'remote', name: 'Project B', path: '/srv/project', remote: { hostId: 'ssh-b' } }
   const panel = { workspaceId: remote.id, gitBranch: 'feature-b', gitChanges: { count: 3, truncated: true } }
   const panelOf = vi.fn(() => panel)
   const patchPanelOf = vi.fn()
@@ -108,9 +112,21 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
     expect(html).toContain('feature-b')
     expect(html).toContain('3+')
     expect(html).toContain('remote-b')
+    expect(html).toContain('data-tip="Project B"')
+    expect(html).not.toContain('/srv/project')
     expect(html).not.toContain('main-a')
     mocks.context.activePanel = { gitBranch: 'another-focus' }
     expect(render()).toBe(html)
+  })
+
+  it('窄状态条收起工作区与分支信息后，图标按钮仍有可读名称', () => {
+    const { app } = setup()
+    const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
+    expect(html).toContain('@container/status')
+    expect(html).toMatch(/<span class="hidden [^"]*@sm\/status:block">remote-b<\/span>/)
+    expect(html).toMatch(/<span class="hidden [^"]*@sm\/status:inline-flex"><span [^>]*>feature-b<\/span><\/span>\s*<span class="relative -top-1\.5[^"]*">3\+<\/span>/)
+    expect(html).toContain('aria-label="remote-b · 打开文件面板"')
+    expect(html).toContain('aria-label="feature-b · 源代码管理')
   })
 
   it('异步 Git 状态只写回发起请求的标签，包含分支与改动数', async () => {
@@ -214,7 +230,7 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
     app.activeWorkspaceId = ''
     app.activeWorkspace = null
     const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
-    expect(html).toContain('disabled')
+    expect(html).toMatch(/<button\b[^>]*\sdisabled=""/)
     expect(html).toContain('先在标题里选一个工作区')
   })
 
@@ -223,7 +239,7 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
     // 刷新恢复的窗口里面板现场刚建、workspaceId 还是空串 —— 入口不能被禁用
     panel.workspaceId = ''
     const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
-    expect(html).not.toContain('disabled')
+    expect(html).not.toMatch(/<button\b[^>]*\sdisabled=""/)
     mocks.effects[0]()
     await vi.waitFor(() => expect(gitStatus).toHaveBeenCalledWith('remote'))
   })

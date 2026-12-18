@@ -38,6 +38,7 @@ import { useSyncExternalStore } from 'react'
 import {
   activateTab as activateTabPure,
   alignToTabs,
+  applyAutoLayout,
   closeTab as closeTabPure,
   groupOfTab,
   initialState,
@@ -45,6 +46,8 @@ import {
   moveTabToGroup,
   reorderInGroup,
   splitTabToGroup,
+  type PanelLayoutMode,
+  type PanelLayoutOrientation,
   type PanelState
 } from '@fizz/agent-kit/shared/lib/panel-groups'
 import { updateSizes, type PaneNode, type SplitDirectionInput } from '@fizz/agent-kit/shared/lib/pane-layout'
@@ -426,6 +429,14 @@ export function resizeSplit(splitId: string, sizes: number[]): void {
     const layout: PaneNode = updateSizes(s.layout, splitId, sizes)
     return layout === s.layout ? s : { ...s, layout }
   })
+}
+
+/** 自动布局：把全部标签各自拆成独立分栏，按所选方式铺成网格（主区域用） */
+export function autoLayoutTabs(
+  mode: PanelLayoutMode,
+  orientation: PanelLayoutOrientation = 'landscape'
+): void {
+  update((s) => applyAutoLayout(s, mode, orientation))
 }
 
 /**

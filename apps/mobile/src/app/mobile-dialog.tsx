@@ -46,7 +46,7 @@
  *
  * ## 命令面板不受影响
  *
- * `packages/ui/src/command.tsx` 里的 `CommandDialog` 走的是**相对路径** `./dialog`，
+ * 手机副本 `src/ui/command.tsx` 里的 `CommandDialog` 走的是**相对路径** `./dialog`，
  * 不经过本别名，所以手机版的命令面板仍是原来的居中弹窗（搜索浮层，不该是抽屉）。
  *
  * ## 切换时会重挂一次
@@ -74,9 +74,9 @@ import {
  *
  * ⚠️ 只能走相对路径：`@fizz/ui/dialog` 这个说明符**正是本文件**（`vite.config.ts` 的别名），
  * 从本文件里 import 它就是自指。`apps/mobile` 与 `apps/extension` 拿到的是同一个物理文件，
- * 所以同一条相对路径在两边都成立。
+ * 相对路径按本文件所在目录解析，`../ui/dialog` 在两边都命中同一份手机副本。
  */
-import * as Desktop from '../../../../packages/ui/src/dialog'
+import * as Desktop from '../ui/dialog'
 import {
   SheetContent,
   SheetDescription,

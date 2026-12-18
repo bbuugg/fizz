@@ -9,6 +9,7 @@
  */
 import type { ReactNode } from 'react'
 import { Loader2, Search } from 'lucide-react'
+import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import type {
@@ -56,7 +57,7 @@ export function ContentSearchResults({
   const totalHits = result?.files.reduce((n, file) => n + file.hits.length, 0) ?? 0
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <AutoHideScrollbar className="min-h-0 flex-1 overflow-auto">
       {loading ? (
         <div className="flex items-center gap-1.5 px-3 py-3 text-sm text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" />
@@ -120,6 +121,6 @@ export function ContentSearchResults({
           </div>
         </>
       )}
-    </div>
+    </AutoHideScrollbar>
   )
 }

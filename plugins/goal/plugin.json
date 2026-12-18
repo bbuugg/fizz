@@ -1,0 +1,8 @@
+{
+  "id": "goal",
+  "name": "目标长任务 / Goal",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "description": "通过 /goal 在当前对话持续执行目标，支持检查点、预算、暂停和恢复 / Persistent goal-driven conversation tasks"
+}

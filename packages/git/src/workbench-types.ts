@@ -1,0 +1,51 @@
+/** Git 工作台只读查询与显式写动作；浏览器只做 type import。 */
+import type { GitCommit, GitCommitFileStat } from './types'
+
+export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+export interface GitWorkbenchQuery {
+  view: 'log' | 'compare' | 'diff' | 'state' | 'conflict' | 'reflog'
+  from?: string
+  to?: string
+  path?: string
+  staged?: boolean
+  ignoreWhitespace?: boolean
+  skip?: number
+  search?: string
+  author?: string
+  since?: string
+}
+export interface GitOperationState {
+  operation: GitOperation | null
+  conflicts: string[]
+}
+export interface GitConflictContent {
+  path: string
+  base: string
+  ours: string
+  theirs: string
+  result: string
+  fingerprint: string
+  binary: boolean
+  oursDeleted: boolean
+  theirsDeleted: boolean
+}
+export interface GitReflogEntry { hash: string; selector: string; subject: string }
+export interface GitWorkbenchResult {
+  commits?: GitCommit[]
+  files?: GitCommitFileStat[]
+  diff?: string
+  fingerprint?: string
+  truncated?: boolean
+  hasMore?: boolean
+  state?: GitOperationState
+  conflict?: GitConflictContent
+  reflog?: GitReflogEntry[]
+}
+export type GitWorkbenchAction =
+  | { action: 'fetch' }
+  | { action: 'amend'; message: string }
+  | { action: 'merge' | 'rebase' | 'cherry-pick' | 'revert'; ref: string; mainline?: number }
+  | { action: 'operation'; operation: GitOperation; command: 'continue' | 'abort' }
+  | { action: 'apply-hunk'; path: string; staged: boolean; hunk: number; fingerprint: string }
+  | { action: 'resolve-conflict'; path: string; content: string; fingerprint: string; delete?: boolean }
+export type GitTaskActionInput = import('./types').GitActionInput & { taskId?: string }

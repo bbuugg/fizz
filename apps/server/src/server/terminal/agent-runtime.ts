@@ -1,0 +1,36 @@
+/**
+ * 统一 Agent 运行时（终端型 CLI 分支）：目录、实时状态、发消息 / 中断 / 停止的统一入口。
+ *
+ * 与内置 Agent（`packages/agent`）和 ACP（`packages/acp`）并列；真正跑在 PTY 里，身份由
+ * `agent-status` 的 hook / OSC 状态维护，生命周期归 `terminalSessions`。
+ */
+import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/contracts'
+import { listCliAgents } from './agent-catalog'
+import { getTerminalAgentStatus, listTerminalAgentStatuses } from './agent-status'
+import { terminalSessions } from './persistent'
+
+export const agentRuntime = {
+  /** CLI agent 目录（含本机安装探测） */
+  listCatalog(): Promise<CliAgentCatalogEntry[]> {
+    return listCliAgents()
+  },
+  /** 所有终端内 CLI agent 的实时状态 */
+  listStatuses(): TerminalAgentStatus[] {
+    return listTerminalAgentStatuses()
+  },
+  status(terminalId: string): TerminalAgentStatus | undefined {
+    return getTerminalAgentStatus(terminalId)
+  },
+  /** 给运行中的 CLI agent 终端发送文本（自动补回车） */
+  send(terminalId: string, text: string): boolean {
+    return terminalSessions.write(terminalId, text.endsWith('\r') ? text : `${text}\r`)
+  },
+  /** 中断当前前台任务（Ctrl+C） */
+  interrupt(terminalId: string): boolean {
+    return terminalSessions.interrupt(terminalId)
+  },
+  /** 停止并结束终端进程 */
+  stop(terminalId: string): boolean {
+    return terminalSessions.kill(terminalId)
+  }
+}

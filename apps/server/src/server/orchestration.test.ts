@@ -1,0 +1,517 @@
+/**
+ * 防回归：编排层把「一轮完成」与「进程结束」分开。
+ *
+ * completed 只代表当前一轮结束（交互式 CLI 还停在提示符上），此时 worker_send 应能再开
+ * 一轮并重新进入 running；只有进程真正退出（processEndedAt）后才拒绝写入。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { OrchestrationDispatch, OrchestrationMessage, OrchestrationRun, OrchestrationTask } from '@fizz/contracts'
+
+const mock = vi.hoisted(() => {
+  const data = {
+    orchestrationRuns: [] as OrchestrationRun[],
+    orchestrationTasks: [] as OrchestrationTask[],
+    orchestrationDispatches: [] as OrchestrationDispatch[],
+    orchestrationMessages: [] as OrchestrationMessage[]
+  }
+  return {
+    data,
+    workerRuntimes: new Map<string, {
+      terminalId: string
+      write(text: string): boolean
+      kill(): void
+      beginRound?(message?: string): void
+    }>(),
+    write: vi.fn<(terminalId: string, data: string) => boolean>(() => true),
+    kill: vi.fn(),
+    detach: vi.fn(),
+    peer: null as null | {
+      onData(buf: Buffer): void
+      onExit(code: number): void
+      onProgress(progress: unknown): void
+      send(message: unknown): void
+    },
+    terminalStatus: undefined as undefined | { state: string; active: boolean; message?: string },
+    applyHookEvent: vi.fn(),
+    conversations: new Map<string, { id: string; archivedAt?: number }>(),
+    queue: [] as unknown[],
+    queuePaused: false,
+    activeByConversation: new Map<string, string>(),
+    startingByConversation: new Set<string>(),
+    startTurn: vi.fn(async (_input: unknown): Promise<unknown> => ({ ok: true, run: {} }))
+  }
+})
+
+vi.mock('./state', () => ({
+  domain: {
+    getWorkspace: () => ({ id: 'ws', path: '/ws' }),
+    getConversation: (id: string) => mock.conversations.get(id),
+    getConversationQueueState: () => ({
+      items: mock.queue,
+      paused: mock.queuePaused,
+      pausedReason: mock.queuePaused ? ('failed' as const) : null
+    })
+  },
+  chatRuns: {
+    activeByConversation: mock.activeByConversation,
+    startingByConversation: mock.startingByConversation
+  },
+  store: {
+    mutate: <T,>(fn: (data: typeof mock.data) => T): T => fn(mock.data),
+    snapshot: () => mock.data,
+    flushCore: async () => undefined
+  },
+  markDirty: vi.fn(),
+  orchestrationWorkers: mock.workerRuntimes
+}))
+
+vi.mock('./chat-turn', () => ({
+  startTurn: (input: unknown) => mock.startTurn(input)
+}))
+
+vi.mock('./terminal/persistent', () => ({
+  terminalSessions: {
+    connect: vi.fn((_url: URL, _create: unknown, peer: typeof mock.peer) => {
+      mock.peer = peer
+      return { detach: mock.detach }
+    }),
+    write: (terminalId: string, data: string) => mock.write(terminalId, data),
+    kill: () => {
+      mock.kill()
+      return true
+    }
+  }
+}))
+
+vi.mock('./terminal/pty', () => ({
+  openTerminalSession: vi.fn()
+}))
+
+vi.mock('./terminal/agent-catalog', () => ({
+  buildCliAgentArgv: () => ({ command: 'claude', args: [] }),
+  getCliAgent: (id: string) => ({ id, name: 'Claude Code' }),
+  listCliAgents: () => []
+}))
+
+vi.mock('./terminal/agent-hooks', () => ({
+  hasCliAgentCompletionHook: () => true
+}))
+
+vi.mock('./terminal/agent-status', () => ({
+  getTerminalAgentStatus: () => mock.terminalStatus,
+  applyTerminalHookEvent: (terminalId: string, input: { event: string; prompt?: string }) => {
+    mock.applyHookEvent(terminalId, input)
+    mock.terminalStatus = { state: input.event === 'working' ? 'working' : input.event, active: true }
+    return null
+  }
+}))
+
+import {
+  cancelOrchestrationDispatch,
+  completeOrchestrationDispatch,
+  createOrchestrationRun,
+  createOrchestrationTask,
+  createOrchestrationToolCallbacks,
+  dispatchOrchestrationWorker,
+  getOrchestrationDispatch,
+  getOrchestrationTask,
+  sendWorkerMessage,
+  waitForOrchestrationDispatches
+} from './orchestration'
+import {
+  clearConversationNotices,
+  consumeConversationNotice,
+  queueConversationNotice,
+  scheduleConversationWake
+} from './conversation-notices'
+
+async function startWorker() {
+  const run = createOrchestrationRun({ conversationId: 'conv', workspaceId: 'ws' })
+  const task = createOrchestrationTask({ runId: run.id, title: 'work', prompt: 'do it' })
+  const dispatch = await dispatchOrchestrationWorker({ taskId: task.id })
+  return { task, dispatch }
+}
+
+async function finishRound(message: string) {
+  mock.terminalStatus = { state: 'done', active: true, message }
+  await vi.advanceTimersByTimeAsync(1000)
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  clearConversationNotices()
+  mock.data.orchestrationRuns.length = 0
+  mock.data.orchestrationTasks.length = 0
+  mock.data.orchestrationDispatches.length = 0
+  mock.data.orchestrationMessages.length = 0
+  mock.workerRuntimes.clear()
+  mock.write.mockReturnValue(true)
+  mock.peer = null
+  mock.terminalStatus = undefined
+  mock.conversations.clear()
+  mock.conversations.set('conv', { id: 'conv' })
+  mock.queue.length = 0
+  mock.queuePaused = false
+  mock.activeByConversation.clear()
+  mock.startingByConversation.clear()
+  mock.startTurn.mockReset()
+  mock.startTurn.mockResolvedValue({ ok: true, run: {} })
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('orchestration · 一轮完成与进程退出分离', () => {
+  it('completed 的 dispatch 仍可 worker_send 再开一轮，进程退出后才拒绝', async () => {
+    const { task, dispatch } = await startWorker()
+    expect(dispatch.status).toBe('running')
+
+    await finishRound('first answer')
+    let current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('first answer')
+    expect(current.endedAt).toBeTypeOf('number')
+    expect(current.processEndedAt).toBeUndefined()
+    expect(getOrchestrationTask(task.id)?.status).toBe('completed')
+    // 轮次完成不拆运行时：观察者 / 写句柄留给后续追问
+    expect(mock.workerRuntimes.has(dispatch.id)).toBe(true)
+    expect(mock.detach).not.toHaveBeenCalled()
+
+    sendWorkerMessage(dispatch.id, 'follow up')
+    expect(mock.write).toHaveBeenCalledWith(dispatch.terminalId, 'follow up\r')
+    expect(mock.applyHookEvent).toHaveBeenCalledWith(dispatch.terminalId, {
+      event: 'working',
+      prompt: 'follow up'
+    })
+    current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('running')
+    expect(current.endedAt).toBeUndefined()
+    expect(current.result).toBeUndefined()
+    expect(current.processEndedAt).toBeUndefined()
+    expect(getOrchestrationTask(task.id)?.status).toBe('dispatched')
+
+    await finishRound('second answer')
+    current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('second answer')
+
+    // 进程退出：保留已完成这一轮的结果，只补上 processEndedAt
+    mock.peer!.onExit(0)
+    current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('second answer')
+    expect(current.processEndedAt).toBeTypeOf('number')
+    expect(current.processExitCode).toBe(0)
+    expect(mock.workerRuntimes.has(dispatch.id)).toBe(false)
+    expect(mock.detach).toHaveBeenCalled()
+
+    expect(() => sendWorkerMessage(dispatch.id, 'too late')).toThrow('Worker 进程已结束')
+  })
+
+  it('completed 的 dispatch 被 worker_stop 只停进程，不抹掉本轮结果', async () => {
+    const { dispatch } = await startWorker()
+    await finishRound('done already')
+
+    const stopped = cancelOrchestrationDispatch(dispatch.id)!
+    expect(mock.kill).toHaveBeenCalled()
+    expect(stopped.status).toBe('completed')
+    expect(stopped.result).toBe('done already')
+    expect(stopped.processEndedAt).toBeTypeOf('number')
+    expect(mock.workerRuntimes.has(dispatch.id)).toBe(false)
+  })
+})
+
+/** 推进假定时器 + 冲刷异步微任务（自动唤醒里有动态 import） */
+async function settleAsync(ms = 0): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+  for (let i = 0; i < 12; i++) await Promise.resolve()
+}
+
+/** 等待 promise 时按其内部 250ms 轮询推进假时钟 */
+async function awaitWithTimers<T>(promise: Promise<T>): Promise<T> {
+  let settled = false
+  let value: T | undefined
+  void promise.then((result) => {
+    value = result
+    settled = true
+  })
+  for (let i = 0; i < 20 && !settled; i++) {
+    await Promise.resolve()
+    if (settled) break
+    await vi.advanceTimersByTimeAsync(250)
+  }
+  if (!settled) throw new Error('wait promise did not resolve')
+  return value as T
+}
+
+describe('orchestration · worker_wait 等待多个 worker（任一完成即返回）', () => {
+  it('任一完成即返回该 dispatch，其余留在 running，可继续等第二个', async () => {
+    const { dispatch: a } = await startWorker()
+    const { dispatch: b } = await startWorker()
+    completeOrchestrationDispatch(a.id, 'A done')
+
+    const first = await awaitWithTimers(waitForOrchestrationDispatches([a.id, b.id], 10_000))
+    expect(first.dispatch?.id).toBe(a.id)
+    expect(first.settled.map((d) => d.id)).toEqual([a.id])
+    expect(first.running).toEqual([b.id])
+    expect(first.timedOut).toBe(false)
+
+    const secondWait = waitForOrchestrationDispatches([b.id], 10_000)
+    await vi.advanceTimersByTimeAsync(250)
+    completeOrchestrationDispatch(b.id, 'B done')
+    const second = await awaitWithTimers(secondWait)
+    expect(second.dispatch?.id).toBe(b.id)
+    expect(second.settled.map((d) => d.id)).toEqual([b.id])
+    expect(second.running).toEqual([])
+    expect(second.timedOut).toBe(false)
+  })
+
+  it('超时返回 timedOut 与仍在运行的 id；不存在的 id 不白等', async () => {
+    const { dispatch } = await startWorker()
+    const timedOut = await awaitWithTimers(waitForOrchestrationDispatches([dispatch.id], 100))
+    expect(timedOut.dispatch).toBeNull()
+    expect(timedOut.settled).toEqual([])
+    expect(timedOut.running).toEqual([dispatch.id])
+    expect(timedOut.timedOut).toBe(true)
+
+    const missing = await waitForOrchestrationDispatches(['dispatch-not-exist'], 10_000)
+    expect(missing).toEqual({ dispatch: null, settled: [], running: [], timedOut: false })
+  })
+
+  it('callbacks.wait 不传目标时等待当前会话任意运行的 worker，并返回 running 供继续等待', async () => {
+    const callbacks = createOrchestrationToolCallbacks({
+      conversationId: 'conv',
+      workspaceId: 'ws'
+    })
+    const { task: taskA, dispatch: a } = await startWorker()
+    const { dispatch: b } = await startWorker()
+    completeOrchestrationDispatch(a.id, 'A done')
+
+    const result = (await callbacks.wait({ timeoutMs: 1000 })) as {
+      dispatch: { id: string } | null
+      settled: Array<{ id: string }>
+      running: string[]
+      messages: Array<{ dispatchId?: string }>
+      timedOut: boolean
+    }
+    expect(result.dispatch?.id).toBe(a.id)
+    expect(result.settled.map((d) => d.id)).toEqual([a.id])
+    expect(result.running).toEqual([b.id])
+    expect(result.messages.some((m) => m.dispatchId === a.id)).toBe(true)
+    expect(result.timedOut).toBe(false)
+
+    // taskIds 多目标也走同一套 any 语义
+    completeOrchestrationDispatch(b.id, 'B done')
+    const byTask = (await callbacks.wait({ taskIds: [taskA.id], timeoutMs: 1000 })) as {
+      dispatch: { id: string } | null
+    }
+    expect(byTask.dispatch?.id).toBe(a.id)
+  })
+
+  it('callbacks.wait 单 taskId 且尚无 dispatch 时原样返回 task，不等待', async () => {
+    const callbacks = createOrchestrationToolCallbacks({
+      conversationId: 'conv',
+      workspaceId: 'ws'
+    })
+    const run = createOrchestrationRun({ conversationId: 'conv', workspaceId: 'ws' })
+    const task = createOrchestrationTask({
+      runId: run.id,
+      title: 'blocked',
+      prompt: 'wait for dep',
+      dependsOn: ['task-never']
+    })
+    const result = (await callbacks.wait({ taskId: task.id, timeoutMs: 1000 })) as {
+      dispatch: unknown
+      task?: { id: string }
+      running: string[]
+    }
+    expect(result.dispatch).toBeNull()
+    expect(result.task?.id).toBe(task.id)
+    expect(result.running).toEqual([])
+  })
+})
+
+describe('orchestration · worker 完成通知与主智能体自动唤醒', () => {
+  it('主智能体空闲时 worker 完成 → 自动开启新一轮，消息带通知与结果，且不重复唤醒', async () => {
+    const { dispatch } = await startWorker()
+    expect(mock.startTurn).not.toHaveBeenCalled()
+
+    completeOrchestrationDispatch(dispatch.id, 'worker result')
+    expect(mock.startTurn).not.toHaveBeenCalled()
+    await settleAsync(120)
+
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+    const input = mock.startTurn.mock.calls[0]?.[0] as {
+      conversationId: string
+      text: string
+      userMessageId: string
+    }
+    expect(input.conversationId).toBe('conv')
+    // 自动唤醒的消息走 pasted-text 围栏，前端会渲染成「粘贴原文卡片」
+    expect(input.text.startsWith('```pasted-text\n')).toBe(true)
+    expect(input.text).toContain('[worker 通知]')
+    expect(input.text).toContain(dispatch.id)
+    expect(input.text).toContain('worker result')
+    expect(input.userMessageId).toMatch(/^notice-/)
+
+    await settleAsync(1000)
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('主智能体运行中不抢跑；本轮结束后的调度才自动唤醒', async () => {
+    const { dispatch } = await startWorker()
+    mock.activeByConversation.set('conv', 'req-1')
+    completeOrchestrationDispatch(dispatch.id, 'deferred result')
+    await settleAsync(200)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+
+    mock.activeByConversation.delete('conv')
+    scheduleConversationWake('conv', 0)
+    await settleAsync(0)
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('会话有待发送队列时让用户消息优先，不自动唤醒', async () => {
+    const { dispatch } = await startWorker()
+    mock.queue.push({ id: 'queued-user-message' })
+    completeOrchestrationDispatch(dispatch.id, 'queued later')
+    await settleAsync(200)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('队列处于暂停 / 失败态时不挡自动唤醒', async () => {
+    const { dispatch } = await startWorker()
+    mock.queue.push({ id: 'paused-user-message' })
+    mock.queuePaused = true
+    completeOrchestrationDispatch(dispatch.id, 'wake anyway')
+    await settleAsync(200)
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('worker_wait 消费完成通知后，本轮结束不会再被自动唤醒', async () => {
+    const callbacks = createOrchestrationToolCallbacks({
+      conversationId: 'conv',
+      workspaceId: 'ws'
+    })
+    const { dispatch } = await startWorker()
+    completeOrchestrationDispatch(dispatch.id, 'handled by wait')
+    const waited = (await callbacks.wait({ dispatchId: dispatch.id, timeoutMs: 1000 })) as {
+      dispatch: { id: string } | null
+    }
+    expect(waited.dispatch?.id).toBe(dispatch.id)
+    await settleAsync(500)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('worker_send 重开一轮时上一轮待通知作废；cancelled 不触发唤醒', async () => {
+    const { dispatch: a } = await startWorker()
+    completeOrchestrationDispatch(a.id, 'old round')
+    sendWorkerMessage(a.id, 'another round')
+    await settleAsync(500)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+
+    const { dispatch: b } = await startWorker()
+    cancelOrchestrationDispatch(b.id)
+    await settleAsync(500)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('已归档 / 已删除会话的完成通知直接丢弃', async () => {
+    const { dispatch: a } = await startWorker()
+    mock.conversations.set('conv', { id: 'conv', archivedAt: Date.now() })
+    completeOrchestrationDispatch(a.id, 'archived result')
+    await settleAsync(200)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+
+    const { dispatch: b } = await startWorker()
+    mock.conversations.delete('conv')
+    completeOrchestrationDispatch(b.id, 'deleted result')
+    await settleAsync(200)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('子智能体完成 / 失败通知同样自动唤醒，消息带名称、摘要、taskId 与结果 / 错误', async () => {
+    queueConversationNotice({
+      kind: 'subagent',
+      conversationId: 'conv',
+      id: 'sub-task-1',
+      title: '侦察',
+      summary: '找入口',
+      status: 'done',
+      result: '找到了入口',
+      createdAt: Date.now()
+    })
+    queueConversationNotice({
+      kind: 'subagent',
+      conversationId: 'conv',
+      id: 'sub-task-2',
+      title: '验证',
+      status: 'failed',
+      error: '命令失败',
+      createdAt: Date.now() + 1
+    })
+    await settleAsync(120)
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+    const input = mock.startTurn.mock.calls[0]?.[0] as { conversationId: string; text: string }
+    expect(input.conversationId).toBe('conv')
+    expect(input.text.startsWith('```pasted-text\n')).toBe(true)
+    expect(input.text).toContain('[子智能体通知]')
+    expect(input.text).toContain('侦察（找入口）')
+    expect(input.text).toContain('taskId=sub-task-1')
+    expect(input.text).toContain('找到了入口')
+    expect(input.text).toContain('验证')
+    expect(input.text).toContain('taskId=sub-task-2')
+    expect(input.text).toContain('命令失败')
+  })
+
+  it('子智能体通知被 task 领取（consume）后不再自动唤醒', async () => {
+    queueConversationNotice({
+      kind: 'subagent',
+      conversationId: 'conv',
+      id: 'sub-task-3',
+      title: '侦察',
+      status: 'done',
+      result: '结论',
+      createdAt: Date.now()
+    })
+    expect(consumeConversationNotice('subagent', 'sub-task-3', 'conv')).toBe(true)
+    expect(consumeConversationNotice('subagent', 'sub-task-3', 'conv')).toBe(false)
+    await settleAsync(200)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+  })
+
+  it('后台命令完成通知同样自动唤醒，消息带标题、摘要、taskId 与结果 / 错误', async () => {
+    queueConversationNotice({
+      kind: 'command',
+      conversationId: 'conv',
+      id: 'cmd-1',
+      title: '构建',
+      summary: 'npm run build',
+      status: 'done',
+      result: '构建成功',
+      createdAt: Date.now()
+    })
+    queueConversationNotice({
+      kind: 'command',
+      conversationId: 'conv',
+      id: 'cmd-2',
+      title: '测试',
+      status: 'failed',
+      error: '退出码 1',
+      createdAt: Date.now() + 1
+    })
+    await settleAsync(120)
+    expect(mock.startTurn).toHaveBeenCalledTimes(1)
+    const input = mock.startTurn.mock.calls[0]?.[0] as { conversationId: string; text: string }
+    expect(input.conversationId).toBe('conv')
+    expect(input.text).toContain('[后台命令通知]')
+    expect(input.text).toContain('构建（npm run build）')
+    expect(input.text).toContain('taskId=cmd-1')
+    expect(input.text).toContain('构建成功')
+    expect(input.text).toContain('测试')
+    expect(input.text).toContain('taskId=cmd-2')
+    expect(input.text).toContain('退出码 1')
+  })
+})

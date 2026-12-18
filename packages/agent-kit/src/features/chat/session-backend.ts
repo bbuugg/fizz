@@ -41,15 +41,15 @@ export function composerSendingState(
   return { sending: true, sendingHint };
 }
 
-/** MCP 对两种后端都可选；内置浏览器只在新建 ACP 时保留同高占位。 */
+/** MCP 与内置浏览器（内置 Agent 直接挂工具，ACP 通过内置 MCP 暴露）两种后端都可启用。 */
 export function composerToolbarState(app: AgentApp) {
-  const isAcp = turnIsAcp(app);
+  const workspace = app.activeWorkspace
   return {
-    browser: app.browserInstalled && !isAcp,
-    browserPlaceholder:
-      app.browserInstalled && isAcp && !app.activeConversationId,
+    browser: app.browserInstalled,
     mcp: app.mcpServers.length > 0,
-  };
+    // 协作需要本地工作区目录来启动终端 worker；远端 / 虚拟工作区隐藏
+    collaboration: !!workspace?.path && !workspace.remote,
+  }
 }
 
 /**

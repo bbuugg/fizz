@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_MESSAGE_DISPLAY_PREFS,
   normalizeMessageDisplayPrefs,
-  resolveInitialFoldOpen
+  resolveInitialFoldOpen,
+  shouldAutoCollapseGroup
 } from './message-display-prefs'
 
 describe('message display preferences', () => {
@@ -25,6 +26,46 @@ describe('message display preferences', () => {
     expect(resolveInitialFoldOpen(true, 'item-end', { itemDone: true, turnDone: false })).toBe(false)
     expect(resolveInitialFoldOpen(true, 'turn-end', { itemDone: true, turnDone: false })).toBe(true)
     expect(resolveInitialFoldOpen(true, 'turn-end', { itemDone: true, turnDone: true })).toBe(false)
+    expect(resolveInitialFoldOpen(true, 'text-output', {
+      itemDone: false,
+      turnDone: false,
+      textOutputReached: false
+    })).toBe(true)
+    expect(resolveInitialFoldOpen(true, 'text-output', {
+      itemDone: false,
+      turnDone: false,
+      textOutputReached: true
+    })).toBe(false)
     expect(resolveInitialFoldOpen(false, 'never', { itemDone: false, turnDone: false })).toBe(false)
+  })
+
+  it('preserves the text-output group-collapse setting', () => {
+    expect(normalizeMessageDisplayPrefs({
+      group: { defaultOpen: true, autoCollapse: 'text-output' }
+    }).group).toEqual({ defaultOpen: true, autoCollapse: 'text-output' })
+  })
+
+  it('auto-collapses the group once when later text output first appears', () => {
+    expect(
+      shouldAutoCollapseGroup(
+        'text-output',
+        { turnDone: false, textOutputReached: false },
+        { turnDone: false, textOutputReached: true }
+      )
+    ).toBe(true)
+    expect(
+      shouldAutoCollapseGroup(
+        'text-output',
+        { turnDone: false, textOutputReached: true },
+        { turnDone: false, textOutputReached: true }
+      )
+    ).toBe(false)
+    expect(
+      shouldAutoCollapseGroup(
+        'never',
+        { turnDone: false, textOutputReached: false },
+        { turnDone: false, textOutputReached: true }
+      )
+    ).toBe(false)
   })
 })

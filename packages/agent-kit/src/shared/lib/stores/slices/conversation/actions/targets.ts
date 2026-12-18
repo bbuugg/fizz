@@ -30,9 +30,9 @@ export function createTargetsActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "setReasoningEffort" | "setContextWindow" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpOption" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings"
+  "setReasoningEffort" | "setContextWindow" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpOption" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings" | "setCollaborationEnabled"
 > {
-  const { probeDraftAcp, draftAcpOf, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistContextWindow, persistMcp, persistBrowserSettings } = ctx;
+  const { probeDraftAcp, draftAcpOf, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistContextWindow, persistMcp, persistBrowserSettings, persistCollaborationEnabled } = ctx;
 
   /**
    * 浏览器偏好的合并基线：草稿页用草稿里那份，会话用该会话落盘的配置。
@@ -202,6 +202,14 @@ export function createTargetsActions(
         return;
       }
       persistBrowserSettings(conversationId, next);
+    },
+    setCollaborationEnabled: (enabled, scope, draftTabKey) => {
+      const conversationId = resolveConvId(scope);
+      if (!conversationId) {
+        writeDraftSettings({ collaborationEnabled: enabled }, draftTabKey);
+        return;
+      }
+      persistCollaborationEnabled(conversationId, enabled);
     },
   };
 }

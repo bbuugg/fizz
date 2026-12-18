@@ -62,6 +62,16 @@ export function TerminalPanelContent({ tabKey, active }: PanelContentProps): Rea
         shellId={tool.shellId ?? null}
         localHistory={tool.kind === 'local'}
         sshHostId={tool.sshHostId}
+        persistent={tool.sshTerminalId ? {
+          terminalId: tool.sshTerminalId, workspaceId: '', conversationId: null, resume: tool.resume
+        } : tool.localTerminalId ? {
+          terminalId: tool.localTerminalId, workspaceId: '', conversationId: null, resume: tool.resume,
+          localHostId: tool.localHostId
+        } : undefined}
+        onHostAttached={() => {
+          tool.resume = true
+          tool.scriptInput = undefined
+        }}
         args={tool.kind === 'local' ? tool.args : undefined}
         autoCommand={tool.kind === 'local' ? tool.autoCommand : undefined}
         scriptInput={tool.scriptInput}

@@ -20,13 +20,18 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import { canRecreateSession, historySince, renderHandoff } from './handoff';
+import { canRecreateSession, historySince } from './handoff';
+import { buildHandoff } from './handoff-context';
+import { acpLog } from './log';
 import type {
   AcpConfigOptionState,
   AcpModesState,
   AcpSelectOption,
   AcpThoughtLevelState,
   AgentChatMessage,
+  HistoryEvidence,
+  HistoryLookupUsage,
+  HistoryReceipt,
   AgentConfirmInput,
   AgentConfirmOption,
   AgentConfirmRequest,
@@ -99,11 +104,16 @@ class AcpTimeoutError extends AcpConnectError {
   }
 }
 
+function isAcpClosed(err: unknown): boolean {
+  return err instanceof Error && (err.message === "ACP connection closed" || isAcpClosed(err.cause));
+}
+
 /** 递归看 `cause`：`loadTurnSource` 会把底层错误包一层再抛 */
 function isAcpConnectFailure(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const value = err as { name?: unknown; cause?: unknown };
-  if (value.name === "AcpConnectError" || value.name === "AcpTimeoutError") return true;
+  if (value.name === "AcpConnectError" || value.name === "AcpTimeoutError" ||
+      (err instanceof Error && err.message === "ACP connection closed")) return true;
   return value.cause ? isAcpConnectFailure(value.cause) : false;
 }
 
@@ -170,9 +180,8 @@ export function buildPromptBlocks(
       data: Buffer.from(file.data).toString("base64"),
     });
   }
-  // 引用（行内链接 `./fizz-quote?…` / 旧版指针行）只服务渲染端：外部 agent 不认识这套协议，
-  // 原样发过去即可 —— 引用原文就在链接的 label 里。归一化（`> 原文` + `批注：…`）在
-  // `@fizz/agent` 那一层做，ACP 不能反向依赖它（见 scripts/check-boundaries.mjs）。
+  // 引用（行内链接 `./fizz-quote?…` / 旧版指针行）只服务渲染端，调用方发来前已还原成
+  // `> 原文` + `批注：…`（见 apps/server 的 `acp-history.ts`）；ACP 不反向依赖 contracts。
   if (text.trim()) blocks.push({ type: "text", text });
   return blocks;
 }
@@ -456,6 +465,25 @@ export function toAcpStreamEvent(
   memory?: AcpInputMemory,
 ): AgentStreamEvent[] {
   switch (update.sessionUpdate) {
+    case "session_info_update": {
+      // OpenCode 在调度重试时发出元数据，下一步开始时再发 null。
+      // 子会话有自己的重试边界，不能用它回滚主会话。
+      const meta = update._meta as Record<string, unknown> | undefined;
+      const retry = meta?.["opencode/retry"] as
+        | { attempt?: unknown; error?: { message?: unknown } }
+        | null | undefined;
+      if (!retry || meta?.["opencode/child-session"]) return [];
+      const { attempt, error } = retry;
+      // attempt 是即将发出的请求序号，首次重试是第 2 次请求。
+      if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 2) return [];
+      return [{
+        type: "retry",
+        attempt: attempt - 1,
+        maxRetries: null,
+        resume: true,
+        ...(typeof error?.message === "string" ? { message: error.message } : {}),
+      }];
+    }
     case "agent_message_chunk": {
       const content = update.content as
         | { type?: string; text?: string; data?: unknown; mimeType?: unknown }
@@ -641,6 +669,13 @@ interface AcpSessionEntry {
   source: AcpTurnSource | null;
   /** 上次成功 new/load 时的 MCP 配置摘要；不保存或打印明文凭据。 */
   mcpConfigHash: string | null;
+  mcpHttp?: boolean;
+  historyRejected?: boolean;
+  browserRejected?: boolean;
+  workersRejected?: boolean;
+  historyMcp?: { url: string; authorization: string; active?: AcpHistoryTurn };
+  browserMcp?: { url: string; authorization: string };
+  workersMcp?: { url: string; authorization: string };
   /**
    * agent 广告的「模型选择器」（可选能力）。
    *
@@ -713,6 +748,145 @@ interface AgentPermissionReply {
 
 /** agentId::conversationId → 常驻会话 */
 const sessions = new Map<string, AcpSessionEntry>();
+
+export interface AcpHistoryTurn extends HistoryLookupUsage {
+  evidence: () => readonly HistoryEvidence[] | undefined;
+}
+
+// 地址由宿主在监听成功后提供。授权随进程创建，实际可读区间只在 prompt 执行中存在。
+let historyEndpoint: (() => string | undefined) | undefined;
+export function setAcpHistoryEndpoint(resolve?: () => string | undefined): void {
+  historyEndpoint = resolve;
+}
+
+let browserEndpoint: (() => string | undefined) | undefined;
+export function setAcpBrowserEndpoint(resolve?: () => string | undefined): void {
+  browserEndpoint = resolve;
+}
+
+let workersEndpoint: (() => string | undefined) | undefined;
+export function setAcpWorkersEndpoint(resolve?: () => string | undefined): void {
+  workersEndpoint = resolve;
+}
+
+function workersUrl(entry: AcpSessionEntry, servers: AcpMcpServer[] = [], enabled = false): string | undefined {
+  if (!enabled || !entry.mcpHttp || entry.workersRejected || entry.conversationId.startsWith('probe::') || servers.some(s => s.name === 'fizz-workers')) return;
+  return workersEndpoint?.();
+}
+
+function historyUrl(entry: AcpSessionEntry, servers: AcpMcpServer[] = []): string | undefined {
+  if (!entry.mcpHttp || entry.historyRejected || entry.conversationId.startsWith('probe::') || servers.some(s => s.name === 'fizz-history')) return;
+  return historyEndpoint?.();
+}
+
+function browserUrl(entry: AcpSessionEntry, servers: AcpMcpServer[] = [], enabled = false): string | undefined {
+  if (!enabled || !entry.mcpHttp || entry.browserRejected || entry.conversationId.startsWith('probe::') || servers.some(s => s.name === 'fizz-browser')) return;
+  return browserEndpoint?.();
+}
+
+async function withHostedServers<T>(
+  entry: AcpSessionEntry,
+  servers: AcpMcpServer[],
+  browserEnabled: boolean,
+  collaborationEnabled: boolean,
+  open: (config: AcpMcpServer[]) => Promise<T>,
+): Promise<T> {
+  const hUrl = historyUrl(entry, servers);
+  const bUrl = browserUrl(entry, servers, browserEnabled);
+  const wUrl = workersUrl(entry, servers, collaborationEnabled);
+  const historyBinding = hUrl ? { url: hUrl, authorization: `Bearer ${randomUUID()}` } : undefined;
+  const browserBinding = bUrl ? { url: bUrl, authorization: `Bearer ${randomUUID()}` } : undefined;
+  const workersBinding = wUrl ? { url: wUrl, authorization: `Bearer ${randomUUID()}` } : undefined;
+  const builtin: AcpMcpServer[] = [];
+  if (historyBinding) {
+    builtin.push({ type: 'http', name: 'fizz-history', url: historyBinding.url,
+      headers: [{ name: 'Authorization', value: historyBinding.authorization }] });
+  }
+  if (browserBinding) {
+    builtin.push({ type: 'http', name: 'fizz-browser', url: browserBinding.url,
+      headers: [{ name: 'Authorization', value: browserBinding.authorization }] });
+  }
+  if (workersBinding) {
+    builtin.push({ type: 'http', name: 'fizz-workers', url: workersBinding.url,
+      headers: [{ name: 'Authorization', value: workersBinding.authorization }] });
+  }
+  entry.historyMcp = historyBinding;
+  entry.browserMcp = browserBinding;
+  entry.workersMcp = workersBinding;
+  if (!builtin.length) return open(servers);
+  try {
+    return await open([...servers, ...builtin]);
+  } catch (error) {
+    const message = describeError(error);
+    // 只在明确拒绝内置 MCP 配置时重试。超时、断连或普通会话错误仍交由既有恢复策略处理。
+    const rejection = !isAcpConnectFailure(error)
+      && /unsupported|invalid|not supported|不支持|无效/i.test(message);
+    let removed = false;
+    const remaining = builtin.filter((server) => {
+      if (rejection && new RegExp(server.name, 'i').test(message)) {
+        if (server.name === 'fizz-history') entry.historyRejected = true;
+        else if (server.name === 'fizz-browser') entry.browserRejected = true;
+        else if (server.name === 'fizz-workers') entry.workersRejected = true;
+        removed = true;
+        return false;
+      }
+      return true;
+    });
+    if (historyBinding && message.includes(historyBinding.authorization.slice(7))) {
+      throw new AcpConnectError('历史 MCP 注册失败');
+    }
+    if (browserBinding && message.includes(browserBinding.authorization.slice(7))) {
+      throw new AcpConnectError('浏览器 MCP 注册失败');
+    }
+    if (workersBinding && message.includes(workersBinding.authorization.slice(7))) {
+      throw new AcpConnectError('协作 MCP 注册失败');
+    }
+    if (removed) {
+      if (!remaining.some((server) => server.name === 'fizz-history')) entry.historyMcp = undefined;
+      if (!remaining.some((server) => server.name === 'fizz-browser')) entry.browserMcp = undefined;
+      if (!remaining.some((server) => server.name === 'fizz-workers')) entry.workersMcp = undefined;
+      return open([...servers, ...remaining]);
+    }
+    entry.historyMcp = undefined;
+    entry.browserMcp = undefined;
+    entry.workersMcp = undefined;
+    throw error;
+  }
+}
+
+/** 空闲时只允许发现工具。请求开始和执行时都要校验同一个轮次，防止迟到的请求读到下一轮。 */
+export function acpHistoryAccess(authorization: string) {
+  const url = historyEndpoint?.();
+  if (!url || !authorization) return;
+  for (const entry of sessions.values()) {
+    const binding = entry.historyMcp;
+    if (binding?.url === url && binding.authorization === authorization) return { turn: binding.active };
+  }
+}
+
+/** 浏览器 MCP 的授权归属：只允许操作 token 绑定会话自己的内置浏览器。 */
+export function acpBrowserAccess(authorization: string) {
+  const url = browserEndpoint?.();
+  if (!url || !authorization) return;
+  for (const entry of sessions.values()) {
+    const binding = entry.browserMcp;
+    if (binding?.url === url && binding.authorization === authorization) {
+      return { conversationId: entry.conversationId, active: entry.turn !== null, turnId: entry.turn?.requestId };
+    }
+  }
+}
+
+/** 协作 MCP（fizz-workers）的授权归属：只允许操作 token 绑定会话自己的协作工具。 */
+export function acpWorkersAccess(authorization: string) {
+  const url = workersEndpoint?.();
+  if (!url || !authorization) return;
+  for (const entry of sessions.values()) {
+    const binding = entry.workersMcp;
+    if (binding?.url === url && binding.authorization === authorization) {
+      return { conversationId: entry.conversationId, active: entry.turn !== null, turnId: entry.turn?.requestId };
+    }
+  }
+}
 
 /** server / 键值项顺序不影响配置，stdio 参数顺序则必须保留。 */
 function mcpConfigHash(servers: AcpMcpServer[] = []): string {
@@ -1306,6 +1480,9 @@ function describeHandshakeFailure(
       { cause: err instanceof Error ? err : undefined },
     );
   }
+  if (isAcpClosed(err)) {
+    return new AcpConnectError(`${agent.name} 在 ACP 初始化期间断开连接`, { cause: err });
+  }
   /*
    * 进程还活着、只是握手本身报错（协议不匹配 / 认证失败…）：保留 SDK 原文，不再包一层
    * 「启动 X 失败」—— 外层（`loadTurnSource` / `runAcpAgent`）已经会写明「启动或连接失败」，
@@ -1404,6 +1581,7 @@ async function connectAdapter(
     throw describeHandshakeFailure(err, entry, agent);
   }
   if (spawnError) throw spawnError;
+  entry.mcpHttp = init.mcpHttp;
   entry.authMethods = init.authMethods;
   entry.promptCapabilities =
     init.promptImage === null
@@ -1422,6 +1600,8 @@ async function ensureSession(
   agent: AcpAgentConfig,
   onSessionCreated?: (info: AcpSessionReadyInfo) => void,
   mcpServers: AcpMcpServer[] = [],
+  browserEnabled = false,
+  collaborationEnabled = false,
 ): Promise<AcpTurnSource> {
   if (entry.source) return entry.source;
   // 复用可能已经建立的连接（恢复会话失败后连接仍活着），避免在同一进程上重复建连
@@ -1431,7 +1611,7 @@ async function ensureSession(
   let result: Awaited<ReturnType<AcpConnection["newSession"]>>;
   try {
     result = await withAcpTimeout(
-      connection.newSession(workspacePath || homedir(), mcpServers),
+      withHostedServers(entry, mcpServers, browserEnabled, collaborationEnabled, servers => connection.newSession(workspacePath || homedir(), servers)),
       ACP_HANDSHAKE_TIMEOUT_MS,
       `创建 ${agent.name} 会话超时：${secondsOf(ACP_HANDSHAKE_TIMEOUT_MS)} 秒内 session/new 没有应答`,
     );
@@ -1476,6 +1656,8 @@ async function loadTurnSource(
   workspacePath: string,
   sessionId: string,
   mcpServers: AcpMcpServer[] = [],
+  browserEnabled = false,
+  collaborationEnabled = false,
 ): Promise<AcpTurnSource> {
   let connection: AcpConnection;
   try {
@@ -1486,7 +1668,7 @@ async function loadTurnSource(
   let result: Awaited<ReturnType<AcpConnection["resumeSession"]>>;
   try {
     result = await withAcpTimeout(
-      connection.resumeSession(sessionId, workspacePath || homedir(), mcpServers),
+      withHostedServers(entry, mcpServers, browserEnabled, collaborationEnabled, servers => connection.resumeSession(sessionId, workspacePath || homedir(), servers)),
       ACP_HANDSHAKE_TIMEOUT_MS,
       `恢复 ${agent.name} 会话超时：${secondsOf(ACP_HANDSHAKE_TIMEOUT_MS)} 秒内 session/load 没有应答`,
     );
@@ -1596,6 +1778,10 @@ export interface AcpActivateInfo {
   agent: AcpAgentConfig;
   workspacePath: string;
   mcpServers?: AcpMcpServer[];
+  /** 会话浏览器开关打开时向外部 Agent 注入内置浏览器 MCP 工具。 */
+  browserEnabled?: boolean;
+  /** 会话协作开关打开时向外部 Agent 注入 fizz-workers MCP 工具。 */
+  collaborationEnabled?: boolean;
   /** 恢复后先应用会话选中的模型，再验证它当前支持的模式或思考档。 */
   modelId?: string;
   /** 会话记录里绑定的 agent 侧 session id：有则 session/load 恢复上下文，无则 session/new */
@@ -1639,17 +1825,20 @@ async function ensureActivated(
               info.workspacePath,
               info.loadSessionId,
               info.mcpServers,
+              info.browserEnabled === true,
+              info.collaborationEnabled === true,
             );
           } catch (err) {
             // agent 不支持 load / 会话已失效：退回 session/new（与轮次路径同一套兜底）
-            console.warn(
+            acpLog(
+              'warn',
               `[acp:${info.agent.name}] 自动激活的 session/load 失败，退回 session/new：${describeError(err)}`,
             );
             entry.source = null;
-            await ensureSession(entry, info.workspacePath, info.agent, undefined, info.mcpServers);
+            await ensureSession(entry, info.workspacePath, info.agent, undefined, info.mcpServers, info.browserEnabled === true, info.collaborationEnabled === true);
           }
         } else {
-          await ensureSession(entry, info.workspacePath, info.agent, undefined, info.mcpServers);
+          await ensureSession(entry, info.workspacePath, info.agent, undefined, info.mcpServers, info.browserEnabled === true, info.collaborationEnabled === true);
         }
       } catch (err) {
         // 彻底失败：拆掉半活的 entry，下次尝试从干净状态开始
@@ -1920,7 +2109,7 @@ async function applyAcpModel(
     console.log(`[acp] 模型已切到 ${modelId}`);
   } catch (err) {
     // agent 不支持 / 拒绝：只记日志，别把整轮打断
-    console.warn(`[acp] 切换模型失败（${modelId}）：`, err);
+    acpLog('warn', `[acp] 切换模型失败（${modelId}）：`, err);
   }
 }
 
@@ -1945,7 +2134,7 @@ async function applyAcpMode(
     await sendAcpMode(entry, connection, sessionId, modeOption, modeId);
     console.log(`[acp] 模式已切到 ${modeId}`);
   } catch (err) {
-    console.warn(`[acp] 切换模式失败（${modeId}）：`, err);
+    acpLog('warn', `[acp] 切换模式失败（${modeId}）：`, err);
   }
 }
 
@@ -1976,7 +2165,7 @@ async function applyAcpThoughtLevel(
     }
     console.log(`[acp] 思考档已切到 ${value}`);
   } catch (err) {
-    console.warn(`[acp] 切换思考档失败（${value}）：`, err);
+    acpLog('warn', `[acp] 切换思考档失败（${value}）：`, err);
   }
 }
 
@@ -2036,7 +2225,7 @@ async function applyAcpExtraOptions(
       if (!result.ok) continue;
       console.log(`[acp] 配置 ${configId} 已切到 ${String(value)}`);
     } catch (err) {
-      console.warn(`[acp] 切换配置失败（${configId}=${String(value)}）：`, err);
+      acpLog('warn', `[acp] 切换配置失败（${configId}=${String(value)}）：`, err);
     }
   }
 }
@@ -2475,14 +2664,25 @@ export async function createAcpSession(opts: {
   conversationId: string;
   workspacePath: string;
   mcpServers?: AcpMcpServer[];
+  browserEnabled?: boolean;
+  collaborationEnabled?: boolean;
   modelId?: string;
 }): Promise<AcpSessionReadyInfo> {
-  const entry = getOrCreateEntry({
-    agent: opts.agent,
-    conversationId: opts.conversationId,
-    workspacePath: opts.workspacePath,
-  });
-  const session = await ensureSession(entry, opts.workspacePath, opts.agent, undefined, opts.mcpServers);
+  const key = `${opts.agent.id}::${opts.conversationId}`;
+  let entry = getOrCreateEntry(opts);
+  // 仅在 initialize 阶段重试一次。session/new 可能已经在外部创建会话，不能盲目重放。
+  if (!entry.connection) {
+    try {
+      await connectAdapter(entry, opts.agent);
+    } catch (err) {
+      if (!isAcpClosed(err) || sessions.get(key) !== entry ||
+          entry.proc.exitCode !== null || entry.proc.signalCode !== null) throw err;
+      acpLog('warn', `[acp:${opts.agent.name}] 初始化时连接关闭，换新进程重试一次`);
+      teardown(key);
+      entry = getOrCreateEntry(opts);
+    }
+  }
+  const session = await ensureSession(entry, opts.workspacePath, opts.agent, undefined, opts.mcpServers, opts.browserEnabled === true, opts.collaborationEnabled === true);
   await applyAcpModel(entry, opts.modelId);
   return { sessionId: session.sessionId, ...snapshotOf(entry) };
 }
@@ -2511,6 +2711,8 @@ export interface RunAcpAgentOptions {
     sessionId?: string;
     coveredThrough?: string;
     pending?: boolean;
+    historyScope?: 'prior' | 'incremental' | 'disabled';
+    historyEvidence?: (sessionId: string, start: number) => ReturnType<AcpHistoryTurn['evidence']>;
     beforeDelivery: (sessionId: string) => Promise<void>;
     onDelivered: (sessionId: string, coveredThrough?: string) => void;
   };
@@ -2519,6 +2721,10 @@ export interface RunAcpAgentOptions {
   requestId: string;
   /** 每轮检查实际配置；变化后先重启并恢复会话，不依赖外部 agent 热更新。 */
   mcpServers?: AcpMcpServer[];
+  /** 会话浏览器开关打开时注入内置浏览器 MCP 工具（fizz-browser）。 */
+  browserEnabled?: boolean;
+  /** 会话协作开关打开时注入协作工具 MCP（fizz-workers）。 */
+  collaborationEnabled?: boolean;
   /**
    * 本轮附带的图片（用户随消息发的）。缺省 = 纯文本，行为与之前逐字节一致。
    *
@@ -2590,7 +2796,10 @@ function getOrCreateEntry(opts: {
   let entry = sessions.get(key);
   if (
     entry &&
-    (entry.proc.exitCode !== null || entry.proc.signalCode !== null)
+    (entry.proc.exitCode !== null || entry.proc.signalCode !== null ||
+      // 管道可能先于 exit 事件关闭。运行中仍由原轮次清理，不能打断它的串行队列。
+      (!entry.turn && (entry.proc.stdout?.destroyed || entry.proc.stdout?.readableEnded ||
+        entry.proc.stdin?.destroyed || entry.proc.stdin?.writableEnded)))
   ) {
     teardown(key);
     entry = undefined;
@@ -2671,7 +2880,24 @@ function getOrCreateEntry(opts: {
 export async function runAcpAgent(
   opts: RunAcpAgentOptions,
 ): Promise<RunAgentResult> {
-  const emit = (event: AgentStreamEvent): void => opts.onEvent?.(event);
+  // stop 是唯一确认点。握手失败、取消超时或注入结果未知时，不能显示已交接。
+  const lastPrior = opts.history.at(-2);
+  let receipt: AgentChatMessage['handoff'] = opts.handoff && lastPrior &&
+    (opts.handoff.pending || lastPrior.id !== opts.handoff.coveredThrough)
+    ? { mode: 'unconfirmed' } : undefined;
+  let historyTurn: AcpHistoryTurn | undefined;
+  let historyReceipt: HistoryReceipt | undefined;
+  const emit = (event: AgentStreamEvent): void => opts.onEvent?.(
+    event.type === 'finish' ? {
+      ...event,
+      ...(receipt ? { handoff: receipt } : {}),
+      ...(historyReceipt ? { historyReceipt: {
+        ...historyReceipt,
+        ...(historyTurn?.queries ? { status: 'used' as const, queries: historyTurn.queries,
+          characters: historyTurn.characters, sources: historyTurn.sources, exhausted: historyTurn.exhausted } : {}),
+      } } : {}),
+    } : event,
+  );
   /** 会话键（与 `getOrCreateEntry` 里的算法一致）：中止时要用它 teardown */
   const key = `${opts.agent.id}::${opts.conversationId}`;
   // 打开会话的回放还在跑时先等它收场：回放会 teardown + 重建 entry，这期间发出去的一轮
@@ -2815,7 +3041,10 @@ export async function runAcpAgent(
         previous.turn = null;
         loadSessionId = undefined;
       }
-      if (current.source && current.mcpConfigHash !== mcpConfigHash(opts.mcpServers)) {
+      if (current.source && (current.mcpConfigHash !== mcpConfigHash(opts.mcpServers) ||
+          current.historyMcp?.url !== historyUrl(current, opts.mcpServers) ||
+          current.browserMcp?.url !== browserUrl(current, opts.mcpServers, opts.browserEnabled === true) ||
+          current.workersMcp?.url !== workersUrl(current, opts.mcpServers, opts.collaborationEnabled === true))) {
         // 已等上一轮收场，此刻才重启。保留 sessionId 恢复上下文，同时移交串行链和审批上下文。
         loadSessionId = current.source.sessionId;
         const previous = current;
@@ -2849,6 +3078,8 @@ export async function runAcpAgent(
             opts.workspace.path,
             loadSessionId,
             opts.mcpServers,
+            opts.browserEnabled === true,
+            opts.collaborationEnabled === true,
           );
           // 档位也可能在 load 回包里被刷新（甚至被 agent 重置）：回写会话，界面据此更新
           opts.onSessionCreated?.({
@@ -2863,7 +3094,8 @@ export async function runAcpAgent(
           if (isAcpConnectFailure(err) || (opts.handoff && !canRecreateSession(err))) throw err;
           // agent 不支持 `session/load`（或该会话在 agent 侧已不存在）：退回 session/new，
           // 否则整轮会直接报错。ensureSession 会复用此刻已建立的连接，不再二次建连。
-          console.warn(
+          acpLog(
+            'warn',
             `[acp:${opts.agent.name}] session/load 失败，退回 session/new：${describeError(err)}`,
           );
           fresh = true;
@@ -2873,6 +3105,8 @@ export async function runAcpAgent(
             opts.agent,
             opts.onSessionCreated,
             opts.mcpServers,
+            opts.browserEnabled === true,
+            opts.collaborationEnabled === true,
           );
         }
       } else {
@@ -2883,6 +3117,8 @@ export async function runAcpAgent(
           opts.agent,
           opts.onSessionCreated,
           opts.mcpServers,
+          opts.browserEnabled === true,
+          opts.collaborationEnabled === true,
         );
       }
       // 会话记住的模型 / 模式 / 思考档在 prompt 前依次下发（没选 / 不支持则静默跳过）。
@@ -2900,11 +3136,23 @@ export async function runAcpAgent(
         emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
         return { finishReason: "aborted" };
       }
+      let prepared: Exclude<AgentChatMessage['handoff'], { mode: 'unconfirmed' }>;
+      let historyStart = 0;
       if (opts.handoff) {
         const previous = opts.history.slice(0, -1);
         const messages = historySince(previous,
           !fresh && !opts.handoff.pending && source.sessionId === opts.handoff.sessionId
             ? opts.handoff.coveredThrough : undefined);
+        if (messages.length) receipt = { mode: 'unconfirmed' };
+        const scope = opts.handoff.historyScope ?? 'prior';
+        if (scope === 'incremental') historyStart = previous.length - messages.length;
+        if (lastPrior && opts.handoff.historyEvidence) {
+          const count = previous.length - historyStart;
+          const status = scope === 'disabled' ? 'disabled' : !current.mcpHttp ? 'unsupported'
+            : !current.historyMcp || !historyUrl(current, opts.mcpServers) ? 'failed' : !count ? 'empty' : 'offered';
+          historyReceipt = { status, scope: scope === 'incremental' ? scope : 'prior',
+            messages: status === 'offered' ? count : 0, queries: 0, characters: 0, sources: [] };
+        }
         // 先可靠落盘，再触碰外部历史；异常不做 inline 重试，下一轮新建会话。
         const ready = await Promise.race([
           opts.handoff.beforeDelivery(source.sessionId).then(() => true), abortGate,
@@ -2914,14 +3162,26 @@ export async function runAcpAgent(
           return { finishReason: 'aborted' };
         }
         if (messages.length) {
+          const mode = messages.length < previous.length ? 'incremental'
+            : opts.handoff.pending || opts.handoff.coveredThrough || (fresh && opts.loadSessionId) ? 'rebuilt' : 'initial';
           const delivery = current.connection?.injectHistory
-            ? await Promise.race([current.connection.injectHistory(source.sessionId, messages), abortGate])
+            ? await Promise.race([current.connection.injectHistory(source.sessionId, messages.map((message) => {
+                if (!message.handoff && !message.historyQueries && !message.historyReceipt) return message;
+                const { handoff: _receipt, historyQueries: _queries, historyReceipt: _lookups, ...history } = message;
+                return history;
+              })), abortGate])
             : 'unsupported';
           if (delivery === null) {
             emit({ type: 'finish', finishReason: 'aborted', durationMs: elapsedMs() });
             return { finishReason: 'aborted' };
           }
-          if (delivery === 'unsupported') prompt.unshift({ type: 'text', text: renderHandoff(messages) });
+          if (delivery === 'unsupported') {
+            const { text, ...stats } = buildHandoff(messages);
+            prompt.unshift({ type: 'text', text });
+            prepared = { mode, delivery: 'text', ...stats };
+          } else {
+            prepared = { mode, delivery: 'native', messages: messages.length };
+          }
         }
         if (opts.signal?.aborted) {
           emit({ type: 'finish', finishReason: 'aborted', durationMs: elapsedMs() });
@@ -2939,6 +3199,19 @@ export async function runAcpAgent(
       // 无论来源是本轮 load、切档自动激活还是常驻复用，prompt 前的队列都不属于本轮。
       // 必须等配置同步 / 历史交接完成后再清：它们也可能带来回放通知或残留 stop。
       // 清理与 prompt 之间不插 await，避免误丢 prompt 立即产生的首段新输出。
+      const read = opts.handoff?.historyEvidence;
+      if (current.historyMcp && read && historyReceipt?.status === 'offered' && historyUrl(current, opts.mcpServers)) {
+        historyTurn = {
+          queries: 0, characters: 0, sources: [],
+          evidence: () => {
+            const entries = opts.signal?.aborted ? undefined : read(source.sessionId, historyStart);
+            if (!entries && historyReceipt) historyReceipt.status = 'revoked';
+            return entries;
+          },
+        };
+        current.historyMcp.active = historyTurn;
+        if (prepared?.truncated) prompt.unshift({ type: 'text', text: '交接历史有省略。需要核对原文时可用 fizz-history 的 read_handoff_history，先用 action=overview 或 search 定位，再用 read 读取。' });
+      }
       source.drainAll();
       promptSent = true;
       void source.prompt(prompt).catch(() => undefined);
@@ -2951,6 +3224,7 @@ export async function runAcpAgent(
         if (!message) break;
         if (message.kind === "stop") {
           opts.handoff?.onDelivered(source.sessionId, opts.history.at(-1)?.id);
+          receipt = prepared;
           const cancelled = message.stopReason === "cancelled";
           emit({
             type: "finish",
@@ -2971,7 +3245,9 @@ export async function runAcpAgent(
       emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
       return { finishReason: "aborted" };
     } catch (err) {
-      const message = describeError(err);
+      const message = promptSent && isAcpClosed(err)
+        ? `${opts.agent.name} 在发送消息后断开 ACP 连接，未自动重发，请先确认消息是否已处理。`
+        : describeError(err);
       if (opts.signal?.aborted) {
         // 取消期间抛错多半是连接被 agent 关掉了：这条会话不再可信，杀掉等下一轮重建。
         forceTeardown = true;
@@ -2986,12 +3262,13 @@ export async function runAcpAgent(
     } finally {
       if (cancelTimer) clearTimeout(cancelTimer);
       opts.signal?.removeEventListener("abort", onAbort);
+      if (current.historyMcp) current.historyMcp.active = undefined;
       current.turn = null;
       // 轮次刚结束不算空闲：从现在开始重新计时
       current.lastActiveAt = Date.now();
       // 只有取消超时 / 没有可取消的会话才拆；agent 正常以 cancelled 收场时进程保留，
       // 下一轮直接复用同一个 source（不再 session/load）。
-      if (forceTeardown) teardown(key);
+      if (forceTeardown && sessions.get(key) === current) teardown(key);
     }
   };
 
@@ -3079,6 +3356,16 @@ function foldReplayPart(
   parts: AgentMessagePart[],
   event: AgentStreamEvent,
 ): AgentMessagePart[] {
+  if (event.type === "retry") {
+    // 旧 ACP 历史回放若包含重试帧，与实时流一样保留到最后一个已完成工具。
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const part = parts[i];
+      if (part.type === "tool-result" || (part.type === "tool-call" && part.output !== undefined)) {
+        return parts.slice(0, i + 1);
+      }
+    }
+    return [];
+  }
   if (event.type === "text-delta" || event.type === "reasoning-delta") {
     return appendDeltaPart(
       parts,
@@ -3198,6 +3485,8 @@ export async function replayAcpSession(opts: {
   workspacePath: string;
   sessionId: string;
   mcpServers?: AcpMcpServer[];
+  browserEnabled?: boolean;
+  collaborationEnabled?: boolean;
 }): Promise<AgentChatMessage[]> {
   // **同一个会话的回放必须合流**：两个窗口（桌面端「在新窗口打开」/ 两个标签页）同时
   // 打开同一会话时，两边都会拉 transcript，而 `replayAcpSessionOnce` 第一件事是
@@ -3234,6 +3523,8 @@ async function replayAcpSessionOnce(opts: {
   workspacePath: string;
   sessionId: string;
   mcpServers?: AcpMcpServer[];
+  browserEnabled?: boolean;
+  collaborationEnabled?: boolean;
 }): Promise<AgentChatMessage[]> {
   teardown(`${opts.agent.id}::${opts.conversationId}`);
   const entry = getOrCreateEntry({
@@ -3250,6 +3541,8 @@ async function replayAcpSessionOnce(opts: {
       opts.workspacePath,
       opts.sessionId,
       opts.mcpServers,
+      opts.browserEnabled === true,
+      opts.collaborationEnabled === true,
     );
   } catch (err) {
     // 失败的恢复不留下半活进程；只清理本次 entry，避免误伤后来建立的新连接。

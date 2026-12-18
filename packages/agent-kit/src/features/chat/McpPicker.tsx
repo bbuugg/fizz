@@ -20,7 +20,7 @@
  * 清单为空时**整颗不渲染**：没有可选的东西就别在工具条上占一个位置（配置入口在
  * 设置 → MCP，那是另一件事）。
  */
-import type { McpServerConfig } from '@fizz/mcp/types'
+import type { McpServerView } from '@fizz/mcp/types'
 import { mcpServerSummary } from '@fizz/mcp/types'
 import {
   DropdownMenu,
@@ -37,7 +37,7 @@ import { t } from '@fizz/i18n'
 
 export interface McpPickerProps {
   /** 设置 → MCP 里配好的清单（空 = 整颗 pill 不渲染） */
-  servers: McpServerConfig[]
+  servers: McpServerView[]
   /** 已选中的 server id */
   value: string[]
   onChange: (ids: string[]) => void
@@ -97,20 +97,32 @@ export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps
         <DropdownMenuLabel className="px-2 py-1.5 text-xs font-normal text-muted-foreground">
           {t('选择 MCP')}
         </DropdownMenuLabel>
-        {servers.map((server) => (
-          <DropdownMenuCheckboxItem
-            key={server.id}
-            checked={selected.includes(server.id)}
-            disabled={disabled}
-            // 受控：勾选状态由外部清单决定，回车 / 点左侧方块都走同一个 toggle。
-            // `preventDefault` 是关键 —— 否则 Radix 选中后立刻关闭菜单，多选根本没法连点。
-            onCheckedChange={(v) => toggle(server.id, v === true)}
-            onSelect={(e) => e.preventDefault()}
-            title={mcpServerSummary(server)}
-          >
-            <span className="truncate">{server.name}</span>
-          </DropdownMenuCheckboxItem>
-        ))}
+        {servers.map((server) => {
+          const needsAuth = server.auth === 'oauth' && !server.oauth?.authorized
+          return (
+            <DropdownMenuCheckboxItem
+              key={server.id}
+              checked={selected.includes(server.id)}
+              disabled={disabled}
+              // 受控：勾选状态由外部清单决定，回车 / 点左侧方块都走同一个 toggle。
+              // `preventDefault` 是关键 —— 否则 Radix 选中后立刻关闭菜单，多选根本没法连点。
+              onCheckedChange={(v) => toggle(server.id, v === true)}
+              onSelect={(e) => e.preventDefault()}
+              title={
+                needsAuth
+                  ? `${mcpServerSummary(server)} — ${t('需先在 设置 → MCP 完成 OAuth 授权')}`
+                  : mcpServerSummary(server)
+              }
+            >
+              <span className="truncate">{server.name}</span>
+              {needsAuth && (
+                <span className="ml-auto pl-2 text-[0.625rem] text-muted-foreground">
+                  {t('未授权')}
+                </span>
+              )}
+            </DropdownMenuCheckboxItem>
+          )
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   )

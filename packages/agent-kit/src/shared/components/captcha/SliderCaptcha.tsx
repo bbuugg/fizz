@@ -21,6 +21,7 @@ import type { CaptchaAnswer, CaptchaChallenge } from '@fizz/contracts'
 import { Check, ChevronRight, RefreshCw } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { watchDrag } from './drag'
 import { TrackRecorder } from './track'
 
 /** 键盘微调步长（逻辑 px）；按住 Shift 走大步 */
@@ -30,7 +31,7 @@ const KEY_STEP_LARGE = 10
  * 滑块宽度（px）。必须与 `captcha.css` 里 `.cap-knob` 的 `width` 一致：
  * 滑块左偏移用 `calc(ratio% - ratio * KNOB_WIDTH)` 换算（免测量、免 ResizeObserver）。
  */
-const KNOB_WIDTH = 40
+const KNOB_WIDTH = 44
 
 export type CaptchaStatus =
   | 'idle'
@@ -76,31 +77,26 @@ export function SliderCaptcha({
   const railRef = useRef<HTMLDivElement>(null)
   const knobRef = useRef<HTMLDivElement>(null)
   const recorderRef = useRef(new TrackRecorder())
-  /** 一次按下的起点：指针 clientX + 滑块当时的偏移 px + 当时的可走行程 px */
-  const startRef = useRef<{ pointerX: number; offset: number; travel: number } | null>(null)
+  const disposeRef = useRef<(() => void) | null>(null)
 
   /** 拼图块左边位置（逻辑 px） */
   const [dragX, setDragX] = useState(0)
   const [dragging, setDragging] = useState(false)
 
   const maxX = challenge?.maxX ?? 0
-  const interactive = !!challenge && !disabled && status !== 'passed' && status !== 'verifying'
+  const interactive = !!challenge && !disabled && !loading && status === 'ready'
 
-  // 换挑战：位置归零、轨迹重置
   useEffect(() => {
-    setDragX(0)
-    setDragging(false)
-    startRef.current = null
-    recorderRef.current.reset()
-  }, [challenge?.id])
-
-  // 被禁用（进入校验）时收掉拖动态，避免松手事件丢失后一直显示 grabbing
-  useEffect(() => {
-    if (!interactive) {
-      setDragging(false)
-      startRef.current = null
+    if (interactive) {
+      setDragX(0)
+      recorderRef.current.reset()
     }
-  }, [interactive])
+    setDragging(false)
+    return () => {
+      disposeRef.current?.()
+      disposeRef.current = null
+    }
+  }, [challenge?.id, interactive])
 
   const clampX = (x: number): number => Math.min(Math.max(x, 0), maxX)
 
@@ -113,57 +109,54 @@ export function SliderCaptcha({
     return Math.max(rail.clientWidth - knob.offsetWidth, 1)
   }
 
-  /** 逻辑 px → 滑块在轨道上的偏移 px */
-  const offsetOf = (x: number): number => (maxX > 0 ? (clampX(x) / maxX) * travelOf() : 0)
-
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!interactive) return
-    // 只认主键 / 触摸 / 笔，右键菜单不启动拖动
-    if (e.button !== 0 && e.pointerType === 'mouse') return
-    const el = e.currentTarget
-    // 捕获指针：拖出轨道也继续收到 move/up（原版同样依赖这一点）
-    try {
-      el.setPointerCapture(e.pointerId)
-    } catch {
-      // 个别环境不支持捕获：退化成普通拖动，仍可用
-    }
-    el.focus()
-    startRef.current = { pointerX: e.clientX, offset: offsetOf(dragX), travel: travelOf() }
-    recorderRef.current.begin(dragX, performance.now())
+    if (!interactive || disposeRef.current || !e.isPrimary || e.button !== 0) return
+    e.preventDefault()
+    const knob = e.currentTarget
+    knob.focus({ preventScroll: true })
+    const startX = e.clientX
+    const travel = travelOf()
+    const position = (clientX: number) => clampX(dragX + ((clientX - startX) / travel) * maxX)
+    const recorder = recorderRef.current
+    recorder.begin(dragX, performance.now())
+    disposeRef.current = watchDrag({
+      view: window,
+      knob,
+      pointerId: e.pointerId,
+      mouse: e.pointerType === 'mouse',
+      move(clientX) {
+        const next = position(clientX)
+        setDragX(next)
+        recorder.sample(next, performance.now())
+      },
+      end(clientX) {
+        disposeRef.current = null
+        setDragging(false)
+        if (clientX === null) {
+          recorder.reset()
+          setDragX(0)
+          return
+        }
+        const next = position(clientX)
+        setDragX(next)
+        submitPosition(next)
+      }
+    })
     setDragging(true)
   }
 
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = startRef.current
-    if (!start || !interactive) return
-    const offset = Math.min(Math.max(start.offset + (e.clientX - start.pointerX), 0), start.travel)
-    const next = maxX > 0 ? clampX((offset / start.travel) * maxX) : 0
-    setDragX(next)
-    recorderRef.current.sample(next, performance.now())
-  }
-
-  const finishDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = startRef.current
-    if (!start || !interactive) return
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId)
-    } catch {
-      // 没捕获成功时释放会抛，忽略
-    }
-    startRef.current = null
-    setDragging(false)
-
-    const { track, elapsedMs } = recorderRef.current.finish(dragX, performance.now())
-    // x 取整：服务端按逻辑 px 比较，客户端画的是亚像素位置
+  const submitPosition = (position: number) => {
+    const x = Math.round(position)
+    const { track, elapsedMs } = recorderRef.current.finish(x, performance.now())
     onAnswer({
-      x: Math.round(dragX),
+      x,
       elapsedMs: Math.round(elapsedMs),
       track: track.map((p) => ({ x: p.x, t: Math.round(p.t) }))
     })
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!interactive) return
+    if (!interactive || disposeRef.current) return
     const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP
     let next: number | null = null
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = clampX(dragX - step)
@@ -174,12 +167,7 @@ export function SliderCaptcha({
       e.preventDefault()
       const rec = recorderRef.current
       if (!rec.started) rec.begin(dragX, performance.now())
-      const { track, elapsedMs } = rec.finish(dragX, performance.now())
-      onAnswer({
-        x: Math.round(dragX),
-        elapsedMs: Math.round(elapsedMs),
-        track: track.map((p) => ({ x: p.x, t: Math.round(p.t) }))
-      })
+      submitPosition(dragX)
       return
     } else return
 
@@ -262,9 +250,6 @@ export function SliderCaptcha({
           aria-valuenow={Math.round(dragX)}
           aria-disabled={!interactive}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={finishDrag}
-          onPointerCancel={finishDrag}
           onKeyDown={handleKeyDown}
         >
           {status === 'passed' ? (

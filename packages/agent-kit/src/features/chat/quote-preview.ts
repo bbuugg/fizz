@@ -6,13 +6,17 @@ type SegmenterLike = new (
 ) => { segment(input: string): Iterable<{ segment: string }> }
 
 /** 只生成展示用的短版本；节点原文、复制和发送内容不使用这个返回值。 */
+const PREVIEW_SOURCE_MAX_CHARS = 4096
+
 export function fitQuotePreview(text: string, maxWidth: number, measure: (text: string) => number): string {
-  if (measure(text) <= maxWidth) return text
+  const capped = text.length > PREVIEW_SOURCE_MAX_CHARS
+  const source = capped ? text.slice(0, PREVIEW_SOURCE_MAX_CHARS) : text
+  if (!capped && measure(source) <= maxWidth) return source
   if (measure('…') > maxWidth) return ''
   const Segmenter = (Intl as unknown as { Segmenter?: SegmenterLike }).Segmenter
   const chars = Segmenter
-    ? Array.from(new Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment)
-    : Array.from(text)
+    ? Array.from(new Segmenter(undefined, { granularity: 'grapheme' }).segment(source), (part) => part.segment)
+    : Array.from(source)
   let low = 0
   let high = chars.length
   while (low < high) {

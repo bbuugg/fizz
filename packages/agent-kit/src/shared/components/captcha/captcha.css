@@ -71,7 +71,7 @@
 
 .cap-track {
   position: relative;
-  height: 40px;
+  height: 50px;
   margin-top: 10px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -97,11 +97,10 @@
 .cap-knob {
   position: absolute;
   left: 0;
-  /* 上下留 4px 让投影落得下来（轨道 overflow: hidden 会裁掉贴边的阴影） */
-  top: 4px;
-  bottom: 4px;
+  top: 2px;
+  bottom: 2px;
   /* 宽度必须与 SliderCaptcha.tsx 的 KNOB_WIDTH 一致（位置换算依赖它） */
-  width: 40px;
+  width: 44px;
   display: flex;
   align-items: center;
   justify-content: center;

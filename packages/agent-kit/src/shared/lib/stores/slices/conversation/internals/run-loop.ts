@@ -20,11 +20,9 @@ import {
 } from "@fizz/agent-kit/shared/lib/parts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { createFrameBatcher } from "@fizz/agent-kit/shared/lib/frame-batch";
+import { APP_EVENTS } from "@fizz/agent-kit/shared/lib/app-events";
+import { isFizzBrowserToolName } from "@fizz/agent-kit/shared/lib/browser-tool-name";
 import { advanceLiveTps } from "@fizz/agent-kit/shared/lib/live-tps";
-import {
-  dispatchProjectUiAction,
-  uiActionsFromEvent,
-} from "@fizz/agent-kit/shared/lib/tool-actions";
 import { httpStatusOf } from "@fizz/agent-client/api";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { markNewConversation } from "@fizz/agent-kit/features/chat/conversation-tab-handoff";
@@ -439,6 +437,11 @@ export function createConversationRunLoop(ctx: ConvCore) {
       writeSlice(conversationId, (s) => {
         let messages = s.messages;
         const user = frame.userMessage;
+        // 排队、异端接管和回放没有本地模型快照，以 start 确认的目标为准。
+        if (started) {
+          messages = messages.map((message) => isSteerAssistant(message, assistantId)
+            ? { ...message, agentTarget: started } : message);
+        }
         // 服务端队列 / 另一端开跑没有本地乐观提问；历史请求也可能仍是上一轮快照。
         // start 可重放，按权威 id 去重后插在本轮助手之前，不按正文合并、不拆成插话。
         const inserted = !!user && !messages.some((m) => m.id === user.id);
@@ -539,11 +542,10 @@ export function createConversationRunLoop(ctx: ConvCore) {
     }
     if (frame.type !== "event" || !frame.event) return;
     const event = frame.event;
-    // 项目管理工具的 UI 动作解释器(见 lib/tool-actions.ts):普通会话里说
-    // 「打开 xx」「建个项目」也能驱动界面跳转 / 高亮;浏览器工具则据此弹出画面面板
-    // (带上 conversationId,让收方只在「正看的这个会话」里动作)
-    for (const action of uiActionsFromEvent(event, conversationId))
-      dispatchProjectUiAction(action);
+    if (event.type === "tool-result" && !event.isError && isFizzBrowserToolName(event.toolName) &&
+        typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.browserActive, { detail: { conversationId } }));
+    }
     if (event.type === "retry") {
       // 重试有两种，对已渲染内容的处理不同：
       // - 整轮重来：清掉这次尝试的输出（模型从头生成，留着就会正文重复）；
@@ -686,6 +688,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
                 ...(event.type === "finish"
                   ? {
                       ...(event.usage ? { usage: event.usage } : {}),
+                      ...(event.handoff ? { handoff: event.handoff } : {}),
+                      ...(event.historyReceipt ? { historyReceipt: event.historyReceipt } : {}),
                       ...(event.durationMs != null
                         ? { durationMs: event.durationMs }
                         : {}),
@@ -733,6 +737,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
     // 发送前的检测 / 唤醒只占发送钮，不是用户主动重载历史：保留消息区现场，
     // 不挂骨架或顶部恢复提示。已在途的显式重载仍共用原 Promise 和原来的展示。
     const showRecovery = !readSlice(conversationId).preparingSend;
+    const resetScroll = opts?.resetScroll !== false;
     const generation = readSlice(conversationId).loadGen;
     const current = (): boolean =>
       get().getApi() === api && !!get().slices[conversationId];
@@ -759,6 +764,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
         const fetched = await loadMessages(conversationId, {
           loadError: true,
           keepLoading: true,
+          // 历史与落底信号同一次发布，等到 finally 会先画出列表顶部。
+          resetScroll,
         });
         if (!current()) return false;
         if (!get().conversationsLoaded) await waitConversationsLoaded();
@@ -802,6 +809,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
                   return {
                     ...s,
                     messages,
+                    scrollResetSeq: resetScroll ? s.scrollResetSeq + 1 : s.scrollResetSeq,
                     ...(replaceTranscript ? { loadedUnseenRunId: fetched?.unseenRunId ?? null } : {}),
                     error: null,
                   };
@@ -837,7 +845,6 @@ export function createConversationRunLoop(ctx: ConvCore) {
           ...s,
           loading: false,
           recoveryPhase: null,
-          scrollResetSeq: opts?.resetScroll === false ? s.scrollResetSeq : s.scrollResetSeq + 1,
         }));
         if (recoveries.get(conversationId) === pending) recoveries.delete(conversationId);
       }
@@ -907,7 +914,9 @@ export function createConversationRunLoop(ctx: ConvCore) {
           ? { loadedUnseenRunId: conversation.unseenRunId ?? null }
           : {}),
         error: null,
-        scrollResetSeq: opts?.resetScroll ? s.scrollResetSeq + 1 : s.scrollResetSeq,
+        // 旧 ACP 的正文由 getAcpTranscript 单独写入，落底也留到那一次。
+        scrollResetSeq: opts?.resetScroll && (conversation.backend !== "acp" || conversation.unifiedTimeline)
+          ? s.scrollResetSeq + 1 : s.scrollResetSeq,
       }));
       if (gen === readSlice(conversationId).loadGen) {
         set((state) => ({
@@ -919,6 +928,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
             reasoningEffort: conversation.reasoningEffort,
             mcpServerIds: conversation.mcpServerIds,
             browserSettings: conversation.browserSettings,
+            collaborationEnabled: conversation.collaborationEnabled,
           } : c),
         }));
       }
@@ -1446,6 +1456,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
             ? { reasoningEffort }
             : {}),
           ...(contextWindow !== undefined ? { contextWindow } : {}),
+          ...(scoped.acpOverrides ? { acpOverrides: scoped.acpOverrides } : {}),
           // 选了 ACP agent 就走外部进程（configId 此时是 ACP agent id）
           ...(chatTarget
             ? {

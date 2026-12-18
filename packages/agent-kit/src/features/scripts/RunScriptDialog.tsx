@@ -13,8 +13,8 @@
  * 要干净可辨 —— 复用某条正开着的终端会把两件事的输出搅在一起，也让人分不清脚本到底
  * 跑在哪台机器上。`openHostTab` 每次都生成新 seq、新 `TerminalPanel`、新会话。
  *
- * 想「不重连、在当前终端里立刻跑」的是**命令面板**那个入口：它在当前视图就是终端时
- * 就地写入（见 `features/scripts/run-script-command.ts`），根本不进这个对话框。
+ * 每次运行都要**显式选一台主机**：对话框每次打开都不预选主机，命令面板里选中脚本也走这里
+ * （不再有「当前视图是终端就直接写进去」的旁路）。执行现场始终是一条新开的终端标签。
  *
  * 从 dogi 的 `features/scripts/RunScriptDialog.tsx` 平移，关键差别：
  * - dogi 是「连上主机后 `writeWhenReady`」，fizz 没有那条同步通道 —— 改成把脚本内容
@@ -84,21 +84,27 @@ export function RunScriptDialog({
   const [error, setError] = useState<string | null>(null)
   /** 预设脚本每次打开只应用一次，之后用户可自由改选 */
   const presetApplied = useRef(false)
+  /** 上一次的 open 值：区分「刚打开」与「打开期间列表刷新」 */
+  const wasOpen = useRef(false)
 
   const effectiveScriptId = hasPreset ? scriptId : selectedScript
 
   useEffect(() => {
     if (!open) {
       presetApplied.current = false
+      wasOpen.current = false
       return
     }
+    const justOpened = !wasOpen.current
+    wasOpen.current = true
     if (!hasPreset) {
       const preferred = presetApplied.current ? undefined : scriptId
       presetApplied.current = true
       setSelectedScript((cur) => pickId(cur, app.scripts.map((s) => s.id), preferred))
     }
     setError(null)
-    setSelectedHost((cur) => pickId(cur, app.sshHosts.map((h) => h.id)))
+    // 每次运行都必须由用户明确选主机：每次打开都清空选择，不保留上次目标、也不默认首项
+    if (justOpened) setSelectedHost('')
   }, [open, scriptId, hasPreset, app.scripts, app.sshHosts])
 
   const script = app.scripts.find((s) => s.id === effectiveScriptId)
@@ -118,6 +124,7 @@ export function RunScriptDialog({
       // 宿主本机终端：与当前项目无关（不取项目目录、不带项目 id）—— 脚本是「主机」侧的东西，
       // 与 AI 会话 / 项目是两条独立的线（见 `openLocalTerminalTab`）。
       openLocalTerminalTab({
+        hostId: local.id,
         cwd: local.cwd ?? '',
         shellId: local.shellId ?? null,
         shellName: local.shellName,

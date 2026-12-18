@@ -394,7 +394,7 @@ export function registerAgentTransportIpc(): void {
   ipcMain.handle(AGENT_IPC.wsSend, (_event, payload: WsSendPayload): void => {
     const socket = wsStreams.get(payload.streamId)
     if (!socket || socket.readyState !== WebSocket.OPEN) return
-    socket.send(payload.data)
+    socket.send(typeof payload.data === 'string' ? payload.data : new Uint8Array(payload.data))
   })
 
   ipcMain.handle(AGENT_IPC.wsClose, (_event, streamId: string): void => {
@@ -444,8 +444,21 @@ export function registerAgentTransportIpc(): void {
     async (_event, png: Uint8Array): Promise<{ ok: boolean; error?: string }> => {
       try {
         if (!png?.length) return { ok: false, error: '图片数据为空' }
-        const item = new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })
+        const item = new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })
         await clipboard.write([item])
+        return { ok: true }
+      } catch (err: unknown) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    AGENT_IPC.copyText,
+    async (_event, text: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        if (typeof text !== 'string') return { ok: false, error: '剪贴板内容不是文本' }
+        await clipboard.writeText(text)
         return { ok: true }
       } catch (err: unknown) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }

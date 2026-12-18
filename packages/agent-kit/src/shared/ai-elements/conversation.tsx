@@ -25,10 +25,13 @@
  *    从 resetKey 变化（含挂载）起算一小段窗口，窗口内把 resize 强制成瞬时；窗口在内容
  *    高度稳定后（或到硬上限）结束，流式追更的平滑跟随不受影响。
  */
-import { LiquidGlassButton } from "@fizz/ui/liquid-glass";
+import { MessageScroller, MessageScrollerProvider, MessageScrollerViewport, MessageScrollerContent, MessageScrollerButton } from "@fizz/ui/message-scroller";
+import { Empty } from "@fizz/ui/empty";
+import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { ArrowDownIcon } from "lucide-react";
 import { useStickToBottom } from "use-stick-to-bottom";
+import { shouldPinOnResize } from "./conversation-resize";
 import type { ComponentProps } from "react";
 import {
   createContext,
@@ -136,6 +139,7 @@ export const Conversation = ({
    * `resetKey` 每次变化都会把窗口重新拉开（切换会话 / 装载完成 / 回放重建 / 自己发消息），
    * 随后在「内容高度稳定」或到硬上限时结束。
    */
+  const tr = useT();
   const [settling, setSettling] = useState(true);
 
   const { scrollRef, contentRef, isAtBottom, scrollToBottom, stopScroll } =
@@ -301,7 +305,7 @@ export const Conversation = ({
         prevHeight = height;
         prevWidth = width;
         // 首帧只记录：挂载时不该被当成「刚刚变过尺寸」
-        if (!heightChanged && !widthChanged) return;
+        if (prev === null || height === 0 || (!heightChanged && !widthChanged)) return;
         /*
          * **从「没有布局盒」恢复出来**（`display:none` → 有尺寸）：面板标签切回来时就是
          * 这一下（后台标签只是 `hidden`，不卸载）。
@@ -333,7 +337,7 @@ export const Conversation = ({
          * ResizeObserver 回调在绘制之前跑，这里同步落底正好把那一帧的错位吃掉；
          * 已经翻在历史里的用户（`userPausedRef`）不动他的视图。
          */
-        if (widthChanged && !userPausedRef.current) {
+        if (shouldPinOnResize(userPausedRef.current, widthChanged, prev, height)) {
           el.scrollTop = el.scrollHeight;
         }
         // 直接量 DOM 而不是读 React state：这个判断必须与本次布局同步，
@@ -350,7 +354,8 @@ export const Conversation = ({
         if (!userPausedRef.current && distanceFromBottom <= AT_BOTTOM_THRESHOLD_PX) {
           const relock = (): void => {
             // 再量一次：rAF 里用户可能已经上滚了，别把他拽回来
-            if (el.scrollHeight - el.scrollTop - el.clientHeight > AT_BOTTOM_THRESHOLD_PX) return;
+            if (userPausedRef.current || !el.clientHeight ||
+                el.scrollHeight - el.scrollTop - el.clientHeight > AT_BOTTOM_THRESHOLD_PX) return;
             el.scrollTop = el.scrollHeight;
             scrollToBottom({ animation: "instant" });
           };
@@ -442,6 +447,12 @@ export const Conversation = ({
     ro = new ResizeObserver(([entry]) => {
       const height = entry.contentRect.height;
       if (height === lastHeight) return;
+      // 装载期内图片、代码高亮等会在首次落底后继续撑高内容。库的 instant
+      // 要等下一帧，先在绘制前同步跟上；用户上翻或跳转搜索结果后保留位置。
+      const el = scrollRef.current;
+      if (height > lastHeight && !userPausedRef.current && el?.clientHeight) {
+        el.scrollTop = el.scrollHeight;
+      }
       lastHeight = height;
       arm();
     });
@@ -455,7 +466,7 @@ export const Conversation = ({
       if (maxTimer !== undefined) window.clearTimeout(maxTimer);
       if (quietTimer !== undefined) window.clearTimeout(quietTimer);
     };
-  }, [resetKey, contentRef]);
+  }, [resetKey, contentRef, scrollRef]);
 
   // 切换会话 / 消息装载完成：本帧 paint 之前瞬时落底（不要平滑动画）
   useLayoutEffect(() => {
@@ -502,7 +513,12 @@ export const Conversation = ({
 
   return (
     <ConversationContext.Provider value={ctxValue}>
-      <div
+      {/* 贴底与上翻补页由 Fizz 接管，避免两个观察器同时写 scrollTop。 */}
+      <MessageScrollerProvider autoScroll={false} defaultScrollPosition="end" scrollEdgeThreshold={AT_BOTTOM_THRESHOLD_PX}>
+        <MessageScroller className="flex-1">
+        <MessageScrollerViewport
+        aria-label={tr('对话消息')}
+        preserveScrollOnPrepend={false}
         ref={attachScroll}
         /*
          * `data-message-scroll` = 消息区的滚动容器锚点。
@@ -559,8 +575,11 @@ export const Conversation = ({
         style={{ overflowAnchor: "none", ...style }}
         {...props}
       >
-        <div ref={contentRef}>{children}</div>
-      </div>
+          <MessageScrollerContent ref={contentRef} className="gap-0">{children}</MessageScrollerContent>
+        </MessageScrollerViewport>
+        <ConversationScrollButton />
+        </MessageScroller>
+      </MessageScrollerProvider>
     </ConversationContext.Provider>
   );
 };
@@ -588,7 +607,7 @@ export const ConversationEmptyState = ({
   children,
   ...props
 }: ConversationEmptyStateProps) => (
-  <div
+  <Empty
     className={cn(
       "flex size-full flex-col items-center justify-center gap-3 p-8 text-center",
       className
@@ -606,32 +625,23 @@ export const ConversationEmptyState = ({
         </div>
       </>
     )}
-  </div>
+  </Empty>
 );
 
-export type ConversationScrollButtonProps = ComponentProps<typeof LiquidGlassButton>;
-
-export const ConversationScrollButton = ({
-  className,
-  ...props
-}: ConversationScrollButtonProps) => {
-  const { isAtBottom, scrollToBottom } = useConversation();
-
+export function ConversationScrollButton() {
+  const { scrollToBottom } = useConversation();
+  const tr = useT();
   return (
-    !isAtBottom && (
-      // sticky（而不是 absolute）：按钮在滚动容器**里面**，用 sticky 才能一直贴在可视区底部
-      <div className="pointer-events-none sticky bottom-4 z-10 -mt-12 flex justify-center">
-        <LiquidGlassButton
-          // 浮在消息上：亮色会话背景用 contrast 档，暗色主题仍是原来的淡白玻璃。
-          tone="contrast"
-          className={cn("pointer-events-auto size-9 rounded-full p-0", className)}
-          onClick={scrollToBottom}
-          type="button"
-          {...props}
-        >
-          <ArrowDownIcon className="size-4" />
-        </LiquidGlassButton>
-      </div>
-    )
+    <MessageScrollerButton
+      aria-label={tr("滚动到底部")}
+      className="z-10 rounded-full border shadow-sm"
+      onClick={(event) => {
+        event.preventDefault();
+        event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-message-scroll]")?.focus({ preventScroll: true });
+        scrollToBottom();
+      }}
+    >
+      <ArrowDownIcon />
+    </MessageScrollerButton>
   );
-};
+}

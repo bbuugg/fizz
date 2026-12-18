@@ -5,19 +5,25 @@
  * Composer 的 SlashCommandPalette），↑↓ 选择、Tab 补全、Enter 执行；认不出的
  * `/xxx` 按**普通文本**发送（用户明确要求 —— 拦下正文比发错一句话更糟）。
  *
- * 注册表就是一个普通数组：内置命令在 `builtinSlashCommands`（当前只有 `/git-commit`），
+ * 注册表就是一个普通数组：内置命令在 `builtinSlashCommands`（`/goal`、`/git-commit`），
  * 调用方（ChatPanel）把它（或它的扩展）传给 Composer。**插话（steer）已不在这里** ——
  * 它改由发送钮上的「队列消息 / 插话」选择器承担（见 composer.tsx 的 `sendChooser`），
  * 不再占一个斜线命令。整套解析 / 分发 / 浮层 / 补全保留：往数组里加命令即生效。
  */
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { t } from '@fizz/i18n'
+import type { ConfirmFn } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { runGoalCommand } from '@fizz/agent-kit/features/chat/goal-command'
 
 /** 命令执行时拿到的上下文：app 门面 + 会话是否在跑（可用性与行为都看它） */
 export interface SlashCommandContext {
   app: AgentApp
   /** 活跃会话是否有正在跑的 run（命令的可用性与行为都可能看它） */
   running: boolean
+  confirm?: ConfirmFn
+  panelKey?: string
+  /** 浮层选中命令时仍走提交守卫，且保留原始（可能只输入了前缀的）草稿。 */
+  execute?: (command: SlashCommand, args: string) => void
 }
 
 export interface SlashCommand {
@@ -44,7 +50,7 @@ export interface SlashCommand {
    */
   available?: (ctx: SlashCommandContext) => boolean
   /** 执行：args 是去掉 `/{name}` 之后的剩余文本（已 trim） */
-  run: (ctx: SlashCommandContext, args: string) => void
+  run: (ctx: SlashCommandContext, args: string) => void | boolean | Promise<boolean>
 }
 
 /** 解析 `/name args…`；不是命令形状（不以 / 开头 / 名字非法）返回 null */
@@ -137,13 +143,13 @@ export function filterCommands(commands: SlashCommand[], token: string): SlashCo
  *
  * 注册表就是下面这个数组：加进来浮层、补全、`resolveSlashDispatch*` 立刻认它。
  *
- * 当前只有 `/git-commit`：把当前改动提交一次。提交信息由模型看 diff、照着仓库既有风格
+ * `/git-commit`：把当前改动提交一次。提交信息由模型看 diff、照着仓库既有风格
  * 生成（见 `GIT_COMMIT_PROMPT`）—— 不接受用户手写的信息，免得两套入口。
  *
  * `/init`（生成 AGENTS.md）已移除：它是一段一次性提示词，产品里没有对应的长期入口，
  * 而 AGENTS.md 的读取与注入现在全归内置插件「上下文注入」（`plugins/context-injection`）。
  *
- * 本文件里没有 fs / fetch，只有「发消息 + 出提示」。
+ * `/goal` 仅是内置薄入口；长任务策略与预算设置留在 Goal 插件。
  */
 export function builtinSlashCommands(ctx: SlashCommandContext): SlashCommand[] {
   /**
@@ -160,6 +166,14 @@ export function builtinSlashCommands(ctx: SlashCommandContext): SlashCommand[] {
   const needsWorkspace = (c: SlashCommandContext): boolean => !!c.app.activeWorkspace?.path
 
   return [
+    {
+      name: 'goal',
+      displayName: t('目标长任务'),
+      description: t('持续执行目标，自动保存进度并在预算内续跑'),
+      argsHint: t('要完成的目标'),
+      available: c => !c.running && c.app.chatTarget?.backend === 'builtin' && !c.app.activeWorkspace?.remote && !c.app.activeWorkspace?.container,
+      run: runGoalCommand,
+    },
     {
       // 提交信息一律由模型按改动生成：接受用户手写会多一套解析与「照抄还是润色」的
       // 争议，而这条命令要的只是「看一眼改动，写清楚，提交」。

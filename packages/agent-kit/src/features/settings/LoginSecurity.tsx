@@ -12,6 +12,7 @@ import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
+import { LoginDevices } from './LoginDevices'
 
 type Action = TotpAction | 'password'
 
@@ -57,6 +58,7 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
       </p>
       <div className="flex flex-wrap gap-2">
         {button('password')}
+        <LoginDevices api={api} disconnect={app.disconnect} />
         {status.hasPassword && button('bind')}
         {status.enabled && button('regenerate')}
         {status.enabled && button('disable')}
@@ -109,6 +111,7 @@ function SecurityDialog({ action, title, enabled, recovering, close, api, discon
         if (hasOtp) await feedback.success()
         toast.success(t('密码已更新'))
         close()
+        if (getAgentHost().showConnectionGate) disconnect()
         return
       }
       const result = await api.manageTotp(draft ? { action: 'confirm', id: draft.id, code } : { action, password, code })
@@ -136,7 +139,7 @@ function SecurityDialog({ action, title, enabled, recovering, close, api, discon
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {t(changePassword ? '浏览器登录用（只存哈希）' : '保存后，所有远程客户端都需要重新登录。')}
+            {t('保存后，所有远程客户端都需要重新登录。')}
           </DialogDescription>
         </DialogHeader>
         <form method="post" className="min-w-0 space-y-4" onSubmit={submit}>

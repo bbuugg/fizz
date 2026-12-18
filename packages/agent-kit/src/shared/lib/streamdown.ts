@@ -17,7 +17,7 @@
  *
  * 视觉上的收敛（拆卡片、单层描边、13px）见 styles.css 的 `.sd-md` 段。
  */
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 import { createCodePlugin } from '@streamdown/code'
 import type { Components, StreamdownProps } from 'streamdown'
 import { defaultRehypePlugins, parseMarkdownIntoBlocks } from 'streamdown'
@@ -29,6 +29,10 @@ import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
 import { QuoteCardElement, quoteCardsPlugin } from '@fizz/agent-kit/features/chat/quote-cards'
 import { PasteCardElement, pasteCardsPlugin } from '@fizz/agent-kit/features/chat/paste-cards'
 import { mentionChipsPlugin } from '@fizz/agent-kit/shared/lib/streamdown-mentions'
+import {
+  StreamdownCodeBlock,
+  StreamdownCodeRunContext
+} from '@fizz/agent-kit/shared/lib/streamdown-code-run'
 import { useCodeTheme } from '@fizz/agent-kit/shared/lib/code-theme'
 import '../ai-elements/message-image-grid.css'
 
@@ -139,6 +143,7 @@ export function useStreamdownOptions({ parseComposerContent = false }: {
   parseComposerContent?: boolean
 } = {}): Partial<StreamdownProps> {
   const { shiki } = useCodeTheme()
+  const runCommand = useContext(StreamdownCodeRunContext)
   return useMemo(
     () => ({
       ...BASE_OPTIONS,
@@ -149,11 +154,13 @@ export function useStreamdownOptions({ parseComposerContent = false }: {
       ],
       components: {
         ...BASE_OPTIONS.components,
+        // 对话里注入了执行通道才接管 code 渲染（命令类围栏多一颗运行按钮）；其余场景保持默认
+        ...(runCommand ? { code: StreamdownCodeBlock } : {}),
         ...(parseComposerContent ? COMPOSER_CONTENT_OPTIONS.components : {})
       } as Components,
       shikiTheme: shiki,
       plugins: { ...BASE_PLUGINS, code: createCodePlugin({ themes: shiki }) }
     }),
-    [parseComposerContent, shiki]
+    [parseComposerContent, shiki, runCommand]
   )
 }

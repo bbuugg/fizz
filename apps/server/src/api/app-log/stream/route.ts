@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const raw = Number(url.searchParams.get('since') ?? 0)
   const since = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0
 
-  return createSSEStream(async (writer, clientGone) => {
+  return createSSEStream(request, async (writer, clientGone) => {
     let done: (() => void) | null = null
     const finished = new Promise<void>((resolve) => {
       done = resolve

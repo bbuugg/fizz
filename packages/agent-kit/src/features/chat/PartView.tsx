@@ -16,10 +16,14 @@
  * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
  */
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { CheckCircle2, Circle, CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
+import { CircleCheck, CircleDot, CircleX, Circle, Route, CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
 import { downloadFile } from '@fizz/agent-client/download-file'
 import { hostFetch } from '@fizz/agent-client/api'
 import { toast } from 'sonner'
+import { CodeBlock, CodeBlockContent, CodeBlockHeader } from '@fizz/ui/code-block'
+import { Trace, TraceCollapsibleTrigger, TraceLine, TraceIcon, TraceTitle, TraceDescription } from '@fizz/ui/trace'
+import { StackTrace, TerminalOutput, TestResults } from './ProcessTrace'
+import { processFailed } from '@fizz/agent-kit/shared/lib/process-adapters'
 import { Button } from '@fizz/ui/button'
 import { ImageViewer } from '@fizz/ui/image-viewer'
 import { useOpenSubagent } from '@fizz/agent-kit/features/chat/subagent-view'
@@ -53,7 +57,7 @@ import { builtinFileDiff } from '@fizz/agent-kit/shared/lib/file-diff'
 import {
   ASK_FOLLOWUP_TOOL,
   isCommandRunning,
-  isStoppableToolName,
+  isStoppableTool,
   isStoppableToolRunning,
   isBlankText,
   isErrorText,
@@ -67,7 +71,7 @@ import {
   toolOutputText,
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
-import { isTerminalTool, terminalOutputForDisplay } from '@fizz/agent-kit/shared/lib/terminal/display'
+import { isTerminalTool, stripAnsi, terminalOutputForDisplay } from '@fizz/agent-kit/shared/lib/terminal/display'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { todoItemsOf, todoProgress } from '@fizz/agent-kit/shared/lib/todo-list'
 import { isAcpToolDisplaySource, toolDisplayOf } from '@fizz/agent-kit/shared/lib/tool-display-adapters'
@@ -118,7 +122,9 @@ function ReasoningView({
     autoCollapse === 'reasoning-end' ? 'item-end' : autoCollapse,
     { itemDone: !streaming, turnDone }
   )
-  const [open, setOpen] = useMessageFoldOpen(foldStateKey, initialOpen)
+  const [open, setOpen] = useMessageFoldOpen(foldStateKey, initialOpen,
+    autoCollapse === 'reasoning-end' && !streaming ? 'reasoning-end'
+      : autoCollapse === 'turn-end' && turnDone ? 'turn-end' : undefined)
   const previousStatus = useRef({ streaming, turnDone })
   useEffect(() => {
     const previous = previousStatus.current
@@ -157,9 +163,9 @@ function ReasoningView({
                 isStreaming ? (
                   <ShimmerLabel>{t('正在压缩上下文…')}</ShimmerLabel>
                 ) : (
-                  <p>{t(budgetWarning
+                  <span>{t(budgetWarning
                     ? '已压缩，但尾部仍超过预算 · 查看摘要'
-                    : '已压缩上下文 · 查看摘要')}</p>
+                    : '已压缩上下文 · 查看摘要')}</span>
                 )
             : undefined
         }
@@ -199,9 +205,11 @@ function ToolCallCard({
   detail,
   detailAction,
   detailExtra,
+  plan,
   quoteSource,
   status,
   onStop,
+  onDetach,
   live = true,
   turnDone = false,
   itemDone,
@@ -209,6 +217,7 @@ function ToolCallCard({
   children
 }: {
   title: string
+  plan?: { progress: string; running: boolean }
   type: ToolUIPart['type']
   state: ToolUIPart['state']
   /** ACP 工具类别：工具名认不出时给头部兜底那颗图标（见 `ToolHeaderProps.acpKind`） */
@@ -228,6 +237,8 @@ function ToolCallCard({
   status?: ReactNode
   /** 工具在飞（pending / 执行中）时给的停止回调，透传给头部那颗停止钮 */
   onStop?: () => void
+  /** 本地工作区里仍在跑的命令 / 子智能体：透传给头部的「转到后台」钮 */
+  onDetach?: () => void
   /**
    * 这一条是不是**本轮直播里还在跑**：决定运行态图标转不转（见 ToolHeader 的 `live`）。
    *
@@ -253,7 +264,9 @@ function ToolCallCard({
     autoCollapse === 'tool-end' ? 'item-end' : autoCollapse,
     { itemDone: isDone, turnDone }
   )
-  const [open, setOpen] = useMessageFoldOpen(foldStateKey, initialOpen)
+  const [open, setOpen] = useMessageFoldOpen(foldStateKey, initialOpen,
+    autoCollapse === 'tool-end' && isDone ? 'tool-end'
+      : autoCollapse === 'turn-end' && turnDone ? 'turn-end' : undefined)
   const previousStatus = useRef({ itemDone: isDone, turnDone })
   useEffect(() => {
     const previous = previousStatus.current
@@ -295,7 +308,15 @@ function ToolCallCard({
       }}
       defaultOpen={false}
     >
-      <ToolHeader
+      {plan ? (
+        <TraceCollapsibleTrigger>
+          <TraceLine status={plan.running ? 'running' : undefined}>
+            <TraceIcon><Route /></TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+            <TraceDescription>{plan.progress}</TraceDescription>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+      ) : <ToolHeader
         title={title}
         type={type}
         state={state}
@@ -305,8 +326,9 @@ function ToolCallCard({
         detailExtra={detailExtra}
         status={status}
         onStop={onStop}
+        onDetach={onDetach}
         live={live}
-      />
+      />}
       <ToolContent>{body}</ToolContent>
     </Tool>
   )
@@ -400,11 +422,11 @@ function StreamingInputBlock({ text, label, mono = true }: {
   const tr = useT()
   const { scrollRef, contentRef } = useStickToBottom({ initial: 'instant' })
   return (
-    <div className="flex flex-col gap-1 border border-border rounded-lg mt-2 p-2">
+    <div className="mt-2 flex flex-col gap-1 rounded-lg bg-muted p-2">
       <span className="text-xs text-muted-foreground">{label ?? tr('疯狂输出中...')}</span>
       <div
         ref={scrollRef}
-        className="max-h-64 overflow-y-auto rounded-md bg-muted/50"
+        className="max-h-64 overflow-y-auto rounded-md"
         // overflow-anchor: none —— 关掉 Chromium 滚动锚定（它会在文本重排时「帮忙」修位置，
         // 造成偶发跳顶）；滚动位置由 use-stick-to-bottom 显式管理。
         style={{ overflowAnchor: 'none' }}
@@ -442,76 +464,39 @@ function LiveOutputBlock({ live }: { live: { stdout: string; stderr: string } })
   const tr = useT()
   const { scrollRef, contentRef } = useStickToBottom({ initial: 'instant' })
   // 两条流合并展示：stderr 接在 stdout 后（行首前缀已在数据里，视觉上能区分）
-  const text = live.stderr
+  const text = stripAnsi(live.stderr
     ? live.stdout + (live.stdout && !live.stdout.endsWith('\n') ? '\n' : '') + live.stderr
-    : live.stdout
+    : live.stdout)
   return (
-    <div className="flex flex-col gap-1 border border-border rounded-lg mt-2 p-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">
-          {text ? tr('实时输出中...') : tr('命令运行中，暂无输出')}
-        </span>
-      </div>
-      <div
-        ref={scrollRef}
-        className="max-h-64 overflow-y-auto rounded-md bg-muted/50"
-        // overflow-anchor: none —— 关掉 Chromium 滚动锚定；滚动位置由 use-stick-to-bottom 管
-        style={{ overflowAnchor: 'none' }}
-      >
-        <div ref={contentRef}>
-          <pre className="whitespace-pre-wrap break-all px-2 py-1.5 font-mono text-xs">
-            {text || tr('（这个命令还没有产生任何 stdout / stderr。它可能正在跑，也可能一直沉默。）')}
-          </pre>
-        </div>
-      </div>
-    </div>
+    <CodeBlock size="sm">
+      <CodeBlockHeader>{text ? tr('实时输出中...') : tr('命令运行中，暂无输出')}</CodeBlockHeader>
+      <CodeBlockContent wrap ref={scrollRef} className="max-h-64" style={{ overflowAnchor: 'none' }}>
+        <span ref={contentRef}>{text || tr('（这个命令还没有产生任何 stdout / stderr。它可能正在跑，也可能一直沉默。）')}</span>
+      </CodeBlockContent>
+    </CodeBlock>
   )
 }
 
-/**
- * 从 `todowrite` 的数组结果或当前入参中恢复清单条目。
- *
- * 优先用**结果**（收口后的规范形态），结果还没到时退回到**入参**（模型刚提交的那份）——
- * 两者形状相同（都是 `{ todos: [{content, status}] }`），只是一个来自模型、一个来自工具返回。
- * 形状不对一律当空清单，不抛错（坏数据不该把整条消息渲染炸掉）。
- */
-/**
- * 待办清单结果视图：一行一项，状态、优先级和取消状态均可见。
- *
- * 与命令卡同样的直显外壳（`border + 圆角`），不铺「输入 / 输出 JSON」——
- * 清单本来就是给人看的进度，JSON 化等于白建。
- */
-function TodoChecklist({ items }: { items: TodoItem[] }) {
+/** 每次写入都是当时的计划快照，历史快照不播放运行中动画。 */
+function PlanSteps({ items, live }: { items: TodoItem[]; live: boolean }) {
   const t = useT()
-  const priorityLabels: Record<string, string> = { high: t('高优先级'), medium: t('中优先级'), low: t('低优先级') }
-  const statusLabels: Record<string, string> = { pending: t('待办'), in_progress: t('进行中'), completed: t('已完成'), cancelled: t('已取消') }
+  const priority: Record<string, string> = { high: t('高优先级'), medium: t('中优先级'), low: t('低优先级') }
+  const labels: Record<string, string> = { pending: t('待办'), in_progress: t('进行中'), completed: t('已完成'), cancelled: t('已取消') }
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-border mt-2 p-2">
-      <ul className="flex flex-col gap-1.5">
-        {items.map((t, i) => (
-          <li key={i} className="flex items-start gap-2 text-sm" aria-label={`${statusLabels[t.status] ?? t.status}：${t.content}`}>
-            {t.status === 'completed' ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            ) : t.status === 'in_progress' ? (
-              <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
-            ) : t.status === 'cancelled' ? (
-              <span className="shrink-0 text-muted-foreground" aria-hidden="true">×</span>
-            ) : (
-              <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            )}
-            <span
-              className={cn(
-                'min-w-0',
-                t.status === 'completed' || t.status === 'cancelled' ? 'text-muted-foreground line-through' : 'text-foreground'
-              )}
-            >
-              {t.content}
-            </span>
-            {t.priority && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{priorityLabels[t.priority] ?? t.priority}</span>}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <Trace role="list">
+      {items.map(({ content, status, priority: level }, i) => {
+        const Icon = status === 'completed' ? CircleCheck : status === 'in_progress' ? CircleDot : status === 'cancelled' ? CircleX : Circle
+        return (
+          <TraceLine role="listitem" key={i} className="items-start"
+            status={status === 'pending' ? 'pending' : live && status === 'in_progress' ? 'running' : undefined}>
+            <TraceIcon className="mt-0.5"><Icon /></TraceIcon>
+            <span className="sr-only">{labels[status] ?? status} </span>
+            <TraceTitle className={cn('whitespace-normal break-words', status === 'cancelled' && 'line-through')}>{content}</TraceTitle>
+            {level && <TraceDescription className="text-xs">{priority[level] ?? level}</TraceDescription>}
+          </TraceLine>
+        )
+      })}
+    </Trace>
   )
 }
 
@@ -528,7 +513,7 @@ function AcpTextBlock({ text, singleLine }: { text: string; singleLine?: boolean
   if (singleLine) {
     return (
       <div
-        className="overflow-x-auto overflow-y-auto no-scrollbar whitespace-pre rounded-md bg-muted/50 px-2 py-1.5 font-mono text-xs max-h-48"
+        className="overflow-x-auto overflow-y-auto no-scrollbar whitespace-pre rounded-md bg-muted px-2 py-1.5 font-mono text-xs max-h-48"
         title={text}
       >
         {text}
@@ -536,7 +521,7 @@ function AcpTextBlock({ text, singleLine }: { text: string; singleLine?: boolean
     )
   }
   return (
-    <pre className="max-h-32 overflow-auto no-scrollbar whitespace-pre rounded-md bg-muted/50 px-2 py-1.5 font-mono text-xs">
+    <pre className="max-h-32 overflow-auto no-scrollbar whitespace-pre rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
       {text}
     </pre>
   )
@@ -563,6 +548,7 @@ type DirectResult = {
  */
 function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
   if (part.type !== 'tool-call' || !isAcpToolDisplaySource(part)) return null
+  const display = toolDisplayOf(part)
   const nodes: ReactNode[] = []
   const content = Array.isArray(part.acpContent) ? part.acpContent : []
   /** 这张卡里有没有 diff 内容（决定头部要不要显示 `+N −M`，0/0 也要显示） */
@@ -596,7 +582,9 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
       const output = (part as { output?: unknown }).output
       // 失败时最终 rawOutput 也会进入统一错误块；如果过程 content 是同一正文，只保留错误块那份。
       if (part.isError !== true || !isDuplicateToolErrorText(item.content.text, output)) {
-        nodes.push(<AcpTextBlock key={`text-${i}`} text={item.content.text} />)
+        nodes.push(display.semantic === 'command'
+          ? <TerminalOutput key={`text-${i}`} text={item.content.text} />
+          : <AcpTextBlock key={`text-${i}`} text={item.content.text} />)
       }
     } else if (
       item?.type === 'content' &&
@@ -628,7 +616,6 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
   }
 
   // 命令明细只读取来源适配器声明的字段；通用 ACP 调用用 agent 提供的标题兜底。
-  const display = toolDisplayOf(part)
   const detail = display.detail
   const command = display.semantic === 'command' ? display.value : undefined
   if (nodes.length === 0 && (display.semantic === 'command' || content.some((i) => i?.type === 'terminal'))) {
@@ -638,11 +625,11 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
       part.isError === true
         ? null
         : toolOutputText((part as { output?: unknown }).output)
-    if (outputText) nodes.push(<AcpTextBlock key="output" text={outputText} singleLine />)
+    if (outputText) nodes.push(<TerminalOutput key="output" text={outputText} />)
   }
 
   // 不管输出来自 content 还是 rawOutput，都回声完整命令（多行不能拿头部的一行 detail 顶替）。
-  if (command) nodes.unshift(<AcpTextBlock key="command" text={`$ ${command}`} singleLine />)
+  if (command) nodes.unshift(<TerminalOutput key="command" text={`$ ${command}`} />)
   // 只有头部 detail 不能算直显内容，否则会吞掉通用参数/结构化结果，展开后只剩空白。
   if (nodes.length === 0) return null
   return {
@@ -699,7 +686,7 @@ function renderAdaptedDirect(
         : keys
           ? { detail: t('按键 {keys}', { keys }) }
           : {}),
-      content: echoed ? <AcpTextBlock text={echoed} singleLine /> : null
+      content: echoed ? <TerminalOutput text={echoed} /> : null
     }
   }
 
@@ -728,16 +715,16 @@ function renderAdaptedDirect(
   }
   // run_command 的结果文本只有 stdout / stderr / 退出码标记（与 dsh 的 renderResult 一致），
   // 不带命令行 —— 所以这里必须补一行 `$ 命令`，否则用户看不出这条输出来自哪条命令。
-  const echo = isExec ? detail : ''
+  const echo = isExec ? `$ ${display.value}` : ''
   if (outputText) {
-    const text = isExec ? `${echo}\n${outputText}` : outputText
-    return { content: <AcpTextBlock text={text} singleLine />, detail }
+    if (isExec) return { content: <TerminalOutput command={display.value} text={outputText} failed={processFailed(part)} />, detail }
+    return { content: <AcpTextBlock text={outputText} singleLine />, detail }
   }
   if (hasOutput && !isToolResultEmpty(output)) {
     // 结果在但抠不出人话：回退折叠卡，别丢信息
     return null
   }
-  return { content: echo ? <AcpTextBlock text={echo} singleLine /> : null, detail }
+  return { content: echo ? <TerminalOutput text={echo} /> : null, detail }
 }
 
 /** 结果是否「等于没信息」（{} / [] / 空串）—— 与 toolErrorText 里的判断同一口径 */
@@ -766,6 +753,7 @@ function ErrorTextBlock({ text, onReload, reloading, reloadDisabled, findTextInd
   return (
     <div data-find-text={findTextIndex}>
       <MessageResponse className="inline tracking-[0.02em] [&>p:last-child]:inline">{text}</MessageResponse>
+      <StackTrace text={text} />
       {onReload ? (
         <Button
           type="button"
@@ -860,7 +848,16 @@ function PartViewInner({
   // 订阅语言：本组件是 memo 的，不自己订阅的话切语言时工具卡标题 / 状态文案不会变
   const tr = useT()
   const stopCommand = useAgentStore((s) => s.stopCommand)
+  const detachCommand = useAgentStore((s) => s.detachCommand)
   const stopTurn = useAgentStore((s) => s.stop)
+  const permissionMode = useAgentStore((s) => s.permissionMode)
+  const activeWorkspaceId = useAgentStore((s) => s.activeWorkspaceId)
+  const workspaces = useAgentStore((s) => s.workspaces)
+  /** 转后台只对本地普通工作区开放（远端 SSH / 容器没有本机进程托管） */
+  const localWorkspace = (() => {
+    const ws = workspaces.find((item) => item.id === activeWorkspaceId)
+    return !!ws && !ws.remote && !ws.container
+  })()
   /** 头部标题 / 明细：有步骤标题就用它，没有退回工具名（见 toolCardHead） */
   const cardHead = (target: ToolCallPart, detail?: string) => toolCardHead(target, detail)
   /** 「查看过程」的打开通道（由会话宿主 `ChatSurface` 提供；容器侧的片段渲染里是 null） */
@@ -959,13 +956,15 @@ function PartViewInner({
       <ToolCallCard
         title={toolLabel(part.toolName)}
         type={`tool-${part.toolName}` as ToolUIPart['type']}
-        state={part.isError ? 'output-error' : 'output-available'}
+        state={processFailed(part) ? 'output-error' : 'output-available'}
         turnDone={turnDone}
         itemDone
         foldStateKey={foldStateKey}
       >
         {/* 错误时只给「人话」文本：output 是对象（ACP 的 rawOutput）时，
             再渲染一份 JSON 代码块会在卡片上把同一件事说两遍 */}
+        <TestResults output={part.output} />
+        {part.isError && <StackTrace text={toolErrorText(part.output)} />}
         <ToolOutput
           output={part.isError ? undefined : part.output}
           errorText={part.isError ? toolErrorText(part.output) : undefined}
@@ -1006,9 +1005,10 @@ function PartViewInner({
     )
   }
 
-  const { state, hasOutput, output, isError, streamingInput } = toolState(part)
+  const { state: toolStatus, hasOutput, output, isError, streamingInput } = toolState(part)
+  const state = processFailed(part) ? 'output-error' : toolStatus
 
-  // 工具卡头部的停止钮**只给真有「单条取消」通道的工具**（`isStoppableToolName`：
+  // 工具卡头部的停止钮**只给真有「单条取消」通道的内置工具**（`isStoppableTool`：
   // run_command / web_fetch / 派活工具 `agent-*`）：其它工具没有这条通道，
   // 在它们上面挂停止钮要么是空操作、要么等于偷偷中止整轮，语义不诚实 —— 所以干脆不显示，
   // 要停整轮用输入框那颗停止钮。
@@ -1019,8 +1019,7 @@ function PartViewInner({
   const toolCallId = part.type === 'tool-call' ? part.toolCallId : undefined
   const stoppableInFlight =
     turnLive &&
-    isStoppableToolName(part.toolName) &&
-    (state === 'input-streaming' || state === 'input-available')
+    (streamingInput ? isStoppableTool(part) : isStoppableToolRunning(part))
   const onStop =
     stoppableInFlight && toolCallId
       ? () => {
@@ -1032,6 +1031,22 @@ function PartViewInner({
             else void stopCommand(toolCallId)
           } else if (onStopTurn) onStopTurn()
           else void stopTurn()
+        }
+      : undefined
+
+  const isDelegation = part.toolName.startsWith('agent-')
+  /** 转后台：仅本地工作区、本轮直播中、命令/子智能体仍在运行；confirm 档禁止转派活子智能体 */
+  const onDetach =
+    localWorkspace &&
+    turnLive &&
+    !streamingInput &&
+    toolCallId &&
+    ((part.toolName === 'run_command' && isCommandRunning(part)) ||
+      (isDelegation && part.delegation?.status === 'running' && permissionMode !== 'confirm'))
+      ? () => {
+          void detachCommand(toolCallId).then((ok) => {
+            if (!ok) toast.info(t('命令已结束或当前无法转到后台'))
+          })
         }
       : undefined
 
@@ -1081,7 +1096,7 @@ function PartViewInner({
     !part.isError
   ) {
     const items = todoItemsOf(part.input, output)
-    const done = todoProgress(items).completed
+    const { completed, inProgress, total } = todoProgress(items)
     return (
       <ToolCallCard
         type={`tool-${part.toolName}` as ToolUIPart['type']}
@@ -1090,13 +1105,14 @@ function PartViewInner({
         turnDone={turnDone}
         itemDone={hasOutput}
         foldStateKey={foldStateKey}
-        {...cardHead(
-          part,
-          items.length ? `${done}/${items.length} · ${t('任务')}` : undefined
-        )}
+        title={part.label || t('执行计划')}
+        plan={{
+          progress: t('已完成 {done}/{total}', { done: completed, total }),
+          running: !!turnLive && inProgress > 0
+        }}
       >
         {items.length ? (
-          <TodoChecklist items={items} />
+          <PlanSteps items={items} live={!!turnLive} />
         ) : (
           <AcpTextBlock text={t('（待办清单已清空）')} />
         )}
@@ -1108,8 +1124,7 @@ function PartViewInner({
   // 写的结论」，两边都得按人的读法来，所以单独一个分支：
   //   - 头部明细放 **prompt**（`detail` 自带截断 + Tooltip 看全文），而不是
   //     `{"prompt":"…"}` 这坨原始 JSON；
-  //   - 内容区只渲染**结论的 markdown**，工具过程已被主进程的 slimDelegationOutput
-  //     收敛掉（实测 subAgentToolResults 会把整份文件塞进来，还会原样进会话历史）。
+  //   - 过程从 delegation.parts 读取，结论按 Markdown 展示。
   //
   // 与其余工具卡一个待遇：默认收起，要看子智能体产出自己点开（运行态在头部，折叠也不瞎）。
   const subText = typeof (part as { subagentText?: unknown }).subagentText === 'string'
@@ -1118,32 +1133,38 @@ function PartViewInner({
   // 派活卡「还在跑」的判据：**不能只看有没有流式文本**。子 agent 常常先连续翻
   // 十几个文件才吐第一段正文；没有这条时整张卡在工具阶段完全没动静，看起来像卡死。
   //
-  // ⚠️ 也不能再看「有没有 tool-result」：派活是非阻塞的，句柄一派出就到了，
-  // `hasOutput` 立刻为真 —— 拿它判断会让整张卡在子智能体真正跑着的时候显示成「已完成」，
-  // 头部那颗转圈与停止钮一起消失。派活的运行态只认 `delegation.status`。
-  const isDelegation = part.toolName.startsWith('agent-')
+  // 派活的运行态只认 `delegation.status`：前台运行中是 running，后台运行是 background；
+  // 历史记录/异常中断也靠它区分，不能拿 tool-result 是否到达来代替。
   const delegationRunning =
     isDelegation && part.delegation
       ? part.delegation.status === 'running'
       : Boolean(streaming) && !hasOutput && !isError
+  /** 后台运行也是「进行中」：过程事件照常推送，不能当成已完成把半截正文标成结论 */
+  const delegationBackground = isDelegation && part.delegation?.status === 'background'
+  const delegationLive = delegationRunning || delegationBackground
   // 流式预览同理：派活的正文增量是子智能体自己的，与「工具结果有没有到」无关
-  const delegationStreaming = Boolean(subText.trim()) && (isDelegation ? delegationRunning : !hasOutput)
+  const delegationStreaming = Boolean(subText.trim()) && (isDelegation ? delegationLive : !hasOutput)
   if (isDelegation) {
+    const nested = part.delegation?.parts ?? []
+    const report = nested.flatMap(step => step.type === 'text' ? [step.text] : []).join('\n\n')
     const raw = isError || !hasOutput ? null : toolOutputText(output)
     /**
-     * 派活是**非阻塞**的：这一格的输出只是「已派出 + taskId」，结论由紧随其后的
-     * `task_wait` 卡交回。把它当结论渲染会在卡里出现「子智能体结论：已派出「侦察」（taskId:
-     * call_xxx）…」—— 看着像结论其实是个句柄，所以只留一行状态说明。
+     * 后台派活的这一格输出只是「已派出 + taskId」；把它当结论渲染会出现
+     * 「子智能体结论：已派出「侦察」（taskId: call_xxx）…」，所以只留一行状态说明。
+     * 真正结论：过程 `parts` 里（后台运行也实时追加），`delegation.result` 作为终态 /
+     * 旧数据兜底。
      */
     const isHandle = raw?.startsWith(DELEGATION_HANDLE_PREFIX) ?? false
-    const resultText = isHandle ? null : raw
+    const backgroundResult = part.delegation?.result?.trim()
+    const resultText = (isHandle ? null : raw) ?? (!delegationLive && (report.trim() || backgroundResult) ? (report.trim() || backgroundResult) : null)
+    const delegationFailed = part.delegation?.status === 'failed' || part.delegation?.status === 'empty' || part.delegation?.status === 'aborted'
     return (
       <ToolCallCard
         type={`tool-${part.toolName}` as ToolUIPart['type']}
-        state={state}
+        state={delegationLive ? 'input-available' : state}
         live={turnLive}
         turnDone={turnDone}
-        itemDone={!delegationRunning}
+        itemDone={!delegationLive}
         foldStateKey={foldStateKey}
         {...cardHead(part, delegationPromptOf(part.input))}
         // 运行态挂在**头部**（工具名右边），内容区只放子智能体产出与过程入口
@@ -1153,6 +1174,7 @@ function PartViewInner({
           ) : undefined
         }
         onStop={onStop}
+        onDetach={delegationRunning ? onDetach : undefined}
       >
         {/*
          * 过程入口：子智能体的思考 / 工具调用 / 正文都在 `delegation.parts` 里，
@@ -1165,19 +1187,32 @@ function PartViewInner({
          * 跑着的时候不用翻卡片：输入框上方那排「运行中的子智能体」是常驻的同类入口
          * （见 `ChatSurface` 的 `RunningSubagents`）。这里是**回看**历史派活的入口。
          */}
+        {nested.length > 0 && <Trace>
+          {nested.map((step, i) => step.type === 'text' ? null : (
+            <PartView key={i} part={step} turnDone={!delegationLive}
+              streaming={delegationLive && i === nested.length - 1}
+              turnLive={false} foldStateKey={foldStateKey && `${foldStateKey}:nested:${i}`} />
+          ))}
+        </Trace>}
         {part.delegation && openSubagent ? (
           <SubagentProcessEntry
             delegation={part.delegation}
             onOpen={() => openSubagent(part.toolCallId, part.delegation as SubagentDelegation)}
           />
         ) : null}
-        {isError && <AcpTextBlock text={toolErrorText(output)} />}
+        {isError && <TerminalOutput text={toolErrorText(output)} failed />}
         {delegationStreaming ? (
           <StreamingInputBlock text={subText} label={t('子智能体输出中...')} mono={false} />
         ) : null}
         {resultText ? <StreamingInputBlock text={resultText} label={t('子智能体结论')} mono={false} /> : null}
-        {isHandle && !delegationRunning ? (
-          <p className="text-xs text-muted-foreground">{t('结论在下面那张「领取子智能体结论」里')}</p>
+        {part.delegation?.status === 'background' ? (
+          <p className="text-xs text-muted-foreground">
+            {t('子智能体正在后台运行，完成后结论会回写到这里')}
+            {part.delegation.backgroundTaskId ? ` · ${part.delegation.backgroundTaskId}` : ''}
+          </p>
+        ) : null}
+        {isHandle && !delegationRunning && !resultText && part.delegation?.status !== 'background' && !delegationFailed ? (
+          <p className="text-xs text-muted-foreground">{t('结论在下面那张「等待后台任务」里')}</p>
         ) : null}
       </ToolCallCard>
     )
@@ -1210,11 +1245,14 @@ function PartViewInner({
         // 默认收起（与其余卡一致），要看实时输出点开 —— 头部有运行态图标与停止钮，
         // 折叠状态下也能判断「还在跑」、也能停。
         onStop={onStop}
+        onDetach={onDetach}
       >
         {/* 命令在触发行右侧已截断显示（见 ToolHeaderProps.detail）；这里铺一份完整的，
             运行中也能一眼看到当前跑的是哪条命令，不用去悬停。 */}
-        {cmd ? <AcpTextBlock text={`$ ${cmd}`} singleLine /> : null}
-        <LiveOutputBlock live={live} />
+        <div className="flex min-w-0 flex-col gap-2">
+          {cmd ? <TerminalOutput text={`$ ${cmd}`} /> : null}
+          {turnLive && <LiveOutputBlock live={live} />}
+        </div>
       </ToolCallCard>
     )
   }
@@ -1284,7 +1322,7 @@ function PartViewInner({
       >
         {hasBody && (
           <div className="flex flex-col gap-2 rounded-lg mt-2">
-            {isError && <AcpTextBlock text={toolErrorText(output)} />}
+            {isError && <TerminalOutput text={toolErrorText(output)} failed />}
             {fileDiff && (
               // 工具卡里的 diff 只给一个固定视口：长文件不把整条消息撑高；
               // 滚动条隐藏（no-scrollbar），内容仍可滚轮 / 触控滚动。
@@ -1292,6 +1330,7 @@ function PartViewInner({
                 <FileDiffView key="diff" {...fileDiff} wordWrap={false} />
               </div>
             )}
+            {(toolDisplayOf(part).semantic === 'command' || isTerminalTool(part.toolName)) && <TestResults output={output} />}
             {acpDirect?.content}
             {adaptedDirect?.content}
           </div>
@@ -1315,6 +1354,8 @@ function PartViewInner({
       onStop={onStop}
     >
       {part.input !== undefined && part.input !== null && <ToolInput input={part.input} />}
+      {hasOutput && <TestResults output={output} />}
+      {isError && <StackTrace text={toolErrorText(output)} />}
       {hasOutput && (
         // 失败时不要把 output 原样塞进去：ACP 的 rawOutput 是对象，
         // `String(output)` 会渲染成 [object Object]（见 lib/parts.ts 的 toolErrorText）
@@ -1354,7 +1395,9 @@ function SubagentProcessEntry({
         ? tr('执行失败')
         : delegation.status === 'aborted'
           ? tr('已中止')
-          : null
+          : delegation.status === 'background'
+            ? tr('后台运行中')
+            : null
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button

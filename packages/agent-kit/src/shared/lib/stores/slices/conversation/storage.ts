@@ -7,14 +7,17 @@
  */
 import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
 import {
+  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
   DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_COMPACTION_TARGET,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN,
+  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_THRESHOLD,
   MAX_COMPACTION_TARGET,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
   MAX_COMPACTION_SAFETY_MARGIN,
+  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_THRESHOLD,
   MIN_COMPACTION_TARGET,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
@@ -43,6 +46,8 @@ const ACTIVE_WORKSPACE_KEY = "fizz.web.activeWorkspaceId";
 const ACTIVE_CONVERSATION_KEY = "fizz.web.activeConversationId";
 /** confirm 审批超时（分钟）：默认 10，0 = 不超时 */
 const CONFIRM_TIMEOUT_KEY = "fizz.web.confirmTimeout";
+/** 超时转后台后的任务硬上限（分钟）：默认 30；到点杀进程树 */
+const BACKGROUND_HARD_TIMEOUT_KEY = "fizz.web.backgroundHardTimeout";
 
 /**
  * SSR 上没有 localStorage：各 loader 返回兜底值（客户端行为不变）。
@@ -103,6 +108,29 @@ export function loadConfirmTimeout(): number {
 }
 export function saveConfirmTimeout(minutes: number): void {
   lsSet(CONFIRM_TIMEOUT_KEY, String(minutes));
+}
+
+/** 超时转后台后的任务硬上限（分钟）：默认 30，越界夹到 1–525600；存坏了回落默认 */
+export function loadBackgroundHardTimeout(): number {
+  const raw = lsGet(BACKGROUND_HARD_TIMEOUT_KEY);
+  if (raw === null) return DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN;
+  return Math.min(
+    MAX_BACKGROUND_HARD_TIMEOUT_MIN,
+    Math.max(MIN_BACKGROUND_HARD_TIMEOUT_MIN, Math.round(n))
+  );
+}
+export function saveBackgroundHardTimeout(minutes: number): void {
+  lsSet(
+    BACKGROUND_HARD_TIMEOUT_KEY,
+    String(
+      Math.min(
+        MAX_BACKGROUND_HARD_TIMEOUT_MIN,
+        Math.max(MIN_BACKGROUND_HARD_TIMEOUT_MIN, Math.round(minutes))
+      )
+    )
+  );
 }
 
 /** 模型请求自动重试次数（0 = 不限制）：默认 2；存坏了 / 非法回落默认 */
@@ -209,6 +237,8 @@ export function saveSandboxMode(value: CommandSandboxMode): void {
 export interface ConversationPrefs {
   /** confirm 审批超时（分钟；0 = 不超时） */
   confirmTimeoutMin: number;
+  /** 超时转后台后的任务硬上限（分钟） */
+  backgroundHardTimeoutMin: number;
   /** 模型请求重试次数（0 = 不限制） */
   maxRetries: number;
   /** 一轮最多跑多少步（工具轮） */
@@ -227,6 +257,7 @@ export interface ConversationPrefs {
 export function loadConversationPrefs(): ConversationPrefs {
   return {
     confirmTimeoutMin: loadConfirmTimeout(),
+    backgroundHardTimeoutMin: loadBackgroundHardTimeout(),
     maxRetries: loadMaxRetries(),
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
@@ -240,6 +271,7 @@ export function loadConversationPrefs(): ConversationPrefs {
 
 const PREF_KEYS = new Set([
   CONFIRM_TIMEOUT_KEY,
+  BACKGROUND_HARD_TIMEOUT_KEY,
   MAX_RETRIES_KEY,
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,

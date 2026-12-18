@@ -19,7 +19,11 @@ import { createLocalBrowserSource } from '@fizz/agent-kit/features/file-manager/
 import { useTrash } from '@fizz/agent-kit/features/file-manager/use-trash'
 import { TrashView } from '@fizz/agent-kit/features/file-manager/trash-view'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
-import { FileEditorDialog } from '@fizz/agent-kit/features/file-manager/FileEditorDialog'
+import {
+  FileEditorDialog,
+  type FileEditorTarget
+} from '@fizz/agent-kit/features/file-manager/FileEditorDialog'
+import { dirOf, trimSep } from '@fizz/agent-kit/features/file-browser/paths'
 
 export function FileManagerPanel(): React.JSX.Element {
   const { app } = useAppContext()
@@ -35,7 +39,8 @@ export function FileManagerPanel(): React.JSX.Element {
   const trash = useTrash(mode === 'trash')
 
   const [previewEntry, setPreviewEntry] = useState<BrowserEntry | null>(null)
-  const [editorEntry, setEditorEntry] = useState<BrowserEntry | null>(null)
+  const [editorTarget, setEditorTarget] = useState<FileEditorTarget | null>(null)
+  const draftSeq = useRef(0)
 
   if (mode === 'trash') {
     return <TrashView trash={trash} onBack={() => setMode('files')} />
@@ -47,7 +52,14 @@ export function FileManagerPanel(): React.JSX.Element {
         browser={browser}
         uploadDisabled={browser.loading}
         onOpenFile={setPreviewEntry}
-        onEdit={setEditorEntry}
+        onEdit={(entry) => setEditorTarget({ kind: 'file', entry })}
+        onNewDraft={() =>
+          setEditorTarget({
+            kind: 'untitled',
+            id: ++draftSeq.current,
+            name: '未命名.txt'
+          })
+        }
         placesMenuExtra={
           <DropdownMenuItem onSelect={() => setMode('trash')}>
             <Trash2 className="size-3.5" />
@@ -61,14 +73,28 @@ export function FileManagerPanel(): React.JSX.Element {
         onClose={() => setPreviewEntry(null)}
         onEdit={(target) => {
           setPreviewEntry(null)
-          setEditorEntry(target)
+          setEditorTarget({ kind: 'file', entry: target })
         }}
       />
 
       <FileEditorDialog
-        entry={editorEntry}
-        onClose={() => setEditorEntry(null)}
-        onSaved={() => browser.reload({ silent: true })}
+        target={editorTarget}
+        source={source}
+        initialDir={browser.path}
+        onClose={() => setEditorTarget(null)}
+        onSaved={(path) => {
+          if (!path) {
+            browser.reload({ silent: true })
+            return
+          }
+          const dir = dirOf(path)
+          if (trimSep(dir) === trimSep(browser.path)) {
+            browser.reload({ silent: true })
+            browser.setSelected(new Set([path]))
+          } else {
+            void browser.navigateTo(dir).then(() => browser.setSelected(new Set([path])))
+          }
+        }}
       />
     </>
   )

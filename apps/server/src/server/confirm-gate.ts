@@ -1,5 +1,5 @@
 /**
- * confirm 模式审批的等待体工厂:聊天(`chat-turn.ts`)与项目管理助手(`assistant-turn.ts`)
+ * confirm 模式审批的等待体工厂:聊天(`chat-turn.ts`)与终端助手(`assistant-turn.ts`)
  * 共用同一套「confirm 帧 → 挂起等答复 → confirm-resolved 帧」的机制,保证两边在界面上的
  * 审批卡行为完全一致。挂起的审批全部进 `state.ts` 的 `pendingConfirms`(共享注册表),
  * 所以答复端点(POST /api/chat/confirm)与断线接回(GET /api/chat/stream?requestId=)
@@ -62,7 +62,7 @@ export const ESCALATION_CONFIRM_OPTIONS: AgentConfirmOption[] = [
 
 /**
  * 内存记忆:ownerKey → (命令 → 决定)。存「始终拒绝」与**没有落盘目标时**的
- * 「始终允许」(虚拟工作区 / 项目助手);有落盘目标的允许走 workspace.json,
+ * 「始终允许」(虚拟工作区 / 终端助手);有落盘目标的允许走 workspace.json,
  * 不进这张表 —— 否则手删文件里的条目后,内存里那份还会继续放行。
  */
 const confirmMemory = new Map<string, Map<string, boolean>>()
@@ -99,7 +99,7 @@ export function createConfirmGate(input: {
    * 「始终允许」的落盘目标(**工作区根目录绝对路径**):confirm 档下点「始终允许此命令」
    * 的命令写进 `<工作区>/.fizz/workspace.json` 的 `approvedCommands` —— 跟着项目走、
    * 该项目所有会话共享,每次审批前现读盘(手改文件删条目立即恢复询问)。
-   * 不传(虚拟工作区 / 项目助手这类没有项目目录的)= 只记内存,重启清零。
+   * 不传(虚拟工作区 / 终端助手这类没有项目目录的)= 只记内存,重启清零。
    */
   approvedCommandsPath?: string
   /**

@@ -54,7 +54,7 @@ export async function POST(request: Request) {
    *
    * `dirMissing` 是巡检（30s 一轮）给的结论，快但可能慢半拍，所以这里**自己再 stat 一次**
    * 做权威判定：目录刚被删、巡检还没跑到的那几秒里也能立刻拒掉。
-   * `path` 为空的虚拟工作区（「任务」/「项目助手」）没有目录概念，跳过。
+   * `path` 为空的虚拟工作区（「任务」）没有目录概念，跳过。
    */
   const remote = isRemoteWorkspace(workspace)
   if (remote) {
@@ -108,7 +108,9 @@ export async function POST(request: Request) {
         conversationId: id,
         workspacePath,
         modelId: input.modelId,
-        mcpServers: acpMcpServers(domain.listMcpServers(), input.mcpServerIds)
+        mcpServers: acpMcpServers(domain.listMcpServers(), input.mcpServerIds),
+        browserEnabled: input.browserSettings?.enabled === true,
+        collaborationEnabled: input.collaborationEnabled === true
       })
       const conversation = domain.saveConversation({
         ...conversationCreateFields(input),

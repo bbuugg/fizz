@@ -192,7 +192,11 @@ export function resolveContextWindow(
   modelId: string | undefined,
   fallback: number = DEFAULT_CONTEXT_WINDOW
 ): number {
-  const raw = findModelEntry(models, modelId)?.contextWindow
+  return modelContextWindow(findModelEntry(models, modelId)?.contextWindow, fallback)
+}
+
+/** 列表遍历已有模型条目时直接归一化，避免每行重新查找。 */
+export function modelContextWindow(raw: number | undefined, fallback: number = DEFAULT_CONTEXT_WINDOW): number {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw)
   return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
     ? Math.floor(fallback)
@@ -627,8 +631,7 @@ export interface ContainerImagesSnapshot {
 /**
  * 容器内 agent 允许使用的工具白名单（**宿主与容器共用一份**）。
  *
- * 只留纯文件读写 / 命令执行 / 网络 / 追问：显式排除 `browser_*`、任何 `mcp__*`、
- * 以及 `project-tools.ts` 的全部工具（它们的作业面在宿主、不在容器里）。
+ * 只留纯文件读写 / 命令执行 / 网络 / 追问：显式排除 `browser_*`、任何 `mcp__*`（它们的作业面在宿主、不在容器里）。
  *
  * ⚠️ **不要加 `todowrite`**：这张表是给容器入口 `filterToolSet(buildAgentTools(...))` 用的，
  * 而 `todowrite` 由插件（`plugins/todowrite`）单独挂载，并不在 `buildAgentTools` 的产物里
@@ -655,7 +658,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 5
+export const CONTAINER_PROTOCOL_VERSION = 6
 
 /**
  * 创建容器型项目的入参。
@@ -730,7 +733,7 @@ export interface AgentWorkspace {
   path: string
   /**
    * 是不是**worktree 项目**：从某个项目按分支拉出来的独立工作树，目录落在
-   * `<项目目录>/.worktree/<标识>`。侧栏把它嵌在父项目下（不再是平级项目）。
+   * `<工作树根目录>/<父项目 id>/<标识>`。侧栏把它嵌在父项目下。
    */
   isWorktree?: boolean
   /**
@@ -747,7 +750,7 @@ export interface AgentWorkspace {
    * 客户端**不用自己去查** —— 工作区清单本来就经 state ws 推快照，字段一变界面就跟着变。
    * 侧栏据此把图标标成 error 色并禁掉「往这个目录里放东西」的动作（新建会话等）。
    *
-   * `path` 为空的虚拟工作区（「任务」/「项目助手」）没有目录概念，**恒不置位**。
+   * `path` 为空的虚拟工作区（「任务」）没有目录概念，**恒不置位**。
    */
   dirMissing?: boolean
   /**
@@ -928,11 +931,64 @@ export interface TodoItem {
  */
 export type AgentStopReason = 'max-steps'
 
+/** 会话历史回溯：内置 Agent（含容器）和外部 ACP 分别授权。 */
+export interface HistoryMcpSettings {
+  builtin: boolean
+  acp: boolean
+  /** 只授权本轮自动交接区间。缺省授权本轮之前的历史。 */
+  incrementalOnly?: boolean
+}
+
+export interface HistoryEvidence {
+  messageId: string
+  role?: 'user' | 'assistant'
+  toolCallId?: string
+  toolName?: string
+  status?: 'success' | 'error' | 'pending'
+  text: string
+}
+
+export type HistoryAction = 'overview' | 'search' | 'read' | 'around' | 'tools' | 'tasks'
+export interface HistoryLookupUsage {
+  queries: number
+  characters: number
+  exhausted?: boolean
+  sources: { action: HistoryAction; messageId: string }[]
+}
+
+/** 仅保存用量和可定位的来源，不复制查询词和原文。offered 只表示已传给适配器。 */
+export interface HistoryReceipt extends HistoryLookupUsage {
+  status: 'disabled' | 'unsupported' | 'failed' | 'offered' | 'used' | 'empty' | 'revoked'
+  scope: 'builtin' | 'prior' | 'incremental'
+  messages?: number
+}
+
+export const HISTORY_QUERY_LIMIT = 8
+export const HISTORY_CHARACTER_LIMIT = 32_000
+
+/** 外部 Agent 的交接回执。仅用于展示，不属于模型历史或可重放指令。 */
+export type AgentHandoff =
+  | { mode: 'unconfirmed' }
+  | {
+      mode: 'initial' | 'incremental' | 'rebuilt'
+      delivery: 'native' | 'text'
+      /** 实际选入的来源消息数（含部分摘录）。 */
+      messages: number
+      todos?: number
+      truncated?: boolean
+      /** 有界的对话和状态摘录，不复制工具输入输出。 */
+      preview?: string
+    }
+
 /** Agent 聊天消息（与 AiChatMessage 同构，part 形状一致） */
 export interface AgentChatMessage {
   id: string
   /** 产生此消息的目标；只作来源标记，不进入模型上下文。 */
   agentTarget?: AgentTarget
+  handoff?: AgentHandoff
+  /** 旧版仅记录次数。 */
+  historyQueries?: number
+  historyReceipt?: HistoryReceipt
   role: 'user' | 'assistant'
   parts: AgentMessagePart[]
   createdAt: number
@@ -1057,6 +1113,14 @@ export interface QueuedMessage {
    * 与前台发送走同一条请求解析路径。
    */
   target?: AgentTarget
+  /** 与目标一起冻结，避免后续调档改变已排队的轮次。 */
+  acpOverrides?: {
+    modeId?: string
+    thoughtLevel?: string
+    configOptionValues?: Record<string, string | boolean>
+  }
+  reasoningEffort?: AiReasoningEffort | null
+  contextWindow?: number | null
 }
 
 /**
@@ -1316,6 +1380,15 @@ export interface AgentConversation {
   unifiedTimeline?: true
   acpBindings?: ConversationAcpBinding[]
   /**
+   * 这个会话**用过**哪些外部 ACP agent（`AcpAgentConfig.id`，按首次使用顺序去重）。
+   *
+   * 与 `acpBindings` 分开：bindings 是续接点账本（只在建立原生会话 / 切走时才有），
+   * 这份只服务于侧栏展示（右下角层叠图标），一轮 ACP 对话开跑就落一条，并按会话
+   * 持久化 —— 列表渲染不再遍历 `messages[].agentTarget`（历史越长扫得越慢）。
+   * 缺省 = 还没用过外部 agent（内置会话天然没有）。
+   */
+  acpAgentsUsed?: string[]
+  /**
    * 该会话使用的后端与选中项 —— **按会话独立**，创建 / 选择时显式落库；
    * 不存在「跟随工作区 / 跟随默认」的回退（未绑定的会话发不了对话轮，服务端 400）。
    * `configId` 的含义由 `backend` 决定：`builtin` 下是 `AiModelConfig.id`，
@@ -1391,10 +1464,16 @@ export interface AgentConversation {
    * （`DEFAULT_BROWSER_SETTINGS`，没有「全局默认」那一层了）。
    *
    * 开关关掉 = 这一轮不挂内置 `browser_*` 工具、也不追加提示词里的浏览器说明；
-   * 会话挂了 `playwright-mcp` 这类**同名**工具时，内置那一侧的 `browser_*` 会自动让位
-   * （见 `apps/server/src/server/chat-turn.ts`），不需要用户手动二选一。
+   * 会话挂了带浏览器工具的外部 MCP（如 `playwright-mcp`）时，内置的 `browser_*` 会整组
+   * 让位给外部（见 `apps/server/src/server/chat-turn.ts`），不需要用户手动二选一。
    */
   browserSettings?: BrowserSettings
+  /**
+   * 协作开关（按会话）：打开后该会话可把任务派给终端 CLI agent worker。
+   * 内置 Agent 挂 `worker_*` 工具；外部 ACP Agent 通过内置 `fizz-workers` MCP 获得同一组工具。
+   * 缺省 = 关。
+   */
+  collaborationEnabled?: boolean
   /**
    * 待发送队列：会话进行中用户继续发的消息排在这里，本轮正常结束由泵**依次自动发出**。
    *
@@ -1623,12 +1702,13 @@ export type AgentMessagePart =
  * - `empty`：跑完了但一个字都没吐（步数耗尽 / 模型空转）—— 父上下文拿到的是
  *   「子智能体没有产出可用结论」那句兜底文案；
  * - `failed`：抛了异常（详情只进服务端日志，**绝不进父上下文**，见 `subagents.ts`）；
- * - `aborted`：父轮被停止 / 应用退出，子 run 跟着停（两者 signal 取或）。
+ * - `aborted`：父轮被停止 / 应用退出，子 run 跟着停（两者 signal 取或）；
+ * - `background`：通过 `run_in_background` 或手动转后台进入后台任务表，父轮收尾不再中止它。
  *
  * 分这么细是因为用户要能回答「这次派活为什么没结论」：`empty` 和 `failed` 的排查方向
  * 完全不同（前者看步数与提示词，后者看日志）。
  */
-export type SubagentRunStatus = 'running' | 'done' | 'empty' | 'failed' | 'aborted'
+export type SubagentRunStatus = 'running' | 'done' | 'empty' | 'failed' | 'aborted' | 'background'
 
 /**
  * 一次子智能体（派活）的完整过程记录，挂在派活卡（`tool-call.delegation`）上、随消息落盘。
@@ -1652,16 +1732,20 @@ export interface SubagentDelegation {
   /** 子 agent 的完整过程（思考 / 工具调用 / 正文） */
   parts: AgentMessagePart[]
   status: SubagentRunStatus
+  /** 已在后台运行时对应的任务 id（界面用于展示运行态 / 定位后台任务） */
+  backgroundTaskId?: string
+  /** 后台收场时的结论正文（过程事件也会折叠进 parts；这一格保留给任务结果 / 旧数据兜底） */
+  result?: string
   startedAt: number
   /** 结束时间；`status === 'running'` 时没有 */
   endedAt?: number
 }
 
 /**
- * 派活工具（`agent-<id>`）交回父模型的**句柄**开头。
+ * 后台派活（`run_in_background: true` 或手动转后台）交回父模型的**句柄**开头。
  *
- * 派活是非阻塞的：工具结果只是「已派出 + taskId + 结论靠 `task_wait` 领」，结论**不在**
- * 这一格里。界面据此判断「这一格的输出不是结论」，别把一串 taskId 当子智能体结论渲染。
+ * 前台派活直接返回结论；后台派活的工具结果只是「已在后台运行 + taskId + 结论靠
+ * `task_wait` 领」，结论**不在**这一格里。界面据此判断「这一格的输出不是结论」。
  *
  * 常量放契约层是因为两端都要认它：`packages/agent` 造这句话，界面判断这句话。
  */
@@ -1677,6 +1761,12 @@ export const DELEGATION_HANDLE_PREFIX = '[Delegated: '
 export type DelegationStreamEvent =
   | { type: 'text-delta'; delta: string }
   | { type: 'reasoning-delta'; delta: string }
+  | {
+      type: 'tool-output-delta'
+      toolCallId: string
+      stream: 'stdout' | 'stderr'
+      delta: string
+    }
   | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
 
@@ -1750,6 +1840,16 @@ export type AgentStreamEvent =
       status: Exclude<SubagentRunStatus, 'running'>
       /** 子 run 自己跑了多久（毫秒；拿不到就不带） */
       durationMs?: number
+      /**
+       * 后台任务 id：转入后台时带（`status: 'background'`），后台收场时再带一次，
+       * 让派活卡在 `background → done` 后仍记得它对应哪条任务。
+       */
+      taskId?: string
+      /**
+       * 后台收场时的结论正文（旧数据 / 刷新兜底）：后台过程事件现在也逐帧推送并折叠进
+       * `delegation.parts`，正常完成时正文已经在 `parts` 里，这一格仍保留给任务结果与兼容。
+       */
+      result?: string
     }
   | {
       /**
@@ -1844,6 +1944,8 @@ export type AgentStreamEvent =
   | {
       type: 'finish'
       finishReason: string
+      handoff?: AgentHandoff
+      historyReceipt?: HistoryReceipt
       usage?: TurnUsage
       durationMs?: number
       /**
@@ -2069,6 +2171,37 @@ export interface ConversationQueueChangedEvent {
   conversationId: string
 }
 
+/**
+ * 后台子智能体已落定（完成 / 空结论 / 失败 / 被取消）。
+ *
+ * 后台任务活在所属轮次之后：那一刻 SSE 流已经收掉、助手消息也已落盘，所以由服务端
+ * 直接回写会话消息，再广播这条事件让在线客户端同步派活卡的状态与结论。
+ */
+export interface ConversationSubagentSettledEvent {
+  type: 'conversation:subagent-settled'
+  conversationId: string
+  toolCallId: string
+  status: Exclude<SubagentRunStatus, 'running' | 'background'>
+  /** 结论正文（正常完成时带） */
+  result?: string
+  taskId?: string
+  durationMs?: number
+  endedAt: number
+}
+
+/**
+ * 后台子智能体的过程事件（轮次已落盘后继续运行的那一段）。
+ *
+ * 与 SSE 里的 `subagent-event` 同形：客户端折叠进派活卡 `delegation.parts`，子智能体页面
+ * 实时追加过程输出。服务端同时批写进已落盘的派活卡，刷新后过程仍在。
+ */
+export interface ConversationSubagentEvent {
+  type: 'conversation:subagent-event'
+  conversationId: string
+  toolCallId: string
+  event: DelegationStreamEvent
+}
+
 /** 一个工具调用在等用户点头（内置工具审批与 ACP 权限共用） */
 export interface ConversationConfirmEvent extends ConversationEventBase {
   type: 'conversation:confirm'
@@ -2121,17 +2254,67 @@ export interface BackgroundTasksChangedEvent {
   type: 'backgroundTasks:changed'
 }
 
+/**
+ * SSH 连接碰到一台还没信任的主机，服务端在验证阶段发出的确认请求。
+ *
+ * 走全局状态 WS 广播（`emitServerEvent`）到所有端，用户在对话框里点「拒绝 / 仅本次运行 /
+ * 永久信任并保存」后，经 `POST /api/ssh/host-key-check` 把答复送回服务端解铃。
+ *
+ * 指纹只用于**展示**，权威比对在服务端用原始 host key 做；别拿这里的字段当比对真源。
+ */
+export interface SshHostKeyCheckEvent {
+  type: 'ssh:host-key-check'
+  /** 待决请求的 id，答复时原样带回 */
+  id: string
+  host: string
+  port: number
+  /** `SHA256:<base64 无填充>`，仅展示 */
+  fingerprint: string
+  /** 密钥算法（如 `ssh-ed25519`），仅展示 */
+  algorithm: string
+  /** 跳板链里标注「第 N/M 跳：user@host」，单跳为空 */
+  hopLabel?: string
+  /** 用户决策的截止时间（epoch ms）；超过则服务端按拒绝处理 */
+  expiresAt?: number
+}
+
+/** 主机密钥确认有了答复（用户点的 / 别的标签页点的 / 超时自动拒的都算），各端据此关闭对话框 */
+export interface SshHostKeyCheckResolvedEvent {
+  type: 'ssh:host-key-check-resolved'
+  id: string
+  approved: boolean
+  reason?: 'rejected' | 'timeout' | 'mismatch' | 'cancelled'
+}
+
+/**
+ * 外部 Agent 经 `fizz-browser` MCP 成功执行一次浏览器工具。
+ *
+ * 为什么不由前端监听 SSE `tool-result` 的工具名：外部 ACP Agent（如 CodeBuddy）
+ * 可能把 MCP 调用包装成 `DeferExecuteTool`，真实工具名只藏在入参里，前端按顶层
+ * 工具名判定会漏掉。服务端在 `browser-mcp.ts` 真正执行成功后直接广播这条事件，
+ * 前端据此自动挂出对应会话的浏览器面板（外壳仍有会话 / 开关 / 已安装三道闸）。
+ */
+export interface BrowserActiveEvent {
+  type: 'browser:active'
+  conversationId: string
+}
+
 /** 全局状态 WS 上广播的瞬时事件（生产方：`lib/server/state.ts` 的 `emitServerEvent`） */
 export type ServerEvent =
   | ConversationStartedEvent
   | ConversationFinishedEvent
   | ConversationQueueChangedEvent
+  | ConversationSubagentEvent
+  | ConversationSubagentSettledEvent
   | ConversationConfirmEvent
   | ConversationConfirmResolvedEvent
   | ConversationFollowupEvent
   | ConversationFollowupResolvedEvent
   | ContainerFilesChangedEvent
   | BackgroundTasksChangedEvent
+  | SshHostKeyCheckEvent
+  | SshHostKeyCheckResolvedEvent
+  | BrowserActiveEvent
 
 // ============================================================================
 // 定时任务

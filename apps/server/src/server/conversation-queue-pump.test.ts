@@ -21,7 +21,7 @@ function harness(initial: ConversationQueueState) {
       state = { ...state, pausedReason: 'failed' }
     })
   }
-  const startTurn = vi.fn(async (_input: Pick<ChatRequest, 'conversationId' | 'text' | 'files' | 'assistantMessageId' | 'backend' | 'configId' | 'modelId'>): Promise<{ ok: true } | { ok: false; status: number; message: string }> => ({
+  const startTurn = vi.fn(async (_input: Pick<ChatRequest, 'conversationId' | 'text' | 'files' | 'assistantMessageId' | 'backend' | 'configId' | 'modelId' | 'acpOverrides' | 'reasoningEffort' | 'contextWindow'>): Promise<{ ok: true } | { ok: false; status: number; message: string }> => ({
     ok: true
   }))
   const onQueueChanged = vi.fn()
@@ -79,6 +79,14 @@ describe('服务端队列派发', () => {
       configId: 'cfg-new',
       modelId: 'model-new'
     })
+  })
+
+  it('派发预选外部 Agent 时保留模式、思考档和显式关闭的开关', async () => {
+    const acpOverrides = { modeId: 'plan', thoughtLevel: 'high', configOptionValues: { multitask: false } }
+    const target = { backend: 'acp', configId: 'new', modelId: 'm' } as const
+    const f = harness({ items: [{ id: 'q', text: 'next', createdAt: 1, target, acpOverrides }], paused: false, pausedReason: null })
+    await dispatchConversationQueue(CONVERSATION_ID, {}, f.deps)
+    expect(f.startTurn.mock.calls[0][0]).toMatchObject({ ...target, acpOverrides })
   })
 
   it('队首没有模型目标时不传模型字段，保持落盘行为', async () => {

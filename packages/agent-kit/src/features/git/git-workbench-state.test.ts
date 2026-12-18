@@ -1,0 +1,57 @@
+/** 防回归：工作台选择在文件消失时自动落到相邻文件，提交图跨页保留父节点 lane。 */
+import { describe, expect, it } from 'vitest'
+import type { GitCommit } from '@fizz/git'
+import { gitGraphRows, reconcileGitPreview } from './git-workbench-state'
+
+describe('reconcileGitPreview', () => {
+  const changes = [
+    { path: 'a.ts', index: '.', worktree: 'M' },
+    { path: 'b.ts', index: '?', worktree: '?' }
+  ]
+  it('当前文件不在对应分组时选中第一个候选并重算标志', () => {
+    expect(reconcileGitPreview({ kind: 'local', path: 'gone.ts', staged: false, untracked: true, openPath: 'x' }, changes))
+      .toEqual({ kind: 'local', path: 'a.ts', staged: false, deleted: false, untracked: false, openPath: undefined })
+  })
+  it('还有文件时保留选择，没有匹配项时清空', () => {
+    const target = { kind: 'local' as const, path: 'a.ts', staged: false }
+    expect(reconcileGitPreview(target, changes)).toBe(target)
+    expect(reconcileGitPreview(target, [{ path: 'a.ts', index: 'M', worktree: '.' }])).toBeNull()
+    expect(reconcileGitPreview({ kind: 'conflict', path: 'a.ts' }, changes)).toEqual({ kind: 'conflict', path: 'a.ts' })
+  })
+})
+
+describe('gitGraphRows', () => {
+  it('合并提交把多个父节点放进不同 lane，后续页继续已有父节点', () => {
+    const commit = (hash: string, parents: string[]): GitCommit => ({
+      hash, short: hash.slice(0, 4), subject: hash, author: 'a', date: '2026-01-01'
+    , parents })
+    const rows = gitGraphRows([
+      commit('c', ['a', 'b']),
+      commit('a', ['root']),
+      commit('b', ['root'])
+    ])
+    expect(rows[0]).toMatchObject({ lane: 0, after: ['a', 'b'] })
+    expect(rows[1]).toMatchObject({ lane: 0 })
+    expect(rows[2]).toMatchObject({ lane: 1 })
+    expect(rows[2].after).toEqual(['root'])
+  })
+  it('同一分支线颜色稳定，合并的另一侧父节点分配不同颜色', () => {
+    const commit = (hash: string, parents: string[]): GitCommit => ({
+      hash, short: hash.slice(0, 4), subject: hash, author: 'a', date: '2026-01-01'
+    , parents })
+    const rows = gitGraphRows([
+      commit('c', ['a', 'b']),
+      commit('a', ['root']),
+      commit('b', ['root'])
+    ])
+    // c 的第一父节点 a 沿用 c 的颜色 0，合并另一侧 b 拿新颜色 1
+    expect(rows[0].beforeColors).toEqual([0])
+    expect(rows[0].afterColors).toEqual([0, 1])
+    // a 线始终是 0；b 在下一行出现时仍是自己的 1
+    expect(rows[1].beforeColors).toEqual([0, 1])
+    expect(rows[1].afterColors).toEqual([0, 1])
+    expect(rows[2].beforeColors).toEqual([0, 1])
+    // b 合回 root（已在线上的 0 号颜色）后，只剩一条线
+    expect(rows[2].afterColors).toEqual([0])
+  })
+})

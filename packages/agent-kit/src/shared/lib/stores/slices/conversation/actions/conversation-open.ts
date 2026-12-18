@@ -80,6 +80,7 @@ export function createConversationOpenActions(
             chatTarget: preferredTarget(),
             mcpServerIds: [],
             browserSettings: null,
+            collaborationEnabled: null,
             reasoningEffort: null,
           },
           draftAcp: null,

@@ -7,3 +7,6 @@
  */
 export * from './types'
 export * from './mcp'
+export * from './oauth'
+export * from './history-server'
+export * from './hosted-server'

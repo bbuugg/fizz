@@ -1,6 +1,5 @@
 /**
  * 目录浏览 / 建目录的路由壳:逻辑在 `lib/server/projects.ts`
- * (与 AI 工具 `list_dirs` / `create_project` 共用同一套校验)。
  */
 import type { FsMkdirInput } from '@fizz/contracts/agent-api'
 import { listDirs, mkdirIn, projectError } from '@/lib/server/projects'

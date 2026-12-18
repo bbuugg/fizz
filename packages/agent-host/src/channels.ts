@@ -28,6 +28,8 @@ export const AGENT_IPC = {
    * 入参是**原始 PNG 字节**，渲染端不做 base64，结构化克隆直接传 Uint8Array。
    */
   copyImage: 'agent:clipboard:copyImage',
+  /** 把纯文本写进系统剪贴板（主进程 `clipboard.writeText`）：异步复制不依赖用户手势 */
+  copyText: 'agent:clipboard:copyText',
   /** 本机 PTY 终端（桌面端工作区内嵌终端用；web 走服务端 WS，不经 IPC） */
   ptyOpen: 'agent:pty:open',
   ptyWrite: 'agent:pty:write',
@@ -282,6 +284,8 @@ export interface AgentTransportBridge {
    * 渲染端写 image/png 不可靠，图片查看器的「复制图片」走这条。
    */
   copyImage(png: Uint8Array): Promise<{ ok: boolean; error?: string }>
+  /** 把纯文本写进系统剪贴板（主进程 `clipboard.writeText`），失败返回 error */
+  copyText(text: string): Promise<{ ok: boolean; error?: string }>
   /** 打开一条 WebSocket（主进程侧建连；失败返回 error） */
   openWs(input: WsOpenRequest): Promise<WsOpenResult>
   /** 发一帧上行 */

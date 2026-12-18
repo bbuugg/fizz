@@ -5,7 +5,6 @@ import { ColorPickerField } from '@fizz/ui/color-picker-field'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle
@@ -15,7 +14,10 @@ import { Slider } from '@fizz/ui/slider'
 import { Button } from '@fizz/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import {
+  COLOR_THEMES,
   DEFAULT_THEME_BACKGROUND,
+  TAB_STYLES,
+  type TabStyle,
   THEME_TEXTURES,
   THEME_VAR_GROUPS,
   clampThemeNumber,
@@ -54,6 +56,8 @@ const groupsOf = (tab: ThemeEditorTab): ThemeVarGroup[] =>
 
 export interface ThemeEditorProps {
   theme: CustomColorTheme
+  /** 内置主题：名称不可改，且支持恢复 `themes.css` 原始配置 */
+  builtin?: boolean
   /** 这套主题当前的背景（与颜色变量一样，是主题的一部分） */
   background: ThemeBackground
   onClose: () => void
@@ -61,7 +65,8 @@ export interface ThemeEditorProps {
   onSave: (patch: {
     name: string
     radius: number
-    texture: ThemeTexture
+    texture?: ThemeTexture
+    tabStyle: TabStyle
     vars: Record<ThemeModeKey, ThemeVars>
   }) => boolean
   /** 背景**即时写盘**（上传时就落了盘，没法当草稿回滚）；返回 false = 配额满 */
@@ -69,19 +74,22 @@ export interface ThemeEditorProps {
 }
 
 /**
- * 自定义主题编辑器：**6 个页签**（颜色 / 字体 / 尺度 / 质感 / 代码 / 背景），亮暗各一份草稿。
+ * 主题编辑器（内置 / 自定义共用）：**6 个页签**（颜色 / 字体 / 尺度 / 质感 / 代码 / 背景），
+ * 亮暗各一份草稿。
  *
  * 编辑的是草稿（`draft`），保存才写盘 —— 否则每拖一下滑块都在 localStorage 里重写一份
- * 带 base64 背景图的配置，输入框会卡。
+ * 带 base64 背景图的配置，输入框会卡。保存后由调用方按主题 id 写进自定义主题自身或
+ * 内置主题的覆盖层（`updateTheme`），**不会**派生新主题。
  *
  * 圆角 / 纹理这类**不在变量表里**的字段（`CustomColorTheme.radius` / `.texture`）在
- * 尺度 / 质感页签里编辑，保存时与 `vars` 一起交给 `updateCustom`。
+ * 尺度 / 质感页签里编辑，保存时与 `vars` 一起交给 `updateTheme`。
  *
  * 背景是例外：选了素材就已经落盘（图片进 localStorage、视频进 IndexedDB），没法当草稿
  * 回滚，所以背景页签**即时生效**，点「取消」不会撤回。
  */
 export function ThemeEditor({
   theme,
+  builtin = false,
   background,
   onClose,
   onSave,
@@ -92,6 +100,7 @@ export function ThemeEditor({
   const [name, setName] = useState(theme.name)
   const [radius, setRadius] = useState(theme.radius)
   const [texture, setTexture] = useState<ThemeTexture>(theme.texture)
+  const [tabStyle, setTabStyle] = useState<TabStyle>(theme.tabStyle ?? 'line')
   const [vars, setVars] = useState<Record<ThemeModeKey, ThemeVars>>({
     light: { ...theme.vars.light },
     dark: { ...theme.vars.dark }
@@ -104,8 +113,9 @@ export function ThemeEditor({
   }
 
   /**
-   * 把当前页签涉及的变量恢复成默认主题的同名值（`readThemeVars` 从 CSS 读，
-   * 不在 TS 里抄色板）。不在「默认主题」变量表里的键删掉，让 :root 兜底。
+   * 把当前页签涉及的变量恢复成默认值的同名项（`readThemeVars` 从 CSS 读，不在 TS 里抄色板）。
+   * 内置主题回到**自己**的原始配置（例如海雾回到海雾的色彩 / 圆角 / 纹理 / 标签样式）；
+   * 自定义主题回到默认主题的原始配置。不在默认变量表里的键删掉，让 :root 兜底。
    */
   const handleResetTab = (): void => {
     if (tab === 'background') {
@@ -114,7 +124,10 @@ export function ThemeEditor({
       }
       return
     }
-    const defaults = readThemeVars('default', mode).vars
+    const origin = readThemeVars(builtin ? theme.id : 'default', mode, {
+      ignoreOverrides: true
+    })
+    const defaults = origin.vars
     const next: ThemeVars = { ...vars[mode] }
     for (const group of groupsOf(tab)) {
       for (const spec of group.vars) {
@@ -124,12 +137,27 @@ export function ThemeEditor({
       }
     }
     setVars((current) => ({ ...current, [mode]: next }))
-    if (tab === 'scale') setRadius(0.875)
-    if (tab === 'texture') setTexture('none')
+    if (tab === 'scale') setRadius(builtin ? origin.radius : 0.875)
+    if (tab === 'texture') {
+      if (builtin) {
+        setTexture(origin.texture)
+        setTabStyle(COLOR_THEMES.find((option) => option.id === theme.id)?.tabStyle ?? 'line')
+      } else {
+        setTexture('none')
+        setTabStyle('line')
+      }
+    }
   }
 
   const handleSave = (): void => {
-    const ok = onSave({ name: name.trim() || tr('自定义主题'), radius, texture, vars })
+    const ok = onSave({
+      name: name.trim() || (builtin ? theme.name : tr('自定义主题')),
+      radius,
+      // 没动过纹理就不提交：内置主题保留 CSS 里按明暗区分的原始纹理
+      texture: texture === theme.texture ? undefined : texture,
+      tabStyle,
+      vars
+    })
     if (ok) onClose()
     else setError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
   }
@@ -149,13 +177,17 @@ export function ThemeEditor({
 
         <div className="space-y-4 px-5">
           <div className="flex items-center gap-3">
-            <Input
-              variant="muted"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              aria-label={tr('主题名称')}
-              className="h-9 max-w-56"
-            />
+            {builtin ? (
+              <span className="min-w-0 truncate text-sm font-medium">{theme.name}</span>
+            ) : (
+              <Input
+                variant="muted"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                aria-label={tr('主题名称')}
+                className="h-9 max-w-56"
+              />
+            )}
             <Segmented
               ariaLabel={tr('明暗')}
               value={mode}
@@ -171,9 +203,9 @@ export function ThemeEditor({
           className="min-h-0 flex-1 gap-0"
         >
           <div className="flex items-center px-5 py-2">
-            <TabsList variant="line">
+            <TabsList variant="line" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
               {TABS.map((item) => (
-                <TabsTrigger key={item.value} value={item.value}>
+                <TabsTrigger key={item.value} value={item.value} className="h-7 flex-auto">
                   {tr(item.label)}
                 </TabsTrigger>
               ))}
@@ -272,6 +304,11 @@ export function ThemeEditor({
 
             <TabsContent value="texture" className="mt-0 space-y-4">
               <section className="space-y-2">
+                <h4 className="text-xs font-medium text-muted-foreground">{tr('标签样式')}</h4>
+                <Segmented ariaLabel={tr('标签样式')} value={tabStyle} onChange={setTabStyle} options={TAB_STYLES} />
+                <p className="text-xs text-muted-foreground">{tr('外观中的标签样式设为「跟随主题」时生效。')}</p>
+              </section>
+              <section className="space-y-2">
                 <NumberRow
                   label={tr('阴影强度')}
                   specName="--fizz-shadow-alpha"
@@ -333,10 +370,12 @@ export function ThemeEditor({
           圆角被切。把负边距归零、自己给 `px-5 py-4`，形状与 `HostDialog` 一致。
         */}
         <DialogFooter className="mx-0 mb-0 shrink-0 items-center px-5 py-4">
-          <Button variant="ghost" size="sm" className="mr-auto" onClick={handleResetTab}>
-            {tab === 'background' ? tr('清除背景') : tr('恢复默认')}
-          </Button>
-          {error && <p className="mr-auto text-xs text-destructive">{error}</p>}
+          <div className="mr-auto flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={handleResetTab}>
+              {tab === 'background' ? tr('清除背景') : tr('恢复默认')}
+            </Button>
+            {error && <p className="text-xs text-destructive">{error}</p>}
+          </div>
           <Button size="sm" onClick={handleSave}>
             {tr('保存')}
           </Button>
@@ -360,7 +399,7 @@ function ColorGroup({
   return (
     <section className="mb-4 last:mb-0">
       <h4 className="mb-2 text-xs font-medium text-muted-foreground">{tr(group.label)}</h4>
-      <div className="grid gap-1.5 @md:grid-cols-2 @2xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-1.5 @md:grid-cols-2 @2xl:grid-cols-3">
         {group.vars.map((spec) => (
           <div
             key={spec.name}

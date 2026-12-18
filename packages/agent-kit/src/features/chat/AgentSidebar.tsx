@@ -166,6 +166,7 @@ import { DeleteConversationDialog } from "@fizz/agent-kit/features/chat/DeleteCo
 import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { ConversationRowIcon } from "@fizz/agent-kit/features/chat/ConversationRowIcon";
+import { ConversationAcpAgentStack } from "@fizz/agent-kit/features/chat/ConversationAcpAgentStack";
 import { ConversationActivityWave } from "@fizz/agent-kit/features/chat/ConversationActivityWave";
 import { ConversationHoverCard } from "@fizz/agent-kit/features/chat/ConversationHoverCard";
 import { conversationRowMeta } from "@fizz/agent-kit/features/chat/conversation-row-meta";
@@ -948,6 +949,21 @@ export function AgentSidebar({
     const acpAgent = isAcp
       ? app.acpAgents.find((a) => a.id === conversation.configId)
       : undefined;
+    /**
+     * 这个会话用过的外部 ACP agent（持久化字段，不遍历消息）：右下角层叠展示。
+     * 当前选中的外部 agent 若还没开跑过，也补进展示（末尾 = 最右），免得切换后图标消失。
+     * 只有 1 个时仍走原来的右下角身份图标，≥2 个才换成层叠图标。
+     */
+    const acpAgentsUsed = conversation.acpAgentsUsed ?? [];
+    const acpAgentsShown =
+      acpAgentsUsed.length === 0
+        ? acpAgentsUsed
+        : isAcp &&
+            conversation.configId &&
+            !acpAgentsUsed.includes(conversation.configId)
+          ? [...acpAgentsUsed, conversation.configId]
+          : acpAgentsUsed;
+    const showAcpAgentStack = acpAgentsShown.length > 1;
     /** 与错误重试 / 标签刷新共享恢复状态，避免不同入口交叉重连。 */
     const recoveryPhase = recoveringConversations[conversation.id];
     const reloading = !!recoveryPhase;
@@ -1156,11 +1172,104 @@ export function AgentSidebar({
                             <span className="truncate">{projectLabel}</span>
                           </span>
                         )}
-                        <span className="ml-auto inline-flex h-4 min-w-8 shrink-0 items-center justify-end text-[0.6875rem] tabular-nums">
-                          {running ? (
-                            <ConversationActivityWave />
-                          ) : (
-                            relativeTime(conversation.updatedAt, Date.now(), t)
+                        {/*
+                          时间位：平时显示相对时间（运行中换成脑电波）；悬停整行或键盘聚焦时
+                          **原地换成**置顶 / 归档按钮（与归档行「时间 → 取消归档」同一套做法，
+                          不多占一格、不把项目名挤短）。
+                          置顶钮在左、归档钮在右。置顶钮钉住时仍贴最右缘（兼作标记），此时时间
+                          左移让出 16px；悬停 / 聚焦时整组左移一格，归档钮在置顶钮右侧淡入。
+                        */}
+                        <span
+                          className={cn(
+                            "relative ml-auto flex h-4 min-w-8 shrink-0 items-center justify-end text-[0.6875rem] tabular-nums",
+                            // 置顶钮常显占右缘 16px；给时间留出左侧空隙，别压在图标下面。
+                            conversation.pinnedAt && "pr-5",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "inline-flex items-center justify-end transition-opacity",
+                              // 改名时没有可换的按钮，时间别消失；focus-visible 口径同归档行，
+                              // 鼠标点完行内按钮不会把时间一直藏着。
+                              !renaming &&
+                                "[@media(hover:hover)]:group-hover/row:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]/row:opacity-0",
+                            )}
+                          >
+                            {running ? (
+                              <ConversationActivityWave />
+                            ) : (
+                              relativeTime(conversation.updatedAt, Date.now(), t)
+                            )}
+                          </span>
+                          {renaming ? null : (
+                            <span
+                              className={cn(
+                                "absolute inset-y-0 flex items-center gap-1 transition-[right]",
+                                // 置顶钮常显时贴最右缘；悬停 / 键盘聚焦时整组左移 20px，
+                                // 把右缘让给淡入的归档钮（时间此时已淡出，不会打架）。
+                                conversation.pinnedAt
+                                  ? "-right-5 group-hover/row:right-0 group-has-[:focus-visible]/row:right-0"
+                                  : "right-0",
+                              )}
+                            >
+                              {/* 置顶钮在左、归档钮在右。 */}
+                              <button
+                                type="button"
+                                aria-label={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
+                                aria-pressed={!!conversation.pinnedAt}
+                                title={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(null);
+                                  void app.pinConversation(
+                                    conversation.id,
+                                    !conversation.pinnedAt,
+                                  );
+                                }}
+                                className={cn(
+                                  // 与归档钮**同一个盒子**：外框 20px（`size-5` + `p-0.5`），
+                                  // 再用 `-m-0.5` 把布局占位收成 16px。
+                                  // 不复用 `ROW_ACTION_CLASS`：它带触摸端的 `p-1.5`，会把 14px
+                                  // 图标顶出盒子（这一颗不在触摸端隐藏，钉住时常显）。
+                                  "flex size-5 -m-0.5 shrink-0 items-center justify-center rounded p-0.5 text-muted-foreground transition-[background-color,color,opacity] hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  // 钉住 = 一直可见（兼作标记）；没钉 = 只有 hover / 聚焦才浮现，
+                                  // 触摸端没有 hover，统一收进长按菜单（与归档那颗同一个口径）。
+                                  conversation.pinnedAt
+                                    ? "text-foreground"
+                                    : cn(
+                                        ROW_ACTION_REVEAL_CLASS,
+                                        "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto [@media(hover:none)]:hidden",
+                                      ),
+                                )}
+                              >
+                                <Pin
+                                  className={cn(
+                                    "size-3.5 shrink-0",
+                                    conversation.pinnedAt && "fill-current",
+                                  )}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={t("归档会话")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(null);
+                                  void app.archiveConversation(conversation.id, true);
+                                }}
+                                className={cn(
+                                  ROW_ACTION_CLASS,
+                                  ROW_ACTION_REVEAL_CLASS,
+                                  "flex size-5 -m-0.5 shrink-0 items-center justify-center",
+                                  "[@media(hover:none)]:hidden",
+                                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                  // 平时必须 `pointer-events-none`：隐形按钮不能挡住「点行打开会话」。
+                                  "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto",
+                                )}
+                              >
+                                <Archive className="size-3.5 shrink-0" />
+                              </button>
+                            </span>
                           )}
                         </span>
                       </div>
@@ -1209,110 +1318,27 @@ export function AgentSidebar({
                             {rowMeta.text}
                           </span>
                         </span>
-                         {/* 行尾动作区：置顶 + 类型 / 等待状态图标槽，运行中的脑电波在上方时间位。 */}
+                        {/* 行尾：类型 / 等待状态图标槽 + 用过的外部 ACP agent 层叠条；置顶 / 归档在时间位。 */}
                         <span className="ml-auto flex shrink-0 items-center gap-2">
-                          {/*
-                            置顶位**常驻定宽**（16px，空着也占位）：钉住的常显（兼作「这条被
-                            置顶了」的标记，图标用实心），没钉的只在 hover / 聚焦时才浮现。
-                            不留「hover 才撑宽」的写法 —— 那会让同一行的分支名在指针移进移出时
-                            左右跳（行里唯一会变宽的就是这一格）。
-
-                            ⚠️ 只出现在**时间线**这一支：已归档行是两行版式、也没这个动作
-                            （归档区按归档时间排，置顶对它是无意义的排序）。
-
-                            改名时**留空格子**（`invisible`）而不是不渲染：这一格是定宽的，
-                            少一格会让分支名在改名开始时左右跳一下。
-                          */}
-                          <button
-                            type="button"
-                            aria-label={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
-                            aria-pressed={!!conversation.pinnedAt}
-                            title={conversation.pinnedAt ? t("取消置顶") : t("置顶")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRenamingId(null);
-                              void app.pinConversation(
-                                conversation.id,
-                                !conversation.pinnedAt,
-                              );
-                            }}
-                            className={cn(
-                              // 与右侧归档钮**同一个盒子**：外框 20px（`size-5` + `p-0.5`），
-                              // 再用 `-m-0.5` 把布局占位收成 16px —— 定宽格不会被撑宽，
-                              // hover 底色 / 可点面积 / 图标到边的距离两颗按钮才会一致。
-                              // 不复用 `ROW_ACTION_CLASS`：它带触摸端的 `p-1.5`，会把 14px
-                              // 图标顶出盒子（这一颗不在触摸端隐藏，钉住时常显）。
-                              "flex size-5 -m-0.5 shrink-0 items-center justify-center rounded p-0.5 text-muted-foreground transition-[background-color,color,opacity] hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                              // 钉住 = 一直可见（兼作标记）；没钉 = 只有 hover / 聚焦才浮现，
-                              // 触摸端没有 hover，统一收进长按菜单（与归档那颗同一个口径）。
-                              conversation.pinnedAt
-                                ? "text-foreground"
-                                : cn(
-                                    ROW_ACTION_REVEAL_CLASS,
-                                    "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto [@media(hover:none)]:hidden",
-                                  ),
-                              renaming && "invisible",
-                            )}
-                          >
-                            <Pin
-                              className={cn(
-                                "size-3.5 shrink-0",
-                                conversation.pinnedAt && "fill-current",
-                              )}
+                          <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                            <ConversationRowIcon
+                              backend={conversation.backend}
+                              acpCommand={acpAgent?.command}
+                              acpPreset={acpAgent?.preset}
+                              waiting={waiting}
+                              running={running}
+                              showRunningIndicator={false}
+                              showAcpIdentity={!showAcpAgentStack}
+                              loading={busyText !== null}
+                              loadingLabel={busyText ?? undefined}
                             />
-                          </button>
-                          <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-                            {/* 常态是类型 / 运行态图标；hover 整行时**原位换成归档按钮** ——
-                                不再用「给浮层让位」把标题挤短，也不额外占一格。
-
-                                ⚠️ 键盘焦点必须用 `:focus-visible`，**不是** `focus-within`：
-                                Windows 上鼠标点一下行内任何按钮（置顶 / 项目徽标 / 归档）都会
-                                让那颗按钮拿到焦点，`focus-within` 于是把图标一直藏着 —— 指针
-                                移开以后那颗 agent 标识就「没了」（2026-12 用户报的就是这个）。
-                                `focus-visible` 只在键盘导航时命中，鼠标点完图标照旧回来。 */}
-                            <span
-                              className={cn(
-                                "absolute inset-0 flex items-center justify-center transition-opacity",
-                                // 改名时没有按钮可换，图标就别消失（否则 hover 一下图标位空着）
-                                !renaming &&
-                                  "[@media(hover:hover)]:group-hover/row:opacity-0 [@media(hover:hover)]:group-has-[:focus-visible]/row:opacity-0",
-                              )}
-                            >
-                              <ConversationRowIcon
-                                backend={conversation.backend}
-                                acpCommand={acpAgent?.command}
-                                acpPreset={acpAgent?.preset}
-                                waiting={waiting}
-                                running={running}
-                                showRunningIndicator={false}
-                                loading={busyText !== null}
-                                loadingLabel={busyText ?? undefined}
-                              />
-                            </span>
-                            {renaming ? null : (
-                              <button
-                                type="button"
-                                aria-label={t("归档会话")}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setRenamingId(null);
-                                  void app.archiveConversation(conversation.id, true);
-                                }}
-                                className={cn(
-                                  ROW_ACTION_CLASS,
-                                  ROW_ACTION_REVEAL_CLASS,
-                                  // `-inset-0.5`：可点面积比 16px 的图标位略大一圈，仍在行的 padding 内。
-                                  // 平时必须 `pointer-events-none`：隐形按钮不能挡住「点行打开会话」。
-                                  "absolute -inset-0.5 flex items-center justify-center",
-                                  "[@media(hover:none)]:hidden",
-                                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                  "pointer-events-none group-hover/row:pointer-events-auto focus-visible:pointer-events-auto",
-                                )}
-                              >
-                                <Archive className="size-3.5 shrink-0" />
-                              </button>
-                            )}
                           </span>
+                          {showAcpAgentStack ? (
+                            <ConversationAcpAgentStack
+                              agentIds={acpAgentsShown}
+                              agents={app.acpAgents}
+                            />
+                          ) : null}
                         </span>
                       </div>
                     </div>
@@ -1531,7 +1557,7 @@ export function AgentSidebar({
           的来源）。文字 / 图标仍落在 16px：靠 `SearchField` 壳自己的 `px-2.5` 和按钮
           的 24px 方块居中，别在这里补 `px-2`。
         */
-        <div className="mb-2 flex h-9 shrink-0 items-center gap-1.5">
+        <div className="mb-1 flex h-9 shrink-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <SearchField
               size="xs"

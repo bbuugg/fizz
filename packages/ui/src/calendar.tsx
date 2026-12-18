@@ -12,6 +12,8 @@ import {
 import { Button, buttonVariants } from "./button"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react"
 
+const defaultClassNames = getDefaultClassNames()
+
 function Calendar({
   className,
   classNames,
@@ -25,25 +27,68 @@ function Calendar({
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
 }) {
-  const defaultClassNames = getDefaultClassNames()
+  /*
+   * DayPicker 把 `components` / `classNames` / `formatters` 当作 memo 依赖：每次渲染都传新对象，
+   * dateLib / days 会整体重算，`components.DayButton` 也换了函数身份 → 所有日期按钮被卸载重挂。
+   * 重挂后「聚焦日」的自动聚焦 effect 会再次 `focus()`；焦点事件即使来自 Portal 也会沿 React 树
+   * 冒泡到上层 `onFocusCapture`（如侧栏内容槽的选中标签），父级一重渲就形成
+   * 「重渲 → 按钮重挂 → focus → 重渲」的无限更新循环。这里把三者按真实依赖记忆化，避免重挂。
+   */
+  const mergedFormatters = React.useMemo(
+    () => ({
+      formatMonthDropdown: (date: Date) =>
+        date.toLocaleString(locale?.code, { month: "short" }),
+      ...formatters,
+    }),
+    [locale?.code, formatters]
+  )
+  const mergedComponents = React.useMemo(
+    () => ({
+      Root: ({ className, rootRef, ...rootProps }: React.ComponentProps<"div"> & { rootRef?: React.Ref<HTMLDivElement> }) => {
+        return (
+          <div
+            data-slot="calendar"
+            ref={rootRef}
+            className={cn(className)}
+            {...rootProps}
+          />
+        )
+      },
+      Chevron: ({ className, orientation, ...chevronProps }: { className?: string; orientation?: "up" | "down" | "left" | "right" } & React.SVGProps<SVGSVGElement>) => {
+        if (orientation === "left") {
+          return (
+            <ChevronLeftIcon className={cn("size-4", className)} {...chevronProps} />
+          )
+        }
 
-  return (
-    <DayPicker
-      showOutsideDays={showOutsideDays}
-      className={cn(
-        "group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent",
-        String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
-        String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
-        className
-      )}
-      captionLayout={captionLayout}
-      locale={locale}
-      formatters={{
-        formatMonthDropdown: (date) =>
-          date.toLocaleString(locale?.code, { month: "short" }),
-        ...formatters,
-      }}
-      classNames={{
+        if (orientation === "right") {
+          return (
+            <ChevronRightIcon className={cn("size-4", className)} {...chevronProps} />
+          )
+        }
+
+        return (
+          <ChevronDownIcon className={cn("size-4", className)} {...chevronProps} />
+        )
+      },
+      DayButton: ({ ...dayProps }: React.ComponentProps<typeof DayButton>) => (
+        <CalendarDayButton locale={locale} {...dayProps} />
+      ),
+      WeekNumber: ({ children, ...weekProps }: React.ComponentProps<"td">) => {
+        return (
+          <td {...weekProps}>
+            <div className="flex size-(--cell-size) items-center justify-center text-center">
+              {children}
+            </div>
+          </td>
+        )
+      },
+      ...components,
+    }),
+    [locale, components]
+  )
+  const mergedClassNames = React.useMemo(
+    () => ({
         root: cn("w-fit", defaultClassNames.root),
         months: cn(
           "relative flex flex-col gap-4 md:flex-row",
@@ -132,49 +177,24 @@ function Calendar({
         ),
         hidden: cn("invisible", defaultClassNames.hidden),
         ...classNames,
-      }}
-      components={{
-        Root: ({ className, rootRef, ...props }) => {
-          return (
-            <div
-              data-slot="calendar"
-              ref={rootRef}
-              className={cn(className)}
-              {...props}
-            />
-          )
-        },
-        Chevron: ({ className, orientation, ...props }) => {
-          if (orientation === "left") {
-            return (
-              <ChevronLeftIcon className={cn("size-4", className)} {...props} />
-            )
-          }
+      }),
+    [buttonVariant, captionLayout, props.showWeekNumber, classNames]
+  )
 
-          if (orientation === "right") {
-            return (
-              <ChevronRightIcon className={cn("size-4", className)} {...props} />
-            )
-          }
-
-          return (
-            <ChevronDownIcon className={cn("size-4", className)} {...props} />
-          )
-        },
-        DayButton: ({ ...props }) => (
-          <CalendarDayButton locale={locale} {...props} />
-        ),
-        WeekNumber: ({ children, ...props }) => {
-          return (
-            <td {...props}>
-              <div className="flex size-(--cell-size) items-center justify-center text-center">
-                {children}
-              </div>
-            </td>
-          )
-        },
-        ...components,
-      }}
+  return (
+    <DayPicker
+      showOutsideDays={showOutsideDays}
+      className={cn(
+        "group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent",
+        String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
+        String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
+        className
+      )}
+      captionLayout={captionLayout}
+      locale={locale}
+      formatters={mergedFormatters}
+      classNames={mergedClassNames}
+      components={mergedComponents}
       {...props}
     />
   )

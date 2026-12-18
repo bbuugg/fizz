@@ -18,38 +18,53 @@
  * 草稿页的能力探测（`probeDraftAcp`）挂在这里：打开模型选择器进到 ACP 二级就是「现在需要
  * 知道这个 agent 有什么」的时刻。
  */
-import { ChevronRight, SlidersHorizontal, TriangleAlert } from 'lucide-react'
-import { useEffect } from 'react'
+import { ChevronDown, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
 import type { AcpAgentView } from '@fizz/contracts/agent-api'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@fizz/ui/dropdown-menu'
 import { Switch } from '@fizz/ui/switch'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Loader } from '@fizz/agent-kit/shared/ai-elements/loader'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { resolveAcpOptionCurrent, type AcpOptionValues } from '@fizz/agent-kit/shared/lib/acp-options'
 
-/** 一行：名字在上、当前值在下；select 点开菜单，boolean 就地切换 */
+/** 一行：名字在上、当前值在下；select 行内展开候选，boolean 就地切换 */
 function OptionRow({
   option,
   current,
   disabled,
+  expanded,
+  onExpand,
+  onClose,
   onPick,
 }: {
   option: AcpConfigOptionState
   current: string | boolean | null
   disabled: boolean
+  expanded: boolean
+  onExpand: () => void
+  onClose: () => void
   onPick: (value: string | boolean) => void
 }) {
   const t = useT()
+  const choicesId = `acp-option-choices-${useId()}`
+  const rowRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const row = rowRef.current
+    if (!expanded || !row) return
+    row.scrollIntoView({ block: 'nearest' })
+    // 等到 click 再收起，避免按下时列表回缩，把原本要点的下一行移走。
+    const closeOutside = (event: MouseEvent) => {
+      if (!event.composedPath().includes(row)) onClose()
+    }
+    row.ownerDocument.addEventListener('click', closeOutside, true)
+    return () => row.ownerDocument.removeEventListener('click', closeOutside, true)
+  }, [expanded, onClose])
+
   if (option.kind === 'boolean') {
     const checked = current === true
     return (
@@ -74,52 +89,74 @@ function OptionRow({
   const value = typeof current === 'string' ? current : undefined
   const selected = choices.find((choice) => choice.value === value)
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          title={option.description ?? option.name}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-xs text-muted-foreground">{option.name}</span>
-            <span className="truncate">{selected?.name ?? value ?? t('未设置')}</span>
-          </span>
-          <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" sideOffset={6} className="min-w-52 max-w-72">
-        <DropdownMenuRadioGroup
-          aria-label={option.name}
-          value={value}
-          onValueChange={(next) => onPick(next)}
-        >
+    <div
+      ref={rowRef}
+      className="min-w-0 shrink-0"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !expanded) return
+        event.stopPropagation()
+        triggerRef.current?.focus()
+        onClose()
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        title={option.description ?? option.name}
+        aria-expanded={expanded}
+        aria-controls={expanded ? choicesId : undefined}
+        onClick={expanded ? onClose : onExpand}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span id={`${choicesId}-label`} className="truncate text-xs text-muted-foreground">{option.name}</span>
+          <span className="truncate">{selected?.name ?? value ?? t('未设置')}</span>
+        </span>
+        <ChevronDown
+          aria-hidden
+          className={cn('size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform', expanded && 'rotate-180')}
+        />
+      </button>
+      {expanded && (
+        <ul id={choicesId} role="list" aria-labelledby={`${choicesId}-label`} className="mt-0.5 space-y-0.5 pl-2.5">
           {choices.map((choice) => (
-            <DropdownMenuRadioItem
-              key={choice.value}
-              value={choice.value}
-              title={choice.description ?? choice.name}
-            >
-              <span className="truncate">{choice.name}</span>
-            </DropdownMenuRadioItem>
+            <li key={choice.value}>
+              <button
+                type="button"
+                disabled={disabled}
+                title={choice.description ?? choice.name}
+                aria-current={choice.value === value}
+                className={cn(
+                  'block min-h-8 w-full cursor-pointer truncate rounded-md px-2.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-10',
+                  choice.value === value ? 'bg-foreground/10' : 'hover:bg-foreground/5',
+                )}
+                onClick={() => {
+                  triggerRef.current?.focus()
+                  onPick(choice.value)
+                }}
+              >
+                {choice.name}
+              </button>
+            </li>
           ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </ul>
+      )}
+    </div>
   )
 }
 
 /** 读当前应该显示哪份配置：已有 ACP 会话优先，其次是同一 agent + 模型的草稿 */
 export function acpOptionsState(app: AgentApp, agent: AcpAgentView) {
-  const conversation = app.conversations.find((c) => c.id === app.activeConversationId)
-  const isConversation = conversation?.backend === 'acp' && conversation.configId === agent.id
+  const bound = app.conversations.find((c) => c.id === app.activeConversationId)
   const target = app.chatTarget
-  const draft =
-    !conversation && target?.backend === 'acp' && target.configId === agent.id &&
-    app.draftAcp?.agentId === agent.id && app.draftAcp.modelId === target.modelId
-      ? app.draftAcp
-      : null
+  const selected = target?.backend === 'acp' && target.configId === agent.id
+  const draft = selected && app.draftAcp?.agentId === agent.id && app.draftAcp.modelId === target.modelId
+    ? app.draftAcp : null
+  // 回复期间或预选其他 Agent 时写入本会话下一轮草稿，不能调用当前连接的配置接口。
+  const conversation = bound?.backend === 'acp' && bound.configId === agent.id && !draft &&
+    !app.streaming && !app.runningConversations?.[bound.id] ? bound : undefined
+  const isConversation = !!conversation
   const modeOption = isConversation ? conversation.acpModes : draft?.modes
   const modes: AcpModesState | null = modeOption?.configId ? modeOption : null
   const thought: AcpThoughtLevelState | null = isConversation
@@ -131,14 +168,16 @@ export function acpOptionsState(app: AgentApp, agent: AcpAgentView) {
   const error = isConversation ? app.acpConfigError : draft?.error ?? null
   /** 草稿页选中 ACP 目标后还没探过能力 → 打开这一列时懒探一次 */
   const needsProbe =
-    !conversation && target?.backend === 'acp' && target.configId === agent.id && !draft
+    !conversation && selected && !draft
   const disabled =
-    loading || needsProbe || app.streaming || (!conversation && app.creatingConversation)
+    loading || needsProbe || (!bound && app.creatingConversation)
   return { conversation, draft, modes, thought, options, values, loading, error, disabled, needsProbe }
 }
 
 export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgentView }) {
   const t = useT()
+  const [expandedOption, setExpandedOption] = useState<string | null>(null)
+  const closeOptions = useCallback(() => setExpandedOption(null), [])
   const state = acpOptionsState(app, agent)
   const { conversation, draft, modes, thought, options, values, loading, error, disabled, needsProbe } = state
   const targetModelId = app.chatTarget?.backend === 'acp' ? app.chatTarget.modelId : undefined
@@ -238,12 +277,28 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
   /** 加载完了但一个配置项都没有（有些模型本来就没有）→ 列里给空状态，不留一片纯空 */
   const empty = modeChoices.length === 0 && thoughtChoices.length === 0 && options.length === 0
 
+  const rowProps = (key: string, current: string | boolean | null, pick: (value: string | boolean) => void) => ({
+    current,
+    disabled,
+    expanded: expandedOption === key,
+    onExpand: () => setExpandedOption(key),
+    onClose: closeOptions,
+    onPick: (value: string | boolean) => {
+      closeOptions()
+      if (value !== current) pick(value)
+    },
+  })
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        // 此列不是 cmdk 的模型列表：保留按钮 / 菜单原生按键，不能让 Enter 误选左列模型。
-        // Escape / Tab 继续交给浮层关闭与焦点管理；不 preventDefault，否则会吞原生激活。
+        // Tab 到其它行后，Escape 仍先收起候选。保留按钮原生激活，避免 Enter 误选左列模型。
+        if (event.key === 'Escape' && expandedOption) {
+          event.stopPropagation()
+          closeOptions()
+          return
+        }
         if (event.key !== 'Escape' && event.key !== 'Tab') event.stopPropagation()
       }}
     >
@@ -253,7 +308,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
           {t('选项')}
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-1 pb-1.5">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-1 pb-1.5">
         {busy ? (
           <div
             role="status"
@@ -294,9 +349,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
                   current: modeValue,
                   options: modeChoices,
                 }}
-                current={modeValue}
-                disabled={disabled}
-                onPick={pickMode}
+                {...rowProps(`mode-${agent.id}-${modes.configId}`, modeValue, pickMode)}
               />
             ) : null}
             {thoughtChoices.length > 0 ? (
@@ -308,9 +361,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
                   current: thoughtValue,
                   options: thoughtChoices,
                 }}
-                current={thoughtValue}
-                disabled={disabled}
-                onPick={pickThought}
+                {...rowProps(`thought-${agent.id}`, thoughtValue, pickThought)}
               />
             ) : null}
             {(modeChoices.length > 0 || thoughtChoices.length > 0) && options.length > 0 ? (
@@ -320,9 +371,11 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
               <OptionRow
                 key={option.configId}
                 option={option}
-                current={conversation ? option.current : resolveAcpOptionCurrent(option, values)}
-                disabled={disabled}
-                onPick={(value) => pickOption(option, value)}
+                {...rowProps(
+                  `option-${agent.id}-${option.configId}`,
+                  conversation ? option.current : resolveAcpOptionCurrent(option, values),
+                  (value) => pickOption(option, value),
+                )}
               />
             ))}
           </>

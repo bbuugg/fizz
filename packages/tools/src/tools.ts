@@ -22,7 +22,6 @@
  * 只读类工具（read / glob / grep / skill）在任何模式下都不拦。
  */
 import { spawn } from 'node:child_process'
-import { resolve } from 'node:path'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { gitBashPath } from '@fizz/shells'
@@ -52,8 +51,61 @@ import {
 import type { ConfinedArgv } from './sandbox'
 import type { SandboxMode, SandboxPolicy } from '@fizz/contracts/workspace'
 import { summarizeLongOutput } from './output-log'
+import { startManagedCommand, type ManagedCommandHandle } from './managed-command'
 
 export type AgentPermissionMode = 'full' | 'confirm' | 'readonly'
+
+/** 前台命中转后台时交给宿主的进程接管请求（见 `AgentToolOptions.onAdoptCommand`） */
+export interface AdoptCommandRequest {
+  toolCallId: string
+  command: string
+  cwd: string
+  title: string
+  sandboxMode?: SandboxMode
+  /** 进程最初的启动时刻：硬上限按它算总时长 */
+  startedAt: number
+  /** 到此刻已经捕获的输出（未剥 ANSI 的原始解码文本） */
+  output: { stdout: string; stderr: string; truncated: boolean }
+  /** 进程收场（自然退出 / 被杀），reason 与前台 backend.exec 结果同形 */
+  wait: Promise<WorkspaceExecResult>
+  /** 杀整棵进程树（任务取消 / 硬上限） */
+  kill: () => void
+  /** 接管之后的实时输出（替换工具卡的转发目标） */
+  subscribe: (listener: (stream: 'stdout' | 'stderr', chunk: string) => void) => void
+}
+
+/** 转后台后 tool result 的尾巴输出上限（避免把长日志又塞回模型上下文） */
+const DETACHED_OUTPUT_TAIL = 4_000
+
+function formatDetachedOutput(
+  reason: 'timeout' | 'detach',
+  taskId: string,
+  timeoutMs: number,
+  output: { stdout: string; stderr: string; truncated: boolean }
+): string {
+  const out = stripAnsi(output.stdout).trimEnd()
+  const err = stripAnsi(output.stderr).trimEnd()
+  let captured = out
+  if (err) {
+    if (captured && !captured.endsWith('\n')) captured += '\n'
+    captured += `[stderr]\n${err}`
+  }
+  if (captured.length > DETACHED_OUTPUT_TAIL) {
+    captured = `…(earlier output omitted)\n${captured.slice(-DETACHED_OUTPUT_TAIL)}`
+  }
+  const head =
+    reason === 'timeout'
+      ? `Timed out after ${timeoutMs}ms — the command was NOT killed; it was moved to the background.`
+      : 'The command was moved to the background by the user and is still running.'
+  return [
+    head,
+    `Task ID: ${taskId}`,
+    'It is no longer affected by this turn’s timeout or stop. Output continues in the task panel above the input.',
+    `Use task_wait with taskId "${taskId}" to collect its result later, or task_cancel to stop it.`,
+    '--- captured output so far ---',
+    captured.trim().length > 0 ? captured : '(no output yet)'
+  ].join('\n')
+}
 
 /**
  * 单个文件整体读入的上限（字节）：超过就不当文本处理。
@@ -124,13 +176,25 @@ export interface AgentToolOptions {
    * `run_command` 每次**启动命令前**调用：`stop` 由调用方持有，调用即杀
    * 这条命令的进程树（工具结果收尾成「已中止」）。整轮 abort 仍走
    * `options.abortSignal`（tools 内部把它联动到同一个 per-command controller）。
+   * 第三个参数 `detach` 仅在本地工作区且注入了 `onAdoptCommand` 时提供：
+   * 调用即把还在跑的命令转后台并返回任务 id（失败 / 不允许时为 null）。
    * 不传 = 没有单条停止能力（行为与加这些回调之前逐字节一致）。
    */
-  onCommandStart?: (toolCallId: string, stop: () => void) => void
-  /** 命令收场（exit / 超时 / 中止 / 启动失败）时调用，只来一次 */
+  onCommandStart?: (
+    toolCallId: string,
+    stop: () => void,
+    detach?: () => Promise<{ id: string } | null>
+  ) => void
+  /** 命令收场（exit / 超时 / 中止 / 启动失败 / 转后台）时调用，只来一次 */
   onCommandEnd?: (toolCallId: string) => void
   /** 命令执行期间的 stdout / stderr 实时增量（纯转发，不缓存） */
   onCommandOutput?: (toolCallId: string, stream: 'stdout' | 'stderr', chunk: string) => void
+  /**
+   * 本地工作区前台命令**转为后台**的登记通道：超时或用户点了「转后台」时调用。
+   * 请求里带着仍在跑的进程句柄（输出 / 等待 / 杀树）与已捕获输出；调用方把它登记成
+   * 一条后台任务并立刻返回任务 id。不传 = 本地也走旧行为（超时即杀，无转后台）。
+   */
+  onAdoptCommand?: (req: AdoptCommandRequest) => Promise<{ id: string }>
   /**
    * `run_command` 带 `run_in_background: true` 时调用：把它登记成一条**后台任务**。
    * 不传 = 没有后台执行能力（工具会如实回绝）。
@@ -139,6 +203,8 @@ export interface AgentToolOptions {
     command: string
     cwd: string
     title: string
+    /** 发起这条命令的工具调用 id；宿主持久化后台任务时拿它当任务 id（与子智能体统一） */
+    toolCallId?: string
     /**
      * 这条后台命令该跑的沙箱档（含本次提权结果）。不传 = 调用方按自己的偏好解析
      * （服务端读设置里的 `fizz.web.sandboxMode`）。
@@ -446,7 +512,7 @@ export async function spawnBackgroundShell(
  * 非 0 退出码**不是**工具错误（模型自己决定怎么办）；只有启动失败这种基础设施问题才抛错。
  */
 async function formatShellOutput(
-  backend: WorkspaceBackend | null,
+  backend: WorkspaceBackend,
   command: string,
   result: WorkspaceExecResult,
   timeoutMs: number
@@ -492,24 +558,6 @@ async function formatShellOutput(
 
 /** 构建工作区 Agent 工具集（绑定 root 目录；改动类工具按权限模式拦一道） */
 export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
-  return buildTools(root, opts, 'workspace')
-}
-
-/**
- * 全局助手的本机命令执行工具：root 只是默认 cwd，不是文件访问边界。
- * 独立入口只暴露 run_command，不给普通 Agent 增加可关闭工作区路径校验的选项。
- * 没有工作区，超长输出只截断；权限审批、取消与超时仍走同一份命令实现。
- */
-export function buildAssistantShellTools(
-  defaultCwd: string,
-  opts: Omit<AgentToolOptions, 'includeTools' | 'sandboxMode' | 'skills'>
-): ToolSet {
-  if (opts.backend?.kind === 'remote') throw new Error('The global assistant command tool only supports a local backend.')
-  return buildTools(defaultCwd, { ...opts, includeTools: ['run_command'], sandboxMode: undefined }, 'assistant')
-}
-
-/** 内部共用命令生命周期；只有助手专用入口能选择不绑定工作区的 shell 语义。 */
-function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace' | 'assistant'): ToolSet {
   // 权限档**每次调用现取**：传了 getter 就以它为准（运行中切档立刻生效），否则退回静态快照
   const currentMode = (): AgentPermissionMode => opts.getPermissionMode?.() ?? opts.permissionMode
   // 文件 / 搜索 / 命令一律经后端：不传 = 本地（行为与从前一致），远端由服务端注入
@@ -569,7 +617,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
       return `The current permission mode is read-only: ${denied}. Tell the user they can switch to Confirm or Full Access in Settings → General. Do not repeatedly retry similar operations.`
     }
     if (mode !== 'confirm') return null
-    // 没有审批通道时**失败关闭**：与 `guardMutation` / ACP 同一条口径。
+    // 没有审批通道时**失败关闭**：与 ACP 同一条口径。
     // 曾经这里直接放行 —— 那等于「没人能点允许」的环境反而裸跑改动类工具，方向是反的。
     if (!opts.requestConfirm) {
       return `"${req.toolName}" requires user confirmation, but no confirmation channel is available in this environment (no UI or approval integration). The call was cancelled. Tell the user it was not executed; do not retry.`
@@ -863,16 +911,14 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
 
     run_command: tool({
       description:
-        (shellScope === 'assistant'
-            ? 'Run a shell command in any local directory and return stdout + stderr, without workspace boundary checks. workdir accepts any local absolute path or relative paths including ..; omitted or relative paths use the assistant default projects directory as their base. Use it to inspect / edit files, build, test, or run git. Default timeout is 120 seconds. Long output is clipped, not saved; narrow the output with command options. '
-            : 'Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds. ' +
-              'If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; ' +
-              'read the rest with read offset/limit on that path, or search it with grep (common for full build/test logs). ') +
-            'This is a real execution environment: explain the impact before deleting, overwriting, or running dangerous commands (rm -rf, git push --force, etc.). ' +
-            'Set run_in_background: true for processes that must keep running after this turn (dev servers, watchers, long builds): the call returns a background task id immediately, ' +
-            'it is not affected by this turn\'s timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output.' +
-            shellNote +
-            sandboxNote,
+        'Run a shell command in the workspace and return stdout + stderr. Use it for builds, tests, git, installing dependencies, starting services, etc. Default timeout is 120 seconds; if a local foreground command runs longer, it is NOT killed — it is moved to the background and returns a task id for task_wait. ' +
+        'If output exceeds one tool result, the full text is saved under .fizz/tool-output/ and the result includes the relative path, total lines, and which lines were returned; ' +
+        'read the rest with read offset/limit on that path, or search it with grep (common for full build/test logs). ' +
+        'This is a real execution environment: explain the impact before deleting, overwriting, or running dangerous commands (rm -rf, git push --force, etc.). ' +
+        'Set run_in_background: true for processes that must keep running after this turn (dev servers, watchers, long builds): the call returns a background task id immediately, ' +
+        'it is not affected by this turn\'s timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output.' +
+        shellNote +
+        sandboxNote,
       inputSchema: z.object({
         // 不设 description：「这一步做什么」统一由引擎注入的 `intent` 表达，
         // 两个字段并存时模型只会填一个，另一个必填就会把整次调用卡在校验阶段。
@@ -880,14 +926,14 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         timeoutMs: z
           .number()
           .optional()
-          .describe('Timeout in milliseconds; default 120000, max 300000.'),
+          .describe(
+            'Foreground wait timeout in milliseconds; default 120000, max 300000. On a local workspace, timeout moves the running command to the background (it is not killed) and returns a task id.'
+          ),
         workdir: z
           .string()
           .optional()
           .describe(
-            shellScope === 'assistant'
-              ? 'Any local working directory, including paths outside registered projects. Defaults to the assistant projects directory; relative paths (including ..) are resolved against it. Use native absolute paths such as C:/path on Windows.'
-              : 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.'
+            'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.'
           ),
         run_in_background: z
           .boolean()
@@ -964,7 +1010,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
         }
         const callSandboxMode: SandboxMode = callSandbox?.mode ?? 'danger-full-access'
 
-        const execDir = shellScope === 'assistant' ? resolve(root, cwd) : backend.resolve(cwd)
+        const execDir = backend.resolve(cwd)
         const stat = await backend.stat(execDir)
         if (!stat) throw new Error(`cannot run "${command}": working directory not found: ${cwd || '.'}`)
         if (stat.type !== 'dir') {
@@ -989,6 +1035,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
             command,
             cwd: execDir,
             title: command,
+            ...(options.toolCallId ? { toolCallId: options.toolCallId } : {}),
             // 后台与前台同一条沙箱口径（含本次提权结果）
             sandboxMode: callSandboxMode
           })
@@ -1012,6 +1059,116 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
           else options.abortSignal.addEventListener('abort', stop, { once: true })
         }
         const toolCallId = options.toolCallId
+        const managedLocal = backend.kind === 'local' && opts.onAdoptCommand !== undefined
+        if (managedLocal) {
+          /**
+           * 本地受管前台：超时 / 手动转后台都把这枚仍在跑的进程移交给任务登记表，
+           * 工具立刻拿着任务 id 返回，Agent 不陪它耗到硬上限。
+           */
+          let managed: ManagedCommandHandle | undefined
+          let adopted = false
+          let outcomeSettled = false
+          let adopting: Promise<{ id: string } | null> | undefined
+          let softTimer: ReturnType<typeof setTimeout> | undefined
+          let resolveOutcome!: (
+            outcome:
+              | { type: 'done'; result: WorkspaceExecResult }
+              | { type: 'adopted'; id: string; reason: 'timeout' | 'detach' }
+          ) => void
+          const outcomePromise = new Promise<
+            | { type: 'done'; result: WorkspaceExecResult }
+            | { type: 'adopted'; id: string; reason: 'timeout' | 'detach' }
+          >((resolve) => {
+            resolveOutcome = resolve
+          })
+          const settleOutcome = (
+            outcome:
+              | { type: 'done'; result: WorkspaceExecResult }
+              | { type: 'adopted'; id: string; reason: 'timeout' | 'detach' }
+          ): void => {
+            if (outcomeSettled) return
+            outcomeSettled = true
+            if (softTimer) clearTimeout(softTimer)
+            resolveOutcome(outcome)
+          }
+          const adoptNow = async (
+            reason: 'timeout' | 'detach'
+          ): Promise<{ id: string } | null> => {
+            if (adopted) return null
+            if (!managed || outcomeSettled) return null
+            if (!opts.onAdoptCommand) return null
+            if (adopting) return adopting
+            const current = managed
+            adopting = (async () => {
+              try {
+                const res = await opts.onAdoptCommand!({
+                  toolCallId,
+                  command,
+                  cwd: execDir,
+                  title: command,
+                  sandboxMode: callSandboxMode,
+                  startedAt: current.startedAt,
+                  output: current.getOutput(),
+                  wait: current.done,
+                  kill: () => current.kill('aborted'),
+                  subscribe: (listener) => current.setOutputListener(listener)
+                })
+                // 命令可能在登记过程中刚好自然结束：已经收场就别再报转后台
+                if (outcomeSettled) return null
+                adopted = true
+                current.detachAbort()
+                options.abortSignal?.removeEventListener('abort', stop)
+                settleOutcome({ type: 'adopted', id: res.id, reason })
+                return res
+              } catch {
+                return null
+              } finally {
+                adopting = undefined
+              }
+            })()
+            return adopting
+          }
+          const detach = (): Promise<{ id: string } | null> => adoptNow('detach')
+
+          opts.onCommandStart?.(toolCallId, stop, detach)
+          try {
+            managed = await startManagedCommand(command, execDir, {
+              signal: ctrl.signal,
+              ...(callSandbox ? { sandbox: callSandbox } : {}),
+              onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk)
+            })
+            const started = managed
+            void started.done.then((result) => {
+              if (adopted) return
+              settleOutcome({ type: 'done', result })
+            })
+            softTimer = setTimeout(() => {
+              if (outcomeSettled || adopted) return
+              if (opts.onAdoptCommand) {
+                void adoptNow('timeout').then((res) => {
+                  if (!res && !outcomeSettled && !adopted) started.kill('timeout')
+                })
+              } else {
+                started.kill('timeout')
+              }
+            }, t)
+            const outcome = await outcomePromise
+            if (outcome.type === 'adopted') {
+              return formatDetachedOutput(
+                outcome.reason,
+                outcome.id,
+                t,
+                started.getOutput()
+              )
+            }
+            return await formatShellOutput(backend, command, outcome.result, t)
+          } finally {
+            if (softTimer) clearTimeout(softTimer)
+            opts.onCommandEnd?.(toolCallId)
+            options.abortSignal?.removeEventListener('abort', stop)
+          }
+        }
+
         opts.onCommandStart?.(toolCallId, stop)
         try {
           const result = await backend.exec(command, {
@@ -1021,7 +1178,7 @@ function buildTools(root: string, opts: AgentToolOptions, shellScope: 'workspace
             onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk),
             ...(callSandbox ? { sandbox: callSandbox } : {})
           })
-          return await formatShellOutput(shellScope === 'assistant' ? null : backend, command, result, t)
+          return await formatShellOutput(backend, command, result, t)
         } finally {
           opts.onCommandEnd?.(toolCallId)
           options.abortSignal?.removeEventListener('abort', stop)

@@ -4,8 +4,7 @@
  * POST /api/task-triggers
  *
  * ⚠️ 记录怎么算、怎么落库、落库后怎么让调度器对齐，都在 `@/lib/server/task-triggers` 里
- * （**唯一真源**，项目管理助手的 `create_task_trigger` 工具走同一份）；这里只做 HTTP 侧的
- * 逐字段校验，好给界面回精确到字段的 400。
+ * 这里只做 HTTP 侧的逐字段校验，好给界面回精确到字段的 400。
  */
 import type { TaskTriggerInput } from '@fizz/contracts/types'
 import { domain, triggerDomain } from '@/lib/server/state'

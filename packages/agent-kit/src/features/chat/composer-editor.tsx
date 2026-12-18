@@ -40,6 +40,7 @@ import { Button } from '@fizz/ui/button'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { Textarea } from '@fizz/ui/textarea'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { mentionNameOf, mentionTokenAt } from '@fizz/agent-kit/shared/lib/file-mentions'
 import {
@@ -72,6 +73,7 @@ export interface ComposerHandle {
   insertQuote: (quote: QuoteDraft) => void
   /** 把一段纯文字插到光标处（换行按段落断开） */
   insertText: (text: string) => void
+  attachFiles: (files: File[]) => boolean
   /** 文件面板点名：在光标后插入文件节点，不替换已选中的草稿文字 */
   insertMention: (path: string) => void
   /**
@@ -118,7 +120,7 @@ export function ComposerEditorProvider({
  * 目录只做展示（文件夹图标），**不做可点**：文件面板的「打开」只认文件，给个手型光标
  * 却弹「不支持预览」比不可点更糟。
  *
- * `cursor-pointer` **只在真的能点开文件时**加：没有打开通道（片段渲染 / 项目管理助手）
+ * `cursor-pointer` **只在真的能点开文件时**加：没有打开通道（片段渲染 / 终端助手）
  * 时它只是一段文字，给个手型光标等于骗人。
  */
 function MentionView({ node }: NodeViewProps) {
@@ -137,7 +139,7 @@ function MentionView({ node }: NodeViewProps) {
           : 'inline whitespace-normal break-all text-primary'
       }
       // 点一下打开文件；不 preventDefault 的话点下去光标会先落进节点旁边，看起来像「点错了」。
-      // 没有打开通道（片段渲染 / 项目管理助手）时就不拦，让光标能落在它旁边。
+      // 没有打开通道（片段渲染 / 终端助手）时就不拦，让光标能落在它旁边。
       onMouseDown={(event: ReactMouseEvent) => {
         if (!openable) return
         event.preventDefault()
@@ -240,7 +242,7 @@ const MentionNode = Node.create({
  *
  * ## 外观
  *
- * 前面一枚引号图标（一眼看出这是引用），后面显示原文预览，批注文字跟在原文后，不替换原文。
+ * 前面一枚引号图标（一眼看出这是引用），后面显示预览：有批注时显示批注，没有才显示原文。
  * 完整原文保留在 attrs、DOM 与 tooltip 里，也能点铅笔在弹层中查看。
  * 铅笔**常驻**：批注是这个 chip 的半个功能，藏进 hover 等于让只有触屏的设备根本点不到
  * （手机上永远没有 hover）。它做成淡灰小图标，不抢文字的分量。
@@ -249,7 +251,7 @@ const MentionNode = Node.create({
  * 标识（曾经铺一层 `bg-foreground/5`，输入框里像塞了一排按钮，与正文脱节）。
  * 展示版本按 20rem / 输入框宽度限长，超出省略；完整原文另留在 sr-only 中。
  * 外壳与文字都必须是真正的 inline：inline-flex / inline-block / 原生 button 都是原子盒子，
- * 会在当前行放不下时整枚换行。inline 则先用当前行余量，长英文也可拆行，批注与铅笔接在末尾。
+ * 会在当前行放不下时整枚换行。inline 则先用当前行余量，长英文也可拆行，铅笔接在末尾。
  *
  * ## 批注存在哪
  *
@@ -266,7 +268,7 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
   /** 压平硬换行；软换行交给浏览器，完整原文仍保留在节点与弹层。 */
   const text = attrs.text.replace(/\s+/g, ' ').trim()
   const comment = (attrs.comment ?? '').replace(/\s+/g, ' ').trim()
-  const preview = useQuotePreview(text || t('（空引用）'))
+  const preview = useQuotePreview(comment || text || t('（空引用）'))
   const mark: QuoteMark | null = attrs.messageId
     ? {
         messageId: attrs.messageId,
@@ -318,11 +320,6 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
         <span className="sr-only">{text || t('（空引用）')}</span>
         <span aria-hidden="true" className="select-none">{preview.text}</span>
       </span>
-      {comment && (
-        <span className="ml-1 inline whitespace-normal break-all text-foreground" title={attrs.comment ?? ''}>
-          {comment}
-        </span>
-      )}
       <Popover
         open={commentOpen}
         onOpenChange={(open) => {
@@ -440,6 +437,14 @@ const QuoteNode = Node.create({
  * 改成行内 chip 后能和正文混排，光标在它前后自然流动；原文仍完整存在节点 attrs 里，
  * 序列化时由 `composer-doc.ts` 从段落拆成围栏块（发给模型的原文不受影响）。
  *
+ * ## 外观
+ *
+ * 与引用 / `@文件` 同一档：**无边框、无底色**，主色文字 + hover 下划线就是全部标识
+ * （曾经是一张带边框卡片的芯片，一排粘贴块像在输入框里塞了按钮）。
+ * 外壳与预览文字都是真正的 `inline`，先用当前行余量、放不下再逐字折行；统计与删除
+ * 图标接在末尾，只有它们本身是小型原子盒子。预览不再 `truncate`：折成卡片前本就只留
+ * 一行预览（`pastePreviewOf` 最多 80 字），折行比横向截断更容易读全。
+ *
  * ## 三个动作
  *
  * - 点预览：弹层看全文（长文本在输入框里看不全）；
@@ -467,57 +472,77 @@ function PasteBlockView({ node, editor, getPos, deleteNode }: NodeViewProps) {
   }
 
   return (
-    <NodeViewWrapper as="span" data-paste-block="" className="align-baseline">
+    <NodeViewWrapper as="span" data-paste-block="" className="inline">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
-          <span className="group/paste inline-flex max-w-[min(100%,22rem)] items-center gap-1 rounded-md border border-border bg-card py-0.5 pr-1 pl-1.5 align-baseline text-sm">
-            <FileText aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-            <button
-              type="button"
+          <span className="group/paste mx-0.5 inline whitespace-normal break-all text-primary">
+            <FileText aria-hidden="true" className="mr-0.5 inline size-3 align-[-0.15em]" />
+            <span
+              role="button"
+              tabIndex={0}
               title={t('预览原文')}
               onMouseDown={keepSelection}
               onClick={() => setOpen(true)}
-              className="min-w-0 max-w-[14rem] cursor-pointer truncate text-left font-medium text-foreground"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setOpen(true)
+                }
+              }}
+              className="inline cursor-pointer whitespace-normal break-all underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
             >
               {preview || t('粘贴的原文')}
-            </button>
-            <span className="shrink-0 text-xs text-muted-foreground">
+            </span>
+            <span className="ml-1 inline text-xs text-muted-foreground">
               {t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })}
             </span>
             {/* 触屏没有 hover：删除在预览弹层里也有一颗，这里只在指针设备上显形 */}
-            <Button
+            <button
+              type="button"
               aria-label={t('删除')}
               title={t('删除')}
-              className="size-4 shrink-0 rounded p-0 text-muted-foreground opacity-0 transition-opacity group-hover/paste:opacity-100 focus-visible:opacity-100 [&>svg]:size-3"
-              variant="ghost"
               onMouseDown={keepSelection}
               onClick={() => deleteNode()}
+              className="ml-0.5 inline-block rounded p-0.5 align-middle text-muted-foreground opacity-0 transition-opacity group-hover/paste:opacity-100 focus-visible:opacity-100 hover:text-foreground [&>svg]:size-3"
             >
               <X />
-            </Button>
+            </button>
           </span>
         </PopoverAnchor>
-        <PopoverContent side="top" align="start" className="w-[min(34rem,calc(100vw-2rem))] gap-2">
-          <div className="text-xs text-muted-foreground">
-            {t('粘贴的原文')} · {t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })}
+        <PopoverContent
+          side="top"
+          align="start"
+          className={cn('w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden rounded-xl p-0')}
+        >
+          {/* 标题栏与状态栏「保活的终端」弹层同一套：图标 + 标题 + 行尾统计 */}
+          <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
+            <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">{t('粘贴的原文')}</div>
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })}
+            </span>
           </div>
-          <div className="max-h-[46vh] overflow-y-auto rounded-md border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {text}
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={expand}>
-              {t('粘贴原文至输入框')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setOpen(false)
-                deleteNode()
-              }}
-            >
-              {t('删除')}
-            </Button>
+          <div className="px-3 pb-3">
+            <div className="max-h-[46vh] overflow-y-auto rounded-md bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {text}
+            </div>
+            <div className="mt-2 flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={expand}>
+                {t('粘贴原文至输入框')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setOpen(false)
+                  deleteNode()
+                }}
+              >
+                {t('删除')}
+              </Button>
+            </div>
           </div>
         </PopoverContent>
       </Popover>
@@ -711,8 +736,8 @@ export function insertPastedText(editor: Editor, text: string): void {
     insertPlainTextAt(editor, text)
     return
   }
-  // 行内 atom：插在光标处，光标自然落在 chip 之后，接着写提示词即可（不再需要补空段落）
-  editor.chain().focus().insertContent(block).run()
+  // 行内 atom：与点名 / 引用一致，插完后补一个空格，光标落在空格之后，接着写提示词即可
+  editor.chain().focus().insertContent([block, { type: 'text', text: ' ' }]).run()
   editor.commands.focus()
 }
 

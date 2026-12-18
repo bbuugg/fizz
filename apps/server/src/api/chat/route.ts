@@ -29,5 +29,5 @@ export async function POST(request: Request) {
   if (!body) return jsonError(400, '请求体不是合法 JSON')
   const started = await startTurn(body)
   if (!started.ok) return jsonError(started.status, started.message)
-  return pipeRun(started.run)
+  return pipeRun(request, started.run)
 }

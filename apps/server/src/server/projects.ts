@@ -1,6 +1,5 @@
 /**
- * 项目(工作区)创建 / 目录浏览的服务层收口:HTTP 路由与 AI 工具共用同一套
- * 校验与落库顺序,避免「弹窗能做、助手不能做(或反过来)」的双实现漂移。
+ * 工作区创建、目录浏览及工作树管理的服务层。
  *
  * worktree 的创建与项目删除也在这层(本文件下半部),三道闸 / 扫描逻辑只有一份。
  *
@@ -10,25 +9,26 @@
 import { existsSync, promises as fs } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   AgentWorkspace,
   FsDirEntry,
   FsDirsResult,
-  WorktreeInput
+  WorktreeInput,
+  WorktreeScanEntry
 } from '@fizz/contracts/agent-api'
 import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/agent-api'
 import { agentBrowserSessionId } from '@fizz/contracts'
 import { isRemoteWorkspace } from '@fizz/contracts/types'
 import { browserSessions } from '@fizz/tools'
-import { addWorktree, cloneRepo, ensureWorktreesIgnored, hasCommits, isCloneCanceled, refExists, removeWorktree, repoNameFromUrl, resolveRepoRoot, type GitLogLevel } from '@fizz/git'
+import { addWorktree, cloneRepo, gitOrThrow, hasCommits, isCloneCanceled, listWorktrees, refExists, repoNameFromUrl, resolveRepoRoot, type GitLogLevel } from '@fizz/git'
 import { resolveDataDir } from '@fizz/workspace'
-import { domain } from './state'
+import { domain, store } from './state'
 import { stopSessionRunning } from './background-tasks'
 import { projectDirOf } from './container-projects/root'
 import { purgeProjectContainers } from './container-projects/purge'
 import { describeError } from './lib/http'
-import { invalidNameReason, WORKTREE_DIR, worktreeIdentifierOf } from './projects-pure'
+import { invalidNameReason, matchesProjectTree, projectWorktreeDir, WORKTREE_DIR } from './projects-pure'
 
 /** 服务层唯一异常类型:route 侧 catch 后按 status 回 JSON 错误 */
 export class ProjectServiceError extends Error {
@@ -127,21 +127,6 @@ export function getDefaultProjectsRoot(): string {
   return process.env.FIZZ_PROJECTS_ROOT?.trim() || join(resolveDataDir(), 'projects')
 }
 
-/** `path` 是否落在默认项目根之内(根内创建免审批的判定依据) */
-export function isInsideProjectsRoot(path: string, root?: string): boolean {
-  const base = root ?? getDefaultProjectsRoot()
-  const norm = (p: string): string => {
-    const r = resolve(p)
-    return process.platform === 'win32' ? r.toLowerCase() : r
-  }
-  const p = norm(path)
-  const normalized = norm(base)
-  if (p === normalized) return true
-  if (!p.startsWith(normalized)) return false
-  const ch = p[normalized.length]
-  return ch === '\\' || ch === '/'
-}
-
 // ---------- 项目创建(三种模式收口) ----------
 
 export type CreateProjectInput =
@@ -154,12 +139,11 @@ export type CreateProjectInput =
       name?: string
       /**
        * 取消信号：abort 时杀掉 git 进程树、删掉克隆了一半的目录，并以
-       * 「克隆已取消」收场（不是故障）。只有 HTTP 路由会传；AI 工具那条没有取消通道。
+       * 「克隆已取消」收场（不是故障）。
        */
       signal?: AbortSignal
       /**
-       * git 的逐行输出（进度 / 报错原文）。后台任务的日志就是靠它接住的；
-       * AI 工具那条不传（没人看它跑的过程）。
+       * git 的逐行输出（进度 / 报错原文）。后台任务的日志就是靠它接住的。
        */
       onLog?: (line: string, level?: GitLogLevel) => void
     }
@@ -209,7 +193,7 @@ export function prepareGitClone(input: {
 
 /**
  * 三种模式统一入口:登记既有目录 / 新建目录 / 从 Git 克隆。
- * 校验顺序与错误文案与原路由逐字对齐,前端与助手看到的行为一致。
+ * 校验顺序与错误文案与原路由逐字对齐。
  */
 export async function createProject(input: CreateProjectInput): Promise<AgentWorkspace> {
   if (input.mode === 'existing') {
@@ -298,10 +282,15 @@ export async function removeProject(id: string, input?: RemoveProjectInput): Pro
 
   // 1. 磁盘目录(只有勾了才动):子树里每个 worktree 项目各删一次
   if (options.deleteWorktree) {
-    for (const ws of subtree) {
-      if (!ws.isWorktree) continue
+    // 子工作树要借父目录调用 Git，必须先删后代。工作区列表可以手动排序。
+    const remaining = new Map(subtree.filter(ws => ws.isWorktree).map(ws => [ws.id, ws]))
+    while (remaining.size) {
+      const parents = new Set([...remaining.values()].map(ws => ws.parentWorkspaceId))
+      const ws = [...remaining.values()].find(item => !parents.has(item.id))
+      if (!ws) throw new ProjectServiceError(400, '工作树父子关系存在循环')
       const failure = await dropWorktree(ws)
       if (failure) throw new ProjectServiceError(failure.status, failure.message)
+      remaining.delete(ws.id)
     }
     // 容器型项目的目录由系统分配(slug),用户平时看不到它——勾了删磁盘就是**真删**它。
     // 目录就在我们的固定根下、路径形状由 projectDirOf 自算,不存在越界删除的可能。
@@ -364,15 +353,46 @@ export async function removeProject(id: string, input?: RemoveProjectInput): Pro
   return domain.listWorkspaces()
 }
 
-/** worktree 项目的目录容器(相对源项目目录):形状判定在 projects-pure 的 worktreeIdentifierOf */
+function pathKey(path: string): string {
+  return process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+}
+
+/** 以 Git 登记表找回之前根目录中的工作树，兼顾旧版 .worktree 下的手工目录。 */
+export async function scanProjectWorktrees(parent: AgentWorkspace): Promise<WorktreeScanEntry[]> {
+  const repo = await resolveRepoRoot(parent.path).catch(() => null)
+  const linked = new Map<string, string | null>()
+  const candidates = new Map<string, string>()
+  if (repo) {
+    // Git 首条是主工作树，不能当作可移除的子工作区。
+    for (const tree of (await listWorktrees(repo)).slice(1)) {
+      if (!matchesProjectTree(tree.path, parent) || pathKey(tree.path) === pathKey(repo)) continue
+      linked.set(pathKey(tree.path), tree.branch)
+      candidates.set(pathKey(tree.path), tree.path)
+    }
+  }
+  const legacy = join(parent.path, WORKTREE_DIR)
+  for (const entry of await fs.readdir(legacy, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const path = join(legacy, entry.name)
+    candidates.set(pathKey(path), path)
+  }
+  const registered = new Map(domain.listWorkspaces().map(w => [pathKey(w.path), w.id]))
+  const results: WorktreeScanEntry[] = []
+  for (const [key, path] of candidates) {
+    if (!(await fs.lstat(path).catch(() => null))?.isDirectory()) continue
+    const pointer = await fs.lstat(join(path, '.git')).catch(() => null)
+    results.push({ identifier: basename(path), path, branch: linked.get(key) ?? null,
+      isWorktree: linked.has(key) && !!pointer?.isFile(), workspaceId: registered.get(key) })
+  }
+  return results.sort((a, b) => a.identifier.localeCompare(b.identifier))
+}
 
 /**
  * 删掉一个 worktree 项目的磁盘目录。返回非 null 表示拒绝执行,值就是要回给用户的话。
  *
  * 三道闸门缺一不可 —— 这一旦被当成任意 `rm -rf` 入口就完了:
  *  1. 目标必须是 worktree 项目,且父项目还在(父没了就无从判断该在哪个仓库里 remove);
- *  2. 路径必须严格等于 `<父项目>/.worktree/<标识>`(老数据 `parentWorkspaceId` 缺失时
- *     按目录约定回退推断,与侧栏 `worktreeParentId` 同一套推断);
+ *  2. 目标必须属于父仓库的 linked worktree 清单，且路径符合新旧目录约定；
  *  3. 目录必须在磁盘上确实存在,否则告诉用户「已经没了」而不是假装成功。
  */
 async function dropWorktree(
@@ -389,29 +409,24 @@ async function dropWorktree(
     return { status: 400, message: '找不到这个 worktree 的源项目,无法安全删除目录' }
   }
 
-  const identifier = worktreeIdentifierOf(workspace.path, parent.path)
-  const expected = join(resolve(parent.path), WORKTREE_DIR, identifier ?? '')
-  if (!identifier || resolve(workspace.path) !== expected) {
-    return {
-      status: 400,
-      message: `只允许删除 ${join(resolve(parent.path), WORKTREE_DIR, '<标识>')} 下的目录`
-    }
+  if (isRemoteWorkspace(parent) || !matchesProjectTree(workspace.path, parent)) {
+    return { status: 400, message: '工作树路径与源项目不匹配' }
   }
 
   const exists = await stat(workspace.path).then(() => true).catch(() => false)
   if (!exists) return { status: 404, message: `目录已不存在:${workspace.path}` }
 
   try {
-    // 父项目目录本身就是仓库根时用它;解析失败(比如 git 不可用)退回父目录,
-    // removeWorktree 的兜底分支照样能把目录删掉
-    const repoPath = await resolveRepoRoot(parent.path).catch(() => parent.path)
-    await removeWorktree({ repoPath, worktreePath: workspace.path })
+    const tree = (await scanProjectWorktrees(parent)).find(entry => entry.isWorktree && pathKey(entry.path) === pathKey(workspace.path))
+    if (!tree) return { status: 400, message: '源仓库未登记此工作树，无法安全删除目录' }
+    // 用户配置的外部路径只交给 Git 删除，禁止失败时递归清理目录。
+    const repoPath = await resolveRepoRoot(parent.path)
+    await gitOrThrow(['worktree', 'remove', '--force', tree.path], { cwd: repoPath })
   } catch (err) {
     const { message } = describeError(err)
     return { status: 500, message: `删除 worktree 目录失败:${message}` }
   }
 
-  // removeWorktree 不抛错(失败会退化成手动删目录),所以只能回头看一眼目录还在不在
   const stillThere = await stat(workspace.path).then(() => true).catch(() => false)
   if (stillThere) {
     return { status: 500, message: `删除 worktree 目录失败:${workspace.path} 仍然存在` }
@@ -429,7 +444,6 @@ function inferParent(worktreePath: string) {
 
 /**
  * 在某个项目下新建 git worktree(建目录 + 建分支)并登记成新项目。
- * **逐字搬自原 POST /api/workspaces/[id]/worktree** 的主体,路由与 AI 工具共用。
  */
 export async function createWorktree(workspaceId: string, input: WorktreeInput): Promise<AgentWorkspace> {
   const workspace = domain.getWorkspace(workspaceId)
@@ -452,7 +466,8 @@ export async function createWorktree(workspaceId: string, input: WorktreeInput):
       throw new ProjectServiceError(400, `${workspace.name} 的仓库还没有任何提交,建不了 worktree。先在项目里提交一次再试。`)
     }
 
-    const worktreePath = join(workspace.path, WORKTREE_DIR, identifier)
+    const baseDir = projectWorktreeDir(store.dataDir, domain.getPrefs()['fizz.agent.worktreeRoot'], workspace.id)
+    const worktreePath = join(baseDir, identifier)
     if (await stat(worktreePath).then(() => true).catch(() => false)) {
       throw new ProjectServiceError(400, `目标目录已存在:${worktreePath}`)
     }
@@ -467,9 +482,7 @@ export async function createWorktree(workspaceId: string, input: WorktreeInput):
       throw new ProjectServiceError(400, `分支 ${branch} 已存在,换一个 worktree 标识再试`)
     }
 
-    // 先忽略 `.worktree/`:它是源仓库里的新目录,不忽略会在源项目的 git 面板里冒出来
-    await ensureWorktreesIgnored(repoPath, `${WORKTREE_DIR}/`)
-    await fs.mkdir(resolve(worktreePath, '..'), { recursive: true })
+    await fs.mkdir(baseDir, { recursive: true })
     await addWorktree({ repoPath, worktreePath, branch, baseRef: baseBranch })
 
     // 登记成新项目;名字默认取标识(用户可选填项目名)

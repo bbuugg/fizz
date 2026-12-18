@@ -52,6 +52,8 @@ export async function PATCH(
         agent: domain.resolveAcpAgent(next.configId),
         workspacePath: workspace.path,
         mcpServers: acpMcpServers(domain.listMcpServers(), next.mcpServerIds),
+        browserEnabled: next.browserSettings?.enabled === true,
+        collaborationEnabled: next.collaborationEnabled === true,
         ...(next.acpSessionId ? { loadSessionId: next.acpSessionId } : {})
       })
       if (!result.ok) return jsonError(400, result.error ?? '切换模型失败')

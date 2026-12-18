@@ -37,6 +37,7 @@ import type {
 } from '@fizz/contracts/agent-api'
 import { cleanLogLine } from '@fizz/tools'
 import { emitServerEvent } from './state'
+import { queueConversationNotice } from './conversation-notices'
 
 /** 已结束的任务最多留这么多条（运行中的不占名额、也不会被挤掉） */
 const MAX_FINISHED = 20
@@ -65,6 +66,12 @@ export interface BackgroundTaskOutcome {
   value?: unknown
   /** 列表里展示的结果摘要 */
   summary?: { workspaceId?: string; path?: string }
+  /** 完成后的结果正文（子智能体结论 / 命令尾输出），详情与 `task_wait` 读它 */
+  result?: string
+  /** 任务体显式声明的终态（缺省 done；failed 要带 error；canceled 用于工具侧主动停止） */
+  status?: 'done' | 'failed' | 'canceled'
+  /** status === 'failed' 时的失败原因 */
+  error?: string
 }
 
 export interface StartBackgroundTaskInput {
@@ -86,6 +93,18 @@ export interface StartBackgroundTaskInput {
   title: string
   /** 副标题：目标路径这类定位信息 */
   detail?: string
+  /** 开始时刻（毫秒）；缺省 = 登记现在。接管已跑命令时传原命令的启动时刻 */
+  startedAt?: number
+  /**
+   * 任务级硬上限（毫秒）：到点强制 abort 并标记 `[hard timeout]`。
+   * 只给「超时转后台」的命令用；显式 `run_in_background` 不传 = 无上限。
+   */
+  hardTimeoutMs?: number
+  /**
+   * 是否附着在当前轮次上（子智能体）：父轮收尾时会中止仍附着的任务；
+   * 显式 detach 后置 false，父轮收尾不再管它。
+   */
+  attachedToTurn?: boolean
   /**
    * 任务体。`signal` 被 abort 时应当**尽快收场并清理半成品**，然后抛错或返回。
    *
@@ -119,8 +138,10 @@ export interface BackgroundTaskHandle {
   wait: () => Promise<BackgroundTaskWaitResult>
   /** 取消并**等它收场**（含清理）；已结束的任务不会被打断，直接返回当前视图 */
   cancel: () => Promise<BackgroundTaskView | null>
-  /** 转到后台：等待方立刻收包，任务继续 */
+  /** 转到后台：等待方立刻收包，任务继续；子智能体任务同时脱离当前轮次 */
   detach: () => void
+  /** 是否仍附着在当前轮次（子智能体转后台后为 false） */
+  isAttachedToTurn: () => boolean
 }
 
 interface Entry {
@@ -138,6 +159,18 @@ interface Entry {
   path?: string
   /** 等待方拿走的原始返回值 */
   value?: unknown
+  /** 结果正文（详情 / task_wait 用） */
+  result?: string
+  /** 任务级硬上限的绝对时刻（毫秒） */
+  hardTimeoutAt?: number
+  /** 硬上限总时长（报错文案用） */
+  hardTimeoutMs?: number
+  /** 是否被硬上限主动终止 */
+  hardTimedOut?: boolean
+  /** 硬上限定时器 */
+  hardTimer?: ReturnType<typeof setTimeout>
+  /** 子智能体任务是否仍附着在当前轮次（显式转后台 = false） */
+  attachedToTurn?: boolean
   /** 日志行（上限 MAX_LOG_LINES，超了从最老的丢） */
   logs: BackgroundTaskLogLine[]
   controller: AbortController
@@ -147,6 +180,11 @@ interface Entry {
 }
 
 const tasks = new Map<string, Entry>()
+/** 任务状态变化等待者（`waitForBackgroundTasks`）：每次 notifyChanged 都叫醒重查 */
+const changeWaiters = new Set<() => void>()
+
+/** 硬上限默认值：超时转后台的命令默认 30 分钟硬上限（可被调用方覆盖） */
+export const DEFAULT_BACKGROUND_HARD_TIMEOUT_MS = 30 * 60_000
 
 /**
  * 广播「清单变了」（`backgroundTasks:changed`）。
@@ -163,6 +201,7 @@ function notifyChanged(): void {
   } catch {
     // 事件总线不可用：清单轮询会兜住
   }
+  for (const wake of [...changeWaiters]) wake()
 }
 
 /** 到点就 resolve 的 promise：`signal` 不 abort 则永不 settle */
@@ -203,7 +242,9 @@ function toView(entry: Entry): BackgroundTaskView {
     ...(entry.path ? { path: entry.path } : {}),
     cancelable: entry.status === 'running' && !entry.controller.signal.aborted,
     ...(last ? { lastLog: last.text } : {}),
-    logCount: entry.logs.length
+    logCount: entry.logs.length,
+    ...(entry.result !== undefined ? { hasResult: true } : {}),
+    ...(entry.attachedToTurn !== undefined ? { attachedToTurn: entry.attachedToTurn } : {})
   }
 }
 
@@ -213,6 +254,53 @@ function prune(): void {
     .filter((e) => e.status !== 'running')
     .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
   for (const stale of finished.slice(MAX_FINISHED)) tasks.delete(stale.id)
+}
+
+/**
+ * 后台任务终结 → 通知主智能体（失败也唤醒）。
+ *
+ * 处理脱离轮次（`attachedToTurn !== true`）的 `subagent` 与 `agent-command` 任务：
+ * 附着在当前轮次的前台子智能体本来就在本轮 await 里；其它任务（git 克隆、标题生成等）
+ * 不唤醒，避免打扰主对话。
+ */
+function queueBackgroundTaskCompletionNotice(entry: Entry): void {
+  if (entry.attachedToTurn === true) return
+  const sessionId = entry.sessionId
+  if (!sessionId) return
+  if (entry.status !== 'done' && entry.status !== 'failed') return
+  if (entry.kind !== 'subagent' && entry.kind !== 'agent-command') return
+  const base = {
+    conversationId: sessionId,
+    id: entry.id,
+    title: entry.title,
+    ...(entry.detail ? { summary: entry.detail } : {}),
+    status: entry.status,
+    ...(entry.result !== undefined ? { result: entry.result } : {}),
+    ...(entry.error ? { error: entry.error } : {}),
+    createdAt: entry.finishedAt ?? Date.now(),
+    extraLines: () => {
+      const running = [...tasks.values()]
+        .filter(
+          (task) =>
+            task.sessionId === sessionId &&
+            task.attachedToTurn !== true &&
+            (task.kind === 'subagent' || task.kind === 'agent-command') &&
+            task.status === 'running' &&
+            task.id !== entry.id
+        )
+        .map((task) => task.id)
+      return running.length > 0
+        ? [
+            `仍在运行的后台任务：${running.join(', ')}。处理完当前工作后，可调用 task_wait（不传 taskIds 或传这些 taskId）等待下一个完成的后台任务。`
+          ]
+        : []
+    }
+  }
+  queueConversationNotice(
+    entry.kind === 'subagent'
+      ? { kind: 'subagent', ...base }
+      : { kind: 'command', ...base }
+  )
 }
 
 /** 把内部结构包成句柄（登记与查询共用同一份，别写两遍） */
@@ -242,14 +330,20 @@ function handleOf(entry: Entry): BackgroundTaskHandle {
       return toView(entry)
     },
     detach: () => {
+      const wasAttached = entry.attachedToTurn
+      entry.attachedToTurn = false
       if (!entry.detachCtrl.signal.aborted) entry.detachCtrl.abort()
-    }
+      // 附着中的子智能体转到后台：清单要从「派活卡」切进「后台任务」，立刻广播一次
+      if (wasAttached !== false) notifyChanged()
+    },
+    isAttachedToTurn: () => entry.attachedToTurn !== false
   }
 }
 
 /** 登记并**立刻开跑**一条后台任务；返回句柄 */
 export function startBackgroundTask(input: StartBackgroundTaskInput): BackgroundTaskHandle {
   const id = input.id?.trim() || randomUUID()
+  const startedAt = input.startedAt ?? Date.now()
   const entry: Entry = {
     id,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
@@ -257,10 +351,14 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
     title: input.title,
     ...(input.detail ? { detail: input.detail } : {}),
     status: 'running',
-    startedAt: Date.now(),
+    startedAt,
     logs: [],
     controller: new AbortController(),
     detachCtrl: new AbortController(),
+    ...(input.attachedToTurn !== undefined ? { attachedToTurn: input.attachedToTurn } : {}),
+    ...(input.hardTimeoutMs && input.hardTimeoutMs > 0
+      ? { hardTimeoutMs: input.hardTimeoutMs, hardTimeoutAt: startedAt + input.hardTimeoutMs }
+      : {}),
     done: Promise.resolve()
   }
   /*
@@ -313,22 +411,72 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
     if (entry.logs.length > MAX_LOG_LINES) entry.logs.splice(0, entry.logs.length - MAX_LOG_LINES)
   }
 
+  const hardTimeoutMessage = (): string => {
+    const ms = entry.hardTimeoutMs ?? input.hardTimeoutMs ?? DEFAULT_BACKGROUND_HARD_TIMEOUT_MS
+    const minutes = Math.max(1, Math.round(ms / 60_000))
+    return `[hard timeout] 命令超过硬上限（${minutes} 分钟），已终止进程树`
+  }
+
+  // 任务级硬上限：到点强制终止（与用户取消区分：终态标 failed + `[hard timeout]`）
+  if (entry.hardTimeoutAt !== undefined) {
+    const remaining = Math.max(0, entry.hardTimeoutAt - Date.now())
+    const timer = setTimeout(() => {
+      if (entry.status !== 'running') return
+      entry.hardTimedOut = true
+      try {
+        log(
+          `已到达硬上限（${Math.max(1, Math.round((entry.hardTimeoutMs ?? 0) / 60_000))} 分钟），正在终止进程树`,
+          'warn'
+        )
+      } catch {
+        // 日志失败不能拖住终止
+      }
+      entry.controller.abort()
+    }, remaining)
+    ;(timer as { unref?: () => void }).unref?.()
+    entry.hardTimer = timer
+  }
+
   entry.done = (async () => {
     try {
       const outcome = (await input.run(entry.controller.signal, log)) ?? {}
-      // 取消与「恰好跑完」撞一起时按取消算：被要求 abort 之后的结果不能当成功
-      entry.status = entry.controller.signal.aborted ? 'canceled' : 'done'
-      entry.value = outcome.value
-      entry.workspaceId = outcome.summary?.workspaceId
-      entry.path = outcome.summary?.path
-      // 先落状态再写终局行，顺序看着才对（日志面板里「完成」永远是最后一行）
-      log(
-        outcome.summary?.path ? `完成 → ${outcome.summary.path}` : '完成',
-        'info'
-      )
+      if (entry.hardTimedOut) {
+        entry.status = 'failed'
+        entry.error = hardTimeoutMessage()
+        entry.errorObject = new Error(entry.error)
+        // 硬上限由 abort 触发，任务体仍可能返回已捕获的输出：和普通失败一样保留结果正文
+        entry.result = outcome.result
+        log(`失败：${entry.error}`, 'error')
+      } else if (entry.controller.signal.aborted || outcome.status === 'canceled') {
+        // 取消与「恰好跑完」撞一起时按取消算：被要求 abort 之后的结果不能当成功
+        entry.status = 'canceled'
+      } else if (outcome.status === 'failed') {
+        entry.status = 'failed'
+        entry.error = outcome.error ?? '任务失败'
+        entry.errorObject = new Error(entry.error)
+        entry.result = outcome.result
+        log(`失败：${entry.error}`, 'error')
+      } else {
+        entry.status = 'done'
+        entry.value = outcome.value
+        entry.result = outcome.result
+        entry.workspaceId = outcome.summary?.workspaceId
+        entry.path = outcome.summary?.path
+        // 先落状态再写终局行，顺序看着才对（日志面板里「完成」永远是最后一行）
+        log(
+          outcome.summary?.path ? `完成 → ${outcome.summary.path}` : '完成',
+          'info'
+        )
+      }
     } catch (err) {
-      // 被 abort 的任务体抛什么都归「已取消」：那是用户按的，不是故障
-      if (entry.controller.signal.aborted) {
+      // 硬上限导致的 abort 优先于「用户取消」：要明确标出是超时杀的
+      if (entry.hardTimedOut) {
+        entry.status = 'failed'
+        entry.error = hardTimeoutMessage()
+        entry.errorObject = err
+        log(`失败：${entry.error}`, 'error')
+      } else if (entry.controller.signal.aborted) {
+        // 被 abort 的任务体抛什么都归「已取消」：那是用户按的，不是故障
         entry.status = 'canceled'
       } else {
         entry.status = 'failed'
@@ -337,12 +485,14 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
         log(`失败：${entry.error}`, 'error')
       }
     } finally {
+      if (entry.hardTimer) clearTimeout(entry.hardTimer)
       // 取消的收尾话术保持通用（这张表不只服务克隆，别替任务体承诺它做过什么清理）
       if (entry.status === 'canceled') log('已取消', 'warn')
       entry.finishedAt = Date.now()
       prune()
       // 收场（成功 / 失败 / 取消）都要广播：会话里那一行要变成终态、并开始算优雅窗口
       notifyChanged()
+      queueBackgroundTaskCompletionNotice(entry)
     }
   })()
 
@@ -375,7 +525,11 @@ export function getBackgroundTaskDetail(id: string): BackgroundTaskDetail | null
   const entry = tasks.get(id)
   if (!entry) return null
   // 复制一份再回：日志数组是活的，序列化过程中还可能被任务体追加
-  return { task: toView(entry), logs: entry.logs.map((line) => ({ ...line })) }
+  return {
+    task: toView(entry),
+    logs: entry.logs.map((line) => ({ ...line })),
+    ...(entry.result !== undefined ? { result: entry.result } : {})
+  }
 }
 
 /** 取消一条任务并等它收场；任务不存在返回 null */
@@ -397,6 +551,26 @@ export function stopSessionRunning(sessionId: string): number {
   let stopped = 0
   for (const entry of tasks.values()) {
     if (entry.sessionId !== sessionId) continue
+    if (entry.status !== 'running') continue
+    if (entry.controller.signal.aborted) continue
+    entry.controller.abort()
+    stopped += 1
+  }
+  return stopped
+}
+
+/**
+ * 手动停止主智能体对话：结束该会话下所有仍在跑的子智能体任务（前台/后台都算），返回停了几条。
+ *
+ * 只挑 `kind === 'subagent'`，不碰后台命令（dev server 这类不是子智能体，手动停一轮对话
+ * 不该顺带把它们杀了）。只发信号、不等收场；被中止的子智能体会以 canceled 收场，
+ * 不会走完成通知去把刚停下的主智能体重新唤醒。
+ */
+export function stopSessionSubagents(sessionId: string): number {
+  let stopped = 0
+  for (const entry of tasks.values()) {
+    if (entry.sessionId !== sessionId) continue
+    if (entry.kind !== 'subagent') continue
     if (entry.status !== 'running') continue
     if (entry.controller.signal.aborted) continue
     entry.controller.abort()
@@ -433,6 +607,52 @@ export function detachBackgroundTask(id: string): BackgroundTaskView | null {
   if (!handle) return null
   handle.detach()
   return handle.view()
+}
+
+/** 任务是否仍附着在当前轮次（子智能体）；不存在按仍附着处理（保守：收尾时照常中止） */
+export function isBackgroundTaskAttachedToTurn(id: string): boolean {
+  const entry = tasks.get(id)
+  return entry ? entry.attachedToTurn !== false : true
+}
+
+/** 任务结果正文（未结束 / 不存在 / 没结果返回 undefined） */
+export function getBackgroundTaskResult(id: string): string | undefined {
+  return tasks.get(id)?.result
+}
+
+/**
+ * 等一批任务结束（`any` = 任意一条结束，`all` = 全部结束），最多等 `timeoutMs`。
+ * 不存在的 id 视为已结束（不会永远吊住等待方）。
+ */
+export function waitForBackgroundTasks(
+  ids: string[],
+  mode: 'any' | 'all',
+  timeoutMs: number
+): Promise<void> {
+  if (ids.length === 0) return Promise.resolve()
+  const isFinished = (id: string): boolean => {
+    const entry = tasks.get(id)
+    return !entry || entry.status !== 'running'
+  }
+  const conditionMet = (): boolean => {
+    if (mode === 'all') return ids.every(isFinished)
+    return ids.some(isFinished)
+  }
+  if (conditionMet()) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = (): void => {
+      changeWaiters.delete(onChange)
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    const onChange = (): void => {
+      if (conditionMet()) done()
+    }
+    changeWaiters.add(onChange)
+    timer = setTimeout(done, timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
+  })
 }
 
 /** 关掉一条**已结束**的任务；还在跑的关不掉（返回 false，调用方回 409） */

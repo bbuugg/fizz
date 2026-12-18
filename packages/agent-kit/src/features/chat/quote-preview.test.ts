@@ -31,4 +31,16 @@ describe('可折行引用的预览预算', () => {
     expect(fitQuotePreview('abc', 0, measure)).toBe('')
     expect(fitQuotePreview('abc', 1, measure)).toBe('…')
   })
+
+  it('超长原文只对前缀做测量，不把整段丢给 Segmenter', () => {
+    const huge = 'x'.repeat(200000)
+    let longest = 0
+    const measured = (text: string): number => {
+      longest = Math.max(longest, text.length)
+      return Array.from(text).length
+    }
+    const preview = fitQuotePreview(huge, 12, measured)
+    expect(preview).toBe('xxxxxxxxxxx…')
+    expect(longest).toBeLessThan(5000)
+  })
 })

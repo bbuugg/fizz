@@ -5,16 +5,19 @@
  * `streamText`**（自己的提示词、自己的工具集、自己的步数上限），只把最终结论交回
  * 父上下文。工具集与父轮同一套（读 / 写 / 搜索 / 命令 / 联网 / 技能），权限仍由父轮裁决。
  *
- * ⚠️ `execute` **不阻塞**：起完子 run 立刻返回一个句柄（taskId），结论要父模型调
- * `task_wait` 来领。原因见 `task_wait` 那段注释 —— 一步之内模型发完 tool-call 就交出了
- * 话轮，必须等这一步的工具全部 resolve 才能发下一次请求；派活挂在那里，模型那句
- * 「同时我自己看看这个文件」就只能排在子智能体后面。代价是父轮收尾时必须主动
- * `settle()`（见 `DelegationToolSet.settle`）。
+ * 默认与 `run_command` 一样走**前台**：`execute` 等子 run 结束，把结论直接作为工具结果
+ * 返回；运行中可按单条停止，也可通过 `commandDetaches` 转到后台任务。只有显式传
+ * `run_in_background: true` 才立刻返回句柄（taskId）并登记到统一后台任务表，存活过本轮，
+ * 之后由 `task_wait` 领结论 / `task_cancel` 停止，或用户从后台任务面板操作。
  *
  * 过程（思考 / 工具调用 / 正文）**原样转发**成 `subagent-event` 到父流：前端把它折叠进
  * 派活卡的 `delegation.parts`（与主消息同一套形状，`SubagentPanel` 直接复用 `MessageParts`
  * 渲染），服务端同样折叠后随消息落盘。从前只转正文与工具名，理由是「怕变成二级卡片树」，
  * 代价是子智能体的过程事后无从查看 —— 现在这棵树点开才长，收起时仍然只是派活卡上的一行。
+ *
+ * 转后台 / `run_in_background` 之后**继续转发过程事件**：前端子智能体页面实时追加过程，
+ * 服务端在轮次已落盘后把过程事件批写回派活卡并广播给在线客户端（见 chat-turn 的
+ * `onLateSubagentEvent`）。结论仍随终态事件回写一份，作为刷新/旧数据兜底。
  *
  * 子 run 由本文件自己起、进度事件直接 `emit` 到父流，所以子 agent 的正文**不可能**
  * 混进父的正文增量里 —— 两者在事件层就是分开的类型（`subagent-delta` / `subagent-progress`）。
@@ -30,6 +33,8 @@ import {
   createLocalBackend,
   type AgentToolOptions
 } from '@fizz/tools'
+import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { AgentTaskBridge } from './task-bridge'
 import {
   DELEGATION_HANDLE_PREFIX,
   resolveModelSettings,
@@ -47,6 +52,7 @@ import type {
   SubagentTurnUsage
 } from '@fizz/contracts/types'
 import { resolveModel } from './resolve-model'
+import { agentLog } from './log'
 import { stepBudgetHint } from './prompt'
 
 /**
@@ -59,6 +65,9 @@ import { stepBudgetHint } from './prompt'
 export type { SubagentId }
 
 /** 内置侦察 / 审查默认的工具集（用户可在设置页改成任意工具） */
+/** 子智能体勾了「执行命令」时自动附带的工具：后台命令要能查清单 / 等结果 / 停止 */
+export const BACKGROUND_TASK_TOOL_KEYS = ['task_list', 'task_wait', 'task_cancel'] as const
+
 export const BUILTIN_DEFAULT_TOOLS = ['read', 'glob', 'grep', 'web_fetch'] as const
 
 export interface SubagentSpec {
@@ -144,7 +153,8 @@ const STATUS_TEXT: Record<Exclude<SubagentRunStatus, 'running'>, string> = {
   done: 'Completed',
   empty: 'No usable result',
   failed: 'Failed',
-  aborted: 'Aborted'
+  aborted: 'Aborted',
+  background: 'Moved to background'
 }
 
 /**
@@ -190,16 +200,6 @@ const WAIT_SLICE_MS = 60_000
 const MAX_GATHER_CHARS = 8_000
 
 /**
- * 父轮收尾时等子智能体响应 abort 的上限。
- *
- * abort 之后子 run 要回到自己的 `catch` 里发 `subagent-end`（派活卡从「运行中」落地
- * 就靠这一帧）。正常几十毫秒就完；provider 卡住时不能为了这一帧把整轮收尾拖住 ——
- * 兜底是落盘那一步把 `running` 收敛成 `aborted`（见 `assistant-message.ts` 的
- * `settleDelegations`）。
- */
-const SETTLE_WAIT_MS = 1_500
-
-/**
  * 子智能体已运行多久（给父模型看的短文案）。
  *
  * 只用于「还在跑」这类过程说明，**不进结论**：模型据此判断「是刚起步还是已经卡了很久」，
@@ -214,11 +214,6 @@ function formatElapsed(ms: number): string {
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest > 0 ? `${hours}h ${rest}m` : `${hours}h`
-}
-
-/** 一条派活在父上下文里的短标签（`task_wait` / `task_cancel` 共用一套说法） */
-function taskLabel(task: DelegationTask): string {
-  return `${task.name}${task.summary ? ` (${task.summary})` : ''}`
 }
 
 /**
@@ -236,24 +231,24 @@ function shortTaskLabel(task: string): string {
 /**
  * 派活工具的公共说明（拼在每个 `agent-<id>` 的 description 后面）。
  *
- * ⚠️ 这两句就是本能力的**行为契约**，少一句都会退化成坏行为：
- * - 「立即返回」：模型照老习惯以为工具返回的就是结论，不等就开写 → 幻觉；
- * - 「结论靠 task_wait 领 + 收尾前必须领回」：不写的话它派完就去收尾，结论白跑一趟。
+ * 默认走前台：工具调用等子智能体跑完，直接把结论作为结果返回。
+ * `run_in_background: true` 才立即返回 taskId，并登记到统一后台任务表。
  */
 const DELEGATION_TOOL_SUFFIX =
-  '\n\nReturns a taskId **immediately** without waiting for completion, so you can continue other work. ' +
-  'Call `task_wait` to collect results (multiple taskIds are supported). **Collect every delegated task before finishing this turn** or remaining tasks will be aborted. ' +
-  'Multiple subagents delegated in the same tool-call batch run in parallel. Use `task_list` to check their status and progress. ' +
-  'You can collect several results in one `task_wait` call by passing multiple taskIds, or omit taskIds to collect all unclaimed results. Results are returned as they finish; faster tasks are not held up by slower ones.'
+  '\n\nRuns in the foreground by default: the call waits for the subagent to finish and returns its conclusion directly. ' +
+  'Set `run_in_background: true` for long-running work that should continue after this step returns: the call returns a taskId immediately, ' +
+  'the subagent is registered as a background task in the task panel, and it survives this turn (no wall-clock timeout; the step limit still applies). ' +
+  'Collect background results with `task_wait` (multiple taskIds supported; omit taskIds to collect unclaimed background results from this turn) or stop them with `task_cancel`. ' +
+  'Multiple subagents in the same tool-call batch run in parallel. Use `task_list` to check background task status and progress.'
 
-/** 派活句柄交回父上下文的文案：要让模型自己接得上 `task_wait`，并说清「别干等」 */
+/** 后台派活句柄交回父上下文的文案：要让模型自己接得上 `task_wait`，并说清它已脱离本轮 */
 function handleText(name: string, taskId: string): string {
   return (
     // 前缀是契约常量：界面凭它认出「这一格不是结论」（见 `DELEGATION_HANDLE_PREFIX`）
-    `${DELEGATION_HANDLE_PREFIX}${name}] (taskId: ${taskId}). It is running in the background; check its progress in the delegation card.\n` +
-    `Continue other work and call task_wait when you need the result (taskId: ${taskId}; ` +
-    'pass multiple taskIds to collect several tasks, or omit them to collect all unclaimed results). ' +
-    'Use task_cancel to stop work that is no longer needed. Collect the result before finishing this turn or the task will be aborted.'
+    `${DELEGATION_HANDLE_PREFIX}${name}] (taskId: ${taskId}). It is running in the background; progress and result are available in the background task panel.\n` +
+    `Call task_wait later when you need the result (taskId: ${taskId}; ` +
+    'pass multiple taskIds to collect several tasks, or omit them to collect all unclaimed background results from this turn). ' +
+    'Use task_cancel to stop work that is no longer needed. Background tasks survive this turn; the user can also view and stop them in the task panel.'
   )
 }
 
@@ -263,73 +258,6 @@ interface DelegationResult {
   text: string
   status: SubagentRunStatus
   durationMs: number
-}
-
-/**
- * 一条后台派活的句柄：父模型凭 `taskId` 领结论。
- *
- * `execute` 立刻返回，所以这里必须自己扛住「跑完了没人来领」的收尾（见 `settle`）。
- */
-interface DelegationTask {
-  /** = 那次 `agent-<id>` 调用的 toolCallId（模型照抄它来领结论） */
-  id: string
-  subagentId: SubagentId
-  /** 显示名（领取文案与收尾日志） */
-  name: string
-  /** 派发时的一句话说明（`task_list` 里区分多个子智能体；模型没给就是任务原文首行） */
-  summary: string
-  /** 派出去的时刻：`task_wait` 超时文案里报「总共跑了多久」 */
-  startedAt: number
-  /** 终态（跑完才有）：`task_list` 报「已完成 / 失败 / 已中止」 */
-  readonly outcome?: Exclude<SubagentRunStatus, 'running'>
-  /** 落地时刻（跑完才有）：`task_list` 算总用时 */
-  readonly finishedAt?: number
-  /** 子 run 的最终结论；**不会 reject**（失败也是结果文案），所以可以放心 race */
-  settled: Promise<DelegationResult>
-  /** 只掐这一条（派活卡停止钮 / 主模型 task_cancel / 父轮收尾） */
-  abort: () => void
-  /** 跑完了没有（`settled` 已 resolve） */
-  isFinished: () => boolean
-  /** 结论是否已经被 `task_wait` 领走 —— 收尾时据此告警「白跑了一趟」 */
-  claimed: boolean
-  /** 是否被 `task_cancel` 主动结束：这种「没领走」是模型的决定，不该报成白跑 */
-  cancelled: boolean
-}
-
-/**
- * 「确实被取消」：`cancelled` 只表示**请求过**取消。abort 可能晚于它自己收尾
- * （`isFinished()` 判定之后、`abort()` 生效之前刚好跑完），那种条目的终态不是
- * `aborted`，结论仍然有效 —— 不能把它显示成「已取消」，也不能漏掉「结论未领取」。
- */
-function cancelledForReal(task: DelegationTask): boolean {
-  return task.cancelled && task.outcome === 'aborted'
-}
-
-/**
- * 等目标子智能体落地，最多 `WAIT_SLICE_MS`；返回本次实际等了多久。
- *
- * `any`：任意一条落地就返回（`Promise.race`）；`all`：全部落地才返回。
- * 时间片整次调用共用一个（见 `WAIT_SLICE_MS` 的注释）。
- */
-async function waitTargets(
-  pending: DelegationTask[],
-  mode: 'any' | 'all'
-): Promise<number> {
-  const startedWaiting = Date.now()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, WAIT_SLICE_MS)
-  })
-  const settled =
-    mode === 'all'
-      ? Promise.all(pending.map((task) => task.settled))
-      : Promise.race(pending.map((task) => task.settled))
-  try {
-    await Promise.race([settled, timeout])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-  return Date.now() - startedWaiting
 }
 
 export const SUBAGENT_SPECS: Record<string, SubagentSpec> = {
@@ -469,10 +397,10 @@ export interface SubagentImageSources {
   read?: (url: string) => Promise<{ mediaType: string; bytes: Uint8Array } | null>
 }
 
-/** 塞进子 run 首条消息的图片块（与 AI SDK 的 `ImagePart` 同形，只保留必要字段） */
+/** 塞进子 run 首条消息的图片块（AI SDK 的 `FilePart` 形状，只保留必要字段） */
 interface SubagentImagePart {
-  type: 'image'
-  image: Uint8Array
+  type: 'file'
+  data: Uint8Array
   mediaType: string
 }
 
@@ -563,7 +491,7 @@ async function collectImages(
         continue
       }
       total += got.bytes.byteLength
-      images.push({ type: 'image', image: got.bytes, mediaType })
+      images.push({ type: 'file', data: got.bytes, mediaType })
       continue
     }
     // 远端地址不下载：只认「工作区里的文件」和「本轮自己上传的附件」
@@ -605,7 +533,7 @@ async function collectImages(
       continue
     }
     total += bytes.byteLength
-    images.push({ type: 'image', image: bytes, mediaType })
+    images.push({ type: 'file', data: bytes, mediaType })
   }
   return { images, skipped }
 }
@@ -729,20 +657,22 @@ export interface BuildDelegationToolsOptions {
    * 不传 = 没有单条停止能力（只有整轮停止能带走子智能体），与加这个能力之前一致。
    */
   commandStops?: Map<string, () => void>
+  /** 单条命令转后台控制表（`toolCallId → detach()`，由 `onCommandStart` 第三参登记） */
+  commandDetaches?: Map<string, () => Promise<{ id: string } | null>>
+  /** 本地前台命令超时 / 手动转后台的登记通道（与父轮同一份） */
+  onAdoptCommand?: AgentToolOptions['onAdoptCommand']
+  /** 后台命令登记通道（与父轮同一份；子智能体里的 `run_in_background` 也走统一任务表） */
+  onBackgroundCommand?: AgentToolOptions['onBackgroundCommand']
+  /** 统一任务桥接：子智能体登记成任务、`task_*` 工具族同时覆盖命令任务 */
+  taskBridge?: AgentTaskBridge
   stats: DelegationStats
 }
 
 /** `buildDelegationTools` 的产出：工具集 + 本轮收尾 */
 export interface DelegationToolSet {
-  /** `agent-<id>` × N + `task_list` + `task_wait` + `task_cancel` */
+  /** `agent-<id>` × N；有任务桥接时再加 `task_list` + `task_wait` + `task_cancel` */
   tools: Record<string, unknown>
-  /**
-   * 父轮收尾：把还在跑的子智能体全部中止（已经没人领它们的结论了）。
-   *
-   * 幂等，可以重复调。返回时**尽力**保证那些子智能体已经把 `subagent-end` 发出去
-   * （最多等 `SETTLE_WAIT_MS`）；等不到也不阻塞收尾，落盘那一步会把 `running` 收敛成
-   * `aborted`。
-   */
+  /** 父轮收尾（重试 / 中止兜底）：中止仍在前台运行、还没收场的子智能体；后台任务不受影响 */
   settle: () => Promise<void>
 }
 
@@ -750,12 +680,12 @@ export interface DelegationToolSet {
  * 建一组派活工具：`agent-<id>` × N + `task_list`（看状态）+ `task_wait`（领取）
  * + `task_cancel`（提前结束）。不启用子智能体时调用方不传 ids。
  *
- * 每次 `runAgent` 现建（与父同一节奏，代价只是几个对象）；`failures` / `tasks` 也是
- * **每轮一份**，跨轮不共享 —— 上一轮连续失败不该影响这一轮的判断。
+ * 每次 `runAgent` 现建（与父同一节奏，代价只是几个对象）；`failures` 也是**每轮一份**，
+ * 跨轮不共享 —— 上一轮连续失败不该影响这一轮的判断。
  *
- * ⚠️ 派活是**非阻塞**的：`agent-<id>` 起完子 run 立刻返回一个 taskId，结论由 `task_wait`
- * 领取。阻塞版的代价见 `task_wait` 那段注释（一步之内模型交出话轮，等这一步所有工具
- * resolve 才发下一次请求 —— 派活挂在那里会让「同时自己也看看」变成排队）。
+ * 默认前台：`agent-<id>` 等子 run 结束直接返回结论。后台子智能体走 `run_in_background`
+ * 登记到统一后台任务表；`task_wait` / `task_list` / `task_cancel` 只服务这些后台任务
+ * （以及后台命令），没有桥接时不挂。
  */
 export function buildDelegationTools(
   ids: SubagentId[],
@@ -763,40 +693,112 @@ export function buildDelegationTools(
 ): DelegationToolSet {
   const failures = new Map<string, number>()
   const out: Record<string, unknown> = {}
-  /** 本轮的后台派活：taskId → 句柄。父轮收尾时由 `settle` 统一清理 */
-  const tasks = new Map<string, DelegationTask>()
+  /** 仍在前台运行、还没收场的子智能体：父轮收尾 / 重试时兜底中止 */
+  const activeForeground = new Map<string, { abort: () => void; done: Promise<void> }>()
   /** toolCallId 缺失时的兜底 id（测试 / 非标准调用方） */
   let taskSeq = 0
 
-  // 子智能体的工具按**每个智能体自己的白名单**裁剪；这里先把可用的全部工具建出来。
-  // 权限与沙箱沿用父轮那一套：`readonly` 拒绝、`confirm` 走父轮审批通道、`full` 放行。
-  const allTools = {
-    ...buildAgentTools(opts.workspacePath, {
-      // 兜底用 readonly：调用方没给权限档时**失败关闭**，不静默放行写操作
-      permissionMode: opts.permissionMode ?? 'readonly',
-      ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
-      ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
-      ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
-      ...(opts.skills?.length ? { skills: opts.skills } : {}),
-      ...(opts.backend ? { backend: opts.backend } : {})
-    }),
-    ...buildWebFetchTool(opts.workspacePath ?? '', {}, opts.backend),
-    // 父轮的 `todowrite` 由插件提供（`plugins/todowrite`）；子 run 是独立 streamText、
-    // 不经过插件，所以用父轮**同一个工具对象**，免得容器 / 宿主各维护一份定义。
-    ...(opts.todowrite ? { todowrite: opts.todowrite } : {})
-  }
-
   /**
-   * 按子智能体的工具白名单裁剪。
-   *
-   * 缺失的工具静默跳过（例如会话里没有技能时的 `skill`）：白名单是**用户配置**，
-   * 不该因为这一轮少挂了一个可选工具就让整个派活起不来。
+   * 每个子智能体每次派活现建一套工具：命令回调需要绑定外层派活卡的 `toolCallId`
+   * （子 run 里的命令输出要作为 `subagent-event` 折进那条派活卡）；权限与沙箱沿用
+   * 父轮那一套：`readonly` 拒绝、`confirm` 走父轮审批通道、`full` 放行。
    */
-  const toolsFor = (include: readonly string[]): ToolSet => {
+  const buildToolsFor = (
+    include: readonly string[],
+    outerToolCallId: string,
+    isBackgrounded: () => boolean
+  ): { tools: ToolSet; unregisterParentStops: () => void } => {
+    /**
+     * 本子 run 登记在**父轮**停止表里的条目。
+     *
+     * ⚠️ 父轮停止（`abortRun`）会把 `run.commandStops` 里的 stop 全调一遍。后台子智能体
+     * 已经脱离父轮，它的命令不能被父轮停止误杀 —— 转后台时把这些条目从父表摘掉，
+     * 之后新起的命令也不再登记（`isBackgrounded()` 现取）。
+     */
+    const registeredStops = new Set<string>()
+    const registeredDetaches = new Set<string>()
+    const stopCommand = (id: string, stop: () => void): void => {
+      if (isBackgrounded()) return
+      opts.commandStops?.set(id, stop)
+      registeredStops.add(id)
+    }
+    const releaseStop = (id: string): void => {
+      if (registeredStops.delete(id)) opts.commandStops?.delete(id)
+    }
+    const releaseDetach = (id: string): void => {
+      if (registeredDetaches.delete(id)) opts.commandDetaches?.delete(id)
+    }
+    const unregisterParentStops = (): void => {
+      for (const id of [...registeredStops]) releaseStop(id)
+      for (const id of [...registeredDetaches]) releaseDetach(id)
+    }
+    const hooks = {
+      onCommandStart: (id: string, stop: () => void, detach?: () => Promise<{ id: string } | null>) => {
+        stopCommand(id, stop)
+        if (detach && !isBackgrounded()) {
+          opts.commandDetaches?.set(id, detach)
+          registeredDetaches.add(id)
+        }
+      },
+      onCommandEnd: (id: string) => {
+        releaseStop(id)
+        releaseDetach(id)
+      },
+      onCommandOutput: (id: string, stream: 'stdout' | 'stderr', chunk: string) => {
+        opts.emit({
+          type: 'subagent-event',
+          toolCallId: outerToolCallId,
+          event: { type: 'tool-output-delta', toolCallId: id, stream, delta: chunk }
+        })
+      }
+    }
+    const allTools: Record<string, unknown> = {
+      ...buildAgentTools(opts.workspacePath, {
+        // 兜底用 readonly：调用方没给权限档时**失败关闭**，不静默放行写操作
+        permissionMode: opts.permissionMode ?? 'readonly',
+        ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
+        ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
+        ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
+        ...(opts.skills?.length ? { skills: opts.skills } : {}),
+        ...(opts.backend ? { backend: opts.backend } : {}),
+        ...hooks,
+        ...(opts.onAdoptCommand ? { onAdoptCommand: opts.onAdoptCommand } : {}),
+        ...(opts.onBackgroundCommand ? { onBackgroundCommand: opts.onBackgroundCommand } : {})
+      }),
+      ...buildWebFetchTool(
+        opts.workspacePath ?? '',
+        {
+          onStart: (id: string, stop: () => void) => stopCommand(id, stop),
+          onEnd: (id: string) => releaseStop(id)
+        },
+        opts.backend
+      ),
+      // 父轮的 `todowrite` 由插件提供（`plugins/todowrite`）；子 run 是独立 streamText、
+      // 不经过插件，所以用父轮**同一个工具对象**，免得容器 / 宿主各维护一份定义。
+      ...(opts.todowrite ? { todowrite: opts.todowrite } : {}),
+      // 后台任务管理工具挂在有任务桥接时（与父轮同一套对象 / 同一任务池）；
+      // `run_command` 的 `run_in_background` 会返回 taskId，没有这组工具就领不到结果
+      ...(opts.taskBridge
+        ? { task_list: out.task_list, task_wait: out.task_wait, task_cancel: out.task_cancel }
+        : {})
+    }
+    /**
+     * 按子智能体的工具白名单裁剪。
+     *
+     * 缺失的工具静默跳过（例如会话里没有技能时的 `skill`）：白名单是**用户配置**，
+     * 不该因为这一轮少挂了一个可选工具就让整个派活起不来。
+     *
+     * 勾了「执行命令」时自动带上后台任务管理工具，用户不需要单独勾选（设置页清单里
+     * 它们也不是可选项）。
+     */
     const picked = new Set(include)
-    return Object.fromEntries(
+    if (picked.has('run_command') && opts.taskBridge) {
+      for (const key of BACKGROUND_TASK_TOOL_KEYS) picked.add(key)
+    }
+    const tools = Object.fromEntries(
       Object.entries(allTools).filter(([key]) => picked.has(key))
     ) as ToolSet
+    return { tools, unregisterParentStops }
   }
 
   /** 内置规格（叠加用户的覆盖）+ 用户定义 */
@@ -832,10 +834,9 @@ export function buildDelegationTools(
     // 定义被删掉 / 老配置里留了个不存在的 id：**跳过**而不是抛错 ——
     // 抛错会让这一整轮对话起不来，而用户只是删了一个子智能体
     if (!spec) {
-      console.warn(`[subagent] 跳过未定义的子智能体 id：${id}`)
+      agentLog('warn', `[subagent] 跳过未定义的子智能体 id：${id}`)
       continue
     }
-    const tools = toolsFor(spec.includeTools)
     /** 这一轮这个子智能体的步数上限（设置页可覆盖，其次才是规格 / 定义里的值） */
     const maxSteps = resolveMaxSteps(id, opts.maxSteps, spec.maxSteps)
     /**
@@ -857,7 +858,7 @@ export function buildDelegationTools(
       resolveModelSettings(modelConfig.models, modelConfig.model).imageInput !== false
 
     out[`agent-${id}`] = {
-      // 规格自带的能力说明 + 派活的公共契约（立即返回 / 结论靠 task_wait 领）
+      // 规格自带的能力说明 + 派活的公共契约（默认前台返回结论 / 可用 run_in_background 转后台）
       // 名字写进描述：模型在 task_wait / task_list 里看到的也是这个名字，能对得上
       description: `[Subagent: ${spec.name}] ` + spec.description + DELEGATION_TOOL_SUFFIX,
       inputSchema: z.object({
@@ -877,6 +878,12 @@ export function buildDelegationTools(
                 )
             }
           : {}),
+        run_in_background: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start the subagent as a background task and return a taskId immediately. Default false: wait for completion and return the conclusion directly. Background subagents survive this turn; their final status and conclusion are written back to the delegation card, and task_wait returns the result.'
+          ),
         summary: z
           .string()
           .optional()
@@ -886,7 +893,7 @@ export function buildDelegationTools(
           )
       }),
       execute: async (
-        input: { task?: string; summary?: string; images?: string[] },
+        input: { task?: string; summary?: string; images?: string[]; run_in_background?: boolean },
         options: { toolCallId?: string; abortSignal?: AbortSignal }
       ): Promise<string> => {
         const toolCallId = options?.toolCallId ?? ''
@@ -901,6 +908,22 @@ export function buildDelegationTools(
         if ((failures.get(id) ?? 0) >= MAX_CONSECUTIVE_FAILURES) {
           failures.delete(id)
           return RESULT_TEXT_BAIL
+        }
+        const runInBackground = input?.run_in_background === true
+        if (runInBackground) {
+          const mode = opts.getPermissionMode?.() ?? opts.permissionMode ?? 'readonly'
+          if (mode === 'confirm') {
+            return (
+              'Background subagents are not allowed in confirm permission mode because background tasks cannot ask for approval. ' +
+              'The subagent was **not** started. Run it in the foreground or ask the user to switch to Full Access.'
+            )
+          }
+          if (!opts.taskBridge) {
+            return (
+              'Background execution (run_in_background) is not supported in this environment ' +
+              '(no background-task registration channel); the subagent was **not** started. Run it in the foreground instead.'
+            )
+          }
         }
         /**
          * 读图子智能体的图片准备（起跑前完成）。
@@ -934,19 +957,28 @@ export function buildDelegationTools(
           }
         }
         /**
+         * 工具集要绑定这次派活的 `toolCallId`：子智能体内部 `run_command` 的实时输出
+         * 以 `subagent-event` 的形式折进这张派活卡。
+         */
+        const { tools, unregisterParentStops } = buildToolsFor(
+          spec.includeTools,
+          toolCallId,
+          () => backgrounded
+        )
+        /**
          * 这一条子 run 自己的中止开关（派活卡上的停止钮 / 父轮收尾命中它）。
          *
          * 与父轮取或而不是覆盖：整轮停止仍然要带走子智能体，单条停止只掐这一个 ——
          * `AbortSignal.any` 任一触发即中止，正是要的语义。
          */
         const own = new AbortController()
-        const parents = [options?.abortSignal, opts.signal].filter(
-          (s): s is AbortSignal => s != null
-        )
-        const signal = parents.length ? AbortSignal.any([...parents, own.signal]) : own.signal
         const startedAt = Date.now()
-        /** 终态只能报一次（`finish` 被 `done` 与兜底 catch 同时碰到时不能发两帧） */
+        /** 任务 id：优先沿用 toolCallId（前端停止表 / task_wait / 落盘卡片都认它） */
+        const taskId = toolCallId || `task-${++taskSeq}`
+        /** 非 background 的终态只能报一次（`finish` 被 `done` 与兜底 catch 同时碰到时不能发两帧） */
         let ended = false
+        /** 已发过「转入后台」那一帧；后台收场时还要再补一帧真正的终态（带结论） */
+        let backgroundAnnounced = false
         /**
          * 终态一定要报：`subagent-end` 是派活卡从「运行中」落到结论的唯一信号，漏掉一条
          * 提前返回的路，卡片就会永远停在三根竖条上。
@@ -954,29 +986,38 @@ export function buildDelegationTools(
          * 顺手注销停止表：跑完还挂着的 `stop()` 是一个点了没反应的按钮 ——
          * 更糟的是它可能作用到下一次复用了同一 toolCallId 的调用上。
          */
-        const finish = (status: Exclude<SubagentRunStatus, 'running'>): void => {
-          if (ended) return
-          ended = true
-          if (toolCallId) opts.commandStops?.delete(toolCallId)
+        const finish = (status: Exclude<SubagentRunStatus, 'running'>, result?: string): void => {
+          if (status === 'background') {
+            if (backgroundAnnounced) return
+            backgroundAnnounced = true
+            // 转后台 = 脱离父轮：把子 run 内部工具登记在父轮停止表里的条目摘掉，
+            // 否则父轮点停止时 `abortRun` 会遍历 commandStops 把子 run 的命令一起杀掉
+            unregisterParentStops()
+          } else {
+            if (ended) return
+            ended = true
+          }
+          if (toolCallId) {
+            opts.commandStops?.delete(toolCallId)
+            opts.commandDetaches?.delete(toolCallId)
+          }
           opts.emit({
             type: 'subagent-end',
             toolCallId,
             status,
-            durationMs: Date.now() - startedAt
+            durationMs: Date.now() - startedAt,
+            ...(status === 'background' || backgroundAnnounced ? { taskId } : {}),
+            ...(result !== undefined ? { result } : {})
           })
         }
-        /** 收尾并交出一份结论：`settled` 由它 resolve，`task_wait` 在那里等 */
+        /** 收尾并交出一份结论（前台直接返回，后台写入任务结果并回写派活卡） */
         const done = (
           status: Exclude<SubagentRunStatus, 'running'>,
           text: string
         ): DelegationResult => {
-          finish(status)
+          // 后台过程事件已在 delegation.parts 里；终态仍带一份结论，供任务结果 / 旧数据兜底
+          finish(status, backgroundAnnounced && status === 'done' ? text : undefined)
           return { text, status, durationMs: Date.now() - startedAt }
-        }
-        opts.emit({ type: 'subagent-start', toolCallId, subagentId: id, name: spec.name, task })
-        // 登记在 start 之后：前端要到这一帧之后才画得出派活卡与停止钮
-        if (toolCallId && opts.commandStops) {
-          opts.commandStops.set(toolCallId, () => own.abort())
         }
         /**
          * 逐字累积的正文（回退用）。
@@ -990,11 +1031,40 @@ export function buildDelegationTools(
         const prose: string[] = []
 
         /**
-         * 真正的子 run。**调用方不 await**：`execute` 要立刻把 taskId 交回去，结论由
-         * `task_wait` 在模型真正需要的时候领。这里只保证「一定 resolve 成一份结论」，
-         * 绝不 reject —— `settle` / `waitTargets` 的 race 都建立在这一点上。
+         * 真正的子 run。前台时由 `execute` 直接 await 拿结论；后台 / 转后台时由任务包裹
+         * 等待它收场。这里保证「一定 resolve 成一份结论」，绝不 reject。
          */
-        const runSubagent = async (): Promise<DelegationResult> => {
+        let finished = false
+        /** 是否已在后台运行（`run_in_background` 启动或用户手动转到后台） */
+        let backgrounded = false
+        /** 显式转后台后断开对父轮 / 本轮信号的跟随（只保留任务自身取消与 own） */
+        let unlinkParentSignals: (() => void) | undefined
+        const runSubagent = async (
+          taskSignal?: AbortSignal,
+          log?: (text: string, level?: 'info' | 'warn' | 'error') => void
+        ): Promise<DelegationResult> => {
+          const combined = new AbortController()
+          const link = (source: AbortSignal | undefined): (() => void) => {
+            if (!source) return () => undefined
+            if (source.aborted) {
+              combined.abort()
+              return () => undefined
+            }
+            const onAbort = (): void => combined.abort()
+            source.addEventListener('abort', onAbort, { once: true })
+            return () => source.removeEventListener('abort', onAbort)
+          }
+          link(own.signal)
+          link(taskSignal)
+          const parentLinks = backgrounded
+            ? []
+            : [options?.abortSignal, opts.signal].filter(
+                (source): source is AbortSignal => source != null
+              ).map(link)
+          unlinkParentSignals = () => {
+            for (const off of parentLinks) off()
+          }
+          const signal = combined.signal
           try {
             const result = streamText({
               model: model as never,
@@ -1058,6 +1128,7 @@ export function buildDelegationTools(
                  * 否则卡片点开是空的。
                  */
                 const callInput = p.input !== undefined ? p.input : p.args
+                log?.(`调用工具 ${p.toolName}`)
                 opts.emit({
                   type: 'subagent-event',
                   toolCallId,
@@ -1101,7 +1172,8 @@ export function buildDelegationTools(
             failures.delete(id)
             if (finalText) return done('done', finalText)
             // 走到这里是「有内容但没来得及收尾」：交回已产出的部分，并说清它是半成品
-            console.error(
+            agentLog(
+              'error',
               `[subagent] ${id} 用满 ${maxSteps} 步仍未收尾，回退交回已产出的 ${collected.length} 字符`
             )
             const body =
@@ -1112,8 +1184,8 @@ export function buildDelegationTools(
           } catch (err) {
             const aborted = signal.aborted
             // 错误详情只进日志：provider 报错可能带 key / 网关地址，绝不能进父上下文
-            if (aborted) console.warn(`[subagent] ${id} 被用户中止`)
-            else console.error(`[subagent] ${id} 执行失败：`, err)
+            if (aborted) agentLog('warn', `[subagent] ${id} 被用户中止`)
+            else agentLog('error', `[subagent] ${id} 执行失败：`, err)
             /**
              * 被停的不计入「连续失败」：用户掐掉一次不该让这个子智能体在剩下的回合里被判死刑
              * （`MAX_CONSECUTIVE_FAILURES` 一到，父模型再派就是 `RESULT_TEXT_BAIL`）。
@@ -1129,418 +1201,468 @@ export function buildDelegationTools(
           }
         }
 
+        const startRun = (
+          taskSignal?: AbortSignal,
+          log?: (text: string, level?: 'info' | 'warn' | 'error') => void
+        ): Promise<DelegationResult> =>
+          runSubagent(taskSignal, log)
+            .catch((): DelegationResult => done('failed', RESULT_TEXT_FAILED))
+            .then((result) => {
+              finished = true
+              return result
+            })
+
+        /** 子智能体结果 → 统一后台任务的终态 */
+        const taskOutcome = (result: DelegationResult) => {
+          if (result.status === 'done') return { result: result.text, status: 'done' as const }
+          if (result.status === 'empty') {
+            return { result: result.text, status: 'failed' as const, error: '子智能体没有产出可用结论' }
+          }
+          if (result.status === 'aborted') return { result: result.text, status: 'canceled' as const }
+          return { result: result.text, status: 'failed' as const, error: '子智能体执行失败' }
+        }
+
         /**
-         * 起跑，**不等**。
+         * 把子智能体登记到统一后台任务表。
          *
-         * `finished` 用闭包变量而不是读 promise 状态：`settle` 与 `task_wait` 都要在
-         * 同步语境里判断「还跑着吗」，没有别的可靠办法。
+         * `existingRun` 只在「前台运行中转后台」时传入：进程早在跑，任务只接管它的
+         * 等待、日志与取消（取消通过 own 中止同一个 run）。
          */
-        let finished = false
-        /** 终态与落地时刻：`task_list` 用，和 `settled` 一起在跑完时写 */
-        let outcome: Exclude<SubagentRunStatus, 'running'> | undefined
-        let finishedAt: number | undefined
-        const settled: Promise<DelegationResult> = runSubagent()
-          .catch((): DelegationResult => done('failed', RESULT_TEXT_FAILED))
-          .then((result) => {
-            finished = true
-            finishedAt = Date.now()
-            // `DelegationResult.status` 的类型含 running，但 `done()` 只会产出终态
-            if (result.status !== 'running') outcome = result.status
-            return result
+        const registerBackgroundTask = (existingRun?: Promise<DelegationResult>): void => {
+          const bridge = opts.taskBridge
+          if (!bridge) return
+          bridge.startSubagentTask({
+            id: taskId,
+            subagentId: id,
+            name: spec.name,
+            summary,
+            task,
+            startedAt,
+            attachedToTurn: false,
+            run: async ({ signal: taskSignal, log }) => {
+              log(`子智能体「${spec.name}」开始：${summary || task.slice(0, 200)}`)
+              const abortOwn = (): void => own.abort()
+              if (taskSignal.aborted) own.abort()
+              else taskSignal.addEventListener('abort', abortOwn, { once: true })
+              try {
+                const result = await (existingRun ?? (runPromise = startRun(taskSignal, log)))
+                log(
+                  `子智能体「${spec.name}」结束：${STATUS_TEXT[result.status as Exclude<SubagentRunStatus, 'running'>] ?? result.status}`
+                )
+                return taskOutcome(result)
+              } finally {
+                taskSignal.removeEventListener('abort', abortOwn)
+              }
+            }
           })
-        const taskId = toolCallId || `task-${++taskSeq}`
-        tasks.set(taskId, {
-          id: taskId,
-          subagentId: id,
-          name: spec.name,
-          summary,
-          startedAt,
-          // getter 而不是快照：这两项是跑完才有的，快照永远是 undefined
-          get outcome() {
-            return outcome
-          },
-          get finishedAt() {
-            return finishedAt
-          },
-          settled,
-          abort: () => own.abort(),
-          isFinished: () => finished,
-          claimed: false,
-          cancelled: false
+        }
+
+        let runPromise: Promise<DelegationResult> | undefined
+        let resolveDetached!: () => void
+        const detached = new Promise<void>((resolve) => {
+          resolveDetached = resolve
         })
-        return handleText(spec.name, taskId)
+
+        /** 前台运行中手动转后台：保留同一个 run，登记任务并让派活卡收敛成 background */
+        const detachToBackground = async (): Promise<{ id: string } | null> => {
+          if (finished || ended || backgrounded || !runPromise) return null
+          const mode = opts.getPermissionMode?.() ?? opts.permissionMode ?? 'readonly'
+          if (mode === 'confirm' || !opts.taskBridge) return null
+          backgrounded = true
+          activeForeground.delete(taskId)
+          unlinkParentSignals?.()
+          finish('background')
+          registerBackgroundTask(runPromise)
+          resolveDetached()
+          return { id: taskId }
+        }
+
+        opts.emit({ type: 'subagent-start', toolCallId, subagentId: id, name: spec.name, task })
+
+        if (runInBackground) {
+          backgrounded = true
+          finish('background')
+          registerBackgroundTask()
+          return handleText(spec.name, taskId)
+        }
+
+        // 前台：登记单条停止 / 手动转后台，等结论直接交回模型
+        if (toolCallId && opts.commandStops) {
+          opts.commandStops.set(toolCallId, () => own.abort())
+        }
+        if (opts.commandDetaches) {
+          opts.commandDetaches.set(toolCallId || taskId, detachToBackground)
+        }
+        runPromise = startRun()
+        const foregroundDone = runPromise.then(
+          () => undefined,
+          () => undefined
+        )
+        activeForeground.set(taskId, { abort: () => own.abort(), done: foregroundDone })
+        try {
+          const outcome = await Promise.race([
+            runPromise.then((result) => ({ type: 'result' as const, result })),
+            detached.then(() => ({ type: 'detached' as const }))
+          ])
+          if (outcome.type === 'detached') return handleText(spec.name, taskId)
+          return outcome.result.text
+        } finally {
+          activeForeground.delete(taskId)
+          if (toolCallId) {
+            opts.commandStops?.delete(toolCallId)
+            opts.commandDetaches?.delete(toolCallId)
+          }
+        }
       }
     }
   }
 
   /**
-   * 一个 `agent-<id>` 都没建出来（设置里没开任何子智能体、或开着的 id 全被删 / 未定义）：
-   * **连 task_list / task_wait / task_cancel 也不挂**。
-   *
-   * 没有可领的派活时留着这两个工具是有害的：模型会凭空多出「好像有后台任务在跑」的
-   * 错觉，调过去只会拿到「没有这个 taskId」。能力在装配层整组缺席，别靠运行时空转兜底。
+   * 一个 `agent-<id>` 都没建出来、也没有任务桥接时，整组工具缺席；
+   * 有桥接时仍挂 task_*（覆盖后台命令等任务）。
    */
-  if (Object.keys(out).length === 0) {
+  if (Object.keys(out).length === 0 && !opts.taskBridge) {
     return { tools: {}, settle: async () => undefined }
   }
 
-  /**
-   * 领取后台子智能体的结论。
-   *
-   * 为什么是独立工具、而不是让 `agent-<id>` 阻塞着等：一步之内模型发完 tool-call 就把话轮
-   * 交出去了，必须等这一步的工具**全部** resolve 才能发下一次请求。派活挂在那里，模型那句
-   * 「同时我自己看这个文件」就只能排队在子智能体后面 —— 明明能并行的事被串成了一条线。
-   * 拆成「立即返回句柄 + 需要时再领」，等的时机就交回模型自己定了。
-   *
-   * 支持**批量领取**（`taskIds` 数组，或不传 = 所有未领取的）：从前只能一次一个 taskId，
-   * 三条子智能体就得领三次；先领的那条要是很慢，另外两条早就跑完的结论也只能一起干等。
-   * 默认 `any` 语义 —— 谁先跑完先交谁，并且把此刻已经跑完的**全部**一起带回，
-   * 一次 tool result 就能收多条。`all` 留给「我本来就没别的事干」。
-   */
-  out.task_wait = {
-    description:
-      `Collect results from subagents (${roster}). Delegation tools (agent-*) return a taskId immediately; use this tool to retrieve a result after a subagent finishes. ` +
-      '**Collect every delegated task before finishing this turn.**\n' +
-      'Pass multiple taskIds to collect several tasks; omit them to collect all unclaimed tasks, including those still running.\n' +
-      'Default mode=any returns as soon as any task finishes and includes all results ready at that time; mode=all waits for every task.\n' +
-      'If tasks are still running, this call waits for at most 1 minute total (not 1 minute per task). On timeout, it reports each task still running and its total elapsed time. Continue other work and collect later, or stop a task with task_cancel.',
-    inputSchema: z.object({
-      taskIds: z
-        .array(z.string())
-        .optional()
-        .describe('Task IDs to collect; omit to collect all unclaimed tasks from this turn.'),
-      taskId: z.string().optional().describe('A single taskId (legacy equivalent of taskIds).'),
-      mode: z
-        .enum(['any', 'all'])
-        .optional()
-        .describe('any (default): return when any task finishes and include all finished results; all: wait for every task.')
-    }),
-    execute: async (input: {
-      taskIds?: string[]
-      taskId?: string
-      mode?: 'any' | 'all'
-    }): Promise<string> => {
-      /** 去重 + 去空白：模型偶尔会把同一个 id 写两遍 / 带空格 */
-      const requested = [
-        ...new Set(
-          [...(input?.taskIds ?? []), input?.taskId ?? '']
-            .map((id) => (id ?? '').trim())
-            .filter(Boolean)
-        )
-      ]
-      const mode: 'any' | 'all' = input?.mode === 'all' ? 'all' : 'any'
-      const missing = requested.filter((id) => !tasks.has(id))
-      /**
-       * 没点名 = 本轮所有还没领取的（含还在跑的）。这是「派了几条、一次领回来」的入口：
-       * 模型不必记住每个 taskId。已取消的没有结论，不放进目标集合。
-       */
-      const targets = requested.length
-        ? requested
-            .map((id) => tasks.get(id))
-            .filter((task): task is DelegationTask => task !== undefined)
-        : [...tasks.values()].filter((task) => !task.claimed && !cancelledForReal(task))
-
-      if (targets.length === 0) {
-        if (missing.length === 0) {
-          if (tasks.size === 0) return 'No subagents have been delegated this turn.'
-          const cancelledLeft = [...tasks.values()].filter(cancelledForReal)
-          return cancelledLeft.length === tasks.size
-            ? 'All subagents delegated this turn were cancelled; there are no results to collect.'
-            : 'All results delegated this turn have already been collected.'
-        }
-        if (missing.length === 1 && requested.length === 1) {
-          const alive = [...tasks.values()].filter((task) => !task.isFinished())
-          return alive.length
-            ? `Unknown taskId. Currently running tasks: ${alive.map((t) => `${t.id} (${t.name}: ${t.summary})`).join(', ')}.`
-            : 'Unknown taskId. No tasks are running; use the taskId returned by a delegation tool.'
-        }
-        return `Unknown taskIds: ${missing.join(', ')}.`
-      }
-
-      /**
-       * `any` 且已经有跑完的：立刻交回，不为还在跑的那几条多等一秒。
-       * 这是批量领取的关键 —— 慢任务不该扣住已经就绪的结论。
-       */
-      const running = targets.filter((task) => !task.isFinished())
-      const hasReady = running.length < targets.length
-      let waitedMs = 0
-      if (running.length > 0 && !(mode === 'any' && hasReady)) {
-        waitedMs = await waitTargets(running, mode)
-      }
-
-      /** 只点名一条且都认识：保留原来的单条文案（超时 / 未知 id 的说明最干净） */
-      if (targets.length === 1 && missing.length === 0) {
-        const entry = targets[0]
-        if (!entry) return 'There are no results to collect.'
-        if (!entry.isFinished()) {
-          /**
-           * 两个时长都要说：模型只看到「已等 60 秒」会误以为子智能体也只跑了 60 秒，
-           * 实际它可能已经跑了十分钟 —— 那正是应该取消而不是继续等的时候。
-           */
-          return (
-            `${taskLabel(entry)} is still running ` +
-            `(elapsed ${formatElapsed(Date.now() - entry.startedAt)}; waited ${formatElapsed(waitedMs)} this call). ` +
-            `Continue other work and call task_wait later (taskId: ${entry.id}), ` +
-            'finish the task yourself, or stop it with task_cancel.'
-          )
-        }
-        entry.claimed = true
-        return (await entry.settled).text
-      }
-
-      const finished = targets.filter((task) => task.isFinished())
-      const cancelledNow = finished.filter(cancelledForReal)
-      const stillRunning = targets.filter((task) => !task.isFinished())
-      /** 谁先跑完谁先交（完成时刻升序）：与默认 any 的语义一致 */
-      const claimable = finished
-        .filter((task) => !cancelledForReal(task))
-        .sort((a, b) => (a.finishedAt ?? a.startedAt) - (b.finishedAt ?? b.startedAt))
-
-      const blocks: string[] = []
-      const deferred: DelegationTask[] = []
-      let used = 0
-      for (const entry of claimable) {
-        const result = await entry.settled
-        const body =
-          result.text.length > MAX_GATHER_CHARS
-            ? `${result.text.slice(0, MAX_GATHER_CHARS)}\n\n… (truncated; full result is available in the delegation card)`
-            : result.text
-        // 第一条永远给（超长就截断）；后面的装不下就留给下一次，别把父上下文撑爆
-        if (blocks.length > 0 && used + body.length > MAX_GATHER_CHARS) {
-          deferred.push(entry)
-          continue
-        }
-        used += body.length
-        entry.claimed = true
-        blocks.push(
-          `[${entry.id} · ${entry.name}${entry.summary ? ` (${entry.summary})` : ''} · ` +
-            `elapsed ${formatElapsed((entry.finishedAt ?? Date.now()) - entry.startedAt)}]\n${body}`
-        )
-      }
-      // 显式点名了已取消的任务：说清没有结论可领，别让它反复出现在「未领取」里
-      for (const entry of cancelledNow) entry.claimed = true
-
-      const lines: string[] = []
-      if (blocks.length > 0) lines.push(`[${blocks.length} completed]`, blocks.join('\n\n'))
-      if (cancelledNow.length > 0) {
-        lines.push(`[Cancelled; no result] ${cancelledNow.map((t) => t.id).join(', ')}`)
-      }
-      if (stillRunning.length > 0) {
-        lines.push(
-          `[Still running] ${stillRunning
-            .map(
-              (t) =>
-                `${t.id} (${t.name}${t.summary ? `: ${t.summary}` : ''}, ` +
-                `elapsed ${formatElapsed(Date.now() - t.startedAt)})`
-            )
-            .join('、')}`
-        )
-      }
-      if (waitedMs > 0) lines.push(`Waited ${formatElapsed(waitedMs)} this call.`)
-      if (deferred.length > 0) {
-        lines.push(
-          `${deferred.length} completed result(s) exceeded this call's size budget (${deferred
-            .map((t) => t.id)
-            .join(', ')}); call task_wait again to collect them.`
-        )
-      }
-      if (stillRunning.length > 0) {
-        lines.push(
-          'Continue other work and call task_wait later (omit taskIds to collect all unclaimed results), ' +
-            'or stop them with task_cancel.'
-        )
-      }
-      if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
-      return lines.length > 0 ? lines.join('\n') : 'There are no results to collect.'
+  const bridge = opts.taskBridge
+  if (bridge) {
+    /** 本会话当前可见的任务：附着中的任务由派活卡承担，不算后台任务 */
+    const listViews = (): BackgroundTaskView[] =>
+      bridge.listTasks().filter((view) => view.attachedToTurn !== true)
+    const findView = (id: string): BackgroundTaskView | undefined =>
+      listViews().find((view) => view.id === id)
+    const statusLabel = (status: BackgroundTaskView['status']): string =>
+      status === 'running'
+        ? 'Running'
+        : status === 'done'
+          ? 'Completed'
+          : status === 'failed'
+            ? 'Failed'
+            : 'Cancelled'
+    const taskTitle = (view: BackgroundTaskView): string =>
+      `${view.title}${view.detail ? ` (${view.detail})` : ''}`
+    const resultText = (view: BackgroundTaskView): string => {
+      const detail = bridge.getTaskDetail(view.id)
+      if (detail?.result !== undefined && detail.result.trim().length > 0) return detail.result
+      if (view.status === 'failed') return `Task failed: ${view.error ?? 'unknown error'}`
+      if (view.status === 'canceled') return 'Task was cancelled; no result.'
+      return '(no output)'
     }
-  }
+    /** 本轮开始时已存在的任务：不传 taskIds 时默认只领取本轮新建的 */
+    const externalBaseline = new Set(listViews().map((view) => view.id))
+    const createdThisTurn = (view: BackgroundTaskView): boolean => !externalBaseline.has(view.id)
+    const claimedExternal = new Set<string>()
 
-  /**
-   * 主动结束后台子智能体（一个 / 一组 / 全部在跑的）。
-   *
-   * 与派活卡上的停止钮是**同一个动作**（都走 `own.abort()`），区别只是发起者：那边是
-   * 用户点，这里是主模型自己判断「这活不要了」。没有这个工具时，模型只剩「一直等到
-   * 60 秒超时」或「把整轮停掉」两条烂路 —— 用户看到的就是「主 Agent 结束不了子智能体」。
-   *
-   * 支持批量：同时派了三四条、发现方向全错时，一条调用就能收干净，不必逐个发。
-   * `taskIds` 是**唯一**入参 —— 单条也传数组，避免「taskId 还是 taskIds」的二选一。
-   */
-  out.task_cancel = {
-    description:
-      `Stop background subagents (${roster}) and release their model calls and tool execution. Pass an array of taskIds (use a one-item array for one task; ` +
-      'call task_list first to get IDs if stopping all tasks). Use this when delegated work is no longer needed, the user changed direction, ' +
-      'or you completed it yourself. Cancelled tasks have no usable result; do not call task_wait for them.',
-    inputSchema: z.object({
-      taskIds: z.array(z.string()).describe('Task IDs to stop (available from task_list).')
-    }),
-    execute: async (input: { taskIds?: string[] }): Promise<string> => {
-      /** 去重 + 去空白：模型偶尔会把同一个 id 写两遍 / 带空格 */
-      const requested = [
-        ...new Set((input?.taskIds ?? []).map((id) => id.trim()).filter(Boolean))
-      ]
-
-      if (requested.length === 0) {
-        const alive = [...tasks.values()].filter((t) => !t.isFinished())
-        if (!tasks.size) return 'No subagents have been delegated this turn.'
-        return alive.length
-          ? `No taskIds were provided. Currently running: ${alive
-              .map((t) => `${t.id} (${t.name}: ${t.summary})`)
-              .join(', ')}.`
-          : 'No subagents are currently running.'
-      }
-
-      const missing: string[] = []
-      const alreadyDone: DelegationTask[] = []
-      const cancelled: DelegationTask[] = []
-      for (const id of requested) {
-        const entry = tasks.get(id)
-        if (!entry) {
-          missing.push(id)
-          continue
-        }
-        if (entry.isFinished()) {
-          alreadyDone.push(entry)
-          continue
-        }
-        entry.cancelled = true
-        entry.abort()
-        cancelled.push(entry)
-      }
-
-      /** 等一小会儿让它们落地，好把「运行了多久」说准；卡住时不拖住父轮 */
-      if (cancelled.length > 0) {
-        let timer: ReturnType<typeof setTimeout> | undefined
+    /** 等一批后台任务：`any` / `all`，最多 `WAIT_SLICE_MS` */
+    const waitViews = async (
+      pending: BackgroundTaskView[],
+      mode: 'any' | 'all'
+    ): Promise<number> => {
+      if (pending.length === 0) return 0
+      const startedWaiting = Date.now()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let timedOut = false
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true
+          resolve()
+        }, WAIT_SLICE_MS)
+      })
+      try {
         await Promise.race([
-          Promise.all(cancelled.map((t) => t.settled)).catch(() => undefined),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, SETTLE_WAIT_MS)
-          })
+          bridge.waitTasks(
+            pending.map((view) => view.id),
+            mode,
+            WAIT_SLICE_MS
+          ),
+          timeout
         ])
+      } finally {
         if (timer) clearTimeout(timer)
       }
-      /**
-       * abort 可能输给收尾：判定时还没结束、真正落地时却已经是 done / failed 的条目，
-       * 结论是有效的 —— 从「已取消」里摘出来，归到「已经跑完，结论还在」，
-       * 否则模型会以为结论作废而重新派活。
-       */
-      for (const entry of cancelled) {
-        if (entry.outcome !== undefined && entry.outcome !== 'aborted') {
-          entry.cancelled = false
-          alreadyDone.push(entry)
+      return timedOut
+        ? Date.now() - startedWaiting
+        : Math.min(Date.now() - startedWaiting, WAIT_SLICE_MS)
+    }
+
+    out.task_wait = {
+      description:
+        `Collect results from background tasks${roster ? ` (subagents: ${roster})` : ''}, including background commands. ` +
+        'Delegation tools with `run_in_background: true` and background / timed-out commands return a taskId; use this tool to retrieve a result after the task finishes. ' +
+        'Background tasks survive the turn, so collect whenever you need the result.\n' +
+        'Pass multiple taskIds to collect several tasks; omit them to collect all unclaimed background tasks started this turn.\n' +
+        'Default mode=any returns as soon as any task finishes and includes all results ready at that time; mode=all waits for every task.\n' +
+        'If tasks are still running, this call waits for at most 1 minute total (not 1 minute per task). On timeout, it reports each task still running and its total elapsed time. Continue other work and collect later, or stop a task with task_cancel.',
+      inputSchema: z.object({
+        taskIds: z
+          .array(z.string())
+          .optional()
+          .describe('Task IDs to collect; omit to collect all unclaimed background tasks started this turn.'),
+        taskId: z.string().optional().describe('A single taskId (legacy equivalent of taskIds).'),
+        mode: z
+          .enum(['any', 'all'])
+          .optional()
+          .describe(
+            'any (default): return when any task finishes and include all finished results; all: wait for every task.'
+          )
+      }),
+      execute: async (input: {
+        taskIds?: string[]
+        taskId?: string
+        mode?: 'any' | 'all'
+      }): Promise<string> => {
+        const requested = [
+          ...new Set(
+            [...(input?.taskIds ?? []), input?.taskId ?? '']
+              .map((id) => (id ?? '').trim())
+              .filter(Boolean)
+          )
+        ]
+        const mode: 'any' | 'all' = input?.mode === 'all' ? 'all' : 'any'
+        const snapshot = listViews()
+        const findInSnapshot = (id: string): BackgroundTaskView | undefined =>
+          snapshot.find((view) => view.id === id)
+        const requestedViews = requested
+          .map(findInSnapshot)
+          .filter((view): view is BackgroundTaskView => view !== undefined)
+        const missing = requested.filter((id) => !findInSnapshot(id))
+        const targets = requested.length
+          ? requestedViews
+          : snapshot.filter(
+              (view) =>
+                createdThisTurn(view) &&
+                !claimedExternal.has(view.id) &&
+                view.status !== 'canceled'
+            )
+
+        if (targets.length === 0) {
+          if (missing.length === 0) {
+            if (snapshot.length === 0) return 'No background tasks have been started this turn.'
+            return 'All background task results from this turn have already been collected.'
+          }
+          if (missing.length === 1 && requested.length === 1) {
+            const alive = snapshot.filter((view) => view.status === 'running')
+            return alive.length
+              ? `Unknown taskId. Currently running tasks: ${alive
+                  .map((view) => `${view.id} (${taskTitle(view)})`)
+                  .join(', ')}.`
+              : 'Unknown taskId. No tasks are running; use the taskId returned by a delegation tool or background command.'
+          }
+          return `Unknown taskIds: ${missing.join(', ')}.`
         }
-      }
-      const cancelledNow = cancelled.filter((entry) => entry.cancelled)
 
-      // 单个的照旧给一句干净的回话（最常见的用法，不必套一层列表）
-      if (requested.length === 1 && cancelledNow.length === 1) {
-        const entry = cancelledNow[0]
-        if (!entry) return 'No subagent could be stopped.'
-        return entry.isFinished()
-          ? `Stopped ${taskLabel(entry)} (runtime ${formatElapsed((entry.finishedAt ?? Date.now()) - entry.startedAt)}).`
-          : `Stop requested for ${taskLabel(entry)}; it is shutting down.`
-      }
-      if (requested.length === 1 && alreadyDone.length === 1) {
-        const entry = alreadyDone[0]
-        if (!entry) return 'No subagent could be stopped.'
-        return `${entry.name} has already finished and its result is available; collect it with task_wait (taskId: ${entry.id}).`
-      }
+        const running = targets.filter((view) => view.status === 'running')
+        const hasReady = running.length < targets.length
+        let waitedMs = 0
+        if (running.length > 0 && !(mode === 'any' && hasReady)) {
+          waitedMs = await waitViews(running, mode)
+        }
+        const fresh = targets.map((view) => findView(view.id) ?? view)
 
-      const lines: string[] = []
-      if (cancelledNow.length > 0) {
-        lines.push(`Stopped ${cancelledNow.length} subagent(s):`)
-        for (const t of cancelledNow) {
-          lines.push(
-            t.isFinished()
-              ? `- ${taskLabel(t)}: runtime ${formatElapsed((t.finishedAt ?? Date.now()) - t.startedAt)}`
-              : `- ${taskLabel(t)}: stop requested; shutting down`
+        if (fresh.length === 1 && missing.length === 0) {
+          const view = fresh[0]!
+          if (view.status === 'running') {
+            return (
+              `${taskTitle(view)} is still running ` +
+              `(elapsed ${formatElapsed(Date.now() - view.startedAt)}; waited ${formatElapsed(waitedMs)} this call). ` +
+              `Continue other work and call task_wait later (taskId: ${view.id}), or stop it with task_cancel.`
+            )
+          }
+          claimedExternal.add(view.id)
+          bridge.acknowledgeTaskResult?.([view.id])
+          return resultText(view)
+        }
+
+        const finished = fresh.filter((view) => view.status !== 'running')
+        const stillRunning = fresh.filter((view) => view.status === 'running')
+        const cancelledNow = finished.filter((view) => view.status === 'canceled')
+        const claimable = finished
+          .filter(
+            (view) =>
+              view.status !== 'canceled' &&
+              (requested.includes(view.id) || !claimedExternal.has(view.id))
+          )
+          .sort((a, b) => (a.finishedAt ?? a.startedAt) - (b.finishedAt ?? b.startedAt))
+        const blocks: string[] = []
+        const deferredIds: string[] = []
+        const acknowledged: string[] = []
+        let used = 0
+        for (const view of claimable) {
+          const text = resultText(view)
+          const body =
+            text.length > MAX_GATHER_CHARS
+              ? `${text.slice(0, MAX_GATHER_CHARS)}\n\n… (truncated; full result is available in the task panel)`
+              : text
+          if (blocks.length > 0 && used + body.length > MAX_GATHER_CHARS) {
+            deferredIds.push(view.id)
+            continue
+          }
+          used += body.length
+          claimedExternal.add(view.id)
+          acknowledged.push(view.id)
+          blocks.push(
+            `[${view.id} · ${taskTitle(view)} · elapsed ${formatElapsed((view.finishedAt ?? Date.now()) - view.startedAt)}]\n${body}`
           )
         }
-      }
-      if (alreadyDone.length > 0) {
-        lines.push(
-          `Already finished; results are available (collect with task_wait): ${alreadyDone
-            .map((t) => `${t.id} (${t.name})`)
-            .join(', ')}`
-        )
-      }
-      if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
-      if (lines.length === 0) return 'No subagents are currently running.'
-      return lines.join('\n')
-    }
-  }
-
-  /**
-   * 列出本轮所有后台子智能体：同时派了多条时，模型回来分不清谁是谁就靠它。
-   *
-   * 每行必须带**派发时的一句话说明**（`summary`）与状态 / 时长：只有 taskId 和子智能体
-   * 类型的话，三条「侦察」摆在一起还是认不出哪条是查 auth、哪条是查构建脚本。
-   */
-  out.task_list = {
-    description:
-      `List all background subagents for this turn (${roster}), including taskId, subagent type, short delegation summary, status ` +
-      '(running / completed / failed / aborted / cancelled), and elapsed time. ' +
-      'Use this when several subagents were delegated and you need to identify them later.',
-    inputSchema: z.object({}),
-    execute: async (): Promise<string> => {
-      if (tasks.size === 0) return 'No subagents have been delegated this turn.'
-      const now = Date.now()
-      const rows = [...tasks.values()].map((t) => {
-        const head = `${t.id} · ${t.name} · ${t.summary || '(no summary)'}`
-        if (!t.isFinished()) {
-          return `- ${head} — Running, elapsed ${formatElapsed(now - t.startedAt)}`
+        if (acknowledged.length > 0) bridge.acknowledgeTaskResult?.(acknowledged)
+        for (const view of cancelledNow) {
+          if (requested.includes(view.id)) claimedExternal.add(view.id)
         }
-        // 只有终态真的是 aborted 才算「已取消」：abort 输给收尾的条目结论仍然有效
-        const cancelled = cancelledForReal(t)
-        const status = cancelled ? 'Cancelled' : STATUS_TEXT[t.outcome ?? 'done']
-        const elapsed = formatElapsed((t.finishedAt ?? now) - t.startedAt)
-        // 取消掉的没有结论可领，别提示一句会落空的 task_wait
-        const claim = !cancelled && !t.claimed ? ' (result unclaimed; collect with task_wait)' : ''
-        return `- ${head} — ${status}, elapsed ${elapsed}${claim}`
-      })
-      return ['Background subagents this turn:', ...rows].join('\n')
+
+        const lines: string[] = []
+        if (blocks.length > 0) lines.push(`[${blocks.length} completed]`, blocks.join('\n\n'))
+        if (cancelledNow.length > 0) {
+          lines.push(`[Cancelled; no result] ${cancelledNow.map((view) => view.id).join(', ')}`)
+        }
+        if (stillRunning.length > 0) {
+          lines.push(
+            `[Still running] ${stillRunning
+              .map(
+                (view) =>
+                  `${view.id} (${taskTitle(view)}, elapsed ${formatElapsed(Date.now() - view.startedAt)})`
+              )
+              .join('、')}`
+          )
+        }
+        if (waitedMs > 0) lines.push(`Waited ${formatElapsed(waitedMs)} this call.`)
+        if (deferredIds.length > 0) {
+          lines.push(
+            `${deferredIds.length} completed result(s) exceeded this call's size budget (${deferredIds.join(
+              ', '
+            )}); call task_wait again to collect them.`
+          )
+        }
+        if (stillRunning.length > 0) {
+          lines.push(
+            'Continue other work and call task_wait later (omit taskIds to collect all unclaimed results), or stop them with task_cancel.'
+          )
+        }
+        if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
+        return lines.length > 0 ? lines.join('\n') : 'There are no results to collect.'
+      }
+    }
+
+    out.task_cancel = {
+      description:
+        `Stop background tasks${roster ? ` (subagents: ${roster})` : ''}, including background commands, and release their model calls / tool execution. ` +
+        'Pass an array of taskIds (use a one-item array for one task; call task_list first to get IDs if stopping all tasks). ' +
+        'Use this when work is no longer needed, the user changed direction, or you completed it yourself. ' +
+        'Cancelled tasks have no usable result; do not call task_wait for them.',
+      inputSchema: z.object({
+        taskIds: z.array(z.string()).describe('Task IDs to stop (available from task_list).')
+      }),
+      execute: async (input: { taskIds?: string[] }): Promise<string> => {
+        const requested = [
+          ...new Set((input?.taskIds ?? []).map((id) => id.trim()).filter(Boolean))
+        ]
+
+        if (requested.length === 0) {
+          const alive = listViews().filter((view) => view.status === 'running')
+          if (listViews().length === 0) return 'No background tasks have been started this turn.'
+          return alive.length > 0
+            ? `No taskIds were provided. Currently running: ${alive
+                .map((view) => `${view.id} (${taskTitle(view)})`)
+                .join(', ')}.`
+            : 'No background tasks are currently running.'
+        }
+
+        const missing: string[] = []
+        const alreadyDone: BackgroundTaskView[] = []
+        const cancelled: BackgroundTaskView[] = []
+        for (const id of requested) {
+          const view = findView(id)
+          if (!view) {
+            missing.push(id)
+            continue
+          }
+          if (view.status !== 'running') {
+            alreadyDone.push(view)
+            continue
+          }
+          const stopped = await bridge.cancelTask(id).catch(() => null)
+          const latest = (stopped && findView(stopped.id)) ?? stopped ?? findView(id) ?? view
+          if (latest.status === 'running') {
+            cancelled.push({ ...latest, status: 'canceled', finishedAt: Date.now() })
+          } else if (latest.status === 'canceled') {
+            cancelled.push(latest)
+          } else {
+            alreadyDone.push(latest)
+          }
+        }
+
+        if (requested.length === 1 && cancelled.length === 1) {
+          const view = cancelled[0]!
+          return `Stopped ${taskTitle(view)} (runtime ${formatElapsed((view.finishedAt ?? Date.now()) - view.startedAt)}).`
+        }
+        if (requested.length === 1 && alreadyDone.length === 1) {
+          const view = alreadyDone[0]!
+          return `${taskTitle(view)} has already finished and its result is available; collect it with task_wait (taskId: ${view.id}).`
+        }
+
+        const lines: string[] = []
+        if (cancelled.length > 0) {
+          lines.push(`Stopped ${cancelled.length} task(s):`)
+          for (const view of cancelled) {
+            lines.push(
+              `- ${taskTitle(view)}: runtime ${formatElapsed((view.finishedAt ?? Date.now()) - view.startedAt)}`
+            )
+          }
+        }
+        if (alreadyDone.length > 0) {
+          lines.push(
+            `Already finished; results are available (collect with task_wait): ${alreadyDone
+              .map((view) => `${view.id} (${view.title})`)
+              .join(', ')}`
+          )
+        }
+        if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
+        return lines.length > 0 ? lines.join('\n') : 'No background tasks are currently running.'
+      }
+    }
+
+    out.task_list = {
+      description:
+        `List all background tasks for this turn${roster ? ` (subagents: ${roster})` : ''}, including taskId, type / summary, status ` +
+        '(running / completed / failed / cancelled), and elapsed time. ' +
+        'Use this when several subagents or background commands were started and you need to identify them later.',
+      inputSchema: z.object({}),
+      execute: async (): Promise<string> => {
+        const views = listViews()
+        if (views.length === 0) return 'No background tasks have been started this turn.'
+        const now = Date.now()
+        const rows = views.map((view) => {
+          const head = `${view.id} · ${view.title}${view.detail ? ` · ${view.detail}` : ''}`
+          const elapsed = formatElapsed((view.finishedAt ?? now) - view.startedAt)
+          const claim =
+            view.status !== 'running' &&
+            !claimedExternal.has(view.id) &&
+            view.status !== 'canceled'
+              ? ' (result unclaimed; collect with task_wait)'
+              : ''
+          return `- ${head} — ${statusLabel(view.status)}, elapsed ${elapsed}${claim}`
+        })
+        return ['Background tasks this turn:', ...rows].join('\n')
+      }
     }
   }
 
-  /**
-   * 父轮收尾：还在跑的子智能体没人领了，掐掉。
-   *
-   * 不掐的话，子 run 会继续烧 token、`subagent-end` 发往一个已经关掉的事件通道，
-   * 派活卡在界面上永远转圈。掐掉是诚实的：让它落地成 `aborted`，用户看得见。
-   * abort 之后**短暂等**它们把 `subagent-end` 发出来（见 `SETTLE_WAIT_MS`），
-   * 但不为这一帧拖住整轮收尾。
-   */
   let settledOnce = false
   const settle = async (): Promise<void> => {
-    // 幂等：`agent.ts` 的收尾路径不止一条（正常结束 / 出错 / 重试），重复调只做一次
     if (settledOnce) return
     settledOnce = true
-    const pending = [...tasks.values()].filter((t) => !t.isFinished())
-    for (const t of pending) t.abort()
+    const pending = [...activeForeground.values()]
+    for (const entry of pending) entry.abort()
     if (pending.length > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
-        Promise.all(pending.map((t) => t.settled)).catch(() => undefined),
+        Promise.all(pending.map((entry) => entry.done)),
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, SETTLE_WAIT_MS)
+          timer = setTimeout(resolve, 1_500)
         })
       ])
       if (timer) clearTimeout(timer)
     }
-    /**
-     * 跑完了却没被领走 = 结论白跑一趟（模型派完没 task_wait 就收尾了）。
-     * 静默丢掉会变成「花了钱什么都没有」，而且没人查得出来 —— 至少留一行日志。
-     */
-    const lost = [...tasks.values()].filter(
-      (t) => t.isFinished() && !t.claimed && !cancelledForReal(t)
-    )
-    if (lost.length > 0) {
-      console.warn(
-        `[subagent] 本轮结束时这些派活的结论没被领走（模型没 task_wait）：${lost
-          .map((t) => `${t.name}(${t.id})`)
-          .join('、')}`
-      )
-    }
   }
-
   return { tools: out, settle }
 }

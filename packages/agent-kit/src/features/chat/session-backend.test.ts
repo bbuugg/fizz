@@ -68,19 +68,20 @@ describe('composerSendingState', () => {
 })
 
 describe('composerToolbarState', () => {
-  it.each([null, 'conv-acp'])('ACP 的 MCP 可用，不显示内置浏览器开关（会话 %s）', (id) => {
+  it.each([null, 'conv-acp'])('ACP 会话也显示浏览器、协作与 MCP 开关（会话 %s）', (id) => {
     const app = {
       activeConversationId: id,
       conversations: [{ id: 'conv-acp', backend: 'acp' }],
       chatTarget: { backend: 'acp' },
       browserInstalled: true,
-      mcpServers: [{ id: 'mcp-files' }]
+      mcpServers: [{ id: 'mcp-files' }],
+      activeWorkspace: { id: 'ws', path: '/workspace' }
     } as AgentApp
 
     expect(composerToolbarState(app)).toEqual({
-      browser: false,
-      browserPlaceholder: id === null,
-      mcp: true
+      browser: true,
+      mcp: true,
+      collaboration: true
     })
   })
 
@@ -90,17 +91,18 @@ describe('composerToolbarState', () => {
       conversations: [{ id: 'conv-builtin', backend: 'builtin' }],
       chatTarget: { backend: 'acp' },
       browserInstalled: true,
-      mcpServers: [{ id: 'mcp-files' }]
+      mcpServers: [{ id: 'mcp-files' }],
+      activeWorkspace: { id: 'ws', path: '/workspace' }
     } as AgentApp
 
     expect(composerToolbarState(app)).toEqual({
       browser: true,
-      browserPlaceholder: false,
-      mcp: true
+      mcp: true,
+      collaboration: true
     })
   })
 
-  it.each(['builtin', 'acp'] as const)('没装浏览器、没配 MCP 时不占工具条高度（%s）', (backend) => {
+  it.each(['builtin', 'acp'] as const)('没装浏览器、没配 MCP 且非本地工作区时不占工具条高度（%s）', (backend) => {
     const app: Partial<AgentApp> = {
       activeConversationId: null,
       conversations: [],
@@ -111,8 +113,8 @@ describe('composerToolbarState', () => {
 
     expect(composerToolbarState(app as AgentApp)).toEqual({
       browser: false,
-      browserPlaceholder: false,
-      mcp: false
+      mcp: false,
+      collaboration: false
     })
   })
 })

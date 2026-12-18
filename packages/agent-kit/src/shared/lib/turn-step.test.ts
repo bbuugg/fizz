@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatWorkDuration,
   isStepInFlight,
+  textOutputAfterByPart,
   turnStepActivity,
   turnStepPreview,
   turnStepSummary,
@@ -27,6 +28,20 @@ const call = (toolName: string, extra: Partial<ToolCallPart> = {}): AgentMessage
   ({ type: 'tool-call', toolCallId: 'call-1', toolName, input: {}, ...extra }) as ToolCallPart
 
 const reasoning = (text = '先看看实现'): AgentMessagePart => ({ type: 'reasoning', text })
+
+describe('textOutputAfterByPart', () => {
+  it('detects a later non-empty assistant text part, excluding errors and whitespace', () => {
+    const parts: AgentMessagePart[] = [
+      call('read'),
+      { type: 'text', text: '   ' },
+      { type: 'text', text: '⚠️ 请求失败' },
+      call('run_command'),
+      { type: 'text', text: '结果已就绪' },
+      call('read')
+    ]
+    expect(textOutputAfterByPart(parts)).toEqual([true, true, true, true, false, false])
+  })
+})
 
 describe('turnStepSummary', () => {
   it('按类型计数，提问单独算', () => {

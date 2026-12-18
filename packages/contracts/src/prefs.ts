@@ -46,6 +46,8 @@ export const PREF_KEYS = [
   'fizz.web.sandboxMode',
   /** 审批超时（**分钟**，0 = 一直等）；前端存分钟，服务端用时再换成毫秒 */
   'fizz.web.confirmTimeout',
+  /** 超时转后台的命令硬上限（**分钟**，默认 30）；到点杀整棵进程树 */
+  'fizz.web.backgroundHardTimeout',
   /** 模型请求自动重试次数（0..50） */
   'fizz.web.maxRetries',
   /** 一轮最多跑多少步（1..500） */
@@ -62,8 +64,12 @@ export const PREF_KEYS = [
   'fizz.web.compactionSafetyMargin',
 
   // ---- B：与设备形态无关的用户偏好 ----
+  /** 浏览器收藏夹：全局共享（JSON 数组，只存 http(s) 的 origin + pathname） */
+  'fizz.web.browserBookmarks',
+  'fizz.web.modelFavorites',
   /** 默认 shell 的 id（**服务端机器**上的 shell，所以要跟着服务端走；空串 = 自动探测） */
   'fizz.agent.terminalShell',
+  'fizz.agent.worktreeRoot',
   'fizz.web.terminalCopyOnSelect',
   'fizz.web.terminalPasteOnRightClick',
   'fizz.web.terminalCommandPrediction',
@@ -121,6 +127,10 @@ export const MIN_COMPACTION_MAX_OUTPUT_TOKENS = 256
 export const MAX_COMPACTION_MAX_OUTPUT_TOKENS = 8192
 export const MIN_COMPACTION_SAFETY_MARGIN = 0
 export const MAX_COMPACTION_SAFETY_MARGIN = 10000
+/** 超时转后台后的任务硬上限（分钟）：默认 30 分钟，最长 1 年；设置页 / 归一化 / 运行时共用一份 */
+export const DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN = 30
+export const MIN_BACKGROUND_HARD_TIMEOUT_MIN = 1
+export const MAX_BACKGROUND_HARD_TIMEOUT_MIN = 365 * 24 * 60
 
 /** 一份完整的偏好（服务端 `CoreData.prefs` 与 `prefs` 快照域的形状） */
 export type PrefsSnapshot = Record<PrefKey, string>
@@ -131,6 +141,8 @@ export type PrefsPatch = Partial<PrefsSnapshot>
 /** `GET/POST /api/prefs` 的应答：服务端归一化后的**全量**一份 */
 export interface PrefsResult {
   prefs: PrefsSnapshot
+  /** 服务端按当前数据目录解析，留空使用此路径。 */
+  defaultWorktreeRoot?: string
 }
 
 /**
@@ -184,7 +196,70 @@ function oneOf(values: readonly string[]): PrefCodec {
 export const NOTIFY_STYLES = ['glass', 'drop', 'wood', 'digital', 'minimal', 'custom'] as const
 export const NOTIFY_TIMINGS = ['unseen', 'always', 'background'] as const
 
+/** 浏览器收藏夹上限：与面板的地址栏历史一致，避免偏好快照无限膨胀 */
+export const MAX_BROWSER_BOOKMARKS = 60
+
+/**
+ * 收藏夹网址归一化：只留 http(s) 的 `origin + pathname`。
+ *
+ * 与 `historyUrl` 同口径：不保存查询参数、片段与凭据（它们可能带 token），
+ * 也挡住 `javascript:` / `file:` 之类的协议。非法地址返回空串。
+ */
+export function normalizeBookmarkUrl(value: string): string {
+  try {
+    const url = new URL(value.trim())
+    return /^https?:$/.test(url.protocol) ? url.origin + url.pathname : ''
+  } catch {
+    return ''
+  }
+}
+
 const bool = oneOf(['0', '1'])
+
+/** 浏览器收藏夹：JSON 字符串数组；去重、归一化并限制条数，含非法项整体判非法。 */
+const browserBookmarks: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  try {
+    const items: unknown = JSON.parse(raw)
+    if (!Array.isArray(items)) return null
+    const result: string[] = []
+    const seen = new Set<string>()
+    for (const item of items) {
+      if (typeof item !== 'string') return null
+      const url = normalizeBookmarkUrl(item)
+      if (!url) return null
+      if (seen.has(url)) continue
+      seen.add(url)
+      result.push(url)
+      if (result.length >= MAX_BROWSER_BOOKMARKS) break
+    }
+    return JSON.stringify(result)
+  } catch {
+    return null
+  }
+}
+
+/** 与模型选择器共用身份格式，保留暂时不可用的模型。 */
+const modelFavorites: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  try {
+    const keys: unknown = JSON.parse(raw)
+    if (!Array.isArray(keys)) return null
+    const result = new Set<string>()
+    for (const key of keys) {
+      if (typeof key !== 'string') return null
+      const tuple: unknown = JSON.parse(key)
+      if (!Array.isArray(tuple) || tuple.length !== 3) return null
+      const [backend, config, model] = tuple
+      if (backend !== 'builtin' && backend !== 'acp') return null
+      if (typeof config !== 'string' || !config || (model !== null && typeof model !== 'string')) return null
+      result.add(JSON.stringify(tuple))
+    }
+    return JSON.stringify([...result])
+  } catch {
+    return null
+  }
+}
 
 /** shell id 只认 `pwsh` / `wsl` / `gitbash` / 绝对路径这类：挡住换行与控制字符 */
 const shellId: PrefCodec = (raw) => {
@@ -232,6 +307,10 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   // 上限刻意放宽：设置页是自由输入（只有 `min={0}`），用户填 7 天 / 100 次这种也该原样生效，
   // 这里的区间只用来挡 `Infinity` / 负数 / 天文数字，不做体验上的「替用户决定」
   'fizz.web.confirmTimeout': intInRange(0, 365 * 24 * 60),
+  'fizz.web.backgroundHardTimeout': intInRange(
+    MIN_BACKGROUND_HARD_TIMEOUT_MIN,
+    MAX_BACKGROUND_HARD_TIMEOUT_MIN
+  ),
   'fizz.web.maxRetries': intInRange(0, 1000),
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
@@ -240,7 +319,10 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.compactionMaxOutputTokens': intInRange(MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': intInRange(MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN),
 
+  'fizz.web.browserBookmarks': browserBookmarks,
+  'fizz.web.modelFavorites': modelFavorites,
   'fizz.agent.terminalShell': shellId,
+  'fizz.agent.worktreeRoot': raw => typeof raw === 'string' && !/[\x00-\x1f]/.test(raw) ? raw.trim() : null,
   'fizz.web.terminalCopyOnSelect': bool,
   'fizz.web.terminalPasteOnRightClick': bool,
   'fizz.web.terminalCommandPrediction': bool,
@@ -279,6 +361,7 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.permissionMode': 'confirm',
   'fizz.web.sandboxMode': 'off',
   'fizz.web.confirmTimeout': '10',
+  'fizz.web.backgroundHardTimeout': String(DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN),
   'fizz.web.maxRetries': '2',
   'fizz.web.maxSteps': '80',
   'fizz.web.toolCallConcurrency': '3',
@@ -287,7 +370,10 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.compactionMaxOutputTokens': String(DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': String(DEFAULT_COMPACTION_SAFETY_MARGIN),
 
+  'fizz.web.browserBookmarks': '[]',
+  'fizz.web.modelFavorites': '[]',
   'fizz.agent.terminalShell': '',
+  'fizz.agent.worktreeRoot': '',
   'fizz.web.terminalCopyOnSelect': '1',
   'fizz.web.terminalPasteOnRightClick': '1',
   'fizz.web.terminalCommandPrediction': '1',

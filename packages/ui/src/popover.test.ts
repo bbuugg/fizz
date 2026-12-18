@@ -13,6 +13,9 @@ vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useContext: () => null,
 }))
+vi.mock('./liquid-glass', () => ({
+  useGlassPanel: () => ({ className: '', handlers: {}, edge: null }),
+}))
 
 import { PopoverContent } from './popover'
 

@@ -12,9 +12,8 @@
  *
  * ## 边界
  *
- * 这里**不做越界校验**：能不能读是服务端 `resolveInside` 的事（工具能跑通就说明路径在工作区
- * 内）。这里只回答「这个路径能不能落到面板里的某个相对路径」—— 落不到就返回 `null`，
- * 调用方据此**不做成可点**（点了没反应比不能点更糟）。
+ * ACP 可能读写项目外文件。这里只按路径段判断面板能否定位，越过工作区根就返回 `null`，
+ * 让调用方保留路径文字、去掉跳转。实际访问权限仍由服务端校验。
  *
  * Windows 的大小写不敏感也照顾到了：盘符路径的前缀比对退到小写再比一次（同一个目录
  * 大小写混写很常见），其余情况严格按字符比（POSIX 下 `Src` 与 `src` 是两个目录）。
@@ -64,13 +63,18 @@ export function workspaceRelativePath(path: string, root: string): string | null
   if (!target || target === '.') return null
 
   const hit = prefixLength(target, trimTrailingSlash(toPosix(root.trim())))
-  if (hit !== null) {
-    // 等于根目录本身时上面那句 `target.length <= root.length` 已经挡掉（那是目录，不是文件）
-    return target.slice(hit).replace(/^\/+/, '') || null
-  }
+  if (hit === null && isAbsoluteFilePath(target)) return null
 
-  if (isAbsoluteFilePath(target)) return null
-  // 相对路径：`./src/a.ts` 与 `src/a.ts` 是同一个位置
-  const rel = target.replace(/^\.\/+/, '')
-  return rel && rel !== '.' ? rel : null
+  // 削掉根前缀后统一处理两种路径。`..` 只能消去工作区内已有的一层目录。
+  const segments: string[] = []
+  for (const segment of target.slice(hit ?? 0).split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      if (!segments.length) return null
+      segments.pop()
+    } else {
+      segments.push(segment)
+    }
+  }
+  return segments.join('/') || null
 }

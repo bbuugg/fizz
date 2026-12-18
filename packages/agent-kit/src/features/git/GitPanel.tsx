@@ -5,7 +5,7 @@
  * 切走只是隐藏，提交信息草稿、展开的 diff、拉过的历史都留着，切回来原样还在。
  *
  * 面板自己那一行头部**不写标题**（标签条上已有「源码管理」）：左边是分支下拉与
- * 分离头指针 / ↑↓ / 上游，右边是刷新 / 树状切换 / 更多。拉取、推送（多远端时展开选择）、
+ * 分离头指针 / ↑↓ / 上游，右边是树状切换 / 更多（刷新统一在顶部栏）。拉取、推送（多远端时展开选择）、
  * 新建分支、管理远端（增 / 改地址 / 删）都在「更多」里 ——
  * 没有远端时点推送 / 拉取会直接开管理远端；**工作区还不是仓库时推送一律只回一句话**
  * （见 `push-policy.ts`：非仓库 / 状态还没到都不许把「管理远端」弹出来）。
@@ -27,29 +27,23 @@
  * 工作区文件面板改过文件（有轮次在跑时的低频轮询兜底）。所有触发点共用一个
  * `requestRefresh`：并发去重 + 最小间隔，避免它们撞在一起时把 `git status` 打成连发。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  Archive,
   ArchiveRestore,
-  ArrowDown,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  GitBranch as GitBranchIcon,
   History,
-  List,
-  ListTree,
   Loader2,
   Minus,
-  MoreHorizontal,
-  Network,
   Pencil,
   Plus,
-  RefreshCw,
   RotateCcw,
-  Trash2,
-  Upload
+  Sparkles,
+  Square,
+  X,
+  Trash2
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type {
@@ -71,8 +65,8 @@ import {
 } from '@fizz/ui/alert-dialog'
 import { Button } from '@fizz/ui/button'
 import { Spinner } from '@fizz/ui/spinner'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { SpinnerButton } from '@fizz/ui/spinner-button'
-import { Checkbox } from '@fizz/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -86,9 +80,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
 import {
@@ -99,18 +90,28 @@ import {
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
 import { Input } from '@fizz/ui/input'
-import { ChangeTreeList } from '@fizz/agent-kit/features/git/GitChangeTree'
-import { BranchPicker } from '@fizz/agent-kit/features/chat/BranchPicker'
+import { VirtualChangeList } from '@fizz/agent-kit/features/git/GitChangeVirtualList'
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
 import { NotARepoState } from '@fizz/agent-kit/features/git/NotARepoState'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
+import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
 
 import { requestOpenWorkspaceFile } from '@fizz/agent-kit/features/files/open-file'
-import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { gitChangeOpenPath, repoPathOpenPath } from '@fizz/agent-kit/features/git/open-file-policy'
 import { ChangeRow } from '@fizz/agent-kit/features/git/ChangeRow'
 import { GitHistory, type CommitDiffOpenTarget } from '@fizz/agent-kit/features/git/GitHistory'
+import { ShimmerLabel } from '@fizz/agent-kit/shared/ai-elements/shimmer-label'
+import { GitWorkbench } from './GitWorkbench'
+import type { GitPreviewTarget } from './git-workbench-state'
+import {
+  cancelCommitMessageJob,
+  clearCommitMessageJob,
+  commitMessageJobKey,
+  getCommitMessageJob,
+  startCommitMessageJob,
+  subscribeCommitMessageJob
+} from './commit-message-job'
 import {
   dirRollbackWarning,
   rollbackDeleteCount,
@@ -133,14 +134,16 @@ import {
   allChangeTreeDirPaths,
   type ChangeTreeDir
 } from '@fizz/agent-kit/shared/lib/git-change-tree'
-import { setGitTreeView, useGitTreeView } from '@fizz/agent-kit/shared/lib/git-view-prefs'
+import { useGitTreeView } from '@fizz/agent-kit/shared/lib/git-view-prefs'
 import { subscribeWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
 import { subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 import { useActivities } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { findShortcutByEvent, isShortcutRecording, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 
 /** 外部触发点之间的最小间隔（ms）：一轮跑完 + 窗口重新聚焦可能连着来，1s 内的重复触发直接丢 */
 const EXTERNAL_REFRESH_GAP_MS = 1000
@@ -155,7 +158,6 @@ type GitBusyAction =
   | 'init'
   | 'stage-all'
   | 'unstage-all'
-  | 'stash'
   | 'create-branch'
   | 'save-remote'
 
@@ -184,8 +186,15 @@ const GIT_TOAST = {
   position: 'top-center',
   duration: 2600,
   style: {
-    width: 'fit-content',
+    // 不能用 fit-content：toast 是绝对定位在 356px 宽的列里、又设了 left: 50%，
+    // 可用宽度只剩 178px，fit-content 会按这半列去收缩，一句话也会被提前折行。
+    // max-content 先按内容撑开，再由 maxWidth 兜底限制最宽。
+    width: 'max-content',
     maxWidth: 'min(92vw, 420px)',
+    // sonner 只把 356px 的列居中，宽度 fit-content 的 toast 仍贴列左缘，看起来偏右；
+    // 用独立的 translate 属性把它居中（不动 sonner 动画占用的 transform）。
+    left: '50%',
+    translate: '-50% 0',
     padding: '6px 12px',
     // **rem 不是 px**：这条内联样式落在 toast 的 DOM 上，走 rem 就跟着根字号一起缩放 ——
     // 手机端根字号被抬到 18px（见 `styles.css` 的「手机端整体放大」），写死 `12px` 的话
@@ -205,17 +214,10 @@ function gitToastError(message: string): void {
 /** 历史提交每页条数：点「加载更多」时按这个值用 `skip` 往后翻 */
 const HISTORY_PAGE_SIZE = 30
 
-export function GitPanel({
-  app,
-  workspaceId,
-  visible,
-  reloadNonce = 0,
-  tabKey,
-  onChanges,
-  onOpenDiff,
-  onOpenCommitDiff,
-  onDiffsRefresh
-}: {
+type GitPanelProps = {
+  embedded?: boolean
+  selected?: GitPreviewTarget | null
+  onRepositoryStatus?: (status: GitStatusResult | null) => void
   app: AgentApp
   /** 这个面板固定服务的工作区（按会话各挂一套，标签切换时不变） */
   workspaceId: string
@@ -242,15 +244,82 @@ export function GitPanel({
    *  同时回报当前分支（切分支 / 检出后，让会话名下的分支显示跟着变）。 */
   onChanges?: (info: { count: number; truncated: boolean; branch: string | null } | null) => void
   /** 在 FilesPanel 共享预览区中，将选中的仓库 diff 作为独立标签打开。 */
-  onOpenDiff?: (path: string, staged: boolean, deleted: boolean, openPath?: string) => void
+  onOpenDiff?: (path: string, staged: boolean, deleted: boolean, openPath?: string, repo?: string) => void
   /** 历史提交里点一个文件 → 在右侧文件面板打开这次提交的 diff（只读，不随工作区刷新）。 */
   onOpenCommitDiff?: (target: CommitDiffOpenTarget) => void
   /** Git 状态刷新后，同步刷新已经打开的 diff 标签。 */
   onDiffsRefresh?: (changes?: readonly GitChange[]) => void
-}) {
+  /** diff 选区气泡「添加到会话」：把选中内容作为代码片段交给当前对话的输入框 */
+  onInsertSnippet?: (snippet: EditorSnippet) => void
+}
+
+export function GitPanel(props: GitPanelProps) {
+  return <RepositoryPicker key={props.workspaceId} {...props} />
+}
+
+function RepositoryPicker(props: GitPanelProps) {
+  const { workspaceId, visible, reloadNonce, app: { api } } = props
+  const t = useT()
+  const [repos, setRepos] = useState<string[]>()
+  const [selected, setSelected] = useState<string>()
+  const [error, setError] = useState('')
+  const [scan, setScan] = useState(0)
+  const drafts = useRef(new Map<string, string>())
+  /**
+   * `app.api` 每次父组件渲染都是新对象（`agentAppFrom` 现取 `getApi()`）。
+   * 直接进 effect 依赖会让「父组件每重渲一次就扫一遍工作区仓库」——
+   * 多仓库目录下每次扫描都要逐个 `git rev-parse`，流式输出期间会被打爆。
+   */
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const apiReady = Boolean(api)
+  useEffect(() => {
+    if (!visible || !apiReady) return
+    let cancelled = false
+    void apiRef.current!.gitRepositories(workspaceId).then(names => {
+      if (cancelled) return
+      setError('')
+      setRepos(old => old && old.length === names.length && old.every((name, index) => name === names[index]) ? old : names)
+      setSelected(old => old && names.includes(old) ? old : names[0] ?? '.')
+    }).catch(err => { if (!cancelled) setError(errText(err)) })
+    return () => { cancelled = true }
+  }, [apiReady, workspaceId, visible, reloadNonce, scan])
+
+  if (!repos || !selected) return error ? (
+    <div className="p-3 text-sm text-muted-foreground">{error}
+      <Button variant="ghost" onClick={() => setScan(n => n + 1)}>{t('重试')}</Button>
+    </div>
+  ) : (
+    // 与 GitWorkbench 的「状态未落定」占位同一套居中容器：扫描仓库列表与随后拉仓库状态是
+    // 前后两次请求，但视觉上是一颗连续的居中 loading（以前这里是左上角一颗 m-3 的小圈，
+    // 扫完仓库再换成居中一颗，看起来像加载了两遍）
+    <div className="@container/git flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex min-h-0 flex-1 items-center justify-center"><Spinner className="size-4" /></div>
+    </div>
+  )
+  const repo = selected === '.' ? undefined : selected
+  // 将所有写操作绑定到本次渲染的仓库。异步确认期间切换仓库也不会改变写入目标。
+  const app: AgentApp = { ...props.app, gitAction: (id, input) => props.app.gitAction(id, input, repo) }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {error && <div role="status" className="px-2 pt-2 text-xs text-destructive">{error}</div>}
+      <div className="min-h-0 flex-1">
+        <GitWorkbench app={app} workspaceId={workspaceId} repo={repo} repos={repos.some(name => name !== '.') ? repos : undefined} selectedRepo={selected} onSelectRepo={setSelected} onRescan={() => setScan(n => n + 1)} tabKey={props.tabKey} visible={visible} reloadNonce={reloadNonce} onInsertSnippet={props.onInsertSnippet}>
+          {(slot, sections) => <RepositoryPanel {...props} {...slot} embedded app={app} repo={repo} drafts={drafts.current} rescan={() => setScan(n => n + 1)} sections={sections} />}
+        </GitWorkbench>
+      </div>
+    </div>
+  )
+}
+
+function RepositoryPanel({
+  app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
+  onOpenCommitDiff, onDiffsRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
+}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReactNode; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
   const isMobile = useIsMobile()
-  const { openFileTabOf } = useConversationPanelContext()
+  const { showSideTabOf } = useConversationPanelContext()
+  const repoKey = repo ?? '.'
 
   /**
    * 把变更文件送到本标签的文件面板打开。panelKey 必须是本标签的 key ——
@@ -259,12 +328,20 @@ export function GitPanel({
   const openWorkspaceFile = useCallback(
     (rel: string) => {
       if (!tabKey || !workspaceId || !rel) return
-      openFileTabOf(tabKey, rel)
+      showSideTabOf(tabKey, 'files')
+      requestOpenWorkspaceFile(tabKey, workspaceId, rel)
     },
-    [tabKey, openFileTabOf]
+    [tabKey, workspaceId, showSideTabOf]
   )
 
   const [status, setStatus] = useState<GitStatusResult | null>(null)
+  const statusListener = useRef(onRepositoryStatus)
+  statusListener.current = onRepositoryStatus
+  /** 状态一落地就同步通知上层（不等 effect），否则上层会先以「未落定」渲染一拍正常界面再切成非仓库 */
+  const applyStatus = useCallback((next: GitStatusResult | null) => {
+    setStatus(next)
+    statusListener.current?.(next)
+  }, [])
   const [branches, setBranches] = useState<GitBranchesResult | null>(null)
   const [commits, setCommits] = useState<GitCommit[]>([])
   /** 当前列表长度（刷新时用来判断用户是否已经「加载更多」，避免自动刷新把尾部丢掉） */
@@ -274,15 +351,17 @@ export function GitPanel({
   const [historyHasMore, setHistoryHasMore] = useState(false)
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
   const [loading, setLoading] = useState(true)
+  /** 当前界面上这份 `status` 属于哪个仓库：切仓库时保留旧界面静默刷新，新状态落定后整体替换 */
+  const [loadedRepo, setLoadedRepo] = useState(repoKey)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  /**
-   * 正在跑的那个**面板级**操作（提交 / 推送 / 拉取 / 初始化 / 批量暂存…）。
-   * 只用来决定「哪个按钮上转圈」—— 禁用与否仍看 `busy`（任何写操作期间都不许并发）。
-   */
+  const [writing, setBusy] = useState(false)
+  /** 已过期（暂存区 / 写操作变了）的那次生成任务 id：结果回来时据此丢弃 */
+  const staleGeneration = useRef<string | null>(null)
+  const consumedGeneration = useRef<string | null>(null)
   const [busyAction, setBusyAction] = useState<GitBusyAction | null>(null)
-  /** 手动刷新（点了头部那颗刷新 / 错误页的重试）期间，那颗图标自己转圈 */
-  const [refreshing, setRefreshing] = useState(false)
+  const [pushing, setPushing] = useState(false)
+  const busy = writing || pushing
+  const transferLabel = pushing ? t('正在推送…') : busyAction === 'pull' ? t('正在拉取…') : null
   /**
    * 正在忙的那一行（按 `s?path` / `w?path` 记，避免两组串台）+ 在忙什么
    * （决定哪个按钮转圈、两个按钮都禁掉）
@@ -301,7 +380,34 @@ export function GitPanel({
    * - `unstaged`：「更改」组标题上那个 —— 只这一组（未暂存 + 未跟踪）。
    */
   const [bulkRollback, setBulkRollback] = useState<'unstaged' | null>(null)
-  const [message, setMessage] = useState('')
+  /**
+   * 提交信息草稿按仓库各存一份：`draft.key` 是这条文本所属的仓库。面板不再随切仓库重挂
+   * （见下面切仓库的 effect），如果直接按 `repo` 读写 Map，切仓库那一拍会把旧仓库的文本
+   * 写进新仓库的草稿；带上归属 key 后，切仓库瞬间就读到新仓库自己的草稿。
+   */
+  const [draft, setDraft] = useState(() => ({ key: repoKey, text: drafts.get(repoKey) ?? '' }))
+  const message = draft.key === repoKey ? draft.text : (drafts.get(repoKey) ?? '')
+  const setMessage = useCallback((text: string) => setDraft({ key: repoKey, text }), [repoKey])
+  useEffect(() => { drafts.set(draft.key, draft.text) }, [drafts, draft])
+  const [suggestion, setSuggestion] = useState('')
+  const messageField = useRef<HTMLInputElement>(null)
+  const edited = useRef(false)
+  const target = app.chatTarget?.backend === 'builtin' ? app.chatTarget : app.conversationTitleModel
+  const modelId = target?.modelId
+  const configId = target?.configId
+  const conversationId = app.activeConversationId ?? undefined
+  /**
+   * 生成状态住在模块级（`commit-message-job.ts`）：面板卸载 / 重开后任务与结果都还在。
+   * 订阅按「工作区 + 会话 + 仓库」隔离，切走再切回来能接上原来的任务。
+   */
+  const jobKey = commitMessageJobKey(workspaceId, conversationId, repoKey)
+  const subscribeJob = useCallback(
+    (listener: () => void) => subscribeCommitMessageJob(jobKey, listener),
+    [jobKey]
+  )
+  const readJob = useCallback(() => getCommitMessageJob(jobKey), [jobKey])
+  const generationJob = useSyncExternalStore(subscribeJob, readJob, readJob)
+  const generating = generationJob?.status === 'running'
   /** 两组变更列表的展开状态（默认都展开；折叠后标题上的数量与「全部」按钮仍在） */
   const [stagedOpen, setStagedOpen] = useState(true)
   const [unstagedOpen, setUnstagedOpen] = useState(true)
@@ -327,10 +433,6 @@ export function GitPanel({
   })
   /** 待确认删除的远端名（删远端会连它的远端跟踪分支一起没，先问一句） */
   const [deletingRemote, setDeletingRemote] = useState<string | null>(null)
-  /** 「贮藏当前更改」弹窗：说明（可空）+ 要不要连未跟踪文件一起收 */
-  const [stashOpen, setStashOpen] = useState(false)
-  const [stashMessage, setStashMessage] = useState('')
-  const [stashUntracked, setStashUntracked] = useState(false)
   /** 贮藏那一段的展开状态（与「历史提交」同一套） */
   const [stashesOpen, setStashesOpen] = useState(false)
   /** 待确认删除的贮藏（drop 掉之后只剩 reflog 能找） */
@@ -342,6 +444,30 @@ export function GitPanel({
   onChangesRef.current = onChanges
   const onDiffsRefreshRef = useRef(onDiffsRefresh)
   onDiffsRefreshRef.current = onDiffsRefresh
+  const onRefreshingChangeRef = useRef(onRefreshingChange)
+  onRefreshingChangeRef.current = onRefreshingChange
+  const onBusyChangeRef = useRef(onBusyChange)
+  onBusyChangeRef.current = onBusyChange
+  const onStatusSettledRef = useRef(onStatusSettled)
+  onStatusSettledRef.current = onStatusSettled
+  /** 界面上已落定的 `status` 还不是当前仓库的（切仓库的静默刷新尚未落定） */
+  const repoSwitching = loadedRepo !== repoKey
+  useEffect(() => { onBusyChangeRef.current?.(busy || repoSwitching, transferLabel) }, [busy, transferLabel, repoSwitching])
+  useEffect(() => () => { onBusyChangeRef.current?.(false, null) }, [])
+  const refreshVersion = useRef(0)
+  /** 界面上已落定的 `status` 属于哪个仓库（`loadedRepo` 的同步镜像，给 refresh 判「是否在切仓库」） */
+  const loadedRepoRef = useRef(repoKey)
+  /** 顶部刷新图标是否正被某次刷新点亮（版本被新请求顶掉时由最新那次负责熄灭） */
+  const refreshingIndicator = useRef(false)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      refreshVersion.current++
+    }
+  }, [])
+  const resetPending = useRef(false)
 
   /**
    * 拉状态 + 分支 + 历史。
@@ -351,13 +477,25 @@ export function GitPanel({
    * 得按第一页整体重建（否则被重置掉的提交会留在列表尾部）。
    */
   const refresh = useCallback(async (pruneRemote = false, resetPaging = false): Promise<void> => {
-    // 只有手动刷新（点头部那颗 / 错误页重试）才让那颗图标转圈；自动刷新是静默的
-    if (pruneRemote) setRefreshing(true)
+    if (!mounted.current) return
+    const version = ++refreshVersion.current
+    const requestRepo = repo ?? '.'
+    const switchingRepo = loadedRepoRef.current !== requestRepo
+    if (resetPaging) resetPending.current = true
+    // 手动刷新（点顶部那颗 / 错误页重试）与切仓库时让刷新图标转圈；自动刷新是静默的
+    const indicate = pruneRemote || switchingRepo
+    if (indicate) {
+      refreshingIndicator.current = true
+      onRefreshingChangeRef.current?.(true)
+    }
     let refreshedChanges: readonly GitChange[] | undefined
     try {
-      const next = await app.gitStatus(workspaceId)
+      const next = await app.gitStatus(workspaceId, repo)
+      if (version !== refreshVersion.current) return
       refreshedChanges = next.isRepo ? next.changes : []
-      setStatus(next)
+      applyStatus(next)
+      loadedRepoRef.current = requestRepo
+      setLoadedRepo(requestRepo)
       setLoadError(null)
       // 拿到状态就先把改动数 + 当前分支回报上去（后面拉分支 / 历史失败也不影响 badge 与会话名下的分支）
       onChangesRef.current?.(
@@ -371,32 +509,40 @@ export function GitPanel({
       )
       if (next.isRepo) {
         const [nextBranches, nextCommits] = await Promise.all([
-          app.gitBranches(workspaceId, pruneRemote),
+          app.gitBranches(workspaceId, pruneRemote, repo),
           // 首屏只要一页；「加载更多」按 skip 继续往后翻，不再一次性拉满
-          app.gitLog(workspaceId, HISTORY_PAGE_SIZE)
+          app.gitLog(workspaceId, HISTORY_PAGE_SIZE, 0, repo)
         ])
+        if (version !== refreshVersion.current) return
         setBranches(nextBranches)
         /*
          * 已经点过「加载更多」时别把尾部丢掉（自动刷新 / 轮询会频繁走到这里）：
          * 第一页整体替换，后面的记录按哈希去重保留 —— 历史是往顶部追加的，
          * 新提交只会出现在前面，旧尾部仍然有效。
          */
-        if (!resetPaging && commitsRef.current.length > HISTORY_PAGE_SIZE) {
+        if (!resetPending.current && commitsRef.current.length > HISTORY_PAGE_SIZE) {
           const fresh = new Set(nextCommits.map((c) => c.hash))
           setCommits([...nextCommits, ...commitsRef.current.filter((c) => !fresh.has(c.hash))])
         } else {
           setCommits(nextCommits)
           setHistoryHasMore(nextCommits.length === HISTORY_PAGE_SIZE)
         }
+        resetPending.current = false
       }
     } catch (err) {
-      setLoadError(errText(err))
+      if (version === refreshVersion.current) setLoadError(errText(err))
     } finally {
-      setLoading(false)
-      if (pruneRemote) setRefreshing(false)
-      onDiffsRefreshRef.current?.(refreshedChanges)
+      if (version === refreshVersion.current) {
+        if (refreshingIndicator.current) {
+          refreshingIndicator.current = false
+          onRefreshingChangeRef.current?.(false)
+        }
+        setLoading(false)
+        onDiffsRefreshRef.current?.(refreshedChanges)
+        onStatusSettledRef.current?.()
+      }
     }
-  }, [app, workspaceId])
+  }, [app, workspaceId, repo])
 
   /**
    * 历史提交「加载更多」：按当前已加载条数当 skip 取下一页，追加到列表末尾。
@@ -409,7 +555,7 @@ export function GitPanel({
     if (historyLoadingMore) return
     setHistoryLoadingMore(true)
     try {
-      const next = await app.gitLog(workspaceId, HISTORY_PAGE_SIZE, commits.length)
+      const next = await app.gitLog(workspaceId, HISTORY_PAGE_SIZE, commits.length, repo)
       setCommits((prev) => [...prev, ...next])
       setHistoryHasMore(next.length === HISTORY_PAGE_SIZE)
     } catch (err) {
@@ -417,7 +563,7 @@ export function GitPanel({
     } finally {
       setHistoryLoadingMore(false)
     }
-  }, [app, workspaceId, commits.length, historyLoadingMore])
+  }, [app, workspaceId, repo, commits.length, historyLoadingMore])
 
   // `app` 每次渲染都是新对象（useAgentApp 返回新对象），直接进依赖会
   // 「刷新 → setState → 重渲染 → 又刷新」死循环。用 ref 拿最新实现，只在**变可见**时拉一次。
@@ -448,12 +594,44 @@ export function GitPanel({
    */
   const visibleRef = useRef(visible)
   visibleRef.current = visible
+  /**
+   * 切仓库（工作区下的嵌套仓库，见顶部仓库选择器）：**不重挂面板、不回到整面板 loading**。
+   *
+   * 以前 `GitWorkbench` 按 `selected` 挂 key，切仓库整棵树重挂：`statusSettled` 归 false、
+   * `loading` 归 true，中间会闪一次居中的整面板 loading。现在保留当前界面，只清掉属于旧仓库
+   * 的弹窗 / 折叠态 / 分页状态，然后静默刷新，新仓库状态落定后原地替换；期间
+   * `loadedRepo !== repoKey` 会把写操作挡掉（见渲染处的 `switching`），避免拿旧仓库的行去
+   * 操作新仓库。
+   */
+  const previousRepoRef = useRef(repo)
+  useEffect(() => {
+    if (previousRepoRef.current === repo) return
+    previousRepoRef.current = repo
+    refreshVersion.current++
+    resetPending.current = false
+    setLoadError(null)
+    setCommits([])
+    setHistoryHasMore(false)
+    setHistoryLoadingMore(false)
+    setCollapsedDirs({})
+    setRollbackTarget(null)
+    setResetTarget(null)
+    setBulkRollback(null)
+    setDropStash(null)
+    setRemoteOpen(false)
+    setDeletingRemote(null)
+    if (visibleRef.current) void refreshRef.current()
+  }, [repo])
+
   /** 上一次渲染服务的工作区；**与初值相同 = 挂载那一拍**，跳过（免得开头多打一次 gitStatus） */
   const prevWorkspaceRef = useRef(workspaceId)
   useEffect(() => {
     if (prevWorkspaceRef.current === workspaceId) return
     prevWorkspaceRef.current = workspaceId
-    setStatus(null)
+    refreshVersion.current++
+    resetPending.current = false
+    setMessage('')
+    applyStatus(null)
     setBranches(null)
     setCommits([])
     setLoadError(null)
@@ -578,8 +756,11 @@ export function GitPanel({
     done?: string,
     action?: GitBusyAction
   ): Promise<void> {
-    setBusy(true)
-    setBusyAction(action ?? null)
+    if (action === 'push') setPushing(true)
+    else {
+      setBusy(true)
+      setBusyAction(action ?? null)
+    }
     try {
       const output = await fn()
       const text = done ?? lastLine(output)
@@ -588,20 +769,24 @@ export function GitPanel({
     } catch (err) {
       gitToastError(errText(err))
     } finally {
-      setBusy(false)
-      setBusyAction(null)
+      if (action === 'push') setPushing(false)
+      else {
+        setBusy(false)
+        setBusyAction(null)
+      }
     }
   }
 
   function toggleFile(change: GitChange, staged: boolean, deleted = false): void {
     const openPath = openTarget(change, staged ? change.index : change.worktree)?.rel
-    onOpenDiff?.(change.path, staged, deleted, openPath)
+    onOpenDiff?.(change.path, staged, deleted, openPath, repo)
   }
 
   function openCommitDiff(target: CommitDiffOpenTarget): void {
     const workspaceRoot = app.workspaces.find((w) => w.id === workspaceId)?.path ?? ''
     onOpenCommitDiff?.({
       ...target,
+      path: repo ? `${repo}/${target.path}` : target.path,
       openPath: repoPathOpenPath(target.path, workspaceRoot, status?.root) ?? undefined
     })
   }
@@ -727,6 +912,58 @@ export function GitPanel({
    */
   const bulkDeletes = bulkChanges.filter((c) => c.index === '?' || c.index === 'A').length
 
+  const generateHint = generating ? t('取消生成提交信息')
+    : !stagedChanges.length ? t('先在「已暂存的更改」里暂存改动')
+      : !modelId || !configId ? t('请选择内置模型或配置会话标题模型')
+        : t('用 {model} 根据已暂存的更改生成提交信息', { model: modelId })
+  const canGenerate = !!(modelId && configId && stagedChanges.length && !writing && !rowBusy && !generating)
+  useEffect(() => {
+    if (writing || rowBusy || !stagedChanges.length) {
+      if (generationJob?.status === 'running') staleGeneration.current = generationJob.taskId
+      setSuggestion('')
+    }
+  }, [writing, rowBusy, stagedChanges.length, generationJob?.status, generationJob?.taskId])
+
+  /**
+   * 任务到终态就消费一次：成功则回填草稿 / 候选；失败弹一次 toast；取消静默。
+   * 面板关闭期间任务成功的话，条目留在模块级，重开挂载后在这里取回结果。
+   */
+  useEffect(() => {
+    if (!generationJob || generationJob.status === 'running') return
+    if (consumedGeneration.current === generationJob.taskId) return
+    consumedGeneration.current = generationJob.taskId
+    clearCommitMessageJob(jobKey, generationJob.taskId)
+    if (generationJob.status === 'failed') {
+      if (staleGeneration.current !== generationJob.taskId) {
+        gitToastError(t(generationJob.error || '生成提交信息失败，请检查模型配置后重试'))
+      }
+      return
+    }
+    if (generationJob.status !== 'done' || !generationJob.message) return
+    if (staleGeneration.current === generationJob.taskId) return
+    // 手写草稿和等待期间的新输入都保留，候选只在用户点「采用」时替换。
+    if (message.trim() || edited.current) setSuggestion(generationJob.message)
+    else {
+      setMessage(generationJob.message)
+      if (visibleRef.current && (!tabKey || activeTabKey() === tabKey)) messageField.current?.focus()
+    }
+  }, [generationJob, jobKey, message, setMessage, t, tabKey])
+
+  function generateMessage(): void {
+    const api = app.api
+    if (!api) return gitToastError(t('未连接服务端'))
+    if (generating && generationJob) {
+      const pending = cancelCommitMessageJob(jobKey, api)
+      if (pending) void pending.catch((error) => gitToastError(t(errText(error))))
+      return
+    }
+    if (!canGenerate || !configId || !modelId) return
+    edited.current = false
+    staleGeneration.current = null
+    setSuggestion('')
+    startCommitMessageJob(jobKey, api, { workspaceId, conversationId, configId, modelId, repo })
+  }
+
   async function commit(): Promise<void> {
     const text = message.trim()
     if (!text) return
@@ -737,12 +974,6 @@ export function GitPanel({
     }, undefined, 'commit')
   }
 
-  const checkedOutTag = branches?.tags.find((tag) => tag.commit === branches.head)
-  const branchLabel = status?.branch ?? (
-    status?.detached
-      ? checkedOutTag ? t('标签：{name}', { name: checkedOutTag.name }) : t('分离头指针')
-      : t('（无分支）')
-  )
   /** 贮藏栈（最近一次在前）；不是仓库 / 还没加载完时是空数组 */
   const stashes = status?.stashes ?? []
   const canCommit = !!message.trim() && stagedChanges.length > 0 && !busy
@@ -802,6 +1033,7 @@ export function GitPanel({
    * 于是快捷键会弹出一个填了地址也 set 不上的「管理远端」。
    */
   async function push(remote?: string): Promise<void> {
+    if (repoSwitching) return
     const gate = pushGate(status, remote)
     if (gate === 'no-remote') {
       openRemoteDialog()
@@ -813,6 +1045,20 @@ export function GitPanel({
       return
     }
     await run(() => app.gitAction(workspaceId, { action: 'push', remote }), undefined, 'push')
+  }
+
+  /**
+   * 拉取当前分支：与「更多」菜单、顶部栏共用同一份。
+   * 没配远端时直接开「管理远端」；没有上游或分离头指针时不动（菜单项标题会说明原因）。
+   */
+  function pull(): void {
+    if (!status) return
+    if (status.remotes.length === 0) {
+      openRemoteDialog()
+      return
+    }
+    if (status.detached || !status.upstream) return
+    void run(() => app.gitAction(workspaceId, { action: 'pull' }), t('已拉取'), 'pull')
   }
 
   /**
@@ -828,8 +1074,8 @@ export function GitPanel({
   const shortcuts = useShortcuts()
   const pushRef = useRef(push)
   pushRef.current = push
-  const busyRef = useRef(busy)
-  busyRef.current = busy
+  const busyRef = useRef(busy || repoSwitching)
+  busyRef.current = busy || repoSwitching
   useEffect(() => {
     if (!visible) return
     const onKey = (e: KeyboardEvent): void => {
@@ -851,27 +1097,6 @@ export function GitPanel({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [visible, shortcuts])
-
-  /** 打开「贮藏当前更改」：说明与勾选都复位 */
-  function openStashDialog(): void {
-    setStashMessage('')
-    setStashUntracked(false)
-    setStashOpen(true)
-  }
-
-  /** 贮藏当前改动（成功才关弹窗，失败留着输入让用户改） */
-  async function stashChanges(): Promise<void> {
-    const message = stashMessage.trim()
-    await run(async () => {
-      const output = await app.gitAction(workspaceId, {
-        action: 'stash-push',
-        message: message || undefined,
-        includeUntracked: stashUntracked
-      })
-      setStashOpen(false)
-      return output
-    }, undefined, 'stash')
-  }
 
   /**
    * 弹出（pop，应用并从栈里删掉）/ 应用（apply，留着）一次贮藏。
@@ -993,8 +1218,8 @@ export function GitPanel({
       rollbackLabel: staged
         ? t('放弃这个目录的全部改动（含已暂存的），回到上次提交')
         : t('丢弃这个目录里未暂存的改动'),
-      stageDisabled: busy || busyKind !== null || status?.truncated === true,
-      rollbackDisabled: busy || busyKind !== null,
+      stageDisabled: writing || busyKind !== null || status?.truncated === true,
+      rollbackDisabled: writing || busyKind !== null,
       onStage: () => toggleStageDir(dir, staged),
       onRollback: () => openRollbackDir(dir, staged)
     }
@@ -1085,7 +1310,7 @@ export function GitPanel({
         key={`s:${change.path}`}
         change={change}
         letter={change.index}
-        open={false}
+        open={selected?.kind === 'local' && selected.staged && selected.path === change.path}
          onToggle={() => toggleFile(change, true, change.index === 'D')}
         onToggleStage={() => void toggleStage(change.path, true)}
         onRollback={() => openRollback(change, true)}
@@ -1111,7 +1336,7 @@ export function GitPanel({
         key={`w:${change.path}`}
         change={change}
         letter={letter}
-        open={false}
+        open={selected?.kind === 'local' && !selected.staged && selected.path === change.path}
          onToggle={() => toggleFile(change, false, letter === 'D')}
         onToggleStage={() => void toggleStage(change.path, false)}
         onRollback={() => openRollback(change, false)}
@@ -1128,212 +1353,21 @@ export function GitPanel({
     )
   }
 
+  // 顶部栏的拉取 / 推送直接复用这里的实现，避免两个入口的判据、提示与忙碌态各自一套
+  registerTransfer?.({ pull, push: remote => void push(remote), manageRemotes: openRemoteDialog })
+
   /**
-   * 分支选择（头部那一行）：搜索、本地 / 远端分组、hover 删除、删除确认都在
-   * `BranchPicker` 里；这里只把 GitPanel 的数据与 `run()`（成功 toast + 刷新）接进去。
-   * 不是仓库（含加载中）时返回 null。
+   * 界面上这份 `status` 还不是当前仓库的（切仓库的静默刷新还没落定）：保留旧界面不让它
+   * 闪成 loading，但把整块内容的交互挡掉 —— 否则点旧仓库的行会拿新仓库的 `app` 去执行。
+   * 落到错误页时不挡（重试按钮要能点）。
    */
-  function branchDropdown(): ReactNode {
-    if (!status?.isRepo) return null
-    return (
-      <BranchPicker
-        branch={status.branch}
-        isRepo={status.isRepo}
-        branches={branches}
-        loading={!branches}
-        busy={busy}
-        variant="header"
-        label={branchLabel}
-        title={status.root ?? undefined}
-        onCheckout={(ref) =>
-          void run(() => app.gitAction(workspaceId, { action: 'checkout', ref }))
-        }
-        // 新建分支：内联表单（分支名 + 起点），不另开弹窗 —— 创建后面板不关，原地看到新分支
-        onCreate={(name, from) =>
-          void run(() =>
-            app.gitAction(workspaceId, {
-              action: 'create-branch',
-              name,
-              ...(from ? { from } : {})
-            })
-          )
-        }
-        onDelete={(target, force) =>
-          void run(() =>
-            target.kind === 'remote'
-              ? app.gitAction(workspaceId, {
-                  action: 'delete-remote-branch',
-                  remote: target.remote,
-                  branch: target.branch
-                })
-              : app.gitAction(workspaceId, { action: 'delete-branch', name: target.name, force })
-          )
-        }
-        onRename={(from, to) =>
-          void run(() => app.gitAction(workspaceId, { action: 'rename-branch', from, to }))
-        }
-      />
-    )
-  }
+  const switching = repoSwitching && !loadError
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/*
-        头部：分支下拉 + 刷新 / 树状 / 更多。
-
-        **刻意不再写「源代码管理」这个标题**：标签条上已经有「源码管理」了，再重复一遍纯占地方，
-        标题位让给分支 —— 它才是这一行最有用的东西（原来独占下面一整行状态条）。
-        顺带把状态条上那几个指示（分离头指针 / ↑↓ / 上游）也搬上来，那行于是整行删掉。
-      */}
-      {/* 不是仓库（含还在读状态）时整行收起：分支图标 / 刷新 / 树状切换在这里都没有可操作对象 */}
-      <div
-        className={
-          status?.isRepo
-            ? 'flex shrink-0 items-center gap-1.5 px-2 py-2'
-            : 'hidden'
-        }
-      >
-        <GitBranchIcon
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-label={status?.root ? t('仓库：{root}', { root: status.root }) : undefined}
-        />
-        {branchDropdown()}
-        {status?.isRepo && status.detached && (
-          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
-            {t('分离头指针')}
-          </span>
-        )}
-        {status?.isRepo && status.ahead > 0 && (
-          <span className="shrink-0 text-xs text-emerald-500">↑{status.ahead}</span>
-        )}
-        {status?.isRepo && status.behind > 0 && (
-          <span className="shrink-0 text-xs text-amber-500">↓{status.behind}</span>
-        )}
-        {status?.isRepo && status.upstream && (
-          <span className="min-w-0 truncate text-xs text-muted-foreground" title={status.upstream}>
-            {status.upstream}
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-1">
-          <IconTip label={t('刷新')}>
-            <Button
-              variant="ghost"
-              className="size-6! p-0! text-muted-foreground"
-              aria-label={t('刷新')}
-              disabled={busy || refreshing}
-              // 手动刷新才修剪远端分支（要联网；自动刷新别带，否则每次操作都要等远端）
-              onClick={() => void refresh(true)}
-            >
-              {refreshing || busy ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
-            </Button>
-          </IconTip>
-          {/* 树状 / 平铺：只改下面两组变更列表的排布，选择记在 localStorage */}
-          <IconTip label={treeView ? t('改为平铺列表') : t('按目录树显示')}>
-            <Button
-              variant="ghost"
-              className="size-6! p-0! text-muted-foreground"
-              aria-label={treeView ? t('改为平铺列表') : t('按目录树显示')}
-              onClick={() => setGitTreeView(!treeView)}
-            >
-              {treeView ? <ListTree className="size-3.5" /> : <List className="size-3.5" />}
-            </Button>
-          </IconTip>
-          {/* 更多操作：拉取 / 推送 / 新建分支 / 管理远端都收进这里，只在工作区是仓库时才有得操作 */}
-          {status?.isRepo && (
-            <DropdownMenu>
-              <IconTip label={t('更多操作')}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    className="size-6! p-0! text-muted-foreground"
-                    aria-label={t('更多操作')}
-                    disabled={busy}
-                  >
-                    <MoreHorizontal className="size-3.5" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </IconTip>
-              {/* min-w 而不是固定宽：面板随最长内容自适应（分支名 / 远端名可能较长） */}
-              <DropdownMenuContent align="end" className="min-w-44">
-                <DropdownMenuItem
-                  title={
-                    status.remotes.length === 0
-                      ? t('还没有远端：先填一个远端地址')
-                      : status.detached
-                        ? t('分离头指针状态下不能拉取')
-                        : status.upstream
-                          ? t('从 {upstream} 拉取', { upstream: status.upstream })
-                          : t('当前分支没有上游：先推送一次设好上游')
-                  }
-                  disabled={busy || status.detached}
-                  onSelect={() => {
-                    if (status.remotes.length === 0) {
-                      openRemoteDialog()
-                      return
-                    }
-                    if (status.detached || !status.upstream) return
-                    void run(() => app.gitAction(workspaceId, { action: 'pull' }), t('已拉取'), 'pull')
-                  }}
-                >
-                  <ArrowDown className="size-3.5" />
-                  {status.behind > 0 ? t('拉取 {count}', { count: status.behind }) : t('拉取')}
-                </DropdownMenuItem>
-                {/* 只保留一个「推送」入口，多远端时才展开选择。 */}
-                {status.remotes.length > 1 ? (
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger disabled={busy || status.detached}>
-                      <Upload className="size-3.5" />
-                      {t('推送')}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent>
-                      {status.remotes.map((r) => (
-                        <DropdownMenuItem
-                          key={r.name}
-                          title={r.url}
-                          disabled={busy || status.detached}
-                          onSelect={() => void push(r.name)}
-                        >
-                          <span className="min-w-0 truncate">{r.name}</span>
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                ) : (
-                  <DropdownMenuItem
-                    title={
-                      status.remotes.length === 0
-                        ? t('还没有远端：先填一个远端地址')
-                        : status.detached
-                          ? t('分离头指针状态下不能推送')
-                          : t('推送到远端（不做强推）')
-                    }
-                    disabled={busy || status.detached}
-                    onSelect={() => void push()}
-                  >
-                    <Upload className="size-3.5" />
-                    {t('推送')}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                {/* 「管理远端」（增 / 改地址 / 删）收在这里：以前「没有远端」时状态条上有个
-                    琥珀色入口，现在那个入口没了，这里就是唯一的地方 */}
-                <DropdownMenuItem
-                  title={
-                    status.remotes.length === 0
-                      ? t('还没有配置远端：在这里添加')
-                      : t('已配置 {count} 个远端：查看 / 改地址 / 删除', { count: status.remotes.length })
-                  }
-                  onSelect={() => openRemoteDialog()}
-                >
-                  <Network className="size-3.5" />
-                  {t('管理远端…')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </span>
-      </div>
-
+    <div
+      aria-busy={switching || undefined}
+      className={cn('flex h-full min-h-0 flex-col', switching && 'pointer-events-none')}
+    >
       {loading ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" /> {t('读取仓库状态…')}
@@ -1341,7 +1375,7 @@ export function GitPanel({
       ) : loadError ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
           <span>{loadError}</span>
-          <Button variant="outline" className="h-7!" onClick={() => void refresh(true)}>
+          <Button variant="outline" className="h-7!" onClick={() => { rescan(); void refresh(true) }}>
             {t('重试')}
           </Button>
         </div>
@@ -1360,22 +1394,57 @@ export function GitPanel({
               见文件顶部头部那段的注释 */}
 
           {/* 提交区：一行贴在变更列表上方 —— 输入提交信息，点提交（或 Ctrl / ⌘ + Enter）；只提交已暂存的改动 */}
-          <div className="mt-0 flex shrink-0 items-center gap-1.5 px-2 pb-2 pt-0">
-            <Input
-              variant="muted"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={(e) => {
-                // 刻意排除 shift：Ctrl / ⌘ + Shift + Enter 是面板级的「推送」，
-                // 不排掉的话这个输入框会把带 shift 的那一下也吞成提交
-                if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'Enter' && canCommit) {
-                  e.preventDefault()
-                  void commit()
-                }
-              }}
-              placeholder={isMobile ? t('提交信息') : t('提交信息（Ctrl / ⌘ + Enter 提交）')}
-              className="h-7! min-w-0 flex-1 text-sm"
-            />
+          <div className="flex shrink-0 items-center gap-1.5 p-2">
+            <div className="relative min-w-0 flex-1">
+              <Input
+                ref={messageField}
+                variant="muted"
+                aria-label={t('提交信息')}
+                value={message}
+                onChange={(e) => {
+                  edited.current = true
+                  setMessage(e.target.value)
+                }}
+                onKeyDown={(e) => {
+                  // Ctrl / ⌘ + Shift + Enter 留给面板级的「推送」。
+                  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'Enter' && canCommit) {
+                    e.preventDefault()
+                    void commit()
+                  }
+                }}
+                // 生成中不画原生 placeholder：下面用扫光文字叠在同一位置，与「正在思考…」同一套效果
+                placeholder={generating ? '' : isMobile ? t('提交信息') : t('提交信息（Ctrl / ⌘ + Enter 提交）')}
+                className="h-7! pr-8 text-sm"
+              />
+              {generating && !message && (
+                <span className="pointer-events-none absolute inset-y-0 left-2.5 right-8 flex min-w-0 items-center text-sm">
+                  <ShimmerLabel className="min-w-0 truncate">{t('正在生成提交信息…')}</ShimmerLabel>
+                </span>
+              )}
+              <IconTip label={generateHint}>
+                <span className="absolute top-0 right-0 inline-flex">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className={
+                      generating
+                        ? 'size-7! text-muted-foreground hover:bg-primary-soft hover:text-foreground'
+                        : 'size-7! text-muted-foreground hover:text-foreground'
+                    }
+                    aria-label={generating ? t('取消生成提交信息') : t('AI 生成提交信息')}
+                    disabled={!generating && !canGenerate}
+                    onClick={() => void generateMessage()}
+                  >
+                    {generating ? (
+                      <Square aria-hidden="true" className="size-3.5 fill-current" />
+                    ) : (
+                      <Sparkles aria-hidden="true" className="size-4" />
+                    )}
+                  </Button>
+                </span>
+              </IconTip>
+            </div>
             <SpinnerButton
               className="h-7! shrink-0 text-sm"
               disabled={!canCommit}
@@ -1388,9 +1457,23 @@ export function GitPanel({
             </SpinnerButton>
           </div>
 
+          {suggestion && (
+            <div className="flex shrink-0 items-center gap-1 px-2 pb-2 text-sm">
+              <span role="status" className="min-w-0 flex-1 break-words text-foreground">{suggestion}</span>
+              <Button size="xs" variant="outline" onClick={() => {
+                setMessage(suggestion)
+                setSuggestion('')
+                messageField.current?.focus()
+              }}>{t('采用')}</Button>
+              <Button variant="ghost" size="icon-xs" aria-label={t('关闭')} onClick={() => setSuggestion('')}>
+                <X aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
+          )}
+
           {/* 变更列表 + 历史 */}
           {/* 只留左右 / 底部内边距：顶部不留 —— 否则 sticky 标题滚动时会被这条 padding 顶出一段空隙，看着像浮着 */}
-          <div
+          <AutoHideScrollbar
             data-git-scroll
             // 文件切换由点击行保持位置；异步 diff 增长时也不要让浏览器改锚到下面的历史列表。
             style={{ overflowAnchor: 'none' }}
@@ -1444,7 +1527,7 @@ export function GitPanel({
                           spinnerClassName="size-3.5"
                           loading={busyAction === 'unstage-all'}
                           aria-label={t('全部取消暂存')}
-                          disabled={busy || status.truncated}
+                          disabled={writing || status.truncated}
                           onClick={() => void run(
                             () => app.gitAction(workspaceId, {
                               action: 'unstage',
@@ -1459,21 +1542,16 @@ export function GitPanel({
                       </IconTip>
                     </div>
                     {stagedOpen && (
-                      <div>
-                        {treeView ? (
-                          <ChangeTreeList
-                            changes={stagedChanges}
-                            collapsed={collapsedOf(true)}
-                            onToggleDir={(dir) => toggleDir(true, dir)}
-                            renderFile={stagedRow}
-                            renderDirActions={(dir) => dirActions(dir, true)}
-                            renderDirMenu={(dir) => dirMenu(dir, true)}
-                            hideActions={isMobile}
-                          />
-                        ) : (
-                          stagedChanges.map((c) => stagedRow(c, 0))
-                        )}
-                      </div>
+                      <VirtualChangeList
+                        changes={stagedChanges}
+                        treeView={treeView}
+                        collapsed={collapsedOf(true)}
+                        onToggleDir={(dir) => toggleDir(true, dir)}
+                        renderFile={stagedRow}
+                        renderDirActions={(dir) => dirActions(dir, true)}
+                        renderDirMenu={(dir) => dirMenu(dir, true)}
+                        hideActions={isMobile}
+                      />
                     )}
                   </div>
                 )}
@@ -1516,7 +1594,7 @@ export function GitPanel({
                           spinnerClassName="size-3.5"
                           loading={busyAction === 'stage-all'}
                           aria-label={t('全部暂存')}
-                          disabled={busy || status.truncated}
+                          disabled={writing || status.truncated}
                           onClick={() => void run(
                             () => app.gitAction(workspaceId, {
                               action: 'stage',
@@ -1529,69 +1607,45 @@ export function GitPanel({
                           {busyAction !== 'stage-all' && <Plus className="size-4" />}
                         </SpinnerButton>
                       </IconTip>
-                      {/* 贮藏 / 回滚都只作用于这一组的改动，收进「更多」；「全部暂存」是高频主操作，仍留在外面 */}
-                      <DropdownMenu>
-                        <IconTip label={t('更多操作')}>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              className="size-5! shrink-0 p-0! text-muted-foreground"
-                              aria-label={t('更多操作')}
-                              disabled={busy}
-                            >
-                              <MoreHorizontal className="size-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                        </IconTip>
-                        <DropdownMenuContent align="end" className="min-w-44">
-                          <DropdownMenuItem
-                            title={t('贮藏当前更改（git stash）：工作区清空，改动收进贮藏栈')}
-                            disabled={busy}
-                            onSelect={() => openStashDialog()}
-                          >
-                            <Archive className="size-3.5" />
-                            {t('贮藏当前更改')}
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            className="text-destructive"
-                            title={t('回滚「更改」里列出的这些文件（未暂存 + 未跟踪）')}
-                            disabled={busy}
-                            onSelect={() => setBulkRollback('unstaged')}
-                          >
-                            <RotateCcw className="size-3.5" />
-                            {t('回滚全部')}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      {/* 回滚只作用于这一组（未暂存 + 未跟踪）的改动，破坏性操作用红色单独露出 */}
+                      <IconTip label={t('回滚「更改」里列出的这些文件（未暂存 + 未跟踪）')}>
+                        <Button
+                          variant="ghost"
+                          className="size-5! shrink-0 p-0! text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={t('回滚全部')}
+                          disabled={writing}
+                          onClick={() => setBulkRollback('unstaged')}
+                        >
+                          <RotateCcw className="size-4" />
+                        </Button>
+                      </IconTip>
                     </div>
                     {unstagedOpen && (
-                      <div>
-                        {treeView ? (
-                          <ChangeTreeList
-                            changes={unstagedChanges}
-                            collapsed={collapsedOf(false)}
-                            onToggleDir={(dir) => toggleDir(false, dir)}
-                            renderFile={unstagedRow}
-                            renderDirActions={(dir) => dirActions(dir, false)}
-                            renderDirMenu={(dir) => dirMenu(dir, false)}
-                            hideActions={isMobile}
-                          />
-                        ) : (
-                          unstagedChanges.map((c) => unstagedRow(c, 0))
-                        )}
-                      </div>
+                      <VirtualChangeList
+                        changes={unstagedChanges}
+                        treeView={treeView}
+                        collapsed={collapsedOf(false)}
+                        onToggleDir={(dir) => toggleDir(false, dir)}
+                        renderFile={unstagedRow}
+                        renderDirActions={(dir) => dirActions(dir, false)}
+                        renderDirMenu={(dir) => dirMenu(dir, false)}
+                        hideActions={isMobile}
+                      />
                     )}
                   </div>
                 )}
               </>
             )}
 
+            {/* 独立工作台把「提交历史 / 贮藏」分区挂在变更列表下面，与更改共用同一个滚动列 */}
+            {sections}
+
             {/* 历史：点某次提交就地展开文件清单（树状 / 平铺随头部偏好），点文件在右侧打开 diff；
                 「检出」切到那次提交（分离头指针），用分支下拉切回去。展开态的异步与缓存都在 GitHistory 里 */}
-            <GitHistory
+            {!embedded && <GitHistory
               app={app}
               workspaceId={workspaceId}
+              repo={repo}
               commits={commits}
               busy={busy}
               hasMore={historyHasMore}
@@ -1600,11 +1654,12 @@ export function GitPanel({
               onCheckout={(hash) => void run(() => app.gitAction(workspaceId, { action: 'checkout', ref: hash }))}
               onReset={setResetTarget}
               treeView={treeView}
+              onInsertSnippet={onInsertSnippet}
               onOpenCommitDiff={openCommitDiff}
-            />
+            />}
 
-            {/* 贮藏：与「历史提交」同一套折叠；每一行可弹出（pop）/ 应用（apply）/ 删除（drop） */}
-            <div>
+            {/* 独立工作台提供贮藏页；旧调用方仍保留兼容入口。 */}
+            {!embedded && <div>
               {/* 标题行 sticky：滚动时整行钉顶，免得只剩标题。
                   不再用 `-mx-1 + px-1` 把底色铺满：整列已经没有左右 padding，负外边距只会
                   让标题比内容宽 8px —— 滚动容器上就会出现一条横向滚动条 */}
@@ -1664,60 +1719,10 @@ export function GitPanel({
                     )))}
                 </div>
               )}
-            </div>
-          </div>
+            </div>}
+          </AutoHideScrollbar>
         </>
       )}
-
-      {/* 贮藏当前更改：说明可空（git 会自动补 `WIP on <分支>`），可选连未跟踪文件一起收 */}
-      <Dialog open={stashOpen} onOpenChange={setStashOpen}>
-        <DialogContent className="sm:max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle>{t('贮藏当前更改')}</DialogTitle>
-            <DialogDescription>
-              {t('改动收进贮藏栈，工作区回到干净状态。')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Input
-              variant="muted"
-              value={stashMessage}
-              onChange={(e) => setStashMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !busy) {
-                  e.preventDefault()
-                  void stashChanges()
-                }
-              }}
-              placeholder={t('说明（可空，如：调一半的登录页）')}
-              autoFocus
-            />
-            <label className="flex items-start gap-2 text-xs text-muted-foreground">
-              <Checkbox
-                className="mt-px"
-                checked={stashUntracked}
-                onCheckedChange={(checked) => setStashUntracked(checked === true)}
-              />
-              <span>
-                {t('连未跟踪文件一起收（')}<code>git stash -u</code>{t('）；不勾则留在工作区')}
-              </span>
-            </label>
-          </div>
-          <DialogFooter>
-            <Button data-dialog-dismiss="" variant="ghost" className="h-8!" onClick={() => setStashOpen(false)}>
-              {t('取消')}
-            </Button>
-            <SpinnerButton
-              className="h-8!"
-              disabled={busy}
-              loading={busyAction === 'stash'}
-              onClick={() => void stashChanges()}
-            >
-              {t('贮藏')}
-            </SpinnerButton>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* 删贮藏确认：drop 掉之后只剩 reflog 能找回，所以先问一句 */}
       <AlertDialog
@@ -1916,7 +1921,7 @@ export function GitPanel({
                         variant="ghost"
                         className={cn('size-6! shrink-0 p-0!', editing && 'text-primary')}
                         aria-label={t('修改远端 {name} 的地址', { name: r.name })}
-                        disabled={busy}
+                        disabled={busyAction === 'save-remote'}
                         onClick={() => editRemote(r.name, r.url)}
                       >
                         <Pencil className="size-3.5" />

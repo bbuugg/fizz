@@ -34,9 +34,9 @@ export type BrowserChannel = 'auto' | 'bundled' | 'msedge' | 'chrome'
  * ⚠️ 会话**没单独设过**（`browserSettings` 缺省）时按全局默认走 —— 所以改默认值会同时影响
  * 「以后新建的会话」和「从没动过这颗开关的老会话」；显式设过的会话不受影响。
  *
- * 与外部 `playwright-mcp` 的关系：它的工具名与内置这套**完全同名**。以前靠用户手动二选一
- * 规避冲突（工具注册表对「同名并列最高 priority」直接抛错）；现在由装配层**自动让位** ——
- * 会话挂了带同名工具的外部 MCP 时，内置对应的 `browser_*` 直接不挂，用户什么都不用做。
+ * 与 `@playwright/mcp` 的关系：内置浏览器就是**用最新 `@playwright/mcp` 经 CDP 驱动**的
+ * （工具清单由它动态给出，升级不需要改兼容代码）。会话里若另外挂了外部 `playwright-mcp`
+ * （工具名与内置这套同名），装配层仍自动**整体让位**给外部，不把两个浏览器后端混在同一轮里。
  */
 export interface BrowserSettings {
   enabled: boolean
@@ -44,6 +44,38 @@ export interface BrowserSettings {
 }
 
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = { enabled: false, channel: 'bundled' }
+
+/**
+ * 工具结果里的多模态内容（`@playwright/mcp` 截图返回 image 等）。
+ *
+ * 落盘时工具结果挂在 `tool-call.output` 上：纯文本结果仍是字符串，带图片的结果是
+ * {@link ToolContentOutput}，由 agent 的 `toModelOutput` / `model-messages` 还原成模型能吃的
+ * content 输出；**两边必须共用这一份判定**，否则刷新会话后图片会被 json 化或丢掉。
+ */
+export type ToolContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
+
+export interface ToolContentOutput {
+  type: 'tool-content'
+  content: ToolContentPart[]
+}
+
+export function isToolContentOutput(value: unknown): value is ToolContentOutput {
+  if (!value || typeof value !== 'object') return false
+  const raw = value as { type?: unknown; content?: unknown }
+  if (raw.type !== 'tool-content' || !Array.isArray(raw.content)) return false
+  return raw.content.every((part) => {
+    if (!part || typeof part !== 'object') return false
+    const p = part as { type?: unknown; text?: unknown; data?: unknown; mimeType?: unknown }
+    if (p.type === 'text') return typeof p.text === 'string'
+    if (p.type === 'image' || p.type === 'audio') {
+      return typeof p.data === 'string' && typeof p.mimeType === 'string'
+    }
+    return false
+  })
+}
 
 /**
  * 收敛：手改坏的数据文件 / 老版本缺字段都不该让读接口抛错。
@@ -137,11 +169,13 @@ export type BrowserInputEvent =
       text?: string
     }
   | { kind: 'text'; text: string }
+  | { kind: 'touch'; type: 'touchStart' | 'touchMove' | 'touchEnd'; x: number; y: number }
 
 /** 一帧 screencast 画面：JPEG 的 base64（含 data: 前缀，可直接喂 <img src>） */
 export interface BrowserFrame {
   type: 'frame'
   sessionId: string
+  tab: number
   /** `data:image/jpeg;base64,...` */
   data: string
   width: number
@@ -149,7 +183,165 @@ export interface BrowserFrame {
 }
 
 /** 浏览器会话状态（地址栏 / 标题 / 导航可用性 / 视口） */
+export interface BrowserBox { x: number; y: number; width: number; height: number }
+export interface BrowserElement extends BrowserBox {
+  selector: string
+  details: string
+  link?: string
+}
+export type BrowserControl = 'shared' | 'manual' | 'observe'
+export interface BrowserDisplay {
+  width: number
+  height: number
+  dpr: number
+  mode: BrowserViewportMode
+  touch: boolean
+  /** 用户选的配色：明确指定 light / dark，null = 跟随系统 */
+  scheme: 'light' | 'dark' | null
+  /**
+   * 渲染端上报的当前系统/应用亮暗（来自可见客户端）。
+   *
+   * headless Chromium 不知道自己跑在什么亮暗的系统上，`emulateMedia({ colorScheme: null })`
+   * 永远回落 light；所以「跟随系统」（`scheme: null`）时由引擎用这个值做模拟，
+   * 并在客户端系统亮暗变化时随 display 命令更新。
+   */
+  systemScheme: 'light' | 'dark'
+  quality: number
+  fps: number
+  idleMinutes: number
+}
+export interface BrowserNetworkEntry {
+  id: number
+  url: string
+  method: string
+  resource: string
+  status?: number
+  error?: string
+  elapsed: number
+  length?: number
+}
+export interface BrowserNetworkDetail {
+  requestHeaders: string
+  responseHeaders: string
+  query: string
+  payload: string
+  timing: { dns?: number; connect?: number; tls?: number; wait?: number; download?: number }
+}
+export interface BrowserNetworkBody {
+  text?: string
+  image?: string
+  reason?: 'large' | 'binary' | 'pending' | 'unavailable'
+}
+export interface BrowserLog {
+  network?: BrowserNetworkEntry
+  tab: number
+  time: number
+  kind: 'console' | 'network' | 'agent'
+  level: 'info' | 'warning' | 'error'
+  text: string
+  box?: BrowserBox
+}
+/**
+ * 浏览器面板上传分片大小（原始字节）：单片 base64 后约 1.37 MiB，单条 WS JSON 消息可控。
+ * 分片只为避免「一个大 JSON + 整文件 base64 字符串」；服务端仍会在最后整份交给 Playwright，
+ * 所以下面还有一个总大小上限防止把主进程内存撑爆。
+ */
+export const BROWSER_UPLOAD_CHUNK_BYTES = 1024 * 1024
+/** 浏览器面板单文件上传上限（含「从工作区选择」的本地读取）：256 MiB */
+export const BROWSER_UPLOAD_MAX_BYTES = 256 * 1024 * 1024
+/** 浏览器面板下载回传的分片大小（原始字节） */
+export const BROWSER_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+/** 浏览器面板单文件下载回传上限：256 MiB（服务端按临时文件大小校验） */
+export const BROWSER_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
+
+export type BrowserCommand =
+  | { op: 'networkDetail' | 'networkBody'; id: number }
+  | { op: 'tab'; action: 'new' | 'select' | 'close'; id?: number; url?: string }
+  | { op: 'display'; display: BrowserDisplay }
+  | { op: 'control'; mode: BrowserControl }
+  | { op: 'stop' | 'logs' | 'performance' | 'markdown' | 'snapshot' | 'selection' | 'devices' }
+  | { op: 'liveDevices'; enabled: boolean }
+  | { op: 'capture'; full: boolean }
+  | { op: 'inspect'; x: number; y: number }
+  | { op: 'find'; text: string; backward: boolean }
+  /** 下载分片：从临时文件 `offset` 起读一片（大小由服务端按 `BROWSER_DOWNLOAD_CHUNK_BYTES` 截断） */
+  | { op: 'download'; id: number; offset: number }
+  | { op: 'cancelDownload'; id: number }
+  /** 清空当前标签页的下载列表并删除对应的临时文件 */
+  | { op: 'clearDownloads' }
+  /**
+   * 上传分片：客户端按 `index = 0..N-1` **串行**发送，最后一片 `last: true`。
+   * `id` 是 `filechooser` 弹出来的 chooser id（`BrowserSessionState.uploadId`）。
+   * 第一片带 `name / mime / size`，服务端按 `size` 预分配整份 buffer 逐片写入，
+   * 最后一片校验总字节数后一次交给 Playwright `setFiles`。
+   */
+  | {
+      op: 'upload'
+      id: number
+      name: string
+      mime: string
+      size: number
+      index: number
+      data: string
+      last: boolean
+    }
+  /** 放弃一次未完成的 upload（客户端读文件 / 单片失败时清理服务端已收分片） */
+  | { op: 'uploadCancel'; id: number }
+export interface BrowserResult {
+  networkDetail?: BrowserNetworkDetail
+  networkBody?: BrowserNetworkBody
+  text?: string
+  image?: string
+  images?: string[]
+  element?: BrowserElement
+  logs?: BrowserLog[]
+  file?: {
+    name: string
+    /** 本片原始字节的 base64 */
+    data: string
+    /** 本片起始偏移（回显请求的 offset） */
+    offset: number
+    /** 整个临时文件字节数 */
+    size: number
+    /** 本片是否已到文件末尾 */
+    done: boolean
+  }
+  /** upload 分片成功（失败走 BrowserEvent 的 error 字段）；客户端据此判断是否继续下一片 */
+  uploaded?: boolean
+}
+/** 单颗引擎标签页（Chromium page）的独立状态：侧栏每颗浏览器标签各读自己这一份 */
+export interface BrowserTabState {
+  id: number
+  title: string
+  url: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  viewport: { width: number; height: number }
+  viewportMode: BrowserViewportMode
+  /** 该标签自己的设备模拟 + 会话级画面设置的合成快照 */
+  display: BrowserDisplay
+  uploadId?: number
+}
+
+/** 单条下载记录：`tab` 是发起下载的浏览器标签 id，面板按当前标签过滤与清空 */
+export interface BrowserDownload {
+  id: number
+  tab: number
+  name: string
+  status: 'pending' | 'ready' | 'failed'
+  received?: number
+  total?: number
+}
+
 export interface BrowserSessionState {
+  activeTab: number
+  tabs: BrowserTabState[]
+  display: BrowserDisplay
+  control: BrowserControl
+  agentBusy: number
+  downloads: BrowserDownload[]
+  uploadId?: number
   type: 'state'
   sessionId: string
   url: string
@@ -172,15 +364,28 @@ export interface BrowserSessionClosed {
 
 /** 后端推给渲染端的事件（自带 type 判别字段，便于前端分发） */
 export type BrowserEvent = BrowserFrame | BrowserSessionState | BrowserSessionClosed
+  | { type: 'log'; sessionId: string; entry: BrowserLog }
+  | {
+      /** 页面内 JS 写剪贴板（navigator.clipboard / execCommand）：渲染端转发到系统剪贴板 */
+      type: 'clipboard'
+      sessionId: string
+      tab: number
+      text: string
+      html?: string
+    }
+  | { type: 'result'; sessionId: string; request: number; result?: BrowserResult; error?: string }
 
 /** 渲染端 → 后端：面板发出的控制 / 输入消息 */
 export type BrowserClientMessage =
-  | { type: 'input'; event: BrowserInputEvent }
-  | { type: 'navigate'; url: string }
-  | { type: 'back' }
-  | { type: 'forward' }
-  | { type: 'reload' }
-  | { type: 'setViewportMode'; mode: BrowserViewportMode }
+  | { type: 'command'; request: number; tab: number; command: BrowserCommand }
+  | { type: 'input'; event: BrowserInputEvent; tab?: number }
+  | { type: 'navigate'; url: string; tab?: number }
+  | { type: 'back'; tab?: number }
+  | { type: 'forward'; tab?: number }
+  | { type: 'reload'; tab?: number }
+  | { type: 'setViewportMode'; mode: BrowserViewportMode; tab?: number }
+  /** 客户端告知某颗标签当前是否可见（可见才推帧，隐藏标签暂停 screencast） */
+  | { type: 'watch'; tab: number; watching: boolean }
   /**
    * 只把浏览器拉起来，不导航、不动页面。
    *

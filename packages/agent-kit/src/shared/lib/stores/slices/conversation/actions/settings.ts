@@ -3,6 +3,11 @@
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
 import type { AcpPermissionMode } from "@fizz/contracts/types";
+import {
+  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
+  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
+  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
+} from "@fizz/contracts";
 import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/agent-api";
 import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
@@ -14,6 +19,7 @@ import {
   saveCompactionSafetyMargin,
   saveCompactionTarget,
   saveCompactionThreshold,
+  saveBackgroundHardTimeout,
   saveConfirmTimeout,
   saveMaxRetries,
   saveMaxSteps,
@@ -31,6 +37,7 @@ export function createSettingsActions(
   | "setSandboxMode"
   | "setAcpPermissionMode"
   | "setConfirmTimeoutMin"
+  | "setBackgroundHardTimeoutMin"
   | "setMaxRetries"
   | "setToolCallConcurrency"
    | "setMaxSteps"
@@ -101,6 +108,16 @@ export function createSettingsActions(
         Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
       saveConfirmTimeout(value);
       set({ confirmTimeoutMin: value });
+    },
+    setBackgroundHardTimeoutMin: (minutes) => {
+      const value = Number.isFinite(minutes)
+        ? Math.min(
+            MAX_BACKGROUND_HARD_TIMEOUT_MIN,
+            Math.max(MIN_BACKGROUND_HARD_TIMEOUT_MIN, Math.round(minutes)),
+          )
+        : DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN;
+      saveBackgroundHardTimeout(value);
+      set({ backgroundHardTimeoutMin: value });
     },
     setMaxRetries: (value) => {
       const next = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;

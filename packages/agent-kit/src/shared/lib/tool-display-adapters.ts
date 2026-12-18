@@ -112,8 +112,12 @@ function builtin(part: ToolDisplayPart): ToolDisplayDescriptor {
     return { semantic: 'named', ...(value ? { value, detail: oneLine(value) } : {}), previewDetailFields: ['name', 'skill', 'path'] }
   }
   if (name === 'task_wait') {
-    const value = firstString(input, ['taskId'])
-    return { semantic: 'task-wait', ...(value ? { value, detail: oneLine(value) } : {}), previewDetailFields: ['taskId'] }
+    const ids = input.taskIds
+    const listValue = Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === 'string').join('、')
+      : undefined
+    const value = listValue || firstString(input, ['taskId'])
+    return { semantic: 'task-wait', ...(value ? { value, detail: oneLine(value) } : {}), previewDetailFields: ['taskIds', 'taskId'] }
   }
   if (name === 'task_cancel') {
     const ids = input.taskIds

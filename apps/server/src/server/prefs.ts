@@ -1,6 +1,6 @@
 /**
  * 把 `CoreData.prefs`（字符串表，见 `@fizz/contracts` 的 `PREF_KEYS`）解析成服务端要用的
- * 类型化一份，**给不经过渲染端的链路用**：定时任务（`scheduler.ts`）、项目助手
+ * 类型化一份，**给不经过渲染端的链路用**：定时任务（`scheduler.ts`）、终端助手
  * （`assistant-turn.ts`）、主会话（`chat-turn.ts`）的缺省值。
  *
  * ## 为什么服务端要自己读，而不是信请求体
@@ -24,6 +24,8 @@ export interface ServerAgentPrefs {
   sandboxMode: CommandSandboxMode
   /** 审批超时（毫秒）；0 = 一直等 */
   confirmTimeoutMs: number
+  /** 超时转后台的命令硬上限（毫秒） */
+  backgroundHardTimeoutMs: number
   maxRetries: number
   maxSteps: number
   toolCallConcurrency: number
@@ -41,6 +43,7 @@ export function agentPrefs(): ServerAgentPrefs {
     sandboxMode: prefs['fizz.web.sandboxMode'] as CommandSandboxMode,
     // 前端存的是**分钟**（设置页的输入单位），这里换成毫秒给 confirm-gate
     confirmTimeoutMs: Number(prefs['fizz.web.confirmTimeout']) * 60_000,
+    backgroundHardTimeoutMs: Number(prefs['fizz.web.backgroundHardTimeout']) * 60_000,
     maxRetries: Number(prefs['fizz.web.maxRetries']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),

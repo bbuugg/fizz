@@ -7,7 +7,8 @@
  * 解析器 —— 不用 simple-git 的 status()，原因见 git-panel.ts 头注释第 4 条。
  */
 import { domain } from '@/lib/server/state'
-import { gitExecFor, repoBackendFor, workspaceRepoRoot } from '@/lib/workspace-repo'
+import { gitExecFor, repoBackendFor } from '@/lib/workspace-repo'
+import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
 import {
   git,
@@ -130,7 +131,7 @@ function emptyStatus(): GitStatusResult {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
@@ -138,7 +139,9 @@ export async function GET(
   if (!workspace) return jsonError(404, '工作区不存在')
   const exec = gitExecFor(workspace)
   // 仓库根由 `workspaceRepoRoot` 判定（见 workspace-repo.ts）
-  const root = await workspaceRepoRoot(workspace, exec)
+  const child = new URL(request.url).searchParams.has('repo')
+  const root = await selectedRoot(workspace, request)
+  if (!root && child) return jsonError(404, '所选仓库不可用，请刷新仓库列表')
   if (!root) return Response.json(emptyStatus())
   /**
    * 工作区是仓库**子目录**时的改动列表：`-- <prefix>` 把 status 限制在子树里。
@@ -149,7 +152,7 @@ export async function GET(
    *
    * ⚠️ `prefix` 必须先拿到（不能和 status 并行）：它是 pathspec 的一部分。
    */
-  const prefix = await workspacePrefix(workspace.path, exec)
+  const prefix = child ? '' : await workspacePrefix(workspace.path, exec)
   const statusArgs = ['status', '--porcelain=v2', '--branch', '--untracked-files=all']
   if (prefix) statusArgs.push('--', prefix)
   const [res, remotes, stashRes] = await Promise.all([

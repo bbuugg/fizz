@@ -59,7 +59,7 @@ export function handleSpeechUpgrade(
   void (async () => {
     try {
       if (auth) {
-        const error = await verifyWsToken(url)
+        const error = await verifyWsToken(url, socket)
         if (error) {
           rejectSocket(socket, 'HTTP/1.1 401 Unauthorized\r\n\r\n')
           return

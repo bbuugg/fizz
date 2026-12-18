@@ -10,11 +10,12 @@
  * 这里的用例钉住三件事：远端标记存活、`(hostId, path)` 去重、以及远端与
  * worktree / 容器的互斥。
  */
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
+import { readConversationDir } from './conversation-store'
 import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
 
@@ -36,6 +37,63 @@ it('搜索与用量在重启后仍正确，统计复用会话版本缓存', asyn
   expect((await reopened.readConversation(conversation.id))?.messages[0]?.id).toBe('m')
   expect((await reopened.aggregateUsage()).total.totalTokens).toBe(5)
   expect(Object.getOwnPropertyDescriptor(reopened.getConversation(conversation.id)!, 'messages')?.get).toBeTypeOf('function')
+})
+
+/** 防回归：后台子智能体活过所属轮次，收场时直接回写已落盘消息里的派活卡，且不推动会话排序。 */
+it('后台子智能体收场回写派活卡，不改 updatedAt', async () => {
+  const workspace = await domain.addWorkspace({ path: dataDir })
+  const conversation = domain.saveConversation({ workspaceId: workspace.id, title: 'bg' })
+  domain.appendMessages(conversation.id, [{
+    id: 'm', role: 'assistant', createdAt: Date.now(),
+    parts: [{
+      type: 'tool-call', toolCallId: 'call-1', toolName: 'agent-explorer', input: {},
+      delegation: { subagentId: 'explorer', task: 't', status: 'background', backgroundTaskId: 'call-1', startedAt: 10, endedAt: 20, parts: [] }
+    }]
+  }])
+  const before = domain.getConversation(conversation.id)!.updatedAt
+  expect(domain.settleSubagentDelegation(conversation.id, 'call-1', {
+    status: 'done', result: '后台结论', taskId: 'call-1', endedAt: 999
+  })).toBe(true)
+  const conv = domain.getConversation(conversation.id)!
+  const part = conv.messages[0]!.parts[0]
+  if (part.type !== 'tool-call' || !part.delegation) throw new Error('派活卡丢失')
+  expect(part.delegation).toMatchObject({ status: 'done', result: '后台结论', backgroundTaskId: 'call-1', endedAt: 999 })
+  expect(conv.updatedAt).toBe(before)
+  // 找不到对应派活卡时不改任何消息
+  expect(domain.settleSubagentDelegation(conversation.id, 'call-404', { status: 'failed' })).toBe(false)
+})
+
+/** 防回归：后台子智能体在轮次落盘后继续产出的过程事件要折进已落盘派活卡（刷新后仍可见）。 */
+it('后台子智能体过程事件批量折进已落盘派活卡，不改 updatedAt', async () => {
+  const workspace = await domain.addWorkspace({ path: dataDir })
+  const conversation = domain.saveConversation({ workspaceId: workspace.id, title: 'bg-progress' })
+  domain.appendMessages(conversation.id, [{
+    id: 'm', role: 'assistant', createdAt: Date.now(),
+    parts: [{
+      type: 'tool-call', toolCallId: 'call-1', toolName: 'agent-explorer', input: {},
+      delegation: { subagentId: 'explorer', task: 't', status: 'background', backgroundTaskId: 'call-1', startedAt: 10, parts: [] }
+    }]
+  }])
+  const before = domain.getConversation(conversation.id)!.updatedAt
+  expect(domain.applySubagentEvents(conversation.id, [
+    { toolCallId: 'call-1', event: { type: 'reasoning-delta', delta: '想一想' } },
+    { toolCallId: 'call-1', event: { type: 'tool-call', toolCallId: 't1', toolName: 'read', input: { path: 'a.ts' } } },
+    { toolCallId: 'call-1', event: { type: 'tool-output-delta', toolCallId: 't1', stream: 'stdout', delta: 'x' } },
+    { toolCallId: 'call-1', event: { type: 'tool-result', toolCallId: 't1', toolName: 'read', output: 'ok' } },
+    { toolCallId: 'call-1', event: { type: 'text-delta', delta: '结论' } }
+  ])).toBe(true)
+  const conv = domain.getConversation(conversation.id)!
+  const part = conv.messages[0]!.parts[0]
+  if (part.type !== 'tool-call' || !part.delegation) throw new Error('派活卡丢失')
+  expect(part.delegation.parts).toEqual([
+    { type: 'reasoning', text: '想一想' },
+    { type: 'tool-call', toolCallId: 't1', toolName: 'read', input: { path: 'a.ts' }, output: 'ok' },
+    { type: 'text', text: '结论' }
+  ])
+  expect(conv.updatedAt).toBe(before)
+  expect(domain.applySubagentEvents(conversation.id, [
+    { toolCallId: 'call-404', event: { type: 'text-delta', delta: 'x' } }
+  ])).toBe(false)
 })
 
 /** 防回归：同一应用时间线切换 Agent 后保留各自原生绑定，重启也不能丢历史。 */
@@ -116,6 +174,42 @@ describe('会话 Agent 切换', () => {
     domain.setConversationTarget(conversation.id, { backend: 'builtin', configId: null })
     expect(domain.getConversation(conversation.id)?.messages).toEqual(messages)
     expect(() => domain.saveConversation({ workspaceId: workspace.id, backend: 'acp', configId: agent.id, acpSessionId: 'native' })).toThrow('已导入')
+  })
+})
+
+/** 防回归：会话用过的外部 ACP agent 要按会话持久化（供侧栏层叠显示），不能靠扫消息历史。 */
+describe('会话用过的外部 Agent 记录', () => {
+  it('按首次使用顺序记一条、重复使用不重复写，落盘重启后还在且不推动排序', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    const a = domain.saveAcpAgent({ name: 'A', command: 'mock-a' })
+    const b = domain.saveAcpAgent({ name: 'B', command: 'mock-b' })
+    const conversation = domain.saveConversation({ workspaceId: workspace.id, backend: 'acp', configId: a.id })
+    domain.appendMessages(conversation.id, [{
+      id: 'm', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'hi' }]
+    }])
+    const before = domain.getConversation(conversation.id)!.updatedAt
+    expect(domain.recordAcpAgentUsed(conversation.id, a.id)?.acpAgentsUsed).toEqual([a.id])
+    const same = domain.recordAcpAgentUsed(conversation.id, a.id)
+    expect(same?.acpAgentsUsed).toEqual([a.id])
+    expect(domain.recordAcpAgentUsed(conversation.id, b.id)?.acpAgentsUsed).toEqual([a.id, b.id])
+    expect(domain.getConversation(conversation.id)?.updatedAt).toBe(before)
+    await store.flush()
+    const reloaded = new AgentDomain(await JsonStore.open(dataDir))
+    expect(reloaded.getConversation(conversation.id)?.acpAgentsUsed).toEqual([a.id, b.id])
+    // 分支继承已用过的清单
+    const branch = reloaded.forkConversation(conversation.id)
+    expect(branch.acpAgentsUsed).toEqual([a.id, b.id])
+  })
+
+  it('老数据没有该字段时从续接点回推（不遍历消息），内置会话保持缺省', async () => {
+    const rootDir = join(dataDir, 'conversations', 'legacy')
+    await mkdir(rootDir, { recursive: true })
+    await writeFile(join(rootDir, 'config.json'), JSON.stringify({ version: 2, backend: 'acp', configId: 'cur' }))
+    await writeFile(join(rootDir, 'conversation.json'), JSON.stringify({
+      version: 2, id: 'legacy', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2, messageCount: 0,
+      acpBindings: [{ agentId: 'old-a', sessionId: 's1' }, { agentId: 'old-b' }]
+    }))
+    expect((await readConversationDir(rootDir))?.acpAgentsUsed).toEqual(['old-a', 'old-b', 'cur'])
   })
 })
 
@@ -312,6 +406,68 @@ describe('服务端待发送队列', () => {
       paused: false,
       pausedReason: null
     })
+  })
+})
+
+/** 防回归：工作区目录被删后，留在索引里的懒加载会话会在归档 / 打开时 ENOENT，需自动移除。 */
+describe('缺失工作区的会话自动清理', () => {
+  it('工作区目录被删后，归档前可检测并移除历史文件缺失的会话，其余会话保留', async () => {
+    const wsDir = join(dataDir, 'worktree-cli')
+    await mkdir(wsDir, { recursive: true })
+    const workspace = await domain.addWorkspace({ path: wsDir })
+    const orphan = domain.saveConversation({ workspaceId: workspace.id, title: 'orphan' })
+    domain.appendMessages(orphan.id, [
+      { id: 'm', role: 'user', createdAt: Date.now(), parts: [{ type: 'text', text: 'hi' }] }
+    ])
+    const keepDir = join(dataDir, 'keep')
+    await mkdir(keepDir, { recursive: true })
+    const keepWorkspace = await domain.addWorkspace({ path: keepDir })
+    const keep = domain.saveConversation({ workspaceId: keepWorkspace.id, title: 'keep' })
+    domain.appendMessages(keep.id, [
+      { id: 'k', role: 'user', createdAt: Date.now(), parts: [{ type: 'text', text: 'ok' }] }
+    ])
+    await store.flush()
+
+    const reopenedStore = await JsonStore.open(dataDir)
+    const reopened = new AgentDomain(reopenedStore)
+    expect(Object.getOwnPropertyDescriptor(reopened.getConversation(orphan.id)!, 'messages')?.get).toBeTypeOf('function')
+
+    await rm(wsDir, { recursive: true, force: true })
+    // 复现线上报错：懒加载读不到 messages.json，直接归档抛 ENOENT
+    expect(() => reopened.setConversationArchived(orphan.id, true)).toThrow(/ENOENT/)
+
+    expect(await reopened.pruneMissingConversation(orphan.id)).toBe(true)
+    expect(reopened.getConversation(orphan.id)).toBeUndefined()
+    expect(reopened.listConversations().map((item) => item.id)).toEqual([keep.id])
+    // 历史文件还在的会话不能被误删
+    expect(await reopened.pruneMissingConversation(keep.id)).toBe(false)
+    expect(reopened.getConversation(keep.id)).toBeDefined()
+    await reopenedStore.flush()
+  })
+
+  it('打开失效会话自动返回不存在，按工作区批量清理只删历史文件缺失的条目', async () => {
+    const wsDir = join(dataDir, 'worktree-two')
+    await mkdir(wsDir, { recursive: true })
+    const workspace = await domain.addWorkspace({ path: wsDir })
+    const opened = domain.saveConversation({ workspaceId: workspace.id, title: 'opened' })
+    domain.appendMessages(opened.id, [
+      { id: 'm1', role: 'user', createdAt: Date.now(), parts: [{ type: 'text', text: 'a' }] }
+    ])
+    const batched = domain.saveConversation({ workspaceId: workspace.id, title: 'batched' })
+    domain.appendMessages(batched.id, [
+      { id: 'm2', role: 'user', createdAt: Date.now(), parts: [{ type: 'text', text: 'b' }] }
+    ])
+    await store.flush()
+
+    const reopenedStore = await JsonStore.open(dataDir)
+    const reopened = new AgentDomain(reopenedStore)
+    await rm(wsDir, { recursive: true, force: true })
+
+    expect(await reopened.readConversation(opened.id)).toBeUndefined()
+    expect(reopened.getConversation(opened.id)).toBeUndefined()
+    expect(await reopened.pruneMissingConversations(workspace.id)).toEqual([batched.id])
+    expect(reopened.listConversations()).toEqual([])
+    await reopenedStore.flush()
   })
 })
 
@@ -1048,5 +1204,43 @@ describe('项目图标', () => {
     const cleared = await domain.addWorkspace({ id: created.id, path: created.path, iconData: null })
     expect(cleared.iconData).toBeUndefined()
     expect(domain.getWorkspace(created.id)?.iconData).toBeUndefined()
+  })
+})
+
+/** 防回归：TOFU 信任按 host:port 存、默认端口归一，重启后仍在；撤销生效。 */
+describe('已信任主机密钥', () => {
+  it('upsert 按 host:port 归一；重启后仍在；撤销生效', async () => {
+    expect(domain.listTrustedHostKeys()).toEqual([])
+    domain.trustHostKey({
+      host: 'Example.COM', port: 22, fingerprint: 'SHA256:aaa', algorithm: 'ssh-ed25519'
+    })
+    // 默认端口归一：传 22 与不传是同一条
+    domain.trustHostKey({
+      host: 'example.com', fingerprint: 'SHA256:bbb', algorithm: 'ssh-ed25519'
+    })
+    expect(domain.listTrustedHostKeys()).toHaveLength(1)
+    expect(domain.findTrustedHostKey('example.com', 22)?.fingerprint).toBe('SHA256:bbb')
+
+    await store.flush()
+    const reopened = new AgentDomain(await JsonStore.open(dataDir))
+    expect(reopened.findTrustedHostKey('example.com', 22)?.fingerprint).toBe('SHA256:bbb')
+
+    expect(reopened.removeTrustedHostKey('example.com', 22)).toEqual([])
+    expect(reopened.findTrustedHostKey('example.com', 22)).toBeUndefined()
+  })
+
+  it('缺字段 / 坏条目在读盘时丢弃，不让整份配置起不来', async () => {
+    await store.mutate((d) => {
+      ;(d as unknown as { trustedHostKeys: unknown[] }).trustedHostKeys = [
+        { host: 'ok', port: 2222, fingerprint: 'SHA256:x', algorithm: 'ssh-ed25519', createdAt: 1, updatedAt: 2 },
+        { host: '', port: 22, fingerprint: 'SHA256:y', algorithm: 'ssh-ed25519' },
+        { host: 'no-fp', port: 22, algorithm: 'ssh-ed25519' },
+        null
+      ]
+    })
+    await store.flush()
+    const reopened = new AgentDomain(await JsonStore.open(dataDir))
+    expect(reopened.listTrustedHostKeys()).toHaveLength(1)
+    expect(reopened.listTrustedHostKeys()[0].host).toBe('ok')
   })
 })

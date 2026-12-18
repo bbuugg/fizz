@@ -6,10 +6,16 @@
 /** MCP 的传输方式：`stdio` 本地子进程，`http` Streamable HTTP，`sse` 旧版 HTTP+SSE。 */
 export type McpTransport = 'stdio' | 'http' | 'sse'
 
+/**
+ * `http` / `sse` 的鉴权方式：`none`（缺省，仅静态请求头）或 `oauth`（浏览器 OAuth 授权）。
+ * token 不进配置对象，只存在服务端加密存储里；前端只看状态。
+ */
+export type McpAuthMode = 'none' | 'oauth'
+
 /** 只需要「能连上」的那部分字段（探测工具清单时不必给 id）。 */
 export type McpServerTarget = Pick<
   McpServerConfig,
-  'name' | 'transport' | 'command' | 'args' | 'env' | 'url' | 'headers'
+  'name' | 'transport' | 'command' | 'args' | 'env' | 'url' | 'headers' | 'auth'
 >
 
 /**
@@ -40,12 +46,82 @@ export interface McpServerConfig {
   url?: string
   /** `http` / `sse` 专用：附加请求头（如 `Authorization`） */
   headers?: Record<string, string>
+  /** `http` / `sse` 专用：鉴权方式；缺省 = `none`（只用 `headers`） */
+  auth?: McpAuthMode
+}
+
+/** 某个 OAuth MCP server 的授权状态（服务端派生，不含任何 token / 凭据） */
+export interface McpOAuthStatus {
+  /** 已保存 token，且最近一次没有刷新失败 */
+  authorized: boolean
+  /** 已有 token 但最近一次刷新 / 调用被拒，需要用户重新授权 */
+  needsReauth?: boolean
+}
+
+/** 客户端可见的 MCP server 视图：配置 + 派生的 OAuth 状态 */
+export interface McpServerView extends McpServerConfig {
+  oauth?: McpOAuthStatus
+}
+
+/** 待完成的 OAuth 授权（回调按 state 校验并找回 server） */
+export interface McpOAuthPending {
+  state: string
+  redirectUrl: string
+  startedAt: number
+}
+
+/** 归一化鉴权方式：老配置没有 `auth`，一律视为 `none`。 */
+export function normalizeMcpAuthMode(auth?: McpAuthMode): McpAuthMode {
+  return auth === 'oauth' ? 'oauth' : 'none'
 }
 
 export interface McpToolInfo {
   serverName: string
   name: string
   description?: string
+}
+
+/**
+ * 归一化后的 MCP 工具结果内容块。上游 `@playwright/mcp` 的截图是 image 块，
+ * 内置浏览器桥接与 hosted MCP 出口都认这一份，不各自解析 SDK 的 ContentBlock。
+ */
+export type McpContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
+  | {
+      type: 'resource'
+      resource:
+        | { uri: string; mimeType?: string; text: string }
+        | { uri: string; mimeType?: string; blob: string }
+    }
+  | {
+      type: 'resource-link'
+      uri: string
+      name?: string
+      description?: string
+      mimeType?: string
+    }
+
+/** 上游 MCP 工具清单里桥接层需要的那部分字段（inputSchema 原样透传，不做兼容改写）。 */
+export interface McpToolDefinition {
+  name: string
+  title?: string
+  description?: string
+  inputSchema: Record<string, unknown>
+  annotations?: {
+    title?: string
+    readOnlyHint?: boolean
+    destructiveHint?: boolean
+    idempotentHint?: boolean
+    openWorldHint?: boolean
+  }
+}
+
+export interface McpToolCallResult {
+  content: McpContentPart[]
+  isError: boolean
+  structuredContent?: unknown
 }
 
 /**

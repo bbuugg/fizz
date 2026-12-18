@@ -20,7 +20,6 @@
  *   「有时灵」的 bug 最难查）。
  *
  * 所以需要一个**先存后取**的位置：发起方写进来，FilesPanel 挂载时 / 挂载后读走。
- * 与 `lib/pending-draft.ts` 同一个思路（那边是「新会话挂上来之后自取预填草稿」）。
  *
  * ## 为什么带 workspaceId
  *
@@ -46,6 +45,8 @@ export interface OpenFileRequest {
   workspaceId: string
   /** 工作区相对路径（'/' 分隔） */
   path: string
+  /** 打开时的初始视图（缺省按文件类型决定；源码类文件可由入口指定进编辑态） */
+  viewMode?: 'preview' | 'edit'
   /** 自增序号：值相同 = 同一条请求（同一个路径连点两次也能再触发一次） */
   nonce: number
 }
@@ -68,7 +69,8 @@ function emit(): void {
 export function requestOpenWorkspaceFile(
   panelKey: string,
   workspaceId: string,
-  path: string
+  path: string,
+  options?: { viewMode?: 'preview' | 'edit' }
 ): void {
   if (!panelKey || !workspaceId || !path) return
   // 不支持预览的文件（pdf / zip / exe …）在这里就地挡下：一处覆盖所有外部入口，
@@ -77,7 +79,13 @@ export function requestOpenWorkspaceFile(
     toast.info(t('该文件类型不支持预览，请用本机应用打开'))
     return
   }
-  current = { panelKey, workspaceId, path, nonce: ++seq }
+  current = {
+    panelKey,
+    workspaceId,
+    path,
+    ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
+    nonce: ++seq
+  }
   emit()
 }
 
@@ -155,7 +163,7 @@ const WorkspaceFileOpenerContext = createContext<WorkspaceFileOpener | null>(nul
 export const WorkspaceFileOpenerProvider = WorkspaceFileOpenerContext.Provider
 
 /**
- * 取「打开文件」的宿主能力；不在会话宿主里（容器工作台的片段渲染、项目管理助手）时是
+ * 取「打开文件」的宿主能力；不在会话宿主里（容器工作台的片段渲染、终端助手）时是
  * `null` —— 调用方据此**不做成可点**，而不是点了没反应。
  *
  * ⚠️ 宿主必须保证这个值是**引用稳定**的：它是 context，一变整列 memo 过的 `PartView`

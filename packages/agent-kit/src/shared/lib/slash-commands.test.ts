@@ -36,10 +36,10 @@ function makeContext(hasWorkspace = true): {
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('内置命令表', () => {
-  it('只剩 /git-commit；/init 已移除（按普通文本发送，不再有命令）', () => {
+  it('提供 /goal 与 /git-commit；/init 仍按普通文本发送', () => {
     const { ctx } = makeContext()
     const names = builtinSlashCommands(ctx).map((c) => c.name)
-    expect(names).toEqual(['git-commit'])
+    expect(names).toEqual(['goal', 'git-commit'])
     // 名字不在表里 = 不拦：`/init` 现在就是一句普通正文
     expect(resolveSlashDispatch('/init', builtinSlashCommands(ctx)).kind).toBe('text')
   })

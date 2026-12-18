@@ -16,8 +16,27 @@ import { join } from 'node:path'
 import { AgentDomain, JsonStore, TriggerDomain, type CoreData } from '@fizz/workspace'
 import { setLanguage } from '@fizz/i18n'
 import { loadEnvFile, type EnvFileResult } from '@fizz/workspace'
-import type { AgentChatMessage, AskFollowupAnswer, ServerEvent } from '@fizz/contracts/types'
+import type {
+  AgentChatMessage,
+  AskFollowupAnswer,
+  ServerEvent,
+  SshHostKeyCheckEvent
+} from '@fizz/contracts/types'
+import type { TerminalAgentStatus } from '@fizz/contracts'
 import type { ChatRun } from './chat-run'
+
+/**
+ * 一次 SSH 主机密钥确认的结果。
+ *
+ * `reason` 只服务于服务端日志 / 事件广播，客户端答复只带 `approved`（见
+ * `HostKeyCheckReplyInput`）。任何非 approve 的分支都必须让连接 fail closed。
+ */
+export interface HostKeyDecision {
+  approved: boolean
+  reason?: 'rejected' | 'timeout' | 'mismatch' | 'cancelled'
+  /** 仅 `approved: true` 时有意义：`false` = 仅本次运行信任（不落盘）；缺省 = 永久保存 */
+  remember?: boolean
+}
 
 // ---------------------------------------------------------------------------
 // globalThis 单例：第一次加载（无论 tsx 还是 Turbopack）初始化，之后复用
@@ -30,11 +49,6 @@ interface FizzState {
   store: JsonStore
   domain: AgentDomain
   triggerDomain: TriggerDomain
-  /**
-   * 项目管理助手的会话存储(跨项目的轻量对话,不进会话树 / state-ws)。
-   * 与 chatRuns 同理挂 globalThis:assistant-turn 在 Route Handler(Turbopack)里调,
-   * REST 路由也在 Turbopack 侧,单例保证同进程一份索引。
-   */
   /**
    * 对话 run 注册表（见 `chat-run.ts`：那里的 Map 不能是模块级 ——
    * run 由 Route Handler 建、却被 tsx 侧的状态 WS 读，两份缓存互不可见）。
@@ -79,6 +93,75 @@ interface FizzState {
     {
       requestId: string
       resolve: (payload: { ok: boolean; result?: unknown; error?: string }) => void
+    }
+  >
+  /**
+   * 等待用户答复的 SSH 主机密钥确认（TOFU）：id → 解铃回调 + 超时定时器。
+   *
+   * 与 `pendingConfirms` 同构但**不挂 ChatRun**（SSH 连接不属任何一轮对话），
+   * 答复走独立的 `POST /api/ssh/host-key-check`。同样必须挂 globalThis：
+   * 待决由 tsx 侧的 connect.ts 注册，答复由 Turbopack 侧的 Route Handler 解铃。
+   */
+  pendingHostKeyChecks: Map<
+    string,
+    {
+      /** 所有等待这次确认的连接（并发首连同一主机时复用一个对话框，故有多个 waiter） */
+      waiters: Array<(decision: HostKeyDecision) => void>
+      timer?: NodeJS.Timeout
+      host: string
+      port: number
+      /** 原始确认事件：WS 重连 / 新端接入时按它补发，避免刷新后弹窗丢失只能等超时 */
+      event: SshHostKeyCheckEvent
+    }
+  >
+  /** host:port → 在途确认 id：并发首连同一主机时复用同一个待决请求，避免弹窗堆叠 */
+  inflightHostKeyChecks: Map<string, string>
+  /**
+   * 已被拒绝 / 取消 / 超时的主机密钥身份（`host:port`）。
+   *
+   * 监控轮询、SFTP、工作区巡检等后台调用会反复重连未信任主机；没有这份记录时
+   * 每次重连都会重新弹确认框，用户点了「拒绝」也停不下来。记录后同一次运行内
+   * 这些自动重试直接 fail closed，不再弹窗；显式打开 SSH 终端或用户信任后清除。
+   */
+  rejectedHostKeys: Set<string>
+  /**
+   * 仅本次服务运行期有效的主机密钥信任（`host:port` → 指纹），不落盘。
+   *
+   * 用户在确认框选「仅本次运行」时写入；连接层比对指纹时与永久信任同等对待，
+   * 但重启后即消失。必须放 globalThis：连接层与监控 / 路由分属两个模块缓存。
+   */
+  sessionTrustedHostKeys: Map<string, { fingerprint: string; algorithm: string }>
+  /**
+   * 终端内 CLI agent 的托管身份：terminalId → hook token 与终端元信息。
+   *
+   * PTY 打开时签发 token 并注入环境变量；hook 回调路由拿请求里的 token 与这里比对。
+   * 与 SSH 状态一样挂 globalThis：PTY 由 tsx 侧创建，hook 路由由 Turbopack 侧处理。
+   */
+  terminalHookTokens: Map<string, string>
+  terminalHookMeta: Map<
+    string,
+    {
+      terminalId: string
+      conversationId?: string
+      workspaceId?: string
+      agentId?: string
+      agentName?: string
+      cwd?: string
+      createdAt: number
+    }
+  >
+  /** 终端内 CLI agent 的实时状态（快照域 terminalAgents 的真源） */
+  terminalAgentStatuses: Map<string, TerminalAgentStatus>
+  /** 编排层 worker 的运行态句柄（dispatchId → 往终端写 / 关终端）；只在进程内有效 */
+  orchestrationWorkers: Map<
+    string,
+    {
+      terminalId: string
+      /** 返回 false = 终端已不在（进程退出 / 服务重启后会话丢失） */
+      write(text: string): boolean
+      kill(): void
+      /** completed 的 dispatch 再次 worker_send 时调用：重置本轮输出缓冲并把终端状态拨回 working */
+      beginRound?(message?: string): void
     }
   >
 }
@@ -226,6 +309,21 @@ async function getState(): Promise<FizzState> {
     }
   >()
 
+  const pendingHostKeyChecks = new Map<
+    string,
+    {
+      waiters: Array<(decision: HostKeyDecision) => void>
+      timer?: NodeJS.Timeout
+      host: string
+      port: number
+      /** 原始确认事件：WS 重连 / 新端接入时按它补发，避免刷新后弹窗丢失只能等超时 */
+      event: SshHostKeyCheckEvent
+    }
+  >()
+  const inflightHostKeyChecks = new Map<string, string>()
+  const rejectedHostKeys = new Set<string>()
+  const sessionTrustedHostKeys = new Map<string, { fingerprint: string; algorithm: string }>()
+
   const state: FizzState = {
     envFile,
     stateBus,
@@ -244,7 +342,15 @@ async function getState(): Promise<FizzState> {
     token,
     pendingConfirms,
     pendingFollowups,
-    pendingClientTools
+    pendingClientTools,
+    pendingHostKeyChecks,
+    inflightHostKeyChecks,
+    rejectedHostKeys,
+    sessionTrustedHostKeys,
+    terminalHookTokens: new Map(),
+    terminalHookMeta: new Map(),
+    terminalAgentStatuses: new Map(),
+    orchestrationWorkers: new Map()
   }
   ;(globalThis as Record<string, unknown>)[GLOBAL_KEY] = state
   return state
@@ -254,6 +360,14 @@ const _state = await getState()
 _state.chatRuns.startingByConversation ??= new Set()
 _state.conversationQueueDispatching ??= new Set()
 _state.pendingClientTools ??= new Map()
+_state.pendingHostKeyChecks ??= new Map()
+_state.inflightHostKeyChecks ??= new Map()
+_state.rejectedHostKeys ??= new Set()
+_state.sessionTrustedHostKeys ??= new Map()
+_state.terminalHookTokens ??= new Map()
+_state.terminalHookMeta ??= new Map()
+_state.terminalAgentStatuses ??= new Map()
+_state.orchestrationWorkers ??= new Map()
 
 // ---------------------------------------------------------------------------
 // 对外导出：全部从 globalThis 单例取，保证跨加载器一致
@@ -320,3 +434,11 @@ export const TOKEN = _state.token
 export const pendingConfirms = _state.pendingConfirms
 export const pendingFollowups = _state.pendingFollowups
 export const pendingClientTools = _state.pendingClientTools
+export const pendingHostKeyChecks = _state.pendingHostKeyChecks
+export const inflightHostKeyChecks = _state.inflightHostKeyChecks
+export const rejectedHostKeys = _state.rejectedHostKeys
+export const sessionTrustedHostKeys = _state.sessionTrustedHostKeys
+export const terminalHookTokens = _state.terminalHookTokens
+export const terminalHookMeta = _state.terminalHookMeta
+export const terminalAgentStatuses = _state.terminalAgentStatuses
+export const orchestrationWorkers = _state.orchestrationWorkers

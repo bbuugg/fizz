@@ -26,7 +26,7 @@ export interface ToolRegistration {
   /** 人可读的来源标识（插件名 / 'builtin'），冲突报错与设置页展示用 */
   source: string
   /** 是否会改动东西（写文件 / 执行命令）。审批闸门据此决定要不要走确认 */
-  mutating: boolean
+  mutating: boolean | ((input: unknown) => boolean)
 }
 
 export interface RegisterToolOptions {
@@ -39,9 +39,9 @@ export interface RegisterToolOptions {
    *
    * ⚠️ **不是纯元数据**：装配期会据此套审批闸门（见 `@fizz/agent` 的 `wrapToolsWithApproval`）——
    * `readonly` 模式直接拒绝调用、`confirm` 模式先问用户、`full` 模式放行，与内置文件工具
-   * 同一套语义。所以只读工具老实写 false，会改动外部状态的才写 true。
+   * 同一套语义。混合读写工具可传同步判定函数，按每次实际调用的入参决定。
    */
-  mutating?: boolean
+  mutating?: ToolRegistration['mutating']
 }
 
 /** `entries()` 的元素：解析后的胜出工具 + 它的注册信息 */

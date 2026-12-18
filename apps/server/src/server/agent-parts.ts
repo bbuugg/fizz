@@ -1,7 +1,5 @@
 /**
- * 流事件 → 消息 parts 的折叠:聊天(`chat-turn.ts`)与项目管理助手(`assistant-turn.ts`)
- * 共用一份「落盘形状」逻辑,保证两种会话的历史形状完全一致(前端 PartView / ai-elements
- * 直接可渲染)。
+ * 流事件 → 消息 parts 的折叠，普通会话和容器工作区共用落盘格式。
  *
  * 纯内存操作:不 emit、不落盘 —— 事件下发与持久化由调用方自己做。
  */
@@ -142,7 +140,13 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
     if (!call.delegation) return
     parts[index] = {
       ...call,
-      delegation: { ...call.delegation, status: event.status, endedAt: Date.now() }
+      delegation: {
+        ...call.delegation,
+        status: event.status,
+        ...(event.taskId ? { backgroundTaskId: event.taskId } : {}),
+        ...(event.result !== undefined ? { result: event.result } : {}),
+        endedAt: Date.now()
+      }
     }
   } else if (event.type === 'error') {
     parts.push(errorPart(event.message))

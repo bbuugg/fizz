@@ -11,29 +11,24 @@
  *   Streamdown 流式 markdown，不吃编辑器，点名按链接形态精确识别
  *   （见 `lib/streamdown-mentions.ts`），不靠正则猜。
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
 import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { useWorkspaceFileOpener } from '@fizz/agent-kit/features/files/open-file'
+import {
+  requestOpenWorkspaceFile,
+  useWorkspaceFileOpener
+} from '@fizz/agent-kit/features/files/open-file'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { mentionDirOf, mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
-import {
-  createMentionSearcher,
-  type MentionSearcher
-} from '@fizz/agent-kit/shared/lib/mention-search'
+import { createMentionSearcher } from '@fizz/agent-kit/shared/lib/mention-search'
 
 /**
  * 点名相关的稳定回调：搜文件（浮层用）与打开文件（点输入框里的点名用）。
  *
- * `app` / `workspaceId` 走 ref 现读：`app` 每次渲染都是新对象（流式期间每来一帧就换一次），
- * 放进 `useCallback` 依赖里会让 `search` 每帧都是新引用 —— 浮层那边按它做 effect 依赖，
- * 等于每次重渲染都重新搜一遍。
- *
- * 搜索本身再包一层 `createMentionSearcher`：同一个词不重复打接口、连打时节流、
- * 换工作区整体作废（见 `shared/lib/mention-search.ts`）。
+ * `app` 每帧都变，走 ref 现读。切换工作区时换一份搜索缓存和回调，浮层在原词上重新搜。
  */
 export function useFileMentions({
   app,
@@ -46,37 +41,20 @@ export function useFileMentions({
   /** 本输入框所属**标签**的 key：点开点名时文件要落进这颗标签自己的面板 */
   panelKey: string
 }) {
-  const { openFileTabOf } = useConversationPanelContext()
+  const { showSideTabOf } = useConversationPanelContext()
   const appRef = useRef(app)
   appRef.current = app
-  const workspaceIdRef = useRef(workspaceId)
-  workspaceIdRef.current = workspaceId
-
-  const searcherRef = useRef<MentionSearcher | null>(null)
-  if (!searcherRef.current) {
-    searcherRef.current = createMentionSearcher({
-      search: (query) => {
-        const id = workspaceIdRef.current
-        if (!id) return Promise.resolve({ entries: [] })
-        return appRef.current.searchWorkspaceFiles(id, query)
-      }
-    })
-  }
-  // 换工作区 = 换了一棵树：缓存里的路径在新工作区里可能根本不存在
-  useEffect(() => {
-    searcherRef.current?.reset()
-  }, [workspaceId])
-
-  const search = useCallback(
-    (query: string): Promise<FsSearchResult> => searcherRef.current!.search(query),
-    []
-  )
+  const { search } = useMemo(() => createMentionSearcher({
+    search: (query) => appRef.current.searchWorkspaceFiles(workspaceId, query)
+  }), [workspaceId])
 
   const open = useCallback(
     (path: string) => {
-      openFileTabOf(panelKey, path)
+      if (!panelKey || !workspaceId || !path) return
+      showSideTabOf(panelKey, 'files')
+      requestOpenWorkspaceFile(panelKey, workspaceId, path)
     },
-    [openFileTabOf, panelKey]
+    [panelKey, workspaceId, showSideTabOf]
   )
 
   return { search, open }
@@ -89,22 +67,24 @@ export function useFileMentions({
  * 输入框先失焦，Composer 那边「失焦即收起浮层」的守卫会把列表摘掉，点击落到空处。
  */
 export function FileMentionList({
-  hits,
-  loading,
-  truncated,
+  result,
+  pending,
+  onRetry,
   activeIndex,
   onPick,
   onHover
 }: {
-  hits: FsSearchHit[]
-  loading: boolean
-  truncated: boolean
+  /** null 请求失败。 */
+  result: FsSearchResult | null
+  pending: boolean
+  onRetry: () => void
   activeIndex: number
   onPick: (hit: FsSearchHit) => void
   onHover: (index: number) => void
 }) {
   const t = useT()
   const listRef = useRef<HTMLDivElement>(null)
+  const hits = result?.entries
   /**
    * 键盘选择要**跟着滚**：列表比浮层高时，↑↓ 走到看不见的那几行光标就"消失"了
    * （用户报过）。这里手动改滚动容器的 `scrollTop`，而不是 `scrollIntoView` ——
@@ -127,12 +107,13 @@ export function FileMentionList({
       // `relative`：下面按 `offsetTop` 算滚动位置，它必须是滚动容器自己的偏移基准
       className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
     >
-      {hits.length === 0 ? (
-        <p className="px-2 py-1.5 text-xs text-muted-foreground">
-          {loading ? t('正在搜索文件或文件夹…') : t('没有匹配的文件或文件夹')}
-        </p>
+      {result === null ? (
+        <button type="button" className="px-2 py-1.5 text-xs text-primary hover:underline"
+          onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
+          {t('文件搜索失败，点击重试')}
+        </button>
       ) : (
-        hits.map((hit, index) => {
+        result.entries.map((hit, index) => {
           const dir = mentionDirOf(hit.path)
           const isDir = hit.kind === 'dir'
           return (
@@ -140,6 +121,7 @@ export function FileMentionList({
               key={hit.path}
               type="button"
               role="option"
+              disabled={pending}
               aria-selected={index === activeIndex}
               onMouseEnter={() => onHover(index)}
               onMouseDown={(event) => event.preventDefault()}
@@ -163,9 +145,10 @@ export function FileMentionList({
           )
         })
       )}
-      {truncated && hits.length > 0 && (
-        <p className="px-2 py-1 text-xs text-muted-foreground">
-          {t('只显示了前 {count} 个匹配，再敲几个字缩小范围', { count: hits.length })}
+      {result?.truncated && hits && hits.length > 0 && (
+        <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+          {result.indexTruncated ? t('文件索引不完整，部分结果可能缺失。可输入完整路径查找。')
+            : t('只显示了前 {count} 个匹配，再敲几个字缩小范围', { count: hits.length })}
         </p>
       )}
     </div>
@@ -183,7 +166,7 @@ export function FileMentionList({
  * 会整枚换行。span + break-all 先利用当前行剩余空间，保持文字基线，并保留按钮键盘语义。
  * 完整路径放进 `title`，鼠标悬停能看到。
  *
- * 没有宿主通道（容器工作台的片段渲染、项目管理助手）时**退回纯文字** —— 一个点了没反应
+ * 没有宿主通道（容器工作台的片段渲染、终端助手）时**退回纯文字** —— 一个点了没反应
  * 的按钮比不可点更糟。
  */
 export function FileMentionChip({

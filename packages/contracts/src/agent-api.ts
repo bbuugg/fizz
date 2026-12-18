@@ -47,7 +47,7 @@ import type {
   AcpModelOption,
   AcpProtocolVersion,
 } from "@fizz/acp";
-import type { McpToolInfo } from "@fizz/mcp";
+import type { McpOAuthStatus, McpToolInfo } from "@fizz/mcp";
 import type { SkillListResult } from "@fizz/skills";
 // 浏览器偏好是「前后端共用 + 浏览器安全」的契约，真源在 ./browser（渲染端面板也在用它）
 import type { BrowserRuntime, BrowserSettings } from "./browser";
@@ -77,6 +77,21 @@ export interface TotpDraft {
 }
 export type TotpResult = TotpDraft | { ok: true };
 
+/** 每次登录一条，时间戳为毫秒。共享该登录的标签页一起退出。 */
+export interface LoginSession {
+  id: string
+  client: string
+  ip: string
+  createdAt: number
+  lastActiveAt: number
+  expiresAt: number
+}
+export interface LoginSessionsResult {
+  sessions: LoginSession[]
+  current?: string
+}
+export type RevokeLoginInput = { action: 'one'; id: string } | { action: 'others' | 'all' | 'current' }
+
 /** `POST /api/auth/password` 的请求体 */
 export interface ChangePasswordInput {
   /**
@@ -103,6 +118,7 @@ export const API_ROUTES = {
    */
   authPassword: "/api/auth/password",
   authTotp: "/api/auth/totp",
+  authSessions: "/api/auth/sessions",
   authLoginTotp: "/api/auth/login/totp",
   models: "/api/models",
   /**
@@ -513,6 +529,12 @@ export const API_ROUTES = {
    * 编码破坏。上传走 JSON + base64，服务端解码成字节后**不带编码**落盘。
    */
   workspaceFileUpload: "/api/workspaces/:id/files/upload",
+  /**
+   * 分片上传工作区文件（大文件）：POST /api/workspaces/:id/files/upload/chunk
+   * body: FsUploadChunkInput。客户端按 index 串行发；服务端无状态地按 index 0 截断创建、
+   * 其余追加，最后一片按 totalBytes 核对大小。
+   */
+  workspaceFileUploadChunk: "/api/workspaces/:id/files/upload/chunk",
   /** 媒体流式预览（图片/视频/音频，支持 Range）：GET /api/workspaces/:id/media?path=相对路径 */
   workspaceMedia: "/api/workspaces/:id/media",
   /** 删除工作区里的文件或目录（递归）：DELETE /api/workspaces/:id/files/delete?path=相对路径 */
@@ -559,6 +581,7 @@ export const API_ROUTES = {
    * 都以仓库根为 cwd 执行（工作区可能是仓库的子目录，见 `GitStatusResult.root`）。 */
   /** 仓库状态（分支 / ahead-behind / 暂存·未暂存·未跟踪）：GET → `GitStatusResult` */
   workspaceGitStatus: "/api/workspaces/:id/git/status",
+  workspaceGitRepositories: "/api/workspaces/:id/git/repositories",
   /** 单文件 diff（unified 文本）：GET ?path=&staged=1 → `GitDiffResult` */
   workspaceGitDiff: "/api/workspaces/:id/git/diff",
   /** 分支清单（本地 + 远端，检出用）：GET → `GitBranchesResult` */
@@ -567,8 +590,11 @@ export const API_ROUTES = {
   workspaceGitLog: "/api/workspaces/:id/git/log",
   /** 一次提交的元信息 + 文件清单 + unified 文本：GET ?hash= → `GitCommitDiffResult` */
   workspaceGitCommit: "/api/workspaces/:id/git/commit",
+  /** 只读暂存区，由指定的内置模型生成一行提交信息。 */
+  workspaceGitCommitMessage: "/api/workspaces/:id/git/commit-message",
   /** 写操作（暂存 / 取消暂存 / 提交 / 检出 / 推送）：POST body: `GitActionInput` */
   workspaceGitAction: "/api/workspaces/:id/git/action",
+  workspaceGitWorkbench: "/api/workspaces/:id/git/workbench",
   skills: "/api/skills",
   /**
    * 单个技能的 SKILL.md（已解析）：GET ?id=<技能 id> → `SkillDocResult`。
@@ -629,6 +655,18 @@ export const API_ROUTES = {
    * - DELETE /api/ssh/hosts/:id     → 列表
    */
   sshHosts: "/api/ssh/hosts",
+  /**
+   * 已信任的 SSH 主机密钥（明文，指纹是公钥派生数据）：
+   * - GET    /api/ssh/host-keys             → `TrustedHostKeyView[]`
+   * - POST   /api/ssh/host-keys             body `TrustedHostKeyInput`（按 host:port upsert）→ 列表
+   * - DELETE /api/ssh/host-keys?host=&port= → 列表
+   */
+  sshHostKeys: "/api/ssh/host-keys",
+  /**
+   * 主机密钥确认的答复：POST `/api/ssh/host-key-check` body `HostKeyCheckReplyInput`。
+   * 与上面的管理接口不同，这条是**一次性答复**在途的 TOFU 待决请求，不落盘。
+   */
+  sshHostKeyCheck: "/api/ssh/host-key-check",
   /**
    * 主机分组（主机 / 终端共用的归类树，**多级**）：
    * - GET    /api/ssh/hosts/groups          → `HostGroup[]`
@@ -759,8 +797,16 @@ export const API_ROUTES = {
   acpAgentsDefault: "/api/acp/agents/:id/default",
   /* 扫 PATH 上已装的 ACP agent（只读探测，给设置页「一键添加」用） */
   acpDetect: "/api/acp/detect",
+  /** 内置历史 MCP 的本地与外部授权，GET / PATCH。 */
+  historyMcp: "/api/mcp/history",
   /** MCP server 配置 CRUD */
   mcpServers: "/api/mcp/servers",
+  /** 某个 MCP server 的 OAuth 状态（GET）/ 注销（DELETE）：GET|DELETE /api/mcp/servers/:id/oauth */
+  mcpServerOAuth: "/api/mcp/servers/:id/oauth",
+  /** 发起 OAuth 授权：POST /api/mcp/servers/:id/oauth/start → McpOAuthStartResult */
+  mcpServerOAuthStart: "/api/mcp/servers/:id/oauth/start",
+  /** 取消等待中的 OAuth 授权（清掉待办 state）：POST /api/mcp/servers/:id/oauth/cancel */
+  mcpServerOAuthCancel: "/api/mcp/servers/:id/oauth/cancel",
   /** 构建 MCP 工具集并返回工具信息 / 连接错误（设置页预览用）：GET /api/mcp/tools */
   mcpTools: "/api/mcp/tools",
   /**
@@ -826,6 +872,14 @@ export const API_ROUTES = {
    * 命令已结束 / run 已结束 = 幂等空成功（`{ stopped: false }`）。
    */
   chatCommandStop: "/api/chat/command/stop",
+  /**
+   * 把一条正在前台等待的命令转到后台（不杀进程）：POST /api/chat/command/detach
+   *
+   * body `CommandDetachInput`（requestId + toolCallId）。只在本地工作区、且权限档不是
+   * `confirm` 时可用；命中就登记成一条后台任务并让当前 tool-call 立刻拿到任务 id。
+   * 幂等：命令不在了 / 不允许转后台 = `{ detached: false }`。
+   */
+  chatCommandDetach: "/api/chat/command/detach",
   /**
    * 运行中切换权限档：POST /api/chat/permission
    *
@@ -1006,6 +1060,8 @@ export interface TerminalHistoryData {
  * 塞进 JSON 还要 base64 膨胀 1/3）。控制帧与它的先后顺序由 WS 保证。
  */
 export type TerminalClientMessage =
+  | { type: "takeover" | "kill" }
+  | { type: "bind"; conversationId: string }
   | { type: "input"; data: string }
   | { type: "resize"; cols: number; rows: number }
   /** 心跳探活：客户端每 10s 发一次，服务端回 `pong`（应用层，撑过代理空闲超时） */
@@ -1039,8 +1095,69 @@ export interface SshConnectProgress {
   detail?: string;
 }
 
+/**
+ * 主机密钥确认的答复体：POST `/api/ssh/host-key-check`。
+ *
+ * 对应服务端 `SshHostKeyCheckEvent.id`；赞成时把信任持久化交给服务端做，
+ * 这里只表态，不回传指纹（比对真源永远在服务端）。
+ * `remember` 仅 `approved: true` 时有意义：`false` = 仅本次服务运行期有效（不落盘），
+ * 缺省 / `true` = 永久信任并保存；旧客户端不传该字段时按永久处理。
+ */
+export interface HostKeyCheckReplyInput {
+  id: string;
+  approved: boolean;
+  remember?: boolean;
+}
+
+/** 一条已信任的主机密钥（可管理的视图，指纹是公钥派生数据、明文展示） */
+export interface TrustedHostKeyView {
+  host: string;
+  port: number;
+  fingerprint: string;
+  algorithm: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 预置 / 更新一条信任：DELETE 时用 host+port 定位；POST 时额外带指纹与算法 */
+export interface TrustedHostKeyInput {
+  host: string;
+  port?: number;
+  fingerprint: string;
+  algorithm: string;
+}
+
 /** 终端 WS 上的 JSON 控制帧（服务端 → 客户端）；输出同样是裸二进制帧 */
+export interface ConversationTerminal {
+  id: string
+  cwd: string
+  shellId: string | null
+  containerWorkspaceId?: string
+  containerShell?: string
+  sshHostId?: string
+  /** 独立本机终端：对应 `kind: 'local'` 的主机配置 id（与 `sshHostId` 互斥） */
+  localHostId?: string
+  /** CLI agent 终端：对应的 `CliAgentCatalogEntry.id`（在终端里自动启动它） */
+  agentId?: string
+}
+
+/**
+ * 全局保活终端索引项（state-ws 的 `terminalSessions` 快照域）。
+ *
+ * 所有服务端保活终端（SSH 主机 / 本机终端配置 / 会话侧栏）都是同一种东西，
+ * 只是归属不同；状态栏统一面板按 `kind` 分组、按 `ownerId` 找回对应主机或会话。
+ */
+export interface TerminalSessionSummary {
+  id: string
+  kind: "ssh" | "local" | "conversation"
+  /** 归属 id：ssh / local 是 hostId，conversation 是 conversationId */
+  ownerId: string
+}
+
 export type TerminalServerMessage =
+  | { type: "snapshot"; screen: string; cols: number; rows: number }
+  | { type: "control"; writable: boolean; clients: number }
+  | { type: "failure"; reason: string }
   | { type: "exit"; exitCode: number }
   /** 对客户端 `ping` 的应答（见 `TerminalClientMessage` 的 `ping`） */
   | { type: "pong" }
@@ -1182,6 +1299,18 @@ export interface WorkspaceDeleteInput {
   deleteWorktree?: boolean;
 }
 
+export interface GitCommitMessageInput {
+  taskId: string;
+  conversationId?: string;
+  configId: string;
+  modelId: string;
+}
+
+export type GitCommitMessageResult =
+  | { message: string }
+  | { canceled: true }
+  | { detached: true; taskId: string };
+
 /**
  * 「从 Git 导入」项目：服务端把远端仓库克隆到指定目录并登记成工作区。
  *
@@ -1282,6 +1411,13 @@ export interface BackgroundTaskView {
   lastLog?: string;
   /** 累计产生过多少行日志（含已被裁掉的老行）：界面据此决定要不要显示「查看日志」 */
   logCount: number;
+  /** 已结束且有结果正文（详情里取 `result`） */
+  hasResult?: boolean;
+  /**
+   * 子智能体任务是否仍附着在当前轮次上（显式转后台后为 false）。
+   * 附着中的任务仍以派活卡为主，不应出现在「后台任务」清单里；缺省 = 普通任务。
+   */
+  attachedToTurn?: boolean;
 }
 
 /**
@@ -1293,6 +1429,8 @@ export interface BackgroundTaskDetail {
   task: BackgroundTaskView;
   /** 保留的日志行（时间升序，最新的在最后） */
   logs: BackgroundTaskLogLine[];
+  /** 任务完成后的结果正文（命令尾输出 / 子智能体结论）；没有结果时不带 */
+  result?: string;
 }
 
 /** 后台任务列表（每个后台任务接口都回这个形状，前端拿回来直接整体替换） */
@@ -1351,7 +1489,9 @@ export interface WorktreeScanEntry {
  * 收进工作区列表 —— 比如 worktree 是在别处手工 `git worktree add` 出来的。
  */
 export interface WorktreeLoadInput {
-  /** `.worktree/` 下的目录名（校验规则同 `WorktreeInput.identifier`） */
+  /** 同名时用扫描结果中的路径区分，服务端重新核对。 */
+  path?: string;
+  /** 工作树目录名（校验规则同 `WorktreeInput.identifier`） */
   identifier: string;
   /** 项目的展示名；留空 = 用 identifier */
   name?: string;
@@ -1451,6 +1591,8 @@ export interface ConversationInput {
    * （新会话的默认值）。之后由 `ConversationTargetInput` 改选。
    */
   browserSettings?: BrowserSettings;
+  /** 协作开关（按会话）：打开后允许把任务派给终端 CLI agent worker；缺省关闭 */
+  collaborationEnabled?: boolean;
   /**
    * 一次性覆盖消息（桌面端桥接用「渲染端为真值」的整体保存）。
    * 不传 = 沿用已有消息；传了 = 整体替换。普通 web/cli 创建会话时不要传。
@@ -1899,6 +2041,8 @@ export function resolveMaxSteps(override?: number): number {
 
 /** 追加一条用户消息并跑一轮（服务端负责落盘助手回复） */
 export interface ChatRequest {
+  /** 仅应用于本轮目标，ACP 在 prompt 前按实际能力校验并下发。 */
+  acpOverrides?: QueuedMessage['acpOverrides'];
   conversationId: string;
   /** 用户这一轮说的话 */
   text: string;
@@ -1922,12 +2066,12 @@ export interface ChatRequest {
    */
   modelId?: string;
   /** 内置 Agent 本轮使用的上下文窗口；服务端会按模型窗口上限收敛。 */
-  contextWindow?: number;
+  contextWindow?: number | null;
   /**
    * 本轮思考强度覆盖（仅 `builtin`）。缺省 = 用会话记住的 `reasoningEffort`。
    * 请求里带一份是为了避免「刚点完 pill 立刻发送」时 PATCH 还没落盘、这一轮按旧档跑。
    */
-  reasoningEffort?: AiReasoningEffort;
+  reasoningEffort?: AiReasoningEffort | null;
   /** 命令执行权限；服务端默认 confirm（网页端不该默认裸跑命令） */
   permissionMode?: AiPermissionMode;
   /**
@@ -1995,7 +2139,7 @@ export function assistantSliceId(
 
 // ---------- AI 助手 ----------
 
-/** 发一句话给项目助手(POST /api/assistant;会话 id 来自先 POST conversations 新建) */
+/** 终端助手请求（POST /api/assistant） */
 export interface AssistantSendInput {
   /**
    * 这一次会话的 **id**（客户端生成，仅作 run 注册表的键）。
@@ -2020,24 +2164,12 @@ export interface AssistantSendInput {
    */
   configId?: string;
   modelId?: string;
-  /**
-   * 这一轮助手的**作用域** —— 决定挂哪一组工具,两组**互斥**:
-   *
-   * - `'project'`(缺省):项目管理助手。挂项目 / 定时任务与全局配置工具、web_fetch、
-    *   不限工作区目录的本机 run_command；不挂文件读写工具，也不操作交互式终端;
-    * - `'terminal'`: 绑定本轮发起标签对应的可见终端，不挂项目管理工具。
-   *
-   * 显式字段:两组工具的取舍是产品语义(面板挂在哪),不该由可缺省的隐式条件决定。
-   */
-  scope?: "project" | "terminal";
+  scope: "terminal";
   /**
    * 这一轮助手的**工具权限档**（与主会话 `ChatRequest.permissionMode` 同一套语义）。
    *
    * 缺省 `confirm` —— 助手面板是「一句话就让 agent 动手」的入口，默认裸跑不合适。
    *
-   * 落地范围**随 scope 不同**：
-      * - `terminal`：终端输入与按键走权限闸；
-   * - `project`：配置改动走 guardMutation。两者都是 readonly 拒绝、confirm 审批、full 放行。
    */
   permissionMode?: AiPermissionMode;
   /**
@@ -2050,7 +2182,7 @@ export interface AssistantSendInput {
    */
   maxRetries?: number;
   /** 工具由发起请求的客户端执行（例如向绑定的 xterm 写入终端操作）。 */
-  clientTools?: ClientToolSpec[];
+  clientTools: ClientToolSpec[];
 }
 
 /** 客户端执行工具的声明；JSON Schema 随请求发送给模型，执行仍留在客户端。 */
@@ -2197,6 +2329,23 @@ export interface CommandStopInput {
 /** 停止结果：`false` = 没命中（命令已结束 / run 已结束），幂等空成功 */
 export interface CommandStopResult {
   stopped: boolean;
+}
+
+/**
+ * 把一条正在前台等待的命令转到后台（POST /api/chat/command/detach）。
+ *
+ * 与 stop 同一张 `toolCallId` 定位；命中就登记成后台任务（默认带 30 分钟硬上限），
+ * 当前 tool-call 立刻收到任务 id 并继续往下跑。
+ */
+export interface CommandDetachInput {
+  requestId: string;
+  toolCallId: string;
+}
+
+/** 转后台结果：`false` = 没命中 / 不可转（如 confirm 档、远端工作区） */
+export interface CommandDetachResult {
+  detached: boolean;
+  taskId?: string;
 }
 
 /**
@@ -2365,6 +2514,11 @@ export interface ConversationTargetInput {
    * 注意它是**整体对象**语义（enabled / channel 一起给），不是逐字段 patch。
    */
   browserSettings?: BrowserSettings | null;
+  /**
+   * 会话协作开关（内置 Agent 挂 worker_* 工具 / ACP 注入 fizz-workers MCP）。
+   * `undefined` = 不动；`true` = 开；`false` / `null` = 关。
+   */
+  collaborationEnabled?: boolean | null;
 }
 
 /** ACP 空闲换模型后的完整会话档位；null 明确清除，缺省表示本次未同步。 */
@@ -2454,6 +2608,8 @@ export interface FsSearchHit {
 /** GET /api/workspaces/:id/files/search?q=... 应答 */
 export interface FsSearchResult {
   entries: FsSearchHit[]
+  /** 索引本身不完整；即使没有命中，也不能断言工作区里没有。 */
+  indexTruncated?: boolean
   /**
    * 还有命中没返回（结果数到顶 / 遍历条目数到顶）。
    *
@@ -2599,6 +2755,15 @@ export interface McpServerToolsResult {
   infos: McpToolInfo[];
   errors: string[];
 }
+
+/** 发起 MCP OAuth 授权的结果：已授权（刷新成功）或需要打开浏览器完成授权 */
+export interface McpOAuthStartResult {
+  authorized: boolean;
+  authorizationUrl?: string;
+}
+
+/** 某个 MCP server 的授权状态（`GET /api/mcp/servers/:id/oauth`） */
+export type McpOAuthStatusResult = McpOAuthStatus;
 
 /** 技能接口返回：与桌面端 `skills:list` 同构 */
 export type SkillsResponse = SkillListResult;
@@ -3124,6 +3289,12 @@ export interface PluginSurfaceActionResult {
 export const FS_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
 
 /**
+ * 工作区文件分片上传的单片字节数（原始字节）。超过 `FS_UPLOAD_MAX_BYTES` 的文件
+ * 客户端自动改走 `workspaceFileUploadChunk`，单片 base64 后约 5.3 MiB。
+ */
+export const FS_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
  * 单次分片请求携带的字节数（上传一片、下载一段都是它）。
  *
  * ⚠️ 它是**分片粒度**，不是大小上限 —— 文件多大都能传。旧有的 `SFTP_UPLOAD_MAX_BYTES`
@@ -3400,6 +3571,21 @@ export interface FsUploadInput {
    * 目标已存在时是否覆盖。缺省 false —— 服务端回 **409**，把「要不要覆盖」交给用户
    * 拍板（面板据此弹确认框），绝不静默盖掉同名文件。
    */
+  overwrite?: boolean;
+}
+
+export interface FsUploadChunkInput {
+  /** 目标路径（相对工作区根，**含文件名**） */
+  path: string;
+  /** 分片序号，从 0 起连续递增；0 = 截断创建，其余 = 追加 */
+  index: number;
+  /** 这一片字节的 base64（单片不超过 FS_UPLOAD_CHUNK_BYTES；0 字节文件首片为空串） */
+  dataBase64: string;
+  /** 文件总字节数：最后一片落地后按它核对大小 */
+  totalBytes: number;
+  /** 是否最后一片 */
+  last: boolean;
+  /** 同名文件已存在时是否覆盖（只在 index 0 判，缺省 false -> 409） */
   overwrite?: boolean;
 }
 
@@ -3861,3 +4047,6 @@ export interface SystemTaskKillResult {
   /** 失败原因（人能读懂的一句话） */
   error?: string;
 }
+
+export * from './terminal-agent'
+export * from './orchestration'

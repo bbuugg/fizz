@@ -116,7 +116,9 @@ async function zipFolder(
       console.warn(`[files.zip] ${rel}：${skipped} 个条目被忽略 / 超限，未打进压缩包`)
     }
     const name = `${backend.basename(abs)}.zip`
-    return new Response(buffer, {
+    return new Response(buffer.buffer instanceof ArrayBuffer
+      ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      : new Uint8Array(buffer), {
       headers: {
         'Content-Type': 'application/zip',
         'Content-Length': String(buffer.length),

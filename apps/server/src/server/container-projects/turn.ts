@@ -35,6 +35,7 @@ import type {
 } from '@fizz/contracts/types'
 import type { ChatRequest } from '@fizz/contracts/agent-api'
 import { domain, emitServerEvent, markDirty } from '../state'
+import { scheduleConversationWake } from '../conversation-notices'
 import { createConfirmGate, DEFAULT_CONFIRM_TIMEOUT_MS } from '../confirm-gate'
 import { createFollowupGate } from '../followup-gate'
 import { createRun, emit, finishRun, type ChatRun } from '../chat-run'
@@ -48,7 +49,8 @@ import {
   persistAssistantMessage,
   type StartTurnResult
 } from '../chat-turn'
-import { describeError } from '../lib/http'
+import { describeError, errorDetail } from '../lib/http'
+import { appLog } from '@fizz/workspace'
 import { inlineAttachments } from './attachments'
 import { ensureContainerAgentReady } from './lifecycle'
 import { containerSkillList, type ContainerSkill } from './skills'
@@ -75,6 +77,7 @@ interface ContainerRunBody {
   contextWindowMax: number
   history: AgentChatMessage[]
   evidenceHistory?: AgentChatMessage[]
+  historyMcp?: boolean
   /** 宿主组装好的系统提示词（容器不重新拼：提示词是「服务端口径」，只有一份） */
   systemPrompt: string
   /** 容器视角的技能清单（`path` 已是容器内路径，容器据此建 `skill`） */
@@ -132,6 +135,7 @@ async function postAnswer(port: number, runId: string, body: ContainerAnswer): P
     })
   } catch (err) {
     console.warn('[server] 容器内 Agent 的答复没送到（这一轮可能已经结束）：', err)
+    appLog.warn('container', '容器内 Agent 的答复没送到（这一轮可能已经结束）', errorDetail(err))
   }
 }
 
@@ -151,6 +155,7 @@ async function abortContainerRun(port: number, runId: string): Promise<void> {
     })
   } catch (err) {
     console.warn('[server] 中止容器内 Agent 的请求没送到：', err)
+    appLog.warn('container', '中止容器内 Agent 的请求没送到', errorDetail(err))
   }
 }
 
@@ -171,9 +176,11 @@ async function stopContainerCommand(port: number, runId: string, toolCallId: str
     })
     if (!res.ok) {
       console.warn(`[server] 容器内命令停止没生效（HTTP ${res.status}）：镜像可能还是旧版`)
+      appLog.warn('container', `容器内命令停止没生效（HTTP ${res.status}）：镜像可能还是旧版`)
     }
   } catch (err) {
     console.warn('[server] 停容器内命令的请求没送到：', err)
+    appLog.warn('container', '停容器内命令的请求没送到', errorDetail(err))
   }
 }
 
@@ -282,6 +289,11 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
      * `frame.request` 当参数传进 followup 闸（undefined），轻则一条脏日志，重则把这一轮卡住。
      */
     console.warn('[server] 容器发来不认识的帧（已忽略）：', (frame as { type?: string }).type)
+    appLog.warn(
+      'container',
+      '容器发来不认识的帧（已忽略）',
+      String((frame as { type?: string }).type)
+    )
   }
 
   const reader = response.body.getReader()
@@ -293,6 +305,7 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
       await updateContextWindow(run.contextWindow).catch((err) => {
         // 设置转发失败不能丢弃已经开跑的 SSE 轮次；后续滑块操作仍可重试。
         console.warn('[server] 容器起跑时同步上下文窗口失败：', err)
+        appLog.warn('container', '容器起跑时同步上下文窗口失败', errorDetail(err))
       })
     }
     for (;;) {
@@ -311,6 +324,7 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
           } catch (err) {
             // 单帧解析失败只跳过：别让一帧脏数据把整轮对话带崩（同 listProjectContainers 的处理）
             console.warn('[server] 容器内的帧解析失败（已跳过）：', err)
+            appLog.warn('container', '容器内的帧解析失败（已跳过）', errorDetail(err))
           }
         }
         cut = buffer.indexOf('\n\n')
@@ -429,7 +443,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     permissionMode,
     contextWindow: resolveEffectiveContextWindow(
       modelConfig.models, modelConfig.model,
-      input.contextWindow ?? conversation.contextWindow, defaultContextWindowFromEnv()
+      input.contextWindow === undefined ? conversation.contextWindow : input.contextWindow ?? undefined, defaultContextWindowFromEnv()
     ),
     contextWindowMax: resolveContextWindow(modelConfig.models, modelConfig.model, defaultContextWindowFromEnv()),
     ...(input.assistantMessageId ? { assistantMessageId: input.assistantMessageId } : {})
@@ -479,6 +493,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
 
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
+  let historyReceipt: AgentChatMessage['historyReceipt']
   /** 没有 `usage` 时 finish 帧单独给的耗时（中止 / 出错的轮次）—— 见 onEvent */
   let turnDurationMs: number | undefined
   /** 收尾事件的 `error` 字段：准备阶段抛出来的、或容器自报的 */
@@ -512,7 +527,10 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
   }
 
   const onEvent = (event: AgentStreamEvent): void => {
-    if (event.type === 'finish' && event.usage) turnUsage = event.usage
+    if (event.type === 'finish') {
+      if (event.usage) turnUsage = event.usage
+      historyReceipt = event.historyReceipt
+    }
     // 中止 / 出错的轮次常常一个 usage chunk 都没收到，耗时只有 finish 帧单独给的这一份
     // （有 usage 时它自带 `durationMs`，别重复）。缺了它折叠条抬头只能报「思考 ×N」计数
     if (event.type === 'finish' && !event.usage && event.durationMs != null) {
@@ -542,6 +560,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     gate.releaseAll()
     followupGate.releaseAll()
     run.commandStops.clear()
+    run.commandDetaches.clear()
     if (!run.controller.signal.aborted && run.steerInbox.length) {
       if (finishReason === 'error') {
         // 与本地一轮同语义：失败后不自动跑，逐条落成普通 user 消息并广播，用户可编辑重发
@@ -552,6 +571,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
             domain.appendMessages(conversation.id, [msg])
           } catch (err) {
             console.error('[server] 插话兜底落盘失败：', err)
+            appLog.error('container', '插话兜底落盘失败', errorDetail(err))
           }
           emit(run, { type: 'event', requestId, event: { type: 'user-injected', message: msg } })
         }
@@ -579,15 +599,21 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     if (finishReason === 'aborted') {
       domain.mutateConversationQueue(conversation.id, [{ type: 'pause', paused: true }])
       emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
+      scheduleConversationWake(conversation.id)
     } else if (finishReason === 'error') {
       if (domain.getConversationQueue(conversation.id).length > 0) {
         domain.setConversationQueueFailure(conversation.id)
         emitServerEvent({ type: 'conversation:queue-changed', conversationId: conversation.id })
       }
+      scheduleConversationWake(conversation.id)
     } else {
       void drainSteerInbox(run, conversation, permissionMode)
         .then(() => pumpConversationQueue(conversation.id))
-        .catch((err: unknown) => console.error('[server] 续发待发送队列失败：', err))
+        .catch((err: unknown) => {
+          console.error('[server] 续发待发送队列失败：', err)
+          appLog.error('container', '续发待发送队列失败', errorDetail(err))
+        })
+        .finally(() => scheduleConversationWake(conversation.id))
     }
   }
 
@@ -707,6 +733,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
 
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))
+      const historyMcp = domain.getHistoryMcp().builtin
       const result = await pumpContainerRun({
         port: ready.port,
         runId: requestId,
@@ -718,7 +745,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           contextWindow: run.contextWindow!,
           contextWindowMax: run.contextWindowMax!,
           history,
-          evidenceHistory: conversation.messages,
+          historyMcp,
+          evidenceHistory: historyMcp ? conversation.messages : [],
           systemPrompt,
           skills,
           // 工具意图插件（内置）：容器没有插件加载器，按宿主设置传结论
@@ -736,10 +764,11 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         assistantParts,
         turnUsage,
         input.assistantMessageId,
-        turnDurationMs
+        turnDurationMs, undefined, undefined, undefined, historyReceipt
       )
       if (result.finishReason === 'error' && result.error) {
         console.error('[server] 容器里这一轮出错：', result.error)
+        appLog.error('container', '容器里这一轮出错', result.error)
       }
       runError = result.error
       settleTurn(result.finishReason)
@@ -748,6 +777,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       if (stopped()) return settleTurn('aborted')
       const message = describeError(err).message
       console.error('[server] 容器里这一轮失败：', err)
+      appLog.error('container', '容器里这一轮失败', errorDetail(err))
       persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
       emit(run, { type: 'event', requestId, event: { type: 'error', message } })
       runError = message

@@ -30,10 +30,10 @@
  *
  * ## 与 playwright MCP 的关系
  *
- * 想用外部 `playwright-mcp` 完全可行：在「MCP」页加一条 `npx @playwright/mcp@latest`。
- * 会话里挂了带同名工具的 MCP 时，内置的 `browser_*` 会自动让位（服务端装配时判断），
- * 所以不需要手动关内置开关 —— 也不该靠卸载运行时来「腾位置」，卸载只会连带
- * `web_fetch` / 截图一起停摆。
+ * 内置浏览器本身也由最新 `@playwright/mcp` 经 CDP 驱动；想改用外部 `playwright-mcp`
+ * 也完全可行：在「MCP」页加一条 `npx @playwright/mcp@latest`，会话里挂了带浏览器工具的
+ * MCP 时内置的 `browser_*` 会整组让位（服务端装配时判断），所以不需要手动关内置开关 ——
+ * 也不该靠卸载运行时来「腾位置」，卸载只会连带 `web_fetch` / 截图一起停摆。
  */
 import { useCallback, useEffect, useState } from 'react'
 import { Cookie, Download, Globe, Loader2, Trash2 } from 'lucide-react'

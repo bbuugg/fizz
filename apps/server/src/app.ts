@@ -13,13 +13,13 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { serveStatic } from '@hono/node-server/serve-static'
-import { authEnabled, extractTokenFromRequest, verifiedSessionIds, verifyJwt } from './lib/auth-jwt'
-import { totp } from './server/auth-totp'
+import { authEnabled, extractTokenFromRequest, verifiedSessionIds } from './lib/auth-jwt'
+import { loginSessions } from './server/auth-totp'
 import { resolveClientIp, setClientIp } from './lib/rate-limit'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
 
 const NAME = 'fizz-server'
-const VERSION = '0.0.45'
+const VERSION = '0.0.46'
 
 /**
  * 编译期收集全部 Next 风格路由模块（`api/**\/route.ts`）。
@@ -49,11 +49,16 @@ export interface CreateAppOptions {
  *   Authorization 头，启用鉴权时也得能直接加载。
  * - 上传附件：与截图同款 —— 文件名是服务端生成的 UUID（高熵不可猜），消息里的
  *   `<img>` / 预览带不了 Authorization 头。
+ * - MCP OAuth 回调：浏览器授权后整页跳转过来，带不了 Authorization 头；靠一次性
+ *   `state` 与待办记录绑定校验，路由内自己拒绝无效 / 过期回调。
  */
 function isPublicPath(pathname: string): boolean {
   if (pathname === '/api/auth/login' || pathname.startsWith('/api/auth/login/')) return true
   if (pathname === '/api/auth/captcha' || pathname.startsWith('/api/auth/captcha/')) return true
+  if (pathname === '/api/mcp/oauth/callback') return true
   if (/^\/api\/flow-projects\/[^/]+\/nodes\/[^/]+\/events$/.test(pathname)) return true
+  // 终端内 CLI agent 的托管 hook：逐终端 token 在路由内校验（见 agent-hooks 路由）
+  if (/^\/api\/agent-hooks\/[^/]+$/.test(pathname)) return true
   if (/^\/api\/uploads\/[^/]+$/.test(pathname)) return true
   return /^\/api\/screenshots\/[^/]+$/.test(pathname)
 }
@@ -148,9 +153,9 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       if (isPublicPath(c.req.path)) return next()
       if (!authEnabled()) return next()
       const token = extractTokenFromRequest(c.req.raw)
-      const claims = token && await verifyJwt(token, totp)
-      if (!claims) return unauthorized()
-      if (claims.jti) verifiedSessionIds.set(c.req.raw, claims.jti)
+      const session = token && await loginSessions.verify(token)
+      if (!session || !loginSessions.active(session)) return unauthorized()
+      verifiedSessionIds.set(c.req.raw, session)
       return next()
     })
   }
@@ -221,3 +226,6 @@ export const SERVER_INFO = { name: NAME, version: VERSION }
 
 /** 供宿主（桌面端远程访问）注入密码哈希的持久化方式，见 `lib/auth-password.ts` */
 export { setPasswordPersister } from './lib/auth-password'
+export { attachHistoryMcp, handleHistoryMcp } from './server/history-mcp'
+export { attachBrowserMcp, handleBrowserMcp } from './server/browser-mcp'
+export { attachWorkersMcp, handleWorkersMcp } from './server/workers-mcp'

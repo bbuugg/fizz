@@ -21,6 +21,7 @@ import {
   makeLeaf,
   removeLeaf,
   verifyLayout,
+  type PaneLeaf,
   type PaneNode,
   type SplitDirectionInput
 } from '@fizz/agent-kit/shared/lib/pane-layout'
@@ -345,6 +346,147 @@ export function alignToTabs(state: PanelState, tabKeys: string[]): PanelState {
   const activeGroupId = ids.includes(state.activeGroupId) ? state.activeGroupId : (firstGroupId(finalLayout) ?? '')
   if (verifyLayout(ids, finalLayout) !== null) return state
   return { layout: finalLayout, groups, activeGroupId }
+}
+
+/** 自动布局方式：自动网格、按列 / 行均分，或左侧主栏 + 右侧堆叠 */
+export type PanelLayoutMode =
+  | 'auto'
+  | 'cols-1'
+  | 'cols-2'
+  | 'cols-3'
+  | 'rows-1'
+  | 'rows-2'
+  | 'rows-3'
+  | 'main-right'
+/** 自动网格的排布方向：横屏优先按列排，竖屏优先按行排 */
+export type PanelLayoutOrientation = 'landscape' | 'portrait'
+
+type GridLayoutMode = Exclude<PanelLayoutMode, 'main-right'>
+
+/** 按布局树的可视顺序展开全部标签（而不是按 groups 对象的插入顺序） */
+function orderedTabKeys(state: PanelState): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (keys: string[]): void => {
+    for (const key of keys) {
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(key)
+    }
+  }
+  for (const gid of collectGroupIds(state.layout)) push(state.groups[gid]?.tabIds ?? [])
+  for (const group of Object.values(state.groups)) push(group.tabIds)
+  return out
+}
+
+function chunkKeys(keys: string[], size: number): string[][] {
+  const step = Math.max(1, size)
+  const rows: string[][] = []
+  for (let i = 0; i < keys.length; i += step) rows.push(keys.slice(i, i + step))
+  return rows
+}
+
+/** 按布局方式把标签顺序切成若干行（每行内再横向并排） */
+function layoutRows(keys: string[], mode: GridLayoutMode, orientation: PanelLayoutOrientation): string[][] {
+  const count = keys.length
+  let cols: number
+  if (mode === 'auto') {
+    const side = Math.max(1, Math.ceil(Math.sqrt(count)))
+    if (orientation === 'portrait') {
+      const rowCount = Math.min(count, side)
+      cols = Math.ceil(count / rowCount)
+    } else {
+      cols = Math.min(count, side)
+    }
+  } else if (mode.startsWith('cols-')) {
+    cols = Math.max(1, Number(mode.slice(5)))
+  } else {
+    const rowCount = Math.min(count, Math.max(1, Number(mode.slice(5))))
+    cols = Math.ceil(count / rowCount)
+  }
+  return chunkKeys(keys, cols)
+}
+
+/**
+ * 自动布局：把面板内**全部标签各自拆成独立分栏**，按所选方式均匀铺成网格。
+ *
+ * - 列数模式：每行最多 `cols` 格，行与行上下堆叠；
+ * - 行数模式：先按行数算列数，行内横向并排、行间上下堆叠；
+ * - `auto`：横屏按方阵优先列，竖屏优先行（窄侧栏里两个标签会自动上下排）。
+ *
+ * 焦点保持在原来那个活动标签所在的新组上；标签内容层按标签 key 常挂载，换组不会重挂。
+ * 无标签或只剩一个标签时原样返回（没有可拆分的布局）。
+ */
+export function applyAutoLayout(
+  state: PanelState,
+  mode: PanelLayoutMode,
+  orientation: PanelLayoutOrientation = 'landscape'
+): PanelState {
+  const keys = orderedTabKeys(state)
+  if (keys.length <= 1) return state
+
+  const focusedKey = state.groups[state.activeGroupId]?.activeTabId ?? keys[0]
+  const groups: Record<string, PanelGroup> = {}
+
+  const makeGroupLeaf = (key: string): PaneLeaf => {
+    const gid = genPaneId()
+    groups[gid] = { id: gid, tabIds: [key], activeTabId: key }
+    return makeLeaf(gid)
+  }
+
+  let layout: PaneNode
+  if (mode === 'main-right') {
+    // 左侧一个主栏（首标签占 60%），其余标签在右侧上下堆叠
+    const [first, ...rest] = keys
+    const rightLeaves = rest.map(makeGroupLeaf)
+    const right: PaneNode =
+      rightLeaves.length === 1
+        ? rightLeaves[0]
+        : {
+            id: genPaneId(),
+            type: 'split',
+            direction: 'col',
+            sizes: rightLeaves.map(() => 1 / rightLeaves.length),
+            children: rightLeaves
+          }
+    layout = {
+      id: genPaneId(),
+      type: 'split',
+      direction: 'row',
+      sizes: [0.6, 0.4],
+      children: [makeGroupLeaf(first), right]
+    }
+  } else {
+    const rows = layoutRows(keys, mode, orientation)
+    const rowNodes: PaneNode[] = rows.map((rowKeys) => {
+      const leaves = rowKeys.map(makeGroupLeaf)
+      if (leaves.length === 1) return leaves[0]
+      return {
+        id: genPaneId(),
+        type: 'split',
+        direction: 'row',
+        sizes: leaves.map(() => 1 / leaves.length),
+        children: leaves
+      }
+    })
+    layout =
+      rowNodes.length === 1
+        ? rowNodes[0]
+        : {
+            id: genPaneId(),
+            type: 'split',
+            direction: 'col',
+            sizes: rowNodes.map(() => 1 / rowNodes.length),
+            children: rowNodes
+          }
+  }
+
+  const activeGroupId = firstGroupId(layout) ?? ''
+  const next: PanelState = { layout, groups, activeGroupId }
+  const focusedGroupId = focusedKey ? groupOfTab(next, focusedKey) : null
+  if (focusedGroupId) next.activeGroupId = focusedGroupId
+  if (verifyLayout(collectGroupIds(layout), layout) !== null) return state
+  return next
 }
 
 /** 布局空了又需要一个占位组时：拿一个已有的空组 id（有就复用），否则新开一个 */

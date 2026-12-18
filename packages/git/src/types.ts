@@ -101,6 +101,8 @@ export interface GitBranchesResult {
 
 /** 一条提交（历史列表用；不返回父提交链，够「看历史 + 检出某次提交」） */
 export interface GitCommit {
+  parents?: string[]
+  refs?: string[]
   hash: string
   short: string
   subject: string
@@ -111,6 +113,10 @@ export interface GitCommit {
   date: string
   /** 实际提交时间（ISO 8601，%cI）；旧服务端未提供时回退到 date。 */
   committedDate?: string
+  /** 实际提交者（%cn）；可能与原作者不同（如代为应用补丁）。旧服务端可能未提供。 */
+  committer?: string
+  /** 提交者邮箱（%ce）；旧服务端可能未提供。 */
+  committerEmail?: string
 }
 
 /** `GET .../git/log` 应答 */
@@ -138,9 +144,6 @@ export interface GitDiffResult {
  * 与单文件 diff 同一个契约形状，不另造一套结构。
  */
 export interface GitCommitDiffResult extends GitCommit {
-  /** 实际提交者；可能与原作者不同（如代为应用补丁）。 */
-  committer?: string
-  committerEmail?: string
   /** subject 之后的完整多行正文（%b）；旧服务端可能未提供。 */
   body?: string
   /**
@@ -172,6 +175,7 @@ export interface GitCommitFileStat extends GitLineStat {
  * 「丢的是哪一份、还能不能从 reflog（默认约 90 天）找回」。
  */
 export type GitActionInput =
+  | import('./workbench-types').GitWorkbenchAction
   /** 在**还不是仓库**的工作区目录里 `git init`（唯一不要求已是仓库的动作） */
   | { action: 'init' }
   /**

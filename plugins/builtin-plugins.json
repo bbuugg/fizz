@@ -7,9 +7,9 @@
     "wecom-notify",
     "rtk",
     "context-injection",
-    "conversation-history",
     "todowrite",
     "tool-intent",
-    "time-awareness"
+    "time-awareness",
+    "mcp-tool-search"
   ]
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useDrag, useDrop } from 'react-dnd';
+import './panel-tab.css'
 import {
   ArrowDown,
   ArrowLeft,
@@ -34,6 +35,7 @@ import {
   type TabDropZone,
 } from '@fizz/agent-kit/shared/lib/dnd-context'
 import {
+  moveGroup,
   moveTab,
   reorderTab,
   splitTab,
@@ -53,6 +55,7 @@ export function PanelTabItem({
   groupTabIds,
   index,
   active,
+  focused,
   meta,
   canCloseGroup,
   onActivate,
@@ -68,6 +71,7 @@ export function PanelTabItem({
   /** 本标签在组内的下标 */
   index: number
   active: boolean
+  focused: boolean
   meta: TabMeta
   /**
    * 是否**多个分组**（由 `PanelGroupView` 按布局树的叶子数给出）。
@@ -142,6 +146,10 @@ export function PanelTabItem({
         if (monitor.didDrop()) return
         const target = zoneOf(horizontalRatio(monitor, elRef.current))
         setZone(null)
+        if (item.groupId) {
+          moveGroup(item.groupId, groupId, 'center')
+          return
+        }
         if (item.key === tabKey) return
         if (target === 'inside') {
           // 并入本标签所在的组（追加到组尾），并切过去
@@ -160,7 +168,8 @@ export function PanelTabItem({
         else moveTab(item.key, groupId, at)
       },
       hover: (item, monitor) => {
-        setZone(item.key === tabKey ? null : zoneOf(horizontalRatio(monitor, elRef.current)))
+        if (item.groupId) setZone(item.groupId === groupId ? null : 'inside')
+        else setZone(item.key === tabKey ? null : zoneOf(horizontalRatio(monitor, elRef.current)))
       },
       collect: (monitor) => ({ isOver: monitor.isOver() })
     }),
@@ -227,6 +236,9 @@ export function PanelTabItem({
         <PanelTab
           ref={setRef}
           data-tab-key={tabKey}
+          data-active={active || undefined}
+          data-focused={focused || undefined}
+          variant="tab"
           active={active}
           label={meta.label}
           title={meta.title}
@@ -240,11 +252,10 @@ export function PanelTabItem({
           onRenameChange={setDraft}
           onRenameSubmit={submitRename}
           onRenameCancel={() => setRenaming(false)}
-          // 高度（`h-7`）与图标尺寸已由 `PanelTab` 统一，这里只加主区域特有的：`max-w-52`
-          // 是标签宽度的上限（主区域标签条要横向滚动），`min-w-28` 是**默认最小宽度**
-          // （96px 时中文名字两个半字就被截成省略号、悬停才看得全，抬到 112px 更够用），
-          // `shrink-0` 拒绝被压窄（侧栏那份要能挤）
-          className={cn('max-w-52 min-w-28 shrink-0', isDragging && 'opacity-40')}
+          className={cn(
+            'workspace-tab app-no-drag min-w-[100px] max-w-[180px] shrink-0',
+            isDragging && 'opacity-40'
+          )}
         >
           {/*
             落区提示：只在「并入本组」时给一圈浅描边。

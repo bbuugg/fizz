@@ -149,16 +149,17 @@ describe('quoteCardsPlugin', () => {
 
 describe('消息中的引用排版', () => {
   it('复用输入框的宽度预算，并允许长引用在当前行内折行', () => {
-    expect(quoteCardView).toContain('useQuotePreview(displayText || t(\'（空引用）\'))')
+    expect(quoteCardView).toContain("useQuotePreview(displayComment || displayText || t('（空引用）'))")
     expect(quoteCardView).toContain('mx-0.5 inline whitespace-normal break-all')
     for (const forbidden of ['inline-block', 'whitespace-nowrap', 'text-ellipsis', 'overflow-hidden']) {
       expect(quoteCardView).not.toContain(forbidden)
     }
   })
 
-  it('显示顺序与输入框相同：引用原文预览后接批注，完整原文仍可访问', () => {
+  it('有批注时显示批注而不是把批注追加在原文后，完整原文仍可访问', () => {
     expect(quoteCardView).toContain('<span className="sr-only">{displayText || t(\'（空引用）\')}</span>')
-    expect(quoteCardView.indexOf('{preview.text}')).toBeLessThan(quoteCardView.indexOf('{displayComment}'))
+    expect(quoteCardView).toContain('{preview.text}')
+    expect(quoteCardView).not.toContain('{displayComment &&')
     expect(quoteCardView).toContain('title={title}')
     expect(quoteCardView).toContain('focus-visible:outline focus-visible:outline-2')
   })

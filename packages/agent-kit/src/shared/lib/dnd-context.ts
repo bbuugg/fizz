@@ -66,9 +66,7 @@ export interface PanelTabDragItem {
   /**
    * 拖的是**整个组**时才有：该组的 id。
    *
-   * 拖起整组的来源是标签条容器本身（按在标签之间的空白处拖，见 `PanelView` 里
-   * `groupDragRef` 的注释）；落点处理就按「整组搬家」走，而不是把组里第一个标签单独
-   * 挪走。此时 `key` 取组内第一个标签（只为占位，落点不看它）。
+   * 来源是 PanelGroupHeader 的独立抓手。此时 key 只占位，所有落点按整组处理。
    */
   groupId?: string
 }

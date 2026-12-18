@@ -7,7 +7,12 @@
  *    工作区列表就是权限边界（桌面端由本机用户自己选目录，无所谓）。
  */
 import { promises as fs } from 'node:fs'
-import { conversationSummary, messagesForScanAsync } from './conversation-store'
+import {
+  conversationSummary,
+  isConversationHistoryMissing,
+  isMissingConversationFileError,
+  messagesForScanAsync
+} from './conversation-store'
 import { isAbsolute, resolve } from 'node:path'
 import type {
   AcpConfigOptionsState,
@@ -17,6 +22,7 @@ import type {
   AcpThoughtLevelState,
   AgentConversation,
   AgentChatMessage,
+  AgentMessagePart,
   AgentTarget,
   AgentWorkspace,
   ScriptEntry,
@@ -45,23 +51,40 @@ import type {
   LocalHostConfig,
   LocalHostInput,
   RemoteWorkspaceRef,
+  DelegationStreamEvent,
+  SubagentRunStatus,
   SubagentTurnUsage,
   TransferImportResult,
   TransferKind,
   TransferPayload,
   TurnUsage
 } from '@fizz/contracts/types'
-import type { ConversationQueueOperation } from '@fizz/contracts/agent-api'
+import type {
+  ConversationQueueOperation,
+  TrustedHostKeyView,
+  TrustedHostKeyInput
+} from '@fizz/contracts/agent-api'
 import {
+  appendPartDelta,
   normalizeReasoningEffort
 } from '@fizz/contracts/types'
 import type { AcpAgentConfig, AcpAgentHealth, AcpModelOption } from '@fizz/acp'
-import { normalizeMcpTransport, type McpServerConfig, type McpServerInput } from '@fizz/mcp'
+import {
+  normalizeMcpAuthMode,
+  normalizeMcpTransport,
+  type McpOAuthPending,
+  type McpOAuthStatus,
+  type McpOAuthStorage,
+  type McpServerConfig,
+  type McpServerInput,
+  type McpServerView
+} from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
 import {
   normalizeSubagentSettings,
   normalizeConversationTitleModel,
   type SubagentSettings,
+  type HistoryMcpSettings,
   type ConversationTitleModelSetting
 } from '@fizz/contracts/types'
 // 走根入口：子路径 alias 只在各端列出来的那几个里有效（见 store.ts 同处注释）
@@ -101,7 +124,9 @@ import {
   JsonStore,
   type StoredHost,
   type StoredLocalHost,
-  type StoredSshHost
+  type StoredMcpOAuth,
+  type StoredSshHost,
+  type TrustedHostKey
 } from './store'
 import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
 import { pickContainer } from './container-carry'
@@ -227,13 +252,26 @@ function sanitizeQueue(items: unknown): QueuedMessage[] {
             : {})
         }
       : undefined
+    const overrides = target?.backend === 'acp' ? item.acpOverrides : undefined
+    const values = overrides?.configOptionValues
     seen.add(item.id)
     out.push({
       id: item.id,
       text,
       createdAt: Number.isFinite(item.createdAt) ? Number(item.createdAt) : Date.now(),
       ...(files.length ? { files } : {}),
-      ...(target ? { target } : {})
+      ...(target ? { target } : {}),
+      ...(target?.backend === 'builtin' && item.reasoningEffort !== undefined
+        ? { reasoningEffort: normalizeReasoningEffort(item.reasoningEffort) ?? null } : {}),
+      ...(target?.backend === 'builtin' && item.contextWindow !== undefined
+        ? { contextWindow: normalizePositiveWindow(item.contextWindow) ?? null } : {}),
+      ...(overrides ? { acpOverrides: {
+        ...(typeof overrides.modeId === 'string' ? { modeId: overrides.modeId } : {}),
+        ...(typeof overrides.thoughtLevel === 'string' ? { thoughtLevel: overrides.thoughtLevel } : {}),
+        ...(values && typeof values === 'object' ? { configOptionValues: Object.fromEntries(
+          Object.entries(values).filter(([, v]) => typeof v === 'boolean' || typeof v === 'string')
+        ) } : {}),
+      } } : {})
     })
   }
   return out
@@ -469,6 +507,62 @@ export function sameWorkspacePath(a: string, b: string): boolean {
   if (a === b) return true
   const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin'
   return caseInsensitive && a.toLowerCase() === b.toLowerCase()
+}
+
+/**
+ * 把一条子智能体过程事件折进 `delegation.parts`（与 server 的 `foldEventIntoParts` /
+ * 前端 `applyEvent` 同一套形状）。
+ *
+ * `tool-output-delta` 是流式期瞬态字段（`liveOutput`），不落盘 —— 与主消息一致，
+ * 命令输出最终以 `tool-result` 为准。
+ */
+function foldDelegationStreamEvent(parts: AgentMessagePart[], event: DelegationStreamEvent): void {
+  if (event.type === 'text-delta') {
+    appendPartDelta(parts, 'text', event.delta)
+    return
+  }
+  if (event.type === 'reasoning-delta') {
+    appendPartDelta(parts, 'reasoning', event.delta)
+    return
+  }
+  if (event.type === 'tool-call') {
+    const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
+    if (index >= 0) {
+      const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
+      parts[index] = {
+        ...call,
+        toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : event.toolName,
+        input: { ...(call.input ?? {}), ...(event.input ?? {}) }
+      }
+    } else {
+      parts.push({
+        type: 'tool-call',
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        input: event.input
+      })
+    }
+    return
+  }
+  if (event.type === 'tool-result') {
+    const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
+    if (index >= 0) {
+      const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
+      parts[index] = {
+        ...call,
+        output: event.output,
+        ...(event.isError ? { isError: true } : {})
+      }
+    } else {
+      parts.push({
+        type: 'tool-result',
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        output: event.output,
+        ...(event.isError ? { isError: true } : {})
+      })
+    }
+  }
 }
 
 export class AgentDomain {
@@ -873,6 +967,7 @@ export class AgentDomain {
       d.workspaces = d.workspaces.filter((w) => !ids.has(w.id))
       // 工作区没了，它的会话也一并清掉（避免留下永远看不到的孤儿数据）
       d.conversations = d.conversations.filter((c) => !ids.has(c.workspaceId))
+      d.pluginTasks = d.pluginTasks?.filter(task => !ids.has(task.workspaceId))
       d.taskTriggers = d.taskTriggers.filter((t) => !t.workspaceId || !ids.has(t.workspaceId))
       // 插件偏好按 workspaceId 归集，项目没了它也就没意义了
       d.pluginSettings = Object.fromEntries(
@@ -969,12 +1064,63 @@ export class AgentDomain {
     return this.conversationIndex.get(id)
   }
 
+  /** 把一条会话从内存索引里摘掉（残留目录另由 `store.deleteConversationFiles` 异步清理） */
+  private dropConversationFromIndex(id: string): void {
+    this.store.mutate((d) => {
+      d.conversations = d.conversations.filter((c) => c.id !== id)
+      d.pluginTasks = d.pluginTasks?.filter(task => task.conversationId !== id)
+    }, { conversationOnly: true })
+  }
+
+  /**
+   * 自动清理：会话的历史文件已经不在（典型是工作区目录被删，`messages.json` 随之消失）
+   * 就从索引移除并清掉残留目录，免得它留在列表里、点开 / 归档 / 改名时抛 ENOENT。
+   *
+   * 返回 true 表示确实移除了。历史已装载在内存里的会话不在此列（还能正常归档 / 落兜底目录）。
+   */
+  async pruneMissingConversation(id: string): Promise<boolean> {
+    const conversation = this.getConversation(id)
+    if (!conversation) return false
+    if (!(await isConversationHistoryMissing(conversation))) return false
+    this.dropConversationFromIndex(id)
+    this.store.deleteConversationFiles(conversation)
+    return true
+  }
+
+  /**
+   * 批量清理某个工作区（缺省全部）下历史文件已缺失的会话。
+   * 工作区目录巡检发现本地目录被删时调用；返回被移除的会话 id。
+   */
+  async pruneMissingConversations(workspaceId?: string): Promise<string[]> {
+    const candidates = this.store.snapshot().conversations.filter(
+      (conversation) => !workspaceId || conversation.workspaceId === workspaceId
+    )
+    const removed: string[] = []
+    for (const conversation of candidates) {
+      if (!(await isConversationHistoryMissing(conversation))) continue
+      this.dropConversationFromIndex(conversation.id)
+      this.store.deleteConversationFiles(conversation)
+      removed.push(conversation.id)
+    }
+    return removed
+  }
+
   /** HTTP 历史只读窗口异步取消息，不把打开过的每条会话都永久装回内存索引。 */
   async readConversation(id: string): Promise<AgentConversation | undefined> {
     const conversation = this.getConversation(id)
     if (!conversation) return undefined
     const { messageCount: _count, ...metadata } = conversationSummary(conversation)
-    return { ...metadata, messages: await messagesForScanAsync(conversation) }
+    try {
+      return { ...metadata, messages: await messagesForScanAsync(conversation) }
+    } catch (error) {
+      // 历史文件已经没了（工作区目录被删）：自动摘掉这条僵尸会话，按不存在返回
+      if (isMissingConversationFileError(error)) {
+        this.dropConversationFromIndex(id)
+        this.store.deleteConversationFiles(conversation)
+        return undefined
+      }
+      throw error
+    }
   }
 
   /**
@@ -1270,6 +1416,10 @@ export class AgentDomain {
             )
           }
         : {}),
+      // 协作开关按会话存：不传 = 沿用已有（改选请走 setConversationTarget）
+      ...((input.collaborationEnabled ?? prev?.collaborationEnabled) !== undefined
+        ? { collaborationEnabled: input.collaborationEnabled ?? prev?.collaborationEnabled }
+        : {}),
       // 「还没被用户看过」的红点标记：不传 = 沿用（见 ConversationInput.unseen）
       ...((input.unseen ?? prev?.unseen) ? { unseen: true } : {}),
       ...((input.unseen ?? prev?.unseen) && prev?.unseenRunId ? { unseenRunId: prev.unseenRunId } : {}),
@@ -1323,11 +1473,103 @@ export class AgentDomain {
     return this.commitConversation(next)
   }
 
+  /**
+   * 后台子智能体收场后回写消息里的派活卡（终态 / 结论 / 结束时间）。
+   *
+   * 后台任务可能活过所属轮次：收场时这轮助手消息早已落盘、SSE 流也已关闭，
+   * 只能由服务端直接改会话消息，再由调用方广播事件让在线客户端同步。
+   * 刻意不动 `updatedAt`：侧栏不该因为后台任务收场而跳动排序。
+   */
+  settleSubagentDelegation(
+    conversationId: string,
+    toolCallId: string,
+    settlement: {
+      status: Exclude<SubagentRunStatus, 'running' | 'background'>
+      result?: string
+      taskId?: string
+      endedAt?: number
+    }
+  ): boolean {
+    const existing = this.getConversation(conversationId)
+    if (!existing) return false
+    let changed = false
+    const messages = existing.messages.map((message) => {
+      if (changed) return message
+      let hit = false
+      const parts = message.parts.map((part) => {
+        if (hit || part.type !== 'tool-call' || part.toolCallId !== toolCallId || !part.delegation) return part
+        hit = true
+        return {
+          ...part,
+          delegation: {
+            ...part.delegation,
+            status: settlement.status,
+            ...(settlement.result !== undefined ? { result: settlement.result } : {}),
+            ...(settlement.taskId ? { backgroundTaskId: settlement.taskId } : {}),
+            endedAt: settlement.endedAt ?? Date.now()
+          }
+        }
+      })
+      if (!hit) return message
+      changed = true
+      return { ...message, parts }
+    })
+    if (!changed) return false
+    this.commitConversation({ ...existing, messages })
+    return true
+  }
+
+  /**
+   * 后台子智能体（轮次已落盘后）的过程事件折进已落盘派活卡的 `delegation.parts`。
+   *
+   * 调用方按批调用（chat-turn 限流攒批），整批只 commit 一次，避免每个 token 重写
+   * 会话文件。刻意不动 `updatedAt`：后台过程不该推动会话排序。
+   */
+  applySubagentEvents(
+    conversationId: string,
+    events: ReadonlyArray<{ toolCallId: string; event: DelegationStreamEvent }>
+  ): boolean {
+    if (events.length === 0) return false
+    const existing = this.getConversation(conversationId)
+    if (!existing) return false
+    let messages: AgentChatMessage[] | undefined
+    for (const { toolCallId, event } of events) {
+      if (event.type === 'tool-output-delta') continue
+      const current = messages ?? existing.messages
+      let msgIndex = -1
+      let partIndex = -1
+      for (let mi = 0; mi < current.length; mi += 1) {
+        const pi = current[mi].parts.findIndex(
+          (p) => p.type === 'tool-call' && p.toolCallId === toolCallId && p.delegation !== undefined
+        )
+        if (pi >= 0) {
+          msgIndex = mi
+          partIndex = pi
+          break
+        }
+      }
+      if (msgIndex < 0) continue
+      if (!messages) messages = existing.messages.slice()
+      const message = messages[msgIndex]!
+      const part = message.parts[partIndex] as Extract<AgentMessagePart, { type: 'tool-call' }>
+      const delegation = part.delegation!
+      const nextDelegationParts = delegation.parts.slice()
+      foldDelegationStreamEvent(nextDelegationParts, event)
+      const nextParts = message.parts.slice()
+      nextParts[partIndex] = { ...part, delegation: { ...delegation, parts: nextDelegationParts } }
+      messages[msgIndex] = { ...message, parts: nextParts }
+    }
+    if (!messages) return false
+    this.commitConversation({ ...existing, messages })
+    return true
+  }
+
   /** 删会话：内存索引与磁盘上的会话目录一起删 */
   deleteConversation(id: string): void {
     const existing = this.getConversation(id)
     this.store.mutate((d) => {
       d.conversations = d.conversations.filter((c) => c.id !== id)
+      d.pluginTasks = d.pluginTasks?.filter(task => task.conversationId !== id)
     })
     if (existing) this.store.deleteConversationFiles(existing)
   }
@@ -1401,13 +1643,15 @@ export class AgentDomain {
       reasoningEffort: existing.reasoningEffort,
       mcpServerIds: existing.mcpServerIds,
       // 浏览器偏好跟着分叉走：分支多半是「换个方向接着干」，浏览器配置照旧
-      browserSettings: existing.browserSettings
+      browserSettings: existing.browserSettings,
+      collaborationEnabled: existing.collaborationEnabled
     })
     return this.commitConversation({
       ...created,
       messages: structuredClone(existing.messages.slice(0, cut + 1)),
       unifiedTimeline: true,
       ...(existing.totalUsage ? { totalUsage: existing.totalUsage } : {}),
+      ...(existing.acpAgentsUsed?.length ? { acpAgentsUsed: existing.acpAgentsUsed } : {}),
       forkedFrom: { conversationId: id, upToMessageId: existing.messages[cut].id, createdAt: now }
     })
   }
@@ -1506,6 +1750,8 @@ export class AgentDomain {
       acpPermissionMode?: AcpPermissionMode | null
       /** 浏览器偏好（整体对象语义）：`undefined` = 不动；`null` = 清除（回落全局默认） */
       browserSettings?: BrowserSettings | null
+      /** 协作开关：`undefined` = 不动；`true` = 开；`false` / `null` = 关 */
+      collaborationEnabled?: boolean | null
     }
   ): AgentConversation {
     const existing = this.getConversation(id)
@@ -1585,6 +1831,10 @@ export class AgentDomain {
               ? normalizeBrowserSettings(target.browserSettings)
               : undefined
           }
+        : {}),
+      // 协作开关：`undefined` = 不动；`true` = 开；`false` / `null` = 关（不写字段）。
+      ...(target.collaborationEnabled !== undefined
+        ? { collaborationEnabled: target.collaborationEnabled === true ? true : undefined }
         : {}),
       // 不动 updatedAt：配置操作不该让会话在侧栏跳位（见方法注释）
     }
@@ -1668,6 +1918,21 @@ export class AgentDomain {
     if (!existing || existing.backend !== 'acp') return
     if (existing.acpSessionId === acpSessionId && existing.acpBindings?.some((b) => b.agentId === existing.configId && b.sessionId === acpSessionId)) return
     this.updateAcpBinding(id, existing.configId!, { sessionId: acpSessionId })
+  }
+
+  /**
+   * 记住这个会话**用过**哪个外部 ACP agent（`AgentConversation.acpAgentsUsed`，按首次使用顺序去重）。
+   *
+   * 由聊天轮在真正开跑 ACP 时调用，落盘在 `conversation.json` 的摘要里 —— 侧栏渲染
+   * 会话行直接读这个字段，不再遍历 `messages[]`（历史越长扫得越慢）。
+   * 值没变（重复用同一个 agent）就什么都不写，也刻意不动 `updatedAt`。
+   */
+  recordAcpAgentUsed(id: string, agentId: string): AgentConversation | undefined {
+    const existing = this.getConversation(id)
+    if (!existing || !agentId) return existing
+    const used = existing.acpAgentsUsed ?? []
+    if (used.includes(agentId)) return existing
+    return this.commitConversation({ ...existing, acpAgentsUsed: [...used, agentId] })
   }
 
   /** 服务端交接账本；pending 在发给外部进程前先 flush，结果不确定时不复用原生会话。 */
@@ -2008,8 +2273,32 @@ export class AgentDomain {
 
   // ---------- MCP server 配置 ----------
 
-  listMcpServers(): McpServerConfig[] {
-    return this.store.snapshot().mcpServers
+  getHistoryMcp(): HistoryMcpSettings {
+    return this.store.snapshot().historyMcp
+  }
+
+  saveHistoryMcp(patch: Partial<HistoryMcpSettings>): HistoryMcpSettings {
+    this.store.mutate(d => {
+      d.historyMcp = { ...d.historyMcp, ...patch }
+    })
+    return this.getHistoryMcp()
+  }
+
+  listMcpServers(): McpServerView[] {
+    const data = this.store.snapshot()
+    return data.mcpServers.map((server) => {
+      if (normalizeMcpAuthMode(server.auth) !== 'oauth') return { ...server }
+      const status = this.mcpOAuthStatusOf(data.mcpOAuth?.[server.id])
+      return { ...server, oauth: status }
+    })
+  }
+
+  private mcpOAuthStatusOf(record: StoredMcpOAuth | undefined): McpOAuthStatus {
+    const needsReauth = record?.needsReauth === true
+    return {
+      authorized: !!record?.tokens && !needsReauth,
+      ...(needsReauth ? { needsReauth: true } : {})
+    }
   }
 
   saveMcpServer(input: McpServerInput): McpServerConfig {
@@ -2027,9 +2316,12 @@ export class AgentDomain {
     } else if (!url) {
       throw new Error('缺少服务地址')
     }
+    const auth =
+      transport !== 'stdio' && normalizeMcpAuthMode(input.auth) === 'oauth' ? 'oauth' : undefined
+    const id = prev?.id ?? newId()
 
     const server: McpServerConfig = {
-      id: prev?.id ?? newId(),
+      id,
       name: input.name.trim(),
       transport,
       /*
@@ -2054,20 +2346,180 @@ export class AgentDomain {
             url,
             ...(input.headers && Object.keys(input.headers).length
               ? { headers: input.headers }
-              : {})
+              : {}),
+            ...(auth ? { auth } : {})
           })
     }
     this.store.mutate((d) => {
       d.mcpServers = prev
         ? d.mcpServers.map((s) => (s.id === server.id ? server : s))
         : [...d.mcpServers, server]
+      // 关掉 OAuth 或换了服务地址：旧凭据 / 注册信息不再适用，避免带着旧 token 去连新地址
+      if ((auth !== 'oauth' || (prev && prev.url !== url)) && d.mcpOAuth) {
+        delete d.mcpOAuth[id]
+      }
     })
     return server
   }
 
-  deleteMcpServer(id: string): McpServerConfig[] {
+  deleteMcpServer(id: string): McpServerView[] {
     this.store.mutate((d) => {
       d.mcpServers = d.mcpServers.filter((s) => s.id !== id)
+      if (d.mcpOAuth) delete d.mcpOAuth[id]
+    })
+    return this.listMcpServers()
+  }
+
+  // ---------- MCP OAuth（凭据加密落盘；服务端授权流程与连接只经这里读写） ----------
+
+  /** 某个 server 的 OAuth 状态（不含任何凭据） */
+  getMcpOAuthStatus(serverId: string): McpOAuthStatus {
+    return this.mcpOAuthStatusOf(this.store.snapshot().mcpOAuth?.[serverId])
+  }
+
+  private encryptOAuthJson(value: unknown): string | undefined {
+    return this.store.encryptSecret(JSON.stringify(value))
+  }
+
+  private decryptOAuthJson<T>(value: string | undefined): T | undefined {
+    if (!value) return undefined
+    try {
+      const plain = this.store.decryptSecret(value)
+      if (!plain) return undefined
+      return JSON.parse(plain) as T
+    } catch {
+      return undefined
+    }
+  }
+
+  private decryptOAuthString(value: string | undefined): string | undefined {
+    if (!value) return undefined
+    try {
+      return this.store.decryptSecret(value)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 更新 OAuth 记录：`undefined` 表示删除该字段；记录空了就整条删掉 */
+  private updateMcpOAuth(serverId: string, patch: Partial<StoredMcpOAuth>): void {
+    this.store.mutate((d) => {
+      d.mcpOAuth ??= {}
+      const next: StoredMcpOAuth = { ...(d.mcpOAuth[serverId] ?? {}), ...patch }
+      for (const key of Object.keys(patch) as (keyof StoredMcpOAuth)[]) {
+        if (next[key] === undefined) delete next[key]
+      }
+      if (Object.keys(next).length) d.mcpOAuth[serverId] = next
+      else delete d.mcpOAuth[serverId]
+    })
+  }
+
+  /** OAuth provider 的持久化口子：token / client / verifier / discovery 全部经 SecretBox 加密 */
+  mcpOAuthStorage(serverId: string): McpOAuthStorage {
+    const read = (): StoredMcpOAuth | undefined => this.store.snapshot().mcpOAuth?.[serverId]
+    const update = (patch: Partial<StoredMcpOAuth>): void => this.updateMcpOAuth(serverId, patch)
+    return {
+      clientInformation: () => this.decryptOAuthJson(read()?.clientInformation),
+      saveClientInformation: (info) => {
+        update({ clientInformation: this.encryptOAuthJson(info) })
+      },
+      tokens: () => this.decryptOAuthJson(read()?.tokens),
+      saveTokens: (tokens) => {
+        update({ tokens: this.encryptOAuthJson(tokens), needsReauth: undefined, pending: undefined })
+      },
+      codeVerifier: () => this.decryptOAuthString(read()?.codeVerifier),
+      saveCodeVerifier: (verifier) => {
+        update({ codeVerifier: this.store.encryptSecret(verifier) })
+      },
+      discoveryState: () => this.decryptOAuthJson(read()?.discoveryState),
+      saveDiscoveryState: (state) => {
+        update({ discoveryState: this.encryptOAuthJson(state) })
+      },
+      invalidateCredentials: (scope) => {
+        if (scope === 'all') {
+          this.store.mutate((d) => {
+            if (d.mcpOAuth) delete d.mcpOAuth[serverId]
+          })
+          return
+        }
+        this.store.mutate((d) => {
+          const rec = d.mcpOAuth?.[serverId]
+          if (!rec) return
+          if (scope === 'client') delete rec.clientInformation
+          else if (scope === 'tokens') {
+            delete rec.tokens
+            delete rec.needsReauth
+          } else if (scope === 'verifier') delete rec.codeVerifier
+          else if (scope === 'discovery') delete rec.discoveryState
+          if (!Object.keys(rec).length) delete d.mcpOAuth![serverId]
+        })
+      }
+    }
+  }
+
+  saveMcpOAuthPending(serverId: string, pending: McpOAuthPending): void {
+    this.updateMcpOAuth(serverId, { pending })
+  }
+
+  clearMcpOAuthPending(serverId: string): void {
+    if (!this.store.snapshot().mcpOAuth?.[serverId]?.pending) return
+    this.updateMcpOAuth(serverId, { pending: undefined })
+  }
+
+  getMcpOAuthPending(serverId: string): McpOAuthPending | undefined {
+    const pending = this.store.snapshot().mcpOAuth?.[serverId]?.pending
+    return pending ? { ...pending } : undefined
+  }
+
+  /** 回调按 state 找回发起授权的 server 与当时的 redirect_uri */
+  findMcpOAuthPendingByState(
+    state: string
+  ): { serverId: string; pending: McpOAuthPending } | undefined {
+    for (const [serverId, rec] of Object.entries(this.store.snapshot().mcpOAuth ?? {})) {
+      if (rec.pending?.state === state) {
+        return { serverId, pending: { ...rec.pending } }
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * 记下本次使用的 redirect_uri；和上次不同就清掉旧的动态注册信息
+   * （回调地址变了，注册时登记的 redirect_uris 对不上，必须重新注册客户端）。
+   */
+  ensureMcpOAuthRedirect(serverId: string, redirectUrl: string): void {
+    this.store.mutate((d) => {
+      d.mcpOAuth ??= {}
+      const prev = d.mcpOAuth[serverId] ?? {}
+      if (prev.redirectUri === redirectUrl) return
+      const next: StoredMcpOAuth = { ...prev, redirectUri: redirectUrl }
+      if (prev.redirectUri) delete next.clientInformation
+      d.mcpOAuth[serverId] = next
+    })
+  }
+
+  /** 运行中连接遇到授权失败：只有曾经拿到过 token 才标「需重新授权」 */
+  markMcpOAuthNeedsReauth(serverId: string): void {
+    const rec = this.store.snapshot().mcpOAuth?.[serverId]
+    if (!rec?.tokens || rec.needsReauth === true) return
+    this.updateMcpOAuth(serverId, { needsReauth: true })
+  }
+
+  /** 强制重新授权前清掉旧 token（保留客户端注册信息与 discovery 状态） */
+  clearMcpOAuthTokens(serverId: string): void {
+    if (!this.store.snapshot().mcpOAuth?.[serverId]) return
+    this.updateMcpOAuth(serverId, {
+      tokens: undefined,
+      codeVerifier: undefined,
+      pending: undefined,
+      needsReauth: undefined
+    })
+  }
+
+  /** 注销：清掉该 server 的全部 OAuth 记录（token / 注册 / discovery / 待办） */
+  revokeMcpOAuth(serverId: string): McpServerView[] {
+    this.store.mutate((d) => {
+      if (d.mcpOAuth) delete d.mcpOAuth[serverId]
     })
     return this.listMcpServers()
   }
@@ -2077,6 +2529,66 @@ export class AgentDomain {
   /** 列出全部主机条目（SSH 脱敏：只有 `has*` 标记，不含明文 / 密文凭据；本机终端无凭据） */
   listSshHosts(): HostConfig[] {
     return this.store.snapshot().sshHosts.map((h) => toHostView(h))
+  }
+
+  // ---------- 已信任的 SSH 主机密钥（TOFU） ----------
+  //
+  // 按 `host:port`（默认端口归一到 22）存，不按主机配置 id —— 指纹归属网络身份，
+  // 多个主机配置 / 跳板各跳共用同一份信任。指纹是公钥派生数据，明文落盘。
+
+  /** 列出已信任主机密钥（管理界面用；指纹是公开数据，原样回传） */
+  listTrustedHostKeys(): TrustedHostKeyView[] {
+    return this.store.snapshot().trustedHostKeys.map((k) => ({ ...k }))
+  }
+
+  /** 按 host:port 查已信任密钥（连接层建连 / 验证时用；同步，不解密） */
+  findTrustedHostKey(host: string, port: number | undefined): TrustedHostKey | undefined {
+    // hostname 大小写不敏感，与 ssh/host-key.ts 的 hostIdentity 同口径
+    const h = host.trim().toLowerCase()
+    const p = normalizeSshPort(port)
+    return this.store.snapshot().trustedHostKeys.find((k) => k.host === h && k.port === p)
+  }
+
+  /**
+   * 信任一台主机密钥（按 host:port upsert）。
+   *
+   * 只有显式调用（用户点「永久信任并保存」或管理界面预置）才会写库 —— 连接层绝不自动放行。
+   * 已存在时保留 `createdAt`，只更新指纹 / 算法 / `updatedAt`（换密钥属于重新信任）。
+   */
+  trustHostKey(input: TrustedHostKeyInput): TrustedHostKeyView {
+    const host = input.host?.trim().toLowerCase()
+    if (!host) throw new Error('缺少主机地址')
+    if (!input.fingerprint?.trim()) throw new Error('缺少主机密钥指纹')
+    if (!input.algorithm?.trim()) throw new Error('缺少主机密钥算法')
+    const port = normalizeSshPort(input.port)
+    const now = Date.now()
+    let result: TrustedHostKey = {
+      host,
+      port,
+      fingerprint: input.fingerprint.trim(),
+      algorithm: input.algorithm.trim(),
+      createdAt: now,
+      updatedAt: now
+    }
+    this.store.mutate((d) => {
+      const prev = d.trustedHostKeys.find((k) => k.host === host && k.port === port)
+      const next: TrustedHostKey = { ...result, createdAt: prev?.createdAt ?? now }
+      result = next
+      d.trustedHostKeys = prev
+        ? d.trustedHostKeys.map((k) => (k.host === host && k.port === port ? next : k))
+        : [...d.trustedHostKeys, next]
+    })
+    return { ...result }
+  }
+
+  /** 撤销对一台主机密钥的信任（host:port 定位），返回剩余列表 */
+  removeTrustedHostKey(host: string, port: number | undefined): TrustedHostKeyView[] {
+    const h = host.trim().toLowerCase()
+    const p = normalizeSshPort(port)
+    this.store.mutate((d) => {
+      d.trustedHostKeys = d.trustedHostKeys.filter((k) => !(k.host === h && k.port === p))
+    })
+    return this.listTrustedHostKeys()
   }
 
   /**

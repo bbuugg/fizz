@@ -392,7 +392,9 @@ export async function addWorktree(opts: {
    * 两条路写出来的**内容是一样的**（都是 `gitdir: ../../../.git/worktrees/<id>`），
    * 所以容器里的行为不会因为走哪条而不同。
    */
-  const useGitRelative = await supportsRelativeWorktrees()
+  // 自定义目录可能在另一个 Windows 盘符上，此时沿用 Git 的绝对指针。
+  const sameVolume = !isAbsolute(relative(opts.worktreePath, opts.repoPath))
+  const useGitRelative = sameVolume && await supportsRelativeWorktrees()
   await gitOrThrow(
     [
       'worktree',
@@ -408,7 +410,7 @@ export async function addWorktree(opts: {
   if (useGitRelative) {
     // 指针已经相对了，扩展留着只会让容器里的旧 git 罢工
     await clearRelativeWorktreesExtension(opts.repoPath)
-  } else {
+  } else if (sameVolume) {
     await relativizeGitFile(opts.worktreePath)
   }
   return { baseRef, fellBack }

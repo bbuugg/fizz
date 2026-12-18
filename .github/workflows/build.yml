@@ -51,14 +51,15 @@ jobs:
           node-version: 22
           cache: npm
 
-      # 依赖带原生模块（node-pty / cpu-features / ssh2），用 npm ci 依据 lockfile 安装，
-      # 安装脚本会拉取各平台的 N-API 预编译二进制（无需 node-gyp 现场编译）
+      # 依赖带原生模块（node-pty / cpu-features / ssh2），用 npm ci 依据 lockfile 安装；
+      # 其中 ssh2 / cpu-features 按 Node ABI 编译，不能装进 Electron（打包配置已排除它们的
+      # 原生产物，走 ssh2 的纯 JS 回退），node-pty 用 N-API 的对应平台产物。
       - name: Install dependencies
         run: npm ci
 
       # Electron 44 起取消了 postinstall（改为惰性下载），而 `apps/desktop` 的 electronDist
       # 指向 `<仓库根>/node_modules/electron/dist` —— 这里显式跑一次（已装则秒过）；
-      # 再重建 node-pty，确保原生模块与本平台的 Electron ABI 对齐。
+      # 再重建 node-pty，保证 Linux 上编出 build/Release/pty.node（mac / Windows 直接用 prebuilds）。
       - name: Ensure Electron binary & native prebuilds
         run: |
           node node_modules/electron/install.js

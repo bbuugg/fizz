@@ -83,6 +83,8 @@ export interface AppContextValue {
   toggleSideTab: (key: SideTabKey) => void
   /** 挂出并切到某个面板标签（不收起）—— 「关掉一个终端后切到下一个」这类场景用 */
   showSideTab: (key: PanelTabKey) => void
+  /** 打开或聚焦最近一颗浏览器标签（没有就建一颗占位标签）；不做「收起」 */
+  openBrowserTab: () => void
   /** 关掉标签（内容卸载）：正看着它就切到别的标签，一个都不剩才收起面板 */
   closeSideTab: (key: PanelTabKey) => void
   /**
@@ -129,6 +131,8 @@ export interface AppContextValue {
   patchPanelOf: (key: string, fn: (base: PanelSession) => PanelSession | null) => void
   /** 挂出并切到指定标签的某个面板标签 */
   showSideTabOf: (key: string, tabKey: PanelTabKey) => void
+  /** 打开或聚焦指定标签的最近一颗浏览器标签（没有就建一颗占位标签） */
+  openBrowserTabOf: (key: string | null) => void
   /** 指定标签的「文件 / 源码管理」按钮语义：正看着就收起，否则挂出并切过去 */
   toggleSideTabOf: (key: string, tabKey: SideTabKey) => void
   /** 收起指定标签的面板（一个标签都不关） */
@@ -151,14 +155,19 @@ export interface AppContextValue {
   openTerminalTabOf: (
     key: string,
     shellId?: string | null,
-    container?: { workspaceId: string; shell?: string }
+    container?: { workspaceId: string; shell?: string },
+    agentId?: string
   ) => string | null
   /** 指定标签的顶栏「终端」主按钮语义 */
   toggleTerminalPanelOf: (key: string) => void
   /** 打开一个文件标签（同 path 复用、只激活不重读）；返回标签 key */
   openFileTabOf: (key: string, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }) => string | null
+  /** 新建一颗尚未落盘的临时文件草稿标签（可选默认保存目录）；返回标签 key */
+  openDraftFileTabOf: (key: string, options?: { name?: string; dir?: string }) => string | null
+  /** 草稿保存成功后把它落成真实文件标签（目标已开着则合并到已有标签） */
+  commitDraftFileTabOf: (key: string, tabKey: string, path: string, content: string) => void
   /** 打开一个 git diff 标签（工作区 / 暂存） */
-  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean, openPath?: string) => string | null
+  openDiffTabOf: (key: string, path: string, staged: boolean, deleted: boolean, openPath?: string, repo?: string) => string | null
   /** 打开一个历史提交的 diff 标签（只读快照） */
   openCommitDiffTabOf: (key: string, path: string, commit: { hash: string; short: string; label: string }, hunks: unknown[], openPath?: string) => string | null
   /** 就地改一颗文件标签的内容 / 视图状态 */
@@ -214,6 +223,7 @@ export type ConversationPanelContextValue = Pick<
   | 'panelOf'
   | 'patchPanelOf'
   | 'showSideTabOf'
+  | 'openBrowserTabOf'
   | 'toggleSideTabOf'
   | 'closeSideTabOf'
   | 'collapseSidePanelOf'
@@ -222,6 +232,8 @@ export type ConversationPanelContextValue = Pick<
   | 'openTerminalTabOf'
   | 'toggleTerminalPanelOf'
   | 'openFileTabOf'
+  | 'openDraftFileTabOf'
+  | 'commitDraftFileTabOf'
   | 'openDiffTabOf'
   | 'openCommitDiffTabOf'
   | 'patchFileTabOf'

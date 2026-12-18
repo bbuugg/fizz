@@ -103,10 +103,10 @@ export default defineConfig({
       '@fizz/agent-kit/shell': resolve(REPO_ROOT, 'packages/agent-kit/src/shell'),
       '@fizz/agent-kit': resolve(REPO_ROOT, 'packages/agent-kit/src/index.ts'),
 
-      // 无业务原语（逐条展开）。`@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成手机版的
+      // 手机专属 UI 副本（逐条展开）。`@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成手机版的
       // **底部抽屉**，与手机版逐字一致（见 `apps/mobile/vite.config.ts` 里那段长注释）
-      ...withMobileModals(moduleAliases('../../packages/ui/src', '@fizz/ui')),
-      '@fizz/ui': resolve(REPO_ROOT, 'packages/ui/src/index.ts'),
+      ...withMobileModals(moduleAliases('../mobile/src/ui', '@fizz/ui')),
+      '@fizz/ui': resolve(MOBILE_ROOT, 'src/ui/index.ts'),
 
       // 客户端能力层（API + 宿主契约 + 浏览器兜底）
       ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),

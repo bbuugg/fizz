@@ -231,7 +231,7 @@ export function SettingsPage({
   /** 退出：先收掉设置页，再走宿主的断开（ConnectGate 会接管登录） */
   const handleExit = (): void => {
     close()
-    app.disconnect()
+    app.logout()
   }
 
   /**

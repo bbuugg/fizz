@@ -64,8 +64,10 @@ import {
   type SubagentId,
   type SubagentImageSources
 } from './subagents'
+import type { AgentTaskBridge } from './task-bridge'
 import { runEngine } from './engine'
 import { resolveModel } from './resolve-model'
+import { agentLog } from './log'
 import { isEmptyStreamOutputError, isRetryableNetworkError, retryDelayMs, sleepWithSignal } from './retry'
 import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/agent-api'
 import {
@@ -86,6 +88,7 @@ import type {
 } from '@fizz/plugin'
 import type {
   AgentChatMessage,
+  HistoryReceipt,
   AgentConfirmInput,
   AgentStreamEvent,
   AgentWorkspace,
@@ -99,7 +102,8 @@ import type {
   TurnUsage
 } from '@fizz/contracts/types'
 import type { SkillInfo } from '@fizz/skills'
-import { historyEvidence } from '@fizz/tools'
+import { historyEvidence, type AdoptCommandRequest } from '@fizz/tools'
+import { historyTools } from '@fizz/mcp/history'
 
 // 这两个形状下沉到了 contracts（@fizz/acp 的 acp.ts 也要用），这里转出保持原公开 API 不变
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
@@ -107,6 +111,8 @@ export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
 export interface RunAgentOptions {
   /** 同会话完整原文，只供证据回溯；模型请求仍使用 history。 */
   evidenceHistory?: AgentChatMessage[]
+  /** 仅由会话宿主开启，独立助手、定时任务不默认获得回溯工具。 */
+  historyMcp?: boolean
   /**
    * 这一轮的作用域：绑定工作区的会话，或跨项目的全局会话（助手）。
    *
@@ -170,6 +176,18 @@ export interface RunAgentOptions {
    */
   commandStops?: Map<string, () => void>
   /**
+   * 单条命令 / 子智能体转后台控制表（toolCallId → detach()）。server 挂在 run 上，
+   * `POST /api/chat/command/detach` 命中它。不传 = 没有转后台能力。
+   */
+  commandDetaches?: Map<string, () => Promise<{ id: string } | null>>
+  /**
+   * 本地工作区前台命令超时 / 手动转后台时的进程接管通道（见 `@fizz/tools` 的
+   * `onAdoptCommand`）。server 注入：把仍在跑的进程登记成后台任务；不传 = 超时即杀。
+   */
+  onAdoptCommand?: (req: AdoptCommandRequest) => Promise<{ id: string }>
+  /** 统一任务桥接：子智能体 + 后台命令共用任务登记表与 `task_*` 工具族 */
+  taskBridge?: AgentTaskBridge
+  /**
     * 后台命令登记：`run_command` 带 `runInBackground` 时调它，拿到任务 id。
    *
    * 由 server 注入（它持有任务登记表，也知道这条命令属于哪个会话）；不传 = 不提供
@@ -179,6 +197,8 @@ export interface RunAgentOptions {
     command: string
     cwd: string
     title: string
+    /** 发起这条命令的工具调用 id（宿主可用作后台任务 id，与子智能体一致） */
+    toolCallId?: string
     /** 本次该用的沙箱档（含提权结果）；不传 = 调用方按自己的偏好解析 */
     sandboxMode?: SandboxMode
   }) => Promise<{ id: string }>
@@ -506,7 +526,7 @@ const INPUT_DELTA_FLUSH_MS = 60
  * 这一轮「在哪儿干活」的身份。
  *
  * - `workspace`：绑定某个工作区的会话（Agent / 子智能体 / 定时任务会话）；
- * - `global`：跨项目的全局会话（项目管理助手 / 终端助手）—— 没有工作区根，
+ * - `global`：跨项目的全局会话（终端助手）—— 没有工作区根，
  *   不该为了复用运行时去伪造一个 `path: ''` 的工作区对象。
  */
 export type AgentScope =
@@ -568,11 +588,19 @@ export interface AgentAssemblyDeps {
   onEvent?: (event: AgentStreamEvent) => void
   /** 命令停止表（见 RunAgentOptions.commandStops） */
   commandStops?: Map<string, () => void>
+  /** 转后台控制表（见 RunAgentOptions.commandDetaches） */
+  commandDetaches?: Map<string, () => Promise<{ id: string } | null>>
+  /** 前台命令转后台接管（见 RunAgentOptions.onAdoptCommand） */
+  onAdoptCommand?: (req: AdoptCommandRequest) => Promise<{ id: string }>
+  /** 统一任务桥接（见 RunAgentOptions.taskBridge） */
+  taskBridge?: AgentTaskBridge
   /** 后台命令登记（见 RunAgentOptions.onBackgroundCommand） */
   onBackgroundCommand?: (req: {
     command: string
     cwd: string
     title: string
+    /** 发起这条命令的工具调用 id（宿主可用作后台任务 id，与子智能体一致） */
+    toolCallId?: string
     /** 本次该用的沙箱档（含提权结果）；不传 = 调用方按自己的偏好解析 */
     sandboxMode?: SandboxMode
   }) => Promise<{ id: string }>
@@ -583,11 +611,12 @@ export interface AgentAssemblyDeps {
   extraPrompt?: string
   /**
    * 当前会话的证据源（压缩前的原文 + 本轮已发生的工具过程）：装配期挂成 `ctx.conversation`，
-   * 供 `plugins/conversation-history` 的 `history_search` / `history_read` 使用。
+   * 和内置 MCP 的 read_handoff_history 共用同一个来源。
    *
    * 只有 `runAgent` 拿得到（`liveEvidence` 就在它手里），所以装配函数不必填它。
    */
   evidence?: () => readonly ConversationEvidence[]
+  historyUsage?: HistoryReceipt
   /**
    * 本轮的工具步数预算。宿主执行硬限制，临近上限的提示由时间感知插件在步骤边界注入，
    * 不再往系统提示词里追加预算正文。
@@ -657,15 +686,27 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
         ...(deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {}),
         // 单条命令停止 + 实时输出：三个回调成组注入（缺 commandStops = 都不注入）
         ...(deps.workspaceBackend ? { backend: deps.workspaceBackend } : {}),
-        ...(deps.commandStops
+        ...(deps.commandStops || deps.commandDetaches
           ? {
-              onCommandStart: (id: string, stop: () => void) => deps.commandStops!.set(id, stop),
-              onCommandEnd: (id: string) => deps.commandStops!.delete(id),
+              onCommandStart: (
+                id: string,
+                stop: () => void,
+                detach?: () => Promise<{ id: string } | null>
+              ) => {
+                deps.commandStops?.set(id, stop)
+                if (detach) deps.commandDetaches?.set(id, detach)
+              },
+              onCommandEnd: (id: string) => {
+                deps.commandStops?.delete(id)
+                deps.commandDetaches?.delete(id)
+              },
               // 实时输出**直出**：不经 emitEvent 的 pendingDelta（那是入参增量的收口逻辑）
               onCommandOutput: (id: string, stream: 'stdout' | 'stderr', delta: string) =>
                 deps.onEvent?.({ type: 'tool-output-delta', toolCallId: id, stream, delta })
             }
           : {}),
+        // 前台命令转后台接管：不传 = 超时即杀、无手动转后台
+        ...(deps.onAdoptCommand ? { onAdoptCommand: deps.onAdoptCommand } : {}),
         // 后台执行通道：不传就没有 runInBackground（工具会如实回绝）
         ...(deps.onBackgroundCommand ? { onBackgroundCommand: deps.onBackgroundCommand } : {}),
         skills: deps.skills ?? []
@@ -736,9 +777,13 @@ async function mountAssembly(
     // 界面语言：插件生成的提示词段落（项目规则说明等）要跟界面走。插件不能 import
     // `@fizz/i18n`（jiti 现场跑源码，打包后解析不到），所以由宿主交过来，见 LocaleService。
     ctx.set('locale', new LocaleService(ctx, getLanguage() === 'en' ? 'en' : 'zh'))
-    // 会话证据源：压缩后「找回原文」的那两个工具（plugins/conversation-history）靠它。
-    // 只有引擎拿得到（历史快照 + 本轮 liveEvidence），所以在这里挂成服务。
-    if (deps.evidence) ctx.set('conversation', new ConversationService(ctx, deps.evidence))
+    // 保留第三方插件的会话服务。进程内直接挂同一组只读 MCP 工具，以便读取本轮刚完成的调用。
+    if (deps.evidence) {
+      ctx.set('conversation', new ConversationService(ctx, deps.evidence))
+      if (deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
+        origin: 'builtin', source: 'fizz-history', priority: 1
+      })
+    }
 
     // **逐个 try/catch**：一个插件挂载失败不该拖垮整轮对话（与 loadPlugins 的取舍一致）。
     // 典型失败：注册的工具形状不对（缺 execute）、与内置工具同名并列最高 priority。
@@ -747,7 +792,7 @@ async function mountAssembly(
         ctx.plugin(mounted.plugin, mounted.config)
       } catch (err) {
         const name = (mounted.plugin as { name?: string } | null)?.name ?? '匿名插件'
-        console.warn(`[agent] 插件挂载失败，本轮跳过：${name}`, err)
+        agentLog('warn', `[agent] 插件挂载失败，本轮跳过：${name}`, err)
       }
     }
 
@@ -782,7 +827,7 @@ async function mountAssembly(
     try {
       await ctx.dispose()
     } catch (disposeErr) {
-      console.error('[agent] 装配失败后卸载 context 出错：', disposeErr)
+      agentLog('error', '[agent] 装配失败后卸载 context 出错：', disposeErr)
     }
     throw err
   }
@@ -867,7 +912,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       watchdogFired =
         `Subagent "${label}" made no progress for ${seconds} seconds; this turn was aborted. ` +
         'You can retry. If this happens often, assign the subagent a faster model in Settings → Subagents.'
-      console.error('[subagent] ' + watchdogFired)
+      agentLog('error', '[subagent] ' + watchdogFired)
       // 子 run 没有单独的取消句柄，只能中止整轮；这是有意取舍：
       // 宁可给一句明确错误，也不让父 agent 无限等一个已经卡死的子智能体。
       runAbort.abort(new Error(watchdogFired))
@@ -1002,10 +1047,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   /**
    * 本次尝试建的派活工具集的收尾函数（父轮走到尽头 / 重试换一份之前调用）。
    *
-   * 派活是非阻塞的（`agent-<id>` 起完子 run 立刻返回 taskId），所以「本轮结束」这件事
-   * 必须主动做：还在后台跑的子智能体没人领结论了，不掐会继续烧 token，`subagent-end`
-   * 还会发往一个已经关掉的事件通道，派活卡在界面上永远转圈。每次 attempt 重建工具集时
-   * 覆盖这一格（旧的必然已经在上一 attempt 的出口 settle 过）。
+   * 默认前台子智能体由工具调用自身等待/中止；显式后台子智能体已移交任务表并存活过本轮。
+   * 这一格保留为幂等空操作，兼容装配层统一调用。
    */
   let settleDelegations: (() => Promise<void>) | null = null
   /** 上一次下发入参增量的时刻（节流的时间基准） */
@@ -1058,13 +1101,16 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     opts.signal?.removeEventListener('abort', forwardAbort)
     if (stats.hookErrors.length > 0) {
       const detail = stats.hookErrors.map((e) => '  ' + e.where + ': ' + e.message).join('\n')
-      console.error('[subagent] delegation 钩子出错 ' + stats.hookErrors.length + ' 处（派活可能行为异常）:\n' + detail)
+      agentLog(
+        'error',
+        '[subagent] delegation 钩子出错 ' + stats.hookErrors.length + ' 处（派活可能行为异常）:\n' + detail
+      )
     }
     if (Object.keys(stats.subagents).length > 0) {
       const lines = Object.entries(stats.subagents)
         .map(([id, s]) => id + ' ' + s.calls + ' 次共 ' + s.totalTokens + ' tok')
         .join('，')
-      console.error('[subagent] 派活汇总：' + lines)
+      agentLog('info', '[subagent] 派活汇总：' + lines)
     }
     // 一轮收尾：先广播 `turn:finish`（插件据此记账 / 落状态），再卸载本轮的 context。
     // 顺序不能反 —— 卸载会把监听器一起摘掉，之后就没人收得到这个事件了。
@@ -1075,12 +1121,12 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         ...(usage ? { usage } : {})
       } satisfies TurnFinishPayload)
     } catch (err) {
-      console.error('[plugin] turn:finish 钩子出错：', err)
+      agentLog('error', '[plugin] turn:finish 钩子出错：', err)
     }
     try {
       await agentSetup.ctx.dispose()
     } catch (err) {
-      console.error('[plugin] 本轮 context 卸载失败：', err)
+      agentLog('error', '[plugin] 本轮 context 卸载失败：', err)
     }
     return {
       finishReason,
@@ -1098,6 +1144,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * / `tool-result` 之前，否则前端会把「已经收口的 input」又用旧增量盖回去。
    * finish / error / retry 同样走这里，所以不存在「攒着没发出去」的尾巴。
    */
+  const historyUsage: HistoryReceipt | undefined = opts.historyMcp ? {
+    scope: 'builtin', status: 'used', queries: 0, characters: 0, sources: [],
+  } : undefined
   const liveEvidence: AgentChatMessage = {
     id: `live-${turnId}`, role: 'assistant', createdAt: Date.now(), parts: []
   }
@@ -1141,7 +1190,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     }
     if (event.type !== 'tool-call-delta') {
       flushDelta()
-      opts.onEvent?.(event)
+      opts.onEvent?.(event.type === 'finish' && historyUsage?.queries ? { ...event, historyReceipt: historyUsage } : event)
       return
     }
     // 换了工具：上一个的尾巴先结掉（不同 id 的增量不能拼在一起）
@@ -1208,12 +1257,15 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         }
       : {}),
     ...(opts.commandStops ? { commandStops: opts.commandStops } : {}),
+    ...(opts.commandDetaches ? { commandDetaches: opts.commandDetaches } : {}),
+    ...(opts.onAdoptCommand ? { onAdoptCommand: opts.onAdoptCommand } : {}),
+    ...(opts.taskBridge ? { taskBridge: opts.taskBridge } : {}),
     ...(opts.onBackgroundCommand ? { onBackgroundCommand: opts.onBackgroundCommand } : {}),
     onEvent: (event) => emitEvent(event),
     ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
     ...(opts.plugins ? { plugins: opts.plugins } : {}),
     ...(opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {}),
-    // 证据源只给插件用（`ctx.conversation`）：摊平留给宿主做，插件拿到的就是可按 id 找回的条目。
+    historyUsage,
     evidence: () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence]),
     // 预算只报**总量**：续跑时本次尝试的剩余会变，那部分由边界提醒现算（见 onStepBoundary）
     maxSteps: opts.maxSteps ?? MAX_STEPS
@@ -1453,8 +1505,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
        * （见 `subagents.ts`）。不启用时是空对象 —— 与没有这个能力时逐字节一致。
        */
       const delegation =
-        subagentCaps?.ids.length && modelSettings.toolCall
-          ? buildDelegationTools(subagentCaps.ids, {
+        modelSettings.toolCall &&
+        ((subagentCaps?.ids.length ?? 0) > 0 || Boolean(opts.taskBridge))
+          ? buildDelegationTools(subagentCaps?.ids ?? [], {
               workspacePath: workspace.path,
               workspaceName: workspace.name,
               ...(opts.workspaceBackend ? { backend: opts.workspaceBackend } : {}),
@@ -1465,23 +1518,23 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
               ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
               ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
               ...(opts.skills ? { skills: opts.skills } : {}),
-              ...(subagentCaps.model
-                ? { subagentModel: withModelApiStyle(subagentCaps.model) }
+              ...(subagentCaps?.model
+                ? { subagentModel: withModelApiStyle(subagentCaps?.model) }
                 : {}),
-              ...(subagentCaps.maxSteps ? { maxSteps: subagentCaps.maxSteps } : {}),
-              ...(subagentCaps.defs ? { definitions: subagentCaps.defs } : {}),
-              ...(subagentCaps.overrides ? { overrides: subagentCaps.overrides } : {}),
-              ...(subagentCaps.perIdModels
+              ...(subagentCaps?.maxSteps ? { maxSteps: subagentCaps?.maxSteps } : {}),
+              ...(subagentCaps?.defs ? { definitions: subagentCaps?.defs } : {}),
+              ...(subagentCaps?.overrides ? { overrides: subagentCaps?.overrides } : {}),
+              ...(subagentCaps?.perIdModels
                 ? {
                     perIdModels: Object.fromEntries(
-                      Object.entries(subagentCaps.perIdModels).map(([id, config]) => [
+                      Object.entries(subagentCaps?.perIdModels).map(([id, config]) => [
                         id,
                         withModelApiStyle(config)
                       ])
                     )
                   }
                 : {}),
-              ...(subagentCaps.images ? { images: subagentCaps.images } : {}),
+              ...(subagentCaps?.images ? { images: subagentCaps?.images } : {}),
               // 待办清单来自插件；父轮没有就不给子智能体（见 subagents.ts 的 todowrite 说明）
               ...(agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {}),
               /**
@@ -1511,6 +1564,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
                * 同一个 `POST /api/chat/command/stop` —— 停一个子智能体不必废掉整轮。
                */
               ...(opts.commandStops ? { commandStops: opts.commandStops } : {}),
+              ...(opts.commandDetaches ? { commandDetaches: opts.commandDetaches } : {}),
+              ...(opts.onAdoptCommand ? { onAdoptCommand: opts.onAdoptCommand } : {}),
+              ...(opts.onBackgroundCommand ? { onBackgroundCommand: opts.onBackgroundCommand } : {}),
+              ...(opts.taskBridge ? { taskBridge: opts.taskBridge } : {}),
               stats
             })
           : null
@@ -1716,7 +1773,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
             // 插话会与完整历史一起进入下一次请求，历史已发过的同 URL 附件不再重复内联。
             omitCounted: true
           })
-          // 形状由 `attachmentParts` 统一产出（ImagePart / FilePart），这里只负责拼成一条消息
+          // 形状由 `attachmentParts` 统一产出（FilePart），这里只负责拼成一条消息
           const steerContent: unknown[] = [...steerAttachments.parts]
           for (const note of steerAttachments.notes) {
             steerContent.push({ type: 'text', text: note })
@@ -1848,9 +1905,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           }
         }
         /**
-         * 派活工具的 tool-result 现在只是「已派出」的句柄（子智能体还在后台跑），**不能**
-         * 在这里摘掉 —— 摘了就没人盯它了，卡住的子智能体会一直挂着。真正的收工信号是
-         * `subagent-end`（在 emit 包装里注销）。
+         * 前台派活的 tool-result 在子 run 结束后才到，后台派活的 tool-result 是立即句柄。
+         * 这里都不能提前摘除 watchdog 登记：真正的收工信号是 `subagent-end`（在 emit 包装里注销）。
          */
         if (
           event.type === 'tool-result' &&

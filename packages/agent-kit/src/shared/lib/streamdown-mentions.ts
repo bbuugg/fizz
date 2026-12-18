@@ -1,24 +1,22 @@
 /**
- * rehype 插件：把正文里的**点名链接**（`[Tag.php](./src/api/Tag.php)`）与历史消息里的
- * `@相对路径` 变成可点的文件 chip。
+ * rehype 插件：把正文里的**点名链接**（`[Tag.php](./src/api/Tag.php)`）变成可点的文件 chip。
  *
  * 单独成文件（不放在 `streamdown.ts` 里）：那份要引 Streamdown / 代码高亮 / 主题那一大串
  * 浏览器侧依赖，而这里**只做 hast 变换** —— 拆开之后能在 node 环境直接单测（见同名
  * `.test.ts`），插件的行为（认哪段、跳过哪些子树、切完能否还原原文）才有东西钉住。
  *
- * 为什么在 rehype 阶段改、而不是先改 markdown 文本：切的是**文本节点**，代码块里的
- * `@foo@bar` 天然不受影响，也不会把 `@scope/pkg` 之类的正文写坏。
+ * 只认**链接形态**：输入框里真正选中的文件点名写出去就是这种链接（见 `composer-doc.ts`
+ * 的 `mentionLinkOf`），判据是 `label === basename(路径)` 且地址以 `./` / `/` 开头。
  *
- * ⚠️ 文本形态（`@相对路径`）是**历史消息的兼容分支**：它只能靠正则猜「哪段像文件」，
- * 误判是设计使然（用户报过「@ 后面跟任何内容都被解析成文件引用」）。输入框现在写出去的
- * 是链接形态（见 `composer-doc.ts`），新消息一律走 `mentionChipOfLink` 的精确判据。
+ * ⚠️ **不猜正文里的 `@路径` 文本**：手打 `@` 却没在补全里选中文件时，那段只是普通文字；
+ * 用正则去猜「哪段像文件」会把用户随手写的 `@src/x.ts` / `@Foo.md` 变成点不开的假点名
+ * （老消息里的 `@路径` 也按普通文字展示，不再转 chip）。
  *
  * 注入的是自定义标签 `mention-chip`：`components` 里同名的渲染器负责画成 chip，
  * `path` / `source` 原样传成同名 props。子节点保留可读的点名文本，所以选中复制拿到的
  * 仍是 `@相对路径`，不因渲染丢信息。
  */
 import { mentionPathOfLink } from '@fizz/agent-kit/shared/lib/composer-doc'
-import { mentionRuns } from '@fizz/agent-kit/shared/lib/file-mentions'
 
 /** hast 节点的最小形状（只声明这里用到的字段，免得把 hast 类型拖进依赖） */
 interface HastNode {
@@ -59,27 +57,6 @@ export function mentionChipOfLink(node: HastNode): HastNode | null {
   }
 }
 
-/** 一段纯文本 → 文字节点与 `mention-chip` 元素的序列（没有点名就是原样一段） */
-export function mentionChipsOf(text: string): HastNode[] {
-  const runs = mentionRuns(text)
-  if (runs.length === 0) return [{ type: 'text', value: text }]
-  const output: HastNode[] = []
-  let cursor = 0
-  for (const run of runs) {
-    if (run.start > cursor) output.push({ type: 'text', value: text.slice(cursor, run.start) })
-    output.push({
-      type: 'element',
-      tagName: 'mention-chip',
-      // 属性名直接给 `path` / `source`：自定义元素上原样透传成同名的 React prop
-      properties: { path: run.path, source: run.source },
-      children: [{ type: 'text', value: run.source }]
-    })
-    cursor = run.end
-  }
-  if (cursor < text.length) output.push({ type: 'text', value: text.slice(cursor) })
-  return output
-}
-
 /** rehype 插件本体：就地改 children（与 `groupMarkdownImages` 同一个写法） */
 export function mentionChipsPlugin() {
   return (tree: HastNode) => {
@@ -87,12 +64,8 @@ export function mentionChipsPlugin() {
       if (!node.children) return
       const output: HastNode[] = []
       for (const child of node.children) {
-        if (child.type === 'text' && child.value && child.value.includes('@')) {
-          output.push(...mentionChipsOf(child.value))
-          continue
-        }
         if (child.type === 'element' && child.tagName === 'a') {
-          // 链接形态是**主路**（输入框只写这种）；认不出就是普通链接，原样留着
+          // 链接形态是唯一入口；认不出就是普通链接，原样留着
           output.push(mentionChipOfLink(child) ?? child)
           continue
         }

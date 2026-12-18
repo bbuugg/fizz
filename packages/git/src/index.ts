@@ -7,8 +7,11 @@
  *   它必须保持零依赖：容器 / 独立 runner（打进镜像单跑）要能单独引它，不能拖进包里其它依赖。
  */
 export * from './types'
+export * from './workbench-types'
+export * from './workbench'
 export * from './git-panel'
 export * from './change-stats'
+export * from './staged-context'
 
 /*
  * worktree.ts 里也有个 `git()`（execFile 零依赖版，`(args, options)` 签名），与 git-panel.ts

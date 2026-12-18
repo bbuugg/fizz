@@ -3,7 +3,8 @@
  * GET /api/workspaces/:id/git/log?limit=30&skip=0
  */
 import { domain } from '@/lib/server/state'
-import { gitExecFor, notRepoMessage, workspaceRepoRoot } from '@/lib/workspace-repo'
+import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
+import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
 import { gitLog, type GitLogResult } from '@fizz/git'
 
@@ -15,7 +16,7 @@ export async function GET(
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
   const exec = gitExecFor(workspace)
-  const root = await workspaceRepoRoot(workspace, exec)
+  const root = await selectedRoot(workspace, request)
   if (!root) return jsonError(400, notRepoMessage(workspace))
 
   const url = new URL(request.url)
@@ -30,4 +31,3 @@ export async function GET(
   const commits = await gitLog(root, limit, exec, skip)
   return Response.json({ commits } satisfies GitLogResult)
 }
-

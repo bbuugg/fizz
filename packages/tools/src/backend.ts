@@ -350,6 +350,10 @@ export function createLocalBackend(root: string): WorkspaceBackend {
 
     async writeFile(p, data, opts) {
       if (opts?.createParents !== false) await fs.mkdir(dirname(p), { recursive: true })
+      if (opts?.exclusive) {
+        await fs.writeFile(p, data, { flag: 'wx' })
+        return
+      }
       if (!opts?.atomic) {
         await fs.writeFile(p, data)
         return

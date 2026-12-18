@@ -8,7 +8,7 @@ import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/
 
 const STORAGE_KEY = ['fizz', 'chat', 'messageDisplay', 'v1'].join('.')
 
-export type GroupAutoCollapse = 'never' | 'turn-end'
+export type GroupAutoCollapse = 'never' | 'turn-end' | 'text-output'
 export type ToolAutoCollapse = 'never' | 'tool-end' | 'turn-end'
 export type ReasoningAutoCollapse = 'never' | 'reasoning-end' | 'turn-end'
 
@@ -55,11 +55,13 @@ export function normalizeMessageDisplayPrefs(value: unknown): MessageDisplayPref
           ? group.defaultOpen
           : DEFAULT_MESSAGE_DISPLAY_PREFS.group.defaultOpen,
       autoCollapse:
-        group.autoCollapse === 'turn-end'
-          ? 'turn-end'
-          : group.autoCollapse === 'never'
-            ? 'never'
-            : DEFAULT_MESSAGE_DISPLAY_PREFS.group.autoCollapse
+        group.autoCollapse === 'text-output'
+          ? 'text-output'
+          : group.autoCollapse === 'turn-end'
+            ? 'turn-end'
+            : group.autoCollapse === 'never'
+              ? 'never'
+              : DEFAULT_MESSAGE_DISPLAY_PREFS.group.autoCollapse
     },
     tool: {
       defaultOpen:
@@ -90,13 +92,26 @@ export function normalizeMessageDisplayPrefs(value: unknown): MessageDisplayPref
 
 export function resolveInitialFoldOpen(
   defaultOpen: boolean,
-  autoCollapse: 'never' | 'item-end' | 'turn-end',
-  status: { itemDone: boolean; turnDone: boolean }
+  autoCollapse: 'never' | 'item-end' | 'turn-end' | 'text-output',
+  status: { itemDone: boolean; turnDone: boolean; textOutputReached?: boolean }
 ): boolean {
   if (!defaultOpen) return false
   if (autoCollapse === 'turn-end' && status.turnDone) return false
   if (autoCollapse === 'item-end' && status.itemDone) return false
+  if (autoCollapse === 'text-output' && status.textOutputReached) return false
   return true
+}
+
+export function shouldAutoCollapseGroup(
+  autoCollapse: GroupAutoCollapse,
+  previous: { turnDone: boolean; textOutputReached: boolean },
+  current: { turnDone: boolean; textOutputReached: boolean }
+): boolean {
+  if (autoCollapse === 'turn-end') return !previous.turnDone && current.turnDone
+  if (autoCollapse === 'text-output') {
+    return !previous.textOutputReached && current.textOutputReached
+  }
+  return false
 }
 
 export function resolveMessageDisplayPreset(prefs: MessageDisplayPrefs): MessageDisplayPreset {

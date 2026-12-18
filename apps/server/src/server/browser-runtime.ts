@@ -19,6 +19,7 @@ import {
   browserProfileUsage,
   browserRuntimeInfo,
   browserSessions,
+  closeAllBrowserBridges,
   ensureChromiumReady,
   purgeAllBrowserProfiles,
   uninstallChromium
@@ -97,6 +98,8 @@ export async function uninstallBrowserRuntime(): Promise<BrowserRuntimeResult> {
   for (const sessionId of browserSessions.list()) {
     await browserSessions.close(sessionId, '内置浏览器已卸载').catch(() => {})
   }
+  // 没启动过浏览器的会话也可能留着 Playwright MCP 子进程
+  await closeAllBrowserBridges()
   await uninstallChromium()
   return browserRuntimeSnapshot()
 }

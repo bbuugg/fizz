@@ -10,11 +10,13 @@
  * - 请求期间目标固定，不随标签焦点变化；
  * - 作用域是 `terminal` —— 只有当前终端工具，**没有**项目管理工具。
  *
- * ## 入口进终端的**悬浮球**
+ * ## 入口进面板操作菜单
  *
- * 不自己绝对定位一颗按钮 —— 终端里已经有一颗可拖动的悬浮球（`TerminalFab`，点开是圆环），
- * 这里通过 `terminal-actions` 把「AI 终端助手」这一项**交给终端**排进圆环里。终端自己的
- * 「命令历史」也在同一圈，谁加入口都不会互相压住，也不再占终端顶部一条区域。
+ * 不自己绝对定位一颗按钮 —— 主区域终端标签（有 `tabKey`）的入口由 `TerminalPanel`
+ * 登记给标签条右端的面板操作菜单（`PanelActionsMenu`，见 `panel-actions.ts`），
+ * 这里通过 `terminal-actions` 把「AI 终端助手」这一项交给终端排进菜单的动作区。
+ * 终端自己的「命令历史」也在同一份菜单里，谁加入口都不会互相压住，也不再占终端顶部
+ * 一条区域（无标签 key 的侧栏 / 容器终端仍用 `TerminalFloatBar` 悬浮条）。
  *
  * ## 收起不卸载终端
  *
@@ -39,7 +41,7 @@
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { Sparkles } from 'lucide-react'
-import { AssistantPanel } from '@fizz/agent-kit/features/projects/AssistantPanel'
+import { AssistantPanel } from './AssistantPanel'
 import {
   TerminalActionsProvider,
   type TerminalAction
@@ -88,14 +90,14 @@ export function TerminalTabView({ tabKey, children }: { tabKey: string; children
       : Math.min(Math.max(userWidth, TERMINAL_ASSISTANT_MIN_WIDTH), maxWidth)
 
   /**
-   * 塞进终端悬浮球圆环里的那一项（「AI 终端助手」）。
+   * 塞进终端悬浮条里的那一项（「AI 终端助手」）。
    *
-    * 展开后不再显示 —— 收起动作由 aside 顶栏的收起按钮负责，
+   * 展开后不再显示 —— 收起动作由 aside 顶栏的收起按钮负责，
    * 同一个动作不摆两处（与 `SidebarTopBar` 那条注释同一条理由）。
    * 用 `useMemo` 定住数组引用：上下文值每次渲染都换新数组会让 `TerminalPanel` 里
-   * 那层 `fabActions` 的 memo 每帧失效。
+   * 那层 `floatActions` 的 memo 每帧失效。
    */
-  const fabActions = useMemo<TerminalAction[]>(
+  const floatActions = useMemo<TerminalAction[]>(
     () =>
       open
         ? []
@@ -114,7 +116,7 @@ export function TerminalTabView({ tabKey, children }: { tabKey: string; children
     <div ref={containerRef} className="relative flex h-full min-h-0 w-full">
       {/* 终端本体:必须常挂 —— 收起助手不能重建 PTY / xterm */}
       <div className="relative min-w-0 flex-1">
-        <TerminalActionsProvider value={fabActions}>{children}</TerminalActionsProvider>
+        <TerminalActionsProvider value={floatActions}>{children}</TerminalActionsProvider>
       </div>
 
       {/*

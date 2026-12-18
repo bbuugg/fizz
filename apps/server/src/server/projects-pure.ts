@@ -3,7 +3,7 @@
  * `lib/server/projects.ts` 与 `scripts/verify-projects.mts` 共用 ——
  * 判定逻辑只写一遍,验证才有意义。
  */
-import { resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 const WIN32_RESERVED = new Set([
   'con', 'prn', 'aux', 'nul',
@@ -23,27 +23,27 @@ export function invalidNameReason(name: string): string | null {
   return null
 }
 
-/**
- * `path` 是否在项目根目录之内(含根本身)。
- *
- * 归一化:先 `resolve`(吃掉 `..`、尾分隔符、相对路径),Windows 下再统一小写
- * (NTFS 大小写不敏感)。前缀相同但下一个字符不是分隔符的(`C:\p` vs `C:\p-x`)
- * 不算内 —— 这是「根外路径被误判成根内」的关键防线。
- */
-export function isInsideProjectsRoot(path: string, root: string): boolean {
-  const norm = (p: string): string => {
-    const r = resolve(p)
-    return process.platform === 'win32' ? r.toLowerCase() : r
-  }
-  const p = norm(path)
-  const base = norm(root)
-  if (p === base) return true
-  if (!p.startsWith(base)) return false
-  const ch = p[base.length]
-  return ch === '\\' || ch === '/'
+export function defaultWorktreeRoot(dataDir: string): string {
+  return resolve(dataDir, 'worktrees')
 }
 
-/** worktree 项目的目录容器(相对源项目目录;服务层与 routes 同用这一份) */
+export function validWorktreeRoot(path: unknown): path is string {
+  return typeof path === 'string' && !/[\x00-\x1f]/.test(path) &&
+    (!path.trim() || isAbsolute(path.trim()))
+}
+
+/** 项目 id 在重命名后不变，同名仓库不会冲突。 */
+export function projectWorktreeDir(dataDir: string, configured: string, id: string): string {
+  if (!validWorktreeRoot(configured) || !/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('无效的 worktree 目录或项目标识')
+  return join(configured.trim() || defaultWorktreeRoot(dataDir), id)
+}
+
+/** 只认源仓库登记的工作树，根目录变更后仍能通过项目 id 找回历史位置。 */
+export function matchesProjectTree(path: string, parent: { id: string; path: string }): boolean {
+  return basename(dirname(path)) === parent.id || worktreeIdentifierOf(path, parent.path) !== null
+}
+
+/** 旧版项目内目录 */
 export const WORKTREE_DIR = '.worktree'
 
 /**

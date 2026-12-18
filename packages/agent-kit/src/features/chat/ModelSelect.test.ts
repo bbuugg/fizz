@@ -17,7 +17,9 @@ vi.mock('@fizz/agent-kit/features/chat/ModelPicker', () => ({
     return props.footer ?? null
   },
 }))
-vi.mock('@fizz/agent-kit/features/chat/ReasoningEffortPanel', () => ({ ReasoningEffortPanel: () => null }))
+vi.mock('@fizz/agent-kit/features/chat/EffortSlider', () => ({
+  EffortSlider: ({ label }: { label: string }) => createElement('span', { role: 'slider' }, label),
+}))
 vi.mock('@fizz/agent-kit/features/chat/AcpOptionsPanel', () => ({ AcpOptionsPanel: () => null, acpOptionsState: vi.fn() }))
 vi.mock('@fizz/agent-kit/features/chat/ContextWindowSlider', () => ({
   ContextWindowSlider: (props: ComponentProps<typeof ContextWindowSlider>) => {
@@ -92,9 +94,14 @@ describe('工作区的模型选择范围', () => {
 })
 
 describe('模型选择面板的上下文窗口', () => {
+  it('外部 Agent 仍在回复时即可调整预选内置模型的两个滑块', () => {
+    const { html } = render({ streaming: true, activeConversationId: 'busy',
+      conversations: [{ id: 'busy', backend: 'acp', configId: 'old' }] as AgentApp['conversations'] })
+    expect(html).toMatch(/role="slider">思考强度.*本会话上下文窗口/s)
+  })
   it('草稿选好内置模型即可显示，沿用该草稿的值和保存入口', () => {
     const { app, html, slider } = render()
-    expect(html).toContain('本会话上下文窗口')
+    expect(html).toMatch(/role="slider">思考强度.*本会话上下文窗口/s)
     expect(slider).toMatchObject({ maximum: 512_000, value: 80_000 })
     slider?.onChange(48_000)
     expect(app.setContextWindow).toHaveBeenCalledWith(48_000)

@@ -3,7 +3,7 @@
  * 选择在当前工作区分叉或新建 worktree，统一标识校验、忙碌态及错误回显。
  *
  * - 「在当前工作区分叉」：新会话与原会话同在一个工作区，读写同一份代码；
- * - 「新建 worktree 并签出」：先在**源会话所属**项目下建 `<项目>/.worktree/<标识>`
+ * - 「新建 worktree 并签出」：先为源会话所属项目建工作树
  *   （目录即标识、分支 `worktree/<标识>`），新工作区登记成 worktree 项目后再把新会话挂进去。
  *   标识必填（与服务端同一把正则校验），项目名选填。
  *
@@ -16,6 +16,7 @@
  * 而且它不会把下方按钮推开（内联区出现 / 消失会让整块内容跳一下）。
  */
 import { useState, type ReactNode } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { toast } from 'sonner'
 import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/agent-api'
 import { Button } from '@fizz/ui/button'
@@ -55,6 +56,7 @@ export function BranchTargetDialog({
   busyLabel: string
   onSubmit: (target: BranchTarget | undefined) => Promise<void>
 }) {
+  const tr = useT()
   const [mode, setMode] = useState<'workspace' | 'worktree'>('workspace')
   const [identifier, setIdentifier] = useState('')
   const [name, setName] = useState('')
@@ -132,7 +134,7 @@ export function BranchTargetDialog({
                 <div className="mt-2 space-y-2">
                   <div className="space-y-1">
                     <Label htmlFor="branch-worktree-identifier" className="text-xs">
-                      worktree 标识（目录 .worktree/标识，分支 worktree/标识）
+                      {tr('worktree 标识（分支 worktree/标识）')}
                     </Label>
                     <Input
                       variant="muted"

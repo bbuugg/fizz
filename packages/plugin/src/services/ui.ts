@@ -53,6 +53,13 @@ export interface UiSettingItem {
   /** 输入框占位提示（`string` / `number` 用） */
   placeholder?: string
   /**
+   * `type === 'number'` 的取值范围与整数约束：设置页失焦时与保存接口都会校验，
+   * 不合法当场报错，不等到插件运行时才炸（如任务预算非法）。
+   */
+  min?: number
+  max?: number
+  integer?: boolean
+  /**
    * 多行文本（仅 `type === 'string'`）：前端渲染成 textarea，回车是换行、失焦才提交。
    * 系统提示词 / 模板这类整段文本用它；普通短串（URL / token）不要开。
    */
@@ -490,6 +497,17 @@ export class UiService extends Service {
     }
     if (item.type === 'select' && (!Array.isArray(item.options) || item.options.length === 0)) {
       throw new Error(`设置项「${item.id}」是 select，但没有给 options`)
+    }
+    if (item.type === 'number') {
+      if (item.min !== undefined && !Number.isFinite(item.min)) {
+        throw new Error(`设置项「${item.id}」的 min 必须是有限数字`)
+      }
+      if (item.max !== undefined && !Number.isFinite(item.max)) {
+        throw new Error(`设置项「${item.id}」的 max 必须是有限数字`)
+      }
+      if (item.min !== undefined && item.max !== undefined && item.min > item.max) {
+        throw new Error(`设置项「${item.id}」的 min 不能大于 max`)
+      }
     }
     this._settings.set(item.id, item)
     return this.bind(() => {

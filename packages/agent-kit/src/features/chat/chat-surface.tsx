@@ -37,7 +37,6 @@ import { toast } from 'sonner'
 import {
   ChevronLeft,
   CircleHelp,
-  Loader2,
   MessageSquare,
   RotateCw,
   Unplug
@@ -54,10 +53,12 @@ import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
-  ConversationScrollButton,
   useConversation
 } from '@fizz/agent-kit/shared/ai-elements/conversation'
-import { Message, MessageContent } from '@fizz/agent-kit/shared/ai-elements/message'
+import { MessageScrollerItem } from '@fizz/ui/message-scroller'
+import { Message, MessageContent } from '@fizz/ui/message'
+import { Bubble, BubbleContent } from '@fizz/ui/bubble'
+import { EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
@@ -94,7 +95,9 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { shouldAutoReloadEmptyConversation } from './chat-surface-state'
 import { DeferredMessage } from '@fizz/agent-kit/shared/components/DeferredMessage'
 import type { MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
-import { modelTargetLabel } from './ModelPicker'
+import { modelTargetLabel, type ModelTarget } from './ModelPicker'
+import { MessageCheckpoint } from './MessageCheckpoint'
+import { useChatStatusToasts } from './use-chat-status-toasts'
 
 // ---------------------------------------------------------------------------
 // 消息列表
@@ -277,11 +280,6 @@ export interface MessageListProps {
    */
   contentClassName?: string
   /**
-   * 「在会话中查找」那条浮层要不要落在顶栏工具条下面（见 `ChatFind` 的 `belowHeader`）。
-   * 多标签端的 `ViewHeader` 浮在消息区顶部，查找条贴顶会盖住终端 / 快捷功能那排按钮。
-   */
-  findBelowHeader?: boolean
-  /**
    * 消息宽度铺满 `contentClassName` 的内缘，不再按 ai-elements 的默认 `max-w-[95%]` 收一档。
    *
    * 给没有消息目录横杠（`outline === false`）的窄面板用：那种面板里内容右缘并不存在
@@ -290,10 +288,8 @@ export interface MessageListProps {
    * 留给横杠列的余量。
    */
   fullWidthMessages?: boolean
-  /** 消息流**之前**的内容；临时状态提示请用 `overlay`，避免挤动消息。 */
+  /** 消息流**之前**的内容；临时状态提示统一走系统 toast，避免挤动消息。 */
   header?: ReactNode
-  /** 消息区顶部的悬浮提示；与删除 / 恢复进度纵向排列，不参与消息流布局。 */
-  overlay?: ReactNode
   /**
    * 历史装载失败：给了就整块替换消息流（调用方传自己的「错误 + 重试」组件）。
    * ⚠️ 必须与 `loading` 互斥判断：装载窗口里先上骨架，别闪错误。
@@ -307,7 +303,7 @@ export interface MessageListProps {
    * 正在删消息（「仅本条」/「本条及其后」/ 编辑重发里的那一步）。
    *
    * 删除完成后要整体回拉历史，中途再点别的消息（编辑 / 删除 / 签出）只会让两边的回拉
-   * 互相盖，所以这段窗口里**消息内容暂时不接收点击**（滚动照常）、顶部挂一条进度。
+   * 互相盖，所以这段窗口里**消息内容暂时不接收点击**（滚动照常）、toast 显示进度。
    * 用户报过「删的时候很慢、没有任何提示，还能继续点别的消息」。
    */
   deleting?: boolean
@@ -358,6 +354,10 @@ export interface MessageListProps {
    * 两者同时出现时优先显示重连（连接不通时重试提示没有意义）。
    */
   reconnectNotice?: { attempt: number } | null
+  /** 系统重连 toast 的快捷操作；消息底部仍保留连接状态，关闭 toast 不会丢失状态。 */
+  onReconnect?: (conversationId: string) => void | Promise<unknown>
+  /** 本面板是否当前可见：非活动标签（hidden）不显示全局状态 toast，切走时自动关掉自己那条 */
+  statusToastsActive?: boolean
   /**
    * 正在编辑重发的那条消息（null = 不在编辑）。该条消息加描边压暗，输入框上方同时显示
    * 「编辑消息」条 —— 两处一起才是完整标识：条上写着原文，消息上是它在哪。
@@ -408,10 +408,9 @@ export function MessageList({
   streaming,
   replaying = false,
   resetKey,
-  contentClassName = 'mx-auto w-full px-2 py-1 sm:px-6 max-w-3xl',
+  contentClassName = 'mx-auto w-full p-2 sm:px-6 max-w-3xl',
   fullWidthMessages = false,
   header,
-  overlay,
   error,
   loading = false,
   preparingSend = false,
@@ -425,13 +424,23 @@ export function MessageList({
   editingMessageId = null,
   retryNotice = null,
   reconnectNotice = null,
+  onReconnect,
+  statusToastsActive = true,
   onContinueMessage,
-  findBelowHeader = false,
   quoteJumpRef
 }: MessageListProps) {
   const tr = useT()
   const models = useAgentStore((s) => s.models)
   const acpAgents = useAgentStore((s) => s.acpAgents)
+  const targetLabel = (target: ModelTarget) => {
+    const label = modelTargetLabel(models, acpAgents, target, true)
+    // 外部模型清单可能尚未加载，仍显示这条消息实际记录的模型。
+    if (target.backend === 'acp' && target.modelId) {
+      const agent = acpAgents.find((a) => a.id === target.configId)
+      if (agent && !agent.models?.some((m) => m.value === target.modelId)) return `${agent.name} · ${target.modelId}`
+    }
+    return label ?? target.modelId ?? target.configId ?? (target.backend === 'acp' ? 'ACP' : tr('内置 Agent'))
+  }
   /**
    * 重拉这条会话（与标签右键的「刷新」同一个 action）。
    *
@@ -444,7 +453,7 @@ export function MessageList({
   const historyStart = useAgentStore((s) => conversationId ? s.slices[conversationId]?.historyStart ?? 0 : 0)
   const historyLoadingOlder = useAgentStore((s) => conversationId ? s.slices[conversationId]?.historyLoadingOlder ?? false : false)
   const reloading = !!recoveryPhase
-  // 删除后的回拉可能同时处于恢复阶段，只显示一条最直接的进度，避免浮层重复。
+  // 删除后的回拉可能同时处于恢复阶段，只更新同一条进度，避免浮层重复。
   const progressText = deleting
     ? tr('正在删除消息…')
     : reloading
@@ -452,6 +461,13 @@ export function MessageList({
       : loading
         ? tr('正在同步聊天记录…')
         : null
+  useChatStatusToasts({
+    conversationId,
+    progressText,
+    reconnectAttempt: reconnectNotice?.attempt ?? null,
+    onReconnect,
+    active: statusToastsActive,
+  })
   const reloadPending = useRef(false)
   const refreshConversation = useCallback(
     async (silent = false) => {
@@ -638,6 +654,34 @@ export function MessageList({
     },
     [messages, baseMessages.length]
   )
+
+  // 回查可命中尚未加载的历史。只补到目标所在页，切换会话或发起另一次跳转时停止。
+  const sourceJump = useRef(0)
+  useEffect(() => () => { sourceJump.current++ }, [conversationId])
+  const revealSource = async (id: string) => {
+    const generation = ++sourceJump.current
+    if (messages.some(message => message.id === id)) return jumpToMessage(id)
+    if (!conversationId) return
+    try {
+      while (generation === sourceJump.current && panelConversationId.current === conversationId) {
+        const state = useAgentStore.getState()
+        const slice = state.slices[conversationId]
+        if (!slice) return
+        const index = slice.messages.findIndex(message => message.id === id)
+        if (index >= 0) {
+          anchorRef.current = null
+          setVisibleCount(current => Math.max(current, slice.messages.length - index + LOAD_OLDER_STEP))
+          setJumpTarget({ id })
+          return
+        }
+        if (!slice.historyStart || !(await state.loadOlderMessages(conversationId))) break
+        if ((useAgentStore.getState().slices[conversationId]?.historyStart ?? 0) >= slice.historyStart) break
+      }
+      if (generation === sourceJump.current) toast.error(tr('无法定位原始消息'))
+    } catch {
+      if (generation === sourceJump.current) toast.error(tr('无法定位原始消息'))
+    }
+  }
 
   /** 搜索只负责挂载目标，精确滚动交给 ChatFind；不复用会滚到消息顶部的 jumpToMessage。 */
   const revealSearchMatch = useCallback((hit: MessageSearchHit | null): void => {
@@ -833,7 +877,20 @@ export function MessageList({
                  * 是发送请求时就确定并由服务端复用的，所以用它作为折叠状态的逻辑作用域。
                  * 窗口从助手消息开始时才退回 createdAt，避免把相邻轮次混在一起。
                  */
-                 const previousMessage = baseMessages[fullIndex - 1]
+                const previousMessage = baseMessages[fullIndex - 1]
+                const target = message.agentTarget
+                let switchedFrom: string | undefined
+                if (message.role === 'assistant' && target) {
+                  for (let i = fullIndex - 1; i >= 0; i--) {
+                    const prior = baseMessages[i]
+                    if (prior.role !== 'assistant') continue
+                    const from = prior.agentTarget
+                    if (from && (from.backend !== target.backend || (target.backend === 'acp' && from.configId !== target.configId))) {
+                      switchedFrom = targetLabel(from)
+                    }
+                    break
+                  }
+                }
                 const foldStatePrefix =
                   message.role === 'assistant'
                     ? `turn:${previousMessage?.role === 'user' ? previousMessage.id : message.createdAt}`
@@ -863,127 +920,101 @@ export function MessageList({
                  */
                 const showActions = !isStreamingLast
                 return (
-                  <Message
-                    key={message.id}
-                    from={message.role}
-                    // data-message-id + scroll-mt-6：给右侧「消息目录」定位 / 留上边距用。
-                    data-message-id={message.id}
-                    // `data-role` 显式标出消息角色（`is-user` / `is-assistant` class 判太脆）：
-                    // 消息目录、划选浮层等按它区分「谁的消息」。
+                  <MessageScrollerItem
+                    messageId={message.id}
                     data-role={message.role}
-                    // 有目录时消息的宽度上限，**按面板宽窄分两档**（判据是容器查询，与上面 `pr` 同一口径）：
-                    // - **窄面板（≤820px）→ `max-w-full`**：那儿已经由 `--rail-channel` 整段让出了
-                    //   横杠通道，再叠一个百分比就是**双重让位** —— 助手的长内容（代码块 / 表格）右缘
-                    //   会平白多空出一段（手机上「92% 的剩余宽度 + 40px 通道」合起来能到 ~67px，正是
-                    //   用户报的「右侧一大片空白」）。让位只留一处，通道说了算。
-                    //   ⚠️ 必须**显式**写 `max-w-full`：ai-elements 的 `Message` 自带 `max-w-[95%]`，
-                    //   不覆盖它就还是双重让位（用户消息右对齐不受影响，助手内容是左对齐的，会少一截）。
-                    // - **宽面板（>820px）→ 95%**：横杠列在面板右缘，但面板刚过 820px 时空白带还很窄
-                    //   （26px 上下），内容收一档才留得住余量。
-                    // ⚠️ 早先这里写的是 `max-w-[92%] md:max-w-[95%]` —— `md:` 是**视口**断点，于是
-                    // 桌面窄分栏会被判成「宽」（95% 叠上通道）、手机反而被多让一次，两头都不对。
-                    className={cn(
-                      'mb-6 scroll-mt-6',
-                      // 没有横杠列的面板按内缘铺满，与输入框左右对齐（见 fullWidthMessages）
-                      fullWidthMessages && 'max-w-full',
-                      outline && '@max-[820px]:max-w-full @min-[820px]:max-w-[95%]'
-                    )}
+                    className="mb-6 scroll-mt-6 [content-visibility:visible]"
                   >
-                    {message.role === 'assistant' && message.agentTarget && (
-                      <div className="text-xs text-muted-foreground">
-                        {modelTargetLabel(models, acpAgents, message.agentTarget, true) ?? message.agentTarget.configId}
-                      </div>
-                    )}
-                    {/* 正文 15px：ai-elements 默认是 text-base(16px)，用户反馈偏大，收一档。
-                        层级仍高于思考 / 工具 / 代码（都是 text-sm 14px）。
-                        正在编辑的那条加 `ring` 描边并压暗 —— 圆角沿用用户气泡自身的
-                        （`group-[.is-user]:rounded-lg`，改不了 ai-elements 内部，只能靠 ring 描一圈）。 */}
-                    <MessageContent
-                      /*
-                       * `data-quote-root`：引用跳转要在这块里量 / 高亮被引用的那段
-                       * （见 `shared/lib/quote-text.ts` 的口径）。只包正文，不含操作行 ——
-                       * 时间戳 / 按钮会被读正文的那套跳过，但同一条消息的不同渲染之间
-                       * 少一块可变内容就少一处偏移漂移。
-                       */
-                      data-quote-root=""
+                    <Message
+                      align={message.role === 'user' ? 'end' : 'start'}
                       className={cn(
-                        'text-[0.9375rem]',
-                        isEditing && 'opacity-60 ring-2 ring-ring/70 ring-offset-2 ring-offset-background'
+                        'group max-w-[95%] flex-col data-[align=end]:flex-col',
+                        message.role === 'user' ? 'is-user ml-auto' : 'is-assistant',
+                        fullWidthMessages && 'max-w-full',
+                        outline && '@max-[820px]:max-w-full @min-[820px]:max-w-[95%]'
                       )}
                     >
-                      {/*
-                        零 part 的助手消息有两种，必须分开：
-                        - **正在跑**：还没吐第一个 part，显示「正在思考…」（由下面那个状态行槽渲染）；
-                        - **已经跑完却什么都没吐**（外部 ACP agent 直接 end_turn、模型返回空流…）：
-                          绝不能还转圈。原来这里无条件渲染 ThinkingRow，实测「pi-acp 复用会话的
-                          第二轮」整轮只有一条 finish 事件 → parts 永远为空 → 界面永久停在
-                          「正在思考…」，且一条报错都没有。
-                      */}
-                      {message.parts.length === 0 ? (
-                        /* 空 parts 且正在跑：交给下面那个「状态行槽」渲染，别在两处各放一份 */
-                        streaming && isStreamingLast ? null : (
-                          <div className="text-sm text-muted-foreground">{tr('（本轮没有返回内容）')}</div>
-                        )
-                      ) : (
-                        <MessageParts
-                          onStopTool={onStopTool}
-                          onStopTurn={onStopTurn}
-                          message={message}
-                          foldStatePrefix={foldStatePrefix}
-                          index={fullIndex}
-                          total={fullTotal}
-                          streaming={streaming}
-                          followup={followup}
-                          pendingConfirms={pendingConfirms}
-                          searchPartIndex={message.id === searchTarget?.messageId ? searchTarget.partIndex : undefined}
-                          onReload={conversationId ? refreshConversation : undefined}
-                          reloading={reloading}
-                          onContinue={
-                            onContinueMessage ? () => onContinueMessage(message) : undefined
-                          }
-                        />
+                      {message.role === 'assistant' && target && (
+                        <MessageCheckpoint model={targetLabel(target)} from={switchedFrom} handoff={message.handoff}
+                          historyQueries={message.historyQueries} history={message.historyReceipt} onSource={revealSource} />
                       )}
-                      {/*
-                        消息底部状态行（正在思考… / 第 N 次重试 / 正在重连）。
+                      <MessageContent className="gap-2 text-[0.9375rem]">
+                        <ChatBody user={message.role === 'user'} editing={isEditing}>
+                        {/*
+                          零 part 的助手消息有两种，必须分开：
+                          - **正在跑**：还没吐第一个 part，显示「正在思考…」（由下面那个状态行槽渲染）；
+                          - **已经跑完却什么都没吐**（外部 ACP agent 直接 end_turn、模型返回空流…）：
+                            绝不能还转圈。原来这里无条件渲染 ThinkingRow，实测「pi-acp 复用会话的
+                            第二轮」整轮只有一条 finish 事件 → parts 永远为空 → 界面永久停在
+                            「正在思考…」，且一条报错都没有。
+                        */}
+                        {message.parts.length === 0 ? (
+                          /* 空 parts 且正在跑：交给下面那个「状态行槽」渲染，别在两处各放一份 */
+                          streaming && isStreamingLast ? null : (
+                            <div className="text-sm text-muted-foreground">{tr('（本轮没有返回内容）')}</div>
+                          )
+                        ) : (
+                          <MessageParts
+                            onStopTool={onStopTool}
+                            onStopTurn={onStopTurn}
+                            message={message}
+                            foldStatePrefix={foldStatePrefix}
+                            index={fullIndex}
+                            total={fullTotal}
+                            streaming={streaming}
+                            followup={followup}
+                            pendingConfirms={pendingConfirms}
+                            searchPartIndex={message.id === searchTarget?.messageId ? searchTarget.partIndex : undefined}
+                            onReload={conversationId ? refreshConversation : undefined}
+                            reloading={reloading}
+                            onContinue={
+                              onContinueMessage ? () => onContinueMessage(message) : undefined
+                            }
+                          />
+                        )}
+                        {/*
+                          消息底部状态行（正在思考… / 第 N 次重试 / 正在重连）。
 
-                        ⚠️ 这行是**时有时无**的：尾段一落地就补上「正在思考…」，下一个 part 一开流
-                        （正文 / 思考重新开始）又撤掉。直接放进内容流里，内容高度就在流式途中反复
-                        ±一行 —— 贴底时 `use-stick-to-bottom` 每变一次尺寸都要重算滚动位置，
-                        眼睛看到的就是「列表被顶了一下」外加一次滚动（用户报的）。所以没什么可报
-                        的时候也要占住同样的一行高度。
+                          ⚠️ 这行是**时有时无**的：尾段一落地就补上「正在思考…」，下一个 part 一开流
+                          （正文 / 思考重新开始）又撤掉。直接放进内容流里，内容高度就在流式途中反复
+                          ±一行 —— 贴底时 `use-stick-to-bottom` 每变一次尺寸都要重算滚动位置，
+                          眼睛看到的就是「列表被顶了一下」外加一次滚动（用户报的）。所以没什么可报
+                          的时候也要占住同样的一行高度。
 
-                        ⚠️ 但占位**不能写死像素**（原来这里是 `min-h-5`）：`h-5` 走的是
-                        `--spacing × --fizz-density`，而 `text-sm` 的行高走的是 `--fizz-text-scale`。
-                        内置主题几乎都让这两个倍率不相等（如 1.02× / 0.96×），于是行总比槽位高
-                        1~2px —— 这一行每次出现都把内容顶一下（用户报的「顶一点点」）。
-                        现在空着时渲染同一份 `ThinkingRow`（`placeholder` → `invisible`）：
-                        高度由真实的一行 `text-sm` 撑出来，与有字时逐像素一致，换字号 / 密度都不抖。
+                          ⚠️ 但占位**不能写死像素**（原来这里是 `min-h-5`）：`h-5` 走的是
+                          `--spacing × --fizz-density`，而 `text-sm` 的行高走的是 `--fizz-text-scale`。
+                          内置主题几乎都让这两个倍率不相等（如 1.02× / 0.96×），于是行总比槽位高
+                          1~2px —— 这一行每次出现都把内容顶一下（用户报的「顶一点点」）。
+                          现在空着时渲染同一份 `ThinkingRow`（`placeholder` → `invisible`）：
+                          高度由真实的一行 `text-sm` 撑出来，与有字时逐像素一致，换字号 / 密度都不抖。
 
-                        ⚠️ 槽位只挂在**最后一条助手消息**上（`isStreamingLast`）：历史消息后面
-                        不能留一片空白。整轮结束时槽位跟着撤掉，那一下由下面的操作行接上。
-                      */}
-                      {isStreamingLast && message.role === 'assistant' && (
-                        <StreamingStatusNotice
-                          parts={message.parts}
-                          waitingForUser={!!pendingConfirms?.length || !!Object.keys(followup?.requests ?? {}).length}
-                          retryNotice={retryNotice}
-                          reconnectNotice={reconnectNotice}
-                        />
-                      )}
-                    </MessageContent>
+                          ⚠️ 槽位只挂在**最后一条助手消息**上（`isStreamingLast`）：历史消息后面
+                          不能留一片空白。整轮结束时槽位跟着撤掉，那一下由下面的操作行接上。
+                        */}
+                        {isStreamingLast && message.role === 'assistant' && (
+                          <StreamingStatusNotice
+                            parts={message.parts}
+                            waitingForUser={!!pendingConfirms?.length || !!Object.keys(followup?.requests ?? {}).length}
+                            retryNotice={retryNotice}
+                            reconnectNotice={reconnectNotice}
+                          />
+                        )}
+                        </ChatBody>
+                      </MessageContent>
 
-                    {/* 本轮改动汇总：紧贴正文之下（结果）。「本轮用量」不在这里 —— 它是操作行
-                        最前面那颗图标（见 `renderActions` / `MessageActionRow`）。
+                      {/* 本轮改动汇总：紧贴正文之下（结果）。「本轮用量」不在这里 —— 它是操作行
+                          最前面那颗图标（见 `renderActions` / `MessageActionRow`）。
 
-                        ⚠️ **本轮没结束时一律不渲染**：`write` 一返回 `fileChangesOf`
-                        就能认出改动，但流式期间把卡片挂出来会让「改了什么」在模型还没说完时
-                        提前出现（还会把下面的内容高度顶一下）。等这一轮真正落定（`isStreamingLast`
-                        为假）再显示 —— 与操作行 / 用量的出现时机一致。 */}
-                    {!isStreamingLast && renderArtifacts?.(message)}
+                          ⚠️ **本轮没结束时一律不渲染**：`write` 一返回 `fileChangesOf`
+                          就能认出改动，但流式期间把卡片挂出来会让「改了什么」在模型还没说完时
+                          提前出现（还会把下面的内容高度顶一下）。等这一轮真正落定（`isStreamingLast`
+                          为假）再显示 —— 与操作行 / 用量的出现时机一致。 */}
+                      {!isStreamingLast && renderArtifacts?.(message)}
 
-                    {/* 流式末条整行不渲染（含占位）—— 理由与代价见上面 `showActions` */}
-                    {actions && showActions ? actions : null}
-                  </Message>
+                      {/* 流式末条整行不渲染（含占位）—— 理由与代价见上面 `showActions` */}
+                      {actions && showActions ? actions : null}
+                    </Message>
+                  </MessageScrollerItem>
                 )
                   }}
                 </DeferredMessage>
@@ -991,36 +1022,21 @@ export function MessageList({
             </>
           )}
         </ConversationContent>
-        {/* 「回到底部」指示器（不贴底时才出现） */}
-        <ConversationScrollButton />
       </Conversation>
 
-      {/* 临时进度统一悬浮在消息区顶部，不进滚动内容，也不改变内容高度 / 阅读位置。
-          多种提示纵向排列避免互相覆盖；默认透传点击，仅交互提示自身恢复 pointer-events。 */}
-      {(progressText || overlay) && (
-        <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col items-center gap-2 px-2">
-          {progressText && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex max-w-full items-center gap-2 rounded-full border border-border/60 bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm"
-            >
-              <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
-              <span className="min-w-0 break-words">{progressText}</span>
-            </div>
-          )}
-          {overlay}
-        </div>
-      )}
-
       {/* 消息目录：右缘一列横杠，hover 展开成摘要清单（见 MessageOutline） */}
-      {outline ? <MessageOutline messages={messages} renderedStart={hiddenCount} onJump={jumpToMessage} /> : null}
+      {outline ? (
+        <MessageOutline
+          messages={messages}
+          renderedStart={hiddenCount}
+          onJump={jumpToMessage}
+        />
+      ) : null}
 
       {/* 会话内查找（Ctrl/Cmd+F）：浮在消息区右上角，不开时不占位（见 chat-find.tsx） */}
       <ChatFind
         panelRef={panelRef}
         messages={messages}
-        belowHeader={findBelowHeader}
         onRevealMatch={revealSearchMatch}
         // 补齐数据供纯文本检索，但不展开全部正文；只在命中跳转时挂载目标。
         onSearchActive={(enabled) => {
@@ -1048,14 +1064,26 @@ export function MessageList({
   )
 }
 
+function ChatBody({ user, editing, children }: { user: boolean; editing?: boolean; children: ReactNode }) {
+  if (!user) return <div data-quote-root="" className="flex w-full min-w-0 flex-col gap-2">{children}</div>
+  return (
+    <Bubble align="end" variant="muted">
+      <BubbleContent data-quote-root="" className={cn(
+        'flex flex-col gap-2 text-[0.9375rem]',
+        editing && 'opacity-60 ring-2 ring-ring/70 ring-offset-2 ring-offset-background'
+      )}>{children}</BubbleContent>
+    </Bubble>
+  )
+}
+
 /** 没给 `emptyState` 时的兜底空态 */
 function DefaultEmptyState() {
   const tr = useT()
   return (
-    <div className="flex flex-col items-center gap-2 text-center">
-      <MessageSquare className="size-8 opacity-40" />
-      <div className="text-sm font-medium">{tr('还没有消息')}</div>
-    </div>
+    <EmptyHeader>
+      <EmptyMedia variant="icon"><MessageSquare /></EmptyMedia>
+      <EmptyTitle>{tr('还没有消息')}</EmptyTitle>
+    </EmptyHeader>
   )
 }
 
@@ -1247,6 +1275,7 @@ export interface ChatComposerProps {
   enqueueDisabled?: boolean
   /** 停止（点停止钮，或输入框里按 Esc） */
   onCancel: () => void
+  onClearAttachments?: () => void
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
@@ -1348,6 +1377,7 @@ export function ChatComposer({
   onEnqueue,
   enqueueDisabled,
   onCancel,
+  onClearAttachments,
   streaming,
   disabled,
   sendDisabled,
@@ -1414,6 +1444,7 @@ export function ChatComposer({
             onEnqueue={onEnqueue}
             enqueueDisabled={enqueueDisabled}
             onCancel={onCancel}
+            onClearAttachments={onClearAttachments}
             streaming={streaming}
             disabled={disabled}
             sendDisabled={sendDisabled}
@@ -1474,7 +1505,7 @@ export interface ChatSurfaceProps {
    * 工具卡里「点文件名 → 在右侧文件面板里打开」的能力（见 `features/files/open-file.ts`）。
    *
    * 由**会话面板**（`ChatPanel`）给：它才知道这个标签的面板 key 与会话所属工作区。
-   * 不传 / `null` = 没有文件面板可开（容器工作台的片段渲染、项目管理助手），
+   * 不传 / `null` = 没有文件面板可开（容器工作台的片段渲染、终端助手），
    * 工具卡上的路径保持普通文字。
    *
    * ⚠️ 引用必须稳定：它是 context 的值，一变整列 memo 过的 `PartView` 都会白重渲。
@@ -1483,16 +1514,10 @@ export interface ChatSurfaceProps {
   /**
    * 应用状态：输入框上方「后台任务」那枚入口要靠 `app.api` 拉**当前会话**名下在跑的命令。
    *
-   * 不传（容器侧的片段渲染 / 项目管理助手）就只剩子智能体那枚入口 —— 那边本来也没有
+   * 不传（容器侧的片段渲染 / 终端助手）就只剩子智能体那枚入口 —— 那边本来也没有
    * 本会话的后台任务语义。子智能体入口不依赖它（数据来自 `list.messages`）。
    */
   app?: AgentApp
-  /**
-   * 顶栏工具条是不是**浮在**消息区上面（多标签端的 `ViewHeader` 是 `absolute top-0`）。
-   * 是的话「在会话中查找」那条要落在它下面，别盖住终端 / 快捷功能那排按钮
-   * （见 `ChatFind` 的 `belowHeader`）。
-   */
-  findBelowHeader?: boolean
 }
 
 /**
@@ -1523,8 +1548,7 @@ export function ChatSurface({
   between,
   fileOpener,
   app,
-  rootRef,
-  findBelowHeader
+  rootRef
 }: ChatSurfaceProps) {
   /** 正在看的子智能体：工具调用 id + 兜底快照 */
   const [viewing, setViewing] = useState<{
@@ -1606,12 +1630,12 @@ export function ChatSurface({
       {/*
         工具卡里那截文件路径的「点开」能力由宿主递下去（见 `features/files/open-file.ts`）：
         只有宿主知道这个视图的面板 key 与会话所属的工作区，消息流深处拿不到。
-        `null` = 没有文件面板可开（容器工作台 / 项目管理助手），文件名保持普通文字。
+        `null` = 没有文件面板可开（容器工作台 / 终端助手），文件名保持普通文字。
       */}
       <WorkspaceFileOpenerProvider value={fileOpener ?? null}>
         <SubagentViewProvider value={openSubagent}>
           <MessageFoldStateProvider key={conversationId ?? 'no-conversation'}>
-            <MessageList {...list} findBelowHeader={findBelowHeader} quoteJumpRef={quoteJumpRef} />
+            <MessageList {...list} quoteJumpRef={quoteJumpRef} />
           </MessageFoldStateProvider>
         </SubagentViewProvider>
       </WorkspaceFileOpenerProvider>
@@ -1678,9 +1702,17 @@ function SubagentTranscript({
   onBack: () => void
 }) {
   const tr = useT()
-  const { subagentId, name, task, parts, status, startedAt, endedAt } = delegation
+  const { subagentId, name, task, parts, status, startedAt, endedAt, result } = delegation
   const running = status === 'running'
+  /** 后台运行同样持续收到过程事件：过程区按「进行中」渲染，头部文案仍标明后台 */
+  const active = running || status === 'background'
   const elapsed = endedAt != null ? endedAt - startedAt : undefined
+  // 旧数据兼容：老的后台派活没有过程 parts，只剩回写的结论正文，用它顶替过程流展示
+  const shownParts = parts.length
+    ? parts
+    : result?.trim()
+      ? [{ type: 'text' as const, text: result.trim() }]
+      : []
   /** 一句话说清「它现在 / 最后怎么了」—— `empty` / `failed` 就是用户最想知道的两种 */
   const stateText = running
     ? tr('运行中…')
@@ -1690,7 +1722,9 @@ function SubagentTranscript({
         ? tr('执行失败（详情只在服务端日志里）')
         : status === 'aborted'
           ? tr('已中止')
-          : elapsed != null
+          : status === 'background'
+            ? tr('后台运行中')
+            : elapsed != null
             ? tr('已工作 {time}', { time: workDurationLabel(elapsed) })
             : tr('已完成')
 
@@ -1719,7 +1753,7 @@ function SubagentTranscript({
         className="min-h-0 flex-1"
         // 打开时落底一次（看最新一步）；流式中再按平滑跟随往上走
         resetKey={`subagent-${startedAt}`}
-        smoothResize={running}
+        smoothResize={active}
       >
         <ConversationContent className="mx-auto w-full max-w-3xl px-2 py-3 sm:px-6">
           {/*
@@ -1731,8 +1765,9 @@ function SubagentTranscript({
             转换一次「这行灰字是它的输入」。
           */}
           {task.trim() ? (
-            <Message from="user" className="mb-6">
-              <MessageContent className="text-[0.9375rem]">
+            <Message align="end" className="group is-user mb-6">
+              <MessageContent>
+                <ChatBody user>
                 <MessageParts
                   message={{
                     id: `subagent-task-${startedAt}`,
@@ -1744,24 +1779,25 @@ function SubagentTranscript({
                   total={1}
                   streaming={false}
                 />
+                </ChatBody>
               </MessageContent>
             </Message>
           ) : null}
-          {parts.length ? (
-            <Message from="assistant" className="mb-6">
+          {shownParts.length ? (
+            <Message className="group is-assistant mb-6">
               <MessageContent className="text-[0.9375rem]">
                 <MessageParts
                   message={{
                     id: `subagent-${startedAt}`,
                     role: 'assistant',
-                    parts,
+                    parts: shownParts,
                     createdAt: startedAt,
                     // 与主消息同口径：只在没有 usage 时单独给耗时，抬头才会报「已工作 N 秒」
-                    ...(elapsed != null && !running ? { durationMs: elapsed } : {})
+                    ...(elapsed != null && !active ? { durationMs: elapsed } : {})
                   }}
                   index={0}
                   total={1}
-                  streaming={running}
+                  streaming={active}
                 />
               </MessageContent>
             </Message>
@@ -1771,7 +1807,6 @@ function SubagentTranscript({
             </div>
           )}
         </ConversationContent>
-        <ConversationScrollButton />
       </Conversation>
     </div>
   )

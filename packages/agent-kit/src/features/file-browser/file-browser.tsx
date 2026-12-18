@@ -56,6 +56,8 @@ export interface FileBrowserProps {
   onOpenFile?: (entry: BrowserEntry) => void
   /** 右键「编辑」 */
   onEdit?: (entry: BrowserEntry) => void
+  /** 新建临时文件：不先创建空文件，直接进编辑器，保存时再选位置和名字 */
+  onNewDraft?: () => void
   /** 上传下拉里的额外项（本地：远程下载由组件自己加；这里给其它） */
   uploadMenuExtra?: React.ReactNode
   /** 常用位置下拉底部额外项（本地：回收站） */
@@ -81,6 +83,7 @@ export function FileBrowser({
   loadingText,
   onOpenFile,
   onEdit,
+  onNewDraft,
   uploadMenuExtra,
   placesMenuExtra,
   toolbarExtra,
@@ -164,6 +167,7 @@ export function FileBrowser({
       showHidden={browser.showHidden}
       hasClipboard={!!browser.clipboard}
       clipboardCount={browser.clipboard?.paths.length ?? 0}
+      onNewDraft={onNewDraft}
       onNewDir={source.mkdir ? () => setNameDialog({ kind: 'new-dir' }) : undefined}
       onNewFile={source.createFile ? () => setNameDialog({ kind: 'new-file' }) : undefined}
       onPaste={source.copy && source.move ? () => void browser.paste() : undefined}
@@ -315,6 +319,7 @@ export function FileBrowser({
         extra={toolbarExtra}
         onPickFiles={pickFiles}
         onPickDir={pickDir}
+        onNewDraft={onNewDraft}
         onNewFile={source.createFile ? () => setNameDialog({ kind: 'new-file' }) : undefined}
         onNewDir={source.mkdir ? () => setNameDialog({ kind: 'new-dir' }) : undefined}
         uploadDisabled={uploadDisabled}

@@ -1,5 +1,5 @@
 /**
- * ACP 握手超时（回归测试）。
+ * ACP 握手超时与首发断线（防止复用已断开的连接或重复投递消息）。
  *
  * ## 防的是什么
  *
@@ -26,6 +26,7 @@ import type { RunAcpAgentOptions } from './acp'
 const mock = vi.hoisted(() => ({
   connection: null as unknown as AcpConnection,
   proc: null as unknown as EventEmitter & {
+    stdout: PassThrough
     exitCode: number | null
     signalCode: string | null
     kill: ReturnType<typeof vi.fn>
@@ -112,6 +113,30 @@ afterEach(() => {
 })
 
 describe('ACP 握手超时', () => {
+  it('握手时连接先于进程关闭，换新进程重试一次', async () => {
+    vi.mocked(mock.connection.initialize).mockRejectedValueOnce(new Error('ACP connection closed'))
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    expect(mock.connection.close).toHaveBeenCalledTimes(1)
+    expect(mock.connection.initialize).toHaveBeenCalledTimes(2)
+    expect(mock.connection.newSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('建会话后 stdout 已断但进程尚未退出，首发前重连并恢复绑定', async () => {
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
+    mock.proc.stdout.destroy()
+    await runAcpAgent({ ...options, loadSessionId: 'session' })
+    expect(mock.connection.resumeSession).toHaveBeenCalledTimes(1)
+    expect(source.prompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('消息发出后断线只清理连接，不重发', async () => {
+    vi.mocked(source.nextUpdate).mockRejectedValueOnce(new Error('ACP connection closed'))
+    const result = await runAcpAgent(options)
+    expect(result.finishReason).toBe('error')
+    expect(source.prompt).toHaveBeenCalledTimes(1)
+    expect(mock.connection.close).toHaveBeenCalledTimes(1)
+  })
+
   it('initialize 不回包时按 60 秒上限失败，不会永远挂着', async () => {
     vi.useFakeTimers()
     vi.mocked(mock.connection.initialize).mockImplementationOnce(

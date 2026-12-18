@@ -111,6 +111,7 @@ describe('stopConversationRun', () => {
       conversationId: 'conv-running',
       controller,
       commandStops: new Map(),
+      commandDetaches: new Map(),
       frames: [],
       subscribers: new Set(),
       done

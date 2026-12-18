@@ -47,6 +47,8 @@ export function createConversationManageActions(
   | "newConversation"
   | "deleteConversation"
   | "clearConversation"
+  | "applySubagentSettlement"
+  | "applySubagentEvent"
   | "compactConversation"
   | "deleteMessage"
   | "deleteMessagesFrom"
@@ -140,6 +142,7 @@ export function createConversationManageActions(
         const draft = sourceDraft ? sourceDraft.acp : get().draftAcp;
         const mcpServerIds = target?.mcpServerIds ?? draftSettings.mcpServerIds;
         const browserSettings = draftSettings.browserSettings;
+        const collaborationEnabled = draftSettings.collaborationEnabled === true;
         const reasoningEffort = draftSettings.reasoningEffort;
         const contextWindow = target?.backend === 'builtin' ? draftSettings.contextWindow : null;
         /**
@@ -159,6 +162,7 @@ export function createConversationManageActions(
           ...(target ?? {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
+          ...(collaborationEnabled ? { collaborationEnabled: true } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
           ...(contextWindow != null ? { contextWindow } : {}),
           ...(acpPermissionMode ? { acpPermissionMode } : {}),
@@ -180,6 +184,7 @@ export function createConversationManageActions(
           ...(contextWindow != null ? { contextWindow } : {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
+          ...(collaborationEnabled ? { collaborationEnabled: true } : {}),
           ...(acpPermissionMode ? { acpPermissionMode } : {}),
         };
         // 刚创建的会话没有历史，空现场已经就绪。先建立现场再暴露到清单 / 标签，
@@ -288,6 +293,53 @@ export function createConversationManageActions(
       } catch (err) {
         get().setError(errorMessage(err));
       }
+    },
+    applySubagentSettlement: (event) => {
+      const hasDelegation = (m: AgentChatMessage): boolean =>
+        m.parts.some(
+          (p) => p.type === "tool-call" && p.toolCallId === event.toolCallId && p.delegation !== undefined,
+        );
+      if (!readSlice(event.conversationId).messages.some(hasDelegation)) return;
+      writeSlice(event.conversationId, (s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          hasDelegation(m)
+            ? {
+                ...m,
+                parts: applyEvent(m.parts, {
+                  type: "subagent-end",
+                  toolCallId: event.toolCallId,
+                  status: event.status,
+                  ...(event.taskId ? { taskId: event.taskId } : {}),
+                  ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+                  ...(event.result !== undefined ? { result: event.result } : {}),
+                }),
+              }
+            : m,
+        ),
+      }));
+    },
+    applySubagentEvent: (event) => {
+      const hasDelegation = (m: AgentChatMessage): boolean =>
+        m.parts.some(
+          (p) => p.type === "tool-call" && p.toolCallId === event.toolCallId && p.delegation !== undefined,
+        );
+      if (!readSlice(event.conversationId).messages.some(hasDelegation)) return;
+      writeSlice(event.conversationId, (s) => ({
+        ...s,
+        messages: s.messages.map((m) =>
+          hasDelegation(m)
+            ? {
+                ...m,
+                parts: applyEvent(m.parts, {
+                  type: "subagent-event",
+                  toolCallId: event.toolCallId,
+                  event: event.event,
+                }),
+              }
+            : m,
+        ),
+      }));
     },
     compactConversation: async (scope) => {
       const conversationId = resolveConvId(scope);

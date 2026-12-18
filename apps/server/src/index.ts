@@ -13,7 +13,16 @@ import { join } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import { getRequestListener } from '@hono/node-server'
 import { resolveDataDir } from '@fizz/workspace'
-import { createApp, SERVER_INFO } from './app'
+import {
+  attachBrowserMcp,
+  attachHistoryMcp,
+  attachWorkersMcp,
+  createApp,
+  handleBrowserMcp,
+  handleHistoryMcp,
+  handleWorkersMcp,
+  SERVER_INFO
+} from './app'
 import { authEnabled } from './lib/auth-jwt'
 import { createEnvFilePersister, setPasswordPersister } from './lib/auth-password'
 import { captchaEnabled } from './lib/captcha'
@@ -95,8 +104,13 @@ const requestListener = getRequestListener(app.fetch)
  * 与这里各占一个端口 —— 主服务不再按 Host 分派预览。
  */
 const server = createServer((req, res) => {
-  requestListener(req, res)
+  if (!handleHistoryMcp(req, res) && !handleBrowserMcp(req, res) && !handleWorkersMcp(req, res)) {
+    requestListener(req, res)
+  }
 })
+attachHistoryMcp(server)
+attachBrowserMcp(server)
+attachWorkersMcp(server)
 
 // 所有 WS 端点（终端 / 节点工作台 / 全局状态 / 浏览器画面…）挂同一个端口
 attachWebSockets(server)

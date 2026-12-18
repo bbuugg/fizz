@@ -13,6 +13,7 @@
  */
 import { TooltipProvider } from '@fizz/ui/tooltip'
 import { AppToaster } from '@fizz/agent-kit/shared/components/AppToaster'
+import { HostKeyPromptHost } from '@fizz/agent-kit/shared/components/HostKeyPromptHost'
 import { ConnectGate } from './ConnectGate'
 import { AppShell } from './app-shell'
 import { AppRoutes } from './app-routes'
@@ -45,6 +46,7 @@ function AppGate() {
   return (
     <>
       <AppToaster theme={theme} />
+      <HostKeyPromptHost />
       {host.showConnectionGate && !app.connection ? (
         <ConnectGate
           initial={app.connection}

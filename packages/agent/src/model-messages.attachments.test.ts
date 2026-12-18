@@ -4,8 +4,8 @@
  * 防四个回归：
  *
  * 1. **缺少附件读取器时回退 URL**：只接受已内联的 base64，绝不让模型抓取外部地址。
- * 2. **内联把形状写错**：`ImagePart.image` 要吃字节、`FilePart.data` 要吃字节，
- *    写成别的字段名不会报错，只会被 AI SDK 静默丢掉（用户看到的是「图没发出去」）。
+ * 2. **内联把形状写错**：图片与文档统一走 `FilePart.data`，写成别的字段名不会报错，
+ *    只会被 AI SDK 静默丢掉（用户看到的是「图没发出去」）。
  * 3. **预算按「先到先得」扣**：逐条消息各规划一次的话，最旧的图先吃满预算、最新的被挤掉，
  *    与用户预期正好相反。必须是整轮从新到旧。
  * 4. **同一张图跨两次组装重复扣预算**：一轮里重建一次上下文就全被降级成说明了。
@@ -42,7 +42,7 @@ describe('不传 resolveAttachment：不回退到 URL', () => {
       { ...PIC, url: 'data:image/png;base64,AID/' },
       { ...PDF, url: 'data:application/pdf;base64,AID/' }
     ])
-    expect(parts[0]).toMatchObject({ type: 'image', image: new Uint8Array([0, 128, 255]) })
+    expect(parts[0]).toMatchObject({ type: 'file', data: new Uint8Array([0, 128, 255]), mediaType: 'image/png', filename: 'a.png' })
     expect(parts[1]).toMatchObject({ type: 'file', data: new Uint8Array([0, 128, 255]), filename: 'b.pdf' })
   })
 
@@ -91,15 +91,15 @@ describe('内联 / 省略的形状', () => {
     expect(messages[0].content).toEqual([{ type: 'text', text: '【文档 a.docx】\n正文' }])
     expect(history).toEqual(original)
   })
-  it('inline 走字节：图片进 image.image、PDF 进 file.data', async () => {
+  it('inline 走字节：图片与 PDF 都进 FilePart.data', async () => {
     const bytes = new Uint8Array([1, 2, 3])
     const messages = await toModelMessages(
       [user([{ type: 'file', ...PIC }, { type: 'file', ...PDF }])],
       { resolveAttachment: async () => ({ kind: 'inline', bytes }) }
     )
     const content = messages[0].content as Array<Record<string, unknown>>
-    expect(content[0]).toMatchObject({ type: 'image', mediaType: 'image/png' })
-    expect(content[0].image).toBe(bytes)
+    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png', filename: 'a.png' })
+    expect(content[0].data).toBe(bytes)
     expect(content[1]).toMatchObject({ type: 'file', filename: 'b.pdf' })
     expect(content[1].data).toBe(bytes)
   })
@@ -169,9 +169,9 @@ describe('整轮内联预算', () => {
     )
     // 旧的那条：只剩一行说明（两张 10MB 塞不进 15MB）
     expect(String(messages[0].content)).toContain('exceeds this turn\'s size limit')
-    // 新的那条：仍是 image part
+    // 新的那条：仍是图片 file part
     const content = messages[1].content as Array<Record<string, unknown>>
-    expect(content[0]).toMatchObject({ type: 'image' })
+    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
     expect(budget.remainingBytes).toBe(15 * 1024 * 1024 - BIG)
   })
 
@@ -189,8 +189,8 @@ describe('整轮内联预算', () => {
     })
     expect(budget.remainingBytes).toBe(afterFirst)
     // 第二次组装不能因为「预算已被扣过」而把这张图降级掉
-    expect((first[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'image' })
-    expect((second[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'image' })
+    expect((first[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
+    expect((second[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
   })
 
   it('同一 URL 在历史重复出现时只内联一次，避免重复字节绕过预算', async () => {
@@ -206,7 +206,9 @@ describe('整轮内联预算', () => {
 
     const inlineParts = messages.flatMap((message) =>
       Array.isArray(message.content)
-        ? (message.content as Array<Record<string, unknown>>).filter((part) => part.type === 'image')
+        ? (message.content as Array<Record<string, unknown>>).filter(
+            (part) => part.type === 'file' && String(part.mediaType ?? '').startsWith('image/')
+          )
         : []
     )
     expect(inlineParts).toHaveLength(1)

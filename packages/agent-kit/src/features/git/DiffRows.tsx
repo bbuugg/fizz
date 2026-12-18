@@ -15,6 +15,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mergeTokenSegments } from '@fizz/agent-kit/shared/lib/diff-segments'
 import type { DiffLineType, DiffRow, DiffRowLine } from '@fizz/agent-kit/shared/lib/diff'
 import type { DiffSplitEntry, DiffSplitRow } from '@fizz/agent-kit/shared/lib/diff-split'
+import { diffLineKey, type DiffFindHighlight, type DiffFindRange } from '@fizz/agent-kit/features/git/diff-find'
 
 /** 行内改动的底色：比整行底色再深一档，叠出来正好是「这个词变了」 */
 const INLINE_TONE: Record<'add' | 'del', string> = {
@@ -45,31 +46,97 @@ function signOf(type: DiffLineType): string {
   return type === 'add' ? '+' : type === 'del' ? '−' : ' '
 }
 
-function LineText({ line }: { line: DiffRowLine }) {
+function LineText({
+  line,
+  search
+}: {
+  line: DiffRowLine
+  search?: DiffFindHighlight
+}) {
   if (!line.text) return <> </>
   const segments = mergeTokenSegments(line)
-  return (
-    <>
-      {segments.map((segment, i) =>
-        segment.emphasis ? (
-          // 行内改动：底色叠在语法色上（前景色来自 token，背景来自这一层）
-          <span
-            key={i}
-            className={INLINE_TONE[line.type as 'add' | 'del']}
-            style={segment.color ? { color: segment.color } : undefined}
-          >
-            {segment.text}
-          </span>
-        ) : segment.color ? (
-          <span key={i} style={{ color: segment.color }}>
-            {segment.text}
-          </span>
-        ) : (
-          segment.text
-        )
-      )}
-    </>
-  )
+  const ranges = search?.ranges.get(line)
+  if (!search || !ranges?.length) {
+    return (
+      <>
+        {segments.map((segment, i) =>
+          segment.emphasis ? (
+            // 行内改动：底色叠在语法色上（前景色来自 token，背景来自这一层）
+            <span
+              key={i}
+              className={INLINE_TONE[line.type as 'add' | 'del']}
+              style={segment.color ? { color: segment.color } : undefined}
+            >
+              {segment.text}
+            </span>
+          ) : segment.color ? (
+            <span key={i} style={{ color: segment.color }}>
+              {segment.text}
+            </span>
+          ) : (
+            segment.text
+          )
+        )}
+      </>
+    )
+  }
+
+  const out: ReactNode[] = []
+  let offset = 0
+  let key = 0
+  const pushPiece = (text: string, segment: (typeof segments)[number], range?: DiffFindRange): void => {
+    if (!text) return
+    if (range) {
+      const active = range.index === search.active
+      out.push(
+        <span
+          key={key++}
+          data-diff-match-active={active ? 'true' : undefined}
+          className={active ? 'rounded-[2px] bg-primary' : 'rounded-[2px] bg-primary/25'}
+          style={active ? { color: 'var(--primary-foreground)' } : segment.color ? { color: segment.color } : undefined}
+        >
+          {text}
+        </span>
+      )
+      return
+    }
+    if (segment.emphasis) {
+      out.push(
+        <span
+          key={key++}
+          className={INLINE_TONE[line.type as 'add' | 'del']}
+          style={segment.color ? { color: segment.color } : undefined}
+        >
+          {text}
+        </span>
+      )
+    } else if (segment.color) {
+      out.push(
+        <span key={key++} style={{ color: segment.color }}>
+          {text}
+        </span>
+      )
+    } else {
+      out.push(text)
+    }
+  }
+  for (const segment of segments) {
+    const segStart = offset
+    const segEnd = offset + segment.text.length
+    offset = segEnd
+    let cursor = segStart
+    for (const range of ranges) {
+      if (range.end <= segStart || range.start >= segEnd) continue
+      const start = Math.max(range.start, cursor)
+      const end = Math.min(range.end, segEnd)
+      if (end <= start) continue
+      if (start > cursor) pushPiece(segment.text.slice(cursor - segStart, start - segStart), segment)
+      pushPiece(segment.text.slice(start - segStart, end - segStart), segment, range)
+      cursor = end
+    }
+    if (cursor < segEnd) pushPiece(segment.text.slice(cursor - segStart), segment)
+  }
+  return <>{out}</>
 }
 
 /**
@@ -89,17 +156,22 @@ function LineView({
   line,
   wrap,
   sticky,
-  singleGutter
+  singleGutter,
+  search
 }: {
   line: DiffRowLine
   wrap: boolean
   sticky?: boolean
   singleGutter?: boolean
+  search?: DiffFindHighlight
 }) {
   /** 单列口径：新增 / 上下文走新文件，删除行退回旧文件 */
   const number = singleGutter ? line.newNo ?? line.oldNo : line.oldNo
   return (
-    <div className={cn('flex w-full', toneOf(line.type))}>
+    <div
+      className={cn('flex w-full', toneOf(line.type))}
+      data-diff-line={search ? diffLineKey(line) : undefined}
+    >
       {/*
         ⚠️ 行号 / 增删号必须 `select-none`：它们是排版用的角标，不是内容 ——
         拖选一段代码时把它们一起复制进去，粘到编辑器里就是一堆「108 +」前缀（用户报过）。
@@ -143,18 +215,31 @@ function LineView({
           wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-words' : 'shrink-0 whitespace-pre'
         )}
       >
-        <LineText line={line} />
+        <LineText line={line} search={search} />
       </span>
     </div>
   )
 }
 
 /** 并排视图的一栏：只显示本侧行号，另一侧是新增 / 删除就留空。 */
-function SplitCell({ line, side, wrap = true }: { line?: DiffRowLine; side: 'left' | 'right'; wrap?: boolean }) {
+function SplitCell({
+  line,
+  side,
+  wrap = true,
+  search
+}: {
+  line?: DiffRowLine
+  side: 'left' | 'right'
+  wrap?: boolean
+  search?: DiffFindHighlight
+}) {
   // 不折行时两侧独立排版，含空白侧在内的每行都占一倍行高，不能坍成零。
   if (!line) return <div className={cn('min-w-0 bg-muted/30', !wrap && 'h-lh')} />
   return (
-    <div className={cn('flex min-w-0', wrap ? ['border-l-2', borderOf(line.type)] : 'h-lh', toneOf(line.type))}>
+    <div
+      className={cn('flex min-w-0', wrap ? ['border-l-2', borderOf(line.type)] : 'h-lh', toneOf(line.type))}
+      data-diff-line={search ? diffLineKey(line) : undefined}
+    >
       {/* 行号 / 增删号同样 `select-none`（理由见 `LineView`）：复制时只要代码 */}
       <span className={cn(
         'shrink-0 select-none px-1 text-right tabular-nums text-muted-foreground',
@@ -173,7 +258,7 @@ function SplitCell({ line, side, wrap = true }: { line?: DiffRowLine; side: 'lef
         {signOf(line.type)}
       </span>
       <span className={cn('px-1 text-foreground', wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-words' : 'shrink-0 whitespace-pre')}>
-        <LineText line={line} />
+        <LineText line={line} search={search} />
       </span>
     </div>
   )
@@ -220,7 +305,8 @@ export function UnifiedRows({
   stickyGutter,
   singleGutter,
   isOpen,
-  onToggleGap
+  onToggleGap,
+  search
 }: {
   rows: readonly DiffRow[]
   wrap: boolean
@@ -230,12 +316,13 @@ export function UnifiedRows({
   singleGutter?: boolean
   isOpen: (key: string) => boolean
   onToggleGap: (key: string) => void
+  search?: DiffFindHighlight
 }) {
   return (
     <>
       {rows.map((row, i) =>
         row.kind === 'line' ? (
-          <LineView key={i} line={row} wrap={wrap} sticky={stickyGutter} singleGutter={singleGutter} />
+          <LineView key={i} line={row} wrap={wrap} sticky={stickyGutter} singleGutter={singleGutter} search={search} />
         ) : (
           <GapView
             key={row.key}
@@ -250,6 +337,7 @@ export function UnifiedRows({
                 wrap={wrap}
                 sticky={stickyGutter}
                 singleGutter={singleGutter}
+                search={search}
               />
             ))}
           </GapView>
@@ -259,11 +347,11 @@ export function UnifiedRows({
   )
 }
 
-function SplitRowView({ row }: { row: DiffSplitRow }) {
+function SplitRowView({ row, search }: { row: DiffSplitRow; search?: DiffFindHighlight }) {
   return (
     <div className="grid grid-cols-2 divide-x divide-border/60">
-      <SplitCell line={row.left} side="left" />
-      <SplitCell line={row.right} side="right" />
+      <SplitCell line={row.left} side="left" search={search} />
+      <SplitCell line={row.right} side="right" search={search} />
     </div>
   )
 }
@@ -276,12 +364,14 @@ export function SplitRows({
   rows,
   wrap = true,
   isOpen,
-  onToggleGap
+  onToggleGap,
+  search
 }: {
   rows: readonly DiffSplitEntry[]
   wrap?: boolean
   isOpen: (key: string) => boolean
   onToggleGap: (key: string) => void
+  search?: DiffFindHighlight
 }) {
   const t = useT()
   if (!wrap) return (
@@ -295,14 +385,14 @@ export function SplitRows({
           aria-label={side === 'left' ? t('修改前代码') : t('修改后代码')}
           tabIndex={0}
           data-fizz-opaque=""
-          className="min-w-0 overflow-x-auto no-scrollbar focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="min-w-0 overflow-x-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <div className="min-w-max">
             {rows.map((row, i) => row.kind === 'row' ? (
-              <SplitCell key={i} line={row[side]} side={side} wrap={false} />
+              <SplitCell key={i} line={row[side]} side={side} wrap={false} search={search} />
             ) : (
               <GapView key={row.key} count={row.count} open={isOpen(row.key)} onToggle={() => onToggleGap(row.key)}>
-                {row.rows.map((line, li) => <SplitCell key={li} line={line[side]} side={side} wrap={false} />)}
+                {row.rows.map((line, li) => <SplitCell key={li} line={line[side]} side={side} wrap={false} search={search} />)}
               </GapView>
             ))}
           </div>
@@ -315,7 +405,7 @@ export function SplitRows({
     <>
       {rows.map((row, i) =>
         row.kind === 'row' ? (
-          <SplitRowView key={i} row={row} />
+          <SplitRowView key={i} row={row} search={search} />
         ) : (
           <GapView
             key={row.key}
@@ -324,7 +414,7 @@ export function SplitRows({
             onToggle={() => onToggleGap(row.key)}
           >
             {row.rows.map((line, li) => (
-              <SplitRowView key={li} row={line} />
+              <SplitRowView key={li} row={line} search={search} />
             ))}
           </GapView>
         )

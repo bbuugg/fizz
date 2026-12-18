@@ -24,15 +24,18 @@
  * 桌面主窗口、设置窗口、手机、另一个浏览器标签，看到的都是同一份。
  */
 import type { PrefsPatch } from '@fizz/contracts'
-import { domain } from '@/lib/server/state'
-import { parseJsonBody } from '@/app/api/_lib/auth'
+import { domain, store } from '@/lib/server/state'
+import { defaultWorktreeRoot, validWorktreeRoot } from '@/lib/server/projects-pure'
+import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function GET(): Promise<Response> {
-  return Response.json({ prefs: domain.getPrefs() })
+  return Response.json({ prefs: domain.getPrefs(), defaultWorktreeRoot: defaultWorktreeRoot(store.dataDir) })
 }
 
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{ prefs?: PrefsPatch }>(request)
+  const root = body?.prefs?.['fizz.agent.worktreeRoot']
+  if (root !== undefined && !validWorktreeRoot(root)) return jsonError(400, '请填写服务端绝对路径，或留空使用默认目录')
   // 归一化 + 白名单在领域层：认不出的 key / 非法值丢弃，缺的 key 保留原值
   return Response.json({ prefs: domain.savePrefs(body?.prefs) })
 }

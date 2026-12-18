@@ -48,9 +48,11 @@ import { openSettingsTab as openSettingsPanelTab } from '@fizz/agent-kit/shared/
 import {
   aliveTabs,
   closePanelTab,
+  commitDraftTab,
   diffTabKey,
   fileTabKey,
   pathOfDocumentTabKey,
+  ensureBrowserPanelTab,
   focusTab,
   isTabMounted,
   isTerminalTabKey,
@@ -61,6 +63,7 @@ import {
   sameDiffTab,
   shouldRefreshPanelGit,
   terminalTabKey,
+  newTerminalId,
   withSideTab,
   type FilePanelTab,
   type PanelSession,
@@ -365,7 +368,7 @@ const containerWorkspaceIdList = app.workspaces
       filesMounted: false,
       gitMounted: false,
       fileTabs: [],
-      browserMounted: false,
+      browserTabs: [],
       previewMounted: false,
       gitChanges: null,
       gitBranch: null
@@ -481,6 +484,13 @@ const containerWorkspaceIdList = app.workspaces
    */
   const closeSideTabOf = useCallback(
     (key: string | null, tabKey: PanelTabKey): void => {
+      if (key && isTerminalTabKey(tabKey)) {
+        const tab = panelSessionsRef.current[key]?.terminals.find(t => terminalTabKey(t.id) === tabKey)
+        if (tab) {
+          terminalProcsRef.current[tab.id]?.kill()
+          delete terminalProcsRef.current[tab.id]
+        }
+      }
       // 摘标签 / 清挂出标记 / 收面板的兜底都在纯函数里（清单只删它自己那一条，见注释）
       patchPanelOf(key, (base) => closePanelTab(base, tabKey))
     },
@@ -510,6 +520,18 @@ const containerWorkspaceIdList = app.workspaces
   const showSideTab = useCallback(
     (key: PanelTabKey): void => showSideTabOf(sessionKey, key),
     [showSideTabOf, sessionKey]
+  )
+
+  /** 顶栏 Globe / 手机菜单：打开或聚焦最近一颗浏览器标签（没有就建占位） */
+  const openBrowserTabOf = useCallback(
+    (key: string | null): void => {
+      patchPanelOf(key, (base) => ensureBrowserPanelTab(base))
+    },
+    [patchPanelOf]
+  )
+  const openBrowserTab = useCallback(
+    (): void => openBrowserTabOf(sessionKey),
+    [openBrowserTabOf, sessionKey]
   )
 
   /**
@@ -728,7 +750,7 @@ const containerWorkspaceIdList = app.workspaces
       }
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
-        const existing = base.fileTabs.find((t) => !t.diff && t.path === path)
+        const existing = base.fileTabs.find((t) => !t.diff && !t.draft && t.path === path)
         if (existing) {
           tabKey = fileTabKey(existing.id)
           const fileTabs = options?.viewMode
@@ -748,17 +770,48 @@ const containerWorkspaceIdList = app.workspaces
   )
 
   /**
+   * 新建一颗临时文件草稿标签（不落盘，直接进编辑器；保存时再选位置和名字）。
+   * 返回这颗标签的 key；没有承载标签时返回 null。
+   */
+  const openDraftFileTabOf = useCallback(
+    (targetKey: string | null, options?: { name?: string; dir?: string }): string | null => {
+      if (!targetKey) return null
+      const id = `file-${++fileSeqRef.current}`
+      const tabKey = fileTabKey(id)
+      const name = options?.name?.trim() || '未命名.txt'
+      const fileTab: FilePanelTab = {
+        ...newFileTab(id, ''),
+        viewMode: 'edit',
+        draft: { name, ...(options?.dir ? { dir: options.dir } : {}) }
+      }
+      patchPanelOf(targetKey, (base) =>
+        focusTab({ ...base, fileTabs: [...base.fileTabs, fileTab] }, tabKey)
+      )
+      return tabKey
+    },
+    [patchPanelOf]
+  )
+
+  /** 草稿保存成功后：转成真实文件标签（或并入已有同路径标签） */
+  const commitDraftFileTabOf = useCallback(
+    (targetKey: string | null, tabKey: string, path: string, content: string): void => {
+      patchPanelOf(targetKey, (base) => commitDraftTab(base, tabKey, path, content))
+    },
+    [patchPanelOf]
+  )
+
+  /**
    * 打开一个 git diff 标签（工作区 / 暂存）。
    *
    * **同一份 diff 只留一颗标签**（同路径 + 同一侧）：重复点击只激活已有的那颗，
    * 不再越点越多。这与文件标签同一条规矩，终端是唯一的多开例外。
    */
   const openDiffTabOf = useCallback(
-    (targetKey: string | null, path: string, staged: boolean, deleted: boolean, openPath?: string): string | null => {
+    (targetKey: string | null, path: string, staged: boolean, deleted: boolean, openPath?: string, repo?: string): string | null => {
       if (!targetKey || !path) return null
       let tabKey: string | null = null
       patchPanelOf(targetKey, (base) => {
-        const existing = sameDiffTab(base, path, staged)
+        const existing = sameDiffTab(base, path, staged, undefined, repo)
         if (existing) {
           tabKey = diffTabKey(existing.id)
           // 同一文件换了入口时「删除态 / 打开路径」可能更新；其余字段别动（会打断 diff 刷新）
@@ -771,7 +824,7 @@ const containerWorkspaceIdList = app.workspaces
         }
         const id = `diff-${++fileSeqRef.current}`
         tabKey = diffTabKey(id)
-        const diff = { staged, deleted, openPath, hunks: [] as unknown[], diffText: null }
+        const diff = { repo, staged, deleted, openPath, hunks: [] as unknown[], diffText: null }
         return focusTab({ ...base, fileTabs: [...base.fileTabs, newFileTab(id, path, diff)] }, tabKey)
       })
       return tabKey
@@ -877,8 +930,6 @@ const containerWorkspaceIdList = app.workspaces
   )
 
   // ---- 终端标签：一个会话可以开多条，每条规定一条 PTY ----
-  /** 终端标签 id 自增源（`term-N`；全局唯一，进程表 / 就绪桥都按它索引） */
-  const termSeqRef = useRef(0)
   /** 每条终端的 PTY 进程，按**终端标签 id** 存（背景会话的进程要留着，切回来还能用） */
   const terminalProcsRef = useRef<Record<string, TerminalProcess>>({})
   /** 等就绪桥：某条终端的 TerminalPanel onReady 时唤醒等待者。**只当信号，不带进程** */
@@ -917,7 +968,8 @@ const containerWorkspaceIdList = app.workspaces
     (
       targetKey: string | null,
       shellId?: string | null,
-      container?: { workspaceId: string; shell?: string }
+      container?: { workspaceId: string; shell?: string },
+      agentId?: string
     ): string | null => {
       if (!targetKey) return null
       /*
@@ -938,7 +990,7 @@ const containerWorkspaceIdList = app.workspaces
       )
       // 没有工作区目录开不出终端（虚拟工作区里连入口都不渲染）
       if (!resolved) return null
-      const id = `term-${++termSeqRef.current}`
+      const id = newTerminalId()
       const tabKey = terminalTabKey(id)
       patchPanelOf(targetKey, (base) => {
         const panel: PanelSession =
@@ -959,6 +1011,7 @@ const containerWorkspaceIdList = app.workspaces
           id,
           shellId: resolvedShell,
           cwd: resolved.cwd,
+          ...(agentId ? { agentId } : {}),
           ...(containerTarget
             ? {
                 containerWorkspaceId: containerTarget.workspaceId,
@@ -1202,6 +1255,7 @@ const containerWorkspaceIdList = app.workspaces
     sideTab,
     toggleSideTab,
     showSideTab,
+    openBrowserTab,
     closeSideTab,
     openTerminalTab,
     toggleTerminalPanel,
@@ -1215,6 +1269,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openBrowserTabOf,
     toggleSideTabOf,
     collapseSidePanelOf,
     toggleSidePanelOf,
@@ -1222,6 +1277,8 @@ const containerWorkspaceIdList = app.workspaces
     openTerminalTabOf,
     toggleTerminalPanelOf,
     openFileTabOf,
+    openDraftFileTabOf,
+    commitDraftFileTabOf,
     openDiffTabOf,
     openCommitDiffTabOf,
     patchFileTabOf,
@@ -1254,6 +1311,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,
     collapseSidePanelOf,
@@ -1262,6 +1320,8 @@ const containerWorkspaceIdList = app.workspaces
     openTerminalTabOf,
     toggleTerminalPanelOf,
     openFileTabOf,
+    openDraftFileTabOf,
+    commitDraftFileTabOf,
     openDiffTabOf,
     openCommitDiffTabOf,
     patchFileTabOf,

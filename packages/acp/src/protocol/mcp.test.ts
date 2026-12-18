@@ -51,7 +51,8 @@ async function connect(version: 'v1' | 'v2', capabilities: unknown) {
     fromAgent: {} as ReadableStream<Uint8Array>,
     handlers: { onPermission: async () => ({ approved: false }) },
   })
-  await connection.initialize()
+  const init = await connection.initialize()
+  expect(init.mcpHttp).toBe(Boolean((capabilities as { http?: unknown } | null)?.http))
   return { connection, attached, request }
 }
 

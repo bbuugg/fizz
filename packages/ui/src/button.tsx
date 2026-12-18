@@ -19,8 +19,13 @@ const buttonVariants = cva(
           "border border-transparent bg-muted text-foreground shadow-none hover:bg-muted/80",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+        floating:
+          "border border-border bg-popover text-popover-foreground shadow-xs hover:border-primary data-popup-open:bg-accent",
         ghost:
           "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
+        // 纯文字按钮：默认灰字，hover 只加深文字、按下与选中都不带底色，选中态（aria-pressed）用主题色。
+        bare:
+          "bg-transparent text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground active:bg-transparent aria-pressed:bg-transparent aria-pressed:text-primary aria-pressed:hover:text-primary",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

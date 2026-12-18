@@ -9,16 +9,19 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { dynamicTool, jsonSchema, type ToolSet } from 'ai'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import type { McpOAuthProvider } from './oauth'
 import {
   normalizeMcpTransport,
+  type McpContentPart,
   type McpServerConfig,
   type McpServerTarget,
+  type McpToolCallResult,
+  type McpToolDefinition,
   type McpToolInfo
 } from './types'
 
@@ -113,6 +116,28 @@ function decodeStderr(buf: Buffer): string {
 }
 
 /**
+ * 旧版 SSE server 仍需要连：SDK 把 `SSEClientTransport` 标了弃用，这里按「延迟加载 +
+ * 结构类型」取构造器，既保留旧 server 兼容，又不把弃用诊断带进项目源码。
+ */
+interface SseTransportConstructor {
+  new (url: URL, opts?: { requestInit?: RequestInit; authProvider?: McpOAuthProvider }): Transport
+}
+
+async function createSseTransport(
+  url: URL,
+  requestInit: RequestInit,
+  authProvider?: McpOAuthProvider
+): Promise<Transport> {
+  const mod = (await import('@modelcontextprotocol/sdk/client/sse.js')) as unknown as {
+    SSEClientTransport: SseTransportConstructor
+  }
+  return new mod.SSEClientTransport(url, {
+    requestInit,
+    ...(authProvider ? { authProvider } : {})
+  })
+}
+
+/**
  * 按配置造 transport —— 三种方式的**唯一**分叉点（列工具 / 真正跑一轮都走这里，
  * 免得两处各写一遍、跑偏）。
  *
@@ -122,7 +147,10 @@ function decodeStderr(buf: Buffer): string {
  * `stdio` 那条额外做两件排障相关的事（见 `stdioExtraPathDirs` / `decodeStderr`）：
  * 补 PATH、把子进程 stderr 收下来，否则连不上时只剩 `-32000 Connection closed` 一句。
  */
-function createTransport(config: McpServerTarget): BuiltTransport {
+async function createTransport(
+  config: McpServerTarget,
+  options: { cwd?: string; authProvider?: McpOAuthProvider } = {}
+): Promise<BuiltTransport> {
   const transport = normalizeMcpTransport(config.transport)
   if (transport === 'stdio') {
     if (!config.command?.trim()) throw new Error('Missing launch command.')
@@ -130,6 +158,7 @@ function createTransport(config: McpServerTarget): BuiltTransport {
       command: config.command.trim(),
       args: config.args ?? [],
       env: stdioEnv(config),
+      ...(options.cwd ? { cwd: options.cwd } : {}),
       // SDK 默认 `inherit`：dev 从终端跑能看见，打包后的 GUI 进程没有控制台，等于把原因丢掉
       stderr: 'pipe'
     })
@@ -143,11 +172,15 @@ function createTransport(config: McpServerTarget): BuiltTransport {
   if (!config.url?.trim()) throw new Error('Missing service URL.')
   const url = new URL(config.url.trim())
   const requestInit: RequestInit = config.headers ? { headers: config.headers } : {}
+  const authProvider = options.authProvider
   return {
     transport:
       transport === 'sse'
-        ? new SSEClientTransport(url, { requestInit })
-        : new StreamableHTTPClientTransport(url, { requestInit }),
+        ? await createSseTransport(url, requestInit, authProvider)
+        : new StreamableHTTPClientTransport(url, {
+            requestInit,
+            ...(authProvider ? { authProvider } : {})
+          }),
     stderrTail: () => ''
   }
 }
@@ -172,6 +205,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 function describeFailure(config: McpServerTarget, err: unknown, stderr: string): string {
   const message = err instanceof Error ? err.message : String(err)
   const lines = [`MCP[${config.name}] ${message}`]
+  const oauthFailure =
+    (err instanceof Error && (err.name === 'McpOAuthRequiredError' || err.name === 'UnauthorizedError')) ||
+    /unauthoriz|oauth|\b401\b/i.test(message)
+  if (oauthFailure && !/授权|authoriz/i.test(message)) {
+    lines.push('需要 OAuth 授权：请到 设置 → MCP 点击「去授权」完成后再试。')
+  }
   if (stderr) {
     lines.push(`--- subprocess stderr ---\n${stderr}`)
     // mise / volta 的 shim 找不到真实二进制时会谎称「没设版本」，值得点破一句
@@ -198,6 +237,152 @@ export interface McpToolset {
   errors: string[]
 }
 
+export interface ConnectMcpClientOptions {
+  /** stdio 子进程的工作目录（Playwright MCP 把工作区根目录当 cwd，文件读写限制在这里） */
+  cwd?: string
+  timeoutMs?: number
+  clientName?: string
+  clientVersion?: string
+  /** OAuth 模式下的 authProvider（http / sse） */
+  authProvider?: McpOAuthProvider
+}
+
+export interface McpClientHandle {
+  readonly closed: boolean
+  stderrTail(): string
+  listTools(options?: { timeoutMs?: number }): Promise<McpToolDefinition[]>
+  callTool(
+    name: string,
+    args?: Record<string, unknown>,
+    options?: { signal?: AbortSignal; timeoutMs?: number }
+  ): Promise<McpToolCallResult>
+  close(): Promise<void>
+}
+
+function normalizeMcpContent(content: unknown): McpContentPart[] {
+  if (!Array.isArray(content)) return []
+  const parts: McpContentPart[] = []
+  for (const raw of content) {
+    if (!raw || typeof raw !== 'object') continue
+    const block = raw as Record<string, unknown>
+    if (block.type === 'text' && typeof block.text === 'string') {
+      parts.push({ type: 'text', text: block.text })
+      continue
+    }
+    if (
+      (block.type === 'image' || block.type === 'audio') &&
+      typeof block.data === 'string' &&
+      typeof block.mimeType === 'string'
+    ) {
+      parts.push({ type: block.type, data: block.data, mimeType: block.mimeType })
+      continue
+    }
+    if (block.type === 'resource' && block.resource && typeof block.resource === 'object') {
+      const resource = block.resource as Record<string, unknown>
+      if (typeof resource.uri === 'string') {
+        const mimeType = typeof resource.mimeType === 'string' ? resource.mimeType : undefined
+        if (typeof resource.text === 'string') {
+          parts.push({ type: 'resource', resource: { uri: resource.uri, mimeType, text: resource.text } })
+        } else if (typeof resource.blob === 'string') {
+          parts.push({ type: 'resource', resource: { uri: resource.uri, mimeType, blob: resource.blob } })
+        }
+        continue
+      }
+    }
+    if (block.type === 'resource_link' && typeof block.uri === 'string') {
+      parts.push({
+        type: 'resource-link',
+        uri: block.uri,
+        ...(typeof block.name === 'string' ? { name: block.name } : {}),
+        ...(typeof block.description === 'string' ? { description: block.description } : {}),
+        ...(typeof block.mimeType === 'string' ? { mimeType: block.mimeType } : {})
+      })
+      continue
+    }
+    parts.push({ type: 'text', text: JSON.stringify(block) })
+  }
+  return parts
+}
+
+/**
+ * 连一个 MCP server 并返回**可复用**的客户端句柄（列工具 / 多次调用 / 显式关闭）。
+ *
+ * 与 {@link buildMcpToolset} 的区别：这里不把工具包成 AI SDK ToolSet，也不把结果压成
+ * 纯文本 —— 给内置浏览器桥接（`@playwright/mcp`）和 hosted MCP 出口复用同一套 stdio
+ * 启动排障（PATH / stderr 尾巴）与内容归一化。
+ */
+export async function connectMcpClient(
+  config: McpServerTarget,
+  options: ConnectMcpClientOptions = {}
+): Promise<McpClientHandle> {
+  let built: BuiltTransport | null = null
+  try {
+    built = await createTransport(config, {
+      cwd: options.cwd,
+      ...(options.authProvider ? { authProvider: options.authProvider } : {})
+    })
+    const client = new Client({
+      name: options.clientName ?? 'fizz',
+      version: options.clientVersion ?? '0.1.0'
+    })
+    await withTimeout(
+      client.connect(built.transport),
+      options.timeoutMs ?? CONNECT_TIMEOUT_MS,
+      `Connect to ${config.name}`
+    )
+
+    let closed = false
+    client.onclose = () => {
+      closed = true
+    }
+
+    return {
+      get closed() {
+        return closed
+      },
+      stderrTail: built.stderrTail,
+      async listTools(listOptions) {
+        const result = await client.listTools(undefined, {
+          timeout: listOptions?.timeoutMs ?? CONNECT_TIMEOUT_MS
+        })
+        return result.tools.map((tool) => ({
+          name: tool.name,
+          ...(tool.title ? { title: tool.title } : {}),
+          ...(tool.description ? { description: tool.description } : {}),
+          inputSchema: tool.inputSchema as Record<string, unknown>,
+          ...(tool.annotations ? { annotations: tool.annotations } : {})
+        }))
+      },
+      async callTool(name, args = {}, callOptions) {
+        const result = (await client.callTool(
+          { name, arguments: args },
+          undefined,
+          {
+            ...(callOptions?.signal ? { signal: callOptions.signal } : {}),
+            ...(callOptions?.timeoutMs ? { timeout: callOptions.timeoutMs } : {})
+          }
+        )) as CallToolResult
+        return {
+          content: normalizeMcpContent(result.content),
+          isError: result.isError === true,
+          ...(result.structuredContent !== undefined
+            ? { structuredContent: result.structuredContent }
+            : {})
+        }
+      },
+      async close() {
+        closed = true
+        await client.close().catch(() => undefined)
+        await built?.transport.close().catch(() => undefined)
+      }
+    }
+  } catch (err) {
+    // 超时的话 connect 还悬着、子进程也还活着：主动收一次，别留孤儿
+    await built?.transport.close().catch(() => undefined)
+    throw new Error(describeFailure(config, err, built?.stderrTail() ?? ''))
+  }
+}
+
 /**
  * 构建合并后的 AI SDK ToolSet（工具名冲突时以 server 名为前缀）。
  * 同时返回工具信息与连接错误，供 MCP 设置页预览。
@@ -206,7 +391,15 @@ export interface McpToolset {
  * 会话链路传的是「这个会话选中的那批」（`AgentConversation.mcpServerIds`），
  * 预览端点传的才是全部 —— 见各自调用点。
  */
-export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpToolset> {
+export interface BuildMcpToolsetOptions {
+  /** 按 server 配置取 OAuth authProvider（仅 `auth: 'oauth'` 的 http / sse 需要） */
+  authProvider?: (config: McpServerConfig) => McpOAuthProvider | undefined
+}
+
+export async function buildMcpToolset(
+  configs: McpServerConfig[],
+  options: BuildMcpToolsetOptions = {}
+): Promise<McpToolset> {
   const tools: ToolSet = {}
   const infos: McpToolInfo[] = []
   const errors: string[] = []
@@ -217,7 +410,8 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
       let built: BuiltTransport | null = null
       try {
         const client = new Client({ name: 'fizz', version: '0.1.0' })
-        built = createTransport(config)
+        const authProvider = options.authProvider?.(config)
+        built = await createTransport(config, authProvider ? { authProvider } : {})
         await withTimeout(
           client.connect(built.transport),
           CONNECT_TIMEOUT_MS,
@@ -239,6 +433,9 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
           tools[name] = dynamicTool({
             description: t.description ?? `MCP tool ${t.name}`,
             inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
+            // 来源标记：只随工具对象在进程内流转，不发给模型。内置插件 mcp-tool-search
+            // 靠它识别 MCP 工具并拿 server 名做检索加权（注册来源 `mcp` 是另一个信号）。
+            metadata: { mcpServer: config.name },
             execute: async (input: unknown) => {
               /*
                * `intent` 由内置插件注入、并在校验阶段被摘掉（`plugins/tool-intent`），
@@ -289,7 +486,8 @@ export async function buildMcpToolset(configs: McpServerConfig[]): Promise<McpTo
  * 这里回答的是「这个 server 自己提供了哪些工具」，就该是它自己报的名字。
  */
 export async function probeMcpServerTools(
-  config: McpServerTarget
+  config: McpServerTarget,
+  options: { authProvider?: McpOAuthProvider } = {}
 ): Promise<{ infos: McpToolInfo[]; errors: string[] }> {
   const infos: McpToolInfo[] = []
   const errors: string[] = []
@@ -297,7 +495,7 @@ export async function probeMcpServerTools(
   let built: BuiltTransport | null = null
   try {
     client = new Client({ name: 'fizz', version: '0.1.0' })
-    built = createTransport(config)
+    built = await createTransport(config, options.authProvider ? { authProvider: options.authProvider } : {})
     await withTimeout(
       client.connect(built.transport),
       CONNECT_TIMEOUT_MS,

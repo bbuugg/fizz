@@ -816,7 +816,7 @@ function AnswerSummary({
       {/* 内容区：动画 class 与 `ToolContent` 逐条一致（同一套淡入淡出 + 上下位移），
           边框盒与 `PartView` 直显分支的 `border border-border rounded-lg mt-2` 一样。
           Base UI 的 Panel 收起时给 `data-closed`（Radix 是 `data-state=closed`），且自身不占位。 */}
-      <CollapsibleContent className="data-closed:fade-out-0 data-closed:slide-out-to-top-2 data-open:slide-in-from-top-2 outline-none data-closed:animate-out data-open:animate-in flex flex-col gap-2 border border-border rounded-lg mt-2 p-3">
+      <CollapsibleContent className="data-closed:fade-out-0 data-closed:slide-out-to-top-2 data-open:slide-in-from-top-2 outline-none data-closed:animate-out data-closed:fill-mode-forwards data-open:animate-in flex flex-col gap-2 border border-border rounded-lg mt-2 p-3">
         {questions.map((q) => {
           const answer = byId.get(q.id)
           const sel = answer?.selected ?? []

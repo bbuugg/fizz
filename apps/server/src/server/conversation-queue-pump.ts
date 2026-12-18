@@ -28,7 +28,7 @@ export async function dispatchConversationQueue(
     dispatching: Set<string>
     isRunning: (conversationId: string) => boolean
     startTurn: (
-      input: Pick<ChatRequest, 'conversationId' | 'text' | 'files' | 'assistantMessageId' | 'backend' | 'configId' | 'modelId'>
+      input: Pick<ChatRequest, 'conversationId' | 'text' | 'files' | 'assistantMessageId' | 'backend' | 'configId' | 'modelId' | 'acpOverrides' | 'reasoningEffort' | 'contextWindow'>
     ) => Promise<QueueStartResult>
     onQueueChanged: (conversationId: string) => void
     log?: (message: string, error?: unknown) => void
@@ -60,7 +60,10 @@ export async function dispatchConversationQueue(
       ...(item.files?.length ? { files: item.files } : {}),
       // 入队时冻结的模型目标：显式带上，让这一轮和前台发送走同一条解析路径，
       // 不依赖「切模型 PATCH 已在排队期间落盘」这个竞态前提。
-      ...item.target
+      ...item.target,
+      ...(item.acpOverrides ? { acpOverrides: item.acpOverrides } : {}),
+      ...(item.reasoningEffort !== undefined ? { reasoningEffort: item.reasoningEffort } : {}),
+      ...(item.contextWindow !== undefined ? { contextWindow: item.contextWindow } : {}),
     })
     if (started.ok) {
       deps.domain.markConversationQueueItemDispatched(conversationId, item.id)

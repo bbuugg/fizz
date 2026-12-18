@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { setLanguage } from '@fizz/i18n'
 import type { GitCommit, GitCommitDiffResult } from '@fizz/git'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { CommitHoverCard } from './CommitHoverCard'
 import { commitMessageText, GitHistory } from './GitHistory'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -125,7 +126,7 @@ describe('GitHistory 读取错误通知', () => {
     const cleanup = effect()
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
     expect(toast.error).toHaveBeenCalledWith(`读取失败：${message}`)
-    expect(gitCommit).toHaveBeenCalledWith('workspace', commit.hash)
+    expect(gitCommit).toHaveBeenCalledWith('workspace', commit.hash, undefined)
     cleanup?.()
   })
 
@@ -221,6 +222,70 @@ describe('GitHistory commit metadata', () => {
     expect(commitMessageText({ subject: '标题', body: '说明\n\n附注\n' })).toBe('标题\n\n说明\n\n附注\n')
     expect(commitMessageText({ subject: '标题' })).toBe('标题')
     expect(commitMessageText({ subject: '', body: '说明' })).toBe('说明')
+  })
+})
+
+describe('GitHistory 悬停详情卡', () => {
+  it('只凭列表元信息就能展示完整标题、作者 / 提交者、双时间、完整哈希与 refs', () => {
+    const committedDate = new Date(2026, 10, 9, 10, 8, 6).toISOString()
+    const html = renderToStaticMarkup(
+      createElement(CommitHoverCard, {
+        commit: {
+          ...commit,
+          authorEmail: 'author@example.com',
+          committedDate,
+          committer: 'Release Bot',
+          committerEmail: 'bot@example.com',
+          refs: ['HEAD -> main', 'origin/main']
+        },
+        detail: null
+      })
+    )
+    expect(html).toContain('修复加载提示')
+    expect(html).toContain('Test Author &lt;author@example.com&gt;')
+    expect(html).toContain('提交者：Release Bot &lt;bot@example.com&gt;')
+    expect(html).toContain(commit.hash)
+    expect(html).toContain('HEAD -&gt; main')
+    expect(html).toContain('origin/main')
+    expect(html).toContain('提交时间（本地）：')
+    expect(html).toContain('2026-11-09 10:08:06</time>')
+    expect(html).toContain('作者时间（本地）：')
+    expect(html).toContain('2026-11-08 09:07:05</time>')
+  })
+
+  it('详情已缓存时补上提交者、正文与变更统计，且按纯文本展示', () => {
+    const html = renderToStaticMarkup(
+      createElement(CommitHoverCard, {
+        commit: { ...commit, authorEmail: 'author@example.com' },
+        detail: {
+          ...commit,
+          committer: 'Release Bot',
+          committerEmail: 'bot@example.com',
+          body: '第一段\n\n<script>alert(1)</script>',
+          files: [
+            { path: 'a.ts', status: 'M', insertions: 4, deletions: 2, binary: false },
+            { path: 'image.png', status: 'A', insertions: 0, deletions: 0, binary: true }
+          ],
+          diff: ''
+        }
+      })
+    )
+    expect(html).toContain('Release Bot &lt;bot@example.com&gt;')
+    expect(html).toContain('第一段\n\n&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('变更：2 个文件')
+    expect(html).toContain('新增 4 行')
+    expect(html).toContain('删除 2 行')
+    expect(html).toContain('二进制文件：1 个')
+  })
+
+  it('历史提交行用 HoverCard 包住，保留右键菜单与热延迟', () => {
+    const source = readFileSync(new URL('./GitHistory.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('<HoverCard')
+    expect(source).toContain('openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}')
+    expect(source).toContain('side="right"')
+    expect(source).toContain('<CommitHoverCard commit={c} detail={hoverDetail} />')
+    expect(source).toContain('<ContextMenu>')
   })
 })
 

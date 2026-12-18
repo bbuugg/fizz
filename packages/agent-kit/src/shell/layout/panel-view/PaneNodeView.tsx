@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
+import { childPaneEdges, ROOT_EDGES, type PaneEdges, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
 import { Splitter } from '@fizz/agent-kit/shared/components/PaneSplitter'
 import { resizeSplit } from '@fizz/agent-kit/shared/lib/panel-store'
 import { PanelGroupView } from './PanelGroupView'
@@ -45,7 +45,7 @@ import { PanelGroupView } from './PanelGroupView'
  * （参考实现 dogi 的 `PaneTree` 就是这么写的，注释里明说「leaf → split 结构切换时
  * React 按 key 命中原有子树，既有组/终端不会卸载」。）
  */
-export function PaneNodeView({ node }: { node: PaneNode }): ReactNode {
+export function PaneNodeView({ node, edges = ROOT_EDGES }: { node: PaneNode; edges?: PaneEdges }): ReactNode {
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   const split = node.type === 'split' ? node : null
@@ -73,9 +73,9 @@ export function PaneNodeView({ node }: { node: PaneNode }): ReactNode {
             className="flex min-h-0 min-w-0"
           >
             {child.type === 'leaf' ? (
-              <PanelGroupView groupId={child.groupId} />
+              <PanelGroupView groupId={child.groupId} edges={childPaneEdges(edges, split, i)} />
             ) : (
-              <PaneNodeView node={child} />
+              <PaneNodeView node={child} edges={childPaneEdges(edges, split, i)} />
             )}
           </div>
           {/* 分隔条排在内容**后面**：`index` 的语义仍是「children[index] 与 [index+1] 之间」 */}

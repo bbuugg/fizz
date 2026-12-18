@@ -52,6 +52,20 @@ describe('workspaceRelativePath', () => {
     expect(workspaceRelativePath('D:\\other\\a.ts', 'D:\\repo')).toBeNull()
   })
 
+  it('ACP 路径越过工作区根时不提供文件面板跳转', () => {
+    expect(workspaceRelativePath('../dt/data-c-cta/src/Controllers/V1/UserController.php', '/repo')).toBeNull()
+    expect(workspaceRelativePath('src/../../other/a.ts', '/repo')).toBeNull()
+    expect(workspaceRelativePath('/repo/../other/a.ts', '/repo')).toBeNull()
+    expect(workspaceRelativePath('D:\\repo\\src\\..\\..\\other\\a.ts', 'D:\\repo')).toBeNull()
+    expect(workspaceRelativePath('..\\other\\a.ts', '')).toBeNull()
+  })
+
+  it('工作区内的点段折叠为面板路径，回到根目录则不打开', () => {
+    expect(workspaceRelativePath('src/./a/../b.ts', '/repo')).toBe('src/b.ts')
+    expect(workspaceRelativePath('/repo/src/../..env', '/repo')).toBe('..env')
+    expect(workspaceRelativePath('src/..', '/repo')).toBeNull()
+  })
+
   it('只是前缀相同的兄弟目录不算子路径', () => {
     expect(workspaceRelativePath('/repo2/a.ts', '/repo')).toBeNull()
   })

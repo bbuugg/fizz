@@ -31,6 +31,7 @@ import {
   DEFAULT_PREFS,
   PREF_KEYS,
   isPrefKey,
+  normalizePref,
   normalizePrefs,
   type PrefsPatch
 } from '@fizz/contracts'
@@ -185,7 +186,10 @@ async function flushPrefs(): Promise<void> {
   try {
     await sendPrefs(patch)
     // 服务端收下了：解除「本地写优先」的保护，后续快照可以正常覆盖本地
-    for (const key of Object.keys(patch)) pendingKeys.delete(key)
+    for (const key of Object.keys(patch)) {
+      if (!(key in pendingPatch)) pendingKeys.delete(key)
+    }
+    if (FAVORITES in patch) writeLocal(FAVORITES_MIGRATED, '1')
   } catch {
     // 失败（离线 / 服务端忙）：合回去，退避重试。别丢用户的改动，也别打成死循环
     for (const [key, value] of Object.entries(patch)) {
@@ -235,6 +239,21 @@ export function removePref(key: string): void {
 
 /** 「本地值已收进服务端」的标记（本身不同步，只是个一次性开关） */
 const MIGRATION_FLAG = 'fizz.web.prefsSyncedOnce'
+const FAVORITES = 'fizz.web.modelFavorites'
+const FAVORITES_MIGRATED = 'fizz.web.modelFavoritesSyncedOnce'
+
+/** 收藏晚于通用偏好上线。各端首次合并旧收藏，等上行成功再标记，避免重启丢失。 */
+function migrateFavorites(remote: string): void {
+  if (pendingKeys.has(FAVORITES) || readPref(FAVORITES_MIGRATED) === '1') return
+  const local = normalizePref(FAVORITES, readPref(FAVORITES))
+  const merged = JSON.stringify([...new Set([...JSON.parse(remote), ...JSON.parse(local)])])
+  if (merged === remote) {
+    writeLocal(FAVORITES_MIGRATED, '1')
+    return
+  }
+  writePref(FAVORITES, merged)
+  wakeListeners(FAVORITES, merged)
+}
 
 let migrated = false
 
@@ -252,6 +271,7 @@ function migrateLocalPrefs(): boolean {
 
   let queued = 0
   for (const key of PREF_KEYS) {
+    if (key === FAVORITES) continue
     const value = readPref(key)
     if (value === null) continue
     pendingPatch[key] = value
@@ -278,10 +298,18 @@ export function applyServerPrefs(snapshot: unknown): void {
    * 本地的自定义值覆盖掉（那等于把用户配好的重试次数 / 终端偏好抹回默认），要先上行一次，
    * 把本地已有值灌进服务端，之后才以服务端为准。标记写在本地，只做一次。
    */
-  if (migrateLocalPrefs()) return
-
+  const migrating = migrateLocalPrefs()
   const clean = normalizePrefs(snapshot)
+  const source =
+    snapshot && typeof snapshot === 'object' ? (snapshot as Record<string, unknown>) : null
   for (const key of PREF_KEYS) {
+    if (key === FAVORITES) {
+      // 旧服务端没有此字段，不能拿缺省空数组覆盖本地记录。
+      if (!source || !(key in source)) continue
+      migrateFavorites(clean[key])
+    } else if (migrating) continue
+    // 旧服务端不认识的新 key（快照里没有该字段）：同样不能拿缺省值覆盖本地缓存
+    else if (source && !(key in source)) continue
     if (pendingKeys.has(key)) continue
     const value = clean[key]
     if (readPref(key) === value) continue

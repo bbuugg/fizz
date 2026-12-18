@@ -62,6 +62,25 @@ export interface PaneSplit {
 
 export type PaneNode = PaneLeaf | PaneSplit
 
+/** 沿布局树传递外边界。只有同一层最外侧的孩子能继承拆分轴上的边界。 */
+export interface PaneEdges {
+  touchesTop: boolean
+  touchesLeft: boolean
+  touchesRight: boolean
+}
+
+export const ROOT_EDGES: PaneEdges = { touchesTop: true, touchesLeft: true, touchesRight: true }
+
+export function childPaneEdges(parent: PaneEdges, split: PaneSplit | null, index: number): PaneEdges {
+  if (!split) return parent
+  const row = split.direction === 'row'
+  return {
+    touchesTop: parent.touchesTop && (row || index === 0),
+    touchesLeft: parent.touchesLeft && (!row || index === 0),
+    touchesRight: parent.touchesRight && (!row || index === split.children.length - 1)
+  }
+}
+
 /** 生成稳定的节点 id。`crypto.randomUUID` 在浏览器 / Node 18+ 都有；退化时用时间戳兜底 */
 export function genPaneId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
@@ -254,8 +273,74 @@ export function firstGroupId(layout: PaneNode | null): string | null {
   return null
 }
 
-/** 找到承载 `groupId` 的叶子（用于聚焦 / 判定） */
-export function findLeafByGroup(layout: PaneNode | null, groupId: string): PaneLeaf | null {
+/**
+ * 每个组在整块面板内占的矩形区域（比例 0..1，相对整块面板）。
+ *
+ * 渲染层用它给内容槽写 CSS 百分比定位：分栏后各组宽度来自 `sizes` 的 flexGrow，
+ * 容器宽度变化（拖侧栏宽度 / 切换左侧栏 / 最大化过渡）时由浏览器同帧重算，
+ * 不再走 ResizeObserver + React state 量像素（那会永远慢一帧、内容跳一下）。
+ *
+ * 几组分隔条用负 margin 抵掉自身占位，所以直接按 `sizes` 累加即可。
+ */
+export interface PaneGroupRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** 算出布局里每个叶子组在整块面板内的区域（比例，坐标系原点为面板左上角） */
+export function paneGroupRects(layout: PaneNode | null): Record<string, PaneGroupRect> {
+  const result: Record<string, PaneGroupRect> = {}
+  if (!layout) return result
+  const walk = (node: PaneNode, rect: PaneGroupRect): void => {
+    if (node.type === 'leaf') {
+      result[node.groupId] = rect
+      return
+    }
+    const total = node.sizes.reduce((sum, size) => sum + size, 0)
+    const row = node.direction === 'row'
+    let offset = 0
+    node.children.forEach((child, index) => {
+      const share = total > 0 ? (node.sizes[index] ?? 0) / total : 1 / node.children.length
+      if (row) {
+        walk(child, {
+          left: rect.left + offset * rect.width,
+          top: rect.top,
+          width: rect.width * share,
+          height: rect.height
+        })
+      } else {
+        walk(child, {
+          left: rect.left,
+          top: rect.top + offset * rect.height,
+          width: rect.width,
+          height: rect.height * share
+        })
+      }
+      offset += share
+    })
+  }
+  walk(layout, { left: 0, top: 0, width: 1, height: 1 })
+  return result
+}
+
+/** 每个组贴着整块面板的哪几条边（与 `PaneNodeView` 递归给组外壳的一致） */
+export function paneGroupEdges(layout: PaneNode | null): Record<string, PaneEdges> {
+  const result: Record<string, PaneEdges> = {}
+  if (!layout) return result
+  const walk = (node: PaneNode, edges: PaneEdges): void => {
+    if (node.type === 'leaf') {
+      result[node.groupId] = edges
+      return
+    }
+    node.children.forEach((child, index) => walk(child, childPaneEdges(edges, node, index)))
+  }
+  walk(layout, ROOT_EDGES)
+  return result
+}
+
+/** 找到承载 `groupId` 的叶子（用于聚焦 / 判定） */export function findLeafByGroup(layout: PaneNode | null, groupId: string): PaneLeaf | null {
   if (!layout) return null
   if (layout.type === 'leaf') return layout.groupId === groupId ? layout : null
   for (const c of layout.children) {

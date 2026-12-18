@@ -15,7 +15,7 @@
  * 还是把错误交给全局提示。本接口**不对自身鉴权**（否则永远登不进去）。
  */
 import { authEnabled, signJwt } from '@/lib/auth-jwt'
-import { totp } from '@/lib/server/auth-totp'
+import { loginSessions, totp } from '@/lib/server/auth-totp'
 import { isPasswordHash, setStoredPassword, verifyPassword } from '@/lib/auth-password'
 import { captchaEnabled, consumeCaptchaPass } from '@/lib/captcha'
 import {
@@ -102,6 +102,6 @@ export async function POST(request: Request): Promise<Response> {
   // 只在全部验证通过后清除失败计数。
   if (rateLimitEnabled()) getLoginRateLimiter().reset(clientIp)
 
-  const token = await signJwt(totp.revision)
+  const token = await loginSessions.issue(request)
   return Response.json({ token }, { headers })
 }

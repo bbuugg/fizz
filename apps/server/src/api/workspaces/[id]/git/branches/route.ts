@@ -7,7 +7,8 @@
  * 无脑带上会让「点一下就等一下」。修剪只挂在用户手动点刷新时（见 GitPanel 的刷新按钮）。
  */
 import { domain } from '@/lib/server/state'
-import { gitExecFor, notRepoMessage, workspaceRepoRoot } from '@/lib/workspace-repo'
+import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
+import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
 import { git, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
 
@@ -19,7 +20,7 @@ export async function GET(
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
   const exec = gitExecFor(workspace)
-  const root = await workspaceRepoRoot(workspace, exec)
+  const root = await selectedRoot(workspace, request)
   if (!root) return jsonError(400, notRepoMessage(workspace))
 
   // 只在手动刷新时修剪远端跟踪分支：远端已删的分支不该继续挂在列表里

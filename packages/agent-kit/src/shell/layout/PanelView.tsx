@@ -50,6 +50,7 @@ import {
 } from 'react'
 import { findShortcutByEvent, isShortcutRecording, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { pruneToolTabs } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { useSshTabRestore } from '@fizz/agent-kit/shared/hooks/useSshTabRestore'
 import { pruneTabReloads } from './tab-reload'
 import {
   activeTabKey,
@@ -117,13 +118,14 @@ export const PanelView = memo(function PanelView() {
     // 标签（`local:1` / `api:<requestId>` 都可能复用 key）会莫名继承上一次的刷新状态
     pruneTabReloads(allTabKeys(state))
   }, [state])
+  useSshTabRestore(state)
 
   return (
     /*
      * `relative` 是内容层的定位基准：内容层 `absolute inset-0` 要正好盖住整个面板区，
      * 而每个标签的落位坐标是相对它的原点算的。
      */
-    <div className="relative flex min-h-0 flex-1 flex-col rounded-lg overflow-hidden">
+    <div data-panel-root className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md max-md:rounded-lg">
       {/* 布局骨架：只画组外壳（标签条 / 空态 / 落区），车身留成洞 */}
       <PaneNodeView node={state.layout} />
       {/* 内容层：全部标签在根部渲染一次，再摆到各自组的车身上（见组件注释） */}

@@ -1,12 +1,13 @@
 /**
  * `@` 点名 → 消息里可点 chip 的 rehype 变换单测。
  *
- * 防的回归：正文里的 `@相对路径` 渲染不成 chip（或者反过来，把**代码块里的** `@foo` 也
- * 变成了 chip、把已有链接拆坏）。这条变换是与 t3code 消息列表对齐的契约，改坏了只有
- * 肉眼看消息才发现。
+ * 防的回归：
+ * - 输入框写出去的链接形态 `[文件名](./路径)` 渲染不成 chip；
+ * - 手打的 `@路径` 纯文本（没在补全里选中文件）被正则猜成可点的假点名 —— 这类文本必须原样保留；
+ * - 代码块 / 已有链接被拆坏。
  */
 import { describe, expect, it } from 'vitest'
-import { mentionChipOfLink, mentionChipsOf, mentionChipsPlugin } from './streamdown-mentions'
+import { mentionChipOfLink, mentionChipsPlugin } from './streamdown-mentions'
 
 interface Node {
   type: string
@@ -18,26 +19,18 @@ interface Node {
 
 const p = (...children: Node[]): Node => ({ type: 'element', tagName: 'p', children })
 
-/** 把一棵树里的文字重新拼起来（chip 用它的原文），用于验证「渲染不丢字」 */
-function textOf(node: Node): string {
-  if (node.type === 'text') return node.value ?? ''
-  return (node.children ?? []).map(textOf).join('')
-}
-
 describe('mentionChipsPlugin', () => {
-  it('段落里的 @路径 变成 mention-chip，前后文字原样保留', () => {
-    const tree = p({ type: 'text', value: '看一下 @src/a.ts 这个文件' })
-    mentionChipsPlugin()(tree)
-    expect(tree.children).toEqual([
-      { type: 'text', value: '看一下 ' },
-      {
-        type: 'element',
-        tagName: 'mention-chip',
-        properties: { path: 'src/a.ts', source: '@src/a.ts' },
-        children: [{ type: 'text', value: '@src/a.ts' }]
-      },
-      { type: 'text', value: ' 这个文件' }
-    ])
+  it('纯文本 @路径 不猜成点名（没选中文件时发上去的只是普通文字）', () => {
+    for (const value of [
+      '看一下 @src/a.ts 这个文件',
+      '看 @Dockerfile 和 @README.md',
+      '改 @Foo.md 这里',
+      '请 @"docs/My File.md" 帮忙'
+    ]) {
+      const tree = p({ type: 'text', value })
+      mentionChipsPlugin()(tree)
+      expect(tree.children).toEqual([{ type: 'text', value }])
+    }
   })
 
   it('代码块与已有链接里的 @ 不认', () => {
@@ -47,32 +40,24 @@ describe('mentionChipsPlugin', () => {
       { type: 'element', tagName: 'a', children: [{ type: 'text', value: '@src/b.ts' }] }
     )
     mentionChipsPlugin()(tree)
-    // 只有顶层的文字会被切；两个子树原封不动
     expect(tree.children?.[0]?.children?.[0]).toEqual(code)
     expect(tree.children?.[1]?.children?.[0]).toEqual({ type: 'text', value: '@src/b.ts' })
   })
 
-  it('嵌套元素内部的文字照样切（粗体 / 斜体里点名也能点）', () => {
+  it('嵌套元素内部的纯文本同样保持原样', () => {
     const tree = p({
       type: 'element',
       tagName: 'strong',
       children: [{ type: 'text', value: '看 @a.ts 这里' }]
     })
     mentionChipsPlugin()(tree)
-    expect(tree.children?.[0]?.children?.[1]?.tagName).toBe('mention-chip')
+    expect(tree.children?.[0]?.children?.[0]).toEqual({ type: 'text', value: '看 @a.ts 这里' })
   })
 
   it('没有点名时一个节点都不多拆', () => {
     const tree = p({ type: 'text', value: '普通正文，没有点名' })
     mentionChipsPlugin()(tree)
     expect(tree.children).toEqual([{ type: 'text', value: '普通正文，没有点名' }])
-  })
-
-  it('切完拼回去必须还是原文（渲染不许丢字）', () => {
-    const text = '先看 @src/api/Tag.php 再看 @docs/My File.md 收尾'
-    const tree = p({ type: 'text', value: text })
-    mentionChipsPlugin()(tree)
-    expect(textOf(tree)).toBe(text)
   })
 })
 
@@ -140,13 +125,3 @@ describe('链接形态的点名（输入框写出去的主路）', () => {
   })
 })
 
-describe('mentionChipsOf', () => {
-  it('多段点名按顺序切开，位置不重叠', () => {
-    const nodes = mentionChipsOf('@a.ts 与 @b.ts')
-    expect(nodes.map((node) => node.tagName ?? node.value)).toEqual([
-      'mention-chip',
-      ' 与 ',
-      'mention-chip'
-    ])
-  })
-})
