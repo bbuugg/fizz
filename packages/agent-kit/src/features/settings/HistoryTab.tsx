@@ -31,7 +31,8 @@
  * 那条记录还在库里，**不能因为找不到项目就丢掉**。
  */
 import { useMemo, useState } from 'react'
-import { Archive, ArchiveRestore, Folder, Loader2 } from 'lucide-react'
+import { ArchiveRestore, Folder, Loader2 } from 'lucide-react'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
@@ -225,17 +226,8 @@ export function HistoryTab({ app }: { app: AgentApp }) {
   }
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Archive className="size-3.5" />
-          {/*
-            ⚠️ 这里**不带条数**：它是「有存量数据」的静态标题，数量一变（删一条 / 清空一组）
-            整个标题就重排一次，观感像内容在闪。数量该看的地方是下面各分组的组头。
-          */}
-          {tr('历史会话')}
-        </div>
-
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('归档会话')}>
         {/* 清单没落地前不下「还没有归档会话」这个结论（否则打开设置先闪一句空态） */}
         {!app.conversationsLoaded && !app.error ? (
           <div className="px-2 py-6 text-center text-xs text-muted-foreground">{tr('正在加载会话…')}</div>
@@ -305,7 +297,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
             })}
           </div>
         )}
-      </section>
-    </div>
+      </SettingsSectionGroup>
+    </SettingsPage>
   )
 }

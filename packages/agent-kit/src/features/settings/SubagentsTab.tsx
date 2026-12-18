@@ -21,6 +21,7 @@ import { Check, Pencil, Plus, RotateCcw, Timer, Trash2, Users } from 'lucide-rea
 import { Button } from '@fizz/ui/button'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { NumberField } from '@fizz/ui/number-field'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
   MAX_SUBAGENT_IDLE_TIMEOUT_SEC
@@ -484,6 +485,7 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('子智能体列表')}>
       <section className="space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
@@ -662,6 +664,9 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
         </p>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('默认行为')}>
       <section className="space-y-1.5">
         <div className="text-xs font-medium">{tr('子智能体兜底模型')}</div>
         {/* 固定宽度、不铺满：这是个下拉选项，不是正文；全宽在宽屏设置页里
@@ -721,6 +726,7 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
           </span>
         </div>
       </section>
+      </SettingsSectionGroup>
 
       <SubagentDialog
         open={dialog !== null}

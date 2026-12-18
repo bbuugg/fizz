@@ -28,6 +28,7 @@ import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import type { SkillDocResult, SkillInfo } from '@fizz/skills'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { MessageResponse } from '@fizz/agent-kit/shared/ai-elements/message'
@@ -134,7 +135,8 @@ export function SkillsTab({ app }: { app: AgentApp }) {
   }
 
   return (
-    <div className="space-y-3">
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('技能发现位置')}>
       <div className="flex items-start justify-between gap-3">
         <p className="text-xs leading-4 text-muted-foreground">
           技能是包含 SKILL.md 的目录
@@ -209,6 +211,9 @@ export function SkillsTab({ app }: { app: AgentApp }) {
         </div>
       </div>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('已安装技能')}>
       {skills.length > 0 && (
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
@@ -285,6 +290,7 @@ export function SkillsTab({ app }: { app: AgentApp }) {
           {tr('没有匹配「{keyword}」的技能。', { keyword: keyword.trim() })}
         </p>
       )}
+      </SettingsSectionGroup>
 
       {/* SKILL.md 预览：正文按需去服务端拉，渲染走与对话正文同一套 Streamdown */}
       <Dialog
@@ -342,6 +348,6 @@ export function SkillsTab({ app }: { app: AgentApp }) {
 
       {/* 桌面端是系统目录框（这里为 null），web 才是内置的服务端目录浏览器 */}
       {dirPicker}
-    </div>
+    </SettingsPage>
   )
 }

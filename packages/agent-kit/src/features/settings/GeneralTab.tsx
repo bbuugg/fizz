@@ -64,6 +64,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { AppUpdateSection } from './AppUpdateSection'
 import { NotificationSoundSettings } from './NotificationSoundSettings'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   Segmented,
   type SegmentedOption
@@ -172,6 +173,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('界面与系统')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Languages className="size-3.5" />
@@ -209,6 +211,9 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('交互与通知')}>
       {/*
         桌面端语音输入暂时不可用（Composer 的麦克风按钮、快捷键都已按平台收掉）：整节不渲染，
         免得给一个调了不动的设置项。web 端正常展示。
@@ -329,6 +334,9 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         )}
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('项目与存储')}>
       <ServerPathSetting
         app={app}
         prefKey="fizz.agent.worktreeRoot"
@@ -351,7 +359,11 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         pickTitle="选择服务端上的项目根目录"
         savedMessage="默认项目根目录已保存"
       />
-      <RemoteAccessSection app={app} />
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('远程访问与安全')}>
+        <RemoteAccessSection app={app} />
+      </SettingsSectionGroup>
 
       {/* 软件更新（desktop 打包版专属）：宿主没实现 appUpdate 时自己整块不渲染 */}
       <AppUpdateSection />

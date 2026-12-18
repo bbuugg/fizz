@@ -33,6 +33,7 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   Dialog,
   DialogContent,
@@ -564,9 +565,10 @@ export function ModelsTab({ app }: { app: AgentApp }) {
         : ''
 
   return (
-    <div className="space-y-3">
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('默认行为')}>
       {/* 会话标题生成模型：新会话首轮自动命名用它；不选 = 不生成 */}
-      <section className="space-y-1.5 rounded-md border border-border/60 px-3 py-2">
+      <section className="space-y-1.5">
         <div className="text-sm">{tr('会话标题生成模型')}</div>
         <Select
           value={titleModelValue}
@@ -592,7 +594,9 @@ export function ModelsTab({ app }: { app: AgentApp }) {
             : ''}
         </p>
       </section>
+      </SettingsSectionGroup>
 
+      <SettingsSectionGroup title={tr('模型配置')}>
       <p className="text-xs text-muted-foreground">
         {tr('窗口是输入 + 输出的总上限；「默认」=')} {DEFAULT_CONTEXT_WINDOW.toLocaleString()}。
       </p>
@@ -760,6 +764,7 @@ export function ModelsTab({ app }: { app: AgentApp }) {
       <Button size="sm" variant="outline" className="w-full" onClick={openAdd}>
         <Plus className="size-3.5" /> {tr('添加模型配置')}
       </Button>
+      </SettingsSectionGroup>
 
       {/* 关闭时保留离场内容；下次打开时初始化，避免标题和字段在动画中跳变。 */}
       <Dialog open={adding} onOpenChange={(open) => !open && closeDialog()}>
@@ -1337,6 +1342,6 @@ export function ModelsTab({ app }: { app: AgentApp }) {
           void saveModels(target.item, rest)
         }}
       />
-    </div>
+    </SettingsPage>
   )
 }

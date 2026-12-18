@@ -40,6 +40,7 @@ import {
 import { ThemeEditor } from '@fizz/agent-kit/features/settings/ThemeEditor'
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { ToggleGroup, ToggleGroupItem } from '@fizz/ui/toggle-group'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -187,6 +188,7 @@ export function AppearanceTab() {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('显示与标签')}>
       {/* 明暗放最上面：它影响整个窗口的观感，不属于某一套配色 */}
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -221,6 +223,9 @@ export function AppearanceTab() {
         />
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('配色主题')}>
       {/*
         `@container`：主题卡的列数按**这块内容自己的宽度**算，不看视口。
 
@@ -338,6 +343,7 @@ export function AppearanceTab() {
         </ToggleGroup>
         {createError && <p className="text-xs text-destructive">{createError}</p>}
       </section>
+      </SettingsSectionGroup>
 
       {editing && (
         <ThemeEditor
