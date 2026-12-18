@@ -1,9 +1,12 @@
 /** 防回归：Git 面板正确解析命令输出，并保留可注入的远端执行入口。 */
 import { describe, expect, it, vi } from 'vitest'
+const simpleGitSpy = vi.hoisted(() => vi.fn())
+vi.mock('simple-git', () => ({ simpleGit: simpleGitSpy }))
 import {
   commitShow,
   git,
   gitLog,
+  gitPanel,
   parseTagRefs,
   parseLogOutput,
   parseRemoteV,
@@ -132,6 +135,16 @@ describe('commitShow 元信息', () => {
 })
 
 describe('git 的可注入执行层', () => {
+  it('simple-git 放行 workbench 跳过交互编辑器用的 core.editor / sequence.editor', () => {
+    simpleGitSpy.mockReturnValue({ outputHandler: vi.fn(), raw: vi.fn() })
+    gitPanel(process.cwd())
+    expect(simpleGitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowConfig: expect.arrayContaining(['core.editor', 'sequence.editor'])
+      })
+    )
+  })
+
   it('传给 git() 的 exec 就是唯一执行入口（远端注入点）', async () => {
     const exec = vi.fn<GitExec>(async () => ({ ok: true, stdout: 'ok', stderr: '' }))
     const res = await git('/srv/app', ['status'], exec)

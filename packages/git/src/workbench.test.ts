@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { GitExec, GitRun } from './git-panel'
-import { readGitWorkbench, selectGitHunk, writeGitWorkbench, type GitFileBackend } from './workbench'
+import { gitOperationState, readGitWorkbench, selectGitHunk, writeGitWorkbench, type GitFileBackend } from './workbench'
 
 const ok = (stdout = '', stderr = ''): GitRun => ({ ok: true, stdout, stderr })
 
@@ -42,6 +42,30 @@ function memoryBackend(files: Record<string, string>) {
   }
   return { backend, written, removed }
 }
+
+describe('gitOperationState', () => {
+  it('rebase 结束后残留的 REBASE_HEAD 不再误判为 rebase 进行中', async () => {
+    const exec: GitExec = async (_cwd, args) => {
+      if (args[0] === 'diff') return ok('')
+      if (args[0] === 'status') return ok('# branch.oid 111111\n# branch.head master\n# branch.upstream origin/master\n')
+      if (args[0] === 'rev-parse' && args.includes('REBASE_HEAD')) return ok('222222\n')
+      if (args[0] === 'rev-parse') return { ok: false, stdout: '', stderr: '' }
+      throw new Error(`unexpected ${args.join(' ')}`)
+    }
+    await expect(gitOperationState('/repo', exec)).resolves.toEqual({ operation: null, conflicts: [] })
+  })
+
+  it('HEAD 分离且 REBASE_HEAD 存在时报告 rebase 与冲突文件', async () => {
+    const exec: GitExec = async (_cwd, args) => {
+      if (args[0] === 'diff') return ok('a.ts\0')
+      if (args[0] === 'status') return ok('# branch.oid 111111\n# branch.head (detached)\n')
+      if (args[0] === 'rev-parse' && args.includes('REBASE_HEAD')) return ok('222222\n')
+      if (args[0] === 'rev-parse') return { ok: false, stdout: '', stderr: '' }
+      throw new Error(`unexpected ${args.join(' ')}`)
+    }
+    await expect(gitOperationState('/repo', exec)).resolves.toEqual({ operation: 'rebase', conflicts: ['a.ts'] })
+  })
+})
 
 describe('selectGitHunk', () => {
   it('只生成选中的单个差异块', () => {
