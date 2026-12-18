@@ -189,12 +189,12 @@ export function FileDocumentTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.path, tab.diff?.staged, tab.diff?.commit, tab.diff?.repo, isDiff, workspaceId, diffRefreshNonce])
 
-  /** 脏文件关标签先确认（登记到通用关闭守卫表，SidePanel 的 × 会 await 它） */
+  /** 脏文件关标签先确认（登记到通用关闭守卫表，SidePanel 的 × 会 await 它）；临时文件草稿直接关闭 */
   useEffect(() => {
     if (isDiff) return
     return registerTabCloseGuard(tabKey, {
       beforeClose: () => {
-        if (tab.content === tab.savedContent) return 'close'
+        if (isDraft || tab.content === tab.savedContent) return 'close'
         return confirm({
           title: tr('丢弃未保存的改动？'),
           description: tr('「{name}」有未保存的改动，关掉后这些改动会丢失。', { name: fileName }),
@@ -203,7 +203,7 @@ export function FileDocumentTab({
         }).then((ok) => (ok ? 'close' : 'cancel'))
       }
     })
-  }, [tabKey, isDiff, tab.content, tab.savedContent, fileName, confirm, tr])
+  }, [tabKey, isDiff, isDraft, tab.content, tab.savedContent, fileName, confirm, tr])
 
   const saveDirSource = useMemo<SaveFileDirSource | null>(() => {
     if (!fsSource) return null

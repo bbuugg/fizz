@@ -8,13 +8,19 @@
 import { describe, expect, it, vi } from 'vitest'
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
-import { matchesOpenFileRequest, requestOpenWorkspaceFile, type OpenFileRequest } from './open-file'
+import {
+  matchesOpenFileRequest,
+  requestOpenWorkspaceDraft,
+  requestOpenWorkspaceFile,
+  type OpenFileRequest
+} from './open-file'
 
 const request: OpenFileRequest = {
   panelKey: 'conv-a',
   workspaceId: 'ws-1',
+  kind: 'file',
   path: 'docs/plan.md',
-  nonce: 1,
+  nonce: 1
 }
 
 describe('matchesOpenFileRequest', () => {
@@ -54,6 +60,15 @@ describe('requestOpenWorkspaceFile binary 拦截', () => {
     const { toast } = await import('sonner')
     vi.mocked(toast.info).mockClear()
     expect(() => requestOpenWorkspaceFile('conv-b', 'ws-1', 'src/index.ts')).not.toThrow()
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('临时文件草稿请求不经过二进制拦截', async () => {
+    const { toast } = await import('sonner')
+    vi.mocked(toast.info).mockClear()
+    expect(() =>
+      requestOpenWorkspaceDraft('conv-a', 'ws-1', { name: '粘贴的原文.txt', content: '原文' })
+    ).not.toThrow()
     expect(toast.info).not.toHaveBeenCalled()
   })
 })

@@ -38,18 +38,30 @@ import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
 import { previewKindOf, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 
-export interface OpenFileRequest {
+interface OpenFileRequestBase {
   /** 发起方所在标签的 key（`ConversationTab` 传它自己那颗标签的；不是会话 id） */
   panelKey: string
   /** 目标文件所属工作区（`FilesPanel` 只认自己那一个） */
   workspaceId: string
-  /** 工作区相对路径（'/' 分隔） */
-  path: string
-  /** 打开时的初始视图（缺省按文件类型决定；源码类文件可由入口指定进编辑态） */
-  viewMode?: 'preview' | 'edit'
   /** 自增序号：值相同 = 同一条请求（同一个路径连点两次也能再触发一次） */
   nonce: number
 }
+
+export type OpenFileRequest =
+  | (OpenFileRequestBase & {
+      kind: 'file'
+      /** 工作区相对路径（'/' 分隔） */
+      path: string
+      /** 打开时的初始视图（缺省按文件类型决定；源码类文件可由入口指定进编辑态） */
+      viewMode?: 'preview' | 'edit'
+    })
+  | (OpenFileRequestBase & {
+      kind: 'draft'
+      /** 临时文件名（保存时作为默认文件名） */
+      name: string
+      /** 临时文件初始正文 */
+      content: string
+    })
 
 let current: OpenFileRequest | null = null
 let seq = 0
@@ -82,8 +94,31 @@ export function requestOpenWorkspaceFile(
   current = {
     panelKey,
     workspaceId,
+    kind: 'file',
     path,
     ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
+    nonce: ++seq
+  }
+  emit()
+}
+
+/**
+ * 请求在（某个标签的）文件面板里打开一颗**临时文件草稿**（不落盘，保存时再选目录和名字）。
+ *
+ * 消息里的「粘贴的原文」走这条：点开就在文件面板里变成可编辑 / 可另存的文本，不再弹预览层。
+ */
+export function requestOpenWorkspaceDraft(
+  panelKey: string,
+  workspaceId: string,
+  draft: { name: string; content: string }
+): void {
+  if (!panelKey || !workspaceId) return
+  current = {
+    panelKey,
+    workspaceId,
+    kind: 'draft',
+    name: draft.name.trim() || '未命名.txt',
+    content: draft.content,
     nonce: ++seq
   }
   emit()
@@ -156,6 +191,12 @@ export interface WorkspaceFileOpener {
    * 工作区外 / 没有工作区目录时是空操作。
    */
   open: (path: string) => void
+  /**
+   * 在右侧「文件」面板里打开一颗临时文件草稿（带初始正文）。
+   *
+   * 没有文件面板可开（虚拟工作区 / 容器工作台）时调用方不提供这个字段。
+   */
+  openDraft?: (draft: { name: string; content: string }) => void
 }
 
 const WorkspaceFileOpenerContext = createContext<WorkspaceFileOpener | null>(null)

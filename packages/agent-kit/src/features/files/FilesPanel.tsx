@@ -466,14 +466,15 @@ export function FilesPanel({
 
   /**
    * 为每个打开的文件标签登记关闭守卫：脏（`content !== savedContent`）时关标签先确认
-   * 「丢弃未保存的改动」。守卫读的是最新脏状态（走 ref），所以只随「打开了哪些路径」变化
+   * 「丢弃未保存的改动」。临时文件草稿没有落盘路径，关闭时直接丢弃、不二次确认。
+   * 守卫读的是最新脏状态（走 ref），所以只随「打开了哪些路径」变化
    * 重登记，编辑内容本身不触发重登记。
    */
   const t = useT()
   const confirm = useConfirm()
   const dirtyMapRef = useRef<Map<string, boolean>>(new Map())
   const nextDirty = new Map<string, boolean>()
-  for (const tab of tabs) nextDirty.set(tab.path, !!tab.draft || tab.content !== tab.savedContent)
+  for (const tab of tabs) nextDirty.set(tab.path, !tab.draft && tab.content !== tab.savedContent)
   dirtyMapRef.current = nextDirty
   const tabPathsKey = tabs.map((t) => t.path).join('\n')
   useEffect(() => {
@@ -1020,6 +1021,35 @@ export function FilesPanel({
   }
 
   /**
+   * 新建一颗临时文件草稿标签：不先在磁盘落空文件，保存时再选目录和名字。
+   * 可带初始正文（消息里的「粘贴的原文」从文件面板打开时走这里）。
+   */
+  const openDraftTab = (options: { name?: string; content?: string; dir?: string } = {}): void => {
+    const name = options.name?.trim() || '未命名.txt'
+    const content = options.content ?? ''
+    const path = `\u0000draft:${++draftSeqRef.current}`
+    const tab: OpenTab = {
+      path,
+      kind: previewKindOf(name),
+      viewMode: 'edit',
+      content,
+      savedContent: '',
+      loading: false,
+      saving: false,
+      mediaUrl: null,
+      mediaLoading: false,
+      error: null,
+      draft: { name, ...(options.dir ? { dir: options.dir } : {}) }
+    }
+    setTabs((prev) => [...prev, tab])
+    const key = rightFileTabKey(path)
+    setTabOrder((prev) => (prev.includes(key) ? prev : [...prev, key]))
+    activateFile(path)
+    setPane('file')
+    onOpenFile?.()
+  }
+
+  /**
    * 打开一个文件。已经开过的直接切过去 —— **不重读**，否则标签里未保存的改动会被冲掉。
    * 新标签先挂上去、立刻激活，再异步填内容 / 媒体 URL，读的期间不挡住其他标签。
    */
@@ -1202,6 +1232,10 @@ export function FilesPanel({
     consumeOpenFileRequest(openRequest.nonce)
     // 单栏形态：文档入口点进来就该直接落在文件那一屏（两栏形态下 setPane 无副作用）
     setPane('file')
+    if (openRequest.kind === 'draft') {
+      openDraftTab({ name: openRequest.name, content: openRequest.content })
+      return
+    }
     const segments = openRequest.path.split(/[\\/]/)
     void doOpen(
       {
@@ -1521,26 +1555,7 @@ export function FilesPanel({
   /** 新建临时文件：不先在磁盘落空文件，直接开一颗草稿标签，保存时再选目录和名字 */
   const handleNewDraft = (dir: string): void => {
     setMobileMenuEntry(null)
-    const path = `\u0000draft:${++draftSeqRef.current}`
-    const tab: OpenTab = {
-      path,
-      kind: previewKindOf('未命名.txt'),
-      viewMode: 'edit',
-      content: '',
-      savedContent: '',
-      loading: false,
-      saving: false,
-      mediaUrl: null,
-      mediaLoading: false,
-      error: null,
-      draft: { name: '未命名.txt', ...(dir ? { dir } : {}) }
-    }
-    setTabs((prev) => [...prev, tab])
-    const key = rightFileTabKey(path)
-    setTabOrder((prev) => (prev.includes(key) ? prev : [...prev, key]))
-    activateFile(path)
-    setPane('file')
-    onOpenFile?.()
+    openDraftTab({ dir })
   }
 
   /**
@@ -2632,7 +2647,7 @@ export function FilesPanel({
       <PaneShell
         className={
           split
-            ? 'flex min-h-0 min-w-0 shrink-0 flex-col'
+            ? 'flex min-h-0 min-w-0 shrink-0 flex-col border-r border-border/70'
             : cn(
                 'flex min-h-0 min-w-0 flex-col outline-none',
                 singlePane ? 'flex-1' : 'shrink-0 border-r border-border/70',

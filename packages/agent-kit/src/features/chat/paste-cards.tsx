@@ -23,6 +23,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { PASTE_BLOCK_INFO } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { pastePreviewOf, pasteStatsOf } from '@fizz/agent-kit/shared/lib/paste-block'
+import { useWorkspaceFileOpener } from '@fizz/agent-kit/features/files/open-file'
 
 /** hast 节点的最小形状（与插件内部那份同构，测试里自己声明一份） */
 interface HastNode {
@@ -83,30 +84,55 @@ export function pasteCardsPlugin() {
 }
 
 /**
- * `<paste-card>` 的 React 渲染：行内显示预览摘要与统计（悬停下划线），点开弹层看全文。
+ * `<paste-card>` 的 React 渲染：行内显示预览摘要与统计（悬停下划线）。
  *
- * 正文按原文换行、长词断行（日志 / 单行 JSON 不横向撑破弹层）。
+ * 点开在右侧文件面板里作为临时文件打开（可编辑 / 可另存）；没有文件面板可开时
+ * （虚拟工作区 / 容器工作台）退回弹层预览。
  */
 export function PasteCardElement(props: Record<string, unknown>) {
   const t = useT()
+  const fileOpener = useWorkspaceFileOpener()
   const [open, setOpen] = useState(false)
   const text = typeof props.text === 'string' ? props.text : ''
   const stats = useMemo(() => pasteStatsOf(text), [text])
   const preview = useMemo(() => pastePreviewOf(text), [text]) || t('粘贴的原文')
   const statsLabel = t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })
+  const triggerClass =
+    'inline cursor-pointer whitespace-normal break-all text-left text-primary underline-offset-2 hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring'
+  const triggerContent = (
+    <>
+      <FileText aria-hidden="true" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" />
+      {preview}
+      <span className="text-muted-foreground"> · {statsLabel}</span>
+    </>
+  )
+
+  if (fileOpener?.openDraft) {
+    return (
+      <span data-paste-card="" className="inline text-sm">
+        <button
+          type="button"
+          title={t('在文件面板中打开原文')}
+          className={triggerClass}
+          onClick={() =>
+            fileOpener.openDraft?.({
+              name: `${t('粘贴的原文')}.txt`,
+              content: text
+            })
+          }
+        >
+          {triggerContent}
+        </button>
+      </span>
+    )
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <span data-paste-card="" className="inline text-sm">
         <PopoverTrigger asChild>
-          <button
-            type="button"
-            title={t('预览原文')}
-            className="inline cursor-pointer whitespace-normal break-all text-left text-primary underline-offset-2 hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <FileText aria-hidden="true" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" />
-            {preview}
-            <span className="text-muted-foreground"> · {statsLabel}</span>
+          <button type="button" title={t('预览原文')} className={triggerClass}>
+            {triggerContent}
           </button>
         </PopoverTrigger>
       </span>
