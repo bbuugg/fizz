@@ -71,6 +71,22 @@ describe('login sessions', () => {
     expect(await service.verify(token)).toBeNull()
   })
 
+  it('accepts only the native local-runtime token without a persisted session', async () => {
+    vi.stubEnv('FIZZ_LOCAL_RUNTIME_TOKEN', 'native-random-token')
+    const { service } = fixture()
+    const id = (await service.verify('native-random-token'))!
+    expect(id).toBeTruthy()
+    expect(service.active(id)).toBe(true)
+    expect(await service.verify('wrong-token')).toBeNull()
+    expect(await service.verify(await signJwt('initial'))).toBeNull()
+    const close = vi.fn()
+    service.watch(id, close)
+    service.revoke({ action: 'all' })
+    service.sync()
+    expect(close).not.toHaveBeenCalled()
+    expect(await service.verify('native-random-token')).toBe(id)
+  })
+
   it('expires idle connections without another request and releases detached listeners', async () => {
     const { service, request } = fixture()
     const token = await service.issue(request)
