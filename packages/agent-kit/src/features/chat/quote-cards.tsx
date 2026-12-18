@@ -1,6 +1,6 @@
 /**
- * 消息正文里的**引用 chip**：把正文里的引用（`./fizz-quote?…` 行内链接，或老版本的
- * `> 原文` + 末行指针）换成带引号图标的小 chip，点一下跳回被引用的原文并闪烁高亮。
+ * 消息正文里的**引用 chip**：把正文里的引用（`./fizz-quote?…` 行内链接）换成带引号图标的小
+ * chip，点一下跳回被引用的原文并闪烁高亮。
  *
  * 分三层，互不依赖：
  * - `quoteCardsPlugin`：rehype 阶段把引用（链接 / 引用块）换成 `<quote-card>`。
@@ -23,7 +23,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { Quote } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { quoteMarkOfLink, quoteMarkOfText, type QuoteMark } from '@fizz/contracts/quote-pointer'
+import { quoteMarkOfLink, type QuoteMark } from '@fizz/contracts/quote-pointer'
 import { useQuotePreview } from './quote-preview'
 
 /** hast 节点的最小形状（只声明这里用到的字段） */
@@ -59,35 +59,6 @@ function textOf(node: HastNode): string {
   return (node.children ?? []).map(textOf).join('')
 }
 
-/**
- * 旧版引用块 → 逐行文本。
- *
- * ⚠️ markdown 里连续几行 `>` 是**一个段落 + 软换行**，不是几个段落 —— 引用原文和末尾的
- * 指针常常落在同一个 `<p>` 里（指针前面没有空行）。所以这里按「段落切行 + `<br>` 切行」
- * 把整块摊平成行，再按行判定，而不是要求「最后一个 `<p>` 就是指针」。
- */
-function quoteLines(node: HastNode): string[] {
-  const parts: string[] = []
-  const walk = (item: HastNode): void => {
-    if (item.type === 'text') {
-      parts.push(item.value ?? '')
-      return
-    }
-    if (item.tagName === 'br') {
-      parts.push('\n')
-      return
-    }
-    const block = item.tagName === 'p' || item.tagName === 'div'
-    for (const child of item.children ?? []) walk(child)
-    if (block) parts.push('\n')
-  }
-  for (const child of node.children ?? []) walk(child)
-  const lines = parts.join('').replace(/\n$/, '').split('\n')
-  // 末尾的空行不算内容（空行是段落的边界，不是引用的一部分）
-  while (lines.length > 0 && !lines[lines.length - 1]!.trim()) lines.pop()
-  return lines
-}
-
 /** 一条引用 → `<quote-card>` 节点（子节点留可读原文：选中复制拿到的不是空标签） */
 function cardOf(mark: QuoteMark): HastNode {
   return {
@@ -107,29 +78,11 @@ function cardOf(mark: QuoteMark): HastNode {
   }
 }
 
-/**
- * 一个引用 → `<quote-card>`；不是引用时返回 `null`。
- *
- * 两种形态：
- * - **行内链接**（新）：`<a href="/fizz-quote?…">原文</a>` —— `quoteMarkOfLink` 判据；
- * - **引用块**（旧）：整块摊平之后**最后一行**能解析出 `fizz-quote://` 指针。普通引用块
- *   （用户历史消息里手打的 `> 原文`）最后一行不是指针，原样保留。
- */
+/** 一个引用链接 → `<quote-card>`；不是引用时返回 `null`。 */
 export function quoteCardOf(node: HastNode): HastNode | null {
-  if (node.type !== 'element') return null
-  if (node.tagName === 'a') {
-    const mark = quoteMarkOfLink(textOf(node), String(node.properties?.href ?? ''))
-    return mark ? cardOf(mark) : null
-  }
-  if (node.tagName !== 'blockquote') return null
-  const lines = quoteLines(node)
-  const last = lines[lines.length - 1]
-  if (!last) return null
-  const mark = quoteMarkOfText(last)
-  if (!mark) return null
-  const text = lines.slice(0, -1).join('\n').trim()
-  if (!text) return null
-  return cardOf({ ...mark, text })
+  if (node.type !== 'element' || node.tagName !== 'a') return null
+  const mark = quoteMarkOfLink(textOf(node), String(node.properties?.href ?? ''))
+  return mark ? cardOf(mark) : null
 }
 
 /** rehype 插件本体：就地替换 children（与 `mentionChipsPlugin` 同一个写法） */

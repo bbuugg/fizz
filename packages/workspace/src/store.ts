@@ -517,51 +517,6 @@ function normalizeOnePluginSettings(value: unknown): PluginSettings {
   }
 }
 
-/**
- * 插件 **id 改名表**（旧 → 新）。
- *
- * 插件的 id 是**稳定身份**：启停偏好（`pluginSettings` / `globalPluginSettings` 的
- * `disabled`）与设置项取值（`pluginValues` / `pluginSecrets`）全按它记。改 id 就必须在
- * 读盘时把旧键搬过去，否则用户填好的提示词正文、勾掉的开关会静默消失，插件回到出厂默认。
- *
- * 幂等：旧 id 不在数据里就什么都不做；新 id 已经有值时以**新值**为准（旧值丢弃，不合并）。
- * 以后再有改名，往这张表里加一行即可。
- */
-const LEGACY_PLUGIN_IDS: Record<string, string> = {
-  // 只改了 id，显示名一直是「上下文注入」
-  'system-prompt': 'context-injection'
-}
-
-/** 把「按插件 id 记的值表」（设置项取值 / 密钥）里旧 id 的键搬到新 id */
-function migratePluginIdKeys<T>(map: Record<string, T>): Record<string, T> {
-  for (const [from, to] of Object.entries(LEGACY_PLUGIN_IDS)) {
-    if (!(from in map)) continue
-    const legacy = map[from]
-    delete map[from]
-    if (!(to in map)) map[to] = legacy
-  }
-  return map
-}
-
-/** 把启停清单里的旧 id 换成新 id（换完去重：新旧都写着时保持「关」） */
-function migratePluginIdInDisabled(settings: PluginSettings): PluginSettings {
-  let disabled = settings.disabled
-  for (const [from, to] of Object.entries(LEGACY_PLUGIN_IDS)) {
-    if (!disabled.includes(from)) continue
-    disabled = [...new Set(disabled.map((id) => (id === from ? to : id)))]
-  }
-  return disabled === settings.disabled ? settings : { disabled }
-}
-
-/** 按项目归集的启停偏好：归一化 + 旧 id 改名 */
-function normalizeAndMigratePluginSettings(value: unknown): Record<string, PluginSettings> {
-  const out = normalizePluginSettings(value)
-  for (const [workspaceId, settings] of Object.entries(out)) {
-    out[workspaceId] = migratePluginIdInDisabled(settings)
-  }
-  return out
-}
-
 /** 数据目录：`FIZZ_DATA_DIR` > `~/.fizz-server` */
 export function resolveDataDir(): string {
   return process.env.FIZZ_DATA_DIR?.trim() || join(homedir(), '.fizz-server')
@@ -656,15 +611,10 @@ export class JsonStore {
     await fs.mkdir(this.dataDir, { recursive: true })
     try {
       const raw = JSON.parse(await fs.readFile(this.filePath, 'utf8')) as Partial<CoreData>
-      const globalPluginSettings = migratePluginIdInDisabled(normalizeOnePluginSettings(raw.globalPluginSettings))
-      const legacyDisabled = globalPluginSettings.disabled.includes('conversation-history')
-      if ((raw.version ?? 0) < 6) {
-        globalPluginSettings.disabled = globalPluginSettings.disabled.filter(id => id !== 'conversation-history')
-      }
       this.data = {
         version: DATA_VERSION,
         historyMcp: {
-          builtin: typeof raw.historyMcp?.builtin === 'boolean' ? raw.historyMcp.builtin : !legacyDisabled,
+          builtin: typeof raw.historyMcp?.builtin === 'boolean' ? raw.historyMcp.builtin : true,
           acp: raw.historyMcp?.acp === true,
           ...(raw.historyMcp?.incrementalOnly === true ? { incrementalOnly: true } : {})
         },
@@ -716,18 +666,11 @@ export class JsonStore {
         // 客户端偏好：新字段，旧数据文件没有 —— 按 `DEFAULT_PREFS` 补齐（与升级前的前端
         // 行为一致）；已写着的值只有非法时才回落默认，合法值原样保留
         prefs: normalizePrefs(raw.prefs),
-        // 插件偏好：按项目归集（见 CoreData.pluginSettings）。老数据是**全局一份**
-        // `{ disabled: [] }`，无从知道该落到哪个项目 —— 直接丢弃，相当于每个项目都
-        // 回到「全启用」默认值（用户按需重新勾一遍即可）。
-        // 改过 id 的内置插件在这里跟着搬（见 LEGACY_PLUGIN_IDS），别让开关变孤儿。
-        pluginSettings: normalizeAndMigratePluginSettings(raw.pluginSettings),
-        // 全局（用户级）插件偏好：老数据没有这个字段 → 回「全启用」，也就是
-        // 「和加这个开关之前的行为完全一致」（用户级插件默认都挂上）
-        globalPluginSettings,
-        // 插件设置项取值：老数据没有这两个字段 → 空（插件回落到自己的 default / env）；
-        // 旧 id 下的取值在这里搬到新 id（否则用户填的正文 / 密钥会静默消失）
-        pluginValues: migratePluginIdKeys(normalizePluginValues(raw.pluginValues)),
-        pluginSecrets: migratePluginIdKeys(normalizePluginSecrets(raw.pluginSecrets)),
+        // 插件偏好：按项目归集（见 CoreData.pluginSettings）
+        pluginSettings: normalizePluginSettings(raw.pluginSettings),
+        globalPluginSettings: normalizeOnePluginSettings(raw.globalPluginSettings),
+        pluginValues: normalizePluginValues(raw.pluginValues),
+        pluginSecrets: normalizePluginSecrets(raw.pluginSecrets),
         // 会话不从这里读：真源在磁盘上的会话目录（下面 loadConversationsFromDisk 装配）
         conversations: [],
         skillSettings: {

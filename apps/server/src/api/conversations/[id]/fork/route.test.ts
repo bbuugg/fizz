@@ -34,19 +34,9 @@ describe('POST /api/conversations/:id/fork', () => {
     expect(mock.recover).not.toHaveBeenCalled()
   })
 
-  it('侧栏不指定终点时签出完整历史；旧 ACP 先恢复', async () => {
-    mock.getConversation.mockReturnValue({ backend: 'acp', configId: 'agent' })
+  it('侧栏不指定终点时签出完整历史', async () => {
     expect((await POST(request(), params)).status).toBe(200)
-    expect(mock.recover).toHaveBeenCalledWith('agent', 'source')
     expect(mock.forkConversation).toHaveBeenCalledWith('source', undefined, undefined)
-    expect(mock.recover.mock.invocationCallOrder[0]).toBeLessThan(mock.forkConversation.mock.invocationCallOrder[0])
-  })
-
-  it('恢复失败不创建分支', async () => {
-    mock.getConversation.mockReturnValue({ backend: 'acp', configId: 'agent' })
-    mock.recover.mockRejectedValue(new Error('无法恢复历史'))
-    expect((await POST(request(), params)).status).toBe(400)
-    expect(mock.forkConversation).not.toHaveBeenCalled()
   })
 
   it.each([true, false])('运行中或恢复期间开跑均拒绝签出（初始运行=%s）', async (initiallyRunning) => {

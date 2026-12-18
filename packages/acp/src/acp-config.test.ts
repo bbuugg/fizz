@@ -29,7 +29,7 @@ import {
   setAcpSessionThoughtLevel, setAcpSessionMode, getAcpSessionModes,
 } from './acp'
 
-const agent = { id: 'opencode', name: 'OpenCode', command: 'mock-agent', args: [], type: 'opencode' as const }
+const agent = { id: 'opencode', name: 'OpenCode', command: 'mock-agent', args: [], preset: 'open_code' }
 const models = (currentValue = 'model-a') => ({
   id: 'model', category: 'model', type: 'select', currentValue,
   options: ['model-a', 'model-b', 'plain'].map((value) => ({ value, name: value })),
@@ -62,7 +62,7 @@ describe('ACP 模式通道', () => {
   })
 
   it('空闲配置通知可新增和明确移除模式，不依赖 Agent 类型', async () => {
-    await createAcpSession({ agent: { ...agent, type: 'generic' }, conversationId: 'conv', workspacePath: '/workspace' })
+    await createAcpSession({ agent, conversationId: 'conv', workspacePath: '/workspace' })
     const listener = vi.fn()
     setAcpSessionConfigListener(agent.id, 'conv', listener)
     mock.handlers.onConfigOptions?.('session', [mode])

@@ -43,18 +43,17 @@ afterEach(() => {
 })
 
 describe('chat-draft', () => {
-  it('多草稿按独立地址恢复正文和工作区，兼容旧单草稿，不混入已有会话', () => {
+  it('多草稿按独立地址恢复正文和工作区，不混入已有会话', () => {
     saveDraftWorkspace('draft:a', 'ws-a')
     saveDraftWorkspace('draft:b', null)
     saveChatDraft('draft:a', 'A 的正文')
     saveChatDraft('draft:b', 'B 的正文')
-    saveChatDraft('draft', '升级前的正文')
     saveChatDraft('conv-a', '已有会话的正文')
-    expect(storedNewChatDrafts()).toEqual(['draft:a', 'draft:b', 'draft'])
+    expect(storedNewChatDrafts()).toEqual(['draft:a', 'draft:b'])
     expect(loadDraftWorkspace('draft:a', 'other')).toBe('ws-a')
     expect(loadDraftWorkspace('draft:b', 'other')).toBeNull()
     clearChatDraft('draft:a')
-    expect(storedNewChatDrafts()).toEqual(['draft:b', 'draft'])
+    expect(storedNewChatDrafts()).toEqual(['draft:b'])
     expect(loadChatDraft('draft:b')).toBe('B 的正文')
     expect(loadDraftWorkspace('draft:a', 'fallback')).toBe('fallback')
   })

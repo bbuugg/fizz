@@ -98,8 +98,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
   /**
    * 网站数据占用。**只在挂载 / 清完之后取**，不进任何轮询。
    *
-   * 失败不挡页面：运行时那部分照样能用，这里只在卡片里写一行原因（最常见的原因是
-   * 后端还是旧版本、没有这条路由）。
+   * 失败不挡页面：运行时那部分照样能用，这里只在卡片里写一行原因。
    */
   const loadData = useCallback(async () => {
     if (!api) return

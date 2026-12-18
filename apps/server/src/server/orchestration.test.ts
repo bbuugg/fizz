@@ -325,13 +325,11 @@ describe('orchestration · worker_wait 等待多个 worker（任一完成即返�
       prompt: 'wait for dep',
       dependsOn: ['task-never']
     })
-    const result = (await callbacks.wait({ taskId: task.id, timeoutMs: 1000 })) as {
+    const result = (await callbacks.wait({ taskIds: [task.id], timeoutMs: 1000 })) as {
       dispatch: unknown
-      task?: { id: string }
       running: string[]
     }
     expect(result.dispatch).toBeNull()
-    expect(result.task?.id).toBe(task.id)
     expect(result.running).toEqual([])
   })
 })
@@ -400,7 +398,7 @@ describe('orchestration · worker 完成通知与主智能体自动唤醒', () =
     })
     const { dispatch } = await startWorker()
     completeOrchestrationDispatch(dispatch.id, 'handled by wait')
-    const waited = (await callbacks.wait({ dispatchId: dispatch.id, timeoutMs: 1000 })) as {
+    const waited = (await callbacks.wait({ dispatchIds: [dispatch.id], timeoutMs: 1000 })) as {
       dispatch: { id: string } | null
     }
     expect(waited.dispatch?.id).toBe(dispatch.id)

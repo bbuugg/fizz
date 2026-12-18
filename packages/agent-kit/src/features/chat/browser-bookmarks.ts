@@ -1,12 +1,7 @@
 /**
  * 浏览器收藏夹：**全局一份**，通过服务端偏好（`fizz.web.browserBookmarks`）同步。
  *
- * 之前收藏和访问历史一起存在 `sessionStorage['browser:stars:<会话 id>']`，于是：
- * 1. 跟着会话走 —— 换个会话 / 新开标签就看不到收藏；
- * 2. `sessionStorage` 是单个浏览器标签的生命周期 —— 关掉窗口就没了，多标签之间也不共享；
- * 3. 各端（web / 桌面 / 手机）各存各的，服务端没有这份数据。
- *
- * 现在收藏进 `PREF_KEYS`（`writePref` 写本地缓存并上行 `POST /api/prefs`，下行经
+ * 收藏进 `PREF_KEYS`（`writePref` 写本地缓存并上行 `POST /api/prefs`，下行经
  * `state-ws` 的 `prefs` 快照推给所有端），访问历史仍留在 `BrowserPane` 的
  * `sessionStorage` 里（会话内临时记录，不跨端）。
  */
@@ -15,8 +10,6 @@ import { MAX_BROWSER_BOOKMARKS, normalizeBookmarkUrl } from '@fizz/contracts'
 import { readPref, subscribePrefs, writePref } from '../../shared/lib/prefs-sync'
 
 const STORAGE_KEY = 'fizz.web.browserBookmarks'
-/** 老版本按会话存在 sessionStorage 里的收藏 key 前缀（迁移用） */
-const LEGACY_PREFIX = 'browser:stars:'
 const empty: readonly string[] = []
 const listeners = new Set<() => void>()
 let snapshot: readonly string[] = empty
@@ -88,42 +81,3 @@ export function removeBookmark(value: string): void {
   if (!current.includes(url)) return
   save(current.filter((item) => item !== url))
 }
-
-/**
- * 把老版本留在当前标签 `sessionStorage` 里的按会话收藏并入全局收藏（一次性）。
- *
- * 只扫当前标签能看到的那些 key，合并完即删掉旧 key，避免取消收藏后被旧数据复活。
- * `sessionStorage` 不可用（SSR / 隐私模式）时静默跳过。
- */
-export function migrateLegacyBookmarks(): void {
-  if (typeof sessionStorage === 'undefined') return
-  try {
-    const keys: string[] = []
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const key = sessionStorage.key(i)
-      if (key?.startsWith(LEGACY_PREFIX)) keys.push(key)
-    }
-    if (!keys.length) return
-    const merged = [...readBookmarks()]
-    for (const key of keys) {
-      try {
-        const items: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]')
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            if (typeof item !== 'string') continue
-            const url = normalizeBookmarkUrl(item)
-            if (url && !merged.includes(url)) merged.push(url)
-          }
-        }
-      } catch {
-        // 旧数据坏了就跳过，别拖累其它会话的收藏
-      }
-      sessionStorage.removeItem(key)
-    }
-    if (merged.length) save(merged.slice(0, MAX_BROWSER_BOOKMARKS))
-  } catch {
-    // 存储被禁用：本次会话仍可用内存态
-  }
-}
-
-migrateLegacyBookmarks()

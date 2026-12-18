@@ -99,7 +99,7 @@ export function PluginClientSurface({
 }: {
   app: AgentApp
   pluginId: string
-  kind: 'sider' | 'view'
+  kind: 'view'
   id: string
   params?: SurfaceParams
   /** 界面清单带来的版本指纹（缺省时每次挂载都重新拉，安全但没有缓存收益） */

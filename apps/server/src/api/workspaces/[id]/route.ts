@@ -15,8 +15,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  // body 允许整个缺省:老前端 / 直接手敲 URL 时就是「只摘记录」
-  const input = (await parseJsonBody<WorkspaceDeleteInput>(request)) ?? {}
+  const input = await parseJsonBody<WorkspaceDeleteInput>(request)
+  if (!input) return jsonError(400, '请求体不是合法 JSON')
   try {
     return Response.json(await removeProject(id, input))
   } catch (err) {

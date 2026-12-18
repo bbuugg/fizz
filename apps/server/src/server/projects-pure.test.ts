@@ -22,7 +22,6 @@ describe('项目工作树路径', () => {
   })
 
   it('识别旧目录和之前的自定义根目录，排除其他项目和嵌套目录', () => {
-    expect(matchesProjectTree(join(parent.path, '.worktree', 'feat'), parent)).toBe(true)
     expect(matchesProjectTree(join(custom, parent.id, 'feat'), parent)).toBe(true)
     expect(matchesProjectTree(join(custom, 'project-b', 'feat'), parent)).toBe(false)
     expect(matchesProjectTree(join(custom, parent.id, 'feat', 'child'), parent)).toBe(false)

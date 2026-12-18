@@ -9,7 +9,6 @@
 import type { ForkInput } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
 import { findActiveByConversation, reserveConversationRunStart, releaseConversationRunStart } from '@/lib/server/chat-run'
-import { recoverAcpConversation } from '@/lib/server/acp-session-recovery'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function POST(
@@ -26,11 +25,6 @@ export async function POST(
     return jsonError(409, '会话正在运行，等这一轮结束再签出')
   }
   try {
-    const source = domain.getConversation(id)
-    if (source?.backend === 'acp' && !source.unifiedTimeline) {
-      if (!source.configId) return jsonError(400, '请先恢复会话历史再签出')
-      await recoverAcpConversation(source.configId, id)
-    }
     // 与发消息共用启动位，也拒绝 run 尚未登记的异步准备阶段及并发历史恢复。
     if (!reserveConversationRunStart(id)) return jsonError(409, '会话正在运行，等这一轮结束再签出')
     try {

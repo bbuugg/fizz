@@ -358,18 +358,13 @@ describe("worktreeParentId", () => {
     );
   });
 
-  it("老数据没有 parentWorkspaceId 时按 .worktree 目录约定回退（含 Windows 分隔符）", () => {
-    const posix = [
+  it("没有 parentWorkspaceId 时不按路径猜测父项目", () => {
+    const workspaces = [
       workspace("parent", "/repo"),
       workspace("child", "/repo/.worktree/feat", { isWorktree: true }),
     ];
-    const windows = [
-      workspace("parent", "C:\\repo"),
-      workspace("child", "C:\\repo\\.worktree\\feat", { isWorktree: true }),
-    ];
 
-    expect(worktreeParentId(posix[1], posix)).toBe("parent");
-    expect(worktreeParentId(windows[1], windows)).toBe("parent");
+    expect(worktreeParentId(workspaces[1], workspaces)).toBeNull();
   });
 
   it("父项目已删除时返回 null（由调用方退回顶层）", () => {

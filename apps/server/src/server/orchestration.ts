@@ -704,12 +704,8 @@ export function createOrchestrationToolCallbacks(input: {
       }
       for (const dispatchId of waitInput.dispatchIds ?? []) addTarget(dispatchId)
       for (const taskId of waitInput.taskIds ?? []) addTarget(latestDispatchIn(taskId)?.id)
-      addTarget(waitInput.dispatchId)
-      if (waitInput.taskId) addTarget(latestDispatchIn(waitInput.taskId)?.id)
 
       const hasExplicitTarget =
-        waitInput.dispatchId !== undefined ||
-        waitInput.taskId !== undefined ||
         (waitInput.dispatchIds?.length ?? 0) > 0 ||
         (waitInput.taskIds?.length ?? 0) > 0
       if (!hasExplicitTarget) {
@@ -721,12 +717,8 @@ export function createOrchestrationToolCallbacks(input: {
       }
 
       if (targetIds.length === 0) {
-        const task = waitInput.taskId
-          ? snapshot.tasks.find((item) => item.id === waitInput.taskId)
-          : undefined
         return {
           dispatch: null,
-          ...(task !== undefined ? { task } : {}),
           settled: [],
           running: [],
           messages: [],

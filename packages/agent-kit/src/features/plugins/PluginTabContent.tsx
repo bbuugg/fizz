@@ -27,8 +27,7 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
    */
   const surfaces = usePluginSurfaces(app, app.activeWorkspaceId ?? undefined)
 
-  // 老插件的 sider 面也开成标签页（入口统一到「插件」列表），kind 得跟着标签走
-  const kind = tool?.surfaceKind ?? 'view'
+  const kind = 'view' as const
 
   // 登记表里没有它 = 标签与数据不同步（理论上不该发生，见 PanelView 里的同款兜底）
   if (!tool?.pluginId || !tool.surfaceId) {

@@ -87,8 +87,6 @@ function dropCompactedParts(parts: AgentMessagePart[], through: string): AgentMe
   return end < 0 ? parts : parts.slice(end + 1)
 }
 
-// 兼容旧的预算提醒；新的插件状态统一用 STEP_CONTEXT_MARKER。
-export const STEP_BUDGET_MARKER = '[System notice: step budget]'
 const COMPACTION_MARKER = '[Compacted conversation history]'
 
 /** 系统合成的 user 提示不对应落盘用户消息，不能拿它作保留尾部的边界。 */
@@ -97,7 +95,7 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
   const text = typeof message.content === 'string'
     ? message.content
     : message.content.find((part) => part.type === 'text')?.text ?? ''
-  return !text.startsWith(STEP_BUDGET_MARKER) && !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER)
+  return !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER)
 }
 
 export function compactionSummaryMessage(text: string): ModelMessage {

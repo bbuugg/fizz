@@ -3554,10 +3554,7 @@ async function replayAcpSessionOnce(opts: {
   const inputMemory: AcpInputMemory = new Map();
   const messages: AgentChatMessage[] = [];
   const now = Date.now();
-  const toolAdapterProfile = opts.agent.preset ?? (
-    opts.agent.type === "opencode" ? "open_code" :
-    opts.agent.type === "pi" ? "pi" : undefined
-  );
+  const toolAdapterProfile = opts.agent.preset;
   let seq = 0;
   /**
    * 用户消息按 ACP 的 `messageId` 分组（协议：同一条消息的所有 chunk 共享同一 id，

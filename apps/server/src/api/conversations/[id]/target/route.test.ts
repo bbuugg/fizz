@@ -44,13 +44,6 @@ describe('切换 Agent 目标', () => {
     expect(mock.model).not.toHaveBeenCalled()
     expect(mock.release).toHaveBeenCalledExactlyOnceWith('conv')
   })
-  it('旧 ACP 先迁入历史，再锁住切换；旧历史失败不能丢掉原绑定', async () => {
-    mock.get.mockReturnValue({ ...before, backend: 'acp', configId: 'old', acpSessionId: 'old-session', unifiedTimeline: undefined })
-    mock.recover.mockRejectedValueOnce(new Error('history unavailable'))
-    expect((await patch()).status).toBe(400)
-    expect(mock.recover).toHaveBeenCalledWith('old', 'conv')
-    expect(mock.set).not.toHaveBeenCalled()
-  })
   it('领域校验失败仍释放启动位', async () => {
     mock.set.mockImplementationOnce(() => { throw new Error('remote workspace') })
     expect((await patch()).status).toBe(400)

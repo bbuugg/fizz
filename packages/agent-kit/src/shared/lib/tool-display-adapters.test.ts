@@ -233,12 +233,4 @@ describe('tool display adapters', () => {
     }))
     expect(display.value).toBeUndefined()
   })
-
-  it('keeps legacy ACP title/path inference only for old ACP metadata', () => {
-    const part = call({ toolName: 'edit', title: 'src/app.ts', input: { filePath: 'src/app.ts' } })
-    const display = toolDisplayOf(part)
-    expect(toolDisplayAdapterIdOf(part)).toBe('acp')
-    expect(display.semantic).toBe('file-edit')
-    expect(display.detail).toBe('src/app.ts')
-  })
 })

@@ -26,18 +26,10 @@
  *
  * 引用要能像普通文字一样排在句子里（一行可以有多个、前后继续写字），块级的 `>` 做不到。
  * 行内之后原文只能跟着链接走 —— 这就是它进 `label` 的原因。
- *
- * ## 旧版：`> 原文` + 末行 `fizz-quote://v1/…` 指针
- *
- * 引用还是块级节点那版存下的草稿 / 已经发出去的历史消息里，它是一段引用块、出处单独一行
- * （`quoteMarkTextOf` / `quoteMarkOfText`）—— 那些内容不能再改，读的时候两种形态都要认。
  */
 
 /** 相对路径（harden 归一化之后可能带前导 `/`） */
 const QUOTE_LINK_PATHS = ['/fizz-quote?', './fizz-quote?']
-
-/** 旧版指针行的前缀（`v1`：消息 id + 定位参数） */
-const POINTER_PREFIX = 'fizz-quote://v1/'
 
 /** 一条引用：原文 + 它指回哪儿 + 用户对它写的批注 */
 export interface QuoteMark {
@@ -128,101 +120,21 @@ export function quoteMarkOfLink(label: string, href: string): QuoteMark | null {
   }
 }
 
-/**
- * 旧版引用块的**末行指针**：`fizz-quote://v1/<消息 id>?s=…&e=…&p=…&q=…&src=…`。
- *
- * 原文不在指针里（它在上面那几行 `> 原文`），所以解析回来 `text` 是空串 —— 调用方拿
- * 那几行拼上。消息 id 可能带空格 / `#` / 中文，必须整个过一遍 `encodeURIComponent`。
- */
-export function quoteMarkTextOf(mark: Omit<QuoteMark, 'text'>): string {
-  const query = new URLSearchParams({
-    s: String(mark.start),
-    e: String(mark.end),
-    p: mark.prefix,
-    q: mark.suffix
-  })
-  if (mark.source) query.set('src', mark.source)
-  return `${POINTER_PREFIX}${encodeURIComponent(mark.messageId)}?${query}`
-}
-
-/**
- * 一行文字 → 旧版指针；不是指针行时返回 `null`。
- *
- * 「整行就是指针」才算：正文里提到这个 scheme 的句子（`参见 fizz-quote://…`）不动。
- */
-export function quoteMarkOfText(line: string): QuoteMark | null {
-  const trimmed = line.trim()
-  if (!trimmed.startsWith(POINTER_PREFIX)) return null
-  const rest = trimmed.slice(POINTER_PREFIX.length)
-  const mark = rest.indexOf('?')
-  if (mark <= 0) return null
-  let messageId: string
-  try {
-    messageId = decodeURIComponent(rest.slice(0, mark))
-  } catch {
-    return null
-  }
-  if (!messageId) return null
-  const query = new URLSearchParams(rest.slice(mark + 1))
-  const start = query.get('s')
-  const end = query.get('e')
-  if (!start || !end || !/^\d{1,16}$/.test(start) || !/^\d{1,16}$/.test(end)) return null
-  const from = Number(start)
-  const to = Number(end)
-  if (to < from) return null
-  return {
-    messageId,
-    text: '',
-    start: from,
-    end: to,
-    prefix: query.get('p') ?? '',
-    suffix: query.get('q') ?? '',
-    source: query.get('src') ?? '',
-    comment: ''
-  }
-}
-
-/** `> ` 前缀（旧版引用块的一行） */
-const QUOTED_LINE = /^>\s?(.*)$/
-
-/** 旧版指针行（可能带 `> ` 前缀） → 指针 */
-function pointerOfLine(line: string): QuoteMark | null {
-  const quoted = QUOTED_LINE.exec(line)
-  return quoteMarkOfText(quoted ? (quoted[1] ?? '') : line)
-}
-
-/**
- * 正文 → 去掉旧版指针行的那份（指针只服务渲染端，进模型上下文只是噪音）。
- *
- * 只删「整行就是指针」的行；正文里提到这个 scheme 的句子不动。
- */
-export function stripQuotePointers(text: string): string {
-  if (!text.includes('fizz-quote://')) return text
-  return text
-    .split('\n')
-    .filter((line) => !pointerOfLine(line))
-    .join('\n')
-}
-
 /** 正文里的引用链接（label 允许 `\]` 这类转义） */
 const QUOTE_LINK = /\[((?:\\[\s\S]|[^\\\]])*)\]\((\/fizz-quote\?[^()\s]*|\.\/fizz-quote\?[^()\s]*)\)/g
 
 /**
- * 发给模型 / 外部 agent 的正文：把引用还原成**人话**。
+ * 发给模型 / 外部 agent 的正文：把引用链接还原成**人话**。
  *
- * 两种形态都认：
- * - 行内链接 → `> 原文`，有批注再补一行 `批注：…`（批注也是用户写的话，模型必须看到）；
- * - 旧版块引用 → 指针行整行删掉，`> 原文` 原样留着。
- *
+ * 行内链接 → `> 原文`，有批注再补一行 `批注：…`（批注也是用户写的话，模型必须看到）。
  * 地址里的偏移 / 来源标签对模型没有意义，一并丢掉。
  */
 export function quotesToPlainText(text: string): string {
   if (!text.includes('fizz-quote')) return text
-  const links = text.replace(QUOTE_LINK, (whole: string, label: string, href: string) => {
+  return text.replace(QUOTE_LINK, (whole: string, label: string, href: string) => {
     const quote = quoteMarkOfLink(label, href)
     if (!quote) return whole
     const lines = `> ${flattenLabel(quote.text)}`
     return quote.comment ? `${lines}\n批注：${flattenLabel(quote.comment)}` : lines
   })
-  return stripQuotePointers(links)
 }

@@ -51,7 +51,6 @@ const agent = {
   name: 'OpenCode',
   command: 'mock-agent',
   args: [],
-  type: 'opencode' as const,
 }
 const options: RunAcpAgentOptions = {
   agent,

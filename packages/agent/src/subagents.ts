@@ -1399,7 +1399,6 @@ export function buildDelegationTools(
           .array(z.string())
           .optional()
           .describe('Task IDs to collect; omit to collect all unclaimed background tasks started this turn.'),
-        taskId: z.string().optional().describe('A single taskId (legacy equivalent of taskIds).'),
         mode: z
           .enum(['any', 'all'])
           .optional()
@@ -1409,15 +1408,10 @@ export function buildDelegationTools(
       }),
       execute: async (input: {
         taskIds?: string[]
-        taskId?: string
         mode?: 'any' | 'all'
       }): Promise<string> => {
         const requested = [
-          ...new Set(
-            [...(input?.taskIds ?? []), input?.taskId ?? '']
-              .map((id) => (id ?? '').trim())
-              .filter(Boolean)
-          )
+          ...new Set((input?.taskIds ?? []).map((id) => (id ?? '').trim()).filter(Boolean))
         ]
         const mode: 'any' | 'all' = input?.mode === 'all' ? 'all' : 'any'
         const snapshot = listViews()

@@ -19,7 +19,7 @@ const full: PluginUiDeclaration = {
   panels: [{ id: 'overview', title: '概览' }],
   surfaces: [
     {
-      kind: 'sider',
+      kind: 'view',
       id: 'list',
       title: '列表',
       render: () => []

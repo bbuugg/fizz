@@ -35,7 +35,7 @@ function app(patch: Partial<AgentApp> = {}) {
   return {
     activeConversationId: 'conv',
     conversations: [{ id: 'conv', backend: 'acp', configId: 'agent', modelId: 'model', acpThoughtLevel: thought }],
-    acpAgents: [{ id: 'agent', type: 'opencode' }],
+    acpAgents: [{ id: 'agent' }],
     streaming: false, creatingConversation: false, acpConfigLoading: false,
     setAcpThoughtLevel: vi.fn(async () => ({ ok: true })),
     setDraftAcpThought: vi.fn(), setReasoningEffort: vi.fn(), ...patch,
@@ -48,9 +48,8 @@ const click = (index: number) => mocks.buttons[index].onClick?.({} as never)
 beforeEach(() => { mocks.buttons = []; mocks.error.mockClear() })
 
 describe('ACP 思考档：一排可点的档位', () => {
-  it.each(['pi', 'opencode', 'custom'])('%s 按能力显示，保留选项名称、原值和顺序', (type) => {
+  it('按能力显示，保留选项名称、原值和顺序', () => {
     const state = app()
-    state.acpAgents[0].type = type as typeof state.acpAgents[0]['type']
     const html = render(state)
     expect(mocks.buttons).toHaveLength(thought.options.length)
     // 顺序 = agent 给的顺序；title 优先用 agent 的描述

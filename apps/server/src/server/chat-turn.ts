@@ -91,7 +91,6 @@ import { adoptAgentCommand, createAgentTaskBridge } from './agent-tasks'
 import { refreshAcpSessionState } from './acp-session-state'
 import { pickAcpAutoPermissionOption } from './acp-permission'
 import { appendAcpTranscript } from './acp-transcripts'
-import { recoverAcpConversation } from './acp-session-recovery'
 import { describeError, errorDetail } from './lib/http'
 import { appLog } from '@fizz/workspace'
 import { buildAssistantMessage } from './assistant-message'
@@ -312,14 +311,6 @@ export interface TurnHostOptions {
 
 export async function startTurn(input: ChatRequest, host: TurnHostOptions = {}): Promise<StartTurnResult> {
   const conversationId = input.conversationId
-  const legacy = conversationId ? domain.getConversation(conversationId) : undefined
-  if (legacy?.backend === 'acp' && !legacy.unifiedTimeline && legacy.configId && legacy.acpSessionId) {
-    try { await recoverAcpConversation(legacy.configId, legacy.id) }
-    catch (error) {
-      appLog.error('agent', '原 Agent 历史恢复失败', errorDetail(error))
-      return { ok: false, status: 409, message: `原 Agent 历史恢复失败：${error instanceof Error ? error.message : String(error)}` }
-    }
-  }
   if (conversationId && !reserveConversationRunStart(conversationId)) {
     return { ok: false, status: 409, message: '这个会话正在启动或回复中，请等待当前轮结束' }
   }
@@ -456,10 +447,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         return rejectTurn(400, '这个会话没有可用的项目目录，不能用外部 Agent（ACP 需要目录）')
       }
       acpAgent = domain.resolveAcpAgent(requestedConfigId)
-      acpToolProfile = acpAgent.preset ?? (
-        acpAgent.type === 'opencode' ? 'open_code' :
-        acpAgent.type === 'pi' ? 'pi' : undefined
-      )
+      acpToolProfile = acpAgent.preset
     } else {
       if (!requestedModelId) return rejectTurn(400, '会话还没有选择模型，请重新选择')
       modelConfig = domain.resolveModelConfig(requestedConfigId, requestedModelId)

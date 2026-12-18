@@ -110,8 +110,8 @@ export async function verifyJwt(token: string, revisions: { readonly revision: s
   if (!ok) return null
   try {
     const payload = JSON.parse(dec.decode(b64urlToBytes(p))) as Record<string, unknown>
-    // 验签期间可能换绑，await 后现取。老版本无此字段，仅在从未配置过的实例上兼容。
-    if ((payload.revision ?? '') !== revisions.revision) return null
+    // 验签期间可能换绑，await 后现取。
+    if (payload.revision !== revisions.revision) return null
     if (typeof payload.exp !== 'number' || payload.exp <= Math.floor(Date.now() / 1000)) return null
     return {
       jti: typeof payload.jti === 'string' ? payload.jti : undefined,

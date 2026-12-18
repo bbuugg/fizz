@@ -156,17 +156,6 @@ const STORAGE_KEY = 'fizz.agent.shortcuts'
  */
 const STORAGE_VERSION = 2
 
-/**
- * 升版时要跟着换绑定的「旧默认值」。
- *
- * 老配置里存的就是这个值时按「用户没动过」处理、换成新默认值 —— 旧值本身已经撞车，
- * 留着只会让用户以为改键没生效（本地配置存在 localStorage，不改就永远还是旧的那颗）。
- * 存的是别的组合（用户自己改过）一律原样保留。
- */
-const LEGACY_DEFAULT_ACCELERATORS: Partial<Record<AgentShortcutAction, string>> = {
-  'voice-input': 'Alt+V'
-}
-
 interface ShortcutStorage {
   version: number
   shortcuts: Partial<AgentShortcutConfig>[]
@@ -178,27 +167,16 @@ export function loadShortcuts(): AgentShortcutConfig[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return fallback()
-    const stored = JSON.parse(raw) as Partial<ShortcutStorage> | Partial<AgentShortcutConfig>[] | null
-    const parsed = Array.isArray(stored) ? stored : stored?.shortcuts
+    const stored = JSON.parse(raw) as Partial<ShortcutStorage> | null
+    const parsed = stored?.shortcuts
     if (!Array.isArray(parsed)) return fallback()
-    // 裸数组是最早的格式（没有 version 字段），按 0 处理；对象格式从 1 开始
-    const version = Array.isArray(stored) ? 0 : Number(stored?.version ?? 0)
-    // 以缺省清单为准（新增动作能自动补上），只采用用户存过的 accelerator。
-    const shortcuts = DEFAULT_AGENT_SHORTCUTS.map((def) => {
+    return DEFAULT_AGENT_SHORTCUTS.map((def) => {
       const found = parsed.find((s) => s?.action === def.action)
-      let accelerator =
-        typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
-      // 旧默认值已被判定为冲突组合：没升过版的配置跟着新默认值走
-      if (
-        version < STORAGE_VERSION &&
-        LEGACY_DEFAULT_ACCELERATORS[def.action] !== undefined &&
-        accelerator === LEGACY_DEFAULT_ACCELERATORS[def.action]
-      ) {
-        accelerator = def.accelerator
+      return {
+        action: def.action,
+        accelerator: typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
       }
-      return { action: def.action, accelerator }
     })
-    return shortcuts
   } catch {
     return fallback()
   }

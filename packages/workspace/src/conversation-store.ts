@@ -380,30 +380,18 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
    * 后端：只认 `'acp'`，其余非空取值一律按内置后端读。
    * 这样老会话文件里存着的历史字符串也能正常打开（不会被读成「未指定」）。
    */
-  const backend: AgentBackend | undefined = config.backend
-    ? config.backend === 'acp'
-      ? 'acp'
-      : 'builtin'
+  const backend: AgentBackend | undefined =
+    config.backend === 'acp' || config.backend === 'builtin' ? config.backend : undefined
+  const acpBindings = Array.isArray(data.acpBindings)
+    ? data.acpBindings.filter((b) =>
+        b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
+        (!b.coveredThrough || typeof b.coveredThrough === 'string'))
     : undefined
-  const acpBindings = Array.isArray(data.acpBindings) ? data.acpBindings.filter((b) =>
-    b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
-    (!b.coveredThrough || typeof b.coveredThrough === 'string'))
-    .map((b) => b.modes && !b.modes.configId ? { ...b, modes: undefined } : b) : undefined
-  /**
-   * 用过的外部 ACP agent：新数据直接读白名单字段；老数据没这份记录时从续接点 +
-   * 当前绑定的外部 agent 回推（只看索引，不遍历消息），下次落盘即固化。
-   */
   const acpAgentsUsed = (() => {
     const stored = Array.isArray(data.acpAgentsUsed)
       ? data.acpAgentsUsed.filter((id): id is string => typeof id === 'string' && !!id)
       : []
-    const ids = stored.length
-      ? stored
-      : [
-          ...(acpBindings ?? []).map((b) => b.agentId),
-          ...(backend === 'acp' && typeof config.configId === 'string' && config.configId ? [config.configId] : [])
-        ]
-    const unique = [...new Set(ids)]
+    const unique = [...new Set(stored)]
     return unique.length ? unique : undefined
   })()
   return {
@@ -430,7 +418,6 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
       : {}),
     ...(config.collaborationEnabled === true ? { collaborationEnabled: true } : {}),
     // ACP 运行态：读盘是「不可信输入」，只做形状存在性判断（更深校验留给 upsert 侧）
-    // 旧版 Session Modes 缺少 configId，不能作为 configOptions 展示或重发。
     ...(config.acpModes?.configId ? { acpModes: config.acpModes } : {}),
     ...(config.acpThoughtLevel ? { acpThoughtLevel: config.acpThoughtLevel } : {}),
     ...(config.acpOptions ? { acpOptions: config.acpOptions } : {}),
@@ -513,24 +500,14 @@ export async function readConversationDir(dir: string): Promise<AgentConversatio
       // config.json 缺失 / 损坏：模型目标为空（界面显示「选择模型」），会话数据照常可用
       config = null
     }
-    const rawData = data as { version?: number; messageCount?: number; messages?: AgentChatMessage[] }
     const conversation = mergeConversation(config, data)
     if (!conversation) return null
-    if ((rawData.version ?? 1) < 2 || Array.isArray(rawData.messages)) {
-      // 一次迁移一份，旧格式仍可读；迁移失败保留内存历史和原文件，不丢会话。
-      try {
-        const count = conversation.messages.length
-        await writeConversation(join(dir, '..'), conversation, true)
-        deferMessages(conversation, join(dir, CONVERSATION_MESSAGES_FILE), count)
-      }
-      catch (error) { console.error('[conversation] 历史拆分失败：', error) }
-      return conversation
-    }
     const path = join(dir, CONVERSATION_MESSAGES_FILE)
     // 不跨 JsonStore 实例沿用历史缓存：重新打开必须以磁盘为真源。
     recentMessages.delete(path)
     savedMessages.delete(path)
-    deferMessages(conversation, path, typeof rawData.messageCount === 'number' ? rawData.messageCount : 0)
+    const messageCount = (data as { messageCount?: unknown }).messageCount
+    deferMessages(conversation, path, typeof messageCount === 'number' ? messageCount : 0)
     return conversation
   } catch {
     return null

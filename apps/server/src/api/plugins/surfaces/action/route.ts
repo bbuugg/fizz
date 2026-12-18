@@ -15,7 +15,7 @@ import type { UiSurfaceKind } from '@fizz/plugin'
 import { cleanSurfaceParams, runPluginSurfaceAction } from '@/lib/server/plugin-ui'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
-const KINDS: UiSurfaceKind[] = ['activityBar', 'sider', 'view']
+const KINDS: UiSurfaceKind[] = ['view']
 
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{

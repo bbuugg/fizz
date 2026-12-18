@@ -2,8 +2,7 @@
  * 「插件」侧栏列表模型的回归保护。
  *
  * 这条纯函数决定「点插件这一行到底打开哪个面」。写错的表现很隐蔽：点一行没反应
- * （target 取不到）、或者每次都开到错的面（order / opens 判反），而界面上看不出原因。
- * 这里把四个分支各钉一条。
+ * （target 取不到）、或者每次都开到错的面（order 判反），而界面上看不出原因。
  */
 import { describe, expect, it } from 'vitest'
 import { pluginListOf } from './plugin-list'
@@ -32,36 +31,6 @@ describe('pluginListOf', () => {
 
     expect(entries).toHaveLength(1)
     expect(entries[0]?.target.id).toBe('connections')
-  })
-
-  it('老插件用 activityBar.opens 指定默认面时，按它来（而不是 order 最小的）', () => {
-    const entries = pluginListOf([
-      surface({ pluginId: 'demo', kind: 'activityBar', id: 'demo', order: 0, opens: 'view:detail' }),
-      surface({ pluginId: 'demo', kind: 'view', id: 'list', order: 1 }),
-      surface({ pluginId: 'demo', kind: 'view', id: 'detail', order: 9 })
-    ])
-
-    expect(entries).toHaveLength(1)
-    expect(entries[0]?.target.id).toBe('detail')
-  })
-
-  it('只声明了 sider 的老插件也能点开（sider 面被当成标签页）', () => {
-    const entries = pluginListOf([
-      surface({ pluginId: 'legacy', kind: 'activityBar', id: 'legacy', opens: 'sider:home' }),
-      surface({ pluginId: 'legacy', kind: 'sider', id: 'home', title: '状态' })
-    ])
-
-    expect(entries).toHaveLength(1)
-    expect(entries[0]?.target.kind).toBe('sider')
-    expect(entries[0]?.target.id).toBe('home')
-  })
-
-  it('只有 activityBar 而没有内容面的插件不出现（点开一片空白比没有入口更糟）', () => {
-    const entries = pluginListOf([
-      surface({ pluginId: 'empty', kind: 'activityBar', id: 'empty', opens: 'view:missing' })
-    ])
-
-    expect(entries).toEqual([])
   })
 
   it('说明与版本跟着插件走，没写就不塞字段（侧栏行据此决定要不要留第二行）', () => {

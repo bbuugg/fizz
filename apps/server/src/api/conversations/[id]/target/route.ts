@@ -18,7 +18,6 @@ import { domain } from '@/lib/server/state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
 import { reserveConversationRunStart, releaseConversationRunStart } from '@/lib/server/chat-run'
-import { recoverAcpConversation } from '@/lib/server/acp-session-recovery'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function PATCH(
@@ -35,10 +34,6 @@ export async function PATCH(
     const switching = (body.backend !== undefined && (body.backend ?? undefined) !== before.backend) ||
       ((body.backend ?? before.backend) === 'acp' && body.configId !== undefined && (body.configId ?? undefined) !== before.configId)
     if (switching) {
-      if (before.backend === 'acp' && !before.unifiedTimeline && before.configId && before.acpSessionId) {
-        await recoverAcpConversation(before.configId, id)
-        before = domain.getConversation(id)!
-      }
       if (!reserveConversationRunStart(id)) return jsonError(409, '请等待当前轮结束后再切换 Agent')
       reserved = true
     }

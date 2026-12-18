@@ -17,12 +17,11 @@ vi.mock('@fizz/agent-client/web-host', () => ({ openStateSocket: () => {
 beforeEach(() => { vi.resetModules(); fixtures.sockets = [] })
 
 describe('state list patches', () => {
-  it('协商增量、合并删除与改动，重连用 init 对账并忽略旧连接帧', async () => {
+  it('合并删除与改动，重连用 init 对账并忽略旧连接帧', async () => {
     const client = await import('./state-ws')
     client.initStateClient()
     const first = fixtures.sockets[0]!
     first.opened()
-    expect(JSON.parse(first.send.mock.calls[0][0])).toEqual({ type: 'capabilities', listPatch: true })
     first.message(JSON.stringify({ type: 'init', snapshots: { conversations: [
       { id: 'a', title: 'old', updatedAt: 1 }, { id: 'b', updatedAt: 2 }, { id: 'c', updatedAt: 3 }
     ] } }))

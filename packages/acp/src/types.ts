@@ -5,12 +5,6 @@
  */
 import type { AcpProtocolVersion } from './protocol/types'
 
-/**
- * 旧配置中的适配身份，仅供兼容（例如 pi 确认扩展）。新配置用 preset 标识身份；
- * 模式与思考档 UI 完全由会话实际提供的 ACP 能力决定，不读取此字段。
- */
-export type AcpAgentType = 'opencode' | 'pi' | 'generic'
-
 /** ACP 后端的外部 agent 启动配置（stdio 通信） */
 export interface AcpAgentConfig {
   id: string
@@ -29,8 +23,6 @@ export interface AcpAgentConfig {
    * 缺省 = 完全继承；`{}` 与缺省等价（落盘时不保留空对象）。
    */
   env?: Record<string, string>
-  /** @deprecated 旧适配身份，仅兼容内部资源安装，不控制 UI；新配置使用 preset。 */
-  type?: AcpAgentType
   /**
    * 说话用的 ACP 协议版本：`v1`（stable，缺省）或 `v2`（draft）。
    *

@@ -7,9 +7,8 @@
  *
  * ## worktree 的父项目怎么算
  *
- * 优先用登记的 `parentWorkspaceId`（创建时写入，父项目改名 / 路径变化都不受影响）；
- * 老数据没这个字段，按目录约定 `<父目录>/.worktree/<标识>` 回退推断。都认不出返回 `null`
- * —— 调用方把它当顶层项目（别让它从列表里消失）。
+ * 用登记的 `parentWorkspaceId`（创建时写入，父项目改名 / 路径变化都不受影响）；
+ * 认不出返回 `null` —— 调用方把它当顶层项目（别让它从列表里消失）。
  */
 import type { AgentWorkspace } from "@fizz/contracts/types";
 import type { ConversationSummary } from "@fizz/contracts/agent-api";
@@ -31,13 +30,7 @@ export function worktreeParentId(
   ) {
     return worktree.parentWorkspaceId;
   }
-  const parent = all.find(
-    (w) =>
-      !w.isWorktree &&
-      (worktree.path.startsWith(`${w.path}/.worktree/`) ||
-        worktree.path.startsWith(`${w.path}\\.worktree\\`)),
-  );
-  return parent?.id ?? null;
+  return null;
 }
 
 /** 按父项目把 worktree 分桶（父项目不在了的 worktree 不进桶，由调用方退回顶层） */

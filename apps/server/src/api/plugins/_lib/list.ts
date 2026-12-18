@@ -23,9 +23,9 @@ import { iconOnlyUi } from './stopped-icons'
 /** 请求的作用域：global = 内置 + 用户级（设置页）；其余 = 某个项目（项目弹窗） */
 export type PluginScope = 'global' | 'workspace'
 
-/** 解析这次请求针对哪个项目：给了有效 workspaceId 就用它，否则回退到第一个项目 */
+/** 解析这次请求针对哪个项目：只认显式给出的有效 workspaceId */
 export function resolveWorkspace(workspaceId?: string | null) {
-  return (workspaceId ? domain.getWorkspace(workspaceId) : undefined) ?? domain.listWorkspaces()[0]
+  return workspaceId ? domain.getWorkspace(workspaceId) : undefined
 }
 
 /**

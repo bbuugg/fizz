@@ -1151,12 +1151,10 @@ function PartViewInner({
     /**
      * 后台派活的这一格输出只是「已派出 + taskId」；把它当结论渲染会出现
      * 「子智能体结论：已派出「侦察」（taskId: call_xxx）…」，所以只留一行状态说明。
-     * 真正结论：过程 `parts` 里（后台运行也实时追加），`delegation.result` 作为终态 /
-     * 旧数据兜底。
+     * 真正结论在过程 `parts` 里（后台运行也实时追加）。
      */
     const isHandle = raw?.startsWith(DELEGATION_HANDLE_PREFIX) ?? false
-    const backgroundResult = part.delegation?.result?.trim()
-    const resultText = (isHandle ? null : raw) ?? (!delegationLive && (report.trim() || backgroundResult) ? (report.trim() || backgroundResult) : null)
+    const resultText = (isHandle ? null : raw) ?? (!delegationLive && report.trim() ? report.trim() : null)
     const delegationFailed = part.delegation?.status === 'failed' || part.delegation?.status === 'empty' || part.delegation?.status === 'aborted'
     return (
       <ToolCallCard

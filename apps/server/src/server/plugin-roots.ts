@@ -97,7 +97,6 @@ export function toPluginUiView(
         title: item.title,
         ...(item.icon ? { icon: item.icon } : {}),
         order: typeof item.order === 'number' ? item.order : 0,
-        ...(item.opens ? { opens: item.opens } : {}),
         hasAction: typeof item.onAction === 'function'
       })),
       settings: decl.settings.map((item) => {

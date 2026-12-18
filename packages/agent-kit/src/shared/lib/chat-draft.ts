@@ -5,7 +5,7 @@
  *
  * 草稿要在**刷新之后**读得回来，所以键必须跨刷新稳定 —— 那是会话 id（地址），不是标签 key
  * （标签 key 是运行期身份，刷新后是新的）。「新对话」页还没有会话，各自生成随机存档地址
- * `draft:<uuid>`，刷新时枚举有正文的存档恢复（兼容旧 `draft`）；发出第一条消息、标签指向会话之后，
+ * `draft:<uuid>`，刷新时枚举有正文的存档恢复；发出第一条消息、标签指向会话之后，
  * 输入框会把存档搬到会话 id 下（见 `prompt-input.tsx` 的 `PromptInputProvider`）。
  * 拿 `activeConversationId` 当键是不行的：新对话还没建会话时无处可存。
  *
@@ -32,7 +32,7 @@ export function storedNewChatDrafts(): string[] {
       const key = localStorage.key(i)
       if (!key?.startsWith(PREFIX)) continue
       const scope = key.slice(PREFIX.length)
-      if ((scope === 'draft' || scope.startsWith('draft:')) && localStorage.getItem(key)) scopes.push(scope)
+      if (scope.startsWith('draft:') && localStorage.getItem(key)) scopes.push(scope)
     }
   } catch { /* 存储禁用时只使用内存。 */ }
   return scopes

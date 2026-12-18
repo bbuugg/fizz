@@ -31,14 +31,6 @@ import type { TerminalAction } from '@fizz/agent-kit/features/terminal/terminal-
 
 /** 位置键：全局一份，所有终端标签共用 */
 const POS_KEY = 'fizz.web.terminalFloatBarPos.v4'
-/** 旧键（v3/v2 是历史默认落点、v1 是展开条坐标的纯文本、更早是悬浮球坐标）：读到新键缺失时顺手清掉 */
-const LEGACY_POS_KEYS = [
-  'fizz.web.terminalFloatBarPos.v3',
-  'fizz.web.terminalFloatBarPos.v2',
-  'fizz.web.terminalFloatBarPos.v1',
-  'fizz.web.terminalFabPos.v2',
-  'fizz.web.terminalFabPos'
-]
 /** 默认：右上边、与顶边留一点距离、收起成舌片，尽量不挡终端内容 */
 const PLACEMENT: FloatBarPlacement = {
   side: 'right',
@@ -94,7 +86,6 @@ export function TerminalFloatBar({
     <FloatBar
       label={tr('终端工具条')}
       storageKey={POS_KEY}
-      legacyKeys={LEGACY_POS_KEYS}
       defaultPlacement={PLACEMENT}
       expandLabel={tr('展开终端工具条')}
       onBeforeInteract={blurTerminalFocus}

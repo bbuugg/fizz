@@ -54,7 +54,6 @@ export function PluginsSidebar({
     openPluginTab({
       pluginId: target.pluginId,
       surfaceId: target.id,
-      surfaceKind: target.kind === 'sider' ? 'sider' : 'view',
       label: target.title || entry.name,
       title: `${entry.name} · ${target.title}`
     })
