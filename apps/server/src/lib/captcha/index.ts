@@ -16,6 +16,7 @@
  */
 import type { CaptchaAnswer, CaptchaChallenge, CaptchaVerifyResponse } from '@fizz/contracts'
 import { authEnabled } from '../auth-jwt'
+import { authSecurity } from '../auth-security'
 import { createRateLimiter, type RateLimitResult } from '../rate-limit'
 import { createPassStore } from './store'
 import { createSlider, type SliderProvider } from './slider'
@@ -24,40 +25,34 @@ import { createSlider, type SliderProvider } from './slider'
 const MAX_TRACK_POINTS = 2000
 
 /**
- * 是否要求验证码：**鉴权启用时默认开**；`FIZZ_AUTH_CAPTCHA` 显式设 0/false/off/no 可关。
+ * 是否要求验证码：**鉴权启用时按设置项决定**（设置 → 通用 → 登录安全，默认开）。
  *
  * 鉴权没启用（开发态，全放行）时一律不要求 —— 否则本地开发还得先拖滑块，纯找罪受。
  */
 export function captchaEnabled(): boolean {
   if (!authEnabled()) return false
-  const v = (process.env.FIZZ_AUTH_CAPTCHA ?? '').trim().toLowerCase()
-  return !(v === '0' || v === 'false' || v === 'off' || v === 'no')
-}
-
-function numEnv(name: string, fallback: number): number {
-  const v = Number(process.env[name] ?? '')
-  return Number.isFinite(v) && v > 0 ? v : fallback
+  return authSecurity().authCaptcha
 }
 
 /**
  * Provider 惰性单例。
  *
- * 不在模块顶层直接 `createSlider(...)` 的原因：`process.env` 可能在 import 之后才被写入
- * （测试、桌面端启动早期），惰性创建能保证读到的是最终值。
+ * 不在模块顶层直接 `createSlider(...)`：桌面端 / 测试在 import 之后才会改设置，
+ * 惰性创建能保证拿到的是最终值。
  */
 let provider: SliderProvider | null = null
 
 function getProvider(): SliderProvider {
   if (!provider) {
     provider = createSlider({
-      width: numEnv('FIZZ_CAPTCHA_WIDTH', 320),
-      height: numEnv('FIZZ_CAPTCHA_HEIGHT', 160),
-      pieceSize: numEnv('FIZZ_CAPTCHA_PIECE_SIZE', 44),
-      tolerance: numEnv('FIZZ_CAPTCHA_TOLERANCE', 6),
-      ttlMs: numEnv('FIZZ_CAPTCHA_TTL_SEC', 120) * 1000,
-      minElapsedMs: numEnv('FIZZ_CAPTCHA_MIN_ELAPSED_MS', 200),
-      maxElapsedMs: numEnv('FIZZ_CAPTCHA_MAX_ELAPSED_MS', 60_000),
-      decoyCount: numEnv('FIZZ_CAPTCHA_DECOYS', 2)
+      width: 320,
+      height: 160,
+      pieceSize: 44,
+      tolerance: 6,
+      ttlMs: 120 * 1000,
+      minElapsedMs: 200,
+      maxElapsedMs: 60_000,
+      decoyCount: 2
     })
   }
   return provider
@@ -70,19 +65,19 @@ function getProvider(): SliderProvider {
  * TTL 只覆盖「刚拖完 → 紧接着提交登录」这个短窗口。
  */
 const passStore = createPassStore({
-  max: numEnv('FIZZ_CAPTCHA_PASS_MAX', 20_000),
-  ttlMs: numEnv('FIZZ_CAPTCHA_PASS_TTL_SEC', 300) * 1000
+  max: 20_000,
+  ttlMs: 300 * 1000
 })
 
 /**
- * 签发限流：默认每 IP 每分钟 30 张。
+ * 签发限流：每 IP 每分钟 30 张。
  *
  * 一张挑战要真的画 320×160 像素 + deflate 编码，比一次登录校验贵得多 —— 不限流的话
  * 「狂刷签发接口」本身就是一次廉价的 DoS。
  */
 const issueLimiter = createRateLimiter({
-  max: numEnv('FIZZ_CAPTCHA_ISSUE_MAX', 30),
-  windowMs: numEnv('FIZZ_CAPTCHA_ISSUE_WINDOW_SEC', 60) * 1000
+  max: 30,
+  windowMs: 60 * 1000
 })
 
 /** 签发限流（路由层拿到 `allowed: false` 就回 429）。 */

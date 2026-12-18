@@ -12,6 +12,8 @@
  * - 所有 HTTP 接口由 Hono 的鉴权中间件统一拦（除登录接口本身），所有 WS 由各自的 upgrade
  *   处理器调用 `verifyWsToken` 拦。
  */
+import { authSecurity } from './auth-security'
+
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
@@ -63,10 +65,9 @@ export function authEnabled(): boolean {
   return !!jwtSecret()
 }
 
-/** token 有效期（秒），可用 `FIZZ_TOKEN_TTL` 覆盖（单位分钟，默认 30） */
+/** token 有效期（秒）；来源是设置页的「登录安全 → 有效期（分钟）」 */
 export function tokenTtlSec(): number {
-  const min = Number(process.env.FIZZ_TOKEN_TTL ?? '')
-  return Number.isFinite(min) && min > 0 ? Math.trunc(min * 60) : 30 * 60
+  return Math.trunc(authSecurity().tokenTtlMin * 60)
 }
 
 export interface JwtClaims {

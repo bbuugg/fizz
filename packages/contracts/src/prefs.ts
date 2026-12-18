@@ -62,6 +62,26 @@ export const PREF_KEYS = [
   'fizz.web.compactionMaxOutputTokens',
   /** 本地 token 估算安全余量（0..10000，默认 1024） */
   'fizz.web.compactionSafetyMargin',
+  /** 子智能体空闲看门狗（**秒**，0 = 关闭，默认 120） */
+  'fizz.web.subagentIdleTimeout',
+  /** 插件界面渲染 / 动作回调超时（**秒**，默认 10） */
+  'fizz.web.pluginUiTimeout',
+  /** 插件 RPC 调用超时（**秒**，默认 60） */
+  'fizz.web.pluginRpcTimeout',
+  /** 容器型项目冷启动等待 agent 就绪的超时（**秒**，默认 60） */
+  'fizz.web.containerWakeTimeout',
+  /** 各运行环境自定义镜像 tag（JSON 对象：`{ node?: 'tag', ... }`） */
+  'fizz.web.containerImages',
+  /** 登录 JWT 有效期（**分钟**，默认 30） */
+  'fizz.web.tokenTtl',
+  /** 登录是否要求滑块验证码（'1' / '0'，默认开） */
+  'fizz.web.authCaptcha',
+  /** 登录是否启用滑动窗口限流（'1' / '0'，默认开） */
+  'fizz.web.loginRateLimit',
+  /** 登录限流窗口内最大尝试次数（默认 10） */
+  'fizz.web.loginRateMax',
+  /** 登录限流窗口长度（**秒**，默认 60） */
+  'fizz.web.loginRateWindowSec',
 
   // ---- B：与设备形态无关的用户偏好 ----
   /** 浏览器收藏夹：全局共享（JSON 数组，只存 http(s) 的 origin + pathname） */
@@ -70,6 +90,8 @@ export const PREF_KEYS = [
   /** 默认 shell 的 id（**服务端机器**上的 shell，所以要跟着服务端走；空串 = 自动探测） */
   'fizz.agent.terminalShell',
   'fizz.agent.worktreeRoot',
+  /** 默认项目根目录（新建项目时的默认落点；空串 = `<数据目录>/projects`） */
+  'fizz.agent.projectsRoot',
   'fizz.web.terminalCopyOnSelect',
   'fizz.web.terminalPasteOnRightClick',
   'fizz.web.terminalCommandPrediction',
@@ -131,6 +153,30 @@ export const MAX_COMPACTION_SAFETY_MARGIN = 10000
 export const DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN = 30
 export const MIN_BACKGROUND_HARD_TIMEOUT_MIN = 1
 export const MAX_BACKGROUND_HARD_TIMEOUT_MIN = 365 * 24 * 60
+/** 子智能体空闲看门狗（秒）：默认 2 分钟，0 = 关闭 */
+export const DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC = 120
+export const MAX_SUBAGENT_IDLE_TIMEOUT_SEC = 24 * 60 * 60
+/** 插件界面渲染 / 动作回调超时（秒） */
+export const DEFAULT_PLUGIN_UI_TIMEOUT_SEC = 10
+export const MAX_PLUGIN_UI_TIMEOUT_SEC = 3600
+/** 插件 RPC 调用超时（秒） */
+export const DEFAULT_PLUGIN_RPC_TIMEOUT_SEC = 60
+export const MAX_PLUGIN_RPC_TIMEOUT_SEC = 3600
+/** 容器冷启动等待 agent 就绪超时（秒） */
+export const DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC = 60
+export const MAX_CONTAINER_WAKE_TIMEOUT_SEC = 3600
+/** 登录 JWT 有效期（分钟） */
+export const DEFAULT_TOKEN_TTL_MIN = 30
+export const MAX_TOKEN_TTL_MIN = 365 * 24 * 60
+/** 登录限流：窗口内最大次数与窗口长度（秒） */
+export const DEFAULT_LOGIN_RATE_MAX = 10
+export const MAX_LOGIN_RATE_MAX = 10000
+export const DEFAULT_LOGIN_RATE_WINDOW_SEC = 60
+export const MAX_LOGIN_RATE_WINDOW_SEC = 86400
+/** 可被自定义镜像 tag 覆盖的运行环境 id（与 `CONTAINER_ENV_IMAGES` 一致） */
+export const CONTAINER_IMAGE_OVERRIDE_ENVS = ['node', 'php', 'golang', 'vite', 'nextjs'] as const
+export type ContainerImageOverrideEnv = (typeof CONTAINER_IMAGE_OVERRIDE_ENVS)[number]
+export type ContainerImageOverrides = Partial<Record<ContainerImageOverrideEnv, string>>
 
 /** 一份完整的偏好（服务端 `CoreData.prefs` 与 `prefs` 快照域的形状） */
 export type PrefsSnapshot = Record<PrefKey, string>
@@ -143,6 +189,8 @@ export interface PrefsResult {
   prefs: PrefsSnapshot
   /** 服务端按当前数据目录解析，留空使用此路径。 */
   defaultWorktreeRoot?: string
+  /** 默认项目根目录（`fizz.agent.projectsRoot` 留空时使用的路径） */
+  defaultProjectsRoot?: string
 }
 
 /**
@@ -269,6 +317,44 @@ const shellId: PrefCodec = (raw) => {
   return /^[\w.:\\/\- ]{1,260}$/.test(value) ? value : null
 }
 
+/** 服务端路径文本：允许空串（= 用默认目录），否则只挡控制字符 */
+const serverPath: PrefCodec = (raw) =>
+  typeof raw === 'string' && !/[\x00-\x1f]/.test(raw) ? raw.trim() : null
+
+/** 镜像 tag：允许字母数字与 `._/-:`，挡住空白与控制字符 */
+const IMAGE_TAG_RE = /^[\w./:-]{1,200}$/
+
+/** 各运行环境自定义镜像 tag：JSON 对象，只保留认识的环境 id 与合法 tag */
+const containerImages: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const source = parsed as Record<string, unknown>
+    const out: ContainerImageOverrides = {}
+    for (const id of CONTAINER_IMAGE_OVERRIDE_ENVS) {
+      const value = source[id]
+      if (typeof value !== 'string') continue
+      const tag = value.trim()
+      if (!tag) continue
+      if (!IMAGE_TAG_RE.test(tag)) return null
+      out[id] = tag
+    }
+    return JSON.stringify(out)
+  } catch {
+    return null
+  }
+}
+
+/** 读归一化后的镜像 tag 覆盖表（服务端 image.ts 用）；非法值回落空表 */
+export function containerImageOverrides(raw: unknown): ContainerImageOverrides {
+  try {
+    return JSON.parse(normalizePref('fizz.web.containerImages', raw)) as ContainerImageOverrides
+  } catch {
+    return {}
+  }
+}
+
 /**
  * 语音语言：`auto` 或 ISO 639-1 主标签（可带区域，如 `zh-CN`）。
  *
@@ -318,11 +404,22 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.compactionTarget': intInRange(MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET),
   'fizz.web.compactionMaxOutputTokens': intInRange(MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': intInRange(MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN),
+  'fizz.web.subagentIdleTimeout': intInRange(0, MAX_SUBAGENT_IDLE_TIMEOUT_SEC),
+  'fizz.web.pluginUiTimeout': intInRange(1, MAX_PLUGIN_UI_TIMEOUT_SEC),
+  'fizz.web.pluginRpcTimeout': intInRange(1, MAX_PLUGIN_RPC_TIMEOUT_SEC),
+  'fizz.web.containerWakeTimeout': intInRange(1, MAX_CONTAINER_WAKE_TIMEOUT_SEC),
+  'fizz.web.containerImages': containerImages,
+  'fizz.web.tokenTtl': intInRange(1, MAX_TOKEN_TTL_MIN),
+  'fizz.web.authCaptcha': bool,
+  'fizz.web.loginRateLimit': bool,
+  'fizz.web.loginRateMax': intInRange(1, MAX_LOGIN_RATE_MAX),
+  'fizz.web.loginRateWindowSec': intInRange(1, MAX_LOGIN_RATE_WINDOW_SEC),
 
   'fizz.web.browserBookmarks': browserBookmarks,
   'fizz.web.modelFavorites': modelFavorites,
   'fizz.agent.terminalShell': shellId,
-  'fizz.agent.worktreeRoot': raw => typeof raw === 'string' && !/[\x00-\x1f]/.test(raw) ? raw.trim() : null,
+  'fizz.agent.worktreeRoot': serverPath,
+  'fizz.agent.projectsRoot': serverPath,
   'fizz.web.terminalCopyOnSelect': bool,
   'fizz.web.terminalPasteOnRightClick': bool,
   'fizz.web.terminalCommandPrediction': bool,
@@ -369,11 +466,22 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.compactionTarget': String(DEFAULT_COMPACTION_TARGET),
   'fizz.web.compactionMaxOutputTokens': String(DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': String(DEFAULT_COMPACTION_SAFETY_MARGIN),
+  'fizz.web.subagentIdleTimeout': String(DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC),
+  'fizz.web.pluginUiTimeout': String(DEFAULT_PLUGIN_UI_TIMEOUT_SEC),
+  'fizz.web.pluginRpcTimeout': String(DEFAULT_PLUGIN_RPC_TIMEOUT_SEC),
+  'fizz.web.containerWakeTimeout': String(DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC),
+  'fizz.web.containerImages': '{}',
+  'fizz.web.tokenTtl': String(DEFAULT_TOKEN_TTL_MIN),
+  'fizz.web.authCaptcha': '1',
+  'fizz.web.loginRateLimit': '1',
+  'fizz.web.loginRateMax': String(DEFAULT_LOGIN_RATE_MAX),
+  'fizz.web.loginRateWindowSec': String(DEFAULT_LOGIN_RATE_WINDOW_SEC),
 
   'fizz.web.browserBookmarks': '[]',
   'fizz.web.modelFavorites': '[]',
   'fizz.agent.terminalShell': '',
   'fizz.agent.worktreeRoot': '',
+  'fizz.agent.projectsRoot': '',
   'fizz.web.terminalCopyOnSelect': '1',
   'fizz.web.terminalPasteOnRightClick': '1',
   'fizz.web.terminalCommandPrediction': '1',

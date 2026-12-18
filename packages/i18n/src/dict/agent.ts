@@ -173,6 +173,15 @@ export const AGENT: Record<string, string> = {
   '填写有误': 'Please check the form',
   '删除子智能体？': 'Delete subagent?',
   '「{name}」会从设置里移除，并从启用清单里摘掉；历史消息里仍显示它当时的名字。': '“{name}” will be removed from settings and from the enabled list; past messages still show its original name.',
+  '子智能体空闲超时': 'Subagent idle timeout',
+  '派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。':
+    'Abort the turn when a subagent makes no progress for this long; 0 = off. Default {n} s.',
+  '插件超时': 'Plugin timeouts',
+  '插件界面超时': 'Plugin UI timeout',
+  '插件 RPC 超时': 'Plugin RPC timeout',
+  '插件界面渲染与动作回调的超时，默认 {n} 秒。':
+    'Timeout for plugin UI rendering and action callbacks; default {n} s.',
+  '插件 RPC 调用的超时，默认 {n} 秒。': 'Timeout for plugin RPC calls; default {n} s.',
   '命令审批超时': 'Approval timeout',
   '后台命令硬上限': 'Background command hard timeout',
   '命令超时转后台后仍可继续运行；到达硬上限才终止整棵进程树。默认': 'After timing out, a command moves to the background and keeps running; it is only terminated when it reaches the hard timeout. Default',

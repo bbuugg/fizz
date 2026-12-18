@@ -176,7 +176,7 @@ export function withModelApiStyle(config: AiModelConfig): AiModelConfig {
 
 /**
  * 模型没配上下文窗口时的兜底（token）。
- * 只在「这个模型没有单独配置」时生效；服务端的兜底值可用 `FIZZ_CONTEXT_BUDGET` 覆盖。
+ * 只在「这个模型没有单独配置」时生效（兜底值固定，不再由环境变量覆盖）。
  */
 export const DEFAULT_CONTEXT_WINDOW = 200_000
 /** 最小会话上下文窗口（token）；模型上限低于此值时仍以模型上限为准。 */
@@ -378,9 +378,8 @@ export interface AskFollowupAnswer {
 /**
  * 可选运行环境（镜像）id。`CONTAINER_ENV_IMAGES` 里的键。
  *
- * ⚠️ **一律不带连字符**：镜像 tag 可被 `FIZZ_CONTAINER_IMAGE_<ENV大写>` 覆盖（见
- * `apps/server/src/server/container-projects/image.ts` 的 `tagOf`），连字符在 shell 里
- * `export A-B=1` 是非法的，用户根本没法覆盖。所以 `vite` 而不是 `node-vite`。
+ * ⚠️ **一律不带连字符**：镜像 tag 可在设置页按环境覆盖（见
+ * `apps/server/src/server/container-projects/image.ts` 的 `tagOf`），历史约定沿用不带连字符的 id。
  */
 export type ContainerEnvId = 'node' | 'php' | 'golang' | 'vite' | 'nextjs'
 
@@ -531,7 +530,7 @@ export interface ContainerProjectState {
   slug: string
   image: ContainerEnvId
   /**
-   * 实际使用的 docker 镜像 tag（可能被 `FIZZ_CONTAINER_IMAGE_<ENV>` 覆盖）。
+   * 实际使用的 docker 镜像 tag（可能被设置页的自定义 tag 覆盖）。
    *
    * 项目记录里只存 `image`（环境 id），界面要回答「这个项目到底跑在哪个镜像上」时
    * 必须看这一项 —— 环境 id 只是「Node / PHP」这种人话分类，不是镜像名。
@@ -599,7 +598,7 @@ export interface ContainerImageInfo {
   env: ContainerEnvId | 'base'
   /** 展示名（`CONTAINER_ENV_IMAGES` 的 label / 基础层的人话名） */
   label: string
-  /** 实际使用的镜像 tag（可能被 `FIZZ_CONTAINER_IMAGE_<ENV>` 覆盖） */
+  /** 实际使用的镜像 tag（可能被设置页的自定义 tag 覆盖） */
   tag: string
   exists: boolean
   /** `docker build` 正在跑（前端据此轮询） */

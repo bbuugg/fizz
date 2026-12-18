@@ -68,6 +68,8 @@ interface ContextInjectConfig {
   prompt?: string
   /** 注入工作区 / 全局的 `AGENTS.md`（默认开） */
   projectDoc?: boolean
+  /** 全局规则目录（读其中的 AGENTS.md / CLAUDE.md）；留空走 XDG / ~/.config/fizz */
+  globalConfigDir?: string
   memoryIndex?: boolean
   memoryMaxChars?: number
   globalMemoryIndex?: boolean
@@ -126,6 +128,8 @@ export default {
     const enabled = config?.enabled !== false
     const text = typeof config?.prompt === 'string' ? config.prompt.trim() : ''
     const projectDoc = config?.projectDoc !== false
+    const globalConfigDir =
+      typeof config?.globalConfigDir === 'string' ? config.globalConfigDir.trim() : ''
 
     ctx.inject(['ui'], (c) => {
       c.ui.icon(ICON)
@@ -152,6 +156,14 @@ export default {
         default: true,
         description:
           '把工作区根的 AGENTS.md / CLAUDE.md（含全局配置目录那份）注入系统提示词；子目录规则仍按需加载'
+      })
+      c.ui.setting({
+        id: 'globalConfigDir',
+        title: '全局规则目录 / Global rules directory',
+        type: 'string',
+        placeholder: '~/.config/fizz',
+        description:
+          '读取其中的 AGENTS.md / CLAUDE.md；留空使用 $XDG_CONFIG_HOME/fizz 或 ~/.config/fizz。Directory for global rules; leave empty for the default.'
       })
       c.ui.setting({
         id: 'globalMemoryIndex',
@@ -238,7 +250,7 @@ export default {
       c.prompt.section(
         'project-doc',
         async () => {
-          const doc = await readProjectDoc(c.workspace.path)
+          const doc = await readProjectDoc(c.workspace.path, globalConfigDir)
           return doc ? buildProjectDocSection(doc) : ''
         },
         { priority: 1 }

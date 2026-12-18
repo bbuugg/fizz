@@ -128,8 +128,8 @@ server.listen(PORT, HOST, () => {
     }
     console.log(
       captchaEnabled()
-        ? '  验证码：已启用（进程内滑块，FIZZ_AUTH_CAPTCHA=0 可关）'
-        : '  验证码：已关闭（FIZZ_AUTH_CAPTCHA）'
+        ? '  验证码：已启用（进程内滑块，可在 设置 → 通用 → 登录安全 关闭）'
+        : '  验证码：已关闭（设置 → 通用 → 登录安全）'
     )
   } else {
     console.log('  ⚠️ 鉴权：未启用（未配置 FIZZ_JWT_SECRET，全部放行）')

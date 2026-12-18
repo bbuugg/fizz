@@ -44,6 +44,7 @@ import type {
 } from '@fizz/contracts/agent-api'
 import { clientBundleRev, discoverServerPlugins, surfaceKeyOf, withRuntimeConfig } from './plugin-roots'
 import { domain } from './state'
+import { agentPrefs } from './prefs'
 import { appLog } from '@fizz/workspace'
 import { createPluginTasksService } from './plugin-tasks'
 
@@ -59,13 +60,11 @@ export interface SurfaceRef {
   params?: Record<string, string | number | boolean>
 }
 
-/** `render` / `onAction` 的超时：插件吊死不能把请求挂住（界面会转圈） */
-const CALL_TIMEOUT_MS = Number(process.env.FIZZ_PLUGIN_UI_TIMEOUT_MS ?? 10_000)
 /**
- * RPC 的超时比界面长得多：界面只是画一下，RPC 往往真在干活（查一次数据库、跑一次命令）。
- * 10s 会把「慢但正常」的调用判死，用户看到的是「插件坏了」。
+ * `render` / `onAction` 与 RPC 的超时都来自设置（`agentPrefs()` 现取，改完下一轮生效）：
+ * 插件吊死不能把请求挂住（界面会转圈）。RPC 的缺省比界面长得多 —— 界面只是画一下，
+ * RPC 往往真在干活（查一次数据库、跑一次命令），10s 会把「慢但正常」的调用判死。
  */
-const RPC_TIMEOUT_MS = Number(process.env.FIZZ_PLUGIN_RPC_TIMEOUT_MS ?? 60_000)
 /** 一屏最多多少个块 */
 const MAX_BLOCKS = 200
 /** 一个列表块最多多少项（超了截断，并在块上标出来） */
@@ -336,7 +335,7 @@ export async function invokePluginRpc(opts: {
           origin: 'surface'
         })
       ),
-      RPC_TIMEOUT_MS
+      agentPrefs().pluginRpcTimeoutMs
     )
     return { ok: true, data: data ?? null }
   } catch (err) {
@@ -529,7 +528,7 @@ function renderContextOf(
 async function withTimeout<T>(
   label: string,
   run: Promise<T>,
-  timeoutMs: number = CALL_TIMEOUT_MS
+  timeoutMs: number
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -706,7 +705,8 @@ export async function renderPluginSurface(opts: SurfaceRef & { workspaceId?: str
         surface.render(
           renderContextOf(mounted, opts.workspaceId || undefined, opts.params, collected.fn)
         )
-      )
+      ),
+      agentPrefs().pluginUiTimeoutMs
     )
     const toasts = collected.drain()
     return {
@@ -760,7 +760,8 @@ export async function runPluginSurfaceAction(opts: SurfaceRef & {
           ...(opts.params ? { params: opts.params } : {}),
           toast: collected.fn
         })
-      )
+      ),
+      agentPrefs().pluginUiTimeoutMs
     )
     const toasts = collected.drain()
     // 一串块 = 整面替换（最常见的写法）

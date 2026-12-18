@@ -24,6 +24,7 @@ import type {
 } from '@fizz/contracts/types'
 import type { TerminalAgentStatus } from '@fizz/contracts'
 import type { ChatRun } from './chat-run'
+import { configureAuthSecurity } from '../lib/auth-security'
 
 /**
  * 一次 SSH 主机密钥确认的结果。
@@ -255,6 +256,8 @@ async function getState(): Promise<FizzState> {
   const store = makeLiveStore(await JsonStore.open(), (conversationOnly, countChanged) =>
     stateBus.emit('dirty', conversationOnly ? (countChanged ? ['conversations', 'health'] : ['conversations']) : STORE_KEYS))
   const domain = new AgentDomain(store)
+  // 登录安全设置（验证码 / 限流 / token 有效期）以 prefs 为真源，底层鉴权模块读这份镜像
+  configureAuthSecurity(domain.getPrefs())
   /**
    * 工具描述 / 系统提示词按界面语言生成：进程启动时先把语言同步进 i18n 单例，
    * 之后设置页改动由 `/api/system/language` 的 POST 再同步一次。

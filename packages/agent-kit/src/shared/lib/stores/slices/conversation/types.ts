@@ -345,6 +345,12 @@ export interface ConversationSlice {
   compactionMaxOutputTokens: number;
   /** 压缩后估算安全余量。 */
   compactionSafetyMargin: number;
+  /** 子智能体空闲看门狗（秒；0 = 关闭）。服务端从偏好表读 */
+  subagentIdleTimeoutSec: number;
+  /** 插件界面渲染 / 动作回调超时（秒）。服务端从偏好表读 */
+  pluginUiTimeoutSec: number;
+  /** 插件 RPC 调用超时（秒）。服务端从偏好表读 */
+  pluginRpcTimeoutSec: number;
 
   // ---------- slice 读写 ----------
   readSlice: (conversationId: string | null) => ConvSlice;
@@ -462,6 +468,9 @@ export interface ConversationSlice {
   setCompactionTarget: (value: number) => void;
   setCompactionMaxOutputTokens: (value: number) => void;
   setCompactionSafetyMargin: (value: number) => void;
+  setSubagentIdleTimeoutSec: (value: number) => void;
+  setPluginUiTimeoutSec: (value: number) => void;
+  setPluginRpcTimeoutSec: (value: number) => void;
   loadMessages: (
     conversationId: string,
     opts?: { loadError?: boolean },

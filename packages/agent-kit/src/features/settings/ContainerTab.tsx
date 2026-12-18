@@ -48,14 +48,25 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ContainerPublicSettingsView } from '@fizz/agent-client/api'
-import type { DockerConnectionSettings, DockerConnectionView } from '@fizz/contracts'
+import {
+  CONTAINER_IMAGE_OVERRIDE_ENVS,
+  DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC,
+  MAX_CONTAINER_WAKE_TIMEOUT_SEC,
+  containerImageOverrides,
+  normalizePref,
+  type DockerConnectionSettings,
+  type DockerConnectionView
+} from '@fizz/contracts'
 import { Input } from '@fizz/ui/input'
-import type {
-  ContainerEnvId,
-  ContainerImageInfo,
-  ContainerImagesSnapshot,
-  ContainerProjectsSnapshot
+import { NumberField } from '@fizz/ui/number-field'
+import {
+  CONTAINER_ENV_IMAGES,
+  type ContainerEnvId,
+  type ContainerImageInfo,
+  type ContainerImagesSnapshot,
+  type ContainerProjectsSnapshot
 } from '@fizz/contracts/types'
+import { setPreference, usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { SpinnerButton } from '@fizz/ui/spinner-button'
@@ -149,7 +160,7 @@ function ImageRow({
             ) : (
               <Badge variant="secondary">{tr('未构建')}</Badge>
             )}
-            {info.overridden && <Badge variant="outline">{tr('环境变量指定')}</Badge>}
+            {info.overridden && <Badge variant="outline">{tr('自定义 tag')}</Badge>}
           </div>
           <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
             {info.tag}
@@ -168,7 +179,7 @@ function ImageRow({
           onClick={onBuild}
           title={
             info.overridden
-              ? tr('该镜像由 FIZZ_CONTAINER_IMAGE_<ENV> 指定，请在外部构建')
+              ? tr('该镜像由自定义 tag 指定，请在外部构建')
               : info.exists
                 ? tr('按当前 Dockerfile 重新构建（已有容器仍是旧镜像，重建后需要重建容器）')
                 : tr('构建这个运行环境镜像')
@@ -182,7 +193,7 @@ function ImageRow({
         {info.exists && info.sizeBytes !== undefined && info.createdAt !== undefined
           ? tr('{size} · 构建于 {time}', { size: formatBytes(info.sizeBytes), time: formatTime(info.createdAt) })
           : info.overridden
-            ? tr('镜像由环境变量指定，这里只检测是否存在')
+            ? tr('镜像由自定义 tag 指定，这里只检测是否存在')
             : tr('尚未构建：首次启动容器型项目时会自动构建')}
       </div>
 
@@ -283,6 +294,8 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
   const [view, setView] = useState<ContainerPublicSettingsView | null>(null)
   /** 编辑中的域名清单（至少保留一行输入框，空行在保存时被丢弃） */
   const [draft, setDraft] = useState<string[]>([''])
+  /** 解析目标 IP 草稿（空 = 自动取本机 IPv4） */
+  const [publicIpDraft, setPublicIpDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -295,6 +308,7 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
       const next = await api.getContainerPublicSettings()
       setView(next)
       setDraft(toDraft(next.domains))
+      setPublicIpDraft(next.publicIp)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -307,7 +321,10 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
 
   // 「去掉空行 + 去空白」后比较，避免只多加一个空行就被当成改动
   const cleaned = draft.map((d) => d.trim()).filter(Boolean)
-  const dirty = view !== null && cleaned.join('\n') !== view.domains.join('\n')
+  const dirty =
+    view !== null &&
+    (cleaned.join('\n') !== view.domains.join('\n') ||
+      publicIpDraft.trim() !== view.publicIp)
 
   /**
    * 存设置。`domains` 缺省 = 用当前草稿。
@@ -319,9 +336,13 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
     if (!api) return
     setSaving(true)
     try {
-      const next = await api.saveContainerPublicSettings({ domains })
+      const next = await api.saveContainerPublicSettings({
+        domains,
+        publicIp: publicIpDraft.trim()
+      })
       setView(next)
       setDraft(toDraft(next.domains))
+      setPublicIpDraft(next.publicIp)
       setError(null)
       toast.success(
         next.domains.length ? tr('公网域名已保存（{count} 个）', { count: next.domains.length }) : tr('公网访问已关闭')
@@ -395,6 +416,21 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
             </Button>
           </div>
         ))}
+      </div>
+
+      <div className="space-y-1.5">
+        <span className="text-xs text-muted-foreground">{tr('解析目标 IP（留空自动取本机 IPv4）')}</span>
+        <Input
+          variant="muted"
+          value={publicIpDraft}
+          onChange={(event) => setPublicIpDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && dirty && !saving) void save()
+          }}
+          placeholder={tr('留空自动')}
+          spellCheck={false}
+          className="h-8 max-w-72 font-mono text-xs"
+        />
       </div>
 
       <div className="flex items-center gap-2">
@@ -692,6 +728,146 @@ function DockerConnectionSection({ app, onSaved }: { app: AgentApp; onSaved: () 
   )
 }
 
+/**
+ * 容器启动超时与各运行环境的自定义镜像 tag。
+ *
+ * 两项都落 `CoreData.prefs`（服务端现读）：超时改完下一轮启动生效；tag 改完镜像状态
+ * 会重新检测（`onSaved`），覆盖中的镜像只检测存在性、不再由我们构建。
+ */
+function ContainerRuntimeSection({ app, onSaved }: { app: AgentApp; onSaved: () => void }) {
+  const tr = useT()
+  const api = app.api
+  const wakeRaw = usePreference(
+    'fizz.web.containerWakeTimeout',
+    String(DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC)
+  )
+  const wakeSec = Number(normalizePref('fizz.web.containerWakeTimeout', wakeRaw))
+  const imagesRaw = usePreference('fizz.web.containerImages', '{}')
+  const liveOverrides = containerImageOverrides(imagesRaw)
+  const [draft, setDraft] = useState<Record<string, string>>({ ...liveOverrides })
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setDraft({ ...containerImageOverrides(imagesRaw) })
+  }, [imagesRaw])
+
+  const dirty = CONTAINER_IMAGE_OVERRIDE_ENVS.some(
+    (id) => (draft[id] ?? '').trim() !== (liveOverrides[id] ?? '')
+  )
+
+  const saveImages = async (): Promise<void> => {
+    if (saving) return
+    const cleaned: Record<string, string> = {}
+    for (const id of CONTAINER_IMAGE_OVERRIDE_ENVS) {
+      const tag = (draft[id] ?? '').trim()
+      if (!tag) continue
+      if (!/^[\w./:-]{1,200}$/.test(tag)) {
+        toast.error(tr('镜像 tag 不合法：{tag}', { tag }))
+        return
+      }
+      cleaned[id] = tag
+    }
+    const value = JSON.stringify(cleaned)
+    setSaving(true)
+    try {
+      setPreference('fizz.web.containerImages', value)
+      if (api) await api.savePrefs({ 'fizz.web.containerImages': value })
+      toast.success(tr('镜像 tag 已保存'))
+      onSaved()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center gap-1.5 text-sm font-medium">
+        <Box className="size-3.5" />
+        {tr('容器启动与镜像')}
+      </div>
+      <div className="space-y-1.5">
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('冷启动时等待容器内 Agent 就绪的超时，默认 {n} 秒。', {
+            n: DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC
+          })}
+        </p>
+        <div className="flex items-center gap-2">
+          <NumberField
+            variant="muted"
+            value={wakeSec}
+            min={1}
+            max={MAX_CONTAINER_WAKE_TIMEOUT_SEC}
+            onValueChange={(next) =>
+              setPreference(
+                'fizz.web.containerWakeTimeout',
+                normalizePref(
+                  'fizz.web.containerWakeTimeout',
+                  next ?? DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC
+                )
+              )
+            }
+            invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+              min: 1,
+              max: MAX_CONTAINER_WAKE_TIMEOUT_SEC
+            })}
+            aria-label={tr('容器启动超时')}
+            className="w-28 font-mono"
+          />
+          <span className="text-xs text-muted-foreground">{tr('秒')}</span>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('自定义镜像 tag（留空使用内置镜像；指定后不再自动构建，只检查是否存在）')}
+        </p>
+        <div className="space-y-1.5">
+          {CONTAINER_ENV_IMAGES.map((entry) => (
+            <div key={entry.id} className="flex items-center gap-2">
+              <span className="w-40 shrink-0 truncate text-xs text-muted-foreground">
+                {entry.label}
+              </span>
+              <Input
+                variant="muted"
+                value={draft[entry.id] ?? ''}
+                onChange={(event) =>
+                  setDraft((prev) => ({ ...prev, [entry.id]: event.target.value }))
+                }
+                placeholder={entry.image}
+                spellCheck={false}
+                className="h-8 max-w-72 font-mono text-xs"
+              />
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!dirty || saving}
+            onClick={() => void saveImages()}
+          >
+            {saving ? <Loader2 className="size-3.5 animate-spin" /> : tr('保存')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            disabled={saving || CONTAINER_IMAGE_OVERRIDE_ENVS.every((id) => !(draft[id] ?? '').trim())}
+            onClick={() => setDraft({})}
+          >
+            {tr('全部恢复默认')}
+          </Button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function ContainerTab({ app }: { app: AgentApp }) {
   const tr = useT()
   const api = app.api
@@ -775,6 +951,10 @@ export function ContainerTab({ app }: { app: AgentApp }) {
       <div className="h-px bg-border/60" />
 
       <DockerConnectionSection app={app} onSaved={() => void refresh()} />
+
+      <div className="h-px bg-border/60" />
+
+      <ContainerRuntimeSection app={app} onSaved={() => void refresh()} />
 
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">

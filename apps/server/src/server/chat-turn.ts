@@ -1192,6 +1192,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       ...(maxRetries !== undefined ? { maxRetries } : {}),
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
+      subagentIdleTimeoutMs: prefs.subagentIdleTimeoutMs,
       compactionThreshold: prefs.compactionThreshold,
       compactionTarget: prefs.compactionTarget,
       compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,

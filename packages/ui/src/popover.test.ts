@@ -20,7 +20,10 @@ vi.mock('./liquid-glass', () => ({
 import { PopoverContent } from './popover'
 
 type PortalElement = ReactElement<{
-  children: ReactElement<{ children: ReactElement<{ className?: string }> }>
+  children: ReactElement<{
+    positionMethod?: string
+    children: ReactElement<{ className?: string }>
+  }>
 }>
 
 function popupClassName(): string {
@@ -28,10 +31,19 @@ function popupClassName(): string {
   return portal.props.children.props.children.props.className ?? ''
 }
 
+function positionerPositionMethod(): string | undefined {
+  const portal = PopoverContent({}) as PortalElement
+  return portal.props.children.props.positionMethod
+}
+
 describe('PopoverContent', () => {
   it('退场动画带 fill-mode-forwards，避免卸载前弹回不透明闪一下', () => {
     const className = popupClassName()
     expect(className).toContain('data-closed:animate-out')
     expect(className).toContain('data-closed:fill-mode-forwards')
+  })
+
+  it('默认 fixed 定位，避免滚动列表时弹层把文档撑出滚动条', () => {
+    expect(positionerPositionMethod()).toBe('fixed')
   })
 })

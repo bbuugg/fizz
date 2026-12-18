@@ -158,7 +158,7 @@ export function AssistantPanel({
   const loadDefaultContextWindow = useAgentStore((s) => s.loadDefaultContextWindow)
   /**
    * 助手面板没有 `ContextRing`，没人替它拉兜底窗口 —— 模型下拉里的窗口数字会一直按
-   * `DEFAULT_CONTEXT_WINDOW` 显示，与服务端 `FIZZ_CONTEXT_BUDGET` 对不上。这里补一次；
+   * 本地兜底显示，与服务端解析结果可能对不上。这里补一次；
    * store 内部有缓存，主会话已经拉过就不会再发请求。
    */
   useEffect(() => {

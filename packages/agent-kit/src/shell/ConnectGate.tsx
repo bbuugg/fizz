@@ -9,7 +9,7 @@
  * 流程：
  * 1. 打开页面**什么都不请求** —— 不预取验证码，点登录才发；
  * 2. 点「登录」→ 校验表单填没填 → `GET /api/auth/captcha` 当场签发一张挑战：
- *    - `{ enabled: false }`（未启用鉴权 / 开发态 / `FIZZ_AUTH_CAPTCHA=0`）→ 直接 `POST /api/auth/login`；
+ *    - `{ enabled: false }`（未启用鉴权 / 开发态 / 设置页关了验证码）→ 直接 `POST /api/auth/login`；
  *    - `{ enabled: true, challenge }` → 弹滑块：拖对 → `POST /api/auth/captcha/verify` →
  *      服务端校验轨迹与位置 → 返回**一次性票据**；
  * 3. 票据作为 `captchaPass` 随登录请求上送，服务端消费作废后才验凭据；
@@ -175,7 +175,7 @@ export function ConnectGate({
   /**
    * 点「登录」：**此刻才去要验证码挑战**。
    *
-   * 服务端没开验证码（开发态 / `FIZZ_AUTH_CAPTCHA=0`）就直接登录，全程没有弹窗；
+   * 服务端没开验证码（开发态 / 设置页关了验证码）就直接登录，全程没有弹窗；
    * 开了就弹内置滑块 —— 用户拖对后拿票据自动继续登录，取消则原地返回。
    */
   const submit = (event: React.FormEvent<HTMLFormElement>): void => {

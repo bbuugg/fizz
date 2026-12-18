@@ -521,6 +521,12 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     setCompactionMaxOutputTokens: s.setCompactionMaxOutputTokens,
     compactionSafetyMargin: s.compactionSafetyMargin,
     setCompactionSafetyMargin: s.setCompactionSafetyMargin,
+    subagentIdleTimeoutSec: s.subagentIdleTimeoutSec,
+    setSubagentIdleTimeoutSec: s.setSubagentIdleTimeoutSec,
+    pluginUiTimeoutSec: s.pluginUiTimeoutSec,
+    setPluginUiTimeoutSec: s.setPluginUiTimeoutSec,
+    pluginRpcTimeoutSec: s.pluginRpcTimeoutSec,
+    setPluginRpcTimeoutSec: s.setPluginRpcTimeoutSec,
     /**
      * 选本轮后端：`{backend:'acp', configId:<agent id>}` 或 `{backend:'builtin', configId:<model id>}`。
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。

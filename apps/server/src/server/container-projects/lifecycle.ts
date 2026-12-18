@@ -126,11 +126,15 @@ const stopping = new Map<string, Promise<void>>()
 
 // ---------- 环境变量 ----------
 
-/** 冷启动 / 首次启动等 agent 就绪的上限（毫秒），缺省 60000 */
+/** 冷启动 / 首次启动等 agent 就绪的上限（毫秒），来自设置页（秒，缺省 60） */
 function wakeTimeoutMs(): number {
-  const raw = process.env.FIZZ_CONTAINER_WAKE_TIMEOUT_MS?.trim()
-  const value = raw ? Number(raw) : NaN
-  return Number.isFinite(value) && value > 0 ? value : 60_000
+  const seconds = Number(domain.getPrefs()['fizz.web.containerWakeTimeout'])
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 60_000
+}
+
+/** 设置页填写的公网解析目标 IP（空串 = 未填写） */
+export function publicConfiguredIp(): string {
+  return domain.getContainerPublicSettings().publicIp
 }
 
 /**
@@ -525,7 +529,7 @@ async function recordFailure(slug: string, err: unknown, signal: AbortSignal): P
 
 /**
  * docker 连不上时**别再让用户干等**：`doStart` 里那几套重试是给「镜像层 / 容器内服务」
- * 用的（`FIZZ_CONTAINER_WAKE_TIMEOUT_MS`，默认几十秒），引擎都不在的话每个 `docker` 调用
+ * 用的（设置页的容器启动超时，默认几十秒），引擎都不在的话每个 `docker` 调用
  * 都会先各撞一次超时，启动按钮就转上半分钟才报错。
  *
  * 所以第一次 `dockerVersion()` 判失败就**立刻**退出：用户够快看到「连不上 docker 引擎 +
@@ -901,7 +905,7 @@ export function canServeHttp(port: number, timeoutMs = 2_000): Promise<boolean> 
  *
  * 与 `ensureContainerAgentReady` 同一形状，但等的是**预览端口**：容器起来了不代表用户那个
  * 服务在 listening（它是容器内 entrypoint / 用户项目里起的），所以要轮询到真能连上为止。
- * 超时上限同一份 `FIZZ_CONTAINER_WAKE_TIMEOUT_MS`。**不抛错**，失败给一句可直接展示的原因。
+ * 超时上限同一份设置页的容器启动超时。**不抛错**，失败给一句可直接展示的原因。
  */
 export async function ensureContainerPreviewReady(
   workspaceId: string

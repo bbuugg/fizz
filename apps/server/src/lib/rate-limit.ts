@@ -22,6 +22,7 @@
  */
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Context } from 'hono'
+import { authSecurity } from './auth-security'
 
 /** `Request` 实例 → 客户端 IP。WeakMap 不阻止 Request 被 GC。 */
 const ipByRequest = new WeakMap<Request, string>()
@@ -172,36 +173,34 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
 }
 
 // ---------------------------------------------------------------------------
-// 按环境变量配置的进程内单例
+// 按设置页配置（`CoreData.prefs`，经 auth-security 镜像）的进程内单例
 // ---------------------------------------------------------------------------
 
-function numEnv(name: string, fallback: number): number {
-  const v = Number(process.env[name] ?? '')
-  return Number.isFinite(v) && v > 0 ? v : fallback
-}
-
 /**
- * 是否启用限流：**鉴权启用时默认开**；`FIZZ_RATE_LIMIT=0/false/off/no` 显式关。
+ * 是否启用限流：默认开，可在设置 → 通用 → 登录安全里关闭。
  * （鉴权没启用时登录接口本来就全放行，限流没有意义。）
  */
 export function rateLimitEnabled(): boolean {
-  const v = (process.env.FIZZ_RATE_LIMIT ?? '').trim().toLowerCase()
-  return !(v === '0' || v === 'false' || v === 'off' || v === 'no')
+  return authSecurity().loginRateLimit
 }
 
 let loginLimiter: RateLimiter | null = null
+let loginLimiterKey = ''
 
 /**
- * 登录尝试限流：默认 **每 IP 60 秒 10 次**。
+ * 登录尝试限流：默认 **每 IP 60 秒 10 次**，次数与窗口都在设置页可调。
  * 正常人手打密码不会一分钟错 10 次，而暴力破解会被这 10 次卡到「一分钟十个密码」。
- * （验证码挑战的签发限流在独立验证码服务上，本进程不管签发。）
+ * 设置改了就换一个新限流器（计数清零；旧窗口的尝试记录本就该随新配置失效）。
  */
 export function getLoginRateLimiter(): RateLimiter {
-  if (!loginLimiter) {
+  const { loginRateMax, loginRateWindowSec } = authSecurity()
+  const key = `${loginRateMax}:${loginRateWindowSec}`
+  if (!loginLimiter || loginLimiterKey !== key) {
     loginLimiter = createRateLimiter({
-      max: numEnv('FIZZ_LOGIN_RATE_MAX', 10),
-      windowMs: Math.round(numEnv('FIZZ_LOGIN_RATE_WINDOW_SEC', 60) * 1000)
+      max: loginRateMax,
+      windowMs: Math.round(loginRateWindowSec * 1000)
     })
+    loginLimiterKey = key
   }
   return loginLimiter
 }

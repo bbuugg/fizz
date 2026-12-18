@@ -25,17 +25,33 @@
  */
 import type { PrefsPatch } from '@fizz/contracts'
 import { domain, store } from '@/lib/server/state'
-import { defaultWorktreeRoot, validWorktreeRoot } from '@/lib/server/projects-pure'
+import { configureAuthSecurity } from '@/lib/auth-security'
+import {
+  defaultProjectsRoot,
+  defaultWorktreeRoot,
+  validWorktreeRoot
+} from '@/lib/server/projects-pure'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function GET(): Promise<Response> {
-  return Response.json({ prefs: domain.getPrefs(), defaultWorktreeRoot: defaultWorktreeRoot(store.dataDir) })
+  return Response.json({
+    prefs: domain.getPrefs(),
+    defaultWorktreeRoot: defaultWorktreeRoot(store.dataDir),
+    defaultProjectsRoot: defaultProjectsRoot(store.dataDir)
+  })
 }
 
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{ prefs?: PrefsPatch }>(request)
   const root = body?.prefs?.['fizz.agent.worktreeRoot']
   if (root !== undefined && !validWorktreeRoot(root)) return jsonError(400, '请填写服务端绝对路径，或留空使用默认目录')
+  const projectsRoot = body?.prefs?.['fizz.agent.projectsRoot']
+  if (projectsRoot !== undefined && !validWorktreeRoot(projectsRoot)) {
+    return jsonError(400, '请填写服务端绝对路径，或留空使用默认目录')
+  }
   // 归一化 + 白名单在领域层：认不出的 key / 非法值丢弃，缺的 key 保留原值
-  return Response.json({ prefs: domain.savePrefs(body?.prefs) })
+  const prefs = domain.savePrefs(body?.prefs)
+  // 登录安全相关项在底层鉴权模块有内存镜像，保存后立刻刷新（不重启即生效）
+  configureAuthSecurity(prefs)
+  return Response.json({ prefs })
 }

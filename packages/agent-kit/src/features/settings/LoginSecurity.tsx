@@ -3,15 +3,27 @@ import { ShieldCheck } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import type { TotpAction, TotpDraft, TotpStatus } from '@fizz/contracts/agent-api'
+import {
+  DEFAULT_LOGIN_RATE_MAX,
+  DEFAULT_LOGIN_RATE_WINDOW_SEC,
+  DEFAULT_TOKEN_TTL_MIN,
+  MAX_LOGIN_RATE_MAX,
+  MAX_LOGIN_RATE_WINDOW_SEC,
+  MAX_TOKEN_TTL_MIN,
+  normalizePref
+} from '@fizz/contracts'
 import { getAgentHost } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { FactorInput, useFactorFeedback } from '@fizz/agent-kit/shared/components/TotpLogin'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
+import { setPreference, usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
+import { NumberField } from '@fizz/ui/number-field'
+import { Switch } from '@fizz/ui/switch'
 import { LoginDevices } from './LoginDevices'
 
 type Action = TotpAction | 'password'
@@ -23,6 +35,26 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
   const [failed, setFailed] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [action, setAction] = useState<Action>()
+  const tokenTtlMin = Number(
+    normalizePref(
+      'fizz.web.tokenTtl',
+      usePreference('fizz.web.tokenTtl', String(DEFAULT_TOKEN_TTL_MIN))
+    )
+  )
+  const captchaEnabled = usePreference('fizz.web.authCaptcha', '1') === '1'
+  const rateLimitEnabled = usePreference('fizz.web.loginRateLimit', '1') === '1'
+  const rateMax = Number(
+    normalizePref(
+      'fizz.web.loginRateMax',
+      usePreference('fizz.web.loginRateMax', String(DEFAULT_LOGIN_RATE_MAX))
+    )
+  )
+  const rateWindowSec = Number(
+    normalizePref(
+      'fizz.web.loginRateWindowSec',
+      usePreference('fizz.web.loginRateWindowSec', String(DEFAULT_LOGIN_RATE_WINDOW_SEC))
+    )
+  )
   useEffect(() => {
     if (!api) return
     let active = true
@@ -63,6 +95,116 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
         {status.enabled && button('regenerate')}
         {status.enabled && button('disable')}
       </div>
+
+      <div className="space-y-3 border-t border-border/60 pt-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center gap-2">
+            <Switch
+              id="login-captcha-enabled"
+              checked={captchaEnabled}
+              onCheckedChange={(next) => setPreference('fizz.web.authCaptcha', next ? '1' : '0')}
+            />
+            <label htmlFor="login-captcha-enabled" className="text-xs text-muted-foreground">
+              {t('登录验证码（滑块）')}
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch
+              id="login-rate-limit-enabled"
+              checked={rateLimitEnabled}
+              onCheckedChange={(next) => setPreference('fizz.web.loginRateLimit', next ? '1' : '0')}
+            />
+            <label htmlFor="login-rate-limit-enabled" className="text-xs text-muted-foreground">
+              {t('登录失败限流')}
+            </label>
+          </div>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <p className="text-xs leading-4 text-muted-foreground">
+              {t('登录有效期，默认 {n} 分钟。', { n: DEFAULT_TOKEN_TTL_MIN })}
+            </p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={tokenTtlMin}
+                min={1}
+                max={MAX_TOKEN_TTL_MIN}
+                onValueChange={(next) =>
+                  setPreference(
+                    'fizz.web.tokenTtl',
+                    normalizePref('fizz.web.tokenTtl', next ?? DEFAULT_TOKEN_TTL_MIN)
+                  )
+                }
+                invalidHint={t('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: 1,
+                  max: MAX_TOKEN_TTL_MIN
+                })}
+                aria-label={t('登录有效期')}
+                className="w-24 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">{t('分钟')}</span>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs leading-4 text-muted-foreground">
+              {t('限流窗口内最多尝试次数，默认 {n}。', { n: DEFAULT_LOGIN_RATE_MAX })}
+            </p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={rateMax}
+                min={1}
+                max={MAX_LOGIN_RATE_MAX}
+                disabled={!rateLimitEnabled}
+                onValueChange={(next) =>
+                  setPreference(
+                    'fizz.web.loginRateMax',
+                    normalizePref('fizz.web.loginRateMax', next ?? DEFAULT_LOGIN_RATE_MAX)
+                  )
+                }
+                invalidHint={t('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: 1,
+                  max: MAX_LOGIN_RATE_MAX
+                })}
+                aria-label={t('限流最大尝试次数')}
+                className="w-24 font-mono"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs leading-4 text-muted-foreground">
+              {t('限流窗口长度，默认 {n} 秒。', { n: DEFAULT_LOGIN_RATE_WINDOW_SEC })}
+            </p>
+            <div className="flex items-center gap-2">
+              <NumberField
+                variant="muted"
+                value={rateWindowSec}
+                min={1}
+                max={MAX_LOGIN_RATE_WINDOW_SEC}
+                disabled={!rateLimitEnabled}
+                onValueChange={(next) =>
+                  setPreference(
+                    'fizz.web.loginRateWindowSec',
+                    normalizePref(
+                      'fizz.web.loginRateWindowSec',
+                      next ?? DEFAULT_LOGIN_RATE_WINDOW_SEC
+                    )
+                  )
+                }
+                invalidHint={t('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: 1,
+                  max: MAX_LOGIN_RATE_WINDOW_SEC
+                })}
+                aria-label={t('限流窗口长度')}
+                className="w-24 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">{t('秒')}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {action && (
         <SecurityDialog action={action} title={titles[action]} enabled={status.enabled} close={close}
           recovering={action === 'bind' && status.canReplace}

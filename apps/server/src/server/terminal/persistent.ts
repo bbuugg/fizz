@@ -2,12 +2,15 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import type { ConversationTerminal, TerminalServerMessage, TerminalSessionSummary } from '@fizz/contracts/agent-api'
 import type { TerminalChannelOptions, TerminalChannelSession, TerminalChannelSink } from './channel'
+import { readTerminalBufferText } from './screen-text'
 
 type Peer = TerminalChannelSink & { send(message: TerminalServerMessage): void }
 export interface Attachment extends TerminalChannelSession {
   detach(): void
   takeover(): void
   bind(conversationId: string): void
+  /** 渲染后的终端屏幕文本（退出后返回退出前的最后一屏），供编排层取 worker 结果 */
+  screenText(): Promise<string>
 }
 
 const DAY = 86_400_000
@@ -60,6 +63,7 @@ class Session {
   private owner?: Peer
   private timer?: ReturnType<typeof setTimeout>
   private ended = false
+  private finalScreenText?: Promise<string>
   private readonly screen: Screen
   private readonly proc: TerminalChannelSession
 
@@ -98,12 +102,37 @@ class Session {
     }
   }
 
+  /**
+   * 等 xterm 把已排队的输出解析完后读最终屏幕，再释放终端。
+   * NUL 作屏障（与 attach 里同一个写法）：write 是异步解析的，直接读缓冲会拿到旧帧。
+   */
+  private captureFinalScreenText(): Promise<string> {
+    if (!this.finalScreenText) {
+      this.finalScreenText = new Promise((resolve) => {
+        this.screen.term.write('\x00', () => {
+          const text = readTerminalBufferText(this.screen.term)
+          this.screen.term.dispose()
+          resolve(text)
+        })
+      })
+    }
+    return this.finalScreenText
+  }
+
+  screenText(): Promise<string> {
+    if (this.ended) return this.captureFinalScreenText()
+    return new Promise((resolve) => {
+      this.screen.term.write('\x00', () => resolve(readTerminalBufferText(this.screen.term)))
+    })
+  }
+
   private finish(code: number): void {
     if (this.ended) return
     this.ended = true
     clearTimeout(this.timer)
     this.remove()
-    this.screen.term.dispose()
+    // 退出回调仍同步通知；最终屏幕文本在屏障回调里缓存，随后再释放终端
+    void this.captureFinalScreenText()
     this.clients.forEach((_, peer) => peer.onExit(code))
     this.clients.clear()
     this.owner = undefined
@@ -164,6 +193,7 @@ class Session {
         this.owner = peer
         this.broadcast()
       },
+      screenText: () => this.screenText(),
       detach: () => {
         if (!this.clients.delete(peer)) return
         const wasObserver = this.observers.delete(peer)

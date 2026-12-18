@@ -1,10 +1,10 @@
 /**
  * 内置上传适配器的接口。服务端其余部分（POST 路由、chat-turn 的归属校验、附件读取）
- * 只认这个接口 —— 换存储后端（S3 / OSS / 图床…）= 新增一个实现 + 注册表登记，
+ * 只认这个接口 —— 换存储后端（S3 / OSS / 图床…）= 新增一个实现并接进 `adapters.ts`，
  * 别在调用点写 if (backend === 'local')。
  */
 export interface UploadAdapter {
-  /** 适配器 id（local / s3 / oss …），`FIZZ_UPLOAD_BACKEND` 按它选择 */
+  /** 适配器 id（当前内置只有 local） */
   readonly id: string
   /**
    * 落存储并返回对外 URL。local 返回相对 `/api/uploads/<uuid>.<ext>`（由 GET 路由

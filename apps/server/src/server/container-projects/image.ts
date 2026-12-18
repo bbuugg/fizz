@@ -29,7 +29,8 @@ import type {
   ContainerImageInfo,
   ContainerImagesSnapshot
 } from '@fizz/contracts'
-import { CONTAINER_ENV_IMAGES } from '@fizz/contracts'
+import { CONTAINER_ENV_IMAGES, containerImageOverrides } from '@fizz/contracts'
+import { domain } from '../state'
 import {
   dockerUnavailableReason,
   dockerVersion,
@@ -70,12 +71,12 @@ function dockerfileOf(envId: ContainerEnvId): string {
 }
 
 /**
- * 镜像 tag：清单里的缺省值，可被 `FIZZ_CONTAINER_IMAGE_<ENV>`（大写）覆盖。
+ * 镜像 tag：清单里的缺省值，可被设置页 `fizz.web.containerImages` 按环境覆盖。
  *
  * 覆盖的用途是「用户自己构建/改名的镜像」——这时**不再由我们构建**，只要求它存在。
  */
 function tagOf(envId: ContainerEnvId): string {
-  const override = process.env[`FIZZ_CONTAINER_IMAGE_${envId.toUpperCase()}`]?.trim()
+  const override = containerImageOverrides(domain.getPrefs()['fizz.web.containerImages'])[envId]
   if (override) return override
   const entry = CONTAINER_ENV_IMAGES.find((img) => img.id === envId)
   if (!entry) throw new Error(`未知的运行环境镜像 id：${envId}`)
@@ -86,9 +87,9 @@ function tagOfKey(key: ContainerImageKey): string {
   return key === 'base' ? BASE_IMAGE : tagOf(key)
 }
 
-/** 该 env 是否被环境变量接管了 tag（接管时**不构建**，缺了就是错） */
+/** 该 env 是否被设置页的自定义 tag 接管（接管时**不构建**，缺了就是错） */
 function isTagOverridden(envId: ContainerEnvId): boolean {
-  return Boolean(process.env[`FIZZ_CONTAINER_IMAGE_${envId.toUpperCase()}`]?.trim())
+  return Boolean(containerImageOverrides(domain.getPrefs()['fizz.web.containerImages'])[envId])
 }
 
 function isOverridden(key: ContainerImageKey): boolean {
@@ -233,10 +234,10 @@ export async function ensureContainerImage(envId: ContainerEnvId): Promise<void>
 
   const repoRoot = findRepoRoot()
   const tag = tagOf(envId)
-  // 环境变量接管了 tag：说明镜像由用户自己管，我们只负责「没有就报错」
+  // 设置页接管了 tag：说明镜像由用户自己管，我们只负责「没有就报错」
   if (isTagOverridden(envId)) {
     if (!(await imageExists(tag))) {
-      throw new Error(`镜像 ${tag} 不存在（由 FIZZ_CONTAINER_IMAGE_${envId.toUpperCase()} 指定）`)
+      throw new Error(`镜像 ${tag} 不存在（由设置页的自定义镜像 tag 指定）`)
     }
     return
   }
@@ -317,9 +318,7 @@ export async function buildContainerImage(key: ContainerImageKey): Promise<void>
     const version = await dockerVersion()
     if (!version) throw new Error(dockerUnavailableReason() ?? 'docker 不可用')
     if (isOverridden(key)) {
-      throw new Error(
-        `镜像 ${tagOfKey(key)} 由 FIZZ_CONTAINER_IMAGE_${key.toUpperCase()} 指定，请在外部构建`
-      )
+      throw new Error(`镜像 ${tagOfKey(key)} 由设置页的自定义镜像 tag 指定，请在外部构建`)
     }
 
     const repoRoot = findRepoRoot()

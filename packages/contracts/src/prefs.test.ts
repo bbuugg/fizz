@@ -173,6 +173,25 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     expect(DEFAULT_PREFS['fizz.web.voiceSilenceTimeout']).toBe('60')
     // 超时转后台的命令默认硬上限 30 分钟
     expect(DEFAULT_PREFS['fizz.web.backgroundHardTimeout']).toBe('30')
+    // 子智能体空闲看门狗默认 120 秒；插件界面 / RPC 超时默认 10 / 60 秒
+    expect(DEFAULT_PREFS['fizz.web.subagentIdleTimeout']).toBe('120')
+    expect(DEFAULT_PREFS['fizz.web.pluginUiTimeout']).toBe('10')
+    expect(DEFAULT_PREFS['fizz.web.pluginRpcTimeout']).toBe('60')
+  })
+
+  it('子智能体 / 插件超时：子智能体允许 0（关闭），插件超时至少 1 秒', () => {
+    expect(normalizePrefsPatch({ 'fizz.web.subagentIdleTimeout': '0' })).toEqual({
+      'fizz.web.subagentIdleTimeout': '0'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.subagentIdleTimeout': '-5' })).toEqual({
+      'fizz.web.subagentIdleTimeout': '0'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.pluginUiTimeout': '0' })).toEqual({
+      'fizz.web.pluginUiTimeout': '1'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.pluginRpcTimeout': '99999' })).toEqual({
+      'fizz.web.pluginRpcTimeout': '3600'
+    })
   })
 
   it('命令沙箱只认 off / workspace-write（默认 off）', () => {

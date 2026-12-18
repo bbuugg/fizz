@@ -36,7 +36,7 @@ export { CONTAINER_AGENT_TOOL_KEYS } from '@fizz/contracts/types'
 /** 窗口下限与解析工具；主轮窗口由宿主解析，通过控制端点更新容器活值。 */
 export { resolveContextWindow, MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
 
-/** 上下文窗口没配时的环境变量兜底（`FIZZ_CONTEXT_BUDGET`，与 `runAgent` 同源） */
+/** 上下文窗口没配时的兜底值（与 `runAgent` 同源） */
 export { defaultContextWindowFromEnv } from '@fizz/agent'
 
 /** 容器内协议版本（宿主握手时比对） */

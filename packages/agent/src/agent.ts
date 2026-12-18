@@ -255,7 +255,7 @@ export interface RunAgentOptions {
    * 这个模型的**上下文窗口**（token，见 `AiModelEntry.contextWindow`）。
    *
    * 由调用方按「会话选中的模型」解析好传进来（contracts 的 `resolveContextWindow`）——
-   * 本包不碰领域配置。不传 = 环境变量 `FIZZ_CONTEXT_BUDGET` 兜底 / 默认 200k。
+   * 本包不碰领域配置。不传 = 默认 200k（`DEFAULT_CONTEXT_WINDOW`）。
    */
   contextWindow?: number
   /**
@@ -265,7 +265,7 @@ export interface RunAgentOptions {
    * getter 后面，压缩触发线 / 目标 / `context-usage.size` 都在用到的那一刻现取 —— 下一个
    * 工具步骤边界就按新窗口判断，不必等这一轮结束后下一轮才生效。
    *
-   * 不传时行为完全同以前（用静态 `contextWindow`，再退回环境变量 / 默认 200k）。
+   * 不传时行为完全同以前（用静态 `contextWindow`，再退回默认 200k）。
    */
   getContextWindow?: () => number
   /** 追加在系统提示词末尾的调用方专属说明。 */
@@ -285,6 +285,11 @@ export interface RunAgentOptions {
   compactionMaxOutputTokens?: number
   /** 压缩后估算安全余量，默认 1024。 */
   compactionSafetyMargin?: number
+  /**
+   * 子智能体空闲看门狗（毫秒）：父 agent 派活后多久没有任何子智能体事件就中止整轮；
+   * 0 = 关闭。缺省 120000（设置 → 子智能体）。
+   */
+  subagentIdleTimeoutMs?: number
   /**
    * 本轮是否已经压缩过、且不该再压（断点续跑时从外部带上）。普通调用不需要传。
    * 运行中的「压过之后能不能再压」由 `compactedTo` 判，不走这个开关。
@@ -842,11 +847,10 @@ let turnSeq = 0
  * 60~120 秒是「模型在正常工作但还没吐字」的常见上限；慢模型 / 大仓库可调到更大，
  * 0 = 关闭。看门狗触发后中止**整轮**（子 run 没有单独的取消句柄），
  * 用户会看到一条明确的 `子智能体超时` 错误，而不是无限等待。
+ * 调用方从设置页偏好传 `subagentIdleTimeoutMs`，不传按 120000 兜底。
  */
-function resolveSubagentIdleTimeoutMs(): number {
-  const raw = process.env.FIZZ_SUBAGENT_IDLE_TIMEOUT_MS?.trim()
-  const parsed = raw ? Number(raw) : NaN
-  if (Number.isFinite(parsed) && parsed >= 0) return parsed
+function resolveSubagentIdleTimeoutMs(raw: number | undefined): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return Math.round(raw)
   return 120_000
 }
 
@@ -885,7 +889,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * tool-result 回填时删除；子 agent 的正文 / 工具进度 / reasoning 都能续命。
    */
   const activeDelegations = new Map<string, { toolName?: string; lastAt: number }>()
-  const subagentIdleTimeoutMs = resolveSubagentIdleTimeoutMs()
+  const subagentIdleTimeoutMs = resolveSubagentIdleTimeoutMs(opts.subagentIdleTimeoutMs)
   let watchdogFired: string | null = null
 
   /**

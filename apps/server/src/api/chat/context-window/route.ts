@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     return Response.json({ updated: false } satisfies ContextWindowSetResult)
   }
 
-  // null = 恢复模型上限：分母由服务端解析（客户端未必拿到 FIZZ_CONTEXT_BUDGET 兜底值）
+  // null = 恢复模型上限：分母由服务端解析（客户端未必拿到服务端兜底值）
   if (body.contextWindow === null) {
     run.contextWindow = run.contextWindowMax ?? defaultContextWindowFromEnv()
   } else {

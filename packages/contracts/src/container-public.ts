@@ -56,10 +56,17 @@ export interface ContainerPublicSettings {
    * 「后半截」，前面那截天然就是「每个项目一个」。多个域名时请求逐个匹配，命中即为预览。
    */
   domains: string[]
+  /**
+   * 解析目标 IP（设置页「解析到」那一栏显示用；空串 = 取本机第一个非回环 IPv4）。
+   *
+   * 只影响展示，不参与任何路由判定。合法性由服务端保存时校验（`node:net` 的 `isIP`）。
+   */
+  publicIp: string
 }
 
 export const DEFAULT_CONTAINER_PUBLIC_SETTINGS: ContainerPublicSettings = {
-  domains: []
+  domains: [],
+  publicIp: ''
 }
 
 /** 收敛一份域名清单：逐个归一化，丢掉空值 / 重复项 */
@@ -78,8 +85,9 @@ function normalizeDomainList(value: unknown): string[] {
 
 /** 收敛：手改坏的数据文件 / 缺字段都不该让读接口抛错（同 `normalizeSystemMonitorSettings`）。 */
 export function normalizeContainerPublicSettings(value: unknown): ContainerPublicSettings {
-  const raw = value as { domains?: unknown } | undefined
-  return { domains: normalizeDomainList(raw?.domains) }
+  const raw = value as { domains?: unknown; publicIp?: unknown } | undefined
+  const publicIp = typeof raw?.publicIp === 'string' ? raw.publicIp.trim().slice(0, 128) : ''
+  return { domains: normalizeDomainList(raw?.domains), publicIp }
 }
 
 /**

@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto'
 import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
 import { abortAcpTurn, createAcpSession } from '@fizz/acp'
 import { domain, markDirty } from '@/lib/server/state'
-import { ensurePiConfirmExtension } from '@/lib/server/acp-extension'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
 import {
@@ -99,9 +98,6 @@ export async function POST(request: Request) {
       const { status, message } = describeError(err)
       return jsonError(status, message)
     }
-    // pi 的权限询问要靠扩展：**在 session/new 之前**装进项目（pi 是启动时加载扩展的）。
-    // 已存在同名文件则跳过；装不上也不挡住建会话（最坏是 pi 照旧不问）。
-    ensurePiConfirmExtension(agent, workspacePath)
     try {
       const ready = await createAcpSession({
         agent,

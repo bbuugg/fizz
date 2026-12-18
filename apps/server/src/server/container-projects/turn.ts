@@ -57,6 +57,7 @@ import { containerSkillList, type ContainerSkill } from './skills'
 import { resolveContainerSubagents, type ContainerSubagentOptions } from './subagents'
 import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
+import { agentPrefs } from '../prefs'
 import { discoverServerPlugins } from '../plugin-roots'
 import { renderContextInjectionPrompt } from './prompt'
 
@@ -91,6 +92,8 @@ interface ContainerRunBody {
   toolIntent?: boolean
   /** 时间与步数感知插件是否启用（同一份设置页结论）；缺省开。 */
   timeAwareness?: boolean
+  /** 子智能体空闲看门狗（毫秒）；0 = 关闭。缺省 120000（设置 → 子智能体） */
+  subagentIdleTimeoutMs?: number
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -752,6 +755,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           // 工具意图插件（内置）：容器没有插件加载器，按宿主设置传结论
           toolIntent: toolIntentEnabled,
           timeAwareness: timeAwarenessEnabled,
+          subagentIdleTimeoutMs: agentPrefs().subagentIdleTimeoutMs,
           ...(subagents ? { subagents } : {})
         },
         onEvent,
