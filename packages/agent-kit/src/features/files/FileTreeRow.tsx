@@ -97,7 +97,7 @@ export function TreeRow({
       {...touch}
       {...rest}
       onContextMenu={(event) => {
-        // 手机独立长按弹 Sheet，不经过 ContextMenuTrigger，原生菜单需要在行上拦截。
+        // 手机独立长按弹底部动作抽屉，不经过 ContextMenuTrigger，原生菜单需要在行上拦截。
         if (touch) event.preventDefault()
         rest.onContextMenu?.(event)
       }}

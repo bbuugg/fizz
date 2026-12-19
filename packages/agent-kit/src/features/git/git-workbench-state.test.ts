@@ -1,7 +1,7 @@
-/** 防回归：工作台选择在文件消失时自动落到相邻文件，提交图跨页保留父节点 lane。 */
+/** 防回归：工作台选择在文件消失时自动落到相邻文件，提交图跨页保留父节点 lane；折叠状态下点搜索要先展开分区。 */
 import { describe, expect, it } from 'vitest'
 import type { GitCommit } from '@fizz/git'
-import { gitGraphRows, reconcileGitPreview } from './git-workbench-state'
+import { gitGraphRows, nextGitHistorySearchToggle, reconcileGitPreview } from './git-workbench-state'
 
 describe('reconcileGitPreview', () => {
   const changes = [
@@ -17,6 +17,20 @@ describe('reconcileGitPreview', () => {
     expect(reconcileGitPreview(target, changes)).toBe(target)
     expect(reconcileGitPreview(target, [{ path: 'a.ts', index: 'M', worktree: '.' }])).toBeNull()
     expect(reconcileGitPreview({ kind: 'conflict', path: 'a.ts' }, changes)).toEqual({ kind: 'conflict', path: 'a.ts' })
+  })
+})
+
+describe('nextGitHistorySearchToggle', () => {
+  it('分区折叠时点搜索：展开分区并显示搜索栏', () => {
+    expect(nextGitHistorySearchToggle(false, false)).toEqual({ open: true, searchOpen: true })
+    // 搜索栏此前已展开但分区被折叠（点过标题收起）：再点搜索仍应展开分区让用户看到栏
+    expect(nextGitHistorySearchToggle(false, true)).toEqual({ open: true, searchOpen: true })
+  })
+  it('搜索栏可见时点搜索：只收起搜索栏，分区保持展开', () => {
+    expect(nextGitHistorySearchToggle(true, true)).toEqual({ open: true, searchOpen: false })
+  })
+  it('搜索栏未展开时点搜索：只显示搜索栏', () => {
+    expect(nextGitHistorySearchToggle(true, false)).toEqual({ open: true, searchOpen: true })
   })
 })
 

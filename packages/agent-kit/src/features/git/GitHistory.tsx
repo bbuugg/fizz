@@ -449,8 +449,7 @@ export function GitHistory({
                     一路冒泡上去，裹住列表的话点孙子的菜单能把爷爷的菜单同时打开
                     （Radix 不判断 defaultPrevented）。同 FilesPanel 的处理。
 
-                    Radix 的 ContextMenu 自带触摸长按（约 700ms），所以手机上也用得上 ——
-                    不需要再照 FilesPanel 那样单做一套底部 Sheet。
+                    手机版 `@fizz/ui/context-menu` 已统一渲染成底部动作抽屉，所以这里不用另做一套。
                   */}
                   <HoverCard
                     openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}

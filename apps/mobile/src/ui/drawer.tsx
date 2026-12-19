@@ -77,15 +77,20 @@ function DrawerOverlay({
 function DrawerContent({
   className,
   children,
+  overlayClassName,
+  viewportClassName,
   ...props
-}: DrawerPrimitive.Popup.Props) {
+}: DrawerPrimitive.Popup.Props & {
+  overlayClassName?: string
+  viewportClassName?: string
+}) {
   return (
     <DrawerPortal data-slot="drawer-portal">
-      <DrawerOverlay />
+      <DrawerOverlay className={overlayClassName} />
       <DrawerPrimitive.Viewport
         data-slot="drawer-viewport"
         // 贴底的定位容器：Popup 靠 flex-end 落在底部，滑动位移由 Popup 的 transform 承担。
-        className="fixed inset-0 z-50 flex items-end justify-center"
+        className={cn("fixed inset-0 z-50 flex items-end justify-center", viewportClassName)}
       >
         <DrawerPrimitive.Popup
           data-slot="drawer-content"

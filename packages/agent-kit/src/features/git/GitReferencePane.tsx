@@ -23,7 +23,7 @@ import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { CommitHoverCard } from './CommitHoverCard'
-import { gitGraphRows } from './git-workbench-state'
+import { gitGraphRows, nextGitHistorySearchToggle } from './git-workbench-state'
 
 export type GitPage = 'changes' | 'history' | 'stashes'
 /** 悬停详情卡首次弹出的延迟（与侧栏会话列表同一口径：扫过列表不闪卡）。 */
@@ -173,6 +173,8 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   const graph = useMemo(() => gitGraphRows(commits), [commits])
   const references = [...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
   const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7 min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
+  /** 搜索栏要分区展开 + searchOpen 才真的看得见；按钮的文案 / 高亮 / 点击都按它走 */
+  const searchVisible = open && searchOpen
 
   return <div>
     <SectionHeader
@@ -181,14 +183,19 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
       loading={loading}
       onToggle={() => setOpen(v => !v)}
       actions={
-        <IconTip label={searchOpen ? t('收起搜索') : t('搜索提交')}>
+        <IconTip label={searchVisible ? t('收起搜索') : t('搜索提交')}>
           <Button
             type="button"
             variant="ghost"
-            className={cn('size-5! shrink-0 p-0! text-muted-foreground', searchOpen && 'bg-foreground/10 text-foreground')}
+            className={cn('size-5! shrink-0 p-0! text-muted-foreground', searchVisible && 'bg-foreground/10 text-foreground')}
             aria-label={t('搜索提交')}
-            aria-expanded={searchOpen}
-            onClick={() => setSearchOpen(v => !v)}
+            aria-expanded={searchVisible}
+            onClick={() => {
+              // 折叠状态下点搜索要先展开分区，否则搜索栏藏在 hidden 容器里点了也看不见
+              const next = nextGitHistorySearchToggle(open, searchOpen)
+              setOpen(next.open)
+              setSearchOpen(next.searchOpen)
+            }}
           >
             <Search className="size-3.5" />
           </Button>
