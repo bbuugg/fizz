@@ -249,6 +249,15 @@ export class TerminalSessions {
     }
   }
 
+  /** 结束单条主机 / 本机保活终端（状态栏面板手动停止）；会话终端仍走按会话校验的 close */
+  closeHostTerminal(id: string): boolean {
+    const session = this.sessions.get(id)
+    if (!session || session.conversationId) return false
+    if (!session.tab.sshHostId && !session.tab.localHostId) return false
+    session.kill()
+    return true
+  }
+
   connect(
     url: URL,
     create: TerminalChannelOptions['create'],
