@@ -628,7 +628,7 @@ export const ToolHeader = ({
               size="icon-xs"
               variant="ghost"
               aria-label={detachLabel ?? tr("转到后台")}
-              className="shrink-0"
+              className="size-5 shrink-0"
               onClick={onDetach}
             >
               <ArrowRightLeftIcon className="size-3 text-muted-foreground" />
@@ -645,20 +645,20 @@ export const ToolHeader = ({
                 size="icon-xs"
                 variant="ghost"
                 aria-label={stopLabel ?? tr("停止")}
-                className="shrink-0"
+                className="size-5 shrink-0"
                 onClick={onStop}
               >
-                {/* 24px 热区内由 Button 的 items-center 保证图标与整行处在同一条中线。 */}
+                {/* 20px 与 TraceLine 行高一致，避免出现停止按钮时整条工具头被撑高。 */}
                 <Square className="size-3 text-destructive" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{stopLabel ?? tr("停止")}</TooltipContent>
           </Tooltip>
-          <TraceCollapsibleTrigger aria-label={titleText} className="size-6 shrink-0 justify-center" />
+          <TraceCollapsibleTrigger aria-label={titleText} className="size-5 shrink-0 justify-center" />
         </>
       ) : null}
       {!onStop && onDetach ? (
-        <TraceCollapsibleTrigger aria-label={titleText} className="size-6 shrink-0 justify-center" />
+        <TraceCollapsibleTrigger aria-label={titleText} className="size-5 shrink-0 justify-center" />
       ) : null}
     </div>
   );
