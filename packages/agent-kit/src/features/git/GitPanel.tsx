@@ -250,6 +250,8 @@ type GitPanelProps = {
   onOpenCommitDiff?: (target: CommitDiffOpenTarget) => void
   /** Git 状态刷新后，同步刷新已经打开的 diff 标签。 */
   onDiffsRefresh?: (changes?: readonly GitChange[]) => void
+  /** 本地更改面板的写操作完成后通知外层刷新提交历史 / 分支 / 预览（拉取、提交、重置…）。 */
+  onHistoryRefresh?: () => void
   /** diff 选区气泡「添加到会话」：把选中内容作为代码片段交给当前对话的输入框 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
 }
@@ -315,7 +317,7 @@ function RepositoryPicker(props: GitPanelProps) {
 
 function RepositoryPanel({
   app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
-  onOpenCommitDiff, onDiffsRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
+  onOpenCommitDiff, onDiffsRefresh, onHistoryRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
 }: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReactNode; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
   const isMobile = useIsMobile()
@@ -448,6 +450,8 @@ function RepositoryPanel({
   onChangesRef.current = onChanges
   const onDiffsRefreshRef = useRef(onDiffsRefresh)
   onDiffsRefreshRef.current = onDiffsRefresh
+  const onHistoryRefreshRef = useRef(onHistoryRefresh)
+  onHistoryRefreshRef.current = onHistoryRefresh
   const onRefreshingChangeRef = useRef(onRefreshingChange)
   onRefreshingChangeRef.current = onRefreshingChange
   const onBusyChangeRef = useRef(onBusyChange)
@@ -770,6 +774,7 @@ function RepositoryPanel({
       const text = done ?? lastLine(output)
       if (text) gitToast(text)
       await refreshRef.current()
+      onHistoryRefreshRef.current?.()
     } catch (err) {
       gitToastError(errText(err))
     } finally {
@@ -867,6 +872,7 @@ function RepositoryPanel({
       })
       if (lastLine(output)) gitToast(lastLine(output))
       await refreshRef.current(false, true)
+      onHistoryRefreshRef.current?.()
     } catch (err) {
       gitToastError(errText(err))
     } finally {
