@@ -50,7 +50,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useDrag, useDragLayer, useDrop } from 'react-dnd'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Maximize2, Minimize2, RefreshCw, Split, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ListX, Maximize2, Minimize2, PanelLeftClose, PanelRightClose, PanelTopClose, RefreshCw, Split, SquareX, X } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -256,24 +256,31 @@ function SideTabItem({
         </ContextMenuItem>
         {tabKeys.length > 1 && (
           <ContextMenuItem onSelect={() => close('others')}>
+            <ListX className="size-4" />
             {tr('关闭其他标签')}
           </ContextMenuItem>
         )}
         {otherGroups.length > 0 && (
-          <ContextMenuItem onSelect={() => onCloseKeys(tabKeys)}>{tr('关闭整个组')}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => onCloseKeys(tabKeys)}>
+            <PanelTopClose className="size-4" />
+            {tr('关闭整个组')}
+          </ContextMenuItem>
         )}
         {tabKeys.indexOf(tab.key) > 0 && (
           <ContextMenuItem onSelect={() => close('left')}>
+            <PanelLeftClose className="size-4" />
             {tr('关闭左侧标签')}
           </ContextMenuItem>
         )}
         {tabKeys.indexOf(tab.key) < tabKeys.length - 1 && (
           <ContextMenuItem onSelect={() => close('right')}>
+            <PanelRightClose className="size-4" />
             {tr('关闭右侧标签')}
           </ContextMenuItem>
         )}
         {tabKeys.length > 1 && (
           <ContextMenuItem onSelect={() => close('all')}>
+            <SquareX className="size-4" />
             {tr('关闭全部标签')}
           </ContextMenuItem>
         )}

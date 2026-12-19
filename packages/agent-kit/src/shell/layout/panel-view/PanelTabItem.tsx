@@ -8,9 +8,14 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ListX,
+  PanelLeftClose,
+  PanelRightClose,
+  PanelTopClose,
   Pencil,
   RefreshCw,
   Split,
+  SquareX,
   X,
 } from 'lucide-react'
 import {
@@ -349,16 +354,19 @@ export function PanelTabItem({
         </ContextMenuItem>
         {tabCount > 1 && (
           <ContextMenuItem onSelect={() => onClose(groupTabIds.filter((k) => k !== tabKey))}>
+            <ListX className="size-4" />
             关闭其他标签
           </ContextMenuItem>
         )}
         {index > 0 && (
           <ContextMenuItem onSelect={() => onClose(groupTabIds.slice(0, index))}>
+            <PanelLeftClose className="size-4" />
             关闭左侧标签
           </ContextMenuItem>
         )}
         {index < tabCount - 1 && (
           <ContextMenuItem onSelect={() => onClose(groupTabIds.slice(index + 1))}>
+            <PanelRightClose className="size-4" />
             关闭右侧标签
           </ContextMenuItem>
         )}
@@ -370,13 +378,17 @@ export function PanelTabItem({
         */}
         {tabCount > 1 && (
           <ContextMenuItem onSelect={() => onClose(groupTabIds)}>
+            <SquareX className="size-4" />
             关闭全部标签
           </ContextMenuItem>
         )}
         {canCloseGroup && (
           <>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => onCloseGroup(groupId)}>关闭整个组</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onCloseGroup(groupId)}>
+              <PanelTopClose className="size-4" />
+              关闭整个组
+            </ContextMenuItem>
           </>
         )}
       </ContextMenuContent>
