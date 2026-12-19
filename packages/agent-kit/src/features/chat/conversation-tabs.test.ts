@@ -19,8 +19,10 @@ import {
   splitTab,
   tabOwners,
   resetLayout,
+  replacePanelState,
   setSingleTabMode
 } from '@fizz/agent-kit/shared/lib/panel-store'
+import { initialState } from '@fizz/agent-kit/shared/lib/panel-groups'
 import {
   alignConversationTab,
   bindConversationTab,
@@ -29,6 +31,7 @@ import {
   openConversationTab,
   openNewConversationTab,
   pruneClosedConversationTabs,
+  restoreConversationTabs,
   staleConversationTabs,
   tabOfConversation
 } from './conversation-tabs'
@@ -64,6 +67,17 @@ describe('对话标签的指向表', () => {
     expect(newConversationTabKey()).toBe(draft)
     expect(conversationOfTab(draft)).toBeNull()
     expect(conversationOfTab('local:1')).toBeUndefined()
+  })
+
+  it('恢复按原 key 填回指向，并把自增序号顶到恢复的最大值', () => {
+    restoreConversationTabs([
+      { key: 'chat:7', conversationId: 'conv-7' },
+      { key: 'chat:9', conversationId: null, storageScope: 'draft:x' }
+    ])
+    replacePanelState(initialState(['chat:7', 'chat:9']))
+    expect(conversationOfTab('chat:7')).toBe('conv-7')
+    expect(conversationOfTab('chat:9')).toBeNull()
+    expect(openNewConversationTab()).toBe('chat:10')
   })
 
   it('一条会话最多一颗标签：再开只是切过去，不新开', () => {

@@ -22,11 +22,18 @@ export function useSshTabRestore(state: ReturnType<typeof getPanelState>): void 
         const value = JSON.parse(sessionStorage.getItem(key) ?? '[]')
         if (Array.isArray(value)) saved = value
       } catch { /* 存储不可用时仍可从状态栏接入 */ }
+      const hasToolTab = (predicate: (tool: NonNullable<ReturnType<typeof getToolTab>>) => boolean): boolean =>
+        allTabKeys(getPanelState()).some((key) => {
+          const tool = getToolTab(key)
+          return !!tool && predicate(tool)
+        })
       for (const tab of saved) {
         const host = hosts.find(h => h.id === tab?.host)
         if (!host) continue
         if (host.kind === 'local') {
           if (!live.some(t => t.kind === 'local' && t.ownerId === host.id && t.id === tab.id)) continue
+          // 面板持久化已经把这颗标签恢复出来了：保留它的布局位置，不再按新 key 重开 / 抢焦点
+          if (hasToolTab((tool) => tool.localHostId === host.id && tool.localTerminalId === tab.id)) continue
           const local = host as LocalHostConfig
           openLocalTerminalTab({
             hostId: local.id,
@@ -41,6 +48,7 @@ export function useSshTabRestore(state: ReturnType<typeof getPanelState>): void 
           })
         } else {
           if (!live.some(t => t.kind === 'ssh' && t.ownerId === host.id && t.id === tab.id)) continue
+          if (hasToolTab((tool) => tool.sshHostId === host.id && tool.sshTerminalId === tab.id)) continue
           openHostTab(host, { resumeId: tab.id, background: !tab.active })
         }
       }

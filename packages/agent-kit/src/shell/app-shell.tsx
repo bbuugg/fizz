@@ -671,8 +671,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Sidebar
                     onOpenChatView={() => {
                       // 项目行点击 / 新项目是**显式**开始新对话：创建占位标签并切视图。
-                      // ⚠️ 零标签时 PanelView 自己也会补一张新对话内容标签（见那边的 useLayoutEffect），
-                      // 但用户此刻通常停在别的标签上，所以要显式打开新对话并把它摆到前台。
+                      // 桌面端零标签时面板保持空面板，不会自动补新对话标签，所以这里必须显式打开并摆到前台。
                       openNewConversationTab();
                     }}
                     onWorkspaceCreated={startDraftConversation}
