@@ -103,8 +103,8 @@ describe('sidebar touch layout contracts', () => {
   })
 
   it('keeps the search toolbar compact without losing its gap above the list', () => {
-    expect(toolbar).toContain('mb-2')
-    expect(toolbar).toContain('size="sm"')
+    expect(toolbar).toContain('mb-1')
+    expect(toolbar).toContain('size="xs"')
     expect(toolbar).toContain('[@media(hover:none)]:size-8')
     expect(toolbar).not.toContain(':h-11')
     expect(toolbar).not.toContain(':py-1')

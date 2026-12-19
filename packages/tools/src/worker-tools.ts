@@ -9,8 +9,10 @@ import { z } from 'zod'
 export const ORCHESTRATION_HINT = [
   '',
   'Terminal CLI agent orchestration tools are available in this conversation:',
-  '- `worker_agents`: list installed CLI agents (claude, codex, gemini, opencode, copilot, cursor-agent, pi).',
+  '- `worker_agents`: list installed CLI agents (claude, codex, codebuddy, gemini, opencode, copilot, cursor-agent, pi).',
   '- `worker_start`: create an orchestration task and dispatch it to a CLI agent in a managed terminal; returns taskId and dispatchId.',
+  '- `worker_list` also returns `terminalAgents`: CLI agents already running in terminals of this conversation (including manually launched ones) that are not managed yet.',
+  '- `worker_adopt`: attach an existing running terminal CLI agent (from `terminalAgents`) to an orchestration task without restarting it or injecting a prompt; afterwards worker_send / worker_wait / worker_stop work on it.',
   '- `worker_dispatch`: dispatch a pending task after its dependencies complete.',
   '- `worker_wait`: wait until ANY target worker finishes its current round; pass `dispatchIds` / `taskIds`, or omit targets to wait for any running worker in this conversation. Returns the finished dispatch, settled targets, still-running ids and messages.',
   '- After handling a finished worker, call `worker_wait` again for the remaining running ids (or omit targets). If the coordinator is not waiting when a worker finishes, a new coordinator turn is started automatically with a `[worker 通知]` message.',
@@ -30,6 +32,14 @@ export interface OrchestrationToolCallbacks {
   }): Promise<unknown>
   list(): Promise<unknown>
   dispatch(input: { taskId: string; agentId?: string; prompt?: string }): Promise<unknown>
+  adopt(input: {
+    terminalId?: string
+    taskId?: string
+    runId?: string
+    title?: string
+    prompt?: string
+    agentId?: string
+  }): Promise<unknown>
   wait(input: {
     dispatchIds?: string[]
     taskIds?: string[]
@@ -59,9 +69,28 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       execute: async (input) => stringify(await callbacks.start(input))
     }),
     worker_list: tool({
-      description: 'List orchestration runs, tasks, dispatches and messages for this conversation.',
+      description:
+        'List orchestration runs, tasks, dispatches, messages, and terminalAgents ' +
+        '(running CLI agents in this conversation that are not managed yet, including manually launched ones).',
       inputSchema: z.object({}),
       execute: async () => stringify(await callbacks.list())
+    }),
+    worker_adopt: tool({
+      description:
+        'Attach an already-running terminal CLI agent (usually manually launched; see terminalAgents in worker_list) ' +
+        'to an orchestration task as a worker. Does not restart the terminal or send a prompt; use worker_send next.',
+      inputSchema: z.object({
+        terminalId: z
+          .string()
+          .optional()
+          .describe('Terminal id from worker_list.terminalAgents; can be omitted when only one is adoptable.'),
+        taskId: z.string().optional().describe('Existing pending/ready task to attach; otherwise a new task is created.'),
+        runId: z.string().optional().describe('Existing orchestration run id; otherwise a new run is created.'),
+        title: z.string().optional().describe('Title for the new task'),
+        prompt: z.string().optional().describe('Task description recorded in orchestration (not sent to the terminal)'),
+        agentId: z.string().optional().describe('Optional expected CLI agent id; must match the terminal agent')
+      }),
+      execute: async (input) => stringify(await callbacks.adopt(input))
     }),
     worker_dispatch: tool({
       description: 'Dispatch a ready task (e.g. one previously returned as pending) to a CLI agent worker.',

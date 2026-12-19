@@ -776,12 +776,15 @@ function oneLine(text: string): string {
 export function toolDetailOf(part: ToolCallPart): string | undefined {
   const display = toolDisplayOf(part)
   if (display.detail) return display.detail
-  if (!part.inputText || !display.previewDetailFields?.length) return undefined
-  for (const key of display.previewDetailFields) {
-    const value = partialJsonString(part.inputText, key)
-    if (value?.trim()) return oneLine(`${display.detailPrefix ?? ''}${value}`)
+  if (part.inputText && display.previewDetailFields?.length) {
+    for (const key of display.previewDetailFields) {
+      const value = partialJsonString(part.inputText, key)
+      if (value?.trim()) return oneLine(`${display.detailPrefix ?? ''}${value}`)
+    }
   }
-  return undefined
+  // 入参还没给出可用字段时退回 part.title（ACP 等外部工具常只带一句描述）
+  const title = typeof part.title === 'string' ? part.title.trim() : ''
+  return title ? oneLine(title) : undefined
 }
 
 /** ask 工具名（与 @fizz/tools 侧的 ASK_FOLLOWUP_TOOL 一致；web 不依赖 Node 侧包） */

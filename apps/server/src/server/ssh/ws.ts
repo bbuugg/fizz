@@ -48,7 +48,10 @@ export function handleSshTerminalUpgrade(
         {
           cols: Number.isFinite(cols) ? cols : 80,
           rows: Number.isFinite(rows) ? rows : 24,
-          ...(cwd ? { cwd } : {})
+          ...(cwd ? { cwd } : {}),
+          ...(url.searchParams.get('terminalId') ? { terminalId: url.searchParams.get('terminalId')! } : {}),
+          ...(url.searchParams.get('conversationId') ? { conversationId: url.searchParams.get('conversationId')! } : {}),
+          ...(url.searchParams.get('workspaceId') ? { workspaceId: url.searchParams.get('workspaceId')! } : {})
         },
         // 输出 / 退出 / 建连进度怎么下发到 WS 上，已经由通道接好（见 channel.ts 的 sink）
         sink

@@ -167,15 +167,19 @@ export function loadShortcuts(): AgentShortcutConfig[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return fallback()
-    const stored = JSON.parse(raw) as Partial<ShortcutStorage> | null
-    const parsed = stored?.shortcuts
+    const stored = JSON.parse(raw) as Partial<ShortcutStorage> | Array<Partial<AgentShortcutConfig>> | null
+    // 兼容早期直接存数组的格式；版本迁移只在存储版本 < STORAGE_VERSION 时做
+    const parsed = Array.isArray(stored) ? stored : stored?.shortcuts
     if (!Array.isArray(parsed)) return fallback()
+    const storedVersion = !Array.isArray(stored) && typeof stored?.version === 'number' ? stored.version : 1
     return DEFAULT_AGENT_SHORTCUTS.map((def) => {
       const found = parsed.find((s) => s?.action === def.action)
-      return {
-        action: def.action,
-        accelerator: typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
+      let accelerator = typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
+      // v2：voice-input 旧默认 Alt+V 与桌面端「视图」菜单冲突，迁移到 Alt+M
+      if (def.action === 'voice-input' && accelerator === 'Alt+V' && storedVersion < STORAGE_VERSION) {
+        accelerator = def.accelerator
       }
+      return { action: def.action, accelerator }
     })
   } catch {
     return fallback()

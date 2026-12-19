@@ -88,14 +88,14 @@ function builtin(part: ToolDisplayPart): ToolDisplayDescriptor {
     }
   }
   if (name === 'read' || name === 'write' || name === 'edit') {
-    const field = 'file_path'
-    const value = firstString(input, [field])
+    const fields = ['file_path', 'filePath']
+    const value = firstString(input, fields)
     return {
       semantic: name === 'read' ? 'file-read' : name === 'write' ? 'file-write' : 'file-edit',
       ...(value ? { value, detail: oneLine(value), filePath: value } : {}),
-      previewDetailFields: [field],
+      previewDetailFields: fields,
       ...(name === 'write' ? { previewTextFields: ['content'] } : {}),
-      ...(name === 'edit' ? { previewTextFields: ['new_string'] } : {})
+      ...(name === 'edit' ? { previewTextFields: ['new_string', 'newString'] } : {})
     }
   }
   if (name === 'glob' || name === 'grep') {

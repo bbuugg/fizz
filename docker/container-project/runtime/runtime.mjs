@@ -8120,8 +8120,10 @@ function recordLookup(usage, action, result, characters) {
 [
 	"",
 	"Terminal CLI agent orchestration tools are available in this conversation:",
-	"- `worker_agents`: list installed CLI agents (claude, codex, gemini, opencode, copilot, cursor-agent, pi).",
+	"- `worker_agents`: list installed CLI agents (claude, codex, codebuddy, gemini, opencode, copilot, cursor-agent, pi).",
 	"- `worker_start`: create an orchestration task and dispatch it to a CLI agent in a managed terminal; returns taskId and dispatchId.",
+	"- `worker_list` also returns `terminalAgents`: CLI agents already running in terminals of this conversation (including manually launched ones) that are not managed yet.",
+	"- `worker_adopt`: attach an existing running terminal CLI agent (from `terminalAgents`) to an orchestration task without restarting it or injecting a prompt; afterwards worker_send / worker_wait / worker_stop work on it.",
 	"- `worker_dispatch`: dispatch a pending task after its dependencies complete.",
 	"- `worker_wait`: wait until ANY target worker finishes its current round; pass `dispatchIds` / `taskIds`, or omit targets to wait for any running worker in this conversation. Returns the finished dispatch, settled targets, still-running ids and messages.",
 	"- After handling a finished worker, call `worker_wait` again for the remaining running ids (or omit targets). If the coordinator is not waiting when a worker finishes, a new coordinator turn is started automatically with a `[worker 通知]` message.",

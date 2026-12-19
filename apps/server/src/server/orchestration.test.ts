@@ -32,7 +32,31 @@ const mock = vi.hoisted(() => {
       onProgress(progress: unknown): void
       send(message: unknown): void
     },
-    terminalStatus: undefined as undefined | { state: string; active: boolean; message?: string },
+    terminalStatus: undefined as undefined | {
+      state: string
+      active: boolean
+      message?: string
+      agentId?: string
+      agentName?: string
+      prompt?: string
+    },
+    terminalStatuses: [] as Array<{
+      terminalId: string
+      agentId: string
+      agentName: string
+      state: string
+      active: boolean
+      conversationId?: string
+      workspaceId?: string
+      message?: string
+      prompt?: string
+    }>,
+    terminalInfo: undefined as undefined | {
+      tab: { id: string; cwd: string; shellId: string }
+      conversationId: string
+      workspaceId: string
+    },
+    observe: vi.fn(),
     applyHookEvent: vi.fn(),
     conversations: new Map<string, { id: string; archivedAt?: number }>(),
     queue: [] as unknown[],
@@ -76,6 +100,12 @@ vi.mock('./terminal/persistent', () => ({
       mock.peer = peer
       return { detach: mock.detach, screenText: async () => mock.screenText }
     }),
+    info: (id: string) => (mock.terminalInfo && mock.terminalInfo.tab.id === id ? mock.terminalInfo : undefined),
+    observe: (id: string, peer: typeof mock.peer) => {
+      mock.observe(id, peer)
+      mock.peer = peer
+      return { detach: mock.detach, screenText: async () => mock.screenText }
+    },
     write: (terminalId: string, data: string) => mock.write(terminalId, data),
     kill: () => {
       mock.kill()
@@ -100,14 +130,20 @@ vi.mock('./terminal/agent-hooks', () => ({
 
 vi.mock('./terminal/agent-status', () => ({
   getTerminalAgentStatus: () => mock.terminalStatus,
+  listTerminalAgentStatuses: () => mock.terminalStatuses,
   applyTerminalHookEvent: (terminalId: string, input: { event: string; prompt?: string }) => {
     mock.applyHookEvent(terminalId, input)
-    mock.terminalStatus = { state: input.event === 'working' ? 'working' : input.event, active: true }
+    mock.terminalStatus = {
+      ...mock.terminalStatus,
+      state: input.event === 'working' ? 'working' : input.event,
+      active: true
+    }
     return null
   }
 }))
 
 import {
+  adoptOrchestrationWorker,
   cancelOrchestrationDispatch,
   completeOrchestrationDispatch,
   createOrchestrationRun,
@@ -116,6 +152,7 @@ import {
   dispatchOrchestrationWorker,
   getOrchestrationDispatch,
   getOrchestrationTask,
+  listAdoptableTerminalAgents,
   sendWorkerMessage,
   waitForOrchestrationDispatches
 } from './orchestration'
@@ -150,6 +187,9 @@ beforeEach(() => {
   mock.peer = null
   mock.screenText = ''
   mock.terminalStatus = undefined
+  mock.terminalStatuses.length = 0
+  mock.terminalInfo = undefined
+  mock.observe.mockClear()
   mock.conversations.clear()
   mock.conversations.set('conv', { id: 'conv' })
   mock.queue.length = 0
@@ -553,5 +593,122 @@ describe('orchestration · worker 结果取渲染后的屏幕文本', () => {
     const current = getOrchestrationDispatch(dispatch.id)!
     expect(current.status).toBe('completed')
     expect(current.result).toBe('退出前的最终结果')
+  })
+})
+
+describe('orchestration · 接管手动启动的终端 agent（worker_adopt）', () => {
+  const terminalInfo = {
+    tab: { id: 'term-manual', cwd: '/ws', shellId: 'bash' },
+    conversationId: 'conv',
+    workspaceId: 'ws'
+  }
+
+  it('工作态终端：worker_list 可见 → 接管 → 发消息 → 等完成，不新建终端', async () => {
+    mock.terminalInfo = terminalInfo
+    mock.terminalStatus = { agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true }
+    mock.terminalStatuses = [
+      { terminalId: 'term-manual', agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true, conversationId: 'conv', workspaceId: 'ws' }
+    ]
+    const callbacks = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+
+    const listed = (await callbacks.list()) as { terminalAgents: Array<{ terminalId: string }> }
+    expect(listed.terminalAgents).toEqual([
+      expect.objectContaining({ terminalId: 'term-manual', agentId: 'claude', agentName: 'Claude Code' })
+    ])
+
+    const dispatch = (await callbacks.adopt({ terminalId: 'term-manual', title: '手动任务' })) as OrchestrationDispatch
+    expect(dispatch).toMatchObject({
+      terminalId: 'term-manual',
+      agentId: 'claude',
+      origin: 'adopted',
+      status: 'running'
+    })
+    expect(mock.observe).toHaveBeenCalledWith('term-manual', expect.anything())
+    expect(getOrchestrationTask(dispatch.taskId)?.status).toBe('dispatched')
+    // 接管之后不再是「可接管的 terminalAgents」
+    expect(listAdoptableTerminalAgents('conv', 'ws')).toHaveLength(0)
+
+    sendWorkerMessage(dispatch.id, '继续处理')
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '继续处理\r')
+
+    await finishRound('手动终端的结果')
+    expect(getOrchestrationDispatch(dispatch.id)).toMatchObject({
+      status: 'completed',
+      result: '手动终端的结果',
+      origin: 'adopted'
+    })
+    expect(getOrchestrationTask(dispatch.taskId)?.status).toBe('completed')
+  })
+
+  it('空闲终端：接管即记为 completed，不自动唤醒；worker_send 可再开一轮', async () => {
+    mock.terminalInfo = terminalInfo
+    mock.terminalStatus = {
+      agentId: 'codex',
+      agentName: 'Codex',
+      state: 'waiting',
+      active: true,
+      message: '停在输入提示符'
+    }
+    mock.terminalStatuses = [
+      { terminalId: 'term-manual', agentId: 'codex', agentName: 'Codex', state: 'waiting', active: true, conversationId: 'conv', workspaceId: 'ws' }
+    ]
+    const callbacks = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    // 不传 terminalId：唯一可接管终端自动选中
+    const dispatch = (await callbacks.adopt({})) as OrchestrationDispatch
+    expect(dispatch).toMatchObject({
+      terminalId: 'term-manual',
+      agentId: 'codex',
+      origin: 'adopted',
+      status: 'completed',
+      result: '停在输入提示符'
+    })
+    expect(getOrchestrationTask(dispatch.taskId)?.status).toBe('completed')
+    await settleAsync(500)
+    expect(mock.startTurn).not.toHaveBeenCalled()
+
+    sendWorkerMessage(dispatch.id, '开始下一轮')
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '开始下一轮\r')
+    expect(mock.applyHookEvent).toHaveBeenCalledWith(
+      'term-manual',
+      expect.objectContaining({ event: 'working', prompt: '开始下一轮' })
+    )
+    expect(getOrchestrationDispatch(dispatch.id)).toMatchObject({ status: 'running' })
+
+    await finishRound('第二轮完成')
+    expect(getOrchestrationDispatch(dispatch.id)).toMatchObject({
+      status: 'completed',
+      result: '第二轮完成'
+    })
+  })
+
+  it('停止接管的 worker 只解除观察，不杀用户终端', async () => {
+    mock.terminalInfo = terminalInfo
+    mock.terminalStatus = { agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true }
+    mock.terminalStatuses = [
+      { terminalId: 'term-manual', agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true, conversationId: 'conv', workspaceId: 'ws' }
+    ]
+    const dispatch = await adoptOrchestrationWorker({ terminalId: 'term-manual' }, { conversationId: 'conv', workspaceId: 'ws' })
+    const stopped = cancelOrchestrationDispatch(dispatch.id)!
+    expect(stopped.status).toBe('cancelled')
+    expect(stopped.detachedAt).toBeTypeOf('number')
+    expect(mock.kill).not.toHaveBeenCalled()
+    expect(mock.detach).toHaveBeenCalled()
+    expect(mock.workerRuntimes.has(dispatch.id)).toBe(false)
+    expect(() => sendWorkerMessage(dispatch.id, 'x')).toThrow('已解除接管')
+  })
+
+  it('拒绝不存在 / 跨工作区 / 无 agent / 重复接管的终端', async () => {
+    const ctx = { conversationId: 'conv', workspaceId: 'ws' }
+    await expect(adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)).rejects.toThrow('终端不存在或已关闭')
+    mock.terminalInfo = { ...terminalInfo, workspaceId: 'other' }
+    await expect(adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)).rejects.toThrow('不属于当前工作区')
+    mock.terminalInfo = { ...terminalInfo, conversationId: 'other-conv' }
+    await expect(adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)).rejects.toThrow('不属于当前会话')
+
+    mock.terminalInfo = terminalInfo
+    await expect(adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)).rejects.toThrow('没有正在运行的 CLI Agent')
+    mock.terminalStatus = { agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true }
+    await adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)
+    await expect(adoptOrchestrationWorker({ terminalId: 'term-manual' }, ctx)).rejects.toThrow('已被接管或派发')
   })
 })

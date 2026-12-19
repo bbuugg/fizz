@@ -137,6 +137,18 @@ import { openExternal } from '@fizz/agent-client/web-host'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 import { StreamdownCodeRunProvider } from '@fizz/agent-kit/shared/lib/streamdown-code-run'
+import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
+
+/** 终端识别出的 CLI agent id → AcpAgentIcon 预设图标 id */
+const TERMINAL_AGENT_ICON_PRESETS: Record<string, string> = {
+  claude: 'claude_code',
+  codex: 'codex',
+  codebuddy: 'code_buddy',
+  gemini: 'gemini',
+  opencode: 'open_code',
+  'cursor-agent': 'cursor',
+  pi: 'pi'
+}
 
 export function ConversationTab({
   tabKey,
@@ -584,16 +596,24 @@ export function ConversationTab({
       const baseTitle = agentName
         ? `${tr('终端 · {cwd}', { cwd: tab.cwd })} · ${agentName}${agentStateText ? ` · ${agentStateText}` : ''}`
         : isContainerTerminal ? tr('终端 · 容器内') : tr('终端 · {cwd}', { cwd: tab.cwd })
+      // 已识别的 agent 显示自己的品牌图标（状态快照未到时先用标签自带的 agentId）；退出回 shell 后回退终端图标
+      const agentIconId = agentStatus?.agentId ?? (!rawAgentStatus ? tab.agentId : undefined)
       return {
         key: tabKey,
         label,
         title: baseTitle,
-        icon: agentStatus ? (
+        icon: agentIconId ? (
           <span className="relative inline-flex">
-            {isContainerTerminal ? <Box className="size-4" /> : <SquareTerminal className="size-4" />}
-            <span
-              className={`absolute -right-0.5 -top-0.5 size-1.5 rounded-full ${agentDotClass}`}
+            <AcpAgentIcon
+              presetId={TERMINAL_AGENT_ICON_PRESETS[agentIconId]}
+              command={agentIconId}
+              className="size-4"
             />
+            {agentStatus && (
+              <span
+                className={`absolute -right-0.5 -top-0.5 size-1.5 rounded-full ${agentDotClass}`}
+              />
+            )}
           </span>
         ) : isContainerTerminal ? (
           <Box className="size-4" />

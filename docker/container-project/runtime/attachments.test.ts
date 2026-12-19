@@ -61,7 +61,7 @@ describe('入库容器运行时的附件行为', () => {
     ])
     expect(result.notes).toEqual([])
     expect(result.parts).toEqual([
-      { type: 'image', mediaType: 'image/png', image: new Uint8Array([0, 128, 255]) },
+      { type: 'file', mediaType: 'image/png', filename: 'image.png', data: new Uint8Array([0, 128, 255]) },
       { type: 'file', mediaType: 'application/pdf', filename: 'file.pdf', data: new Uint8Array([0, 128, 255]) }
     ])
   })

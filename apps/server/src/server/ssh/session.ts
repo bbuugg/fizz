@@ -16,6 +16,12 @@ import type { SshConnectProgress } from '@fizz/contracts/agent-api'
 import type { SshCharset } from '@fizz/contracts/types'
 import type { ResolvedSshHost } from '@fizz/workspace'
 import { appLog, startTerminalTranscript, type TerminalTranscript } from '@fizz/workspace'
+import {
+  feedTerminalOutput,
+  markTerminalAgentGone,
+  registerTerminalIdentity,
+  unregisterTerminalIdentity
+} from '../terminal/agent-status'
 import { connectWithJumps, type ConnectedChain } from './connect'
 import { buildCdLine } from './remote-command'
 
@@ -71,10 +77,19 @@ class SshSession implements SshTerminalSession {
   private readonly decoder: ReturnType<typeof iconv.getDecoder>
   /** 远端工作区目录：shell 就绪后切过去（缺省 = 登录目录） */
   private readonly cwd: string | undefined
+  /** 终端内 agent 状态的键：会话终端的 tab id（与前端 `terminalAgents.terminalId` 对齐） */
+  private readonly agentTerminalId: string
 
   constructor(
     host: ResolvedSshHost,
-    options: { cols: number; rows: number; cwd?: string },
+    options: {
+      cols: number
+      rows: number
+      cwd?: string
+      terminalId?: string
+      conversationId?: string
+      workspaceId?: string
+    },
     handlers: SshTerminalHandlers
   ) {
     this.desiredCols = Math.max(2, Math.floor(options.cols) || 80)
@@ -82,6 +97,14 @@ class SshSession implements SshTerminalSession {
     this.cwd = options.cwd
     this.charset = host.charset ?? 'utf-8'
     this.handlers = handlers
+    this.agentTerminalId = options.terminalId ?? this.id
+    // 只为 agent 状态表登记元信息（token / OSC 7501 解析挂在服务端；远端不注入本地环境变量）
+    registerTerminalIdentity({
+      terminalId: this.agentTerminalId,
+      ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+      ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+      ...(options.cwd ? { cwd: options.cwd } : {})
+    })
     this.hostLabel = `${host.name ?? host.host}（${host.username}@${host.host}:${host.port || 22}）`
     this.decoder = iconv.getDecoder(this.charset)
     // 会话的生命周期事件 + **整场输入输出**都记进应用日志（`ssh` Tab）：与
@@ -150,6 +173,8 @@ class SshSession implements SshTerminalSession {
           // 先收尾转录（回填到「打开 SSH 终端」那一条），再单独记一条断开事件
           this.transcript.finish('[SSH 连接已断开]')
           appLog.info('ssh', `SSH 终端 ${this.id} 已断开`, `主机: ${this.hostLabel}`)
+          markTerminalAgentGone(this.agentTerminalId)
+          unregisterTerminalIdentity(this.agentTerminalId)
           this.handlers.onExit(0)
         })
       }
@@ -166,12 +191,23 @@ class SshSession implements SshTerminalSession {
     // 记成 error：连不上 / 认证失败 / 打不开 shell 是 SSH 这条链路最需要留档的事，
     // 而且渲染端那行红色提示用户一关标签就没了
     appLog.error('ssh', `SSH 终端 ${this.id} 连接失败`, `主机: ${this.hostLabel}\n${message}`)
+    markTerminalAgentGone(this.agentTerminalId)
+    unregisterTerminalIdentity(this.agentTerminalId)
     this.handlers.onExit(1)
   }
 
   private emitOutput(data: Buffer | string): void {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data)
     this.handlers.onData(buf)
+    // OSC 7501 探测应答直接写回远端流（不经字符集编码，ASCII 协议字节）
+    const oscReply = feedTerminalOutput(this.agentTerminalId, buf)
+    if (oscReply) {
+      try {
+        this.stream?.write(oscReply)
+      } catch {
+        // 流可能刚关闭
+      }
+    }
     // 转录：解码成文本再记（渲染端那条路要的是原始字节，见文件头「字符集」）
     this.transcript.output(this.decoder.write(buf))
   }
@@ -210,6 +246,8 @@ class SshSession implements SshTerminalSession {
 
   kill(): void {
     this.killed = true
+    markTerminalAgentGone(this.agentTerminalId)
+    unregisterTerminalIdentity(this.agentTerminalId)
     // 先 abort：建连途中（hostVerifier 等待用户确认时）chain 还是 null，
     // 只有取消信号能让那个在途请求立刻拒绝。已连上后再 abort 是空操作。
     this.connectAbort.abort()
@@ -234,7 +272,14 @@ class SshSession implements SshTerminalSession {
 /** 起一条 SSH 终端会话（异步建连，失败时把原因写进输出流） */
 export function openSshTerminalSession(
   host: ResolvedSshHost,
-  options: { cols: number; rows: number },
+  options: {
+    cols: number
+    rows: number
+    cwd?: string
+    terminalId?: string
+    conversationId?: string
+    workspaceId?: string
+  },
   handlers: SshTerminalHandlers
 ): SshTerminalSession {
   return new SshSession(host, options, handlers)

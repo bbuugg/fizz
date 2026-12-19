@@ -7,6 +7,7 @@ describe('cli agent catalog', () => {
     const ids = CLI_AGENTS.map((agent) => agent.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(getCliAgent('claude')?.command).toBe('claude')
+    expect(getCliAgent('codebuddy')?.command).toBe('codebuddy')
     expect(getCliAgent('missing')).toBeUndefined()
   })
 

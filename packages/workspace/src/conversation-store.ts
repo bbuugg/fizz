@@ -460,7 +460,10 @@ export async function rewriteConversationData(
   root: string,
   conversation: AgentConversation
 ): Promise<void> {
-  await writeConversation(root, conversation, true)
+  const { dir, dataPath } = conversationPaths(root, conversation.id)
+  await fs.mkdir(dir, { recursive: true })
+  const raw = JSON.parse(await fs.readFile(dataPath, 'utf8')) as Record<string, unknown>
+  await writeJsonAtomic(dataPath, { ...raw, workspaceId: conversation.workspaceId })
 }
 
 /** 把一个会话写进它所属根目录下的会话目录（目录会就地补齐） */

@@ -14,7 +14,12 @@ import {
   registerTerminalIdentity,
   unregisterTerminalIdentity
 } from './agent-status'
-import { withCliAgentHooks } from './agent-hooks'
+import {
+  installGlobalClaudeHook,
+  installGlobalCodeBuddyHook,
+  withCliAgentHooks
+} from './agent-hooks'
+import { startAgentProcessMonitor } from './agent-monitor'
 
 /** 必须是 256 色终端，否则 htop / lazygit 这类 ncurses 程序会渲染成黑白（与根应用一致） */
 const TERM_TYPE = 'xterm-256color'
@@ -99,6 +104,8 @@ function buildWindowsAgentLaunch(agent: { command: string; args: string[] }): {
 
 /** 活跃会话表：id → pty 进程（kill / 收尾用） */
 const sessions = new Map<string, pty.IPty>()
+/** 全局 Claude hook 只装一次（写用户级 ~/.claude/settings.json，带环境门控） */
+let globalClaudeHookReady = false
 
 /**
  * 连**整棵进程树**一起收掉（实现在 `@fizz/workspace` 的 `host-process.ts`）。
@@ -139,6 +146,15 @@ export function openTerminalSession(
   },
   handlers: TerminalHandlers
 ): TerminalSession {
+  if (!globalClaudeHookReady && !process.env.VITEST && process.env.FIZZ_DISABLE_GLOBAL_HOOKS !== '1') {
+    globalClaudeHookReady = true
+    try {
+      installGlobalClaudeHook()
+      installGlobalCodeBuddyHook()
+    } catch (error) {
+      appLog.warn('terminal', '全局 agent hook 安装失败', error instanceof Error ? error.message : String(error))
+    }
+  }
   const id = options.terminalId ?? `term-${randomBytes(8).toString('hex')}`
   // shell 由 id 解析（认不出来回落平台默认）；args 一起用上 —— Git Bash 要 `--login -i`
   const shell = resolveShell(options.shellId)
@@ -211,6 +227,8 @@ export function openTerminalSession(
     throw error
   }
   sessions.set(id, proc)
+  // 前台进程识别：手动在终端里敲 claude / codex 也能认出身份（Windows / 容器内不走 ps）
+  const agentMonitor = startAgentProcessMonitor(id, proc.pid, { unavailable: Boolean(containerTarget) })
   // 记进应用日志（日志面板的「终端」Tab）：**打开事件 + 整场输入输出**（转录持续回填到
   // 这一条上，见 `transcript.ts` 的「一次会话一条日志」）。
   // 这里是全 App 唯一开出「本机 PTY」的地方（web 的服务端终端、桌面端的本机终端、
@@ -237,14 +255,23 @@ export function openTerminalSession(
   /** PTY 输出 → 转录 + 前端（抽成具名函数：从前台组探测要"扣住"输出那段历史留下的入口） */
   const dispatchData = (data: Buffer): void => {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as string)
-    feedTerminalOutput(id, buf)
+    const oscReply = feedTerminalOutput(id, buf)
+    if (oscReply) {
+      try {
+        proc.write(oscReply)
+      } catch {
+        // 进程可能刚退出：应答写不进去不影响终端流
+      }
+    }
     transcript.output(buf)
     handlers.onData(buf)
+    agentMonitor.poke()
   }
   proc.onData((data) => dispatchData(Buffer.isBuffer(data) ? data : Buffer.from(data as string)))
   proc.onExit(({ exitCode }) => {
     sessions.delete(id)
     clearAutoTimer()
+    agentMonitor.stop()
     finishTerminalAgentStatus(id, exitCode)
     // 「程序跑完自己退了」与「用户关掉终端」都会到这里 —— 后者 kill() 已经把 killed 置位，
     // 两边都只记一条，不重复（`appLog` 是模块级单例，前端按 seq 覆盖同一条）。
@@ -302,6 +329,7 @@ export function openTerminalSession(
     kill: () => {
       killed = true
       clearAutoTimer()
+      agentMonitor.stop()
       killProcessTree(proc)
       sessions.delete(id)
     },

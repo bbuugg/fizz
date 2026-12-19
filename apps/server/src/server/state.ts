@@ -147,6 +147,8 @@ interface FizzState {
       workspaceId?: string
       agentId?: string
       agentName?: string
+      /** 身份证据来源（launch / hook / process / title / osc），用于避免弱证据覆盖强证据 */
+      agentSource?: string
       cwd?: string
       createdAt: number
     }
@@ -161,6 +163,8 @@ interface FizzState {
       /** 返回 false = 终端已不在（进程退出 / 服务重启后会话丢失） */
       write(text: string): boolean
       kill(): void
+      /** adopted = 接管已有终端；worker_stop 只摘除观察关系，不杀用户的终端进程 */
+      adopted?: boolean
       /** completed 的 dispatch 再次 worker_send 时调用：重置本轮输出缓冲并把终端状态拨回 working */
       beginRound?(message?: string): void
     }
