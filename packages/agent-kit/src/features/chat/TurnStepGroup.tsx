@@ -187,7 +187,7 @@ export function TurnStepGroup({
                 role="button"
                 tabIndex={0}
                 aria-label={tr('停止')}
-                className={cn(buttonVariants({ variant: 'ghost', size: 'icon-xs' }), 'shrink-0')}
+                className={cn(buttonVariants({ variant: 'ghost', size: 'icon-xs' }), 'size-5 shrink-0')}
                 onClick={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
