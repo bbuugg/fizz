@@ -86,6 +86,8 @@ export const PREF_KEYS = [
   // ---- B：与设备形态无关的用户偏好 ----
   /** 浏览器收藏夹：全局共享（JSON 数组，只存 http(s) 的 origin + pathname） */
   'fizz.web.browserBookmarks',
+  /** 各会话右侧浏览器面板现场（JSON 对象，按会话 id 存；跨浏览器 / 无痕窗口恢复用） */
+  'fizz.web.browserPanels',
   'fizz.web.modelFavorites',
   /** 默认 shell 的 id（**服务端机器**上的 shell，所以要跟着服务端走；空串 = 自动探测） */
   'fizz.agent.terminalShell',
@@ -287,6 +289,97 @@ const browserBookmarks: PrefCodec = (raw) => {
   }
 }
 
+/** 浏览器侧栏面板现场上限：避免每个会话的标签镜像把偏好快照撑爆 */
+export const MAX_BROWSER_PANEL_SESSIONS = 40
+const MAX_BROWSER_PANEL_TABS = 16
+const MAX_BROWSER_PANEL_ID = 64
+const MAX_BROWSER_PANEL_TITLE = 200
+const MAX_BROWSER_PANEL_URL = 2048
+const MAX_BROWSER_PANEL_FIELD = 512
+const BROWSER_TAB_PREFIX = 'browser:'
+
+/**
+ * 会话侧栏浏览器面板现场：JSON 对象 `{ [conversationId]: { browserTabs, sideTab, ... } }`。
+ *
+ * 只存**真实会话 id**（草稿 `chat:<n>` 不跨浏览器同步，避免不同端的临时 key 相撞）；
+ * 坏字段逐项丢弃、会话与标签数量封顶，宁愿少恢复也不把整份偏好判成脏数据。
+ */
+const browserPanels: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const out: Record<string, unknown> = {}
+    let sessionCount = 0
+    for (const [sessionId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (sessionCount >= MAX_BROWSER_PANEL_SESSIONS) break
+      if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128) continue
+      if (sessionId.startsWith('chat:')) continue
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const source = value as Record<string, unknown>
+      if (!Array.isArray(source.browserTabs)) continue
+      const browserTabs: Array<{
+        id: string
+        engineTabId: number | null
+        title: string
+        url: string
+      }> = []
+      const seenIds = new Set<string>()
+      for (const item of source.browserTabs) {
+        if (browserTabs.length >= MAX_BROWSER_PANEL_TABS) break
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const tab = item as Record<string, unknown>
+        if (typeof tab.id !== 'string' || !tab.id || tab.id.length > MAX_BROWSER_PANEL_ID) continue
+        if (seenIds.has(tab.id)) continue
+        const engineTabId = tab.engineTabId
+        if (
+          engineTabId !== null &&
+          !(typeof engineTabId === 'number' && Number.isInteger(engineTabId) && engineTabId >= 0)
+        ) {
+          continue
+        }
+        seenIds.add(tab.id)
+        browserTabs.push({
+          id: tab.id,
+          engineTabId,
+          title: typeof tab.title === 'string' ? tab.title.slice(0, MAX_BROWSER_PANEL_TITLE) : '',
+          url: typeof tab.url === 'string' ? tab.url.slice(0, MAX_BROWSER_PANEL_URL) : ''
+        })
+      }
+      if (browserTabs.length === 0) continue
+      const tabKeys = new Set(browserTabs.map((tab) => `${BROWSER_TAB_PREFIX}${tab.id}`))
+      const pickBrowserKey = (candidate: unknown): string | null =>
+        typeof candidate === 'string' && tabKeys.has(candidate) ? candidate : null
+      const tabOrder: string[] = []
+      if (Array.isArray(source.tabOrder)) {
+        for (const item of source.tabOrder) {
+          if (typeof item !== 'string' || !tabKeys.has(item) || tabOrder.includes(item)) continue
+          tabOrder.push(item)
+        }
+      }
+      for (const tabKey of tabKeys) {
+        if (!tabOrder.includes(tabKey)) tabOrder.push(tabKey)
+      }
+      out[sessionId] = {
+        workspaceId:
+          typeof source.workspaceId === 'string' ? source.workspaceId.slice(0, MAX_BROWSER_PANEL_FIELD) : '',
+        cwd:
+          typeof source.cwd === 'string'
+            ? source.cwd.slice(0, MAX_BROWSER_PANEL_FIELD)
+            : null,
+        sideTab: pickBrowserKey(source.sideTab),
+        lastSideTab: pickBrowserKey(source.lastSideTab),
+        tabOrder,
+        browserTabs
+      }
+      sessionCount += 1
+    }
+    return JSON.stringify(out)
+  } catch {
+    return null
+  }
+}
+
 /** 与模型选择器共用身份格式，保留暂时不可用的模型。 */
 const modelFavorites: PrefCodec = (raw) => {
   if (typeof raw !== 'string') return null
@@ -416,6 +509,7 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.loginRateWindowSec': intInRange(1, MAX_LOGIN_RATE_WINDOW_SEC),
 
   'fizz.web.browserBookmarks': browserBookmarks,
+  'fizz.web.browserPanels': browserPanels,
   'fizz.web.modelFavorites': modelFavorites,
   'fizz.agent.terminalShell': shellId,
   'fizz.agent.worktreeRoot': serverPath,
@@ -478,6 +572,7 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.loginRateWindowSec': String(DEFAULT_LOGIN_RATE_WINDOW_SEC),
 
   'fizz.web.browserBookmarks': '[]',
+  'fizz.web.browserPanels': '{}',
   'fizz.web.modelFavorites': '[]',
   'fizz.agent.terminalShell': '',
   'fizz.agent.worktreeRoot': '',

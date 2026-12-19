@@ -13,7 +13,7 @@
 // ⚠️ 必须排在所有 `@fizz/*` 导入之前：dev-profile 要在 agent-host/env 读取 FIZZ_DATA_DIR 之前求值
 import { IS_DEV_INSTANCE } from './dev-profile'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   app,
   BrowserWindow,
@@ -325,14 +325,48 @@ function createTray(): void {
 }
 
 /**
+ * 自定义协议 `fizz://`：MCP OAuth 回调页授权成功后用它唤起桌面端
+ *（浏览器会先弹原生的「打开 Fizz？」确认框，用户确认后系统把 URL 交给本应用）。
+ * 打包后由 electron-builder 的 `build.protocols` 写入安装信息，这里再运行时注册一次兜底。
+ */
+const FIZZ_PROTOCOL = 'fizz'
+const FIZZ_PROTOCOL_PREFIX = `${FIZZ_PROTOCOL}://`
+
+function registerFizzProtocol(): void {
+  if (process.defaultApp) {
+    // dev（electron <入口脚本>）：必须带上入口脚本，否则注册到的是裸 electron
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(FIZZ_PROTOCOL, process.execPath, [resolve(process.argv[1])])
+    }
+    return
+  }
+  app.setAsDefaultProtocolClient(FIZZ_PROTOCOL)
+}
+
+/** 是否为本应用注册的 `fizz://` 深链 */
+function isFizzDeepLink(url: string): boolean {
+  return url.toLowerCase().startsWith(FIZZ_PROTOCOL_PREFIX)
+}
+
+registerFizzProtocol()
+
+/**
  * 单实例锁：已在运行则把已有窗口调到前台（与根应用同一策略）。
  */
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 } else {
-  // 又启动一次 = 用户想看到界面（也顺带把「收起到托盘」的窗口叫回来）
+  // 又启动一次 = 用户想看到界面（也顺带把「收起到托盘」的窗口叫回来）。
+  // 从浏览器 `fizz://open` 唤起时第二个实例的 argv 里带着深链（Windows / Linux），
+  // 与普通二次启动一样只需把窗口拉回前台。
   app.on('second-instance', () => showMainWindow())
+  // macOS 的深链通过 open-url 事件送达（可能在 ready 之前），等 ready 再拉窗口
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    if (!isFizzDeepLink(url)) return
+    void app.whenReady().then(() => showMainWindow())
+  })
 }
 
 /**

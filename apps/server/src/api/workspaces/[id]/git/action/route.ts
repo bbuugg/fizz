@@ -632,11 +632,12 @@ async function executeAction(
         )
       }
       const target = chosen || (hasUpstream ? '' : remotes.includes('origin') ? 'origin' : remotes[0])
+      const force = body.force === true
       const args = hasUpstream
         ? chosen
-          ? ['push', chosen, branch]
-          : ['push']
-        : ['push', '--set-upstream', target, branch]
+          ? ['push', ...(force ? ['--force'] : []), chosen, branch]
+          : ['push', ...(force ? ['--force'] : [])]
+        : ['push', ...(force ? ['--force'] : []), '--set-upstream', target, branch]
       const res = await gitAt(root, args)
       if (!res.ok) return jsonError(500, res.stderr || 'git push 失败')
       return Response.json({ output: outputOf(res) })

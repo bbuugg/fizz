@@ -983,6 +983,16 @@ export function ConversationTab({
       const currentShell = activeTerminalIsContainer
         ? tr('容器终端')
         : terminalShells?.shells.find((shell) => shell.id === checkedShellId)?.name
+      // 选择终端紧跟终端开关下方（CLI Agent 排在它后面）
+      items.push({
+        id: 'terminal:shells',
+        label: tr('选择终端'),
+        icon: <Terminal />,
+        trailing: currentShell ? (
+          <span className="max-w-[88px] truncate text-xs">{currentShell}</span>
+        ) : undefined,
+        children: shells
+      })
       if (cliAgentsSnapshot !== undefined) {
         const agentItems: PanelActionItem[] = cliAgents
           .filter((agent) => agent.installed !== false)
@@ -1011,16 +1021,23 @@ export function ConversationTab({
           children: agentItems
         })
       }
-      items.push({
-        id: 'terminal:shells',
-        label: tr('选择终端'),
-        icon: <Terminal />,
-        trailing: currentShell ? (
-          <span className="max-w-[88px] truncate text-xs">{currentShell}</span>
-        ) : undefined,
-        children: shells
-      })
     }
+
+    // 文件 / Git 面板入口（与侧栏标签同款行为：正看着就收起，否则挂出并切过去）
+    items.push({
+      id: 'files',
+      label: tr('文件'),
+      icon: <Files />,
+      disabled: !workspaceId,
+      onSelect: () => toggleSideTabOf(key, 'files')
+    })
+    items.push({
+      id: 'git',
+      label: tr('源码管理'),
+      icon: <GitBranch />,
+      disabled: !workspaceId,
+      onSelect: () => toggleSideTabOf(key, 'git')
+    })
 
     if (!isRemote) {
       items.push({

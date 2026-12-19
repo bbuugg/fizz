@@ -16,9 +16,9 @@
  * 标签正被看着**且**侧栏停在这个面板上：后台标签的面板同样常挂载，只按侧栏判断会让
  * 别的会话的面板一起收到同一次按键（它们各自的状态还可能来自别的工作区）。
  *
- * 只做 git 允许的事：不做 force push；重置（reset）与删分支这类破坏性操作必须由用户在
- * 确认框里显式挑档位，检出 / 提交失败时把 git 的原话（「本地改动会被覆盖」这类）直接讲出来，
- * 而不是替用户决定要不要覆盖。
+ * 只做 git 允许的事：重置（reset）、删分支这类破坏性操作必须由用户在确认框里显式挑档位；
+ * 推送统一先弹确认框，强制推送（`--force`）必须由用户在确认框里额外勾选才会带上；
+ * 检出 / 提交失败时把 git 的原话（「本地改动会被覆盖」这类）直接讲出来，而不是替用户决定要不要覆盖。
  *
  * ## 什么时候会重新拉状态
  *
@@ -64,6 +64,7 @@ import {
   AlertDialogTitle
 } from '@fizz/ui/alert-dialog'
 import { Button } from '@fizz/ui/button'
+import { Checkbox } from '@fizz/ui/checkbox'
 import { Spinner } from '@fizz/ui/spinner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { SpinnerButton } from '@fizz/ui/spinner-button'
@@ -360,6 +361,9 @@ function RepositoryPanel({
   const consumedGeneration = useRef<string | null>(null)
   const [busyAction, setBusyAction] = useState<GitBusyAction | null>(null)
   const [pushing, setPushing] = useState(false)
+  /** 待确认的推送目标（`remote` 为 undefined 表示按上游推）与确认框里是否勾了强制推送 */
+  const [pushTarget, setPushTarget] = useState<{ remote?: string } | null>(null)
+  const [forcePush, setForcePush] = useState(false)
   const busy = writing || pushing
   const transferLabel = pushing ? t('正在推送…') : busyAction === 'pull' ? t('正在拉取…') : null
   /**
@@ -1044,7 +1048,21 @@ function RepositoryPanel({
       gitToastError(blocked)
       return
     }
-    await run(() => app.gitAction(workspaceId, { action: 'push', remote }), undefined, 'push')
+    setForcePush(false)
+    setPushTarget({ remote })
+  }
+
+  /** 确认框点「推送 / 强制推送」后才真正发起请求 */
+  async function confirmPush(): Promise<void> {
+    const target = pushTarget
+    if (!target) return
+    const force = forcePush
+    setPushTarget(null)
+    await run(
+      () => app.gitAction(workspaceId, { action: 'push', remote: target.remote, force }),
+      undefined,
+      'push'
+    )
   }
 
   /**
@@ -1980,6 +1998,58 @@ function RepositoryPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 推送确认：普通推送与强制推送走同一个框，强制推送必须显式勾选并承担覆盖远端历史的后果 */}
+      <Dialog
+        open={pushTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPushTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{forcePush ? t('强制推送？') : t('推送当前分支？')}</DialogTitle>
+            <DialogDescription>
+              {pushTarget?.remote
+                ? t('将当前分支推送到远端「{remote}」。', { remote: pushTarget.remote })
+                : status?.upstream
+                  ? t('将当前分支推送到上游「{upstream}」。', { upstream: status.upstream })
+                  : t('将当前分支推送到默认远端。')}
+              {forcePush && t(' 强制推送会覆盖远端分支历史，请确认不会影响他人。')}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-3 py-2 text-sm">
+            <Checkbox
+              checked={forcePush}
+              onCheckedChange={(value) => setForcePush(value === true)}
+              className="mt-0.5"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{t('强制推送')}</span>
+              <span className="block text-xs text-muted-foreground">
+                {t('使用 git push --force 覆盖远端分支历史')}
+              </span>
+            </span>
+          </label>
+          <DialogFooter className="pt-1">
+            <Button
+              data-dialog-dismiss=""
+              variant="ghost"
+              size="sm"
+              onClick={() => setPushTarget(null)}
+            >
+              {t('取消')}
+            </Button>
+            <Button
+              size="sm"
+              variant={forcePush ? 'destructive' : 'default'}
+              onClick={() => void confirmPush()}
+            >
+              {forcePush ? t('强制推送') : t('推送')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

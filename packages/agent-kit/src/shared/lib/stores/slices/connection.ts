@@ -8,6 +8,7 @@ import { createApi, normalizeServerBase, type AgentApi, type Connection } from '
 import { loadConnection, saveConnection } from '@fizz/agent-client/web-host'
 import { clearActiveConversationId, saveActiveWorkspaceId } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { clearPanelSessionStorage } from '@fizz/agent-kit/shared/lib/panel-persistence'
+import { clearBrowserPanelsStorage } from '@fizz/agent-kit/shared/lib/panel-browser-storage'
 import type { StateCreator } from 'zustand'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 
@@ -79,6 +80,7 @@ export const createConnectionSlice: StateCreator<AgentStore, [], [], ConnectionS
     saveActiveWorkspaceId(null)
     clearActiveConversationId()
     clearPanelSessionStorage()
+    clearBrowserPanelsStorage()
     // 待发送队列（按会话隔离）一并清掉，别残留到下次登录
     get().clearAllLocalState()
     set({
