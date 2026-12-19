@@ -190,6 +190,37 @@ describe('terminal agent-status', () => {
     }
   })
 
+  it('编排 worker_send 重开一轮不把无 hook agent 标成显式通道（Pi 第二轮仍靠输出空闲收尾）', () => {
+    vi.useFakeTimers()
+    try {
+      registerTerminalIdentity({
+        terminalId: 'term-pi-resume',
+        agentId: 'pi',
+        agentName: 'Pi',
+        launchedAgent: true,
+        prompt: 'first'
+      })
+      feedTerminalOutput('term-pi-resume', 'first answer')
+      vi.advanceTimersByTime(1800)
+      expect(getTerminalAgentStatus('term-pi-resume')).toMatchObject({ state: 'waiting' })
+      // worker_send 重开第二轮
+      applyTerminalHookEvent(
+        'term-pi-resume',
+        { event: 'working', prompt: 'second' },
+        'hook',
+        { explicit: false }
+      )
+      noteTerminalAgentInput('term-pi-resume', 'second')
+      feedTerminalOutput('term-pi-resume', 'second answer')
+      expect(getTerminalAgentStatus('term-pi-resume')).toMatchObject({ state: 'working' })
+      vi.advanceTimersByTime(1800)
+      expect(getTerminalAgentStatus('term-pi-resume')).toMatchObject({ state: 'waiting' })
+    } finally {
+      markTerminalAgentGone('term-pi-resume', 'process')
+      vi.useRealTimers()
+    }
+  })
+
   it('启动即带 prompt 的 agent（无 hook）仍走输出活跃度兜底', () => {
     vi.useFakeTimers()
     try {

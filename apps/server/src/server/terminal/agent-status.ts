@@ -292,7 +292,8 @@ export function markTerminalAgentGone(
 export function applyTerminalHookEvent(
   terminalId: string,
   input: AgentHookEventInput,
-  source: AgentEvidenceSource = 'hook'
+  source: AgentEvidenceSource = 'hook',
+  options: { explicit?: boolean } = {}
 ): TerminalAgentStatus | null {
   if (input.event === 'agent-exit') {
     const status = markTerminalAgentExited(terminalId, {
@@ -325,8 +326,12 @@ export function applyTerminalHookEvent(
     meta.agentId = agentId
     meta.agentName = agentName
     if (sourceRank(source) >= sourceRank(meta.agentSource)) meta.agentSource = source
-    // hook / OSC 7501 是显式状态通道：之后终端重绘、动画输出不再用「有输出=工作中」兜底
-    if (source === 'hook' || source === 'osc') meta.statusExplicit = true
+    // hook / OSC 7501 是显式状态通道：之后终端重绘、动画输出不再用「有输出=工作中」兜底。
+    // 编排层自己拨回 working（beginRound）不算显式通道，否则没有 hook / OSC 的 agent
+    // （Pi / gemini / opencode 等）在 worker_send 第二轮开始后输出兜底被永久关掉、永远等不到完成。
+    if (options.explicit !== false && (source === 'hook' || source === 'osc')) {
+      meta.statusExplicit = true
+    }
     delete meta.inputPending
   }
   const status: TerminalAgentStatus = {
