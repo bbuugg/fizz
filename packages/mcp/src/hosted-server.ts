@@ -42,6 +42,8 @@ export interface HostedMcpTool {
 export interface HostedMcpServerOptions {
   name: string
   version: string
+  /** 初始化响应里的 MCP instructions（是否展示给模型由客户端决定） */
+  instructions?: string
   tools: Record<string, HostedMcpTool>
 }
 
@@ -94,7 +96,10 @@ export async function hostedMcpResponse(
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   }
-  const mcpServer = new McpServer({ name: options.name, version: options.version })
+  const mcpServer = new McpServer(
+    { name: options.name, version: options.version },
+    options.instructions ? { instructions: options.instructions } : undefined
+  )
   // 不调用 registerTool（它只接受 Zod schema 并会转译），直接注册原样透传 JSON Schema 的处理器。
   mcpServer.server.registerCapabilities({ tools: {} })
   mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({

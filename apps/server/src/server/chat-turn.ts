@@ -1150,7 +1150,9 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         buildCodingAssembly(deps, {
           plugins,
           browser: browserToolNames.length > 0,
-          ...(orchestrationHint ? { extraPrompt: orchestrationHint } : {}),
+          ...(orchestrationHint
+            ? { extraPrompt: orchestrationHint, promptMode: 'collaboration' as const }
+            : {}),
           ...(backend === 'builtin' && subagentSettings.enabled.length > 0
             ? {
                 subagents: {

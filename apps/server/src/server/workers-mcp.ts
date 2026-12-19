@@ -10,7 +10,11 @@
  */
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { getRequestListener } from '@hono/node-server'
-import { acpWorkersAccess, setAcpWorkersEndpoint } from '@fizz/acp'
+import {
+  ACP_COLLABORATION_INSTRUCTIONS,
+  acpWorkersAccess,
+  setAcpWorkersEndpoint
+} from '@fizz/acp'
 import { hostedMcpResponse, type HostedMcpResult, type HostedMcpTool } from '@fizz/mcp'
 import { buildOrchestrationHostedTools } from '@fizz/tools'
 import { domain } from './state'
@@ -71,7 +75,12 @@ export async function workersMcpResponse(
       } satisfies HostedMcpTool
     ])
   )
-  return hostedMcpResponse(request, { name: 'fizz-workers', version: '1.0.0', tools })
+  return hostedMcpResponse(request, {
+    name: 'fizz-workers',
+    version: '1.0.0',
+    instructions: ACP_COLLABORATION_INSTRUCTIONS,
+    tools
+  })
 }
 
 export function attachWorkersMcp(server: Server): void {

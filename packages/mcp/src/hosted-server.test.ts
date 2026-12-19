@@ -86,6 +86,22 @@ describe('通用内置 MCP 服务器', () => {
     expect(missing.content?.[0]?.text).toBe('Unknown tool: nope')
   })
 
+  it('initialize 响应透传 MCP instructions', async () => {
+    const response = await hostedMcpResponse(new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1.0.0' } }
+      })
+    }), { name: 'workers', version: '1.0.0', instructions: '协作规则', tools })
+    expect(response.status).toBe(200)
+    const body = await response.json() as { result: { instructions?: string } }
+    expect(body.result.instructions).toBe('协作规则')
+  })
+
   it('AI SDK 转出的 JSON Schema 带不可枚举 ~standard 时原样透传，不误走 Zod 转译', async () => {
     // 回归：fizz-workers 的 inputSchema 由 `asSchema(...).jsonSchema` 生成，对象上挂着
     // 不可枚举的 `~standard`；曾被 `isZodSchema` 误判成 Zod schema 交给 `toJSONSchema`，
