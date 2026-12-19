@@ -7,6 +7,7 @@
 import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/contracts'
 import { listCliAgents } from './agent-catalog'
 import { getTerminalAgentStatus, listTerminalAgentStatuses } from './agent-status'
+import { sendAgentMessage } from './agent-input'
 import { terminalSessions } from './persistent'
 
 export const agentRuntime = {
@@ -21,9 +22,9 @@ export const agentRuntime = {
   status(terminalId: string): TerminalAgentStatus | undefined {
     return getTerminalAgentStatus(terminalId)
   },
-  /** 给运行中的 CLI agent 终端发送文本（自动补回车） */
+  /** 给运行中的 CLI agent 终端发送文本（正文落定后单独回车提交） */
   send(terminalId: string, text: string): boolean {
-    return terminalSessions.write(terminalId, text.endsWith('\r') ? text : `${text}\r`)
+    return sendAgentMessage((chunk) => terminalSessions.write(terminalId, chunk), text)
   },
   /** 中断当前前台任务（Ctrl+C） */
   interrupt(terminalId: string): boolean {

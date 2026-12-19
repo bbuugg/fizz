@@ -162,6 +162,7 @@ import {
   queueConversationNotice,
   scheduleConversationWake
 } from './conversation-notices'
+import { AGENT_SUBMIT_DELAY_MS } from './terminal/agent-input'
 
 async function startWorker() {
   const run = createOrchestrationRun({ conversationId: 'conv', workspaceId: 'ws' })
@@ -222,7 +223,10 @@ describe('orchestration · 一轮完成与进程退出分离', () => {
     expect(mock.detach).not.toHaveBeenCalled()
 
     sendWorkerMessage(dispatch.id, 'follow up')
-    expect(mock.write).toHaveBeenCalledWith(dispatch.terminalId, 'follow up\r')
+    expect(mock.write).toHaveBeenCalledWith(dispatch.terminalId, 'follow up')
+    expect(mock.write).not.toHaveBeenCalledWith(dispatch.terminalId, '\r')
+    await vi.advanceTimersByTimeAsync(AGENT_SUBMIT_DELAY_MS)
+    expect(mock.write).toHaveBeenCalledWith(dispatch.terminalId, '\r')
     expect(mock.applyHookEvent).toHaveBeenCalledWith(dispatch.terminalId, {
       event: 'working',
       prompt: 'follow up'
@@ -629,7 +633,9 @@ describe('orchestration · 接管手动启动的终端 agent（worker_adopt）',
     expect(listAdoptableTerminalAgents('conv', 'ws')).toHaveLength(0)
 
     sendWorkerMessage(dispatch.id, '继续处理')
-    expect(mock.write).toHaveBeenCalledWith('term-manual', '继续处理\r')
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '继续处理')
+    await vi.advanceTimersByTimeAsync(AGENT_SUBMIT_DELAY_MS)
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '\r')
 
     await finishRound('手动终端的结果')
     expect(getOrchestrationDispatch(dispatch.id)).toMatchObject({
@@ -667,7 +673,9 @@ describe('orchestration · 接管手动启动的终端 agent（worker_adopt）',
     expect(mock.startTurn).not.toHaveBeenCalled()
 
     sendWorkerMessage(dispatch.id, '开始下一轮')
-    expect(mock.write).toHaveBeenCalledWith('term-manual', '开始下一轮\r')
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '开始下一轮')
+    await vi.advanceTimersByTimeAsync(AGENT_SUBMIT_DELAY_MS)
+    expect(mock.write).toHaveBeenCalledWith('term-manual', '\r')
     expect(mock.applyHookEvent).toHaveBeenCalledWith(
       'term-manual',
       expect.objectContaining({ event: 'working', prompt: '开始下一轮' })
