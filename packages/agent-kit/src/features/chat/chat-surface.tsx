@@ -408,7 +408,8 @@ export function MessageList({
   streaming,
   replaying = false,
   resetKey,
-  contentClassName = 'mx-auto w-full p-2 sm:px-6 max-w-3xl',
+  // 顶部留白与输入区到底边的留白对齐：ChatComposer 的壳是 p-2 + sm:pb-4（8 / 16px）
+  contentClassName = 'mx-auto w-full p-2 sm:px-6 sm:pt-4 max-w-3xl',
   fullWidthMessages = false,
   header,
   error,
