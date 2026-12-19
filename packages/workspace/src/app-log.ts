@@ -122,22 +122,29 @@ class AppLogger extends EventEmitter {
   private dirPath = ''
   /** 串行化的落盘链路（滚动与追加不能交错） */
   private pending: Promise<void> = Promise.resolve()
+  /** 正在进行的 init：并发调用共享同一次，避免重复回填尾部把旧日志灌两遍 */
+  private initPromise: Promise<void> | null = null
 
   /**
    * 初始化：建目录 + 回填落盘尾部。由 server 启动流程调用。
    * 多次调用幂等；目录不可用时退化为仅内存模式（界面照常，只是不落盘）。
    */
   async init(dataDir = resolveDataDir()): Promise<void> {
-    if (this.dirPath) return
-    try {
-      const dir = join(dataDir, LOG_DIR_NAME)
-      await mkdir(dir, { recursive: true })
-      this.dirPath = dir
-      this.filePath = join(dir, LOG_FILE_NAME)
-      await this.loadTail()
-    } catch {
-      // 目录不可用：退化为仅内存模式
-    }
+    if (this.initPromise) return this.initPromise
+    const run = (async () => {
+      try {
+        const dir = join(dataDir, LOG_DIR_NAME)
+        await mkdir(dir, { recursive: true })
+        this.dirPath = dir
+        this.filePath = join(dir, LOG_FILE_NAME)
+        await this.loadTail()
+      } catch {
+        // 目录不可用：退化为仅内存模式；允许之后重试
+        if (!this.dirPath) this.initPromise = null
+      }
+    })()
+    this.initPromise = run
+    return run
   }
 
   /** 日志目录（供「打开日志目录」用；init 失败时为空串） */

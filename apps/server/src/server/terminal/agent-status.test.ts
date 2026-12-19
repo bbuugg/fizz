@@ -26,6 +26,7 @@ import {
   observeTerminalAgent,
   PROGRAM_STATUS_QUERY_REPLY,
   registerTerminalIdentity,
+  setTerminalHookBaseUrl,
   verifyTerminalHookToken
 } from './agent-status'
 
@@ -35,6 +36,7 @@ describe('terminal agent-status', () => {
     mocks.meta.clear()
     mocks.statuses.clear()
     mocks.markDirty.mockClear()
+    setTerminalHookBaseUrl(null)
   })
 
   it('启动时签发终端身份环境变量与逐终端 hook token', () => {
@@ -51,6 +53,7 @@ describe('terminal agent-status', () => {
     expect(env.FIZZ_CONVERSATION_ID).toBe('c1')
     expect(env.FIZZ_AGENT_ID).toBe('claude')
     expect(env.FIZZ_AGENT_HOOK_URL).toContain('/api/agent-hooks/term-a')
+    expect(env.PI_PROGRAM_STATUS).toBe('1')
     expect(verifyTerminalHookToken('term-a', env.FIZZ_AGENT_HOOK_TOKEN)).toBe(true)
     expect(verifyTerminalHookToken('term-a', 'wrong')).toBe(false)
     expect(verifyTerminalHookToken('term-b', env.FIZZ_AGENT_HOOK_TOKEN)).toBe(false)
@@ -59,6 +62,16 @@ describe('terminal agent-status', () => {
       agentName: 'Claude Code',
       state: 'waiting'
     })
+  })
+
+  it('hook 回调基址取 hook 监听端口登记值，不读环境变量', () => {
+    setTerminalHookBaseUrl('http://127.0.0.1:7812/')
+    const env = registerTerminalIdentity({ terminalId: 'term-reg' })
+    expect(env.FIZZ_AGENT_HOOK_URL).toBe('http://127.0.0.1:7812/api/agent-hooks/term-reg')
+    // 注销登记后退回主服务端口兜底
+    setTerminalHookBaseUrl(null)
+    const fallback = registerTerminalIdentity({ terminalId: 'term-reg-2' })
+    expect(fallback.FIZZ_AGENT_HOOK_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/agent-hooks\/term-reg-2$/)
   })
 
   it('hook 事件更新状态并保留元信息，OSC 7501 也能驱动状态', () => {
@@ -122,6 +135,22 @@ describe('terminal agent-status', () => {
     // 分片到达也能拼出应答
     expect(feedTerminalOutput('term-q2', '\u001b]7501;?')).toBeUndefined()
     expect(feedTerminalOutput('term-q2', '\u001b\\')).toBe(PROGRAM_STATUS_QUERY_REPLY)
+  })
+
+  it('Pi 不等 OSC 握手：环境声明 PI_PROGRAM_STATUS=1，状态帧驱动 working → done', () => {
+    const env = registerTerminalIdentity({
+      terminalId: 'term-pi-osc',
+      workspaceId: 'w1',
+      agentId: 'pi',
+      agentName: 'Pi',
+      launchedAgent: true
+    })
+    // ConPTY 会吞掉写回 PTY 输入的 OSC 应答，必须靠环境变量让 Pi 直接上报
+    expect(env.PI_PROGRAM_STATUS).toBe('1')
+    feedTerminalOutput('term-pi-osc', '\u001b]7501;state=working:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-pi-osc')).toMatchObject({ agentId: 'pi', state: 'working' })
+    feedTerminalOutput('term-pi-osc', '\u001b]7501;state=done:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-pi-osc')).toMatchObject({ state: 'done' })
   })
 
   it('OSC 7501 clear 撤销活跃身份', () => {

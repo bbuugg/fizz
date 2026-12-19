@@ -59,6 +59,8 @@ class BackendManager {
    */
   private wsServer: Server | null = null
   private wsPortValue: number | null = null
+  /** 退出时关掉终端 hook 回调专用端口（`@fizz/server` 的 hook-server） */
+  private stopHookServer: (() => void) | null = null
 
   status(): BackendStatus {
     return {
@@ -101,10 +103,26 @@ class BackendManager {
       ])
       // auth: false —— 进程内直连，没有第三方能碰到这条通道
       // staticWeb: false —— 桌面渲染进程走 file://，不需要同源托管 web 产物
-      this.app = server.createApp({ auth: false, staticWeb: false })
+      const app = server.createApp({ auth: false, staticWeb: false })
+      this.app = app
       this.disposeAcp = acp.disposeAcpSessions
+      // 应用日志先就绪（建目录 + 回填尾部），再拉起后台服务与 hook 端口：
+      // 它们启动时立刻会写日志；若 init 还在异步进行，早期日志会拿到空的 filePath（不落盘），
+      // 且 seq 从 1 开始与回填的旧日志错位（排序错乱、超出 1000 条后被挤掉）。
+      const workspace = await import('@fizz/workspace')
+      await workspace.appLog.init(workspace.resolveDataDir())
       // 独立服务在入口文件里做的事，进程内形态在这里补齐 —— 每个服务都幂等
       startBackgroundServices()
+      // 终端 CLI agent 的 hook 回调专用端口（只绑 127.0.0.1，端口被占自动后延）。
+      // 终端启动时按登记的实际端口注入 FIZZ_AGENT_HOOK_URL；失败不阻塞后端启动。
+      try {
+        await server.startTerminalHookServer()
+      } catch (err) {
+        console.error('[backend] 终端 hook 回调端口监听失败：', err)
+      }
+      this.stopHookServer = () => {
+        void server.stopTerminalHookServer()
+      }
 
       // 内部 WS server：绑 127.0.0.1 随机端口（不与任何已有端口冲突），渲染端经它
       // 连状态推送 / 工作台。仅允许单独鉴权的内置 MCP（历史 / 浏览器），其他 HTTP 请求仍然 404。
@@ -182,6 +200,8 @@ class BackendManager {
     this.wsServer?.close()
     this.wsServer = null
     this.wsPortValue = null
+    this.stopHookServer?.()
+    this.stopHookServer = null
   }
 
   /**

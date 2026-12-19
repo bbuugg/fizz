@@ -86,6 +86,12 @@ export async function runShutdown(
   // 1. 停止接受新连接（已有连接留着 —— 前端还要收最后几条推送）
   await step('停止接受新连接', closeServer, 3_000)
 
+  // 1.5 关闭终端 hook 回调端口（只绑回环的专用 listener，随服务一起收掉）
+  await step('关闭终端 hook 回调端口', async () => {
+    const { stopTerminalHookServer } = await import('./terminal/hook-server')
+    await stopTerminalHookServer()
+  })
+
   // 2. 收掉终端子进程（这步是同步的，但放进步骤里统一计时）
   await step('收掉终端子进程', async () => {
     const { killAllTerminalSessions } = await import('./terminal/pty')
