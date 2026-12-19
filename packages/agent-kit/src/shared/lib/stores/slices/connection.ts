@@ -7,6 +7,7 @@
 import { createApi, normalizeServerBase, type AgentApi, type Connection } from '@fizz/agent-client/api'
 import { loadConnection, saveConnection } from '@fizz/agent-client/web-host'
 import { clearActiveConversationId, saveActiveWorkspaceId } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
+import { clearPanelSessionStorage } from '@fizz/agent-kit/shared/lib/panel-persistence'
 import type { StateCreator } from 'zustand'
 import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 
@@ -77,6 +78,7 @@ export const createConnectionSlice: StateCreator<AgentStore, [], [], ConnectionS
     // 会把下次登录的兜底恢复（退到该工作区最新一条会话）一起关掉 —— 登出不是那个意思。
     saveActiveWorkspaceId(null)
     clearActiveConversationId()
+    clearPanelSessionStorage()
     // 待发送队列（按会话隔离）一并清掉，别残留到下次登录
     get().clearAllLocalState()
     set({

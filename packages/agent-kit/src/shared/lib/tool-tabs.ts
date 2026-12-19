@@ -572,3 +572,41 @@ export function openPluginTab(options: {
   openTab(key)
   return key
 }
+
+/**
+ * 启动恢复：把持久化的工具标签登记回表（保留原 key），并推进自增源。
+ *
+ * 自增源（`hostSeq` / `localSeq` / `pluginSeq`）刷新后从 0 重来，不推进的话新建标签
+ * 会撞上恢复回来的 key；按 key 里的序号把计数器顶到最大值即可。
+ */
+export function restoreToolTabs(entries: readonly ToolTab[]): void {
+  let changed = false
+  for (const entry of entries) {
+    if (!entry?.key || tabs.has(entry.key)) continue
+    tabs.set(entry.key, { ...entry })
+    advanceTabSeq(entry.key)
+    changed = true
+  }
+  if (changed) bumpToolTabsVersion()
+}
+
+function numericSuffix(key: string, prefix: string): number {
+  const n = Number(key.slice(prefix.length))
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+
+function advanceTabSeq(key: string): void {
+  if (key.startsWith('local:')) {
+    localSeq = Math.max(localSeq, numericSuffix(key, 'local:'))
+    return
+  }
+  if (key.startsWith('plugin:')) {
+    pluginSeq = Math.max(pluginSeq, numericSuffix(key, 'plugin:'))
+    return
+  }
+  if (key.startsWith('host:')) {
+    const sep = key.lastIndexOf('#')
+    const seq = sep >= 0 ? Number(key.slice(sep + 1)) : 0
+    if (Number.isInteger(seq) && seq > hostSeq) hostSeq = seq
+  }
+}

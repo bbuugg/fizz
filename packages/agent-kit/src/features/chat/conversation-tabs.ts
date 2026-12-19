@@ -43,6 +43,44 @@ function emit(): void {
   for (const listener of listeners) listener()
 }
 
+/** 订阅标签指向变化（持久化写盘等非渲染消费方用）。 */
+export function subscribeConversationTabTargets(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export interface RestoredConversationTab {
+  key: string
+  conversationId: string | null
+  /** 草稿的跨刷新存档作用域，只有草稿标签有 */
+  storageScope?: string
+}
+
+/**
+ * 启动恢复：按持久化的 key 与指向重建会话标签（布局由 panel-store 一并替换）。
+ *
+ * 不走 `openConversationTab`：那条路按会话去重并重新分配 key，会把持久化布局里的
+ * 标签身份全换掉。这里只填目标表、补发草稿 open 事件（让 store 建回草稿现场），
+ * 并把 `chatSeq` 顶到已恢复的最大序号，后续新建不会撞 key。
+ */
+export function restoreConversationTabs(entries: readonly RestoredConversationTab[]): void {
+  let changed = false
+  for (const entry of entries) {
+    const key = entry?.key
+    if (!key || !key.startsWith('chat:') || targets.has(key)) continue
+    const seq = Number(key.slice('chat:'.length))
+    if (Number.isInteger(seq) && seq > chatSeq) chatSeq = seq
+    targets.set(key, entry.conversationId)
+    changed = true
+    if (entry.conversationId === null) {
+      emitDraft({ type: 'open', tabKey: key, storageScope: entry.storageScope })
+    }
+  }
+  if (changed) emit()
+}
+
 /** Remove targets for labels that have left the panel. */
 export function pruneClosedConversationTabs(
   openKeys: readonly string[] = openTabKeys()

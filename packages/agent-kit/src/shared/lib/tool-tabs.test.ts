@@ -1,6 +1,6 @@
 /** 防回归：定时任务标签只描述绑定工作区内的会话，不宣传自动创建工作区。 */
 import { describe, expect, it, vi } from 'vitest'
-import { getToolTab, openHostTab, openTriggersTab, pruneToolTabs } from './tool-tabs'
+import { getToolTab, openHostTab, openLocalTerminalTab, openTriggersTab, pruneToolTabs, restoreToolTabs } from './tool-tabs'
 import type { SshHostConfig } from '@fizz/contracts/types'
 
 vi.mock('@fizz/agent-kit/shared/lib/panel-store', () => ({ openTab: vi.fn(), ensureTab: vi.fn() }))
@@ -17,6 +17,20 @@ it('同主机新连接互相独立，重复接入聚焦原标签，恢复不重�
   expect(getToolTab(restored)?.scriptInput).toBeUndefined()
   expect(getToolTab(restored)?.resume).toBe(true)
   pruneToolTabs([])
+})
+
+it('恢复工具标签保留原 key 并推进各序列，后续新建不撞 key', () => {
+  restoreToolTabs([
+    { key: 'local:7', kind: 'local', label: '终端', title: '终端' },
+    { key: 'host:h#4', kind: 'host', label: '主机', title: '主机', sshHostId: 'h' },
+    { key: 'plugin:3', kind: 'plugin', label: '插件', title: '插件', pluginId: 'p', surfaceId: 's' }
+  ])
+  expect(getToolTab('local:7')?.kind).toBe('local')
+  const nextLocal = openLocalTerminalTab({ cwd: '', shellId: null })
+  expect(nextLocal).toBe('local:8')
+  const nextHost = openHostTab({ id: 'h', name: 'test', host: 'localhost', username: 'user', port: 22 } as SshHostConfig)
+  expect(nextHost).toBe('host:h#5')
+  pruneToolTabs(['plugin:3'])
 })
 
 describe('定时任务标签', () => {

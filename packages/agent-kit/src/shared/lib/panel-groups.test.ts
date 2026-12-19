@@ -78,6 +78,15 @@ describe('panel groups', () => {
     expect(collectGroupIds(next.layout)).toEqual([sourceGroupId])
     expect(next.groups[sourceGroupId].tabIds).toEqual(['a', 'b'])
   })
+
+  it('关掉最后一颗标签后回到空面板：没有标签，只保留一个空组占位', () => {
+    const empty = alignToTabs(state, [])
+
+    expect(visualTabOrder(empty)).toEqual([])
+    expect(Object.values(empty.groups)).toHaveLength(1)
+    expect(Object.values(empty.groups)[0]).toMatchObject({ tabIds: [], activeTabId: null })
+    expect(collectGroupIds(empty.layout)).toHaveLength(1)
+  })
 })
 
 describe('panel auto layout', () => {

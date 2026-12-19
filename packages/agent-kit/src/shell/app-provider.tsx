@@ -37,6 +37,10 @@ import {
   useOpenTabsVersion,
 } from '@fizz/agent-kit/shared/lib/panel-store'
 import {
+  restorePanelSession,
+  startPanelSessionPersistence,
+} from '@fizz/agent-kit/features/panel-contributions/panel-session-persistence'
+import {
   openConversationTab,
   conversationOfTab,
   useConversationTabsVersion,
@@ -113,6 +117,9 @@ function useStableShallow<T extends object>(value: T): T {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  // 启动恢复：必须在任何 hook 读取面板状态之前完成，否则首帧会先按空面板渲染
+  restorePanelSession()
+  useEffect(() => startPanelSessionPersistence(), [])
   const app = useAgentApp()
   const { mode: themeMode, theme, setMode: setThemeMode } = useTheme()
   // 首屏之后空闲时预取 Monaco 的 vs 资源：第一次打开文件 / diff 不用再等下载

@@ -25,11 +25,11 @@
  * 标签集合 = 各 `groups` 里 `tabIds` 的并集，**没有第二份「打开的标签列表」**。
  * 会话功能的指向表不是第二份列表：它的键恒等于那个并集的子集，标签一关就由功能侧回收。
  *
- * ## 只持久化偏好
+ * ## 持久化不在本文件
  *
- * 布局树（分屏、分组、标签归属）**不落盘**：它是「这一次拖出来的样子」，重启后应当回到
- * 干净的初始布局。宽度 / 活动栏顺序 / 侧栏折叠这些偏好另有其存储（见 `activity-state.ts`
- * 与 `lib/sidebar-collapsed.ts`）。
+ * 布局树与打开的标签由 `panel-persistence.ts` / `features/panel-contributions/panel-session-persistence.ts`
+ * 落盘，启动时用 `replacePanelState` 还原；本模块只持有运行态与纯函数变更。宽度 / 活动栏
+ * 顺序 / 侧栏折叠这些偏好另有其存储（见 `activity-state.ts` 与 `lib/sidebar-collapsed.ts`）。
  *
  * 所有变更都走 `panel-groups.ts` 的纯函数，并在结构变化后自检（`verifyLayout`）——
  * 自检不过就**放弃这次更新**（保住旧树），宁可不响应一次拖拽，也不能把用户正在看的那一格弄丢。
@@ -138,6 +138,16 @@ function subscribe(listener: () => void): () => void {
   return () => {
     listeners.delete(listener)
   }
+}
+
+/** 订阅整棵面板状态变化（持久化写盘等非渲染消费方用） */
+export function subscribePanelState(listener: () => void): () => void {
+  return subscribe(listener)
+}
+
+/** 启动恢复：用一份已自检过的状态替换当前状态（不经过开 / 关标签的增量路径） */
+export function replacePanelState(next: PanelState): void {
+  apply(next)
 }
 
 export function getPanelState(): PanelState {
