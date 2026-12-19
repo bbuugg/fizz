@@ -2410,6 +2410,11 @@ export function createApi(
         `/api/conversations/${encodeURIComponent(id)}/terminals?terminalId=${encodeURIComponent(terminalId)}${force ? '&force=1' : ''}`,
         { method: 'DELETE' },
       ),
+    closeHostTerminal: (terminalId: string) =>
+      request<{ closed: boolean }>(
+        `/api/terminal/sessions?terminalId=${encodeURIComponent(terminalId)}`,
+        { method: 'DELETE' },
+      ),
 
     // ---------- 终端命令历史（按项目，落 <项目>/.fizz/terminal-history.json） ----------
     /** 全部历史（最新在前）：预测与终端面板的历史管理共用 */

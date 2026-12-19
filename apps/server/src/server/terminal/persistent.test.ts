@@ -157,6 +157,20 @@ describe('会话终端', () => {
     expect(t.sessions.summary()).toEqual([])
   })
 
+  it('单条主机终端可手动结束，会话终端与会话终端 id 不能被主机接口误杀', () => {
+    const t = setup()
+    const hostId = 'term-' + 'b'.repeat(32)
+    t.sessions.connect(new URL(`http://local/?terminalId=${hostId}&hostId=h&cols=80&rows=24`), t.create, {
+      send: vi.fn(), onData: vi.fn(), onExit: vi.fn(), onProgress: vi.fn()
+    })
+    expect(t.sessions.closeHostTerminal(hostId)).toBe(true)
+    expect(t.sessions.summary()).toEqual([])
+    t.attach()
+    expect(t.sessions.closeHostTerminal(t.id)).toBe(false)
+    expect(t.sessions.closeHostTerminal('term-' + 'c'.repeat(32))).toBe(false)
+    expect(t.sessions.summary()).toEqual([{ id: t.id, kind: 'conversation', ownerId: 'c' }])
+  })
+
   it('编排观察端只读旁听，不抢 owner；后续 UI 客户端仍可写、可改尺寸，观察端也收得到退出', async () => {
     const t = setup()
     const observer = { send: vi.fn(), onData: vi.fn(), onExit: vi.fn(), onProgress: vi.fn() }

@@ -135,6 +135,14 @@ export function TerminalSessionsBadge({
     }
   }
 
+  const stopHost = async (id: string): Promise<void> => {
+    try {
+      await app.api?.closeHostTerminal(id)
+    } catch (error) {
+      console.warn('停止终端失败', error)
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -176,21 +184,31 @@ export function TerminalSessionsBadge({
                 </div>
                 <div className="space-y-0.5">
                   {hostEntries.map(({ host, id }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={ROW_CLASS}
-                      onClick={() => resumeHost(host, id)}
-                    >
-                      <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate text-foreground">{host.name}</span>
-                      {host.kind === 'local' && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          {tr('本机')}
-                        </span>
-                      )}
-                      <span className="shrink-0 font-mono text-muted-foreground">{id.slice(-6)}</span>
-                    </button>
+                    <div key={id} className={ROW_CLASS}>
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        onClick={() => resumeHost(host, id)}
+                      >
+                        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate text-foreground">{host.name}</span>
+                        {host.kind === 'local' && (
+                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            {tr('本机')}
+                          </span>
+                        )}
+                        <span className="shrink-0 font-mono text-muted-foreground">{id.slice(-6)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={tr('停止终端')}
+                        title={tr('停止终端')}
+                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                        onClick={() => void stopHost(id)}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
