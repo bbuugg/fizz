@@ -53,6 +53,16 @@ export interface GitConfigSaveInput {
 }
 
 const KEY_SET: ReadonlySet<string> = new Set(GIT_CONFIG_KEYS)
+/** `git config --list` 会把 section / variable 名统一输出成小写（如 `init.defaultbranch`），
+ *  按小写映射回白名单里的规范写法，否则带大写字母的两个键永远匹配不上。 */
+const KEY_BY_LOWER: ReadonlyMap<string, GitConfigKey> = new Map(
+  GIT_CONFIG_KEYS.map((key) => [key.toLowerCase(), key])
+)
+
+export function canonicalGitConfigKey(value: unknown): GitConfigKey | null {
+  if (typeof value !== 'string') return null
+  return KEY_BY_LOWER.get(value.toLowerCase()) ?? null
+}
 
 export function isGitConfigKey(value: unknown): value is GitConfigKey {
   return typeof value === 'string' && KEY_SET.has(value)
@@ -72,8 +82,9 @@ export function parseGitConfigList(stdout: string): GitConfigValues {
   for (const record of stdout.split('\0')) {
     if (!record) continue
     const newline = record.indexOf('\n')
-    const key = newline < 0 ? record : record.slice(0, newline)
-    if (!isGitConfigKey(key)) continue
+    const rawKey = newline < 0 ? record : record.slice(0, newline)
+    const key = canonicalGitConfigKey(rawKey)
+    if (!key) continue
     values[key] = newline < 0 ? '' : record.slice(newline + 1)
   }
   return values
