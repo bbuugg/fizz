@@ -70,6 +70,8 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
     ...(input.agentName ? { agentName: input.agentName } : {}),
     ...(input.agentId ? { agentSource: 'launch' } : {}),
     ...(input.cwd ? { cwd: input.cwd } : {}),
+    // 启动时直接带的 prompt 等价于一次输入：没有 hook / OSC 的 agent 仍要靠输出活跃度兜底
+    ...(input.prompt ? { inputPending: true } : {}),
     createdAt: Date.now()
   }
   terminalHookMeta.set(input.terminalId, meta)
@@ -211,6 +213,11 @@ export function observeTerminalAgent(
     meta.agentName = agentName
     // 同一身份不让弱证据把来源降级；换 agent 时新身份以当前证据来源为准
     if (identityChanged || incomingRank >= currentRank) meta.agentSource = input.source
+    // 新身份 / 退出后重启：清掉上一轮 agent 的显式状态与待发输入标记
+    if (identityChanged || !activePrevious) {
+      delete meta.statusExplicit
+      delete meta.inputPending
+    }
   }
   if (activePrevious && activePrevious.agentId === input.agentId) {
     if (activePrevious.agentName !== agentName) {
@@ -242,15 +249,21 @@ export function observeTerminalAgent(
 
 /**
  * agent 进程退出 / 回到 shell 后撤销活跃身份。
- * `source` 用于阻止弱证据误清强证据：标题消失不能清掉 hook / launch 身份。
+ *
+ * 退出是**失活证据**，不再按身份来源等级拦截：强身份（hook / launch / osc）未必有显式
+ * 退出事件，如果弱退出信号（标题复位、shell 提示符）也被等级挡住，标签就会一直挂着
+ * agent 名字。等级只用于 `observeTerminalAgent` 防弱证据改写身份；这里调用方已各自
+ * 做好确认（标题要连续两次不匹配、shell 提示符本身是显式标记）。
+ * `source` 仅保留作语义标识，方便调用方/测试说明退出信号来自哪条通道。
  */
 export function markTerminalAgentGone(
   terminalId: string,
   source?: AgentEvidenceSource
 ): TerminalAgentStatus | null {
   const meta = terminalHookMeta.get(terminalId)
-  // 进程消失是独立退出证据，永远可清；标题 / OSC 这类弱证据不能清掉更强的身份
-  if (source && source !== 'process' && sourceRank(meta?.agentSource) > SOURCE_RANK[source]) {
+  // 标题复位仍是弱证据：不能清掉进程 / OSC / hook / launch 认出的身份（Pi 切换 context
+  // 时标题会短暂不匹配，误清后标签会一直退回普通终端）；退出由更强通道负责
+  if (source === 'title' && sourceRank(meta?.agentSource) > SOURCE_RANK.title) {
     return terminalAgentStatuses.get(terminalId) ?? null
   }
   const previous = terminalAgentStatuses.get(terminalId)
@@ -259,6 +272,8 @@ export function markTerminalAgentGone(
       delete meta.agentId
       delete meta.agentName
       delete meta.agentSource
+      delete meta.statusExplicit
+      delete meta.inputPending
     }
     return null
   }
@@ -267,6 +282,8 @@ export function markTerminalAgentGone(
     delete meta.agentId
     delete meta.agentName
     delete meta.agentSource
+    delete meta.statusExplicit
+    delete meta.inputPending
   }
   return status
 }
@@ -287,6 +304,8 @@ export function applyTerminalHookEvent(
       delete meta.agentId
       delete meta.agentName
       delete meta.agentSource
+      delete meta.statusExplicit
+      delete meta.inputPending
     }
     return status
   }
@@ -306,6 +325,9 @@ export function applyTerminalHookEvent(
     meta.agentId = agentId
     meta.agentName = agentName
     if (sourceRank(source) >= sourceRank(meta.agentSource)) meta.agentSource = source
+    // hook / OSC 7501 是显式状态通道：之后终端重绘、动画输出不再用「有输出=工作中」兜底
+    if (source === 'hook' || source === 'osc') meta.statusExplicit = true
+    delete meta.inputPending
   }
   const status: TerminalAgentStatus = {
     terminalId,
@@ -389,10 +411,16 @@ const TITLE_PATTERN = /\u001b\](?:0|2);([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g
 /**
  * 没有 hook / OSC 时的兜底：终端有输出 = 正在干活，安静 1.8s = 回到等待输入。
  * 只在已经认识 agent 的终端上生效（普通 shell 不制造状态）。
+ *
+ * 两条约束，否则刚打开的 CLI（启动画面 / TUI 重绘 / 标题动画）会被误标成「工作中」：
+ * - 收到过 hook / OSC 显式状态后，以显式通道为准，不再用输出活跃度覆盖；
+ * - 没有用户 / 编排输入时，输出只是启动画面或空闲重绘，不改变状态。
  */
 function noteOutputActivity(terminalId: string): void {
   const current = terminalAgentStatuses.get(terminalId)
   if (!current || current.active === false) return
+  const meta = terminalHookMeta.get(terminalId)
+  if (!meta || meta.statusExplicit || !meta.inputPending) return
   if (current.state !== 'working') {
     terminalAgentStatuses.set(terminalId, { ...current, state: 'working', updatedAt: Date.now() })
     markDirty(['terminalAgents'])
@@ -402,12 +430,30 @@ function noteOutputActivity(terminalId: string): void {
   const timer = setTimeout(() => {
     activityTimers.delete(terminalId)
     const latest = terminalAgentStatuses.get(terminalId)
+    const latestMeta = terminalHookMeta.get(terminalId)
+    if (latestMeta) delete latestMeta.inputPending
     if (!latest || latest.state !== 'working') return
     terminalAgentStatuses.set(terminalId, { ...latest, state: 'waiting', updatedAt: Date.now() })
     markDirty(['terminalAgents'])
   }, OUTPUT_IDLE_MS)
   timer.unref?.()
   activityTimers.set(terminalId, timer)
+}
+
+/** 用户 / 编排向终端写入输入：下一次输出才能算「开始干活」 */
+export function noteTerminalAgentInput(terminalId: string, data?: string | Uint8Array): void {
+  if (data && data.length === 0) return
+  const meta = terminalHookMeta.get(terminalId)
+  if (meta) meta.inputPending = true
+}
+
+/** 输出里去掉 OSC / CSI / 其它转义序列后是否还有可见内容（纯标题动画不算干活） */
+function hasVisibleTerminalOutput(chunk: string): boolean {
+  const stripped = chunk
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b[@-_]/g, '')
+  return /[^\s\u0000-\u001f\u007f-\u009f]/.test(stripped)
 }
 
 /** OSC 7501 里的 msg / title 是 base64；解码失败或含控制字符就丢弃 */
@@ -638,8 +684,9 @@ function scanTerminalTitles(terminalId: string, chunk: string): void {
  */
 export function feedTerminalOutput(terminalId: string, data: Buffer | string): string | undefined {
   const chunk = typeof data === 'string' ? data : data.toString('latin1')
-  // 先按输出活跃度兜底（只在已有状态时生效），再让标题 / OSC 显式事件覆盖它
-  noteOutputActivity(terminalId)
+  // 先按输出活跃度兜底（只在已有状态、有输入、且没有显式通道时生效），
+  // 再让标题 / OSC 显式事件覆盖它
+  if (hasVisibleTerminalOutput(chunk)) noteOutputActivity(terminalId)
   scanTerminalTitles(terminalId, chunk)
   const reply = scanProgramStatusFrames(terminalId, chunk)
   // shell 回到提示符（OSC 133;A）说明前台程序已结束；launch/hook 身份不被它清掉
