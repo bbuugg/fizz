@@ -58,6 +58,25 @@ function sourceRank(source: string | undefined): number {
   return source && Object.hasOwn(SOURCE_RANK, source) ? SOURCE_RANK[source as AgentEvidenceSource] : 0
 }
 
+/** 终端 hook 回调的监听基址：由 `hook-server.ts` 启动时登记（每次启动一个独立端口） */
+let terminalHookBaseUrl: string | undefined
+
+export function setTerminalHookBaseUrl(baseUrl: string | null): void {
+  const normalized = baseUrl?.trim().replace(/\/+$/, '')
+  terminalHookBaseUrl = normalized || undefined
+}
+
+/**
+ * 终端 hook 回调基址。hook 监听器没起来时（单测 / 未走标准入口）退回主服务端口，
+ * 与旧行为一致；不再读环境变量（多实例下环境变量只会指向错误的实例）。
+ */
+export function getTerminalHookBaseUrl(): string {
+  return (
+    terminalHookBaseUrl ??
+    `http://127.0.0.1:${process.env.FIZZ_PORT ?? process.env.PORT ?? '7801'}`
+  )
+}
+
 /** PTY 进程启动前签发的终端身份：返回注入 spawn env 的变量（全部字符串） */
 export function registerTerminalIdentity(input: TerminalIdentityInput): Record<string, string> {
   const token = randomBytes(24).toString('base64url')
@@ -90,11 +109,16 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
     terminalAgentStatuses.set(input.terminalId, status)
     markDirty(['terminalAgents'])
   }
-  const hookBase = (process.env.FIZZ_HOOK_BASE_URL ?? `http://127.0.0.1:${process.env.FIZZ_PORT ?? process.env.PORT ?? '7801'}`).replace(/\/+$/, '')
+  const hookBase = getTerminalHookBaseUrl()
   const env: Record<string, string> = {
     FIZZ_TERMINAL_ID: input.terminalId,
     FIZZ_AGENT_HOOK_TOKEN: token,
-    FIZZ_AGENT_HOOK_URL: `${hookBase}/api/agent-hooks/${encodeURIComponent(input.terminalId)}`
+    FIZZ_AGENT_HOOK_URL: `${hookBase}/api/agent-hooks/${encodeURIComponent(input.terminalId)}`,
+    // Pi 的 OSC 7501 上报默认要先收到终端对探测（`ESC]7501;?`）的应答才启用。
+    // Windows ConPTY 会把写回 PTY 输入的 OSC 应答吞掉（实测：回完 Pi 仍只发探测、
+    // 不发状态帧），所以直接声明终端支持状态协议，让 Pi 不等握手就上报
+    // working / done / error。其他程序不读这个变量。
+    PI_PROGRAM_STATUS: '1'
   }
   if (input.conversationId) env.FIZZ_CONVERSATION_ID = input.conversationId
   if (input.workspaceId) env.FIZZ_WORKSPACE_ID = input.workspaceId

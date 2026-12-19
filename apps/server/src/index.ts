@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import { getRequestListener } from '@hono/node-server'
-import { resolveDataDir } from '@fizz/workspace'
+import { appLog, resolveDataDir } from '@fizz/workspace'
 import {
   attachBrowserMcp,
   attachHistoryMcp,
@@ -21,7 +21,8 @@ import {
   handleBrowserMcp,
   handleHistoryMcp,
   handleWorkersMcp,
-  SERVER_INFO
+  SERVER_INFO,
+  startTerminalHookServer
 } from './app'
 import { authEnabled } from './lib/auth-jwt'
 import { createEnvFilePersister, setPasswordPersister } from './lib/auth-password'
@@ -139,6 +140,15 @@ server.listen(PORT, HOST, () => {
   if (ENV_FILE) {
     console.log(`  · 已加载 ${ENV_FILE.file}（补齐 ${ENV_FILE.keys.length} 项：${ENV_FILE.keys.join(', ')}）`)
   }
+  // 终端 CLI agent 的 hook 回调专用端口（只绑 127.0.0.1；主端口与公网入口端口之外自动选空闲端口）。
+  // 必须在主服务 listen 成功之后再起，否则它可能先抢到主端口。地址由 hook-server 自己打印。
+  // 先等应用日志 init 完成，否则「回调已监听」这条启动日志会抢在落盘就绪前写入（不落盘且序号错位）。
+  void appLog
+    .init(resolveDataDir())
+    .then(() => startTerminalHookServer())
+    .catch((err: unknown) => {
+      console.error('  hook 回调端口监听失败：', err)
+    })
   console.log('')
 })
 

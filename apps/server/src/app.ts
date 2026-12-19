@@ -229,3 +229,8 @@ export { setPasswordPersister } from './lib/auth-password'
 export { attachHistoryMcp, handleHistoryMcp } from './server/history-mcp'
 export { attachBrowserMcp, handleBrowserMcp } from './server/browser-mcp'
 export { attachWorkersMcp, handleWorkersMcp } from './server/workers-mcp'
+export {
+  getTerminalHookServerPort,
+  startTerminalHookServer,
+  stopTerminalHookServer
+} from './server/terminal/hook-server'
