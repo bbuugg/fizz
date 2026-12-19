@@ -1021,8 +1021,10 @@ export function createOrchestrationToolCallbacks(input: {
       return { runId: run.id, task, dispatch }
     },
     list: async () => ({
-      ...listConversationOrchestration(conversationId),
-      terminalAgents: listAdoptableTerminalAgents(conversationId, workspaceId)
+      // terminalAgents 放最前：它是本工具最需要「现查现用」的实时字段，也让超长输出被
+      // 上游截断尾部时仍然保得住（历史消息可能很大）
+      terminalAgents: listAdoptableTerminalAgents(conversationId, workspaceId),
+      ...listConversationOrchestration(conversationId)
     }),
     adopt: async (adoptInput) =>
       adoptOrchestrationWorker(adoptInput, { conversationId, workspaceId }),
