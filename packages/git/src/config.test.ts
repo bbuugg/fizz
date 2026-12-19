@@ -28,6 +28,15 @@ describe('parseGitConfigList', () => {
       'fetch.prune': ''
     })
   })
+
+  it('git --list 输出的全小写键名映射回白名单规范写法（含大写的两个键）', () => {
+    expect(
+      parseGitConfigList('init.defaultbranch\nmain\0push.autosetupremote\ntrue\0')
+    ).toEqual({
+      'init.defaultBranch': 'main',
+      'push.autoSetupRemote': 'true'
+    })
+  })
 })
 
 describe('readGitConfig', () => {

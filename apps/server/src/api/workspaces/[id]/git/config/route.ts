@@ -8,9 +8,9 @@
  */
 import {
   applyGitConfigUpdates,
+  canonicalGitConfigKey,
   readGitConfig,
   validateGitConfigUpdate,
-  type GitConfigKey,
   type GitConfigSaveInput,
   type GitConfigScope,
   type GitConfigUpdate
@@ -59,14 +59,16 @@ export async function POST(
       key?: unknown
       value?: unknown
     }
-    const key = item.key as GitConfigKey
+    const key = item.key as string
     const scope = item.scope as GitConfigScope
     // 文本项留空 = 删除该作用域的显式值（沿用全局 / 系统默认）；枚举项空值也按未设置处理
     const trimmed = typeof item.value === 'string' ? item.value.trim() : item.value
     const value = trimmed === '' ? null : trimmed
     const invalid = validateGitConfigUpdate({ scope, key, value })
     if (invalid) return jsonError(400, invalid)
-    updates.push({ scope, key, value: value as string | null })
+    const canonicalKey = canonicalGitConfigKey(key)
+    if (!canonicalKey) return jsonError(400, `不支持的 Git 配置项：${key}`)
+    updates.push({ scope, key: canonicalKey, value: value as string | null })
   }
 
   const exec = gitExecFor(workspace)
