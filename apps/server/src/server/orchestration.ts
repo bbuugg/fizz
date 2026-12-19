@@ -390,11 +390,17 @@ export async function dispatchOrchestrationWorker(
     outputTail = ''
     waitingSince = null
     // 立即把终端状态拨回 working：否则 watcher 下一拍会看到上一轮残留的 done / waiting，
-    // 把刚发出的一轮误判成已经结束。
-    applyTerminalHookEvent(terminalId, {
-      event: 'working',
-      ...(message ? { prompt: message } : {})
-    })
+    // 把刚发出的一轮误判成已经结束。这是宿主自己拨的状态，不能标成显式通道，
+    // 否则无 hook / OSC 的 agent 在 worker_send 第二轮会失去输出空闲兜底、永远收不了尾。
+    applyTerminalHookEvent(
+      terminalId,
+      {
+        event: 'working',
+        ...(message ? { prompt: message } : {})
+      },
+      'hook',
+      { explicit: false }
+    )
   }
   const peer = {
     onData: (buf: Buffer) => {
@@ -648,10 +654,15 @@ export async function adoptOrchestrationWorker(
   const beginRound = (message?: string): void => {
     outputTail = ''
     waitingSince = null
-    applyTerminalHookEvent(terminalId, {
-      event: 'working',
-      ...(message ? { prompt: message } : {})
-    })
+    applyTerminalHookEvent(
+      terminalId,
+      {
+        event: 'working',
+        ...(message ? { prompt: message } : {})
+      },
+      'hook',
+      { explicit: false }
+    )
   }
   const peer = {
     onData: (buf: Buffer) => {
