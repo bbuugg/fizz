@@ -29,6 +29,14 @@ import { useMonacoWarmup } from '@fizz/agent-kit/shared/hooks/use-monaco-warmup'
 import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
+import {
+  BROWSER_PANELS_PREF_KEY,
+  pruneLocalBrowserPanels,
+  readBrowserPanels,
+  readServerBrowserPanels,
+  saveBrowserPanels
+} from '@fizz/agent-kit/shared/lib/panel-browser-storage'
+import { subscribePrefs } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import { setMobileSidebarOpen, useMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
 import {
   activeTabKey,
@@ -86,6 +94,45 @@ import type { TerminalProcess } from '@fizz/agent-client/web-host'
 
 /** 面板实例自增 id：渲染 key 用它，标签换指向（新对话内容 → 会话）时不变、组件不重挂 */
 let panelSeq = 0
+
+/**
+ * 启动时恢复浏览器侧栏标签：本地按标签 key、服务端偏好按会话 id 两份都读。
+ *
+ * 同窗口刷新走主面板快照保持的 `chat:<n>` key 命中本地记录；无痕窗口 / 另一台浏览器
+ * 没有本地记录，但打开同一会话后由 `conversationId` 命中服务端偏好（见下面的恢复 effect）。
+ * 浏览器引擎在服务端还活着，侧栏标签一挂出来 `useBrowserSession` 重连就能把画面接回来。
+ */
+function restoreBrowserPanelSessions(openKeys: readonly string[]): Record<string, PanelSession> | null {
+  const local = readBrowserPanels()
+  const remote = readServerBrowserPanels()
+  if (Object.keys(local).length === 0 && Object.keys(remote).length === 0) return null
+  const restored: Record<string, PanelSession> = {}
+  for (const key of openKeys) {
+    if (!isConversationTabKey(key)) continue
+    const conversationId = conversationOfTab(key) ?? null
+    const item = conversationId ? (remote[conversationId] ?? local[key]) : local[key]
+    if (!item) continue
+    restored[key] = {
+      id: `panel-${++panelSeq}`,
+      workspaceId: item.workspaceId,
+      cwd: item.cwd,
+      sideTab: item.sideTab,
+      lastSideTab: item.lastSideTab,
+      tabOrder: item.tabOrder,
+      terminals: [],
+      filesMounted: false,
+      gitMounted: false,
+      fileTabs: [],
+      browserTabs: item.browserTabs,
+      previewMounted: false,
+      gitChanges: null,
+      gitBranch: null
+    }
+  }
+  // 顺手清掉已经关掉的标签留下的旧本地记录，避免以后同 key 复用时串回来
+  pruneLocalBrowserPanels(openKeys)
+  return Object.keys(restored).length > 0 ? restored : null
+}
 
 /**
  * 浅比较的稳定对象：字段引用都没变就沿用上一份。
@@ -247,6 +294,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 第一条消息只是换了个指向，key 不变，终端 / 文件现场原地不动。
    */
   const panelSessionsRef = useRef<Record<string, PanelSession>>({})
+  const [browserPanelsRevision, setBrowserPanelsRevision] = useState(0)
+  const panelSessionsRestoredRef = useRef(false)
+  if (!panelSessionsRestoredRef.current) {
+    panelSessionsRestoredRef.current = true
+    const restored = restoreBrowserPanelSessions(openTabKeys())
+    if (restored) panelSessionsRef.current = restored
+  }
   const [, bumpPanelSessions] = useReducer((n: number) => n + 1, 0)
   const panelSessionListenersRef = useRef(new Map<string, Set<() => void>>())
   const subscribePanelSession = useCallback((key: string, listener: () => void): (() => void) => {
@@ -277,6 +331,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const next = updater(prev)
       if (next === prev) return
       panelSessionsRef.current = next
+      saveBrowserPanels(next, (tabKey) => conversationOfTab(tabKey) ?? null)
       const keys = new Set([...Object.keys(prev), ...Object.keys(next)])
       for (const key of keys) {
         if (prev[key] === next[key]) continue
@@ -704,6 +759,56 @@ const containerWorkspaceIdList = app.workspaces
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabsVersion])
+
+  /**
+   * 无痕窗口 / 另一台浏览器：本地没有主面板快照也没有浏览器现场，
+   * 等会话标签打开、服务端偏好快照到达后按 `conversationId` 把浏览器标签现场接回来。
+   *
+   * 已开着浏览器的现场一律不覆盖（用户刚新开 / 改过的本地状态更新）；
+   * 用户关掉浏览器标签时 `saveBrowserPanels` 会把服务端该会话条目删掉，不会反复复活。
+   */
+  useEffect(() => {
+    return subscribePrefs(BROWSER_PANELS_PREF_KEY, () => {
+      setBrowserPanelsRevision((n) => n + 1)
+    })
+  }, [])
+
+  useEffect(() => {
+    const open = openTabKeys()
+    const remote = readServerBrowserPanels()
+    if (Object.keys(remote).length === 0) return
+    commitPanelSessions((prev) => {
+      let next = prev
+      for (const key of open) {
+        if (!isConversationTabKey(key)) continue
+        const conversationId = conversationOfTab(key)
+        if (typeof conversationId !== 'string') continue
+        const saved = remote[conversationId]
+        if (!saved) continue
+        const existing = next[key]
+        if (existing && existing.browserTabs.length > 0) continue
+        const base = existing ?? blankPanelFor(key)
+        const tabOrder = [...base.tabOrder]
+        for (const tabKey of saved.tabOrder) {
+          if (!tabOrder.includes(tabKey)) tabOrder.push(tabKey)
+        }
+        next = {
+          ...next,
+          [key]: {
+            ...base,
+            workspaceId: base.workspaceId || saved.workspaceId,
+            cwd: base.cwd ?? saved.cwd,
+            sideTab: base.sideTab ?? saved.sideTab,
+            lastSideTab: base.lastSideTab ?? saved.lastSideTab,
+            tabOrder,
+            browserTabs: saved.browserTabs
+          }
+        }
+      }
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsVersion, browserPanelsRevision, conversationIdList])
 
   useEffect(() => {
     if (!app.conversationsLoaded) return

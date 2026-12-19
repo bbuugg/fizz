@@ -260,16 +260,26 @@ export function PanelTabItem({
           onRenameCancel={() => setRenaming(false)}
           className={cn(
             'workspace-tab app-no-drag min-w-[100px] max-w-[180px] shrink-0',
-            isDragging && 'opacity-40'
+            isDragging && 'opacity-40',
+            zone === 'inside' && 'ring-1 ring-primary/60'
           )}
         >
           {/*
-            落区提示：只在「并入本组」时给一圈浅描边。
-            插到前 / 后**不画竖线** —— 那条线紧贴标签边缘，看着跟标签的分隔线混在一起，
-            而插到前后本来就由「拖到哪个标签上」表达（落点判定 `zoneOf` 不变，只是不提示）。
+            落区提示与侧栏 `SidePanel` 对齐：
+            - 并入本组：标签本体一圈主色浅描边（走 className 的 ring）；
+            - 插到前 / 后：标签**外侧**间隙里一条 2px 主色竖线（`-left-1` / `-right-1`），
+              画在内侧会压住图标 / 关闭 ×，贴着圆角也像标签自己长了条边。
           */}
-          {zone === 'inside' && (
-            <span className="pointer-events-none absolute inset-0 rounded-md ring-1 ring-primary/40" />
+          {(zone === 'before' || zone === 'after') && (
+            <span
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary',
+                // 主区域标签之间没有侧栏那样的 gap，贴在本标签左右边缘就是两颗标签的分界，
+                // 也不会被标签条的 overflow-x-auto 在首尾处裁掉
+                zone === 'before' ? 'left-0' : 'right-0'
+              )}
+            />
           )}
         </PanelTab>
       </ContextMenuTrigger>

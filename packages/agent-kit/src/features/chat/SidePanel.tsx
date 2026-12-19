@@ -328,23 +328,28 @@ function SidePanelGroup({
   visible: boolean
 }) {
   const tr = useT()
-  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const groupRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const dropGroupLatest = useRef(onDropGroup)
   dropGroupLatest.current = onDropGroup
   const [dropZone, setDropZone] = useState<GroupDropZone | null>(null)
-  const [{ isOver }, bodyDropRef] = useDrop<SideTabDragItem, void, { isOver: boolean }>(
+  /**
+   * 分屏落区只覆盖**内容区**，不包住标签条 —— 与 `PanelGroupView` 一致。
+   * 包住标签条的话，拖标签经过标签条时就已经亮起分栏提示框，既盖住排序指示器又容易误分屏。
+   */
+  const [{ isOver }, contentDropRef] = useDrop<SideTabDragItem, void, { isOver: boolean }>(
     () => ({
       accept: dragType,
       drop: (item, monitor) => {
         if (monitor.didDrop()) return
-        const rect = bodyRef.current?.getBoundingClientRect()
+        const rect = contentRef.current?.getBoundingClientRect()
         const point = monitor.getClientOffset()
         if (!rect || !point) return
         dropGroupLatest.current(item, groupId, groupZoneOf(rect, point.x, point.y))
         setDropZone(null)
       },
       hover: (_item, monitor) => {
-        const rect = bodyRef.current?.getBoundingClientRect()
+        const rect = contentRef.current?.getBoundingClientRect()
         const point = monitor.getClientOffset()
         if (rect && point) setDropZone(groupZoneOf(rect, point.x, point.y))
       },
@@ -352,8 +357,8 @@ function SidePanelGroup({
     }),
     [groupId, dragType]
   )
-  const setBodyRef = useDndRef<HTMLDivElement>(bodyDropRef, (node) => {
-    bodyRef.current = node
+  const setContentRef = useDndRef<HTMLDivElement>(contentDropRef, (node) => {
+    contentRef.current = node
   })
   const [, groupDragRef] = useDrag<SideTabDragItem, void>(() => ({
     type: dragType,
@@ -372,7 +377,7 @@ function SidePanelGroup({
   useEffect(() => {
     if (!group.activeTabId) return
     const el = tabElRefs.current.get(group.activeTabId)
-    const strip = bodyRef.current?.querySelector<HTMLElement>('[data-side-tab-strip]')
+    const strip = groupRef.current?.querySelector<HTMLElement>('[data-side-tab-strip]')
     if (!el || !strip) return
     const stripRect = strip.getBoundingClientRect()
     const tabRect = el.getBoundingClientRect()
@@ -382,8 +387,8 @@ function SidePanelGroup({
 
   return (
     <div
-      ref={setBodyRef}
-      className={cn('relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden', isOver && 'ring-1 ring-inset ring-primary/40')}
+      ref={groupRef}
+      className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div className={cn('relative z-10 flex h-9 shrink-0 items-center gap-1 px-2', focused && 'bg-background')}>
         <div ref={setStripRef} data-side-tab-strip className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
@@ -446,6 +451,7 @@ function SidePanelGroup({
         )}
       </div>
       <div
+        ref={setContentRef}
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {/*

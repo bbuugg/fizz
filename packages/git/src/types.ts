@@ -284,13 +284,13 @@ export type GitActionInput =
    */
   | { action: 'rollback-dir'; path: string; mode: 'worktree' | 'all' }
   /**
-   * 推送当前分支（不做强推）。
+   * 推送当前分支（`force` 为 true 时带 `--force` 强推覆盖远端历史，必须由用户在确认框里显式勾选）。
    *
    * - 不给 `remote`：按上游推（没有上游就 `--set-upstream origin`，没有 origin 则报错让用户先配远端）；
    * - 给了 `remote`：推到指定远端（界面上「推送到…」挑的那个）。没有上游时顺带 `--set-upstream`，
    *   已有上游时只推这一趟、**不改上游配置**。
    */
-  | { action: 'push'; remote?: string }
+  | { action: 'push'; remote?: string; force?: boolean }
   /** 拉取：从当前分支的上游拉取（`git pull`）。没有上游时会报错 —— 先推送一次设好上游，或先配置远端。 */
   | { action: 'pull' }
   /**
