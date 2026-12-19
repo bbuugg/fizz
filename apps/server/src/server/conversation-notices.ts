@@ -30,6 +30,8 @@ export interface WorkerCompletionNotice extends NoticeBase {
   status: 'completed' | 'failed'
   result?: string
   error?: string
+  /** 终端进程仍存活、dispatch 可继续 worker_send 复用 */
+  reusable?: boolean
 }
 
 export interface SubagentCompletionNotice extends NoticeBase {
@@ -160,6 +162,11 @@ function formatWorkerSection(notices: WorkerCompletionNotice[]): string[] {
     if (notice.result) lines.push(`  结果：\n${truncateNoticeText(notice.result)}`)
     if (!notice.error && !notice.result) {
       lines.push('  （本轮没有返回文本结果，可用 worker_list 查看详情）')
+    }
+    if (notice.reusable) {
+      lines.push(
+        '  （该 worker 终端仍存活：后续步骤/追问请用 worker_send 在这个 dispatchId 上继续，不要重新 worker_start 新建 worker，除非用户明确要求新开）'
+      )
     }
   }
   const extra = uniqueLines(notices.flatMap((notice) => notice.extraLines?.() ?? []))

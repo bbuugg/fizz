@@ -411,6 +411,9 @@ describe('orchestration · worker 完成通知与主智能体自动唤醒', () =
     expect(input.text).toContain('[worker 通知]')
     expect(input.text).toContain(dispatch.id)
     expect(input.text).toContain('worker result')
+    // 终端仍存活：通知里明确提示优先 worker_send 复用，不要默认重新 worker_start
+    expect(input.text).toContain('worker_send')
+    expect(input.text).toContain('不要重新 worker_start')
     expect(input.userMessageId).toMatch(/^notice-/)
 
     await settleAsync(1000)

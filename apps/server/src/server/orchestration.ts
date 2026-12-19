@@ -245,7 +245,8 @@ function finalizeRound(
   dispatchId: string,
   status: Exclude<OrchestrationDispatch['status'], 'running'>,
   result?: string,
-  error?: string
+  error?: string,
+  reusable = true
 ): void {
   const notice = mutate((data): WorkerCompletionNotice | undefined => {
     const dispatch = data.orchestrationDispatches!.find((d) => d.id === dispatchId)
@@ -284,6 +285,7 @@ function finalizeRound(
       status,
       ...(result !== undefined ? { result } : {}),
       ...(error !== undefined ? { error } : {}),
+      ...(reusable ? { reusable: true } : {}),
       createdAt: Date.now()
     }
   })
@@ -414,8 +416,9 @@ export async function dispatchOrchestrationWorker(
             // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
             const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
             if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-              if (code === 0) finalizeRound(dispatch.id, 'completed', text)
-              else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`)
+              // 进程已退出：这轮结果不可再复用该 worker
+              if (code === 0) finalizeRound(dispatch.id, 'completed', text, undefined, false)
+              else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`, false)
             }
           }
         }
@@ -511,7 +514,7 @@ export async function dispatchOrchestrationWorker(
     dispatchWatchers.set(dispatch.id, watcher)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    finalizeRound(dispatch.id, 'failed', undefined, message)
+    finalizeRound(dispatch.id, 'failed', undefined, message, false)
     markProcessEnded(dispatch.id)
     throw error
   }
@@ -666,8 +669,9 @@ export async function adoptOrchestrationWorker(
             const text = await readWorkerResultText(attachment, outputTail)
             const latest = readSnapshot().dispatches.find((d) => d.id === dispatchId)
             if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-              if (code === 0) finalizeRound(dispatchId, 'completed', text)
-              else finalizeRound(dispatchId, 'failed', text, `进程退出码 ${code}`)
+              // 进程已退出：这轮结果不可再复用该 worker
+              if (code === 0) finalizeRound(dispatchId, 'completed', text, undefined, false)
+              else finalizeRound(dispatchId, 'failed', text, `进程退出码 ${code}`, false)
             }
           }
         }
