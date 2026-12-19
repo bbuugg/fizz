@@ -98,7 +98,7 @@ import { createRemoteBackend } from './ssh/workspace-backend'
 import { isAiPermissionMode, resolvePermissionMode } from './permission-mode'
 import { dispatchConversationQueue } from './conversation-queue-pump'
 import { createOrchestrationToolCallbacks } from './orchestration'
-import { scheduleConversationWake } from './conversation-notices'
+import { scheduleConversationWake, takePendingNoticeMessageForSteer } from './conversation-notices'
 
 /** confirm 模式审批的缺省超时与等待体工厂迁到了 `./confirm-gate`(聊天 / 助手共用) */
 
@@ -1187,8 +1187,11 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       compactionSafetyMargin: prefs.compactionSafetyMargin,
       signal: run.controller.signal,
       onEvent,
-      // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）
-      pollSteer: async () => run.steerInbox.shift() ?? null
+      // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）。
+      // 用户插话优先；没有用户插话时把本会话待投递的后台完成通知（worker 等）也注入当前轮，
+      // 避免多个 worker 先后完成时主 Agent 在两次 worker_wait 之间的盲区里漏掉后完成的结果。
+      pollSteer: async () =>
+        run.steerInbox.shift() ?? takePendingNoticeMessageForSteer(conversation.id)
     })
   }
 

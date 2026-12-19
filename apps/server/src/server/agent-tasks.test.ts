@@ -15,7 +15,13 @@ import {
   clearFinishedBackgroundTasks,
   waitForBackgroundTasks
 } from './background-tasks'
-import { clearConversationNotices, consumeConversationNotice, queueConversationNotice } from './conversation-notices'
+import {
+  clearConversationNotices,
+  consumeConversationNotice,
+  listPendingConversationNoticeIds,
+  queueConversationNotice,
+  takePendingNoticeMessageForSteer
+} from './conversation-notices'
 
 afterEach(() => {
   clearFinishedBackgroundTasks()
@@ -47,6 +53,49 @@ function makeAdoptReq(overrides: Partial<AdoptCommandRequest> = {}) {
   }
   return { req, resolveWait, listeners, kill }
 }
+
+describe('conversation-notices · 运行中通知插话', () => {
+  it('待投递的 worker 通知可被取成当前轮插话消息并消费，不会重复通知', () => {
+    queueConversationNotice({
+      kind: 'worker',
+      conversationId: 'sess-band',
+      id: 'disp-b',
+      taskId: 'task-b',
+      title: 'B',
+      status: 'completed',
+      result: 'B done',
+      reusable: true,
+      createdAt: Date.now()
+    })
+    expect(listPendingConversationNoticeIds('sess-band', 'worker')).toEqual(['disp-b'])
+    const msg = takePendingNoticeMessageForSteer('sess-band')
+    expect(msg).not.toBeNull()
+    expect(msg?.id).toMatch(/^u-/)
+    const text = (msg?.parts ?? [])
+      .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n')
+    expect(text).toContain('[worker 通知]')
+    expect(text).toContain('disp-b')
+    expect(text).toContain('B done')
+    expect(listPendingConversationNoticeIds('sess-band', 'worker')).toEqual([])
+    expect(takePendingNoticeMessageForSteer('sess-band')).toBeNull()
+  })
+
+  it('只消费当前会话的通知，不误伤其他会话', () => {
+    queueConversationNotice({
+      kind: 'worker',
+      conversationId: 'sess-other',
+      id: 'disp-other',
+      taskId: 'task-other',
+      status: 'completed',
+      result: 'other done',
+      createdAt: Date.now()
+    })
+    expect(takePendingNoticeMessageForSteer('sess-band')).toBeNull()
+    expect(listPendingConversationNoticeIds('sess-other', 'worker')).toEqual(['disp-other'])
+  })
+})
 
 describe('adoptAgentCommand · 前台命令转后台', () => {
   it('初始输出与后续输出写进任务日志，结束后保存结果正文', async () => {

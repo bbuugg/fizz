@@ -5,12 +5,14 @@
  * 设计要点：
  * - **同一类按业务 id 去重**（worker=dispatchId，subagent=taskId，command=taskId），同一对象的新一轮覆盖旧通知；
  * - 通知被等待工具（`worker_wait` / `task_wait`）领取时消费掉，避免本轮结束后重复唤醒；
- * - 主智能体正在跑时先挂起，等 chat-turn / 容器轮次的收尾链再调度；
+ * - 主智能体正在跑时，在下一个步骤边界作为插话消息注入当前轮（见 chat-turn 的 pollSteer），
+ *   不必等本轮结束；没有下一步时仍留在队列，由 chat-turn / 容器轮次的收尾链自动起新一轮；
  * - 会话有待续发的用户队列消息时让用户消息优先；暂停 / 失败态队列不挡自动唤醒；
  * - 挂 globalThis：模块可能被 tsx 与 Route Handler 各自加载一份，模块级 Map 会互相看不见。
  */
 import { randomUUID } from 'node:crypto'
 import { pasteFenceText } from '@fizz/contracts'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import { appLog } from '@fizz/workspace'
 import { chatRuns, domain } from './state'
 
@@ -106,6 +108,28 @@ export function consumeConversationNotice(
   if (conversationId !== undefined && existing.conversationId !== conversationId) return false
   state.pending.delete(key)
   return true
+}
+
+/**
+ * 主智能体当前轮仍在运行时，把该会话待投递通知取成一条可注入当前轮的插话消息。
+ *
+ * 与等待工具 / 自动唤醒共用同一份 pending 队列：取走即从队列删除，避免本轮结束后再被
+ * 自动唤醒重复通知。没有待投递通知返回 null。
+ */
+export function takePendingNoticeMessageForSteer(conversationId: string): AgentChatMessage | null {
+  const state = noticeState()
+  const notices = [...state.pending.values()]
+    .filter((notice) => notice.conversationId === conversationId)
+    .sort((a, b) => a.createdAt - b.createdAt)
+  if (notices.length === 0) return null
+  for (const notice of notices) state.pending.delete(noticeKey(notice.kind, notice.id))
+  return {
+    // 保留 u- 前缀（user 消息 id 约定），客户端按 id 去重
+    id: `u-${randomUUID()}`,
+    role: 'user',
+    parts: [{ type: 'text', text: pasteFenceText(formatNotices(notices)) }],
+    createdAt: Date.now()
+  }
 }
 
 /** 某会话下指定类型的待投递通知 id 列表 */
