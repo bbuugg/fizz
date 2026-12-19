@@ -45,6 +45,11 @@ import {
   retryLogs,
   subscribeLogs
 } from '@fizz/agent-kit/features/logs/logs-store'
+import {
+  filterLogEntries,
+  LOG_ALL_SCOPE,
+  LOG_ERRORS_SCOPE
+} from '@fizz/agent-kit/features/logs/log-filter'
 
 /** 级别展示元数据：状态点颜色 + 文本颜色 */
 const LEVEL_META: Record<AppLogLevel, { dot: string; text: string; label: string }> = {
@@ -53,8 +58,9 @@ const LEVEL_META: Record<AppLogLevel, { dot: string; text: string; label: string
   error: { dot: 'bg-red-500', text: 'text-red-600 dark:text-red-500', label: '错误' }
 }
 
-/** 「全部」Tab 的哨兵值（不能与任何命名空间 id 撞车） */
-const ALL = '__all__'
+/** 「全部」/「错误」虚拟 Tab 的哨兵值（不能与任何命名空间 id 撞车） */
+const ALL = LOG_ALL_SCOPE
+const ERRORS = LOG_ERRORS_SCOPE
 
 /** 单条日志：时间 + 级别点 +（可选）命名空间标签 + 正文；有 detail 时补一行等宽详情 */
 function LogRow({ entry, scopeLabel }: { entry: AppLogEntry; scopeLabel?: string }) {
@@ -127,8 +133,9 @@ export function LogsPanel() {
     return [...known, ...extra]
   }, [state.namespaces, state.entries])
 
-  // 当前 Tab 失效（日志被清空 / 换了命名空间）时回落到「全部」
-  const activeScope = scope !== ALL && !tabs.some((t) => t.id === scope) ? ALL : scope
+  // 当前 Tab 失效（日志被清空 / 换了命名空间）时回落到「全部」（「错误」是常驻虚拟分组）
+  const activeScope =
+    scope !== ALL && scope !== ERRORS && !tabs.some((t) => t.id === scope) ? ALL : scope
 
   const errorCount = state.entries.filter((e) => e.level === 'error').length
 
@@ -137,17 +144,10 @@ export function LogsPanel() {
     state.namespaces.find((ns) => ns.id === id)?.label ?? id
 
   /** 倒序（最新在前）+ 过滤：数据量上限 1000，直接全量换算即可 */
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase()
-    return state.entries
-      .filter((e) => activeScope === ALL || e.scope === activeScope)
-      // 正文与 `detail` 一起搜：detail 放的是外部命令原文、报错堆栈这类排查时最先
-      // 要搜的东西，只搜 message 的话「搜得到标题、搜不到原因」。命名空间不参与匹配
-      // —— 它已经是 Tab（选 Tab 就筛过了），再让关键词也命中它只会让结果变浑。
-      .filter((e) => !kw || `${e.message}\n${e.detail ?? ''}`.toLowerCase().includes(kw))
-      .slice()
-      .reverse()
-  }, [state.entries, activeScope, keyword])
+  const filtered = useMemo(
+    () => filterLogEntries(state.entries, activeScope, keyword),
+    [state.entries, activeScope, keyword]
+  )
 
   const refresh = async (): Promise<void> => {
     setRefreshing(true)
@@ -257,6 +257,7 @@ export function LogsPanel() {
                 会被均分撑满、每个都挤成几个字宽 */}
             <TabsList variant="line" className="w-max">
               <TabsTrigger value={ALL}>全部</TabsTrigger>
+              <TabsTrigger value={ERRORS}>错误</TabsTrigger>
               {tabs.map((tab) => (
                 <TabsTrigger key={tab.id} value={tab.id}>
                   {tab.label}
@@ -300,8 +301,10 @@ export function LogsPanel() {
               <LogRow
                 key={e.seq}
                 entry={e}
-                // 只在「全部」Tab 下补命名空间标签（当前 Tab 就是它自己时没必要重复）
-                scopeLabel={activeScope === ALL ? scopeName(e.scope) : undefined}
+                // 只在聚合 Tab（全部 / 错误）下补命名空间标签（当前 Tab 就是它自己时没必要重复）
+                scopeLabel={
+                  activeScope === ALL || activeScope === ERRORS ? scopeName(e.scope) : undefined
+                }
               />
             ))}
           </div>

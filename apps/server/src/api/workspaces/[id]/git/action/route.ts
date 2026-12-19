@@ -31,6 +31,7 @@ import {
 } from '@/lib/workspace-repo'
 import { domain } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
+import { fail } from '@/app/api/_lib/http'
 import { selectedRoot } from '@/lib/git-repositories'
 
 function invalidRelPath(p: string): string | null {
@@ -216,7 +217,7 @@ async function executeAction(
     try {
       const output = await writeGitWorkbench(root, body as GitWorkbenchAction, exec, backend)
       return Response.json({ output })
-    } catch (error) { return jsonError(400, error instanceof Error ? error.message : 'Git operation failed') }
+    } catch (error) { return fail(error) }
   }
 
   switch (body.action) {

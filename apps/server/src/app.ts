@@ -13,9 +13,11 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { serveStatic } from '@hono/node-server/serve-static'
+import { appLog } from '@fizz/workspace'
 import { authEnabled, extractTokenFromRequest, verifiedSessionIds } from './lib/auth-jwt'
 import { loginSessions } from './server/auth-totp'
 import { resolveClientIp, setClientIp } from './lib/rate-limit'
+import { errorDetail } from './server/lib/http'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
 
 const NAME = 'fizz-server'
@@ -67,15 +69,48 @@ function unauthorized(): Response {
   return Response.json({ error: '未授权：请重新登录' }, { status: 401 })
 }
 
+/** 读 5xx 响应体里的错误原文；克隆读取，不影响真正发给客户端的响应 */
+async function responseErrorText(res: Response): Promise<string> {
+  try {
+    const text = await res.clone().text()
+    try {
+      const body = JSON.parse(text) as { error?: unknown }
+      if (typeof body?.error === 'string') return body.error
+    } catch {
+      // 非 JSON 响应按原文截断
+    }
+    return text.slice(0, 4_000)
+  } catch {
+    return ''
+  }
+}
+
 export function createApp(options: CreateAppOptions = {}): Hono {
   const { auth = true, staticWeb = true } = options
   const app = new Hono()
 
-  /** 全站访问日志（method / path / 状态 / 耗时） */
+  /**
+   * 全站访问日志（method / path / 状态 / 耗时）。
+   * 所有 5xx 响应（路由返回的 jsonError(500) 与 onError 兜底）同时记进应用日志的「错误」分组。
+   */
   app.use('*', async (c, next) => {
     const started = Date.now()
-    await next()
+    try {
+      await next()
+    } catch (err) {
+      // 非 Error 抛出时 Hono 不会走 onError，这里兜底记录后再原样抛出
+      appLog.error('system', `请求异常：${c.req.method} ${c.req.path}`, errorDetail(err))
+      throw err
+    }
     console.log(`${c.req.method} ${c.req.path} → ${c.res.status} ${Date.now() - started}ms`)
+    if (c.res.status >= 500) {
+      const detail = c.error ? errorDetail(c.error) : await responseErrorText(c.res)
+      appLog.error(
+        'system',
+        `请求失败：${c.req.method} ${c.req.path}（HTTP ${c.res.status}）`,
+        detail || undefined
+      )
+    }
   })
 
   /**

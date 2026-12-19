@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { Client, ClientChannel } from 'ssh2'
 import type { WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/contracts/workspace'
 import { createAnsiStripper, createOutputDecoder } from '@fizz/tools'
+import { appLog } from '@fizz/workspace'
 import { domain } from '../state'
 import { connectWithJumps } from './connect'
 import { buildCleanupScript, buildExecScript, buildKillScript } from './remote-command'
@@ -284,6 +285,14 @@ class RemoteExecService {
       }
       stdout += decodeOut.flush()
       stderr += decodeErr.flush()
+      if (reason === 'error') {
+        const commandPreview = command.length > 300 ? `${command.slice(0, 300)}…` : command
+        appLog.error(
+          'ssh',
+          `远端命令执行失败（${entry.title}）`,
+          `${error ?? '连接已断开'}\n命令：${commandPreview}`
+        )
+      }
       const release = (): void => {
         entry.active--
         this.touch(entry)
