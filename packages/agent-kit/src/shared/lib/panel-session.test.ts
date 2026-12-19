@@ -65,6 +65,30 @@ describe('restoreTerminals', () => {
     expect(next.sideTab).toBe('terminal:term-a')
     expect(next.tabOrder).toEqual(['terminal:term-a', 'terminal:term-b'])
   })
+  it('主 Agent 新拉起的 CLI Agent 终端自动切过去（侧栏正停在别的标签）', () => {
+    const agentTab = { ...tab, id: 'term-agent', agentId: 'claude' }
+    const base = panel({ sideTab: 'files', terminals: [tab], tabOrder: ['files', 'terminal:term-a'] })
+    const next = restoreTerminals(base, [tab, agentTab], { focusAgentTerminals: true })
+    expect(next.sideTab).toBe('terminal:term-agent')
+    expect(next.tabOrder).toContain('terminal:term-agent')
+    expect(next.terminals).toEqual([{ ...tab, resume: true }, { ...agentTab, resume: true }])
+  })
+  it('新补进来的普通终端不抢焦点', () => {
+    const plain = { ...tab, id: 'term-plain' }
+    const base = panel({ sideTab: 'files', terminals: [tab] })
+    const next = restoreTerminals(base, [tab, plain], { focusAgentTerminals: true })
+    expect(next.sideTab).toBe('files')
+    expect(next.terminals).toContainEqual({ ...plain, resume: true })
+  })
+  it('首次恢复和补回已有终端不切走焦点（只有开启 focusAgentTerminals 才切）', () => {
+    const agentTab = { ...tab, id: 'term-agent', agentId: 'claude' }
+    const base = panel({ sideTab: 'files', terminals: [] })
+    expect(restoreTerminals(base, [agentTab]).sideTab).toBe('files')
+    const restored = restoreTerminals(base, [agentTab], { focusAgentTerminals: true })
+    expect(restored.sideTab).toBe('terminal:term-agent')
+    // 同一个终端已在现场，重复恢复原样返回（不会反复聚焦 / 造新对象）
+    expect(restoreTerminals(restored, [agentTab], { focusAgentTerminals: true })).toBe(restored)
+  })
 })
 
 /** `retargetPanelWorkspace`：换工作区只改归属，终端一个不落（PTY 不重开） */

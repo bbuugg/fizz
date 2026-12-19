@@ -137,7 +137,11 @@ export function newTerminalId(): string {
   return 'term-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function restoreTerminals(panel: PanelSession, tabs: TerminalTab[]): PanelSession {
+export function restoreTerminals(
+  panel: PanelSession,
+  tabs: TerminalTab[],
+  options: { focusAgentTerminals?: boolean } = {}
+): PanelSession {
   /**
    * 服务端清单只用来「补回」还在的终端，**不能反过来把清单里消失的标签关掉**：
    * 终端连接断开 / shell 退出时服务端会立刻回收会话，但终端组件是支持按 Enter 重连的
@@ -152,6 +156,16 @@ export function restoreTerminals(panel: PanelSession, tabs: TerminalTab[]): Pane
   const added = tabs.filter(tab => !panel.terminals.some(t => t.id === tab.id))
   if (!added.length) return panel
   const next = { ...panel, terminals: [...panel.terminals, ...added.map(t => ({ ...t, resume: true }))] }
+  /**
+   * 主 Agent 拉起 CLI Agent（worker_start 等）时终端建在服务端，只能从这份清单补进来：
+   * 新出现的 agent 终端要自动切过去，否则侧栏还停在文件 / 别的终端上，用户看不到它。
+   * 只看本次新增的带 `agentId` 的标签 —— 用户自己点开的终端已经在 `terminals` 里，
+   * 刷新后首次恢复也不会抢走已有焦点。
+   */
+  if (options.focusAgentTerminals) {
+    const agentTab = [...added].reverse().find(t => t.agentId)
+    if (agentTab) return focusTab(next, terminalTabKey(agentTab.id))
+  }
   return panel.sideTab || panel.terminals.length ? next : focusTab(next, terminalTabKey(added[0].id))
 }
 
