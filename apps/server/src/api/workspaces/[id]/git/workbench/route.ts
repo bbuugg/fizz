@@ -4,6 +4,7 @@ import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage, repoBackendFor } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
+import { fail } from '@/app/api/_lib/http'
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -18,5 +19,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ...query, view: query.view as GitWorkbenchQuery['view'], skip: Number(query.skip || 0),
       staged: query.staged === 'true', ignoreWhitespace: query.ignoreWhitespace === 'true'
     }, gitExecFor(workspace), repoBackendFor(workspace, root)))
-  } catch (error) { return jsonError(400, error instanceof Error ? error.message : 'Git query failed') }
+  } catch (error) { return fail(error) }
 }

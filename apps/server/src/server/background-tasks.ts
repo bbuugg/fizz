@@ -36,6 +36,7 @@ import type {
   BackgroundTaskView
 } from '@fizz/contracts/agent-api'
 import { cleanLogLine } from '@fizz/tools'
+import { appLog } from '@fizz/workspace'
 import { emitServerEvent } from './state'
 import { queueConversationNotice } from './conversation-notices'
 
@@ -488,6 +489,17 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
       if (entry.hardTimer) clearTimeout(entry.hardTimer)
       // 取消的收尾话术保持通用（这张表不只服务克隆，别替任务体承诺它做过什么清理）
       if (entry.status === 'canceled') log('已取消', 'warn')
+      if (entry.status === 'failed') {
+        const reason =
+          entry.errorObject instanceof Error
+            ? (entry.errorObject.stack ?? entry.errorObject.message)
+            : (entry.error ?? '任务失败')
+        appLog.error(
+          'task',
+          `后台任务「${entry.title}」失败：${entry.error ?? '任务失败'}`,
+          entry.detail ? `${entry.detail}\n${reason}` : reason
+        )
+      }
       entry.finishedAt = Date.now()
       prune()
       // 收场（成功 / 失败 / 取消）都要广播：会话里那一行要变成终态、并开始算优雅窗口
