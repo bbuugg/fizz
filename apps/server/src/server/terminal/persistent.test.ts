@@ -102,6 +102,13 @@ describe('会话终端', () => {
     expect(t.attach).toThrow(/过期/)
   })
 
+  it('主动结束终端的退出回调带 killed 标记（编排层据此静默取消，不当作失败唤醒主 Agent）', () => {
+    const t = setup()
+    const { peer } = t.attach()
+    expect(t.sessions.kill(t.id)).toBe(true)
+    expect(peer.onExit).toHaveBeenCalledWith(-1, true)
+  })
+
   it('单端控制，接管后旧连接的写入、强停、改尺寸与结束无效', () => {
     const t = setup()
     const a = t.attach().client

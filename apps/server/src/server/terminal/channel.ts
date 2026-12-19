@@ -50,8 +50,8 @@ export interface TerminalChannelSession {
 export interface TerminalChannelSink {
   /** 输出：裸二进制帧（保真免 base64） */
   onData: (buf: Buffer) => void
-  /** 会话结束：先下发 `exit`，再关连接 */
-  onExit: (exitCode: number) => void
+  /** 会话结束：先下发 `exit`，再关连接；`killed` 表示本机主动结束（关闭标签 / 停止终端），不是进程自己退出 */
+  onExit: (exitCode: number, killed?: boolean) => void
   /** SSH 建连进度（本机会话用不到，忽略即可） */
   onProgress: (progress: SshConnectProgress) => void
 }

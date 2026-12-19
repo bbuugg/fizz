@@ -126,21 +126,22 @@ class Session {
     })
   }
 
-  private finish(code: number): void {
+  private finish(code: number, killed = false): void {
     if (this.ended) return
     this.ended = true
     clearTimeout(this.timer)
     this.remove()
     // 退出回调仍同步通知；最终屏幕文本在屏障回调里缓存，随后再释放终端
     void this.captureFinalScreenText()
-    this.clients.forEach((_, peer) => peer.onExit(code))
+    this.clients.forEach((_, peer) => killed ? peer.onExit(code, true) : peer.onExit(code))
     this.clients.clear()
     this.owner = undefined
   }
 
   kill(): void {
     if (this.ended) return
-    this.finish(-1)
+    // 关标签 / 停止终端 / 删会话走本机主动结束：带 killed 标记，编排层据此静默取消，不把用户手动停掉的 worker 当失败唤醒主 Agent
+    this.finish(-1, true)
     this.proc.kill()
   }
 

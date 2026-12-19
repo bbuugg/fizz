@@ -399,19 +399,24 @@ export async function dispatchOrchestrationWorker(
       // 保留原始字节，转义序列可能跨 chunk 被切开，等落定取结果时再整体剥离
       outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
     },
-    onExit: (code: number) => {
+    onExit: (code: number, killed?: boolean) => {
       void (async () => {
         const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
         if (!current || current.processEndedAt !== undefined) return
         // 进程退出时如果还有一轮没落定，按退出码把这一轮收掉；已经 completed 的轮次
         // 结果保持不变，只补上「进程已结束」。
         if (current.status === 'running') {
-          const text = await readWorkerResultText(attachment, outputTail)
-          // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
-          const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-          if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-            if (code === 0) finalizeRound(dispatch.id, 'completed', text)
-            else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`)
+          if (killed) {
+            // 用户手动停止终端（关标签 / 点停止 / 删会话）：静默取消，不生成通知唤醒主 Agent
+            finalizeRound(dispatch.id, 'cancelled', undefined, '终端被手动停止')
+          } else {
+            const text = await readWorkerResultText(attachment, outputTail)
+            // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
+            const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+            if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
+              if (code === 0) finalizeRound(dispatch.id, 'completed', text)
+              else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`)
+            }
           }
         }
         markProcessEnded(dispatch.id, code)
@@ -649,16 +654,21 @@ export async function adoptOrchestrationWorker(
     onData: (buf: Buffer) => {
       outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
     },
-    onExit: (code: number) => {
+    onExit: (code: number, killed?: boolean) => {
       void (async () => {
         const current = readSnapshot().dispatches.find((d) => d.id === dispatchId)
         if (!current || current.processEndedAt !== undefined || current.detachedAt !== undefined) return
         if (current.status === 'running') {
-          const text = await readWorkerResultText(attachment, outputTail)
-          const latest = readSnapshot().dispatches.find((d) => d.id === dispatchId)
-          if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-            if (code === 0) finalizeRound(dispatchId, 'completed', text)
-            else finalizeRound(dispatchId, 'failed', text, `进程退出码 ${code}`)
+          if (killed) {
+            // 用户手动停止终端：静默取消，不生成通知唤醒主 Agent
+            finalizeRound(dispatchId, 'cancelled', undefined, '终端被手动停止')
+          } else {
+            const text = await readWorkerResultText(attachment, outputTail)
+            const latest = readSnapshot().dispatches.find((d) => d.id === dispatchId)
+            if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
+              if (code === 0) finalizeRound(dispatchId, 'completed', text)
+              else finalizeRound(dispatchId, 'failed', text, `进程退出码 ${code}`)
+            }
           }
         }
         markProcessEnded(dispatchId, code)
