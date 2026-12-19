@@ -64,6 +64,7 @@
 import { type ComponentProps, type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Input } from '@fizz/ui/input'
+import { Skeleton } from '@fizz/ui/skeleton'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { isNameTruncated, resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
@@ -95,6 +96,8 @@ export interface PanelTabProps extends ComponentProps<'div'> {
   label: string
   /** 悬停提示（更完整的描述） */
   title: string
+  /** 名字还在等异步数据：名字位置显示骨架条，而不是占位文案 */
+  loading?: boolean
   /** 类型图标：一列标签里混着「对话 / 主机 / 终端」几种东西，光看名字分不出来 */
   icon: ReactNode
   /**
@@ -155,6 +158,7 @@ export function PanelTab({
   variant = 'pill',
   label,
   title,
+  loading = false,
   icon,
   status,
   dirty,
@@ -209,7 +213,7 @@ export function PanelTab({
    * padding 变化（被截断的标签宽度由上限定，见文件头），所以这里不用担心量到被污染的值。
    */
   useEffect(() => {
-    if (variant === 'tab') return
+    if (variant === 'tab' || loading) return
     measureTruncation()
     const el = nameRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -218,7 +222,7 @@ export function PanelTab({
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [measureTruncation, label, variant])
+  }, [measureTruncation, label, loading, variant])
 
   return (
     <div
@@ -329,21 +333,25 @@ export function PanelTab({
             已顶到宽度上限 ⟹ 加这段 padding 不会改变标签宽度，所以也不会「鼠标一进来整条标签
             就变宽」。**别改回常驻 `pe-7` / `pe-12`**（那就是「不 hover 也白白少显示一截」）。
           */}
-          <span
-            ref={nameRef}
-            data-name-text
-            className={cn(
-              'min-w-0 truncate',
-              variant === 'pill' && showTrailing &&
-                nameTruncated &&
-                (showActions ? 'group-hover/tab:pe-12' : 'group-hover/tab:pe-7'),
-              // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻 —— 但同样只给
-              // 被截断的名字（浮层一直盖着，那段留白是实打实在用的）
-              variant === 'pill' && showTrailing && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
-            )}
-          >
-            {label}
-          </span>
+          {loading ? (
+            <Skeleton className="h-3 w-16 shrink-0 rounded bg-foreground/10" aria-hidden />
+          ) : (
+            <span
+              ref={nameRef}
+              data-name-text
+              className={cn(
+                'min-w-0 truncate',
+                variant === 'pill' && showTrailing &&
+                  nameTruncated &&
+                  (showActions ? 'group-hover/tab:pe-12' : 'group-hover/tab:pe-7'),
+                // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻 —— 但同样只给
+                // 被截断的名字（浮层一直盖着，那段留白是实打实在用的）
+                variant === 'pill' && showTrailing && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
+              )}
+            >
+              {label}
+            </span>
+          )}
         </button>
       )}
 
