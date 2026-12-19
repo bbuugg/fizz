@@ -30,6 +30,15 @@ export const CLI_AGENTS: CliAgentDefinition[] = [
     promptMode: 'arg'
   },
   {
+    id: 'codebuddy',
+    name: 'CodeBuddy',
+    description: 'Tencent CodeBuddy CLI',
+    command: 'codebuddy',
+    args: [],
+    acp: true,
+    promptMode: 'arg'
+  },
+  {
     id: 'gemini',
     name: 'Gemini CLI',
     description: 'Google Gemini CLI',

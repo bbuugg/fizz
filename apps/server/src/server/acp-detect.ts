@@ -25,6 +25,7 @@ import type { DetectedAcpAgent } from '@fizz/contracts/agent-api'
  */
 const ACP_CANDIDATES: Array<Omit<DetectedAcpAgent, 'path'>> = [
   { name: 'Codex CLI', command: 'codex-acp', args: [] },
+  { name: 'CodeBuddy', command: 'codebuddy', args: ['--acp'] },
   { name: 'Gemini CLI', command: 'gemini', args: ['--acp'] },
   { name: 'Claude Agent', command: 'claude-agent-acp', args: [] },
   { name: 'Copilot', command: 'copilot', args: ['--acp'] },

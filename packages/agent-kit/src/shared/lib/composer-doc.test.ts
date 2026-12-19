@@ -40,12 +40,12 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
     expect(roundTrip(text)).toBe(text)
   })
 
-  it('围栏关闭后仍识别真正的粘贴块与旧引用', () => {
+  it('围栏关闭后仍识别真正的粘贴块，旧引用按普通正文保留', () => {
     const text = '```md\n> 源码\n```\n\n```pasted-text\n原文\n```\n> 旧引用'
     const doc = parseComposerDoc(text)
     expect(doc.content[1]?.content).toEqual([{ type: 'text', text: '> 源码' }])
     expect(doc.content[4]?.content?.[0]?.type).toBe('paste')
-    expect(doc.content[5]?.content?.[0]?.type).toBe('quote')
+    expect(doc.content[5]?.content).toEqual([{ type: 'text', text: '> 旧引用' }])
   })
 
   const cases = [
@@ -233,14 +233,14 @@ describe('粘贴块（行内 atom）', () => {
     }
   })
 
-  it('只转换粘贴块外的链接 / 指针，块内原文（含空行和内层围栏）完整保留', () => {
+  it('只转换粘贴块外的链接，指针按普通正文保留，块内原文（含空行和内层围栏）完整保留', () => {
     const pointer = '> fizz-quote://v1/id?s=0&e=1&p=&q='
     const original = `[a.ts](./src/a.ts)\n${pointer}\n\n\`\`\`ts\nconst x = 1\n\`\`\`\n`
     const pasted = serializeComposerDoc({ type: 'doc', content: [
       { type: 'paragraph', content: [{ type: 'paste', attrs: { text: original } }] }
     ] })
     const text = `[b.ts](./src/b.ts)\n${pointer}\n${pasted}\n[c.ts](./src/c.ts)`
-    expect(plainTextOfComposer(text)).toBe(`@src/b.ts\n${original}\n@src/c.ts`)
+    expect(plainTextOfComposer(text)).toBe(`@src/b.ts\n${pointer}\n${original}\n@src/c.ts`)
   })
 
   it('相邻粘贴块的原文不被当成点名或引用处理', () => {
@@ -248,10 +248,12 @@ describe('粘贴块（行内 atom）', () => {
     expect(plainTextOfComposer(text)).toBe('[a.ts](./src/a.ts)\n> fizz-quote://v1/id?s=0&e=1&p=&q=')
   })
 
-  it('块外只含旧引用指针的片段整行移除，但真实空行不能丢', () => {
+  it('块外旧引用指针按普通正文保留，真实空行也不丢', () => {
     const first = '```pasted-text\na\n```'
     const second = '```pasted-text\nb\n```'
-    expect(plainTextOfComposer(`${first}\n> fizz-quote://v1/id?s=0&e=1&p=&q=\n${second}`)).toBe('a\nb')
+    expect(plainTextOfComposer(`${first}\n> fizz-quote://v1/id?s=0&e=1&p=&q=\n${second}`)).toBe(
+      'a\n> fizz-quote://v1/id?s=0&e=1&p=&q=\nb'
+    )
     expect(plainTextOfComposer(`${first}\n\n${second}`)).toBe('a\n\nb')
   })
 

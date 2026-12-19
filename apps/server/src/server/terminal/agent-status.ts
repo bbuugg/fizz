@@ -1,9 +1,10 @@
 /**
  * 终端内 CLI agent 的状态观测与托管身份。
  *
- * 三条证据通道：托管 hook（最全）、OSC 7501 状态协议（终端输出内嵌 JSON）、以及启动时的
- * 目录身份（`FIZZ_AGENT_ID`）。状态落在 globalThis 的 `terminalAgentStatuses`，由
- * state-ws 的 `terminalAgents` 快照推给所有端。
+ * 证据通道：托管 hook（最全）、OSC 7501 状态协议（终端输出内嵌协议帧）、终端标题（OSC 0/2）、
+ * 以及启动时的目录身份（`FIZZ_AGENT_ID`）。进程树识别由 `agent-monitor.ts` 调 `observeTerminalAgent`
+ * 写入同一张表。状态落在 globalThis 的 `terminalAgentStatuses`，由 state-ws 的 `terminalAgents`
+ * 快照推给所有端。
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type {
@@ -17,6 +18,11 @@ import {
   terminalHookMeta,
   terminalHookTokens
 } from '../state'
+import {
+  agentDisplayName,
+  mapProgramStatusApp,
+  recognizeAgentFromTitle
+} from './agent-detect'
 
 export interface TerminalIdentityInput {
   terminalId: string
@@ -31,6 +37,27 @@ export interface TerminalIdentityInput {
   launchedAgent?: boolean
 }
 
+export type AgentEvidenceSource = 'launch' | 'hook' | 'process' | 'osc' | 'title'
+
+export interface ObservedTerminalAgent {
+  agentId: string
+  agentName?: string
+  source: Exclude<AgentEvidenceSource, 'launch'>
+}
+
+/** 证据强度：强证据的身份 / 退出不被弱证据改写；进程退出（process）是独立证据，永远可清 */
+const SOURCE_RANK: Record<AgentEvidenceSource, number> = {
+  title: 1,
+  process: 2,
+  osc: 3,
+  hook: 4,
+  launch: 4
+}
+
+function sourceRank(source: string | undefined): number {
+  return source && Object.hasOwn(SOURCE_RANK, source) ? SOURCE_RANK[source as AgentEvidenceSource] : 0
+}
+
 /** PTY 进程启动前签发的终端身份：返回注入 spawn env 的变量（全部字符串） */
 export function registerTerminalIdentity(input: TerminalIdentityInput): Record<string, string> {
   const token = randomBytes(24).toString('base64url')
@@ -41,6 +68,7 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
     ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(input.agentName ? { agentName: input.agentName } : {}),
+    ...(input.agentId ? { agentSource: 'launch' } : {}),
     ...(input.cwd ? { cwd: input.cwd } : {}),
     createdAt: Date.now()
   }
@@ -78,6 +106,10 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
 export function unregisterTerminalIdentity(terminalId: string): void {
   terminalHookTokens.delete(terminalId)
   terminalHookMeta.delete(terminalId)
+  clearActivityTimer(terminalId)
+  OSC_TAILS.delete(terminalId)
+  TITLE_TAILS.delete(terminalId)
+  titleAgents.delete(terminalId)
 }
 
 export function verifyTerminalHookToken(terminalId: string, token: string | undefined): boolean {
@@ -155,31 +187,139 @@ function markTerminalAgentExited(
   return status
 }
 
+/**
+ * 发现终端里正在跑某个 agent（进程树 / 标题 / OSC app）后登记身份。
+ * 同一 agent 的重复发现是幂等的，不会反复推送快照；换 agent 会重置状态。
+ */
+export function observeTerminalAgent(
+  terminalId: string,
+  input: ObservedTerminalAgent
+): TerminalAgentStatus | null {
+  const meta = terminalHookMeta.get(terminalId)
+  const previous = terminalAgentStatuses.get(terminalId)
+  const activePrevious = previous && previous.active !== false ? previous : undefined
+  const agentName = input.agentName ?? agentDisplayName(input.agentId)
+  const incomingRank = SOURCE_RANK[input.source]
+  const currentRank = sourceRank(meta?.agentSource)
+  // 强证据已经在位时，弱证据不覆盖身份（终端标题不能把进程 / hook 认出的 agent 改掉）
+  if (activePrevious && input.source === 'title' && currentRank > incomingRank) {
+    return activePrevious
+  }
+  if (meta) {
+    const identityChanged = Boolean(activePrevious && activePrevious.agentId !== input.agentId)
+    meta.agentId = input.agentId
+    meta.agentName = agentName
+    // 同一身份不让弱证据把来源降级；换 agent 时新身份以当前证据来源为准
+    if (identityChanged || incomingRank >= currentRank) meta.agentSource = input.source
+  }
+  if (activePrevious && activePrevious.agentId === input.agentId) {
+    if (activePrevious.agentName !== agentName) {
+      const updated = { ...activePrevious, agentName, updatedAt: Date.now() }
+      terminalAgentStatuses.set(terminalId, updated)
+      markDirty(['terminalAgents'])
+      return updated
+    }
+    return activePrevious
+  }
+  const status: TerminalAgentStatus = {
+    terminalId,
+    agentId: input.agentId,
+    agentName,
+    state: 'idle',
+    active: true,
+    ...(meta?.conversationId ?? previous?.conversationId
+      ? { conversationId: meta?.conversationId ?? previous?.conversationId }
+      : {}),
+    ...(meta?.workspaceId ?? previous?.workspaceId
+      ? { workspaceId: meta?.workspaceId ?? previous?.workspaceId }
+      : {}),
+    updatedAt: Date.now()
+  }
+  terminalAgentStatuses.set(terminalId, status)
+  markDirty(['terminalAgents'])
+  return status
+}
+
+/**
+ * agent 进程退出 / 回到 shell 后撤销活跃身份。
+ * `source` 用于阻止弱证据误清强证据：标题消失不能清掉 hook / launch 身份。
+ */
+export function markTerminalAgentGone(
+  terminalId: string,
+  source?: AgentEvidenceSource
+): TerminalAgentStatus | null {
+  const meta = terminalHookMeta.get(terminalId)
+  // 进程消失是独立退出证据，永远可清；标题 / OSC 这类弱证据不能清掉更强的身份
+  if (source && source !== 'process' && sourceRank(meta?.agentSource) > SOURCE_RANK[source]) {
+    return terminalAgentStatuses.get(terminalId) ?? null
+  }
+  const previous = terminalAgentStatuses.get(terminalId)
+  if (!previous || previous.active === false) {
+    if (meta) {
+      delete meta.agentId
+      delete meta.agentName
+      delete meta.agentSource
+    }
+    return null
+  }
+  const status = markTerminalAgentExited(terminalId)
+  if (meta) {
+    delete meta.agentId
+    delete meta.agentName
+    delete meta.agentSource
+  }
+  return status
+}
+
 /** 把一条 hook 事件（或 OSC 7501 投影出来的同形状对象）写进状态表 */
-export function applyTerminalHookEvent(terminalId: string, input: AgentHookEventInput): TerminalAgentStatus | null {
+export function applyTerminalHookEvent(
+  terminalId: string,
+  input: AgentHookEventInput,
+  source: AgentEvidenceSource = 'hook'
+): TerminalAgentStatus | null {
   if (input.event === 'agent-exit') {
-    return markTerminalAgentExited(terminalId, {
+    const status = markTerminalAgentExited(terminalId, {
       ...(typeof input.exitCode === 'number' ? { exitCode: input.exitCode } : {}),
       ...(input.message ? { message: input.message } : {})
     })
+    const meta = terminalHookMeta.get(terminalId)
+    if (meta) {
+      delete meta.agentId
+      delete meta.agentName
+      delete meta.agentSource
+    }
+    return status
   }
   clearActivityTimer(terminalId)
   const meta = terminalHookMeta.get(terminalId)
   const previous = terminalAgentStatuses.get(terminalId)
   const agentId = input.agentId ?? previous?.agentId ?? meta?.agentId ?? 'cli'
+  // 只有同一 agent 才沿用上一轮的状态细节；换 agent（同一终端里 claude → codex）不能带旧名字/旧 prompt
+  const sameAgentPrevious = previous?.agentId === agentId ? previous : undefined
+  const sameAgentMeta = meta?.agentId === agentId ? meta : undefined
   const agentName =
-    input.agentName ?? previous?.agentName ?? meta?.agentName ?? (agentId === 'cli' ? 'CLI Agent' : agentId)
+    input.agentName ??
+    sameAgentPrevious?.agentName ??
+    sameAgentMeta?.agentName ??
+    (agentId === 'cli' ? 'CLI Agent' : agentDisplayName(agentId))
+  if (meta) {
+    meta.agentId = agentId
+    meta.agentName = agentName
+    if (sourceRank(source) >= sourceRank(meta.agentSource)) meta.agentSource = source
+  }
   const status: TerminalAgentStatus = {
     terminalId,
     agentId,
     agentName,
     state: stateFromEvent(input.event),
     active: true,
-    ...(input.prompt ?? previous?.prompt ? { prompt: input.prompt ?? previous?.prompt } : {}),
-    ...(input.tool ?? previous?.tool ? { tool: input.tool ?? previous?.tool } : {}),
-    ...(input.model ?? previous?.model ? { model: input.model ?? previous?.model } : {}),
+    ...(input.prompt ?? sameAgentPrevious?.prompt ? { prompt: input.prompt ?? sameAgentPrevious?.prompt } : {}),
+    ...(input.tool ?? sameAgentPrevious?.tool ? { tool: input.tool ?? sameAgentPrevious?.tool } : {}),
+    ...(input.model ?? sameAgentPrevious?.model ? { model: input.model ?? sameAgentPrevious?.model } : {}),
     ...(input.message ? { message: input.message } : {}),
-    ...(input.sessionId ?? previous?.sessionId ? { sessionId: input.sessionId ?? previous?.sessionId } : {}),
+    ...(input.sessionId ?? sameAgentPrevious?.sessionId
+      ? { sessionId: input.sessionId ?? sameAgentPrevious?.sessionId }
+      : {}),
     ...(meta?.conversationId ?? previous?.conversationId
       ? { conversationId: meta?.conversationId ?? previous?.conversationId }
       : {}),
@@ -195,8 +335,8 @@ export function applyTerminalHookEvent(terminalId: string, input: AgentHookEvent
 
 export function finishTerminalAgentStatus(terminalId: string, exitCode: number): void {
   clearActivityTimer(terminalId)
-  unregisterTerminalIdentity(terminalId)
   const previous = terminalAgentStatuses.get(terminalId)
+  unregisterTerminalIdentity(terminalId)
   if (!previous || previous.active === false) return
   markTerminalAgentExited(terminalId, {
     exitCode,
@@ -215,17 +355,36 @@ export function getTerminalAgentStatus(terminalId: string): TerminalAgentStatus 
 
 /** 删除某个终端的 agent 状态（终端被关闭 / 清理时） */
 export function clearTerminalAgentStatus(terminalId: string): void {
+  clearActivityTimer(terminalId)
+  OSC_TAILS.delete(terminalId)
+  TITLE_TAILS.delete(terminalId)
+  titleAgents.delete(terminalId)
   if (terminalAgentStatuses.delete(terminalId)) markDirty(['terminalAgents'])
 }
 
 // ---------------------------------------------------------------------------
-// OSC 7501 Program Status Protocol 解析（终端输出兜底）
+// OSC 7501 Program Status Protocol 解析（终端输出通道）
+//
+// 线上格式（Program Status Protocol）：
+//   ESC ] 7501 ; state=working:app=claude-code:msg=<base64> BEL|ST
+// 探测：程序先发 `ESC ] 7501 ; ?`，终端必须回
+//   ESC ] 7501 ; ?:states=idle,working,done,blocked,error:kinds=permission,question,auth ST
+// 否则 Claude Code / Grok / Pi 等不会上报。旧的 JSON 形式保留兼容。
 // ---------------------------------------------------------------------------
 
+/** 终端唯一允许写回的 OSC 7501 字节（与协议探测方约定的能力声明） */
+export const PROGRAM_STATUS_QUERY_REPLY =
+  '\u001b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\u001b\\'
+
+const PROGRAM_STATUS_PREFIX = '\u001b]7501;'
 const OSC_TAILS = new Map<string, string>()
-const OSC_PATTERN = /\u001b\]7501;([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g
+const TITLE_TAILS = new Map<string, string>()
+const titleAgents = new Map<string, { agentId: string; misses: number }>()
 const activityTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const OUTPUT_IDLE_MS = 1800
+const MAX_OSC_TAIL = 4096
+
+const TITLE_PATTERN = /\u001b\](?:0|2);([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g
 
 /**
  * 没有 hook / OSC 时的兜底：终端有输出 = 正在干活，安静 1.8s = 回到等待输入。
@@ -251,83 +410,242 @@ function noteOutputActivity(terminalId: string): void {
   activityTimers.set(terminalId, timer)
 }
 
-function parseOscPayload(raw: string, terminalId: string): void {
-  let payload: Record<string, unknown> | undefined
+/** OSC 7501 里的 msg / title 是 base64；解码失败或含控制字符就丢弃 */
+function decodeOscText(encoded: string | undefined, maxBytes: number): string | undefined {
+  if (!encoded) return undefined
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) return undefined
+  if (encoded.length > Math.ceil((maxBytes * 4) / 3) + 4) return undefined
   try {
-    const parsed = JSON.parse(raw) as unknown
-    if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>
+    const buf = Buffer.from(encoded, 'base64')
+    if (!buf.length || buf.length > maxBytes) return undefined
+    const text = buf.toString('utf8').trim()
+    if (!text || /[\u0000-\u001f\u007f-\u009f]/.test(text)) return undefined
+    return text
   } catch {
-    // 也接受 `state:message` 这种极简格式
-    const [state, ...rest] = raw.split(':')
-    payload = { state, message: rest.join(':') }
+    return undefined
   }
-  if (!payload) return
-  const stateRaw = String(payload.state ?? payload.status ?? payload.event ?? '').toLowerCase()
-  const str = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined)
+}
+
+function mapOscState(stateRaw: string): AgentHookEventInput['event'] | 'clear' | undefined {
+  const state = stateRaw.toLowerCase()
+  if (state === 'working' || state === 'busy' || state === 'tool') return 'working'
+  if (state === 'waiting' || state === 'blocked' || state === 'ask') return 'waiting'
+  if (state === 'idle' || state === 'done' || state === 'completed') return 'done'
+  if (state === 'error' || state === 'failed') return 'error'
+  if (state === 'clear') return 'clear'
   if (
-    stateRaw === 'agent-exit' ||
-    stateRaw === 'agent_exit' ||
-    stateRaw === 'exited' ||
-    stateRaw === 'exit'
+    state === 'agent-exit' ||
+    state === 'agent_exit' ||
+    state === 'exited' ||
+    state === 'exit'
   ) {
-    const exitRaw = payload.exitCode ?? payload.exit_code
+    return 'agent-exit'
+  }
+  return undefined
+}
+
+function applyOscFields(
+  terminalId: string,
+  stateRaw: string,
+  fields: {
+    agentId?: string
+    agentName?: string
+    message?: string
+    prompt?: string
+    tool?: string
+    model?: string
+    sessionId?: string
+    exitCode?: number
+  }
+): void {
+  const mapped = mapOscState(stateRaw)
+  if (!mapped) return
+  if (mapped === 'clear') {
+    markTerminalAgentGone(terminalId, 'osc')
+    return
+  }
+  applyTerminalHookEvent(
+    terminalId,
+    {
+      event: mapped,
+      ...(fields.agentId ? { agentId: fields.agentId } : {}),
+      ...(fields.agentName ? { agentName: fields.agentName } : {}),
+      ...(fields.message ? { message: fields.message } : {}),
+      ...(fields.prompt ? { prompt: fields.prompt } : {}),
+      ...(fields.tool ? { tool: fields.tool } : {}),
+      ...(fields.model ? { model: fields.model } : {}),
+      ...(fields.sessionId ? { sessionId: fields.sessionId } : {}),
+      ...(mapped === 'agent-exit' && typeof fields.exitCode === 'number' ? { exitCode: fields.exitCode } : {})
+    },
+    'osc'
+  )
+}
+
+function parseOscPayload(raw: string, terminalId: string): void {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '?') return
+
+  let jsonPayload: Record<string, unknown> | undefined
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (parsed && typeof parsed === 'object') jsonPayload = parsed as Record<string, unknown>
+    } catch {
+      // 不是 JSON，继续按协议格式解析
+    }
+  }
+  if (jsonPayload) {
+    const str = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined)
+    const exitRaw = jsonPayload.exitCode ?? jsonPayload.exit_code
     const exitCode =
       typeof exitRaw === 'number' && Number.isFinite(exitRaw)
         ? exitRaw
         : typeof exitRaw === 'string' && /^-?\d+$/.test(exitRaw)
           ? Number(exitRaw)
           : undefined
-    applyTerminalHookEvent(terminalId, {
-      event: 'agent-exit',
-      ...(exitCode !== undefined ? { exitCode } : {}),
-      ...(str(payload.message) ? { message: str(payload.message) } : {})
+    applyOscFields(terminalId, String(jsonPayload.state ?? jsonPayload.status ?? jsonPayload.event ?? ''), {
+      agentId: str(jsonPayload.agentId) ?? str(jsonPayload.agent),
+      agentName: str(jsonPayload.agentName) ?? str(jsonPayload.agent),
+      message: str(jsonPayload.message),
+      prompt: str(jsonPayload.prompt),
+      tool: str(jsonPayload.tool),
+      model: str(jsonPayload.model),
+      sessionId: str(jsonPayload.sessionId),
+      ...(exitCode !== undefined ? { exitCode } : {})
     })
     return
   }
-  const mapped: AgentHookEventInput['event'] | undefined =
-    stateRaw === 'working' || stateRaw === 'busy' || stateRaw === 'tool'
-      ? 'working'
-      : stateRaw === 'waiting' || stateRaw === 'blocked' || stateRaw === 'ask'
-        ? 'waiting'
-        : stateRaw === 'idle' || stateRaw === 'done' || stateRaw === 'completed'
-          ? 'done'
-          : stateRaw === 'error' || stateRaw === 'failed'
-            ? 'error'
-            : undefined
-  if (!mapped) return
-  applyTerminalHookEvent(terminalId, {
-    event: mapped,
-    ...(str(payload.agentId) ? { agentId: str(payload.agentId) } : {}),
-    ...(str(payload.agentName) ? { agentName: str(payload.agentName) } : {}),
-    ...(str(payload.agent) ? { agentId: str(payload.agent), agentName: str(payload.agent) } : {}),
-    ...(str(payload.tool) ? { tool: str(payload.tool) } : {}),
-    ...(str(payload.model) ? { model: str(payload.model) } : {}),
-    ...(str(payload.message) ? { message: str(payload.message) } : {}),
-    ...(str(payload.sessionId) ? { sessionId: str(payload.sessionId) } : {}),
-    ...(str(payload.prompt) ? { prompt: str(payload.prompt) } : {})
-  })
+
+  // 协议正文：冒号分隔的 key=value（msg / title 为 base64）
+  if (trimmed.includes('=')) {
+    const pairs = new Map<string, string>()
+    for (const segment of trimmed.split(':')) {
+      const equals = segment.indexOf('=')
+      if (equals <= 0) continue
+      pairs.set(segment.slice(0, equals).trim().toLowerCase(), segment.slice(equals + 1).trim())
+    }
+    // 子记录（subagent 等）不改变根状态
+    if (pairs.has('id')) return
+    const state = pairs.get('state') ?? ''
+    const app = mapProgramStatusApp(pairs.get('app'))
+    const message = decodeOscText(pairs.get('msg'), 2048) ?? decodeOscText(pairs.get('title'), 192)
+    applyOscFields(terminalId, state, {
+      ...(app ? { agentId: app, agentName: agentDisplayName(app) } : {}),
+      ...(message ? { message } : {})
+    })
+    return
+  }
+
+  // 更早的极简格式 `state:message`
+  const [state, ...rest] = trimmed.split(':')
+  applyOscFields(terminalId, state ?? '', { message: rest.join(':') || undefined })
 }
 
-/** 扫描终端输出里的 OSC 7501 状态帧（残片跨 chunk 拼接，不破坏终端流本身） */
-export function feedTerminalOutput(terminalId: string, data: Buffer | string): void {
-  const chunk = typeof data === 'string' ? data : data.toString('latin1')
-  noteOutputActivity(terminalId)
-  const tail = OSC_TAILS.get(terminalId) ?? ''
-  if (!chunk.includes('\u001b]7501;') && !tail) return
-  const combined = tail + chunk
-  OSC_PATTERN.lastIndex = 0
+/** 扫描 OSC 7501 帧（跨 chunk 拼接），返回需要写回 PTY 的探测应答 */
+function scanProgramStatusFrames(terminalId: string, chunk: string): string | undefined {
+  const combined = (OSC_TAILS.get(terminalId) ?? '') + chunk
+  let cursor = 0
+  let reply: string | undefined
+  for (;;) {
+    const start = combined.indexOf(PROGRAM_STATUS_PREFIX, cursor)
+    if (start < 0) break
+    const bodyStart = start + PROGRAM_STATUS_PREFIX.length
+    let end = -1
+    let terminatorLength = 0
+    for (let i = bodyStart; i < combined.length; i += 1) {
+      const code = combined.charCodeAt(i)
+      if (code === 0x07) {
+        end = i
+        terminatorLength = 1
+        break
+      }
+      if (code === 0x1b) {
+        if (i + 1 >= combined.length) break
+        if (combined.charCodeAt(i + 1) === 0x5c) {
+          end = i
+          terminatorLength = 2
+          break
+        }
+      }
+    }
+    if (end < 0) {
+      OSC_TAILS.set(terminalId, combined.slice(start).slice(-MAX_OSC_TAIL))
+      return reply
+    }
+    const body = combined.slice(bodyStart, end)
+    cursor = end + terminatorLength
+    if (body.trim() === '?') {
+      reply = PROGRAM_STATUS_QUERY_REPLY
+      continue
+    }
+    parseOscPayload(body, terminalId)
+  }
+  const remainder = combined.slice(cursor)
+  const partial = remainder.lastIndexOf(PROGRAM_STATUS_PREFIX)
+  if (partial >= 0) {
+    OSC_TAILS.set(terminalId, remainder.slice(partial).slice(-MAX_OSC_TAIL))
+  } else {
+    const esc = remainder.lastIndexOf('\u001b')
+    if (esc >= 0 && remainder.length - esc < PROGRAM_STATUS_PREFIX.length) {
+      OSC_TAILS.set(terminalId, remainder.slice(esc))
+    } else {
+      OSC_TAILS.delete(terminalId)
+    }
+  }
+  return reply
+}
+
+function handleTitle(terminalId: string, rawTitle: string): void {
+  const title = rawTitle.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
+  const detected = recognizeAgentFromTitle(title)
+  if (detected) {
+    titleAgents.set(terminalId, { agentId: detected, misses: 0 })
+    observeTerminalAgent(terminalId, { agentId: detected, source: 'title' })
+    return
+  }
+  const current = titleAgents.get(terminalId)
+  if (!current) return
+  current.misses += 1
+  if (current.misses >= 2) {
+    titleAgents.delete(terminalId)
+    markTerminalAgentGone(terminalId, 'title')
+  }
+}
+
+function scanTerminalTitles(terminalId: string, chunk: string): void {
+  const combined = (TITLE_TAILS.get(terminalId) ?? '') + chunk
+  TITLE_PATTERN.lastIndex = 0
   let consumed = 0
   let match: RegExpExecArray | null
-  while ((match = OSC_PATTERN.exec(combined))) {
-    parseOscPayload(match[1] ?? '', terminalId)
-    consumed = OSC_PATTERN.lastIndex
+  while ((match = TITLE_PATTERN.exec(combined))) {
+    consumed = TITLE_PATTERN.lastIndex
+    handleTitle(terminalId, match[1] ?? '')
   }
   const remainder = combined.slice(consumed)
-  const marker = remainder.lastIndexOf('\u001b]7501;')
-  if (marker >= 0) OSC_TAILS.set(terminalId, remainder.slice(marker).slice(-2048))
-  else {
-    const esc = remainder.lastIndexOf('\u001b')
-    if (esc >= 0) OSC_TAILS.set(terminalId, remainder.slice(esc).slice(-2048))
-    else OSC_TAILS.delete(terminalId)
+  const marker = Math.max(remainder.lastIndexOf('\u001b]0;'), remainder.lastIndexOf('\u001b]2;'))
+  if (marker >= 0) {
+    TITLE_TAILS.set(terminalId, remainder.slice(marker).slice(-MAX_OSC_TAIL))
+    return
   }
+  const esc = remainder.lastIndexOf('\u001b')
+  if (esc >= 0 && remainder.length - esc < 5) TITLE_TAILS.set(terminalId, remainder.slice(esc))
+  else TITLE_TAILS.delete(terminalId)
+}
+
+/**
+ * 扫描终端输出：OSC 0/2 标题识别 agent、OSC 7501 状态协议、输出空闲兜底。
+ * 返回需要写回 PTY / SSH 流的 OSC 7501 探测应答（没有则 undefined）。
+ */
+export function feedTerminalOutput(terminalId: string, data: Buffer | string): string | undefined {
+  const chunk = typeof data === 'string' ? data : data.toString('latin1')
+  // 先按输出活跃度兜底（只在已有状态时生效），再让标题 / OSC 显式事件覆盖它
+  noteOutputActivity(terminalId)
+  scanTerminalTitles(terminalId, chunk)
+  const reply = scanProgramStatusFrames(terminalId, chunk)
+  // shell 回到提示符（OSC 133;A）说明前台程序已结束；launch/hook 身份不被它清掉
+  if (chunk.includes('\u001b]133;A')) {
+    const current = terminalAgentStatuses.get(terminalId)
+    if (current && current.active !== false) markTerminalAgentGone(terminalId, 'osc')
+  }
+  return reply
 }

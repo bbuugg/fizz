@@ -56,12 +56,16 @@ export interface OrchestrationDispatch {
   /** 当前 / 最近一轮的状态；`completed` 只代表这一轮结束，进程可能仍存活 */
   status: OrchestrationDispatchStatus
   startedAt: number
+  /** 终端来源：managed = 编排层启动；adopted = worker_adopt 接管已有终端（缺省按 managed 处理） */
+  origin?: 'managed' | 'adopted'
   /** 当前 / 最近一轮结束的时间（与进程是否退出无关） */
   endedAt?: number
   /** worker 终端进程真正退出的时间；缺省 = 进程仍存活，可继续 worker_send */
   processEndedAt?: number
   /** worker 终端进程退出码（异常退出 / 被停止时也有） */
   processExitCode?: number
+  /** adopted worker 被解除接管（worker_stop）的时间；终端进程本身不会被杀 */
+  detachedAt?: number
   result?: string
   error?: string
 }
@@ -105,4 +109,16 @@ export interface DispatchWorkerInput {
   agentId?: string
   prompt?: string
   terminalId?: string
+}
+
+/** 接管一个已经在终端里运行（通常是用户手动启动）的 CLI agent */
+export interface AdoptWorkerInput {
+  terminalId?: string
+  /** 复用已有待执行任务；不传则新建任务 */
+  taskId?: string
+  /** 复用已有 Run；不传则新建 Run（与 taskId 互斥语义：taskId 优先用其 run） */
+  runId?: string
+  title?: string
+  prompt?: string
+  agentId?: string
 }

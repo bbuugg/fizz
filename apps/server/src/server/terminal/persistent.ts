@@ -322,6 +322,20 @@ export class TerminalSessions {
     for (const session of this.sessions.values()) if (session.conversationId === id) session.kill()
   }
 
+  /** 查一条保活终端的归属与会话信息（worker_adopt 校验用） */
+  info(id: string): { tab: ConversationTerminal; conversationId: string; workspaceId: string } | undefined {
+    const session = this.sessions.get(id)
+    if (!session) return undefined
+    return { tab: session.tab, conversationId: session.conversationId, workspaceId: session.workspaceId }
+  }
+
+  /** 以只读观察者身份接入一条已存在的终端（编排接管手动启动的 agent，不创建新进程） */
+  observe(id: string, peer: Peer): Attachment | null {
+    const session = this.sessions.get(id)
+    if (!session) return null
+    return session.attach(peer, true)
+  }
+
   /** 直接往某条保活终端里写输入（编排 / 运行时消息注入） */
   write(id: string, data: string | Uint8Array): boolean {
     const session = this.sessions.get(id)

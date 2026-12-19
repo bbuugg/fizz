@@ -350,7 +350,7 @@ describe('compactContext 流式输出与失败降级', () => {
         { role: 'assistant', content: '早期回复' },
         { role: 'user', content: '最新任务' },
         { role: 'assistant', content: '工具过程' },
-        { role: 'user', content: '[System notice: step budget] Several steps remain.' }
+        { role: 'user', content: '[System notice: step context] Several steps remain.' }
       ],
       userMessageIds: ['u1', 'u2'],
       maxTailTokens: Number.MAX_SAFE_INTEGER,

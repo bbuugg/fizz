@@ -17,6 +17,7 @@ vi.mock('../state', () => ({
     resolveModelConfig: () => mock.model,
     getSubagentSettings: () => ({ enabled: [] }),
     getHistoryMcp: () => ({ builtin: false, acp: false }),
+    getPrefs: () => ({ 'fizz.web.subagentIdleTimeout': 120 }),
     markConversationUnseen: vi.fn(),
     mutateConversationQueue: vi.fn(),
   }, emitServerEvent: vi.fn(), markDirty: vi.fn(),

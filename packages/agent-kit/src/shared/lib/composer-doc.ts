@@ -405,16 +405,13 @@ export function plainTextOfComposer(text: string): string {
     return text
   }
   return splitPasteBlocks(text)
-    .flatMap((segment) => {
-      const value = segment.type === 'paste' ? segment.text : plainTextOutsidePaste(segment.text)
-      return value === null ? [] : [value]
-    })
+    .map((segment) => (segment.type === 'paste' ? segment.text : plainTextOutsidePaste(segment.text)))
     .join('\n')
 }
 
-/** 只处理非粘贴块的正文；不能对原文片段调用。 */
-function plainTextOutsidePaste(text: string): string | null {
-  if (!text) return null
+/** 只处理非粘贴块的正文；不能对原文片段调用。空片段保留空串，块之间的真实空行才不丢。 */
+function plainTextOutsidePaste(text: string): string {
+  if (!text) return ''
   return text.replace(LINK_RUN, (whole: string, label: string, url: string) => {
     const path = mentionPathOfLink(label, url)
     if (path) return `@${path}`

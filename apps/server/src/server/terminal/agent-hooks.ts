@@ -12,7 +12,8 @@
  * 见 `agent-status.ts`），所以这些文件是全局静态的，放在 `<数据目录>/agent-hooks/` 下。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { resolveDataDir } from '@fizz/workspace'
 
 const HOOK_DIR = 'agent-hooks'
@@ -23,7 +24,7 @@ const POSIX_LAUNCHER_FILE = 'fizz-agent-hook.sh'
 
 /** 当前自动接入了完成 hook 的 CLI agent（没有的仍走输出空闲兜底） */
 export function hasCliAgentCompletionHook(agentId: string): boolean {
-  return agentId === 'claude' || agentId === 'codex'
+  return agentId === 'claude' || agentId === 'codex' || agentId === 'codebuddy'
 }
 
 /** 独立运行的 hook 回调脚本：读环境变量里的 URL / token，向终端状态接口上报事件 */
@@ -91,17 +92,26 @@ async function post(payload) {
 
 async function main() {
   if (!mode) return
-  if (mode === 'claude-prompt') {
-    await post({ event: 'working' })
+  // hook 被手动在终端里启动的 agent 继承调用，也从 mode 就能知道是哪个 agent
+  const agentId = mode.startsWith('claude')
+    ? 'claude'
+    : mode.startsWith('codebuddy')
+      ? 'codebuddy'
+      : mode === 'codex'
+        ? 'codex'
+        : undefined
+  const withAgent = (payload) => (agentId ? { ...payload, agentId } : payload)
+  if (mode === 'claude-prompt' || mode === 'codebuddy-prompt') {
+    await post(withAgent({ event: 'working' }))
     return
   }
-  if (mode === 'claude-stop') {
+  if (mode === 'claude-stop' || mode === 'codebuddy-stop') {
     const payload = parseJson(await readStdin(200)) || {}
     let message = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.trim() : ''
     if (!message && typeof payload.transcript_path === 'string') {
       message = lastAssistantFromTranscript(payload.transcript_path) || ''
     }
-    await post({ event: 'done', ...(message ? { message } : {}) })
+    await post(withAgent({ event: 'done', ...(message ? { message } : {}) }))
     return
   }
   if (mode === 'codex') {
@@ -109,19 +119,19 @@ async function main() {
     const payload = parseJson(raw)
     const type = String((payload && (payload.type || payload.event)) || '').toLowerCase()
     if (type && /(approval|permission|request|waiting)/.test(type)) {
-      await post({ event: 'waiting' })
+      await post(withAgent({ event: 'waiting' }))
       return
     }
     if (type && /(start|working|tool|exec|begin)/.test(type)) {
-      await post({ event: 'working' })
+      await post(withAgent({ event: 'working' }))
       return
     }
     const messageRaw = payload && (payload['last-assistant-message'] || payload.last_assistant_message)
     const message = typeof messageRaw === 'string' ? messageRaw.trim() : ''
-    await post({ event: 'done', ...(message ? { message } : {}) })
+    await post(withAgent({ event: 'done', ...(message ? { message } : {}) }))
     return
   }
-  await post({ event: mode })
+  await post(withAgent({ event: mode }))
 }
 
 await main()
@@ -191,6 +201,10 @@ export interface CliAgentHookOptions {
   dataDir?: string
   execPath?: string
   platform?: NodeJS.Platform
+  /** 测试用：覆盖全局 Claude 配置路径（默认 `~/.claude/settings.json`） */
+  claudeSettingsPath?: string
+  /** 测试用：覆盖全局 CodeBuddy 配置路径（默认 `~/.codebuddy/settings.json`） */
+  codebuddySettingsPath?: string
 }
 
 export interface CliAgentArgv {
@@ -198,16 +212,13 @@ export interface CliAgentArgv {
   args: string[]
 }
 
-/**
- * 按 agent 类型给启动参数接上完成 hook。不支持的 agent 原样返回；
- * 文件写入失败也返回原参数（hook 装不上不该让终端起不来）。
- */
-export function withCliAgentHooks(
-  agentId: string,
-  argv: CliAgentArgv,
-  options: CliAgentHookOptions = {}
-): CliAgentArgv {
-  if (!hasCliAgentCompletionHook(agentId)) return argv
+/** 写入静态 hook 脚本与启动器，返回调用它们所需的路径 */
+function prepareHookRuntime(options: CliAgentHookOptions): {
+  dir: string
+  scriptPath: string
+  launcherPath: string
+  win: boolean
+} {
   const dataDir = options.dataDir ?? resolveDataDir()
   const execPath = options.execPath ?? process.execPath
   const platform = options.platform ?? process.platform
@@ -222,10 +233,103 @@ export function withCliAgentHooks(
     win ? windowsLauncher(execPath, scriptPath) : posixLauncher(execPath, scriptPath),
     win ? undefined : 0o755
   )
+  return { dir, scriptPath, launcherPath, win }
+}
+
+function claudeLauncherCommand(launcherPath: string, win: boolean): string {
+  return win
+    ? `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${launcherPath}"`
+    : shellSingleQuote(launcherPath)
+}
+
+/**
+ * 把完成 hook 装进用户级 agent 配置（Claude / CodeBuddy 同构），
+ * 这样在任意终端里手动敲 `claude` / `codebuddy` 也会把状态报给 Fizz。
+ *
+ * 只追加带本机 launcher 路径的条目（幂等），保留用户已有 hooks；配置文件解析失败或
+ * 运行时环境没有 FIZZ_TERMINAL_ID / FIZZ_AGENT_HOOK_URL 时脚本自己什么都不做。
+ */
+function installGlobalAgentHook(
+  target: { settingsPath: string; promptMode: string; stopMode: string },
+  options: CliAgentHookOptions
+): void {
+  let launcherPath: string
+  let win: boolean
+  try {
+    const runtime = prepareHookRuntime(options)
+    launcherPath = runtime.launcherPath
+    win = runtime.win
+  } catch {
+    return
+  }
+  const settingsPath = target.settingsPath
+  let config: Record<string, unknown> = {}
+  if (existsSync(settingsPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(settingsPath, 'utf8')) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      config = parsed as Record<string, unknown>
+    } catch {
+      // 用户配置不是合法 JSON：不碰它
+      return
+    }
+  }
+  const hooks = config.hooks && typeof config.hooks === 'object' && !Array.isArray(config.hooks)
+    ? (config.hooks as Record<string, unknown>)
+    : {}
+  const launcherCommand = claudeLauncherCommand(launcherPath, win)
+  // JSON 序列化后 Windows 路径里的反斜杠会变成 `\\`，用转义后的形式做幂等标记
+  const launcherMarker = JSON.stringify(launcherPath).slice(1, -1)
+  let changed = false
+  for (const [eventName, mode] of [
+    ['UserPromptSubmit', target.promptMode],
+    ['Stop', target.stopMode]
+  ] as const) {
+    const list = Array.isArray(hooks[eventName]) ? [...(hooks[eventName] as unknown[])] : []
+    const exists = list.some((entry) => JSON.stringify(entry).includes(launcherMarker))
+    if (!exists) {
+      list.push({ hooks: [{ type: 'command', command: `${launcherCommand} ${mode}` }] })
+      changed = true
+    }
+    hooks[eventName] = list
+  }
+  if (!changed) return
+  config.hooks = hooks
+  try {
+    mkdirSync(dirname(settingsPath), { recursive: true })
+    writeIfChanged(settingsPath, `${JSON.stringify(config, null, 2)}\n`)
+  } catch {
+    // 写用户配置失败：不影响终端本身
+  }
+}
+
+/** Claude Code 全局配置（`~/.claude/settings.json` 或 `CLAUDE_CONFIG_DIR`） */
+export function installGlobalClaudeHook(options: CliAgentHookOptions = {}): void {
+  const configDir = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), '.claude')
+  const settingsPath = options.claudeSettingsPath ?? join(configDir, 'settings.json')
+  installGlobalAgentHook({ settingsPath, promptMode: 'claude-prompt', stopMode: 'claude-stop' }, options)
+}
+
+/** CodeBuddy 与 Claude Code 同构的全局 hook 配置（`~/.codebuddy/settings.json` 或 `CODEBUDDY_CONFIG_DIR`） */
+export function installGlobalCodeBuddyHook(options: CliAgentHookOptions = {}): void {
+  const configDir = process.env.CODEBUDDY_CONFIG_DIR?.trim() || join(homedir(), '.codebuddy')
+  const settingsPath = options.codebuddySettingsPath ?? join(configDir, 'settings.json')
+  installGlobalAgentHook({ settingsPath, promptMode: 'codebuddy-prompt', stopMode: 'codebuddy-stop' }, options)
+}
+
+/**
+ * 按 agent 类型给启动参数接上完成 hook。不支持的 agent 原样返回；
+ * 文件写入失败也返回原参数（hook 装不上不该让终端起不来）。
+ */
+export function withCliAgentHooks(
+  agentId: string,
+  argv: CliAgentArgv,
+  options: CliAgentHookOptions = {}
+): CliAgentArgv {
+  if (!hasCliAgentCompletionHook(agentId)) return argv
+  const { dir, launcherPath, win } = prepareHookRuntime(options)
   if (agentId === 'claude') {
-    const launcherCommand = win
-      ? `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${launcherPath}"`
-      : shellSingleQuote(launcherPath)
+    const launcherCommand = claudeLauncherCommand(launcherPath, win)
     const settingsPath = join(dir, CLAUDE_SETTINGS_FILE)
     const settings = {
       hooks: {
@@ -239,6 +343,11 @@ export function withCliAgentHooks(
     }
     writeIfChanged(settingsPath, `${JSON.stringify(settings, null, 2)}\n`)
     return { command: argv.command, args: ['--settings', settingsPath, ...argv.args] }
+  }
+  if (agentId === 'codebuddy') {
+    // 不猜 `--settings` 参数，直接复用用户级配置（脚本本身按 FIZZ_* 环境变量门控，Fizz 外不生效）
+    installGlobalCodeBuddyHook(options)
+    return argv
   }
   // codex：notify 覆盖本次进程的配置（不改用户全局 ~/.codex/config.toml）
   const launcherArgv = win

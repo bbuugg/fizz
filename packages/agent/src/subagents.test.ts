@@ -447,7 +447,7 @@ function delegate(
 
 /** 领结论 */
 function wait(built: Built, taskId = 'parent-1') {
-  return (built.tools.task_wait as WaitTool).execute({ taskId })
+  return (built.tools.task_wait as WaitTool).execute({ taskIds: [taskId] })
 }
 
 /** 批量领取（不传 taskIds = 领取所有未领取的） */

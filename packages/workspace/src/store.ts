@@ -736,11 +736,13 @@ export class JsonStore {
           merged.set(conversation.id, conversation)
           continue
         }
-        const claimed: AgentConversation = { ...conversation, workspaceId: workspace.id }
-        merged.set(claimed.id, claimed)
+        // 就地改 workspaceId：不要展开 conversation，懒加载的 messages getter 一旦被读到
+        // 就会为此把整段历史从磁盘读出来（大历史拖慢启动，旧目录缺 messages.json 还会炸）
+        conversation.workspaceId = workspace.id
+        merged.set(conversation.id, conversation)
         // 立刻回写磁盘：只在内存里改的话，下次启动还得再认领一遍，别处按会话找目录
         // 也仍会拿到旧归属
-        await rewriteConversationData(root, claimed).catch((err) =>
+        await rewriteConversationData(root, conversation).catch((err) =>
           console.error('[conversation] 认领写盘失败：', err)
         )
       }

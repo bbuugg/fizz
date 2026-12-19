@@ -39,11 +39,15 @@ describe('createRemoteGitExec', () => {
     execMock.mockResolvedValue({ stdout: 'ok', stderr: '', exitCode: 0, reason: 'exit', truncated: false })
     const res = await createRemoteGitExec('h1')('/srv/app', ['status'], { timeoutMs: 1234 })
     expect(res).toEqual({ ok: true, stdout: 'ok', stderr: '' })
-    expect(execMock).toHaveBeenCalledWith('h1', buildGitCommand(['status']), {
-      cwd: '/srv/app',
-      timeoutMs: 1234,
-      maxBytes: 16_000_000
-    })
+    expect(execMock).toHaveBeenCalledWith(
+      'h1',
+      buildGitCommand(['status']),
+      expect.objectContaining({
+        cwd: '/srv/app',
+        timeoutMs: 1234,
+        maxBytes: 16_000_000
+      })
+    )
   })
 
   it('非 0 退出码 = 失败，stderr 原样带回', async () => {

@@ -235,7 +235,8 @@ describe('openConversation：切回新对话内容标签', () => {
       chatTarget: null,
       mcpServerIds: [],
       browserSettings: null,
-      reasoningEffort: null
+      reasoningEffort: null,
+      collaborationEnabled: null
     })
     expect(state.draftAcp).toBeNull()
   })

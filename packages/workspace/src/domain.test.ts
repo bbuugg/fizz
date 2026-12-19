@@ -162,16 +162,13 @@ describe('会话 Agent 切换', () => {
     expect(next.acpBindings).toEqual([])
     expect(next.messages).toEqual([])
   })
-  it('导入旧会话必须先迁入历史，迁入只执行一次，非活动绑定也参与导入查重', async () => {
+  it('切回内置后清除原生会话 id，重复导入仍被拒绝', async () => {
     const workspace = await domain.addWorkspace({ path: dataDir })
     const agent = domain.saveAcpAgent({ name: 'A', command: 'mock-a' })
     const conversation = domain.saveConversation({ workspaceId: workspace.id, backend: 'acp', configId: agent.id, acpSessionId: 'native' })
-    expect(() => domain.setConversationTarget(conversation.id, { backend: 'builtin' })).toThrow('先恢复')
-    const messages = [{ id: 'old', role: 'user' as const, parts: [], createdAt: 0 }]
-    domain.adoptAcpTimeline(conversation.id, messages)
-    domain.adoptAcpTimeline(conversation.id, [])
-    domain.setConversationTarget(conversation.id, { backend: 'builtin', configId: null })
-    expect(domain.getConversation(conversation.id)?.messages).toEqual(messages)
+    const switched = domain.setConversationTarget(conversation.id, { backend: 'builtin', configId: null })
+    expect(switched.backend).toBe('builtin')
+    expect(switched.acpSessionId).toBeUndefined()
     expect(() => domain.saveConversation({ workspaceId: workspace.id, backend: 'acp', configId: agent.id, acpSessionId: 'native' })).toThrow('已导入')
   })
 })

@@ -93,7 +93,11 @@ describe('并排视图折行按钮', () => {
     )
     const buttons = Array.from(html.matchAll(/<button\b[^>]*>/g), ([button]) => button)
     expect(buttons.length).toBeGreaterThan(0)
-    for (const button of buttons) expect(button).toContain('size-7!')
+    const segmented = buttons.filter((button) => /aria-label="(?:统一视图|并排视图)"/.test(button))
+    const actions = buttons.filter((button) => !segmented.includes(button))
+    expect(actions.length).toBeGreaterThan(0)
+    for (const button of actions) expect(button).toContain('size-7!')
+    for (const button of segmented) expect(button).toContain('size-6!')
     expect(html).toContain('size-4')
   })
 
