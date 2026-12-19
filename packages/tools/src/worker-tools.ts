@@ -11,6 +11,8 @@ export const ORCHESTRATION_HINT = [
   'You have terminal CLI agent orchestration tools (worker_*) in this conversation.',
   '- Workers are long-lived interactive sessions: after a worker finishes a round, default to continuing the same worker with `worker_send` for the next step or follow-up work; only start a new worker when the user explicitly asks for a new/additional agent, a different agent type is needed, or the existing worker process has ended.',
   '- After a worker finishes, call `worker_wait` again for the remaining running ids. If you are not waiting when a worker finishes, a new coordinator turn starts automatically with a `[worker 通知]` message.',
+  '- `terminalAgents` in `worker_list` is LIVE state: the user can open/close terminals and launch CLI agents by hand at any time. Whenever the user asks about running terminal agents or asks you to assign work to them, call `worker_list` again in the CURRENT turn — never answer from or reuse a `worker_list` result from an earlier turn (an empty list back then does not mean it is empty now).',
+  '- Before starting new workers with `worker_start`, call `worker_list` in the current turn and check `terminalAgents`: if the user already has CLI agents running in terminals of this conversation (including manually launched ones), adopt them with `worker_adopt` instead of spawning duplicate workers of the same agent type.',
   'Use these tools proactively when the user asks to delegate work to terminal CLI agents or run multiple agents in parallel.'
 ].join('\n')
 
@@ -50,6 +52,8 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       description:
         'Start a NEW CLI agent worker in a managed terminal for an orchestration task. ' +
         'Use this to delegate a well-scoped subtask to another terminal agent (Claude Code, Codex, etc). ' +
+        'Before calling this, call worker_list in the current turn: if the user already has terminal CLI agents running in this conversation ' +
+        '(see terminalAgents, including manually launched ones), adopt them with worker_adopt instead of starting duplicates. ' +
         'Returns the task id and dispatch id; use worker_wait to collect its result. ' +
         'Do NOT call this for follow-up steps when an existing worker is still alive (completed round with no processEndedAt) — ' +
         'continue that worker with worker_send instead, unless the user explicitly asked for a new/another agent.',
@@ -65,14 +69,18 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
     worker_list: tool({
       description:
         'List orchestration runs, tasks, dispatches, messages, and terminalAgents ' +
-        '(running CLI agents in this conversation that are not managed yet, including manually launched ones).',
+        '(running CLI agents in this conversation that are not managed yet, including manually launched ones). ' +
+        'terminalAgents is a LIVE snapshot: terminals can be opened/closed and CLI agents launched by hand at any time, ' +
+        'so call this tool again in the current turn before answering about running agents or before worker_start / worker_adopt — ' +
+        'never rely on an earlier worker_list result in the conversation.',
       inputSchema: z.object({}),
       execute: async () => stringify(await callbacks.list())
     }),
     worker_adopt: tool({
       description:
         'Attach an already-running terminal CLI agent (usually manually launched; see terminalAgents in worker_list) ' +
-        'to an orchestration task as a worker. Does not restart the terminal or send a prompt; use worker_send next.',
+        'to an orchestration task as a worker. Does not restart the terminal or send a prompt; use worker_send next. ' +
+        'Call worker_list in the current turn first to get the fresh terminalAgents list.',
       inputSchema: z.object({
         terminalId: z
           .string()

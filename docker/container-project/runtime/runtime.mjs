@@ -8127,6 +8127,8 @@ function recordLookup(usage, action, result, characters) {
 	"- `worker_dispatch`: dispatch a pending task after its dependencies complete.",
 	"- `worker_wait`: wait until ANY target worker finishes its current round; pass `dispatchIds` / `taskIds`, or omit targets to wait for any running worker in this conversation. Returns the finished dispatch, settled targets, still-running ids and messages.",
 	"- After handling a finished worker, call `worker_wait` again for the remaining running ids (or omit targets). If the coordinator is not waiting when a worker finishes, a new coordinator turn is started automatically with a `[worker 通知]` message.",
+	"- `terminalAgents` in `worker_list` is LIVE state: the user can open/close terminals and launch CLI agents by hand at any time. Whenever the user asks about running terminal agents or asks you to assign work to them, call `worker_list` again in the CURRENT turn — never answer from or reuse a `worker_list` result from an earlier turn (an empty list back then does not mean it is empty now).",
+	"- Before starting new workers with `worker_start`, call `worker_list` in the current turn and check `terminalAgents`: if the user already has CLI agents running in terminals of this conversation (including manually launched ones), adopt them with `worker_adopt` instead of spawning duplicate workers of the same agent type.",
 	"- `worker_send`: send follow-up text to a running worker, or continue a completed worker while its terminal process is still alive (reopens the dispatch for another round).",
 	"- `worker_stop`: cancel a worker.",
 	"- `worker_list`: inspect runs, tasks, dispatches and messages.",
