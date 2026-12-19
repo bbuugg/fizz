@@ -615,6 +615,60 @@ describe('orchestration · worker 结果取渲染后的屏幕文本', () => {
   })
 })
 
+describe('orchestration · worker_list 有界摘要', () => {
+  it('截断长 prompt/result、限制历史消息数量，并保留 counts/omitted', async () => {
+    const run = createOrchestrationRun({ conversationId: 'conv', workspaceId: 'ws', title: 'big' })
+    const task = createOrchestrationTask({ runId: run.id, title: 'task', prompt: 'p'.repeat(5000) })
+    const storedTask = mock.data.orchestrationTasks.find((item) => item.id === task.id)!
+    storedTask.result = `prefix-${'r'.repeat(5000)}`
+    mock.data.orchestrationDispatches.push({
+      id: 'disp-summary',
+      runId: run.id,
+      taskId: task.id,
+      terminalId: 'term-summary',
+      agentId: 'claude',
+      status: 'completed',
+      startedAt: Date.now(),
+      result: `dispatch-${'r'.repeat(5000)}`
+    })
+    for (let i = 0; i < 80; i += 1) {
+      mock.data.orchestrationMessages.push({
+        id: `msg-${i}`,
+        runId: run.id,
+        taskId: task.id,
+        dispatchId: 'disp-summary',
+        from: 'worker',
+        kind: 'worker_done',
+        content: `${i}:${'x'.repeat(2000)}`,
+        createdAt: i
+      })
+    }
+
+    const callbacks = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    const listed = (await callbacks.list()) as {
+      tasks: Array<Record<string, unknown>>
+      dispatches: Array<Record<string, unknown>>
+      messages: Array<Record<string, unknown>>
+      counts: Record<string, number>
+      omitted: Record<string, number>
+    }
+
+    expect(listed.tasks[0]).not.toHaveProperty('prompt')
+    expect(String(listed.tasks[0]?.promptPreview)).toMatch(/…$/)
+    expect(String(listed.tasks[0]?.resultPreview)).toMatch(/^prefix-/)
+    expect(String(listed.tasks[0]?.resultPreview)).toMatch(/…$/)
+    expect(listed.dispatches[0]).not.toHaveProperty('result')
+    expect(String(listed.dispatches[0]?.resultPreview)).toMatch(/^dispatch-/)
+    expect(listed.messages).toHaveLength(20)
+    expect(String(listed.messages.at(-1)?.contentPreview)).toMatch(/^79:/)
+    expect(String(listed.messages.at(-1)?.contentPreview).length).toBeLessThanOrEqual(241)
+    expect(listed.counts.tasks).toBe(1)
+    expect(listed.counts.messages).toBe(80)
+    expect(listed.omitted.messages).toBe(60)
+    expect(JSON.stringify(listed).length).toBeLessThan(30_000)
+  })
+})
+
 describe('orchestration · 接管手动启动的终端 agent（worker_adopt）', () => {
   const terminalInfo = {
     tab: { id: 'term-manual', cwd: '/ws', shellId: 'bash' },
