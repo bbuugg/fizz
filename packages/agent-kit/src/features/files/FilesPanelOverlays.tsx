@@ -10,8 +10,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@fizz/ui/sheet'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { ActionDrawer, ActionDrawerContent, ActionDrawerItem } from '@fizz/ui/action-drawer'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentFsEntry } from '@fizz/contracts/agent-api'
 import type { Clipboard, MenuAction, NameDialogText } from '@fizz/agent-kit/features/files/files-panel-types'
@@ -79,36 +78,26 @@ export function FilesPanelOverlays({
 
   return (
     <>
-      <Sheet open={mobileMenuEntry !== null} onOpenChange={(open) => !open && onCloseMobileMenu()}>
-        <SheetContent side="bottom" finalFocus={mobileMenuFinalFocus}>
-          <SheetHeader>
-            <SheetTitle className="text-left">
-              {mobileMenuEntry?.name}
-              <span className="ml-2 text-xs text-muted-foreground">
-                {mobileMenuEntry?.type === 'dir' ? t('文件夹') : t('文件')}
-              </span>
-            </SheetTitle>
-          </SheetHeader>
-          <div className="flex flex-col gap-1 pb-2">
-            {mobileMenuEntry && menuActionsOf(mobileMenuEntry).map((action) => (
-              <button
-                key={action.label}
-                type="button"
-                disabled={action.disabled}
-                className={cn(
-                  'flex items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent',
-                  'disabled:pointer-events-none disabled:opacity-50',
-                  action.danger && 'text-destructive hover:bg-destructive/10'
-                )}
-                onClick={action.run}
-              >
-                {action.icon}
-                {action.label}
-              </button>
-            ))}
-          </div>
-        </SheetContent>
-      </Sheet>
+      <ActionDrawer
+        title={mobileMenuEntry ? `${mobileMenuEntry.name} · ${mobileMenuEntry.type === 'dir' ? t('文件夹') : t('文件')}` : ''}
+        cancelLabel={t('取消')}
+        open={mobileMenuEntry !== null}
+        onOpenChange={(open) => !open && onCloseMobileMenu()}
+      >
+        <ActionDrawerContent finalFocus={mobileMenuFinalFocus}>
+          {mobileMenuEntry && menuActionsOf(mobileMenuEntry).map((action) => (
+            <ActionDrawerItem
+              key={action.label}
+              disabled={action.disabled}
+              variant={action.danger ? 'destructive' : undefined}
+              onSelect={action.run}
+            >
+              {action.icon}
+              <span>{action.label}</span>
+            </ActionDrawerItem>
+          ))}
+        </ActionDrawerContent>
+      </ActionDrawer>
 
       <Dialog open={uploadConflict !== null} onOpenChange={(open) => !open && onCloseUploadConflict()}>
         <DialogContent>

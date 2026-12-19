@@ -558,7 +558,7 @@ export function FilesPanel({
   /** Shift 范围选的锚点（上一次非 shift 点击的条目路径） */
   const anchorPathRef = useRef<string | null>(null)
 
-  // ---- 手机菜单（Sheet）----
+  // ---- 手机菜单（底部动作抽屉）----
   const [mobileMenuEntry, setMobileMenuEntry] = useState<AgentFsEntry | null>(null)
 
   // ---- 删除确认弹窗（支持多选，空数组 = 关着）----
@@ -2122,7 +2122,7 @@ export function FilesPanel({
     ]
   }
 
-  /** 桌面右键菜单项（手机端用 Sheet 渲染同一份 `menuActionsOf`，见文件末尾） */
+  /** 桌面右键菜单项（手机端用底部动作抽屉渲染同一份 `menuActionsOf`，见文件末尾） */
   const contextMenuItems = (entry: AgentFsEntry): ReactNode => (
     <>
       {menuActionsOf(entry).map((a) => (
@@ -2531,7 +2531,7 @@ export function FilesPanel({
 
   /**
    * 文件树列表本体。桌面端外面还套一层「空白处右键菜单」（见 `blankMenuItems`），手机端裸着
-   * —— 手机上长按行已经有 Sheet，再给空白处挂一层 ContextMenu 会和它抢长按手势。
+   * —— 手机上长按行已经有底部动作抽屉，再给空白处挂一层 ContextMenu 会和它抢长按手势。
    */
   const treeList = (
     <AutoHideScrollbar

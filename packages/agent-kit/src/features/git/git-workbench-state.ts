@@ -8,6 +8,18 @@ export type GitPreviewTarget =
 export function gitPreviewKey(target: GitPreviewTarget): string {
   return JSON.stringify(target)
 }
+/**
+ * 「提交历史」标题栏搜索按钮的下一帧状态。
+ *
+ * 搜索栏挂在「分区展开」容器里（折叠时是 `hidden`），所以分区折叠时只把
+ * `searchOpen` 置真没用 —— 栏还是看不见。这里按「搜索栏实际可见」判断这一下
+ * 是收起还是展开：折叠状态下点搜索，先把分区展开再显示搜索栏。
+ */
+export function nextGitHistorySearchToggle(open: boolean, searchOpen: boolean): { open: boolean; searchOpen: boolean } {
+  if (open && searchOpen) return { open, searchOpen: false }
+  return { open: true, searchOpen: true }
+}
+
 export function reconcileGitPreview(target: GitPreviewTarget | null, changes: GitChange[]): GitPreviewTarget | null {
   if (!target || target.kind !== 'local') return target
   const candidates = changes.filter(change => target.staged ? change.index !== '.' && change.index !== '?' : change.worktree !== '.')

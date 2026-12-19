@@ -13,12 +13,29 @@ const ActionDrawerContext = React.createContext({
   cancelLabel: '',
 })
 
-export function ActionDrawer({ title, cancelLabel, children }: {
+export function ActionDrawer({ title, cancelLabel, children, open: controlledOpen, onOpenChange }: {
   title: string
   cancelLabel: string
   children: React.ReactNode
+  /** 受控开关（文件树的「更多操作」按钮与长按共用一个抽屉）；不传则自持 */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = React.useState(false)
+  const [internalOpen, setInternalOpen] = React.useState(false)
+  const open = controlledOpen ?? internalOpen
+  const openRef = React.useRef(open)
+  openRef.current = open
+  const controlledRef = React.useRef(controlledOpen !== undefined)
+  controlledRef.current = controlledOpen !== undefined
+  const onOpenChangeRef = React.useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const setOpen = React.useCallback((next: boolean) => {
+    if (!controlledRef.current) setInternalOpen(next)
+    if (openRef.current !== next) {
+      openRef.current = next
+      onOpenChangeRef.current?.(next)
+    }
+  }, [])
   return (
     <ActionDrawerContext.Provider value={{ open, setOpen, title, cancelLabel }}>
       <Drawer open={open} onOpenChange={setOpen}>
@@ -67,26 +84,42 @@ export function ActionDrawerTrigger({ asChild, children, className, ...props }:
   })
 }
 
-export function ActionDrawerContent({ children }: { children: React.ReactNode; className?: string }) {
+export function ActionDrawerContent({
+  children,
+  finalFocus = false,
+}: {
+  children: React.ReactNode
+  className?: string
+  finalFocus?: React.ComponentProps<typeof DrawerContent>['finalFocus']
+}) {
   const { title } = React.useContext(ActionDrawerContext)
   return (
     <DrawerContent
       aria-describedby={undefined}
       className="max-h-[80dvh]"
       // 后续动作可能立刻聚焦行内改名框 / 打开确认框，别把焦点抢回原行。
-      finalFocus={false}
+      finalFocus={finalFocus}
       onClick={(event) => event.stopPropagation()}
     >
-      <DrawerHeader><DrawerTitle className="truncate">{title}</DrawerTitle></DrawerHeader>
+      {title ? (
+        <DrawerHeader><DrawerTitle className="truncate">{title}</DrawerTitle></DrawerHeader>
+      ) : (
+        <DrawerTitle className="sr-only">操作</DrawerTitle>
+      )}
       {/* 底部不再放「取消」按钮：下拉 / 点遮罩 / 返回键都能收，列表直接到底 */}
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">{children}</div>
+      <div className={cn('min-h-0 overflow-y-auto overscroll-contain px-4 pb-4', !title && 'pt-2')}>
+        {children}
+      </div>
     </DrawerContent>
   )
 }
 
-export function ActionDrawerItem({ onSelect, variant, className, ...props }:
+export const ACTION_DRAWER_ITEM_CLASS =
+  'flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0'
+
+export function ActionDrawerItem({ onSelect, onClick, variant, className, ...props }:
   Omit<React.ComponentProps<'button'>, 'onSelect'> & {
-    onSelect?: () => void
+    onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void
     variant?: 'default' | 'destructive'
   }) {
   const { setOpen } = React.useContext(ActionDrawerContext)
@@ -95,13 +128,14 @@ export function ActionDrawerItem({ onSelect, variant, className, ...props }:
       {...props}
       type="button"
       className={cn(
-        'flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0',
+        ACTION_DRAWER_ITEM_CLASS,
         variant === 'destructive' && 'text-destructive hover:bg-destructive/10',
         className,
       )}
-      onClick={() => {
+      onClick={(event) => {
         setOpen(false)
-        onSelect?.()
+        onClick?.(event)
+        onSelect?.(event)
       }}
     />
   )
