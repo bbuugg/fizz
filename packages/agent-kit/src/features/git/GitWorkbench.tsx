@@ -41,6 +41,8 @@ export interface GitChangesSlot {
   onBusyChange: (busy: boolean, label?: string | null) => void
   /** 顶部栏拉取 / 推送 / 管理远端复用本地更改面板的实现（判据、多远端选择、忙碌态与提示共用一套） */
   registerTransfer: (handlers: { pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined) => void
+  /** 本地更改面板的写操作（拉取 / 提交 / 重置…）完成后通知外层刷新提交历史、分支与预览 */
+  onHistoryRefresh: () => void
   selected: GitPreviewTarget | null
   reloadNonce: number
 }
@@ -85,6 +87,8 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   const [compareView, setCompareView] = useState<{ ref: string; label: string; nonce: number }>()
   const [mainline, setMainline] = useState('1')
   const [revision, setRevision] = useState(0)
+  /** 本地更改面板完成写操作后递增：只刷新历史 / 分支 / 预览，不再反向触发更改面板二次刷新 */
+  const [historyRevision, setHistoryRevision] = useState(0)
   const [previewRevision, setPreviewRevision] = useState(0)
   const [busy, setBusy] = useState(false)
   const [changesRefreshing, setChangesRefreshing] = useState(false)
@@ -97,6 +101,8 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   const scope = `git-navigation:${tabKey ?? workspaceId}:${repo ?? '.'}`
   const width = usePanelWidth(scope) ?? 300
   const refreshed = reloadNonce + revision
+  const contentRefreshed = refreshed + historyRevision
+  const refreshHistory = useCallback(() => setHistoryRevision(value => value + 1), [])
   const selected = targets[page] ?? null
   /** 当前预览目标属于哪个分区：只用来在右侧展示对应来源的详情 / diff 与上一个 / 下一个导航 */
   const select = useCallback((target: GitPreviewTarget, files?: GitPreviewTarget[]) => {
@@ -204,7 +210,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
       }
     }).catch(error => { if (!disposed) toast.error(String(error)) })
     return () => { disposed = true }
-  }, [apiReady, workspaceId, repo, visible, refreshed, status])
+  }, [apiReady, workspaceId, repo, visible, contentRefreshed, status])
 
   async function run(action: GitActionInput) {
     if (busy || !api) return
@@ -245,10 +251,10 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   if (!api) return null
   // 历史 / 贮藏不再是独立标签页，而是跟在「更改」下面的分区（与变更列表共用同一个滚动列）
   const sections = <>
-    <GitHistorySection api={api} workspaceId={workspaceId} repo={repo} visible={visible} refreshed={refreshed} busy={busy} branches={branches} execute={confirm} selectedCommit={page === 'history' ? historyView?.commit : undefined} mainline={mainline} onSelectCommit={selectCommit} onCompareHead={compareCommitWithHead} />
+    <GitHistorySection api={api} workspaceId={workspaceId} repo={repo} visible={visible} refreshed={contentRefreshed} busy={busy} branches={branches} execute={confirm} selectedCommit={page === 'history' ? historyView?.commit : undefined} mainline={mainline} onSelectCommit={selectCommit} onCompareHead={compareCommitWithHead} />
     <GitStashesSection status={status} execute={confirm} busy={busy} selectedStash={page === 'stashes' ? stashView?.ref : undefined} onSelectStash={selectStash} />
   </>
-  const changesPane = children({ onOpenDiff: (path, staged, deleted, openPath) => selectFrom('changes', { kind: 'local', path, staged, deleted, openPath }), onRepositoryStatus: receiveStatus, onStatusSettled: () => setStatusSettled(true), onDiffsRefresh: refreshPreview, onRefreshingChange: setChangesRefreshing, onBusyChange: (busyValue, label) => { setChangesBusy(busyValue); setChangesBusyLabel(label ?? null) }, registerTransfer: handlers => { transferRef.current = handlers }, selected: page === 'changes' ? selected : null, reloadNonce: refreshed }, sections)
+  const changesPane = children({ onOpenDiff: (path, staged, deleted, openPath) => selectFrom('changes', { kind: 'local', path, staged, deleted, openPath }), onRepositoryStatus: receiveStatus, onStatusSettled: () => setStatusSettled(true), onDiffsRefresh: refreshPreview, onRefreshingChange: setChangesRefreshing, onBusyChange: (busyValue, label) => { setChangesBusy(busyValue); setChangesBusyLabel(label ?? null) }, registerTransfer: handlers => { transferRef.current = handlers }, onHistoryRefresh: refreshHistory, selected: page === 'changes' ? selected : null, reloadNonce: refreshed }, sections)
   // 不是仓库时拦截整个面板（不显示顶部栏 / 分区）；正常界面整体用 `hidden` 藏起来，
   // 不改变本地更改面板在树里的位置（挪走会卸载重挂 → 状态回到 null → 视图来回切换闪烁）。
   // 首次状态还没落定时也不露正常界面，避免先闪一下顶部栏再切成非仓库提示。
@@ -335,7 +341,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
               {backButton(() => setCompareView(undefined))}
               <span className="min-w-0 flex-1 truncate px-1">{t('比较')} · HEAD → {compareView.label}</span>
             </div>
-            <GitCommitDetail key={`compare:${compareView.ref}:${compareView.nonce}`} api={api} workspaceId={workspaceId} repo={repo} commit={{ hash: compareView.ref, short: compareView.label, subject: '', author: '', date: '', parents: ['HEAD'] }} from="HEAD" onFromChange={() => {}} mainline={mainline} onMainlineChange={setMainline} refreshed={refreshed + previewRevision} onInsertSnippet={onInsertSnippet} onOpenFile={path => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel) }} />
+            <GitCommitDetail key={`compare:${compareView.ref}:${compareView.nonce}`} api={api} workspaceId={workspaceId} repo={repo} commit={{ hash: compareView.ref, short: compareView.label, subject: '', author: '', date: '', parents: ['HEAD'] }} from="HEAD" onFromChange={() => {}} mainline={mainline} onMainlineChange={setMainline} refreshed={contentRefreshed + previewRevision} onInsertSnippet={onInsertSnippet} onOpenFile={path => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel) }} />
           </> : page === 'stashes' && stashView ? (
             // 贮藏的变更文件复用提交历史详情：`ref^1..ref`，文件可展开看 diff，工具条与打开文件按钮一致
             <GitCommitDetail
@@ -348,25 +354,25 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
               onFromChange={() => {}}
               mainline={mainline}
               onMainlineChange={setMainline}
-              refreshed={refreshed + previewRevision}
+              refreshed={contentRefreshed + previewRevision}
               onInsertSnippet={onInsertSnippet}
               headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')}
               onOpenFile={path => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel) }}
             />
           ) : page === 'history' && historyView ? (
             // 返回列表按钮并入「变更文件 · N」同一行（窄宽下才显示，宽屏列表可见时不需要）
-            <GitCommitDetail key={`${historyView.commit.hash}:${historyView.from}`} api={api} workspaceId={workspaceId} repo={repo} commit={historyView.commit} from={historyView.from} onFromChange={changeHistoryFrom} mainline={mainline} onMainlineChange={setMainline} refreshed={refreshed + previewRevision} onInsertSnippet={onInsertSnippet} headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')} onOpenFile={path => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel) }} />
+            <GitCommitDetail key={`${historyView.commit.hash}:${historyView.from}`} api={api} workspaceId={workspaceId} repo={repo} commit={historyView.commit} from={historyView.from} onFromChange={changeHistoryFrom} mainline={mainline} onMainlineChange={setMainline} refreshed={contentRefreshed + previewRevision} onInsertSnippet={onInsertSnippet} headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')} onOpenFile={path => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel) }} />
           ) : selected?.kind === 'conflict' ? <>
             <div className="flex shrink-0 items-center gap-1 p-1 text-xs">
               {backButton(() => setPreviewOpen(false), '@3xl/git:hidden')}
               <span className="min-w-0 flex-1 truncate px-1">{selected.path}</span>
               {navIcons}
             </div>
-            <GitConflictEditor key={selected.path} api={api} workspaceId={workspaceId} repo={repo} path={selected.path} busy={busy} execute={confirm} refreshed={refreshed} onInsertSnippet={onInsertSnippet} />
+            <GitConflictEditor key={selected.path} api={api} workspaceId={workspaceId} repo={repo} path={selected.path} busy={busy} execute={confirm} refreshed={contentRefreshed} onInsertSnippet={onInsertSnippet} />
           </> : selected ? (
             // 本地文件 diff：返回 / 路径 / 增删统计 / 工具条 / 上一文件下一文件合并成一行（FileDiffView 头部），
             // 不再由外层再摆一行重复文件名
-            <GitDiffPreview api={api} workspaceId={workspaceId} repo={repo} target={selected} refreshed={refreshed + previewRevision} scrolls={scrolls.current} openFile={path => openWorkspaceFile(path)} onInsertSnippet={onInsertSnippet} headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')} headerEnd={navIcons} />
+            <GitDiffPreview api={api} workspaceId={workspaceId} repo={repo} target={selected} refreshed={contentRefreshed + previewRevision} scrolls={scrolls.current} openFile={path => openWorkspaceFile(path)} onInsertSnippet={onInsertSnippet} headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')} headerEnd={navIcons} />
           ) : (
             // 未选中文件：空状态铺满整个预览区（不再单独露一行标题 / 返回 / 切换箭头）
             <Empty className="m-auto p-4"><EmptyHeader><EmptyDescription>{t('选择文件查看差异')}</EmptyDescription></EmptyHeader></Empty>
