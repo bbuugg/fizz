@@ -221,4 +221,124 @@ describe('exec', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await expect(pending).resolves.toMatchObject({ reason: 'aborted' })
   })
+
+  /**
+   * 防的回归：打开 Git 面板会并发下发十几条只读 git 命令，同一条 SSH 连接上同时存在的
+   * 通道超过 OpenSSH 默认 MaxSessions(10) 时，服务端会拒开新通道并报
+   * `(SSH) Channel open failure: open failed`，界面上就是「连不上远端主机」。
+   */
+  it('并发命令超过连接通道上限时排队，不把通道打满到服务端拒绝', async () => {
+    class GatedClient extends EventEmitter {
+      openMain = 0
+      maxMain = 0
+      mainStreams: FakeStream[] = []
+      exec = vi.fn((script: string, cb: (err: Error | undefined, stream: FakeStream | undefined) => void) => {
+        const stream = new FakeStream()
+        if (script.includes('hold-main')) {
+          this.openMain += 1
+          this.maxMain = Math.max(this.maxMain, this.openMain)
+          this.mainStreams.push(stream)
+          cb(undefined, stream)
+          return
+        }
+        // 清理等辅助通道立即收场
+        cb(undefined, stream)
+        queueMicrotask(() => stream.emit('close'))
+      })
+      dispose = vi.fn()
+    }
+    const client = new GatedClient()
+    install(client as unknown as FakeClient)
+
+    const pending = Array.from({ length: 8 }, (_, index) =>
+      remoteExecService.exec('h-queue', `hold-main ${index}`, { timeoutMs: 10_000 })
+    )
+    await vi.waitFor(() => expect(client.openMain).toBe(6))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(client.openMain).toBe(6)
+    expect(client.maxMain).toBe(6)
+
+    let done = false
+    void Promise.all(pending).then(() => { done = true })
+    while (!done) {
+      const stream = client.mainStreams.shift()
+      if (stream) {
+        client.openMain -= 1
+        stream.emit('exit', 0)
+        stream.emit('close')
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    const results = await Promise.all(pending)
+    expect(results.every((item) => item.reason === 'exit' && item.exitCode === 0)).toBe(true)
+    expect(client.maxMain).toBe(6)
+  })
+
+  it('通道被服务端拒开时自动重试，而不是直接判主机失联', async () => {
+    class FlakyClient extends EventEmitter {
+      mainAttempts = 0
+      exec = vi.fn((script: string, cb: (err: Error | undefined, stream: FakeStream | undefined) => void) => {
+        if (script.includes('echo ok')) {
+          this.mainAttempts += 1
+          if (this.mainAttempts === 1) {
+            cb(new Error('(SSH) Channel open failure: open failed'), undefined)
+            return
+          }
+        }
+        const stream = new FakeStream()
+        cb(undefined, stream)
+        queueMicrotask(() => {
+          if (script.includes('echo ok')) stream.emit('data', Buffer.from('ok\n'))
+          stream.emit('exit', 0)
+          stream.emit('close')
+        })
+      })
+      dispose = vi.fn()
+    }
+    const client = new FlakyClient()
+    install(client as unknown as FakeClient)
+
+    const result = await remoteExecService.exec('h-retry', 'echo ok', { timeoutMs: 1000 })
+    expect(result).toMatchObject({ reason: 'exit', stdout: 'ok\n', exitCode: 0 })
+    expect(client.mainAttempts).toBe(2)
+  })
+
+  it('排队等通道时被取消，立刻返回 aborted 且不再开通道', async () => {
+    class GatedClient extends EventEmitter {
+      openMain = 0
+      mainStreams: FakeStream[] = []
+      exec = vi.fn((script: string, cb: (err: Error | undefined, stream: FakeStream | undefined) => void) => {
+        const stream = new FakeStream()
+        cb(undefined, stream)
+        if (script.includes('hold-main')) {
+          this.openMain += 1
+          this.mainStreams.push(stream)
+          return
+        }
+        queueMicrotask(() => stream.emit('close'))
+      })
+      dispose = vi.fn()
+    }
+    const client = new GatedClient()
+    install(client as unknown as FakeClient)
+
+    const hold = Array.from({ length: 6 }, (_, index) =>
+      remoteExecService.exec('h-queue-abort', `hold-main ${index}`, { timeoutMs: 10_000 })
+    )
+    await vi.waitFor(() => expect(client.openMain).toBe(6))
+    const ctrl = new AbortController()
+    const queued = remoteExecService.exec('h-queue-abort', 'echo never', {
+      timeoutMs: 10_000,
+      signal: ctrl.signal
+    })
+    ctrl.abort()
+    await expect(queued).resolves.toMatchObject({ reason: 'aborted' })
+
+    for (const stream of client.mainStreams) {
+      stream.emit('exit', 0)
+      stream.emit('close')
+    }
+    await Promise.all(hold)
+    expect(client.exec.mock.calls.some((call) => String(call[0]).includes('echo never'))).toBe(false)
+  })
 })

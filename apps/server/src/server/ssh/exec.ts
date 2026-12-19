@@ -30,6 +30,24 @@ const MAX_CAPTURE = 4_000_000
 /** TERM 之后多久补 KILL */
 const KILL_GRACE_MS = 2_000
 
+/**
+ * 单条连接上同时打开的主命令通道上限。
+ *
+ * OpenSSH 默认 `MaxSessions 10`：同一连接上同时存在的 session 通道超过上限时，服务端会
+ * 直接拒开新通道（ssh2 报 `(SSH) Channel open failure: open failed`）。打开 Git 面板会
+ * 并发下发十几条只读 git 命令，所以这里在连接层排队，并给 KILL / 清理等辅助通道留余量。
+ */
+const MAX_CONCURRENT_CHANNELS = 6
+
+/** 通道被服务端拒开（并发打满 / 资源紧张）时的重试次数与线性退避基数 */
+const CHANNEL_OPEN_RETRIES = 3
+const CHANNEL_RETRY_DELAY_MS = 120
+
+/** 服务端拒绝开通道：重试即可，不能当成主机失联 */
+function isChannelOpenFailure(err: unknown): boolean {
+  return err instanceof Error && /Channel open failure/i.test(err.message)
+}
+
 interface PooledExec {
   hostId: string
   title: string
@@ -37,6 +55,12 @@ interface PooledExec {
   dispose: () => void
   idleTimer?: NodeJS.Timeout
   active: number
+  /** 已占用的主命令通道数（辅助通道不占名额） */
+  channels: number
+  /** 排队等通道名额的唤醒函数 */
+  channelWaiters: Array<() => void>
+  /** 连接已关闭 / 被回收：排队者直接失败，不再无限等名额 */
+  closed: boolean
 }
 
 /** 后台任务取消回包前需要等远端进程组清理完成。timeoutMs: 0 表示不设执行超时。 */
@@ -78,7 +102,10 @@ class RemoteExecService {
       title,
       client: chain.client,
       dispose: chain.dispose,
-      active: 0
+      active: 0,
+      channels: 0,
+      channelWaiters: [],
+      closed: false
     }
     chain.client.on('error', () => this.drop(hostId))
     chain.client.on('close', () => this.drop(hostId))
@@ -93,32 +120,73 @@ class RemoteExecService {
     entry.idleTimer.unref?.()
   }
 
+  /** 占一个通道名额；队列满时挂起等待，signal 中止 / 连接关闭则放弃排队 */
+  private async acquireChannel(entry: PooledExec, signal?: AbortSignal): Promise<boolean> {
+    while (entry.channels >= MAX_CONCURRENT_CHANNELS) {
+      if (entry.closed || signal?.aborted) return false
+      const woken = await new Promise<boolean>((resolve) => {
+        const onAbort = (): void => {
+          const index = entry.channelWaiters.indexOf(wake)
+          if (index >= 0) entry.channelWaiters.splice(index, 1)
+          resolve(false)
+        }
+        const wake = (): void => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve(true)
+        }
+        entry.channelWaiters.push(wake)
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+      if (!woken) return false
+    }
+    if (entry.closed || signal?.aborted) return false
+    entry.channels++
+    return true
+  }
+
+  private releaseChannel(entry: PooledExec): void {
+    if (entry.channels > 0) entry.channels--
+    entry.channelWaiters.shift()?.()
+  }
+
   /** 辅助通道：终止 / 清理脚本的输出没人要，drain 掉即可 */
   private runAux(entry: PooledExec, command: string): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false
+      let attempts = 0
+      let retryTimer: NodeJS.Timeout | undefined
       const done = (): void => {
         if (settled) return
         settled = true
         clearTimeout(timer)
+        if (retryTimer) clearTimeout(retryTimer)
         entry.client.removeListener('close', done)
         resolve()
       }
       const timer = setTimeout(done, 5_000)
       entry.client.once('close', done)
-      try {
-        entry.client.exec(command, (err, stream) => {
-          if (err || !stream) {
-            done()
-            return
-          }
-          stream.on('error', done)
-          stream.on('close', done)
-          stream.resume()
-        })
-      } catch {
-        done()
+      const open = (): void => {
+        if (settled) return
+        try {
+          entry.client.exec(command, (err, stream) => {
+            if (err || !stream) {
+              if (!settled && attempts < CHANNEL_OPEN_RETRIES && isChannelOpenFailure(err)) {
+                attempts++
+                retryTimer = setTimeout(open, CHANNEL_RETRY_DELAY_MS * attempts)
+                return
+              }
+              done()
+              return
+            }
+            stream.on('error', done)
+            stream.on('close', done)
+            stream.resume()
+          })
+        } catch {
+          done()
+        }
       }
+      open()
     })
   }
 
@@ -194,6 +262,10 @@ class RemoteExecService {
     let exitCode: number | null = null
     let exitSeen = false
     let killTimer: NodeJS.Timeout | undefined
+    let retryTimer: NodeJS.Timeout | undefined
+    let openAttempts = 0
+    /** 是否已经占了通道名额（排队中被取消时还没占，不能多减） */
+    let slotHeld = false
 
     const decodeOut = createOutputDecoder()
     const decodeErr = createOutputDecoder()
@@ -204,7 +276,12 @@ class RemoteExecService {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (retryTimer) clearTimeout(retryTimer)
       opts.signal?.removeEventListener('abort', onAbort)
+      if (slotHeld) {
+        slotHeld = false
+        this.releaseChannel(entry)
+      }
       stdout += decodeOut.flush()
       stderr += decodeErr.flush()
       const release = (): void => {
@@ -269,33 +346,56 @@ class RemoteExecService {
       opts.onOutput?.(stream, stream === 'stdout' ? stripOut(chunk) : stripErr(chunk))
     }
 
-    try {
-      entry.client.exec(script, (err, stream: ClientChannel | undefined) => {
-        if (err || !stream) {
-          finish('error', err?.message ?? '无法打开远端命令通道')
-          return
-        }
-        stream.on('data', (data: Buffer) => append('stdout', decodeOut.decode(data)))
-        stream.stderr.on('data', (data: Buffer) => append('stderr', decodeErr.decode(data)))
-        stream.on('exit', (code: number | null) => {
-          exitSeen = true
-          exitCode = typeof code === 'number' ? code : null
+    const open = (): void => {
+      if (settled) return
+      try {
+        entry.client.exec(script, (err, stream: ClientChannel | undefined) => {
+          if (err || !stream) {
+            // 并发打满时 OpenSSH 会按 MaxSessions 拒开新通道，稍等再试，别直接判连不上
+            if (!settled && openAttempts < CHANNEL_OPEN_RETRIES && isChannelOpenFailure(err)) {
+              openAttempts++
+              retryTimer = setTimeout(open, CHANNEL_RETRY_DELAY_MS * openAttempts)
+              return
+            }
+            finish('error', err?.message ?? '无法打开远端命令通道')
+            return
+          }
+          stream.on('data', (data: Buffer) => append('stdout', decodeOut.decode(data)))
+          stream.stderr.on('data', (data: Buffer) => append('stderr', decodeErr.decode(data)))
+          stream.on('exit', (code: number | null) => {
+            exitSeen = true
+            exitCode = typeof code === 'number' ? code : null
+          })
+          stream.on('error', (streamErr: Error) => {
+            if (settled) return
+            exitCode = null
+            finish('error', streamErr.message)
+          })
+          stream.on('close', () => {
+            if (settled) return
+            // 没有 exit 事件就关了 = 链路先断（远端重启 / 网络抖动），不能当成「退出码 0」
+            finish(exitSeen ? 'exit' : 'error', exitSeen ? undefined : '连接已断开')
+          })
+          if (opts.stdin !== undefined) stream.end(opts.stdin)
         })
-        stream.on('error', (streamErr: Error) => {
-          if (settled) return
-          exitCode = null
-          finish('error', streamErr.message)
-        })
-        stream.on('close', () => {
-          if (settled) return
-          // 没有 exit 事件就关了 = 链路先断（远端重启 / 网络抖动），不能当成「退出码 0」
-          finish(exitSeen ? 'exit' : 'error', exitSeen ? undefined : '连接已断开')
-        })
-        if (opts.stdin !== undefined) stream.end(opts.stdin)
-      })
-    } catch (err) {
-      finish('error', err instanceof Error ? err.message : String(err))
+      } catch (err) {
+        finish('error', err instanceof Error ? err.message : String(err))
+      }
     }
+
+    void this.acquireChannel(entry, opts.signal).then((acquired) => {
+      if (!acquired) {
+        // 排队期间被取消 / 超时 / 连接关闭：前两者已由外层收场，连接关闭要给结果
+        finish(opts.signal?.aborted ? 'aborted' : 'error', opts.signal?.aborted ? undefined : '连接已断开')
+        return
+      }
+      if (settled) {
+        this.releaseChannel(entry)
+        return
+      }
+      slotHeld = true
+      open()
+    })
   }
 
   /** 主动关闭某台主机的执行连接（删除主机 / 收尾走它） */
@@ -312,6 +412,7 @@ class RemoteExecService {
     if (!entry) return
     this.conns.delete(hostId)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    this.abortWaiters(entry)
     try {
       entry.dispose()
     } catch {
@@ -324,11 +425,18 @@ class RemoteExecService {
     if (!entry) return
     this.conns.delete(hostId)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    this.abortWaiters(entry)
     try {
       entry.dispose()
     } catch {
       // 忽略
     }
+  }
+
+  /** 连接没了：叫醒所有等通道名额的排队者，让它们立刻以「连接已断开」收场 */
+  private abortWaiters(entry: PooledExec): void {
+    entry.closed = true
+    for (const wake of entry.channelWaiters.splice(0)) wake()
   }
 }
 
