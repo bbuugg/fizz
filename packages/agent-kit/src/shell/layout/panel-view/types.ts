@@ -11,6 +11,8 @@ export interface TabMeta {
   title: string
   /** 类型图标：一列标签里混着「对话 / 主机 / 终端」三种东西，光看名字分不出来 */
   icon: ReactNode
+  /** 名字还在等异步数据（如刷新后会话清单未到）：标签条显示骨架条而不是占位文案 */
+  loading?: boolean
   /** 该功能是否提供标签重命名；是否为新对话由会话功能自己决定。 */
   canRename?: boolean
   /**

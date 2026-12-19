@@ -73,6 +73,17 @@ import type { TabMeta } from '@fizz/agent-kit/shell/layout/panel-view/types'
  *   打开时记在登记表里的快照 —— 标签不会突然变成一串 uuid；
  * - 本机终端 → 登记表里的快照（`终端 N` / 目录）。
  */
+/** 会话标题还在等清单时的骨架占位（标签条只渲染骨架条，文案只用于提示与可访问性） */
+function loadingConversationMeta(): TabMeta {
+  return {
+    label: t('加载中…'),
+    title: t('加载中…'),
+    icon: <MessageSquare className="size-3.5 shrink-0" />,
+    canRename: false,
+    loading: true
+  }
+}
+
 export function useTabMeta(): (key: string) => TabMeta {
   const language = useLanguage()
   const { app } = useAppContext()
@@ -103,6 +114,10 @@ export function useTabMeta(): (key: string) => TabMeta {
        // 会话标签：指向哪条会话由会话功能维护，`null` 是新对话内容状态
        const conversationId = conversationOfTab(key)
        if (conversationId === null) {
+         // 刷新后会话清单未到时先挂骨架；等清单回来再落成「新对话」或绑定的会话标题
+         if (!app.conversationsLoaded) {
+           return loadingConversationMeta()
+         }
          return {
            label: t('新对话'),
            title: t('新对话（初始页）'),
@@ -234,15 +249,23 @@ export function useTabMeta(): (key: string) => TabMeta {
         return { label: t('标签'), title: key, icon: <MessageSquare className="size-3.5 shrink-0" /> }
       }
       const conversation = app.conversations.find((c) => c.id === conversationId)
+      if (!conversation) {
+        /*
+         * 刷新后标签先恢复、会话清单还没到（或这条会话稍后才同步进来）：这一段名字未知，
+         * 显示骨架条，别先挂个「新会话 / 新对话」再跳成真名字。
+         * 会话真的被删时这里也会短暂是骨架，随后由会话清单回收逻辑关掉标签。
+         */
+        return loadingConversationMeta()
+      }
       // ACP 会话的标签用绑定 agent 的品牌图标（与侧栏会话行一致；认不出 → Bot）
       const acpAgent =
-        conversation?.backend === 'acp'
+        conversation.backend === 'acp'
           ? app.acpAgents.find((a) => a.id === conversation.configId)
           : undefined
       return {
         // 默认标题（`新会话`）按当前语言显示，用户起过的名字原样
-        label: conversationTitle(conversation?.title) || t('对话'),
-        title: conversationTitle(conversation?.title) || conversationId,
+        label: conversationTitle(conversation.title) || t('对话'),
+        title: conversationTitle(conversation.title) || conversationId,
         icon: acpAgent ? (
           <AcpAgentIcon presetId={acpAgent.preset} command={acpAgent.command} className="size-3.5" />
         ) : (
@@ -252,6 +275,7 @@ export function useTabMeta(): (key: string) => TabMeta {
     },
     [
       app.conversations,
+      app.conversationsLoaded,
       app.acpAgents,
       app.sshHosts,
       app.scripts,

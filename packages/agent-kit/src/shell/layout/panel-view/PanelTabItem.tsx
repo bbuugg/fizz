@@ -247,6 +247,7 @@ export function PanelTabItem({
           active={active}
           label={meta.label}
           title={meta.title}
+          loading={meta.loading}
           icon={meta.icon}
           status={meta.status}
           onActivate={() => onActivate(tabKey)}
