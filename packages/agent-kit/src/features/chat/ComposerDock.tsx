@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 会话的「活动入口」：**两枚药丸**（子智能体 / 后台任务），点开向上弹出一张清单。
+ * 会话的「活动入口」：**一枚药丸**（合并子智能体 / 后台任务），点开向上弹出一张清单。
  *
  * ## 位置
  *
@@ -19,8 +19,9 @@
  * - 后台任务卡片默认展开，哪怕只有一个 `dev server` 也占掉 `min(200px, 24vh)`，
  *   把输入框和审批卡往下推 —— 而绝大多数时候用户根本不需要看它。
  *
- * 现在统一成「有事才出现的一枚药丸」：**数量就是信号**（`2 个子智能体` / `1 个后台任务`），
- * 要看细节点开，清单从药丸上方弹出来。
+ * 现在统一成「有事才出现的一枚药丸」：**数量就是信号**（`2 个子智能体` / `1 个后台任务` /
+ * 两类都有时 `3 项进行中`），要看细节点开，清单从药丸上方弹出来；两类同时在时面板内分成
+ * 子智能体 / 后台任务两段。
  *
  * 外壳**就是模型选择那一套**（`PickerPanel` + `PickerList`，见 `@fizz/ui/picker-panel`）：
  * 同一条 `side="top"` + 6px 间距、同一块液态玻璃底、同一段 `--radix-popper-available-height`
@@ -38,14 +39,14 @@
  *
  * 药丸在「还有活在跑」时套一圈**边框流光**（`BorderBeam`），与输入框收音 / 文件悬停那条
  * 同源（见 `composer.tsx` 的卡片）：同一条彩虹光束沿边框跑，按当前实际亮暗取色。
- * 两枚各看各的 —— 子智能体那枚「在就代表在跑」；后台任务那枚要 `running === true`
- * （刚结束的任务还会在这一排挂 10 秒优雅窗口，那 10 秒不亮）。减少动态效果时退成静态
- * 内描边，与输入卡片同一条规则。
+ * 子智能体「在就代表在跑」；后台任务要 `running === true`（刚结束的任务还会在这一排挂
+ * 10 秒优雅窗口，那 10 秒不亮）。两类都有时取两者的并集。减少动态效果时退成静态内描边，
+ * 与输入卡片同一条规则。
  *
- * ## 为什么同时只能开一块
+ * ## 为什么合并成一枚
  *
- * 两块同时开着就是两张浮层互相压，用户点开其中一块时本来也只想看那一块。所以 `open`
- * 是一个单值，点第二枚药丸自动收掉第一块。
+ * 两块本来就是同一类「这个会话现在还有什么」的状态，分两枚药丸在窄屏上更容易挤占
+ * 工具栏，也让用户多点一次才能看全；现在一个 `open` 布尔值管一张面板，里面按类型分段。
  *
  * ## 数据怎么来（两块各自的老规矩，这里只是换了外壳）
  *
@@ -122,9 +123,6 @@ export interface SubagentDockItem {
   /** 子 agent 此刻正在用的工具（`read` 之类）；还没动手时没有 */
   tool?: string
 }
-
-/** 当前展开的是哪一块（单值 = 两块不会同时展开，见文件头） */
-type DockSection = 'subagents' | 'tasks'
 
 /**
  * 收集当前会话里**还在跑**的子智能体（含已转入后台的）。
@@ -617,7 +615,7 @@ export function ComposerDock({
         tasks.runningSubagentIds.has(item.toolCallId)
     )
   }, [api, subagents, tasks.runningSubagentIds])
-  const [open, setOpen] = useState<DockSection | null>(null)
+  const [open, setOpen] = useState(false)
   /**
    * 只停**这一条**子智能体的通道 —— 与派活卡头部那颗停止钮是同一个 action
    * （`stopCommand(toolCallId, scope)`，服务端 abort 这一个子 run，父轮继续）。
@@ -661,13 +659,10 @@ export function ComposerDock({
   const panelWidth =
     rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth * 0.7)) : undefined
 
-  // 展开的那一块自己空了（子智能体跑完 / 任务被关掉）：跟着收起，别留一块空清单
+  // 面板里已经没有任何活动项：跟着收起，别留一块空清单
   useEffect(() => {
-    if (open === 'subagents' && visibleSubagents.length === 0) setOpen(null)
-  }, [open, visibleSubagents.length])
-  useEffect(() => {
-    if (open === 'tasks' && tasks.rows.length === 0) setOpen(null)
-  }, [open, tasks.rows.length])
+    if (open && visibleSubagents.length === 0 && tasks.rows.length === 0) setOpen(false)
+  }, [open, visibleSubagents.length, tasks.rows.length])
 
   /**
    * 药丸边框的流光 —— **与输入框收音 / 文件悬停那一条同源**（`BorderBeam` +
@@ -688,6 +683,24 @@ export function ComposerDock({
   const hasSubagents = visibleSubagents.length > 0
   const hasTasks = tasks.rows.length > 0
   const runningTasks = tasks.rows.filter((task) => task.status === 'running').length
+  const bothKinds = hasSubagents && hasTasks
+  const totalRows = visibleSubagents.length + tasks.rows.length
+  const beamActive = hasSubagents || runningTasks > 0
+  const pillCount = bothKinds ? totalRows : hasSubagents ? visibleSubagents.length : tasks.rows.length
+  const pillLabel = bothKinds ? t('项进行中') : hasSubagents ? t('个子智能体') : t('个后台任务')
+  const pillAria = open
+    ? bothKinds
+      ? t('收起活动')
+      : hasSubagents
+        ? t('收起子智能体')
+        : t('收起后台任务')
+    : bothKinds
+      ? t('展开活动（{count} 项进行中）', { count: totalRows })
+      : hasSubagents
+        ? t('展开子智能体（{count} 个运行中）', { count: visibleSubagents.length })
+        : runningTasks > 0
+          ? t('展开后台任务（{count} 个运行中）', { count: runningTasks })
+          : t('展开后台任务（{count} 个已结束）', { count: tasks.rows.length })
 
   const stopSubagent = (item: SubagentDockItem): void => {
     // 后台子智能体在统一任务表里跑：取消要走后台任务接口，stopCommand 只认前台那轮
@@ -730,53 +743,67 @@ export function ComposerDock({
 
   return (
     <div ref={setRootEl} className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-      {hasSubagents ? (
-        <Popover
-          open={open === 'subagents'}
-          onOpenChange={(next) => setOpen(next ? 'subagents' : null)}
+      <Popover open={open} onOpenChange={setOpen}>
+        <BorderBeam
+          size="sm"
+          colorVariant="colorful"
+          theme={theme}
+          // 子智能体在就代表在跑；后台任务要 running>0（结束后的 10s 优雅窗口不亮）
+          active={!reducedMotion && beamActive}
+          strength={0.9}
+          // 别让 flex 把它压瘦：宽度由药丸自己的内容决定
+          style={{ flexShrink: 0 }}
         >
-          <BorderBeam
-            size="sm"
-            colorVariant="colorful"
-            theme={theme}
-            active={!reducedMotion}
-            strength={0.9}
-            // 别让 flex 把它压瘦：宽度由药丸自己的内容决定
-            style={{ flexShrink: 0 }}
-          >
-            <PopoverTrigger asChild>
-              <DockPill
-                icon={<ListTree className="size-3.5 shrink-0 text-muted-foreground" />}
-                count={visibleSubagents.length}
-                label={t('个子智能体')}
-                open={open === 'subagents'}
-                ariaLabel={
-                  open === 'subagents'
-                    ? t('收起子智能体')
-                    : t('展开子智能体（{count} 个运行中）', { count: visibleSubagents.length })
-                }
-                // 减少动态效果：流光不开，退成静态内描边（与输入卡片同一条规则）
-                className={cn(reducedMotion && 'shadow-[inset_0_0_0_1px_var(--primary)]')}
-              />
-            </PopoverTrigger>
-          </BorderBeam>
-          <PickerPanel
-            side="top"
-            // 右缘与药丸右缘对齐（面板从右边往左铺）：药丸在整行最右边，面板再往右长
-            // 就会出界、被碰撞避让推回来 —— 看起来就像贴错了地方
-            align="end"
-            sideOffset={6}
-            collisionPadding={8}
-            style={{ width: panelWidth }}
-            header={
-              <DockPanelHeader
-                icon={<ListTree aria-hidden="true" />}
-                title={t('子智能体 {count} 个', { count: visibleSubagents.length })}
-              />
-            }
-          >
-            <PickerList className="pt-2" onKeyDown={interceptPanelKeys}>
-              {visibleSubagents.map((item) => {
+          <PopoverTrigger asChild>
+            <DockPill
+              icon={
+                hasSubagents ? (
+                  <ListTree className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+                )
+              }
+              count={pillCount}
+              label={pillLabel}
+              open={open}
+              ariaLabel={pillAria}
+              // 减少动态效果：流光不开，退成静态内描边（与输入卡片同一条规则）
+              className={cn(reducedMotion && beamActive && 'shadow-[inset_0_0_0_1px_var(--primary)]')}
+            />
+          </PopoverTrigger>
+        </BorderBeam>
+        <PickerPanel
+          side="top"
+          // 右缘与药丸右缘对齐（面板从右边往左铺）：药丸在整行最右边，面板再往右长
+          // 就会出界、被碰撞避让推回来 —— 看起来就像贴错了地方
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          style={{ width: panelWidth }}
+          header={
+            <DockPanelHeader
+              icon={
+                hasSubagents ? <ListTree aria-hidden="true" /> : <SquareTerminal aria-hidden="true" />
+              }
+              title={
+                bothKinds
+                  ? t('进行中 {count} 项', { count: totalRows })
+                  : hasSubagents
+                    ? t('子智能体 {count} 个', { count: visibleSubagents.length })
+                    : t('后台任务 {count} 个', { count: tasks.rows.length })
+              }
+            />
+          }
+        >
+          <PickerList className="pt-2" onKeyDown={interceptPanelKeys}>
+            {hasSubagents ? (
+              <>
+                {bothKinds ? (
+                  <div className="px-2 pt-1 pb-1 text-[0.6875rem] font-medium text-muted-foreground">
+                    {t('子智能体 {count} 个', { count: visibleSubagents.length })}
+                  </div>
+                ) : null}
+                {visibleSubagents.map((item) => {
                 const meta = SUBAGENT_META[item.delegation.subagentId]
                 const displayName =
                   item.delegation.name ?? meta?.name ?? item.delegation.subagentId
@@ -799,7 +826,7 @@ export function ComposerDock({
                     <button
                       type="button"
                       onClick={() => {
-                        setOpen(null)
+                        setOpen(false)
                         onOpenSubagent(item.toolCallId, item.delegation)
                       }}
                       aria-label={t('查看子智能体过程')}
@@ -841,63 +868,17 @@ export function ComposerDock({
                   </div>
                 )
               })}
-            </PickerList>
-          </PickerPanel>
-        </Popover>
-      ) : null}
-
-      {hasTasks ? (
-        <Popover
-          open={open === 'tasks'}
-          onOpenChange={(next) => setOpen(next ? 'tasks' : null)}
-        >
-          <BorderBeam
-            size="sm"
-            colorVariant="colorful"
-            theme={theme}
-            // 只有**还在跑**才转：刚结束的任务还会挂 10 秒优雅窗口，那段时间不该亮
-            active={!reducedMotion && runningTasks > 0}
-            strength={0.9}
-            // 别让 flex 把它压瘦：宽度由药丸自己的内容决定
-            style={{ flexShrink: 0 }}
-          >
-            <PopoverTrigger asChild>
-              <DockPill
-                icon={<SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />}
-                count={tasks.rows.length}
-                label={t('个后台任务')}
-                open={open === 'tasks'}
-                ariaLabel={
-                  open === 'tasks'
-                    ? t('收起后台任务')
-                    : runningTasks > 0
-                      ? t('展开后台任务（{count} 个运行中）', { count: runningTasks })
-                      : t('展开后台任务（{count} 个已结束）', { count: tasks.rows.length })
-                }
-                className={cn(
-                  reducedMotion &&
-                    runningTasks > 0 &&
-                    'shadow-[inset_0_0_0_1px_var(--primary)]'
-                )}
-              />
-            </PopoverTrigger>
-          </BorderBeam>
-          <PickerPanel
-            side="top"
-            // 与子智能体那块同一条：右缘对齐药丸右缘
-            align="end"
-            sideOffset={6}
-            collisionPadding={8}
-            style={{ width: panelWidth }}
-            header={
-              <DockPanelHeader
-                icon={<SquareTerminal aria-hidden="true" />}
-                title={t('后台任务 {count} 个', { count: tasks.rows.length })}
-              />
-            }
-          >
-            <PickerList className="pt-2" onKeyDown={interceptPanelKeys}>
-              {tasks.rows.map((task) => {
+              </>
+            ) : null}
+            {bothKinds ? <div className="mx-2 my-1 border-t border-border/50" /> : null}
+            {hasTasks ? (
+              <>
+                {bothKinds ? (
+                  <div className="px-2 pt-1 pb-1 text-[0.6875rem] font-medium text-muted-foreground">
+                    {t('后台任务 {count} 个', { count: tasks.rows.length })}
+                  </div>
+                ) : null}
+                {tasks.rows.map((task) => {
                 const expanded = tasks.expandedId === task.id
                 const isRunning = task.status === 'running'
                 // 详情可能还是上一条的（切换那一瞬），对不上就当「加载中」
@@ -1015,10 +996,11 @@ export function ComposerDock({
                   </div>
                 )
               })}
-            </PickerList>
-          </PickerPanel>
-        </Popover>
-      ) : null}
+              </>
+            ) : null}
+          </PickerList>
+        </PickerPanel>
+      </Popover>
     </div>
   )
 }

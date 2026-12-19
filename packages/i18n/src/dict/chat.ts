@@ -606,9 +606,13 @@ export const CHAT: Record<string, string> = {
   // 输入框上方的两枚活动入口：数量 + 名词拼成「3 个子智能体」，英文侧就是 "3 subagents"
   '个子智能体': 'subagents',
   '个后台任务': 'background tasks',
+  '项进行中': 'active',
   '子智能体 {count} 个': 'Sub-agents · {count}',
   '后台任务 {count} 个': 'Background tasks · {count}',
+  '进行中 {count} 项': 'Activity · {count}',
   '收起子智能体': 'Collapse sub-agents',
+  '收起活动': 'Collapse activity',
+  '展开活动（{count} 项进行中）': 'Expand activity ({count} active)',
   '展开子智能体（{count} 个运行中）': 'Expand sub-agents ({count} running)',
   '展开后台任务（{count} 个运行中）': 'Expand background tasks ({count} running)',
   '展开后台任务（{count} 个已结束）': 'Expand background tasks ({count} finished)',
