@@ -29,6 +29,7 @@ import { MessageScroller, MessageScrollerProvider, MessageScrollerViewport, Mess
 import { Empty } from "@fizz/ui/empty";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
+import { useAutoHideScrollbarState } from "@fizz/agent-kit/shared/components/AutoHideScrollbar";
 import { ArrowDownIcon } from "lucide-react";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { shouldPinOnResize } from "./conversation-resize";
@@ -58,6 +59,9 @@ const AT_BOTTOM_THRESHOLD_PX = 70;
  * 下一帧任何内容尺寸变化都会**瞬时**把他吸到底部（用户实测的「还没到底就跳」）。
  */
 const AT_BOTTOM_EPSILON_PX = 2;
+
+/** 会触发滚动容器纵向滚动的键盘按键（用于点亮滚动条） */
+const SCROLL_KEY_NAMES = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"]);
 
 /**
  * 装载期的「静默」判定：内容高度多久不再变化就算装载结束（毫秒）。
@@ -141,6 +145,12 @@ export const Conversation = ({
    */
   const tr = useT();
   const [settling, setSettling] = useState(true);
+  /** 消息区滚动条：默认透明，只在用户手动滚动时点亮，空闲后自动隐藏（流式自动贴底不点亮） */
+  const { scrolling: scrollbarScrolling, show: showScrollbar } = useAutoHideScrollbarState();
+  /** 用户手势后的短暂窗口（ms 时间戳）：窗口内的 scroll 事件才续期滚动条，程序化贴底不会 */
+  const userScrollHoldUntilRef = useRef(0);
+  /** 正在拖拽滚动条滑块：按住期间即使没产生新的滚动也保持可见 */
+  const draggingScrollbarRef = useRef(false);
 
   const { scrollRef, contentRef, isAtBottom, scrollToBottom, stopScroll } =
     useStickToBottom({
@@ -228,7 +238,13 @@ export const Conversation = ({
         userPausedRef.current = false;
         scrollToBottom({ animation: "instant" });
       };
+      /** 用户主动滚动手势：点亮滚动条，并给惯性滚动留一个短暂的续期窗口 */
+      const markUserScroll = (holdMs: number): void => {
+        userScrollHoldUntilRef.current = Math.max(userScrollHoldUntilRef.current, Date.now() + holdMs);
+        showScrollbar();
+      };
       const onWheel = (e: WheelEvent): void => {
+        markUserScroll(400);
         if (e.deltaY < 0) {
           userPausedRef.current = true;
           stopScroll();
@@ -243,15 +259,37 @@ export const Conversation = ({
       let touchY: number | null = null;
       const onTouchStart = (e: TouchEvent): void => {
         touchY = e.touches[0]?.clientY ?? null;
+        markUserScroll(1200);
       };
       const onTouchMove = (e: TouchEvent): void => {
         const y = e.touches[0]?.clientY ?? null;
+        markUserScroll(1200);
         // 2px 死区：手指按住时的轻微抖动不该算「上滚」
         if (y !== null && touchY !== null && y - touchY > 2) {
           userPausedRef.current = true;
           stopScroll();
         }
         touchY = y;
+      };
+      const onKeyDown = (e: KeyboardEvent): void => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (SCROLL_KEY_NAMES.has(e.key)) markUserScroll(400);
+      };
+      /** 按在滚动条槽位（右缘）上：准备拖拽滑块，先点亮滚动条 */
+      const onPointerDown = (e: PointerEvent): void => {
+        if (e.button !== 0) return;
+        const scrollbarWidth = el.offsetWidth - el.clientWidth;
+        if (scrollbarWidth <= 0) return;
+        const rect = el.getBoundingClientRect();
+        if (e.clientX < rect.right - scrollbarWidth - 1) return;
+        draggingScrollbarRef.current = true;
+        markUserScroll(0);
+      };
+      const onPointerEnd = (): void => {
+        if (!draggingScrollbarRef.current) return;
+        draggingScrollbarRef.current = false;
+        userScrollHoldUntilRef.current = Math.max(userScrollHoldUntilRef.current, Date.now() + 100);
+        showScrollbar();
       };
       /**
        * 兜底：键盘 / PageUp / 拖拽滚动条等不经过 wheel 的上滚。
@@ -262,6 +300,10 @@ export const Conversation = ({
       let lastTop = el.scrollTop;
       let lastHeight = el.scrollHeight;
       const onScroll = (): void => {
+        // 只续期用户手势窗口内的滚动（含惯性 / 拖拽滑块）；流式自动贴底不点亮滚动条
+        if (draggingScrollbarRef.current || Date.now() < userScrollHoldUntilRef.current) {
+          showScrollbar();
+        }
         const top = el.scrollTop;
         const height = el.scrollHeight;
         if (top < lastTop - 2 && height >= lastHeight) {
@@ -287,11 +329,20 @@ export const Conversation = ({
       el.addEventListener("touchstart", onTouchStart, { passive: true });
       el.addEventListener("touchmove", onTouchMove, { passive: true });
       el.addEventListener("scroll", onScroll, { passive: true });
+      el.addEventListener("keydown", onKeyDown);
+      el.addEventListener("pointerdown", onPointerDown, { passive: true });
+      window.addEventListener("pointerup", onPointerEnd);
+      window.addEventListener("pointercancel", onPointerEnd);
       userScrollCleanupRef.current = () => {
+        draggingScrollbarRef.current = false;
         el.removeEventListener("wheel", onWheel);
         el.removeEventListener("touchstart", onTouchStart);
         el.removeEventListener("touchmove", onTouchMove);
         el.removeEventListener("scroll", onScroll);
+        el.removeEventListener("keydown", onKeyDown);
+        el.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointerup", onPointerEnd);
+        window.removeEventListener("pointercancel", onPointerEnd);
       };
       /** 上一帧的容器尺寸；`null` = 首次回调（只记录，不当成一次变化） */
       let prevHeight: number | null = null;
@@ -368,7 +419,7 @@ export const Conversation = ({
       ro.observe(el);
       containerObserverRef.current = ro;
     },
-    [scrollRef, stopScroll, scrollToBottom]
+    [scrollRef, stopScroll, scrollToBottom, showScrollbar]
   );
 
   // 组件卸载时摘掉观察器与用户上滚监听（节点被换掉时由 attachScroll 自己清）
@@ -529,6 +580,7 @@ export const Conversation = ({
          * 正文里的代码块也是 `overflow-auto`，会被误判成滚动容器。
          */
         data-message-scroll=""
+        data-scrolling={scrollbarScrolling ? "true" : undefined}
         className={cn(
           /*
            * `overflow-x-hidden`：消息区**只纵向滚**。只写 `overflow-y-auto` 时另一轴按
@@ -539,15 +591,14 @@ export const Conversation = ({
            * 代码块 / 表格自带 `overflow-x-auto`，不受这一条影响。
            */
           /*
-           * 消息区**要画滚动条**：长会话里得看得见「我在哪儿 / 还有多长」。
+           * 消息区滚动条：默认滑块透明，只在**用户手动滚动**（滚轮 / 触摸 / 键盘 / 拖拽滑块）
+           * 时点亮，停止后自动隐藏；流式输出自动贴底不算用户滚动，保持隐藏。
            * 样式见 `styles.css` 那条 base 层 `::-webkit-scrollbar`（10px、圆角、半透明滑块），
-           * 只在「有鼠标 + ≥768px」时生效 —— 触屏 / 手机宽度下 `display: none`，
-           * 占位式滚动条会白吃 10px 横向空间，那种屏幕上不该画。
+           * 只在「有鼠标 + ≥768px」时生效 —— 触屏 / 手机宽度下 `display: none`。
            *
            * ⚠️ 占位式滚动条的经典毛病：条从「没有」到「出现」，内容盒宽度少 10px ——
            * 整列内容横向缩一下、和下方输入框错开，短会话又弹回去（用户早先报的
-           * 「滚动条前后宽度变化」）。解法不是把条藏掉（那是上一版的做法，代价是
-           * 长会话里完全没有位置感），而是**让槽位始终存在**：`scrollbar-gutter`。
+           * 「滚动条前后宽度变化」）。这里只隐藏滑块、**槽位始终存在**：`scrollbar-gutter`。
            *
            * ⚠️ 用 `stable both-edges` 而不是只写 `stable`：只留右侧槽位时内容盒中心会比
            * 面板中心左偏半个槽位（5px），消息列与下方输入框就差了这 5px；两侧各留一个槽，
@@ -557,6 +608,7 @@ export const Conversation = ({
            * 滚动位置由 `use-stick-to-bottom` 显式管理（见下面 `overflowAnchor`）。
            */
           "relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden",
+          "[&::-webkit-scrollbar-thumb]:bg-transparent [&[data-scrolling=true]::-webkit-scrollbar-thumb]:bg-muted-foreground/35",
           /*
            * `overscroll-y-contain`：滚到头继续拉不再向页面链式传递 —— 少了它，手机上
            * 拉一下会触发**浏览器自己的整页下拉刷新**（整页重载），代价比任何页内刷新都大。

@@ -22,6 +22,26 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 /** 最后一次滚动后保持显示多久（ms） */
 const SCROLL_IDLE_MS = 800
 
+/**
+ * 滚动条滑块的显隐状态机：`show()` 点亮滚动条，并在空闲 `idleMs` 后自动隐藏。
+ *
+ * 供 `AutoHideScrollbar`（任意滚动都显示）与 `Conversation`（只在用户手动滚动时显示）共用，
+ * 避免两处各抄一份定时器逻辑。
+ */
+export function useAutoHideScrollbarState(idleMs = SCROLL_IDLE_MS) {
+  const [scrolling, setScrolling] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  const show = useCallback(() => {
+    setScrolling(true)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setScrolling(false), idleMs)
+  }, [idleMs])
+
+  return { scrolling, show }
+}
+
 export interface AutoHideScrollbarProps extends ComponentPropsWithoutRef<'div'> {
   /** 最后滚动后保持显示的时长（ms），缺省 800 */
   idleMs?: number
@@ -29,18 +49,14 @@ export interface AutoHideScrollbarProps extends ComponentPropsWithoutRef<'div'> 
 
 export const AutoHideScrollbar = forwardRef<HTMLDivElement, AutoHideScrollbarProps>(
   function AutoHideScrollbar({ className, onScroll, idleMs = SCROLL_IDLE_MS, ...rest }, ref) {
-    const [scrolling, setScrolling] = useState(false)
-    const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-    useEffect(() => () => clearTimeout(timerRef.current), [])
+    const { scrolling, show } = useAutoHideScrollbarState(idleMs)
 
     const handleScroll = useCallback(
       (event: UIEvent<HTMLDivElement>) => {
-        setScrolling(true)
-        clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(() => setScrolling(false), idleMs)
+        show()
         onScroll?.(event)
       },
-      [idleMs, onScroll]
+      [show, onScroll]
     )
 
     return (
