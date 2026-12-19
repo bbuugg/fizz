@@ -41,4 +41,15 @@ describe('buildPromptBlocks', () => {
     expect(buildPromptBlocks({}, '')).toEqual([])
     expect(buildPromptBlocks({ attachmentNote: '  ' }, '  ')).toEqual([])
   })
+
+  it('协作模式在用户内容后附加协作约定，空消息保持空数组', () => {
+    const blocks = buildPromptBlocks({ collaborationEnabled: true }, '帮我修一下')
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]).toEqual({ type: 'text', text: '帮我修一下' })
+    expect(blocks[1]).toMatchObject({ type: 'text' })
+    expect((blocks[1] as { text: string }).text).toContain('Collaboration mode is enabled')
+    expect((blocks[1] as { text: string }).text).toContain('worker_send')
+    expect(buildPromptBlocks({ collaborationEnabled: true }, '')).toEqual([])
+    expect(buildPromptBlocks({ collaborationEnabled: false }, '帮我修一下')).toHaveLength(1)
+  })
 })

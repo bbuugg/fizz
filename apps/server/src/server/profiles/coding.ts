@@ -24,6 +24,8 @@ export interface CodingProfileOptions {
   subagents?: AgentSubagentOptions
   /** 本轮额外追加的提示词段落（例如编排工具已挂载时告诉模型有哪些 worker_* 工具） */
   extraPrompt?: string
+  /** 身份模式：协作模式把内置编码助手提示词换成主协调者提示词 */
+  promptMode?: 'coding' | 'collaboration'
 }
 
 export function buildCodingAssembly(
@@ -33,6 +35,7 @@ export function buildCodingAssembly(
   const assembly = assembleStandard({
     ...deps,
     plugins: opts.plugins,
+    ...(opts.promptMode ? { promptMode: opts.promptMode } : {}),
     ...(opts.subagents ? { subagents: opts.subagents } : {}),
     // `ask` 工具这一轮恒挂（见 chat-turn 的插件装配），使用约定也随之恒在
     extraPrompt: [deps.extraPrompt, opts.extraPrompt, ASK_FOLLOWUP_HINT].filter(Boolean).join('\n\n')

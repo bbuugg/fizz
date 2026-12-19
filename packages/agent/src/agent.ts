@@ -45,6 +45,7 @@ import {
   stepBudgetRemaining,
   modelUserMessageIds,
   toModelMessageGroups,
+  type AgentPromptMode,
   type ResolveAttachment
 } from './prompt'
 import { compactionSummaryMessage } from './model-messages'
@@ -614,6 +615,8 @@ export interface AgentAssemblyDeps {
   plugins?: MountedPlugin[]
   /** 追加在系统提示词末尾的调用方专属说明 */
   extraPrompt?: string
+  /** 系统提示词身份模式（缺省 coding；协作模式替换为协调者提示词） */
+  promptMode?: AgentPromptMode
   /**
    * 当前会话的证据源（压缩前的原文 + 本轮已发生的工具过程）：装配期挂成 `ctx.conversation`，
    * 和内置 MCP 的 read_handoff_history 共用同一个来源。
@@ -733,7 +736,15 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
   // 读盘、自己决定要不要注），所以用户可以关。容器项目由
   // `container-projects/prompt.ts` 现挂同一个插件、把渲染结果带给容器。
   const base = deps.workspace.path
-    ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [])
+    ? buildAgentSystemPrompt(
+        deps.workspace.path,
+        deps.workspace.name,
+        deps.skills ?? [],
+        undefined,
+        undefined,
+        undefined,
+        deps.promptMode
+      )
     : 'You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.'
   const extraPrompt = deps.extraPrompt?.trim() ? '\n\n' + deps.extraPrompt.trim() : ''
 

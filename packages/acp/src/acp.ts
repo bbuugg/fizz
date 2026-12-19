@@ -22,6 +22,7 @@ import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import { canRecreateSession, historySince } from './handoff';
 import { buildHandoff } from './handoff-context';
+import { ACP_COLLABORATION_INSTRUCTIONS } from './collaboration';
 import { acpLog } from './log';
 import type {
   AcpConfigOptionState,
@@ -167,7 +168,7 @@ function lastUserText(history: AgentChatMessage[]): string {
  * 传进来就发 —— agent 若真不收，`session/prompt` 会以 JSON-RPC error 收场并照常上抛。
  */
 export function buildPromptBlocks(
-  opts: Pick<RunAcpAgentOptions, "attachments" | "attachmentNote">,
+  opts: Pick<RunAcpAgentOptions, "attachments" | "attachmentNote" | "collaborationEnabled">,
   text: string,
 ): acp.ContentBlock[] {
   const blocks: acp.ContentBlock[] = [];
@@ -183,6 +184,11 @@ export function buildPromptBlocks(
   // 引用（行内链接 `./fizz-quote?…` / 旧版指针行）只服务渲染端，调用方发来前已还原成
   // `> 原文` + `批注：…`（见 apps/server 的 `acp-history.ts`）；ACP 不反向依赖 contracts。
   if (text.trim()) blocks.push({ type: "text", text });
+  // 协作模式约定：外部 ACP Agent 的系统提示词改不了，每轮在用户内容之后附带同一份规则作兜底。
+  // 空消息不追加，保持「没有要发送的内容」的错误语义不变。
+  if (opts.collaborationEnabled === true && blocks.length > 0) {
+    blocks.push({ type: "text", text: ACP_COLLABORATION_INSTRUCTIONS });
+  }
   return blocks;
 }
 

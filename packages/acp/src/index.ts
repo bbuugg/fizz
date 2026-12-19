@@ -7,6 +7,7 @@
  */
 export * from './types'
 export * from './acp'
+export * from './collaboration'
 export * from './protocol'
 export * from './handoff'
 export * from './log'

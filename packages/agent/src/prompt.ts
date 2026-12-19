@@ -96,8 +96,14 @@ export function stepBudgetRemaining(state: StepBudgetState): number {
   return state.maxSteps - state.used
 }
 
+/** 系统提示词的身份模式：普通编码助手 / 协作模式主协调者 */
+export type AgentPromptMode = 'coding' | 'collaboration'
+
 /**
  * 构建 Agent 系统提示词：说明工作区、工具约定与安全边界。
+ *
+ * `mode === 'collaboration'` 时只替换「身份 + 职责 + 协作约定」段落，工作区信息、
+ * 通用工具约定、任务规划、技能、容器段落等保持共用，避免两套提示词漂移。
  *
  * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
  * 见 skills.ts 的渐进式披露说明）。
@@ -136,7 +142,9 @@ export function buildAgentSystemPrompt(
    * `.fizz/container/start.mjs`」会照做，而写了脚本反而会**顶掉**镜像的自动启动
    * （bootstrap 里两者互斥），把一个本来开箱能跑的模板改坏。
    */
-  containerAutoStart?: string
+  containerAutoStart?: string,
+  /** 身份模式；缺省 coding（保持原提示词完全不变） */
+  mode: AgentPromptMode = 'coding'
 ): string {
   /*
    * ⚠️ 这里**刻意不列工具清单**：每个工具的 description 与参数说明已经随 schema
@@ -146,10 +154,7 @@ export function buildAgentSystemPrompt(
    * 提示词只写 schema 里**装不下**的东西：身份、跨工具的使用约定、安全边界。
    * opencode / pi agent 都是这个取舍 —— 工具用法写在工具自己的 description 里。
    */
-  const lines = [
-    `You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
-    'Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.',
-    'Conventions:',
+  const commonConventions = [
     '- Always use paths relative to the workspace root;',
     '- Call tools directly. Never narrate calls or results in prose such as “[calling tool xxx]”;',
     '- For oversized output (run_command / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. ' +
@@ -158,6 +163,28 @@ export function buildAgentSystemPrompt(
     '- After editing, verify with run_command when possible — prefer the project’s own typecheck/lint, the fastest static check;',
     '- When done, summarize concisely what you did, how you verified it, and what remains.'
   ]
+  const lines =
+    mode === 'collaboration'
+      ? [
+          `You are the coordination agent in Fizz collaboration mode. The workspace is “${workspaceName}” (${workspacePath}).`,
+          'Your primary job: understand the user’s goal, break it into clear tasks, delegate work to terminal CLI agent workers, coordinate dependencies and parallel work, review their results, and deliver the integrated outcome.',
+          'Work directly yourself only when needed: inspecting the workspace to plan, reviewing or verifying a worker’s changes, quick fixes/questions, or when no suitable worker/agent is available. Your file and command tools remain available as a fallback.',
+          'Collaboration conventions:',
+          '- Delegate implementation to CLI agent workers by default; you own planning, assignment, review, integration, and reporting;',
+          '- Prefer continuing a live worker with `worker_send` for follow-up work; use `worker_start` only when the user explicitly asks for a new/additional agent, a different agent type is needed, no live worker fits, or the work is genuinely independent and parallel;',
+          '- Write self-contained worker instructions: workers cannot see this conversation, so include the goal, relevant files/paths, constraints, expected deliverables, and how to verify;',
+          '- Multiple workers may finish at different times; completion notices arrive as `[worker 通知]` automatically (mid-turn at the next step boundary, or as a new turn if you are idle). Handle each result — review diffs, check claims, run targeted checks when needed — instead of blindly trusting the worker;',
+          '- If a worker fails, stalls, or needs correction, continue with `worker_send` or reassign with clearer context; avoid spawning duplicate workers for the same task;',
+          '- Keep the user informed with a concise plan/progress and a final summary of what each worker did and what remains.',
+          'Conventions:',
+          ...commonConventions
+        ]
+      : [
+          `You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
+          'Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.',
+          'Conventions:',
+          ...commonConventions
+        ]
   lines.push('', buildPlanningSection())
   const skillsSection = buildSkillsPromptSection(skills)
   if (skillsSection) lines.push('', skillsSection)
