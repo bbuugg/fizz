@@ -8,8 +8,8 @@ import { spawn } from 'node:child_process'
 import type { CliAgentCatalogEntry } from '@fizz/contracts'
 
 export interface CliAgentDefinition extends CliAgentCatalogEntry {
-  /** prompt 是直接作为位置参数追加，还是走子命令（如 `opencode run <prompt>`） */
-  promptMode?: 'arg' | 'opencode-run'
+  /** prompt 是直接作为位置参数追加，还是作为 `--prompt` 标志值（opencode TUI 保持驻留） */
+  promptMode?: 'arg' | 'opencode-prompt'
 }
 
 export const CLI_AGENTS: CliAgentDefinition[] = [
@@ -54,7 +54,7 @@ export const CLI_AGENTS: CliAgentDefinition[] = [
     command: 'opencode',
     args: [],
     acp: true,
-    promptMode: 'opencode-run'
+    promptMode: 'opencode-prompt'
   },
   {
     id: 'copilot',
@@ -152,8 +152,10 @@ export function buildCliAgentCommand(agent: CliAgentDefinition, prompt?: string)
   const base = [quoteShellArg(agent.command), ...agent.args.map(quoteShellArg)]
   const trimmed = prompt?.trim()
   if (trimmed) {
-    if (agent.promptMode === 'opencode-run') {
-      return [...base, 'run', quoteShellArg(trimmed)].join(' ')
+    if (agent.promptMode === 'opencode-prompt') {
+      // `opencode run` 是一次性非交互模式，跑完这一轮就退出；编排 worker 需要常驻 TUI，
+      // 用 `--prompt` 让 TUI 带着首轮提示启动，后续才能继续 worker_send。
+      return [...base, '--prompt', quoteShellArg(trimmed)].join(' ')
     }
     return [...base, quoteShellArg(trimmed)].join(' ')
   }
@@ -162,7 +164,7 @@ export function buildCliAgentCommand(agent: CliAgentDefinition, prompt?: string)
 
 /**
  * 构造直接 spawn 的 argv（CLI agent 当 PTY 主进程启动）：不经过 shell，退出 agent 即结束终端。
- * prompt 作为位置参数追加；opencode 走 `run` 子命令。
+ * prompt 作为位置参数追加；opencode 用 `--prompt` 进入常驻 TUI（`run` 是一次性的，跑完即退）。
  */
 export function buildCliAgentArgv(
   agent: CliAgentDefinition,
@@ -171,7 +173,7 @@ export function buildCliAgentArgv(
   const args = [...agent.args]
   const trimmed = prompt?.trim()
   if (trimmed) {
-    if (agent.promptMode === 'opencode-run') args.push('run', trimmed)
+    if (agent.promptMode === 'opencode-prompt') args.push('--prompt', trimmed)
     else args.push(trimmed)
   }
   return { command: agent.command, args }

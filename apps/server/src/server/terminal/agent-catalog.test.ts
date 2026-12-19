@@ -11,13 +11,15 @@ describe('cli agent catalog', () => {
     expect(getCliAgent('missing')).toBeUndefined()
   })
 
-  it('prompt 作为参数追加；opencode 走 run 子命令', () => {
+  it('prompt 作为参数追加；opencode 用 --prompt 保持常驻 TUI', () => {
     const claude = getCliAgent('claude')!
     expect(buildCliAgentCommand(claude)).toBe('claude')
     expect(buildCliAgentCommand(claude, 'fix the bug')).toContain('claude')
     expect(buildCliAgentCommand(claude, 'fix the bug')).toContain('fix the bug')
     const opencode = getCliAgent('opencode')!
-    expect(buildCliAgentCommand(opencode, 'fix the bug')).toContain('run')
+    expect(buildCliAgentCommand(opencode, 'fix the bug')).toBe(
+      'opencode --prompt "fix the bug"'
+    )
   })
 
   it('直接 spawn 的 argv 不经过 shell，prompt 作为参数追加', () => {
@@ -30,7 +32,7 @@ describe('cli agent catalog', () => {
     const opencode = getCliAgent('opencode')!
     expect(buildCliAgentArgv(opencode, 'fix the bug')).toEqual({
       command: 'opencode',
-      args: ['run', 'fix the bug']
+      args: ['--prompt', 'fix the bug']
     })
   })
 })
