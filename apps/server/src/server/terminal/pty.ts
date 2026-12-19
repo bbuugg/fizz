@@ -11,6 +11,7 @@ import { resolveShell } from '@fizz/shells'
 import {
   feedTerminalOutput,
   finishTerminalAgentStatus,
+  noteTerminalAgentInput,
   registerTerminalIdentity,
   unregisterTerminalIdentity
 } from './agent-status'
@@ -310,6 +311,8 @@ export function openTerminalSession(
     write: (data) => {
       // 键入记进转录（`Uint8Array` 是 ZMODEM 二进制帧，`input()` 内部会跳过）
       transcript.input(data)
+      // 有输入后接下来的输出才算「开始干活」，避免启动画面把刚打开的 agent 标成工作中
+      noteTerminalAgentInput(id, data)
       try {
         // 二进制直通（ZMODEM 的协议帧 / 文件块）：node-pty 的 write 收 string 或 Buffer，
         // 逐字节保真。本机终端不做字符集转码，所以没有 SSH 那边「gbk 会话下 zmodem 不可用」

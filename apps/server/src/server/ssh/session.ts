@@ -19,6 +19,7 @@ import { appLog, startTerminalTranscript, type TerminalTranscript } from '@fizz/
 import {
   feedTerminalOutput,
   markTerminalAgentGone,
+  noteTerminalAgentInput,
   registerTerminalIdentity,
   unregisterTerminalIdentity
 } from '../terminal/agent-status'
@@ -216,6 +217,7 @@ class SshSession implements SshTerminalSession {
     if (!this.stream) return
     // 键入记进转录（`Uint8Array` 是 ZMODEM 二进制帧，`input()` 内部会跳过）
     this.transcript.input(data)
+    noteTerminalAgentInput(this.agentTerminalId, data)
     try {
       if (typeof data === 'string') {
         this.stream.write(this.charset === 'utf-8' ? data : iconv.encode(data, this.charset))

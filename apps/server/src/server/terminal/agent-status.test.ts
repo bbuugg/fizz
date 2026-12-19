@@ -22,6 +22,7 @@ import {
   finishTerminalAgentStatus,
   getTerminalAgentStatus,
   markTerminalAgentGone,
+  noteTerminalAgentInput,
   observeTerminalAgent,
   PROGRAM_STATUS_QUERY_REPLY,
   registerTerminalIdentity,
@@ -146,17 +147,96 @@ describe('terminal agent-status', () => {
     expect(getTerminalAgentStatus('term-title')).toMatchObject({ active: false })
   })
 
-  it('强证据（进程 / hook）不被弱标题覆盖或清除', () => {
+  it('强证据不被弱标题覆盖身份，也不会被标题复位误清（Pi 切 context 场景）', () => {
     registerTerminalIdentity({ terminalId: 'term-rank', workspaceId: 'w1' })
     observeTerminalAgent('term-rank', { agentId: 'codex', source: 'process' })
     // 标题写着 claude 也不能覆盖进程识别出的 codex
     feedTerminalOutput('term-rank', '\u001b]0;✳ Claude Code\u0007')
     expect(getTerminalAgentStatus('term-rank')).toMatchObject({ agentId: 'codex', active: true })
-    // 标题消失不能清掉进程身份
-    markTerminalAgentGone('term-rank', 'title')
+    // 标题连续两次不再指向 agent，也不能清掉进程 / hook / OSC 身份
+    feedTerminalOutput('term-rank', '\u001b]0;bash\u0007')
+    feedTerminalOutput('term-rank', '\u001b]2;/home/me/project\u0007')
     expect(getTerminalAgentStatus('term-rank')).toMatchObject({ agentId: 'codex', active: true })
-    // 进程退出可以清
+    // 真正的进程退出仍然可以清
     markTerminalAgentGone('term-rank', 'process')
     expect(getTerminalAgentStatus('term-rank')).toMatchObject({ active: false })
+  })
+
+  it('输出活跃度兜底：刚打开没有输入时的启动画面 / 重绘不算工作中', () => {
+    vi.useFakeTimers()
+    try {
+      registerTerminalIdentity({ terminalId: 'term-out', agentId: 'codebuddy', launchedAgent: true })
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'waiting' })
+      // 启动 banner 输出不是用户输入触发的：保持等待中
+      feedTerminalOutput('term-out', 'CodeBuddy ready\r\n')
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'waiting' })
+      // 输入后才把后续输出算成工作中
+      noteTerminalAgentInput('term-out', 'fix bug\r')
+      feedTerminalOutput('term-out', 'Thinking...')
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'working' })
+      vi.advanceTimersByTime(1800)
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'waiting' })
+      // 空闲后的 TUI 重绘（没有新输入）不再翻回工作中
+      feedTerminalOutput('term-out', 'repaint')
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'waiting' })
+      // hook / OSC 显式通道一旦出现，输出活跃度不再覆盖状态
+      applyTerminalHookEvent('term-out', { event: 'done', agentId: 'codebuddy' })
+      noteTerminalAgentInput('term-out', '/status\r')
+      feedTerminalOutput('term-out', 'redraw')
+      expect(getTerminalAgentStatus('term-out')).toMatchObject({ state: 'done' })
+    } finally {
+      markTerminalAgentGone('term-out', 'process')
+      vi.useRealTimers()
+    }
+  })
+
+  it('启动即带 prompt 的 agent（无 hook）仍走输出活跃度兜底', () => {
+    vi.useFakeTimers()
+    try {
+      registerTerminalIdentity({
+        terminalId: 'term-prompt',
+        agentId: 'gemini',
+        agentName: 'Gemini',
+        launchedAgent: true,
+        prompt: 'do it'
+      })
+      expect(getTerminalAgentStatus('term-prompt')).toMatchObject({ state: 'working' })
+      feedTerminalOutput('term-prompt', 'working on it')
+      expect(getTerminalAgentStatus('term-prompt')).toMatchObject({ state: 'working' })
+      vi.advanceTimersByTime(1800)
+      expect(getTerminalAgentStatus('term-prompt')).toMatchObject({ state: 'waiting' })
+    } finally {
+      markTerminalAgentGone('term-prompt', 'process')
+      vi.useRealTimers()
+    }
+  })
+
+  it('没有输入时的纯标题 / 转义序列更新不算可见输出', () => {
+    vi.useFakeTimers()
+    try {
+      registerTerminalIdentity({ terminalId: 'term-escape', agentId: 'pi', launchedAgent: true })
+      noteTerminalAgentInput('term-escape', 'hello\r')
+      feedTerminalOutput('term-escape', '\u001b]0;π: context\u0007')
+      expect(getTerminalAgentStatus('term-escape')).toMatchObject({ state: 'waiting' })
+      feedTerminalOutput('term-escape', '\u001b[2Kvisible output')
+      expect(getTerminalAgentStatus('term-escape')).toMatchObject({ state: 'working' })
+    } finally {
+      markTerminalAgentGone('term-escape', 'process')
+      vi.useRealTimers()
+    }
+  })
+
+  it('hook / launch 身份可被 shell 提示符与显式退出事件清掉', () => {
+    registerTerminalIdentity({ terminalId: 'term-hook', workspaceId: 'w1' })
+    applyTerminalHookEvent('term-hook', { event: 'working', agentId: 'claude' })
+    expect(getTerminalAgentStatus('term-hook')).toMatchObject({ agentId: 'claude', active: true })
+    // shell 回到提示符（OSC 133;A）不能因为身份来自 hook 就被挡住
+    feedTerminalOutput('term-hook', '\u001b]133;A\u0007')
+    expect(getTerminalAgentStatus('term-hook')).toMatchObject({ active: false })
+
+    registerTerminalIdentity({ terminalId: 'term-launch', agentId: 'codebuddy', launchedAgent: true })
+    expect(getTerminalAgentStatus('term-launch')).toMatchObject({ active: true })
+    markTerminalAgentGone('term-launch', 'osc')
+    expect(getTerminalAgentStatus('term-launch')).toMatchObject({ active: false })
   })
 })

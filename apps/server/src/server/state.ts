@@ -149,6 +149,10 @@ interface FizzState {
       agentName?: string
       /** 身份证据来源（launch / hook / process / title / osc），用于避免弱证据覆盖强证据 */
       agentSource?: string
+      /** 收到过 hook / OSC 7501 的显式状态：输出活跃度兜底不再覆盖状态 */
+      statusExplicit?: boolean
+      /** 用户 / 编排向终端写过输入：有输入后的输出才算开始干活，启动画面不算 */
+      inputPending?: boolean
       cwd?: string
       createdAt: number
     }
