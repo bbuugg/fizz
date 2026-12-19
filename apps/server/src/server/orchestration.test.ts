@@ -28,7 +28,7 @@ const mock = vi.hoisted(() => {
     screenText: '',
     peer: null as null | {
       onData(buf: Buffer): void
-      onExit(code: number): void
+      onExit(code: number, killed?: boolean): void
       onProgress(progress: unknown): void
       send(message: unknown): void
     },
@@ -267,6 +267,18 @@ describe('orchestration · 一轮完成与进程退出分离', () => {
     expect(stopped.result).toBe('done already')
     expect(stopped.processEndedAt).toBeTypeOf('number')
     expect(mock.workerRuntimes.has(dispatch.id)).toBe(false)
+  })
+
+  it('用户手动停止终端（killed）时静默取消，不唤醒主 Agent', async () => {
+    const { task, dispatch } = await startWorker()
+    mock.peer!.onExit(-1, true)
+    await settleAsync(500)
+    const current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('cancelled')
+    expect(current.processEndedAt).toBeTypeOf('number')
+    expect(getOrchestrationTask(task.id)?.status).toBe('cancelled')
+    expect(mock.startTurn).not.toHaveBeenCalled()
+    expect(mock.detach).toHaveBeenCalled()
   })
 })
 
@@ -703,6 +715,22 @@ describe('orchestration · 接管手动启动的终端 agent（worker_adopt）',
     expect(mock.detach).toHaveBeenCalled()
     expect(mock.workerRuntimes.has(dispatch.id)).toBe(false)
     expect(() => sendWorkerMessage(dispatch.id, 'x')).toThrow('已解除接管')
+  })
+
+  it('接管中的终端被用户手动停止时静默取消，不唤醒主 Agent', async () => {
+    mock.terminalInfo = terminalInfo
+    mock.terminalStatus = { agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true }
+    mock.terminalStatuses = [
+      { terminalId: 'term-manual', agentId: 'claude', agentName: 'Claude Code', state: 'working', active: true, conversationId: 'conv', workspaceId: 'ws' }
+    ]
+    const dispatch = await adoptOrchestrationWorker({ terminalId: 'term-manual' }, { conversationId: 'conv', workspaceId: 'ws' })
+    mock.peer!.onExit(-1, true)
+    await settleAsync(500)
+    const current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('cancelled')
+    expect(current.processEndedAt).toBeTypeOf('number')
+    expect(mock.startTurn).not.toHaveBeenCalled()
+    expect(mock.detach).toHaveBeenCalled()
   })
 
   it('拒绝不存在 / 跨工作区 / 无 agent / 重复接管的终端', async () => {
