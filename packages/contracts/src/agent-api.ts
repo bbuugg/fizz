@@ -584,6 +584,8 @@ export const API_ROUTES = {
   workspaceGitCommitMessage: "/api/workspaces/:id/git/commit-message",
   /** 写操作（暂存 / 取消暂存 / 提交 / 检出 / 推送）：POST body: `GitActionInput` */
   workspaceGitAction: "/api/workspaces/:id/git/action",
+  /** Git 设置：GET → `GitConfigResult`；POST body: `GitConfigSaveInput` → 保存后的 `GitConfigResult` */
+  workspaceGitConfig: "/api/workspaces/:id/git/config",
   workspaceGitWorkbench: "/api/workspaces/:id/git/workbench",
   skills: "/api/skills",
   /**

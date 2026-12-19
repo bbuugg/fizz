@@ -236,6 +236,8 @@ import type {
   GitActionResult,
   GitBranchesResult,
   GitCommitDiffResult,
+  GitConfigResult,
+  GitConfigSaveInput,
   GitDiffResult,
   GitLogResult,
   GitStatusResult,
@@ -1841,6 +1843,17 @@ export function createApi(
           method: "POST",
           body: JSON.stringify({ ...input, taskId: (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}` }),
         },
+      ),
+    /** Git 设置：当前仓库 / 全局 / 生效三层（服务端只回白名单键） */
+    gitConfig: (id: string, repo?: string) =>
+      request<GitConfigResult>(
+        gitRoute(API_ROUTES.workspaceGitConfig.replace(":id", id), repo),
+      ),
+    /** 保存 Git 设置，返回保存后的最新三层配置 */
+    saveGitConfig: (id: string, input: GitConfigSaveInput, repo?: string) =>
+      request<GitConfigResult>(
+        gitRoute(API_ROUTES.workspaceGitConfig.replace(":id", id), repo),
+        { method: "POST", body: JSON.stringify(input) },
       ),
 
     // ---------- ACP agent（外部 agent 进程，后端为 acp 的会话用） ----------

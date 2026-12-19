@@ -10,6 +10,7 @@ export * from './types'
 export * from './workbench-types'
 export * from './workbench'
 export * from './git-panel'
+export * from './config'
 export * from './change-stats'
 export * from './staged-context'
 
