@@ -68,6 +68,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       description:
         'List orchestration runs, tasks, dispatches, messages, and terminalAgents ' +
         '(running CLI agents in this conversation that are not managed yet, including manually launched ones). ' +
+        'Returns bounded summaries: long prompt/result/message text is truncated to previews and older entries are omitted (see counts / omitted); use worker_wait or notices for full worker results. ' +
         'terminalAgents is a LIVE snapshot: terminals can be opened/closed and CLI agents launched by hand at any time, ' +
         'so call this tool again in the current turn before answering about running agents or before worker_start / worker_adopt — ' +
         'never rely on an earlier worker_list result in the conversation.',

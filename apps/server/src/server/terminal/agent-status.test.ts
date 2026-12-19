@@ -153,6 +153,39 @@ describe('terminal agent-status', () => {
     expect(getTerminalAgentStatus('term-pi-osc')).toMatchObject({ state: 'done' })
   })
 
+  it('新开 Pi 终端启动即上报 idle：保持空闲而不是已完成，真正 done 才落已完成', () => {
+    registerTerminalIdentity({
+      terminalId: 'term-pi-start',
+      workspaceId: 'w1',
+      agentId: 'pi',
+      agentName: 'Pi',
+      launchedAgent: true
+    })
+    expect(getTerminalAgentStatus('term-pi-start')).toMatchObject({ state: 'waiting' })
+    // Pi 启动时 ProgramStatusReporter 立刻上报 restingStatus=idle；不能当成一轮完成
+    feedTerminalOutput('term-pi-start', '\u001b]7501;state=idle:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-pi-start')).toMatchObject({
+      agentId: 'pi',
+      state: 'idle',
+      active: true
+    })
+    feedTerminalOutput('term-pi-start', '\u001b]7501;state=working:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-pi-start')).toMatchObject({ state: 'working' })
+    feedTerminalOutput('term-pi-start', '\u001b]7501;state=done:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-pi-start')).toMatchObject({ state: 'done' })
+  })
+
+  it('OSC idle 与 done 区分：中断回 idle，hook 事件 idle 也不落已完成', () => {
+    registerTerminalIdentity({ terminalId: 'term-osc-idle', agentId: 'pi', launchedAgent: true })
+    feedTerminalOutput('term-osc-idle', '\u001b]7501;state=working:app=pi\u001b\\')
+    feedTerminalOutput('term-osc-idle', '\u001b]7501;state=idle:app=pi\u001b\\')
+    expect(getTerminalAgentStatus('term-osc-idle')).toMatchObject({ state: 'idle' })
+    applyTerminalHookEvent('term-osc-idle', { event: 'idle', agentId: 'pi' })
+    expect(getTerminalAgentStatus('term-osc-idle')).toMatchObject({ state: 'idle' })
+    applyTerminalHookEvent('term-osc-idle', { event: 'done', agentId: 'pi' })
+    expect(getTerminalAgentStatus('term-osc-idle')).toMatchObject({ state: 'done' })
+  })
+
   it('OSC 7501 clear 撤销活跃身份', () => {
     registerTerminalIdentity({ terminalId: 'term-clear', workspaceId: 'w1' })
     feedTerminalOutput('term-clear', '\u001b]7501;state=working:app=codex\u0007')

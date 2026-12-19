@@ -474,10 +474,6 @@ export default {
 
     // ---- 工具：挂有 tools 的回合（长驻 context 里没人用注册表，静默不注册）----
     ctx.inject(['tools'], (c) => {
-      if (!settings.webhookUrl) {
-        // 工具照样注册：调用时再报「还没配」，比「工具凭空消失」好查
-        c.logger.warn('[wecom] 还没配 webhook，notify 调用会直接报错')
-      }
       c.tools.register(
         'notify',
         tool({

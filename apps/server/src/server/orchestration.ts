@@ -85,6 +85,131 @@ export function listConversationOrchestration(conversationId?: string): Orchestr
   }
 }
 
+/**
+ * 给 `worker_list` 用的有界摘要。
+ *
+ * 编排历史会随轮次无限累积，而且同一份 worker 结果同时存在 task.result / dispatch.result /
+ * worker_done 消息里；直接返回完整快照会让 `worker_list` 变成几十万字符的大 JSON，每次派活
+ * 前现查都把它塞进模型上下文。这里按「活跃优先 + 最近」截取，文本字段只保留预览，并用
+ * counts / omitted 说明总规模与省略数量。
+ */
+const WORKER_LIST_LIMITS = {
+  runs: 10,
+  tasks: 40,
+  dispatches: 40,
+  messages: 20,
+  previewChars: 240
+} as const
+
+function clipWorkerListText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const text = value.trim()
+  if (text.length <= WORKER_LIST_LIMITS.previewChars) return text
+  return `${text.slice(0, WORKER_LIST_LIMITS.previewChars)}…`
+}
+
+function summarizeOrchestrationTask(task: OrchestrationTask): Record<string, unknown> {
+  const { prompt, result, error, ...rest } = task
+  return {
+    ...rest,
+    dependsOn: [...task.dependsOn],
+    ...(prompt !== undefined ? { promptPreview: clipWorkerListText(prompt) } : {}),
+    ...(result !== undefined ? { resultPreview: clipWorkerListText(result) } : {}),
+    ...(error !== undefined ? { errorPreview: clipWorkerListText(error) } : {})
+  }
+}
+
+function summarizeOrchestrationDispatch(dispatch: OrchestrationDispatch): Record<string, unknown> {
+  const { result, error, ...rest } = dispatch
+  return {
+    ...rest,
+    ...(result !== undefined ? { resultPreview: clipWorkerListText(result) } : {}),
+    ...(error !== undefined ? { errorPreview: clipWorkerListText(error) } : {})
+  }
+}
+
+function summarizeOrchestrationMessage(message: OrchestrationMessage): Record<string, unknown> {
+  const { content, ...rest } = message
+  return {
+    ...rest,
+    contentPreview: clipWorkerListText(content) ?? '',
+    contentChars: content.length
+  }
+}
+
+/** 生成 `worker_list` 的 runs/tasks/dispatches/messages 有界摘要（不含 terminalAgents） */
+export function summarizeConversationOrchestrationForWorkerList(conversationId: string): Record<string, unknown> {
+  const snapshot = listConversationOrchestration(conversationId)
+  const dispatches = [...snapshot.dispatches]
+    .sort((a, b) => {
+      const aAlive = a.status === 'running' || a.processEndedAt === undefined ? 0 : 1
+      const bAlive = b.status === 'running' || b.processEndedAt === undefined ? 0 : 1
+      if (aAlive !== bAlive) return aAlive - bAlive
+      return b.startedAt - a.startedAt
+    })
+    .slice(0, WORKER_LIST_LIMITS.dispatches)
+  const dispatchTaskIds = new Set(dispatches.map((d) => d.taskId))
+  const dispatchRunIds = new Set(dispatches.map((d) => d.runId))
+
+  const tasksSorted = [...snapshot.tasks].sort((a, b) => {
+    const aActive = a.status === 'pending' || a.status === 'ready' || a.status === 'dispatched' ? 0 : 1
+    const bActive = b.status === 'pending' || b.status === 'ready' || b.status === 'dispatched' ? 0 : 1
+    if (aActive !== bActive) return aActive - bActive
+    return b.updatedAt - a.updatedAt
+  })
+  const tasks: OrchestrationTask[] = []
+  for (const task of tasksSorted) {
+    if (tasks.length >= WORKER_LIST_LIMITS.tasks) break
+    if (dispatchTaskIds.has(task.id)) tasks.push(task)
+  }
+  const selectedTaskIds = new Set(tasks.map((t) => t.id))
+  for (const task of tasksSorted) {
+    if (tasks.length >= WORKER_LIST_LIMITS.tasks) break
+    if (!selectedTaskIds.has(task.id)) tasks.push(task)
+  }
+
+  const runsSorted = [...snapshot.runs].sort((a, b) => b.updatedAt - a.updatedAt)
+  const runs: OrchestrationRun[] = []
+  for (const run of runsSorted) {
+    if (dispatchRunIds.has(run.id)) runs.push(run)
+  }
+  const selectedRunIds = new Set(runs.map((r) => r.id))
+  for (const run of runsSorted) {
+    if (runs.length >= WORKER_LIST_LIMITS.runs) break
+    if (!selectedRunIds.has(run.id)) {
+      runs.push(run)
+      selectedRunIds.add(run.id)
+    }
+  }
+
+  const messages = [...snapshot.messages]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, WORKER_LIST_LIMITS.messages)
+    .reverse()
+
+  return {
+    runs: runs.map((run) => ({
+      ...run,
+      title: clipWorkerListText(run.title) ?? ''
+    })),
+    tasks: tasks.map(summarizeOrchestrationTask),
+    dispatches: dispatches.map(summarizeOrchestrationDispatch),
+    messages: messages.map(summarizeOrchestrationMessage),
+    counts: {
+      runs: snapshot.runs.length,
+      tasks: snapshot.tasks.length,
+      dispatches: snapshot.dispatches.length,
+      messages: snapshot.messages.length
+    },
+    omitted: {
+      runs: snapshot.runs.length - runs.length,
+      tasks: snapshot.tasks.length - tasks.length,
+      dispatches: snapshot.dispatches.length - dispatches.length,
+      messages: snapshot.messages.length - messages.length
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // worker 完成 → 通知主智能体（复用 conversation-notices 的统一队列）
 // ---------------------------------------------------------------------------
@@ -1021,10 +1146,10 @@ export function createOrchestrationToolCallbacks(input: {
       return { runId: run.id, task, dispatch }
     },
     list: async () => ({
-      // terminalAgents 放最前：它是本工具最需要「现查现用」的实时字段，也让超长输出被
-      // 上游截断尾部时仍然保得住（历史消息可能很大）
+      // terminalAgents 放最前：它是本工具最需要「现查现用」的实时字段
       terminalAgents: listAdoptableTerminalAgents(conversationId, workspaceId),
-      ...listConversationOrchestration(conversationId)
+      // 历史编排数据只返回有界摘要，避免大结果 / 全部历史消息把 worker_list 撑爆
+      ...summarizeConversationOrchestrationForWorkerList(conversationId)
     }),
     adopt: async (adoptInput) =>
       adoptOrchestrationWorker(adoptInput, { conversationId, workspaceId }),

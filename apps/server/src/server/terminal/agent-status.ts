@@ -156,6 +156,7 @@ function stateFromEvent(event: AgentHookEventInput['event']): TerminalAgentState
     case 'waiting':
       return 'waiting'
     case 'idle':
+      return 'idle'
     case 'done':
       return 'done'
     case 'error':
@@ -505,7 +506,11 @@ function mapOscState(stateRaw: string): AgentHookEventInput['event'] | 'clear' |
   const state = stateRaw.toLowerCase()
   if (state === 'working' || state === 'busy' || state === 'tool') return 'working'
   if (state === 'waiting' || state === 'blocked' || state === 'ask') return 'waiting'
-  if (state === 'idle' || state === 'done' || state === 'completed') return 'done'
+  // idle 与 done 必须区分：Pi 启动时（还没收到任何输入）就会上报 `state=idle`，
+  // 中断/中止后也报 idle；若并入 done 会让新开的 agent 立刻显示「已完成」，
+  // 编排层还会把它当成一轮正常收尾。只有 done / completed 才是「这一轮完成了」。
+  if (state === 'idle') return 'idle'
+  if (state === 'done' || state === 'completed') return 'done'
   if (state === 'error' || state === 'failed') return 'error'
   if (state === 'clear') return 'clear'
   if (

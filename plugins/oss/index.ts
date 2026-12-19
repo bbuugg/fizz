@@ -551,10 +551,6 @@ export default {
     // ---- 工具：挂有 tools + workspace 的回合 ----
     if (settings.enableTools) {
       ctx.inject(['tools', 'workspace'], (c) => {
-        if (missing.length > 0) {
-          // 工具照样注册：调用时再报「缺哪几项」，比「工具凭空消失」好查
-          c.logger.warn(`[oss] 还不完整（缺 ${missing.join('、')}），upload_to_oss 调用会直接报错`)
-        }
         c.tools.register(
           'upload_to_oss',
           tool({
