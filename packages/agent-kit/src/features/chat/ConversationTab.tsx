@@ -431,13 +431,20 @@ export function ConversationTab({
         .map((t) => t.id)
         .join(',')
     : ''
+  /** 已经做过一次终端清单恢复的现场（`key:conversationId`）；之后新增的 CLI agent 终端才自动切过去 */
+  const restoredTerminalScopeRef = useRef<string | null>(null)
   useEffect(() => {
     if (!conversationId || !canRestore || active === false) return
     let generation = 0
     const load = () => {
       const request = ++generation
       void useAgentStore.getState().getApi()?.listConversationTerminals(conversationId).then(tabs => {
-        if (request === generation) patchPanelOf(key, base => restoreTerminals(base, tabs))
+        if (request !== generation) return
+        const scope = `${key}:${conversationId}`
+        const initialRestore = restoredTerminalScopeRef.current !== scope
+        restoredTerminalScopeRef.current = scope
+        // 首次恢复不抢焦点（刷新后侧栏该停在原处）；后续主 Agent 拉起 CLI Agent 新补进来的终端自动切过去
+        patchPanelOf(key, base => restoreTerminals(base, tabs, { focusAgentTerminals: !initialRestore }))
       }).catch(error => {
         if (request === generation) console.warn('恢复会话终端失败', error)
       })
