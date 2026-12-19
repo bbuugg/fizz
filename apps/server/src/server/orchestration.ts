@@ -37,6 +37,7 @@ import { openTerminalSession } from './terminal/pty'
 import { cleanTerminalResultText } from './terminal/screen-text'
 import { buildCliAgentArgv, getCliAgent, listCliAgents } from './terminal/agent-catalog'
 import { hasCliAgentCompletionHook } from './terminal/agent-hooks'
+import { sendAgentMessage } from './terminal/agent-input'
 import type { OrchestrationToolCallbacks } from '@fizz/tools'
 import {
   applyTerminalHookEvent,
@@ -845,7 +846,7 @@ export function sendWorkerMessage(dispatchId: string, message: string): Orchestr
   const runtime = orchestrationWorkers.get(dispatchId)
   if (!runtime) throw new Error('Worker 终端不可写入（服务可能已重启）')
   const resuming = dispatch.status === 'completed'
-  if (!runtime.write(message.endsWith('\r') ? message : `${message}\r`)) {
+  if (!sendAgentMessage(runtime.write, message)) {
     throw new Error('Worker 终端已关闭，无法写入')
   }
   if (resuming) {
