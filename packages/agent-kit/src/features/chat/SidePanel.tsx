@@ -16,11 +16,11 @@
  * 4. 宽度过渡只服务于「展开 / 收起」，**跟着容器尺寸**变化的那一次不做过渡（那是「跟着
  *    容器走」，有动画就像被挤了一下）。
  *
- * 两种形态由容器宽度决定：
- * - **挤压**（宽容器）：面板是内容区右侧的兄弟节点，展开时把内容区压窄（最小
- *   `MIN_CONTENT_WIDTH`）；
- * - **覆盖**（窄容器 / 手机）：内容区本来就没地方可让（比如流程里 380px 的节点面板），
- *   面板改为盖在内容之上 —— 所以**调用方必须把它放进一个 `relative` 的容器**里。
+ * 两种形态：
+ * - **挤压**（桌面 / 平板，包括容器较窄的情况）：面板是内容区右侧的兄弟节点，展开时把
+ *   内容区压窄（最小 `MIN_CONTENT_WIDTH`），并保留拖拽调宽；
+ * - **覆盖全屏**（只有手机这种窄视口尺寸，或用户主动点了最大化）：面板改为盖在内容之上
+ *   并铺满容器 —— 所以**调用方必须把它放进一个 `relative` 的容器**里。
  *
  * 宽度**按 `scope` 各记一份**（`lib/panel-width.ts`）：主会话传会话 key，所以每个会话
  * 记住自己的面板宽度，开合状态（`panelSessions[sessionKey].sideTab`）与它同一作用域。
@@ -319,7 +319,7 @@ function SidePanelGroup({
   onCollapse?: () => void
   /** 面板是否处于最大化（覆盖容器）状态 */
   maximized: boolean
-  /** 切换最大化；不传则不显示按钮（移动端 / 窄容器本身已是覆盖形态） */
+  /** 切换最大化；不传则不显示按钮（移动端本身已是覆盖全屏形态） */
   onToggleMaximize?: () => void
   /** 自动布局；只传给贴着面板右上角的那一组，整块面板一个入口 */
   onApplyLayout?: (mode: PanelLayoutMode, orientation: PanelLayoutOrientation) => void
@@ -551,8 +551,6 @@ const SIDE_PANEL_HEADER_HEIGHT = 36
 const PANEL_MIN_WIDTH = 380
 /** 内容区最小宽度 —— 同时是面板拖拽的上限（「别把对话区挤没」） */
 const MIN_CONTENT_WIDTH = 320
-/** 容器窄于这个宽度就不挤压了，改为覆盖 */
-const OVERLAY_THRESHOLD = 760
 
 /**
  * 量出容器的可用宽度（面板要按它算默认宽度与拖拽上限）。
@@ -689,16 +687,24 @@ export function SidePanel({
   }, [containerWidth])
 
   const effectiveContainer = containerWidth > 0 ? containerWidth : 1200
-  const overlay = isMobile || containerWidth < OVERLAY_THRESHOLD || maximized
-  /** 移动端与窄容器本身就是覆盖形态，最大化没有意义 */
-  const canMaximize = !isMobile && containerWidth >= OVERLAY_THRESHOLD
-  const maxWidth = Math.max(PANEL_MIN_WIDTH, effectiveContainer - MIN_CONTENT_WIDTH)
+  /** 只有手机尺寸才强制全屏覆盖；平板 / 桌面即使容器较窄也保持可拖拽的挤压形态 */
+  const overlay = isMobile || maximized
+  /** 手机形态本身就是覆盖全屏，最大化没有意义；平板 / 桌面都可手动最大化 */
+  const canMaximize = !isMobile
+  /**
+   * 挤压形态下的宽度上限：既要给对话区留 `MIN_CONTENT_WIDTH`，又不能超过当前容器 ——
+   * 分栏后某一栏被拖得很窄时（容器可能小于 `PANEL_MIN_WIDTH`），如果仍按最小面板宽度
+   * 画，面板会溢出本栏并被右侧分栏盖住（用户反馈「右栏遮住左栏 Side Panel」）。
+   */
+  const maxWidth = Math.min(effectiveContainer, Math.max(PANEL_MIN_WIDTH, effectiveContainer - MIN_CONTENT_WIDTH))
+  /** 容器窄到不足最小面板宽度时，最小宽度也要跟着降到容器宽度，始终夹在 [0, 容器] 内 */
+  const panelMinWidth = Math.min(PANEL_MIN_WIDTH, maxWidth)
   /**
    * 挤压形态下的宽度。
    *
    * 没拖过（`userWidth === null`）→ **默认占容器的一半**（与左侧会话区各 50%），按容器
    * 实时算：窗口变大面板跟着长，不会卡在打开那一刻算出的旧值。
-   * 拖过 → 夹到 [最小宽度, 上限] 之间：容器变窄时上限会跟着降。
+   * 拖过 → 夹到 [最小宽度, 上限] 之间：容器变窄时上限会跟着降，面板跟着收缩。
    *
    * 拖拽期间也照旧夹死：`ResizeHandle` 提交上来的就是合法值（不再有越界值），
    * 松手即收尾，所以这里不需要为「回弹」留任何余量。
@@ -706,14 +712,13 @@ export function SidePanel({
   const defaultWidth = Math.round(effectiveContainer / 2)
   const flowWidth =
     userWidth === null
-      ? Math.round(Math.min(maxWidth, Math.max(PANEL_MIN_WIDTH, defaultWidth)))
-      : Math.round(Math.min(maxWidth, Math.max(PANEL_MIN_WIDTH, userWidth)))
+      ? Math.round(Math.min(maxWidth, Math.max(panelMinWidth, defaultWidth)))
+      : Math.round(Math.min(maxWidth, Math.max(panelMinWidth, userWidth)))
   /**
-   * 覆盖形态：直接铺满容器宽度。
+   * 覆盖形态（手机 / 用户主动最大化）：直接铺满容器宽度。
    *
-   * 之前这里还套了一层 OVERLAY_MAX_WIDTH（520px）：中等屏幕（520~760px）下面板只到 520，
-   * 右侧留一条空，看起来像「浮在一边没占满」。覆盖形态的语义就是盖住内容区，
-   * 容器多大就铺多大（再宽就走挤压形态了，不会进这里）。
+   * 平板 / 桌面的窄容器不再因为 `containerWidth < 760` 被强制切成铺满容器的覆盖形态，
+   * 否则 iPad 上打开侧栏会像全屏一样把会话区完全盖住；它们继续走挤压形态，宽度可调。
    */
   const overlayWidth = Math.round(containerWidth > 0 ? containerWidth : PANEL_MIN_WIDTH)
   const width = overlay ? overlayWidth : flowWidth
@@ -811,7 +816,7 @@ export function SidePanel({
         <ResizeHandle
           invert
           width={width}
-          min={PANEL_MIN_WIDTH}
+          min={panelMinWidth}
           max={maxWidth}
           onResize={handleResize}
           onDragStart={() => setDragging(true)}
