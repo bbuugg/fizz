@@ -1,6 +1,6 @@
 /** 会话内唯一 Git 工作台。所有来源选择都只替换内部预览，不打开文件 Diff 标签。 */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, CloudDownload, List, ListTree, MoreHorizontal, Network, RefreshCw, Upload } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, CloudDownload, List, ListTree, MoreHorizontal, Network, RefreshCw, Settings, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { GitActionInput, GitBranchesResult, GitCommit, GitOperationState, GitStashEntry, GitStatusResult } from '@fizz/git'
 import { Alert, AlertTitle } from '@fizz/ui/alert'
@@ -27,6 +27,7 @@ import { GitRepoPicker } from './GitRepoPicker'
 import { repoPathOpenPath } from './open-file-policy'
 import { GitDiffPreview } from './GitDiffPreview'
 import { GitConflictEditor } from './GitConflictEditor'
+import { GitSettingsDialog } from './GitSettingsDialog'
 import { reconcileGitPreview, type GitPreviewTarget } from './git-workbench-state'
 
 export interface GitChangesSlot {
@@ -97,6 +98,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   const transferRef = useRef<{ pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined>(undefined)
   const treeView = useGitTreeView()
   const [pending, setPending] = useState<{ action: GitActionInput; description: string }>()
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const scrolls = useRef(new Map<string, number>())
   const scope = `git-navigation:${tabKey ?? workspaceId}:${repo ?? '.'}`
   const width = usePanelWidth(scope) ?? 300
@@ -184,6 +186,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
     setCompareView(undefined)
     setMainline('1')
     setPending(undefined)
+    setSettingsOpen(false)
     scrolls.current.clear()
   }, [scopeKey])
 
@@ -322,6 +325,8 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!status?.isRepo} onSelect={() => transferRef.current?.manageRemotes()}><Network className="size-3.5" />{t('管理远端…')}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={!status?.isRepo} onSelect={() => setSettingsOpen(true)}><Settings className="size-3.5" />{t('Git 设置…')}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -380,6 +385,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
         </section>
       </div>
     <AlertDialog open={!!pending} onOpenChange={open => { if (!open) setPending(undefined) }}><AlertDialogContent className="sm:max-w-md"><AlertDialogHeader><AlertDialogTitle>{pending?.description}</AlertDialogTitle><AlertDialogDescription>{t('仅操作当前选中的仓库。回滚、删除与 Hard Reset 可能永久丢失未提交内容；Rebase、Amend 会改写提交历史。关闭面板不会取消后台任务。')}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{t('取消')}</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={() => { const item = pending; setPending(undefined); if (item) void run(item.action) }}>{t('确认执行')}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <GitSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} api={api} workspaceId={workspaceId} repo={repo} />
     </div>
   </div>
 }
