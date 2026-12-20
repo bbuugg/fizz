@@ -8,6 +8,7 @@ import {
   gitLog,
   gitPanel,
   parseTagRefs,
+  parseBranchRefs,
   parseLogOutput,
   parseRemoteV,
   type GitExec
@@ -76,6 +77,30 @@ describe('parseLogOutput', () => {
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cI')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cn')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%ce')
+  })
+})
+
+describe('parseBranchRefs', () => {
+  it('解析本地分支与上游领先 / 落后，没设上游的不进 tracking', () => {
+    const out = [
+      'main\0origin/main\0[ahead 2, behind 1]',
+      'feature/x\0origin/feature/x\0[behind 3]',
+      'local-only\0\0',
+      'gone\0origin/gone\0[gone]',
+      ''
+    ].join('\n')
+    expect(parseBranchRefs(out)).toEqual({
+      branches: ['main', 'feature/x', 'local-only', 'gone'],
+      tracking: {
+        main: { upstream: 'origin/main', ahead: 2, behind: 1 },
+        'feature/x': { upstream: 'origin/feature/x', ahead: 0, behind: 3 },
+        gone: { upstream: 'origin/gone', ahead: 0, behind: 0, gone: true }
+      }
+    })
+  })
+
+  it('空输出是空清单', () => {
+    expect(parseBranchRefs('')).toEqual({ branches: [], tracking: {} })
   })
 })
 

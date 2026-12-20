@@ -289,6 +289,9 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
           onRename={(from, to) => void run({ action: 'rename-branch', from, to })}
           onMerge={ref => confirm({ action: 'merge', ref }, t('合并到当前分支'))}
           onRebase={ref => confirm({ action: 'rebase', ref }, t('将当前分支变基到此引用'))}
+          onPullBranch={name => void run({ action: 'pull', branch: name })}
+          onPushBranch={name => void run({ action: 'push', branch: name })}
+          onFetchBranch={(remote, branch) => void run({ action: 'fetch', remote, branch })}
           onCompare={ref => {
             setCompareView(old => ({ ref, label: ref.replace(/^refs\/tags\//, ''), nonce: (old?.nonce ?? 0) + 1 }))
             setPreviewOpen(true)

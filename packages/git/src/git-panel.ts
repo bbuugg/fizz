@@ -38,7 +38,7 @@ import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { simpleGit, type SimpleGit } from 'simple-git'
-import type { GitCommitDiffResult, GitCommitFileStat, GitLogResult, GitTagRef } from './types'
+import type { GitBranchTracking, GitCommitDiffResult, GitCommitFileStat, GitLogResult, GitTagRef } from './types'
 
 // 见头注释第 3 条：进程级兜底禁用 git 的终端凭据提示
 if (process.env.GIT_TERMINAL_PROMPT === undefined) {
@@ -66,6 +66,36 @@ export type GitExec = (
   args: string[],
   opts?: { timeoutMs?: number; signal?: AbortSignal; input?: string; onLine?: (line: string) => void }
 ) => Promise<GitRun>
+
+/**
+ * 解析 `for-each-ref refs/heads` 的本地分支清单与上游跟踪信息：
+ * `%(refname:short)%00%(upstream:short)%00%(upstream:track)`。
+ *
+ * `%(upstream:track)` 的形态是 `[ahead 2, behind 1]` / `[behind 3]` / `[gone]`，
+ * 没有上游或与上游齐平时为空串。这里不依赖括号与英文措辞的完整格式，按关键词抽数字；
+ * `gone` 单独置位，界面据此不显示 0/0 的假徽标。
+ */
+export function parseBranchRefs(output: string): {
+  branches: string[]
+  tracking: Record<string, GitBranchTracking>
+} {
+  const branches: string[] = []
+  const tracking: Record<string, GitBranchTracking> = {}
+  for (const line of output.split('\n')) {
+    if (!line.trim()) continue
+    const [name = '', upstream = '', track = ''] = line.split('\0')
+    if (!name) continue
+    branches.push(name)
+    if (!upstream) continue
+    tracking[name] = {
+      upstream,
+      ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+      behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+      ...(/gone/.test(track) ? { gone: true } : {})
+    }
+  }
+  return { branches, tracking }
+}
 
 /** 解析 `for-each-ref` 输出；过滤非 commit 标签，并取 annotated tag 的 peeled commit。 */
 export function parseTagRefs(output: string): GitTagRef[] {

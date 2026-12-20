@@ -42,7 +42,7 @@ export interface GitWorkbenchResult {
   reflog?: GitReflogEntry[]
 }
 export type GitWorkbenchAction =
-  | { action: 'fetch' }
+  | { action: 'fetch'; remote?: string; branch?: string }
   | { action: 'amend'; message: string }
   | { action: 'merge' | 'rebase' | 'cherry-pick' | 'revert'; ref: string; mainline?: number }
   | { action: 'operation'; operation: GitOperation; command: 'continue' | 'abort' }

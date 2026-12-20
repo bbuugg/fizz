@@ -30,4 +30,30 @@ describe('分支选择器虚拟列表', () => {
     // 仍然撑出完整高度，滚动条长度不随窗口化变短
     expect(html).toContain('padding-bottom')
   })
+
+  it('有更改的分支在分支名后显示领先 / 落后徽标', () => {
+    const html = renderToStaticMarkup(
+      createElement(BranchPicker, {
+        branch: 'main',
+        isRepo: true,
+        branches: {
+          current: 'main',
+          head: 'abc',
+          branches: ['main', 'feature/x'],
+          remotes: [],
+          tags: [],
+          tracking: {
+            main: { upstream: 'origin/main', ahead: 2, behind: 1 },
+            'feature/x': { upstream: 'origin/feature/x', ahead: 0, behind: 0 }
+          }
+        },
+        onCheckout: () => {}
+      })
+    )
+    expect(html).toContain('↑2')
+    expect(html).toContain('↓1')
+    // 与上游齐平的分支不画 0/0 的假徽标
+    expect(html).not.toContain('↑0')
+    expect(html).not.toContain('↓0')
+  })
 })
