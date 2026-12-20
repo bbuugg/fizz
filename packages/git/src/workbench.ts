@@ -32,7 +32,10 @@ export async function gitOperationState(root: string, exec: GitExec): Promise<Gi
   }
   const rebase = await exec(root, ['status', '--porcelain=v2', '--branch'])
   // rebase 时 HEAD 分离；REBASE_HEAD 在冲突和 edit 暂停时存在。
-  if ((await exec(root, ['rev-parse', '--verify', '--quiet', 'REBASE_HEAD'])).ok && rebase.ok) return { operation: 'rebase', conflicts }
+  // 注意 git 在 rebase 成功结束后仍会留下 REBASE_HEAD（指向最后一个被应用的提交），
+  // 只看 REBASE_HEAD 会把陈旧的残留误判成「rebase 进行中」，必须同时确认 HEAD 确实处于分离状态。
+  const detached = /^# branch\.head \(detached\)$/m.test(rebase.stdout)
+  if (detached && (await exec(root, ['rev-parse', '--verify', '--quiet', 'REBASE_HEAD'])).ok) return { operation: 'rebase', conflicts }
   return { operation: null, conflicts }
 }
 async function commitId(root: string, ref: string, exec: GitExec): Promise<string> {

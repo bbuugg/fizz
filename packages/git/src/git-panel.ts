@@ -97,6 +97,10 @@ export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS, signal
     baseDir,
     // 每条命令前置 `-c core.quotePath=false`：中文等非 ASCII 路径不转义成带引号的八进制
     config: ['core.quotePath=false'],
+    // workbench 的 merge/rebase/cherry-pick/revert/continue 会带 `-c core.editor=true` /
+    // `-c sequence.editor=true` 跳过交互编辑器；simple-git 4.x 默认拦截这两个配置键
+    // （防命令执行），这里只显式放行这两个受控键，其余 unsafe 配置仍保持拦截。
+    allowConfig: ['core.editor', 'sequence.editor'],
     // 进程级已兜底 GIT_TERMINAL_PROMPT（见头注释第 2/3 条），这里放行让它穿透守卫
     allowEnvironment: ['GIT_TERMINAL_PROMPT'],
     timeout: { block: timeoutMs },
