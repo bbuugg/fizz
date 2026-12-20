@@ -222,6 +222,8 @@ export interface ContainerPublicSettingsView {
   wildcards: string[];
   /** 建议的解析目标（公网 IP / 本机内网 IP）；没有就是 `null` */
   target: string | null;
+  /** 设置页填写的解析目标 IP（空串 = 自动取本机地址） */
+  publicIp: string;
   /** 现在能不能真用（配了域名 + 公网入口端口确实在监听） */
   enabled: boolean;
 }
@@ -1248,7 +1250,7 @@ export function createApi(
      * 存公网访问域名（可多个；只发前端拼好的**后半截**，`xxx.` 那截由项目 slug 决定）。
      * 服务端会逐个归一化（去 `*.` / 协议 / 端口 / 路径、去重），**改完立刻生效、不用重启**。
      */
-    saveContainerPublicSettings: (patch: { domains?: string[] }) =>
+    saveContainerPublicSettings: (patch: { domains?: string[]; publicIp?: string }) =>
       request<ContainerPublicSettingsView>(API_ROUTES.containerPublicSettings, {
         method: "POST",
         body: JSON.stringify(patch),

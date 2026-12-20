@@ -4,6 +4,7 @@ import type { LoginSession } from '@fizz/contracts/agent-api'
 import { LoginSessions } from './login-sessions'
 import { setClientIp } from './rate-limit'
 import { signJwt } from './auth-jwt'
+import { configureAuthSecurity } from './auth-security'
 
 function fixture() {
   let snapshot = { context: '', sessions: [] as LoginSession[] }
@@ -24,9 +25,9 @@ describe('login sessions', () => {
     vi.setSystemTime(1_800_000_000_000)
     vi.stubEnv('FIZZ_JWT_SECRET', 'test-only')
     vi.stubEnv('FIZZ_AUTH_PASS', 'test-only')
-    vi.stubEnv('FIZZ_TOKEN_TTL', '2')
+    configureAuthSecurity({ 'fizz.web.tokenTtl': '2' })
   })
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); configureAuthSecurity() })
 
   it('persists only registered logins and revokes one across restarts', async () => {
     const { service, start, request, factor } = fixture()

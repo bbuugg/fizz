@@ -12,11 +12,17 @@ import {
   DEFAULT_COMPACTION_TARGET,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN,
+  DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
+  DEFAULT_PLUGIN_UI_TIMEOUT_SEC,
+  DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_THRESHOLD,
   MAX_COMPACTION_TARGET,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
   MAX_COMPACTION_SAFETY_MARGIN,
+  MAX_PLUGIN_RPC_TIMEOUT_SEC,
+  MAX_PLUGIN_UI_TIMEOUT_SEC,
+  MAX_SUBAGENT_IDLE_TIMEOUT_SEC,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_THRESHOLD,
   MIN_COMPACTION_TARGET,
@@ -216,6 +222,42 @@ export const loadCompactionSafetyMargin = (): number =>
 export const saveCompactionSafetyMargin = (value: number): void =>
   saveCompactionNumber(COMPACTION_SAFETY_MARGIN_KEY, value, MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN);
 
+/** 子智能体空闲看门狗（秒；0 = 关闭）：默认 120，越界夹回 0–86400 */
+const SUBAGENT_IDLE_TIMEOUT_KEY = "fizz.web.subagentIdleTimeout";
+export const loadSubagentIdleTimeoutSec = (): number =>
+  loadCompactionNumber(
+    SUBAGENT_IDLE_TIMEOUT_KEY,
+    DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
+    0,
+    MAX_SUBAGENT_IDLE_TIMEOUT_SEC,
+  );
+export const saveSubagentIdleTimeoutSec = (value: number): void =>
+  saveCompactionNumber(SUBAGENT_IDLE_TIMEOUT_KEY, value, 0, MAX_SUBAGENT_IDLE_TIMEOUT_SEC);
+
+/** 插件界面渲染 / 动作回调超时（秒）：默认 10，越界夹回 1–3600 */
+const PLUGIN_UI_TIMEOUT_KEY = "fizz.web.pluginUiTimeout";
+export const loadPluginUiTimeoutSec = (): number =>
+  loadCompactionNumber(
+    PLUGIN_UI_TIMEOUT_KEY,
+    DEFAULT_PLUGIN_UI_TIMEOUT_SEC,
+    1,
+    MAX_PLUGIN_UI_TIMEOUT_SEC,
+  );
+export const savePluginUiTimeoutSec = (value: number): void =>
+  saveCompactionNumber(PLUGIN_UI_TIMEOUT_KEY, value, 1, MAX_PLUGIN_UI_TIMEOUT_SEC);
+
+/** 插件 RPC 调用超时（秒）：默认 60，越界夹回 1–3600 */
+const PLUGIN_RPC_TIMEOUT_KEY = "fizz.web.pluginRpcTimeout";
+export const loadPluginRpcTimeoutSec = (): number =>
+  loadCompactionNumber(
+    PLUGIN_RPC_TIMEOUT_KEY,
+    DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
+    1,
+    MAX_PLUGIN_RPC_TIMEOUT_SEC,
+  );
+export const savePluginRpcTimeoutSec = (value: number): void =>
+  saveCompactionNumber(PLUGIN_RPC_TIMEOUT_KEY, value, 1, MAX_PLUGIN_RPC_TIMEOUT_SEC);
+
 /**
  * 命令沙箱开关：默认 **off**（与加这个开关之前完全一致）。
  *
@@ -250,6 +292,12 @@ export interface ConversationPrefs {
   compactionTarget: number;
   compactionMaxOutputTokens: number;
   compactionSafetyMargin: number;
+  /** 子智能体空闲看门狗（秒；0 = 关闭） */
+  subagentIdleTimeoutSec: number;
+  /** 插件界面渲染 / 动作回调超时（秒） */
+  pluginUiTimeoutSec: number;
+  /** 插件 RPC 调用超时（秒） */
+  pluginRpcTimeoutSec: number;
   /** 命令沙箱开关（off / workspace-write） */
   sandboxMode: CommandSandboxMode;
 }
@@ -265,6 +313,9 @@ export function loadConversationPrefs(): ConversationPrefs {
     compactionTarget: loadCompactionTarget(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
     compactionSafetyMargin: loadCompactionSafetyMargin(),
+    subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec(),
+    pluginUiTimeoutSec: loadPluginUiTimeoutSec(),
+    pluginRpcTimeoutSec: loadPluginRpcTimeoutSec(),
     sandboxMode: loadSandboxMode(),
   };
 }
@@ -279,6 +330,9 @@ const PREF_KEYS = new Set([
   COMPACTION_TARGET_KEY,
   COMPACTION_MAX_OUTPUT_KEY,
   COMPACTION_SAFETY_MARGIN_KEY,
+  SUBAGENT_IDLE_TIMEOUT_KEY,
+  PLUGIN_UI_TIMEOUT_KEY,
+  PLUGIN_RPC_TIMEOUT_KEY,
   SANDBOX_MODE_KEY,
 ]);
 

@@ -65,10 +65,13 @@ function PopoverContent({
   collisionBoundary,
   collisionAvoidance,
   anchor,
+  /* 定位策略默认 fixed：Base UI 默认 absolute 按文档算坐标，滚动列表时会把文档撑出滚动条 */
+  positionMethod = "fixed",
   ref,
   ...props
 }: PopoverPrimitive.Popup.Props &
   PopoverPositionerProps & {
+    positionMethod?: PopoverPrimitive.Positioner.Props["positionMethod"]
     /**
      * 面板元素本身。**量高度 / 给高度变化加动画**的调用方要它（如 `PickerPanel`）：
      * 那种动画只能在 DOM 节点上做（FLIP），拿不到节点就只能整体重挂载。
@@ -86,6 +89,7 @@ function PopoverContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
+        positionMethod={positionMethod}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         collisionBoundary={collisionBoundary}
         /* 禁止翻到左右两侧：横向 fallback 的可用高度约等于整窗高，面板不会按上下空间压矮 */

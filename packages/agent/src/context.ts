@@ -278,19 +278,14 @@ function isDeferredTool(tool: unknown): boolean {
 }
 
 /**
- * 服务端生效的**兜底窗口**：环境变量 `FIZZ_CONTEXT_BUDGET` > `DEFAULT_CONTEXT_WINDOW`(200k)。
+ * 服务端生效的**兜底窗口**：固定 `DEFAULT_CONTEXT_WINDOW`(200k)。
  *
  * 它只在「这个模型没有单独配上下文窗口」时生效 —— 模型自己的配置永远优先
- * （见 contracts 的 `resolveContextWindow`）。保留环境变量的意义是 dev 逃生门：
- * 接一个从没配过的本地模型时，不改代码就能把兜底值调小 / 调大。
+ * （见 contracts 的 `resolveContextWindow`）。原先的 `FIZZ_CONTEXT_BUDGET`
+ * 环境变量覆盖已移除，兜底值只保留这一个出处。
  *
  * 导出给 `GET /api/chat/context`：前端算「兜底分母」要用同一个数，两端口径才一致。
  */
 export function defaultContextWindowFromEnv(): number {
-  const env = process.env.FIZZ_CONTEXT_BUDGET
-  if (env) {
-    const n = Number(env)
-    if (Number.isFinite(n) && n > 0) return Math.floor(n)
-  }
   return DEFAULT_CONTEXT_WINDOW
 }

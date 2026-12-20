@@ -11,7 +11,8 @@ vi.mock('../state', () => ({
   domain: {
     getWorkspace: () => mocks.workspace,
     listWorkspaces: () => [mocks.workspace],
-    getContainerPublicSettings: () => ({ domains: [] })
+    getContainerPublicSettings: () => ({ domains: [], publicIp: '' }),
+    getPrefs: () => ({})
   }, markDirty: vi.fn()
 }))
 vi.mock('../projects', () => ({ ProjectServiceError: Error }))

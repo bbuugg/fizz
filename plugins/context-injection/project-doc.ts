@@ -78,12 +78,12 @@ export interface ProjectDoc {
 }
 
 /**
- * 全局规则目录：`FIZZ_CONFIG_DIR` > `$XDG_CONFIG_HOME/fizz` > `~/.config/fizz`。
- * 与宿主 `@fizz/workspace` 的 env 约定保持一致（Windows 上同样用 `~/.config/fizz`）。
+ * 全局规则目录：设置项 `globalConfigDir` > `$XDG_CONFIG_HOME/fizz` > `~/.config/fizz`。
+ * 设置项在插件的 `apply` 里从 `config` 取（设置页 → 插件 → 上下文注入）。
  */
-function resolveGlobalConfigDir(): string {
-  const explicit = process.env.FIZZ_CONFIG_DIR?.trim()
-  if (explicit) return resolve(explicit)
+function resolveGlobalConfigDir(explicit?: string): string {
+  const configured = explicit?.trim()
+  if (configured) return resolve(configured)
   const xdg = process.env.XDG_CONFIG_HOME?.trim()
   if (xdg) return join(xdg, 'fizz')
   return join(homedir(), '.config', 'fizz')
@@ -203,14 +203,15 @@ async function loadDocInDir(
  * 每轮现读一次：用户改完 AGENTS.md，下一轮就生效，不需要缓存失效逻辑。
  */
 export async function readProjectDoc(
-  workspacePath: string
+  workspacePath: string,
+  globalConfigDir?: string
 ): Promise<ProjectDoc | null> {
   if (!workspacePath) return null
   const seen = new Set<string>()
   const count = { value: 0 }
   const pieces: Array<{ label: string; doc: LoadedDoc }> = []
 
-  const globalDir = resolveGlobalConfigDir()
+  const globalDir = resolveGlobalConfigDir(globalConfigDir)
   const global = await loadDocInDir(globalDir, { boundary: globalDir, seen, count, depth: 0 })
   if (global) pieces.push({ label: LABELS.global, doc: global })
 

@@ -120,11 +120,6 @@ COPY --from=builder /app/apps/web/dist ./apps/web/dist
 #    请在宿主机上直接 `npm run server`（见 docker-compose.yml 里那段注释）。
 COPY --from=builder /app/docker ./docker
 
-# ACP 的**附属资源**：pi 的「工具调用求批准」扩展模板。建 ACP 会话时 server 会把它拷进
-# 工作区的 `<项目>/.pi/extensions/confirm-tools.ts`（见 apps/server/src/server/acp-extension.ts）。
-# 运行阶段的 cwd 是 /app，所以必须按仓库根的层级放进来，否则那里只会 warn 一句「找不到扩展源码」。
-COPY --from=builder /app/acp ./acp
-
 # /data    ：配置 / 会话 / 加密后的 API key（compose 里挂卷持久化）
 # /workspace：给 agent 操作的目录（compose 里把宿主机目录挂到这里）
 RUN mkdir -p /data /workspace

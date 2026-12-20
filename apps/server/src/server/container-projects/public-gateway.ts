@@ -47,6 +47,7 @@ import {
   ensureContainerPreviewReady,
   notePublicGateway,
   previewProjectBySlug,
+  publicConfiguredIp,
   publicDomainNames,
   publicPort
 } from './lifecycle'
@@ -423,14 +424,14 @@ export function stopPublicGateway(): void {
 /**
  * 域名解析提示里该指到哪儿（给设置页显示，纯文案）。
  *
- * - 已知公网 IP（`FIZZ_PUBLIC_IP`）→ 直接给；
+ * - 设置页填了公网 IP → 直接给；
  * - 否则给本机**非回环** IPv4 的第一个 —— 内网 / 同机反代时够用；
  * - 都没有（桌面端且没联网卡）→ `undefined`，前端只说「解析到这台机器」不给具体 IP。
  *
  * ⚠️ 不在这里做「公网 IP 探测」（外网请求）：设置页打开就发请求去问第三方，是隐私问题。
  */
 export function suggestedPublicTarget(): string | undefined {
-  const configured = process.env.FIZZ_PUBLIC_IP?.trim()
+  const configured = publicConfiguredIp()
   if (configured) return isIP(configured) ? configured : undefined
   for (const addrs of Object.values(networkInterfaces())) {
     for (const addr of addrs ?? []) {

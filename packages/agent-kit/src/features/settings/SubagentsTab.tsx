@@ -17,10 +17,14 @@
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Pencil, Plus, RotateCcw, Trash2, Users } from 'lucide-react'
+import { Check, Pencil, Plus, RotateCcw, Timer, Trash2, Users } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { NumberField } from '@fizz/ui/number-field'
+import {
+  DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
+  MAX_SUBAGENT_IDLE_TIMEOUT_SEC
+} from '@fizz/contracts'
 import {
   Select,
   SelectContent,
@@ -684,6 +688,38 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
           {savedSubagentModelUnavailable ? tr(' 原模型已不可用。') : ''}
         </p>
         <p className="text-xs leading-4 text-muted-foreground">{tr('没指定就用这里的兜底模型')}</p>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          <Timer className="size-3.5" />
+          {tr('子智能体空闲超时')}
+        </div>
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。', {
+            n: DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC
+          })}
+        </p>
+        <div className="flex items-center gap-2">
+          <NumberField
+            variant="muted"
+            value={app.subagentIdleTimeoutSec}
+            min={0}
+            max={MAX_SUBAGENT_IDLE_TIMEOUT_SEC}
+            onValueChange={(next) =>
+              app.setSubagentIdleTimeoutSec(next ?? DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC)
+            }
+            invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+              min: 0,
+              max: MAX_SUBAGENT_IDLE_TIMEOUT_SEC
+            })}
+            aria-label={tr('子智能体空闲超时')}
+            className="w-28 font-mono"
+          />
+          <span className="text-xs text-muted-foreground">
+            {tr('秒')}{app.subagentIdleTimeoutSec === 0 ? tr('（不限制）') : ''}
+          </span>
+        </div>
       </section>
 
       <SubagentDialog

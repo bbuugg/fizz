@@ -31,8 +31,9 @@ import {
   queueConversationNotice,
   type WorkerCompletionNotice
 } from './conversation-notices'
-import { terminalSessions } from './terminal/persistent'
+import { terminalSessions, type Attachment } from './terminal/persistent'
 import { openTerminalSession } from './terminal/pty'
+import { cleanTerminalResultText } from './terminal/screen-text'
 import { buildCliAgentArgv, getCliAgent, listCliAgents } from './terminal/agent-catalog'
 import { hasCliAgentCompletionHook } from './terminal/agent-hooks'
 import type { OrchestrationToolCallbacks } from '@fizz/tools'
@@ -208,8 +209,23 @@ export function addOrchestrationMessage(input: {
   return mutate((data) => addMessageInternal(data, { ...input, from: input.from ?? 'system' }))
 }
 
-function stripAnsiText(text: string): string {
-  return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+/** 一轮结果文本：优先取终端渲染后的屏幕，拿不到时退回清理过的原始输出 */
+async function readWorkerResultText(
+  attachment: Attachment | undefined,
+  rawTail: string
+): Promise<string | undefined> {
+  let screen = ''
+  if (attachment) {
+    try {
+      screen = await attachment.screenText()
+    } catch {
+      screen = ''
+    }
+  }
+  const fromScreen = cleanTerminalResultText(screen.slice(-6000))
+  if (fromScreen) return fromScreen
+  const fromRaw = cleanTerminalResultText(rawTail)
+  return fromRaw || undefined
 }
 
 /**
@@ -352,6 +368,7 @@ export async function dispatchOrchestrationWorker(
   })
 
   let outputTail = ''
+  let attachment: Attachment | undefined
   /** 当前轮等待输入的空闲起点（新的一轮开始时要清零） */
   let waitingSince: number | null = null
   const hooked = hasCliAgentCompletionHook(agent.id)
@@ -367,18 +384,26 @@ export async function dispatchOrchestrationWorker(
   }
   const peer = {
     onData: (buf: Buffer) => {
-      outputTail = stripAnsiText(outputTail + buf.toString('utf8')).slice(-6000)
+      // 保留原始字节，转义序列可能跨 chunk 被切开，等落定取结果时再整体剥离
+      outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
     },
     onExit: (code: number) => {
-      const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-      if (!current || current.processEndedAt !== undefined) return
-      // 进程退出时如果还有一轮没落定，按退出码把这一轮收掉；已经 completed 的轮次
-      // 结果保持不变，只补上「进程已结束」。
-      if (current.status === 'running') {
-        if (code === 0) finalizeRound(dispatch.id, 'completed', outputTail.trim() || undefined)
-        else finalizeRound(dispatch.id, 'failed', outputTail.trim() || undefined, `进程退出码 ${code}`)
-      }
-      markProcessEnded(dispatch.id, code)
+      void (async () => {
+        const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+        if (!current || current.processEndedAt !== undefined) return
+        // 进程退出时如果还有一轮没落定，按退出码把这一轮收掉；已经 completed 的轮次
+        // 结果保持不变，只补上「进程已结束」。
+        if (current.status === 'running') {
+          const text = await readWorkerResultText(attachment, outputTail)
+          // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
+          const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+          if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
+            if (code === 0) finalizeRound(dispatch.id, 'completed', text)
+            else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`)
+          }
+        }
+        markProcessEnded(dispatch.id, code)
+      })()
     },
     onProgress: () => undefined,
     send: () => undefined
@@ -394,7 +419,7 @@ export async function dispatchOrchestrationWorker(
       prompt
     })
     if (conversationId) params.set('conversationId', conversationId)
-    const attachment = terminalSessions.connect(
+    attachment = terminalSessions.connect(
       new URL(`http://localhost/api/terminal?${params.toString()}`),
       (sink) =>
         openTerminalSession(
@@ -429,30 +454,41 @@ export async function dispatchOrchestrationWorker(
       beginRound
     })
     const watcher = setInterval(() => {
-      const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-      // 只有「当前这一轮还在跑」时才判定轮次完成；completed 后 watcher 继续活着，等下一次
-      // worker_send 把 status 拨回 running（进程退出的收尾由 peer.onExit 负责）。
-      if (!current || current.processEndedAt !== undefined || current.status !== 'running') return
-      const status = getTerminalAgentStatus(terminalId)
-      if (!status || status.active === false) return
-      if (status.state === 'done') {
-        finalizeRound(dispatch.id, 'completed', status.message ?? (outputTail.trim() || undefined))
-      } else if (status.state === 'error') {
-        finalizeRound(dispatch.id, 'failed', outputTail.trim() || undefined, status.message ?? 'Worker error')
-      } else if (status.state === 'waiting') {
-        /**
-         * 交互式 CLI 干完一轮后停在输入提示符上，进程不退出；没有 hook 的 agent 只能靠
-         * 「输出安静后回到等待输入」兜底完成。有 hook 的给 30s 宽限：hook 还没上报或旧版
-         * CLI 不认注入的 hook 时，也不至于让协调者永远等下去。
-         */
-        waitingSince ??= Date.now()
-        const grace = hooked ? 30_000 : 0
-        if (Date.now() - waitingSince >= grace) {
-          finalizeRound(dispatch.id, 'completed', status.message ?? (outputTail.trim() || undefined))
+      void (async () => {
+        const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+        // 只有「当前这一轮还在跑」时才判定轮次完成；completed 后 watcher 继续活着，等下一次
+        // worker_send 把 status 拨回 running（进程退出的收尾由 peer.onExit 负责）。
+        if (!current || current.processEndedAt !== undefined || current.status !== 'running') return
+        const status = getTerminalAgentStatus(terminalId)
+        if (!status || status.active === false) return
+        if (status.state === 'done') {
+          finalizeRound(
+            dispatch.id,
+            'completed',
+            status.message ?? (await readWorkerResultText(attachment, outputTail))
+          )
+        } else if (status.state === 'error') {
+          const text = await readWorkerResultText(attachment, outputTail)
+          finalizeRound(dispatch.id, 'failed', text, status.message ?? 'Worker error')
+        } else if (status.state === 'waiting') {
+          /**
+           * 交互式 CLI 干完一轮后停在输入提示符上，进程不退出；没有 hook 的 agent 只能靠
+           * 「输出安静后回到等待输入」兜底完成。有 hook 的给 30s 宽限：hook 还没上报或旧版
+           * CLI 不认注入的 hook 时，也不至于让协调者永远等下去。
+           */
+          waitingSince ??= Date.now()
+          const grace = hooked ? 30_000 : 0
+          if (Date.now() - waitingSince >= grace) {
+            finalizeRound(
+              dispatch.id,
+              'completed',
+              status.message ?? (await readWorkerResultText(attachment, outputTail))
+            )
+          }
+        } else {
+          waitingSince = null
         }
-      } else {
-        waitingSince = null
-      }
+      })()
     }, 1000)
     watcher.unref?.()
     dispatchWatchers.set(dispatch.id, watcher)

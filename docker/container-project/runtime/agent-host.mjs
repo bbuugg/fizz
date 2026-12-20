@@ -344,6 +344,9 @@ async function handleRuns(req, res) {
     // 装配产物在起跑前定稿：白名单漂移必须在开流前报错，而不是等模型请求回来
     assemble: () => assembly,
     getContextWindow: () => run.contextWindow,
+    ...(Number.isFinite(body.subagentIdleTimeoutMs)
+      ? { subagentIdleTimeoutMs: body.subagentIdleTimeoutMs }
+      : {}),
     signal: controller.signal,
     onEvent: (event) => writeFrame(run, { type: 'event', event })
   }).catch((err) => ({ finishReason: 'error', error: describeError(err) }))

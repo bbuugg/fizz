@@ -329,7 +329,28 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         )}
       </section>
 
-      <WorktreeSettings app={app} />
+      <ServerPathSetting
+        app={app}
+        prefKey="fizz.agent.worktreeRoot"
+        inputId="worktree-root"
+        defaultKey="defaultWorktreeRoot"
+        fallbackDefault="<数据目录>/worktrees"
+        title="worktree 根目录"
+        help="新工作树按项目分目录存放，已有目录不会移动。留空使用默认目录 {path}"
+        pickTitle="选择服务端上的 worktree 根目录"
+        savedMessage="worktree 目录已保存"
+      />
+      <ServerPathSetting
+        app={app}
+        prefKey="fizz.agent.projectsRoot"
+        inputId="projects-root"
+        defaultKey="defaultProjectsRoot"
+        fallbackDefault="<数据目录>/projects"
+        title="默认项目根目录"
+        help="新建项目时默认建在这里，已有项目不会移动。留空使用默认目录 {path}"
+        pickTitle="选择服务端上的项目根目录"
+        savedMessage="默认项目根目录已保存"
+      />
       <RemoteAccessSection app={app} />
 
       {/* 软件更新（desktop 打包版专属）：宿主没实现 appUpdate 时自己整块不渲染 */}
@@ -339,35 +360,54 @@ export function GeneralTab({ app }: { app: AgentApp }) {
 }
 
 /** 服务端路径需要在保存时校验，编辑中的值不随偏好广播覆盖。 */
-function WorktreeSettings({ app }: { app: AgentApp }) {
+function ServerPathSetting({
+  app,
+  prefKey,
+  inputId,
+  defaultKey,
+  fallbackDefault,
+  title,
+  help,
+  pickTitle,
+  savedMessage
+}: {
+  app: AgentApp
+  prefKey: 'fizz.agent.worktreeRoot' | 'fizz.agent.projectsRoot'
+  inputId: string
+  defaultKey: 'defaultWorktreeRoot' | 'defaultProjectsRoot'
+  fallbackDefault: string
+  title: string
+  help: string
+  pickTitle: string
+  savedMessage: string
+}) {
   const tr = useT()
   const { api } = app
-  const key = 'fizz.agent.worktreeRoot'
-  const live = useStateSnapshot<PrefsSnapshot>('prefs')?.[key]
+  const live = useStateSnapshot<PrefsSnapshot>('prefs')?.[prefKey]
   const [saved, setSaved] = useState('')
   const [defaultRoot, setDefaultRoot] = useState('')
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const { pick, node } = useDirectoryPicker(app, tr('选择服务端上的 worktree 根目录'))
+  const { pick, node } = useDirectoryPicker(app, tr(pickTitle))
   useEffect(() => {
     let cancelled = false
     void api?.getPrefs().then(result => {
       if (cancelled) return
-      setDefaultRoot(result.defaultWorktreeRoot ?? '')
-      setSaved(result.prefs[key] ?? '')
+      setDefaultRoot(result[defaultKey] ?? '')
+      setSaved(result.prefs[prefKey] ?? '')
     }).catch(err => { if (!cancelled) toast.error(String(err)) })
     return () => { cancelled = true }
-  }, [api])
+  }, [api, defaultKey, prefKey])
   useEffect(() => { if (live !== undefined) setSaved(live) }, [live])
 
   const save = async () => {
     if (!api || saving || draft === null) return
     setSaving(true)
     try {
-      const result = await api.savePrefs({ [key]: draft.trim() })
-      setSaved(result.prefs[key])
+      const result = await api.savePrefs({ [prefKey]: draft.trim() })
+      setSaved(result.prefs[prefKey])
       setDraft(null)
-      toast.success(tr('worktree 目录已保存'))
+      toast.success(tr(savedMessage))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -376,13 +416,11 @@ function WorktreeSettings({ app }: { app: AgentApp }) {
   }
   return (
     <section className="space-y-2">
-      <Label htmlFor="worktree-root">{tr('worktree 根目录')}</Label>
-      <p id="worktree-root-help" className="break-all text-xs text-muted-foreground">
-        {tr('新工作树按项目分目录存放，已有目录不会移动。留空使用默认目录 {path}', {
-          path: defaultRoot || tr('<数据目录>/worktrees')
-        })}
+      <Label htmlFor={inputId}>{tr(title)}</Label>
+      <p id={`${inputId}-help`} className="break-all text-xs text-muted-foreground">
+        {tr(help, { path: defaultRoot || tr(fallbackDefault) })}
       </p>
-      <Input id="worktree-root" aria-describedby="worktree-root-help" variant="muted"
+      <Input id={inputId} aria-describedby={`${inputId}-help`} variant="muted"
         value={draft ?? saved} placeholder={defaultRoot} disabled={!api || saving}
         autoCapitalize="none" spellCheck={false} onChange={event => setDraft(event.target.value)} />
       <div className="flex flex-wrap gap-2">

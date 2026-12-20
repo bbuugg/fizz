@@ -4,10 +4,8 @@
  * 普通刷新优先复用活进程及其历史快照；显式重启 / 进程已退出 / 快照缺失才回放。
  */
 import { listAcpProcesses, replayAcpSession } from '@fizz/acp'
-import { appLog } from '@fizz/workspace'
 import type { AcpTranscriptResult } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
-import { ensurePiConfirmExtension } from '@/lib/server/acp-extension'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import {
@@ -82,17 +80,6 @@ export async function recoverAcpConversation(
 
   const pending = Promise.resolve().then(async (): Promise<AcpTranscriptResult> => {
     try {
-      try {
-        ensurePiConfirmExtension(agent, workspace.path)
-      } catch (err) {
-        // 扩展补装是附赠动作，失败不影响原会话恢复，但不能静默吞错。
-        console.warn('[acp-recovery] 权限扩展准备失败:', err)
-        appLog.warn(
-          'agent',
-          '[acp-recovery] 权限扩展准备失败',
-          err instanceof Error ? (err.stack ?? err.message) : String(err)
-        )
-      }
       const before = getAcpTranscript(conversationId)
       const messages = await replayAcpSession({
         agent, conversationId, workspacePath: workspace.path,

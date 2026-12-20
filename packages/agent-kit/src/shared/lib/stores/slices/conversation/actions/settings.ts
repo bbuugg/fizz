@@ -15,6 +15,9 @@ import {
   loadCompactionSafetyMargin,
   loadCompactionTarget,
   loadCompactionThreshold,
+  loadPluginRpcTimeoutSec,
+  loadPluginUiTimeoutSec,
+  loadSubagentIdleTimeoutSec,
   saveCompactionMaxOutputTokens,
   saveCompactionSafetyMargin,
   saveCompactionTarget,
@@ -23,7 +26,10 @@ import {
   saveConfirmTimeout,
   saveMaxRetries,
   saveMaxSteps,
+  savePluginRpcTimeoutSec,
+  savePluginUiTimeoutSec,
   saveSandboxMode,
+  saveSubagentIdleTimeoutSec,
   saveToolCallConcurrency,
 } from "../storage";
 import type { ConvInternals } from "../internals/context";
@@ -45,6 +51,9 @@ export function createSettingsActions(
    | "setCompactionTarget"
   | "setCompactionMaxOutputTokens"
   | "setCompactionSafetyMargin"
+  | "setSubagentIdleTimeoutSec"
+  | "setPluginUiTimeoutSec"
+  | "setPluginRpcTimeoutSec"
 > {
   const { set, get, api, readSlice, resolveConvId } = ctx;
 
@@ -149,6 +158,18 @@ export function createSettingsActions(
     setCompactionSafetyMargin: (value) => {
       saveCompactionSafetyMargin(value);
       set({ compactionSafetyMargin: loadCompactionSafetyMargin() });
+    },
+    setSubagentIdleTimeoutSec: (value) => {
+      saveSubagentIdleTimeoutSec(value);
+      set({ subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec() });
+    },
+    setPluginUiTimeoutSec: (value) => {
+      savePluginUiTimeoutSec(value);
+      set({ pluginUiTimeoutSec: loadPluginUiTimeoutSec() });
+    },
+    setPluginRpcTimeoutSec: (value) => {
+      savePluginRpcTimeoutSec(value);
+      set({ pluginRpcTimeoutSec: loadPluginRpcTimeoutSec() });
     },
   };
 }

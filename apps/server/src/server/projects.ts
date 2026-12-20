@@ -22,13 +22,12 @@ import { agentBrowserSessionId } from '@fizz/contracts'
 import { isRemoteWorkspace } from '@fizz/contracts/types'
 import { browserSessions } from '@fizz/tools'
 import { addWorktree, cloneRepo, gitOrThrow, hasCommits, isCloneCanceled, listWorktrees, refExists, repoNameFromUrl, resolveRepoRoot, type GitLogLevel } from '@fizz/git'
-import { resolveDataDir } from '@fizz/workspace'
 import { domain, store } from './state'
 import { stopSessionRunning } from './background-tasks'
 import { projectDirOf } from './container-projects/root'
 import { purgeProjectContainers } from './container-projects/purge'
 import { describeError } from './lib/http'
-import { invalidNameReason, matchesProjectTree, projectWorktreeDir, WORKTREE_DIR } from './projects-pure'
+import { defaultProjectsRoot, invalidNameReason, matchesProjectTree, projectWorktreeDir, WORKTREE_DIR } from './projects-pure'
 
 /** 服务层唯一异常类型:route 侧 catch 后按 status 回 JSON 错误 */
 export class ProjectServiceError extends Error {
@@ -118,13 +117,13 @@ export async function mkdirIn(parent: string, name: string): Promise<string> {
 // ---------- 默认项目根 ----------
 
 /**
- * 默认项目根:`FIZZ_PROJECTS_ROOT` 优先,缺省 `<数据目录>/projects`。
+ * 默认项目根:设置页 `fizz.agent.projectsRoot` 优先,缺省 `<数据目录>/projects`。
  *
  * 刻意**不做** mkdir:判定与展示都只要路径;真正要往里建目录时由
  * `createProject('new')` 兜底创建,避免一个 getter 带着磁盘副作用。
  */
 export function getDefaultProjectsRoot(): string {
-  return process.env.FIZZ_PROJECTS_ROOT?.trim() || join(resolveDataDir(), 'projects')
+  return domain.getPrefs()['fizz.agent.projectsRoot']?.trim() || defaultProjectsRoot(store.dataDir)
 }
 
 // ---------- 项目创建(三种模式收口) ----------

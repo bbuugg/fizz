@@ -179,6 +179,7 @@ async function startAssistantTurnReserved(
     ),
     // 客户端偏好（设置页的「模型请求重试」）；不传 = 缺省 2 次
     ...(maxRetries !== undefined ? { maxRetries } : {}),
+    subagentIdleTimeoutMs: prefs.subagentIdleTimeoutMs,
     compactionThreshold: prefs.compactionThreshold,
     compactionTarget: prefs.compactionTarget,
     compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,

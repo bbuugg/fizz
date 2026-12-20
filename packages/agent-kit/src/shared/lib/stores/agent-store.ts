@@ -50,7 +50,7 @@ export interface CoreSlice {
   setBusy: (busy: boolean) => void
   /**
    * **兜底**上下文窗口（token）：只在这个模型没单独配窗口时当圆环的分母。
-   * 服务端解析（环境变量 `FIZZ_CONTEXT_BUDGET` > 默认 200k），前端拉一次缓存；
+   * 服务端解析（默认 200k），前端拉一次缓存；
    * `null` = 还没拉到（此时按 `DEFAULT_CONTEXT_WINDOW` 展示）。
    */
   defaultContextWindow: number | null

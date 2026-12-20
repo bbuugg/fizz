@@ -8,7 +8,7 @@ import type { AgentChatMessage } from '@fizz/contracts/types'
 
 const mock = vi.hoisted(() => ({
   abort: vi.fn(), replay: vi.fn(), conversation: vi.fn(), workspace: vi.fn(),
-  resolveAgent: vi.fn(), extension: vi.fn(), refresh: vi.fn(), active: vi.fn(),
+  resolveAgent: vi.fn(), refresh: vi.fn(), active: vi.fn(),
   reserve: vi.fn(), release: vi.fn(), getTranscript: vi.fn(), setTranscript: vi.fn(),
   carryIds: vi.fn(), carryErrors: vi.fn(), carryDurations: vi.fn(),
   processes: vi.fn(),
@@ -19,7 +19,6 @@ vi.mock('@/lib/server/state', () => ({ domain: {
   adoptAcpTimeline: vi.fn(),
   listMcpServers: () => [],
 } }))
-vi.mock('@/lib/server/acp-extension', () => ({ ensurePiConfirmExtension: mock.extension }))
 vi.mock('@/lib/server/acp-session-state', () => ({ refreshAcpSessionState: mock.refresh }))
 vi.mock('@/lib/server/acp-mcp', () => ({ acpMcpServers: () => [] }))
 vi.mock('@/lib/server/chat-run', () => ({
@@ -87,7 +86,6 @@ describe('ACP · 统一会话恢复', () => {
       expect(await (await reload()).json()).toEqual({ messages, run: null })
     }
     expect(mock.replay).not.toHaveBeenCalled()
-    expect(mock.extension).not.toHaveBeenCalled()
     expect(mock.reserve).not.toHaveBeenCalled()
     expect(mock.setTranscript).not.toHaveBeenCalled()
   })
@@ -152,13 +150,12 @@ describe('ACP · 统一会话恢复', () => {
     expect(mock.replay).not.toHaveBeenCalled()
   })
 
-  it('运行中重新加载只取快照，不启动回放或补装扩展', async () => {
+  it('运行中重新加载只取快照，不启动回放', async () => {
     const run = { requestId: 'run', status: 'running' }
     mock.active.mockReturnValue(run)
     mock.setTranscript('conv', messages)
     expect(await (await reload()).json()).toEqual({ messages, run })
     expect(mock.replay).not.toHaveBeenCalled()
-    expect(mock.extension).not.toHaveBeenCalled()
     expect(mock.reserve).not.toHaveBeenCalled()
   })
 
@@ -177,13 +174,11 @@ describe('ACP · 统一会话恢复', () => {
     expect(mock.replay).toHaveBeenCalledTimes(1)
     expect(mock.reserve).toHaveBeenCalledTimes(1)
     expect(mock.release).toHaveBeenCalledTimes(1)
-    expect(mock.extension).toHaveBeenCalledTimes(1)
   })
 
-  it('重新加载同样补装权限扩展，并使用会话记录中的路径和 session', async () => {
+  it('重新加载使用会话记录中的路径和 session', async () => {
     mock.conversation.mockReturnValue({ id: 'conv', backend: 'acp', configId: 'agent', workspaceId: 'ws', acpSessionId: 'authoritative-session' })
     expect((await reload()).status).toBe(200)
-    expect(mock.extension).toHaveBeenCalledWith(expect.objectContaining({ id: 'agent' }), '/workspace')
     expect(mock.replay).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'authoritative-session', workspacePath: '/workspace' }))
     expect(mock.refresh).toHaveBeenCalledWith('conv', 'agent')
   })

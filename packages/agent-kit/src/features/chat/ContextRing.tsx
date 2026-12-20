@@ -38,8 +38,7 @@ export function ContextRing({ app }: { app: AgentApp }) {
 
   /**
    * 内置 agent 的上限 = **这个会话选中的模型自己配的窗口**（`model.contextWindow`）；
-   * 会话可单独调低。模型没单独配就用**兜底窗口**（服务端 `FIZZ_CONTEXT_BUDGET` > 200k，见
-   * `GET /api/chat/context`）。
+   * 会话可单独调低。模型没单独配就用**兜底窗口**（默认 200k，见 `GET /api/chat/context`）。
    *
    * `windowFromModel` 只用来判断是否需要拉服务端兜底上限。
    * ACP 不用它：窗口由 agent 在上报里给。

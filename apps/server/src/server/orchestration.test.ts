@@ -25,6 +25,7 @@ const mock = vi.hoisted(() => {
     write: vi.fn<(terminalId: string, data: string) => boolean>(() => true),
     kill: vi.fn(),
     detach: vi.fn(),
+    screenText: '',
     peer: null as null | {
       onData(buf: Buffer): void
       onExit(code: number): void
@@ -73,7 +74,7 @@ vi.mock('./terminal/persistent', () => ({
   terminalSessions: {
     connect: vi.fn((_url: URL, _create: unknown, peer: typeof mock.peer) => {
       mock.peer = peer
-      return { detach: mock.detach }
+      return { detach: mock.detach, screenText: async () => mock.screenText }
     }),
     write: (terminalId: string, data: string) => mock.write(terminalId, data),
     kill: () => {
@@ -147,6 +148,7 @@ beforeEach(() => {
   mock.workerRuntimes.clear()
   mock.write.mockReturnValue(true)
   mock.peer = null
+  mock.screenText = ''
   mock.terminalStatus = undefined
   mock.conversations.clear()
   mock.conversations.set('conv', { id: 'conv' })
@@ -199,6 +201,7 @@ describe('orchestration · 一轮完成与进程退出分离', () => {
 
     // 进程退出：保留已完成这一轮的结果，只补上 processEndedAt
     mock.peer!.onExit(0)
+    await settleAsync(0)
     current = getOrchestrationDispatch(dispatch.id)!
     expect(current.status).toBe('completed')
     expect(current.result).toBe('second answer')
@@ -513,5 +516,44 @@ describe('orchestration · worker 完成通知与主智能体自动唤醒', () =
     expect(input.text).toContain('测试')
     expect(input.text).toContain('taskId=cmd-2')
     expect(input.text).toContain('退出码 1')
+  })
+})
+
+describe('orchestration · worker 结果取渲染后的屏幕文本', () => {
+  it('主智能体收到的是清理后的屏幕文本，不含 TUI 重绘残影', async () => {
+    const { dispatch } = await startWorker()
+    mock.peer!.onData(Buffer.from('─────  ⋮ Working\r\n最终回答：已完成'))
+    mock.screenText = '最终回答：已完成'
+    mock.terminalStatus = { state: 'done', active: true }
+    await settleAsync(1000)
+    const current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('最终回答：已完成')
+
+    await settleAsync(120)
+    const input = mock.startTurn.mock.calls[0]?.[0] as { text: string }
+    expect(input.text).toContain('最终回答：已完成')
+    expect(input.text).not.toContain('Working')
+  })
+
+  it('拿不到屏幕文本时退回原始输出，也会剥离转义序列与 TUI 装饰行', async () => {
+    const { dispatch } = await startWorker()
+    mock.screenText = ''
+    mock.peer!.onData(Buffer.from('\u001b[2K\u001b[1G─────  ⋮ Working\r\n\u001b[32m好的\u001b[0m'))
+    mock.terminalStatus = { state: 'done', active: true }
+    await settleAsync(1000)
+    const current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('好的')
+  })
+
+  it('进程退出时同样取屏幕文本', async () => {
+    const { dispatch } = await startWorker()
+    mock.screenText = '退出前的最终结果'
+    mock.peer!.onExit(0)
+    await settleAsync(0)
+    const current = getOrchestrationDispatch(dispatch.id)!
+    expect(current.status).toBe('completed')
+    expect(current.result).toBe('退出前的最终结果')
   })
 })

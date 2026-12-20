@@ -10,7 +10,7 @@
  * 设置页要显示的是「**现在实际生效**的东西」，不是盘上那串原值：
  * - `domains`：设置页里填的域名清单（可多个，空数组 = 关闭）；
  * - `wildcards`：`*.domain` 列表，DNS 里要加的那几条；
- * - `target`：解析目标建议（`FIZZ_PUBLIC_IP` 或本机第一个非回环 IPv4，可能没有）；
+ * - `target`：解析目标建议（设置页填的公网 IP 或本机第一个非回环 IPv4，可能没有）；
  * - `enabled`：**现在能不能真用**（配了域名 + 公网入口端口确实在监听）。
  *
  * ## 存盘后不需要重启
@@ -21,6 +21,7 @@
  *
  * 鉴权由根 `app.ts` 的中间件统一兜底（`/api/*` 全走 JWT）。
  */
+import { isIP } from 'node:net'
 import {
   normalizePublicDomain,
   wildcardOf,
@@ -38,6 +39,7 @@ function view(): {
   domains: string[]
   wildcards: string[]
   target: string | null
+  publicIp: string
   enabled: boolean
 } {
   const domains = publicDomainNames()
@@ -45,6 +47,7 @@ function view(): {
     domains,
     wildcards: domains.map(wildcardOf),
     target: suggestedPublicTarget() ?? null,
+    publicIp: domain.getContainerPublicSettings().publicIp,
     enabled: publicGatewayEnabled()
   }
 }
@@ -54,8 +57,18 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const body = await parseJsonBody<{ domains?: unknown }>(request)
+  const body = await parseJsonBody<{ domains?: unknown; publicIp?: unknown }>(request)
   const patch: Partial<ContainerPublicSettings> = {}
+  if (body && 'publicIp' in body) {
+    if (typeof body.publicIp !== 'string') {
+      return Response.json({ error: '公网 IP 必须是字符串' }, { status: 400 })
+    }
+    const ip = body.publicIp.trim()
+    if (ip && !isIP(ip)) {
+      return Response.json({ error: `公网 IP 不合法：${ip}` }, { status: 400 })
+    }
+    patch.publicIp = ip
+  }
   if (body && 'domains' in body) {
     if (!Array.isArray(body.domains)) {
       return Response.json({ error: 'domains 必须是字符串数组' }, { status: 400 })

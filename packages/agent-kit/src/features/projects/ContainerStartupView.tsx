@@ -118,7 +118,7 @@ export function ContainerStartupView({
    * 本地「哪个请求还在飞」，**按动作分开**记，且一律在 Promise 落地（`finally`）才解除。
    *
    * ⚠️ 「接口返回前按钮必须是 loading」是这里的硬要求 —— 三个动作都慢：
-   * - `start` 要等容器真正就绪（`FIZZ_CONTAINER_WAKE_TIMEOUT_MS`）；
+   * - `start` 要等容器真正就绪（设置页的容器启动超时）；
    * - `stop` 要等 `docker stop` 的优雅退出窗口（最多 5s）；
    * - `retry` 要等服务端现问一次 daemon。
    *

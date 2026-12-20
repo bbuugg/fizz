@@ -145,13 +145,6 @@
         ]
       },
       {
-        "from": "../../acp",
-        "to": "acp",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
         "from": "../../plugins",
         "to": "plugins",
         "filter": [

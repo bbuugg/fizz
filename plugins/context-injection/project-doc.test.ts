@@ -27,11 +27,9 @@ beforeEach(async () => {
   configDir = join(base, 'config')
   await mkdir(projectDir, { recursive: true })
   await mkdir(configDir, { recursive: true })
-  process.env.FIZZ_CONFIG_DIR = configDir
 })
 
 afterEach(async () => {
-  delete process.env.FIZZ_CONFIG_DIR
   await rm(base, { recursive: true, force: true })
 })
 
@@ -42,7 +40,7 @@ describe('readProjectDoc', () => {
     await writeFile(join(projectDir, 'docs', 'extra.md'), '- 导入来的规则', 'utf8')
     await writeFile(join(projectDir, 'AGENTS.md'), '# 项目\n\n@docs/extra.md', 'utf8')
 
-    const doc = await readProjectDoc(projectDir)
+    const doc = await readProjectDoc(projectDir, configDir)
 
     expect(doc?.sources.map((s) => s.label)).toEqual(['Global rules', 'Project rules'])
     expect(doc?.text).toContain('全局规则')
@@ -54,21 +52,21 @@ describe('readProjectDoc', () => {
     await writeFile(join(base, 'secret.md'), 'SECRET', 'utf8')
     await writeFile(join(projectDir, 'AGENTS.md'), '@../secret.md', 'utf8')
 
-    const doc = await readProjectDoc(projectDir)
+    const doc = await readProjectDoc(projectDir, configDir)
 
     expect(doc?.text).toContain('skipped import outside the workspace')
     expect(doc?.text).not.toContain('SECRET')
   })
 
   it('一份规则都没有时返回 null', async () => {
-    expect(await readProjectDoc(projectDir)).toBeNull()
+    expect(await readProjectDoc(projectDir, configDir)).toBeNull()
   })
 
   it('过长按章节边界截断，并告诉模型去哪读全文', async () => {
     const body = Array.from({ length: 400 }, (_, i) => `## 小节 ${i}\n\n${'x'.repeat(80)}`)
     await writeFile(join(projectDir, 'AGENTS.md'), body.join('\n'), 'utf8')
 
-    const doc = await readProjectDoc(projectDir)
+    const doc = await readProjectDoc(projectDir, configDir)
 
     expect(doc?.truncated).toBe(true)
     expect(doc?.section).toBeTruthy()
@@ -80,7 +78,7 @@ describe('readProjectDoc', () => {
   it('always uses English wrapper text regardless of interface language', async () => {
     await writeFile(join(projectDir, 'AGENTS.md'), '- rule', 'utf8')
 
-    const doc = await readProjectDoc(projectDir)
+    const doc = await readProjectDoc(projectDir, configDir)
     const section = buildProjectDocSection(doc!)
 
     expect(section).toContain('Project constraint document')

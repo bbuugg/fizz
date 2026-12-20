@@ -65,10 +65,19 @@ function PopoverContent({
   collisionBoundary,
   collisionAvoidance,
   anchor,
+  /**
+   * 定位策略。Base UI 默认 `absolute` —— 浮层坐标按**文档**算，滚动消息列表时
+   * 弹层（如粘贴原文卡片）跟着锚点移出视口，会把文档撑出横向 / 纵向滚动条，
+   * 整页出现滚动条与底部留白。这里默认 `fixed`：只相对视口，永远不影响文档尺寸，
+   * 与 `tooltip.tsx` / `hover-card.tsx` 同一个理由。
+   */
+  positionMethod = "fixed",
   ref,
   ...props
 }: PopoverPrimitive.Popup.Props &
   PopoverPositionerProps & {
+    /** 见上：缺省 `fixed`（与 Radix 行为一致，且不会撑出文档滚动条） */
+    positionMethod?: PopoverPrimitive.Positioner.Props["positionMethod"]
     /**
      * 面板元素本身。**量高度 / 给高度变化加动画**的调用方要它（如 `PickerPanel`）：
      * 那种动画只能在 DOM 节点上做（FLIP），拿不到节点就只能整体重挂载。
@@ -86,6 +95,7 @@ function PopoverContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
+        positionMethod={positionMethod}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         collisionBoundary={collisionBoundary}
         /*

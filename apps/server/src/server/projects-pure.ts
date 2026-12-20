@@ -27,6 +27,11 @@ export function defaultWorktreeRoot(dataDir: string): string {
   return resolve(dataDir, 'worktrees')
 }
 
+/** 默认项目根目录（`fizz.agent.projectsRoot` 留空时使用） */
+export function defaultProjectsRoot(dataDir: string): string {
+  return resolve(dataDir, 'projects')
+}
+
 export function validWorktreeRoot(path: unknown): path is string {
   return typeof path === 'string' && !/[\x00-\x1f]/.test(path) &&
     (!path.trim() || isAbsolute(path.trim()))

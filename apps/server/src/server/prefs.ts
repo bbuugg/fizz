@@ -34,6 +34,12 @@ export interface ServerAgentPrefs {
   compactionTarget: number
   compactionMaxOutputTokens: number
   compactionSafetyMargin: number
+  /** 子智能体空闲看门狗（毫秒）；0 = 关闭 */
+  subagentIdleTimeoutMs: number
+  /** 插件界面渲染 / 动作回调超时（毫秒） */
+  pluginUiTimeoutMs: number
+  /** 插件 RPC 调用超时（毫秒） */
+  pluginRpcTimeoutMs: number
 }
 
 export function agentPrefs(): ServerAgentPrefs {
@@ -50,6 +56,10 @@ export function agentPrefs(): ServerAgentPrefs {
     compactionThreshold: Number(prefs['fizz.web.compactionThreshold']),
     compactionTarget: Number(prefs['fizz.web.compactionTarget']),
     compactionMaxOutputTokens: Number(prefs['fizz.web.compactionMaxOutputTokens']),
-    compactionSafetyMargin: Number(prefs['fizz.web.compactionSafetyMargin'])
+    compactionSafetyMargin: Number(prefs['fizz.web.compactionSafetyMargin']),
+    // 设置页存的是**秒**，服务端用时换成毫秒
+    subagentIdleTimeoutMs: Number(prefs['fizz.web.subagentIdleTimeout']) * 1000,
+    pluginUiTimeoutMs: Number(prefs['fizz.web.pluginUiTimeout']) * 1000,
+    pluginRpcTimeoutMs: Number(prefs['fizz.web.pluginRpcTimeout']) * 1000
   }
 }
