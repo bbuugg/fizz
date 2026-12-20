@@ -10,6 +10,7 @@ import { Spinner } from '@fizz/ui/spinner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
+import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import { diffRows, parseUnifiedDiff, type DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import { setWordWrap, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import { setDiffSingleGutter, useDiffSingleGutter } from '@fizz/agent-kit/shared/lib/diff-prefs'
@@ -45,17 +46,17 @@ function CommitFileRow({ file, open, onToggle, onOpenFile, data, error, hunks, v
   const t = useT()
   const fullLabel = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path
   return <div>
-    <div className="flex h-8 w-full items-center gap-1.5 px-2 text-sm hover:bg-foreground/10">
+    <HoverRevealRow className="flex h-8 w-full items-center gap-1.5 px-2 text-sm hover:bg-foreground/10">
       <button type="button" aria-expanded={open} onClick={onToggle} title={fullLabel} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         {open ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-sm font-mono text-[10px] font-semibold', statusBadgeTone(file.status))} title={file.status}>{file.status}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs">{fullLabel}</span>
+        <span data-name-text className="min-w-0 flex-1 truncate font-mono text-xs">{fullLabel}</span>
         <FileLineStat stat={file} />
       </button>
       {onOpenFile && <IconTip label={t('在文件面板中打开并编辑')}>
         <Button type="button" variant="ghost" className="size-6! shrink-0 p-0! text-muted-foreground" aria-label={t('在文件面板中打开并编辑')} onClick={onOpenFile}><FilePenLine className="size-3.5" /></Button>
       </IconTip>}
-    </div>
+    </HoverRevealRow>
     {open && <div className="border-y bg-muted/30">
       {error ? <Alert variant="destructive" className="m-2 w-auto p-2 text-xs"><AlertDescription className="break-words text-xs">{error}</AlertDescription></Alert>
         : !data ? <div role="status" className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground"><Spinner className="size-3" aria-hidden="true" />{t('读取差异…')}</div>

@@ -430,7 +430,8 @@ export function FileDiffView({
         </div>
       ) : (
         // 面板统一视图由正文同时滚动两轴，横条留在视口底部。并排不折行时两栏各自横滚。
-        // 消息卡片和提交详情随内容增高，继续隐藏横条。
+        // 提交详情里的文件 diff 也开 toolbar（但不吃 fill）：同样要露出横向滚动条，否则关掉折行后
+        // 只能靠触控板 / Shift+滚轮盲滚。只有消息流工具卡（无 toolbar）才隐藏横条。
         <>
           <div
             ref={bodyRef}
@@ -440,7 +441,7 @@ export function FileDiffView({
             // 行号栏是粘性的，底色必须实色（壁纸模式下 `--surface-1` 是半透明的）：
             // 这个属性把它换回不透明主题色，见 `useColorTheme` 里 `[data-fizz-opaque]` 那段
             data-fizz-opaque={fill ? '' : undefined}
-            className={fill ? 'min-h-0 flex-1 overflow-auto' : 'overflow-x-auto no-scrollbar'}
+            className={fill ? 'min-h-0 flex-1 overflow-auto' : toolbar ? 'overflow-x-auto' : 'overflow-x-auto no-scrollbar'}
             // 字号只在正文上生效：文件头（路径 / 计数 / 图标）是 chrome，跟着放大只会挤掉路径
             // `--diff-no-w`：行号列宽（按最大行号位数算，见上面 `noWidth`），`DiffRows` 里读它
             style={
