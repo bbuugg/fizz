@@ -18,8 +18,14 @@ import type {
   StandardPluginSource
 } from '@fizz/plugin'
 import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
 import { resolveBuiltinPluginsDir } from './builtin-dirs'
-import { domain } from './state'
+import { domain, store } from './state'
+
+/** 插件数据目录：`<服务端数据目录>/plugins/<pluginId>`（内置 / 用户级 / 项目级共用一份） */
+export function pluginDataDir(pluginId: string): string {
+  return join(store.dataDir, 'plugins', pluginId)
+}
 
 /**
  * 前端 bundle 的版本指纹：`<mtimeMs>-<size>`（36 进制，短一点）。

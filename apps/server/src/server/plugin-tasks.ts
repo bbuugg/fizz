@@ -1,10 +1,10 @@
 /** 插件长任务宿主。RPC 只创建任务；独立 task context 持有执行，绝不依赖浏览器或 RPC 请求存活。 */
-import { createAppContext, type PluginDescriptor, type PluginTasksService, type PluginTaskRuntime } from '@fizz/plugin'
+import { createAppContext, PluginStorageService, PluginStreamService, type PluginDescriptor, type PluginTasksService, type PluginTaskRuntime } from '@fizz/plugin'
 import { loadPluginModule } from '@fizz/plugin/loader'
 import { PluginTaskDomain } from '@fizz/workspace'
 import type { PluginConversationTask, PluginTaskLimits } from '@fizz/contracts'
-import { domain, store } from './state'
-import { discoverServerPlugins, withRuntimeConfig } from './plugin-roots'
+import { domain, emitServerEvent, store } from './state'
+import { discoverServerPlugins, pluginDataDir, withRuntimeConfig } from './plugin-roots'
 import { abortRun, findActiveByConversation } from './chat-run'
 import { agentPrefs } from './prefs'
 import { startBackgroundTask } from './background-tasks'
@@ -66,6 +66,10 @@ function launch(task: PluginConversationTask): void {
         const descriptor = await validate(task)
         const service = createPluginTasksService(descriptor, task.workspaceId)
         ctx.set('tasks', service)
+        ctx.set('storage', new PluginStorageService(ctx, pluginDataDir(descriptor.id)))
+        ctx.set('stream', new PluginStreamService(ctx, (event, data) => {
+          emitServerEvent({ type: 'plugin-event', pluginId: descriptor.id, event, data, at: Date.now() })
+        }))
         const plugin = await loadPluginModule(descriptor.file)
         ctx.plugin(plugin, withRuntimeConfig([descriptor])[0]!.config)
         const handler = service.definitions.get(task.kind)

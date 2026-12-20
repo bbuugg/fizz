@@ -13,8 +13,11 @@ import type { PluginRpcResponse } from '@fizz/contracts/agent-api'
 import { invokePluginRpc } from '@/lib/server/plugin-ui'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
-/** payload 体积上限：插件之间传的是界面参数与查询结果，256KB 足够；再大多是写错了 */
-const MAX_PAYLOAD_BYTES = 256 * 1024
+/**
+ * payload 体积上限：接口调试类插件要经 RPC 传 form-data 文件（base64）与导入导出包，
+ * 256KB 不够；放宽到 16MB（与工作区上传的 base64 体积同量级）。更大的文件请走分片。
+ */
+const MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{

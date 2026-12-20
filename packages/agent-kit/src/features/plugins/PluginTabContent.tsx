@@ -47,6 +47,7 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
       pluginId={tool.pluginId}
       kind={kind}
       id={tool.surfaceId}
+      tabKey={tabKey}
       {...(surface?.clientRev ? { clientRev: surface.clientRev } : {})}
       // 参数：同一个面可以用它开出多屏（一个连接一页）
       {...(tool.params ? { params: tool.params } : {})}

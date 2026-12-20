@@ -538,6 +538,18 @@ export function renameToolTab(key: string, alias: string): void {
   bumpToolTabsVersion()
 }
 
+/** 插件标签页更新显示名（插件前端半 `ctx.setTitle` 用；就地改表并通知标签条） */
+export function setToolTabTitle(key: string, title: string): void {
+  const tab = tabs.get(key)
+  if (!tab) return
+  const next = title.trim()
+  if (!next) return
+  if (tab.label === next && tab.title === next) return
+  tab.label = next
+  tab.title = next
+  bumpToolTabsVersion()
+}
+
 export function openPluginTab(options: {
   pluginId: string
   surfaceId: string

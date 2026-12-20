@@ -106,6 +106,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Textarea } from '@fizz/ui/textarea'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
+import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
+import type { WorkbenchSocket } from '@fizz/agent-client/host'
 
 /** 插件常用图标（bundle 也可以自己打包 lucide，这里只是省事） */
 const PLUGIN_ICONS = {
@@ -181,6 +184,10 @@ export interface PluginClientHost {
   }
   icons: typeof PLUGIN_ICONS
   lib: { cn: typeof cn }
+  /** 宿主那份 Monaco 编辑器（插件 import `@fizz/agent-kit/features/files/MonacoEditor` 映射到它） */
+  MonacoEditor: typeof MonacoEditor
+  /** 宿主的拖拽指针管线（插件 import `@fizz/agent-kit/shared/components/ResizeHandle` 映射到它） */
+  useDragResize: typeof useDragResize
   /**
    * 往文档里塞一段 CSS（自动去重、按插件打标记）。
    *
@@ -222,6 +229,18 @@ export interface PluginClientRenderContext {
     info: (message: string) => void
     warning: (message: string) => void
   }
+  /** 打开插件自己的 WebSocket 端点（`/api/plugins/ws/<pluginId>`） */
+  openSocket: (query?: string) => WorkbenchSocket
+  /** 订阅服务端半 `ctx.stream.emit(event, data)` 广播的事件；返回退订函数 */
+  subscribe: (event: string, handler: (data: unknown) => void) => () => void
+  /** 更新当前插件标签页的显示名（没有标签 key 时无效） */
+  setTitle: (label: string) => void
+  /** 注册关闭 / 刷新守卫：返回 false 取消；传 null 清除 */
+  setCloseGuard: (guard: (() => boolean | Promise<boolean>) | null) => void
+  /** 弹出宿主文件选择框，返回选中的文件字节（web / desktop / mobile 都可用） */
+  pickFiles: () => Promise<Array<{ name: string; size: number; data: Uint8Array }>>
+  /** 弹保存框 / 触发下载，把字节写到用户选择的位置；取消返回 null */
+  saveFile: (defaultName: string, data: Uint8Array) => Promise<string | null>
 }
 
 export interface PluginClientModule {
@@ -316,6 +335,8 @@ function buildHost(pluginId: string): PluginClientHost {
     },
     icons: PLUGIN_ICONS,
     lib: { cn },
+    MonacoEditor,
+    useDragResize,
     injectStyle: (css) => injectStyleFor(pluginId, css)
   }
 }

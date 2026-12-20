@@ -17,15 +17,20 @@
  */
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createJiti } from 'jiti'
 import { readPluginsFile, type PluginEntry } from './config'
 import { createAppContext } from './context'
 import { HooksService } from './hooks'
 import { PromptService } from './services/prompt'
+import { RpcService } from './services/rpc'
+import { PluginStorageService } from './services/storage'
+import { PluginStreamService } from './services/stream'
 import { ToolsService } from './services/tools'
 import { UiService, type PluginUiDeclaration } from './services/ui'
 import { ModelsService } from './services/models'
+import { PluginWsService } from './services/ws'
 import type {
   Plugin,
   PluginCandidate,
@@ -124,7 +129,7 @@ function parseClientManifest(raw: unknown): {
   }
   const record = raw as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    if (key !== 'entry' && key !== 'surfaces') {
+    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity') {
       throw new Error(`client 里有未知字段「${key}」`)
     }
   }
@@ -149,7 +154,7 @@ function parseClientManifest(raw: unknown): {
           'client.surfaces 不再有 opens：插件不占图标栏，点插件默认打开 order 最小的那个面'
         )
       }
-      if (!['kind', 'id', 'title', 'icon', 'order'].includes(key)) {
+      if (!['kind', 'id', 'title', 'icon', 'order', 'placement'].includes(key)) {
         throw new Error(`client.surfaces 里有未知字段「${key}」`)
       }
     }
@@ -177,15 +182,65 @@ function parseClientManifest(raw: unknown): {
       }
       order = Math.round(surface.order)
     }
+    let placement: PluginStaticSurface['placement'] | undefined
+    if (surface.placement !== undefined) {
+      if (surface.placement !== 'tab' && surface.placement !== 'sidebar') {
+        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab 或 sidebar`)
+      }
+      placement = surface.placement
+    }
     surfaces.push({
       kind: kind as PluginStaticSurface['kind'],
       id: surfaceId,
       title,
       ...(icon ? { icon } : {}),
-      ...(order === undefined ? {} : { order })
+      ...(order === undefined ? {} : { order }),
+      ...(placement ? { placement } : {})
     })
   }
-  return { client: { entry: clientEntry, ...(surfaces.length ? { surfaces } : {}) }, clientEntry }
+
+  let activity: PluginClientManifest['activity']
+  if (record.activity !== undefined) {
+    if (!record.activity || typeof record.activity !== 'object' || Array.isArray(record.activity)) {
+      throw new Error('client.activity 必须是一个对象')
+    }
+    const act = record.activity as Record<string, unknown>
+    for (const key of Object.keys(act)) {
+      if (!['id', 'title', 'icon', 'surfaceId'].includes(key)) {
+        throw new Error(`client.activity 里有未知字段「${key}」`)
+      }
+    }
+    const title = typeof act.title === 'string' ? act.title.trim() : ''
+    if (!title || title.length > 100) throw new Error('client.activity 的 title 不合法')
+    const surfaceId = typeof act.surfaceId === 'string' ? act.surfaceId.trim() : ''
+    const target = surfaces.find((s) => s.id === surfaceId)
+    if (!surfaceId || !target || target.placement !== 'sidebar') {
+      throw new Error(
+        `client.activity.surfaceId 必须指向一个 placement 为 sidebar 的面（收到「${surfaceId}」）`
+      )
+    }
+    const idRaw = typeof act.id === 'string' ? act.id.trim() : ''
+    if (idRaw && !SURFACE_ID_RE.test(idRaw)) throw new Error('client.activity 的 id 不合法')
+    const icon = typeof act.icon === 'string' ? act.icon.trim() : ''
+    if (icon && !icon.startsWith('data:image/')) {
+      throw new Error('client.activity.icon 必须是 data:image/* 的 data URI')
+    }
+    if (icon.length > 64_000) throw new Error('client.activity.icon 太大（请控制在 64KB 以内）')
+    activity = {
+      ...(idRaw ? { id: idRaw } : {}),
+      title,
+      ...(icon ? { icon } : {}),
+      surfaceId
+    }
+  }
+  return {
+    client: {
+      entry: clientEntry,
+      ...(surfaces.length ? { surfaces } : {}),
+      ...(activity ? { activity } : {})
+    },
+    clientEntry
+  }
 }
 
 /**
@@ -671,9 +726,10 @@ export async function loadPlugins(
  * 实现要点：
  * - **每个插件一个独立临时 context**：声明表因此天然按插件隔离，读到的就是它自己声明的
  *   那几项（共用一份的话得做 diff，且 id 相同的声明会互相覆盖）；
- * - **内建服务预先 `set` 齐**（tools / prompt / hooks / ui / models）：`inject` 声明了其中
- *   任何一个的插件才会立即挂载 —— 否则会被推迟，声明就收不到。声明了**自定义服务名**的
- *   插件仍会被推迟（我们无从提供），这类插件的声明收集不到，是已知取舍；
+ * - **内建服务预先 `set` 齐**（tools / prompt / hooks / ui / models / rpc / ws / storage /
+ *   stream）：`inject` 声明了其中任何一个的插件才会立即挂载 —— 否则会被推迟，声明就收不到。
+ *   声明了**自定义服务名**的插件仍会被推迟（我们无从提供），这类插件的声明收集不到，
+ *   是已知取舍；
  * - 读完后 `fork.dispose()` + `ctx.dispose()` 立即回收（含 `inject` 的挂起项），
  *   不留内存尾巴；
  * - **单个插件失败只记进 errors**，不影响其它插件（与 `loadPlugins` 同款）。
@@ -695,6 +751,16 @@ export async function inspectPluginUi(descriptors: PluginDescriptor[]): Promise<
     // 只声明不读取：给了它，顶层 `inject: ['models']` 的插件才不会被推迟挂载，
     // 它的设置项 / 界面声明才收得到（与 tools 同一取舍）。
     ctx.set('models', new ModelsService(ctx))
+    // 界面 / 交互类插件在 apply 里直接 `ctx.rpc.handle(...)`、`ctx.ws.handle(...)`，
+    // 或经 `ctx.storage` / `ctx.stream` 读写数据：inspect 只是临时跑一遍 apply 收集声明，
+    // 也要把长驻服务摆齐，否则会被判成「加载 / 校验失败」。
+    ctx.set('rpc', new RpcService(ctx))
+    ctx.set('ws', new PluginWsService(ctx))
+    ctx.set(
+      'storage',
+      new PluginStorageService(ctx, join(tmpdir(), 'fizz-plugin-inspect', item.id))
+    )
+    ctx.set('stream', new PluginStreamService(ctx, () => {}))
     try {
       const plugin = await loadPluginModule(item.file)
       const fork = ctx.plugin(plugin, 'config' in item ? item.config : undefined)

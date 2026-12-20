@@ -2298,6 +2298,20 @@ export interface BrowserActiveEvent {
   conversationId: string
 }
 
+/**
+ * 插件服务端半经 `ctx.stream.emit(event, data)` 广播的事件。
+ *
+ * 走全局状态 WS 下发到所有端（web / desktop IPC 桥 / mobile 同一条通道），插件前端半用
+ * `ctx.subscribe(event, handler)` 按 pluginId + event 过滤。事件不落盘、不重放。
+ */
+export interface PluginEvent {
+  type: 'plugin-event'
+  pluginId: string
+  event: string
+  data: unknown
+  at: number
+}
+
 /** 全局状态 WS 上广播的瞬时事件（生产方：`lib/server/state.ts` 的 `emitServerEvent`） */
 export type ServerEvent =
   | ConversationStartedEvent
@@ -2314,6 +2328,7 @@ export type ServerEvent =
   | SshHostKeyCheckEvent
   | SshHostKeyCheckResolvedEvent
   | BrowserActiveEvent
+  | PluginEvent
 
 // ============================================================================
 // 定时任务
