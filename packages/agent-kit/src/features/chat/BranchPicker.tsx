@@ -23,9 +23,9 @@
  * 另一个地方含糊带过。确认后调 `onDelete(target, force)`，真正的命令与刷新在调用方。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownUp, Check, ChevronDown, ChevronLeft, Copy, GitBranch, GitBranchPlus, GitCompare, GitMerge, Pencil, Tag, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, Check, ChevronDown, ChevronLeft, Copy, GitBranch, GitBranchPlus, GitCompare, GitMerge, Pencil, Tag, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import type { GitBranchesResult } from '@fizz/git'
+import type { GitBranchesResult, GitBranchTracking } from '@fizz/git'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -106,6 +106,38 @@ function BranchName({ name }: { name: string }) {
         {name}
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+/**
+ * 分支名后的「有更改」徽标：相对上游领先（待推送 ↑）/ 落后（待拉取 ↓）的提交数。
+ * 与面板头部当前分支的 ↑/↓ 同一套配色与写法；没有变化就不占位。
+ */
+function BranchTrackingBadges({ tracking }: { tracking?: GitBranchTracking }) {
+  const tr = useT()
+  if (!tracking || (!tracking.gone && tracking.ahead === 0 && tracking.behind === 0)) return null
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs tabular-nums">
+      {tracking.gone ? (
+        <span className="text-muted-foreground">{tr('上游已删除')}</span>
+      ) : null}
+      {tracking.ahead > 0 ? (
+        <span
+          className="text-emerald-500"
+          title={tr('待推送 {count} 个提交', { count: tracking.ahead })}
+        >
+          ↑{tracking.ahead}
+        </span>
+      ) : null}
+      {tracking.behind > 0 ? (
+        <span
+          className="text-amber-500"
+          title={tr('待拉取 {count} 个提交', { count: tracking.behind })}
+        >
+          ↓{tracking.behind}
+        </span>
+      ) : null}
+    </span>
   )
 }
 
@@ -203,6 +235,12 @@ export interface BranchPickerProps {
   onRebase?: (ref: string) => void | Promise<void>
   /** 把当前分支与这条引用做比较；不传 = 二级菜单不出现「比较」 */
   onCompare?: (ref: string) => void | Promise<void>
+  /** 拉取某条本地分支的更改（非当前分支只快进引用）；不传 = 二级菜单不出现「拉取」 */
+  onPullBranch?: (branch: string) => void | Promise<void>
+  /** 推送某条本地分支；不传 = 二级菜单不出现「推送」 */
+  onPushBranch?: (branch: string) => void | Promise<void>
+  /** 单独抓取某条远端分支（更新远端跟踪引用）；不传 = 远端二级菜单不出现「抓取」 */
+  onFetchBranch?: (remote: string, branch: string) => void | Promise<void>
   side?: 'top' | 'bottom'
   align?: 'start' | 'end' | 'center'
 }
@@ -227,6 +265,9 @@ export function BranchPicker({
   onMerge,
   onRebase,
   onCompare,
+  onPullBranch,
+  onPushBranch,
+  onFetchBranch,
   side = 'bottom',
   align = 'start'
 }: BranchPickerProps) {
@@ -450,6 +491,12 @@ export function BranchPicker({
     }
   }
 
+  const trackingHint = (name: string): React.ReactNode => {
+    const tracking = branches?.tracking?.[name]
+    if (!tracking || (!tracking.gone && tracking.ahead === 0 && tracking.behind === 0)) return undefined
+    return <BranchTrackingBadges tracking={tracking} />
+  }
+
   const listEntries: BranchEntry[] = []
   if (isRepo && !(creating && pickingBase)) {
     if (local.length) {
@@ -496,6 +543,7 @@ export function BranchPicker({
                   <PickerItem
                     value={`local:${name}`}
                     icon={<GitBranch />}
+                    hint={trackingHint(name)}
                     reserveCheck={false}
                     active={name === branch}
                     className="h-8"
@@ -579,6 +627,9 @@ export function BranchPicker({
     (detail.kind === 'tag' &&
       branches?.tags?.find((tag) => tag.name === detail.name)?.commit === branches?.head)
   )
+  const detailTracking = detail?.kind === 'local' ? branches?.tracking?.[detail.name] : undefined
+  /** 旧服务端不返回 tracking：不据此禁用，交给服务端给出原因 */
+  const detailNoUpstream = !!branches?.tracking && !detailTracking?.upstream
   /** 二级操作执行后收起面板（与原来点行直接检出同一套收场） */
   const runDetail = (action: () => void | Promise<void>): void => {
     setDetail(null)
@@ -649,6 +700,7 @@ export function BranchPicker({
                 <ChevronLeft className="size-4" />
               </button>
               <span className="min-w-0 flex-1 truncate">{detail.name}</span>
+              {detail.kind === 'local' ? trackingHint(detail.name) : null}
             </div>
           ) : undefined}
           footer={detail ? undefined : (
@@ -757,6 +809,43 @@ export function BranchPicker({
               >
                 {tr('检出')}
               </PickerAction>
+              {detail.kind === 'local' && onPullBranch ? (
+                <PickerAction
+                  icon={<ArrowDown />}
+                  disabled={busy || detailNoUpstream}
+                  title={
+                    detailNoUpstream
+                      ? tr('这个分支还没有设置上游（先推送一次）')
+                      : detailTracking?.upstream
+                        ? tr('从 {upstream} 拉取', { upstream: detailTracking.upstream })
+                        : undefined
+                  }
+                  onClick={() => runDetail(() => onPullBranch(detail.name))}
+                >
+                  {tr('拉取此分支')}
+                </PickerAction>
+              ) : null}
+              {detail.kind === 'local' && onPushBranch ? (
+                <PickerAction
+                  icon={<Upload />}
+                  disabled={busy}
+                  onClick={() => runDetail(() => onPushBranch(detail.name))}
+                >
+                  {tr('推送此分支')}
+                </PickerAction>
+              ) : null}
+              {detail.kind === 'remote' && onFetchBranch ? (
+                <PickerAction
+                  icon={<ArrowDown />}
+                  disabled={busy}
+                  onClick={() => {
+                    const { remote, branch } = splitRemoteBranch(detail.name)
+                    runDetail(() => onFetchBranch(remote, branch))
+                  }}
+                >
+                  {tr('抓取此分支')}
+                </PickerAction>
+              ) : null}
               {onCompare && !detailIsCurrent ? (
                 <PickerAction
                   icon={<GitCompare />}

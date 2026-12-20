@@ -172,7 +172,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   }
   const graph = useMemo(() => gitGraphRows(commits), [commits])
   const references = [...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
-  const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7 min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
+  const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7! min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
   /** 搜索栏要分区展开 + searchOpen 才真的看得见；按钮的文案 / 高亮 / 点击都按它走 */
   const searchVisible = open && searchOpen
 

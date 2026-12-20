@@ -90,6 +90,18 @@ export interface GitTagRef {
   commit: string
 }
 
+/** 本地分支相对上游的领先 / 落后提交数 */
+export interface GitBranchTracking {
+  /** 上游分支短名（如 `origin/main`） */
+  upstream: string
+  /** 本地有、上游没有的提交数（待推送） */
+  ahead: number
+  /** 上游有、本地没有的提交数（待拉取） */
+  behind: number
+  /** 上游跟踪分支已被删除（`[gone]`） */
+  gone?: boolean
+}
+
 export interface GitBranchesResult {
   current: string | null
   /** 当前 HEAD 的完整提交哈希；可用于标记当前检出的标签。 */
@@ -97,6 +109,11 @@ export interface GitBranchesResult {
   branches: string[]
   remotes: string[]
   tags: GitTagRef[]
+  /**
+   * 本地分支的上游跟踪信息（分支名 → 领先 / 落后）。没设上游的分支不在表里。
+   * 旧服务端可能不返回该字段。
+   */
+  tracking?: Record<string, GitBranchTracking>
 }
 
 /** 一条提交（历史列表用；不返回父提交链，够「看历史 + 检出某次提交」） */
@@ -284,15 +301,24 @@ export type GitActionInput =
    */
   | { action: 'rollback-dir'; path: string; mode: 'worktree' | 'all' }
   /**
-   * 推送当前分支（`force` 为 true 时带 `--force` 强推覆盖远端历史，必须由用户在确认框里显式勾选）。
+   * 推送分支（`force` 为 true 时带 `--force` 强推覆盖远端历史，必须由用户在确认框里显式勾选）。
    *
+   * - 不给 `branch`：推当前分支；
+   * - 给 `branch`：推指定本地分支（不必是当前分支），有上游就推到上游，没有就按远端规则设上游；
    * - 不给 `remote`：按上游推（没有上游就 `--set-upstream origin`，没有 origin 则报错让用户先配远端）；
    * - 给了 `remote`：推到指定远端（界面上「推送到…」挑的那个）。没有上游时顺带 `--set-upstream`，
    *   已有上游时只推这一趟、**不改上游配置**。
    */
-  | { action: 'push'; remote?: string; force?: boolean }
-  /** 拉取：从当前分支的上游拉取（`git pull`）。没有上游时会报错 —— 先推送一次设好上游，或先配置远端。 */
-  | { action: 'pull' }
+  | { action: 'push'; remote?: string; force?: boolean; branch?: string }
+  /**
+   * 拉取：从分支的上游拉取。
+   *
+   * - 不给 `branch`：对当前分支执行 `git pull`；
+   * - 给 `branch`：拉取指定本地分支。当前分支同样走 `git pull`；非当前分支只更新该分支引用
+   *   （快进，不动工作区），分叉时拒绝并提示先切过去合并 / 变基。
+   * 没有上游时会报错 —— 先推送一次设好上游，或先配置远端。
+   */
+  | { action: 'pull'; branch?: string }
   /**
    * 贮藏当前改动（`git stash push`）：把工作区（和暂存区）的改动收进 stash 栈，工作区回到干净状态。
    *

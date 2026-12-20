@@ -239,6 +239,14 @@ describe('writeGitWorkbench', () => {
     expect(seen.some((args) => args[0] === 'revert')).toBe(false)
   })
 
+  it('fetch 可只抓取指定的远端分支，并拒绝以 - 开头的参数', async () => {
+    const seen: string[][] = []
+    const exec: GitExec = async (_cwd, args) => { seen.push(args); return ok() }
+    await writeGitWorkbench('/repo', { action: 'fetch', remote: 'origin', branch: 'feature/x' }, exec, memoryBackend({}).backend)
+    expect(seen[0]).toEqual(['fetch', '--progress', 'origin', '+refs/heads/feature/x:refs/remotes/origin/feature/x'])
+    await expect(writeGitWorkbench('/repo', { action: 'fetch', remote: 'origin', branch: '--upload-pack=x' }, exec, memoryBackend({}).backend)).rejects.toThrow('不合法')
+  })
+
   it('操作状态不符或仍有冲突时不能 continue', async () => {
     const exec: GitExec = async (_cwd, args) => {
       if (args[0] === 'diff') return ok('a.ts\0')

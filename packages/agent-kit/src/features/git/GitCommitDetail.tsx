@@ -185,7 +185,7 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
         {from !== 'HEAD' && <div className="flex items-center gap-2">
           <span className="w-24 shrink-0 text-xs text-muted-foreground">{t('比较父提交')}</span>
           <Select value={from} onValueChange={value => { if (value) onFromChange(value) }}>
-            <SelectTrigger variant="muted" aria-label={t('选择比较父提交')} className="h-7 min-w-0 flex-1 text-xs">
+            <SelectTrigger variant="muted" aria-label={t('选择比较父提交')} className="h-7! min-w-0 flex-1 text-xs">
               <SelectValue>{(value) => parentLabel(String(value ?? from))}</SelectValue>
             </SelectTrigger>
             <SelectContent>{parents.map(hash => <SelectItem key={hash} value={hash}>{parentLabel(hash)}</SelectItem>)}</SelectContent>

@@ -10,7 +10,7 @@ import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
-import { git, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
+import { git, parseBranchRefs, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
 
 export async function GET(
   request: Request,
@@ -31,7 +31,10 @@ export async function GET(
   }
 
   const [local, remote, current, head, tagRefs] = await Promise.all([
-    git(root, ['for-each-ref', 'refs/heads', '--format=%(refname:short)'], exec),
+    git(root, [
+      'for-each-ref', 'refs/heads',
+      '--format=%(refname:short)%00%(upstream:short)%00%(upstream:track)'
+    ], exec),
     git(root, ['for-each-ref', 'refs/remotes', '--format=%(refname:short)'], exec),
     git(root, ['branch', '--show-current'], exec),
     git(root, ['rev-parse', '--verify', 'HEAD'], exec),
@@ -42,10 +45,12 @@ export async function GET(
   ])
   const lines = (text: string): string[] =>
     text.split('\n').map((s) => s.trim()).filter(Boolean)
+  const localRefs = parseBranchRefs(local.stdout)
   const result: GitBranchesResult = {
     current: current.stdout.trim() || null,
     head: head.ok ? head.stdout.trim() || null : null,
-    branches: lines(local.stdout),
+    branches: localRefs.branches,
+    tracking: localRefs.tracking,
     /*
      * ⚠️ 过滤掉 `refs/remotes/<remote>/HEAD`。
      *

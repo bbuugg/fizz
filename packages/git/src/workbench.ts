@@ -171,7 +171,19 @@ async function untrackedDiff(root: string, path: string, backend: GitFileBackend
 export async function writeGitWorkbench(root: string, action: GitWorkbenchAction, exec: GitExec, backend: GitFileBackend): Promise<string> {
   const command = async (args: string[], input?: string) => checked(await exec(root, args, { input }))
   switch (action.action) {
-    case 'fetch': return command(['fetch', '--all', '--prune', '--progress'])
+    case 'fetch': {
+      if (action.remote || action.branch) {
+        const remote = (action.remote ?? '').trim()
+        const branch = (action.branch ?? '').trim()
+        if (!remote || !branch) throw new Error('缺少远端或分支名')
+        if (remote.startsWith('-') || /\s/.test(remote) || branch.startsWith('-') || /\s/.test(branch)) {
+          throw new Error('远端名或分支名不合法')
+        }
+        // 只抓取这一条远端分支：显式 refspec 与远端跟踪分支一一对应，+ 允许远端强推后的更新
+        return command(['fetch', '--progress', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`])
+      }
+      return command(['fetch', '--all', '--prune', '--progress'])
+    }
     case 'amend': {
       if (!action.message?.trim()) throw new Error('提交信息不能为空')
       return command(['commit', '--amend', '-m', action.message])
