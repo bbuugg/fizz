@@ -1,6 +1,6 @@
 ---
 name: create-fizz-plugin
-description: Create/modify Fizz plugins in .fizz/plugins using ctx.tools, ctx.prompt, ctx.hooks, ctx.ui. Use when asked to 创建/修改 Fizz 插件 or add a plugin tool. Do not use for third-party skill installs.
+description: Create/modify Fizz plugins in .fizz/plugins using ctx.tools, ctx.prompt, ctx.hooks, ctx.ui.setting/icon, ctx.rpc and client bundles. Use when asked to 创建/修改 Fizz 插件 or add a plugin tool/UI. Do not use for third-party skill installs.
 ---
 
 # 创建 Fizz 插件
@@ -78,7 +78,7 @@ export default function myPlugin(ctx) {
 | `ctx.tools` | 加 / 覆盖 Agent 工具 | `register(name, tool, opts)`、`registerAll(tools, opts)`、`decorate(fn)`、`conflicts()` |
 | `ctx.prompt` | 往系统提示词插段 | `section(id, text, { priority, source })`、`remove(id)` |
 | `ctx.hooks` | 拦截 / 通知 Agent 行为 | `on(hookName, listener)` |
-| `ctx.ui` | 声明设置项 / 面板（面板目前只读展示） | `setting(item)`、`panel(item)` |
+| `ctx.ui` | 声明设置项 / 插件图标 | `setting(item)`、`icon(dataUri)` |
 | `ctx.models` | 往**设置 →「模型」**里注册只读模型配置（网关 + 模型清单 + 每模型配置） | `register(config)`、`list()` |
 | `ctx.workspace` | 这一轮绑定的**工作区根**：把模型给的相对路径解析成绝对路径 | `path`、`label`、`resolve(p)`、`contains(p)` |
 | `ctx.conversation` | 当前会话的可回溯**原始证据**（压缩前历史 + 本轮工具过程），只读、不能按会话 id 取别处 | `evidence()` |
@@ -195,10 +195,11 @@ export default {
 
 示例见内置的 `plugins/wecom-notify/`（完成 / 等待审批 / 等待回答三种通知、去重与节流）。
 
-### 3.3 声明设置项与面板（`ctx.ui`）
+### 3.3 声明设置项（`ctx.ui`）
 
 只做**声明**、不做渲染：登记 schema，前端（设置 →「插件」/ 项目「更多 → 插件」）读同一份结构
-自行渲染。**设置项是可编辑的表单**，值由服务端存；面板（`panel`）目前仍只是只读展示。
+自行渲染成可编辑表单，值由服务端存。插件自定义界面不在这里声明 —— 界面只有前端半一条路
+（见 3.5 与 3.7）。
 
 ```ts
 export default {
@@ -207,7 +208,6 @@ export default {
     ctx.ui.setting({ id: 'strict', title: '严格模式', type: 'boolean', default: false })
     ctx.ui.setting({ id: 'level', title: '档位', type: 'select', options: [{ label: '低', value: 'low' }] })
     ctx.ui.setting({ id: 'token', title: 'API 令牌', type: 'string', secret: true }) // ← 密钥项
-    ctx.ui.panel({ id: 'stats', title: '统计面板' })
     // 读值：约定「设置项 id 就是 config 里的键名」
     const token = typeof config?.token === 'string' ? config.token : process.env.MY_TOKEN
   }
@@ -273,63 +273,20 @@ export default {
 
 ### 3.5 注册界面（`ctx.ui.icon` / `view`）
 
-插件在界面上只有两样东西：
+插件在界面上只有一样静态声明：**图标**（`plugin.json` 的 `icon`，或 `apply()` 里 `ctx.ui.icon(dataUri)`）；所有界面（主视图区**标签页**）都由插件自带的前端 bundle 渲染，见 3.7。
+
+**插件不占图标栏、也没有自己的侧栏。** 图标栏里只有一颗「插件」：侧栏是**插件列表**（一个插件一行，点一行就在主区域开它的标签页，默认打开 `order` 最小的面）。
 
 | 东西 | 落在哪 | 说明 |
 | --- | --- | --- |
-| `plugin.json` 的 `icon`（或 `apply()` 里 `ctx.ui.icon(dataUri)`） | **「插件」侧栏**里这一行的图标 | 清单里的 `icon` 优先，没写才用 `ctx.ui.icon(...)`；都没有就画一个占位 |
-| `ctx.ui.view({ id, title, render, onAction? })` / 清单里的 `client.surfaces` | 主视图区的**标签页** | 点插件时打开 `order` 最小的那一面 |
+| `plugin.json` 的 `icon`（或 `apply()` 里 `ctx.ui.icon(dataUri)`） | 「插件」侧栏里这一行的图标 | 清单里的 `icon` 优先，没写才用 `ctx.ui.icon(...)`；都没有就画一个占位 |
+| `plugin.json` 的 `client.surfaces` | 主视图区的**标签页** | 点插件时打开 `order` 最小的那一面；其余面由插件用 `openView` 开 |
 
-**插件不占图标栏、也没有自己的侧栏。** 图标栏里只有一颗「插件」：侧栏是**插件列表**（一个插件一行），点一行就在主区域开它的标签页。这样加插件不会把图标栏挤满，用户也不用先记住「哪颗图标是哪个插件」。
-
-```ts
-export default {
-  name: 'Redis 管理',
-  inject: ['ui'],
-  apply(ctx) {
-    // 列表行那个图标（也可以写在 plugin.json 的 icon 里，静态声明更省事）
-    ctx.ui.icon(ICON)
-    ctx.ui.view({
-      id: 'keys',
-      title: 'Key 列表',
-      order: 0,
-      render: () => [{ kind: 'list', items: keys.map((k) => ({ id: k, label: k, actionId: 'open', args: { key: k } })) }]
-    })
-  }
-}
-```
-
-> **早先的 `ctx.ui.activityBar(...)` 与 `ctx.ui.sider(...)` 仍然能调用**（老插件不会崩），但界面上已经没有它们的位置：既不占图标栏，也不出现在侧栏。老插件的 sider 面会作为**标签页**出现在插件列表里 —— 迁移只要把内容改成 `ctx.ui.view`，或者直接改写前端半（见 3.7）。新插件不要再用这两个。
-
-五条要点：
-
-1. **`render` 跑在服务端**：每次前端请求 / 点刷新都跑一次，返回 `UiBlock[]`（**内容不缓存**，所以状态类的界面天然是实时的）。插件的 `config` / 凭据都在闭包里，直接用。
-2. **块只有七种**：`text`、`kv`（键值表）、`list`（可点列表）、`buttons`（一排按钮）、`note`（提示条）、`input`（单个输入框 + 提交，`id` 就是参数名，值以 `args[<id>]` 提交）、`form`（**多字段表单** + 一个提交，一次把所有字段的值交回去）。都能带 `tone: 'normal' | 'muted' | 'success' | 'warn' | 'danger'` 改颜色。表单字段可带 `secret: true`（遮住）、`multiline: true`（渲染成 textarea，编辑一整段文本 / JSON 时用）。**列表项可带 `actions`**：行尾的图标按钮（`{ actionId, icon, label, danger? }`），平时藏起来、鼠标移到这一行才浮现 —— 与会话列表的行同一套交互；图标**按名字给**（`pencil` / `trash` / `copy` / `plug`… 这组白名单），插件给数据、宿主映射成组件。插件产出的是**不可信输入**：服务端只留认识的 `kind`、字段一律收敛成字符串、数量封顶 —— 写坏了也只是一块内容缺席。
-3. **动作**：列表项 / 按钮 / 输入框 / 表单带 `actionId` → 服务端调 `onAction({ actionId, args, params })`。列表项要带 `args`（如 `args: { key }`）才分得出「点了哪一条」。返回什么决定接下来发生什么：
-
-   | 返回 | 效果 |
-   | --- | --- |
-   | 一串块 | **整面替换**（省一次往返） |
-   | `{ message }` | 弹一句提示，前端再拉一遍 |
-   | `{ openView: { surfaceId, params?, label?, title? } }` | **请求宿主在主视图开一个标签页** |
-   | `{ openDialog: { title, fields, actionId, description?, submitLabel? } }` | **请求宿主弹一个对话框**（shadcn Dialog，提交回同一个面的 `onAction`） |
-   | 处理途中调 `toast(message, kind?)`（`onAction` 的参数之一） / 返回 `toasts` | 宿主用 **sonner** 弹（success / error / info / warning；封顶 5 条）。`message` 字段就是 `toast(message, 'success')` 的糖 |
-   | 什么都不返回 | 前端自己重新拉一遍 |
-
-   ⚠️ `openView` / `openDialog` 是**请求**不是命令：块里没有「开标签 / 弹窗」这种语义，那是宿主的能力，插件只能请求。事务性的破坏操作仍然**要两步**（没有「确认弹框」这一种形态）：第一次点击只切到确认态（一条 `note` + 确认 / 取消两个按钮），真的执行放在确认那一步。
-4. **面的参数（`params`）= 一个面开出多屏**：`render(ctx)` 的 `ctx.params` 与 `onAction` 的 `params` 是**打开这一屏时带的参数**（如「哪个连接」）。宿主只负责原样带回，插件自己区分实例 —— 于是「每个连接一个管理页」就是**同一个 view 面 + 不同参数**，写一遍代码开 N 个标签。列表里点一条时：
-
-   ```ts
-   if (actionId === 'openTab') {
-     return { openView: { surfaceId: 'panel', params: { conn }, label: name, title: `${name} · Redis 管理` } }
-   }
-   ```
-
-5. **失败不炸**：`render` / `onAction` 抛错 → 那一面显示一条错误提示（插件报的那句往往正是用户要看到的：「连不上 Redis」）。
+> **服务端 blocks 界面（`ctx.ui.view` / `ctx.ui.panel`）已整体移除**：老插件调用它们会在 apply 时直接拿到一条指向前端半的报错。新插件不要再写服务端渲染界面。
 
 #### 图标：用官方 logo，不加衬底
 
-插件图标（`plugin.json` 的 `icon` / `ctx.ui.icon(...)`）只收 **`data:image/*` 的 data URI**（不收远程 URL、也不收裸 SVG 源码 —— 后者等于给插件一个往界面注入标记的口子），上限 64KB。
+插件图标（`plugin.json` 的 `icon` / `ctx.ui.icon(...)`）只收 **`data:image/*` 的 data URI**（不收远程 URL、也不收裸 SVG 源码 —— 后者等于给插件一个往界面注入标记的口子），上限 64KB（`plugin.json`）/ 96KB（`ctx.ui.icon`）。
 
 - **优先写在 `plugin.json` 里**：静态声明，插件不必先跑起来列表就能画对；`plugin.json` 没写才用 `apply()` 里的 `ctx.ui.icon(...)`。
 - **直接用该项目的官方 logo**（Simple Icons 之类），**不要自己画一个带深色圆角底的方块**：列表里是 16px 展示，衬底会吃掉大半面积，剩下的只是一小块色块，图形本身反而看不清。
@@ -338,11 +295,22 @@ export default {
 
 **停用的插件不会出现在插件列表里**。改完插件目录 / 设置，下一次请求就是新代码（挂载是每次现挂一次的，见 `apps/server/src/server/plugin-ui.ts`）。
 
-### 3.7 自带前端半（`client`）与 npm 依赖（`dependencies`）
+### 3.7 插件界面（前端半 `client`）与 npm 依赖
 
-服务端 `render()` 吐 `UiBlock[]` 是默认路线；要拖拽画布、富交互这类块表达不了的界面，就写**前端半**。两者可以共存：服务端半继续提供工具 / 钩子 / `ctx.rpc` 处理器。
+插件自定义界面**只有前端半一条路**：插件自带前端项目，构建成单文件 `client.js`，宿主取回后在浏览器里用 `new Function` 执行（React 单例由宿主注入）。**插件根下直接放 `client.tsx` / `package.json`，与 `plugin.json`、`index.ts` 放一起，不要另开 `ui/` 子目录。**
 
-**先读 `assets/client-bundle-template.js`**：契约、`ctx.rpc`、`injectStyle`、`dispose` 都在里面写全了；清单形态见下面的 `plugin.json` 示例。
+```text
+redis/
+  plugin.json          # entry: index.ts；client.entry: client.js；client.surfaces: [...]
+  index.ts             # 服务端半：工具 / 钩子 / ctx.rpc.handle(...)
+  client.tsx           # 前端源码（React + TSX；也支持 client.ts / 带 export 的 client.jsx）
+  styles.css           # 可选：被 client.tsx import，构建时自动内联
+  package.json         # 可选：第三方前端依赖（node_modules 只在构建期存在）
+  node_modules/        # 本地 npm install 产生，不要提交、安装插件时会跳过
+  client.js            # 构建产物（npm run build:plugins 生成）
+```
+
+`plugin.json` 清单形态：
 
 ```json
 {
@@ -363,60 +331,82 @@ export default {
 }
 ```
 
-`surfaces` 里**只能写 `view`**：插件不占图标栏、也没有自己的侧栏。点插件时打开 `order` 最小的那一面，其余面由插件自己用 `openView` 开出来。
+`surfaces` 里**只能写 `view`**：插件不占图标栏、也没有自己的侧栏。点插件时打开 `order` 最小的那一面，其余面由插件自己用 `ctx.openView(...)` 开出来。
 
-十一条要点：
+#### 构建（`npm run build:plugins`）
 
-1. **`client.entry` 是已经构建好的单文件 JS**。浏览器跑不了 TS/TSX，宿主也不做运行时转译（等于把编译器塞进服务端）。仓库里现成一条路：把源码写成 `client.jsx`（或 `.js`），跑 `npm run build:plugins`（`scripts/build-plugin-client.mjs`，用仓库自带的 `typescript` 做 `--jsx react` 经典转换 → 产物里全是 `React.createElement`），产出 `client.js`。产物里**出现任何 `import` / `export` 都会直接报错退出**（进不了 `new Function`）；要 React 就从 `host` 取，别打包一份进去。**可直接抄 `assets/client-bundle-template.js`**：契约、`ctx.rpc`、`injectStyle`、`dispose` 都在里面写全了。
-2. **`surfaces` 只声明「有哪些面」**，不描述长什么样。插件列表 / 标签条由服务端一次返回全部（`listPluginSurfaces`），bundle 按 `id` 认领 —— 让 bundle 再注册一遍就会出现两份真源（刷新前后顺序还会变）。清单里写 `activityBar` / `sider` 会被 loader 直接拒绝。
-3. **bundle 契约**：顶层**同步**注册，`render` 返回 React 节点。`render` 是**纯渲染**（宿主在自己的渲染函数里同步调它），所以**不许在 `render` 里调 hooks** —— 要状态就返回一个组件，hooks 写在组件里。
+`scripts/build-plugin-client.mjs` 按插件目录自动选模式：
 
-   ```js
-   window.__FIZZ_PLUGIN__('redis', (host) => {
-     const { React, ui, icons, lib, injectStyle } = host
-     injectStyle('.redis-key { font-family: var(--font-mono) }')
+| 模式 | 触发 | 行为 |
+| --- | --- | --- |
+| **项目模式（推荐）** | 插件根有 `client.tsx` / `client.ts`（或 `client.jsx` 里有 `export`） | 用仓库自带的 Vite 打包成单文件 IIFE，自动包上 `window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => {...})` 外壳 |
+| **自定义构建** | 插件根 `package.json` 的 `scripts.build` | 直接跑 `npm run build`（Vue / Svelte / webpack / 自定义 Vite 都走这条），产物 `client.js` 自己负责注册契约 |
+| **轻量模式（兼容）** | `client.jsx` 里没有 `export`、直接写 `window.__FIZZ_PLUGIN__` | 沿用 tsc 经典 JSX 转换，不打包依赖 |
 
-     // rpc / openView 是 **ctx** 上的（不是 host 上的）：由 render 的参数传进来
-     function Keys({ rpc, openView }) {
-       const [keys, setKeys] = React.useState([])
-       React.useEffect(() => { void rpc('keys', { match: '*' }).then(setKeys) }, [rpc])
-       return React.createElement(
-         'div',
-         { className: lib.cn('flex flex-col gap-2 p-3') },
-         keys.map((key) =>
-           React.createElement(
-             ui.Button,
-             {
-               key,
-               variant: 'ghost',
-               size: 'sm',
-               // 点一个 key → 请宿主开新标签（同一个面 + 不同 params = 另一屏）
-               onClick: () => openView({ surfaceId: 'key', params: { key }, label: key })
-             },
-             key
-           )
-         )
-       )
-     }
+项目模式里作者按普通 React 项目写 `import`：
 
-     return {
-       render: (surfaceId, ctx) => (surfaceId === 'keys' ? React.createElement(Keys, ctx) : null)
-     }
-   })
-   ```
+```tsx
+// client.tsx
+import { useEffect, useState } from 'react'
+import { Button } from '@fizz/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@fizz/ui/card'
+import './styles.css'
 
-4. **React 只能从 `host` 取**（自带一份 = 两个 React，hooks 直接报错）。`host.ui` 是 `@fizz/ui` 的原语（`Button` / `Input` / `Card` / `Badge` / `Tabs` / `Progress` / `Spinner` / `Table` / `Select` / `Dialog*` …），`host.lib.cn` 是那份 `cn()`，`host.icons` 是常用 lucide 图标；不认识的组件自己写原生元素 + 类名即可。
-5. **`injectStyle(css)` 只插一次**，插件停用 / 卸载 / 热更新时宿主会把带 `data-fizz-plugin` 标记的样式整段删掉。别往 `document.head` 里裸插 `<style>`。
-6. **bundle 里不能 import**（`new Function` 执行，没有模块解析）：第三方依赖要么打进 bundle，要么从 `host` 取。也**不要用顶层 await**。
-7. **`ctx.rpc(method, payload)` 是前端半唯一的后端入口**：服务端半用 `ctx.rpc.handle(method, fn)` 注册，超时 60s，抛错原话回前端。别从插件前端直接 `fetch('/api/...')` —— 桌面端渲染进程没有 HTTP 端口。注意**每次调用都会现挂一次插件实例**（与服务端渲染同一口径），所以 handler 要无状态：连接池 / 缓存放模块作用域，别指望实例字段活到下一次调用。
-8. **面的崩溃被 ErrorBoundary 兜住**（一屏红字 + 重试），不会带崩整个主界面；但**别在 render 里做副作用**，每次都可能是新实例。
-9. **`ctx.openView({ surfaceId, params, label, title })` 是它开新标签的唯一手段**（列表里点一条连接 → 开出它的详情页）。标签的 key / 拖拽分屏 / 关闭保护都归宿主；同一个面 + 同一份 `params` 只会聚焦已有标签，不重复开。别自己造「第二块屏」。
-10. **弹窗用 `host.ui` 的 `Dialog*` 那一套**（`Dialog` / `DialogContent` / `DialogHeader` / `DialogTitle` / `DialogDescription` / `DialogFooter` / `DialogClose`），别自绘遮罩 —— focus trap、`Esc`、滚动锁都在原语里。服务端 blocks 那条路的 `openDialog` 在 client 面没有对应物，自己 `useState` 管开合。
-11. **client 面的头部（含顶栏按钮）由插件自己画**。清单里写 `headerActions` 对 client 面**不生效**：宿主不替它渲染 `SidebarTopBar`。理由是按钮回调往往要改插件组件的 state（打开弹窗 / 重拉列表），而宿主渲染的按钮只能拿到模块级回调。标签页里从 `PluginTabContent` 往下整块都是插件的，宿主只画标签条。
+function Keys({ surfaceId, params, rpc, openView }) {
+  const [keys, setKeys] = useState<string[]>([])
+  useEffect(() => { void rpc('keys', { match: '*' }).then(setKeys) }, [rpc])
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <Button size="sm" onClick={() => openView({ surfaceId: 'key', params: { key: keys[0] }, label: keys[0] })}>
+        打开第一项
+      </Button>
+      <Card><CardHeader><CardTitle>{surfaceId}</CardTitle></CardHeader><CardContent>{keys.join(', ')}</CardContent></Card>
+    </div>
+  )
+}
 
-**`dependencies` 的代价**：所有插件声明的包合成**插件根目录的一份共享 `node_modules`**（pnpm + `nodeLinker: hoisted`，全进程只有一个 `@fizz/plugin` 实例）。同一个包的两个不兼容大版本只能生效一个 —— 冲突时给 warning，按插件 **id 字典序先到先得**。禁止写 `@fizz/*`（会覆盖宿主的包，`ctx` 的 `instanceof` 判定全乱）。
+export function render(surfaceId: string, ctx: any) {
+  return surfaceId === 'keys' ? <Keys {...ctx} /> : null
+}
+export function dispose() {}
+```
 
-何时装：走「安装插件」时服务端自动装，失败会**撤回插件**；**手工拷进目录**的插件点设置页那颗「安装依赖」。装依赖要联网，离线环境下插件会因 `Cannot find module` 起不来（工具全缺席，但不会带崩其它插件）。
+（可直接抄 `assets/client-project-template.tsx`，类型声明见 `assets/client-project.d.ts`。）
+
+- **构建期三方依赖**（`lucide-react` / `zustand` 等）在插件根跑 `npm install`，从插件根 `node_modules` 解析并打进 `client.js`；**`node_modules` 只在构建期存在**，不提交、不随安装上传（安装面板会自动跳过隐藏文件与 `node_modules`；安装包总量上限 20MB、文件数 400）。
+- **构建期映射到宿主**（Vite 插件自动做，不用装包、也不打进产物）：`react` / `react/jsx-runtime` / `react/jsx-dev-runtime` / `react-dom` → 宿主那一份（双 React 会直接让 hooks 报错）；`@fizz/ui/*` 的常用原语（`Button` / `Input` / `Card*` / `Badge` / `Tabs*` / `Table*` / `Select*` / `Dialog*` / `Progress` / `Spinner` / `Skeleton` / `Separator` / `Switch` / `Textarea` / `ScrollArea` / `Label`）→ `host.ui`；`@fizz/agent-kit/shared/lib/utils` 的 `cn` → `host.lib.cn`。
+- **CSS**：`client.tsx` 里 `import './styles.css'`（或任何被 import 的样式）会在构建时抽出并自动注入为 `host.injectStyle('<css>')`；插件停用 / 卸载 / 热更新时宿主按 `data-fizz-plugin` 整段摘掉。**Tailwind 注意**：宿主 CSS 是预构建的，插件写宿主没生成的 Tailwind 类不会生效 —— 在插件里自己编译一份 CSS 并 import；只写常用类或使用宿主 CSS 变量（`var(--background)` 等）最稳。
+- **资源**：构建脚本把图片 / 字体 / SVG 内联成 data URI（`assetsInlineLimit` 已拉满），保持产物是单文件；过大的资源会报"有资源没能内联进单文件"，改用 data URI 或经 RPC 返回内容。
+- **产物硬约束**：单文件、不能有顶层 `import` / `export`、顶层**同步**注册（宿主用 `new Function(code)` 只等这一次执行完）；`client.js` 上限 **10MB**（超了多半是把整棵 `node_modules` 或无用大资源打进去了）。
+- **自定义构建（Vue / Svelte / Solid 等）**：插件根写 `package.json` 的 `scripts.build`（自己装 `@vitejs/plugin-vue` 等），输出 `client.js` 并自己满足 bundle 契约：`window.__FIZZ_PLUGIN__(id, (host) => ({ render(surfaceId, ctx) { ... }, dispose?() {} }))`。其他框架推荐**整套打包进 bundle**，再用一个 React 壳挂载（宿主用自己的 React 树渲染 `render` 的返回值）：
+  ```tsx
+  // 自定义构建里的 React 壳（如果走默认打包，React 用 import 即可）
+  const { React, h } = host
+  function VueSurface({ surfaceId, params, rpc }) {
+    const ref = React.useRef(null)
+    React.useEffect(() => {
+      const app = createApp(App, { surfaceId, params, rpc }).mount(ref.current)
+      return () => app.unmount()
+    }, [])
+    return h('div', { ref, className: 'h-full' })
+  }
+  ```
+- **热更新**：改服务端 `index.ts` 下一轮对话生效；改前端源码后重跑 `npm run build:plugins`，`clientRev`（`client.js` 的 mtime+size）变化会让已打开的插件面重新拉取并重新执行（界面里点「重试」/ 重新打开即可），无需重启服务端。
+
+#### 运行契约（所有模式都遵守）
+
+1. **顶部同步注册**：`window.__FIZZ_PLUGIN__('<id>', (host) => { ... return { render, dispose? } })`。`render(surfaceId, ctx)` 每次宿主渲染都会被调用，返回 `ReactNode`；它是**纯渲染**，**不能在里面调 hooks** —— 要状态就返回一个组件（`return <Keys {...ctx} />`），hooks 写在组件里。
+2. **React 只能从宿主取**：项目模式下 `import ... from 'react'` 已由构建 shim 指向宿主那份；不要自己打一份 React 进 bundle。`host.ui` 是 `@fizz/ui` 原语表，`host.lib.cn` 是 `cn()`，`host.icons` 是常用 lucide 图标，`host.ReactDOM` 提供 `createPortal` / `flushSync`。
+3. **`ctx`（`render` 第二参，也是组件的 props）可用能力**：
+   - `ctx.rpc(method, payload)`：**前端半唯一的后端入口**（服务端半 `ctx.rpc.handle(method, fn)` 注册，超时 60s，抛错原话回前端）；别直接 `fetch('/api/...')`（桌面端渲染进程没有 HTTP 端口）。每次 RPC 调用都会**现挂一次插件实例**（见 `apps/server/src/server/plugin-ui.ts`），handler 要无状态：连接池 / 缓存放模块作用域，别指望实例字段活到下一次调用。
+   - `ctx.openView({ surfaceId, params?, label?, title? })`：**开新标签的唯一手段**。标签 key / 拖拽分屏 / 关闭保护归宿主；同一个面 + 同一份 `params` 只聚焦已有标签，不重复开。
+   - `ctx.params`：打开这一屏时带的参数（如「哪个连接」）；同一个面 + 不同 `params` 就是多屏，写一遍开 N 个标签。
+   - `ctx.notify.success/error/info/warning(message)`：宿主 sonner 提示。
+   - 宿主每屏外面有 **ErrorBoundary**：插件代码崩溃只红这一屏 + 重试，不带崩主界面；「重试」会重建组件，别把必须跨崩溃保留的东西只放内存。
+4. **弹窗**用 `host.ui` 的 `Dialog*`（或 import `@fizz/ui/dialog`）那一套：`Dialog` / `DialogContent` / `DialogHeader` / `DialogTitle` / `DialogDescription` / `DialogFooter` / `DialogClose`，别自绘遮罩（focus trap、Esc、滚动锁都在原语里）。
+5. **头部（含顶栏按钮）由插件自己画**：宿主不替它渲染顶栏，`PluginTabContent` 往下整块都是插件的，宿主只画标签条。
+6. **样式**：`injectStyle(css)`（项目模式由构建脚本自动调用；原始契约里手动调）按插件打 `data-fizz-plugin` 标记，停用 / 热更新时整段摘掉；别往 `document.head` 裸插 `<style>`。不认识的组件自己写原生元素 + 类名即可。
+7. **`dependencies`（服务端）与前端 `package.json` 是两套**：`plugin.json.dependencies` 是服务端 `index.ts` 的 npm 包，合成**插件根目录共享 `node_modules`**（pnpm + hoisted，全进程只有一个 `@fizz/plugin` 实例；冲突按插件 id 字典序先到先得；禁止写 `@fizz/*`），走「安装插件」时服务端自动装，失败会**撤回插件**；手工拷进目录的插件点设置页的「安装依赖」。前端依赖走插件根 `package.json`，只在构建期存在并打进 `client.js`。
 
 ## 4. import 解析
 
@@ -469,4 +459,4 @@ plugins:
 - 不要往 `packages/contracts` 加类型 —— 公共类型落点是 `packages/plugin`。
 - 不要在插件里 import `@fizz/plugin` 的 Node-only 子路径 `config` / `loader`（那是宿主发现加载用的）。
 - 不要指望同 priority 覆盖内置工具能悄悄生效 —— 会抛错，必须显式调高 `priority`。
-- 不要把插件写成需要编译的产物；加载器直接跑 TS 源码。
+- 服务端半（`index.ts`）直接写 TS 源码，加载器用 jiti 跑，不需要构建；只有前端半（`client.tsx`）需要跑 `npm run build:plugins` 产出 `client.js`。

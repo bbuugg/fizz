@@ -73,32 +73,14 @@ export function withRuntimeConfig(descriptors: PluginDescriptor[]): PluginDescri
  *   `docs`/AGENTS.md 的「发往浏览器的视图不含明文密钥」）。
  */
 export function toPluginUiView(
-  ui: Record<string, PluginUiDeclaration>,
-  /** 插件 id → 显示名（界面项里要标归属；传空 = 只显示 id） */
-  names: Record<string, string> = {}
+  ui: Record<string, PluginUiDeclaration>
 ): Record<string, PluginUiView> {
   const out: Record<string, PluginUiView> = {}
   for (const [pluginId, decl] of Object.entries(ui)) {
     const { values, secretIds } = domain.pluginSettingStates(pluginId)
     const secrets = new Set(secretIds)
     out[pluginId] = {
-      panels: decl.panels,
       ...(decl.icon ? { icon: decl.icon } : {}),
-      /**
-       * 界面项：**只带数据**（`render` / `onAction` 是函数，绝不出网 —— 它们在服务端跑）。
-       * key 用 `插件id:类型:id`：插件 id 是绝对路径，所以不同目录里的同名面也不会撞。
-       */
-      surfaces: decl.surfaces.map((item) => ({
-        key: surfaceKeyOf(pluginId, item),
-        pluginId,
-        pluginName: names[pluginId] ?? '',
-        kind: item.kind,
-        id: item.id,
-        title: item.title,
-        ...(item.icon ? { icon: item.icon } : {}),
-        order: typeof item.order === 'number' ? item.order : 0,
-        hasAction: typeof item.onAction === 'function'
-      })),
       settings: decl.settings.map((item) => {
         if (item.secret) return { ...item, hasValue: secrets.has(item.id) }
         const value = values[item.id]
@@ -112,8 +94,7 @@ export function toPluginUiView(
 /**
  * 一个界面项的前端 key：`插件id:类型:id`。
  *
- * 导出它是因为**两处**都要算：设置页的清单（`toPluginUiView`）与 `/api/plugins/surfaces`
- * 的清单 —— 各写一遍迟早会出现「两边 key 不一样，点过去找不到面」。
+ * 与前端标签登记（`pluginId + kind + id`）保持同一拼法；集中在这里算，免得两边写歪。
  */
 export function surfaceKeyOf(
   pluginId: string,

@@ -2962,130 +2962,14 @@ export interface UploadResult {
   warnings?: string[];
 }
 
-// ---------- 插件界面（`ctx.ui` / 清单注册的面）----------
+// ---------- 插件界面（清单里的 `client.surfaces`）----------
 //
+// 插件界面只有**前端半（client bundle）**一条路：插件在 `plugin.json` 的 `client` 里声明
+// `entry` 与 `surfaces`，宿主把 bundle 源码取回后在浏览器里执行（契约见 `plugin-client.ts`）。
 // 界面上只有一种位置：**主视图区的标签页**。插件不占图标栏、也没有自己的侧栏 ——
 // 图标栏里一颗「插件」打开插件列表，点插件就在标签条里开它的标签页。
 
-/**
- * 插件界面的内容单元。与 `@fizz/plugin` 的 `UiBlock` **同构，但只带数据** ——
- * 插件侧的声明里带着 `render` / `onAction` 函数，那些**绝不发往浏览器**。
- *
- * 前端按 `kind` 渲染成内置组件即可（不需要通用模板引擎，块类型是有限的几种）。
- */
-export type PluginBlockTone =
-  "normal" | "muted" | "success" | "warn" | "danger";
-
-/**
- * 列表项行尾那排**图标按钮**用的图标名。
- *
- * 只认这一组名字（宿主自己映射到图标组件）：插件给的是**数据**，不能往界面塞组件 /
- * 类名 / 图标源码 —— 与「图标只收 data URI」是同一条规矩。要新图标就往这里加一个名字。
- */
-export type PluginItemIcon =
-  | "pencil"
-  | "trash"
-  | "copy"
-  | "play"
-  | "pause"
-  | "plug"
-  | "unplug"
-  | "refresh"
-  | "external"
-  | "info"
-  | "terminal"
-  | "star"
-  | "plus";
-
-/** 列表项行尾的一个图标按钮（平时藏起来，鼠标移到这一行才浮现，与会话行同款） */
-export interface PluginItemAction {
-  actionId: string;
-  icon: PluginItemIcon;
-  /** 悬浮提示（同时是无障碍名 —— 图标按钮没有文字） */
-  label: string;
-  args?: Record<string, string | number | boolean>;
-  /** 危险的（如删除）染成红色 */
-  danger?: boolean;
-}
-
-export interface PluginListItem {
-  id: string;
-  label: string;
-  detail?: string;
-  badge?: string;
-  tone?: PluginBlockTone;
-  /** 点了这一项要触发的动作 */
-  actionId?: string;
-  /** 随动作一起带回去的参数（如「点了哪个 key」）—— 只有 actionId 没法区分点了哪一条 */
-  args?: Record<string, string | number | boolean>;
-  /** 行尾的图标按钮（编辑 / 删除这类小操作，与会话行同款交互） */
-  actions?: PluginItemAction[];
-}
-export interface PluginButtonItem {
-  actionId: string;
-  label: string;
-  args?: Record<string, string | number | boolean>;
-}
-/** 表单里的一个字段 */
-export interface PluginFormField {
-  /** 参数名（提交时值以 `args[<id>]` 带回去） */
-  id: string;
-  label?: string;
-  placeholder?: string;
-  value?: string;
-  /** 口令型：界面上遮住（只影响显示，值照旧回传） */
-  secret?: boolean;
-  /** 多行：渲染成 textarea（编辑一整段文本 / JSON 时用） */
-  multiline?: boolean;
-}
-
-export type PluginBlock =
-  | { kind: "text"; text: string; tone?: PluginBlockTone; mono?: boolean }
-  | {
-      kind: "kv";
-      label?: string;
-      rows: { label: string; value: string; tone?: PluginBlockTone }[];
-    }
-  | { kind: "list"; label?: string; items: PluginListItem[] }
-  | { kind: "buttons"; items: PluginButtonItem[] }
-  | { kind: "note"; text: string; tone?: PluginBlockTone }
-  | {
-      kind: "input";
-      id: string;
-      label?: string;
-      placeholder?: string;
-      value?: string;
-      actionId: string;
-      submitLabel?: string;
-    }
-  /** 多字段表单 + 一个提交按钮：一次提交把所有字段的值一起给 `onAction` */
-  | {
-      kind: "form";
-      label?: string;
-      fields: PluginFormField[];
-      actionId: string;
-      submitLabel?: string;
-    }
-  /**
-   * 一个输入框 + 提交按钮：提交时把值作为 `args[<id>]` 传给 `onAction`。
-   *
-   * 没有它，插件就只能「看」不能「筛 / 改」—— 浏览上千个 key 却没有过滤框、
-   * 想改个值却只能删了重建，界面就废了一半。
-   */
-  | {
-      kind: "input";
-      /** 参数名（同时也是这一行的标识） */
-      id: string;
-      label?: string;
-      placeholder?: string;
-      /** 输入框初值 */
-      value?: string;
-      actionId: string;
-      /** 提交按钮的文字；缺省「提交」 */
-      submitLabel?: string;
-    };
-
-/** 插件注册的三个面之一（浏览器侧的形态） */
+/** 插件声明的一个界面（浏览器侧的形态；只有数据，bundle 负责怎么画） */
 export interface PluginSurfaceView {
   /** 全局唯一的 key：`插件id:面id`。插件 id 是绝对路径，所以跨目录也不会撞 */
   key: string;
@@ -3102,8 +2986,7 @@ export interface PluginSurfaceView {
   /**
    * **插件**的图标（`ctx.ui.icon(...)` 或清单 `icon`）—— 「插件」侧栏的列表行用它。
    *
-   * 与 `icon` 分开：一个插件可能有多个面，面图标是给面用的（早先的图标栏那颗），
-   * 列表行要的是「这个插件长什么样」。两个字段都由服务端算好带下来，前端不必再猜。
+   * 与 `icon` 分开：一个插件可能有多个面，面图标是给面用的，列表行要的是「这个插件长什么样」。
    */
   pluginIcon?: string;
   /**
@@ -3117,31 +3000,12 @@ export interface PluginSurfaceView {
   pluginVersion?: string;
   /** 排序（小在前） */
   order: number;
-  /** 这个面有没有动作（按钮 / 列表项点了有反应才算） */
-  hasAction: boolean;
   /**
-   * 侧栏顶栏右侧那排图标按钮（刷新 / 新增…）。
-   *
-   * 顶栏是**常驻 chrome**，不随内容滚 —— 所以它由面声明（`UiSurfaceSpec.headerActions`）
-   * 而不是写成一个块；宿主用 `SidebarTopBar` 的 `extra` 槽位渲染。
-   */
-  headerActions?: PluginItemAction[];
-  /**
-   * 谁来渲染这个面：
-   * - `"server"`（缺省）：服务端 `render()` 产出 blocks，宿主按块画（老路，插件不碰前端代码）；
-   * - `"client"`：插件自带前端 bundle，宿主加载它并在浏览器里直接渲染 React 组件。
-   *
-   * 缺省当 `"server"` 处理 —— 老插件与老前端都不必改。
-   */
-  renderMode?: "server" | "client";
-  /**
-   * 前端 bundle 的源码指纹（只有 `renderMode === "client"` 才有）。
+   * 前端 bundle 的源码指纹（`client.entry` 的 mtime + size）。
    *
    * 用来失效缓存：插件改过 `client.js` 之后指纹变，前端据此重新拉取并执行。
-   * 不带它的话用户必须重启应用才能看到插件的前端改动 —— 服务端半是热重载的，
-   * 前端半不热重载会非常割裂。
    */
-  clientRev?: string;
+  clientRev: string;
 }
 
 /** GET /api/plugins/surfaces 的响应 */
@@ -3173,88 +3037,6 @@ export interface PluginRpcResponse {
   data?: unknown;
   /** 失败原因的人话（处理器抛错时是它抛的原话） */
   error?: string;
-}
-
-/** GET /api/plugins/surfaces?pluginId=&surfaceId= 的响应（渲染一面的结果） */
-export interface PluginSurfaceContent {
-  /** 面的 key（回显，前端缓存对得上号） */
-  key: string;
-  blocks: PluginBlock[];
-  /** 渲染失败时给一句人话（界面上显示成一条提示，不是白屏） */
-  error?: string;
-  /** 这次渲染的时刻（ms） */
-  renderedAt: number;
-  /** 插件在 render 里 `toast(...)` 出来的提示（宿主用 sonner 弹） */
-  toasts?: PluginToast[];
-}
-
-/** 面的参数（如「哪个连接」）：同一个面可以用不同参数开出**多个标签页** */
-export type PluginSurfaceParams = Record<string, string | number | boolean>;
-
-/** 插件要弹的一条提示（宿主用 sonner 弹） */
-export interface PluginToast {
-  message: string;
-  /** 缺省 success */
-  kind?: "success" | "error" | "info" | "warning";
-}
-
-/** 插件要弹的一条提示（宿主用 sonner 弹） */
-export interface PluginToast {
-  message: string;
-  /** 缺省 success */
-  kind?: "success" | "error" | "info" | "warning";
-}
-
-/** 服务端给前端的块（就是契约里的 `PluginBlock`，这里转出一份别名方便就近引用） */
-
-/** POST /api/plugins/surfaces/action 的响应 */
-export interface PluginSurfaceActionResult {
-  /** 给了就**整面替换**成它；没给 = 前端自己重新拉一遍 */
-  blocks?: PluginBlock[];
-  /** 动作想说的一句话（如「已清空」） */
-  message?: string;
-  error?: string;
-  /**
-   * **请求宿主打开一个标签页**（例：侧栏列表里点「打开这个连接」）。
-   *
-   * 块里没有「按钮 = 开标签页」这种东西 —— 打开标签是**宿主的能力**，插件只能请求。
-   * 所以做成动作结果里的一个字段：插件说「请打开某面的这个参数」，宿主照办。
-   */
-  openView?: {
-    /** 要打开哪个面（插件内部 id） */
-    surfaceId: string;
-    params?: PluginSurfaceParams;
-    /** 标签上的短名字 */
-    label?: string;
-    /** 标签的悬浮标题 */
-    title?: string;
-  };
-  /**
-   * **请求宿主弹一个对话框**（shadcn Dialog）。
-   *
-   * 「新增 / 编辑一条配置」这种事要做成弹窗，而块里没有「弹窗」这种语义 —— 和
-   * `openView` 同理，插件只能**请求**，由宿主渲染。字段沿用 `form` 那一份
-   * （`PluginFormField`），提交时把值作为 `args` 交给同一个 `onAction`。
-   */
-  openDialog?: {
-    title: string;
-    /** 标题下那句说明（可省） */
-    description?: string;
-    /**
-     * 表单字段。**可以为空** —— 空 = 纯确认框（只有标题 + 说明 + 确认/取消），
-     * 「删除这条连接」这类就是它。
-     */
-    fields?: PluginFormField[];
-    actionId: string;
-    submitLabel?: string;
-    cancelLabel?: string;
-  };
-  /**
-   * 插件在处理动作时 `toast(...)` 出来的提示（宿主用 sonner 弹）。
-   *
-   * `message` 是它的糖（= 一条 success）；要 error / info / warning 就用这个。
-   */
-  toasts?: PluginToast[];
 }
 
 /**

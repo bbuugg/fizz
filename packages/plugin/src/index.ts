@@ -23,18 +23,8 @@ export type {
   PluginSettingView,
   PluginUiDeclaration,
   PluginUiView,
-  UiBlock,
-  UiBlockTone,
-  UiBlockView,
-  UiButtonItem,
-  UiListItem,
-  UiPanel,
-  UiRenderContext,
   UiSettingItem,
-  UiSettingType,
-  UiSurfaceDeclaration,
-  UiSurfaceKind,
-  UiSurfaceSpec
+  UiSettingType
 } from './services/ui'
 export { WorkspaceService } from './services/workspace'
 export type { WorkspaceInfo } from './services/workspace'

@@ -1297,8 +1297,7 @@ function HostRow({
 
             ⚠️ `rounded-r-md` 不能省：这层是不透明的渐隐底色，方角压在行上会把行的
             `rounded-md` 右圆角盖掉（表现就是「hover 一行时高亮的右边是直角」）。
-            半径与行一致，两段圆弧正好重合 —— 与 `features/plugins/PluginBlocks`
-            的同类浮层同一处理。
+            半径与行一致，两段圆弧正好重合。
           */}
           <div
             className={cn(

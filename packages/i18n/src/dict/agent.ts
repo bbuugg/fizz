@@ -93,8 +93,6 @@ export const AGENT: Record<string, string> = {
   '依赖安装失败：{error}': 'Dependency installation failed: {error}',
   '{name}@{range}（装在这个插件根的共享 node_modules 里）':
     '{name}@{range} (installed into the plugin root’s shared node_modules)',
-  '这个界面由插件自带的前端 bundle 渲染（不是服务端吐的 UiBlock）':
-    'This surface is rendered by the plugin’s own frontend bundle (not server-produced UiBlocks)',
   '已保存子智能体模型': 'Subagent model saved',
   '子智能体已改为沿用父会话模型': 'Subagent now uses the parent conversation model',
   '工具权限': 'Tool permissions',
@@ -177,10 +175,7 @@ export const AGENT: Record<string, string> = {
   '派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。':
     'Abort the turn when a subagent makes no progress for this long; 0 = off. Default {n} s.',
   '插件超时': 'Plugin timeouts',
-  '插件界面超时': 'Plugin UI timeout',
   '插件 RPC 超时': 'Plugin RPC timeout',
-  '插件界面渲染与动作回调的超时，默认 {n} 秒。':
-    'Timeout for plugin UI rendering and action callbacks; default {n} s.',
   '插件 RPC 调用的超时，默认 {n} 秒。': 'Timeout for plugin RPC calls; default {n} s.',
   '命令审批超时': 'Approval timeout',
   '后台命令硬上限': 'Background command hard timeout',
@@ -417,8 +412,6 @@ export const AGENT: Record<string, string> = {
   '在主视图打开「{title}」': 'Open “{title}” in the main view',
   '这个插件没有声明可显示的内容（它只注册了图标栏那一颗）。': 'This plugin declares no displayable content (it only adds an activity bar icon).',
   '插件界面': 'Plugin interface',
-  '重新读取这一面': 'Reload this surface',
-  '重新读取（插件的 render 会在服务端再跑一次）': 'Reload (the plugin render runs again on the server)',
   '读取中…': 'Loading…',
   '系统监控': 'System monitor',
   '监控不可用': 'Monitor unavailable',

@@ -1,18 +1,19 @@
 /**
- * Fizz 插件**前端半**的参考实现（`plugin.json` 的 `client.entry` 指向本文件）。
+ * Fizz 插件**前端半**的原始契约参考（手写单文件 / 自定义构建产物用）。
  *
- * 五条硬约束，抄之前先看一眼：
+ * 日常推荐直接写项目模式的 `client.tsx`（可 `import` React / `@fizz/ui/*`，自动打包与
+ * CSS 内联，见同目录的 `client-project-template.tsx` 与 SKILL 3.7）；本文件展示的是
+ * 构建产物最终要满足的**原始契约**，以及自定义构建（Vue / Svelte 等）怎么手写外壳：
+ *
  * 1. **顶层同步注册**：`new Function(code)()` 这一行里必须调完 `__FIZZ_PLUGIN__`。
  *    写成 `import(...).then(...)` 或 `await` 注册 = 宿主等不到，界面直接报「没有注册」。
- * 2. **没有任何 import**：这是预构建产物。要 React / UI 原语 / 图标，一律从 `host` 取；
- *    第三方库得自己内联进这个文件。仓库的做法是把源码写成 `client.jsx`，跑
- *    `npm run build:plugins`（tsc 经典 JSX 转换）产出 `client.js`，产物含 import 会直接报错。
+ * 2. **产物没有任何 import**：要 React / UI 原语 / 图标，一律从 `host` 取；第三方库得
+ *    自己打包进这个文件（自定义 `scripts.build` 负责）。
  * 3. **React 只能是 `host.React`**：自带一份 = 两个 React，hooks 直接报错。
  * 4. **`render` 是纯渲染**：宿主在自己的渲染函数里同步调它，所以在 `render` 里调 hooks
  *    会让 hook 顺序随面 / 版本切换而变。状态一律写在下面的组件里（`render` 只负责
  *    `return h(YourSurface, ctx)`）。
- * 5. 头部（含顶栏按钮）**由插件自己画**：client 面不吃清单里的 `headerActions`，
- *    宿主也不替它渲染顶栏。弹窗用 `host.ui.Dialog*`，别自绘遮罩。
+ * 5. 头部（含顶栏按钮）**由插件自己画**。弹窗用 `host.ui.Dialog*`，别自绘遮罩。
  *
  * 与它配套的服务端半（`index.ts`）只需要注册 rpc 方法：
  *

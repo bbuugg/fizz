@@ -128,10 +128,7 @@ async function respond(
     plugins,
     settings,
     roots,
-    ui: toPluginUiView(
-      { ...ui, ...stoppedIcons },
-      Object.fromEntries(plugins.map((p) => [p.id, p.name]))
-    ),
+    ui: toPluginUiView({ ...ui, ...stoppedIcons }),
     errors
   })
 }

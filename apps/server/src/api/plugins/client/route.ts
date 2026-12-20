@@ -12,14 +12,15 @@
  * - 只服务**已启用**且 manifest 里真的声明了 `client.entry` 的插件；
  * - 路径来自 `readPluginManifest` 校验过的 `clientFile`（绝对路径，已在插件目录内），
  *   这里**不再拼接客户端传来的任何路径**；
- * - 体积封顶 2MB：插件的 UI bundle 是几百 KB 量级，超了多半是把整个 node_modules 打进去了。
+ * - 体积封顶 10MB：插件 UI 是完整前端项目打包后的单文件（可能带图标 / 组件库），
+ *   超了多半是把整棵 node_modules 或未使用的大资源打进去了。
  */
 import { readFile } from 'node:fs/promises'
 import { clientBundleRev, discoverServerPlugins } from '@/lib/server/plugin-roots'
 import { jsonError } from '@/app/api/_lib/auth'
 
 /** bundle 体积上限 */
-const MAX_BUNDLE_BYTES = 2 * 1024 * 1024
+const MAX_BUNDLE_BYTES = 10 * 1024 * 1024
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url)

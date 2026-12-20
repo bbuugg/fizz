@@ -524,8 +524,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     setCompactionSafetyMargin: s.setCompactionSafetyMargin,
     subagentIdleTimeoutSec: s.subagentIdleTimeoutSec,
     setSubagentIdleTimeoutSec: s.setSubagentIdleTimeoutSec,
-    pluginUiTimeoutSec: s.pluginUiTimeoutSec,
-    setPluginUiTimeoutSec: s.setPluginUiTimeoutSec,
     pluginRpcTimeoutSec: s.pluginRpcTimeoutSec,
     setPluginRpcTimeoutSec: s.setPluginRpcTimeoutSec,
     /**
