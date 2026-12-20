@@ -2,8 +2,9 @@
 .workspace-tab {
   --tab-accent: var(--muted-foreground);
   --tab-fill: var(--muted);
-  /* 标签当下的底色（含 hover / 选中 / 主题覆盖）：行尾浮层的渐变遮罩按它取色 */
-  --tab-bg: transparent;
+  /* 标签当下的底色（含 hover / 选中 / 主题覆盖）：行尾浮层的渐变遮罩按它取色。
+     `transparent` 不行——极简主题标签本身没有底色，遮罩跟着透明后图标直接压在文字上。 */
+  --tab-bg: var(--background);
 }
 .workspace-tab[data-focused] {
   --tab-accent: var(--primary);
@@ -50,7 +51,7 @@
   border-color: color-mix(in srgb, var(--tab-accent) 45%, transparent);
 }
 
-[data-tab-style='minimal'] .workspace-tab { background: transparent; --tab-bg: transparent; }
+[data-tab-style='minimal'] .workspace-tab { background: transparent; --tab-bg: var(--background); }
 [data-tab-style='minimal'] .workspace-tab:hover { color: var(--foreground); }
 [data-tab-style='minimal'] .workspace-tab[data-active] {
   color: var(--tab-accent);
