@@ -1,4 +1,4 @@
-/** 构建供 APK 内置的本机运行环境（构建机需要 Docker Buildx）。 */
+/** 构建供 GitHub Release 托管的本机运行环境（构建机需要 Docker Buildx）。 */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -7,7 +7,8 @@ import { resolve, join } from 'node:path'
 import { createGunzip } from 'node:zlib'
 
 const root = resolve(import.meta.dirname, '../../..')
-const abi = process.argv[2] ?? process.env.FIZZ_ANDROID_ABI ?? 'arm64-v8a'
+const launcherOnly = process.argv.includes('--launcher-only')
+const abi = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? process.env.FIZZ_ANDROID_ABI ?? 'arm64-v8a'
 const platform = { 'arm64-v8a': 'linux/arm64', x86_64: 'linux/amd64' }[abi]
 if (!platform) throw new Error('用法：node scripts/build-runtime.mjs [arm64-v8a|x86_64]')
 const out = join(root, 'apps/mobile/runtime/out', abi)
@@ -20,6 +21,7 @@ for (const file of ['system.tar.gz', 'engine.tar.gz']) {
 }
 const result = spawnSync('docker', [
   'buildx', 'build', '--platform', platform,
+  '--target', launcherOnly ? 'launcher-bundle' : 'bundle',
   '--file', 'apps/mobile/runtime/Dockerfile',
   '--output', `type=local,dest=${out}`, '.'
 ], { cwd: root, stdio: 'inherit' })
@@ -39,14 +41,21 @@ async function archive(name) {
   return { file: name, ...await checksum(path), unpackedBytes }
 }
 
-const version = JSON.parse(await readFile(join(root, 'apps/desktop/package.json'), 'utf8')).version
-const manifest = {
-  format: 1, abi, appVersion: version, systemVersion: 'bookworm-node24-v1',
-  system: await archive('system.tgz'), engine: await archive('engine.tgz'),
-  launcher: Object.fromEntries(await Promise.all(
+const version = JSON.parse(await readFile(join(root, 'apps/mobile/package.json'), 'utf8')).version
+const releaseTag = process.env.FIZZ_RUNTIME_RELEASE_TAG || `v${version}`
+const releaseBase = `https://github.com/bbuugg/fizz/releases/download/${encodeURIComponent(releaseTag)}`
+const launcher = Object.fromEntries(await Promise.all(
     ['libproot.so', 'libproot-loader.so', 'libtalloc.so', 'libandroid-shmem.so']
       .map(async (file) => [file, await checksum(join(out, 'jniLibs', abi, file))])
   ))
+await writeFile(join(out, 'launcher.json'), JSON.stringify({ format: 1, abi, appVersion: version, launcher }, null, 2) + '\n')
+if (!launcherOnly) {
+  const manifest = {
+    format: 1, abi, appVersion: version, systemVersion: 'bookworm-node24-v1',
+    system: { ...await archive('system.tgz'), downloadUrl: `${releaseBase}/fizz-runtime-${abi}-system.tgz` },
+    engine: { ...await archive('engine.tgz'), downloadUrl: `${releaseBase}/fizz-runtime-${abi}-engine.tgz` },
+    launcher
+  }
+  await writeFile(join(out, 'assets/fizz-runtime/manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 }
-await writeFile(join(out, 'assets/fizz-runtime/manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 console.log(`[mobile] ${abi} 运行环境已生成：${out}`)

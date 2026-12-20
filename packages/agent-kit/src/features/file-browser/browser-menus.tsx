@@ -24,14 +24,12 @@ import {
   RefreshCw,
   RotateCcw,
   Scissors,
-  SquareTerminal,
   Trash2
 } from 'lucide-react'
 import {
   ContextMenuItem,
   ContextMenuSeparator
 } from '@fizz/ui/context-menu'
-import { t } from '@fizz/i18n'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
 
@@ -41,8 +39,6 @@ export interface ItemMenuProps {
   targets: string[]
   /** 目录进入 / 文件默认动作（预览） */
   onOpen?: () => void
-  /** 在终端中打开该目录（文件夹右键） */
-  onOpenInTerminal?: () => void
   onPreview?: () => void
   onEdit?: () => void
   onRename?: () => void
@@ -63,7 +59,6 @@ export function ItemMenuItems({
   entry,
   targets,
   onOpen,
-  onOpenInTerminal,
   onPreview,
   onEdit,
   onRename,
@@ -91,12 +86,6 @@ export function ItemMenuItems({
         <ContextMenuItem onSelect={onOpen}>
           <FolderOpen className="size-3.5" />
           打开
-        </ContextMenuItem>
-      ) : null}
-      {entry.isDir && onOpenInTerminal ? (
-        <ContextMenuItem onSelect={onOpenInTerminal}>
-          <SquareTerminal className="size-3.5" />
-          {t('在终端中打开')}
         </ContextMenuItem>
       ) : null}
       {!entry.isDir && onPreview ? (
@@ -193,7 +182,6 @@ export interface BlankMenuProps {
   showHidden: boolean
   hasClipboard: boolean
   clipboardCount: number
-  onOpenInTerminal?: () => void
   onNewDraft?: () => void
   onNewFile?: () => void
   onNewDir?: () => void
@@ -209,7 +197,6 @@ export function BlankMenuItems({
   showHidden,
   hasClipboard,
   clipboardCount,
-  onOpenInTerminal,
   onNewDraft,
   onNewFile,
   onNewDir,
@@ -246,12 +233,6 @@ export function BlankMenuItems({
         </ContextMenuItem>
       ) : null}
       {hasCreate || onPaste ? <ContextMenuSeparator /> : null}
-      {onOpenInTerminal ? (
-        <ContextMenuItem onSelect={onOpenInTerminal}>
-          <SquareTerminal className="size-3.5" />
-          {t('在终端中打开')}
-        </ContextMenuItem>
-      ) : null}
       <ContextMenuItem onSelect={onRefresh}>
         <RefreshCw className="size-3.5" />
         刷新

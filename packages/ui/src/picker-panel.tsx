@@ -175,10 +175,24 @@ function PickerSearch({
 function PickerList({
   className,
   onScroll,
+  scrollToCurrent = false,
   children,
   ...props
-}: React.ComponentProps<'div'>) {
+}: React.ComponentProps<'div'> & { scrollToCurrent?: boolean }) {
   const listRef = React.useRef<HTMLDivElement | null>(null)
+  const lastCurrentKeyRef = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!scrollToCurrent) return
+    const current = listRef.current?.querySelector<HTMLElement>('[data-current-key]')
+    const key = current?.dataset.currentKey ?? null
+    if (!current || !key) {
+      lastCurrentKeyRef.current = null
+      return
+    }
+    if (lastCurrentKeyRef.current === key) return
+    lastCurrentKeyRef.current = key
+    current.scrollIntoView({ block: 'nearest' })
+  }, [scrollToCurrent, children])
   return (
     <div
       {...props}
@@ -309,6 +323,7 @@ function PickerItem({
   return (
     <CommandItem
       {...props}
+      data-current-key={active ? props.value : undefined}
       className={cn('group relative cursor-pointer gap-2.5 rounded-lg px-2.5 py-1.5 text-sm', className)}
     >
       {icon ? (

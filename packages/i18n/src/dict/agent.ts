@@ -482,9 +482,9 @@ export const AGENT: Record<string, string> = {
   '仅工作区': 'Workspace only',
 
   // ---------- 定时任务（Scheduled tasks） ----------
-  '到点自动起一轮会话 · 共 {total} 条 · {enabledCount} 条启用中':
-    'Starts a conversation automatically on schedule · {total} total · {enabledCount} enabled',
+  '到点自动起一轮会话': 'Starts a conversation automatically on schedule',
   '新建定时任务': 'New scheduled task',
+  '返回定时任务': 'Back to scheduled tasks',
   '立即运行': 'Run now',
   '立即运行定时任务': 'Run scheduled task now',
   '已开始运行「{name}」': 'Started “{name}”',
@@ -495,6 +495,9 @@ export const AGENT: Record<string, string> = {
   '（目录不存在，触发会被跳过）': '(directory missing; the run will be skipped)',
   '停用定时任务': 'Disable scheduled task',
   '启用定时任务': 'Enable scheduled task',
+  '删除定时任务？': 'Delete scheduled task?',
+  '「{name}」将被删除，该操作不可撤销。':
+    '“{name}” will be deleted. This cannot be undone.',
   '编辑定时任务': 'Edit scheduled task',
   '触发方式': 'Schedule',
   '启用中': 'Enabled',
@@ -510,11 +513,11 @@ export const AGENT: Record<string, string> = {
   '需求': 'Prompt',
   '（没有填需求）': '(no prompt provided)',
   '运行记录': 'Run history',
-  '{n} 次': '{n} runs',
   '还没跑过：到点会在侧栏里出现一个会话。': 'Not run yet: a conversation will appear in the sidebar at the scheduled time.',
   '还没跑过（现在是停用状态）。': 'Not run yet (currently disabled).',
   '打开这个会话：{title}': 'Open this conversation: {title}',
-  '另有 {n} 条会话已被删除，不再列出。': '{n} more conversations were deleted and are no longer listed.',
+  '部分运行记录对应的会话已被删除，不再列出。':
+    'Some run conversations were deleted and are no longer listed.',
   '跑出来的会话与手动新建的一样。': 'Runs produce the same conversations as manual ones.',
   '每次触发都落在上面那个工作区。': 'Each run happens in the workspace above.',
   '（已删除的项目）': '(deleted project)',

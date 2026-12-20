@@ -1075,17 +1075,13 @@ const containerWorkspaceIdList = app.workspaces
    * 默认 shell 按**目标标签指向的会话**所属的工作区取（多标签 / 分屏下每个标签的工作区
    * 可能不同；新对话内容标签落到当前选中的工作区）。`targetKey` 为 `null`（没有可挂的标签）
    * 同样返回 `null`。
-   *
-   * `options.cwd` 给了 = 这条终端直接开在该目录（文件面板「在终端中打开」用），
-   * 仍照常解析工作区归属；面板现场自己的 `cwd` 保持工作区根目录不变。
    */
   const openTerminalTabOf = useCallback(
     (
       targetKey: string | null,
       shellId?: string | null,
       container?: { workspaceId: string; shell?: string },
-      agentId?: string,
-      options?: { cwd?: string }
+      agentId?: string
     ): string | null => {
       if (!targetKey) return null
       /*
@@ -1126,7 +1122,7 @@ const containerWorkspaceIdList = app.workspaces
         const tab: TerminalTab = {
           id,
           shellId: resolvedShell,
-          cwd: options?.cwd || resolved.cwd,
+          cwd: resolved.cwd,
           ...(agentId ? { agentId } : {}),
           ...(containerTarget
             ? {

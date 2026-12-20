@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   process.argv = originalArgv.slice(0, 2)
   vi.stubEnv('FIZZ_ANDROID_ABI', 'arm64-v8a')
+  vi.stubEnv('FIZZ_RUNTIME_RELEASE_TAG', 'v0.0.35')
   vi.mocked(spawnSync).mockReturnValue({ status: 0 } as ReturnType<typeof spawnSync>)
   vi.mocked(createReadStream).mockImplementation(() => Readable.from([compressed]) as ReturnType<typeof createReadStream>)
   vi.mocked(readFile).mockResolvedValue('{"version":"0.0.35"}')
@@ -42,17 +43,27 @@ describe('Android runtime bundle manifest', () => {
   it('keeps gzip archives under packaging-safe names with matching compressed checksums', async () => {
     await import('./build-runtime.mjs')
 
-    expect(writeFile).toHaveBeenCalledOnce()
-    const manifest = JSON.parse(String(vi.mocked(writeFile).mock.calls[0]![1]))
+    expect(writeFile).toHaveBeenCalledTimes(2)
+    const manifest = JSON.parse(String(vi.mocked(writeFile).mock.calls.find(([path]) => String(path).endsWith('/manifest.json'))![1]))
     for (const part of ['system', 'engine']) {
       expect(manifest[part]).toEqual({
         file: `${part}.tgz`,
         sha256: createHash('sha256').update(compressed).digest('hex'),
         bytes: compressed.length,
-        unpackedBytes: unpacked.length
+        unpackedBytes: unpacked.length,
+        downloadUrl: `https://github.com/bbuugg/fizz/releases/download/v0.0.35/fizz-runtime-arm64-v8a-${part}.tgz`
       })
       expect(createReadStream).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${part}\\.tgz$`)))
     }
+  })
+
+  it('can build only the APK launcher without exporting or hashing engine archives', async () => {
+    process.argv.push('--launcher-only')
+    await import('./build-runtime.mjs')
+    expect(spawnSync).toHaveBeenCalledWith('docker', expect.arrayContaining(['--target', 'launcher-bundle']), expect.anything())
+    expect(writeFile).toHaveBeenCalledOnce()
+    expect(String(vi.mocked(writeFile).mock.calls[0]![0])).toMatch(/launcher\.json$/)
+    expect(vi.mocked(createReadStream).mock.calls.every(([path]) => !String(path).endsWith('.tgz'))).toBe(true)
   })
 
   it('removes legacy archives before exporting into a reused output directory', async () => {

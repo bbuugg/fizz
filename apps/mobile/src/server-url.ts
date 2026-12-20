@@ -7,10 +7,9 @@
  *
  * - `main.tsx` 在 render / `hydrateConnection()` 之前读出来交给 `setServerBase()`，
  *   所以已登录用户下次启动仍然直接连上次那台服务器；
- * - `ConnectGate` 用同一个值预填输入框，改地址后重新登录即可（旧地址的 token 不再可用，
- *   服务端会回 401）。
+ * - `ConnectGate` 用同一个值预填输入框，改地址后优先复用该地址保存的身份，失效再登录。
  *
- * 与 `fizz.mobile.connection` 分开存：登录失败 / 还没登录时也要记住用户填过的地址，
+ * 与按地址隔离的连接记录分开存：登录失败 / 还没登录时也要记住用户填过的地址，
  * 否则每次重试都得重新敲一遍 IP。
  */
 import { normalizeServerBase } from '@fizz/agent-client/api'

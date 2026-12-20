@@ -11,15 +11,10 @@
  *
  * 划选正文 → 通用选区气泡（`SelectionBubbleLayer`）浮出「添加到会话 / 复制」；只有调用方
  * 给了 `onInsertSnippet`（会话里的文件标签）才出现「添加到会话」。
- *
- * 正文有两个以上标题时，右上角浮出「文档目录」按钮：渲染后扫描 `h1`–`h6` 补锚点 id，
- * 点目录项平滑滚到对应标题，并随滚动高亮当前章节。目录只作用于文件预览，不影响聊天正文。
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ListTree, MessageSquarePlus } from 'lucide-react'
+import { useRef } from 'react'
+import { MessageSquarePlus } from 'lucide-react'
 import { Streamdown } from 'streamdown'
-import { Button } from '@fizz/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { useStreamdownOptions } from '@fizz/agent-kit/shared/lib/streamdown'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -28,18 +23,6 @@ import {
   SelectionBubbleLayer,
   type SelectionBubbleAction
 } from '@fizz/agent-kit/shared/components/SelectionBubble'
-import { assignTocIds, type MarkdownTocItem } from '@fizz/agent-kit/features/files/markdown-toc'
-
-/** 找最近的纵向滚动容器（文件面板 / 预览弹窗的外壳） */
-function findScrollContainer(start: HTMLElement): HTMLElement | null {
-  let node = start.parentElement
-  while (node) {
-    const overflowY = getComputedStyle(node).overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll') return node
-    node = node.parentElement
-  }
-  return null
-}
 
 export function FileMarkdownPreview({
   markdown,
@@ -59,85 +42,6 @@ export function FileMarkdownPreview({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const onInsertSnippetRef = useRef(onInsertSnippet)
   onInsertSnippetRef.current = onInsertSnippet
-  const rawId = useId()
-  const tocPrefix = useMemo(
-    () => `md-toc-${rawId.replace(/[^a-zA-Z0-9_-]/g, '') || 'doc'}`,
-    [rawId]
-  )
-  const headingElsRef = useRef(new Map<string, HTMLElement>())
-  const [headings, setHeadings] = useState<MarkdownTocItem[]>([])
-  const [tocOpen, setTocOpen] = useState(false)
-  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
-
-  // 标题由 Streamdown 渲染，渲染后扫 DOM 收集（自动跳过代码块里的假标题）
-  useEffect(() => {
-    const root = rootRef.current
-    if (!root) return
-    const nodes = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
-    const texts = nodes.map((node) => node.textContent?.replace(/\s+/g, ' ').trim() ?? '')
-    const ids = assignTocIds(texts, tocPrefix)
-    const els = new Map<string, HTMLElement>()
-    const next: MarkdownTocItem[] = []
-    nodes.forEach((node, index) => {
-      const text = texts[index]
-      if (!text) return
-      const id = ids[index]
-      node.id = id
-      node.style.scrollMarginTop = '12px'
-      els.set(id, node)
-      next.push({ id, text, level: Number(node.tagName.slice(1)) })
-    })
-    headingElsRef.current = els
-    setHeadings(next)
-    setActiveHeadingId((prev) => (prev && els.has(prev) ? prev : next[0]?.id ?? null))
-  }, [markdown, tocPrefix])
-
-  // 滚动时高亮当前章节（取视口顶部之前的最后一个标题）
-  useEffect(() => {
-    if (headings.length === 0) return
-    const root = rootRef.current
-    if (!root) return
-    const scroller = findScrollContainer(root)
-    if (!scroller) return
-    let raf = 0
-    const update = (): void => {
-      raf = 0
-      const els = headingElsRef.current
-      const line = scroller.getBoundingClientRect().top + 32
-      let active: string | null = null
-      for (const item of headings) {
-        const el = els.get(item.id)
-        if (!el) continue
-        if (el.getBoundingClientRect().top <= line) active = item.id
-        else break
-      }
-      setActiveHeadingId(active ?? headings[0]?.id ?? null)
-    }
-    const schedule = (): void => {
-      if (raf) return
-      raf = requestAnimationFrame(update)
-    }
-    update()
-    scroller.addEventListener('scroll', schedule, { passive: true })
-    window.addEventListener('resize', schedule)
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      scroller.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
-    }
-  }, [headings])
-
-  const jumpToHeading = (id: string): void => {
-    const el = headingElsRef.current.get(id)
-    if (!el) return
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-    setActiveHeadingId(id)
-    setTocOpen(false)
-  }
-
-  const showToc = headings.length >= 2
-  const minLevel = headings.reduce((min, item) => Math.min(min, item.level), 6)
   const actions: SelectionBubbleAction<undefined>[] = [
     ...(onInsertSnippet && path
       ? [
@@ -158,59 +62,6 @@ export function FileMarkdownPreview({
   ]
   return (
     <div ref={rootRef} className={cn('px-4 py-3', className)}>
-      {showToc && (
-        <div className="pointer-events-none sticky top-0 z-20 -mx-4 -mt-3 mb-1 flex justify-end px-4 pt-2">
-          <Popover open={tocOpen} onOpenChange={setTocOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="floating"
-                size="xs"
-                className="pointer-events-auto h-7 gap-1 px-2 text-xs"
-                aria-label={t('文档目录')}
-              >
-                <ListTree className="size-3.5" />
-                {t('文档目录')}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              side="bottom"
-              align="end"
-              sideOffset={6}
-              collisionPadding={8}
-              className="w-64 gap-0 overflow-hidden rounded-xl p-0"
-              initialFocus={false}
-            >
-              <div className="no-scrollbar max-h-[min(420px,var(--available-height,420px))] overflow-y-auto overscroll-contain p-2">
-                <div className="px-2 pb-1.5 pt-1 text-xs font-medium text-muted-foreground">
-                  {t('文档目录')}
-                </div>
-                <nav aria-label={t('文档目录')} className="space-y-0.5">
-                  {headings.map((heading) => (
-                    <button
-                      key={heading.id}
-                      type="button"
-                      title={heading.text}
-                      onClick={() => jumpToHeading(heading.id)}
-                      style={{
-                        paddingLeft: `${8 + Math.max(0, heading.level - minLevel) * 12}px`
-                      }}
-                      className={cn(
-                        'flex w-full items-center rounded-md py-1 pr-2 text-left text-sm transition-colors',
-                        heading.id === activeHeadingId
-                          ? 'bg-foreground/5 font-medium text-foreground'
-                          : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-                      )}
-                    >
-                      <span className="truncate">{heading.text}</span>
-                    </button>
-                  ))}
-                </nav>
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
-      )}
       <Streamdown
         className="sd-md [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
         {...streamdownOptions}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 
 describe('Android runtime system packages', () => {
-  it('installs bubblewrap in the system image exported to the APK', () => {
+  it('installs bubblewrap in the downloadable system image', () => {
     // 归一化换行：Windows 检出是 CRLF，下面按 `\n` 切阶段会一个都匹配不到。
     const dockerfile = readFileSync(new URL('./Dockerfile', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
     const systemStage = dockerfile.split(/^FROM /m)

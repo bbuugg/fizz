@@ -29,6 +29,7 @@ import {
   useAgentStore,
   type AgentStore,
 } from "@fizz/agent-kit/shared/lib/stores/agent-store";
+import { resumeConversationSlices } from "@fizz/agent-kit/shared/lib/stores/slices/conversation/internals/resume";
 import {
   NO_CONFIRMS,
   NO_FOLLOWUPS,
@@ -955,12 +956,7 @@ export function useAgentApp(): AgentApp {
    */
   useEffect(() => {
     const resumeDropped = () => {
-      const store = useAgentStore.getState();
-      for (const [id, slice] of Object.entries(store.slices)) {
-        if (slice.reconnectNotice) void store.reconnectRun(id);
-        // 手机息屏 / 电脑休眠期间那一轮跑完了：醒来时把它落盘的回复换回来（不换就得刷新）
-        else if (slice.droppedRound) void store.reconcileDroppedRun(id);
-      }
+      resumeConversationSlices(useAgentStore.getState);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") resumeDropped();

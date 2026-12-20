@@ -21,14 +21,22 @@
     "noEmit": true,
     "paths": {
       /*
-       * `@/*` 指向本工程的 `src/`：外壳快照已从手机版迁入 `src/app` 与 `src/ui`，
-       * 手机版内部 `@/app/...` 的写法在本工程里原样可用；`@/server-url` 也是本工程自己的。
+       * ⚠️ `@/*` 指向**手机版**的 `src/`，不是本 app 的。
+       *
+       * 本扩展的界面就是手机版那一套（`apps/mobile/src/app`，见 README 的「为什么是引用
+       * 手机版」）：`App` / `AppProvider` / `AppShell` / `PanelView` / `ConnectGate` 全都
+       * 直接复用，一行副本都不留。而手机版的内部 import 写的就是 `@/app/...`，所以这条
+       * 别名必须落在它那儿，扩展自己的源码用相对路径（`./host`、`./server-url`）。
+       *
+       * `@/server-url` 是例外：那一个文件换成本 app 自己的（见 `src/server-url.ts` 的
+       * 说明），TS 的 `paths` 取最长前缀匹配，所以这一条写在 `@/*` 前面/后面都能命中。
        */
-      "@/*": ["./src/*"],
+      "@/server-url": ["./src/server-url.ts"],
+      "@/*": ["../mobile/src/*"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
       "@fizz/agent-kit": ["../../packages/agent-kit/src/index.ts"],
-      "@fizz/ui/*": ["./src/ui/*"],
-      "@fizz/ui": ["./src/ui/index.ts"],
+      "@fizz/ui/*": ["../mobile/src/ui/*"],
+      "@fizz/ui": ["../mobile/src/ui/index.ts"],
       "@fizz/agent-client/*": ["../../packages/agent-client/src/*"],
       "@fizz/agent-client": ["../../packages/agent-client/src/index.ts"],
       "@fizz/contracts/types": ["../../packages/contracts/src/types.ts"],

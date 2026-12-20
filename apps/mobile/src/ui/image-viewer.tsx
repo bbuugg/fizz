@@ -368,7 +368,7 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }
           // 容器自身**不做 opacity 动画**：它是玻璃工具条的祖先，透明祖先会变成
           // backdrop root（见文件头），磨砂整段失效。淡入淡出交给下面那层黑底。
           style={{ touchAction: 'none', overscrollBehavior: 'none' }}
-          className="fixed inset-0 z-[100] flex items-center justify-center"
+          className="fixed inset-0 z-[220] flex items-center justify-center"
         >
           {/* 黑底单独一层：只有它淡入淡出，玻璃工具条的祖先链始终保持不透明 */}
           <motion.div
@@ -416,7 +416,7 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }
               </ContextMenuTrigger>
               {/* 右键菜单：复制图片本体 / 下载 / 关闭。复制走 `navigator.clipboard.write`，
                   桌面端（Electron）就是系统剪贴板里的图像，可以直接粘进聊天框或文档。 */}
-              <ContextMenuContent className="w-44" positionerClassName="z-[110]">
+              <ContextMenuContent className="w-44" positionerClassName="z-[230]">
                 {onCopy && (
                   <ContextMenuItem disabled={copying} onClick={copyImage}>
                     <Copy className="size-3.5" />

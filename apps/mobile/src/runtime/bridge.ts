@@ -19,7 +19,7 @@ interface RuntimePlugin {
   addListener(event: 'status', callback: (status: RuntimeStatus) => void): Promise<PluginListenerHandle>
 }
 
-// 原生 APK 必须有本机引擎；插件注册异常时显示启动错误，不能悄悄退回远程登录。
+// 原生 APK 可选本机引擎；浏览器 hosted 只提供远程连接。
 export const hasLocalRuntime = Capacitor.isNativePlatform()
 export const nativeRuntime = registerPlugin<RuntimePlugin>('FizzRuntime')
 

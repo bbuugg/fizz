@@ -43,3 +43,8 @@ COPY --from=system-archive /out/system.tgz /assets/fizz-runtime/system.tgz
 COPY --from=engine-archive /out/engine.tgz /assets/fizz-runtime/engine.tgz
 COPY --from=launcher /build/jniLibs/ /jniLibs/
 COPY --from=launcher /build/notices/ /assets/fizz-runtime/notices/
+
+# 只构建 APK 时不生成 Linux / Node / Fizz 大包；这里只导出必要的 Android 启动器。
+FROM scratch AS launcher-bundle
+COPY --from=launcher /build/jniLibs/ /jniLibs/
+COPY --from=launcher /build/notices/ /assets/fizz-runtime/notices/

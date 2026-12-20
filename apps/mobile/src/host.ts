@@ -15,11 +15,14 @@
  * 4. 不注册 Service Worker（见 `app/client-root.tsx`）。
  */
 import type { AiPermissionMode } from '@fizz/contracts/agent-api'
-import { normalizeServerBase, type Connection } from '@fizz/agent-client/api'
+import type { Connection } from '@fizz/agent-client/api'
 import { getServerBaseOverride, type AgentHost } from '@fizz/agent-client/host'
 import { isNativeShell } from '@fizz/agent-kit/shared/lib/native-notify'
 import { mobileAppUpdate } from '@/update/mobile-update'
 import { getLocalRuntimeConnection, hasLocalRuntime, setLocalRuntimeConnection } from './runtime/bridge'
+import { loadMobileRuntimeMode } from './runtime/mode'
+import { loadRemoteConnection, saveRemoteConnection } from './runtime/remote-connection'
+import { loadServerUrl } from './server-url'
 
 /**
  * 语音输入能力：`SpeechRecognition` 构造器存在、且页面处于安全上下文时才算有。
@@ -40,8 +43,6 @@ function detectVoiceInput(): boolean {
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition)
 }
 
-/** 连接信息（token 与桌面端的「密钥」同级敏感，别塞进 URL） */
-const CONNECTION_KEY = 'fizz.mobile.connection'
 const THEME_KEY = 'fizz.mobile.theme'
 /** 命令执行权限：存本地，默认 confirm —— 手机上更不该默认裸跑命令 */
 const PERMISSION_KEY = 'fizz.mobile.permissionMode'
@@ -54,37 +55,23 @@ const ACTIVE_WORKSPACE_KEY = 'fizz.mobile.activeWorkspaceId'
 const ACTIVE_CONVERSATION_KEY = 'fizz.mobile.activeConversationId'
 /** 终端字号：缺省 14，非数字 / 没存过都回落 14 */
 const TERMINAL_FONT_KEY = 'fizz.mobile.terminalFontSize'
+// 模式切换会重新加载客户端；旧页面收尾期间仍只能操作旧环境，不能随新持久化值切换身份写入目标。
+const runtimeMode = loadMobileRuntimeMode(hasLocalRuntime)
 
 function loadConnection(): Connection | null {
-  if (hasLocalRuntime) return getLocalRuntimeConnection()
-  try {
-    const raw = localStorage.getItem(CONNECTION_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<Connection>
-    if (typeof parsed.token !== 'string' || !parsed.token) return null
-    /*
-     * 服务端地址**以 `setServerBase()` 的覆盖为准**（`main.tsx` 从本地保存的
-     * `fizz.mobile.serverUrl` 注入），连接记录里存下来的只是兜底。
-     *
-     * 顺序不能反：用户在登录页换了服务端地址后，老 token / 老地址还躺在 localStorage 里，
-     * 若先信连接记录，登录页改完地址仍会打旧服务器 —— 表现是「改了没生效」。
-     */
-    const serverBase = getServerBaseOverride() ?? normalizeServerBase(parsed.serverBase)
-    return { token: parsed.token, ...(serverBase ? { serverBase } : {}) }
-  } catch {
-    return null
-  }
+  if (runtimeMode === 'local') return getLocalRuntimeConnection()
+  if (hasLocalRuntime && runtimeMode === null) return null
+  return loadRemoteConnection(getServerBaseOverride() ?? loadServerUrl())
 }
 
 export const mobileHost: AgentHost = {
   loadConnection,
   saveConnection: (connection) => {
-    if (hasLocalRuntime) {
+    if (runtimeMode === 'local') {
       setLocalRuntimeConnection(connection)
       return
     }
-    if (!connection) localStorage.removeItem(CONNECTION_KEY)
-    else localStorage.setItem(CONNECTION_KEY, JSON.stringify(connection))
+    saveRemoteConnection(connection, getServerBaseOverride() ?? loadServerUrl())
   },
   fetch: globalThis.fetch,
   /*
@@ -146,8 +133,12 @@ export const mobileHost: AgentHost = {
    * （`@fizz/agent-kit` 的 `shared/lib/native-notify.ts`，靠原生桥注入的 `window.Capacitor`
    * 自己识别，不需要宿主表态）。Web Notification API 在安卓 WebView 里根本不存在。
    */
-  showConnectionGate: !hasLocalRuntime,
-  canDisconnect: !hasLocalRuntime,
+  get showConnectionGate() {
+    return runtimeMode !== 'local'
+  },
+  get canDisconnect() {
+    return runtimeMode !== 'local'
+  },
   title: 'Fizz',
   /*
    * `platform` 只有 web / desktop 两档，壳按 **web** 报：
@@ -160,7 +151,7 @@ export const mobileHost: AgentHost = {
     nativeTitleBar: false,
     /** 运行时探测：APK 的 WebView 探出来是 false，手机浏览器里的 hosted `/m/` 是 true */
     voice: detectVoiceInput(),
-    localServer: hasLocalRuntime,
+    localServer: runtimeMode === 'local',
     localMediaFetch: false,
     webview: false
   },

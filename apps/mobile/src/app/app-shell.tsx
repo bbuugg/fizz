@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * 应用外壳：侧栏抽屉 + 手机顶栏 + 主区域 + 全局弹窗（设置 / 命令面板 / 快捷功能管理 / 三个「新建」）。
+ * 应用外壳：首页（会话列表）/ 会话内容页 / 设置页 + 底部悬浮胶囊导航 + 全局弹窗。
  *
- * 本工程是**手机壳**（`apps/mobile`），这里按手机形态**写死**，不跟随窗口宽度：
- * 顶栏恒为 `MobileAppBar`、侧栏恒为覆盖抽屉（设置入口在抽屉左下角）。共享组件
- * (`packages/agent-kit`) 自己的形态判断不归这里管 —— 在真机上
+ * 本工程是**手机壳**（`apps/mobile`），这里按手机形态**写死**，不跟随窗口宽度。
+ * 首页顶栏做项目筛选，底部胶囊切「首页 / 设置」；会话内容页用 `MobileAppBar`
+ * 返回首页。共享组件 (`packages/agent-kit`) 自己的形态判断不归这里管 —— 在真机上
  * 它们同样落在手机分支。
  *
  * 只做**界面外壳**，不含数据层 —— 那些在 `useAppContext()` 里。主区域渲染
@@ -16,10 +16,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { getAgentHost } from "@fizz/agent-client/host";
 import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
-import {
-  setMobileSidebarOpen,
-  useMobileSidebarOpen,
-} from "@fizz/agent-kit/shared/lib/mobile-sidebar";
 import { useNotifyWatcher } from "@fizz/agent-kit/shared/hooks/use-notify-watcher";
 import { ensureNativeNotifyReady } from "@fizz/agent-kit/shared/lib/notify";
 import { useScreenAwake } from "@fizz/agent-kit/shared/hooks/use-screen-awake";
@@ -33,10 +29,16 @@ import {
   useShortcuts,
   type AgentShortcutAction,
 } from "@fizz/agent-kit/shared/lib/shortcuts";
-import { Sidebar } from "@/app/layout/Sidebar";
+import { MobileConversationList } from "@/app/layout/MobileConversationList";
+import { useMobileFilterGestures } from "@/app/layout/use-mobile-filter-gestures";
 import { useAndroidBackHandler } from "@/app/android-back";
-import { useSidebarSwipe } from "@/app/use-sidebar-swipe";
+import { MobilePageStack } from "@/app/layout/MobilePageStack";
+import { SwipeBackLayer } from "@/app/layout/SwipeBackLayer";
+import { MobileTabPager } from "@/app/layout/MobileTabPager";
 import { MobileAppBar } from "@/app/layout/MobileAppBar";
+import { MobileHomeBar } from "@/app/layout/MobileHomeBar";
+import { MobileBottomNav } from "@/app/layout/MobileBottomNav";
+import { setMobileScreen, useMobileScreen } from "@/app/mobile-screen";
 import {
   openHostTab,
   openLocalTerminalTab,
@@ -48,11 +50,16 @@ import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversati
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import {
+  requestCommandPalette,
   setCommandPaletteOpener,
   type CommandPaletteEntry,
 } from "@fizz/agent-kit/shared/lib/command-palette";
-import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
+import {
+  ADD_REMOTE_ACTION,
+  useWorkspaceAddActions,
+} from "@fizz/agent-kit/features/chat/workspace-add-actions";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
+import { MobileTriggersPage } from "@/app/layout/MobileTriggersPage";
 import { QuickActionsDialog } from "@fizz/agent-kit/features/projects/QuickActionsDialog";
 import { SettingsPage } from "@/app/SettingsPage";
 import { TooltipProvider } from "@fizz/ui/tooltip";
@@ -193,6 +200,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       app.selectWorkspace(workspaceId, false);
       app.openConversation(null);
       openNewConversationTab();
+      setMobileScreen("content");
     },
     [app],
   );
@@ -213,22 +221,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsReturnRef = useRef<{ screen: 'home' | 'content'; triggers: boolean } | null>(null);
+  const [triggersOpen, setTriggersOpen] = useState(false);
+  /** 设置页里是否打开了二级 / 多级页面：打开时页签左右滑切换让路给返回上级 */
+  const [settingsDetailOpen, setSettingsDetailOpen] = useState(false);
+  /** 定时任务详情页是否打开：打开时页签左右滑切换让路给右滑返回 */
+  const [triggersDetailOpen, setTriggersDetailOpen] = useState(false);
+  /** 首页里的「已归档」二级列表：隐藏首页顶栏与底部胶囊导航，只留左上角返回 */
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [homeProjectFilter, setHomeProjectFilter] = useState<string | null>(null);
+  const [projectBarOpen, setProjectBarOpen] = useState(false);
+  /** 首页手势范围（含顶栏 + 会话列表）与列表滚动容器：到顶下拉展开筛选、展开时上滑收起 */
+  const homeFilterScopeRef = useRef<HTMLDivElement>(null);
+  const homeListScrollRef = useRef<HTMLDivElement>(null);
+  useMobileFilterGestures({
+    open: projectBarOpen,
+    onOpenChange: setProjectBarOpen,
+    targetRef: homeFilterScopeRef,
+    scrollRef: homeListScrollRef,
+  });
+  const mobileScreen = useMobileScreen();
+  const contentActive = mobileScreen === "content";
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteEntry, setPaletteEntry] = useState<CommandPaletteEntry>("root");
   const [paletteSession, setPaletteSession] = useState(0);
 
+  // 首页「添加项目」与命令面板里的「新建工作区」共用同一套四条入口，但落点不同：
+  // 首页添加后只把筛选切到新项目并留在列表；命令面板仍进入新项目的草稿页。
+  const homeWorkspaceAdd = useWorkspaceAddActions(app, (ws) => {
+    setHomeProjectFilter(ws.id);
+    setProjectBarOpen(false);
+  });
+
   /**
-   * 打开命令面板：先收抽屉，再开面板。
-   *
-   * 抽屉是覆盖层（z-40）、面板是 dialog（z-50）：不收抽屉的话，面板会浮在半开的列表
-   * 上面、背后还压着一层遮罩，看着像卡住。
-   *
-   * 命令面板由快捷键与共享的 `requestCommandPalette()`（工作区下拉的「新建工作区」）
-   * 触发；手机版没有常驻按钮入口（用户要求）。抽屉开着时多收一次也没有副作用。
+   * 打开命令面板。命令面板由快捷键与共享的 `requestCommandPalette()`
+   * （工作区下拉的「新建工作区」）触发；手机版没有常驻按钮入口（用户要求）。
    */
   const openCommandPalette = useCallback((entry: CommandPaletteEntry = "root") => {
     if (paletteOpen) return;
-    setMobileSidebarOpen(false);
     setPaletteEntry(entry);
     setPaletteSession((session) => session + 1);
     setPaletteOpen(true);
@@ -243,13 +273,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => setCommandPaletteOpener(null);
   }, []);
 
-  /*
-   * 任意位置右滑开抽屉、抽屉开着时左滑收起（判定见 use-sidebar-swipe.ts）。
-   * 设置页是整屏 fixed、盖在抽屉之上：它开着时手势不接管，否则关掉设置页会发现
-   * 抽屉已经在底下开好了。弹层（命令面板 / 底部抽屉）由 hook 自己按 role 拦。
-   */
-  useSidebarSwipe(!settingsOpen);
-
   // ---- 可配置快捷键：配置在共享存储里（设置页写、这里分发），分发监听也在这里 ----
   const shortcuts = useShortcuts();
   /** 设置页录制中：全局分发要让路，否则组合键既被录进去又执行一遍 */
@@ -261,26 +284,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   /** 语音输入快捷键（按住说话）当前是否可用 —— desktop 宿主缺语音服务，收掉（见下面 onKey） */
   const voiceShortcutAvailable = getAgentHost().capabilities.voice;
 
-  /** 侧栏抽屉开合：手机版侧栏**恒为覆盖抽屉**，开合状态在 Provider（对话工具条的汉堡键也读写它） */
-  const mobileSidebarOpen = useMobileSidebarOpen();
-  // 前台 App 不等于正文可见：侧栏把正文推走，设置 / 命令面板盖住正文时不清未读。
+  // 前台 App 不等于正文可见：首页列表、设置页或命令面板盖住正文时不清未读。
   // 通知仍覆盖整个应用，只有已读确认受此条件约束；手机面板只显示焦点组。
   useNotifyWatcher({
-    contentVisible: !mobileSidebarOpen && !settingsOpen && !paletteOpen,
+    // 会话页现在是盖在整个胶囊分页器之上的全局层：它在最上面就说明正文可见，
+    // 与底下停在哪个页签无关。
+    contentVisible: mobileScreen === "content" && !paletteOpen,
     singlePane: true,
   });
 
   /**
-   * 安卓返回（见 `android-back.ts`）：抽屉开着时先收抽屉，别直接回桌面。
-   *
-   * 排在这里而不是 `SettingsPage` 里：设置页自己注册的那条**后注册**（它后挂载），
-   * 按处理器栈「后进的先问」自然压在抽屉之上 —— 先退设置页，再轮到抽屉。
+   * 安卓返回（见 `android-back.ts`）：会话内容页先回首页，首页项目筛选展开时先收筛选条。
+   * 设置页自己注册的处理器后挂载，按「后进的先问」压在它之上。
    */
   useAndroidBackHandler(() => {
-    if (!mobileSidebarOpen) return false;
-    setMobileSidebarOpen(false);
-    return true;
+    // 会话页盖在所有页签之上，返回先关它，自然露出进来之前所在的页签 / 嵌套页。
+    if (mobileScreen === "content") {
+      setMobileScreen("home");
+      return true;
+    }
+    if (settingsOpen) return false;
+    if (archiveOpen) {
+      setArchiveOpen(false);
+      return true;
+    }
+    if (triggersOpen) {
+      if (triggersDetailOpen) return false;
+      setTriggersOpen(false);
+      return true;
+    }
+    if (projectBarOpen) {
+      setProjectBarOpen(false);
+      return true;
+    }
+    return false;
   });
+
   /*
    * ⚠️ 这里**刻意不装** `useKeyboardInset()`（web / desktop 那两棵外壳装着）。
    *
@@ -308,7 +347,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const openSettings = (): void => {
     // 清掉「指定分组」的请求：普通入口（侧栏菜单 / 快捷键）落回「通用」
     clearSettingsTab();
+    setTriggersOpen(false);
     setSettingsOpen(true);
+    // 会话页是全局最上层，进设置时先关掉它，否则设置页会被盖在下面。
+    setMobileScreen("home");
   };
 
   /** 关闭设置：顺手清掉「指定分组」请求，下次从普通入口打开落回「通用」 */
@@ -330,8 +372,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   /** 模型选择下拉的设置入口请求到了某个分组：开弹窗，initialTab 随 props 透传下去 */
   useEffect(() => {
-    if (settingsTab) setSettingsOpen(true);
+    if (settingsTab) {
+      // Keep the view that requested a specific settings group (model picker, scheduled task, etc.)
+      // so the settings detail's generic swipe-back can return directly to that context.
+      settingsReturnRef.current = { screen: mobileScreen, triggers: triggersOpen };
+      setTriggersOpen(false);
+      setSettingsOpen(true);
+      setMobileScreen("home");
+    }
+    // `mobileScreen` and `triggersOpen` are intentionally captured on the settingsTab request;
+    // including them would recapture the already-open settings page on the next render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsTab]);
+
+  const returnFromSettingsToPreviousView = (): void => {
+    const previous = settingsReturnRef.current;
+    if (!previous) return;
+    settingsReturnRef.current = null;
+    closeSettings();
+    setTriggersOpen(previous.triggers);
+    setMobileScreen(previous.screen);
+  };
 
   const runShortcutAction = (action: AgentShortcutAction): void => {
     switch (action) {
@@ -343,20 +404,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         openSettings();
         break;
       case "toggle-sidebar-alt":
-        setMobileSidebarOpen(!mobileSidebarOpen);
+        setMobileScreen(mobileScreen === "home" ? "content" : "home");
         break;
       case "toggle-terminal":
         // 与顶栏终端主按钮同一套语义：正看着某条终端就收起面板，否则回到最后一条 / 新开一条
-        if (canTerminal) toggleTerminalPanel();
-        else toast.error("终端不可用：请先在左侧选中有目录的工作区");
+        if (canTerminal) {
+          toggleTerminalPanel();
+          setMobileScreen("content");
+        } else toast.error("终端不可用：请先在左侧选中有目录的工作区");
         break;
       case "toggle-files":
-        if (hasDirectory) toggleSideTab("files");
-        else toast.error("文件面板不可用：请先选中有目录的工作区");
+        if (hasDirectory) {
+          toggleSideTab("files");
+          setMobileScreen("content");
+        } else toast.error("文件面板不可用：请先选中有目录的工作区");
         break;
       case "toggle-git":
-        if (hasDirectory) toggleSideTab("git");
-        else toast.error("源代码管理不可用：请先选中有目录的工作区");
+        if (hasDirectory) {
+          toggleSideTab("git");
+          setMobileScreen("content");
+        } else toast.error("源代码管理不可用：请先选中有目录的工作区");
         break;
       case "toggle-theme":
         toggleTheme();
@@ -511,23 +578,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       */}
         <DndProvider backend={HTML5Backend} context={DND_CONTEXT}>
           {/*
-        **画布只在 `main` 上画一次**（`bg-background`）：外壳根保持透明，顶栏自己画
-        一层（并补顶部系统栏安全区），这样带背景图 / 视频时媒体能透出来，不会出现
-        「根 + 顶栏 + 正文各叠一层、层层几乎不透」。底部安全区由 `main` 的
-        `padding-bottom` 让出（没有底部导航条了）。
+        **画布只在内容页 `main` 上画一次**（`bg-background`）：首页 / 设置页各自铺底，
+        顶栏自己画一层（并补顶部系统栏安全区），这样带背景图 / 视频时媒体能透出来，
+        不会出现「根 + 顶栏 + 正文各叠一层、层层几乎不透」。
       */}
           {/* 高度链：`html/body/#root { height: 100% }`（见 src/index.css），整条由 CSS 决定 ——
             键盘弹起时原生把布局视口一起缩，`100%` 跟着缩，输入框自然留在键盘上方。
             这里**没有** JS 写 `--app-height` 的那一步（为什么，见上面 `useKeyboardInset` 的注释）。 */}
           {/*
-        外层竖向两段：**顶栏**（`MobileAppBar`）在上，**工作行**（侧栏抽屉 / 主区）
-        居中。手机版没有底部导航条，设置入口在抽屉左下角（见 `layout/Sidebar.tsx`）。
+        外层只剩一层工作区：首页（顶栏 + 会话列表）/ 内容页（顶栏 + 主区）/ 设置页
+        叠在同一格里，底部胶囊导航浮在工作区底缘。
       */}
           {/*
-        系统栏安全区**由顶栏 / 主区自己补**：顶部是 `MobileAppBar` 的 padding-top，
-        底部是 `main` 的 padding-bottom。两处各自画 `bg-background`，安全区与栏体 /
-        画布同色、不会露出跟主题对不上的原生色带；外壳根不再垫底色、也不再带
-        padding，否则会多叠一层、把媒体背景盖掉。
+        系统栏安全区**由各页顶栏 / 主区自己补**：顶部是 `MobileHomeBar` / `MobileAppBar` /
+        `SettingsPage` 的 padding-top，底部是 `main` 的 padding-bottom 或底部导航留白。
+        两处各自画 `bg-background`，安全区与栏体 / 画布同色、不会露出跟主题对不上的
+        原生色带；外壳根不再垫底色、也不再带 padding，否则会多叠一层、把媒体背景盖掉。
 
         这几个变量由 Capacitor 8 的 `SystemBars` 插件注入到 `<html>` 上
         （`android.insetsHandling` 默认 `css`，见 `capacitor.config.ts` 那段注释）；
@@ -536,84 +602,224 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ⚠️ 别改成 `env(safe-area-inset-*)`：安卓 WebView 的 `env()` 只报屏幕刘海，
         不报系统栏（返回 0），写了等于没写。
       */}
-          <div
-            className="flex h-full flex-col overflow-hidden text-foreground"
-            // 抽屉开关的**唯一**状态源（CSS 只读它）：`styles.css` 的
-            // `[data-mobile-sidebar-open] [data-mobile-push]` 把顶栏 / 正文
-            // 一起右移一个 `--mobile-sidebar-width`。挂在外壳根上而不是 `main` 上，
-            // 是因为要推的是**整块内容区**，不只正文。
-            data-mobile-sidebar-open={mobileSidebarOpen ? "" : undefined}
-          >
-            {/*
-          顶栏：**只有这一条** `h-11`（见 `MobileAppBar`）。会话标题并进这条、
-          紧挨菜单按钮；工具按钮不在这条栏里，它们浮在正文的消息面板上。
-          本工程是**单标签**（`main.tsx` 调 `setSingleTabMode`）：既没有标签条，也没有标签列表。
-        */}
-            <MobileAppBar />
+          <div className="flex h-full flex-col overflow-hidden text-foreground">
             {/*
               应用内更新提示：只在「有新版本待下载 / 已下载待安装」时弹一条常驻 toast。
               手机上宿主同样实现了 `appUpdate`（hosted `/m/` 没有，组件自己空转），
               与桌面共用这一份，文案里的「安装器」由组件按原生壳切换。
             */}
             <AppUpdateNotifier />
-            {/* 工作行：`min-h-0 flex-1` 才让里面的侧栏 / 主区各自滚动，不被内容撑高 */}
-            <div className="flex min-h-0 flex-1">
+            {/*
+              工作区三层叠放：首页（会话列表）/ 会话内容页 / 设置页。三层都常挂载，
+              内容页离屏用 translate 保留挂载，终端的 xterm / 未保存内容不会因切页丢失。
+              底部胶囊导航浮在这块工作区最下面。
+            */}
+            <div className="relative min-h-0 flex-1 overflow-hidden">
               {/*
-          ⚠️ 这里**没有活动栏**（见 `app/activities.tsx` 的文件头）：侧栏固定是会话列表。
-          外壳里也不再有「侧栏占位宽度 / 折叠动画 / 右缘拖拽条」—— 那些是桌面外壳的东西；
-          手机版侧栏仍是 `ActivitySidebar` 的 mobile 抽屉（不占工作行宽度），但打开时
-          **整块内容区**（顶栏 / 正文）被 `translate` 顶到右边，看起来像「推挤」。
-
-          想加回功能区？先把 `activities.tsx` 的注册表恢复成多项，再在这里挂回
-          `ActivityBar`（web 那份还在 `packages/agent-kit/src/shell/layout/ActivityBar.tsx` 可参考），
-          同时把 `layout/Sidebar.tsx` 的固定渲染改回按 `useActiveActivity()` 分发、
-          并删掉 `src/styles.css` 里 `--sidebar-mobile-inset: 0px` 那条覆盖（恢复竖条让位）。
-          三处是一套，缺一处就会出现「抽屉左边空 40px」或「图标切了但侧栏不变」。
-        */}
-              <Sidebar
-                onOpenChatView={() => {
-                  // 项目行点击 / 新项目是**显式**开始新对话：开新对话内容标签并切视图。
-                  // ⚠️ 零标签时会话功能自己也会补一张新对话内容标签（见 ConversationPanelLifecycle），
-                  // 这里仍要显式打开新对话才切得过去（单标签模式下它是「替换」）。
-                  openNewConversationTab();
-                }}
-                onWorkspaceCreated={startDraftConversation}
-                onOpenSettings={openSettings}
-              />
-              {/*
-          工作区「浮岛」：手机形态**一点内边距都不给** —— 内容直接铺满整屏，
-          不再画「浮在桌面窗口里的画布」。
-
-          抽屉打开时顶栏 / 正文整体右移一个侧栏宽度（规则在 `styles.css` 的
-          `[data-mobile-sidebar-open] [data-mobile-push]`，与侧栏宽度共用
-          `--mobile-sidebar-width`）：这就是 App 那种「推挤」，而不是原地盖一层。
-          两块都带 `data-mobile-push`，根上那一份属性是唯一开关（见上面的注释）。
-          `transition-transform` 必须留着：Tailwind v4 会把它展开成
-          `transform, translate, scale, rotate`，正好覆盖 `translate` 属性。
-        */}
-              <main
-                data-mobile-push=""
-                className="relative flex min-w-0 flex-1 flex-col bg-background transition-transform duration-200"
-                // 底部手势条安全区由画布自己让：没有底部导航条了，这里补上原来那条的
-                // padding-bottom，内容不会压在系统手势条下面。
-                style={{ paddingBottom: "var(--safe-area-inset-bottom, 0px)" }}
+                首页 / 设置 = 底部胶囊导航的两页，横向 swiper 跟手滑动切换；
+                会话内容页挂在首页页内（从右侧滑入 / 滑回右侧露出首页），常挂载不丢 xterm。
+              */}
+              <div
+                className="absolute inset-0"
+                aria-hidden={contentActive || undefined}
+                inert={contentActive || undefined}
               >
-                {children}
-              </main>
+                <MobileTabPager
+                  value={settingsOpen ? "settings" : triggersOpen ? "triggers" : "home"}
+                  onChange={(tab) => {
+                    if (tab === "settings") {
+                      if (!settingsOpen) openSettings();
+                      return;
+                    }
+                    if (tab === "triggers") {
+                      if (!triggersOpen) {
+                        if (settingsOpen) closeSettings();
+                        setTriggersOpen(true);
+                      }
+                      return;
+                    }
+                    if (settingsOpen) closeSettings();
+                    setTriggersOpen(false);
+                    setMobileScreen("home");
+                    setProjectBarOpen(false);
+                  }}
+                  enabled={
+                    !paletteOpen &&
+                    !contentActive &&
+                    (settingsOpen
+                      ? !settingsDetailOpen
+                      : triggersOpen
+                        ? !triggersDetailOpen
+                        : !archiveOpen)
+                  }
+                  pages={[
+                    {
+                      key: "home",
+                      content: (
+                        <MobilePageStack
+                          base={
+                            <div
+                              ref={homeFilterScopeRef}
+                              className="flex min-h-0 w-full flex-1 flex-col"
+                            >
+                              <MobileHomeBar
+                                projectFilter={homeProjectFilter}
+                                onProjectFilterChange={setHomeProjectFilter}
+                                filterOpen={projectBarOpen}
+                                onFilterOpenChange={setProjectBarOpen}
+                                onNewConversation={() => {
+                                  const filterWorkspace =
+                                    homeProjectFilter &&
+                                    app.workspaces.some((w) => w.id === homeProjectFilter)
+                                      ? homeProjectFilter
+                                      : null;
+                                  startDraftConversation(filterWorkspace);
+                                }}
+                                addActions={homeWorkspaceAdd.actions}
+                                onAddAction={(value) => {
+                                  if (value === ADD_REMOTE_ACTION) {
+                                    requestCommandPalette("new-workspace");
+                                    return;
+                                  }
+                                  homeWorkspaceAdd.onAction(value);
+                                }}
+                              />
+                              <MobileConversationList
+                                scrollRef={homeListScrollRef}
+                                projectFilter={homeProjectFilter}
+                                onProjectFilterChange={setHomeProjectFilter}
+                                onOpenChatView={() => {
+                                  // 项目行 / 新项目是显式开始新对话：开新对话内容标签并切到内容屏。
+                                  openNewConversationTab();
+                                  setMobileScreen("content");
+                                }}
+                                onWorkspaceCreated={startDraftConversation}
+                                onOpenArchive={() => setArchiveOpen(true)}
+                              />
+                            </div>
+                          }
+                          pages={[
+                            {
+                              // 归档列表：常驻挂载（保留滚动位置），关闭时滑出屏外；
+                              // 从里面打开会话再返回会落回已归档列表。
+                              key: "archive",
+                              open: archiveOpen,
+                              onBack: () => setArchiveOpen(false),
+                              layerClassName: "bg-background",
+                              content: (
+                                <MobileConversationList
+                                  variant="archived"
+                                  projectFilter={homeProjectFilter}
+                                  onProjectFilterChange={setHomeProjectFilter}
+                                  onOpenChatView={() => {
+                                    openNewConversationTab();
+                                    setMobileScreen("content");
+                                  }}
+                                  onWorkspaceCreated={startDraftConversation}
+                                  onBack={() => setArchiveOpen(false)}
+                                />
+                              )
+                            }
+                          ]}
+                          onPop={() => {
+                            if (archiveOpen) setArchiveOpen(false);
+                          }}
+                          active={
+                            !settingsOpen &&
+                            !triggersOpen &&
+                            !paletteOpen &&
+                            !contentActive
+                          }
+                        />
+                      )
+                    },
+                    {
+                      key: "triggers",
+                      content: (
+                        <MobileTriggersPage
+                          active={triggersOpen}
+                          covered={contentActive}
+                          onDetailActiveChange={setTriggersDetailOpen}
+                          onOpenConversation={(conversationId, workspaceId) => {
+                            openConversation(conversationId, workspaceId);
+                          }}
+                        />
+                      )
+                    },
+                    {
+                      key: "settings",
+                      content: (
+                        <SettingsPage
+                          embedded
+                          active={settingsOpen}
+                          covered={contentActive}
+                          onDetailActiveChange={setSettingsDetailOpen}
+                          app={app}
+                          shortcuts={shortcuts}
+                          onSaveShortcuts={(next) => setShortcuts(next)}
+                          onShortcutRecordingChange={handleShortcutRecordingChange}
+                          initialTab={settingsTab ?? undefined}
+                          onClose={closeSettings}
+                          onReturnToPreviousView={
+                            settingsReturnRef.current ? returnFromSettingsToPreviousView : undefined
+                          }
+                        />
+                      )
+                    }
+                  ]}
+                />
+              </div>
+
+              {/*
+                会话内容页挂在分页器**外面**、所有页签之上：从首页 / 归档 / 定时任务 /
+                设置任一入口打开会话，返回时都直接露出进来之前那一层（含嵌套详情页）。
+                常驻挂载不丢 xterm / 未保存内容；跟手右滑与顶部返回键都是收起这一层。
+              */}
+              <SwipeBackLayer
+                active={contentActive}
+                enabled={contentActive && !paletteOpen}
+                exitImmediately={
+                  settingsOpen && settingsReturnRef.current?.screen === 'content'
+                }
+                onBack={() => setMobileScreen("home")}
+                // 必须压过所有页签内部的嵌套页层（MobilePageStack 最高 z-90）
+                className="z-[100] bg-background"
+                scrimClassName="z-[95]"
+              >
+                <MobileAppBar onBack={() => setMobileScreen("home")} />
+                <main
+                  className="relative flex min-w-0 flex-1 flex-col bg-background"
+                  // 底部手势条安全区由画布自己让（内容屏不显示底部胶囊导航）。
+                  style={{ paddingBottom: "var(--safe-area-inset-bottom, 0px)" }}
+                >
+                  {children}
+                </main>
+              </SwipeBackLayer>
+
+              {/*
+                底部胶囊导航常驻在 z-40：首页 / 设置首页在它下面正常可见；
+                会话页、设置二级页、归档页都是 z-50 以上的整页层，直接把它盖住而不是隐藏它。
+              */}
+              <MobileBottomNav
+                active={settingsOpen ? "settings" : triggersOpen ? "triggers" : "home"}
+                onHome={() => {
+                  if (settingsOpen) closeSettings();
+                  setTriggersOpen(false);
+                  setMobileScreen("home");
+                  setProjectBarOpen(false);
+                }}
+                onSettings={() => {
+                  if (!settingsOpen) openSettings();
+                }}
+                onTriggers={() => {
+                  if (!triggersOpen) {
+                    if (settingsOpen) closeSettings();
+                    setTriggersOpen(true);
+                  }
+                }}
+              />
             </div>
 
-            {/* 设置：本工程恒为**独立整页**（`SettingsPage`，为什么不用弹窗见它的文件头）。
-            入口是抽屉左下角那一颗（手机版没有底部导航）。 */}
-            {settingsOpen && (
-              <SettingsPage
-                app={app}
-                shortcuts={shortcuts}
-                onSaveShortcuts={(next) => setShortcuts(next)}
-                onShortcutRecordingChange={handleShortcutRecordingChange}
-                initialTab={settingsTab ?? undefined}
-                onClose={closeSettings}
-              />
-            )}
             {/* 快捷功能管理弹窗（落在当前工作区的 .fizz/workspace.json；入口是顶栏 ⚡ 下拉最底部） */}
             <QuickActionsDialog
               workspaceId={app.activeWorkspaceId ?? ""}
@@ -645,7 +851,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               /*
                 根级「设置」组里那三条全局面板入口不画：手机壳只接了系统监控 / 文件管理，
                 没有日志面板 —— 点「应用日志」会落到 `PanelView` 的兜底终端。
-                系统监控在抽屉左下角有入口（`Sidebar`），不必在这条清单里再来一个。
+                系统监控在首页顶栏有入口（`MobileHomeBar`），不必在这条清单里再来一个。
               */
               globalPanels={false}
               workspaceAdd={workspaceAdd}
@@ -684,6 +890,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               挂在这里而不是面板里：选中一条时面板先关、弹窗再开，跟着面板走会被一起卸载。
             */}
             {workspaceAdd.dialogs}
+            {homeWorkspaceAdd.dialogs}
           </div>
         </DndProvider>
       </ConfirmProvider>

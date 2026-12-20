@@ -56,8 +56,6 @@ export interface FileBrowserProps {
   onOpenFile?: (entry: BrowserEntry) => void
   /** 右键「编辑」 */
   onEdit?: (entry: BrowserEntry) => void
-  /** 目录右键 / 空白处的「在终端中打开」：传该目录的绝对路径 */
-  onOpenInTerminal?: (dirPath: string) => void
   /** 新建临时文件：不先创建空文件，直接进编辑器，保存时再选位置和名字 */
   onNewDraft?: () => void
   /** 上传下拉里的额外项（本地：远程下载由组件自己加；这里给其它） */
@@ -85,7 +83,6 @@ export function FileBrowser({
   loadingText,
   onOpenFile,
   onEdit,
-  onOpenInTerminal,
   onNewDraft,
   uploadMenuExtra,
   placesMenuExtra,
@@ -129,11 +126,6 @@ export function FileBrowser({
       entry={entry}
       targets={targets}
       onOpen={entry.isDir ? () => void browser.navigateTo(entry.path) : undefined}
-      onOpenInTerminal={
-        entry.isDir && targets.length === 1 && onOpenInTerminal
-          ? () => onOpenInTerminal(entry.path)
-          : undefined
-      }
       onPreview={
         !entry.isDir && onOpenFile ? () => onOpenFile(entry) : undefined
       }
@@ -175,7 +167,6 @@ export function FileBrowser({
       showHidden={browser.showHidden}
       hasClipboard={!!browser.clipboard}
       clipboardCount={browser.clipboard?.paths.length ?? 0}
-      onOpenInTerminal={onOpenInTerminal ? () => onOpenInTerminal(browser.path) : undefined}
       onNewDraft={onNewDraft}
       onNewDir={source.mkdir ? () => setNameDialog({ kind: 'new-dir' }) : undefined}
       onNewFile={source.createFile ? () => setNameDialog({ kind: 'new-file' }) : undefined}

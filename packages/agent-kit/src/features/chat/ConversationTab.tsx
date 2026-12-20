@@ -685,16 +685,6 @@ export function ConversationTab({
               if (isMobile) collapseSidePanelOf(key)
               requestAnimationFrame(() => composerRef.current?.insertSnippet(snippet))
             }}
-            // 容器型项目暂不提供（容器内终端固定在 /workspace）；虚拟工作区没有目录也开不了
-            onOpenInTerminal={
-              workspace?.container || !workspace?.path
-                ? undefined
-                : (dir) => {
-                    if (!openTerminalTabOf(key, undefined, undefined, undefined, { cwd: dir })) {
-                      toast.error(tr('这个工作区没有可用的目录，打不开终端'))
-                    }
-                  }
-            }
           />
         ),
         onClose: () => closeSideTabOf(key, tabKey),
@@ -1153,7 +1143,7 @@ export function ConversationTab({
       {/* 标题进顶栏：这里只送一段文字 */}
       {titleInHeaderBar && mobileHeaderSlot
         ? createPortal(
-            <div className="min-w-0 truncate text-sm font-medium" title={titleHint}>
+            <div className="min-w-0 flex-1 truncate text-lg font-medium text-foreground" title={titleHint}>
               {titleNode}
             </div>,
             mobileHeaderSlot

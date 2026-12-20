@@ -47,9 +47,10 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type TransitionEvent
 } from 'react'
-import { ChevronLeft, Database, FileDown, FileUp, LogOut, Settings, X } from 'lucide-react'
+import { Cpu, Database, FileDown, FileUp, LogOut } from 'lucide-react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentShortcutConfig } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -58,11 +59,12 @@ import { useAndroidBackHandler } from '@/app/android-back'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useIsWide, WIDE_QUERY } from '@/app/use-is-wide'
 import {
-  SettingsShell,
-  type SettingsShellDetail
-} from '@fizz/agent-kit/features/settings/SettingsShell'
+  MobileSettingsLayout,
+  type MobileSettingsDetail
+} from '@/app/layout/MobileSettingsLayout'
 import type { SettingsExtraGroup } from '@fizz/agent-kit/features/settings/types'
 import { getAgentHost } from '@fizz/agent-client/host'
+import { useMobileRuntimeMode } from '@/runtime/mode-context'
 
 /** 与 GeneralTab 等内置 Tab 同款的「胶囊选择钮」样式（选中态 border-primary/60 bg-secondary） */
 const CHIP_BASE =
@@ -167,7 +169,10 @@ function useSlideOut(
  * 图 / 视频，面板那块会比它周围的页面更实，切二级页时能看出一个色块边界。
  * 没有背景媒体时两者完全相同，等于改动前。
  */
-function wrapperClass(entered: boolean, leaving: boolean): string {
+function wrapperClass(entered: boolean, leaving: boolean, embedded: boolean): string {
+  if (embedded) {
+    return 'flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface-1 text-foreground'
+  }
   return cn(
     'fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-1 text-foreground',
     slideFrame(entered && !leaving)
@@ -180,7 +185,12 @@ export function SettingsPage({
   onSaveShortcuts,
   onShortcutRecordingChange,
   initialTab,
-  onClose
+  onClose,
+  active = true,
+  covered = false,
+  onDetailActiveChange,
+  onReturnToPreviousView,
+  embedded = false
 }: {
   app: AgentApp
   /** 快捷键配置：宿主持有与分发，这里只读写（与弹窗那份逐字相同） */
@@ -190,20 +200,33 @@ export function SettingsPage({
   /** 打开时落在哪个分组（模型选择下拉的设置入口用）；不给 = 通用 */
   initialTab?: 'models' | 'acp'
   onClose: () => void
+  /** 设置页是否在前台（挂在 pager 里常驻时，后台不处理返回也不接管设置二级页手势） */
+  active?: boolean
+  /** 被全局会话页等更高层整页盖住：保留页面栈，但让出手势 / 返回键 */
+  covered?: boolean
+  /** 是否处于设置内的二级 / 多级页面（壳的首页 / 设置 tab 横滑要让路） */
+  onDetailActiveChange?: (active: boolean) => void
+  /** Backing out of an initial settings detail returns to the view that opened settings. */
+  onReturnToPreviousView?: () => void
+  /** 作为底部导航的「设置」页签嵌在外壳里（不铺满 fixed 覆盖层） */
+  embedded?: boolean
 }) {
   /** 导入 / 导出对话框的模式（null = 关闭） */
   const [transfer, setTransfer] = useState<TransferMode>(null)
-  /** 二级菜单的标题 / 返回动作：由 SettingsShell 上报，标题栏因此能跟着一起变 */
-  const [mobileDetail, setMobileDetail] = useState<SettingsShellDetail | null>(null)
+  /** 二级菜单的标题 / 返回动作：由 MobileSettingsLayout 上报，标题栏由布局自己画 */
+  const [mobileDetail, setMobileDetail] = useState<MobileSettingsDetail | null>(null)
   /** 「退出」是「连接型宿主」（web / 手机）才有的概念（宿主能力叫 `canDisconnect`）：desktop 内置后端恒在 */
   const canDisconnect = getAgentHost().canDisconnect
   /**
    * 横滑转场只在**手机宽度**下做（见 `use-is-wide.ts`）：平板横屏 / 桌面浏览器调试时
    * 屏幕够宽，整页滑一遍只是拖慢操作，退回原来的直接显示 / 隐藏。
    */
-  const animate = !useIsWide()
+  const wide = useIsWide()
+  const animate = !wide
   const entered = useEntered()
-  const { leaving, close, onSlideEnd } = useSlideOut(animate, onClose)
+  // 嵌入外壳时退场滑动交给 `SwipeBackLayer` 那层做，这里直接通知关闭，
+  // 避免两层各播一遍、或先空等 330ms 才挂载退场。
+  const { leaving, close, onSlideEnd } = useSlideOut(animate && !embedded, onClose)
 
   /**
    * 安卓返回：先退二级页（与标题栏那颗 ← 同义），再关设置页。
@@ -214,6 +237,7 @@ export function SettingsPage({
    * 想要的层级。web 调试时那边不装原生监听，注册在这里也只是空转。
    */
   useAndroidBackHandler(() => {
+    if (!active || covered) return false
     /*
      * ⚠️ `back()` 返回的是 `void`（它只是 `setMenuOpen(true)`）：**不能**写成
      * `if (mobileDetail?.back())` —— 返回值恒为 undefined，条件永远不成立，于是二级页
@@ -227,6 +251,10 @@ export function SettingsPage({
     close()
     return true
   })
+
+  useEffect(() => {
+    onDetailActiveChange?.(mobileDetail !== null)
+  }, [mobileDetail, onDetailActiveChange])
 
   /** 退出：先收掉设置页，再走宿主的断开（ConnectGate 会接管登录） */
   const handleExit = (): void => {
@@ -243,7 +271,52 @@ export function SettingsPage({
    * （`sections.ts` 里的 `appearance`，三端同一份），再留一份会变成两个「外观」。
    */
   const tr = useT()
+  const runtimeMode = useMobileRuntimeMode()
   const extraGroups: SettingsExtraGroup[] = [
+    ...(runtimeMode?.localAvailable
+      ? [{
+          title: tr('运行环境'),
+          items: [{
+            id: 'runtime-mode',
+            label: tr('运行方式'),
+            icon: Cpu,
+            content: (
+              <section className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {tr('切换运行环境会保留两种环境各自的登录身份；只有身份失效时才需要重新登录。')}
+                </p>
+                {runtimeMode.mode === 'local' && (
+                  <p className="text-sm text-muted-foreground">{tr('切换到远程会停止本机引擎及正在执行的任务，本机数据仍会保留。')}</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={runtimeMode.mode === 'remote'}
+                    disabled={runtimeMode.switching || runtimeMode.mode === 'remote'}
+                    onClick={() => void runtimeMode.switchMode('remote')}
+                    className={cn(CHIP_BASE, runtimeMode.mode === 'remote' ? 'border-primary/60 bg-secondary text-foreground' : CHIP_IDLE)}
+                  >
+                    {tr('连接已有服务端')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={runtimeMode.mode === 'local'}
+                    disabled={runtimeMode.switching || runtimeMode.mode === 'local'}
+                    onClick={() => void runtimeMode.switchMode('local')}
+                    className={cn(CHIP_BASE, runtimeMode.mode === 'local' ? 'border-primary/60 bg-secondary text-foreground' : CHIP_IDLE)}
+                  >
+                    {tr('使用本机引擎')}
+                  </button>
+                </div>
+                {runtimeMode.switching && (
+                  <p role="status" className="text-xs text-muted-foreground">{tr('正在切换运行环境…')}</p>
+                )}
+                {runtimeMode.error && <p role="alert" className="text-sm text-destructive">{runtimeMode.error}</p>}
+              </section>
+            )
+          }]
+        } satisfies SettingsExtraGroup]
+      : []),
     {
       title: tr('数据'),
       items: [
@@ -321,78 +394,35 @@ export function SettingsPage({
       `fixed` + `translate-x`，**不改宽度**，所以里面那几层 flex 的比例不受影响。
     */
     <div
-      className={wrapperClass(entered, leaving)}
+      className={wrapperClass(entered, leaving, embedded)}
       onTransitionEnd={onSlideEnd}
       style={{
         paddingTop: 'var(--safe-area-inset-top, 0px)',
-        paddingBottom: 'var(--safe-area-inset-bottom, 0px)'
+        ...(embedded
+          ? ({
+              // 设置页铺到悬浮胶囊下方，滚动容器自己留出底部空间（同首页列表）。
+              '--settings-scroll-bottom': 'var(--mobile-bottom-nav-space)'
+            } as CSSProperties)
+          : { paddingBottom: 'var(--safe-area-inset-bottom, 0px)' })
       }}
     >
       {/*
-        标题栏：标题在左，二级页给一个返回键；关闭在右上角（没有底部导航了）。
-        标题与返回键**一起**滑（`slide-swap`）：标题是整条换的（「设置」↔「模型」），
-        淡出淡入比横向飞字干净；返回键则跟着二级页一起从右边顶进来 —— 不再「凭空出现」，
-        免得标题栏在切层级那一拍跳一下。
+        手机版专用设置布局：菜单页 + 多级页面栈，每一级自带标题栏并整页跟手右滑返回。
+        二级页的标题 / 返回键通过 `onDetailChange` 上报，安卓返回键按同一层级后退。
       */}
-      <header className="flex h-12 shrink-0 items-center gap-2 px-3">
-        <div className="flex min-w-0 items-center gap-1">
-          {mobileDetail ? (
-            <button
-              type="button"
-              aria-label={tr('返回设置')}
-              title={tr('返回设置')}
-              onClick={mobileDetail.back}
-              /* `-ml-2 mr-1`：箭头可见笔画左移到与内容同一条 16px 竖线；补 4px 右外边距
-                 把标题的起始位置还回去，切二级页时标题不横向跳 */
-              className="-ml-2 mr-1 slide-swap rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-            >
-              <ChevronLeft className="size-5" />
-            </button>
-          ) :  <button
-              type="button"
-              aria-label={tr('返回设置')}
-              title={tr('返回设置')}
-              className="-ml-1 slide-swap rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-            >
-              <Settings className="size-5" />
-            </button>}
-          <h1 key={mobileDetail?.title ?? tr('设置')} className="slide-swap truncate text-base font-medium">
-            {mobileDetail?.title ?? tr('设置')}
-          </h1>
-        </div>
-        <button
-          type="button"
-          aria-label={tr('关闭设置')}
-          title={tr('关闭设置')}
-          onClick={close}
-          className="-mr-1 ml-auto rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-        >
-          <X className="size-5" />
-        </button>
-      </header>
-
-      {/*
-        面板自己带滚动容器（每个分组一个，见 MobileSettingsPanel 的 `key={tab}` —— 由
-        `SettingsShell` 转交），
-        这里只把剩余高度交给它；横向留白与标题栏对齐。数据 / 退出
-        经 `extraGroups` 注入 —— 与内置分组同一套两级导航，不再是旁边的自绘区块。
-      */}
-      <div className="flex min-h-0 flex-1 flex-col p-2 pt-0">
-        <SettingsShell
-          platform="mobile"
-          // 手机壳恒两级；宽屏（平板横屏 / 桌面调试）不播转场，退回并排两栏
-          form="two-level"
-          app={app}
-          shortcuts={shortcuts}
-          onSaveShortcuts={onSaveShortcuts}
-          onShortcutRecordingChange={onShortcutRecordingChange}
-          extraGroups={extraGroups}
-          className="flex-1"
-          initialTab={initialTab}
-          animate={animate}
-          onDetailChange={setMobileDetail}
-        />
-      </div>
+      <MobileSettingsLayout
+        key={initialTab ?? 'settings-root'}
+        app={app}
+        shortcuts={shortcuts}
+        onSaveShortcuts={onSaveShortcuts}
+        onShortcutRecordingChange={onShortcutRecordingChange}
+        extraGroups={extraGroups}
+        initialTab={initialTab}
+        active={active}
+        covered={covered}
+        onDetailChange={setMobileDetail}
+        onReturnToPreviousView={onReturnToPreviousView}
+      />
 
       {/*
         导入 / 导出对话框。modal，放在页面层（z-50 同级、DOM 在后 = 盖在设置页上）。

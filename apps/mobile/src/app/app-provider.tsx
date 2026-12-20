@@ -29,6 +29,7 @@ import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/t
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
 import { setMobileSidebarOpen, useMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
+import { setMobileScreen } from '@/app/mobile-screen'
 import {
   activeTabKey,
   useActiveTabKey,
@@ -138,6 +139,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       void app.openConversation(conversationId)
       openConversationTab(conversationId)
+      // 手机版首页是会话列表：任何入口「打开具体会话」都把主区域切到会话内容屏。
+      setMobileScreen('content')
     },
     [app]
   )
@@ -875,17 +878,13 @@ const containerWorkspaceIdList = app.workspaces
    *
    * 返回 `null` = 目标现场没有可用目录、**没开成**。调用方要把 `null` 当失败提示，
    * 不能像以前那样返回一个「看起来开成了」的 id —— 快捷命令会干等 5 秒再报超时。
-   *
-   * `options.cwd` 给了 = 这条终端直接开在该目录（文件面板「在终端中打开」用），
-   * 仍照常解析工作区归属；面板现场自己的 `cwd` 保持工作区根目录不变。
    */
   const openTerminalTabOf = useCallback(
     (
       targetKey: string | null,
       shellId?: string | null,
       container?: { workspaceId: string; shell?: string },
-      agentId?: string,
-      options?: { cwd?: string }
+      agentId?: string
     ): string | null => {
       // 没有可挂的标签（单标签模式下当前是工具标签）= 开不成
       if (!targetKey) return null
@@ -926,7 +925,7 @@ const containerWorkspaceIdList = app.workspaces
         const tab: TerminalTab = {
           id,
           shellId: resolvedShell,
-          cwd: options?.cwd || resolved.cwd,
+          cwd: resolved.cwd,
           ...(agentId ? { agentId } : {}),
           ...(containerTarget
             ? {

@@ -163,6 +163,11 @@ export default defineConfig(({ mode }) => {
       alias: {
         // `@` 指本 app 的 src：外壳（`src/app/`）就在这里，与 tsconfig 的 paths 一致
         '@': resolve(import.meta.dirname, 'src'),
+        // 手机模型选择器独立实现：沿用共享数据/业务逻辑，但外壳用手机底部抽屉，不污染 Web 组件。
+        '@fizz/agent-kit/features/chat/ModelPicker': resolve(
+          import.meta.dirname,
+          'src/app/layout/MobileModelPicker.tsx'
+        ),
         // 领域组件包：`features/*` / `shared/*` 两个目录前缀必须排在包名本体之前
         // （alias 是前缀替换，`@fizz/agent-kit` 会吃掉所有 `@fizz/agent-kit/…`）
         '@fizz/agent-kit/features': resolve(

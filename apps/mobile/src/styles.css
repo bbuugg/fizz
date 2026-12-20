@@ -91,6 +91,43 @@
   --sidebar-drawer-top: var(--safe-area-inset-top, 0px);
   --status-bar-height: 0px;
   --mobile-sidebar-width: min(72vw, 20rem);
+  /* 列表滚动区底部留白：悬浮胶囊高度 + 底部安全区，最后一行能滚到胶囊上方 */
+  --mobile-bottom-nav-space: calc(var(--safe-area-inset-bottom, 0px) + 4.5rem);
+}
+
+/*
+ * 底部胶囊导航的渐隐罩：只覆盖胶囊下沿以下的那条边，不铺到胶囊背后。
+ * 胶囊自己要做高斯模糊半透明（backdrop-filter 采样的是它背后真实的内容），
+ * 之前罩子铺到 5rem 高、底部接近实色，胶囊背面全是一块纯色，模糊等于白做。
+ * 这里保留底部渐隐，但高度收在胶囊下方（胶囊距底 0.5rem + 一小条过渡）。
+ */
+.mobile-bottom-nav-scrim {
+  height: calc(var(--safe-area-inset-bottom, 0px) + 0.75rem);
+  background: linear-gradient(
+    to top,
+    var(--background) 0%,
+    color-mix(in srgb, var(--background) 60%, transparent) 45%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  -webkit-mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgb(0 0 0 / 0.6) 45%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to top,
+    #000 0%,
+    rgb(0 0 0 / 0.6) 45%,
+    transparent 100%
+  );
+}
+
+/* 首页会话列表滚动区底部留白：让最后一行能滚到胶囊导航上方（列表本身仍铺到胶囊下面） */
+.mobile-home-list {
+  padding-bottom: var(--mobile-bottom-nav-space);
 }
 
 /*
@@ -233,6 +270,76 @@
   to {
     opacity: 1;
     translate: 0 0;
+  }
+}
+
+/*
+ * ════ 手机版会话列表：进行中项目图标的流光环 ════
+ *
+ * 挂在项目图标（48px）外层，两颗绝对定位的圆叠在头像后面：
+ * - `mobile-running-ring`：3px 彩色环，外扩 4px（与头像留 1px 缝），用径向遮罩掏空中间；
+ * - `mobile-running-ring-glow`：同一组颜色但更大、模糊 6px 的光晕，持续呼吸。
+ * 转的是元素本身（conic-gradient 跟着转），不需要 @property。
+ */
+.mobile-running-ring,
+.mobile-running-ring-glow {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    #22d3ee 0deg,
+    #6366f1 90deg,
+    #ec4899 180deg,
+    #f59e0b 270deg,
+    #22d3ee 360deg
+  );
+}
+
+.mobile-running-ring {
+  inset: -4px;
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2.5px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2.5px)
+  );
+  animation: mobile-running-avatar-spin 2s linear infinite;
+}
+
+.mobile-running-ring-glow {
+  inset: -5px;
+  opacity: 0.7;
+  filter: blur(6px);
+  animation:
+    mobile-running-avatar-spin 2.8s linear infinite reverse,
+    mobile-running-avatar-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes mobile-running-avatar-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes mobile-running-avatar-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-running-ring,
+  .mobile-running-ring-glow {
+    animation: none;
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * 扩展的入口：**外壳整棵使用本工程内迁入的手机版 UI 快照**（`src/app`），这里只做启动。
+ * 扩展的入口：**外壳整棵来自手机版**（`apps/mobile/src/app`），这里只做启动。
  *
  * 启动顺序与手机版逐条对齐（照抄是有意的 —— 这几步每一处先后颠倒都踩过坑）：
  *
@@ -22,6 +22,7 @@ import { bootstrapLanguage, hydrateConnection } from '@fizz/agent-kit'
 import { setSingleTabMode } from '@fizz/agent-kit/shared/lib/panel-store'
 import { setVirtualKeyBar } from '@fizz/agent-kit/shared/hooks/useVirtualKeyBar'
 import { bootstrapColorTheme } from '@fizz/agent-kit/shared/hooks/useColorTheme'
+// ⚠️ `@/...` 指向**手机版**的 src（见 vite.config.ts / tsconfig.json 的别名说明）
 import { App } from '@/app/App'
 import { loadServerUrl } from './server-url'
 import './index.css'
