@@ -151,12 +151,14 @@ export interface AppContextValue {
    *
    * `shellId` 显式给了 = 要宿主那个 shell；`container` 给了 = 要容器内终端；
    * 两个都不给 = 按项目类型默认（容器型项目进容器，其余走宿主默认 shell）。
+   * `options.cwd` 给了 = 直接开在该目录（文件面板「在终端中打开」用）。
    */
   openTerminalTabOf: (
     key: string,
     shellId?: string | null,
     container?: { workspaceId: string; shell?: string },
-    agentId?: string
+    agentId?: string,
+    options?: { cwd?: string }
   ) => string | null
   /** 指定标签的顶栏「终端」主按钮语义 */
   toggleTerminalPanelOf: (key: string) => void

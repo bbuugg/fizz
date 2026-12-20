@@ -685,6 +685,16 @@ export function ConversationTab({
               if (isMobile) collapseSidePanelOf(key)
               requestAnimationFrame(() => composerRef.current?.insertSnippet(snippet))
             }}
+            // 容器型项目暂不提供（容器内终端固定在 /workspace）；虚拟工作区没有目录也开不了
+            onOpenInTerminal={
+              workspace?.container || !workspace?.path
+                ? undefined
+                : (dir) => {
+                    if (!openTerminalTabOf(key, undefined, undefined, undefined, { cwd: dir })) {
+                      toast.error(tr('这个工作区没有可用的目录，打不开终端'))
+                    }
+                  }
+            }
           />
         ),
         onClose: () => closeSideTabOf(key, tabKey),

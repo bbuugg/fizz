@@ -77,6 +77,7 @@ import {
   WrapText,
   Eye,
   EyeOff,
+  SquareTerminal,
   SquareX,
   Trash2,
   Upload,
@@ -226,7 +227,8 @@ export function FilesPanel({
   reloadNonce = 0,
   onOpenFile,
   onInsertFile,
-  onInsertSnippet
+  onInsertSnippet,
+  onOpenInTerminal
 }: {
   app?: AgentApp
   /** 这个面板固定服务的工作区（按会话各挂一套：面板常驻，工作区不会中途变化） */
@@ -258,6 +260,11 @@ export function FilesPanel({
   onInsertFile?: (path: string) => void
   /** 把编辑器 / diff 选区作为代码片段插入会话输入框。 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
+  /**
+   * 在终端中打开某个目录（文件夹右键 / 文件树空白处 = 根目录）。
+   * 传的是该目录的绝对路径；不传 = 这个宿主不支持（容器型项目 / 流程节点面板不传）。
+   */
+  onOpenInTerminal?: (absoluteDir: string) => void
 }) {
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
   const pendingMentionRef = useRef<string | null>(null)
@@ -1500,6 +1507,17 @@ export function FilesPanel({
     if (err) toast.error(err)
   }
 
+  /** 在终端中打开目录（文件夹右键 / 空白处 = 根目录）：相对路径按来源拼成绝对路径后交给宿主 */
+  const handleOpenInTerminal = (path: string): void => {
+    if (!onOpenInTerminal || !fsSource?.absolutePath) return
+    const abs = fsSource.absolutePath(path)
+    if (abs === null) {
+      toast.error(t('工作区目录未知'))
+      return
+    }
+    onOpenInTerminal(abs)
+  }
+
   const confirmDelete = async (): Promise<void> => {
     const targets = deletingEntries
     if (targets.length === 0 || !fsSource) return
@@ -2058,6 +2076,18 @@ export function FilesPanel({
             }
           ]
         : []),
+      ...(!bulk && entry.type === 'dir' && onOpenInTerminal && fsSource?.absolutePath
+        ? [
+            {
+              label: t('在终端中打开'),
+              icon: <SquareTerminal className="size-4" />,
+              run: () => {
+                setMobileMenuEntry(null)
+                handleOpenInTerminal(entry.path)
+              }
+            }
+          ]
+        : []),
       ...(!bulk && entry.type === 'file' && canDownload
         ? [
             {
@@ -2474,6 +2504,15 @@ export function FilesPanel({
               label: t('在文件管理器中打开'),
               icon: <FolderOpen className="size-4" />,
               run: () => void handleOpenInFileManager('')
+            }
+          ]
+        : []),
+      ...(onOpenInTerminal && fsSource?.absolutePath
+        ? [
+            {
+              label: t('在终端中打开'),
+              icon: <SquareTerminal className="size-4" />,
+              run: () => handleOpenInTerminal('')
             }
           ]
         : []),
