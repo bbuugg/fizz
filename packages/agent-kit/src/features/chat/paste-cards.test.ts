@@ -102,34 +102,35 @@ describe('pasteCardsPlugin', () => {
   })
 })
 
-describe('PasteCardElement 弹层', () => {
-  it('原文入口是无边框无底色的行内文本，悬停下划线且可键盘聚焦', () => {
-    const trigger = elementSource.slice(elementSource.indexOf('<span data-paste-card'), elementSource.indexOf('<PopoverContent'))
-    expect(trigger).toContain('className="inline text-sm"')
-    expect(trigger).toContain('<PopoverTrigger asChild>')
-    expect(trigger).toContain('type="button"')
-    expect(trigger).toContain("title={t('预览原文')}")
-    expect(trigger).toContain('hover:underline')
-    expect(trigger).toContain('focus-visible:underline')
-    expect(trigger).toContain('whitespace-normal break-all')
-    expect(trigger).not.toMatch(/\b(?:border|bg-card|rounded-lg|truncate|inline-block)\b/)
-    expect(trigger).not.toContain('ChevronDown')
-    expect(trigger).not.toContain("t('展开全文')")
-    expect(trigger).toContain('{preview}')
-    expect(trigger).toContain('{statsLabel}')
-    expect(trigger).toContain('FileText')
-    // 原文不能挤在消息气泡里展开，也不能因改入口样式而丢掉。
-    expect(trigger).not.toContain('{text}')
-    expect(elementSource.slice(elementSource.indexOf('<PopoverContent'))).toContain('{text}')
+describe('PasteCardElement 打开方式', () => {
+  const filePanelBranch = elementSource.slice(0, elementSource.indexOf('<Popover open='))
+  const fallbackBranch = elementSource.slice(elementSource.indexOf('<Popover open='))
+
+  it('有文件面板时点击作为临时文件打开，入口保持无边框无底色的行内文本', () => {
+    expect(filePanelBranch).toContain('useWorkspaceFileOpener')
+    expect(filePanelBranch).toContain("title={t('在文件面板中打开原文')}")
+    expect(filePanelBranch).toContain('fileOpener.openDraft?.({')
+    expect(filePanelBranch).toContain("name: `${t('粘贴的原文')}.txt`")
+    expect(filePanelBranch).toContain('content: text')
+    expect(filePanelBranch).toContain('type="button"')
+    expect(filePanelBranch).toContain('hover:underline')
+    expect(filePanelBranch).toContain('focus-visible:underline')
+    expect(filePanelBranch).toContain('whitespace-normal break-all')
+    expect(filePanelBranch).not.toMatch(/\b(?:border|bg-card|rounded-lg|truncate|inline-block)\b/)
+    expect(filePanelBranch).toContain('{preview}')
+    expect(filePanelBranch).toContain('{statsLabel}')
+    expect(filePanelBranch).toContain('FileText')
+    expect(filePanelBranch).not.toContain('{text}')
+    expect(filePanelBranch).not.toContain('<Popover')
   })
 
-  it('点开是带边框流光的玻璃弹层，并带图标 + 标题 + 统计的 header', () => {
-    // 玻璃外壳与边缘流光由通用 PopoverContent 统一提供，调用方不再自己再挂一层
-    expect(elementSource).toContain('<PopoverContent')
-    expect(elementSource).not.toContain('useGlassPanel')
-    expect(elementSource).not.toContain('glassEdge')
-    expect(elementSource).toMatch(/text-sm font-medium[^>]*>\{t\('粘贴的原文'\)\}/)
-    // 不再内联展开整段原文：正文只在 PopoverContent 里
+  it('没有文件面板时退回玻璃弹层预览，原文只在弹层里展开', () => {
+    expect(fallbackBranch).toContain('<Popover open={open} onOpenChange={setOpen}>')
+    expect(fallbackBranch).toContain('<PopoverContent')
+    expect(fallbackBranch).not.toContain('useGlassPanel')
+    expect(fallbackBranch).not.toContain('glassEdge')
+    expect(fallbackBranch).toMatch(/text-sm font-medium[^>]*>\{t\('粘贴的原文'\)\}/)
+    expect(fallbackBranch).toContain('{text}')
     expect(elementSource).not.toContain('open &&')
   })
 })

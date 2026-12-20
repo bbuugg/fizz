@@ -38,6 +38,7 @@ import { MessageActionRow } from "@fizz/agent-kit/features/chat/message-parts";
 import { MessageQuoteLayer } from "@fizz/agent-kit/features/chat/quotes";
 import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 import {
+  requestOpenWorkspaceDraft,
   requestOpenWorkspaceFile,
   type WorkspaceFileOpener,
 } from "@fizz/agent-kit/features/files/open-file";
@@ -195,12 +196,26 @@ function ChatPanelInner({
    * 没有工作区目录（「任务」这类虚拟工作区）时给 `null`：文件面板压根挂不出来，
    * 让工具卡把路径做成可点等于「点了没反应」，不如保持普通文字。
    */
+  const openWorkspaceDraft = useCallback(
+    (draft: { name: string; content: string }) => {
+      const { workspaceId } = fileTargetRef.current;
+      if (!workspaceId) return;
+      showSideTabOf(panelKey, "files");
+      requestOpenWorkspaceDraft(panelKey, workspaceId, draft);
+    },
+    [panelKey, showSideTabOf]
+  );
+
   const workspaceFileOpener = useMemo<WorkspaceFileOpener | null>(
     () =>
       fileWorkspaceId && fileWorkspaceRoot
-        ? { root: fileWorkspaceRoot, open: openWorkspaceFile }
+        ? {
+            root: fileWorkspaceRoot,
+            open: openWorkspaceFile,
+            openDraft: openWorkspaceDraft,
+          }
         : null,
-    [fileWorkspaceId, fileWorkspaceRoot, openWorkspaceFile]
+    [fileWorkspaceId, fileWorkspaceRoot, openWorkspaceFile, openWorkspaceDraft]
   );
 
   /**

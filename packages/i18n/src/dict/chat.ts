@@ -214,6 +214,7 @@ export const CHAT: Record<string, string> = {
   '（空引用）': '(empty quote)',
   // 粘贴的长文本（输入框里的卡片 / 消息里的折叠卡片）
   '预览原文': 'Preview the original text',
+  '在文件面板中打开原文': 'Open the original text in the file panel',
   '粘贴的原文': 'Pasted text',
   '粘贴原文至输入框': 'Paste the original text into the box',
   '{lines} 行 · {chars} 字': '{lines} lines · {chars} chars',
