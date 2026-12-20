@@ -58,8 +58,8 @@ export type ChangeTreeNode<T extends TreePathItem = GitChange> =
  *
  * 用行内 style 而不是拼接 className：那个 class 名是运行期算出来的，Tailwind 扫源码扫不到。
  */
-export function changeTreeIndent(depth: number): CSSProperties {
-  return { paddingLeft: treeIndent(depth, 14, 20) }
+export function changeTreeIndent(depth: number, basePx = 20): CSSProperties {
+  return { paddingLeft: treeIndent(depth, 14, basePx) }
 }
 
 /** 排序用：目录排在文件前面（各自按名称排），数字当数字比，`2` 排在 `10` 前面 */
@@ -122,6 +122,59 @@ export function allChangeTreeDirPaths<T extends TreePathItem>(changes: T[]): str
   }
   walk(buildChangeTree(changes))
   return out
+}
+
+/** 扁平化后的变更行（树状展开 / 折叠后，按屏幕从上到下排序；虚拟列表直接消费它） */
+export interface ChangeListDirRow<T extends TreePathItem = GitChange> {
+  key: string
+  kind: 'dir'
+  dir: ChangeTreeDir<T>
+}
+export interface ChangeListFileRow<T extends TreePathItem = GitChange> {
+  key: string
+  kind: 'file'
+  change: T
+  depth: number
+}
+export type ChangeListRow<T extends TreePathItem = GitChange> =
+  | ChangeListDirRow<T>
+  | ChangeListFileRow<T>
+
+/**
+ * 把变更列表摊平成行序列：树状视图按目录树顺序展开（折叠目录的子节点不出现），
+ * 平铺视图按原始顺序直接列文件。虚拟列表按行号挂载 / 测高，不再递归拼 DOM。
+ */
+export function changeListRows<T extends TreePathItem>(
+  changes: T[],
+  treeView: boolean,
+  collapsed: ReadonlySet<string>
+): ChangeListRow<T>[] {
+  if (!treeView) {
+    return changes.map((change) => ({
+      key: `f:${change.path}`,
+      kind: 'file' as const,
+      change,
+      depth: 0
+    }))
+  }
+  const rows: ChangeListRow<T>[] = []
+  const walk = (nodes: ChangeTreeNode<T>[]): void => {
+    for (const node of nodes) {
+      if (node.kind === 'file') {
+        rows.push({
+          key: `f:${node.change.path}`,
+          kind: 'file',
+          change: node.change,
+          depth: node.depth
+        })
+        continue
+      }
+      rows.push({ key: `d:${node.path}`, kind: 'dir', dir: node })
+      if (!collapsed.has(node.path)) walk(node.children)
+    }
+  }
+  walk(buildChangeTree(changes))
+  return rows
 }
 
 function toNodes<T extends TreePathItem>(dir: MutableDir<T>, depth: number): ChangeTreeNode<T>[] {

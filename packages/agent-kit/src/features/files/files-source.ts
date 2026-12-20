@@ -55,6 +55,8 @@ export interface FilesSource {
   ): Promise<FsContentSearchResult>
   /** 写文件；返回错误文本，null = 成功 */
   write(path: string, content: string): Promise<string | null>
+  /** 另存为：未确认覆盖时必须原子创建；冲突由保存弹窗明确确认后重试。 */
+  saveAs?(path: string, content: string, overwrite: boolean): Promise<{ ok: true } | { ok: false; conflict?: boolean; error: string }>
   /** 删除文件或目录（递归）；返回错误文本，null = 成功。不支持时返回 '不支持' */
   delete?(path: string): Promise<string | null>
   /** 复制文件或目录到指定父目录；返回错误文本，null = 成功。不支持时返回 '不支持' */
@@ -185,6 +187,18 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
       notifying('write', () =>
         getApp()?.writeWorkspaceFile(workspaceId, path, content) ?? Promise.resolve(t('未连接'))
       ),
+    saveAs: async (path, content, overwrite) => {
+      const api = getApp()?.api
+      if (!api) return { ok: false, error: t('未连接') }
+      try {
+        await api.writeWorkspaceFile(workspaceId, path, content, overwrite)
+      } catch (err) {
+        return { ok: false, conflict: err instanceof ApiError && err.status === 409,
+          error: err instanceof Error ? err.message : String(err) }
+      }
+      notifyWorkspaceFsChanged(workspaceId, 'write')
+      return { ok: true }
+    },
     // 约定：null = 成功，字符串 = 错误文本。`notifying` 原样返回内层结果，成功的 null
     // 不能再被 `?? '未连接'` 兜成假错误 —— 否则删成功了也要报「未连接」。
     delete: (path) =>

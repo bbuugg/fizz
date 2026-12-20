@@ -12,16 +12,16 @@
  * - **左**：抽屉开关（唯一的侧栏入口，见 `mobile-sidebar.ts`）；
  * - **中**：当前会话的标题。标题只有 `ConversationTab` 知道（会话名 / 草稿 / 工作区
  *   兜底都归它），所以由它用 portal 送进 `shared/lib/mobile-conversation-header.ts`
- *   的具名槽位。**工具按钮不在这里** —— 快捷功能 / 终端 / 文件那些入口浮在消息列表
- *   面板上（与 PC 的 `ViewHeader` 浮层同一套），别再往顶栏里塞；
- * - **右**：后台任务徽标、SFTP 传输徽标（有事才出现，见下）。
+ *   的具名槽位。**操作入口只有一颗**：紧随标题右侧的 `PanelActionsMenu`（与桌面标签条
+ *   右端同一份，按活动标签取面板自己登记的菜单，点击展开），不再往顶栏里塞一排按钮；
+ * - **右**：后台任务徽标、SFTP 传输徽标、运行中的 SSH 隧道徽标、保活的 SSH 终端徽标（有事才出现，见下）。
  *   命令面板入口在抽屉左下角（`layout/Sidebar.tsx`），不放这里 —— 顶栏已够挤。
  *
  * ## 只有这一条，标题与菜单同一行
  *
  * 原先会话名在正文上方另起一行（`ViewHeader` 的标题），菜单按钮在上、标题在下一行，
- * 一条 44px 的 chrome 白白多出来。现在标题并入顶栏、紧挨菜单按钮右侧；正文里只留
- * 浮在消息区上的工具按钮，不占高度。
+ * 一条 44px 的 chrome 白白多出来。现在标题并入顶栏、紧挨菜单按钮右侧；正文里不再有
+ * 浮在消息区上的工具条（操作都在 `PanelActionsMenu` 里），消息列表因此可以从顶部正常排。
  *
  * ## 单标签：没有标签条，也没有标签列表
  *
@@ -57,8 +57,12 @@ import {
   useMobileSidebarOpen
 } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
 import { setMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
+import { useActiveTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
+import { PanelActionsMenu } from '@fizz/agent-kit/shell/layout/panel-view/PanelActionsMenu'
 import { BackgroundTasksBadge } from '@fizz/agent-kit/shared/components/BackgroundTasksBadge'
 import { TransferBadge } from '@fizz/agent-kit/shared/components/TransferBadge'
+import { TunnelBadge } from '@fizz/agent-kit/features/tunnels/TunnelBadge'
+import { TerminalSessionsBadge } from '@fizz/agent-kit/features/terminal/TerminalSessionsBadge'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 
 /** 顶栏上按钮的统一尺寸：`size-10` 在 18px 根字号下约 45px，够触摸目标推荐值 */
@@ -67,6 +71,8 @@ const BAR_BUTTON = 'size-10! shrink-0 p-0! text-muted-foreground hover:text-fore
 export function MobileAppBar() {
   const { app } = useAppContext()
   const sidebarOpen = useMobileSidebarOpen()
+  /** 当前标签的面板操作菜单（由面板自己登记；没有登记时那颗入口不渲染） */
+  const activeTab = useActiveTabKey()
 
   /**
    * 会话顶栏槽位：`ConversationTab` 在单标签模式下把 `ViewHeader` portal 到这里。
@@ -103,6 +109,13 @@ export function MobileAppBar() {
       <div ref={headerSlotRef} className="flex min-w-0 flex-1 items-center" />
 
       {/*
+        面板操作入口：手机没有标签条，这里顶替桌面标签条右端那颗菜单按钮（同一份
+        `PanelActionsMenu`，按活动标签取面板自己登记的菜单）。点击展开，展开后覆盖在
+        正文上方，不占顶栏高度。
+      */}
+      <PanelActionsMenu tabKey={activeTab} triggerClassName="size-9 [&_svg]:size-5" className="app-no-drag" />
+
+      {/*
         后台任务徽标（与桌面状态栏同一份组件）：没任务时回 null，跑着时「转圈 + 后台 N」，
         全结束是「清单 + 任务 N」。弹层朝下、按视口收 —— 桌面那套 `side="top"` +
         `w-[23rem]` 是给屏幕底缘的，搬到顶栏不改会顶出屏幕。
@@ -119,6 +132,12 @@ export function MobileAppBar() {
         贴屏幕底缘、没有收起态，正好压在内容右下角。搬到顶栏后与桌面同一份组件。
       */}
       <TransferBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
+
+      {/* 运行中的 SSH 隧道：与桌面底栏同一份组件，手机壳没有底栏所以放顶栏右侧 */}
+      <TunnelBadge side="bottom" />
+
+      {/* 服务端保活的终端（主机 SSH / 本机 / 会话侧栏）：与桌面底栏同一份组件 */}
+      <TerminalSessionsBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
 
     </header>
   )

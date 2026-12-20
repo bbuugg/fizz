@@ -16,6 +16,7 @@ vi.mock('../state', () => ({
     getWorkspace: () => ({ id: 'ws', name: 'Workspace', path: '/workspace', container: { image: 'node' } }),
     resolveModelConfig: () => mock.model,
     getSubagentSettings: () => ({ enabled: [] }),
+    getHistoryMcp: () => ({ builtin: false, acp: false }),
     markConversationUnseen: vi.fn(),
     mutateConversationQueue: vi.fn(),
   }, emitServerEvent: vi.fn(), markDirty: vi.fn(),
@@ -49,7 +50,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', mock.fetch)
   mock.ready.mockResolvedValue({ port: 8080, health: { protocolVersion: CONTAINER_PROTOCOL_VERSION }, skillMounts: [] })
   mock.createRun.mockImplementation((input) => ({
-    ...input, requestId: 'run-1', controller: new AbortController(), commandStops: new Map(), steerInbox: [],
+    ...input, requestId: 'run-1', controller: new AbortController(), commandStops: new Map(), commandDetaches: new Map(), steerInbox: [],
   }))
   mock.finishRun.mockImplementation((run) => { run.finishedAt = 1 })
 })
@@ -68,7 +69,7 @@ describe('容器上下文窗口', () => {
       if (!result.ok) throw new Error(result.message)
       await finished.promise
       const request = mock.fetch.mock.calls.at(-1)!
-      expect(JSON.parse(String(request[1].body))).toMatchObject({ timeAwareness: enabled })
+      expect(JSON.parse(String(request[1].body))).toMatchObject({ timeAwareness: enabled, historyMcp: false, evidenceHistory: [] })
     }
   })
 

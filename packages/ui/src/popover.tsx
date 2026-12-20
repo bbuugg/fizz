@@ -1,6 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
+import { useGlassPanel } from "./liquid-glass"
 import { resolveCollisionPadding } from "./safe-area"
 import { asChildSlot, usePolymorphic } from "./polymorphic"
 
@@ -75,6 +76,8 @@ function PopoverContent({
     ref?: React.Ref<HTMLDivElement>
   }) {
   const anchorRef = React.useContext(PopoverAnchorContext)
+  // 液态玻璃外壳与指针追踪（边缘流光）由通用 Popover 统一给，调用方不用各自再挂一遍。
+  const glass = useGlassPanel(props)
 
   return (
     <PopoverPrimitive.Portal>
@@ -85,12 +88,19 @@ function PopoverContent({
         sideOffset={sideOffset}
         collisionPadding={resolveCollisionPadding(collisionPadding)}
         collisionBoundary={collisionBoundary}
-        collisionAvoidance={collisionAvoidance}
+        /*
+         * 默认**禁止翻到左右两侧**：上下都放不下时 Base UI 会退到 trigger 右侧 / 左侧，
+         * 那一侧的 `--available-height` 接近整窗高，面板于是保持原始高度、位置还横向跳走
+         * （模型选择框在窗口矮 / 距顶近时就会这样）。待在上下方向时 `--available-height`
+         * 才是真实可用高度，配合调用方的 `max-h` 自动压矮。
+         */
+        collisionAvoidance={collisionAvoidance ?? { fallbackAxisSide: 'none' }}
         anchor={anchor ?? anchorRef ?? undefined}
         className="isolate z-50"
       >
         <PopoverPrimitive.Popup
           {...props}
+          {...glass.handlers}
           ref={ref}
           data-slot="popover-content"
           /*
@@ -109,10 +119,14 @@ function PopoverContent({
             // 尺寸兜底（窄窗口 / 小屏）：`w-72` 这类固定宽度在窄视窗里会撑出屏幕，
             // 超出的部分不会「溢出窗口」而是被浏览器裁掉 —— 所以宽度封顶视口宽 - 1rem，
             // 高度封顶视口高 - 2rem（超了内部滚）。
-            "z-50 flex max-h-[calc(100vh_-_2rem)] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+            "relative z-50 flex max-h-[calc(100vh_-_2rem)] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg p-2.5 text-sm text-popover-foreground outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+            glass.className,
             className
           )}
-        />
+        >
+          {glass.edge}
+          {props.children}
+        </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
   )
@@ -153,6 +167,34 @@ function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
   )
 }
 
+/** 清单弹层标题栏：图标、较大的标题与可选右侧操作；列表内容自行管理滚动。 */
+function PopoverPanelHeader({
+  icon,
+  title,
+  actions,
+  className,
+}: {
+  icon: React.ReactNode
+  title: React.ReactNode
+  actions?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      data-slot="popover-panel-header"
+      className={cn("flex shrink-0 items-center gap-2 px-3 py-3", className)}
+    >
+      <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+        {icon}
+      </span>
+      <PopoverPrimitive.Title className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        {title}
+      </PopoverPrimitive.Title>
+      {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+    </div>
+  )
+}
+
 function PopoverDescription({
   className,
   ...props
@@ -172,6 +214,7 @@ export {
   PopoverContent,
   PopoverDescription,
   PopoverHeader,
+  PopoverPanelHeader,
   PopoverTitle,
   PopoverTrigger,
 }

@@ -125,19 +125,10 @@ export interface ToolApprovalDeps {
 /**
  * 调用的文字描述（确认对话框里显示的就是它）。
  *
- * 只有名字 + 紧凑入参：插件工具的入参形状千奇百怪，硬凑「好看的一句话」必然要么漏信息、
- * 要么在某个入参上崩掉。带上来源（哪个插件）；超长截断，免得一个大 `executeBody` 把
- * 确认条撑爆。`JSON.stringify` 遇到循环引用 / BigInt 会抛 —— 那不是「没描述」，而是
- * 参数本身就有问题，如实回一句比让确认流程整个挂掉好。
+ * 同时用作「始终允许」的精确匹配键，不能截掉长入参尾部，否则前缀相同的写入会共用审批。
  */
 function describeToolCall(name: string, source: string, input: unknown): string {
-  let args: string
-  try {
-    args = JSON.stringify(input ?? {})
-  } catch {
-    args = '(入参无法序列化)'
-  }
-  if (args.length > 300) args = `${args.slice(0, 300)}…`
+  const args = JSON.stringify(input ?? {})
   return `${name}${args}（来自插件 ${source}）`
 }
 
@@ -157,9 +148,7 @@ function describeToolCall(name: string, source: string, input: unknown): string 
  * 拒绝时**返回一句说明而不是抛错**（与内置闸门一致）：回绝是预期内的结果，让模型看到
  * 原因后能向用户解释；抛错会变成一次工具错误，把整轮打断。
  *
- * ⚠️ 与内置文件工具的一处**刻意差异**：`confirm` 模式下**没有确认通道**时这里**失败关闭**
- * （内置的 `guardWrite` 是放行）。插件工具是第三方代码，「确认模式 + 没人能确认」意味着
- * 放行等于把用户选的确认模式静默降级成完全访问 —— 对「会把数据发出去」的工具不能这么干。
+ * `confirm` 模式没有确认通道时拒绝执行，与内置 `guardWrite` 一致。
  *
  * 另外：**内置工具不经这里**（它们自己管自己的闸门），MCP 工具也不带 `mutating`
  * （MCP server 自己的注解我们没法替它担保），所以两者行为与加这个能力之前一致。
@@ -183,6 +172,10 @@ export function wrapToolsWithApproval(
         input: unknown,
         options: { toolCallId?: string } | undefined
       ): Promise<unknown> => {
+        // 混合读写工具只对明确的只读操作跳过审批。
+        if (typeof registration.mutating === 'function' && registration.mutating(input) === false) {
+          return run(input, options)
+        }
         // 每次调用现取权限档：传了 getter 就以它为准（运行中切档立刻生效），否则退回静态快照
         const mode = deps.getPermissionMode?.() ?? deps.permissionMode ?? 'full'
         const denial = await guardToolCall(name, registration.source, input, options, deps, mode)

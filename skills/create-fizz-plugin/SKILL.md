@@ -85,7 +85,7 @@ export default function myPlugin(ctx) {
 
 ⚠️ `ctx.workspace` **只有绑定了目录的回合**才有（未绑定目录的会话、设置页那次 inspect 都没有）。所以别把它写进顶层 `inject` —— 那会让插件在 inspect 里被整体推迟，连设置表单都不出现。要它就用 `ctx.inject(['tools', 'workspace'], …)` 单独注册那一半（见 3.4 末尾）。
 
-⚠️ `ctx.conversation` 同理，**只有正在跑的一轮对话**才有（证据源由引擎提供，设置页那次 inspect 与长驻 context 都没有）。需要它就用 `ctx.inject(['conversation', 'tools'], …)`。内置插件 `plugins/conversation-history` 就是范例：两个工具（`history_search` / `history_read`）都只读，证据正文是 `{ messageId, toolCallId?, text }`。
+⚠️ `ctx.conversation` 同理，**只有正在跑的一轮对话**才有（证据源由引擎提供，设置页那次 inspect 与长驻 context 都没有）。需要它就用 `ctx.inject(['conversation', 'tools'], …)`。内置历史 MCP 已提供只读工具 `read_handoff_history`，通过 `action` 选择查询方式。插件拿到的证据正文是 `{ messageId, toolCallId?, text }`。
 
 另外：`ctx.events`（`fiber-local` 的 `on` / `emit`，父层看不见）、`ctx.logger`（`info` / `warn` / `error` / `extend`）、`ctx.get(name)`（读任意已提供的服务）。
 

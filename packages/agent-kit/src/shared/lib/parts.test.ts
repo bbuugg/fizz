@@ -1,5 +1,5 @@
 /**
- * 工具卡抬头：**标题与图标必须同一来源**。
+ * 工具卡抬头：标题、图标与停止能力都要看来源，防止 ACP 同名工具误用内置停止入口。
  *
  * ## 防的是什么
  *
@@ -16,6 +16,8 @@ import {
   applyEvent,
   clipboardHtmlOf,
   isAwaitingApproval,
+  isCommandRunning,
+  isStoppableToolRunning,
   isBlankText,
   isBlankPart,
   isDuplicateToolErrorText,
@@ -36,6 +38,21 @@ const toolCall = (toolName: string, acpKind?: string): ToolCallPart =>
     ...(acpKind ? { acpKind } : {}),
     input: {}
   }) as ToolCallPart
+
+describe('单条停止按工具来源判断', () => {
+  it.each(['run_command', 'web_fetch', 'agent-review'])('只有内置 %s 可单独停止', (name) => {
+    const part = toolCall(name)
+    expect(isStoppableToolRunning(part)).toBe(true)
+    expect(isStoppableToolRunning({ ...part, toolAdapterId: 'acp:open_code' })).toBe(false)
+    expect(isStoppableToolRunning(toolCall(name, 'execute'))).toBe(false)
+  })
+
+  it('外部同名命令不进入内置实时输出区', () => {
+    const part = toolCall('run_command')
+    expect(isCommandRunning({ ...part, toolAdapterId: 'builtin' })).toBe(true)
+    expect(isCommandRunning({ ...part, toolAdapterId: 'acp:open_code' })).toBe(false)
+  })
+})
 
 describe('partialJsonString · 流式正文只解一层 JSON', () => {
   it.each([

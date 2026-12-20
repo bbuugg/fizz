@@ -318,7 +318,7 @@ class SftpService {
     sftp: SFTPWrapper,
     remotePath: string,
     data: Buffer,
-    flags: 'w' | 'a',
+    flags: 'w' | 'a' | 'wx',
     transferId: string
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
@@ -471,7 +471,7 @@ class SftpService {
     hostId: string,
     rawPath: string,
     data: Buffer | string,
-    opts?: { atomic?: boolean; createParents?: boolean }
+    opts?: { atomic?: boolean; createParents?: boolean; exclusive?: boolean }
   ): Promise<void> {
     const entry = await this.acquire(hostId)
     const target = normalizeSftpPath(rawPath)
@@ -479,6 +479,17 @@ class SftpService {
     const dir = target.slice(0, target.lastIndexOf('/')) || '/'
     try {
       if (opts?.createParents !== false) await this.mkdirRecursive(entry.sftp, dir)
+      if (opts?.exclusive) {
+        try {
+          await this.writeFile(entry.sftp, target, bytes, 'wx', `ws-${randomUUID()}`)
+        } catch (err) {
+          // SFTP v3 对 EXCL 冲突常只报 Failure；失败后确认占位，不做先查再写。
+          const exists = await call<Stats>((cb) => entry.sftp.lstat(target, cb as never)).then(() => true, () => false)
+          if (exists) throw Object.assign(new Error('文件已存在', { cause: err }), { code: 'EEXIST' })
+          throw err
+        }
+        return
+      }
       if (!opts?.atomic) {
         await this.writeFile(entry.sftp, target, bytes, 'w', `ws-${randomUUID()}`)
         return

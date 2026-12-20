@@ -19,5 +19,5 @@ export async function GET(request: Request) {
   if (!requestId) return jsonError(400, '缺少 requestId')
   const run = getRun(requestId)
   if (!run) return jsonError(404, '这条对话请求不存在或已过期')
-  return pipeRun(run)
+  return pipeRun(request, run)
 }

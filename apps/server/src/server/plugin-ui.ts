@@ -44,6 +44,8 @@ import type {
 } from '@fizz/contracts/agent-api'
 import { clientBundleRev, discoverServerPlugins, surfaceKeyOf, withRuntimeConfig } from './plugin-roots'
 import { domain } from './state'
+import { appLog } from '@fizz/workspace'
+import { createPluginTasksService } from './plugin-tasks'
 
 /** 一个面的坐标：哪个插件 + 哪一类 + 哪个 id（+ 可选参数：同一个面可以开多份） */
 export interface SurfaceRef {
@@ -255,7 +257,7 @@ async function mountOnce(pluginId: string, workspaceId?: string) {
   if (!descriptor) {
     throw new Error(`找不到插件 ${pluginId}（可能已被删除 / 停用，或不在当前作用域里）`)
   }
-  const mounted = await mountDescriptor(descriptor, workspace?.path)
+  const mounted = await mountDescriptor(descriptor, workspace?.path, workspaceId)
   return { ...mounted, workspacePath: workspace?.path }
 }
 
@@ -265,7 +267,7 @@ async function mountOnce(pluginId: string, workspaceId?: string) {
  * 服务全给齐（tools / prompt / hooks / ui / uploads / models / rpc）：插件的 `inject`
  * 声明了其中某个却被推迟的话，`apply` 就不会跑，注册表也就是空的。
  */
-async function mountDescriptor(descriptor: PluginDescriptor, workspacePath?: string) {
+async function mountDescriptor(descriptor: PluginDescriptor, workspacePath?: string, workspaceId?: string) {
   const [withConfig] = withRuntimeConfig([descriptor])
   const plugin = await loadPluginModule(descriptor.file)
 
@@ -278,6 +280,7 @@ async function mountDescriptor(descriptor: PluginDescriptor, workspacePath?: str
   ctx.set('models', new ModelsService(ctx))
   const rpc = new RpcService(ctx)
   ctx.set('rpc', rpc)
+  ctx.set('tasks', createPluginTasksService(descriptor, workspaceId))
   const fork = ctx.plugin(plugin, withConfig.config)
   return {
     ctx,
@@ -317,7 +320,7 @@ export async function invokePluginRpc(opts: {
     if (!descriptor.enabled) {
       return { ok: false, status: 404, error: `插件「${descriptor.name}」已停用，先在设置里开启它` }
     }
-    mounted = await mountDescriptor(descriptor, workspace?.path)
+    mounted = await mountDescriptor(descriptor, workspace?.path, opts.workspaceId)
     if (!mounted.rpc.methods().length) {
       return {
         ok: false,
@@ -475,6 +478,21 @@ function toastCollector(): { fn: (message: unknown, kind?: unknown) => void; dra
   }
 }
 
+/** 插件界面 logger 的参数 → 单行正文（与 plugin-log-sink 的 textOf 同一口径） */
+function textOfArgs(args: unknown[]): string {
+  return args
+    .map((value) => {
+      if (typeof value === 'string') return value
+      if (value instanceof Error) return value.message
+      try {
+        return JSON.stringify(value) ?? String(value)
+      } catch {
+        return String(value)
+      }
+    })
+    .join(' ')
+}
+
 /** 给 `render` / `onAction` 的上下文（刻意很小：插件真正需要的都在它自己的闭包里） */
 function renderContextOf(
   mounted: Awaited<ReturnType<typeof mountOnce>>,
@@ -489,8 +507,20 @@ function renderContextOf(
     ...(params ? { params } : {}),
     ...(toast ? { toast } : {}),
     logger: {
-      warn: (...args: unknown[]) => console.warn(`[plugin-ui:${mounted.name}]`, ...args),
-      error: (...args: unknown[]) => console.error(`[plugin-ui:${mounted.name}]`, ...args)
+      warn: (...args: unknown[]) => {
+        console.warn(`[plugin-ui:${mounted.name}]`, ...args)
+        appLog.warn(
+          'plugin',
+          `[plugin-ui:${mounted.name}] ${textOfArgs(args)}`
+        )
+      },
+      error: (...args: unknown[]) => {
+        console.error(`[plugin-ui:${mounted.name}]`, ...args)
+        appLog.error(
+          'plugin',
+          `[plugin-ui:${mounted.name}] ${textOfArgs(args)}`
+        )
+      }
     }
   }
 }

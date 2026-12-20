@@ -227,6 +227,7 @@ class V2Connection implements AcpConnection {
     const sessionCaps = caps?.session
     this.mcpCapabilities = sessionCaps?.mcp ?? null
     this.init = {
+      mcpHttp: Boolean(this.mcpCapabilities?.http),
       promptImage: Boolean(sessionCaps?.prompt?.image),
       // v2 里 `capabilities.session` 出现即表示支持基线 list/resume/close
       canList: Boolean(sessionCaps),

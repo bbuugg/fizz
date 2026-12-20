@@ -886,6 +886,8 @@ export const desktopHost: AgentHost = {
    * `clipboard.writeImage`（见 agent-host 的 AGENT_IPC.copyImage）。
    */
   copyImageToClipboard: (png) => window.fizzHost.copyImage(png),
+  /** 纯文本写系统剪贴板：主进程原生通道，异步复制不依赖用户激活 */
+  copyTextToClipboard: (text) => window.fizzHost.copyText(text),
   /**
    * ZMODEM（rz/sz）的文件能力：全部走主进程的系统对话框 / 写盘
    * （`agent:zmodem:*` 三条通道，见 agent-host 的 transport-ipc）。
@@ -911,6 +913,7 @@ export const desktopHost: AgentHost = {
    * 连内部 loopback 的 `/api/terminal`）；其余仍是主进程 node-pty（本机 PTY，web 端则是
    * 服务端 PTY（WS））。
    */
+  openConversationTerminalSocket: openBridgeWorkbench,
   openTerminal: (options) =>
     options.containerWorkspaceId ? openBridgeContainerTerminal(options) : openLocalTerminal(options),
   /** SSH 终端：连**进程内后端**的 `/api/ssh/terminal`（凭据由后端解密，渲染端只说 hostId） */

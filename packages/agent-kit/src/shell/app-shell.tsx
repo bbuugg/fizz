@@ -36,13 +36,11 @@ import {
   setCommandPaletteOpener,
   type CommandPaletteEntry,
 } from "@fizz/agent-kit/shared/lib/command-palette";
-import { setPendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
-import type { ProjectUiAction } from "@fizz/agent-kit/shared/lib/tool-actions";
 import { Sidebar } from "@fizz/agent-kit/shell/layout/Sidebar";
 import { ActivityBar } from "@fizz/agent-kit/shell/layout/ActivityBar";
 import { setMobileSidebarOpen, useMobileSidebarOpen } from "@fizz/agent-kit/shared/lib/mobile-sidebar";
 import { resolveSidebarToggleTarget } from "@fizz/agent-kit/shared/lib/sidebar-toggle";
-import { WebTitleBar } from "@fizz/agent-kit/shell/layout/WebTitleBar";
+import { WorkspaceLayout } from "@fizz/agent-kit/shell/layout/WorkspaceLayout";
 import {
   openHostTab,
   openLocalTerminalTab,
@@ -66,6 +64,8 @@ import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import { SystemMonitorBadge } from "@fizz/agent-kit/shared/components/SystemMonitorBadge";
 import { BackgroundTasksBadge } from "@fizz/agent-kit/shared/components/BackgroundTasksBadge";
 import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
+import { TunnelBadge } from "@fizz/agent-kit/features/tunnels/TunnelBadge";
+import { TerminalSessionsBadge } from "@fizz/agent-kit/features/terminal/TerminalSessionsBadge";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
@@ -115,6 +115,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     activePanel,
     toggleSideTab,
     showSideTab,
+    openBrowserTab,
     sessionKey,
     toggleTerminalPanel,
     canTerminal,
@@ -137,7 +138,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    *
    * 为什么需要：`useAgentApp()` 返回的是 `agentAppFrom` 现场造的字面量（没有 memo）——
    * 清单类状态（会话标题 / 工作区 / 连接…）每变一次就是新引用。任何把 `app` 写进
-   * effect 依赖的地方都会跟着无关变化重跑。读字段的订阅（如下面那个 `uiAction` 监听）
+   * effect 依赖的地方都会跟着无关变化重跑。读字段的订阅（如下面那个 `browserActive` 监听）
    * 改成读 ref：功能一模一样，但不再每变一次摘挂一次监听器。
    *
    * 同一套做法在 `GitPanel` / `ServerDirPicker` 里已经用过（那边注释写了「直接进依赖
@@ -160,40 +161,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   /**
-   * 项目管理工具的 UI 动作(见 lib/tool-actions.ts):AI 助手 / 普通会话里
-   * 说「打开 xx」「给 yy 建个会话」,工具结果一到,这里全局接住。
-   * - `open-workspace`:切工作区 + 落到空态对话页 + 切到对话视图;
-   * - `conversation-created`:打开刚建好的那个会话(选中 + 切视图两件事一起做,
-   *   与侧栏点会话行同一条路);列表刷新不用管 —— state-ws 推 conversations 快照,自动;
-   *   带 `prompt` 时先记下待预填草稿 —— 打开动作会让新会话的 ChatPanel 挂上来,
-   *   那边挂好后主动来取 (lib/pending-draft.ts)。⚠️ 顺序不能反:必须先记再打开;
-   * - `project-created` 不处理:项目清单本来就自动刷新,抢把工作区切走反而突兀;
    * - `browser-active`:Agent 调了 `browser_*` → 自动把浏览器画面面板挂出来。三道闸:
    *   ① 只在「正看的这个会话」里动作(后台会话用浏览器不该抢当前会话的面板);
    *   ② 已挂出过就不动(Agent 一轮里会连着 snapshot / click,逐个弹会反复抢焦点);
    *   ③ 这个会话**真的开了内置浏览器**(会话开关 + 运行时已装)。
    */
   useEffect(() => {
-    const onUiAction = (e: Event): void => {
-      const detail = (e as CustomEvent<ProjectUiAction>).detail;
+    const onBrowserActive = (e: Event): void => {
+      const detail = (e as CustomEvent<{ conversationId: string }>).detail;
       /** 每次事件都用**当时**的那份 app（ref 读最新），而不是闭包里那份 */
       const current = appRef.current;
-      if (detail?.action === "open-workspace") {
-        current.selectWorkspace(detail.workspaceId, false);
-        current.openConversation(null);
-        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话内容标签。
-        openNewConversationTab();
-        return;
-      }
-      if (detail?.action === "conversation-created") {
-        if (detail.prompt)
-          setPendingDraft(detail.conversationId, detail.prompt);
-        openConversation(detail.conversationId, detail.workspaceId);
-        return;
-      }
-      if (detail?.action === "browser-active") {
+      if (detail?.conversationId) {
         if (detail.conversationId !== current.activeConversationId) return;
-        if (activePanel?.browserMounted) return;
+        if (activePanel?.browserTabs.length) return;
         /**
          * 第三道闸的由来:动作只凭**工具名**判(`browser_*`),而外部 playwright-mcp 的
          * 工具名与内置这套完全相同(`browser_navigate` / `browser_click` …)。
@@ -208,21 +188,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
          */
         const conversation = current.conversations.find((c) => c.id === detail.conversationId);
         if (!current.browserInstalled || !conversation?.browserSettings?.enabled) return;
-        showSideTab("browser");
+        openBrowserTab();
       }
     };
-    window.addEventListener(APP_EVENTS.uiAction, onUiAction);
-    return () => window.removeEventListener(APP_EVENTS.uiAction, onUiAction);
+    window.addEventListener(APP_EVENTS.browserActive, onBrowserActive);
+    return () => window.removeEventListener(APP_EVENTS.browserActive, onBrowserActive);
     /*
      * `app` 不在依赖里（读它几个字段而已，不是它的**引用**需要我们重新订阅）：
      * `useAgentApp()` 每次渲染都新建一个对象，而流式期间每个 token 都会让 Provider
      * 重渲染 —— 把 `app` 放进依赖，这个 effect 就每帧摘一次、挂一次 window 监听
      * （功能不变，纯属白干）。用 ref 读到最新那份即可。
      *
-     * 真正需要重订阅的是 `activePanel` / `openConversation` / `showSideTab`（它们变了
+     * 真正需要重订阅的是 `activePanel` / `showSideTab`（它们变了
      * 回调要闭到新值）；`app` 换成 ref 后它们仍是原样参与依赖。
      */
-  }, [appRef, activePanel, openConversation, showSideTab]);
+  }, [appRef, activePanel, openBrowserTab]);
 
   /**
    * 屏幕常亮：手机上等一轮 Agent 跑完不用守着不让手机息屏。
@@ -350,8 +330,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useNotifyWatcher({
     contentVisible: !paletteOpen && !(isMobile && mobileSidebarOpen),
   });
-  /** desktop 宿主自带原生标题栏（另一棵树），web 这边自己画一条 `WebTitleBar` */
-  const isDesktopHost = getAgentHost().capabilities.nativeTitleBar;
+
   /*
    * 只量键盘 → `<html>` 上的 `--kb-inset`（信息量，给需要自己抬一下的浮层用）。
    * ⚠️ 它**不再决定应用高度**：高度链是 `html, body, #root { height: 100% }`，
@@ -636,8 +615,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           所以宿主（`apps/desktop` / `apps/web` 的 `main.tsx`）**不要再在外面包一层
           `bg-sidebar`** —— 那层会先把整窗蒙一遍，侧栏再叠上这里这一层，症状就是
           「同一个主题 web 正常、desktop 侧栏像多了一层蒙版」（踩过）。
-          真要加底色，加在**没有**被这里覆盖的区域（例如 desktop 自绘标题栏，它在
-          `ClientRoot` 之外，自己带 `bg-sidebar`）。
 
           工作区画布由内容容器自己画 `bg-background`（`VIEW_FRAME`），不是这里。
           改这里之前先看 `themes.css` 里「主题背景」那段。
@@ -651,38 +628,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         状态栏要整宽，所以必须放在工作行之外单独占一行（见 StatusBar.tsx）。
       */}
           <div className="flex h-full flex-col overflow-hidden bg-sidebar text-foreground">
-            {/*
-          窗口级顶栏：**只有 web 宿主有**（desktop 那边是另一棵 React 树里的自绘标题栏，
-          带原生窗口控制，见 `apps/desktop/src/renderer/TitleBar.tsx`）。这里补的是
-          「品牌 + 手机上侧栏的唯一入口」，见 `WebTitleBar` 的文件头。
-        */}
-            {!isDesktopHost && <WebTitleBar />}
-            {/* 工作行：`min-h-0 flex-1` 才让里面的侧栏 / 主区各自滚动，不被内容撑高。
-            `relative` 是给手机端助手的浮层做定位基准：它只盖工作行，不盖顶栏
-            （`absolute inset-0` 而不是 `fixed`，见下面助手那段）。 */}
-            <div className="relative flex min-h-0 flex-1">
-              {/*
-          活动栏：最左的竖条图标（类 VS Code），点击切换功能区、拖拽重排。
-          它**常驻**、不随侧边栏折叠消失 —— 否则收起侧边栏后就再没有入口切回别的功能区。
-          菜单 / 展开侧栏已搬到**底部状态栏**（见 StatusBar.tsx），这里不再有底缘那一组。
-
-          手机形态下随侧栏抽屉**同进同出**（`railHidden` 由抽屉开关派生）—— 收起来是
-          **完全不渲染**（不是收成 0 宽留空），展开时是占位的常驻竖条。
-        */}
+            <WorkspaceLayout
+              mobile={isMobile}
+              collapsed={sidebarHidden}
+              hasSidebar={Boolean(activity.sidebar)}
+              main={children}
+            >
+              {/* 活动栏常驻，窄屏时随抽屉一起收起。侧栏折叠到 0 宽，保留内部状态。 */}
               {!railHidden && <ActivityBar />}
-              {/*
-          侧边栏外壳：折叠动画 = 外层容器宽度过渡 + overflow-hidden 裁掉内部。
-          外层一直挂着、不随折叠卸载：① 动画才有得播；② 行内状态收起后再展开还在。
-
-          ⚠️ 折叠态就是**收成 0 宽**（连同内部的展开按钮一起消失）。这里踩过一轮：
-          早先收成 0 + invisible，界面上确实没有任何入口能把它拉回来，于是改成收成
-          36px 的窄条、里面放一个「展开侧栏」。窄条是**治标**的 —— 它让「折叠」永远
-          折不干净（侧栏区域始终占着一条、还和展开态自己的按钮错位重影）。
-          真正的解法是把展开入口挪到**常驻**的地方：**活动栏那颗「当前功能区」的图标**
-          （桌面 = 折叠 / 展开侧栏，手机 = 开关抽屉），web 收起后底部状态栏还会补一颗
-          「展开侧栏」（见 StatusBar 的 `showExpand`）。入口不依赖侧栏，
-          侧栏就能老老实实收成 0。
-        */}
               <div
                 style={{ width: isMobile || sidebarHidden ? 0 : sidebarWidth }}
                 onTransitionEnd={(e) => {
@@ -730,36 +683,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {/* 侧栏右缘拖拽条：必须放在折叠外壳**外面**（外壳 overflow-hidden 会把它裁掉） */}
               {!isMobile && !sidebarHidden && (
                 <ResizeHandle
+                  className="app-no-drag z-20"
                   width={sidebarWidth}
                   min={200}
                   max={480}
                   onResize={setSidebarWidth}
                 />
               )}
-              {/* 工作区「浮岛」：与 sidebar / 窗口边缘留出距离，圆角 + 底色区分。
-            里面是主区域（`AppRoutes` → 多标签面板）。 */}
-              {/*
-          两端现在**都有**顶栏（desktop 自绘 / web 的 `WebTitleBar`），内容紧贴在它下面 ——
-          上内边距去掉，只留四边的浮岛留白。
-
-          ⚠️ 左内边距**只在手机形态给**：手机左边那根竖条常驻（不再支持藏起来），内容
-          贴上去才不至于左右不对称；桌面 / web 的左边永远贴着竖条或侧栏，它们自带底色，
-          视觉上就是那道留白。
-        */}
-              {/*
-          右内边距给主区与窗口边缘留出一致的 8px 间隔。
-        */}
-              <main
-                className={cn(
-                  "flex min-w-0 flex-1 flex-col",
-                   "pr-2",
-                  isMobile && "pl-2",
-                )}
-              >
-                {children}
-              </main>
-
-            </div>
+            </WorkspaceLayout>
 
             {/*
           应用内更新提示（desktop 打包版专属）：只在「有新版本待下载 / 已下载待重启」时
@@ -792,12 +723,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 更新指示条点它只打开设置（不直接下载，理由见 AppUpdateBadge 文件头）。
                 两颗清单徽标放最左（紧贴 spacer）：它们比「有新版本」更常用，点开都是一张
                 清单；靠右留给「定位到别处去」的入口，日志压在最末。
-                命令面板**原先在这儿最右**（一颗 ⌘ 图标），现已上移到顶栏中央的搜索框
+                命令面板入口已移到顶栏搜索按钮
                 （见 `TitleBarSearch`）—— 图标看不出是搜索，夹在日志 / 文件管理中间只能
                 靠 tooltip 分辨。这里不要再加回去。
               */
               actions={
                 <>
+                  {/* 运行中的 SSH 隧道：有才出现，点开全局隧道面板 */}
+                  <TunnelBadge />
+                  {/* 服务端保活的终端（主机 SSH / 本机 / 会话侧栏）：有才出现，按来源分组接回 */}
+                  <TerminalSessionsBadge />
                   {/* 耗时活儿「转到后台」之后唯一的常驻可见处（无任务时自己隐掉） */}
                   <BackgroundTasksBadge app={app} />
                   {/* SFTP 上传 / 下载：原来是右下角一张常驻浮层，改成同款徽标（无传输时自己隐掉） */}
@@ -843,6 +778,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 // 别把 activeWorkspace 传进去。
                 if (host.kind === "local") {
                   openLocalTerminalTab({
+                    hostId: host.id,
                     cwd: host.cwd ?? "",
                     shellId: host.shellId ?? null,
                     shellName: host.shellName,

@@ -13,7 +13,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/contracts/workspace'
-import { searchWorkspaceFiles } from './workspace-file-search'
+import { rankWorkspaceFiles, searchWorkspaceFiles } from './workspace-file-search'
 
 // ripgrep 那一侧整个 mock 掉（`null` = 没装 rg）：绝不在单测里 spawn 真实进程
 vi.mock('@fizz/tools', () => ({
@@ -76,6 +76,39 @@ const TREE: Tree = {
 }
 
 describe('searchWorkspaceFiles', () => {
+  it.each(['./src/api/Tag.php', 'src\\api\\Tag.php', '/ws/src/api/Tag.php', 'src//api/./Tag.php'])('归一化 %s', async (query) => {
+    const result = await searchWorkspaceFiles(fakeBackend(TREE), query)
+    expect(result.entries[0]?.path).toBe('src/api/Tag.php')
+  })
+
+  it('Windows 工作区支持不同大小写的盘符与根路径', async () => {
+    const backend = fakeBackend(TREE)
+    const result = await searchWorkspaceFiles({ ...backend, root: 'D:\\Repo' }, 'd:\\repo\\src\\api\\Tag.php')
+    expect(result.entries[0]?.path).toBe('src/api/Tag.php')
+  })
+
+  it('旧清单漏掉完整路径时直查并优先返回，不让相似文件挤掉新文件', async () => {
+    const backend = fakeBackend(TREE)
+    backend.stat = vi.fn(async () => ({ type: 'file' as const, size: 10 }))
+    const result = await searchWorkspaceFiles(backend, './src/Event', { limit: 1 })
+    expect(backend.stat).toHaveBeenCalledWith('/ws/src/Event')
+    expect(result.entries.map(e => e.path)).toEqual(['src/Event'])
+    expect(result.truncated).toBe(true)
+  })
+
+  it('不直查项目外或被忽略的路径', async () => {
+    const backend = fakeBackend(TREE)
+    backend.stat = vi.fn(async () => ({ type: 'file' as const, size: 10 }))
+    for (const path of ['../x', '/ws2/a', 'src/../../a', 'C:\\other\\x', 'node_modules/a.ts', 'dist/bundle.js']) {
+      expect((await searchWorkspaceFiles(backend, path)).entries).toEqual([])
+    }
+    expect(backend.stat).not.toHaveBeenCalled()
+  })
+
+  it('索引不完整与普通分页分开提示，零命中也有提示', () => {
+    expect(rankWorkspaceFiles([], 'missing', 50, true)).toMatchObject({ indexTruncated: true, truncated: true })
+  })
+
   it('文件名子串匹配、不区分大小写', async () => {
     const result = await searchWorkspaceFiles(fakeBackend(TREE), 'eventreg')
     expect(result.entries.map((e) => e.path)).toEqual(['src/EventRegistration.php'])

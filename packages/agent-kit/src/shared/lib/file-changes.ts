@@ -30,7 +30,7 @@ import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
 import { diffLines, diffStat } from './diff'
 import { toolDisplayAdapterIdOf } from './tool-display-adapters'
 import { toolCallSucceeded } from './tool-call-status'
-import { isAbsoluteFilePath, workspaceRelativePath } from './workspace-path'
+import { workspaceRelativePath } from './workspace-path'
 
 /** 一条「改动的文件」：展示路径（'/' 分隔）+ 增删行数 */
 export interface FileChange {
@@ -129,15 +129,8 @@ export function fileChangesOf(message: AgentChatMessage): FileChange[] {
   return changes
 }
 
-/**
- * 这个路径是否落在工作区之外（卡片行首那颗「项目外」小标签）。
- *
- * 相对路径一律算工作区内（工具就是按工作区根解析的）；绝对路径要能按工作区根削出
- * 相对路径才算里面 —— 削不出来（别的盘 / 别的仓库）就是「项目外」。远端工作区的
- * 根也是绝对路径，同样适用。
- */
+/** 汇总卡的「项目外」标签与工具卡的文件跳转共用同一判断，含 ACP 的 `../` 路径。 */
 export function isOutsideWorkspace(path: string, root: string): boolean {
-  if (!isAbsoluteFilePath(path)) return false
   return workspaceRelativePath(path, root) === null
 }
 

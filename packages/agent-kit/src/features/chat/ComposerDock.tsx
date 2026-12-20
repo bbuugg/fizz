@@ -30,9 +30,9 @@
  * 面板**不占布局**：它渲染在 portal 里、浮在消息区之上，所以展开 / 收起都不改变输入框
  * 的位置（早先的「就地撑开一块」会推着输入框和审批卡上下跳）。
  *
- * 宽度取**输入框宽度的一半**（`panelWidth`，量的是所在那一行的宽度，见下方测量处的
+ * 宽度取**输入框宽度的 70%**（`panelWidth`，量的是所在那一行的宽度，见下方测量处的
  * 注释）：模型面板固定 `w-72` 是因为它只有单行短名，这里每行是「标题 + 副行」，
- * 按半宽铺开正好，也不至于像通栏那样一路顶到消息区边上。
+ * 按七成宽铺开正好，也不至于像通栏那样一路顶到消息区边上。
  *
  * ## 什么在跑，谁就亮
  *
@@ -67,6 +67,7 @@ import {
   type KeyboardEvent,
   type ReactNode
 } from 'react'
+import { flushSync } from 'react-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -86,6 +87,7 @@ import type {
 } from '@fizz/contracts/agent-api'
 import { SUBAGENT_META, type SubagentDelegation } from '@fizz/contracts/types'
 import { BorderBeam } from 'border-beam'
+import { toast } from 'sonner'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
 import { PickerList, PickerPanel } from '@fizz/ui/picker-panel'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -93,6 +95,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefersReducedMotion'
 import { toolLabel } from '@fizz/agent-kit/shared/lib/parts'
+import { taskHandoffPrompt } from '@fizz/agent-kit/shared/lib/task-handoff'
 import { initStateClient, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -124,23 +127,29 @@ export interface SubagentDockItem {
 type DockSection = 'subagents' | 'tasks'
 
 /**
- * 收集当前会话里**还在跑**的子智能体。
+ * 收集当前会话里**还在跑**的子智能体（含已转入后台的）。
  *
- * `live`（本轮是否还在流式）是必需的门：进程被杀 / 断电时，落盘的派活记录会一直停在
- * `running`，重启后照它画一枚「正在运行」就是永远不会消失的假信号。子智能体真的在跑时主轮
- * 必然还在流式 —— 子 run 的 signal 与父轮取或（见 `subagents.ts`）。
+ * `live`（本轮是否还在流式）只门控 `running` 状态：进程被杀 / 断电时，落盘的派活记录
+ * 会一直停在 `running`，重启后照它画一枚「正在运行」就是永远不会消失的假信号。
+ *
+ * 后台模式（`background`）不靠 `live` 判——父轮收尾后后台子智能体仍在跑，由调用方用
+ * 服务端任务表（`kind === 'subagent'` 且仍在 `running`）确认，避免重启后的假记录。
  */
 export function collectRunningSubagents(
   messages: AgentChatMessage[],
   live: boolean
 ): SubagentDockItem[] {
-  if (!live) return []
   const items: SubagentDockItem[] = []
   for (const message of messages) {
     for (const part of message.parts) {
       if (part.type !== 'tool-call') continue
       const delegation = part.delegation
-      if (!delegation || delegation.status !== 'running') continue
+      if (!delegation) continue
+      if (delegation.status === 'running') {
+        if (!live) continue
+      } else if (delegation.status !== 'background') {
+        continue
+      }
       items.push({ toolCallId: part.toolCallId, delegation, tool: part.subagentTool })
     }
   }
@@ -331,6 +340,21 @@ const DOCK_ROW_CLASS =
   'flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60'
 
 /**
+ * 弹出清单的标题栏：图标 + 标题，与状态栏「保活的终端」弹层
+ * （`features/terminal/TerminalSessionsBadge.tsx`）同一套版式。
+ */
+function DockPanelHeader({ icon, title }: { icon: ReactNode; title: string }) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 px-3 pt-2 pb-1">
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
+    </div>
+  )
+}
+
+/**
  * 清单里的行是**普通按钮**，不是 cmdk 的 item，所以键要在这里截住：
  * `PickerPanel` 内部的 `Command` 根接管了整棵子树的键盘事件，**Enter 一律 `preventDefault`
  * 后去选高亮项**（`picker-panel` 头注释里那条同理，底部动作因此放在 `Command` 外面）。
@@ -346,7 +370,10 @@ const interceptPanelKeys = (event: KeyboardEvent<HTMLDivElement>): void => {
 
 /** 后台任务那块的数据：清单轮询 + 详情（日志）按需拉，口径与状态栏那张全局清单一致 */
 function useSessionTasks(api: AgentApp['api'], conversationId: string | undefined) {
+  const t = useT()
   const [all, setAll] = useState<BackgroundTaskView[]>([])
+  /** 上一轮的任务状态：用来认出「这一轮刚好收场」的后台任务并提示 */
+  const prevStatusRef = useRef<Map<string, BackgroundTaskStatus> | null>(null)
   /**
    * 「刚结束」的任务 → 窗口起点（id → 时间戳），见 `apply` 里的补起点规则。
    *
@@ -372,6 +399,20 @@ function useSessionTasks(api: AgentApp['api'], conversationId: string | undefine
     runningRef.current = new Set(
       next.filter((task) => task.status === 'running').map((task) => task.id)
     )
+    const previous = prevStatusRef.current
+    if (previous && conversationId) {
+      for (const task of next) {
+        if (task.sessionId !== conversationId || task.attachedToTurn === true) continue
+        if (task.kind === 'subagent') continue
+        if (previous.get(task.id) !== 'running' || task.status === 'running') continue
+        if (task.status === 'done') {
+          toast.success(t('后台任务已完成：{title}', { title: task.title }))
+        } else if (task.status === 'failed') {
+          toast.error(t('后台任务失败：{title}', { title: task.title }))
+        }
+      }
+    }
+    prevStatusRef.current = new Map(next.map((task) => [task.id, task.status]))
     setAll(next)
     const stamp = Date.now()
     setEndedAt((prev) => {
@@ -386,7 +427,7 @@ function useSessionTasks(api: AgentApp['api'], conversationId: string | undefine
       }
       return out ?? prev
     })
-  }, [])
+  }, [conversationId, t])
 
   // 清单：事件驱动 + 轮询兜底（两条路共用一个 in-flight 闸）
   useEffect(() => {
@@ -445,7 +486,13 @@ function useSessionTasks(api: AgentApp['api'], conversationId: string | undefine
    * 用户在两个地方看到的相对位置不会变。
    */
   const rows = useMemo(() => {
-    const mine = all.filter((task) => task.sessionId === conversationId)
+    const mine = all.filter(
+      (task) =>
+        task.sessionId === conversationId &&
+        task.attachedToTurn !== true &&
+        // 子智能体走独立的「子智能体」入口，不混进后台任务清单
+        task.kind !== 'subagent'
+    )
     const visible: BackgroundTaskView[] = []
     for (const task of mine) {
       if (task.status === 'running' || task.id === expandedId) {
@@ -516,7 +563,23 @@ function useSessionTasks(api: AgentApp['api'], conversationId: string | undefine
     void api?.dismissBackgroundTask(id).then(applyResult).catch(() => undefined)
   }
 
-  return { rows, now, detail, expandedId, setExpandedId, stop, dismiss }
+  /** 仍在运行的后台子智能体任务 id：只用来确认消息里的 `background` 派活不是重启后的假记录 */
+  const runningSubagentIds = useMemo(
+    () =>
+      new Set(
+        all
+          .filter(
+            (task) =>
+              task.kind === 'subagent' &&
+              task.attachedToTurn !== true &&
+              task.status === 'running'
+          )
+          .map((task) => task.id)
+      ),
+    [all]
+  )
+
+  return { rows, runningSubagentIds, now, detail, expandedId, setExpandedId, stop, dismiss }
 }
 
 /**
@@ -538,7 +601,22 @@ export function ComposerDock({
   onOpenSubagent: OpenSubagent
 }) {
   const t = useT()
-  const tasks = useSessionTasks(app?.api ?? null, conversationId)
+  const api = app?.api ?? null
+  const tasks = useSessionTasks(api, conversationId)
+  /**
+   * 子智能体是**独立入口**，不混进后台任务清单：
+   * - 前台 `running` 由 `collectRunningSubagents` 的 live 门挡掉重启后的假记录；
+   * - 后台 `background` 可能父轮已收尾，必须用服务端任务表里仍在运行的 `subagent` 任务确认，
+   *   否则服务重启后残留的 background 派活会永远显示成「运行中」。
+   */
+  const visibleSubagents = useMemo(() => {
+    if (!api) return subagents
+    return subagents.filter(
+      (item) =>
+        item.delegation.status !== 'background' ||
+        tasks.runningSubagentIds.has(item.toolCallId)
+    )
+  }, [api, subagents, tasks.runningSubagentIds])
   const [open, setOpen] = useState<DockSection | null>(null)
   /**
    * 只停**这一条**子智能体的通道 —— 与派活卡头部那颗停止钮是同一个 action
@@ -547,10 +625,11 @@ export function ComposerDock({
   const stopCommand = useAgentStore((s) => s.stopCommand)
   /** 已点、服务端还没回：那颗钮换成转圈并禁用，免得连点（子 run 收尾有几十毫秒的窗口） */
   const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set())
+  const [handingOff, setHandingOff] = useState<string | null>(null)
   /** 子智能体行上的运行时长（每秒一格，见 `useNow` 的注释） */
-  const subagentNow = useNow(subagents.length > 0)
+  const subagentNow = useNow(visibleSubagents.length > 0)
   /**
-   * 面板宽度 = **输入框宽度的一半**。
+   * 面板宽度 = **输入框宽度的 70%**。
    *
    * 量的是**父级那一行**，不是这一排药丸自己：药丸合并到工具栏同一行之后只剩内容宽
    * （`flex` 子项不再撑满），父级才是与输入框卡片等宽的那条壳 —— `ChatComposer` 的
@@ -558,29 +637,34 @@ export function ComposerDock({
    * `ResizeObserver` 跟上窗口缩放与侧栏开合（限宽 768px 以内会跟着变）。
    *
    * 面板渲染在 portal 里、跟药丸不在同一棵 DOM，所以宽度只能算成像素用 `style` 给 ——
-   * 写 `w-1/2` 会变成「视口的一半」，不是输入框的一半。
+   * 写 `w-3/4` 之类会变成「视口的比例」，不是输入框的比例。
    *
    * ⚠️ 因此调用方必须把它放进一条**满宽**的行里（不能是 `w-fit` / 居中的壳），否则
-   * 算出来的是那条壳的一半，不是输入框的一半。
+   * 算出来的是那条壳的七成，不是输入框的七成。
    */
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
   const [rowWidth, setRowWidth] = useState(0)
   useLayoutEffect(() => {
     const row = rootEl?.parentElement
     if (!row) return
-    const measure = (): void => setRowWidth(row.getBoundingClientRect().width)
-    measure()
-    const observer = new ResizeObserver(measure)
+    const measure = (flush: boolean): void => {
+      const next = row.getBoundingClientRect().width
+      // 窗口拖拽时同步提交，避免浮层面板宽度晚一帧追容器。
+      if (flush) flushSync(() => setRowWidth(next))
+      else setRowWidth(next)
+    }
+    measure(false)
+    const observer = new ResizeObserver(() => measure(true))
     observer.observe(row)
     return () => observer.disconnect()
   }, [rootEl])
   const panelWidth =
-    rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth / 2)) : undefined
+    rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth * 0.7)) : undefined
 
   // 展开的那一块自己空了（子智能体跑完 / 任务被关掉）：跟着收起，别留一块空清单
   useEffect(() => {
-    if (open === 'subagents' && subagents.length === 0) setOpen(null)
-  }, [open, subagents.length])
+    if (open === 'subagents' && visibleSubagents.length === 0) setOpen(null)
+  }, [open, visibleSubagents.length])
   useEffect(() => {
     if (open === 'tasks' && tasks.rows.length === 0) setOpen(null)
   }, [open, tasks.rows.length])
@@ -599,13 +683,19 @@ export function ComposerDock({
   const { theme } = useTheme()
   const reducedMotion = usePrefersReducedMotion()
 
-  if (subagents.length === 0 && tasks.rows.length === 0) return null
+  if (visibleSubagents.length === 0 && tasks.rows.length === 0) return null
 
-  const hasSubagents = subagents.length > 0
+  const hasSubagents = visibleSubagents.length > 0
   const hasTasks = tasks.rows.length > 0
   const runningTasks = tasks.rows.filter((task) => task.status === 'running').length
 
-  const stopSubagent = (toolCallId: string): void => {
+  const stopSubagent = (item: SubagentDockItem): void => {
+    // 后台子智能体在统一任务表里跑：取消要走后台任务接口，stopCommand 只认前台那轮
+    if (item.delegation.status === 'background') {
+      tasks.stop(item.toolCallId)
+      return
+    }
+    const toolCallId = item.toolCallId
     setStopping((prev) => new Set(prev).add(toolCallId))
     /*
      * `scope` 必须显式传这个面板的会话 id，不能靠「活跃会话」兜底：多标签 / 分屏下
@@ -624,6 +714,18 @@ export function ComposerDock({
         return next
       })
     })
+  }
+
+  const handOffTask = (task: BackgroundTaskView, result: string | undefined): void => {
+    if (!app?.send) return
+    setHandingOff(task.id)
+    void app
+      .send(taskHandoffPrompt(task, result))
+      .then((sent) => {
+        if (sent) toast.success(t('已交给 Agent 处理'))
+      })
+      .catch(() => toast.error(t('交给 Agent 处理失败')))
+      .finally(() => setHandingOff(null))
   }
 
   return (
@@ -645,13 +747,13 @@ export function ComposerDock({
             <PopoverTrigger asChild>
               <DockPill
                 icon={<ListTree className="size-3.5 shrink-0 text-muted-foreground" />}
-                count={subagents.length}
+                count={visibleSubagents.length}
                 label={t('个子智能体')}
                 open={open === 'subagents'}
                 ariaLabel={
                   open === 'subagents'
                     ? t('收起子智能体')
-                    : t('展开子智能体（{count} 个运行中）', { count: subagents.length })
+                    : t('展开子智能体（{count} 个运行中）', { count: visibleSubagents.length })
                 }
                 // 减少动态效果：流光不开，退成静态内描边（与输入卡片同一条规则）
                 className={cn(reducedMotion && 'shadow-[inset_0_0_0_1px_var(--primary)]')}
@@ -666,9 +768,15 @@ export function ComposerDock({
             sideOffset={6}
             collisionPadding={8}
             style={{ width: panelWidth }}
+            header={
+              <DockPanelHeader
+                icon={<ListTree aria-hidden="true" />}
+                title={t('子智能体 {count} 个', { count: visibleSubagents.length })}
+              />
+            }
           >
             <PickerList className="pt-2" onKeyDown={interceptPanelKeys}>
-              {subagents.map((item) => {
+              {visibleSubagents.map((item) => {
                 const meta = SUBAGENT_META[item.delegation.subagentId]
                 const displayName =
                   item.delegation.name ?? meta?.name ?? item.delegation.subagentId
@@ -705,7 +813,9 @@ export function ComposerDock({
                         </span>
                         <span className="flex min-w-0 items-baseline gap-1 text-[0.6875rem] text-muted-foreground">
                           <span className="shrink-0">{displayName}</span>
-                          {item.tool ? (
+                          {item.delegation.status === 'background' ? (
+                            <span className="min-w-0 truncate">{t('后台运行中')}</span>
+                          ) : item.tool ? (
                             <span className="min-w-0 truncate">
                               {t('· 正在 {tool}', { tool: toolLabel(item.tool) })}
                             </span>
@@ -719,7 +829,7 @@ export function ComposerDock({
                       disabled={isStopping}
                       aria-label={t('停止子智能体')}
                       title={t('停止子智能体')}
-                      onClick={() => stopSubagent(item.toolCallId)}
+                      onClick={() => stopSubagent(item)}
                       className="inline-flex size-5 shrink-0 items-center justify-center rounded text-destructive transition-colors hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-60"
                     >
                       {isStopping ? (
@@ -779,13 +889,21 @@ export function ComposerDock({
             sideOffset={6}
             collisionPadding={8}
             style={{ width: panelWidth }}
+            header={
+              <DockPanelHeader
+                icon={<SquareTerminal aria-hidden="true" />}
+                title={t('后台任务 {count} 个', { count: tasks.rows.length })}
+              />
+            }
           >
             <PickerList className="pt-2" onKeyDown={interceptPanelKeys}>
               {tasks.rows.map((task) => {
                 const expanded = tasks.expandedId === task.id
                 const isRunning = task.status === 'running'
                 // 详情可能还是上一条的（切换那一瞬），对不上就当「加载中」
-                const lines = tasks.detail?.task.id === task.id ? tasks.detail.logs : []
+                const currentDetail = tasks.detail?.task.id === task.id ? tasks.detail : null
+                const lines = currentDetail?.logs ?? []
+                const result = currentDetail?.result
                 return (
                   <div key={task.id} className={DOCK_ROW_CLASS} data-state={task.status}>
                     <TaskStatusIcon status={task.status} />
@@ -802,6 +920,14 @@ export function ComposerDock({
                           {describeStatus(task, tasks.now, t)}
                         </span>
                       </div>
+                      {task.detail ? (
+                        <div
+                          className="truncate text-[0.6875rem] text-muted-foreground"
+                          title={task.detail}
+                        >
+                          {task.detail}
+                        </div>
+                      ) : null}
                       {/* 跑着的时候最新一行日志就是进度（收起来时才有意义，展开后就是冗余） */}
                       {!expanded && isRunning && task.lastLog ? (
                         <div
@@ -816,8 +942,8 @@ export function ComposerDock({
                           {task.error}
                         </div>
                       ) : null}
-                      {/* 有输出才给展开入口：后台命令的日志就是它唯一的过程证据 */}
-                      {task.logCount > 0 ? (
+                      {/* 有日志或结果才给展开入口：它们就是任务的过程与结论证据 */}
+                      {task.logCount > 0 || task.hasResult ? (
                         <button
                           type="button"
                           aria-expanded={expanded}
@@ -834,11 +960,34 @@ export function ComposerDock({
                           </span>
                         </button>
                       ) : null}
-                      {expanded ? (
+                      {expanded && result !== undefined ? (
+                        <div className="mt-1 max-h-48 overflow-y-auto overscroll-contain rounded-md bg-muted/40 px-2 py-1">
+                          <div className="mb-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+                            {t('任务结果')}
+                          </div>
+                          <div className="whitespace-pre-wrap break-words text-xs text-foreground">
+                            {result}
+                          </div>
+                        </div>
+                      ) : null}
+                      {expanded && task.logCount > 0 ? (
                         <LogPane
                           lines={lines}
-                          loading={tasks.detail?.task.id !== task.id}
+                          loading={currentDetail === null}
                         />
+                      ) : null}
+                      {expanded && !isRunning && app?.send ? (
+                        <button
+                          type="button"
+                          disabled={handingOff === task.id || currentDetail === null}
+                          onClick={() => handOffTask(task, result)}
+                          className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] text-primary transition-colors hover:bg-primary/10 disabled:pointer-events-none disabled:opacity-60"
+                        >
+                          {handingOff === task.id ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : null}
+                          {t('交给 Agent 处理')}
+                        </button>
                       ) : null}
                     </div>
 

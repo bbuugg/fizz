@@ -9,12 +9,14 @@
  * 的树状 / 平铺偏好），点文件在**右侧文件面板**打开这次提交的 diff（只读快照）。
  * 取回来的结果**按 hash 缓存**：反复展开同一次提交不再打网络。
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Copy, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { GitCommit, GitCommitDiffResult, GitCommitFileStat } from '@fizz/git'
 import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@fizz/ui/hover-card'
+import { GLASS_PANEL_CLASS } from '@fizz/ui/liquid-glass'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -25,6 +27,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
+import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { FileDiffView } from '@fizz/agent-kit/features/git/FileDiffView'
 import { ChangeTreeList } from '@fizz/agent-kit/features/git/GitChangeTree'
 import type { CommitResetTarget } from '@fizz/agent-kit/features/git/reset-policy'
@@ -34,8 +37,15 @@ import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import { statusTone } from '@fizz/agent-kit/features/git/ChangeRow'
 import { FileLineStat } from '@fizz/agent-kit/features/git/FileLineStat'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { CommitHoverCard, CommitTime, commitIdentity } from '@fizz/agent-kit/features/git/CommitHoverCard'
+
+/** 悬停详情卡首次弹出的延迟（与侧栏会话列表同一口径：扫过列表不闪卡）。 */
+const HOVER_CARD_OPEN_DELAY = 450
+/** 卡片收起后仍算「热」的余温：换行时旧卡先收、新卡立刻接上。 */
+const HOVER_CARD_WARM_MS = 400
 
 /** 历史提交里点一个文件、在右侧面板打开 diff 时交给调用方的东西 */
 export interface CommitDiffOpenTarget {
@@ -99,18 +109,6 @@ function commitFileLabel(file: GitCommitFileStat, treeView: boolean): string {
   return file.oldPath ? `${base(file.oldPath)} → ${base(file.path)}` : base(file.path)
 }
 
-/** 时间来自列表或已就绪的详情；触屏展开后也能直接查看，不依赖悬停提示。 */
-function CommitTime({ date }: { date: string }) {
-  if (!date) return null
-  const parsed = new Date(date)
-  const valid = !Number.isNaN(parsed.getTime())
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  const localTime = valid
-    ? `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`
-    : date
-  return valid ? <time dateTime={date}>{localTime}</time> : <>{date}</>
-}
-
 function CommitMetadataRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="break-words">
@@ -118,10 +116,6 @@ function CommitMetadataRow({ label, children }: { label: string; children: React
       <dd className="inline">{children}</dd>
     </div>
   )
-}
-
-function commitIdentity(name: string, email?: string): string {
-  return name && email ? `${name} <${email}>` : name || email || ''
 }
 
 /** 列表元信息立即可见，详情只补充当前提交；长文本换行，不改变文件树的布局。 */
@@ -192,11 +186,14 @@ function CommitMetadata({ commit, detail }: { commit: GitCommit; detail: GitComm
 function CommitDetail({
   detail,
   treeView,
+  onInsertSnippet,
   onOpenDiff
 }: {
   detail: GitCommitDiffResult
   /** 树状还是平铺：跟随面板头部那颗「按目录树显示」的偏好 */
   treeView: boolean
+  /** diff 选区气泡「添加到会话」 */
+  onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 点文件 → 在右侧面板打开这次提交里该文件的 diff */
   onOpenDiff?: (target: CommitDiffOpenTarget) => void
 }) {
@@ -265,7 +262,7 @@ function CommitDetail({
         {expanded && (
           // pl-14 ≈ 文件行缩进 + 状态字母 w-4 + gap-1.5：diff 正文与文件名左对齐
           <div className="pl-14">
-            <FileDiffView path={fullLabel} hunks={hunks} hideHeader />
+            <FileDiffView path={fullLabel} hunks={hunks} hideHeader highlightPath={file.path} onInsertSnippet={onInsertSnippet} />
           </div>
         )}
       </div>
@@ -299,6 +296,7 @@ function CommitDetail({
 export function GitHistory({
   app,
   workspaceId,
+  repo,
   commits,
   busy,
   hasMore,
@@ -307,10 +305,12 @@ export function GitHistory({
   onCheckout,
   onReset,
   treeView,
+  onInsertSnippet,
   onOpenCommitDiff
 }: {
   app: AgentApp
   workspaceId: string
+  repo?: string
   commits: GitCommit[]
   /** 整个面板正在忙（提交 / 推送…）：禁用检出按钮，别在一次操作中途再发一次 */
   busy: boolean
@@ -328,6 +328,8 @@ export function GitHistory({
   onReset: (target: CommitResetTarget) => void
   /** 文件清单树状还是平铺（跟随面板头部那颗「按目录树显示」的偏好） */
   treeView: boolean
+  /** diff 选区气泡「添加到会话」 */
+  onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 点提交里的文件 → 在右侧文件面板打开它的 diff */
   onOpenCommitDiff?: (target: CommitDiffOpenTarget) => void
 }) {
@@ -338,6 +340,36 @@ export function GitHistory({
   const [loading, setLoading] = useState(false)
   /** 按 hash 缓存取回的结果（内存里，不落盘：一次会话内反复展开同一条是主要场景） */
   const [cache] = useState(() => new Map<string, GitCommitDiffResult>())
+  /**
+   * 悬停详情卡是否「热」着（弹出过、或刚收起来不久），口径与侧栏会话列表一致：
+   * 热着时 `openDelay` 压到 0，换行时旧卡当场收、新卡当场开；凉下来才恢复 450ms。
+   * 必须是 state：延迟是渲染期读的，ref 变了其它行不会重渲染。
+   */
+  const [hoverCardWarm, setHoverCardWarm] = useState(false)
+  const hoverCardWarmTimer = useRef<number | null>(null)
+
+  const handleHoverCardOpenChange = (open: boolean): void => {
+    if (hoverCardWarmTimer.current !== null) {
+      window.clearTimeout(hoverCardWarmTimer.current)
+      hoverCardWarmTimer.current = null
+    }
+    if (open) {
+      setHoverCardWarm(true)
+      return
+    }
+    hoverCardWarmTimer.current = window.setTimeout(() => {
+      hoverCardWarmTimer.current = null
+      setHoverCardWarm(false)
+    }, HOVER_CARD_WARM_MS)
+  }
+
+  /** 卸载时清掉「凉下来」计时器 */
+  useEffect(
+    () => () => {
+      if (hoverCardWarmTimer.current !== null) window.clearTimeout(hoverCardWarmTimer.current)
+    },
+    []
+  )
 
   /*
    * ⚠️ 依赖里用 `app.api`（稳定）而不是 `app`（每次渲染都是新对象）。
@@ -365,7 +397,7 @@ export function GitHistory({
     setLoading(true)
     setDetail(null)
     gitApi
-      .gitCommit(workspaceId, openHash)
+      .gitCommit(workspaceId, openHash, repo)
       .then((res) => {
         if (!alive) return
         cache.set(openHash, res)
@@ -381,7 +413,7 @@ export function GitHistory({
     return () => {
       alive = false
     }
-  }, [gitApi, workspaceId, openHash, cache])
+  }, [gitApi, workspaceId, openHash, cache, repo])
 
   return (
     <div>
@@ -408,6 +440,8 @@ export function GitHistory({
                const expanded = openHash === c.hash
                // 切换提交后 effect 尚未清空旧详情的那一帧，也不能显示上一条的作者 / 正文 / 文件。
                const currentDetail = expanded && !loading && detail?.hash === c.hash ? detail : null
+               // 悬停卡也吃详情缓存：展开过的提交再把正文 / 变更统计显示出来，不发新请求。
+               const hoverDetail = cache.get(c.hash) ?? currentDetail
               return (
                 <div key={c.hash}>
                   {/*
@@ -418,33 +452,35 @@ export function GitHistory({
                     Radix 的 ContextMenu 自带触摸长按（约 700ms），所以手机上也用得上 ——
                     不需要再照 FilesPanel 那样单做一套底部 Sheet。
                   */}
-                  <ContextMenu>
-                    <ContextMenuTrigger asChild>
-                      <div className="flex items-center gap-1.5 py-1 pr-2 text-sm hover:bg-foreground/10">
-                        {/* 展开开关：整行只有它一个按钮，点行内其它地方不触发展开（避免误触） */}
-                        <button
-                          type="button"
-                          aria-label={expanded ? t('收起 {short} 的改动', { short: c.short }) : t('查看 {short} 改了什么', { short: c.short })}
-                          aria-expanded={expanded}
-                          onClick={() => setOpenHash(expanded ? null : c.hash)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 pl-5 text-left"
-                        >
-                          {expanded ? (
-                            <ChevronDown className="size-3.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="size-3.5 shrink-0" />
-                          )}
-                          <span className="shrink-0 font-mono text-muted-foreground">{c.short}</span>
-                          <span
-                            className="min-w-0 flex-1 truncate"
-                            title={`${c.subject}\n${commitIdentity(c.author, c.authorEmail)} · ${c.committedDate || c.date}`}
-                          >
-                            {c.subject}
-                          </span>
-                        </button>
-                      </div>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent className="w-56">
+                  <HoverCard
+                    openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}
+                    closeDelay={0}
+                    onOpenChange={handleHoverCardOpenChange}
+                  >
+                    <ContextMenu>
+                      <HoverCardTrigger asChild>
+                        <ContextMenuTrigger asChild>
+                          <div className="flex items-center gap-1.5 py-1 pr-2 text-sm hover:bg-foreground/10">
+                            {/* 展开开关：整行只有它一个按钮，点行内其它地方不触发展开（避免误触） */}
+                            <button
+                              type="button"
+                              aria-label={expanded ? t('收起 {short} 的改动', { short: c.short }) : t('查看 {short} 改了什么', { short: c.short })}
+                              aria-expanded={expanded}
+                              onClick={() => setOpenHash(expanded ? null : c.hash)}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 pl-5 text-left"
+                            >
+                              {expanded ? (
+                                <ChevronDown className="size-3.5 shrink-0" />
+                              ) : (
+                                <ChevronRight className="size-3.5 shrink-0" />
+                              )}
+                              <span className="shrink-0 font-mono text-muted-foreground">{c.short}</span>
+                              <span className="min-w-0 flex-1 truncate">{c.subject}</span>
+                            </button>
+                          </div>
+                        </ContextMenuTrigger>
+                      </HoverCardTrigger>
+                      <ContextMenuContent className="w-56">
                       {/*
                         两个都给了：完整哈希是 `git revert / cherry-pick / blame` 唯一可靠的
                         入口（短哈希有碰撞与失效问题），而列表里显示的一直是短哈希 ——
@@ -497,8 +533,22 @@ export function GitHistory({
                           </ContextMenuItem>
                         </ContextMenuSubContent>
                       </ContextMenuSub>
-                    </ContextMenuContent>
-                  </ContextMenu>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                    {/*
+                      悬停详情卡：从行右侧弹出（面板本身很窄，塞进行里会把 subject 挤没）。
+                      外壳与侧栏会话行 / 模型选择那颗 Popover 同一套 `GLASS_PANEL_CLASS`；
+                      不做进出动画，换行时旧卡必须当场消失、新卡当场出现。
+                    */}
+                    <HoverCardContent
+                      side="right"
+                      align="start"
+                      sideOffset={10}
+                      className={cn('w-80 rounded-xl', GLASS_PANEL_CLASS, 'animate-none!')}
+                    >
+                      <CommitHoverCard commit={c} detail={hoverDetail} />
+                    </HoverCardContent>
+                  </HoverCard>
                   {expanded && (
                     <>
                       <CommitMetadata commit={c} detail={currentDetail} />
@@ -510,6 +560,7 @@ export function GitHistory({
                         <CommitDetail
                           detail={currentDetail}
                           treeView={treeView}
+                          onInsertSnippet={onInsertSnippet}
                           onOpenDiff={onOpenCommitDiff}
                         />
                       ) : null}

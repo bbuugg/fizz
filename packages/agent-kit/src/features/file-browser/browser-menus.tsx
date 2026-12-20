@@ -182,6 +182,7 @@ export interface BlankMenuProps {
   showHidden: boolean
   hasClipboard: boolean
   clipboardCount: number
+  onNewDraft?: () => void
   onNewFile?: () => void
   onNewDir?: () => void
   onPaste?: () => void
@@ -196,6 +197,7 @@ export function BlankMenuItems({
   showHidden,
   hasClipboard,
   clipboardCount,
+  onNewDraft,
   onNewFile,
   onNewDir,
   onPaste,
@@ -203,7 +205,7 @@ export function BlankMenuItems({
   onSelectAll,
   onToggleHidden
 }: BlankMenuProps): React.JSX.Element {
-  const hasCreate = Boolean(onNewDir || onNewFile)
+  const hasCreate = Boolean(onNewDir || onNewFile || onNewDraft)
   return (
     <>
       {onNewDir ? (
@@ -216,6 +218,12 @@ export function BlankMenuItems({
         <ContextMenuItem onSelect={onNewFile}>
           <FilePlus2 className="size-3.5" />
           新建文件
+        </ContextMenuItem>
+      ) : null}
+      {onNewDraft ? (
+        <ContextMenuItem onSelect={onNewDraft}>
+          <FilePenLine className="size-3.5" />
+          新建临时文件
         </ContextMenuItem>
       ) : null}
       {onPaste ? (

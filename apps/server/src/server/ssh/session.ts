@@ -52,6 +52,8 @@ class SshSession implements SshTerminalSession {
   private chain: ConnectedChain | null = null
   private stream: ClientChannel | null = null
   private killed = false
+  /** 建连期的取消器：kill() 时 abort，让在途的主机密钥确认立刻拒绝而不是挂到超时 */
+  private readonly connectAbort = new AbortController()
   /** 目标 PTY 尺寸：shell 流建立前收到的 resize 先缓存，建立后补应用 */
   private desiredCols: number
   private desiredRows: number
@@ -98,7 +100,11 @@ class SshSession implements SshTerminalSession {
     try {
       const chain = await connectWithJumps(host, {
         // 逐阶段上报给渲染端（resolving → handshake → authenticating，跳板链会带 detail）
-        onStage: (stage, detail) => this.handlers.onProgress({ stage, detail })
+        onStage: (stage, detail) => this.handlers.onProgress({ stage, detail }),
+        // kill() 时 abort → 在途的 TOFU 确认立刻失败，不会等 120s 超时
+        signal: this.connectAbort.signal,
+        // 用户显式打开终端：此前拒绝过也重新弹窗确认（后台轮询仍保持抑制）
+        promptOnRejected: true
       })
       if (this.killed) {
         chain.dispose()
@@ -204,6 +210,9 @@ class SshSession implements SshTerminalSession {
 
   kill(): void {
     this.killed = true
+    // 先 abort：建连途中（hostVerifier 等待用户确认时）chain 还是 null，
+    // 只有取消信号能让那个在途请求立刻拒绝。已连上后再 abort 是空操作。
+    this.connectAbort.abort()
     try {
       this.stream?.close()
     } catch {

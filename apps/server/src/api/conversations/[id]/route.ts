@@ -9,9 +9,11 @@ import { agentBrowserSessionId } from '@fizz/contracts'
 import { abortAcpTurn } from '@fizz/acp'
 import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'
+import { terminalSessions } from '@/lib/server/terminal/persistent'
 import { stopSessionRunning } from '@/lib/server/background-tasks'
 import { stopConversationRun } from '@/lib/server/chat-run'
 import { forgetAcpTranscript } from '@/lib/server/acp-transcripts'
+import { clearConversationNotices } from '@/lib/server/conversation-notices'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function GET(
@@ -42,6 +44,8 @@ export async function DELETE(
   // 只发信号不等收场（删除不该被一条杀不掉的进程拖住），任务体自己尽快收尾。
   stopSessionRunning(id)
   domain.deleteConversation(id)
+  clearConversationNotices(id)
+  terminalSessions.closeConversation(id)
   forgetAcpTranscript(id)
   /**
    * 这个会话的浏览器 profile 跟着删（Cookie / 登录态 / localStorage / HTTP 缓存都在

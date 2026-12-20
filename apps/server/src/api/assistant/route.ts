@@ -1,5 +1,5 @@
 /**
- * 项目管理助手:发一句话并返回 SSE 流(帧协议与 /api/chat 完全一致)。
+ * 终端助手:发一句话并返回 SSE 流(帧协议与 /api/chat 完全一致)。
  * POST /api/assistant(body: `AssistantSendInput`)
  *
  * 路由壳:一轮的启动在 `lib/server/assistant-turn.ts`;断线接回复用
@@ -17,5 +17,5 @@ export async function POST(request: Request) {
 
   const started = await startAssistantTurn(body)
   if (!started.ok) return jsonError(started.status, started.message)
-  return pipeRun(started.run)
+  return pipeRun(request, started.run)
 }

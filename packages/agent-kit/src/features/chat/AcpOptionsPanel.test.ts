@@ -1,12 +1,27 @@
-/** 防回归：选项列的键盘事件不能冒泡给 cmdk 误选模型；不取消按钮默认行为，Escape / Tab 留给浮层。 */
-import { describe, expect, it, vi } from 'vitest'
-import type { ReactElement, KeyboardEventHandler } from 'react'
+/** 防回归：单选候选在行内展开，只有当前值高亮，按键不能误选外层模型。 */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement, type ReactElement, type KeyboardEventHandler } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AcpAgentView } from '@fizz/contracts/agent-api'
 
-vi.mock('react', async (original) => ({ ...await original<typeof import('react')>(), useEffect: vi.fn() }))
+const disclosureState = vi.hoisted(() => ({
+  expanded: null as string | null,
+  setExpanded: vi.fn(),
+}))
+vi.mock('react', async (original) => ({
+  ...await original<typeof import('react')>(),
+  useCallback: (fn: unknown) => fn,
+  useEffect: vi.fn(),
+  useState: vi.fn(() => [disclosureState.expanded, disclosureState.setExpanded]),
+}))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
 import { AcpOptionsPanel } from './AcpOptionsPanel'
+
+beforeEach(() => {
+  disclosureState.expanded = null
+  disclosureState.setExpanded.mockClear()
+})
 
 describe('ACP 选项键盘边界（纯事件桩，不渲染 DOM）', () => {
   const panel = () => AcpOptionsPanel({
@@ -32,17 +47,26 @@ describe('ACP 选项键盘边界（纯事件桩，不渲染 DOM）', () => {
     expect(event.stopPropagation).not.toHaveBeenCalled()
     expect(event.preventDefault).not.toHaveBeenCalled()
   })
+
+  it('候选列表展开时 Escape 先收起列表，不关闭外层选择器', () => {
+    disclosureState.expanded = 'mode-agent-mode'
+    const event = { key: 'Escape', stopPropagation: vi.fn(), preventDefault: vi.fn() }
+    panel().props.onKeyDown?.(event as never)
+    expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(disclosureState.setExpanded).toHaveBeenCalledWith(null)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+  })
 })
 
 /**
  * 防回归：ACP 二级里这一列**常驻**，宽度不随内容伸缩。按内容决定列在不在的话，切到没有
  * configOptions 的模型时，模型列表会先被加宽、回来又缩回去，看起来闪一下。
  *
- * 纯 props 树检查（仓库只有 node 环境，不渲染 DOM）。
+ * 用 props 树与静态标记检查布局和选项状态，不依赖浏览器 DOM 环境。
  */
 describe('ACP 选项列常驻、内容按状态收敛', () => {
-  const tree = (appOverride: Record<string, unknown> = {}): unknown =>
-    AcpOptionsPanel({
+  const tree = (appOverride: Record<string, unknown> = {}): unknown => {
+    return AcpOptionsPanel({
       app: {
         conversations: [{ id: 'conv', backend: 'acp', configId: 'agent' }],
         activeConversationId: 'conv',
@@ -50,6 +74,7 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
       } as unknown as AgentApp,
       agent: { id: 'agent' } as AcpAgentView,
     })
+  }
 
   /** 收集节点树里所有 `role`（组件是纯 props 结构，没有 DOM 环境） */
   const collectRoles = (node: unknown, acc: string[] = []): string[] => {
@@ -115,5 +140,86 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
       ],
     })
     expect(collectRoles(node)).not.toContain('status')
+  })
+
+  it('单选项在行内展开候选值，点击选项后收起', () => {
+    const app = {
+      conversations: [{
+        id: 'conv',
+        backend: 'acp',
+        configId: 'agent',
+          acpModes: {
+          configId: 'mode',
+          current: 'build',
+            available: [{ id: 'build', name: 'Build' }, { id: 'plan', name: 'Plan' }],
+          },
+          acpThoughtLevel: {
+            name: 'Effort', current: 'low',
+            options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }],
+          },
+      }],
+      activeConversationId: 'conv',
+      setAcpAgentMode: vi.fn().mockResolvedValue({ ok: true }),
+    } as unknown as AgentApp
+    const agent = { id: 'agent' } as AcpAgentView
+    const collapsed = renderToStaticMarkup(createElement(AcpOptionsPanel, { app, agent }))
+    expect(collapsed).toContain('aria-expanded="false"')
+    expect(collapsed).not.toContain('Plan')
+    expect(collapsed).not.toContain('data-slot="dropdown-menu-content"')
+
+    disclosureState.expanded = 'mode-agent-mode'
+    const expanded = renderToStaticMarkup(createElement(AcpOptionsPanel, { app, agent }))
+    expect(expanded.match(/aria-expanded="true"/g)).toHaveLength(1)
+    expect(expanded.indexOf('模式')).toBeLessThan(expanded.indexOf('Plan'))
+    expect(expanded.indexOf('Plan')).toBeLessThan(expanded.indexOf('Effort'))
+    expect(expanded).not.toContain('High')
+    expect(expanded).not.toContain('radio')
+    expect(expanded).toMatch(/<button [^>]*aria-current="true"[^>]*bg-foreground\/10[^>]*>Build<\/button>/)
+    expect(expanded).toMatch(/<button [^>]*aria-current="false"[^>]*>Plan<\/button>/)
+
+    const optionTree = AcpOptionsPanel({ app, agent })
+    const findOptionRow = (node: unknown): { onPick?: (value: string) => void } | undefined => {
+      if (node === null || node === undefined || typeof node !== 'object') return undefined
+      if (Array.isArray(node)) {
+        for (const child of node) {
+          const found = findOptionRow(child)
+          if (found) return found
+        }
+        return undefined
+      }
+      const element = node as { type?: { name?: string }; props?: Record<string, unknown> }
+      if (element.type?.name === 'OptionRow' && element.props?.option) {
+        return element.props as { onPick?: (value: string) => void }
+      }
+      return findOptionRow(element.props?.children)
+    }
+    const optionRow = findOptionRow(optionTree)
+    optionRow?.onPick?.('build')
+    expect(disclosureState.setExpanded).toHaveBeenCalledWith(null)
+    expect(app.setAcpAgentMode).not.toHaveBeenCalled()
+    disclosureState.setExpanded.mockClear()
+    optionRow?.onPick?.('plan')
+    expect(disclosureState.setExpanded).toHaveBeenCalledWith(null)
+    expect(app.setAcpAgentMode).toHaveBeenCalledWith('agent', 'conv', 'plan')
+  })
+
+  it('boolean 配置仍显示开关，不展开候选列表', () => {
+    const html = renderToStaticMarkup(createElement(AcpOptionsPanel, {
+      app: {
+        conversations: [{
+          id: 'conv',
+          backend: 'acp',
+          configId: 'agent',
+          acpOptions: {
+            options: [{ configId: 'sandbox', name: 'Sandbox', kind: 'boolean', current: true, options: [] }],
+          },
+        }],
+        activeConversationId: 'conv',
+      } as unknown as AgentApp,
+      agent: { id: 'agent' } as AcpAgentView,
+    }))
+    expect(html).toContain('role="switch"')
+    expect(html).not.toContain('aria-expanded')
+    expect(html).not.toContain('role="radiogroup"')
   })
 })

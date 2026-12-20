@@ -24,6 +24,8 @@ import {
   conversationNotify,
   isConversationNotifyEvent
 } from '@fizz/agent-kit/shared/lib/conversation-notify'
+import { browserActiveConversationId } from '@fizz/agent-kit/shared/lib/browser-active'
+import { APP_EVENTS } from '@fizz/agent-kit/shared/lib/app-events'
 import { initConversationActivity } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { notify } from '@fizz/agent-kit/shared/lib/notify'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
@@ -63,6 +65,17 @@ export function useNotifyWatcher(view: ConversationSeenView): void {
     initStateClient()
     initConversationActivity()
     return subscribeServerEvent((event) => {
+      // 服务端浏览器 MCP 执行成功直接广播：转成外壳既有的 browserActive 窗口事件，
+      // 不依赖 ACP 上报的工具名（外部 Agent 可能包装成 DeferExecuteTool）。
+      const browserConversationId = browserActiveConversationId(event)
+      if (browserConversationId) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(APP_EVENTS.browserActive, {
+            detail: { conversationId: browserConversationId }
+          }))
+        }
+        return
+      }
       // 只认「审批 / 提问 / 跑完」三类；其余（预览文件变化、后台任务清单、各种 *-resolved）跳过
       if (!isConversationNotifyEvent(event)) return
       const visible = contentVisible && !conversationSeenBlockers.getSnapshot() &&

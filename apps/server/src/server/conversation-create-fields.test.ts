@@ -18,11 +18,13 @@ describe('conversationCreateFields：新建会话要落哪些字段', () => {
     const fields = conversationCreateFields({
       workspaceId: 'ws-1',
       mcpServerIds: ['chrome-devtools', 'filesystem'],
-      browserSettings: { enabled: true, channel: 'bundled' }
+      browserSettings: { enabled: true, channel: 'bundled' },
+      collaborationEnabled: true
     })
 
     expect(fields.mcpServerIds).toEqual(['chrome-devtools', 'filesystem'])
     expect(fields.browserSettings).toEqual({ enabled: true, channel: 'bundled' })
+    expect(fields.collaborationEnabled).toBe(true)
   })
 
   it('显式的空选择保留为空数组（= 一个都不用），不能当成「没传」', () => {

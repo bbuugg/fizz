@@ -5,6 +5,7 @@
 import { probeMcpServerTools } from '@fizz/mcp'
 import { domain } from '@/lib/server/state'
 import { jsonError } from '@/app/api/_lib/auth'
+import { mcpOAuthProviderFor } from '@/lib/server/mcp-oauth'
 
 export async function GET(
   _request: Request,
@@ -13,5 +14,6 @@ export async function GET(
   const { id } = await params
   const server = domain.listMcpServers().find((s) => s.id === id)
   if (!server) return jsonError(404, 'MCP server 不存在')
-  return Response.json(await probeMcpServerTools(server))
+  const authProvider = mcpOAuthProviderFor(server)
+  return Response.json(await probeMcpServerTools(server, authProvider ? { authProvider } : {}))
 }

@@ -10,11 +10,16 @@
  * 本模块刻意与 Electron / 具体宿主解耦（依赖经 `setBrowserProfilesRoot` /
  * `setBrowserChannelResolver` 注入），可被纯 Node 验证脚本直接跑。
  */
+import { createServer as createNetServer } from 'node:net'
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright'
 import type {
   BrowserChannel,
   BrowserFrame,
-  BrowserSessionClosed,
+  BrowserCommand,
+  BrowserControl,
+  BrowserDisplay,
+  BrowserResult,
+  BrowserBox,
   BrowserSessionState,
   BrowserViewportMode
 } from '@fizz/contracts'
@@ -47,15 +52,16 @@ async function loadChromium(): Promise<Chromium> {
   return (await import('playwright')).chromium
 }
 
-/** screencast 帧节流：最多 ~30fps，避免把 CPU 都喂给编码（静止页面也会持续推帧） */
-const MIN_FRAME_INTERVAL = 33
+import { PanelData, validateDisplay } from './panel'
+import { DevicePreview } from './device-preview'
+import { CLIPBOARD_BINDING, CLIPBOARD_INIT_SCRIPT, clipboardPayloadOf } from './clipboard'
 
 // ---------------------------------------------------------------------------
 // 订阅中心（hub）：sessionId → 订阅者集合
 // ---------------------------------------------------------------------------
 
 /** 推给渲染端的事件（自带 sessionId，便于路由） */
-export type BrowserEvent = BrowserFrame | BrowserSessionState | BrowserSessionClosed
+export type BrowserEvent = import('@fizz/contracts').BrowserEvent
 
 type BrowserSubscriber = (event: BrowserEvent) => void
 
@@ -91,6 +97,76 @@ function emitBrowserClosed(payload: { sessionId: string; reason: string }): void
 }
 
 // ---------------------------------------------------------------------------
+// CDP 端点（给最新 @playwright/mcp 经 --cdp-endpoint 附加到内置浏览器）
+// ---------------------------------------------------------------------------
+
+/**
+ * 每个会话预留下的 loopback 调试端口。**浏览器关闭后仍保留**：Playwright MCP 子进程
+ * 记着这个 `--cdp-endpoint`，浏览器在同一个端口重启时 MCP 下一次调用会自行重连；
+ * 只有会话被删除 / 应用退出（`purge` / `closeAll`）才释放。
+ */
+const cdpPorts = new Map<string, number>()
+const pendingCdpPorts = new Map<string, Promise<number>>()
+
+function cdpEndpointOf(port: number): string {
+  return `http://127.0.0.1:${port}`
+}
+
+function allocateLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createNetServer()
+    server.unref()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = address && typeof address === 'object' ? address.port : 0
+      server.close((error) => {
+        if (error) reject(error)
+        else if (!port) reject(new Error('Failed to allocate a CDP port for the browser.'))
+        else resolve(port)
+      })
+    })
+  })
+}
+
+/**
+ * 浏览器可能还没启动时就要把稳定端点交给 MCP：先预留端口并记在会话名下，
+ * 随后 `BrowserSession.start()` 启动 Chromium 时用同一个端口。
+ */
+export async function prepareBrowserCdpEndpoint(sessionId: string): Promise<string> {
+  const active = browserSessions.get(sessionId)
+  const activeEndpoint = active?.cdpEndpoint
+  if (activeEndpoint) {
+    if (!cdpPorts.has(sessionId)) {
+      const parsed = Number(new URL(activeEndpoint).port)
+      if (Number.isInteger(parsed) && parsed > 0) cdpPorts.set(sessionId, parsed)
+    }
+    return activeEndpoint
+  }
+  const existing = cdpPorts.get(sessionId)
+  if (existing !== undefined) return cdpEndpointOf(existing)
+  let pending = pendingCdpPorts.get(sessionId)
+  if (!pending) {
+    pending = allocateLoopbackPort()
+      .then((port) => {
+        cdpPorts.set(sessionId, port)
+        return port
+      })
+      .finally(() => {
+        if (pendingCdpPorts.get(sessionId) === pending) pendingCdpPorts.delete(sessionId)
+      })
+    pendingCdpPorts.set(sessionId, pending)
+  }
+  return cdpEndpointOf(await pending)
+}
+
+/** 会话删除 / 应用退出时释放预留端口 */
+export function releaseBrowserCdpEndpoint(sessionId: string): void {
+  cdpPorts.delete(sessionId)
+  pendingCdpPorts.delete(sessionId)
+}
+
+// ---------------------------------------------------------------------------
 // 配置注入（与宿主解耦）
 // ---------------------------------------------------------------------------
 
@@ -106,10 +182,7 @@ export function resolveBrowserChannel(): BrowserChannel {
 }
 
 /** 一次性配置（后端启动时调用）：根目录 + 浏览器来源偏好 */
-export function configureBrowser(opts: {
-  profilesRoot: string
-  channel?: () => BrowserChannel
-}): void {
+export function configureBrowser(opts: { profilesRoot: string; channel?: () => BrowserChannel }): void {
   setBrowserProfilesRoot(opts.profilesRoot)
   if (opts.channel) setBrowserChannelResolver(opts.channel)
 }
@@ -137,11 +210,14 @@ const startingSessions = new Map<string, Promise<BrowserSession>>()
  */
 export async function ensureBrowserSession(
   sessionId: string,
-  mode: BrowserViewportMode = DEFAULT_BROWSER_VIEWPORT
+  mode: BrowserViewportMode = DEFAULT_BROWSER_VIEWPORT,
+  channel = resolveBrowserChannel()
 ): Promise<BrowserSession> {
+  const starting = startingSessions.get(sessionId)
+  if (starting) return starting
   let session = browserSessions.get(sessionId)
   if (session && !session.isAlive()) {
-      await browserSessions.close(sessionId, 'Session expired; restarting').catch(() => {})
+    await browserSessions.close(sessionId, 'Session expired; restarting').catch(() => {})
     session = undefined
   }
   if (!session) session = browserSessions.create(sessionId, createBrowserSessionHandlers())
@@ -149,7 +225,7 @@ export async function ensureBrowserSession(
     const inflight = startingSessions.get(sessionId)
     if (inflight) return inflight
     const target = session
-    const launching = target.start(resolveBrowserChannel(), mode).then(
+    const launching = target.start(channel, mode).then(
       () => {
         startingSessions.delete(sessionId)
         return target
@@ -184,33 +260,94 @@ export function createBrowserSessionHandlers(): BrowserSessionHandlers {
   }
 }
 
+type BrowserDevice = Pick<BrowserDisplay, 'width' | 'height' | 'dpr' | 'mode' | 'touch' | 'scheme'>
+
+/** 每颗引擎标签页（Chromium page）各自一份的运行时状态与 screencast 句柄 */
+interface PageState {
+  cdp: CDPSession | null
+  pendingCdp?: Promise<CDPSession | null>
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  buttonsMask: number
+  screencasting: boolean
+  startingScreencast?: Promise<void>
+  lastFrameAt: number
+  trailingFrame?: ReturnType<typeof setTimeout>
+  lastFrame: BrowserFrame | null
+}
+
+function emptyPageState(): PageState {
+  return {
+    cdp: null,
+    title: '',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    buttonsMask: 0,
+    screencasting: false,
+    lastFrameAt: 0,
+    lastFrame: null
+  }
+}
+
+function deviceFromPreset(preset: BrowserViewportPreset): BrowserDevice {
+  return {
+    width: preset.width,
+    height: preset.height,
+    dpr: preset.dpr,
+    mode: preset.mode,
+    touch: preset.mode === 'mobile',
+    scheme: null
+  }
+}
+
 export class BrowserSession {
   readonly id: string
 
   private browser: Browser | null = null
   private context: BrowserContext | null = null
+  /** 引擎活动页（Agent / MCP 驱动的那个页面） */
   private page: Page | null = null
-  private cdp: CDPSession | null = null
+  /** 每页独立的 CDP 会话 / 推流 / 导航状态 */
+  private pageStates = new WeakMap<Page, PageState>()
+  /** 渲染端当前有可见面板订阅的引擎标签 id → 订阅连接数（隐藏的标签不推流） */
+  private watchedTabs = new Map<number, number>()
 
   private readonly handlers: BrowserSessionHandlers
-  private buttonsMask = 0
   private channelLabel: string | null = null
-  private title = ''
-  private loading = false
-  private canGoBack = false
-  private canGoForward = false
-  private viewportMode: BrowserViewportMode = DEFAULT_BROWSER_VIEWPORT
-  /** 页面视口（CSS px）：来自预设，**不跟随面板尺寸** */
-  private viewport = { width: 1280, height: 800 }
-  private lastFrameAt = 0
-  private screencasting = false
+  /** 每个标签页各自一份视口 / 设备模拟配置；新标签继承当前标签的设置 */
+  private pageDevices = new WeakMap<Page, BrowserDevice>()
+  private defaultDevice: BrowserDevice = deviceFromPreset(
+    browserViewportPreset(DEFAULT_BROWSER_VIEWPORT)
+  )
+  /** 仅对当前推流 / 整个会话生效的设置，不随标签切换 */
+  private stream: Pick<BrowserDisplay, 'quality' | 'fps' | 'idleMinutes'> = {
+    quality: 70,
+    fps: 30,
+    idleMinutes: 0
+  }
+  /** 客户端上报的系统/应用亮暗；`scheme: null`（跟随系统）时用它模拟 prefers-color-scheme */
+  private systemScheme: 'light' | 'dark' = 'light'
+  private control: BrowserControl = 'shared'
+  private busy = 0
+  private waiters = new Set<() => void>()
+  private idle?: ReturnType<typeof setTimeout>
+  private switching = Promise.resolve()
+  private devicePreview = new DevicePreview()
+  private panel = new PanelData(
+    () => this.pushState(),
+    (entry) => {
+      subscribers.get(this.id)?.forEach((cb) => cb({ type: 'log', sessionId: this.id, entry }))
+    }
+  )
+  private cdpPort: number | null = null
   private closed = false
   private contextBound = false
   private boundPages = new WeakSet<Page>()
   private desktopUserAgent = ''
-  /** 最近一帧画面：重挂载（切标签页回来）时静止页面等不到新帧，补这帧立刻出图 */
-  private lastFrame: BrowserFrame | null = null
-  /** 最近一次状态：同上，重挂载时补状态（URL / 可前进后退 / 加载中等） */
+  /** 最近一次状态：重挂载时补状态（URL / 可前进后退 / 加载中等） */
   private lastState: BrowserSessionState | null = null
 
   constructor(id: string, handlers: BrowserSessionHandlers) {
@@ -218,12 +355,30 @@ export class BrowserSession {
     this.handlers = handlers
   }
 
+  /** 供 Playwright MCP 附加的 CDP HTTP 端点；浏览器还没启动时也能从预留端口取到 */
+  get cdpEndpoint(): string | null {
+    const port = this.cdpPort ?? cdpPorts.get(this.id)
+    return port === undefined ? null : cdpEndpointOf(port)
+  }
+
+  private async ensureCdpPort(): Promise<number> {
+    if (this.cdpPort !== null) return this.cdpPort
+    const existing = cdpPorts.get(this.id)
+    if (existing !== undefined) {
+      this.cdpPort = existing
+      return existing
+    }
+    const port = await allocateLoopbackPort()
+    cdpPorts.set(this.id, port)
+    this.cdpPort = port
+    return port
+  }
+
   async start(channel: BrowserChannel, mode: BrowserViewportMode = DEFAULT_BROWSER_VIEWPORT): Promise<void> {
     if (this.browser) return
 
     const preset = browserViewportPreset(mode)
-    this.viewportMode = preset.mode
-    this.applyViewport(preset)
+    this.defaultDevice = deviceFromPreset(preset)
 
     const failures: string[] = []
 
@@ -262,32 +417,68 @@ export class BrowserSession {
     const chromium = await loadChromium()
     this.channelLabel = attempt.label
     const contextOptions = {
-      viewport: this.viewport,
+      viewport: { width: preset.width, height: preset.height },
       deviceScaleFactor: preset.dpr,
       ignoreHTTPSErrors: true
     }
     const profileDir = browserProfileDirOf(this.id)
+    const cdpPort = await this.ensureCdpPort()
+    const launchOptions = {
+      ...attempt.options,
+      args: [...(attempt.options.args ?? []), `--remote-debugging-port=${cdpPort}`]
+    }
     if (profileDir) {
       this.context = await chromium.launchPersistentContext(profileDir, {
         headless: true,
-        ...attempt.options,
+        ...launchOptions,
         ...contextOptions
       })
       this.browser = this.context.browser()
     } else {
-      this.browser = await chromium.launch({ headless: true, ...attempt.options })
+      this.browser = await chromium.launch({ headless: true, ...launchOptions })
       this.context = await this.browser.newContext(contextOptions)
     }
+    await this.setupClipboard()
     const existing = this.context.pages()
-    this.page = existing[0] ?? (await this.context.newPage())
+    const page = existing[0] ?? (await this.context.newPage())
+    this.page = page
+    this.pageDevices.set(page, { ...this.defaultDevice })
     for (const extra of existing.slice(1)) void extra.close().catch(() => {})
-    this.bindPage(this.page)
+    this.bindPage(page)
     this.desktopUserAgent = await this.readUserAgent()
-    this.lastFrame = null
-    await this.startScreencast()
-    await this.applyPageEmulation()
+    await this.startScreencastFor(page)
+    await this.applyPageEmulation(page)
     this.bindSessionListeners()
     this.pushState()
+  }
+
+  /**
+   * 页面内 JS 写剪贴板 → 外层系统剪贴板：授剪贴板权限、挂绑定与注入脚本。
+   * 失败不影响浏览器启动（只是页面内复制不自动同步）。
+   */
+  private async setupClipboard(): Promise<void> {
+    const context = this.context
+    if (!context) return
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    await context
+      .exposeBinding(CLIPBOARD_BINDING, (source, raw: unknown) => {
+        this.emitClipboard(source.page, raw)
+      })
+      .catch(() => {})
+    await context.addInitScript({ content: CLIPBOARD_INIT_SCRIPT }).catch(() => {})
+  }
+
+  private emitClipboard(page: Page, raw: unknown): void {
+    if (this.closed) return
+    const payload = clipboardPayloadOf(raw)
+    if (!payload) return
+    const event: BrowserEvent = {
+      type: 'clipboard',
+      sessionId: this.id,
+      tab: this.panel.id(page),
+      ...payload
+    }
+    subscribers.get(this.id)?.forEach((cb) => cb(event))
   }
 
   /** 一次尝试失败后的收尾：清空本次尝试装配的句柄（`closed` / `contextBound` 不动） */
@@ -295,18 +486,25 @@ export class BrowserSession {
     this.browser = null
     this.context = null
     this.page = null
+    this.pageStates = new WeakMap<Page, PageState>()
+    this.watchedTabs.clear()
+    this.pageDevices = new WeakMap<Page, BrowserDevice>()
   }
 
   async close(reason = 'Closed by the user'): Promise<void> {
     if (this.closed) return
     this.closed = true
-    await this.stopScreencast().catch(() => {})
+    clearTimeout(this.idle)
+    this.waiters.forEach((wake) => wake())
+    await this.devicePreview.close()
+    const pages = this.pages()
+    await Promise.all(pages.map((page) => this.detachPage(page)))
     await this.browser?.close().catch(() => {})
     this.browser = null
     this.context = null
     this.page = null
-    this.cdp = null
-    this.lastFrame = null
+    this.pageStates = new WeakMap<Page, PageState>()
+    this.watchedTabs.clear()
     this.lastState = null
     this.handlers.onClosed(this.id, reason)
   }
@@ -316,9 +514,12 @@ export class BrowserSession {
   }
 
   /** 把最新一帧再推一次（面板重挂载时补画面） */
-  replayLastFrame(): void {
-    if (this.closed || !this.lastFrame) return
-    this.handlers.onFrame(this.lastFrame)
+  replayLastFrame(tab?: number): void {
+    if (this.closed) return
+    const page = tab === undefined ? this.page : (this.findPage(tab) ?? null)
+    if (!page) return
+    const frame = this.pageState(page).lastFrame
+    if (frame) this.handlers.onFrame(frame)
   }
 
   /** 把最近一次状态再推一次（面板重挂载时补状态，配合 `replayLastFrame`） */
@@ -332,73 +533,159 @@ export class BrowserSession {
     return this.page
   }
 
+  private pageState(page: Page): PageState {
+    let state = this.pageStates.get(page)
+    if (!state) {
+      state = emptyPageState()
+      this.pageStates.set(page, state)
+    }
+    return state
+  }
+
+  /** 当前打开的 page 列表（浏览器没起时为空；单元测试只塞了 page 也能走） */
+  private pages(): Page[] {
+    const context = this.context ?? this.page?.context() ?? null
+    if (!context) return []
+    try {
+      return context.pages().filter((page) => !page.isClosed())
+    } catch {
+      return []
+    }
+  }
+
+  private findPage(tab: number): Page | undefined {
+    return this.pages().find((page) => this.panel.id(page) === tab)
+  }
+
   private bindSessionListeners(): void {
     if (this.contextBound) return
     this.contextBound = true
-    this.context?.on('page', (p) => void this.adoptPage(p))
+    this.context?.on('page', (p) => {
+      this.bindPage(p)
+      void this.adoptPage(p).catch(() => {})
+    })
     this.browser?.on('disconnected', () => {
       if (!this.closed) void this.close('The browser process exited')
     })
   }
 
-  private async adoptPage(p: Page): Promise<void> {
-    if (this.closed || p === this.page) return
-    await this.stopScreencast().catch(() => {})
-    this.cdp = null
-    this.lastFrame = null
-    this.lastFrameAt = 0
+  private enqueue(fn: () => Promise<void>) {
+    const result = this.switching.then(fn)
+    this.switching = result.catch(() => {})
+    return result
+  }
 
+  private adoptPage(p: Page) {
+    return this.enqueue(() => this.activate(p))
+  }
+
+  private deviceOf(page: Page | null): BrowserDevice {
+    if (!page) return this.defaultDevice
+    let device = this.pageDevices.get(page)
+    if (!device) {
+      device =
+        this.page && this.page !== page
+          ? { ...this.deviceOf(this.page) }
+          : { ...this.defaultDevice }
+      this.pageDevices.set(page, device)
+    }
+    return device
+  }
+
+  private displayFor(page: Page | null): BrowserDisplay {
+    return { ...this.deviceOf(page), systemScheme: this.systemScheme, ...this.stream }
+  }
+
+  private async activate(p: Page) {
+    if (this.closed || p.isClosed() || p === this.page) return
+    await this.devicePreview.close()
+    const previous = this.page
+    if (!this.pageDevices.has(p)) this.pageDevices.set(p, { ...this.deviceOf(previous) })
     this.page = p
+    this.pushState()
+    await p.bringToFront()
     this.bindPage(p)
-    await this.startScreencast()
-    await this.applyPageEmulation()
-    await this.refreshNavigation()
+    // 非活动页若没有可见面板在订阅，就停掉它的推流（CDP 会话留着复用）
+    if (previous && previous !== p && !this.shouldStream(previous)) {
+      void this.stopScreencastFor(previous).catch(() => {})
+    }
+    await this.startScreencastFor(p)
+    await this.applyPageEmulation(p)
+    await this.refreshNavigation(p)
   }
 
   private bindPage(page: Page): void {
     if (this.boundPages.has(page)) return
     this.boundPages.add(page)
+    this.panel.watch(page)
+    // 当前文档可能已在注入脚本之前加载好（持久化 context 的首个页面）：补一次
+    void page.evaluate(CLIPBOARD_INIT_SCRIPT).catch(() => {})
 
     page.on('framenavigated', (frame) => {
-      if (frame !== page.mainFrame()) return
-      this.loading = false
-      void this.refreshNavigation()
+      if (frame !== page.mainFrame() || page.isClosed()) return
+      if (page === this.page) void this.devicePreview.close()
+      this.pageState(page).loading = false
+      void this.refreshNavigation(page)
     })
     page.on('load', () => {
-      this.loading = false
-      void this.refreshNavigation()
+      if (this.closed || page.isClosed()) return
+      const state = this.pageState(page)
+      state.loading = false
+      if (page === this.page) void this.refreshNavigation(page)
+      else
+        void this.panel.title(page).then((title) => {
+          state.title = title
+          this.pushState()
+        })
     })
     page.on('domcontentloaded', () => {
-      this.loading = false
-      void this.refreshNavigation()
+      if (this.closed || page.isClosed()) return
+      this.pageState(page).loading = false
+      if (page === this.page) void this.refreshNavigation(page)
+      else this.pushState()
     })
     page.on('close', () => {
-      if (this.closed || page !== this.page) return
-      void page.opener().then((opener) => {
-        if (opener && !opener.isClosed()) return this.adoptPage(opener)
-        return this.close('The page was closed')
-      })
+      if (this.closed) return
+      this.watchedTabs.delete(this.panel.id(page))
+      void this.detachPage(page).catch(() => {})
+      if (page !== this.page) return this.pushState()
+      const next = this.pages().filter((p) => p !== page).at(-1)
+      if (next) void this.adoptPage(next).catch(() => {})
+      else void this.close('The page was closed')
     })
   }
 
-  private async applyPageEmulation(): Promise<void> {
-    if (!this.page) return
-    const preset = browserViewportPreset(this.viewportMode)
-    await this.page.setViewportSize(this.viewport).catch(() => {})
-    await this.applyDeviceScaleFactor(preset.dpr)
-    await this.applyUserAgent(preset.mode)
+  private async applyPageEmulation(page: Page): Promise<void> {
+    if (page.isClosed()) return
+    const device = this.deviceOf(page)
+    await page.setViewportSize({ width: device.width, height: device.height })
+    await this.applyDeviceScaleFactor(page, device.dpr)
+    await this.applyUserAgent(page, device.mode)
+    await page.emulateMedia({ colorScheme: device.scheme ?? this.systemScheme })
+    const stream = this.pageState(page).cdp
+    await stream
+      ?.send('Emulation.setTouchEmulationEnabled', { enabled: device.touch })
+      .catch(() => {})
   }
 
-  private async refreshNavigation(): Promise<void> {
-    if (!this.page || !this.cdp) return
-    try {
-      const history = await this.cdp.send('Page.getNavigationHistory')
-      this.canGoBack = history.currentIndex > 0
-      this.canGoForward = history.currentIndex < history.entries.length - 1
-    } catch {
-      // screencast 未启动时没有 CDP 会话，忽略即可
+  private async refreshNavigation(page: Page | null = this.page): Promise<void> {
+    if (!page || page.isClosed()) return
+    const state = this.pageState(page)
+    const stream = state.cdp
+    if (stream) {
+      try {
+        const history = await stream.send('Page.getNavigationHistory')
+        if (state.cdp !== stream) return
+        state.canGoBack = history.currentIndex > 0
+        state.canGoForward = history.currentIndex < history.entries.length - 1
+      } catch {
+        // screencast 未启动时没有 CDP 会话，忽略即可
+      }
     }
-    this.title = await this.page.title().catch(() => '')
+    if (page.isClosed()) return
+    const title = await this.panel.title(page)
+    if (page.isClosed()) return
+    state.title = title
     this.pushState()
   }
 
@@ -409,107 +696,473 @@ export class BrowserSession {
   }
 
   state(): BrowserSessionState {
+    const pages = this.pages()
+    const active = this.page && !this.page.isClosed() ? this.page : null
+    const tabs = pages.map((page) => {
+      const state = this.pageState(page)
+      const device = this.deviceOf(page)
+      return {
+        id: this.panel.id(page),
+        title: state.title || this.panel.titleOf(page),
+        url: page.url(),
+        loading: state.loading,
+        canGoBack: state.canGoBack,
+        canGoForward: state.canGoForward,
+        viewport: { width: device.width, height: device.height },
+        viewportMode: device.mode,
+        display: this.displayFor(page),
+        uploadId: this.panel.uploadId(page)
+      }
+    })
+    const activeState = active ? this.pageState(active) : null
+    const device = active ? this.deviceOf(active) : this.defaultDevice
     return {
       type: 'state',
+      tabs,
+      activeTab: active ? this.panel.id(active) : 0,
+      display: this.displayFor(active),
+      control: this.control,
+      agentBusy: this.busy,
+      downloads: this.panel.downloads,
+      uploadId: active ? this.panel.uploadId(active) : undefined,
       sessionId: this.id,
-      url: this.page?.url() ?? '',
-      title: this.title,
-      loading: this.loading,
-      canGoBack: this.canGoBack,
-      canGoForward: this.canGoForward,
-      viewport: { ...this.viewport },
-      viewportMode: this.viewportMode,
+      url: active?.url() ?? '',
+      title: activeState?.title || (active ? this.panel.titleOf(active) : ''),
+      loading: activeState?.loading ?? false,
+      canGoBack: activeState?.canGoBack ?? false,
+      canGoForward: activeState?.canGoForward ?? false,
+      viewport: { width: device.width, height: device.height },
+      viewportMode: device.mode,
       channel: this.channelLabel
     }
   }
 
-  private async startScreencast(): Promise<void> {
-    if (!this.page || !this.context) return
-    await this.stopScreencast().catch(() => {})
-    if (!this.cdp) {
+  /** 该页当前是否应该推流：只有渲染端有可见面板订阅时才推（隐藏标签 / 活动页被隐藏都不推） */
+  private shouldStream(page: Page): boolean {
+    return (
+      !this.closed &&
+      !page.isClosed() &&
+      (this.watchedTabs.get(this.panel.id(page)) ?? 0) > 0
+    )
+  }
+
+  private cdpOf(page: Page): Promise<CDPSession | null> {
+    const state = this.pageState(page)
+    if (state.cdp) return Promise.resolve(state.cdp)
+    if (state.pendingCdp) return state.pendingCdp
+    const context = this.context ?? page.context()
+    if (!context) return Promise.resolve(null)
+    const pending = context
+      .newCDPSession(page)
+      .then((stream) => {
+        state.pendingCdp = undefined
+        if (this.closed || page.isClosed()) {
+          void stream.detach().catch(() => {})
+          return null
+        }
+        state.cdp = stream
+        this.panel.watchProgress(stream, page)
+        stream.on('Page.screencastFrame', (ev: { data: string; sessionId: number }) => {
+          this.onScreencastFrame(page, stream, ev)
+        })
+        return stream
+      })
+      .catch(() => {
+        state.pendingCdp = undefined
+        return null
+      })
+    state.pendingCdp = pending
+    return pending
+  }
+
+  private onScreencastFrame(
+    page: Page,
+    stream: CDPSession,
+    ev: { data: string; sessionId: number }
+  ): void {
+    const state = this.pageState(page)
+    if (this.closed || state.cdp !== stream || page.isClosed()) return
+    void stream.send('Page.screencastFrameAck', { sessionId: ev.sessionId }).catch(() => {})
+    const device = this.deviceOf(page)
+    const frame: BrowserFrame = {
+      type: 'frame',
+      tab: this.panel.id(page),
+      sessionId: this.id,
+      // ⚠️ CDP 给的是**裸 base64**，必须补 `data:` 前缀：契约要求 `data` 可直接喂
+      // `<img src>`。少了前缀，渲染端会把它当成**相对 URL** 去请求
+      // `http://<dev-server>/<整屏 base64>` —— 请求行远超 Node 的 16KB maxHeaderSize，
+      // dev server 直接回 **431 Request Header Fields Too Large**（实测踩过）。
+      data: `data:image/jpeg;base64,${ev.data}`,
+      width: device.width,
+      height: device.height
+    }
+    state.lastFrame = frame
+
+    const streaming = this.shouldStream(page)
+    const now = Date.now()
+    const delay = 1000 / this.stream.fps - (now - state.lastFrameAt)
+    if (delay > 0) {
+      if (state.trailingFrame === undefined) {
+        state.trailingFrame = setTimeout(() => {
+          state.trailingFrame = undefined
+          state.lastFrameAt = Date.now()
+          const latest = this.pageState(page)
+          if (!this.closed && latest.lastFrame && this.shouldStream(page)) {
+            this.handlers.onFrame(latest.lastFrame)
+          }
+        }, delay)
+      }
+      return
+    }
+    if (state.trailingFrame !== undefined) {
+      clearTimeout(state.trailingFrame)
+      state.trailingFrame = undefined
+    }
+    state.lastFrameAt = now
+    // 停流命令在途时还可能有帧到达：只缓存当最后一帧，不再转发给已经隐藏的面板
+    if (streaming) this.handlers.onFrame(frame)
+  }
+
+  private async startScreencastFor(page: Page): Promise<void> {
+    if (!this.shouldStream(page)) return
+    const state = this.pageState(page)
+    if (state.screencasting) return
+    if (state.startingScreencast) {
+      await state.startingScreencast
+      return
+    }
+    const task = (async () => {
+      const stream = await this.cdpOf(page)
+      if (!stream || this.closed || page.isClosed() || !this.shouldStream(page)) return
+      if (state.cdp !== stream) return
+      const device = this.deviceOf(page)
       try {
-        this.cdp = await this.context.newCDPSession(this.page)
+        await stream.send('Page.startScreencast', {
+          format: 'jpeg',
+          quality: this.stream.quality,
+          maxWidth: device.width,
+          maxHeight: device.height,
+          everyNthFrame: 1
+        })
+        if (
+          state.cdp === stream &&
+          !this.closed &&
+          !page.isClosed() &&
+          this.shouldStream(page)
+        ) {
+          state.screencasting = true
+          return
+        }
+        /**
+         * 发送等待期间订阅可能已被取消（隐藏 / 切走 / 脱离页面）：此时 startScreencast
+         * 已经生效，必须补发 stop，否则 screencasting 记为 false、stopScreencastFor 又
+         * 因为看不到 streaming 而跳过，Chromium 会一直为隐藏标签出帧。
+         */
+        state.screencasting = false
+        await stream.send('Page.stopScreencast').catch(() => {})
       } catch {
+        // 画面流起不来不影响会话存活；工具侧的导航 / 快照仍可用
+      }
+    })()
+    state.startingScreencast = task
+    try {
+      await task
+    } finally {
+      if (state.startingScreencast === task) state.startingScreencast = undefined
+    }
+  }
+
+  private async stopScreencastFor(page: Page): Promise<void> {
+    const state = this.pageState(page)
+    if (state.startingScreencast) await state.startingScreencast.catch(() => {})
+    if (state.trailingFrame !== undefined) {
+      clearTimeout(state.trailingFrame)
+      state.trailingFrame = undefined
+    }
+    const stream = state.cdp
+    const streaming = state.screencasting
+    state.screencasting = false
+    if (stream && streaming) await stream.send('Page.stopScreencast').catch(() => {})
+  }
+
+  private async restartScreencastFor(page: Page): Promise<void> {
+    await this.stopScreencastFor(page)
+    if (this.shouldStream(page)) await this.startScreencastFor(page)
+  }
+
+  private async restartStreams(): Promise<void> {
+    await Promise.all(
+      this.pages()
+        .filter((page) => this.shouldStream(page))
+        .map((page) => this.restartScreencastFor(page))
+    )
+  }
+
+  private async detachPage(page: Page): Promise<void> {
+    const state = this.pageState(page)
+    await this.stopScreencastFor(page).catch(() => {})
+    const stream = state.cdp
+    state.cdp = null
+    state.lastFrame = null
+    if (stream) await stream.detach().catch(() => {})
+  }
+
+  /** 渲染端告知某颗标签是否可见：只有可见才推流；不可见（无论是不是活动页）立即暂停（多连接按订阅数计） */
+  watchTab(tab: number, watching: boolean): void {
+    if (this.closed) return
+    const page = this.findPage(tab)
+    if (!page) {
+      this.watchedTabs.delete(tab)
+      return
+    }
+    if (watching) {
+      const count = this.watchedTabs.get(tab) ?? 0
+      this.watchedTabs.set(tab, count + 1)
+      if (count > 0) return
+      const state = this.pageState(page)
+      if (state.lastFrame && !state.screencasting) this.handlers.onFrame(state.lastFrame)
+      void this.startScreencastFor(page)
+        .then(() => {
+          if (this.closed || page.isClosed() || (this.watchedTabs.get(tab) ?? 0) <= 0) return
+          return this.applyPageEmulation(page)
+            .catch(() => {})
+            .then(() => this.refreshNavigation(page))
+        })
+        .catch(() => {})
+    } else {
+      const count = this.watchedTabs.get(tab) ?? 0
+      if (count <= 1) this.watchedTabs.delete(tab)
+      else {
+        this.watchedTabs.set(tab, count - 1)
         return
       }
+      void this.stopScreencastFor(page).catch(() => {})
     }
+  }
 
-    this.cdp.on('Page.screencastFrame', (ev) => {
-      void this.cdp?.send('Page.screencastFrameAck', { sessionId: ev.sessionId }).catch(() => {})
-
-      const meta = ev.metadata as { deviceWidth?: number; deviceHeight?: number } | undefined
-      const frame: BrowserFrame = {
-        type: 'frame',
-        sessionId: this.id,
-        // ⚠️ CDP 给的是**裸 base64**，必须补 `data:` 前缀：契约要求 `data` 可直接喂
-        // `<img src>`。少了前缀，渲染端会把它当成**相对 URL** 去请求
-        // `http://<dev-server>/<整屏 base64>` —— 请求行远超 Node 的 16KB maxHeaderSize，
-        // dev server 直接回 **431 Request Header Fields Too Large**（实测踩过）。
-        data: `data:image/jpeg;base64,${ev.data}`,
-        width: meta?.deviceWidth ?? this.viewport.width,
-        height: meta?.deviceHeight ?? this.viewport.height
-      }
-      this.lastFrame = frame
-
-      const now = Date.now()
-      if (now - this.lastFrameAt < MIN_FRAME_INTERVAL) return
-      this.lastFrameAt = now
-      this.handlers.onFrame(frame)
-    })
-
-    try {
-      await this.cdp.send('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 70,
-        maxWidth: this.viewport.width,
-        maxHeight: this.viewport.height,
-        everyNthFrame: 1
+  async setViewportMode(mode: BrowserViewportMode, tab?: number): Promise<void> {
+    await this.enqueue(async () => {
+      const page = tab === undefined ? this.page : (this.findPage(tab) ?? null)
+      if (!page) return
+      const device = this.deviceOf(page)
+      if (device.mode === mode) return
+      const preset = browserViewportPreset(mode)
+      this.pageDevices.set(page, {
+        ...device,
+        width: preset.width,
+        height: preset.height,
+        dpr: preset.dpr,
+        mode: preset.mode,
+        touch: preset.mode === 'mobile'
       })
-      this.screencasting = true
-    } catch {
-      // 画面流起不来不影响会话存活；工具侧的导航 / 快照仍可用
+      await this.restartScreencastFor(page)
+      await this.applyPageEmulation(page)
+      await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {})
+      await this.refreshNavigation(page)
+      this.pushState()
+    })
+  }
+
+  activity() {
+    clearTimeout(this.idle)
+    if (!this.closed && !this.busy && this.stream.idleMinutes) {
+      this.idle = setTimeout(
+        () => void browserSessions.close(this.id, 'Idle timeout'),
+        this.stream.idleMinutes * 60000
+      )
+      this.idle.unref()
     }
   }
 
-  private async stopScreencast(): Promise<void> {
-    if (!this.screencasting || !this.cdp) return
-    this.screencasting = false
-    await this.cdp.send('Page.stopScreencast').catch(() => {})
-  }
-
-  private applyViewport(preset: BrowserViewportPreset): void {
-    this.viewport = { width: preset.width, height: preset.height }
-  }
-
-  async setViewportMode(mode: BrowserViewportMode): Promise<void> {
-    if (this.viewportMode === mode) return
-    const preset = browserViewportPreset(mode)
-    this.viewportMode = preset.mode
-    this.applyViewport(preset)
-
-    if (this.page) {
-      await this.applyPageEmulation()
-      await this.startScreencast()
-      await this.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {})
+  async waitForControl(signal?: AbortSignal) {
+    while (this.control === 'manual' && !this.closed) {
+      signal?.throwIfAborted()
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          this.waiters.delete(wake)
+          signal?.removeEventListener('abort', wake)
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          reject(new Error('Manual control timeout'))
+          wake()
+        }, 120000)
+        this.waiters.add(wake)
+        signal?.addEventListener('abort', wake, { once: true })
+      })
     }
+    signal?.throwIfAborted()
+    if (this.closed) throw new Error('Browser closed')
+  }
+
+  agentAction(name: string, box?: BrowserBox) {
+    this.panel.log(this.getPage(), { kind: 'agent', level: 'info', text: name, box })
+  }
+
+  async agent<T>(name: string, signal: AbortSignal | undefined, run: () => Promise<T>) {
+    await this.waitForControl(signal)
+    this.busy++
+    this.activity()
     this.pushState()
+    this.agentAction(name)
+    try {
+      return await run()
+    } finally {
+      this.busy--
+      this.activity()
+      this.pushState()
+    }
   }
 
-  private async applyDeviceScaleFactor(dpr: number): Promise<void> {
-    if (!this.cdp) return
-    await this.cdp
+  acceptsInput(tab?: number) {
+    if (this.control === 'observe') return false
+    if (tab === undefined) return !!this.page && !this.page.isClosed()
+    const page = this.findPage(tab)
+    return !!page && !page.isClosed()
+  }
+
+  async command(tab: number, cmd: BrowserCommand): Promise<BrowserResult> {
+    const page = this.findPage(tab)
+    if (!page) throw new Error('Tab changed')
+    this.activity()
+    if (cmd.op === 'control') {
+      if (!['manual', 'shared', 'observe'].includes(cmd.mode)) throw new Error('Invalid mode')
+      this.control = cmd.mode
+      if (cmd.mode !== 'manual') this.waiters.forEach((wake) => wake())
+      this.pushState()
+      return {}
+    }
+    if (cmd.op === 'liveDevices' && !cmd.enabled) {
+      await this.devicePreview.close()
+      return {}
+    }
+    // 侧栏标签关闭 / 停止浏览器是用户对标签的生命周期操作，观察模式下也要放行
+    // （否则 UI 关掉最后一颗标签时请求被拒、本地标签却已移除，下次对账又会被补回来）。
+    const lifecycle = cmd.op === 'stop' || (cmd.op === 'tab' && cmd.action === 'close')
+    if (
+      !this.acceptsInput(tab) &&
+      !lifecycle &&
+      ![
+        'logs',
+        'networkDetail',
+        'networkBody',
+        'capture',
+        'inspect',
+        'performance',
+        'snapshot',
+        'markdown',
+        'selection',
+        'download',
+        'uploadCancel',
+        'clearDownloads'
+      ].includes(cmd.op)
+    )
+      throw new Error('Read only')
+    switch (cmd.op) {
+      case 'stop':
+        await browserSessions.close(this.id)
+        break
+      case 'tab': {
+        if (cmd.action === 'new') {
+          if (cmd.url && !/^https?:\/\//i.test(cmd.url)) throw new Error('Invalid URL')
+          const next = await page.context().newPage()
+          await this.adoptPage(next)
+          if (cmd.url) await this.navigate(cmd.url, this.panel.id(next))
+        } else {
+          const target = page
+            .context()
+            .pages()
+            .find((p) => this.panel.id(p) === cmd.id)
+          if (!target) throw new Error('Tab closed')
+          if (cmd.action === 'close') {
+            if (this.pages().length <= 1) {
+              await browserSessions.close(this.id, 'The page was closed')
+              break
+            }
+            await target.close()
+          } else await this.adoptPage(target)
+        }
+        break
+      }
+      case 'display':
+        await this.enqueue(async () => {
+          if (this.closed || page.isClosed()) throw new Error('Tab changed')
+          const d = validateDisplay(cmd.display)
+          const device = this.deviceOf(page)
+          const reload = device.mode !== d.mode
+          this.pageDevices.set(page, {
+            width: d.width,
+            height: d.height,
+            dpr: d.dpr,
+            mode: d.mode,
+            touch: d.touch,
+            scheme: d.scheme
+          })
+          this.stream = { quality: d.quality, fps: d.fps, idleMinutes: d.idleMinutes }
+          this.systemScheme = d.systemScheme
+          this.activity()
+          await Promise.all(
+            this.pages().map((p) => this.applyPageEmulation(p).catch(() => {}))
+          )
+          await this.restartStreams()
+          this.pushState()
+          if (reload) await this.reload(tab)
+        })
+        break
+      case 'liveDevices':
+        return { images: await this.devicePreview.sample(this.browser!, page.url()) }
+      case 'devices':
+        return this.enqueueResult(page)
+      default:
+        return this.panel.run(page, cmd)
+    }
+    return {}
+  }
+
+  private async enqueueResult(page: Page) {
+    const images: string[] = []
+    await this.enqueue(async () => {
+      if (this.closed || page.isClosed()) throw new Error('Tab changed')
+      try {
+        for (const [width, height] of [
+          [390, 844],
+          [768, 1024],
+          [1280, 800]
+        ]) {
+          await page.setViewportSize({ width, height })
+          images.push(
+            'data:image/jpeg;base64,' +
+              (await page.screenshot({ type: 'jpeg', quality: 80, scale: 'css', timeout: 4000 })).toString(
+                'base64'
+              )
+          )
+        }
+      } finally {
+        await this.applyPageEmulation(page)
+      }
+    })
+    return { images }
+  }
+
+  private async applyDeviceScaleFactor(page: Page, dpr: number): Promise<void> {
+    const stream = this.pageState(page).cdp
+    if (!stream) return
+    const device = this.deviceOf(page)
+    await stream
       .send('Emulation.setDeviceMetricsOverride', {
-        width: this.viewport.width,
-        height: this.viewport.height,
+        width: device.width,
+        height: device.height,
         deviceScaleFactor: dpr,
         mobile: false
       })
       .catch(() => {})
   }
 
-  private async applyUserAgent(mode: BrowserViewportMode): Promise<void> {
-    if (!this.cdp) return
-    await this.cdp
+  private async applyUserAgent(page: Page, mode: BrowserViewportMode): Promise<void> {
+    const stream = this.pageState(page).cdp
+    if (!stream) return
+    await stream
       .send('Emulation.setUserAgentOverride', {
         userAgent: browserUserAgent(mode, this.desktopUserAgent),
         ...(mode === 'mobile' ? { platform: MOBILE_PLATFORM } : {})
@@ -522,44 +1175,143 @@ export class BrowserSession {
     return (ua ?? '').replace(/HeadlessChrome/g, 'Chrome')
   }
 
-  async navigate(url: string): Promise<void> {
-    if (!this.page) throw new Error('The browser has not started.')
+  private resolvePage(tab?: number): Page | null {
+    if (tab === undefined) {
+      return this.page && !this.page.isClosed() ? this.page : null
+    }
+    return this.findPage(tab) ?? null
+  }
+
+  async navigate(url: string, tab?: number): Promise<void> {
+    const page = this.resolvePage(tab)
+    if (!page) throw new Error('The browser has not started.')
     const target = normalizeUrl(url)
-    this.loading = true
+    const state = this.pageState(page)
+    state.loading = true
     this.pushState()
     try {
-      await this.page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30_000 })
     } catch {
       // 导航失败不算会话失败
     } finally {
-      this.loading = false
-      await this.refreshNavigation()
+      state.loading = false
+      await this.refreshNavigation(page)
     }
   }
 
-  async goBack(): Promise<void> {
-    await this.page?.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {})
-    await this.refreshNavigation()
+  async goBack(tab?: number): Promise<void> {
+    const page = this.resolvePage(tab)
+    if (!page) return
+    await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {})
+    await this.refreshNavigation(page)
   }
 
-  async goForward(): Promise<void> {
-    await this.page?.goForward({ waitUntil: 'domcontentloaded' }).catch(() => {})
-    await this.refreshNavigation()
+  async goForward(tab?: number): Promise<void> {
+    const page = this.resolvePage(tab)
+    if (!page) return
+    await page.goForward({ waitUntil: 'domcontentloaded' }).catch(() => {})
+    await this.refreshNavigation(page)
   }
 
-  async reload(): Promise<void> {
-    await this.page?.reload({ waitUntil: 'domcontentloaded' }).catch(() => {})
-    await this.refreshNavigation()
+  async reload(tab?: number): Promise<void> {
+    const page = this.resolvePage(tab)
+    if (!page) return
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {})
+    await this.refreshNavigation(page)
   }
 
-  async dispatchInput(input: import('@fizz/contracts').BrowserInputEvent): Promise<void> {
-    if (!this.cdp) return
+  /**
+   * 外部 MCP（Playwright MCP）操作标签后同步活动页：
+   * `browser_tabs select/close/new` 的结果文本会标出当前标签，`select` 也带 index。
+   * 只同步默认 context 的页面；隔离 context 的标签引擎面板不跟踪（操作本身仍可用）。
+   */
+  async syncExternalTabs(
+    resultText?: string,
+    action?: string,
+    index?: number
+  ): Promise<void> {
+    if (this.closed || !this.context) return
+    const pages = this.context.pages().filter((p) => !p.isClosed())
+    if (!pages.length) return
+    const pick = (tabIndex: number, url?: string): Page | undefined => {
+      const byIndex = pages[tabIndex]
+      if (byIndex && (!url || byIndex.url() === url)) return byIndex
+      const byUrl = url ? pages.find((p) => p.url() === url) : undefined
+      return byUrl ?? byIndex
+    }
+    let target: Page | undefined
+    if (resultText) {
+      for (const rawLine of resultText.split('\n')) {
+        const match = /^-\s*(\d+):\s*\(current\)\s*\[.*\]\((.*)\)/.exec(rawLine.trim())
+        if (!match) continue
+        target = pick(Number(match[1]), match[2])
+        break
+      }
+    }
+    if (!target && action === 'select' && typeof index === 'number' && Number.isInteger(index)) {
+      target = pick(index)
+    }
+    if (!target) target = this.page && pages.includes(this.page) ? this.page : pages[0]
+    if (target !== this.page) await this.adoptPage(target)
+    else this.pushState()
+  }
+
+  /** Playwright MCP 的 browser_resize 改了当前页视口：回写设备状态并重开推流 */
+  async syncExternalViewport(): Promise<void> {
+    const page = this.page
+    if (this.closed || !page || page.isClosed()) return
+    const size = page.viewportSize()
+    if (!size) return
+    const current = this.deviceOf(page)
+    if (current.width === size.width && current.height === size.height) {
+      this.pushState()
+      return
+    }
+    await this.enqueue(async () => {
+      if (this.closed || page.isClosed()) return
+      this.pageDevices.set(page, {
+        ...this.deviceOf(page),
+        width: size.width,
+        height: size.height
+      })
+      await this.restartScreencastFor(page)
+      await this.applyPageEmulation(page).catch(() => {})
+      this.pushState()
+    })
+  }
+
+  /** Playwright MCP 的 browser_emulate_media 改了配色方案：只记录，后续面板重放不覆盖 */
+  syncExternalScheme(colorScheme: unknown): void {
+    const scheme =
+      colorScheme === 'light' || colorScheme === 'dark'
+        ? colorScheme
+        : colorScheme === null || colorScheme === 'no-override'
+          ? null
+          : undefined
+    if (scheme === undefined) return
+    const page = this.page
+    if (this.closed || !page || page.isClosed()) return
+    const device = this.deviceOf(page)
+    if (device.scheme === scheme) return
+    this.pageDevices.set(page, { ...device, scheme })
+    this.pushState()
+  }
+
+  async dispatchInput(
+    input: import('@fizz/contracts').BrowserInputEvent,
+    tab?: number
+  ): Promise<void> {
+    const page = this.resolvePage(tab)
+    if (!page) return
+    const state = this.pageState(page)
+    const stream = state.cdp ?? (await this.cdpOf(page))
+    if (!stream) return
     if (input.kind === 'mouse') {
-      this.buttonsMask = nextButtonsMask(this.buttonsMask, input.type, input.button)
+      state.buttonsMask = nextButtonsMask(state.buttonsMask, input.type, input.button)
     }
-    const command = toCdpCommand(input, this.buttonsMask)
+    const command = toCdpCommand(input, state.buttonsMask)
     if (!command) return
-    await this.cdp.send(command.method as never, command.params as never).catch(() => {})
+    await stream.send(command.method as never, command.params as never).catch(() => {})
   }
 }
 
@@ -619,7 +1371,12 @@ export class BrowserSessionManager {
    * 再删目录，否则 Windows 上文件被占着，`rm` 会只成功一半、留下坏 profile。
    */
   async purge(id: string, reason = 'Conversation deleted'): Promise<void> {
+    const hadSession = this.sessions.has(id)
     await this.close(id, reason).catch(() => {})
+    releaseBrowserCdpEndpoint(id)
+    // 浏览器从未启动过就没有 session 对象，但工具装配时可能已经起了 Playwright MCP 子进程：
+    // 补发一次 closed 让订阅者（桥接层）也能收掉它，不留孤儿进程。
+    if (!hadSession) emitBrowserClosed({ sessionId: id, reason })
     await removeBrowserProfileDir(browserProfileDirOf(id))
   }
 
@@ -628,6 +1385,7 @@ export class BrowserSessionManager {
     const all = [...this.sessions.values()]
     this.sessions.clear()
     await Promise.all(all.map((s) => s.close('Application exiting').catch(() => {})))
+    for (const id of [...cdpPorts.keys()]) releaseBrowserCdpEndpoint(id)
   }
 }
 

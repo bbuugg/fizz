@@ -194,23 +194,26 @@ export function ChangeRow({
               */
               actionsClassName="bg-gradient-to-l from-surface-1 from-70% to-transparent"
             >
-              <button
-                type="button"
-                onClick={(event) => {
-                  // 上方的旧 diff 会同时收起；提交布局后补偿位移，别把刚点击的文件带出视口。
-                  scrollAnchorRef.current = captureFileRowScroll(event.currentTarget)
-                  onToggle()
-                }}
-                title={fullTitle}
-                style={changeTreeIndent(depth ?? 0)}
-                className={cn(
-                  'flex min-w-0 flex-1 items-center gap-1.5 text-left transition-[padding]',
-                  // 整组（文件名 + 行数）一起给浮层让位，不能让操作按钮盖住数字。
-                  !hideActions && (onOpenFile
-                    ? 'group-hover/row:pe-24 [@media(hover:none)]:pe-24'
-                    : 'group-hover/row:pe-18 [@media(hover:none)]:pe-18')
-                )}
+              <div
+                style={changeTreeIndent(depth ?? 0, 20)}
+                className="flex min-w-0 flex-1 items-center gap-1.5"
               >
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    // 上方的旧 diff 会同时收起；提交布局后补偿位移，别把刚点击的文件带出视口。
+                    scrollAnchorRef.current = captureFileRowScroll(event.currentTarget)
+                    onToggle()
+                  }}
+                  title={fullTitle}
+                  className={cn(
+                    'flex min-w-0 flex-1 items-center gap-1.5 text-left transition-[padding]',
+                    // 整组（文件名 + 行数）一起给浮层让位，不能让操作按钮盖住数字。
+                    !hideActions && (onOpenFile
+                      ? 'group-hover/row:pe-24 [@media(hover:none)]:pe-24'
+                      : 'group-hover/row:pe-18 [@media(hover:none)]:pe-18')
+                  )}
+                >
                 <span
                   className={cn('w-4 shrink-0 text-center font-mono text-xs font-semibold', statusTone(letter))}
                   title={STATUS_LABEL[letter] ? t(STATUS_LABEL[letter]) : letter}
@@ -236,6 +239,7 @@ export function ChangeRow({
                 </span>
                 <FileLineStat stat={staged ? change.indexStat : change.worktreeStat} />
               </button>
+              </div>
             </HoverRevealRow>
           </div>
         </ContextMenuTrigger>

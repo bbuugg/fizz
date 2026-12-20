@@ -284,6 +284,8 @@ export interface WorkspaceDirEntry {
 export type WorkspaceExecReason = 'exit' | 'timeout' | 'aborted' | 'error'
 
 export interface WorkspaceExecOptions {
+  /** SSH exec 的可选标准输入（Git patch）；不经 shell 插值。 */
+  stdin?: string
   cwd?: string
   timeoutMs?: number
   signal?: AbortSignal
@@ -429,7 +431,8 @@ export interface WorkspaceBackend {
   writeFile(
     p: string,
     data: Buffer | string,
-    opts?: { atomic?: boolean; createParents?: boolean }
+    /** exclusive：原子创建，目标存在时抛 EEXIST；优先于 atomic，不允许覆盖。 */
+    opts?: { atomic?: boolean; createParents?: boolean; exclusive?: boolean }
   ): Promise<void>
   mkdirp(p: string): Promise<void>
   remove(p: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void>

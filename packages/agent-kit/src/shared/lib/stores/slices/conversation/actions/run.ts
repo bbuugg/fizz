@@ -11,7 +11,7 @@ export function createRunActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "send" | "steer" | "stop" | "stopConversation" | "stopCommand"
+  "send" | "steer" | "stop" | "stopConversation" | "stopCommand" | "detachCommand"
 > {
   const {
     set,
@@ -162,6 +162,17 @@ export function createRunActions(
       const api = get().getApi();
       // 幂等：没命中（命令已结束）就是空成功，静默即可 —— 不值得为它弹错误
       await api?.stopCommand(current.id, toolCallId).catch(() => undefined);
+    },
+
+    detachCommand: async (toolCallId: string, scope) => {
+      const conversationId = resolveConvId(scope);
+      if (!conversationId) return false;
+      const current = readSlice(conversationId).request;
+      if (!current?.id) return false;
+      const api = get().getApi();
+      if (!api) return false;
+      const res = await api.detachCommand(current.id, toolCallId).catch(() => undefined);
+      return !!res?.detached;
     },
 
   };

@@ -8,7 +8,7 @@
  * （`makeLiveStore` 在每次 `mutate` 后 `markDirty(['workspaces', …])`），这里 mutate 一下，
  * 所有端立刻收到 —— 前端一行不用改，也不需要客户端轮询（与本仓「不轮询」的约定一致）。
  *
- * 判定：`path` 非空的登记项逐个探测。`path` 为空的虚拟工作区（「任务」/「项目助手」）跳过。
+ * 判定：`path` 非空的登记项逐个探测。`path` 为空的虚拟工作区（「任务」）跳过。
  *
  * 远端工作区（`remote.hostId`）走 SFTP stat，判据比本地多两条：
  * 1. **主机不可达 ≠ 目录没了**：网络 / 认证错误直接跳过这一轮，不改标记；
@@ -69,6 +69,14 @@ async function sweep(): Promise<void> {
         console.warn(
           `[workspace-health] ${ok ? '目录已恢复' : '目录不存在'}：${workspace.path}（${workspace.name}）`
         )
+      }
+      // 本地目录被删：挂在它下面、历史文件已随之消失的会话自动移除，
+      // 免得留在列表里点开 / 归档时抛 ENOENT（远端目录不可达不代表本地会话文件没了）
+      if (!ok && !isRemoteWorkspace(workspace)) {
+        const removed = await domain.pruneMissingConversations(workspace.id)
+        if (removed.length) {
+          console.warn(`[workspace-health] 已移除历史文件缺失的会话 ${removed.length} 条：${workspace.path}`)
+        }
       }
     }
   } finally {

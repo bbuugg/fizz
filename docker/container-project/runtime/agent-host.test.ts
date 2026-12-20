@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   buildAskFollowupTool: vi.fn(),
   filterToolSet: vi.fn(),
   rawToolsPlugin: vi.fn(),
-  conversationHistoryPlugin: { name: 'conversation-history', apply: vi.fn() },
   todowritePlugin: { name: 'todowrite', apply: vi.fn() },
   toolIntentPlugin: { name: 'tool-intent', apply: vi.fn() },
   timeAwarenessPlugin: { name: 'time-awareness', apply: vi.fn() }
@@ -137,7 +136,6 @@ describe('容器 Agent 装配', () => {
     expect(assembly.plugins).toEqual([
       { plugin: mocks.rawToolsPlugin.mock.results[0]!.value },
       // 容器没有插件加载器：这些内置插件必须显式挂进来
-      { plugin: mocks.conversationHistoryPlugin },
       { plugin: mocks.todowritePlugin },
       // 请求里没带 toolIntent = 缺省开（与旧宿主行为一致）
       { plugin: mocks.toolIntentPlugin },
@@ -303,10 +301,11 @@ describe('容器 Agent 装配', () => {
     const evidenceHistory = [{ id: 'old', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '原始验收条件' }] }]
     mocks.runAgent.mockImplementation(async (options) => {
       expect(options.history).toEqual([])
+      expect(options.historyMcp).toBe(true)
       expect(options.evidenceHistory).toEqual(evidenceHistory)
       return { finishReason: 'done' }
     })
-    const res = await post('/runs', { ...body, evidenceHistory })
+    const res = await post('/runs', { ...body, historyMcp: true, evidenceHistory })
     expect(res.write).toHaveBeenCalledWith(expect.stringContaining('"finishReason":"done"'))
   })
 })

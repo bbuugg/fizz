@@ -1,4 +1,4 @@
-/** 防回归：宽屏三栏只展示当前 Agent 的模型与选项，锁定时只显示允许的 Agent 与收藏，窄屏保留分步选择。 */
+/** 防回归：宽屏内置选项放在模型列表底部，外部 Agent 使用右栏，窄屏保留分步选择。 */
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +33,22 @@ function render(patch: Partial<ModelPickerProps> = {}) {
 beforeEach(() => { viewport.mobile = false })
 
 describe('会话选择器布局', () => {
+  it('长清单首屏只挂载可见范围和缓冲行，内置与 ACP 都不预建全部收藏按钮', () => {
+    const models = Array.from({ length: 300 }, (_, i) => ({ id: `m${i}`, value: `m${i}`, name: `Model ${i}` }))
+    for (const value of [builtin, acp]) {
+      const html = render({
+        value, models: [{
+          id: 'cfg', name: 'Provider', models, model: 'm0', kind: 'openai',
+          hasApiKey: false, createdAt: 0, updatedAt: 0,
+        }],
+        acpAgents: [{ ...agent, models }],
+      })
+      expect(html).toContain('Model 0')
+      expect(html.match(/aria-pressed=/g)?.length).toBeLessThan(30)
+      expect(html).not.toContain('Model 299')
+    }
+  })
+
   it('桌面端依次呈现 Agent 栏、模型和内置选项，选项在键盘选择区外', () => {
     const html = render()
     expect(html).toContain('role="tablist"')
@@ -40,6 +56,8 @@ describe('会话选择器布局', () => {
     expect(html).toContain('aria-label="收藏模型「Provider · Built-in Model」"')
     expect(html).toContain('aria-pressed="false"')
     expect(html).toMatch(/role="tablist".*placeholder="搜索模型".*Built-in Model.*Built-in options/s)
+    expect(html).toMatch(/Built-in options.*>内置 Agent<\/span>/s)
+    expect(html).not.toContain('w-56')
     expect(html).not.toContain('ACP options')
     expect(html).not.toContain('aria-label="返回"')
   })
@@ -48,6 +66,7 @@ describe('会话选择器布局', () => {
     const html = render({ value: acp })
     expect(html).toContain('ACP Model')
     expect(html).toContain('ACP options')
+    expect(html).toContain('w-56')
     expect(html).not.toContain('Built-in options')
     expect(html).not.toContain('Built-in Model')
   })
@@ -57,12 +76,6 @@ describe('会话选择器布局', () => {
     expect(html).toContain('Built-in Model')
     expect(html).toContain('选择模型后可调整选项')
     expect(html).not.toContain('Built-in options')
-  })
-
-  it('预选下一轮 Agent 时不把选项操作发给当前绑定', () => {
-    const html = render({ value: acp, pendingSwitch: true })
-    expect(html).toContain('下次发送时切换 Agent')
-    expect(html).not.toContain('ACP options')
   })
 
   it('只有一个 Agent 或锁定时仍显示收藏和允许的 Agent', () => {
@@ -80,8 +93,17 @@ describe('会话选择器布局', () => {
   it('手机未选择目标时仍从一级选择 Agent', () => {
     viewport.mobile = true
     const html = render({ value: null })
+    expect(html).toContain('>收藏<')
     expect(html).toContain('Agent A')
     expect(html).not.toContain('role="tablist"')
     expect(html).not.toContain('Built-in Model')
+  })
+
+  it('手机锁定内置模型时可直接进入收藏并操作星标', () => {
+    viewport.mobile = true
+    const html = render({ agentLocked: true, showAcp: false })
+    expect(html).toContain('aria-label="收藏"')
+    expect(html).toContain('aria-label="收藏模型「Provider · Built-in Model」"')
+    expect(html).not.toContain('Agent A')
   })
 })

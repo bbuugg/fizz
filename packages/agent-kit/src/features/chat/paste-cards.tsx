@@ -6,7 +6,9 @@
  *   `<paste-card>`。**必须**在默认 rehype 插件（含 sanitize / harden）之后跑：提前换成
  *   自定义标签会被 sanitize 当成未知元素拆掉；而围栏是 markdown 原生块，过完 sanitize
  *   还是标准的 `pre > code`，插件只需读它的文字。
- * - `PasteCardElement`：`components` 里同名的渲染器，负责画卡片与展开 / 收起。
+ * - `PasteCardElement`：`components` 里同名的渲染器，负责画消息里的行内原文入口；
+ *   点击弹出带液态玻璃外壳 + 边缘流光的弹层，标题栏（图标 + 标题 + 统计）与输入框里的
+ *   粘贴预览同一套。
  *
  * 为什么不用 XML 标签：原文里出现一次闭合标签就会截断块，而未知标签还会被 sanitize
  * 剥掉 —— 聊天记录里只剩一大坨原文，折叠卡片根本做不出来（详见 `composer-doc.ts`
@@ -14,8 +16,9 @@
  *
  * 折叠状态**不落盘**：消息列表是只读回放，展开与否属于当前视图，刷新后回到收起。
  */
-import { useState } from 'react'
-import { ChevronDown, FileText } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { FileText } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { PASTE_BLOCK_INFO } from '@fizz/agent-kit/shared/lib/composer-doc'
@@ -80,49 +83,52 @@ export function pasteCardsPlugin() {
 }
 
 /**
- * `<paste-card>` 的 React 渲染：收起时只显示首行标题与统计，点开看全文。
+ * `<paste-card>` 的 React 渲染：行内显示预览摘要与统计（悬停下划线），点开弹层看全文。
  *
- * 卡片宽度跟着消息气泡（`w-fit max-w-full`），标题单行截断；展开后的正文按原文换行、
- * 长词断行（日志 / 单行 JSON 不横向撑破气泡）。
+ * 正文按原文换行、长词断行（日志 / 单行 JSON 不横向撑破弹层）。
  */
 export function PasteCardElement(props: Record<string, unknown>) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const text = typeof props.text === 'string' ? props.text : ''
-  const stats = pasteStatsOf(text)
-  const preview = pastePreviewOf(text) || t('粘贴的原文')
+  const stats = useMemo(() => pasteStatsOf(text), [text])
+  const preview = useMemo(() => pastePreviewOf(text), [text]) || t('粘贴的原文')
   const statsLabel = t('{lines} 行 · {chars} 字', { lines: stats.lines, chars: stats.chars })
 
   return (
-    <div
-      data-paste-card=""
-      className="my-1 w-fit max-w-full rounded-lg border border-border bg-card text-sm"
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        title={open ? t('收起') : t('展开全文')}
-        className="flex w-full max-w-full cursor-pointer items-start gap-2 px-2.5 py-2 text-left"
+    <Popover open={open} onOpenChange={setOpen}>
+      <span data-paste-card="" className="inline text-sm">
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            title={t('预览原文')}
+            className="inline cursor-pointer whitespace-normal break-all text-left text-primary underline-offset-2 hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <FileText aria-hidden="true" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" />
+            {preview}
+            <span className="text-muted-foreground"> · {statsLabel}</span>
+          </button>
+        </PopoverTrigger>
+      </span>
+      <PopoverContent
+        side="top"
+        align="start"
+        className={cn('w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden rounded-xl p-0')}
       >
-        <FileText aria-hidden="true" className="mt-px size-5 shrink-0 text-primary" />
-        <span className="min-w-0 flex-1">
-          <span className={cn('block text-foreground', open ? '' : 'truncate')}>{preview}</span>
-          <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ChevronDown
-              aria-hidden="true"
-              className={cn('size-3 transition-transform', open && 'rotate-180')}
-            />
-            <span>{open ? t('收起') : t('展开全文')}</span>
-            <span aria-hidden="true">·</span>
-            <span>{statsLabel}</span>
-          </span>
-        </span>
-      </button>
-      {open && (
-        <div className="max-h-96 overflow-y-auto border-border border-t px-2.5 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {text}
+        {/* 标题栏与输入框粘贴预览、状态栏「保活的终端」弹层同一套：图标 + 标题 + 行尾统计 */}
+        <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
+          <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">{t('粘贴的原文')}</div>
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground">{statsLabel}</span>
         </div>
-      )}
-    </div>
+        <div className="px-3 pb-3">
+          <div className="max-h-[46vh] overflow-y-auto rounded-md bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {text}
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }

@@ -14,6 +14,7 @@
 import { join } from 'node:path'
 import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
 import { resolveDataDir } from '@fizz/workspace'
+import { appLog } from '@fizz/workspace'
 
 /**
  * 拉起全部「服务开着就该跑」的后台维护（等价于旧 Next 版的 `instrumentation.register`）。
@@ -52,6 +53,8 @@ export function startBackgroundServices(): void {
       .then((m) => m.appLog.init(resolveDataDir()))
       .then(() => import('./plugin-log-sink'))
       .then((m) => m.installPluginLogSink())
+      .then(() => import('./agent-log-sink'))
+      .then((m) => m.installAgentLogSink())
   })
   // docker 连接方式来自设置页（手动 socket / tcp）：启动时灌进 docker 客户端。
   // 各后台任务并发起跑，万一容器任务抢在前面，也只是按 auto 多探一次 ——
@@ -145,5 +148,10 @@ export async function stopBackgroundServices(): Promise<void> {
     await stopConversationHooks()
   } catch (err) {
     console.error('[background] 停止后台服务失败：', err)
+    appLog.error(
+      'system',
+      '停止后台服务失败',
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
   }
 }

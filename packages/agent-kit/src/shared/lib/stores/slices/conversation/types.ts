@@ -22,6 +22,8 @@ import type {
   AskFollowupAnswer,
   CommandSandboxMode,
   AgentTarget,
+  ConversationSubagentEvent,
+  ConversationSubagentSettledEvent,
   QueuedMessage,
 } from "@fizz/contracts/types";
 import { type BrowserSettings } from "@fizz/contracts";
@@ -48,7 +50,10 @@ export type ChatTarget = AgentTarget;
  * 视图层一律走 `scopedSettingsOf(conversationId)`：分屏时两个标签各取各的，谁也不会
  * 因为「谁是焦点」看到对方的值。
  */
+export type AcpDraftScope = string | { conversationId: string };
+
 export interface ScopedSettings {
+  acpOverrides?: QueuedMessage['acpOverrides'];
   chatTarget: ChatTarget | null;
   reasoningEffort: AiReasoningEffort | null;
   /** 内置会话的显式窗口覆盖；null = 跟随模型上限。 */
@@ -56,6 +61,8 @@ export interface ScopedSettings {
   mcpServerIds: string[];
   /** 会话没设过时是 `null`（界面按常量默认 `DEFAULT_BROWSER_SETTINGS` 显示：关），与字段本身语义一致 */
   browserSettings: BrowserSettings | null;
+  /** 会话协作开关；null = 未设（关） */
+  collaborationEnabled?: boolean | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +93,8 @@ export interface ConvSlice {
   historyLoadingOlder?: boolean;
   /** 运行中跨 Agent 的预选。入队时随消息保存，普通发送时由 startTurn 在启动锁内应用。 */
   nextAgentTarget?: ChatTarget;
+  /** 回复期间的选择与正在运行的 ACP 会话隔离。 */
+  nextAcp?: DraftAcpState | null;
   /** ACP 换模型后的配置同步现场，只在内存中按会话隔离。 */
   acpConfigLoading?: boolean;
   acpConfigError?: string | null;
@@ -320,6 +329,8 @@ export interface ConversationSlice {
   sandboxMode: CommandSandboxMode;
   /** confirm 审批超时（分钟；0 = 不超时）。随每轮请求带给服务端 */
   confirmTimeoutMin: number;
+  /** 超时转后台后的任务硬上限（分钟）。服务端从偏好表读，不随请求传 */
+  backgroundHardTimeoutMin: number;
   /** 模型请求自动重试次数（0 = 不限制）。随每轮请求带给服务端 */
   maxRetries: number;
   /** 同一批工具调用的并发上限（1 = 串行）。随每轮请求带给服务端 */
@@ -396,11 +407,11 @@ export interface ConversationSlice {
    * 幂等：同一个 agent 已经探过（成功或失败）就直接返回，别每次点下拉都起一个进程。
    * 探针失败只写 `error`，不抛 —— 页面上退化成「默认档」，不挡用户发送。
    */
-  probeDraftAcp: (agentId: string, modelId?: string, draftTabKey?: string) => Promise<void>;
+  probeDraftAcp: (agentId: string, modelId?: string, scope?: AcpDraftScope) => Promise<void>;
   /** 新任务页选模式（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
-  setDraftAcpMode: (modeId: string | null, draftTabKey?: string) => void;
+  setDraftAcpMode: (modeId: string | null, scope?: AcpDraftScope) => void;
   /** 新任务页选思考档（null = 跟随 agent 默认）；没有 draftAcp 时忽略 */
-  setDraftAcpThought: (value: string | null, draftTabKey?: string) => void;
+  setDraftAcpThought: (value: string | null, scope?: AcpDraftScope) => void;
   /**
    * 新任务页改**其它配置项**（permission mode / sandbox / multitask 这类）。
    * 值必须在该项的候选里，否则忽略；只记用户改过的项，建会话后逐项下发。
@@ -408,7 +419,7 @@ export interface ConversationSlice {
   setDraftAcpOption: (
     configId: string,
     value: string | boolean,
-    draftTabKey?: string
+    scope?: AcpDraftScope
   ) => void;
   /** 新任务页选权限答复档（null = 逐次询问）；没有 draftAcp 时忽略 */
   setDraftAcpPermissionMode: (mode: AcpPermissionMode | null, draftTabKey?: string) => void;
@@ -431,6 +442,8 @@ export interface ConversationSlice {
     scope?: string | null,
     draftTabKey?: string,
   ) => void;
+  /** 设置会话协作开关（内置 Agent 挂 worker_* 工具 / ACP 注入 fizz-workers MCP）。 */
+  setCollaborationEnabled: (enabled: boolean, scope?: string | null, draftTabKey?: string) => void;
   setPermissionMode: (mode: AiPermissionMode, scope?: string | null) => void;
   /** 命令沙箱开关（存本地；下一轮生效，不影响正在跑的那轮） */
   setSandboxMode: (mode: CommandSandboxMode) => void;
@@ -441,6 +454,7 @@ export interface ConversationSlice {
    */
   setAcpPermissionMode: (mode: AcpPermissionMode, scope?: string | null) => void;
   setConfirmTimeoutMin: (minutes: number) => void;
+  setBackgroundHardTimeoutMin: (minutes: number) => void;
   setMaxRetries: (value: number) => void;
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
@@ -631,6 +645,16 @@ export interface ConversationSlice {
   /** WS 失效通知入口：等待未确认的本地队列操作后，安全合并服务端快照。 */
   refreshConversationQueue: (conversationId: string) => Promise<void>;
   /**
+   * 后台子智能体收场（服务端事件）：把终态与结论回写到已加载会话的派活卡上。
+   * 会话没加载就跳过 —— 下次打开会从服务端历史拿到已回写的消息。
+   */
+  applySubagentSettlement: (event: ConversationSubagentSettledEvent) => void;
+  /**
+   * 后台子智能体过程事件（服务端事件）：轮次已结束后继续实时追加到已加载会话的
+   * 派活卡过程里（子智能体页面随之更新）。会话没加载就跳过，下次打开从服务端历史读。
+   */
+  applySubagentEvent: (event: ConversationSubagentEvent) => void;
+  /**
    * 暂停 / 恢复队列自动发送（会话级，落 localStorage）。
    * 恢复时若本会话空闲且有存量，立刻顶下一条（点「启动」就得动起来）。
    */
@@ -728,6 +752,8 @@ export interface ConversationSlice {
    * Agent 同一回合继续。**不动整轮**（那叫 `stop`）。
    */
   stopCommand: (toolCallId: string, scope?: string | null) => Promise<void>;
+  /** 把一条正在前台等待的命令 / 子智能体转到后台；返回是否已成功移交 */
+  detachCommand: (toolCallId: string, scope?: string | null) => Promise<boolean>;
 
   // ---------- 审批 / 提问 ----------
   /**

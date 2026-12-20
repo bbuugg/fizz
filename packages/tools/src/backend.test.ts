@@ -1,6 +1,7 @@
 /**
  * 本地后端的行为基线：文件读写 / 列表 / 搜索 / 查找 / 命令执行 / 超时 / 中止 / 越界。
  *
+ * 另存为回归：独占创建不能覆盖已有文件，并发创建只能有一个成功。
  * 这些用例守的是「工具层改走 backend 之后，本地行为与改造前一致」—— 远端后端
  * （apps/server）只能通过同一份 contracts 接口对齐，语义差异会先在这里暴露。
  *
@@ -91,6 +92,22 @@ describe('createLocalBackend · 文件系统', () => {
     await expect(backend.readFile(abs)).resolves.toEqual(Buffer.from('hello\nworld'))
     await expect(backend.stat(abs)).resolves.toMatchObject({ type: 'file', size: 11 })
     expect(await backend.stat(backend.resolve('missing.txt'))).toBeNull()
+  })
+
+  it('独占创建拒绝覆盖忽略文件，即使同时设置 atomic', async () => {
+    const backend = createLocalBackend(root)
+    const abs = backend.resolve('.env')
+    await backend.writeFile(abs, 'original')
+    await expect(backend.writeFile(abs, 'replacement', { exclusive: true, atomic: true })).rejects.toMatchObject({ code: 'EEXIST' })
+    expect((await backend.readFile(abs)).toString()).toBe('original')
+  })
+
+  it('并发独占创建只有一份成功，不存在先检查后覆盖的窗口', async () => {
+    const backend = createLocalBackend(root)
+    const abs = backend.resolve('new.txt')
+    const results = await Promise.allSettled(['one', 'two'].map(text => backend.writeFile(abs, text, { exclusive: true })))
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1)
   })
 
   it('readDir 目录在前、同类按名称', async () => {

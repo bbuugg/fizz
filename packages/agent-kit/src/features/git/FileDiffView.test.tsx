@@ -14,6 +14,20 @@ vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
 
 const hunks = [{ lines: [{ type: 'add' as const, text: `  ${'long code '.repeat(100)}` }] }]
 
+describe('已删除文件的差异', () => {
+  it('删除标记不能遮住 Git 返回的原文', () => {
+    const removed = [{ lines: [{ type: 'del' as const, text: 'removedLine', oldNo: 1 }] }]
+    const html = renderToStaticMarkup(<FileDiffView path="old.ts" deleted hunks={removed} />)
+    expect(html).toContain('removedLine')
+    expect(html).not.toContain('没有原文可对比')
+  })
+
+  it('没有文本差异时才显示删除提示', () => {
+    const html = renderToStaticMarkup(<FileDiffView path="empty.ts" deleted hunks={[]} />)
+    expect(html).toContain('文件已删除')
+  })
+})
+
 describe('Diff 折行覆盖', () => {
   beforeEach(() => {
     prefs.useWordWrap.mockReset().mockReturnValue('on')
@@ -27,6 +41,14 @@ describe('Diff 折行覆盖', () => {
     expect(html).toContain('shrink-0 whitespace-pre')
     expect(html).not.toContain('whitespace-pre-wrap')
     expect(prefs.useWordWrap).toHaveBeenCalledOnce()
+  })
+
+  it('面板长行在正文视口内双向滚动，横条不随文件末行滚出视野', () => {
+    const html = renderToStaticMarkup(<FileDiffView path="long.ts" hunks={hunks} fill wordWrap={false} />)
+    expect(html).toContain('overflow-auto')
+    expect(html).not.toContain('no-scrollbar')
+    expect(html).not.toContain('overflow-x-auto')
+    expect(html).toContain('min-w-max')
   })
 
   it.each(['on', 'off'] as const)('未覆盖时继续跟随全局设置（%s）', (preference) => {
@@ -43,22 +65,26 @@ describe('Diff 折行覆盖', () => {
     expect(prefs.useWordWrap).toHaveBeenCalledOnce()
   })
 
-  // 防回归：Electron 壳没有原生右键菜单，diff 正文必须挂上自建的 context-menu 触发器；
-  // 菜单项（复制选中 / 全选）在 portal 里、SSR 下不渲染，这里只钉住入口存在。
-  it('正文挂上右键菜单触发器', () => {
-    const html = renderToStaticMarkup(<FileDiffView path="a.ts" hunks={hunks} />)
-    expect(html).toContain('data-slot="context-menu-trigger"')
+  it('面板模式（toolbar）才开启快捷键焦点与查找标记，消息流卡片不开启', () => {
+    const panel = renderToStaticMarkup(<FileDiffView path="a.ts" hunks={hunks} toolbar />)
+    expect(panel).toContain('tabindex="-1"')
+    expect(panel).toContain('data-diff-find-root=""')
+    const message = renderToStaticMarkup(<FileDiffView path="a.ts" hunks={hunks} />)
+    expect(message).not.toContain('tabindex="-1"')
+    expect(message).not.toContain('data-diff-find-root')
   })
 
   /**
-   * 防回归：`ContextMenuTrigger` 自带 `touch-menu-trigger`，触屏媒体查询会禁掉选择。
-   * diff 正文必须显式留出口（`data-allow-select`），否则带触摸屏的机器上鼠标拖动也选不中
-   * 代码（用户报过「加了右键菜单后滑动选不中」）。行号那几格仍由 `DiffRows` 的
-   * `select-none` 挡住，复制时只有代码。
+   * 防回归：diff 正文的选区入口已从右键菜单换成通用选区气泡（`SelectionBubbleLayer`，
+   * 浮层自挂 body，SSR 下不渲染）；旧的 `ContextMenuTrigger` 不得再回来 —— 它自带
+   * `touch-menu-trigger`，触屏媒体查询会禁掉选择（用户报过「滑动选不中」）。
+   * 正文必须继续保留 `data-allow-select` 出口，行号仍由 `DiffRows` 的 `select-none` 挡住。
    */
-  it('正文触发器保留文本选择（触屏禁选规则可被豁免）', () => {
+  it('正文使用选区气泡而不是右键菜单触发器，并保留文本选择出口', () => {
     const html = renderToStaticMarkup(<FileDiffView path="a.ts" hunks={hunks} />)
+    expect(html).not.toContain('data-slot="context-menu-trigger"')
+    expect(html).not.toContain('touch-menu-trigger')
+    expect(html).toContain('data-git-diff-scroll')
     expect(html).toContain('data-allow-select')
-    expect(html).toContain('touch-menu-trigger')
   })
 })

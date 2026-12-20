@@ -33,17 +33,20 @@ import { NumberField } from '@fizz/ui/number-field'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { CommandSandboxMode } from '@fizz/contracts/types'
 import {
+  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN,
   DEFAULT_COMPACTION_TARGET,
   DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_MAX_STEPS,
   DEFAULT_TOOL_CALL_CONCURRENCY,
+  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
   MAX_COMPACTION_SAFETY_MARGIN,
   MAX_COMPACTION_TARGET,
   MAX_COMPACTION_THRESHOLD,
   MAX_MAX_STEPS,
+  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
   MIN_COMPACTION_SAFETY_MARGIN,
   MIN_COMPACTION_TARGET,
@@ -68,6 +71,7 @@ const FOLD_DEFAULT_OPTIONS: ReadonlyArray<SegmentedOption<'closed' | 'open'>> = 
 
 const GROUP_COLLAPSE_OPTIONS: ReadonlyArray<SegmentedOption<GroupAutoCollapse>> = [
   { value: 'never', label: '从不' },
+  { value: 'text-output', label: '正文开始输出后' },
   { value: 'turn-end', label: '整轮结束后' }
 ]
 
@@ -375,6 +379,35 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
           <span className="text-xs text-muted-foreground">
             {tr('分钟')}{app.confirmTimeoutMin === 0 ? tr('（不超时）') : ''}
           </span>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          <Timer className="size-3.5" />
+          {tr('后台命令硬上限')}
+        </div>
+        <p className="text-xs leading-4 text-muted-foreground">
+          {tr('命令超时转后台后仍可继续运行；到达硬上限才终止整棵进程树。默认')}{' '}
+          {DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN} {tr('分钟，最长')} {MAX_BACKGROUND_HARD_TIMEOUT_MIN}{tr('。')}
+        </p>
+        <div className="flex items-center gap-2">
+          <NumberField
+            variant="muted"
+            value={app.backgroundHardTimeoutMin}
+            min={MIN_BACKGROUND_HARD_TIMEOUT_MIN}
+            max={MAX_BACKGROUND_HARD_TIMEOUT_MIN}
+            onValueChange={(next) =>
+              app.setBackgroundHardTimeoutMin(next ?? DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN)
+            }
+            invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+              min: MIN_BACKGROUND_HARD_TIMEOUT_MIN,
+              max: MAX_BACKGROUND_HARD_TIMEOUT_MIN
+            })}
+            aria-label={tr('后台命令硬上限')}
+            className="w-28 font-mono"
+          />
+          <span className="text-xs text-muted-foreground">{tr('分钟')}</span>
         </div>
       </section>
 

@@ -21,6 +21,7 @@ import { BorderBeam } from 'border-beam'
 import { WorkBars } from '@fizz/agent-kit/shared/ai-elements/work-bars'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { FileMentionList } from '@fizz/agent-kit/features/chat/file-mentions'
+import { composerActionState } from '@fizz/agent-kit/features/chat/chat-surface-state'
 import { useVoiceCapture } from '@fizz/agent-kit/shared/hooks/useVoiceCapture'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
@@ -28,6 +29,7 @@ import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefers
 import { APP_EVENTS, type VoiceShortcutDetail } from '@fizz/agent-kit/shared/lib/app-events'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { mentionPanelResult, shouldShowMentionList } from '@fizz/agent-kit/shared/lib/mention-search'
 import { t } from '@fizz/i18n'
 import type { SlashCommand, SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
 import { filterCommands, parseSlashInput } from '@fizz/agent-kit/shared/lib/slash-commands'
@@ -63,7 +65,6 @@ import {
   LiquidGlassButton,
   LiquidGlassEdgeLight,
   LiquidGlassSurface,
-  useGlassPanel,
   useLiquidGlassLens
 } from '@fizz/ui/liquid-glass'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@fizz/ui/select'
@@ -85,6 +86,7 @@ import {
 import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { clipboardImages, stripImageAlts } from '@fizz/agent-kit/shared/lib/clipboard'
 import { fetchImageBlob, serverMediaBase } from '@fizz/agent-kit/shared/lib/media-url'
 
@@ -124,13 +126,8 @@ async function attachClipboardImages(
   if (files.length < urls.length) toast.error(t('部分图片无法粘贴，请重新上传'))
 }
 
-/**
- * `@` 点名搜索的防抖窗口。
- *
- * 只负责「敲完停一下才发第一次」；连打时的节流与同词去重在下游
- * （`shared/lib/mention-search.ts` 的最小请求间隔），两边不要互相替代。
- */
-const MENTION_SEARCH_DEBOUNCE_MS = 160
+/** `@` 只保留最后一次待发查询，不在请求层再次排队。 */
+const MENTION_SEARCH_DEBOUNCE_MS = 90
 
 /**
  * 输入行里的 pill 样式（工作区 / 权限 / 模型三个共用一份）。
@@ -175,7 +172,7 @@ export const CHAT_PILL =
  * 不许被 hover 染成主题色 —— 那边用 `!` 压掉了这条规则，见 `PermissionIcon`。
  */
 export const CHAT_ICON_PILL =
-  'flex size-8! shrink-0 items-center justify-center rounded-full! border-none bg-transparent p-0! text-foreground shadow-none! outline-none transition-all hover:bg-transparent! hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-transparent! dark:hover:bg-transparent! [&_svg]:transition-colors hover:[&_svg]:text-primary'
+  'flex size-8! shrink-0 items-center justify-center rounded-full! border-none bg-transparent p-0! text-foreground shadow-none! outline-none transition-all hover:bg-transparent! enabled:hover:text-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-transparent! dark:hover:bg-transparent! [&_svg]:transition-colors enabled:hover:[&_svg]:text-primary disabled:cursor-not-allowed disabled:opacity-50'
 
 /**
  * 「发送 + 下拉」里右半（分隔线 + 箭头）的宽度。
@@ -207,6 +204,7 @@ interface ComposerProps {
   enqueueDisabled?: boolean
   /** 停止（点停止钮，或输入框里按 Esc） */
   onCancel: () => void
+  onClearAttachments?: () => void
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
@@ -295,7 +293,7 @@ interface ComposerProps {
    * （见 `app-events` 的 `VoiceShortcutDetail`），只有对得上的 Composer 才开麦 ——
    * 分屏时两栏都挂着 window 监听，不判就会两边一起收音、两栏草稿一起进字。
    *
-   * 不传（项目管理助手这类没有标签归属的宿主）：改判「焦点是否落在本输入卡片里」。
+   * 不传（没有标签归属的宿主）：改判「焦点是否落在本输入卡片里」。
    */
   voiceScope?: string | null
 }
@@ -313,6 +311,7 @@ export function Composer({
   onEnqueue,
   enqueueDisabled,
   onCancel,
+  onClearAttachments,
   streaming,
   disabled,
   sendDisabled,
@@ -386,8 +385,9 @@ export function Composer({
       completeCommand(command)
       return
     }
-    onChange('')
-    command.run(slashContext, args)
+    // 与发送按钮走同一分发器：异步授权失败不能先吞掉正文，也不能绕过附件和重复提交守卫。
+    if (slashContext.execute) slashContext.execute(command, args)
+    else { onChange(''); void command.run(slashContext, args) }
   }
 
   // ---------- `@` 点名文件 ----------
@@ -403,48 +403,52 @@ export function Composer({
   const [mentionRange, setMentionRange] = useState<{ query: string; from: number; to: number } | null>(
     null
   )
-  const [mentionHits, setMentionHits] = useState<FsSearchHit[]>([])
-  const [mentionTruncated, setMentionTruncated] = useState(false)
-  const [mentionLoading, setMentionLoading] = useState(false)
   const [mentionIndex, setMentionIndex] = useState(0)
-  /** 搜索请求序号：慢的那次回来时若已经又敲了字，结果直接丢掉（否则列表会倒着跳） */
-  const mentionSeq = useRef(0)
-  /** 调用方没给 `onSearchFiles`（工作台、ACP 会话）= 本输入框没有这个功能 */
+  const [mentionRetry, setMentionRetry] = useState(0)
+  const [mentionReply, setMentionReply] = useState<{
+    from: number
+    query: string
+    search: NonNullable<ComposerProps['onSearchFiles']>
+    result: FsSearchResult | null
+  }>()
+  /** 调用方没给 `onSearchFiles` 时不启用点名。 */
   const mentionEnabled = !!onSearchFiles
   const mentionQuery = mentionEnabled ? mentionRange?.query ?? null : null
-  const mentionOpen = mentionQuery !== null
 
-  /**
-   * 按当前 `@` 词搜文件（防抖 160ms）。
-   *
-   * `onSearchFiles` 由调用方保证引用稳定（见 prop 注释）—— 它进依赖数组是安全的：
-   * 流式期间每帧重渲染不会把它换成新函数，也就不会每帧重搜一次。
-   *
-   * 这里只是**防抖**（敲完停一下才发）；连打时的**节流**与同词去重在下游
-   * （`shared/lib/mention-search.ts`），那一层还知道哪些查询已经搜过。
-   */
+  // 只在同一工作区、同一个 @ 上保留列表，旧命中不参与选择。
+  const mentionFrom = mentionRange?.from
+  const reply = mentionReply && mentionReply.from === mentionFrom && mentionReply.search === onSearchFiles
+    ? mentionReply : undefined
+  const mentionResult = reply?.query === mentionQuery ? reply?.result : undefined
+  const mentionOpen = shouldShowMentionList(mentionQuery, mentionResult)
+  const panelResult = mentionPanelResult(mentionResult, reply?.result)
+  const mentionVisible = panelResult !== undefined
+  const searchingAt = mentionOpen && mentionResult === undefined ? mentionRange?.from : undefined
+  const searchingAtRef = useRef<number | undefined>(undefined)
+  const mentionHits = mentionResult?.entries ?? []
+  const retryMention = () => {
+    setMentionReply(undefined)
+    setMentionRetry((count) => count + 1)
+  }
   useEffect(() => {
-    if (mentionQuery === null || !onSearchFiles) return
-    const seq = ++mentionSeq.current
-    setMentionLoading(true)
+    if (mentionQuery === null || mentionFrom === undefined || !onSearchFiles) {
+      setMentionReply(undefined)
+      return
+    }
+    let active = true
+    const finish = (result: FsSearchResult | null) => {
+      if (!active) return
+      setMentionIndex(0)
+      setMentionReply({ from: mentionFrom, query: mentionQuery, search: onSearchFiles, result })
+    }
     const timer = setTimeout(() => {
-      void onSearchFiles(mentionQuery)
-        .then((result) => {
-          if (seq !== mentionSeq.current) return
-          setMentionHits(result.entries)
-          setMentionTruncated(!!result.truncated)
-          setMentionIndex(0)
-          setMentionLoading(false)
-        })
-        .catch(() => {
-          if (seq !== mentionSeq.current) return
-          setMentionHits([])
-          setMentionTruncated(false)
-          setMentionLoading(false)
-        })
+      void onSearchFiles(mentionQuery).then(finish, () => finish(null))
     }, MENTION_SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [mentionQuery, onSearchFiles])
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [mentionFrom, mentionQuery, onSearchFiles, mentionRetry])
 
   /**
    * 每次光标 / 正文变化后重判一次「还在不在 `@` 词里」。
@@ -460,19 +464,10 @@ export function Composer({
         ? prev
         : range
     )
-    // 收起时把上一次的命中清掉：下次敲 `@` 不该先闪一眼旧列表
-    if (!range) {
-      setMentionHits((prev) => prev.length ? [] : prev)
-      setMentionTruncated(false)
-    }
   }
 
   const closeMention = (): void => {
-    mentionSeq.current += 1
     setMentionRange(null)
-    setMentionHits([])
-    setMentionTruncated(false)
-    setMentionLoading(false)
   }
 
   /**
@@ -520,6 +515,7 @@ export function Composer({
   const lastEmitted = useRef(value)
 
   const keyDownRef = useRef<(event: KeyboardEvent) => boolean>(() => false)
+  const lastEscape = useRef<number | null>(null)
   const pasteRef = useRef<(event: ClipboardEvent) => boolean>(() => false)
   // useEditor 每次渲染都会求值 options，但只有初始化才需要读存档；输入回传不能反复解析整篇。
   const [initialContent] = useState(() => parseComposerDoc(value))
@@ -538,10 +534,19 @@ export function Composer({
           role: 'textbox',
           'aria-multiline': 'true'
         },
+        decorations: ({ doc }) => {
+          const from = searchingAtRef.current
+          if (from === undefined || from >= doc.content.size || doc.textBetween(from, from + 1) !== '@') return null
+          // 只装饰原字符，保留字宽、光标位置和复制出来的正文。
+          return DecorationSet.create(doc, [Decoration.inline(from, from + 1, {
+            class: 'relative text-transparent caret-foreground after:pointer-events-none after:absolute after:inset-0 after:m-auto after:size-[0.85em] after:rounded-full after:border-2 after:border-primary after:border-t-transparent after:animate-spin motion-reduce:after:[animation-duration:6s]'
+          })])
+        },
         handleKeyDown: (_view, event) => keyDownRef.current(event),
         handlePaste: (_view, event) => pasteRef.current(event)
       },
       onUpdate: ({ editor: instance }) => {
+        lastEscape.current = null
         const text = serializeComposerDoc(composerDocOf(instance))
         lastEmitted.current = text
         valueRef.current = text
@@ -551,11 +556,21 @@ export function Composer({
       onSelectionUpdate: ({ editor: instance }) => syncMentionFromEditor(instance),
       // 失焦收起 `@` 浮层（点浮层里的行不会触发它 —— 那些行自己 preventDefault 了
       // mousedown，焦点始终留在输入框里）
-      onBlur: () => closeMention()
+      onBlur: () => {
+        lastEscape.current = null
+        closeMention()
+      }
     },
     []
   )
   editorApiRef.current = editor
+
+  useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed || searchingAtRef.current === searchingAt) return
+    searchingAtRef.current = searchingAt
+    // 搜索返回时文档没有变化，主动刷新装饰，不产生编辑记录。
+    editor.view.updateState(editor.state)
+  }, [editor, searchingAt])
 
   /**
    * 外部改草稿（编辑重发 / 队列编辑 / 草稿恢复 / 斜杠补全）：整篇灌回编辑器。
@@ -567,6 +582,7 @@ export function Composer({
   useLayoutEffect(() => {
     if (!editor) return
     if (value === lastEmitted.current) return
+    lastEscape.current = null
     editor.commands.setContent(parseComposerDoc(value), { emitUpdate: false })
     lastEmitted.current = value
     // 光标放到末尾：编辑重发时用户接着改的就是最后一句
@@ -593,6 +609,11 @@ export function Composer({
         const instance = editorApiRef.current
         if (instance) insertQuoteBlock(instance, quote)
       },
+      attachFiles: (files) => {
+        if (!attachFilesRef.current) return false
+        attachFilesRef.current(files)
+        return true
+      },
       insertText: (text: string) => {
         const instance = editorApiRef.current
         if (instance) insertPlainTextAt(instance, text)
@@ -617,7 +638,7 @@ export function Composer({
   }, [composerRef, handle])
 
   /**
-   * 键盘：浮层优先 → Enter 发送 / Shift+Enter 换行 → Esc 停止。
+   * 键盘：单按 Esc 收浮层或停止，连续两次清空草稿；Enter 发送 / Shift+Enter 换行。
    *
    * 退格 / Delete 不再需要接管：点名是 atom 节点，ProseMirror 天然整段删、方向键一次跨过
    * —— 这正是换编辑器要的那份手感。
@@ -625,12 +646,32 @@ export function Composer({
   keyDownRef.current = (event: KeyboardEvent): boolean => {
     const instance = editorApiRef.current
     if (!instance) return false
+    const previous = lastEscape.current
+    lastEscape.current = null
+    if (event.key === 'Escape') {
+      if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+      if (!disabled && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (previous !== null && event.timeStamp - previous <= 500) {
+          event.preventDefault()
+          instance.commands.clearContent()
+          onClearAttachments?.()
+          return true
+        }
+        lastEscape.current = event.timeStamp
+      }
+    }
     // `@` 点名浮层打开时优先接管导航键：↑↓ 选、Enter / Tab 选中、Esc 收起。
     // 必须排在「Enter = 发送」之前 —— 否则回车会把半截 `@ev` 当正文发出去。
     if (mentionOpen) {
       if (event.key === 'Escape') {
         event.preventDefault()
         closeMention()
+        return true
+      }
+      if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) return false
+      if (!mentionResult && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
+        event.preventDefault()
+        if (mentionResult === null) retryMention()
         return true
       }
       if (mentionHits.length > 0) {
@@ -820,7 +861,7 @@ export function Composer({
   /**
    * 这条语音快捷键广播是不是发给本输入框的。
    *
-   * 有作用域：比对焦点组的活动标签 key；没作用域（项目管理助手 / 容器片段）：
+   * 有作用域：比对焦点组的活动标签 key；没作用域（容器片段）：
    * 只认焦点落在自己这张卡片里 —— 按住说话时焦点本来就在输入框里。
    */
   const wantsVoiceShortcut = (event: Event): boolean => {
@@ -872,20 +913,9 @@ export function Composer({
    * 只认文字的话，「流式中 + 只有附件」会掉到停止钮那支上 —— 内容备好了却发不出去。
    */
   const hasContent = hasDraft || !!allowEmptySend
-  /**
-   * 提交后到开跑前的空窗（`sending`）：这个位置换成一个转圈的假按钮。
-   *
-   * 只抢**发送钮**这个位置，不动停止钮 / 入队 —— 空窗里 `streaming` 还是 false，
-   * 那两支本来就出不来。`sending` 期间草稿**仍在输入框里**（建 ACP 会话失败时要还给
-   * 用户，见 ChatPanel 的 `onStarted`），`hasContent` 仍为真，所以必须显式参与分支判断，
-   * 否则会掉到「发送钮」那一支，点了就是重复提交。
-   */
   const showSending = !!sending
-  const showSend = !showSending && (hasContent || !streaming)
-  /** 停止钮只在没有草稿时占这个位置；有草稿时让给发送，见上面那段 */
-  const showStop = !showSending && streaming && !hasContent
   /**
-   * 发送方式选择器（带下拉的发送钮）：**只在空闲、有内容、且调用方支持入队时出**。
+   * 发送方式选择器：有草稿且支持入队时显示，准备发送 / 切换 ACP 时保留原宽并禁用。
    *
    * 跑着时不给选：那一轮还没结束，此时点发送 / 回车**都只是往队列里放**（`send` 的
    * 入队分支），「直接发送」和「放入队列」根本没有行为差异 —— 摆两个选项只会让人
@@ -895,8 +925,9 @@ export function Composer({
    * 空闲时两种去向：直接发送 = `onSubmit`（立刻开跑）；放入队列 = `onEnqueue`
    * （照入，攒着等用户排顺序 / 按启动）。回车始终走 `onSubmit`。
    */
-  const showChooser =
-    !showSending && !showStop && !streaming && hasContent && !!onEnqueue
+  const { showStop, showChooser, primaryDisabled } = composerActionState({
+    hasContent, canEnqueue: !!onEnqueue, streaming, sending, disabled, sendDisabled
+  })
   /** 「放入队列」为什么不能点（编辑态）；真正点不点得动还要看 sendDisabled */
   const enqueueHint = enqueueDisabled
     ? tr('当前输入不能排队（编辑态 / 斜杠命令）')
@@ -922,14 +953,6 @@ export function Composer({
     : showSending
       ? (sendingHint ?? tr('正在创建会话'))
       : tr('发送')
-  const primaryDisabled = showStop
-    ? disabled
-    : showSending
-      ? true
-      : showChooser
-        ? disabled || sendDisabled
-        : // 单颗发送：空草稿禁用（空草稿 + 跑着时这个位置是停止钮，见 showStop）
-          disabled || sendDisabled || !hasContent
 
   // ---------- 粘贴 / 拖拽上传附件 ----------
   /**
@@ -1020,10 +1043,8 @@ export function Composer({
   const beamActive = beamRequested && !reducedMotion
   /** 输入卡片的边缘流光：指针在卡片上移动时只亮边框那一圈 */
   const lens = useLiquidGlassLens()
-  /** 斜线命令 / @ 点名浮层的玻璃外壳（底 / 描边 / 景深 + 跟随指针的边缘流光） */
-  const paletteGlass = useGlassPanel()
   return (
-    <Popover open={paletteVisible || mentionOpen}>
+    <Popover open={paletteVisible || mentionVisible}>
       {/*
         流光包在卡片外面（库自带 `position:relative; overflow:hidden`，并按第一个子元素的
         圆角自动定半径）。⚠️ 因此卡片上的外扩 ring 会被裁掉 —— 高亮一律用内描边 / 底色表达。
@@ -1078,6 +1099,9 @@ export function Composer({
               <ComposerEditorProvider onOpenMention={onOpenMention} onOpenQuote={onOpenQuote}>
                 <ComposerEditor editor={editor} compact={compact} />
               </ComposerEditorProvider>
+              {searchingAt !== undefined && (
+                <progress className="sr-only" aria-label={tr('正在搜索文件或文件夹…')} />
+              )}
               {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}
               {value.length === 0 && placeholder && (
                 <span className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
@@ -1176,7 +1200,7 @@ export function Composer({
                         // 展开时右半那截会把圆角切成「左半」，收起时是整圆
                         showChooser ? 'rounded-l-full' : 'rounded-full',
                         // 单颗状态整颗由外层压暗（见上面），这里只在两半并排时各自压暗自己
-                        showChooser && 'disabled:opacity-40'
+                        showChooser && !showSending && 'disabled:opacity-40'
                       )}
                     >
                       {showStop ? (
@@ -1217,18 +1241,17 @@ export function Composer({
                       {/* 分隔线用前景半透明而不是 border 变量：药丸底是主色，描边色在暗色下几乎看不见 */}
                       <span className="my-1.5 w-px shrink-0 bg-primary-foreground/25" aria-hidden />
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
+                        <DropdownMenuTrigger asChild disabled={primaryDisabled}>
                           <button
                             type="button"
                             aria-label={tr('选择发送方式：直接发送 / 放入队列')}
-                            disabled={disabled || sendDisabled}
                             className="flex items-center rounded-r-full pl-0.5 pr-1.5 transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <ChevronDown className="size-3.5 opacity-80" />
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent side="top" align="end" sideOffset={6} className="min-w-64">
-                          <DropdownMenuItem onSelect={submit}>
+                          <DropdownMenuItem onSelect={submit} disabled={primaryDisabled}>
                             <Send className="size-3.5" />
                             <span className="flex min-w-0 flex-col gap-0.5">
                               <span>{tr('直接发送')}</span>
@@ -1238,7 +1261,7 @@ export function Composer({
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onSelect={enqueue}
-                            disabled={enqueueDisabled}
+                            disabled={primaryDisabled || enqueueDisabled}
                           >
                             <Clock className="size-3.5" />
                             <span className="flex min-w-0 flex-col gap-0.5">
@@ -1258,7 +1281,7 @@ export function Composer({
           </div>
         </PopoverAnchor>
       </BorderBeam>
-      {(paletteVisible || mentionOpen) && (
+      {(paletteVisible || mentionVisible) && (
         <PopoverContent
           side="top"
           align="start"
@@ -1267,20 +1290,16 @@ export function Composer({
           // 面板是受控 open，外部交互 / Esc 本来也关不掉它。
           initialFocus={false}
           role="listbox"
+          aria-busy={!paletteVisible && searchingAt !== undefined}
           aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的文件或文件夹')}
-          // 玻璃外壳与边缘流光（指针追踪）由 `useGlassPanel` 统一给
-          {...paletteGlass.handlers}
           className={cn(
-            // 与模型选择面板同一套：实色底 + 淡描边 + 景深投影来自 `useGlassPanel`，
-            // `ring-0` 顶掉 `PopoverContent` 自带的淡 ring —— 勾边只留玻璃那一圈。
+            // 液态玻璃外壳与边缘流光由通用 `PopoverContent` 统一给。
             // 16rem 只是舒适上限；必须再按锚点侧的可用高度收缩，并让出外壳标题栏。
             // 系统安全区已由 Popover 的 collisionPadding 扣除，不能只拿整窗高度封顶；
             // desktop 标题栏是系统拖拽区，抬 z-index 也救不了伸进去的列表顶部。
-            'flex max-h-[min(16rem,max(0px,calc(var(--available-height,calc(100dvh_-_1rem))_-_var(--app-titlebar-height,0px))))] w-[var(--anchor-width)] min-w-64 flex-col gap-0 overflow-hidden rounded-xl p-0 ring-0',
-            paletteGlass.className
+            'flex max-h-[min(16rem,max(0px,calc(var(--available-height,calc(100dvh_-_1rem))_-_var(--app-titlebar-height,0px))))] w-[var(--anchor-width)] min-w-64 flex-col gap-0 overflow-hidden rounded-xl p-0'
           )}
         >
-          {paletteGlass.edge}
           {/* 滚动下放到内层：边缘流光那两层是 `absolute inset-0`，放在滚动容器里会跟着名单滚走 */}
           {paletteVisible ? (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
@@ -1300,8 +1319,8 @@ export function Composer({
                       const args = parsed?.command === command.name ? parsed.args : ''
                       if (!args && !command.noArgs) completeCommand(command)
                       else {
-                        onChange('')
-                        command.run(slashContext!, args)
+                        if (slashContext?.execute) slashContext.execute(command, args)
+                        else { onChange(''); void command.run(slashContext!, args) }
                       }
                     }}
                   >
@@ -1325,11 +1344,11 @@ export function Composer({
                   </button>
                 ))}
           </div>
-          ) : (
+          ) : mentionVisible && (
             <FileMentionList
-              hits={mentionHits}
-              loading={mentionLoading}
-              truncated={mentionTruncated}
+              result={panelResult}
+              pending={mentionResult === undefined}
+              onRetry={retryMention}
               activeIndex={mentionIndex}
               onPick={pickMention}
               onHover={setMentionIndex}

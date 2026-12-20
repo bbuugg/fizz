@@ -3,18 +3,8 @@
 /**
  * 应用品牌标识：logo + 名字。
  *
- * 抽成组件是因为它现在有**两处**渲染，而两处必须长得一模一样：
- * - desktop 自绘标题栏最左（见 `apps/desktop/src/renderer/TitleBar.tsx`）；
- * - web 的 `WebTitleBar`（手机抽屉顶栏那一支早已并入它 —— 手机上侧栏展开时，
- *   品牌就在抽屉上方那条顶栏里，不必再在抽屉里画一遍）。
- *
- * ⚠️ 两处**都是窗口顶栏**：侧栏顶部（`shared/components/SidebarTopBar`）是功能区的
- * 地盘，放的是「当前工作区」这类上下文，品牌不往那儿挤 —— 侧栏一折叠品牌跟着没，
- * 那正是当初把它搬出来的理由。
- *
- * 名字与图片**只在这里写一份**：`APP_NAME` 是唯一的字面量来源、logo 也只 import 一次。
- * 各写一份的代价是实打实的 —— 改名 / 换图时总有一处漏掉，而这两处恰好一个在
- * 共享包里、一个在宿主 app 里，靠肉眼是发现不了的。
+ * web 和 desktop 在 WorkspaceLayout 中共用品牌区，收起侧栏后仍显示 logo。
+ * 名字与图片只在这里定义。
  *
  * 尺寸交给调用方：标题栏（36px 高）与侧栏顶栏的可用高度差着档次，
  * 一套默认值总有一边不合适。
@@ -38,7 +28,7 @@ export function AppBrand({
   nameClassName?: string
 }) {
   return (
-    <div
+    <span
       className={cn('flex min-w-0 items-center gap-1.5 font-semibold text-foreground', className)}
     >
       {/*
@@ -47,6 +37,6 @@ export function AppBrand({
       */}
       <img src={logoSrc} alt={APP_NAME} className={cn('shrink-0 rounded', iconClassName)} />
       <span className={cn('truncate', nameClassName)}>{APP_NAME}</span>
-    </div>
+    </span>
   )
 }

@@ -7,7 +7,8 @@
  * - **浏览器**：内置的 `browser_*` 工具集（连同系统提示词里那段浏览器说明）。它原本是
  *   设置页「通用 → 浏览器」里的一个开关，挪到这里是为了「想用浏览器时随手就能开」。
  *   现在**只有一颗开关**：单击开、再点关（来源统一走 Playwright 自带的 headless shell，
- *   见 `BrowserPicker`）。
+ *   见 `BrowserPicker`）。内置 Agent 直接挂工具；ACP 会话通过内置 `fizz-browser` MCP
+ *   暴露给外部 Agent，同样受这颗开关控制。
  *   浏览器**没装**（headless shell 没下载）时这颗**不出现** —— 装了才有的能力，按钮先
  *   摆出来只会让人点了在下一轮拿到 `Executable doesn't exist`。装 / 卸在设置 → 浏览器。
  * - **MCP**：按会话挑要用哪几个 MCP server（原先挂在 `trailing` 里紧挨模型选择器，
@@ -21,10 +22,11 @@
  * ⚠️ 开关是**按会话**的（存在会话自己身上，`AgentConversation.browserSettings`）：
  * 每个会话可以各不相同，新建会话以全局默认值为初值。改完**下一轮对话**生效。
  *
- * 与外部 `playwright-mcp` 的同名冲突**不用手动处理**：装配时若这个会话挂了带同名工具的
- * MCP，内置的 `browser_*` 会自动让位（见 `apps/server/src/server/chat-turn.ts`）。
+ * 与外部 `playwright-mcp` 的冲突**不用手动处理**：装配时若这个会话挂了带浏览器工具的
+ * MCP，内置的 `browser_*` 会整组让位（见 `apps/server/src/server/chat-turn.ts`）。
  */
 import { BrowserPicker } from '@fizz/agent-kit/features/chat/BrowserPicker'
+import { CollaborationPicker } from '@fizz/agent-kit/features/chat/CollaborationPicker'
 import { composerToolbarState } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Globe, Plug } from 'lucide-react'
@@ -41,16 +43,16 @@ import type { ReactNode } from 'react'
  * （这里靠 `app.mcpServers.length` 判断 MCP 那颗会不会出现）。
  */
 export function ComposerToolbar({ app, children }: { app: AgentApp; children?: ReactNode }) {
-  const { browser, browserPlaceholder, mcp } = composerToolbarState(app)
-  if (!browser && !browserPlaceholder && !mcp) return null
+  const { browser, mcp, collaboration } = composerToolbarState(app)
+  if (!browser && !mcp && !collaboration) return null
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {browser && <BrowserToggle app={app} />}
-      {/* 新对话切到 ACP 时仅为浏览器留位，MCP 仍是可操作的真实控件。 */}
-      {browserPlaceholder && (
-        <span aria-hidden className="flex size-8 shrink-0 cursor-not-allowed items-center justify-center text-muted-foreground">
-          <Globe className="size-3.5 shrink-0" />
-        </span>
+      {collaboration && (
+        <CollaborationPicker
+          enabled={app.collaborationEnabled}
+          onChange={app.saveCollaborationEnabled}
+        />
       )}
       {children}
     </div>
@@ -59,7 +61,7 @@ export function ComposerToolbar({ app, children }: { app: AgentApp; children?: R
 
 /**
  * 定时任务表单选外部 Agent 时的同高占位（见 `TriggerEditDialog`）。
- * 会话输入框不使用整排占位：ACP 的 MCP 仍可选，浏览器占位由上面的工具条单独处理。
+ * 会话输入框已改用真实浏览器开关（ACP 也能开）；定时任务表单暂时仍灰掉占位。
  *
  * 但那个页面**不能整行不渲染**：`above` 槽位里少了这一行，输入框卡片会往上跳 32px ——
  * 在那里当场把模型从内置切到外部 Agent 时整块输入区上下抖（用户反馈过）。所以画两颗

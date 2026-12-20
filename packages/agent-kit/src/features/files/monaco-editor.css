@@ -1,0 +1,22 @@
+/* 文件面板的工具栏在编辑器外，允许查找栏提示向上覆盖工具栏。
+   Monaco 按窗口定位，右侧空间不足时仅收窄定位容器，让提示正文向左展开。 */
+.fizz-monaco .context-view:has(.workbench-hover.compact.with-pointer) {
+  right: 0;
+  max-width: max-content;
+}
+
+/* 窄面板中 Monaco 会写入负的内联 left，只有越过左边界时才覆盖它。 */
+.fizz-monaco .context-view[style*='left: -']:has(.workbench-hover.compact.with-pointer) {
+  left: 0 !important;
+}
+
+.fizz-monaco .workbench-hover-container:has(.workbench-hover.compact.with-pointer) {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 定位后换行会盖住关闭按钮，反复触发鼠标移出。 */
+.fizz-monaco .workbench-hover.compact.with-pointer {
+  flex: none;
+  width: max-content;
+}

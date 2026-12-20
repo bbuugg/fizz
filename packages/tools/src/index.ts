@@ -14,22 +14,11 @@
  *   早先那套 `read_log` 工具已移除，理由见该文件顶部。其余工具靠自己的分页参数，不走这里。
  * - `ansi.ts` —— 命令输出的 ANSI 转义清洗（颜色 / 清行 / OSC 超链接）。命令是经管道跑
  *   却仍带颜色（`npm run` 注入 `FORCE_COLOR`），工具结果与后台任务日志都要先过它。
- * - `project-tools.ts` —— 项目管理工具组（创建 / 列出 / 删除项目与 worktree、定时任务），
- *   服务能力经 deps 注入，只挂全局项目管理助手；
- * - `model-tools.ts` —— 模型配置工具组（配置的列 / 增 / 改 / 删、从上游拉模型清单、
- *   配置下模型条目的增 / 改 / 删）。**只挂给全局 AI 助手**，与 project-tools 共用
- *   `guardMutation` 的审批口径；
- * - `mcp-tools.ts` —— MCP 配置工具组（server 的列 / 增 / 改 / 删 + 连上列它的工具）。
- *   同样**只挂给全局 AI 助手**：它只写配置，让 MCP 生效仍然是会话级勾选；
- * - `host-script-tools.ts` —— 全局主机脚本库的列 / 读 / 增 / 改 / 删与分组管理。
- *   只读写脚本配置，不连接主机、不执行命令；只挂给全局 AI 助手；
  * - `playwright-browsers.ts` —— 打包态（Electron）下把 playwright 指到随包分发的
  *   chromium（`extraResources` 拷进来的 headless shell），dev / server / cli 不受影响。
  */
 export * from './tools'
 export * from './history'
-export * from './acp-tools'
-export * from './subagent-tools'
 export * from './ripgrep'
 export * from './backend'
 export * from './output-decoder'
@@ -37,10 +26,7 @@ export * from './ask-followup'
 export * from './web-fetch'
 export * from './output-log'
 export * from './ansi'
-export * from './project-tools'
-export * from './model-tools'
-export * from './mcp-tools'
-export * from './host-script-tools'
 export * from './playwright-browsers'
 export * from './browser'
 export * from './sandbox'
+export * from './worker-tools'

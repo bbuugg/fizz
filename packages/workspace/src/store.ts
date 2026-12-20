@@ -27,9 +27,17 @@ import type {
   TaskTrigger
 } from '@fizz/contracts/types'
 import type { AcpAgentConfig } from '@fizz/acp'
-import type { McpServerConfig } from '@fizz/mcp'
+import type { McpOAuthPending, McpServerConfig } from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
 import type { PluginSettings } from '@fizz/plugin'
+import type { PluginConversationTask } from '@fizz/contracts'
+import type {
+  OrchestrationRun,
+  OrchestrationTask,
+  OrchestrationDispatch,
+  OrchestrationMessage
+} from '@fizz/contracts'
+import { recoverPluginTasks } from './plugin-task-domain'
 import {
   normalizeSubagentSettings,
   type SubagentSettings
@@ -53,6 +61,7 @@ import {
   DEFAULT_PREFS,
   type PrefsSnapshot,
   normalizeConversationTitleModel,
+  type HistoryMcpSettings,
   type ConversationTitleModelSetting
 } from '@fizz/contracts'
 import {
@@ -121,14 +130,62 @@ export interface StoredLocalHost {
 /** 落盘的主机清单条目：SSH 主机或本机终端 */
 export type StoredHost = StoredSshHost | StoredLocalHost
 
+/**
+ * 一条已信任的 SSH 主机密钥（TOFU）。
+ *
+ * 按 `host:port`（归一化默认端口 22）存，不按主机配置 id —— 指纹归属于**网络身份**，
+ * 多个主机配置 / 跳板各跳共用同一份信任。指纹是公钥派生数据、**明文**存，无需 SecretBox。
+ */
+export interface TrustedHostKey {
+  host: string
+  port: number
+  /** `SHA256:<base64 无填充>` */
+  fingerprint: string
+  /** 密钥算法（如 `ssh-ed25519`），仅展示 */
+  algorithm: string
+  createdAt: number
+  updatedAt: number
+}
+
+/**
+ * 某个 MCP server 的 OAuth 状态（落盘形状）：凭据字段全是 SecretBox 密文，绝不回传前端。
+ *
+ * `pending` 是发起授权到回调之间的临时信息（明文、不含凭据）；`needsReauth` 表示
+ * 曾经拿到过 token 但刷新 / 调用被拒，界面显示「需重新授权」。
+ */
+export interface StoredMcpOAuth {
+  /** 加密后的客户端注册信息 JSON */
+  clientInformation?: string
+  /** 加密后的 token JSON（access_token / refresh_token） */
+  tokens?: string
+  /** 加密后的 PKCE verifier */
+  codeVerifier?: string
+  /** 加密后的 discovery 状态 JSON */
+  discoveryState?: string
+  /** 注册客户端时用的 redirect_uri；端口 / 地址变了要重新注册 */
+  redirectUri?: string
+  pending?: McpOAuthPending
+  needsReauth?: boolean
+}
+
 /** 落盘的数据形状（和桌面端的 electron-store 不同：这里是**服务端自己的**一份） */
 export interface CoreData {
+  /** v7 新增。缺省 = 升级前没有插件长任务。 */
+  pluginTasks?: PluginConversationTask[]
+  /** 多智能体编排：Run / Task / Dispatch / Message。新增空数组，旧数据缺省为空。 */
+  orchestrationRuns?: OrchestrationRun[]
+  orchestrationTasks?: OrchestrationTask[]
+  orchestrationDispatches?: OrchestrationDispatch[]
+  orchestrationMessages?: OrchestrationMessage[]
   version: number
   models: AiModelConfig[]
   /** 外部 ACP agent 配置（backend === 'acp' 的会话用） */
   acpAgents: AcpAgentConfig[]
-  /** MCP server 配置（惰性连接，不进会话） */
+  /** MCP server 配置（惰性连接，不进会话；不含任何 OAuth token） */
   mcpServers: McpServerConfig[]
+  /** MCP server 的 OAuth 凭据与授权过程状态（按 server id；凭据字段加密） */
+  mcpOAuth: Record<string, StoredMcpOAuth>
+  historyMcp: HistoryMcpSettings
   /**
    * 主机清单（设置 →「主机」里管）：SSH 主机 + 本机终端，靠 `kind` 区分。
    *
@@ -137,6 +194,11 @@ export interface CoreData {
    * 本机终端条目无凭据，原样存取。
    */
   sshHosts: StoredHost[]
+  /**
+   * 已信任的 SSH 主机密钥（TOFU）：首次连接确认后落库，之后比对指纹。
+   * 新增空字段，旧数据文件缺了就当空，不触发 DATA_VERSION 迁移。
+   */
+  trustedHostKeys: TrustedHostKey[]
   /**
    * 主机分组：SSH 主机与本机终端**共用**的归类树（多级，`parentId` 自引用）。
    *
@@ -271,13 +333,18 @@ function detectDefaultLanguage(): AppLanguage {
   return detectLanguageFromLocale(locale)
 }
 
+const DATA_VERSION = 7
+
 function emptyData(): CoreData {
   return {
-    version: 5,
+    version: DATA_VERSION,
     models: [],
     acpAgents: [],
     mcpServers: [],
+    mcpOAuth: {},
+    historyMcp: { builtin: true, acp: false },
     sshHosts: [],
+    trustedHostKeys: [],
     hostGroups: [],
     sshTunnels: [],
     workspaces: [],
@@ -295,6 +362,11 @@ function emptyData(): CoreData {
     pluginValues: {},
     pluginSecrets: {},
     taskTriggers: [],
+    pluginTasks: [],
+    orchestrationRuns: [],
+    orchestrationTasks: [],
+    orchestrationDispatches: [],
+    orchestrationMessages: [],
     scripts: [],
     scriptGroups: []
   }
@@ -308,6 +380,75 @@ function emptyData(): CoreData {
  */
 function arrayOr<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
+}
+
+/**
+ * 归一化 MCP OAuth 存储：只保留形状正确的字段（密文 / 明文待办），坏条目丢弃。
+ * 新增字段，旧数据文件缺了按空表处理（不触发 DATA_VERSION 迁移）。
+ */
+function normalizeMcpOAuth(value: unknown): Record<string, StoredMcpOAuth> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, StoredMcpOAuth> = {}
+  for (const [serverId, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const r = raw as Record<string, unknown>
+    const rec: StoredMcpOAuth = {}
+    if (typeof r.clientInformation === 'string' && r.clientInformation) rec.clientInformation = r.clientInformation
+    if (typeof r.tokens === 'string' && r.tokens) rec.tokens = r.tokens
+    if (typeof r.codeVerifier === 'string' && r.codeVerifier) rec.codeVerifier = r.codeVerifier
+    if (typeof r.discoveryState === 'string' && r.discoveryState) rec.discoveryState = r.discoveryState
+    if (typeof r.redirectUri === 'string' && r.redirectUri) rec.redirectUri = r.redirectUri
+    if (r.needsReauth === true) rec.needsReauth = true
+    if (r.pending && typeof r.pending === 'object' && !Array.isArray(r.pending)) {
+      const p = r.pending as Record<string, unknown>
+      if (typeof p.state === 'string' && p.state && typeof p.redirectUrl === 'string' && p.redirectUrl) {
+        rec.pending = {
+          state: p.state,
+          redirectUrl: p.redirectUrl,
+          startedAt: typeof p.startedAt === 'number' ? p.startedAt : 0
+        }
+      }
+    }
+    if (Object.keys(rec).length) out[serverId] = rec
+  }
+  return out
+}
+
+/**
+ * 读盘归一化已信任主机密钥：只留字段齐全、类型正确的条目，坏值丢弃。
+ *
+ * 这是新增的空字段，老数据文件里没有；用不到 DATA_VERSION 迁移（见 AGENTS.md：
+ * 只有「改已有字段的默认值」才需要 +1 + load 迁移）。
+ */
+function normalizeTrustedHostKeys(value: unknown): TrustedHostKey[] {  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: TrustedHostKey[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Record<string, unknown>
+    if (typeof e.host !== 'string' || !e.host) continue
+    if (typeof e.fingerprint !== 'string' || !e.fingerprint) continue
+    if (typeof e.algorithm !== 'string' || !e.algorithm) continue
+    const port =
+      typeof e.port === 'number' && Number.isInteger(e.port) && e.port > 0 && e.port <= 65535
+        ? e.port
+        : 22
+    // hostname 大小写不敏感，与 ssh/host-key.ts 的 hostIdentity 同口径
+    const normalizedHost = e.host.trim().toLowerCase()
+    if (!normalizedHost) continue
+    const key = `${normalizedHost}:${port}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      host: normalizedHost,
+      port,
+      fingerprint: e.fingerprint,
+      algorithm: e.algorithm,
+      createdAt: typeof e.createdAt === 'number' ? e.createdAt : 0,
+      updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : 0
+    })
+  }
+  return out
 }
 
 /**
@@ -515,8 +656,18 @@ export class JsonStore {
     await fs.mkdir(this.dataDir, { recursive: true })
     try {
       const raw = JSON.parse(await fs.readFile(this.filePath, 'utf8')) as Partial<CoreData>
+      const globalPluginSettings = migratePluginIdInDisabled(normalizeOnePluginSettings(raw.globalPluginSettings))
+      const legacyDisabled = globalPluginSettings.disabled.includes('conversation-history')
+      if ((raw.version ?? 0) < 6) {
+        globalPluginSettings.disabled = globalPluginSettings.disabled.filter(id => id !== 'conversation-history')
+      }
       this.data = {
-        version: 5,
+        version: DATA_VERSION,
+        historyMcp: {
+          builtin: typeof raw.historyMcp?.builtin === 'boolean' ? raw.historyMcp.builtin : !legacyDisabled,
+          acp: raw.historyMcp?.acp === true,
+          ...(raw.historyMcp?.incrementalOnly === true ? { incrementalOnly: true } : {})
+        },
         /**
          * 模型配置：读盘时**就把清单归一化一遍**（`AiModelEntry[]`）。
          *
@@ -539,8 +690,11 @@ export class JsonStore {
         // 旧数据文件没有 ACP 字段：读进来时补齐（否则新功能在旧数据上直接崩）
         acpAgents: Array.isArray(raw.acpAgents) ? raw.acpAgents : [],
         mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : [],
+        mcpOAuth: normalizeMcpOAuth(raw.mcpOAuth),
         // SSH 主机：旧数据文件没这个字段，缺了 / 手改坏了都当归空
         sshHosts: arrayOr(raw.sshHosts),
+        // 已信任主机密钥：新增空字段，逐条归一化，旧文件缺了当空
+        trustedHostKeys: normalizeTrustedHostKeys(raw.trustedHostKeys),
         // 主机分组：同 SSH 主机，旧数据文件没有这个字段（老主机全部落进「未分组」）
         hostGroups: arrayOr(raw.hostGroups),
         // SSH 隧道：同 SSH 主机，旧数据文件没有这个字段
@@ -569,9 +723,7 @@ export class JsonStore {
         pluginSettings: normalizeAndMigratePluginSettings(raw.pluginSettings),
         // 全局（用户级）插件偏好：老数据没有这个字段 → 回「全启用」，也就是
         // 「和加这个开关之前的行为完全一致」（用户级插件默认都挂上）
-        globalPluginSettings: migratePluginIdInDisabled(
-          normalizeOnePluginSettings(raw.globalPluginSettings)
-        ),
+        globalPluginSettings,
         // 插件设置项取值：老数据没有这两个字段 → 空（插件回落到自己的 default / env）；
         // 旧 id 下的取值在这里搬到新 id（否则用户填的正文 / 密钥会静默消失）
         pluginValues: migratePluginIdKeys(normalizePluginValues(raw.pluginValues)),
@@ -586,6 +738,13 @@ export class JsonStore {
         // 这里刻意不用 `?? []` 而是 `Array.isArray` 判一下 —— 手改坏了（比如写成 `{}`）
         // 也不会让整个 store 起来就炸，跟上面几项一个待遇。
         taskTriggers: arrayOr(raw.taskTriggers),
+        // v7：旧数据补空；所有版本的未完成执行在重启后都必须手动恢复。
+        pluginTasks: recoverPluginTasks(arrayOr(raw.pluginTasks)),
+        // 多智能体编排：旧数据没这几个字段，缺了 / 手改坏了都当归空数组
+        orchestrationRuns: arrayOr(raw.orchestrationRuns),
+        orchestrationTasks: arrayOr(raw.orchestrationTasks),
+        orchestrationDispatches: arrayOr(raw.orchestrationDispatches),
+        orchestrationMessages: arrayOr(raw.orchestrationMessages),
         // 主机脚本：旧数据文件没这几个字段，缺了 / 手改坏了都当归空数组
         scripts: arrayOr(raw.scripts),
         scriptGroups: arrayOr(raw.scriptGroups),
@@ -726,14 +885,25 @@ export class JsonStore {
     }
   }
 
-  private persist(): Promise<void> {
+  /** 核心配置的持久化屏障。长任务在确认检查点 / 启动副作用前用它，写盘失败必须上抛。 */
+  flushCore(): Promise<void> {
+    const pending = this.writing.then(() => this.persist(true))
+    // 后续普通写盘仍可重试，不让一次失败毒化整条写盘队列。
+    this.writing = pending.catch(() => {})
+    return pending
+  }
+
+  private persist(strict = false): Promise<void> {
     const tmp = `${this.filePath}.tmp`
     // 会话不写进 agent-core.json：真源在各自的会话目录（见 conversation-store.ts）
     const { conversations: _conversations, ...rest } = this.data
     return fs
       .writeFile(tmp, `${JSON.stringify(rest, null, 2)}\n`, 'utf8')
       .then(() => fs.rename(tmp, this.filePath))
-      .catch((err) => console.error('[agent-core] 写盘失败：', err))
+      .catch((err) => {
+        console.error('[agent-core] 写盘失败：', err)
+        if (strict) throw err
+      })
   }
 
   // ---------- 会话目录（真源） ----------

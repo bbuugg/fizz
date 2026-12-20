@@ -14,6 +14,7 @@
 import type { ConversationArchiveInput } from '@fizz/contracts/agent-api'
 import { stopConversationRun } from '@/lib/server/chat-run'
 import { domain } from '@/lib/server/state'
+import { clearConversationNotices } from '@/lib/server/conversation-notices'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 export async function PATCH(
@@ -28,7 +29,12 @@ export async function PATCH(
   try {
     // 先停再归档：等 run 收尾（含半截正文落盘）后再改状态，避免归档后被收尾写覆盖
     if (body.archived) await stopConversationRun(id)
+    // 工作区目录被删后历史文件已不在：自动摘掉这条僵尸会话并回最新清单，别把 ENOENT 甩给用户
+    if (await domain.pruneMissingConversation(id)) {
+      return Response.json(domain.listConversations())
+    }
     domain.setConversationArchived(id, body.archived)
+    if (body.archived) clearConversationNotices(id)
     return Response.json(domain.listConversations())
   } catch (err) {
     const { status, message } = describeError(err)

@@ -9,7 +9,7 @@
  *    文本帧才是控制协议（input / resize / ping / stop）。
  * 2. **心跳保活 + 僵死回收**：30s 协议层 ping（撑过 nginx 的 `proxy_read_timeout`），
  *    连两轮没有 pong 才 terminate（丢一个 pong 太常见，误杀活着的会话代价太大）。
- * 3. **断开清场**：`clearInterval` + `session.kill()`。
+ * 3. **断开清场**：会话终端只解绑客户端，临时终端随连接结束。
  *
  * ⚠️ 这两条通道以前是**两份复制代码**，`terminal/ws.ts` 的注释里自己写着「与 ssh/ws.ts 的
  * 同名分支逐字同款」。代价很快显现：`stop` 只在本机通道实现、SSH 通道收到后静默丢弃；
@@ -28,6 +28,8 @@ import {
 import { appLog } from '@fizz/workspace'
 import { rejectSocket } from '../lib/ws'
 import { verifyWsToken } from '../auth'
+import { domain } from '../state'
+import { terminalSessions, type Attachment } from './persistent'
 
 /**
  * 通道所需的会话能力：本机 PTY 与 SSH 会话都满足。
@@ -92,7 +94,7 @@ export function handleTerminalChannel(options: TerminalChannelOptions): void {
   void (async () => {
     try {
       if (auth) {
-        const err = await verifyWsToken(url)
+        const err = await verifyWsToken(url, socket)
         if (err) {
           rejectSocket(socket, 'HTTP/1.1 401 Unauthorized\r\n\r\n')
           return
@@ -121,14 +123,49 @@ function attach(ws: WebSocket, options: TerminalChannelOptions): void {
   }
 
   let session: TerminalChannelSession | null = null
+  let attachment: Attachment | undefined
+  const q = options.url.searchParams
+  const workspaceId = q.get('workspaceId')
+  const belongs = (id: string): boolean => !!id && domain.getConversation(id)?.workspaceId === workspaceId
   try {
-    session = create(sink)
+    if (q.has('terminalId')) {
+      const id = q.get('conversationId')
+      const workspace = workspaceId && domain.getWorkspace(workspaceId)
+      const isSsh = logScope === 'ssh'
+      const host = isSsh
+        ? domain.listSshHosts().find(h => h.id === q.get('hostId') && h.kind !== 'local')
+        : undefined
+      const localHostId = q.get('localHostId')
+      const localHost = !isSsh && localHostId
+        ? domain.listSshHosts().find(h => h.id === localHostId && h.kind === 'local')
+        : undefined
+      if (isSsh) {
+        if (!host || localHostId) throw new Error('无效的 SSH 主机')
+      } else {
+        if (q.has('hostId')) throw new Error('无效的 SSH 主机')
+        if (localHostId && !localHost) throw new Error('无效的本机终端配置')
+      }
+      const standalone = isSsh
+        ? !!host && !workspaceId && !id && !q.has('container')
+        : !!localHost && !workspaceId && !id && !q.has('container')
+      if (!standalone) {
+        if (localHost) throw new Error('工作区或会话不存在')
+        if (!workspace || (id && !belongs(id)) || (q.has('container') && q.get('container') !== workspaceId) ||
+            (host && workspace.remote?.hostId !== host.id)) {
+          throw new Error('工作区或会话不存在')
+        }
+      }
+      const charset = host && 'charset' in host ? host.charset : undefined
+      attachment = terminalSessions.connect(options.url, create, { ...sink, send: msg => sendJson(ws, msg) }, charset)
+      session = attachment
+    } else session = create(sink)
   } catch (err) {
     // 会话没建起来：`pty.ts` / `session.ts` 那条 info 也不会打，不多记一条日志里就是一片空白
     const message = err instanceof Error ? err.message : '终端启动失败'
     const context = failureContext?.() ?? ''
     appLog.error(logScope, failureTitle, `${context ? `${context}\n` : ''}${message}`)
-    ws.close(1011, message)
+    if (q.has('terminalId')) sendJson(ws, { type: 'failure', reason: message })
+    ws.close(1011, message.slice(0, 30))
     return
   }
 
@@ -145,7 +182,11 @@ function attach(ws: WebSocket, options: TerminalChannelOptions): void {
     } catch {
       return
     }
-    if (message.type === 'input') session.write(message.data)
+    if (!message) return
+    if (message.type === 'takeover') attachment?.takeover()
+    else if (message.type === 'kill') attachment?.kill()
+    else if (message.type === 'bind' && belongs(message.conversationId)) attachment?.bind(message.conversationId)
+    else if (message.type === 'input' && typeof message.data === 'string') session.write(message.data)
     else if (message.type === 'resize') session.resize(message.cols, message.rows)
     // 「停止」与 `input` 里的 `\x03` 是两道闸：那道是「请求中断」（程序可以不理会），
     // 这道是「必须停」。没有实现 `stopForeground` 的通道（SSH）直接忽略。
@@ -181,10 +222,11 @@ function attach(ws: WebSocket, options: TerminalChannelOptions): void {
     missedPongs = 0
   })
 
-  // 客户端断开（关面板 / 刷新页面）：终端是给人交互用的，没人看了就收掉
   const cleanup = (): void => {
     clearInterval(heartbeat)
-    session?.kill()
+    if (attachment) attachment.detach()
+    else session?.kill()
+    session = null
   }
   ws.on('close', cleanup)
   ws.on('error', cleanup)

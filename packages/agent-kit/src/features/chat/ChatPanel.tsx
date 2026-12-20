@@ -28,8 +28,9 @@
  * 编辑期间有两处标识：输入框卡片内的「编辑消息」条与消息列表里那条消息的描边压暗
  * （见 `EditMessageBar` 与 `MessageList` 的 `editingMessageId`）。
  */
-import { MessageSquare, Unplug } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "@fizz/ui/empty";
+import { MessageSquare } from "lucide-react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { ChatSurface, CopyOnlyActions } from "@fizz/agent-kit/features/chat/chat-surface";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
@@ -50,12 +51,9 @@ import { fileChangesOf } from "@fizz/agent-kit/shared/lib/file-changes";
 import { FileChangeSummary } from "@fizz/agent-kit/shared/ai-elements/file-change-summary";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
-import { takePendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
-import { useConversationPanelContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
-import { hasPanelTabStrip } from "@fizz/agent-kit/shared/lib/panel-store";
-import { useMobileConversationHeaderSlot } from "@fizz/agent-kit/shared/lib/mobile-conversation-header";
+import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { type AgentChatMessage } from "@fizz/contracts/types";
@@ -91,11 +89,14 @@ export function ChatPanel({
   panelKey,
   draftKey,
   composerRef,
+  active = true,
 }: {
   app: AgentApp;
   panelKey: string;
   draftKey: string;
   composerRef?: RefObject<ComposerHandle | null>;
+  /** 所属标签是否当前可见：隐藏标签不发全局状态 toast，切走时自动关掉 */
+  active?: boolean;
 }) {
   return (
     /*
@@ -104,7 +105,7 @@ export function ChatPanel({
       `draftKey` 绑到**会话**（地址）：刷新后 Provider 从 localStorage 按会话读回草稿。
     */
     <PromptInputProvider key={panelKey} draftKey={draftKey}>
-      <ChatPanelInner app={app} panelKey={panelKey} composerRef={composerRef} />
+      <ChatPanelInner app={app} panelKey={panelKey} composerRef={composerRef} active={active} />
     </PromptInputProvider>
   );
 }
@@ -114,7 +115,7 @@ export function ChatPanel({
  *
  * 骨架（消息列表 / 输入区 / 落底指示器 / 消息目录）在 `chat/chat-surface.tsx`，与容器
  * 工作台同一份；这里只给主会话特有的东西：
- * - 消息流上方的连接中断 sticky 条；会话累计用量已从顶部移除
+ * - 连接中断的系统 toast 与立即重连通道；会话累计用量已从顶部移除
  * - 一轮结束后的用量统计行（随消息落盘）；
  * - 消息级操作（编辑重发 / 删除）+ 待发送队列 + 工作区 / 模型 / 权限 pill。
  */
@@ -122,19 +123,14 @@ function ChatPanelInner({
   app,
   panelKey,
   composerRef: externalComposerRef,
+  active,
 }: {
   app: AgentApp;
   panelKey: string;
   composerRef?: RefObject<ComposerHandle | null>;
+  active: boolean;
 }) {
   const t = useT();
-  /**
-   * 工具条浮在消息面板上方时（PC 多标签端、手机壳都是），消息区要在顶部让出那一截，
-   * 否则滚到顶时第一条会被浮层压住。手机壳的标题虽然挪进了顶栏（不占正文），
-   * 但工具按钮仍浮在消息面板上，所以这里照样避让。
-   */
-  const mobileHeaderSlot = useMobileConversationHeaderSlot();
-  const floatingHeader = hasPanelTabStrip() || mobileHeaderSlot !== null;
   /** 命令式二次确认（重试消息会不可逆地删历史，见 `onRetry`） */
   const confirm = useConfirm();
   const { messages, streaming, activeWorkspace } = app;
@@ -153,13 +149,13 @@ function ChatPanelInner({
   const [forkTarget, setForkTarget] = useState<string | null>(null);
 
   /**
-   * 面板动作（`openFileTabOf`）：消息下方的改动卡点文件名 → 在**这个标签自己的**右侧
+   * 面板动作（`showSideTabOf`）：消息下方的改动卡点文件名 → 在**这个标签自己的**右侧
    * 「文件」面板里打开该文件（见 `renderArtifacts`）。
    *
-   * ⚠️ 用 `openFileTabOf(panelKey, …)` 而不是按「当前会话」找面板，多标签 / 分屏下会把
-   * 文件开到**别的**标签上（那个会话凭空多出一个文件标签，这个标签却什么都没发生）。
+   * ⚠️ 用 `showSideTabOf(panelKey, …)` + `requestOpenWorkspaceFile(panelKey, …)` 而不是按
+   * 「当前会话」找面板，多标签 / 分屏下会把文件开到**别的**标签上。
    */
-  const { openFileTabOf } = useConversationPanelContext();
+  const { showSideTabOf } = useAppContext();
 
   /**
    * 工具卡里「点文件名 → 在右侧文件面板里打开」的宿主通道（见 `features/files/open-file.ts`）。
@@ -189,9 +185,10 @@ function ChatPanelInner({
       const { workspaceId, root } = fileTargetRef.current;
       const rel = workspaceRelativePath(path, root);
       if (!workspaceId || !rel) return;
-      openFileTabOf(panelKey, rel);
+      showSideTabOf(panelKey, "files");
+      requestOpenWorkspaceFile(panelKey, workspaceId, rel);
     },
-    [panelKey, openFileTabOf]
+    [panelKey, showSideTabOf]
   );
 
   /**
@@ -254,30 +251,6 @@ function ChatPanelInner({
     workspaceId: fileWorkspaceId,
     panelKey,
   });
-
-  /**
-   * 助手调 `create_conversation` 建好会话后带来的提示词 → 灌进这个会话的输入框。
-   *
-   * 放在 effect 里而不是派发那一刻：app-shell 是先导航、这边后挂上（见 lib/pending-draft.ts），
-   * 单槽里存着不会漏。`takePendingDraft` 只在 id 命中时取走，所以打开别的会话不受影响。
-   *
-   * ⚠️ 是**替换**草稿不是追加：草稿是全局的、刻意跨会话保留（见下面「编辑态失效」的说明），
-   * 这里是例外 —— 用户刚让助手建了个会话，输入框里那半句多半是上一个会话的残留，
-   * 替他清掉比留着更糟。「只预填、不自动发」，发送与否交给用户。
-   *
-   * `setInput` 特意挪进 rAF 回调、不在 effect 体里同步调：同步 setState 会白白多跑一轮
-   * 渲染（react-hooks/set-state-in-effect）。本来就要等一帧让 ChatSurface 把文本渲染进
-   * textarea 才能聚焦，正好合成一步 —— 焦点早了就落空。
-   */
-  useEffect(() => {
-    const prompt = takePendingDraft(app.activeConversationId);
-    if (!prompt) return;
-    requestAnimationFrame(() => {
-      textInput.setInput(prompt);
-      composerRef.current?.focus();
-    });
-    // textInput 只含稳定动作，逐字输入不会触发这段回填或重渲消息面板。
-  }, [app.activeConversationId, textInput, composerRef]);
 
   /**
    * 编辑态失效的两种情况，都在渲染期直接判掉（React 的「渲染时调整 state」写法：
@@ -367,6 +340,7 @@ function ChatPanelInner({
     onPickFiles,
     onAttachFiles: onPickFiles,
     onRemoveAttachment: removeAttachment,
+    onClearAttachments: clearAttachments,
     onCancelUpload: cancelUpload,
     onRestoreQueueFiles: (files, seed) => restoreAttachments(files, seed),
     // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文，调用方不再持有状态）
@@ -457,19 +431,7 @@ function ChatPanelInner({
     <>
       <ChatSurface
         rootRef={panelRootRef}
-        // 顶栏工具条浮在对话列上方时，「在会话中查找」要落在它下面 —— 否则正好
-        // 盖住终端 / 快捷功能那排按钮（见 `ChatFind` 的 `belowHeader`）。
-        findBelowHeader={floatingHeader}
         list={{
-          /*
-           * 工具条**浮在**消息面板上方、不占高度（多标签端与手机壳的 `ViewHeader` 都是
-           * `absolute top-0`）：消息流要在顶部让出那一截，否则滚到顶时第一条会被浮层
-           * 压住。单标签但**不在手机壳里**（扩展侧栏）没有浮层，传 `undefined` 退回默认值。
-           * 这串类名是**抄的默认值**（只改 `py-1` 为 `pt-14 pb-1`），改默认值记得同步。
-           */
-          contentClassName: floatingHeader
-            ? "mx-auto w-full px-2 pt-14 pb-1 sm:px-6 max-w-3xl"
-            : undefined,
           messages,
           // 消息区上拉刷新（`onRefresh` → `reloadConversation`）要知道重拉哪一条 ——
           // 多标签下同时挂着好几条会话，不能读「当前会话」
@@ -482,6 +444,7 @@ function ChatPanelInner({
           retryNotice: app.retryNotice,
           // 连接断了但服务端那轮还在跑：在「正在思考…」的位置显示「连接中断，正在重连」
           reconnectNotice: app.reconnectNotice,
+          onReconnect: app.reconnectRun,
           // 待审批的工具卡 / 分组抬头据此显示「等待审批」（工具还没开始执行）
           pendingConfirms: app.pendingConfirms,
           // resetKey：切换会话 / 消息装载完成 / **自己发出新消息**时立刻落底
@@ -500,36 +463,9 @@ function ChatPanelInner({
             void app.send(
               "继续（上一轮达到工具步数上限被停下，请接着未完成的部分继续，不要重复已完成的工作）"
             ),
-          // 正在删消息：消息区压暗 + 不收点击 + 顶部「正在删除…」（删除完成后要整体
+          // 正在删消息：消息区压暗 + 不收点击 + toast「正在删除…」（删除完成后要整体
           // 回拉历史，中途再点别的消息只会让两边互相盖）
           deleting: app.messagesDeleting,
-          // 重连提示走消息区浮层，不再用 sticky 条占据消息流；只有提示本身接收点击。
-          overlay: app.reconnectNotice ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-background/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
-            >
-              <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                <Unplug className="size-3.5" />
-                {t("连接中断")}
-              </span>
-              <span>
-                {t("正在自动重连（第 {attempt} 次）· 服务端这一轮还在跑，接上就接着出", {
-                  attempt: app.reconnectNotice.attempt,
-                })}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  void app.reconnectRun(app.activeConversationId ?? "")
-                }
-                className="ml-auto rounded border px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-foreground/10"
-              >
-                {t("立即重连")}
-              </button>
-            </div>
-          ) : undefined,
           // 会话历史加载失败：错误态 + 重试（替代原本静默吞掉的空视图）
           error:
             app.messagesError &&
@@ -541,23 +477,24 @@ function ChatPanelInner({
               />
             ) : undefined,
           loading: app.messagesLoading,
+          statusToastsActive: active,
           // 新建 ACP 会话首条消息期间，发送链会自行探测 / 恢复 session；禁止空列表兜底
           // 再并发重载一遍，否则 loading / transcript / scrollResetSeq 会互相覆盖。
           preparingSend: app.preparingSend,
           emptyState: (
-            <div className="flex flex-col items-center gap-2 text-center">
-              <MessageSquare className="size-8 opacity-40" />
-              <div className="text-sm font-medium">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><MessageSquare /></EmptyMedia>
+              <EmptyTitle>
                 {activeWorkspace
                   ? t("在「{name}」里说点什么", { name: activeWorkspace.name })
                   : t("先添加一个工作区")}
-              </div>
-              <div className="text-xs text-muted-foreground">
+              </EmptyTitle>
+              <EmptyDescription>
                 {activeWorkspace
                   ? t("命令与读写限定在该目录内")
                   : t("只有登记过的目录能被读写")}
-              </div>
-            </div>
+              </EmptyDescription>
+            </EmptyHeader>
           ),
           followup: {
             requests: app.followupRequests,
@@ -578,7 +515,7 @@ function ChatPanelInner({
            * （识别见 `shared/lib/file-changes.ts`）。
            *
            * 点文件名 → 在右侧「文件」面板打开这份文件（源码进编辑态），文档预览在文件
-           * 面板内切换。同一路径只留一颗标签（复用由 `openFileTabOf` 负责）。
+           * 面板内切换。同一路径只留一颗标签（复用由文件面板负责）。
            *
            * 为什么挂在消息下方而不是正文里：正文是模型说的话，工具卡是过程
            * （一轮结束还会被折叠）——「这一轮动了什么」需要一个稳定的位置。
@@ -605,8 +542,9 @@ function ChatPanelInner({
                          * 同一个工作区，文件会开到别人的面板里去。
                          */
                         const rel = workspaceRelativePath(change.path, fileWorkspaceRoot);
-                        if (!rel) return;
-                        openFileTabOf(panelKey, rel, {
+                        if (!fileWorkspaceId || !rel) return;
+                        showSideTabOf(panelKey, "files");
+                        requestOpenWorkspaceFile(panelKey, fileWorkspaceId, rel, {
                           viewMode: "edit",
                         });
                       }

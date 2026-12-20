@@ -5,9 +5,11 @@
  *   内置那几套的色值在 `@fizz/ui-tokens` 的 `themes.css`；**自定义**那几套存在 localStorage，
  *   由 `useColorTheme` 生成 `<style>` 注入（`[data-theme="custom-x"]`）。预览小卡**就地**带
  *   `data-theme` 渲染 —— 显示的就是真的那套变量，不是另抄一份色块（抄一份必然会跟 CSS 漂）。
- * - 自定义主题：新建 = 以当前主题为种子，然后逐项改色（`ThemeEditor`）。CRUD 全在这个 Tab。
- * - 背景（图片 / 视频）**属于主题**，本 Tab 不再有独立入口：自定义主题在编辑器「背景」
- *   页签里改，内置主题点卡片右上角的「背景」（内置主题的改动整体存在 `overrides` 覆盖层）。
+ * - **内置主题也能直接编辑**（统一走 `ThemeEditor`）：改动写进 `overrides[id]` 覆盖层，
+ *   不会自动复制出一套自定义主题；卡片右上角随时可「恢复原主题配置」（删掉覆盖层即回到
+ *   `themes.css` 出厂值）。自定义主题的改动存自身，可删除；「新建自定义主题」以当前
+ *   主题为种子，之后逐项改色。
+ * - 背景（图片 / 视频）**属于主题**，在主题编辑器的「背景」页签里改（内置主题写覆盖层）。
  *   图片 / 视频互斥，靠把 `--background` 换成半透明来透出 —— 不这么做的话应用根节点那层
  *   `bg-background` 会把它们盖得死死的。图片是压过的 data URL、画在 `body::before`；
  *   视频放不进 `background-image`，由 `useColorTheme` 往 body 里塞 `#fizz-bg-video`，
@@ -24,29 +26,20 @@
  * 设置 → 外观 进（手机那套扩展组已删）。
  */
 import { useState, type ReactNode } from 'react'
-import { Check, ImagePlus, Monitor, Moon, Palette, Pencil, Plus, Sun, Trash2 } from 'lucide-react'
+import { Check, Copy, Monitor, Moon, Palette, Pencil, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
 import {
   COLOR_THEMES,
+  TAB_STYLES,
   useColorTheme,
   type CustomColorTheme
 } from '@fizz/agent-kit/shared/hooks/useColorTheme'
 import { ThemeEditor } from '@fizz/agent-kit/features/settings/ThemeEditor'
-import { ThemeBackgroundEditor } from '@fizz/agent-kit/features/settings/ThemeBackgroundEditor'
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { ToggleGroup, ToggleGroupItem } from '@fizz/ui/toggle-group'
-import { Button } from '@fizz/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@fizz/ui/dialog'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -129,20 +122,27 @@ export function AppearanceTab() {
   const {
     theme,
     setTheme,
+    tabStyle,
+    setTabStyle,
     custom,
     backgroundOf,
     setBackground,
+    isModified,
+    themeForEdit,
     createCustom,
-    updateCustom,
+    updateTheme,
+    resetTheme,
     deleteCustom
   } = useColorTheme()
 
-  /** 正在编辑 / 正在确认删除的自定义主题（null = 关闭） */
-  const [editing, setEditing] = useState<CustomColorTheme | null>(null)
+  /** 正在编辑的主题（内置主题也在原地改，不再派生新主题）；null = 关闭 */
+  const [editing, setEditing] = useState<{ theme: CustomColorTheme; builtin: boolean } | null>(
+    null
+  )
   const [deleting, setDeleting] = useState<CustomColorTheme | null>(null)
-  /** 正在设背景的内置主题（null = 关闭） */
-  const [backdrop, setBackdrop] = useState<{ id: string; label: string } | null>(null)
-  /** 派生失败（配额满）时给条提示 —— 继承背景后整套主题更大，更容易写不进去 */
+  /** 正在确认恢复原始配置的内置主题（null = 关闭） */
+  const [resetting, setResetting] = useState<{ id: string; label: string } | null>(null)
+  /** 存不下（配额满）/ 恢复失败时给条提示 */
   const [createError, setCreateError] = useState<string | null>(null)
 
   /** 新建：以当前主题为种子（内置主题的色值从 CSS 读，不在 TS 里再抄一份） */
@@ -150,22 +150,36 @@ export function AppearanceTab() {
     const created = createCustom()
     if (created) {
       setCreateError(null)
-      setEditing(created)
+      setEditing({ theme: created, builtin: false })
     } else {
       setCreateError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
     }
   }
 
   /**
-   * 以**任意内置主题**为种子新建一套自定义主题（卡片右上角的「微调」）。
-   *
-   * 不先 `setTheme(seedId)`：那会当场换掉整个界面，用户只是想「以它为基础改几项」。
+   * 打开主题编辑器：内置 / 自定义走同一条路。内置主题的初值由 `themeForEdit()` 从
+   * `themes.css` 原始配置 + 覆盖层合并而来；保存写回覆盖层，不再复制成自定义主题。
+   */
+  const handleEdit = (id: string): void => {
+    const model = themeForEdit(id)
+    if (!model) return
+    const option = COLOR_THEMES.find((item) => item.id === id)
+    setCreateError(null)
+    setEditing({
+      theme: option ? { ...model, name: tr(option.label) } : model,
+      builtin: Boolean(option)
+    })
+  }
+
+  /**
+   * 派生：以该主题**当前生效的配置**（含内置主题的覆盖层）为种子新建一套自定义主题，
+   * 选中它并立刻打开编辑器。派生是显式动作，不会在普通编辑内置主题时自动发生。
    */
   const handleDerive = (seedId: string): void => {
     const created = createCustom(seedId)
     if (created) {
       setCreateError(null)
-      setEditing(created)
+      setEditing({ theme: created, builtin: false })
     } else {
       setCreateError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
     }
@@ -195,6 +209,18 @@ export function AppearanceTab() {
         />
       </section>
 
+      <section className="space-y-2">
+        <div className="text-sm font-medium">{tr('标签样式')}</div>
+        <Segmented
+          ariaLabel={tr('标签样式')}
+          value={tabStyle}
+          onChange={(value) => {
+            if (!setTabStyle(value)) setCreateError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
+          }}
+          options={[{ value: 'auto', label: '跟随主题' }, ...TAB_STYLES]}
+        />
+      </section>
+
       {/*
         `@container`：主题卡的列数按**这块内容自己的宽度**算，不看视口。
 
@@ -214,7 +240,7 @@ export function AppearanceTab() {
           {tr('配色主题')}
         </div>
         <p className="text-xs leading-4 text-muted-foreground">
-          {tr('点卡片右上角「微调」或「背景」')}
+          {tr('点卡片右上角「编辑」修改主题；内置主题可派生或恢复原配置')}
         </p>
         <ToggleGroup
           value={[theme]}
@@ -248,15 +274,23 @@ export function AppearanceTab() {
                 </ToggleGroupItem>
                 {/* 动作区必须压在卡片之上，见 THEME_CARD_ACTIONS 的说明 */}
                 <div className={THEME_CARD_ACTIONS}>
-                  <MiniButton
-                    label={tr('背景')}
-                    onClick={() => setBackdrop({ id: option.id, label: option.label })}
-                  >
-                    <ImagePlus className="size-3" />
-                  </MiniButton>
-                  <MiniButton label={tr('微调')} onClick={() => handleDerive(option.id)}>
+                  <MiniButton label={tr('编辑')} onClick={() => handleEdit(option.id)}>
                     <Pencil className="size-3" />
                   </MiniButton>
+                  <MiniButton
+                    label={tr('派生为自定义主题')}
+                    onClick={() => handleDerive(option.id)}
+                  >
+                    <Copy className="size-3" />
+                  </MiniButton>
+                  {isModified(option.id) && (
+                    <MiniButton
+                      label={tr('恢复原主题配置')}
+                      onClick={() => setResetting({ id: option.id, label: tr(option.label) })}
+                    >
+                      <RotateCcw className="size-3" />
+                    </MiniButton>
+                  )}
                 </div>
               </div>
             )
@@ -282,7 +316,7 @@ export function AppearanceTab() {
                 </ToggleGroupItem>
                 {/* 自定义主题卡同样要压在卡片之上，见 THEME_CARD_ACTIONS 的说明 */}
                 <div className={THEME_CARD_ACTIONS}>
-                  <MiniButton label={tr('编辑')} onClick={() => setEditing(item)}>
+                  <MiniButton label={tr('编辑')} onClick={() => handleEdit(item.id)}>
                     <Pencil className="size-3" />
                   </MiniButton>
                   <MiniButton label={tr('删除')} onClick={() => setDeleting(item)}>
@@ -305,42 +339,49 @@ export function AppearanceTab() {
         {createError && <p className="text-xs text-destructive">{createError}</p>}
       </section>
 
-      {/*
-        内置主题的「背景」弹窗：只改背景，不碰配色 —— 想改配色点「微调」派生一套。
-        改动写进 `overrides[id]`，清空后整条覆盖会被删掉（= 恢复出厂）。
-      */}
-      {backdrop && (
-        <Dialog open onOpenChange={(open) => !open && setBackdrop(null)}>
-          <DialogContent className="sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{tr('「{name}」的背景', { name: tr(backdrop.label) })}</DialogTitle>
-              <DialogDescription>
-                {tr('背景只属于这套主题，且只存在本机')}
-              </DialogDescription>
-            </DialogHeader>
-            <ThemeBackgroundEditor
-              background={backgroundOf(backdrop.id)}
-              onChange={(patch) => setBackground(backdrop.id, patch)}
-              themeLabel={backdrop.label}
-            />
-            <DialogFooter>
-              <Button size="sm" onClick={() => setBackdrop(null)}>
-                {tr('完成')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
       {editing && (
         <ThemeEditor
-          theme={editing}
-          background={backgroundOf(editing.id)}
+          theme={editing.theme}
+          builtin={editing.builtin}
+          background={backgroundOf(editing.theme.id)}
           onClose={() => setEditing(null)}
-          onSave={(patch) => updateCustom(editing.id, patch)}
-          onBackgroundChange={(patch) => setBackground(editing.id, patch)}
+          onSave={(patch) => updateTheme(editing.theme.id, patch)}
+          onBackgroundChange={(patch) => setBackground(editing.theme.id, patch)}
         />
       )}
+
+      <AlertDialog
+        open={resetting !== null}
+        onOpenChange={(open) => !open && setResetting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {tr('恢复「{name}」的原始配置？', { name: resetting?.label ?? '' })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {tr(
+                '这套内置主题的颜色、字体、尺度、质感与背景改动都会被清除，恢复为出厂配置。不可撤销。'
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tr('取消')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (resetting && !resetTheme(resetting.id)) {
+                  setCreateError(
+                    tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。')
+                  )
+                }
+                setResetting(null)
+              }}
+            >
+              {tr('恢复')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
         <AlertDialogContent>

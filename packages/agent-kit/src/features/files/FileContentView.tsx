@@ -100,7 +100,7 @@ export function FileContentView({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <FileMarkdownPreview markdown={content} />
+          <FileMarkdownPreview markdown={content} path={path} onInsertSnippet={onInsertSnippet} />
         )}
       </div>
     )

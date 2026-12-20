@@ -1,9 +1,9 @@
 /**
- * token 估算的刻度（CJK 加权）：纯 ASCII 与 pi 原式一致，中日韩内容按宽字符计准。
+ * token 估算的刻度（CJK 加权）；防止富工具结果中的图片 base64 被当成文本计费。
  */
 import { describe, expect, it } from 'vitest'
-import { estimateMessagesTokens, estimateTokens } from './context'
-import type { ModelMessage } from 'ai'
+import { estimateBaseTokens, estimateMessagesTokens, estimateTokens } from './context'
+import { jsonSchema, type ModelMessage } from 'ai'
 
 const ZH = '中'
 
@@ -41,5 +41,36 @@ describe('estimateTokens（CJK 加权刻度）', () => {
       ]
     }
     expect(estimateMessagesTokens([message])).toBeGreaterThan(990)
+  })
+
+  it('富工具结果按文本与图片分别估算，不计算 base64 字符数', () => {
+    const message: ModelMessage = {
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId: 'shot', toolName: 'browser_take_screenshot',
+        output: { type: 'content', value: [
+          { type: 'text', text: 'abcd' },
+          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'A'.repeat(800_000) } }
+        ] }
+      }]
+    }
+    expect(estimateMessagesTokens([message])).toBe(1201)
+  })
+})
+
+describe('estimateBaseTokens（渐进加载）', () => {
+  const tool = (description: string, extra: Record<string, unknown> = {}) => ({
+    description,
+    inputSchema: jsonSchema({ type: 'object', properties: {} } as never),
+    execute: async () => 'ok',
+    ...extra
+  })
+
+  it('deferLoading 的工具本轮不下发、不计入估算；其余工具照算', async () => {
+    const eager = tool('读取文件')
+    const deferred = tool('很长的描述'.repeat(100), { deferLoading: true })
+    const withDeferred = await estimateBaseTokens('', { read: eager, mcp: deferred })
+    const withoutDeferred = await estimateBaseTokens('', { read: eager })
+    expect(withoutDeferred).toBeGreaterThan(0)
+    expect(withDeferred).toBe(withoutDeferred)
   })
 })

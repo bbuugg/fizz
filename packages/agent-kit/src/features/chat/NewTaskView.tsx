@@ -1,7 +1,6 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import { hasPanelTabStrip } from "@fizz/agent-kit/shared/lib/panel-store";
 import { WorkspaceSelect } from "@fizz/agent-kit/features/chat/WorkspaceSelect";
 import { MainChatComposer } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
@@ -29,9 +28,9 @@ import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-edit
  * 上下两侧溢出**：上沿画到页顶，和顶栏叠在一起。所以改成容器 `overflow-y-auto` + 子块
  * `my-auto`：空间够时居中，不够时 auto margin 归零、内容从顶部开始并随容器滚动。
  *
- * 多标签端顶栏是**浮层**（不占高度，见 `ConversationTab` 的文件头），所以这里还要多让
- * 一截 `pt-14`：否则内容顶到最上面会从按钮下面穿出来。单标签端（手机）顶栏在正常流里，
- * 用回 16px。
+ * 多标签端顶栏不再有浮在消息区上的工具条（操作入口在标签条右端的圆按钮里，见
+ * `ConversationTab` 的文件头），所以这里不需要再让出 `pt-14`；不过顶部仍留足 `pt-16`，
+ * 让整块中央内容统一往下放一些，避免空间紧张时贴顶导致模型选择框位置抖动。
  */
 export function NewTaskView({
   app,
@@ -64,7 +63,7 @@ export function NewTaskView({
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto">
       {/* `shrink-0`：空间不足时保持内容原高、交给外层滚动，别让 flex 把它压扁 */}
       <div
-        className={`my-auto w-full max-w-2xl shrink-0 pb-20 ${hasPanelTabStrip() ? 'pt-14' : 'pt-4'}`}
+        className="my-auto w-full max-w-2xl shrink-0 pt-16 pb-20"
       >
         <div className="mb-3 flex flex-wrap items-baseline justify-center gap-x-1 text-center text-xl font-semibold">
           <span>{before.trim()}</span>
@@ -81,6 +80,7 @@ export function NewTaskView({
             onPickFiles: draft.onPickFiles,
             onAttachFiles: draft.onPickFiles,
             onRemoveAttachment: draft.removeAttachment,
+            onClearAttachments: draft.clearAttachments,
             onCancelUpload: draft.cancelUpload,
             // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文）
             onSearchFiles: fileMentions.search,

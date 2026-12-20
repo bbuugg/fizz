@@ -28,6 +28,7 @@ import { createDraftActions } from "./actions/drafts";
 import { emptyDraftSettings } from "./state";
 import {
   loadActiveWorkspaceId,
+  loadBackgroundHardTimeout,
   loadCompactionMaxOutputTokens,
   loadCompactionSafetyMargin,
   loadCompactionTarget,
@@ -44,6 +45,7 @@ import { loadPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 export * from "./types";
 export {
   loadActiveWorkspaceId,
+  loadBackgroundHardTimeout,
   saveActiveWorkspaceId,
   loadActiveConversationId,
   saveActiveConversationId,
@@ -86,6 +88,7 @@ export const createConversationSlice: StateCreator<
     permissionMode: loadPermissionMode(),
     sandboxMode: loadSandboxMode(),
     confirmTimeoutMin: loadConfirmTimeout(),
+    backgroundHardTimeoutMin: loadBackgroundHardTimeout(),
     maxRetries: loadMaxRetries(),
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),

@@ -365,7 +365,7 @@ export function ActivityBar() {
   const t = useT()
   return (
     <nav
-      className="flex w-10 shrink-0 flex-col items-center gap-1 py-2"
+      className="flex w-10 shrink-0 flex-col items-center gap-1"
       aria-label={t("功能区")}
     >
       {/* 手机点当前功能区 = 开关抽屉（见 ActivityButton 的 onClick） */}

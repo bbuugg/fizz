@@ -1,7 +1,7 @@
 /**
  * 内置插件：往每轮对话的系统提示词里注入上下文。
  *
- * 两类内容，各自独立开关：
+ * 三类内容，各自独立开关：
  *
  * 1. **自己的长期约定**（`prompt`）：回复语言、代码风格、默认工作方式这类，
  *    不必每开一个会话都重新说一遍。正文在 设置 →「插件」→「上下文注入」里填；
@@ -9,7 +9,7 @@
  *    `CLAUDE.md`，含 `@导入` 展开、按章节截断、子目录规则按需加载。**读取与渲染全在
  *    本目录的 `project-doc.ts`**（它不依赖任何 `@fizz/*` 包：插件由 jiti 现场跑源码）。
  *
- * 宿主只提供工作区坐标（`ctx.workspace`）。
+ * 3. **全局和项目记忆索引**：各自只加载 MEMORY.md，正文由 memory 工具按需读取。
  *
  * ## 为什么用 `ctx.prompt.section` 而不是 `prompt:render` 钩子
  *
@@ -37,7 +37,7 @@
  *
  * ## 默认开着，但空内容 = 不注入
  *
- * 两个开关默认都开：填完正文 / 有 `AGENTS.md` 就自动生效，不用再去找开关。正文为空时
+ * 三个开关默认都开：填完正文 / 有对应文件就自动生效，不用再去找开关。正文为空时
  * `PromptService.render()` 会跳过空段、没有规则时段落返回空串，所以出厂状态对系统提示词
  * **逐字节无影响**。
  */
@@ -46,6 +46,10 @@ import {
   readNestedProjectDocs,
   readProjectDoc
 } from './project-doc'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import { DEFAULT_MEMORY_CHARS, GLOBAL_MEMORY_CHARS, renderMemoryIndex } from './memory-index'
+import { isMemoryMutation, memoryTool } from './memory-tool'
 
 const ICON = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -64,6 +68,11 @@ interface ContextInjectConfig {
   prompt?: string
   /** 注入工作区 / 全局的 `AGENTS.md`（默认开） */
   projectDoc?: boolean
+  memoryIndex?: boolean
+  memoryMaxChars?: number
+  globalMemoryIndex?: boolean
+  globalMemoryMaxChars?: number
+  allowGlobalWrite?: boolean
 }
 
 /**
@@ -71,8 +80,10 @@ interface ContextInjectConfig {
  * workspace 包能解析到，类型只写用得到的那几项（与 rtk 的写法一致）。
  */
 interface PluginCtx {
+  get(name: 'locale'): { language: 'zh' | 'en' } | undefined
   inject(deps: string[], cb: (c: PluginCtx) => void | (() => void)): unknown
   ui: { icon(uri: string): unknown; setting(item: unknown): unknown }
+  tools: { register(name: string, tool: unknown, options: unknown): unknown }
   prompt: {
     section(
       id: string,
@@ -142,11 +153,77 @@ export default {
         description:
           '把工作区根的 AGENTS.md / CLAUDE.md（含全局配置目录那份）注入系统提示词；子目录规则仍按需加载'
       })
+      c.ui.setting({
+        id: 'globalMemoryIndex',
+        title: '注入全局记忆索引 / Global memory index',
+        type: 'boolean',
+        default: true,
+        description: '跨项目共享 ~/.fizz/memory/MEMORY.md。Share this index across projects.'
+      })
+      c.ui.setting({
+        id: 'globalMemoryMaxChars',
+        title: '全局索引最大字符数 / Global index characters',
+        type: 'number',
+        default: GLOBAL_MEMORY_CHARS,
+        description: '1–32000，默认 2000 / Default 2000'
+      })
+      c.ui.setting({
+        id: 'allowGlobalWrite',
+        title: '允许写入全局记忆 / Allow global memory writes',
+        type: 'boolean',
+        default: true,
+        description: '关闭后 memory 工具只能读取全局记忆。Global notes become read-only for the memory tool.'
+      })
+      c.ui.setting({
+        id: 'memoryIndex',
+        title: '注入项目记忆索引 / Project memory index',
+        type: 'boolean',
+        default: true,
+        description: '每轮加载 .fizz/memory/MEMORY.md，正文按需读取。Load the index each turn and read details on demand.'
+      })
+      c.ui.setting({
+        id: 'memoryMaxChars',
+        title: '项目索引最大字符数 / Project index characters',
+        type: 'number',
+        default: DEFAULT_MEMORY_CHARS,
+        description: '1–32000，默认 4000 / Default 4000'
+      })
     })
 
     if (enabled && text) {
       ctx.inject(['prompt'], (c) => {
         c.prompt.section('user-conventions', text, { priority: 1000 })
+      })
+    }
+
+    const home = homedir()
+    // 工作区恰好为用户主目录时，两种作用域会指向同一个文件夹，只开放全局作用域。
+    const projectRoot = (c: PluginCtx) =>
+      c.workspace.remote || resolve(c.workspace.path) === resolve(home) ? undefined : c.workspace.path
+    ctx.inject(['tools', 'workspace'], c => {
+      c.tools.register('memory', memoryTool(home, projectRoot(c), config?.allowGlobalWrite !== false), {
+        source: 'context-injection',
+        mutating: isMemoryMutation
+      })
+    })
+    if (config?.globalMemoryIndex !== false) {
+      ctx.inject(['prompt', 'workspace'], c => {
+        c.prompt.section(
+          'global-memory-index',
+          () => renderMemoryIndex(home, config?.globalMemoryMaxChars, c.get('locale')?.language, 'global'),
+          { priority: 890 }
+        )
+      })
+    }
+    if (config?.memoryIndex !== false) {
+      ctx.inject(['prompt', 'workspace'], (c) => {
+        const project = projectRoot(c)
+        if (!project) return
+        c.prompt.section(
+          'memory-index',
+          () => renderMemoryIndex(project, config?.memoryMaxChars, c.get('locale')?.language),
+          { priority: 900 }
+        )
       })
     }
 

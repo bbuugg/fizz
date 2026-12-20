@@ -92,6 +92,7 @@ export function FilesPanelFileBody({
                 rawText={diffTab.diffText ?? undefined}
                 highlightPath={diffTab.path}
                 onOpenInFiles={onOpenInFiles}
+                onInsertSnippet={onInsertSnippet}
               />
             </div>
           )}
@@ -127,7 +128,7 @@ export function FilesPanelFileBody({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div className="min-h-0 flex-1 overflow-auto has-[.fizz-monaco]:overflow-visible">
       {/*
         文件面板**不显示** Monaco 自己那行工具栏（语言选择 / 格式化 / 复制）：刷新 /
         下载 / 行号 / 换行 / 保存都在 `FileDocumentTab` 那条工具条上，两行叠着只会把

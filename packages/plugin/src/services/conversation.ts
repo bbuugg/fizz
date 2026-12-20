@@ -4,10 +4,10 @@
  * ## 为什么需要它
  *
  * 上下文压缩会把早期的工具输出压成摘要，模型要想「刚才那个报错说什么」就得有工具按
- * `messageId` / `toolCallId` 把原文找回来（现由内置插件 `plugins/conversation-history`
- * 提供 `history_search` / `history_read`）。但证据只有引擎拿得到 —— 压缩前的完整历史
+ * `messageId` / `toolCallId` 把原文找回来（内置历史 MCP
+ * 提供 `read_handoff_history`）。但证据只有引擎拿得到 —— 压缩前的完整历史
  * （`evidenceHistory`）与本轮已经发生的工具过程（`liveEvidence`）都在 `runAgent` 内部，
- * 插件的 ctx 里没有会话历史。所以引擎把它挂成服务，插件只负责工具 schema 与检索/分页。
+ * 因此引擎也把这份证据挂成服务供插件使用。
  *
  * ## 边界（刻意很小）
  *
@@ -23,7 +23,7 @@ import type { Context } from '../context'
 
 /** 一条可被 id 找回的原始证据（文本片段或一次工具调用的入参 / 输出） */
 export interface ConversationEvidence {
-  /** 它属于哪条消息（`history_read` 的 messageId） */
+  /** 它属于哪条消息（read 动作的 messageId） */
   messageId: string
   /** 工具调用 id（只有工具相关的条目有；跨轮落盘后仍稳定） */
   toolCallId?: string

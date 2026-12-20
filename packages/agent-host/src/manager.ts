@@ -107,9 +107,14 @@ class BackendManager {
       startBackgroundServices()
 
       // 内部 WS server：绑 127.0.0.1 随机端口（不与任何已有端口冲突），渲染端经它
-      // 连状态推送 / 工作台。HTTP 请求一律 404 —— 这个端口只为 upgrade 存在。
+      // 连状态推送 / 工作台。仅允许单独鉴权的内置 MCP（历史 / 浏览器），其他 HTTP 请求仍然 404。
       // 未启用鉴权时 verifyWsToken 直接放行（desktop 进程内正是如此），无需带 token。
-      const httpServer = createServer((_req, res) => {
+      const httpServer = createServer((req, res) => {
+        if (
+          server.handleHistoryMcp(req, res) ||
+          server.handleBrowserMcp(req, res) ||
+          server.handleWorkersMcp(req, res)
+        ) return
         res.writeHead(404, { 'content-type': 'text/plain' })
         res.end('fizz desktop: websocket only')
       })
@@ -117,6 +122,9 @@ class BackendManager {
       // `authEnabled()` 会变 true；不去掉这道校验，内部所有 WS（状态推送 / 工作台）
       // 都会被 401 拒掉，渲染端陷入「1 秒重连一次」的死循环（实测踩过）。
       // 这条通道只服务本进程的 IPC 桥，不出进程，没有第三方能碰到。
+      server.attachHistoryMcp(httpServer)
+      server.attachBrowserMcp(httpServer)
+      server.attachWorkersMcp(httpServer)
       serverWs.attachWebSockets(httpServer, { auth: false })
       await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve))
       this.wsServer = httpServer

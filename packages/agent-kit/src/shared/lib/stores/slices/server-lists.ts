@@ -21,6 +21,8 @@ import type {
   FsScaffoldResult,
   FsSearchResult,
   HealthInfo,
+  McpOAuthStartResult,
+  McpOAuthStatusResult,
   McpServerToolsResult,
   ModelInput,
   ModelView,
@@ -30,7 +32,7 @@ import type {
 } from '@fizz/contracts/agent-api'
 import type { AcpProbeResult } from '@fizz/acp'
 import { setCachedAcpCapabilities } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
-import type { McpServerConfig, McpServerInput } from '@fizz/mcp'
+import type { McpServerInput, McpServerView } from '@fizz/mcp'
 import type { SkillDocResult, SkillListResult } from '@fizz/skills'
 import type {
   BuiltinSubagentView,
@@ -131,7 +133,7 @@ export interface ServerListsSlice {
   health: HealthInfo | null
   models: ModelView[]
   acpAgents: AcpAgentView[]
-  mcpServers: McpServerConfig[]
+  mcpServers: McpServerView[]
   /** 主机清单（SSH 主机 + 本机终端；SSH 脱敏：只有 `has*` 标记，不含明文凭据） */
   sshHosts: HostConfig[]
   /**
@@ -242,7 +244,7 @@ export interface ServerListsSlice {
   authenticateAcpAgent: (agentId: string, methodId: string) => Promise<boolean>
   /** 退出登录（仅 v2 的 auth/logout） */
   logoutAcpAgent: (agentId: string) => Promise<boolean>
-  saveMcpServer: (input: McpServerInput) => Promise<boolean>
+  saveMcpServer: (input: McpServerInput) => Promise<McpServerView | null>
   deleteMcpServer: (id: string) => Promise<boolean>
   saveSshHost: (input: HostInput) => Promise<boolean>
   deleteSshHost: (id: string) => Promise<boolean>
@@ -468,6 +470,14 @@ export interface ServerListsSlice {
   detectAcpAgents: () => ReturnType<AgentApi['detectAcpAgents']>
   listMcpTools: () => ReturnType<AgentApi['listMcpTools']>
   probeMcpServerTools: (id: string) => Promise<McpServerToolsResult>
+  /** 发起 MCP OAuth 授权（force = 重新授权）；返回授权链接或已授权标记 */
+  startMcpOAuth: (id: string, force?: boolean) => Promise<McpOAuthStartResult>
+  /** 取消等待中的 MCP OAuth 授权（清服务端待办 state） */
+  cancelMcpOAuth: (id: string) => Promise<{ ok: true }>
+  /** 查询某个 MCP server 的 OAuth 状态（等待浏览器授权时轮询） */
+  getMcpOAuthStatus: (id: string) => Promise<McpOAuthStatusResult>
+  /** 注销 MCP OAuth（清 token / 注册信息），成功刷新列表 */
+  revokeMcpOAuth: (id: string) => Promise<boolean>
   probeUpstreamModels: (input: UpstreamModelsInput) => Promise<string[]>
   reloadSkills: () => Promise<void>
   /**
@@ -524,8 +534,7 @@ export interface ServerListsSlice {
   /**
    * 按文件名搜索工作区里的文件（输入区 `@` 点名）。
    *
-   * 失败时返回空列表而不是抛错：这是**每敲一个字就要问一次**的接口，浮层里弹一条
-   * toast 只会比「没有匹配」更吵；断线时会话本身已经有一整条提示了。
+   * 失败交给浮层就地提示，不能当成空结果缓存。
    */
   searchWorkspaceFiles: (
     workspaceId: string,
@@ -535,7 +544,7 @@ export interface ServerListsSlice {
   /**
    * 按文件正文搜索工作区（文件面板的内容搜索）。
    *
-   * 与 `searchWorkspaceFiles` 不同：失败**会抛**，面板用 toast 提示（结果列表仍显示空态），
+   * 失败**会抛**，面板用 toast 提示（结果列表仍显示空态），
    * 不能把「没有匹配」和「接口挂了」混成同一个空列表。
    */
   searchWorkspaceFileContents: (
@@ -593,14 +602,14 @@ export interface ServerListsSlice {
     name: string
   ) => Promise<string | null>
   /** git 只读（出错**抛**）：面板要把 git 的原话直接讲给用户，吞掉就没法排查 */
-  gitStatus: (workspaceId: string) => Promise<GitStatusResult>
+  gitStatus: (workspaceId: string, repo?: string) => Promise<GitStatusResult>
   /** `prune` = 顺带 `git fetch --prune --all`（要联网，只在用户手动刷新时开） */
-  gitBranches: (workspaceId: string, prune?: boolean) => Promise<GitBranchesResult>
-  gitLog: (workspaceId: string, limit?: number, skip?: number) => Promise<GitCommit[]>
+  gitBranches: (workspaceId: string, prune?: boolean, repo?: string) => Promise<GitBranchesResult>
+  gitLog: (workspaceId: string, limit?: number, skip?: number, repo?: string) => Promise<GitCommit[]>
   /** 一次提交的元信息 + 文件清单 + unified 文本（历史面板点开某次提交时取） */
   gitCommit: (workspaceId: string, hash: string) => Promise<GitCommitDiffResult>
-  gitDiff: (workspaceId: string, path: string, staged: boolean) => Promise<GitDiffResult>
-  gitAction: (workspaceId: string, input: GitActionInput) => Promise<string>
+  gitDiff: (workspaceId: string, path: string, staged: boolean, repo?: string) => Promise<GitDiffResult>
+  gitAction: (workspaceId: string, input: GitActionInput, repo?: string) => Promise<string>
   /** 在项目下创建 worktree（= 新的 worktree 项目），成功刷新列表并返回新项目 */
   createWorktree: (workspaceId: string, input: Parameters<AgentApi['createWorktree']>[1]) => Promise<AgentWorkspace | null>
   /** 扫描项目 `.worktree/` 下既有的 worktree（只读探测；错误抛给弹窗自己显示） */
@@ -819,7 +828,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         ['health', (v) => set({ health: (v as HealthInfo | null) ?? null })],
         ['models', (v) => set({ models: (v as ModelView[]) ?? [] })],
         ['acpAgents', (v) => set({ acpAgents: (v as AcpAgentView[]) ?? [] })],
-        ['mcpServers', (v) => set({ mcpServers: (v as McpServerConfig[]) ?? [] })],
+        ['mcpServers', (v) => set({ mcpServers: (v as McpServerView[]) ?? [] })],
         ['sshHosts', (v) => set({ sshHosts: (v as HostConfig[]) ?? [] })],
         ['hostGroups', (v) => set({ hostGroups: (v as HostGroup[]) ?? [] })],
         [
@@ -984,8 +993,26 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       acpChecks.set(agentId, task)
       return task
     },
-    saveMcpServer: (input) => withRefresh(() => requireApi().saveMcpServer(input)),
+    /**
+     * 保存 MCP server；成功返回保存后的视图（自动保存 / 发起 OAuth 需要新 id），失败返回 null。
+     */
+    saveMcpServer: async (input) => {
+      const api = requireApi()
+      const beforeIds = new Set(get().mcpServers.map((server) => server.id))
+      try {
+        const servers = await api.saveMcpServer(input)
+        set({ mcpServers: servers })
+        await get().refresh()
+        return input.id
+          ? (servers.find((server) => server.id === input.id) ?? null)
+          : (servers.find((server) => !beforeIds.has(server.id)) ?? null)
+      } catch (err) {
+        get().setError(errorMessage(err))
+        return null
+      }
+    },
     deleteMcpServer: (id) => withRefresh(() => requireApi().deleteMcpServer(id)),
+    revokeMcpOAuth: (id) => withRefresh(() => requireApi().revokeMcpOAuth(id)),
     saveSshHost: (input) => withRefresh(() => requireApi().saveSshHost(input)),
     deleteSshHost: (id) => withRefresh(() => requireApi().deleteSshHost(id)),
     duplicateSshHost: (id) => withRefresh(() => requireApi().duplicateSshHost(id)),
@@ -1288,6 +1315,9 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     detectAcpAgents: () => requireApi().detectAcpAgents(),
     listMcpTools: () => requireApi().listMcpTools(),
     probeMcpServerTools: (id) => requireApi().probeMcpServerTools(id),
+    startMcpOAuth: (id, force) => requireApi().startMcpOAuth(id, force),
+    cancelMcpOAuth: (id) => requireApi().cancelMcpOAuth(id),
+    getMcpOAuthStatus: (id) => requireApi().getMcpOAuthStatus(id),
     probeUpstreamModels: async (input) => {
       const res = await requireApi().probeUpstreamModels(input)
       return res.models
@@ -1439,12 +1469,8 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     },
     searchWorkspaceFiles: async (workspaceId, query, limit) => {
       const api = get().getApi()
-      if (!api || !workspaceId) return { entries: [] }
-      try {
-        return await api.searchWorkspaceFiles(workspaceId, query, limit)
-      } catch {
-        return { entries: [] }
-      }
+      if (!api || !workspaceId) throw new Error('未连接服务端')
+      return api.searchWorkspaceFiles(workspaceId, query, limit)
     },
     searchWorkspaceFileContents: async (workspaceId, query, opts) => {
       const api = get().getApi()
@@ -1578,17 +1604,17 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         return message
       }
     },
-    gitStatus: (workspaceId) => requireApi().gitStatus(workspaceId),
-    gitBranches: (workspaceId, prune) => requireApi().gitBranches(workspaceId, prune),
-    gitLog: (workspaceId, limit = 30, skip = 0) =>
+    gitStatus: (workspaceId, repo) => requireApi().gitStatus(workspaceId, repo),
+    gitBranches: (workspaceId, prune, repo) => requireApi().gitBranches(workspaceId, prune, repo),
+    gitLog: (workspaceId, limit = 30, skip = 0, repo) =>
       requireApi()
-        .gitLog(workspaceId, limit, skip)
+        .gitLog(workspaceId, limit, skip, repo)
         .then((r) => r.commits),
-    gitDiff: (workspaceId, path, staged) => requireApi().gitDiff(workspaceId, path, staged),
+    gitDiff: (workspaceId, path, staged, repo) => requireApi().gitDiff(workspaceId, path, staged, repo),
     gitCommit: (workspaceId, hash) => requireApi().gitCommit(workspaceId, hash),
-    gitAction: (workspaceId, input) =>
+    gitAction: (workspaceId, input, repo) =>
       requireApi()
-        .gitAction(workspaceId, input)
+        .gitAction(workspaceId, input, repo)
         .then((r) => {
           // 分支 / 仓库状态变了：侧栏那格是**按工作区缓存一次**的，不喊一声会一直显示旧值
           if (BRANCH_AFFECTING_GIT_ACTIONS.has(input.action))

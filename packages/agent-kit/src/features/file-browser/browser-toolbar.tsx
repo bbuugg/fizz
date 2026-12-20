@@ -14,6 +14,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  FilePenLine,
   FilePlus2,
   FolderDown,
   FolderPlus,
@@ -48,6 +49,7 @@ export interface BrowserToolbarProps {
   extra?: React.ReactNode
   onPickFiles: () => void
   onPickDir: () => void
+  onNewDraft?: () => void
   onNewFile?: () => void
   onNewDir?: () => void
   uploadDisabled?: boolean
@@ -61,6 +63,7 @@ export function BrowserToolbar({
   extra,
   onPickFiles,
   onPickDir,
+  onNewDraft,
   onNewFile,
   onNewDir,
   uploadDisabled
@@ -177,6 +180,13 @@ export function BrowserToolbar({
         active={browser.showHidden}
         onClick={() => browser.setShowHidden(!browser.showHidden)}
       />
+      {onNewDraft ? (
+        <ToolButton
+          icon={<FilePenLine className="size-4" />}
+          label="新建临时文件"
+          onClick={onNewDraft}
+        />
+      ) : null}
       {source.createFile && onNewFile ? (
         <ToolButton
           icon={<FilePlus2 className="size-4" />}

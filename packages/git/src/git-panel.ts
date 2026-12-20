@@ -35,6 +35,7 @@
  *    像 execFile 时代那样直接把进程杀掉，diff 的 400k 字符截断仍由 route 自己负责。
  */
 import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { simpleGit, type SimpleGit } from 'simple-git'
 import type { GitCommitDiffResult, GitCommitFileStat, GitLogResult, GitTagRef } from './types'
@@ -63,7 +64,7 @@ export interface GitRun {
 export type GitExec = (
   cwd: string,
   args: string[],
-  opts?: { timeoutMs?: number }
+  opts?: { timeoutMs?: number; signal?: AbortSignal; input?: string; onLine?: (line: string) => void }
 ) => Promise<GitRun>
 
 /** 解析 `for-each-ref` 输出；过滤非 commit 标签，并取 annotated tag 的 peeled commit。 */
@@ -82,7 +83,7 @@ export function parseTagRefs(output: string): GitTagRef[] {
  * 造一个面向某目录的 simple-git 客户端。每次调用新建一个实例：
  * outputHandler 里抓 stderr 的闭包是按调用隔离的，共享实例会把不同命令的 stderr 串在一起。
  */
-export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS): SimpleGit {
+export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS, signal?: AbortSignal): SimpleGit {
   // ⚠️ simple-git 在 baseDir 不存在时会**同步抛错**（"Cannot use simple-git on a directory
   // that does not exist"），而这个 throw 发生在命令执行 / try-catch 之外 —— `git()` 的
   // try/catch 抓不到它，`repoRoot` / 各 git 路由就会直接崩成 500（用户删掉某个工作区 / 会话
@@ -92,6 +93,7 @@ export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS): Simpl
   // 而不是一记未捕获异常。正常仓库路径不受影响（baseDir 仍是真实目录）。
   const baseDir = existsSync(cwd) ? cwd : tmpdir()
   const client = simpleGit({
+    ...(signal ? { abort: signal } : {}),
     baseDir,
     // 每条命令前置 `-c core.quotePath=false`：中文等非 ASCII 路径不转义成带引号的八进制
     config: ['core.quotePath=false'],
@@ -119,11 +121,14 @@ export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS): Simpl
  * 成功时 stderr 也要（checkout / init 的信息在 stderr 上），靠 outputHandler 抓。
  */
 export const localGitExec: GitExec = async (cwd, args, opts) => {
-  const client = gitPanel(cwd, opts?.timeoutMs)
+  if (opts?.input !== undefined) return gitWithInput(cwd, args, opts)
+  const client = gitPanel(cwd, opts?.timeoutMs, opts?.signal)
   let stderrText = ''
   client.outputHandler((_command, _stdout, stderr) => {
+    _stdout?.on('data', (chunk: Buffer) => opts?.onLine?.(chunk.toString('utf8')))
     stderr?.on('data', (chunk: Buffer) => {
       stderrText += chunk.toString('utf8')
+      opts?.onLine?.(chunk.toString('utf8'))
     })
   })
   try {
@@ -136,6 +141,30 @@ export const localGitExec: GitExec = async (cwd, args, opts) => {
       stderrText.trim() || (err instanceof Error ? err.message : String(err)) || 'git 执行失败'
     return { ok: false, stdout: '', stderr: text }
   }
+}
+
+/** apply 仅从 stdin 接收服务端生成的 patch，不把内容写进工作区或拼进 shell。 */
+function gitWithInput(cwd: string, args: string[], opts: NonNullable<Parameters<GitExec>[2]>): Promise<GitRun> {
+  return new Promise((resolve) => {
+    if (opts.signal?.aborted) return resolve({ ok: false, stdout: '', stderr: 'Git operation canceled' })
+    const child = spawn('git', ['-c', 'core.quotePath=false', ...args], { cwd, windowsHide: true, stdio: 'pipe' })
+    let stdout = ''
+    let stderr = ''
+    let error = ''
+    const abort = () => { child.kill() }
+    const timer = setTimeout(abort, opts.timeoutMs ?? GIT_TIMEOUT_MS)
+    opts.signal?.addEventListener('abort', abort, { once: true })
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout = (stdout + chunk).slice(-16_000_000); opts.onLine?.(chunk) })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-16_000_000); opts.onLine?.(chunk) })
+    child.on('error', (err) => { error = err.message })
+    child.stdin.on('error', () => { /* EPIPE: git 的退出状态是权威。 */ })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', abort)
+      resolve({ ok: code === 0 && !opts.signal?.aborted, stdout, stderr: error || stderr })
+    })
+    child.stdin.end(opts.input)
+  })
 }
 
 /** 跑一条 git 命令；`exec` 缺省是本机（simple-git），远端由调用方注入 */
@@ -345,12 +374,17 @@ export function parseLogOutput(stdout: string): GitLogResult['commits'] {
   const out: GitLogResult['commits'] = []
   for (const line of stdout.split('\n')) {
     if (!line) continue
-    const [hash = '', short = '', author = '', date = '', subject = '', authorEmail, committedDate] = line.split(FIELD_SEP)
+    const [
+      hash = '', short = '', author = '', date = '', subject = '',
+      authorEmail, committedDate, committer, committerEmail
+    ] = line.split(FIELD_SEP)
     if (!hash) continue
     out.push({
       hash, short, author, date, subject,
       ...(authorEmail ? { authorEmail } : {}),
-      ...(committedDate ? { committedDate } : {})
+      ...(committedDate ? { committedDate } : {}),
+      ...(committer ? { committer } : {}),
+      ...(committerEmail ? { committerEmail } : {})
     })
   }
   return out
@@ -375,7 +409,7 @@ export async function gitLog(
       '-n',
       String(limit),
       ...(skip > 0 ? [`--skip=${skip}`] : []),
-      `--format=%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s${FIELD_SEP}%ae${FIELD_SEP}%cI`
+      `--format=%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s${FIELD_SEP}%ae${FIELD_SEP}%cI${FIELD_SEP}%cn${FIELD_SEP}%ce`
     ],
     exec
   )

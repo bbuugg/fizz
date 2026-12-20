@@ -111,6 +111,28 @@ export async function messagesForScanAsync(conversation: AgentConversation): Pro
   return messages
 }
 
+/** 会话历史文件读不到时的「文件不存在」判定（工作区目录被删是典型场景） */
+export function isMissingConversationFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null | undefined)?.code === 'ENOENT'
+}
+
+/**
+ * 这个会话的历史文件是否已经不在磁盘上。
+ *
+ * 只对「懒加载、且热缓存里没有」的会话判缺失：历史已装载的会话还能继续读内存里的快照，
+ * 不在这里判死；权限等其它读取错误也不算缺失（只有 ENOENT 才是真的没了）。
+ */
+export async function isConversationHistoryMissing(conversation: AgentConversation): Promise<boolean> {
+  const path = lazyMessagePaths.get(conversation)
+  if (!path || recentMessages.has(path)) return false
+  try {
+    await fs.access(path)
+    return false
+  } catch (error) {
+    return isMissingConversationFileError(error)
+  }
+}
+
 export function conversationSummary(conversation: AgentConversation) {
   const summary: Record<string, unknown> = {}
   for (const key of Object.keys(conversation)) {
@@ -132,6 +154,8 @@ interface ConversationConfigFile {
   /** 内置会话单独设置的上下文窗口；缺省 = 跟随模型上限 */
   contextWindow?: number
   mcpServerIds?: string[]
+  /** 会话协作开关（内置 Agent 的 worker_* / ACP 的 fizz-workers MCP） */
+  collaborationEnabled?: boolean
   /** ACP configOptions 的模式快照（见 AgentConversation.acpModes） */
   acpModes?: AcpModesState
   /** ACP 会话的思考档快照（见 AgentConversation.acpThoughtLevel） */
@@ -156,6 +180,8 @@ interface ConversationDataFile {
   acpSessionId?: string
   unifiedTimeline?: true
   acpBindings?: ConversationAcpBinding[]
+  /** 用过的外部 ACP agent（白名单字段：漏了会把记录洗掉，见 `AgentConversation.acpAgentsUsed`） */
+  acpAgentsUsed?: string[]
   queuedMessages?: QueuedMessage[]
   queuePaused?: boolean
   queuePausedReason?: 'failed'
@@ -307,6 +333,7 @@ function splitConversation(conversation: AgentConversation): {
       : {}),
     // 空数组与「没选」语义一致（都不接任何 MCP），不写空数组
     ...(conversation.mcpServerIds?.length ? { mcpServerIds: conversation.mcpServerIds } : {}),
+    ...(conversation.collaborationEnabled === true ? { collaborationEnabled: true } : {}),
     // ACP 运行态快照：缺省不写（存量会话 / 非 acp 会话天然没有）
     ...(conversation.acpModes ? { acpModes: conversation.acpModes } : {}),
     ...(conversation.acpThoughtLevel ? { acpThoughtLevel: conversation.acpThoughtLevel } : {}),
@@ -325,6 +352,7 @@ function splitConversation(conversation: AgentConversation): {
     ...(conversation.acpSessionId ? { acpSessionId: conversation.acpSessionId } : {}),
     ...(conversation.unifiedTimeline ? { unifiedTimeline: true } : {}),
     ...(conversation.acpBindings?.length ? { acpBindings: conversation.acpBindings } : {}),
+    ...(conversation.acpAgentsUsed?.length ? { acpAgentsUsed: conversation.acpAgentsUsed } : {}),
     ...(conversation.queuedMessages?.length ? { queuedMessages: conversation.queuedMessages } : {}),
     ...(conversation.queuePaused ? { queuePaused: true } : {}),
     ...(conversation.queuePausedReason ? { queuePausedReason: conversation.queuePausedReason } : {}),
@@ -357,16 +385,35 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
       ? 'acp'
       : 'builtin'
     : undefined
+  const acpBindings = Array.isArray(data.acpBindings) ? data.acpBindings.filter((b) =>
+    b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
+    (!b.coveredThrough || typeof b.coveredThrough === 'string'))
+    .map((b) => b.modes && !b.modes.configId ? { ...b, modes: undefined } : b) : undefined
+  /**
+   * 用过的外部 ACP agent：新数据直接读白名单字段；老数据没这份记录时从续接点 +
+   * 当前绑定的外部 agent 回推（只看索引，不遍历消息），下次落盘即固化。
+   */
+  const acpAgentsUsed = (() => {
+    const stored = Array.isArray(data.acpAgentsUsed)
+      ? data.acpAgentsUsed.filter((id): id is string => typeof id === 'string' && !!id)
+      : []
+    const ids = stored.length
+      ? stored
+      : [
+          ...(acpBindings ?? []).map((b) => b.agentId),
+          ...(backend === 'acp' && typeof config.configId === 'string' && config.configId ? [config.configId] : [])
+        ]
+    const unique = [...new Set(ids)]
+    return unique.length ? unique : undefined
+  })()
   return {
     id: data.id,
     workspaceId: typeof data.workspaceId === 'string' ? data.workspaceId : '',
     title: typeof data.title === 'string' && data.title ? data.title : '新会话',
     messages: Array.isArray(data.messages) ? data.messages : [],
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
-    ...(Array.isArray(data.acpBindings) ? { acpBindings: data.acpBindings.filter((b) =>
-      b && typeof b.agentId === 'string' && (!b.sessionId || typeof b.sessionId === 'string') &&
-      (!b.coveredThrough || typeof b.coveredThrough === 'string'))
-      .map((b) => b.modes && !b.modes.configId ? { ...b, modes: undefined } : b) } : {}),
+    ...(acpBindings ? { acpBindings } : {}),
+    ...(acpAgentsUsed ? { acpAgentsUsed } : {}),
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),
@@ -381,6 +428,7 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(Array.isArray(config.mcpServerIds) && config.mcpServerIds.length
       ? { mcpServerIds: config.mcpServerIds }
       : {}),
+    ...(config.collaborationEnabled === true ? { collaborationEnabled: true } : {}),
     // ACP 运行态：读盘是「不可信输入」，只做形状存在性判断（更深校验留给 upsert 侧）
     // 旧版 Session Modes 缺少 configId，不能作为 configOptions 展示或重发。
     ...(config.acpModes?.configId ? { acpModes: config.acpModes } : {}),

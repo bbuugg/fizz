@@ -6,10 +6,14 @@ import {
   createCustomTheme,
   DEFAULT_THEME_BACKGROUND,
   normalizeStore,
+  resolveTabStyle,
+  resolveThemeForEdit,
   sanitizeFontStack,
   THEME_VAR_NAMES,
   videoStillUsed,
   withThemeBackground,
+  withThemeReset,
+  withThemeUpdate,
   type ColorThemeStore,
   type ThemeBackground
 } from './useColorTheme'
@@ -34,6 +38,20 @@ const customTheme = (extra: Record<string, unknown> = {}) => ({
 
 const theme = (vars: Record<string, Record<string, string>>, extra: Record<string, unknown> = {}) => ({
   custom: [customTheme({ vars: { light: {}, dark: {}, ...vars }, ...extra })]
+})
+
+describe('标签样式', () => {
+  it('固定样式不污染派生主题，恢复跟随后使用种子样式', () => {
+    const store = normalizeStore({ active: 'custom-1', tabStyle: 'minimal', custom: [customTheme({ tabStyle: 'pill' })] })
+    const derived = createCustomTheme(store).store
+    expect(resolveTabStyle(normalizeStore(derived))).toBe('minimal')
+    expect(resolveTabStyle(normalizeStore({ ...derived, tabStyle: undefined }))).toBe('pill')
+  })
+
+  it('无效偏好回落到内置主题样式，旧自定义主题沿用经典直角', () => {
+    expect(resolveTabStyle(normalizeStore({ active: 'ocean', tabStyle: 'unknown' }))).toBe('browser')
+    expect(resolveTabStyle(normalizeStore({ active: 'custom-1', custom: [customTheme()] }))).toBe('line')
+  })
 })
 
 describe('normalizeStore', () => {
@@ -194,6 +212,25 @@ describe('buildStyle', () => {
     expect(css).toContain('--radius:0.5rem')
   })
 
+  it('内置主题没动纹理时也生成变量规则，且不覆盖原有纹理声明', () => {
+    const store: ColorThemeStore = {
+      active: 'ocean',
+      custom: [],
+      overrides: {
+        ocean: {
+          vars: { light: { '--primary': '#123456' }, dark: { '--primary': '#654321' } },
+          radius: 0.5,
+          background: DEFAULT_THEME_BACKGROUND
+        }
+      }
+    }
+    const css = buildStyle(store, false)
+    expect(css).toContain('[data-theme="ocean"], html[data-theme="ocean"]{')
+    expect(css).toContain('--primary:#123456')
+    expect(css).toContain('--radius:0.5rem')
+    expect(css).not.toContain('--fizz-theme-texture')
+  })
+
   it('只有背景的覆盖层不生成变量规则', () => {
     const store: ColorThemeStore = {
       active: 'ocean',
@@ -297,6 +334,114 @@ describe('withThemeBackground', () => {
   it('不认识的 id 原样返回（别写出永远清不掉的野配置）', () => {
     const store: ColorThemeStore = { active: 'ocean', custom: [], overrides: {} }
     expect(withThemeBackground(store, 'ghost', bg('v1'))).toBe(store)
+  })
+})
+
+describe('主题可直接编辑', () => {
+  const patch = {
+    radius: 0.5,
+    texture: 'dots' as const,
+    tabStyle: 'pill' as const,
+    vars: { light: { '--primary': '#123456' }, dark: { '--primary': '#654321' } }
+  }
+
+  it('编辑内置主题写进覆盖层，不会自动新建自定义主题', () => {
+    const store: ColorThemeStore = { active: 'ocean', custom: [], overrides: {} }
+    const next = withThemeUpdate(store, 'ocean', patch)
+    expect(next.custom).toEqual([])
+    expect(next.overrides.ocean).toEqual({
+      ...patch,
+      background: DEFAULT_THEME_BACKGROUND
+    })
+  })
+
+  it('保存变量时保留内置主题已有的背景，不把它冲掉', () => {
+    const store: ColorThemeStore = {
+      active: 'ocean',
+      custom: [],
+      overrides: { ocean: { background: bg('v1') } }
+    }
+    const next = withThemeUpdate(store, 'ocean', patch)
+    expect(next.overrides.ocean.background.video?.key).toBe('v1')
+    expect(next.overrides.ocean.vars?.light['--primary']).toBe('#123456')
+  })
+
+  it('没动纹理时不写覆盖层，保留内置主题按明暗区分的原始纹理', () => {
+    const store: ColorThemeStore = { active: 'plum', custom: [], overrides: {} }
+    const { texture: _texture, ...withoutTexture } = patch
+    const next = withThemeUpdate(store, 'plum', withoutTexture)
+    expect(next.overrides.plum.texture).toBeUndefined()
+  })
+
+  it('编辑自定义主题改自身，不碰覆盖层', () => {
+    const store: ColorThemeStore = {
+      active: 'custom-1',
+      custom: [customTheme({ name: '旧名字' })],
+      overrides: {}
+    }
+    const next = withThemeUpdate(store, 'custom-1', { ...patch, name: '新名字' })
+    expect(next.custom[0].name).toBe('新名字')
+    expect(next.custom[0].radius).toBe(0.5)
+    expect(next.overrides).toEqual({})
+  })
+
+  it('恢复内置主题 = 删掉覆盖层；没有覆盖层 / 自定义主题原样返回', () => {
+    const store: ColorThemeStore = {
+      active: 'ocean',
+      custom: [customTheme()],
+      overrides: { ocean: { vars: patch.vars, background: bg('v1') } }
+    }
+    const next = withThemeReset(store, 'ocean')
+    expect(next.overrides).toEqual({})
+    expect(next.custom).toEqual(store.custom)
+    expect(withThemeReset(next, 'ocean')).toBe(next)
+    expect(withThemeReset(store, 'custom-1')).toBe(store)
+  })
+
+  it('标签样式跟主题覆盖层走；全局偏好仍优先', () => {
+    const store = normalizeStore({
+      active: 'ocean',
+      overrides: { ocean: { tabStyle: 'pill', background: bg() } }
+    })
+    expect(resolveTabStyle(store)).toBe('pill')
+    expect(resolveTabStyle({ ...store, tabStyle: 'minimal' })).toBe('minimal')
+  })
+
+  it('内置主题编辑器初值合并原始配置与覆盖层', () => {
+    const store = normalizeStore({
+      active: 'ocean',
+      overrides: {
+        ocean: {
+          vars: patch.vars,
+          radius: 0.5,
+          texture: 'dots',
+          tabStyle: 'pill',
+          background: bg()
+        }
+      }
+    })
+    const model = resolveThemeForEdit(store, 'ocean')
+    expect(model?.name).toBe('海雾')
+    expect(model?.vars.light['--primary']).toBe('#123456')
+    expect(model?.radius).toBe(0.5)
+    expect(model?.texture).toBe('dots')
+    expect(model?.tabStyle).toBe('pill')
+  })
+
+  it('自定义主题编辑器直接拿自身对象', () => {
+    const store: ColorThemeStore = { active: 'custom-1', custom: [customTheme()], overrides: {} }
+    expect(resolveThemeForEdit(store, 'custom-1')).toBe(store.custom[0])
+  })
+
+  it('只有标签样式 / 变量的脏覆盖层也能保留', () => {
+    const store = normalizeStore({
+      overrides: {
+        ocean: { tabStyle: 'card', background: bg() }
+      }
+    })
+    expect(store.overrides.ocean.tabStyle).toBe('card')
+    const empty = normalizeStore({ overrides: { ocean: { background: undefined } } })
+    expect(empty.overrides).toEqual({})
   })
 })
 

@@ -13,9 +13,9 @@
  * 写入只保留 scrypt 哈希，明文不落盘（持久化由 `lib/auth-password.ts` 的 persister 负责：
  * 独立部署写回 `.env`，桌面端远程访问写回 `window-prefs.json`）。
  */
-import { authEnabled } from '@/lib/auth-jwt'
+import { authEnabled, verifiedSessionIds } from '@/lib/auth-jwt'
 import { setStoredPassword } from '@/lib/auth-password'
-import { totp } from '@/lib/server/auth-totp'
+import { loginSessions, totp } from '@/lib/server/auth-totp'
 
 export async function POST(request: Request): Promise<Response> {
   const body = (await request.json().catch(() => null)) as { newPassword?: unknown; code?: unknown } | null
@@ -32,7 +32,9 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: '口令无效或已使用，请重试' }, { status: 400 })
   }
   const revision = totp.revision
-  if (!(await setStoredPassword(newPassword, () => revision === totp.revision))) {
+  const id = verifiedSessionIds.get(request)
+  const valid = () => revision === totp.revision && (!id || loginSessions.active(id))
+  if (!(await setStoredPassword(newPassword, valid).finally(() => loginSessions.sync()))) {
     return Response.json({ error: '认证设置已更改，请重试' }, { status: 400 })
   }
   return Response.json({ ok: true })

@@ -47,9 +47,10 @@
  * 分组移动（`moveTab` 拿到一个不属于它的 key）。触摸端不支持 HTML5 原生拖拽，与主区域
  * 标签条同一取舍。
  */
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { useDrag, useDragLayer, useDrop } from 'react-dnd'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RefreshCw, Split, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Maximize2, Minimize2, RefreshCw, Split, X } from 'lucide-react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -64,10 +65,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { ResizeHandle } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { Splitter } from '@fizz/agent-kit/shared/components/PaneSplitter'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
+import { PanelLayoutMenu } from '@fizz/agent-kit/shared/components/PanelLayoutMenu'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import {
   groupZoneOf,
   horizontalRatio,
+  PANEL_TAB_TYPE,
   SIDE_TAB_TYPE,
   useDndRef,
   zoneOf,
@@ -75,8 +78,8 @@ import {
   type TabDropZone,
   type GroupDropZone
 } from '@fizz/agent-kit/shared/lib/dnd-context'
-import { activateTab, alignToTabs, groupOfTab, initialState, moveGroupToGroup, moveTabToGroup, reorderInGroup, splitTabToGroup, type PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
-import { collectGroupIds, firstGroupId, updateSizes, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
+import { activateTab, alignToTabs, applyAutoLayout, groupOfTab, initialState, moveGroupToGroup, moveTabToGroup, reorderInGroup, splitTabToGroup, type PanelLayoutMode, type PanelLayoutOrientation, type PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
+import { childPaneEdges, collectGroupIds, paneGroupRects, ROOT_EDGES, updateSizes, type PaneEdges, type PaneGroupRect, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -290,7 +293,9 @@ function SidePanelGroup({
   onCloseKeys,
   tabElRefs,
   onCollapse,
-  onContentHost,
+  maximized,
+  onToggleMaximize,
+  onApplyLayout,
   otherGroups,
   focused,
   visible
@@ -305,7 +310,12 @@ function SidePanelGroup({
   onCloseKeys: (keys: string[]) => void
   tabElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>
   onCollapse?: () => void
-  onContentHost: (groupId: string, node: HTMLDivElement | null) => void
+  /** 面板是否处于最大化（覆盖容器）状态 */
+  maximized: boolean
+  /** 切换最大化；不传则不显示按钮（移动端 / 窄容器本身已是覆盖形态） */
+  onToggleMaximize?: () => void
+  /** 自动布局；只传给贴着面板右上角的那一组，整块面板一个入口 */
+  onApplyLayout?: (mode: PanelLayoutMode, orientation: PanelLayoutOrientation) => void
   otherGroups: Array<{ id: string; label: string }>
   focused: boolean
   visible: boolean
@@ -351,9 +361,6 @@ function SidePanelGroup({
     const tab = tabs.find((candidate) => candidate.key === key)
     return tab ? [tab] : []
   })
-  const contentHostRef = useCallback((node: HTMLDivElement | null) => {
-    onContentHost(groupId, node)
-  }, [groupId, onContentHost])
 
   useEffect(() => {
     if (!group.activeTabId) return
@@ -392,6 +399,28 @@ function SidePanelGroup({
             />
           ))}
         </div>
+        {onApplyLayout && (
+          <PanelLayoutMenu
+            triggerClassName="size-6 rounded p-1 hover:bg-foreground/10 hover:text-foreground"
+            onApply={onApplyLayout}
+          />
+        )}
+        {onToggleMaximize && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={tr(maximized ? '退出最大化' : '最大化面板')}
+                title={tr(maximized ? '退出最大化' : '最大化面板')}
+                className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                onClick={onToggleMaximize}
+              >
+                {maximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{tr(maximized ? '退出最大化' : '最大化面板')}</TooltipContent>
+          </Tooltip>
+        )}
         {onCollapse && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -410,7 +439,6 @@ function SidePanelGroup({
         )}
       </div>
       <div
-        ref={contentHostRef}
         className="relative min-h-0 flex-1 overflow-hidden"
       >
         {/*
@@ -442,23 +470,32 @@ function SidePanelGroup({
 
 function SidePanelContentSlot({
   tab,
-  rect,
+  region,
   active,
   dragging,
   onFocus
 }: {
   tab: SidePanelTab
-  rect?: { left: number; top: number; width: number; height: number }
+  /** 这个组在整块面板里的区域（比例）；位置直接用 CSS 百分比，随容器同帧变化 */
+  region?: PaneGroupRect
   active: boolean
   dragging: boolean
-  onFocus: () => void
+  onFocus?: () => void
 }) {
   return (
     <div
       className={cn('absolute overflow-hidden', !active && 'hidden')}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
-      style={rect ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height, pointerEvents: active && !dragging ? 'auto' : 'none' } : { display: 'none' }}
+      style={region
+        ? {
+            left: `${region.left * 100}%`,
+            top: `calc(${region.top * 100}% + ${SIDE_PANEL_HEADER_HEIGHT}px)`,
+            width: `${region.width * 100}%`,
+            height: `calc(${region.height * 100}% - ${SIDE_PANEL_HEADER_HEIGHT}px)`,
+            pointerEvents: active && !dragging ? 'auto' : 'none'
+          }
+        : { display: 'none' }}
     >
       {tab.content}
     </div>
@@ -467,23 +504,26 @@ function SidePanelContentSlot({
 
 function SidePanelPane({
   node,
+  edges = ROOT_EDGES,
   renderGroup,
   onResize,
   onDraggingChange
 }: {
   node: PaneNode
-  renderGroup: (groupId: string) => ReactNode
+  /** 这一格贴着面板的哪几条边：右上角那格负责放最大化 / 收起按钮 */
+  edges?: PaneEdges
+  renderGroup: (groupId: string, edges: PaneEdges) => ReactNode
   onResize: (splitId: string, sizes: number[]) => void
   onDraggingChange: (dragging: boolean) => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  if (node.type === 'leaf') return <div className="flex min-h-0 min-w-0 flex-1">{renderGroup(node.groupId)}</div>
+  if (node.type === 'leaf') return <div className="flex min-h-0 min-w-0 flex-1">{renderGroup(node.groupId, edges)}</div>
   return (
     <div ref={containerRef} className={cn('flex min-h-0 min-w-0 flex-1', node.direction === 'row' ? 'flex-row' : 'flex-col')}>
       {node.children.map((child, index) => (
         <Fragment key={child.id}>
           <div className="flex min-h-0 min-w-0" style={{ flexGrow: node.sizes[index] ?? 1, flexBasis: 0 }}>
-            <SidePanelPane node={child} renderGroup={renderGroup} onResize={onResize} onDraggingChange={onDraggingChange} />
+            <SidePanelPane node={child} edges={childPaneEdges(edges, node, index)} renderGroup={renderGroup} onResize={onResize} onDraggingChange={onDraggingChange} />
           </div>
           {index < node.children.length - 1 && <Splitter split={node} index={index} containerRef={containerRef} onResize={onResize} onDraggingChange={onDraggingChange} />}
         </Fragment>
@@ -493,6 +533,8 @@ function SidePanelPane({
 }
 
 
+/** 每组标签条高度（`h-9`）；内容槽从组区域顶部让出这段高度 */
+const SIDE_PANEL_HEADER_HEIGHT = 36
 const PANEL_MIN_WIDTH = 380
 /** 内容区最小宽度 —— 同时是面板拖拽的上限（「别把对话区挤没」） */
 const MIN_CONTENT_WIDTH = 320
@@ -514,12 +556,17 @@ export function useContainerWidth(): [React.RefCallback<HTMLDivElement>, number]
     observerRef.current?.disconnect()
     observerRef.current = null
     if (!el) return
-    const sync = (): void => {
+    const sync = (flush: boolean): void => {
       const w = el.clientWidth
-      if (w > 0) setWidth(w)
+      if (w <= 0) return
+      // 窗口拖拽时 ResizeObserver 在绘制前回调；普通 setState 会被 React 排到下一帧，
+      // 于是外框已经按新容器排版、按宽度算出来的面板还停在上一帧（每帧闪一下/弹跳）。
+      // 这里同步提交，保证同一帧绘制前宽度就追上容器。
+      if (flush) flushSync(() => setWidth(w))
+      else setWidth(w)
     }
-    sync()
-    const ro = new ResizeObserver(sync)
+    sync(false)
+    const ro = new ResizeObserver(() => sync(true))
     ro.observe(el)
     observerRef.current = ro
   }, [])
@@ -570,7 +617,7 @@ export function SidePanel({
    * 「停放」：这个面板属于**别的**会话，当前看不见，但**必须保持挂载**。
    *
    * 为什么要它：终端的 xterm 实例、文件树的展开状态、编辑器里**未保存**的内容都只存在于
-   * 组件内存里 —— 一旦卸载就真没了（TerminalPanel 的 cleanup 还会 `kill()` 掉那条 PTY）。
+   * 组件内存里。会话终端可以重新接回进程，但本地选区和滚动位置仍会丢失。
    * 所以切会话不能卸载面板，只能把它 `hidden` 掉（与本组件内部对标签的处理同一手法）。
    *
    * 代价只是隐藏期间不参与布局：xterm 在 `display:none` 下尺寸为 0，回到可见时由它内部的
@@ -596,6 +643,7 @@ export function SidePanel({
    * 天然不串。
    */
   const userWidth = usePanelWidth(scope)
+  const [maximized, setMaximized] = useState(false)
   const [panelState, setPanelState] = useState<PanelState>(() => initialState(tabs.map((tab) => tab.key)))
   const keysSignature = JSON.stringify(tabs.map((tab) => tab.key))
   const tabKeys = useMemo<string[]>(() => JSON.parse(keysSignature), [keysSignature])
@@ -628,7 +676,9 @@ export function SidePanel({
   }, [containerWidth])
 
   const effectiveContainer = containerWidth > 0 ? containerWidth : 1200
-  const overlay = isMobile || containerWidth < OVERLAY_THRESHOLD
+  const overlay = isMobile || containerWidth < OVERLAY_THRESHOLD || maximized
+  /** 移动端与窄容器本身就是覆盖形态，最大化没有意义 */
+  const canMaximize = !isMobile && containerWidth >= OVERLAY_THRESHOLD
   const maxWidth = Math.max(PANEL_MIN_WIDTH, effectiveContainer - MIN_CONTENT_WIDTH)
   /**
    * 挤压形态下的宽度。
@@ -662,45 +712,8 @@ export function SidePanel({
 
   /** 每颗标签的元素 ref：各组的活动标签要滚回自己的可视区域 */
   const tabElRefs = useRef(new Map<string, HTMLDivElement>())
-  const panelRootRef = useRef<HTMLDivElement | null>(null)
-  const contentHostsRef = useRef(new Map<string, HTMLDivElement>())
-  const [contentRects, setContentRects] = useState<Record<string, { left: number; top: number; width: number; height: number }>>({})
-  const registerContentHost = useCallback((groupId: string, node: HTMLDivElement | null): void => {
-    if (node) contentHostsRef.current.set(groupId, node)
-    else contentHostsRef.current.delete(groupId)
-  }, [])
-  useLayoutEffect(() => {
-    const root = panelRootRef.current
-    if (!root) return
-    const measure = (): void => {
-      const rootRect = root.getBoundingClientRect()
-      const next: typeof contentRects = {}
-      for (const [groupId, host] of contentHostsRef.current) {
-        const rect = host.getBoundingClientRect()
-        if (rect.width <= 0 || rect.height <= 0) continue
-        next[groupId] = {
-          left: rect.left - rootRect.left - root.clientLeft,
-          top: rect.top - rootRect.top - root.clientTop,
-          width: rect.width,
-          height: rect.height
-        }
-      }
-      setContentRects((previous) => {
-        const keys = Object.keys(next)
-        if (keys.length === Object.keys(previous).length && keys.every((key) => {
-          const a = next[key]
-          const b = previous[key]
-          return b && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5
-        })) return previous
-        return next
-      })
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(root)
-    for (const host of contentHostsRef.current.values()) observer.observe(host)
-    measure()
-    return () => observer.disconnect()
-   }, [aligned.layout, open, parked])
+  /** 每个组在整块面板里的比例区域：内容槽直接写 CSS 百分比，随容器同帧变化 */
+  const groupRects = useMemo(() => paneGroupRects(aligned.layout), [aligned.layout])
   const dropTab = (item: SideTabDragItem, targetKey: string, zone: TabDropZone): void => {
     const targetGroup = Object.values(aligned.groups).find((group) => group.tabIds.includes(targetKey))
     if (!targetGroup || !groupOfTab(aligned, item.key)) return
@@ -764,12 +777,16 @@ export function SidePanel({
   const resizeSplit = (splitId: string, sizes: number[]): void => {
     setPanelState((current) => ({ ...current, layout: updateSizes(current.layout, splitId, sizes) }))
   }
+  const applyLayout = (mode: PanelLayoutMode, orientation: PanelLayoutOrientation): void => {
+    changePanelState((current) => applyAutoLayout(current, mode, orientation))
+  }
   /**
    * 拖拽标签时让内容层让开指针，保证拖到组车身时不会被 iframe / webview 吞掉 dragover。
-   * 与主区域 PanelContentLayer 使用同一个全局 monitor 约定。
+   * 与主区域 PanelContentLayer 使用同一个全局 monitor 约定；主区域标签拖到侧栏面板上时
+   * 也要让开（内容槽的内联 `pointer-events: auto` 会挡住主区域落区）。
    */
   const draggingTab = useDragLayer(
-    (monitor) => monitor.isDragging() && String(monitor.getItemType()).startsWith(`${SIDE_TAB_TYPE}/`)
+    (monitor) => monitor.isDragging() && (String(monitor.getItemType()).startsWith(`${SIDE_TAB_TYPE}/`) || monitor.getItemType() === PANEL_TAB_TYPE)
   )
 
   return (
@@ -814,10 +831,15 @@ export function SidePanel({
         {/* 内容区固定宽度：外层只裁剪、不动里面的排版（见文件头约束 2）。
             覆盖形态下它铺满整个容器，左边框会变成一条贴在屏幕边缘的多余竖线 —— 那时不给。 */}
         <div
-          ref={panelRootRef}
+          data-panel-root
           style={{ width }}
           className={cn(
-            'relative flex h-full flex-col overflow-hidden bg-surface-1 shadow-2xl',
+            'relative flex h-full flex-col overflow-hidden bg-surface-1',
+            // 最大化 / 退出最大化时内外层宽度一起过渡：两者同起点、同终值、同时长，
+            // 动画期间不会错开（之前只有外层过渡、内层瞬变，退出最大化时右侧多出一截
+            // 空白，把内层的 shadow 放大成一条暗带）。展开 / 收起的宽度变化只在外层，
+            // 内层目标值不变，不会跟着重排。
+            !dragging && !containerChanged && 'transition-[width] duration-200 ease-out',
             !overlay && 'border-l border-border/70'
           )}
         >
@@ -826,9 +848,13 @@ export function SidePanel({
               node={aligned.layout}
               onResize={resizeSplit}
               onDraggingChange={setResizingSplit}
-              renderGroup={(groupId) => {
+              renderGroup={(groupId, edges) => {
                 const group = aligned.groups[groupId]
                 if (!group) return null
+                // 最大化 / 收起按钮始终落在整块面板的右上角（类似 Windows 窗口控制区），
+                // 分栏后只有「贴着顶边且贴着右边」的那一组拿得到；按钮在它的标签条行尾，
+                // 自然会占位（标签条不会延伸到按钮下面）。
+                const ownsControls = edges.touchesTop && edges.touchesRight
                 return (
                   <SidePanelGroup
                     dragType={dragType}
@@ -840,14 +866,16 @@ export function SidePanel({
                     onDropGroup={dropIntoGroup}
                     onCloseKeys={onCloseKeys}
                     tabElRefs={tabElRefs}
-                    onContentHost={registerContentHost}
                     focused={groupId === aligned.activeGroupId}
                     visible={open && !parked}
                     otherGroups={collectGroupIds(aligned.layout).filter((id) => id !== groupId).map((id) => ({
                       id,
                       label: aligned.groups[id].tabIds.map((key) => tabs.find((tab) => tab.key === key)?.label ?? key).join(' · ')
                     }))}
-                    onCollapse={groupId === firstGroupId(aligned.layout) ? onCollapse : undefined}
+                    onCollapse={ownsControls ? () => { setMaximized(false); onCollapse() } : undefined}
+                    maximized={maximized}
+                    onToggleMaximize={canMaximize && ownsControls ? () => setMaximized(value => !value) : undefined}
+                    onApplyLayout={ownsControls && tabs.length > 1 ? applyLayout : undefined}
                   />
                 )
               }}
@@ -856,14 +884,17 @@ export function SidePanel({
               {tabs.map((tab) => {
                 const groupId = groupOfTab(aligned, tab.key)
                 const group = groupId ? aligned.groups[groupId] : undefined
+                const active = Boolean(group && group.activeTabId === tab.key)
                 return (
                   <SidePanelContentSlot
                     key={`${tab.key}:${tab.reloadMode === 'remount' ? tab.reloadNonce ?? 0 : 0}`}
                     tab={tab}
-                    rect={groupId ? contentRects[groupId] : undefined}
-                    active={Boolean(group && group.activeTabId === tab.key)}
+                    region={groupId ? groupRects[groupId] : undefined}
+                    active={active}
                     dragging={draggingTab || dragging || resizingSplit}
-                    onFocus={() => selectTab(tab.key)}
+                    // 已经是当前标签就不再响应焦点 / 点击：Portal 里的焦点事件会沿 React 树冒泡到这里，
+                    // 无脑 selectTab 会让「父级重渲 → 子级重挂 / 再聚焦 → 又冒泡」变成无限更新循环
+                    onFocus={active ? undefined : () => selectTab(tab.key)}
                   />
                 )
               })}

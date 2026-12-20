@@ -41,23 +41,25 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactNode
 } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CommandList } from '@fizz/ui/command'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
+import { closeActiveTooltip, Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { TOUCH_MENU_TRIGGER_CLASS } from '@fizz/ui/touch-menu'
 import {
   PickerFooter,
   PickerItem,
   PickerLabel,
   PickerList,
+  VirtualPickerList,
   PickerNote,
   PickerPanel,
   PickerSearch
 } from '@fizz/ui/picker-panel'
 import type { AgentBackend } from '@fizz/contracts/types'
-import { DEFAULT_CONTEXT_WINDOW, findModelEntry, resolveContextWindow } from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, modelContextWindow } from '@fizz/contracts/types'
 import type { AcpAgentView, ModelView } from '@fizz/contracts/agent-api'
 import appLogo from '@fizz/agent-kit/shared/assets/logo.png'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
@@ -122,7 +124,7 @@ interface PickerRow {
   active: boolean
   /** 搜索文本：把小标题也拼进来，敲配置名 / Agent 名也能搜到它下面的模型 */
   search: string
-  onSelect: () => void
+  target: ModelTarget
 }
 
 /** 内置模型的一个分段：配置名 + 它下面的模型 */
@@ -130,6 +132,42 @@ interface PickerSection {
   key: string
   name: string
   rows: PickerRow[]
+}
+
+/** 模型配置拍平为标题 / 模型行，测量与窗口计算复用 UI 虚拟列表。 */
+function DesktopModels({ sections, showLabels, renderRow }: {
+  sections: PickerSection[]
+  showLabels: boolean
+  renderRow: (row: PickerRow, source: string) => ReactNode
+}) {
+  const entries = useMemo(() => {
+    const entries: { key: string; section: PickerSection; row?: PickerRow }[] = []
+    for (const section of sections) {
+      if (showLabels) {
+        entries.push({ key: `section:${section.key}`, section })
+      }
+      for (const row of section.rows) {
+        entries.push({ key: row.key, section, row })
+      }
+    }
+    return entries
+  }, [sections, showLabels])
+  return (
+    <CommandList
+      data-model-scroll=""
+      className="min-h-0 max-h-none flex-1 overscroll-contain px-2 pt-1 pb-2"
+      onScroll={() => {
+        closeActiveTooltip()
+      }}
+    >
+      <VirtualPickerList items={entries} getItemKey={entry => entry.key}
+        estimateSize={entry => entry.row ? 32 : 24} initialHeight={400} overscan={4}
+        scrollSelector="[data-model-scroll]" renderItem={({ section, row }) => row
+          ? renderRow(row, section.name)
+          : <PickerLabel key={section.key} className="h-6 pt-1.5 pb-0.5 font-normal">{section.name}</PickerLabel>
+        } />
+    </CommandList>
+  )
 }
 
 /**
@@ -172,8 +210,6 @@ function PickerGroupHeader({
 export interface ModelPickerProps {
   /** 宽屏会话输入框并排展示 Agent、模型和选项。 */
   desktopColumns?: boolean
-  /** 下一轮的 Agent 尚未绑定，不能把选项变更写到本轮。 */
-  pendingSwitch?: boolean
   /** 设置 →「AI 模型」里的配置清单 */
   models: ModelView[]
   /** 设置 →「外部 Agent」里配好的 ACP agent 清单 */
@@ -217,7 +253,7 @@ export interface ModelPickerProps {
    * 内置模型的附加区块：宽屏会话放在右列，其余入口固定在底部。
    *
    * 目前只有会话输入框的 `ModelSelect` 用它放「思考强度 / 上下文窗口」，
-   * 定时任务表单 / 项目助手面板不传 —— 那些地方没有这个设置。
+   * 定时任务表单 / 终端助手面板不传 —— 那些地方没有这个设置。
    *
    * ⚠️ 只在**内置模型二级**渲染：一级在选 agent、ACP 二级是外部 agent 的清单，
    * 把内置模型的设置挂在那些地方会被理解成「对当前 agent 也生效」。
@@ -241,7 +277,6 @@ export interface ModelPickerProps {
 
 export function ModelPicker({
   desktopColumns = false,
-  pendingSwitch = false,
   models,
   acpAgents,
   value,
@@ -284,7 +319,7 @@ export function ModelPicker({
       : { kind: 'builtin' }
     : null
   // 宽屏没有单独的一级。没有选择或正在浏览的 Agent 被删除时，只展示内置清单，不写回目标。
-  const inFavorites = columns && group?.kind === 'favorites'
+  const inFavorites = desktopColumns && group?.kind === 'favorites'
   const requestedGroup = inFavorites ? group : lockedGroup ?? group
   const activeAcpAgent =
     showAcp && requestedGroup?.kind === 'acp'
@@ -371,13 +406,15 @@ export function ModelPicker({
   }
 
   /** 进二级 / 退回一级：都清掉搜索词，别把上一层的过滤条件带过去 */
+  const beforeFavorites = useRef<PickerGroup | null>(null)
   const enterGroup = (next: PickerGroup): void => {
+    if (next.kind === 'favorites') beforeFavorites.current = activeGroup
     setGroup(next)
     setQuery('')
     setMobileAsideOpen(false)
   }
   const leaveGroup = (): void => {
-    setGroup(null)
+    setGroup(inFavorites ? beforeFavorites.current : null)
     setQuery('')
     setMobileAsideOpen(false)
   }
@@ -463,28 +500,26 @@ export function ModelPicker({
   }
 
   /** 内置模型：按配置分段（二级里给模型列表用） */
-  const builtinSections: PickerSection[] = []
-  for (const config of models) {
-    const catalog = config.models ?? []
-    // 没有任何模型的配置不可选（服务端会拒绝），列表里干脆不出现
-    if (!catalog.length) continue
-    const rows: PickerRow[] = catalog.map(({ id: modelId, name }) => ({
-      key: favoriteKey('builtin', config.id, modelId),
-      label: name || modelId,
-      // 窗口一并显示：圆环的分母就是它，选之前就能对上预期
-      hint: formatContextWindow(
-        resolveContextWindow(config.models, modelId, defaultContextWindow)
-      ),
-      title: modelId,
-      active:
-        value?.backend === 'builtin' &&
-        value.configId === config.id &&
-        value.modelId === modelId,
-      search: `${config.name} ${name || ''} ${modelId}`.toLowerCase(),
-      onSelect: () => pick({ backend: 'builtin', configId: config.id, modelId })
-    }))
-    builtinSections.push({ key: `builtin:${config.id}`, name: config.name, rows })
-  }
+  const allowBuiltin = !agentLocked || !lockedAgent
+  const showBuiltin = atLevel2 && !activeAcpAgent && allowBuiltin
+  const builtinSections = useMemo(() => {
+    const result: PickerSection[] = []
+    if (!showBuiltin) return result
+    for (const config of models) {
+      if (!config.models?.length) continue
+      const rows: PickerRow[] = config.models.map(({ id: modelId, name, contextWindow }) => ({
+        key: favoriteKey('builtin', config.id, modelId),
+        label: name || modelId,
+        hint: formatContextWindow(modelContextWindow(contextWindow, defaultContextWindow)),
+        title: modelId,
+        active: value?.backend === 'builtin' && value.configId === config.id && value.modelId === modelId,
+        search: `${config.name} ${name || ''} ${modelId}`.toLowerCase(),
+        target: { backend: 'builtin', configId: config.id, modelId }
+      }))
+      result.push({ key: `builtin:${config.id}`, name: config.name, rows })
+    }
+    return result
+  }, [showBuiltin, models, defaultContextWindow, value?.backend, value?.configId, value?.modelId])
 
   /**
    * 某个 agent 下面能选什么（二级）：
@@ -503,7 +538,7 @@ export function ModelPicker({
         active:
           value?.backend === 'acp' && value.configId === agent.id && !value.modelId,
         search: `${agent.name} ${label} 默认`.toLowerCase(),
-        onSelect: () => pick({ backend: 'acp', configId: agent.id })
+        target: { backend: 'acp', configId: agent.id }
       })
     }
     for (const model of agentModels) {
@@ -533,7 +568,7 @@ export function ModelPicker({
           value.configId === agent.id &&
           value.modelId === model.value,
         search: `${agent.name} ${model.name} ${model.value}`.toLowerCase(),
-        onSelect: () => pick({ backend: 'acp', configId: agent.id, modelId: model.value })
+        target: { backend: 'acp', configId: agent.id, modelId: model.value }
       })
     }
     return rows
@@ -569,9 +604,8 @@ export function ModelPicker({
 
   // 只从可用清单取收藏，不主动探测其它 Agent，也不让收藏绕过工作区或锁定限制。
   const allowedAgents = !showAcp ? [] : agentLocked ? (lockedAgent ? [lockedAgent] : []) : acpAgents
-  const allowBuiltin = !agentLocked || !lockedAgent
   const sections = inFavorites ? [
-    ...(allowBuiltin ? builtinSections : []),
+    ...builtinSections,
     ...allowedAgents.map((agent) => ({
       key: `acp:${agent.id}`, name: `${agent.name}（ACP）`,
       rows: acpRowsOf(agent, agentLocked),
@@ -698,12 +732,13 @@ export function ModelPicker({
     return (
       <PickerItem
         key={row.key}
+        className={columns ? 'h-8' : undefined}
         value={row.key}
         title={row.title}
         hint={row.hint}
         active={row.active}
         reserveCheck={!columns}
-        hoverAction={columns ? (
+        hoverAction={desktopColumns ? (
           <button
             type="button"
             aria-pressed={starred}
@@ -724,7 +759,7 @@ export function ModelPicker({
             <Star aria-hidden className={cn('size-4', starred && 'fill-current')} />
           </button>
         ) : undefined}
-        onSelect={row.onSelect}
+        onSelect={() => pick(row.target)}
       >
         {rowLabel(row)}
       </PickerItem>
@@ -747,7 +782,7 @@ export function ModelPicker({
   const level2Acp = activeGroup?.kind === 'acp'
   const level2Label = inFavorites ? t('收藏') : activeAcpAgent ? `${activeAcpAgent.name}（ACP）` : builtinLabel
   const optionsAgent = inFavorites ? selectedAcpAgent : activeAcpAgent
-  const aside = optionsAgent && asideForAcpAgent && !pendingSwitch ? asideForAcpAgent(optionsAgent) : null
+  const aside = optionsAgent && asideForAcpAgent ? asideForAcpAgent(optionsAgent) : null
 
   /**
    * `PickerPanel` 的 key（切换组时整块重挂载，见下面那段注释）。
@@ -771,29 +806,33 @@ export function ModelPicker({
     const selected = inFavorites
       ? sections.some((section) => section.rows.some((row) => row.active && favorites.has(row.key)))
       : activeAcpAgent ? selectedAcpAgent?.id === activeAcpAgent.id : value?.backend === 'builtin' && !!value.modelId
-    const options = optionsAgent ? aside : footer
+    const hint = t('选择模型后可调整选项')
+    const options = selected ? (optionsAgent ? aside : footer) : null
     const content = (
       <>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {command}
-          <div className="flex h-10 shrink-0 items-center gap-2 border-t border-border px-3 text-xs text-muted-foreground">
+          {!optionsAgent && (
+            <div className="shrink-0 px-3 py-2">
+              {options || <div className="text-center text-xs text-muted-foreground">{hint}</div>}
+            </div>
+          )}
+          <div className="flex h-10 shrink-0 items-center gap-2 px-3 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">{level2Label}</span>
             {activeAcpAgent && refreshAcp(activeAcpAgent)}
             {gear(optionsAgent ? 'acp' : 'models')}
           </div>
         </div>
-        <div className="flex min-h-0 w-60 shrink-0 flex-col border-l border-border">
-          {selected && options && !pendingSwitch ? (
-            optionsAgent ? options : (
-              <div className="min-h-0 overflow-y-auto overscroll-contain px-3">{options}</div>
-            )
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
-              <SlidersHorizontal aria-hidden className="size-5" />
-              {selected && pendingSwitch ? t('下次发送时切换 Agent，切换后可调整选项') : t('选择模型后可调整选项')}
-            </div>
-          )}
-        </div>
+        {optionsAgent && (
+          <div className="flex min-h-0 w-56 shrink-0 flex-col border-l border-border">
+            {options || (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-muted-foreground">
+                <SlidersHorizontal aria-hidden className="size-5" />
+                {hint}
+              </div>
+            )}
+          </div>
+        )}
       </>
     )
     const agents = [
@@ -814,7 +853,7 @@ export function ModelPicker({
           if (next) enterGroup(next.group)
         }}
       >
-        <div ref={railRef} className="w-14 shrink-0 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-border bg-muted/30">
+        <div ref={railRef} className="no-scrollbar w-14 shrink-0 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-border bg-muted/30">
           <TabsList variant="line" aria-label={t('选择 Agent')} activateOnFocus={false} className="flex w-full gap-1 p-2">
             {agents.map((agent) => (
               <IconTip key={agent.key} label={agent.label} side="right">
@@ -884,9 +923,9 @@ export function ModelPicker({
         align="end"
         sideOffset={6}
         collisionPadding={8}
-        // 三列各自滚动，筛选与加载时保持几何尺寸，最大高度仍由 PickerPanel 按可用空间限制。
+        // 内置模型只占两栏，外部 Agent 另加 14rem 的选项栏。
         className={columns
-          ? 'h-[25rem] w-[40rem]'
+          ? cn('h-[25rem]', optionsAgent ? 'w-[37rem]' : 'w-[23rem]')
           : cn('transition-[width] duration-150 ease-out', aside && 'md:w-[32rem]')}
         wrapCommand={columns ? wrapColumns : undefined}
         header={
@@ -894,11 +933,22 @@ export function ModelPicker({
             // 二级：agent 名（+ 返回 / 设置）固定在面板最上方，搜索框紧贴在它下面
             <PickerGroupHeader
               icon={
-                activeAcpAgent ? presetIcon(activeAcpAgent) : builtinIcon('size-3.5')
+                inFavorites ? <Star aria-hidden className="size-3.5" />
+                  : activeAcpAgent ? presetIcon(activeAcpAgent) : builtinIcon('size-3.5')
               }
               label={level2Label}
               action={
                 <span className="flex items-center gap-1">
+                  {isMobile && desktopColumns && !inFavorites && !mobileAsideOpen && (
+                    <button
+                      type="button"
+                      aria-label={t('收藏')}
+                      className="flex size-8 items-center justify-center rounded-md hover:bg-foreground/10"
+                      onClick={() => enterGroup({ kind: 'favorites' })}
+                    >
+                      <Star aria-hidden className="size-4" />
+                    </button>
+                  )}
                   {/* 手机：右列放不下，改成一个入口切到「选项」视图（返回箭头切回列表） */}
                   {isMobile && aside && !mobileAsideOpen ? (
                     <button
@@ -924,7 +974,7 @@ export function ModelPicker({
               onBack={
                 isMobile && mobileAsideOpen && aside
                   ? () => setMobileAsideOpen(false)
-                  : agentLocked
+                  : agentLocked && !inFavorites
                     ? undefined
                     : leaveGroup
               }
@@ -937,7 +987,7 @@ export function ModelPicker({
           // 底部区块只属于**内置模型**的二级（思考强度 / 上下文窗口）：一级在选 agent、
           // ACP 二级看的是外部 agent 的清单，把内置模型的设置挂在那里会误导成「它对这个
           // agent 也生效」。ACP 的配置走右侧列（`asideForAcpAgent`）。
-          !columns && footer && atLevel2 && activeGroup?.kind === 'builtin' ? (
+          !columns && footer && (activeGroup?.kind === 'builtin' || (inFavorites && value?.backend === 'builtin')) ? (
             <PickerFooter className="px-3">{footer}</PickerFooter>
           ) : undefined
         }
@@ -958,6 +1008,14 @@ export function ModelPicker({
                 aria-label={searchLabel}
               />
               {/* 保持模型结果区的基础高度；筛选只剩一两项时面板不应突然塌得过矮。 */}
+              {columns && !activeAcpLoadError && (level2Acp ? level2AcpRows.length : visibleSections.length) ? (
+                <DesktopModels
+                  key={JSON.stringify([groupKey, keyword])}
+                  sections={level2Acp ? [{ key: groupKey, name: level2Label, rows: level2AcpRows }] : visibleSections}
+                  showLabels={!level2Acp}
+                  renderRow={renderRow}
+                />
+              ) : (
               <PickerList key={groupKey} className={columns ? 'pt-1' : 'min-h-32'}>
                 {level2Acp ? (
                   <>
@@ -986,6 +1044,7 @@ export function ModelPicker({
                   </PickerNote>
                 )}
               </PickerList>
+              )}
             </div>
             {aside && !isMobile && !columns ? (
               // 右列自己滚：高度跟左列列表走
@@ -1007,6 +1066,15 @@ export function ModelPicker({
           >
             {/* 顶部标题由 PickerPanel 的 header 槽提供，列表本身不再补上边距 */}
             <PickerList className="pb-2">
+              {isMobile && desktopColumns && (
+                <PickerItem
+                  icon={<Star aria-hidden />}
+                  value="group:favorites"
+                  onSelect={() => enterGroup({ kind: 'favorites' })}
+                >
+                  {t('收藏')}
+                </PickerItem>
+              )}
               {/* ---- 一级：一条平铺清单（内置 Agent + 各 ACP agent，不再分两组） ---- */}
               <PickerItem
                 icon={builtinIcon()}

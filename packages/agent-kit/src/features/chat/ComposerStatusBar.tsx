@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Cloud, Folder, GitBranch } from 'lucide-react'
 import { Skeleton } from '@fizz/ui/skeleton'
+import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { AcpPermissionPill } from '@fizz/agent-kit/features/chat/AcpPermissionPill'
 import { ContextRing } from '@fizz/agent-kit/features/chat/ContextRing'
 import { turnIsAcp } from '@fizz/agent-kit/features/chat/session-backend'
@@ -136,6 +137,12 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
    * 让人点进去看到一片「没有工作区」的空面板。
    */
   const disabled = !workspaceId
+  const gitAction = !branchLoading && gitBadge
+    ? tr('源代码管理（{count} 处改动）', { count: gitBadge })
+    : tr('打开源代码管理（Git）面板')
+  const gitTitle = disabled
+    ? tr('先在标题里选一个工作区')
+    : branchLoading || !branch ? gitAction : `${branch} · ${gitAction}`
 
   return (
     <div className="flex min-w-0 items-center text-sm text-muted-foreground">
@@ -151,28 +158,26 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
           if (disabled) return
           toggleSideTabOf(panelKey, 'git')
         }}
-        title={disabled ? tr('先在标题里选一个工作区') : tr('打开源代码管理（Git）面板')}
-        className={
-          disabled
-            ? 'flex h-6 min-w-0 cursor-not-allowed items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left opacity-50'
-            : 'flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground'
-        }
+        title={gitTitle}
+        aria-label={gitTitle}
+        className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors @sm/status:pl-3 enabled:hover:bg-foreground/5 enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
       >
         <GitBranch className="size-3.5 shrink-0" />
-        <span className="inline-flex min-w-0 items-center">
+        <span className="hidden min-w-0 items-center @sm/status:inline-flex">
           {branchLoading ? (
             <Skeleton className="h-4 w-24 rounded-md" />
           ) : (
             <span className="max-w-40 truncate">{label}</span>
           )}
-          {/* 等分支名读回来再挂徽章：切工作区时骨架旁边先冒出个旧数字很别扭。
-              用行内相对位移抬到右上角，而不是 absolute 压在文字上 —— 数字再长也不会挡住分支名。 */}
-          {!branchLoading && gitBadge ? (
-            <span className="relative -top-1.5 ml-1 min-w-4 shrink-0 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
-              {gitBadge}
-            </span>
-          ) : null}
         </span>
+        {/* 等分支名读回来再挂徽章：切工作区时骨架旁边先冒出个旧数字很别扭。
+            挂在文字 span 外，窄条藏起分支名时改动数仍然显示；
+            用行内相对位移抬到右上角，而不是 absolute 压在文字上 —— 数字再长也不会挡住分支名。 */}
+        {!branchLoading && gitBadge ? (
+          <span className="relative -top-1.5 min-w-4 shrink-0 rounded-full bg-primary px-1 text-center text-[0.625rem] font-medium leading-4 text-primary-foreground tabular-nums">
+            {gitBadge}
+          </span>
+        ) : null}
       </button>
     </div>
   )
@@ -199,19 +204,19 @@ function WorkspaceLocationPill({ app, panelKey }: { app: AgentApp; panelKey: str
   const Icon = remote ? Cloud : Folder
   // 远端尽量报主机名（「远程 · termux」比一个泛泛的「远程」有用）；主机已删就退回「远程」
   const label = remote ? (hostName ?? tr('远程')) : tr('本地')
-  const title = `${label} · ${workspace.path}\n${tr('打开文件面板')}`
   return (
     <div className="flex min-w-0 items-center text-sm text-muted-foreground">
-      <button
-        type="button"
-        onClick={() => toggleSideTabOf(panelKey, 'files')}
-        title={title}
-        aria-label={title}
-        className="flex h-6 min-w-0 items-center gap-1.5 rounded-md pl-3 pr-1.5 text-left transition-colors hover:bg-foreground/5 hover:text-foreground"
-      >
-        <Icon className="size-3.5 shrink-0" />
-        <span className="max-w-40 truncate">{label}</span>
-      </button>
+      <IconTip label={workspace.name}>
+        <button
+          type="button"
+          onClick={() => toggleSideTabOf(panelKey, 'files')}
+          aria-label={`${label} · ${tr('打开文件面板')}`}
+          className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors @sm/status:pl-3 hover:bg-foreground/5 hover:text-foreground"
+        >
+          <Icon className="size-3.5 shrink-0" />
+          <span className="hidden max-w-40 truncate @sm/status:block">{label}</span>
+        </button>
+      </IconTip>
     </div>
   )
 }
@@ -255,7 +260,8 @@ export function ComposerStatusBar({
   // 空会话：无会话 → 权限 pill 与上下文圆环都不渲染）整条只剩左侧 24px，横条会矮一截、
   // 和卡片底部对不上。统一锁到「显示时」的高度。
   return (
-    <div className="flex h-8 w-full min-w-0 items-center gap-2">
+    // 横条自身不足 24rem（384px，手机级别）时，左侧仅保留图标与改动数徽章，给右侧实时速度和控件留空间。
+    <div className="@container/status flex h-8 w-full min-w-0 items-center gap-2">
       <WorkspaceLocationPill app={app} panelKey={panelKey} />
       <BranchPill app={app} panelKey={panelKey} />
       {/* 与输入相关的控件留在卡片里；这两颗是「当前状态 / 全轮生效」的设置，归到横条 */}

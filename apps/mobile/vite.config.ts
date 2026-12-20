@@ -112,9 +112,9 @@ export default defineConfig(({ mode }) => {
    * （`src/app/mobile-dialog.tsx` / `src/app/mobile-alert-dialog.tsx`，抽屉布局共用
    * `src/app/mobile-sheet.tsx`）。
    *
-   * 手机版能弹到的弹窗全在共享包里（新建会话 / 插件 / 工作区设置 / 导入导出 / 命令式确认 …），
-   * 在那些组件里逐个加「手机走抽屉」的分支会同时改到 web / desktop。这里只在手机壳
-   * 的构建期换掉入口：导出名与 Radix 版一一对应，共享组件一行不改。
+   * 手机版能弹到的弹窗全在手机专属副本 `src/ui/` 里（新建会话 / 插件 / 工作区设置 /
+   * 导入导出 / 命令式确认 …），在那些组件里逐个加「手机走抽屉」的分支会污染副本。
+   * 这里只在手机壳的构建期换掉入口：导出名与 Radix 版一一对应，副本组件一行不改。
    *
    * 两个入口都要换：只换 Dialog 时，`useConfirm()` 弹出的确认框（「重试这条消息」这类）
    * 仍是居中卡片，与其它弹窗形态对不上（用户报过）。
@@ -125,10 +125,10 @@ export default defineConfig(({ mode }) => {
    * `@fizz/ui` 本体那条键排在 `...uiAliases` 之后，所以重新插入的
    * `@fizz/ui/dialog` 仍然先被匹配到。
    *
-   * `packages/ui` 内部的 `CommandDialog` 走相对路径 `./dialog`，不经过别名，
+   * 手机副本 `src/ui/command.tsx` 里的 `CommandDialog` 走相对路径 `./dialog`，不经过别名，
    * 命令面板仍是居中弹窗。
    */
-  const uiAliases = moduleAliases('../../packages/ui/src', '@fizz/ui')
+  const uiAliases = moduleAliases('src/ui', '@fizz/ui')
   delete uiAliases['@fizz/ui/dialog']
   uiAliases['@fizz/ui/dialog'] = resolve(import.meta.dirname, 'src/app/mobile-dialog.tsx')
   delete uiAliases['@fizz/ui/alert-dialog']
@@ -175,10 +175,10 @@ export default defineConfig(({ mode }) => {
         // 拼成 `src/index.ts/shell/…`（tsc 有通配 paths 能过，只有打包时炸）。
         '@fizz/agent-kit/shell': resolve(import.meta.dirname, '../../packages/agent-kit/src/shell'),
         '@fizz/agent-kit': resolve(import.meta.dirname, '../../packages/agent-kit/src/index.ts'),
-        // 无业务原语（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）；
+        // 手机专属 UI 副本（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）；
         // `@fizz/ui/dialog` 已被上面的 uiAliases 换成手机抽屉版
         ...uiAliases,
-        '@fizz/ui': resolve(import.meta.dirname, '../../packages/ui/src/index.ts'),
+        '@fizz/ui': resolve(import.meta.dirname, 'src/ui/index.ts'),
         // 客户端能力层（API + 宿主契约 + 浏览器兜底）
         ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),
         '@fizz/agent-client': resolve(import.meta.dirname, '../../packages/agent-client/src/index.ts'),

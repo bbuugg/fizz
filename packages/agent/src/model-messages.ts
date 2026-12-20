@@ -1,8 +1,9 @@
 /**
  * 历史消息 -> 模型消息的转换。
  *
- * **独立成文件的原因**：本文件对 `ai` / contracts 只有 type-only import，可直接做纯函数
- * 测试；prompt.ts 对 `@fizz/tools` 有运行时 import，整文件不可独立加载。附件转换由同目录
+ * **独立成文件的原因**：本文件对 `ai` 只有 type-only import，运行时只引 contracts 的纯函数
+ * （quote-pointer / browser 契约）与 step-context，可直接做纯函数测试；prompt.ts 对
+ * `@fizz/tools` 有运行时 import，整文件不可独立加载。附件转换由同目录
  * `model-messages.attachments.test.ts` 与容器运行时的 `attachments.test.ts` 共同覆盖。
  *
  * 工具过程必须用**原生 tool-call / tool-result 结构**，不能压成
@@ -14,8 +15,9 @@
  * 按「一批 tool-call 及其全部结果」切成若干段：每段 = assistant（文本 + tool-call）
  * + tool（结果），与模型 API 要求的消息顺序一致。
  */
-import type { FilePart, ImagePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
+import type { FilePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
+import { isToolContentOutput } from '@fizz/contracts'
 import { STEP_CONTEXT_MARKER } from './step-context'
 
 /**
@@ -132,12 +134,59 @@ const MAX_STRUCTURED_OUTPUT_CHARS = 8000
 /**
  * 工具结果 -> 模型消息的输出结构（字符串走 text，其余序列化成 json；失败走 error-text）。
  *
+ * 带图片等媒体的富结果（`ToolContentOutput`，如 Playwright MCP 截图）还原成模型原生的
+ * content 输出（text + file）；模型不接受图片输入时把媒体块换成一行说明，别让换模型后的
+ * 老会话因为历史工具图片直接请求失败。
+ *
  * 这里**不做落盘**：output-log（全文落盘 + 行号续读）只用于 run_command /
  * web_fetch（见 @fizz/tools 的 output-log.ts），其余工具的超长输出要么靠自己的参数
  * 分页（read / grep），要么在这里按字符上限截断 —— 结构化结果至少
  * 要有上限，否则一个返回大数组的工具能把整轮上下文顶爆。
  */
-function toToolOutput(output: unknown, isError?: boolean): ToolResultOutput {
+function toToolOutput(output: unknown, isError?: boolean, allowImages = true): ToolResultOutput {
+  if (isToolContentOutput(output)) {
+    const value: Array<
+      | { type: 'text'; text: string }
+      | { type: 'file'; data: { type: 'data'; data: string }; mediaType: string }
+    > = []
+    let omitted = 0
+    for (const part of output.content) {
+      if (part.type === 'text') {
+        if (part.text) value.push({ type: 'text', text: part.text })
+      } else if (!isError && allowImages) {
+        value.push({
+          type: 'file',
+          data: { type: 'data', data: part.data },
+          mediaType: part.mimeType
+        })
+      } else {
+        omitted++
+      }
+    }
+    if (omitted > 0) {
+      value.push({
+        type: 'text',
+        text: isError
+          ? `(${omitted} media output(s) omitted from failed tool result.)`
+          : `(${omitted} image(s) omitted because image input is disabled for the current model.)`
+      })
+    }
+    if (isError) {
+      return {
+        type: 'error-text',
+        value: value
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join('\n')
+      }
+    }
+    if (value.some((part) => part.type === 'file')) {
+      return { type: 'content', value }
+    }
+    return {
+      type: 'text',
+      value: value.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
+    }
+  }
   let value: string
   if (typeof output === 'string') {
     value = output
@@ -285,8 +334,8 @@ export async function planAttachments(
  */
 export function attachmentsToParts(
   planned: PlannedAttachment[]
-): { parts: Array<ImagePart | FilePart | TextPart>; notes: string[] } {
-  const parts: Array<ImagePart | FilePart | TextPart> = []
+): { parts: Array<FilePart | TextPart>; notes: string[] } {
+  const parts: Array<FilePart | TextPart> = []
   const notes: string[] = []
   for (const { file, resolved } of planned) {
     if (resolved.kind === 'omit') {
@@ -298,16 +347,13 @@ export function attachmentsToParts(
       continue
     }
     if (resolved.kind === 'inline') {
-      parts.push(
-        file.mediaType.startsWith('image/')
-          ? ({ type: 'image', image: resolved.bytes, mediaType: file.mediaType } satisfies ImagePart)
-          : ({
-              type: 'file',
-              data: resolved.bytes,
-              mediaType: file.mediaType,
-              filename: file.name
-            } satisfies FilePart)
-      )
+      // 图片与文档走同一个 FilePart 形状：`mediaType` 区分类型，AI SDK 7 已弃用 image part。
+      parts.push({
+        type: 'file',
+        data: resolved.bytes,
+        mediaType: file.mediaType,
+        filename: file.name
+      } satisfies FilePart)
       continue
     }
   }
@@ -323,7 +369,7 @@ export async function attachmentParts(
     /** 插话已与现有历史同发：已内联过的附件不应再重复占请求体。 */
     omitCounted?: boolean
   }
-): Promise<{ parts: Array<ImagePart | FilePart | TextPart>; notes: string[] }> {
+): Promise<{ parts: Array<FilePart | TextPart>; notes: string[] }> {
   const planned = await planAttachments(files, opts)
   return attachmentsToParts(planned)
 }
@@ -436,7 +482,7 @@ export async function toModelMessageGroups(
         continue
       }
       // 有附件：content 升级为数组（AI SDK 的 UserContent 原生支持），附件在前文本在后
-      const content: Array<ImagePart | FilePart | TextPart> = [...parts]
+      const content: Array<FilePart | TextPart> = [...parts]
       if (text) content.push({ type: 'text', text })
       if (omittedNote) content.push({ type: 'text', text: omittedNote })
       for (const note of notes) content.push({ type: 'text', text: note })
@@ -500,7 +546,7 @@ export async function toModelMessageGroups(
             type: 'tool-result',
             toolCallId: part.toolCallId,
             toolName: part.toolName,
-            output: toToolOutput(part.output, part.isError)
+            output: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
           })
           // 这一批调用全部有结果了，收束成一段
           if (pending.size === 0) flush()
@@ -515,7 +561,7 @@ export async function toModelMessageGroups(
           type: 'tool-result',
           toolCallId: part.toolCallId,
           toolName: part.toolName,
-          output: toToolOutput(part.output, part.isError)
+          output: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
         })
         // 这一批调用全部有结果了，收束成一段
         if (pending.size === 0) flush()

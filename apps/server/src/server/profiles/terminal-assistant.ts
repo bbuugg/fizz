@@ -1,8 +1,5 @@
 /**
  * 终端助手 profile：绑定**发起本轮对话的那条可见 xterm**。
- *
- * 与项目管理助手是**两套身份**：这里刻意不出现任何项目管理内容 —— 那条会话绑定的是
- * 某一条终端，模型的任务是「看输出、跑命令」。项目能力在装配层就整组缺席。
  */
 import { rawToolsPlugin, type AgentAssembly } from '@fizz/agent'
 
@@ -38,7 +35,7 @@ export function buildTerminalAssistantInstructions(
     '- 执行命令后终端原始输出即为事实依据；失败时结合输出排查原因再尝试，不要盲目重试同一条命令；',
     '- 交互式 / 前台程序（htop、top、vim、nano、less、man、watch、python、node 等）会占住终端不返回提示符：执行这类命令后不要继续输入新命令，先用发送按键退出（多数用 "q"，卡住用 "C-c"，个别用 "exit" / "C-d"），确认回到 shell 提示符后再继续；',
     '- 长任务用 read_terminal_output 一次等一段（它自己会等，**不要连续快速调用**）；命令工具返回的输出可能只是增量，以实际返回内容为依据，不要假称看到未返回的输出；',
-    '- 不负责项目、模型、MCP、ACP 等全局配置管理，这类请求请用户去项目助手。',
+    '- 不负责项目、模型、MCP、ACP 等全局配置管理，这类请求请用户打开相应的设置页。',
     '- 用简洁的中文回复。'
   ].join('\n') + terminalHint
 }

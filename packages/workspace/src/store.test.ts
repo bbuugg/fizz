@@ -112,6 +112,16 @@ describe('插件 id 改名迁移', () => {
     await writeFile(join(dir, 'agent-core.json'), JSON.stringify(raw), 'utf8')
   }
 
+  it('旧回溯插件停用状态迁移到内置 MCP，外部读取必须另行授权', async () => {
+    await seedLegacy({ version: 5, globalPluginSettings: { disabled: ['conversation-history', 'rtk'] } })
+    store = await JsonStore.open(dir)
+    const domain = new AgentDomain(store)
+    expect(domain.getHistoryMcp()).toEqual({ builtin: false, acp: false })
+    expect(domain.getGlobalPluginSettings().disabled).toEqual(['rtk'])
+    domain.saveHistoryMcp({ builtin: true, acp: true })
+    expect(domain.getHistoryMcp()).toEqual({ builtin: true, acp: true })
+  })
+
   it('设置项取值、密钥、项目与全局的启停状态都搬到新 id', async () => {
     await seedLegacy({
       version: 4,

@@ -25,6 +25,7 @@
     "@ai-sdk/openai-compatible": "3.0.80",
     "@fizz/contracts": "*",
     "@fizz/i18n": "*",
+    "@fizz/mcp": "*",
     "@fizz/plugin": "*",
     "@fizz/skills": "*",
     "@fizz/tools": "*",

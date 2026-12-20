@@ -3,7 +3,7 @@
  * 语言标签/切换、行号与自动换行开关、格式化、复制、下载、只读徽标。
  *
  * 工具栏里的语言下拉是 shadcn `Select`（`shared/ui/select`），其余开关是原生 `button`
- * —— 工具栏只有 24px 高，`Button` 那套尺寸用不上。`SelectTrigger` 自带一组挂在
+ * —— 工具栏按钮统一为 28px。`SelectTrigger` 自带一组挂在
  * `[data-size=…]` 上的高度类（`px-3 py-2` / `shadow-xs` 同理），**属性选择器的特异度高于
  * 单个类**，所以那串覆盖必须带 `!`（同 `composer.tsx` 的 `CHAT_PILL`）。
  *
@@ -23,6 +23,7 @@
  * 一句 `加载中…`（这条文案在 `i18n` 里有英文对照，别写死）。
  */
 import Editor from '@monaco-editor/react'
+import './monaco-editor.css'
 import { Braces, Check, Code, Copy, Download, Hash, Lock, WrapText } from 'lucide-react'
 import {
   type ComponentProps,
@@ -80,7 +81,7 @@ configureMonacoLoader()
  * monaco 对 worker 创建失败有降级（语言服务退回主线程），不至于白屏。
  */
 let shimInstalled = false
-function installCspSafeWorkerShim(): void {
+export function installCspSafeWorkerShim(): void {
   if (shimInstalled) return
   shimInstalled = true
   if (window.location.protocol !== 'chrome-extension:') return
@@ -112,15 +113,15 @@ function installCspSafeWorkerShim(): void {
 }
 
 /** `beforeMount` 拿到的就是 monaco 命名空间 */
-type Monaco = Parameters<NonNullable<ComponentProps<typeof Editor>['beforeMount']>>[0]
+export type Monaco = Parameters<NonNullable<ComponentProps<typeof Editor>['beforeMount']>>[0]
 
-const MONO_FALLBACK = "'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace"
+export const MONO_FALLBACK = "'Fira Code', 'Consolas', 'Monaco', 'Courier New', monospace"
 
 /**
  * 等宽字体跟随主题：`--fizz-font-mono` 是主题 / 自定义字体的一部分，而 Monaco 的
  * `fontFamily` 是像素级选项、不吃 `font-mono` 工具类 —— 必须手动同步一次。
  */
-function themeMonoFamily(el: Element | null): string {
+export function themeMonoFamily(el: Element | null): string {
   if (!el) return MONO_FALLBACK
   const value = getComputedStyle(el).getPropertyValue('--fizz-font-mono').trim()
   return value || MONO_FALLBACK
@@ -132,7 +133,7 @@ function themeMonoFamily(el: Element | null): string {
  * 颜色读的是 `--syntax-*`（`readSyntaxColors`），与 Shiki 代码块同一份 —— 切主题后
  * 编辑器和聊天里的代码不会变成两种配色。
  */
-function defineFizzThemes(monaco: Monaco): void {
+export function defineFizzThemes(monaco: Monaco): void {
   const light = readSyntaxColors('light')
   const dark = readSyntaxColors('dark')
   monaco.editor.defineTheme(
@@ -211,7 +212,7 @@ type EditorInstance = {
 } | null
 
 /** 亮/暗跟随 <html> 的 dark 类（与 applyThemeClass 一致），MutationObserver 实时切主题 */
-function useIsDarkTheme(): boolean {
+export function useIsDarkTheme(): boolean {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'))
   useEffect(() => {
     const el = document.documentElement
@@ -557,23 +558,23 @@ const MonacoEditor = ({
 
   /** 工具栏小按钮统一样式（原生 button，替代旧版 Button） */
   const toolBtn =
-    'inline-flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+    'inline-flex size-7! shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
+    <div className="fizz-monaco flex h-full flex-col bg-background">
       {/* showHeader=false 时整条收起（只留编辑区），用 hidden 而非不渲染 ——
           工具栏里有依赖 mounted 的按钮，卸载重建会多一次挂载开销 */}
       <div
         className={cn(
-          'flex shrink-0 items-center justify-between gap-2 px-2 py-1',
+          'flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto px-2 no-scrollbar',
           !showHeader && 'hidden'
         )}
       >
         {/* Left side */}
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           {showLanguageSelector ? (
             /*
-              语言下拉：工具栏只有 24px 高，而 `SelectTrigger` 自带
+              语言下拉与旁边的 28px 按钮等高，`SelectTrigger` 自带
               `data-[size=default]:h-9`（属性选择器特异度高于单个类）、`px-3 py-2`、
               `text-sm`、`shadow-xs`、`dark:bg-input/30` —— 不加 `!` 一个都压不掉，
               表现就是「语言框比旁边的图标钮高出一截、还带一圈边框」。
@@ -587,7 +588,7 @@ const MonacoEditor = ({
               <SelectTrigger
                 title="语言"
                 aria-label="语言"
-                className="h-6! min-w-24 gap-1 border-none! bg-transparent px-1.5! py-0! text-xs! font-medium text-foreground shadow-none! outline-none hover:bg-foreground/5 dark:bg-transparent dark:hover:bg-foreground/5 [&_svg]:size-3.5!"
+                className="h-7! min-w-24 gap-1 border-none! bg-transparent px-1.5! py-0! text-xs! font-medium text-foreground shadow-none! outline-none hover:bg-foreground/5 dark:bg-transparent dark:hover:bg-foreground/5 [&_svg]:size-4!"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -617,7 +618,7 @@ const MonacoEditor = ({
               className={cn(toolBtn, !showLineNumbers && 'opacity-40')}
               onClick={toggleLineNumbers}
             >
-              <Hash className="size-3" />
+              <Hash className="size-4" />
             </button>
           )}
           {showWordWrapToggle && (
@@ -628,18 +629,18 @@ const MonacoEditor = ({
               className={cn(toolBtn, wordWrap === 'off' && 'opacity-40')}
               onClick={toggleWordWrap}
             >
-              <WrapText className="size-3" />
+              <WrapText className="size-4" />
             </button>
           )}
         </div>
 
         {/* Right side */}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {actions}
 
           {!readOnly && mounted && (
             <button type="button" title="格式化" aria-label="格式化" className={toolBtn} onClick={handleFormat}>
-              <Code className="size-3" />
+              <Code className="size-4" />
             </button>
           )}
 
@@ -652,7 +653,7 @@ const MonacoEditor = ({
               className={toolBtn}
               onClick={handleCopy}
             >
-              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             </button>
           )}
           {showDownloadButton && (
@@ -664,7 +665,7 @@ const MonacoEditor = ({
               className={toolBtn}
               onClick={onDownload}
             >
-              <Download className="size-3" />
+              <Download className="size-4" />
             </button>
           )}
 
@@ -677,7 +678,6 @@ const MonacoEditor = ({
         </div>
       </div>
 
-      {/* Editor Area */}
       <div ref={containerRef} className="min-h-0 flex-1">
         <Editor
           height="100%"

@@ -34,7 +34,6 @@ import {
   filterToolSet,
   MIN_CONTEXT_WINDOW,
   CONTAINER_AGENT_TOOL_KEYS,
-  conversationHistoryPlugin,
   todowritePlugin,
   toolIntentPlugin,
   timeAwarenessPlugin
@@ -45,7 +44,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 5
+const PROTOCOL_VERSION = 6
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -197,7 +196,6 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     plugins: [
       { plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) },
       // 容器里没有插件加载器：这些内置插件用同一份源码内联（见 runtime/entry.ts）
-      { plugin: conversationHistoryPlugin },
       { plugin: todowritePlugin },
       // 工具意图：跟随宿主设置（`/runs` 的 toolIntent；缺省开，与旧宿主行为一致）
       ...(body.toolIntent === false ? [] : [{ plugin: toolIntentPlugin }]),
@@ -333,6 +331,7 @@ async function handleRuns(req, res) {
     // 容器里的会话恒定绑定 `/workspace`（global 作用域没有意义：容器本来就是一个工作区）
     scope: { kind: 'workspace', workspace: { id: runId, name: ENV_ID, path: WORKSPACE } },
     history: Array.isArray(body.history) ? body.history : [],
+    historyMcp: body.historyMcp === true,
     evidenceHistory: Array.isArray(body.evidenceHistory) ? body.evidenceHistory : undefined,
     model,
     // 装配完全由 `assemble` 决定（提示词由宿主给全）；skills / projectDoc 不再参与装配

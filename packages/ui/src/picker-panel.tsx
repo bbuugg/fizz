@@ -40,14 +40,22 @@
  */
 import * as React from 'react'
 import { CheckIcon } from 'lucide-react'
+import { useCommandState } from 'cmdk'
 import { cn } from 'cn'
 
 import { Command, CommandItem } from './command'
 import { useHeightTransition } from './height-transition'
-import { useGlassPanel } from './liquid-glass'
 import { PopoverContent } from './popover'
 import { SearchField } from './search-field'
+import { SlidingHighlight } from './sliding-highlight'
 import { closeActiveTooltip } from './tooltip'
+import { VirtualList, type VirtualListProps } from './virtual-list'
+
+/** cmdk 的高亮是逻辑焦点而非 DOM focus：一起保留高亮及相邻选项，键盘可持续越过窗口边界。 */
+function VirtualPickerList<T>(props: Omit<VirtualListProps<T>, 'activeKey'>) {
+  const activeKey = useCommandState(state => state.value)
+  return <VirtualList {...props} activeKey={activeKey} />
+}
 
 /**
  * 面板外壳：`PopoverContent` + 内部的 `Command` 根 + 顶部 / 底部固定槽。
@@ -95,11 +103,16 @@ function PickerPanel({
 }) {
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const attachPanel = useHeightTransition(panelRef)
-  // 玻璃外壳（底 / 描边 / 景深 + 跟随指针的边缘流光）与指针追踪统一由 Hook 给，
-  // 调用方的同名处理器会在写光圈位置之后接着执行
-  const glass = useGlassPanel(props)
   const command = (
-    <Command shouldFilter={false} className="h-auto min-h-0 flex-1 gap-0 bg-transparent">
+    <Command
+      shouldFilter={false}
+      className={cn(
+        'h-auto min-h-0 flex-1 gap-0 bg-transparent',
+        // 没有 header 时给顶部留出与底部（PickerList 的 pb-2）对称的 8px；
+        // 含搜索框时搜索框自带 p-2（可能被外层容器包着），不再叠加。
+        !header && 'pt-2 has-[[data-slot=search-field]]:pt-0'
+      )}
+    >
       {children}
     </Command>
   )
@@ -107,20 +120,16 @@ function PickerPanel({
   return (
     <PopoverContent
       {...props}
-      {...glass.handlers}
       ref={attachPanel}
       // 面板里第一颗就是搜索框（自己 `autoFocus`）；别让浮层再抢一次焦点。
       // Base UI 把 Radix 的 `onOpenAutoFocus` 换成了 `initialFocus`，`false` = 不动焦点。
       initialFocus={false}
       className={cn(
-        // 与弹窗 / 命令面板同一套液态玻璃外壳（见 `liquid-glass.tsx`）。
-        // `ring-0` 顶掉 `PopoverContent` 自带的淡 ring —— 勾边只留玻璃那一圈，不要两层。
-        'flex max-h-[min(26rem,calc(var(--available-height,calc(100dvh_-_3rem))_-_var(--overlay-top,0px)))] w-72 flex-col gap-0 overflow-hidden rounded-xl p-0 ring-0',
-        glass.className,
+        // 液态玻璃外壳（底 / 描边 / 景深 + 边缘流光）由通用 `PopoverContent` 统一给。
+        'flex max-h-[min(26rem,calc(var(--available-height,calc(100dvh_-_3rem))_-_var(--overlay-top,0px)))] w-72 flex-col gap-0 overflow-hidden rounded-xl p-0',
         className
       )}
     >
-      {glass.edge}
       {header}
       {wrapCommand ? wrapCommand(command) : command}
       {footer}
@@ -156,15 +165,24 @@ function PickerSearch({
   )
 }
 
-/** 中间的滚动区：**整块面板只有这里滚**，两侧留 8px 让行与搜索框左缘对齐 */
+/**
+ * 中间的滚动区：**整块面板只有这里滚**，两侧留 8px 让行与搜索框左缘对齐。
+ *
+ * 行的高亮底色不画在行上（见 `SlidingHighlight`）：这里放一整块绝对定位的高亮层，
+ * 换行时从上一行滑过去。`relative` 是它的坐标系（容器即滚动容器，坐标取内容区坐标，
+ * 列表滚动时高亮跟着行一起滚）。
+ */
 function PickerList({
   className,
   onScroll,
+  children,
   ...props
 }: React.ComponentProps<'div'>) {
+  const listRef = React.useRef<HTMLDivElement | null>(null)
   return (
     <div
       {...props}
+      ref={listRef}
       /*
        * 行上的气泡是**跟着行**定位的：快速滚轮把行带出可视区后，气泡会追到面板外
        * （甚至压在底部状态栏上），再被判定为文档溢出而撑出页面滚动条 —— 宽度一变就抖。
@@ -175,10 +193,13 @@ function PickerList({
         onScroll?.(event)
       }}
       className={cn(
-        'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-2',
+        'relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-2 no-scrollbar',
         className
       )}
-    />
+    >
+      <SlidingHighlight containerRef={listRef} />
+      {children}
+    </div>
   )
 }
 
@@ -256,7 +277,9 @@ function PickerItem({
   active?: boolean
   /**
    * 行尾动作（如删除按钮）。占一格固定宽度，**不随 hover 改变布局** ——
-   * 显隐由调用方控制（`group-hover:opacity-100` 即可，行本身带 `group`）。
+   * 显隐由调用方控制，用 `group-data-[selected=true]:opacity-100`（行本身带 `group`）。
+   * 别用 `group-hover:`：列表在静止的指针下滚动时，CSS `:hover` 已经换到新行，
+   * cmdk 的 `data-selected`（滑动高亮跟着它）还留在旧行，两者错位会露出一截孤零零的底色。
    */
   action?: React.ReactNode
   /**
@@ -270,7 +293,11 @@ function PickerItem({
    * 排在勾右侧，文本让出宽度，勾照常可见。
    */
   floatingAction?: React.ReactNode
-  /** 行尾勾选左侧的悬停动作；带渐变遮罩，并为名称滚动让出空间。 */
+  /**
+   * 行尾勾选左侧的悬停动作；带渐变遮罩，并为名称滚动让出空间。
+   * 显隐跟 `data-selected`（高亮行）走，不用 `group-hover`：滚动后 CSS `:hover` 会落在
+   * 没有高亮的行上，那截渐隐底会单独露出来。
+   */
   hoverAction?: React.ReactNode
   /**
    * 那枚勾**没选中时也占一格**（默认 true）：切换选中项时行宽不跳，适合名称长度差异大的
@@ -297,8 +324,10 @@ function PickerItem({
           // 桌面：浮层绝对定位压在行最右侧（含 16px 渐隐过渡），文本让出 `pe-9` 把尾巴停在
           // 浮层左缘，跑马灯滑出来的内容不会被渐隐底压住。
           // 触屏浮层回到常规流（见下），文本宽度由 flex 自己让，不额外补 padding。
-          floatingAction && 'transition-[padding] group-hover:pe-9',
-          hoverAction && 'transition-[padding] group-hover:pe-14'
+          // 显隐 / 让位一律跟 `data-selected`（高亮层同一真源），不用 `:hover` —— 滚动后
+          // 指针停在别的行上时 CSS `:hover` 与高亮行会错位（见上面 `action` 的说明）。
+          floatingAction && 'transition-[padding] group-data-[selected=true]:pe-9',
+          hoverAction && 'transition-[padding] group-data-[selected=true]:pe-14'
         )}
       >
         {children}
@@ -311,7 +340,7 @@ function PickerItem({
         <span
           className={cn(
             'pointer-events-none absolute inset-y-0 right-7 flex items-center rounded-r-lg bg-gradient-to-l from-popover from-70% to-transparent pl-4 pr-1.5 opacity-0 transition-opacity',
-            'group-hover:from-primary-subtle group-data-[selected=true]:from-primary-subtle group-hover:pointer-events-auto group-hover:opacity-100',
+            'group-data-[selected=true]:from-primary-subtle group-data-[selected=true]:pointer-events-auto group-data-[selected=true]:opacity-100',
             '[@media(hover:none)]:static [@media(hover:none)]:bg-none [@media(hover:none)]:pl-0 [@media(hover:none)]:pr-0 [@media(hover:none)]:opacity-100',
           )}
         >
@@ -332,12 +361,12 @@ function PickerItem({
             // 半径与行一致，两段圆弧正好重合（与 `HostsSidebar` 行尾浮层同一处理）
             'rounded-r-lg',
             // 底色必须与行**当下**的底色一致，否则会跳出一块色差：
-            // 行的选中 / hover 底色由 cmdk 的 `data-[selected]` 给（`primary-subtle`），
+            // 选中 / hover 的底色是列表里那块滑动高亮层给的（`SlidingHighlight`，`primary-subtle`），
             // 触屏没有 hover、未选中的行露的是面板底色（`popover`）
             'bg-gradient-to-l from-popover from-70% to-transparent',
-            'group-hover:from-primary-subtle group-data-[selected=true]:from-primary-subtle',
+            'group-data-[selected=true]:from-primary-subtle',
             'opacity-0 transition-opacity',
-            'group-hover:pointer-events-auto group-hover:opacity-100',
+            'group-data-[selected=true]:pointer-events-auto group-data-[selected=true]:opacity-100',
             // 触屏：按钮常显，再压在行上就会盖住勾（勾是选中态唯一的提示）——
             // 回到**常规流**排在勾右侧，文本由 flex 自己让出宽度；绝对定位那套渐隐底随之下岗
             '[@media(hover:none)]:static [@media(hover:none)]:bg-none',
@@ -425,6 +454,7 @@ export {
   PickerPanel,
   PickerSearch,
   PickerList,
+  VirtualPickerList,
   PickerLabel,
   PickerNote,
   PickerItem,

@@ -29,7 +29,7 @@
  *
  * 强调色属于主题本身（每套配色各带一个招牌色），这里没有也不需要单独的强调色入口。
  */
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -57,6 +57,7 @@ import { DataTransferDialog, type TransferMode } from '@fizz/agent-kit/features/
 import { openTriggersTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { getAgentHost } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { ShellChrome } from './WorkspaceLayout'
 
 export function SidebarMenu({
   app,
@@ -71,6 +72,7 @@ export function SidebarMenu({
   className?: string
 }) {
   const tr = useT()
+  const { statusMenuView } = useContext(ShellChrome)
   /** 导入 / 导出对话框的模式（null = 关闭）。对话框就挂在下面，不往上提到 app-shell */
   const [transfer, setTransfer] = useState<TransferMode>(null)
 
@@ -99,6 +101,8 @@ export function SidebarMenu({
             <CalendarClock className="size-4" />
             {tr('定时任务')}
           </DropdownMenuItem>
+          {/* 宿主注入的额外菜单项（桌面：「视图」子菜单：缩放 / 全屏 / 窗口置顶） */}
+          {statusMenuView}
           {/*
             导入 / 导出：两类数据（主机 / 脚本）打包带走或导回。
             子菜单而不是两个平级项 —— 它们是同一件事的两个方向。
@@ -123,7 +127,7 @@ export function SidebarMenu({
           {getAgentHost().canDisconnect && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={app.disconnect} className="text-muted-foreground">
+              <DropdownMenuItem onSelect={app.logout} className="text-muted-foreground">
                 <LogOut className="size-4" />
                 {tr('断开连接')}
               </DropdownMenuItem>

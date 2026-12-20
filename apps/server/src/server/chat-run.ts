@@ -44,6 +44,12 @@ export interface ChatRun {
    */
   commandStops: Map<string, () => void>
   /**
+   * 单条命令 / 子智能体转后台控制表（toolCallId → detach()）。
+   * `POST /api/chat/command/detach` 命中它：本地工作区且非 confirm 档时把仍在跑的命令
+   * 或派活移交给后台任务登记表，返回任务 id。收尾清空。
+   */
+  commandDetaches: Map<string, () => Promise<{ id: string } | null>>
+  /**
    * 这一轮的**活权限档**（内置 Agent 三档：full / confirm / readonly）。
    *
    * 工具集一轮建一次，静态档会把权限快照死在整轮里；`runAgent` 拿的是
@@ -223,6 +229,7 @@ export function createRun(input: {
     controller: new AbortController(),
     steerInbox: [],
     commandStops: new Map(),
+    commandDetaches: new Map(),
     permissionMode: input.permissionMode ?? 'confirm',
     ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
     ...(input.contextWindowMax !== undefined ? { contextWindowMax: input.contextWindowMax } : {}),

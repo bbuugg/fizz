@@ -20,8 +20,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { History, Loader2, Trash2, Upload, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Check, Hand, History, Loader2, Lock, Trash2, Unplug, Upload, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
@@ -31,6 +31,9 @@ import { createZmodemController, type ZmodemController, type ZmodemState } from 
 import { attachTerminalKeyHandler } from './terminal-key-handler'
 import {
   openExternal,
+  openConversationTerminal,
+  type PersistentOptions,
+  type TerminalControl,
   openSshTerminal,
   openTerminal as openServerTerminal,
   type TerminalOpenOptions,
@@ -81,11 +84,17 @@ import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-ap
 import { runUpload } from '@fizz/agent-kit/shared/lib/file-transfer/engine'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useTerminalActions, type TerminalAction } from '@fizz/agent-kit/features/terminal/terminal-actions'
-import { TerminalFab } from '@fizz/agent-kit/features/terminal/TerminalFab'
+import { TerminalFloatBar } from '@fizz/agent-kit/features/terminal/TerminalFloatBar'
 import {
+  useRegisterPanelActions,
+  type PanelActionItem
+} from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
+import {
+  getTerminalStatus,
   registerTerminal,
   setActiveTerminal,
   setTerminalPhase,
+  subscribeTerminalStatus,
   unregisterTerminal
 } from '@fizz/agent-kit/shared/lib/terminal/terminal-registry'
 import { stripAnsi } from '@fizz/agent-kit/shared/lib/terminal/display'
@@ -242,6 +251,7 @@ export function TerminalPanel({
   /** 终端从哪来：不传 = 服务端 PTY；容器工作台传容器 bridge 的适配层 */
   openTerminal,
   onReady,
+  onOutput,
   /** 当前这个标签是否正被看着（不是就不抢焦点；收起 / 切走的标签仍常挂载） */
   visible = true,
   /** 当前选的 shell id（null = 跟随平台默认）；受控：变化即拆旧会话、按新 shell 重建一条 */
@@ -299,6 +309,8 @@ export function TerminalPanel({
    * 「会一起结束这条终端」。容器工作台那份调用不传 → 不登记、行为不变。
    */
   tabKey,
+  persistent,
+  onHostAttached,
   /**
    * 容器型项目的终端：目标**工作区 id**（服务端据此 `docker exec` 进那个项目的容器）。
    * 不传 = 宿主本机终端，**逐字不变**。SSH 分支不适用。
@@ -315,6 +327,7 @@ export function TerminalPanel({
   openTerminal?: (options: TerminalOpenOptions) => TerminalProcess
   /** 终端进程就绪（快捷功能要往里写命令：没开就先开，开了直接复用） */
   onReady?: (process: TerminalProcess) => void
+  onOutput?: (tail: string) => void
   visible?: boolean
   shellId?: string | null
   workspaceId?: string | null
@@ -325,12 +338,27 @@ export function TerminalPanel({
   scriptInput?: string | null
   zmodemEnabled?: boolean
   tabKey?: string
+  persistent?: Pick<PersistentOptions, 'terminalId' | 'conversationId' | 'workspaceId' | 'resume' | 'localHostId' | 'agentId' | 'prompt'>
+  onHostAttached?: () => void
   containerWorkspaceId?: string
   containerShell?: string
 }) {
   const [error, setError] = useState<string | null>(null)
   /** 会话序号：终端退出后「重新打开」时 +1，让下面的 effect 拆掉旧的 term/PTY 重建一条 */
   const [sessionSeq, setSessionSeq] = useState(0)
+  const [control, setControl] = useState<TerminalControl | null>(null)
+  const hostedHost = !!(persistent && tabKey && (sshHostId || persistent.localHostId))
+  /** 保活终端短 id：与悬浮条进度区共用，只进 tooltip / 菜单提示 */
+  const hostedTerminalId = hostedHost ? (persistent?.terminalId.slice(-6) ?? null) : null
+  /**
+   * 当前标签的终端连接阶段（与标签条红 / 黄 / 绿点同一份 `terminal-registry` 状态）。
+   * 订阅它只为一件事：会话断开（`exited`）时把面板操作入口一起收掉。
+   */
+  const terminalPhase = useSyncExternalStore(
+    subscribeTerminalStatus,
+    () => (tabKey ? (getTerminalStatus(tabKey)?.phase ?? null) : null),
+    () => null
+  )
   /**
    * xterm 实例的**世代**：每次真的建出一个新 `Terminal` 就 +1（重建 = 换 shell / 重开会话 /
    * 换 SSH 主机…）。
@@ -506,6 +534,8 @@ export function TerminalPanel({
   /** 订阅的清理函数（输入 + 输出 + 退出，effect 内赋值，卸载 / 重建时调用） */
   let cleanupSubs: (() => void) | null = null
   /** onReady 的 ref：effect 只跑一次，回调要用最新值（否则闭包里是首帧的空函数） */
+  const outputRef = useRef(onOutput)
+  outputRef.current = onOutput
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
   /** 已退出的 ref：xterm 的按键处理器闭包里读（那个闭包只随会话重建一次） */
@@ -531,7 +561,7 @@ export function TerminalPanel({
   const sshCharset: SshCharset =
     sshHost && 'charset' in sshHost ? (sshHost.charset ?? 'utf-8') : 'utf-8'
   useEffect(() => {
-    if (!tabKey) return
+    if (!tabKey || hostedHost) return
     return registerTabCloseGuard(tabKey, {
       beforeClose: async () => {
         if (!processRef.current || exitedRef.current) return 'close'
@@ -554,7 +584,7 @@ export function TerminalPanel({
         return ok ? 'reload' : 'cancel'
       }
     })
-  }, [tabKey, confirm])
+  }, [tabKey, confirm, hostedHost])
 
   /**
    * 登记到渲染端终端登记表（见 `shared/lib/terminal/terminal-registry.ts`）：
@@ -587,8 +617,6 @@ export function TerminalPanel({
         return text.length > maxChars ? text.slice(text.length - maxChars) : text
       },
       write: (data: string) => processRef.current?.write(data),
-      // 焦点落回 xterm（脚本跑完后把光标还给用户）。读 ref 而不是闭包：term 换代不影响登记
-      focus: () => termRef.current?.focus(),
       isAlive: () => !!processRef.current && !exitedRef.current,
       // 输出活动：给 `run_in_terminal` 判「安静了多久」，见 outputActivityRef 的说明
       outputSeq: () => outputActivityRef.current.seq,
@@ -803,8 +831,8 @@ export function TerminalPanel({
   // 历史管理浮层 + 预测下拉框的定位（相对终端容器）
   const [historyOpen, setHistoryOpen] = useState(false)
   /**
-   * 外层挂进悬浮球的动作（终端标签里的 AI 助手开关）。
-   * 终端自己的「命令历史」也进同一个圆环 —— 见下面的 `fabActions`（terminal-actions.ts）。
+   * 外层挂进悬浮条的动作（终端标签里的 AI 助手开关）。
+   * 终端自己的「命令历史」也进同一条 —— 见下面的 `floatActions`（terminal-actions.ts）。
    */
   const externalActions = useTerminalActions()
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -836,6 +864,7 @@ export function TerminalPanel({
     const proc = processRef.current
     if (!proc) return
     proc.kill()
+    setControl(null)
     setConnectProgress(null)
     exitedRef.current = true
     // 标签条换红点：`kill()` 走的是「我们主动关」，不会回 `onExit`，这里不写就永远停在黄点
@@ -1211,11 +1240,12 @@ export function TerminalPanel({
   }, [refreshHistory])
 
   /**
-   * 悬浮球（`TerminalFab`）里的动作：外层挂进来的（终端标签里的 AI 助手）在前，
-   * 终端自己的「命令历史」在后 —— 只有项目终端 / SSH 主机终端 / 宿主本机终端才有历史
-   * 作用域，容器工作台与容器内终端不出现这一项。
+   * 终端动作（命令历史 + 外层挂进来的 AI 助理等）：主区域标签收进标签条右端的
+   * `panelActions` 菜单，没有标签 key 的终端（侧栏 / 容器工作台）才排进 `TerminalFloatBar`。
+   * 只有项目终端 / SSH 主机终端 / 宿主本机终端才有历史作用域，容器工作台与容器内终端
+   * 不出现「命令历史」这一项。
    */
-  const fabActions = useMemo<TerminalAction[]>(() => {
+  const floatActions = useMemo<TerminalAction[]>(() => {
     const list = [...externalActions]
     if (historyScope) {
       list.push({
@@ -1228,6 +1258,115 @@ export function TerminalPanel({
     }
     return list
   }, [externalActions, historyScope, toggleHistory, historyOpen])
+
+  /**
+   * 结束保活连接（SSH / 本机终端）：确认后由当前进程发 terminate，服务端把会话关掉、
+   * 所有设备一起断开。标签菜单 / 悬浮条上的「结束连接」都调它。
+   */
+  const endHostedTerminal = useCallback(async (): Promise<void> => {
+    const proc = processRef.current
+    if (!proc) return
+    const ok = await confirm({
+      title: persistent?.localHostId ? tr('结束本机终端？') : tr('结束 SSH 连接？'),
+      description: tr('所有设备都会断开。只想离开时，关闭标签即可。'),
+      confirmLabel: tr('结束连接'),
+      destructive: true
+    })
+    if (ok && processRef.current === proc) proc.terminate?.()
+  }, [confirm, persistent?.localHostId, tr])
+
+  /** 悬浮条「接管终端」入口：菜单与胶囊工具条共用同一个回调 */
+  const takeoverTerminal = useCallback((): void => {
+    processRef.current?.takeover?.()
+  }, [])
+
+  /**
+   * 主区域终端标签在标签条右端注册的面板操作菜单：状态（连接中 / 客户端数 / 只读 /
+   * 接管 / 结束连接）+ 动作（AI 终端助手 / 命令历史），与无标签 key 终端用的悬浮条
+   * （`TerminalFloatBar`）共用同一套数据和回调。侧栏 / 容器工作台的终端不登记。
+   */
+  const panelActions = useMemo<PanelActionItem[]>(() => {
+    // 连接已断开的会话（shell 退出 / 建连失败 / 取消连接）：标签右端不显示快捷入口
+    if (!tabKey || terminalPhase === 'exited') return []
+    const items: PanelActionItem[] = []
+    const showStatus =
+      !!control &&
+      (!!hostedTerminalId || control === 'reconnecting' || !control.writable || control.clients > 1)
+
+    if (showStatus && control) {
+      if (control === 'reconnecting') {
+        items.push({
+          id: 'terminal:status',
+          label: tr('正在重新连接终端…'),
+          icon: <Loader2 className="animate-spin" />,
+          disabled: true,
+          onSelect: () => undefined
+        })
+      } else {
+        const statusLabel = hostedTerminalId
+          ? tr('已连接 {count} 个客户端 · 终端 {id}', {
+              count: control.clients,
+              id: hostedTerminalId
+            })
+          : tr('已连接 {count} 个客户端', { count: control.clients })
+        items.push({
+          id: 'terminal:status',
+          label: statusLabel,
+          icon: <Users />,
+          disabled: true,
+          onSelect: () => undefined
+        })
+        if (!control.writable) {
+          items.push({
+            id: 'terminal:readonly',
+            label: tr('只读，其他设备正在控制终端'),
+            icon: <Lock />,
+            disabled: true,
+            onSelect: () => undefined
+          })
+          items.push({
+            id: 'terminal:takeover',
+            label: tr('接管终端'),
+            icon: <Hand />,
+            onSelect: takeoverTerminal
+          })
+        } else if (hostedTerminalId && hostedHost) {
+          items.push({
+            id: 'terminal:end',
+            label: tr('结束连接'),
+            icon: <Unplug />,
+            danger: true,
+            onSelect: () => void endHostedTerminal()
+          })
+        }
+      }
+    }
+
+    if (floatActions.length > 0) {
+      if (items.length > 0) items.push({ kind: 'separator', id: 'terminal:sep' })
+      for (const action of floatActions) {
+        items.push({
+          id: `terminal:${action.key}`,
+          label: action.label,
+          icon: action.icon,
+          trailing: action.active ? <Check /> : undefined,
+          onSelect: action.onClick
+        })
+      }
+    }
+    return items
+  }, [
+    control,
+    endHostedTerminal,
+    floatActions,
+    hostedHost,
+    hostedTerminalId,
+    tabKey,
+    takeoverTerminal,
+    terminalPhase,
+    tr
+  ])
+  useRegisterPanelActions(tabKey ?? null, panelActions)
 
   /**
    * 终端**建好**且这个标签**被看着**时自动 focus：新连上的终端、刚重开的会话、刚切回来的
@@ -1510,7 +1649,25 @@ export function TerminalPanel({
     try {
       // SSH 主机：走宿主 / 服务端的 SSH 通道（只说 hostId，凭据不出服务端）；
       // 本机终端：走 openTerminal 覆盖（容器工作台）或服务端 PTY，需要 cwd
-      const proc = sshHostId
+      const proc = persistent ? openConversationTerminal({
+        ...persistent, resume: persistent.resume && sessionSeq === 0,
+        cwd: cwd ?? '', cols: term.cols, rows: term.rows, sshHostId,
+        localHostId: persistent.localHostId ?? null,
+        shellId: shellId ?? undefined, containerWorkspaceId, containerShell,
+        ...(args?.length ? { args } : {}),
+        ...(autoCommand ? { autoCommand } : {}),
+        onControl: setControl,
+        onSnapshot: (screen, cols, rows) => {
+          if (processRef.current !== proc) return
+          if (hostedHost) onHostAttached?.()
+          term.resize(cols, rows)
+          term.write('\x1bc' + screen, () => {
+            if (processRef.current !== proc) return
+            fit.fit()
+            proc.resize(term.cols, term.rows)
+          })
+        }
+      }) : sshHostId
         ? openSshTerminal({
             hostId: sshHostId,
             cols: term.cols,
@@ -1621,6 +1778,7 @@ export function TerminalPanel({
           const chunk = rawDecoder.decode(data, { stream: true })
           raw.offset += chunk.length
           raw.text += chunk
+          if (outputRef.current && /[0-9:]/.test(chunk)) outputRef.current(raw.text.slice(-chunk.length - 80))
           if (raw.text.length > RAW_OUTPUT_KEEP * 2) raw.text = raw.text.slice(-RAW_OUTPUT_KEEP)
           // 收到首帧输出 = 连接已就绪（`ready` 帧之外再兜一道）：收起进度卡片、标签条换绿点
           if (!connectSettled) settleConnect()
@@ -1723,7 +1881,9 @@ export function TerminalPanel({
       caretRef.current = null
       desiredColRef.current = null
       caretIsEndRef.current = true
-      processRef.current?.kill()
+      const current = processRef.current
+      if (current?.detach) current.detach()
+      else current?.kill()
       processRef.current = null
       term.dispose()
       termRef.current = null
@@ -1735,6 +1895,10 @@ export function TerminalPanel({
     // workspaceId 同理（换项目 = 换 cwd）；args 用 join 出来的字符串比（数组身份不可靠）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTerminal, cwd, sessionSeq, shellId, workspaceId, sshHostId, sshCharset, autoCommand, args?.join('\u0000'), containerWorkspaceId, containerShell])
+
+  useEffect(() => {
+    if (persistent?.conversationId) processRef.current?.bindConversation?.(persistent.conversationId)
+  }, [persistent?.conversationId])
 
   /**
    * 字号变化（滚轮 / Ctrl± 触发）：写进 xterm 并重新 fit + 回写 PTY 尺寸。
@@ -1861,6 +2025,8 @@ export function TerminalPanel({
      * 下面的 `pasteHint` / 连接浮层 / 底部工具栏各自带底色，不受这条影响。
      */
     <div className="relative flex h-full min-h-0 flex-col bg-transparent">
+      {/* 保活终端的状态 / 操作（客户端数、只读 / 接管、结束连接、重连中）不再占顶部横栏：
+          主区域标签收进标签条右端菜单，无标签 key 的终端收进终端里的悬浮条（见下面） */}
       {/* 右键粘贴失败提示：几秒后自己消失，点一下就关（不拦终端本身的交互） */}
       {pasteHint && (
         <div className="flex items-center justify-between gap-2 border-b bg-amber-500/10 px-2 py-1 text-xs text-amber-600 dark:text-amber-400">
@@ -2239,11 +2405,20 @@ export function TerminalPanel({
           </div>
         )}
         {/*
-          入口统一收进**悬浮球**（可拖动，松手自动贴边；点开在未贴边侧展开）：命令历史 /
-          AI 助手不再占终端顶部那一排 —— 终端右上角本来就该是命令行内容。球本身不拦截
-          终端的鼠标与触摸事件（除球与动作按钮外整层 `pointer-events-none`，见 `TerminalFab`）。
+          主区域终端标签（SSH / 本机终端）的入口与保活状态全部收进标签条右端的面板操作
+          菜单（见上面的 `panelActions`），终端里不再叠一条可吸附悬浮条。
+          侧栏 / 容器工作台里的终端没有自己的标签 key，也拿不到标签条菜单，仍保留悬浮条
+          （可拖动、松手吸附贴边并收起成舌片，位置与收起态记在本机）。
         */}
-        <TerminalFab actions={fabActions} />
+        {!tabKey && (
+          <TerminalFloatBar
+            actions={floatActions}
+            control={control}
+            terminalId={hostedTerminalId}
+            onEnd={hostedHost ? () => void endHostedTerminal() : undefined}
+            onTakeover={takeoverTerminal}
+          />
+        )}
       </div>
       {error && <div className="px-3 pb-2 text-xs text-muted-foreground">{error}</div>}
       {/* 虚拟键盘缺修饰键 / 功能键：底部常驻快捷键条（占布局高度，不浮在终端上层）。

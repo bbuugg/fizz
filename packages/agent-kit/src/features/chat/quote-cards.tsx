@@ -14,7 +14,7 @@
  * `/fizz-quote?…`（两种前缀 `quoteMarkOfLink` 都认）。
  *
  * chip 是**可折行的行内文字**：先按 20rem 预算生成省略预览，再由浏览器利用当前行余量、
- * 必要时逐字折行；原文后的批注仍接在后面，和输入框里的引用保持一致。
+ * 必要时逐字折行；有批注时显示批注，没有才显示原文，和输入框里的引用保持一致。
  *
  * 外观与输入框里的引用 chip、以及正文里的 `@文件` 同一档：**无底色、无边框**，只有主色
  * 文字 + 引号图标，可跳转时 hover 加下划线。引用够长了，再垫一块底只会把整段正文切碎。
@@ -157,7 +157,7 @@ const toNumber = (value: unknown): number => {
  * `<quote-card>` 的 React 渲染。
  *
  * - **行内可折行**：先按与输入框相同的文字宽度预算缩短预览，再用当前行余量并允许长词折行；
- * - 原文预览后显示批注，与输入框的顺序一致；
+ * - 有批注时显示批注，没有才显示原文（与输入框一致）；完整原文留在 sr-only / tooltip 里。
  * - 前面一枚引号图标，后面一句可读文字，点一下跳回源消息、那段原文会闪烁高亮；
  * - **不垫底色**（与 `FileMentionChip` 同档）：`bg-transparent p-0`，只靠主色文字区分。
  *
@@ -171,7 +171,7 @@ export function QuoteCardElement(props: Record<string, unknown>) {
   /** 输入框同样把引用与批注压成单行，再交给浏览器自然折行。 */
   const displayText = text.replace(/\s+/g, ' ').trim()
   const displayComment = comment.replace(/\s+/g, ' ').trim()
-  const preview = useQuotePreview(displayText || t('（空引用）'))
+  const preview = useQuotePreview(displayComment || displayText || t('（空引用）'))
   const source = typeof props.source === 'string' ? props.source : ''
   const messageId = typeof props.messageId === 'string' ? props.messageId : ''
   const mark: QuoteMark = {
@@ -214,11 +214,6 @@ export function QuoteCardElement(props: Record<string, unknown>) {
       ) : (
         <span data-quote-card="" title={title} className={className}>
           {body}
-        </span>
-      )}
-      {displayComment && (
-        <span className="mx-0.5 inline whitespace-normal break-all text-foreground" title={comment}>
-          {displayComment}
         </span>
       )}
     </>

@@ -35,14 +35,15 @@ export function nextAttachmentId(): string {
 
 /**
  * Delayed file-preview callbacks may run after the draft was cleared or its view unmounted.
- * They may start an upload only while their controller and conversation still match.
+ * They may start an upload only while their controller and local draft still match.
+ * The current conversation must come from the owning input, never the global focus.
  */
 export function shouldStartAttachmentUpload(
   signal: AbortSignal,
   pickedConversationId: string | null,
-  activeConversationId: string | null
+  currentDraftConversationId: string | null
 ): boolean {
-  return !signal.aborted && pickedConversationId === activeConversationId
+  return !signal.aborted && pickedConversationId === currentDraftConversationId
 }
 
 /**

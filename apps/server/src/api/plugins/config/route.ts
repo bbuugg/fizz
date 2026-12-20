@@ -35,7 +35,11 @@ function coerceValue(
   }
   if (item.type === 'number') {
     const n = typeof raw === 'number' ? raw : Number(raw)
-    return Number.isFinite(n) ? n : undefined
+    if (!Number.isFinite(n)) return undefined
+    if (item.integer && !Number.isInteger(n)) return undefined
+    if (item.min !== undefined && n < item.min) return undefined
+    if (item.max !== undefined && n > item.max) return undefined
+    return n
   }
   // string / select
   if (typeof raw !== 'string') return undefined
@@ -81,7 +85,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     const value = coerceValue(item, raw)
     if (value === undefined) {
-      return jsonError(400, `设置项「${item.title}」的值不合法（应为 ${item.type as UiSettingType}）`)
+      const hint = item.type === 'number'
+        ? `应为${item.integer ? '整数' : '数字'}${item.min !== undefined || item.max !== undefined ? `（${item.min ?? '-∞'}–${item.max ?? '+∞'}）` : ''}`
+        : `应为 ${item.type as UiSettingType}`
+      return jsonError(400, `设置项「${item.title}」的值不合法（${hint}） / Invalid value`)
     }
     patch[item.id] = value
   }

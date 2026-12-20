@@ -60,17 +60,19 @@ describe('parseLogOutput', () => {
     expect(parseLogOutput('')).toEqual([])
   })
 
-  it('保留作者时间，同时读取作者邮箱与实际提交时间', async () => {
-    const fields = ['a'.repeat(40), 'aaaaaaa', '张三', '2026-11-07T10:00:00+08:00', '修复登录', 'author@example.com', '2026-11-08T12:00:00+08:00']
+  it('保留作者时间，同时读取作者邮箱、实际提交时间与提交者', async () => {
+    const fields = ['a'.repeat(40), 'aaaaaaa', '张三', '2026-11-07T10:00:00+08:00', '修复登录', 'author@example.com', '2026-11-08T12:00:00+08:00', '李四', 'committer@example.com']
     const exec = vi.fn<GitExec>(async () => ({ ok: true, stdout: fields.join('\u001f') + '\n', stderr: '' }))
     expect(await gitLog('/srv/app', 20, exec, 40)).toEqual([{
       hash: fields[0], short: fields[1], author: fields[2], date: fields[3], subject: fields[4],
-      authorEmail: fields[5], committedDate: fields[6]
+      authorEmail: fields[5], committedDate: fields[6], committer: fields[7], committerEmail: fields[8]
     }])
     const args = exec.mock.calls[0]![1]
     expect(args).toContain('--skip=40')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%ae')
     expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cI')
+    expect(args.find((arg) => arg.startsWith('--format='))).toContain('%cn')
+    expect(args.find((arg) => arg.startsWith('--format='))).toContain('%ce')
   })
 })
 

@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest'
 const readSource = (file: URL): string => readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
 
 const source = readSource(new URL('./composer.tsx', import.meta.url))
-const panel = source.slice(source.indexOf('{(paletteVisible || mentionOpen) && ('), source.indexOf('</PopoverContent>', source.indexOf('{(paletteVisible || mentionOpen) && (')))
+const panelStart = source.indexOf('<PopoverContent', source.indexOf('</PopoverAnchor>'))
+const panel = source.slice(panelStart, source.indexOf('</PopoverContent>', panelStart))
 const files = readSource(new URL('./file-mentions.tsx', import.meta.url))
 
 describe('入队时旧草稿与新队列不叠加占高', () => {

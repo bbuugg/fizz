@@ -19,11 +19,12 @@
  * ## 只活在内存里
  *
  * 与布局树同一条口径（见 `panel-store.ts` 文件头）：这是「这一次打开的样子」，
- * 不落盘。刷新后标签本来就没了，登记表也该跟着空。条目在标签关闭后被
+ * 不落盘。独立 SSH 只在 sessionStorage 记 ID，刷新后按服务端清单重建。条目在标签关闭后被
  * `pruneToolTabs()` 回收（由 `PanelView` 的一个 effect 统一驱动）。
  */
 import type { SshHostConfig } from '@fizz/contracts/types'
-import { openTab } from '@fizz/agent-kit/shared/lib/panel-store'
+import { ensureTab, openTab } from '@fizz/agent-kit/shared/lib/panel-store'
+import { newTerminalId } from './panel-session'
 import {
   filesTabKey,
   hostTabKey,
@@ -101,6 +102,12 @@ export interface ToolTab {
   autoCommand?: string
   /** 主机标签：SSH 主机配置 id */
   sshHostId?: string
+  sshTerminalId?: string
+  /** 本机终端标签：对应 `kind: 'local'` 的主机配置 id 与服务端保活终端 id */
+  localHostId?: string
+  localTerminalId?: string
+  /** 保活终端：已接回服务端会话（新建为 false，收到首个快照 / 就绪后置 true） */
+  resume?: boolean
   /**
    * SFTP 文件管理标签：哪台 SSH 主机。
    *
@@ -192,7 +199,7 @@ export function pruneToolTabs(openKeys: readonly string[]): void {
 }
 
 /**
- * 打开某台主机的终端标签（**每次调用都新开一条**，与 dogi 一致）。
+ * 打开某台主机的终端标签。默认新建，指定 resumeId 时聚焦或接回已有终端。
  *
  * 主机是「可以同时看多个」的东西（同一台机器开两个终端跑不同的事），所以不再复用已有
  * 标签 —— key 带上自增序号（见 `panel-tabs.ts` 的 `hostTabKey`）。主机被改名后新开的
@@ -201,8 +208,17 @@ export function pruneToolTabs(openKeys: readonly string[]): void {
 let hostSeq = 0
 export function openHostTab(
   host: SshHostConfig,
-  options?: { scriptInput?: string; cwd?: string }
+  options?: { scriptInput?: string; cwd?: string; resumeId?: string; background?: boolean }
 ): string {
+  const show = options?.background ? ensureTab : openTab
+  if (options?.resumeId) {
+    for (const tab of tabs.values()) {
+      if (tab.sshHostId === host.id && tab.sshTerminalId === options.resumeId) {
+        show(tab.key)
+        return tab.key
+      }
+    }
+  }
   const seq = ++hostSeq
   const key = hostTabKey(host.id, seq)
   tabs.set(key, {
@@ -211,12 +227,14 @@ export function openHostTab(
     label: host.name,
     title: `SSH · ${host.username}@${host.host}:${host.port}`,
     sshHostId: host.id,
+    sshTerminalId: options?.resumeId ?? newTerminalId(),
+    resume: !!options?.resumeId,
     // 远端工作区：shell 就绪后切到这个目录（不传 = 登录目录）
     ...(options?.cwd ? { cwd: options.cwd } : {}),
     // 运行脚本时带上：终端就绪后由 TerminalPanel 写入一次（一条脚本 = 一条新标签）
-    ...(options?.scriptInput ? { scriptInput: options.scriptInput } : {})
+    ...(options?.scriptInput && !options.resumeId ? { scriptInput: options.scriptInput } : {})
   })
-  openTab(key)
+  show(key)
   return key
 }
 
@@ -252,7 +270,25 @@ export function openLocalTerminalTab(options: {
   autoCommand?: string
   /** 终端就绪时写入一次的脚本输入（运行脚本用；见 `ToolTab.scriptInput`） */
   scriptInput?: string
+  /** 本机终端配置 id：传了就进入服务端保活（与 SSH 主机终端同一条链路） */
+  hostId?: string
+  /** 接回已有的服务端保活终端（与 `hostId` 配合；命中已开标签则聚焦） */
+  resumeId?: string
+  /** 后台接回（刷新恢复时非当前标签不抢焦点） */
+  background?: boolean
 }): string {
+  const show = options.background ? ensureTab : openTab
+  if (options.resumeId) {
+    for (const tab of tabs.values()) {
+      if (
+        tab.localTerminalId === options.resumeId &&
+        (!options.hostId || tab.localHostId === options.hostId)
+      ) {
+        show(tab.key)
+        return tab.key
+      }
+    }
+  }
   const seq = ++localSeq
   const key = localTabKey(seq)
   /** 悬停提示：有目录写目录，没有（主目录）就只说 shell —— 别留一个 `终端 · ` 的尾巴 */
@@ -267,9 +303,16 @@ export function openLocalTerminalTab(options: {
     shellName: options.shellName,
     ...(options.args?.length ? { args: options.args } : {}),
     ...(options.autoCommand ? { autoCommand: options.autoCommand } : {}),
-    ...(options.scriptInput ? { scriptInput: options.scriptInput } : {})
+    ...(options.scriptInput && !options.resumeId ? { scriptInput: options.scriptInput } : {}),
+    ...(options.hostId
+      ? {
+          localHostId: options.hostId,
+          localTerminalId: options.resumeId ?? newTerminalId(),
+          resume: !!options.resumeId
+        }
+      : {})
   })
-  openTab(key)
+  show(key)
   return key
 }
 

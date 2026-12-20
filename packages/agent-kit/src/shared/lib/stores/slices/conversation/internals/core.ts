@@ -23,7 +23,7 @@ import {
 import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import type { AcpProbeResult } from "@fizz/acp";
 import { emptySlice, SLICE_KEEP } from "../state";
-import type { ConvSlice, ScopedSettings, DraftAcpState } from "../types";
+import type { ConvSlice, ScopedSettings, DraftAcpState, AcpDraftScope } from "../types";
 import type { ConvDeps } from "./context";
 import { saveQueue, saveQueuePaused } from "../storage";
 import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
@@ -188,13 +188,24 @@ export function createConversationCore(deps: ConvDeps) {
       ? itemById(s.conversations, conversationId)
       : undefined;
     if (!conv) return { ...s.draftSettings };
+    const slice = s.slices[conv.id];
+    const chatTarget = targetFromConversation(slice?.nextAgentTarget ?? conv);
+    const draft = slice?.nextAcp;
+    const matches = draft && chatTarget?.backend === 'acp' && draft.agentId === chatTarget.configId && draft.modelId === chatTarget.modelId;
     return {
-      // 服务端清单只描述当前绑定。排队和手动发送都要带上本会话预选的下一轮目标。
-      chatTarget: targetFromConversation(s.slices[conv.id]?.nextAgentTarget ?? conv),
+      chatTarget,
+      ...(matches && (draft.mode || draft.thought || Object.keys(draft.optionValues).length) ? {
+        acpOverrides: {
+          ...(draft.mode ? { modeId: draft.mode } : {}),
+          ...(draft.thought ? { thoughtLevel: draft.thought } : {}),
+          ...(Object.keys(draft.optionValues).length ? { configOptionValues: { ...draft.optionValues } } : {}),
+        },
+      } : {}),
       reasoningEffort: conv.reasoningEffort ?? null,
       contextWindow: conv.contextWindow ?? null,
       mcpServerIds: conv.mcpServerIds ?? [],
       browserSettings: conv.browserSettings ?? null,
+      collaborationEnabled: conv.collaborationEnabled ?? null,
     };
   };
 
@@ -207,9 +218,14 @@ export function createConversationCore(deps: ConvDeps) {
       } } } : s;
     });
   };
-  const draftAcpOf = (tabKey?: string): DraftAcpState | null =>
+  const draftAcpOf = (tabKey?: AcpDraftScope): DraftAcpState | null =>
+    typeof tabKey === 'object' ? readSlice(tabKey.conversationId).nextAcp ?? null :
     tabKey ? get().conversationDrafts[tabKey]?.acp ?? null : get().draftAcp;
-  const writeDraftAcp = (update: (acp: DraftAcpState | null) => DraftAcpState | null, tabKey?: string): void => {
+  const writeDraftAcp = (update: (acp: DraftAcpState | null) => DraftAcpState | null, tabKey?: AcpDraftScope): void => {
+    if (typeof tabKey === 'object') {
+      writeSlice(tabKey.conversationId, (slice) => ({ ...slice, nextAcp: update(slice.nextAcp ?? null) }));
+      return;
+    }
     set((s) => {
       if (!tabKey) return { draftAcp: update(s.draftAcp) };
       const draft = s.conversationDrafts[tabKey];
@@ -290,7 +306,7 @@ export function createConversationCore(deps: ConvDeps) {
    * 不挡发送；失败的条目过了 TTL 才会重试。
    */
 
-  const probeDraftAcp = async (agentId: string, modelId?: string, draftTabKey?: string): Promise<void> => {
+  const probeDraftAcp = async (agentId: string, modelId?: string, draftTabKey?: AcpDraftScope): Promise<void> => {
     const current = draftAcpOf(draftTabKey);
     const sameAgent = current?.agentId === agentId;
     const same = sameAgent && current.modelId === modelId;
@@ -324,6 +340,18 @@ export function createConversationCore(deps: ConvDeps) {
       writeDraftAcp((draft) => matches(draft) && draft ? { ...draft, loading: false, error: reason } : draft, draftTabKey);
     };
 
+    // 已绑定的模型在回复期间直接复用会话能力，不与正在运行的进程争用连接。
+    if (typeof draftTabKey === 'object') {
+      const conv = itemById(get().conversations, draftTabKey.conversationId);
+      const binding = conv?.backend === 'acp' && conv.configId === agentId
+        ? { modelId: conv.modelId, modes: conv.acpModes, thoughtLevel: conv.acpThoughtLevel, options: conv.acpOptions }
+        : conv?.acpBindings?.find((entry) => entry.agentId === agentId);
+      if (binding && binding.modelId === modelId && (binding.modes || binding.thoughtLevel || binding.options)) {
+        writeDraftAcp(() => ({ ...seed, loading: false, modes: binding.modes ?? null,
+          thoughtLevel: binding.thoughtLevel ?? null, options: binding.options?.options ?? [] }), draftTabKey);
+        return;
+      }
+    }
     const hit = draftAcpCache.get(key);
     if (!same) writeDraftAcp(() => seed, draftTabKey);
     /**
@@ -431,6 +459,9 @@ export function createConversationCore(deps: ConvDeps) {
     const switching = !!before && (before.backend !== target?.backend ||
       (target?.backend === 'acp' && before.configId !== target.configId));
     const slice = readSlice(conversationId);
+    if (slice.nextAcp && (target?.backend !== 'acp' || target.configId !== slice.nextAcp.agentId || target.modelId !== slice.nextAcp.modelId)) {
+      writeSlice(conversationId, (s) => ({ ...s, nextAcp: null }));
+    }
     if (switching && target && (slice.streaming || get().runningConversations[conversationId])) {
       // 保留本轮的 ACP 绑定、审批和历史。下一条消息已有完整目标，服务端在启动时切换。
       writeSlice(conversationId, (s) => ({ ...s, nextAgentTarget: target }));
@@ -668,6 +699,24 @@ export function createConversationCore(deps: ConvDeps) {
       .catch(() => undefined);
   };
 
+  /** 协作开关持久化（与 persistBrowserSettings 同一套：乐观更新本地会话 + fire-and-forget）。 */
+  const persistCollaborationEnabled = (conversationId: string, enabled: boolean): void => {
+    const api = get().getApi();
+    if (!api) return;
+    const applyLocal = (): void => {
+      set((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === conversationId ? { ...c, collaborationEnabled: enabled } : c,
+        ),
+      }));
+    };
+    applyLocal();
+    void api
+      .setConversationTarget(conversationId, { collaborationEnabled: enabled })
+      .then(applyLocal)
+      .catch(() => undefined);
+  };
+
   /** 串行提交意图；只有成功确认的前缀才能移除，失败后保留供下一次修改 / 显式派发重试。 */
   const submitQueueOperations = (conversationId: string): Promise<void> => {
     const previous = queueMutationChains.get(conversationId) ?? Promise.resolve();
@@ -893,6 +942,7 @@ export function createConversationCore(deps: ConvDeps) {
     persistContextWindow,
     persistMcp,
     persistBrowserSettings,
+    persistCollaborationEnabled,
     syncQueueToServer,
     flushQueueWrites,
     hasPendingQueueWrites,

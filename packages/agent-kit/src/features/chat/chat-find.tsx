@@ -86,16 +86,9 @@ export interface ChatFindProps {
    */
   onSearchActive?: (active: boolean) => void
    onRevealMatch?: (hit: MessageSearchHit | null) => void
-  /**
-   * 顶栏工具条是不是**浮在**消息区上面（多标签端的 `ViewHeader` 是 `absolute top-0`，
-   * 44px 高）。是的话查找条要落在它下面 —— 两者都贴 `top-2` 时，查找条（z-30）正好
-   * 盖住工具条右侧那排按钮（终端 / 快捷功能），点了没反应。
-   * 单标签端（手机）工具条在正常流里、不占消息区顶部，贴顶即可。
-   */
-  belowHeader?: boolean
 }
 
-export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch, belowHeader }: ChatFindProps) {
+export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: ChatFindProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [count, setCount] = useState(0)
@@ -369,9 +362,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch, be
   return (
     <div
       role="search"
-      className={`absolute right-2 z-30 flex max-w-[calc(100%_-_1rem)] items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 py-1 pr-1 pl-1.5 text-popover-foreground shadow-md backdrop-blur-sm animate-in fade-in slide-in-from-top-1 duration-150 ${
-        belowHeader ? 'top-12' : 'top-2'
-      }`}
+      className="absolute top-2 right-2 z-30 flex max-w-[calc(100%_-_1rem)] items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 py-1 pr-1 pl-1.5 text-popover-foreground shadow-md backdrop-blur-sm animate-in fade-in slide-in-from-top-1 duration-150"
     >
       <Search className="size-3.5 shrink-0 text-muted-foreground" />
       <input

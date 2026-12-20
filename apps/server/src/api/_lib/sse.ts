@@ -5,6 +5,9 @@
  * （`event:` / `data:` / 空行）。
  */
 
+import { verifiedSessionIds } from '@/lib/auth-jwt'
+import { loginSessions } from '@/lib/server/auth-totp'
+
 /** SSE 帧的编码格式 */
 export interface SseEncoder {
   event: string
@@ -34,6 +37,7 @@ const HEARTBEAT_FRAME = ': keep-alive\n\n'
  *                 返回的 Promise resolve 后流自动关闭。
  */
 export function createSSEStream(
+  request: Request,
   onStream: (
     writer: {
       write: (frame: SseEncoder) => Promise<void>
@@ -96,9 +100,15 @@ export function createSSEStream(
           }
         }
       }
+      const id = verifiedSessionIds.get(request)
+      const unsubscribe = id && loginSessions.watch(id, () => {
+        gone.abort()
+        writer.close()
+      })
       try {
-        await onStream(writer, gone.signal)
+        if (!gone.signal.aborted) await onStream(writer, gone.signal)
       } finally {
+        if (unsubscribe) unsubscribe()
         clearInterval(heartbeat)
         writer.close()
       }

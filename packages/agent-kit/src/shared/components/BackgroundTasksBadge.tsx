@@ -49,12 +49,12 @@
  *
  * ## 弹层是液态玻璃 + 边缘流光
  *
- * 与状态栏另外两颗（系统监控 / SFTP 传输）同一套：实色底、淡描边、景深投影来自
- * `useGlassPanel` 的 `GLASS_PANEL_CLASS`，边缘那一圈跟随指针的流光由 `glass.edge`
- * （`LiquidGlassPanel`）铺。**滚动必须留在内层清单**：流光层是 `absolute inset-0`，
- * 放进滚动容器里就会跟着名单一起滚走。
+ * 与状态栏另外两颗（系统监控 / SFTP 传输）同一套：实色底、淡描边、景深投影与边缘那一圈
+ * 跟随指针的流光由通用 `PopoverContent` 统一铺。**滚动必须留在内层清单**：流光层是
+ * `absolute inset-0`，放进滚动容器里就会跟着名单一起滚走。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import {
   AlertCircle,
   CheckCircle2,
@@ -78,8 +78,8 @@ import type {
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
-import { useGlassPanel } from '@fizz/ui/liquid-glass'
+import { taskHandoffPrompt } from '@fizz/agent-kit/shared/lib/task-handoff'
+import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
 /** 有任务在跑时的轮询间隔（要跟手：用户点了取消 / 转后台，2s 内要看到反应） */
@@ -92,6 +92,11 @@ const LOG_POLL_MS = 1_200
 /** 图标按钮：统一尺寸，别让每行的按钮各自高矮 */
 const ICON_BUTTON_CLASS =
   'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
+
+/** 子智能体走输入框上方的独立入口，不混进这张全局后台任务清单 */
+function visibleTasks(tasks: BackgroundTaskView[]): BackgroundTaskView[] {
+  return tasks.filter((task) => task.attachedToTurn !== true && task.kind !== 'subagent')
+}
 
 /** 毫秒 → 人话时长（`45s` / `3m 07s` / `1h 12m`） */
 function formatDuration(ms: number): string {
@@ -239,9 +244,6 @@ export function BackgroundTasksBadge({
   contentClassName?: string
 }) {
   const api = app.api
-  // 弹层的液态玻璃外壳与边缘流光（指针追踪）由 Hook 统一给，与状态栏另外两颗徽标
-  //（系统监控 / SFTP 传输）同一份
-  const glass = useGlassPanel()
   const [tasks, setTasks] = useState<BackgroundTaskView[]>([])
   const [open, setOpen] = useState(false)
   /** 当前展开日志的任务 id（一次只开一个：两张日志面板并排没人读得下去） */
@@ -250,6 +252,8 @@ export function BackgroundTasksBadge({
   const [detail, setDetail] = useState<BackgroundTaskDetail | null>(null)
   /** 每秒走一格的「现在」：跑着的任务要显示实时时长（只有真有活时才起定时器） */
   const [now, setNow] = useState(() => Date.now())
+  /** 正在把哪条任务的结果交给当前会话的 Agent */
+  const [handingOff, setHandingOff] = useState<string | null>(null)
   /** 上一轮还在跑的 id：用来认出「这一轮刚好跑完」的任务，好刷新一次项目列表 */
   const runningRef = useRef<Set<string>>(new Set())
   /** `app.refresh` 每次渲染都是新引用，放进 effect 依赖会把轮询重启一遍 —— 用 ref 拿最新那个 */
@@ -267,7 +271,7 @@ export function BackgroundTasksBadge({
       try {
         const result = await api.listBackgroundTasks()
         if (stopped) return
-        const next = result.tasks ?? []
+        const next = visibleTasks(result.tasks ?? [])
         setTasks(next)
 
         // 刚跑完且产出了新项目（转到后台的克隆就是这样收场的）：把项目列表拉一次
@@ -349,7 +353,7 @@ export function BackgroundTasksBadge({
 
   /** 每条操作接口都回全量清单，拿回来直接整体替换（不用自己算增删） */
   const applyResult = (result: { tasks: BackgroundTaskView[] }): void => {
-    setTasks(result.tasks)
+    setTasks(visibleTasks(result.tasks))
   }
 
   const cancelTask = (id: string): void => {
@@ -360,6 +364,16 @@ export function BackgroundTasksBadge({
   }
   const clearFinished = (): void => {
     void api.clearBackgroundTasks().then(applyResult).catch(() => undefined)
+  }
+  const handOffTask = (task: BackgroundTaskView, result: string | undefined): void => {
+    setHandingOff(task.id)
+    void app
+      .send(taskHandoffPrompt(task, result))
+      .then((sent) => {
+        if (sent) toast.success('已交给 Agent 处理')
+      })
+      .catch(() => toast.error('交给 Agent 处理失败'))
+      .finally(() => setHandingOff(null))
   }
 
   return (
@@ -390,11 +404,9 @@ export function BackgroundTasksBadge({
         side={side}
         align="end"
         collisionPadding={8}
-        // 与状态栏的监控 / SFTP 传输弹层同一套液态玻璃外观：实色底 + 描边 + 景深来自
-        // `GLASS_PANEL_CLASS`，跟随指针的边缘流光由 `LiquidGlassPanel` 铺。
-        // 滚动下放到内层清单，保证流光钉在面板边缘、不随内容滚走。
-        className={cn('w-[23rem] gap-0 overflow-hidden rounded-xl p-0 ring-0', glass.className, contentClassName)}
-        {...glass.handlers}
+        // 液态玻璃外壳与边缘流光由通用 `PopoverContent` 统一给；滚动下放到内层清单，
+        // 保证流光钉在面板边缘、不随内容滚走。
+        className={cn('w-[23rem] gap-0 overflow-hidden rounded-xl p-0', contentClassName)}
         /*
         打开时**不抢焦点**：这张清单是「看一眼」的信息位，抢焦点会把焦点从聊天输入框 /
         编辑器里拽走，用户点开瞄一眼再点回去，光标就没了。Esc 关闭不受影响
@@ -402,24 +414,23 @@ export function BackgroundTasksBadge({
       */
         initialFocus={false}
       >
-        {glass.edge}
-        <div className="flex items-center gap-2 px-3 py-1.5">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-            {running > 0 ? `后台任务 · ${running} 项运行中` : '后台任务'}
-          </span>
-          {/* 只在真有已结束的行时才给「清空」—— 否则点下去什么都不会发生 */}
-          {finished > 0 && (
+        <PopoverPanelHeader
+          icon={<ListChecks />}
+          title={running > 0 ? `后台任务 · ${running} 项运行中` : '后台任务'}
+          actions={finished > 0 ? (
             <IconAction label="清空已结束" onClick={clearFinished}>
               <Eraser className="size-3.5" />
             </IconAction>
-          )}
-        </div>
+          ) : undefined}
+        />
 
         <div className={cn('min-h-0 overflow-y-auto overscroll-contain', tasks.length > 5 && 'max-h-80')}>
           {tasks.map((task) => {
             const expanded = expandedId === task.id
             // 详情可能还是上一条的（切换那一瞬），对不上就当「加载中」
-            const logs = detail?.task.id === task.id ? detail.logs : []
+            const currentDetail = detail?.task.id === task.id ? detail : null
+            const logs = currentDetail?.logs ?? []
+            const result = currentDetail?.result
             return (
               <div key={task.id} className="border-b last:border-b-0">
                 {/*
@@ -485,8 +496,8 @@ export function BackgroundTasksBadge({
                         <span className="min-w-0">{task.error}</span>
                       </div>
                     )}
-                    {/* 有日志才给展开入口；面板紧跟在它下面，左边缘与箭头对齐 */}
-                    {task.logCount > 0 && (
+                    {/* 有日志或结果才给展开入口；面板紧跟在它下面，左边缘与箭头对齐 */}
+                    {(task.logCount > 0 || task.hasResult) && (
                       <button
                         type="button"
                         aria-expanded={expanded}
@@ -523,10 +534,37 @@ export function BackgroundTasksBadge({
                     )}
                   </div>
 
-                  {/* 日志：左对齐「日志」箭头（第 2 列）、右侧铺到操作列末尾（第 4 列） */}
+                  {/* 结果 / 日志：左对齐「日志」箭头（第 2 列）、右侧铺到操作列末尾（第 4 列） */}
                   {expanded && (
-                    <div className="col-start-2 col-span-3 row-start-2 mt-1">
-                      <LogPane logs={logs} loading={detail?.task.id !== task.id} />
+                    <div className="col-start-2 col-span-3 row-start-2 mt-1 space-y-1">
+                      {result !== undefined ? (
+                        <div className="max-h-48 overflow-y-auto overscroll-contain rounded-md bg-muted/40 px-2 py-1">
+                          <div className="mb-0.5 text-[0.6875rem] font-medium text-muted-foreground">
+                            任务结果
+                          </div>
+                          <div className="whitespace-pre-wrap break-words text-xs text-foreground">
+                            {result}
+                          </div>
+                        </div>
+                      ) : null}
+                      {task.logCount > 0 ? (
+                        <LogPane logs={logs} loading={currentDetail === null} />
+                      ) : null}
+                      {task.status !== 'running' &&
+                      task.sessionId &&
+                      task.sessionId === app.activeConversationId ? (
+                        <button
+                          type="button"
+                          disabled={handingOff === task.id || currentDetail === null}
+                          onClick={() => handOffTask(task, result)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] text-primary transition-colors hover:bg-primary/10 disabled:pointer-events-none disabled:opacity-60"
+                        >
+                          {handingOff === task.id ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : null}
+                          交给 Agent 处理
+                        </button>
+                      ) : null}
                     </div>
                   )}
                 </div>

@@ -1,5 +1,6 @@
-/** 防回归：ssh2 的 mtime 是 Unix 秒，文件列表契约要求毫秒，不能直接当 Date 输入显示成 1970 年。 */
+/** 防回归：SFTP 修改时间秒转毫秒；另存为使用远端独占创建，不覆盖已有文件。 */
 import { EventEmitter } from 'node:events'
+import { Writable } from 'node:stream'
 import type { SFTPWrapper, Stats } from 'ssh2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,13 +14,14 @@ import { sftpService } from './sftp'
 describe('SFTP 文件列表修改时间', () => {
   const readdir = vi.fn()
   const lstat = vi.fn()
+  const createWriteStream = vi.fn()
 
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.resolveHost.mockReturnValue({ username: 'u', host: 'example.com' })
     const client = Object.assign(new EventEmitter(), {
       sftp: (cb: (err: Error | undefined, sftp: SFTPWrapper) => void) => {
-        cb(undefined, { readdir, lstat } as unknown as SFTPWrapper)
+        cb(undefined, { readdir, lstat, createWriteStream } as unknown as SFTPWrapper)
       }
     })
     mocks.connect.mockResolvedValue({ client, dispose: vi.fn() })
@@ -29,6 +31,24 @@ describe('SFTP 文件列表修改时间', () => {
   })
 
   afterEach(() => { sftpService.closeAll() })
+
+  it('另存为用 wx 创建；冲突映射成 EEXIST，保留原文件', async () => {
+    const files = new Map<string, string>([['/srv/.env', 'original']])
+    createWriteStream.mockImplementation((path: string, { flags }: { flags: string }) => new Writable({
+      construct(callback) {
+        if (flags === 'wx' && files.has(path)) callback(Object.assign(new Error('Failure'), { code: 4 }))
+        else { files.set(path, ''); callback() }
+      },
+      write(chunk: Buffer, _encoding, callback) { files.set(path, files.get(path)! + chunk.toString()); callback() }
+    }))
+    lstat.mockImplementation((path: string, cb: (error: Error | null, stat?: object) => void) =>
+      files.has(path) ? cb(null, {}) : cb(Object.assign(new Error('missing'), { code: 2 })))
+    await expect(sftpService.writeBuffer('host', '/srv/.env', 'new', { createParents: false, exclusive: true })).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(files.get('/srv/.env')).toBe('original')
+    await sftpService.writeBuffer('host', '/srv/new.txt', 'created', { createParents: false, exclusive: true, atomic: true })
+    expect(files.get('/srv/new.txt')).toBe('created')
+    expect(createWriteStream).toHaveBeenLastCalledWith('/srv/new.txt', { flags: 'wx' })
+  })
 
   it.each([false, true])('文件和目录都将秒转换成毫秒（isDir=%s）', async (isDir) => {
     const millis = Date.parse('2026-12-12T08:30:00Z')

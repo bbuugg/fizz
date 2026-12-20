@@ -13,8 +13,8 @@ import {
 } from '@/lib/server/chat-run'
 import { createSSEStream } from '@/app/api/_lib/sse'
 
-export function pipeRun(run: ChatRun): Response {
-  return createSSEStream(async (writer, clientGone) => {
+export function pipeRun(request: Request, run: ChatRun): Response {
+  return createSSEStream(request, async (writer, clientGone) => {
     const queue: ChatStreamFrame[] = []
     let wake: (() => void) | null = null
     let closed = false

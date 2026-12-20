@@ -58,7 +58,21 @@ const STORE_KEY = 'fizz.web.colorThemes'
 const STYLE_ID = 'fizz-color-themes'
 const CHANGED_EVENT = 'fizz:color-theme-changed'
 
+export const TAB_STYLES = [
+  { value: 'line', label: '经典直角' },
+  { value: 'browser', label: '浏览器式' },
+  { value: 'pill', label: '圆角胶囊' },
+  { value: 'minimal', label: '极简' },
+  { value: 'card', label: '卡片' }
+] as const
+export type TabStyle = typeof TAB_STYLES[number]['value']
+
+function isTabStyle(value: unknown): value is TabStyle {
+  return TAB_STYLES.some((option) => option.value === value)
+}
+
 export interface ColorThemeOption {
+  tabStyle: TabStyle
   /** 写到 `<html data-theme>` 上的值，必须与 `themes.css` 里的选择器同名 */
   id: string
   label: string
@@ -71,13 +85,13 @@ export interface ColorThemeOption {
  * （反过来只有这一行、没有 CSS，选中后什么都不变）。
  */
 export const COLOR_THEMES: ColorThemeOption[] = [
-  { id: 'default', label: '默认', hint: '中性灰 · 标准密度' },
-  { id: 'ocean', label: '海雾', hint: '冷蓝灰 · 紧凑' },
-  { id: 'forest', label: '森野', hint: '微绿 · 衬线标题' },
-  { id: 'sand', label: '暖砂', hint: '米黄 · 纸纹 · 宽松' },
-  { id: 'plum', label: '暮紫', hint: '紫灰 · 悬浮 · 星点' },
-  { id: 'terminal', label: '终端', hint: '方角 · 等宽 · 扫描线' },
-  { id: 'contrast', label: '高对比', hint: '纯黑白 · 无阴影' }
+  { id: 'default', label: '默认', hint: '中性灰 · 标准密度', tabStyle: 'line' },
+  { id: 'ocean', label: '海雾', hint: '冷蓝灰 · 紧凑', tabStyle: 'browser' },
+  { id: 'forest', label: '森野', hint: '微绿 · 衬线标题', tabStyle: 'minimal' },
+  { id: 'sand', label: '暖砂', hint: '米黄 · 纸纹 · 宽松', tabStyle: 'card' },
+  { id: 'plum', label: '暮紫', hint: '紫灰 · 悬浮 · 星点', tabStyle: 'pill' },
+  { id: 'terminal', label: '终端', hint: '方角 · 等宽 · 扫描线', tabStyle: 'line' },
+  { id: 'contrast', label: '高对比', hint: '纯黑白 · 无阴影', tabStyle: 'line' }
 ]
 
 /** 没存过 / 存坏了（手改 localStorage、旧版本残留）时落回默认主题 */
@@ -323,6 +337,7 @@ export type ThemeVars = Record<string, string>
 export type ThemeModeKey = 'light' | 'dark'
 
 export interface CustomColorTheme {
+  tabStyle?: TabStyle
   /** `custom-<base36 时间戳>`，同时是 `<html data-theme>` 的取值 */
   id: string
   name: string
@@ -378,14 +393,15 @@ export const DEFAULT_THEME_BACKGROUND: ThemeBackground = {
 /**
  * 内置主题的**覆盖层**：只存用户改过的东西，删掉这个键 = 恢复 `themes.css` 原值。
  *
- * - `vars` / `radius` / `texture` 缺失 = 还没编辑过变量（老数据只给主题换了背景时
- *   就是这种形状，注入层不会给它生成任何规则）
+ * - `vars` / `radius` / `texture` / `tabStyle` 缺失 = 还没改过对应项（老数据只给主题
+ *   换了背景时就是这种形状，注入层不会给它生成任何规则）
  * - `background` 一定有：即使只是选了张图，也得有个地方落脚
  */
 export interface ThemeOverride {
   vars?: Record<ThemeModeKey, ThemeVars>
   radius?: number
   texture?: ThemeTexture
+  tabStyle?: TabStyle
   background: ThemeBackground
 }
 
@@ -410,6 +426,8 @@ export function videoStillUsed(
 export const MAX_BACKGROUND_VIDEO_BYTES = 128 * 1024 * 1024
 
 export interface ColorThemeStore {
+  /** 缺省时跟随主题，固定样式不写回主题本身。 */
+  tabStyle?: TabStyle
   active: string
   /** 派生出来的独立主题（有自己的完整变量表） */
   custom: CustomColorTheme[]
@@ -418,6 +436,16 @@ export interface ColorThemeStore {
 }
 
 const EMPTY_STORE: ColorThemeStore = { active: DEFAULT_COLOR_THEME, custom: [], overrides: {} }
+
+function themeTabStyle(store: ColorThemeStore, id: string): TabStyle {
+  return store.custom.find((theme) => theme.id === id)?.tabStyle ??
+    store.overrides[id]?.tabStyle ??
+    COLOR_THEMES.find((theme) => theme.id === id)?.tabStyle ?? 'line'
+}
+
+export function resolveTabStyle(store: ColorThemeStore): TabStyle {
+  return store.tabStyle ?? themeTabStyle(store, store.active)
+}
 
 function isBuiltinThemeId(id: string): boolean {
   return COLOR_THEMES.some((theme) => theme.id === id)
@@ -456,11 +484,85 @@ export function withThemeBackground(
   const overrides = { ...store.overrides }
   const existing = overrides[id]
   const empty = !background.image && !background.video
-  if (empty && !existing?.vars && existing?.radius === undefined && !existing?.texture) {
+  if (
+    empty &&
+    !existing?.vars &&
+    existing?.radius === undefined &&
+    !existing?.texture &&
+    existing?.tabStyle === undefined
+  ) {
     delete overrides[id]
   } else {
     overrides[id] = { ...existing, background }
   }
+  return { ...store, overrides }
+}
+
+/** 主题编辑器保存时提交的整份可编辑字段 */
+export interface ThemeEditPatch {
+  /** 仅自定义主题可改名；内置主题忽略 */
+  name?: string
+  radius: number
+  /**
+   * 只传「改过的」纹理：内置主题的原始纹理可以亮暗不同（例如暮紫暗色才有星点），
+   * 没动纹理时不写覆盖层，让 CSS 原始值继续按明暗各自生效。
+   */
+  texture?: ThemeTexture
+  tabStyle: TabStyle
+  vars: Record<ThemeModeKey, ThemeVars>
+}
+
+/**
+ * 把编辑器保存的改动写到任意主题上：自定义主题改自身，内置主题写覆盖层。
+ *
+ * 内置主题**不会**被复制成一套新的自定义主题 —— 微调的就是这套主题本身；原配置留在
+ * `themes.css` 里，删掉覆盖层即可恢复（见 `withThemeReset`）。背景单独即时落盘，这里
+ * 只保留覆盖层里现有的背景，别在保存变量时把它冲掉。
+ */
+export function withThemeUpdate(
+  store: ColorThemeStore,
+  id: string,
+  patch: ThemeEditPatch
+): ColorThemeStore {
+  const custom = store.custom.find((theme) => theme.id === id)
+  if (custom) {
+    return {
+      ...store,
+      custom: store.custom.map((theme) =>
+        theme.id === id
+          ? {
+              ...theme,
+              ...patch,
+              name: patch.name ?? theme.name,
+              texture: patch.texture ?? theme.texture
+            }
+          : theme
+      )
+    }
+  }
+  if (!isBuiltinThemeId(id)) return store
+  const existing = store.overrides[id]
+  return {
+    ...store,
+    overrides: {
+      ...store.overrides,
+      [id]: {
+        ...existing,
+        vars: patch.vars,
+        radius: patch.radius,
+        ...(patch.texture !== undefined ? { texture: patch.texture } : {}),
+        tabStyle: patch.tabStyle,
+        background: existing?.background ?? { ...DEFAULT_THEME_BACKGROUND }
+      }
+    }
+  }
+}
+
+/** 删掉内置主题的覆盖层 = 恢复 `themes.css` 原始配置；未知 id / 自定义主题原样返回 */
+export function withThemeReset(store: ColorThemeStore, id: string): ColorThemeStore {
+  if (!isBuiltinThemeId(id) || !store.overrides[id]) return store
+  const overrides = { ...store.overrides }
+  delete overrides[id]
   return { ...store, overrides }
 }
 
@@ -537,6 +639,7 @@ function normalizeTheme(value: unknown): CustomColorTheme | null {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : '自定义主题',
     radius: typeof raw.radius === 'number' && Number.isFinite(raw.radius) ? raw.radius : 0.875,
     texture: isThemeTexture(raw.texture) ? raw.texture : 'none',
+    tabStyle: isTabStyle(raw.tabStyle) ? raw.tabStyle : undefined,
     vars: { light: normalizeVars(vars.light), dark: normalizeVars(vars.dark) },
     background: normalizeBackground(raw.background) ?? { ...DEFAULT_THEME_BACKGROUND }
   }
@@ -574,15 +677,23 @@ function normalizeOverride(value: unknown): ThemeOverride | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Partial<ThemeOverride>
   const background = normalizeBackground(raw.background)
-  // 没有背景就不算一层覆盖：变量 / 圆角 / 纹理都由编辑器保存时整份写入
-  if (!background) return null
-  const override: ThemeOverride = { background }
-  if (raw.vars && typeof raw.vars === 'object') {
-    const vars = raw.vars as Partial<Record<ThemeModeKey, ThemeVars>>
-    override.vars = { light: normalizeVars(vars.light), dark: normalizeVars(vars.dark) }
+  const varsRaw =
+    raw.vars && typeof raw.vars === 'object'
+      ? (raw.vars as Partial<Record<ThemeModeKey, ThemeVars>>)
+      : null
+  const radius =
+    typeof raw.radius === 'number' && Number.isFinite(raw.radius) ? raw.radius : undefined
+  const texture = isThemeTexture(raw.texture) ? raw.texture : undefined
+  const tabStyle = isTabStyle(raw.tabStyle) ? raw.tabStyle : undefined
+  // 没有任何改动的覆盖层不算数：变量 / 圆角 / 纹理 / 标签样式都由编辑器保存时写入
+  if (!background && !varsRaw && radius === undefined && !texture && !tabStyle) return null
+  const override: ThemeOverride = { background: background ?? { ...DEFAULT_THEME_BACKGROUND } }
+  if (varsRaw) {
+    override.vars = { light: normalizeVars(varsRaw.light), dark: normalizeVars(varsRaw.dark) }
   }
-  if (typeof raw.radius === 'number' && Number.isFinite(raw.radius)) override.radius = raw.radius
-  if (isThemeTexture(raw.texture)) override.texture = raw.texture
+  if (radius !== undefined) override.radius = radius
+  if (texture) override.texture = texture
+  if (tabStyle) override.tabStyle = tabStyle
   return override
 }
 
@@ -608,6 +719,7 @@ export function normalizeStore(value: unknown): ColorThemeStore {
   const active = typeof raw.active === 'string' ? raw.active : DEFAULT_COLOR_THEME
   return {
     active: isThemeId(active, custom) ? active : DEFAULT_COLOR_THEME,
+    tabStyle: isTabStyle(raw.tabStyle) ? raw.tabStyle : undefined,
     custom,
     overrides
   }
@@ -715,53 +827,69 @@ function readRawVar(themeId: string, mode: ThemeModeKey, name: string, fallback:
   return value || fallback
 }
 
-/** 读一套主题的完整变量表并换算成 hex（新建自定义主题时的种子） */
+/**
+ * 读一套主题的完整变量表并换算成 hex（新建自定义主题时的种子 / 内置主题编辑器的初值）。
+ *
+ * `ignoreOverrides` 会把注入的覆盖层 `<style>` 临时关掉再探针 —— 内置主题**原始**配置
+ * 只存在于 `themes.css`，不关的话探针会读到用户当前的覆盖值，编辑器里的「恢复默认」
+ * 就永远回不到出厂值。同步执行，浏览器不会在中间绘制。
+ */
 export function readThemeVars(
   themeId: string,
-  mode: ThemeModeKey
+  mode: ThemeModeKey,
+  options?: { ignoreOverrides?: boolean }
 ): { vars: ThemeVars; radius: number; texture: ThemeTexture } {
   if (typeof document === 'undefined' || !document.body) {
     return { vars: {}, radius: 0.875, texture: 'none' }
   }
-  const probe = document.createElement('div')
-  probe.setAttribute('data-theme', themeId)
-  if (mode === 'dark') probe.className = 'dark'
-  probe.style.cssText =
-    'position:absolute;top:0;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none'
-  document.body.appendChild(probe)
-  const computed = getComputedStyle(probe)
-  const raw: ThemeVars = {}
-  for (const name of THEME_VAR_NAMES) raw[name] = computed.getPropertyValue(name).trim()
-  const radius = Number.parseFloat(computed.getPropertyValue('--radius')) || 0.875
-  const texture = textureFromCss(computed.getPropertyValue('--fizz-theme-texture').trim())
-  probe.remove()
+  const injected = options?.ignoreOverrides
+    ? (document.getElementById(STYLE_ID) as HTMLStyleElement | null)
+    : null
+  const wasDisabled = injected?.disabled ?? false
+  if (injected) injected.disabled = true
+  try {
+    const probe = document.createElement('div')
+    probe.setAttribute('data-theme', themeId)
+    if (mode === 'dark') probe.className = 'dark'
+    probe.style.cssText =
+      'position:absolute;top:0;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none'
+    document.body.appendChild(probe)
+    const computed = getComputedStyle(probe)
+    const raw: ThemeVars = {}
+    for (const name of THEME_VAR_NAMES) raw[name] = computed.getPropertyValue(name).trim()
+    const radius = Number.parseFloat(computed.getPropertyValue('--radius')) || 0.875
+    const texture = textureFromCss(computed.getPropertyValue('--fizz-theme-texture').trim())
+    probe.remove()
 
-  const vars: ThemeVars = {}
-  for (const group of THEME_VAR_GROUPS) {
-    for (const spec of group.vars) {
-      const value = raw[spec.name] ?? ''
-      // 字体 / 数字不能过 toHex（会把字体栈烫成一个色值）
-      if (spec.kind === 'font') {
-        const font = sanitizeFontStack(value)
-        if (font) vars[spec.name] = font
-        continue
-      }
-      if (spec.kind === 'number') {
-        const parsed = Number.parseFloat(value)
-        if (Number.isFinite(parsed)) {
-          vars[spec.name] = clampThemeNumber(parsed, spec.min ?? 0, spec.max ?? 1, parsed)
+    const vars: ThemeVars = {}
+    for (const group of THEME_VAR_GROUPS) {
+      for (const spec of group.vars) {
+        const value = raw[spec.name] ?? ''
+        // 字体 / 数字不能过 toHex（会把字体栈烫成一个色值）
+        if (spec.kind === 'font') {
+          const font = sanitizeFontStack(value)
+          if (font) vars[spec.name] = font
+          continue
         }
-        continue
+        if (spec.kind === 'number') {
+          const parsed = Number.parseFloat(value)
+          if (Number.isFinite(parsed)) {
+            vars[spec.name] = clampThemeNumber(parsed, spec.min ?? 0, spec.max ?? 1, parsed)
+          }
+          continue
+        }
+        const over = spec.over ? (vars[spec.over] ?? '#ffffff') : '#ffffff'
+        // 允许半透明的项保留自己的 alpha：合成掉就再也调不回「透明」，
+        // 种子也不再忠实于「当前看到的样子」。
+        vars[spec.name] = spec.alpha
+          ? toHexAlpha(value || over, over)
+          : toHex(value || over, over)
       }
-      const over = spec.over ? (vars[spec.over] ?? '#ffffff') : '#ffffff'
-      // 允许半透明的项保留自己的 alpha：合成掉就再也调不回「透明」，
-      // 种子也不再忠实于「当前看到的样子」。
-      vars[spec.name] = spec.alpha
-        ? toHexAlpha(value || over, over)
-        : toHex(value || over, over)
     }
+    return { vars, radius, texture }
+  } finally {
+    if (injected) injected.disabled = wasDisabled
   }
-  return { vars, radius, texture }
 }
 
 /** `#rrggbb` / `#rrggbbaa` → 通道值；不带 alpha 时第 4 位是 1 */
@@ -826,7 +954,7 @@ function surfaceOf(hex: string): string {
   return `rgb(${r} ${g} ${b} / ${alpha})`
 }
 
-function decls(vars: ThemeVars, radius: number, texture: ThemeTexture): string {
+function decls(vars: ThemeVars, radius: number, texture?: ThemeTexture): string {
   // 声明块会直接拼进 `<style>`：白名单变量 + 按 kind 再校一次（旧版本存下的、手改
   // localStorage 的值都走这里，不能信任 store 里的字符串）。
   const safe = Object.entries(vars).flatMap(([name, value]) => {
@@ -845,8 +973,12 @@ function decls(vars: ThemeVars, radius: number, texture: ThemeTexture): string {
   safe.push(`--radius:${radius}rem`)
   safe.push(`--surface-1:${surface}`)
   safe.push(`--surface-2:${surface}`)
-  safe.push(`--fizz-theme-texture:${TEXTURE_CSS[texture]}`)
-  safe.push(`--fizz-texture-size:${TEXTURE_SIZE[texture]}`)
+  // 内置主题的覆盖层可以没动纹理：此时不写这两条，让 `themes.css` 原始纹理
+  //（可能亮暗不同，例如暮紫暗色星点）继续生效。
+  if (texture) {
+    safe.push(`--fizz-theme-texture:${TEXTURE_CSS[texture]}`)
+    safe.push(`--fizz-texture-size:${TEXTURE_SIZE[texture]}`)
+  }
   return safe.join(';')
 }
 
@@ -904,10 +1036,10 @@ export function buildStyle(store: ColorThemeStore, revealed = backgroundRevealed
   }
 
   // 内置主题的覆盖层：同名选择器、同一个 style 标签（在 themes.css 之后），所以直接压过
-  // `themes.css` 的原值。缺 vars / radius / texture 的（老数据只换了背景）不生成变量规则 ——
-  // 否则会把圆角 / 纹理写成一个 undefined。
+  // `themes.css` 的原值。缺 vars / radius 的（老数据只换了背景）不生成变量规则 ——
+  // texture 可以缺（用户没动纹理），由 `decls` 跳过纹理声明，保留 CSS 原始值。
   for (const [id, override] of Object.entries(store.overrides)) {
-    if (!override.vars || override.radius === undefined || !override.texture) continue
+    if (!override.vars || override.radius === undefined) continue
     rules.push(
       `[data-theme="${id}"], html[data-theme="${id}"]{${decls(override.vars.light, override.radius, override.texture)}}`
     )
@@ -1192,6 +1324,7 @@ export function applyColorTheme(store: ColorThemeStore = loadStore()): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.dataset.theme = isThemeId(store.active, store.custom) ? store.active : DEFAULT_COLOR_THEME
+  root.dataset.tabStyle = resolveTabStyle(store)
   let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null
   if (!style) {
     style = document.createElement('style')
@@ -1289,10 +1422,8 @@ function nextCustomName(store: ColorThemeStore): string {
  * 以 `seedId`（默认当前主题）为种子新建一套自定义主题（直接选中它）。
  *
  * 种子必须从 CSS 里读（`readThemeVars`）而不是在 TS 里写死一份色板：内置主题的色值
- * 只应存在于 `themes.css`，抄两份迟早对不上。
- *
- * `seedId` 给了就允许从**任意内置主题**派生 —— 外观页每张卡右上角的「微调」走这条路，
- * 用户不用先切过去再新建（切过去会当场换掉整个界面）。
+ * 只应存在于 `themes.css`，抄两份迟早对不上。`seedId` 可指定任意主题（内置主题会读到
+ * 当前生效的覆盖层，即用户看到的这一套）；外观页的「新建自定义主题」走默认的当前主题。
  */
 export function createCustomTheme(
   store: ColorThemeStore,
@@ -1315,6 +1446,7 @@ export function createCustomTheme(
     id,
     name: nextCustomName(store),
     radius: seedLight.radius,
+    tabStyle: themeTabStyle(store, seedId),
     texture,
     vars: { light: { ...seedLight.vars }, dark: { ...seedDark.vars } },
     background: { ...seedBackground }
@@ -1322,7 +1454,42 @@ export function createCustomTheme(
   return { store: { ...store, active: id, custom: [...store.custom, theme] }, id }
 }
 
+/**
+ * 给主题编辑器准备可编辑的完整主题：自定义主题直接返回自身；内置主题 = `themes.css`
+ * 原始变量（通过 `readThemeVars` 从 CSS 读）+ 覆盖层里用户改过的值。
+ *
+ * 编辑器无论编辑内置还是自定义都吃同一种 `CustomColorTheme` 形状，保存时再按 id
+ * 决定写 `custom[]` 还是 `overrides[id]`（见 `withThemeUpdate`）。
+ */
+export function resolveThemeForEdit(
+  store: ColorThemeStore,
+  id: string
+): CustomColorTheme | null {
+  const custom = store.custom.find((theme) => theme.id === id)
+  if (custom) return custom
+  const option = COLOR_THEMES.find((theme) => theme.id === id)
+  if (!option) return null
+  const override = store.overrides[id]
+  const light = readThemeVars(id, 'light', { ignoreOverrides: true })
+  const dark = readThemeVars(id, 'dark', { ignoreOverrides: true })
+  const current = readThemeVars(id, currentMode(), { ignoreOverrides: true })
+  return {
+    id,
+    name: option.label,
+    radius: override?.radius ?? light.radius,
+    texture: override?.texture ?? current.texture,
+    tabStyle: override?.tabStyle ?? option.tabStyle,
+    vars: {
+      light: { ...light.vars, ...(override?.vars?.light ?? {}) },
+      dark: { ...dark.vars, ...(override?.vars?.dark ?? {}) }
+    },
+    background: backgroundOf(store, id)
+  }
+}
+
 export interface UseColorTheme {
+  tabStyle: TabStyle | 'auto'
+  setTabStyle: (value: TabStyle | 'auto') => boolean
   /** 当前主题 id */
   theme: string
   setTheme: (id: string) => void
@@ -1336,12 +1503,16 @@ export interface UseColorTheme {
    * 返回 false = 存不下（多半是图片太大撑爆配额），调用方要提示。
    */
   setBackground: (id: string, patch: Partial<ThemeBackground>) => boolean
+  /** 这套内置主题是否已有用户覆盖层（可恢复原配置） */
+  isModified: (id: string) => boolean
+  /** 任意主题当前完整可编辑配置（内置主题已合并 CSS 原始值与覆盖层） */
+  themeForEdit: (id: string) => CustomColorTheme | null
+  /** 编辑器保存：自定义主题改自身，内置主题写覆盖层（不会新建主题） */
+  updateTheme: (id: string, patch: ThemeEditPatch) => boolean
+  /** 恢复内置主题原始配置（删除覆盖层）；没有覆盖层 / 非内置主题返回 false */
+  resetTheme: (id: string) => boolean
   /** 建好并**立即选中**它；`seedId` = 以哪套主题为种子（默认当前主题） */
   createCustom: (seedId?: string) => CustomColorTheme | null
-  updateCustom: (
-    id: string,
-    patch: Partial<Pick<CustomColorTheme, 'name' | 'radius' | 'texture' | 'vars'>>
-  ) => boolean
   deleteCustom: (id: string) => void
 }
 
@@ -1425,14 +1596,20 @@ export function useColorTheme(): UseColorTheme {
     return next.store.custom.find((theme) => theme.id === next.id) ?? null
   }
 
-  const updateCustom = (
-    id: string,
-    patch: Partial<Pick<CustomColorTheme, 'name' | 'radius' | 'texture' | 'vars'>>
-  ): boolean =>
-    commit({
-      ...store,
-      custom: store.custom.map((theme) => (theme.id === id ? { ...theme, ...patch } : theme))
-    })
+  const updateTheme = (id: string, patch: ThemeEditPatch): boolean =>
+    commit(withThemeUpdate(store, id, patch))
+
+  const resetTheme = (id: string): boolean => {
+    const previous = backgroundOf(store, id)
+    const nextStore = withThemeReset(store, id)
+    if (nextStore === store) return false
+    const ok = commit(nextStore)
+    const video = previous.video
+    if (ok && video && !videoStillUsed(nextStore, video.key)) {
+      void deleteBackgroundVideo(video.key)
+    }
+    return ok
+  }
 
   const deleteCustom = (id: string): void => {
     const removed = store.custom.find((theme) => theme.id === id)
@@ -1454,13 +1631,18 @@ export function useColorTheme(): UseColorTheme {
 
   return {
     theme: store.active,
+    tabStyle: store.tabStyle ?? 'auto',
+    setTabStyle: (value) => commit({ ...store, tabStyle: value === 'auto' ? undefined : value }),
     setTheme,
     custom: store.custom,
     background: backgroundOfTheme(store.active),
     backgroundOf: backgroundOfTheme,
     setBackground,
+    isModified: (id) => store.overrides[id] !== undefined,
+    themeForEdit: (id) => resolveThemeForEdit(store, id),
+    updateTheme,
+    resetTheme,
     createCustom,
-    updateCustom,
     deleteCustom
   }
 }

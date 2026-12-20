@@ -128,5 +128,10 @@ export function scheduleConversationTitle(input: AutoConversationTitleInput): vo
   } catch (err) {
     inFlight.delete(conversationId)
     console.error('[server] 自动命名任务登记失败：', err)
+    appLog.error(
+      'agent',
+      '自动命名任务登记失败',
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
   }
 }

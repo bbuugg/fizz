@@ -19,6 +19,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Activity, Bell, Copy, ExternalLink, Globe, Languages, Mic, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import { Input } from '@fizz/ui/input'
+import { Label } from '@fizz/ui/label'
+import { useDirectoryPicker } from '@fizz/agent-kit/shared/hooks/use-directory-picker'
+import { useStateSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
+import type { PrefsSnapshot } from '@fizz/contracts'
 import { LoginSecurity } from './LoginSecurity'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
@@ -324,11 +329,76 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         )}
       </section>
 
+      <WorktreeSettings app={app} />
       <RemoteAccessSection app={app} />
 
       {/* 软件更新（desktop 打包版专属）：宿主没实现 appUpdate 时自己整块不渲染 */}
       <AppUpdateSection />
     </div>
+  )
+}
+
+/** 服务端路径需要在保存时校验，编辑中的值不随偏好广播覆盖。 */
+function WorktreeSettings({ app }: { app: AgentApp }) {
+  const tr = useT()
+  const { api } = app
+  const key = 'fizz.agent.worktreeRoot'
+  const live = useStateSnapshot<PrefsSnapshot>('prefs')?.[key]
+  const [saved, setSaved] = useState('')
+  const [defaultRoot, setDefaultRoot] = useState('')
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const { pick, node } = useDirectoryPicker(app, tr('选择服务端上的 worktree 根目录'))
+  useEffect(() => {
+    let cancelled = false
+    void api?.getPrefs().then(result => {
+      if (cancelled) return
+      setDefaultRoot(result.defaultWorktreeRoot ?? '')
+      setSaved(result.prefs[key] ?? '')
+    }).catch(err => { if (!cancelled) toast.error(String(err)) })
+    return () => { cancelled = true }
+  }, [api])
+  useEffect(() => { if (live !== undefined) setSaved(live) }, [live])
+
+  const save = async () => {
+    if (!api || saving || draft === null) return
+    setSaving(true)
+    try {
+      const result = await api.savePrefs({ [key]: draft.trim() })
+      setSaved(result.prefs[key])
+      setDraft(null)
+      toast.success(tr('worktree 目录已保存'))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <section className="space-y-2">
+      <Label htmlFor="worktree-root">{tr('worktree 根目录')}</Label>
+      <p id="worktree-root-help" className="break-all text-xs text-muted-foreground">
+        {tr('新工作树按项目分目录存放，已有目录不会移动。留空使用默认目录 {path}', {
+          path: defaultRoot || tr('<数据目录>/worktrees')
+        })}
+      </p>
+      <Input id="worktree-root" aria-describedby="worktree-root-help" variant="muted"
+        value={draft ?? saved} placeholder={defaultRoot} disabled={!api || saving}
+        autoCapitalize="none" spellCheck={false} onChange={event => setDraft(event.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" disabled={saving} onClick={async () => {
+          const path = await pick()
+          if (path) setDraft(path)
+        }}>{tr('选择目录')}</Button>
+        <Button variant="outline" size="sm" disabled={saving || !(draft ?? saved)} onClick={() => setDraft('')}>
+          {tr('恢复默认')}
+        </Button>
+        <Button size="sm" disabled={!api || saving || draft === null || draft.trim() === saved} onClick={() => void save()}>
+          {tr('保存')}
+        </Button>
+      </div>
+      {node}
+    </section>
   )
 }
 

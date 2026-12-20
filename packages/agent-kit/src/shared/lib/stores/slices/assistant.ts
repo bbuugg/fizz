@@ -22,8 +22,6 @@
  *
  * ## 与聊天切片的关系
  *
- * 帧协议与聊天完全一致（`ChatStreamFrame`）；工具结果帧经 `lib/tool-actions.ts` 的
- * 解释器广播 UI 动作（open-workspace / project-created）。
  * 差别是**收尾不做服务端对账** —— 历史本来就在本地，帧折进去就是最终结果。
  */
 import type { StateCreator } from 'zustand'
@@ -35,7 +33,6 @@ import type {
 import type { AiPermissionMode } from '@fizz/contracts/types'
 import { applyEvent } from '@fizz/agent-kit/shared/lib/parts'
 import { errorMessage, nextLocalId } from '@fizz/agent-kit/shared/lib/stores/shared'
-import { dispatchProjectUiAction, uiActionsFromEvent } from '@fizz/agent-kit/shared/lib/tool-actions'
 import type { AssistantTarget } from '@fizz/agent-kit/shared/lib/assistant-target'
 import {
   dropAssistantConversation,
@@ -180,12 +177,10 @@ export interface AssistantSlice {
   setAssistantDraft(text: string): void
   /**
    * 在当前会话里发一句话。
-   * `scope` 决定挂哪组工具（互斥）：`'project'` 只有项目工具，`'terminal'` 只有该终端的工具。
-    * `permissionMode` 是这一轮的工具权限档（输入框左侧那颗 pill）；不传 = 服务端按 `confirm`。
+   * `permissionMode` 是这一轮的工具权限档（输入框左侧那颗 pill）；不传 = 服务端按 `confirm`。
    */
   sendAssistant(
     text: string,
-    scope: 'project' | 'terminal',
     target?: AssistantTarget,
     permissionMode?: AiPermissionMode,
     boundTerminalTabKey?: string
@@ -211,7 +206,6 @@ export interface AssistantSlice {
   resendAssistantMessage(
     messageId: string,
     text: string,
-    scope: 'project' | 'terminal',
     target?: AssistantTarget,
     permissionMode?: AiPermissionMode,
     boundTerminalTabKey?: string
@@ -376,8 +370,6 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
     if (frame.type === 'end') return
     if (frame.type !== 'event' || !frame.event) return
     const event = frame.event
-    // 项目管理工具的 UI 动作（打开项目 / 高亮新建）：广播给页面
-    for (const action of uiActionsFromEvent(event)) dispatchProjectUiAction(action)
     writeSession(sessionId, (s) => ({
       ...s,
       updatedAt: Date.now(),
@@ -452,15 +444,15 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       writeSession(activeId, (s) => (s.draft === text ? s : { ...s, draft: text }), false)
     },
 
-    sendAssistant: async (text, scope, target, permissionMode, boundTerminalTabKey) => {
+    sendAssistant: async (text, target, permissionMode, boundTerminalTabKey) => {
       const api = get().getApi()
       if (!api) return
       // 没有当前会话就先建一个（正常路径上挂载时已经 ensure 过）
       const key = get().ensureAssistantSession()
       const current = get().assistantConversations[key]
       if (!current || current.streaming) return
-      const clientTools = scope === 'terminal' ? clientToolsFor(boundTerminalTabKey) : undefined
-      if (scope === 'terminal' && !clientTools?.length) {
+      const clientTools = clientToolsFor(boundTerminalTabKey)
+      if (!clientTools?.length) {
         writeSession(key, (s) => ({ ...s, error: '请先打开一条可用的终端，再使用终端助手' }))
         return
       }
@@ -514,12 +506,11 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
             sessionId,
             text,
             history,
-            // 作用域：决定服务端挂哪组工具（两组互斥）
-            scope,
             // 面板的模型偏好:带了就让服务端严格解析(悬空给 400 人话),不带走服务端缺省
             ...(target ? { configId: target.configId, modelId: target.modelId } : {}),
-            ...(clientTools ? { clientTools } : {}),
-            // 工具权限档:服务端据此给客户端工具(以及项目工具的 readonly)套闸
+            scope: 'terminal',
+            clientTools,
+            // 工具权限档:服务端据此给客户端工具套闸
             ...(permissionMode ? { permissionMode } : {}),
             /**
              * 模型请求重试次数:这是**客户端偏好**(设置页),与主会话同一份。
@@ -570,13 +561,13 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
       await get().getApi()?.stopCommand(request.id, toolCallId).catch(() => undefined)
     },
 
-    resendAssistantMessage: async (messageId, text, scope, target, permissionMode, boundTerminalTabKey) => {
+    resendAssistantMessage: async (messageId, text, target, permissionMode, boundTerminalTabKey) => {
       const key = get().assistantActiveId
       if (!key) return false
       const current = get().assistantConversations[key]
       // 跑着不发：截断放在这里做，一旦放行就是「先删后发」——所以守卫必须在切片之前
       if (!current || current.streaming) return false
-      if (scope === 'terminal' && !clientToolsFor(boundTerminalTabKey)?.length) return false
+      if (!clientToolsFor(boundTerminalTabKey)?.length) return false
       const index = current.messages.findIndex((m) => m.id === messageId)
       if (index < 0) return false
       /**
@@ -589,7 +580,7 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
        * 的「已发出」回包晚一整轮 —— 面板据此清草稿时，输入框会在整个回复期间一直挂着
        * 已经发出去的文本（用户报的就是这个）。发起即返回，失败由会话自己的 `error` 承载。
        */
-        void get().sendAssistant(text, scope, target, permissionMode, boundTerminalTabKey)
+        void get().sendAssistant(text, target, permissionMode, boundTerminalTabKey)
       return true
     },
 

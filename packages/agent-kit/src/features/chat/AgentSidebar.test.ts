@@ -146,4 +146,28 @@ describe('sidebar touch layout contracts', () => {
     expect(source).toContain('resizeSelf={setArchivedHeight}')
     expect(source).toContain('onToggle={() => setArchivedOpen((open) => !open)}')
   })
+
+  it('shows used ACP agents as a stacked strip at the row bottom-right instead of scanning message history', () => {
+    const row = source.slice(source.indexOf('const renderConversationRow'), source.indexOf('const conversationGroup ='))
+    expect(row).toContain('conversation.acpAgentsUsed')
+    expect(row).not.toContain('.messages')
+    expect(row).toContain('showAcpIdentity={!showAcpAgentStack}')
+    expect(row).toContain('<ConversationAcpAgentStack')
+    // 只有 ≥2 个用过的外部 agent 才换成层叠条，单个仍走原来的身份图标槽
+    expect(row).toContain('const showAcpAgentStack = acpAgentsShown.length > 1')
+    // 置顶 / 归档挪到时间位：时间格里叠着两颗按钮，不把标题 / 分支名挤短
+    const timeSlotStart = row.indexOf('relative ml-auto flex h-4 min-w-8')
+    const bottomStart = row.indexOf('第三行**恒占 20px**')
+    expect(timeSlotStart).toBeGreaterThan(-1)
+    expect(bottomStart).toBeGreaterThan(timeSlotStart)
+    const timeSlot = row.slice(timeSlotStart, bottomStart)
+    expect(timeSlot).toContain('aria-label={t("归档会话")}')
+    expect(timeSlot).toContain('aria-label={conversation.pinnedAt ? t("取消置顶") : t("置顶")}')
+    expect(timeSlot).toContain('conversation.pinnedAt && "pr-5"')
+    // 第三行右下角只留类型 / 状态图标与 ACP 层叠条，归档钮不再覆盖图标槽
+    const bottom = row.slice(bottomStart)
+    expect(bottom).toContain('<ConversationRowIcon')
+    expect(bottom).toContain('<ConversationAcpAgentStack')
+    expect(bottom).not.toContain('aria-label={t("归档会话")}')
+  })
 })

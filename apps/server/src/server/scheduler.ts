@@ -30,6 +30,8 @@ import { parseExpression } from 'cron-parser'
 import { isRemoteWorkspace, type TaskTrigger } from '@fizz/contracts/types'
 import { domain, triggerDomain } from './state'
 import { refreshPluginModels } from './plugin-models'
+import { errorDetail } from './lib/http'
+import { appLog } from '@fizz/workspace'
 
 /** cron 轮询间隔：cron 最小单位是分钟，15 秒精度足够，且空转成本只是几次表达式解析 */
 const TICK_MS = 15_000
@@ -119,8 +121,7 @@ type HeadlessTarget =
   | { backend: 'acp'; configId: string; modelId?: string }
 
 /**
- * 从模板取「拿什么跑」：**必须是显式选过的**（表单里选的，或 `create_task_trigger` 从当轮
- * 继承下来的）。不存在「清单第一份 / 配置默认」的隐式回退 —— 回退等于替用户换一个模型跑，
+ * 从模板取「拿什么跑」：**必须是显式选过的**（表单里选的）。不存在「清单第一份 / 配置默认」的隐式回退 —— 回退等于替用户换一个模型跑，
  * 而定时任务无人值守，跑错了旁边没人当场看见（与 `domain.resolveModelConfig` 同一口径）。
  * 配置 / agent 被删时也只报一句点名的人话，不拿别的顶上。
  *
@@ -142,9 +143,9 @@ function resolveHeadlessTarget(trigger: TaskTrigger): HeadlessTarget {
       throw new Error(`定时任务「${trigger.name}」绑定的外部 Agent 已被删除：请编辑它重新选择`)
     }
     if (modelId && !(agent.models ?? []).some((m) => m.value === modelId)) {
-      console.warn(
-        `[triggers] 定时任务「${trigger.name}」绑定的模型「${modelId}」不在外部 Agent「${agent.name}」当前暴露的清单里，本次按 agent 默认跑`
-      )
+      const message = `[triggers] 定时任务「${trigger.name}」绑定的模型「${modelId}」不在外部 Agent「${agent.name}」当前暴露的清单里，本次按 agent 默认跑`
+      console.warn(message)
+      appLog.warn('task', message.replace(/^\[triggers\]\s*/, ''))
       return { backend: 'acp', configId }
     }
     return { backend: 'acp', configId, ...(modelId ? { modelId } : {}) }
@@ -209,14 +210,14 @@ async function processFire(
    */
   const permissionMode = trigger.template.permissionMode ?? 'full'
   if (permissionMode === 'confirm') {
-    console.warn(
-      `[triggers] 定时任务「${trigger.name}」用的是确认档，但无人值守没有审批人：写操作会被拒绝`
-    )
+    const message = `[triggers] 定时任务「${trigger.name}」用的是确认档，但无人值守没有审批人：写操作会被拒绝`
+    console.warn(message)
+    appLog.warn('task', message.replace(/^\[triggers\]\s*/, ''))
   }
   if (target.backend === 'acp' && permissionMode !== 'full') {
-    console.warn(
-      `[triggers] 定时任务「${trigger.name}」跑的是外部 Agent，但权限档是「${permissionMode}」：agent 发来的权限请求等不到人答复，超时后会被拒绝`
-    )
+    const message = `[triggers] 定时任务「${trigger.name}」跑的是外部 Agent，但权限档是「${permissionMode}」：agent 发来的权限请求等不到人答复，超时后会被拒绝`
+    console.warn(message)
+    appLog.warn('task', message.replace(/^\[triggers\]\s*/, ''))
   }
 
   /**
@@ -362,6 +363,7 @@ export function fireTrigger(triggerId: string): void {
   dispatch(state, () =>
     processFire(triggerId).catch((err: unknown) => {
       console.error(`[triggers] 定时任务 ${triggerId} 执行失败：`, err instanceof Error ? err.message : err)
+      appLog.error('task', `定时任务 ${triggerId} 执行失败`, errorDetail(err))
     })
   )
 }
@@ -381,6 +383,7 @@ export function fireTriggerNow(triggerId: string): void {
         `[triggers] 定时任务 ${triggerId} 手动执行失败：`,
         err instanceof Error ? err.message : err
       )
+      appLog.error('task', `定时任务 ${triggerId} 手动执行失败`, errorDetail(err))
     })
   )
 }
@@ -405,6 +408,7 @@ function tickCron(state: SchedulerState): void {
     } catch (err) {
       // 校验路由已经拦过非法表达式，这里只剩「手工改库」的脏数据：跳过即可
       console.error(`[triggers] 定时任务 ${trigger.id} 的 cron 解析失败：`, err)
+      appLog.error('task', `定时任务 ${trigger.id} 的 cron 解析失败`, errorDetail(err))
       continue
     }
     // 启动前的轮次不补跑（重启语义见文件头）；lastCronFire 去重同一分钟内的多次 tick
@@ -464,6 +468,7 @@ export function syncTriggers(): void {
     armAtTriggers(s())
   } catch (err) {
     console.error('[triggers] 定时任务同步失败：', err)
+    appLog.error('task', '定时任务同步失败', errorDetail(err))
   }
 }
 
@@ -490,6 +495,7 @@ export function startTriggerScheduler(): void {
       armAtTriggers(state)
     } catch (err) {
       console.error('[triggers] 调度轮询失败：', err)
+      appLog.error('task', '调度轮询失败', errorDetail(err))
     }
   }, TICK_MS)
   // 别让这个定时器把进程钉住
@@ -520,6 +526,7 @@ export async function stopTriggerScheduler(graceMs = 3_000): Promise<void> {
   state.started = false
   if (state.pending.length) {
     console.warn(`[triggers] 丢弃 ${state.pending.length} 个排队的触发`)
+    appLog.warn('task', `丢弃 ${state.pending.length} 个排队的触发`)
     state.pending.length = 0
   }
   const deadline = Date.now() + graceMs

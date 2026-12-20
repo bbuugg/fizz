@@ -51,7 +51,11 @@ export function createRemoteGitExec(hostId: string): GitExec {
     const res = await remoteExecService.exec(hostId, buildGitCommand(args), {
       cwd,
       timeoutMs: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
-      maxBytes: GIT_MAX_BYTES
+      maxBytes: GIT_MAX_BYTES,
+      signal: opts?.signal,
+      waitForCleanup: true,
+      stdin: opts?.input,
+      onOutput: (_stream, chunk) => opts?.onLine?.(chunk)
     })
     if (res.reason !== 'exit') {
       const reason =

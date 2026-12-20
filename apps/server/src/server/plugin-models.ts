@@ -37,6 +37,7 @@ import type { AiModelConfig } from '@fizz/contracts/types'
 import { discoverServerPlugins, pluginFingerprint, withRuntimeConfig } from './plugin-roots'
 import { domain } from './state'
 import type { PluginModelEntry } from '@fizz/workspace'
+import { appLog } from '@fizz/workspace'
 
 /**
  * 宿主给插件配置 id 加的前缀。用**插件 manifest 的 id**（稳定、跨安装）做命名空间：
@@ -98,7 +99,10 @@ export async function refreshPluginModels(): Promise<void> {
 
     try {
       const { loaded, errors } = await loadPlugins(withRuntimeConfig(enabled))
-      for (const err of errors) console.warn('[models] 插件加载失败（它的模型配置不可用）：', err)
+      for (const err of errors) {
+        console.warn('[models] 插件加载失败（它的模型配置不可用）：', err)
+        appLog.warn('plugin', '插件加载失败（它的模型配置不可用）', String(err))
+      }
       const byId = new Map(descriptors.map((d) => [d.id, d]))
       const entries: PluginModelEntry[] = []
       for (const item of loaded) {
@@ -111,6 +115,11 @@ export async function refreshPluginModels(): Promise<void> {
           ctx.plugin(item.plugin, item.config)
         } catch (err) {
           console.warn(`[models] 插件 apply 失败（已跳过）：${item.id}`, err)
+          appLog.warn(
+            'plugin',
+            `插件 apply 失败（已跳过）：${item.id}`,
+            err instanceof Error ? (err.stack ?? err.message) : String(err)
+          )
           continue
         }
         for (const reg of models.list().slice(before)) {
@@ -121,6 +130,11 @@ export async function refreshPluginModels(): Promise<void> {
       appliedFingerprint = fingerprint
     } catch (err) {
       console.warn('[models] 刷新插件模型配置失败（保留上一次的清单）：', err)
+      appLog.warn(
+        'plugin',
+        '刷新插件模型配置失败（保留上一次的清单）',
+        err instanceof Error ? (err.stack ?? err.message) : String(err)
+      )
     } finally {
       await ctx.dispose().catch(() => {})
     }

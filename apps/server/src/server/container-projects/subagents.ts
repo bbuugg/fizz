@@ -1,5 +1,6 @@
 import type { AgentSubagentOptions } from '@fizz/agent'
 import type { AiModelConfig, SubagentSettings } from '@fizz/contracts/types'
+import { appLog } from '@fizz/workspace'
 
 /** 容器请求中可 JSON 序列化的子智能体配置；图片字节从已内联的历史消息读取。 */
 export type ContainerSubagentOptions = Omit<AgentSubagentOptions, 'images'>
@@ -20,6 +21,11 @@ export function resolveContainerSubagents(
       model = resolveModelConfig(settings.modelConfigId, settings.modelId)
     } catch (err) {
       console.warn('[subagent] 子智能体模型不可用，沿用父会话模型：', err)
+      appLog.warn(
+        'container',
+        '子智能体模型不可用，沿用父会话模型',
+        err instanceof Error ? (err.stack ?? err.message) : String(err)
+      )
     }
   }
 
@@ -31,6 +37,11 @@ export function resolveContainerSubagents(
       perIdModels[def.id] = resolveModelConfig(def.modelConfigId, def.modelId)
     } catch (err) {
       console.warn(`[subagent] 子智能体「${def.name}」的模型不可用，沿用兜底模型：`, err)
+      appLog.warn(
+        'container',
+        `子智能体「${def.name}」的模型不可用，沿用兜底模型`,
+        err instanceof Error ? (err.stack ?? err.message) : String(err)
+      )
     }
   }
   for (const [id, ref] of Object.entries(settings.models ?? {})) {
@@ -40,6 +51,11 @@ export function resolveContainerSubagents(
       perIdModels[id] = resolveModelConfig(ref.modelConfigId, ref.modelId)
     } catch (err) {
       console.warn(`[subagent] 子智能体「${id}」的模型不可用，沿用兜底模型：`, err)
+      appLog.warn(
+        'container',
+        `子智能体「${id}」的模型不可用，沿用兜底模型`,
+        err instanceof Error ? (err.stack ?? err.message) : String(err)
+      )
     }
   }
 

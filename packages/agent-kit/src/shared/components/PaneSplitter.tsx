@@ -126,7 +126,7 @@ export function Splitter({
          * ⚠️ `touch-none` 也不能省：少了它手机上手指一动就被浏览器当成滚动手势抢走
          * （`pointercancel`），表现是「一次只能拖一点点」。
          */
-        'group/resize relative z-10 shrink-0 touch-none select-none [-webkit-touch-callout:none]',
+        'app-no-drag group/resize relative z-20 shrink-0 touch-none select-none [-webkit-touch-callout:none]',
         horizontal
           ? '-mx-2 w-4 cursor-col-resize sm:-mx-1 sm:w-2'
           : '-my-2 h-4 cursor-row-resize sm:-my-1 sm:h-2'

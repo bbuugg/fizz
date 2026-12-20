@@ -4,6 +4,8 @@
  * 名字截断的让位都还算好抄，**最容易走样的恰恰是行尾那颗关闭 ×**（一处内联常占位、一处
  * 绝对定位浮层，hover 底色也各写各的）。收到这里之后，两处的标签在肉眼上就是同一套控件。
  *
+ * 主区方形标签始终预留关闭键宽度，选中或悬停时显示。以下动态让位规则只用于圆角标签。
+ *
  * ## 行尾浮层（关闭 × 及其左侧的 `actions`）是**绝对定位 + 不透明渐变底**
  *
  * 这一层现在装两样东西：`onClose` 的关闭 ×，以及 `actions` 传进来的行内动作（文件面板的
@@ -86,8 +88,7 @@ export interface PanelTabProps extends ComponentProps<'div'> {
   /**
    * 视觉变体：
    * - `'pill'`（默认）：圆角 + 灰底选中态 —— 对话右侧 `SidePanel`、文件面板的标签条用它；
-   * - `'tab'`：**方形 + 顶部 2px 主色横条** —— 主区域 `PanelView` 用它，与参考实现（dogi）
-   *   的主面板标签同款（dogi 的侧栏标签仍是圆角，所以这不是全项目替换，是按标签条选）。
+   * - `'tab'`：主区域的融合标题栏，底部 2px 指示线颜色由分组焦点决定。
    */
   variant?: 'pill' | 'tab'
   /** 标签条上的短名 */
@@ -208,6 +209,7 @@ export function PanelTab({
    * padding 变化（被截断的标签宽度由上限定，见文件头），所以这里不用担心量到被污染的值。
    */
   useEffect(() => {
+    if (variant === 'tab') return
     measureTruncation()
     const el = nameRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -216,7 +218,7 @@ export function PanelTab({
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [measureTruncation, label])
+  }, [measureTruncation, label, variant])
 
   return (
     <div
@@ -235,34 +237,14 @@ export function PanelTab({
         onMouseLeave?.(e)
         resetTruncatedName(e.currentTarget)
         // 让位 padding 刚撤掉，等一帧重量（同一帧里 `:hover` 的样式未必已落地）
-        window.requestAnimationFrame(measureTruncation)
+        if (variant === 'pill') window.requestAnimationFrame(measureTruncation)
       }}
       className={cn(
         // `relative` 是行尾关闭浮层的定位基准；`min-w-0` 让名字能被截断
         'group/tab relative flex min-w-0 items-center transition-colors',
-        // `h-7`：标签的**固定高度**。两处标签条（主区域 `PanelView` / 侧栏 `SidePanel`）都
-        // 按这个来 —— 以前侧栏那份不设高度，被内容撑成比主区域矮一截，肉眼上就不是同一套
-        // 控件了。高度是「这颗粒子长什么样」的一部分，收进共享组件，别留给调用方各写各的。
-        'h-7',
-        variant === 'tab'
-          ? cn(
-              /*
-               * 方形标签 + 顶部 2px 主色横条（主区域 `PanelView`，对齐 dogi 的主面板标签）。
-               *
-               * 横条走 `border-t-2` + `border-t-primary` / `border-t-transparent`，**不用**
-               * 绝对定位的色块：未激活时也必须占住这 2px，否则切换标签时内容会上下跳 2px。
-               * 外框高度不受影响 —— 标签是 `h-7`，而 preflight 把 `box-sizing` 设成
-               * `border-box`，多出来的边框吃的是内容盒。
-               */
-              'border-t-2',
-              active
-                ? 'border-t-primary bg-primary-soft text-foreground'
-                : 'border-t-transparent text-muted-foreground hover:bg-primary-soft'
-            )
-          : cn(
-              'rounded-md',
-              active ? 'bg-primary-soft text-foreground' : 'text-muted-foreground hover:bg-primary-soft'
-            ),
+        variant === 'tab' ? 'h-full' : 'h-7 rounded-md',
+        active ? 'text-foreground' : 'text-muted-foreground',
+        variant === 'pill' && (active ? 'bg-primary-soft' : 'hover:bg-primary-soft'),
         className
       )}
     >
@@ -287,7 +269,10 @@ export function PanelTab({
           title={title}
           aria-pressed={active}
           onClick={onActivate}
-          className="flex min-w-20 items-center gap-1.5 px-2 py-0.5 text-sm"
+          className={cn(
+            'flex min-w-20 items-center gap-1.5 px-2 py-0.5 text-sm',
+            variant === 'tab' && 'h-full flex-auto text-[0.8125rem] pe-7'
+          )}
         >
           {/*
             图标尺寸在共享组件里**统一**成 `size-3.5`：调用方各传各的（主区域 `size-3.5`、
@@ -349,12 +334,12 @@ export function PanelTab({
             data-name-text
             className={cn(
               'min-w-0 truncate',
-              showTrailing &&
+              variant === 'pill' && showTrailing &&
                 nameTruncated &&
                 (showActions ? 'group-hover/tab:pe-12' : 'group-hover/tab:pe-7'),
               // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻 —— 但同样只给
               // 被截断的名字（浮层一直盖着，那段留白是实打实在用的）
-              showTrailing && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
+              variant === 'pill' && showTrailing && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
             )}
           >
             {label}
@@ -375,17 +360,18 @@ export function PanelTab({
             'px-1',
             // 渐变底由本处提供（RowHoverActions 默认不加，以免盖住列表行的 hover 底色）：
             // 默认取标签条底色，下面再按选中 / hover 覆盖。
-            'bg-gradient-to-l from-background from-70% to-transparent',
+            variant === 'pill' && 'bg-gradient-to-l from-background from-70% to-transparent',
             // ⚠️ 这层浮层的圆角必须与标签根**同值**：它是整高矩形，右缘与标签右缘重合；
             // 不跟着走的话它会把标签右上 / 右下那两道圆角盖成直角 —— 表现为「hover 一出现
-            // 关闭 ×，标签就没圆角了」（用户报的 bug）。方形变体（`variant='tab'`）下
-            // 标签根本来就没有圆角，浮层也不加。
+            // 关闭 ×，标签就没圆角了」）。主区标签已预留关闭按钮的宽度，浮层直接透明。
             variant === 'pill' && 'rounded-r-md',
+            variant === 'tab' && 'px-0.5 focus-within:opacity-100',
+            variant === 'tab' && active && 'pointer-events-auto opacity-100',
             // 渐隐底必须跟着标签**当下**的底色走：选中用主题色淡底；未选中平时是透明的
             // （露出标签条的 background），hover 时会铺上 primary-soft —— 所以鼠标 hover 时
             // 渐变也切成 primary-soft，否则右缘那 30% 会是一条与标签底色对不上的白边。
             // 触屏没有 hover：未选中项靠 `[@media(hover:none)]` 常显，渐变保持 background 才对。
-            active ? 'from-primary-soft' : 'group-hover/tab:from-primary-soft'
+            variant === 'pill' && (active ? 'from-primary-soft' : 'group-hover/tab:from-primary-soft')
           )}
         >
           {/* 行内动作在 × **左侧**（文件面板的「从磁盘重新读取」） */}
@@ -394,7 +380,13 @@ export function PanelTab({
             <RowActionButton
               title={`关闭${label}`}
               aria-label={`关闭${label}`}
-              className="hover:text-destructive"
+              // 主区标签的关闭钮固定 24px（触屏可点面积已够），必须覆盖 ROW_ACTION_CLASS
+              // 触摸端的 p-1.5：24px 盒子里再塞 6px 内边距会把 content box 挤到 12px，
+              // 14px 图标在 grid 里向下溢 1px —— 手机上 × 看着偏下的根因。
+              className={cn(
+                'hover:text-destructive',
+                variant === 'tab' && 'grid size-[24px] place-items-center p-0 [@media(hover:none)]:p-0'
+              )}
               onClick={onClose}
             >
               <X className="size-3.5" />

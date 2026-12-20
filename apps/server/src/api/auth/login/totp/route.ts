@@ -1,6 +1,6 @@
 /** 第二步只接受密码验证产生的短期挑战。失败不签发 JWT。 */
-import { authEnabled, signJwt } from '@/lib/auth-jwt'
-import { totp } from '@/lib/server/auth-totp'
+import { authEnabled } from '@/lib/auth-jwt'
+import { loginSessions, totp } from '@/lib/server/auth-totp'
 import { clientIpOf, createRateLimiter, getLoginRateLimiter, rateLimitedResponse } from '@/lib/rate-limit'
 
 const limiter = createRateLimiter({ max: 10, windowMs: 60_000 })
@@ -21,5 +21,5 @@ export async function POST(request: Request): Promise<Response> {
   }
   limiter.reset(ip)
   getLoginRateLimiter().reset(ip)
-  return Response.json({ token: await signJwt(totp.revision, sessionId), canReplace: totp.canReplace(sessionId) }, { headers })
+  return Response.json({ token: await loginSessions.issue(request, sessionId), canReplace: totp.canReplace(sessionId) }, { headers })
 }

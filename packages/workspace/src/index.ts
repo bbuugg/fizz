@@ -7,11 +7,11 @@
  * - `domain.ts` —— AgentDomain：工作区 / 会话 / 模型 / ACP agent / MCP server /
  *   技能设置的领域操作（内存态 + 落盘）；
  * - `trigger-domain.ts` —— TriggerDomain：定时任务的规则存储（与 AgentDomain 并列、共用同一个 store）；
- * - `assistant-store.ts` —— 项目管理助手的会话持久化（一实体一文件,不进会话树）。
  */
 export { JsonStore, SecretBox, resolveDataDir, newId } from './store'
 export { AuthFactorStore, type AuthFactorState, type AuthFactor } from './auth-factor-store'
-export type { CoreData, StoredSshHost } from './store'
+export { LoginSessionStore } from './login-session-store'
+export type { CoreData, StoredSshHost, TrustedHostKey } from './store'
 export { AgentDomain } from './domain'
 export type { ResolvedSshHost, PluginModelEntry } from './domain'
 // 数据导入 / 导出：外壳解析与文件名 ↔ 类型的对应（服务端路由用它拆包，界面用它认文件）
@@ -24,6 +24,7 @@ export {
   parseTransferPayload
 } from './transfer'
 export { TriggerDomain } from './trigger-domain'
+export { PluginTaskDomain } from './plugin-task-domain'
 // 应用日志：全局 logger 单例 + 命名空间注册表（各功能模块用 registerNamespace 自报家门）
 export {
   appLog,

@@ -10,18 +10,10 @@
  * 读后写 / 严格唯一匹配的行为都在下面钉住。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { resolve as absolute } from 'node:path'
 import { resolveInside, type WorkspaceBackend } from '@fizz/contracts/workspace'
-import { applyLiteralEdit, buildAgentTools, buildAssistantShellTools, globToRegExpSource, type AgentToolOptions } from './tools'
+import { applyLiteralEdit, buildAgentTools, globToRegExpSource, type AgentToolOptions } from './tools'
 
 const ROOT = '/root'
-
-/**
- * 绝对路径期望值：助手 cwd 与 `resolveInside` 都走 `node:path`，Windows 上会把
- * `/root/x` 解析成 `<盘符>:\\root\\x`。断言不能写死 POSIX 字面量，否则本机全红、
- * Linux CI 反而绿。
- */
-const at = (p: string): string => absolute(ROOT, p)
 
 function fakeBackend(kind: 'local' | 'remote' = 'local'): WorkspaceBackend {
   return {
@@ -72,20 +64,7 @@ async function run(tools: ReturnType<typeof toolsWith>, name: string, input: unk
   return String(await entry.execute(input, { toolCallId: 'call-1' }))
 }
 
-/** 防止全局助手的 run_command 被工作区根目录拦住，同时钉住普通 Agent 仍必须校验越界。 */
-describe('全局助手命令工具与工作区 Agent 隔离', () => {
-  it.each(['/outside/project', '../outside', ''])('助手允许任意 cwd %j，不经过后端的工作区路径闸', async (workdir) => {
-    const backend = fakeBackend()
-    backend.resolve = vi.fn(() => { throw new Error('不应调用工作区路径校验') })
-    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
-    await run(tools, 'run_command', { command: 'pwd', workdir })
-    expect(backend.exec).toHaveBeenCalledWith('pwd', expect.objectContaining({
-      cwd: at(workdir)
-    }))
-    expect(backend.resolve).not.toHaveBeenCalled()
-    expect(Object.keys(tools)).toEqual(['run_command'])
-  })
-
+describe('工作区工具路径边界', () => {
   it('普通 Agent 的 run_command / 文件读写保持工作区越界校验', async () => {
     const backend = fakeBackend()
     backend.resolve = (path) => resolveInside(ROOT, path)
@@ -97,86 +76,6 @@ describe('全局助手命令工具与工作区 Agent 隔离', () => {
     expect(backend.exec).not.toHaveBeenCalled()
     expect(backend.readFile).not.toHaveBeenCalled()
     expect(backend.writeFile).not.toHaveBeenCalled()
-  })
-
-  it('助手仍检查 cwd 存在且是目录，不把系统错误伪装成可执行', async () => {
-    const backend = fakeBackend()
-    backend.stat = vi.fn(async () => null)
-    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
-    await expect(run(tools, 'run_command', { command: 'pwd', workdir: '/missing' })).rejects.toThrow('working directory not found')
-    backend.stat = vi.fn<WorkspaceBackend['stat']>(async () => ({ type: 'file', size: 1 }))
-    await expect(run(tools, 'run_command', { command: 'pwd', workdir: '/file' })).rejects.toThrow('not a directory')
-    expect(backend.exec).not.toHaveBeenCalled()
-  })
-
-  it('助手仍遵守实时权限档、审批拒绝与无通道时拒绝执行', async () => {
-    const backend = fakeBackend()
-    let mode: 'readonly' | 'confirm' | 'full' = 'readonly'
-    const requestConfirm = vi.fn(async () => false)
-    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', getPermissionMode: () => mode, requestConfirm, backend })
-    expect(await run(tools, 'run_command', { command: 'pwd', workdir: '/outside' })).toContain('read-only')
-    mode = 'confirm'
-    expect(await run(tools, 'run_command', { command: 'pwd', workdir: '/outside' })).toContain('user denied')
-    expect(backend.exec).not.toHaveBeenCalled()
-    mode = 'full'
-    await run(tools, 'run_command', { command: 'pwd', workdir: '/outside' })
-    expect(requestConfirm).toHaveBeenCalledOnce()
-    expect(backend.exec).toHaveBeenCalledOnce()
-    const noConfirm = buildAssistantShellTools(ROOT, { permissionMode: 'confirm', backend })
-    expect(await run(noConfirm, 'run_command', { command: 'pwd' })).toContain('no confirmation channel is available')
-    expect(backend.exec).toHaveBeenCalledOnce()
-  })
-
-  it('助手超长输出不向默认项目根写缓存，描述不再要求调用不存在的 read 工具', async () => {
-    const backend = fakeBackend()
-    backend.exec = vi.fn<WorkspaceBackend['exec']>(async () => ({ stdout: 'line\n'.repeat(2000), stderr: '', exitCode: 0, reason: 'exit', truncated: false }))
-    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
-    expect(await run(tools, 'run_command', { command: 'long output', workdir: '/outside' })).toContain('output too long to save')
-    expect(backend.mkdirp).not.toHaveBeenCalled()
-    expect(backend.writeFile).not.toHaveBeenCalled()
-    expect(tools.run_command.description).not.toContain('.fizz/tool-output')
-    expect(tools.run_command.description).not.toContain('用 read')
-  })
-
-  it('助手与普通 Agent 交替调用时，普通 Agent 的边界仍然生效', async () => {
-    const backend = fakeBackend()
-    backend.resolve = (path) => resolveInside(ROOT, path)
-    const agent = toolsWith(backend)
-    const assistant = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
-    await run(assistant, 'run_command', { command: 'pwd', workdir: '/outside' })
-    await expect(run(agent, 'run_command', { command: 'pwd', workdir: '/outside' })).rejects.toThrow()
-    await run(agent, 'run_command', { command: 'pwd', workdir: 'src' })
-    expect(backend.exec).toHaveBeenCalledTimes(2)
-    expect(backend.exec).toHaveBeenLastCalledWith('pwd', expect.objectContaining({ cwd: at('src') }))
-  })
-
-  it('助手在任意 cwd 下仍传递超时与停止回调，权限批准后才运行', async () => {
-    const backend = fakeBackend()
-    const requestConfirm = vi.fn(async () => true)
-    const onCommandStart = vi.fn((_id: string, stop: () => void) => stop())
-    const onCommandEnd = vi.fn()
-    const tools = buildAssistantShellTools(ROOT, {
-      permissionMode: 'confirm', backend, requestConfirm, onCommandStart, onCommandEnd
-    })
-    await run(tools, 'run_command', { command: 'build', workdir: '/outside', timeoutMs: 10000 })
-    expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'run_command', command: 'build' }))
-    expect(backend.exec).toHaveBeenCalledWith('build', expect.objectContaining({
-      cwd: at('/outside'), timeoutMs: 10000, signal: expect.objectContaining({ aborted: true })
-    }))
-    expect(onCommandEnd).toHaveBeenCalledExactlyOnceWith('call-1')
-  })
-
-  it('助手后台命令使用任意 cwd，但仍要求登记通道', async () => {
-    const backend = fakeBackend()
-    const tools = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend })
-    expect(await run(tools, 'run_command', { command: 'watch', workdir: '/outside', run_in_background: true }))
-      .toContain('no background-task registration channel')
-    const onBackgroundCommand = vi.fn(async () => ({ id: 'task-1' }))
-    const supported = buildAssistantShellTools(ROOT, { permissionMode: 'full', backend, onBackgroundCommand })
-    expect(await run(supported, 'run_command', { command: 'watch', workdir: '/outside', run_in_background: true }))
-      .toContain('task-1')
-    expect(onBackgroundCommand).toHaveBeenCalledWith(expect.objectContaining({ cwd: at('/outside') }))
-    expect(backend.exec).not.toHaveBeenCalled()
   })
 })
 
@@ -332,17 +231,20 @@ describe('buildAgentTools · 全部经后端路由', () => {
     expect(backend.exec).not.toHaveBeenCalled()
   })
 
-  it('远端后台命令仅在接入任务登记表且通过权限审批后启动', async () => {
+  it('远端后台命令仅在接入任务登记表且通过权限闸后启动', async () => {
     const backend = fakeBackend('remote')
     const onBackgroundCommand = vi.fn().mockResolvedValue({ id: 'ssh-task' })
-    const tools = toolsWith(backend, { permissionMode: 'readonly', onBackgroundCommand })
-    await run(tools, 'run_command', { command: 'build', run_in_background: true })
+    const readonlyTools = toolsWith(backend, { permissionMode: 'readonly', onBackgroundCommand })
+    await run(readonlyTools, 'run_command', { command: 'build', run_in_background: true })
     expect(onBackgroundCommand).not.toHaveBeenCalled()
+    // confirm 档先过审批卡，批准后照常登记成后台任务（与前台同一条权限闸）
     const requestConfirm = vi.fn().mockResolvedValue(true)
-    const approved = toolsWith(backend, { permissionMode: 'confirm', requestConfirm, onBackgroundCommand })
-    expect(await run(approved, 'run_command', { command: 'build', run_in_background: true })).toContain('ssh-task')
+    const confirmTools = toolsWith(backend, { permissionMode: 'confirm', requestConfirm, onBackgroundCommand })
+    expect(await run(confirmTools, 'run_command', { command: 'build', run_in_background: true })).toContain('ssh-task')
     expect(requestConfirm).toHaveBeenCalledTimes(1)
-    expect(onBackgroundCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'build', cwd: ROOT }))
+    expect(onBackgroundCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'build', cwd: ROOT, toolCallId: 'call-1' })
+    )
     expect(backend.exec).not.toHaveBeenCalled()
   })
 

@@ -82,3 +82,31 @@ describe('foldEventIntoParts：agent 回传图片', () => {
     expect(parts[0]).toMatchObject({ type: 'text', text: '截图：' })
   })
 })
+
+
+describe('foldEventIntoParts：子智能体转后台', () => {
+  it('subagent-end background 把 taskId 记到 delegation.backgroundTaskId', () => {
+    const parts: AgentMessagePart[] = [
+      { type: 'tool-call', toolCallId: 'parent-1', toolName: 'agent-explorer', input: {} }
+    ]
+    foldEventIntoParts(parts, {
+      type: 'subagent-start',
+      toolCallId: 'parent-1',
+      subagentId: 'explorer',
+      name: '侦察',
+      task: '找入口'
+    })
+    foldEventIntoParts(parts, {
+      type: 'subagent-end',
+      toolCallId: 'parent-1',
+      status: 'background',
+      taskId: 'task-9'
+    })
+    const call = parts[0]
+    expect(call?.type).toBe('tool-call')
+    if (call?.type === 'tool-call') {
+      expect(call.delegation?.status).toBe('background')
+      expect(call.delegation?.backgroundTaskId).toBe('task-9')
+    }
+  })
+})

@@ -148,6 +148,7 @@ class V1Connection implements AcpConnection {
     const sessionCaps = caps?.sessionCapabilities
     const image = caps?.promptCapabilities?.image
     this.init = {
+      mcpHttp: this.mcpCapabilities?.http === true,
       promptImage: typeof image === 'boolean' ? image : null,
       canList: Boolean(sessionCaps?.list),
       canDelete: Boolean(sessionCaps?.delete),

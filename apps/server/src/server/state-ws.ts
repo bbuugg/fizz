@@ -48,7 +48,14 @@ import { diffList, type ConversationSummary } from '@fizz/contracts'
 import { listServerSkills } from './skill-roots'
 import { acpAgentViews } from './acp-agent-views'
 import { domain, eventBus, markDirty, stateBus, triggerDomain } from './state'
+import { listPendingHostKeyCheckEvents } from './ssh/host-key-gate'
+import { terminalSessions } from './terminal/persistent'
+import { listTerminalAgentStatuses } from './terminal/agent-status'
+import { listCliAgents } from './terminal/agent-catalog'
+import { listOrchestrationSnapshot } from './orchestration'
 import { rejectSocket } from './lib/ws'
+import { errorDetail } from './lib/http'
+import { appLog } from '@fizz/workspace'
 import { verifyWsToken } from './auth'
 import { listActiveRuns } from './chat-run'
 import { tunnelManager } from './ssh/tunnels'
@@ -73,6 +80,13 @@ const GLOBAL_KEYS = [
   'taskTriggers',
   'git',
   'activeRuns',
+  'terminalSessions',
+  /** 终端内 CLI agent 的实时状态（hooks / OSC 7501 / 启动身份） */
+  'terminalAgents',
+  /** CLI agent 目录 + 本机 PATH 探测结果 */
+  'cliAgents',
+  /** 多智能体编排快照（Run / Task / Dispatch / Message） */
+  'orchestration',
   /**
    * 容器型项目的运行态。
    *
@@ -129,6 +143,11 @@ const GLOBAL_PROVIDERS: Record<GlobalKey, () => Promise<unknown>> = {
    * 轮次开始 / 结束时对话路由会 `markDirty(['activeRuns'])`。
    */
   activeRuns: async () => listActiveRuns(),
+  /** 服务端保活终端统一索引（SSH / 本机 / 会话侧栏），状态栏面板与标签恢复共用一份 */
+  terminalSessions: async () => terminalSessions.summary(),
+  terminalAgents: async () => listTerminalAgentStatuses(),
+  cliAgents: async () => listCliAgents(),
+  orchestration: async () => listOrchestrationSnapshot(),
   containerProjects: () => containerProjectsSnapshot(),
   /**
    * 客户端偏好：直接读 store 里那份（`domain.getPrefs()` 已经归一化过）。
@@ -152,7 +171,7 @@ async function buildHealth(): Promise<{
   const skills = await listServerSkills(workspaces[0]?.path)
   return {
     name: 'fizz-server',
-    version: '0.0.45',
+    version: '0.0.46',
     hasModels: models.length > 0,
     workspaceCount: workspaces.length,
     conversationCount: conversations.length,
@@ -199,6 +218,16 @@ const wss = new WebSocketServer({ noServer: true })
 const clients = new Set<WebSocket>()
 const conversationBaselines = new WeakMap<WebSocket, ConversationSummary[]>()
 const patchClients = new WeakSet<WebSocket>()
+/**
+ * 连接刚建立时，`sendInit` 需要并行计算一批快照。期间不能把实时帧直接发出去：
+ * 初始化快照一旦后到，客户端会按收到顺序把它覆盖回去，旧的 `activeRuns` 就可能把
+ * 已结束的会话重新标成「进行中」（手机版刷新后才恢复正是这个表现）。
+ *
+ * 每条连接单独排队，等 init 发出后再按产生顺序补发。这样既不丢瞬时事件，也不会让
+ * 初始化快照覆盖它开始计算之后发生的变化。
+ */
+const initializing = new WeakSet<WebSocket>()
+const initialQueues = new WeakMap<WebSocket, string[]>()
 
 /** 算某个 key 的快照（只认 `GLOBAL_KEYS` 里的域） */
 async function snapshotForKey(key: string): Promise<unknown> {
@@ -212,6 +241,16 @@ function send(ws: WebSocket, message: unknown): void {
 }
 
 function sendEncoded(ws: WebSocket, message: string): void {
+  if (initializing.has(ws)) {
+    const queue = initialQueues.get(ws)
+    if (queue) queue.push(message)
+    else initialQueues.set(ws, [message])
+    return
+  }
+  sendEncodedNow(ws, message)
+}
+
+function sendEncodedNow(ws: WebSocket, message: string): void {
   if (ws.readyState === ws.OPEN) {
     try {
       ws.send(message)
@@ -262,11 +301,24 @@ async function sendInit(ws: WebSocket): Promise<void> {
   const conversations = domain.listConversations()
   snapshots.conversations = conversations
   conversationBaselines.set(ws, conversations)
-  send(ws, { type: 'init', snapshots })
+  // `sendInit` itself must bypass the queue. Everything that arrived while the
+  // snapshots were being calculated is sent immediately after this init frame.
+  if (!clients.has(ws)) return
+  sendEncodedNow(ws, JSON.stringify({ type: 'init', snapshots }))
+  initializing.delete(ws)
+  const queued = initialQueues.get(ws)
+  initialQueues.delete(ws)
+  for (const message of queued ?? []) sendEncodedNow(ws, message)
+  // 瞬时事件里的主机密钥确认可能在 init 计算期间 / 之前就已发出（如刷新页面）：
+  // 补发当前仍待决的确认，避免新端收不到弹窗只能等 120s 超时。
+  for (const event of listPendingHostKeyCheckEvents()) {
+    sendEncodedNow(ws, JSON.stringify({ type: 'event', event }))
+  }
 }
 
 function onConnect(ws: WebSocket): void {
   clients.add(ws)
+  initializing.add(ws)
   void sendInit(ws)
   // 增量显式协商，旧版桌面 / 手机仍收 snapshot，不能升级服务端就让旧客户端停更。
   ws.on('message', raw => {
@@ -278,6 +330,8 @@ function onConnect(ws: WebSocket): void {
   })
   ws.on('close', () => {
     clients.delete(ws)
+    initializing.delete(ws)
+    initialQueues.delete(ws)
   })
   ws.on('error', () => undefined)
 }
@@ -310,12 +364,15 @@ async function flush(): Promise<void> {
         broadcast(key, data)
       } catch (err) {
         console.error(`[state-ws] 计算快照失败（${key}）：`, err)
+        appLog.error('system', `计算状态快照失败（${key}）`, errorDetail(err))
       }
     })
   )
   flushing = false
   if (pending.size) scheduleFlush()
 }
+
+terminalSessions.onChange(() => markDirty(['terminalSessions']))
 
 stateBus.on('dirty', (keys: Iterable<string>) => {
   for (const key of keys) pending.add(key)
@@ -490,7 +547,7 @@ export function handleStateUpgrade(
   void (async () => {
     try {
       if (auth) {
-        const err = await verifyWsToken(url)
+        const err = await verifyWsToken(url, socket)
         if (err) {
           rejectSocket(socket, 'HTTP/1.1 401 Unauthorized\r\n\r\n')
           return

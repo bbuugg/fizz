@@ -11,6 +11,7 @@ import {
 } from "./dialog"
 import { Kbd } from "./kbd"
 import { SearchIcon } from "lucide-react"
+import { SlidingHighlight } from "./sliding-highlight"
 
 function Command({
   className,
@@ -174,17 +175,27 @@ function CommandInput({
 
 function CommandList({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.List>) {
+  const listRef = React.useRef<HTMLDivElement | null>(null)
   return (
     <CommandPrimitive.List
       data-slot="command-list"
+      {...props}
+      ref={listRef}
+      /*
+       * `relative` 给滑动高亮层当坐标系（高亮层在 sizer 里、以本容器 padding box 定位，
+       * 坐标取内容区坐标，滚动时跟着行一起滚）。见 `SlidingHighlight`。
+       */
       className={cn(
-        "max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto no-scrollbar",
+        "relative max-h-[300px] scroll-py-1 overflow-x-hidden overflow-y-auto no-scrollbar",
         className
       )}
-      {...props}
-    />
+    >
+      <SlidingHighlight containerRef={listRef} />
+      {children}
+    </CommandPrimitive.List>
   )
 }
 
@@ -247,8 +258,12 @@ function CommandItem({
          *    `--popover`。暗色下 background 0.145、popover 0.205，soft 算出来才 0.224
          *    —— 比面板底色只亮一点点，选中行几乎看不出来（用户实测反馈）。
          *    subtle 落在 0.278，与侧栏选中行同一档，暗色下才分得清。
+         *
+         * 底色**不画在行上**：交给列表的滑动高亮层（`SlidingHighlight`，由 `CommandList` /
+         * `PickerList` 渲染）—— 行自己换底色是「瞬间跳变」，高亮层才能从上一行滑过来。
+         * 这里只留文字色（对比度即时生效）。
          */
-        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-primary-subtle data-[selected=true]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+        "relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
       {...props}

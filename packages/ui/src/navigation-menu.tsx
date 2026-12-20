@@ -126,7 +126,7 @@ function NavigationMenuViewport({
         className="isolate z-50 flex justify-center"
       >
         <NavigationMenuPrimitive.Popup
-          className="origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:zoom-in-90 data-closed:animate-out data-closed:zoom-out-90"
+          className="origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:zoom-in-90 data-closed:animate-out data-closed:zoom-out-90 data-closed:fill-mode-forwards"
         >
           <NavigationMenuPrimitive.Viewport
             data-slot="navigation-menu-viewport"

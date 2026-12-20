@@ -3,8 +3,7 @@ import { Gauge, Layers } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@fizz/ui/popover";
 import { Button } from "@fizz/ui/button";
-import { useGlassPanel } from "@fizz/ui/liquid-glass";
-import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
+import { Progress } from "@fizz/ui/progress";
 import { CHAT_ICON_PILL } from "@fizz/agent-kit/features/chat/composer";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
@@ -17,7 +16,7 @@ import {
 import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
 
 /**
- * 上下文用量圆环：输入框操作行右侧的小环 + **点击**弹出的详情卡。
+ * 上下文用量圆环：输入框操作行右侧的小环 + 悬停或点击打开的同一张详情卡。
  *
  * 按会话类型分两条数据来源：
  * - **内置 agent（内置）**：分子取最近一条助手消息落盘的 `usage.contextTokens`
@@ -33,8 +32,6 @@ export function ContextRing({ app }: { app: AgentApp }) {
   const t = useT();
   const loadDefaultContextWindow = app.loadDefaultContextWindow;
   const isAcp = turnIsAcp(app);
-  // 弹出面板的液态玻璃外壳与边缘光圈（指针追踪）由 Hook 统一给
-  const glass = useGlassPanel();
   const conversation = app.conversations.find(
     (c) => c.id === app.activeConversationId,
   );
@@ -165,66 +162,68 @@ export function ContextRing({ app }: { app: AgentApp }) {
   const R = 7;
   const CIRC = 2 * Math.PI * R;
 
-  /**
-   * 悬停提示：**只放占用本身**（`已用 / 窗口 · 百分比`）—— 详情在点击后的卡片里。
-   * 数字用 `tabular-nums`，鼠标扫过时不抖。
-   * `used` 还没拿到（上游不报 usage / 刚开新会话）时把分子写成 `—`，分母照给。
-   */
-  const usageTip = (
-    <span className="tabular-nums">
-      {used !== null ? used.toLocaleString() : "—"}
-      {" / "}
-      {contextWindow.toLocaleString()}
-      {percentText !== null ? ` · ${percentText}%` : ""}
-    </span>
+  // 整轮累计值只作明细，不能拿来计算窗口占用。
+  const usage = (
+    <div className="flex flex-col gap-3 text-sm tabular-nums">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-1.5 font-medium text-foreground">
+          <Gauge aria-hidden className="size-4 shrink-0" />
+          {t("上下文用量")}
+        </span>
+        <span className="text-muted-foreground">{percentText === null ? "—" : `${percentText}%`}</span>
+      </div>
+      {ratio !== null && <Progress value={ratio * 100} aria-label={t("上下文用量")} />}
+      <span>{used?.toLocaleString() ?? "—"} / {contextWindow.toLocaleString()} tokens</span>
+      {!isAcp && lastUsage && (
+        <dl className="flex flex-col gap-1">
+          {([
+            [t("上轮输入"), lastUsage.inputTokens],
+            [t("上轮输出"), lastUsage.outputTokens],
+            [t("其中思考"), lastUsage.reasoningTokens],
+          ] as const).map(([label, count]) => count != null && (
+            <div key={label} className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd>{count.toLocaleString()}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
   );
 
   return (
     <Popover>
-      {/*
-        提示挂在**外层 span** 上，不套 PopoverTrigger：触发器自带 `data-state`，
-        `TooltipTrigger asChild` 注进去的状态会把它盖掉。span 与按钮等大。
-      */}
-      <IconTip label={usageTip}>
-        <span className="inline-flex">
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              /*
-               * **悬停不改圆环颜色**（用户要求）：圆环用 `stroke-*` 上色，颜色本身是
-               * 用量告警语义（灰 / 琥珀 / 红），hover 一变就会被误读成「占用变了」。
-               * hover 只出上面那条占用提示，详情仍然点击才弹。
-               */
-              className={CHAT_ICON_PILL}
-              aria-label={t("上下文用量")}
-            >
-              <svg viewBox="0 0 18 18" className="size-4 shrink-0" aria-hidden>
-                <circle
-                  cx="9"
-                  cy="9"
-                  r={R}
-                  fill="none"
-                  strokeWidth="2.5"
-                  className="stroke-muted-foreground/25"
-                />
-                {ratio !== null && ratio > 0 && (
-                  <circle
-                    cx="9"
-                    cy="9"
-                    r={R}
-                    fill="none"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeDasharray={`${(ratio * CIRC).toFixed(2)} ${CIRC.toFixed(2)}`}
-                    transform="rotate(-90 9 9)"
-                    className={tone}
-                  />
-                )}
-              </svg>
-            </button>
-          </PopoverTrigger>
-        </span>
-      </IconTip>
+      <PopoverTrigger asChild openOnHover delay={10} closeDelay={100}>
+        <button
+          type="button"
+          className={CHAT_ICON_PILL}
+          aria-label={t("上下文用量")}
+        >
+          <svg viewBox="0 0 18 18" className="size-4 shrink-0" aria-hidden>
+            <circle
+              cx="9"
+              cy="9"
+              r={R}
+              fill="none"
+              strokeWidth="2.5"
+              className="stroke-muted-foreground/25"
+            />
+            {ratio !== null && ratio > 0 && (
+              <circle
+                cx="9"
+                cy="9"
+                r={R}
+                fill="none"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeDasharray={`${(ratio * CIRC).toFixed(2)} ${CIRC.toFixed(2)}`}
+                transform="rotate(-90 9 9)"
+                className={tone}
+              />
+            )}
+          </svg>
+        </button>
+      </PopoverTrigger>
       {/*
         与「模型 / 权限」那几个下拉保持一套外观：液态玻璃外壳。
         圆环在输入行偏右，`align="end"` 在窄屏上会把卡片顶到视口左缘，
@@ -235,24 +234,10 @@ export function ContextRing({ app }: { app: AgentApp }) {
         align="end"
         sideOffset={6}
         collisionPadding={8}
-        className={cn("w-64 overflow-hidden rounded-xl ring-0", glass.className)}
-        {...glass.handlers}
+        className={cn("w-64 overflow-hidden rounded-xl")}
       >
-        {glass.edge}
         <div className="max-h-[calc(100vh_-_4rem)] space-y-2 overflow-y-auto text-xs">
-          <div className="flex items-center gap-1.5 font-medium text-foreground">
-            <Gauge className="size-3.5" />
-            {t("上下文用量")}
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-lg font-semibold tabular-nums">
-              {used !== null ? used.toLocaleString() : "—"}
-            </span>
-            <span className="text-muted-foreground">
-              / {contextWindow.toLocaleString()} tokens
-              {percentText !== null && ` · ${percentText}%`}
-            </span>
-          </div>
+          {usage}
           {/*
             手动压缩只给内置 agent：ACP 的上下文由 agent 自己管，协议里没有压缩这一环。
             与自动压缩共用服务端同一份逻辑，只是触发条件由人点这里。

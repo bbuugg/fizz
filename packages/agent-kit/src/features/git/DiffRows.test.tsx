@@ -116,6 +116,7 @@ describe('并排视图折行开关', () => {
       />
     )
     expect(html.match(/overflow-x-auto/g)).toHaveLength(2)
+    expect(html).not.toContain('no-scrollbar')
     expect(html).toContain('aria-label="修改前代码"')
     expect(html).toContain('aria-label="修改后代码"')
     expect(html.match(/tabindex="0"/g)).toHaveLength(2)

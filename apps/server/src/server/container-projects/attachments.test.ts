@@ -42,7 +42,7 @@ describe('容器附件内联', () => {
     expect(inline[0]!.parts[0]).toMatchObject({ url: 'data:image/png;base64,AID/' })
     const messages = await toModelMessages(inline)
     expect(messages[0]!.content).toEqual([
-      { type: 'image', mediaType: 'image/png', image: new Uint8Array([0, 128, 255]) }
+      { type: 'file', mediaType: 'image/png', data: new Uint8Array([0, 128, 255]), filename: 'image.png' }
     ])
   })
 

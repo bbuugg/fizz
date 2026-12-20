@@ -2,7 +2,7 @@
  * 新建 worktree 表单内容；由管理工作区页的弹窗承载，关闭后卸载，下次打开重新读取分支。
  *
  * 从「项目设置 → 工作区 → 管理工作区 → 新建工作区」打开：在**当前项目**下按某个分支拉一个 git worktree，
- * 目录固定落在 `<项目目录>/.worktree/<标识>`，创建后登记为同一项目的独立工作区。
+ * 根目录由服务端通用设置决定，创建后登记为同一项目的独立工作区。
  * 展示名沿用当前项目名；工作区由目录标识与分支区分，不再单独配置项目名。
  *
  * 与流程节点的工作区（`.fizz/`）是两码事：这个只是给人在浏览器里开一个独立工作树的
@@ -128,8 +128,7 @@ export function NewWorktreePage({
               placeholder={tr('英文标识，如 feature-login')}
             />
             <p className="text-xs text-muted-foreground">
-              {tr('目录会建在 {path}/.worktree/{id}，分支名为 worktree/{id}。', {
-                path: workspace?.path ?? tr('<项目目录>'),
+              {tr('目录由「设置 → 通用 → worktree 根目录」指定，分支名为 worktree/{id}。', {
                 id: cleanIdentifier || 'xxx'
               })}
             </p>

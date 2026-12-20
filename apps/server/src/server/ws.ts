@@ -27,7 +27,6 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { rejectSocket, resolveUpgradeUrl, type UpgradeableServer } from './lib/ws'
 import { handleTerminalUpgrade } from './terminal/ws'
-import { totp } from './auth-totp'
 import { handleSshTerminalUpgrade } from './ssh/ws'
 import { handleStateUpgrade, matchStatePath } from './state-ws'
 import { handleBrowserUpgrade, matchBrowserPath } from './browser-ws'
@@ -57,11 +56,6 @@ export function routeUpgrade(
       // 畸形 / 绝对形式的 req.url（扫描器常发）：`new URL` 已经吞了异常，这里拒掉
       rejectSocket(socket, 'HTTP/1.1 400 Bad Request\r\n\r\n')
       return true
-    }
-    // 认证配置变化时关闭旧的外部长连接，桌面进程内通道不受影响。
-    if (auth) {
-      const unsubscribe = totp.onRotation(() => socket.destroy())
-      socket.once('close', unsubscribe)
     }
     if (url.pathname === TERMINAL_WS_PATH) {
       handleTerminalUpgrade(req, socket, head, url, auth)

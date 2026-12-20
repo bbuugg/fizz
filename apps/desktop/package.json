@@ -1,6 +1,6 @@
 {
   "name": "@fizz/desktop",
-  "version": "0.0.45",
+  "version": "0.0.46",
   "description": "Fizz",
   "private": true,
   "repository": {
@@ -20,8 +20,8 @@
     "build:speech": "node ../server/scripts/build-speech.mjs --out ./out/speech",
     "build": "npm run build:main && npm run build:preload && npm run build:renderer && npm run build:win-sandbox && npm run build:speech",
     "start": "electron .",
-    "pack:dir": "npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --dir",
-    "pack": "npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --publish never",
+    "pack:dir": "node scripts/fix-node-pty-mode.mjs && npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --dir",
+    "pack": "node scripts/fix-node-pty-mode.mjs && npm run build:web --prefix ../.. && npm run build:mobile:hosted --prefix ../.. && npm run build && electron-builder --publish never",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
@@ -111,13 +111,13 @@
       "out/**/*",
       "resources/**/*",
       "package.json",
-      "!**/node_modules/node-pty/prebuilds/darwin-*",
-      "!**/node_modules/node-pty/prebuilds/win32-arm64",
       "!**/node_modules/node-pty/**/*.pdb",
       "!**/node_modules/node-pty/**/*.iobj",
       "!**/node_modules/node-pty/**/*.ipdb",
       "!**/node_modules/node-pty/**/*.lib",
       "!**/node_modules/node-pty/**/*.exp",
+      "!**/node_modules/ssh2/lib/protocol/crypto/build/**",
+      "!**/node_modules/cpu-features/build/**",
       "!**/node_modules/**/*.map",
       "!**/node_modules/**/*.d.ts",
       "!**/node_modules/**/*.pdb",

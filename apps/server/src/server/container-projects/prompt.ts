@@ -16,6 +16,7 @@ import { createAppContext, PromptService, WorkspaceService } from '@fizz/plugin'
 import type { PluginDescriptor } from '@fizz/plugin'
 import { loadPluginModule } from '@fizz/plugin/loader'
 import { withRuntimeConfig } from '../plugin-roots'
+import { appLog } from '@fizz/workspace'
 
 /** 提供「上下文注入」的插件 id（内置，随产品分发） */
 const CONTEXT_INJECTION_PLUGIN = 'context-injection'
@@ -51,6 +52,11 @@ export async function renderContextInjectionPrompt(opts: {
     return (await prompt.render()).trim()
   } catch (err) {
     console.warn('[container] 上下文注入渲染失败（本轮不带插件提示词）：', err)
+    appLog.warn(
+      'container',
+      '上下文注入渲染失败（本轮不带插件提示词）',
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
     return ''
   } finally {
     await ctx.dispose().catch(() => undefined)

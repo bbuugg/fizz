@@ -17,6 +17,20 @@ export function describeError(err: unknown): { status: 400 | 500; message: strin
   return { status: clientIssue ? 400 : 500, message }
 }
 
+/**
+ * 错误 → 应用日志的多行 `detail`（优先 stack，保留调用栈现场）。
+ * 与 `plugin-log-sink.ts` 的 `textOf` 同一口径，只是给直接调 `appLog` 的调用点复用。
+ */
+export function errorDetail(err: unknown): string {
+  if (err instanceof Error) return err.stack ?? err.message
+  if (typeof err === 'string') return err
+  try {
+    return JSON.stringify(err) ?? String(err)
+  } catch {
+    return String(err)
+  }
+}
+
 /** 定长比较，避免用 `===` 比 token 带来的时序侧信道 */
 export function timingSafeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a)

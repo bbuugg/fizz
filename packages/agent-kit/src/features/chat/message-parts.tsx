@@ -10,7 +10,8 @@
  */
 import { Fragment, memo, useMemo, useState, type ReactNode } from 'react'
 import { ArrowUp, Check, Copy, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react'
-import { ShimmerLabel } from '@fizz/agent-kit/shared/ai-elements/shimmer-label'
+import { WorkingOrb } from '@fizz/ui/working-orb'
+import { TraceIcon, TraceLine, TraceTitle } from '@fizz/ui/trace'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -20,6 +21,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
+import { Sources } from './ProcessTrace'
+import { taskProgress, webSourcesOf } from '@fizz/agent-kit/shared/lib/process-adapters'
 import { PartView } from '@fizz/agent-kit/features/chat/PartView'
 import { TurnStepGroup } from '@fizz/agent-kit/features/chat/TurnStepGroup'
 import {
@@ -40,6 +43,7 @@ import {
   isStoppableToolRunning,
   textOf
 } from '@fizz/agent-kit/shared/lib/parts'
+import { textOutputAfterByPart } from '@fizz/agent-kit/shared/lib/turn-step'
 import {
   normalizeFollowup,
   formatFollowupAnswer,
@@ -57,8 +61,7 @@ import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 /**
  * 消息底部的「正在思考…」行：还没有任何 part 时、以及「在等模型下一步」时共用同一个观感。
  *
- * 文案用 `ShimmerLabel`（与分组抬头、思考条触发器同一份组件）：同一个「思考中」不能
- * 一会儿扫光、一会儿转圈，观感要一致。
+ * 用 TraceLine / TraceTitle 的运行中状态，使这里的流光与「正在工作…」使用同一套样式。
  *
  * `placeholder`：给消息底部那个「状态行槽位」占位用（这时没什么可报，比如工具刚出结果、
  * 模型还没开始下一步）。占位借的是**同一份排版**而不是写死高度 —— `text-sm` 的行高跟
@@ -69,14 +72,10 @@ export function ThinkingRow({ placeholder = false }: { placeholder?: boolean }) 
   // 订阅语言：切成英文后这行字要跟着变（`useT()` 同时提供文案）
   const tr = useT()
   return (
-    <div
-      className={cn(
-        'flex items-center gap-2 text-sm text-muted-foreground',
-        placeholder && 'invisible'
-      )}
-    >
-      <ShimmerLabel active={!placeholder}>{tr('正在思考…')}</ShimmerLabel>
-    </div>
+    <TraceLine status={placeholder ? undefined : 'running'} className={placeholder ? 'invisible' : undefined}>
+      <TraceIcon>{!placeholder && <WorkingOrb />}</TraceIcon>
+      <TraceTitle>{tr('正在思考…')}</TraceTitle>
+    </TraceLine>
   )
 }
 
@@ -251,6 +250,7 @@ function MessagePartsInner({
    */
   const display = useMemo(() => coalescePartFragments(message.parts), [message.parts])
   const parts = display.parts
+  const textOutputAfter = useMemo(() => textOutputAfterByPart(parts), [parts])
   /**
    * 待审批的工具调用 id 集合：只有这些卡要换成「等待审批」。
    * 由 `pendingConfirms` 派生一次，别在每个 part 上线性查数组（一条消息几十个 part）。
@@ -272,6 +272,8 @@ function MessagePartsInner({
       }
     }
   }
+  const isPlan = (part: AgentMessagePart) => part.type === 'tool-call' && (part.toolName === 'todowrite' || part.toolName === 'todo')
+  let lastPlanIndex = -1
   const renderPart = (part: AgentMessagePart, partIndex: number): ReactNode => {
     const tcid = part.type === 'tool-call' ? part.toolCallId : undefined
     const followupReq = tcid ? followup?.requests[tcid] : undefined
@@ -309,7 +311,7 @@ function MessagePartsInner({
         turnDone={turnDone}
         foldStateKey={foldStatePrefix ? `${foldStatePrefix}:part:${partIndex}` : undefined}
         // 停止钮的判据：**整条消息在跑**（不要求是最后一个 part）—— 见 PartViewProps.turnLive。
-        turnLive={isStreamingLast}
+        turnLive={isStreamingLast && (!isPlan(part) || partIndex === lastPlanIndex)}
         followupPending={!!followupReq}
         followupResumable={resumable}
         awaitingApproval={isAwaitingApproval(part, confirmingToolCallIds)}
@@ -373,6 +375,7 @@ function MessagePartsInner({
   let lastVisibleIndex = -1
   parts.forEach((part, i) => {
     if (isBlankPart(part)) return
+    if (isPlan(part)) lastPlanIndex = i
     lastVisibleIndex = i
     if (part.type === 'text' && part.text.trim() && !isErrorText(part.text)) lastTextIndex = i
   })
@@ -398,6 +401,8 @@ function MessagePartsInner({
       return partIndex !== lastTextIndex
     }
     if (part.type === 'reasoning') return true
+    // 计划是独立的进度快照，切开相邻任务，避免再套一层过程折叠。
+    if (isPlan(part)) return false
     if (part.type === 'tool-call' || part.type === 'tool-result') {
       /**
        * ⚠️ 没拿到答案的提问卡**不收进分组**：它是可点的（补答），而分组默认收起
@@ -443,12 +448,7 @@ function MessagePartsInner({
     label: string
     active: boolean
     live: boolean
-    /** 尾 part 的类型 —— 抬头名字左边那颗图标（工具 / 脑）靠它，口径与左格文案一致 */
-    kind: 'tool' | 'reasoning'
-    /** 尾 part 是工具时给工具名：抬头那颗图标要靠它认出「执行命令 → 终端」 */
-    toolName?: string
-    /** 尾 part 是工具时给 ACP 类别：工具名认不出时（外部 Agent 的占位名）按它兜底图标 */
-    acpKind?: string
+    awaiting?: boolean
     preview?: { text: string; lineKey: number }
     /**
      * 这一段「此刻能就地停掉」时给那一步的 `toolCallId`（`undefined` = 不给停止钮）。
@@ -467,14 +467,6 @@ function MessagePartsInner({
     const tailAwaiting = isAwaitingApproval(tail.part, confirmingToolCallIds)
     const running = live && !tailAwaiting && isStepInFlight(tail.part)
     const preview = turnStepPreview(parts)
-    // 与 `turnStepActivity` 同一个分支：只有尾 part 是 tool-call 才走「工具」那一档，
-    // 其余（思考 / 空组）按思考算 —— 否则图标会和那行文案对不上
-    const kind: 'tool' | 'reasoning' = tail.part.type === 'tool-call' ? 'tool' : 'reasoning'
-    // 抬头图标与组内那张卡同源：命令类是终端、文件类是文件（`toolHeadIcon`）。
-    // `acpKind` 要一起给：外部 Agent 常常只有类别、没有工具名（占位名 `"tool"`），
-    // 只传名字的话收起的组抬头会是一排扳手，点开才发现里面是读文件 / 跑命令。
-    const toolName = tail.part.type === 'tool-call' ? tail.part.toolName : undefined
-    const acpKind = tail.part.type === 'tool-call' ? tail.part.acpKind : undefined
     /*
      * 「这一组现在能不能停」的唯一判据，与工具卡头部那颗钮同源（`isStoppableToolRunning`：
       * run_command / web_fetch / 派活工具 `agent-*`，且已拿到完整入参、还没出结果）。
@@ -502,16 +494,20 @@ function MessagePartsInner({
         label: tailAwaiting ? `${tr('等待审批')} · ${activity}` : activity,
         active: running,
         live,
-        kind,
-        toolName,
+        awaiting: tailAwaiting,
         preview,
         stopToolCallId
       }
     }
     // 整轮结束：**不给 preview**（右格留白）—— 抬头这时是一句总结，不是「下一步做什么」。
     // 刻意不写成 `preview: undefined`，省得将来有人以为漏传了。
-    const doneLabel = durationMs != null ? workDurationLabel(durationMs) : turnStepSummary(parts)
-    return { label: doneLabel, active: false, live: false, kind }
+    if (lastPlanIndex >= 0) {
+      for (let i = parts.length - 1; i >= 0; i--) {
+        if (parts[i].type === 'tool-call') return { label: turnStepActivity([parts[i]]), active: false, live: false }
+      }
+    }
+    const doneLabel = durationMs != null && lastPlanIndex < 0 ? workDurationLabel(durationMs) : turnStepSummary(parts)
+    return { label: doneLabel, active: false, live: false }
   }
 
   // 按原始顺序走一遍：连续的「要折叠的」part 各自成组，其余穿插在各组之间
@@ -532,20 +528,25 @@ function MessagePartsInner({
     if (!run.length) return
     const current = run
     run = []
-    const { label, active, live, kind, toolName, acpKind, preview, stopToolCallId } = groupHead(current)
+    const { label, active, live, awaiting, preview, stopToolCallId } = groupHead(current)
+    const task = taskProgress(current.map(step => step.part), turnDone)
+    const tail = current[current.length - 1].part
     nodes.push(
       <TurnStepGroup
         key={`${message.id}-steps-${current[0].partIndex}`}
         foldStateKey={foldStatePrefix ? `${foldStatePrefix}:group:${current[0].partIndex}` : undefined}
         defaultOpen={displayPrefs.group.defaultOpen}
         turnDone={turnDone}
+        textOutputReached={textOutputAfter[current[current.length - 1]!.partIndex]}
         label={label}
         preview={preview}
-        active={active}
+        active={active || task.running}
         live={live}
-        kind={kind}
-        acpKind={acpKind}
-        toolName={toolName}
+        thinking={tail.type === 'reasoning'}
+        awaiting={awaiting}
+        stepCount={task.total}
+        failedCount={task.failedCount}
+        tool={tail.type === 'tool-call' || tail.type === 'tool-result' ? tail : undefined}
         // 只停这一段里正在跑的那一步（判据在 `groupHead`），整轮继续
         onStop={stopToolCallId ? () => onStopTool ? onStopTool(stopToolCallId) : void stopCommand(stopToolCallId) : undefined}
       >
@@ -572,6 +573,8 @@ function MessagePartsInner({
     } else nodes.push(renderPart(part, partIndex))
   }
   flushRun()
+  const sources = webSourcesOf(parts)
+  if (sources.length) nodes.push(<Sources key="sources" sources={sources} />)
   /**
    * 撞步数上限：正文之后补一行「为什么停」+「继续」。
    *

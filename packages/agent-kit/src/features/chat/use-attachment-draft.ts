@@ -19,7 +19,6 @@ import {
   splitUploadable,
   type ChatAttachment,
 } from "@fizz/agent-kit/shared/lib/attachments";
-import { useAgentStore } from "@fizz/agent-kit/shared/lib/stores/agent-store";
 import { attachmentsSupported } from "@fizz/agent-kit/features/chat/session-backend";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { normalizeUploadMediaType, type UploadFileRef } from "@fizz/contracts/agent-api";
@@ -96,11 +95,14 @@ export function useAttachmentDraft(app: AgentApp): AttachmentDraft {
   // 换会话清空：附件是「本会话没发出的草稿」，带到别的会话发出去只会发错地方。
   // 在途上传一并断掉，否则晚到的进度 / 完成回调会往新会话的空列表里补条目。
   const draftConversationId = app.activeConversationId;
+  // 这里是本输入框的归属，不是全局焦点。异步预览完成时现读，不能让其它标签抢走附件。
+  const draftConversationIdRef = useRef(draftConversationId);
+  draftConversationIdRef.current = draftConversationId;
   useEffect(() => {
     abortAllUploads();
     setBothAttachments(EMPTY_ATTACHMENTS);
   }, [draftConversationId]);
-  // 卸载（换标签 / 关面板）同样收掉在途请求
+  // 卸载（关闭标签 / 关面板）同样收掉在途请求；仅切换活动标签不卸载、不取消。
   useEffect(() => () => abortAllUploads(), []);
 
   const onPickFiles = (picked: FileList | File[]): void => {
@@ -124,8 +126,7 @@ export function useAttachmentDraft(app: AgentApp): AttachmentDraft {
       toast.error(t("未连接服务端，无法上传附件"));
       return;
     }
-    // 预览是异步的：选完文件到占位上屏之间用户可能已切会话 —— 以 store 的实时快照
-    // 判归属（闭包里的 app.activeConversationId 是渲染时旧值，判不了），不一致就丢弃
+    // 预览是异步的：只检查本输入框是否真的换了会话，切换全局焦点不影响本标签的上传。
     const pickedIn = app.activeConversationId;
     for (const file of okFiles) {
       const id = nextAttachmentId();
@@ -151,11 +152,11 @@ export function useAttachmentDraft(app: AgentApp): AttachmentDraft {
       const controller = new AbortController();
       uploadAbortsRef.current.set(id, controller);
       void withPreview.then((att) => {
-        // 会话已切走：占位不能追加进新会话（useEffect 刚清空的正是它）
+        // 本输入框已换会话 / 已清空或卸载：占位不能追加进新草稿。
         if (!shouldStartAttachmentUpload(
           controller.signal,
           pickedIn,
-          useAgentStore.getState().activeConversationId
+          draftConversationIdRef.current
         )) {
           uploadAbortsRef.current.delete(id);
           return;

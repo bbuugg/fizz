@@ -1,0 +1,100 @@
+/* 只作用于主区。选中描边独立绘制，切换标签时不改变拖拽与滚动测量。 */
+.workspace-tab {
+  --tab-accent: var(--muted-foreground);
+  --tab-fill: var(--muted);
+}
+.workspace-tab[data-focused] {
+  --tab-accent: var(--primary);
+  --tab-fill: var(--primary-soft);
+}
+.workspace-tab:hover { background: var(--muted); }
+.workspace-tab[data-active] { background: var(--tab-fill); }
+.workspace-tab[data-active]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border-color: var(--tab-accent);
+  pointer-events: none;
+}
+.workspace-tab > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+  border-radius: inherit;
+}
+
+[data-tab-style='line'] .workspace-tab[data-active]::after { border-block-end-width: 2px; }
+
+[data-tab-style='browser'] .workspace-tab {
+  align-self: end;
+  height: calc(100% - 4px);
+  margin-inline: 1px;
+  border-radius: 10px 10px 0 0;
+}
+[data-tab-style='browser'] .workspace-tab[data-active] {
+  background: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
+}
+[data-tab-style='browser'] .workspace-tab[data-active]::after { content: none; }
+
+[data-tab-style='pill'] .workspace-tab {
+  height: 28px;
+  margin-inline: 2px;
+  border-radius: 999px;
+  padding-inline-start: 4px;
+}
+[data-tab-style='pill'] .workspace-tab[data-active]::after {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--tab-accent) 45%, transparent);
+}
+
+[data-tab-style='minimal'] .workspace-tab { background: transparent; }
+[data-tab-style='minimal'] .workspace-tab:hover { color: var(--foreground); }
+[data-tab-style='minimal'] .workspace-tab[data-active] {
+  color: var(--tab-accent);
+  /* 模拟加粗，避免切换时文字宽度变化。 */
+  text-shadow: 0.35px 0 currentColor;
+}
+[data-tab-style='minimal'] .workspace-tab[data-active]::after {
+  inset: auto calc(50% - 7px) 3px;
+  border-bottom-width: 2px;
+}
+
+[data-tab-style='card'] .workspace-tab {
+  height: 30px;
+  margin-inline: 3px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
+[data-tab-style='card'] .workspace-tab:hover { background: var(--muted); }
+[data-tab-style='card'] .workspace-tab[data-active] {
+  background: var(--tab-fill);
+  box-shadow: 0 1px 3px rgb(0 0 0 / calc(0.16 * var(--fizz-shadow-alpha, 1)));
+}
+[data-tab-style='card'] .workspace-tab[data-active]::after {
+  inset: -1px;
+  border-width: 1px;
+  border-inline-start-width: 3px;
+}
+
+/* 浏览器面板标签条固定使用「浏览器式」，不受当前主题的全局 tabStyle 影响。 */
+.browser-tab-strip .workspace-tab {
+  align-self: end;
+  height: calc(100% - 4px);
+  margin-inline: 1px;
+  padding-inline-start: 0;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  box-shadow: none;
+  --tab-accent: var(--primary);
+  --tab-fill: var(--primary-soft);
+}
+.browser-tab-strip .workspace-tab:hover { background: var(--muted); }
+.browser-tab-strip .workspace-tab:not([data-active]):hover { color: var(--foreground); }
+.browser-tab-strip .workspace-tab[data-active] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
+  box-shadow: none;
+}
+.browser-tab-strip .workspace-tab[data-active]::after { content: none; }

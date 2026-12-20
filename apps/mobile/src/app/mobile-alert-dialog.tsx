@@ -38,9 +38,10 @@ import {
  * 桌面版实现。
  *
  * ⚠️ 只能走相对路径：`@fizz/ui/alert-dialog` 这个说明符**正是本文件**（别名），
- * 从本文件里 import 它就是自指。
+ * 从本文件里 import 它就是自指。`apps/mobile` 与 `apps/extension` 拿到同一物理文件，
+ * `../ui/alert-dialog` 在两边都命中同一份手机副本。
  */
-import * as Desktop from '../../../../packages/ui/src/alert-dialog'
+import * as Desktop from '../ui/alert-dialog'
 import {
   SheetContent,
   SheetDescription,

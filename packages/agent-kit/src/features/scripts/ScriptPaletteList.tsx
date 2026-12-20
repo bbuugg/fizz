@@ -31,7 +31,7 @@
 import { FileCode2 } from 'lucide-react'
 import { CommandGroup, CommandItem } from '@fizz/ui/command'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { runScriptFromPalette } from '@fizz/agent-kit/features/scripts/run-script-command'
+import { openRunScriptDialog } from '@fizz/agent-kit/shared/lib/script-run'
 import {
   scriptSections,
   UNGROUPED_SECTION_ID,
@@ -43,7 +43,7 @@ interface ScriptPaletteListProps {
   app: AgentApp
   /**
    * 调用方的「先关面板、再执行」包装（两份命令面板都有同一个 `run` 帮助函数）：
-   * 选中项要先关掉对话框，执行才会落到面板后面那块界面上（终端就地执行同理）。
+   * 选中项要先关掉对话框，随后弹出的「运行脚本」对话框才不会被压在上面。
    */
   run: (action: () => void) => () => void
 }
@@ -68,7 +68,7 @@ export function ScriptPaletteList({ app, run }: ScriptPaletteListProps) {
               value={`${script.name} ${section.heading}`}
               keywords={['script', '脚本', 'run', '运行', script.name]}
               title={script.description?.trim() || script.name}
-              onSelect={run(() => runScriptFromPalette(app, script.id))}
+              onSelect={run(() => openRunScriptDialog(script.id))}
             >
               <FileCode2 />
               <span className="truncate">{script.name}</span>

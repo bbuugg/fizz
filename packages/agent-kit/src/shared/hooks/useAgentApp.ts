@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
+import { t } from '@fizz/i18n';
 import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
 import { setUnauthorizedHandler } from "@fizz/agent-client/api";
 import {
@@ -104,6 +105,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
   const draftTabKey = !conversationId ? tabKey : undefined;
   const draft = draftTabKey ? s.conversationDrafts[draftTabKey] : undefined;
   const activeSlice = conversationId ? s.slices[conversationId] : undefined;
+  const acpScope = conversationId ? { conversationId } : draftTabKey;
   /**
    * 这个视图所属会话的「现场」：模型 / 思考强度 / MCP / 浏览器偏好。
    *
@@ -179,7 +181,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * 新任务页选中的 ACP agent 的档位快照（模式 / 思考档）—— 那时还没有会话，
      * 这排 pill 的数据只能来自探测（见 `probeDraftAcp`）。`null` = 没选 ACP。
      */
-    draftAcp: draft ? draft.acp : s.draftAcp,
+    draftAcp: conversationId ? activeSlice?.nextAcp ?? null : draft ? draft.acp : s.draftAcp,
     chatDraftScope: conversationId ?? draft?.storageScope ?? DRAFT_PANEL_SCOPE,
     acpConfigLoading: !!activeSlice?.acpConfigLoading,
     acpConfigError: activeSlice?.acpConfigError ?? null,
@@ -208,6 +210,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      */
     browserSettings:
       (scoped.browserSettings ?? DEFAULT_BROWSER_SETTINGS),
+    /** 会话协作开关（关 = 不挂 worker_* 工具 / 不注入 fizz-workers MCP） */
+    collaborationEnabled: scoped.collaborationEnabled === true,
     /** 内置浏览器装好了没有（没装时工具条不渲染那颗开关） */
     browserInstalled: s.browserInstalled,
     /**
@@ -341,6 +345,13 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     // 动作
     connect: s.connect,
     disconnect: s.disconnect,
+    // 主动退出才撤销服务端登录。401 和改密后的本地清理不能再发一次请求。
+    logout: () => {
+      void api?.revokeLogin({ action: 'current' }).catch(() => {
+        toast.warning(t('已在本地退出，未能确认服务端已撤销登录'));
+      });
+      s.disconnect();
+    },
     refresh: s.refresh,
     /** 切工作区（会顺手选中它最近的会话） */
     selectWorkspace: draftTabKey
@@ -442,8 +453,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 切换 acp 会话的其它配置项（permission mode / sandbox / multitask 这类） */
     setAcpConfigOption: s.setAcpConfigOption,
     /** 草稿页改其它配置项（还没建会话；建会话后逐项下发） */
-    setDraftAcpOption: draftTabKey
-      ? (configId: string, value: string | boolean) => s.setDraftAcpOption(configId, value, draftTabKey)
+    setDraftAcpOption: acpScope
+      ? (configId: string, value: string | boolean) => s.setDraftAcpOption(configId, value, acpScope)
       : s.setDraftAcpOption,
     deleteAcpAgentSession: s.deleteAcpAgentSession,
     /** 读一个工作区文本文件（二进制/过大返回 null） */
@@ -490,6 +501,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** confirm 审批超时（分钟；0 = 不超时）与设置动作 */
     confirmTimeoutMin: s.confirmTimeoutMin,
     setConfirmTimeoutMin: s.setConfirmTimeoutMin,
+    /** 超时转后台后的任务硬上限（分钟）与设置动作 */
+    backgroundHardTimeoutMin: s.backgroundHardTimeoutMin,
+    setBackgroundHardTimeoutMin: s.setBackgroundHardTimeoutMin,
     /** 模型请求自动重试次数（0 = 不限制）与设置动作 */
     maxRetries: s.maxRetries,
     setMaxRetries: s.setMaxRetries,
@@ -517,11 +531,11 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
      * 幂等、不抛；失败只写 `draftAcp.error`，pill 退化成「默认档」。
      */
-    probeDraftAcp: draftTabKey ? (agentId: string, modelId?: string) => s.probeDraftAcp(agentId, modelId, draftTabKey) : s.probeDraftAcp,
+    probeDraftAcp: acpScope ? (agentId: string, modelId?: string) => s.probeDraftAcp(agentId, modelId, acpScope) : s.probeDraftAcp,
     /** 新任务页选模式（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpMode: draftTabKey ? (mode: string | null) => s.setDraftAcpMode(mode, draftTabKey) : s.setDraftAcpMode,
+    setDraftAcpMode: acpScope ? (mode: string | null) => s.setDraftAcpMode(mode, acpScope) : s.setDraftAcpMode,
     /** 新任务页选思考档（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpThought: draftTabKey ? (value: string | null) => s.setDraftAcpThought(value, draftTabKey) : s.setDraftAcpThought,
+    setDraftAcpThought: acpScope ? (value: string | null) => s.setDraftAcpThought(value, acpScope) : s.setDraftAcpThought,
     /** 新任务页选权限档（null = 每次询问）；建会话时随创建请求下发 */
     setDraftAcpPermissionMode: draftTabKey ? (mode: AcpPermissionMode | null) => s.setDraftAcpPermissionMode(mode, draftTabKey) : s.setDraftAcpPermissionMode,
     /** 清掉 ACP 草稿档位（切回内置 agent 时） */
@@ -554,6 +568,10 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     detectAcpAgents: s.detectAcpAgents,
     saveMcpServer: s.saveMcpServer,
     deleteMcpServer: s.deleteMcpServer,
+    startMcpOAuth: s.startMcpOAuth,
+    cancelMcpOAuth: s.cancelMcpOAuth,
+    getMcpOAuthStatus: s.getMcpOAuthStatus,
+    revokeMcpOAuth: s.revokeMcpOAuth,
     saveSshHost: s.saveSshHost,
     deleteSshHost: s.deleteSshHost,
     /** 复制一条主机条目（服务端克隆：凭据密文一起带走，客户端看不到明文） */
@@ -677,10 +695,13 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * 保存**这个视图的会话**的浏览器偏好（总开关 / 来源）。只传要改的字段，与当前值合并后
      * 整体落库到会话（下一轮生效）。每个会话各记一份 —— 分屏时两个标签互不覆盖。
      *
-     * 与外部 playwright-mcp 的同名冲突**不用手动处理**：装配时内置会自动让位。
+     * 与外部 playwright-mcp 的冲突**不用手动处理**：装配时内置浏览器工具会整组让位。
      */
     saveBrowserSettings: (patch: Partial<BrowserSettings>) =>
       draftTabKey ? s.setBrowserSettings(patch, conversationId, draftTabKey) : s.setBrowserSettings(patch, conversationId),
+    /** 保存这个视图的会话的协作开关（每个会话独立；下一轮生效）。 */
+    saveCollaborationEnabled: (enabled: boolean) =>
+      draftTabKey ? s.setCollaborationEnabled(enabled, conversationId, draftTabKey) : s.setCollaborationEnabled(enabled, conversationId),
     /**
      * 保存系统监控偏好（总开关）。关掉后服务端**停止采样**、状态栏也不再渲染监控条 ——
      * 只传要改的字段（服务端「缺字段 = 保留」）。见设置页「系统监控」小节。

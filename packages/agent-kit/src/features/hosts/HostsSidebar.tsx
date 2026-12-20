@@ -13,7 +13,8 @@
  * `shared/components/SidebarScaffold`，三个功能区侧栏共用同一份；这里只声明内容。
  *
  * **一个**分区（`SectionShell`），顶部是**搜索行**（`SidebarGroup` 的 `header`）：
- * 搜索框吃剩余宽度，右侧一排 `size-6` 图标钮 —— 隧道、脚本、新建（下拉选「主机 / 分组」）。
+ * 搜索框吃剩余宽度，右侧两颗 `size-6` 图标钮 —— 新建（下拉选「主机 / 分组」）与
+ * 更多（下拉收起隧道、脚本、已信任主机密钥，让搜索框留出更多宽度）。
  * 与 AI Agent 侧栏的「搜索 + 筛选 + 新对话」逐像素同构，切过去文字不会左右挪。
  *
  * 下面就是主机 / 终端的分组树（组内自己滚，外层只在窗口过矮时兜底滚一次）。
@@ -66,7 +67,8 @@
  * - 未分组的主机平铺在**树之后**（与脚本面板同款：先分组、后散条目）；
  * - 右键：分组行是「添加 / 新建子分组 / 移动到… / 重命名 / 删除分组」，主机行是
  *   「连接 / SFTP / 隧道 / 编辑 / 复制 / 移出分组 / 删除」；
- * - 拖拽：主机可跨组拖、可在组内排序；分组可拖（**整棵子树一起走**）并可改层级；
+ * - 拖拽：主机可跨组拖、可在组内排序，拖到清单末尾的「移出分组」落区（拖组内条目时才展开）
+ *   或任意未分组主机上 = 移出分组；分组可拖（**整棵子树一起走**）并可改层级；
  * - 折叠 / 展开：整行可点，箭头在**名字右侧**（hover 才浮现，与 AI Agent 侧栏的工作区行
  *   同一套），空分组不参与折叠；
  * - 渲染是**递归**的（`renderGroupNode`），不是拍平成一维数组再按 `depth` 缩进：每层子树
@@ -93,8 +95,8 @@
  * 原来的「测试连接」按钮已移除：它只是探一次连通性（连上即断、不改状态），而真要连的时候
  * 点一下行就有结果，为它多留一颗按钮不值得（服务端那条路由也一并删了）。
  */
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
-import { useDrag } from 'react-dnd'
+import { useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useDrag, useDragLayer, useDrop } from 'react-dnd'
 import {
   ChevronRight,
   Cloud,
@@ -104,6 +106,8 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  KeyRound,
+  MoreHorizontal,
   Network,
   Pencil,
   Plus,
@@ -145,6 +149,7 @@ import {
 } from '@fizz/ui/select'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
+import { TrustedHostKeysDialog } from '@fizz/agent-kit/features/hosts/TrustedHostKeysDialog'
 import { SidebarScaffold } from '@fizz/agent-kit/shared/components/SidebarScaffold'
 import { SearchField } from '@fizz/ui/search-field'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -175,6 +180,7 @@ import {
   type GroupNode
 } from '@fizz/agent-kit/shared/lib/group-tree'
 import { DropLine, useRowDrop, type DragItem } from '@fizz/agent-kit/shared/lib/group-dnd'
+import { useDndRef } from '@fizz/agent-kit/shared/lib/dnd-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { HostConfig, HostGroup, LocalHostConfig, SshHostConfig } from '@fizz/contracts/types'
 
@@ -271,6 +277,8 @@ export function HostsSidebar({
   const [formGroupId, setFormGroupId] = useState<string | undefined>(undefined)
   /** 待确认删除的条目（二次确认弹窗；null = 关着） */
   const [deleteTarget, setDeleteTarget] = useState<HostConfig | null>(null)
+  /** 已信任主机密钥管理弹窗（TOFU：撤销旧指纹 / 换密钥后重新确认） */
+  const [keysDialogOpen, setKeysDialogOpen] = useState(false)
 
   /** 显式展开的分组（缺省全收起，与脚本面板一致） */
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -340,6 +348,7 @@ export function HostsSidebar({
    */
   const openLocalHost = (host: LocalHostConfig): void => {
     openLocalTerminalTab({
+      hostId: host.id,
       // 目录来自**这条配置自己**（留空 = 主目录），与当前项目无关
       cwd: host.cwd ?? '',
       shellId: host.shellId ?? null,
@@ -372,6 +381,21 @@ export function HostsSidebar({
   )
   const visibleTree = searching ? filtered.tree : groupTree
   const visibleUngrouped = searching ? filtered.ungrouped : ungrouped
+
+  /**
+   * 正在拖动的条目是不是「组内主机」：清单末尾那块「移出分组」落区只在拖组内条目时展开。
+   * 只取 id 这个原始值 —— 拖拽过程里 collect 会被反复调用，返回对象会白白触发重渲染。
+   */
+  const draggingHostId = useDragLayer((m) =>
+    m.isDragging() && m.getItemType() === DND_HOST
+      ? ((m.getItem() as DragItem | undefined)?.id ?? null)
+      : null
+  )
+  const draggingHostInGroup = useMemo(() => {
+    if (!draggingHostId) return false
+    const host = hosts.find((h) => h.id === draggingHostId)
+    return Boolean(host?.groupId && groups.some((g) => g.id === host.groupId))
+  }, [draggingHostId, hosts, groups])
 
   /** 把树摊平成显示行（分组在前，未分组主机平铺在最后） */
   const toggleExpand = (id: string): void => {
@@ -569,22 +593,23 @@ export function HostsSidebar({
    * 反过来写会踩 TDZ。
    */
   const renderHost = (host: HostConfig, hasGroup: boolean): ReactNode => (
-    <HostRow
-      key={host.id}
-      host={host}
-      hasGroup={hasGroup}
-      // 搜索期间禁拖：落点按完整清单算，与眼前这份筛过的列表对不上
-      dragDisabled={searching}
-      onOpen={() => (host.kind === 'local' ? openLocalHost(host) : openHost(host))}
-      onSftp={openSftp}
-      onTunnels={openTunnels}
-      onEdit={() => openForm(host)}
-      onDuplicate={() => void app.duplicateSshHost(host.id)}
-      onMoveOut={() => moveOutOfGroup(host)}
-      onDelete={() => setDeleteTarget(host)}
-      onDropHost={dropHost}
-      onDropGroup={dropGroup}
-    />
+    <div key={host.id}>
+      <HostRow
+        host={host}
+        hasGroup={hasGroup}
+        // 搜索期间禁拖：落点按完整清单算，与眼前这份筛过的列表对不上
+        dragDisabled={searching}
+        onOpen={() => (host.kind === 'local' ? openLocalHost(host) : openHost(host))}
+        onSftp={openSftp}
+        onTunnels={openTunnels}
+        onEdit={() => openForm(host)}
+        onDuplicate={() => void app.duplicateSshHost(host.id)}
+        onMoveOut={() => moveOutOfGroup(host)}
+        onDelete={() => setDeleteTarget(host)}
+        onDropHost={dropHost}
+        onDropGroup={dropGroup}
+      />
+    </div>
   )
 
   const renderGroupNode = (node: HostGroupNode): ReactNode => {
@@ -687,7 +712,7 @@ export function HostsSidebar({
                     右侧一排 `size-6` 图标钮。横向不加内边距 —— 行的底色从容器内缘
                     （8px）铺到内缘，搜索框的底色也必须从 8px 起，否则 hover 时露出两套边。
                   */
-                  <div className="mb-2 flex h-9 shrink-0 items-center gap-1.5">
+                  <div className="mb-1 flex h-9 shrink-0 items-center gap-1.5">
                     <div className="min-w-0 flex-1">
                       <SearchField size="xs" className="px-0 py-0">
                         <input
@@ -698,31 +723,9 @@ export function HostsSidebar({
                         />
                       </SearchField>
                     </div>
-                    {/* 隧道 / 脚本：全局单例面板，与主机清单无关，所以是「打开面板」而不是
-                        「针对某台机器」；针对单机的入口仍在主机行右键菜单里。 */}
-                    <IconTip label={t('隧道')}>
-                      <button
-                        type="button"
-                        aria-label={t('隧道')}
-                        onClick={openTunnelPanel}
-                        className={HEADER_ICON}
-                      >
-                        <Network className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
-                      </button>
-                    </IconTip>
-                    <IconTip label={t('脚本')}>
-                      <button
-                        type="button"
-                        aria-label={t('脚本')}
-                        onClick={() => openScriptsTab()}
-                        className={HEADER_ICON}
-                      >
-                        <FileCode2 className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
-                      </button>
-                    </IconTip>
                     {/*
                       新建：下拉选「主机」还是「分组」。合成一颗是刻意的 —— 两件事同属
-                      「往清单里加东西」，分开两颗会跟隧道 / 脚本挤成一排四颗，搜索框被压窄。
+                      「往清单里加东西」。
                     */}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -746,6 +749,39 @@ export function HostsSidebar({
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    {/*
+                      更多：隧道 / 脚本 / 已信任主机密钥都是低频入口，收进一颗「更多」里，
+                      把宽度让给搜索框（三颗常驻图标会把搜索框挤得很窄）。
+                      隧道 / 脚本是全局单例面板，与主机清单无关；针对单机的入口仍在主机行
+                      右键菜单里。已信任主机密钥用来撤销旧指纹（服务器换密钥后旧指纹会一直
+                      拒绝连接）。
+                    */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={t('更多')}
+                          title={t('更多')}
+                          className={HEADER_ICON}
+                        >
+                          <MoreHorizontal className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-44">
+                        <DropdownMenuItem onSelect={openTunnelPanel}>
+                          <Network className="size-3.5" />
+                          {t('隧道')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => openScriptsTab()}>
+                          <FileCode2 className="size-3.5" />
+                          {t('脚本')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setKeysDialogOpen(true)}>
+                          <KeyRound className="size-3.5" />
+                          {t('已信任主机密钥')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 }
                 size="fill"
@@ -765,6 +801,15 @@ export function HostsSidebar({
                     {/* 分组树（递归：每层子树自带左侧竖线）+ 未分组条目平铺在最下面 */}
                     {visibleTree.map(renderGroupNode)}
                     {visibleUngrouped.map((h) => renderHost(h, false))}
+                    {/*
+                      清单末尾的「移出分组」落区：主机能落的位置（另一条主机 / 分组行）
+                      全都带分组归属，未分组清单为空时就没有任何地方能把它拖出来。
+                      只在拖组内条目时展开，平时是零高占位（节点常驻，拖起来就能接住）。
+                    */}
+                    <UngroupedDropZone
+                      active={!searching && draggingHostInGroup}
+                      onDropHost={dropHost}
+                    />
                   </div>
                 )}
               </SidebarGroup>
@@ -785,6 +830,9 @@ export function HostsSidebar({
         defaultGroupId={formGroupId}
         onOpenChange={setFormOpen}
       />
+
+      {/* 已信任主机密钥（TOFU）：撤销旧指纹，下次连接重新确认 */}
+      <TrustedHostKeysDialog open={keysDialogOpen} onOpenChange={setKeysDialogOpen} />
 
       {/* 删除条目：二次确认（SSH 说清连带影响 —— 用了它当跳板的主机会被摘掉跳板） */}
       <ConfirmDeleteDialog
@@ -1354,5 +1402,60 @@ function HostRow({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  )
+}
+
+/**
+ * 清单末尾的「移出分组」落区：把组内主机拖到这儿 = 移到「未分组」末尾。
+ *
+ * 为什么需要它：主机能落的两个位置（另一条主机行 / 分组行）都带分组归属 ——
+ * 落到未分组主机上算移出，落到分组行上算放进去；**未分组清单为空时**
+ * （主机都整理进分组了）就没有任何落点能把条目拖出来。这块落区补上「未分组」这个落点。
+ *
+ * 只在拖动组内条目时展开（`active`）；平时零高占位，但节点常驻 ——
+ * 落点必须从挂载起就注册着，拖起来才接得住。
+ */
+function UngroupedDropZone({
+  active,
+  onDropHost
+}: {
+  /** 正在拖的是一条组内主机：展开落区、接受放置 */
+  active: boolean
+  onDropHost: DropHost
+}): ReactElement {
+  const t = useT()
+  // 回调放进 ref 取最新：`useDrop` 用工厂 + 空依赖（见 `useRowDrop` 的说明）
+  const cfg = useRef({ active, onDropHost })
+  cfg.current = { active, onDropHost }
+
+  const [{ isOver }, connect] = useDrop<DragItem, void, { isOver: boolean }>(
+    () => ({
+      accept: DND_HOST,
+      canDrop: () => cfg.current.active,
+      // targetId 为空 + targetGroupId 为 undefined = 追加到「未分组」块末尾
+      drop: (item) => cfg.current.onDropHost(item.id, null, undefined, false),
+      collect: (m) => ({ isOver: m.isOver() && m.canDrop() })
+    }),
+    []
+  )
+  const ref = useDndRef<HTMLDivElement>(connect)
+
+  return (
+    <div
+      ref={ref}
+      aria-hidden={!active}
+      className={cn(
+        'flex items-center justify-center overflow-hidden rounded-md text-xs transition-all',
+        active
+          ? 'min-h-9 border border-dashed px-2 py-1.5'
+          : 'h-0 border-0 opacity-0',
+        active &&
+          (isOver
+            ? 'border-primary bg-primary/10 text-foreground'
+            : 'border-border text-muted-foreground')
+      )}
+    >
+      {active ? t('拖到此处移出分组') : null}
+    </div>
   )
 }

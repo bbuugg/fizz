@@ -15,12 +15,27 @@
 import { t } from '@fizz/i18n'
 import {
   ASK_FOLLOWUP_TOOL,
+  isErrorText,
   toolCardHead,
   toolDetailOf,
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
 import { reasoningPreview } from '@fizz/agent-kit/shared/lib/preview-text'
 import type { AgentMessagePart } from '@fizz/contracts/types'
+
+/** 每个 part 后面是否还会出现可见的普通正文输出（错误提示不算正文边界）。 */
+export function textOutputAfterByPart(parts: readonly AgentMessagePart[]): boolean[] {
+  const after = new Array<boolean>(parts.length).fill(false)
+  let hasTextOutput = false
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    after[index] = hasTextOutput
+    const part = parts[index]
+    if (part?.type === 'text' && part.text.trim() && !isErrorText(part.text)) {
+      hasTextOutput = true
+    }
+  }
+  return after
+}
 
 /**
  * 从一批要折叠的 part 里算出计数摘要（如「思考 ×1 · 工具调用 ×3」；英文见 en.ts）。

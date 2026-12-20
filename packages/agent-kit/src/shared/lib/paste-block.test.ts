@@ -64,6 +64,8 @@ describe('pastePreviewOf', () => {
   it('取第一个非空行、压成一行、超长省略', () => {
     expect(pastePreviewOf('\n\n  这是   第一行\n第二行')).toBe('这是 第一行')
     expect(pastePreviewOf('a'.repeat(200))).toHaveLength(81)
+    expect(pastePreviewOf('a'.repeat(200000))).toHaveLength(81)
+    expect(pasteStatsOf('a\n'.repeat(200000))).toEqual({ lines: 200001, chars: 400000 })
     expect(pastePreviewOf('')).toBe('')
   })
 })

@@ -1,3 +1,5 @@
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
+
 /**
  * 写系统剪贴板的统一入口。
  *
@@ -35,6 +37,16 @@ function copyWithExecCommand(text: string): void {
 }
 
 export async function writeClipboard(text: string): Promise<void> {
+  // 桌面端交给 Electron 主进程写：不依赖页面焦点 / 用户手势（异步事件同步剪贴板时很关键）
+  try {
+    const host = getAgentHostOrNull()
+    if (host?.copyTextToClipboard) {
+      const result = await host.copyTextToClipboard(text)
+      if (result.ok) return
+    }
+  } catch {
+    // 宿主通道失败再走下面的浏览器退路
+  }
   const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
   if (clipboard?.writeText) {
     try {

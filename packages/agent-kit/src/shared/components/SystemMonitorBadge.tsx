@@ -12,7 +12,6 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { SysmonPanel } from '@fizz/agent-kit/features/system-tasks/SysmonPanel'
 import { appendNetworkSample, type NetworkSample } from '@fizz/agent-kit/features/system-tasks/network-history'
 import { Popover, PopoverContent, PopoverTrigger } from '@fizz/ui/popover'
-import { useGlassPanel } from '@fizz/ui/liquid-glass'
 
 const DEFAULT_INTERVAL_MS = 3_000
 
@@ -24,7 +23,6 @@ export function SystemMonitorBadge({
   refreshIntervalMs?: number
 }) {
   const tr = useT()
-  const glass = useGlassPanel()
   const apiRef = useRef(api)
   apiRef.current = api
   const hasApi = Boolean(api)
@@ -99,12 +97,9 @@ export function SystemMonitorBadge({
         align="end"
         collisionPadding={8}
         className={cn(
-          'h-[min(560px,var(--available-height,560px))] w-[440px] max-w-[90vw] overflow-hidden rounded-xl p-0 ring-0',
-          glass.className
+          'h-[min(560px,var(--available-height,560px))] w-[440px] max-w-[90vw] overflow-hidden rounded-xl p-0'
         )}
-        {...glass.handlers}
       >
-        {glass.edge}
         <div
           role="region"
           aria-label={tr('系统监控与进程管理')}

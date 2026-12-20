@@ -37,11 +37,8 @@
  * `activeConversationId`。判定在 `panel-tabs.ts`（纯函数）。
  */
 import {
-  useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
-  useState,
   useSyncExternalStore,
   type ReactNode
 } from 'react'
@@ -52,18 +49,13 @@ import {
   useShortcuts
 } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { pruneToolTabs } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { useSshTabRestore } from '@fizz/agent-kit/shared/hooks/useSshTabRestore'
 import {
   pruneTabReloads,
   subscribeTabReloads,
   tabReloadsVersion,
   tabReloadGen
 } from '@/app/layout/tab-reload'
-import {
-  panelBodies,
-  panelBodiesVersion,
-  registerPanelBody,
-  subscribePanelBodies
-} from '@/app/layout/panel-bodies'
 import { useGroupActions } from '@/app/layout/use-panel-actions'
 import { collectGroupIds, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
 import type { PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
@@ -82,19 +74,6 @@ import {
 function PanelGroupView({ groupId }: { groupId: string }) {
   const { focusGroup } = useGroupActions()
 
-  /**
-   * 车身元素登记给内容层量落位（见 `panel-bodies.ts`）。
-   *
-   * ⚠️ 必须用 `useCallback` 保持 ref 回调引用稳定：裸箭头函数每次渲染都是新引用，
-   * React 会先以 `null` 注销旧 ref、再登记新 ref，内容层被白触发一轮重挂。
-   */
-  const bodySetRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      registerPanelBody(groupId, node)
-    },
-    [groupId]
-  )
-
   return (
     <div
       // 点车身 / 空态 → 把这组设为焦点。单标签下通常只有一组，保留它是为了
@@ -104,7 +83,7 @@ function PanelGroupView({ groupId }: { groupId: string }) {
     >
       {/*
         车身：**只留一个洞**。标签内容不在这里渲染 —— 它由 `PanelContentLayer` 在
-        `PanelView` 根部渲染一次，再按这个 div 的矩形摆过来（见 `panel-bodies.ts`）。
+        `PanelView` 根部渲染一次，再铺满这块区域（见下面 `PanelContentLayer`）。
         组里自己渲染内容的话，内容换组就会换 React 父节点、实例被卸载重挂，
         终端的 xterm 与 PTY 一起没。
 
@@ -113,8 +92,7 @@ function PanelGroupView({ groupId }: { groupId: string }) {
         那边分屏后可能有一格是空的）。
       */}
       <div
-        ref={bodySetRef}
-        // 量矩形用（内容层按它给标签落位）；验证脚本也靠它定位组的车身
+        // 验证脚本靠它定位组的车身
         data-panel-body={groupId}
         className="relative min-h-0 flex-1"
       />
@@ -126,123 +104,32 @@ function PanelGroupView({ groupId }: { groupId: string }) {
 // 内容层：全部标签在 PanelView 根部渲染，再按各组车身矩形摆过去
 // ---------------------------------------------------------------------------
 
-/** 一个标签内容在屏幕上的落位（相对内容层左上角；单位 px，就是量出来的值） */
-interface TabSlot {
-  left: number
-  top: number
-  width: number
-  height: number
-}
-
-/** 两组落位是否逐项相同（相同就保持原引用，免得白白多渲染一轮） */
-function sameSlots(a: Record<string, TabSlot>, b: Record<string, TabSlot>): boolean {
-  const keys = Object.keys(b)
-  if (Object.keys(a).length !== keys.length) return false
-  for (const key of keys) {
-    const x = a[key]
-    const y = b[key]
-    if (!x) return false
-    if (x.left !== y.left || x.top !== y.top || x.width !== y.width || x.height !== y.height) {
-      return false
-    }
-  }
-  return true
-}
-
 /**
  * 标签**内容层**：主区域所有标签的内容在这里（`PanelView` 根部）平铺渲染一次，
- * 每个标签绝对定位到它所属组的车身矩形上。
+ * 每个标签绝对定位铺满内容区。
  *
  * ## 为什么不在组里渲染
  *
  * 内容原来由 `PanelGroupView` 渲染，标签一旦换组，父节点就从「A 组」变成「B 组」，
  * React 卸载重挂 —— `TerminalPanel` 的 cleanup 会把 PTY kill 掉。所以内容必须
- * **始终待在同一个父节点下**，位置只靠坐标变化来表达：全部挂在 `PanelView` 根部，
- * 组的坐标由 `panel-bodies.ts` 登记的车身元素量出来。标签换组 = 换一组坐标。
+ * **始终待在同一个父节点下**，位置只靠坐标变化来表达：全部挂在 `PanelView` 根部。
+ * 手机所有组本来就铺满整块（见 `MobilePaneStack`），直接 `absolute inset-0` 即可；
+ * 不再用 `ResizeObserver` 量车身的像素矩形回写 state（侧栏 / 抽屉尺寸动画时那会慢一帧）。
  *
  * ## 为什么不是 `createPortal(内容, 车身)`
  *
  * React 19 的 `updatePortal` 里有一句「容器变了就 `createFiberFromPortal` 建新 fiber」
  * 的判定 —— 换组时容器**正是要变**，于是 portal 版会照样重挂，比现在更隐蔽。
  *
- * ## 三条必须守住的细节
+ * ## 其余细节
  *
- * 1. **落位是量出来的，不是算出来的。** 直接读车身的 `getBoundingClientRect()`，
- *    相对内容层原点换算。
- * 2. **落位按「标签」缓存，量不到新组的车身时沿用上一次的位置。** 若这时因为
- *    「查不到落位」就不渲染这个标签，React 会把它的内容卸载掉，正好又踩回要修的 bug。
- * 3. **点内容区要能把这组设为焦点。** 内容层在 DOM 上落在车身里，但 React 树上是
- *    `PanelView` 的子节点 —— 事件按 **React 树**冒泡，不经过组的根节点，所以这里补一份。
- *
- * 容器型项目的状态门由功能贡献包挂在标签内容上，不套在面板外面：门一旦套在
- * `PanelView` 外，容器一停就整块面板连标签条一起换成卡片（用户报过）。
+ * - **点内容区要能把这组设为焦点。** 内容层在 DOM 上落在车身里，但 React 树上是
+ *   `PanelView` 的子节点 —— 事件按 **React 树**冒泡，不经过组的根节点，所以这里补一份。
+ * - 容器型项目的状态门由功能贡献包挂在标签内容上，不套在面板外面：门一旦套在
+ *   `PanelView` 外，容器一停就整块面板连标签条一起换成卡片（用户报过）。
  */
 function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
-  const layerRef = useRef<HTMLDivElement | null>(null)
   const { focusGroup } = useGroupActions()
-  const version = useSyncExternalStore(
-    subscribePanelBodies,
-    panelBodiesVersion,
-    panelBodiesVersion
-  )
-  /**
-   * `标签 key → 落位`（不是按组存：换组时那条缓存正是要跨过去的，见上面第 2 条）。
-    * 标签 key 是终生不变的身份，新对话内容绑定会话时缓存命中一直是它，不需要任何「迁移」。
-   */
-  const [slots, setSlots] = useState<Record<string, TabSlot>>({})
-
-  /** `measure` 要保持引用稳定（它是下面 effect 的依赖），又要读到最新的分组状态 —— 走 ref */
-  const stateRef = useRef(state)
-  stateRef.current = state
-
-  /** 量一遍所有已登记的车身，换算成相对内容层的坐标，再落到每个标签头上 */
-  const measure = useCallback((): void => {
-    const layer = layerRef.current
-    if (!layer) return
-    const base = layer.getBoundingClientRect()
-    const bodies = panelBodies()
-    setSlots((prev) => {
-      const next: Record<string, TabSlot> = {}
-      for (const [tabKey, owner] of tabOwners(stateRef.current)) {
-        const rect = bodies.get(owner.groupId)?.getBoundingClientRect()
-        if (rect && rect.width > 0 && rect.height > 0) {
-          next[tabKey] = {
-            left: rect.left - base.left,
-            top: rect.top - base.top,
-            width: rect.width,
-            height: rect.height
-          }
-        } else if (prev[tabKey]) {
-          // 车身这一拍还没量到（刚挂出来 / 被折叠成 0 尺寸）：沿用上一次的落位（第 2 条）
-          next[tabKey] = prev[tabKey]
-        }
-      }
-      return sameSlots(prev, next) ? prev : next
-    })
-  }, [])
-
-  /*
-   * ⚠️ 每次提交后都重量一遍（无依赖）。会改布局的东西太多 —— 开关侧栏、字体加载完成、
-   * 窗口缩放…与其把触发源枚举全，不如「渲染完就量」：矩形没变时 `setSlots` 返回原引用，
-   * React 直接 bail out，不会多出一轮渲染。
-   */
-  useLayoutEffect(measure)
-
-  /*
-   * 车身集合变了（组新增 / 移除 / 换了 DOM 元素）→ 重挂 ResizeObserver 并立刻重量。
-   * 「侧栏拖宽」这类**不经过 React 渲染**的尺寸变化，只有 ResizeObserver 接得住。
-   */
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(() => measure())
-    for (const el of panelBodies().values()) observer.observe(el)
-    const onWindowResize = (): void => measure()
-    window.addEventListener('resize', onWindowResize)
-    measure()
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', onWindowResize)
-    }
-  }, [measure, version])
 
   /**
    * 标签「刷新」代号变更的信号（`tab-reload.ts`）。代号本身按标签在下面 map 里读 ——
@@ -253,27 +140,25 @@ function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
   const owners = tabOwners(state)
 
   return (
-    <div ref={layerRef} className="pointer-events-none absolute inset-0 z-0">
+    // 面板根有一圈 `px-2`；内容层与组车身同宽，往里让出同样的水平边距
+    <div className="pointer-events-none absolute inset-y-0 inset-x-2 z-0">
       {allTabKeys(state).map((tabKey) => {
         const owner = owners.get(tabKey)
-        const slot = slots[tabKey]
-        // 从没量到过落位（刚开出来的新标签，首帧）：先不挂内容，免得 xterm 按 0×0 去 fit
-        if (!owner || !slot) return null
+        if (!owner) return null
         return (
           <div
             key={`${tabKey}#${tabReloadGen(tabKey)}`}
             /*
-             * ⚠️ 这里是标签内容的宿主。层级恒定 —— 换组只改下面这组坐标，React 对账看到的是
+             * ⚠️ 这里是标签内容的宿主。层级恒定 —— 换组只改归属，React 对账看到的是
              * 同一个节点，实例复用、不重挂；只有用户点了那颗「刷新」才通过末尾的刷新代号
              * 强制卸载重挂（见 `tab-reload.ts`）。
              *
-              * key 直接用**标签 key**：它是终生不变的身份（`panel-tabs.ts` 的铁律），新对话
-              * 内容发出第一条消息只是换了个指向，key 不变 ⇒ `ConversationTab` 不重挂，
+             * key 直接用**标签 key**：它是终生不变的身份（`panel-tabs.ts` 的铁律），新对话
+             * 内容发出第一条消息只是换了个指向，key 不变 ⇒ `ConversationTab` 不重挂，
              * 右侧面板里的终端 PTY、文件树现场都原样留着。与 web / desktop 同一套。
              */
-            style={{ left: slot.left, top: slot.top, width: slot.width, height: slot.height }}
             className={cn(
-              'pointer-events-auto absolute overflow-hidden',
+              'pointer-events-auto absolute inset-0 overflow-hidden',
               // 非活动标签 `hidden` 而**不卸载**：xterm 实例 / scrollback / 未保存内容只在内存里
               !owner.active && 'hidden'
             )}
@@ -309,8 +194,8 @@ function PanelContentLayer({ state }: { state: PanelState }): ReactNode {
  * 单标签模式（`setSingleTabMode`）下布局通常只有一组，保留这层叠放是为了两个边界：
  * ① 单标签替换到位之前的那一帧；② 老数据里残留的多组。非焦点组的内容若被卸载，
  * 终端 PTY / xterm 滚动缓冲 / 未保存的编辑会跟着没（与 `PanelContentLayer` 的常挂载
- * 约束同一条）。用 `invisible` 而不是 `hidden` 也是为了保持布局尺寸 —— 内容层靠
- * `getBoundingClientRect()` 量车身，尺寸为 0 就量不到落位、切过去时要等一帧。
+ * 约束同一条）。用 `invisible` 而不是 `hidden` 是为了保持车身占位（内容层直接铺满，
+ * 不依赖它的矩形）。
  */
 function MobilePaneStack({ node }: { node: PaneNode }) {
   const state = usePanelState()
@@ -386,6 +271,7 @@ export function PanelView() {
     // 标签（`local:1` / `api:<requestId>` 都可能复用 key）会莫名继承上一次的刷新状态
     pruneTabReloads(allTabKeys(state))
   }, [state])
+  useSshTabRestore(state)
 
   return (
     /*

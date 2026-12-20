@@ -36,7 +36,8 @@ import type {
   HostMonitorUnsupportedReason
 } from '@fizz/contracts/agent-api'
 import { appLog } from '@fizz/workspace'
-import { connectWithJumps, type ConnectedChain } from './connect'
+import { connectWithJumps, hostKeyRejectionOf, type ConnectedChain } from './connect'
+import { findSessionTrustedHostKey } from './host-key-gate'
 import { domain } from '../state'
 import {
   COLLECT_CMD,
@@ -81,6 +82,13 @@ class HostMonitor {
   private error: string | null = null
   private execFailures = 0
   private invalidResults = 0
+  /**
+   * 主机密钥校验未通过（拒绝 / 变更 / 超时）：停采直到这台主机的密钥被信任。
+   *
+   * 与「连续失败才收摊」不同：密钥问题不会自愈，继续每 2 秒重连只会反复撞闸门。
+   * 记录出问题的主机地址，`getMetrics` 看到它进信任库后自动恢复采集。
+   */
+  private hostKeyBlocked: { host: string; port: number } | null = null
 
   constructor(
     readonly hostId: string,
@@ -103,7 +111,18 @@ class HostMonitor {
     this.lastRequest = Date.now()
     if (typeof intervalMs === 'number') this.setTick(intervalMs)
     // 已判「不支持」的是终态：不再重连重试（重试只会每 2 秒白连一次）
-    if (!this.unsupported) this.start()
+    if (!this.unsupported) {
+      if (
+        this.hostKeyBlocked &&
+        (domain.findTrustedHostKey(this.hostKeyBlocked.host, this.hostKeyBlocked.port) ||
+          findSessionTrustedHostKey(this.hostKeyBlocked.host, this.hostKeyBlocked.port))
+      ) {
+        this.hostKeyBlocked = null
+        this.error = null
+        this.execFailures = 0
+      }
+      if (!this.hostKeyBlocked) this.start()
+    }
     return {
       snapshot: this.snapshot,
       history: this.history.slice(),
@@ -204,10 +223,23 @@ class HostMonitor {
         this.history.splice(0, this.history.length - HISTORY_LEN)
       }
     } catch (err) {
+      const rejection = hostKeyRejectionOf(err)
+      this.error = err instanceof Error ? err.message : String(err)
+      // 主机密钥未通过校验：立即停采，等用户信任该主机后再恢复（见 hostKeyBlocked）
+      if (rejection) {
+        this.hostKeyBlocked = rejection
+        appLog.error(
+          'ssh',
+          '主机监控已停止（主机密钥未通过信任校验）',
+          `主机 id: ${this.hostId}\n${this.error}`
+        )
+        this.stop()
+        this.disconnect()
+        return
+      }
       // 单帧失败不该打断采样：连接抖动（SSH 会话数受限 / 网络瞬断）应当能自愈，
       // 只有长期失败才收摊。连接已死的判断交给 onClose，这里只记账 + 把原因带给前端。
       this.execFailures++
-      this.error = err instanceof Error ? err.message : String(err)
       if (this.execFailures >= MAX_EXEC_FAILURES) {
         // 只在**收摊那一刻**记一次：逐帧失败的日志等于每 2 秒刷一条，日志面板会被它淹掉。
         // 前面那些零星抖动由前端 `error` 字段自己展示，不需要落档。

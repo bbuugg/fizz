@@ -13,6 +13,7 @@
  */
 import { TooltipProvider } from '@fizz/ui/tooltip'
 import { AppToaster } from '@fizz/agent-kit/shared/components/AppToaster'
+import { HostKeyPromptHost } from '@fizz/agent-kit/shared/components/HostKeyPromptHost'
 import { ConnectGate } from '@/app/ConnectGate'
 import { AppShell } from '@/app/app-shell'
 import { AppRoutes } from '@/app/app-routes'
@@ -46,6 +47,7 @@ function AppGate() {
     <>
       {/* 手机壳多传一个 safeArea：让出状态栏 / 手势导航条（见 AppToaster 的说明）。 */}
       <AppToaster theme={theme} safeArea />
+      <HostKeyPromptHost />
       {host.showConnectionGate && !app.connection ? (
         <ConnectGate
           // 登录页与手机壳主区同色（顶栏 / 主区各画一层 `bg-background`，

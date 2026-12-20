@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
   backend: { join: vi.fn((_root: string, path: string) => `/repo/${path}`), stat: vi.fn(), readFile: vi.fn() }
 }))
 vi.mock('@/lib/server/state', () => ({ domain: { getWorkspace: mock.getWorkspace } }))
+vi.mock('@/lib/git-repositories', () => ({ selectedRoot: mock.root }))
 vi.mock('@/lib/workspace-repo', () => ({
   gitExecFor: () => mock.exec,
   workspaceRepoRoot: mock.root,

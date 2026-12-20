@@ -251,7 +251,7 @@ export function VoiceTab({ app }: { app: AgentApp }) {
               setPreferredMicrophone(value === SYSTEM_DEFAULT ? '' : value)
             }
           >
-            <SelectTrigger className="h-8! w-64 max-w-full" aria-label={tr('输入设备')}>
+            <SelectTrigger variant="muted" className="h-8! w-64 max-w-full" aria-label={tr('输入设备')}>
               <span className="truncate text-xs text-foreground">{selectedDeviceLabel}</span>
             </SelectTrigger>
             <SelectContent>

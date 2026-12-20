@@ -1,24 +1,19 @@
 /**
- * 把 `<项目目录>/.worktree/<标识>` 里**已经存在**的目录登记成一个 worktree 项目。
+ * 登记扫描到的已有工作树。
  * POST /api/workspaces/:id/worktree/load（body: `WorktreeLoadInput`）
  *
  * 与同级的 POST /api/workspaces/:id/worktree 的区别：那个是「新建」（建目录 + 建分支），
  * 这个只是「加载」—— worktree 已经在磁盘上了（手工 `git worktree add` 出来的、
  * 或从别处拷过来的目录），把它补进工作区列表、挂到当前项目下面。
  *
- * 路径不做任何拼接上的自由发挥：只能取 `<项目目录>/.worktree/<标识>`，
- * 也就是 GET 扫描出来的那一批（工作区列表就是权限边界，别让这个接口变成任意目录登记口）。
+ * 只允许选择服务端重新扫描得到的目录。
  */
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { scanProjectWorktrees } from '@/lib/server/projects'
 import type { WorktreeLoadInput } from '@fizz/contracts/agent-api'
 import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/agent-api'
 import { domain } from '@/lib/server/state'
 import { remoteUnsupported } from '@/lib/server/remote-guard'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
-
-/** worktree 项目的目录容器（相对源项目目录） */
-const WORKTREE_DIR = '.worktree'
 
 export async function POST(
   request: Request,
@@ -38,16 +33,11 @@ export async function POST(
     return jsonError(400, 'worktree 标识只能包含字母、数字、-、_、.，且要以字母或数字开头')
   }
 
-  const worktreePath = join(workspace.path, WORKTREE_DIR, identifier)
-  const info = await stat(worktreePath).catch(() => null)
-  if (!info?.isDirectory()) {
-    return jsonError(404, `目录不存在：${worktreePath}`)
-  }
-
-  // 有 `.git` 指针文件才是 linked worktree；普通目录登记成「worktree 项目」只会误导用户
-  if (!(await stat(join(worktreePath, '.git')).then(() => true).catch(() => false))) {
-    return jsonError(400, `${worktreePath} 不是一个 git worktree（缺少 .git 指针）`)
-  }
+  const matches = (await scanProjectWorktrees(workspace)).filter(entry => entry.isWorktree &&
+    entry.identifier === identifier && (input.path === undefined || input.path === entry.path))
+  if (!matches.length) return jsonError(404, '未找到对应工作树，请刷新后重试')
+  if (matches.length > 1) return jsonError(409, '存在同名工作树，请指定目录')
+  const worktreePath = matches[0]!.path
 
   try {
     // addWorkspace 按路径去重：目录已经在列表里时不会建重复项（等于一次幂等加载）

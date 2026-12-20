@@ -156,7 +156,7 @@ export function DateTimePicker({
                 key={key}
                 ref={ref}
                 // 两列都能独立滚动；`overscroll-contain` 防止滚到底把整个弹层 / 页面带动
-                className="w-12 overflow-y-auto overscroll-contain [scrollbar-width:thin]"
+                className="w-12 overflow-y-auto overscroll-contain"
                 role="listbox"
                 aria-label={key === "hour" ? "小时" : "分钟"}
               >

@@ -74,6 +74,29 @@ describe('并排视图折行按钮', () => {
     expect(split).not.toContain('切换为单列行号')
   })
 
+  it('工具栏操作统一使用 28px 点击区与 16px 图标', () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <DiffToolbar
+          viewMode="unified"
+          onViewModeChange={() => {}}
+          wrap={false}
+          onToggleWrap={() => {}}
+          singleGutter={false}
+          onToggleSingleGutter={() => {}}
+          gapCount={0}
+          allExpanded={false}
+          onToggleAll={() => {}}
+          onOpenInFiles={() => {}}
+        />
+      </TooltipProvider>
+    )
+    const buttons = Array.from(html.matchAll(/<button\b[^>]*>/g), ([button]) => button)
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const button of buttons) expect(button).toContain('size-7!')
+    expect(html).toContain('size-4')
+  })
+
   it('提供跳转到文件面板编辑当前文件的操作', () => {
     const html = renderToStaticMarkup(
       <TooltipProvider>

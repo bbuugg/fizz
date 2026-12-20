@@ -12,6 +12,7 @@ import { resolve } from 'node:path'
 import { syncRootDependencies } from '@fizz/plugin/deps'
 import type { SyncResult } from '@fizz/plugin/deps'
 import { discoverServerPlugins } from './plugin-roots'
+import { appLog } from '@fizz/workspace'
 
 /**
  * 同步一个插件根的依赖。
@@ -41,7 +42,10 @@ export async function syncPluginRootDeps(opts: {
     log: (line) => console.log(`[server] ${line}`)
   })
   if (result.warnings.length) {
-    for (const warning of result.warnings) console.warn('[server] 插件依赖冲突：', warning)
+    for (const warning of result.warnings) {
+      console.warn('[server] 插件依赖冲突：', warning)
+      appLog.warn('plugin', '插件依赖冲突', String(warning))
+    }
   }
   return { ...result, changed: true }
 }

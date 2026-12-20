@@ -130,6 +130,7 @@ export const HOSTS: Record<string, string> = {
   'SFTP 文件管理': 'SFTP files',
   '隧道…': 'Tunnel…',
   '移出分组': 'Remove from group',
+  '拖到此处移出分组': 'Drop here to remove from group',
   '已删除分组「{name}」：组内及子分组的主机 / 终端已一并删除': 'Deleted group “{name}” and all hosts / terminals inside it and its sub-groups.',
   '已删除分组「{name}」：组内及子分组的主机 / 终端已移到「{fallback}」': 'Deleted group “{name}”; hosts / terminals inside it and its sub-groups moved to “{fallback}”.',
   '已移动「{name}」到所选分组下': 'Moved “{name}” under the selected group',
@@ -165,4 +166,23 @@ export const HOSTS: Record<string, string> = {
   '{d} 天 {h} 时': '{d}d {h}h',
   '{h} 时 {m} 分': '{h}h {m}m',
   '{m} 分': '{m}m',
+  // SSH 主机密钥首次确认（TOFU）
+  '信任这台主机的密钥？': 'Trust this host key?',
+  '首次连接到这台主机，无法确认其身份。核对下面的指纹无误后再信任。':
+    "First time connecting to this host. Its identity can't be verified — check the fingerprint below before trusting.",
+  '跳板': 'Jump host',
+  '算法': 'Algorithm',
+  '指纹': 'Fingerprint',
+  '「仅本次运行」只在本次服务运行期间有效，重启后会重新询问；「永久信任并保存」会把指纹记下来，下次连接自动比对，指纹若变化将拒绝连接。':
+    '"This session only" trusts the key until the server restarts without saving it. "Trust and save" records the fingerprint for automatic comparison on future connects; a changed fingerprint will be rejected.',
+  '拒绝信任': 'Reject',
+  '仅本次运行': 'This session only',
+  '永久信任并保存': 'Trust and save',
+  '已信任主机密钥': 'Trusted host keys',
+  '加载已信任主机密钥失败': 'Failed to load trusted host keys',
+  '撤销信任失败': 'Failed to revoke trust',
+  '首次连接时确认保存的主机指纹。删除后下次连接会重新要求确认。':
+    'Fingerprints confirmed on first connect. Deleting one makes the next connect ask again.',
+  '还没有信任任何主机密钥。': 'No host keys trusted yet.',
+  '撤销信任': 'Revoke trust',
 }

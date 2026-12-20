@@ -1,8 +1,8 @@
 /**
  * 工作区文件名搜索：输入区 `@` 点名浮层的服务端。
  *
- * 这里只剩**纯匹配**：数据源是 `workspace-file-index.ts` 的常驻清单（一次列举、多次按键
- * 复用）。所以本文件不需要 `readDir` / SSH，能直接单测；真正的磁盘代价全在索引那一侧。
+ * 优先匹配 `workspace-file-index.ts` 的常驻清单。明确的路径未命中时通过工作区后端
+ * 直查，模糊搜索没有结果时再限频刷新清单。
  *
  * 匹配口径（与文件树的忽略规则一致，`node_modules` / `dist` 里的东西不会挤满结果）：
  * - 查询里带 `/` → 按**相对路径**子串匹配（`src/api/` 就是精确到目录）；
@@ -12,7 +12,7 @@
  */
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
-import { buildWorkspaceFileIndex, getWorkspaceFileIndex } from './workspace-file-index'
+import { buildWorkspaceFileIndex, getWorkspaceFileIndex, refreshOnMiss } from './workspace-file-index'
 
 /** 单次搜索最多往回多少条命中（浮层最多也就展示这么多） */
 export const FILE_SEARCH_LIMIT = 50
@@ -118,23 +118,87 @@ export function rankWorkspaceFiles(
   const truncated = indexTruncated || scored.length > page.length
   return {
     entries: page.map((item) => item.hit),
-    ...(truncated ? { truncated: true } : {})
+    ...(truncated ? { truncated: true } : {}),
+    ...(indexTruncated ? { indexTruncated: true } : {})
   }
 }
 
-/**
- * 按文件名搜索工作区里的文件。
- *
- * 一次列举 + 内存匹配：按键延迟由「走一遍磁盘」降到「扫一遍字符串」。
- */
+/** 查询统一为工作区相对路径。保留尾斜杠，`src/api/` 仍只列目录里的内容。 */
+function relativeQuery(root: string, query: string): string | null {
+  let path = query.trim().replace(/\\/g, '/')
+  if (/[\0\r\n]/.test(path)) return null
+  if (/^(?:[a-z]:)?\//i.test(path)) {
+    const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
+    const windows = /^[a-z]:/i.test(base) || base.startsWith('//')
+    const prefix = path.slice(0, base.length)
+    if (windows ? prefix.toLowerCase() !== base.toLowerCase() : prefix !== base) return null
+    if (path.length > base.length && path[base.length] !== '/') return null
+    path = path.slice(base.length)
+  }
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!parts.length) return null
+      parts.pop()
+    } else {
+      if (/^[a-z]:/i.test(part)) return null
+      parts.push(part)
+    }
+  }
+  return parts.join('/') + (parts.length && path.endsWith('/') ? '/' : '')
+}
+
+/** 直查也走工作区边界和忽略规则。路径可能是刚由外部 Agent 写入、还没进清单的文件。 */
+async function lookupPath(backend: WorkspaceBackend, path: string): Promise<FsSearchHit | null> {
+  const ignore = await backend.ignoreChecker()
+  // 和逐目录遍历一致，被剪掉的父目录不能通过完整路径重新进入结果。
+  for (let end = path.indexOf('/'); end > 0; end = path.indexOf('/', end + 1)) {
+    if (ignore(path.slice(0, end), true)) return null
+  }
+  if (ignore(path, false)) return null
+  let absolute: string
+  try {
+    absolute = backend.resolve(path)
+  } catch {
+    return null
+  }
+  const stat = await backend.stat(absolute)
+  if (!stat || (stat.type !== 'file' && stat.type !== 'dir')) return null
+  if (stat.type === 'dir' && ignore(path, true)) return null
+  return { path, name: backend.basename(absolute), kind: stat.type }
+}
+
 export async function searchWorkspaceFiles(
   backend: WorkspaceBackend,
   query: string,
   options: WorkspaceFileSearchOptions = {}
 ): Promise<FsSearchResult> {
-  const limit = options.limit ?? FILE_SEARCH_LIMIT
-  const index = options.cacheKey
-    ? await getWorkspaceFileIndex(backend, options.cacheKey)
-    : await buildWorkspaceFileIndex(backend)
-  return rankWorkspaceFiles(index.entries, query, limit, index.truncated)
+  const needle = relativeQuery(backend.root, query)
+  if (needle === null) return { entries: [] }
+  const limit = Math.max(1, Math.min(options.limit ?? FILE_SEARCH_LIMIT, FILE_SEARCH_LIMIT))
+  const cached = options.cacheKey ? await getWorkspaceFileIndex(backend, options.cacheKey) : undefined
+  const index = cached ?? await buildWorkspaceFileIndex(backend)
+  const result = rankWorkspaceFiles(index.entries, needle, limit, index.truncated)
+  if (!needle) return result
+
+  // 普通模糊词命中时不为每个字符增加 SSH 往返。显式路径应优先于同名后缀或相似结果。
+  const explicit = /[\\/]/.test(query) || needle.includes('.')
+  if (!needle.endsWith('/') && (explicit || !result.entries.length) &&
+      !result.entries.some(hit => hit.path === needle)) {
+    const exact = await lookupPath(backend, needle)
+    if (exact) {
+      result.entries.unshift(exact)
+      if (result.entries.length > limit) {
+        result.entries.pop()
+        result.truncated = true
+      }
+      return result
+    }
+  }
+  if (!result.entries.length && cached && options.cacheKey) {
+    const refreshed = await refreshOnMiss(backend, options.cacheKey, cached)
+    if (refreshed !== cached) return rankWorkspaceFiles(refreshed.entries, needle, limit, refreshed.truncated)
+  }
+  return result
 }

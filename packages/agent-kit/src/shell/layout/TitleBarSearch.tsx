@@ -1,64 +1,19 @@
-/**
- * 窗口级顶栏里的「搜索」框 —— **web 顶栏（`WebTitleBar`）与 desktop 自绘标题栏共用这一颗**。
- *
- * ## 为什么是「假输入框」
- *
- * 它不是 `<input>`：真正的输入、过滤、翻页全在 `CommandPalette` 里。这里只需要一个
- * **看得见、点得到**的入口 —— 真做输入框就得处理「点了要先聚焦、面板弹出后焦点归谁」，
- * 而面板自己已有自己的输入框，两个焦点源只会打架。所以它是一个 `<button>`，外观照着
- * 输入框做，点一下直接把面板整块弹出来（用户敲的字进面板里那份输入框）。
- *
- * ## 为什么从状态栏搬过来
- *
- * 原来唯一的常驻鼠标入口是底部状态栏最右那颗 ⌘ 图标（`CommandPaletteButton`，已删除）。
- * 图标按钮的问题是**看不出它是搜索**：它和旁边的日志 / 文件管理 / 系统监控排成一排，
- * 纯鼠标用户只能挨个悬停看 tooltip。顶栏是窗口身份的落点，一条横贯的搜索框在那儿
- * 既符合「找东西去顶部」的普遍预期，也不用猜。
- *
- * ## 两个宿主怎么共用
- *
- * 与 `MobileSidebarToggle` 同一套路：desktop 那棵 React 树自己渲染一份，靠
- * **模块级单例** `requestCommandPalette()` 打通 —— 外壳在渲染期把 `openPalette` 登记进去
- * （见 `command-palette.ts`），这里只管调，不接任何 prop，也不碰 `paletteOpen` 的 state。
- *
- * ## 窄屏隐藏
- *
- * `hidden md:flex` 由使用方传：`<768px` 是手机形态，那边顶栏（`MobileAppBar`）已有
- * 自己的搜索入口，窗口级顶栏里的这一条挤不下也没必要重复。
- */
-import { Command } from 'lucide-react'
+import { Search } from 'lucide-react'
+import { Button } from '@fizz/ui/button'
 import { requestCommandPalette } from '@fizz/agent-kit/shared/lib/command-palette'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 
-export function TitleBarSearch({ className }: { className?: string }) {
+/** 顶栏只负责唤起命令面板，输入和焦点都由面板管理。 */
+export function TitleBarSearch() {
   const t = useT()
-
   return (
-    <button
-      type="button"
-      aria-label={t('搜索')}
-      title={t('搜索')}
+    <Button
+      type="button" variant="ghost" size="icon"
+      aria-label={t('搜索')} title={t('搜索')}
       onClick={() => requestCommandPalette()}
-      className={cn(
-        // 外观即输入框，但**不描边**：顶栏（`bg-sidebar`）上一条边框只会显得碎。
-        // 底色用 `--foreground` 的低透明度叠在顶栏上 —— 深色主题变亮、亮色主题变暗，
-        // 每套主题下都能看出是一块输入区（比 `--secondary` 半透明稳：后者在部分主题里
-        // 与侧栏只差 0.01，几乎看不出来）。
-        'flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-md bg-foreground/5 text-xs text-muted-foreground transition-colors',
-        // 窄屏 `w-7`（28px）时不留左右内边距，否则图标 + padding 会把框撑变形
-        'px-0 md:px-2',
-        'hover:bg-foreground/10 hover:text-foreground',
-        'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        // 宽屏左对齐（图标 + 文字），窄屏只剩图标时居中
-        'md:justify-start',
-        className
-      )}
+      className="size-[28px] text-muted-foreground"
     >
-      {/* 与侧栏菜单里「命令面板」那一项同一颗图标（⌘）：点开的是命令面板，不是普通搜索 */}
-      <Command className="size-3.5 shrink-0" />
-      {/* 窄屏只留图标：文字藏起来（外层宽度也由使用方收到 `w-7`），入口本身不消失 */}
-      <span className="hidden truncate md:inline">{t('搜索')}</span>
-    </button>
+      <Search />
+    </Button>
   )
 }

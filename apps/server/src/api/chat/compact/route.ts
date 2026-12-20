@@ -64,7 +64,7 @@ export async function POST(request: Request) {
 
   const requestId = `compact-${randomUUID()}`
 
-  return createSSEStream(async (writer) => {
+  return createSSEStream(request, async (writer) => {
     const send = (frame: ChatStreamFrame): Promise<void> =>
       writer.write({ event: frame.type, data: JSON.stringify(frame) })
 

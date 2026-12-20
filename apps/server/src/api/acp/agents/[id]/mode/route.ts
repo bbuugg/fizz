@@ -46,6 +46,8 @@ export async function POST(
           agent,
           workspacePath: workspace.path,
           mcpServers: acpMcpServers(domain.listMcpServers(), conversation.mcpServerIds),
+          browserEnabled: conversation.browserSettings?.enabled === true,
+          collaborationEnabled: conversation.collaborationEnabled === true,
           ...(conversation.modelId ? { modelId: conversation.modelId } : {}),
           ...(conversation.acpSessionId ? { loadSessionId: conversation.acpSessionId } : {})
         }

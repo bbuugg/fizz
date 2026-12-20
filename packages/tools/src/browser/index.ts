@@ -8,7 +8,9 @@ export {
   createBrowserSessionHandlers,
   ensureBrowserSession,
   normalizeUrl,
+  prepareBrowserCdpEndpoint,
   purgeAllBrowserProfiles,
+  releaseBrowserCdpEndpoint,
   resolveBrowserChannel,
   setBrowserChannelResolver,
   subscribeBrowser,
@@ -25,6 +27,24 @@ export {
   removeBrowserProfileDir,
   setBrowserProfilesRoot
 } from './profiles'
-export { buildBrowserToolSet, BROWSER_PROMPT_SECTION, type BrowserToolOptions } from './tools'
+export {
+  buildBrowserActions,
+  buildLegacyBrowserToolSet,
+  executeBrowserAction,
+  BROWSER_PROMPT_SECTION,
+  type BrowserToolAction,
+  type BrowserToolOptions
+} from './tools'
+export {
+  buildBrowserToolSet,
+  closeAllBrowserBridges,
+  disposeBrowserBridge,
+  listBrowserMcpTools,
+  type BrowserMcpToolAnnotations,
+  type BrowserMcpToolDefinition,
+  type BrowserMcpToolsResult,
+  type BrowserToolResult,
+  type BrowserToolSetBundle
+} from './playwright-mcp'
 export { launchAttempts } from './resolver'
 export { buttonBit, nextButtonsMask, toCdpCommand, type CdpCommand } from './input'

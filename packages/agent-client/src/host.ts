@@ -24,6 +24,11 @@ import type { Connection } from './api'
  * 交互协议两边一致：write 进去按键，onData 出来渲染字节，onExit 收场。
  */
 export interface TerminalProcess {
+  detach?(): void
+  takeover?(): void
+  /** 请求结束托管进程，保持连接直到收到服务端退出帧。 */
+  terminate?(): void
+  bindConversation?(id: string): void
   /**
    * 写入终端输入。
    *
@@ -355,6 +360,14 @@ export interface AgentHost {
    */
   copyImageToClipboard?(png: Uint8Array): Promise<{ ok: boolean; error?: string }>
 
+  /**
+   * 把纯文本写进**系统剪贴板**（主进程 `clipboard.writeText`）。
+   *
+   * desktop 实现：不依赖渲染端用户激活，异步到达的复制（如内置浏览器页面内 JS 写
+   * 剪贴板）也能落盘；web / mobile 不实现，走 `navigator.clipboard` / execCommand。
+   */
+  copyTextToClipboard?(text: string): Promise<{ ok: boolean; error?: string }>
+
   // -------------------------------------------------------------------------
   // 传输类能力（都可选；不实现时 `web-host.ts` 回退到浏览器实现）
   // -------------------------------------------------------------------------
@@ -364,6 +377,7 @@ export interface AgentHost {
    * 不实现（web）= 用浏览器实现打服务端 PTY（`/api/terminal` 的 WS）。
    */
   openTerminal?(options: TerminalOpenOptions): TerminalProcess
+  openConversationTerminalSocket?(path: string): WorkbenchSocket
   /**
    * 打开一条到**远端 SSH 主机**的交互式终端。
    * 不实现（web）= 用浏览器实现打服务端 `/api/ssh/terminal` 的 WS；
@@ -406,8 +420,9 @@ export interface AgentHost {
    * 打开**浏览器画面**连接（会话 screencast + 状态）；渲染端据此实时显示 Agent 操作的浏览器。
    * 不实现（web）= 浏览器实现打 `/api/browser`。
    *
-   * `autostart`：连上就让服务端把浏览器拉起来。**只在用户点了「启动浏览器」之后
-   * 需要重连时置 true** —— 面板打开只订阅、不启动（手动启动走连接上的 `ensure`）。
+   * `autostart`：连上就让服务端把浏览器拉起来。**只在浏览器面板正被看着时置 true** ——
+   * 标签内容一律常挂载，后台标签也挂着面板，无条件自动拉起等于刷新一次页面就给每个
+   * 开过浏览器标签的会话白起一个 Playwright。
    */
   openBrowserSocket?(
     conversationId: string,

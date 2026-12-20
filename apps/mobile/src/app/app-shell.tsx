@@ -33,8 +33,6 @@ import {
   useShortcuts,
   type AgentShortcutAction,
 } from "@fizz/agent-kit/shared/lib/shortcuts";
-import { setPendingDraft } from "@fizz/agent-kit/shared/lib/pending-draft";
-import type { ProjectUiAction } from "@fizz/agent-kit/shared/lib/tool-actions";
 import { Sidebar } from "@/app/layout/Sidebar";
 import { useAndroidBackHandler } from "@/app/android-back";
 import { useSidebarSwipe } from "@/app/use-sidebar-swipe";
@@ -101,6 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     activePanel,
     toggleSideTab,
     showSideTab,
+    openBrowserTab,
     toggleTerminalPanel,
     canTerminal,
     hasDirectory,
@@ -120,7 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    * 为什么需要：`useAgentApp()` **每次渲染都新建一个对象**（`agentAppFrom` 里
    * `return { … }`，没有 memo），而流式期间每个 token 都会让 `AppProvider` 重渲染 ——
    * 任何把 `app` 写进 effect 依赖的地方都会每帧重跑。读字段的订阅（如下面那个
-   * `uiAction` 监听）改成读 ref：功能一模一样，但不再每帧摘挂一次监听器。
+   * `browserActive` 监听）改成读 ref：功能一模一样，但不再每帧摘挂一次监听器。
    *
    * 同一套做法在 `GitPanel` / `ServerDirPicker` 里已经用过（那边注释写了「直接进依赖
    * 会死循环 / 每帧重拉」）。⚠️ 只在**事件回调、订阅体**里这样用；
@@ -142,54 +141,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   /**
-   * 项目管理工具的 UI 动作(见 lib/tool-actions.ts):AI 助手 / 普通会话里
-   * 说「打开 xx」「给 yy 建个会话」,工具结果一到,这里全局接住。
-   * - `open-workspace`:切工作区 + 落到空态对话页 + 切到对话视图;
-   * - `conversation-created`:打开刚建好的那个会话(选中 + 切视图两件事一起做,
-   *   与侧栏点会话行同一条路);列表刷新不用管 —— state-ws 推 conversations 快照,自动;
-   *   带 `prompt` 时先记下待预填草稿 —— 打开动作会让新会话的 ChatPanel 挂上来,
-   *   那边挂好后主动来取 (lib/pending-draft.ts)。⚠️ 顺序不能反:必须先记再打开;
-   * - `project-created` 不处理:项目清单本来就自动刷新,抢把工作区切走反而突兀;
-   * - `browser-active`:Agent 调了 `browser_*` → 自动把浏览器画面面板挂出来。两道闸:
+   * - `browser-active`:Agent 调了 `browser_*` → 自动把浏览器画面面板挂出来。三道闸:
    *   ① 只在「正看的这个会话」里动作(后台会话用浏览器不该抢当前会话的面板);
-   *   ② 已挂出过就不动(Agent 一轮里会连着 snapshot / click,逐个弹会反复抢焦点)。
+   *   ② 已挂出过就不动(Agent 一轮里会连着 snapshot / click,逐个弹会反复抢焦点);
+   *   ③ 这个会话**真的开了内置浏览器**(会话开关 + 运行时已装)。
    */
   useEffect(() => {
-    const onUiAction = (e: Event): void => {
-      const detail = (e as CustomEvent<ProjectUiAction>).detail;
+    const onBrowserActive = (e: Event): void => {
+      const detail = (e as CustomEvent<{ conversationId: string }>).detail;
       /** 每次事件都用**当时**的那份 app（ref 读最新），而不是闭包里那份 */
       const current = appRef.current;
-      if (detail?.action === "open-workspace") {
-        current.selectWorkspace(detail.workspaceId, false);
-        current.openConversation(null);
-        // 这是用户/工具明确打开工作区，不是冷启动的空态：此时才创建新对话内容标签。
-        openNewConversationTab();
-        return;
-      }
-      if (detail?.action === "conversation-created") {
-        if (detail.prompt)
-          setPendingDraft(detail.conversationId, detail.prompt);
-        openConversation(detail.conversationId, detail.workspaceId);
-        return;
-      }
-      if (detail?.action === "browser-active") {
+      if (detail?.conversationId) {
         if (detail.conversationId !== current.activeConversationId) return;
-        if (activePanel?.browserMounted) return;
-        showSideTab("browser");
+        if (activePanel?.browserTabs.length) return;
+        /**
+         * 与桌面端同一条第三闸：外部 playwright-mcp 的工具名与内置 browser_* 相同，
+         * 没开内置浏览器的会话调它们时不该弹出空的内置浏览器面板。
+         */
+        const conversation = current.conversations.find((c) => c.id === detail.conversationId);
+        if (!current.browserInstalled || !conversation?.browserSettings?.enabled) return;
+        openBrowserTab();
       }
     };
-    window.addEventListener(APP_EVENTS.uiAction, onUiAction);
-    return () => window.removeEventListener(APP_EVENTS.uiAction, onUiAction);
+    window.addEventListener(APP_EVENTS.browserActive, onBrowserActive);
+    return () => window.removeEventListener(APP_EVENTS.browserActive, onBrowserActive);
     /*
      * `app` 不在依赖里（读它几个字段而已，不是它的**引用**需要我们重新订阅）：
      * `useAgentApp()` 每次渲染都新建一个对象，而流式期间每个 token 都会让 Provider
      * 重渲染 —— 把 `app` 放进依赖，这个 effect 就每帧摘一次、挂一次 window 监听
      * （功能不变，纯属白干）。用 ref 读到最新那份即可。
      *
-     * 真正需要重订阅的是 `activePanel` / `openConversation` / `showSideTab`（它们变了
+     * 真正需要重订阅的是 `activePanel` / `showSideTab`（它们变了
      * 回调要闭到新值）；`app` 换成 ref 后它们仍是原样参与依赖。
      */
-  }, [appRef, activePanel, openConversation, showSideTab]);
+  }, [appRef, activePanel, openBrowserTab]);
 
   /**
    * 屏幕常亮：手机上等一轮 Agent 跑完不用守着不让手机息屏。
@@ -672,6 +657,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 // 别把 activeWorkspace 传进去。
                 if (host.kind === "local") {
                   openLocalTerminalTab({
+                    hostId: host.id,
                     cwd: host.cwd ?? "",
                     shellId: host.shellId ?? null,
                     shellName: host.shellName,

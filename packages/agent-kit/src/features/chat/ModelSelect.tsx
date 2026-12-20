@@ -22,7 +22,6 @@ import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
 import { ContextWindowSlider } from '@fizz/agent-kit/features/chat/ContextWindowSlider'
 import { AcpOptionsPanel } from '@fizz/agent-kit/features/chat/AcpOptionsPanel'
-import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
@@ -31,7 +30,6 @@ export function ModelSelect({ app }: { app: AgentApp }) {
   // 订阅语言：tooltip 文案是渲染期求值的
   useT()
   const { openSettingsTab } = useConversationPanelContext()
-  const isMobile = useIsMobile()
 
   const activeConversation = app.conversations.find((c) => c.id === app.activeConversationId)
   /**
@@ -44,23 +42,8 @@ export function ModelSelect({ app }: { app: AgentApp }) {
     (w) => w.id === (activeConversation?.workspaceId ?? app.activeWorkspaceId)
   )
   const builtinOnly = isRemoteWorkspace(workspace) || isContainerWorkspace(workspace)
-  const pendingSwitch = !builtinOnly && !!activeConversation && !!app.chatTarget && (
-    activeConversation.backend !== app.chatTarget.backend ||
-    (app.chatTarget.backend === 'acp' && activeConversation.configId !== app.chatTarget.configId)
-  )
-
-  /**
-   * 「思考强度」只在当前选中目标确实会走内置模型时出现。
-   *
-   * - ACP 会话一律没有（`activeConversation.backend === 'acp'`）：即使绑定的 agent
-   *   被删，仍要先切到内置模型，档位才会生效；
-   * - 切到外部 Agent（ACP）→ 使用同一卡片内的能力驱动面板；
-   * - 选中的配置还没有具体模型 → 隐藏（没有可作用的档位）。
-   *
-   * 它读的是 `app.chatTarget`，所以在下拉里换模型时会立即跟着变。
-   */
+  // 以预选目标为准，上一轮绑定的 Agent 仍可能在回复。
   const showReasoningEffort =
-    activeConversation?.backend !== 'acp' &&
     app.chatTarget?.backend === 'builtin' &&
     !!app.chatTarget.configId &&
     !!app.chatTarget.modelId
@@ -96,7 +79,6 @@ export function ModelSelect({ app }: { app: AgentApp }) {
         if (!app.preparingSend) app.setChatTarget(target)
       }}
       agentLocked={builtinOnly}
-      pendingSwitch={pendingSwitch}
       showAcp={!builtinOnly}
       emptyLabel={builtinOnly ? t('选择模型') : undefined}
       emptyTitle={builtinOnly ? t('选择模型') : t('这一轮用哪个模型 / 哪个外部 Agent（下一轮生效）')}
@@ -118,7 +100,6 @@ export function ModelSelect({ app }: { app: AgentApp }) {
             footer: (
               <div className="space-y-3">
                 <ReasoningEffortPanel
-                  list={!isMobile}
                   value={app.reasoningEffort}
                   onChange={app.setReasoningEffort}
                 />

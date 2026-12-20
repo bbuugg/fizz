@@ -40,7 +40,7 @@ While a conversation is idle, use the model picker to switch between the built-i
 - **Projects that boot their own box.** Node, PHP, Go, Vite/React/Tailwind and Next.js images start a private container per project. Preview ports map into the UI; exposing a preview on `*.<domain>` is an explicit switch, never the default.
 - **Remote hosts, same workflow.** Attach a directory on an SSH host. Files go over SFTP, commands over a POSIX shell, terminals over an SSH channel, and Git runs remotely. Sessions and approvals stay on your machine. The same panel manages tunnels (`-L`, `-R`, `-D`) and chunked transfers.
 - **The rest of the workbench.** HTTP/WebSocket client with cURL and OpenAPI import, saved scripts, cron and one-shot tasks, background jobs with streamed logs, app logs, token usage by day and zip import/export.
-- **Extension points at every layer.** Skills drop in as `SKILL.md`. Nine TypeScript plugins ship in the box — S3-compatible uploads, storage.to, WeCom notifications, RTK output filtering, context injection, history recall, todo lists, tool-intent labels and time awareness. Time awareness reports step/tool wall-clock durations to the built-in Agent and adds a step-budget reminder only near the limit; disabling it does not remove the hard limit. MCP servers and ACP agents plug in too. `AGENTS.md` is injected every turn by the context-injection plugin; rules in subdirectories load when the model reaches them.
+- **Extension points at every layer.** Skills drop in as `SKILL.md`. Eight TypeScript plugins ship in the box — S3-compatible uploads, storage.to, WeCom notifications, RTK output filtering, context injection, todo lists, tool-intent labels and time awareness. Time awareness reports step/tool wall-clock durations to the built-in Agent and adds a step-budget reminder only near the limit; disabling it does not remove the hard limit. MCP servers and ACP agents plug in too. `AGENTS.md` is injected every turn by the context-injection plugin; rules in subdirectories load when the model reaches them.
 - **Three clients, one backend.** Web, Electron desktop (tray, in-process server, LAN remote access) and Capacitor Android (hosted, or with the whole runtime on-device). Clients advertise capability flags; behavior branches on those, never on a platform string.
 
 ## Get started
@@ -128,13 +128,25 @@ To prepare a release, run `npm run version:set -- v0.1.3`. Before writing any ve
 5. Move the permission pill between `readonly`, `confirm` and `full` as trust grows.
 6. Put standing rules in `AGENTS.md`, repeatable procedures in `SKILL.md`, and recurring jobs on a schedule.
 
+**Persistent conversation terminals**. Reopen a saved conversation on the same Fizz server to reconnect to its side-panel terminals. Processes keep running across refreshes, closed conversation tabs and network interruptions. A second device joins read-only. Select **Take control** to type. Closing the terminal tab from the controlling device ends the process. Deleting a conversation ends all its terminals. Live conversation terminals are listed under **Conversation terminals** in the **terminals** badge on the global status bar — pick one to jump to that conversation and open its terminal.
+
+**Standalone SSH terminals.** Click a host to start a new connection. Live connections appear under **Host terminals** in the **terminals** badge on the global status bar — open it and pick a session to resume it. The list updates across devices. Reloading restores live connections from that page. Closing a tab detaches it. To disconnect everyone, choose **End connection** on the controlling device. Deleting a host also ends its connections.
+
+**Local terminal profiles** use the same keep-alive path: click a local terminal profile to start a connection; reloading or closing its tab only detaches, and live sessions can be resumed from the host terminals group of the same status-bar badge. Deleting the profile ends all of its connections.
+
+Conversation and standalone SSH terminals share a limit of 20 per server with 2,000 lines of scrollback each. They expire 24 hours after the last client disconnects. Send the first message in a draft before switching devices. Sessions live in server memory and cannot survive a server restart or the loss of the underlying SSH channel.
+
+## Git worktree directory
+
+In **Settings → General → Worktree root directory**, select or enter an absolute server path and save it. Leave it blank to use `<data directory>/worktrees/<source workspace ID>/<identifier>`. Choose a location outside the repository to avoid duplicate test discovery and indexing. Changing this setting leaves existing trees in place. Project settings still list legacy `.worktree/` checkouts.
+
 ## SSH workspaces
 
 Register a host in **Hosts**, choose "Connect to remote server…" in the workspace picker, then enter a POSIX absolute path such as `/srv/app`. The server probes it over SFTP and reports the failure in place.
 
 From that point the agent's file tools and `run_command` run on that host, the terminal uses an SSH channel, and Git commands execute remotely. Conversations, approvals and history still live on your machine.
 
-> Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. SSH host keys aren't verified — only connect over networks you trust.
+> Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. The first connection to any host — from a terminal, SFTP, tunnel, Git, remote workspace or monitoring — pauses for a host-key confirmation dialog; once trusted, the fingerprint is saved and reused. A changed key is rejected. Unattended jobs with no UI connected time out and fail closed; trust such a host first through an interactive connection.
 
 ## Screenshots
 
@@ -147,6 +159,10 @@ From that point the agent's file tools and `run_command` run on that host, the t
 ![Source control](screenshots/desktop_gitpanel.png)
 
 **Settings** — models, agents, MCP, skills, plugins, runtimes, usage.
+
+**Settings → MCP → Conversation history** replaces the history plugin. Built-in agents and containers keep the previous setting and can use `read_handoff_history` to recover original messages and tool output, including results from the current turn. Its `action` parameter accepts `overview`, `search`, `read`, `around`, `tools` and `tasks`. Rebuild older containers for protocol 6.
+
+External ACP access is off by default. Enabling it allows agents that advertise HTTP MCP to query earlier turns in the current conversation while they run. Each turn allows up to 8 lookups and 32,000 response characters. Enable “Current handoff only” to restrict access to the latest handoff, with no access on turns without a handoff. Expand the message checkpoint for usage, access status and links to source messages. Filtering cannot guarantee removal of all sensitive data. Results may reach the agent’s model provider. Disabling lookups leaves automatic handoff unchanged.
 
 ![Settings](screenshots/setting.png)
 

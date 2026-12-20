@@ -234,16 +234,8 @@ export function MessageOutline({
 
   return (
     <div
-      /*
-       * 展开后要**压过**对话页那排浮在顶部的工具条（快捷功能 / 终端…，`z-20`）——
-       * 卡片顶到右上角时否则会被按钮盖住一截。收起时仍留在 `z-10`：那条 20px 的窄带
-       * 在长会话里会顶到最上面，比工具条高就会吃掉最右那颗按钮的点击。
-       * （`ChatFind` 同样是打开时才提到 `z-30`，见 `ConversationTab` 的文件头。）
-       */
-      className={cn(
-        'pointer-events-none absolute inset-y-0 left-0 right-0 flex items-center justify-end',
-        open ? 'z-30' : 'z-10'
-      )}
+      // 收起和展开共用剩余高度，长目录在卡片内滚动。
+      className="pointer-events-none absolute inset-x-0 top-0 bottom-0 z-10 flex items-center justify-end"
       /*
        * 右缘距离用**内联 style** 而不是任意值类（`pr-[max(...)]`）：那个值里有嵌套的逗号，
        * 交给 Tailwind 扫描生成不如直接写进 style 稳；`--rail-inset` 与滚动条那条 media

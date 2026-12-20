@@ -134,11 +134,21 @@
    * web / desktop / mobile 都保持 0：桌面那条底部是状态栏，不是导航条。
    */
   /*
-   * 必须与外壳那几条横条的实际类名一致（都是 `h-8`）：早先写的是 2.25rem（旧 `h-9`），
-   * 条子缩成 `h-8` 后 token 没跟着改，手机上抽屉顶部与顶栏之间多出一条 4px 的缝
-   * （底部同理，抽屉悬在状态栏上方）。改那几条的高度时**这里一起改**。
+   * web / desktop 的融合顶栏、标签和窗口按钮共用这个高度，抽屉和遮罩也由它定位。
+   * 窄屏独立顶栏保留原有 32px，Android 仍由自己的 styles.css 覆盖。
    */
-  --app-titlebar-height: 2rem;
+  --app-titlebar-height: 36px;
+  /*
+   * 主面板在 md 及以上有 `md:pt-1.5` 的顶部留白（WorkspaceLayout），标签栏整体往下
+   * 挪了 0.375rem，顶栏的实际下沿要跟着算进去，否则模态遮罩 / 抽屉上沿会压住标签栏底部。
+   */
+  --app-titlebar-inset: 0px;
+  @media (max-width: 767px) {
+    --app-titlebar-height: 32px;
+  }
+  @media (min-width: 768px) {
+    --app-titlebar-inset: 0.375rem;
+  }
   --status-bar-height: 2rem;
   --app-tabbar-height: 0px;
   /*
@@ -153,7 +163,7 @@
    * （移动抽屉的遮罩在 `ActivitySidebar` 里，读的就是这个值；模态遮罩读下面的
    * `--overlay-top`。）
    */
-  --sidebar-drawer-top: calc(var(--safe-area-inset-top, 0px) + var(--app-titlebar-height));
+  --sidebar-drawer-top: calc(var(--safe-area-inset-top, 0px) + var(--app-titlebar-height) + var(--app-titlebar-inset));
   /*
    * **模态遮罩**的上沿（`packages/ui` 的 Dialog / AlertDialog / Sheet / Drawer 的
    * `*Overlay` 都写 `top-[var(--overlay-top)]`）。
@@ -227,25 +237,25 @@
   --primary-strong: color-mix(in oklab, var(--primary) 76%, var(--foreground));
 
   /*
-   * 正文字体栈：西文用自托管的 Plus Jakarta Sans Variable（见 `index.css` 的 `@import`），
+   * 正文字体栈：西文用跨平台系统 UI 字体（system-ui → Windows 的 Segoe UI / macOS 的
+   * San Francisco / 安卓的 Roboto / 兜底 Arial），普通通用、零下载，三端离线表现一致。
    * 中文按平台回落（macOS 的苹方 / Windows 的雅黑 / 安卓与 Linux 的 Noto CJK）。
    *
-   * ⚠️ 这款字体只含拉丁等西文字形，中文字符会**逐字**回落到后面的中文字体 ——
-   * 所以中文那几项不能删：删了中文界面会掉到 `sans-serif`（浏览器默认宋体 / 系统衬线），
-   * 中英混排看着像两种字体拼的。
-   * ⚠️ 系统西文字体（`Segoe UI Variable Text` / `Segoe UI`）排在自托管字体之后、中文字体之前：
-   * 它们只兜前者缺的西文符号（如部分箭头、圈号），不会抢走正文。
+   * ⚠️ 西文若干项排在中文之前：英文走系统无衬线、中文走中文字体，不会拿中文字体的拉丁
+   * 字形去顶英文。中文那几项也不能删 —— 删了中文界面会掉到最后的 `sans-serif`
+   * （浏览器默认宋体 / 系统衬线），中英混排看着像两种字体拼的。
    */
   --fizz-font-sans:
-    'Plus Jakarta Sans Variable',
-    'Segoe UI Variable Text',
+    system-ui,
+    -apple-system,
     'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
     'PingFang SC',
     'Microsoft YaHei',
     'Noto Sans SC',
     'Noto Sans CJK SC',
-    system-ui,
-    -apple-system,
     sans-serif;
   --fizz-font-heading: var(--fizz-font-sans);
   --fizz-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,

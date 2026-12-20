@@ -12,7 +12,7 @@
  * - `connection`：JWT 连接 + api 客户端 + 登录登出
  * - `server-lists`：各域清单镜像 + 全量刷新 + 状态 WS 订阅 + 无状态 API 门面
  * - `conversation`：每会话一份的对话现场 + 对话运行时（核心）
- * - `assistant`：项目管理助手的现场（跨项目轻量对话,独立于会话体系）
+ * - `assistant`：终端助手的现场（跨项目轻量对话,独立于会话体系）
  * - `transfer`：SFTP 上传 / 下载的现场（状态栏传输徽标；**不持久化**，理由见 slice 文件头）
  *
  * ⚠️ slice 文件只允许 `import type { AgentStore }`（类型反向引用，编译期擦除）；
@@ -119,8 +119,17 @@ subscribeConversationDrafts((event) => {
 
 /** 队列可能由另一个设备或服务端自动泵修改；事件只作失效信号，详情仍从 API 取权威值。 */
 subscribeServerEvent((event) => {
-  if (event.type !== 'conversation:queue-changed') return
-  void useAgentStore.getState().refreshConversationQueue(event.conversationId)
+  if (event.type === 'conversation:queue-changed') {
+    void useAgentStore.getState().refreshConversationQueue(event.conversationId)
+    return
+  }
+  if (event.type === 'conversation:subagent-event') {
+    useAgentStore.getState().applySubagentEvent(event)
+    return
+  }
+  if (event.type === 'conversation:subagent-settled') {
+    useAgentStore.getState().applySubagentSettlement(event)
+  }
 })
 
 /**

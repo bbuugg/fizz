@@ -1,6 +1,8 @@
 /**
- * 消息里「点名 chip」的渲染契约：`@相对路径` 经 rehype 变换成自定义标签 `mention-chip`
- * 之后，Streamdown 会不会真的把它交给 `components` 里的渲染器、属性有没有原样传到。
+ * 消息里「点名 chip」的渲染契约：输入框写出去的链接形态
+ * `[文件名](./路径)` 经 rehype 变换成自定义标签 `mention-chip` 之后，Streamdown 会不会
+ * 真的把它交给 `components` 里的渲染器、属性有没有原样传到；手打的 `@路径` 纯文本则必须
+ * 保持普通文字，不能被猜成可点 chip。
  *
  * 这条链路穿过了第三方库（Streamdown → react-markdown 的组件映射），只看代码无法确认，
  * 所以用 `react-dom/server` 真渲染一遍钉住 —— 它挂了的表现是「chip 退化成一段文字」，
@@ -51,8 +53,8 @@ function renderMessageResponse(text: string, parseComposerContent = false): stri
 }
 
 describe('消息里的点名 chip', () => {
-  it('@路径 被渲染成「图标 + 文件名」的行内 chip（可拆行，不再显示 @）', () => {
-    const html = render('看一下 @src/api/Tag.php 这个文件')
+  it('链接形态的点名渲染成「图标 + 文件名」的行内 chip（可拆行，不再显示 @）', () => {
+    const html = render('看一下 [Tag.php](./src/api/Tag.php) 这个文件')
     expect(html).toContain('<span role="button" tabindex="0"')
     expect(html).not.toContain('<button')
     expect(html).toContain('Tag.php')
@@ -64,8 +66,18 @@ describe('消息里的点名 chip', () => {
     expect(html).not.toContain('inline-flex')
   })
 
+  it('手打没选中的 @路径 只是普通文字，不会被猜成可点 chip', () => {
+    for (const text of ['看一下 @src/api/Tag.php 这个文件', '请 @Dockerfile 帮忙', '改 @Foo.md']) {
+      const html = render(text, true, true)
+      expect(html).not.toContain('role="button"')
+      expect(html).not.toContain('mention-chip')
+    }
+    expect(render('看一下 @src/api/Tag.php 这个文件', true, true)).toContain('@src/api/Tag.php')
+    expect(render('请 @Dockerfile 帮忙', true, true)).toContain('@Dockerfile')
+  })
+
   it('没有宿主通道时退回纯文字（不做成点了没反应的按钮）', () => {
-    const html = render('看一下 @src/api/Tag.php 这个文件', false)
+    const html = render('看一下 [Tag.php](./src/api/Tag.php) 这个文件', false)
     expect(html).not.toContain('<button')
     expect(html).not.toContain('role="button"')
     expect(html).toContain('Tag.php')
@@ -89,7 +101,7 @@ describe('消息里的点名 chip', () => {
   it('长英文文件名有无打开通道都保持完整，并具备行内逐字断行规则', () => {
     const name = `${'a'.repeat(160)}.ts`
     for (const withOpener of [true, false]) {
-      const html = render(`先输入一些内容 @src/${name} 后面的文字`, withOpener)
+      const html = render(`先输入一些内容 [${name}](./src/${name}) 后面的文字`, withOpener)
       expect(html).toContain(name)
       expect(html).toContain('inline')
       expect(html).toContain('whitespace-normal break-all')
@@ -108,7 +120,7 @@ describe('消息里的点名 chip', () => {
 
 describe('MessageResponse 中输入框专用内容的解析范围', () => {
   const composerContent = [
-    '文件 @src/api/Tag.php',
+    '文件 [Tag.php](./src/api/Tag.php) 以及普通 @src/manual.ts',
     quoteLinkOf({
       messageId: 'm1',
       text: '被引用内容',
@@ -125,19 +137,21 @@ describe('MessageResponse 中输入框专用内容的解析范围', () => {
   it('默认不把普通 Markdown 中的相似内容转成输入框专用卡片', () => {
     const html = renderMessageResponse(composerContent)
 
-    expect(html).toContain('@src/api/Tag.php')
+    expect(html).toContain('@src/manual.ts')
     expect(html).not.toContain('role="button"')
     expect(html).toContain('被引用内容')
     expect(html).not.toContain('data-quote-card=""')
     expect(html).not.toContain('data-paste-card=""')
   })
 
-  it('显式开启时仍解析用户输入中携带的引用、文件点名和粘贴原文', () => {
+  it('显式开启时仍解析用户输入中携带的引用、文件点名和粘贴原文，手打的 @ 仍是文字', () => {
     const html = renderMessageResponse(composerContent, true)
 
     expect(html).toContain('role="button"')
     expect(html).toContain('data-quote-card=""')
     expect(html).not.toContain('/fizz-quote?')
     expect(html).toContain('data-paste-card=""')
+    expect(html).toContain('@src/manual.ts')
+    expect(html).not.toContain('在文件面板中打开 src/manual.ts')
   })
 })

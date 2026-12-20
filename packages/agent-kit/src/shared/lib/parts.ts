@@ -285,6 +285,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         delegation: {
           ...call.delegation,
           status: event.status,
+          ...(event.taskId ? { backgroundTaskId: event.taskId } : {}),
+          // 后台收场的结论正文（过程事件也会折叠进 parts；这一格保留给任务结果 / 旧数据兜底）
+          ...(event.result !== undefined ? { result: event.result } : {}),
           // 派活方给的耗时更准（它包住的是子 run 自己的起止），拿不到才用本地时间戳
           endedAt: call.delegation.startedAt + (event.durationMs ?? Date.now() - call.delegation.startedAt)
         }
@@ -474,9 +477,7 @@ export function toolState(part: AgentMessagePart): {
  * （`input-streaming` 时命令还没开始跑，该走「正在写入参」那个预览）。
  */
 export function isCommandRunning(part: AgentMessagePart): boolean {
-  if (part.type !== 'tool-call' || part.toolName !== 'run_command') return false
-  const { hasOutput, streamingInput } = toolState(part)
-  return !hasOutput && !streamingInput
+  return part.type === 'tool-call' && part.toolName === 'run_command' && isStoppableToolRunning(part)
 }
 
 /**
@@ -489,9 +490,9 @@ export function isCommandRunning(part: AgentMessagePart): boolean {
  * 目前三类：
  * - `run_command`：杀那一棵进程树；
  * - `web_fetch`：abort 这一次抓取（抓境外站点动辄等 30s，不该为它废掉整轮）；
- * - 派活工具 `agent-<id>`：abort 这一个子 run（见 `isStoppableToolName` 的说明）。
+ * - 派活工具 `agent-<id>`：abort 这一个子 run（见 `isStoppableTool` 的说明）。
  */
-export const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['run_command', 'web_fetch'])
+const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['run_command', 'web_fetch'])
 
 /**
  * 派活工具（`agent-<id>`）也支持单条停止 —— 前缀判定，**不要**把 id 一个个塞进
@@ -501,8 +502,10 @@ export const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(['run_command', 'web
  * 服务端那边派活工具同样把 stop 登记进 run 的停止表（见 `subagents.ts` 的
  * `commandStops`），所以这里放行就是「点了真的能停」。
  */
-export function isStoppableToolName(toolName: string): boolean {
-  return STOPPABLE_TOOLS.has(toolName) || toolName.startsWith('agent-')
+export function isStoppableTool(part: ToolCallPart): boolean {
+  // ACP 也可能上报同名工具，但外部执行的调用没有登记在宿主的单条停止表里。
+  return toolDisplayAdapterIdOf(part) === 'builtin' &&
+    (STOPPABLE_TOOLS.has(part.toolName) || part.toolName.startsWith('agent-'))
 }
 
 /**
@@ -529,11 +532,10 @@ export function isAwaitingApproval(
  * 只是工具集合更宽。渲染层用它决定停止钮是「只停这条」还是「中止整轮」。
  */
 export function isStoppableToolRunning(part: AgentMessagePart): boolean {
-  if (part.type !== 'tool-call' || !isStoppableToolName(part.toolName)) return false
+  if (part.type !== 'tool-call' || !isStoppableTool(part)) return false
   /**
-   * 派活是**非阻塞**的：`agent-<id>` 的 tool-result 只是一个 taskId，派出去就回来了。
-   * 按「有没有输出」判会得出「早就跑完了」——停止钮在子智能体真正跑着的那几分钟里不出现，
-   * 用户想掐就只剩「中止整轮」。这里只能看子智能体自己的状态。
+   * 前台派活的 tool-result 在子 run 结束后才到，后台派活状态为 `background`。
+   * 停止钮只在前台运行中（delegation.status === 'running'）显示。
    */
   if (part.toolName.startsWith('agent-') && part.delegation) {
     return part.delegation.status === 'running'
@@ -612,53 +614,19 @@ export const TOOL_LABELS: Record<string, string> = {
   screenshot: '网页截图',
   skill: '读取技能',
   ask: '向用户提问',
-  // ACP 外部 Agent 配置（只挂项目助手；改的是全局设置）
-  list_acp_agents: '列出外部 Agent',
-  detect_acp_agents: '探测外部 Agent',
-  probe_acp_models: '探测 Agent 模型',
-  create_acp_agent: '添加外部 Agent',
-  update_acp_agent: '修改外部 Agent',
-  delete_acp_agent: '删除外部 Agent',
-  // 子智能体配置（只挂全局助手；与 agent-* 派活 / task_list 运行清单区分）
-  list_subagents: '列出子智能体配置',
-  get_subagent: '查看子智能体配置',
-  create_subagent: '创建子智能体',
-  update_subagent: '修改子智能体',
-  delete_subagent: '删除子智能体',
-  // Fizz 自己的项目管理工具（agent 在会话里查 / 建工作区、会话、worktree 用）
-  list_projects: '列出项目',
-  list_dirs: '浏览目录',
-  create_project: '创建项目',
-  open_project: '切换项目',
-  create_conversation: '新建会话',
-  remove_project: '移除项目',
-  create_worktree: '创建 Worktree',
-  remove_worktree: '删除 Worktree',
-  create_task_trigger: '创建定时任务',
-  list_task_triggers: '列出定时任务',
-  update_task_trigger: '修改定时任务',
-  delete_task_trigger: '删除定时任务',
-  set_task_trigger_enabled: '启停定时任务',
-  create_plugin: '创建插件',
-  // 全局助手的模型配置工具：改的是「设置 → 模型」里那份全局配置（网关 / key / 模型清单）
-  list_model_configs: '列出模型配置',
-  fetch_upstream_models: '拉取模型清单',
-  create_model_config: '新建模型配置',
-  update_model_config: '修改模型配置',
-  delete_model_config: '删除模型配置',
-  add_model_entries: '添加模型',
-  update_model_entry: '修改模型条目',
-  remove_model_entry: '移除模型条目',
   // 子智能体（subagent）派活：引擎的工具名就是 `agent-<subagentId>`，见
   // packages/agent/src/subagents.ts 的 SUBAGENT_SPECS。不用图标区分主次，
   // 一张卡 + 「子智能体 · xxx」的标题已经够读。
   'agent-explorer': '子智能体 · 侦察',
   'agent-reviewer': '子智能体 · 审查',
-  // 领结论：派活卡只负责「派出 + 过程」，子智能体的结论落在这张卡里
-  task_list: '列出子智能体',
-  task_wait: '领取子智能体结论',
-  // 提前结束一个后台子智能体（模型自己判断这活不要了；用户点卡片上的停止钮走同一条 abort）
-  task_cancel: '取消子智能体'
+  // 统一任务工具：管理后台子智能体、后台命令等所有已登记任务
+  task_list: '查看后台任务',
+  task_wait: '等待后台任务',
+  // 提前结束一条后台任务（子智能体 / 后台命令）
+  task_cancel: '停止后台任务',
+  // MCP 工具渐进加载（内置插件 mcp-tool-search）：模型按需搜出被延迟的 MCP 工具并分发调用
+  tool_search: '查找工具',
+  tool_call: '调用工具'
 }
 
 /** ACP agent 不给 name 时的占位工具名（与 @fizz/acp 的 acp.ts 里 ACP_UNNAMED_TOOL 一致） */

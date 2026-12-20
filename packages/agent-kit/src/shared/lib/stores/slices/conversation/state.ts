@@ -75,6 +75,7 @@ export const emptyDraftSettings = (): ScopedSettings => ({
   reasoningEffort: null,
   mcpServerIds: [],
   browserSettings: null,
+  collaborationEnabled: null,
 });
 
 /** slice 淘汰上限：在跑的必留，其余按 touchedAt 留最新的这几个 */

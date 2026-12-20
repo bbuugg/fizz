@@ -7,6 +7,7 @@
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError } from '@/app/api/_lib/auth'
 import { dropHostMonitor } from '@/lib/server/ssh/monitor'
+import { terminalSessions } from '@/lib/server/terminal/persistent'
 import { tunnelManager } from '@/lib/server/ssh/tunnels'
 import { remoteExecService } from '@/lib/server/ssh/exec'
 import { forgetRemoteSandbox } from '@/lib/server/ssh/sandbox'
@@ -23,6 +24,7 @@ export async function DELETE(
     const next = domain.deleteSshHost(id)
     // 主机没了，它的采集连接也该跟着断（否则会一直连着那台机器直到空闲回收）
     dropHostMonitor(id)
+    terminalSessions.closeHost(id)
     // 远端工作区用的执行 / SFTP 长连接同理：留着只会连一台已从清单里消失的机器
     remoteExecService.dispose(id)
     // 沙箱探针的缓存也按主机 id 存：主机删了就该丢掉，重建同 id 时重新探

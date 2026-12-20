@@ -22,6 +22,8 @@ export interface CodingProfileOptions {
   browser: boolean
   /** 子智能体能力；不传 = 不挂派活工具 */
   subagents?: AgentSubagentOptions
+  /** 本轮额外追加的提示词段落（例如编排工具已挂载时告诉模型有哪些 worker_* 工具） */
+  extraPrompt?: string
 }
 
 export function buildCodingAssembly(
@@ -33,7 +35,7 @@ export function buildCodingAssembly(
     plugins: opts.plugins,
     ...(opts.subagents ? { subagents: opts.subagents } : {}),
     // `ask` 工具这一轮恒挂（见 chat-turn 的插件装配），使用约定也随之恒在
-    extraPrompt: [deps.extraPrompt, ASK_FOLLOWUP_HINT].filter(Boolean).join('\n\n')
+    extraPrompt: [deps.extraPrompt, opts.extraPrompt, ASK_FOLLOWUP_HINT].filter(Boolean).join('\n\n')
   })
   /**
    * 浏览器说明**由挂工具的 profile 追加**，不进 `@fizz/agent` 的标准提示词：

@@ -16,15 +16,16 @@
  */
 
 /**
- * 面板里「种类固定」的标签：工作区文件 / 源代码管理 / 浏览器画面 / 容器预览。
+ * 面板里「种类固定」的标签：工作区文件 / 源代码管理 / 容器预览。
  *
- * 终端**不在此列**：一个会话可以开多条终端，每条有自己的 key（见 `terminalTabKey`）——
- * 若把终端也塞进这个联合，两条终端就会撞成同一个 key。
+ * 终端 / 浏览器**不在此列**：一个会话可以开多条终端、多颗浏览器标签，每颗都有自己的 key
+ * （见 `terminalTabKey` / `browserTabKey`）—— 若把它们塞进这个联合，多颗标签就会撞成
+ * 同一个 key。
  *
  * `preview` 只有**容器型项目**的会话才挂得出来（顶栏那颗按钮也只在那种项目下出现）：
  * 一个项目一条预览，跟着工作区走，不按会话区分。
  */
-export type SideTabKey = 'files' | 'git' | 'browser' | 'preview'
+export type SideTabKey = 'files' | 'git' | 'preview'
 
 /** 面板标签的**实际 key**：`files` / `git` 就是自身；每条终端是 `terminal:<id>` */
 export type PanelTabKey = string
@@ -66,6 +67,43 @@ export function isDocumentTabKey(key: string | null | undefined): boolean {
 }
 
 /**
+ * 浏览器标签 key 前缀。
+ *
+ * ⚠️ 和终端 / 文件一样：**key 是身份不是地址**。用不透明 id（`browser-<随机>`）拼 key，
+ * 真正对应的引擎 page id 记在 `BrowserPanelTab.engineTabId` 里。引擎重启后 page id 会从
+ * 头分配，若直接把 page id 编进 key，重启就会和旧标签撞身份。
+ */
+const BROWSER_TAB_PREFIX = 'browser:'
+
+export function browserTabKey(id: string): string { return `${BROWSER_TAB_PREFIX}${id}` }
+export function isBrowserTabKey(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.startsWith(BROWSER_TAB_PREFIX)
+}
+
+export function newBrowserTabId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return 'browser-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * 一颗浏览器侧栏标签（对应引擎里一颗 Chromium page）。
+ *
+ * 引擎 `state.tabs` 是页面清单的真源；这里只是布局镜像：`engineTabId` 在引擎页面出现时
+ * 绑定，标题 / URL 由引擎状态同步。`engineTabId: null` = 占位（浏览器还没启动 / 新标签
+ * 尚未被引擎确认），实现上通常最多一颗。
+ */
+export interface BrowserPanelTab {
+  /** 侧栏标签不透明 id（拼进 key；与引擎 tab id 解耦） */
+  id: string
+  /** 绑定的引擎标签 id；null = 占位 */
+  engineTabId: number | null
+  /** 最近同步到的页面标题（侧栏标签文案） */
+  title: string
+  /** 最近同步到的页面 URL（标签 tooltip） */
+  url: string
+}
+
+/**
  * 一条终端标签：每条规定一条 PTY。
  * 一个会话可以开多条 —— 「执行命令」类快捷操作每次都新开一条，顶栏「选择终端」选谁开谁。
  *
@@ -75,7 +113,9 @@ export function isDocumentTabKey(key: string | null | undefined): boolean {
  * 见 `app/layout/tool-tabs.ts`），因为它必须能和对话标签并排、一起拖拽分屏。
  */
 export interface TerminalTab {
-  /** 标签 id（`term-N`，全局自增不撞）：进程表 / 就绪桥 / 面板 key 都用它 */
+  resume?: boolean
+  sshHostId?: string
+  /** 进程表、就绪桥和面板共享的跨端标识 */
   id: string
   /** 这条终端用的 shell（null = 跟随平台默认；容器终端不参与） */
   shellId: string | null
@@ -88,6 +128,31 @@ export interface TerminalTab {
   containerWorkspaceId?: string
   /** 容器内 shell（缺省 `/bin/bash`）；只有容器终端有意义 */
   containerShell?: string
+  /** CLI agent 终端：终端打开后自动运行这个目录 id 对应的 CLI agent */
+  agentId?: string
+}
+
+export function newTerminalId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return 'term-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export function restoreTerminals(panel: PanelSession, tabs: TerminalTab[]): PanelSession {
+  /**
+   * 服务端清单只用来「补回」还在的终端，**不能反过来把清单里消失的标签关掉**：
+   * 终端连接断开 / shell 退出时服务端会立刻回收会话，但终端组件是支持按 Enter 重连的
+   * （见 `TerminalPanel` 的 exit 分支），把标签清掉用户就没法在原处重连了 —— 之前
+   * `tab.resume && !live.has(tab.id)` 在这里自动关标签，表现就是「终端一断标签直接没了」。
+   * 保留握手中的新标签同理。
+   */
+  const live = new Set(tabs.map(t => t.id))
+  if (panel.terminals.some(t => !t.resume && live.has(t.id))) {
+    panel = { ...panel, terminals: panel.terminals.map(t => live.has(t.id) ? { ...t, resume: true } : t) }
+  }
+  const added = tabs.filter(tab => !panel.terminals.some(t => t.id === tab.id))
+  if (!added.length) return panel
+  const next = { ...panel, terminals: [...panel.terminals, ...added.map(t => ({ ...t, resume: true }))] }
+  return panel.sideTab || panel.terminals.length ? next : focusTab(next, terminalTabKey(added[0].id))
 }
 
 /**
@@ -99,10 +164,20 @@ export interface TerminalTab {
 export interface FilePanelTab {
   /** 标签 id（`file-N`/`diff-N`，全局自增），拼进 key；重命名不改它 */
   id: string
-  /** 工作区相对路径（重命名 / 删除按它寻址；同 path 复用标签） */
+  /** 工作区相对路径（重命名 / 删除按它寻址；同 path 复用标签）。临时文件草稿为空串。 */
   path: string
+  /**
+   * 尚未落盘的临时文件草稿：内容只在内存里，保存时再选目录和文件名。
+   * 草稿没有真实工作区路径（`path` 为空串），标签 id 仍用 `file-N`。
+   */
+  draft?: {
+    name: string
+    /** 另存为弹窗的默认目录（创建工作区相对路径；缺省 = 根目录） */
+    dir?: string
+  }
   /** diff 标签的元信息；文件标签没有 */
   diff?: {
+    repo?: string
     staged: boolean
     deleted: boolean
     /** 工作区相对路径；Git diff 自身的 path 可能相对仓库根。 */
@@ -153,8 +228,13 @@ export type PanelSession = {
    * 因为重命名 / 删除 / 关闭守卫 / 树高亮都要按 path 从外部寻址。
    */
   fileTabs: FilePanelTab[]
-  /** 浏览器画面面板是否已挂出（挂出 = 连接 screencast WS，常驻） */
-  browserMounted: boolean
+  /**
+   * 打开的浏览器标签（顺序 = 打开顺序；数组里有它就是「已挂出」）。
+   *
+   * 每颗侧栏标签对应引擎里的一颗 Chromium page；引擎状态变化时由 `syncBrowserTabs`
+   * 增删 / 绑定 / 更新标题。空数组 = 没有浏览器标签（连接由是否有标签驱动）。
+   */
+  browserTabs: BrowserPanelTab[]
   /** 容器型项目的预览面板是否已挂出（挂出 = webview 常驻，切标签不重载页面） */
   previewMounted: boolean
   /**
@@ -174,7 +254,7 @@ export function isTabMounted(panel: PanelSession, key: PanelTabKey): boolean {
   if (isTerminalTabKey(key)) return panel.terminals.some((t) => terminalTabKey(t.id) === key)
   if (isFileTabKey(key)) return panel.fileTabs.some((t) => fileTabKey(t.id) === key)
   if (isDiffTabKey(key)) return panel.fileTabs.some((t) => diffTabKey(t.id) === key)
-  if (key === 'browser') return panel.browserMounted
+  if (isBrowserTabKey(key)) return panel.browserTabs.some((t) => browserTabKey(t.id) === key)
   if (key === 'preview') return panel.previewMounted
   if (key === 'files') return panel.filesMounted
   if (key === 'git') return panel.gitMounted
@@ -192,18 +272,72 @@ export function sameDiffTab(
   panel: PanelSession,
   path: string,
   staged: boolean,
-  commitHash?: string
+  commitHash?: string,
+  repo?: string
 ): FilePanelTab | undefined {
   return panel.fileTabs.find((tab) => {
-    if (!tab.diff || tab.path !== path) return false
+    if (!tab.diff || tab.path !== path || tab.diff.repo !== repo) return false
     if (tab.diff.commit) return commitHash !== undefined && tab.diff.commit.hash === commitHash
     return commitHash === undefined && tab.diff.staged === staged
   })
 }
 
-/** 挂出 files / git / browser / preview（已挂出时原样返回，避免无谓的新对象） */
+/**
+ * 草稿标签保存成功后落成真实文件标签。
+ *
+ * - 目标路径还没有标签：原地改这条草稿（id / key 不变，组件不重挂），抹掉 `draft`，
+ *   路径换成真实路径，内容基线推到此番写出的内容。
+ * - 目标路径已经开着一颗文件标签：把新内容同步给它并聚焦它，移除草稿标签 —— 同一路径
+ *   只留一颗标签（与 `openFileTabOf` 的去重规则一致）。
+ * - 找不到草稿标签（已关闭 / 重复提交）：原样返回，不凭空造标签。
+ */
+export function commitDraftTab(
+  panel: PanelSession,
+  tabKey: PanelTabKey,
+  path: string,
+  content: string
+): PanelSession {
+  const draft = panel.fileTabs.find((t) => fileTabKey(t.id) === tabKey && t.draft)
+  if (!draft || !path) return panel
+  const existing = panel.fileTabs.find(
+    (t) => t.id !== draft.id && !t.diff && !t.draft && t.path === path
+  )
+  if (existing) {
+    const fileTabs = panel.fileTabs
+      .filter((t) => t.id !== draft.id)
+      .map((t) =>
+        t.id === existing.id
+          ? { ...t, content, savedContent: content, loading: false, saving: false, error: null }
+          : t
+      )
+    const withoutDraft: PanelSession = {
+      ...panel,
+      fileTabs,
+      tabOrder: panel.tabOrder.filter((key) => key !== tabKey)
+    }
+    return panel.sideTab === tabKey
+      ? focusTab(withoutDraft, fileTabKey(existing.id))
+      : withoutDraft
+  }
+  const fileTabs = panel.fileTabs.map((t) =>
+    t.id === draft.id
+      ? {
+          ...t,
+          path,
+          draft: undefined,
+          content,
+          savedContent: content,
+          loading: false,
+          saving: false,
+          error: null
+        }
+      : t
+  )
+  return { ...panel, fileTabs }
+}
+
+/** 挂出 files / git / preview（已挂出时原样返回，避免无谓的新对象） */
 export function withMounted(panel: PanelSession, key: SideTabKey): PanelSession {
-  if (key === 'browser') return panel.browserMounted ? panel : { ...panel, browserMounted: true }
   if (key === 'preview') return panel.previewMounted ? panel : { ...panel, previewMounted: true }
   if (key === 'files') {
     return panel.filesMounted ? panel : { ...panel, filesMounted: true }
@@ -213,9 +347,8 @@ export function withMounted(panel: PanelSession, key: SideTabKey): PanelSession 
   return panel.gitMounted ? panel : { ...panel, gitMounted: true }
 }
 
-/** 摘掉 files / git / browser / preview（内容随之卸载） */
+/** 摘掉 files / git / preview（内容随之卸载） */
 export function withoutMounted(panel: PanelSession, key: SideTabKey): PanelSession {
-  if (key === 'browser') return panel.browserMounted ? { ...panel, browserMounted: false } : panel
   if (key === 'preview') return panel.previewMounted ? { ...panel, previewMounted: false } : panel
   if (key === 'files') return panel.filesMounted ? { ...panel, filesMounted: false } : panel
   if (key === 'git') return panel.gitMounted ? { ...panel, gitMounted: false } : panel
@@ -230,8 +363,8 @@ export function withSideTab(panel: PanelSession, next: PanelTabKey | null): Pane
 }
 
 /**
- * 关掉一颗面板标签（内容随之卸载）：终端从 `terminals` 里摘掉、文件 / diff 摘标签、
- * files / git / browser / preview 清挂出标记；正看着它就切到最后一个还挂着的标签，
+ * 关掉一颗面板标签（内容随之卸载）：终端从 `terminals` 里摘掉、文件 / diff / 浏览器摘标签、
+ * files / git / preview 清挂出标记；正看着它就切到最后一个还挂着的标签，
  * 一个不剩才把面板收起来。
  *
  * ⚠️ `tabOrder` 里**只删它自己这一个 key**。`files` 与 `git` 早就是两颗独立标签了，早先
@@ -242,11 +375,14 @@ export function withSideTab(panel: PanelSession, next: PanelTabKey | null): Pane
  * 两份手抄实现（`shell/app-provider.tsx` 与 `apps/mobile/src/app/app-provider.tsx`）都调它。
  */
 export function closePanelTab(panel: PanelSession, tabKey: PanelTabKey): PanelSession {
+  if (isBrowserTabKey(tabKey) && !isTabMounted(panel, tabKey) && !panel.tabOrder.includes(tabKey)) return panel
   const dropped: PanelSession = isTerminalTabKey(tabKey)
     ? { ...panel, terminals: panel.terminals.filter((t) => terminalTabKey(t.id) !== tabKey) }
-    : isDocumentTabKey(tabKey)
-      ? { ...panel, fileTabs: panel.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
-      : withoutMounted(panel, tabKey as SideTabKey)
+    : isBrowserTabKey(tabKey)
+      ? { ...panel, browserTabs: panel.browserTabs.filter((t) => browserTabKey(t.id) !== tabKey) }
+      : isDocumentTabKey(tabKey)
+        ? { ...panel, fileTabs: panel.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
+        : withoutMounted(panel, tabKey as SideTabKey)
   const next: PanelSession = {
     ...dropped,
     tabOrder: dropped.tabOrder.filter((k) => k !== tabKey)
@@ -287,8 +423,8 @@ export function reorderPanelTab(
  * 这里只补一下 `tabOrder`；文件 / git 才需要 toggle 挂出标记。
  */
 export function focusTab(panel: PanelSession, key: PanelTabKey): PanelSession {
-  // 终端 / 文件 / diff 标签在各自的数组里就已经是「已挂出」，这里只补 tabOrder
-  let next = isTerminalTabKey(key) || isDocumentTabKey(key) ? panel : withMounted(panel, key as SideTabKey)
+  // 终端 / 文件 / diff / 浏览器标签在各自的数组里就已经是「已挂出」，这里只补 tabOrder
+  let next = isTerminalTabKey(key) || isDocumentTabKey(key) || isBrowserTabKey(key) ? panel : withMounted(panel, key as SideTabKey)
   const orderKey = key
   const tabOrder = normalizePanelTabOrder(next.tabOrder)
   if (!tabOrder.includes(orderKey)) tabOrder.push(orderKey)
@@ -324,11 +460,213 @@ export function aliveTabs(panel: PanelSession): PanelTabKey[] {
   return orderTabs(panel, [
     ...panel.terminals.map((t) => terminalTabKey(t.id)),
     ...panel.fileTabs.map((t) => (t.diff ? diffTabKey(t.id) : fileTabKey(t.id))),
-    ...(panel.browserMounted && panel.workspaceId ? ['browser'] : []),
+    ...(panel.workspaceId ? panel.browserTabs.map((t) => browserTabKey(t.id)) : []),
     ...(panel.previewMounted && panel.workspaceId ? ['preview'] : []),
     ...(panel.filesMounted && panel.workspaceId ? ['files'] : []),
     ...(panel.gitMounted && panel.workspaceId ? ['git'] : [])
   ])
+}
+
+/**
+ * 打开或聚焦最近一颗浏览器标签（顶栏 Globe / 手机菜单 / `browser-active` 自动挂出共用）。
+ *
+ * 语义是「打开或聚焦」而不是「收起」：已有浏览器标签就切到最后一颗；一颗都没有就建一颗
+ * 占位标签（`engineTabId: null`），等浏览器启动或引擎状态到达后再由 `syncBrowserTabs`
+ * 绑定到真实 page。
+ */
+export function ensureBrowserPanelTab(
+  panel: PanelSession,
+  createId: () => string = newBrowserTabId
+): PanelSession {
+  const existing = panel.browserTabs.at(-1)
+  if (existing) {
+    const key = browserTabKey(existing.id)
+    if (panel.sideTab === key && panel.tabOrder.includes(key)) return panel
+    return focusTab(panel, key)
+  }
+  const id = createId()
+  const tab: BrowserPanelTab = { id, engineTabId: null, title: '', url: '' }
+  return focusTab({ ...panel, browserTabs: [tab] }, browserTabKey(id))
+}
+
+export interface BrowserEngineTab {
+  id: number
+  title?: string
+  url?: string
+}
+
+/**
+ * 把引擎的页面清单对账到侧栏标签（幂等纯函数，方便单测）。
+ *
+ * 真源是引擎 `state.tabs`：已有标签按 `engineTabId` 绑定并更新标题 / URL；占位标签
+ * （`engineTabId: null`）按优先 `activeTab` 绑定到未占用的 page；引擎多出来的 page
+ * 自动补一颗 `browser:<新 id>`；引擎已经不存在的 page 对应的侧栏标签移除。
+ *
+ * - **默认不跟随 `activeTab` 改焦点**：标题 / 增删同步时不抢用户侧栏焦点。
+ * - `followActive: true` 仅在**当前正在看某颗浏览器标签**时，跟随引擎活动页切到对应侧栏
+ *   标签（Agent 通过 `browser_tabs` 切页 / 开新页时页面要跟着切）；用户停在文件 / 终端
+ *   或面板收起时仍不抢焦点。只在引擎活动页确实发生变化的那次调用传 true，避免用户刚点
+ *   的标签还没发回服务端时被旧状态弹回去。
+ * - `focusNew: true` 仅用于用户主动「新建标签页」：新补出来的侧栏标签切过去。
+ * - 被移走的标签若正是当前焦点，按 `closePanelTab` 同一兜底退到最后一个还挂着的标签。
+ */
+export function syncBrowserTabs(
+  panel: PanelSession,
+  engineTabs: readonly BrowserEngineTab[],
+  options: {
+    activeTab?: number
+    focusNew?: boolean
+    followActive?: boolean
+    createId?: () => string
+  } = {}
+): PanelSession {
+  const byId = new Map<number, BrowserEngineTab>()
+  for (const tab of engineTabs) if (!byId.has(tab.id)) byId.set(tab.id, tab)
+  const oldTabs = panel.browserTabs
+  const oldIds = new Set(oldTabs.map((tab) => tab.id))
+  const usedEngine = new Set<number>()
+  const usedIds = new Set(oldIds)
+  const createId = options.createId ?? newBrowserTabId
+  const nextId = (): string => {
+    let id = createId()
+    while (usedIds.has(id)) id = createId()
+    usedIds.add(id)
+    return id
+  }
+  let preferred = options.activeTab
+  const pickUnbound = (): number | undefined => {
+    if (preferred !== undefined && byId.has(preferred) && !usedEngine.has(preferred)) {
+      const id = preferred
+      preferred = undefined
+      return id
+    }
+    for (const tab of engineTabs) {
+      if (!usedEngine.has(tab.id)) return tab.id
+    }
+    return undefined
+  }
+  const nextTabs: BrowserPanelTab[] = []
+  for (const tab of oldTabs) {
+    if (tab.engineTabId !== null) {
+      if (!byId.has(tab.engineTabId) || usedEngine.has(tab.engineTabId)) continue
+      usedEngine.add(tab.engineTabId)
+      const engine = byId.get(tab.engineTabId)!
+      const title = engine.title ?? ''
+      const url = engine.url ?? ''
+      nextTabs.push(
+        tab.title === title && tab.url === url ? tab : { ...tab, title, url }
+      )
+    } else {
+      const bound = pickUnbound()
+      if (bound === undefined) {
+        nextTabs.push(tab)
+        continue
+      }
+      usedEngine.add(bound)
+      const engine = byId.get(bound)!
+      nextTabs.push({
+        ...tab,
+        engineTabId: bound,
+        title: engine.title ?? '',
+        url: engine.url ?? ''
+      })
+    }
+  }
+  const addedKeys: string[] = []
+  for (const engine of engineTabs) {
+    if (usedEngine.has(engine.id)) continue
+    usedEngine.add(engine.id)
+    const id = nextId()
+    nextTabs.push({
+      id,
+      engineTabId: engine.id,
+      title: engine.title ?? '',
+      url: engine.url ?? ''
+    })
+    addedKeys.push(browserTabKey(id))
+  }
+  const same =
+    nextTabs.length === oldTabs.length &&
+    nextTabs.every((tab, index) => {
+      const prev = oldTabs[index]
+      return (
+        prev &&
+        prev.id === tab.id &&
+        prev.engineTabId === tab.engineTabId &&
+        prev.title === tab.title &&
+        prev.url === tab.url
+      )
+    })
+
+  const nextKeys = new Set(nextTabs.map((tab) => browserTabKey(tab.id)))
+  const removed = new Set(
+    oldTabs.map((tab) => browserTabKey(tab.id)).filter((key) => !nextKeys.has(key))
+  )
+  const tabOrder = panel.tabOrder.filter((key) => !removed.has(key))
+  for (const key of addedKeys) if (!tabOrder.includes(key)) tabOrder.push(key)
+
+  let next: PanelSession = same ? panel : { ...panel, browserTabs: nextTabs, tabOrder }
+  if (options.focusNew && addedKeys.length > 0) {
+    next = focusTab(next, addedKeys[addedKeys.length - 1]!)
+  } else if (next.sideTab && removed.has(next.sideTab)) {
+    const alive = aliveTabs(next)
+    next = withSideTab(next, alive[alive.length - 1] ?? null)
+  }
+
+  // 引擎主动切活动页（Agent 调 browser_tabs 切页 / 开新页）：只有用户此刻正看着某颗
+  // 浏览器标签时才跟随，停在文件 / 终端或面板收起都不抢焦点。
+  if (options.followActive && options.activeTab !== undefined) {
+    const target = next.browserTabs.find((tab) => tab.engineTabId === options.activeTab)
+    const focused = next.sideTab !== null && isBrowserTabKey(next.sideTab) ? next.sideTab : null
+    if (target && focused && focused !== browserTabKey(target.id)) {
+      next = focusTab(next, browserTabKey(target.id))
+    }
+  }
+  return next === panel ? panel : next
+}
+
+/** 关掉全部浏览器标签（引擎会话已关闭 / 停止浏览器时用） */
+export function closeAllBrowserTabs(panel: PanelSession): PanelSession {
+  if (!panel.browserTabs.length) return panel
+  const removed = new Set(panel.browserTabs.map((tab) => browserTabKey(tab.id)))
+  const next: PanelSession = {
+    ...panel,
+    browserTabs: [],
+    tabOrder: panel.tabOrder.filter((key) => !removed.has(key))
+  }
+  if (next.sideTab && removed.has(next.sideTab)) {
+    const alive = aliveTabs(next)
+    return withSideTab(next, alive[alive.length - 1] ?? null)
+  }
+  return next
+}
+
+/**
+ * 草稿会话（临时浏览器会话 `tabKey`）转成正式会话时，旧引擎页面已经不属于新会话：
+ * 把浏览器标签收敛成一颗占位标签（保留面板开着的位置），等新会话浏览器启动后再绑定。
+ */
+export function resetBrowserTabsForNewSession(panel: PanelSession): PanelSession {
+  if (!panel.browserTabs.length) return panel
+  const focused =
+    panel.sideTab && isBrowserTabKey(panel.sideTab)
+      ? panel.browserTabs.find((tab) => browserTabKey(tab.id) === panel.sideTab)
+      : undefined
+  const keep = focused ?? panel.browserTabs[panel.browserTabs.length - 1]!
+  const keepKey = browserTabKey(keep.id)
+  const removed = new Set(
+    panel.browserTabs
+      .filter((tab) => tab.id !== keep.id)
+      .map((tab) => browserTabKey(tab.id))
+  )
+  const next: PanelSession = {
+    ...panel,
+    browserTabs: [{ id: keep.id, engineTabId: null, title: '', url: '' }],
+    tabOrder: panel.tabOrder.filter((key) => !removed.has(key))
+  }
+  if (next.sideTab && removed.has(next.sideTab)) {
+    return focusTab(next, keepKey)
+  }
+  return next
 }
 
 /**

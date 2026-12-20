@@ -130,6 +130,9 @@ export function createAgentTransportBridge(): AgentTransportBridge {
     copyImage: (png: Uint8Array) =>
       ipcRenderer.invoke(AGENT_IPC.copyImage, png) as Promise<{ ok: boolean; error?: string }>,
 
+    copyText: (text: string) =>
+      ipcRenderer.invoke(AGENT_IPC.copyText, text) as Promise<{ ok: boolean; error?: string }>,
+
     openWs: (input: WsOpenRequest) =>
       ipcRenderer.invoke(AGENT_IPC.wsOpen, input) as Promise<WsOpenResult>,
 

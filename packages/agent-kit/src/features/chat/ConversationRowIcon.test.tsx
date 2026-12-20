@@ -78,4 +78,15 @@ describe('ConversationRowIcon', () => {
     expect(html).toContain('aria-label="正在重新加载会话"')
     expect(html).not.toContain('aria-label="等待确认"')
   })
+
+  it('层叠图标接管身份展示后不再重复画 ACP 身份，但等待 / 运行状态照旧', () => {
+    expect(renderToStaticMarkup(
+      <ConversationRowIcon backend="acp" acpPreset="codex" showAcpIdentity={false} />
+    )).toBe('')
+    const runningHtml = renderToStaticMarkup(
+      <ConversationRowIcon backend="acp" acpPreset="codex" running showAcpIdentity={false} />
+    )
+    expect(runningHtml).toContain('aria-label="正在运行"')
+    expect(runningHtml).not.toContain('<title>Codex</title>')
+  })
 })

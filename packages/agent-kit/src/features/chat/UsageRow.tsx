@@ -153,14 +153,7 @@ export function UsageRow({
                     )}
               </>
             ) : (
-              <>
-                {row(t("输出"), `≈${(estimated?.outputTokens ?? 0).toLocaleString()}`)}
-                <p className="leading-relaxed text-muted-foreground">
-                  {t(
-                    "ACP agent 不上报 token 用量，以上按流式输出估算：只有输出与速度，输入 / 合计 / 缓存未知。"
-                  )}
-                </p>
-              </>
+              row(t("输出"), `≈${(estimated?.outputTokens ?? 0).toLocaleString()}`)
             )}
           </div>
         </div>

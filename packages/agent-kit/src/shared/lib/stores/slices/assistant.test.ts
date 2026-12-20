@@ -21,6 +21,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createAssistantSlice, type AssistantSlice } from './assistant'
 
+vi.mock('@fizz/agent-kit/shared/lib/terminal/terminal-mcp', () => ({
+  listTerminalToolSpecs: (key: string) => key === 'terminal-a' ? [{ name: 'read_terminal_output' }] : []
+}))
+
 /** 一条永不自己结束的流：只有 abort 能把它 reject 掉（和真 SSE 一样） */
 function hangingStream(
   _input: unknown,
@@ -75,7 +79,7 @@ describe('assistant slice · 停止', () => {
     const { slice, read } = makeStore({ stopCommand, streamAssistant, abort: vi.fn().mockResolvedValue({}) })
     const other = slice.ensureAssistantSession()
     const owner = slice.newAssistantSession()
-    const sending = slice.sendAssistant('日志', 'project')
+    const sending = slice.sendAssistant('日志', undefined, undefined, 'terminal-a')
     slice.switchAssistantSession(other)
     await slice.stopAssistantCommand('tool-1', owner)
     expect(stopCommand).toHaveBeenCalledWith('ssh-run', 'tool-1')
@@ -90,8 +94,11 @@ describe('assistant slice · 停止', () => {
     const { slice, read } = makeStore({ abort, streamAssistant })
 
     const sessionId = slice.ensureAssistantSession()
-    const sending = slice.sendAssistant('看看日志', 'project')
+    const sending = slice.sendAssistant('看看日志', undefined, undefined, 'terminal-a')
     expect(streamAssistant).toHaveBeenCalledTimes(1)
+    expect(streamAssistant.mock.calls[0][0]).toMatchObject({
+      scope: 'terminal', clientTools: [{ name: 'read_terminal_output' }]
+    })
     expect(read(sessionId).streaming).toBe(true)
 
     slice.stopAssistant()
@@ -119,10 +126,10 @@ describe('assistant slice · 停止', () => {
     const { slice } = makeStore({ abort, streamAssistant })
 
     slice.ensureAssistantSession()
-    void slice.sendAssistant('第一句', 'project')
+    void slice.sendAssistant('第一句', undefined, undefined, 'terminal-a')
     slice.stopAssistant()
 
-    void slice.sendAssistant('第二句', 'project')
+    void slice.sendAssistant('第二句', undefined, undefined, 'terminal-a')
     // 上一轮还没在服务端收尾：第二轮不许发出去
     expect(streamAssistant).toHaveBeenCalledTimes(1)
 
@@ -136,7 +143,7 @@ describe('assistant slice · 终端绑定', () => {
     const streamAssistant = vi.fn()
     const { slice, read } = makeStore({ streamAssistant })
     const id = slice.ensureAssistantSession()
-    await slice.sendAssistant('运行命令', 'terminal')
+    await slice.sendAssistant('运行命令')
     expect(streamAssistant).not.toHaveBeenCalled()
     expect(read(id).messages).toEqual([])
     expect(read(id).error).toContain('终端')
@@ -153,12 +160,12 @@ describe('assistant slice · 编辑重发', () => {
     const { slice, read } = makeStore({ abort, streamAssistant })
 
     const sessionId = slice.ensureAssistantSession()
-    await slice.sendAssistant('旧话', 'project')
+    await slice.sendAssistant('旧话', undefined, undefined, 'terminal-a')
     const userId = read(sessionId).messages[0]?.id
     expect(userId).toBeTruthy()
 
     let resendResult: boolean | null = null
-    void slice.resendAssistantMessage(userId!, '改后的话', 'project').then((ok) => {
+    void slice.resendAssistantMessage(userId!, '改后的话', undefined, undefined, 'terminal-a').then((ok) => {
       resendResult = ok
     })
 
@@ -216,7 +223,7 @@ describe('assistant slice · 会话池', () => {
     const { slice, read } = makeStore({ abort, streamAssistant })
 
     const sessionId = slice.ensureAssistantSession()
-    void slice.sendAssistant('看看日志', 'project')
+    void slice.sendAssistant('看看日志', undefined, undefined, 'terminal-a')
     expect(read(sessionId).streaming).toBe(true)
 
     slice.deleteAssistantSession(sessionId)

@@ -223,7 +223,11 @@ function PluginSettingRow({
           disabled={busy}
           onValueChange={(next) => void push({ [item.id]: next })}
         >
-          <SelectTrigger className={cn('h-7 w-full shrink-0 text-xs', !stacked && 'sm:w-40')} aria-label={item.title}>
+          <SelectTrigger
+            variant="muted"
+            className={cn('h-7 w-full shrink-0 text-xs', !stacked && 'sm:w-40')}
+            aria-label={item.title}
+          >
             <SelectValue placeholder={tr('未设置')} />
           </SelectTrigger>
           <SelectContent>
@@ -260,6 +264,20 @@ function PluginSettingRow({
         setDraft(String(committed))
         return
       }
+      if (item.integer && !Number.isInteger(parsed)) {
+        toast.error(tr('{name}：要填一个整数', { name: item.title }))
+        setDraft(String(committed))
+        return
+      }
+      if ((item.min !== undefined && parsed < item.min) || (item.max !== undefined && parsed > item.max)) {
+        toast.error(tr('{name}：取值范围 {min}–{max}', {
+          name: item.title,
+          min: item.min ?? '-∞',
+          max: item.max ?? '+∞'
+        }))
+        setDraft(String(committed))
+        return
+      }
       if (parsed === committed) return
       void push({ [item.id]: parsed }, () => setDraft(String(committed)))
       return
@@ -272,7 +290,9 @@ function PluginSettingRow({
     return (
       <div className="flex flex-col gap-1.5">
         {label}
+        {/* 设置弹窗里的输入控件统一用 muted 变体：灰底无描边，与选择面板搜索框同一形态 */}
         <Textarea
+          variant="muted"
           value={draft}
           disabled={busy}
           aria-label={item.title}
@@ -291,7 +311,11 @@ function PluginSettingRow({
       {label}
       <div className={cn('flex w-full shrink-0 items-center gap-1', !stacked && 'sm:w-auto')}>
         <Input
+          variant="muted"
           type={item.secret ? 'password' : item.type === 'number' ? 'number' : 'text'}
+          {...(item.type === 'number' && !item.secret
+            ? { min: item.min, max: item.max, step: item.integer ? 1 : 'any' }
+            : {})}
           value={draft}
           disabled={busy}
           aria-label={item.title}
@@ -1086,10 +1110,14 @@ export function PluginsPanel({
             if (!open) setConfigPluginId(null)
           }}
         >
-          {/* `max-sm:p-4`：手机上一屏只有 ~330px，默认 24px 的内边距再吃掉 48px，
-              表单行就只剩 260px —— 叠在一起更明显（与设置弹窗同款处理） */}
-          <DialogContent className="max-sm:p-4 sm:max-w-[min(40rem,calc(100%-2rem))]">
-            <DialogHeader>
+          {/*
+            `max-sm:p-4`：手机上一屏只有 ~330px，默认 24px 的内边距再吃掉 48px，
+            表单行就只剩 260px —— 叠在一起更明显（与设置弹窗同款处理）。
+            限高 + 头尾常驻、表单区自己滚（与 HostDialog 同款）：`flex` 覆盖 DialogContent
+            默认的 `grid`，`min-h-0` 让下面的滚动容器真正交出高度，否则弹窗会被内容顶破。
+          */}
+          <DialogContent className="flex max-h-[75vh] flex-col gap-3 overflow-hidden max-sm:p-4 sm:max-w-[min(40rem,calc(100%-2rem))]">
+            <DialogHeader className="shrink-0">
               <DialogTitle className="flex items-center gap-2">
                 {configIcon && (
                   <img
@@ -1106,9 +1134,15 @@ export function PluginsPanel({
             {/*
               `overflow-x-hidden` 不是多余的：只写 `overflow-y-auto` 时，**另一轴会被算成 auto**，
               内容稍微宽一点就冒出横向滚动条（配置项里全是长 URL / 长键名）。纵向该滚还滚。
-              `min-w-0`：它是 DialogContent 那个 grid 的子项，默认 `min-width:auto` 会按内容撑宽。
+              `min-w-0` / `min-h-0`：它是 flex 子项，默认 `min-width/min-height: auto` 会按内容
+              撑宽 / 顶破弹窗。
+              `data-dialog-scroll`：滚动条贴弹窗右沿，且没条时右侧也留满 16px（见 styles.css，
+              与「添加 SSH 主机」等弹窗同一套）。
             */}
-            <div className="max-h-[60dvh] min-w-0 overflow-x-hidden overflow-y-auto px-0.5">
+            <div
+              data-dialog-scroll=""
+              className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+            >
               <PluginSettingsForm
                 settings={configSettings}
                 onSave={(patch) => saveSettings(configPlugin.id, patch)}

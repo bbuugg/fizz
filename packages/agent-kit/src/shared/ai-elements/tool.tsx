@@ -1,23 +1,21 @@
 "use client";
 
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@fizz/ui/collapsible";
+  TraceCollapsible, TraceLine, TraceIcon, TraceTitle,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+} from "@fizz/ui/trace";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { writeClipboard } from "@fizz/agent-kit/shared/lib/clipboard";
-import { REVEAL_ON_HOVER_ARROW } from "@fizz/agent-kit/shared/lib/hover-reveal-arrow";
+import { CodeBlock as TraceCodeBlock, CodeBlockContent } from "@fizz/ui/code-block";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import type { ToolUIPart } from "ai";
 import {
   ArrowRightLeftIcon,
   BookOpenIcon,
   BrainIcon,
-  CheckCircleIcon,
+  BotIcon,
   CheckIcon,
-  ChevronRightIcon,
-  CircleIcon,
   ClockIcon,
   CopyIcon,
   FilePenIcon,
@@ -26,21 +24,20 @@ import {
   FileSymlinkIcon,
   FileTextIcon,
   FileXIcon,
-  FolderTreeIcon,
   GlobeIcon,
   ListChecksIcon,
   SearchIcon,
   Square,
   SquareTerminalIcon,
   WrenchIcon,
-  XCircleIcon,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@fizz/ui/button";
 import type { ComponentProps, ReactNode } from "react";
 import { isValidElement, useEffect, useRef, useState } from "react";
 import { CodeBlock } from "@fizz/agent-kit/shared/ai-elements/code-block";
-import { Loader } from "@fizz/agent-kit/shared/ai-elements/loader";
+import { isToolContentOutput, type ToolContentPart } from "@fizz/contracts";
+
 import { Tooltip, TooltipContent, TooltipTrigger } from "@fizz/ui/tooltip";
 import {
   Dialog,
@@ -50,11 +47,11 @@ import {
 } from "@fizz/ui/dialog";
 import { useIsMobile } from "@fizz/agent-kit/shared/hooks/useIsMobile";
 
-export type ToolProps = ComponentProps<typeof Collapsible>;
+export type ToolProps = ComponentProps<typeof TraceCollapsible>;
 
 export const Tool = ({ className, ...props }: ToolProps) => (
-  <Collapsible
-    className={cn("not-prose my-1 w-full rounded-md", className)}
+  <TraceCollapsible
+    className={cn("not-prose", className)}
     {...props}
   />
 );
@@ -96,7 +93,7 @@ export type ToolHeaderProps = {
    * 只有**明细整段就是那个目标**（或以目标收尾，见 `PartView` 的 `endsWith` 判据）时才传：
    * 明细是「命令 / 搜索词 / prompt」时不该有这颗入口。
    *
-   * ⚠️ 点它必须 `stopPropagation` —— 外层是 `CollapsibleTrigger`，不拦就把卡片开合了一次
+   * ⚠️ 点它必须 `stopPropagation` —— 外层是 `TraceCollapsibleTrigger`，不拦就把卡片开合了一次
    * （同一个坑见 `onStop` 的说明）。
    */
   detailAction?: { label: string; run: () => void };
@@ -116,17 +113,14 @@ export type ToolHeaderProps = {
    * 运行态要一眼可见，不该被挤到卡片内容区里当正文。
    */
   status?: ReactNode;
-  /**
-   * 停掉这次工具调用（工具在飞的时候给的回调）：传了就渲染一颗停止钮，排在**箭头左侧**
-   * （状态图标之后、展开箭头的正前面）。
-   *
-   * ⚠️ 按钮**不能塞进 CollapsibleTrigger 里** —— 触发器本身就是开合热区，把按钮放进去，
-   * 点「停止」会先被 composeEventHandlers 展开 / 收起一次（按钮还会被 Radix 的 trigger
-   * 语义当成卡片的一部分）。所以头部的箭头单独成一个 Trigger，按钮夹在两个 Trigger 中间。
-   */
+  /** 停止操作与折叠触发器平级。 */
   onStop?: () => void;
   /** 停止钮文案（缺省「停止」） */
   stopLabel?: string;
+  /** 转后台操作：本地工作区里仍在跑的命令 / 子智能体可移交后台任务表。 */
+  onDetach?: () => void;
+  /** 转后台钮文案（缺省「转到后台」） */
+  detachLabel?: string;
   /**
    * 这一条是不是**本轮直播里还在跑**（所属消息仍在流式）。
    *
@@ -140,76 +134,9 @@ export type ToolHeaderProps = {
   className?: string;
 };
 
-/**
- * 工具行的**运行态图标**：只一颗图标，**不带文案、不带底色**。
- *
- * - 去掉文案：这一行已经挤了工具名 + 明细（命令 / 路径），再挂一段 "Running" / "Completed"
- *   会把明细先挤断，而图标本身已经把状态说清楚了。
- * - 去掉底色：以前套在 `<Badge variant="secondary">` 里，那块灰底在暗色主题下比工具名还重，
- *   而状态是**次要信息**，不该抢戏。
- *
- * 图标自身的语义色保留（绿=完成 / 红=出错 / 黄=等审批），那是唯一还在传递状态的东西。
- *
- * ⚠️ 这张表只放**结算 / 审批**两类的静态图标；「还在跑」那两档由 `statusIcon` 换成转圈的
- * loading，见那里的说明。
- */
-/*
- * 尺寸统一 `size-3.5`（14px）：它和行里的工具名（`text-sm`）等高，比 16px 的类型图标
- * 小一档，次要信息不抢戏，也与明细 / 增删计数对齐在同一底边。
- */
-const STATUS_ICONS: Record<ToolUIPart["state"], ReactNode> = {
-  "input-streaming": <CircleIcon className="size-3.5 shrink-0" />,
-  "input-available": <ClockIcon className="size-3.5 shrink-0" />,
-  "approval-requested": <ClockIcon className="size-3.5 shrink-0 text-yellow-600" />,
-  "approval-responded": <CheckCircleIcon className="size-3.5 shrink-0 text-blue-600" />,
-  "output-available": <CheckCircleIcon className="size-3.5 shrink-0 text-green-600" />,
-  "output-error": <XCircleIcon className="size-3.5 shrink-0 text-red-600" />,
-  "output-denied": <XCircleIcon className="size-3.5 shrink-0 text-orange-600" />,
-};
-
-/** 「还在跑」的两档：入参正在生成（模型还在写这个调用）、已收到完整入参（工具在执行） */
 const RUNNING_STATES = new Set<ToolUIPart["state"]>(["input-streaming", "input-available"]);
-
-/**
- * 头部**运行态文案**的收缩权重。
- *
- * 这一行是「图标 + 标题 + 明细 + 状态文案 + 状态图标 + 停止钮 + 箭头」，几样东西在争宽度，
- * 让位顺序按信息价值排（权重越大越先被压掉）：
- *
- * 1. 运行态文案（`shrink-[99]`）—— 状态图标（转圈 / 绿勾 / 黄叹号）已经把结论说清楚了，
- *    文案只是补充，空间一紧就先压没；
- * 2. 明细（命令 / 路径，同样 `shrink-[99]`）—— 随后被压，按 basis 比例只砍超出部分，
- *    原文还有 Tooltip / 弹窗 / 内容区三处回声；
- * 3. 标题（意图 / 工具名）—— 最后才让位：`shrink`（权重 1）保住宽度，真的放不下才单行
- *    `truncate`（见 `ToolHeadLabel`），**不折行**；
- * 4. 状态图标 / 停止钮 / 箭头 —— `shrink-0`，不参与压缩、也不换行，永远留在行尾。
- */
 const STATUS_SHRINK = "shrink-[99]";
 
-/**
- * 状态图标：**在跑的转圈**，其余按 `STATUS_ICONS`。
- *
- * 转圈是「还没结束」最直白的信号 —— 原来 `input-available` 是一颗 `animate-pulse` 的时钟，
- * 脉冲幅度太小，扫一眼看不出和静止图标的区别（长命令、`sleep 30` 这种几秒不动的尤其明显）。
- *
- * `live` 是必需的门：非直播（历史里残留的未结算 part）时**不能转** —— 那一轮早就没了，
- * 转圈会让人以为它还在跑。那时退回静态的圆圈 / 时钟。
- *
- * ⚠️ 用 `Loader`（`ai-elements/loader`，一圈对称的辐条），**不要换回 `Loader2Icon`**：
- * 后者的弧线不是中心对称的，旋转时轮廓会一伸一缩，看起来像图标高度在跳。
- */
-const statusIcon = (state: ToolUIPart["state"], live: boolean) =>
-  live && RUNNING_STATES.has(state) ? (
-    <Loader size={14} className="shrink-0" />
-  ) : (
-    STATUS_ICONS[state]
-  );
-
-/**
- * 状态文案（**中文为源**，英文见 `packages/i18n/src/en.ts` 的「工具卡的状态 tooltip」一节）。
- *
- * 只出现在图标的 tooltip 里，不再铺在工具行上 —— 那一行要留给工具名与明细。
- */
 const STATUS_LABELS: Record<ToolUIPart["state"], string> = {
   "input-streaming": "正在生成参数",
   "input-available": "执行中",
@@ -452,15 +379,13 @@ function ToolHeadLabel({
   return (
     <>
       {titleText ? (
-        <span className="min-w-0 max-w-full shrink-0 overflow-x-auto no-scrollbar whitespace-nowrap text-sm leading-5" title={titleText}>
-          {titleText}
-        </span>
+        <TraceTitle title={titleText}>{titleText}</TraceTitle>
       ) : null}
       {detail ? (
         detailAction ? (
           /*
            * 可点的明细：语义上是颗按钮，但**不能**用 `<button>` —— 它坐在
-           * `CollapsibleTrigger`（本身就是 `<button>`）里面，嵌套按钮是非法 HTML，
+           * `TraceCollapsibleTrigger`（本身就是 `<button>`）里面，嵌套按钮是非法 HTML，
            * 浏览器会把内层悄悄提出去（同一个坑见 `ToolHeadLabel` 的触屏分支）。
            *
            * 拦冒泡：不拦的话点这一下会先把卡片开合一次（外层触发器把点击当成了自己）。
@@ -515,6 +440,10 @@ function ToolHeadLabel({
  */
 const TOOL_HEAD_ICONS: Record<string, LucideIcon> = {
   run_command: SquareTerminalIcon,
+  run_in_terminal: SquareTerminalIcon,
+  read_terminal_output: SquareTerminalIcon,
+  send_keys: SquareTerminalIcon,
+  list_terminal_sessions: SquareTerminalIcon,
   read: FileTextIcon,
   write: FilePlusIcon,
   edit: FilePenIcon,
@@ -526,8 +455,10 @@ const TOOL_HEAD_ICONS: Record<string, LucideIcon> = {
   todowrite: ListChecksIcon,
   // 读取技能说明：书本，与「读文件」的文件字形分开
   skill: BookOpenIcon,
-  // 项目管理助手专用的目录浏览（工具名见 project-tools）
-  list_dirs: FolderTreeIcon,
+  // 查找 MCP 工具：与「搜内容」同一颗放大镜
+  tool_search: SearchIcon,
+  // 调用延迟加载的 MCP 工具：与默认工具同一颗扳手，和「查找」的放大镜分开
+  tool_call: WrenchIcon,
 };
 
 /**
@@ -570,6 +501,7 @@ const ACP_KIND_ICONS: Record<string, LucideIcon> = {
  * 必须是**同一颗**，否则展开前后（组抬头 / 组内的卡）同一步会换图标。
  */
 export function toolHeadIcon(toolName: string, acpKind?: string | null): LucideIcon {
+  if (toolName.startsWith("agent-")) return BotIcon;
   return (
     TOOL_HEAD_ICONS[toolName] ??
     (acpKind ? ACP_KIND_ICONS[acpKind] : undefined) ??
@@ -594,6 +526,8 @@ export const ToolHeader = ({
   status,
   onStop,
   stopLabel,
+  onDetach,
+  detachLabel,
   live = true,
   ...props
 }: ToolHeaderProps) => {
@@ -604,76 +538,32 @@ export const ToolHeader = ({
    */
   const touch = useIsMobile();
   const [detailOpen, setDetailOpen] = useState(false);
-  // 触发区只占内容宽度（`flex-initial` + `max-w-full`），不铺满整行 —— 右侧那组按钮紧跟在它
-  // 后面，不会被推到容器最右端。展开 = 箭头朝下，收起 = 朝右。
-  //
-  // 颜色 / 字重与 ReasoningTrigger（「思考了几秒」行）同一口径：整行 text-muted-foreground、
-  // 常规字重，hover 整体提亮 —— 图标和标题都不带自己的颜色类，靠继承跟随 hover 变化。
-  //
-  // 标题 + **明细**同排：「这一步干什么」（意图 / 工具名）后面紧跟「对谁干的」（命令 / 文件）。
-  // 标题保持单行，优先收缩明细；右侧操作区独立保留。
-  // 明细全文在 Tooltip（桌面）/ 全文弹窗（触屏）里；命令类工具的内容区还会再回声一份
-  // （见 PartView 的 `renderBuiltinDirect` / `renderAcpDirect`）。
-  // 头部外壳：触发行 + 可选的停止钮（平级，见 ToolHeaderProps.onStop 的说明）。
-  /*
-   * ⚠️ **触发器始终可点**（含 `input-available` 正在跑那一档）：实时输出、流式入参都在
-   * 内容区里，运行中不给展开入口 = 用户只能看一行标题干等。以前这里按 `settled` 做
-   * aria-disabled / 吞掉点击，理由是「展开一片没有输出的空壳」—— 现在内容区有真东西，
-   * 而且展开与否是用户自己的选择（默认仍是收起，见 `PartView` 的 `ToolCallCard`）。
-   *
-   * ⚠️ 也**不要**改成原生 `disabled`：按钮一旦 disabled，浏览器会吞掉它内部所有子元素的
-   * click —— 触屏上「点明细看完整命令」会连带失效。
-   */
   const titleText = title ?? type.split("-").slice(1).join("-");
-  /** 头部那颗图标：工具名优先、ACP 类别兜底、认不出才扳手（见 `toolHeadIcon`） */
-  const HeadIcon = toolTypeIcon(type, acpKind);
-  /**
-   * 明细能不能点开全文弹窗。
-   *
-   * 触屏没有 hover，长明细只能靠弹窗看全文；但**只有真的会渲染弹窗时**（`detail` 存在，
-   * 见函数末尾那个 `!touch || !detail` 的短路）才把它变成可点区域 —— 否则点了一下没反应，
-   * 比不能点更糟。
-   */
+  const running = RUNNING_STATES.has(state);
+  const failed = state === "output-error" || state === "output-denied";
+  const pending = state === "approval-requested";
+  const traceStatus = failed ? "error" : pending ? "pending" : running && live ? "running" : undefined;
   const detailOpenable = touch && !!detail;
   const openDetail = (): void => setDetailOpen(true);
-
-  /*
-   * 内容触发器：图标 + 标题 + 明细 + 状态，**不含箭头**（箭头移到了 `head` 里，排在
-   * 停止钮右侧 —— 见下面 `head` 的说明）。
-   */
+  const HeadIcon = toolTypeIcon(type, acpKind);
   const trigger = (
-    <CollapsibleTrigger
-      className={cn(
-        // ⚠️ 这里是 `flex-initial`（**不**伸满剩余宽度）而不是 `flex-1 basis-0`：
-        // 伸满的话，头部的「调用中 / 停止 / 展开」永远被顶到卡片最右边，中间空出一大片 ——
-        // 用户的要求是「没有明细（命令 / 路径）时就紧跟着工具名」。明细很长时它照旧
-        // 靠 `min-w-0` + 内层 `max-w-full` 收缩截断，右侧那组不会被挤出卡片。
-        "flex min-w-0 flex-initial flex-row flex-nowrap items-center gap-1 rounded-md text-left text-muted-foreground transition-colors hover:text-foreground",
-        className
-      )}
-      {...props}
-    >
-      {/*
-       * 类型图标、标题明细、运行态和状态图标统一垂直居中；内层文字区也用
-       * `items-center`，不能只改外层，否则路径和标题仍会按另一条基线排。
-       */}
-      {/*
-       * ⚠️ `w-full` 不能去掉：触发器是 `items-center`（不拉伸子项），少了它这一行会按
-       * **max-content** 铺开 —— 长标题 / 长命令下比触发器还宽，整条消息横向出现滚动
-       * （用户报的「工具调用组内开始横向滚动」）。
-       */}
-      <span className="flex w-full min-w-0 flex-nowrap items-center gap-2">
-        <HeadIcon className="size-4 shrink-0" />
-        {/*
-           * 标题保持单行；明细独立横向滚动，不用省略号。
-         */}
+    <TraceCollapsibleTrigger className={className} {...props} showChevron={!onStop && !onDetach}>
+      <TraceLine status={traceStatus}>
+        <Tooltip delayDuration={100}>
+          <TooltipTrigger asChild>
+            <span className="inline-flex shrink-0" role="img" aria-label={tr(STATUS_LABELS[state])}>
+              <TraceIcon>
+                {pending ? <ClockIcon /> : <HeadIcon />}
+              </TraceIcon>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>{tr(STATUS_LABELS[state])}</TooltipContent>
+        </Tooltip>
         {detailOpenable ? (
           // 工具名留在外层 Trigger 的热区里，与最右侧箭头共用卡片开合；
           // 只有中间明细拦冒泡、打开全文弹窗。文件路径仍优先走 detailAction。
           <span className="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
-            <span className="min-w-0 max-w-full shrink-0 overflow-x-auto no-scrollbar whitespace-nowrap text-sm leading-5" title={titleText}>
-              {titleText}
-            </span>
+            <TraceTitle title={titleText}>{titleText}</TraceTitle>
             <span
               role="button"
               tabIndex={0}
@@ -725,50 +615,30 @@ export const ToolHeader = ({
         {status ? (
           <span className={cn("min-w-0 truncate", STATUS_SHRINK)}>{status}</span>
         ) : null}
-        {/*
-         * 状态：只有一颗图标，文案挪进 tooltip。
-         * 图标本身已经把状态说清楚了（转圈 = 还在跑 / 绿勾 / 红叉 / 黄钟），文字挂在旁边只会
-         * 跟标题抢宽度。想要确切说法的人悬停一下就有。
-         */}
+      </TraceLine>
+    </TraceCollapsibleTrigger>
+  );
+  const head = (
+    <div className="flex min-w-0 max-w-full items-center gap-1">
+      {trigger}
+      {onDetach ? (
         <Tooltip delayDuration={100}>
           <TooltipTrigger asChild>
-            {/* 图标现在是状态唯一的载体：`role="img"` + aria-label 让读屏也能听到状态 */}
-            <span
-              role="img"
-              aria-label={tr(STATUS_LABELS[state])}
-              className="inline-flex shrink-0 items-center"
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={detachLabel ?? tr("转到后台")}
+              className="shrink-0"
+              onClick={onDetach}
             >
-              {statusIcon(state, live)}
-            </span>
+              <ArrowRightLeftIcon className="size-3 text-muted-foreground" />
+            </Button>
           </TooltipTrigger>
-          <TooltipContent>{tr(STATUS_LABELS[state])}</TooltipContent>
+          <TooltipContent>{detachLabel ?? tr("转到后台")}</TooltipContent>
         </Tooltip>
-      </span>
-    </CollapsibleTrigger>
-  );
-  /*
-   * 头部一行三段：内容触发器 → 停止钮（可选）→ 箭头触发器。
-   *
-   * 为什么把箭头从触发器里拆出来：停止钮要排在**箭头左侧**，而真正的按钮塞不进
-   * CollapsibleTrigger（它本身就是 `<button>`，套一层既是非法 HTML，点停止还会先被
-   * 触发器当成开合热区吞掉一次）。于是箭头单独成一个 Trigger —— Radix 允许一个
-   * Collapsible 挂多个 Trigger，点内容、点箭头都开合。
-   *
-   * `group/row` 挂在整行上：箭头「悬停这一行才浮现」要按这一行算 —— 消息气泡自带一个
-   * 裸 group，用裸 `group-hover:` 会变成「鼠标停在消息任意处、所有箭头一起亮」
-   * （见 REVEAL_ON_HOVER_ARROW）。`min-w-0` 留给触发器：长标题 / 长明细自己收缩、
-   * 截断，不把右侧那组顶出容器（手机窄屏踩过）。
-   *
-   * 右侧那组 `h-6`：与停止按钮的 24px 热区等高，所有操作沿内容区中线对齐。
-   */
-  const head = (
-    <div className="group/row flex min-w-0 max-w-full flex-nowrap items-center gap-2">
-      {trigger}
-      {/*
-       * 保留按钮原有的 24px 热区，停止钮 / 箭头与工具行垂直居中，hover 背景不会偏到行尾下方。
-       */}
-      <div className="flex h-6 shrink-0 flex-nowrap items-center gap-2">
-        {onStop ? (
+      ) : null}
+      {onStop ? (
+        <>
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
               <Button
@@ -784,26 +654,12 @@ export const ToolHeader = ({
             </TooltipTrigger>
             <TooltipContent>{stopLabel ?? tr("停止")}</TooltipContent>
           </Tooltip>
-        ) : null}
-        {/* 箭头（第二个 Trigger）：平时隐形、悬停整行才浮出来（规则见 REVEAL_ON_HOVER_ARROW），
-            触屏常显；**不按状态隐藏** —— 运行中也要能展开，看实时输出 / 半截入参。
-            旋转靠它自己的 `data-state`，所以裸 `group` 挂在它身上。纯图标按钮没有文字，
-            靠 aria-label 报「展开 / 收起」（具体的开合状态由 Radix 的 aria-expanded 给出）。 */}
-        <CollapsibleTrigger
-          aria-label={tr("展开 / 收起")}
-          className="group flex shrink-0 items-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronRightIcon
-            className={cn(
-              REVEAL_ON_HOVER_ARROW,
-              // 键盘 Tab 到这个 Trigger 上时箭头必须现身（`REVEAL_ON_HOVER_ARROW` 里的
-              // `group-focus-visible/row` 要求整行 `group/row` 自身被聚焦，而它是 div、
-              // 不可聚焦 —— 这里用 Trigger 自己的 `group` 补一条）。
-              "size-4 shrink-0 group-focus-visible:opacity-100 group-data-panel-open:rotate-90"
-            )}
-          />
-        </CollapsibleTrigger>
-      </div>
+          <TraceCollapsibleTrigger aria-label={titleText} className="size-6 shrink-0 justify-center" />
+        </>
+      ) : null}
+      {!onStop && onDetach ? (
+        <TraceCollapsibleTrigger aria-label={titleText} className="size-6 shrink-0 justify-center" />
+      ) : null}
     </div>
   );
   // 桌面端只渲染这一行（没有额外的外壳 DOM）；触屏多一个全文弹窗
@@ -821,17 +677,9 @@ export const ToolHeader = ({
   );
 };
 
-export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
+export type ToolContentProps = ComponentProps<typeof TraceCollapsibleContent>;
 
-export const ToolContent = ({ className, ...props }: ToolContentProps) => (
-  <CollapsibleContent
-    className={cn(
-      "min-w-0 max-w-full overflow-hidden data-closed:fade-out-0 data-closed:slide-out-to-top-2 data-open:slide-in-from-top-2 text-popover-foreground outline-none data-closed:animate-out data-open:animate-in",
-      className
-    )}
-    {...props}
-  />
-);
+export const ToolContent = TraceCollapsibleContent;
 
 export type ToolInputProps = ComponentProps<"div"> & {
   input: ToolUIPart["input"];
@@ -842,9 +690,7 @@ export const ToolInput = ({ className, input, ...props }: ToolInputProps) => (
     <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
       Parameters
     </h4>
-    <div className="rounded-md bg-muted/50">
-      <CodeBlock code={JSON.stringify(input, null, 2)} language="json" />
-    </div>
+    <CodeBlock code={JSON.stringify(input, null, 2)} language="json" />
   </div>
 );
 
@@ -882,6 +728,57 @@ export const ToolOutput = ({
     return null;
   }
 
+  if (errorText) {
+    return (
+      <TraceCodeBlock size="sm" variant="destructive" className={className} {...props}>
+        <CodeBlockContent wrap className="max-h-64">{errorText}</CodeBlockContent>
+      </TraceCodeBlock>
+    );
+  }
+
+  // 富工具结果（Playwright MCP 截图等）：文本按纯文本铺，媒体直接显示图片，
+  // 不能走下面对象的 JSON 分支 —— 那会把 base64 整个 JSON 打出来。
+  if (isToolContentOutput(output)) {
+    const text = output.content
+      .filter((part) => part.type === "text")
+      .map((part) => (part.type === "text" ? part.text : ""))
+      .join("\n");
+    const media = output.content.filter(
+      (part): part is Extract<ToolContentPart, { type: "image" | "audio" }> =>
+        part.type === "image" || part.type === "audio"
+    );
+    return (
+      <div className={cn("min-w-0 max-w-full space-y-2 overflow-hidden p-4", className)} {...props}>
+        <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          Result
+        </h4>
+        <div className="min-w-0 max-w-full space-y-2">
+          {text ? (
+            looksLikeJson(text) ? (
+              <CodeBlock code={text} language="json" />
+            ) : (
+              <TraceCodeBlock size="sm">
+                <CodeBlockContent wrap className="max-h-64">{text}</CodeBlockContent>
+              </TraceCodeBlock>
+            )
+          ) : null}
+          {media.map((part, index) =>
+            part.type === "image" ? (
+              <img
+                key={index}
+                src={`data:${part.mimeType};base64,${part.data}`}
+                alt=""
+                className="max-h-64 max-w-full rounded-md border"
+              />
+            ) : (
+              <audio key={index} controls src={`data:${part.mimeType};base64,${part.data}`} />
+            )
+          )}
+        </div>
+      </div>
+    );
+  }
+
   let Output = <div>{output as ReactNode}</div>;
 
   if (typeof output === "object" && !isValidElement(output)) {
@@ -895,28 +792,25 @@ export const ToolOutput = ({
     Output = looksLikeJson(output) ? (
       <CodeBlock code={output} language="json" />
     ) : (
-      // 滚条藏掉（`no-scrollbar`）：这张卡里的滚动条会占掉十来个像素、把宽输出压窄
-      <pre className="m-0 overflow-auto whitespace-pre p-4 font-mono text-sm no-scrollbar">
-        {output}
-      </pre>
+      // 长输出由代码块内部滚动，滚动条样式跟随宿主。
+      <TraceCodeBlock size="sm">
+        <CodeBlockContent wrap className="max-h-64">{output}</CodeBlockContent>
+      </TraceCodeBlock>
     );
   }
 
   return (
     <div className={cn("min-w-0 max-w-full space-y-2 overflow-hidden p-4", className)} {...props}>
       <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-        {errorText ? "Error" : "Result"}
+        Result
       </h4>
       <div
         className={cn(
           // 横向内容（长命令 / 宽表格）本来就要滚：滚条藏掉，手势与滚轮照常
           "min-w-0 max-w-full overflow-x-auto no-scrollbar rounded-md text-xs [&_table]:w-full",
-          errorText
-            ? "bg-destructive/10 text-destructive"
-            : "bg-muted/50 text-foreground"
+          "bg-muted text-foreground"
         )}
       >
-        {errorText && <div className="py-2 px-3">{errorText}</div>}
         {Output}
       </div>
     </div>
