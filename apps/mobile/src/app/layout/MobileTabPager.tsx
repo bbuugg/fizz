@@ -2,7 +2,8 @@
 
 /**
  * 手机版底部胶囊导航的横向分页器：多个页签并排，原生横向滚动 + scroll-snap
- * 实现类似 swiper 的跟手滑动与回弹。故意不用 transform 轨道：滚动容器不建立层叠上下文，
+ * 实现类似 swiper 的跟手滑动与回弹；每页 snap-always，避免单次大幅 / 惯性滑动跨过相邻页。
+ * 故意不用 transform 轨道：滚动容器不建立层叠上下文，
  * 这样页内叠上来的二级页（z-index 高于胶囊）才能盖住底部胶囊，而不是靠隐藏胶囊。
  */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
@@ -165,7 +166,7 @@ export function MobileTabPager({
           key={page.key}
           aria-hidden={value !== page.key || undefined}
           inert={value !== page.key || undefined}
-          className="relative h-full w-full shrink-0 snap-center overflow-hidden"
+          className="relative h-full w-full shrink-0 snap-center snap-always overflow-hidden"
         >
           {page.content}
         </div>
