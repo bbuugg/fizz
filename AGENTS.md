@@ -80,7 +80,7 @@ Fizz 是自托管的 AI Agent 工作台：**所有能力跑在一个 Node 进程
 ### 前端
 
 - 组件库统一 **shadcn/ui + `cn()`**、lucide 图标、`sonner` 通知。**禁止原生 `window.confirm` / `alert`**。新原语写进 `packages/ui/src`（手工抄 shadcn 源，不走 `shadcn add`）。
-- **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**（`apps/mobile` 与 `apps/extension` 的 vite / tsconfig `@fizz/ui` 别名都指向它）：它与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。
+- **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**，Chrome 扩展另有一份已迁入的 UI 快照（`apps/extension/src/ui` 与 `apps/extension/src/app`，不再共享 `apps/mobile` 源码）：都与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本与扩展快照，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。
 - **灰色只有一档**：次要文字一律 `text-muted-foreground`，不要再叠 `/70` 这类半透明（对比度会掉到 3:1 以下、整屏发虚）。行内主标题用 `text-foreground`。
 - **`app` 对象每次渲染都是新的，绝不写进 `useEffect` 依赖数组**：流式期间每来一个 token 就重渲染，effect 每帧重跑（曾把接口刷屏）。`useCallback` / `useMemo` 依赖里放 `app` 是对的，别一起改。
 - 可拖拽宽度有现成三份实现，**别起第四份**：宽度与开合同作用域用 `panel-width.ts`，全局一份用 `files-pane-width.ts` / `terminal-assistant-width.ts`；一律复用 `ResizeHandle.tsx`。
