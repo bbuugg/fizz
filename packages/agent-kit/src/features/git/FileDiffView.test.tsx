@@ -51,6 +51,18 @@ describe('Diff 折行覆盖', () => {
     expect(html).toContain('min-w-max')
   })
 
+  it('提交详情的文件 diff（toolbar 但不 fill）关掉折行后保留横向滚动条', () => {
+    const html = renderToStaticMarkup(<FileDiffView path="long.ts" hunks={hunks} toolbar wordWrap={false} />)
+    expect(html).toContain('overflow-x-auto')
+    expect(html).not.toContain('no-scrollbar')
+    expect(html).toContain('min-w-max')
+  })
+
+  it('消息流工具卡（无 toolbar）继续隐藏横向滚动条', () => {
+    const html = renderToStaticMarkup(<FileDiffView path="long.ts" hunks={hunks} wordWrap={false} />)
+    expect(html).toContain('overflow-x-auto no-scrollbar')
+  })
+
   it.each(['on', 'off'] as const)('未覆盖时继续跟随全局设置（%s）', (preference) => {
     prefs.useWordWrap.mockReturnValue(preference)
     const html = renderToStaticMarkup(<FileDiffView path="long.ts" hunks={hunks} />)
