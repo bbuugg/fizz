@@ -93,8 +93,6 @@ export const AGENT: Record<string, string> = {
   '依赖安装失败：{error}': 'Dependency installation failed: {error}',
   '{name}@{range}（装在这个插件根的共享 node_modules 里）':
     '{name}@{range} (installed into the plugin root’s shared node_modules)',
-  '这个界面由插件自带的前端 bundle 渲染（不是服务端吐的 UiBlock）':
-    'This surface is rendered by the plugin’s own frontend bundle (not server-produced UiBlocks)',
   '已保存子智能体模型': 'Subagent model saved',
   '子智能体已改为沿用父会话模型': 'Subagent now uses the parent conversation model',
   '工具权限': 'Tool permissions',
@@ -177,10 +175,7 @@ export const AGENT: Record<string, string> = {
   '派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。':
     'Abort the turn when a subagent makes no progress for this long; 0 = off. Default {n} s.',
   '插件超时': 'Plugin timeouts',
-  '插件界面超时': 'Plugin UI timeout',
   '插件 RPC 超时': 'Plugin RPC timeout',
-  '插件界面渲染与动作回调的超时，默认 {n} 秒。':
-    'Timeout for plugin UI rendering and action callbacks; default {n} s.',
   '插件 RPC 调用的超时，默认 {n} 秒。': 'Timeout for plugin RPC calls; default {n} s.',
   '命令审批超时': 'Approval timeout',
   '后台命令硬上限': 'Background command hard timeout',
@@ -417,8 +412,6 @@ export const AGENT: Record<string, string> = {
   '在主视图打开「{title}」': 'Open “{title}” in the main view',
   '这个插件没有声明可显示的内容（它只注册了图标栏那一颗）。': 'This plugin declares no displayable content (it only adds an activity bar icon).',
   '插件界面': 'Plugin interface',
-  '重新读取这一面': 'Reload this surface',
-  '重新读取（插件的 render 会在服务端再跑一次）': 'Reload (the plugin render runs again on the server)',
   '读取中…': 'Loading…',
   '系统监控': 'System monitor',
   '监控不可用': 'Monitor unavailable',
@@ -482,9 +475,9 @@ export const AGENT: Record<string, string> = {
   '仅工作区': 'Workspace only',
 
   // ---------- 定时任务（Scheduled tasks） ----------
-  '到点自动起一轮会话 · 共 {total} 条 · {enabledCount} 条启用中':
-    'Starts a conversation automatically on schedule · {total} total · {enabledCount} enabled',
+  '到点自动起一轮会话': 'Starts a conversation automatically on schedule',
   '新建定时任务': 'New scheduled task',
+  '返回定时任务': 'Back to scheduled tasks',
   '立即运行': 'Run now',
   '立即运行定时任务': 'Run scheduled task now',
   '已开始运行「{name}」': 'Started “{name}”',
@@ -495,6 +488,9 @@ export const AGENT: Record<string, string> = {
   '（目录不存在，触发会被跳过）': '(directory missing; the run will be skipped)',
   '停用定时任务': 'Disable scheduled task',
   '启用定时任务': 'Enable scheduled task',
+  '删除定时任务？': 'Delete scheduled task?',
+  '「{name}」将被删除，该操作不可撤销。':
+    '“{name}” will be deleted. This cannot be undone.',
   '编辑定时任务': 'Edit scheduled task',
   '触发方式': 'Schedule',
   '启用中': 'Enabled',
@@ -510,11 +506,11 @@ export const AGENT: Record<string, string> = {
   '需求': 'Prompt',
   '（没有填需求）': '(no prompt provided)',
   '运行记录': 'Run history',
-  '{n} 次': '{n} runs',
   '还没跑过：到点会在侧栏里出现一个会话。': 'Not run yet: a conversation will appear in the sidebar at the scheduled time.',
   '还没跑过（现在是停用状态）。': 'Not run yet (currently disabled).',
   '打开这个会话：{title}': 'Open this conversation: {title}',
-  '另有 {n} 条会话已被删除，不再列出。': '{n} more conversations were deleted and are no longer listed.',
+  '部分运行记录对应的会话已被删除，不再列出。':
+    'Some run conversations were deleted and are no longer listed.',
   '跑出来的会话与手动新建的一样。': 'Runs produce the same conversations as manual ones.',
   '每次触发都落在上面那个工作区。': 'Each run happens in the workspace above.',
   '（已删除的项目）': '(deleted project)',

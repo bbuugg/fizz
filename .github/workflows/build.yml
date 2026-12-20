@@ -142,9 +142,14 @@ jobs:
   #   ANDROID_KEYSTORE_PASSWORD     store 密码
   #   ANDROID_KEY_ALIAS             key 别名（通常 apk 的 alias）
   #   ANDROID_KEY_PASSWORD          key 密码（可与 store 密码相同）
+  #   FIZZ_RUNTIME_SIGNING_PRIVATE_KEY_BASE64  运行环境清单的 RSA PEM 私钥（base64）
+  #   FIZZ_RUNTIME_SIGNING_PUBLIC_KEY_BASE64   对应 X.509 DER 公钥（base64，写入 APK）
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    env:
+      FIZZ_RUNTIME_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+      FIZZ_RUNTIME_SIGNING_PUBLIC_KEY_BASE64: ${{ secrets.FIZZ_RUNTIME_SIGNING_PUBLIC_KEY_BASE64 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -173,7 +178,7 @@ jobs:
       - name: Add Android platform
         run: npm run add:android --workspace @fizz/mobile
 
-      # ARM64 Linux / Node / Fizz 和 Android PRoot 一起打入 APK；手机无需另装环境。
+      # Linux / Node / Fizz 独立发布到 GitHub；APK 只携带小型 Android PRoot 启动器。
       - name: Setup ARM64 build emulation
         uses: docker/setup-qemu-action@v4
 
@@ -182,6 +187,18 @@ jobs:
 
       - name: Build on-device runtime
         run: npm run build:mobile:runtime
+
+      - name: Sign downloadable runtime
+        run: node apps/mobile/scripts/sign-runtime-manifest.mjs
+        env:
+          FIZZ_RUNTIME_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.FIZZ_RUNTIME_SIGNING_PRIVATE_KEY_BASE64 }}
+
+      - name: Upload runtime assets
+        uses: actions/upload-artifact@v6
+        with:
+          name: fizz-android-runtime
+          path: apps/mobile/runtime/release/arm64-v8a/*
+          if-no-files-found: error
 
       # vite build + cap sync + 把入库的图标/启动屏铺回 res/
       - name: Build web assets & sync
@@ -215,6 +232,15 @@ jobs:
         working-directory: apps/mobile/android
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Verify runtime is not bundled in APK
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if unzip -Z1 "$apk" | grep -E '(^|/)(system|engine)\.(tgz|tar\.gz)$'; then
+            echo '::error::APK must not contain Linux / Node / Fizz runtime archives'
+            exit 1
+          fi
+          unzip -Z1 "$apk" | grep -F 'lib/arm64-v8a/libproot.so'
+
       # 改个能看出版本的名字：Release 里多个版本并存时 `app-release.apk` 一律同名，
       # 用户下载根本分不清是哪个 tag 的包（版本号取 mobile 的 package.json）。
       - name: Rename APK
@@ -234,11 +260,13 @@ jobs:
       # 与桌面端**同一个** Release（tag）追加 APK。
       # ⚠️ 两个 job 并发跑，Release 尚未创建时同时创建会有一次失败，
       #    softprops/action-gh-release 自带重试机制，后到的那个会改为「追加 assets」。
-      - name: Publish APK to Release
+      - name: Publish APK and runtime to Release
         uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: apps/mobile/android/app/build/outputs/apk/release/*.apk
+          files: |
+            apps/mobile/android/app/build/outputs/apk/release/*.apk
+            apps/mobile/runtime/release/arm64-v8a/*
           draft: false
           prerelease: false
         env:

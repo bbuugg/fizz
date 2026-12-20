@@ -3,15 +3,16 @@
 /**
  * 插件界面在主视图区里的**标签页内容**。
  *
- * 与侧栏共用 `PluginSurfaceBody`（取数 / 渲染 / 动作都是同一套），这里只负责
- * 「从标签 key 反查是哪个插件的哪个面 + 它是什么参数开的」。
+ * 插件界面只有前端半一条路：`plugin.json` 的 `client.surfaces` 决定有哪些面，bundle 负责画。
+ * 这里只负责「从标签 key 反查是哪个插件的哪个面 + 它是什么参数开的」，再把清单上的
+ * `clientRev` 传给 `PluginClientSurface`。
  *
  * ⚠️ 内容**常挂载**（非活动标签由内容层 `hidden` 藏而不卸，见 `PanelView` 的说明），
  * 所以别在这里做「切换标签就重来一遍」的事 —— 插件面里的状态留在内存里更好。
  */
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { PluginSurfaceBody } from '@fizz/agent-kit/features/plugins/PluginSurfaceBody'
+import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
@@ -20,10 +21,8 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   const { app } = useAppContext()
   const tool = getToolTab(tabKey)
   /*
-   * 标签 key 里只有 pluginId / surfaceId，**没有**「谁来渲染」。
-   * 那份信息在界面清单上（`renderMode` / `clientRev`），所以这里要查一次：
-   * 忘了查的后果是 client 面被当成服务端面去取 blocks，永远停在
-   * 「插件没注册这个界面」——而插件作者明明写了。
+   * 标签 key 里只有 pluginId / surfaceId；bundle 版本指纹（`clientRev`）在界面清单上，
+   * 所以这里查一次传下去 —— 忘了查的后果是改了 client.js 后永远看不到新版本。
    */
   const surfaces = usePluginSurfaces(app, app.activeWorkspaceId ?? undefined)
 
@@ -43,12 +42,11 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   )
 
   return (
-    <PluginSurfaceBody
+    <PluginClientSurface
       app={app}
       pluginId={tool.pluginId}
       kind={kind}
       id={tool.surfaceId}
-      {...(surface?.renderMode ? { renderMode: surface.renderMode } : {})}
       {...(surface?.clientRev ? { clientRev: surface.clientRev } : {})}
       // 参数：同一个面可以用它开出多屏（一个连接一页）
       {...(tool.params ? { params: tool.params } : {})}

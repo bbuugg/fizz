@@ -37,7 +37,6 @@ import {
   loadMaxRetries,
   loadMaxSteps,
   loadPluginRpcTimeoutSec,
-  loadPluginUiTimeoutSec,
   loadSandboxMode,
   loadSubagentIdleTimeoutSec,
   loadToolCallConcurrency,
@@ -100,7 +99,6 @@ export const createConversationSlice: StateCreator<
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
     compactionSafetyMargin: loadCompactionSafetyMargin(),
     subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec(),
-    pluginUiTimeoutSec: loadPluginUiTimeoutSec(),
     pluginRpcTimeoutSec: loadPluginRpcTimeoutSec(),
 
     readSlice: ctx.readSlice,

@@ -140,6 +140,7 @@ function DesktopModels({ sections, showLabels, renderRow }: {
   showLabels: boolean
   renderRow: (row: PickerRow, source: string) => ReactNode
 }) {
+  const selectedKey = sections.flatMap(section => section.rows).find(row => row.active)?.key ?? null
   const entries = useMemo(() => {
     const entries: { key: string; section: PickerSection; row?: PickerRow }[] = []
     for (const section of sections) {
@@ -160,7 +161,7 @@ function DesktopModels({ sections, showLabels, renderRow }: {
         closeActiveTooltip()
       }}
     >
-      <VirtualPickerList items={entries} getItemKey={entry => entry.key}
+      <VirtualPickerList items={entries} getItemKey={entry => entry.key} scrollToKey={selectedKey}
         estimateSize={entry => entry.row ? 32 : 24} initialHeight={400} overscan={4}
         scrollSelector="[data-model-scroll]" renderItem={({ section, row }) => row
           ? renderRow(row, section.name)
@@ -1016,7 +1017,7 @@ export function ModelPicker({
                   renderRow={renderRow}
                 />
               ) : (
-              <PickerList key={groupKey} className={columns ? 'pt-1' : 'min-h-32'}>
+              <PickerList key={groupKey} scrollToCurrent className={columns ? 'pt-1' : 'min-h-32'}>
                 {level2Acp ? (
                   <>
                     {activeAcpLoadError && (

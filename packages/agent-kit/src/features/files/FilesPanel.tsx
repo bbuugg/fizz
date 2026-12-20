@@ -48,6 +48,7 @@ import {
 import {
   AtSign,
   ChevronLeft,
+  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   ClipboardCopy,
@@ -153,6 +154,7 @@ import {
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
+import { useTabScroll } from '@fizz/agent-kit/shared/hooks/use-tab-scroll'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 // 只有要区分「409 = 同名冲突」这一种错误，才需要摸到 api 层的错误类型
 import { ApiError } from '@fizz/agent-client/api'
@@ -368,12 +370,14 @@ export function FilesPanel({
    */
   const openRequest = useOpenFileRequest()
 
-  /** 标签条（横向滚动容器）与每个 tab 元素的 ref：用来把激活的 tab 滚进视口 */
-  const tabStripRef = useRef<HTMLDivElement | null>(null)
   /** 文件树滚动容器：定位当前文件时用来找行并滚进视口 */
   const treeListRef = useRef<HTMLDivElement | null>(null)
-  const tabElRefs = useRef(new Map<string, HTMLDivElement>())
   const activeStripKey = activeId ? rightFileTabKey(activeId) : activeDiffKey
+  /**
+   * 文件标签条的溢出检测 / 左右滚动箭头 / 激活标签滚回可视区 —— 与主区域
+   * `PanelGroupHeader` 共用同一份实现（`useTabScroll`），两边行为保持一致。
+   */
+  const tabScroll = useTabScroll(activeStripKey)
 
   const activateTabKey = (
     key: string | null,
@@ -391,24 +395,6 @@ export function FilesPanel({
     }
     if (gitTabs.some((tab) => tab.key === key)) activateDiff(key)
   }
-
-  /**
-   * 激活的 tab 若被横向滚出视口（最典型：文件树里点一个已打开、但 tab 没露出来的文件），
-   * 把它滚回可见。只动标签条自己的 `scrollLeft`，不碰任何祖先的滚动位置。
-   */
-  useEffect(() => {
-    if (!activeStripKey) return
-    const strip = tabStripRef.current
-    const el = tabElRefs.current.get(activeStripKey)
-    if (!strip || !el) return
-    const stripRect = strip.getBoundingClientRect()
-    const elRect = el.getBoundingClientRect()
-    if (elRect.left < stripRect.left) {
-      strip.scrollTo({ left: strip.scrollLeft + (elRect.left - stripRect.left), behavior: 'smooth' })
-    } else if (elRect.right > stripRect.right) {
-      strip.scrollTo({ left: strip.scrollLeft + (elRect.right - stripRect.right), behavior: 'smooth' })
-    }
-  }, [activeStripKey])
 
   /** 就地改一个标签（找不到就忽略）；读文件 / 保存 / 切视图的异步收尾都走它 */
   const patchTab = (path: string, patch: Partial<OpenTab>): void =>
@@ -2390,6 +2376,7 @@ export function FilesPanel({
     <RowActionButton
       title={t("从磁盘重新读取")}
       aria-label={t("从磁盘重新读取")}
+      className="grid size-[24px] place-items-center p-0 [@media(hover:none)]:p-0"
       onClick={() => requestReload(path)}
     >
       <RefreshCw className="size-3.5" />
@@ -2404,6 +2391,7 @@ export function FilesPanel({
         title={t('刷新 diff')}
         aria-label={t('刷新 diff')}
         disabled={tab.loading}
+        className="grid size-[24px] place-items-center p-0 [@media(hover:none)]:p-0"
         onClick={() => void loadGitDiff(tab)}
       >
         <RefreshCw className={cn('size-3.5', tab.loading && 'animate-spin')} />
@@ -2677,6 +2665,33 @@ export function FilesPanel({
     ? tabs.find((tab) => tab.path === saveDialogPath && tab.draft)
     : undefined
 
+  /** 标签条溢出时的左右滚动箭头（与主区域 `PanelGroupHeader` 同一颗幽灵图标钮） */
+  const tabArrow = (direction: -1 | 1): ReactNode => {
+    const back = direction === -1
+    const title = back ? t('向左滚动标签') : t('向右滚动标签')
+    return tabScroll.edges.overflow && (
+      <Button
+        data-tab-scroll={direction}
+        variant="ghost"
+        size="icon"
+        className="size-7! shrink-0 text-muted-foreground"
+        aria-label={title}
+        title={title}
+        disabled={back ? !tabScroll.edges.left : !tabScroll.edges.right}
+        onClick={() => tabScroll.scroll(direction)}
+      >
+        {back ? <ChevronLeft /> : <ChevronRight />}
+      </Button>
+    )
+  }
+
+  /**
+   * 文件 / diff 标签沿用主区域标签的视觉规格（`variant="tab"` + `.workspace-tab`）：
+   * 悬停 / 选中跟随主题 tabStyle，选中态常显行尾刷新与关闭图标，右缘渐变遮罩按标签
+   * 当下的底色取色。宽度与主区域标签一致，两处标签条肉眼上就是同一套控件。
+   */
+  const tabClassName = 'workspace-tab app-no-drag min-w-[100px] max-w-[180px] shrink-0'
+
   return (
     <SplitFrame
       containerRef={containerRef}
@@ -2929,10 +2944,12 @@ export function FilesPanel({
               <ChevronLeft className="size-4" />
             </button>
           )}
+          {tabArrow(-1)}
           <div
-            ref={tabStripRef}
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
+            ref={tabScroll.viewport}
+            className="flex h-full min-w-0 flex-1 items-center overflow-x-auto no-scrollbar"
           >
+            <div ref={tabScroll.strip} className="flex h-full w-max items-center">
             {orderedPanelTabs.length === 0 ? (
               <span className="flex items-center px-2.5 text-sm text-muted-foreground">
                 {t('未打开文件')}
@@ -2952,10 +2969,10 @@ export function FilesPanel({
                     <ContextMenu key={diffTab.key}>
                       <ContextMenuTrigger asChild>
                         <PanelTab
-                          ref={(el: HTMLDivElement | null) => {
-                            if (el) tabElRefs.current.set(diffTab.key, el)
-                            else tabElRefs.current.delete(diffTab.key)
-                          }}
+                          data-tab-key={diffTab.key}
+                          data-active={activeDiffKey === diffTab.key || undefined}
+                          data-focused={visible || undefined}
+                          variant="tab"
                           active={activeDiffKey === diffTab.key}
                           label={`${name} · ${scope}`}
                           title={`${fullPath} · ${scope}`}
@@ -2975,7 +2992,7 @@ export function FilesPanel({
                           onAuxClick={(event) => {
                             if (event.button === 1) closeDiffTab(diffTab.key)
                           }}
-                          className="max-w-52 min-w-24 shrink-0"
+                          className={tabClassName}
                         />
                       </ContextMenuTrigger>
                       <ContextMenuContent className="w-44">
@@ -2994,10 +3011,10 @@ export function FilesPanel({
                   <ContextMenu key={entry.key}>
                     <ContextMenuTrigger asChild>
                       <PanelTab
-                        ref={(el: HTMLDivElement | null) => {
-                          if (el) tabElRefs.current.set(entry.key, el)
-                          else tabElRefs.current.delete(entry.key)
-                        }}
+                        data-tab-key={entry.key}
+                        data-active={isActive || undefined}
+                        data-focused={visible || undefined}
+                        variant="tab"
                         active={isActive}
                         label={name}
                         title={fileTab.draft ? t('临时文件 · {name}', { name }) : fileTab.path}
@@ -3022,7 +3039,7 @@ export function FilesPanel({
                         onAuxClick={(event) => {
                           if (event.button === 1) requestCloseTab(fileTab.path)
                         }}
-                        className="max-w-52 min-w-24 shrink-0"
+                        className={tabClassName}
                       />
                     </ContextMenuTrigger>
                     <ContextMenuContent className="w-44">
@@ -3032,7 +3049,9 @@ export function FilesPanel({
                 )
               })
             )}
+            </div>
           </div>
+          {tabArrow(1)}
           {activeTab && (
             <div className="flex shrink-0 items-center gap-1.5 px-2">
               {!activeTab.draft && canReveal && (

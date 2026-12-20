@@ -191,8 +191,6 @@ import type { SkillDocResult, SkillListResult } from "@fizz/skills";
 import type {
   BrowserRuntimeResult,
   PluginRpcResponse,
-  PluginSurfaceActionResult,
-  PluginSurfaceContent,
   PluginSurfacesResult,
   SubagentsResponse,
 } from "@fizz/contracts/agent-api";
@@ -2294,12 +2292,9 @@ export function createApi(
         body: JSON.stringify(input),
       }),
 
-    // ---------- 插件界面（标签页）----------
-    //
-    // 内容**不在前端算**：插件的 `render()` 在服务端跑，这里拿到的只是一串「块」
-    // （`PluginBlock`）。插件因此不需要写 React，也不会往界面注入代码。
+    // ---------- 插件界面（前端 bundle 声明的标签页）----------
     /**
-     * 当前可见插件注册的所有界面。
+     * 当前可见插件声明的所有界面（`plugin.json` 的 `client.surfaces`）。
      *
      * 全是 `view`（标签页）——「插件」侧栏的列表与 `PanelView` 的标签都吃它。
      */
@@ -2307,45 +2302,9 @@ export function createApi(
       request<PluginSurfacesResult>(
         `/api/plugins/surfaces${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""}`,
       ),
-    /**
-     * 渲染一面：调插件的 `render()`，拿回一串块（渲染失败不回 5xx，结果里带 `error`）。
-     *
-     * `params` 是**这一面被打开时带的参数**（如「哪个连接」）—— 同一个面用不同参数
-     * 可以开出多个标签页，服务端会把它原样带给插件的 `render` / `onAction`。
-     */
-    renderPluginSurface: (
-      pluginId: string,
-      kind: "view",
-      id: string,
-      workspaceId?: string,
-      params?: Record<string, string | number | boolean>,
-    ) => {
-      const query = new URLSearchParams({ pluginId, kind, id });
-      if (workspaceId) query.set("workspaceId", workspaceId);
-      // JSON 塞进 query：参数是插件自定义的扁平键值，不需要更复杂的形态
-      if (params) query.set("params", JSON.stringify(params));
-      return request<PluginSurfaceContent>(
-        `/api/plugins/surfaces?${query.toString()}`,
-      );
-    },
-    /** 面里某个可点的项被点了（按钮 / 列表项 / 输入框 / 表单）→ 调插件的 `onAction` */
-    runPluginSurfaceAction: (input: {
-      pluginId: string;
-      kind: "view";
-      id: string;
-      actionId: string;
-      args?: Record<string, string | number | boolean>;
-      /** 这一面是哪个参数开的；插件据此区分「哪个实例」 */
-      params?: Record<string, string | number | boolean>;
-      workspaceId?: string;
-    }) =>
-      request<PluginSurfaceActionResult>("/api/plugins/surfaces/action", {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
 
     /**
-     * 插件前端半的 bundle 源码（`renderMode: "client"` 的面用它）。
+     * 插件前端半的 bundle 源码。
      *
      * 为什么返回**文本**而不是给一个 `<script src>`：desktop 的渲染进程没有 HTTP 端口
      * （走 IPC 桥，`<script>` 根本发不出去），而且 `<script>` 带不了 `authorization` 头。

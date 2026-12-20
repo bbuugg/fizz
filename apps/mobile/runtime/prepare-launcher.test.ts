@@ -6,20 +6,22 @@ import { describe, expect, it } from 'vitest'
 const script = readFileSync(new URL('./prepare-launcher.mjs', import.meta.url), 'utf8')
 
 describe('Android launcher pinned inputs', () => {
-  it('pins one numeric proot version and SHA-256 checksums for both architectures', () => {
-    expect(script).toMatch(/\['proot', '\d+(?:\.\d+)+', 'p', \{\s*aarch64: '[a-f0-9]{64}',\s*x86_64: '[a-f0-9]{64}'\s*\}\]/)
+  it.each(['proot', 'libtalloc', 'libandroid-shmem'])('pins %s with both architecture hashes', (name) => {
+    const pins = [...script.matchAll(/\['([^']+)', '\d+(?:\.\d+)+(?:-\d+)?', '[a-z]+', \{\s*aarch64: '[a-f0-9]{64}',\s*x86_64: '[a-f0-9]{64}'\s*\}\]/g)]
+    expect(pins.filter((pin) => pin[1] === name)).toHaveLength(1)
   })
 
   it('keeps SHA-256 verification before extraction and includes inputs in provenance', () => {
     const verify = script.indexOf("createHash('sha256').update(bytes).digest('hex') !== hashes[termuxArch]")
-    const extract = script.indexOf("execFileSync('dpkg-deb'")
+    const extract = script.indexOf('inspectLauncherPackage(bytes, name, termuxArch)')
     expect(verify).toBeGreaterThan(-1)
     expect(extract).toBeGreaterThan(verify)
+    expect(script.indexOf('validateLauncherLibraries(inspected)')).toBeGreaterThan(extract)
     expect(script).toContain('provenance.push({ name, version, url, sha256: hashes[termuxArch] })')
   })
 
   it('points the license notice at the exact locked proot source version', () => {
-    const version = script.match(/\['proot', '([^']+)'/)?.[1]
+    const version = script.match(/\['proot', '([^']+)'/)?.[1]?.split('-')[0]
     expect(version).toBeDefined()
     expect(script).toContain(`PRoot ${version}, GPL-2.0: https://github.com/termux/proot/tree/v${version}`)
   })

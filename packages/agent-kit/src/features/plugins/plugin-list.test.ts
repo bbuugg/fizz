@@ -17,7 +17,7 @@ function surface(
     pluginName: '演示插件',
     title: id,
     order: 0,
-    hasAction: false,
+    clientRev: 'rev-1',
     ...overrides
   }
 }

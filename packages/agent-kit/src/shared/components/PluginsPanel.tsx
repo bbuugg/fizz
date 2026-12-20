@@ -916,11 +916,10 @@ export function PluginsPanel({
           // plugins.yml 里写了 enabled:false 的插件：这里管不到它，标出来免得用户
           // 对着一个勾了却又不生效的开关反复点
           const fromConfig = !plugin.enabled && enabled
-          // 插件声明的 UI（`ctx.ui`）：设置项现在是**可编辑表单**（值存服务端、密钥加密），
-          // 面板（panels）仍只做只读展示 —— 那部分还没有渲染能力。
+          // 插件声明的设置项（`ctx.ui.setting`）：可编辑表单（值存服务端、密钥加密）。
+          // 插件自定义界面在 `plugin.json` 的 `client` 里声明，由前端 bundle 渲染。
           const decl = data?.ui[plugin.id]
           const declSettings = decl?.settings ?? []
-          const declPanels = decl?.panels ?? []
           // 插件图标（data URI）：清单里静态声明的 `plugin.json` 优先（不用跑插件就能拿到，
           // 也是插件列表那一行用的同一份），否则用 `ctx.ui.icon`。两个来源都只放行
           // data:image/*，所以这里当图片源用即可（**绝不**把声明内容拼进 DOM）
@@ -991,22 +990,6 @@ export function PluginsPanel({
                     <Copy className="size-3" />
                   </button>
                 </div>
-                {declPanels.length > 0 && (
-                  <div className="mt-1.5 space-y-0.5 border-l border-border/60 pl-2">
-                    {declPanels.map((panel) => (
-                      <div
-                        key={`p:${panel.id}`}
-                        className="text-[0.625rem] leading-4 text-muted-foreground"
-                        title={panel.description ?? panel.id}
-                      >
-                        <span className="text-foreground/80">{panel.title}</span>
-                        <span className="ml-1 rounded bg-muted px-1 text-muted-foreground">
-                          {tr('面板')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
                 {/* 依赖按插件根合成一份，冲突只告警不阻断 —— 卡上直接摊开写了哪些包，
                     省得用户为了「到底装没装」去翻 node_modules。 */}
                 {deps.length > 0 && (

@@ -51,6 +51,7 @@ final class RuntimeEngine {
     volatile int progress;
     private volatile boolean stopping;
     private volatile Process process;
+    private volatile RuntimeInstaller installer;
     private volatile String token;
     private volatile String secret;
     private volatile int port;
@@ -74,7 +75,10 @@ final class RuntimeEngine {
         publish();
         worker.execute(() -> {
             try {
-                new RuntimeInstaller(context, this, () -> stopping).install();
+                RuntimeInstaller installing = new RuntimeInstaller(context, this, () -> stopping);
+                installer = installing;
+                try { installing.install(); }
+                finally { installer = null; }
                 if (stopping) throw new InterruptedException("启动已取消");
                 updateDns();
                 secret = randomSecret();
@@ -133,11 +137,15 @@ final class RuntimeEngine {
     }
 
     void stop(Runnable done) {
+        RuntimeInstaller active;
         synchronized (this) {
             stopping = true;
+            active = installer;
             phase = "stopping";
             publish();
         }
+        // 不持有引擎锁关闭网络连接，避免下载线程发布最后一帧进度时互相等待。
+        if (active != null) active.cancel();
         worker.execute(() -> {
             cleanup();
             phase = "stopped";

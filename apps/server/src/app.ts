@@ -21,7 +21,7 @@ import { errorDetail } from './server/lib/http'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
 
 const NAME = 'fizz-server'
-const VERSION = '0.0.48'
+const VERSION = '0.0.49'
 
 /**
  * 编译期收集全部 Next 风格路由模块（`api/**\/route.ts`）。

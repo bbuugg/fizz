@@ -34,7 +34,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   CalendarClock,
-  Clock,
   Folder,
   FolderPlus,
   Loader2,
@@ -43,11 +42,9 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Timer,
   TriangleAlert
 } from 'lucide-react'
-import { findModelEntry, type AiModelEntry, type TaskTrigger } from '@fizz/contracts/types'
-import { t as translate } from '@fizz/i18n'
+import type { TaskTrigger } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import { Switch } from '@fizz/ui/switch'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
@@ -62,12 +59,18 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { permissionOption } from '@fizz/agent-kit/shared/lib/permission'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
-import { relativeTime } from '@fizz/agent-kit/shared/lib/relative-time'
 import { TriggerEditDialog } from '@fizz/agent-kit/features/tasks/TriggerEditDialog'
 import { reasoningEffortLabel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
-
-/** 「刚触发过」的判定窗口：窗口内的行亮绿点（与侧栏看板同一口径） */
-const RECENT_MS = 60_000
+import {
+  lastText,
+  modelTextOf,
+  ORPHAN_NAME,
+  RECENT_MS,
+  scheduleText,
+  shortTime,
+  triggerIcon,
+  UNBOUND_NAME
+} from '@fizz/agent-kit/features/tasks/trigger-display'
 
 /**
  * 左右分栏所需的最小**容器**宽度。
@@ -76,77 +79,6 @@ const RECENT_MS = 60_000
  * 读不了；低于这个宽度就上下叠放，清单在上、详情在下。
  */
 const SIDE_BY_SIDE_MIN_WIDTH = 860
-
-/** 「已删除的项目」的兜底名：任务绑了工作区、而那个工作区后来被删了 */
-const ORPHAN_NAME = '（已删除的项目）'
-
-/** 工作区绑定缺失时提示用户重新编辑选择。 */
-const UNBOUND_NAME = '（未绑定工作区）'
-
-/** 触发方式对应的行首图标（cron / 一次性 / 老记录） */
-function triggerIcon(trigger: TaskTrigger) {
-  if (trigger.cron) return CalendarClock
-  if (trigger.at !== undefined) return Timer
-  return Clock
-}
-
-/**
- * 运行记录里的短时间：今天只给 `HH:mm`，其余给 `MM-DD HH:mm`。
- *
- * 列表里一列 `2026/10/20 09:00:00` 会把这行挤成一坨；用户看的是「哪一轮更新」，
- * 精确到秒没有意义（真要精确定位就点进去看消息时间）。
- */
-function shortTime(ts: number): string {
-  const d = new Date(ts)
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  const sameDay = new Date().toDateString() === d.toDateString()
-  return sameDay ? hm : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
-}
-
-/** 触发方式的一句话描述 */
-function scheduleText(trigger: TaskTrigger): string {
-  if (trigger.cron) return translate('cron：{cron}', { cron: trigger.cron })
-  if (trigger.at !== undefined)
-    return translate('一次性：{at}', { at: new Date(trigger.at).toLocaleString() })
-  return translate('未设置时间表')
-}
-
-/**
- * 模型那一行的人话：配置 / agent / 模型都按**现存清单**取名字；没选（或配置已被删）就写
- * 「未选择」—— 不显示裸 id，也没有「用第一份可用配置」这种兜底说法（调度器不回退了，
- * 没选目标的任务到点只会报错，见 `scheduler` 的 `resolveHeadlessTarget`）。
- *
- * 外部 Agent（`backend: 'acp'`）没有模型也是合法状态（= 跟随 agent 默认），所以那一档
- * 只写 agent 名（+ 模型名，选了才带）。
- */
-function modelTextOf(
-  template: TaskTrigger['template'],
-  models: { id: string; name: string; models?: AiModelEntry[] }[],
-  acpAgents: { id: string; name: string; models?: { value: string; name: string }[] }[]
-): string {
-  const { configId, modelId } = template
-  if (!configId) return translate('未选择')
-  if (template.backend === 'acp') {
-    const agent = acpAgents.find((a) => a.id === configId)
-    if (!agent) return translate('未选择（外部 Agent 已删除）')
-    if (!modelId) return translate('{name} · 跟随 agent 默认', { name: agent.name })
-    const model = (agent.models ?? []).find((m) => m.value === modelId)
-    return `${agent.name} · ${model?.name ?? modelId}`
-  }
-  if (!modelId) return translate('未选择')
-  const config = models.find((m) => m.id === configId)
-  return config
-    ? `${config.name} · ${findModelEntry(config.models, modelId)?.name || modelId}`
-    : translate('未选择（配置已删除）')
-}
-
-/** 「上次触发」那半句：没触发过 / 已停用各有各的说法 */
-function lastText(trigger: TaskTrigger, now: number): string {
-  if (trigger.lastTriggeredAt !== undefined)
-    return translate('上次触发：{time}', { time: relativeTime(trigger.lastTriggeredAt, now) })
-  return trigger.enabled ? translate('还没触发过') : translate('已停用')
-}
 
 export function TriggersPanel() {
   // `openConversation` 是**宿主包装过**的那个（选中 + 切视图 + 把面板标签也落到位），
@@ -265,7 +197,6 @@ export function TriggersPanel() {
   })()
 
   const total = triggers.list.length
-  const enabledCount = triggers.list.filter((t) => t.enabled).length
 
   /**
    * 选中那条绑的工作区**目录没了**（服务端巡检标的 `dirMissing`）：调度器到点会拒跑
@@ -315,10 +246,7 @@ export function TriggersPanel() {
       {/* 顶部工具条：版式见 `PanelHeader`（标题在左、按钮在右，窄了按钮只留图标） */}
       <PanelHeader
         title={t('定时任务')}
-        description={t('到点自动起一轮会话 · 共 {total} 条 · {enabledCount} 条启用中', {
-          total,
-          enabledCount
-        })}
+        description={t('到点自动起一轮会话')}
         actions={
           <>
             <Button
@@ -386,9 +314,6 @@ export function TriggersPanel() {
                     <span className="min-w-0 flex-1 truncate">
                       {group.name === ORPHAN_NAME ? t(ORPHAN_NAME) : group.name}
                     </span>
-                    <span className="shrink-0 tabular-nums">
-                      {byWorkspace.get(group.id)?.length ?? 0}
-                    </span>
                   </div>
                   {(byWorkspace.get(group.id) ?? []).map((trigger) => {
                     const Icon = triggerIcon(trigger)
@@ -435,6 +360,22 @@ export function TriggersPanel() {
                             </span>
                           </span>
                         </button>
+                        {/* 手机 / 窄容器（上下叠放）时详情在下方，清单行里直接给一颗编辑按钮，
+                            免去先选中再滚下去找详情栏的步骤；宽屏仍走详情栏那颗。 */}
+                        {!sideBySide && (
+                          <IconTip label={t('编辑')}>
+                            <RowActionButton
+                              className="mt-0.5 shrink-0"
+                              aria-label={t('编辑定时任务')}
+                              onClick={() => {
+                                setEditing(trigger)
+                                setEditOpen(true)
+                              }}
+                            >
+                              <Pencil className="size-3.5" />
+                            </RowActionButton>
+                          </IconTip>
+                        )}
                         {/* 行尾「立即运行」：与「编辑 / 删除」同一套小图标钮。**放在行按钮外面**
                             （嵌套按钮不合法），所以点它不会连带选中 / 打开这一行 */}
                         <IconTip label={t('立即运行')}>
@@ -644,14 +585,7 @@ export function TriggersPanel() {
                 会话被删掉的条目**不列**（点了也是死链），只在底部提示一句还有几条已经没了。
               */}
               <div className="space-y-1.5">
-                <h3 className="flex items-center gap-2 text-sm font-medium">
-                  {t('运行记录')}
-                  {runs.length > 0 && (
-                    <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                      {t('{n} 次', { n: runs.length })}
-                    </span>
-                  )}
-                </h3>
+                <h3 className="text-sm font-medium">{t('运行记录')}</h3>
                 {runs.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     {selected.enabled
@@ -692,7 +626,7 @@ export function TriggersPanel() {
                 )}
                 {missingRuns > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {t('另有 {n} 条会话已被删除，不再列出。', { n: missingRuns })}
+                    {t('部分运行记录对应的会话已被删除，不再列出。')}
                   </p>
                 )}
               </div>

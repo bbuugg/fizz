@@ -197,6 +197,10 @@ function AlertDialogAction({
   return (
     <DrawerClose asChild>
       <Button
+        // DrawerClose 会把自身 `data-slot="drawer-close"` 合并进 render 目标，Button 的
+        // `data-slot="button"` 在内部展开时会被它盖掉 —— 抽屉底部「两颗按钮等宽铺满」
+        // 与 `[&>[data-slot=button]]:grow` 都按 button 这个槽位认人，必须显式写回。
+        data-slot="button"
         className={typeof className === 'string' ? className : undefined}
         style={typeof style === 'object' ? style : undefined}
         variant={variant}
@@ -224,6 +228,7 @@ function AlertDialogCancel({
   return (
     <DrawerClose asChild>
       <Button
+        data-slot="button"
         className={typeof className === 'string' ? className : undefined}
         style={typeof style === 'object' ? style : undefined}
         variant={variant ?? 'outline'}

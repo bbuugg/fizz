@@ -1,0 +1,14 @@
+{
+  "id": "hello-world",
+  "name": "Hello World",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "description": "最小示例插件：在界面里显示 Hello World",
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      { "kind": "view", "id": "main", "title": "Hello World", "order": 0 }
+    ]
+  }
+}

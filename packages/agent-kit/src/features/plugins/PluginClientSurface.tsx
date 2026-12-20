@@ -1,12 +1,9 @@
 'use client'
 
 /**
- * 插件**前端半**的一屏（`renderMode: 'client'` 的面）。
+ * 插件界面的一屏（插件前端半，`plugin.json` 的 `client.surfaces` 声明）。
  *
- * 与 `PluginSurfaceBody`（服务端 blocks）并列的两条渲染路径之一，由 `PluginSurfaceBody`
- * 顶层的无 hook 分流决定走哪条。
- *
- * ## 为什么单独一个组件、还要一层 ErrorBoundary
+ * ## 为什么需要一层 ErrorBoundary
  *
  * 这些界面是**别人的代码**（插件自带的 bundle），在浏览器里和主界面同一个 React 树里跑。
  * 它抛一个错 / 引用一个不存在的 hook，React 会把整棵树卸载 —— 用户看到的是白屏。
@@ -14,8 +11,8 @@
  *
  * ## 顶栏
  *
- * client 面**不渲染宿主顶栏**：这块屏幕全归插件，它自己画头、自己放按钮。
- * 宿主只保留「刷新 / 重试」这种插件不该管的东西（出错时才出现）。
+ * 这块屏幕全归插件：它自己画头、自己放按钮。宿主只保留「刷新 / 重试」这种插件不该管
+ * 的东西（出错时才出现）。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
@@ -179,9 +176,8 @@ export function PluginClientSurface({
   )
 
   /**
-   * 插件请求开标签页。与服务端 blocks 那条路的 `openView` 结果**走同一个入口**
-   * （`openPluginTab`）：同一个面 + 同一份 params 只聚焦已有标签，不重复开。
-   * 文案缺省值也保持一致，免得两条路的标签名一个叫「插件」一个叫「插件界面」。
+   * 插件请求开标签页。走 `openPluginTab`：同一个面 + 同一份 params 只聚焦已有标签，
+   * 不重复开。标签 key / 拖拽分屏 / 关闭保护都归宿主。
    */
   const openView = useCallback(
     (req: Parameters<PluginClientRenderContext['openView']>[0]) => {

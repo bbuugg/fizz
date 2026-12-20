@@ -28,7 +28,7 @@
  * 基座的 `opacity-0` 会让按钮**永远隐形**。所以浮层补 `[@media(hover:none)]` 常显 ——
  * 判的是**能力**而不是视口宽度（触屏笔记本既窄又有鼠标）。
  */
-import { forwardRef, type ComponentPropsWithoutRef, type ReactNode } from 'react'
+import { forwardRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 
@@ -47,15 +47,19 @@ const REVEAL: Record<'row' | 'tab', string> = {
 export function RowHoverActions({
   group = 'row',
   className,
+  style,
   children
 }: {
   /** 触发行上的命名 group：行用 `row`（`group/row`），标签用 `tab`（`group/tab`） */
   group?: 'row' | 'tab'
   className?: string
+  /** 渐变底用 CSS 变量取色时走内联样式（如主区域标签的 `--tab-bg`） */
+  style?: CSSProperties
   children: ReactNode
 }) {
   return (
     <div
+      style={style}
       className={cn(
         'pointer-events-none absolute right-0 top-0 flex h-full items-center gap-0.5 pl-4 pr-1.5',
         'opacity-0 transition-opacity',
