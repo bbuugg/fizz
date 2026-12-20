@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { DropdownMenuItem } from '@fizz/ui/dropdown-menu'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { openLocalTerminalTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { FileBrowser } from '@fizz/agent-kit/features/file-browser/file-browser'
 import { useFileBrowser } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
@@ -26,7 +27,7 @@ import {
 import { dirOf, trimSep } from '@fizz/agent-kit/features/file-browser/paths'
 
 export function FileManagerPanel(): React.JSX.Element {
-  const { app } = useAppContext()
+  const { app, terminalShellId } = useAppContext()
   /** 最新 api 的 ref（`app` 每次渲染都是新对象，绝不进依赖数组） */
   const apiRef = useRef(app.api)
   apiRef.current = app.api
@@ -53,6 +54,9 @@ export function FileManagerPanel(): React.JSX.Element {
         uploadDisabled={browser.loading}
         onOpenFile={setPreviewEntry}
         onEdit={(entry) => setEditorTarget({ kind: 'file', entry })}
+        onOpenInTerminal={(dir) => {
+          openLocalTerminalTab({ cwd: dir, shellId: terminalShellId })
+        }}
         onNewDraft={() =>
           setEditorTarget({
             kind: 'untitled',
