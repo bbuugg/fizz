@@ -304,6 +304,7 @@ export const WORKSPACE: Record<string, string> = {
   '在文件管理器中显示': 'Reveal in file manager',
   '在文件管理器中打开': 'Open in file manager',
   '在终端中打开': 'Open in terminal',
+  '文档目录': 'Contents',
   '这个工作区没有可用的目录，打不开终端': 'This workspace has no usable directory; cannot open a terminal',
   '下载（zip）': 'Download (zip)',
   '新建文件': 'New file',
