@@ -125,8 +125,6 @@ jobs:
             apps/desktop/release/*.blockmap
           draft: false
           prerelease: false
-          # 与 android job 并发创建 Release 时，后到的一方靠重试改成「追加 assets」
-          max_retries: 3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -235,7 +233,7 @@ jobs:
 
       # 与桌面端**同一个** Release（tag）追加 APK。
       # ⚠️ 两个 job 并发跑，Release 尚未创建时同时创建会有一次失败，
-      #    max_retries 让后到的那个改用「已存在则追加」。
+      #    softprops/action-gh-release 自带重试机制，后到的那个会改为「追加 assets」。
       - name: Publish APK to Release
         uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
@@ -243,7 +241,6 @@ jobs:
           files: apps/mobile/android/app/build/outputs/apk/release/*.apk
           draft: false
           prerelease: false
-          max_retries: 3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -310,7 +307,7 @@ jobs:
           path: apps/extension/release/*.zip
           if-no-files-found: error
 
-      # 与桌面 / 安卓并发创建同一个 Release，后到的一方靠重试改成「追加 assets」。
+      # 与桌面 / 安卓并发创建同一个 Release，后到的一方自动改为「追加 assets」。
       - name: Publish extension to Release
         uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
@@ -318,6 +315,5 @@ jobs:
           files: apps/extension/release/*.zip
           draft: false
           prerelease: false
-          max_retries: 3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
