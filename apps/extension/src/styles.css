@@ -1,0 +1,717 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fizz/ui-tokens/index.css";
+
+/* Streamdown 的工具类生成：类名只在它的 dist 里，而 Turbopack（next dev / next build
+   默认管线）会静默忽略指向 node_modules 的 @source（独立 postcss 管线不忽略）——
+   所以不走 @source，改用 scripts/generate-streamdown-classes.mjs 把候选类提取成
+   仓库内清单 lib/streamdown-classes.generated.ts（默认扫描范围，任何管线都能扫到）。
+   升级 streamdown 后重跑一次生成脚本。 */
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  /*
+   * 安卓壳是 App，不是网页：**禁掉双指捏合缩放**（Chrome / WebView 会出于无障碍
+   * 忽略 viewport 的 `user-scalable=no`，这条才是真正生效的兜底）。
+   *
+   * `pan-x pan-y` 只保留单指滚动 / 拖动，去掉 `pinch-zoom`；写在这里而不是 `#root`：
+   * 弹层 portal 到 body，手势起点可能落在任何地方。需要自己接管触摸的元素
+   * （拖拽把手、终端、验证码滑块）仍可在局部写 `touch-action: none` 覆盖。
+   */
+  html,
+  body {
+    touch-action: pan-x pan-y;
+  }
+}
+
+/*
+ * ════ 手机版外壳形态：覆盖这几个 token ════
+ *
+ * 1) `--sidebar-mobile-inset: 0` —— 手机版没有活动栏，抽屉贴左缘。
+ *    公共的 `ActivitySidebar` 默认从 `2.5rem` 起 —— 那是给 web / desktop 最左边那根
+ *    活动栏竖条让位（竖条虽然点得到，但被半透明遮罩压暗，看起来仍是「不可点」）。
+ *    本工程整根竖条都不存在（见 `app/activities.tsx`），所以覆盖成 0：
+ *    抽屉与遮罩都从窗口左缘起，不会空出 40px 露出下面的主区域。
+ *
+ * 2) `--app-titlebar-height: 2.75rem` —— 手机顶栏是 `MobileAppBar` 的 `h-11`
+ *    （= 2.75rem，与 `h-11` 同一套 rem，跟着根字号一起变，不会错位）；
+ * 3) `--status-bar-height: 0` —— 手机**不渲染**底部状态栏（见 `app-shell.tsx`），
+ *    `fixed` 的抽屉不再为它空出一条高度；
+ * 4) `--app-tabbar-height` 保持公共默认的 `0` —— 手机版**没有底部导航**
+ *    （设置入口在抽屉头右上角，见 `layout/Sidebar.tsx`）。
+ *
+ * 本工程的外壳按手机形态**写死**（`app-shell.tsx` 不跟随窗口宽度），所以这几项
+ * 直接写在 `:root` 上，不套 `@media` —— 窗口拖多宽都是这套 chrome。
+ *
+ * ⚠️ 形态差异只改这几处（默认值定义在 `ui-tokens/src/tokens.css`），
+ * `ActivitySidebar` 这类共享组件一行都不用动 —— 后台任务 / SFTP 传输两颗徽标同理，
+ * 它们不吃 token，只是被挂到顶栏（`MobileAppBar`）而不是桌面那条底栏。
+ */
+:root {
+  --sidebar-mobile-inset: 0px;
+  /*
+   * 抽屉遮罩**不画底色**（web / desktop 那边是 `foreground/30`）。
+   * 本工程的抽屉不盖正文，而是把正文整体右移（见下面那段）—— 推挤和压暗是两套
+   * 界面语汇，叠在一起就是「正文被推走一半、剩下那半又蒙了一层灰」。暗色主题下
+   * `foreground` 接近白，30% 白罩在深色正文上是一整片发灰的雾，用户直接报「很难看」。
+   *
+   * 遮罩层本身仍然渲染（保留「点一下收起」与「点不到底下的内容」），只是透明。
+   * 不压暗不等于没分界：分界由抽屉与正文的底色差负责（见下面「手机侧栏」那段）。
+   */
+  --sidebar-scrim: transparent;
+  /*
+   * 模糊也关掉：共享默认给遮罩加 `backdrop-filter: blur(8px)`，那是「覆盖式抽屉压暗正文」
+   * 的语汇。本工程正文是被推走的，剩下露在右边的那条不许糊成毛玻璃。
+   */
+  --sidebar-scrim-blur: 0px;
+  --app-titlebar-height: 2.75rem;
+  /*
+   * 抽屉连顶栏一起盖住（共享默认只盖到顶栏下沿）。
+   * 推挤式抽屉从整屏左边滑出，头顶还留半条顶栏（右边只剩一颗「新建」）看着是碎的；
+   * 连它一起盖住，抽屉就是一块整屏高的面板。上沿 = 系统栏安全区，内容从那下面开始。
+   * 遮罩读同一个 token（共享组件里两边都指向它），否则顶栏右半截会露在遮罩之外。
+   */
+  --sidebar-drawer-top: var(--safe-area-inset-top, 0px);
+  --status-bar-height: 0px;
+  --mobile-sidebar-width: min(72vw, 20rem);
+}
+
+/*
+ * ════ 手机侧栏：推挤正文，而不是盖住 ════
+ *
+ * 用户要的是 App 那种「抽屉展开、正文被顶到右边」：侧栏滑入的同时，正文整体右移
+ * 一个侧栏宽度，露出三成左右的正文（其余被推到视口右侧之外）。共享的
+ * `ActivitySidebar` 仍是覆盖抽屉（`fixed` + 遮罩层），推挤由这一层补：
+ *
+ * - 侧栏宽度收窄到 `--mobile-sidebar-width`：共享默认 `w-64`（16rem）在 18px 根字号
+ *   下是 288px，推挤后正文只剩一条缝；72vw（390px 屏约 281px）兼顾侧栏内容与
+ *   露出的正文。觉得窄 / 宽就只改这一个值。
+ * - 抽屉底色**保留共享的 `--sidebar`**（不要改成 `--background`）：侧栏是独立的一块
+ *   面板，亮暗两套主题下都该比正文的 `--background` 略浅一档。早先为了「看起来跟
+ *   外壳连成一片」把它压成 `--background`，暗色主题下两者明度几乎相同，抽屉滑出来
+ *   与正文完全分不出（用户报的就是这个）。分界只靠这一档底色差。
+ * - `main` 在抽屉打开时右移**同一个 token** —— 宽度只有一份，改一处两边同步。
+ * - **不套 `max-width: 767px`**（早先套过，是个 bug）：本工程的外壳是手机形态写死的，
+ *   侧栏靠 `forceDrawer` 强制抽屉、与视口宽度无关（见 `layout/Sidebar.tsx` 与
+ *   `activity-sidebar.tsx` 的同名 prop）。样式若还按断点生效，窗口一旦更宽
+ *   （Chrome 扩展的侧栏被拖宽 / 大屏上开成标签页），抽屉会滑出来但**不推挤正文、
+ *   不换底色** —— 而遮罩又是透明的，视觉上就是「抽屉飘在正文上、
+ *   分不出边界」。三件事必须同生同死：判定交给 JS，样式无条件跟上。
+ *
+ * ⚠️ 遮罩仍由共享组件渲染（读 `--sidebar-scrim`，本工程覆盖成 `transparent`）：
+ * 露出来的正文不再压暗，但**点击遮罩区域仍然收起抽屉**。
+ *
+ * ⚠️ **右侧不画投影**：抽屉底色是 `--sidebar`、正文是 `--background`，这一档色差
+ * 已经把边界分开了，再加阴影就是「抽屉边上糊一条灰」。早先那版是因为两边同底色
+ * 才需要一条 `::after` 渐变补边界 —— 底色改回 `--sidebar` 后它就成了多余装饰，
+ * 已删。想加回来先想清楚：为什么色差不够。
+ *
+ * ⚠️ `[data-fizz-sidebar]` 是 `ActivitySidebar` 的稳定钩子（主题层也用它）。这份文件
+ * 只属于手机壳，web / desktop 不受影响。
+ *
+ * ⚠️ `main` 上的过渡靠 `transition-transform`（Tailwind v4 展开成
+ * `transform, translate, scale, rotate` 四条）—— 只写 `transition-transform` 就够了，
+ * 别改成 `transition-[transform]`，`translate` 不在里面，会变成瞬移。
+ */
+[data-fizz-sidebar] {
+  width: var(--mobile-sidebar-width);
+  background-color: var(--sidebar);
+}
+
+/*
+ * 顶栏 / 正文**一起推**（各自带 `data-mobile-push`，属性挂在外壳根上）：
+ * 只推 `main` 的话，抽屉会盖住顶栏左半边，上下一看就是「只有中间那段动了」。
+ * 两块的宽度都不变（推走 = 整体右移，不是压窄），所以内容不会重排，
+ * 只是左侧被抽屉盖住。抽屉本身是 `fixed` 且不在这两块里，不受影响。
+ */
+[data-mobile-sidebar-open] [data-mobile-push] {
+  translate: var(--mobile-sidebar-width);
+}
+
+/*
+ * ════ 手机端整体放大：只抬根字号 ════
+ *
+ * 手机上一个字都不改地照搬桌面排版 = 12px（`text-xs`，541 处）与 10~11px 的小标签挤在
+ * 390px 宽的屏上，太小。这里**不逐组件调字号**，只抬 `<html>` 的根字号，因为整套尺寸的
+ * 基座就是 rem —— 产物 CSS 实测：`--spacing: .25rem`、`.p-3 { padding: calc(var(--spacing) * 3) }`、
+ * `.text-xs { font-size: var(--text-xs) }`（`.75rem`）。于是**文字 + 行高 + 间距 + 图标
+ * （`size-*`）+ 圆角**一次全部等比放大，连点击区一起变大（原先行高约 32px，低于 44px
+ * 的触摸目标推荐值）。
+ *
+ * 16 → 18px（+12.5%）：`text-xs` 12→13.5px、`text-sm` 14→15.75px。不取 17px（+6%，
+ * 手机上仍偏小），也不取 20px（侧栏 / 状态栏会明显占地方）。因为所有字号都走 rem，
+ * 这里**一个数字**就是全应用的「手机端排版密度」旋钮。
+ *
+ * ⚠️ 本工程是手机壳，根字号直接写在 `html` 上、不套宽度断点；共享组件内部的
+ * `useIsMobile` / `max-md:` 在真机上同样落在手机分支。
+ *
+ * ⚠️ 刻意**不按输入方式分档**（`pointer: coarse`）：本工程就是手机版，触屏 / 鼠标
+ * 都按同一套手机排版走，避免「抽屉式布局 + 桌面字号」这种半截状态。
+ *
+ * ⚠️ 三类东西**吃不到**这个根字号（仍是 px），动排版时要留意：
+ *   1. **容器上下限**：`max-w-[400px]`、`w-[380px]`（流程节点工作台）、`min-h-[72px]`
+ *      —— 它们跟**视口**走，跟着字号膨胀反而会在 390px 屏上溢出；
+ *   2. **发丝线与装饰**：`ring-[3px]`、`rounded-[2px]`、`w-[2px]`、`blur-[110px]`；
+ *   3. **编辑器 / 终端字号**：Monaco 与 xterm 是自己那套 px 选项、不吃 rem，由
+ *      `shared/lib/ui-scale.ts` 的 `scalePx()` 按同一比例换算（改下面这个数字，那边不用动）。
+ * 另外 `shared/ui/*`（shadcn 原语）内部成对的尺寸（Switch 的 `h-[18.4px]`、menubar 的
+ * `p-[3px]`）也不动：那是上游给的配对值，改了会在 `shadcn add` 重新生成时悄悄漂回去。
+ *
+ * ⚠️ 组件里**不要再写 `text-[10px]` 这种 px 字号**：它在桌面端看着好好的，到手机端就是
+ * 全场唯一没长大的那一个。2026-10 做手机端放大时已一次性把 145 处 px 字号换成等值 rem
+ * （`10px` → `0.625rem`），桌面逐像素不变；新写的地方请**等值用 rem** 或直接用
+ * `text-xs` / `text-sm` 这些 token。
+ */
+@layer base {
+  html {
+    font-size: 18px;
+  }
+}
+
+/*
+ * ════ 手机端动画：去遮罩毛玻璃 ════
+ *
+ * 用户在真机上反馈「动画很卡」。`packages/ui` 的 Dialog / Sheet / Drawer / AlertDialog
+ * 遮罩都带 `supports-backdrop-filter:backdrop-blur-xs`：它要对**整块屏幕**做一次背景高斯
+ * 模糊。桌面 GPU 上几乎免费，手机上每帧全屏重采样；而遮罩又在做 fade-in/out 动画
+ * （模糊范围每帧变），正好落在最贵的路径上。
+ *
+ * 这里把 `--tw-backdrop-blur` 归零（工具类还在，只是不花钱），并用更实的半透明底补回
+ * 「底下压暗了」的观感 —— `bg-black/10` 那种浅遮罩去掉模糊后在手机上根本压不住。
+ *
+ * ⚠️ 本工程就是手机版，这条直接生效（不套宽度断点）。
+ */
+[data-slot='dialog-overlay'],
+[data-slot='sheet-overlay'],
+[data-slot='drawer-overlay'],
+[data-slot='alert-dialog-overlay'] {
+  --tw-backdrop-blur: blur(0px);
+  background-color: rgb(0 0 0 / 0.45);
+}
+
+/*
+ * ════ 设置页标题栏的「换字」 ════
+ *
+ * 进 / 出二级页时标题是整条换的（「设置」→「模型」），而内容区是横滑的。标题跟着横滑
+ * 会变成「一串字往左飞」，不如**淡出淡入 + 一点点上浮**：换字看着是一次替换，不跟内容抢戏。
+ *
+ * 用法：元素挂 `slide-swap`，**换内容时给它换个 `key`** —— React 因此重挂这个节点，
+ * 动画从第一帧重播（CSS 动画只在元素**插入**时跑一次，这是「进场才动」的标准做法，
+ * 不需要任何 JS）。
+ *
+ * 时长比面板的横滑（250ms）短：标题是配角，跟内容同时到反而像没对齐。
+ * 只在手机壳自己的外壳里用（`SettingsPage` 的标题栏），web / desktop 不引用。
+ */
+@layer utilities {
+  .slide-swap {
+    animation: slide-swap 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+}
+
+@keyframes slide-swap {
+  from {
+    opacity: 0;
+    translate: 0 0.25rem;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/*
+ * 底部抽屉的安全区：抽屉 portal 到 `document.body`，不在外壳那条带
+ * `--safe-area-inset-*` 内边距的容器里 —— 不补这一条，手势导航条会压住抽屉底部的
+ * 按钮。变量由 Capacitor 的 SystemBars 插件注入到 `<html>`，web / 桌面调试下
+ * fallback 0。
+ *
+ * `data-slot='drawer-content'` 是 `@fizz/ui/drawer` 的稳定钩子（手机版的
+ * Dialog / AlertDialog 都已换成抽屉版，见 `app/mobile-dialog.tsx` 与
+ * `app/mobile-alert-dialog.tsx`）。
+ */
+[data-slot='drawer-content'] {
+  padding-bottom: var(--safe-area-inset-bottom, 0px);
+}
+
+/*
+ * 抽屉的内容区**恒满宽**（`app/mobile-dialog.tsx` 的内层滚动容器）。
+ *
+ * 调用方给 `DialogContent` 的那些宽度类（`sm:max-w-md`、`max-w-md` …）是给**桌面居中弹窗**
+ * 写的：抽屉是贴着屏幕底边的整条，内容缩成 400px 贴左边、右边空一大片就不对了。
+ * 手机宽度下它们多半本来就不生效，但扩展的 side panel 拖宽后 `sm:` 会真的命中 ——
+ * 于是同一条规则要能压住**带 `sm:` 前缀**的宽度类，所以写成不带分层属性的普通规则
+ * （分层之外压得住 utilities），并且选择器带两个属性选择器（≥ 任何单选类名的宽度类）。
+ *
+ * 宽度超过 `sm` 后弹窗会切成居中形态（见 `mobile-dialog.tsx` 文件头），那条路不经过
+ * 这里 —— 桌面版的 `sm:max-w-*` 该生效就生效。
+ */
+[data-mobile-dialog] [data-slot='mobile-dialog-body'] {
+  max-width: none;
+}
+
+/*
+ * 底部动作行**恰好两个按钮**时让它们等宽。
+ *
+ * footer 上的 `grow` 只按内容分剩余空间，「取消」和「保存」长短不同就会一宽一窄，
+ * 摆在一起很显眼。带路径 / 错误提示的行（≥ 3 个子元素）保持原样，别把提示挤没。
+ */
+[data-mobile-dialog]
+  [data-slot='dialog-footer']:has(
+    > :is([data-slot='button'], [data-slot='spinner-button']) +
+      :is([data-slot='button'], [data-slot='spinner-button'])
+  ):not(:has(> :nth-child(3)))
+  > :is([data-slot='button'], [data-slot='spinner-button']) {
+  flex: 1 1 0%;
+}
+
+/*
+ * 底部动作行**三个及以上**按钮时改成一行一个。
+ *
+ * 「取消 / 仅本条 / 及后续 N 条」这种三选一挤在一行，手机上每个只剩几十 px，文字换行、
+ * 点哪个都容易误触。超过两个就不横向分了：竖着排，每颗按钮占满整行。
+ *
+ * DOM 统一成「取消在前、执行操作在后」（横排时取消靠左）。竖排是另一回事：手机上取消
+ * 留在最下面更好按，所以下面第二条规则用 `order` 把带 `data-dialog-dismiss` 的那颗推到
+ * 末尾 —— 其余动作的相对顺序不变。
+ *
+ * 判据是**按钮个数**（三个同级按钮的 `~` 链），不是子元素个数 —— footer 里可能还夹着
+ * 路径 / 错误提示这类兄弟（`ServerDirPicker`），不能因为它们把两颗按钮排成竖的
+ * （上面那条「恰好两个按钮等宽」的规则同理，它数的是子元素）。
+ */
+[data-mobile-dialog]
+  [data-slot='dialog-footer']:has(
+    > :is([data-slot='button'], [data-slot='spinner-button'])
+      ~ :is([data-slot='button'], [data-slot='spinner-button'])
+      ~ :is([data-slot='button'], [data-slot='spinner-button'])
+  ) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* 竖排时取消贴底：DOM 里它在最前，靠 `order` 视觉上挪到最后。 */
+[data-mobile-dialog]
+  [data-slot='dialog-footer']:has(
+    > :is([data-slot='button'], [data-slot='spinner-button'])
+      ~ :is([data-slot='button'], [data-slot='spinner-button'])
+      ~ :is([data-slot='button'], [data-slot='spinner-button'])
+  )
+  > [data-dialog-dismiss] {
+  order: 1;
+}
+
+::selection {
+  /* 主色选中：与项目强调色一致 */
+  color: var(--primary-foreground);
+  background-color: var(--primary);
+}
+
+/* 引用跳转的高亮（CSS Highlight API，名字与 `chat-surface.tsx` 的常量同源） */
+::highlight(fizz-quote) {
+  background-color: color-mix(in oklab, var(--primary) 40%, transparent);
+}
+
+/*
+ * 三端界面文字默认可选中，包括 portal 到 body 的弹窗、菜单和 toast；不再维护内容白名单。
+ * 只设置 body，不用通配符强压子元素：拖拽手柄与 xterm / Monaco 保留各自的交互和选区模型。
+ * 手机终端仍通过键盘栏「选择」+ 方向键驱动 term.select()，不改成浏览器原生选区。
+ */
+@layer base {
+  body {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+/* ════ 以下从 agent-ui/styles.css 迁入：旧项目的观感覆盖 ════ */
+
+/* 桌面软件式全屏高度链：html/body 钉满视口。
+
+   高度 = `100%`（初始包含块 = 布局视口），**全由 CSS 决定，没有 JS 写 px**：
+   - 键盘弹出时**缩布局视口**（`capacitor.config.ts` 的 `Keyboard.resize: 'native'` 与
+     `SystemBars` 的原生让位 + `index.html` 的 `interactive-widget=resizes-content`），
+     视口一缩 `100%` 就跟着缩，
+     底部常驻的工具条 / 输入框自然留在键盘上方，**不需要谁在底栏上加 margin-bottom 去抬**。
+   - 刻意**不用** `100dvh` 当口径：部分机型 `dvh` 会停在偏小的值，应用比可视区矮、底部露出
+     **画布背景** `--background`（暗色近黑），即用户报的「手机底部一条黑带」。
+   - 也刻意**不用** `useKeyboardInset` 那套 JS 补偿（web / desktop 用）：那套算的是
+     `innerHeight − 键盘遮挡`，只在「键盘不缩布局视口」时才需要；手机壳的键盘会缩，
+     再算一次就是重复补偿，而且聚焦那一刻 `visualViewport` 与布局视口不同拍，
+     会先写一个偏小的值再补正 —— 表现就是「一点输入框整页高度变一下」。
+     详见 `src/app/app-shell.tsx` 里那段注释。
+
+   ⚠️ 这段不能放进 @layer base：Tailwind 层序是 properties → theme → base →
+   components → utilities，utilities 层的 `.h-full{height:100%}`（<html>/<body> 上
+   的类）会盖掉 base 层的这条规则，height 链就退回成了 vh 行为。写成分层之外的
+   未分层规则才能保证压住任何层里的同名声明。 */
+html,
+body {
+  height: 100%;
+  /*
+   * 壳里**永远不该出现横向滚动**：内容各区块自己横向滚（代码块 / 表格）。
+   * 任何一层漏出来的 1px 溢出（骨架的固定宽度、翻译到屏幕外的抽屉、绝对定位的
+   * 浮层）都会让整页能左右拖 —— 触摸时浏览器把横划当成页面平移并 cancel 掉
+   * touch 事件，侧栏抽屉手势就整个失效（同时骨架屏看起来能左右滑）。
+   * `clip` 不建立滚动容器，也不会把纵向滚动条带出来。
+   */
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/*
+ * 手机版：滚动条一律不画。
+ * Chromium 给 ::-webkit-scrollbar 写宽度后滚动条会从悬浮式变成占位式，
+ * 每个可滚动列表右侧被永久吃掉 10px；触屏上本来也没有可见滚动条。
+ */
+@layer base {
+  ::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * xterm 终端：清掉多余的东西（原生滚动条 / overview ruler / 自绘滚动条 / 滚动阴影 / 黑色底）。
+ *
+ * ① 隐藏原生滚动条。`.xterm-viewport` 是 `overflow-y: scroll` 的真实滚动层，xterm 6 的
+ *    视觉滚动条由 `.xterm-scrollable-element` 自绘、盖在它上面；上面那条 base 层的全局
+ *    `::-webkit-scrollbar { width: 10px }` 会把原生条也画出来，跟自绘那条叠在一起。
+ *    隐藏原生条不影响滚动（滚动层仍是 overflow-y: scroll）。
+ *
+ * ② 隐藏 overview ruler。xterm 6 会在视口右缘建一个与自绘滚动条**同宽**的
+ *    `<canvas class="xterm-decoration-overview-ruler">`。本应用没有终端装饰（decoration），
+ *    这个 canvas 是空的 —— 但它会在**左边缘渲染出一条纯白 1px 竖线**，暗色下就是
+ *    「终端滚动条左边那条白线」（实测：隐藏该 canvas 白线立即消失，自绘滚动条宽度不变）。
+ *    之所以它非有宽度不可：自绘滚动条的宽度**只能**通过 `overviewRuler.width` 设置
+ *    （见 TerminalPanel 的 `overviewRuler: { width: 6 }`），顺带把这块 canvas 也建了出来。
+ *    没有装饰，直接把它藏掉即可。
+ *
+ * ⚠️ 下面这些规则都故意写在 @layer 之外（未分层）：base 层里那条规则是分层的，未分层 CSS
+ * 在层叠顺序上永远压过分层样式，所以不用提特异性就能稳定盖过它。④⑤ 要压的是 **xterm.css
+ * 自己的未分层规则**（同层同特异性、只拼加载顺序，不可靠），所以额外用了 `!important`。
+ */
+.xterm .xterm-viewport {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 防御：万一 display:none 没生效，track / thumb 也用透明而非默认白色 */
+.xterm .xterm-viewport::-webkit-scrollbar-track,
+.xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+/* ⚠️ 故意**不带 `.xterm` 前缀**：这块 canvas 由 xterm 动态插在 viewport 前面，
+   其祖先链（`.xterm` / `.xterm-scrollable-element` …）随版本变化，带前缀就可能漏匹配；
+   而这条只声明 `display`，xterm.css 那边不碰 `display`，去掉前缀不会输给任何规则。
+   （同样的目的还有 TerminalPanel `buildTheme()` 里的 `overviewRulerBorder: 透明`。） */
+.xterm-decoration-overview-ruler {
+  display: none;
+}
+
+/*
+ * ③ 隐藏 xterm 6 自绘滚动条本身（`.xterm-scrollable-element > .scrollbar`）。
+ *    它是 VS Code ScrollableElement 画在视口右缘的 overlay，**不占布局宽度** —— 真实
+ *    滚动层仍是 `.xterm-viewport` 的原生 `overflow-y: scroll`，藏掉它不影响滚动。
+ *    xterm 用 `opacity`（`.visible` / `.invisible` 类）控制它显隐、不碰 `display`，
+ *    所以这条 `display: none` 不会被它的 JS 覆盖。
+ *
+ *    ⚠️ **手机版故意与 web / desktop 不同**：那边自己拖得动、看得见那 6px 滑块，所以
+ *    已改回可见；这边纯触屏没有 hover 可离开，Auto 模式的条显隐不可靠（容易在右缘
+ *    常驻一条灰条），翻 scrollback 走的是单指拖动（见 `terminal-touch-scroll.ts`）。
+ */
+.xterm .xterm-scrollable-element > .scrollbar {
+  display: none;
+}
+
+/*
+ * ④ 隐藏滚动内容的内阴影（`.xterm-scrollable-element > .shadow`）。
+ *    VS Code 的 ScrollableElement 在滚动区**上缘 / 左缘**各备了一条 inset 阴影：`.shadow`
+ *    基础是 `display: none`，xterm 运行时按 `scrollTop > 0` / `scrollLeft > 0` 动态补上
+ *    `.top` / `.left` / `.top-left-corner` 类，而 xterm.css 里这三个类写死 `display: block`
+ *    —— 于是「往上滚过一屏」之后终端上缘就凭空多出一条黑边，左缘同理（回到顶部/最左又会消失）。
+ *    颜色取 `var(--vscode-scrollbar-shadow, #000)`，本应用从未定义那个变量，因此**恒为纯黑**，
+ *    亮色主题下最扎眼。要压的是 xterm.css 自己的未分层规则（特异性 0,4,0），只能上 `!important`。
+ *    纯装饰，藏掉不影响滚动。
+ */
+.xterm .xterm-scrollable-element > .shadow {
+  display: none !important;
+}
+
+/*
+ * ⑤ `.xterm-viewport` 的底色是 xterm.css 里写死的 `#000`（上面搜过 xterm 运行时**不会**
+ *    按主题覆盖它）。而 `fit` 出来的 `.xterm-screen` 是「列数 × 行数」的整格尺寸，向右 /
+ *    向下取整后总比容器小几个像素 —— 差的那几像素就是 viewport 的黑底透出来，即终端
+ *    **右缘 / 下缘那条黑边**。改成透明后露出来的是宿主容器的 `--background`
+ *    （终端面板自己是 `bg-transparent`，透到 SidePanel 的 `surface-1` / 画布那层），四边都不会再有黑边。
+ */
+.xterm .xterm-viewport {
+  background-color: transparent !important;
+}
+
+/*
+ * `.no-scrollbar`：需要自己滚、但不想画出滚动条的地方（例如系统监控弹窗 —— 内容多到要滚，
+ * 滚动条却在弹层内侧占 10px，看着像多了一条轨道）。滚轮 / 触摸 / 键盘滚动照常可用。
+ * 用 `!important` 压过上面那条 base 层的 `::-webkit-scrollbar` 宽度声明（分层样式里
+ * utilities 层更高，但 `::-webkit-scrollbar` 是伪元素选择器，稳妥起见直接提权）。
+ */
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+}
+
+
+/*
+ * Streamdown（助手正文 / 思考内容的 markdown）代码块与表格：收敛成项目的「单层扁平块」。
+ *
+ * Streamdown 2.x 的默认观感是「外层侧栏色大卡片（bg-sidebar + p-2 + 18px 圆角）+ 内层再套一个
+ * 带边框的白底圆角盒」的套娃结构 —— 与本项目扁平、紧凑、克制描边的界面语言不符。
+ * 这里把外壳拆掉：代码块 / mermaid 图 / 表格各自只剩**一层**边框，字号 13px（比正文小一档），
+ * 圆角用项目口径的 rounded-md。行号与表格工具条的**开关**在 lib/streamdown.ts（props 层）。
+ *
+ * ⚠️ 这段**故意写在所有 @layer 之外**：Tailwind v4 的 utilities 在 `@layer utilities` 里，
+ * 而未分层的 CSS 在层叠顺序上**永远压过分层样式**（跟选择器优先级无关）—— 所以这里
+ * 不需要 `!important` 就能稳定盖掉 Streamdown 自带的工具类。规则都挂在 `.sd-md` 下
+ * （见 ai-elements 里 Streamdown 的 className），不会波及别处。
+ *
+ * 另注：Streamdown 的工具类靠 lib/streamdown-classes.generated.ts（由
+ * scripts/generate-streamdown-classes.mjs 生成）进入 Tailwind 的扫描范围才会生成 ——
+ * Turbopack 会静默忽略指向 node_modules 的 @source，见本文件顶部那段注释。
+ * 少了清单则这里覆盖的其实是「浏览器默认样式」。
+ * ⚠️ 注释里别写含 `*` 的通配路径 —— 星号后紧跟斜杠会把块注释提前终止，后面整段都会被当成裸 token。
+ */
+
+/* ── 长串英文 / URL 断行 ────────────────────────────────────────────────────
+   用户消息的气泡是 `w-fit`（宽度跟着内容走），而浏览器只在空格与连字符处软换行：
+   纯英文长串（URL、包名、命令行参数）一个断点都没有，就把气泡横向捅穿。
+
+   用 `overflow-wrap: anywhere` 而不是 `break-word`：后者不改 min-content，
+   `w-fit` 的收缩仍然按最长单词算，气泡照样撑破；anywhere 让任意位置都能断，
+   并参与 min-content 计算，气泡宽度才真正听话（`max-w-full` 也才兜得住）。
+
+   `pre` 不受影响 —— `white-space: pre` 下浏览器本就不做软换行，代码块照旧横向滚。
+   表格里同理会把超长 URL 拆行，这也是想要的（`th` 的 nowrap 已经在上面放开）。 */
+.sd-md {
+  overflow-wrap: anywhere;
+}
+
+/* ⚠️ 上一条只管住了 `<p>`，还不够 —— 真正把用户气泡顶穿的是**自动链接**：
+
+   Streamdown 会把正文里的 URL 自动渲染成 `<button class="wrap-anywhere">`
+   （`data-streamdown='link'`，实测 DOM 见下）。而 Tailwind 的 preflight **没有**重置
+   button 的 `white-space`（在 tailwindcss 产物里搜不到这条规则），浏览器 UA 给它的默认值
+   是 `white-space: pre` —— 既不按空格换行，`overflow-wrap` 也**完全失效**（pre 下没有
+   软换行机会，连继承来的 anywhere 都用不上）。于是长 URL 整条横着溢出去：
+   `MessageContent` 是 `w-fit + overflow-hidden`，气泡被撑到满宽后这段就压在
+   `px-4` 的内边距上，最后被裁掉 —— 表现就是「不换行、文字跑到 padding 里」。
+
+   所以这里显式给链接类元素补 `white-space: normal`（把 UA 的 pre 盖掉，恢复正常换行）
+   + `overflow-wrap: anywhere`（URL 里没有空格，还得允许任意位置断；它也参与
+   min-content 计算，`w-fit` 的气泡才收缩得动）。
+
+   实测 DOM（renderToStaticMarkup 渲染纯文本）：
+     <div class="space-y-4 whitespace-normal sd-md size-full ...">
+       <p>...<button class="wrap-anywhere ..." data-streamdown="link">https://example.com/...</button></p>
+     </div> */
+.sd-md :where(a, button, [data-streamdown='link']) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ── 链接：用主题色（`--primary-strong` 那一档，往 foreground 压过，浅色下比裸 primary 更深、
+   深色下更亮）—— 原来只有一条下划线 / 继承色，成片正文里认不出哪段能点。
+   `:where()` 不带特异性，别的工具类要覆盖颜色仍压得住。 */
+.sd-md :where(a, [data-streamdown='link']) {
+  color: var(--primary-strong);
+  text-decoration-color: var(--primary-line);
+}
+
+/* ── 代码块 ────────────────────────────────────────────────────────────────
+   外壳自己成为唯一的一层表面（默认是 bg-sidebar 大卡片 + 白底圆角盒两层）。
+   ⚠️ 复制按钮工具条的 -mt-10 是按「header 高 h-8 + flex gap-2」配对写死的，
+   这两个值别动，否则按钮会错位压到代码上。 */
+.sd-md :is([data-streamdown='code-block'], [data-streamdown='mermaid-block']) {
+  margin: 0.5rem 0;
+  /* 默认 my-4，聊天流里太占纵向 */
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  /* 项目口径的 rounded-md（--radius 0.875rem → 12px） */
+  overflow: hidden;
+}
+
+/* 工具条容器（复制 / 下载按钮那一行）：streamdown 原本把它做成 sticky top-2 + -mt-10，
+   贴在语言标签行上、随消息列表滚动时悬浮。但卡片 overflow:hidden 之后自己成了滚动容器
+   （scrollTop 恒 0），sticky 的 top-2 阈值会**立即生效**，把按钮压到卡顶下 8px、
+   与语言标签错位 —— 改回 static，让它停在 -mt-10 拉上去的那一行里，与标签同行。 */
+.sd-md :is([data-streamdown='code-block'], [data-streamdown='mermaid-block'])>div.sticky {
+  position: static;
+}
+
+.sd-md [data-streamdown='code-block'] {
+  padding: 0;
+}
+
+/* mermaid 图没有内层 body，自己补内边距 */
+.sd-md [data-streamdown='mermaid-block'] {
+  padding: 0.5rem;
+}
+
+/* 语言标签行：贴住代码区，只隔一条发丝线 */
+.sd-md [data-streamdown='code-block-header'] {
+  padding: 0 0.625rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+/* 复制按钮的悬浮底：从「带边框的 sidebar 药丸」退成与块表面同源的低透明度底
+   （backdrop-blur 保留，滚动中短暂悬浮在内容上时仍可读） */
+.sd-md :is([data-streamdown='code-block-actions'], [data-streamdown='mermaid-block-actions']) {
+  margin-right: 0.25rem;
+  border-color: transparent;
+  background: color-mix(in oklab, var(--background) 80%, transparent);
+}
+
+/* 内层那个白底圆角盒退化成纯内边距（边框 / 底色 / 圆角都由外壳承担） */
+.sd-md [data-streamdown='code-block-body'] {
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.8125rem;
+}
+
+/* pre 不再自带边距 / 内边距（2.x 里由 body 承担），等宽字体与项目统一；
+   盖掉 shiki 主题自带的整块背景（dark 下 #24292e 与项目近黑的底色对不上） */
+.sd-md [data-streamdown='code-block-body'] pre {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  line-height: 1.55;
+}
+
+/*
+ * 代码行号（`::before` 里那个 `counter(line)`）的字号：**盖成继承**。
+ *
+ * Streamdown 给代码行挂了一整组 `before:*` 类，其中字号是写死的 `before:text-[13px]`
+ * —— 那个类名只存在于 `lib/streamdown-classes.generated.ts` 那份**扫描清单**里（它的作用是
+ * 让 Tailwind 生成对应工具类，类名必须与 Streamdown 运行时写在 DOM 上的一模一样），
+ * 所以**不能**把清单里的值改成 rem：改了生成出来的就是一条谁都不带的规则，字号反而丢了。
+ *
+ * 这里改成「继承它所在的行」：行的字号来自上面那条 `0.8125rem`（rem，跟着根字号走），
+ * 于是桌面端仍是 13px（与原来逐像素相同），手机端抬根字号时行号跟着一起长 —— 否则
+ * 代码长大了、行号是全场唯一没长的那一份。
+ *
+ * 选择器用 `[class*='before:text-']`：这一组类只在代码行上出现，不必依赖 Streamdown
+ * 内部元素名；万一哪天它换了一套类名，这条规则失配、退回「行号用 13px」，不会连累别的样式。
+ */
+.sd-md [data-streamdown='code-block-body'] [class*='before:text-']::before {
+  font-size: inherit;
+}
+
+/* ── 表格 ────────────────────────────────────────────────────────────────
+   外壳拆卡片；内层滚动容器（Streamdown 自带 rounded-md border bg-background）成为唯一表面。 */
+.sd-md [data-streamdown='table-wrapper'] {
+  margin: 0.5rem 0;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+.sd-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  /* 13px：比正文小一档，表格别喧宾夺主 */
+  line-height: 1.5;
+}
+
+/* ⚠️ 字号必须落在单元格上：Streamdown 给 th/td 挂了 text-sm(14px)，
+   只写在 table 上会被元素自身的类盖回 14px（继承敌不过自有声明）。
+   边框淡到 60%：密集网格用全强度 --border（≈#e5e5e5）会显得整块发重 */
+.sd-md :is(th, td) {
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  padding: 0.375rem 0.625rem;
+  font-size: 0.8125rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+/* 表头：盖掉自带的 bg-muted/80，底色统一由 th 上色；th 默认 whitespace-nowrap，
+   窄栏里长表头会把表格撑出横向滚动，放开换行 */
+.sd-md thead {
+  background: transparent;
+}
+
+.sd-md thead th {
+  white-space: normal;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--muted-foreground) 8%, transparent);
+}
+
+/* 行内代码 */
+.sd-md :not(pre)>code {
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
+}
+
+/* ════ React Flow 自定义节点：去掉内建节点外壳的方框 ════
+ * 节点类型名 `input` / `output` 正好命中 xyflow 内建的 `.react-flow__node-input` /
+ * `.react-flow__node-output`，于是自定义节点外面被套了一层「白底 + 深边框 + 内边距 +
+ * 固定宽」的默认盒子（暗色下变成深色方框）。本项目所有节点都是自定义组件，直接把这几类
+ * 默认外壳清零 —— 用 `.react-flow` 前缀提一级特异性，确保压过 `@xyflow/react/dist/style.css`。 */
+.react-flow .react-flow__node-default,
+.react-flow .react-flow__node-input,
+.react-flow .react-flow__node-output,
+.react-flow .react-flow__node-group {
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  width: auto;
+  border-radius: 0;
+  color: inherit;
+  font-size: inherit;
+  text-align: start;
+  box-shadow: none;
+}
+
+/* markdown 图片预览的下载按钮：手机上没有 hover，按钮会永远隐身，这条媒体查询让它常驻
+ * （未分层 CSS 天然压过 `@layer utilities` 里的 `opacity-0`，不必加特异性前缀）。 */
+@media (hover: none) {
+  [data-md-img-download] {
+    opacity: 1;
+  }
+}

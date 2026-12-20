@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
+    "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.5.3",
     "@fizz/agent-client": "*",
     "@fizz/agent-kit": "*",
