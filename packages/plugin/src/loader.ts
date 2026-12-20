@@ -17,15 +17,20 @@
  */
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createJiti } from 'jiti'
 import { readPluginsFile, type PluginEntry } from './config'
 import { createAppContext } from './context'
 import { HooksService } from './hooks'
 import { PromptService } from './services/prompt'
+import { RpcService } from './services/rpc'
+import { PluginStorageService } from './services/storage'
+import { PluginStreamService } from './services/stream'
 import { ToolsService } from './services/tools'
 import { UiService, type PluginUiDeclaration } from './services/ui'
 import { ModelsService } from './services/models'
+import { PluginWsService } from './services/ws'
 import type {
   Plugin,
   PluginCandidate,
@@ -721,9 +726,10 @@ export async function loadPlugins(
  * 实现要点：
  * - **每个插件一个独立临时 context**：声明表因此天然按插件隔离，读到的就是它自己声明的
  *   那几项（共用一份的话得做 diff，且 id 相同的声明会互相覆盖）；
- * - **内建服务预先 `set` 齐**（tools / prompt / hooks / ui / models）：`inject` 声明了其中
- *   任何一个的插件才会立即挂载 —— 否则会被推迟，声明就收不到。声明了**自定义服务名**的
- *   插件仍会被推迟（我们无从提供），这类插件的声明收集不到，是已知取舍；
+ * - **内建服务预先 `set` 齐**（tools / prompt / hooks / ui / models / rpc / ws / storage /
+ *   stream）：`inject` 声明了其中任何一个的插件才会立即挂载 —— 否则会被推迟，声明就收不到。
+ *   声明了**自定义服务名**的插件仍会被推迟（我们无从提供），这类插件的声明收集不到，
+ *   是已知取舍；
  * - 读完后 `fork.dispose()` + `ctx.dispose()` 立即回收（含 `inject` 的挂起项），
  *   不留内存尾巴；
  * - **单个插件失败只记进 errors**，不影响其它插件（与 `loadPlugins` 同款）。
@@ -745,6 +751,16 @@ export async function inspectPluginUi(descriptors: PluginDescriptor[]): Promise<
     // 只声明不读取：给了它，顶层 `inject: ['models']` 的插件才不会被推迟挂载，
     // 它的设置项 / 界面声明才收得到（与 tools 同一取舍）。
     ctx.set('models', new ModelsService(ctx))
+    // 界面 / 交互类插件在 apply 里直接 `ctx.rpc.handle(...)`、`ctx.ws.handle(...)`，
+    // 或经 `ctx.storage` / `ctx.stream` 读写数据：inspect 只是临时跑一遍 apply 收集声明，
+    // 也要把长驻服务摆齐，否则会被判成「加载 / 校验失败」。
+    ctx.set('rpc', new RpcService(ctx))
+    ctx.set('ws', new PluginWsService(ctx))
+    ctx.set(
+      'storage',
+      new PluginStorageService(ctx, join(tmpdir(), 'fizz-plugin-inspect', item.id))
+    )
+    ctx.set('stream', new PluginStreamService(ctx, () => {}))
     try {
       const plugin = await loadPluginModule(item.file)
       const fork = ctx.plugin(plugin, 'config' in item ? item.config : undefined)

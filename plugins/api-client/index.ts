@@ -253,6 +253,7 @@ async function connectTarget(
 
 export default {
   name: '接口请求',
+  inject: ['rpc', 'ws', 'storage', 'stream'],
   apply(ctx: any) {
     let data: ApiData | null = null
     let writeChain: Promise<void> = Promise.resolve()
