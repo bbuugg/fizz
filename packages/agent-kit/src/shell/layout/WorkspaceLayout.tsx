@@ -147,8 +147,9 @@ export function WorkspaceLayout({ mobile, collapsed, hasSidebar, main, children 
       <div className={cn(
         'absolute z-30 flex items-center',
         integrated
-          // 与主面板的 `pr-1.5 md:pt-1.5` 对齐：高度扣掉顶部留白，按钮底边仍落在标题栏内。
-          ? 'right-1.5 top-0 h-[var(--app-titlebar-height)] md:top-1.5 md:h-[calc(var(--app-titlebar-height)_-_0.375rem)]'
+          // 与主面板的 `pr-1.5 md:pt-1.5` 对齐：md 起顶栏也从 6px 留白处开始，
+          // 控制区必须保持整条标签栏高度（top 6px + 36px），否则比标签栏矮 6px、图标中心偏高 3px。
+          ? 'right-1.5 top-0 h-[var(--app-titlebar-height)] md:top-1.5'
           : 'right-0 top-0 h-[var(--app-titlebar-height)]'
       )}>
         {compact && tools}
