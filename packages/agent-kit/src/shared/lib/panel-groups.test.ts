@@ -1,5 +1,6 @@
 /**
- * SidePanel / ViewPanel 共用分组模型：锁住标签跨组移动、拖拽分栏和组内排序的结构约束。
+ * SidePanel / ViewPanel 共用分组模型：锁住标签跨组移动、拖拽分栏和组内排序的结构约束，
+ * 防止自动合并 / 镜像布局丢失标签顺序、焦点或产生多余分隔节点。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { collectGroupIds, type PaneNode } from './pane-layout'
@@ -90,6 +91,29 @@ describe('panel groups', () => {
 })
 
 describe('panel auto layout', () => {
+  it('合并全部标签到焦点组，保留可视顺序与活动标签', () => {
+    const original = initialState(['a', 'b', 'c', 'd'])
+    const split = splitTabToGroup(original, 'd', original.activeGroupId, 'left')
+    const state = activateTab(split, 'b')
+    const next = applyAutoLayout(state, 'single')
+
+    expect(next.layout.type).toBe('leaf')
+    expect(collectGroupIds(next.layout)).toEqual([state.activeGroupId])
+    expect(Object.keys(next.groups)).toEqual([state.activeGroupId])
+    expect(next.groups[next.activeGroupId]).toEqual({
+      id: state.activeGroupId,
+      tabIds: ['d', 'a', 'b', 'c'],
+      activeTabId: 'b'
+    })
+    expect(visualTabOrder(state)).toEqual(['d', 'a', 'b', 'c'])
+    expect(Object.keys(state.groups)).toHaveLength(2)
+  })
+
+  it('已经在一组中时合并不改变现场', () => {
+    const state = activateTab(initialState(['a', 'b', 'c']), 'b')
+    expect(applyAutoLayout(state, 'single')).toBe(state)
+  })
+
   it('把全部标签拆成独立分栏并按列铺开（5 个标签 2 列 → 2/2/1 三行）', () => {
     const state = initialState(['a', 'b', 'c', 'd', 'e'])
     const next = applyAutoLayout(state, 'cols-2')
@@ -146,6 +170,53 @@ describe('panel auto layout', () => {
     expect(visualTabOrder(next)).toEqual(['a', 'b', 'c'])
   })
 
+  it.each([3, 4])('左多右一：%i 个标签按顺序左侧堆叠 40% + 右侧主栏 60%', (count) => {
+    const keys = ['a', 'b', 'c', 'd'].slice(0, count)
+    const state = activateTab(initialState(keys), 'b')
+    const next = applyAutoLayout(state, 'main-left', 'portrait')
+
+    expect(collectGroupIds(next.layout)).toHaveLength(count)
+    expect(Object.values(next.groups).every((group) => group.tabIds.length === 1)).toBe(true)
+    expect(visualTabOrder(next)).toEqual(keys)
+    expect(next.activeGroupId).toBe(groupOfTab(next, 'b'))
+    expect(next.layout.type).toBe('split')
+    if (next.layout.type !== 'split') return
+    expect(next.layout.direction).toBe('row')
+    expect(next.layout.sizes).toEqual([0.4, 0.6])
+    const [left, right] = next.layout.children
+    expect(right.type).toBe('leaf')
+    expect(collectGroupIds(right)).toEqual([groupOfTab(next, keys[count - 1])])
+    expect(left.type).toBe('split')
+    if (left.type === 'split') {
+      expect(left.direction).toBe('col')
+      expect(left.children).toHaveLength(count - 1)
+      expect(left.sizes).toEqual(keys.slice(1).map(() => 1 / (count - 1)))
+    }
+    expect(splitSums(next.layout).every((sum) => Math.abs(sum - 1) < 1e-9)).toBe(true)
+  })
+
+  it.each(['main-right', 'main-left'] as const)('%s 在两个标签时只生成左右分栏，不生成单子节点堆叠', (mode) => {
+    const next = applyAutoLayout(initialState(['a', 'b']), mode)
+
+    expect(visualTabOrder(next)).toEqual(['a', 'b'])
+    expect(next.layout.type).toBe('split')
+    if (next.layout.type !== 'split') return
+    expect(next.layout.direction).toBe('row')
+    expect(next.layout.sizes).toEqual(mode === 'main-right' ? [0.6, 0.4] : [0.4, 0.6])
+    expect(next.layout.children.map((child) => child.type)).toEqual(['leaf', 'leaf'])
+  })
+
+  it('合并后可以再次自动拆分，保留全部标签与焦点', () => {
+    const state = activateTab(initialState(['a', 'b', 'c']), 'b')
+    const split = applyAutoLayout(state, 'main-left')
+    const merged = applyAutoLayout(split, 'single')
+    const next = applyAutoLayout(merged, 'cols-2')
+
+    expect(collectGroupIds(next.layout)).toHaveLength(3)
+    expect(visualTabOrder(next)).toEqual(['a', 'b', 'c'])
+    expect(next.activeGroupId).toBe(groupOfTab(next, 'b'))
+  })
+
   it('保留原焦点标签所在的新组', () => {
     const state = activateTab(initialState(['a', 'b', 'c']), 'b')
     const next = applyAutoLayout(state, 'cols-2')
@@ -157,7 +228,11 @@ describe('panel auto layout', () => {
   it('空面板 / 单标签没有可拆分的布局，原样返回', () => {
     const empty = initialState([])
     expect(applyAutoLayout(empty, 'auto')).toBe(empty)
+    expect(applyAutoLayout(empty, 'single')).toBe(empty)
+    expect(applyAutoLayout(empty, 'main-left')).toBe(empty)
     const single = initialState(['a'])
     expect(applyAutoLayout(single, 'cols-3')).toBe(single)
+    expect(applyAutoLayout(single, 'single')).toBe(single)
+    expect(applyAutoLayout(single, 'main-left')).toBe(single)
   })
 })
