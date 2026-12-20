@@ -1,9 +1,9 @@
 /**
  * `iconOnlyUi` 的回归护栏。
  *
- * 这条测试在防的事：有人为了「停用的插件也能看到它的设置项 / 面板」，把 `iconOnlyUi`
- * 改成原样透传（或只改 `settings: []` 那一行）—— 界面上就会出现「已经停用、却还能配置、
- * 还能打开它的面板」的半真半假状态。停用只保留**图标**这一个字段。
+ * 这条测试在防的事：有人为了「停用的插件也能看到它的设置项」，把 `iconOnlyUi`
+ * 改成原样透传（或只改 `settings: []` 那一行）—— 界面上就会出现「已经停用、却还能配置」
+ * 的半真半假状态。停用只保留**图标**这一个字段。
  */
 import { describe, expect, it } from 'vitest'
 import type { PluginUiDeclaration } from '@fizz/plugin'
@@ -15,27 +15,16 @@ const full: PluginUiDeclaration = {
   settings: [
     { id: 'token', title: 'Token', type: 'string', secret: true },
     { id: 'region', title: '区域', type: 'string' }
-  ],
-  panels: [{ id: 'overview', title: '概览' }],
-  surfaces: [
-    {
-      kind: 'view',
-      id: 'list',
-      title: '列表',
-      render: () => []
-    }
   ]
 }
 
 describe('iconOnlyUi', () => {
-  it('只留图标，设置项 / 面板 / 界面面一律清空', () => {
+  it('只留图标，设置项一律清空', () => {
     const out = iconOnlyUi({ 'plugin:a': full })
 
     expect(out['plugin:a']).toEqual({
       icon: 'data:image/png;base64,AAA',
-      settings: [],
-      panels: [],
-      surfaces: []
+      settings: []
     })
   })
 

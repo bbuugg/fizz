@@ -17,7 +17,7 @@
  * - 颜色全部走设计令牌（`--popover` / `--border` / `--accent` / `--muted-foreground`），
  *   亮暗主题与换肤都跟着走；
  * - **液态 SVG 与卡片都 portal 到 `document.body`、按触发器实测坐标 fixed 定位**
- *   （`z-[60]`，压在侧栏 / 分栏之上，也不会被任何 `overflow-hidden` 的面板裁掉）；
+ *   （`z-[210]`，压在侧栏 / 分栏之上，也不会被任何 `overflow-hidden` 的面板裁掉）；
  * - 尺寸按触发器直径（默认 28px，与标签条箭头一致）等比缩放 SVG；卡片紧凑（224px 宽、
  *   32px 行高），不再照搬 demo 的大尺寸；
  * - 多级菜单：带 `children` 的项点击 / 右方向键钻入下一级，卡片顶部出现「返回 + 父级标题」
@@ -325,7 +325,7 @@ export function PullOutMenu({
   /** 只用于 `aria-expanded` / `data-state`：开合各触发一次渲染，逐帧动画不碰 React */
   const [open, setOpenState] = useState(false)
   /**
-   * 液态 SVG 只在展开 / 收起动画期间 portal 到 body（`z-[59]`，不被面板裁切）。
+   * 液态 SVG 只在展开 / 收起动画期间 portal 到 body（`z-[209]`，不被面板裁切）。
    *
    * ⚠️ 关闭态**不要**把这颗 390×400 的 SVG 留在入口内部：`-webkit-app-region` 在
    * Chromium 里是**继承属性**，入口标了 `app-no-drag`，SVG 的大画布（向触发器左侧
@@ -901,7 +901,7 @@ export function PullOutMenu({
 
       {/*
         只画被「拉出」的那滴水：底圆由触发按钮自己的 `bg-popover` 负责。
-        这颗 SVG portal 在 body（z-[59]，压在按钮之上），若连底圆一起画会把按钮里的
+        这颗 SVG portal 在 body（z-[209]，压在按钮之上），若连底圆一起画会把按钮里的
         「… / ×」图标盖掉 —— 所以这里不能画圆，也不画投影和描边。
       */}
       <g ref={surfaceGooGroupRef} style={{ fill: 'var(--popover)' }}>
@@ -919,7 +919,7 @@ export function PullOutMenu({
     */
     <div
       ref={stageRef}
-      className="fixed z-[60] flex flex-col"
+      className="fixed z-[210] flex flex-col"
       style={{
         left: position.left,
         top: position.top,

@@ -50,10 +50,10 @@ import {
   type PluginScope
 } from '../_lib/list'
 
-/** 整包上限（base64 会胀 1/3）：插件是几百行源码 + 少量资源，5MB 足够 */
-const MAX_PACKAGE_BYTES = 5 * 1024 * 1024
-/** 文件数上限：防止一次请求写几万个空文件 */
-const MAX_FILES = 200
+/** 整包上限（base64 会胀 1/3）：要能放下打包后的 client.js（上限 10MB）与前端源码 */
+const MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+/** 文件数上限：防止一次请求写几万个空文件（node_modules 由前端上传前跳过） */
+const MAX_FILES = 400
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 /**

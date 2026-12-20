@@ -1153,7 +1153,7 @@ export function ConversationTab({
       {/* 标题进顶栏：这里只送一段文字 */}
       {titleInHeaderBar && mobileHeaderSlot
         ? createPortal(
-            <div className="min-w-0 truncate text-sm font-medium" title={titleHint}>
+            <div className="min-w-0 flex-1 truncate text-lg font-medium text-foreground" title={titleHint}>
               {titleNode}
             </div>,
             mobileHeaderSlot

@@ -5,7 +5,7 @@
  *
  * ## bundle 契约
  *
- * 插件的 `client.entry`（预构建的单文件 JS）顶层只做一件事：
+ * 插件的 `client.entry`（构建好的单文件 JS）顶层只做一件事：
  *
  * ```js
  * window.__FIZZ_PLUGIN__('redis', (host) => {
@@ -17,6 +17,11 @@
  *   }
  * })
  * ```
+ *
+ * 用仓库的 `npm run build:plugins` 从项目源码（`client.tsx` / `package.json`）打包时，
+ * 构建脚本会自动生成这层外壳，并把 `react` / `react/jsx-runtime` / `@fizz/ui/*` 等
+ * import 映射到宿主模块表（见 `scripts/build-plugin-client.mjs`）。author 按普通
+ * React 项目写 `import { useState } from 'react'` 即可，不需要手动写这段外壳。
  *
  * - 顶层**同步**注册（异步注册一律视为失败：宿主只等这一次 `new Function` 执行完）；
  * - `render` 每次渲染都会被调用，必须返回 ReactNode。它是**纯渲染**：宿主在自己的渲染
@@ -35,9 +40,12 @@
  *
  * 模块表里的 `React` 就是宿主那一份。插件 bundle 若自带一份 React，hooks 会在
  * 「自己那份 dispatcher 是 null」上直接炸 —— 这是刻意的：报错比「安静地画不出来」好查。
+ * 构建脚本通过虚拟模块把 `import ... from 'react'` 指到宿主这份模块表，作者不用手写
+ * `host.React`。
  */
 
 import * as React from 'react'
+import * as ReactDOM from 'react-dom'
 import {
   AlertTriangle,
   Check,
@@ -54,7 +62,15 @@ import {
 } from 'lucide-react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@fizz/ui/card'
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle
+} from '@fizz/ui/card'
 import {
   Dialog,
   DialogClose,
@@ -111,13 +127,18 @@ const PLUGIN_ICONS = {
 export interface PluginClientHost {
   /** 宿主那份 React（含全部 hooks） */
   React: typeof React
+  /** 宿主那份 ReactDOM（`createPortal` / `flushSync` 等；`react-dom` import 会映射到这里） */
+  ReactDOM: typeof ReactDOM
   /** `React.createElement` 的别名，写起来短一点 */
   h: typeof React.createElement
   ui: {
     Badge: typeof Badge
     Button: typeof Button
     Card: typeof Card
+    CardAction: typeof CardAction
     CardContent: typeof CardContent
+    CardDescription: typeof CardDescription
+    CardFooter: typeof CardFooter
     CardHeader: typeof CardHeader
     CardTitle: typeof CardTitle
     /**
@@ -181,12 +202,11 @@ export interface PluginClientRenderContext {
   /**
    * 请宿主在主视图区**开一个标签页**（同一个面 + 不同 `params` = 另一页）。
    *
-   * 标签是宿主的东西（key 分配、拖拽分屏、关闭保护都归它），插件只能请求 ——
-   * 与服务端 blocks 那条路的 `openView` 动作结果是同一件事，只是这里直接是函数调用。
+   * 标签是宿主的东西（key 分配、拖拽分屏、关闭保护都归它），插件只能请求。
    * 侧栏「点一条连接 → 开出它的详情页」就靠它。
    */
   openView: (req: {
-    /** 要打开哪个面（`client.surfaces[].id`；也可以是服务端 `ctx.ui.view` 的 id） */
+    /** 要打开哪个面（`client.surfaces[].id`） */
     surfaceId: string
     params?: Record<string, string | number | boolean>
     /** 标签上的短名字（缺省「插件」） */
@@ -250,12 +270,16 @@ export function clearPluginStyles(pluginId: string): void {
 function buildHost(pluginId: string): PluginClientHost {
   return {
     React,
+    ReactDOM,
     h: React.createElement,
     ui: {
       Badge,
       Button,
       Card,
+      CardAction,
       CardContent,
+      CardDescription,
+      CardFooter,
       CardHeader,
       CardTitle,
       Dialog,
@@ -304,14 +328,17 @@ function buildHost(pluginId: string): PluginClientHost {
  */
 function evaluateBundle(pluginId: string, code: string): PluginClientModule {
   const previous = window.__FIZZ_PLUGIN__
+  const host = buildHost(pluginId)
   let factory: PluginClientFactory | undefined
   window.__FIZZ_PLUGIN__ = (id, incoming) => {
     // 只认自己那一条：bundle 里写错 id 是最常见的低级错误，直接报出来
     if (id === pluginId) factory = incoming
   }
   try {
+    // `__FIZZ_HOST__` 参数给构建产物里的宿主模块 shim 用（`react` / `@fizz/ui/*` 等）；
+    // 见 `scripts/build-plugin-client.mjs`。
     // eslint-disable-next-line no-new-func -- 见文件头「为什么是 new Function」
-    new Function(code)()
+    new Function('__FIZZ_HOST__', code)(host)
   } finally {
     window.__FIZZ_PLUGIN__ = previous
   }
@@ -321,7 +348,7 @@ function evaluateBundle(pluginId: string, code: string): PluginClientModule {
         '（注册必须在顶层同步执行；动态 import 里注册的那种，宿主等不到）'
     )
   }
-  const mod = factory(buildHost(pluginId))
+  const mod = factory(host)
   if (!mod || typeof mod.render !== 'function') {
     throw new Error(`插件「${pluginId}」的前端 bundle 没有返回 { render(surfaceId, ctx) }`)
   }

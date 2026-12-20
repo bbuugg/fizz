@@ -53,6 +53,7 @@ import { useCaptcha } from '@fizz/agent-kit/shared/components/captcha'
 import { TotpLogin, type LoginChallenge } from '@fizz/agent-kit/shared/components/TotpLogin'
 import type { LoginResult } from '@fizz/contracts/agent-api'
 import {
+  createApi,
   normalizeServerBase,
   resolveServerUrl,
   type Connection
@@ -62,6 +63,9 @@ import {
 // 同一个 APK 可以连不同服务器。
 import { getServerBaseOverride, setServerBase } from '@fizz/agent-client/host'
 import { loadServerUrl, saveServerUrl } from '@/server-url'
+import { useMobileRuntimeMode } from '@/runtime/mode-context'
+import { restoreRemoteConnection } from '@/runtime/remote-connection'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /** 登录失败时服务端回的机器可读原因（见 apps/server 的 login 路由） */
 type LoginErrorCode = 'captcha' | 'credentials' | 'rate-limited'
@@ -118,6 +122,8 @@ export function ConnectGate({
   const [showPassword, setShowPassword] = useState(false)
   const [pending, setPending] = useState<LoginChallenge | null>(null)
   const [busy, setBusy] = useState(false)
+  const runtimeMode = useMobileRuntimeMode()
+  const t = useT()
   /**
    * `busy` 的即时副本。同一个事件里要「先 await 拿验证码、再决定发不发登录请求」，
    * 而 state 在这次渲染结束前不会更新 —— 只看 `busy` 会读到过期的 false，
@@ -257,11 +263,6 @@ export function ConnectGate({
   const submit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (busyRef.current) return
-    const password = readPassword()
-    if (password === null || !password) {
-      setLocalError('请输入密码')
-      return
-    }
     const parsed = readServerBase()
     if (!parsed) return
     const base = parsed.base
@@ -273,6 +274,25 @@ export function ConnectGate({
       busyRef.current = true
       setBusy(true)
       setLocalError(null)
+      try {
+        const saved = await restoreRemoteConnection(base, (connection) => createApi(connection, undefined, () => {}).health())
+        if (saved) {
+          await onConnect(saved)
+          return
+        }
+        if (!readPassword()) {
+          setLocalError('请输入密码')
+          return
+        }
+      } catch {
+        setLocalError('连不上服务端：请确认服务端已启动')
+        return
+      } finally {
+        busyRef.current = false
+        setBusy(false)
+      }
+      busyRef.current = true
+      setBusy(true)
       // needLogin：要不要接着发登录请求（验证码取消 = 不发）
       let passToken: string | null = null
       let needLogin = true
@@ -420,9 +440,21 @@ export function ConnectGate({
             disabled={busy}
           >
             {busy && <Loader2 className="animate-spin" />}
-            {busy ? '登录中…' : '登录'}
+            {busy ? t('正在连接…') : t('连接 / 登录')}
           </Button>
         </form>}
+        {runtimeMode?.localAvailable && !pending && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="mt-3 h-11 w-full rounded-xl"
+            disabled={runtimeMode.switching || busy}
+            onClick={() => void runtimeMode.switchMode('local')}
+          >
+            {t('改为使用本机引擎')}
+          </Button>
+        )}
+        {runtimeMode?.error && <p role="alert" className="mt-3 text-sm text-destructive">{runtimeMode.error}</p>}
       </div>
 
       {/* 页脚：一行小字，给整屏一个收口（没有卡片时最容易「飘」） */}

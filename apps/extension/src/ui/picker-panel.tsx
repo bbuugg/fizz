@@ -46,6 +46,7 @@ import { cn } from 'cn'
 import { Command, CommandItem } from './command'
 import { useHeightTransition } from './height-transition'
 import { PopoverContent } from './popover'
+import { DialogContent, DialogTitle } from '@fizz/ui/dialog'
 import { SearchField } from './search-field'
 import { SlidingHighlight } from './sliding-highlight'
 import { closeActiveTooltip } from './tooltip'
@@ -91,9 +92,13 @@ function PickerPanel({
   header,
   footer,
   wrapCommand,
+  drawer = false,
+  drawerTitle,
   className,
   ...props
 }: React.ComponentProps<typeof PopoverContent> & {
+  drawer?: boolean
+  drawerTitle?: React.ReactNode
   /** 顶部固定区（二级的「返回 + 标题」这类）；不传 = 没有这一块 */
   header?: React.ReactNode
   /** 底部固定区（`PickerFooter`）；不传 = 没有这一块 */
@@ -116,6 +121,27 @@ function PickerPanel({
       {children}
     </Command>
   )
+
+  if (drawer) {
+    return (
+      <DialogContent
+        showCloseButton={false}
+        className={cn(
+          'flex h-[min(82dvh,48rem)] max-h-[calc(100dvh-var(--overlay-top,0px))] w-full flex-col gap-0 overflow-hidden rounded-t-2xl p-0',
+          className
+        )}
+      >
+        <DialogTitle className="sr-only">{drawerTitle}</DialogTitle>
+        {header}
+        {wrapCommand ? wrapCommand(command) : command}
+        {footer ? (
+          <div className="pb-[calc(var(--safe-area-inset-bottom,0px)+1.5rem)]">
+            {footer}
+          </div>
+        ) : null}
+      </DialogContent>
+    )
+  }
 
   return (
     <PopoverContent
@@ -175,10 +201,24 @@ function PickerSearch({
 function PickerList({
   className,
   onScroll,
+  scrollToCurrent = false,
   children,
   ...props
-}: React.ComponentProps<'div'>) {
+}: React.ComponentProps<'div'> & { scrollToCurrent?: boolean }) {
   const listRef = React.useRef<HTMLDivElement | null>(null)
+  const lastCurrentKeyRef = React.useRef<string | null>(null)
+  React.useEffect(() => {
+    if (!scrollToCurrent) return
+    const current = listRef.current?.querySelector<HTMLElement>('[data-current-key]')
+    const key = current?.dataset.currentKey ?? null
+    if (!current || !key) {
+      lastCurrentKeyRef.current = null
+      return
+    }
+    if (lastCurrentKeyRef.current === key) return
+    lastCurrentKeyRef.current = key
+    current.scrollIntoView({ block: 'nearest' })
+  }, [scrollToCurrent, children])
   return (
     <div
       {...props}
@@ -309,6 +349,7 @@ function PickerItem({
   return (
     <CommandItem
       {...props}
+      data-current-key={active ? props.value : undefined}
       className={cn('group relative cursor-pointer gap-2.5 rounded-lg px-2.5 py-1.5 text-sm', className)}
     >
       {icon ? (

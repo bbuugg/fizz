@@ -1,7 +1,7 @@
 {
   "name": "@fizz/mobile",
-  "version": "0.0.48",
-  "description": "Fizz 安卓端：Capacitor + APK 内置 Linux / Node 本机运行环境",
+  "version": "0.0.49",
+  "description": "Fizz 安卓端：Capacitor + 可切换远程服务端或按需下载的本机运行环境",
   "private": true,
   "type": "module",
   "scripts": {

@@ -6,7 +6,7 @@ const source = readFileSync(new URL('./AgentSidebar.tsx', import.meta.url), 'utf
 const filter = readFileSync(new URL('./SidebarProjectFilter.tsx', import.meta.url), 'utf8')
 const badge = readFileSync(new URL('./WorkspaceBadge.tsx', import.meta.url), 'utf8')
 const details = readFileSync(new URL('./ConversationHoverCard.tsx', import.meta.url), 'utf8')
-const mobileSidebar = readFileSync(new URL('../../../../../apps/mobile/src/app/layout/Sidebar.tsx', import.meta.url), 'utf8')
+const mobileList = readFileSync(new URL('../../../../../apps/mobile/src/app/layout/MobileConversationList.tsx', import.meta.url), 'utf8')
 const restore = source.slice(source.indexOf('aria-label={t("取消归档")}'), source.indexOf('<ArchiveRestore className='))
 const archive = source.slice(source.indexOf('aria-label={t("归档会话")}'), source.indexOf('<Archive className=', source.indexOf('aria-label={t("归档会话")}')))
 const menu = source.slice(source.indexOf('<ContextMenuContent'), source.indexOf('</ContextMenuContent>'))
@@ -95,8 +95,10 @@ describe('sidebar touch layout contracts', () => {
     expect(archive).toContain('app.archiveConversation(conversation.id, true)')
   })
 
-  it('lets the mobile shell choose a bottom drawer without changing desktop context menus', () => {
-    expect(mobileSidebar).toContain('conversationMenu="drawer"')
+  it('lets the mobile shell use its own bottom-drawer list without changing desktop context menus', () => {
+    expect(mobileList).not.toContain('AgentSidebar')
+    expect(mobileList).toContain('ActionDrawerTrigger')
+    expect(mobileList).toContain('title={conversationTitle(conversation.title)}')
     expect(source).toContain('conversationMenu = "context"')
     expect(source).toContain('conversationMenu === "drawer" ? ActionDrawer : DesktopContextMenu')
     expect(source).toContain('title={conversationTitle(conversation.title)}')

@@ -1,14 +1,16 @@
-/* 只作用于主区。选中描边独立绘制，切换标签时不改变拖拽与滚动测量。 */
+/* 主区域与文件面板共用这一套标签变量。选中描边独立绘制，切换标签时不改变拖拽与滚动测量。 */
 .workspace-tab {
   --tab-accent: var(--muted-foreground);
   --tab-fill: var(--muted);
+  /* 标签当下的底色（含 hover / 选中 / 主题覆盖）：行尾浮层的渐变遮罩按它取色 */
+  --tab-bg: transparent;
 }
 .workspace-tab[data-focused] {
   --tab-accent: var(--primary);
   --tab-fill: var(--primary-soft);
 }
-.workspace-tab:hover { background: var(--muted); }
-.workspace-tab[data-active] { background: var(--tab-fill); }
+.workspace-tab:hover { background: var(--muted); --tab-bg: var(--muted); }
+.workspace-tab[data-active] { background: var(--tab-fill); --tab-bg: var(--tab-fill); }
 .workspace-tab[data-active]::after {
   content: '';
   position: absolute;
@@ -33,6 +35,7 @@
 }
 [data-tab-style='browser'] .workspace-tab[data-active] {
   background: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
+  --tab-bg: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
 }
 [data-tab-style='browser'] .workspace-tab[data-active]::after { content: none; }
 
@@ -47,7 +50,7 @@
   border-color: color-mix(in srgb, var(--tab-accent) 45%, transparent);
 }
 
-[data-tab-style='minimal'] .workspace-tab { background: transparent; }
+[data-tab-style='minimal'] .workspace-tab { background: transparent; --tab-bg: transparent; }
 [data-tab-style='minimal'] .workspace-tab:hover { color: var(--foreground); }
 [data-tab-style='minimal'] .workspace-tab[data-active] {
   color: var(--tab-accent);
@@ -65,10 +68,12 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--card);
+  --tab-bg: var(--card);
 }
-[data-tab-style='card'] .workspace-tab:hover { background: var(--muted); }
+[data-tab-style='card'] .workspace-tab:hover { background: var(--muted); --tab-bg: var(--muted); }
 [data-tab-style='card'] .workspace-tab[data-active] {
   background: var(--tab-fill);
+  --tab-bg: var(--tab-fill);
   box-shadow: 0 1px 3px rgb(0 0 0 / calc(0.16 * var(--fizz-shadow-alpha, 1)));
 }
 [data-tab-style='card'] .workspace-tab[data-active]::after {
@@ -90,11 +95,12 @@
   --tab-accent: var(--primary);
   --tab-fill: var(--primary-soft);
 }
-.browser-tab-strip .workspace-tab:hover { background: var(--muted); }
+.browser-tab-strip .workspace-tab:hover { background: var(--muted); --tab-bg: var(--muted); }
 .browser-tab-strip .workspace-tab:not([data-active]):hover { color: var(--foreground); }
 .browser-tab-strip .workspace-tab[data-active] {
   color: var(--foreground);
   background: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
+  --tab-bg: color-mix(in srgb, var(--tab-accent) 10%, var(--background));
   box-shadow: none;
 }
 .browser-tab-strip .workspace-tab[data-active]::after { content: none; }

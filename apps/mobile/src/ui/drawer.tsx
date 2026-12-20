@@ -66,7 +66,7 @@ function DrawerOverlay({
       className={cn(
         // 上沿读 `--overlay-top`（desktop 让开窗口按钮，web 覆盖成 0，手机 = 安全区），
         // 见 tokens.css。拖动时 `data-swiping` 关掉过渡，起止帧淡入淡出。
-        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-starting-style:opacity-0 data-ending-style:opacity-0",
+        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-[200] bg-black/10 supports-backdrop-filter:backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-starting-style:opacity-0 data-ending-style:opacity-0",
         className
       )}
       {...props}
@@ -90,7 +90,7 @@ function DrawerContent({
       <DrawerPrimitive.Viewport
         data-slot="drawer-viewport"
         // 贴底的定位容器：Popup 靠 flex-end 落在底部，滑动位移由 Popup 的 transform 承担。
-        className={cn("fixed inset-0 z-50 flex items-end justify-center", viewportClassName)}
+        className={cn("fixed inset-0 z-[200] flex items-end justify-center", viewportClassName)}
       >
         <DrawerPrimitive.Popup
           data-slot="drawer-content"

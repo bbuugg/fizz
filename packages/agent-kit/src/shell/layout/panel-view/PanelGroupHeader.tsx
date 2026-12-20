@@ -1,10 +1,11 @@
 "use client";
 
-import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef } from 'react'
 import { useDrag } from 'react-dnd'
 import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { PANEL_TAB_TYPE, useDndRef, type PanelTabDragItem } from '@fizz/agent-kit/shared/lib/dnd-context'
+import { useTabScroll } from '@fizz/agent-kit/shared/hooks/use-tab-scroll'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { PaneEdges } from '@fizz/agent-kit/shared/lib/pane-layout'
 import type { PanelGroup } from '@fizz/agent-kit/shared/lib/panel-groups'
@@ -18,51 +19,6 @@ import { PanelTabItem } from './PanelTabItem'
 import type { GroupActions } from './types'
 
 const BUTTON = 'app-no-drag size-[28px] shrink-0 text-muted-foreground'
-
-/** 同时观察滚动视口和内容，异步改名、加载字体、侧栏宽度变化都可能改变溢出。 */
-function useTabScroll(activeKey: string | null) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const strip = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ overflow: false, left: false, right: false })
-  useLayoutEffect(() => {
-    const el = viewport.current
-    const content = strip.current
-    if (!el || !content) return
-    // 判断能否收起箭头时加回它们的实际占位，避免箭头本身使标签条一直溢出。
-    let overflow = false
-    const measure = () => {
-      const left = el.scrollLeft > 1
-      const right = el.scrollLeft < el.scrollWidth - el.clientWidth - 1
-      const next = { overflow, left, right }
-      setEdges((prev) => prev.overflow === next.overflow && prev.left === left && prev.right === right ? prev : next)
-    }
-    const resize = () => {
-      const arrows = el.parentElement?.querySelectorAll<HTMLElement>('[data-tab-scroll]')
-      let available = el.clientWidth
-      arrows?.forEach((arrow) => { available += arrow.offsetWidth })
-      overflow = content.offsetWidth > available + 1
-      measure()
-      const tab = Array.from(content.querySelectorAll<HTMLElement>('[data-tab-key]')).find(
-        (node) => node.dataset.tabKey === activeKey
-      )
-      tab?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    }
-    const observer = new ResizeObserver(resize)
-    observer.observe(el)
-    observer.observe(content)
-    el.addEventListener('scroll', measure, { passive: true })
-    resize()
-    return () => {
-      observer.disconnect()
-      el.removeEventListener('scroll', measure)
-    }
-  }, [activeKey])
-  const scroll = (direction: -1 | 1) => {
-    const el = viewport.current
-    if (el) el.scrollBy({ left: direction * Math.max(100, el.clientWidth * 0.8), behavior: 'smooth' })
-  }
-  return { viewport, strip, edges, scroll }
-}
 
 export function PanelGroupHeader({ group, edges, actions, focused, canCloseGroup, canAutoLayout }: {
   group: PanelGroup

@@ -4,7 +4,8 @@
  * 名字截断的让位都还算好抄，**最容易走样的恰恰是行尾那颗关闭 ×**（一处内联常占位、一处
  * 绝对定位浮层，hover 底色也各写各的）。收到这里之后，两处的标签在肉眼上就是同一套控件。
  *
- * 主区方形标签始终预留关闭键宽度，选中或悬停时显示。以下动态让位规则只用于圆角标签。
+ * 主区标签与侧栏圆角标签现在共用同一套规则：不 hover 时名字吃满整条标签，hover
+ * 浮层浮现时才按需让位（详见下面各段）。
  *
  * ## 行尾浮层（关闭 × 及其左侧的 `actions`）是**绝对定位 + 不透明渐变底**
  *
@@ -22,7 +23,7 @@
  * 往左渐隐 —— 于是 × 下面永远是干净的底色，名字的尾巴则被渐隐盖住。名字自己再用
  * `pe-7` 让出一段（配合 `hover-reveal` 的跑马灯，见下）。
  *
- * ## 让位 padding 只在**名字真的被截断**的标签上、且只在 hover 时占位
+ * ## 让位 padding 只在**名字会被浮层盖住**的标签上、且只在 hover 时占位
  *
  * 历史：最早是 `group-hover/tab:pe-7` + `transition-[padding]`（不 hover 不吃 padding）。
  * 它把**自适应宽度**的短标签 hover 时整个撑宽 ~28px、后面所有标签跟着往右跳 —— 用户报的
@@ -31,13 +32,17 @@
  *
  * 现在两头都要，靠两条判据同时成立：
  *
- * 1. **只有名字被截断的标签才让位**（`isNameTruncated` 实测，见下面的测量 effect）。
- *    被截断 ⟹ 名字的自然宽度已经顶到 `max-w-52` 上限 ⟹ 标签宽度**由上限决定、与 padding
- *    无关**，所以给这类标签 hover 时加 padding **不会改变标签宽度**（只是名字自己截得更早，
- *    尾巴由跑马灯滑出来，见 `hover-reveal`）。短名字的标签压根不加这段 —— 它本来就不截断，
- *    也就没有「撑宽往右跳」的问题。
- * 2. **padding 是 `group-hover/tab:` 的，不是常驻**：不 hover 时名字吃满整条标签，hover
- *    才让出浮层那一段（此时浮层已经盖上来，那段本来也看不见）。
+ * 1. **只有名字会被行尾浮层盖住的标签才让位**（`measureTrailingRoom` 实测文字自然右缘
+ *    是否落进浮层占的区间）。注意不能只看「静止时是否已截断」：内容撑开的标签在静止时
+ *    刚好把文字铺到右缘（没省略号），浮层一压上来照样盖住尾巴 —— 旧判据在这里漏判，
+ *     结果既不让位也不触发跑马灯（用户截图里的 `docker-entryp…` 档）。
+ * 2. **hover 时先冻结标签原宽度再让位**（`frozenWidth`）：被截断的标签本来就顶到
+ *    `max-w` 上限，宽度与 padding 无关；而「刚好贴边、还没到上限」的标签直接加 padding
+ *    会把整颗标签撑宽。钉住原宽度后，名字在自己的盒子里折叠、尾巴由跑马灯滑出来
+ *    （见 `hover-reveal`），标签条几何不随鼠标进出变化。
+ * 3. **padding 是 hover 状态驱动的，不是常驻也不是 CSS `group-hover:`**：不 hover 时名字
+ *    吃满整条标签；用状态驱动是为了让「冻结宽度 + 让位」在同一次提交生效，且 mouseenter
+ *    里量到的宽度是静止宽度（CSS hover 样式在事件派发前就可能已按新 padding 重排过一次）。
  *
  * 于是「不 hover 时名字显示更多」与「几何不随鼠标进出变化」同时成立。
  *
@@ -66,7 +71,7 @@ import { X } from 'lucide-react'
 import { Input } from '@fizz/ui/input'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { isNameTruncated, resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
+import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
 import { RowHoverActions } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import type { TabStatus, TabStatusTone } from '@fizz/agent-kit/shared/lib/tab-decorations'
@@ -172,6 +177,7 @@ export function PanelTab({
   onRenameCancel,
   renameInputRef,
   className,
+  style,
   onMouseEnter,
   onMouseLeave,
   children,
@@ -188,41 +194,71 @@ export function PanelTab({
    * 名字**此刻是否被截断**（实测，见文件头第 1 条）。只有它会决定 hover 时要不要让位：
    * 没被截断的标签一让位就会整颗撑宽（后面标签跟着跳），被截断的不会（宽度已由上限定）。
    */
-  const [nameTruncated, setNameTruncated] = useState(false)
+  const [needsTrailingRoom, setNeedsTrailingRoom] = useState(false)
+  /** 指针是否停在本标签上：hover 时名字在滑动 / 让位，不能拿这份几何去判重叠 */
+  const [hovered, setHovered] = useState(false)
+  /**
+   * hover 期间冻结的标签宽度（px）。
+   *
+   * 名字被浮层顶到时，名字要让出 `reserve` 的 padding —— 若标签本身还**没顶到宽度上限**
+   * （内容撑开的标签、或只差一点才到 `max-w`），直接加 padding 会把整颗标签撑宽、后面的
+   * 标签跟着跳。hover 前记下原宽度钉住，让名字在自己的盒子里折叠 + 跑马灯，几何不动。
+   */
+  const [frozenWidth, setFrozenWidth] = useState<number | null>(null)
   const nameRef = useRef<HTMLSpanElement | null>(null)
-  /** 指针是否停在本标签上 —— 量截断时要避开让位 padding 生效的这段（见下面测量函数） */
   const hoveredRef = useRef(false)
 
+  /** 行尾浮层要占的宽度（px），与下面让位 padding 的 `pe-*` 同源：`pe-7`=28、`pe-14`=56 */
+  const trailingReserve = !showTrailing ? 0 : showActions ? 56 : 28
+
   /**
-   * 量「名字有没有被截断」。
+   * 量「末段文字会不会被行尾浮层盖住」—— 判据是文字自然右缘（`Range`，不受裁剪影响）
+   * 是否落进浮层占的 `trailingReserve` 区间。
    *
-   * ⚠️ **必须按「没有让位 padding」的几何量**：让位是 `group-hover/tab:` 的，指针若正停在本
-   * 标签上，`tailDistance` 会把那段 padding 减掉、量出偏小的可用宽度（把不截断的名字判成截断，
-   * 于是它下次 hover 就被撑宽）。所以 hover 期间一律不量（`hoveredRef`），退出时补一次。
+   * 不能直接复用 `isNameTruncated`（只判「静止时是否已溢出」）：内容撑开的标签在静止时
+   * 刚好把文字铺到右缘（没截断、没有省略号），浮层一压上来照样盖住尾巴 —— 用户看到的
+   * 「hover 后右侧遮挡在上面了，左边却没有滚动」就是这一档：旧判据为 false，于是既不让位
+   * 也不触发跑马灯。这里改成按「浮层会不会盖到文字」判定，静止已截断与刚好贴边都算。
    *
-   * 判据直接用 `hover-reveal` 的 `isNameTruncated`：它读的是 `padding-inline-end` 与
-   * `scrollLeft`，静止时正好等于「文字右缘 − 内容盒右缘」，与跑马灯同一套测量，不另立标准。
+   * ⚠️ 按**没有让位 padding** 的几何量：hover 期间不量（`hoveredRef`），退出后补一次；
+   * 读按钮内容盒右缘（而不是名字 span 的右缘）才拿得到「名字最多能铺到哪」。
    */
-  const measureTruncation = useCallback(() => {
-    setNameTruncated(isNameTruncated(nameRef.current))
-  }, [])
+  const measureTrailingRoom = useCallback(() => {
+    const el = nameRef.current
+    const btn = el?.parentElement
+    if (!el || !btn) return
+    const btnRect = btn.getBoundingClientRect()
+    // 面板隐藏（display:none）时所有矩形都是 0，别把「量不到」判成要占位
+    if (btnRect.width <= 0) return
+    if (!showTrailing) {
+      setNeedsTrailingRoom(false)
+      return
+    }
+    const padRight = Number.parseFloat(window.getComputedStyle(btn).paddingRight) || 0
+    const availableRight = btnRect.right - padRight
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const textRight = range.getBoundingClientRect().right
+    setNeedsTrailingRoom(textRight > availableRight - trailingReserve + 2)
+  }, [showTrailing, trailingReserve])
 
   /*
-   * 名字长度（`label`）或标签宽度变了都要重量：标签条被拖窄、窗口缩放、字体加载完都会改变
-   * 可用宽度，而 `ResizeObserver` 正好覆盖这几种。标签宽度由内容撑开时不会因为 hover 的
-   * padding 变化（被截断的标签宽度由上限定，见文件头），所以这里不用担心量到被污染的值。
+   * 名字长度（`label`）、浮层结构（`actions` / `onClose`）或标签宽度变了都要重量：
+   * 标签条被拖窄、窗口缩放、字体加载完都会改变可用宽度，`ResizeObserver` 覆盖这几种。
    */
   useEffect(() => {
-    if (variant === 'tab' || loading) return
-    measureTruncation()
+    if (loading) return
+    measureTrailingRoom()
     const el = nameRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      if (!hoveredRef.current) measureTruncation()
+      if (!hoveredRef.current) measureTrailingRoom()
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [measureTruncation, label, loading, variant])
+  }, [measureTrailingRoom, label, loading, variant])
+
+  const freeze = hovered && needsTrailingRoom && frozenWidth != null
 
   return (
     <div
@@ -233,16 +269,27 @@ export function PanelTab({
       {...rest}
       onMouseEnter={(e) => {
         hoveredRef.current = true
+        // 触摸端没有 hover 态（浮层常显、让位常驻），不冻结宽度，免得两头 padding 打架
+        if (window.matchMedia('(hover: hover)').matches) {
+          if (needsTrailingRoom) {
+            // 先钉宽度再让位（让位 padding 由状态驱动，此刻还没生效，量到的是静止宽度）
+            setFrozenWidth(e.currentTarget.getBoundingClientRect().width)
+          }
+          setHovered(true)
+        }
         onMouseEnter?.(e)
         revealTruncatedName(e.currentTarget)
       }}
       onMouseLeave={(e) => {
         hoveredRef.current = false
+        setHovered(false)
+        setFrozenWidth(null)
         onMouseLeave?.(e)
         resetTruncatedName(e.currentTarget)
-        // 让位 padding 刚撤掉，等一帧重量（同一帧里 `:hover` 的样式未必已落地）
-        if (variant === 'pill') window.requestAnimationFrame(measureTruncation)
+        // 让位 padding 刚撤掉，等一帧重量
+        window.requestAnimationFrame(measureTrailingRoom)
       }}
+      style={freeze ? { ...style, width: frozenWidth } : style}
       className={cn(
         // `relative` 是行尾关闭浮层的定位基准；`min-w-0` 让名字能被截断
         'group/tab relative flex min-w-0 items-center transition-colors',
@@ -275,7 +322,9 @@ export function PanelTab({
           onClick={onActivate}
           className={cn(
             'flex min-w-20 items-center gap-1.5 px-2 py-0.5 text-sm',
-            variant === 'tab' && 'h-full flex-auto text-[0.8125rem] pe-7'
+            // 不常驻预留行尾浮层宽度：名字吃满整条标签，只有 hover 浮层上来时才由名字自己
+            // 让位（见下面名字 span 的 `group-hover/tab:pe-*`），否则整条标签会白白少显示一截。
+            variant === 'tab' && 'h-full flex-auto text-[0.8125rem]'
           )}
         >
           {/*
@@ -328,10 +377,10 @@ export function PanelTab({
             ⚠️ 让位用的是这个 span 自己的 `padding-inline-end`，**不能**挪到外层 `button`
             上、也**不能**改成 margin：`hover-reveal` 的 `tailDistance` 读的正是它。
 
-            ⚠️ 这段让位**只在名字被截断时、且只在 hover 时**才占位（见文件头）：不 hover
-            时名字吃满整条标签（这正是用户要的「别因为看不见的按钮提前截断」）；被截断 ⟹ 标签
-            已顶到宽度上限 ⟹ 加这段 padding 不会改变标签宽度，所以也不会「鼠标一进来整条标签
-            就变宽」。**别改回常驻 `pe-7` / `pe-12`**（那就是「不 hover 也白白少显示一截」）。
+            ⚠️ 这段让位**只在名字会被浮层盖住时、且只在 hover 时**才占位（见文件头）：不 hover
+            时名字吃满整条标签（这正是用户要的「别因为看不见的按钮提前截断」）；hover 时标签
+            宽度先被冻结成静止宽度，所以加这段 padding 不会撑宽标签、也不会「鼠标一进来整条
+            标签就变宽」。**别改回常驻 `pe-7` / `pe-14`**（那就是「不 hover 也白白少显示一截」）。
           */}
           {loading ? (
             <Skeleton className="h-3 w-16 shrink-0 rounded bg-foreground/10" aria-hidden />
@@ -341,12 +390,12 @@ export function PanelTab({
               data-name-text
               className={cn(
                 'min-w-0 truncate',
-                variant === 'pill' && showTrailing &&
-                  nameTruncated &&
-                  (showActions ? 'group-hover/tab:pe-12' : 'group-hover/tab:pe-7'),
-                // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻 —— 但同样只给
-                // 被截断的名字（浮层一直盖着，那段留白是实打实在用的）
-                variant === 'pill' && showTrailing && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
+                // 名字会被行尾浮层盖住时：hover 才让位（由状态驱动，和冻结宽度同一次提交生效 ——
+                // 用 CSS `group-hover:` 的话浏览器在 mouseenter 前就已按 hover 样式重排过一次，
+                // 拿到的「原宽度」已经是撑宽后的值）
+                freeze && (showActions ? 'pe-14' : 'pe-7'),
+                // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻
+                showTrailing && needsTrailingRoom && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
               )}
             >
               {label}
@@ -363,6 +412,9 @@ export function PanelTab({
       {showTrailing && (
         <RowHoverActions
           group="tab"
+          // 主区式标签的渐变底按标签当下底色（`--tab-bg`，见 panel-tab.css）取色：
+          // 悬停 / 选中 / 各主题覆盖都自动对上，不会在右缘露出一条异色边。
+          style={variant === 'tab' ? { background: 'linear-gradient(to left, var(--tab-bg, transparent) 70%, transparent)' } : undefined}
           className={cn(
             // 标签的浮层比列表行更贴边（整颗标签就是一颗圆角块）
             'px-1',
@@ -371,10 +423,11 @@ export function PanelTab({
             variant === 'pill' && 'bg-gradient-to-l from-background from-70% to-transparent',
             // ⚠️ 这层浮层的圆角必须与标签根**同值**：它是整高矩形，右缘与标签右缘重合；
             // 不跟着走的话它会把标签右上 / 右下那两道圆角盖成直角 —— 表现为「hover 一出现
-            // 关闭 ×，标签就没圆角了」）。主区标签已预留关闭按钮的宽度，浮层直接透明。
+            // 关闭 ×，标签就没圆角了」）。
             variant === 'pill' && 'rounded-r-md',
+            // 主区标签同样只在 hover / 键盘聚焦时浮现（选中态不再常显），否则名字吃满整条
+            // 标签时会被浮层盖住尾巴。
             variant === 'tab' && 'px-0.5 focus-within:opacity-100',
-            variant === 'tab' && active && 'pointer-events-auto opacity-100',
             // 渐隐底必须跟着标签**当下**的底色走：选中用主题色淡底；未选中平时是透明的
             // （露出标签条的 background），hover 时会铺上 primary-soft —— 所以鼠标 hover 时
             // 渐变也切成 primary-soft，否则右缘那 30% 会是一条与标签底色对不上的白边。

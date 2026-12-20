@@ -28,4 +28,13 @@ describe('Build Clients action runtimes', () => {
     expect([...workflow.matchAll(/node-version:\s+(\d+)/g)].map((match) => match[1]))
       .toEqual(['22', '22', '22'])
   })
+
+  it('publishes the signed runtime separately and checks that APKs do not embed it', () => {
+    expect(workflow).toContain('node apps/mobile/scripts/sign-runtime-manifest.mjs')
+    expect(workflow).toContain('FIZZ_RUNTIME_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.FIZZ_RUNTIME_SIGNING_PRIVATE_KEY_BASE64 }}')
+    expect(workflow).toContain('FIZZ_RUNTIME_SIGNING_PUBLIC_KEY_BASE64: ${{ secrets.FIZZ_RUNTIME_SIGNING_PUBLIC_KEY_BASE64 }}')
+    expect(workflow).toContain('apps/mobile/runtime/release/arm64-v8a/*')
+    expect(workflow).toContain('Verify runtime is not bundled in APK')
+    expect(workflow).toContain('Publish APK and runtime to Release')
+  })
 })

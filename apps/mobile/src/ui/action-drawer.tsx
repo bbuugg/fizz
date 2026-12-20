@@ -108,7 +108,11 @@ export function ActionDrawerContent({
       onClick={(event) => event.stopPropagation()}
     >
       {title ? (
-        <DrawerHeader><DrawerTitle className="truncate">{title}</DrawerTitle></DrawerHeader>
+        <DrawerHeader>
+          <DrawerTitle key={title} className="slide-swap truncate">
+            {title}
+          </DrawerTitle>
+        </DrawerHeader>
       ) : (
         <DrawerTitle className="sr-only">操作</DrawerTitle>
       )}

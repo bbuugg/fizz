@@ -87,17 +87,6 @@ function tailDistance(el: HTMLElement): number {
   return text.right - (box.right - padEnd) - el.scrollLeft
 }
 
-/**
- * 这个名字**此刻**是不是被截断的（溢出内容盒右缘超过 `SLACK_PX`）。
- *
- * 给 `PanelTab` 用：它靠这个判据决定「行尾浮层的让位 padding 要不要在 hover 时加上」
- * （见该组件文件头「让位只在名字真的被截断时才发生」）。**必须在没有让位 padding、
- * 也没在滑动时量** —— `tailDistance` 会把 `padding-inline-end` 与 `scrollLeft` 都算进去。
- */
-export function isNameTruncated(el: HTMLElement | null | undefined): boolean {
-  return !!el && tailDistance(el) > SLACK_PX
-}
-
 function animateScrollLeft(el: HTMLElement, to: number): void {
   const from = el.scrollLeft
   if (Math.abs(to - from) < 1) return

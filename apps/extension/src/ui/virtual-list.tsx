@@ -89,6 +89,8 @@ export interface VirtualListProps<T> {
   overscan?: number
   initialHeight?: number
   activeKey?: string | null
+  /** Scroll this keyed item into view once it becomes available (e.g. selected model on open). */
+  scrollToKey?: string | null
   animateReorder?: boolean
   rowPaddingBottom?: number
   className?: string
@@ -102,7 +104,7 @@ export interface VirtualListProps<T> {
 export function VirtualList<T>({
   items, getItemKey, renderItem, estimateSize, scrollSelector, enabled = true,
   overscan = 5, initialHeight = 800, activeKey, animateReorder = false,
-  rowPaddingBottom = 0, className, style, followEnd = false, stateRef, apiRef,
+  rowPaddingBottom = 0, className, style, followEnd = false, stateRef, apiRef, scrollToKey,
 }: VirtualListProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null)
   const initial = useRef(stateRef?.current)
@@ -142,6 +144,18 @@ export function VirtualList<T>({
     scrollEndThreshold: 2,
     useAnimationFrameWithResizeObserver: true,
   })
+
+  const lastScrollToKeyRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!enabled || !scrollToKey) {
+      lastScrollToKeyRef.current = null
+      return
+    }
+    const index = keyIndex.get(scrollToKey)
+    if (index === undefined || lastScrollToKeyRef.current === scrollToKey) return
+    lastScrollToKeyRef.current = scrollToKey
+    virtualizer.scrollToIndex(index, { align: 'auto', behavior: 'auto' })
+  }, [enabled, keyIndex, scrollToKey, virtualizer])
 
   const changeFollowing = useCallback((value: boolean) => {
     followingRef.current = value

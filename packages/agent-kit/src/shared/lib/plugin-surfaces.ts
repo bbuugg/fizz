@@ -77,13 +77,7 @@ export function loadPluginSurfaces(app: AgentApp | null, workspaceId?: string): 
        * 放在这里而不是各宿主组件里，是因为**这份 store 是清单的唯一入口**；
        * 让图标栏、侧栏、标签条各清一遍，一定会漏一个。
        */
-      retainPluginClients(
-        new Set(
-          surfaces
-            .filter((item) => item.renderMode === 'client')
-            .map((item) => item.pluginId)
-        )
-      )
+      retainPluginClients(new Set(surfaces.map((item) => item.pluginId)))
       emit()
     })
     .catch(() => {

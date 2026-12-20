@@ -27,6 +27,9 @@ plugins/*/.build
 apps/mobile/www
 apps/mobile/android
 apps/mobile/runtime/out/
+apps/mobile/runtime/release/
+# mobile 插件的 Android Gradle 编译产物（插件自身无 .gitignore，build/ 会漏出来）
+apps/mobile/plugins/*/android/build/
 # mobile 的 Monaco 资源同样是 copy:monaco 的生成物（不重复入库 152 个 vendored 文件）
 apps/mobile/public/monaco-editor
 # Chrome 扩展（apps/extension）的 Monaco 资源，同一个脚本生成、同样不入库

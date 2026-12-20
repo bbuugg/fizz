@@ -699,11 +699,9 @@ export async function inspectPluginUi(descriptors: PluginDescriptor[]): Promise<
       const plugin = await loadPluginModule(item.file)
       const fork = ctx.plugin(plugin, 'config' in item ? item.config : undefined)
       const settings = service.settings()
-      const panels = service.panels()
-      const surfaces = service.surfaces()
       const icon = service.iconValue
-      if (settings.length || panels.length || surfaces.length || icon) {
-        ui[item.id] = { settings, panels, surfaces, ...(icon ? { icon } : {}) }
+      if (settings.length || icon) {
+        ui[item.id] = { settings, ...(icon ? { icon } : {}) }
       }
       await fork.dispose()
     } catch (err) {

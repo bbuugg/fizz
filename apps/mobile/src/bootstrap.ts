@@ -15,7 +15,16 @@
  * agent-kit 模块执行，store 初值从宿主（`fizz.mobile.connection`）读，
  * `hydrateConnection` 只兜「宿主注入后又有变化」的边角。
  */
-import { setAgentHost } from '@fizz/agent-client/host'
+import { setAgentHost, setServerBase } from '@fizz/agent-client/host'
+import { normalizeServerBase } from '@fizz/agent-client/api'
 import { mobileHost } from './host'
+import { loadServerUrl } from './server-url'
+import { hasLocalRuntime } from './runtime/bridge'
+import { loadMobileRuntimeMode } from './runtime/mode'
 
+// 地址也要先于 store 定下：带 ?server= 的启动不能先读旧地址身份，再把它套在新地址上。
+if (loadMobileRuntimeMode(hasLocalRuntime) === 'remote') {
+  const queryServer = normalizeServerBase(new URLSearchParams(location.search).get('server'))
+  setServerBase(queryServer ?? loadServerUrl() ?? null)
+}
 setAgentHost(mobileHost)

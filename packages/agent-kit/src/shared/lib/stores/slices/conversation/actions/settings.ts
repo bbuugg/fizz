@@ -16,7 +16,6 @@ import {
   loadCompactionTarget,
   loadCompactionThreshold,
   loadPluginRpcTimeoutSec,
-  loadPluginUiTimeoutSec,
   loadSubagentIdleTimeoutSec,
   saveCompactionMaxOutputTokens,
   saveCompactionSafetyMargin,
@@ -27,7 +26,6 @@ import {
   saveMaxRetries,
   saveMaxSteps,
   savePluginRpcTimeoutSec,
-  savePluginUiTimeoutSec,
   saveSandboxMode,
   saveSubagentIdleTimeoutSec,
   saveToolCallConcurrency,
@@ -52,7 +50,6 @@ export function createSettingsActions(
   | "setCompactionMaxOutputTokens"
   | "setCompactionSafetyMargin"
   | "setSubagentIdleTimeoutSec"
-  | "setPluginUiTimeoutSec"
   | "setPluginRpcTimeoutSec"
 > {
   const { set, get, api, readSlice, resolveConvId } = ctx;
@@ -162,10 +159,6 @@ export function createSettingsActions(
     setSubagentIdleTimeoutSec: (value) => {
       saveSubagentIdleTimeoutSec(value);
       set({ subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec() });
-    },
-    setPluginUiTimeoutSec: (value) => {
-      savePluginUiTimeoutSec(value);
-      set({ pluginUiTimeoutSec: loadPluginUiTimeoutSec() });
     },
     setPluginRpcTimeoutSec: (value) => {
       savePluginRpcTimeoutSec(value);

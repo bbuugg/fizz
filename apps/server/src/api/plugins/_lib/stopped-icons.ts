@@ -8,7 +8,7 @@
  * inspect」就必然导致停用后图标消失 —— 用户看到的是「禁用它，图标就换成了统一占位图」，
  * 像是停用把插件弄坏了。
  *
- * 于是列表装配会**额外 inspect 一遍停用插件**，但只取图标：设置项 / 面板 / 界面面
+ * 于是列表装配会**额外 inspect 一遍停用插件**，但只取图标：设置项
  * 都是「这个插件给了我什么能力」，停用就不该成立。**别为了方便把 settings 一起带出来** —— 那会让
  * 「停用」在界面上半真半假。它的加载报错同样丢弃：用户已经把它停了，再飘一条
  * 「某某插件没通过校验」只会让人以为是自己刚才那一下弄坏的。
@@ -24,7 +24,7 @@ export function iconOnlyUi(
   for (const [pluginId, decl] of Object.entries(ui)) {
     // 没声明图标的插件整条略过：留一条空声明只会让前端多一个「它有 ui」的假信号
     if (!decl.icon) continue
-    out[pluginId] = { settings: [], panels: [], surfaces: [], icon: decl.icon }
+    out[pluginId] = { settings: [], icon: decl.icon }
   }
   return out
 }

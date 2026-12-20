@@ -188,7 +188,7 @@ function SlidingHighlight({
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['data-selected', 'aria-selected', 'hidden'],
+      attributeFilter: ['data-selected', 'aria-selected', 'aria-current', 'hidden'],
     })
     const resize = new ResizeObserver(schedule)
     resize.observe(host)

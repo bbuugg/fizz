@@ -209,7 +209,7 @@ export function MobileSettingsPanel({
       >
         {/* 分组列表自己滚。菜单底边不再放版本号 / 仓库那一行（手机上一屏本来就紧，
             版本号在「通用」里能看到，也不必在这里抢一行高度） */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto no-scrollbar">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-[var(--settings-scroll-bottom,0px)] no-scrollbar">
           <SettingsNavList groups={groups} value={tab} drillDown onSelect={pick} />
         </div>
       </nav>
@@ -255,7 +255,7 @@ export function MobileSettingsPanel({
           距离标题栏 16px，而一级菜单的 `nav` 只有 `py-2`（8px）—— 两级页切换时内容
           会往下跳一格。上下留白统一由内容页的 `p-2` 出。
         */}
-        <div key={tab} className="min-h-0 flex-1 overflow-auto no-scrollbar">
+        <div key={tab} className="min-h-0 flex-1 overflow-auto pb-[var(--settings-scroll-bottom,0px)] no-scrollbar">
           <SettingsContent tab={tab} extraGroups={extraGroups} {...common} />
         </div>
       </div>

@@ -33,3 +33,33 @@ describe('文件面板在终端中打开', () => {
     }
   })
 })
+
+/**
+ * 防回归：文件面板的文件 / diff 标签条要和主区域标签条是同一套控件 ——
+ * 主题化悬停 / 选中视觉、行尾刷新与关闭图标 + 渐变遮罩、溢出时的左右滚动箭头。
+ * 两边各写一份迟早会漂，溢出检测与滚动统一走 `use-tab-scroll`。
+ */
+describe('文件标签条与主区域标签条对齐', () => {
+  const panel = source('./FilesPanel.tsx')
+  const header = source('../../shell/layout/panel-view/PanelGroupHeader.tsx')
+  const tab = source('../../shared/components/PanelTab.tsx')
+
+  it('文件标签沿用主区域的 workspace-tab 视觉与选中标记', () => {
+    expect(panel).toContain('variant="tab"')
+    expect(panel).toContain('workspace-tab app-no-drag')
+    expect(panel).toContain('data-active={')
+    expect(panel).toContain('data-focused={visible || undefined}')
+    expect(tab).toContain("freeze && (showActions ? 'pe-14' : 'pe-7')")
+    expect(tab).toContain('measureTrailingRoom')
+    expect(tab).toContain('setFrozenWidth')
+    expect(tab).toContain('var(--tab-bg')
+  })
+
+  it('溢出检测与左右滚动箭头和主区域共用同一份 hook', () => {
+    expect(panel).toContain("from '@fizz/agent-kit/shared/hooks/use-tab-scroll'")
+    expect(panel).toContain('useTabScroll(activeStripKey)')
+    expect(panel).toContain('data-tab-scroll={direction}')
+    expect(panel).toContain('data-tab-key={')
+    expect(header).toContain("from '@fizz/agent-kit/shared/hooks/use-tab-scroll'")
+  })
+})

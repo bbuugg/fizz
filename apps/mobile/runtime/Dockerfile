@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1
 # 构建机使用 Docker；手机只运行产物，不需要 Docker / Termux / root。
-FROM node:24-bookworm AS engine-build
+# version:set Node.js 24.24.0
+FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS engine-build
 WORKDIR /src
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm_config_audit=false npm_config_fund=false
 COPY . .
 RUN npm ci && npm run build:server && npm prune --omit=dev
+RUN node -p 'process.version' > /src/engine-node-version
 
-FROM node:24-bookworm-slim AS system
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS system
 RUN apt-get update && apt-get install -y --no-install-recommends \
       bash ca-certificates curl git openssh-client python3 python3-pip \
       ripgrep procps less lrzsz bubblewrap \
@@ -23,23 +25,35 @@ RUN mkdir /out && tar --format=gnu --hard-dereference -czf /out/system.tgz \
       -C / .
 
 # PRoot 是 Android/Bionic 程序，不能用上面 Debian 的 Linux proot 替代。
-FROM --platform=$BUILDPLATFORM node:24-bookworm AS launcher
+FROM --platform=$BUILDPLATFORM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS launcher
 ARG TARGETARCH
 WORKDIR /build
 COPY apps/mobile/runtime/prepare-launcher.mjs ./
+COPY apps/mobile/runtime/launcher-validation.mjs ./
 RUN node prepare-launcher.mjs "$TARGETARCH"
 
-FROM engine-build AS engine-archive
-RUN mkdir -p /engine/apps/server /out \
-    && cp -a node_modules package.json /engine/ \
-    && cp -a apps/server/dist /engine/apps/server/ \
-    && cp -a plugins skills /engine/
+# 在目标架构的实际 rootfs 中加载生产依赖，避免在完整构建镜像里误用系统库。
+FROM system AS engine-archive
+WORKDIR /engine
+COPY --from=engine-build /src/node_modules ./node_modules
+COPY --from=engine-build /src/package.json /src/engine-node-version ./
+RUN test "$(node -p 'process.version')" = "$(cat engine-node-version)" \
+    && node -e "for (const name of ['node-pty', 'ssh2', 'koffi']) require(name)" \
+    && rm engine-node-version
+COPY --from=engine-build /src/apps/server/dist ./apps/server/dist
+COPY --from=engine-build /src/plugins ./plugins
+COPY --from=engine-build /src/skills ./skills
 COPY apps/mobile/runtime/entry.mjs /engine/mobile-entry.mjs
 COPY apps/mobile/runtime/mobile-dns.mjs /engine/mobile-dns.mjs
-RUN tar --format=gnu --hard-dereference -czf /out/engine.tgz -C /engine .
+RUN mkdir /out && tar --format=gnu --hard-dereference -czf /out/engine.tgz -C /engine .
 
 FROM scratch AS bundle
 COPY --from=system-archive /out/system.tgz /assets/fizz-runtime/system.tgz
 COPY --from=engine-archive /out/engine.tgz /assets/fizz-runtime/engine.tgz
+COPY --from=launcher /build/jniLibs/ /jniLibs/
+COPY --from=launcher /build/notices/ /assets/fizz-runtime/notices/
+
+# 只构建 APK 时不生成 Linux / Node / Fizz 大包；这里只导出必要的 Android 启动器。
+FROM scratch AS launcher-bundle
 COPY --from=launcher /build/jniLibs/ /jniLibs/
 COPY --from=launcher /build/notices/ /assets/fizz-runtime/notices/

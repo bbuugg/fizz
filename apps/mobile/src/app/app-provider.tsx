@@ -29,6 +29,7 @@ import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/t
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
 import { setMobileSidebarOpen, useMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
+import { setMobileScreen } from '@/app/mobile-screen'
 import {
   activeTabKey,
   useActiveTabKey,
@@ -138,6 +139,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       void app.openConversation(conversationId)
       openConversationTab(conversationId)
+      // 手机版首页是会话列表：任何入口「打开具体会话」都把主区域切到会话内容屏。
+      setMobileScreen('content')
     },
     [app]
   )
