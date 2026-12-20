@@ -1495,7 +1495,6 @@ export function TerminalPanel({
       processRef,
       zmodemRef,
       fontSizeRef,
-      inputBufRef,
       applyFontSize,
       resetFontSize: () => applyFontSize(scalePx(DEFAULT_FONT_SIZE)),
       clearInputTracking

@@ -353,16 +353,6 @@ function openTerminalWs(wsUrl: string): TerminalProcess {
         // 已经关了
       }
     },
-    /**
-     * 「停止」：发 `{type:'stop'}`，让**服务端**按进程组杀前台那条命令的整棵树。
-     *
-     * 客户端自己做不到：浏览器看不见 PTY 里的进程树，只能往流里写 `\x03`（那是请求，
-     * 程序可以不理会）。服务端收到 stop 帧才真正 SIGTERM → SIGKILL。
-     * 只对本机 PTY 有效；SSH 通道的服务端会忽略它（远端进程组不在宿主视野里）。
-     */
-    stop: () => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop' }))
-    },
     onData: (cb) => {
       dataSubs.add(cb)
       return () => dataSubs.delete(cb)

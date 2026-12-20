@@ -6,16 +6,14 @@
  * 这里把三件容易写歪的事收在一处：
  *
  * 1. **消息分发**：二进制帧 = 原始输入字节（ZMODEM 的 rz/sz 协议帧、文件块），直通会话；
- *    文本帧才是控制协议（input / resize / ping / stop）。
+ *    文本帧才是控制协议（input / resize / ping）。
  * 2. **心跳保活 + 僵死回收**：30s 协议层 ping（撑过 nginx 的 `proxy_read_timeout`），
  *    连两轮没有 pong 才 terminate（丢一个 pong 太常见，误杀活着的会话代价太大）。
  * 3. **断开清场**：会话终端只解绑客户端，临时终端随连接结束。
  *
  * ⚠️ 这两条通道以前是**两份复制代码**，`terminal/ws.ts` 的注释里自己写着「与 ssh/ws.ts 的
- * 同名分支逐字同款」。代价很快显现：`stop` 只在本机通道实现、SSH 通道收到后静默丢弃；
- * `progress` 只有 SSH 会发 —— 每加一条协议都得记得改两处，靠注释提醒而不是靠类型。
- * 合并之后**协议只有这一份实现**，新增帧只改这里；通道差异全部落在 `stopForeground`
- * 这个可选方法上（不实现 = 这条通道没有「强停」能力，由类型保证）。
+ * 同名分支逐字同款」。代价很快显现：`progress` 只有 SSH 会发 —— 每加一条协议都得记得改
+ * 两处，靠注释提醒而不是靠类型。合并之后**协议只有这一份实现**，新增帧只改这里。
  */
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
@@ -31,19 +29,11 @@ import { verifyWsToken } from '../auth'
 import { domain } from '../state'
 import { terminalSessions, type Attachment } from './persistent'
 
-/**
- * 通道所需的会话能力：本机 PTY 与 SSH 会话都满足。
- *
- * `stopForeground` 刻意是可选的 —— 它是「必须停」那道闸，只有宿主能看见前台进程组时才可能
- * 实现（本机 POSIX PTY）。SSH 远端进程组不在视野里，能做的只有「再发一次 `\x03`」，而那等于
- * 替用户又按一次 Ctrl+C（命令已退出时那记迟到的中断会在提示符上再回显一个 `^C`），
- * 所以那条通道**不实现**，`stop` 帧自然被忽略。
- */
+/** 通道所需的会话能力：本机 PTY 与 SSH 会话都满足。 */
 export interface TerminalChannelSession {
   write(data: string | Uint8Array): void
   resize(cols: number, rows: number): void
   kill(): void
-  stopForeground?(): void | Promise<void>
 }
 
 /** 交给会话构造函数的回调：输出 / 退出 / 建连进度怎么发到 WS 上，这里已经接好 */
@@ -188,9 +178,6 @@ function attach(ws: WebSocket, options: TerminalChannelOptions): void {
     else if (message.type === 'bind' && belongs(message.conversationId)) attachment?.bind(message.conversationId)
     else if (message.type === 'input' && typeof message.data === 'string') session.write(message.data)
     else if (message.type === 'resize') session.resize(message.cols, message.rows)
-    // 「停止」与 `input` 里的 `\x03` 是两道闸：那道是「请求中断」（程序可以不理会），
-    // 这道是「必须停」。没有实现 `stopForeground` 的通道（SSH）直接忽略。
-    else if (message.type === 'stop') void session.stopForeground?.()
     // 应用层心跳：客户端每 10s 发 `ping`，这里回 `pong` 撑过代理的空闲超时
     else if (message.type === 'ping') sendJson(ws, { type: 'pong' })
   })

@@ -45,7 +45,6 @@ describe('会话终端重连', () => {
     t.frame({ type: 'snapshot', screen: '', cols: 80, rows: 24 })
     t.frame({ type: 'control', writable: false, clients: 2 })
     t.process.write('a')
-    t.process.stop?.()
     t.process.terminate?.()
     t.process.resize(90, 30)
     t.process.takeover?.()

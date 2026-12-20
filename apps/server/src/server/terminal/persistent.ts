@@ -182,7 +182,6 @@ class Session {
         this.screen.term.resize(cols, rows)
         this.proc.resize(cols, rows)
       },
-      stopForeground: () => { if (peer === this.owner) return this.proc.stopForeground?.() },
       kill: () => { if (peer === this.owner) this.kill() },
       bind: id => {
         if (peer !== this.owner || this.indexed) return
