@@ -52,6 +52,7 @@ import {
 } from '@fizz/ui/alert-dialog'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 
 /** 轮询间隔：下载是分钟级的，1.5s 足够跟手，又不至于把接口刷成流水 */
 const POLL_MS = 1500
@@ -205,6 +206,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('运行时')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Globe className="size-3.5" />
@@ -297,6 +299,9 @@ export function BrowserTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('数据与替代方案')}>
       {/*
         * 网站数据：一个会话一份 profile，所以「清缓存 / 清 Cookie」在这里只能是整份地删。
         * 日常入口在右侧「浏览器」面板（会话级），这里是**兜底**：删过会话的历史残留、
@@ -358,6 +363,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
           )}
         </p>
       </section>
+      </SettingsSectionGroup>
 
       <AlertDialog open={confirmUninstall} onOpenChange={(open) => !open && setConfirmUninstall(false)}>
         <AlertDialogContent>

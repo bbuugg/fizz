@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   Dialog,
   DialogContent,
@@ -107,7 +108,8 @@ export function ShortcutsTab({
   const conflictList = shortcutActions.filter((a) => conflicts.has(a.action))
 
   return (
-    <div className="space-y-4">
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('快捷键')}>
       <p className="text-xs leading-4 text-muted-foreground">
         {tr('仅应用在前台时生效，')}<span className="font-medium">{tr('不占用系统级热键')}</span>{tr('。')}
         <code className="mx-1 rounded bg-secondary px-1">CommandOrControl</code>
@@ -189,6 +191,7 @@ export function ShortcutsTab({
           {tr('恢复默认')}
         </Button>
       </div>
+      </SettingsSectionGroup>
 
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
         <DialogContent>
@@ -224,6 +227,6 @@ export function ShortcutsTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </SettingsPage>
   )
 }

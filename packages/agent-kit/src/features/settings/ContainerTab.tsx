@@ -59,6 +59,7 @@ import {
 } from '@fizz/contracts'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   CONTAINER_ENV_IMAGES,
   type ContainerEnvId,
@@ -945,17 +946,20 @@ export function ContainerTab({ app }: { app: AgentApp }) {
   }
 
   return (
-    <div className="space-y-5">
-      <PublicAccessSection app={app} />
+    <div className="space-y-6">
+      <SettingsSectionGroup title={tr('访问入口')}>
+        <PublicAccessSection app={app} />
+      </SettingsSectionGroup>
 
-      <div className="h-px bg-border/60" />
+      <SettingsSectionGroup title={tr('Docker 连接')}>
+        <DockerConnectionSection app={app} onSaved={() => void refresh()} />
+      </SettingsSectionGroup>
 
-      <DockerConnectionSection app={app} onSaved={() => void refresh()} />
+      <SettingsSectionGroup title={tr('运行配置')}>
+        <ContainerRuntimeSection app={app} onSaved={() => void refresh()} />
+      </SettingsSectionGroup>
 
-      <div className="h-px bg-border/60" />
-
-      <ContainerRuntimeSection app={app} onSaved={() => void refresh()} />
-
+      <SettingsSectionGroup title={tr('镜像管理')}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-1.5 text-sm font-medium">
@@ -1030,6 +1034,7 @@ export function ContainerTab({ app }: { app: AgentApp }) {
           ))}
         </div>
       )}
+      </SettingsSectionGroup>
     </div>
   )
 }

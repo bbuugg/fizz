@@ -40,6 +40,7 @@ import {
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Textarea } from '@fizz/ui/textarea'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import { toast } from 'sonner'
 import {
   Select,
@@ -409,7 +410,8 @@ export function AcpTab({ app }: { app: AgentApp }) {
   }
 
   return (
-    <div className="space-y-3">
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('已配置 Agents')}>
       <p className="text-xs leading-4 text-muted-foreground">
         {tr('命令在服务端执行')}
       </p>
@@ -546,10 +548,13 @@ export function AcpTab({ app }: { app: AgentApp }) {
         </Button>
       </div>
 
+      </SettingsSectionGroup>
+
       {/*
         预设清单：常见外部 agent 都带一份默认命令 / 参数，点一下只是**填进新增表单**，
         保存前可以改。已添加过的按命令置灰 —— 再点一次只会造出一条重复配置。
       */}
+      <SettingsSectionGroup title={tr('快速添加')}>
       <div className="space-y-1.5">
         <div className="text-xs text-muted-foreground">
           {tr('预设 agent（点击填入默认命令与参数，保存前可以修改）')}
@@ -582,7 +587,10 @@ export function AcpTab({ app }: { app: AgentApp }) {
         </div>
       </div>
 
+      </SettingsSectionGroup>
+
       {/* 常驻进程诊断：只在展开时拉取，5 秒轮询一次；空闲回收由 @fizz/acp 自己负责 */}
+      <SettingsSectionGroup title={tr('运行诊断')}>
       <div className="rounded-md border border-border/60">
         <button
           type="button"
@@ -677,6 +685,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
           </div>
         )}
       </div>
+      </SettingsSectionGroup>
 
       {/*
         新增与编辑共用这一个弹窗（`editingId` 为空 = 新增）。
@@ -981,6 +990,6 @@ export function AcpTab({ app }: { app: AgentApp }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </SettingsPage>
   )
 }

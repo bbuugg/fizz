@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Gauge, Loader2, MessageSquare, RefreshCw } from 'lucide-react'
 import type { UsageSummary } from '@fizz/contracts/agent-api'
 import { Button } from '@fizz/ui/button'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -99,7 +100,8 @@ useEffect(() => {
   const peak = useMemo(() => Math.max(...bars.map((b) => b.totalTokens), 0), [bars])
 
   return (
-    <div className="space-y-4">
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('统计范围')}>
       <div className="flex items-start justify-between gap-3">
         <p className="text-xs leading-4 text-muted-foreground">
           {tr('数据来自每轮结束时落盘的 usage')}
@@ -146,7 +148,9 @@ onClick={() => {
         ))}
         {loading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
       </div>
+      </SettingsSectionGroup>
 
+      <SettingsSectionGroup title={tr('用量统计')}>
       {error ? (
         <p className="rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
           {tr('统计失败：{error}', { error })}
@@ -251,6 +255,7 @@ onClick={() => {
           )}
         </>
       )}
-    </div>
+      </SettingsSectionGroup>
+    </SettingsPage>
   )
 }

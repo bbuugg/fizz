@@ -1,5 +1,5 @@
 /** 设置导航原语：系统与项目共用分组行、选中态和返回标题；不读取任何业务状态。 */
-import type { ComponentType, Ref } from 'react'
+import type { ComponentType, ReactNode, Ref } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from 'cn'
 
@@ -60,6 +60,38 @@ export function SettingsNavList({
         </div>
       ))}
     </div>
+  )
+}
+
+/** 设置页统一根容器：所有表单页共用同一组间距。 */
+export function SettingsPage({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div data-slot="settings-page" className={cn('space-y-6', className)}>
+      {children}
+    </div>
+  )
+}
+
+/** 设置页内的功能分组：小标题 + 卡片容器，把同一类设置收在一起。 */
+export function SettingsSectionGroup({
+  title,
+  description,
+  children,
+  className
+}: {
+  title: string
+  description?: string
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section data-slot="settings-section-group" className={cn('space-y-2.5', className)}>
+      <div className="space-y-0.5">
+        <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+        {description && <p className="text-xs leading-4 text-muted-foreground">{description}</p>}
+      </div>
+      <div className="space-y-4 rounded-lg border border-border/60 p-4">{children}</div>
+    </section>
   )
 }
 

@@ -22,6 +22,7 @@ import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Textarea } from '@fizz/ui/textarea'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   Dialog,
   DialogContent,
@@ -379,8 +380,12 @@ export function McpTab({ app }: { app: AgentApp }) {
       : null
 
   return (
-    <div className="space-y-3">
-      <HistoryMcp api={app.api} />
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('历史回溯')}>
+        <HistoryMcp api={app.api} />
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('外部 MCP Server')}>
       <p className="text-xs leading-4 text-muted-foreground">
         {tr('在输入框上方工具条里按会话启用')}
       </p>
@@ -463,6 +468,7 @@ export function McpTab({ app }: { app: AgentApp }) {
       <Button size="sm" variant="outline" className="w-full" onClick={() => openMcpForm()}>
         <Plus className="size-3.5" /> {tr('添加 MCP server')}
       </Button>
+      </SettingsSectionGroup>
 
       {/* 关掉只收起、不清空：误点遮罩 / Esc 不该把刚填的一串参数弄丢（只有保存成功才清） */}
       <Dialog
@@ -718,6 +724,6 @@ export function McpTab({ app }: { app: AgentApp }) {
           if (target) void app.deleteMcpServer(target.id)
         }}
       />
-    </div>
+    </SettingsPage>
   )
 }

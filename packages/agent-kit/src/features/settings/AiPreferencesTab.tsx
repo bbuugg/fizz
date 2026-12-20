@@ -54,6 +54,7 @@ import {
   MIN_MAX_STEPS
 } from '@fizz/contracts'
 import { Segmented, type SegmentedOption } from '@fizz/agent-kit/shared/components/Segmented'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   saveMessageDisplayPrefs,
@@ -136,6 +137,7 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('执行与工具')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Box className="size-3.5" />
@@ -208,6 +210,9 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('上下文与显示')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Shrink className="size-3.5" />
@@ -358,6 +363,9 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('超时与重试')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Timer className="size-3.5" />
@@ -434,6 +442,7 @@ export function AiPreferencesTab({ app }: { app: AgentApp }) {
           </span>
         </div>
       </section>
+      </SettingsSectionGroup>
     </div>
   )
 }

@@ -8,8 +8,8 @@
  * 内容本体是与项目设置共用的 `shared/components/PluginsPanel`（同一份列表 / 启停逻辑），
  * 这里只把作用域定死成 `global`，并在下方放全局的插件超时设置（界面渲染 / RPC）。
  */
-import { Timer } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
+import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 import {
   DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
   DEFAULT_PLUGIN_UI_TIMEOUT_SEC,
@@ -23,14 +23,12 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 export function PluginsTab({ app }: { app: AgentApp }) {
   const tr = useT()
   return (
-    <div className="space-y-6">
-      <PluginsPanel app={app} scope="global" />
+    <SettingsPage>
+      <SettingsSectionGroup title={tr('已安装插件')}>
+        <PluginsPanel app={app} scope="global" />
+      </SettingsSectionGroup>
 
-      <section className="space-y-3">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Timer className="size-3.5" />
-          {tr('插件超时')}
-        </div>
+      <SettingsSectionGroup title={tr('插件超时')}>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <p className="text-xs leading-4 text-muted-foreground">
@@ -83,7 +81,7 @@ export function PluginsTab({ app }: { app: AgentApp }) {
             </div>
           </div>
         </div>
-      </section>
-    </div>
+      </SettingsSectionGroup>
+    </SettingsPage>
   )
 }

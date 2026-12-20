@@ -29,6 +29,7 @@ import { setTerminalShell, useTerminalShell } from '@fizz/agent-kit/shared/lib/t
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 
 /** 「跟随系统默认」在 ToggleGroup 里的取值（ToggleGroup 只收字符串，null 用哨兵代替） */
 const PLATFORM_DEFAULT = '__platform-default__'
@@ -66,6 +67,7 @@ export function TerminalTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('交互')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Copy className="size-3.5" />
@@ -130,6 +132,9 @@ export function TerminalTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('历史与显示')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <History className="size-3.5" />
@@ -170,6 +175,9 @@ export function TerminalTab({ app }: { app: AgentApp }) {
         />
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('终端选择')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <SquareTerminal className="size-3.5" />
@@ -203,6 +211,7 @@ export function TerminalTab({ app }: { app: AgentApp }) {
           <p className="text-xs text-muted-foreground">{tr('宿主没提供可选的终端，只能用平台默认。')}</p>
         )}
       </section>
+      </SettingsSectionGroup>
     </div>
   )
 }

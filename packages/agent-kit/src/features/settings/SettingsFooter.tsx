@@ -82,7 +82,7 @@ export function SettingsFooter({
   return (
     <div
       className={cn(
-        'mt-3 flex shrink-0 items-center justify-between gap-2 px-1 pt-2.5',
+        'flex shrink-0 items-center justify-between gap-2 px-1 pt-2',
         className
       )}
     >

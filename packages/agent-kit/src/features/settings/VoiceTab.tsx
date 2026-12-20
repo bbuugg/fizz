@@ -34,6 +34,7 @@ import { voiceHostCapabilities } from '@fizz/agent-kit/shared/hooks/useVoiceCapt
 import { requestMicrophoneAccess, useMicrophones, type MicrophoneDevice } from '@fizz/agent-kit/shared/lib/mic-devices'
 import { setPreferredMicrophone, usePreferredMicrophone } from '@fizz/agent-kit/shared/lib/mic-prefs'
 import { startPcmCapture, type PcmCapture } from '@fizz/agent-kit/shared/lib/pcm-capture'
+import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
 
 /** 下载期间的轮询间隔：700MB 是按分钟计的，1.5s 足够跟手 */
 const POLL_MS = 1500
@@ -233,6 +234,7 @@ export function VoiceTab({ app }: { app: AgentApp }) {
 
   return (
     <div className="space-y-6">
+      <SettingsSectionGroup title={tr('输入设备与状态')}>
       {/* ---- 麦克风 ---- */}
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -333,6 +335,9 @@ export function VoiceTab({ app }: { app: AgentApp }) {
         )}
       </section>
 
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup title={tr('模型与识别')}>
       {/* ---- 模型 ---- */}
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -481,7 +486,10 @@ export function VoiceTab({ app }: { app: AgentApp }) {
         />
       </section>
 
+      </SettingsSectionGroup>
+
       {/* ---- 推理与内存 ---- */}
+      <SettingsSectionGroup title={tr('推理与内存')}>
       <section className="space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Cpu className="size-3.5" />
@@ -539,6 +547,7 @@ export function VoiceTab({ app }: { app: AgentApp }) {
           </div>
         </div>
       </section>
+      </SettingsSectionGroup>
     </div>
   )
 }
