@@ -175,6 +175,7 @@ final class RuntimeEngine {
             "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "TERM=xterm-256color", "TMPDIR=/tmp",
             "NODE_ENV=production", "NODE_OPTIONS=--dns-result-order=ipv4first", "UV_USE_IO_URING=0",
             "FIZZ_HOST=127.0.0.1", "FIZZ_PORT=" + port, "FIZZ_JWT_SECRET=" + secret,
+            "FIZZ_LOCAL_RUNTIME_TOKEN=" + token,
             "/bin/sh", "-c", "echo $$ > /run/fizz-server.pid; exec /usr/local/bin/node /opt/fizz/mobile-entry.mjs"));
         ProcessBuilder builder = new ProcessBuilder(argv).directory(base).redirectErrorStream(true);
         Map<String, String> env = builder.environment();

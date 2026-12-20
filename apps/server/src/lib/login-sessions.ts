@@ -1,8 +1,19 @@
-import { createHmac } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { LoginSession, LoginSessionsResult, RevokeLoginInput } from '@fizz/contracts/agent-api'
 import type { LoginSessionStore } from '@fizz/workspace'
 import { signJwt, tokenTtlSec, verifyJwt } from './auth-jwt'
 import { clientIpOf } from './rate-limit'
+
+/** 手机本机引擎由原生宿主用一次性随机 token 自动连接，不经过密码 / TOTP / 会话过期。 */
+const LOCAL_RUNTIME_SESSION = 'local-runtime'
+function localRuntimeToken(): string {
+  return process.env.FIZZ_LOCAL_RUNTIME_TOKEN ?? ''
+}
+function sameToken(a: string, b: string): boolean {
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
 
 function clientName(ua: string) {
   const platform = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' :
@@ -36,7 +47,7 @@ export class LoginSessions {
   private replace(rows: LoginSession[]) {
     this.rows = new Map(rows.map(row => [row.id, row]))
     for (const [id, callbacks] of this.connections) {
-      if (this.rows.has(id)) continue
+      if (this.rows.has(id) || id === LOCAL_RUNTIME_SESSION) continue
       this.connections.delete(id)
       for (const close of callbacks) close()
     }
@@ -74,6 +85,8 @@ export class LoginSessions {
   }
 
   async verify(token: string) {
+    const local = localRuntimeToken()
+    if (local && sameToken(token, local)) return LOCAL_RUNTIME_SESSION
     const claims = await verifyJwt(token, this.factor)
     if (!claims?.jti) return null
     this.sync()
@@ -91,6 +104,7 @@ export class LoginSessions {
   }
 
   active(id: string) {
+    if (id === LOCAL_RUNTIME_SESSION) return !!localRuntimeToken()
     this.sync()
     return (this.rows.get(id)?.expiresAt ?? 0) > Date.now()
   }
