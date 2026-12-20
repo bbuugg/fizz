@@ -33,7 +33,7 @@ FROM engine-build AS engine-archive
 RUN mkdir -p /engine/apps/server /out \
     && cp -a node_modules package.json /engine/ \
     && cp -a apps/server/dist /engine/apps/server/ \
-    && cp -a acp plugins skills /engine/
+    && cp -a plugins skills /engine/
 COPY apps/mobile/runtime/entry.mjs /engine/mobile-entry.mjs
 COPY apps/mobile/runtime/mobile-dns.mjs /engine/mobile-dns.mjs
 RUN tar --format=gnu --hard-dereference -czf /out/engine.tgz -C /engine .
