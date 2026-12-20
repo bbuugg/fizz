@@ -258,8 +258,8 @@ export function FilesPanel({
   reloadNonce?: number
   /** 窄容器里点开文件后通知宿主收起侧栏（手机端用） */
   onOpenFile?: () => void
-  /** 将工作区相对路径作为文件点名插入本面板所属标签的输入框。 */
-  onInsertFile?: (path: string) => void
+  /** 将工作区相对路径作为文件 / 文件夹点名插入本面板所属标签的输入框。 */
+  onInsertFile?: (path: string, kind: 'file' | 'dir') => void
   /** 把编辑器 / diff 选区作为代码片段插入会话输入框。 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
   /**
@@ -269,13 +269,13 @@ export function FilesPanel({
   onOpenInTerminal?: (absoluteDir: string) => void
 }) {
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
-  const pendingMentionRef = useRef<string | null>(null)
+  const pendingMentionRef = useRef<{ path: string; kind: 'file' | 'dir' } | null>(null)
   // 等菜单释放焦点后再移交给输入框，键盘选菜单也不能被默认回焦抢回文件树。
   const finishMenuFocus = (restore: boolean): boolean => {
-    const path = pendingMentionRef.current
-    if (path === null) return restore
+    const mention = pendingMentionRef.current
+    if (mention === null) return restore
     pendingMentionRef.current = null
-    onInsertFile?.(path)
+    onInsertFile?.(mention.path, mention.kind)
     return false
   }
 
@@ -1963,13 +1963,13 @@ export function FilesPanel({
     /** 「复制绝对路径」的拼接方（来源没提供 = 这个入口不渲染，见 `FilesSource.absolutePath`） */
     const absolutePathOf = fsSource?.absolutePath
     return [
-      ...(!bulk && entry.type === 'file' && onInsertFile
+      ...(!bulk && onInsertFile
         ? [
             {
               label: t('插入到输入框'),
               icon: <AtSign className="size-4" />,
               run: () => {
-                pendingMentionRef.current = entry.path
+                pendingMentionRef.current = { path: entry.path, kind: entry.type }
                 setMobileMenuEntry(null)
               }
             }

@@ -618,9 +618,9 @@ export function Composer({
         const instance = editorApiRef.current
         if (instance) insertPlainTextAt(instance, text)
       },
-      insertMention: (path) => {
+      insertMention: (path, kind) => {
         const instance = editorApiRef.current
-        if (instance) insertFileMention(instance, path)
+        if (instance) insertFileMention(instance, path, kind)
       },
       insertSnippet: (snippet) => {
         const instance = editorApiRef.current
