@@ -34,16 +34,12 @@
  * 原文因此跟着链接的 label 走，出处与批注放在地址的参数里 —— 发出去的文本、模型看到的
  * 文本、用户划选什么就引用什么，三者不变（模型那一份由 `quotesToPlainText` 还原成
  * `> 原文` + `批注：…`）。
- *
- * 旧草稿 / 已发送的历史消息里还有块级形态（`> 原文` + 末行指针），`parseComposerDoc`
- * 照旧认：解析成一枚「只有原文、没有出处」的引用 chip，内容不丢。
  */
 import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { PASTE_BLOCK_INFO, pasteFenceText, readPasteBlock, splitPasteBlocks } from '@fizz/contracts'
 import {
   quoteLinkOf,
   quoteMarkOfLink,
-  quoteMarkOfText,
   type QuoteMark
 } from '@fizz/contracts/quote-pointer'
 
@@ -158,7 +154,6 @@ function normalizePath(path: string): string {
 export { PASTE_BLOCK_INFO, codeFenceOf } from '@fizz/contracts'
 
 /** 一行引用：`>` 或 `> 内容`（`>x` 不算 —— 那是用户手打的正文，不能悄悄变成引用块） */
-const QUOTE_LINE = /^>(?: (.*))?$/
 /**
  * `[label](url)`；url 允许 `<...>` 包裹（路径里有空格 / 括号时我们就是这么写的）。
  *
@@ -280,9 +275,6 @@ function paragraphOf(content: ComposerInlineNode[]): ComposerParagraphNode {
  * 空文本也返回一个空段落（Tiptap 的 `doc` 至少要有一块）。
  * 结尾的换行会落成末尾的空段落，所以「用户刚按了回车」这一状态往返不丢。
  *
- * `> 原文` 这种**老引用块**（引用还是块级节点那版存下的草稿 / 编辑重发的旧消息）仍然认：
- * 解析成一段「只有一个引用 chip」的段落；末行若带指针就把出处一并还原（没有就点不动，
- * 但内容不丢）。
  */
 export function parseComposerDoc(text: string): ComposerDoc {
   const blocks: ComposerBlockNode[] = []
@@ -316,34 +308,6 @@ export function parseComposerDoc(text: string): ComposerDoc {
     if (open && (open[1]![0] !== '`' || !open[2]!.includes('`'))) {
       fence = { char: open[1]![0]!, length: open[1]!.length }
       blocks.push(paragraphOf([{ type: 'text', text: line }]))
-      continue
-    }
-    if (QUOTE_LINE.test(lines[index] ?? '')) {
-      const quoted: string[] = []
-      /** 旧版块引用的出处写在末行指针里；有就还原成可跳转的引用 */
-      let mark: QuoteMark | null = null
-      while (index < lines.length) {
-        const match = QUOTE_LINE.exec(lines[index] ?? '')
-        if (!match) break
-        const line = match[1] ?? ''
-        const pointer = quoteMarkOfText(line)
-        if (pointer) mark = pointer
-        else quoted.push(line)
-        index += 1
-      }
-      // 内层循环停在第一行非引用上，外层还要从它继续
-      index -= 1
-      const text = quoted.join('\n').replace(/\n+$/, '')
-      blocks.push(
-        paragraphOf([
-          {
-            type: 'quote',
-            attrs: mark
-              ? { ...EMPTY_QUOTE_ATTRS, ...mark, text }
-              : { ...EMPTY_QUOTE_ATTRS, text }
-          }
-        ])
-      )
       continue
     }
     blocks.push(paragraphOf(parseInline(lines[index] ?? '')))
@@ -430,7 +394,7 @@ export function quoteBlockOf(text: string, mark: Omit<QuoteMark, 'text'> | null 
  *
  * 这些地方不渲染 markdown（也不需要 chip），直接把 `[Tag.php](./src/api/Tag.php)` 摆出来
  * 又长又吵；还原成 `@src/api/Tag.php` 与用户在输入框里看到的一致。
- * 引用链接还原成 `> 原文`、旧版指针行整行去掉 —— 人读的那一份里本来就该看出「这是引用」，
+ * 引用链接还原成 `> 原文` —— 人读的那一份里本来就该看出「这是引用」，
  * 而不是一串 percent-encoded 参数。
  *
  * 粘贴块的围栏**拆掉、只留原文**：给复制的是内容本身，围栏是机器边界（再发出去时
@@ -450,16 +414,8 @@ export function plainTextOfComposer(text: string): string {
 
 /** 只处理非粘贴块的正文；不能对原文片段调用。 */
 function plainTextOutsidePaste(text: string): string | null {
-  const lines = text
-    .split('\n')
-    .filter((line) => {
-      const quoted = QUOTE_LINE.exec(line)
-      return !(quoted && quoteMarkOfText(quoted[1] ?? ''))
-    })
-  // 只有指针的片段整行移除，不能变成一个额外空行；原本就为空的正文片段仍保留。
-  if (lines.length === 0) return null
-  const withoutPointers = lines.join('\n')
-  return withoutPointers.replace(LINK_RUN, (whole: string, label: string, url: string) => {
+  if (!text) return null
+  return text.replace(LINK_RUN, (whole: string, label: string, url: string) => {
     const path = mentionPathOfLink(label, url)
     if (path) return `@${path}`
     const quote = quoteMarkOfLink(label, url)

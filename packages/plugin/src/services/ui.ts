@@ -6,9 +6,8 @@
  * 2. **界面** —— 主视图区的一个**标签页**（`view()`）。内容由插件的 `render()` 在**服务端**
  *    算好，返回一串「块」（`UiBlock`），前端只负责把块画出来。
  *
- *    ⚠️ `activityBar()` / `sider()` 仍保留（老插件不会崩），但**界面上已经没有它们的位置**：
- *    图标栏只有一颗「插件」，点开是插件列表，点插件就在标签条里开它的 `view`。老插件的
- *    sider 面会作为标签页出现。新插件请只用 `view()`（或者直接写前端半，见 SKILL 3.7）。
+ *    图标栏只有一颗「插件」，点开是插件列表，点插件就在标签条里开它的 `view`。
+ *    插件请只用 `view()`（或者直接写前端半，见 SKILL 3.7）。
  *
  * 只做「声明」与「产出数据」，**不做渲染**：插件不 import 任何 React 代码，纯 Node 侧也能
  * 声明 UI —— 与 `@fizz/agent-kit`「Node-only 包只能 import type」的约束相容，也不会出现「插件往
@@ -208,16 +207,8 @@ export type UiBlock =
 
 // ---------- 三个 UI 注册面 ----------
 
-/**
- * 三个面：
- * - `activityBar`：左侧图标栏里的一颗（点它打开某个 sider 或 view）；
- * - `sider`：图标栏右边那一列的内容（侧栏）；
- * - `view`：主视图区里的一个**标签页**。
- *
- * 三者**互相独立**：插件可以只要其中一个（比如只在侧栏显示），也可以组合
- * （一颗图标 + 侧栏 + 一个标签页）。
- */
-export type UiSurfaceKind = 'activityBar' | 'sider' | 'view'
+/** 插件界面只有一种位置：主视图区里的**标签页**。 */
+export type UiSurfaceKind = 'view'
 
 /** `render` 拿到的东西（刻意很小：插件真正需要的上下文都在它自己的闭包里） */
 export interface UiRenderContext {
@@ -333,21 +324,6 @@ export interface UiSurfaceSpec {
     | Promise<UiBlock[] | UiActionOutcome | void>
 }
 
-/** 图标栏里那一颗的声明 */
-export interface UiActivityBarItem {
-  id: string
-  /** 悬浮提示 + 无障碍标签 */
-  title: string
-  icon?: string
-  /** 排序（小在前）；缺省 = 按声明顺序排在内置项之后 */
-  order?: number
-  /**
-   * 点它打开谁：`sider:<面id>` 或 `view:<面id>`。
-   * 缺省 = 打开同 id 的 sider（有就开，没有就什么都不做）。
-   */
-  opens?: string
-}
-
 /** 注册项是「带函数」的声明（只在服务端存在，绝不发往浏览器） */
 export interface UiSurfaceDeclaration {
   kind: UiSurfaceKind
@@ -355,7 +331,6 @@ export interface UiSurfaceDeclaration {
   title: string
   icon?: string
   order?: number
-  opens?: string
   /** 侧栏顶栏右侧那排图标按钮（刷新 / 新增…）；见 `UiSurfaceSpec.headerActions` */
   headerActions?: UiItemAction[]
   render?: UiSurfaceSpec['render']
@@ -539,7 +514,7 @@ export class UiService extends Service {
    * 注册一个「出内容的面」：`kind` 是 `sider`（侧栏）或 `view`（主视图区的一个标签页）。
    * 见下面 `sider` / `view` 两个薄封装。
    */
-  private surface(kind: 'sider' | 'view', spec: UiSurfaceSpec): Dispose {
+  private surface(kind: UiSurfaceKind, spec: UiSurfaceSpec): Dispose {
     const id = typeof spec?.id === 'string' ? spec.id.trim() : ''
     if (!id || /\s/.test(id)) {
       throw new Error(`ctx.ui.${kind} 需要一个非空、不含空白的 id`)
@@ -568,46 +543,6 @@ export class UiService extends Service {
       render: spec.render
     }
     return this.put(key, decl)
-  }
-
-  /**
-   * **已废弃**：以前在左侧图标栏里加一颗，现在图标栏只有统一的一颗「插件」。
-   *
-   * 声明仍然生效（`opens` 会被「插件」列表当作默认面参考），但**不会再出现在图标栏**。
-   * 新插件不要调用：插件图标写在 `plugin.json` 的 `icon`（或 `ctx.ui.icon()`）里，
-   * 内容面只声明 `view()`。
-   */
-  activityBar(item: UiActivityBarItem): Dispose {
-    const id = typeof item?.id === 'string' ? item.id.trim() : ''
-    if (!id || /\s/.test(id)) {
-      throw new Error('ctx.ui.activityBar 需要一个非空、不含空白的 id')
-    }
-    if (item.opens !== undefined && !/^(sider|view):\S+$/.test(item.opens)) {
-      throw new Error(
-        `图标栏项「${id}」的 opens 写法不对：${String(item.opens)} —— 要写成 'sider:<面id>' 或 'view:<面id>'`
-      )
-    }
-    this.checkIcon(item.icon, `图标栏项「${id}」`)
-
-    const decl: UiSurfaceDeclaration = {
-      kind: 'activityBar',
-      id,
-      title: String(item.title ?? id).trim() || id,
-      ...(item.icon ? { icon: item.icon } : {}),
-      ...(typeof item.order === 'number' && Number.isFinite(item.order) ? { order: item.order } : {}),
-      ...(item.opens ? { opens: item.opens } : {})
-    }
-    return this.put(`activityBar:${id}`, decl)
-  }
-
-  /**
-   * **已废弃**：以前是图标栏右边那一列的内容，现在没有插件自己的侧栏了。
-   *
-   * 老插件声明的 sider 面会作为**标签页**出现在「插件」列表里（点插件默认打开它），
-   * 所以不会点了没反应；新插件请用 `view()`。
-   */
-  sider(spec: UiSurfaceSpec): Dispose {
-    return this.surface('sider', spec)
   }
 
   /** 主视图区里的一个**标签页** */

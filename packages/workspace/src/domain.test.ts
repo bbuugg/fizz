@@ -10,12 +10,11 @@
  * 这里的用例钉住三件事：远端标记存活、`(hostId, path)` 去重、以及远端与
  * worktree / 容器的互斥。
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
-import { readConversationDir } from './conversation-store'
 import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
 
@@ -200,17 +199,6 @@ describe('会话用过的外部 Agent 记录', () => {
     const branch = reloaded.forkConversation(conversation.id)
     expect(branch.acpAgentsUsed).toEqual([a.id, b.id])
   })
-
-  it('老数据没有该字段时从续接点回推（不遍历消息），内置会话保持缺省', async () => {
-    const rootDir = join(dataDir, 'conversations', 'legacy')
-    await mkdir(rootDir, { recursive: true })
-    await writeFile(join(rootDir, 'config.json'), JSON.stringify({ version: 2, backend: 'acp', configId: 'cur' }))
-    await writeFile(join(rootDir, 'conversation.json'), JSON.stringify({
-      version: 2, id: 'legacy', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2, messageCount: 0,
-      acpBindings: [{ agentId: 'old-a', sessionId: 's1' }, { agentId: 'old-b' }]
-    }))
-    expect((await readConversationDir(rootDir))?.acpAgentsUsed).toEqual(['old-a', 'old-b', 'cur'])
-  })
 })
 
 /** 防回归：展示名必须经归一化和读写保留，但请求解析仍用 id；老条目可以没有 name。 */
@@ -268,12 +256,12 @@ describe('会话未查看标记', () => {
     const reopened = new AgentDomain(await JsonStore.open(dataDir))
     expect(reopened.getConversation(conversation.id)?.unseen).toBe(true)
 
-    const seen = domain.markConversationSeen(conversation.id)
+    const seen = domain.markConversationSeen(conversation.id, null)
     expect(seen.unseen).toBeUndefined()
     expect(seen.updatedAt).toBe(conversation.updatedAt)
-    expect(domain.markConversationSeen(conversation.id)).toBe(seen)
+    expect(domain.markConversationSeen(conversation.id, null)).toBe(seen)
     expect(domain.markConversationUnseen(conversation.id).unseen).toBe(true)
-    domain.markConversationSeen(conversation.id)
+    domain.markConversationSeen(conversation.id, null)
     await store.flush()
     const reread = new AgentDomain(await JsonStore.open(dataDir))
     expect(reread.getConversation(conversation.id)?.unseen).toBeUndefined()
@@ -328,10 +316,9 @@ describe('统一会话签出', () => {
     expect(reloaded.acpBindings).toBeUndefined()
   })
 
-  it('旧 ACP 时间线未迁入时拒绝签出；未知终点不能按位置猜测', async () => {
+  it('未知终点不能按位置猜测', async () => {
     const workspace = await domain.addWorkspace({ path: dataDir })
     const legacy = domain.saveConversation({ workspaceId: workspace.id, backend: 'acp', acpSessionId: 'legacy', configId: 'agent-a' })
-    expect(() => domain.forkConversation(legacy.id, 'missing')).toThrow('请先恢复会话历史再签出')
     domain.adoptAcpTimeline(legacy.id, [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: '旧历史' }], createdAt: 1 }])
     expect(() => domain.forkConversation(legacy.id, 'missing')).toThrow('消息不存在')
   })
@@ -374,8 +361,6 @@ describe('服务端待发送队列', () => {
     domain.markConversationQueueItemDispatched(conversation.id, 'q-second')
     // 迟到的 enqueue 操作也不能把服务端已启动的消息重新塞回队列。
     domain.mutateConversationQueue(conversation.id, [{ type: 'enqueue', item: second }])
-    // 旧客户端的整表 PATCH 兼容路径也必须滤掉已派发项。
-    domain.setConversationQueue(conversation.id, [second, first])
     // 重排是按 id 取现存队列，重复 id 不能复制一条队列消息。
     domain.mutateConversationQueue(conversation.id, [{ type: 'reorder', ids: ['q-first', 'q-first'] }])
     await store.flush()
@@ -1017,8 +1002,8 @@ describe('会话 updatedAt · 只由消息事件推进', () => {
 
   it('队列入队 / 暂停 / 出队也不动 updatedAt（都不是对话事件）', async () => {
     const { conv } = await seeded()
-    domain.setConversationQueue(conv.id, [
-      { id: 'q1', text: '排队中', createdAt: 1 }
+    domain.mutateConversationQueue(conv.id, [
+      { type: 'enqueue', item: { id: 'q1', text: '排队中', createdAt: 1 } }
     ])
     const before = domain.getConversation(conv.id)!
     const future = before.updatedAt + 3_600_000

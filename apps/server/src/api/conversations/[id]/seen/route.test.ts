@@ -1,4 +1,4 @@
-/** 防回归：已读确认必须透传看到的轮次；旧客户端无 body 仍兼容，坏 body 不得误清红点。 */
+/** 防回归：已读确认必须透传看到的轮次；坏 body 不得误清红点。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mock = vi.hoisted(() => ({
@@ -24,11 +24,6 @@ describe('POST /api/conversations/:id/seen', () => {
     expect(response.status).toBe(200)
     expect(mock.markConversationSeen).toHaveBeenCalledWith('conv-1', unseenRunId)
     expect(await response.json()).toEqual([{ id: 'conv-1' }])
-  })
-
-  it('兼容旧客户端无 body 的已读确认', async () => {
-    expect((await POST(request(), params)).status).toBe(200)
-    expect(mock.markConversationSeen).toHaveBeenCalledWith('conv-1', undefined)
   })
 
   it.each(['{bad', 'null', '[]', '{"unseenRunId":7}'])('拒绝坏 body %s，不写入', async (body) => {

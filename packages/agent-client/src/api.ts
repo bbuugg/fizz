@@ -107,7 +107,6 @@ import type {
   ConversationSearchHit,
   ConversationTargetInput,
   ConversationTargetResult,
-  ConversationQueueInput,
   ConversationQueueOperation,
   ConversationQueuePumpInput,
   ConversationQueuePumpResult,
@@ -1395,18 +1394,6 @@ export function createApi(
         `${API_ROUTES.acpAgentTranscript.replace(":id", encodeURIComponent(id))}` +
           `?conversationId=${encodeURIComponent(conversationId)}&sessionId=${encodeURIComponent(sessionId)}&cwd=${encodeURIComponent(cwd)}`,
       ),
-    /**
-     * 兼容旧客户端的 ACP 重启接口：保留 sessionId，空闲时立即重连并同步服务端历史快照。
-     * 与 transcript 共用恢复锁；生成或等待答复时返回冲突，不再打断当前轮次。
-     */
-    restartAcpAgentSession: (id: string, conversationId: string) =>
-      request<{ ok: boolean; error?: string }>(
-        API_ROUTES.acpAgentRestart.replace(":id", encodeURIComponent(id)),
-        {
-          method: "POST",
-          body: JSON.stringify({ conversationId }),
-        },
-      ),
     /** 分叉 agent 侧会话（session/fork）：返回新会话 id，拿去建本地 ACP 会话 */
     forkAcpSession: (
       id: string,
@@ -1508,12 +1495,12 @@ export function createApi(
      * 标记会话「已看过」：清掉未查看内容的红点（见 `AgentConversation.unseen`）。
      * 会话内容在前台显示后调用，幂等；应答同样是整份会话清单。
      */
-    markConversationSeen: (id: string, unseenRunId?: string | null) =>
+    markConversationSeen: (id: string, unseenRunId: string | null) =>
       request<ConversationSummary[]>(
         API_ROUTES.conversationSeen.replace(":id", id),
         {
           method: "POST",
-          ...(unseenRunId !== undefined ? { body: JSON.stringify({ unseenRunId }) } : {}),
+          body: JSON.stringify({ unseenRunId }),
         },
       ),
     /**
@@ -1532,12 +1519,6 @@ export function createApi(
       request<ConversationQueueState>(
         API_ROUTES.conversationQueue.replace(":id", id),
       ),
-    /** 旧客户端兼容；新客户端优先使用按意图修改，避免整表覆盖多端并发变更。 */
-    setConversationQueue: (id: string, items: QueuedMessage[]) =>
-      request<null>(API_ROUTES.conversationQueue.replace(":id", id), {
-        method: "PATCH",
-        body: JSON.stringify({ items } satisfies ConversationQueueInput),
-      }),
     /** 以原子意图修改服务端队列，避免并发客户端整表覆盖。 */
     mutateConversationQueue: (id: string, operations: ConversationQueueOperation[]) =>
       request<ConversationQueueState>(API_ROUTES.conversationQueue.replace(":id", id), {
@@ -2307,9 +2288,7 @@ export function createApi(
     /**
      * 当前可见插件注册的所有界面。
      *
-     * 正常情况下全是 `view`（标签页）——「插件」侧栏的列表与 `PanelView` 的标签都吃它。
-     * 老插件仍可能返回 `activityBar` / `sider`（界面上已没有它们的位置，`sider` 会被
-     * 当成标签页打开）。
+     * 全是 `view`（标签页）——「插件」侧栏的列表与 `PanelView` 的标签都吃它。
      */
     listPluginSurfaces: (workspaceId?: string) =>
       request<PluginSurfacesResult>(
@@ -2323,7 +2302,7 @@ export function createApi(
      */
     renderPluginSurface: (
       pluginId: string,
-      kind: "activityBar" | "sider" | "view",
+      kind: "view",
       id: string,
       workspaceId?: string,
       params?: Record<string, string | number | boolean>,
@@ -2339,7 +2318,7 @@ export function createApi(
     /** 面里某个可点的项被点了（按钮 / 列表项 / 输入框 / 表单）→ 调插件的 `onAction` */
     runPluginSurfaceAction: (input: {
       pluginId: string;
-      kind: "activityBar" | "sider" | "view";
+      kind: "view";
       id: string;
       actionId: string;
       args?: Record<string, string | number | boolean>;

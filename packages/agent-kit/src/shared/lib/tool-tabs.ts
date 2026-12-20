@@ -125,13 +125,6 @@ export interface ToolTab {
   /** 插件界面标签：面 id（插件内部唯一） */
   surfaceId?: string
   /**
-   * 插件界面标签：这个面是**哪一种**（默认 `view`）。
-   *
-   * 清单里现在只允许 `view`，但老插件可能还声明着 `sider`（入口统一到「插件」列表后，
-   * sider 面也开成标签页）—— 没有这个字段就得以错的 kind 去请求渲染，服务端找不到面。
-   */
-  surfaceKind?: 'sider' | 'view'
-  /**
    * 插件界面标签：**这一页是哪个参数开的**（如「哪个连接」）。
    *
    * 有了它，同一个面就能开出**多屏**（一个连接一页）—— 宿主把参数原样带回插件的
@@ -548,8 +541,6 @@ export function renameToolTab(key: string, alias: string): void {
 export function openPluginTab(options: {
   pluginId: string
   surfaceId: string
-  /** 面种类（缺省 `view`；老插件的 `sider` 面也开成标签页） */
-  surfaceKind?: 'sider' | 'view'
   label: string
   title?: string
   /** 这一页的参数（如「哪个连接」）：**参数不同 = 不同的一屏**，各自一条标签 */
@@ -576,9 +567,6 @@ export function openPluginTab(options: {
     title: options.title?.trim() || options.label,
     pluginId: options.pluginId,
     surfaceId: options.surfaceId,
-    ...(options.surfaceKind && options.surfaceKind !== 'view'
-      ? { surfaceKind: options.surfaceKind }
-      : {}),
     ...(options.params ? { params: options.params } : {})
   })
   openTab(key)

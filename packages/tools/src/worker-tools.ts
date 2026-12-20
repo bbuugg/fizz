@@ -33,8 +33,6 @@ export interface OrchestrationToolCallbacks {
   wait(input: {
     dispatchIds?: string[]
     taskIds?: string[]
-    dispatchId?: string
-    taskId?: string
     timeoutMs?: number
   }): Promise<unknown>
   send(input: { dispatchId: string; message: string }): Promise<unknown>
@@ -77,7 +75,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
     worker_wait: tool({
       description:
         'Wait until ANY target worker finishes its current round (completed/failed/cancelled), or the timeout elapses. ' +
-        'Pass dispatchIds/taskIds (or a single dispatchId/taskId); omit all targets to wait for any running worker in this conversation. ' +
+        'Pass dispatchIds/taskIds; omit all targets to wait for any running worker in this conversation. ' +
         'Returns the finished dispatch, all settled targets, still-running dispatch ids and messages. ' +
         'After handling the result, call worker_wait again with the remaining running ids (or omit targets). ' +
         'A completed dispatch still has a live terminal process unless processEndedAt is set.',
@@ -90,8 +88,6 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
           .array(z.string())
           .optional()
           .describe('Task ids; each resolves to its latest dispatch.'),
-        dispatchId: z.string().optional().describe('Single dispatch id (legacy alias).'),
-        taskId: z.string().optional().describe('Single task id (legacy alias).'),
         timeoutMs: z
           .number()
           .int()

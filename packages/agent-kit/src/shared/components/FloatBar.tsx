@@ -87,13 +87,10 @@ function isSide(value: unknown): value is FloatBarSide {
 }
 
 /** 读记住的状态；没记过 / 坏数据返回 null（调用方按默认落点摆） */
-function readState(storageKey: string, legacyKeys?: readonly string[]): BarState | null {
+function readState(storageKey: string): BarState | null {
   try {
     const raw = localStorage.getItem(storageKey)
-    if (!raw) {
-      for (const key of legacyKeys ?? []) localStorage.removeItem(key)
-      return null
-    }
+    if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<BarState>
     if (
       typeof parsed.x !== 'number' ||
@@ -289,7 +286,6 @@ export function FloatBarButton({
 export function FloatBar({
   label,
   storageKey,
-  legacyKeys,
   defaultPlacement,
   visible = true,
   expandLabel,
@@ -302,8 +298,6 @@ export function FloatBar({
   label: string
   /** localStorage 持久化键：不同宿主各用一份，互不影响 */
   storageKey: string
-  /** 旧键：读到新键缺失时顺手清掉 */
-  legacyKeys?: readonly string[]
   /** 首次使用时的默认落点（没有记住位置时生效） */
   defaultPlacement?: FloatBarPlacement
   /** 不显示时整条（含收起舌片）不渲染 */
@@ -341,11 +335,9 @@ export function FloatBar({
     y: number
     moved: boolean
   } | null>(null)
-  /** 默认落点 / 旧键用 ref 拿最新值，不因为调用方每次渲染新建对象而重跑落位 effect */
+  /** 默认落点用 ref 拿最新值，不因为调用方每次渲染新建对象而重跑落位 effect */
   const placementRef = useRef(defaultPlacement)
   placementRef.current = defaultPlacement
-  const legacyRef = useRef(legacyKeys)
-  legacyRef.current = legacyKeys
   const startCollapsedRef = useRef(startCollapsed)
   startCollapsedRef.current = startCollapsed
 
@@ -406,7 +398,7 @@ export function FloatBar({
   useLayoutEffect(() => {
     if (!visible || hostSize.width <= 0 || barSize.width <= 0) return
     setState((prev) => {
-      const stored = readState(storageKey, legacyRef.current)
+      const stored = readState(storageKey)
       const initial = stored && startCollapsedRef.current ? { ...stored, collapsed: true } : stored
       const base =
         prev ?? initial ?? defaultState(hostSize, barSize, placementRef.current ?? {})

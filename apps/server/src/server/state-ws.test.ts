@@ -61,7 +61,7 @@ beforeEach(() => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
 describe('state ws broadcast', () => {
-  it('旧客户端收 snapshot，协商后的客户端只收变动；重连重新发全量', async () => {
+  it('会话域只收变动；重连重新发全量', async () => {
     const { handleStateUpgrade } = await import('./state-ws')
     const connect = async () => {
       const client = new Client()
@@ -69,17 +69,14 @@ describe('state ws broadcast', () => {
       await vi.advanceTimersByTimeAsync(0)
       return client
     }
-    const legacy = await connect()
-    const modern = await connect()
-    expect(modern.frames()[0]?.type).toBe('init')
-    modern.emit('message', Buffer.from(JSON.stringify({ type: 'capabilities', listPatch: true })))
-    legacy.send.mockClear(); modern.send.mockClear()
+    const client = await connect()
+    expect(client.frames()[0]?.type).toBe('init')
+    client.send.mockClear()
     const added = { id: 'b', updatedAt: 2 }
     f.conversations = [...f.conversations, added]
     f.listeners.get('dirty')!(['conversations'])
     await vi.advanceTimersByTimeAsync(30)
-    expect(legacy.frames()).toMatchObject([{ type: 'snapshot', key: 'conversations' }])
-    expect(modern.frames()).toMatchObject([{ type: 'list-patch', upsert: [added] }])
+    expect(client.frames()).toMatchObject([{ type: 'list-patch', upsert: [added] }])
     const reconnected = await connect()
     expect(reconnected.frames()[0]?.snapshots?.conversations).toEqual(f.conversations)
   })

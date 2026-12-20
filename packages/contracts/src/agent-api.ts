@@ -43,7 +43,6 @@ import type {
 // 编译期擦除，不会让 contracts 产生对这些包的运行时依赖。
 import type {
   AcpAgentConfig,
-  AcpAgentType,
   AcpModelOption,
   AcpProtocolVersion,
 } from "@fizz/acp";
@@ -473,15 +472,6 @@ export const API_ROUTES = {
    * 客户端折进一条临时助手消息渲染（消息本体仍在 agent 侧）。
    */
   acpAgentTranscript: "/api/acp/agents/:id/transcript",
-  /**
-   * 重启 acp 会话：POST /api/acp/agents/:id/restart（body: `{ conversationId }`）→ `{ ok, error? }`。
-   *
-   * **杀进程后立刻重连**：保留 `acpSessionId`，请求内走一次 `session/load` 把原上下文接回来，
-   * 返回时新进程已经就绪。agent 侧会话与本地历史都不动，上下文也不丢。
-   * 用途是让 agent 侧的变更生效（新装的 pi 权限扩展、改过的项目信任设置、agent 自己升级过）。
-   * 还没有 agent 侧 session（新会话没发过消息）时是幂等空操作。
-   */
-  acpAgentRestart: "/api/acp/agents/:id/restart",
   /**
    * 分叉 agent 侧会话：POST /api/acp/agents/:id/fork（body: `{ sessionId, workspacePath? }`）
    * → `{ sessionId }`。分叉出来的新会话 id 拿去建一条本地 ACP 会话即可。
@@ -2540,12 +2530,7 @@ export interface ConversationQueueState {
   pausedReason: 'failed' | null;
 }
 
-/** 旧客户端兼容：PATCH 全量覆盖时仍过滤已由服务端派发的消息 id。 */
-export interface ConversationQueueInput {
-  items: QueuedMessage[];
-}
-
-/** 单条 / 排序变更均按意图提交，避免旧客户端的整表覆盖复活已发消息。 */
+/** 单条 / 排序变更均按意图提交。 */
 export type ConversationQueueOperation =
   | { type: 'enqueue'; item: QueuedMessage }
   | { type: 'remove'; id: string }
@@ -2667,8 +2652,6 @@ export type AcpAgentInput = {
    * 不传 = 沿用原有；传空对象 = 清空。
    */
   env?: Record<string, string>;
-  /** @deprecated 兼容旧客户端的适配身份；不影响模式 / 思考档 UI。不传保留旧值。 */
-  type?: AcpAgentType;
   /**
    * 新增时选的预设 id（`ACP_AGENT_PRESETS[].id`）。图标等「身份」信息认它，
    * 不认命令参数 —— 之后改命令 / 参数仍然是同一个 agent。不传 = 沿用原有。
@@ -2981,7 +2964,6 @@ export interface UploadResult {
 //
 // 界面上只有一种位置：**主视图区的标签页**。插件不占图标栏、也没有自己的侧栏 ——
 // 图标栏里一颗「插件」打开插件列表，点插件就在标签条里开它的标签页。
-// `activityBar` / `sider` 两种 kind 还留在联合类型里只为兼容老插件（渲染成标签页）。
 
 /**
  * 插件界面的内容单元。与 `@fizz/plugin` 的 `UiBlock` **同构，但只带数据** ——
@@ -3109,7 +3091,7 @@ export interface PluginSurfaceView {
   pluginId: string;
   /** 插件显示名（标签页 / 侧栏里标一下归属） */
   pluginName: string;
-  kind: "activityBar" | "sider" | "view";
+  kind: "view";
   /** 面 id（插件内部唯一） */
   id: string;
   title: string;
@@ -3133,13 +3115,6 @@ export interface PluginSurfaceView {
   pluginVersion?: string;
   /** 排序（小在前） */
   order: number;
-  /**
-   * 老插件的图标栏项点开谁（`sider:<id>` / `view:<id>`）。
-   *
-   * 图标栏里已经没有插件项了，前端只在「插件」列表里挑**默认面**时会参考它；
-   * 新插件（清单里的 `client.surfaces`）不再有这个概念，默认面 = `order` 最小的那个。
-   */
-  opens?: string;
   /** 这个面有没有动作（按钮 / 列表项点了有反应才算） */
   hasAction: boolean;
   /**

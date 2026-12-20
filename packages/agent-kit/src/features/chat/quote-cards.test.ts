@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { quoteCardsPlugin, quoteCardOf } from './quote-cards'
-import { quoteLinkOf, quoteMarkTextOf } from '@fizz/contracts/quote-pointer'
+import { quoteLinkOf } from '@fizz/contracts/quote-pointer'
 
 /** hast 节点（与插件内部那份最小形状同构，测试里自己声明一份） */
 type TestNode = {
@@ -24,11 +24,6 @@ const text = (value: string): TestNode => ({ type: 'text', value })
 const paragraph = (...children: TestNode[]): TestNode => ({
   type: 'element',
   tagName: 'p',
-  children
-})
-const blockquote = (...children: TestNode[]): TestNode => ({
-  type: 'element',
-  tagName: 'blockquote',
   children
 })
 const link = (label: string, href: string): TestNode => ({
@@ -48,17 +43,6 @@ const mark = {
   source: 'Tag.php',
   comment: ''
 }
-
-const pointerLine = () =>
-  quoteMarkTextOf({
-    messageId: 'm1',
-    start: 3,
-    end: 9,
-    prefix: '前',
-    suffix: '后',
-    source: 'Tag.php',
-    comment: ''
-  })
 
 /** 链接里取出 href（客户端写出去的是相对地址，harden 之后会变成 / 开头） */
 const hrefOf = (value: string): string => value.slice(value.indexOf('](') + 2, -1)
@@ -89,42 +73,6 @@ describe('quoteCardOf（行内链接）', () => {
   it('普通链接（含点名链接）原样保留', () => {
     expect(quoteCardOf(link('a.ts', './src/a.ts'))).toBeNull()
     expect(quoteCardOf(link('文档', 'https://x.com/a'))).toBeNull()
-  })
-})
-
-describe('quoteCardOf（旧版引用块）', () => {
-  it('认得出引用块 + 末尾指针（markdown 里连续 `>` 是同一段里的软换行）', () => {
-    const card = quoteCardOf(blockquote(paragraph(text(`第一行\n第二行\n${pointerLine()}`))))
-    expect(card?.tagName).toBe('quote-card')
-    expect(card?.properties).toMatchObject({
-      text: '第一行\n第二行',
-      source: 'Tag.php',
-      messageId: 'm1',
-      start: 3,
-      end: 9
-    })
-  })
-
-  it('引用里带空行（多个段落）时也能认出来', () => {
-    const card = quoteCardOf(
-      blockquote(
-        paragraph(text('第一行')),
-        paragraph(text('')),
-        paragraph(text(`第二行\n${pointerLine()}`))
-      )
-    )
-    expect(card?.properties?.text).toBe('第一行\n\n第二行')
-  })
-
-  it('普通引用块原样保留（不当 chip）', () => {
-    expect(quoteCardOf(blockquote(paragraph(text('用户自己写的引用'))))).toBeNull()
-    expect(
-      quoteCardOf(blockquote(paragraph(text('看这个')), paragraph(text('普通结尾'))))
-    ).toBeNull()
-  })
-
-  it('只有指针、没有原文时也不当 chip（chip 没有可显示的内容）', () => {
-    expect(quoteCardOf(blockquote(paragraph(text(pointerLine()))))).toBeNull()
   })
 })
 

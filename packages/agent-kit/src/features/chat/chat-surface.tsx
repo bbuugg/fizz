@@ -1707,12 +1707,7 @@ function SubagentTranscript({
   /** 后台运行同样持续收到过程事件：过程区按「进行中」渲染，头部文案仍标明后台 */
   const active = running || status === 'background'
   const elapsed = endedAt != null ? endedAt - startedAt : undefined
-  // 旧数据兼容：老的后台派活没有过程 parts，只剩回写的结论正文，用它顶替过程流展示
-  const shownParts = parts.length
-    ? parts
-    : result?.trim()
-      ? [{ type: 'text' as const, text: result.trim() }]
-      : []
+  const shownParts = parts
   /** 一句话说清「它现在 / 最后怎么了」—— `empty` / `failed` 就是用户最想知道的两种 */
   const stateText = running
     ? tr('运行中…')

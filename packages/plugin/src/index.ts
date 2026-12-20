@@ -23,7 +23,6 @@ export type {
   PluginSettingView,
   PluginUiDeclaration,
   PluginUiView,
-  UiActivityBarItem,
   UiBlock,
   UiBlockTone,
   UiBlockView,

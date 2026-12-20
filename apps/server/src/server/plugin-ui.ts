@@ -610,7 +610,6 @@ export async function listPluginSurfaces(opts: {
           ...(decl.icon ? { icon: decl.icon } : {}),
           ...pluginMeta,
           order: typeof decl.order === 'number' ? decl.order : 0,
-          ...(decl.opens ? { opens: decl.opens } : {}),
           hasAction: typeof decl.onAction === 'function',
           // 顶栏图标按钮：与列表行尾按钮共用同一份清洗（白名单图标 + 标量 args）
           ...(cleanItemActions(decl.headerActions) ? { headerActions: cleanItemActions(decl.headerActions)! } : {})

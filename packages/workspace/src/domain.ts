@@ -192,14 +192,7 @@ function normalizePositiveWindow(value: unknown): number | undefined {
 
 /** 客户端可见的模型视图：抹掉明文密钥 */
 function toView(model: AiModelConfig): ModelView {
-  // 旧格式的旁路字段不再兼容：读旧数据文件时别把它们原样透给客户端
-  const {
-    apiKey: _secret,
-    models: rawModels,
-    contextWindows: _legacyWindows,
-    modelSettings: _legacySettings,
-    ...rest
-  } = model as AiModelConfig & { contextWindows?: unknown; modelSettings?: unknown }
+  const { apiKey: _secret, models: rawModels, ...rest } = model
   const models = normalizeModelEntries(rawModels)
   return {
     ...rest,
@@ -655,12 +648,7 @@ export class AgentDomain {
       throw new Error(`模型配置「${target.name}」下没有「${modelId}」这个模型（可能已被删），请重新选择`)
     }
     // 上游 resolveModel 需要明文 key 才能构造 provider
-    const {
-      contextWindows: _legacyWindows,
-      modelSettings: _legacySettings,
-      ...rest
-    } = target as AiModelConfig & { contextWindows?: unknown; modelSettings?: unknown }
-    return { ...rest, models, model: modelId, apiKey }
+    return { ...target, models, model: modelId, apiKey }
   }
 
   saveModel(input: ModelInput): ModelView {
@@ -1617,9 +1605,6 @@ export class AgentDomain {
   ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
-    if (existing.backend === 'acp' && !existing.unifiedTimeline) {
-      throw new Error('请先恢复会话历史再签出')
-    }
     const workspaceId = targetWorkspaceId ?? existing.workspaceId
     if (!this.getWorkspace(workspaceId)) throw new Error('工作区不存在')
     const cut = upToMessageId === undefined
@@ -1713,12 +1698,11 @@ export class AgentDomain {
    * 幂等且**不动 `updatedAt`**：点开一个会话会让列表按最近更新重排的话，用户只是
    * 「看一眼就跑完的任务」，那个会话就莫名跳到项目最上面。已经清过就直接返回，不写盘。
    */
-  markConversationSeen(id: string, observedRunId?: string | null): AgentConversation {
+  markConversationSeen(id: string, observedRunId: string | null): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
     if (!existing.unseen) return existing
-    // undefined = 兼容旧客户端无条件确认；null = 看到了尚无轮次标记的定时任务新会话。
-    if (observedRunId !== undefined && (existing.unseenRunId ?? null) !== observedRunId) return existing
+    if ((existing.unseenRunId ?? null) !== observedRunId) return existing
     // 解构丢弃 `unseen`（`undefined` 落盘时字段消失 = 清除，与其他可选字段同一手法）
     const { unseen: _cleared, unseenRunId: _clearedRun, ...rest } = existing
     return this.commitConversation(rest)
@@ -1759,9 +1743,6 @@ export class AgentDomain {
     const backend = target.backend === undefined ? existing.backend : target.backend ?? undefined
     const configId = target.configId === undefined ? existing.configId : target.configId ?? undefined
     const changed = backend !== existing.backend || (backend === 'acp' && configId !== existing.configId)
-    if (changed && existing.backend === 'acp' && !existing.unifiedTimeline && existing.acpSessionId) {
-      throw new Error('切换 Agent 前必须先恢复原会话历史')
-    }
     if (backend === 'acp') {
       const workspace = this.getWorkspace(existing.workspaceId)
       if (!workspace?.path || workspace.remote || workspace.container) {
@@ -1966,19 +1947,6 @@ export class AgentDomain {
     return existing ? sanitizeQueue(existing.queuedMessages) : []
   }
 
-  /** 旧客户端兼容的全量覆盖；已派发的 id 永远不能被整表回写复活。 */
-  setConversationQueue(id: string, items: QueuedMessage[]): AgentConversation {
-    const existing = this.getConversation(id)
-    if (!existing) throw new Error('会话不存在')
-    const dispatched = new Set(existing.queueDispatchedIds ?? [])
-    const nextQueue = sanitizeQueue(items).filter((item) => !dispatched.has(item.id))
-    // 不动 updatedAt：更新队列是状态操作，不是一次对话（见 setConversationTarget 注释）
-    return this.commitConversation({
-      ...existing,
-      ...(nextQueue.length ? { queuedMessages: nextQueue } : { queuedMessages: undefined })
-    })
-  }
-
   /** 队列与服务端自动续发状态的权威快照。 */
   getConversationQueueState(id: string): {
     items: QueuedMessage[]
@@ -2176,8 +2144,6 @@ export class AgentDomain {
       ? this.store.snapshot().acpAgents.find((a) => a.id === input.id)
       : undefined
     const models = input.models ?? existing?.models
-    // 旧适配身份仅为兼容内部资源安装，不再控制 UI；编辑时不清掉它。
-    const type = input.type ?? existing?.type
     // 预设身份（图标等）：不传沿用旧值 —— 之后改命令 / 参数不改变它
     const preset = input.preset ?? existing?.preset
     // ACP 协议版本：不传沿用旧值；老数据没有这个字段，运行时按 v1 处理
@@ -2210,7 +2176,6 @@ export class AgentDomain {
       command,
       args,
       ...(env ? { env } : {}),
-      ...(type ? { type } : {}),
       ...(preset ? { preset } : {}),
       ...(protocolVersion ? { protocolVersion } : {}),
       ...(models ? { models } : {}),

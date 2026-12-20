@@ -217,7 +217,6 @@ const wss = new WebSocketServer({ noServer: true })
 /** 当前连着的客户端。所有域都是全局的，没有「按连接订阅」这回事 */
 const clients = new Set<WebSocket>()
 const conversationBaselines = new WeakMap<WebSocket, ConversationSummary[]>()
-const patchClients = new WeakSet<WebSocket>()
 /**
  * 连接刚建立时，`sendInit` 需要并行计算一批快照。期间不能把实时帧直接发出去：
  * 初始化快照一旦后到，客户端会按收到顺序把它覆盖回去，旧的 `activeRuns` 就可能把
@@ -265,17 +264,10 @@ function broadcast(key: string, data: unknown): void {
   if (key === 'conversations') {
     const next = data as ConversationSummary[]
     const encoded = new Map<ConversationSummary[], string | null>()
-    let full: string | undefined
     for (const ws of clients) {
       const previous = conversationBaselines.get(ws)
       // init 还没完成时不要抢先发增量；init 在发送前重新取最新清单。
       if (!previous || previous === next) continue
-      if (!patchClients.has(ws)) {
-        full ??= JSON.stringify({ type: 'snapshot', key, data })
-        sendEncoded(ws, full)
-        conversationBaselines.set(ws, next)
-        continue
-      }
       if (!encoded.has(previous)) {
         const patch = diffList(previous, next)
         encoded.set(previous, patch.upsert.length || patch.remove.length
@@ -320,14 +312,6 @@ function onConnect(ws: WebSocket): void {
   clients.add(ws)
   initializing.add(ws)
   void sendInit(ws)
-  // 增量显式协商，旧版桌面 / 手机仍收 snapshot，不能升级服务端就让旧客户端停更。
-  ws.on('message', raw => {
-    if ((Array.isArray(raw) ? raw.reduce((size, part) => size + part.byteLength, 0) : raw.byteLength) > 256) return
-    try {
-      const message = JSON.parse(raw.toString())
-      if (message.type === 'capabilities' && message.listPatch === true) patchClients.add(ws)
-    } catch { /* 不认的上行帧不影响状态连接 */ }
-  })
   ws.on('close', () => {
     clients.delete(ws)
     initializing.delete(ws)

@@ -9,15 +9,7 @@
  * - 发给模型的正文里留着一串 percent-encoded 参数。
  */
 import { describe, expect, it } from 'vitest'
-import {
-  quoteLinkOf,
-  quoteMarkOfLink,
-  quoteMarkOfText,
-  quoteMarkTextOf,
-  quotesToPlainText,
-  stripQuotePointers,
-  type QuoteMark
-} from './quote-pointer'
+import { quoteLinkOf, quoteMarkOfLink, quotesToPlainText, type QuoteMark } from './quote-pointer'
 
 const mark: QuoteMark = {
   messageId: 'msg-1',
@@ -60,58 +52,9 @@ describe('quoteLinkOf / quoteMarkOfLink 往返', () => {
   })
 })
 
-describe('quoteMarkTextOf / quoteMarkOfText 往返（旧版引用块的末行指针）', () => {
-  it('出处原样还原（原文不写进指针行）', () => {
-    const line = quoteMarkTextOf(mark)
-    expect(line.startsWith('fizz-quote://v1/msg-1?s=12&e=34')).toBe(true)
-    expect(line).not.toContain('原文')
-    expect(quoteMarkOfText(line)).toEqual({ ...mark, text: '' })
-  })
-
-  it('没有来源标签时不写 src', () => {
-    const line = quoteMarkTextOf({ ...mark, source: '' })
-    expect(line).not.toContain('src=')
-    expect(quoteMarkOfText(line)?.source).toBe('')
-  })
-
-  it('消息 id 里的空格 / 中文 / 括号照样能还原', () => {
-    for (const messageId of ['会话 #3', 'a(b)c', 'a b']) {
-      expect(quoteMarkOfText(quoteMarkTextOf({ ...mark, messageId }))?.messageId).toBe(messageId)
-    }
-  })
-})
-
-describe('quoteMarkOfText 拒识', () => {
-  it('不是指针行、偏移缺失或倒挂都不算引用', () => {
-    expect(quoteMarkOfText('普通正文')).toBeNull()
-    expect(quoteMarkOfText('参见 fizz-quote://v1/m?s=1&e=2')).toBeNull()
-    expect(quoteMarkOfText('fizz-quote://v1/m?e=2')).toBeNull()
-    expect(quoteMarkOfText('fizz-quote://v1/m?s=5&e=2')).toBeNull()
-    expect(quoteMarkOfText('fizz-quote://v1/?s=1&e=2')).toBeNull()
-    expect(quoteMarkOfText('fizz-quote://v2/m?s=1&e=2')).toBeNull()
-  })
-})
-
-describe('stripQuotePointers', () => {
-  it('摘掉指针行，引用原文原样留给模型', () => {
-    const text = `> 第一行\n> 第二行\n> ${quoteMarkTextOf(mark)}\n\n这是啥？`
-    expect(stripQuotePointers(text)).toBe('> 第一行\n> 第二行\n\n这是啥？')
-  })
-
-  it('正文里提到这个 scheme 的句子（不是单独一行）不动', () => {
-    const text = '看看 fizz-quote://v1/m?s=1&e=2 这个协议'
-    expect(stripQuotePointers(text)).toBe(text)
-  })
-})
-
 describe('quotesToPlainText', () => {
   it('行内引用还原成 `> 原文`，批注补一行', () => {
     const link = quoteLinkOf({ ...mark, comment: '这段没看懂' })
     expect(quotesToPlainText(`看下 ${link} 这句`)).toBe('看下 > 原文\n批注：这段没看懂 这句')
-  })
-
-  it('旧版块引用只删指针行', () => {
-    const text = `> 原文\n> ${quoteMarkTextOf(mark)}`
-    expect(quotesToPlainText(text)).toBe('> 原文')
   })
 })

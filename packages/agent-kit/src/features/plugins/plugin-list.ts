@@ -1,9 +1,8 @@
 /**
  * 「插件」侧栏的列表模型：界面清单（`PluginSurfaceView[]`）→ 一个插件一行。
  *
- * 抽成纯函数是**为了能测**：`点一行打开谁` 有四个分支（清单 `activityBar.opens` 指的面 /
- * 第一个 view / 第一个 sider / 什么都没有），写错了的表现是「点了没反应」或者「打开错的面」，
- * 在界面上很难一眼看出来。渲染在 `PluginsSidebar.tsx`，判定全在这里。
+ * 抽成纯函数是**为了能测**：默认面取 `order` 最小的 `view`，写错了的表现是「点了没反应」
+ * 或者「打开错的面」，在界面上很难一眼看出来。渲染在 `PluginsSidebar.tsx`，判定全在这里。
  */
 import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
 
@@ -22,22 +21,6 @@ export interface PluginListEntry {
   target: PluginSurfaceView
   /** 排序用：插件里最小的那个 `order`（没写 = Infinity，保持原序） */
   rank: number
-}
-
-/** `opens: 'view:xxx'` / `'sider:xxx'` → 同一插件下的那个面 */
-function openedSurface(
-  entry: PluginSurfaceView,
-  surfaces: PluginSurfaceView[]
-): PluginSurfaceView | undefined {
-  const opens = entry.opens
-  const kind = opens?.startsWith('view:')
-    ? 'view'
-    : opens?.startsWith('sider:')
-      ? 'sider'
-      : null
-  if (!kind || !opens) return undefined
-  const id = opens.slice(kind.length + 1)
-  return surfaces.find((s) => s.pluginId === entry.pluginId && s.kind === kind && s.id === id)
 }
 
 /**
@@ -62,9 +45,7 @@ function lowest(
 /**
  * 界面清单 → 插件列表（一个插件一行）。
  *
- * 「点开谁」的顺序：老插件的 `activityBar.opens` 指的 → `order` 最小的 `view` 面 →
- * `order` 最小的 `sider` 面。只声明了 `activityBar` 而没有内容面的插件**不出现** ——
- * 点开一片空白比没有这个入口更糟。
+ * 「点开谁」：`order` 最小的 `view` 面。
  */
 export function pluginListOf(surfaces: PluginSurfaceView[]): PluginListEntry[] {
   const groups = new Map<string, PluginSurfaceView[]>()
@@ -76,11 +57,7 @@ export function pluginListOf(surfaces: PluginSurfaceView[]): PluginListEntry[] {
 
   const entries: PluginListEntry[] = []
   for (const [pluginId, list] of groups) {
-    const anchor = list.find((s) => s.kind === 'activityBar')
-    const target =
-      (anchor ? openedSurface(anchor, list) : undefined) ??
-      lowest(list, 'view') ??
-      lowest(list, 'sider')
+    const target = lowest(list, 'view')
     if (!target) continue
 
     const rank = list.reduce(

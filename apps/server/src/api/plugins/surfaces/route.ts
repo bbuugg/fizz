@@ -26,7 +26,7 @@ import {
 } from '@/lib/server/plugin-ui'
 import { jsonError } from '@/app/api/_lib/auth'
 
-const KINDS: UiSurfaceKind[] = ['activityBar', 'sider', 'view']
+const KINDS: UiSurfaceKind[] = ['view']
 
 function strParam(params: URLSearchParams, key: string): string | undefined {
   const value = params.get(key)

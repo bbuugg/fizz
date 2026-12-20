@@ -65,7 +65,7 @@ function showToastAll(toasts?: PluginToast[]): void {
 export interface PluginSurfaceBodyProps {
   app: AgentApp
   pluginId: string
-  kind: 'sider' | 'view'
+  kind: 'view'
   id: string
   /** 这一屏是哪个参数开的（如「哪个连接」）；没用参数的面不传 */
   params?: SurfaceParams

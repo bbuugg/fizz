@@ -28,7 +28,6 @@ const recoveries = new Map<string, Promise<AcpTranscriptResult>>()
 export async function recoverAcpConversation(
   agentId: string,
   conversationId: string,
-  options: { restartOnly?: boolean } = {},
 ): Promise<AcpTranscriptResult> {
   const conversation = domain.getConversation(conversationId)
   if (!conversation) throw new AcpSessionRecoveryError(404, '会话不存在')
@@ -37,28 +36,21 @@ export async function recoverAcpConversation(
   }
 
   const active = findActiveByConversation(conversationId)
-  if (active) {
-    if (options.restartOnly) {
-      throw new AcpSessionRecoveryError(409, '会话正在生成或等待答复，不能重启；请先停止当前轮次')
-    }
-    return acpTranscriptView(conversationId, summarize(active))
-  }
+  if (active) return acpTranscriptView(conversationId, summarize(active))
   const existing = recoveries.get(conversationId)
   if (existing) return existing
 
   // 应用时间线一旦落盘，读取历史不再要求目标 Agent 活着；新目标可能还没建原生 session。
-  if (conversation.unifiedTimeline && !options.restartOnly) {
+  if (conversation.unifiedTimeline) {
     return { messages: conversation.messages, run: null }
   }
 
   // 只信服务端会话记录，不用调用方传来的 sessionId / cwd 覆盖恢复目标。
   if (!conversation.acpSessionId) {
-    if (options.restartOnly) return acpTranscriptView(conversationId, null)
     throw new AcpSessionRecoveryError(400, '尚未建立 Agent 会话，无需恢复历史')
   }
-  // 快照的生命周期属于服务端，不属于浏览器连接。普通刷新不该为读取历史拆掉活进程。
-  // 必须在在途恢复检查之后：显式重启进行中时，刷新也要等新进程与新快照就绪。
-  if (!options.restartOnly && getAcpTranscript(conversationId) !== undefined) {
+  // 快照的生命周期属于服务端，不属于浏览器连接。
+  if (getAcpTranscript(conversationId) !== undefined) {
     const live = listAcpProcesses().some((process) =>
       process.agentId === agentId && process.conversationId === conversationId &&
       process.sessionId === conversation.acpSessionId && process.alive,
@@ -97,7 +89,6 @@ export async function recoverAcpConversation(
         carryOverDurations(before, messages)
       }
       refreshAcpSessionState(conversationId, agentId)
-      // 显式重启只恢复原生进程，不能把其中一个 Agent 的历史当成整条应用时间线。
       if (!conversation.unifiedTimeline) setAcpTranscript(conversationId, [...messages, ...appended])
       return acpTranscriptView(conversationId, null)
     } finally {

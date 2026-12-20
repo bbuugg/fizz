@@ -27,7 +27,7 @@ import { stopSessionRunning } from './background-tasks'
 import { projectDirOf } from './container-projects/root'
 import { purgeProjectContainers } from './container-projects/purge'
 import { describeError } from './lib/http'
-import { defaultProjectsRoot, invalidNameReason, matchesProjectTree, projectWorktreeDir, WORKTREE_DIR } from './projects-pure'
+import { defaultProjectsRoot, invalidNameReason, matchesProjectTree, projectWorktreeDir } from './projects-pure'
 
 /** 服务层唯一异常类型:route 侧 catch 后按 status 回 JSON 错误 */
 export class ProjectServiceError extends Error {
@@ -356,7 +356,7 @@ function pathKey(path: string): string {
   return process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
 }
 
-/** 以 Git 登记表找回之前根目录中的工作树，兼顾旧版 .worktree 下的手工目录。 */
+/** 以 Git 登记表找回之前根目录中的工作树。 */
 export async function scanProjectWorktrees(parent: AgentWorkspace): Promise<WorktreeScanEntry[]> {
   const repo = await resolveRepoRoot(parent.path).catch(() => null)
   const linked = new Map<string, string | null>()
@@ -368,12 +368,6 @@ export async function scanProjectWorktrees(parent: AgentWorkspace): Promise<Work
       linked.set(pathKey(tree.path), tree.branch)
       candidates.set(pathKey(tree.path), tree.path)
     }
-  }
-  const legacy = join(parent.path, WORKTREE_DIR)
-  for (const entry of await fs.readdir(legacy, { withFileTypes: true }).catch(() => [])) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
-    const path = join(legacy, entry.name)
-    candidates.set(pathKey(path), path)
   }
   const registered = new Map(domain.listWorkspaces().map(w => [pathKey(w.path), w.id]))
   const results: WorktreeScanEntry[] = []
@@ -391,7 +385,7 @@ export async function scanProjectWorktrees(parent: AgentWorkspace): Promise<Work
  *
  * 三道闸门缺一不可 —— 这一旦被当成任意 `rm -rf` 入口就完了:
  *  1. 目标必须是 worktree 项目,且父项目还在(父没了就无从判断该在哪个仓库里 remove);
- *  2. 目标必须属于父仓库的 linked worktree 清单，且路径符合新旧目录约定；
+ *  2. 目标必须属于父仓库的 linked worktree 清单，且路径符合目录约定；
  *  3. 目录必须在磁盘上确实存在,否则告诉用户「已经没了」而不是假装成功。
  */
 async function dropWorktree(
@@ -403,7 +397,7 @@ async function dropWorktree(
 
   const parent = workspace.parentWorkspaceId
     ? domain.getWorkspace(workspace.parentWorkspaceId)
-    : inferParent(workspace.path)
+    : undefined
   if (!parent) {
     return { status: 400, message: '找不到这个 worktree 的源项目,无法安全删除目录' }
   }
@@ -431,12 +425,6 @@ async function dropWorktree(
     return { status: 500, message: `删除 worktree 目录失败:${workspace.path} 仍然存在` }
   }
   return null
-}
-
-/** worktree 项目在列表里少了 `parentWorkspaceId` 时的回退:按 `<父目录>/.worktree/<标识>` 约定推断 */
-function inferParent(worktreePath: string) {
-  const parentPath = resolve(worktreePath, '..', '..')
-  return domain.listWorkspaces().find((ws) => resolve(ws.path) === parentPath)
 }
 
 // ---------- worktree 创建(与 worktree 路由同一套校验) ----------

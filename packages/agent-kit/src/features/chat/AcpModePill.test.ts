@@ -66,9 +66,8 @@ function draftApp(): AgentApp {
 beforeEach(() => { mocks.error.mockReset() })
 
 describe('ACP 能力驱动模式选择', () => {
-  it.each([undefined, 'generic', 'pi', 'opencode'] as const)('%s 有能力就显示；与思考档同时存在，保留原始名称、顺序和提交值', (type) => {
+  it('有能力就显示；与思考档同时存在，保留原始名称、顺序和提交值', () => {
     const state = app()
-    state.acpAgents[0].type = type
     expect(render(state)).toContain('模式：构建')
     expect(mocks.items.map((item) => item.value)).toEqual(['vendor:review', 'vendor:build'])
     expect(mocks.items[0].title).toBe('供应方的说明')

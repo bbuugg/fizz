@@ -4,7 +4,7 @@
  * 单用户系统：没有用户名。密码**只以 scrypt 哈希保存**在 `FIZZ_AUTH_PASS` 里。
  * - 该值为空 = 首次登录：把这次输入的密码哈希后写入（之后按哈希校验）；
  * - 该值已是哈希 = 正常校验；
- * - 该值还是旧版明文 = 比对通过后顺手升级成哈希（一次性迁移）。
+ * - 该值不是哈希 = 按密码错误处理。
  *
  * 校验顺序：**限流 → 验证码 → 密码**。验证码启用时必填 `captchaPass` —— 前端先在
  * `POST /api/auth/captcha/verify` 上拖滑块换来的**一次性票据**，这里消费并作废（过期 / 已用
@@ -24,12 +24,6 @@ import {
   rateLimitEnabled,
   rateLimitedResponse
 } from '@/lib/rate-limit'
-import { timingSafeEqual } from '@/lib/server/lib/http'
-
-function safeEqual(a: string, b: string): boolean {
-  return timingSafeEqual(a, b)
-}
-
 export async function POST(request: Request): Promise<Response> {
   // 整个请求体只在最外层读一次（Request 的 body 只能读一次）
   const body = (await request.json().catch(() => null)) as
@@ -79,18 +73,8 @@ export async function POST(request: Request): Promise<Response> {
     if (!(await setStoredPassword(password))) {
       return Response.json({ error: '请重新登录', code: 'credentials' }, { status: 401 })
     }
-  } else if (isPasswordHash(stored)) {
-    if (!(await verifyPassword(password, stored))) {
-      return Response.json({ error: '密码错误', code: 'credentials' }, { status: 401 })
-    }
-  } else {
-    // 旧版 `.env` 里还是明文：比对通过后升级成哈希，明文不再保留
-    if (!safeEqual(password, stored)) {
-      return Response.json({ error: '密码错误', code: 'credentials' }, { status: 401 })
-    }
-    if (!(await setStoredPassword(password))) {
-      return Response.json({ error: '请重新登录', code: 'credentials' }, { status: 401 })
-    }
+  } else if (!isPasswordHash(stored) || !(await verifyPassword(password, stored))) {
+    return Response.json({ error: '密码错误', code: 'credentials' }, { status: 401 })
   }
 
   if (isPasswordHash(stored) && stored !== process.env.FIZZ_AUTH_PASS) {

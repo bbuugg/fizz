@@ -3,7 +3,7 @@
  * `lib/server/projects.ts` 与 `scripts/verify-projects.mts` 共用 ——
  * 判定逻辑只写一遍,验证才有意义。
  */
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 const WIN32_RESERVED = new Set([
   'con', 'prn', 'aux', 'nul',
@@ -45,20 +45,5 @@ export function projectWorktreeDir(dataDir: string, configured: string, id: stri
 
 /** 只认源仓库登记的工作树，根目录变更后仍能通过项目 id 找回历史位置。 */
 export function matchesProjectTree(path: string, parent: { id: string; path: string }): boolean {
-  return basename(dirname(path)) === parent.id || worktreeIdentifierOf(path, parent.path) !== null
-}
-
-/** 旧版项目内目录 */
-export const WORKTREE_DIR = '.worktree'
-
-/**
- * 从 `<父目录>/.worktree/<标识>` 里取出标识;不符合这个形状返回 null。
- * 删除磁盘目录前的路径形状闸(三道闸之一),纯路径判定。
- */
-export function worktreeIdentifierOf(worktreePath: string, parentPath: string): string | null {
-  const prefix = `${resolve(parentPath, WORKTREE_DIR)}${sep}`
-  const resolved = resolve(worktreePath)
-  if (!resolved.startsWith(prefix)) return null
-  const name = resolved.slice(prefix.length)
-  return name && !name.includes(sep) ? name : null
+  return basename(dirname(path)) === parent.id
 }

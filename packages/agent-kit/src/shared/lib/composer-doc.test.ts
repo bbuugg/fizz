@@ -173,32 +173,6 @@ describe('引用节点（行内）', () => {
     expect(text).toBe('[arr\\[0\\] = a\\\\b](./fizz-quote?s=0&e=0&p=&q=)')
     expect(parseComposerDoc(text).content[0]).toEqual(doc.content[0])
   })
-
-  it('旧版块引用（`> 原文` + 指针行）仍然认得，出处不丢', () => {
-    const text = `> 第一行\n> 第二行\n> fizz-quote://v1/msg%201?s=3&e=9&p=%E5%89%8D%E6%96%87&q=%E5%90%8E%E6%96%87&src=Tag.php`
-    const doc = parseComposerDoc(text)
-    expect(doc.content[0]).toEqual({
-      type: 'paragraph',
-      content: [
-        {
-          type: 'quote',
-          attrs: {
-            text: '第一行\n第二行',
-            messageId: 'msg 1',
-            start: 3,
-            end: 9,
-            prefix: '前文',
-            suffix: '后文',
-            source: 'Tag.php',
-            comment: ''
-          }
-        }
-      ]
-    })
-    // 再写出去就是新形态（行内链接），内容还在
-    const out = serializeComposerDoc(doc)
-    expect(out).toContain('[第一行 第二行](./fizz-quote?')
-  })
 })
 
 describe('mentionLinkOf', () => {

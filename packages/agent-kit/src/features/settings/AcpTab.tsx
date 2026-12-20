@@ -193,13 +193,11 @@ export function AcpTab({ app }: { app: AgentApp }) {
    */
   const addedKeys = new Set(app.acpAgents.map((a) => acpAgentKey(a)))
   /**
-   * 预设卡片上的「已添加」标记：认落盘的 `preset`（老数据没有就按命令兜底）——
+   * 预设卡片上的「已添加」标记：认落盘的 `preset` ——
    * 用户改过命令 / 参数也还是同一个 agent，不该再让他从预设里加一份。
    */
   const addedPresetIds = new Set(
-    app.acpAgents
-      .map((a) => a.preset ?? findAcpPreset(a.command)?.id)
-      .filter((id): id is string => Boolean(id))
+    app.acpAgents.map((a) => a.preset).filter((id): id is string => Boolean(id))
   )
   /**
    * 判重用的身份集合：**编辑时把自己排除掉**。名称不参与判重，编辑时只改个名字 → key 还是
@@ -224,8 +222,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
     setAcpArgs(formatCommandArgs(agent?.args ?? []))
     setAcpEnv(formatKvLines(agent?.env))
     setAcpProtocol(agent?.protocolVersion ?? 'v1')
-    // 老数据没有 `preset`：按命令补一次，之后这条配置的身份就固定了
-    setAcpPresetId(agent ? agent.preset ?? findAcpPreset(agent.command)?.id ?? null : null)
+    setAcpPresetId(agent?.preset ?? null)
     setAdding(true)
   }
 

@@ -54,8 +54,6 @@ function ensureSocket(): void {
   }
   socket = s
   connecting = false
-  const advertise = () => s.send(JSON.stringify({ type: 'capabilities', listPatch: true }))
-  s.onOpen(advertise)
 
   s.onMessage((data) => {
     if (socket !== s) return
@@ -74,7 +72,6 @@ function ensureSocket(): void {
       return
     }
     if (msg.type === 'init' && msg.snapshots) {
-      advertise()
       for (const [k, v] of Object.entries(msg.snapshots)) snapshots.set(k, v)
       emitAll()
     } else if (msg.type === 'snapshot' && typeof msg.key === 'string') {

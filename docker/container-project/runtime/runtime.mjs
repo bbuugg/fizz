@@ -624,16 +624,9 @@ new Set(PREF_KEYS);
 *
 * 引用要能像普通文字一样排在句子里（一行可以有多个、前后继续写字），块级的 `>` 做不到。
 * 行内之后原文只能跟着链接走 —— 这就是它进 `label` 的原因。
-*
-* ## 旧版：`> 原文` + 末行 `fizz-quote://v1/…` 指针
-*
-* 引用还是块级节点那版存下的草稿 / 已经发出去的历史消息里，它是一段引用块、出处单独一行
-* （`quoteMarkTextOf` / `quoteMarkOfText`）—— 那些内容不能再改，读的时候两种形态都要认。
 */
 /** 相对路径（harden 归一化之后可能带前导 `/`） */
 var QUOTE_LINK_PATHS = ["/fizz-quote?", "./fizz-quote?"];
-/** 旧版指针行的前缀（`v1`：消息 id + 定位参数） */
-var POINTER_PREFIX = "fizz-quote://v1/";
 function unescapeLabel(text) {
 	return text.replace(/\\(.)/g, "$1");
 }
@@ -670,77 +663,22 @@ function quoteMarkOfLink(label, href) {
 		comment: query.get("c") ?? ""
 	};
 }
-/**
-* 一行文字 → 旧版指针；不是指针行时返回 `null`。
-*
-* 「整行就是指针」才算：正文里提到这个 scheme 的句子（`参见 fizz-quote://…`）不动。
-*/
-function quoteMarkOfText(line) {
-	const trimmed = line.trim();
-	if (!trimmed.startsWith(POINTER_PREFIX)) return null;
-	const rest = trimmed.slice(16);
-	const mark = rest.indexOf("?");
-	if (mark <= 0) return null;
-	let messageId;
-	try {
-		messageId = decodeURIComponent(rest.slice(0, mark));
-	} catch {
-		return null;
-	}
-	if (!messageId) return null;
-	const query = new URLSearchParams(rest.slice(mark + 1));
-	const start = query.get("s");
-	const end = query.get("e");
-	if (!start || !end || !/^\d{1,16}$/.test(start) || !/^\d{1,16}$/.test(end)) return null;
-	const from = Number(start);
-	const to = Number(end);
-	if (to < from) return null;
-	return {
-		messageId,
-		text: "",
-		start: from,
-		end: to,
-		prefix: query.get("p") ?? "",
-		suffix: query.get("q") ?? "",
-		source: query.get("src") ?? "",
-		comment: ""
-	};
-}
-/** `> ` 前缀（旧版引用块的一行） */
-var QUOTED_LINE = /^>\s?(.*)$/;
-/** 旧版指针行（可能带 `> ` 前缀） → 指针 */
-function pointerOfLine(line) {
-	const quoted = QUOTED_LINE.exec(line);
-	return quoteMarkOfText(quoted ? quoted[1] ?? "" : line);
-}
-/**
-* 正文 → 去掉旧版指针行的那份（指针只服务渲染端，进模型上下文只是噪音）。
-*
-* 只删「整行就是指针」的行；正文里提到这个 scheme 的句子不动。
-*/
-function stripQuotePointers(text) {
-	if (!text.includes("fizz-quote://")) return text;
-	return text.split("\n").filter((line) => !pointerOfLine(line)).join("\n");
-}
 /** 正文里的引用链接（label 允许 `\]` 这类转义） */
 var QUOTE_LINK = /\[((?:\\[\s\S]|[^\\\]])*)\]\((\/fizz-quote\?[^()\s]*|\.\/fizz-quote\?[^()\s]*)\)/g;
 /**
-* 发给模型 / 外部 agent 的正文：把引用还原成**人话**。
+* 发给模型 / 外部 agent 的正文：把引用链接还原成**人话**。
 *
-* 两种形态都认：
-* - 行内链接 → `> 原文`，有批注再补一行 `批注：…`（批注也是用户写的话，模型必须看到）；
-* - 旧版块引用 → 指针行整行删掉，`> 原文` 原样留着。
-*
+* 行内链接 → `> 原文`，有批注再补一行 `批注：…`（批注也是用户写的话，模型必须看到）。
 * 地址里的偏移 / 来源标签对模型没有意义，一并丢掉。
 */
 function quotesToPlainText(text) {
 	if (!text.includes("fizz-quote")) return text;
-	return stripQuotePointers(text.replace(QUOTE_LINK, (whole, label, href) => {
+	return text.replace(QUOTE_LINK, (whole, label, href) => {
 		const quote = quoteMarkOfLink(label, href);
 		if (!quote) return whole;
 		const lines = `> ${flattenLabel(quote.text)}`;
 		return quote.comment ? `${lines}\n批注：${flattenLabel(quote.comment)}` : lines;
-	}));
+	});
 }
 // packages/agent/src/step-context.ts
 var STEP_CONTEXT_MARKER = "[System notice: step context]";
@@ -776,7 +714,7 @@ var COMPACTION_MARKER = "[Compacted conversation history]";
 function isConversationUserMessage(message) {
 	if (message.role !== "user") return false;
 	const text = typeof message.content === "string" ? message.content : message.content.find((part) => part.type === "text")?.text ?? "";
-	return !text.startsWith("[System notice: step budget]") && !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER);
+	return !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER);
 }
 function compactionSummaryMessage(text) {
 	return {
@@ -9735,11 +9673,10 @@ Default mode=any returns as soon as any task finishes and includes all results r
 If tasks are still running, this call waits for at most 1 minute total (not 1 minute per task). On timeout, it reports each task still running and its total elapsed time. Continue other work and collect later, or stop a task with task_cancel.`,
 			inputSchema: z.object({
 				taskIds: z.array(z.string()).optional().describe("Task IDs to collect; omit to collect all unclaimed background tasks started this turn."),
-				taskId: z.string().optional().describe("A single taskId (legacy equivalent of taskIds)."),
 				mode: z.enum(["any", "all"]).optional().describe("any (default): return when any task finishes and include all finished results; all: wait for every task.")
 			}),
 			execute: async (input) => {
-				const requested = [...new Set([...input?.taskIds ?? [], input?.taskId ?? ""].map((id) => (id ?? "").trim()).filter(Boolean))];
+				const requested = [...new Set((input?.taskIds ?? []).map((id) => (id ?? "").trim()).filter(Boolean))];
 				const mode = input?.mode === "all" ? "all" : "any";
 				const snapshot = listViews();
 				const findInSnapshot = (id) => snapshot.find((view) => view.id === id);

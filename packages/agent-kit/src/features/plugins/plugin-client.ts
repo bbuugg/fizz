@@ -175,7 +175,7 @@ export interface PluginClientRenderContext {
   pluginId: string
   /** manifest 里那句 `client.surfaces[].id` */
   surfaceId: string
-  kind: 'sider' | 'view'
+  kind: 'view'
   /** 这一面被打开时的参数（「一个连接一页」这种） */
   params?: Record<string, string | number | boolean>
   /**

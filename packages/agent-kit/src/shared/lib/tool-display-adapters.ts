@@ -139,38 +139,16 @@ function builtin(part: ToolDisplayPart): ToolDisplayDescriptor {
 /** ACP 通用兜底只依据协议 kind，不把某个 agent 的参数约定套到其他 agent 上。 */
 function acp(part: ToolDisplayPart): ToolDisplayDescriptor {
   const kind = part.acpKind
-  const input = objectInput(part.input)
-  const legacyAcp = !part.toolAdapterId && (
-    kind !== undefined || (part.acpContent?.length ?? 0) > 0 ||
-    'filePath' in input || 'oldString' in input || 'newString' in input ||
-    typeof part.title === 'string' && part.title.trim()
-  )
-  const fields = legacyAcp
-    ? kind === 'execute'
-      ? ['command', 'cmd']
-      : kind === 'read' || kind === 'edit' || kind === 'delete' || kind === 'move'
-        ? ['path', 'filePath', 'file_path']
-        : kind === 'search'
-          ? ['pattern', 'query', 'keyword']
-          : part.toolName === 'read' || part.toolName === 'write' || part.toolName === 'edit'
-            ? ['path', 'filePath', 'file_path']
-            : []
-    : []
-  const value = firstString(input, fields)
   const title = typeof part.title === 'string' && part.title.trim() ? part.title : undefined
   let semantic: ToolDisplaySemantic = 'generic'
   if (kind === 'execute') semantic = 'command'
   else if (kind === 'read') semantic = 'file-read'
   else if (kind === 'edit' || kind === 'delete' || kind === 'move') semantic = 'file-edit'
   else if (kind === 'search') semantic = 'search'
-  else if (legacyAcp && part.toolName === 'read') semantic = 'file-read'
-  else if (legacyAcp && part.toolName === 'write') semantic = 'file-write'
-  else if (legacyAcp && part.toolName === 'edit') semantic = 'file-edit'
   return {
     semantic,
-    ...(value ? { value, detail: oneLine(semantic === 'command' ? `$ ${value}` : value) } : title ? { detail: oneLine(title) } : {}),
-    ...(semantic === 'command' ? { detailPrefix: '$ ' } : {}),
-    ...(fields.length ? { previewDetailFields: fields } : {})
+    ...(title ? { detail: oneLine(title) } : {}),
+    ...(semantic === 'command' ? { detailPrefix: '$ ' } : {})
   }
 }
 
@@ -287,18 +265,6 @@ for (const profile of ['open_code', 'pi', 'claude_code', 'code_buddy']) {
 function sourceOf(part: ToolDisplayPart): string {
   if (part.toolAdapterId) return part.toolAdapterId
   if (part.acpKind || (part.acpContent?.length ?? 0) > 0) return 'acp'
-
-  // 旧历史可能没有来源字段，但外部适配器已经把参数合并成 ACP 常见形状。
-  // 这里只处理与内置 schema 明确冲突的字段；带 ACP title 也是旧 ACP 卡片的标志。
-  // 不能把任意 `read` / `edit` 同名工具猜成 ACP；新事件始终由服务端写入显式
-  // toolAdapterId。
-  const input = objectInput(part.input)
-  if (
-    (part.toolName === 'read' || part.toolName === 'write' || part.toolName === 'edit') &&
-    ('filePath' in input || 'oldString' in input || 'newString' in input ||
-      typeof part.title === 'string' && part.title.trim())
-  ) return 'acp'
-
   return 'builtin'
 }
 
@@ -322,7 +288,7 @@ function adapterFor(id: string, profile?: string): ToolDisplayAdapter {
   return adapters.get('generic')!
 }
 
-/** 按工具事件来源解析展示语义；历史消息没有 adapter id 时兼容旧 ACP 标记。 */
+/** 按工具事件来源解析展示语义。 */
 export function toolDisplayOf(part: ToolDisplayPart): ToolDisplayDescriptor {
   return adapterFor(sourceOf(part), part.toolAdapterProfile).resolve(part)
 }
