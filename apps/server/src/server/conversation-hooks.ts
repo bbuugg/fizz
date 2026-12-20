@@ -34,6 +34,8 @@ import {
   HooksService,
   WorkspaceService,
   createAppContext,
+  PluginStorageService,
+  PluginStreamService,
   type Context
 } from '@fizz/plugin'
 import { loadPlugins } from '@fizz/plugin/loader'
@@ -43,8 +45,8 @@ import {
   conversationHookDispatch,
   type ConversationHookWorkspace
 } from './conversation-hook-events'
-import { discoverServerPlugins, pluginFingerprint, withRuntimeConfig } from './plugin-roots'
-import { domain, eventBus } from './state'
+import { discoverServerPlugins, pluginDataDir, pluginFingerprint, withRuntimeConfig } from './plugin-roots'
+import { domain, emitServerEvent, eventBus } from './state'
 
 interface HostEntry {
   /** 插件源码 + 启用态 + 设置值的指纹；变了就重建 */
@@ -143,7 +145,22 @@ async function buildHost(key: string, workspacePath?: string): Promise<HostEntry
     }
     for (const item of loaded) {
       try {
-        ctx.plugin(item.plugin, item.config)
+        // 每个插件一份隔离子 Context：storage / stream 按插件 id 隔离（同一宿主里挂多个插件）
+        const pluginCtx = ctx.isolate(`plugin:${item.id}`)
+        pluginCtx.set('storage', new PluginStorageService(pluginCtx, pluginDataDir(item.id)))
+        pluginCtx.set(
+          'stream',
+          new PluginStreamService(pluginCtx, (event, data) => {
+            emitServerEvent({
+              type: 'plugin-event',
+              pluginId: item.id,
+              event,
+              data,
+              at: Date.now()
+            })
+          })
+        )
+        pluginCtx.plugin(item.plugin, item.config)
       } catch (err) {
         appLog.warn(
           'plugin',

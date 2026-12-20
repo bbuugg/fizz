@@ -124,7 +124,7 @@ function parseClientManifest(raw: unknown): {
   }
   const record = raw as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    if (key !== 'entry' && key !== 'surfaces') {
+    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity') {
       throw new Error(`client 里有未知字段「${key}」`)
     }
   }
@@ -149,7 +149,7 @@ function parseClientManifest(raw: unknown): {
           'client.surfaces 不再有 opens：插件不占图标栏，点插件默认打开 order 最小的那个面'
         )
       }
-      if (!['kind', 'id', 'title', 'icon', 'order'].includes(key)) {
+      if (!['kind', 'id', 'title', 'icon', 'order', 'placement'].includes(key)) {
         throw new Error(`client.surfaces 里有未知字段「${key}」`)
       }
     }
@@ -177,15 +177,65 @@ function parseClientManifest(raw: unknown): {
       }
       order = Math.round(surface.order)
     }
+    let placement: PluginStaticSurface['placement'] | undefined
+    if (surface.placement !== undefined) {
+      if (surface.placement !== 'tab' && surface.placement !== 'sidebar') {
+        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab 或 sidebar`)
+      }
+      placement = surface.placement
+    }
     surfaces.push({
       kind: kind as PluginStaticSurface['kind'],
       id: surfaceId,
       title,
       ...(icon ? { icon } : {}),
-      ...(order === undefined ? {} : { order })
+      ...(order === undefined ? {} : { order }),
+      ...(placement ? { placement } : {})
     })
   }
-  return { client: { entry: clientEntry, ...(surfaces.length ? { surfaces } : {}) }, clientEntry }
+
+  let activity: PluginClientManifest['activity']
+  if (record.activity !== undefined) {
+    if (!record.activity || typeof record.activity !== 'object' || Array.isArray(record.activity)) {
+      throw new Error('client.activity 必须是一个对象')
+    }
+    const act = record.activity as Record<string, unknown>
+    for (const key of Object.keys(act)) {
+      if (!['id', 'title', 'icon', 'surfaceId'].includes(key)) {
+        throw new Error(`client.activity 里有未知字段「${key}」`)
+      }
+    }
+    const title = typeof act.title === 'string' ? act.title.trim() : ''
+    if (!title || title.length > 100) throw new Error('client.activity 的 title 不合法')
+    const surfaceId = typeof act.surfaceId === 'string' ? act.surfaceId.trim() : ''
+    const target = surfaces.find((s) => s.id === surfaceId)
+    if (!surfaceId || !target || target.placement !== 'sidebar') {
+      throw new Error(
+        `client.activity.surfaceId 必须指向一个 placement 为 sidebar 的面（收到「${surfaceId}」）`
+      )
+    }
+    const idRaw = typeof act.id === 'string' ? act.id.trim() : ''
+    if (idRaw && !SURFACE_ID_RE.test(idRaw)) throw new Error('client.activity 的 id 不合法')
+    const icon = typeof act.icon === 'string' ? act.icon.trim() : ''
+    if (icon && !icon.startsWith('data:image/')) {
+      throw new Error('client.activity.icon 必须是 data:image/* 的 data URI')
+    }
+    if (icon.length > 64_000) throw new Error('client.activity.icon 太大（请控制在 64KB 以内）')
+    activity = {
+      ...(idRaw ? { id: idRaw } : {}),
+      title,
+      ...(icon ? { icon } : {}),
+      surfaceId
+    }
+  }
+  return {
+    client: {
+      entry: clientEntry,
+      ...(surfaces.length ? { surfaces } : {}),
+      ...(activity ? { activity } : {})
+    },
+    clientEntry
+  }
 }
 
 /**

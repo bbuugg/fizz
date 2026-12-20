@@ -8,11 +8,14 @@
  * 活动栏图标、高亮、顺序、折叠都由 ActivityBar / Sidebar 统一处理，
  * 条目本身不用关心自己排在第几个。
  */
-import { useMemo, type ComponentProps, type ComponentType } from 'react'
+import { useContext, useMemo, type ComponentProps, type ComponentType } from 'react'
 import { Bot, Puzzle, Server } from 'lucide-react'
 import { AgentSidebar } from '@fizz/agent-kit/features/chat/AgentSidebar'
 import { HostsSidebar } from '@fizz/agent-kit/features/hosts/HostsSidebar'
 import { PluginsSidebar } from '@fizz/agent-kit/features/plugins/PluginsSidebar'
+import { PluginActivitySidebar } from '@fizz/agent-kit/features/plugins/PluginActivitySidebar'
+import { AppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import {
   AGENT_ACTIVITY_ID,
   HOSTS_ACTIVITY_ID,
@@ -66,6 +69,52 @@ export const BUILTIN_ACTIVITIES: Activity[] = [
   }
 ]
 
+/** 插件活动入口的图标缓存：按 data URI 复用同一个组件，避免每次渲染重建导致图标闪烁 */
+const pluginIconCache = new Map<string, ComponentType<{ className?: string }>>()
+
+function pluginActivityIcon(src?: string): ComponentType<{ className?: string }> {
+  if (!src) return Puzzle
+  const cached = pluginIconCache.get(src)
+  if (cached) return cached
+  const Icon = function PluginActivityIcon({ className }: { className?: string }) {
+    return <img src={src} alt="" aria-hidden className={className} />
+  }
+  pluginIconCache.set(src, Icon)
+  return Icon
+}
+
+/** 插件活动入口的侧边栏组件缓存：按 pluginId + surfaceId 复用组件类型，刷新清单不重挂面板 */
+const pluginSidebarCache = new Map<string, ComponentType<ActivityPanelProps>>()
+
+function pluginActivitySidebar(
+  pluginId: string,
+  surfaceId: string
+): ComponentType<ActivityPanelProps> {
+  const key = `${pluginId}\u0000${surfaceId}`
+  const cached = pluginSidebarCache.get(key)
+  if (cached) return cached
+  const Panel = function PluginActivitySidebarHost(props: ActivityPanelProps) {
+    const { app } = props
+    const surfaces = usePluginSurfaces(app, app.activeWorkspaceId ?? undefined)
+    const surface = surfaces.find(
+      (item) => item.pluginId === pluginId && item.kind === 'view' && item.id === surfaceId
+    )
+    return (
+      <PluginActivitySidebar
+        app={app}
+        pluginId={pluginId}
+        surfaceId={surfaceId}
+        {...(surface?.clientRev ? { clientRev: surface.clientRev } : {})}
+        width={props.width}
+        mobileOpen={props.mobileOpen}
+        onMobileOpenChange={props.onMobileOpenChange}
+      />
+    )
+  }
+  pluginSidebarCache.set(key, Panel)
+  return Panel
+}
+
 /**
  * 解析当前功能区：id 失效（例如持久化里残留的旧 id）时回退到第一个内置功能区。
  *
@@ -110,13 +159,43 @@ export function useActiveActivity(): {
   const activeId = useActiveActivityId()
   const order = useActivityOrder()
   const sidebarCollapsed = useSidebarCollapsed()
+  const app = useContext(AppContext)?.app ?? null
+  const surfaces = usePluginSurfaces(app, app?.activeWorkspaceId ?? undefined)
+
+  /** 插件在 plugin.json 的 client.activity 里声明的独立入口（图标 + 自己的侧边栏） */
+  const pluginActivities = useMemo(() => {
+    const out: Activity[] = []
+    const seen = new Set<string>()
+    for (const surface of surfaces) {
+      const decl = surface.pluginActivity
+      if (!decl) continue
+      const sidebarSurface = surfaces.find(
+        (item) =>
+          item.pluginId === surface.pluginId &&
+          item.kind === 'view' &&
+          item.id === decl.surfaceId
+      )
+      if (!sidebarSurface) continue
+      const id = `plugin:${surface.pluginId}:${decl.id || surface.pluginId}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push({
+        id,
+        label: decl.title,
+        icon: pluginActivityIcon(decl.icon),
+        sidebar: pluginActivitySidebar(surface.pluginId, decl.surfaceId)
+      })
+    }
+    return out
+  }, [surfaces])
+
   const activities = useMemo(
     () =>
-      orderActivities(BUILTIN_ACTIVITIES, order).map((item) => ({
+      orderActivities([...BUILTIN_ACTIVITIES, ...pluginActivities], order).map((item) => ({
         ...item,
-        label: tr(item.label)
+        label: item.id.startsWith('plugin:') ? item.label : tr(item.label)
       })),
-    [order, tr]
+    [order, tr, pluginActivities]
   )
   const activity = resolveActivity(activities, activeId)
   return {

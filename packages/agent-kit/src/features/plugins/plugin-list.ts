@@ -49,7 +49,9 @@ function lowest(
  */
 export function pluginListOf(surfaces: PluginSurfaceView[]): PluginListEntry[] {
   const groups = new Map<string, PluginSurfaceView[]>()
+  // `placement: 'sidebar'` 的面属于活动栏独立入口（client.activity），不出现在「插件」列表里
   for (const surface of surfaces) {
+    if (surface.placement === 'sidebar') continue
     const list = groups.get(surface.pluginId)
     if (list) list.push(surface)
     else groups.set(surface.pluginId, [surface])
