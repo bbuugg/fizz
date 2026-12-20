@@ -348,8 +348,9 @@ export function alignToTabs(state: PanelState, tabKeys: string[]): PanelState {
   return { layout: finalLayout, groups, activeGroupId }
 }
 
-/** 自动布局方式：自动网格、按列 / 行均分，或左侧主栏 + 右侧堆叠 */
+/** 自动布局方式：合并单组、自动网格、按列 / 行均分，或主栏 + 另一侧堆叠 */
 export type PanelLayoutMode =
+  | 'single'
   | 'auto'
   | 'cols-1'
   | 'cols-2'
@@ -358,10 +359,11 @@ export type PanelLayoutMode =
   | 'rows-2'
   | 'rows-3'
   | 'main-right'
+  | 'main-left'
 /** 自动网格的排布方向：横屏优先按列排，竖屏优先按行排 */
 export type PanelLayoutOrientation = 'landscape' | 'portrait'
 
-type GridLayoutMode = Exclude<PanelLayoutMode, 'main-right'>
+type GridLayoutMode = Exclude<PanelLayoutMode, 'single' | 'main-right' | 'main-left'>
 
 /** 按布局树的可视顺序展开全部标签（而不是按 groups 对象的插入顺序） */
 function orderedTabKeys(state: PanelState): string[] {
@@ -408,11 +410,13 @@ function layoutRows(keys: string[], mode: GridLayoutMode, orientation: PanelLayo
 }
 
 /**
- * 自动布局：把面板内**全部标签各自拆成独立分栏**，按所选方式均匀铺成网格。
+ * 自动布局：合并为单组，或把面板内**全部标签各自拆成独立分栏**。
  *
+ * - `single`：按可视顺序合并全部标签，保留焦点组与活动标签；
  * - 列数模式：每行最多 `cols` 格，行与行上下堆叠；
  * - 行数模式：先按行数算列数，行内横向并排、行间上下堆叠；
  * - `auto`：横屏按方阵优先列，竖屏优先行（窄侧栏里两个标签会自动上下排）。
+ * - `main-right` / `main-left`：主栏占 60%，另一侧占 40% 并上下堆叠。
  *
  * 焦点保持在原来那个活动标签所在的新组上；标签内容层按标签 key 常挂载，换组不会重挂。
  * 无标签或只剩一个标签时原样返回（没有可拆分的布局）。
@@ -426,6 +430,16 @@ export function applyAutoLayout(
   if (keys.length <= 1) return state
 
   const focusedKey = state.groups[state.activeGroupId]?.activeTabId ?? keys[0]
+  if (mode === 'single') {
+    if (state.layout.type === 'leaf' && Object.keys(state.groups).length === 1) return state
+    const gid = groupOfTab(state, focusedKey) ?? genPaneId()
+    return {
+      layout: makeLeaf(gid),
+      groups: { [gid]: { id: gid, tabIds: keys, activeTabId: focusedKey } },
+      activeGroupId: gid
+    }
+  }
+
   const groups: Record<string, PanelGroup> = {}
 
   const makeGroupLeaf = (key: string): PaneLeaf => {
@@ -435,26 +449,28 @@ export function applyAutoLayout(
   }
 
   let layout: PaneNode
-  if (mode === 'main-right') {
-    // 左侧一个主栏（首标签占 60%），其余标签在右侧上下堆叠
-    const [first, ...rest] = keys
-    const rightLeaves = rest.map(makeGroupLeaf)
-    const right: PaneNode =
-      rightLeaves.length === 1
-        ? rightLeaves[0]
+  if (mode === 'main-right' || mode === 'main-left') {
+    // 按可视顺序取标签：左主栏用首标签，右主栏用末标签，不因镜像布局打乱顺序。
+    const stackOnRight = mode === 'main-right'
+    const mainKey = stackOnRight ? keys[0] : keys[keys.length - 1]
+    const stackKeys = stackOnRight ? keys.slice(1) : keys.slice(0, -1)
+    const stackLeaves = stackKeys.map(makeGroupLeaf)
+    const stack: PaneNode =
+      stackLeaves.length === 1
+        ? stackLeaves[0]
         : {
             id: genPaneId(),
             type: 'split',
             direction: 'col',
-            sizes: rightLeaves.map(() => 1 / rightLeaves.length),
-            children: rightLeaves
+            sizes: stackLeaves.map(() => 1 / stackLeaves.length),
+            children: stackLeaves
           }
     layout = {
       id: genPaneId(),
       type: 'split',
       direction: 'row',
-      sizes: [0.6, 0.4],
-      children: [makeGroupLeaf(first), right]
+      sizes: stackOnRight ? [0.6, 0.4] : [0.4, 0.6],
+      children: stackOnRight ? [makeGroupLeaf(mainKey), stack] : [stack, makeGroupLeaf(mainKey)]
     }
   } else {
     const rows = layoutRows(keys, mode, orientation)

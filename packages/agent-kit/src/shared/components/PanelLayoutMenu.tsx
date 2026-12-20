@@ -2,7 +2,7 @@
 
 /**
  * 面板右上角的**自动布局**入口：点击后弹出一排可视化的布局缩略图，点哪张就按哪种
- * 分栏形状把面板内全部标签各自拆成独立分栏铺开。主区域（ViewPanel）与右侧面板
+ * 方案把面板内全部标签合并到单组或拆成独立分栏铺开。主区域（ViewPanel）与右侧面板
  * （SidePanel）共用这一份。
  *
  * 「自动」需要知道面板是横屏还是竖屏（窄侧栏两个标签应该上下排，宽主区域则左右排），
@@ -20,6 +20,9 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 const PANE = 'rounded-[5px] border border-foreground/20 bg-foreground/10 transition-colors group-hover:border-foreground/35 group-hover:bg-foreground/15'
 
 function LayoutPreview({ mode }: { mode: PanelLayoutMode }) {
+  if (mode === 'single') {
+    return <span className={cn(PANE, 'h-full w-full')} />
+  }
   if (mode === 'auto') {
     return (
       <span className="grid h-full w-full grid-cols-2 grid-rows-2 gap-1">
@@ -66,6 +69,17 @@ function LayoutPreview({ mode }: { mode: PanelLayoutMode }) {
       </span>
     )
   }
+  if (mode === 'main-left') {
+    return (
+      <span className="flex h-full w-full gap-1">
+        <span className="flex flex-[2] flex-col gap-1">
+          <span className={cn(PANE, 'flex-1')} />
+          <span className={cn(PANE, 'flex-1')} />
+        </span>
+        <span className={cn(PANE, 'flex-[3]')} />
+      </span>
+    )
+  }
   return null
 }
 
@@ -82,10 +96,12 @@ export function PanelLayoutMenu({ onApply, className, triggerClassName }: PanelL
   const [open, setOpen] = useState(false)
 
   const cards: Array<{ mode: PanelLayoutMode; label: string }> = [
+    { mode: 'single', label: tr('合并为一组') },
     { mode: 'auto', label: tr('横竖等分') },
     { mode: 'cols-2', label: tr('横向等分') },
     { mode: 'rows-2', label: tr('竖向等分') },
-    { mode: 'main-right', label: tr('左一右多') }
+    { mode: 'main-right', label: tr('左一右多') },
+    { mode: 'main-left', label: tr('左多右一') }
   ]
 
   const apply = (mode: PanelLayoutMode): void => {
@@ -113,7 +129,7 @@ export function PanelLayoutMenu({ onApply, className, triggerClassName }: PanelL
           sideOffset={6}
           className="w-auto max-w-[calc(100vw_-_1rem)] overflow-hidden rounded-2xl p-1.5"
         >
-          <div className="grid grid-cols-2 gap-0.5">
+          <div className="grid grid-cols-3 gap-0.5">
             {cards.map(({ mode, label }) => (
               <button
                 key={mode}

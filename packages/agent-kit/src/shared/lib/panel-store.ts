@@ -441,7 +441,7 @@ export function resizeSplit(splitId: string, sizes: number[]): void {
   })
 }
 
-/** 自动布局：把全部标签各自拆成独立分栏，按所选方式铺成网格（主区域用） */
+/** 自动布局：把全部标签合并到单组或按所选方式分栏（主区域用） */
 export function autoLayoutTabs(
   mode: PanelLayoutMode,
   orientation: PanelLayoutOrientation = 'landscape'
