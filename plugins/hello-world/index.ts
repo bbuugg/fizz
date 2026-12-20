@@ -3,6 +3,7 @@
  */
 export default {
   name: 'Hello World',
+  inject: ['rpc'],
   apply(ctx: any) {
     ctx.rpc.handle('greet', async (payload: unknown) => {
       const name =

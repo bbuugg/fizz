@@ -225,16 +225,18 @@ export function useTabMeta(): (key: string) => TabMeta {
       }
       if (isPluginTabKey(key)) {
         const tool = getToolTab(key)
-        // 图标优先用插件声明的那个（data URI 只能塞进 <img>，绝不拼进 DOM）
+        // 图标优先用这一面声明的 `icon`，没写就回退到插件自己的图标（data URI 只能塞进
+        // <img>，绝不拼进 DOM）
         const surface = pluginSurfaces.find(
           (s) => s.pluginId === tool?.pluginId && s.id === tool?.surfaceId
         )
+        const icon = surface?.icon ?? surface?.pluginIcon
         return {
           label: tool?.label || '插件',
           title: tool?.title || '插件界面',
-          icon: surface?.icon ? (
+          icon: icon ? (
             <img
-              src={surface.icon}
+              src={icon}
               alt=""
               aria-hidden
               className="size-3.5 shrink-0 object-contain"

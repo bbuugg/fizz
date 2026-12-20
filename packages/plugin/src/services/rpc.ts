@@ -32,6 +32,13 @@ export interface RpcCallContext {
   workspacePath?: string
   /** 调用方 id（前端固定是 `'surface'`；日志里能区分来源） */
   origin?: string
+  /** 宿主超时 / 取消时触发；处理器应把它传给 fetch / undici 等 */
+  signal?: AbortSignal
+}
+
+/** 注册选项：单方法超时覆盖（缺省走宿主的全局 RPC 超时；`0` = 不限制） */
+export interface RpcHandleOptions {
+  timeoutMs?: number
 }
 
 /**
@@ -46,13 +53,13 @@ export class RpcService extends Service {
     return 'rpc'
   }
 
-  private readonly handlers = new Map<string, RpcHandler>()
+  private readonly handlers = new Map<string, { handler: RpcHandler; timeoutMs?: number }>()
 
   /**
    * 注册一个方法。返回的 disposer 会绑到**发起注册的插件 fiber** 上
    * （`ctx.effect(...)` 里调用就随插件卸载回收）。
    */
-  handle(method: string, handler: RpcHandler): Dispose {
+  handle(method: string, handler: RpcHandler, options: RpcHandleOptions = {}): Dispose {
     const key = typeof method === 'string' ? method.trim() : ''
     if (!METHOD_RE.test(key)) {
       throw new Error(`RPC 方法名不合法：「${method}」（要匹配 [A-Za-z0-9][A-Za-z0-9._-]*）`)
@@ -60,11 +67,21 @@ export class RpcService extends Service {
     if (typeof handler !== 'function') throw new Error(`RPC 方法「${key}」的处理器必须是函数`)
     if (this.handlers.has(key)) throw new Error(`RPC 方法「${key}」重复注册`)
     if (this.handlers.size >= MAX_METHODS) throw new Error(`RPC 方法最多 ${MAX_METHODS} 个`)
-    this.handlers.set(key, handler)
+    const timeoutMs =
+      typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0
+        ? Math.round(options.timeoutMs)
+        : undefined
+    const entry = { handler, ...(timeoutMs === undefined ? {} : { timeoutMs }) }
+    this.handlers.set(key, entry)
     return this.bind(() => {
       // 只在还指向自己时才删：卸载顺序不保证，别人的同名方法不该被连带清掉
-      if (this.handlers.get(key) === handler) this.handlers.delete(key)
+      if (this.handlers.get(key) === entry) this.handlers.delete(key)
     })
+  }
+
+  /** 某个方法的自定义超时（毫秒；`undefined` = 用宿主默认） */
+  timeoutMsOf(method: string): number | undefined {
+    return this.handlers.get(typeof method === 'string' ? method.trim() : '')?.timeoutMs
   }
 
   /** 已注册的方法名（设置页 / 排障用） */
@@ -81,7 +98,8 @@ export class RpcService extends Service {
    */
   async invoke(method: string, payload: unknown, call: RpcCallContext = {}): Promise<unknown> {
     const key = typeof method === 'string' ? method.trim() : ''
-    const handler = this.handlers.get(key)
+    const entry = this.handlers.get(key)
+    const handler = entry?.handler
     if (!handler) {
       const known = this.methods()
       throw new Error(

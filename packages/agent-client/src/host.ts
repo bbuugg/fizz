@@ -379,6 +379,13 @@ export interface AgentHost {
   openTerminal?(options: TerminalOpenOptions): TerminalProcess
   openConversationTerminalSocket?(path: string): WorkbenchSocket
   /**
+   * 打开一条**插件级 WebSocket**（`/api/plugins/ws/<pluginId>`）。
+   *
+   * desktop 经 IPC 桥建立（无 token）；不实现（web / mobile）= 浏览器兜底拼 `?token=`。
+   * `query` 是插件自己约定的查询串（不含 `token`，也不要带前导 `?`）。
+   */
+  openPluginSocket?(pluginId: string, query?: string): WorkbenchSocket
+  /**
    * 打开一条到**远端 SSH 主机**的交互式终端。
    * 不实现（web）= 用浏览器实现打服务端 `/api/ssh/terminal` 的 WS；
    * desktop 走 IPC 桥（凭据只在服务端解密，客户端只传 hostId）。

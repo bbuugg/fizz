@@ -93,7 +93,18 @@ export function Sidebar({
           <div
             key={item.id}
             aria-hidden={active ? undefined : true}
-            className={cn("absolute inset-0", !active && "invisible")}
+            /*
+              非当前面板除了 `invisible` 还要 `opacity-0`：手机抽屉形态的
+              `ActivitySidebar` 是 `fixed z-40` 且自己带 `visibility` 过渡，父层
+              只改 `visibility` 时继承值会被它按 200ms 过渡（过渡期间规范仍按
+              visible 绘制），旧插件侧栏就会在新 activity 的侧栏上层闪一下再消失。
+              `opacity` 立即作用到整棵子树，且同样不影响布局尺寸（framer-motion
+              仍能量高度）。
+            */
+            className={cn(
+              "absolute inset-0",
+              !active && "invisible opacity-0 pointer-events-none"
+            )}
           >
             <Panel
               app={app}

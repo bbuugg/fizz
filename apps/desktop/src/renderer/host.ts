@@ -914,6 +914,10 @@ export const desktopHost: AgentHost = {
    * 服务端 PTY（WS））。
    */
   openConversationTerminalSocket: openBridgeWorkbench,
+  openPluginSocket: (pluginId, query) =>
+    openBridgeWorkbench(
+      `/api/plugins/ws/${encodeURIComponent(pluginId)}${query?.trim() ? `?${query.trim()}` : ''}`
+    ),
   openTerminal: (options) =>
     options.containerWorkspaceId ? openBridgeContainerTerminal(options) : openLocalTerminal(options),
   /** SSH 终端：连**进程内后端**的 `/api/ssh/terminal`（凭据由后端解密，渲染端只说 hostId） */
