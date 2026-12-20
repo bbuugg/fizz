@@ -30,6 +30,9 @@ import { ModelsService } from './services/models'
 import { WorkspaceService } from './services/workspace'
 import { ConversationService } from './services/conversation'
 import { LocaleService } from './services/locale'
+import type { PluginStorageService } from './services/storage'
+import type { PluginStreamService } from './services/stream'
+import type { PluginWsService } from './services/ws'
 import { HooksService } from './hooks'
 import type { Dispose, Listener, Plugin, PluginFunction, PluginObject } from './types'
 
@@ -232,6 +235,27 @@ export class Context {
         'workspace 服务未提供：这个 context 没有绑定工作区（回合请用 inject: ["workspace"] 声明依赖）'
       )
     }
+    return s
+  }
+
+  /** 插件持久化存储（`ctx.storage`）：宿主按插件 id 分配的稳定数据目录 */
+  get storage(): PluginStorageService {
+    const s = this.get<PluginStorageService>('storage')
+    if (!s) throw new Error('storage 服务未提供：这个 context 没有插件存储目录（请用 inject: ["storage"] 声明依赖）')
+    return s
+  }
+
+  /** 插件事件广播（`ctx.stream`）：前端半用 ctx.subscribe 订阅 */
+  get stream(): PluginStreamService {
+    const s = this.get<PluginStreamService>('stream')
+    if (!s) throw new Error('stream 服务未提供：这个 context 不能广播插件事件（请用 inject: ["stream"] 声明依赖）')
+    return s
+  }
+
+  /** 插件级 WebSocket 端点（`ctx.ws`）：/api/plugins/ws/<pluginId> */
+  get ws(): PluginWsService {
+    const s = this.get<PluginWsService>('ws')
+    if (!s) throw new Error('ws 服务未提供：这个 context 没有插件 WS 端点（请用 inject: ["ws"] 声明依赖）')
     return s
   }
 

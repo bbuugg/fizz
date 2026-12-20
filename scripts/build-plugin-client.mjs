@@ -287,7 +287,15 @@ async function hostShimPlugin() {
     ['react/jsx-runtime', jsxRuntimeShimCode()],
     ['react/jsx-dev-runtime', jsxRuntimeShimCode()],
     ['react-dom', reactDomShimCode()],
-    ['@fizz/agent-kit/shared/lib/utils', hostCnShimCode()]
+    ['@fizz/agent-kit/shared/lib/utils', hostCnShimCode()],
+    [
+      '@fizz/agent-kit/features/files/MonacoEditor',
+      'const __M = __FIZZ_HOST__.MonacoEditor;\nexport default __M;'
+    ],
+    [
+      '@fizz/agent-kit/shared/components/ResizeHandle',
+      'export const useDragResize = __FIZZ_HOST__.useDragResize;'
+    ]
   ])
   for (const [subpath, names] of Object.entries(HOST_UI_SHIMS)) {
     shims.set(`@fizz/ui/${subpath}`, hostUiShimCode(names))

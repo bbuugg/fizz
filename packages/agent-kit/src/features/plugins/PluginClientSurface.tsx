@@ -20,7 +20,10 @@ import { toast } from 'sonner'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openPluginTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import { initStateClient, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
+import { getZmodemBridge, openPluginSocket } from '@fizz/agent-client/web-host'
 import { Button } from '@fizz/ui/button'
 import { Spinner } from '@fizz/ui/spinner'
 import {
@@ -92,6 +95,7 @@ export function PluginClientSurface({
   id,
   params,
   clientRev,
+  tabKey,
   className
 }: {
   app: AgentApp
@@ -101,6 +105,8 @@ export function PluginClientSurface({
   params?: SurfaceParams
   /** 界面清单带来的版本指纹（缺省时每次挂载都重新拉，安全但没有缓存收益） */
   clientRev?: string
+  /** 当前标签 key（标题更新 / 关闭守卫用；侧栏面没有） */
+  tabKey?: string
   className?: string
 }) {
   const [module, setModule] = useState<PluginClientModule | null>(null)
@@ -192,6 +198,82 @@ export function PluginClientSurface({
     [pluginId, tr]
   )
 
+  /** 关闭 / 刷新守卫由插件注册；tabKey 变了要重新挂登记 */
+  const closeGuardRef = useRef<(() => boolean | Promise<boolean>) | null>(null)
+  useEffect(() => {
+    if (!tabKey) return
+    return registerTabCloseGuard(tabKey, {
+      beforeClose: async () => {
+        const guard = closeGuardRef.current
+        if (!guard) return 'close'
+        try {
+          return (await guard()) ? 'close' : 'cancel'
+        } catch {
+          return 'cancel'
+        }
+      },
+      beforeReload: async () => {
+        const guard = closeGuardRef.current
+        if (!guard) return 'reload'
+        try {
+          return (await guard()) ? 'reload' : 'cancel'
+        } catch {
+          return 'cancel'
+        }
+      }
+    })
+  }, [tabKey])
+
+  const setTitle = useCallback(
+    (label: string) => {
+      if (tabKey) setToolTabTitle(tabKey, label)
+    },
+    [tabKey]
+  )
+
+  const setCloseGuard = useCallback((guard: (() => boolean | Promise<boolean>) | null) => {
+    closeGuardRef.current = guard
+  }, [])
+
+  const openSocket = useCallback(
+    (query?: string) => {
+      const parts = [query?.trim() ?? '']
+      if (workspaceId) parts.push(`workspaceId=${encodeURIComponent(workspaceId)}`)
+      const qs = parts.filter(Boolean).join('&')
+      return openPluginSocket(pluginId, qs || undefined)
+    },
+    [pluginId, workspaceId]
+  )
+
+  const subscribe = useCallback(
+    (event: string, handler: (data: unknown) => void) => {
+      initStateClient()
+      return subscribeServerEvent((serverEvent) => {
+        if (
+          serverEvent.type === 'plugin-event' &&
+          serverEvent.pluginId === pluginId &&
+          serverEvent.event === event
+        ) {
+          handler(serverEvent.data)
+        }
+      })
+    },
+    [pluginId]
+  )
+
+  const pickFiles = useCallback(async () => {
+    const bridge = getZmodemBridge()
+    const picked = await bridge.pickFiles()
+    return picked.map((file) => ({ name: file.name, size: file.size, data: file.data }))
+  }, [])
+
+  const saveFile = useCallback(async (defaultName: string, data: Uint8Array) => {
+    const bridge = getZmodemBridge()
+    const target = await bridge.askSavePath(defaultName)
+    if (!target) return null
+    return await bridge.saveFileTo(target, data)
+  }, [])
+
   const context = useMemo<PluginClientRenderContext>(
     () => ({
       pluginId,
@@ -200,9 +282,29 @@ export function PluginClientSurface({
       ...(params ? { params } : {}),
       openView,
       rpc,
-      notify
+      notify,
+      openSocket,
+      subscribe,
+      setTitle,
+      setCloseGuard,
+      pickFiles,
+      saveFile
     }),
-    [pluginId, id, kind, params, openView, rpc, notify]
+    [
+      pluginId,
+      id,
+      kind,
+      params,
+      openView,
+      rpc,
+      notify,
+      openSocket,
+      subscribe,
+      setTitle,
+      setCloseGuard,
+      pickFiles,
+      saveFile
+    ]
   )
 
   const retry = useCallback(() => {

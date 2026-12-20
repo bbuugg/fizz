@@ -28,6 +28,7 @@ import { invalidatePluginModule } from '@fizz/plugin/loader'
 import { discoverServerPlugins } from '@/lib/server/plugin-roots'
 import { syncPluginRootDeps } from '@/lib/server/plugin-deps'
 import { invalidatePluginModels, refreshPluginModels } from '@/lib/server/plugin-models'
+import { invalidatePluginRuntime } from '@/lib/server/plugin-runtime'
 import { invalidateConversationHooks } from '@/lib/server/conversation-hooks'
 import { domain } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
@@ -85,6 +86,7 @@ export async function POST(request: Request): Promise<Response> {
   // 两种 key 都清：`workspaceId` 那份（带项目的上传）与 '' 那份（不带项目的上传）
   await invalidateConversationHooks(workspace?.id)
   invalidatePluginModels()
+  await invalidatePluginRuntime()
   domain.deletePluginValues(pluginId)
   const global = domain.getGlobalPluginSettings()
   domain.saveGlobalPluginSettings({ disabled: global.disabled.filter((x) => x !== pluginId) })

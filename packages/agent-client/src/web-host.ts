@@ -19,6 +19,7 @@
 import type { SshConnectProgress, TerminalServerMessage } from '@fizz/contracts/agent-api'
 import { SPEECH_WS_PATH } from '@fizz/contracts'
 import {
+  PLUGIN_WS_PATH,
   TERMINAL_WS_PATH,
   sshTerminalWsPath
 } from '@fizz/contracts/agent-api'
@@ -120,6 +121,23 @@ export function openSpeechSocket(): WorkbenchSocket {
   const host = getAgentHostOrNull()
   if (host?.openSpeechSocket) return host.openSpeechSocket()
   return browserOpenSpeechSocket()
+}
+
+/**
+ * 插件级 WebSocket：`/api/plugins/ws/<pluginId>`。
+ *
+ * desktop 由主进程经 IPC 桥建立（进程内直连，不需要 token）；web / mobile 走浏览器 WS，
+ * token 放查询参数。`query` 由插件自己传（例如 workspaceId），这里只补 token。
+ */
+export function openPluginSocket(pluginId: string, query?: string): WorkbenchSocket {
+  const host = getAgentHostOrNull()
+  if (host?.openPluginSocket) return host.openPluginSocket(pluginId, query)
+  const connection = requireConnection()
+  const base = `${PLUGIN_WS_PATH}/${encodeURIComponent(pluginId)}`
+  const extra = query?.trim() ? `${query.trim()}&` : ''
+  return createWorkbenchSocket(
+    wsUrlFor(connection, `${base}?${extra}token=${encodeURIComponent(connection.token)}`)
+  )
 }
 
 /**

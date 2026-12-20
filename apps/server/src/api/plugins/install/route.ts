@@ -40,6 +40,7 @@ import type { PluginDescriptor } from '@fizz/plugin'
 import { discoverServerPlugins, withRuntimeConfig } from '@/lib/server/plugin-roots'
 import { syncPluginRootDeps } from '@/lib/server/plugin-deps'
 import { invalidatePluginModels, refreshPluginModels } from '@/lib/server/plugin-models'
+import { invalidatePluginRuntime } from '@/lib/server/plugin-runtime'
 import { invalidateConversationHooks } from '@/lib/server/conversation-hooks'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import {
@@ -123,6 +124,7 @@ export async function POST(request: Request): Promise<Response> {
     // 全局插件（workspace 为空）影响所有工作区；项目级只影响这一个
     await invalidateConversationHooks(workspace?.id)
     invalidatePluginModels()
+    await invalidatePluginRuntime()
   }
 
   try {
@@ -203,6 +205,7 @@ export async function POST(request: Request): Promise<Response> {
     invalidatePluginModule()
     await invalidateConversationHooks(workspace?.id)
     invalidatePluginModels()
+    await invalidatePluginRuntime()
     if (scope === 'global') await refreshPluginModels()
 
     return scope === 'global' ? listGlobal() : listWorkspace(workspace?.id)

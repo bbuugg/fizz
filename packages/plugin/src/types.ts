@@ -67,7 +67,7 @@ export type StandardPluginSource = 'builtin' | 'workspace' | 'user'
  * 「插件」打开的是插件列表，点插件就在主区域开标签页（见 `activity-ids.ts` 的说明）。
  */
 export interface PluginStaticSurface {
-  /** 面种类：清单里只能是 `view`（标签页） */
+  /** 面种类：清单里只能是 `view` */
   kind: 'view'
   /** 面 id（插件内唯一；bundle 用它认领渲染函数） */
   id: string
@@ -77,6 +77,25 @@ export interface PluginStaticSurface {
   icon?: string
   /** 排序（升序；缺省 100）。最小的那个就是点插件时默认打开的面 */
   order?: number
+  /**
+   * 这一面放在哪：`tab`（主区域标签页，缺省）/ `sidebar`（活动栏功能区的侧边栏）。
+   *
+   * `sidebar` 面由清单的 `client.activity` 引用，不出现在「插件」列表的可点击行里；
+   * 它通过 `ctx.openView` 打开主区域标签页。
+   */
+  placement?: 'tab' | 'sidebar'
+}
+
+/** 插件在活动栏贡献一个独立入口（图标 + 自己的侧边栏面） */
+export interface PluginActivityDeclaration {
+  /** 活动 id（全局唯一，建议 `<pluginId>` 前缀；缺省用 pluginId） */
+  id?: string
+  /** 活动栏悬浮提示 */
+  title: string
+  /** 活动栏图标（data URI；缺省用插件图标） */
+  icon?: string
+  /** 侧边栏用哪个面渲染（`client.surfaces` 里 placement: 'sidebar' 的面 id） */
+  surfaceId: string
 }
 
 /**
@@ -94,6 +113,8 @@ export interface PluginClientManifest {
   entry: string
   /** 这个插件要占的界面 */
   surfaces?: PluginStaticSurface[]
+  /** 可选：在活动栏贡献一个独立入口 + 自己的侧边栏 */
+  activity?: PluginActivityDeclaration
 }
 
 /**
