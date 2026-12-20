@@ -2,7 +2,7 @@
 import { useContext } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { HeaderLayoutContext, WorkspaceLayout } from './WorkspaceLayout'
+import { HeaderLayoutContext, ShellChrome, WorkspaceLayout } from './WorkspaceLayout'
 
 const host = vi.hoisted(() => ({ capabilities: { nativeTitleBar: false } }))
 vi.mock('@fizz/agent-client/host', () => ({ getAgentHost: () => host }))
@@ -50,5 +50,20 @@ describe('侧栏收起后的标题栏', () => {
       <WorkspaceLayout mobile collapsed hasSidebar main={null}>{null}</WorkspaceLayout>,
     )
     expect(html).toContain('aria-label="搜索"')
+  })
+
+  it('原生桌面融合态下窗口控制区与标签栏同高，不因顶部留白压矮导致图标偏高', () => {
+    host.capabilities.nativeTitleBar = true
+    const html = renderToStaticMarkup(
+      <ShellChrome.Provider
+        value={{ windowControls: <span>controls</span>, windowControlsWidth: 132 }}
+      >
+        <WorkspaceLayout mobile={false} collapsed={false} hasSidebar main={null}>{null}</WorkspaceLayout>
+      </ShellChrome.Provider>,
+    )
+    const controls = html.match(/<div class="absolute z-30 flex items-center[^"]*"/)?.[0] ?? ''
+    expect(controls).toContain('h-[var(--app-titlebar-height)]')
+    expect(controls).toContain('md:top-1.5')
+    expect(controls).not.toContain('-_0.375rem')
   })
 })
