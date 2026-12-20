@@ -4,11 +4,12 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "最小示例插件：在界面里显示 Hello World",
+  "description": "示例插件：展示插件前端半可用的能力（Toast、弹窗、RPC、组件、标签页）",
   "client": {
     "entry": "client.js",
     "surfaces": [
-      { "kind": "view", "id": "main", "title": "Hello World", "order": 0 }
+      { "kind": "view", "id": "main", "title": "Hello World", "order": 0 },
+      { "kind": "view", "id": "detail", "title": "详情页", "order": 10 }
     ]
   }
 }

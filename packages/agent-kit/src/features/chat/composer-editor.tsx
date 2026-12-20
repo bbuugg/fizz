@@ -74,8 +74,8 @@ export interface ComposerHandle {
   /** 把一段纯文字插到光标处（换行按段落断开） */
   insertText: (text: string) => void
   attachFiles: (files: File[]) => boolean
-  /** 文件面板点名：在光标后插入文件节点，不替换已选中的草稿文字 */
-  insertMention: (path: string) => void
+  /** 文件面板点名：在光标后插入文件 / 文件夹节点，不替换已选中的草稿文字 */
+  insertMention: (path: string, kind?: 'file' | 'dir') => void
   /**
    * 编辑器「添加文本 / 选区到会话」：插文件 chip + 一段围栏代码（形状见
    * `shared/lib/editor-snippet.ts`）。同样不替换已有选中文字。

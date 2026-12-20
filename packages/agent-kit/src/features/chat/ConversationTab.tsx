@@ -677,9 +677,9 @@ export function ConversationTab({
             panelKey={key}
             visible={active && sideTab === 'files'}
             reloadNonce={sideTabReloads[tabKey] ?? 0}
-            onInsertFile={(path) => {
+            onInsertFile={(path, kind) => {
               if (isMobile) collapseSidePanelOf(key)
-              requestAnimationFrame(() => composerRef.current?.insertMention(path))
+              requestAnimationFrame(() => composerRef.current?.insertMention(path, kind))
             }}
             onInsertSnippet={(snippet: EditorSnippet) => {
               if (isMobile) collapseSidePanelOf(key)
