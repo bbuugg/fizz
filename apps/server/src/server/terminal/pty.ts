@@ -1,7 +1,6 @@
 /**
  * 三端会话终端共用的 PTY 进程层。连接管理、保活和屏幕快照由 persistent.ts 负责。
  */
-import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -37,14 +36,6 @@ export interface TerminalSession {
   write(data: string | Uint8Array): void
   resize(cols: number, rows: number): void
   kill(): void
-  /**
-   * 「停止」：把当前前台命令连同它的子进程收掉，**shell 保留**（终端还能继续用）。
-   *
-   * ⚠️ 拿不到前台进程组（停在提示符上 / Windows / 容器）时**什么都不做** —— 绝不能退回
-   * 整树杀：调用方是 Ctrl+C 的延时补刀，那等于用户按几下 Ctrl+C 终端就没了。
-   * 返回 Promise 是因为 POSIX 下要先往 PTY 里探一下前台 pgid（最多 600ms）。
-   */
-  stopForeground(): Promise<void>
 }
 
 interface TerminalHandlers {
@@ -335,84 +326,8 @@ export function openTerminalSession(
       agentMonitor.stop()
       killProcessTree(proc)
       sessions.delete(id)
-    },
-    /**
-     * 「停止」：把当前前台作业连同它的子进程一起收掉，shell 自己保留 —— 终端还能继续用。
-     *
-     * 与 `kill()` 的区别是**不删会话**、不置 `killed`。用户的预期是「Ctrl+C 不够，
-     * 我要把这条命令彻底杀掉」，而不是「关掉终端」。
-     *
-     * 前台作业通常已经自成一个进程组（作业控制），给 `-pgid` 发信号即可。
-     *
-     * ⚠️ **拿不到前台作业时什么都不做，绝不退回整树杀**。这条路径由 Ctrl+C 的延时补刀
-     * 调用（`TerminalPanel`，1.2s 后），退回整树杀 = 用户按几下 Ctrl+C 整条终端就没了
-     * （用户报过「本地终端多次 Ctrl+C 直接断开」；SSH 通道不实现 `stop`，
-     * 那条路的延迟兜底根本不挂，见 `apps/desktop/src/renderer/host.ts`）。
-     * 落在这一档的情况：
-     * - 停在提示符上（`tpgid` 与 shell 自己的组相同）—— 本来就没有东西可停；
-     * - Windows 的 ConPTY 没有进程组概念 —— 只能 `taskkill /T`（连 shell 一起没），
-     *   宁可让用户关标签，也不替他关终端；
-     * - 容器型项目的终端 —— pid 在宿主上是 `docker exec` 客户端，前台作业在**容器**里，
-     *   宿主查不到对应关系；硬按宿主号 kill 会打到毫不相干的本机进程组。
-     */
-    stopForeground: async () => {
-      const pgid = await foregroundPgid(proc, Boolean(containerTarget))
-      if (!pgid) return
-      try {
-        // SIGTERM 而不是 SIGHUP：vite / node 这类对 SIGHUP 有时不理会，TERM 才是「请你退出」
-        process.kill(-pgid, 'SIGTERM')
-      } catch {
-        // 组没了（已经自己退了）：什么都不用做
-        return
-      }
-      // 兜底升级：1.5s 后整组还在就 SIGKILL（与 killPtyTree 同一节奏）
-      const timer = setTimeout(() => {
-        try {
-          process.kill(-pgid, 'SIGKILL')
-        } catch {
-          // 已退出
-        }
-      }, 1500)
-      timer.unref?.()
     }
   }
-}
-
-/**
- * 读终端上的**前台进程组**：宿主侧 `ps -o tpgid=` 查一次，返回 0 表示「不知道」。
- *
- * 为什么不再「往 PTY 里打一条 `printf` 命令，从回显里取答案」：那行探测命令会**出现在
- * 用户的终端里**（以前只在点「停止」时发生一次；现在 Ctrl+C 的延时补刀每按一次就走一趟，
- * 等于每按一次 Ctrl+C 就往回显里插一行 `printf '__FIZZ_PGID__…'`）。`ps` 的 `tpgid`
- * 就是终端的前台进程组，同一个答案、零副作用。
- *
- * 返回 0 的四种情况（调用方据此**什么都不做**，绝不回退整树杀）：
- * - 进程已经没了 / `ps` 执行失败；
- * - Windows 的 ConPTY 没有进程组概念（直接返回 0，连 `ps` 都不跑）；
- * - 容器型终端：pid 是宿主上的 `docker exec` 客户端，前台作业在容器命名空间里，对不上号；
- * - 前台组 == shell 自己的组：停在提示符上，没有作业可停。
- */
-function foregroundPgid(proc: pty.IPty, container: boolean): Promise<number> {
-  if (process.platform === 'win32' || container) return Promise.resolve(0)
-  return new Promise((resolve) => {
-    execFile(
-      'ps',
-      ['-o', 'tpgid=,pgid=', '-p', String(proc.pid)],
-      { windowsHide: true },
-      (err, stdout) => {
-        if (err) {
-          resolve(0)
-          return
-        }
-        // 形如 `  1234   1234`（Linux）或空（进程刚没）。BSD 系不认 `tpgid` 会走上面的 err
-        const [tpgid, shellPgid] = stdout
-          .trim()
-          .split(/\s+/)
-          .map((value) => Number(value))
-        resolve(Number.isFinite(tpgid) && tpgid > 0 && tpgid !== shellPgid ? tpgid : 0)
-      }
-    )
-  })
 }
 
 /** 进程退出前收掉所有 shell 子进程（Windows 上不显式 kill 会留孤儿） */

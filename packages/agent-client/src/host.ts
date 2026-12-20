@@ -43,23 +43,6 @@ export interface TerminalProcess {
   write(data: string | Uint8Array): void
   resize(cols: number, rows: number): void
   kill(): void
-  /**
-   * 「停止」：收掉**当前前台命令**（连同它的子进程），终端本身保留。
-   *
-   * 与 `write('\x03')` 的区别是**强制**：`\x03` 只是 SIGINT 请求，程序可以不理（用户
-   * 报过「AI 跑 `npx vite` 之后我手动停止，停不下来」），所以停止按钮除了发 `\x03`
-   * 还要调它。引擎侧：web 发 `{type:'stop'}` 让服务端按前台进程组杀；desktop 走 IPC
-   * （`agent:pty:stop`，按 `ps` 探到的前台进程组杀）。
-   *
-   * ⚠️ **必须只动前台那条命令，绝不能把终端一起收掉**：它由 Ctrl+C 的延时补刀调用，
-   * 杀 shell = 用户按几次 Ctrl+C 终端就断开（用户报过）。拿不到前台作业（停在提示符上 /
-   * Windows 的 ConPTY / 容器）就**什么都不做**。不实现时 UI 退回只发 `\x03`。
-   *
-   * ⚠️ SSH 通道**必须不实现**：远端进程组不在宿主视野里，能做到的只有「再发一次 `\x03`」，
-   * 而那是替用户自动又按一次 Ctrl+C —— 命令已经退出时，那记迟到的中断会在提示符上再回显
-   * 一个 `^C`（见 `apps/desktop/src/renderer/host.ts`）。
-   */
-  stop?(): void
   /** 订阅输出（PTY 原始字节）；返回退订函数 */
   onData(cb: (data: Uint8Array) => void): () => void
   /**

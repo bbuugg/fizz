@@ -1070,19 +1070,7 @@ export type TerminalClientMessage =
   | { type: "input"; data: string }
   | { type: "resize"; cols: number; rows: number }
   /** 心跳探活：客户端每 10s 发一次，服务端回 `pong`（应用层，撑过代理空闲超时） */
-  | { type: "ping" }
-  /**
-   * 「停止」：收掉当前前台命令的**整棵进程树**，shell 保留（终端继续可用）。
-   *
-   * 为什么需要它：`input` 发 `\x03`（SIGINT）只是一个「请求」—— 程序可以不理
-   * （`npx vite` 在有些 shell / 平台上就不退），也可以自己吞掉。用户点了停止却没停，
-   * 就是这个原因（「我手动停止竟然都停不下来」）。这条帧是**兜底**：服务端定位前台
-   * 进程组后 SIGTERM，1.5s 不到再 SIGKILL 整组；实在定位不到就连 shell 一起按树杀。
-   *
-   * 只对本机 PTY（`/api/terminal`）有意义；SSH 通道（`/api/ssh/terminal`）**直接忽略**
-   * （远端进程组不在宿主视野里，能做的只有再发一次 `\x03`，那等于替用户又按一次 Ctrl+C）。
-   */
-  | { type: "stop" };
+  | { type: "ping" };
 
 /**
  * SSH 建连阶段（客户端据此渲染「连接进度」浮层，参考 dogi 的 `SshConnectCard`）。

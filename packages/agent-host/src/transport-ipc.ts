@@ -510,12 +510,6 @@ export function registerAgentTransportIpc(): void {
     getPtySession(sessionId)?.kill()
   })
 
-  // 「停止」：只收前台命令的进程树，**不删 `ptyOwners`** —— 终端还是这个窗口的，
-  // 还能接着用。与 ptyKill（关终端）是两件事，别合并。
-  ipcMain.handle(AGENT_IPC.ptyStop, (_event, sessionId: string): void => {
-    getPtySession(sessionId)?.stop()
-  })
-
   // ---------- ZMODEM（rz/sz）文件传输 ----------
   //
   // 与 `pickDirectory` 同一类：不是「传输」，但都是「渲染端唯一能碰主进程文件系统」的能力。

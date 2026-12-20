@@ -130,7 +130,6 @@ export function connectTerminal(o: PersistentOptions, open: (path: string) => Wo
       rows = r
       if (writable) send({ type: 'resize', cols, rows })
     },
-    stop: o.sshHostId ? undefined : () => { if (writable) send({ type: 'stop' }) },
     onData(cb) { data.add(cb); return () => data.delete(cb) },
     onExit(cb) { exit.add(cb); return () => exit.delete(cb) },
     onProgress(cb) { progress.add(cb); return () => progress.delete(cb) }

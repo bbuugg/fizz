@@ -10,7 +10,6 @@
  */
 import type { Terminal } from '@xterm/xterm'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
-import type { InputLine } from '@fizz/agent-kit/shared/lib/terminal-prediction'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import type { ZmodemController } from './zmodem-controller'
 
@@ -24,8 +23,6 @@ export interface TerminalKeyHandlerOptions {
   /** ZMODEM 控制器：传输中 / 排水期内 Ctrl+C 要变成「中止传输」 */
   zmodemRef: { current: ZmodemController | null }
   fontSizeRef: { current: number }
-  /** 本地跟踪的命令行（判断「用户这 1.2s 里有没有又敲字」，见 Ctrl+C 的延时兜底） */
-  inputBufRef: { current: InputLine }
   applyFontSize: (size: number) => void
   /** Ctrl+0：回到当前环境的缺省字号 */
   resetFontSize: () => void
@@ -44,7 +41,6 @@ export function attachTerminalKeyHandler(options: TerminalKeyHandlerOptions): vo
     processRef,
     zmodemRef,
     fontSizeRef,
-    inputBufRef,
     applyFontSize,
     resetFontSize,
     clearInputTracking
@@ -105,31 +101,18 @@ export function attachTerminalKeyHandler(options: TerminalKeyHandlerOptions): vo
          */
         term.scrollToBottom()
         /*
-         * ⚠️ Ctrl+C 也不能只发 `\x03`：那是「请中断」，程序可以自己捕获后继续跑
-         * （`npx vite` / 各种 watch 模式都会吞掉 SIGINT 只做热重启），用户看到的
-         * 就是「Ctrl+C 按烂了也停不下来」。1.2s 后如果进程还在，走引擎的**强停**。
+         * 只发 `\x03`，不做「1.2s 后强停前台进程组」的延时补刀：
          *
-         * ⚠️ 强停的边界是「前台那条命令」，**不是终端**：引擎侧（`agent-host/pty.ts` 与
-         * 服务端 `terminal/pty.ts`）只在**确实存在前台作业**时才动手，拿不到前台作业
-         * （停在提示符上 / Windows / 容器）就什么都不做。曾经桌面端直接 `taskkill /T /F`
-         * 整棵树、服务端探不到就退回整树杀 —— 用户按几次 Ctrl+C 整条本地终端就断开了。
+         * - `\x03` 是终端的标准语义（内核向前台进程组发 SIGINT），提示符回来了就是停了；
+         * - 判据「前台进程组还在不在」分不清「程序吞了 SIGINT」和「程序本来就不该被杀」：
+         *   vim / tmux / python REPL / 本地 `ssh` 客户端在 Ctrl+C 后都还留在前台（它们自己
+         *   处理这个按键），1.2s 后补 SIGTERM 会把它们直接干掉（SSH 连接、REPL 会话一起没）；
+         * - Windows 的 ConPTY、容器终端、SSH 通道根本没有前台进程组可查，补刀是空操作，
+         *   只剩一个副作用：延时期间用户已经起了下一条命令时，把它一起 TERM 掉，终端里
+         *   只留一句 Terminated，再敲一次才正常。
          *
-         * ⚠️ SSH 通道**不实现 `stop`**（`TerminalProcess.stop?` 可选），所以这条延时兜底
-         * 在那条通道上根本不会挂：它以前是「再补发 `\x03` / `\x1c`」，等于替用户又按一次
-         * Ctrl+C —— 命令早退出了，1.2s 后那记 `\x03` 落在提示符上又回显一个 `^C`
-         * （用户报过「按一次 Ctrl+C，过一会终端里又出现 `^C`」）。
-         *
-         * 判据用「终端有没有重新出现提示符」太脆（自定义 PS1、多行提示符都会误判），
-         * 所以这里只做**延时兜底**：真停了则无事发生（前台组已经空了）。
+         * 要强杀不理会 SIGINT 的程序，由用户自己再按一次 Ctrl+C 或关掉标签。
          */
-        const proc = processRef.current
-        if (proc?.stop) {
-          window.setTimeout(() => {
-            // 这期间用户可能已经又敲了新命令：只在「没有新输入」时才补这一刀
-            if (inputBufRef.current.text.length > 0) return
-            proc.stop?.()
-          }, 1200)
-        }
       }
       return false
     }

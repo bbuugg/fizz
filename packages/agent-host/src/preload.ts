@@ -86,9 +86,6 @@ export function createAgentTransportBridge(): AgentTransportBridge {
     ptyKill: (sessionId: string) =>
       ipcRenderer.invoke(AGENT_IPC.ptyKill, sessionId) as Promise<void>,
 
-    ptyStop: (sessionId: string) =>
-      ipcRenderer.invoke(AGENT_IPC.ptyStop, sessionId) as Promise<void>,
-
     onPtyData: (cb: (event: PtyDataEvent) => void) => {
       const listener = (_e: unknown, payload: PtyDataEvent): void => cb(payload)
       ipcRenderer.on(AGENT_IPC.ptyData, listener)

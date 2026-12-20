@@ -15,7 +15,6 @@
  * **同一个 `appLog` 单例**，所以这里记的终端日志在日志面板（`GET /api/app-log`）里读得到。
  * 它只是「把文本回填进一条日志」，不碰会话生命周期，不违反上面「两份独立实现」的取舍。
  */
-import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -37,8 +36,6 @@ export interface PtySessionHandle {
   write(data: string | Uint8Array): void
   resize(cols: number, rows: number): void
   kill(): void
-  /** 「停止」：收掉前台命令的进程树（shell 可能一起没，见实现处的注释） */
-  stop(): void
 }
 
 /** cwd 不存在 / 不是目录时退回主目录（工作区目录可能刚被删） */
@@ -150,58 +147,6 @@ export function openPtySession(input: PtyOpenRequest, handlers: PtyHandlers): st
  */
 const killTree = (proc: pty.IPty): void => killPtyTree(proc)
 
-/** POSIX：SIGTERM 之后等这么久还没干净就 SIGKILL 整个前台组（与 killPtyTree 同一节奏） */
-const STOP_ESCALATE_MS = 1500
-
-/**
- * 收掉**前台作业**，绝不动 shell 本身。
- *
- * 判据是 `ps -o tpgid=`（终端的前台进程组）：
- * - `tpgid !== pgid` → 有前台作业（交互式 shell 的作业控制会把它单独成组）→ 杀那一组；
- * - `tpgid === pgid`（或读不出来）→ 正停在提示符上，**什么都不做**。
- *
- * 为什么不再按树杀（`killPtyTree`）兜底：那是「关掉终端」，而调用方是 Ctrl+C 的延时补刀，
- * 用户按几下就整条终端没了（详见下面 `stop` 的注释）。宁可「这条命令没停掉、让用户关标签」，
- * 也不能替用户关掉他正在用的终端。
- *
- * ⚠️ SSH 终端根本没有这个能力（`apps/desktop/src/renderer/host.ts` 刻意不实现 `stop`）：
- * 远端进程组不在宿主视野里，以前那记「补发 `\x03`」只会让命令退出 1.2s 后再冒出个 `^C`。
- *
- * Windows 直接返回：ConPTY 没有进程组，能做的只有 `taskkill /T`（连 shell 一起没），
- * 与 SSH 通道同款处理 —— Ctrl+C 只发 `\x03`，不补刀。
- */
-function stopForeground(proc: pty.IPty): void {
-  if (process.platform === 'win32') return
-  execFile(
-    'ps',
-    ['-o', 'tpgid=,pgid=', '-p', String(proc.pid)],
-    { windowsHide: true },
-    (err, stdout) => {
-      // 进程没了 / 平台不认 `tpgid`（BSD 系）：保留终端，不猜
-      if (err) return
-      const [tpgid, pgid] = stdout
-        .trim()
-        .split(/\s+/)
-        .map((value) => Number(value))
-      if (!Number.isFinite(tpgid) || !tpgid || tpgid === pgid) return
-      try {
-        process.kill(-tpgid, 'SIGTERM')
-      } catch {
-        // 组自己退了
-        return
-      }
-      const timer = setTimeout(() => {
-        try {
-          process.kill(-tpgid, 'SIGKILL')
-        } catch {
-          // 已退出
-        }
-      }, STOP_ESCALATE_MS)
-      timer.unref?.()
-    }
-  )
-}
-
 export function getPtySession(id: string): PtySessionHandle | undefined {
   const proc = sessions.get(id)
   if (!proc) return undefined
@@ -229,18 +174,6 @@ export function getPtySession(id: string): PtySessionHandle | undefined {
       if (entry) entry.killed = true
       killTree(proc)
       sessions.delete(id)
-    },
-    /**
-     * 「停止」：只收掉**前台作业**，shell 必须留着（终端还能继续用）。
-     *
-     * ⚠️ 这里原来是 `killTree(proc)`（整棵树）—— 而 `TerminalPanel` 的 Ctrl+C 在 1.2s 后
-     * 会调它做兜底（「程序吞掉 SIGINT 按烂了也停不下来」）。于是**每按一次 Ctrl+C 就把
-     * 整条本地终端干掉**：用户看到的就是「按几次 Ctrl+C 直接断开」（SSH 通道不实现
-     * `stop`，压根不会走到这记补刀）。强停的边界必须是「前台那条命令」，
-     * 不是「终端」。见 `stopForeground`。
-     */
-    stop: () => {
-      stopForeground(proc)
     }
   }
 }

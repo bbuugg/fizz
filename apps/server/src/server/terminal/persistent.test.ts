@@ -7,7 +7,7 @@ function setup() {
   const id = 'term-' + 'a'.repeat(32)
   const url = new URL(`http://local/?terminalId=${id}&workspaceId=w&conversationId=c&cols=80&rows=24`)
   const sessions = new TerminalSessions()
-  const proc = { write: vi.fn(), resize: vi.fn(), kill: vi.fn(), stopForeground: vi.fn() }
+  const proc = { write: vi.fn(), resize: vi.fn(), kill: vi.fn() }
   let sink: TerminalChannelSink
   const create = vi.fn((s: TerminalChannelSink) => { sink = s; return proc })
   function attach() {
@@ -109,7 +109,7 @@ describe('会话终端', () => {
     expect(peer.onExit).toHaveBeenCalledWith(-1, true)
   })
 
-  it('单端控制，接管后旧连接的写入、强停、改尺寸与结束无效', () => {
+  it('单端控制，接管后旧连接的写入、改尺寸与结束无效', () => {
     const t = setup()
     const a = t.attach().client
     const b = t.attach().client
@@ -117,12 +117,10 @@ describe('会话终端', () => {
     b.takeover()
     a.write('blocked')
     a.resize(100, 40)
-    a.stopForeground?.()
     a.kill()
     expect(t.sessions.close('c', 'w', t.id)).toBe(false)
     expect(t.proc.kill).not.toHaveBeenCalled()
     expect(t.proc.resize).not.toHaveBeenCalled()
-    expect(t.proc.stopForeground).not.toHaveBeenCalled()
     b.write('ok')
     b.detach()
     a.write('again')

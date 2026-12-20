@@ -430,18 +430,6 @@ function openLocalTerminal({
       offExit()
       if (sessionId) void bridge.ptyKill(sessionId)
     },
-    /*
-     * 「停止」：让主进程收掉**前台作业**（POSIX 上按 `ps` 探到的前台进程组发信号），
-     * 不置 `dead`、不断订阅 —— 终端还在，输出还在，用户接着用。
-     *
-     * 为什么不复用 `kill()`：那是「关掉这个终端标签」，会把 `sessionId` 作废、
-     * 让外壳以为终端没了。用户按 Ctrl+C 只是要那条命令死、端口释放。
-     * 引擎侧（`agent-host/src/pty.ts` 的 `stopForeground`）拿不到前台作业时什么都不做 ——
-     * 这条由 Ctrl+C 的延时补刀调用，**不能**把 shell 一起杀掉。
-     */
-    stop: () => {
-      if (sessionId) void bridge.ptyStop(sessionId)
-    },
     onData: (cb) => {
       dataSubs.add(cb)
       return () => dataSubs.delete(cb)
@@ -673,17 +661,6 @@ function openBridgeSshTerminal({ hostId, cols, rows, cwd }: SshTerminalOpenOptio
       offMessage()
       socket.close()
     },
-    /*
-     * SSH 终端**刻意不实现 `stop`**（`TerminalProcess.stop?` 是可选的）。
-     *
-     * 远端进程组不在宿主视野里，这里够不到任何进程 —— 以前这里是「再补发 `\x03` + `\x1c`」，
-     * 表面上像「够到哪算哪」，实际只是**替用户自动又按了一次 Ctrl+C**：
-     * `TerminalPanel` 的 Ctrl+C 会在 1.2s 后调它做兜底，于是用户看到的是「命令已经退出、
-     * 过一会儿终端里又冒出一个 `^C`」（那记迟到的 `\x03` 落在已经回到提示符的 shell 上）。
-     * 发 stop 帧同样没用：服务端 SSH 通道只认 input / resize / ping（见 `ssh/ws.ts`）。
-     *
-     * 所以：不实现 = 面板只发一次 `\x03`，要强杀远端命令由用户自己再按（或去远端 kill）。
-     */
     onData: (cb) => {
       dataSubs.add(cb)
       return () => dataSubs.delete(cb)
@@ -702,7 +679,7 @@ function openBridgeSshTerminal({ hostId, cols, rows, cwd }: SshTerminalOpenOptio
 /**
  * 容器终端（容器型项目）：连服务端 `/api/terminal?container=<工作区 id>`，
  * 由服务端现算容器名并 `docker exec` 进去 —— 与 web 端同一条协议
- * （JSON 控制帧 input / resize / stop，二进制输出帧 + JSON `exit`）。
+ * （JSON 控制帧 input / resize，二进制输出帧 + JSON `exit`）。
  *
  * 为什么不复用主进程的本机 PTY：容器不归宿主进程管 —— 容器名约定
  * （`fizz-proj-<slug>`）只在服务端有一份，也只有服务端能校验「这个工作区确实是容器型项目」。
@@ -759,15 +736,6 @@ function openBridgeContainerTerminal({
       closedByUs = true
       offMessage()
       socket.close()
-    },
-    /*
-     * 「停止」：容器里的 shell 是本机 docker exec 拉起的进程树，服务端够得着
-     * （`session.stopForeground()`），所以这里**发 stop 帧**而不是只发 Ctrl+C
-     * —— 与 SSH 通道不同（那条远端进程组不在宿主视野里）。
-     */
-    stop: () => {
-      if (closedByUs) return
-      socket.send(JSON.stringify({ type: 'stop' }))
     },
     onData: (cb) => {
       dataSubs.add(cb)

@@ -35,12 +35,6 @@ export const AGENT_IPC = {
   ptyWrite: 'agent:pty:write',
   ptyResize: 'agent:pty:resize',
   ptyKill: 'agent:pty:kill',
-  /**
-   * 「停止」：收掉**前台作业**（连同它的子进程），shell 保留（与 ptyKill 的「关掉终端」区分）。
-   * 拿不到前台作业（停在提示符上 / Windows 的 ConPTY）时什么都不做 —— 这条由 Ctrl+C 的
-   * 延时补刀调用，杀 shell 等于替用户关终端。
-   */
-  ptyStop: 'agent:pty:stop',
   ptyData: 'agent:pty:data',
   ptyExit: 'agent:pty:exit',
   /**
@@ -239,15 +233,6 @@ export interface AgentTransportBridge {
   ptyResize(sessionId: string, cols: number, rows: number): Promise<void>
   /** 关闭终端（杀掉 shell 进程**及其整棵子进程树**） */
   ptyKill(sessionId: string): Promise<void>
-  /**
-   * 「停止」：收掉**前台作业**（POSIX 上按 `ps` 探到的终端前台进程组），终端标签本身不动。
-   *
-   * 与 `ptyKill` 的区别：那是「关掉终端」，这是「把跑着的东西停掉」。用户在 AI 跑完
-   * `npx vite --port 30000` 之后点停止，要的是端口释放，不是把终端关了。
-   * 拿不到前台作业（停在提示符上 / Windows）时**什么都不做** —— 这条由 Ctrl+C 的延时
-   * 补刀调用，杀 shell 等于替用户关终端（用户报过「按几次 Ctrl+C 直接断开」）。
-   */
-  ptyStop(sessionId: string): Promise<void>
   /** 订阅终端输出；返回退订函数 */
   onPtyData(cb: (event: PtyDataEvent) => void): () => void
   /** 订阅终端退出；返回退订函数 */
