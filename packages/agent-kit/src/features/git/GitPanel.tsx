@@ -318,7 +318,7 @@ function RepositoryPicker(props: GitPanelProps) {
 function RepositoryPanel({
   app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
   onOpenCommitDiff, onDiffsRefresh, onHistoryRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
-}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReactNode; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
+}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReactNode; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
   const isMobile = useIsMobile()
   const { showSideTabOf } = useConversationPanelContext()
@@ -332,7 +332,7 @@ function RepositoryPanel({
     (rel: string) => {
       if (!tabKey || !workspaceId || !rel) return
       showSideTabOf(tabKey, 'files')
-      requestOpenWorkspaceFile(tabKey, workspaceId, rel)
+      requestOpenWorkspaceFile(tabKey, workspaceId, rel, { viewMode: 'edit' })
     },
     [tabKey, workspaceId, showSideTabOf]
   )
@@ -363,8 +363,8 @@ function RepositoryPanel({
   const consumedGeneration = useRef<string | null>(null)
   const [busyAction, setBusyAction] = useState<GitBusyAction | null>(null)
   const [pushing, setPushing] = useState(false)
-  /** 待确认的推送目标（`remote` 为 undefined 表示按上游推）与确认框里是否勾了强制推送 */
-  const [pushTarget, setPushTarget] = useState<{ remote?: string } | null>(null)
+  /** 待确认的推送目标（`remote` 为 undefined 表示按上游推；`branch` 给定时推指定本地分支，否则推当前分支）与确认框里是否勾了强制推送 */
+  const [pushTarget, setPushTarget] = useState<{ remote?: string; branch?: string } | null>(null)
   const [forcePush, setForcePush] = useState(false)
   const busy = writing || pushing
   const transferLabel = pushing ? t('正在推送…') : busyAction === 'pull' ? t('正在拉取…') : null
@@ -1042,9 +1042,11 @@ function RepositoryPanel({
    * 只回一句话 —— 以前这里只判 `remotes.length === 0`，非仓库的 `remotes` 也是空数组，
    * 于是快捷键会弹出一个填了地址也 set 不上的「管理远端」。
    */
-  async function push(remote?: string): Promise<void> {
+  async function openPushConfirm(remote?: string, branch?: string): Promise<void> {
     if (repoSwitching) return
-    const gate = pushGate(status, remote)
+    let gate = pushGate(status, remote)
+    // 指定分支推送不依赖当前 HEAD：分离头指针时仍然可以推某个本地分支
+    if (branch && gate === 'detached') gate = 'ok'
     if (gate === 'no-remote') {
       openRemoteDialog()
       return
@@ -1055,7 +1057,16 @@ function RepositoryPanel({
       return
     }
     setForcePush(false)
-    setPushTarget({ remote })
+    setPushTarget({ remote, branch })
+  }
+
+  async function push(remote?: string): Promise<void> {
+    await openPushConfirm(remote)
+  }
+
+  /** 分支选择器里的「推送此分支」：与面板推送共用同一个确认框与强制推送勾选 */
+  async function pushBranch(branch: string): Promise<void> {
+    await openPushConfirm(undefined, branch)
   }
 
   /** 确认框点「推送 / 强制推送」后才真正发起请求 */
@@ -1065,7 +1076,12 @@ function RepositoryPanel({
     const force = forcePush
     setPushTarget(null)
     await run(
-      () => app.gitAction(workspaceId, { action: 'push', remote: target.remote, force }),
+      () => app.gitAction(workspaceId, {
+        action: 'push',
+        ...(target.remote ? { remote: target.remote } : {}),
+        ...(target.branch ? { branch: target.branch } : {}),
+        force
+      }),
       undefined,
       'push'
     )
@@ -1378,7 +1394,7 @@ function RepositoryPanel({
   }
 
   // 顶部栏的拉取 / 推送直接复用这里的实现，避免两个入口的判据、提示与忙碌态各自一套
-  registerTransfer?.({ pull, push: remote => void push(remote), manageRemotes: openRemoteDialog })
+  registerTransfer?.({ pull, push: remote => void push(remote), pushBranch: branch => void pushBranch(branch), manageRemotes: openRemoteDialog })
 
   /**
    * 界面上这份 `status` 还不是当前仓库的（切仓库的静默刷新还没落定）：保留旧界面不让它
@@ -2014,13 +2030,21 @@ function RepositoryPanel({
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{forcePush ? t('强制推送？') : t('推送当前分支？')}</DialogTitle>
+            <DialogTitle>
+              {forcePush
+                ? t('强制推送？')
+                : pushTarget?.branch
+                  ? t('推送分支「{branch}」？', { branch: pushTarget.branch })
+                  : t('推送当前分支？')}
+            </DialogTitle>
             <DialogDescription>
-              {pushTarget?.remote
-                ? t('将当前分支推送到远端「{remote}」。', { remote: pushTarget.remote })
-                : status?.upstream
-                  ? t('将当前分支推送到上游「{upstream}」。', { upstream: status.upstream })
-                  : t('将当前分支推送到默认远端。')}
+              {pushTarget?.branch
+                ? t('将分支「{branch}」推送到它的上游（没有上游时推送到默认远端）。', { branch: pushTarget.branch })
+                : pushTarget?.remote
+                  ? t('将当前分支推送到远端「{remote}」。', { remote: pushTarget.remote })
+                  : status?.upstream
+                    ? t('将当前分支推送到上游「{upstream}」。', { upstream: status.upstream })
+                    : t('将当前分支推送到默认远端。')}
               {forcePush && t(' 强制推送会覆盖远端分支历史，请确认不会影响他人。')}
             </DialogDescription>
           </DialogHeader>

@@ -1,6 +1,7 @@
 /** 提交历史的右侧详情：提交信息、合并父节点选择与可展开的变更文件列表（展开就地看 diff）。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, FilePenLine } from 'lucide-react'
+import { toast } from 'sonner'
 import type { GitCommit, GitCommitFileStat } from '@fizz/git'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
@@ -20,6 +21,9 @@ import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { DiffToolbar, type DiffViewMode } from './DiffToolbar'
 import { FileDiffView } from './FileDiffView'
 import { FileLineStat } from './FileLineStat'
+import { diffEditLocations } from './diff-edit-location'
+import { isImageDiffPath } from './image-diff-state'
+import type { GitImageDiffSource } from './GitImageDiffView'
 
 /** 状态字母的色块：新增绿、修改蓝、删除红、重命名/复制琥珀、其余灰 */
 function statusBadgeTone(status: string): string {
@@ -36,12 +40,13 @@ function isLoadedDiff(entry: CommitFileDiff | undefined): entry is { diff: strin
   return !!entry && typeof entry === 'object' && 'diff' in entry
 }
 
-function CommitFileRow({ file, open, onToggle, onOpenFile, data, error, hunks, viewMode, onViewModeChange, expandGaps, onInsertSnippet }: {
-  file: GitCommitFileStat; open: boolean; onToggle: () => void; onOpenFile?: () => void
+function CommitFileRow({ file, open, onToggle, onOpenFile, data, error, hunks, viewMode, onViewModeChange, expandGaps, onInsertSnippet, imageSource }: {
+  file: GitCommitFileStat; open: boolean; onToggle: () => void; onOpenFile?: (line?: number) => void
   data?: { diff: string; truncated?: boolean }; error?: string; hunks: DiffHunk[]
   viewMode: DiffViewMode; onViewModeChange: (mode: DiffViewMode) => void; expandGaps: boolean
   /** diff 选区气泡「添加到会话」 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
+  imageSource?: GitImageDiffSource
 }) {
   const t = useT()
   const fullLabel = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path
@@ -54,14 +59,15 @@ function CommitFileRow({ file, open, onToggle, onOpenFile, data, error, hunks, v
         <FileLineStat stat={file} />
       </button>
       {onOpenFile && <IconTip label={t('在文件面板中打开并编辑')}>
-        <Button type="button" variant="ghost" className="size-6! shrink-0 p-0! text-muted-foreground" aria-label={t('在文件面板中打开并编辑')} onClick={onOpenFile}><FilePenLine className="size-3.5" /></Button>
+        <Button type="button" variant="ghost" className="size-6! shrink-0 p-0! text-muted-foreground" aria-label={t('在文件面板中打开并编辑')} onClick={() => onOpenFile()}><FilePenLine className="size-3.5" /></Button>
       </IconTip>}
     </HoverRevealRow>
     {open && <div className="border-y bg-muted/30">
-      {error ? <Alert variant="destructive" className="m-2 w-auto p-2 text-xs"><AlertDescription className="break-words text-xs">{error}</AlertDescription></Alert>
+      {isImageDiffPath(file.path) && imageSource ? <FileDiffView path={fullLabel} highlightPath={file.path} hunks={[]} hideHeader imageSource={imageSource} onOpenInFiles={onOpenFile} deleted={file.status === 'D'} />
+        : error ? <Alert variant="destructive" className="m-2 w-auto p-2 text-xs"><AlertDescription className="break-words text-xs">{error}</AlertDescription></Alert>
         : !data ? <div role="status" className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground"><Spinner className="size-3" aria-hidden="true" />{t('读取差异…')}</div>
         : data.truncated ? <Alert className="m-2 w-auto p-2 text-xs"><AlertDescription className="text-xs">{t('差异过大，请使用外部工具查看；块级操作已禁用。')}</AlertDescription></Alert>
-        : <FileDiffView path={fullLabel} hunks={hunks} hideHeader toolbar highlightPath={file.path} deleted={file.status === 'D'} viewMode={viewMode} onViewModeChange={onViewModeChange} expandGaps={expandGaps} onInsertSnippet={onInsertSnippet} />}
+        : <FileDiffView path={fullLabel} hunks={hunks} hideHeader toolbar highlightPath={file.path} deleted={file.status === 'D'} viewMode={viewMode} onViewModeChange={onViewModeChange} expandGaps={expandGaps} onInsertSnippet={onInsertSnippet} onOpenInFiles={onOpenFile} />}
     </div>}
   </div>
 }
@@ -74,7 +80,7 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
   /** diff 选区气泡「添加到会话」 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 提交里的文件 → 在工作区文件面板中打开（仓库相对路径） */
-  onOpenFile?: (path: string) => void
+  onOpenFile?: (path: string, line?: number) => void
   /** 「变更文件 · N」左侧的操作（如提交历史的返回列表按钮），与标题同一行 */
   headerStart?: ReactNode
 }) {
@@ -121,6 +127,7 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
     const content = `${from}|${commit.hash}`
     const version = `${content}|${refreshed}`
     for (const path of openPaths) {
+      if (isImageDiffPath(path)) continue // 图片视图自己按需取二进制，不先请求一次文本 diff。
       const done = diffVersions.current.get(path)
       if (done?.version === version) continue
       // 刷新时保留已有内容静默更新；首次展开才显示读取中
@@ -172,6 +179,17 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
     else next.add(path)
     setOpenPaths(next)
   }
+  async function openCommitFile(path: string, line?: number): Promise<void> {
+    if (!onOpenFile) return
+    if (isImageDiffPath(path)) { onOpenFile(path); return }
+    if (line !== undefined) { onOpenFile(path, line); return }
+    // 文件尚未展开时也要先取 diff，不能拿空 hunks 把「首处改动」误当成第 1 行。
+    try {
+      const cached = diffs[path]
+      const data = isLoadedDiff(cached) ? cached : await apiRef.current.gitWorkbench(workspaceId, { view: 'compare', path, from, to: commit.hash }, repo)
+      onOpenFile(path, diffEditLocations(parseUnifiedDiff(data.diff ?? '')).first)
+    } catch (error) { toast.error(String(error)) }
+  }
   const parents = commit.parents ?? []
   /** 合并提交的父提交选项文案：用序号 + 短哈希，避免下拉里只露出一串完整哈希。 */
   const parentLabel = (hash: string): string => {
@@ -215,7 +233,8 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
         const open = openPaths.has(file.path)
         const entry = diffs[file.path]
         const hunks = hunksByPath.get(file.path) ?? []
-        return <CommitFileRow key={file.path} file={file} open={open} onToggle={() => toggleFile(file.path)} onOpenFile={onOpenFile && file.status !== 'D' ? () => onOpenFile(file.path) : undefined} data={isLoadedDiff(entry) ? entry : undefined} error={entry && typeof entry === 'object' && 'error' in entry ? entry.error : undefined} hunks={hunks} viewMode={viewMode} onViewModeChange={setViewMode} expandGaps={expandGaps} onInsertSnippet={onInsertSnippet} />
+        return <CommitFileRow key={file.path} file={file} open={open} onToggle={() => toggleFile(file.path)} onOpenFile={onOpenFile && file.status !== 'D' ? (line) => { void openCommitFile(file.path, line) } : undefined} data={isLoadedDiff(entry) ? entry : undefined} error={entry && typeof entry === 'object' && 'error' in entry ? entry.error : undefined} hunks={hunks} viewMode={viewMode} onViewModeChange={setViewMode} expandGaps={expandGaps} onInsertSnippet={onInsertSnippet}
+          imageSource={{ api, workspaceId, repo, from, to: commit.hash, refreshKey: refreshed }} />
       })}
       {truncated && <p role="status" className="p-2 text-xs text-muted-foreground">{t('文件列表已截断，仅展示前 2000 项。')}</p>}
     </AutoHideScrollbar>

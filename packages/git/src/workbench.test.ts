@@ -84,6 +84,22 @@ describe('selectGitHunk', () => {
 })
 
 describe('readGitWorkbench', () => {
+  it('stash -u 第三父提交里的新增图片补进清单，查询始终用已解析的目标 ID', async () => {
+    const id = 'a'.repeat(40)
+    const untracked = 'b'.repeat(40)
+    const seen: string[][] = []
+    const exec: GitExec = async (_root, args) => {
+      seen.push(args)
+      if (args[0] === 'rev-parse') return ok(id)
+      if (args[0] === 'diff') return ok('')
+      if (args[0] === 'show') return ok(`${id} ${id} ${untracked}`)
+      if (args[0] === 'ls-tree') return ok('new.png\0other.txt\0')
+      throw new Error('unexpected')
+    }
+    const result = await readGitWorkbench('/repo', { view: 'compare', from: 'stash@{0}^1', to: 'stash@{0}', ignoreWhitespace: true }, exec, memoryBackend({}).backend)
+    expect(result.files).toEqual([{ path: 'new.png', status: 'A', insertions: 0, deletions: 0, binary: true }])
+    expect(seen.find(args => args[0] === 'show')?.at(-1)).toBe(id)
+  })
   it('为未跟踪文件生成全文 diff，且路径是 backend 的绝对路径', async () => {
     const { backend } = memoryBackend({ '/repo/new.txt': 'one\ntwo\n' })
     let readPath = ''

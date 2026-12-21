@@ -14,6 +14,20 @@ describe('Git 提交历史随本地操作刷新', () => {
     expect(workbench).toContain('onHistoryRefresh: refreshHistory')
   })
 
+  it('分支选择器的推送走 GitPanel 确认框（与面板推送共用强制推送勾选），不再直接执行', () => {
+    expect(workbench).toContain('onPushBranch={name => transferRef.current?.pushBranch(name)}')
+    expect(workbench).not.toContain("onPushBranch={name => void run({ action: 'push', branch: name })}")
+    expect(panel).toContain('async function pushBranch(branch: string): Promise<void>')
+    expect(panel).toContain('pushBranch: branch => void pushBranch(branch)')
+    const confirmStart = panel.indexOf('async function confirmPush()')
+    const confirmEnd = panel.indexOf('/**', confirmStart)
+    expect(panel.slice(confirmStart, confirmEnd)).toContain('branch: target.branch')
+    expect(panel.slice(confirmStart, confirmEnd)).toContain('force')
+    // 确认框仍需强制推送勾选框，并显示指定分支的推送说明
+    expect(panel).toContain("checked={forcePush}")
+    expect(panel).toContain("t('推送分支「{branch}」？'")
+  })
+
   it('GitPanel 的写操作 run 与重置在本地刷新后通知外层刷新历史', () => {
     const runStart = panel.indexOf('async function run(')
     const runEnd = panel.indexOf('function toggleFile', runStart)

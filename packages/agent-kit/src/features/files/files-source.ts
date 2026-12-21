@@ -96,8 +96,9 @@ export interface FilesSource {
    * 其 raw 直链只认单个文件，所以不提供 —— 没提供 = 面板不给文件夹渲染「下载」入口。
    * 与单文件「下载」同一条显隐判据（`canDownload`）：desktop 宿主下文件本机就够得着，
    * 不需要下载按钮，这里也不会露出来。
+   * `includeIgnored` 仅在用户确认后传 true；默认仍应用工作区忽略规则。
    */
-  downloadDir?(path: string, fileName: string): Promise<string | null>
+  downloadDir?(path: string, fileName: string, includeIgnored?: boolean): Promise<string | null>
   /**
    * 在**本机**文件管理器里显示（选中）这个文件。只有「本机就够得着这些文件」的来源提供 ——
    * 桌面端的工作区（后端跑在这台机器上）。容器来源刻意不提供：文件在镜像里，本机定位不到；
@@ -260,9 +261,9 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
     // 只读动作：不写文件，不必 notifyWorkspaceFsChanged
     download: (path, fileName) =>
       getApp()?.downloadWorkspaceFile(workspaceId, path, fileName) ?? Promise.resolve(t('未连接')),
-    // 文件夹下载：同一套出口，多带一个 isDir，服务端会把它打成 zip 再吐出来
-    downloadDir: (path, fileName) =>
-      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName, true) ??
+    // 文件夹下载：isDir 走 ZIP；包含忽略项的用户选择必须原样透传，不能复用“显示被忽略”开关。
+    downloadDir: (path, fileName, includeIgnored) =>
+      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName, true, includeIgnored) ??
       Promise.resolve(t('未连接')),
     /**
      * 在系统文件管理器里定位。本来源永远赋值它：这里要负责「相对路径 → 宿主机绝对路径」

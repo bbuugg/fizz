@@ -68,7 +68,9 @@ export async function listGlobal() {
  */
 export async function listWorkspace(workspaceId?: string | null) {
   const workspace = resolveWorkspace(workspaceId)
-  const settings = workspace ? domain.getPluginSettings(workspace.id) : { disabled: [] }
+  const settings = workspace
+    ? domain.getPluginSettings(workspace.id)
+    : { disabled: [], hiddenActivities: [] }
   const all = await discoverServerPlugins({
     workspaceId: workspace?.id,
     workspacePath: workspace?.path
@@ -101,7 +103,7 @@ export async function listWorkspace(workspaceId?: string | null) {
  */
 async function respond(
   plugins: Awaited<ReturnType<typeof discoverServerPlugins>>,
-  settings: { disabled: string[] },
+  settings: { disabled: string[]; hiddenActivities: string[] },
   roots: Array<{ source: string; dir: string }>
 ) {
   const enabled = plugins.filter((p) => p.enabled)

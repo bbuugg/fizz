@@ -59,6 +59,18 @@ export const AGENT: Record<string, string> = {
   '从本地选一个插件目录（含 plugin.json）装进这个项目的插件目录': 'Choose a local plugin directory (with plugin.json) to install into this project’s plugins',
   '安装中…': 'Installing…',
   '安装插件': 'Install plugin',
+  '安装压缩包': 'Install zip',
+  '从本地选一个插件压缩包（.zip，含 plugin.json）装进用户级的插件目录':
+    'Choose a local plugin archive (.zip with plugin.json) to install into user-level plugins',
+  '从本地选一个插件压缩包（.zip，含 plugin.json）装进这个项目的插件目录':
+    'Choose a local plugin archive (.zip with plugin.json) to install into this project’s plugins',
+  '压缩包里没有可安装的文件': 'This archive has no installable files',
+  '压缩包根目录缺少 plugin.json': 'The archive root is missing plugin.json',
+  '压缩包无法解压：{error}': 'Failed to extract archive: {error}',
+  '插件包太大：超过 {size}MB 上限': 'Plugin package too large: exceeds the {size}MB limit',
+  '插件包解压后太大：超过 {size}MB 上限':
+    'Plugin package is too large after extraction: exceeds the {size}MB limit',
+  '文件太多：上限 {count} 个': 'Too many files: limit is {count}',
   '重新扫描磁盘上的插件目录（手放进去的文件点这里）': 'Rescan plugin directories on disk (use this for manually copied files)',
   '空': 'Empty',
   '复制目录 {dir}': 'Copy directory {dir}',
@@ -83,6 +95,9 @@ export const AGENT: Record<string, string> = {
   '删掉 {name}？': 'Delete {name}?',
   '卸载（把它的文件从磁盘删掉）': 'Uninstall (delete its files from disk)',
   '卸载插件 {name}': 'Uninstall plugin {name}',
+  '卸载插件「{name}」？': 'Uninstall plugin “{name}”?',
+  '它的文件会从磁盘删掉，设置值和启停记录也会一起清除。':
+    'Its files will be deleted from disk, and its settings and enabled state will be cleared.',
   '没有匹配「{keyword}」的插件。': 'No plugins match “{keyword}”.',
   '安装依赖': 'Install dependencies',
   '把插件声明的 npm 依赖装进这个作用域的插件目录（手工拷进来的插件点这里）':

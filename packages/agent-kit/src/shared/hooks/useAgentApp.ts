@@ -387,6 +387,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 撤回一条还没生效的插话（「插入中」列表的 ✕） */
     removeSteer: (messageId: string) =>
       s.removeSteer(messageId, conversationId),
+    cancelSteer: (messageId: string) =>
+      s.cancelSteer(messageId, conversationId),
     /** 插话拖拽排序：把一条挪到另一条前面（顺序即生效顺序；一并同步服务端收件箱） */
     moveSteer: (messageId: string, beforeId: string | null) =>
       s.moveSteer(messageId, beforeId, conversationId),

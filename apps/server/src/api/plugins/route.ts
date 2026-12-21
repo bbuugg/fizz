@@ -34,14 +34,19 @@ export async function POST(request: Request) {
     scope?: PluginScope
     workspaceId?: string
     disabled?: string[]
+    hiddenActivities?: string[]
   }>(request)
-  // HTTP 请求体是不可信输入：非字符串项直接丢掉
-  const disabled = Array.isArray(body?.disabled)
-    ? body.disabled.filter((x): x is string => typeof x === 'string')
-    : []
+  // HTTP 请求体是不可信输入：非字符串项直接丢掉；没传的字段保持原值（局部更新）
+  const patch: { disabled?: string[]; hiddenActivities?: string[] } = {}
+  if (Array.isArray(body?.disabled)) {
+    patch.disabled = body.disabled.filter((x): x is string => typeof x === 'string')
+  }
+  if (Array.isArray(body?.hiddenActivities)) {
+    patch.hiddenActivities = body.hiddenActivities.filter((x): x is string => typeof x === 'string')
+  }
 
   if (body?.scope === 'global') {
-    domain.saveGlobalPluginSettings({ disabled })
+    domain.saveGlobalPluginSettings(patch)
     invalidatePluginModels()
     await invalidatePluginRuntime()
     // 内置 / 用户级插件是所有工作区共用的：启停一变，全部会话钩子宿主都作废
@@ -52,7 +57,7 @@ export async function POST(request: Request) {
 
   const workspace = resolveWorkspace(body?.workspaceId)
   if (workspace) {
-    domain.savePluginSettings(workspace.id, { disabled })
+    domain.savePluginSettings(workspace.id, patch)
     await invalidatePluginRuntime()
     await invalidateConversationHooks(workspace.id)
   }

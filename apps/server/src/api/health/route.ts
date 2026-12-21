@@ -12,7 +12,7 @@ export async function GET(_request: Request) {
   const skills = await listServerSkills(workspaces[0]?.path)
   return Response.json({
     name: 'fizz-server',
-    version: '0.0.49',
+    version: '0.0.50',
     hasModels: models.length > 0,
     workspaceCount: workspaces.length,
     conversationCount: conversations.length,

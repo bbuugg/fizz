@@ -716,8 +716,10 @@ export interface ConversationSlice {
     onStarted?: () => void,
     scope?: string | null,
   ) => Promise<boolean>;
-  /** 撤回一条还没生效的插话（removed=false = 已消费；本地照移，等 user-injected 对账） */
-  removeSteer: (messageId: string, scope?: string | null) => Promise<void>;
+  /** 撤回一条还没生效的插话；服务端已生效或网络失败返回 false，不伪造成功。 */
+  removeSteer: (messageId: string, scope?: string | null) => Promise<boolean>;
+  /** 取消插话并恢复到该会话待发送队列；不停止当前轮，不撤回已消费的消息。 */
+  cancelSteer: (messageId: string, scope?: string | null) => Promise<boolean>;
   /**
    * 重排插话（拖拽：把 `messageId` 挪到 `beforeId` 前面；`beforeId` 为空 = 挪到最后）。
    * 与队列的 `moveQueuedMessage` 同一套语义：本地立即生效（拖拽要跟手），

@@ -26,9 +26,11 @@
  * 数据按作用域**现拉**，不进全局 store：清单本就跟着「管哪个项目 / 全局」走。
  */
 import { useCallback, useEffect, useRef, useState, type InputHTMLAttributes } from 'react'
+import { unzipSync } from 'fflate'
 import {
   ArrowLeft,
   Copy,
+  FileArchive,
   Folder,
   FolderOpen,
   Package,
@@ -60,13 +62,14 @@ import {
   SelectValue
 } from '@fizz/ui/select'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginsResponse } from '@fizz/agent-client/api'
-import type { PluginSettingView } from '@fizz/plugin'
+import type { PluginSettingView, PluginSettings } from '@fizz/plugin'
 
 export type PluginScope = 'global' | 'workspace'
 
@@ -102,6 +105,20 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/** 与服务端安装接口一致的上限：先在客户端拦，避免把超大压缩包解进内存 / 白传一趟 */
+const MAX_PLUGIN_PACKAGE_BYTES = 20 * 1024 * 1024
+const MAX_PLUGIN_FILES = 400
+
+/** Uint8Array → base64（分块，避免大数组展开参数爆栈） */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
 }
 
 /** 设置项的「已提交值」：已存的 > 声明里的 default > 类型的空值 */
@@ -393,8 +410,10 @@ export function PluginsPanel({
   const [savingConfig, setSavingConfig] = useState(0)
   /** 待确认卸载的插件 id —— 卸载是**删磁盘上的文件**，所以两步：先点一次出确认 */
   const [pendingUninstall, setPendingUninstall] = useState<string | null>(null)
-  /** 选本地文件的隐藏 input（常挂树上、靠 ref 触发：每次新建 input 在 Safari 上会掉权限） */
+  /** 选本地插件目录的隐藏 input（常挂树上、靠 ref 触发：每次新建 input 在 Safari 上会掉权限） */
   const installInputRef = useRef<HTMLInputElement | null>(null)
+  /** 选插件压缩包的隐藏 input */
+  const installZipInputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const returnFocusPluginRef = useRef<string | null>(null)
   /** 代次防护：作用域 / 项目切换时旧响应可能后到，直接丢弃（脏展示很难查） */
@@ -499,23 +518,20 @@ export function PluginsPanel({
   }, [load])
 
   /**
-   * 启停。
+   * 保存一份完整的插件偏好（启停 / 活动栏入口）。
    *
    * 三件必须一起做（少任何一件都会变成「点了没反应 / 点好几次才生效」）：
    * 1. **先翻本地开关**：服务端回来前 `checked` 还停在旧值，开关不动用户就会再点一次；
-   * 2. **串行落地**：`disabled` 是完整清单，两笔并发谁后到谁赢，先点的那笔会被抹掉；
-   * 3. **重拉界面清单**：图标栏是前端缓存，不重拉的话停用后那颗图标还在（见 `refreshSurfaces`）。
+   * 2. **串行落地**：整份偏好一起写回，两笔并发谁后到谁赢，先点的那笔会被抹掉；
+   * 3. **重拉界面清单**：图标栏是前端缓存，不重拉的话停用 / 隐藏后那颗图标还在（见 `refreshSurfaces`）。
    */
-  const toggle = async (id: string, enabled: boolean): Promise<void> => {
+  const persistSettings = async (next: PluginSettings, id: string): Promise<void> => {
     const current = dataRef.current
     if (!api || !current || !ready) return
     if (busyIds.includes(id)) return
-    // disabled 是完整清单：读当前 → 加/减一个 → 全量写回（与技能页同款）
-    const disabled = current.settings.disabled
-    const next = enabled ? disabled.filter((x) => x !== id) : [...new Set([...disabled, id])]
     const gen = loadGenRef.current
     markBusy(id, true)
-    applyData({ ...current, settings: { ...current.settings, disabled: next } })
+    applyData({ ...current, settings: next })
     const run = saveChainRef.current.then(() =>
       scope === 'global'
         ? api.saveGlobalPlugins(next)
@@ -539,43 +555,40 @@ export function PluginsPanel({
     }
   }
 
+  /** 启用 / 停用：`disabled` 是完整清单，读当前 → 加/减一个 → 全量写回 */
+  const toggle = async (id: string, enabled: boolean): Promise<void> => {
+    const current = dataRef.current
+    if (!current) return
+    const disabled = current.settings.disabled
+    const next = enabled ? disabled.filter((x) => x !== id) : [...new Set([...disabled, id])]
+    await persistSettings({ ...current.settings, disabled: next }, id)
+  }
+
+  /** 活动栏入口的显示开关：`hiddenActivities` 是完整清单，语义与启停一致 */
+  const toggleActivity = async (id: string, shown: boolean): Promise<void> => {
+    const current = dataRef.current
+    if (!current) return
+    const hidden = current.settings.hiddenActivities ?? []
+    const next = shown ? hidden.filter((x) => x !== id) : [...new Set([...hidden, id])]
+    await persistSettings({ ...current.settings, hiddenActivities: next }, id)
+  }
+
   /**
-   * **安装**：把用户选中的整个目录发给服务端，由它写进这个作用域的插件目录。
-   *
-   * 目录里必须有 `plugin.json`（接口见 `@fizz/plugin` 的 `PluginManifest`）。路径去掉
-   * 最外层目录名（`my-plugin/index.ts` → `index.ts`），服务端用 manifest.id 当安装目录名。
+   * 提交安装：把准备好的文件清单发给服务端，由它写进这个作用域的插件目录。
    *
    * 服务端返回的就是重扫后的完整清单，所以这里直接 `applyData` —— 不必再拉一次。
    * 另外**强制重拉界面清单**（`refreshSurfaces`）：图标栏 / 侧栏那一份是前端缓存的，
    * 不重拉的话新插件的图标要等下次进设置才出现。
    */
-  const install = async (picked: FileList): Promise<void> => {
+  const submitInstall = async (
+    rootName: string,
+    buildPayload: () => Promise<Array<{ path: string; content: string }>>
+  ): Promise<void> => {
     if (!api || !ready) return
-    const files: File[] = []
-    for (const file of Array.from(picked)) {
-      const rel = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
-      const segments = rel.split('/')
-      // 跳过隐藏文件 / node_modules：它们不是插件源码，传上去只会拖慢安装
-      if (segments.some((part) => part.startsWith('.') || part === 'node_modules')) continue
-      files.push(file)
-    }
-    if (!files.length) {
-      toast.error(tr('这个目录里没有可安装的文件'))
-      return
-    }
-    const rootName = (files[0].webkitRelativePath || '').split('/')[0] || tr('插件')
     const gen = loadGenRef.current
     setInstalling(true)
     try {
-      const payload = await Promise.all(
-        files.map(async (file) => {
-          const rel = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
-          const segments = rel.split('/')
-          // 有 webkitRelativePath 时去掉最外层目录名；单选文件（无相对路径）用文件名
-          const path = file.webkitRelativePath ? segments.slice(1).join('/') : file.name
-          return { path, content: await fileToBase64(file) }
-        })
-      )
+      const payload = await buildPayload()
       const result = await api.installPlugin({
         scope,
         ...(targetId ? { workspaceId: targetId } : {}),
@@ -591,6 +604,121 @@ export function PluginsPanel({
     } finally {
       setInstalling(false)
     }
+  }
+
+  /**
+   * **安装目录**：把用户选中的整个目录发给服务端。
+   *
+   * 目录里必须有 `plugin.json`（接口见 `@fizz/plugin` 的 `PluginManifest`）。路径去掉
+   * 最外层目录名（`my-plugin/index.ts` → `index.ts`），服务端用 manifest.id 当安装目录名。
+   */
+  const installDirectory = async (picked: File[]): Promise<void> => {
+    const entries: Array<{ file: File; path: string }> = []
+    let rootName = ''
+    for (const file of picked) {
+      const rel = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
+      const segments = rel.split('/')
+      // 跳过隐藏文件 / node_modules：它们不是插件源码，传上去只会拖慢安装
+      if (segments.some((part) => !part || part.startsWith('.') || part === 'node_modules')) continue
+      // 有 webkitRelativePath 时去掉最外层目录名；单选文件（无相对路径）用文件名
+      const path = file.webkitRelativePath ? segments.slice(1).join('/') : file.name
+      if (!path) continue
+      if (!rootName && file.webkitRelativePath) rootName = segments[0] ?? ''
+      entries.push({ file, path })
+    }
+    if (!entries.length) {
+      toast.error(tr('这个目录里没有可安装的文件'))
+      return
+    }
+    await submitInstall(rootName || tr('插件'), async () =>
+      Promise.all(
+        entries.map(async ({ file, path }) => ({ path, content: await fileToBase64(file) }))
+      )
+    )
+  }
+
+  /**
+   * **安装压缩包**：前端用 fflate 解压成与服务端相同的 `files[]` 清单，再走同一条安装接口。
+   *
+   * 兼容「zip 里直接是 plugin.json」和「zip 里套了一层插件目录」两种结构；隐藏文件、
+   * `node_modules`、`__MACOSX` 一律跳过。解压前按 entry 的原始大小拦截，防 zip bomb。
+   */
+  const installZip = async (archive: File): Promise<void> => {
+    if (!api || !ready) return
+    const maxMb = Math.round(MAX_PLUGIN_PACKAGE_BYTES / 1024 / 1024)
+    if (archive.size > MAX_PLUGIN_PACKAGE_BYTES) {
+      toast.error(tr('插件包太大：超过 {size}MB 上限', { size: maxMb }))
+      return
+    }
+    const zipName = archive.name.replace(/\.zip$/i, '') || tr('插件')
+    await submitInstall(zipName, async () => {
+      let total = 0
+      let count = 0
+      let unzipped: Record<string, Uint8Array>
+      try {
+        unzipped = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
+          filter(file) {
+            const name = file.name.replace(/\\/g, '/')
+            if (!name || name.endsWith('/')) return false
+            const segments = name.split('/')
+            if (
+              segments.some(
+                (part) =>
+                  !part ||
+                  part === '__MACOSX' ||
+                  part.startsWith('.') ||
+                  part === 'node_modules'
+              )
+            ) {
+              return false
+            }
+            count += 1
+            total += file.originalSize
+            if (count > MAX_PLUGIN_FILES) {
+              throw new Error(tr('文件太多：上限 {count} 个', { count: MAX_PLUGIN_FILES }))
+            }
+            if (total > MAX_PLUGIN_PACKAGE_BYTES) {
+              throw new Error(tr('插件包解压后太大：超过 {size}MB 上限', { size: maxMb }))
+            }
+            return true
+          }
+        })
+      } catch (err) {
+        throw new Error(tr('压缩包无法解压：{error}', { error: messageOf(err) }))
+      }
+
+      // 统一路径分隔符并挡掉越界 / 点号段（服务端还会再校验一遍）
+      const files = new Map<string, Uint8Array>()
+      for (const [rawName, bytes] of Object.entries(unzipped)) {
+        const name = rawName.replace(/\\/g, '/').replace(/^\.\//, '')
+        if (!name || name.startsWith('/')) continue
+        const segments = name.split('/')
+        if (segments.some((part) => !part || part === '.' || part === '..')) continue
+        files.set(name, bytes)
+      }
+      if (!files.size) throw new Error(tr('压缩包里没有可安装的文件'))
+
+      // 去掉外层目录（zip 时选了文件夹）：逐层剥到 plugin.json 所在的那一层
+      let prefix = ''
+      while (!files.has(`${prefix}plugin.json`)) {
+        const firsts = new Set(
+          [...files.keys()].map((name) => name.slice(prefix.length).split('/')[0] ?? '')
+        )
+        if (firsts.size !== 1) break
+        const only = [...firsts][0]
+        if (!only) break
+        prefix += `${only}/`
+      }
+      if (!files.has(`${prefix}plugin.json`)) {
+        throw new Error(tr('压缩包根目录缺少 plugin.json'))
+      }
+      return [...files.entries()]
+        .filter(([name]) => name.startsWith(prefix) && name.length > prefix.length)
+        .map(([name, bytes]) => ({
+          path: name.slice(prefix.length),
+          content: bytesToBase64(bytes)
+        }))
+    })
   }
 
   /**
@@ -692,6 +820,7 @@ export function PluginsPanel({
   const plugins = data?.plugins ?? []
   const errors = data?.errors ?? []
   const disabled = data?.settings.disabled ?? []
+  const hiddenActivities = data?.settings.hiddenActivities ?? []
   const kw = keyword.trim().toLowerCase()
   /** 名字 / 路径 / 来源都能命中：装多了以后多半记得的是其中之一 */
   const shown = kw
@@ -713,6 +842,7 @@ export function PluginsPanel({
    * 改名）时它自然变成 null，弹窗跟着关掉。
    */
   const configPlugin = plugins.find((p) => p.id === configPluginId) ?? null
+  const uninstallTarget = plugins.find((p) => p.id === pendingUninstall) ?? null
   const configSettings = configPlugin ? (data?.ui[configPlugin.id]?.settings ?? []) : []
   const configIcon = configPlugin ? data?.ui[configPlugin.id]?.icon : undefined
 
@@ -746,10 +876,22 @@ export function PluginsPanel({
             {...({ webkitdirectory: '', directory: '' } as InputHTMLAttributes<HTMLInputElement>)}
             className="hidden"
             onChange={(e) => {
-              const picked = e.target.files
+              // 先拷成数组再清空 value：`e.target.files` 是 live FileList，清空 value 会把它一起清掉
+              const picked = e.target.files ? Array.from(e.target.files) : []
               // 清空 value：同一个目录连选两次也要再触发一次 change
               e.target.value = ''
-              if (picked?.length) void install(picked)
+              if (picked.length) void installDirectory(picked)
+            }}
+          />
+          <input
+            ref={installZipInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            onChange={(e) => {
+              const archive = e.target.files?.[0]
+              e.target.value = ''
+              if (archive) void installZip(archive)
             }}
           />
           <Button
@@ -762,6 +904,17 @@ export function PluginsPanel({
           >
             <Upload className={cn('size-3', installing && 'animate-pulse')} />
             {installing ? tr('安装中…') : tr('安装插件')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 px-2 text-xs"
+            disabled={loading || !ready || installing}
+            title={scope === 'global' ? tr('从本地选一个插件压缩包（.zip，含 plugin.json）装进用户级的插件目录') : tr('从本地选一个插件压缩包（.zip，含 plugin.json）装进这个项目的插件目录')}
+            onClick={() => installZipInputRef.current?.click()}
+          >
+            <FileArchive className="size-3" />
+            {tr('安装压缩包')}
           </Button>
           {/* 只在真有插件写了 dependencies 时出现：没有依赖的人看到它只会疑惑「点了没反应」 */}
           {hasDeps && (
@@ -924,6 +1077,9 @@ export function PluginsPanel({
           // 也是插件列表那一行用的同一份），否则用 `ctx.ui.icon`。两个来源都只放行
           // data:image/*，所以这里当图片源用即可（**绝不**把声明内容拼进 DOM）
           const pluginIcon = plugin.manifest.icon ?? decl?.icon
+          /** 声明了 `client.activity` 的插件才有活动栏入口可开关 */
+          const hasActivity = Boolean(plugin.manifest.client?.activity)
+          const showInActivityBar = !hiddenActivities.includes(plugin.id)
           // 它要的 npm 依赖（按插件根合成后共享一份 node_modules）与自带前端半的界面
           const deps = Object.entries(plugin.manifest.dependencies ?? {})
           return (
@@ -990,6 +1146,26 @@ export function PluginsPanel({
                     <Copy className="size-3" />
                   </button>
                 </div>
+                {/* 活动栏入口开关：只有声明了 client.activity 的插件才有这一项，
+                    不然插件一多活动栏就排满 */}
+                {hasActivity && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <Switch
+                      size="sm"
+                      checked={showInActivityBar}
+                      disabled={busyIds.includes(plugin.id)}
+                      onCheckedChange={(next) => void toggleActivity(plugin.id, next)}
+                      aria-label={
+                        showInActivityBar
+                          ? tr('不在活动栏显示 {name}', { name: plugin.name })
+                          : tr('在活动栏显示 {name}', { name: plugin.name })
+                      }
+                    />
+                    <span className="text-[0.625rem] text-muted-foreground">
+                      {tr('显示在活动栏')}
+                    </span>
+                  </div>
+                )}
                 {/* 依赖按插件根合成一份，冲突只告警不阻断 —— 卡上直接摊开写了哪些包，
                     省得用户为了「到底装没装」去翻 node_modules。 */}
                 {deps.length > 0 && (
@@ -1038,46 +1214,18 @@ export function PluginsPanel({
                   </Button>
                 )}
                 {/* 卸载：内置插件除外（它随产品分发，只能停用不能删），见 uninstall 路由 */}
-                {plugin.source !== 'builtin' &&
-                  (pendingUninstall === plugin.id ? (
-                    <div className="flex flex-col items-end gap-1">
-                      <span
-                        className="max-w-[9rem] text-right text-[0.625rem] leading-3 text-destructive"
-                        title={plugin.file}
-                      >
-                        {tr('删掉 {name}？', { name: plugin.file.split(/[\\/]/).pop() ?? plugin.file })}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={busyIds.includes(plugin.id)}
-                          onClick={() => setPendingUninstall(null)}
-                        >
-                          {tr('取消')}
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="destructive"
-                          disabled={busyIds.includes(plugin.id)}
-                          onClick={() => void uninstall(plugin.id, plugin.name)}
-                        >
-                          {tr('删除')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      title={tr('卸载（把它的文件从磁盘删掉）')}
-                      aria-label={tr('卸载插件 {name}', { name: plugin.name })}
-                      disabled={busyIds.includes(plugin.id)}
-                      onClick={() => setPendingUninstall(plugin.id)}
-                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  ))}
+                {plugin.source !== 'builtin' && (
+                  <button
+                    type="button"
+                    title={tr('卸载（把它的文件从磁盘删掉）')}
+                    aria-label={tr('卸载插件 {name}', { name: plugin.name })}
+                    disabled={busyIds.includes(plugin.id)}
+                    onClick={() => setPendingUninstall(plugin.id)}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           )
@@ -1145,6 +1293,17 @@ export function PluginsPanel({
           {tr('没有匹配「{keyword}」的插件。', { keyword: keyword.trim() })}
         </p>
       )}
+
+      <ConfirmDeleteDialog
+        open={uninstallTarget !== null}
+        title={tr('卸载插件「{name}」？', { name: uninstallTarget?.name ?? '' })}
+        description={tr('它的文件会从磁盘删掉，设置值和启停记录也会一起清除。')}
+        confirmLabel={tr('删除')}
+        onCancel={() => setPendingUninstall(null)}
+        onConfirm={() => {
+          if (uninstallTarget) void uninstall(uninstallTarget.id, uninstallTarget.name)
+        }}
+      />
     </div>
   )
 }

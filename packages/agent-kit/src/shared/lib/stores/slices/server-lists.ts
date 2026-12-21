@@ -572,7 +572,8 @@ export interface ServerListsSlice {
     workspaceId: string,
     path: string,
     fileName: string,
-    isDir?: boolean
+    isDir?: boolean,
+    includeIgnored?: boolean
   ) => Promise<string | null>
   /** 删除工作区里的文件或目录（递归）；失败时 `error` 是服务端原话（面板直接 toast） */
   deleteWorkspaceFile: (workspaceId: string, path: string) => Promise<WorkspaceWriteResult>
@@ -1514,11 +1515,11 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         return null
       }
     },
-    downloadWorkspaceFile: async (workspaceId, path, fileName, isDir) => {
+    downloadWorkspaceFile: async (workspaceId, path, fileName, isDir, includeIgnored) => {
       const api = get().getApi()
       if (!api || !workspaceId) return '未连接'
       try {
-        return await api.downloadWorkspaceFile(workspaceId, path, fileName, isDir)
+        return await api.downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored)
       } catch (err) {
         return errorMessage(err)
       }

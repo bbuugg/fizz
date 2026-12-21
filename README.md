@@ -128,13 +128,12 @@ No root, Termux or computer is needed on the phone. Release APKs must also use a
 
 </details>
 
-To prepare a release, run `npm run version:set -- v0.1.3`. This requires a system `tar` with xz support (on Debian, install `tar` and `xz-utils`) and network access to Termux, GitHub source archives, Samba and Docker Hub. It does not require a running Docker daemon. Before writing any files it checks:
+To prepare a release, run `npm run version:set -- v0.1.3`. This requires a system `tar` with xz support (on Debian, install `tar` and `xz-utils`) and network access to Termux, GitHub source archives and Samba. It does not require a running Docker daemon. Before writing any files it checks:
 
 - **Android launcher**: both ARM64 and x86_64 packages for `proot`, `libtalloc` and `libandroid-shmem`. It verifies SHA-256, package dependencies, archive layout, ELF architecture and dynamic library names, bundled notices and availability of the corresponding upstream sources. A numeric Termux revision such as `-1` is kept in package filenames but omitted from upstream source tags. ABI changes, unsupported dependencies, downgrades or incomplete mirror updates stop the release.
-- **Node images**: the official Bookworm build and slim runtime images must provide Linux ARM64 and amd64 with the same exact Node version. Only registry metadata is fetched. The command pins the multi-architecture digests and records the Node version in `apps/mobile/runtime/Dockerfile`.
 - **npm**: checks lock entries for the native runtime dependencies and reports the Electron / Capacitor versions and available Node requirements. It does not upgrade npm dependencies or GitHub Actions.
 
-Commit `apps/mobile/runtime/prepare-launcher.mjs` and `apps/mobile/runtime/Dockerfile` changes together with the version files before pushing a tag. The Android build rechecks the selected launcher's hashes and ELF dependencies, compares the build and rootfs Node versions, and loads `node-pty`, `ssh2` and `koffi` in the target Linux image before packaging.
+Commit `apps/mobile/runtime/prepare-launcher.mjs` changes together with the version files before pushing a tag. The Android build rechecks the selected launcher's hashes and ELF dependencies, compares the build and rootfs Node versions, and loads `node-pty`, `ssh2` and `koffi` in the target Linux image before packaging.
 
 ### First turn
 

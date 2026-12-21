@@ -63,7 +63,6 @@ import {
   FolderPlus,
   FolderSearch,
   GitBranch,
-  Hash,
   History,
   ListX,
   Loader2,
@@ -72,10 +71,8 @@ import {
   PanelRightClose,
   Pencil,
   RefreshCw,
-  Save,
   Scissors,
   Search,
-  WrapText,
   Eye,
   EyeOff,
   SquareTerminal,
@@ -96,7 +93,7 @@ import {
 } from '@fizz/agent-kit/features/files/MobileFilesControls'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
-import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { askTabCloseGuards, registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useContainerWidth } from '@fizz/agent-kit/features/chat/SidePanel'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
@@ -112,14 +109,16 @@ import {
   setFilesPaneWidth,
   useFilesPaneWidth
 } from '@fizz/agent-kit/shared/lib/files-pane-width'
-import { setLineNumbers, setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
 import { previewKindOf, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 import {
   type FilesSource,
   workspaceSource
 } from '@fizz/agent-kit/features/files/files-source'
 import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
-import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
+import { FilesPanelBodies } from '@fizz/agent-kit/features/files/FilesPanelBodies'
+import { defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
 import type { Clipboard, DiffTab, MenuAction, NameDialogText, OpenTab } from '@fizz/agent-kit/features/files/files-panel-types'
 import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
@@ -132,6 +131,7 @@ import {
 import { diffRefreshIsNoop, showsDiffPlaceholder } from '@fizz/agent-kit/features/files/git-diff-tab'
 import type { CommitDiffOpenTarget } from '@fizz/agent-kit/features/git/GitHistory'
 import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
+import { isImageDiffPath } from '@fizz/agent-kit/features/git/image-diff-state'
 import {
   consumeOpenFileRequest,
   matchesOpenFileRequest,
@@ -465,6 +465,7 @@ export function FilesPanel({
    */
   const t = useT()
   const confirm = useConfirm()
+  const choose = useChoose()
   const dirtyMapRef = useRef<Map<string, boolean>>(new Map())
   const nextDirty = new Map<string, boolean>()
   for (const tab of tabs) nextDirty.set(tab.path, !tab.draft && tab.content !== tab.savedContent)
@@ -641,6 +642,12 @@ export function FilesPanel({
    * **首次打开**（还没有 hunks）才显示占位；原文没变时连 state 都不动。
    */
   const loadGitDiff = async (tab: Pick<DiffTab, 'key' | 'path' | 'staged' | 'deleted'>): Promise<void> => {
+    if (isImageDiffPath(tab.path)) {
+      setDiffTabs(current => current.map(item => item.key === tab.key ? {
+        ...item, deleted: tab.deleted, loading: false, error: null, hunks: [], imageRevision: (item.imageRevision ?? 0) + 1
+      } : item))
+      return
+    }
     const request = (diffRequestsRef.current.get(tab.key) ?? 0) + 1
     diffRequestsRef.current.set(tab.key, request)
     const before = diffTabsRef.current.find((item) => item.key === tab.key)
@@ -1072,9 +1079,8 @@ export function FilesPanel({
     const base: OpenTab = {
       path: entry.path,
       kind,
-      // 有预览形态的文本类（svg / markdown / html）默认进预览 —— 点开是「看」的第一步；
-      // 纯源码与二进制默认也是各自的唯一形态
-      viewMode: opts.viewMode ?? (hasDualView(kind) ? 'preview' : 'edit'),
+      // 仅渲染/媒体文件默认预览，普通代码默认编辑；显式指定模式优先。
+      viewMode: opts.viewMode ?? defaultFileViewMode(kind),
       content: '',
       savedContent: '',
       loading: false,
@@ -1230,13 +1236,17 @@ export function FilesPanel({
       return
     }
     const segments = openRequest.path.split(/[\\/]/)
+    // 先登记位置，正文异步加载完成后再下发给 Monaco；重复打开不重读、不覆盖未保存内容。
+    if (openRequest.line !== undefined) {
+      setRevealRequest({ path: openRequest.path, line: openRequest.line, query: '', nonce: ++revealSeqRef.current })
+    }
     void doOpen(
       {
         name: segments[segments.length - 1] || openRequest.path,
         path: openRequest.path,
         type: 'file'
       },
-      { viewMode: openRequest.viewMode }
+      { viewMode: openRequest.line !== undefined ? 'edit' : openRequest.viewMode }
     )
     // `doOpen` 每次渲染都是新函数，进依赖等于每帧重跑一遍；「有没有变化」由请求的 nonce 表达
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1465,8 +1475,19 @@ export function FilesPanel({
   /** 下载一个文件夹（树右键 / 手机菜单）：服务端打包成 zip 再落盘，所以文件名补 `.zip` */
   const handleDownloadDir = async (path: string, name: string): Promise<void> => {
     if (!fsSource?.downloadDir) return
+    const mode = await choose({
+      title: t('打包下载文件夹'),
+      description: t('按忽略规则打包会跳过 .gitignore 和默认规则排除的内容。选择包含被忽略项后，也可能打包 .env、密钥、Git 历史和缓存；请确认压缩包的用途。'),
+      cancelValue: 'cancel',
+      actions: [
+        { value: 'cancel', label: t('取消'), variant: 'ghost' },
+        { value: 'filtered', label: t('按忽略规则打包'), variant: 'outline' },
+        { value: 'all', label: t('包含被忽略项') },
+      ],
+    })
+    if (mode === 'cancel') return
     const fileName = `${name}.zip`
-    const err = await fsSource.downloadDir(path, fileName)
+    const err = await fsSource.downloadDir(path, fileName, mode === 'all')
     if (err) toast.error(t('下载失败：{error}', { error: err }))
     else toast.success(t('已开始下载 {name}', { name: fileName }))
   }
@@ -2400,10 +2421,8 @@ export function FilesPanel({
   /**
    * 「预览 / 编辑源码」切换钮：挂在**标签条右侧动作区的最右端**（`保存` 之后）。
    *
-   * 位置是刻意的。这一排里「行号 / 换行 / 保存」只在**编辑态**出现，动作区又是右对齐的
-   * —— 所以整排里唯一「切换模式时不会动」的位置就是最右端。切换钮正是那颗「点它就换模式」
-   * 的按钮，它自己绝不能跳；把它放中间的话，切一次预览/编辑，它就被旁边一进一出的三颗
-   * 按钮推着横移几十像素，鼠标底下那颗换了人。
+   * 行号 / 换行 / 保存按文件类型和模式显示，统一放在模式切换左侧。
+   * 动作区不换行，模式切换在最右端，不能随编辑态工具显隐跳位。
    *
    * （历史上它一度被塞进 Monaco 自己的工具栏，理由是「跟行号/换行同生共死」；代价是
    * **预览态下 Monaco 整块不挂、切换钮跟着消失** —— 切到预览就再也切不回来。标签条这条
@@ -3067,86 +3086,36 @@ export function FilesPanel({
                   </Button>
                 </IconTip>
               )}
-              {!activeTab.draft && canDownload && (
-                <IconTip label={t('下载')}>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="size-7! text-muted-foreground"
-                    aria-label={t('下载')}
-                    onClick={() => void handleDownload(activeTab.path, fileName ?? '')}
-                  >
-                    <Download />
-                  </Button>
-                </IconTip>
-              )}
-              {editable && activeTab.viewMode === 'edit' && (
-                <>
-                  <IconTip label={lineNumbers ? t('隐藏行号') : t('显示行号')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        lineNumbers ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('切换行号')}
-                      aria-pressed={lineNumbers}
-                      onClick={() => setLineNumbers(!lineNumbers)}
-                    >
-                      <Hash />
-                    </Button>
-                  </IconTip>
-                  <IconTip label={wordWrap === 'on' ? t('关闭自动换行（Alt+Z）') : t('开启自动换行（Alt+Z）')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('切换自动换行')}
-                      aria-pressed={wordWrap === 'on'}
-                      onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-                    >
-                      <WrapText />
-                    </Button>
-                  </IconTip>
-                  <IconTip label={isMobile ? t('保存') : t('保存（Ctrl+S）')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        dirty ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('保存')}
-                      disabled={!dirty || activeTab.saving}
-                      onClick={() => void save()}
-                    >
-                      {activeTab.saving ? <Loader2 className="animate-spin" /> : <Save />}
-                    </Button>
-                  </IconTip>
-                </>
+              {editable && (
+                <FileTextActions kind={activeTab.kind} viewMode={activeTab.viewMode} editable={editable}
+                  lineNumbers={lineNumbers} wordWrap={wordWrap}
+                  saving={activeTab.saving} saveDisabled={!dirty} onSave={() => void save()} />
               )}
               {viewModeToggle}
             </div>
           )}
         </div>
 
-        <FilesPanelFileBody
-          activeTab={activeTab}
-          diffTab={activeDiff}
-          diffHeaderStart={activeDiff ? reloadDiffAction(activeDiff) : undefined}
+        <FilesPanelBodies
+          imageSource={app?.api && workspaceId ? { api: app.api, workspaceId } : undefined}
+          files={tabs}
+          diffs={diffTabs}
+          activeFilePath={activeId}
+          activeDiffKey={activeDiffKey}
+          renderDiffHeader={reloadDiffAction}
+          onOpenDiffFile={(diff, line) => {
+            if (diff.deleted) return
+            setRevealRequest({ path: diff.path, line, query: '', nonce: ++revealSeqRef.current })
+            void doOpen({ name: diff.path.split('/').pop() ?? diff.path, path: diff.path, type: 'file' }, { viewMode: 'edit' })
+          }}
           panelError={panelError}
-          fileName={fileName}
           source={fsSource ?? undefined}
           wordWrap={wordWrap}
           onWordWrapChange={setWordWrap}
           lineNumbers={lineNumbers}
           reveal={revealTarget}
           onInsertSnippet={onInsertSnippet}
-          onChange={(content) => activeTab && patchTab(activeTab.path, { content })}
+          onChange={(path, content) => patchTab(path, { content })}
           onZoom={setImageZoomSrc}
         />
       </PaneShell>

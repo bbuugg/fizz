@@ -7,6 +7,8 @@ import type { HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlP
 import type { DiffTab, OpenTab } from '@fizz/agent-kit/features/files/files-panel-types'
 import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
+import type { GitImageDiffSource } from '@fizz/agent-kit/features/git/GitImageDiffView'
+import { isImageDiffPath } from '@fizz/agent-kit/features/git/image-diff-state'
 
 /** 文件面板右侧的文件内容：错误、预览、媒体和 Monaco 编辑器。
  *
@@ -27,12 +29,13 @@ export function FilesPanelFileBody({
   reveal,
   onInsertSnippet,
   onChange,
-  onZoom
+  onZoom,
+  imageSource
 }: {
   activeTab: OpenTab | null
   diffTab: DiffTab | null
   diffHeaderStart?: ReactNode
-  onOpenInFiles?: () => void
+  onOpenInFiles?: (line: number) => void
   panelError: string | null
   fileName: string | null
   source?: HtmlPreviewSource
@@ -46,6 +49,7 @@ export function FilesPanelFileBody({
   onInsertSnippet?: (snippet: EditorSnippet) => void
   onChange: (value: string) => void
   onZoom: (src: string | null) => void
+  imageSource?: GitImageDiffSource
 }) {
   const t = useT()
   const diffPath = diffTab
@@ -57,6 +61,15 @@ export function FilesPanelFileBody({
     : ''
 
   if (diffTab) {
+    if (imageSource && isImageDiffPath(diffTab.path)) return <div className="min-h-0 flex-1">
+      <FileDiffView path={diffPath} highlightPath={diffTab.path} hunks={[]} fill headerStart={diffHeaderStart}
+        deleted={diffTab.deleted} onOpenInFiles={onOpenInFiles} imageSource={{ ...imageSource,
+          staged: diffTab.staged,
+          from: diffTab.commit ? 'FIRST_PARENT' : undefined,
+          to: diffTab.commit?.hash,
+          refreshKey: `${imageSource.refreshKey ?? ''}:${diffTab.imageRevision ?? 0}`
+        }} />
+    </div>
     return (
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex h-full min-h-0 flex-col">
@@ -131,7 +144,7 @@ export function FilesPanelFileBody({
     <div className="min-h-0 flex-1 overflow-auto has-[.fizz-monaco]:overflow-visible">
       {/*
         文件面板**不显示** Monaco 自己那行工具栏（语言选择 / 格式化 / 复制）：刷新 /
-        下载 / 行号 / 换行 / 保存都在 `FileDocumentTab` 那条工具条上，两行叠着只会把
+         行号 / 换行 / 保存都在文件工具条上，下载留给列表菜单，两行叠着只会把
         编辑区压矮。格式化仍可用右键菜单里的「格式化文档」（Monaco 自带）。
       */}
       <FileContentView

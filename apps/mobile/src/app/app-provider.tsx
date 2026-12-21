@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
-import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -163,8 +163,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   )
 
   // ---- 「打开设置并落到某个分组」：状态在这里，弹窗本体在 AppShell ----
-  const [settingsTab, setSettingsTab] = useState<'models' | 'acp' | null>(null)
-  const openSettingsTab = useCallback((tab: 'models' | 'acp'): void => setSettingsTab(tab), [])
+  const [settingsTab, setSettingsTab] = useState<string | null>(null)
+  const openSettingsTab = useCallback((tab: string): void => setSettingsTab(tab), [])
   const clearSettingsTab = useCallback((): void => setSettingsTab(null), [])
 
   // ---------------------------------------------------------------------------
@@ -648,9 +648,8 @@ const containerWorkspaceIdList = app.workspaces
     id,
     path,
     diff,
-    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
-    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
-    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    // 新标签的默认模式与 web/desktop 共用判定，已打开标签仍保留用户自己的模式。
+    viewMode: diff ? 'edit' : defaultFileViewMode(previewKindOf(path.split('/').pop() ?? path)),
     content: '',
     savedContent: '',
     loading: false,

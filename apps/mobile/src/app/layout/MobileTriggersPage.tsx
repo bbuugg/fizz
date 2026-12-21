@@ -54,7 +54,11 @@ import {
   MOBILE_PAGE_LEAVE_MS,
   MobilePageStack
 } from '@/app/layout/MobilePageStack'
-import { MobileSubpageHeader } from '@/app/layout/MobileSubpageHeader'
+import {
+  MOBILE_HEADER_GLASS_BUTTON,
+  MobileSubpageHeader
+} from '@/app/layout/MobileSubpageHeader'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
 
 const HEADER_ACTION =
   'flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
@@ -391,19 +395,20 @@ export function MobileTriggersPage({
   const detailContent = selected ? (
     <>
       <MobileSubpageHeader
+        safeAreaTop={false}
         title={selected.name}
         backLabel={t('返回定时任务')}
         onBack={popDetail}
         right={
-          <button
-            type="button"
+          <LiquidGlassButton
+            tone="contrast"
             aria-label={t('编辑定时任务')}
             title={t('编辑定时任务')}
             onClick={() => openEdit(selected)}
-            className={cn(HEADER_ACTION, 'size-9')}
+            className={MOBILE_HEADER_GLASS_BUTTON}
           >
             <Pencil className="size-5" />
-          </button>
+          </LiquidGlassButton>
         }
       />
 

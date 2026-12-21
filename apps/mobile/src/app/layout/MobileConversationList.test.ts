@@ -87,9 +87,14 @@ describe('mobile conversation list', () => {
     expect(homeBar).toContain('PICKER_ACTIVE_RING')
   })
 
-  it('aligns the home header new-conversation icon to the conversation row right edge', () => {
+  it('uses the same liquid glass button for creating a chat on the home header', () => {
     expect(homeBar).toContain('flex h-14 items-center gap-2 px-3')
-    expect(homeBar).toContain('size-10 shrink-0 items-center justify-end rounded-full')
+    expect(homeBar).toContain("import { LiquidGlassButton } from '@fizz/ui/liquid-glass'")
+    expect(homeBar).toContain('<LiquidGlassButton')
+    expect(homeBar).toContain('tone="contrast"')
+    expect(homeBar).toContain("aria-label={tr('新对话')}")
+    expect(homeBar).toContain('size-10 shrink-0 items-center justify-center p-0 text-foreground')
+    expect(homeBar).not.toContain('hover:text-primary')
     expect(list).toContain("'flex w-full items-start gap-3 rounded-none px-3 py-2.5")
   })
 

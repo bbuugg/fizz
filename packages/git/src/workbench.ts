@@ -4,6 +4,7 @@ import { parseNumstatZ } from './change-stats'
 import { isSafeRev, parseLogOutput, type GitExec, type GitRun } from './git-panel'
 import type { GitWorkbenchAction, GitWorkbenchQuery, GitWorkbenchResult, GitOperationState } from './workbench-types'
 import type { GitCommitFileStat, GitLineStat } from './types'
+import { gitImageMime, readGitImageDiff } from './image-diff'
 
 const LIMIT = 400_000
 const MAX_UNTRACKED_BYTES = 1024 * 1024
@@ -19,6 +20,8 @@ export interface GitFileBackend {
   readFile(path: string, opts?: { maxBytes?: number }): Promise<Buffer>
   writeFile(path: string, content: string, opts?: { atomic?: boolean }): Promise<void>
   remove(path: string, opts?: { force?: boolean }): Promise<void>
+  stat?(path: string): Promise<{ type: string; size: number } | null>
+  readDir?(path: string): Promise<{ name: string; type: string }[]>
 }
 function checked(result: GitRun): string {
   if (!result.ok) throw new Error(result.stderr || result.stdout || 'Git operation failed')
@@ -111,6 +114,7 @@ async function conflictContent(root: string, path: string, exec: GitExec, backen
 }
 export async function readGitWorkbench(root: string, query: GitWorkbenchQuery, exec: GitExec, backend: GitFileBackend): Promise<GitWorkbenchResult> {
   if (query.path) assertGitPath(query.path)
+  if (query.view === 'image') return { imageDiff: await readGitImageDiff(root, query, exec, backend) }
   if (query.view === 'state') return { state: await gitOperationState(root, exec) }
   if (query.view === 'conflict') return { conflict: await conflictContent(root, query.path ?? '', exec, backend) }
   if (query.view === 'reflog') {
@@ -138,9 +142,11 @@ export async function readGitWorkbench(root: string, query: GitWorkbenchQuery, e
     return { commits: commits.slice(0, 50), hasMore: commits.length > 50 }
   }
   const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U20', '-M']
+  let comparedTo = ''
   if (query.view === 'compare') {
     const from = query.from === 'EMPTY_TREE' ? checked(await exec(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' })).trim() : await commitId(root, query.from || 'HEAD', exec)
-    args.push(from, await commitId(root, query.to || 'HEAD', exec))
+    comparedTo = await commitId(root, query.to || 'HEAD', exec)
+    args.push(from, comparedTo)
   } else if (query.staged) args.push('--cached')
   if (query.ignoreWhitespace) args.push('--ignore-all-space')
   if (!query.path) {
@@ -152,6 +158,17 @@ export async function readGitWorkbench(root: string, query: GitWorkbenchQuery, e
       exec(root, [...statArgs, '--numstat', '-z', '--']).catch(() => ({ ok: false, stdout: '', stderr: '' }))
     ])
     const files = parseWorkbenchFiles(checked(nameStatus), numstat.ok ? parseNumstatZ(numstat.stdout) : undefined)
+    if (query.view === 'compare' && /^(?:stash@\{\d+\}|refs\/stash)$/.test(query.to ?? '')) {
+      // stash -u 的新图片在第三父提交；主树 diff 看不见它们，但图片比较同样需要入口。
+      const parents = checked(await exec(root, ['show', '-s', '--format=%P', comparedTo])).trim().split(' ')
+      const untracked = parents[2]
+      if (untracked && /^[a-f0-9]{40,64}$/.test(untracked)) {
+        const paths = checked(await exec(root, ['ls-tree', '-r', '--name-only', '-z', untracked])).split('\0')
+        for (const path of paths) if (gitImageMime(path) && !files.some(file => file.path === path)) {
+          files.push({ path, status: 'A', insertions: 0, deletions: 0, binary: true })
+        }
+      }
+    }
     return { files: files.slice(0, 2000), truncated: files.length > 2000 }
   }
   let diff = checked(await exec(root, [...args, '--', query.path]))

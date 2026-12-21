@@ -40,11 +40,12 @@ const GLASS_TINT =
   "bg-[linear-gradient(140deg,rgba(255,255,255,0.74),rgba(255,255,255,0.44))] dark:bg-[linear-gradient(140deg,rgba(255,255,255,0.12),rgba(255,255,255,0.045))]"
 
 /**
- * 浅色背景上的玻璃色：纯白渐变在白色 popover / 顶栏上等于隐形，
- * 掺一点石板灰才看得出「这是一块玻璃」。暗色主题仍用原来的淡白洗。
+ * 浅色背景上的玻璃色：纯白为主、中间压一条很淡的冷色透光带（不用石板灰，避免整块发灰），
+ * 比默认档更薄，让 32px 模糊背后的明暗真的透出来；白底上的「玻璃厚度」交给
+ * `GLASS_SHADOW_CONTRAST` 的顶部镜面高光 + 底部折射暗边 + 景深投影。暗色主题仍用淡白洗。
  */
 const GLASS_TINT_CONTRAST =
-  "bg-[linear-gradient(140deg,rgba(100,116,139,0.26),rgba(100,116,139,0.1))] dark:bg-[linear-gradient(140deg,rgba(255,255,255,0.12),rgba(255,255,255,0.045))]"
+  "bg-[linear-gradient(140deg,rgba(255,255,255,0.68),rgba(208,226,247,0.36)_52%,rgba(255,255,255,0.42))] dark:bg-[linear-gradient(140deg,rgba(255,255,255,0.16),rgba(255,255,255,0.055))]"
 
 /** 主操作（发送）：主色底 + 一层白色玻璃高光，保留 CTA 的强调但不变成实心块 */
 const GLASS_TINT_ACCENT =
@@ -60,8 +61,13 @@ const GLASS_SHADOW =
 
 const GLASS_RIM = `border border-white/70 dark:border-white/20 ${GLASS_SHADOW}`
 
-/** 浅色背景用的描边：白边在白底上同样会消失，改用前景色的一层淡描边 */
-const GLASS_RIM_CONTRAST = `border border-foreground/15 dark:border-white/20 ${GLASS_SHADOW}`
+/** 浅色背景用的描边与厚度：白边在白底上会消失，改用前景色的一层淡描边；
+ *  另外在玻璃内侧补「顶部镜面 + 底部折射暗边 + 内发光」，纯白玻璃在白底上才有一层
+ *  可辨认的厚度，而不是一条空心描边。 */
+const GLASS_SHADOW_CONTRAST =
+  "shadow-[inset_0_1px_0_rgba(255,255,255,0.96),inset_0_-2px_5px_rgba(15,23,42,0.1),inset_0_0_12px_rgba(255,255,255,0.5),0_12px_28px_-12px_rgba(15,23,42,0.28),0_2px_6px_rgba(15,23,42,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.3),inset_0_-2px_5px_rgba(0,0,0,0.35),0_16px_36px_-14px_rgba(0,0,0,0.65),0_2px_8px_rgba(0,0,0,0.32)]"
+
+const GLASS_RIM_CONTRAST = `border border-foreground/15 dark:border-white/20 ${GLASS_SHADOW_CONTRAST}`
 
 /**
  * 主操作色块上的描边：**白色淡描边**，与危险色那条同款。
@@ -93,7 +99,7 @@ function glassRim(tone: GlassTone): string {
   return GLASS_RIM
 }
 
-const GLASS_BLUR = "backdrop-blur-[22px] backdrop-saturate-[180%]"
+const GLASS_BLUR = "backdrop-blur-[32px] backdrop-saturate-[180%]"
 
 /** 跟随指针的 1.5px 描边光圈（见 `.liquid-lens::before` 的配方） */
 const LIQUID_LENS_RIM_STYLE: React.CSSProperties = {
@@ -122,6 +128,7 @@ export function LiquidGlassButton({
   frosted = true,
   tone = "default",
   className,
+  style,
   children,
   type = "button",
   onPointerMove,
@@ -165,12 +172,23 @@ export function LiquidGlassButton({
       type={type}
       className={cn(
         "group relative isolate rounded-full text-foreground/90 outline-none",
+        // 磨砂必须挂在外层按钮自己身上，不能只放在内层材质 span 上：
+        // 消息列表「回到底部」钮显示 / 隐藏时会对这颗 button 播 `opacity` 过渡，
+        // `opacity < 1` 的祖先会成为新的 backdrop root，子层 `backdrop-filter` 于是
+        // 只采样到这颗透明按钮自己，整段动画里玻璃变成一层透明色。挂在被淡入淡出的
+        // 元素本身上，模糊才继续采样背后的页面内容。
+        frosted && GLASS_BLUR,
         tone === "accent" && "text-primary-foreground",
         tone === "danger" && "text-white",
         "disabled:pointer-events-none disabled:opacity-50",
         selected && "text-foreground",
         className
       )}
+      // Safari / Electron 的 WebKit 前缀 Tailwind 不自动补，显式给一份
+      style={{
+        ...style,
+        ...(frosted ? { WebkitBackdropFilter: "blur(32px) saturate(180%)" } : null)
+      }}
       onPointerMove={(event) => {
         trackLens(event)
         onPointerMove?.(event)
@@ -210,15 +228,11 @@ export function LiquidGlassButton({
           aria-hidden
           className={cn(
             "-z-10 absolute inset-0 overflow-hidden rounded-[inherit]",
-            tint,
-            frosted && GLASS_BLUR
+            tint
           )}
-          // Safari / Electron 的 WebKit 前缀 Tailwind 不自动补，显式给一份
-          style={{
-            WebkitBackdropFilter: frosted ? "blur(22px) saturate(180%)" : "none",
-          }}
         >
-          {/* 132° 斜向高光：玻璃的「厚度」全靠这层（普通渐变，不吃 backdrop-filter） */}
+          {/* 132° 斜向高光：玻璃的「厚度」全靠这层（普通渐变，不吃 backdrop-filter）。
+              所有档位都用完整强度 —— 之前 contrast 档减淡过，结果顶栏按钮看起来像实心白圆盘。 */}
           <span className="absolute inset-0 bg-[linear-gradient(132deg,rgba(255,255,255,0.5),rgba(255,255,255,0.14)_26%,rgba(255,255,255,0)_52%)] dark:bg-[linear-gradient(132deg,rgba(255,255,255,0.16),rgba(255,255,255,0.05)_30%,rgba(255,255,255,0)_56%)]" />
           {/* 悬停 / 选中时整体提亮一点，与 ainav 的 .glass-hover 同款 */}
           <span
@@ -250,10 +264,10 @@ export function LiquidGlassButton({
 export function LiquidGlassSurface({
   className,
   children,
-  tone = "default"
-}: {
-  className?: string
-  children: React.ReactNode
+  tone = "default",
+  ref,
+  ...props
+}: React.ComponentProps<"div"> & {
   /**
    * 底色档位：白色 popover / 顶栏上用 `contrast`，主操作上用 `accent`，
    * 破坏性动作（停止 / 删除）用 `danger` —— 与 `LiquidGlassButton` 的四档一一对应。
@@ -264,6 +278,8 @@ export function LiquidGlassSurface({
   const rim = glassRim(tone)
   return (
     <div
+      {...props}
+      ref={ref}
       className={cn(
         "relative isolate rounded-full text-foreground/90",
         tone === "accent" && "text-primary-foreground",
@@ -302,7 +318,7 @@ export function LiquidGlassSurface({
           GLASS_BLUR
         )}
         // Safari / Electron 的 WebKit 前缀 Tailwind 不自动补，显式给一份
-        style={{ WebkitBackdropFilter: "blur(22px) saturate(180%)" }}
+        style={{ WebkitBackdropFilter: "blur(32px) saturate(180%)" }}
       >
         {/* 132° 斜向高光：玻璃的「厚度」全靠这层（普通渐变，不吃 backdrop-filter） */}
         <span className="absolute inset-0 bg-[linear-gradient(132deg,rgba(255,255,255,0.5),rgba(255,255,255,0.14)_26%,rgba(255,255,255,0)_52%)] dark:bg-[linear-gradient(132deg,rgba(255,255,255,0.16),rgba(255,255,255,0.05)_30%,rgba(255,255,255,0)_56%)]" />

@@ -17,8 +17,8 @@ import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
  * 「待发送」：队列与插话**合成一张列表**（用户要求统一）。
  *
  * 两种状态共用同一个容器与标题，只是行的行为不同：
- * - **插话（在前）**：已经投递进当前轮收件箱，等下一个工具步骤边界生效。行上转圈直到
- *   agent 消费它；本轮结束时还没生效的，右侧换成 ➤ 可当新消息发出。
+ * - **插话（在前）**：已经投递进当前轮收件箱，等下一个工具步骤边界生效，可点击 ↶ 退回队列；
+ *   agent 消费后出列；本轮结束时还没生效的，右侧换成 ➤ 可当新消息发出。
  * - **队列（在后）**：本轮自然结束后按顺序自动发送；用户也可以随时按标题栏的
  *   启动 / 暂停把它掐住，或点行上的 ➤ 立刻插进当前轮。
  *
@@ -93,7 +93,7 @@ export function QueuedMessages({
   }
   return (
     <div className="flex flex-col px-3 py-2">
-      <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="mb-1 flex h-5 items-center gap-1.5 text-xs text-muted-foreground">
         <button
           type="button"
           aria-expanded={!collapsed}

@@ -4,6 +4,8 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const CHAT: Record<string, string> = {
+  '取消插话，退回队列': 'Cancel interjection and return to queue',
+  '插话已生效，无法撤回。': 'This interjection has already taken effect and cannot be withdrawn.',
   'AI 操作中': 'AI in control',
   'AI 验收': 'Review with AI',
   '发送给 AI': 'Send to AI',

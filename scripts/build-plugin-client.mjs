@@ -4,36 +4,28 @@
  * 用法：`npm run build:plugins`（默认构建 `plugins/` 下所有带 `client.tsx` / `client.jsx`
  * 或 `package.json` 里带 `build` 脚本的插件；也可以把目录作为参数传进来）。
  *
- * ## 三条模式
+ * 宿主契约（宿主 shim / 外壳 / 校验）的唯一实现在 `scripts/plugin-vite-preset.mjs`，
+ * 插件自己的 `vite.config.ts` 也复用同一份 preset。
  *
- * 1. **项目模式（默认，插件根下直接放源码）**：`client.tsx`（或 `client.ts` / 带 `export`
- *    的 `client.jsx`）→ 用仓库自带的 Vite 打包成单文件 IIFE，外面包上宿主契约：
- *    ```js
- *    window.__FIZZ_PLUGIN__('<id>', (__FIZZ_HOST__) => { ...bundle...; return module })
- *    ```
- *    源码按正常 React 项目写 `import { useState } from 'react'`：
- *    - `react` / `react/jsx-runtime` / `react-dom` 被映射到宿主注入的 `host`（避免双 React）；
- *    - `@fizz/ui/*` 映射到宿主 `host.ui` 的原语（Button / Dialog / Select …）；
- *    - `@fizz/agent-kit/shared/lib/utils` 映射到宿主 `host.lib.cn`；
- *    - 其余 npm 依赖从插件目录自己的 `node_modules` 解析（先在插件目录 `npm install`），
- *      被打进 `client.js` —— 所以 `node_modules` 只在构建期存在，不需要随插件分发；
- *    - 构建产出的 CSS 会自动内联成 `host.injectStyle('<css>')`（停用/热更新时宿主自动摘掉）。
- * 2. **自定义构建**：插件根的 `package.json` 声明了 `scripts.build` → 直接跑它（Vue /
- *    Svelte / webpack / 自己的 Vite 配置都走这条）。产物 `client.js` 必须自己调用
- *    `window.__FIZZ_PLUGIN__(id, (host) => ({ render, dispose? }))`（见 SKILL 3.7）。
- * 3. **轻量模式（兼容旧写法）**：`client.jsx` 里没有 `export`、直接写
- *    `window.__FIZZ_PLUGIN__(...)` → 沿用 tsc 经典 JSX 转换，不打包依赖。
+ * 三条模式：
+ * 1. 项目模式（默认）：`client.tsx` / `client.ts` / 带 `export` 的 `client.jsx`
+ *    → Vite 打成单文件 IIFE 并套上 `window.__FIZZ_PLUGIN__(...)` 外壳；
+ * 2. 自定义构建：插件根 `package.json` 有 `scripts.build` → 直接跑 `npm run build`
+ *    （Vue / Svelte / 自定义 Vite 配置等），只校验产物是否满足契约；
+ * 3. 轻量模式（兼容旧写法）：`client.jsx` 里没有 `export`、直接写 `window.__FIZZ_PLUGIN__`。
  *
- * ## 产物硬约束
- *
- * - 单文件、**不能有顶层 `import` / `export`**（要能塞进 `new Function(code)`）；
- * - 顶层**同步**注册（异步注册宿主等不到）；
- * - React 只能用宿主那一份（shim 已处理；源码自己另打一份 React 会直接报错）。
+ * 产物硬约束：单文件、无顶层 import/export、顶层同步注册、React 只用宿主那一份。
  */
 import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { build as viteBuild } from 'vite'
+import {
+  hostShimPlugin,
+  readPluginId,
+  validateBundle,
+  wrapBundle
+} from './plugin-vite-preset.mjs'
 
 /** 没给目录 = 扫描 `plugins/` 下所有有前端源码或 `package.json` 构建脚本的插件 */
 function defaultTargets() {
@@ -62,260 +54,6 @@ function readPackageJson(dir) {
   }
 }
 
-function readPluginId(dir) {
-  const file = join(dir, 'plugin.json')
-  if (!existsSync(file)) throw new Error(`缺少 plugin.json（${file}）`)
-  const manifest = JSON.parse(readFileSync(file, 'utf8'))
-  const id = typeof manifest?.id === 'string' ? manifest.id.trim() : ''
-  if (!id) throw new Error(`plugin.json 里缺少 id（${file}）`)
-  return id
-}
-
-/** 校验产物满足宿主的加载约束 */
-function validateBundle(file, label) {
-  if (!existsSync(file)) throw new Error(`${label}：没有产出 client.js`)
-  const code = readFileSync(file, 'utf8')
-  const leaked = code.match(/^\s*(import|export)\s/m)
-  if (leaked) {
-    throw new Error(`${label}：产物里有 import/export，无法进 new Function。修改源码或打包配置后再试`)
-  }
-  if (!code.includes('__FIZZ_PLUGIN__')) {
-    throw new Error(
-      `${label}：产物里没有调用 window.__FIZZ_PLUGIN__(...)（自定义构建需要自己写这层外壳，见 SKILL 3.7）`
-    )
-  }
-  return code
-}
-
-/** 宿主 React 的命名导出清单（构建期从仓库安装的 react 上取，取不到就用兜底列表） */
-const FALLBACK_REACT_EXPORTS = [
-  'Children',
-  'Component',
-  'Fragment',
-  'Profiler',
-  'PureComponent',
-  'StrictMode',
-  'Suspense',
-  'cloneElement',
-  'createContext',
-  'createElement',
-  'createRef',
-  'forwardRef',
-  'isValidElement',
-  'lazy',
-  'memo',
-  'startTransition',
-  'use',
-  'useActionState',
-  'useCallback',
-  'useContext',
-  'useDebugValue',
-  'useDeferredValue',
-  'useEffect',
-  'useId',
-  'useImperativeHandle',
-  'useInsertionEffect',
-  'useLayoutEffect',
-  'useMemo',
-  'useOptimistic',
-  'useReducer',
-  'useRef',
-  'useState',
-  'useSyncExternalStore',
-  'useTransition',
-  'version'
-]
-
-const RESERVED_WORDS = new Set([
-  'default',
-  'class',
-  'function',
-  'var',
-  'let',
-  'const',
-  'return',
-  'if',
-  'else',
-  'for',
-  'while',
-  'switch',
-  'case',
-  'break',
-  'continue',
-  'new',
-  'delete',
-  'typeof',
-  'instanceof',
-  'in',
-  'of',
-  'void',
-  'yield',
-  'await',
-  'async',
-  'this',
-  'super',
-  'import',
-  'export',
-  'extends',
-  'static',
-  'enum',
-  'null',
-  'true',
-  'false'
-])
-
-async function reactExportNames() {
-  try {
-    const mod = await import('react')
-    const names = new Set(FALLBACK_REACT_EXPORTS)
-    for (const name of Object.keys(mod)) {
-      if (
-        /^[A-Za-z_$][\w$]*$/.test(name) &&
-        !RESERVED_WORDS.has(name) &&
-        !name.startsWith('__')
-      ) {
-        names.add(name)
-      }
-    }
-    return [...names].sort()
-  } catch {
-    return FALLBACK_REACT_EXPORTS
-  }
-}
-
-/** `@fizz/ui/<模块>` → 宿主 `host.ui` 里对应组件名（与 plugin-client.ts 的模块表一一对应） */
-const HOST_UI_SHIMS = {
-  badge: ['Badge'],
-  button: ['Button'],
-  card: [
-    'Card',
-    'CardAction',
-    'CardContent',
-    'CardDescription',
-    'CardFooter',
-    'CardHeader',
-    'CardTitle'
-  ],
-  dialog: [
-    'Dialog',
-    'DialogClose',
-    'DialogContent',
-    'DialogDescription',
-    'DialogFooter',
-    'DialogHeader',
-    'DialogTitle'
-  ],
-  input: ['Input'],
-  label: ['Label'],
-  progress: ['Progress'],
-  'scroll-area': ['ScrollArea'],
-  select: ['Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue'],
-  separator: ['Separator'],
-  skeleton: ['Skeleton'],
-  spinner: ['Spinner'],
-  switch: ['Switch'],
-  table: ['Table', 'TableBody', 'TableCell', 'TableHead', 'TableHeader', 'TableRow'],
-  tabs: ['Tabs', 'TabsContent', 'TabsList', 'TabsTrigger'],
-  textarea: ['Textarea']
-}
-
-/** 生成 React 模块 shim：所有导出都指向宿主那一份 React */
-function reactShimCode(names) {
-  const lines = [
-    'const __R = __FIZZ_HOST__.React;',
-    'export default __R;'
-  ]
-  for (const name of names) {
-    lines.push(`export const ${name} = __R.${name};`)
-  }
-  return lines.join('\n')
-}
-
-/** 生成 JSX runtime shim（自动 JSX 转换用；不用打包一份 react/jsx-runtime） */
-function jsxRuntimeShimCode() {
-  return `const __R = __FIZZ_HOST__.React;
-export const Fragment = __R.Fragment;
-function create(type, props, key) {
-  const input = props || {};
-  const out = {};
-  let children;
-  for (const k in input) {
-    if (k === 'children') children = input[k];
-    else if (k === 'key') continue;
-    else out[k] = input[k];
-  }
-  if (key !== undefined && key !== null) out.key = key;
-  return children !== undefined ? __R.createElement(type, out, children) : __R.createElement(type, out);
-}
-export const jsx = (type, props, key) => create(type, props, key);
-export const jsxs = jsx;
-export const jsxDEV = jsx;`
-}
-
-/** 生成 ReactDOM shim（只暴露宿主那一份） */
-function reactDomShimCode() {
-  return `const __RD = __FIZZ_HOST__.ReactDOM;
-export default __RD;
-export const createPortal = __RD.createPortal;
-export const flushSync = __RD.flushSync;
-export const version = __RD.version;`
-}
-
-/** 生成某个 `@fizz/ui/*` 模块的 shim */
-function hostUiShimCode(names) {
-  return [
-    'const __ui = __FIZZ_HOST__.ui;',
-    ...names.map((name) => `export const ${name} = __ui.${name};`)
-  ].join('\n')
-}
-
-/** 生成 `@fizz/agent-kit/shared/lib/utils` 的 shim */
-function hostCnShimCode() {
-  return 'export const cn = __FIZZ_HOST__.lib.cn;'
-}
-
-/**
- * Vite 插件：把 React / ReactDOM / `@fizz/ui/*` / `cn` 的 import 指到虚拟 shim 模块。
- *
- * shim 里引用的 `__FIZZ_HOST__` 由构建产物最外层的 `window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => {...})`
- * 提供（见 `wrapBundle`）；`evaluateBundle` 调用 factory(host) 时它就在作用域里。
- */
-async function hostShimPlugin() {
-  const reactNames = await reactExportNames()
-  const shims = new Map([
-    ['react', reactShimCode(reactNames)],
-    ['react/jsx-runtime', jsxRuntimeShimCode()],
-    ['react/jsx-dev-runtime', jsxRuntimeShimCode()],
-    ['react-dom', reactDomShimCode()],
-    ['@fizz/agent-kit/shared/lib/utils', hostCnShimCode()],
-    [
-      '@fizz/agent-kit/features/files/MonacoEditor',
-      'const __M = __FIZZ_HOST__.MonacoEditor;\nexport default __M;'
-    ],
-    [
-      '@fizz/agent-kit/shared/components/ResizeHandle',
-      'export const useDragResize = __FIZZ_HOST__.useDragResize;'
-    ]
-  ])
-  for (const [subpath, names] of Object.entries(HOST_UI_SHIMS)) {
-    shims.set(`@fizz/ui/${subpath}`, hostUiShimCode(names))
-  }
-  const prefix = '\0fizz-host:'
-  return {
-    name: 'fizz-plugin-host-shims',
-    enforce: 'pre',
-    resolveId(id) {
-      if (shims.has(id)) return prefix + id
-      return null
-    },
-    load(id) {
-      if (!id.startsWith(prefix)) return null
-      const key = id.slice(prefix.length)
-      return shims.get(key) ?? null
-    }
-  }
-}
-
 /** 用 Vite 把入口打包成单文件 IIFE（write:false），返回 JS 代码与抽出的 CSS */
 async function bundleWithVite(dir, entryFile) {
   const result = await viteBuild({
@@ -324,7 +62,6 @@ async function bundleWithVite(dir, entryFile) {
     publicDir: false,
     logLevel: 'warn',
     plugins: [await hostShimPlugin()],
-    // lib 模式下不需要处理 index.html，也不会读插件自己的 vite.config（自定义构建走 package.json）
     build: {
       write: false,
       emptyOutDir: false,
@@ -342,7 +79,9 @@ async function bundleWithVite(dir, entryFile) {
       }
     }
   })
-  const outputs = Array.isArray(result) ? result.flatMap((item) => item.output ?? []) : result.output ?? []
+  const outputs = Array.isArray(result)
+    ? result.flatMap((item) => item.output ?? [])
+    : result.output ?? []
   const chunks = outputs.filter((item) => item.type === 'chunk')
   const cssParts = outputs
     .filter((item) => item.type === 'asset' && item.fileName.endsWith('.css'))
@@ -364,28 +103,6 @@ async function bundleWithVite(dir, entryFile) {
     css: cssParts.join('\n'),
     exports: Array.isArray(chunks[0].exports) ? chunks[0].exports : []
   }
-}
-
-/** 套上宿主契约外壳：`window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => { ...; return module })` */
-function wrapBundle(id, code, css) {
-  const lines = [
-    `/* 由 scripts/build-plugin-client.mjs 生成，别手改 —— 改 client.tsx / client.jsx */`,
-    `window.__FIZZ_PLUGIN__(${JSON.stringify(id)}, (__FIZZ_HOST__) => {`
-  ]
-  if (css) lines.push(`  __FIZZ_HOST__.injectStyle(${JSON.stringify(css)});`)
-  lines.push(
-    code,
-    `  var __m = __fizzModule;`,
-    `  if (__m && typeof __m.render !== 'function' && __m.default) {`,
-    `    __m = typeof __m.default === 'function' ? { render: __m.default } : __m.default;`,
-    `  }`,
-    `  if (!__m || typeof __m.render !== 'function') {`,
-    `    throw new Error(${JSON.stringify(`插件「${id}」的前端入口需要 export 一个 render(surfaceId, ctx) 函数`)});`,
-    `  }`,
-    `  return __m;`,
-    `});`
-  )
-  return lines.join('\n')
 }
 
 /** 自定义构建：跑插件目录的 `npm run build`（Vue / Svelte / 自定义 Vite 配置走这条） */

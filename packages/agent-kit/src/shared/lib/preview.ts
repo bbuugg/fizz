@@ -4,7 +4,7 @@
  * - `image` / `svg` / `video` / `audio`：二进制，只能预览不能当文本编辑；
  * - `binary`：明确不支持的二进制（压缩包 / 可执行文件…），提示「不支持预览」；
  * - `markdown` / `html`：**文本**，既能按源码编辑、又能就地预览（见 `isEditable`）；
- * - `null`：按普通文本处理（可读可编辑）。
+ * - `null`：按普通文本处理（可读可编辑；也有只读预览形态，见 `hasDualView`）。
  *
  * 判定规则只跟扩展名有关，**不关心它在哪儿跑**：web 与 desktop 共用这一份
  * （桌面端原有的 `@shared/workspace-media` 已不存在，别再照抄那个路径）。
@@ -51,6 +51,11 @@ export function isPreviewable(kind: PreviewKind | null | undefined): boolean {
     kind === 'markdown' || kind === 'html'
 }
 
+/** 新打开文件的落点；支持预览切换不等于默认预览。只作用于新标签，不覆盖已有选择。 */
+export function defaultFileViewMode(kind: PreviewKind | null | undefined): 'preview' | 'edit' {
+  return isPreviewable(kind) ? 'preview' : 'edit'
+}
+
 /** 是否可按文本读写（null 和 svg 文本形态都算） */
 export function isEditable(kind: PreviewKind | null | undefined): boolean {
   return kind === null || kind === 'svg' || kind === 'markdown' || kind === 'html'
@@ -61,9 +66,9 @@ export function isMediaKind(kind: PreviewKind | null | undefined): boolean {
   return kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'binary'
 }
 
-/** 同时有文本形态与预览形态（svg / markdown / html）—— 「预览 / 编辑」切换按钮只对这些出现 */
+/** 同时有文本形态与只读预览形态（纯源码 / svg / markdown / html）—— 「预览 / 编辑」切换按钮对这些出现 */
 export function hasDualView(kind: PreviewKind | null | undefined): boolean {
-  return isPreviewable(kind) && isEditable(kind)
+  return isEditable(kind)
 }
 
 /**

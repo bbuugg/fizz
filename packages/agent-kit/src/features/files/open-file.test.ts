@@ -6,12 +6,19 @@
  * 别的标签里（用户看到的就是「只打开文件面板、文件没打开」）。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { useSyncExternalStore } from 'react'
+vi.mock('react', async (original) => {
+  const react = await original<typeof import('react')>()
+  return { ...react, useSyncExternalStore: vi.fn(react.useSyncExternalStore) }
+})
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
 import {
   matchesOpenFileRequest,
   requestOpenWorkspaceDraft,
   requestOpenWorkspaceFile,
+  useOpenFileRequest,
+  consumeOpenFileRequest,
   type OpenFileRequest
 } from './open-file'
 
@@ -40,6 +47,35 @@ describe('matchesOpenFileRequest', () => {
     expect(matchesOpenFileRequest(null, 'conv-a', 'ws-1')).toBe(false)
     expect(matchesOpenFileRequest(request, undefined, 'ws-1')).toBe(false)
     expect(matchesOpenFileRequest(request, 'conv-a', undefined)).toBe(false)
+  })
+})
+
+describe('编辑行定位请求', () => {
+  function snapshot() {
+    vi.mocked(useSyncExternalStore).mockImplementationOnce((_subscribe, getSnapshot) => getSnapshot())
+    // Hook 已替换成同步取快照，只测试 module store，不挂载组件。
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useOpenFileRequest()
+  }
+  it('携带编辑模式与行号，重复点击同一行仍产生新 nonce', () => {
+    requestOpenWorkspaceFile('chat:1', 'ws-1', 'src/a.ts', { viewMode: 'edit', line: 87 })
+    const first = snapshot()!
+    expect(first).toMatchObject({ panelKey: 'chat:1', workspaceId: 'ws-1', path: 'src/a.ts', line: 87, viewMode: 'edit' })
+    requestOpenWorkspaceFile('chat:1', 'ws-1', 'src/a.ts', { viewMode: 'edit', line: 87 })
+    const next = snapshot()!
+    expect(next.nonce).toBeGreaterThan(first.nonce)
+    consumeOpenFileRequest(first.nonce)
+    expect(snapshot()).toBe(next)
+    consumeOpenFileRequest(next.nonce)
+    expect(snapshot()).toBeNull()
+  })
+  it('行号至少为 1；未指定定位的旧入口不携带 line', () => {
+    requestOpenWorkspaceFile('chat:1', 'ws-1', 'a.ts', { line: -3 })
+    expect(snapshot()).toMatchObject({ line: 1 })
+    requestOpenWorkspaceFile('chat:1', 'ws-1', 'a.ts')
+    const request = snapshot()!
+    expect(request).not.toHaveProperty('line')
+    consumeOpenFileRequest(request.nonce)
   })
 })
 

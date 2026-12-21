@@ -358,7 +358,7 @@ function emptyData(): CoreData {
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
     dockerConnectionSettings: normalizeDockerConnectionSettings(undefined),
     pluginSettings: {},
-    globalPluginSettings: { disabled: [] },
+    globalPluginSettings: { disabled: [], hiddenActivities: [] },
     pluginValues: {},
     pluginSecrets: {},
     taskTriggers: [],
@@ -463,8 +463,14 @@ function normalizePluginSettings(value: unknown): Record<string, PluginSettings>
   const out: Record<string, PluginSettings> = {}
   for (const [workspaceId, settings] of Object.entries(value as Record<string, unknown>)) {
     const disabled = (settings as PluginSettings | undefined)?.disabled
-    if (Array.isArray(disabled)) {
-      out[workspaceId] = { disabled: disabled.filter((x): x is string => typeof x === 'string') }
+    const hiddenActivities = (settings as PluginSettings | undefined)?.hiddenActivities
+    if (Array.isArray(disabled) || Array.isArray(hiddenActivities)) {
+      out[workspaceId] = {
+        disabled: disabled.filter((x): x is string => typeof x === 'string'),
+        hiddenActivities: Array.isArray(hiddenActivities)
+          ? hiddenActivities.filter((x): x is string => typeof x === 'string')
+          : []
+      }
     }
   }
   return out
@@ -512,8 +518,12 @@ function normalizePluginSecrets(value: unknown): Record<string, Record<string, s
  */
 function normalizeOnePluginSettings(value: unknown): PluginSettings {
   const disabled = (value as PluginSettings | undefined)?.disabled
+  const hiddenActivities = (value as PluginSettings | undefined)?.hiddenActivities
   return {
-    disabled: Array.isArray(disabled) ? disabled.filter((x): x is string => typeof x === 'string') : []
+    disabled: Array.isArray(disabled) ? disabled.filter((x): x is string => typeof x === 'string') : [],
+    hiddenActivities: Array.isArray(hiddenActivities)
+      ? hiddenActivities.filter((x): x is string => typeof x === 'string')
+      : []
   }
 }
 

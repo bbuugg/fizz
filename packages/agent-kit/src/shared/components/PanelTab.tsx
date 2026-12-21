@@ -56,9 +56,11 @@
  * 规则会被媒体查询整个排除，只留基座的 `opacity-0` —— 按钮永远隐形，标签关不掉（实测过）。
  * 判据用**能力**（`hover: none`）而不是视口宽度（`max-md`）：触屏笔记本既窄又有鼠标。
  *
- * 同一层浮层既然常显，让位 padding 在触摸端也只能**常驻**（`[@media(hover:none)]:pe-*`）：
- * 那里没有「hover 才出现」这回事，留白是真被按钮用掉的。桌面端那条 `group-hover/tab:pe-*`
- * 则被 `@media (hover: hover)` 排除掉，两端互不干扰。
+ * 触摸端常显的浮层改为 **flex 流内元素**（`[@media(hover:none)]:static`），不再绝对定位
+ * 压在名字上，也不再靠动态 `pe-*` 让位：padding 会改变标签宽度，触发 ResizeObserver
+ * 重测 → 撤 padding → 再重测，`.env` 这类短名标签会持续闪烁；`.gitignore` 则在 padding
+ * 被撤掉的帧里被刷新 / 关闭按钮盖住文字。桌面端仍保留 hover 才浮现的绝对定位浮层与冻结
+ * 宽度逻辑，两端互不干扰。
  *
  * ## 名字能不能滑
  *
@@ -393,9 +395,7 @@ export function PanelTab({
                 // 名字会被行尾浮层盖住时：hover 才让位（由状态驱动，和冻结宽度同一次提交生效 ——
                 // 用 CSS `group-hover:` 的话浏览器在 mouseenter 前就已按 hover 样式重排过一次，
                 // 拿到的「原宽度」已经是撑宽后的值）
-                freeze && (showActions ? 'pe-14' : 'pe-7'),
-                // 触摸设备没有 hover 态：浮层**常显**（按钮也更大），让位只能常驻
-                showTrailing && needsTrailingRoom && (showActions ? '[@media(hover:none)]:pe-16' : '[@media(hover:none)]:pe-9')
+                freeze && (showActions ? 'pe-14' : 'pe-7')
               )}
             >
               {label}
@@ -432,7 +432,14 @@ export function PanelTab({
             // （露出标签条的 background），hover 时会铺上 primary-soft —— 所以鼠标 hover 时
             // 渐变也切成 primary-soft，否则右缘那 30% 会是一条与标签底色对不上的白边。
             // 触屏没有 hover：未选中项靠 `[@media(hover:none)]` 常显，渐变保持 background 才对。
-            variant === 'pill' && (active ? 'from-primary-soft' : 'group-hover/tab:from-primary-soft')
+            variant === 'pill' && (active ? 'from-primary-soft' : 'group-hover/tab:from-primary-soft'),
+            /*
+             * 触摸设备没有 hover 态：行尾浮层常显，直接改成 flex 流内元素。
+             * 不能继续绝对定位 + 动态 `pe-*` 让位：padding 会改变标签宽度，触发
+             * ResizeObserver 重测 → 撤掉 padding → 再触发，标签在 `.env` 这类短名上
+             * 会不停闪；静态布局下名字自己截断，既不盖字也没有多余空隙。
+             */
+            '[@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:pl-0 [@media(hover:none)]:pr-1 [@media(hover:none)]:bg-none!'
           )}
         >
           {/* 行内动作在 × **左侧**（文件面板的「从磁盘重新读取」） */}

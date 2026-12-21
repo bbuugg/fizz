@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # 构建机使用 Docker；手机只运行产物，不需要 Docker / Termux / root。
-# version:set Node.js 24.24.0
+# Node.js 24.24.0
 FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS engine-build
 WORKDIR /src
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm_config_audit=false npm_config_fund=false

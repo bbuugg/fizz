@@ -610,7 +610,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 shortcuts={shortcuts}
                 onSaveShortcuts={(next) => setShortcuts(next)}
                 onShortcutRecordingChange={handleShortcutRecordingChange}
-                initialTab={settingsTab ?? undefined}
+                initialTab={settingsTab === 'models' || settingsTab === 'acp' ? settingsTab : undefined}
                 onClose={closeSettings}
               />
             )}

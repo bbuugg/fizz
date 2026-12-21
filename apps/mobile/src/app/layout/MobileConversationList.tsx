@@ -415,7 +415,7 @@ export function MobileConversationList({
             backLabel={t('返回中央列表')}
             onBack={() => onBack?.()}
             right={
-              <span className="shrink-0 pr-2 text-xs text-muted-foreground">
+              <span className="shrink-0 px-3 text-xs text-muted-foreground">
                 {t('{count} 个会话', { count: archivedConversations.length })}
               </span>
             }

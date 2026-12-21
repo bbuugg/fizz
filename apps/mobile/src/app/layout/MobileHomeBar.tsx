@@ -8,6 +8,7 @@ import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
 import { groupWorktreesByParent } from '@fizz/agent-kit/features/chat/sidebar-conversations'
 import { WorkspaceBadge } from '@fizz/agent-kit/features/chat/WorkspaceBadge'
 import { SystemMonitorBadge } from '@fizz/agent-kit/shared/components/SystemMonitorBadge'
@@ -102,15 +103,15 @@ export function MobileHomeBar({
           <TransferBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
           <TunnelBadge side="bottom" />
           <TerminalSessionsBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
-          <button
-            type="button"
+          <LiquidGlassButton
+            tone="contrast"
             aria-label={tr('新对话')}
             title={tr('新对话')}
             onClick={onNewConversation}
-            className="ml-0.5 flex size-10 shrink-0 items-center justify-end rounded-full text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="ml-0.5 flex size-10 shrink-0 items-center justify-center p-0 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <MessageSquarePlus aria-hidden className="size-5 shrink-0" />
-          </button>
+          </LiquidGlassButton>
         </div>
       </div>
 

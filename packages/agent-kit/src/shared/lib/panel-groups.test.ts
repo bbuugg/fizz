@@ -1,9 +1,9 @@
 /**
  * SidePanel / ViewPanel 共用分组模型：锁住标签跨组移动、拖拽分栏和组内排序的结构约束，
- * 防止自动合并 / 镜像布局丢失标签顺序、焦点或产生多余分隔节点。
+ * 防止自动合并 / 镜像布局丢失标签顺序、焦点或产生多余分隔节点；横 / 竖等分必须是单轴，不能折成网格。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { collectGroupIds, type PaneNode } from './pane-layout'
+import { collectGroupIds, paneGroupRects, type PaneNode } from './pane-layout'
 import {
   activateTab,
   alignToTabs,
@@ -91,6 +91,44 @@ describe('panel groups', () => {
 })
 
 describe('panel auto layout', () => {
+  describe.each(['horizontal', 'vertical'] as const)('%s 单轴等分', (mode) => {
+    it.each([2, 3, 4, 5, 7])('%i 个标签始终沿指定轴等分，不受面板横竖屏影响', (count) => {
+      const keys = Array.from({ length: count }, (_, index) => `chat:${index}`)
+      for (const orientation of ['landscape', 'portrait'] as const) {
+        const state = activateTab(initialState(keys), keys[1])
+        const next = applyAutoLayout(state, mode, orientation)
+        expect(next.layout.type).toBe('split')
+        if (next.layout.type !== 'split') throw new Error('expected a split')
+        expect(next.layout.direction).toBe(mode === 'horizontal' ? 'row' : 'col')
+        expect(next.layout.children.map(child => child.type)).toEqual(keys.map(() => 'leaf'))
+        expect(next.layout.sizes).toEqual(keys.map(() => 1 / count))
+        expect(visualTabOrder(next)).toEqual(keys)
+        expect(next.activeGroupId).toBe(groupOfTab(next, keys[1]))
+        const rects = paneGroupRects(next.layout)
+        keys.forEach((key, index) => {
+          const rect = rects[groupOfTab(next, key)!]
+          expect(rect.width).toBeCloseTo(mode === 'horizontal' ? 1 / count : 1)
+          expect(rect.height).toBeCloseTo(mode === 'vertical' ? 1 / count : 1)
+          expect(rect.left).toBeCloseTo(mode === 'horizontal' ? index / count : 0)
+          expect(rect.top).toBeCloseTo(mode === 'vertical' ? index / count : 0)
+        })
+      }
+    })
+    it('从混合分栏重新等分时保留可视顺序、焦点和不透明标签 key', () => {
+      const initial = initialState(['chat:1', 'terminal:2', 'files:3'])
+      const split = activateTab(splitTabToGroup(initial, 'files:3', initial.activeGroupId, 'left'), 'terminal:2')
+      const next = applyAutoLayout(split, mode)
+      expect(visualTabOrder(next)).toEqual(['files:3', 'chat:1', 'terminal:2'])
+      expect(next.activeGroupId).toBe(groupOfTab(next, 'terminal:2'))
+      expect(splitSums(next.layout)).toEqual([1])
+    })
+    it('空面板与单标签保持原现场', () => {
+      for (const keys of [[], ['chat:1']]) {
+        const state = initialState(keys)
+        expect(applyAutoLayout(state, mode)).toBe(state)
+      }
+    })
+  })
   it('合并全部标签到焦点组，保留可视顺序与活动标签', () => {
     const original = initialState(['a', 'b', 'c', 'd'])
     const split = splitTabToGroup(original, 'd', original.activeGroupId, 'left')

@@ -54,6 +54,8 @@ export type OpenFileRequest =
       path: string
       /** 打开时的初始视图（缺省按文件类型决定；源码类文件可由入口指定进编辑态） */
       viewMode?: 'preview' | 'edit'
+      /** 打开编辑器后定位的 1-based 行号；重复点击由 nonce 区分。 */
+      line?: number
     })
   | (OpenFileRequestBase & {
       kind: 'draft'
@@ -82,7 +84,7 @@ export function requestOpenWorkspaceFile(
   panelKey: string,
   workspaceId: string,
   path: string,
-  options?: { viewMode?: 'preview' | 'edit' }
+  options?: { viewMode?: 'preview' | 'edit'; line?: number }
 ): void {
   if (!panelKey || !workspaceId || !path) return
   // 不支持预览的文件（pdf / zip / exe …）在这里就地挡下：一处覆盖所有外部入口，
@@ -97,6 +99,8 @@ export function requestOpenWorkspaceFile(
     kind: 'file',
     path,
     ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
+    ...(options?.line !== undefined && Number.isFinite(options.line)
+      ? { line: Math.max(1, Math.floor(options.line)) } : {}),
     nonce: ++seq
   }
   emit()

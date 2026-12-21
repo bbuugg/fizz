@@ -24,3 +24,7 @@
  * 高度跟着条数变 = 输入框被顶得上下跳，Enter 之后尤其明显。
  */
 export const LIST_HEIGHT_CLASS = "max-h-[104px]";
+
+/** 两类消息切换不能因为字号、行距、附件或 spinner 改变高度。 */
+export const PENDING_ROW_CLASS = 'h-8 min-h-8 shrink-0 py-0';
+export const PENDING_TEXT_CLASS = 'text-sm leading-5 text-muted-foreground';

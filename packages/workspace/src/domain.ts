@@ -3357,21 +3357,22 @@ export class AgentDomain {
 
   /** 读**某个项目**的插件偏好（只作用于该项目自己的插件）；没存过 = 全启用 */
   getPluginSettings(workspaceId: string): PluginSettings {
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [] }
+    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
   }
 
   /**
-   * 存**某个项目**的插件偏好。`disabled` 是完整清单（与 `saveSkillSettings` 同款全量语义），
-   * 传 `[]` 就是全启用。
+   * 存**某个项目**的插件偏好。`disabled` / `hiddenActivities` 都是完整清单
+   * （与 `saveSkillSettings` 同款全量语义），传 `[]` 就是全启用 / 全显示。
    */
   savePluginSettings(workspaceId: string, patch: Partial<PluginSettings>): PluginSettings {
     this.store.mutate((d) => {
-      const prev = d.pluginSettings[workspaceId] ?? { disabled: [] }
+      const prev = d.pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
       d.pluginSettings[workspaceId] = {
-        disabled: [...new Set(patch.disabled ?? prev.disabled)]
+        disabled: [...new Set(patch.disabled ?? prev.disabled)],
+        hiddenActivities: [...new Set(patch.hiddenActivities ?? prev.hiddenActivities ?? [])]
       }
     })
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [] }
+    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
   }
 
   /**
@@ -3381,18 +3382,19 @@ export class AgentDomain {
    * 在设置 →「插件」页里管（见 `apps/server/src/api/plugins/route.ts` 的 `scope=global`）。
    */
   getGlobalPluginSettings(): PluginSettings {
-    return this.store.snapshot().globalPluginSettings ?? { disabled: [] }
+    return this.store.snapshot().globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
   }
 
-  /** 存全局（用户级）插件偏好；`disabled` 是完整清单，传 `[]` 就是全启用 */
+  /** 存全局（用户级）插件偏好；`disabled` / `hiddenActivities` 都是完整清单 */
   saveGlobalPluginSettings(patch: Partial<PluginSettings>): PluginSettings {
     this.store.mutate((d) => {
-      const prev = d.globalPluginSettings ?? { disabled: [] }
+      const prev = d.globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
       d.globalPluginSettings = {
-        disabled: [...new Set(patch.disabled ?? prev.disabled)]
+        disabled: [...new Set(patch.disabled ?? prev.disabled)],
+        hiddenActivities: [...new Set(patch.hiddenActivities ?? prev.hiddenActivities ?? [])]
       }
     })
-    return this.store.snapshot().globalPluginSettings ?? { disabled: [] }
+    return this.store.snapshot().globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
   }
 
   // ---------- 插件设置项的值（插件用 `ctx.ui.setting` 声明、设置页里填） ----------

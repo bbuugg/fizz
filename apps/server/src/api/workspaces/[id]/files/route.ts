@@ -1,6 +1,6 @@
 /**
  * 工作区文件树：列目录 + 文件夹打包下载。
- * GET /api/workspaces/:id/files?dir=相对路径[&ignored=1][&zip=相对路径]
+ * GET /api/workspaces/:id/files?dir=相对路径[&ignored=1][&zip=相对路径&includeIgnored=1]
  *
  * 文件操作一律走 `WorkspaceBackend`：本地是 fs，远端工作区是 SFTP。路由只认 backend
  * 的路径语义（`resolve` 负责越界检查，rel 统一 '/'），所以远端目录不用在本机先镜像。
@@ -25,7 +25,7 @@ export async function GET(
   // `?zip=<rel>`：把某个文件夹打包成 zip 直接吐出来（文件视图的「下载文件夹」）。
   // 与下面「列目录」是同一资源（工作区的文件）的两种表示，所以共用这条路由、不另开一条。
   const zipPath = url.searchParams.get('zip')
-  if (zipPath !== null) return zipFolder(backend, workspace.remote !== undefined, zipPath)
+  if (zipPath !== null) return zipFolder(backend, workspace.remote !== undefined, zipPath, url.searchParams.get('includeIgnored') === '1')
   const dir = url.searchParams.get('dir') ?? ''
   /**
    * `?ignored=1`：**连命中忽略规则的条目也一起列**（文件树的「显示被忽略」开关）。
@@ -83,8 +83,8 @@ export async function GET(
 
 /**
  * 把工作区里的一个文件夹打成 zip 返回（`?zip=<相对路径>`）。
- * 打包时**沿用文件树的忽略规则**（`.gitignore` / `.git` / `node_modules`…）：树里看不到的东西
- * 也不该进包，否则随手下个目录就是几百 MB。归档内有顶层同名目录（解压即得 `tools/…`）。
+ * 默认沿用忽略规则。用户确认 `includeIgnored=1` 后才包含被忽略子项，避免无意打包凭据或缓存。
+ * 根目录自己被忽略时必须显式选择包含，否则后代会全被忽略、生成一个假成功的空包。
  *
  * 本地用 `zipDirectory`（直接读 fs），远端用 `zipRemoteDirectory`（逐个文件走 SFTP）——
  * 两边共用同一套 zip 写入与忽略规则。
@@ -92,7 +92,8 @@ export async function GET(
 async function zipFolder(
   backend: ReturnType<typeof workspaceFilesBackend>,
   remote: boolean,
-  rel: string
+  rel: string,
+  includeIgnored: boolean
 ): Promise<Response> {
   let abs: string
   try {
@@ -103,14 +104,16 @@ async function zipFolder(
   const stat = await backend.stat(abs).catch(() => null)
   if (!stat || stat.type !== 'dir') return jsonError(404, '文件夹不存在')
   const ignore = await backend.ignoreChecker()
+  if (!includeIgnored && ignore(backend.rel(abs), true)) {
+    return jsonError(409, '所选目录被忽略规则排除，请选择“包含被忽略项”后重新下载')
+  }
   try {
+    const options = includeIgnored ? {} : {
+      ignore: (absPath: string, isDir: boolean) => ignore(backend.rel(absPath), isDir)
+    }
     const { buffer, skipped } = remote
-      ? await zipRemoteDirectory(backend, abs, {
-          ignore: (absPath, isDir) => ignore(backend.rel(absPath), isDir)
-        })
-      : await zipDirectory(abs, {
-          ignore: (absPath, isDir) => ignore(backend.rel(absPath), isDir)
-        })
+      ? await zipRemoteDirectory(backend, abs, options)
+      : await zipDirectory(abs, options)
     if (skipped > 0) {
       // 下载本身照常给，但把「有东西没进包」透出去，免得用户以为下全了
       console.warn(`[files.zip] ${rel}：${skipped} 个条目被忽略 / 超限，未打进压缩包`)

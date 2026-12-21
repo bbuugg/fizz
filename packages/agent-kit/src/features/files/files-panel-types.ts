@@ -22,6 +22,8 @@ export interface OpenTab {
 
 /** Git diff 与文件共用预览标签条，但按暂存状态和路径保持独立身份。 */
 export interface DiffTab {
+  /** 图片没有文本 diff；文件面板刷新时用独立代号重读两侧图片。 */
+  imageRevision?: number
   key: string
   path: string
   staged: boolean

@@ -4,6 +4,20 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '请返回文件列表下载后用本机应用打开。': 'Return to the file list to download, then open it with a local app.',
+  '打包下载文件夹': 'Download folder as ZIP',
+  '按忽略规则打包会跳过 .gitignore 和默认规则排除的内容。选择包含被忽略项后，也可能打包 .env、密钥、Git 历史和缓存；请确认压缩包的用途。': 'Filtered packaging skips .gitignore and default exclusions. Including ignored items may also package .env files, keys, Git history and caches; check how the archive will be used.',
+  '按忽略规则打包': 'Apply ignore rules',
+  '包含被忽略项': 'Include ignored items',
+  '下载包含隐藏文件的目录？': 'Download folders including hidden files?',
+  '目录下载会包含其中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥、Git 历史和缓存。请确认后再下载或分享。': 'Folder downloads include hidden files without applying .gitignore. They may contain .env files, keys, Git history and caches. Check before downloading or sharing.',
+  '确认下载': 'Confirm download',
+  '压缩会包含所选目录中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥和缓存；确认压缩前请检查所选内容。': 'Compression includes hidden files in selected folders without applying .gitignore. These may include .env files, keys and caches; review your selection before confirming.',
+  '大文件分段预览 · 第 {page}/{total} 段 · 行 {start}–{end}': 'Large file preview · Part {page}/{total} · Lines {start}–{end}',
+  '上一段': 'Previous part',
+  '下一段': 'Next part',
+  '预览分段页码': 'Preview part number',
+  '跳转': 'Go',
   '丢弃未保存的改动？': 'Discard unsaved changes?',
   '「{name}」有未保存的改动，关掉后这些改动会丢失。': '“{name}” has unsaved changes that will be lost if you close it.',
   '松开鼠标，把这个目录添加为项目': 'Release to add this folder as a project',

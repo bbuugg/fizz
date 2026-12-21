@@ -196,4 +196,11 @@ export interface PluginDescriptor<S extends string = string> extends PluginCandi
 /** 插件启停偏好：**默认全启用**，`disabled` 里是被用户关掉的插件 id */
 export interface PluginSettings {
   disabled: string[]
+  /**
+   * 不在活动栏显示的插件 id（只影响声明了 `client.activity` 的插件）。
+   *
+   * 与 `disabled` 分开：停用是整颗插件不生效，这里只是把活动栏那颗入口收起来，
+   * 插件本身照常启用、标签页照常可开。
+   */
+  hiddenActivities: string[]
 }

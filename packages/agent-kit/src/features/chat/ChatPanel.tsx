@@ -30,7 +30,7 @@
  */
 import { EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "@fizz/ui/empty";
 import { MessageSquare } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { ChatSurface, CopyOnlyActions } from "@fizz/agent-kit/features/chat/chat-surface";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
@@ -135,6 +135,10 @@ function ChatPanelInner({
   /** 命令式二次确认（重试消息会不可逆地删历史，见 `onRetry`） */
   const confirm = useConfirm();
   const { messages, streaming, activeWorkspace } = app;
+  const editScopeRef = useRef(app.activeConversationId);
+  editScopeRef.current = app.activeConversationId;
+  useEffect(() => () => { editScopeRef.current = null }, []);
+  const editingSteerRequestRef = useRef<string | null>(null);
   const textInput = usePromptInputActions();
   /**
    * 正在编辑重发的消息（null = 没在编辑）。编辑条引的是 `text`（原文），重发起点是 `id`。
@@ -317,7 +321,15 @@ function ChatPanelInner({
    * 附件与队列编辑同款回显：从这条插话的 file parts 还原（`restoreAttachments` 是
    * 整份替换，所以「这条没附件」会顺手清掉输入框里现有的附件 —— 与「编辑」语义一致）。
    */
-  const startEditSteer = (item: AgentChatMessage): void => {
+  const startEditSteer = async (item: AgentChatMessage): Promise<void> => {
+    if (editingSteerRequestRef.current) return;
+    const scope = app.activeConversationId;
+    editingSteerRequestRef.current = item.id;
+    // 网络失败 / 已消费时不能假装撤回后再让用户编辑重发，避免同一句执行两遍。
+    let removed: boolean;
+    try { removed = await app.removeSteer(item.id) }
+    finally { editingSteerRequestRef.current = null }
+    if (!removed || editScopeRef.current !== scope) return;
     const t = textOf(item);
     setEditing(null);
     setEditingSteer({
@@ -325,7 +337,6 @@ function ChatPanelInner({
       text: t,
       conversationId: app.activeConversationId,
     });
-    void app.removeSteer(item.id);
     textInput.setInput(t);
     restoreAttachments(fileRefsOfParts(item.parts), `steer-${item.id}`);
     requestAnimationFrame(() => composerRef.current?.focus());

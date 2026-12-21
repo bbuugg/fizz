@@ -138,6 +138,11 @@ export async function listPluginSurfaces(opts: {
     ...(workspace?.path ? { workspacePath: workspace.path } : {})
   })
   const enabled = withRuntimeConfig(all.filter((p) => p.enabled))
+  // 用户在插件设置里关掉的活动栏入口：内置 / 用户级认全局那份，项目级认项目那份
+  const globalHidden = new Set(domain.getGlobalPluginSettings().hiddenActivities ?? [])
+  const workspaceHidden = new Set(
+    workspaceId ? (domain.getPluginSettings(workspaceId).hiddenActivities ?? []) : []
+  )
   const surfaces: PluginSurfaceView[] = []
   const errors: string[] = []
 
@@ -193,7 +198,8 @@ export async function listPluginSurfaces(opts: {
       const pluginName = typeof declared === 'string' && declared ? declared : item.name
       /** 插件级图标：清单里写的优先，否则用 `apply()` 里 `ctx.ui.icon(...)` 声明的那个 */
       const pluginIcon = item.manifest.icon ?? ui.iconValue
-      const activityDecl = item.manifest.client?.activity
+      const hiddenActivity = (item.source === 'workspace' ? workspaceHidden : globalHidden).has(item.id)
+      const activityDecl = hiddenActivity ? undefined : item.manifest.client?.activity
       const pluginActivity = activityDecl
         ? {
             id: activityDecl.id?.trim() || item.id,

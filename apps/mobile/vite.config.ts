@@ -168,6 +168,11 @@ export default defineConfig(({ mode }) => {
           import.meta.dirname,
           'src/app/layout/MobileModelPicker.tsx'
         ),
+        // 手机分支选择器同理：共享 BranchPicker 用 Popover，手机版换成底部抽屉 / 居中弹窗。
+        '@fizz/agent-kit/features/chat/BranchPicker': resolve(
+          import.meta.dirname,
+          'src/app/layout/MobileBranchPicker.tsx'
+        ),
         // 领域组件包：`features/*` / `shared/*` 两个目录前缀必须排在包名本体之前
         // （alias 是前缀替换，`@fizz/agent-kit` 会吃掉所有 `@fizz/agent-kit/…`）
         '@fizz/agent-kit/features': resolve(

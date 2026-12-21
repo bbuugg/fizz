@@ -62,8 +62,8 @@ export interface AppContextValue {
    * （`ToolTab.settingsTab`），所以 `settingsTab` 恒为 `null`、`clearSettingsTab`
    * 是空操作。别在 web 侧又照着「读到 settingsTab 就开弹窗」写一遍。
    */
-  settingsTab: 'models' | 'acp' | null
-  openSettingsTab: (tab: 'models' | 'acp') => void
+  settingsTab: string | null
+  openSettingsTab: (tab: string) => void
   clearSettingsTab: () => void
   /**
    * 「当前会话的现场」挂在哪颗**标签**下（现场按标签 key 存，见 `panel-session.ts`）：

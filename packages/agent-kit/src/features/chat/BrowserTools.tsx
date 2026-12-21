@@ -20,6 +20,7 @@ import type { RequestBrowser } from './use-browser-session'
 import { uploadBrowserFile } from './browser-upload'
 import { downloadBrowserFile } from './browser-download'
 import { BrowserNetwork } from './BrowserNetwork'
+import { browserDisplayPatch } from './browser-display'
 
 const presets = [
   ['iPhone SE', 375, 667, 2],
@@ -34,7 +35,10 @@ const presets = [
 
 export function DisplayTools({ display, request, onApplied }: { display: BrowserDisplay; request: RequestBrowser; onApplied?: () => void }) {
   const tr = useT()
-  const [d, set] = useState(display)
+  const [draft, set] = useState<Partial<BrowserDisplay>>({})
+  const [applying, setApplying] = useState(false)
+  const d = { ...display, ...draft }
+  const change = (patch: Partial<BrowserDisplay>) => set(previous => ({ ...previous, ...patch }))
   const invalid = d.width * d.height * d.dpr * d.dpr > 10000000
   const fields = [
     ['width', tr('宽度'), 240, 2560], ['height', tr('高度'), 240, 2560],
@@ -46,10 +50,18 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
       className="space-y-3 p-3 text-xs"
       onSubmit={(e) => {
         e.preventDefault()
-        void request({ op: 'display', display: d })
-        onApplied?.()
+        if (applying || invalid) return
+        const patch = browserDisplayPatch(display, draft)
+        if (!Object.keys(patch).length) { onApplied?.(); return }
+        setApplying(true)
+        void request({ op: 'display', display: patch }).then(result => {
+          if (!result.display) return
+          set({})
+          onApplied?.()
+        }).finally(() => setApplying(false))
       }}
     >
+      <fieldset disabled={applying} className="min-w-0 space-y-3">
       <div className="flex flex-wrap gap-1" role="group" aria-label={tr('预设')}>
         {presets.map(([name, width, height, dpr]) => (
           <Button
@@ -60,8 +72,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
             aria-pressed={d.width === width && d.height === height}
             className="h-7 aria-pressed:bg-primary/10 aria-pressed:text-primary"
             onClick={() =>
-              set({
-                ...d,
+              change({
                 width,
                 height,
                 dpr,
@@ -85,7 +96,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
               min={min}
               max={max}
               value={d[key]}
-              onValueChange={(value) => set({ ...d, [key]: value ?? min })}
+              onValueChange={(value) => change({ [key]: value ?? min })}
             />
           </div>
         ))}
@@ -98,9 +109,9 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
           value={[d.width]}
           min={240}
           max={2560}
-          onValueChange={([width]) => set({ ...d, width })}
+          onValueChange={([width]) => change({ width })}
         />
-        <IconAction title={tr('旋转')} onClick={() => set({ ...d, width: d.height, height: d.width })}>
+        <IconAction title={tr('旋转')} onClick={() => change({ width: d.height, height: d.width })}>
           <RotateCw />
         </IconAction>
       </div>
@@ -110,6 +121,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
         </Button>
       </div>
       {invalid && <p role="alert" className="text-destructive">{tr('请降低尺寸或 DPR（上限 1000 万像素）')}</p>}
+      </fieldset>
     </form>
   )
 }
@@ -142,9 +154,8 @@ export function DisplayMenu({
         </Button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-80 gap-0 p-0">
-        {!disabled && (
+        {open && !disabled && (
           <DisplayTools
-            key={JSON.stringify(display)}
             display={display}
             request={request}
             onApplied={() => setOpen(false)}

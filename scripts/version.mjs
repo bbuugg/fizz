@@ -5,8 +5,8 @@
  *   npm run version:set -- v0.1.3
  *   npm run version:set -- 0.1.3
  *
- * 写版本号前检查全部 Termux 启动器包、双架构 ELF / 依赖 / 许可证 / 源码，以及
- * Node 基础镜像的双架构和实际版本；全部通过才写入版本号、锁定输入和镜像 digest。
+ * 写版本号前检查全部 Termux 启动器包、双架构 ELF / 依赖 / 许可证 / 源码；
+ * 全部通过才写入版本号并锁定启动器输入。不检查 / 修改 Node 基础镜像，
  * 不自动升级 npm / Electron / Capacitor，不运行 Docker 或下载的 Android 程序。
  *
  * 改这些地方：
@@ -24,7 +24,6 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { refreshLauncherInputs } from './version-runtime.mjs'
-import { refreshNodeImages } from './version-images.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -48,14 +47,11 @@ if (!SEMVER.test(version)) {
 // 网络预检必须在任何版本文件写入之前完成，失败时保留当前发布配置。
 const launcherFile = join(ROOT, 'apps/mobile/runtime/prepare-launcher.mjs')
 const launcherBefore = readFileSync(launcherFile, 'utf8')
-const dockerFile = join(ROOT, 'apps/mobile/runtime/Dockerfile')
-const dockerBefore = readFileSync(dockerFile, 'utf8')
 const lockFile = join(ROOT, 'package-lock.json')
 const lock = readJson(lockFile)
 let launcher
-let images
 const log = (message) => console.log(`[version] ${message}`)
-log('检查 Android 启动器依赖和 Node 基础镜像…')
+log('检查 Android 启动器依赖…')
 try {
   // npm ci 以 lock 为准。原生包必须有精确锁定输入，平台工具只报告版本与 Node 要求。
   for (const name of ['node-pty', 'ssh2', 'koffi', 'transcribe-cpp', 'cpu-features', 'electron', '@capacitor/cli', '@capacitor/core', '@capacitor/android']) {
@@ -73,7 +69,6 @@ try {
     }
   }
   launcher = await refreshLauncherInputs(launcherBefore, { log })
-  images = await refreshNodeImages(dockerBefore, { log })
 } catch (error) {
   fail(`运行时依赖检查失败，未写入版本号：${error instanceof Error ? error.message : error}`)
 }
@@ -169,14 +164,12 @@ replaceInFile(
 
 // 远端检查和所有本地替换都成功后才开始写盘。
 if (launcher.text !== launcherBefore) pending.set(launcherFile, launcher.text)
-if (images.text !== dockerBefore) pending.set(dockerFile, images.text)
 for (const [file, text] of pending) writeFileSync(file, text)
 
 // ---- 汇总 ------------------------------------------------------------------
 for (const input of launcher.updates) {
   log(`${input.name} 双架构 / ELF / 依赖 / 来源检查通过：${input.previous} -> ${input.version}`)
 }
-log(`Node ${images.nodeVersion} 双架构检查通过，Dockerfile 已锁定镜像 digest`)
 log('npm / Electron / Capacitor 保持现有 package-lock.json 锁定版本，不自动升级')
 if (changed.length > 0) {
   console.log(`[version] 已更新到 ${version}：`)

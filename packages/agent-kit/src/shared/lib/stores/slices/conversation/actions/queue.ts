@@ -8,14 +8,15 @@ import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import type { ConvInternals } from "../internals/context";
-import { saveQueuePaused } from "../storage";
+import { saveQueue, saveQueuePaused } from "../storage";
+import { t } from '@fizz/i18n';
 import type { ConversationSlice } from "../types";
 
 export function createQueueActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "enqueueMessage" | "removeQueuedMessage" | "updateQueuedMessage" | "moveQueuedMessage" | "moveQueuedMessageBy" | "sendQueuedMessage" | "sendSteer" | "clearQueuedMessages" | "removeSteer" | "moveSteer" | "moveSteerBy" | "setQueuePaused"
+  "enqueueMessage" | "removeQueuedMessage" | "updateQueuedMessage" | "moveQueuedMessage" | "moveQueuedMessageBy" | "sendQueuedMessage" | "sendSteer" | "clearQueuedMessages" | "removeSteer" | "cancelSteer" | "moveSteer" | "moveSteerBy" | "setQueuePaused"
 > {
   const {
     get,
@@ -27,6 +28,7 @@ export function createQueueActions(
     syncQueueToServer,
     flushQueueWrites,
     hasPendingQueueWrites,
+    beginQueueTransition,
     runRound,
     resolveConvId,
     scopedSettingsOf,
@@ -172,6 +174,7 @@ export function createQueueActions(
        * 失败时条目原样留在队列里（用户不会看见「点了一下就没了」）。
        */
       if (get().runningConversations[conversationId]) {
+        const finishTransition = beginQueueTransition(conversationId);
         try {
           const { message } = await api.steer(
             conversationId,
@@ -179,14 +182,18 @@ export function createQueueActions(
             item.files ?? [],
             item.id,
           );
-          patchQueue(
-            conversationId,
-            readSlice(conversationId).queuedMessages.filter((m) => m.id !== id),
-          );
+          if (get().getApi() !== api || !get().slices[conversationId]) return false;
+          const previous = readSlice(conversationId).queuedMessages;
+          const next = previous.filter((m) => m.id !== id);
+          // 同一次提交完成两种行的切换，不能先删再加，让 auto 高度中间短一帧。
           writeSlice(conversationId, (s) => ({
             ...s,
-            pendingSteers: [...s.pendingSteers, message],
+            queuedMessages: next,
+            pendingSteers: s.pendingSteers.some((m) => m.id === message.id) || s.messages.some((m) => m.id === message.id)
+              ? s.pendingSteers : [...s.pendingSteers, message],
           }));
+          saveQueue(conversationId, next);
+          syncQueueToServer(conversationId, next, previous);
           return true;
         } catch (err) {
           // 409：投递到一半这一轮刚好结束。与 `steer` 同款回落，但先看队列泵有没有
@@ -219,6 +226,8 @@ export function createQueueActions(
           }
           get().setError(errorMessage(err));
           return false;
+        } finally {
+          finishTransition();
         }
       }
 
@@ -282,17 +291,58 @@ export function createQueueActions(
     removeSteer: async (messageId, scope) => {
       const conversationId = resolveConvId(scope);
       const api = get().getApi();
-      if (!api || !conversationId) return;
-      try {
-        await api.removeSteer(conversationId, messageId);
-      } catch {
-        // 409（刚好跑完）/ 网络错误：本地照移 —— 收件箱是真源，后续 user-injected
-        // 不来就说明确实没消费，消息也不在了
+      if (!api || !conversationId) return false;
+      // 停止后的遗留项已不在服务端收件箱，可仅清理本地；运行中必须等权威确认。
+      if (!get().runningConversations[conversationId]) {
+        writeSlice(conversationId, (s) => ({ ...s, pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId) }));
+        return true;
       }
-      writeSlice(conversationId, (s) => ({
-        ...s,
-        pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId),
-      }));
+      try {
+        const result = await api.removeSteer(conversationId, messageId);
+        if (get().getApi() !== api || !get().slices[conversationId]) return false;
+        if (!result.removed) {
+          writeSlice(conversationId, (s) => ({ ...s, pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId) }));
+          get().setError(t('插话已生效，无法撤回。'));
+          return false;
+        }
+        writeSlice(conversationId, (s) => ({ ...s, pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId) }));
+        return true;
+      } catch (err) {
+        get().setError(errorMessage(err));
+        return false;
+      }
+    },
+    cancelSteer: async (messageId, scope) => {
+      const conversationId = resolveConvId(scope);
+      const api = get().getApi();
+      if (!api || !conversationId) return false;
+      let finishTransition: (() => void) | undefined;
+      try {
+        do { await flushQueueWrites(conversationId) } while (hasPendingQueueWrites(conversationId));
+        if (get().getApi() !== api || !get().slices[conversationId]) return false;
+        finishTransition = beginQueueTransition(conversationId);
+        const result = await api.removeSteer(conversationId, messageId, true);
+        if (get().getApi() !== api || !get().slices[conversationId]) return false;
+        if (!result.removed || !result.queuedMessage) {
+          if (!result.removed) writeSlice(conversationId, (s) => ({ ...s, pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId) }));
+          get().setError(t('插话已生效，无法撤回。'));
+          return false;
+        }
+        const item = result.queuedMessage;
+        writeSlice(conversationId, (s) => ({
+          ...s,
+          pendingSteers: s.pendingSteers.filter((m) => m.id !== messageId),
+          queuedMessages: s.queuedMessages.some((m) => m.id === item.id) ? s.queuedMessages : [...s.queuedMessages, item],
+        }));
+        // 服务端已经原子入队，不能再发 enqueue/reorder 覆盖其它客户端新添的顺序。
+        saveQueue(conversationId, readSlice(conversationId).queuedMessages);
+        return true;
+      } catch (err) {
+        get().setError(errorMessage(err));
+        return false;
+      } finally {
+        finishTransition?.();
+      }
     },
     /**
      * 重排插话：把 `messageId` 挪到 `beforeId` 前面（`beforeId` 为空 = 挪到最后）。

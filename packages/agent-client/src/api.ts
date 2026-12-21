@@ -1773,19 +1773,29 @@ export function createApi(
      * `/files?zip=`，由服务端把文件夹打包成 zip —— 浏览器只能下单个文件，目录必须先打包。
      * 桌面与 web 是同一个地址，差别只在 `fetchImpl` 走 IPC 桥还是真网络。
      * 整块进内存大文件（见 `lib/download-file.ts` 的说明）。
+     * `includeIgnored` 只用于目录且须用户确认，不受文件树显示隐藏/忽略项开关影响。
      */
     async downloadWorkspaceFile(
       id: string,
       path: string,
       fileName: string,
       isDir = false,
+      includeIgnored = false,
     ): Promise<string | null> {
       try {
         const url = isDir
-          ? `${API_ROUTES.workspaceFiles.replace(":id", id)}?zip=${encodeURIComponent(path)}`
+          ? `${API_ROUTES.workspaceFiles.replace(":id", id)}?zip=${encodeURIComponent(path)}${includeIgnored ? '&includeIgnored=1' : ''}`
           : `${API_ROUTES.workspaceMedia.replace(":id", id)}?path=${encodeURIComponent(path)}`;
         await downloadFile(endpoint(url), fileName, {
-          fetchImpl,
+          // ZIP 的 409 带可操作的说明（如需确认包含忽略项），不能被通用下载器吞成状态码。
+          fetchImpl: async (input, init) => {
+            const response = await fetchImpl(input, init)
+            if (!response.ok) {
+              const error = await toError(response)
+              throw new DownloadError(error.message, response.status)
+            }
+            return response
+          },
           headers: authHeaders(),
         });
         return null;
@@ -2220,13 +2230,14 @@ export function createApi(
         `/api/plugins?workspaceId=${encodeURIComponent(workspaceId)}`,
       ),
     /**
-     * 全量保存**某个项目**的启停（`disabled` 是完整清单；传 `[]` = 该项目全启用）。
+     * 全量保存**某个项目**的插件偏好（`disabled` / `hiddenActivities` 都是完整清单；
+     * 传 `[]` = 该项目全启用 / 全显示）。
      * 只影响该项目自己的插件 —— 用户级插件的开关是全局的，不在这里。
      */
-    savePlugins: (workspaceId: string, disabled: string[]) =>
+    savePlugins: (workspaceId: string, settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {
         method: "POST",
-        body: JSON.stringify({ workspaceId, disabled }),
+        body: JSON.stringify({ workspaceId, ...settings }),
       }),
     /**
      * 保存一个插件的**设置项**（增量：只写传上来的键；`null` = 清空）。
@@ -2250,11 +2261,11 @@ export function createApi(
     /** 读**全局（用户级）**插件清单（`~/.fizz/plugins`）+ 全局启停偏好 — 设置 →「插件」用 */
     listGlobalPlugins: () =>
       request<PluginsResponse>("/api/plugins?scope=global"),
-    /** 全量保存**全局（用户级）**插件的启停（`disabled` 是完整清单；传 `[]` = 全启用） */
-    saveGlobalPlugins: (disabled: string[]) =>
+    /** 全量保存**全局（用户级）**插件偏好（`disabled` / `hiddenActivities` 都是完整清单） */
+    saveGlobalPlugins: (settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {
         method: "POST",
-        body: JSON.stringify({ scope: "global", disabled }),
+        body: JSON.stringify({ scope: "global", ...settings }),
       }),
     /**
      * **安装**一个插件目录：把目录内所有文件（相对路径 + base64）发给服务端，
@@ -2603,9 +2614,9 @@ export function createApi(
       }),
 
     /** 撤回一条还没生效的插话（removed=false = 已被 agent 消费，撤不回了） */
-    removeSteer: (conversationId: string, messageId: string) =>
+    removeSteer: (conversationId: string, messageId: string, requeue = false) =>
       request<SteerRemoveResult>(
-        `${API_ROUTES.chatSteer}?conversationId=${encodeURIComponent(conversationId)}&messageId=${encodeURIComponent(messageId)}`,
+        `${API_ROUTES.chatSteer}?conversationId=${encodeURIComponent(conversationId)}&messageId=${encodeURIComponent(messageId)}${requeue ? '&requeue=1' : ''}`,
         { method: "DELETE" },
       ),
 

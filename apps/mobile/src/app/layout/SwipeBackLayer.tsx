@@ -293,8 +293,9 @@ export function SwipeBackLayer({
         className={cn(
           'absolute inset-0 flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform motion-reduce:transition-none',
           !active && exitImmediately && 'transition-none',
-          visible ? 'translate-x-0' : 'pointer-events-none translate-x-full',
-          className
+          className,
+          // 不可见时必须压过调用方传入的 pointer-events-auto：离场动画期间不能挡住下层手势。
+          visible ? 'translate-x-0' : 'pointer-events-none translate-x-full'
         )}
       >
         {children}

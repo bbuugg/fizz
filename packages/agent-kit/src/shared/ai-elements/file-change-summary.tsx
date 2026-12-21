@@ -16,6 +16,7 @@ import { useState } from 'react'
 import { ChevronDown, Files } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useConversationOptional } from './conversation'
 import {
   fileChangeDisplayPath,
   isOutsideWorkspace,
@@ -43,6 +44,7 @@ export function FileChangeSummary({
   onOpen?: (change: FileChange) => void
 }) {
   const tr = useT()
+  const conversation = useConversationOptional()
   const [expanded, setExpanded] = useState(false)
   if (changes.length === 0) return null
 
@@ -103,7 +105,12 @@ export function FileChangeSummary({
         {hidden > 0 || expanded ? (
           <button
             type="button"
-            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            onClick={() => {
+              // 与消息里的其他折叠块一致：先退出贴底，再改变高度，避免视图被拽走。
+              conversation?.holdScroll()
+              setExpanded((prev) => !prev)
+            }}
             className="flex w-full items-center gap-1 rounded px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
           >
             {expanded

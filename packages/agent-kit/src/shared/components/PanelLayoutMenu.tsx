@@ -33,7 +33,7 @@ function LayoutPreview({ mode }: { mode: PanelLayoutMode }) {
       </span>
     )
   }
-  if (mode === 'cols-2') {
+  if (mode === 'horizontal' || mode === 'cols-2') {
     return (
       <span className="flex h-full w-full gap-1">
         <span className={cn(PANE, 'flex-1')} />
@@ -50,7 +50,7 @@ function LayoutPreview({ mode }: { mode: PanelLayoutMode }) {
       </span>
     )
   }
-  if (mode === 'rows-2') {
+  if (mode === 'vertical' || mode === 'rows-2') {
     return (
       <span className="flex h-full w-full flex-col gap-1">
         <span className={cn(PANE, 'flex-1')} />
@@ -98,8 +98,8 @@ export function PanelLayoutMenu({ onApply, className, triggerClassName }: PanelL
   const cards: Array<{ mode: PanelLayoutMode; label: string }> = [
     { mode: 'single', label: tr('合并为一组') },
     { mode: 'auto', label: tr('横竖等分') },
-    { mode: 'cols-2', label: tr('横向等分') },
-    { mode: 'rows-2', label: tr('竖向等分') },
+    { mode: 'horizontal', label: tr('横向等分') },
+    { mode: 'vertical', label: tr('竖向等分') },
     { mode: 'main-right', label: tr('左一右多') },
     { mode: 'main-left', label: tr('左多右一') }
   ]

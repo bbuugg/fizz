@@ -5,7 +5,7 @@
  * 直接读取同一份面板操作登记表，把菜单渲染成底部动作抽屉。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
+import { ChevronLeft, ChevronRight, EllipsisVertical } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
@@ -21,6 +21,8 @@ import {
   ActionDrawerItem
 } from '@fizz/ui/action-drawer'
 import { useHeightTransition } from '@/ui/height-transition'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
+import { MOBILE_HEADER_GLASS_BUTTON } from '@/app/layout/MobileSubpageHeader'
 
 const BADGE_TONE_CLASS: Record<PanelActionBadgeTone, string> = {
   primary: 'bg-primary text-primary-foreground',
@@ -137,8 +139,10 @@ export function MobilePanelActionsMenu({
 
   return (
     <span className={cn('inline-flex shrink-0', className)}>
-      <button
-        type="button"
+      {/* 与左侧返回键同一颗液态玻璃按钮：之前套在 LiquidGlassSurface 里再放普通 button，
+          图标颜色 / 圆角 / 边框厚度都和返回键对不上 */}
+      <LiquidGlassButton
+        tone="contrast"
         aria-label={tr('面板操作')}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -147,12 +151,9 @@ export function MobilePanelActionsMenu({
           setStack([])
           setOpen(true)
         }}
-        className={cn(
-          'relative flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          triggerClassName
-        )}
+        className={cn(MOBILE_HEADER_GLASS_BUTTON, triggerClassName)}
       >
-        <Ellipsis className="size-5" />
+        <EllipsisVertical aria-hidden className="size-5" />
         {entryBadge?.content ? (
           <span
             aria-label={entryBadge.label}
@@ -165,7 +166,7 @@ export function MobilePanelActionsMenu({
             {entryBadge.content}
           </span>
         ) : null}
-      </button>
+      </LiquidGlassButton>
 
       <ActionDrawer
         title={title}

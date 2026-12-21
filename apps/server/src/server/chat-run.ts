@@ -17,7 +17,7 @@
  * 让 chat-turn 的收尾把已产生的部分正文落盘，再退出。
  */
 import { randomUUID } from 'node:crypto'
-import type { AgentChatMessage, AiPermissionMode } from '@fizz/contracts/types'
+import type { AgentChatMessage, AiPermissionMode, QueuedMessage } from '@fizz/contracts/types'
 import type { ChatRunSummary, ChatStreamFrame } from '@fizz/contracts/agent-api'
 import { abortAcpTurn } from '@fizz/acp'
 import { chatRuns } from './state'
@@ -78,6 +78,8 @@ export interface ChatRun {
    * 只有 内置后端的 run 会收（steer 路由对 acp 会话直接 400）。
    */
   steerInbox: AgentChatMessage[]
+  /** 待生效插话的队列快照（仅本轮内存），用于取消后恢复原目标与附件，不写消息历史。 */
+  steerQueueItems?: Map<string, QueuedMessage>
   /** ACP 轮次的中止要杀进程（只 abort signal 不够）：会话坐标 */
   acpTarget?: { agentId: string; conversationId: string }
   /**

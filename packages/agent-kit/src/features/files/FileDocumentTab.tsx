@@ -19,15 +19,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import {
-  Download,
   Eye,
   FolderSearch,
-  Hash,
-  Loader2,
   Pencil,
   RefreshCw,
-  Save,
-  WrapText
 } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
@@ -37,11 +32,11 @@ import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedTogg
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import {
-  setLineNumbers,
   setWordWrap,
   useLineNumbers,
   useWordWrap
 } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
 import {
   previewKindOf,
   isEditable,
@@ -50,11 +45,11 @@ import {
 } from '@fizz/agent-kit/shared/lib/preview'
 import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
 import { diffRefreshIsNoop } from '@fizz/agent-kit/features/files/git-diff-tab'
+import { isImageDiffPath } from '@fizz/agent-kit/features/git/image-diff-state'
 import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import type { FilePanelTab } from '@fizz/agent-kit/shared/lib/panel-session'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
 import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
@@ -92,7 +87,7 @@ export function FileDocumentTab({
   /** SidePanel 请求刷新时递增；复用文件自身未保存保护与重新读取逻辑 */
   reloadNonce?: number
   source?: FilesSource
-  onOpenInFiles?: () => void
+  onOpenInFiles?: (line: number) => void
   /** 右键「添加文本 / 选区到会话」（会话标签传；文件管理器等宿主不传） */
   onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 临时文件草稿保存成功：把当前标签落成真实路径 */
@@ -126,9 +121,8 @@ export function FileDocumentTab({
   const fileName = draft ? draft.name : (tab.path.split('/').pop() ?? tab.path)
   const kind = isDiff ? null : previewKindOf(fileName)
   /**
-   * 纯源码（kind=null）没有预览形态，一律按编辑态处理。
-   * 兼容早期把这类标签的 viewMode 初始化成 'preview' 的现场 —— 否则 Monaco 的 header
-   * （语言选择器 / 行号 / 换行 / 保存）永远藏着（用户报的「打开 sh 脚本没有语言选择」）。
+   * 普通源码新标签默认编辑，但仍允许用户切到只读预览；这里保留已打开标签的选择，
+   * 不能每次渲染都按默认值覆盖。没有双形态的类型（媒体 / 二进制）不提供模式切换。
    */
   const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
   const dirty = !isDiff && tab.content !== tab.savedContent
@@ -170,7 +164,7 @@ export function FileDocumentTab({
   /** 工作区 git diff：序号丢弃过期响应，原文没变就不动 state（轮询静默刷新） */
   useEffect(() => {
     const currentApp = appRef.current
-    if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId) return
+    if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId || isImageDiffPath(tab.path)) return
     const seq = ++diffSeqRef.current
     void currentApp.gitDiff(workspaceId, tab.path, tab.diff?.staged ?? false, tab.diff?.repo).then((result) => {
       if (diffSeqRef.current !== seq) return
@@ -326,7 +320,7 @@ export function FileDocumentTab({
   }, [reloadNonce])
 
   const remoteWorkspace = !!workspaceId && !!app?.workspaces.find((w) => w.id === workspaceId)?.remote
-  const { reveal: canReveal, download: canDownload } = fileTransferActions({
+  const { reveal: canReveal } = fileTransferActions({
     reveal: !!fsSource?.revealInFileManager,
     download: !!fsSource?.download,
     hostReveal: !!getAgentHostOrNull()?.revealInFileManager
@@ -397,14 +391,14 @@ export function FileDocumentTab({
   // diff 的刷新并入文件头；普通文件仍保留原有工具条，无操作时不留空白行。
   const showToolbar = !isDiff && (
     reloadButton !== null ||
-    canReveal || canDownload ||
-    (editable && viewMode === 'edit') ||
+    canReveal ||
+    editable ||
     viewModeToggle !== null
   )
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
-      {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
+      {/* 工具条分两组：刷新 / 定位靠左，下载留在文件列表菜单中，
           行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
       {showToolbar && <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto px-2 no-scrollbar">
         {reloadButton}
@@ -421,60 +415,12 @@ export function FileDocumentTab({
             </Button>
           </IconTip>
         )}
-        {!isDiff && !isDraft && canDownload && (
-          <IconTip label={tr('下载')}>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="size-7! text-muted-foreground"
-              aria-label={tr('下载')}
-              onClick={() => void fsSource?.download?.(tab.path, fileName)}
-            >
-              <Download />
-            </Button>
-          </IconTip>
-        )}
         {/* 把剩下的按钮推到右边 */}
         <div className="ml-auto" />
-        {editable && viewMode === 'edit' && (
-          <>
-            <IconTip label={lineNumbers ? tr('隐藏行号') : tr('显示行号')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('切换行号')}
-                aria-pressed={lineNumbers}
-                onClick={() => setLineNumbers(!lineNumbers)}
-              >
-                <Hash />
-              </Button>
-            </IconTip>
-            <IconTip label={wordWrap === 'on' ? tr('关闭自动换行（Alt+Z）') : tr('开启自动换行（Alt+Z）')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('切换自动换行')}
-                aria-pressed={wordWrap === 'on'}
-                onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-              >
-                <WrapText />
-              </Button>
-            </IconTip>
-            <IconTip label={getAgentHostOrNull()?.platform === 'web' ? tr('保存') : tr('保存（Ctrl+S）')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', unsaved ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('保存')}
-                disabled={(!unsaved && !isDraft) || tab.saving}
-                onClick={() => void save()}
-              >
-                {tab.saving ? <Loader2 className="animate-spin" /> : <Save />}
-              </Button>
-            </IconTip>
-          </>
+        {editable && (
+          <FileTextActions kind={kind} viewMode={viewMode} editable={editable}
+            lineNumbers={lineNumbers} wordWrap={wordWrap}
+            saving={tab.saving} saveDisabled={!unsaved && !isDraft} onSave={() => void save()} />
         )}
         {viewModeToggle}
       </div>}
@@ -485,6 +431,7 @@ export function FileDocumentTab({
         编辑区高度塌陷（用户报的「文件预览高度不对」就是这么来的）。
       */}
       <FilesPanelFileBody
+        imageSource={app?.api && workspaceId ? { api: app.api, workspaceId, repo: tab.diff?.repo, refreshKey: diffRefreshNonce } : undefined}
         activeTab={openTab}
         diffTab={diffTab}
         diffHeaderStart={isDiff ? reloadButton : undefined}

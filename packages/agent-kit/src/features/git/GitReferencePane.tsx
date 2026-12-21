@@ -1,7 +1,7 @@
 /** 历史 / 贮藏分区：与「更改」共用同一个滚动列（`[data-git-scroll]`），右侧预览由外层承接。 */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitBranchesResult, GitCommit, GitStashEntry, GitStatusResult, GitActionInput, GitWorkbenchResult } from '@fizz/git'
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Copy, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
@@ -24,6 +24,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { CommitHoverCard } from './CommitHoverCard'
 import { gitGraphRows, nextGitHistorySearchToggle } from './git-workbench-state'
+import { readCommitMessage } from './commit-message-text'
 
 export type GitPage = 'changes' | 'history' | 'stashes'
 /** 悬停详情卡首次弹出的延迟（与侧栏会话列表同一口径：扫过列表不闪卡）。 */
@@ -170,6 +171,18 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   function chooseCommit(commit: GitCommit) {
     onSelectCommit?.(commit)
   }
+  async function copyMessage(commit: GitCommit): Promise<void> {
+    // 使用点击瞬间的仓库/提交快照，切仓库不能把另一个提交的正文拷进剪贴板。
+    const currentApi = apiRef.current
+    try {
+      const message = await readCommitMessage(commit, () => currentApi.gitCommit(workspaceId, commit.hash, repo))
+      if (!message) { toast.error(t('没有可复制的提交信息')); return }
+      await writeClipboard(message)
+      toast.success(t('已复制提交信息'))
+    } catch (err) {
+      toast.error(t('复制失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
+    }
+  }
   const graph = useMemo(() => gitGraphRows(commits), [commits])
   const references = [...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
   const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7! min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
@@ -265,6 +278,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
             </HoverCardTrigger>
             <ContextMenuContent className="w-auto min-w-56 whitespace-nowrap">
               <ContextMenuItem onSelect={() => void writeClipboard(commit.hash).then(() => toast.success(t('已复制')), () => toast.error(t('复制失败')))}>{t('复制 Hash')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => void copyMessage(commit)}><Copy className="size-3.5" />{t('复制提交信息')}</ContextMenuItem>
               <ContextMenuItem disabled={busy} onSelect={() => onCompareHead?.(commit)}>{t('与 HEAD 比较')}</ContextMenuItem>
               <ContextMenuSeparator />
               {(['cherry-pick', 'revert'] as const).map(action => <ContextMenuItem key={action} disabled={busy} onSelect={() => execute({ action, ref: commit.hash, mainline: rowMainline }, action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）'))}>{action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）')}</ContextMenuItem>)}
@@ -336,9 +350,7 @@ export function GitStashesSection({ status, execute, busy, selectedStash, onSele
       }
     />
     <div className={open ? undefined : 'hidden'}>
-      {stashes.length === 0 ? (
-        <p className="px-2 py-1 text-xs text-muted-foreground">{t('还没有贮藏')}</p>
-      ) : (
+      {stashes.length > 0 && (
         <div>
           {stashes.map(stash => {
             const selected = selectedStash === stash.ref

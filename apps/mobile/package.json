@@ -1,6 +1,6 @@
 {
   "name": "@fizz/mobile",
-  "version": "0.0.49",
+  "version": "0.0.50",
   "description": "Fizz 安卓端：Capacitor + 可切换远程服务端或按需下载的本机运行环境",
   "private": true,
   "type": "module",

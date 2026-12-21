@@ -7,12 +7,26 @@ import {
   git,
   gitLog,
   gitPanel,
+  localGitExec,
   parseTagRefs,
   parseBranchRefs,
   parseLogOutput,
   parseRemoteV,
   type GitExec
 } from './git-panel'
+
+describe('binary Git blob', () => {
+  it('使用 binaryCatFile，绝不把图像当 raw UTF-8 字符串读', async () => {
+    const bytes = Buffer.from([0x89, 0xff, 0, 0x80])
+    const client = { outputHandler: vi.fn(), binaryCatFile: vi.fn(async () => bytes), raw: vi.fn() }
+    simpleGitSpy.mockReturnValueOnce(client)
+    const result = await localGitExec(process.cwd(), ['cat-file', 'blob', 'a'.repeat(40)], { binary: true })
+    expect(result.ok).toBe(true)
+    expect(Buffer.from(result.stdout, 'base64')).toEqual(bytes)
+    expect(client.binaryCatFile).toHaveBeenCalledWith(['blob', 'a'.repeat(40)])
+    expect(client.raw).not.toHaveBeenCalled()
+  })
+})
 
 /**
  * 远端工作区的 Git 面板把命令原样发到 SSH 主机上跑（见 `apps/server/.../git-exec.ts`），

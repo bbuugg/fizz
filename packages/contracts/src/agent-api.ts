@@ -2416,10 +2416,12 @@ export interface SteerResult {
   message: AgentChatMessage;
 }
 
-/** 移除一条还没生效的插话（DELETE /api/chat/steer）。removed=false = 已被 agent 消费 */
+/** 移除未生效插话。DELETE 带 requeue=1 时，服务端原子退箱并恢复队列；removed=false = 已生效。 */
 export interface SteerRemoveResult {
   ok: true;
   removed: boolean;
+  /** 仅 requeue=1 且成功恢复时返回；沿用入队时冻结的原始目标、附件和 id。 */
+  queuedMessage?: QueuedMessage;
 }
 
 /**

@@ -14,7 +14,7 @@
  *
  * | 宿主 | platform | form |
  * |---|---|---|
- * | `apps/mobile/src/app/SettingsPage` | `mobile` | `two-level`（恒，平板横屏也是） |
+ * | `apps/mobile/src/app/SettingsPage` | `mobile` | 不走本外壳：设置首页与各设置项都是独立页面，压在外壳的页面栈里 |
  * | `features/settings/SettingsTabContent` | 宿主 `platform` | 容器窄 `two-level` / 容器宽 `two-column` |
  *
  * ## 为什么 form 由宿主传、而不是这里用 `useIsMobile()` 自己算

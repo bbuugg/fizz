@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
-import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -279,7 +279,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 那边是整页 `SettingsPage`，要靠「请求了哪一页」来决定首屏落到哪个分组。
    */
   const settingsTab = null
-  const openSettingsTab = useCallback((tab: 'models' | 'acp'): void => {
+  const openSettingsTab = useCallback((tab: string): void => {
     openSettingsPanelTab(tab)
   }, [])
   const clearSettingsTab = useCallback((): void => {}, [])
@@ -836,9 +836,8 @@ const containerWorkspaceIdList = app.workspaces
     id,
     path,
     diff,
-    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
-    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
-    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    // 新标签：有渲染/媒体形态的文件默认预览，普通源码默认编辑，diff 保持只读对比。
+    viewMode: diff ? 'edit' : defaultFileViewMode(previewKindOf(path.split('/').pop() ?? path)),
     content: '',
     savedContent: '',
     loading: false,

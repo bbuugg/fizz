@@ -36,3 +36,5 @@ apps/mobile/public/monaco-editor
 apps/extension/public/monaco-editor
 # mobile 的「server 托管」版产物（build --mode hosted → base=/m/），与 APK 的 dist/ 分家
 apps/mobile/dist-server
+
+.fizz-signing/

@@ -1150,11 +1150,11 @@ export function ConversationTab({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
-      {/* 标题进顶栏：这里只送一段文字 */}
+      {/* 仅手机槽位：只放会话标题，不显示项目图标与项目名；桌面与 web 的标题条不变。 */}
       {titleInHeaderBar && mobileHeaderSlot
         ? createPortal(
-            <div className="min-w-0 flex-1 truncate text-lg font-medium text-foreground" title={titleHint}>
-              {titleNode}
+            <div className="flex min-w-0 flex-1 items-center justify-center px-2" title={titleHint}>
+              <h1 className="truncate text-center text-base leading-5 font-medium text-foreground">{titleNode}</h1>
             </div>,
             mobileHeaderSlot
           )

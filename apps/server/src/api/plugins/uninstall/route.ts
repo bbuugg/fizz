@@ -89,11 +89,15 @@ export async function POST(request: Request): Promise<Response> {
   await invalidatePluginRuntime()
   domain.deletePluginValues(pluginId)
   const global = domain.getGlobalPluginSettings()
-  domain.saveGlobalPluginSettings({ disabled: global.disabled.filter((x) => x !== pluginId) })
+  domain.saveGlobalPluginSettings({
+    disabled: global.disabled.filter((x) => x !== pluginId),
+    hiddenActivities: global.hiddenActivities.filter((x) => x !== pluginId)
+  })
   if (workspace) {
     const settings = domain.getPluginSettings(workspace.id)
     domain.savePluginSettings(workspace.id, {
-      disabled: settings.disabled.filter((x) => x !== pluginId)
+      disabled: settings.disabled.filter((x) => x !== pluginId),
+      hiddenActivities: settings.hiddenActivities.filter((x) => x !== pluginId)
     })
   }
 

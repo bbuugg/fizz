@@ -686,7 +686,7 @@ export function ConversationScrollButton() {
   return (
     <MessageScrollerButton
       aria-label={tr("滚动到底部")}
-      className="z-10 rounded-full border shadow-sm"
+      className="z-10 rounded-full"
       onClick={(event) => {
         event.preventDefault();
         event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-message-scroll]")?.focus({ preventScroll: true });
