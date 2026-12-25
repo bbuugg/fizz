@@ -1,0 +1,81 @@
+{
+  "id": "meet",
+  "name": "视频会议",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "基于 WebRTC 的 mesh 点对点多人视频会议（参考 met）：音视频、屏幕共享、P2P 文字聊天与文件互传",
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "main",
+        "title": "视频会议",
+        "order": 0
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "stunUrls",
+      "title": "STUN 服务器",
+      "description": "多个地址用逗号或换行分隔；局域网内网直连不填 STUN 也能互通，公网建议保留默认",
+      "type": "string",
+      "default": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302",
+      "placeholder": "stun:stun.l.google.com:19302"
+    },
+    {
+      "id": "turnUrl",
+      "title": "TURN 服务器（可选）",
+      "description": "对称 NAT / 跨公网打洞失败时走中继，例如 turn:turn.example.com:3478",
+      "type": "string",
+      "default": "",
+      "placeholder": "turn:turn.example.com:3478"
+    },
+    {
+      "id": "turnUsername",
+      "title": "TURN 用户名",
+      "description": "TURN 服务器账号",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "turnPassword",
+      "title": "TURN 密码",
+      "description": "secret 项：加密落盘、不回传设置列表，仅服务端下发给本端 WebRTC 配置",
+      "type": "string",
+      "secret": true,
+      "default": ""
+    },
+    {
+      "id": "maxRoomSize",
+      "title": "单房间人数上限",
+      "description": "mesh 结构每人都要维护 N-1 路连接，建议不超过 12 人（上限 32）",
+      "type": "number",
+      "default": 12,
+      "min": 2,
+      "max": 32,
+      "integer": true
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Video conference",
+      "description": "WebRTC mesh peer-to-peer video meetings: audio/video, screen sharing, P2P text chat and file transfer",
+      "surface.main.title": "Video conference",
+      "settings.stunUrls.title": "STUN servers",
+      "settings.stunUrls.description": "Comma- or newline-separated addresses. Not required for direct LAN connections; keep the default for public networks.",
+      "settings.turnUrl.title": "TURN server (optional)",
+      "settings.turnUrl.description": "Relay used when symmetric NAT / cross-public-NAT traversal fails, e.g. turn:turn.example.com:3478",
+      "settings.turnUsername.title": "TURN username",
+      "settings.turnUsername.description": "TURN server account username",
+      "settings.turnPassword.title": "TURN password",
+      "settings.turnPassword.description": "Secret field: encrypted at rest and never listed back; sent only to this client WebRTC configuration",
+      "settings.maxRoomSize.title": "Maximum participants per room",
+      "settings.maxRoomSize.description": "Each participant maintains N-1 connections in a mesh; 12 or fewer is recommended (hard limit 32)."
+    }
+  }
+}

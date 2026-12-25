@@ -1,0 +1,883 @@
+/**
+ * 视频会议插件 —— **前端半**（服务端半在 `index.ts` / `hub.ts`）。
+ *
+ * 构建：`node scripts/build-plugin-client.mjs plugins/meet`，产出 `client.js`（别手改）。
+ *
+ * 只声明一个页面（`plugin.json` 的 `client.surfaces` 仅 `main` 一面），内部用 `session`
+ * 状态在「大厅 / 会议室」两个组件间切换：
+ * - `session === null` → 房间卡片列表，选中房间或手动输入房间号后确认加入；
+ * - `session !== null` → 会议室（mesh 视频网格 + 屏幕共享 + 聊天 + 文件互传）。
+ *
+ * 单页面取舍：不再支持同时打开多个房间标签；离开会议回到大厅只换本地状态、不重建插件宿主。
+ * 非活动标签宿主只切 `hidden` 不卸载，所以切去别的标签跟 AI 聊天时会议仍在继续。
+ */
+import * as React from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { messages } from '../locales'
+export { messages }
+import { Button } from '@fizz/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@fizz/ui/dialog'
+import { Input } from '@fizz/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@fizz/ui/select'
+import { normalizeRoomId } from '../shared/protocol'
+import {
+  MeshMeetingClient,
+  type MeetingMessage,
+  type MeetingSnapshot,
+  type PeerSnapshot
+} from '../shared/rtc-client'
+import './meeting.css'
+
+const NAME_STORAGE_KEY = 'fizz.meet.displayName'
+
+function loadSavedName(): string {
+  try {
+    return localStorage.getItem(NAME_STORAGE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveName(name: string): void {
+  try {
+    localStorage.setItem(NAME_STORAGE_KEY, name)
+  } catch {
+    // 隐私模式禁用 localStorage 时忽略
+  }
+}
+
+function randomRoomId(): string {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
+  let s = ''
+  for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)]
+  return `room-${s}`
+}
+
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return ''
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function formatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+const ICONS = {
+  plus: <path d="M5 12h14M12 5v14" />,
+  refresh: <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />,
+  mic: <><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></>,
+  micOff: <><line x1="2" y1="2" x2="22" y2="22" /><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" /><path d="M5 10v2a7 7 0 0 0 12 5" /><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" /><path d="M9 9v3a3 3 0 0 0 5.12 2.12" /><line x1="12" y1="19" x2="12" y2="22" /></>,
+  video: <><path d="m22 8-6 4 6 4V8Z" /><rect x="2" y="6" width="14" height="12" rx="2" /></>,
+  videoOff: <><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5-3v9M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2" /><line x1="2" y1="2" x2="22" y2="22" /></>,
+  screen: <><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></>,
+  leave: <><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" /><line x1="22" y1="2" x2="2" y2="22" /></>,
+  send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
+  file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></>,
+  chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
+  clip: <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />,
+  download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></>,
+  close: <><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></>,
+  copy: <><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+  sliders: <><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /><line x1="1" y1="14" x2="7" y2="14" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="17" y1="16" x2="23" y2="16" /></>,
+  expand: <><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></>,
+  collapse: <><polyline points="4 14 10 14 10 20" /><polyline points="20 10 14 10 14 4" /><line x1="14" y1="10" x2="21" y2="3" /><line x1="3" y1="21" x2="10" y2="14" /></>
+}
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ flexShrink: 0 }}
+      aria-hidden
+    >
+      {ICONS[name]}
+    </svg>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 大厅
+// ---------------------------------------------------------------------------
+
+
+function LobbyView({
+  ctx,
+  onEnter
+}: {
+  ctx: any
+  onEnter: (room: string, name: string) => void
+}) {
+  const ctxRef = useRef(ctx)
+  ctxRef.current = ctx
+  const { t } = ctx.i18n
+  const [joinOpen, setJoinOpen] = useState(false)
+  const [name, setName] = useState(() => loadSavedName())
+  const [room, setRoom] = useState('')
+  const [roomInvalid, setRoomInvalid] = useState(false)
+  const [rooms, setRooms] = useState<Array<{ id: string; count: number; startedAt: number }>>([])
+  const [capacity, setCapacity] = useState(Infinity)
+  const [loadingRooms, setLoadingRooms] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+
+  const refreshRooms = async (): Promise<void> => {
+    setLoadingRooms(true)
+    setLoadFailed(false)
+    try {
+      const res = await ctxRef.current.rpc('listRooms')
+      if (!Array.isArray(res?.rooms)) throw new Error('Invalid listRooms response')
+      setRooms(res.rooms)
+      setCapacity(res.maxRoomSize ?? Infinity)
+    } catch {
+      setLoadFailed(true)
+      ctxRef.current.notify?.error?.(t('房间列表加载失败，请刷新重试。'))
+    } finally {
+      setLoadingRooms(false)
+    }
+  }
+
+  useEffect(() => {
+    void refreshRooms()
+  }, [])
+
+  const updateRoom = (id: string): void => {
+    setRoom(id)
+    setRoomInvalid(false)
+  }
+
+  const openJoin = (id = ''): void => {
+    updateRoom(id)
+    setJoinOpen(true)
+    if (insecureHttp) ctx.notify?.error?.(t('请使用 HTTPS、localhost 或桌面端访问，以启用摄像头和麦克风。'))
+  }
+
+  const join = (): void => {
+    const id = normalizeRoomId(room)
+    if (!id) {
+      setRoomInvalid(true)
+      ctx.notify?.error?.(t('房间号需为 1–64 位、不含空格的字符（如 team-01）'))
+      return
+    }
+    const nick = name.trim() || t('成员')
+    saveName(nick)
+    onEnter(id, nick)
+  }
+
+  const insecureHttp =
+    typeof window !== 'undefined' &&
+    window.location &&
+    !window.isSecureContext &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+
+  return (
+    <div className="fm-root">
+      <header className="fm-lobby-head">
+        <h2 className="fm-title">{t('房间列表')}</h2>
+        <Button variant="ghost" size="icon-sm" aria-label={t('刷新房间列表')} title={t('刷新房间列表')}
+          disabled={loadingRooms} onClick={() => void refreshRooms()}>
+          <Icon name="refresh" />
+        </Button>
+        <Button onClick={() => openJoin()}><Icon name="plus" />{t('加入房间')}</Button>
+      </header>
+      <div className="fm-lobby-wrap" aria-busy={loadingRooms}>
+        {rooms.length ? (
+          <div className="fm-room-grid">
+            {rooms.map(item => {
+              const full = item.count >= capacity
+              return (
+                <article className="fm-room-card" key={item.id}>
+                  <header className="fm-section-head">
+                    <span className="fm-mark"><Icon name="video" size={19} /></span>
+                    <span className="fm-status" data-status="connected">{t('{count} 人在线', { count: item.count })}</span>
+                  </header>
+                  <h3 className="fm-truncate" title={item.id}>{item.id}</h3>
+                  <footer className="fm-section-head">
+                    <span className="fm-hint">{t('{time} 开始', { time: formatTime(item.startedAt) })}</span>
+                    <Button size="sm" variant="secondary" disabled={full} aria-label={`${t(full ? '已满员' : '加入')} ${item.id}`}
+                      onClick={() => openJoin(item.id)}>{t(full ? t("已满员") : t("加入"))}</Button>
+                  </footer>
+                </article>
+              )
+            })}
+          </div>
+        ) : !loadFailed && (
+          <div className="fm-empty" role="status">
+            <span className="fm-mark"><Icon name="video" size={24} /></span>
+            {loadingRooms ? t('正在获取房间列表…') : <>
+              <strong>{t('暂无进行中的会议')}</strong>
+              <p className="fm-hint">{t('点击「加入房间」，输入或随机生成房间号即可发起会议。')}</p>
+            </>}
+          </div>
+        )}
+      </div>
+      <Dialog open={joinOpen} onOpenChange={setJoinOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{t('加入房间')}</DialogTitle></DialogHeader>
+          <form className="fm-join-form" onSubmit={e => { e.preventDefault(); join() }}>
+            <p className="fm-hint">{t('输入已有房间号，或随机生成房间号发起会议。')}</p>
+            <div className="fm-field">
+              <label className="fm-label" htmlFor="fm-name">{t('你的昵称')}</label>
+              <Input
+                id="fm-name"
+                variant="muted"
+                value={name}
+                placeholder={t('留空时显示为「成员」')}
+                onChange={e => setName(e.target.value)}
+              />
+            </div>
+            <div className="fm-field">
+              <div className="fm-section-head">
+                <label className="fm-label" htmlFor="fm-room">{t('房间号')}</label>
+                <Button type="button" variant="bare" size="xs" onClick={() => updateRoom(randomRoomId())}>
+                  {t('随机生成')}
+                </Button>
+              </div>
+              <Input
+                id="fm-room"
+                variant="muted"
+                value={room}
+                placeholder={t('例如 team-01')}
+                aria-invalid={roomInvalid}
+                onChange={e => updateRoom(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" data-dialog-dismiss variant="ghost" onClick={() => setJoinOpen(false)}>{t('取消')}</Button>
+              <Button type="submit">{t('进入会议')}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 会议室
+// ---------------------------------------------------------------------------
+
+interface RoomParams {
+  room: string
+  name: string
+  ctx: any
+  onBackToLobby: () => void
+}
+
+function VideoTile({
+  stream,
+  name,
+  audio,
+  video,
+  screen,
+  muted,
+  mirror,
+  connState,
+  isLocal,
+  sinkId,
+  t
+}: {
+  t: (key: string, vars?: Record<string, string | number>) => string
+  stream: MediaStream | null
+  name: string
+  audio: boolean
+  video: boolean
+  screen: boolean
+  muted: boolean
+  mirror?: boolean
+  connState?: string
+  isLocal?: boolean
+  sinkId?: string
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const tileRef = useRef<HTMLDivElement | null>(null)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el) return
+    if (el.srcObject !== stream) el.srcObject = stream ?? null
+    if (stream) void el.play().catch(() => undefined)
+  }, [stream, video, screen])
+
+  // 扬声器切换：setSinkId 只有部分浏览器支持（iOS Safari 等不支持就静默用系统默认输出）
+  useEffect(() => {
+    const el = videoRef.current as (HTMLVideoElement & { setSinkId?: (id: string) => Promise<void> }) | null
+    if (!el || !sinkId || typeof el.setSinkId !== 'function') return
+    void el.setSinkId(sinkId).catch(() => undefined)
+  }, [sinkId, stream])
+
+  useEffect(() => {
+    const sync = (): void => setIsFullscreen(document.fullscreenElement === tileRef.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+
+  const toggleFullscreen = (): void => {
+    const tile = tileRef.current as (HTMLDivElement & { requestFullscreen?: () => Promise<void> }) | null
+    const videoEl = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null
+    if (document.fullscreenElement === tile) {
+      void document.exitFullscreen?.().catch(() => undefined)
+      return
+    }
+    if (tile?.requestFullscreen) {
+      void tile.requestFullscreen().catch(() => {
+        // 个别 WebView / iOS 不支持元素全屏：退回 video 原生全屏
+        videoEl?.webkitEnterFullscreen?.()
+      })
+      return
+    }
+    videoEl?.webkitEnterFullscreen?.()
+  }
+
+  const hasPicture = video || screen
+  const initial = (name.trim().slice(0, 1) || t("人")).toUpperCase()
+
+  return (
+    <div
+      ref={tileRef}
+      className="fm-tile"
+      data-picture={hasPicture}
+      data-fullscreen={isFullscreen}
+      onDoubleClick={toggleFullscreen}
+      title={isFullscreen ? t("双击退出全屏") : t("双击全屏")}
+    >
+      <button
+        type="button"
+        className="fm-tile-fs-btn"
+        aria-label={isFullscreen ? t("退出全屏") : t("全屏")}
+        title={isFullscreen ? t("退出全屏") : t("全屏")}
+        onClick={(e) => {
+          e.stopPropagation()
+          toggleFullscreen()
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name={isFullscreen ? 'collapse' : 'expand'} size={15} />
+      </button>
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        className={mirror && !screen ? 'fm-video fm-video-mirror' : 'fm-video'}
+      />
+      {!hasPicture && (
+        <div className="fm-avatar-layer">
+          <div className="fm-avatar-circle">{initial}</div>
+        </div>
+      )}
+      <div className="fm-tile-bar">
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {name}
+          {screen ? t("（共享屏幕）") : ''}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {!audio && <Icon name="micOff" size={13} />}
+          {!isLocal && connState && connState !== 'connected' && connState !== 'failed' && (
+          <span>{connState}</span>
+          )}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function FileMessageCard({ message, onSave, t }: { message: Extract<MeetingMessage, { kind: 'file' }>; onSave: (id: string) => void; t: (key: string, vars?: Record<string, string | number>) => string }) {
+  const percent = Math.round((message.progress ?? 0) * 100)
+  const statusText =
+    message.status === 'done'
+      ? t("已完成")
+      : message.status === 'sending'
+        ? t("发送中 {percent}%", { percent: percent })
+        : message.status === 'receiving' ? t("接收中 {percent}%", { percent: percent }) : null
+  return (
+    <div className="fm-file-card">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Icon name="file" size={20} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {message.fileName}
+          </div>
+          <div className="fm-muted" style={{ fontSize: 11 }}>{formatBytes(message.fileSize)}</div>
+        </div>
+      </div>
+      {(message.status === 'sending' || message.status === 'receiving') && (
+        <div className="fm-progress-track">
+          <div className="fm-progress-bar" style={{ width: `${percent}%` }} />
+        </div>
+      )}
+      {statusText && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span className="fm-muted" style={{ fontSize: 11 }}>
+          {statusText}
+        </span>
+        {message.status === 'done' && (
+          <Button size="sm" variant="outline" onClick={() => onSave(message.id)}>
+            <Icon name="download" size={13} />{' '}{t("保存")}{' '}</Button>
+        )}
+      </div>}
+    </div>
+  )
+}
+
+/** 「系统默认」用哨兵值：Base UI Select 对空串选项支持不可靠，统一在边界映射回 `''` */
+const DEFAULT_DEVICE_VALUE = '__default__'
+
+function DeviceSelect({
+  label,
+  value,
+  options,
+  onChange,
+  t
+}: {
+  t: (key: string, vars?: Record<string, string | number>) => string
+  label: string
+  value: string
+  options: Array<{ deviceId: string; label: string }>
+  onChange: (deviceId: string) => void
+}) {
+  const list = [...options]
+  if (value && !list.some((o) => o.deviceId === value)) {
+    list.unshift({ deviceId: value, label: t("上次选择的设备（当前已拔出）") })
+  }
+  const items: Record<string, string> = { [DEFAULT_DEVICE_VALUE]: t("系统默认") }
+  for (const o of list) items[o.deviceId] = o.label
+  return (
+    <div className="fm-device-row">
+      <span className="fm-label" style={{ margin: 0 }}>{label}</span>
+      <Select
+        value={value || DEFAULT_DEVICE_VALUE}
+        items={items}
+        onValueChange={(next: string) => onChange(next === DEFAULT_DEVICE_VALUE ? '' : next)}
+      >
+        <SelectTrigger variant="muted" className="h-9 w-full min-w-0 overflow-hidden text-sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT_DEVICE_VALUE}>{t("系统默认")}</SelectItem>
+          {list.map((o) => (
+            <SelectItem key={o.deviceId} value={o.deviceId}>{o.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
+function DeviceDialog({
+  open,
+  snap,
+  clientRef,
+  onOpenChange,
+  t
+}: {
+  t: (key: string, vars?: Record<string, string | number>) => string
+  open: boolean
+  snap: MeetingSnapshot
+  clientRef: React.RefObject<MeshMeetingClient | null>
+  onOpenChange: (open: boolean) => void
+}) {
+  const [probing, setProbing] = useState(false)
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("音视频设备")}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <DeviceSelect
+            t={t}
+            label={t("麦克风")}
+            value={snap.selectedAudioId}
+            options={snap.audioInputs}
+            onChange={(id) => void clientRef.current?.selectAudioInput(id)}
+          />
+          {snap.canSelectSpeaker && (
+            <DeviceSelect
+              t={t}
+            t={t}
+              label={t("扬声器（远端声音输出）")}
+              value={snap.selectedSinkId}
+              options={snap.audioOutputs}
+              onChange={(id) => clientRef.current?.selectAudioOutput(id)}
+            />
+          )}
+          <DeviceSelect
+            t={t}
+            label={t("摄像头")}
+            value={snap.selectedVideoId}
+            options={snap.videoInputs}
+            onChange={(id) => void clientRef.current?.selectVideoInput(id)}
+          />
+          <p className="fm-hint">{' '}{t("设备插拔会自动刷新；切换设备不断开当前通话。选好后本机会记住你的偏好。")}{' '}</p>
+        </div>
+        <DialogFooter className="pt-1">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={probing}
+            onClick={() => {
+              setProbing(true)
+              void clientRef.current?.probeDevices().finally(() => setProbing(false))
+            }}
+          >
+            {probing ? t("正在读取…") : t("授权并读取完整设备名")}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void clientRef.current?.refreshDevices()}>{' '}{t("刷新列表")}{' '}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RoomView({ room, name, ctx, onBackToLobby }: RoomParams) {
+  const t = ctx.i18n.t
+  const ctxRef = useRef(ctx)
+  ctxRef.current = ctx
+  const clientRef = useRef<MeshMeetingClient | null>(null)
+  const [snap, setSnap] = useState<MeetingSnapshot | null>(null)
+  const [epoch, setEpoch] = useState(0)
+  const [left, setLeft] = useState(false)
+  const [deviceOpen, setDeviceOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 900)
+  const [draft, setDraft] = useState('')
+  const [unread, setUnread] = useState(0)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    setLeft(false)
+    const client = new MeshMeetingClient({
+      room,
+      name,
+      openSocket: (query) => ctxRef.current.openSocket(query),
+      onChange: (next) => setSnap(next),
+      onNotice: (kind, text, params) => ctxRef.current.notify?.[kind]?.(ctxRef.current.i18n.t(text, params))
+    })
+    clientRef.current = client
+    client.start()
+    return () => {
+      client.leave()
+      if (clientRef.current === client) clientRef.current = null
+    }
+  }, [room, name, epoch])
+
+  const msgCount = snap?.messages.length ?? 0
+  const lastMsgKey = snap?.messages[msgCount - 1]?.id
+  useEffect(() => {
+    if (chatOpen) {
+      setUnread(0)
+      const el = listRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    } else {
+      setUnread((n) => n + 1)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgCount, lastMsgKey, chatOpen])
+
+  const doLeave = (): void => {
+    clientRef.current?.leave()
+    clientRef.current = null
+    setLeft(true)
+  }
+
+  const doSendChat = (): void => {
+    const client = clientRef.current
+    if (!client || !draft.trim()) return
+    if (client.sendChat(draft)) setDraft('')
+  }
+
+  /**
+   * 发送文件用显式声明全类型通配的 `<input type="file">`（避免裸 input 空 accept 被当相册）：
+   * - 部分安卓 WebView / 移动浏览器会把空 accept 解析成相册选择器；
+   * - 不借道宿主 `pickFiles()`：手机端它底层也是无 accept 的裸 input，且会先把整文件读成内存数组，
+   *   而这里保留 `File` 句柄给 `rtc-client` 按 16KB 分块 `slice` 读取，更省内存。
+   */
+  const pickAndSendFiles = (): void => {
+    fileInputRef.current?.click()
+  }
+
+  const saveFile = async (messageId: string): Promise<void> => {
+    const entry = clientRef.current?.getFileBlob(messageId)
+    if (!entry) return
+    try {
+      const bytes = new Uint8Array(await entry.blob.arrayBuffer())
+      const saved = await ctxRef.current.saveFile(entry.name, bytes)
+      if (saved) ctxRef.current.notify?.success?.(t("文件已保存"))
+    } catch (err) {
+      ctxRef.current.notify?.error?.(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const peers: PeerSnapshot[] = useMemo(() => snap?.peers ?? [], [snap?.peers])
+
+  if (left || !snap) {
+    return (
+      <div className="fm-root">
+        <div className="fm-stage" style={{ overflow: 'auto' }}>
+          <div className="fm-overlay-tip">
+            <div style={{ fontWeight: 600, marginBottom: 6 }}>{left ? t("你已离开会议") : t("正在连接会议室…")}</div>
+            <div className="fm-muted" style={{ fontSize: 12, marginBottom: 14 }}>{t("房间 {room}", { room: room })}</div>
+            {left && (
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+                <Button onClick={() => setEpoch((n) => n + 1)}>{t("重新加入会议")}</Button>
+                <Button variant="outline" onClick={onBackToLobby}>{t("返回大厅")}</Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const closed = snap.status === 'closed'
+
+  return (
+    <div className="fm-root">
+      <div className="fm-toolbar">
+        <div className="fm-room-info">
+          <strong className="fm-truncate" title={room}>{room}</strong>
+          <span className="fm-status" data-status={snap.status}>
+            {t("{status} · {count} 人", { status: snap.status === 'connecting' ? t("连接中…") : closed ? t("已断开") : t("已连接"), count: peers.length + 1 })}{' '}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("复制房间号")}
+            title={t("复制房间号")}
+            onClick={() => {
+              void navigator.clipboard?.writeText(room).then(
+                () => ctxRef.current.notify?.success?.(t("房间号 {room} 已复制", { room: room })),
+                () => ctxRef.current.notify?.info?.(t("房间号：{room}", { room: room }))
+              )
+            }}
+          >
+            <Icon name="copy" size={14} />
+            <span className="fm-copy-label">{t("复制房间号")}</span>
+          </Button>
+          <Button variant={chatOpen ? 'secondary' : 'ghost'} size="sm" aria-expanded={chatOpen} onClick={() => setChatOpen(!chatOpen)}>
+            <Icon name="chat" size={14} />{' '}{t("聊天{suffix}", { suffix: !chatOpen && unread > 0 ? `(${unread > 99 ? '99+' : unread})` : '' })}
+          </Button>
+        </div>
+      </div>
+
+      <div className="fm-body">
+        <div className="fm-stage">
+          {closed && (
+            <div className="fm-overlay-tip">
+              <div style={{ fontWeight: 600, marginBottom: 6 }}>{t("会议连接已结束")}</div>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+                <Button onClick={() => setEpoch((n) => n + 1)}>{t("重新连接")}</Button>
+                <Button variant="outline" onClick={onBackToLobby}>{t("返回大厅")}</Button>
+              </div>
+            </div>
+          )}
+          {!closed && <div className="fm-grid">
+            <VideoTile
+              t={t}
+              stream={snap.localStream}
+              name={t("{name}（我）", { name: name })}
+              audio={snap.localAudio}
+              video={snap.localVideo && !snap.localScreen}
+              screen={snap.localScreen}
+              muted
+              mirror={!snap.localScreen}
+              isLocal
+            />
+            {peers.map((peer: PeerSnapshot) => (
+              <VideoTile
+                t={t}
+              t={t}
+                key={peer.id}
+                stream={peer.stream}
+                name={peer.name}
+                audio={peer.audio}
+                video={peer.video}
+                screen={peer.screen}
+                muted={false}
+                connState={peer.connState}
+                sinkId={snap.selectedSinkId || undefined}
+              />
+            ))}
+          </div>}
+        </div>
+
+        {chatOpen && (
+          <aside className="fm-chat">
+            <div className="fm-chat-head">
+              <span>{t("聊天与文件")}</span>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label={t("收起聊天")}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', padding: 4 }}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+            <div className="fm-chat-list" ref={listRef}>
+              {snap.messages.length === 0 && (
+                <p className="fm-hint" style={{ textAlign: 'center', marginTop: 24 }}>{' '}{t("消息和文件仅在成员间传输。点击回形针发送文件，单个文件最大 200 MB。")}{' '}</p>
+              )}
+              {snap.messages.map((m) => {
+                if (m.kind === 'system') return <div className="fm-sys-msg" key={m.id}>{m.text}</div>
+                if (m.kind === 'file') {
+                  return (
+                    <div className="fm-msg-row" data-mine={m.mine} key={m.id}>
+                      <span className="fm-msg-meta">{m.mine ? t("我") : m.senderName} · {formatTime(m.timestamp)}</span>
+                      <FileMessageCard message={m} onSave={(id) => void saveFile(id)} t={t} />
+                    </div>
+                  )
+                }
+                return (
+                  <div className="fm-msg-row" data-mine={m.mine} key={m.id}>
+                    <span className="fm-msg-meta">{m.mine ? t("我") : m.senderName} · {formatTime(m.timestamp)}</span>
+                    <div className="fm-bubble">{m.text}</div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="fm-chat-input">
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="*/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : []
+                    if (files.length) void clientRef.current?.sendFiles(files)
+                    e.target.value = ''
+                  }}
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={t("发送任意文件（可多选，单文件 ≤ 200MB）")}
+                  disabled={closed}
+                  onClick={pickAndSendFiles}
+                >
+                  <Icon name="clip" size={17} />
+                </Button>
+                <Input
+                  variant="muted"
+                  value={draft}
+                  placeholder={t("发送消息…")}
+                  aria-label={t("发送消息")}
+                  disabled={closed}
+                  onChange={(e: any) => setDraft(e.target.value)}
+                  onKeyDown={(e: any) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                      e.preventDefault()
+                      doSendChat()
+                    }
+                  }}
+                />
+                <Button size="icon" disabled={closed || !draft.trim()} onClick={doSendChat} title={t("发送")}>
+                  <Icon name="send" size={16} />
+                </Button>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {!closed && <div className="fm-controls">
+        <button type="button" className="fm-ctrl-btn" aria-pressed={snap.localAudio} onClick={() => void clientRef.current?.toggleAudio()}>
+          <Icon name={snap.localAudio ? 'mic' : 'micOff'} size={19} />
+          {snap.localAudio ? t("麦克风开") : t("麦克风关")}
+        </button>
+        <button type="button" className="fm-ctrl-btn" aria-pressed={snap.localVideo && !snap.localScreen} onClick={() => void clientRef.current?.toggleVideo()}>
+          <Icon name={snap.localVideo && !snap.localScreen ? 'video' : 'videoOff'} size={19} />
+          {snap.localVideo && !snap.localScreen ? t("摄像头开") : t("摄像头关")}
+        </button>
+        <button
+          type="button"
+          className="fm-ctrl-btn"
+          aria-pressed={snap.localScreen}
+          disabled={!snap.canScreenShare}
+          aria-disabled={!snap.canScreenShare}
+          title={
+            snap.canScreenShare
+              ? t("共享你的屏幕给其他成员")
+              : t("当前浏览器不支持屏幕共享（如手机浏览器或非 HTTPS 环境），请用电脑 Chrome / Edge / Firefox 或 Fizz 桌面客户端")
+          }
+          style={!snap.canScreenShare ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+          onClick={() => void clientRef.current?.toggleScreen(!snap.localScreen)}
+        >
+          <Icon name="screen" size={19} />
+          {snap.canScreenShare ? (snap.localScreen ? t("结束共享") : t("共享屏幕")) : t("不支持共享")}
+        </button>
+        <button type="button" className="fm-ctrl-btn" onClick={() => setDeviceOpen(true)}>
+          <Icon name="sliders" size={19} />{' '}{t("设备")}{' '}</button>
+        <button type="button" className="fm-ctrl-btn" data-danger="true" onClick={doLeave}>
+          <Icon name="leave" size={19} />{' '}{t("离开会议")}{' '}</button>
+      </div>}
+      <DeviceDialog
+        t={t}
+        open={deviceOpen}
+        snap={snap}
+        clientRef={clientRef}
+        onOpenChange={setDeviceOpen}
+      />
+    </div>
+  )
+}
+
+/** 单页面内的状态机：大厅 ↔ 会议室 */
+function MeetView({ ctx }: { ctx: any }) {
+  const t = ctx.i18n.t
+  const ctxRef = useRef(ctx)
+  ctxRef.current = ctx
+  const [session, setSession] = useState<{ room: string; name: string } | null>(null)
+
+  useEffect(() => {
+    ctxRef.current.setTitle?.(session ? t("会议 {room}", { room: session.room }) : t("视频会议"))
+  }, [session])
+
+  if (!session) {
+    return <LobbyView ctx={ctx} onEnter={(room, name) => setSession({ room, name })} />
+  }
+  return (
+    <RoomView
+      key={`${session.room}:${session.name}`}
+      room={session.room}
+      name={session.name}
+      ctx={ctx}
+      onBackToLobby={() => setSession(null)}
+    />
+  )
+}
+
+export function render(_surfaceId: string, ctx: any): React.ReactNode {
+  return <MeetView ctx={ctx} />
+}

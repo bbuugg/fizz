@@ -1,0 +1,138 @@
+/**
+ * 防回归：插件目录调整后入口仍能挂载信令；覆盖成员进出、定向信令、断连清理与人数上限。
+ */
+import { describe, expect, it } from 'vitest'
+import { MeetingHub, type HubConnection } from './hub'
+
+function fakeConn(query: Record<string, string> = {}): HubConnection & {
+  sent: Array<Record<string, any>>
+  closedWith: number[]
+  emitMessage(text: string): void
+  emitClose(): void
+} {
+  const msgSubs = new Set<(data: string) => void>()
+  const closeSubs = new Set<() => void>()
+  const conn = {
+    query,
+    sent: [] as Array<Record<string, any>>,
+    closedWith: [] as number[],
+    send(data: string) {
+      conn.sent.push(JSON.parse(data))
+    },
+    onMessage(cb: (data: string) => void) {
+      msgSubs.add(cb)
+      return () => msgSubs.delete(cb)
+    },
+    onClose(cb: () => void) {
+      closeSubs.add(cb)
+      return () => closeSubs.delete(cb)
+    },
+    close(code = 1000) {
+      conn.closedWith.push(code)
+    },
+    emitMessage(text: string) {
+      for (const cb of [...msgSubs]) cb(text)
+    },
+    emitClose() {
+      for (const cb of [...closeSubs]) cb()
+    }
+  }
+  return conn
+}
+
+function types(conn: { sent: Array<Record<string, any>> }, type: string) {
+  return conn.sent.filter((m) => m.type === type)
+}
+
+describe('MeetingHub 信令房间', () => {
+  it('从插件根入口挂载后，信令入房与房间列表共享状态', async () => {
+    const { default: plugin } = await import('../../index')
+    let connect!: (conn: HubConnection) => void
+    let listRooms!: () => { rooms: unknown[] }
+    const ctx = {
+      inject: (_deps: string[], register: (services: unknown) => void) => register(ctx),
+      ws: { handle: (fn: typeof connect) => { connect = fn } },
+      rpc: { handle: (name: string, fn: typeof listRooms) => { if (name === 'listRooms') listRooms = fn } }
+    }
+    plugin.apply(ctx, {})
+    const conn = fakeConn({ room: '123456', name: 'A' })
+    connect(conn)
+    expect(listRooms().rooms).toMatchObject([{ id: '123456', count: 1 }])
+    conn.emitClose()
+    expect(listRooms().rooms).toEqual([])
+  })
+
+  it('非法房间号发错误并以 1008 关闭，不建房间', () => {
+    const hub = new MeetingHub()
+    const c = fakeConn({ room: 'bad room', name: 'A' })
+    hub.handleConnection(c)
+    expect(types(c, 'error')).toHaveLength(1)
+    expect(c.closedWith).toContain(1008)
+    expect(hub.listRooms()).toEqual([])
+  })
+
+  it('入房下发已有成员与 ICE 配置、向老成员广播 peer-joined；定向信令盖章 from 且只给目标', () => {
+    const hub = new MeetingHub({ iceServers: [{ urls: 'stun:custom:3478' }] })
+    const a = fakeConn({ room: 'r1', name: '甲' })
+    const b = fakeConn({ room: 'r1', name: '乙' })
+    const c = fakeConn({ room: 'r1', name: '丙' })
+    hub.handleConnection(a)
+    hub.handleConnection(b)
+    hub.handleConnection(c)
+
+    const welcomeA = types(a, 'welcome')[0]!
+    const welcomeB = types(b, 'welcome')[0]!
+    expect(welcomeA.peers).toEqual([])
+    expect(welcomeB.peers).toEqual([{ id: welcomeA.selfId, name: '甲' }])
+    expect(welcomeB.iceServers).toEqual([{ urls: 'stun:custom:3478' }])
+    expect(types(a, 'peer-joined')).toHaveLength(2)
+    expect(types(c, 'peer-joined')).toHaveLength(0)
+
+    a.emitMessage(JSON.stringify({ type: 'signal', to: welcomeB.selfId, data: { kind: 'offer', sdp: 'v=0' } }))
+    const got = types(b, 'signal')
+    expect(got).toHaveLength(1)
+    expect(got[0]).toMatchObject({ from: welcomeA.selfId, fromName: '甲', data: { kind: 'offer', sdp: 'v=0' } })
+    expect(types(c, 'signal')).toHaveLength(0)
+
+    // 冒充 from 不生效（hub 只读 msg.data 与 msg.to）
+    a.emitMessage(JSON.stringify({ type: 'signal', from: 'spoof', to: welcomeB.selfId, data: { kind: 'ice', candidate: null } }))
+    expect(types(b, 'signal')[1]!.from).toBe(welcomeA.selfId)
+  })
+
+  it('chat-to 兜底只投给目标成员并裁剪控制内容', () => {
+    const hub = new MeetingHub()
+    const a = fakeConn({ room: 'r2', name: '甲' })
+    const b = fakeConn({ room: 'r2', name: '乙' })
+    const c = fakeConn({ room: 'r2', name: '丙' })
+    hub.handleConnection(a)
+    hub.handleConnection(b)
+    hub.handleConnection(c)
+    const bId = types(b, 'welcome')[0]!.selfId
+    a.emitMessage(JSON.stringify({ type: 'chat-to', to: bId, message: { id: 'm1', content: '  在吗  ', timestamp: 1 } }))
+    expect(types(b, 'chat-relay')).toEqual([
+      { type: 'chat-relay', from: types(a, 'welcome')[0]!.selfId, name: '甲', message: { id: 'm1', content: '在吗', timestamp: 1 } }
+    ])
+    expect(types(c, 'chat-relay')).toHaveLength(0)
+  })
+
+  it('断连广播 peer-left、房间清空后回收、disposer 重复调用不重复广播；人数上限拦截', () => {
+    const hub = new MeetingHub({ maxRoomSize: 2 })
+    const a = fakeConn({ room: 'r3', name: 'A' })
+    const b = fakeConn({ room: 'r3', name: 'B' })
+    const c = fakeConn({ room: 'r3', name: 'C' })
+    const disposeA = hub.handleConnection(a)
+    const disposeB = hub.handleConnection(b)
+    hub.handleConnection(c)
+    expect(c.closedWith).toContain(1008)
+    expect(types(c, 'error')[0]!.message).toContain('人数已满')
+    expect(hub.listRooms()).toEqual([{ id: 'r3', count: 2, startedAt: hub.listRooms()[0]!.startedAt }])
+
+    disposeA()
+    disposeA()
+    b.emitClose()
+    expect(types(b, 'peer-left')).toHaveLength(1)
+    expect(types(b, 'peer-left')[0]!.peerId).toBe(types(a, 'welcome')[0]!.selfId)
+    expect(hub.listRooms()).toEqual([])
+    disposeB()
+  })
+})
