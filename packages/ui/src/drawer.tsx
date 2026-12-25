@@ -64,9 +64,9 @@ function DrawerOverlay({
     <DrawerPrimitive.Backdrop
       data-slot="drawer-overlay"
       className={cn(
-        // 上沿读 `--overlay-top`（desktop 让开窗口按钮，web 覆盖成 0，手机 = 安全区），
-        // 见 tokens.css。拖动时 `data-swiping` 关掉过渡，起止帧淡入淡出。
-        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-starting-style:opacity-0 data-ending-style:opacity-0",
+        // 上沿读 `--overlay-top`（desktop / web 覆盖成 0 = 整屏，连标题栏一起盖住；
+        // 手机 = 安全区），见 tokens.css。拖动时 `data-swiping` 关掉过渡，起止帧淡入淡出。
+        "app-no-drag fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-starting-style:opacity-0 data-ending-style:opacity-0",
         className
       )}
       {...props}
@@ -91,7 +91,7 @@ function DrawerContent({
           data-slot="drawer-content"
           className={cn(
             // 面板本体：贴底、上圆角、上边框。`max-h` 交给调用方（抽屉内容长短不一）。
-            "group/drawer-content relative flex h-auto w-full flex-col rounded-t-xl border-t bg-popover text-sm text-popover-foreground shadow-lg outline-hidden",
+            "app-no-drag group/drawer-content relative flex h-auto w-full flex-col rounded-t-xl border-t bg-popover text-sm text-popover-foreground shadow-lg outline-hidden",
             // 滑动位移来自 Base UI 的 CSS 变量；起始 / 结束帧整块移出屏幕。
             "[transform:translateY(var(--drawer-swipe-movement-y))] will-change-transform",
             "transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)]",

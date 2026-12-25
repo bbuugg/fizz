@@ -29,6 +29,16 @@ describe('SettingsNavList', () => {
     expect(html).toContain('text-destructive')
   })
 
+  it('分组卡片模式无边框，行间不画分隔线', () => {
+    const html = renderToStaticMarkup(createElement(SettingsNavList, { groups, grouped: true, drillDown: true, onSelect: () => {} }))
+    expect(html).toContain('rounded-xl bg-card')
+    expect(html).not.toContain('border-border/60')
+    expect(html).not.toContain('divide-y')
+    expect(html).toContain('<section')
+    expect(html).toContain('min-h-12')
+    expect(html).toContain('data-settings-item="general"')
+  })
+
   it('保存期间所有导航入口原生禁用', () => {
     const html = renderToStaticMarkup(createElement(SettingsNavList, { groups, disabled: true, onSelect: () => {} }))
     expect(html.match(/disabled=""/g)).toHaveLength(2)
@@ -41,5 +51,7 @@ describe('SettingsDetailHeader', () => {
     expect(html).toContain('aria-label="返回项目设置"')
     expect(html).toContain('disabled=""')
     expect(html).toMatch(/<h2[^>]*tabindex="-1"/)
+    expect(html).toContain('hover:bg-transparent')
+    expect(html).toContain('hover:text-foreground')
   })
 })

@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Command, CommandItem } from './command'
 import { VirtualPickerList } from './picker-panel'
+import pickerSource from './picker-panel.tsx?raw'
+import virtualSource from './virtual-list.tsx?raw'
 
 describe('虚拟选择器', () => {
   it('保留离屏高亮及跨标题的下一项，仍只创建少量选项', () => {
@@ -15,5 +17,11 @@ describe('虚拟选择器', () => {
     expect(html).toContain('row-1000')
     expect(html).toContain('row-1002')
     expect(renderItem.mock.calls.length).toBeLessThan(30)
+  })
+
+  it('鼠标悬停改变 cmdk value 时不触发虚拟列表程序滚动（移出再移回不跳动）', () => {
+    // activeKey 只用于保留离屏高亮行；程序滚动仅允许来自初次定位的 scrollToKey。
+    expect(pickerSource).toContain('scrollToActiveKey={false}')
+    expect(virtualSource).toContain('if (!enabled || !scrollToActiveKey) { positioned.current = null; return }')
   })
 })

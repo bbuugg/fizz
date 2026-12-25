@@ -22,6 +22,10 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 /** 最后一次滚动后保持显示多久（ms） */
 const SCROLL_IDLE_MS = 800
 
+/** 可用于 pre 等不能套 div 的滚动容器；尺寸、圆角、触屏规则仍由宿主统一提供。 */
+export const AUTO_HIDE_SCROLLBAR_CLASS =
+  '[&::-webkit-scrollbar-thumb]:bg-transparent [&[data-scrolling=true]::-webkit-scrollbar-thumb]:bg-muted-foreground/35'
+
 /**
  * 滚动条滑块的显隐状态机：`show()` 点亮滚动条，并在空闲 `idleMs` 后自动隐藏。
  *
@@ -66,7 +70,7 @@ export const AutoHideScrollbar = forwardRef<HTMLDivElement, AutoHideScrollbarPro
         data-scrolling={scrolling ? 'true' : undefined}
         onScroll={handleScroll}
         className={cn(
-          '[&::-webkit-scrollbar-thumb]:bg-transparent [&[data-scrolling=true]::-webkit-scrollbar-thumb]:bg-muted-foreground/35',
+          AUTO_HIDE_SCROLLBAR_CLASS,
           className
         )}
       />

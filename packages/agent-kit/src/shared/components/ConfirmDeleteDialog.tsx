@@ -30,6 +30,7 @@ export function ConfirmDeleteDialog({
   title,
   description,
   confirmLabel,
+  children,
   onCancel,
   onConfirm
 }: {
@@ -39,6 +40,8 @@ export function ConfirmDeleteDialog({
   description: ReactNode
   /** 确认按钮文案：删除 / 移除 */
   confirmLabel?: string
+  /** 可选附加内容（例如「是否同时删除数据」勾选项），渲染在描述与按钮之间 */
+  children?: ReactNode
   onCancel: () => void
   onConfirm: () => void
 }) {
@@ -57,6 +60,7 @@ export function ConfirmDeleteDialog({
               不加的话它撑大 grid 轨道，底部 justify-end 的按钮会被推出弹窗 */}
           <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         <AlertDialogFooter>
           {/* 默认文案也走翻译：英文界面下以前回落成硬编码中文（用户反馈） */}
           <AlertDialogCancel>{t('取消')}</AlertDialogCancel>

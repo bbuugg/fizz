@@ -165,22 +165,30 @@
    */
   --sidebar-drawer-top: calc(var(--safe-area-inset-top, 0px) + var(--app-titlebar-height) + var(--app-titlebar-inset));
   /*
+   * 顶部 chrome 的几何让位：Popover / PickerPanel 的**高度上限**要减掉它（`picker-panel.tsx`）。
+   *
+   * 默认继承抽屉上沿 = 顶栏下沿：desktop 的 `app-drag` 是系统级 caption 命中（窗口过程
+   * 对那条矩形返回 `HTCAPTION`，与 DOM 的 z 序无关），面板顶进标题栏就点不到 header /
+   * 搜索框。`apps/web` 覆盖成 `0px`（没有窗口拖拽区）；手机端跟着 `--sidebar-drawer-top`
+   * 走（= 安全区）。
+   *
+   * ⚠️ 与下面的 `--overlay-top` 分开：模态遮罩要盖住标题栏（挡掉标签栏切换面板），
+   * 而浮层仍须几何避开拖拽区 —— 同一个值不能同时满足两件事。
+   */
+  --chrome-top: var(--sidebar-drawer-top);
+  /*
    * **模态遮罩**的上沿（`packages/ui` 的 Dialog / AlertDialog / Sheet / Drawer 的
    * `*Overlay` 都写 `top-[var(--overlay-top)]`）。
    *
-   * 默认继承上面的抽屉上沿 = 顶栏下沿，因为 desktop 那条自绘标题栏右端是窗口的最小化 /
-   * 最大化 / 关闭：遮罩盖上去，按钮视觉上「没了」，点下去只会命中遮罩。更糟的是
-   * Windows / Linux 的 `app-drag` 是**系统级 caption 命中**（窗口过程对那条矩形返回
-   * `HTCAPTION`）—— 那 32px 里的 mousedown 会被拿去拖窗口，**与 DOM 的 z 序无关**，
-   * 所以这条边只能靠几何让开，抬 z-index 治不了。
+   * 默认继承抽屉上沿 = 顶栏下沿；`apps/web` 与 `apps/desktop` 都覆盖成 `0px`，整屏压暗：
+   * desktop 的融合布局里主面板标签栏（viewpanel）与自绘标题栏同在顶部那条带内，遮罩只
+   * 盖到标签栏下沿时，弹窗打开仍能点到标签栏切换面板（弹窗 portal 在 body，会原样留在
+   * 新面板上层）。从视口顶端盖起，把标题栏 / 标签栏 / 窗口按钮一起压在遮罩下。
+   * 手机端跟着 `--sidebar-drawer-top` 走（= 安全区），仍是整屏。
    *
-   * `apps/web` 覆盖成 `0px`：那边没有窗口按钮、没有拖拽区，`WebTitleBar` 只是页面内的
-   * 一条 header，弹窗打开时它跟着一起压暗才是一整块。手机端跟着 `--sidebar-drawer-top`
-   * 走（= 安全区），仍是整屏。
-   *
-   * ⚠️ 不直接改 `--sidebar-drawer-top`：那个值还管抽屉 / 侧边面板的上沿，web 把抽屉也
-   * 顶到 0 就会盖住顶栏里的品牌与侧栏开关（手机版敢这么干是因为它在抽屉里补了一行
-   * `AppBrand`）。**两个问题两个值，别混。**
+   * ⚠️ 不直接改 `--sidebar-drawer-top`：那个值还管抽屉 / 侧边面板的上沿，改小会盖住顶栏
+   * 里的品牌与侧栏开关（手机版敢这么干是因为它在抽屉里补了一行 `AppBrand`）。
+   * **两个问题两个值，别混。**
    */
   --overlay-top: var(--sidebar-drawer-top);
 }

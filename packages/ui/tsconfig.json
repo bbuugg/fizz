@@ -6,10 +6,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     /*
-     * 只有 `vite/client`：这个包**不该**碰 Node 全局。出现 `process` / `node:fs`
-     * 就说明有东西放错层了（那是 `agent-client` 的事）。
+     * `node` 仅供测试读取组件源码文本（如 `select.test.ts`）时识别 `node:fs`；
+     * 运行时代码不得碰 Node 全局 / `node:*`（由 `check:boundaries` 与审查把关）。
      */
-    "types": ["vite/client"],
+    "types": ["vite/client", "node"],
     "strict": true,
     "noUnusedLocals": false,
     "esModuleInterop": true,

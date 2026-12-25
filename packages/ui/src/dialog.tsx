@@ -58,12 +58,12 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        // 上沿读 `--overlay-top`，**不写死 `inset-0`**：desktop 那条自绘标题栏右端是
-        // 窗口的最小化 / 最大化 / 关闭，且整条是 `app-drag`（Windows / Linux 下是系统级
-        // caption 命中，遮罩盖上去 mousedown 会被窗口过程拿去拖窗口），蒙住就等于把窗口
-        // 按钮收走了；web 那边这个 token 覆盖成 0，整屏压暗；手机 = 安全区，也是整屏。
+        // 上沿读 `--overlay-top`：desktop / web 都覆盖成 0，整屏压暗（连自绘标题栏与主面板
+        // 标签栏一起盖住，弹窗打开时不能再点标签栏切换面板）；手机 = 安全区，也是整屏。
         // 各端取值在 tokens.css / 各端 styles.css 里，组件一行判断都不用加。
-        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] isolate z-50 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
+        // `app-no-drag`：遮罩盖进 desktop 标题栏的 `app-drag` 带时，仍要能接收点击
+        // （点遮罩关闭弹窗），不能被系统级 caption 命中拿去拖窗口。
+        "app-no-drag fixed inset-x-0 bottom-0 top-[var(--overlay-top)] isolate z-50 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
         className
       )}
       {...props}
@@ -107,7 +107,7 @@ function DialogContent({
           // tw-animate 的 `animate-out` 默认 `animation-fill-mode: none`，动画一结束透明度
           // 就弹回 1。关闭时只要还有别的动画把节点多留几帧（内容变了触发的高度过渡，见
           // `height-transition.ts`），就会看到「淡出 → 又亮一下 → 消失」，看着像关了又开。
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm text-popover-foreground outline-none duration-100 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+          "app-no-drag fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm text-popover-foreground outline-none duration-100 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
           glass.className,
           className
         )}

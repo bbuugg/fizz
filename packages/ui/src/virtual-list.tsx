@@ -50,6 +50,13 @@ const observeVisibleElementRect: VirtualizerOptions<
     cb(rect)
   })
 
+export function listScrollMargin(root: HTMLElement, scroll: HTMLElement) {
+  // CommandList 是定位祖先。offsetTop 与 scrollTop 同属布局坐标，浮层缩放不会放大深滚动误差。
+  if (root.offsetParent === scroll) return root.offsetTop
+  // 其它宿主可能共用滚动区且定位祖先在外层，此时 offsetTop 的原点不同。
+  return root.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientTop + scroll.scrollTop
+}
+
 export interface VirtualListState {
   offset: number
   measurements: VirtualItem<string>[]
@@ -89,6 +96,12 @@ export interface VirtualListProps<T> {
   overscan?: number
   initialHeight?: number
   activeKey?: string | null
+  /**
+   * 是否在 `activeKey` 或视口高度变化时自动滚到 `activeKey`（默认 true）。
+   * 传 `activeKey` 仅用于保留离屏行（如 cmdk 鼠标悬停高亮）时传 false，
+   * 初始定位交给 `scrollToKey`，键盘移动交给调用方自己的 scrollIntoView。
+   */
+  scrollToActiveKey?: boolean
   /** Scroll this keyed item into view once it becomes available (e.g. selected model on open). */
   scrollToKey?: string | null
   animateReorder?: boolean
@@ -103,7 +116,7 @@ export interface VirtualListProps<T> {
 
 export function VirtualList<T>({
   items, getItemKey, renderItem, estimateSize, scrollSelector, enabled = true,
-  overscan = 5, initialHeight = 800, activeKey, animateReorder = false,
+  overscan = 5, initialHeight = 800, activeKey, scrollToActiveKey = true, animateReorder = false,
   rowPaddingBottom = 0, className, style, followEnd = false, stateRef, apiRef, scrollToKey,
 }: VirtualListProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -197,9 +210,7 @@ export function VirtualList<T>({
       frame = 0
       // 隐藏（display:none）时 rect 全是 0：保留上一次的 scrollMargin，等重新可见再量。
       if (root.getClientRects().length === 0) return
-      const rect = root.getBoundingClientRect()
-      const scrollRect = scroll.getBoundingClientRect()
-      const nextMargin = rect.top - scrollRect.top - scroll.clientTop + scroll.scrollTop
+      const nextMargin = listScrollMargin(root, scroll)
       setMargin(previous => Math.abs(previous - nextMargin) < 0.5 ? previous : nextMargin)
       // 宽度 / 字号变化由行级观察器重测；保留离屏高度，避免整表退回估值挪走阅读锚点。
     }
@@ -287,14 +298,14 @@ export function VirtualList<T>({
     }
   }, [enabled, followEnd, items.length, margin, virtualizer])
   useLayoutEffect(() => {
-    if (!enabled) { positioned.current = null; return }
+    if (!enabled || !scrollToActiveKey) { positioned.current = null; return }
     if (!activeKey || !virtualizer.scrollElement ||
       (positioned.current?.key === activeKey && positioned.current.height === viewportHeight)) return
     const index = keyIndex.get(activeKey)
     if (index === undefined) return
     positioned.current = { key: activeKey, height: viewportHeight }
     virtualizer.scrollToIndex(index, { align: 'auto' })
-  }, [enabled, activeKey, keyIndex, margin, viewportHeight, virtualizer])
+  }, [enabled, scrollToActiveKey, activeKey, keyIndex, margin, viewportHeight, virtualizer])
 
   const rows = virtualizer.getVirtualItems()
   const previous = useRef<{ keys: string[]; starts: Map<string, number>; offset: number } | null>(null)
