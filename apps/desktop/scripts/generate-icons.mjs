@@ -1,8 +1,7 @@
 /**
  * 用仓库根的 `build/icon.png` 生成**桌面端各平台打包用的图标**，产物**入库**：
  *
- * - `build/icons/<尺寸>x<尺寸>.png` —— electron-builder 的 Linux 图标集（512 那份同时是
- *   `apps/web` / `apps/mobile` 的 PWA / 主屏图标源，见 `public/icon-*.png`）
+ * - `build/icons/<尺寸>x<尺寸>.png` —— electron-builder 的 Linux 图标集
  *   （`apps/desktop/package.json` 的 `linux.icon`）。文件名必须带尺寸，缺了会退回
  *   Electron 默认图标（构建日志里的 `default Electron icon is used`）。
  * - `build/icon.ico` —— Windows（`win.icon`）。多尺寸 ico，含 256 的 PNG 帧。
@@ -21,6 +20,12 @@
  *
  * AppImage 的桌面集成会按尺寸挑最合适的一张，也常拿 512 去缩放；只给 256 的话在
  * HiDPI 桌面（托盘 / 任务栏）上会糊。16 是标题栏 / 小托盘那一档的保底。
+ *
+ * ## 桌面与 APK 的留白分开
+ *
+ * 共用源图可能为安卓启动器留了安全边距，桌面不能原样继承，否则任务栏图标会比其它应用小。
+ * 先裁透明外边，再把主体缩到画布的 95%（恢复加大留白前约 95% 的宽度占比），居中补透明边。
+ * 只调整本脚本产物，不改 `build/icon.png` / 根源图，移动端的遮罩与安全区仍由它自己处理。
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
@@ -35,6 +40,7 @@ const outDir = join(buildDir, 'icons')
 const LINUX_SIZES = [16, 32, 48, 64, 128, 256, 512]
 /** Windows ico 里要塞的档位（16 与 256 是任务栏 / 文件管理器都必带的两头） */
 const ICO_SIZES = [16, 32, 48, 64, 128, 256]
+const ARTWORK_RATIO = 0.95
 
 function magick(...args) {
   execFileSync('magick', args, { stdio: 'inherit' })
@@ -44,13 +50,16 @@ rmSync(outDir, { recursive: true, force: true })
 mkdirSync(outDir, { recursive: true })
 
 for (const size of LINUX_SIZES) {
-  // `-extent` 兜一次正方形：源图哪怕不是正方的也裁成居中正方形，Linux 图标不接受非正方
+  const artworkSize = Math.round(size * ARTWORK_RATIO)
+  // 清掉源图额外的透明边，保留主体比例；`-extent` 再补成居中正方形。
   magick(
     source,
+    '-trim',
+    '+repage',
     '-background',
     'none',
     '-resize',
-    `${size}x${size}`,
+    `${artworkSize}x${artworkSize}`,
     '-gravity',
     'center',
     '-extent',
