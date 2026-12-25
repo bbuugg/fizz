@@ -9,7 +9,9 @@ const sharedShell = readFileSync(new URL('../../shell/app-shell.tsx', import.met
 
 describe('conversation seen visibility wiring', () => {
   it('手机外壳显式排除首页、设置和命令面板，并只认焦点组', () => {
-    expect(mobileShell).toContain('contentVisible: mobileScreen === "content" && !settingsOpen && !paletteOpen')
+    expect(mobileShell).toMatch(
+      /contentVisible:\s*(?=[^\n]*mobileScreen === "content")(?=[^\n]*!settingsDetailOpen)(?=[^\n]*!paletteOpen)[^\n]*/
+    )
     expect(mobileShell).toContain('singlePane: true')
     expect(mobileShell).not.toContain('useNotifyWatcher()')
   })

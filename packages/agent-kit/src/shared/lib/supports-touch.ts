@@ -12,3 +12,14 @@ export function supportsTouch(): boolean {
   if (typeof window === 'undefined') return false
   return 'ontouchstart' in window || navigator.maxTouchPoints > 0
 }
+
+/**
+ * 主指针是不是触摸（手机 / 平板）。
+ *
+ * 与 `supportsTouch()` 分开判：带触摸屏的笔记本 `supportsTouch()` 也为真，但主输入
+ * 仍是鼠标（`pointer: fine`），不该因此把只读预览从 Monaco 换成纯文本。
+ */
+export function usesCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(pointer: coarse)').matches
+}

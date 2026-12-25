@@ -98,12 +98,13 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
   { action: 'next-tab', label: '切换到下一个标签', defaultAccelerator: 'CommandOrControl+Tab' },
   { action: 'prev-tab', label: '切换到上一个标签', defaultAccelerator: 'CommandOrControl+Shift+Tab' },
   // 「按住说话」：按下开启麦克风、松开取消（松手时 Composer 会停止收音并聚焦输入框）。
-  // 默认 Alt+M（M = 麦克风 / Mic），可在设置里改；带 Alt 修饰，满足 isUsableAccelerator 的约束。
+  // 默认**右 Alt 单键**：不占用任何字母 / 数字键（不像 Alt+M 那样会和别的组合抢键），
+  // 单手按住说话也更顺手；可在设置里改。右 Alt 的物理键码是 `AltRight`。
   //
   // ⚠️ **别改回 Alt+V**：桌面端标题栏的「视图」菜单就绑 Alt+V（`apps/desktop` 的
   // `isViewMenuKey`），语音输入在桌面端可用之后，这两处会抢同一组按键 —— 标题栏在捕获
   // 阶段先吃掉它，菜单每次弹、麦克风永远收不到 keydown（用户报过）。
-  { action: 'voice-input', label: '语音输入（按住说话）', defaultAccelerator: 'Alt+M' }
+  { action: 'voice-input', label: '语音输入（按住说话）', defaultAccelerator: 'AltRight' }
 ]
 
 /** 缺省快捷键（首次使用 / 恢复默认时） */
@@ -149,12 +150,13 @@ export function isShortcutRecording(): boolean {
 const STORAGE_KEY = 'fizz.agent.shortcuts'
 
 /**
- * 存储格式版本。升版只为一件事：把**旧默认值本身已经不可用**的那几条迁到新默认值。
+ * 存储格式版本。升版只为一件事：把**旧默认值本身已经不可用 / 不够好用**的那几条迁到新默认值。
  *
  * v2：`voice-input` 的旧默认 `Alt+V` 与桌面端标题栏「视图」菜单撞车（见
  * `AGENT_SHORTCUT_ACTIONS` 里那条的说明），改成 `Alt+M`。
+ * v3：`voice-input` 默认改成单个修饰键 `AltRight`（按住右 Alt 说话）。
  */
-const STORAGE_VERSION = 2
+const STORAGE_VERSION = 3
 
 interface ShortcutStorage {
   version: number
@@ -175,8 +177,13 @@ export function loadShortcuts(): AgentShortcutConfig[] {
     return DEFAULT_AGENT_SHORTCUTS.map((def) => {
       const found = parsed.find((s) => s?.action === def.action)
       let accelerator = typeof found?.accelerator === 'string' ? found.accelerator : def.accelerator
-      // v2：voice-input 旧默认 Alt+V 与桌面端「视图」菜单冲突，迁移到 Alt+M
-      if (def.action === 'voice-input' && accelerator === 'Alt+V' && storedVersion < STORAGE_VERSION) {
+      // v2 / v3：voice-input 的旧默认值（Alt+V 撞「视图」菜单、Alt+M 让位给右 Alt 单键）
+      // 在旧存储里跟着迁到新默认值；用户自己改过的组合原样保留
+      if (
+        def.action === 'voice-input' &&
+        storedVersion < STORAGE_VERSION &&
+        (accelerator === 'Alt+V' || accelerator === 'Alt+M')
+      ) {
         accelerator = def.accelerator
       }
       return { action: def.action, accelerator }
@@ -281,6 +288,24 @@ export function formatShortcutForPlatform(accelerator: string, platform: string)
         return isMac ? '⇧' : 'Shift'
       case 'Super':
         return isMac ? '⌃' : 'Win'
+      // 单个修饰键本身作为快捷键（如「按住右 Alt 说话」）：区分左右，避免和组合键里的
+      // `Alt` 修饰符混淆
+      case 'AltRight':
+        return isMac ? '右 ⌥' : 'Right Alt'
+      case 'AltLeft':
+        return isMac ? '左 ⌥' : 'Left Alt'
+      case 'ControlRight':
+        return isMac ? '右 ⌃' : 'Right Ctrl'
+      case 'ControlLeft':
+        return isMac ? '左 ⌃' : 'Left Ctrl'
+      case 'ShiftRight':
+        return isMac ? '右 ⇧' : 'Right Shift'
+      case 'ShiftLeft':
+        return isMac ? '左 ⇧' : 'Left Shift'
+      case 'MetaRight':
+        return isMac ? '右 ⌘' : 'Right Win'
+      case 'MetaLeft':
+        return isMac ? '左 ⌘' : 'Left Win'
       default:
         return p
     }
@@ -320,6 +345,33 @@ export interface KeyComboEvent {
   metaKey: boolean
   altKey: boolean
   shiftKey: boolean
+}
+
+/**
+ * 单个修饰键的物理键码 → accelerator 名。
+ *
+ * 修饰键单独按下时 `KeyboardEvent` 里同时带着 `altKey` / `ctrlKey`…，不能走「修饰键 + 主键」
+ * 那条拼接路径（没有主键，会返回 null），必须按 `code` 单独识别成单键快捷键。
+ */
+const SINGLE_MODIFIER_KEY_CODES: Record<string, string> = {
+  AltLeft: 'AltLeft',
+  AltRight: 'AltRight',
+  ControlLeft: 'ControlLeft',
+  ControlRight: 'ControlRight',
+  ShiftLeft: 'ShiftLeft',
+  ShiftRight: 'ShiftRight',
+  MetaLeft: 'MetaLeft',
+  MetaRight: 'MetaRight'
+}
+
+/** 归一化后的单修饰键名（`isUsableAccelerator` 用；与 `normalizeAccelerator` 的输出对齐） */
+const SINGLE_MODIFIER_KEYS = new Set(
+  Object.values(SINGLE_MODIFIER_KEY_CODES).map((name) => name.toUpperCase())
+)
+
+/** 这个物理键码是不是单个修饰键（左 / 右 Alt、Ctrl、Shift、Meta） */
+export function singleModifierKeyFromCode(code: string): string | null {
+  return SINGLE_MODIFIER_KEY_CODES[code] ?? null
 }
 
 /** 把 `KeyboardEvent.code` 转成 accelerator 里的键名（认不出返回 null） */
@@ -365,6 +417,9 @@ export function keyFromEventCode(code: string): string | null {
 
 /** 把一次按键事件转成 accelerator（跨平台用 CommandOrControl）；认不出返回 null */
 export function acceleratorFromEvent(e: KeyComboEvent): string | null {
+  // 单个修饰键（如右 Alt）优先按物理键码识别成单键快捷键
+  const single = singleModifierKeyFromCode(e.code)
+  if (single) return single
   const mods: string[] = []
   if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl')
   if (e.altKey) mods.push('Alt')
@@ -425,8 +480,10 @@ export function isUsableAccelerator(accelerator: string): boolean {
   if (!accelerator.trim()) return true
   const parts = normalizeAccelerator(accelerator).split('+')
   const key = parts[parts.length - 1] ?? ''
-  // 功能键可以不带修饰键（F5 之类）；其余必须带 Ctrl/Alt
+  // 功能键可以不带修饰键（F5 之类）
   if (/^F([0-9]{1,2})$/.test(key)) return true
+  // 单个修饰键（右 Alt / 左 Ctrl…）也可以：它不产生字符，绑在应用内不会吃掉输入
+  if (parts.length === 1 && SINGLE_MODIFIER_KEYS.has(key)) return true
   return parts.includes('mod') || parts.includes('alt')
 }
 

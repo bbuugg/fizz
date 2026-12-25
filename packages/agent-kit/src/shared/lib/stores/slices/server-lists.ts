@@ -359,7 +359,7 @@ export interface ServerListsSlice {
    * 与 `setSubagentModel` 同款：保存后整表刷新，所以下一次自动命名就用新值。
    */
   setConversationTitleModel: (
-    model: { configId: string; modelId: string } | null
+    model: ConversationTitleModelSetting | null
   ) => Promise<boolean>
   /**
    * 保存**某个**子智能体自己的模型（`null` = 回兜底模型）。
@@ -572,7 +572,8 @@ export interface ServerListsSlice {
     workspaceId: string,
     path: string,
     fileName: string,
-    isDir?: boolean
+    isDir?: boolean,
+    includeIgnored?: boolean
   ) => Promise<string | null>
   /** 删除工作区里的文件或目录（递归）；失败时 `error` 是服务端原话（面板直接 toast） */
   deleteWorkspaceFile: (workspaceId: string, path: string) => Promise<WorkspaceWriteResult>
@@ -1147,11 +1148,7 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         )
       ),
     setConversationTitleModel: (model) =>
-      withRefresh(() =>
-        requireApi().saveConversationTitleModel(
-          model ? { configId: model.configId, modelId: model.modelId } : null
-        )
-      ),
+      withRefresh(() => requireApi().saveConversationTitleModel(model)),
     setSubagentModelFor: (id, model) => {
       const next = { ...(get().subagentSettings?.models ?? {}) }
       // null = 回兜底：**删掉这个 key** 而不是写一对 null（服务端只认成对的非空字符串）
@@ -1514,11 +1511,11 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         return null
       }
     },
-    downloadWorkspaceFile: async (workspaceId, path, fileName, isDir) => {
+    downloadWorkspaceFile: async (workspaceId, path, fileName, isDir, includeIgnored) => {
       const api = get().getApi()
       if (!api || !workspaceId) return '未连接'
       try {
-        return await api.downloadWorkspaceFile(workspaceId, path, fileName, isDir)
+        return await api.downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored)
       } catch (err) {
         return errorMessage(err)
       }

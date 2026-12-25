@@ -52,6 +52,7 @@ export const PREF_KEYS = [
   'fizz.web.maxRetries',
   /** 一轮最多跑多少步（1..500） */
   'fizz.web.maxSteps',
+  'fizz.web.loopGuard',
   /** 同一批 tool-call 的并发上限（1..16） */
   'fizz.web.toolCallConcurrency',
   /** 上下文压缩阈值：窗口占用百分比（50..95，默认 80） */
@@ -117,20 +118,17 @@ export const PREF_KEYS = [
   'fizz.web.notifyError',
   /** 语音输入连续静音超时（**秒**，0 = 不自动停；合法区间 [0, 3600]） */
   'fizz.web.voiceSilenceTimeout',
-  /** 语音走哪条链路：`auto` / `local`（本机模型转写）/ `browser`（浏览器自带识别） */
-  'fizz.web.voiceBackend',
   /** 语音识别语言：`auto` 或 ISO 639-1 代码（`zh` / `en` …） */
   'fizz.web.voiceLanguage',
 
-  // ---- C：本机语音转写（服务端跑模型，所以这几个必须跟着服务端走） ----
-  /** 选中的模型 id（空串 = 还没选，服务端回落到第一个已安装 / 推荐项） */
-  'fizz.agent.speechModel',
-  /** 推理设备：`auto`（有加速后端就用）/ `cpu` */
-  'fizz.agent.speechAcceleration',
-  /** 模型空闲卸载：`min_5` / `min_15` / `hour` / `never` */
-  'fizz.agent.speechUnloadTimeout',
-  /** 静音过滤（'1' 开）：需要 Silero 模型，首次开启会自动下载 */
-  'fizz.agent.speechSilenceFilter'
+  // ---- C：语音服务（跟着服务端走：插件 provider 跑在服务端） ----
+  /** 当前用的识别服务：`auto` / `browser` / `plugin:<pluginId>:<id>` */
+  'fizz.agent.speechProvider',
+  /** 自动朗读 AI 新消息：'1' 开启 / '0' 关闭 */
+  'fizz.agent.ttsAutoPlay',
+  'fizz.agent.ttsProvider',
+  /** 自动朗读预取段数（0..5，0 = 不预取，默认 1；仅服务端插件合成预取） */
+  'fizz.agent.ttsPrefetchCount'
 ] as const
 
 export type PrefKey = (typeof PREF_KEYS)[number]
@@ -170,6 +168,10 @@ export const DEFAULT_LOGIN_RATE_MAX = 10
 export const MAX_LOGIN_RATE_MAX = 10000
 export const DEFAULT_LOGIN_RATE_WINDOW_SEC = 60
 export const MAX_LOGIN_RATE_WINDOW_SEC = 86400
+/** 自动朗读预取段数：默认提前 1 段，最多提前 5 段（避免并发请求打满厂商限流） */
+export const DEFAULT_TTS_PREFETCH_COUNT = 1
+export const MIN_TTS_PREFETCH_COUNT = 0
+export const MAX_TTS_PREFETCH_COUNT = 5
 /** 可被自定义镜像 tag 覆盖的运行环境 id（与 `CONTAINER_ENV_IMAGES` 一致） */
 export const CONTAINER_IMAGE_OVERRIDE_ENVS = ['node', 'php', 'golang', 'vite', 'nextjs'] as const
 export type ContainerImageOverrideEnv = (typeof CONTAINER_IMAGE_OVERRIDE_ENVS)[number]
@@ -200,7 +202,6 @@ import {
   MIN_MAX_STEPS,
   MIN_TOOL_CALL_CONCURRENCY
 } from './agent-api'
-import { SPEECH_UNLOAD_TIMEOUTS } from './speech'
 
 /** 归一化器：返回 `null` = 这个值不合法，**不要**用它覆盖已有配置 */
 type PrefCodec = (raw: unknown) => string | null
@@ -260,6 +261,27 @@ export function normalizeBookmarkUrl(value: string): string {
 }
 
 const bool = oneOf(['0', '1'])
+
+/** 同一份偏好提交两个阈值，避免跨端同步中途出现提醒晚于停止。 */
+export const MIN_LOOP_WARN = 2
+export const MAX_LOOP_STOP = 100
+export const DEFAULT_LOOP_GUARD = { enabled: true, warn: 5, stop: 8, cycles: true, text: true }
+export type LoopGuardSettings = typeof DEFAULT_LOOP_GUARD
+
+function loopGuardCodec(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const { enabled, warn, stop, cycles, text } = JSON.parse(raw)
+    if (![enabled, cycles, text].every(v => typeof v === 'boolean') ||
+        !Number.isInteger(warn) || !Number.isInteger(stop) || warn < MIN_LOOP_WARN || stop > MAX_LOOP_STOP || warn >= stop) return null
+    return JSON.stringify({ enabled, warn, stop, cycles, text })
+  } catch { return null }
+}
+
+export function readLoopGuard(raw: unknown): LoopGuardSettings {
+  const value = loopGuardCodec(raw)
+  return value ? JSON.parse(value) : { ...DEFAULT_LOOP_GUARD }
+}
 
 /** 浏览器收藏夹：JSON 字符串数组；去重、归一化并限制条数，含非法项整体判非法。 */
 const browserBookmarks: PrefCodec = (raw) => {
@@ -456,16 +478,32 @@ const speechLanguage: PrefCodec = (raw) => {
 }
 
 /**
- * 语音模型 id：`组织/文件名` 形状（`handy-computer/whisper-medium-gguf`）。
+ * 语音识别服务 id：`auto` / `none` / `browser` / `plugin:<pluginId>:<插件内 id>`。
  *
- * ⚠️ 它会参与**数据目录里的路径**（文件名由服务端目录表决定，但 id 也进日志 / 查询），
- * 所以只允许常见字符；空串 = 没选（服务端回落到推荐项）。
+ * 只放行这几种形状：值会进 WS `start` 帧与设置页回显，别让任意串流下去。
+ * `none` = 显式关闭语音输入（输入框不显示麦克风入口）。
  */
-const speechModelId: PrefCodec = (raw) => {
+const speechProvider: PrefCodec = (raw) => {
   if (typeof raw !== 'string') return null
   const value = raw.trim()
-  if (value === '') return ''
-  return /^[\w.-]{1,64}\/[\w.-]{1,120}$/.test(value) ? value : null
+  if (value === '' || value === 'auto') return 'auto'
+  if (value === 'none') return 'none'
+  if (value === 'browser') return 'browser'
+  return /^plugin:[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)
+    ? value
+    : null
+}
+
+/** 语音合成服务 id：`auto` / `none` / `browser` / `plugin:<pluginId>:<插件内 id>` */
+const ttsProvider: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  if (value === '' || value === 'auto') return 'auto'
+  if (value === 'none') return 'none'
+  if (value === 'browser') return 'browser'
+  return /^plugin:[A-Za-z0-9][A-Za-z0-9._-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)
+    ? value
+    : null
 }
 
 /**
@@ -487,6 +525,7 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   ),
   'fizz.web.maxRetries': intInRange(0, 1000),
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
+  'fizz.web.loopGuard': loopGuardCodec,
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
   'fizz.web.compactionThreshold': intInRange(MIN_COMPACTION_THRESHOLD, MAX_COMPACTION_THRESHOLD),
   'fizz.web.compactionTarget': intInRange(MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET),
@@ -528,14 +567,12 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.notifyWait': bool,
   'fizz.web.notifyError': bool,
   'fizz.web.voiceSilenceTimeout': intAtLeast(0, 3600),
-  // auto = 本机后端可用就用本机（桌面端浏览器识别不可用），否则回落浏览器
-  'fizz.web.voiceBackend': oneOf(['auto', 'local', 'browser']),
   'fizz.web.voiceLanguage': speechLanguage,
 
-  'fizz.agent.speechModel': speechModelId,
-  'fizz.agent.speechAcceleration': oneOf(['auto', 'cpu']),
-  'fizz.agent.speechUnloadTimeout': oneOf(SPEECH_UNLOAD_TIMEOUTS),
-  'fizz.agent.speechSilenceFilter': bool
+  'fizz.agent.speechProvider': speechProvider,
+  'fizz.agent.ttsAutoPlay': bool,
+  'fizz.agent.ttsProvider': ttsProvider,
+  'fizz.agent.ttsPrefetchCount': intInRange(MIN_TTS_PREFETCH_COUNT, MAX_TTS_PREFETCH_COUNT)
 }
 
 /**
@@ -549,6 +586,7 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.backgroundHardTimeout': String(DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN),
   'fizz.web.maxRetries': '2',
   'fizz.web.maxSteps': '80',
+  'fizz.web.loopGuard': JSON.stringify(DEFAULT_LOOP_GUARD),
   'fizz.web.toolCallConcurrency': '3',
   'fizz.web.compactionThreshold': String(DEFAULT_COMPACTION_THRESHOLD),
   'fizz.web.compactionTarget': String(DEFAULT_COMPACTION_TARGET),
@@ -591,14 +629,20 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.notifyWait': '1',
   'fizz.web.notifyError': '1',
   'fizz.web.voiceSilenceTimeout': '60',
-  'fizz.web.voiceBackend': 'auto',
   'fizz.web.voiceLanguage': 'auto',
 
-  'fizz.agent.speechModel': '',
-  'fizz.agent.speechAcceleration': 'auto',
-  'fizz.agent.speechUnloadTimeout': 'min_15',
-  // 静音过滤默认关：它要额外下一份 Silero 模型，不该在用户没同意时自己拉 1MB
-  'fizz.agent.speechSilenceFilter': '0'
+  // 自动：有已配置的服务端 provider 就用它，否则用浏览器识别
+  'fizz.agent.speechProvider': 'auto',
+  // 自动朗读默认关闭，避免升级后突然播放声音
+  'fizz.agent.ttsAutoPlay': '0',
+  // 自动：用第一个已配置的服务端语音合成 provider
+  'fizz.agent.ttsProvider': 'auto',
+  'fizz.agent.ttsPrefetchCount': String(DEFAULT_TTS_PREFETCH_COUNT)
+}
+
+/** 读自动朗读预取段数（缺失 / 脏值回落默认，越界夹紧） */
+export function ttsPrefetchCountFromPref(raw: unknown): number {
+  return Number(normalizePref('fizz.agent.ttsPrefetchCount', raw))
 }
 
 const PREF_KEY_SET: ReadonlySet<string> = new Set(PREF_KEYS)
