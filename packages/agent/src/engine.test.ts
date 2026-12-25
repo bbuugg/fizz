@@ -9,7 +9,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelMessage } from 'ai'
-import type { StepTiming } from '@fizz/plugin'
+import { currentPluginCallContext, subscribeTrace, withPluginCallContext, type StepTiming } from '@fizz/plugin'
+import type { AgentTraceEvent } from '@fizz/contracts'
 
 const { streamText } = vi.hoisted(() => ({ streamText: vi.fn() }))
 
@@ -38,6 +39,52 @@ describe('runEngine 交给 streamText 的参数', () => {
   beforeEach(() => {
     streamText.mockReset()
     streamText.mockReturnValue(fakeStream())
+  })
+
+  it('文本循环保留同一帧内的有效结论和已完成步骤的用量', async () => {
+    streamText.mockReturnValue({ fullStream: (async function* () {
+      yield { type: 'finish-step', usage: { inputTokens: 10, outputTokens: 5 } }
+      yield { type: 'finish-step', usage: { inputTokens: 20, outputTokens: 3 } }
+      yield { type: 'text-delta', text: '结论在第三行。' + '哈'.repeat(500) }
+    })() })
+    const engine = runEngine({ model: {} as never, system: '', messages: [], maxSteps: 5, tools: {} })
+    const text = []
+    for await (const event of engine.events) if (event.type === 'text-delta') text.push(event.delta)
+    expect(text.join('')).toMatch(/^结论在第三行。哈{0,32}$/)
+    expect(await engine.done).toMatchObject({ loopStop: { stopReason: 'text-loop' }, totalUsage: { totalTokens: 38 } })
+  })
+
+  // 防回归：诊断坐标要通过异步工具传播，并行同名工具按 toolCallId 而非名称关联。
+  it('追踪独立关联并行工具与模型步骤，不改变模型生成参数', async () => {
+    vi.useFakeTimers()
+    const events: AgentTraceEvent[] = []
+    const parents: string[] = []
+    const stop = subscribeTrace(batch => { events.push(...batch.events) })
+    streamText.mockImplementation(options => ({
+      fullStream: (async function* () {
+        await options.prepareStep({ messages: [], stepNumber: 0 })
+        yield { type: 'text-delta', text: 'hello' }
+        await Promise.all(['a', 'b'].map(toolCallId => options.tools.read.execute({}, { toolCallId })))
+        await options.onStepEnd({ usage: { inputTokens: 12, outputTokens: 3 }, finishReason: 'stop', response: { messages: [] } })
+        yield { type: 'finish', finishReason: 'stop' }
+      })()
+    }))
+    try {
+      await withPluginCallContext({ trace: { conversationId: 'c', requestId: 'r' } }, async () => {
+        const engine = runEngine({ model: {} as never, system: 'SYS', messages: [], maxSteps: 1,
+          tools: { read: { execute: async () => { parents.push(currentPluginCallContext()?.trace?.parentToolCallId ?? '') } } as never } })
+        for await (const _event of engine.events) { /* consume */ }
+        await engine.done
+      })
+      await vi.advanceTimersByTimeAsync(200)
+      expect(parents.sort()).toEqual(['a', 'b'])
+      const ends = events.filter(event => event.kind === 'tool-execute-end')
+      expect(ends.map(event => event.data.toolCallId).sort()).toEqual(['a', 'b'])
+      expect(ends.every(event => event.data.failed === false && typeof event.data.durationMs === 'number')).toBe(true)
+      expect(ends.every(event => event.parentToolCallId === undefined)).toBe(true)
+      expect(events.find(event => event.kind === 'step-end')?.data.usage).toEqual({ inputTokens: 12, outputTokens: 3 })
+      expect(events.filter(event => event.kind === 'step-first-output')).toHaveLength(1)
+    } finally { stop(); vi.useRealTimers() }
   })
 
   it('关掉 AI SDK 自己的重试，重试次数只由外层循环决定', async () => {

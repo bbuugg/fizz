@@ -1,0 +1,108 @@
+{
+  "id": "agent-trace",
+  "name": "上下文洞察",
+  "version": "2.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "process",
+  "eager": true,
+  "icon": "icon.svg",
+  "description": "聚合会话 Token 用量、缓存命中、耗时构成、活跃度、项目分布与模型计价估算；宿主只提供通用会话查询与只读追踪能力。",
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "main",
+        "title": "上下文洞察",
+        "order": 0
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "capture",
+      "title": "追踪明细采集",
+      "type": "select",
+      "default": "metrics",
+      "section": "追踪采集",
+      "description": "控制会话追踪明细的内容采集档位。面板上的 Token、会话与耗时统计来自消息用量与指标事件，不依赖记录对话正文。",
+      "options": [
+        {
+          "label": "仅指标（推荐）",
+          "value": "metrics"
+        },
+        {
+          "label": "脱敏输入输出",
+          "value": "redacted"
+        },
+        {
+          "label": "详细调试（内容上限更大）",
+          "value": "detailed"
+        }
+      ]
+    },
+    {
+      "id": "retentionDays",
+      "title": "追踪保留天数",
+      "type": "number",
+      "default": 7,
+      "min": 1,
+      "max": 90,
+      "integer": true,
+      "section": "追踪采集"
+    },
+    {
+      "id": "maxMiB",
+      "title": "追踪磁盘上限（MiB）",
+      "type": "number",
+      "default": 128,
+      "min": 8,
+      "max": 512,
+      "integer": true,
+      "section": "追踪采集"
+    },
+    {
+      "id": "currency",
+      "title": "费用货币符号",
+      "type": "string",
+      "default": "¥",
+      "section": "费用估算",
+      "placeholder": "¥",
+      "description": "预估费用展示用的货币符号（如 ¥、$、€），只做展示，不做汇率换算。"
+    },
+    {
+      "id": "priceRules",
+      "title": "模型单价映射（每百万 Token）",
+      "type": "keyvalue",
+      "default": {},
+      "section": "费用估算",
+      "placeholder": "模型 ID（如 deepseek-chat 或 gpt-*）",
+      "description": "键填模型 ID（支持末尾 * 通配，如 deepseek-*）；值填「输入单价,输出单价[,缓存单价]」，例如 2,8,0.5。只给配了单价的模型估算费用，未配置的模型显示 —。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Context insights",
+      "description": "Aggregates session token usage, cache hit rate, duration breakdown, activity, project distribution, and estimated model pricing from host session queries and read-only trace APIs.",
+      "surface.main.title": "Context insights",
+      "settings.capture.title": "Trace detail capture",
+      "settings.capture.section": "Trace capture",
+      "settings.capture.description": "Controls detail level for session trace capture. Token, session, and duration stats on the dashboard come from message usage and metrics, independent of recording message bodies.",
+      "settings.capture.options.metrics": "Metrics only (recommended)",
+      "settings.capture.options.redacted": "Redacted input / output",
+      "settings.capture.options.detailed": "Verbose debug (larger content limit)",
+      "settings.retentionDays.title": "Trace retention (days)",
+      "settings.retentionDays.section": "Trace capture",
+      "settings.maxMiB.title": "Trace disk limit (MiB)",
+      "settings.maxMiB.section": "Trace capture",
+      "settings.currency.title": "Cost currency symbol",
+      "settings.currency.section": "Cost estimation",
+      "settings.currency.description": "Currency symbol for estimated cost display (e.g. ¥, $, €); display only, no exchange-rate conversion.",
+      "settings.priceRules.title": "Model price map (per million tokens)",
+      "settings.priceRules.section": "Cost estimation",
+      "settings.priceRules.placeholder": "Model ID (e.g. deepseek-chat or gpt-*)",
+      "settings.priceRules.description": "Key is the model ID (trailing * wildcard allowed, e.g. deepseek-*); value is \"input price,output price[,cache price]\", e.g. 2,8,0.5. Only configured models get cost estimates; others show —."
+    }
+  }
+}

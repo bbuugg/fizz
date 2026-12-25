@@ -2,6 +2,14 @@
 import type { ModelMessage } from 'ai'
 
 export const STEP_CONTEXT_MARKER = '[System notice: step context]'
+export const LOOP_GUARD_MARKER = '[System notice: loop guard]'
+
+/** SDK 会把 prepareStep 返回的消息带到下一步。压缩、断点和插话处理之前先撤掉临时提醒。 */
+export function withoutLoopHint(messages: ModelMessage[]): ModelMessage[] {
+  const isHint = (message: ModelMessage) => message.role === 'user' &&
+    typeof message.content === 'string' && message.content.startsWith(LOOP_GUARD_MARKER)
+  return messages.some(isHint) ? messages.filter(message => !isHint(message)) : messages
+}
 
 export function applyStepContext(messages: ModelMessage[], text: string): ModelMessage[] {
   const isContext = (message: ModelMessage): boolean => {
