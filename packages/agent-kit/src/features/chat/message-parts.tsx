@@ -21,6 +21,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
+import { AutoReadAloud } from '@fizz/agent-kit/features/chat/AutoReadAloud'
+import { MessageReadAloudButton } from '@fizz/agent-kit/features/chat/MessageReadAloudButton'
 import { Sources } from './ProcessTrace'
 import { taskProgress, webSourcesOf } from '@fizz/agent-kit/shared/lib/process-adapters'
 import { PartView } from '@fizz/agent-kit/features/chat/PartView'
@@ -251,6 +253,14 @@ function MessagePartsInner({
   const display = useMemo(() => coalescePartFragments(message.parts), [message.parts])
   const parts = display.parts
   const textOutputAfter = useMemo(() => textOutputAfterByPart(parts), [parts])
+  const isTextSegmentComplete = (partIndex: number): boolean => {
+    if (turnDone) return true
+    for (let i = partIndex + 1; i < parts.length; i++) {
+      if (isBlankPart(parts[i])) continue
+      return parts[i]?.type !== 'text'
+    }
+    return false
+  }
   /**
    * 待审批的工具调用 id 集合：只有这些卡要换成「等待审批」。
    * 由 `pendingConfirms` 派生一次，别在每个 part 上线性查数组（一条消息几十个 part）。
@@ -294,10 +304,10 @@ function MessagePartsInner({
     const resumableTitle =
       resumable && part.type === 'tool-call' ? normalizeFollowup(part.input).title : ''
     return (
-      <PartView
+      <Fragment key={`${message.id}-${partIndex}`}>
+        <PartView
         onStopTool={onStopTool}
         onStopTurn={onStopTurn}
-        key={`${message.id}-${partIndex}`}
         part={part}
         findTextIndex={part.type === 'text' ? partIndex : undefined}
         quoteSelectable={message.role === 'assistant'}
@@ -326,7 +336,16 @@ function MessagePartsInner({
                 }
               : undefined
         }
-      />
+        />
+        {part.type === 'text' && part.text.trim() && (
+          <AutoReadAloud
+            text={part.text}
+            segmentKey={`${message.id}:${partIndex}`}
+            complete={isTextSegmentComplete(partIndex)}
+            streamingMessage={isStreamingLast}
+          />
+        )}
+      </Fragment>
     )
   }
 
@@ -581,6 +600,28 @@ function MessagePartsInner({
    * 位置在**最后**：这一轮常常连一句正文都没有（工具跑完就被停），提示必须紧跟着过程
    * 折叠条，否则用户看到的就是一片空白。`turnDone` 兜住「还在跑」的那一小段窗口。
    */
+  if (turnDone && (message.stopReason === 'tool-loop' || message.stopReason === 'text-loop')) {
+    const loop = message.loop
+    const reason = message.stopReason === 'text-loop'
+      ? tr('模型连续生成重复文本，已停止本轮。')
+      : loop && loop.tools.length > 1
+        ? tr('工具序列 {tools} 连续重复 {n} 轮且结果相同，已停止本轮。', { tools: loop.tools.join(' → '), n: loop.count })
+        : tr('工具 {tool} 连续调用 {n} 次，参数和结果相同，已停止本轮。', { tool: loop?.tools[0] ?? '', n: loop?.count ?? 0 })
+    const last = loop?.tools.length === 1
+      ? [...message.parts].reverse().find(part => part.type === 'tool-call' && part.toolName === loop.tools[0])
+      : undefined
+    const input = last?.type === 'tool-call' ? last.input : undefined
+    const command = input && typeof input === 'object' && 'command' in input ? input.command : undefined
+    nodes.push(
+      <div key={`${message.id}-loop`} role="status" className="mt-2 space-y-1 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
+        <p className="text-foreground">{reason}</p>
+        {loop?.tools.length === 1 && typeof command === 'string' && (
+          <code className="block break-all">{command.length > 240 ? `${command.slice(0, 240)}…` : command}</code>
+        )}
+        <p>{tr('发送新指示即可继续。可在「AI 通用 → 执行与工具」调整防循环设置。')}</p>
+      </div>
+    )
+  }
   if (turnDone && message.stopReason === 'max-steps') {
     nodes.push(
       <MaxStepsNotice
@@ -769,7 +810,7 @@ export function MessageActionRow({
   return (
     <div
       className={cn(
-        'flex items-center gap-0.5 rounded-md px-0.5 py-0.5 transition-opacity max-md:opacity-100',
+        'flex items-center gap-0.5 rounded-md px-0.5 py-0.5 transition-opacity max-md:opacity-100 focus-within:opacity-100 [&:has([data-reading=true])]:opacity-100',
         message.role === 'user' ? 'self-end' : 'self-start',
         showActions ? '' : 'opacity-0 md:group-hover:opacity-100'
       )}
@@ -791,6 +832,8 @@ export function MessageActionRow({
       >
         {copied ? <Check className="size-4 text-emerald-500" /> : <Copy className="size-4" />}
       </button>
+
+      {message.role === 'assistant' && <MessageReadAloudButton message={message} />}
 
       {/* 「返回到上一条用户消息」：读完一段长回答后回头看一眼问的是什么。
           只导航、不动历史；`ArrowUp` 表示往上滚，与右侧目录的跳转是同一件事的两个入口。 */}

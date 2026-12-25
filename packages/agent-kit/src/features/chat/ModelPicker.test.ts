@@ -1,4 +1,4 @@
-/** 防回归：宽屏内置选项放在模型列表底部，外部 Agent 使用右栏，窄屏保留分步选择。 */
+/** 防回归：宽屏内置选项放在底部，外部 Agent 使用右栏，窄屏保留分步选择。 */
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,17 @@ const viewport = vi.hoisted(() => ({ mobile: false }))
 vi.mock('@fizz/agent-kit/shared/hooks/useIsMobile', () => ({ useIsMobile: () => viewport.mobile }))
 vi.mock('@fizz/agent-kit/features/chat/composer', () => ({ CHAT_PILL: '' }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (key: string) => key }))
+const panelCapture = vi.hoisted(() => ({ lastProps: null as Record<string, unknown> | null }))
+vi.mock('@fizz/ui/picker-panel', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@fizz/ui/picker-panel')>()
+  return {
+    ...original,
+    PickerPanel: (props: Record<string, unknown> & { children?: ReactNode }) => {
+      panelCapture.lastProps = props
+      return createElement(original.PickerPanel, props, props.children)
+    }
+  }
+})
 // 在 Node 中直接渲染浮层内容，不挂载 Portal。
 vi.mock('@fizz/ui/popover', () => {
   const slot = ({ children }: { children: ReactNode }) => children
@@ -47,6 +58,27 @@ describe('会话选择器布局', () => {
       expect(html.match(/aria-pressed=/g)?.length).toBeLessThan(30)
       expect(html).not.toContain('Model 299')
     }
+  })
+
+  it('桌面宽屏打开时把当前模型作为 cmdk 初始高亮 key 传给 PickerPanel，而不是默认第一项（防滚动被拉回顶部）', () => {
+    const models = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    panelCapture.lastProps = null
+    render({
+      models: [{ id: 'cfg', name: 'Provider', models }] as ModelPickerProps['models'],
+      value: { backend: 'builtin', configId: 'cfg', modelId: 'm40' },
+    })
+    expect((panelCapture.lastProps as Record<string, unknown> | null)?.['commandDefaultValue']).toBe(
+      JSON.stringify(['builtin', 'cfg', 'm40'])
+    )
+  })
+
+  it('只有并排模式开启定位过渡，两级模式切换 Agent 不播放左上角滑动动画', () => {
+    panelCapture.lastProps = null
+    render({ desktopColumns: false, value: null })
+    expect(panelCapture.lastProps).toMatchObject({ animatePosition: false })
+    panelCapture.lastProps = null
+    render({ desktopColumns: true, value: builtin })
+    expect(panelCapture.lastProps).toMatchObject({ animatePosition: true })
   })
 
   it('桌面端依次呈现 Agent 栏、模型和内置选项，选项在键盘选择区外', () => {
@@ -105,5 +137,12 @@ describe('会话选择器布局', () => {
     expect(html).toContain('aria-label="收藏"')
     expect(html).toContain('aria-label="收藏模型「Provider · Built-in Model」"')
     expect(html).not.toContain('Agent A')
+  })
+
+  it('设置类入口可在一级列表提供「不启用」项', () => {
+    viewport.mobile = true
+    const html = render({ desktopColumns: false, value: null, onClear: () => undefined, clearLabel: '不启用' })
+    expect(html).toContain('不启用')
+    expect(html).toContain('内置 Agent')
   })
 })

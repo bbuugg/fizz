@@ -163,12 +163,12 @@ interface BranchEntry {
 }
 
 /** 分支列表只提供行数据，滚动窗口由 UI 虚拟列表统一管理。 */
-function BranchVirtualList({ entries }: { entries: BranchEntry[] }) {
+function BranchVirtualList({ entries, scrollToKey }: { entries: BranchEntry[]; scrollToKey?: string }) {
   return (
     <PickerList data-branch-scroll="">
       <VirtualPickerList items={entries} getItemKey={entry => entry.key}
         estimateSize={entry => entry.rem * 16} initialHeight={400} overscan={4}
-        scrollSelector="[data-branch-scroll]" renderItem={entry => entry.render()} />
+        scrollSelector="[data-branch-scroll]" scrollToKey={scrollToKey} renderItem={entry => entry.render()} />
     </PickerList>
   )
 }
@@ -684,6 +684,7 @@ export function BranchPicker({
           左侧图标 / 右侧删除与勾的位置也稳定，不会随分支名长短左右挪。
         */}
         <PickerPanel
+          commandDefaultValue={branch ? `local:${branch}` : undefined}
           side={side}
           align={align}
           sideOffset={6}
@@ -986,7 +987,7 @@ export function BranchPicker({
             /* 一颗 provider 管整张列表：提示只在名字真被截断时才挂（见 `BranchName`），
                `delayDuration` 给 400ms —— 鼠标扫过一行不该立刻冒气泡 */
             <TooltipProvider delayDuration={400}>
-              <BranchVirtualList entries={listEntries} />
+              <BranchVirtualList entries={listEntries} scrollToKey={branch ? `local:${branch}` : undefined} />
             </TooltipProvider>
           )}
         </PickerPanel>
