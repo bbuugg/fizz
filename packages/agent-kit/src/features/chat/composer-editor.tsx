@@ -27,8 +27,10 @@ import {
   type Editor,
   type NodeViewProps
 } from '@tiptap/react'
+import { Plugin, type EditorState } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
-import { FileText, Pencil, Quote, X } from 'lucide-react'
+import { BookOpen, FileText, Pencil, Quote, X } from 'lucide-react'
 import {
   createContext,
   useContext,
@@ -44,9 +46,12 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { mentionNameOf, mentionTokenAt } from '@fizz/agent-kit/shared/lib/file-mentions'
 import {
+  mentionChipOf,
   quoteBlockOf,
   type ComposerDoc,
-  type ComposerQuoteAttrs
+  type ComposerInlineChipNode,
+  type ComposerQuoteAttrs,
+  type InlineChipKind
 } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { snippetParagraphsOf, type EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import {
@@ -123,112 +128,37 @@ export function ComposerEditorProvider({
  * `cursor-pointer` **只在真的能点开文件时**加：没有打开通道（片段渲染 / 终端助手）
  * 时它只是一段文字，给个手型光标等于骗人。
  */
-function MentionView({ node }: NodeViewProps) {
+function MentionChipBody({ node, kind }: { node: NodeViewProps['node']; kind: 'skill' | 'file' | 'dir' }) {
   const t = useT()
   const onOpenMention = useContext(MentionOpenContext)
   const path = String(node.attrs.path ?? '')
-  const kind = node.attrs.kind === 'dir' ? 'dir' : 'file'
-  const name = mentionNameOf(path)
+  const name = kind === 'skill'
+    ? String(node.attrs.label || node.attrs.id || '')
+    : mentionNameOf(path)
   const openable = kind === 'file' && !!onOpenMention
   return (
-    <NodeViewWrapper
-      as="span"
-      className={
-        openable
-          ? 'inline cursor-pointer whitespace-normal break-all text-primary underline-offset-2 hover:underline'
-          : 'inline whitespace-normal break-all text-primary'
-      }
-      // 点一下打开文件；不 preventDefault 的话点下去光标会先落进节点旁边，看起来像「点错了」。
-      // 没有打开通道（片段渲染 / 终端助手）时就不拦，让光标能落在它旁边。
+    <span
+      className={openable
+        ? 'inline cursor-pointer whitespace-normal break-all text-primary underline-offset-2 hover:underline'
+        : 'inline whitespace-normal break-all text-primary'}
       onMouseDown={(event: ReactMouseEvent) => {
         if (!openable) return
         event.preventDefault()
         onOpenMention(path)
       }}
-      title={openable ? t('在文件面板中打开 {path}', { path }) : path}
+      title={openable ? t('在文件面板中打开 {path}', { path }) : (kind === 'skill' ? name : path)}
     >
       <span className="mr-0.5 inline-block align-[-0.125em]" aria-hidden="true">
-        <FileTypeIcon name={name} kind={kind} className="size-[1em]" />
+        {kind === 'skill'
+          ? <BookOpen className="size-[1em]" />
+          : <FileTypeIcon name={name} kind={kind} className="size-[1em]" />}
       </span>
-      {name}
-    </NodeViewWrapper>
+      {/* 与引用完全相同的文字边界：可读文本留在 sr-only，展示层不参与选区。 */}
+      <span className="sr-only">{name}</span>
+      <span aria-hidden="true" className="select-none">{name}</span>
+    </span>
   )
 }
-
-/** 点名节点定义（与 `ComposerMentionNode` 同形：只有一个 `path` 属性） */
-const MentionNode = Node.create({
-  name: 'mention',
-  group: 'inline',
-  inline: true,
-  atom: true,
-  /**
-   * ⚠️ **不能开 `selectable`**：开着的时候，光标停在点名旁边按方向键，浏览器把光标落进
-   * 这枚 `contenteditable=false` 的节点里，ProseMirror 就把它当成 `NodeSelection`。
-   * 那一下有两个后果（用户报过「@xxx 不显示了，往右又出来；往左再打字就永远没了」）：
-   * 1. 节点选中态的文字按 `::selection` 上色（`--primary-foreground`），而这块不可编辑
-   *    区域的选中底色并不会被画出来 —— 看起来就是整枚点名凭空消失；
-   * 2. 此时打字是「替换选中内容」，整枚节点连同文件路径一起被吃掉，回不来。
-   * 关掉之后方向键只是普通移动光标，文字插在它前后，节点原样保留。
-   */
-  selectable: false,
-  addAttributes() {
-    return {
-      path: { default: '' },
-      /**
-       * `file` / `dir`：决定图标（文件夹 vs 按类型）与「能不能点开」。
-       * 老草稿 / 老消息没有这个属性，按文件处理。
-       */
-      kind: { default: 'file' }
-    }
-  },
-  /**
-   * 光标紧贴点名时，退格 / Delete 一次删掉整枚节点。
-   *
-   * `selectable: false` 之后 ProseMirror 自带的 `selectNodeBackward` 兜底也不生效了
-   * （它要求节点可选），正文中间的 chip 就只剩「拖选一段再删」一条路 —— 这里补回来。
-   */
-  addKeyboardShortcuts() {
-    const removeAdjacent = (side: 'before' | 'after') => ({ editor }: { editor: Editor }) => {
-      const { selection } = editor.state
-      if (!selection.empty) return false
-      const { $from } = selection
-      const node = side === 'before' ? $from.nodeBefore : $from.nodeAfter
-      if (!node || node.type.name !== 'mention') return false
-      const from = side === 'before' ? $from.pos - node.nodeSize : $from.pos
-      editor.view.dispatch(editor.state.tr.delete(from, from + node.nodeSize))
-      return true
-    }
-    return { Backspace: removeAdjacent('before'), Delete: removeAdjacent('after') }
-  },
-  parseHTML() {
-    return [
-      {
-        tag: 'span[data-mention]',
-        getAttrs: (element) => {
-          const el = element as HTMLElement
-          return {
-            path: el.getAttribute('data-mention') ?? '',
-            kind: el.getAttribute('data-mention-kind') === 'dir' ? 'dir' : 'file'
-          }
-        }
-      }
-    ]
-  },
-  renderHTML({ HTMLAttributes }) {
-    return [
-      'span',
-      mergeAttributes({
-        'data-mention': HTMLAttributes.path,
-        'data-mention-kind': HTMLAttributes.kind,
-        class: 'text-primary'
-      }),
-      `@${mentionNameOf(String(HTMLAttributes.path ?? ''))}`
-    ]
-  },
-  addNodeView() {
-    return ReactNodeViewRenderer(MentionView)
-  }
-})
 
 /**
  * 引用：正文里一枚**行内** chip（不可编辑内容，原文 / 出处 / 批注都在 attrs 里）。
@@ -259,25 +189,25 @@ const MentionNode = Node.create({
  * 引用被删 / 被移动时批注不会孤零零留在原地。写进正文时它是链接地址里的 `c` 参数，
  * 消息里的 chip 与发给模型的文本都从那里取。
  */
-function QuoteView({ node, updateAttributes }: NodeViewProps) {
+function QuoteChipBody({ node, updateAttributes }: NodeViewProps) {
   const t = useT()
   const onOpenQuote = useContext(QuoteOpenContext)
-  const attrs = node.attrs as ComposerQuoteAttrs
+  const attrs = node.attrs as unknown as ComposerQuoteAttrs
   const [commentOpen, setCommentOpen] = useState(false)
   const [draft, setDraft] = useState('')
   /** 压平硬换行；软换行交给浏览器，完整原文仍保留在节点与弹层。 */
-  const text = attrs.text.replace(/\s+/g, ' ').trim()
+  const text = (attrs.text ?? '').replace(/\s+/g, ' ').trim()
   const comment = (attrs.comment ?? '').replace(/\s+/g, ' ').trim()
   const preview = useQuotePreview(comment || text || t('（空引用）'))
   const mark: QuoteMark | null = attrs.messageId
     ? {
         messageId: attrs.messageId,
-        text: attrs.text,
+        text: attrs.text ?? '',
         start: attrs.start ?? 0,
         end: attrs.end ?? 0,
-        prefix: attrs.prefix,
-        suffix: attrs.suffix,
-        source: attrs.source,
+        prefix: attrs.prefix ?? '',
+        suffix: attrs.suffix ?? '',
+        source: attrs.source ?? '',
         comment: attrs.comment ?? ''
       }
     : null
@@ -289,11 +219,7 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
   }
 
   return (
-    <NodeViewWrapper
-      as="span"
-      className="inline"
-      data-quote-chip=""
-    >
+    <>
       <span
         ref={preview.ref}
         role={canJump ? 'button' : undefined}
@@ -339,7 +265,7 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
             <Pencil className="size-3.5" />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" className="w-80 gap-2">
+        <PopoverContent side="top" align="start" animatePosition className="w-80 gap-2">
           <div className="max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {attrs.text}
           </div>
@@ -366,23 +292,106 @@ function QuoteView({ node, updateAttributes }: NodeViewProps) {
           </div>
         </PopoverContent>
       </Popover>
+    </>
+  )
+}
+
+function inlineChipKindOf(value: unknown): InlineChipKind {
+  return value === 'quote' || value === 'skill' || value === 'dir' ? value : 'file'
+}
+
+/**
+ * 统一行内 chip 视图：引用、技能、文件、目录共享同一个 `NodeViewWrapper`、
+ * `inline` 排版与选区边界；只有内部图标 / 文案 / 业务交互不同。
+ */
+function InlineChipView(props: NodeViewProps) {
+  const kind = inlineChipKindOf(props.node.attrs.kind)
+  return (
+    <NodeViewWrapper as="span" className="inline" data-inline-chip="" data-chip-kind={kind}>
+      {kind === 'quote'
+        ? <QuoteChipBody {...props} />
+        : <MentionChipBody node={props.node} kind={kind} />}
     </NodeViewWrapper>
   )
 }
 
-/** 引用节点定义（与 `ComposerQuoteNode` 同形：原文 / 出处 / 批注全在 attrs 里） */
-const QuoteNode = Node.create({
-  name: 'quote',
+/**
+ * Backspace 要删除的选区范围：四种 `inlineChip`（引用 / 技能 / 文件 / 目录）与键盘快捷键共用。
+ *
+ * - 光标紧贴 chip：删整枚 chip；
+ * - 光标紧跟 chip 自带的**唯一分隔空格**（且这是空格的第 1 个字符位置）：把「chip + 这个空格」
+ *   当作一个整体删掉。原因：只删空格会让光标直接贴在 `contenteditable="false"` 边界上，
+ *   Android Chrome 的输入法上下文（InputConnection）在那个位置会断掉并收起键盘；删 chip 本身
+ *   也不会经过这个中间态。若空格后面还有别的空格，删一个后光标仍在文本节点内，交原生处理。
+ */
+export function inlineChipBackspaceRange(
+  doc: EditorState['doc'],
+  selection: EditorState['selection']
+): { from: number; to: number } | null {
+  if (!selection.empty) return null
+  const { $from } = selection
+  const prev = $from.nodeBefore
+  if (prev?.type.name === 'inlineChip') {
+    return { from: $from.pos - prev.nodeSize, to: $from.pos }
+  }
+  // 注意在 1 字符文本末尾边界上 ProseMirror 的 `$from.textOffset` 是 0 而不是 1，
+  // 所以用「光标落在该文本节点第 1 个字符之后」来判，而不是直接比 textOffset。
+  const offsetInText = prev?.isText ? ($from.textOffset > 0 ? $from.textOffset : prev.nodeSize) : 0
+  if (prev?.isText && offsetInText === 1 && (prev.text?.[0] === ' ' || prev.text?.[0] === '\u00a0')) {
+    const chip = doc.resolve($from.pos - 1).nodeBefore
+    if (chip?.type.name === 'inlineChip') {
+      return { from: $from.pos - 1 - chip.nodeSize, to: $from.pos }
+    }
+  }
+  return null
+}
+
+/**
+ * 软键盘（尤其 Android）的 Backspace 常不走 `keydown` 快捷键，只发 `beforeinput`。
+ *
+ * 为什么必须在 `beforeinput` 里接管这段删除并返回 `true`：
+ * ProseMirror 自带 `handlers.beforeinput` 在 Android 上检测到「50ms 内 DOM 没变」时会执行
+ * `view.dom.blur(); view.focus()` 再模拟按键——这正是删 chip 时「键盘先收起再弹出」的来源。
+ * `runCustomHandler` 返回 true 会直接跳过那个内置兜底（定时器根本不会排上）：
+ * - 事件 `cancelable`：同步 `preventDefault()` 并派发唯一一次删除事务，不走原生 DOM 删除，
+ *   光标也不会落到不可编辑节点边界上；
+ * - 事件不可取消：不自行派事务（让浏览器原生删除一次），但仍返回 true 拦住 blur/focus 兜底。
+ *
+ * 普通文字、选区非空、其它 inputType 一律返回 false 交完整默认链路。
+ */
+export function handleInlineChipBackspace(view: EditorView, event: InputEvent): boolean {
+  if (event.inputType !== 'deleteContentBackward' || !view.editable) return false
+  const range = inlineChipBackspaceRange(view.state.doc, view.state.selection)
+  if (!range) return false
+  if (event.cancelable) {
+    event.preventDefault()
+    view.dispatch(view.state.tr.delete(range.from, range.to).scrollIntoView())
+  }
+  return true
+}
+
+/**
+ * 引用与点名共用的唯一行内 atom 节点（以原先正常工作的引用节点为基准）。
+ *
+ * - `atom: true` + `selectable: false`：光标进不去、方向键一次跨过、不会被「替换选中内容」吃掉；
+ * - Backspace 的键盘快捷键与软键盘 `beforeinput` 共用 `inlineChipBackspaceRange` 一套范围计算，
+ *   对四种 `inlineChip` 一视同仁（不是给 `@` 单独打的补丁）；
+ * - 正文协议（`[name](./path)` / `fizz-quote` 链接）与历史草稿由 `composer-doc.ts` 原样保证，
+ *   这里额外保留 `data-mention` / `data-quote-chip` 的 HTML 解析兼容旧剪贴板片段。
+ */
+const InlineChipNode = Node.create({
+  name: 'inlineChip',
   group: 'inline',
   inline: true,
   atom: true,
-  /**
-   * ⚠️ 与点名节点同一条：开 `selectable` 会让光标落进这个不可编辑的节点里，
-   * 打字时整枚引用被「替换选中内容」吃掉。
-   */
   selectable: false,
+  draggable: false,
   addAttributes() {
     return {
+      kind: { default: 'file' },
+      path: { default: '' },
+      id: { default: '' },
+      label: { default: '' },
       text: { default: '' },
       messageId: { default: null },
       start: { default: null },
@@ -393,38 +402,91 @@ const QuoteNode = Node.create({
       comment: { default: '' }
     }
   },
-  /**
-   * 紧贴引用时退格 / Delete 一次删掉整枚。
-   *
-   * 引用是 atom、没有可选中的「内容」，`selectNodeBackward` 那套帮不上忙；
-   * 不补这条的话删一条引用只能拖选。
-   */
+  addProseMirrorPlugins() {
+    return [new Plugin({ props: { handleDOMEvents: { beforeinput: handleInlineChipBackspace } } })]
+  },
   addKeyboardShortcuts() {
-    const removeAdjacent = (side: 'before' | 'after') => ({ editor }: { editor: Editor }) => {
-      const { selection } = editor.state
-      if (!selection.empty) return false
-      const { $from } = selection
-      const node = side === 'before' ? $from.nodeBefore : $from.nodeAfter
-      if (!node || node.type.name !== 'quote') return false
-      const from = side === 'before' ? $from.pos - node.nodeSize : $from.pos
-      editor.view.dispatch(editor.state.tr.delete(from, from + node.nodeSize))
-      return true
+    return {
+      Backspace: ({ editor }: { editor: Editor }) => {
+        const range = inlineChipBackspaceRange(editor.state.doc, editor.state.selection)
+        if (!range) return false
+        editor.view.dispatch(editor.state.tr.delete(range.from, range.to).scrollIntoView())
+        return true
+      },
+      Delete: ({ editor }: { editor: Editor }) => {
+        const { selection } = editor.state
+        if (!selection.empty) return false
+        const node = selection.$from.nodeAfter
+        if (!node || node.type.name !== 'inlineChip') return false
+        editor.view.dispatch(editor.state.tr.delete(selection.from, selection.from + node.nodeSize))
+        return true
+      }
     }
-    return { Backspace: removeAdjacent('before'), Delete: removeAdjacent('after') }
   },
   parseHTML() {
-    return [{ tag: 'span[data-quote-chip]' }]
+    return [
+      {
+        tag: 'span[data-inline-chip]',
+        getAttrs: (element) => {
+          const el = element as HTMLElement
+          const kind = inlineChipKindOf(el.getAttribute('data-chip-kind'))
+          if (kind === 'quote') return { kind, text: el.textContent ?? '' }
+          return {
+            kind,
+            path: el.getAttribute('data-mention') ?? '',
+            id: el.getAttribute('data-mention-id') ?? '',
+            label: el.getAttribute('data-mention-label') ?? ''
+          }
+        }
+      },
+      {
+        tag: 'span[data-mention]',
+        getAttrs: (element) => {
+          const el = element as HTMLElement
+          return {
+            kind: inlineChipKindOf(el.getAttribute('data-mention-kind')),
+            path: el.getAttribute('data-mention') ?? '',
+            id: el.getAttribute('data-mention-id') ?? '',
+            label: el.getAttribute('data-mention-label') ?? ''
+          }
+        }
+      },
+      {
+        tag: 'span[data-quote-chip]',
+        getAttrs: (element) => ({ kind: 'quote', text: (element as HTMLElement).textContent ?? '' })
+      }
+    ]
   },
   renderHTML({ HTMLAttributes }) {
     // 只用于复制 / 调试：正文形态由 `composer-doc.ts` 负责，不走 DOM 序列化
+    const kind = inlineChipKindOf(HTMLAttributes.kind)
+    if (kind === 'quote') {
+      return [
+        'span',
+        mergeAttributes({ 'data-inline-chip': '', 'data-chip-kind': 'quote', class: 'text-primary' }),
+        String(HTMLAttributes.text ?? '')
+      ]
+    }
+    const label = kind === 'skill'
+      ? String(HTMLAttributes.label || HTMLAttributes.id || '')
+      : mentionNameOf(String(HTMLAttributes.path ?? ''))
     return [
       'span',
-      mergeAttributes({ class: 'text-primary' }),
-      String(HTMLAttributes.text ?? '')
+      mergeAttributes({
+        'data-inline-chip': '',
+        'data-chip-kind': kind,
+        'data-mention': HTMLAttributes.path,
+        'data-mention-kind': kind,
+        ...(kind === 'skill'
+          ? { 'data-mention-id': HTMLAttributes.id, 'data-mention-label': HTMLAttributes.label }
+          : {}),
+        class: 'text-primary'
+      }),
+      `@${label}`
     ]
   },
   addNodeView() {
-    return ReactNodeViewRenderer(QuoteView)
+    return ReactNodeViewRenderer(InlineChipView)
   }
 })
 
@@ -601,7 +663,7 @@ const PasteBlockNode = Node.create({
 })
 
 /**
- * 输入框的扩展集：**只有**段落 / 文字 / 撤销重做，加上我们自己那三种节点。
+ * 输入框的扩展集：**只有**段落 / 文字 / 撤销重做，加上统一行内 chip 与粘贴块两种自定义节点。
  *
  * `trailingNode` **要开着**（StarterKit 默认就是开）：文档末尾是粘贴块时，它会自动补一个
  * 空段落 —— 块级 atom 后面本来没有可落光标的位置，不补的话贴完卡片就没处写提示词。
@@ -631,8 +693,7 @@ export const COMPOSER_EXTENSIONS = [
     strike: false,
     underline: false
   }),
-  MentionNode,
-  QuoteNode,
+  InlineChipNode,
   PasteBlockNode
 ]
 
@@ -685,28 +746,52 @@ export function mentionRangeAtCaret(editor: Editor): { query: string; from: numb
   }
 }
 
-/** 选中文件 / 文件夹：把正在敲的 `@词` 换成点名节点（末尾补一个空格，方便接着写） */
-export function insertMentionNode(
+export interface MentionNodeAttrs {
+  path?: string
+  kind?: 'file' | 'dir' | 'skill'
+  id?: string
+  label?: string
+}
+
+/**
+ * 统一的行内 chip 插入：节点 + 一个分隔空格，光标落在空格之后（由 `insertContentAt` 的
+ * `updateSelection` 落到插入片段末尾）。引用、`@` 搜索点名、文件面板点名全部走这一条事务链。
+ *
+ * @param range 仅 `@` 搜索需要：替换正在输入的 `@关键词`。外部插入（引用 / 文件面板）
+ * 不传 range：聚焦时插在当前光标后不覆盖选中文本，未聚焦时落到文档末尾。
+ */
+export function insertInlineChip(
   editor: Editor,
-  range: { from: number; to: number },
-  path: string,
-  kind: 'file' | 'dir' = 'file'
+  chip: ComposerInlineChipNode,
+  range?: { from: number; to: number }
 ): void {
+  if (!editor.isEditable) return
+  const at = range ?? (editor.isFocused
+    ? { from: editor.state.selection.to, to: editor.state.selection.to }
+    : (() => {
+        const end = Math.max(1, editor.state.doc.content.size - 1)
+        return { from: end, to: end }
+      })())
   editor
     .chain()
     .focus()
-    .insertContentAt({ from: range.from, to: range.to }, [
-      { type: 'mention', attrs: { path, kind } },
-      { type: 'text', text: ' ' }
-    ])
+    .insertContentAt(at, [chip, { type: 'text', text: ' ' }])
     .run()
+}
+
+/** 选中的点名：把正在敲的 `@词` 换成统一 chip 节点（与引用同一插入链路） */
+export function insertMentionNode(
+  editor: Editor,
+  range: { from: number; to: number },
+  attrs: MentionNodeAttrs
+): void {
+  insertInlineChip(editor, mentionChipOf(attrs), range)
 }
 
 /** 外部文件面板的点名不消费 `@搜索词`，也不覆盖输入框里尚被选中的文字。 */
 export function insertFileMention(editor: Editor, path: string, kind: 'file' | 'dir' = 'file'): void {
-  if (!editor.isEditable || !path) return
-  const at = editor.state.selection.to
-  insertMentionNode(editor, { from: at, to: at }, path, kind)
+  if (!path) return
+  insertInlineChip(editor, mentionChipOf({ path, kind }))
 }
 
 /**
@@ -799,22 +884,10 @@ export function insertPlainTextAt(editor: Editor, text: string): void {
  * 划选引用：把一段原文（带出处就带上）作为引用插到光标处。
  *
  * 插入的是「引用 + 一个空格」：引用是行内的，光标停在它后面，用户接着写的就是针对这段
- * 引用的提问（批注走 chip 上那颗铅笔，见 `QuoteView` 的注释）。
+ * 引用的提问（批注走 chip 上那颗铅笔，见 `QuoteChipBody`）。
  */
 export function insertQuoteBlock(editor: Editor, quote: QuoteDraft): void {
-  // 没聚焦过（例如直接在消息列表里点「引用」）时，选区还停在文档开头 —— 那段引用应该
-  // 落到正文末尾（用户接下来写的就是针对它的提问），不是插到最前面。
-  const at = editor.isFocused
-    ? { from: editor.state.selection.from, to: editor.state.selection.to }
-    : (() => {
-        const end = Math.max(1, editor.state.doc.content.size - 1)
-        return { from: end, to: end }
-      })()
-  editor
-    .chain()
-    .focus()
-    .insertContentAt(at, [quoteBlockOf(quote.text, quote.mark), { type: 'text', text: ' ' }])
-    .run()
+  insertInlineChip(editor, quoteBlockOf(quote.text, quote.mark))
 }
 
 /** 文档 → 我们自己的 doc 形状（`getJSON()` 的返回足够，只是类型窄一点） */

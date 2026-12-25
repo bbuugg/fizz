@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  mentionChipOf,
   mentionLinkOf,
   mentionPathOfLink,
   parseComposerDoc,
@@ -31,7 +32,7 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
     const text = `${open}\n> A\n> B\n[a.ts](./a.ts)\n${inner}\n${close}\n[b.ts](./b.ts)`
     const doc = parseComposerDoc(text)
     expect(serializeComposerDoc(doc)).toBe(text)
-    expect(doc.content.at(-1)?.content?.[0]?.type).toBe('mention')
+    expect(doc.content.at(-1)?.content?.[0]?.type).toBe('inlineChip')
     expect(doc.content.slice(0, -1).flatMap((block) => block.content ?? []).every((node) => node.type === 'text')).toBe(true)
   })
 
@@ -76,13 +77,13 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
     expect(parseComposerDoc('')).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] })
   })
 
-  it('选过的点名是 mention 节点，手打的 @路径 只是文字', () => {
+  it('选过的点名是 inlineChip 节点，手打的 @路径 只是文字', () => {
     const doc = parseComposerDoc('看 [Tag.php](./src/api/Tag.php)')
     expect(doc.content[0]).toEqual({
       type: 'paragraph',
       content: [
         { type: 'text', text: '看 ' },
-        { type: 'mention', attrs: { path: 'src/api/Tag.php' } }
+        { type: 'inlineChip', attrs: { kind: 'file', path: 'src/api/Tag.php' } }
       ]
     })
     const legacy = parseComposerDoc('看 @src/api/Tag.php')
@@ -98,11 +99,40 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
       type: 'paragraph',
       content: [
         { type: 'text', text: '看 ' },
-        { type: 'mention', attrs: { path: 'src', kind: 'dir' } },
+        { type: 'inlineChip', attrs: { kind: 'dir', path: 'src' } },
         { type: 'text', text: ' 和 ' },
-        { type: 'mention', attrs: { path: 'src/a.ts' } }
+        { type: 'inlineChip', attrs: { kind: 'file', path: 'src/a.ts' } }
       ]
     })
+  })
+
+  it('历史 JSON 里的旧 mention / quote 节点仍能序列化成相同正文链接', () => {
+    const unified = serializeComposerDoc({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          mentionChipOf({ path: 'src/a.ts', kind: 'file' }),
+          mentionChipOf({ kind: 'dir', path: 'src' }),
+          mentionChipOf({ kind: 'skill', id: 'review', label: 'review' }),
+          quoteBlockOf('原文', null)
+        ]
+      }]
+    })
+    const legacy = serializeComposerDoc({
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { path: 'src/a.ts' } },
+          { type: 'mention', attrs: { kind: 'dir', path: 'src' } },
+          { type: 'mention', attrs: { kind: 'skill', id: 'review', label: 'review' } },
+          { type: 'quote', attrs: { text: '原文', messageId: null, start: null, end: null, prefix: '', suffix: '', source: '', comment: '' } }
+        ]
+      }]
+    })
+    expect(unified).toBe(legacy)
+    expect(roundTrip(legacy)).toBe(legacy)
   })
 })
 

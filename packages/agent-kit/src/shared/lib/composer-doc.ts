@@ -49,43 +49,73 @@ export interface ComposerTextNode {
   text: string
 }
 
-/** 行内点名（atom）：显示成图标 + 文件名（目录用文件夹图标） */
+/** 行内 chip 的业务种类：引用、技能、文件、目录共用同一个编辑器节点与插入链路 */
+export type InlineChipKind = 'quote' | 'skill' | 'file' | 'dir'
+
+/** 旧版点名节点 JSON：只作为 `serializeComposerDoc` 的兼容输入保留，不再由编辑器生成 */
 export interface ComposerMentionNode {
   type: 'mention'
   attrs: {
-    path: string
-    /** 目录才带；缺省 = 文件（兼容老草稿 / 老消息） */
-    kind?: 'file' | 'dir'
+    path?: string
+    kind?: 'file' | 'dir' | 'skill'
+    id?: string
+    label?: string
   }
 }
 
-/**
- * 行内引用（atom）：原文 + 出处 + 批注全在 attrs 里。
- *
- * 行内是**必须的**：引用要能像普通文字一样排在句子里（一行可以有多个、前后继续写字），
- * 块级引用做不到。原文因此只能跟着节点走，序列化成一枚链接的 label
- * （协议见 `@fizz/contracts/quote-pointer`）。
- */
+export type MentionRefKind = 'file' | 'dir' | 'skill'
+
+/** 点名链接解析结果：文件/目录 id 是相对路径，技能 id 是技能名 */
+export interface MentionRef {
+  kind: MentionRefKind
+  id: string
+  label: string
+}
+
+/** 旧版引用节点 JSON：只作为 `serializeComposerDoc` 的兼容输入保留 */
 export interface ComposerQuoteNode {
   type: 'quote'
   attrs: {
-    /** 引用原文（多行用 `\n`；写进正文时压成一行） */
     text: string
-    /** 来源消息；空 = 没有可跳转的出处 */
     messageId: string | null
     start: number | null
     end: number | null
     prefix: string
     suffix: string
-    /** 纯显示用的来源标签（划选位置所在工具卡的文件名等），不参与定位 */
     source: string
-    /** 用户对这段引用的批注（chip 与消息卡片优先显示它） */
     comment: string
   }
 }
 
+/**
+ * 统一的行内 chip（atom）：引用 / 技能 / 文件 / 目录在 Tiptap 里都是 `inlineChip`。
+ *
+ * 只有 `kind` 是必填的区分字段；其余属性按 kind 使用（引用用 `text` / `messageId` 等，
+ * 文件与目录用 `path`，技能用 `id` / `label`）。正文文本协议不变，见 `inlineText`。
+ */
+export interface ComposerInlineChipAttrs {
+  kind: InlineChipKind
+  path?: string
+  id?: string
+  label?: string
+  text?: string
+  messageId?: string | null
+  start?: number | null
+  end?: number | null
+  prefix?: string
+  suffix?: string
+  source?: string
+  comment?: string
+}
+
+export interface ComposerInlineChipNode {
+  type: 'inlineChip'
+  attrs: ComposerInlineChipAttrs
+}
+
 export type ComposerInlineNode =
   | ComposerTextNode
+  | ComposerInlineChipNode
   | ComposerMentionNode
   | ComposerQuoteNode
   | ComposerPasteNode
@@ -188,6 +218,16 @@ export function mentionLinkOf(path: string, kind: 'file' | 'dir' = 'file'): stri
   return `[${escapeLabel(mentionNameOf(clean))}](${/[\s()<>]/.test(url) ? `<${url}>` : url})`
 }
 
+/** 类型化点名的链接前缀（放在 ./ 之后，过得了 Streamdown 的 rehype-harden） */
+const MENTION_REF_PREFIX = '@fizz-mention/'
+
+/** 任意类型点名的正文链接形态；文件/目录沿用旧的 `[name](./path)` 协议 */
+export function mentionRefLinkOf(ref: MentionRef): string {
+  if (ref.kind !== 'skill') return mentionLinkOf(ref.id, ref.kind)
+  const url = `./${MENTION_REF_PREFIX}skill/${encodeURIComponent(ref.id)}`
+  return `[${escapeLabel(ref.label)}](${/[\s()<>]/.test(url) ? `<${url}>` : url})`
+}
+
 /** 链接里的尾斜杠就是「目录」记号；其余情况一律当文件 */
 function mentionNodeOfLink(
   label: string,
@@ -207,7 +247,28 @@ function mentionNodeOfLink(
   const kind: 'file' | 'dir' = /\/$/.test(decoded) ? 'dir' : 'file'
   const path = normalizePath(decoded)
   if (!path) return null
+  // 类型化点名（技能等）有自己的协议，不能被文件点名当成工作区路径吃掉
+  if (path.startsWith(MENTION_REF_PREFIX)) return null
   return mentionNameOf(path) === unescapeLabel(label) ? { path, kind } : null
+}
+
+/** 任意类型点名链接 → 引用；不是点名链接返回 null（兼容旧的文件/目录链接） */
+export function mentionRefOfLink(label: string, url: string): MentionRef | null {
+  const file = mentionNodeOfLink(label, url)
+  if (file) return { kind: file.kind, id: file.path, label: unescapeLabel(label) }
+  const raw = url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url
+  if (!raw || raw.startsWith('..') || (!raw.startsWith('./') && !raw.startsWith('/'))) return null
+  const path = raw.replace(/^\.\//, '').replace(/^\//, '')
+  const match = /^@fizz-mention\/skill\/(.+)$/.exec(path)
+  if (!match) return null
+  let id: string
+  try {
+    id = decodeURIComponent(match[1] ?? '')
+  } catch {
+    return null
+  }
+  if (!id || unescapeLabel(label) !== id) return null
+  return { kind: 'skill', id, label: id }
 }
 
 /**
@@ -233,32 +294,24 @@ function parseInline(line: string): ComposerInlineNode[] {
     const href = match[2] ?? ''
     // 引用与点名都是我们自己写出去的链接形态，先认引用（它的 label 是任意原文）
     const quote = quoteMarkOfLink(label, href)
-    const mention = quote ? null : mentionNodeOfLink(label, href)
+    const mention = quote ? null : mentionRefOfLink(label, href)
     if (!quote && !mention) continue
     if (start > cursor) nodes.push({ type: 'text', text: line.slice(cursor, start) })
-    nodes.push(
-      quote
-        ? {
-            type: 'quote',
-            attrs: {
-              text: quote.text,
-              messageId: quote.messageId || null,
-              // 没有出处时 s / e 只是写出去的占位（0），读回来还原成 null，
-              // 这样「没出处」与「从第 0 个字符开始」在 doc 里是两个明确的状态
-              start: quote.messageId ? quote.start : null,
-              end: quote.messageId ? quote.end : null,
-              prefix: quote.prefix,
-              suffix: quote.suffix,
-              source: quote.source,
-              comment: quote.comment
-            }
-          }
-        : {
-            type: 'mention',
-            // 文件不带 kind：绝大多数点名都是文件，老草稿也长这样
-            attrs: mention!.kind === 'dir' ? { path: mention!.path, kind: 'dir' } : { path: mention!.path }
-          }
-    )
+    // 没有出处时 s / e 只是写出去的占位（0），读回来还原成 null，
+    // 这样「没出处」与「从第 0 个字符开始」在 doc 里是两个明确的状态
+    nodes.push(quote
+      ? quoteBlockOf(quote.text, {
+          messageId: quote.messageId || null,
+          start: quote.messageId ? quote.start : null,
+          end: quote.messageId ? quote.end : null,
+          prefix: quote.prefix,
+          suffix: quote.suffix,
+          source: quote.source,
+          comment: quote.comment
+        })
+      : mentionChipOf(mention!.kind === 'skill'
+          ? { kind: 'skill', id: mention!.id, label: mention!.label }
+          : { kind: mention!.kind, path: mention!.id }))
     cursor = start + match[0].length
   }
   if (cursor < line.length) nodes.push({ type: 'text', text: line.slice(cursor) })
@@ -316,19 +369,42 @@ export function parseComposerDoc(text: string): ComposerDoc {
   return { type: 'doc', content: blocks }
 }
 
+/** 一枚点名 / 引用 chip 写成正文链接 */
+function mentionChipLinkOf(attrs: Omit<ComposerInlineChipAttrs, 'kind'> & { kind?: InlineChipKind }): string {
+  if (attrs.kind === 'skill') {
+    const id = attrs.id ?? ''
+    return mentionRefLinkOf({ kind: 'skill', id, label: attrs.label ?? id })
+  }
+  return mentionLinkOf(attrs.path ?? '', attrs.kind === 'dir' ? 'dir' : 'file')
+}
+
+function quoteChipLinkOf(attrs: Omit<ComposerInlineChipAttrs, 'kind'>): string {
+  return quoteLinkOf({
+    text: attrs.text ?? '',
+    messageId: attrs.messageId ?? '',
+    start: attrs.start ?? 0,
+    end: attrs.end ?? 0,
+    prefix: attrs.prefix ?? '',
+    suffix: attrs.suffix ?? '',
+    source: attrs.source ?? '',
+    comment: attrs.comment ?? ''
+  })
+}
+
 /** 段落里的一行 → 文本（点名 / 引用写成链接，其余原样；粘贴块不会走到这里，见 `blockText`） */
 function inlineText(node: ComposerParagraphNode): string {
   return (node.content ?? [])
     .map((inline) => {
       if (inline.type === 'text') return inline.text
-      if (inline.type === 'mention') return mentionLinkOf(inline.attrs.path, inline.attrs.kind)
       if (inline.type === 'paste') return '' // 粘贴块由 `blockText` 拆成独立围栏，不进这一行
-      return quoteLinkOf({
-        ...inline.attrs,
-        messageId: inline.attrs.messageId ?? '',
-        start: inline.attrs.start ?? 0,
-        end: inline.attrs.end ?? 0
-      })
+      // 兼容外部传进来的旧版 JSON 节点（编辑器内部已统一成 inlineChip）
+      if (inline.type === 'mention') {
+        return mentionChipLinkOf({ ...inline.attrs, kind: inline.attrs.kind ?? 'file' })
+      }
+      if (inline.type === 'quote') return quoteChipLinkOf(inline.attrs)
+      return inline.attrs.kind === 'quote'
+        ? quoteChipLinkOf(inline.attrs)
+        : mentionChipLinkOf(inline.attrs)
     })
     .join('')
 }
@@ -370,22 +446,47 @@ export function serializeComposerDoc(doc: ComposerDoc): string {
   return blocks.map(blockText).join('\n')
 }
 
-/** 划选的一段原文 → 引用节点（带出处时能跳回源消息并高亮） */
-export function quoteBlockOf(text: string, mark: Omit<QuoteMark, 'text'> | null = null): ComposerQuoteNode {
+/** 引用 chip 的出处输入：允许无出处时把 messageId / 起止下标写成 null（与内部存储一致） */
+type QuoteChipMarkInput = Omit<QuoteMark, 'text' | 'messageId' | 'start' | 'end'> & {
+  messageId?: string | null
+  start?: number | null
+  end?: number | null
+}
+
+/** 划选的一段原文 → 统一引用 chip（带出处时能跳回源消息并高亮） */
+export function quoteBlockOf(text: string, mark: QuoteChipMarkInput | null = null): ComposerInlineChipNode {
   return {
-    type: 'quote',
+    type: 'inlineChip',
     attrs: mark
       ? {
+          kind: 'quote',
           text,
-          messageId: mark.messageId,
-          start: mark.start,
-          end: mark.end,
+          messageId: mark.messageId ?? null,
+          start: mark.start ?? null,
+          end: mark.end ?? null,
           prefix: mark.prefix,
           suffix: mark.suffix,
           source: mark.source,
           comment: mark.comment
         }
-      : { ...EMPTY_QUOTE_ATTRS, text }
+      : { ...EMPTY_QUOTE_ATTRS, kind: 'quote', text }
+  }
+}
+
+/** 文件 / 目录 / 技能点名 → 统一 chip 节点（与引用共用 `inlineChip` 类型） */
+export function mentionChipOf(input: {
+  path?: string
+  kind?: 'file' | 'dir' | 'skill'
+  id?: string
+  label?: string
+}): ComposerInlineChipNode {
+  if (input.kind === 'skill') {
+    const id = input.id ?? ''
+    return { type: 'inlineChip', attrs: { kind: 'skill', id, label: input.label ?? id } }
+  }
+  return {
+    type: 'inlineChip',
+    attrs: { kind: input.kind === 'dir' ? 'dir' : 'file', path: input.path ?? '' }
   }
 }
 
@@ -413,8 +514,8 @@ export function plainTextOfComposer(text: string): string {
 function plainTextOutsidePaste(text: string): string {
   if (!text) return ''
   return text.replace(LINK_RUN, (whole: string, label: string, url: string) => {
-    const path = mentionPathOfLink(label, url)
-    if (path) return `@${path}`
+    const mention = mentionRefOfLink(label, url)
+    if (mention) return `@${mention.kind === 'skill' ? mention.label : mention.id}`
     const quote = quoteMarkOfLink(label, url)
     return quote ? `> ${quote.text.replace(/\s+/g, ' ').trim()}` : whole
   })

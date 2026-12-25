@@ -16,7 +16,7 @@
  * `path` / `source` 原样传成同名 props。子节点保留可读的点名文本，所以选中复制拿到的
  * 仍是 `@相对路径`，不因渲染丢信息。
  */
-import { mentionPathOfLink } from '@fizz/agent-kit/shared/lib/composer-doc'
+import { mentionRefOfLink } from '@fizz/agent-kit/shared/lib/composer-doc'
 
 /** hast 节点的最小形状（只声明这里用到的字段，免得把 hast 类型拖进依赖） */
 interface HastNode {
@@ -45,15 +45,28 @@ export function mentionChipOfLink(node: HastNode): HastNode | null {
   // 链接文字里混了别的元素（粗体 / 图片）就不是我们写出去的那种点名
   if (!href || children.some((child) => child.type !== 'text')) return null
   const label = children.map((child) => child.value ?? '').join('')
-  const path = mentionPathOfLink(label, href)
-  if (!path) return null
+  const mention = mentionRefOfLink(label, href)
+  if (!mention) return null
+  if (mention.kind === 'skill') {
+    return {
+      type: 'element',
+      tagName: 'mention-chip',
+      properties: {
+        kind: 'skill',
+        id: mention.id,
+        label: mention.label,
+        source: `@${mention.label}`
+      },
+      children: [{ type: 'text', value: `@${mention.label}` }]
+    }
+  }
   // 目录在链接 URL 末尾带一个 `/`（见 `composer-doc.ts` 的 `mentionLinkOf`）
-  const kind = /\/$/.test(href) ? 'dir' : 'file'
+  const kind = mention.kind === 'dir' ? 'dir' : 'file'
   return {
     type: 'element',
     tagName: 'mention-chip',
-    properties: { path, source: `@${path}`, kind },
-    children: [{ type: 'text', value: `@${path}` }]
+    properties: { path: mention.id, source: `@${mention.id}`, kind },
+    children: [{ type: 'text', value: `@${mention.id}` }]
   }
 }
 

@@ -44,6 +44,16 @@ describe('composer stops voice input on send', () => {
   })
 })
 
+describe('输入卡片的底色跟随主题透明度', () => {
+  it('用 surface-2 的玻璃面板外框，不钉死实色 --popover', () => {
+    expect(source).toContain('GLASS_SURFACE_PANEL_CLASS')
+    expect(source).not.toContain('GLASS_PANEL_CLASS')
+    const card = source.slice(source.indexOf('{...lens}'), source.indexOf('onDragEnter'))
+    expect(card).toContain('GLASS_SURFACE_PANEL_CLASS')
+    expect(card).not.toContain('bg-popover')
+  })
+})
+
 describe('composer suggestion panel bounds', () => {
   it('limits the shared popup to available space below the titlebar', () => {
     expect(panel).toContain('max-h-[min(16rem,max(0px,calc(var(--available-height,calc(100dvh_-_1rem))_-_var(--app-titlebar-height,0px))))]')
@@ -53,6 +63,7 @@ describe('composer suggestion panel bounds', () => {
 
   it('preserves editor focus and scrolls only the shrinking inner lists', () => {
     expect(panel).toContain('initialFocus={false}')
+    expect(panel).toContain('finalFocus={false}')
     expect(panel).toContain('flex-col gap-0 overflow-hidden')
     expect(panel).toContain('min-h-0 flex-1 overflow-y-auto overscroll-contain')
     expect(panel).toContain('<FileMentionList')

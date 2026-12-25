@@ -13,7 +13,9 @@ function textsOf(snippet: EditorSnippet): string[] {
   return snippetParagraphsOf(snippet).map((block) => {
     if (block.type !== 'paragraph') return ''
     return (block.content ?? [])
-      .map((node) => (node.type === 'mention' ? `@${node.attrs.path}` : node.type === 'text' ? node.text : ''))
+      .map((node) => (node.type === 'inlineChip' && node.attrs.kind !== 'quote'
+        ? `@${node.attrs.path}`
+        : node.type === 'text' ? node.text : ''))
       .join('')
   })
 }
@@ -42,7 +44,7 @@ describe('snippetParagraphsOf', () => {
     expect(blocks).toHaveLength(1)
     expect(blocks[0]).toEqual({
       type: 'paragraph',
-      content: [{ type: 'mention', attrs: { path: 'src/a.ts', kind: 'file' } }]
+      content: [{ type: 'inlineChip', attrs: { path: 'src/a.ts', kind: 'file' } }]
     })
   })
 

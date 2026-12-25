@@ -28,8 +28,11 @@ import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefersReducedMotion'
 import { APP_EVENTS, type VoiceShortcutDetail } from '@fizz/agent-kit/shared/lib/app-events'
 import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/permission'
+import { formatShortcut, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mentionPanelResult, shouldShowMentionList } from '@fizz/agent-kit/shared/lib/mention-search'
+import type { MentionItem, MentionSearchResult } from '@fizz/agent-kit/shared/lib/mention-types'
+import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { t } from '@fizz/i18n'
 import type { SlashCommand, SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
 import { filterCommands, parseSlashInput } from '@fizz/agent-kit/shared/lib/slash-commands'
@@ -61,7 +64,7 @@ import {
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
 import {
-  GLASS_PANEL_CLASS,
+  GLASS_SURFACE_PANEL_CLASS,
   LiquidGlassButton,
   LiquidGlassEdgeLight,
   LiquidGlassSurface,
@@ -69,7 +72,6 @@ import {
 } from '@fizz/ui/liquid-glass'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@fizz/ui/select'
 import type { AiPermissionMode } from '@fizz/contracts/types'
-import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
 import {
   ChevronDown,
   Clock,
@@ -255,18 +257,18 @@ interface ComposerProps {
   /** 命令执行上下文（与 slashCommands 一同传） */
   slashContext?: SlashCommandContext
   /**
-   * `@` 点名文件的搜索（不传 = 没有这个功能，工作台 / ACP 会话不受影响）。
+   * `@` 点名的混合搜索（文件 / 技能 / …；不传 = 没有这个功能）。
    *
-   * 输入框里出现「正在输入的 `@` 词」时浮出文件列表，每敲一个字就问一次 —— 所以调用方
+   * 输入框里出现「正在输入的 `@` 词」时浮出混合列表，每敲一个字就问一次 —— 所以调用方
    * 必须给一个**引用稳定**的函数（用 ref 现读 app / 工作区，别把 app 放进 useCallback
    * 依赖，流式期间那等于每帧重搜一次）。
    *
-   * 选中之后由 Composer 自己把 `@词` **原地换成 `@相对路径 `**（就是普通正文，见
-   * `lib/file-mentions.ts`），所以这里不需要任何写回回调 —— 落盘的内容与用户看到的一致。
+   * 选中之后由 Composer 自己把 `@词` **原地换成对应类型的点名节点**，所以这里不需要
+   * 任何写回回调 —— 落盘的内容与用户看到的一致。
    */
-  onSearchFiles?: (query: string) => Promise<FsSearchResult>
-  /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
-  onOpenMention?: (path: string) => void
+  onSearchMentions?: (query: string) => Promise<MentionSearchResult>
+  /** 点输入框里已经选好的点名（按 kind 做不同处理；不传 = 只上色，不可点） */
+  onOpenMention?: (item: MentionItem) => void
   /**
    * 点输入框里的引用：跳回被引用的那段消息并高亮它。
    *
@@ -327,7 +329,7 @@ export function Composer({
   onAttachFiles,
   slashCommands,
   slashContext,
-  onSearchFiles,
+  onSearchMentions,
   onOpenMention,
   onOpenQuote,
   compact = false,
@@ -336,6 +338,11 @@ export function Composer({
   // 订阅语言：下面这些文案都在渲染期求值（`t()`）
   const tr = useT()
   const isMobile = useIsMobile()
+  /** 当前「按住说话」快捷键的展示文本（用户可在设置里改，不写死 Alt+M） */
+  const shortcuts = useShortcuts()
+  const voiceShortcutLabel = formatShortcut(
+    shortcuts.find((s) => s.action === 'voice-input')?.accelerator ?? ''
+  )
   /** 流光按当前实际亮暗调色（库自带 dark / light 两套透明度，不能用系统偏好猜） */
   const { theme } = useTheme()
   const reducedMotion = usePrefersReducedMotion()
@@ -408,16 +415,16 @@ export function Composer({
   const [mentionReply, setMentionReply] = useState<{
     from: number
     query: string
-    search: NonNullable<ComposerProps['onSearchFiles']>
-    result: FsSearchResult | null
+    search: NonNullable<ComposerProps['onSearchMentions']>
+    result: MentionSearchResult | null
   }>()
-  /** 调用方没给 `onSearchFiles` 时不启用点名。 */
-  const mentionEnabled = !!onSearchFiles
+  /** 调用方没给 `onSearchMentions` 时不启用点名。 */
+  const mentionEnabled = !!onSearchMentions
   const mentionQuery = mentionEnabled ? mentionRange?.query ?? null : null
 
   // 只在同一工作区、同一个 @ 上保留列表，旧命中不参与选择。
   const mentionFrom = mentionRange?.from
-  const reply = mentionReply && mentionReply.from === mentionFrom && mentionReply.search === onSearchFiles
+  const reply = mentionReply && mentionReply.from === mentionFrom && mentionReply.search === onSearchMentions
     ? mentionReply : undefined
   const mentionResult = reply?.query === mentionQuery ? reply?.result : undefined
   const mentionOpen = shouldShowMentionList(mentionQuery, mentionResult)
@@ -431,24 +438,24 @@ export function Composer({
     setMentionRetry((count) => count + 1)
   }
   useEffect(() => {
-    if (mentionQuery === null || mentionFrom === undefined || !onSearchFiles) {
+    if (mentionQuery === null || mentionFrom === undefined || !onSearchMentions) {
       setMentionReply(undefined)
       return
     }
     let active = true
-    const finish = (result: FsSearchResult | null) => {
+    const finish = (result: MentionSearchResult | null) => {
       if (!active) return
       setMentionIndex(0)
-      setMentionReply({ from: mentionFrom, query: mentionQuery, search: onSearchFiles, result })
+      setMentionReply({ from: mentionFrom, query: mentionQuery, search: onSearchMentions, result })
     }
     const timer = setTimeout(() => {
-      void onSearchFiles(mentionQuery).then(finish, () => finish(null))
+      void onSearchMentions(mentionQuery).then(finish, () => finish(null))
     }, MENTION_SEARCH_DEBOUNCE_MS)
     return () => {
       active = false
       clearTimeout(timer)
     }
-  }, [mentionFrom, mentionQuery, onSearchFiles, mentionRetry])
+  }, [mentionFrom, mentionQuery, onSearchMentions, mentionRetry])
 
   /**
    * 每次光标 / 正文变化后重判一次「还在不在 `@` 词里」。
@@ -457,7 +464,7 @@ export function Composer({
    * 前面是 U+FFFC 而不是 `@...`）自然收起来，不需要额外记账。
    */
   const syncMentionFromEditor = (instance: Editor): void => {
-    if (!onSearchFilesRef.current) return
+    if (!onSearchMentionsRef.current) return
     const range = mentionRangeAtCaret(instance)
     setMentionRange((prev) =>
       prev?.query === range?.query && prev?.from === range?.from && prev?.to === range?.to
@@ -476,7 +483,7 @@ export function Composer({
    * 替换范围用的是 `mentionRange`（敲 `@` 那一刻算出来的），不是现读光标：用户可能用
    * 方向键把光标挪走了，按光标替换会吃掉别的正文。
    */
-  const pickMention = (hit: FsSearchHit): void => {
+  const pickMention = (item: MentionItem): void => {
     const instance = editorApiRef.current
     if (!instance || !mentionRange) return
     // 文档已经被换掉（清空 / 换会话灌了别的内容）：位置对不上，什么都不动，只收浮层
@@ -490,8 +497,13 @@ export function Composer({
       closeMention()
       return
     }
-    insertMentionNode(instance, mentionRange, hit.path, hit.kind)
+    // 先收搜索浮层再插节点：浮层以 `finalFocus={false}` 关闭、绝不回焦，焦点全程留在编辑器里
     closeMention()
+    if (item.kind === 'skill') {
+      insertMentionNode(instance, mentionRange, { kind: 'skill', id: item.id, label: item.label })
+    } else {
+      insertMentionNode(instance, mentionRange, { path: item.id, kind: item.kind })
+    }
   }
 
   // ---------- 编辑器 ----------
@@ -505,8 +517,8 @@ export function Composer({
   const editorApiRef = useRef<Editor | null>(null)
   const valueRef = useRef(value)
   valueRef.current = value
-  const onSearchFilesRef = useRef(onSearchFiles)
-  onSearchFilesRef.current = onSearchFiles
+  const onSearchMentionsRef = useRef(onSearchMentions)
+  onSearchMentionsRef.current = onSearchMentions
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
   const attachFilesRef = useRef(onAttachFiles)
@@ -801,9 +813,9 @@ export function Composer({
   }
 
   /**
-   * 语音输入：引擎由 `useVoiceCapture` 按宿主与偏好挑 ——
-   * 桌面端走「本机模型转写」（渲染端采 PCM → 进程内后端，Electron 里浏览器识别是死的），
-   * 浏览器端默认走 Web Speech API。两条路的对外形状一样，这里只关心结果文本。
+   * 语音输入：适配器由 `useVoiceCapture` 按偏好与运行时状态挑 ——
+   * 服务端 provider（插件注册的云端识别：渲染端采 PCM → WS → 插件）或浏览器 Web Speech API。
+   * 两条路的对外形状一样，这里只关心结果文本。
    *
    * 静音超时（秒）→ 毫秒；0 = 不自动停。
    */
@@ -828,7 +840,7 @@ export function Composer({
       )
     },
     /*
-     * 本机引擎的具体失败原因：模型没下载、麦克风没授权、服务端报错。
+     * 识别失败的具体原因：服务没配置、麦克风没授权、服务端 / 厂商报错。
      * 这类错误必须把原话带给用户 —— 「录音没反应」是最难自查的一类问题。
      */
     onError: (message) => {
@@ -1063,12 +1075,14 @@ export function Composer({
             // `relative isolate` 供拖拽高亮浮层与边缘流光定位 / 分层
             {...lens}
             className={cn(
-              // 边框与底与「模型选择」那颗 Popover 同一套（`GLASS_PANEL_CLASS`）：
-              // 实色 `--popover` 底 + 淡描边 + 景深投影，不再用半透明的 `bg-card/70`。
+              // 描边 / 镜面高光 / 景深投影与「模型选择」那颗 Popover 同一套，但底色走
+              // `--surface-2`（`GLASS_SURFACE_PANEL_CLASS`）：输入卡片是常驻主界面面板，
+              // 必须跟随主题透明度 —— 透明主题 / 背景图下透出背景，不能钉死实色 `--popover`
+              // （否则再透的主题里它也是一整块白板）；不透明主题下与主题底色一致。
               // ⚠️ 外面的 `BorderBeam` 自带 `overflow-hidden`，这里的投影会被裁掉一截
               //    —— 勾边仍靠那条淡描边，够用。
               'relative rounded-xl transition-colors',
-              GLASS_PANEL_CLASS,
+              GLASS_SURFACE_PANEL_CLASS,
               // 拖拽 / 收音的提示交给流光，不再额外改边框色
               // 减少动态效果时的静态替代：`inset` 描边不会被流光容器的 overflow 裁掉
               reducedMotion &&
@@ -1096,7 +1110,18 @@ export function Composer({
               这些都不再靠「镜像层 + 正则」假装。
             */}
             <div className="relative">
-              <ComposerEditorProvider onOpenMention={onOpenMention} onOpenQuote={onOpenQuote}>
+              <ComposerEditorProvider
+                onOpenMention={onOpenMention
+                  ? (path) => onOpenMention({
+                      key: `file:${path}`,
+                      kind: 'file',
+                      id: path,
+                      label: mentionNameOf(path),
+                      providerId: 'file'
+                    })
+                  : undefined}
+                onOpenQuote={onOpenQuote}
+              >
                 <ComposerEditor editor={editor} compact={compact} />
               </ComposerEditorProvider>
               {searchingAt !== undefined && (
@@ -1136,12 +1161,16 @@ export function Composer({
                     label={
                       voice.listening
                         ? tr('停止录音')
-                        : tr(isMobile ? '语音输入' : '语音输入（也可按住 Alt+M 说话）')
+                        : isMobile
+                          ? tr('语音输入')
+                          : voiceShortcutLabel
+                            ? tr('语音输入（也可按住 {key} 说话）', { key: voiceShortcutLabel })
+                            : tr('语音输入')
                     }
                   >
                     {/*
                       与停止 / 发送同一套材质（`LiquidGlassButton`），开没开都是玻璃：
-                      - 没开：`contrast` 档 —— 这颗压在 `bg-card/70` 的卡片里，纯白玻璃在浅色主题
+                      - 没开：`contrast` 档 —— 这颗压在 `bg-surface-2` 的卡片里，纯白玻璃在浅色主题
                         下等于隐形（和白色 popover / 顶栏一个道理，见 liquid-glass.tsx）。
                       - 录音中：`accent` 档（主色底 + 玻璃高光）继续当「状态」用；里面换成
                         `WorkBars` 那三根竖条，和消息流里「正在工作」同一个记号 —— 比一颗
@@ -1286,12 +1315,13 @@ export function Composer({
           side="top"
           align="start"
           sideOffset={8}
-          // 焦点始终留在输入框里（Radix 时代是 `onOpenAutoFocus` 里 preventDefault）。
-          // 面板是受控 open，外部交互 / Esc 本来也关不掉它。
+          // 焦点始终留在输入框里：打开不动焦点，关闭也绝不回焦到触发器 / 锚点
+          // （否则选中 @ 项或 Esc 收起浮层时，Base UI 会把焦点从编辑器拽走）。
           initialFocus={false}
+          finalFocus={false}
           role="listbox"
           aria-busy={!paletteVisible && searchingAt !== undefined}
-          aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的文件或文件夹')}
+          aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的内容')}
           className={cn(
             // 液态玻璃外壳与边缘流光由通用 `PopoverContent` 统一给。
             // 16rem 只是舒适上限；必须再按锚点侧的可用高度收缩，并让出外壳标题栏。
