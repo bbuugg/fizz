@@ -28,6 +28,7 @@
  */
 import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
+import { Dialog, DialogTrigger } from '@fizz/ui/dialog'
 import {
   PickerAction,
   PickerFooter,
@@ -373,16 +374,12 @@ export function WorkspacePicker({
     retry.raf = 0
   }, [])
 
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) setQuery('')
-      }}
-    >
-      <PopoverTrigger asChild>
-        {variant === 'inline' ? (
+  const handleOpenChange = (next: boolean): void => {
+    setOpen(next)
+    if (!next) setQuery('')
+  }
+
+  const trigger = variant === 'inline' ? (
           /*
             标题句里的 token —— 长相沿用原型里的 `.itm-token`（尺寸见文件头常量表）：
 
@@ -491,16 +488,12 @@ export function WorkspacePicker({
             <span className="truncate">{label}</span>
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
           </button>
-        )}
-      </PopoverTrigger>
-      {/*
-        方向由调用方选（`side`，默认向下 + 6px）。
+  )
 
-        聊天里工作区入口挂在「开始新对话」页的标题句上，下方就是输入框与页面留白，
-        向下展开才顺手（向上会顶到标题上方的空白 / 窗口边）；定时任务表单在弹窗里，
-        与同排的模型下拉一致向上弹。空间不够时 Radix 会自己翻到另一侧，不会出界。
-      */}
+  const panel = (
       <PickerPanel
+        drawer={isMobile}
+        drawerTitle={t('选择工作区')}
         side={side}
         align="start"
         sideOffset={6}
@@ -582,6 +575,21 @@ export function WorkspacePicker({
           empty={keyword ? t('没有匹配的工作区') : t('还没有工作区')}
         />
       </PickerPanel>
+  )
+
+  if (isMobile) {
+    return (
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogTrigger asChild>{trigger}</DialogTrigger>
+        {panel}
+      </Dialog>
+    )
+  }
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      {panel}
     </Popover>
   )
 }

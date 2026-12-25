@@ -5,6 +5,8 @@ import { WorkspaceSettingsDialog } from "@fizz/agent-kit/features/projects/Works
 import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { requestCommandPalette } from "@fizz/agent-kit/shared/lib/command-palette";
+import { useIsMobile } from "@fizz/agent-kit/shared/hooks/useIsMobile";
+import { MobileWorkspaceAddFlow } from "@fizz/agent-kit/features/chat/MobileWorkspaceAddFlow";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 
 /**
@@ -38,6 +40,9 @@ export function WorkspaceSelect({
   const t = useT();
   /** 正在改设置的项目 id（null = 弹窗关着）；指向的项目被移除时自然回落成关闭 */
   const [settingsId, setSettingsId] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+  /** 手机版「新建工作区」动作抽屉：不经过命令面板 */
+  const [addOpen, setAddOpen] = useState(false);
   const settingsWorkspace = settingsId
     ? app.workspaces.find((workspace) => workspace.id === settingsId) ?? null
     : null;
@@ -59,10 +64,22 @@ export function WorkspaceSelect({
           app.sshHosts.find((host) => host.id === workspace.remote?.hostId)?.name ?? null
         }
         onManage={(workspace) => setSettingsId(workspace.id)}
-        // 点到就直接把命令面板开到「新建工作区」那一页（四条入口都在那儿）
-        onNewWorkspace={() => requestCommandPalette("new-workspace")}
+        // 桌面 / web 保留命令面板的「新建工作区」页；手机端走底部抽屉 + 表单弹窗 / 目录抽屉
+        onNewWorkspace={
+          isMobile
+            ? () => setAddOpen(true)
+            : () => requestCommandPalette("new-workspace")
+        }
         title={t("工作区：Agent 只能读写这个目录里的东西。切换会回到空会话（会话归属不可改）")}
       />
+      {isMobile && (
+        <MobileWorkspaceAddFlow
+          app={app}
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          onAdded={(workspace) => selectNewWorkspace(app, workspace)}
+        />
+      )}
       <WorkspaceSettingsDialog
         app={app}
         workspace={settingsWorkspace}

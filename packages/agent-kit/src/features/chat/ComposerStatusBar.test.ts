@@ -49,7 +49,12 @@ vi.mock('@fizz/agent-kit/shared/hooks/use-app-context', () => ({
   useConversationPanelContext: () => mocks.context,
   useConversationPanelSession: (key: string) => (mocks.context.panelOf as (key: string) => PanelSession | undefined)(key),
 }))
-vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
+vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
+  useT: () => (text: string, vars?: Record<string, string | number>) =>
+    vars
+      ? text.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? String(vars[key]) : match))
+      : text
+}))
 vi.mock('@fizz/agent-kit/shared/components/IconTip', () => ({
   IconTip: ({ label, children }: { label: string; children: ReactNode }) =>
     createElement('div', { 'data-tip': label }, children)
@@ -112,20 +117,23 @@ describe('ComposerStatusBar：本标签的工作区与面板现场', () => {
     expect(html).toContain('feature-b')
     expect(html).toContain('3+')
     expect(html).toContain('remote-b')
-    expect(html).toContain('data-tip="Project B"')
+    expect(html).toContain('data-tip="远程 · remote-b · Project B"')
+    expect(html).toMatch(/<span class="block max-w-40 truncate">Project B<\/span>/)
     expect(html).not.toContain('/srv/project')
     expect(html).not.toContain('main-a')
     mocks.context.activePanel = { gitBranch: 'another-focus' }
     expect(render()).toBe(html)
   })
 
-  it('窄状态条收起工作区与分支信息后，图标按钮仍有可读名称', () => {
+  it('手机窄宽度下也显示工作区与分支文字，同时保留可读名称', () => {
     const { app } = setup()
     const html = renderToStaticMarkup(createElement(ComposerStatusBar, { app, panelKey: TAB, running: false }))
     expect(html).toContain('@container/status')
-    expect(html).toMatch(/<span class="hidden [^"]*@sm\/status:block">remote-b<\/span>/)
-    expect(html).toMatch(/<span class="hidden [^"]*@sm\/status:inline-flex"><span [^>]*>feature-b<\/span><\/span>\s*<span class="relative -top-1\.5[^"]*">3\+<\/span>/)
-    expect(html).toContain('aria-label="remote-b · 打开文件面板"')
+    expect(html).toMatch(/<span class="block max-w-40 truncate">Project B<\/span>/)
+    expect(html).toMatch(/<span class="inline-flex min-w-0 items-center"><span [^>]*>feature-b<\/span><\/span>\s*<span class="relative -top-1\.5[^"]*">3\+<\/span>/)
+    expect(html).not.toContain('hidden max-w-40')
+    expect(html).not.toContain('hidden min-w-0 items-center')
+    expect(html).toContain('aria-label="Project B · 打开文件面板"')
     expect(html).toContain('aria-label="feature-b · 源代码管理')
   })
 
