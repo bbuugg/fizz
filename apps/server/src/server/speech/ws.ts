@@ -2,16 +2,15 @@
  * 语音转写的 WS 通道：`/api/speech/stream`（协议见 `@fizz/contracts` 的 `speech.ts`）。
  *
  * 一连接 = 一次录音：
- * 1. 客户端先发一帧**文本** `start`（语言 / 词表提示 / 静音过滤）；
- * 2. 服务端加载模型并回 `ready`，之后客户端发**二进制** Float32 PCM 帧；
- * 3. 服务端把中间结果以 `text` 帧推回去（流式模型才有）；
+ * 1. 客户端先发一帧**文本** `start`（providerId / 语言 / 词表提示）；
+ * 2. 服务端选 provider、开识别会话后回 `ready`，之后客户端发**二进制** Float32 PCM 帧；
+ * 3. 流式适配器把中间结果以 `text` 帧推回去（非流式只有结束后的 `final`）；
  * 4. 客户端发 `stop`，服务端 `finish` 后回 `final` 并关连接。
  *
  * 为什么二进制帧直传 PCM 而不是 base64 JSON：5 分钟音频 ≈ 19MB，base64 再涨 1/3；
  * 而且 desktop 的渲染端与后端之间走 IPC 桥的二进制帧（结构化克隆），全程不落地字符串。
  *
- * 断开即放弃：连接没了就把那次转写 `cancel` 掉，别让一个没人听的会话一直占着模型
- * （原生层单推理槽，占住下一次就转不动了）。
+ * 断开即放弃：连接没了就把那次转写 `cancel` 掉，别让一个没人听的会话继续占着厂商连接。
  */
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
@@ -79,7 +78,7 @@ function attach(ws: WebSocket): void {
   /** 收到的字节数（对齐 `SPEECH_MAX_BYTES`：一段录音的上限） */
   let received = 0
   let revision = 0
-  /** 音频帧与文本帧都要串行处理：原生推理不能并发，乱序还会让文字错位 */
+  /** 音频帧与文本帧都要串行处理：识别顺序不能乱，流式适配器也不一定可重入 */
   let chain: Promise<unknown> = Promise.resolve()
   let idleTimer: NodeJS.Timeout | null = null
 
@@ -106,9 +105,9 @@ function attach(ws: WebSocket): void {
     session = null
     if (current) {
       try {
-        await current.cancel()
+        await current.cancel('连接已关闭')
       } catch {
-        // 已经结束 / 进程没了
+        // 已经结束 / 适配器自己清理失败
       }
     }
     try {
@@ -180,8 +179,8 @@ function attach(ws: WebSocket): void {
     }
     if (message.type === 'stop') {
       /*
-       * 停止之后**先撤掉空闲看门狗**：这段时间在等模型出结果（非流式模型要把整段
-       * 跑完，CPU 上可能几十秒），期间不会再有上行帧 —— 留着看门狗就会把「正在算」
+       * 停止之后**先撤掉空闲看门狗**：这段时间在等厂商出结果（非流式服务要把整段
+       * 传上去再识别，可能几十秒），期间不会再有上行帧 —— 留着看门狗就会把「正在算」
        * 误判成「人已经不在了」，然后抢在 `final` 之前把连接关掉。
        */
       clearIdle()
@@ -204,16 +203,22 @@ function attach(ws: WebSocket): void {
       enqueue(async () => {
         if (session) throw new Error('本次连接已经开始了转写')
         const started = await openTranscription({
-          ...(message.language ? { language: message.language } : {}),
-          ...(message.hints ? { hints: message.hints } : {}),
-          ...(message.filterSilence === undefined ? {} : { filterSilence: message.filterSilence })
+          ...(typeof message.providerId === 'string' && message.providerId
+            ? { providerId: message.providerId }
+            : {}),
+          ...(typeof message.language === 'string' && message.language
+            ? { language: message.language }
+            : {}),
+          ...(Array.isArray(message.hints) && message.hints.length
+            ? { hints: message.hints.filter((item): item is string => typeof item === 'string') }
+            : {})
         })
         session = started
         send(ws, {
           type: 'ready',
-          modelId: started.modelId,
-          backend: started.backend,
-          streaming: started.streaming
+          providerId: started.providerId,
+          streaming: started.streaming,
+          maxDurationSec: started.maxDurationSec
         })
       })
       return
@@ -223,7 +228,7 @@ function attach(ws: WebSocket): void {
     void close()
   })
 
-  // 断开（客户端关页面 / 网络断）也要收尾：不然那次转写会一直占着模型
+  // 断开（客户端关页面 / 网络断）也要收尾：不然那次转写会一直占着厂商连接
   ws.on('close', () => {
     void close()
   })

@@ -71,7 +71,7 @@ export function resolveZoomAction(input: KeyInput): ZoomAction | null {
  *
  * ⚠️ 全局快捷键里**不能**再出现 Alt+V：语音输入的旧默认值就是它，桌面端
  * `capabilities.voice` 打开之后两边抢同一组按键，标题栏这里（捕获阶段）永远先赢 ——
- * 表现为「按住 Alt+V 只会弹菜单、麦克风毫无反应」。语音输入因此改绑 Alt+M
+ * 表现为「按住 Alt+V 只会弹菜单、麦克风毫无反应」。语音输入因此改绑右 Alt 单键
  * （见 `shared/lib/shortcuts.ts` 的 `voice-input`）。
  */
 export function isViewMenuKey(input: KeyInput): boolean {

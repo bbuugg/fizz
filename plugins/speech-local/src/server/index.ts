@@ -1,0 +1,373 @@
+/** Optional local GGUF speech provider. Native inference is isolated in worker.mjs. */
+import { createHash } from 'node:crypto'
+import { fork, type ChildProcess } from 'node:child_process'
+import { readFileSync, statSync } from 'node:fs'
+import { mkdir, open, rename, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { MODELS, type LocalSpeechModel } from './catalog'
+import { messages } from '../locales'
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+const MAX_DURATION_SEC = 300
+const MODEL_IDLE_UNLOAD_MS = 15 * 60_000
+const WORKER_FILE = fileURLToPath(new URL('./worker.mjs', import.meta.url))
+const CANONICAL_HF = 'https://huggingface.co'
+const DOWNLOAD_BASES: Record<string, string> = {
+  'hf-mirror': 'https://hf-mirror.com',
+  huggingface: CANONICAL_HF
+}
+const DEFAULT_DOWNLOAD_SOURCE = 'hf-mirror'
+type Config = Record<string, unknown>
+type ModelState = { selectedId?: string; downloadSource?: string }
+type Progress = { modelId: string; receivedBytes: number; totalBytes: number; percent: number }
+
+function validDownloadSource(value: unknown): string | undefined {
+  return typeof value === 'string' && value in DOWNLOAD_BASES ? value : undefined
+}
+
+/** 下载源只换主机名；仓库路径与固定 revision 仍来自 catalog，文件按 SHA-256 校验。 */
+function downloadUrl(model: LocalSpeechModel, source: unknown): string {
+  const base = DOWNLOAD_BASES[validDownloadSource(source) ?? DEFAULT_DOWNLOAD_SOURCE]!
+  return model.url.replace(CANONICAL_HF, base)
+}
+
+interface PluginContext {
+  has?(name: string): boolean
+  i18n: { provide(messages: unknown): void; t: Translate }
+  inject(deps: string[], cb: (ctx: any) => void | (() => void)): unknown
+  logger: { warn(...args: unknown[]): void }
+}
+
+function validModel(id: unknown): LocalSpeechModel | undefined {
+  return MODELS.find((model) => model.id === id)
+}
+
+/**
+ * Linux 下要区分 glibc / musl 才需要读 `process.report.getReport()`。
+ *
+ * 这个调用在 Windows 上单次要 4~5 秒且**同步阻塞主进程**；插件 apply 是在服务端主线程里
+ * 跑的，每次拉插件清单 / 语音 provider 清单都会 apply 一遍，直接冻结整个应用。
+ * 因此非 Linux 短路不读，Linux 也只读一次并缓存。
+ */
+let linuxGlibc: boolean | undefined
+function nativeSupported(): boolean {
+  const supported =
+    (process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)) ||
+    (process.platform === 'win32' && process.arch === 'x64') ||
+    (process.platform === 'linux' && ['arm64', 'x64'].includes(process.arch))
+  if (!supported) return false
+  if (process.platform !== 'linux') return true
+  if (linuxGlibc === undefined) {
+    const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
+    linuxGlibc = Boolean(report?.header?.glibcVersionRuntime)
+  }
+  return linuxGlibc
+}
+
+function unsupportedMessage(tr: Translate): string {
+  return tr('当前平台 {platform} 没有可用的本地推理原生包', { platform: `${process.platform}-${process.arch}` })
+}
+
+function configuredPath(storageDir: string, model: LocalSpeechModel): string {
+  return join(storageDir, 'models', model.filename)
+}
+
+async function downloadModel(model: LocalSpeechModel, url: string, path: string, signal: AbortSignal, progress: (value: Progress) => void, tr: Translate): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const part = `${path}.part`
+  let response: Response
+  try {
+    response = await fetch(url, { signal, redirect: 'follow' })
+  } catch (error) {
+    if (signal.aborted) throw new Error(tr('模型下载已取消'))
+    const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause
+    const detail = cause?.code || cause?.message
+    throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「本地语音模型」页面切换下载源', { error: error instanceof Error ? error.message : String(error), detail: detail ? `（${detail}）` : '' }))
+  }
+  if (!response.ok || !response.body) throw new Error(tr('模型下载失败（HTTP {status}）', { status: response.status }))
+  const file = await open(part, 'w')
+  const hash = createHash('sha256')
+  let receivedBytes = 0
+  let lastPercent = -1
+  try {
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      if (signal.aborted) throw new Error(tr('模型下载已取消'))
+      const data = Buffer.from(chunk)
+      hash.update(data)
+      await file.write(data)
+      receivedBytes += data.byteLength
+      const percent = Math.min(100, Math.floor(receivedBytes / model.bytes * 100))
+      if (percent !== lastPercent) {
+        lastPercent = percent
+        progress({ modelId: model.id, receivedBytes, totalBytes: model.bytes, percent })
+      }
+    }
+    await file.close()
+    if (receivedBytes !== model.bytes) throw new Error(tr('模型下载不完整：期望 {expected} 字节，收到 {received} 字节', { expected: model.bytes, received: receivedBytes }))
+    if (hash.digest('hex') !== model.sha256) throw new Error(tr('模型 SHA-256 校验失败，已拒绝安装'))
+    await rename(part, path)
+  } catch (error) {
+    await file.close().catch(() => undefined)
+    await unlink(part).catch(() => undefined)
+    if (signal.aborted) throw new Error(tr('模型下载已取消'))
+    throw error
+  }
+}
+
+export default {
+  name: '本地语音识别',
+  apply(ctx: PluginContext, config?: Config) {
+    if (ctx.has?.('i18n')) ctx.i18n.provide(messages)
+    // 模型与下载源统一在「本地语音模型」页面管理（RPC + 插件存储），不再声明插件设置项。
+    ctx.inject(['speech', 'rpc', 'storage', 'stream'], (c) => {
+      const tr: Translate = ctx.has?.('i18n') ? (key, vars) => ctx.i18n.t(key, vars) : (key, vars) => {
+        const template = messages.zh[key] ?? key
+        return vars ? template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : template
+      }
+      // 先抓住服务实例：下载是长任务，挂载它的 context 可能在完成前被回收（改设置 /
+      // 重建运行时），之后再走 `c.speech` 会抛「服务未提供」。实例本身仍可安全调用。
+      const speech = c.speech as { register(input: unknown): () => void; refresh(): void }
+      const storage = c.storage as { dir: string; resolve(rel: string): string; writeJson(rel: string, value: unknown): Promise<void> }
+      const stream = c.stream as { emit(event: string, data?: unknown): void }
+      const storageDir = storage.dir
+      const stateFile = storage.resolve('local-speech.json')
+      const controllers = new Map<string, AbortController>()
+      const downloadProgress = new Map<string, Progress>()
+      let speechDispose: (() => void) | undefined
+      let child: ChildProcess | undefined
+      let workerPath: string | undefined
+      let idleTimer: NodeJS.Timeout | undefined
+      let nextRequestId = 0
+      let queue: Promise<unknown> = Promise.resolve()
+      const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout }>()
+
+      // 旧版本把这两项存在插件设置里（apply 的 config）：state 里还没有对应值时回退读取，
+      // 用户在页面上改一次就会写进 local-speech.json，之后以 state 为准。
+      const legacySelectedId = validModel(config?.modelId)?.id
+      const legacyDownloadSource = validDownloadSource(config?.downloadSource)
+      const readState = (): ModelState => {
+        let raw: Record<string, unknown> = {}
+        try { raw = JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, unknown> } catch {}
+        const hasSelected = Object.prototype.hasOwnProperty.call(raw, 'selectedId')
+        const hasSource = Object.prototype.hasOwnProperty.call(raw, 'downloadSource')
+        return {
+          selectedId: hasSelected ? validModel(raw.selectedId)?.id : legacySelectedId,
+          downloadSource: hasSource ? validDownloadSource(raw.downloadSource) : legacyDownloadSource
+        }
+      }
+      const effectiveSource = (state = readState()): string =>
+        validDownloadSource(state.downloadSource) ?? DEFAULT_DOWNLOAD_SOURCE
+      const installed = (model: LocalSpeechModel): boolean => {
+        const path = configuredPath(storageDir, model)
+        try {
+          const info = statSync(path)
+          return info.isFile() && info.size === model.bytes
+        } catch { return false }
+      }
+      const effectiveModel = (): LocalSpeechModel | undefined => validModel(readState().selectedId)
+      const emit = (event: string, data: unknown): void => {
+        try { stream.emit(event, data) } catch {}
+      }
+      const stopWorker = (): void => {
+        if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = undefined
+        child?.kill()
+        child = undefined
+        workerPath = undefined
+        for (const entry of pending.values()) {
+          clearTimeout(entry.timer)
+          entry.reject(new Error('本地推理进程已结束'))
+        }
+        pending.clear()
+      }
+      const request = (message: Record<string, unknown>): Promise<any> => {
+        const run = queue.then(() => new Promise<any>((resolve, reject) => {
+          if (!child?.connected) return reject(new Error('本地推理进程不可用'))
+          const id = ++nextRequestId
+          const timer = setTimeout(() => {
+            pending.delete(id)
+            stopWorker()
+            reject(new Error('本地推理超时，已重启隔离进程'))
+          }, 180_000)
+          pending.set(id, { resolve, reject, timer })
+          try {
+            child.send({ ...message, id }, (error) => {
+              if (!error) return
+              const entry = pending.get(id)
+              if (!entry) return
+              pending.delete(id)
+              clearTimeout(entry.timer)
+              reject(error)
+            })
+          } catch (error) {
+            pending.delete(id)
+            clearTimeout(timer)
+            reject(error instanceof Error ? error : new Error(String(error)))
+          }
+        }))
+        queue = run.catch(() => undefined)
+        return run
+      }
+      const ensureWorker = async (path: string): Promise<void> => {
+        if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = undefined
+        if (!child?.connected || workerPath !== path) {
+          stopWorker()
+          child = fork(WORKER_FILE, [], {
+            execPath: process.execPath,
+            execArgv: [],
+            serialization: 'advanced',
+            stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+            env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }
+          })
+          child.on('message', (message: any) => {
+            if (!message || typeof message.id !== 'number') return
+            const entry = pending.get(message.id)
+            if (!entry) return
+            pending.delete(message.id)
+            clearTimeout(entry.timer)
+            message.ok ? entry.resolve(message.result) : entry.reject(new Error(String(message.error ?? '本地推理失败')))
+          })
+          child.on('exit', () => { if (workerPath === path) stopWorker() })
+          workerPath = path
+          await request({ kind: 'load', path })
+        }
+      }
+      const scheduleIdleUnload = (): void => {
+        if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = setTimeout(() => {
+          idleTimer = undefined
+          stopWorker()
+        }, MODEL_IDLE_UNLOAD_MS)
+        idleTimer.unref?.()
+      }
+      const selected = effectiveModel()
+      const supported = nativeSupported()
+      speechDispose = speech.register({
+        id: 'local',
+        name: tr('本地 GGUF 模型'),
+        description: tr('在本机运行，不将音频发送到云端'),
+        capabilities: { streaming: selected?.streaming ?? false, languages: selected?.languages ?? 'auto', maxDurationSec: MAX_DURATION_SEC, hints: false },
+        configured: supported && !!selected && installed(selected),
+        missingReason: !supported
+          ? unsupportedMessage(tr)
+          : selected ? tr('请在「本地语音模型」页面下载 {name}', { name: selected.name }) : tr('请先下载并选择本地模型'),
+        test: async () => {
+          if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
+          const current = effectiveModel()
+          if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
+          await ensureWorker(configuredPath(storageDir, current))
+          return tr('模型已加载：{name}', { name: current.name })
+        },
+        open: async (options: { language?: string }, host: { signal: AbortSignal; log(level: string, message: string): void }) => {
+          if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
+          const current = effectiveModel()
+          if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
+          const path = configuredPath(storageDir, current)
+          await ensureWorker(path)
+          const started = await request({ kind: 'begin', language: options.language })
+          const abort = (): void => { void request({ kind: 'reset' }).catch(() => stopWorker()) }
+          host.signal.addEventListener('abort', abort, { once: true })
+          return {
+            streaming: started.streaming === true,
+            async feed(pcm: Float32Array) { const result = await request({ kind: 'feed', pcm }); return result.preview ?? null },
+            async finish() {
+              host.signal.removeEventListener('abort', abort)
+              try { return String((await request({ kind: 'finish' })).text ?? '') }
+              finally { scheduleIdleUnload() }
+            },
+            async cancel() {
+              host.signal.removeEventListener('abort', abort)
+              try { await request({ kind: 'reset' }) }
+              catch { stopWorker() }
+              finally { scheduleIdleUnload() }
+            }
+          }
+        }
+      })
+
+      c.rpc.handle('models.list', async () => {
+        const state = readState()
+        const current = validModel(state.selectedId)
+        return {
+          selectedId: current?.id ?? '',
+          downloadSource: effectiveSource(state),
+          models: MODELS.map((model) => ({ ...model, description: tr(model.description), installed: installed(model), download: downloadProgress.get(model.id) ?? null }))
+        }
+      })
+      c.rpc.handle('settings.save', async (payload: any) => {
+        const source = validDownloadSource(payload?.downloadSource)
+        if (!source) throw new Error(tr('未知的模型下载源'))
+        await storage.writeJson('local-speech.json', { ...readState(), downloadSource: source })
+        return { ok: true }
+      })
+      c.rpc.handle('models.download', async (payload: any) => {
+        const model = validModel(payload?.modelId)
+        if (!model) throw new Error(tr('未知的本地模型'))
+        if (controllers.has(model.id)) return { started: true }
+        const controller = new AbortController()
+        controllers.set(model.id, controller)
+        void downloadModel(model, downloadUrl(model, effectiveSource()), configuredPath(storageDir, model), controller.signal, (progress) => {
+          downloadProgress.set(model.id, progress)
+          emit('model-progress', progress)
+        }, tr)
+          .then(async () => {
+            await storage.writeJson('local-speech.json', { ...readState(), selectedId: model.id })
+            // 模型文件是插件自己管理的状态，不进宿主指纹：主动让宿主重建 provider 清单，
+            // 否则设置页 / 输入框会一直认为「未配置」。
+            speech.refresh()
+            emit('models-changed', { modelId: model.id })
+            const complete = { modelId: model.id, receivedBytes: model.bytes, totalBytes: model.bytes, percent: 100 }
+            downloadProgress.set(model.id, complete)
+            emit('model-progress', complete)
+          })
+          .catch((error) => {
+            downloadProgress.delete(model.id)
+            if (controller.signal.aborted) {
+              emit('models-changed', { modelId: model.id })
+            } else {
+              emit('model-error', { modelId: model.id, message: error instanceof Error ? error.message : String(error) })
+            }
+          })
+          .finally(() => controllers.delete(model.id))
+        return { started: true }
+      })
+      c.rpc.handle('models.cancel', (payload: any) => {
+        const id = String(payload?.modelId ?? '')
+        controllers.get(id)?.abort()
+        downloadProgress.delete(id)
+        return { ok: true }
+      })
+      c.rpc.handle('models.select', async (payload: any) => {
+        const model = validModel(payload?.modelId)
+        if (!model || !installed(model)) throw new Error(tr('模型尚未下载完成'))
+        await storage.writeJson('local-speech.json', { ...readState(), selectedId: model.id })
+        speech.refresh()
+        emit('models-changed', { modelId: model.id })
+        return { ok: true }
+      })
+      c.rpc.handle('models.remove', async (payload: any) => {
+        const model = validModel(payload?.modelId)
+        if (!model) throw new Error(tr('未知的本地模型'))
+        controllers.get(model.id)?.abort()
+        if (workerPath === configuredPath(storageDir, model)) stopWorker()
+        await unlink(configuredPath(storageDir, model)).catch(() => undefined)
+        const saved = readState()
+        if (saved.selectedId === model.id) await storage.writeJson('local-speech.json', { ...saved, selectedId: '' })
+        speech.refresh()
+        emit('models-changed', { modelId: model.id })
+        return { ok: true }
+      })
+      return () => {
+        for (const controller of controllers.values()) controller.abort()
+        stopWorker()
+        speechDispose?.()
+      }
+    })
+  }
+}
+
+/** 纯函数暴露给测试：下载源只替换主机名，仓库路径与固定 revision 不变 */
+export const __internals = { downloadUrl }

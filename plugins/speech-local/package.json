@@ -1,0 +1,9 @@
+{
+  "name": "fizz-plugin-speech-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fizz 插件：本地 GGUF 语音识别",
+  "dependencies": {
+    "transcribe-cpp": "0.5.2"
+  }
+}

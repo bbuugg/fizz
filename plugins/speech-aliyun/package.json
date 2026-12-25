@@ -1,0 +1,9 @@
+{
+  "name": "fizz-plugin-speech-aliyun",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fizz 插件：阿里云语音识别（智能语音交互实时语音识别）",
+  "dependencies": {
+    "alibabacloud-nls": "^1.0.4"
+  }
+}

@@ -1,15 +1,15 @@
 /**
- * 语音转写的跨端契约：音频格式常量、模型清单、状态、WS 帧。
+ * 语音转写的跨端契约：音频格式常量、识别服务（provider）视图、WS 帧。
  *
- * ## 为什么语音不走「浏览器识别」，而要多一条本机链路
+ * ## 识别能力从哪来
  *
- * 浏览器自带的 `SpeechRecognition` 依赖宿主环境的云识别服务：Chrome / Edge 有，
- * **Electron 里没有** —— 构造器在、`start()` 不报错，但引擎永远不接管麦克风。
- * 所以桌面端必须有一条自己的路：渲染端只负责采音频（16kHz 单声道 Float32），
- * 转写跑在**服务端进程**（`apps/server` 的 speech 服务，本地 GGUF 模型 + 子进程推理）。
+ * 语音输入不再内置任何本地模型，而是拆成两类**适配器**：
+ * - **浏览器识别**（`browser`）：渲染端直接用 Web Speech API，音频不出本机；
+ * - **服务端适配器**：由插件通过 `ctx.speech.register()` 注入（如腾讯云、OpenAI 兼容端点）。
+ *   渲染端只负责采音频（16kHz 单声道 Float32），经 WS 发给服务端，由对应插件完成识别。
  *
- * 本文件只放**浏览器也能安全 import 的形状**（零 node 依赖）：
- * 常量、DTO、WS 帧、PCM 编解码。模型的下载 / 校验 / 推理全在服务端。
+ * 本文件只放**浏览器也能安全 import 的形状**（零 node 依赖）：常量、DTO、WS 帧、PCM 编解码。
+ * 插件接口与具体厂商实现全在服务端 / 插件里。
  */
 
 /**
@@ -24,10 +24,10 @@
  */
 export const SPEECH_WS_PATH = '/api/speech/stream'
 
-/** 音频采样率（模型原生 16kHz，采集端必须重采样到这个值） */
+/** 音频采样率（采集端统一重采样到这个值） */
 export const SPEECH_SAMPLE_RATE = 16_000
 
-/** 一段录音的上限（秒）：超过就截断并提示 —— 语音输入不该被当成录音笔 */
+/** 一段录音的全局上限（秒）：超过就截断并提示 —— 语音输入不该被当成录音笔 */
 export const SPEECH_MAX_DURATION_SECONDS = 5 * 60
 
 /** 一段录音的字节上限（Float32 = 4 字节/采样） */
@@ -36,103 +36,129 @@ export const SPEECH_MAX_BYTES = SPEECH_SAMPLE_RATE * 4 * SPEECH_MAX_DURATION_SEC
 /**
  * 单个 WS 音频帧的字节上限（约 16 秒）。
  *
- * 防的是「客户端一次把整段塞进来」：单帧过大时服务端要一次性拷进内存并整段推理，
- * 与流式的语义也冲突。采集端按 ~100ms 一片发，远低于这个线。
+ * 防的是「客户端一次把整段塞进来」：单帧过大时服务端要一次性拷进内存，与流式语义也冲突。
+ * 采集端按 ~20ms 一片发，远低于这个线。
  */
 export const SPEECH_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4 * 16
 
-/** 推理设备档位：`auto` = 有加速后端就用，失败回落 CPU */
-export type SpeechAcceleration = 'auto' | 'cpu'
+/** 客户端内置的浏览器识别适配器 id（不走服务端 WS） */
+export const SPEECH_BROWSER_PROVIDER_ID = 'browser'
 
-/** 模型空闲多久卸载（分钟粒度）。`never` = 一直驻留（常驻占几百 MB 内存） */
-export type SpeechUnloadTimeout = 'min_5' | 'min_15' | 'hour' | 'never'
+/** 自动选择：有已配置的服务端 provider 就用它，否则用浏览器识别 */
+export const SPEECH_AUTO_PROVIDER_ID = 'auto'
 
-export const SPEECH_UNLOAD_TIMEOUTS: readonly SpeechUnloadTimeout[] = [
-  'min_5',
-  'min_15',
-  'hour',
-  'never'
-]
+/** 显式关闭语音输入：客户端不显示麦克风入口（偏好里的「无」） */
+export const SPEECH_NONE_PROVIDER_ID = 'none'
 
-/** 各档位的毫秒数（`never` 不参与定时，用 0 表示） */
-export const SPEECH_UNLOAD_MS: Record<SpeechUnloadTimeout, number> = {
-  min_5: 5 * 60_000,
-  min_15: 15 * 60_000,
-  hour: 60 * 60_000,
-  never: 0
+/** 插件注入的服务端 provider id 前缀：`plugin:<pluginId>:<插件内 id>` */
+export const SPEECH_PROVIDER_PREFIX = 'plugin:'
+
+/** 拼一个插件 provider 的完整 id（服务端注册表与插件内部共用同一规则） */
+export function pluginSpeechProviderId(pluginId: string, localId: string): string {
+  return `${SPEECH_PROVIDER_PREFIX}${pluginId}:${localId}`
 }
 
-/** 模型下载进度（设置页那颗进度条读它） */
-export interface SpeechDownloadProgress {
-  receivedBytes: number
-  totalBytes: number
-  /** 0..100，未知总长时是 0 */
-  percent: number
+/** 识别服务能力声明（设置页展示、客户端限长 / 选择依据） */
+export interface SpeechProviderCapabilities {
+  /** 是否支持边说边出中间结果（false = 只在结束后给最终文本） */
+  streaming: boolean
+  /** 支持的语言代码；`'auto'` = 由适配器自行判定 / 不限制 */
+  languages: readonly string[] | 'auto'
+  /** 单次转写音频时长上限（秒） */
+  maxDurationSec: number
+  /** 是否支持热词 / 提示词（`start` 帧的 `hints`） */
+  hints: boolean
 }
 
-/** 清单里的一个模型（目录定义 + 这台机器上的安装状态） */
-export interface SpeechModelInfo {
+/**
+ * 插件声明的设置项（与 `@fizz/plugin` 的 `PluginSettingView` 同形）。
+ *
+ * 之所以在这里再写一份而不是直接引 `@fizz/plugin`：contracts 要保持零运行时 / 零上层依赖，
+ * 前端拿到的是**已经合并过当前值**的视图（密钥项只有 `hasValue`，明文绝不出网）。
+ */
+type SpeechSettingValue =
+  | string
+  | number
+  | boolean
+  | null
+  | SpeechSettingValue[]
+  | { [key: string]: SpeechSettingValue }
+
+export interface SpeechProviderSetting {
+  /** 设置项 id（同时是插件 config 里的键名） */
+  id: string
+  title: string
+  description?: string
+  type:
+    | 'boolean'
+    | 'string'
+    | 'number'
+    | 'select'
+    | 'multiselect'
+    | 'range'
+    | 'color'
+    | 'path'
+    | 'datetime'
+    | 'json'
+    | 'keyvalue'
+    | 'action'
+  default?: SpeechSettingValue
+  options?: { label: string; value: string }[]
+  secret?: boolean
+  placeholder?: string
+  multiline?: boolean
+  min?: number
+  max?: number
+  integer?: boolean
+  step?: number
+  pathKind?: 'file' | 'directory'
+  action?: string
+  actionLabel?: string
+  dependsOn?: { id: string; equals?: SpeechSettingValue }
+  /** 已保存的值（非密钥项） */
+  value?: SpeechSettingValue
+  /** 密钥项是否已设置（明文不下发） */
+  hasValue?: boolean
+}
+
+/** 一个可用识别服务的视图（来自插件注册表） */
+export interface SpeechProviderInfo {
+  /** 完整 id：`plugin:<pluginId>:<插件内 id>` */
   id: string
   name: string
-  description: string
-  filename: string
-  sizeBytes: number
-  sha256: string
-  license: string
-  /** ISO 639-1 语言代码（`auto` 检测不支持时按第一个算） */
-  languages: readonly string[]
-  /** 支持流式（边说边出 committed / tentative） */
-  streaming: boolean
-  /** 支持翻译成英文 */
-  translation: boolean
-  recommended: boolean
-  /** 文件已在数据目录里且大小对得上 */
-  installed: boolean
-  /** 当前选中的是它 */
-  selected: boolean
-  /** 正在下载时的进度（不在下载就没有这个字段） */
-  download?: SpeechDownloadProgress
+  description?: string
+  /** 提供它的插件 id / 展示名（设置页据此保存插件设置项） */
+  pluginId: string
+  pluginName: string
+  capabilities: SpeechProviderCapabilities
+  /** 配置是否齐备（缺密钥等为 false，此时不能用于转写） */
+  configured: boolean
+  /** `configured=false` 时的人话原因 */
+  missingReason?: string
+  /** 插件声明的设置项 + 当前值（设置页直接渲染成表单） */
+  settings: SpeechProviderSetting[]
 }
 
-/** `GET /api/speech/status`：设置页与输入框判断「能不能用本机语音」的全部依据 */
-export interface SpeechStatus {
-  /** 这台机器的平台 / 架构有没有预编译推理库（没有就整条链路不可用） */
-  supported: boolean
-  /** 不支持时的一句人话原因 */
-  unsupportedReason?: string
-  /** `${platform}-${arch}`，只用来展示与排障 */
-  platform: string
-  acceleration: SpeechAcceleration
-  unloadTimeout: SpeechUnloadTimeout
-  /** 选中的模型 id（可能是未安装的那一个） */
-  selectedModelId: string | null
-  /** 本进程里已经加载好的模型 id；null = 没加载 */
-  loadedModelId: string | null
-  /** 已加载模型实际跑在哪个后端（`cpu` / `vulkan` / `metal` …） */
-  loadedBackend: string | null
-  /** Silero 语音活动检测模型（静音过滤 / 长音频切分用）是否已就绪 */
-  silenceModelInstalled: boolean
-  models: SpeechModelInfo[]
-}
-
-/** `GET /api/speech/models` 的应答（与 status 里的 models 同一份形状） */
-export interface SpeechModelsResult {
-  models: SpeechModelInfo[]
+/** `GET /api/speech/providers`：设置页与输入框判断「能用哪个识别服务」的全部依据 */
+export interface SpeechProvidersResult {
+  providers: SpeechProviderInfo[]
+  /** 当前选择：`auto` / `browser` / 具体 provider id（可能指向已不可用的 provider） */
+  activeId: string
+  /** 扫描 / 挂载插件时的失败信息（不影响其它 provider） */
+  errors: string[]
 }
 
 /** 一次转写的可选项（开始录音时下发） */
 export interface SpeechStartOptions {
   /**
-   * 语言：`auto` / `zh` / `en` …。
-   *
-   * 模型只认自己支持的那批（见 `SpeechModelInfo.languages`）：不在名单里的语言
-   * 会被服务端落成模型的主语言（`auto` = 不传，让模型自己判）。
+   * 用哪个服务端 provider（`plugin:<pluginId>:<id>`）。
+   * 缺省 = 服务端按偏好 / 第一个已配置的 provider 选择。
    */
+  providerId?: string
+  /** 语言：`auto` / `zh` / `en` …（适配器自己映射；不支持的会回落默认引擎） */
   language?: string
-  /** 自定义词表（识别提示）：模型支持 `vocabulary` 时进解码提示，否则只做后处理纠错 */
+  /** 自定义词表（识别提示）：适配器支持 `hints` 时生效 */
   hints?: readonly string[]
-  /** 静音过滤（需要 Silero 模型；关掉时整段原样送进模型） */
-  filterSilence?: boolean
 }
 
 /**
@@ -146,8 +172,8 @@ export type SpeechClientMessage =
 
 /** 服务端 → 客户端 */
 export type SpeechServerMessage =
-  /** 模型就绪，可以开始喂音频（`streaming` = 会出中间结果） */
-  | { type: 'ready'; modelId: string; backend: string; streaming: boolean }
+  /** 识别会话就绪，可以开始喂音频（`streaming` = 会出中间结果） */
+  | { type: 'ready'; providerId: string; streaming: boolean; maxDurationSec: number }
   /** 中间结果：`committed` 是稳定前缀，`tentative` 是还在变的尾巴 */
   | { type: 'text'; revision: number; committed: string; tentative: string }
   /** 最终文本（收到它就可以关连接了） */

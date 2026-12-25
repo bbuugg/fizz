@@ -1,0 +1,144 @@
+{
+  "id": "edge-tts",
+  "name": "Edge TTS 语音合成",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "使用微软 Edge 在线语音合成服务（@andresaya/edge-tts）提供多语言语音朗读：无需 API Key，可选常用中英日音色并调整语速、音调与音量",
+  "dependencies": {
+    "@andresaya/edge-tts": "^1.9.2"
+  },
+  "settings": [
+    {
+      "id": "voice",
+      "title": "默认音色",
+      "type": "select",
+      "default": "zh-CN-XiaoxiaoNeural",
+      "options": [
+        {
+          "label": "晓晓（普通话·女）",
+          "value": "zh-CN-XiaoxiaoNeural"
+        },
+        {
+          "label": "云希（普通话·男）",
+          "value": "zh-CN-YunxiNeural"
+        },
+        {
+          "label": "云健（普通话·男）",
+          "value": "zh-CN-YunjianNeural"
+        },
+        {
+          "label": "晓伊（普通话·女）",
+          "value": "zh-CN-XiaoyiNeural"
+        },
+        {
+          "label": "云扬（普通话·男）",
+          "value": "zh-CN-YunyangNeural"
+        },
+        {
+          "label": "晓北（东北话·女）",
+          "value": "zh-CN-liaoning-XiaobeiNeural"
+        },
+        {
+          "label": "晓妮（陕西话·女）",
+          "value": "zh-CN-shaanxi-XiaoniNeural"
+        },
+        {
+          "label": "Aria（英语·女）",
+          "value": "en-US-AriaNeural"
+        },
+        {
+          "label": "Guy（英语·男）",
+          "value": "en-US-GuyNeural"
+        },
+        {
+          "label": "Sonia（英语·女）",
+          "value": "en-GB-SoniaNeural"
+        },
+        {
+          "label": "Nanami（日语·女）",
+          "value": "ja-JP-NanamiNeural"
+        }
+      ],
+      "description": "Edge TTS 的语音音色；合成请求也可以单独指定音色覆盖这里。"
+    },
+    {
+      "id": "rate",
+      "title": "语速偏移",
+      "type": "number",
+      "default": 0,
+      "min": -100,
+      "max": 200,
+      "integer": true,
+      "description": "百分比：0 为默认，正数更快，负数更慢。"
+    },
+    {
+      "id": "pitch",
+      "title": "音调偏移",
+      "type": "number",
+      "default": 0,
+      "min": -100,
+      "max": 100,
+      "integer": true,
+      "description": "单位 Hz：0 为默认，正数更高，负数更低。"
+    },
+    {
+      "id": "volume",
+      "title": "音量偏移",
+      "type": "number",
+      "default": 0,
+      "min": -100,
+      "max": 100,
+      "integer": true,
+      "description": "百分比：0 为默认，正数更响，负数更轻。"
+    },
+    {
+      "id": "format",
+      "title": "输出格式",
+      "type": "select",
+      "default": "mp3",
+      "options": [
+        {
+          "label": "MP3（24kHz 96kbps）",
+          "value": "mp3"
+        },
+        {
+          "label": "WebM / Opus（24kHz）",
+          "value": "webm"
+        }
+      ],
+      "description": "MP3 兼容性最好；WebM / Opus 体积更小。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Edge TTS speech synthesis",
+      "description": "Online speech synthesis via Microsoft Edge (@andresaya/edge-tts): no API key needed, common zh/en/ja voices with adjustable rate, pitch and volume",
+      "settings.voice.title": "Default voice",
+      "settings.voice.options.zh-CN-XiaoxiaoNeural": "Xiaoxiao (Mandarin, female)",
+      "settings.voice.options.zh-CN-YunxiNeural": "Yunxi (Mandarin, male)",
+      "settings.voice.options.zh-CN-YunjianNeural": "Yunjian (Mandarin, male)",
+      "settings.voice.options.zh-CN-XiaoyiNeural": "Xiaoyi (Mandarin, female)",
+      "settings.voice.options.zh-CN-YunyangNeural": "Yunyang (Mandarin, male)",
+      "settings.voice.options.zh-CN-liaoning-XiaobeiNeural": "Xiaobei (Northeastern Mandarin, female)",
+      "settings.voice.options.zh-CN-shaanxi-XiaoniNeural": "Xiaoni (Shaanxi dialect, female)",
+      "settings.voice.options.en-US-AriaNeural": "Aria (English, female)",
+      "settings.voice.options.en-US-GuyNeural": "Guy (English, male)",
+      "settings.voice.options.en-GB-SoniaNeural": "Sonia (English, female)",
+      "settings.voice.options.ja-JP-NanamiNeural": "Nanami (Japanese, female)",
+      "settings.rate.title": "Rate offset",
+      "settings.rate.description": "Percentage: 0 is default, positive is faster, negative is slower.",
+      "settings.pitch.title": "Pitch offset",
+      "settings.pitch.description": "In Hz: 0 is default, positive is higher, negative is lower.",
+      "settings.volume.title": "Volume offset",
+      "settings.volume.description": "Percentage: 0 is default, positive is louder, negative is quieter.",
+      "settings.format.title": "Output format",
+      "settings.format.options.mp3": "MP3 (24 kHz 96 kbps)",
+      "settings.format.options.webm": "WebM / Opus (24 kHz)",
+      "settings.voice.description": "Voice for Edge TTS; individual synthesis requests can override it with their own voice.",
+      "settings.format.description": "MP3 has the best compatibility; WebM / Opus is smaller."
+    }
+  }
+}

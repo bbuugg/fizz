@@ -69,6 +69,7 @@ import { ChatFind } from '@fizz/agent-kit/features/chat/chat-find'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useConversationActivity } from '@fizz/agent-kit/shared/lib/conversation-activity'
 import { Composer } from '@fizz/agent-kit/features/chat/composer'
+import { AutoReadAloudStopButton } from '@fizz/agent-kit/features/chat/AutoReadAloudStopButton'
 import { QuoteJumpProvider } from '@fizz/agent-kit/features/chat/quote-cards'
 import { resolveQuoteRange } from '@fizz/agent-kit/shared/lib/quote-text'
 import {
@@ -1339,14 +1340,14 @@ export interface ChatComposerProps {
   /** 命令执行上下文（与 slashCommands 一同传） */
   slashContext?: import('@fizz/agent-kit/shared/lib/slash-commands').SlashCommandContext
   /**
-   * `@` 点名文件：输入框里敲 `@` 时按文件名搜工作区（不传 = 无此功能）。
+   * `@` 点名混合搜索：输入框里敲 `@` 时同时搜文件、技能等（不传 = 无此功能）。
    *
-   * 选中后由输入框自己把 `@词` 原地换成 `@相对路径 `（就是普通正文），调用方不需要
+   * 选中后由输入框自己把 `@词` 原地换成对应类型的点名节点，调用方不需要
    * 再收一份状态 —— 发出去的内容与用户看到的一字不差。
    */
-  onSearchFiles?: (query: string) => Promise<import('@fizz/contracts/agent-api').FsSearchResult>
-  /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
-  onOpenMention?: (path: string) => void
+  onSearchMentions?: (query: string) => Promise<import('@fizz/agent-kit/shared/lib/mention-types').MentionSearchResult>
+  /** 点输入框里已经选好的点名（按 kind 做不同处理；不传 = 只上色，不可点） */
+  onOpenMention?: (item: import('@fizz/agent-kit/shared/lib/mention-types').MentionItem) => void
   /**
    * 点输入框里的引用：跳回被引用的那段消息并高亮它（不传 = 引用只是不可点的 chip）。
    *
@@ -1397,7 +1398,7 @@ export function ChatComposer({
   onAttachFiles,
   slashCommands,
   slashContext,
-  onSearchFiles,
+  onSearchMentions,
   onOpenMention,
   onOpenQuote,
   variant = 'page',
@@ -1461,7 +1462,7 @@ export function ChatComposer({
             onAttachFiles={onAttachFiles}
             slashCommands={slashCommands}
             slashContext={slashContext}
-            onSearchFiles={onSearchFiles}
+            onSearchMentions={onSearchMentions}
             onOpenMention={onOpenMention}
             onOpenQuote={onOpenQuote}
             compact={compact}
@@ -1614,7 +1615,10 @@ export function ChatSurface({
       // 工具栏与活动入口共享一行；量宽度与审批 cover 的让位规则保持一致。
       above={
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          {props.above}
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {props.above}
+            <AutoReadAloudStopButton />
+          </div>
           <ComposerDock
             app={app}
             conversationId={conversationId}
