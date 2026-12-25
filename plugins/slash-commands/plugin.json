@@ -1,0 +1,31 @@
+{
+  "id": "slash-commands",
+  "name": "快捷命令 / Slash Commands",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "description": "为输入框提供内置斜线命令（/git-commit 等） / Built-in slash commands for the composer",
+  "i18n": {
+    "en": {
+      "name": "Slash commands",
+      "description": "Built-in slash commands for the composer (such as /git-commit)",
+      "command.git-commit.title": "Commit changes",
+      "command.git-commit.description": "Have the model review the changes, write the commit message and commit"
+    }
+  },
+  "settings": [],
+  "client": {
+    "commands": [
+      {
+        "name": "git-commit",
+        "title": "提交改动",
+        "description": "让模型看当前改动、生成提交信息并提交",
+        "noArgs": true,
+        "requiresWorkspacePath": true,
+        "createConversation": false,
+        "rpc": "commit"
+      }
+    ]
+  }
+}
