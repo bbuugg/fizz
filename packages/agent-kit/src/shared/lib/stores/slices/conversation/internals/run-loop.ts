@@ -687,6 +687,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
                 // 结束、权威历史还没换下来的这一瞬，折叠条抬头会先退回计数摘要
                 ...(event.type === "finish"
                   ? {
+                      ...(event.stopReason ? { stopReason: event.stopReason, steps: event.steps, loop: event.loop } : {}),
                       ...(event.usage ? { usage: event.usage } : {}),
                       ...(event.handoff ? { handoff: event.handoff } : {}),
                       ...(event.historyReceipt ? { historyReceipt: event.historyReceipt } : {}),

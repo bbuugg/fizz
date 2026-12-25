@@ -10,6 +10,7 @@ import { plainTextOfComposer } from "@fizz/agent-kit/shared/lib/composer-doc";
 import { type QueuedMessage } from "@fizz/contracts/types";
 import { ExpandableRowText } from "@fizz/agent-kit/features/chat/ExpandableRowText";
 import { RowIconButton } from "@fizz/agent-kit/features/chat/RowIconButton";
+import { PENDING_ROW_CLASS, PENDING_TEXT_CLASS } from './queue-list';
 
 /**
  * 队列条目的拖拽类型。顺序 = 「本轮结束后依次发」的顺序。
@@ -76,19 +77,20 @@ export function QueuedRow({
       destructive: true,
     });
     if (ok) app.removeQueuedMessage(item.id);
-  }, [app, confirm, item.id, displayText]);
+  }, [app, confirm, item.id, displayText, t]);
   return (
     <SortableRow
       id={item.id}
       dragType={QUEUE_ITEM_TYPE}
       canTouch={canTouch}
+      className={PENDING_ROW_CLASS}
       moveTo={(draggedId, beforeId) =>
         app.moveQueuedMessage(draggedId, beforeId)
       }
     >
       <ExpandableRowText
         text={displayText}
-        className="text-sm text-muted-foreground"
+        className={PENDING_TEXT_CLASS}
       />
       <RowIconButton
         onClick={() => void onSend()}

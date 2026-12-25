@@ -30,14 +30,15 @@
  */
 import { EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from "@fizz/ui/empty";
 import { MessageSquare } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { ChatSurface, CopyOnlyActions } from "@fizz/agent-kit/features/chat/chat-surface";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { MessageActionRow } from "@fizz/agent-kit/features/chat/message-parts";
 import { MessageQuoteLayer } from "@fizz/agent-kit/features/chat/quotes";
-import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
+import { useMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 import {
+  openWorkspaceFileWithPlugin,
   requestOpenWorkspaceDraft,
   requestOpenWorkspaceFile,
   type WorkspaceFileOpener,
@@ -57,6 +58,7 @@ import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
 import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
+import { useConversationViewEntryHeld } from "@fizz/agent-kit/shared/lib/conversation-entry-hold";
 import { type AgentChatMessage } from "@fizz/contracts/types";
 import { MessagesLoadError } from "@fizz/agent-kit/features/chat/MessagesLoadError";
 import { NewTaskView } from "@fizz/agent-kit/features/chat/NewTaskView";
@@ -135,6 +137,14 @@ function ChatPanelInner({
   /** 命令式二次确认（重试消息会不可逆地删历史，见 `onRetry`） */
   const confirm = useConfirm();
   const { messages, streaming, activeWorkspace } = app;
+  // 手机版从列表滑入会话页时先保持消息区在骨架态；动画结束松开后才渲染 / 装载消息。
+  const entryHold = useConversationViewEntryHeld(app.activeConversationId);
+  const visibleMessages = useMemo(() => (entryHold ? [] : messages), [entryHold, messages]);
+  const messagesLoading = app.messagesLoading || entryHold;
+  const editScopeRef = useRef(app.activeConversationId);
+  editScopeRef.current = app.activeConversationId;
+  useEffect(() => () => { editScopeRef.current = null }, []);
+  const editingSteerRequestRef = useRef<string | null>(null);
   const textInput = usePromptInputActions();
   /**
    * 正在编辑重发的消息（null = 没在编辑）。编辑条引的是 `text`（原文），重发起点是 `id`。
@@ -186,6 +196,7 @@ function ChatPanelInner({
       const { workspaceId, root } = fileTargetRef.current;
       const rel = workspaceRelativePath(path, root);
       if (!workspaceId || !rel) return;
+      if (openWorkspaceFileWithPlugin(rel, workspaceId, { panelKey })) return;
       showSideTabOf(panelKey, "files");
       requestOpenWorkspaceFile(panelKey, workspaceId, rel);
     },
@@ -261,7 +272,7 @@ function ChatPanelInner({
    * 工作区按**这条会话自己的** `workspaceId` 取（`fileWorkspaceId`，分屏下两栏可能是两个
    * 项目）：搜得对项目，消息里点 chip 也落进这个标签的文件面板。
    */
-  const fileMentions = useFileMentions({
+  const fileMentions = useMentions({
     app,
     workspaceId: fileWorkspaceId,
     panelKey,
@@ -281,7 +292,7 @@ function ChatPanelInner({
   if (
     editing &&
     (editing.conversationId !== app.activeConversationId ||
-      (!app.messagesLoading && !messages.some((m) => m.id === editing.id)))
+      (!messagesLoading && !visibleMessages.some((m) => m.id === editing.id)))
   ) {
     setEditing(null);
   }
@@ -317,7 +328,15 @@ function ChatPanelInner({
    * 附件与队列编辑同款回显：从这条插话的 file parts 还原（`restoreAttachments` 是
    * 整份替换，所以「这条没附件」会顺手清掉输入框里现有的附件 —— 与「编辑」语义一致）。
    */
-  const startEditSteer = (item: AgentChatMessage): void => {
+  const startEditSteer = async (item: AgentChatMessage): Promise<void> => {
+    if (editingSteerRequestRef.current) return;
+    const scope = app.activeConversationId;
+    editingSteerRequestRef.current = item.id;
+    // 网络失败 / 已消费时不能假装撤回后再让用户编辑重发，避免同一句执行两遍。
+    let removed: boolean;
+    try { removed = await app.removeSteer(item.id) }
+    finally { editingSteerRequestRef.current = null }
+    if (!removed || editScopeRef.current !== scope) return;
     const t = textOf(item);
     setEditing(null);
     setEditingSteer({
@@ -325,7 +344,6 @@ function ChatPanelInner({
       text: t,
       conversationId: app.activeConversationId,
     });
-    void app.removeSteer(item.id);
     textInput.setInput(t);
     restoreAttachments(fileRefsOfParts(item.parts), `steer-${item.id}`);
     requestAnimationFrame(() => composerRef.current?.focus());
@@ -358,8 +376,8 @@ function ChatPanelInner({
     onClearAttachments: clearAttachments,
     onCancelUpload: cancelUpload,
     onRestoreQueueFiles: (files, seed) => restoreAttachments(files, seed),
-    // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文，调用方不再持有状态）
-    onSearchFiles: fileMentions.search,
+    // `@` 点名：混合搜索入口 + 点开已选好的点名（按类型处理；选中后由输入框原地写进正文）
+    onSearchMentions: fileMentions.search,
     onOpenMention: fileMentions.open,
     onSubmit: (text, onStarted) => {
       const target = editing;
@@ -447,7 +465,7 @@ function ChatPanelInner({
       <ChatSurface
         rootRef={panelRootRef}
         list={{
-          messages,
+          messages: visibleMessages,
           // 消息区上拉刷新（`onRefresh` → `reloadConversation`）要知道重拉哪一条 ——
           // 多标签下同时挂着好几条会话，不能读「当前会话」
           ...(app.activeConversationId ? { conversationId: app.activeConversationId } : {}),
@@ -484,14 +502,14 @@ function ChatPanelInner({
           // 会话历史加载失败：错误态 + 重试（替代原本静默吞掉的空视图）
           error:
             app.messagesError &&
-            !app.messagesLoading &&
-            messages.length === 0 ? (
+            !messagesLoading &&
+            visibleMessages.length === 0 ? (
               <MessagesLoadError
                 error={app.messagesError}
                 onRetry={app.retryLoadMessages}
               />
             ) : undefined,
-          loading: app.messagesLoading,
+          loading: messagesLoading,
           statusToastsActive: active,
           // 新建 ACP 会话首条消息期间，发送链会自行探测 / 恢复 session；禁止空列表兜底
           // 再并发重载一遍，否则 loading / transcript / scrollResetSeq 会互相覆盖。
@@ -558,6 +576,7 @@ function ChatPanelInner({
                          */
                         const rel = workspaceRelativePath(change.path, fileWorkspaceRoot);
                         if (!fileWorkspaceId || !rel) return;
+                        if (openWorkspaceFileWithPlugin(rel, fileWorkspaceId, { panelKey })) return;
                         showSideTabOf(panelKey, "files");
                         requestOpenWorkspaceFile(panelKey, fileWorkspaceId, rel, {
                           viewMode: "edit",
@@ -610,6 +629,8 @@ function ChatPanelInner({
             // 正在编辑重发的那条不挂 —— 编辑标识在「输入框上的编辑条 + 这条消息的描边」上，
             // 操作行再杵着只会诱导用户对着要重发的内容点删除（「流式末条不挂」由 MessageList 统一挡掉）
             if (message.id === editing?.id) return null;
+            // 会话进行中（或正在删历史）不允许改历史：编辑 / 重试 / 删除都先藏起来
+            const historyLocked = streaming || app.messagesDeleting;
             return (
               <MessageActionRow
                 message={message}
@@ -631,7 +652,7 @@ function ChatPanelInner({
                    * 还会连带重新跑一轮（费 token）。与队列删除同一形态：`useConfirm` 弹 AlertDialog，
                    * 描述里带上原文摘要，让人看清删的是哪条。
                    */
-                  streaming || app.messagesDeleting
+                  historyLocked
                     ? undefined
                     : () => {
                         const text = textOf(message);
@@ -674,7 +695,7 @@ function ChatPanelInner({
                         })();
                       }
                 }
-                onEdit={() => {
+                onEdit={historyLocked ? undefined : () => {
                   const t = textOf(message);
                   const fileParts = message.parts.filter(
                     (p) => p.type === "file",
@@ -701,7 +722,7 @@ function ChatPanelInner({
                   });
                   requestAnimationFrame(() => composerRef.current?.focus());
                 }}
-                onDelete={(mode) => {
+                onDelete={historyLocked ? undefined : (mode) => {
                   void (mode === "single"
                     ? app.deleteMessage(message.id)
                     : app.deleteMessagesFrom(message.id));
