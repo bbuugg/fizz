@@ -1,0 +1,37 @@
+{
+  "id": "pdf-viewer",
+  "name": "PDF 预览",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "接管工作区 PDF 文件打开：在插件标签页里用浏览器原生查看器预览，支持页码、缩放、搜索、打印与下载。",
+  "i18n": {
+    "en": {
+      "name": "PDF Preview",
+      "description": "Opens workspace PDF files in a plugin tab with the browser's native viewer: page navigation, zoom, search, print and download.",
+      "surface.pdf-viewer.title": "PDF Preview"
+    }
+  },
+  "settings": [],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "pdf-viewer",
+        "title": "PDF 预览",
+        "order": 0
+      }
+    ],
+    "fileOpeners": [
+      {
+        "id": "pdf",
+        "extensions": ["pdf"],
+        "surfaceId": "pdf-viewer",
+        "priority": 0
+      }
+    ]
+  }
+}
