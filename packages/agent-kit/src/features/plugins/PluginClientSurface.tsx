@@ -14,18 +14,41 @@
  * 这块屏幕全归插件：它自己画头、自己放按钮。宿主只保留「刷新 / 重试」这种插件不该管
  * 的东西（出错时才出现）。
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { AppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import {
+  createPluginTranslator,
+  localizePluginSettings,
+  localizePluginText
+} from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openPluginTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import {
+  activePluginView,
+  isPluginViewStackMode,
+  pushPluginView,
+  registerPluginViewCloseGuard,
+  setPluginViewTitle
+} from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { initStateClient, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
+import { getPluginSurfaces, refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import { openPluginSidePanelViaBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { refreshSpeechProviders } from '@fizz/agent-kit/shared/lib/speech-status'
+import { refreshTtsProviders } from '@fizz/agent-kit/shared/lib/tts-status'
 import { getZmodemBridge, openPluginSocket } from '@fizz/agent-client/web-host'
+import type { PluginsResponse } from '@fizz/agent-client/api'
+import type { PluginSettingValue } from '@fizz/plugin'
 import { Button } from '@fizz/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Spinner } from '@fizz/ui/spinner'
+import { PluginSettingsForm } from '@fizz/agent-kit/shared/components/PluginsPanel'
+import { openConversationTab } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import {
   loadPluginClient,
   unloadPluginClient,
@@ -88,6 +111,98 @@ class PluginSurfaceBoundary extends React.Component<
   }
 }
 
+/** 通用插件设置弹窗：渲染当前插件声明的设置项（任意插件可用，不写死具体插件） */
+function PluginSettingsDialog({
+  open,
+  onOpenChange,
+  pluginId,
+  app,
+  apiRef
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  pluginId: string
+  app: AgentApp
+  apiRef: { current: AgentApp['api'] }
+}) {
+  const tr = useT()
+  const language = useLanguage()
+  const [data, setData] = useState<PluginsResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const api = apiRef.current
+    if (!api) return
+    setLoading(true)
+    setError(null)
+    try {
+      setData(await api.listGlobalPlugins())
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [apiRef])
+
+  useEffect(() => {
+    if (open) void load()
+  }, [open, load])
+
+  const save = useCallback(
+    async (patch: Record<string, PluginSettingValue | null>) => {
+      const api = apiRef.current
+      if (!api) throw new Error(tr('未连接服务端'))
+      await api.savePluginConfig(pluginId, patch)
+      await load()
+      refreshPluginSurfaces(app)
+      await refreshSpeechProviders(true)
+      await refreshTtsProviders(true)
+    },
+    [apiRef, pluginId, load, app, tr]
+  )
+
+  const descriptor = data?.plugins.find((item) => item.id === pluginId)
+  const settings = data?.ui[pluginId]?.settings ?? descriptor?.manifest.settings ?? []
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="shrink-0 border-b border-border/60 px-4 pt-4 pb-3 pr-12">
+          <DialogTitle>
+            {descriptor
+              ? localizePluginText(descriptor.manifest.i18n, language, 'name', descriptor.name)
+              : tr('插件设置')}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {loading && !data ? (
+            <div className="flex items-center justify-center py-10">
+              <Spinner className="size-4 text-muted-foreground" />
+            </div>
+          ) : error ? (
+            <div className="flex flex-col items-start gap-3 py-4">
+              <p className="text-sm text-muted-foreground">{error}</p>
+              <Button size="sm" variant="outline" onClick={() => void load()}>
+                {tr('重试')}
+              </Button>
+            </div>
+          ) : settings.length === 0 ? (
+            <p className="py-6 text-sm text-muted-foreground">{tr('该插件没有可配置的设置项')}</p>
+          ) : (
+            <PluginSettingsForm
+              settings={localizePluginSettings(settings, descriptor?.manifest.i18n, language)}
+              onSave={save}
+              pluginId={pluginId}
+              api={apiRef.current}
+            />
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function PluginClientSurface({
   app,
   pluginId,
@@ -96,6 +211,11 @@ export function PluginClientSurface({
   params,
   clientRev,
   tabKey,
+  viewEntryId,
+  onTitleChange,
+  hostPanelKey,
+  conversationId,
+  inline,
   className
 }: {
   app: AgentApp
@@ -107,13 +227,32 @@ export function PluginClientSurface({
   clientRev?: string
   /** 当前标签 key（标题更新 / 关闭守卫用；侧栏面没有） */
   tabKey?: string
+  /** 手机版插件视图栈里这一页的栈条目 id；普通标签面 / 侧栏面不传 */
+  viewEntryId?: number
+  /** 非主区域标签（如 SidePanel 标签）承载时：`ctx.setTitle` 改由它回写标题，不传 tabKey */
+  onTitleChange?: (label: string) => void
+  /** 当前面若宿主在某个对话的 SidePanel 里：它所属对话的标签 key，供 `ctx.openView` 落到同一 SidePanel */
+  hostPanelKey?: string
+  /** 当前活动会话 id（composer 槽位随会话渲染时传入） */
+  conversationId?: string
+  /** 行内槽位模式（输入框上方）：不占整高、加载中不显示大 spinner、不加外层 overflow 容器 */
+  inline?: boolean
   className?: string
 }) {
   const [module, setModule] = useState<PluginClientModule | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const appContext = useContext(AppContext)
   const workspaceId = app.activeWorkspaceId ?? undefined
+  const confirm = useConfirm()
   const tr = useT()
+  const language = useLanguage()
+  /** 插件自己的翻译器：词典来自 bundle 导出的 messages，只查本插件词条 */
+  const pluginI18n = useMemo(() => {
+    const t = createPluginTranslator(module?.messages, language)
+    return { language, t }
+  }, [module?.messages, language])
 
   /*
    * `app.api` **每次渲染都是新对象**（`agentAppFrom` 里 `getApi()` 现造），绝不能进
@@ -137,8 +276,7 @@ export function PluginClientSurface({
       fetchCode: async () => {
         const current = apiRef.current
         if (!current) throw new Error(tr('还没连上服务端'))
-        // 项目级插件只在项目插件根里：不带 workspaceId 会 404
-        return await current.loadPluginClient(pluginId, workspaceId)
+        return await current.loadPluginClient(pluginId)
       }
     })
       .then((loaded) => {
@@ -154,14 +292,15 @@ export function PluginClientSurface({
 
   /** 插件调服务端半的方法：`ctx.rpc('list')` */
   const rpc = useCallback(
-    async <T,>(method: string, payload?: unknown): Promise<T> => {
+    async <T,>(method: string, payload?: unknown, options?: { workspaceId?: string }): Promise<T> => {
       const current = apiRef.current
       if (!current) throw new Error(tr('还没连上服务端'))
+      const targetWorkspaceId = options?.workspaceId ?? workspaceId
       const result = await current.pluginRpc({
         pluginId,
         method,
         ...(payload === undefined ? {} : { payload }),
-        ...(workspaceId ? { workspaceId } : {})
+        ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {})
       })
       if (!result.ok) {
         throw new Error(result.error || tr('插件方法「{method}」调用失败', { method }))
@@ -182,26 +321,76 @@ export function PluginClientSurface({
   )
 
   /**
-   * 插件请求开标签页。走 `openPluginTab`：同一个面 + 同一份 params 只聚焦已有标签，
-   * 不重复开。标签 key / 拖拽分屏 / 关闭保护都归宿主。
+   * 插件请求打开一页。
+   *
+   * - 桌面 / web（多标签）：走 `openPluginTab`，同一个面 + 同一份 params 只聚焦已有标签；
+   * - 手机版（视图栈开启）：在**当前插件标签内部**压入一页，上一页常驻挂载隐藏，
+   *   返回时逐级 pop，不会因为单标签替换把根页面摘掉。
+   *
+   * 侧栏面没有 tabKey（不是主区域标签页），照旧开插件新标签。
+   * 目标面声明了 `placement: 'sidePanel'` 时改开到对话右侧 SidePanel（优先当前宿主所在 SidePanel）。
    */
   const openView = useCallback(
     (req: Parameters<PluginClientRenderContext['openView']>[0]) => {
+      const targetSurface = getPluginSurfaces().find(
+        (s) => s.pluginId === pluginId && s.kind === 'view' && s.id === req.surfaceId
+      )
+      const localizedTitle = targetSurface
+        ? localizePluginText(
+            targetSurface.pluginI18n,
+            language,
+            `surface.${targetSurface.id}.title`,
+            targetSurface.title
+          )
+        : ''
+      if (targetSurface?.placement === 'sidePanel') {
+        const sideLabel = req.label?.trim() || localizedTitle || tr('插件')
+        const opened = openPluginSidePanelViaBridge({
+          panelKey: hostPanelKey ?? null,
+          pluginId,
+          surfaceId: req.surfaceId,
+          label: sideLabel,
+          title: req.title?.trim() || sideLabel,
+          ...(req.params ? { params: req.params } : {}),
+          ...(targetSurface.icon || targetSurface.pluginIcon
+            ? { icon: (targetSurface.icon || targetSurface.pluginIcon) as string }
+            : {})
+        })
+        if (!opened) notify.info(tr('没有可用的对话面板'))
+        return
+      }
+      const label = req.label?.trim() || localizedTitle || tr('插件')
+      const title = req.title?.trim() || req.label?.trim() || localizedTitle || tr('插件界面')
+      if (tabKey && isPluginViewStackMode()) {
+        pushPluginView(tabKey, {
+          pluginId,
+          surfaceId: req.surfaceId,
+          ...(req.params ? { params: req.params } : {}),
+          label,
+          title
+        })
+        return
+      }
       openPluginTab({
         pluginId,
         surfaceId: req.surfaceId,
         ...(req.params ? { params: req.params } : {}),
-        label: req.label?.trim() || tr('插件'),
-        title: req.title?.trim() || req.label?.trim() || tr('插件界面')
+        label,
+        title
       })
     },
-    [pluginId, tr]
+    [pluginId, tabKey, hostPanelKey, language, notify, tr]
   )
 
   /** 关闭 / 刷新守卫由插件注册；tabKey 变了要重新挂登记 */
   const closeGuardRef = useRef<(() => boolean | Promise<boolean>) | null>(null)
   useEffect(() => {
     if (!tabKey) return
+    // 视图栈模式下多页共用一个标签 key：按栈条目单独登记，由 PluginTabContent 统一向
+    // 当前栈内各页询问；否则后挂载的隐藏页会把顶页守卫覆盖掉。
+    if (viewEntryId !== undefined) {
+      return registerPluginViewCloseGuard(viewEntryId, () => closeGuardRef.current)
+    }
     return registerTabCloseGuard(tabKey, {
       beforeClose: async () => {
         const guard = closeGuardRef.current
@@ -222,13 +411,23 @@ export function PluginClientSurface({
         }
       }
     })
-  }, [tabKey])
+  }, [tabKey, viewEntryId])
 
   const setTitle = useCallback(
     (label: string) => {
-      if (tabKey) setToolTabTitle(tabKey, label)
+      if (onTitleChange) {
+        onTitleChange(label)
+        return
+      }
+      if (!tabKey) return
+      if (viewEntryId !== undefined) {
+        setPluginViewTitle(tabKey, viewEntryId, label)
+        if (activePluginView(tabKey)?.id === viewEntryId) setToolTabTitle(tabKey, label)
+        return
+      }
+      setToolTabTitle(tabKey, label)
     },
-    [tabKey]
+    [onTitleChange, tabKey, viewEntryId]
   )
 
   const setCloseGuard = useCallback((guard: (() => boolean | Promise<boolean>) | null) => {
@@ -274,36 +473,78 @@ export function PluginClientSurface({
     return await bridge.saveFileTo(target, data)
   }, [])
 
+  /** 打开任意会话（优先走 AppContext 的 canonical 打开路径，负责切工作区与标签） */
+  const openConversation = useCallback(
+    (conversationId: string, targetWorkspaceId?: string) => {
+      if (typeof conversationId !== 'string' || !conversationId.trim()) return
+      if (appContext) {
+        appContext.openConversation(conversationId, targetWorkspaceId)
+      } else {
+        openConversationTab(conversationId)
+      }
+    },
+    [appContext]
+  )
+
+  const openPluginSettings = useCallback(() => setSettingsOpen(true), [])
+
+  const activeWorkspaceId = app.activeWorkspaceId
+  const fetchWorkspaceFileUrl = useCallback(
+    async (path: string, targetWorkspaceId?: string): Promise<string> => {
+      const current = apiRef.current
+      if (!current) throw new Error(tr('还没连上服务端'))
+      const wsId = targetWorkspaceId || activeWorkspaceId
+      if (!wsId) throw new Error(tr('没有可用的工作区'))
+      return await current.fetchWorkspaceMedia(wsId, path)
+    },
+    [activeWorkspaceId, tr]
+  )
+
   const context = useMemo<PluginClientRenderContext>(
     () => ({
       pluginId,
       surfaceId: id,
       kind,
+      i18n: pluginI18n,
+      t: pluginI18n.t,
       ...(params ? { params } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(conversationId ? { conversationId } : {}),
+      confirm,
       openView,
       rpc,
+      fetchWorkspaceFileUrl,
       notify,
       openSocket,
       subscribe,
       setTitle,
       setCloseGuard,
       pickFiles,
-      saveFile
+      saveFile,
+      openConversation,
+      openPluginSettings
     }),
     [
       pluginId,
       id,
       kind,
+      pluginI18n,
       params,
+      workspaceId,
+      conversationId,
+      confirm,
       openView,
       rpc,
+      fetchWorkspaceFileUrl,
       notify,
       openSocket,
       subscribe,
       setTitle,
       setCloseGuard,
       pickFiles,
-      saveFile
+      saveFile,
+      openConversation,
+      openPluginSettings
     ]
   )
 
@@ -314,6 +555,7 @@ export function PluginClientSurface({
   }, [pluginId])
 
   if (error) {
+    if (inline) return null
     return (
       <div className={cn('flex h-full flex-col items-center justify-center gap-3 p-6', className)}>
         <AlertTriangle className="size-6 text-destructive" />
@@ -328,6 +570,7 @@ export function PluginClientSurface({
   }
 
   if (!module) {
+    if (inline) return null
     return (
       <div className={cn('flex h-full items-center justify-center', className)}>
         <Spinner className="size-4 text-muted-foreground" />
@@ -336,7 +579,7 @@ export function PluginClientSurface({
   }
 
   return (
-    <div className={cn('h-full min-h-0 overflow-hidden', className)}>
+    <div className={cn(inline ? 'min-w-0' : 'h-full min-h-0 overflow-hidden', className)}>
       <PluginSurfaceBoundary
         key={`${pluginId}:${clientRev ?? attempt}:${id}`}
         title={tr('插件界面崩了')}
@@ -345,6 +588,13 @@ export function PluginClientSurface({
       >
         {module.render(id, context)}
       </PluginSurfaceBoundary>
+      <PluginSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        pluginId={pluginId}
+        app={app}
+        apiRef={apiRef}
+      />
     </div>
   )
 }

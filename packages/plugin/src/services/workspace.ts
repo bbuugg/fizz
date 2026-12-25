@@ -21,6 +21,7 @@
  */
 import { isAbsolute, join, normalize, relative } from 'node:path'
 import { Service } from '../service'
+import { currentPluginCallContext } from '../call-context'
 import type { Context } from '../context'
 
 export interface WorkspaceInfo {
@@ -38,18 +39,43 @@ export interface WorkspaceInfo {
 }
 
 export class WorkspaceService extends Service {
-  /** 工作区根目录（已归一化） */
-  readonly path: string
-  /** 项目显示名 */
-  readonly label: string
-  /** 远端工作区（见 `WorkspaceInfo.remote`） */
-  readonly remote: boolean
+  /** 固定工作区（测试 / 旧调用方）；缺省时按调用期上下文现读 */
+  private readonly fixed?: WorkspaceInfo
 
-  constructor(ctx: Context, info: WorkspaceInfo) {
+  constructor(ctx: Context, info?: WorkspaceInfo) {
     super(ctx)
-    this.path = normalize(String(info?.path ?? ''))
-    this.label = String(info?.name ?? '')
-    this.remote = info?.remote === true
+    if (info) {
+      this.fixed = {
+        path: normalize(String(info.path ?? '')),
+        ...(info.name !== undefined ? { name: String(info.name) } : {}),
+        ...(info.remote === true ? { remote: true } : {})
+      }
+    }
+  }
+
+  private current(): WorkspaceInfo {
+    const info = this.fixed ?? currentPluginCallContext()?.workspace
+    if (!info) {
+      throw new Error(
+        'workspace 服务未提供：当前调用没有绑定工作区（回合请用 inject: ["workspace"] 声明依赖）'
+      )
+    }
+    return info
+  }
+
+  /** 工作区根目录（已归一化） */
+  get path(): string {
+    return normalize(String(this.current().path ?? ''))
+  }
+
+  /** 项目显示名 */
+  get label(): string {
+    return String(this.current().name ?? '')
+  }
+
+  /** 远端工作区（见 `WorkspaceInfo.remote`） */
+  get remote(): boolean {
+    return this.current().remote === true
   }
 
   get name(): string {

@@ -7,31 +7,17 @@
  * - 给前端半提供 `ctx.rpc.handle(...)` 的数据入口。
  *
  * RPC 走 `plugin-runtime.ts` 的长驻运行时（跨调用保留连接 / 缓存，指纹变化自动重建）；
- * 界面清单仍用一次性的临时 context 收集声明，读完即拆。
+ * 界面清单完全来自静态 manifest，不加载插件模块、不执行 apply。
  */
-import {
-  HooksService,
-  ModelsService,
-  PluginStorageService,
-  PluginStreamService,
-  PluginWsService,
-  PromptService,
-  RpcService,
-  ToolsService,
-  UiService,
-  WorkspaceService,
-  createAppContext
-} from '@fizz/plugin'
-import { loadPluginModule } from '@fizz/plugin/loader'
-import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/contracts/agent-api'
 import {
   clientBundleRev,
   discoverServerPlugins,
-  pluginDataDir,
   surfaceKeyOf,
   withRuntimeConfig
 } from './plugin-roots'
-import { domain, emitServerEvent } from './state'
+import { withPluginCallContext, type PluginCallContext, type WorkspaceInfo } from '@fizz/plugin'
+import { domain } from './state'
 import { agentPrefs } from './prefs'
 import { getPluginRuntime, invalidatePluginRuntime } from './plugin-runtime'
 
@@ -50,45 +36,45 @@ export async function invokePluginRpc(opts: {
 }): Promise<{ ok: true; data: unknown } | { ok: false; status: 404 | 400; error: string }> {
   try {
     const workspace = opts.workspaceId ? domain.getWorkspace(opts.workspaceId) : undefined
-    const all = await discoverServerPlugins({
-      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
-      ...(workspace?.path ? { workspacePath: workspace.path } : {})
-    })
-    const descriptor = all.find((p) => p.id === opts.pluginId)
-    if (!descriptor) {
-      await invalidatePluginRuntime(opts.pluginId)
-      return { ok: false, status: 404, error: `找不到插件 ${opts.pluginId}（可能已被删除 / 停用）` }
+    const callContext: PluginCallContext = {
+      language: domain.getLanguage() === 'en' ? 'en' : 'zh',
+      ...(workspace ? { workspace: workspaceInfo(workspace) } : {})
     }
-    if (!descriptor.enabled) {
-      await invalidatePluginRuntime(opts.pluginId)
-      return { ok: false, status: 404, error: `插件「${descriptor.name}」已停用，先在设置里开启它` }
-    }
-    const runtime = await getPluginRuntime(descriptor, {
-      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
-      ...(workspace?.path ? { workspacePath: workspace.path } : {})
-    })
-    if (!runtime.rpc.methods().length) {
-      return {
-        ok: false,
-        status: 404,
-        error: `插件「${descriptor.name}」没有注册任何 RPC 方法（服务端半要写 ctx.rpc.handle(...)）`
+    return await withPluginCallContext(callContext, async () => {
+      const all = await discoverServerPlugins()
+      const descriptor = all.find((p) => p.id === opts.pluginId)
+      if (!descriptor) {
+        await invalidatePluginRuntime(opts.pluginId)
+        return { ok: false, status: 404, error: `找不到插件 ${opts.pluginId}（可能已被删除 / 停用）` }
       }
-    }
-    const controller = new AbortController()
-    const timeoutMs = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
-    const data = await runWithTimeout(
-      'rpc',
-      Promise.resolve(
-        runtime.rpc.invoke(opts.method, opts.payload, {
-          ...(workspace?.path ? { workspacePath: workspace.path } : {}),
-          origin: 'surface',
-          signal: controller.signal
-        })
-      ),
-      timeoutMs,
-      () => controller.abort()
-    )
-    return { ok: true, data: data ?? null }
+      if (!descriptor.enabled) {
+        await invalidatePluginRuntime(opts.pluginId)
+        return { ok: false, status: 404, error: `插件「${descriptor.name}」已停用，先在设置里开启它` }
+      }
+      const runtime = await getPluginRuntime(descriptor)
+      if (!runtime.rpc.methods().length) {
+        return {
+          ok: false,
+          status: 404,
+          error: `插件「${descriptor.name}」没有注册任何 RPC 方法（服务端半要写 ctx.rpc.handle(...)）`
+        }
+      }
+      const controller = new AbortController()
+      const timeoutMs = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
+      const data = await runWithTimeout(
+        'rpc',
+        Promise.resolve(
+          runtime.rpc.invoke(opts.method, opts.payload, {
+            ...(workspace?.path ? { workspacePath: workspace.path } : {}),
+            origin: 'surface',
+            signal: controller.signal
+          })
+        ),
+        timeoutMs,
+        () => controller.abort()
+      )
+      return { ok: true, data: data ?? null }
+    })
   } catch (err) {
     return { ok: false, status: 400, error: err instanceof Error ? err.message : String(err) }
   }
@@ -128,72 +114,31 @@ async function runWithTimeout<T>(
  * 只列**已启用**的（停用的插件不该出现在界面清单里）。
  * 单个插件加载失败只进 `errors`，不影响其它插件 —— 界面清单挂掉比它慢更糟。
  */
-export async function listPluginSurfaces(opts: {
-  workspaceId?: string
-}): Promise<{ surfaces: PluginSurfaceView[]; errors: string[] }> {
-  const workspaceId = opts.workspaceId || undefined
-  const workspace = workspaceId ? domain.getWorkspace(workspaceId) : undefined
-  const all = await discoverServerPlugins({
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(workspace?.path ? { workspacePath: workspace.path } : {})
-  })
+export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; errors: string[]; enabledPluginIds: string[] }> {
+  const all = await discoverServerPlugins()
   const enabled = withRuntimeConfig(all.filter((p) => p.enabled))
+  const globalHidden = new Set(domain.getGlobalPluginSettings().hiddenActivities ?? [])
   const surfaces: PluginSurfaceView[] = []
+  const fileOpeners: PluginFileOpenerView[] = []
+  const commands: PluginCommandView[] = []
   const errors: string[] = []
 
   for (const item of enabled) {
     const clientSurfaces = item.manifest.client?.surfaces ?? []
-    // 没有前端面的插件不占界面清单，不必为了它跑一遍 apply
-    if (!clientSurfaces.length) continue
-    const clientRev = await clientBundleRev(item.clientFile)
-    if (!clientRev) {
+    const clientCommands = item.manifest.client?.commands ?? []
+    // 没有前端面也没有命令的插件不占界面清单，不必为了它跑一遍 apply
+    if (!clientSurfaces.length && !clientCommands.length) continue
+    const clientRev = clientSurfaces.length ? await clientBundleRev(item.clientFile) : undefined
+    if (clientSurfaces.length && !clientRev) {
       errors.push(`${item.name}：plugin.json 声明了 client.surfaces，但 client.entry 文件不存在`)
       continue
     }
-    const ctx = createAppContext(`plugin-ui:list:${item.name}`)
-    ctx.set('tools', new ToolsService(ctx))
-    ctx.set('prompt', new PromptService(ctx))
-    ctx.set('hooks', new HooksService(ctx))
-    const ui = new UiService(ctx)
-    ctx.set('ui', ui)
-    ctx.set('models', new ModelsService(ctx))
-    ctx.set('rpc', new RpcService(ctx))
-    ctx.set('ws', new PluginWsService(ctx))
-    ctx.set('storage', new PluginStorageService(ctx, pluginDataDir(item.id)))
-    ctx.set(
-      'stream',
-      new PluginStreamService(ctx, (event, data) => {
-        emitServerEvent({
-          type: 'plugin-event',
-          pluginId: item.id,
-          event,
-          data,
-          at: Date.now()
-        })
-      })
-    )
-    if (workspace?.path) {
-      ctx.set(
-        'workspace',
-        new WorkspaceService(ctx, {
-          path: workspace.path,
-          ...(workspace.name ? { name: workspace.name } : {})
-        })
-      )
-    }
     try {
-      const plugin = await loadPluginModule(item.file)
-      const fork = ctx.plugin(plugin, item.config)
-      /**
-       * 显示名优先用**插件自己声明的** `name`：文件发现的 `item.name` 只是文件名
-       * （`demo.ts` → `demo`），而插件里常写中文名（「演示插件」）。函数式插件没有
-       * 声明名，`plugin.name` 会是函数名，也够用。
-       */
-      const declared = (plugin as { name?: unknown } | null)?.name
-      const pluginName = typeof declared === 'string' && declared ? declared : item.name
-      /** 插件级图标：清单里写的优先，否则用 `apply()` 里 `ctx.ui.icon(...)` 声明的那个 */
-      const pluginIcon = item.manifest.icon ?? ui.iconValue
-      const activityDecl = item.manifest.client?.activity
+      const pluginName = item.manifest.name
+      /** 列表不为取图标执行任意插件代码。 */
+      const pluginIcon = item.manifest.icon
+      const hiddenActivity = globalHidden.has(item.id)
+      const activityDecl = hiddenActivity ? undefined : item.manifest.client?.activity
       const pluginActivity = activityDecl
         ? {
             id: activityDecl.id?.trim() || item.id,
@@ -208,6 +153,7 @@ export async function listPluginSurfaces(opts: {
       const pluginMeta = {
         ...(pluginIcon ? { pluginIcon } : {}),
         ...(item.manifest.description ? { pluginDescription: item.manifest.description } : {}),
+        ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {}),
         ...(item.manifest.version ? { pluginVersion: item.manifest.version } : {}),
         ...(pluginActivity ? { pluginActivity } : {})
       }
@@ -223,14 +169,44 @@ export async function listPluginSurfaces(opts: {
           ...(decl.icon ? { icon: decl.icon } : {}),
           ...pluginMeta,
           order: typeof decl.order === 'number' ? decl.order : 0,
-          clientRev
+          clientRev: clientRev ?? ''
         })
       }
-      await fork.dispose()
+      for (const decl of clientCommands) {
+        commands.push({
+          pluginId: item.id,
+          pluginName,
+          name: decl.name,
+          title: decl.title,
+          description: decl.description,
+          ...(decl.argsHint ? { argsHint: decl.argsHint } : {}),
+          ...(decl.noArgs !== undefined ? { noArgs: decl.noArgs } : {}),
+          ...(decl.noAttachments !== undefined ? { noAttachments: decl.noAttachments } : {}),
+          ...(decl.requiresFullAccess !== undefined ? { requiresFullAccess: decl.requiresFullAccess } : {}),
+          ...(decl.requiresBuiltinAgent !== undefined ? { requiresBuiltinAgent: decl.requiresBuiltinAgent } : {}),
+          ...(decl.requiresWorkspacePath !== undefined ? { requiresWorkspacePath: decl.requiresWorkspacePath } : {}),
+          ...(decl.confirm ? { confirm: decl.confirm } : {}),
+          rpc: decl.rpc ?? decl.name,
+          ...(decl.statusRpc ? { statusRpc: decl.statusRpc } : {}),
+          ...(decl.createConversation !== undefined ? { createConversation: decl.createConversation } : {}),
+          ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {})
+        })
+      }
+      for (const decl of item.manifest.client?.fileOpeners ?? []) {
+        const targetSurface = clientSurfaces.find((s) => s.id === decl.surfaceId)
+        fileOpeners.push({
+          pluginId: item.id,
+          pluginName,
+          id: decl.id,
+          surfaceId: decl.surfaceId,
+          extensions: decl.extensions,
+          priority: decl.priority ?? 0,
+          placement: targetSurface?.placement === 'sidePanel' ? 'sidePanel' : 'tab',
+          ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {})
+        })
+      }
     } catch (err) {
       errors.push(`${item.name}（${item.file}）：${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      await ctx.dispose()
     }
   }
 
@@ -242,5 +218,24 @@ export async function listPluginSurfaces(opts: {
       a.pluginName.localeCompare(b.pluginName) ||
       a.id.localeCompare(b.id)
   )
-  return { surfaces, errors }
+  fileOpeners.sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      a.pluginName.localeCompare(b.pluginName) ||
+      a.id.localeCompare(b.id)
+  )
+  return { surfaces, fileOpeners, commands, errors, enabledPluginIds: enabled.map((item) => item.id) }
+}
+
+/** 把工作区领域对象转成插件调用期上下文的工作区信息 */
+export function workspaceInfo(workspace: {
+  path?: string | null
+  name?: string
+  remote?: unknown
+}): WorkspaceInfo {
+  return {
+    path: workspace.path ?? '',
+    ...(workspace.name ? { name: workspace.name } : {}),
+    ...(workspace.remote ? { remote: true } : {})
+  }
 }

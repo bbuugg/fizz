@@ -4,5 +4,38 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "让 Agent 执行的 shell 命令透明地走一遍 RTK，自动过滤冗长输出"
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "让 Agent 执行的 shell 命令透明地走一遍 RTK，自动过滤冗长输出",
+  "settings": [
+    {
+      "id": "enabled",
+      "title": "启用 RTK 命令重写",
+      "type": "boolean",
+      "default": false,
+      "description": "打开后 git status 这类命令会被改写成 rtk git status（输出在 rtk 进程里过滤，省 token）。想对单条命令不过滤：写成 rtk bypass <命令> —— 各平台各 shell 都合法。Windows 上别用 RTK_DISABLED=1 <命令>：那是 POSIX 语法，没有 Git Bash 时会直接报「不是内部或外部命令」。"
+    },
+    {
+      "id": "bin",
+      "title": "rtk 可执行文件",
+      "type": "string",
+      "default": "rtk"
+    },
+    {
+      "id": "timeoutMs",
+      "title": "单次重写超时（毫秒）",
+      "type": "number",
+      "default": 300
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "RTK command rewriting",
+      "description": "Transparently passes shell commands run by the Agent through RTK to filter verbose output automatically",
+      "settings.enabled.title": "Enable RTK command rewriting",
+      "settings.enabled.description": "When on, commands like git status are rewritten to rtk git status (output filtered inside RTK to save tokens). To bypass for one command, prefix it with rtk bypass <command>. On Windows avoid RTK_DISABLED=1 <command> (POSIX syntax that fails without Git Bash).",
+      "settings.bin.title": "rtk executable",
+      "settings.timeoutMs.title": "Rewrite timeout per call (ms)"
+    }
+  }
 }

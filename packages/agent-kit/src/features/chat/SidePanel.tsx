@@ -16,14 +16,16 @@
  * 4. 宽度过渡只服务于「展开 / 收起」，**跟着容器尺寸**变化的那一次不做过渡（那是「跟着
  *    容器走」，有动画就像被挤了一下）。
  *
- * 两种形态：
- * - **挤压**（桌面 / 平板，包括容器较窄的情况）：面板是内容区右侧的兄弟节点，展开时把
- *   内容区压窄（最小 `MIN_CONTENT_WIDTH`），并保留拖拽调宽；
- * - **覆盖全屏**（只有手机这种窄视口尺寸，或用户主动点了最大化）：面板改为盖在内容之上
- *   并铺满容器 —— 所以**调用方必须把它放进一个 `relative` 的容器**里。
+ * 两种形态由容器宽度决定：
+ * - **挤压**（宽容器）：面板是内容区右侧的兄弟节点，展开时把内容区压窄（最小
+ *   `MIN_CONTENT_WIDTH`）；
+ * - **覆盖全屏**（窄容器 / 手机，或用户主动点了最大化）：内容区本来就没地方可让（平板
+ *   这类小屏也会走这里），面板改为盖在内容之上并铺满容器 —— 所以**调用方必须把它放进
+ *   一个 `relative` 的容器**里。
  *
- * 宽度**按 `scope` 各记一份**（`lib/panel-width.ts`）：主会话传会话 key，所以每个会话
- * 记住自己的面板宽度，开合状态（`panelSessions[sessionKey].sideTab`）与它同一作用域。
+ * 宽度与最大化状态**都按 `scope` 各记一份**（`lib/panel-width.ts` / `lib/panel-maximized.ts`）：
+ * 主会话传会话 key，所以每个会话记住自己的面板宽度与是否全屏，开合状态
+ * （`panelSessions[sessionKey].sideTab`）与它们同一作用域。
  *
  * `ConversationTab` 给**每个对话标签**各渲染一份本组件（标签自带自己的面板），于是
  * xterm / 文件树 / 未保存的编辑内容在标签之间互不影响、切走也不丢。`parked` 保留给
@@ -50,6 +52,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { useDrag, useDragLayer, useDrop } from 'react-dnd'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ListX, Maximize2, Minimize2, PanelLeftClose, PanelRightClose, PanelTopClose, RefreshCw, Split, SquareX, X } from 'lucide-react'
 import {
   ContextMenu,
@@ -81,6 +84,7 @@ import {
 import { activateTab, alignToTabs, applyAutoLayout, groupOfTab, initialState, moveGroupToGroup, moveTabToGroup, reorderInGroup, splitTabToGroup, type PanelLayoutMode, type PanelLayoutOrientation, type PanelState } from '@fizz/agent-kit/shared/lib/panel-groups'
 import { childPaneEdges, collectGroupIds, paneGroupRects, ROOT_EDGES, updateSizes, type PaneEdges, type PaneGroupRect, type PaneNode } from '@fizz/agent-kit/shared/lib/pane-layout'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
+import { setPanelMaximized, usePanelMaximized } from '@fizz/agent-kit/shared/lib/panel-maximized'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { sideTabCloseKeys, type SideTabCloseAction } from '@fizz/agent-kit/features/chat/side-panel-actions'
@@ -319,7 +323,7 @@ function SidePanelGroup({
   onCollapse?: () => void
   /** 面板是否处于最大化（覆盖容器）状态 */
   maximized: boolean
-  /** 切换最大化；不传则不显示按钮（移动端本身已是覆盖全屏形态） */
+  /** 切换最大化；不传则不显示按钮（移动端 / 窄容器本身已是覆盖形态） */
   onToggleMaximize?: () => void
   /** 自动布局；只传给贴着面板右上角的那一组，整块面板一个入口 */
   onApplyLayout?: (mode: PanelLayoutMode, orientation: PanelLayoutOrientation) => void
@@ -328,6 +332,7 @@ function SidePanelGroup({
   visible: boolean
 }) {
   const tr = useT()
+  const reduceMotion = useReducedMotion()
   const groupRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
   const dropGroupLatest = useRef(onDropGroup)
@@ -392,24 +397,34 @@ function SidePanelGroup({
     >
       <div className={cn('relative z-10 flex h-9 shrink-0 items-center gap-1 px-2', focused && 'bg-background')}>
         <div ref={setStripRef} data-side-tab-strip className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
-          {groupTabs.map((tab) => (
-            <SideTabItem
-              key={tab.key}
-              tab={tab}
-              dragType={dragType}
-              active={tab.key === group.activeTabId}
-              onActivate={() => onSelect(tab.key)}
-              onDropTab={onDropTab}
-              onMove={(zone, targetGroupId) => onDropGroup({ key: tab.key }, targetGroupId ?? groupId, zone)}
-              otherGroups={otherGroups}
-              tabKeys={group.tabIds}
-              onCloseKeys={onCloseKeys}
-              onElement={(el) => {
-                if (el) tabElRefs.current.set(tab.key, el)
-                else tabElRefs.current.delete(tab.key)
-              }}
-            />
-          ))}
+          <AnimatePresence initial={false}>
+            {groupTabs.map((tab) => (
+              <motion.div
+                key={tab.key}
+                initial={{ width: 0, opacity: 0 }}
+                animate={{ width: 'auto', opacity: 1 }}
+                exit={{ width: 0, opacity: 0 }}
+                transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                className="flex h-full shrink-0 items-center overflow-hidden"
+              >
+                <SideTabItem
+                  tab={tab}
+                  dragType={dragType}
+                  active={tab.key === group.activeTabId}
+                  onActivate={() => onSelect(tab.key)}
+                  onDropTab={onDropTab}
+                  onMove={(zone, targetGroupId) => onDropGroup({ key: tab.key }, targetGroupId ?? groupId, zone)}
+                  otherGroups={otherGroups}
+                  tabKeys={group.tabIds}
+                  onCloseKeys={onCloseKeys}
+                  onElement={(el) => {
+                    if (el) tabElRefs.current.set(tab.key, el)
+                    else tabElRefs.current.delete(tab.key)
+                  }}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
         {onApplyLayout && (
           <PanelLayoutMenu
@@ -551,6 +566,8 @@ const SIDE_PANEL_HEADER_HEIGHT = 36
 const PANEL_MIN_WIDTH = 380
 /** 内容区最小宽度 —— 同时是面板拖拽的上限（「别把对话区挤没」） */
 const MIN_CONTENT_WIDTH = 320
+/** 容器窄于这个宽度就不挤压了，改为覆盖 */
+const OVERLAY_THRESHOLD = 760
 
 /**
  * 量出容器的可用宽度（面板要按它算默认宽度与拖拽上限）。
@@ -654,7 +671,9 @@ export function SidePanel({
    * 天然不串。
    */
   const userWidth = usePanelWidth(scope)
-  const [maximized, setMaximized] = useState(false)
+  /** 全屏状态也按 scope 持久化：下次打开面板 / 切回该会话时恢复上次的最大化状态 */
+  const maximized = usePanelMaximized(scope)
+  const setMaximized = (value: boolean): void => setPanelMaximized(scope, value)
   const [panelState, setPanelState] = useState<PanelState>(() => initialState(tabs.map((tab) => tab.key)))
   const keysSignature = JSON.stringify(tabs.map((tab) => tab.key))
   const tabKeys = useMemo<string[]>(() => JSON.parse(keysSignature), [keysSignature])
@@ -687,10 +706,9 @@ export function SidePanel({
   }, [containerWidth])
 
   const effectiveContainer = containerWidth > 0 ? containerWidth : 1200
-  /** 只有手机尺寸才强制全屏覆盖；平板 / 桌面即使容器较窄也保持可拖拽的挤压形态 */
-  const overlay = isMobile || maximized
-  /** 手机形态本身就是覆盖全屏，最大化没有意义；平板 / 桌面都可手动最大化 */
-  const canMaximize = !isMobile
+  const overlay = isMobile || containerWidth < OVERLAY_THRESHOLD || maximized
+  /** 移动端与窄容器本身就是覆盖形态，最大化没有意义 */
+  const canMaximize = !isMobile && containerWidth >= OVERLAY_THRESHOLD
   /**
    * 挤压形态下的宽度上限：既要给对话区留 `MIN_CONTENT_WIDTH`，又不能超过当前容器 ——
    * 分栏后某一栏被拖得很窄时（容器可能小于 `PANEL_MIN_WIDTH`），如果仍按最小面板宽度
@@ -715,10 +733,11 @@ export function SidePanel({
       ? Math.round(Math.min(maxWidth, Math.max(panelMinWidth, defaultWidth)))
       : Math.round(Math.min(maxWidth, Math.max(panelMinWidth, userWidth)))
   /**
-   * 覆盖形态（手机 / 用户主动最大化）：直接铺满容器宽度。
+   * 覆盖形态：直接铺满容器宽度。
    *
-   * 平板 / 桌面的窄容器不再因为 `containerWidth < 760` 被强制切成铺满容器的覆盖形态，
-   * 否则 iPad 上打开侧栏会像全屏一样把会话区完全盖住；它们继续走挤压形态，宽度可调。
+   * 之前这里还套了一层 OVERLAY_MAX_WIDTH（520px）：中等屏幕（520~760px）下面板只到 520，
+   * 右侧留一条空，看起来像「浮在一边没占满」。覆盖形态的语义就是盖住内容区，
+   * 容器多大就铺多大（再宽就走挤压形态了，不会进这里）。
    */
   const overlayWidth = Math.round(containerWidth > 0 ? containerWidth : PANEL_MIN_WIDTH)
   const width = overlay ? overlayWidth : flowWidth
@@ -890,9 +909,10 @@ export function SidePanel({
                       id,
                       label: aligned.groups[id].tabIds.map((key) => tabs.find((tab) => tab.key === key)?.label ?? key).join(' · ')
                     }))}
-                    onCollapse={ownsControls ? () => { setMaximized(false); onCollapse() } : undefined}
+                    // 收起只关面板，不改写全屏偏好：下次展开仍是上次的最大化状态
+                    onCollapse={ownsControls ? onCollapse : undefined}
                     maximized={maximized}
-                    onToggleMaximize={canMaximize && ownsControls ? () => setMaximized(value => !value) : undefined}
+                    onToggleMaximize={canMaximize && ownsControls ? () => setMaximized(!maximized) : undefined}
                     onApplyLayout={ownsControls && tabs.length > 1 ? applyLayout : undefined}
                   />
                 )

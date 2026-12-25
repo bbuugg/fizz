@@ -5,51 +5,72 @@
  * 插件一旦持有跨调用状态（进行中的 HTTP 请求、WebSocket 中继连接、事件订阅），
  * 每次 RPC 结束就回收 effect 会让这些资源失去归属；插件停用 / 改源码时也没有统一清理。
  *
- * 这里按 `pluginId + workspaceId` 缓存一份运行时：
+ * 这里按 `pluginId` 缓存**全局唯一**的运行时（不按工作区区分；工作区 / 语言 / 会话证据由调用期上下文提供）：
  * - 源码指纹或设置值变化 → 自动重建（旧连接统一关掉）；
  * - 插件被停用 / 删除 / 卸载 / 改配置 → 显式 `invalidatePluginRuntime`；
- * - 所有长驻服务（tools / prompt / hooks / ui / models / rpc / ws / storage / stream）
+ * - 所有长驻服务（tools / prompt / hooks / models / rpc / ws / storage / stream）
  *   都在这里提供，插件不需要关心当前是 RPC 挂载还是 WS 挂载。
  */
 import {
   createAppContext,
+  createManagedTasks,
   HooksService,
+  I18nService,
+  LocaleService,
   ModelsService,
   PluginStorageService,
   PluginStreamService,
   PluginWsService,
   PromptService,
   RpcService,
+  SpeechService,
+  TtsService,
   ToolsService,
-  UiService,
+  TraceService,
   WorkspaceService,
+  SessionsService,
   type Context,
   type Fork,
-  type PluginDescriptor
+  type PluginDescriptor,
+  type PluginObject,
+  type PluginTasksService,
+  type PluginTurnsService
 } from '@fizz/plugin'
-import { loadPluginModule, pluginSourceSignature } from '@fizz/plugin/loader'
+import { loadPluginDescriptor, pluginSourceSignature, pluginBreaker, stopPluginProcesses } from '@fizz/plugin/loader'
 import { domain, emitServerEvent } from './state'
 import { pluginDataDir, withRuntimeConfig } from './plugin-roots'
-import { createPluginTasksService } from './plugin-tasks'
+import { createHostSessionsBridge } from './plugin-sessions-bridge'
+import { cancelPluginTasks, createPluginTasksService } from './plugin-tasks'
+import { createPluginTurnsService } from './plugin-turns'
+import { invalidateSpeechProviders } from './speech/providers'
+import { invalidateTtsProviders } from './tts/providers'
+import { invalidatePluginModels } from './plugin-models'
 
 export interface PluginRuntime {
   key: string
   pluginId: string
-  workspaceId?: string
   fingerprint: string
   descriptor: PluginDescriptor
   ctx: Context
   fork: Fork
+  tools: ToolsService
+  prompt: PromptService
+  hooks: HooksService
+  models: ModelsService
   rpc: RpcService
   ws: PluginWsService
-  ui: UiService
+  speech: SpeechService
+  tts: TtsService
+  tasks: PluginTasksService & { close(): Promise<void> }
+  turns: PluginTurnsService
 }
 
 const runtimes = new Map<string, PluginRuntime>()
 const pending = new Map<string, Promise<PluginRuntime>>()
+const cancelledMounts = new WeakSet<Promise<PluginRuntime>>()
 
-function runtimeKey(pluginId: string, workspaceId?: string): string {
-  return `${pluginId}|${workspaceId ?? ''}`
+function runtimeKey(pluginId: string): string {
+  return pluginId
 }
 
 export async function pluginRuntimeFingerprint(descriptor: PluginDescriptor): Promise<string> {
@@ -64,12 +85,27 @@ async function disposeRuntime(entry: PluginRuntime): Promise<void> {
   } catch {
     // 清理失败不影响后续回收
   }
+  // 运行时重建 / 插件停用或卸载：该插件启动的后台任务不能继续用旧上下文跑
+  // 当前轮可能正在 getPluginRuntime 里触发指纹重挂，不能循环等待该轮结束。
+  // 先封住旧调度器并排空在途写入，残留 running 记录由新实例恢复成 paused。
+  void cancelPluginTasks(entry.pluginId).catch(() => undefined)
+  await entry.tasks.close()
   await entry.fork.dispose().catch(() => undefined)
   await entry.ctx.dispose().catch(() => undefined)
 }
 
 /** 作废某个插件（或全部）的长驻运行时；停用 / 卸载 / 改设置后调用 */
 export async function invalidatePluginRuntime(pluginId?: string): Promise<void> {
+  for (const [key, task] of pending) {
+    if (!pluginId || key === runtimeKey(pluginId)) cancelledMounts.add(task)
+  }
+  pluginBreaker.reset(pluginId)
+  stopPluginProcesses(pluginId)
+  await cancelPluginTasks(pluginId)
+  // 所有插件能力清单（模型 / 语音识别 / 语音合成）共用这一个失效入口，路由不再手工三连。
+  invalidatePluginModels()
+  invalidateSpeechProviders(pluginId)
+  invalidateTtsProviders(pluginId)
   const targets = [...runtimes.values()].filter(
     (entry) => !pluginId || entry.pluginId === pluginId
   )
@@ -77,28 +113,45 @@ export async function invalidatePluginRuntime(pluginId?: string): Promise<void> 
     runtimes.delete(entry.key)
     await disposeRuntime(entry)
   }
+  // 声明了 manifest.eager 的常驻插件（任意 id）：配置改变或停用时按同一通用声明重挂 / 摘除，
+  // 不等下一次打开插件页面。动态 import 避免与 plugin-observability 形成静态环。
+  const { refreshEagerPlugins } = await import('./plugin-observability')
+  await refreshEagerPlugins(pluginId)
 }
 
 async function mountRuntime(
   descriptor: PluginDescriptor,
-  workspaceId: string | undefined,
-  workspacePath: string | undefined,
   fingerprint: string
 ): Promise<PluginRuntime> {
   const [withConfig] = withRuntimeConfig([descriptor])
   const config = withConfig.config
-  const plugin = await loadPluginModule(descriptor.file)
+  const plugin = await loadPluginDescriptor(withConfig)
 
   const ctx = createAppContext(`plugin-runtime:${descriptor.name}`)
-  ctx.set('tools', new ToolsService(ctx))
-  ctx.set('prompt', new PromptService(ctx))
-  ctx.set('hooks', new HooksService(ctx))
-  const ui = new UiService(ctx)
-  ctx.set('ui', ui)
-  ctx.set('models', new ModelsService(ctx))
+  const tools = new ToolsService(ctx)
+  ctx.set('tools', tools)
+  const prompt = new PromptService(ctx)
+  ctx.set('prompt', prompt)
+  const hooks = new HooksService(ctx)
+  ctx.set('hooks', hooks)
+  const models = new ModelsService(ctx, () => {
+    invalidatePluginModels()
+  })
+  ctx.set('models', models)
+  // 插件调 `ctx.speech.refresh()`（如本地模型下载完成）时作废全局清单，下一次读取重建。
+  const speech = new SpeechService(ctx, () => {
+    invalidateSpeechProviders(descriptor.id)
+  })
+  ctx.set('speech', speech)
+  // 插件调 `ctx.tts.refresh()` 时同款作废语音合成 provider 清单。
+  const tts = new TtsService(ctx, () => {
+    invalidateTtsProviders(descriptor.id)
+  })
+  ctx.set('tts', tts)
   const rpc = new RpcService(ctx)
   ctx.set('rpc', rpc)
-  ctx.set('tasks', createPluginTasksService(descriptor, workspaceId))
+  const turns = createPluginTurnsService(descriptor)
+  ctx.set('turns', turns)
   const ws = new PluginWsService(ctx)
   ctx.set('ws', ws)
   ctx.set('storage', new PluginStorageService(ctx, pluginDataDir(descriptor.id)))
@@ -114,77 +167,128 @@ async function mountRuntime(
       })
     })
   )
-  if (workspacePath) {
-    const workspace = workspaceId ? domain.getWorkspace(workspaceId) : undefined
-    ctx.set(
-      'workspace',
-      new WorkspaceService(ctx, {
-        path: workspacePath,
-        ...(workspace?.name ? { name: workspace.name } : {})
-      })
-    )
-  }
+  const tasks = createManagedTasks(descriptor.id, createPluginTasksService(descriptor), turns,
+    ctx.storage, conversationId => ctx.stream.emit('task', { conversationId }))
+  ctx.set('tasks', tasks)
+  // 全局 runtime 跨工作区 / 跨轮次共用：工作区、语言按调用期上下文现读。
+  ctx.set('workspace', new WorkspaceService(ctx))
+  // 长驻 runtime 跨调用复用：调用期有 ALS 语言优先；后台任务 / 启动钩子没有调用期时
+  // 回落到宿主当前界面语言 getter（否则英文用户的后台通知会退回中文）。
+  ctx.set('locale', new LocaleService(ctx, () => (domain.getLanguage() === 'en' ? 'en' : 'zh')))
+  ctx.set('i18n', new I18nService(ctx))
+  ctx.set('sessions', new SessionsService(ctx, createHostSessionsBridge()))
+  ctx.set('trace', new TraceService(ctx))
 
   let fork: Fork
   try {
     fork = ctx.plugin(plugin, config)
+    await fork.ready
   } catch (err) {
     await ctx.dispose().catch(() => undefined)
     throw err
   }
   return {
-    key: runtimeKey(descriptor.id, workspaceId),
+    key: runtimeKey(descriptor.id),
     pluginId: descriptor.id,
-    ...(workspaceId ? { workspaceId } : {}),
     fingerprint,
     descriptor,
     ctx,
     fork,
+    tools,
+    prompt,
+    hooks,
+    models,
     rpc,
     ws,
-    ui
+    speech,
+    tts,
+    tasks,
+    turns
   }
 }
 
 /**
- * 取（或重建）插件长驻运行时。
+ * 取（或重建）插件长驻运行时：**每个插件全局只有一份**（不按工作区区分）。
  *
- * 同一插件并发发起多个 RPC / WS 时共用一次挂载；指纹变了就换新实例，旧实例先 dispose。
+ * 同一插件并发发起多个 RPC / WS / 对话时共用一次挂载；指纹变了就换新实例，旧实例先 dispose。
  */
-export async function getPluginRuntime(
-  descriptor: PluginDescriptor,
-  opts: { workspaceId?: string; workspacePath?: string } = {}
-): Promise<PluginRuntime> {
-  const key = runtimeKey(descriptor.id, opts.workspaceId)
+export async function getPluginRuntime(descriptor: PluginDescriptor): Promise<PluginRuntime> {
+  const key = runtimeKey(descriptor.id)
   const fingerprint = await pluginRuntimeFingerprint(descriptor)
   const cached = runtimes.get(key)
-  if (cached && cached.fingerprint === fingerprint) return cached
+  if (cached && !cached.fork.ctx.disposed && cached.fingerprint === fingerprint) return cached
 
   const running = pending.get(key)
   if (running) {
-    const entry = await running
-    if (entry.fingerprint === fingerprint) return entry
+    if (cancelledMounts.has(running)) await running.catch(() => undefined)
+    else {
+      const entry = await running
+      if (!entry.fork.ctx.disposed && entry.fingerprint === fingerprint) return entry
+    }
+    return getPluginRuntime(descriptor)
   }
 
-  const task = (async () => {
+  const task: Promise<PluginRuntime> = Promise.resolve().then(async () => {
     const previous = runtimes.get(key)
     if (previous) {
       runtimes.delete(key)
       await disposeRuntime(previous)
     }
-    const entry = await mountRuntime(
-      descriptor,
-      opts.workspaceId,
-      opts.workspacePath,
-      fingerprint
-    )
+    const entry = await mountRuntime(descriptor, fingerprint)
+    if (cancelledMounts.has(task)) {
+      await disposeRuntime(entry)
+      throw new Error('插件配置已变更，本次挂载已取消，请重试')
+    }
     runtimes.set(key, entry)
     return entry
-  })()
+  })
   pending.set(key, task)
   try {
     return await task
   } finally {
     if (pending.get(key) === task) pending.delete(key)
   }
+}
+
+const turnContributions = new WeakMap<PluginRuntime, PluginObject | null>()
+
+/**
+ * 把全局 runtime 的能力投影成每轮 turn context 上的一个轻量插件（按 runtime 实例缓存）。
+ *
+ * 插件只在全局 runtime `apply` 一次，每轮只复用这份投影模板挂进 turn context；对工具 /
+ * 提示词 / 装饰器 / 钩子**全部为空**的纯 RPC / UI / 语音插件返回 `null`，每轮直接跳过投影。
+ */
+export function pluginRuntimeContribution(runtime: PluginRuntime): PluginObject | null {
+  if (turnContributions.has(runtime)) return turnContributions.get(runtime) ?? null
+  const tools = runtime.tools.list()
+  const decorators = runtime.tools.decorators()
+  const sections = runtime.prompt.list()
+  const hooks = runtime.hooks.entries()
+  if (!tools.length && !decorators.length && !sections.length && !hooks.length) {
+    turnContributions.set(runtime, null)
+    return null
+  }
+  const contribution: PluginObject = {
+    name: `plugin:${runtime.pluginId}`,
+    apply(ctx) {
+      for (const reg of tools) {
+        ctx.tools.register(reg.name, reg.tool, {
+          priority: reg.priority,
+          origin: reg.origin,
+          source: reg.source,
+          mutating: reg.mutating
+        })
+      }
+      for (const decorate of decorators) ctx.tools.decorate(decorate)
+      for (const section of sections) {
+        ctx.prompt.section(section.id, section.text, {
+          priority: section.priority,
+          source: section.source
+        })
+      }
+      for (const entry of hooks) ctx.hooks.on(entry.name, entry.listener)
+    }
+  }
+  turnContributions.set(runtime, contribution)
+  return contribution
 }

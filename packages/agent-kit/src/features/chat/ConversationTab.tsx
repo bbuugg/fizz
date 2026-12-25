@@ -76,6 +76,7 @@ import {
   MonitorPlay,
   PanelRightClose,
   PanelRightOpen,
+  Puzzle,
   Settings2,
   SquareTerminal,
   Terminal,
@@ -111,11 +112,16 @@ import {
   type PanelActionItem
 } from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
 import {
+  isPluginSideTabKey,
   isTerminalTabKey,
+  pluginSideTabKey,
+  renamePluginSideTab,
   restoreTerminals,
   orderTabs,
   terminalTabKey
 } from '@fizz/agent-kit/shared/lib/panel-session'
+import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
+import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import {
   useConversationPanelContext,
   useConversationPanelSession,
@@ -134,7 +140,8 @@ import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { toast } from 'sonner'
 import { openExternal } from '@fizz/agent-client/web-host'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { useMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 import { StreamdownCodeRunProvider } from '@fizz/agent-kit/shared/lib/streamdown-code-run'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
@@ -170,6 +177,7 @@ export function ConversationTab({
 }) {
   // 订阅语言：顶栏 / 侧栏标签 / 确认框的文案都在渲染期用 `t()` 现算
   const tr = useT()
+  const language = useLanguage()
   const ctx = useConversationPanelContext()
   const {
     terminalShells,
@@ -179,6 +187,7 @@ export function ConversationTab({
     setQuickManageOpen,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,
@@ -503,7 +512,13 @@ export function ConversationTab({
   const mountedPanelCount =
     (panel?.filesMounted ? 1 : 0) +
     (panel?.gitMounted ? 1 : 0) +
+    (panel?.pluginTabs?.length ?? 0) +
     (panel?.previewMounted && containerPreview ? 1 : 0)
+  const pluginSurfaces = usePluginSurfaces(app)
+  const pluginSideSurfaces = useMemo(
+    () => pluginSurfaces.filter((s) => s.placement === 'sidePanel'),
+    [pluginSurfaces]
+  )
 
   /**
    * 列表加载窗口（与 Sidebar / ChatPanel 同一判据）：刷新后工作区列表没落地之前，
@@ -541,6 +556,7 @@ export function ConversationTab({
       ...(panel?.filesMounted ? ['files'] : []),
       ...(panel?.gitMounted ? ['git'] : []),
       ...(panel?.browserTabs ?? []).map((t) => browserTabKey(t.id)),
+      ...(panel?.pluginTabs ?? []).map((t) => pluginSideTabKey(t.id)),
       // 预览只在容器型项目下挂得出来：项目从容器改成普通 / 被删掉时，别把这条标签
       // 恢复成一个点开只有「这个项目已经不存在」的壳
       ...(panel?.previewMounted && containerPreview ? ['preview'] : [])
@@ -662,6 +678,43 @@ export function ConversationTab({
         },
         onReload: () => reloadSideTab(tabKey),
         reloadMode: 'remount'
+      }
+    }
+    if (isPluginSideTabKey(tabKey)) {
+      const entry = panel?.pluginTabs?.find((t) => pluginSideTabKey(t.id) === tabKey)
+      if (entry) {
+        const surface = pluginSurfaces.find(
+          (s) => s.pluginId === entry.pluginId && s.id === entry.surfaceId
+        )
+        const iconUrl = entry.icon || surface?.icon || surface?.pluginIcon
+        return {
+          key: tabKey,
+          label: entry.label,
+          title: entry.title ?? entry.label,
+          icon: iconUrl ? (
+            <img src={iconUrl} alt="" className="size-4 shrink-0 object-contain" />
+          ) : (
+            <Puzzle className="size-4" />
+          ),
+          content: (
+            // 不传 tabKey：它是主区域标签的身份（主区域关闭守卫 / 移动端视图栈都认它）。
+            // SidePanel 标签的销毁由 SidePanel 卸载驱动，标题经 onTitleChange 回写现场。
+            <PluginClientSurface
+              app={app}
+              pluginId={entry.pluginId}
+              kind="view"
+              id={entry.surfaceId}
+              hostPanelKey={key}
+              onTitleChange={(label) =>
+                patchPanelOf(key, (base) => renamePluginSideTab(base, tabKey, label))
+              }
+              {...(entry.params ? { params: entry.params } : {})}
+              {...(surface?.clientRev ? { clientRev: surface.clientRev } : {})}
+              className="min-h-0 flex-1"
+            />
+          ),
+          onClose: () => closeSideTabOf(key, tabKey)
+        }
       }
     }
     if (tabKey === 'files') {
@@ -1032,7 +1085,7 @@ export function ConversationTab({
       })
       if (cliAgentsSnapshot !== undefined) {
         const agentItems: PanelActionItem[] = cliAgents
-          .filter((agent) => agent.installed !== false)
+          .filter((agent) => agent.enabled !== false && agent.installed !== false)
           .map((agent) => ({
             id: `terminal:agent:${agent.id}`,
             label: agent.name,
@@ -1042,14 +1095,13 @@ export function ConversationTab({
               if (workspaceId) openTerminalTabOf(key, null, undefined, agent.id)
             }
           }))
-        if (agentItems.length === 0) {
-          agentItems.push({
-            id: 'terminal:agents-empty',
-            label: tr('未安装'),
-            disabled: true,
-            onSelect: () => undefined
-          })
-        }
+        if (agentItems.length) agentItems.push({ kind: 'separator', id: 'sep:cli-manage' })
+        agentItems.push({
+          id: 'terminal:agents-settings',
+          label: tr('管理 CLI 智能体…'),
+          icon: <Settings2 />,
+          onSelect: () => ctx.openSettingsTab('cli-agents')
+        })
         items.push({
           id: 'terminal:agents',
           label: tr('运行 CLI Agent'),
@@ -1075,6 +1127,31 @@ export function ConversationTab({
       disabled: !workspaceId,
       onSelect: () => toggleSideTabOf(key, 'git')
     })
+    if (pluginSideSurfaces.length > 0) {
+      items.push({
+        id: 'plugin-side-panels',
+        label: tr('插件视图'),
+        icon: <Puzzle />,
+        children: pluginSideSurfaces.map((s) => {
+          const title = localizePluginText(s.pluginI18n, language, `surface.${s.id}.title`, s.title)
+          return {
+            id: `plugin-side:${s.pluginId}:${s.id}`,
+            label: title,
+            ...(s.icon || s.pluginIcon
+              ? { icon: <img src={s.icon || s.pluginIcon} alt="" className="size-4 object-contain" /> }
+              : {}),
+            onSelect: () => {
+              openPluginSideTabOf(key, {
+                pluginId: s.pluginId,
+                surfaceId: s.id,
+                label: title,
+                ...(s.icon || s.pluginIcon ? { icon: (s.icon || s.pluginIcon) as string } : {})
+              })
+            }
+          }
+        })
+      })
+    }
 
     if (!isRemote) {
       items.push({
@@ -1128,8 +1205,11 @@ export function ConversationTab({
     hasDirectory,
     isRemote,
     key,
+    language,
     mountedPanelCount,
     openBrowserTabOf,
+    openPluginSideTabOf,
+    pluginSideSurfaces,
     openPath,
     openTerminalTabOf,
     quickActions,
@@ -1150,11 +1230,11 @@ export function ConversationTab({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
-      {/* 标题进顶栏：这里只送一段文字 */}
+      {/* 仅手机槽位：只放会话标题，不显示项目图标与项目名；桌面与 web 的标题条不变。 */}
       {titleInHeaderBar && mobileHeaderSlot
         ? createPortal(
-            <div className="min-w-0 flex-1 truncate text-lg font-medium text-foreground" title={titleHint}>
-              {titleNode}
+            <div className="flex min-w-0 flex-1 items-center justify-center px-2" title={titleHint}>
+              <h1 className="truncate text-center text-base leading-5 font-medium text-foreground">{titleNode}</h1>
             </div>,
             mobileHeaderSlot
           )
@@ -1187,8 +1267,8 @@ export function ConversationTab({
           // 顺序落在本标签的面板现场（`panel.tabOrder`），拖完只重排、不切焦点
           onReorder={(fromKey, targetKey, at) => reorderSideTabOf(key, fromKey, targetKey, at)}
           containerWidth={contentWidth}
-          // 宽度是**按会话**持久化的偏好（跨刷新要留着），所以作用域是会话 id；
-           // 草稿按各自的存档地址隔离，不共用宽度。
+          // 宽度与最大化状态都是**按会话**持久化的偏好（跨刷新要留着），所以作用域是会话 id；
+          // 草稿按各自的存档地址隔离，不共用宽度 / 全屏状态。
            scope={app.chatDraftScope}
         />
       </div>

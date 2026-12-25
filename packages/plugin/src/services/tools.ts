@@ -143,6 +143,11 @@ export class ToolsService extends Service {
     })
   }
 
+  /** 当前登记的整表变换器快照（全局 runtime 投影到每轮 turn ctx 用） */
+  decorators(): ToolDecorator[] {
+    return [...this._decorators]
+  }
+
   /**
    * 把已注册的变换器依次套到工具集上（装配期调用，**必须 await**）。
    *

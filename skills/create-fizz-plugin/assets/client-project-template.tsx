@@ -1,9 +1,10 @@
 /**
- * Fizz 插件**前端半**的项目模式参考实现（放在插件根，和 plugin.json / index.ts 同级）。
+ * Fizz 插件**前端半**的项目模式参考实现（实现放 `src/client/index.tsx`）。
  *
- * 用法：把本文件改名为 `client.tsx` 放进插件目录，在 `plugin.json` 里声明
+ * 用法：把本文件改名为 `src/client/index.tsx`，根目录放薄入口 `client.tsx`
+ * （`export { render } from './src/client/index'`），在 `plugin.json` 里声明
  * `client.entry: "client.js"` 与 `client.surfaces`，然后跑 `npm run build:plugins`。
- * 配套的服务端半（`index.ts`）只需注册 rpc 方法：
+ * 配套的服务端半（`src/server/index.ts`，根 `index.ts` 薄壳转导出）只需注册 rpc 方法：
  *
  * ```ts
  * export default {
@@ -34,7 +35,14 @@ interface RenderContext {
   surfaceId: string
   kind: 'view'
   params?: Record<string, string | number | boolean>
-  rpc: (method: string, payload?: unknown) => Promise<unknown>
+  rpc: (method: string, payload?: unknown, options?: { workspaceId?: string }) => Promise<unknown>
+  /** 拉工作区文件字节用的 blob URL；用完记得 URL.revokeObjectURL(url) */
+  fetchWorkspaceFileUrl: (path: string, workspaceId?: string) => Promise<string>
+  /** 插件自己的多语言（命名空间隔离）：词典来自 locales/*.ts，经 client.tsx 的 messages 导出 */
+  i18n: {
+    language: 'zh' | 'en'
+    t: (key: string, vars?: Record<string, string | number>) => string
+  }
   openView: (req: { surfaceId: string; params?: Record<string, string | number | boolean>; label?: string; title?: string }) => void
   notify: {
     success(message: string): void

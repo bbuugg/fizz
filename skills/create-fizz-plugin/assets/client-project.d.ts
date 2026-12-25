@@ -20,6 +20,10 @@ export interface PluginRenderContext {
     label?: string
     title?: string
   }) => void
+  /** 打开既有会话标签 */
+  openConversation?: (conversationId: string, workspaceId?: string) => void
+  /** 弹出本插件的设置对话框 */
+  openPluginSettings?: () => void
   /** sonner 提示 */
   notify: {
     success(message: string): void
@@ -45,7 +49,9 @@ export interface PluginClientHost {
   ReactDOM: unknown
   h: typeof import('react').createElement
   ui: Record<string, unknown>
+  Recharts?: Record<string, unknown>
   icons: Record<string, unknown>
   lib: { cn: (...parts: unknown[]) => string; h: string }
+  SegmentedToggle?: unknown
   injectStyle: (css: string) => void
 }

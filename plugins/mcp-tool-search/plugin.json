@@ -4,6 +4,39 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "runtime": "host",
   "description": "MCP 工具较多时只暴露常驻的 tool_search 与 tool_call，模型检索后按需调用延迟加载的工具（deferLoading 隐藏 schema），工具列表保持恒定以保护前缀缓存",
-  "icon": "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%230ea5e9%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Ccircle cx=%2711%27 cy=%2711%27 r=%277%27/%3E%3Cpath d=%27m21 21-4.3-4.3%27/%3E%3Cpath d=%27M11 8v6%27/%3E%3Cpath d=%27M8 11h6%27/%3E%3C/svg%3E"
+  "icon": "icon.svg",
+  "settings": [
+    {
+      "id": "minTools",
+      "title": "启用阈值（MCP 工具数）",
+      "type": "number",
+      "default": 12,
+      "min": 1,
+      "max": 100,
+      "integer": true,
+      "description": "会话选中的 MCP 工具达到这个数量才启用渐进加载；少于它时全部工具照常直出，也不挂 tool_search / tool_call"
+    },
+    {
+      "id": "maxResults",
+      "title": "单次检索返回上限",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 20,
+      "integer": true,
+      "description": "tool_search 一次最多返回几个匹配工具（默认 8）"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "MCP progressive tool loading",
+      "description": "With many MCP tools, exposes only resident tool_search and tool_call so the model searches and calls deferred tools on demand (deferLoading hides schemas), keeping the tool list constant to protect prefix caching",
+      "settings.minTools.title": "Activation threshold (MCP tool count)",
+      "settings.minTools.description": "Progressive loading activates only when the session has at least this many MCP tools; below it all tools are listed directly and tool_search / tool_call are not mounted",
+      "settings.maxResults.title": "Max search results per query",
+      "settings.maxResults.description": "Maximum number of matching tools returned by one tool_search call (default 8)"
+    }
+  }
 }

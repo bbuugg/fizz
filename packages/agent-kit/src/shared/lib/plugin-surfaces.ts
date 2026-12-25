@@ -11,6 +11,9 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
 import { retainPluginClients } from '@fizz/agent-kit/features/plugins/plugin-client'
+import { setEnabledPluginIds } from './plugin-enabled'
+import { setPluginCommands, subscribePluginCommands, getPluginCommands } from './plugin-commands'
+import { setFileOpeners } from './file-openers'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
 let surfaces: PluginSurfaceView[] = []
@@ -31,7 +34,7 @@ let inflightKey: string | null = null
  *
  * 同一条道理也覆盖浏览器的另一个标签页、以及手机端改了启停的情况。
  */
-let lastTarget: { app: AgentApp | null; workspaceId?: string } = { app: null }
+let lastTarget: { app: AgentApp | null } = { app: null }
 /** 上次拉取结束的时间（焦点重拉做节流：来回切窗口不该每次都重扫一遍插件目录） */
 let lastLoadedAt = 0
 const FOCUS_REVALIDATE_MS = 1000
@@ -57,21 +60,24 @@ export function getPluginSurfaces(): PluginSurfaceView[] {
   return surfaces
 }
 
-/** 拉一次清单（同一目标已在飞就复用；换项目会另起一次） */
-export function loadPluginSurfaces(app: AgentApp | null, workspaceId?: string): Promise<void> {
+/** 拉一次清单（同一目标已在飞就复用） */
+export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
   const api = app?.api
   if (!api) return Promise.resolve()
-  const key = workspaceId ?? ''
+  const key = ''
   if (inflight && inflightKey === key) return inflight
   // 焦点重拉会打断在飞的那一批（`inflight` 被清空），因此旧响应后到时不能覆盖新的
   const seq = ++requestSeq
-  lastTarget = { app, workspaceId }
+  lastTarget = { app }
   inflightKey = key
   inflight = api
-    .listPluginSurfaces(workspaceId)
+    .listPluginSurfaces()
     .then((result) => {
       if (seq !== requestSeq) return
       surfaces = result?.surfaces ?? []
+      setPluginCommands(result?.commands ?? [])
+      setEnabledPluginIds(result?.enabledPluginIds)
+      setFileOpeners(result?.fileOpeners)
       /*
        * 清单变了就顺手回收前端半：停用 / 卸载的插件不能继续留着定时器、连接和注入的 CSS。
        * 放在这里而不是各宿主组件里，是因为**这份 store 是清单的唯一入口**；
@@ -93,10 +99,10 @@ export function loadPluginSurfaces(app: AgentApp | null, workspaceId?: string): 
 }
 
 /** 强制重拉（插件文件改完 / 刚启用一个插件时用） */
-export function refreshPluginSurfaces(app: AgentApp | null, workspaceId?: string): void {
+export function refreshPluginSurfaces(app: AgentApp | null): void {
   inflight = null
   inflightKey = null
-  void loadPluginSurfaces(app, workspaceId)
+  void loadPluginSurfaces(app)
 }
 
 /**
@@ -127,7 +133,7 @@ export function refreshPluginSurfaces(app: AgentApp | null, workspaceId?: string
 function revalidateOnFocus(): void {
   if (!lastTarget.app?.api) return
   if (Date.now() - lastLoadedAt < FOCUS_REVALIDATE_MS) return
-  refreshPluginSurfaces(lastTarget.app, lastTarget.workspaceId)
+  refreshPluginSurfaces(lastTarget.app)
 }
 
 if (typeof window !== 'undefined') {
@@ -137,7 +143,7 @@ if (typeof window !== 'undefined') {
   })
 }
 
-export function usePluginSurfaces(app: AgentApp | null, workspaceId?: string): PluginSurfaceView[] {
+export function usePluginSurfaces(app: AgentApp | null): PluginSurfaceView[] {
   /*
    * 先把 app 收成它里面**稳定**的那一小块再当依赖。
    *
@@ -147,7 +153,15 @@ export function usePluginSurfaces(app: AgentApp | null, workspaceId?: string): P
    */
   const api = app?.api
   useEffect(() => {
-    void loadPluginSurfaces(api ? app : null, workspaceId)
-  }, [api, workspaceId])
+    void loadPluginSurfaces(api ? app : null)
+  }, [api])
   return useSyncExternalStore(subscribe, snapshot, snapshot)
+}
+
+export function usePluginCommands(app: AgentApp | null) {
+  const api = app?.api
+  useEffect(() => {
+    void loadPluginSurfaces(api ? app : null)
+  }, [api])
+  return useSyncExternalStore(subscribePluginCommands, getPluginCommands, getPluginCommands)
 }

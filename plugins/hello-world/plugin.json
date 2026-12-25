@@ -4,12 +4,137 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "示例插件：展示插件前端半可用的能力（Toast、弹窗、RPC、组件、标签页）",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "示例插件：展示插件服务端与前端可用的能力（设置项、工具、提示词、钩子、RPC、存储、事件、WebSocket、文件、组件、标签页）",
   "client": {
     "entry": "client.js",
     "surfaces": [
-      { "kind": "view", "id": "main", "title": "Hello World", "order": 0 },
-      { "kind": "view", "id": "detail", "title": "详情页", "order": 10 }
+      {
+        "kind": "view",
+        "id": "main",
+        "title": "Hello World",
+        "order": 0
+      },
+      {
+        "kind": "view",
+        "id": "detail",
+        "title": "详情页",
+        "order": 10
+      },
+      {
+        "kind": "view",
+        "id": "game",
+        "title": "跳过障碍物",
+        "order": 20
+      },
+      {
+        "kind": "view",
+        "id": "race",
+        "title": "Three.js 赛车",
+        "order": 30
+      }
     ]
+  },
+  "settings": [
+    {
+      "id": "enableTools",
+      "title": "注册示例工具",
+      "description": "开启后向 Agent 注册 hello_world_greet / hello_world_context / hello_world_evidence 三个工具，默认关闭",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "prefix",
+      "title": "问候前缀",
+      "description": "替换默认的 Hello",
+      "type": "string",
+      "default": "Hello",
+      "placeholder": "Hello"
+    },
+    {
+      "id": "excited",
+      "title": "默认兴奋模式",
+      "description": "问候语后面加三个感叹号",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "tone",
+      "title": "语气",
+      "type": "select",
+      "default": "normal",
+      "options": [
+        {
+          "label": "普通",
+          "value": "normal"
+        },
+        {
+          "label": "正式",
+          "value": "formal"
+        },
+        {
+          "label": "热情",
+          "value": "cheerful"
+        },
+        {
+          "label": "大喊",
+          "value": "shouty"
+        }
+      ]
+    },
+    {
+      "id": "maxDelay",
+      "title": "慢请求上限（毫秒）",
+      "description": "ping 方法实际等待时间不会超过这个值",
+      "type": "number",
+      "default": 5000,
+      "min": 0,
+      "max": 5000,
+      "integer": true
+    },
+    {
+      "id": "token",
+      "title": "演示密钥",
+      "description": "secret 项：加密落盘、不回传浏览器，插件里只能读 config.token",
+      "type": "string",
+      "secret": true,
+      "placeholder": "随便填一个"
+    },
+    {
+      "id": "injectPrompt",
+      "title": "注入示例提示词",
+      "description": "开启后在系统提示词末尾加一段 Hello World 说明",
+      "type": "boolean",
+      "default": false
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Hello World",
+      "description": "Sample plugin demonstrating settings, tools, prompts, hooks, RPC, storage, events, WebSocket, files, components and tabs",
+      "surface.main.title": "Hello World",
+      "surface.detail.title": "Details page",
+      "surface.game.title": "Obstacle runner",
+      "surface.race.title": "Three.js racer",
+      "settings.enableTools.title": "Register sample tools",
+      "settings.enableTools.description": "When enabled, register hello_world_greet / hello_world_context / hello_world_evidence tools for the Agent (off by default)",
+      "settings.prefix.title": "Greeting prefix",
+      "settings.prefix.description": "Replaces the default Hello",
+      "settings.excited.title": "Excited by default",
+      "settings.excited.description": "Append three exclamation marks to the greeting",
+      "settings.tone.title": "Tone",
+      "settings.tone.options.normal": "Normal",
+      "settings.tone.options.formal": "Formal",
+      "settings.tone.options.cheerful": "Cheerful",
+      "settings.tone.options.shouty": "Shouty",
+      "settings.maxDelay.title": "Slow request limit (ms)",
+      "settings.maxDelay.description": "The ping method waits at most this long",
+      "settings.token.title": "Demo secret",
+      "settings.token.description": "Secret field: encrypted at rest and never sent back to the browser; read via config.token in the plugin",
+      "settings.token.placeholder": "Anything works",
+      "settings.injectPrompt.title": "Inject sample prompt",
+      "settings.injectPrompt.description": "When enabled, append a Hello World note to the end of the system prompt"
+    }
   }
 }

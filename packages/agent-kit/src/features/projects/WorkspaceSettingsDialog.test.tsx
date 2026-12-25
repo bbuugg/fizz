@@ -29,10 +29,6 @@ vi.mock('react', async (importOriginal) => {
 })
 vi.mock('@fizz/agent-kit/shared/lib/state-ws', () => ({ useStateValue: (_key: string, fallback: unknown) => fallback }))
 vi.mock('@fizz/agent-kit/shared/hooks/useIsMobile', () => ({ useIsMobile: () => false }))
-vi.mock('@fizz/agent-kit/shared/components/PluginsPanel', () => ({
-  PluginsPanel: ({ workspaceId, inlineSettings }: { workspaceId: string; inlineSettings: boolean }) =>
-    <div data-project-plugins={workspaceId} data-inline-settings={inlineSettings} />
-}))
 
 const workspace = { id: 'project-a', name: 'Project A', path: '/repo/a' } as AgentWorkspace
 const app = { sshHosts: [], acpAgents: [], conversations: [], workspaces: [workspace], error: null } as unknown as AgentApp
@@ -46,7 +42,7 @@ function renderPages(target: AgentWorkspace = workspace, active: WorkspaceSettin
   return renderToStaticMarkup(
     <WorkspaceSettingsPages
       app={app} workspace={target} active={active} visited={visited}
-      busyHandlers={{ general: noop, manage: noop, import: noop, plugins: noop, container: noop }}
+      busyHandlers={{ general: noop, manage: noop, import: noop, container: noop }}
       onOpenChange={noop} onWorkspaceCreated={noop} onImported={noop}
     />
   )
@@ -56,7 +52,7 @@ describe('WorkspaceSettingsContent 历史设置布局', () => {
   it('桌面首屏是分组菜单与常规页，不再把所有表单铺成一页', () => {
     const html = renderContent()
     expect(html).toContain('data-slot="settings-nav-list"')
-    for (const id of ['general', 'manage', 'import', 'plugins']) {
+    for (const id of ['general', 'manage', 'import']) {
       expect(html).toContain(`data-settings-item="${id}"`)
     }
     expect(html).not.toContain('data-settings-item="create"')
@@ -87,11 +83,8 @@ describe('WorkspaceSettingsContent 历史设置布局', () => {
     expect(html).toContain('新建工作区')
     expect(html).not.toContain('data-project-plugins=')
   })
-  it('项目插件仍为内嵌设置，不额外套一层弹窗', () => {
-    const html = renderPages(workspace, 'plugins')
-    expect(html).toContain('data-project-plugins="project-a"')
-    expect(html).toContain('data-inline-settings="true"')
-    expect(html).not.toContain('role="dialog"')
+  it('项目设置不再提供插件页（插件只有全局作用域）', () => {
+    expect(buildWorkspaceSettingsGroups(workspace).flatMap((group) => group.items.map((item) => item.id))).not.toContain('plugins')
   })
   it('移除直接放在常规页，不再保留独立菜单与完整确认页', () => {
     const html = renderPages()
@@ -111,14 +104,14 @@ describe('WorkspaceSettingsContent 历史设置布局', () => {
   })
   it('远端项目不挂载本地 worktree 清单与新建表单', () => {
     const remote = { ...workspace, remote: { hostId: 'host' } } as AgentWorkspace
-    const html = renderPages(remote, 'general', ['general', 'manage', 'plugins'])
+    const html = renderPages(remote, 'general', ['general', 'manage'])
     const ids = buildWorkspaceSettingsGroups(remote).flatMap((group) => group.items.map((item) => item.id))
     expect(ids).not.toContain('manage')
     expect(ids).not.toContain('create')
     expect(html).toContain('主机已删除')
     expect(html).not.toContain('重新扫描')
     expect(html).not.toContain('new-worktree-id')
-    expect(html).toContain('data-project-plugins="project-a"')
+    expect(html).not.toContain('data-project-plugins=')
   })
   it('缺失目录时 worktree 与容器只留解释，不挂表单', () => {
     const html = renderPages({ ...workspace, container: {}, dirMissing: true } as AgentWorkspace, 'manage', ['manage', 'container'])
@@ -174,7 +167,7 @@ describe('WorkspaceSettingsDialog 弹窗边界', () => {
     const html = renderToStaticMarkup(
       <WorkspaceSettingsPanel groups={buildWorkspaceSettingsGroups(workspace)} value="general" isMobile menuOpen={false} busy onSelect={noop} onBack={noop} />
     )
-    expect(html.match(/<button\b[^>]*disabled=""/g)).toHaveLength(5)
+    expect(html.match(/<button\b[^>]*disabled=""/g)).toHaveLength(4)
   })
 
   it('worktree 成功不能绕过仍在忙的导入；全部结束后才执行一次最后的成功落点', () => {

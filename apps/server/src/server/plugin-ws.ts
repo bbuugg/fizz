@@ -9,7 +9,7 @@ import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { PLUGIN_WS_PATH } from '@fizz/contracts/agent-api'
-import type { PluginWsConnection } from '@fizz/plugin'
+import { withPluginCallContext, type PluginWsConnection, type WorkspaceInfo } from '@fizz/plugin'
 import { rejectSocket } from './lib/ws'
 import { verifyWsToken } from './auth'
 import { domain } from './state'
@@ -59,21 +59,21 @@ export async function handlePluginWsUpgrade(
 
   const workspaceId = url.searchParams.get('workspaceId')?.trim() || undefined
   const workspace = workspaceId ? domain.getWorkspace(workspaceId) : undefined
+  const callContext = {
+    language: domain.getLanguage() === 'en' ? ('en' as const) : ('zh' as const),
+    ...(workspace
+      ? { workspace: { path: workspace.path ?? '', ...(workspace.name ? { name: workspace.name } : {}), ...(workspace.remote ? { remote: true } : {}) } satisfies WorkspaceInfo }
+      : {})
+  }
   let runtime: Awaited<ReturnType<typeof getPluginRuntime>>
   try {
-    const all = await discoverServerPlugins({
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(workspace?.path ? { workspacePath: workspace.path } : {})
-    })
+    const all = await discoverServerPlugins()
     const descriptor = all.find((item) => item.id === pluginId)
     if (!descriptor || !descriptor.enabled) {
       rejectUpgrade(socket, '404 Not Found')
       return
     }
-    runtime = await getPluginRuntime(descriptor, {
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(workspace?.path ? { workspacePath: workspace.path } : {})
-    })
+    runtime = await getPluginRuntime(descriptor)
   } catch (err) {
     console.warn(`[plugin-ws] 插件「${pluginId}」挂载失败：`, err)
     rejectUpgrade(socket, '500 Internal Server Error')
@@ -117,11 +117,15 @@ export async function handlePluginWsUpgrade(
       },
       onMessage(cb) {
         messageSubs.add(cb)
-        return () => messageSubs.delete(cb)
+        return () => {
+          messageSubs.delete(cb)
+        }
       },
       onClose(cb) {
         closeSubs.add(cb)
-        return () => closeSubs.delete(cb)
+        return () => {
+          closeSubs.delete(cb)
+        }
       },
       close(code = 1000, reason = '') {
         try {
@@ -140,7 +144,7 @@ export async function handlePluginWsUpgrade(
         : String(raw)
       for (const cb of [...messageSubs]) {
         try {
-          cb(data)
+          withPluginCallContext(callContext, () => cb(data))
         } catch (err) {
           console.warn(`[plugin-ws] ${pluginId} 消息处理器抛错：`, err)
         }
@@ -151,7 +155,7 @@ export async function handlePluginWsUpgrade(
       const text = reason?.toString?.('utf8') ?? ''
       for (const cb of [...closeSubs]) {
         try {
-          cb(code, text)
+          withPluginCallContext(callContext, () => cb(code, text))
         } catch {
           // 关闭回调抛错不影响清理
         }
@@ -163,11 +167,13 @@ export async function handlePluginWsUpgrade(
 
     void Promise.resolve()
       .then(() =>
-        handler(conn, {
-          path: url.pathname,
-          query,
-          ...(workspace?.path ? { workspacePath: workspace.path } : {})
-        })
+        withPluginCallContext(callContext, () =>
+          handler(conn, {
+            path: url.pathname,
+            query,
+            ...(workspace?.path ? { workspacePath: workspace.path } : {})
+          })
+        )
       )
       .then((dispose) => {
         if (typeof dispose === 'function' && !disposed) {

@@ -17,28 +17,26 @@
  */
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createJiti } from 'jiti'
 import { readPluginsFile, type PluginEntry } from './config'
-import { createAppContext } from './context'
-import { HooksService } from './hooks'
-import { PromptService } from './services/prompt'
-import { RpcService } from './services/rpc'
-import { PluginStorageService } from './services/storage'
-import { PluginStreamService } from './services/stream'
-import { ToolsService } from './services/tools'
-import { UiService, type PluginUiDeclaration } from './services/ui'
-import { ModelsService } from './services/models'
-import { PluginWsService } from './services/ws'
+import { validateSettingItems, type PluginUiDeclaration } from './services/ui'
+import { isolatedPlugin } from './process-host'
+import { pluginBreaker, pluginsSafeMode } from './resilience'
+export { pluginBreaker, pluginsSafeMode } from './resilience'
+export { stopPluginProcesses } from './process-host'
 import type {
   Plugin,
   PluginCandidate,
   PluginClientManifest,
+  PluginCommandDeclaration,
   PluginDescriptor,
+  PluginFileOpenerDeclaration,
   PluginManifest,
+  PluginManifestI18n,
   PluginObject,
   PluginRoot,
+  PluginRuntimeMode,
   PluginSettings,
   PluginStaticSurface,
   StandardPluginSource
@@ -60,12 +58,27 @@ const MANIFEST_FIELDS = new Set([
   'entry',
   'icon',
   'description',
+  'i18n',
   'author',
   'client',
   'dependencies',
-  'engines'
+  'engines',
+  'runtime',
+  'settings',
+  'eager',
+  'supportsRemote',
+  'containerPrompt'
 ])
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const ICON_MIME_BY_EXT: Record<string, string> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon'
+}
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
 /** 前端 bundle 只认这两种扩展名（浏览器能直接吃） */
 const CLIENT_EXT = new Set(['.js', '.mjs'])
@@ -121,7 +134,7 @@ const SURFACE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
  */
 function parseClientManifest(raw: unknown): {
   client: PluginClientManifest
-  clientEntry: string
+  clientEntry?: string
 } | null {
   if (raw === undefined) return null
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -129,12 +142,15 @@ function parseClientManifest(raw: unknown): {
   }
   const record = raw as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity') {
+    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity' && key !== 'fileOpeners' && key !== 'commands') {
       throw new Error(`client 里有未知字段「${key}」`)
     }
   }
-  const clientEntry = normalizeRelPath(record.entry, CLIENT_EXT)
-  if (!clientEntry) throw new Error('client.entry 不合法：必须是目录内的 .js / .mjs 相对路径')
+  let clientEntry: string | undefined
+  if (record.entry !== undefined) {
+    clientEntry = normalizeRelPath(record.entry, CLIENT_EXT) ?? undefined
+    if (!clientEntry) throw new Error('client.entry 不合法：必须是目录内的 .js / .mjs 相对路径')
+  }
   const rawSurfaces = record.surfaces
   if (rawSurfaces !== undefined && !Array.isArray(rawSurfaces)) {
     throw new Error('client.surfaces 必须是数组')
@@ -184,8 +200,8 @@ function parseClientManifest(raw: unknown): {
     }
     let placement: PluginStaticSurface['placement'] | undefined
     if (surface.placement !== undefined) {
-      if (surface.placement !== 'tab' && surface.placement !== 'sidebar') {
-        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab 或 sidebar`)
+      if (surface.placement !== 'tab' && surface.placement !== 'sidebar' && surface.placement !== 'sidePanel' && surface.placement !== 'composer') {
+        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab、sidebar、sidePanel 或 composer`)
       }
       placement = surface.placement
     }
@@ -233,14 +249,170 @@ function parseClientManifest(raw: unknown): {
       surfaceId
     }
   }
+  const fileOpeners = parseFileOpeners(record.fileOpeners, surfaces)
+  const commands = parseCommands(record.commands)
+  if ((surfaces.length || activity || fileOpeners.length) && !clientEntry) {
+    throw new Error('client.entry 不合法：声明了界面 / 活动栏 / 文件打开器时必须给 .js / .mjs 相对路径')
+  }
   return {
     client: {
-      entry: clientEntry,
+      ...(clientEntry ? { entry: clientEntry } : {}),
       ...(surfaces.length ? { surfaces } : {}),
-      ...(activity ? { activity } : {})
+      ...(activity ? { activity } : {}),
+      ...(fileOpeners.length ? { fileOpeners } : {}),
+      ...(commands.length ? { commands } : {})
     },
-    clientEntry
+    ...(clientEntry ? { clientEntry } : {})
   }
+}
+
+const COMMAND_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/
+
+function parseCommands(raw: unknown): PluginCommandDeclaration[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('client.commands 必须是数组')
+  if (raw.length > 32) throw new Error('client.commands 最多 32 个')
+  const commands: PluginCommandDeclaration[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('client.commands 的每一项必须是对象')
+    }
+    const record = item as Record<string, unknown>
+    for (const key of Object.keys(record)) {
+      if (!['name', 'title', 'description', 'argsHint', 'noArgs', 'noAttachments', 'requiresFullAccess', 'requiresBuiltinAgent', 'requiresWorkspacePath', 'confirm', 'rpc', 'statusRpc', 'createConversation'].includes(key)) {
+        throw new Error(`client.commands 里有未知字段「${key}」`)
+      }
+    }
+    const name = typeof record.name === 'string' ? record.name.trim() : ''
+    if (!COMMAND_NAME_RE.test(name)) throw new Error('client.commands 的 name 不合法')
+    if (seen.has(name)) throw new Error(`client.commands 里有重复的命令「${name}」`)
+    seen.add(name)
+    const title = typeof record.title === 'string' ? record.title.trim() : ''
+    if (!title || title.length > 100) throw new Error(`client.commands「${name}」的 title 不合法`)
+    const description = typeof record.description === 'string' ? record.description.trim() : ''
+    if (!description || description.length > 500) throw new Error(`client.commands「${name}」的 description 不合法`)
+    const textField = (key: 'argsHint' | 'rpc' | 'statusRpc'): string | undefined => {
+      if (record[key] === undefined) return undefined
+      if (typeof record[key] !== 'string' || !record[key].trim()) {
+        throw new Error(`client.commands「${name}」的 ${key} 必须是非空字符串`)
+      }
+      return (record[key] as string).trim()
+    }
+    const boolField = (key: 'noArgs' | 'noAttachments' | 'requiresFullAccess' | 'requiresBuiltinAgent' | 'requiresWorkspacePath' | 'createConversation'): boolean | undefined => {
+      if (record[key] === undefined) return undefined
+      if (typeof record[key] !== 'boolean') throw new Error(`client.commands「${name}」的 ${key} 必须是布尔值`)
+      return record[key] as boolean
+    }
+    let confirm: PluginCommandDeclaration['confirm']
+    if (record.confirm !== undefined) {
+      if (!record.confirm || typeof record.confirm !== 'object' || Array.isArray(record.confirm)) {
+        throw new Error(`client.commands「${name}」的 confirm 必须是对象`)
+      }
+      const c = record.confirm as Record<string, unknown>
+      for (const key of Object.keys(c)) {
+        if (!['title', 'description', 'confirmLabel'].includes(key)) {
+          throw new Error(`client.commands「${name}」的 confirm 里有未知字段「${key}」`)
+        }
+      }
+      const confirmTitle = typeof c.title === 'string' ? c.title.trim() : ''
+      const confirmDescription = typeof c.description === 'string' ? c.description.trim() : ''
+      if (!confirmTitle || !confirmDescription) {
+        throw new Error(`client.commands「${name}」的 confirm 需要 title 与 description`)
+      }
+      const confirmLabel = typeof c.confirmLabel === 'string' && c.confirmLabel.trim() ? c.confirmLabel.trim() : undefined
+      confirm = { title: confirmTitle, description: confirmDescription, ...(confirmLabel ? { confirmLabel } : {}) }
+    }
+    const argsHint = textField('argsHint')
+    const rpc = textField('rpc')
+    const statusRpc = textField('statusRpc')
+    const noArgs = boolField('noArgs')
+    const noAttachments = boolField('noAttachments')
+    const requiresFullAccess = boolField('requiresFullAccess')
+    const requiresBuiltinAgent = boolField('requiresBuiltinAgent')
+    const requiresWorkspacePath = boolField('requiresWorkspacePath')
+    const createConversation = boolField('createConversation')
+    commands.push({
+      name,
+      title,
+      description,
+      ...(argsHint ? { argsHint } : {}),
+      ...(noArgs !== undefined ? { noArgs } : {}),
+      ...(noAttachments !== undefined ? { noAttachments } : {}),
+      ...(requiresFullAccess !== undefined ? { requiresFullAccess } : {}),
+      ...(requiresBuiltinAgent !== undefined ? { requiresBuiltinAgent } : {}),
+      ...(requiresWorkspacePath !== undefined ? { requiresWorkspacePath } : {}),
+      ...(confirm ? { confirm } : {}),
+      ...(rpc ? { rpc } : {}),
+      ...(statusRpc ? { statusRpc } : {}),
+      ...(createConversation !== undefined ? { createConversation } : {})
+    })
+  }
+  return commands
+}
+
+const FILE_EXT_RE = /^[a-z0-9][a-z0-9+_-]{0,15}$/
+
+function parseFileOpeners(
+  raw: unknown,
+  surfaces: PluginStaticSurface[]
+): PluginFileOpenerDeclaration[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('client.fileOpeners 必须是数组')
+  if (raw.length > 32) throw new Error('client.fileOpeners 最多 32 个')
+  const out: PluginFileOpenerDeclaration[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('client.fileOpeners 的每一项必须是对象')
+    }
+    const record = item as Record<string, unknown>
+    for (const key of Object.keys(record)) {
+      if (!['id', 'extensions', 'surfaceId', 'priority'].includes(key)) {
+        throw new Error(`client.fileOpeners 里有未知字段「${key}」`)
+      }
+    }
+    const id = typeof record.id === 'string' ? record.id.trim() : ''
+    if (!SURFACE_ID_RE.test(id)) throw new Error('client.fileOpeners 的 id 不合法')
+    if (seen.has(id)) throw new Error(`client.fileOpeners 里有重复的 id「${id}」`)
+    seen.add(id)
+
+    if (!Array.isArray(record.extensions) || record.extensions.length === 0 || record.extensions.length > 64) {
+      throw new Error(`client.fileOpeners「${id}」的 extensions 必须是 1–64 个扩展名的数组`)
+    }
+    const extensions: string[] = []
+    for (const entry of record.extensions) {
+      // 允许写 `.pptx` 或 `PPTX`，统一归一成小写、不带点的形式
+      const ext = (typeof entry === 'string' ? entry.trim() : '').replace(/^\.+/, '').toLowerCase()
+      if (!FILE_EXT_RE.test(ext)) {
+        throw new Error(`client.fileOpeners「${id}」的扩展名不合法：「${String(entry)}」`)
+      }
+      if (!extensions.includes(ext)) extensions.push(ext)
+    }
+
+    const surfaceId = typeof record.surfaceId === 'string' ? record.surfaceId.trim() : ''
+    const target = surfaces.find((s) => s.id === surfaceId)
+    if (!target || target.placement === 'sidebar') {
+      throw new Error(
+        `client.fileOpeners「${id}」的 surfaceId 必须指向 client.surfaces 里 placement 非 sidebar 的面（收到「${surfaceId}」）`
+      )
+    }
+
+    let priority: number | undefined
+    if (record.priority !== undefined) {
+      if (typeof record.priority !== 'number' || !Number.isFinite(record.priority)) {
+        throw new Error(`client.fileOpeners「${id}」的 priority 必须是数字`)
+      }
+      priority = Math.round(record.priority)
+    }
+    out.push({
+      id,
+      extensions,
+      surfaceId,
+      ...(priority === undefined ? {} : { priority })
+    })
+  }
+  return out
 }
 
 /**
@@ -272,6 +444,74 @@ function parseDependencies(raw: unknown): Record<string, string> | undefined {
       throw new Error(`dependencies「${name}」的版本区间不合法（只支持 semver 区间，不支持 file:/git/url）`)
     }
     out[name] = range.trim()
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+/**
+ * 读取插件目录 `package.json` 的 `dependencies`（服务端依赖与 `plugin.json` 的合并，
+ * 同名时以 `package.json` 的版本区间为准）。
+ *
+ * 校验口径与 `plugin.json` 完全一致：同样禁止 `@fizz/*` 与宿主 alias 包（zod / ai 等），
+ * 防止借 `package.json` 绕过检查把宿主的 `ctx` 或 schema 拆成两份。
+ */
+async function readPackageJsonDependencies(dir: string): Promise<Record<string, string>> {
+  let text: string
+  try {
+    text = await fs.readFile(join(dir, 'package.json'), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw err
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new Error('package.json 不是合法 JSON')
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('package.json 必须是一个对象')
+  }
+  const deps = (raw as Record<string, unknown>).dependencies
+  if (deps === undefined) return {}
+  try {
+    return parseDependencies(deps) ?? {}
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(`package.json 的 dependencies 不合法：${msg}`)
+  }
+}
+
+const MANIFEST_I18N_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+
+/** 校验 `manifest.i18n`：只认 zh / en，key 为点路径，value 为短字符串 */
+function parseManifestI18n(raw: unknown): PluginManifestI18n | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('i18n 必须是对象（{ "en": { "name": "...", "surface.main.title": "..." } }）')
+  }
+  const record = raw as Record<string, unknown>
+  const out: PluginManifestI18n = {}
+  for (const [locale, dictRaw] of Object.entries(record)) {
+    if (locale !== 'zh' && locale !== 'en') {
+      throw new Error(`i18n 只支持 zh / en（收到「${locale}」）`)
+    }
+    if (!dictRaw || typeof dictRaw !== 'object' || Array.isArray(dictRaw)) {
+      throw new Error(`i18n.${locale} 必须是 { "路径": "文案" } 对象`)
+    }
+    const entries = Object.entries(dictRaw as Record<string, unknown>)
+    if (entries.length > 300) throw new Error(`i18n.${locale} 最多 300 条`)
+    const dict: Record<string, string> = {}
+    for (const [key, value] of entries) {
+      if (!MANIFEST_I18N_KEY_RE.test(key)) {
+        throw new Error(`i18n.${locale} 的 key 不合法：「${key}」`)
+      }
+      if (typeof value !== 'string') throw new Error(`i18n.${locale}.${key} 必须是字符串`)
+      const text = value.trim()
+      if (text.length > 2000) throw new Error(`i18n.${locale}.${key} 太长（上限 2000 字符）`)
+      dict[key] = text
+    }
+    if (Object.keys(dict).length) out[locale] = dict
   }
   return Object.keys(out).length ? out : undefined
 }
@@ -339,19 +579,39 @@ export async function readPluginManifest(dir: string): Promise<{
   }
   const entry = normalizeEntryPath(record.entry)
   if (!entry) throw new Error('entry 不合法：必须是目录内的 .ts / .js 相对路径')
+  const dirAbs = resolve(dir)
   /*
-   * 插件图标：只收 `data:image/*` 的 data URI。
-   * 和 `ctx.ui.icon` 同一条理由 —— 清单是服务端原样发给前端的，一个 `javascript:` 或
-   * 远程 URL 就会变成「插件列表里那个 <img> 想加载什么就加载什么」。
+   * 插件图标：静态声明，支持 `data:image/*` 的 data URI，或插件目录内图片文件的相对路径
+   *（如 `icon.svg`）。最终统一转成 data URI 发给前端 —— 一个 `javascript:` 或远程 URL
+   * 就会变成「插件列表里那个 <img> 想加载什么就加载什么」。
    */
   const iconRaw = typeof record.icon === 'string' ? record.icon.trim() : ''
-  if (iconRaw && !iconRaw.startsWith('data:image/')) {
-    throw new Error('icon 必须是 data:image/* 的 data URI（如 data:image/svg+xml,...）')
+  let icon: string | undefined
+  if (iconRaw) {
+    if (iconRaw.startsWith('data:image/')) {
+      if (iconRaw.length > 64_000) throw new Error('icon 太大：data URI 请控制在 64KB 以内')
+      icon = iconRaw
+    } else {
+      const iconAbs = resolve(dirAbs, iconRaw)
+      if (iconAbs === dirAbs || !iconAbs.startsWith(dirAbs + sep)) {
+        throw new Error('icon 路径跳出了插件目录')
+      }
+      const mime = ICON_MIME_BY_EXT[extname(iconAbs).toLowerCase()]
+      if (!mime) {
+        throw new Error('icon 文件扩展名不支持（可用 .svg / .png / .jpg / .jpeg / .webp / .gif / .ico）')
+      }
+      const iconInfo = await fs.stat(iconAbs).catch(() => null)
+      if (!iconInfo?.isFile()) throw new Error(`icon 指向的文件不存在：${iconRaw}`)
+      if (iconInfo.size > 48 * 1024) throw new Error('icon 文件太大：请控制在 48KB 以内')
+      const buf = await fs.readFile(iconAbs)
+      icon = mime === 'image/svg+xml'
+        ? `data:image/svg+xml,${encodeURIComponent(buf.toString('utf8'))}`
+        : `data:${mime};base64,${buf.toString('base64')}`
+      if (icon.length > 64_000) throw new Error('icon 太大：转成 data URI 后请控制在 64KB 以内')
+    }
   }
-  if (iconRaw.length > 64_000) throw new Error('icon 太大：data URI 请控制在 64KB 以内')
   const description = typeof record.description === 'string' ? record.description.trim() : ''
   const author = typeof record.author === 'string' ? record.author.trim() : ''
-  const dirAbs = resolve(dir)
   const file = resolve(dirAbs, entry)
   if (file !== dirAbs && !file.startsWith(dirAbs + sep)) {
     throw new Error('entry 跳出了插件目录')
@@ -361,7 +621,7 @@ export async function readPluginManifest(dir: string): Promise<{
 
   const clientParsed = parseClientManifest(record.client)
   let clientFile: string | undefined
-  if (clientParsed) {
+  if (clientParsed?.clientEntry) {
     const abs = resolve(dirAbs, clientParsed.clientEntry)
     if (abs !== dirAbs && !abs.startsWith(dirAbs + sep)) {
       throw new Error('client.entry 跳出了插件目录')
@@ -370,9 +630,34 @@ export async function readPluginManifest(dir: string): Promise<{
     if (!clientInfo?.isFile()) throw new Error(`client.entry 指向的文件不存在：${clientParsed.clientEntry}`)
     clientFile = abs
   }
-  const dependencies = parseDependencies(record.dependencies)
+  const manifestDeps = parseDependencies(record.dependencies)
+  const packageJsonDeps = await readPackageJsonDependencies(dirAbs)
+  const mergedDeps = { ...manifestDeps, ...packageJsonDeps }
+  const dependencies = Object.keys(mergedDeps).length ? mergedDeps : undefined
   const engines = parseEngines(record.engines)
+  let runtime: PluginRuntimeMode = 'process'
+  if (record.runtime !== undefined) {
+    if (record.runtime !== 'host' && record.runtime !== 'process') {
+      throw new Error('runtime 只能是 host 或 process（缺省 process）')
+    }
+    runtime = record.runtime
+  }
+  if (record.eager !== undefined && typeof record.eager !== 'boolean') {
+    throw new Error('eager 必须是布尔值')
+  }
+  if (record.supportsRemote !== undefined && typeof record.supportsRemote !== 'boolean') {
+    throw new Error('supportsRemote 必须是布尔值')
+  }
+  if (record.containerPrompt !== undefined && typeof record.containerPrompt !== 'boolean') {
+    throw new Error('containerPrompt 必须是布尔值')
+  }
+  let settings: PluginManifest['settings']
+  if (record.settings !== undefined) {
+    if (!Array.isArray(record.settings) || record.settings.length > 128) throw new Error('settings 必须是最多 128 项的数组')
+    settings = validateSettingItems(record.settings)
+  }
 
+  const i18n = parseManifestI18n(record.i18n)
   return {
     manifest: {
       id,
@@ -380,12 +665,18 @@ export async function readPluginManifest(dir: string): Promise<{
       version,
       apiVersion: PLUGIN_API_VERSION,
       entry,
-      ...(iconRaw ? { icon: iconRaw } : {}),
+      ...(icon ? { icon } : {}),
       ...(description ? { description } : {}),
+      ...(i18n ? { i18n } : {}),
       ...(author ? { author } : {}),
       ...(clientParsed ? { client: clientParsed.client } : {}),
       ...(dependencies ? { dependencies } : {}),
-      ...(engines ? { engines } : {})
+      ...(engines ? { engines } : {}),
+      runtime,
+      ...(settings ? { settings } : {}),
+      ...(record.eager === true ? { eager: true } : {}),
+      ...(record.supportsRemote === true ? { supportsRemote: true } : {}),
+      ...(record.containerPrompt === true ? { containerPrompt: true } : {})
     },
     file,
     ...(clientFile ? { clientFile } : {})
@@ -419,32 +710,9 @@ export async function pluginSourceSignature(dir: string): Promise<string> {
   return parts.join('|')
 }
 
-/**
- * 标准插件根目录列表：
- * 内置（`builtinDir`，随产品分发）> 工作区 `.fizz/plugins` > 用户级 `~/.fizz/plugins`。
- *
- * 顺序确实有意义，不只是展示：`discoverPlugins` 按它**依次**产出描述符，宿主也按这个顺序
- * 挂载插件 —— 同名注册（比如两个插件抢同一个模型 id）时**先挂的赢**，内置在最前
- * 就意味着「随产品分发的那份不会被后来者悄悄顶掉」（想关就在设置里关掉它）。
- *
- * `home` 由调用方提供（服务端可能跑在别的用户下），不在这里读 homedir；
- * `builtinDir` 同理 —— **本包不做路径探测**，由宿主（服务端 / 桌面端）决定内置根在哪，
- * 传 `undefined` = 这个宿主机没有内置插件根（测试、纯 CLI 场景都走这条）。
- */
-export function standardPluginRoots(opts: {
-  /** 工作区目录（不传就只扫全局） */
-  workspacePath?: string
-  home: string
-  /** 内置插件根（绝对路径；不传 = 没有内置插件） */
-  builtinDir?: string
-}): Array<PluginRoot<StandardPluginSource>> {
-  const roots: Array<PluginRoot<StandardPluginSource>> = []
-  if (opts.builtinDir) roots.push({ source: 'builtin', dir: opts.builtinDir })
-  if (opts.workspacePath) {
-    roots.push({ source: 'workspace', dir: join(opts.workspacePath, '.fizz', 'plugins') })
-  }
-  roots.push({ source: 'user', dir: join(opts.home, '.fizz', 'plugins') })
-  return roots
+/** 只有已安装目录参与发现；插件库只在用户选择安装时读取。 */
+export function standardPluginRoots(opts: { home: string }): Array<PluginRoot<StandardPluginSource>> {
+  return [{ source: 'user', dir: join(opts.home, '.fizz', 'plugins') }]
 }
 
 function candidate<S extends string>(
@@ -484,7 +752,9 @@ export async function scanPluginRoot<S extends string>(
   }
   const out: Array<PluginCandidate<S>> = []
   for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue
+    // `node_modules` 是插件根装依赖后 npm 建的目录（见 deps.ts），不是插件；
+    // 不跳过的话每次发现都会对它报一条「缺少 plugin.json」的警告
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
     if (!entry.isDirectory()) continue
     const dir = join(root.dir, entry.name)
     try {
@@ -511,40 +781,21 @@ function matchEntry(entries: PluginEntry[], rootDir: string, item: PluginCandida
 
 /**
  * 发现全部插件：扫所有根目录 → 合并各根目录 `plugins.yml` 的配置 / enabled →
- * 叠加**对应作用域**的启停偏好。**只读盘，不加载模块**（列表接口用，快且无副作用）。
+ * 叠加**全局**启停偏好。**只读盘，不加载模块**（列表接口用，快且无副作用）。
  *
- * ⚠️ 停用清单**按来源分开**（两个参数），不是一份打天下：
- * - `settings`（项目偏好）只作用于**工作区根** `<项目>/.fizz/plugins`；
- * - `globalSettings`（全局偏好）作用于**内置根**与**用户根** —— 这两类都对所有项目生效，
- *   开关自然也是全局的（设置 →「插件」）。
- *
- * 项目级插件由各项目自己管（侧栏项目「更多」→「插件」）。所以**一个项目不能单独停用某个
- * 内置 / 用户级插件** —— 那属于全局开关，混在一起会让「我在 A 项目关了它，B 项目也变了」
- * 变成必然。
+ * 已安装插件对所有项目生效，开关统一是全局一份（设置 →「插件」）。
  */
 export async function discoverPlugins(opts: {
-  workspacePath?: string
   home: string
-  /** 内置插件根（绝对路径；不传 = 没有内置插件，见 standardPluginRoots） */
-  builtinDir?: string
-  /** 项目级启停偏好：**只作用于工作区根**（缺省 = 全部启用） */
+  /** 全局启停偏好（缺省 = 全部启用） */
   settings?: PluginSettings
-  /** 全局启停偏好：作用于**内置根与用户根**（缺省 = 全部启用） */
-  globalSettings?: PluginSettings
 }): Promise<PluginDescriptor[]> {
   const out: PluginDescriptor[] = []
-  // 稳定 id 是全局身份：同一个 id 先扫到的赢（内置 > 项目 > 用户），后面的跳过并告警
+  // 稳定 id 是全局身份：同一个 id 先扫到的赢，后面的跳过并告警
   const seen = new Set<string>()
-  const roots = standardPluginRoots({
-    workspacePath: opts.workspacePath,
-    home: opts.home,
-    builtinDir: opts.builtinDir
-  })
+  const roots = standardPluginRoots(opts)
   for (const root of roots) {
-    // 每个根认**自己那一份**停用清单，见上面的说明
-    const disabled = new Set(
-      (root.source === 'workspace' ? opts.settings : opts.globalSettings)?.disabled ?? []
-    )
+    const disabled = new Set(opts.settings?.disabled ?? [])
     const [candidates, entries] = await Promise.all([
       scanPluginRoot(root),
       readPluginsFile(join(root.dir, 'plugins.yml'))
@@ -685,96 +936,33 @@ export function invalidatePluginModule(file?: string): void {
   else moduleCache.clear()
 }
 
-/** 一个加载成功的插件（挂载所需的最小信息，结构上与 @fizz/agent 的 MountedPlugin 一致） */
-export interface LoadedPlugin {
-  id: string
-  plugin: Plugin
-  config?: unknown
+/** 按 manifest 的 `runtime` 声明选择宿主内加载或独立进程隔离；缺省 `process`。 */
+export async function loadPluginDescriptor(item: PluginDescriptor): Promise<Plugin> {
+  if (pluginsSafeMode()) throw new Error('安全模式下不加载插件')
+  if ((item.manifest.runtime ?? 'process') === 'host') return loadPluginModule(item.file)
+  const signature = await pluginSourceSignature(item.dir)
+  // 仅作内存比较，不打印配置（可能含密钥）。
+  const version = `${signature}|${JSON.stringify(item.config)}`
+  pluginBreaker.assertAvailable(item.id, version)
+  return isolatedPlugin(item, version)
 }
 
 /**
- * 批量加载（每项独立 try/catch：**一个插件坏了不该拖垮整轮对话**）。
- * 返回成功清单与错误清单，调用方自行决定是记日志还是提示用户。
- */
-export async function loadPlugins(
-  descriptors: PluginDescriptor[]
-): Promise<{ loaded: LoadedPlugin[]; errors: string[] }> {
-  const loaded: LoadedPlugin[] = []
-  const errors: string[] = []
-  for (const item of descriptors) {
-    try {
-      const plugin = await loadPluginModule(item.file)
-      const entry: LoadedPlugin = { id: item.id, plugin }
-      if ('config' in item) entry.config = item.config
-      loaded.push(entry)
-    } catch (err) {
-      errors.push(`${item.name}（${item.file}）：${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  return { loaded, errors }
-}
-
-/**
- * 收集插件声明的设置项、面板与界面，按插件 id 归集。
+ * 收集插件声明的设置项，按插件 id 归集。
  *
- * 为什么需要「跑一遍 apply」：这些声明表都是**命令式**的（插件在 apply 里逐个
- * `ctx.ui.setting(...)`），不像 plugins.yml 那样在盘上可读
- * —— 想知道一个插件声明了什么，只能把它挂到一个临时 context 上跑一遍。**这可能有副作用**
- * （插件 apply 里能读写文件 / 起进程），属于「本地受信插件」的可接受代价：插件本来每轮对话
- * 都会被 apply 一次。
- *
- * 实现要点：
- * - **每个插件一个独立临时 context**：声明表因此天然按插件隔离，读到的就是它自己声明的
- *   那几项（共用一份的话得做 diff，且 id 相同的声明会互相覆盖）；
- * - **内建服务预先 `set` 齐**（tools / prompt / hooks / ui / models / rpc / ws / storage /
- *   stream）：`inject` 声明了其中任何一个的插件才会立即挂载 —— 否则会被推迟，声明就收不到。
- *   声明了**自定义服务名**的插件仍会被推迟（我们无从提供），这类插件的声明收集不到，
- *   是已知取舍；
- * - 读完后 `fork.dispose()` + `ctx.dispose()` 立即回收（含 `inject` 的挂起项），
- *   不留内存尾巴；
- * - **单个插件失败只记进 errors**，不影响其它插件（与 `loadPlugins` 同款）。
+ * 只读 `plugin.json` 的静态 `settings`（含空数组）：不读模块、不执行 `apply()`、不启动
+ * 隔离进程，因此停用 / 安全模式 / 源码不可读时也能展示设置表单。
  */
 export async function inspectPluginUi(descriptors: PluginDescriptor[]): Promise<{
-  /** 插件 id → 它声明的 UI（两者都为空时不出现这个键） */
+  /** 插件 id → 它声明的 UI（没有静态 settings 时不出现这个键） */
   ui: Record<string, PluginUiDeclaration>
   errors: string[]
 }> {
   const ui: Record<string, PluginUiDeclaration> = {}
-  const errors: string[] = []
   for (const item of descriptors) {
-    const ctx = createAppContext(`inspect:${item.id}`)
-    ctx.set('tools', new ToolsService(ctx))
-    ctx.set('prompt', new PromptService(ctx))
-    ctx.set('hooks', new HooksService(ctx))
-    const service = new UiService(ctx)
-    ctx.set('ui', service)
-    // 只声明不读取：给了它，顶层 `inject: ['models']` 的插件才不会被推迟挂载，
-    // 它的设置项 / 界面声明才收得到（与 tools 同一取舍）。
-    ctx.set('models', new ModelsService(ctx))
-    // 界面 / 交互类插件在 apply 里直接 `ctx.rpc.handle(...)`、`ctx.ws.handle(...)`，
-    // 或经 `ctx.storage` / `ctx.stream` 读写数据：inspect 只是临时跑一遍 apply 收集声明，
-    // 也要把长驻服务摆齐，否则会被判成「加载 / 校验失败」。
-    ctx.set('rpc', new RpcService(ctx))
-    ctx.set('ws', new PluginWsService(ctx))
-    ctx.set(
-      'storage',
-      new PluginStorageService(ctx, join(tmpdir(), 'fizz-plugin-inspect', item.id))
-    )
-    ctx.set('stream', new PluginStreamService(ctx, () => {}))
-    try {
-      const plugin = await loadPluginModule(item.file)
-      const fork = ctx.plugin(plugin, 'config' in item ? item.config : undefined)
-      const settings = service.settings()
-      const icon = service.iconValue
-      if (settings.length || icon) {
-        ui[item.id] = { settings, ...(icon ? { icon } : {}) }
-      }
-      await fork.dispose()
-    } catch (err) {
-      errors.push(`${item.name}（${item.file}）：${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      await ctx.dispose()
+    if (item.manifest.settings !== undefined) {
+      ui[item.id] = { settings: item.manifest.settings }
     }
   }
-  return { ui, errors }
+  return { ui, errors: [] }
 }

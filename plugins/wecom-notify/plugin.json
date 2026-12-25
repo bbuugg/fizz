@@ -4,5 +4,61 @@
   "version": "1.1.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "通过企业微信群机器人 webhook 推送消息，给模型一个 notify 工具"
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "通过企业微信群机器人 webhook 推送消息，给模型一个 notify 工具",
+  "settings": [
+    {
+      "id": "enabled",
+      "title": "启用企业微信通知",
+      "type": "boolean",
+      "default": true,
+      "description": "开启后模型可以调用 notify 工具，并按下方开关自动推送会话状态；关掉则保留配置但不再注册任何能力"
+    },
+    {
+      "id": "webhookUrl",
+      "title": "群机器人 Webhook 地址",
+      "type": "string",
+      "secret": true,
+      "placeholder": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxxxxxx",
+      "description": "在企业微信群里「添加群机器人 → 复制 Webhook 地址」。⚠️ 这条地址里的 key 等于机器人的密码，**不要提交进 git**。"
+    },
+    {
+      "id": "defaultMentions",
+      "title": "默认 @ 谁",
+      "type": "string",
+      "placeholder": "@all 或 zhangsan,lisi",
+      "description": "逗号分隔的企业微信用户 id（不是姓名），`@all` 表示所有人。notify 工具与「等待确认 / 等待回答」通知会用它；会话完成通知不 @。"
+    },
+    {
+      "id": "notifyOnFinish",
+      "title": "会话完成时自动通知",
+      "type": "boolean",
+      "default": false,
+      "description": "一轮对话跑完（含出错 / 被停止）后自动推一条带摘要的消息。默认关：定时任务多时容易刷屏。"
+    },
+    {
+      "id": "notifyOnWait",
+      "title": "等待确认 / 回答时自动通知",
+      "type": "boolean",
+      "default": true,
+      "description": "工具等你审批、Agent 等你回答时自动推一条（会按「默认 @ 谁」提醒）。默认开：错过等待往往比错过完成更要紧。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "WeCom notifications",
+      "description": "Sends messages through a WeCom group bot webhook and exposes a notify tool to the model",
+      "settings.enabled.title": "Enable WeCom notifications",
+      "settings.enabled.description": "When on, the model can call the notify tool and session status is pushed per the switches below; when off, settings are kept but nothing is registered",
+      "settings.webhookUrl.title": "Group bot webhook URL",
+      "settings.webhookUrl.description": "In a WeCom group choose Add group bot → copy the webhook URL. WARNING: the key in this URL is the bot's secret — do not commit it to git.",
+      "settings.defaultMentions.title": "Default mentions (@)",
+      "settings.defaultMentions.description": "Comma-separated WeCom user IDs (not display names); `@all` means everyone. Used by the notify tool and \"waiting for confirmation / reply\" notifications; completion notifications do not @.",
+      "settings.notifyOnFinish.title": "Notify on conversation finish",
+      "settings.notifyOnFinish.description": "Automatically pushes a message with an excerpt after a turn finishes (including errors or stops). Off by default to avoid spam with many scheduled tasks.",
+      "settings.notifyOnWait.title": "Notify when waiting for confirmation / reply",
+      "settings.notifyOnWait.description": "Automatically pushes a message (mentioning \"default mentions\") when a tool awaits approval or the Agent awaits an answer. On by default: missing a wait is usually worse than missing a completion."
+    }
+  }
 }

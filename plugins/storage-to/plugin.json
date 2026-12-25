@@ -4,5 +4,33 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "把工作区文件传到 storage.to 并拿到分享链接（工具插件）"
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "把工作区文件传到 storage.to 并拿到分享链接（工具插件）",
+  "settings": [
+    {
+      "id": "token",
+      "title": "API 令牌",
+      "type": "string",
+      "secret": true,
+      "description": "在 storage.to 的「账号 → API 令牌」里创建。填了 = 永久保存 + 无配额限制；留空 = 匿名上传（文件约 3 天后过期）。",
+      "placeholder": "留空则匿名上传"
+    },
+    {
+      "id": "visitorToken",
+      "title": "访客令牌（匿名用）",
+      "type": "string",
+      "description": "匿名上传用来归集配额的随机字符串（同一令牌共享 24 小时 100GB 配额）。不填就每次进程启动随机一个 —— 想跨重启续配额就填个固定的。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "storage.to upload",
+      "settings.token.title": "API token",
+      "settings.token.description": "Create under Account → API Tokens on storage.to. Filled = permanent storage + higher quota; empty = anonymous upload (files expire after about 3 days).",
+      "settings.visitorToken.title": "Visitor token (anonymous uploads)",
+      "settings.visitorToken.description": "Random string grouping anonymous upload quota (shared 100 GB / 24 h per token). If left empty one is generated per process start; set a fixed value to keep quota across restarts.",
+      "description": "Upload workspace files to storage.to and get a share link (tool plugin)"
+    }
+  }
 }

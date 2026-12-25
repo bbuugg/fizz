@@ -20,19 +20,24 @@
  * 但通过 parent 链仍能读到 App 层的长驻服务。这正是「每轮重建」实现的方式。
  */
 import { Logger } from './logger'
+import { withDeadline } from './resilience'
 import { bindEffect, withContext } from './scope'
-import { EventsService } from './services/events'
 import { PromptService } from './services/prompt'
 import { ToolsService } from './services/tools'
-import { UiService } from './services/ui'
 import { RpcService } from './services/rpc'
 import { ModelsService } from './services/models'
+import { SpeechService } from './services/speech'
+import { TtsService } from './services/tts'
 import { WorkspaceService } from './services/workspace'
-import { ConversationService } from './services/conversation'
 import { LocaleService } from './services/locale'
+import { I18nService } from './services/i18n'
 import type { PluginStorageService } from './services/storage'
 import type { PluginStreamService } from './services/stream'
 import type { PluginWsService } from './services/ws'
+import type { SessionsService } from './services/sessions'
+import type { TraceService } from './services/trace'
+import type { PluginTasksService } from './services/tasks'
+import type { PluginTurnsService } from './services/turns'
 import { HooksService } from './hooks'
 import type { Dispose, Listener, Plugin, PluginFunction, PluginObject } from './types'
 
@@ -50,6 +55,9 @@ interface PendingEntry {
 /** 插件实例的运行句柄 */
 export class Fork {
   constructor(private readonly parent: Context, readonly ctx: Context) {}
+
+  /** 异步隔离插件完成握手与注册；原有同步插件仍同步 apply。 */
+  get ready(): Promise<void> { return this.ctx.ready }
 
   get name(): string {
     return this.ctx.name
@@ -95,16 +103,25 @@ function applyPlugin(ctx: Context, plugin: PluginObject, config: unknown): void 
   // withContext：让插件 apply 期间登记的工具 / 提示词 / 监听器都记到本 fiber 头上
   const result = withContext(ctx, () => plugin.apply(ctx, config))
   if (typeof result === 'function') ctx._pushEffect(result)
+  else if (result && typeof result.then === 'function') {
+    ctx.ready = Promise.resolve(result).then(async dispose => {
+      if (typeof dispose !== 'function') return
+      if (ctx.disposed) await dispose()
+      else ctx._pushEffect(dispose)
+    }).catch(async error => { await ctx.dispose(); throw error })
+    // 延迟注入可能没有等待方，仍须消费拒绝；显式 await ready 保留原始错误。
+    void ctx.ready.catch(error => ctx.logger.warn('插件异步挂载失败：', error))
+  }
 }
 
 export class Context {
+  ready: Promise<void> = Promise.resolve()
   private readonly _services = new Map<string, unknown>()
   private readonly _effects: EffectEntry[] = []
   private readonly _listeners = new Map<string, Set<Listener>>()
   private readonly _children = new Set<Context>()
   private _pending: PendingEntry[] = []
   private _logger?: Logger
-  private _events?: EventsService
   private _disposed = false
 
   constructor(
@@ -126,15 +143,14 @@ export class Context {
   // ---------- 服务容器 ----------
 
   has(name: string): boolean {
-    if (name === 'logger' || name === 'events') return true
+    if (name === 'logger') return true
     if (this._services.has(name)) return true
     return this.parent ? this.parent.has(name) : false
   }
 
   get<T = unknown>(name: string): T | undefined {
-    // 内建：logger / events 恒可用（按本 Context 现造，故带上下文位置语义）
+    // 内建：logger 恒可用（按本 Context 现造，故带上下文位置语义）
     if (name === 'logger') return this.logger as unknown as T
-    if (name === 'events') return this.events as unknown as T
     if (this._services.has(name)) return this._services.get(name) as T
     return this.parent ? this.parent.get<T>(name) : undefined
   }
@@ -156,11 +172,6 @@ export class Context {
     return this._logger
   }
 
-  get events(): EventsService {
-    if (!this._events) this._events = new EventsService(this)
-    return this._events
-  }
-
   /** 工具注册表（未提供时抛错：说明这轮没建 turn context） */
   get tools(): ToolsService {
     const s = this.get<ToolsService>('tools')
@@ -171,12 +182,6 @@ export class Context {
   get prompt(): PromptService {
     const s = this.get<PromptService>('prompt')
     if (!s) throw new Error('prompt 服务未提供：请先 ctx.set("prompt", new PromptService(ctx))')
-    return s
-  }
-
-  get ui(): UiService {
-    const s = this.get<UiService>('ui')
-    if (!s) throw new Error('ui 服务未提供：请先 ctx.set("ui", new UiService(ctx))')
     return s
   }
 
@@ -191,6 +196,32 @@ export class Context {
   get models(): ModelsService {
     const s = this.get<ModelsService>('models')
     if (!s) throw new Error('models 服务未提供：请先 ctx.set("models", new ModelsService(ctx))')
+    return s
+  }
+
+  /**
+   * 语音识别服务注册表（`ctx.speech`）：插件往里注册语音识别适配器
+   * （`ctx.speech.register({...})`，见 `services/speech.ts`）。
+   *
+   * 与 `ctx.models` 同款：只有收集全局 provider 的长驻 / inspect context 才提供它；
+   * 回合 context 也给了（否则顶层使用它的插件会被 inject 推迟、工具 / 提示词一起消失），
+   * 但工作区级插件注册的 provider 不会进设置页 / 不参与转写。
+   */
+  get speech(): SpeechService {
+    const s = this.get<SpeechService>('speech')
+    if (!s) throw new Error('speech 服务未提供：请先 ctx.set("speech", new SpeechService(ctx))')
+    return s
+  }
+
+  /**
+   * 语音合成服务注册表（`ctx.tts`）：插件往里注册语音合成适配器
+   * （`ctx.tts.register({...})`，见 `services/tts.ts`）。
+   *
+   * 与 `ctx.speech` 同款：只有收集全局 provider 的长驻 / inspect context 才提供它。
+   */
+  get tts(): TtsService {
+    const s = this.get<TtsService>('tts')
+    if (!s) throw new Error('tts 服务未提供：请先 ctx.set("tts", new TtsService(ctx))')
     return s
   }
 
@@ -245,6 +276,20 @@ export class Context {
     return s
   }
 
+  /** 通用后台任务端口（`ctx.tasks`）：登记 / 取消宿主后台任务 */
+  get tasks(): PluginTasksService {
+    const s = this.get<PluginTasksService>('tasks')
+    if (!s) throw new Error('tasks 服务未提供：这个 context 没有后台任务能力（请用 inject: ["tasks"] 声明依赖）')
+    return s
+  }
+
+  /** 通用会话续轮端口（`ctx.turns`）：复用正常对话链路跑一轮，硬闸仍由宿主裁决 */
+  get turns(): PluginTurnsService {
+    const s = this.get<PluginTurnsService>('turns')
+    if (!s) throw new Error('turns 服务未提供：这个 context 没有会话续轮能力（请用 inject: ["turns"] 声明依赖）')
+    return s
+  }
+
   /** 插件事件广播（`ctx.stream`）：前端半用 ctx.subscribe 订阅 */
   get stream(): PluginStreamService {
     const s = this.get<PluginStreamService>('stream')
@@ -259,11 +304,25 @@ export class Context {
     return s
   }
 
+  /** 通用会话只读查询（`ctx.sessions`）：工作区 / 会话摘要 / 消息用量事实 */
+  get sessions(): SessionsService {
+    const s = this.get<SessionsService>('sessions')
+    if (!s) throw new Error('sessions 服务未提供：这个 context 没有会话只读查询能力（请用 inject: ["sessions"] 声明依赖）')
+    return s
+  }
+
+  /** 通用诊断追踪订阅（`ctx.trace`）：只读订阅追踪批次，随插件卸载自动退订 */
+  get trace(): TraceService {
+    const s = this.get<TraceService>('trace')
+    if (!s) throw new Error('trace 服务未提供：这个 context 没有追踪订阅能力（请用 inject: ["trace"] 声明依赖）')
+    return s
+  }
+
   /**
    * 界面语言（`ctx.locale`）：见 `LocaleService`。
    *
-   * 只有**回合 context** 提供（宿主建 turn context 时 set），设置页 inspect 与长驻 context
-   * 都没有 —— 想用它生成提示词文案的插件请写 `ctx.inject(['locale'], …)`。
+   * 回合 context 与长驻 runtime 都提供（调用期优先，无调用期时读宿主当前语言 getter）；
+   * 设置页 inspect 等不执行 apply 的场景没有 —— 想用它的插件请写 `ctx.inject(['locale'], …)`。
    */
   get locale(): LocaleService {
     const s = this.get<LocaleService>('locale')
@@ -274,21 +333,15 @@ export class Context {
   }
 
   /**
-   * 会话证据源（`ctx.conversation`）：只有**正在跑的一轮对话**才提供。
+   * 插件自己的多语言词典服务（`ctx.i18n`）：见 `I18nService`。
    *
-   * 给的是当前会话可回溯的原始证据（压缩前的历史 + 本轮已发生的工具过程），只读、
-   * 不能按会话 id 取别处的东西。内置历史 MCP 使用同一证据源实现
-   * `read_handoff_history`。
-   *
-   * 没提供时这里抛错（与 tools / workspace 同款）：设置页 inspect、长驻 context
-   * 都不在某一轮里，想用它的那一半请写 `ctx.inject(['conversation', ...], …)`。
+   * 词典按插件命名空间隔离，插件在 `apply()` 里 `ctx.i18n.provide({ zh, en })` 登记；
+   * 查不到只回落中文 / key，绝不查宿主字典。
    */
-  get conversation(): ConversationService {
-    const s = this.get<ConversationService>('conversation')
+  get i18n(): I18nService {
+    const s = this.get<I18nService>('i18n')
     if (!s) {
-      throw new Error(
-        'conversation 服务未提供：这个 context 不在某一轮对话里（回合请用 inject: ["conversation"] 声明依赖）'
-      )
+      throw new Error('i18n 服务未提供：这个 context 没有插件多语言能力（请用 inject: ["i18n"] 声明依赖）')
     }
     return s
   }
@@ -339,7 +392,9 @@ export class Context {
       inject: obj.inject,
       apply: () => applyPlugin(fiber, obj, config)
     }
-    if (fiber._missing(obj.inject).length === 0) entry.apply()
+    if (fiber._missing(obj.inject).length === 0) {
+      try { entry.apply() } catch (error) { void fiber.dispose(); throw error }
+    }
     else this.root._pending.push(entry)
     return fork
   }
@@ -394,6 +449,15 @@ export class Context {
 
   // ---------- 事件总线 ----------
 
+  /** 本层 Context 自己登记的监听器快照（不含父层）；全局 runtime 投影到每轮 turn ctx 用 */
+  ownListeners(): Array<{ name: string; listener: Listener }> {
+    const out: Array<{ name: string; listener: Listener }> = []
+    for (const [name, set] of this._listeners) {
+      for (const listener of set) out.push({ name, listener })
+    }
+    return out
+  }
+
   /** 监听事件；返回 disposer（随本 Context 卸载自动回收） */
   on(name: string, listener: Listener): Dispose {
     let set = this._listeners.get(name)
@@ -428,9 +492,13 @@ export class Context {
     for (let c: Context | null = this; c; c = c.parent) {
       const set = c._listeners.get(name)
       if (!set) continue
+      const logger = c.logger
       for (const listener of [...set]) {
         try {
-          listener(...args)
+          const result = listener(...args)
+          if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+            void Promise.resolve(result).catch(err => logger.warn(`监听器执行失败（${name}）：`, err))
+          }
         } catch (err) {
           c.logger.warn(`监听器执行失败（${name}）：`, err)
         }
@@ -511,10 +579,20 @@ export class Context {
   async dispose(): Promise<void> {
     if (this._disposed) return
     this._disposed = true
+    const deadline = Date.now() + 2_000
+    const cleanup = async (label: string, run: () => void | Promise<void>): Promise<void> => {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        // 等待预算用完仍发起剩余回收，尤其是隔离进程的 stop；迟到拒绝必须消费。
+        void Promise.resolve().then(run).catch(error => this.logger.warn(`${label}失败：`, error))
+        return
+      }
+      await withDeadline(label, run, remaining)
+    }
 
     for (const child of [...this._children].reverse()) {
       try {
-        await child.dispose()
+        await cleanup(`插件 ${child.name} 子 Context 回收`, () => child.dispose())
       } catch (err) {
         this.logger.warn('子 Context 卸载失败：', err)
       }
@@ -523,11 +601,11 @@ export class Context {
 
     this._dropPendingFor(this)
 
-    this.emit('dispose')
+    this.emitSafe('dispose')
 
     for (const entry of [...this._effects].reverse()) {
       try {
-        await entry.dispose()
+        await cleanup(`插件 ${this.name} effect 回收`, entry.dispose)
       } catch (err) {
         this.logger.warn('effect 回收失败：', err)
       }

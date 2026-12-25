@@ -1,7 +1,7 @@
 /**
  * 侧栏覆盖形态回归：
- * 只有手机尺寸（isMobile）或用户主动最大化才铺满容器；
- * 平板 / 桌面即使容器宽度较窄，也应保持挤压形态，避免 iPad 上打开侧栏变成全屏。
+ * 手机尺寸（isMobile）、容器窄于阈值（平板这类小屏）或用户主动最大化时铺满容器；
+ * 挤压形态下面板宽度不超过容器宽度，分栏变窄时不溢出到右栏。
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -9,11 +9,10 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(new URL("./SidePanel.tsx", import.meta.url), "utf8");
 
 describe("SidePanel fullscreen policy", () => {
-  it("只在移动端或主动最大化时进入全屏覆盖形态", () => {
-    expect(source).toContain("const overlay = isMobile || maximized");
-    expect(source).toContain("const canMaximize = !isMobile");
-    expect(source).not.toContain("containerWidth < OVERLAY_THRESHOLD");
-    expect(source).not.toContain("OVERLAY_THRESHOLD");
+  it("窄容器（平板这类小屏）、移动端或主动最大化时进入全屏覆盖形态", () => {
+    expect(source).toContain("const OVERLAY_THRESHOLD = 760");
+    expect(source).toContain("const overlay = isMobile || containerWidth < OVERLAY_THRESHOLD || maximized");
+    expect(source).toContain("const canMaximize = !isMobile && containerWidth >= OVERLAY_THRESHOLD");
   });
 
   it("挤压形态下面板宽度不超过容器宽度（分栏变窄时不溢出到右栏）", () => {

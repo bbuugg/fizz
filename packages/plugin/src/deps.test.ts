@@ -1,53 +1,85 @@
 /**
  * 这些用例在防什么回归：
- *
- * 插件依赖是**按插件根合成**的一张表（见 `deps.ts` 文件头）。合成逻辑一旦出错，
- * 症状是「插件装上了但 import 不到」或者「两个插件互相顶掉版本」，而且不报错 ——
- * 所以这里把合并、冲突告警、顺序确定性三条口径钉住。
+ * 非扁平方案里服务端依赖允许同时写在 `plugin.json` 和插件目录 `package.json` 中，
+ * 两者必须正确合并；`package.json` 也必须遵守与 `plugin.json` 相同的宿主包黑名单，
+ * 否则插件能借 `package.json` 把 `@fizz/plugin` 或 `zod` 再装一份导致 `ctx` 分裂。
  */
-import { describe, expect, it } from 'vitest'
-import { planRootDependencies } from './deps'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { readPluginManifest } from './loader'
 
-describe('planRootDependencies', () => {
-  it('把多个插件的依赖合并成一张表', () => {
-    const plan = planRootDependencies([
-      { id: 'a', dependencies: { 'ioredis': '^5.4.1', 'dayjs': '^1.11.10' } },
-      { id: 'b', dependencies: { 'mysql2': '^3.9.7' } }
-    ])
-    expect(plan.dependencies).toEqual({
-      dayjs: '^1.11.10',
-      ioredis: '^5.4.1',
-      mysql2: '^3.9.7'
+let baseDir = ''
+
+beforeEach(async () => {
+  baseDir = await fs.mkdtemp(join(tmpdir(), 'fizz-deps-manifest-'))
+})
+
+afterEach(async () => {
+  await fs.rm(baseDir, { recursive: true, force: true }).catch(() => {})
+})
+
+async function makePlugin(
+  manifestExtra: Record<string, unknown> = {},
+  packageJson?: Record<string, unknown>
+): Promise<string> {
+  const dir = join(baseDir, `p-${Math.random().toString(36).slice(2, 8)}`)
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(join(dir, 'index.ts'), 'export default {}\n')
+  const manifest = {
+    id: 'demo-plugin',
+    name: 'Demo',
+    version: '1.0.0',
+    apiVersion: 1,
+    entry: 'index.ts',
+    ...manifestExtra
+  }
+  await fs.writeFile(join(dir, 'plugin.json'), JSON.stringify(manifest))
+  if (packageJson) {
+    await fs.writeFile(join(dir, 'package.json'), JSON.stringify(packageJson))
+  }
+  return dir
+}
+
+describe('readPluginManifest 的 dependencies 合并（plugin.json + package.json）', () => {
+  it('合并两处声明，同名包以 package.json 的版本区间为准', async () => {
+    const dir = await makePlugin(
+      { dependencies: { shared: '^1.0.0', 'only-manifest': '^2.0.0' } },
+      { private: true, dependencies: { shared: '^3.0.0', 'only-pkg': '~4.1.0' }, devDependencies: { typescript: '^5.0.0' } }
+    )
+    const { manifest } = await readPluginManifest(dir)
+    expect(manifest.dependencies).toEqual({
+      shared: '^3.0.0',
+      'only-manifest': '^2.0.0',
+      'only-pkg': '~4.1.0'
     })
-    expect(plan.warnings).toEqual([])
   })
 
-  it('同一区间不告警，不同区间按插件 id 先到先得并告警', () => {
-    const same = planRootDependencies([
-      { id: 'a', dependencies: { zod: '^3.23.8' } },
-      { id: 'b', dependencies: { zod: '^3.23.8' } }
-    ])
-    expect(same.warnings).toEqual([])
-    expect(same.dependencies.zod).toBe('^3.23.8')
-
-    const conflict = planRootDependencies([
-      { id: 'z-plugin', dependencies: { nanoid: '^4.0.0' } },
-      { id: 'a-plugin', dependencies: { nanoid: '^5.0.0' } }
-    ])
-    // 字典序先到先得：a-plugin 赢，且必须**说清是谁要的**（否则用户不知道该改哪个插件）
-    expect(conflict.dependencies.nanoid).toBe('^5.0.0')
-    expect(conflict.warnings).toHaveLength(1)
-    expect(conflict.warnings[0]).toContain('a-plugin')
-    expect(conflict.warnings[0]).toContain('z-plugin')
+  it('只有 package.json 声明 dependencies 时也会写进 manifest.dependencies', async () => {
+    const dir = await makePlugin({}, { private: true, dependencies: { 'tencentcloud-sdk-nodejs-asr': '^4.1.365' } })
+    const { manifest } = await readPluginManifest(dir)
+    expect(manifest.dependencies).toEqual({ 'tencentcloud-sdk-nodejs-asr': '^4.1.365' })
   })
 
-  it('与插件的发现顺序无关（同样的输入顺序不同，结果必须一致）', () => {
-    const a = { id: 'a', dependencies: { pkg: '^1.0.0' } }
-    const b = { id: 'b', dependencies: { pkg: '^2.0.0' } }
-    expect(planRootDependencies([a, b]).dependencies).toEqual(planRootDependencies([b, a]).dependencies)
+  it('两处都没有声明时不产生空 dependencies 字段', async () => {
+    const dir = await makePlugin({}, { private: true, scripts: { build: 'vite build' } })
+    const { manifest } = await readPluginManifest(dir)
+    expect(manifest.dependencies).toBeUndefined()
   })
 
-  it('没有插件声明依赖时给出空表（调用方据此跳过 pnpm）', () => {
-    expect(planRootDependencies([{ id: 'a' }, { id: 'b', dependencies: {} }]).dependencies).toEqual({})
+  it('package.json 同样禁止 @fizz/* 与宿主 alias 包（zod / ai）', async () => {
+    await expect(makePlugin({}, { dependencies: { '@fizz/plugin': '^1.0.0' } }).then((d) => readPluginManifest(d))).rejects.toThrow(
+      /package\.json.*@fizz\/plugin/
+    )
+    await expect(makePlugin({}, { dependencies: { zod: '^3.23.0' } }).then((d) => readPluginManifest(d))).rejects.toThrow(
+      /package\.json.*zod/
+    )
+  })
+
+  it('package.json 不是合法 JSON 时给出明确报错', async () => {
+    const dir = await makePlugin()
+    await fs.writeFile(join(dir, 'package.json'), '{ broken')
+    await expect(readPluginManifest(dir)).rejects.toThrow('package.json 不是合法 JSON')
   })
 })

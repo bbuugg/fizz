@@ -1,5 +1,5 @@
 /**
- * 钩子（hook）：插件**改写** Agent 行为的地方 —— 与 `ctx.events` 的「只通知、不干预」互补。
+ * 钩子（hook）：插件**改写** Agent 行为或接收生命周期通知的地方。
  *
  * 两种形态：
  * - **waterfall（拦截改写）**：监听器签名 `(...args, next)`。范式是
@@ -18,22 +18,23 @@
  * 建在 **turn context** 上，插件 `ctx.hooks.on(...)` 注册的监听器因此落在 turn context、
  * 能被同一轮的 `waterfall` / `emit` 看见；而 disposer 经 `bindEffect` 记在**插件 fiber** 上，
  * 插件卸载 / 下一轮重建时自动摘掉。
- * （对比：`ctx.events` 的实体是 **fiber-local** 的，在插件 fiber 上注册的监听器父层看不见。）
  *
  * ## 会话状态钩子（`conversation:*`）挂在**长驻宿主**上
  *
  * `turn:*` 是单轮内部的钩子，ACP / 容器型会话甚至没有这个 turn context；而「一轮开始 /
  * 结束 / 在等审批 / 在等回答」是**产品层面的会话状态**，必须跨后端、跨轮次存在。
  *
- * 所以服务端另建一份按工作区长驻的 hooks 宿主（`apps/server/src/server/conversation-hooks.ts`），
- * 从全局瞬时事件总线桥接这六个 hook。插件要接它们，用
- * `ctx.inject(['hooks'], (c) => c.hooks.on('conversation:finished', ...))` —— 不要写进
- * 顶层 `inject`（设置页的 inspect context 没有 hooks，写顶层会让整个插件被推迟挂载）。
+ * 服务端 `apps/server/src/server/conversation-hooks.ts` 订阅全局 `eventBus`，把会话状态事件
+ * 分发到每个插件**全局唯一的** hooks 服务（见 `plugin-runtime.ts`）。插件要接它们，用
+ * `ctx.hooks.on('conversation:finished', ...)` 或 `ctx.inject(['hooks'], ...)` 注册。
  *
  * 监听器里**不要 await 网络请求**：这条总线是同步的，通知类插件应当 fire-and-forget
  * 并在自己的 Promise 上 catch。
  */
 import { EventsService } from './services/events'
+import { currentContext } from './scope'
+import { withDeadline } from './resilience'
+import type { Dispose, Listener } from './types'
 
 /** 钩子名（用常量，避免各处手写字符串拼错） */
 export const HOOKS = {
@@ -199,6 +200,7 @@ export interface ConversationFinishedPayload extends ConversationHookTarget {
   error?: string
   /** 撞上单轮步数上限时是 `'max-steps'`（与界面的「已用满 N 步」同义） */
   stopReason?: string
+  loop?: { count: number; tools: string[] }
   steps?: number
   finishedAt: number
 }
@@ -264,6 +266,41 @@ export type ConversationFollowupResolvedListener = (
  * 只是服务名不同 —— 让插件能 `inject: ['hooks']` 声明依赖，也便于测试给替身。
  */
 export class HooksService extends EventsService {
+  /** 通知钩子不允许异常冒回会话生命周期。 */
+  emit(name: string, ...args: unknown[]): void { this.emitSafe(name, ...args) }
+
+  /** 当前登记的监听器快照（全局 runtime 投影到每轮 turn ctx 用） */
+  entries(): Array<{ name: string; listener: Listener }> {
+    return this.ctx.ownListeners()
+  }
+
+  on(name: string, listener: Listener): Dispose {
+    const owner = currentContext() ?? this.ctx
+    return super.on(name, (...args: unknown[]) => {
+      const maybeNext = args.at(-1)
+      const next = typeof maybeNext === 'function' ? maybeNext as () => unknown : undefined
+      let called = false, result: unknown, downstreamError: unknown, downstreamFailed = false
+      const once = (): unknown => {
+        if (!called) {
+          called = true
+          try { result = next?.() } catch (error) { downstreamFailed = true; downstreamError = error }
+        }
+        if (downstreamFailed) throw downstreamError
+        return result
+      }
+      const recover = (error: unknown): unknown => {
+        owner.logger.warn(`插件钩子失败（${name}），保留下游结果：`, error)
+        return once()
+      }
+      try {
+        const value = listener(...(next ? [...args.slice(0, -1), once] : args))
+        if (value && typeof (value as PromiseLike<unknown>).then === 'function') {
+          return withDeadline(`插件 ${owner.name} 钩子 ${name}`, () => Promise.resolve(value), 5_000).catch(recover)
+        }
+        return value
+      } catch (error) { return recover(error) }
+    })
+  }
   get name(): string {
     return 'hooks'
   }

@@ -75,7 +75,7 @@ function generalFixture(renameWorkspace = vi.fn(async () => true), target = work
   const tree = () => render(() => {
     const pages = WorkspaceSettingsPages({
       app, workspace: target, active: 'general', visited: ['general'],
-      busyHandlers: { general: onBusyChange, manage: noop, import: noop, plugins: noop, container: noop },
+      busyHandlers: { general: onBusyChange, manage: noop, import: noop, container: noop },
       onOpenChange: noop, onWorkspaceCreated: noop, onImported: noop,
     })
     const general = find(pages, (element) => element.props.onBusyChange === onBusyChange)
