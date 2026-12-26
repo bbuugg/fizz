@@ -44,7 +44,7 @@
     "@fizz/shells": "*",
     "@fizz/workspace": "*",
     "@hono/node-server": "^2.1.11",
-    "hono": "^4.13.23",
+    "hono": "^4.13.28",
     "node-pty": "^1.1.0"
   },
   "peerDependencies": {

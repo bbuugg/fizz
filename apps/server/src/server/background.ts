@@ -73,8 +73,17 @@ export function startBackgroundServices(): void {
   run('plugin-models', () => {
     void import('./plugin-models').then((m) => m.refreshPluginModels())
   })
-  // 会话状态钩子：订阅全局事件总线，按工作区挂长驻插件宿主（见 conversation-hooks.ts）
+  // 插件注册的语音识别服务：启动时先挂一遍，设置页 / 输入框立刻能看到可用 provider
+  run('speech-providers', () => {
+    void import('./speech/providers').then((m) => m.refreshSpeechProviders())
+  })
+  // 插件注册的语音合成服务：同上
+  run('tts-providers', () => {
+    void import('./tts/providers').then((m) => m.refreshTtsProviders())
+  })
+  // 会话状态钩子（订阅 eventBus 分发到全局 runtime）与通用 eager 插件预挂载：
   run('conversation-hooks', () => {
+    void import('./plugin-observability').then((m) => m.startPluginObservability()).catch(() => undefined)
     void import('./conversation-hooks').then((m) => m.startConversationHooks())
   })
   // 定时任务调度器（进程内 cron）：cron / at 到点自动起会话
@@ -127,6 +136,8 @@ export function startBackgroundServices(): void {
  * 停掉后台维护（退出钩子 / 桌面端 `BackendManager.stop()` 用）。逐个尽力停，不抛。
  */
 export async function stopBackgroundServices(): Promise<void> {
+  const { stopPluginProcesses } = await import('@fizz/plugin/loader')
+  stopPluginProcesses()
   try {
     const [{ stopTriggerScheduler }, { stopSystemMonitor }, { stopWorkspaceHealthWatch }] =
       await Promise.all([
@@ -143,7 +154,9 @@ export async function stopBackgroundServices(): Promise<void> {
     // 容器型项目：公网入口监听器（独立端口，`FIZZ_PUBLIC_HTTP_PORT`）
     const { stopPublicGateway } = await import('./container-projects/public-gateway')
     stopPublicGateway()
-    // 会话钩子：退订全局事件总线并回收长驻插件 context（通知插件的监听器一并摘掉）
+    // 会话钩子与可观测性桥：退订全局事件总线并回收长驻插件 context（通知插件的监听器一并摘掉）
+    const { stopPluginObservability } = await import('./plugin-observability')
+    stopPluginObservability()
     const { stopConversationHooks } = await import('./conversation-hooks')
     await stopConversationHooks()
   } catch (err) {

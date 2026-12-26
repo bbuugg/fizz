@@ -137,7 +137,7 @@ describe('容器 Agent 装配', () => {
       { plugin: mocks.rawToolsPlugin.mock.results[0]!.value },
       // 容器没有插件加载器：这些内置插件必须显式挂进来
       { plugin: mocks.todowritePlugin },
-      // 请求里没带 toolIntent = 缺省开（与旧宿主行为一致）
+      // 请求里没带 enabledPlugins = 缺省开（与旧宿主行为一致）
       { plugin: mocks.toolIntentPlugin },
       { plugin: mocks.timeAwarenessPlugin }
     ])
@@ -149,11 +149,12 @@ describe('容器 Agent 装配', () => {
   })
 
   // 防回归：宿主关闭插件后，容器不能因为自己没有加载器又默认挂回去。
-  it('时间感知插件遵循宿主传入的启停状态', async () => {
-    await post('/runs', { ...body, timeAwareness: false })
+  it('内联插件遵循宿主传入的 enabledPlugins 启停列表', async () => {
+    await post('/runs', { ...body, enabledPlugins: ['tool-intent'] })
     const options = mocks.runAgent.mock.calls[0]![0]
     if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
     const assembly = await options.assemble!({ workspace: options.scope.workspace })
+    expect(assembly.plugins).toContainEqual({ plugin: mocks.toolIntentPlugin })
     expect(assembly.plugins).not.toContainEqual({ plugin: mocks.timeAwarenessPlugin })
   })
 

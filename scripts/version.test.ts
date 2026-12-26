@@ -1,12 +1,10 @@
-// 防止最后一个预检失败时已经写了一半版本号。读取真实仓库布局，截获全部写入和网络预检。
+// 防止预检失败时已经写了一半版本号，并确认发版脚本不再修改 Node Dockerfile。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { refreshLauncherInputs } from './version-runtime.mjs'
-import { refreshNodeImages } from './version-images.mjs'
 
 vi.mock('node:fs', async (original) => ({ ...await original<typeof import('node:fs')>(), writeFileSync: vi.fn() }))
 vi.mock('./version-runtime.mjs', () => ({ refreshLauncherInputs: vi.fn() }))
-vi.mock('./version-images.mjs', () => ({ refreshNodeImages: vi.fn() }))
 
 const argv = process.argv
 beforeEach(() => {
@@ -17,7 +15,6 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exited') })
   vi.mocked(refreshLauncherInputs).mockResolvedValue({ text: 'launcher candidate', updates: [] })
-  vi.mocked(refreshNodeImages).mockResolvedValue({ text: 'image candidate', nodeVersion: '24.5.0', images: [] })
 })
 afterEach(() => {
   process.argv = argv
@@ -25,19 +22,20 @@ afterEach(() => {
 })
 
 describe('version:set writes', () => {
-  it('does not start writing if the registry is unavailable after launcher verification', async () => {
-    vi.mocked(refreshNodeImages).mockRejectedValueOnce(new Error('registry unavailable'))
+  it('does not start writing if launcher verification fails', async () => {
+    vi.mocked(refreshLauncherInputs).mockRejectedValueOnce(new Error('launcher unavailable'))
     await expect(import('./version.mjs')).rejects.toThrow('exited')
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('registry unavailable'))
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('launcher unavailable'))
     expect(writeFileSync).not.toHaveBeenCalled()
   })
 
-  it('stages both candidates with the app and server versions without upgrading npm dependencies', async () => {
+  it('stages the launcher candidate with the app and server versions without touching the Node Dockerfile', async () => {
     await import('./version.mjs')
     const written = (suffix: string) => String(vi.mocked(writeFileSync).mock.calls.find(([file]) =>
       String(file).replaceAll('\\', '/').endsWith(suffix))?.[1])
     expect(written('prepare-launcher.mjs')).toBe('launcher candidate')
-    expect(written('runtime/Dockerfile')).toBe('image candidate')
+    const files = vi.mocked(writeFileSync).mock.calls.map(([file]) => String(file).replaceAll('\\', '/'))
+    expect(files.some((file) => file.endsWith('runtime/Dockerfile'))).toBe(false)
     expect(JSON.parse(written('apps/desktop/package.json')).version).toBe('91.52.33')
     for (const file of ['app.ts', 'api/health/route.ts', 'server/state-ws.ts']) {
       expect(written(`apps/server/src/${file}`)).toContain("'91.52.33'")

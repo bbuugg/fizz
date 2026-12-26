@@ -64,6 +64,9 @@ COPY packages/tools/package.json packages/tools/
 COPY packages/ui/package.json packages/ui/
 COPY packages/ui-tokens/package.json packages/ui-tokens/
 COPY packages/workspace/package.json packages/workspace/
+# plugins/ ships source only (built-in plugin candidates); dependencies install into the
+# user's plugin directory when the user installs a plugin from settings.
+COPY plugins/ plugins/
 RUN npm ci
 
 COPY . .

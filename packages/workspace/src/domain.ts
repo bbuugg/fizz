@@ -33,8 +33,6 @@ import type {
   ScriptsAndGroups,
   ConversationUsage,
   AiModelConfig,
-  AiModelEntry,
-  AiModelSettings,
   QueuedMessage,
   SshAuthType,
   SshCharset,
@@ -104,7 +102,7 @@ import {
   type PrefsSnapshot,
   type PrefsPatch
 } from '@fizz/contracts'
-import type { PluginSettings } from '@fizz/plugin'
+import type { PluginSettingValue, PluginSettings } from '@fizz/plugin'
 import type {
   AcpAgentInput,
   AcpAgentView,
@@ -132,57 +130,8 @@ import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
 import { pickContainer } from './container-carry'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
-
-/**
- * 归一化模型清单：每个条目只保留 `{ id, name?, contextWindow?, settings? }`。
- *
- * 丢空 id / 重复 id（保留首次出现）、非正窗口、坏字段 —— 手改坏了一个值不该让整份
- * 配置存不下去 / 读不出来。旧格式（`models: string[]` + 两张 map）**不再兼容**。
- */
-export function normalizeModelEntries(raw: unknown): AiModelEntry[] {
-  if (!Array.isArray(raw)) return []
-  const out: AiModelEntry[] = []
-  const seen = new Set<string>()
-  for (const item of raw) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-    const value = item as Record<string, unknown>
-    const id = typeof value.id === 'string' ? value.id.trim() : ''
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    const entry: AiModelEntry = { id }
-    const name = typeof value.name === 'string' ? value.name.trim() : ''
-    if (name) entry.name = name
-    const window = value.contextWindow
-    if (typeof window === 'number' && Number.isFinite(window) && window > 0) {
-      entry.contextWindow = Math.floor(window)
-    }
-    const settings = normalizeModelSettings(value.settings)
-    if (settings) entry.settings = settings
-    out.push(entry)
-  }
-  return out
-}
-
-/**
- * 归一化单个模型的进阶设置：布尔项只保留**显式 false**（缺省 true 不落盘，数据文件
- * 保持精简）；坏值 / 空对象归一成「没有」。
- */
-function normalizeModelSettings(raw: unknown): AiModelSettings | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const value = raw as Record<string, unknown>
-  const entry: AiModelSettings = {}
-  const tokens = value.maxOutputTokens
-  if (typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0) {
-    entry.maxOutputTokens = Math.floor(tokens)
-  }
-  if (value.toolCall === false) entry.toolCall = false
-  if (value.imageInput === false) entry.imageInput = false
-  if (value.reasoning === false) entry.reasoning = false
-  if (value.apiStyle === 'chat-completions' || value.apiStyle === 'responses') {
-    entry.apiStyle = value.apiStyle
-  }
-  return Object.keys(entry).length ? entry : undefined
-}
+import { normalizeModelEntries } from './model-entries'
+export { normalizeModelEntries }
 
 function normalizePositiveWindow(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
@@ -955,7 +904,6 @@ export class AgentDomain {
       d.workspaces = d.workspaces.filter((w) => !ids.has(w.id))
       // 工作区没了，它的会话也一并清掉（避免留下永远看不到的孤儿数据）
       d.conversations = d.conversations.filter((c) => !ids.has(c.workspaceId))
-      d.pluginTasks = d.pluginTasks?.filter(task => !ids.has(task.workspaceId))
       d.taskTriggers = d.taskTriggers.filter((t) => !t.workspaceId || !ids.has(t.workspaceId))
       // 插件偏好按 workspaceId 归集，项目没了它也就没意义了
       d.pluginSettings = Object.fromEntries(
@@ -1056,7 +1004,6 @@ export class AgentDomain {
   private dropConversationFromIndex(id: string): void {
     this.store.mutate((d) => {
       d.conversations = d.conversations.filter((c) => c.id !== id)
-      d.pluginTasks = d.pluginTasks?.filter(task => task.conversationId !== id)
     }, { conversationOnly: true })
   }
 
@@ -1557,7 +1504,6 @@ export class AgentDomain {
     const existing = this.getConversation(id)
     this.store.mutate((d) => {
       d.conversations = d.conversations.filter((c) => c.id !== id)
-      d.pluginTasks = d.pluginTasks?.filter(task => task.conversationId !== id)
     })
     if (existing) this.store.deleteConversationFiles(existing)
   }
@@ -1960,6 +1906,17 @@ export class AgentDomain {
       paused: existing.queuePaused === true,
       pausedReason: existing.queuePausedReason ?? null
     }
+  }
+
+  /** 服务端进程重启后，留下的待发送项必须等待用户显式恢复，避免重启后意外启动新轮次。 */
+  pausePendingConversationQueues(): void {
+    this.store.mutate((data) => {
+      data.conversations = data.conversations.map((conversation) =>
+        conversation.queuedMessages?.length && !conversation.queuePaused
+          ? { ...conversation, queuePaused: true }
+          : conversation
+      )
+    }, { conversationOnly: true })
   }
 
   /** 按操作意图更新队列，避免多端整表覆盖互相丢消息。 */
@@ -2468,6 +2425,17 @@ export class AgentDomain {
     const rec = this.store.snapshot().mcpOAuth?.[serverId]
     if (!rec?.tokens || rec.needsReauth === true) return
     this.updateMcpOAuth(serverId, { needsReauth: true })
+  }
+
+  /**
+   * 发起新授权前清掉缓存的 discovery 元数据：SDK 只要读到缓存里的
+   * `authorizationServerUrl` 就会跳过发现、直接复用旧的 `authorizationServerMetadata`
+   * （上一次失败时可能已经存下没有 `registration_endpoint` 的旧元数据）。服务端修好
+   * OAuth 元数据后再点「重新授权」会一直卡在旧错误上，只有删掉重建（换 id）才重新发现。
+   */
+  clearMcpOAuthDiscovery(serverId: string): void {
+    if (!this.store.snapshot().mcpOAuth?.[serverId]?.discoveryState) return
+    this.updateMcpOAuth(serverId, { discoveryState: undefined })
   }
 
   /** 强制重新授权前清掉旧 token（保留客户端注册信息与 discovery 状态） */
@@ -3128,7 +3096,9 @@ export class AgentDomain {
       hosts: this.listSshHosts(),
       hostGroups: this.listHostGroups(),
       scripts: this.listScripts(),
-      scriptGroups: this.listScriptGroups()
+      scriptGroups: this.listScriptGroups(),
+      // 插件注册的模型不落盘、由插件提供，不随包导出
+      models: this.listModels().filter((model) => !model.readOnly)
     }
     const payloads: TransferPayload[] = []
     const counts: Partial<Record<TransferKind, number>> = {}
@@ -3355,47 +3325,49 @@ export class AgentDomain {
 
   // ---------- 插件启停偏好 ----------
 
-  /** 读**某个项目**的插件偏好（只作用于该项目自己的插件）；没存过 = 全启用 */
+  /** @deprecated 插件已改为全局作用域（不再支持工作区插件）；仅保留旧数据兼容 */
   getPluginSettings(workspaceId: string): PluginSettings {
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [] }
+    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
   }
 
   /**
-   * 存**某个项目**的插件偏好。`disabled` 是完整清单（与 `saveSkillSettings` 同款全量语义），
-   * 传 `[]` 就是全启用。
+   * @deprecated 插件已改为全局作用域（不再支持工作区插件）；仅保留旧数据兼容。
+   * 存**某个项目**的插件偏好。`disabled` / `hiddenActivities` 都是完整清单。
    */
   savePluginSettings(workspaceId: string, patch: Partial<PluginSettings>): PluginSettings {
     this.store.mutate((d) => {
-      const prev = d.pluginSettings[workspaceId] ?? { disabled: [] }
+      const prev = d.pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
       d.pluginSettings[workspaceId] = {
-        disabled: [...new Set(patch.disabled ?? prev.disabled)]
+        disabled: [...new Set(patch.disabled ?? prev.disabled)],
+        hiddenActivities: [...new Set(patch.hiddenActivities ?? prev.hiddenActivities ?? [])]
       }
     })
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [] }
+    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
   }
 
   /**
    * 读**全局（用户级）**插件偏好（`~/.fizz/plugins`，与项目无关）。
    *
    * 用户级插件对所有项目生效，所以它**没有**「按项目分开开关」这一说 —— 开关就该是全局的，
-   * 在设置 →「插件」页里管（见 `apps/server/src/api/plugins/route.ts` 的 `scope=global`）。
+   * 在设置 →「插件」页里管（见 `apps/server/src/api/plugins/route.ts`）。
    */
   getGlobalPluginSettings(): PluginSettings {
-    return this.store.snapshot().globalPluginSettings ?? { disabled: [] }
+    return this.store.snapshot().globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
   }
 
-  /** 存全局（用户级）插件偏好；`disabled` 是完整清单，传 `[]` 就是全启用 */
+  /** 存全局（用户级）插件偏好；`disabled` / `hiddenActivities` 都是完整清单 */
   saveGlobalPluginSettings(patch: Partial<PluginSettings>): PluginSettings {
     this.store.mutate((d) => {
-      const prev = d.globalPluginSettings ?? { disabled: [] }
+      const prev = d.globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
       d.globalPluginSettings = {
-        disabled: [...new Set(patch.disabled ?? prev.disabled)]
+        disabled: [...new Set(patch.disabled ?? prev.disabled)],
+        hiddenActivities: [...new Set(patch.hiddenActivities ?? prev.hiddenActivities ?? [])]
       }
     })
-    return this.store.snapshot().globalPluginSettings ?? { disabled: [] }
+    return this.store.snapshot().globalPluginSettings ?? { disabled: [], hiddenActivities: [] }
   }
 
-  // ---------- 插件设置项的值（插件用 `ctx.ui.setting` 声明、设置页里填） ----------
+  // ---------- 插件设置项的值（插件在 `plugin.json` 的 `settings` 声明、设置页里填） ----------
 
   /**
    * 插件运行时配置里的设置项取值（**密钥已解密**）—— 只给「挂载插件」用，绝不出网
@@ -3404,9 +3376,9 @@ export class AgentDomain {
    * 没填过的项不在结果里：插件自己回落到 `default` / 环境变量。解密失败的项当没配
    * （主密钥换了 / 数据被改坏）—— 记一行日志即可，不该让整轮对话或整次上传挂掉。
    */
-  resolvePluginConfigValues(pluginId: string): Record<string, string | number | boolean> {
+  resolvePluginConfigValues(pluginId: string): Record<string, PluginSettingValue> {
     const data = this.store.snapshot()
-    const out: Record<string, string | number | boolean> = { ...(data.pluginValues?.[pluginId] ?? {}) }
+    const out: Record<string, PluginSettingValue> = { ...(data.pluginValues?.[pluginId] ?? {}) }
     for (const [key, cipher] of Object.entries(data.pluginSecrets?.[pluginId] ?? {})) {
       try {
         const plain = this.store.decryptSecret(cipher)
@@ -3426,7 +3398,7 @@ export class AgentDomain {
    * 密钥的**值本身不出网**（前端只显示「已设置」，与模型配置的 hasApiKey 同款）。
    */
   pluginSettingStates(pluginId: string): {
-    values: Record<string, string | number | boolean>
+    values: Record<string, PluginSettingValue>
     secretIds: string[]
   } {
     const data = this.store.snapshot()
@@ -3447,12 +3419,12 @@ export class AgentDomain {
    */
   savePluginValues(
     pluginId: string,
-    patch: Record<string, string | number | boolean | null>,
+    patch: Record<string, PluginSettingValue | null>,
     secretIds: readonly string[]
   ): void {
     const secretKeys = new Set(secretIds)
     this.store.mutate((d) => {
-      const values: Record<string, string | number | boolean> = { ...(d.pluginValues?.[pluginId] ?? {}) }
+      const values: Record<string, PluginSettingValue> = { ...(d.pluginValues?.[pluginId] ?? {}) }
       const secrets: Record<string, string> = { ...(d.pluginSecrets?.[pluginId] ?? {}) }
       for (const [key, raw] of Object.entries(patch)) {
         if (raw === null || raw === '') {
@@ -3477,11 +3449,10 @@ export class AgentDomain {
   }
 
   /**
-   * **卸载**一个插件时清掉它留下的设置值（含密钥密文）。
+   * 卸载插件并勾选「同时删除数据」时，清掉它留下的设置值（含密钥密文）。
    *
-   * 为什么必须清：插件 id 是**入口文件的绝对路径**，所以「同名文件重新装回来」会挂到
-   * 同一条记录上 —— 不清的话，新插件一上来就读到上一次填的 token，既莫名其妙也不安全。
-   * 留着还会在 store 里攒孤儿（`pluginValues` / `pluginSecrets` 只增不减）。
+   * 默认卸载**保留**设置值：插件 id 是 manifest.id，重新装回来会挂到同一条记录上，
+   * 可以直接接着用上一次的配置。只有明确要彻底删除时才调这里，避免敏感凭据留在 store 里。
    */
   deletePluginValues(pluginId: string): void {
     this.store.mutate((d) => {

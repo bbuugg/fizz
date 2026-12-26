@@ -5,6 +5,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentChatMessage, ChatStreamFrame } from '@fizz/contracts/agent-api'
 import type { ChatRun } from './chat-run'
+import { subscribeTrace } from '@fizz/plugin'
+import type { AgentTraceEvent } from '@fizz/contracts'
 import { chatRuns } from './state'
 
 vi.mock('./state', () => ({
@@ -16,7 +18,7 @@ vi.mock('./state', () => ({
   }
 }))
 
-const { createRun, attach, compactFrames, reserveConversationRunStart, releaseConversationRunStart, stopConversationRun } =
+const { createRun, emit, attach, compactFrames, reserveConversationRunStart, releaseConversationRunStart, stopConversationRun } =
   await import('./chat-run')
 
 function frame(event: ChatStreamFrame['event']): ChatStreamFrame {
@@ -45,6 +47,32 @@ describe('createRun · 用户消息同步', () => {
         run.subscribers.delete(subscriber)
       }
     } finally {
+      chatRuns.runs.delete(run.requestId)
+      chatRuns.activeByConversation.delete(run.conversationId)
+      chatRuns.doneResolves.delete(run.requestId)
+    }
+  })
+})
+
+/** 防回归：追踪不能记录隐藏推理、逐 token 输出或子智能体终端增量，也不能改变直播帧。 */
+describe('chat-run trace', () => {
+  it('主/子智能体只发布有界生命周期与完整工具事件，保持 SSE 内容原样', async () => {
+    vi.useFakeTimers()
+    const events: AgentTraceEvent[] = []
+    const stop = subscribeTrace(batch => { events.push(...batch.events) }, 'detailed')
+    const run = createRun({ conversationId: 'trace-conv', workspaceId: 'ws', backend: 'builtin' })
+    try {
+      emit(run, { ...frame({ type: 'reasoning-delta', delta: 'hidden-thought' }), requestId: run.requestId })
+      emit(run, { ...frame({ type: 'subagent-event', toolCallId: 'parent', event: { type: 'tool-output-delta', toolCallId: 'child', stream: 'stdout', delta: 'streaming' } }), requestId: run.requestId })
+      emit(run, { ...frame({ type: 'subagent-event', toolCallId: 'parent', event: { type: 'tool-call', toolCallId: 'child', toolName: 'read', input: { path: 'a.ts' } } }), requestId: run.requestId })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(events.map(event => event.kind)).toEqual(['turn-start', 'subagent:tool-call'])
+      expect(events[1]!.parentToolCallId).toBe('parent')
+      expect(JSON.stringify(events)).not.toContain('hidden-thought')
+      expect(JSON.stringify(events)).not.toContain('streaming')
+      expect(run.frames).toHaveLength(4)
+    } finally {
+      stop(); vi.useRealTimers()
       chatRuns.runs.delete(run.requestId)
       chatRuns.activeByConversation.delete(run.conversationId)
       chatRuns.doneResolves.delete(run.requestId)

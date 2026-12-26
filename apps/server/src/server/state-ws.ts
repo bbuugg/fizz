@@ -51,7 +51,7 @@ import { domain, eventBus, markDirty, stateBus, triggerDomain } from './state'
 import { listPendingHostKeyCheckEvents } from './ssh/host-key-gate'
 import { terminalSessions } from './terminal/persistent'
 import { listTerminalAgentStatuses } from './terminal/agent-status'
-import { listCliAgents } from './terminal/agent-catalog'
+import { listCliAgents } from './terminal/agent-resolver'
 import { listOrchestrationSnapshot } from './orchestration'
 import { rejectSocket } from './lib/ws'
 import { errorDetail } from './lib/http'
@@ -171,7 +171,7 @@ async function buildHealth(): Promise<{
   const skills = await listServerSkills(workspaces[0]?.path)
   return {
     name: 'fizz-server',
-    version: '0.0.49',
+    version: '0.0.51',
     hasModels: models.length > 0,
     workspaceCount: workspaces.length,
     conversationCount: conversations.length,

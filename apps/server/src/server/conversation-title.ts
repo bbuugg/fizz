@@ -17,13 +17,57 @@
  *
  * 不阻塞对话，但要在后台任务与应用日志里留下状态和原因，不能再只往控制台写异常。
  */
-import { generateConversationTitle, resolveModel } from '@fizz/agent'
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { buildConversationTitlePrompt, generateConversationTitle, resolveModel, sanitizeConversationTitle } from '@fizz/agent'
+import { abortAcpTurn, runAcpAgent } from '@fizz/acp'
 import { splitPasteBlocks } from '@fizz/contracts'
 import { withModelApiStyle } from '@fizz/contracts/types'
-import type { AgentConversation } from '@fizz/contracts/types'
+import type { AgentConversation, AgentWorkspace } from '@fizz/contracts/types'
 import { appLog } from '@fizz/workspace'
 import { domain } from './state'
+import { acpProbeCwd } from './acp-probe'
 import { startBackgroundTask } from './background-tasks'
+
+/** 用一次性 ACP 会话生成标题：不弹审批、不注持久会话 MCP，跑完立刻回收进程。 */
+async function generateTitleViaAcp(opts: {
+  acpAgentId: string
+  acpModelId?: string
+  workspace: AgentWorkspace
+  userText?: string
+  fileNames?: string[]
+  abortSignal: AbortSignal
+}): Promise<string | undefined> {
+  const acpAgent = domain.resolveAcpAgent(opts.acpAgentId)
+  const { system, prompt } = buildConversationTitlePrompt({
+    ...(opts.userText ? { userText: opts.userText } : {}),
+    ...(opts.fileNames?.length ? { fileNames: opts.fileNames } : {})
+  })
+  if (!prompt) return undefined
+  const conversationId = `probe::title-${randomUUID()}`
+  let output = ''
+  try {
+    const result = await runAcpAgent({
+      workspace: opts.workspace,
+      history: [{ id: randomUUID(), role: 'user', createdAt: Date.now(), parts: [{ type: 'text', text: `${system}\n\n${prompt}` }] }],
+      agent: acpAgent,
+      conversationId,
+      requestId: randomUUID(),
+      mcpServers: [],
+      browserEnabled: false,
+      collaborationEnabled: false,
+      signal: opts.abortSignal,
+      ...(opts.acpModelId ? { modelId: opts.acpModelId } : {}),
+      onEvent: (event) => {
+        if (event.type === 'text-delta') output += event.delta
+      }
+    })
+    if (result.finishReason !== 'done') throw new Error(`ACP 标题生成未正常结束（${result.finishReason}）`)
+    return sanitizeConversationTitle(output)
+  } finally {
+    abortAcpTurn(acpAgent.id, conversationId)
+  }
+}
 
 /** 同一会话同时只排一次（也防重复排程） */
 const inFlight = new Set<string>()
@@ -86,19 +130,37 @@ export function scheduleConversationTitle(input: AutoConversationTitleInput): vo
       detail: input.placeholder,
       run: async (signal, log) => {
         let apiKey: string | undefined
-        const context = `conversation=${conversationId} backend=${before.backend ?? 'builtin'} model=${setting.configId}/${setting.modelId}`
+        const targetLabel = setting.acpAgentId ? `acp:${setting.acpAgentId}` : `${setting.configId}/${setting.modelId}`
+        const context = `conversation=${conversationId} backend=${before.backend ?? 'builtin'} model=${targetLabel}`
         log(`开始生成标题：${context}`)
         // 整项任务（含 SDK 重试 / 纠正重问）共用一个超时，避免上游挂住时永久占位。
         const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
         try {
-          const modelConfig = domain.resolveModelConfig(setting.configId, setting.modelId)
-          apiKey = modelConfig.apiKey
-          const title = await generateConversationTitle({
-            model: resolveModel(withModelApiStyle(modelConfig)),
-            abortSignal,
-            ...(input.userText ? { userText: input.userText } : {}),
-            ...(input.fileNames?.length ? { fileNames: input.fileNames } : {})
-          })
+          let title: string | undefined
+          if (setting.acpAgentId !== undefined) {
+            const targetWs = domain.getWorkspace(before.workspaceId)
+            const cwd = targetWs?.path && !targetWs.remote ? targetWs.path : (acpProbeCwd() || homedir())
+            const workspace: AgentWorkspace = targetWs?.path && !targetWs.remote
+              ? targetWs
+              : domain.listWorkspaces().find(w => w.path === cwd) ?? { id: before.workspaceId, name: 'title', path: cwd, createdAt: 0, updatedAt: 0 }
+            title = await generateTitleViaAcp({
+              acpAgentId: setting.acpAgentId,
+              ...(setting.acpModelId ? { acpModelId: setting.acpModelId } : {}),
+              workspace: { ...workspace, path: cwd },
+              ...(input.userText ? { userText: input.userText } : {}),
+              ...(input.fileNames?.length ? { fileNames: input.fileNames } : {}),
+              abortSignal
+            })
+          } else {
+            const modelConfig = domain.resolveModelConfig(setting.configId, setting.modelId)
+            apiKey = modelConfig.apiKey
+            title = await generateConversationTitle({
+              model: resolveModel(withModelApiStyle(modelConfig)),
+              abortSignal,
+              ...(input.userText ? { userText: input.userText } : {}),
+              ...(input.fileNames?.length ? { fileNames: input.fileNames } : {})
+            })
+          }
           abortSignal.throwIfAborted()
           if (!title) throw new Error('标题模型未返回可用标题（空内容或答非所问），已保留原始标题')
 

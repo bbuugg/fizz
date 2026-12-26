@@ -8,6 +8,8 @@
 @source '../../../../packages/agent-kit/src';
 /* 无业务原语（@fizz/ui）：同样必须显式扫 */
 @source '../../../../packages/ui/src';
+/* 内置插件前端源码：插件类名与宿主共用同一套 Tailwind 主题工具类 */
+@source '../../../../plugins';
 /* ⚠️ Streamdown（助手正文 / 思考内容的 markdown 渲染器）的工具类**必须**由这里的 Tailwind
    生成 —— 它的样式全在 node_modules 里，而 Tailwind 默认不扫 node_modules。
    漏了这条，代码块 / 表格就是浏览器默认样式（又散又占位）。 */

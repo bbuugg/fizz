@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Fizz 是自托管的 AI Agent 工作台：**所有能力跑在一个 Node 进程里**（HTTP + SSE + WebSocket + 网页托管 + PTY + SSH 同源，一个端口），三端（web / Electron 桌面 / Capacitor 安卓）共用 `packages/agent-kit` 的外壳层。
+Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程里**（HTTP + SSE + WebSocket + 网页托管 + PTY + SSH 同源，一个端口），三端（web / Electron 桌面 / Capacitor 安卓）共用 `packages/agent-kit` 的外壳层。`process` 模式插件（含 `speech-local`）在受监督的独立子进程执行，不另开 HTTP 端口。
 
 本文件**每轮全文进系统提示词**，只写「不知道就会写错」的约束。用法与配置细节看 `README.md`。
 
@@ -55,6 +55,8 @@ Fizz 是自托管的 AI Agent 工作台：**所有能力跑在一个 Node 进程
 
 ### Agent 与模型
 
+- **插件运行模式由 manifest 声明**：内置和第三方插件均可声明 `runtime: "host"` 在主进程执行（支持同步 hook），缺省 `process`。业务路径统一经 `loadPluginDescriptor` 加载，不直调 `loadPluginModule`。`ctx.plugin(...).ready` 必须等待。runner 独立构建并 `asarUnpack`，依赖闭包也在真实磁盘；`--safe-mode` / `FIZZ_SAFE_MODE=1` 禁止执行插件代码。详情见 `docs/plugin-isolation.md`。
+
 - 历史消息里的工具过程**必须用原生 `tool-call` / `tool-result`**，压成文本摘要会让模型开始照抄假调用。
 - `reasoning-delta` 的增量在 **`part.text`**（不是 `delta`）；不存在 `type: 'reasoning'` 这种 part。**字段名写错一律静默失效**——本项目最常见的坑。
 - 落盘的工具结果挂在 `tool-call` 的 `output` 上，**没有独立 `tool-result` part**；任何读历史的地方两种形状都要认。
@@ -80,6 +82,7 @@ Fizz 是自托管的 AI Agent 工作台：**所有能力跑在一个 Node 进程
 ### 前端
 
 - 组件库统一 **shadcn/ui + `cn()`**、lucide 图标、`sonner` 通知。**禁止原生 `window.confirm` / `alert`**。新原语写进 `packages/ui/src`（手工抄 shadcn 源，不走 `shadcn add`）。
+- **输入框 / Select 没有明确设计要求时一律用 `muted` 变体**：复用公共 `Input` / `SelectTrigger` 并显式传 `variant="muted"`，不要裸写 input 或自行拼背景、描边来仿造；有明确特殊样式要求才例外。
 - **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**，Chrome 扩展另有一份已迁入的 UI 快照（`apps/extension/src/ui` 与 `apps/extension/src/app`，不再共享 `apps/mobile` 源码）：都与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本与扩展快照，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。
 - **灰色只有一档**：次要文字一律 `text-muted-foreground`，不要再叠 `/70` 这类半透明（对比度会掉到 3:1 以下、整屏发虚）。行内主标题用 `text-foreground`。
 - **`app` 对象每次渲染都是新的，绝不写进 `useEffect` 依赖数组**：流式期间每来一个 token 就重渲染，effect 每帧重跑（曾把接口刷屏）。`useCallback` / `useMemo` 依赖里放 `app` 是对的，别一起改。

@@ -74,7 +74,7 @@ export function routeUpgrade(
       handleBrowserUpgrade(req, socket, head, url, auth)
       return true
     }
-    // 语音转写：渲染端采 PCM 发上来，本机模型转写后推回文字（见 speech/ws.ts）
+    // 语音转写：渲染端采 PCM 发上来，交给插件注册的识别服务转写后推回文字（见 speech/ws.ts）
     if (matchSpeechPath(url.pathname)) {
       handleSpeechUpgrade(req, socket, head, url, auth)
       return true

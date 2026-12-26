@@ -217,15 +217,11 @@ export const API_ROUTES = {
    */
   containerImages: "/api/container-images",
   containerImageBuild: "/api/container-images/:env/build",
-  /** 浏览服务端目录（只列子目录）：GET /api/fs/dirs?path=绝对路径（空 = 从用户主目录起） */
-  fsDirs: "/api/fs/dirs",
   /**
-   * 在服务端某个目录下新建文件夹：POST /api/fs/mkdir（body: `FsMkdirInput`）
-   *
-   * 给 web 端「选服务端目录」弹窗用：浏览器只能「看见」服务端目录，想在工作区下开个新目录
-   * 就得让 server 代劳 —— 否则用户得先登到那台机器上 mkdir 再回来选。
+   * 服务端目录选择器：GET ?path=绝对路径 列出子目录（默认从用户主目录起）；
+   * POST `FsMkdirInput` 在指定目录下新建文件夹。
    */
-  fsMkdir: "/api/fs/mkdir",
+  fsDirs: "/api/fs/dirs",
   /**
    * AI 助手(跨项目的轻量对话,**不进会话树、服务端不落盘**):
    *
@@ -317,33 +313,27 @@ export const API_ROUTES = {
    */
   prefs: "/api/prefs",
   /**
-   * 本机语音转写的**运行时状态**：GET `/api/speech/status` → `SpeechStatus`。
+   * 语音识别服务清单：GET `/api/speech/providers` → `SpeechProvidersResult`。
    *
-   * 语音输入走「渲染端采 PCM → 服务端本地模型转写」（见 `./speech` 的文件头：
-   * Electron 里浏览器自带的识别服务不存在）。这个接口回答设置页与输入框的那几个问题：
-   * 这台机器能不能跑、选了哪个模型、装没装、本进程有没有加载、正在下载多少。
+   * 服务端适配器由插件通过 `ctx.speech.register()` 注入（见 `./speech` 的文件头）。
+   * 这个接口回答设置页与输入框的那几个问题：有哪些 provider、能力如何、配没配好、
+   * 当前选的是哪个（`fizz.agent.speechProvider`）。浏览器识别是客户端内置适配器，不在列表里。
    */
-  speechStatus: "/api/speech/status",
+  speechProviders: "/api/speech/providers",
   /**
-   * 可下载的语音模型清单：GET `/api/speech/models` → `SpeechModelsResult`。
-   *
-   * 与 `speechStatus.models` 同一份形状，留成独立接口是为了「只刷新清单」时不必等状态里的
-   * 模型加载信息（状态要问一次已加载模型的后端，稍慢）。
+   * 测试某个 provider 的连通性：POST `/api/speech/providers/:id/test` → `{ ok, message? }`。
+   * 路径用 `speechProviderPath(id, 'test')` 拼。
    */
-  speechModels: "/api/speech/models",
+  speechProviderTest: "/api/speech/providers/:id/test",
   /**
-   * 单个模型：`DELETE /api/speech/models/:id` → 删除本地文件（选中项被删时服务端自动改选）。
-   * 路径用 `speechModelPath(id)` 拼。
+   * 语音合成服务清单：GET `/api/tts/providers` → `TtsProvidersResult`。
+   * 服务端适配器由插件通过 `ctx.tts.register()` 注入。
    */
-  speechModel: "/api/speech/models/:id",
-  /**
-   * 下载模型：`POST /api/speech/models/:id/download` → 立刻回 `SpeechStatus`（不等下完）。
-   *
-   * 下载是**后台任务**（kind `speech-model-download`，id 见 `speechDownloadTaskId`）：
-   * 进度从 `speechStatus` 里那个 `download` 字段读，取消走
-   * `backgroundTaskCancel`（`/api/background-tasks/:id/cancel`，顺手删掉半份文件）。
-   */
-  speechModelDownload: "/api/speech/models/:id/download",
+  ttsProviders: "/api/tts/providers",
+  /** 测试某个 TTS provider 的连通性：POST `/api/tts/providers/:id/test` → `{ ok, message? }` */
+  ttsProviderTest: "/api/tts/providers/:id/test",
+  /** 合成一段语音：POST `/api/tts/synthesize`（body: `TtsSynthesizeInput`）→ `TtsSynthesizeResult` */
+  ttsSynthesize: "/api/tts/synthesize",
   /**
    * 容器型项目的公网访问域名：GET / POST `/api/system/container-public`。
    *
@@ -789,6 +779,7 @@ export const API_ROUTES = {
   acpAgentsDefault: "/api/acp/agents/:id/default",
   /* 扫 PATH 上已装的 ACP agent（只读探测，给设置页「一键添加」用） */
   acpDetect: "/api/acp/detect",
+  cliAgents: "/api/terminal/agents",
   /** 内置历史 MCP 的本地与外部授权，GET / PATCH。 */
   historyMcp: "/api/mcp/history",
   /** MCP server 配置 CRUD */
@@ -910,6 +901,8 @@ export const API_ROUTES = {
   taskTriggers: "/api/task-triggers",
   /** 单个定时任务：GET / PATCH（开关）/ DELETE /api/task-triggers/:id */
   taskTriggerDetail: "/api/task-triggers/:id",
+  /** 工作区内永久命令 / 脚本历史，独立于规则，故删除规则后仍可检索。 */
+  triggerRuns: "/api/workspaces/:id/trigger-runs",
 
   // ---------- 主机脚本（scripts）----------
   //
@@ -1010,26 +1003,22 @@ export function sshTerminalWsPath(options: {
 }
 
 /**
- * 拼一个语音模型的 REST 路径（模型 id 里带 `/`，必须整段编码）。
+ * 拼一个语音 provider 的 REST 路径（id 形如 `plugin:<pluginId>:<id>`，必须整段编码）。
  *
- * 三个调用点共用这一份（web 端 api / 设置页 / 服务端路由），免得哪一处忘了 encode
- * 就把 `handy-computer/whisper-medium-gguf` 拼成两段路径。
+ * 调用点共用这一份（web 端 api / 设置页 / 服务端路由），免得哪一处忘了 encode
+ * 就把 id 里的 `:` 拆成多段路径。
  *
- * @param suffix 追加的子路径（`'download'` → `…/models/<id>/download`）
+ * @param suffix 追加的子路径（`'test'` → `…/providers/<id>/test`）
  */
-export function speechModelPath(id: string, suffix?: string): string {
-  const base = `/api/speech/models/${encodeURIComponent(id)}`;
+export function speechProviderPath(id: string, suffix?: string): string {
+  const base = `/api/speech/providers/${encodeURIComponent(id)}`;
   return suffix ? `${base}/${suffix}` : base;
 }
 
-/**
- * 模型下载对应的**后台任务 id**。
- *
- * 任务 id 由模型 id 推出来（而不是让前端等下载接口回包再记），所以「取消下载」在
- * 刷新页面之后仍然点得到 —— 服务端把这条任务登记在进程内的后台任务清单里。
- */
-export function speechDownloadTaskId(modelId: string): string {
-  return `speech-model-${modelId.replace(/[^\w.-]+/g, "_")}`;
+/** 拼一个语音合成 provider 的 REST 路径（与 `speechProviderPath` 同款） */
+export function ttsProviderPath(id: string, suffix?: string): string {
+  const base = `/api/tts/providers/${encodeURIComponent(id)}`;
+  return suffix ? `${base}/${suffix}` : base;
 }
 
 /**
@@ -1295,8 +1284,13 @@ export interface WorkspaceDeleteInput {
 export interface GitCommitMessageInput {
   taskId: string;
   conversationId?: string;
-  configId: string;
-  modelId: string;
+  /** 内置模型路径（与 modelId 成对提供；acpAgentId 未给时必填） */
+  configId?: string;
+  modelId?: string;
+  /** ACP agent 路径：走一次性外部 agent 会话生成（acpAgentId 给定时优先于内置模型） */
+  acpAgentId?: string;
+  /** ACP agent 广告的模型 id（可选；不传用 agent 默认模型） */
+  acpModelId?: string;
 }
 
 export type GitCommitMessageResult =
@@ -1517,7 +1511,7 @@ export interface FsDirsResult {
 }
 
 /**
- * `POST /api/fs/mkdir` 请求体：在 `parent` 下建一个名叫 `name` 的文件夹。
+ * `POST /api/fs/dirs` 请求体：在 `parent` 下建一个名叫 `name` 的文件夹。
  *
  * `name` 只允许**单层目录名**（不含 `/` `\` `:` 与 NUL，不能是 `.` / `..`）——
  * 服务端会再校验一遍，别指望前端拦得住。
@@ -1529,7 +1523,7 @@ export interface FsMkdirInput {
   name: string;
 }
 
-/** `POST /api/fs/mkdir` 应答：新建出来的绝对路径（前端建完直接进去） */
+/** `POST /api/fs/dirs` 应答：新建出来的绝对路径（前端建完直接进去） */
 export interface FsMkdirResult {
   path: string;
 }
@@ -2058,7 +2052,10 @@ export interface ChatRequest {
    * 缺失或不在清单里 → 400（不存在「配置默认模型」）。`acp` 下可省（省 = agent 自己的默认）。
    */
   modelId?: string;
-  /** 内置 Agent 本轮使用的上下文窗口；服务端会按模型窗口上限收敛。 */
+  /** 后台长任务传入的剩余输出预算；普通聊天不传。 */
+  maxOutputTokens?: number
+  /**
+   * 内置 Agent 本轮使用的上下文窗口；服务端会按模型窗口上限收敛。 */
   contextWindow?: number | null;
   /**
    * 本轮思考强度覆盖（仅 `builtin`）。缺省 = 用会话记住的 `reasoningEffort`。
@@ -2416,10 +2413,12 @@ export interface SteerResult {
   message: AgentChatMessage;
 }
 
-/** 移除一条还没生效的插话（DELETE /api/chat/steer）。removed=false = 已被 agent 消费 */
+/** 移除未生效插话。DELETE 带 requeue=1 时，服务端原子退箱并恢复队列；removed=false = 已生效。 */
 export interface SteerRemoveResult {
   ok: true;
   removed: boolean;
+  /** 仅 requeue=1 且成功恢复时返回；沿用入队时冻结的原始目标、附件和 id。 */
+  queuedMessage?: QueuedMessage;
 }
 
 /**
@@ -2982,8 +2981,8 @@ export interface PluginSurfaceView {
   /** 面 id（插件内部唯一） */
   id: string;
   title: string;
-  /** 面放在哪：标签页（缺省）还是活动栏侧边栏 */
-  placement?: "tab" | "sidebar";
+  /** 面放在哪：主区域标签页（缺省）/ 活动栏侧边栏 / 会话右侧 SidePanel 标签 / 输入框上方槽位 */
+  placement?: "tab" | "sidebar" | "sidePanel" | "composer";
   /** 插件声明的活动栏入口（每个面都带同一份，前端按 pluginId 去重） */
   pluginActivity?: {
     id: string;
@@ -2994,7 +2993,7 @@ export interface PluginSurfaceView {
   /** 这个**面**的图标：`data:image/*` 的 data URI（服务端只放行这个形状） */
   icon?: string;
   /**
-   * **插件**的图标（`ctx.ui.icon(...)` 或清单 `icon`）—— 「插件」侧栏的列表行用它。
+   * **插件**的图标（清单 `icon`）—— 「插件」侧栏的列表行用它。
    *
    * 与 `icon` 分开：一个插件可能有多个面，面图标是给面用的，列表行要的是「这个插件长什么样」。
    */
@@ -3006,6 +3005,8 @@ export interface PluginSurfaceView {
    * 清单里没写就是 undefined（不编默认文案，界面自己决定要不要留空）。
    */
   pluginDescription?: string;
+  /** 清单静态文案多语言词典（`manifest.i18n`，按当前界面语言本地化插件名 / 描述 / 面标题等） */
+  pluginI18n?: Record<string, Record<string, string>>;
   /** **插件**的版本（清单 `version` 原文，semver）—— 列表行标一下，便于排查「装的是哪版」 */
   pluginVersion?: string;
   /** 排序（小在前） */
@@ -3018,9 +3019,49 @@ export interface PluginSurfaceView {
   clientRev: string;
 }
 
+/** 插件声明的一个文件格式打开器（只列已启用插件，扩展名已归一成小写不带点） */
+export interface PluginFileOpenerView {
+  pluginId: string;
+  pluginName: string;
+  id: string;
+  surfaceId: string;
+  extensions: string[];
+  priority: number;
+  /** 目标面的位置：缺省 / tab 开主区域标签；sidePanel 开进会话右侧 SidePanel */
+  placement?: "tab" | "sidePanel";
+  /** 插件清单静态文案词典（本地化插件名等） */
+  pluginI18n?: Record<string, Record<string, string>>;
+}
+
 /** GET /api/plugins/surfaces 的响应 */
+/** 插件贡献的斜线命令（只列已启用插件） */
+export interface PluginCommandView {
+  pluginId: string;
+  pluginName: string;
+  name: string;
+  title: string;
+  description: string;
+  argsHint?: string;
+  noArgs?: boolean;
+  noAttachments?: boolean;
+  requiresFullAccess?: boolean;
+  requiresBuiltinAgent?: boolean;
+  requiresWorkspacePath?: boolean;
+  confirm?: { title: string; description: string; confirmLabel?: string };
+  rpc: string;
+  statusRpc?: string;
+  createConversation?: boolean;
+  pluginI18n?: Record<string, Record<string, string>>;
+}
+
 export interface PluginSurfacesResult {
   surfaces: PluginSurfaceView[];
+  /** 当前已启用插件贡献的文件格式打开器（可选以兼容旧服务端响应） */
+  fileOpeners?: PluginFileOpenerView[];
+  /** 当前已启用插件贡献的斜线命令（可选以兼容旧服务端响应） */
+  commands?: PluginCommandView[];
+  /** 当前全部已启用插件的 id（含无前端界面的插件，供斜线命令等判断插件可用性） */
+  enabledPluginIds?: string[];
 }
 
 /**

@@ -335,6 +335,26 @@ describe('统一会话签出', () => {
 })
 
 describe('服务端待发送队列', () => {
+  it('服务端重启时只暂停有待发送项的队列，保留消息和既有暂停原因', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    const pending = domain.saveConversation({ workspaceId: workspace.id, backend: 'builtin' })
+    const empty = domain.saveConversation({ workspaceId: workspace.id, backend: 'builtin' })
+    const alreadyPaused = domain.saveConversation({ workspaceId: workspace.id, backend: 'builtin' })
+    const item = { id: 'q-restart', text: '重启后不应自动发送', createdAt: 1 }
+    domain.mutateConversationQueue(pending.id, [{ type: 'enqueue', item }])
+    domain.mutateConversationQueue(alreadyPaused.id, [
+      { type: 'enqueue', item: { ...item, id: 'q-paused' } },
+      { type: 'pause', paused: true },
+    ])
+    domain.setConversationQueueFailure(alreadyPaused.id)
+
+    domain.pausePendingConversationQueues()
+
+    expect(domain.getConversationQueueState(pending.id)).toEqual({ items: [item], paused: true, pausedReason: null })
+    expect(domain.getConversationQueueState(empty.id)).toEqual({ items: [], paused: false, pausedReason: null })
+    expect(domain.getConversationQueueState(alreadyPaused.id)).toMatchObject({ paused: true, pausedReason: 'failed' })
+  })
+
   it('原子应用并持久化队列操作、暂停状态与已派发标记', async () => {
     const workspace = await domain.addWorkspace({ path: dataDir })
     const conversation = domain.saveConversation({ workspaceId: workspace.id, backend: 'builtin' })

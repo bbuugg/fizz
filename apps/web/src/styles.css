@@ -29,24 +29,22 @@
 }
 
 /*
- * ════ 模态遮罩铺满整屏（web 专属） ════
+ * ════ 模态遮罩铺满整屏 + 浮层顶部让位（web） ════
  *
  * `--overlay-top` 是 Dialog / AlertDialog / Sheet / Drawer 那层遮罩的上沿（定义见
- * `@fizz/ui-tokens` 的 tokens.css，默认 = 安全区 + 顶栏高）。desktop **必须**让开那
- * 32px：自绘标题栏右端是窗口的最小化 / 最大化 / 关闭，整条还会是 `app-drag`
- * （Windows / Linux 下是系统级 caption 命中，遮罩一盖上去 mousedown 直接被窗口过程
- * 拿去拖窗口，跟 DOM 层级没关系）。所以那边吃默认值，这里一行都不动。
+ * `@fizz/ui-tokens` 的 tokens.css，默认 = 顶栏下沿）。web 与 desktop 都覆盖成 `0px`：
+ * 弹窗打开时整屏压暗，连标题栏 / 面板标签栏一起盖住，避免弹窗打开还能切面板。
+ * 手机端与扩展吃默认值（= 安全区），仍是整屏。
  *
- * web 没有窗口按钮、没有拖拽区，`WebTitleBar` 只是页面内的一条 `h-8` header ——
- * 弹窗打开时它跟着一起压暗才是一整块，露一条亮边反而像「没盖住」。
+ * `--chrome-top` 是浮层（PickerPanel）的高度上限让位（desktop 吃默认值 = 顶栏下沿，
+ * 避开 `app-drag` 系统级拖拽区）；web 没有拖拽区，同样覆盖成 `0px`。
  *
  * ⚠️ 必须**未分层**（不塞进 `@layer base`）：tokens.css 的 `:root` 就是未分层的，
  * 分层样式压不过它，写进去会静默失效。
- * ⚠️ desktop / mobile / 扩展都不覆盖：mobile 的 `--sidebar-drawer-top` 已是安全区、
- * 扩展直接 import 手机版样式，两者都自动是整屏。
  */
 :root {
   --overlay-top: 0px;
+  --chrome-top: 0px;
 }
 
 /*

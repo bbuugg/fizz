@@ -1,5 +1,5 @@
 /**
- * 「随产品分发」的目录在哪儿：**内置插件根**（`plugins/`）与**内置技能根**（`skills/`）。
+ * 「随产品分发」的目录在哪儿：**插件库**（`plugins/`）与**内置技能根**（`skills/`）。
  *
  * ## 为什么需要探测
  *
@@ -13,24 +13,23 @@
  *
  * 「一个叫 plugins / skills 的目录」在谁的机器上都可能有 —— 只按名字判，宿主可能把某个无关
  * 目录当成内置根，然后去加载它里面的 `.ts` / `SKILL.md`。所以只认带标记文件的目录：
- * `builtin-plugins.json` / `builtin-skills.json`（同时它们也是给人看的说明文件）。
+ * `.fizz-plugin-catalog`（空文件） / `builtin-skills.json`。
  *
  * `<envVar>` 可显式指定（**认，不要求标记**：显式意图优先）；指一个不存在的路径 =
  * 这台机器没有这个内置根（验证脚本靠它把自己与仓库里的内置内容隔离）。
  *
- * ⚠️ 路径探测刻意留在**服务端**，不进 `@fizz/plugin` / `@fizz/skills`：库不应该猜自己跑在哪
- * （两个库的 `standard*Roots` 只收 `builtinDir` 这种参数），否则每个 import 它们的测试进程
- * 都会莫名扫到仓库里的内置内容。
+ * ⚠️ 路径探测刻意留在**服务端**，不进 `@fizz/plugin` / `@fizz/skills`：库不应该猜自己跑在哪，
+ * 否则每个 import 它们的测试进程都会误扫仓库内容。
  */
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** 内置插件根的标记文件名（见 `plugins/builtin-plugins.json`） */
-export const BUILTIN_PLUGINS_MARKER = 'builtin-plugins.json'
+/** 插件库只检查空标记文件是否存在，不维护插件名单。 */
+export const PLUGIN_CATALOG_MARKER = '.fizz-plugin-catalog'
 /** 内置技能根的标记文件名（见 `skills/builtin-skills.json`） */
 export const BUILTIN_SKILLS_MARKER = 'builtin-skills.json'
 
-/** 内置插件根相对「仓库根 / resources 目录」的子路径（也是环境变量名后缀） */
+/** 插件库相对「仓库根 / resources 目录」的子路径（也是环境变量名后缀） */
 const PLUGINS_SUBDIR = 'plugins'
 const SKILLS_SUBDIR = 'skills'
 
@@ -51,7 +50,7 @@ const cache = new Map<string, string | null>()
 export function resolveBuiltinDir(opts: {
   /** 相对仓库根 / resources 的子路径（如 `plugins`） */
   subdir: string
-  /** 标记文件名（如 `builtin-plugins.json`） */
+  /** 标记文件名（如 `.fizz-plugin-catalog`） */
   marker: string
   /** 可显式指定这个根的绝对路径（如 `FIZZ_BUILTIN_PLUGINS_DIR`） */
   envVar: string
@@ -82,11 +81,11 @@ export function resolveBuiltinDir(opts: {
   return remember(candidates.find((p) => existsSync(join(p, opts.marker))) ?? null)
 }
 
-/** 内置插件根；这台机器上没有 = `undefined` */
-export function resolveBuiltinPluginsDir(): string | undefined {
+/** 插件库；这台机器上没有 = `undefined` */
+export function resolvePluginCatalogDir(): string | undefined {
   return resolveBuiltinDir({
     subdir: PLUGINS_SUBDIR,
-    marker: BUILTIN_PLUGINS_MARKER,
+    marker: PLUGIN_CATALOG_MARKER,
     envVar: 'FIZZ_BUILTIN_PLUGINS_DIR'
   })
 }

@@ -15,6 +15,7 @@
  * ⚠️ 这里只读、不写：写入只有 `POST /api/prefs` 一条路（`domain.savePrefs`）。
  */
 import type { AiPermissionMode, CommandSandboxMode } from '@fizz/contracts/types'
+import { readLoopGuard, type LoopGuardSettings } from '@fizz/contracts'
 import { domain } from './state'
 
 /** 服务端执行语义相关的偏好（已归一化：数字一定在合法区间、枚举一定在集合内） */
@@ -27,6 +28,7 @@ export interface ServerAgentPrefs {
   /** 超时转后台的命令硬上限（毫秒） */
   backgroundHardTimeoutMs: number
   maxRetries: number
+  loopGuard: LoopGuardSettings
   maxSteps: number
   toolCallConcurrency: number
   /** 上下文压缩阈值（窗口百分比） */
@@ -49,6 +51,7 @@ export function agentPrefs(): ServerAgentPrefs {
     confirmTimeoutMs: Number(prefs['fizz.web.confirmTimeout']) * 60_000,
     backgroundHardTimeoutMs: Number(prefs['fizz.web.backgroundHardTimeout']) * 60_000,
     maxRetries: Number(prefs['fizz.web.maxRetries']),
+    loopGuard: readLoopGuard(prefs['fizz.web.loopGuard']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),
     compactionThreshold: Number(prefs['fizz.web.compactionThreshold']),

@@ -32,7 +32,7 @@ vi.mock('../confirm-gate', () => ({ DEFAULT_CONFIRM_TIMEOUT_MS: 100, createConfi
 vi.mock('../followup-gate', () => ({ createFollowupGate: () => ({ releaseAll: vi.fn(), requestFollowup: vi.fn() }) }))
 vi.mock('../conversation-title', () => ({ scheduleConversationTitle: vi.fn() }))
 vi.mock('../plugin-roots', () => ({ discoverServerPlugins: async () => mock.descriptors }))
-vi.mock('./prompt', () => ({ renderContextInjectionPrompt: async () => '' }))
+vi.mock('./prompt', () => ({ renderContainerPluginPrompt: async () => '' }))
 vi.mock('./lifecycle', () => ({ ensureContainerAgentReady: mock.ready }))
 vi.mock('./skills', () => ({ containerSkillList: async () => [] }))
 vi.mock('./attachments', () => ({ inlineAttachments: async (messages: unknown) => messages }))
@@ -60,7 +60,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('容器上下文窗口', () => {
   // 防回归：时间感知在容器里必须跟随设置页插件开关，不能另起一份真源。
-  it('把时间感知插件的启停结论传入容器请求体', async () => {
+  it('把已启用插件 id 列表 enabledPlugins 传入容器请求体', async () => {
     for (const enabled of [true, false]) {
       mock.descriptors = [{ id: 'time-awareness', enabled }]
       mock.fetch.mockImplementation(async () => new Response('data: {"type":"done","result":{"finishReason":"done"}}\n\n'))
@@ -70,7 +70,7 @@ describe('容器上下文窗口', () => {
       if (!result.ok) throw new Error(result.message)
       await finished.promise
       const request = mock.fetch.mock.calls.at(-1)!
-      expect(JSON.parse(String(request[1].body))).toMatchObject({ timeAwareness: enabled, historyMcp: false, evidenceHistory: [] })
+      expect(JSON.parse(String(request[1].body))).toMatchObject({ enabledPlugins: enabled ? ['time-awareness'] : [], historyMcp: false, evidenceHistory: [] })
     }
   })
 

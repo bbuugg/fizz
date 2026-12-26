@@ -1,12 +1,13 @@
 import { asSchema, jsonSchema, stepCountIs, streamText, tool } from "ai";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { open, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { accessSync, constants, existsSync, lstatSync, promises, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { open, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import "@modelcontextprotocol/sdk/client/index.js";
@@ -108,7 +109,7 @@ var CONTAINER_AGENT_TOOL_KEYS = [
 * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
 * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
 */
-var CONTAINER_PROTOCOL_VERSION = 6;
+var CONTAINER_PROTOCOL_VERSION = 7;
 /**
 * 后台派活（`run_in_background: true` 或手动转后台）交回父模型的**句柄**开头。
 *
@@ -551,7 +552,6 @@ var PREF_KEYS = [
 	"fizz.web.compactionMaxOutputTokens",
 	"fizz.web.compactionSafetyMargin",
 	"fizz.web.subagentIdleTimeout",
-	"fizz.web.pluginUiTimeout",
 	"fizz.web.pluginRpcTimeout",
 	"fizz.web.containerWakeTimeout",
 	"fizz.web.containerImages",
@@ -561,6 +561,7 @@ var PREF_KEYS = [
 	"fizz.web.loginRateMax",
 	"fizz.web.loginRateWindowSec",
 	"fizz.web.browserBookmarks",
+	"fizz.web.browserPanels",
 	"fizz.web.modelFavorites",
 	"fizz.agent.terminalShell",
 	"fizz.agent.worktreeRoot",
@@ -585,12 +586,10 @@ var PREF_KEYS = [
 	"fizz.web.notifyWait",
 	"fizz.web.notifyError",
 	"fizz.web.voiceSilenceTimeout",
-	"fizz.web.voiceBackend",
 	"fizz.web.voiceLanguage",
-	"fizz.agent.speechModel",
-	"fizz.agent.speechAcceleration",
-	"fizz.agent.speechUnloadTimeout",
-	"fizz.agent.speechSilenceFilter"
+	"fizz.agent.speechProvider",
+	"fizz.agent.ttsAutoPlay",
+	"fizz.agent.ttsProvider"
 ];
 var DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048;
 var DEFAULT_COMPACTION_SAFETY_MARGIN = 1024;
@@ -1481,8 +1480,134 @@ var Logger = class Logger {
 		return new Logger(label, this);
 	}
 };
+// packages/plugin/src/call-context.ts
+/**
+* 调用期上下文：全局唯一插件运行时下，同一份插件实例会被多个工作区 / 多轮对话共用。
+*
+* `ctx.workspace` / `ctx.locale` 不能在建 runtime 时固定成某个值，
+* 而是在**每次调用**（工具 execute、提示词渲染、钩子回调、RPC / WS）期间由宿主经
+* `AsyncLocalStorage` 注入；动态服务在访问属性时现读。
+*
+* 隔离进程的调用同样需要它：宿主经 `ProcessWire.call` 把工作区 / 语言随消息带过去，
+* 子进程在 `receive` 里用同一套 ALS 包住远端句柄的执行。
+*/
+var storage = new AsyncLocalStorage();
+function withPluginCallContext(context, fn) {
+	return storage.run(context, fn);
+}
+function currentPluginCallContext() {
+	return storage.getStore();
+}
+// packages/plugin/src/trace.ts
+var secretKey = /api.?key|authorization|password|passwd|secret|cookie|credential|^(?:(?:access|refresh|id)[_-]?)?token$/i;
+var contentKeys = /* @__PURE__ */ new Set([
+	"input",
+	"output",
+	"text",
+	"task",
+	"result",
+	"command",
+	"error",
+	"excerpt",
+	"message",
+	"title"
+]);
+function redactTraceText(text) {
+	return text.replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [REDACTED]").replace(/\bsk-[\w-]+/g, "[REDACTED]").replace(/((?:api[_-]?key|password|secret|access[_-]?token)\s*[=:]\s*)[^\s,;"']+/gi, "$1[REDACTED]").replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
+}
+/** 深度、键数、字符串长度全有限制；不遍历 token 增量，也不保存 reasoning。 */
+function sanitizeTraceData(value, mode, depth = 0, key = "", budget = {
+	nodes: 1024,
+	chars: 2e4
+}) {
+	if (--budget.nodes < 0) return "[SIZE LIMIT]";
+	if (/^(reasoning|reasoningText|systemPrompt|headers)$/i.test(key)) return "[OMITTED]";
+	if (secretKey.test(key)) return "[REDACTED]";
+	if (mode === "metrics" && contentKeys.has(key)) return "[NOT CAPTURED]";
+	if (typeof value === "string") {
+		const limit = Math.min(budget.chars, mode === "detailed" ? 16384 : 4096);
+		budget.chars -= Math.min(value.length, limit);
+		return redactTraceText(value.slice(0, limit)) + (value.length > limit ? ` [TRUNCATED ${value.length} chars]` : "");
+	}
+	if (value == null || typeof value === "boolean" || typeof value === "number") return value;
+	if (depth >= 6) return "[DEPTH LIMIT]";
+	if (Array.isArray(value)) return value.slice(0, 64).map((v) => sanitizeTraceData(v, mode, depth + 1, key, budget));
+	if (typeof value !== "object") return "[OMITTED]";
+	const out = {};
+	for (const k of Object.keys(value).slice(0, 64)) {
+		if (k.length > 128) continue;
+		const descriptor = Object.getOwnPropertyDescriptor(value, k);
+		if (descriptor && "value" in descriptor) out[k] = sanitizeTraceData(descriptor.value, mode, depth + 1, k, budget);
+	}
+	return out;
+}
+var subscribers$1 = /* @__PURE__ */ new Set();
+var sequence = 0;
+var timer;
+function schedule() {
+	if (timer || ![...subscribers$1].some((s) => !s.busy && s.queue.length)) return;
+	timer = setTimeout(() => {
+		timer = void 0;
+		flushTrace();
+	}, 100);
+	timer.unref?.();
+}
+function flushTrace() {
+	for (const sub of subscribers$1) {
+		if (sub.busy || !sub.queue.length && !sub.dropped) continue;
+		const batch = {
+			events: sub.queue.splice(0, 32),
+			dropped: sub.dropped
+		};
+		sub.dropped = 0;
+		sub.busy = true;
+		Promise.resolve().then(() => sub.listener(batch)).catch(() => {
+			sub.dropped += batch.events.length + batch.dropped;
+		}).finally(() => {
+			sub.busy = false;
+			if (!sub.closed) schedule();
+		});
+	}
+}
+function emitTrace(target, kind, data = {}) {
+	if (!target || !subscribers$1.size) return;
+	const base = {
+		conversationId: target.conversationId,
+		requestId: target.requestId,
+		workspaceId: target.workspaceId,
+		backend: target.backend,
+		parentToolCallId: target.parentToolCallId,
+		version: 1,
+		sequence: ++sequence,
+		at: Date.now(),
+		kind
+	};
+	for (const sub of subscribers$1) {
+		if (sub.queue.length >= 256) {
+			sub.dropped++;
+			continue;
+		}
+		try {
+			const safe = sanitizeTraceData(data, sub.mode);
+			sub.queue.push({
+				...base,
+				data: JSON.stringify(safe).length > 24e3 ? { truncated: true } : safe
+			});
+		} catch {
+			sub.dropped++;
+		}
+	}
+	schedule();
+}
+function emitCurrentTrace(kind, data = {}) {
+	emitTrace(currentPluginCallContext()?.trace, kind, data);
+}
 // packages/plugin/src/scope.ts
 var CURRENT = null;
+/** 当前正在 apply 的插件 fiber；不在插件 apply 期间则为 null */
+function currentContext() {
+	return CURRENT;
+}
 /** 在「CURRENT = ctx」的作用域里跑 `fn`，跑完恢复（支持嵌套） */
 function withContext(ctx, fn) {
 	const prev = CURRENT;
@@ -1524,53 +1649,64 @@ var Service = class {
 		return bindEffect(this.ctx, disposer);
 	}
 };
-// packages/plugin/src/services/events.ts
-/**
-* 事件总线服务：`ctx.events` 的实体。
-*
-* 之所以还要它（而不是只留 `ctx.on` / `ctx.emit`）：插件想「声明依赖事件能力」时可以
-* `inject: ['events']`，也可以在配置里被换掉（测试时给个记录用的假总线）。
-* 行为完全委托给 Context —— 事件沿 Context 树**向上冒泡**（子层注册的监听器先触发，
-* 再到父层），这样 App 层能统一监听所有 turn 的事件。
-*/
-var EventsService = class extends Service {
-	constructor(ctx) {
-		super(ctx);
+// packages/plugin/src/resilience.ts
+/** 同进程期限只限制等待；硬中止由插件进程监督器负责，不能拿它中断同步 JS。 */
+async function withDeadline(label, run, ms, cancel) {
+	let timer;
+	try {
+		return await Promise.race([Promise.resolve().then(run), new Promise((_, reject) => {
+			timer = setTimeout(() => {
+				try {
+					cancel?.();
+				} catch {}
+				reject(/* @__PURE__ */ new Error(`${label}超时（${ms}ms）`));
+			}, ms);
+		})]);
+	} finally {
+		if (timer) clearTimeout(timer);
 	}
-	get name() {
-		return "events";
+}
+var PluginCircuitBreaker = class {
+	now;
+	threshold;
+	cooldownMs;
+	entries = /* @__PURE__ */ new Map();
+	constructor(now = Date.now, threshold = 3, cooldownMs = 6e4) {
+		this.now = now;
+		this.threshold = threshold;
+		this.cooldownMs = cooldownMs;
 	}
-	/** 监听事件；返回 disposer（随 Context 卸载自动回收，无需手动调） */
-	on(name, listener) {
-		return this.ctx.on(name, listener);
+	assertAvailable(id, version) {
+		const entry = this.entries.get(id);
+		if (!entry) return;
+		if (entry.version !== version || entry.retryAt && entry.retryAt <= this.now()) {
+			this.entries.delete(id);
+			return;
+		}
+		if (entry.retryAt) throw new Error(`插件「${id}」连续失败，已暂停；请稍后重试或停用后重新启用`);
 	}
-	/** 一对多广播，不收集返回值 */
-	emit(name, ...args) {
-		this.ctx.emit(name, ...args);
+	failure(id, version) {
+		const previous = this.entries.get(id);
+		const failures = previous?.version === version ? previous.failures + 1 : 1;
+		this.entries.set(id, {
+			version,
+			failures,
+			retryAt: failures >= this.threshold ? this.now() + this.cooldownMs : 0
+		});
 	}
-	/**
-	* 安全广播：单个监听器抛错只记日志，不中断其余监听器，也不把异常抛回调用方。
-	* 长驻的会话状态钩子用它分发（见 `Context.emitSafe`）。
-	*/
-	emitSafe(name, ...args) {
-		this.ctx.emitSafe(name, ...args);
+	reset(id) {
+		if (id) this.entries.delete(id);
+		else this.entries.clear();
 	}
-	/**
-	* 拦截型钩子：监听器签名 `(...args, next)`，可读 / 改参数再 `next(...)` 继续，
-	* 或直接返回自己的结果**中断链路**（不再往下走）。
-	*/
-	waterfall(name, args, fallback) {
-		return this.ctx.waterfall(name, args, fallback);
-	}
-	/** 异步版 waterfall（逐个 await 监听器，`next()` 返回 Promise）：给需要现读内容的钩子用 */
-	async waterfallAsync(name, args, fallback) {
-		return this.ctx.waterfallAsync(name, args, fallback);
-	}
-	/** 收集型：返回第一个「非 undefined」的监听器结果 */
-	bail(name, ...args) {
-		return this.ctx.bail(name, ...args);
+	status() {
+		return [...this.entries].map(([id, { failures, retryAt }]) => ({
+			id,
+			failures,
+			retryAt
+		}));
 	}
 };
+new PluginCircuitBreaker();
 // packages/plugin/src/context.ts
 /**
 * Context —— 插件框架的心脏（Cordis 风格的精简实现）。
@@ -1600,6 +1736,10 @@ var Fork = class {
 	constructor(parent, ctx) {
 		this.parent = parent;
 		this.ctx = ctx;
+	}
+	/** 异步隔离插件完成握手与注册；原有同步插件仍同步 apply。 */
+	get ready() {
+		return this.ctx.ready;
 	}
 	get name() {
 		return this.ctx.name;
@@ -1638,17 +1778,28 @@ function normalizePlugin(plugin) {
 function applyPlugin(ctx, plugin, config) {
 	const result = withContext(ctx, () => plugin.apply(ctx, config));
 	if (typeof result === "function") ctx._pushEffect(result);
+	else if (result && typeof result.then === "function") {
+		ctx.ready = Promise.resolve(result).then(async (dispose) => {
+			if (typeof dispose !== "function") return;
+			if (ctx.disposed) await dispose();
+			else ctx._pushEffect(dispose);
+		}).catch(async (error) => {
+			await ctx.dispose();
+			throw error;
+		});
+		ctx.ready.catch((error) => ctx.logger.warn("插件异步挂载失败：", error));
+	}
 }
 var Context = class Context {
 	parent;
 	name;
+	ready = Promise.resolve();
 	_services = /* @__PURE__ */ new Map();
 	_effects = [];
 	_listeners = /* @__PURE__ */ new Map();
 	_children = /* @__PURE__ */ new Set();
 	_pending = [];
 	_logger;
-	_events;
 	_disposed = false;
 	constructor(parent = null, name = "root") {
 		this.parent = parent;
@@ -1663,13 +1814,12 @@ var Context = class Context {
 		return this.parent ? this.parent.root : this;
 	}
 	has(name) {
-		if (name === "logger" || name === "events") return true;
+		if (name === "logger") return true;
 		if (this._services.has(name)) return true;
 		return this.parent ? this.parent.has(name) : false;
 	}
 	get(name) {
 		if (name === "logger") return this.logger;
-		if (name === "events") return this.events;
 		if (this._services.has(name)) return this._services.get(name);
 		return this.parent ? this.parent.get(name) : void 0;
 	}
@@ -1685,10 +1835,6 @@ var Context = class Context {
 	get logger() {
 		if (!this._logger) this._logger = new Logger(this.name, this.parent?.logger);
 		return this._logger;
-	}
-	get events() {
-		if (!this._events) this._events = new EventsService(this);
-		return this._events;
 	}
 	/** 工具注册表（未提供时抛错：说明这轮没建 turn context） */
 	get tools() {
@@ -1717,6 +1863,30 @@ var Context = class Context {
 	get models() {
 		const s = this.get("models");
 		if (!s) throw new Error("models 服务未提供：请先 ctx.set(\"models\", new ModelsService(ctx))");
+		return s;
+	}
+	/**
+	* 语音识别服务注册表（`ctx.speech`）：插件往里注册语音识别适配器
+	* （`ctx.speech.register({...})`，见 `services/speech.ts`）。
+	*
+	* 与 `ctx.models` 同款：只有收集全局 provider 的长驻 / inspect context 才提供它；
+	* 回合 context 也给了（否则顶层使用它的插件会被 inject 推迟、工具 / 提示词一起消失），
+	* 但工作区级插件注册的 provider 不会进设置页 / 不参与转写。
+	*/
+	get speech() {
+		const s = this.get("speech");
+		if (!s) throw new Error("speech 服务未提供：请先 ctx.set(\"speech\", new SpeechService(ctx))");
+		return s;
+	}
+	/**
+	* 语音合成服务注册表（`ctx.tts`）：插件往里注册语音合成适配器
+	* （`ctx.tts.register({...})`，见 `services/tts.ts`）。
+	*
+	* 与 `ctx.speech` 同款：只有收集全局 provider 的长驻 / inspect context 才提供它。
+	*/
+	get tts() {
+		const s = this.get("tts");
+		if (!s) throw new Error("tts 服务未提供：请先 ctx.set(\"tts\", new TtsService(ctx))");
 		return s;
 	}
 	/** 钩子总线（未提供时抛错：说明这轮没建 turn context） */
@@ -1751,6 +1921,36 @@ var Context = class Context {
 		if (!s) throw new Error("workspace 服务未提供：这个 context 没有绑定工作区（回合请用 inject: [\"workspace\"] 声明依赖）");
 		return s;
 	}
+	/** 插件持久化存储（`ctx.storage`）：宿主按插件 id 分配的稳定数据目录 */
+	get storage() {
+		const s = this.get("storage");
+		if (!s) throw new Error("storage 服务未提供：这个 context 没有插件存储目录（请用 inject: [\"storage\"] 声明依赖）");
+		return s;
+	}
+	/** 插件事件广播（`ctx.stream`）：前端半用 ctx.subscribe 订阅 */
+	get stream() {
+		const s = this.get("stream");
+		if (!s) throw new Error("stream 服务未提供：这个 context 不能广播插件事件（请用 inject: [\"stream\"] 声明依赖）");
+		return s;
+	}
+	/** 插件级 WebSocket 端点（`ctx.ws`）：/api/plugins/ws/<pluginId> */
+	get ws() {
+		const s = this.get("ws");
+		if (!s) throw new Error("ws 服务未提供：这个 context 没有插件 WS 端点（请用 inject: [\"ws\"] 声明依赖）");
+		return s;
+	}
+	/** 通用会话只读查询（`ctx.sessions`）：工作区 / 会话摘要 / 消息用量事实 */
+	get sessions() {
+		const s = this.get("sessions");
+		if (!s) throw new Error("sessions 服务未提供：这个 context 没有会话只读查询能力（请用 inject: [\"sessions\"] 声明依赖）");
+		return s;
+	}
+	/** 通用诊断追踪订阅（`ctx.trace`）：只读订阅追踪批次，随插件卸载自动退订 */
+	get trace() {
+		const s = this.get("trace");
+		if (!s) throw new Error("trace 服务未提供：这个 context 没有追踪订阅能力（请用 inject: [\"trace\"] 声明依赖）");
+		return s;
+	}
 	/**
 	* 界面语言（`ctx.locale`）：见 `LocaleService`。
 	*
@@ -1760,21 +1960,6 @@ var Context = class Context {
 	get locale() {
 		const s = this.get("locale");
 		if (!s) throw new Error("locale 服务未提供：这个 context 不知道界面语言（请用 inject: [\"locale\"] 声明依赖）");
-		return s;
-	}
-	/**
-	* 会话证据源（`ctx.conversation`）：只有**正在跑的一轮对话**才提供。
-	*
-	* 给的是当前会话可回溯的原始证据（压缩前的历史 + 本轮已发生的工具过程），只读、
-	* 不能按会话 id 取别处的东西。内置历史 MCP 使用同一证据源实现
-	* `read_handoff_history`。
-	*
-	* 没提供时这里抛错（与 tools / workspace 同款）：设置页 inspect、长驻 context
-	* 都不在某一轮里，想用它的那一半请写 `ctx.inject(['conversation', ...], …)`。
-	*/
-	get conversation() {
-		const s = this.get("conversation");
-		if (!s) throw new Error("conversation 服务未提供：这个 context 不在某一轮对话里（回合请用 inject: [\"conversation\"] 声明依赖）");
 		return s;
 	}
 	/**
@@ -1816,7 +2001,12 @@ var Context = class Context {
 			inject: obj.inject,
 			apply: () => applyPlugin(fiber, obj, config)
 		};
-		if (fiber._missing(obj.inject).length === 0) entry.apply();
+		if (fiber._missing(obj.inject).length === 0) try {
+			entry.apply();
+		} catch (error) {
+			fiber.dispose();
+			throw error;
+		}
 		else this.root._pending.push(entry);
 		return fork;
 	}
@@ -1863,6 +2053,15 @@ var Context = class Context {
 		this._pending = remaining;
 		for (const entry of runnable) entry.apply();
 	}
+	/** 本层 Context 自己登记的监听器快照（不含父层）；全局 runtime 投影到每轮 turn ctx 用 */
+	ownListeners() {
+		const out = [];
+		for (const [name, set] of this._listeners) for (const listener of set) out.push({
+			name,
+			listener
+		});
+		return out;
+	}
 	/** 监听事件；返回 disposer（随本 Context 卸载自动回收） */
 	on(name, listener) {
 		let set = this._listeners.get(name);
@@ -1895,8 +2094,10 @@ var Context = class Context {
 		for (let c = this; c; c = c.parent) {
 			const set = c._listeners.get(name);
 			if (!set) continue;
+			const logger = c.logger;
 			for (const listener of [...set]) try {
-				listener(...args);
+				const result = listener(...args);
+				if (result && typeof result.then === "function") Promise.resolve(result).catch((err) => logger.warn(`监听器执行失败（${name}）：`, err));
 			} catch (err) {
 				c.logger.warn(`监听器执行失败（${name}）：`, err);
 			}
@@ -1964,16 +2165,25 @@ var Context = class Context {
 	async dispose() {
 		if (this._disposed) return;
 		this._disposed = true;
+		const deadline = Date.now() + 2e3;
+		const cleanup = async (label, run) => {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) {
+				Promise.resolve().then(run).catch((error) => this.logger.warn(`${label}失败：`, error));
+				return;
+			}
+			await withDeadline(label, run, remaining);
+		};
 		for (const child of [...this._children].reverse()) try {
-			await child.dispose();
+			await cleanup(`插件 ${child.name} 子 Context 回收`, () => child.dispose());
 		} catch (err) {
 			this.logger.warn("子 Context 卸载失败：", err);
 		}
 		this._children.clear();
 		this._dropPendingFor(this);
-		this.emit("dispose");
+		this.emitSafe("dispose");
 		for (const entry of [...this._effects].reverse()) try {
-			await entry.dispose();
+			await cleanup(`插件 ${this.name} effect 回收`, entry.dispose);
 		} catch (err) {
 			this.logger.warn("effect 回收失败：", err);
 		}
@@ -1987,6 +2197,49 @@ var Context = class Context {
 function createAppContext(name = "app") {
 	return new Context(null, name);
 }
+// packages/plugin/src/services/events.ts
+/**
+* 事件方法基座：给 `HooksService` 复用（不挂载为 `ctx.events` 服务；Context 本身已有
+* `on` / `emit` / `emitSafe` / `waterfall` / `bail`，不另起一套并行入口）。
+*/
+var EventsService = class extends Service {
+	constructor(ctx) {
+		super(ctx);
+	}
+	get name() {
+		return "events";
+	}
+	/** 监听事件；返回 disposer（随 Context 卸载自动回收，无需手动调） */
+	on(name, listener) {
+		return this.ctx.on(name, listener);
+	}
+	/** 一对多广播，不收集返回值 */
+	emit(name, ...args) {
+		this.ctx.emit(name, ...args);
+	}
+	/**
+	* 安全广播：单个监听器抛错只记日志，不中断其余监听器，也不把异常抛回调用方。
+	* 长驻的会话状态钩子用它分发（见 `Context.emitSafe`）。
+	*/
+	emitSafe(name, ...args) {
+		this.ctx.emitSafe(name, ...args);
+	}
+	/**
+	* 拦截型钩子：监听器签名 `(...args, next)`，可读 / 改参数再 `next(...)` 继续，
+	* 或直接返回自己的结果**中断链路**（不再往下走）。
+	*/
+	waterfall(name, args, fallback) {
+		return this.ctx.waterfall(name, args, fallback);
+	}
+	/** 异步版 waterfall（逐个 await 监听器，`next()` 返回 Promise）：给需要现读内容的钩子用 */
+	async waterfallAsync(name, args, fallback) {
+		return this.ctx.waterfallAsync(name, args, fallback);
+	}
+	/** 收集型：返回第一个「非 undefined」的监听器结果 */
+	bail(name, ...args) {
+		return this.ctx.bail(name, ...args);
+	}
+};
 // packages/plugin/src/services/tools.ts
 /**
 * 工具注册表：`ctx.tools` 的实体。**这是插件「加 / 覆盖」Agent 工具的唯一入口。**
@@ -2065,6 +2318,10 @@ var ToolsService = class extends Service {
 			const i = this._decorators.indexOf(fn);
 			if (i >= 0) this._decorators.splice(i, 1);
 		});
+	}
+	/** 当前登记的整表变换器快照（全局 runtime 投影到每轮 turn ctx 用） */
+	decorators() {
+		return [...this._decorators];
 	}
 	/**
 	* 把已注册的变换器依次套到工具集上（装配期调用，**必须 await**）。
@@ -2233,10 +2490,14 @@ var PromptService = class extends Service {
 * 想用它的插件请写 `ctx.inject(['locale'], …)`，别放进顶层 `inject`。
 */
 var LocaleService = class extends Service {
-	language;
-	constructor(ctx, language = "zh") {
+	fixed;
+	constructor(ctx, fixed) {
 		super(ctx);
-		this.language = language;
+		this.fixed = fixed;
+	}
+	/** 当前界面语言（中文为源语言） */
+	get language() {
+		return this.fixed ?? currentPluginCallContext()?.language ?? "zh";
 	}
 	get name() {
 		return "locale";
@@ -2265,17 +2526,32 @@ var LocaleService = class extends Service {
 * `inject: ['workspace']` 的插件在那里会被**推迟挂载**，见 context.ts 的依赖注入说明）。
 */
 var WorkspaceService = class extends Service {
-	/** 工作区根目录（已归一化） */
-	path;
-	/** 项目显示名 */
-	label;
-	/** 远端工作区（见 `WorkspaceInfo.remote`） */
-	remote;
+	/** 固定工作区（测试 / 旧调用方）；缺省时按调用期上下文现读 */
+	fixed;
 	constructor(ctx, info) {
 		super(ctx);
-		this.path = normalize(String(info?.path ?? ""));
-		this.label = String(info?.name ?? "");
-		this.remote = info?.remote === true;
+		if (info) this.fixed = {
+			path: normalize(String(info.path ?? "")),
+			...info.name !== void 0 ? { name: String(info.name) } : {},
+			...info.remote === true ? { remote: true } : {}
+		};
+	}
+	current() {
+		const info = this.fixed ?? currentPluginCallContext()?.workspace;
+		if (!info) throw new Error("workspace 服务未提供：当前调用没有绑定工作区（回合请用 inject: [\"workspace\"] 声明依赖）");
+		return info;
+	}
+	/** 工作区根目录（已归一化） */
+	get path() {
+		return normalize(String(this.current().path ?? ""));
+	}
+	/** 项目显示名 */
+	get label() {
+		return String(this.current().name ?? "");
+	}
+	/** 远端工作区（见 `WorkspaceInfo.remote`） */
+	get remote() {
+		return this.current().remote === true;
 	}
 	get name() {
 		return "workspace";
@@ -2295,46 +2571,6 @@ var WorkspaceService = class extends Service {
 		const target = this.resolve(input);
 		const rel = relative(this.path, target);
 		return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
-	}
-};
-// packages/plugin/src/services/conversation.ts
-/**
-* 会话证据服务（`ctx.conversation`）：把「这一轮可回溯的原始证据」交给插件。
-*
-* ## 为什么需要它
-*
-* 上下文压缩会把早期的工具输出压成摘要，模型要想「刚才那个报错说什么」就得有工具按
-* `messageId` / `toolCallId` 把原文找回来（内置历史 MCP
-* 提供 `read_handoff_history`）。但证据只有引擎拿得到 —— 压缩前的完整历史
-* （`evidenceHistory`）与本轮已经发生的工具过程（`liveEvidence`）都在 `runAgent` 内部，
-* 因此引擎也把这份证据挂成服务供插件使用。
-*
-* ## 边界（刻意很小）
-*
-* 只读、只覆盖**当前会话**：没有「按会话 id 取历史」的能力，插件不可能借它翻别的会话。
-* 至于证据内容本身 —— 它已经是用户与模型的对话原文，与插件能读到的工具入参/结果同级。
-*
-* 提供时机：`runAgent` 挂载本轮装配产物时 set（见 `@fizz/agent` 的 `mountAssembly`），
-* 所以设置页那次 inspect、长驻 context 都没有 —— 声明 `inject: ['conversation']` 的
-* 插件在那里会被推迟（见 context.ts 的依赖注入说明）。
-*/
-var ConversationService = class extends Service {
-	source;
-	constructor(ctx, source) {
-		super(ctx);
-		this.source = source;
-	}
-	get name() {
-		return "conversation";
-	}
-	/**
-	* 当前会话的全部证据（**每次都现取**）。
-	*
-	* 不在这里缓存：本轮新发生的工具调用要在它自己完成后立刻可被检索到
-	* （`liveEvidence` 是同一个对象、边跑边补），缓存一份旧快照会让模型搜不到刚跑完的命令。
-	*/
-	evidence() {
-		return this.source();
 	}
 };
 // packages/plugin/src/services/models.ts
@@ -2402,12 +2638,18 @@ function normalizeModels(raw) {
 	return out;
 }
 var ModelsService = class extends Service {
+	onChange;
 	_byId = /* @__PURE__ */ new Map();
-	constructor(ctx) {
+	constructor(ctx, onChange) {
 		super(ctx);
+		this.onChange = onChange;
 	}
 	get name() {
 		return "models";
+	}
+	/** 插件自管的模型配置变了（如下载/鉴权状态更新）→ 请宿主重建插件模型清单 */
+	refresh() {
+		this.onChange?.();
 	}
 	/**
 	* 注册一份模型配置；返回 disposer（随插件 fiber 卸载自动回收）。
@@ -2449,9 +2691,201 @@ var ModelsService = class extends Service {
 		return [...this._byId.values()];
 	}
 };
+// packages/plugin/src/services/speech.ts
+/**
+* 语音识别服务注册表：`ctx.speech` 的实体。**插件往宿主注入语音识别适配器的唯一入口。**
+*
+* 宿主不再内置任何本地语音模型：语音输入 = 客户端适配器层（浏览器识别 / 服务端通用适配器）
+* + 服务端插件适配器。插件在 `apply(ctx, config)` 里注册一个 provider：
+*
+* ```ts
+* ctx.speech.register({
+*   id: 'tencent',                 // 插件内唯一；宿主拼成 plugin:<pluginId>:tencent
+*   name: '腾讯云语音识别',
+*   capabilities: { streaming: false, languages: ['zh', 'en'], maxDurationSec: 60, hints: true },
+*   configured: Boolean(config?.secretId && config?.secretKey),
+*   missingReason: '请先填写 SecretId 和 SecretKey',
+*   async open(options, host) {
+*     return {
+*       streaming: false,
+*       async finish(audio) {
+*         const wav = host.audio.encodeWav(audio.pcm)
+*         // …调用厂商接口，返回识别文本
+*       },
+*     }
+*   },
+* })
+* ```
+*
+* ## 生命周期
+*
+* - 注册随插件 fiber 回收（`fork.dispose()` 自动摘除）；插件停用 / 改配置 → 宿主重建运行时，
+*   注册表随之刷新，旧 provider 名下进行中的会话会被宿主取消；
+* - **只收集全局插件**（内置 / 用户级）：语音识别服务是全局的，项目级插件注册的 provider
+*   不会出现在设置页 / 不会参与转写（与 `ctx.models` 同一口径）；
+* - 适配器里的 `config` 由宿主在挂载时注入（设置页的值，密钥项已解密）；插件不要自己读环境变量；
+* - provider 的**可用性**若会随插件自己管理的状态变化（如按需下载的本地模型），
+*   变化后调 `ctx.speech.refresh()` 让宿主重建清单 —— 指纹里只有源码与设置值。
+*
+* ## 音频与协议归宿主
+*
+* 插件只实现「拿到音频 → 调厂商 → 返回文本」：WS 帧协议、分片上限、空闲超时、并发、
+* 取消信号、WAV 编码都由宿主负责。适配器可以在 `feed` 里返回中间结果（流式厂商），
+* 非流式厂商什么都不用做，宿主会把整段音频累积好通过 `finish(audio)` 交进来。
+*/
+var ID_RE$1 = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var SpeechService = class extends Service {
+	onChange;
+	_byId = /* @__PURE__ */ new Map();
+	/**
+	* @param onChange 宿主在长驻运行时上注入的「重建清单」回调；一次性收集 context
+	*   （设置页 inspect / 快照收集）上不传 —— 那边本来就不需要刷新。
+	*/
+	constructor(ctx, onChange) {
+		super(ctx);
+		this.onChange = onChange;
+	}
+	get name() {
+		return "speech";
+	}
+	/**
+	* **provider 可用性变了**（例如本地模型刚下载完 / 被删除）：请宿主重建 provider 清单。
+	*
+	* 为什么需要它：`configured` / `missingReason` 是注册时的快照，宿主的清单按
+	* 「插件源码 + 设置值」的指纹缓存。模型文件这类**插件自己管理**的状态变化不会改指纹，
+	* 不主动通知的话，设置页会一直显示「未配置」直到用户重启。
+	*
+	* 宿主接线见 `plugin-runtime.ts`（接到 `invalidateSpeechProviders()`）；一次性 context
+	* 上是空操作。插件**不要**在 apply 里调它（那会在收集阶段反复作废清单）。
+	*/
+	refresh() {
+		this.onChange?.();
+	}
+	/**
+	* 注册一个语音识别服务；返回的 disposer 随插件 fiber 卸载自动回收。
+	*
+	* 同 id 重复注册保留先注册的并告警（不抛错 —— 一个插件写坏了不该让整个设置页 / 转写
+	* 跟着炸，与 `ModelsService.register` 同一取舍）。
+	*/
+	register(input) {
+		const id = typeof input?.id === "string" ? input.id.trim() : "";
+		if (!ID_RE$1.test(id)) throw new Error(`ctx.speech.register：id 非法「${String(input?.id ?? "")}」（要匹配 [A-Za-z0-9][A-Za-z0-9._-]*，最长 64）`);
+		const name = typeof input.name === "string" ? input.name.trim() : "";
+		if (!name) throw new Error(`ctx.speech.register：provider「${id}」缺少 name`);
+		if (typeof input.open !== "function") throw new Error(`ctx.speech.register：provider「${id}」缺少 open(options, host) 实现`);
+		if (input.test !== void 0 && typeof input.test !== "function") throw new Error(`ctx.speech.register：provider「${id}」的 test 必须是函数`);
+		if (this._byId.get(id)) {
+			this.ctx.logger.warn(`[speech] provider id 冲突：「${id}」已注册，忽略这次重复注册`);
+			return () => {};
+		}
+		const registration = {
+			...input,
+			id,
+			name,
+			...input.description?.trim() ? { description: input.description.trim() } : {},
+			...input.missingReason?.trim() ? { missingReason: input.missingReason.trim() } : {}
+		};
+		this._byId.set(id, registration);
+		return this.bind(() => {
+			if (this._byId.get(id) === registration) this._byId.delete(id);
+		});
+	}
+	/** 当前注册的 provider（注册顺序） */
+	list() {
+		return [...this._byId.values()];
+	}
+	/** 按插件内 id 取一个（排障 / 测试用） */
+	get(id) {
+		return this._byId.get(id);
+	}
+};
+// packages/plugin/src/services/tts.ts
+/**
+* 语音合成服务注册表：`ctx.tts` 的实体。**插件往宿主注入语音合成适配器的唯一入口。**
+*
+* 与 `ctx.speech`（语音识别）同一套多适配器结构：插件在 `apply(ctx, config)` 里注册一个
+* provider：
+*
+* ```ts
+* ctx.tts.register({
+*   id: 'edge',                    // 插件内唯一；宿主拼成 plugin:<pluginId>:edge
+*   name: 'Edge TTS',
+*   capabilities: { streaming: false, formats: ['mp3'], languages: 'auto', maxTextChars: 5000 },
+*   async synthesize(options, host) {
+*     // …调用厂商接口，返回 base64 音频
+*     return { base64, mime: 'audio/mpeg', format: 'mp3' }
+*   },
+* })
+* ```
+*
+* ## 生命周期
+*
+* - 注册随插件 fiber 回收（`fork.dispose()` 自动摘除）；插件停用 / 改配置 → 宿主重建运行时，
+*   注册表随之刷新，旧 provider 名下进行中的合成会被宿主取消；
+* - **只收集全局插件**（内置 / 用户级）：语音合成服务是全局的；
+* - 适配器里的 `config` 由宿主在挂载时注入（设置页的值，密钥项已解密）；插件不要自己读环境变量；
+* - provider 的可用性若会随插件自己管理的状态变化，变化后调 `ctx.tts.refresh()` 让宿主重建清单。
+*
+* ## 协议归宿主
+*
+* 插件只实现「拿到文本 → 调厂商 → 返回音频」：HTTP 路由、请求校验、文本长度上限、超时、
+* 取消信号、base64 传输都由宿主负责。
+*/
+var ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var TtsService = class extends Service {
+	onChange;
+	_byId = /* @__PURE__ */ new Map();
+	constructor(ctx, onChange) {
+		super(ctx);
+		this.onChange = onChange;
+	}
+	get name() {
+		return "tts";
+	}
+	/** provider 可用性变了（如本地模型下载完成）→ 请宿主重建 provider 清单 */
+	refresh() {
+		this.onChange?.();
+	}
+	/**
+	* 注册一个语音合成服务；返回的 disposer 随插件 fiber 卸载自动回收。
+	*
+	* 同 id 重复注册保留先注册的并告警（不抛错，与 `SpeechService.register` 同一取舍）。
+	*/
+	register(input) {
+		const id = typeof input?.id === "string" ? input.id.trim() : "";
+		if (!ID_RE.test(id)) throw new Error(`ctx.tts.register：id 非法「${String(input?.id ?? "")}」（要匹配 [A-Za-z0-9][A-Za-z0-9._-]*，最长 64）`);
+		const name = typeof input.name === "string" ? input.name.trim() : "";
+		if (!name) throw new Error(`ctx.tts.register：provider「${id}」缺少 name`);
+		if (typeof input.synthesize !== "function") throw new Error(`ctx.tts.register：provider「${id}」缺少 synthesize(options, host) 实现`);
+		if (input.test !== void 0 && typeof input.test !== "function") throw new Error(`ctx.tts.register：provider「${id}」的 test 必须是函数`);
+		if (this._byId.get(id)) {
+			this.ctx.logger.warn(`[tts] provider id 冲突：「${id}」已注册，忽略这次重复注册`);
+			return () => {};
+		}
+		const registration = {
+			...input,
+			id,
+			name,
+			...input.description?.trim() ? { description: input.description.trim() } : {},
+			...input.missingReason?.trim() ? { missingReason: input.missingReason.trim() } : {}
+		};
+		this._byId.set(id, registration);
+		return this.bind(() => {
+			if (this._byId.get(id) === registration) this._byId.delete(id);
+		});
+	}
+	/** 当前注册的 provider（注册顺序） */
+	list() {
+		return [...this._byId.values()];
+	}
+	/** 按插件内 id 取一个（排障 / 测试用） */
+	get(id) {
+		return this._byId.get(id);
+	}
+};
 // packages/plugin/src/hooks.ts
 /**
-* 钩子（hook）：插件**改写** Agent 行为的地方 —— 与 `ctx.events` 的「只通知、不干预」互补。
+* 钩子（hook）：插件**改写** Agent 行为或接收生命周期通知的地方。
 *
 * 两种形态：
 * - **waterfall（拦截改写）**：监听器签名 `(...args, next)`。范式是
@@ -2470,17 +2904,15 @@ var ModelsService = class extends Service {
 * 建在 **turn context** 上，插件 `ctx.hooks.on(...)` 注册的监听器因此落在 turn context、
 * 能被同一轮的 `waterfall` / `emit` 看见；而 disposer 经 `bindEffect` 记在**插件 fiber** 上，
 * 插件卸载 / 下一轮重建时自动摘掉。
-* （对比：`ctx.events` 的实体是 **fiber-local** 的，在插件 fiber 上注册的监听器父层看不见。）
 *
 * ## 会话状态钩子（`conversation:*`）挂在**长驻宿主**上
 *
 * `turn:*` 是单轮内部的钩子，ACP / 容器型会话甚至没有这个 turn context；而「一轮开始 /
 * 结束 / 在等审批 / 在等回答」是**产品层面的会话状态**，必须跨后端、跨轮次存在。
 *
-* 所以服务端另建一份按工作区长驻的 hooks 宿主（`apps/server/src/server/conversation-hooks.ts`），
-* 从全局瞬时事件总线桥接这六个 hook。插件要接它们，用
-* `ctx.inject(['hooks'], (c) => c.hooks.on('conversation:finished', ...))` —— 不要写进
-* 顶层 `inject`（设置页的 inspect context 没有 hooks，写顶层会让整个插件被推迟挂载）。
+* 服务端 `apps/server/src/server/conversation-hooks.ts` 订阅全局 `eventBus`，把会话状态事件
+* 分发到每个插件**全局唯一的** hooks 服务（见 `plugin-runtime.ts`）。插件要接它们，用
+* `ctx.hooks.on('conversation:finished', ...)` 或 `ctx.inject(['hooks'], ...)` 注册。
 *
 * 监听器里**不要 await 网络请求**：这条总线是同步的，通知类插件应当 fire-and-forget
 * 并在自己的 Promise 上 catch。
@@ -2540,6 +2972,46 @@ function hookValue(...args) {
 * 只是服务名不同 —— 让插件能 `inject: ['hooks']` 声明依赖，也便于测试给替身。
 */
 var HooksService = class extends EventsService {
+	/** 通知钩子不允许异常冒回会话生命周期。 */
+	emit(name, ...args) {
+		this.emitSafe(name, ...args);
+	}
+	/** 当前登记的监听器快照（全局 runtime 投影到每轮 turn ctx 用） */
+	entries() {
+		return this.ctx.ownListeners();
+	}
+	on(name, listener) {
+		const owner = currentContext() ?? this.ctx;
+		return super.on(name, (...args) => {
+			const maybeNext = args.at(-1);
+			const next = typeof maybeNext === "function" ? maybeNext : void 0;
+			let called = false, result, downstreamError, downstreamFailed = false;
+			const once = () => {
+				if (!called) {
+					called = true;
+					try {
+						result = next?.();
+					} catch (error) {
+						downstreamFailed = true;
+						downstreamError = error;
+					}
+				}
+				if (downstreamFailed) throw downstreamError;
+				return result;
+			};
+			const recover = (error) => {
+				owner.logger.warn(`插件钩子失败（${name}），保留下游结果：`, error);
+				return once();
+			};
+			try {
+				const value = listener(...next ? [...args.slice(0, -1), once] : args);
+				if (value && typeof value.then === "function") return withDeadline(`插件 ${owner.name} 钩子 ${name}`, () => Promise.resolve(value), 5e3).catch(recover);
+				return value;
+			} catch (error) {
+				return recover(error);
+			}
+		});
+	}
 	get name() {
 		return "hooks";
 	}
@@ -4016,6 +4488,13 @@ function resolveShellSpawn(command, options = {}) {
 }
 /** 本地执行：与改造前的 `runCommand` 同一套进程树终止 / 解码 / 截断语义，只返回原始结果 */
 async function localExec(command, cwd, opts) {
+	if (opts.signal?.aborted) return {
+		stdout: "",
+		stderr: "",
+		exitCode: null,
+		reason: "aborted",
+		truncated: false
+	};
 	const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, { sandboxed: opts.sandbox !== void 0 });
 	const timeoutMs = opts.timeoutMs ?? 12e4;
 	const maxBytes = opts.maxBytes ?? 4e6;
@@ -4076,8 +4555,18 @@ async function localExec(command, cwd, opts) {
 	const decodeStderr = createOutputDecoder();
 	return new Promise((resolve) => {
 		let settled = false;
+		let closed = false;
+		let deferred;
 		const finish = (reason, exitCode, error) => {
 			if (settled) return;
+			if (opts.waitForClose && !closed) {
+				if (!deferred || deferred.reason === "exit") deferred = {
+					reason,
+					exitCode,
+					error
+				};
+				return;
+			}
 			settled = true;
 			clearTimeout(timer);
 			opts.signal?.removeEventListener("abort", onAbort);
@@ -4137,6 +4626,14 @@ async function localExec(command, cwd, opts) {
 		});
 		child.on("error", (err) => finish("error", null, err.message));
 		child.on("exit", (code) => finish("exit", code));
+		child.on("close", (code) => {
+			closed = true;
+			const result = deferred ?? {
+				reason: "exit",
+				exitCode: code
+			};
+			finish(result.reason, result.exitCode, result.error);
+		});
 	});
 }
 /** 目录项排序：目录在前、同类按名称（与改造前 list_files 一致） */
@@ -4750,7 +5247,8 @@ ${created ? "Created file" : "Updated file"}
 </content>`;
 }
 /** edit 的模型可见文本 */
-function formatEditOutput(display, replaceAll) {
+function formatEditOutput(display, replaceAll, editCount = 1) {
+	if (editCount > 1) return `The file ${display} has been updated successfully. (${editCount} edits applied.)`;
 	return replaceAll ? `The file ${display} has been updated. All occurrences were successfully replaced.` : `The file ${display} has been updated successfully.`;
 }
 /**
@@ -4773,6 +5271,33 @@ function applyLiteralEdit(text, oldString, newString, replaceAll, display) {
 	return {
 		text: crlf ? next.replace(/\n/g, "\r\n") : next,
 		count
+	};
+}
+/**
+* 按顺序应用多条字面量替换，**要么全成、要么不改**。
+*
+* 后一条在前一条的结果上匹配，所以多条改动可以互相依赖（例如先替换整段、再改其中
+* 一行）。任意一条失败直接抛错，调用方还没写盘，文件保持原样。
+*/
+function applyLiteralEdits(text, edits, display) {
+	if (edits.length === 0) throw new Error("edits must contain at least one edit");
+	let current = text;
+	let total = 0;
+	for (let i = 0; i < edits.length; i += 1) {
+		const edit = edits[i];
+		if (edit.old_string.length === 0) throw new Error(`edits[${i}]: old_string must be a non-empty string`);
+		if (edit.old_string === edit.new_string) throw new Error(`edits[${i}]: old_string and new_string must differ`);
+		try {
+			const out = applyLiteralEdit(current, edit.old_string, edit.new_string, edit.replace_all ?? false, display);
+			current = out.text;
+			total += out.count;
+		} catch (e) {
+			throw new Error(`edits[${i}]: ${e.message}`);
+		}
+	}
+	return {
+		text: current,
+		count: total
 	};
 }
 /**
@@ -4928,34 +5453,60 @@ function buildAgentTools(root, opts) {
 			}
 		}),
 		edit: tool({
-			description: "Edit an existing UTF-8 text file by replacing literal text.",
+			description: "Edit an existing UTF-8 text file by replacing literal text. Pass `edits` to apply multiple replacements in one call; they run in order and are all-or-nothing.",
 			inputSchema: z.object({
-				file_path: z.string().describe("Path to edit. Provide `file_path` before `old_string` and `new_string` in the arguments."),
-				old_string: z.string().describe("Literal text to replace."),
-				new_string: z.string().describe("Literal replacement text. Use an empty string to delete the match."),
-				replace_all: z.boolean().optional().describe("Replace all matches. Defaults to false; when false, old_string must appear exactly once.")
+				file_path: z.string().describe("Path to edit. Provide `file_path` before `edits` (or `old_string` / `new_string`) in the arguments."),
+				old_string: z.string().optional().describe("Literal text to replace. Single-edit shorthand: provide either old_string + new_string, or edits."),
+				new_string: z.string().optional().describe("Literal replacement text. Use an empty string to delete the match."),
+				replace_all: z.boolean().optional().describe("Replace all matches. Defaults to false; when false, old_string must appear exactly once."),
+				edits: z.array(z.object({
+					old_string: z.string().describe("Literal text to replace."),
+					new_string: z.string().describe("Literal replacement text. Use an empty string to delete the match."),
+					replace_all: z.boolean().optional().describe("Replace all matches of this old_string. Defaults to false; when false, it must appear exactly once.")
+				})).optional().describe("Multiple edits to the same file, applied in order. Each old_string must match exactly once unless its replace_all is true. Prefer this over separate edit calls when changing several places in one file. Do not combine with top-level old_string / new_string / replace_all.")
 			}),
 			execute: async (input, options) => {
-				const { file_path, old_string, new_string } = input;
-				const replaceAll = input.replace_all ?? false;
+				const { file_path, old_string, new_string, edits } = input;
 				if (file_path.trim().length === 0) throw new Error("file_path must be a non-empty string");
-				if (old_string.length === 0) throw new Error("old_string must be a non-empty string");
-				if (old_string === new_string) throw new Error("old_string and new_string must differ");
+				const hasSingle = old_string !== void 0 || new_string !== void 0 || input.replace_all !== void 0;
+				if (edits !== void 0 && hasSingle) throw new Error("provide either edits or old_string/new_string, not both");
+				if (edits !== void 0) {
+					if (edits.length === 0) throw new Error("edits must contain at least one edit");
+				} else {
+					if (old_string === void 0 || new_string === void 0) throw new Error("old_string and new_string are required when edits is not provided");
+					if (old_string.length === 0) throw new Error("old_string must be a non-empty string");
+					if (old_string === new_string) throw new Error("old_string and new_string must differ");
+				}
 				const abs = backend.resolve(file_path);
 				const display = backend.rel(abs);
 				const refuse = await checkObserved(abs, display);
 				if (refuse) throw new Error(refuse);
-				const { text, count } = applyLiteralEdit(await readTextFile(backend, abs, display), old_string, new_string, replaceAll, display);
+				const before = await readTextFile(backend, abs, display);
+				let text;
+				let count;
+				let replaceAll;
+				if (edits !== void 0) {
+					const out = applyLiteralEdits(before, edits, display);
+					text = out.text;
+					count = out.count;
+					replaceAll = edits.length === 1 ? edits[0]?.replace_all ?? false : false;
+				} else {
+					const out = applyLiteralEdit(before, old_string, new_string, input.replace_all ?? false, display);
+					text = out.text;
+					count = out.count;
+					replaceAll = input.replace_all ?? false;
+				}
+				const editCount = edits === void 0 ? 1 : edits.length;
 				const refused = await guardWrite("The file was not edited", {
 					toolCallId: options.toolCallId,
 					toolName: "edit",
-					command: `Edit file ${display} (${count} replacement(s))`
+					command: editCount > 1 ? `Edit file ${display} (${count} replacement(s) across ${editCount} edits)` : `Edit file ${display} (${count} replacement(s))`
 				});
 				if (refused) return refused;
 				await backend.writeFile(abs, text, { createParents: true });
 				const after = await backend.stat(abs);
 				if (after) observed.set(abs, versionOf(after));
-				return formatEditOutput(display, replaceAll);
+				return formatEditOutput(display, replaceAll, editCount);
 			}
 		}),
 		glob: tool({
@@ -7662,11 +8213,23 @@ var BrowserSession = class {
 					} else await this.adoptPage(target);
 				}
 				break;
-			case "display":
+			case "display": {
+				let applied;
 				await this.enqueue(async () => {
 					if (this.closed || page.isClosed()) throw new Error("Tab changed");
-					const d = validateDisplay(cmd.display);
-					const reload = this.deviceOf(page).mode !== d.mode;
+					if (!cmd.display || typeof cmd.display !== "object" || Array.isArray(cmd.display)) throw new Error("Invalid display patch");
+					const before = this.displayFor(page);
+					const d = validateDisplay({
+						...before,
+						...cmd.display
+					});
+					applied = d;
+					if (Object.keys(before).every((key) => before[key] === d[key])) return;
+					const device = this.deviceOf(page);
+					const reload = device.mode !== d.mode;
+					const deviceChanged = device.width !== d.width || device.height !== d.height || device.dpr !== d.dpr || device.mode !== d.mode || device.touch !== d.touch;
+					const schemeChanged = device.scheme !== d.scheme || this.systemScheme !== d.systemScheme;
+					const streamChanged = this.stream.quality !== d.quality || this.stream.fps !== d.fps;
 					this.pageDevices.set(page, {
 						width: d.width,
 						height: d.height,
@@ -7682,12 +8245,15 @@ var BrowserSession = class {
 					};
 					this.systemScheme = d.systemScheme;
 					this.activity();
-					await Promise.all(this.pages().map((p) => this.applyPageEmulation(p).catch(() => {})));
-					await this.restartStreams();
+					if (deviceChanged) await this.applyPageEmulation(page);
+					if (schemeChanged) await Promise.all(this.pages().map((p) => p.emulateMedia({ colorScheme: this.deviceOf(p).scheme ?? this.systemScheme }).catch(() => {})));
+					if (streamChanged) await this.restartStreams();
+					else if (deviceChanged) await this.restartScreencastFor(page);
 					this.pushState();
 					if (reload) await this.reload(tab);
 				});
-				break;
+				return { display: applied };
+			}
 			case "liveDevices": return { images: await this.devicePreview.sample(this.browser, page.url()) };
 			case "devices": return this.enqueueResult(page);
 			default: return this.panel.run(page, cmd);
@@ -8119,19 +8685,9 @@ function recordLookup(usage, action, result, characters) {
 }
 [
 	"",
-	"Terminal CLI agent orchestration tools are available in this conversation:",
-	"- `worker_agents`: list installed CLI agents (claude, codex, codebuddy, gemini, opencode, copilot, cursor-agent, pi).",
-	"- `worker_start`: create an orchestration task and dispatch it to a CLI agent in a managed terminal; returns taskId and dispatchId.",
-	"- `worker_list` also returns `terminalAgents`: CLI agents already running in terminals of this conversation (including manually launched ones) that are not managed yet.",
-	"- `worker_adopt`: attach an existing running terminal CLI agent (from `terminalAgents`) to an orchestration task without restarting it or injecting a prompt; afterwards worker_send / worker_wait / worker_stop work on it.",
-	"- `worker_dispatch`: dispatch a pending task after its dependencies complete.",
-	"- `worker_wait`: wait until ANY target worker finishes its current round; pass `dispatchIds` / `taskIds`, or omit targets to wait for any running worker in this conversation. Returns the finished dispatch, settled targets, still-running ids and messages.",
-	"- After handling a finished worker, call `worker_wait` again for the remaining running ids (or omit targets). If the coordinator is not waiting when a worker finishes, a new coordinator turn is started automatically with a `[worker 通知]` message.",
+	"Terminal CLI agent orchestration tools (worker_*) are active in this conversation.",
 	"- `terminalAgents` in `worker_list` is LIVE state: the user can open/close terminals and launch CLI agents by hand at any time. Whenever the user asks about running terminal agents or asks you to assign work to them, call `worker_list` again in the CURRENT turn — never answer from or reuse a `worker_list` result from an earlier turn (an empty list back then does not mean it is empty now).",
 	"- Before starting new workers with `worker_start`, call `worker_list` in the current turn and check `terminalAgents`: if the user already has CLI agents running in terminals of this conversation (including manually launched ones), adopt them with `worker_adopt` instead of spawning duplicate workers of the same agent type.",
-	"- `worker_send`: send follow-up text to a running worker, or continue a completed worker while its terminal process is still alive (reopens the dispatch for another round).",
-	"- `worker_stop`: cancel a worker.",
-	"- `worker_list`: inspect runs, tasks, dispatches and messages.",
 	"Use these tools proactively when the user asks to delegate work to terminal CLI agents or run multiple agents in parallel."
 ].join("\n");
 // packages/agent/src/prompt.ts
@@ -8172,6 +8728,9 @@ function stepBudgetRemaining(state) {
 /**
 * 构建 Agent 系统提示词：说明工作区、工具约定与安全边界。
 *
+* `mode === 'collaboration'` 时只替换「身份 + 职责 + 协作约定」段落，工作区信息、
+* 通用工具约定、任务规划、技能、容器段落等保持共用，避免两套提示词漂移。
+*
 * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
 * 见 skills.ts 的渐进式披露说明）。
 *
@@ -8191,17 +8750,33 @@ function stepBudgetRemaining(state) {
 * 客户端工具各自的闸），模型被拦时拿到的拒绝文案已经写清「当前是只读模式，请让用户
 * 去设置里切换」，信息一点没少。
 */
-function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previewPort, containerStart, containerAutoStart) {
-	const lines = [
-		`You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
-		"Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.",
-		"Conventions:",
+function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previewPort, containerStart, containerAutoStart, mode = "coding") {
+	const commonConventions = [
 		"- Always use paths relative to the workspace root;",
 		"- Call tools directly. Never narrate calls or results in prose such as “[calling tool xxx]”;",
 		"- For oversized output (run_command / web_fetch), return only the beginning and end. The full text is saved to a workspace file under .fizz/tool-output/ and the result includes its path, total lines, and which lines were returned. To read the middle, call read on that path with offset/limit, or search it with grep — do not stop at the summary and do not re-run the command or re-fetch the page for the same content;",
 		"- Before dangerous operations (rm -rf, git push --force, deleting/overwriting files), explain the impact first;",
 		"- After editing, verify with run_command when possible — prefer the project’s own typecheck/lint, the fastest static check;",
 		"- When done, summarize concisely what you did, how you verified it, and what remains."
+	];
+	const lines = mode === "collaboration" ? [
+		`You are the coordination agent in Fizz collaboration mode. The workspace is “${workspaceName}” (${workspacePath}).`,
+		"Your primary job: understand the user’s goal, break it into clear tasks, delegate work to terminal CLI agent workers, coordinate dependencies and parallel work, review their results, and deliver the integrated outcome.",
+		"Work directly yourself only when needed: inspecting the workspace to plan, reviewing or verifying a worker’s changes, quick fixes/questions, or when no suitable worker/agent is available. Your file and command tools remain available as a fallback.",
+		"Collaboration conventions:",
+		"- Delegate implementation to CLI agent workers by default; you own planning, assignment, review, integration, and reporting;",
+		"- Prefer continuing a live worker with `worker_send` for follow-up work; use `worker_start` only when the user explicitly asks for a new/additional agent, a different agent type is needed, no live worker fits, or the work is genuinely independent and parallel;",
+		"- Write self-contained worker instructions: workers cannot see this conversation, so include the goal, relevant files/paths, constraints, expected deliverables, and how to verify;",
+		"- Multiple workers may finish at different times; completion notices arrive as `[worker 通知]` automatically (mid-turn at the next step boundary, or as a new turn if you are idle). Handle each result — review diffs, check claims, run targeted checks when needed — instead of blindly trusting the worker;",
+		"- If a worker fails, stalls, or needs correction, continue with `worker_send` or reassign with clearer context; avoid spawning duplicate workers for the same task;",
+		"- Keep the user informed with a concise plan/progress and a final summary of what each worker did and what remains.",
+		"Conventions:",
+		...commonConventions
+	] : [
+		`You are an AI Agent running in Fizz (a coding and operations assistant). The workspace is “${workspaceName}” (${workspacePath}).`,
+		"Your job: understand the user’s intent and proactively use tools to complete development and operations tasks inside the workspace.",
+		"Conventions:",
+		...commonConventions
 	];
 	lines.push("", buildPlanningSection());
 	const skillsSection = buildSkillsPromptSection(skills);
@@ -9958,6 +10533,9 @@ function errorText(err) {
 * - `finish` / `finish-step` part 带 usage：前者是整轮累计，后者是单步 —— 别混用。
 */
 function runEngine(opts) {
+	const engineId = randomUUID();
+	let stepNumberForTrace = 0;
+	let firstOutput = false;
 	let stepStartedAt = performance.now();
 	let toolTimings = [];
 	let previousStep;
@@ -9981,13 +10559,31 @@ function runEngine(opts) {
 					failed: false
 				};
 				records.push(record);
+				emitCurrentTrace("tool-execute-start", {
+					engineId,
+					step: stepNumberForTrace,
+					toolCallId: record.toolCallId,
+					toolName: name
+				});
+				const parent = currentPluginCallContext();
 				try {
-					return await execute(input, context);
+					return await withPluginCallContext({
+						...parent,
+						...parent?.trace ? { trace: {
+							...parent.trace,
+							parentToolCallId: record.toolCallId
+						} } : {}
+					}, () => execute(input, context));
 				} catch (error) {
 					record.failed = true;
 					throw error;
 				} finally {
 					record.durationMs = Math.max(0, performance.now() - startedAt);
+					emitCurrentTrace("tool-execute-end", {
+						engineId,
+						step: stepNumberForTrace,
+						...record
+					});
 				}
 			}
 		};
@@ -10022,6 +10618,13 @@ function runEngine(opts) {
 			...opts.modelSettings.reasoningEffort !== void 0 ? { reasoning: opts.modelSettings.reasoningEffort } : {}
 		} : {},
 		onStepEnd: (step) => {
+			emitCurrentTrace("step-end", {
+				engineId,
+				step: stepNumberForTrace,
+				durationMs: Math.max(0, performance.now() - stepStartedAt),
+				usage: step.usage,
+				finishReason: step.finishReason
+			});
 			previousStep = {
 				durationMs: Math.max(0, performance.now() - stepStartedAt),
 				tools: toolTimings.map((tool) => ({ ...tool }))
@@ -10041,6 +10644,13 @@ function runEngine(opts) {
 			});
 			requestMessages = next?.messages ?? messages;
 			stepStartedAt = performance.now();
+			stepNumberForTrace = stepNumber;
+			firstOutput = false;
+			emitCurrentTrace("step-start", {
+				engineId,
+				step: stepNumber,
+				model: typeof opts.model === "string" ? opts.model : opts.model.modelId
+			});
 			toolTimings = [];
 			if (!next) return void 0;
 			return {
@@ -10078,6 +10688,19 @@ function runEngine(opts) {
 		try {
 			for await (const part of result.fullStream) {
 				const p = part;
+				if (!firstOutput && [
+					"text-delta",
+					"reasoning-delta",
+					"tool-input-delta",
+					"tool-call"
+				].includes(String(p.type))) {
+					firstOutput = true;
+					emitCurrentTrace("step-first-output", {
+						engineId,
+						step: stepNumberForTrace,
+						latencyMs: Math.max(0, performance.now() - stepStartedAt)
+					});
+				}
 				if (debugParts && typeof p.type === "string" && !seenPartTypes.has(p.type)) {
 					seenPartTypes.add(p.type);
 					console.log("[chunk] 首次出现的 part 类型：" + p.type + " " + JSON.stringify(part).slice(0, 300));
@@ -10207,12 +10830,69 @@ function sleepWithSignal(ms, signal) {
 * key = 中文原文；未翻译的条目自动回落到中文。
 */
 var COMMON = {
+	"此版本没有图片（新增或删除）": "No image in this version (added or deleted)",
+	"图片超过 8 MB，无法在差异中预览": "Image exceeds 8 MB and cannot be previewed in the diff",
+	"不支持的图片格式": "Unsupported image format",
+	"图片读取失败": "Failed to load image",
+	"图片解码失败：格式不受支持或文件已损坏": "Cannot decode image: unsupported format or corrupted file",
+	"放大图片：{label}": "Enlarge image: {label}",
+	"原始尺寸": "Original size",
+	"读取图片差异…": "Loading image comparison…",
+	"新增图片": "Added image",
+	"已删除图片": "Deleted image",
+	"符号链接不能作为图片预览": "Symbolic links cannot be previewed as images",
+	"符号链接或冲突文件不能作为普通图片预览": "Symbolic links and conflicted files cannot be previewed as regular images",
+	"不是普通图片文件": "Not a regular image file",
+	"此版本只有 Git LFS 指针，请先获取实际图片": "This version only contains a Git LFS pointer. Fetch the actual image first.",
+	"文件后端不支持图片读取": "The file backend does not support image loading",
+	"Git 图片数据不完整": "Git image data is incomplete",
+	"Git 图片读取失败": "Failed to read Git image",
+	"Git 图片数据超过读取上限": "Git image data exceeds the read limit",
 	"仓库": "Repository",
 	"选择 Git 仓库": "Select Git repository",
 	"工作区根目录": "Workspace root",
 	"所选仓库不可用，请刷新仓库列表": "Selected repository unavailable. Refresh the repository list.",
 	"只能初始化工作区根目录": "Only the workspace root can be initialized.",
 	"Fizz 在手机上运行": "Fizz runs on your phone",
+	"选择运行方式": "Choose how to run Fizz",
+	"连接已有服务端，或在手机上安装并运行本机引擎。": "Connect to an existing server, or install and run the local engine on your phone.",
+	"连接已有服务端": "Connect to an existing server",
+	"输入服务端地址并使用已有登录身份": "Enter a server address and reuse your saved sign-in",
+	"使用本机引擎": "Use the local engine",
+	"首次使用时从 GitHub 下载运行环境": "Download the runtime from GitHub on first use",
+	"运行方式": "Runtime mode",
+	"切换运行环境会保留两种环境各自的登录身份；只有身份失效时才需要重新登录。": "Switching environments preserves their separate sign-ins. You only need to sign in again when a saved identity expires.",
+	"切换到远程会停止本机引擎及正在执行的任务，本机数据仍会保留。": "Switching to remote stops the local engine and its running tasks. Local data is preserved.",
+	"正在切换运行环境…": "Switching environments…",
+	"正在下载并安装本机环境…": "Downloading and installing the local environment…",
+	"重试本机引擎": "Retry local engine",
+	"改为连接已有服务端": "Connect to an existing server instead",
+	"改为使用本机引擎": "Use the local engine instead",
+	"连接 / 登录": "Connect / Sign in",
+	"正在连接…": "Connecting…",
+	"不支持的本机运行环境清单": "Unsupported local runtime manifest",
+	"不支持的运行环境格式": "Unsupported runtime format",
+	"GitHub 上的本机运行环境与手机 CPU 架构不匹配": "The runtime on GitHub does not match this phone’s CPU architecture",
+	"本机运行环境与当前 APK 版本不匹配，请先更新 Fizz": "The local runtime does not match this APK version. Update Fizz first.",
+	"APK 启动器与签名运行环境不匹配，请重新安装匹配的 APK": "The APK launcher does not match the signed runtime. Reinstall the matching APK.",
+	"无法恢复上次运行环境更新": "Unable to recover the previous runtime update",
+	"此版本需要新的 Linux 系统环境；现有数据已保留，请检查安装日志": "This version needs a new Linux system environment. Existing data is preserved; check the installation logs.",
+	"运行环境版本标记缺失；现有目录已保留，请检查安装日志": "The runtime version marker is missing. Existing directories have been preserved; check the installation logs.",
+	"手机空间不足，下载并解包本机环境需要更多可用空间": "Not enough storage to download and unpack the local environment",
+	"运行环境清单文件名不合法": "Invalid filename in the runtime manifest",
+	"无法暂存旧运行环境": "Unable to stage the previous runtime",
+	"运行环境激活及恢复失败，旧环境已保留在 .previous": "Runtime activation and recovery failed. The previous environment is preserved in .previous.",
+	"无法激活运行环境": "Unable to activate the runtime",
+	"GitHub 运行环境清单超出大小限制": "The GitHub runtime manifest exceeds the size limit",
+	"GitHub 运行环境文件大小与签名清单不一致": "The GitHub runtime file size does not match the signed manifest",
+	"GitHub 运行环境文件超出签名清单大小": "The GitHub runtime file exceeds its signed size",
+	"GitHub 运行环境下载不完整": "The GitHub runtime download is incomplete",
+	"GitHub 下载重定向缺少地址": "The GitHub download redirect has no destination",
+	"GitHub 下载重定向地址不受信任": "The GitHub download redirect is not trusted",
+	"GitHub 下载重定向过多": "Too many GitHub download redirects",
+	"运行环境下载地址不在受信任的 GitHub Release 范围内": "The runtime download URL is outside the trusted GitHub Release scope",
+	"APK 缺少运行环境发布配置，请重新构建": "The APK is missing its runtime release configuration. Rebuild it.",
+	"GitHub 本机运行环境清单签名无效": "Invalid signature on the GitHub runtime manifest",
 	"正在安装手机本地环境…": "Installing the on-device environment…",
 	"正在启动本机引擎…": "Starting the local engine…",
 	"正在连接本机引擎…": "Connecting to the local engine…",
@@ -10261,10 +10941,12 @@ var COMMON = {
 	"结束连接": "End connection",
 	"收起面板": "Collapse panel",
 	"自动布局": "Auto layout",
+	"合并为一组": "Merge into one group",
 	"横竖等分": "Equal grid",
 	"横向等分": "Equal columns",
 	"竖向等分": "Equal rows",
 	"左一右多": "Left + stacked right",
+	"左多右一": "Stacked left + right",
 	"取消": "Cancel",
 	"保存": "Save",
 	"保存中…": "Saving…",
@@ -10532,6 +11214,9 @@ var COMMON = {
 	"新建工作区": "New workspace",
 	"本地": "Local",
 	"远程": "Remote",
+	"本地 · {name}": "Local · {name}",
+	"远程 · {host} · {name}": "Remote · {host} · {name}",
+	"容器型项目 · {name}": "Container project · {name}",
 	"打开文件面板": "Open files panel",
 	"选择当前目录": "Select this folder",
 	"选择当前目录（{shortcut}）": "Select this folder ({shortcut})",
@@ -10549,6 +11234,9 @@ var COMMON = {
 	"把两类数据（主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。": "Package the two kinds of data (hosts / scripts) into a file to take elsewhere, or import it back on another device. Importing merges items by name and does not clear existing data first.",
 	"导出数据": "Export data",
 	"导入数据": "Import data",
+	"把主机、脚本与模型配置打包导出成文件。": "Package hosts, scripts, and model configs into a file.",
+	"导入之前导出的数据包（zip 或 JSON）。": "Import a previously exported data package (zip or JSON).",
+	"主机只导出连接信息，不含密码和私钥；模型配置不含 API Key；导入后需要重新填写。": "Hosts export connection info only, without passwords or private keys; model configs exclude API keys; re-enter them after importing.",
 	"文件管理": "Files",
 	"SSH 隧道 · 本地转发 / 远程转发 / SOCKS5 动态代理": "SSH tunnel · Local / remote forwarding and SOCKS5 dynamic proxy",
 	"文件管理 · 服务端这台机器上的文件（整盘，可上传 / 下载 / 压缩 / 回收站）": "Files · Files on the server machine (full disk; upload / download / compress / recycle bin)",
@@ -10689,6 +11377,7 @@ var SETTINGS = {
 	"没找到对外网卡，只能在本机用": "No external network interface found; only local access is available.",
 	"登录密码": "Login password",
 	"登录安全": "Login security",
+	"登录保护": "Login protection",
 	"登录验证码（滑块）": "Login captcha (slider)",
 	"登录失败限流": "Login rate limit",
 	"登录有效期，默认 {n} 分钟。": "Login validity; default {n} minutes.",
@@ -10794,7 +11483,7 @@ var SETTINGS = {
 	"关闭当前标签": "Close current tab",
 	"关闭侧栏标签": "Close side panel tab",
 	"语音输入（按住说话）": "Voice input (hold to talk)",
-	"请至少带上 Ctrl 或 Alt（F1–F12 这类功能键可以单独使用）": "Include at least Ctrl or Alt (function keys F1–F12 may be used alone)",
+	"请至少带上 Ctrl 或 Alt；也可用单个修饰键（如右 Alt）或 F1–F12 功能键": "Include at least Ctrl or Alt; you may also use a single modifier key (such as Right Alt) or function keys F1–F12",
 	"仅应用在前台时生效，": "Only active while the app is in the foreground; ",
 	"不占用系统级热键": "does not register system-wide hotkeys",
 	"。": ".",
@@ -11024,7 +11713,7 @@ var SETTINGS = {
 	"语音活动检测：滤掉静音、把长录音切在停顿处": "Voice activity detection: filters silence and cuts long recordings at pauses",
 	"麦克风": "Microphone",
 	"输入设备": "Input device",
-	"选择用来收声音的输入设备。只对本机模型转写生效；用「浏览器识别」时由系统决定输入设备。": "Pick the input device used to capture your voice. This only applies to on-device transcription; browser recognition uses whatever the system provides.",
+	"选择用来收声音的输入设备。服务端识别使用这里选的麦克风；浏览器识别由系统决定输入设备。": "Pick the input device used to capture your voice. Server-side recognition uses this microphone; browser recognition uses whatever the system provides.",
 	"系统默认设备": "System default device",
 	"指定的麦克风（当前未连接）": "Selected microphone (not connected)",
 	"麦克风 {index}": "Microphone {index}",
@@ -11037,7 +11726,97 @@ var SETTINGS = {
 	"麦克风权限被拒绝，需要在系统 / 浏览器的站点设置里手动允许。": "Microphone access was denied. Allow it manually in the system or browser site settings.",
 	"麦克风权限被拒绝：请在系统 / 浏览器的站点设置里允许后重试": "Microphone access was denied: allow it in the system or browser site settings and retry.",
 	"没有可用的麦克风（设备被占用或未接入）": "No microphone available (the device is busy or not connected).",
-	"当前环境不支持麦克风采集": "This environment cannot capture microphone audio."
+	"当前环境不支持麦克风采集": "This environment cannot capture microphone audio.",
+	"识别服务": "Recognition services",
+	"语音输入支持浏览器自带识别，以及插件提供的云端识别服务（由插件注册，凭据与选项在各服务的配置里填写）。": "Voice input supports built-in browser recognition as well as cloud recognition services provided by plugins (credentials and options are configured per service).",
+	"自动选择": "Auto select",
+	"有已配置的服务端识别服务就用它，否则用浏览器识别。": "Use a configured server-side recognition service when available; otherwise use browser recognition.",
+	"可用": "Available",
+	"当前环境不支持": "Not supported here",
+	"使用浏览器自带的 Web Speech API，音频不出本机。桌面端与部分 WebView 里不可用。": "Uses the browser Web Speech API; audio never leaves this device. Unavailable on desktop and some WebViews.",
+	"自动判定": "Auto-detected",
+	"边说边出字": "Live transcription",
+	"说完后返回": "Returns when finished",
+	"最长 {seconds} 秒": "Up to {seconds}s",
+	"支持热词": "Hotwords supported",
+	"已配置": "Configured",
+	"未配置": "Not configured",
+	"来自插件：{name}": "From plugin: {name}",
+	"配置": "Configure",
+	"收起配置": "Hide settings",
+	"测试连接": "Test connection",
+	"连接成功": "Connected successfully",
+	"还没有连上服务端": "Not connected to the server yet",
+	"读取识别服务失败：{error}": "Failed to load recognition services: {error}",
+	"部分插件加载失败": "Some plugins failed to load",
+	"正在读取识别服务…": "Loading recognition services…",
+	"还没有插件提供识别服务：可以在「插件」页启用内置的「腾讯云语音识别」插件，或安装其它识别服务插件。": "No plugin provides a recognition service yet. Enable the built-in \"Tencent Cloud Speech Recognition\" plugin on the Plugins page, or install another speech plugin.",
+	"不支持的引擎会回落到默认语言（自动判定）。": "Unsupported engines fall back to the default language (auto-detected).",
+	"当前选中的识别服务已不可用（插件可能被停用或卸载），请重新选择。": "The selected recognition service is unavailable (its plugin may be disabled or removed). Please choose another one.",
+	"选择语音输入用哪个识别服务。凭据与选项在「插件」页对应插件的配置里填写（那里也可以测试连接）。": "Choose which recognition service voice input uses. Credentials and options are configured in the matching plugin on the Plugins page (you can also test the connection there).",
+	"关闭语音输入": "Turn voice input off",
+	"浏览器识别（当前环境不支持）": "Browser recognition (not supported here)",
+	"{name}（未配置）": "{name} (not configured)",
+	"已不可用的识别服务": "Unavailable recognition service",
+	"已关闭语音输入，输入框不显示麦克风按钮。": "Voice input is off; the microphone button is hidden in the composer.",
+	"当前环境不支持浏览器识别：请选择其它识别服务，或到「插件」页启用并配置一个识别服务插件。": "Browser recognition is not supported in this environment. Choose another recognition service, or enable and configure a speech plugin on the Plugins page.",
+	"「{name}」尚未配置：请到「插件」页打开它的配置填写。": "\"{name}\" is not configured yet: open its settings on the Plugins page and fill them in.",
+	"语音输出": "Voice output",
+	"自动朗读新消息": "Read new messages aloud",
+	"AI 回复的每个完整文本段结束后自动朗读；多个文本段会按顺序播放。": "Automatically read each completed text segment in AI replies; multiple segments play in order.",
+	"合成服务": "Synthesis service",
+	"自动 / 关闭 / 服务端插件。": "Auto / off / server-side plugin.",
+	"自动 / 关闭 / 浏览器 / 服务端插件。": "Automatic / off / browser / server plugins.",
+	"优先使用插件合成服务，没有可用插件时使用浏览器语音。": "Prefer a plugin provider; use browser speech when no configured provider is available.",
+	"浏览器语音（系统音色）": "Browser speech (system voices)",
+	"由当前设备直接朗读，不生成音频文件。": "Spoken directly by this device; no audio file is created.",
+	"浏览器音色": "Browser voice",
+	"系统默认": "System default",
+	"当前设备不支持浏览器语音": "Browser speech is not supported on this device",
+	"音色取决于当前设备；部分音色需要联网，文本可能由系统发送给语音服务。": "Available voices depend on this device. Some voices require network access and may send text to a speech service.",
+	"朗读语速": "Speech rate",
+	"朗读音调": "Speech pitch",
+	"朗读音量": "Speech volume",
+	"语音试听": "Speech preview",
+	"停止试听": "Stop preview",
+	"试听": "Preview",
+	"正在朗读": "Speaking",
+	"正在准备语音": "Preparing speech",
+	"你好，这是语音合成试听。": "Hello, this is a speech synthesis preview.",
+	"语音播放未能启动，请点击试听或检查设备音色": "Speech did not start. Click preview or check the device voices.",
+	"语音播放超时": "Speech playback timed out",
+	"浏览器语音播放失败：{error}": "Browser speech failed: {error}",
+	"音频播放失败": "Audio playback failed",
+	"语音合成超时": "Speech synthesis timed out",
+	"已选择的合成服务不可用或尚未配置": "The selected synthesis provider is unavailable or not configured",
+	"没有可用的语音输出服务": "No speech output provider is available",
+	"朗读文本不能为空": "Speech text cannot be empty",
+	"关闭语音输出": "Turn voice output off",
+	"不启用文字转语音。": "Disables text-to-speech.",
+	"使用第一个已配置的服务端合成服务。": "Use the first configured server-side synthesis service.",
+	"服务端插件合成": "Server-side plugin synthesis",
+	"尚未配置：到插件设置里填写参数。": "Not configured yet: fill in its settings on the Plugins page.",
+	"读取合成服务失败：{error}": "Failed to load synthesis services: {error}",
+	"到插件设置里填写参数。": "Fill in its settings on the Plugins page.",
+	"已不可用的合成服务": "Unavailable synthesis service",
+	"语音输出已关闭": "Voice output is off",
+	"合成服务的音色、语速与测试连接在「插件」页对应插件的设置里。": "The voice, speed, and connection test for the synthesis service are in the matching plugin settings on the Plugins page.",
+	"语音合成服务": "Speech synthesis services",
+	"默认音色": "Default voice",
+	"语速偏移": "Speech rate offset",
+	"音调偏移": "Pitch offset",
+	"音量偏移": "Volume offset",
+	"输出格式": "Output format",
+	"Edge TTS 的语音音色；合成请求也可以单独指定音色覆盖这里。": "Edge TTS voice. A synthesis request can override it with its own voice.",
+	"百分比：0 为默认，正数更快，负数更慢。": "Percentage: 0 is default, positive is faster, negative is slower.",
+	"单位 Hz：0 为默认，正数更高，负数更低。": "Hertz: 0 is default, positive is higher, negative is lower.",
+	"百分比：0 为默认，正数更响，负数更轻。": "Percentage: 0 is default, positive is louder, negative is quieter.",
+	"MP3 兼容性最好；WebM / Opus 体积更小。": "MP3 has the best compatibility; WebM / Opus produces smaller files.",
+	"MP3（24kHz 96kbps）": "MP3 (24kHz 96kbps)",
+	"WebM / Opus（24kHz）": "WebM / Opus (24kHz)",
+	"Edge TTS 连接正常": "Edge TTS connection is OK",
+	"点右上角加号添加模型，或从上游拉取。": "Click the plus icon at the top right to add a model, or pull from upstream.",
+	"点右上角加号添加一个 stdio / http / sse 服务": "Click the plus icon at the top right to add a stdio / http / sse server"
 };
 // packages/i18n/src/dict/agent.ts
 /**
@@ -11046,6 +11825,58 @@ var SETTINGS = {
 * key = 中文原文；未翻译的条目自动回落到中文。
 */
 var AGENT = {
+	"会话追踪": "Conversation traces",
+	"会话追踪列表": "Conversation trace list",
+	"仅记录启用后的执行过程；缺失指标显示 —，并行耗时不累加，步骤 usage 不与整轮重复计费。": "Only activity after enabling is recorded. Missing metrics show —; parallel durations and step/turn usage are not added together.",
+	"丢失或截断的追踪事件": "Dropped or truncated trace events",
+	"查看已有历史": "View existing history",
+	"导出 JSON": "Export JSON",
+	"清理追踪": "Clear traces",
+	"历史重建（无精确时间线）": "Reconstructed history (no precise timeline)",
+	"仅展示已有落盘字段，未记录的工具执行耗时、模型首字延迟无法恢复。最近 200 个会话，每次最多读取 100 条消息。": "Shows persisted fields only. Unrecorded tool durations and first-output latency cannot be recovered. Up to 200 recent conversations and 100 messages per conversation.",
+	"搜索工具或事件": "Search tools or events",
+	"搜索会话 ID": "Search conversation IDs",
+	"实时刷新": "Live refresh",
+	"只看失败": "Failures only",
+	"开始日期": "Start date",
+	"整轮耗时": "Turn duration",
+	"输入 Token": "Input tokens",
+	"输出 Token": "Output tokens",
+	"缓存 Token": "Cached tokens",
+	"TPS（沿用宿主口径）": "TPS (host measurement)",
+	"模型步骤": "Model steps",
+	"工具耗时包含排队和审批，不等于 CPU 时间；缺少执行测量的后端不推算耗时。费用未提供。": "Tool durations include queueing and approval, not CPU time. Durations are not inferred for backends without measurements. Cost is unavailable.",
+	"首个输出": "First output",
+	"父工具调用": "Parent tool call",
+	"复制详情": "Copy details",
+	"会话 / 轮次": "Conversation / turn",
+	"输入 / 输出 Token": "Input / output tokens",
+	"暂无追踪记录。启用插件后发送一条消息即可开始采集。": "No traces yet. Enable the plugin and send a message to begin capturing.",
+	"正在加载追踪": "Loading trace",
+	"只删除诊断记录，不删除聊天历史。运行中的会话会继续产生新记录。": "Deletes diagnostics only, not chat history. Running conversations will continue to produce new records.",
+	"确认清理": "Confirm cleanup",
+	"采集内容": "Capture level",
+	"仅指标": "Metrics only",
+	"脱敏输入输出": "Redacted inputs and outputs",
+	"详细调试（较大内容上限）": "Detailed debugging (larger content limit)",
+	"追踪保留天数": "Trace retention (days)",
+	"追踪磁盘上限（MiB）": "Trace storage limit (MiB)",
+	"默认仅指标。脱敏不能识别所有秘密；详细模式仍会脱敏、截断，不采集隐藏推理。修改后仅影响新记录。": "Metrics only by default. Redaction cannot detect every secret. Detailed mode still redacts and truncates content and never captures hidden reasoning. Changes affect new records only.",
+	"执行已中断": "Execution interrupted",
+	"开头事件缺失，时间线相对首条已记录事件。": "The start event is missing. Timeline offsets are relative to the first recorded event.",
+	"选择日期": "Select date",
+	"总计": "Total",
+	"执行": "Execution",
+	"排队": "Queue / approval",
+	"结果": "Result processing",
+	"调用时间": "Call time",
+	"开始执行": "Execution start",
+	"执行结束": "Execution end",
+	"结果时间": "Result time",
+	"等待 / 排队": "Wait / queue",
+	"工具执行": "Tool execution",
+	"调用总计": "Total call",
+	"阶段耗时只在起止事件均存在时计算；缺失阶段显示 —。": "Phase durations are calculated only when both endpoints are observed; missing phases show —.",
 	"内置": "Built-in",
 	"重新扫描磁盘上的技能目录（新装的技能点这里）": "Rescan skill directories on disk (use this after installing a skill)",
 	"扫描中…": "Scanning…",
@@ -11053,6 +11884,8 @@ var AGENT = {
 	"这些目录下的": "Under these directories,",
 	"会被扫到": "will be scanned",
 	"添加一个额外的技能发现目录（服务端上的绝对路径）": "Add an extra skill discovery directory (absolute path on the server)",
+	"添加目录": "Add directory",
+	"还没有技能发现位置": "No skill discovery locations yet",
 	"{count} 个": "{count}",
 	"目录不存在": "Directory not found",
 	"移除发现目录 {dir}": "Remove discovery directory {dir}",
@@ -11070,6 +11903,7 @@ var AGENT = {
 	"没有匹配「{keyword}」的技能。": "No skills match “{keyword}”.",
 	"内置 + 用户级，所有项目共用": "Built-in + user-level, shared by all projects",
 	"暂无插件": "No plugins yet",
+	"正在加载插件…": "Loading plugins…",
 	"项目插件": "Project plugins",
 	"工具 / 提示词下一轮生效。": "Tools / prompts take effect next turn.",
 	"只在这个项目里生效": "Only active in this project",
@@ -11091,6 +11925,8 @@ var AGENT = {
 	"已安装「{name}」": "Installed “{name}”",
 	"安装失败：{error}": "Install failed: {error}",
 	"已卸载「{name}」": "Uninstalled “{name}”",
+	"正在卸载…": "Uninstalling…",
+	"正在卸载 {name}": "Uninstalling {name}",
 	"卸载失败：{error}": "Uninstall failed: {error}",
 	"未连接服务端": "Not connected to the server",
 	"已复制{what}": "Copied {what}",
@@ -11101,6 +11937,17 @@ var AGENT = {
 	"从本地选一个插件目录（含 plugin.json）装进这个项目的插件目录": "Choose a local plugin directory (with plugin.json) to install into this project’s plugins",
 	"安装中…": "Installing…",
 	"安装插件": "Install plugin",
+	"从文件夹安装": "Install from folder",
+	"从压缩包安装": "Install from zip",
+	"安装压缩包": "Install zip",
+	"从本地选一个插件压缩包（.zip，含 plugin.json）装进用户级的插件目录": "Choose a local plugin archive (.zip with plugin.json) to install into user-level plugins",
+	"从本地选一个插件压缩包（.zip，含 plugin.json）装进这个项目的插件目录": "Choose a local plugin archive (.zip with plugin.json) to install into this project’s plugins",
+	"压缩包里没有可安装的文件": "This archive has no installable files",
+	"压缩包根目录缺少 plugin.json": "The archive root is missing plugin.json",
+	"压缩包无法解压：{error}": "Failed to extract archive: {error}",
+	"插件包太大：超过 {size}MB 上限": "Plugin package too large: exceeds the {size}MB limit",
+	"插件包解压后太大：超过 {size}MB 上限": "Plugin package is too large after extraction: exceeds the {size}MB limit",
+	"文件太多：上限 {count} 个": "Too many files: limit is {count}",
 	"重新扫描磁盘上的插件目录（手放进去的文件点这里）": "Rescan plugin directories on disk (use this for manually copied files)",
 	"空": "Empty",
 	"复制目录 {dir}": "Copy directory {dir}",
@@ -11108,9 +11955,12 @@ var AGENT = {
 	"目录路径": "directory path",
 	"打开目录 {dir}": "Open directory {dir}",
 	"用系统默认程序打开这个目录（桌面端）": "Open this directory with the default app (desktop)",
+	"在文件管理器中打开目录 {dir}": "Open directory in File Manager: {dir}",
+	"在文件管理器中打开这个目录": "Open this directory in File Manager",
 	"{count} 个插件没通过加载 / 校验，当前不会生效": "{count} plugin(s) failed to load / validate and will not take effect",
 	"搜索插件（名字 / 路径）…": "Search plugins (name / path)…",
 	"搜索插件": "Search plugins",
+	"搜索插件（名字 / 描述）…": "Search plugins (name / description)…",
 	"这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用": "This plugin is disabled by enabled: false in plugins.yml; changing it here has no effect",
 	"plugins.yml 停用": "Disabled by plugins.yml",
 	"复制插件路径 {name}": "Copy plugin path {name}",
@@ -11125,14 +11975,17 @@ var AGENT = {
 	"删掉 {name}？": "Delete {name}?",
 	"卸载（把它的文件从磁盘删掉）": "Uninstall (delete its files from disk)",
 	"卸载插件 {name}": "Uninstall plugin {name}",
+	"卸载插件「{name}」？": "Uninstall plugin “{name}”?",
+	"它的文件会从磁盘删掉，设置值和启停记录也会一起清除。": "Its files will be deleted from disk, and its settings and enabled state will be cleared.",
 	"没有匹配「{keyword}」的插件。": "No plugins match “{keyword}”.",
 	"安装依赖": "Install dependencies",
+	"npm 依赖": "npm dependencies",
+	"打开安装位置": "Open install location",
 	"把插件声明的 npm 依赖装进这个作用域的插件目录（手工拷进来的插件点这里）": "Install the npm dependencies declared by plugins into this scope’s plugin directory (use this for plugins copied in by hand)",
 	"这个作用域里没有插件声明 npm 依赖，什么都没做": "No plugin in this scope declares npm dependencies; nothing to do",
 	"插件依赖已安装（{root}）": "Plugin dependencies installed ({root})",
 	"依赖安装失败：{error}": "Dependency installation failed: {error}",
 	"{name}@{range}（装在这个插件根的共享 node_modules 里）": "{name}@{range} (installed into the plugin root’s shared node_modules)",
-	"这个界面由插件自带的前端 bundle 渲染（不是服务端吐的 UiBlock）": "This surface is rendered by the plugin’s own frontend bundle (not server-produced UiBlocks)",
 	"已保存子智能体模型": "Subagent model saved",
 	"子智能体已改为沿用父会话模型": "Subagent now uses the parent conversation model",
 	"工具权限": "Tool permissions",
@@ -11214,9 +12067,7 @@ var AGENT = {
 	"子智能体空闲超时": "Subagent idle timeout",
 	"派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。": "Abort the turn when a subagent makes no progress for this long; 0 = off. Default {n} s.",
 	"插件超时": "Plugin timeouts",
-	"插件界面超时": "Plugin UI timeout",
 	"插件 RPC 超时": "Plugin RPC timeout",
-	"插件界面渲染与动作回调的超时，默认 {n} 秒。": "Timeout for plugin UI rendering and action callbacks; default {n} s.",
 	"插件 RPC 调用的超时，默认 {n} 秒。": "Timeout for plugin RPC calls; default {n} s.",
 	"命令审批超时": "Approval timeout",
 	"后台命令硬上限": "Background command hard timeout",
@@ -11268,6 +12119,13 @@ var AGENT = {
 	"请先填写服务地址": "Enter the server URL first",
 	"保存 MCP 设置失败": "Could not save the MCP server",
 	"未授权": "Not authorized",
+	"需重新授权": "Reauthorization required",
+	"尚未授权，可在输入框上方点「去授权」": "Not authorized yet — click “Authorize” above the composer",
+	"OAuth 授权已失效，可在输入框上方重新授权": "OAuth authorization expired — re-authorize above the composer",
+	"OAuth 授权成功，重新发送消息即可使用该 MCP 的工具": "OAuth authorized — send your message again to use this MCP server’s tools",
+	"MCP「{name}」尚未授权，本轮不会启用它的工具": "MCP “{name}” is not authorized; its tools are disabled for this turn",
+	"MCP「{name}」授权已失效，需要重新授权": "MCP “{name}” authorization expired and must be renewed",
+	"外部 Agent 暂不支持 OAuth MCP": "External agents do not support OAuth MCP yet",
 	"需先在 设置 → MCP 完成 OAuth 授权": "Authorize it in Settings → MCP first",
 	"列出外部 Agent": "List external agents",
 	"探测外部 Agent": "Detect external agents",
@@ -11294,6 +12152,7 @@ var AGENT = {
 	"{name} 的工具": "{name} tools",
 	"连上该 server，列出它提供的工具（列完服务端就断开它）。": "Connect to the server and list its tools (the server disconnects afterwards).",
 	"正在连它、列工具…": "Connecting and listing tools…",
+	"正在读取工具…": "Loading tools…",
 	"它没有提供任何工具。": "It provides no tools.",
 	"重新读取": "Reload",
 	"删除 MCP server？": "Delete MCP server?",
@@ -11445,8 +12304,6 @@ var AGENT = {
 	"在主视图打开「{title}」": "Open “{title}” in the main view",
 	"这个插件没有声明可显示的内容（它只注册了图标栏那一颗）。": "This plugin declares no displayable content (it only adds an activity bar icon).",
 	"插件界面": "Plugin interface",
-	"重新读取这一面": "Reload this surface",
-	"重新读取（插件的 render 会在服务端再跑一次）": "Reload (the plugin render runs again on the server)",
 	"读取中…": "Loading…",
 	"系统监控": "System monitor",
 	"监控不可用": "Monitor unavailable",
@@ -11503,8 +12360,9 @@ var AGENT = {
 	"剩余 {time} 后自动拒绝": "Auto-denies in {time}",
 	"放宽「命令沙箱」到{level}，仅这一次：{reason}": "Widen the command sandbox to {level}, this once: {reason}",
 	"仅工作区": "Workspace only",
-	"到点自动起一轮会话 · 共 {total} 条 · {enabledCount} 条启用中": "Starts a conversation automatically on schedule · {total} total · {enabledCount} enabled",
+	"到点自动起一轮会话": "Starts a conversation automatically on schedule",
 	"新建定时任务": "New scheduled task",
+	"返回定时任务": "Back to scheduled tasks",
 	"立即运行": "Run now",
 	"立即运行定时任务": "Run scheduled task now",
 	"已开始运行「{name}」": "Started “{name}”",
@@ -11515,6 +12373,8 @@ var AGENT = {
 	"（目录不存在，触发会被跳过）": "(directory missing; the run will be skipped)",
 	"停用定时任务": "Disable scheduled task",
 	"启用定时任务": "Enable scheduled task",
+	"删除定时任务？": "Delete scheduled task?",
+	"「{name}」将被删除，该操作不可撤销。": "“{name}” will be deleted. This cannot be undone.",
 	"编辑定时任务": "Edit scheduled task",
 	"触发方式": "Schedule",
 	"启用中": "Enabled",
@@ -11530,11 +12390,10 @@ var AGENT = {
 	"需求": "Prompt",
 	"（没有填需求）": "(no prompt provided)",
 	"运行记录": "Run history",
-	"{n} 次": "{n} runs",
 	"还没跑过：到点会在侧栏里出现一个会话。": "Not run yet: a conversation will appear in the sidebar at the scheduled time.",
 	"还没跑过（现在是停用状态）。": "Not run yet (currently disabled).",
 	"打开这个会话：{title}": "Open this conversation: {title}",
-	"另有 {n} 条会话已被删除，不再列出。": "{n} more conversations were deleted and are no longer listed.",
+	"部分运行记录对应的会话已被删除，不再列出。": "Some run conversations were deleted and are no longer listed.",
 	"跑出来的会话与手动新建的一样。": "Runs produce the same conversations as manual ones.",
 	"每次触发都落在上面那个工作区。": "Each run happens in the workspace above.",
 	"（已删除的项目）": "(deleted project)",
@@ -11584,7 +12443,127 @@ var AGENT = {
 	"「确认模式」要先有人点「允许」才放行写操作，而定任务跑的时候旁边通常没人 —— 写文件 / 执行命令会被拒绝。无人值守请选「完全访问」；只想看不想改就选「只读模式」。": "“Confirm mode” requires someone to click “Allow” before writes proceed, but no one is usually around when a scheduled task runs — file writes / command execution will be denied. For unattended runs choose “Full access”; to view without changes choose “Read-only mode”.",
 	"外部 Agent 的权限请求只有「完全访问」才会自动放行；当前档位下这些请求会一直等不到人答复，超时后被拒绝 —— 需要它真的动手时请选「完全访问」。": "Only “Full access” auto-approves an external agent’s permission requests; at the current level these requests wait until they time out and are then denied — choose “Full access” when it must actually take action.",
 	"触发的会话与手动新建的会话完全一样（侧栏可回看、可继续对话），区别只是「谁按的开始」。": "Triggered conversations are exactly like manually created ones (revisitable in the sidebar and can continue); the only difference is who started them.",
-	"例：检查依赖有没有新版本，有就升级并提交": "e.g. Check dependencies for new versions, upgrade and commit if any"
+	"工作区运行历史": "Workspace run history",
+	"任务删除后，仍可在这里查看和清理已保存的命令 / 脚本历史。": "View and clean up saved command / script history here even after the task is deleted.",
+	"只看此任务": "This task only",
+	"工作区全部记录（含已删任务）": "All workspace runs (including deleted tasks)",
+	"历史保存在工作区 .fizz/trigger-runs/，不会自动删除。每次日志最多 10 MiB；磁盘写入跟不上时也会停止保存后续输出。输出可能包含敏感信息，请谨慎分享。": "History is stored in the workspace at .fizz/trigger-runs/ and is not deleted automatically. Logs are limited to 10 MiB per run; saving also stops if disk writes cannot keep up. Output may contain sensitive information; share with care.",
+	"暂无运行记录（只记录启用历史保存后的运行）": "No run history yet (only new runs are recorded)",
+	"删除此运行记录及日志（不可恢复）": "Delete this run and its logs (cannot be undone)",
+	"已超时": "Timed out",
+	"服务中断，结果未知": "Service interrupted, outcome unknown",
+	"服务中断，执行结果未知": "Service interrupted; execution outcome is unknown",
+	"手动运行": "Manual run",
+	"定时触发": "Scheduled run",
+	"执行目录": "Working directory",
+	"退出码": "Exit code",
+	"输出日志": "Output log",
+	"暂无输出": "No output yet",
+	"日志达到容量或写入缓冲上限，后续输出未保存。": "The log size or write buffer limit was reached. Subsequent output was not saved.",
+	"页面仅预览最近 400 段输出，下载可查看全部已保存日志。": "Only the latest 400 output chunks are previewed. Download to view all saved logs.",
+	"下载日志（JSONL）": "Download logs (JSONL)",
+	"运行状态和取消操作见「后台任务」；永久输出与错误日志见下方「运行记录」。删除任务不会删除工作区内的历史。": "Use Background tasks for live status and cancellation; see Run history below for persistent output and error logs. Deleting a task does not delete its workspace history.",
+	"例：检查依赖有没有新版本，有就升级并提交": "e.g. Check dependencies for new versions, upgrade and commit if any",
+	"上下文洞察": "Context Insight",
+	"插件设置": "Plugin settings",
+	"该插件没有可配置的设置项": "This plugin has no configurable settings",
+	"会话追踪明细": "Conversation trace details",
+	"只读诊断记录；Token 与费用统计不依赖追踪明细，明细用于排查模型与工具执行过程。": "Read-only diagnostics. Token and cost stats do not depend on trace details; details are for troubleshooting model and tool execution.",
+	"该追踪暂无节点事件": "This trace has no node events",
+	"暂无追踪记录": "No trace records yet",
+	"{n} 个节点": "{n} nodes",
+	"选择左侧一条追踪查看时间线": "Select a trace on the left to view its timeline",
+	"会话详情": "Conversation details",
+	"共 {n} 条消息": "{n} messages",
+	"最近消息": "Recent messages",
+	"追踪记录": "Traces",
+	"打开会话": "Open conversation",
+	"用户": "User",
+	"助手": "Assistant",
+	"上下文压缩摘要": "Context compaction summary",
+	"暂无消息": "No messages yet",
+	"返回追踪列表": "Back to trace list",
+	"该会话暂未有落盘的追踪记录": "No persisted traces for this conversation yet",
+	"输入（未命中缓存）": "Input (uncached)",
+	"缓存命中": "Cache hit",
+	"模型等待": "Model wait",
+	"模型生成": "Model generation",
+	"其他开销": "Other overhead",
+	"费用": "Cost",
+	"全部会话": "All conversations",
+	"其中已归档 {n} 个": "{n} archived",
+	"Token 消耗": "Token usage",
+	"轮次": "Turns",
+	"预估费用": "Estimated cost",
+	"已计价 {a}/{b} 个会话": "{a}/{b} conversations priced",
+	"含 {n} 个会话": "Across {n} conversations",
+	"活跃时长": "Active time",
+	"模型调用": "Model calls",
+	"已记录 {n} 轮追踪": "{n} traced turns recorded",
+	"近 7 天": "Last 7 days",
+	"近 30 天": "Last 30 days",
+	"刷新数据": "Refresh data",
+	"在插件设置里配置模型单价后估算费用": "Configure model prices in plugin settings to estimate cost",
+	"范围用量": "Usage in range",
+	"费用（仅含计价映射的模型）": "Cost (priced models only)",
+	"所选范围暂无用量 — 会话产生模型请求后，这里会显示 Token 与费用": "No usage in this range — Token and cost will appear once conversations make model requests",
+	"配置模型单价": "Configure model prices",
+	"活跃度": "Activity",
+	"已按日期筛选：{date}": "Filtered by date: {date}",
+	"按日期筛选": "Filter by date",
+	"少": "Less",
+	"多": "More",
+	"个会话": "conversations",
+	"Token 统计": "Token breakdown",
+	"范围内": "In range",
+	"统计范围内暂无计费 Token 用量": "No metered Token usage in this range",
+	"耗时统计": "Time breakdown",
+	"范围内 · 追踪 {n} 轮": "In range · {n} traced turns",
+	"项目分布": "Projects",
+	"全部时间": "All time",
+	"个项目": "projects",
+	"范围内暂无项目用量": "No project usage in this range",
+	"搜索标题 / 目录 / 模型…": "Search title / directory / model…",
+	"全部项目": "All projects",
+	"全部会话（显示已归档）": "All conversations (incl. archived)",
+	"仅未归档会话": "Unarchived only",
+	"仅已归档会话": "Archived only",
+	"最近更新": "Recently updated",
+	"Token 总用量": "Total tokens",
+	"当前上下文": "Current context",
+	"项目：{name}": "Project: {name}",
+	"没有符合筛选条件的会话": "No conversations match the filters",
+	"只删除诊断追踪记录，不删除会话聊天历史。运行中的会话会继续产生新记录。": "Deletes diagnostic traces only, not conversation history. Running conversations will continue to produce new traces.",
+	"已清理追踪记录": "Trace records cleared",
+	"安装后对所有项目生效": "Active for all projects once installed",
+	"选择内置插件": "Select built-in plugins",
+	"取消安装": "Cancel installation",
+	"安装失败": "Installation failed",
+	"安装已取消": "Installation cancelled",
+	"已取消安装": "Installation cancelled",
+	"正在安装 {name}": "Installing {name}",
+	"准备插件包…": "Preparing plugin package…",
+	"校验并准备插件包": "Validate and prepare package",
+	"写入插件目录": "Write to plugin directory",
+	"安装 npm 依赖": "Install npm dependencies",
+	"加载与体检": "Load and health check",
+	"完成": "Done",
+	"日志": "Logs",
+	"已写入插件目录并完成加载体检。": "Installed and passed health check.",
+	"安装未完成，已撤回写入的文件。": "Installation did not finish; written files were rolled back.",
+	"安装已取消，临时文件已清理。": "Installation cancelled; temporary files cleaned up.",
+	"正在取消…": "Cancelling…",
+	"取消中…": "Cancelling…",
+	"正在终止依赖安装并回滚…": "Stopping dependency installation and rolling back…",
+	"正在安装插件 npm 依赖…": "Installing plugin npm dependencies…",
+	"正在安装插件及 npm 依赖（npm install），首次下载可能需要几分钟…": "Installing plugin and npm dependencies (npm install); first download may take a few minutes…",
+	"已取消安装「{name}」": "Cancelled installation of \"{name}\"",
+	"已取消依赖安装": "Dependency installation cancelled",
+	"取消安装失败：{error}": "Failed to cancel installation: {error}",
+	"当前还在准备插件文件，进入依赖安装阶段后即可取消": "Preparing plugin files; you can cancel once dependency installation starts",
+	"列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。": "Plugins shipped in the plugins directory are listed here. They are only installed on this machine and enabled once you select them.",
+	"正在加载内置插件…": "Loading built-in plugins…",
+	"没有找到可安装的内置插件": "No built-in plugins available to install"
 };
 // packages/i18n/src/dict/chat.ts
 /**
@@ -11593,6 +12572,8 @@ var AGENT = {
 * key = 中文原文；未翻译的条目自动回落到中文。
 */
 var CHAT = {
+	"取消插话，退回队列": "Cancel interjection and return to queue",
+	"插话已生效，无法撤回。": "This interjection has already taken effect and cannot be withdrawn.",
 	"AI 操作中": "AI in control",
 	"AI 验收": "Review with AI",
 	"发送给 AI": "Send to AI",
@@ -11674,6 +12655,9 @@ var CHAT = {
 	"拖动调整宽度": "Drag to resize",
 	"控制权": "Browser control",
 	"提取正文 Markdown": "Extract Markdown",
+	"朗读消息": "Read message aloud",
+	"停止朗读": "Stop reading aloud",
+	"朗读失败：{error}": "Read aloud failed: {error}",
 	"撤销": "Undo",
 	"操作录制与回放": "Record and replay",
 	"操作超时": "Action timed out",
@@ -12182,9 +13166,13 @@ var CHAT = {
 	"停止子智能体": "Stop sub-agent",
 	"个子智能体": "subagents",
 	"个后台任务": "background tasks",
+	"项进行中": "active",
 	"子智能体 {count} 个": "Sub-agents · {count}",
 	"后台任务 {count} 个": "Background tasks · {count}",
+	"进行中 {count} 项": "Activity · {count}",
 	"收起子智能体": "Collapse sub-agents",
+	"收起活动": "Collapse activity",
+	"展开活动（{count} 项进行中）": "Expand activity ({count} active)",
 	"展开子智能体（{count} 个运行中）": "Expand sub-agents ({count} running)",
 	"展开后台任务（{count} 个运行中）": "Expand background tasks ({count} running)",
 	"展开后台任务（{count} 个已结束）": "Expand background tasks ({count} finished)",
@@ -12247,7 +13235,7 @@ var CHAT = {
 	"发送（本轮结束后自动执行）": "Send (runs automatically after this turn)",
 	"松开以添加附件": "Release to attach",
 	"停止录音": "Stop recording",
-	"语音输入（也可按住 Alt+M 说话）": "Voice input (or hold Alt+M to talk)",
+	"语音输入（也可按住 {key} 说话）": "Voice input (or hold {key} to talk)",
 	"语音识别服务没有接管麦克风（按钮会显示录音中，但实际收不到声音）。可换用 Chrome 或检查网络后再试。": "The speech recognition service did not start capturing audio (the button shows recording, but no sound is received). Try Chrome or check your network and retry.",
 	"还没有可用的语音模型：请到「设置 → 语音」里下载并选择一个模型": "No speech model available yet: go to Settings → Voice to download and select one.",
 	"当前环境不支持本机语音转写": "On-device speech-to-text is not available in this environment.",
@@ -12270,7 +13258,7 @@ var CHAT = {
 	"将在完全访问权限下自动执行多轮，消耗模型额度。关闭页面后仍会继续；可随时暂停或停止，不会自动发布或推送。": "Automatically runs multiple turns with full access and uses model credits. Continues after closing this page; you can pause or stop at any time. Does not authorize publishing or pushing.",
 	"授权并启动": "Authorize and start",
 	"目标启动失败": "Could not start goal",
-	"请先移除附件，再启动目标；相关文件可在目标中描述": "Remove attachments before starting a goal; describe relevant files in the goal instead.",
+	"该命令不支持附件，请先移除附件": "Remove attachments before running this command.",
 	"恢复目标长任务？": "Resume goal task?",
 	"将沿用现有检查点和剩余预算，在完全访问权限下继续执行。": "Continue from the existing checkpoint with the remaining budget and full access.",
 	"授权并恢复": "Authorize and resume",
@@ -12391,7 +13379,11 @@ var CHAT = {
 	"图标已更新": "Icon updated",
 	"图标已清除": "Icon cleared",
 	"图标保存失败": "Failed to save icon",
-	"点击图标上传或更换图片（不超过 256 KB）；留空则显示首字母": "Click the icon to upload or replace an image (under 256 KB); leave empty to show initials"
+	"点击图标上传或更换图片（不超过 256 KB）；留空则显示首字母": "Click the icon to upload or replace an image (under 256 KB); leave empty to show initials",
+	"当前环境不支持浏览器语音识别：请到「设置 → 语音」启用并配置一个识别服务插件": "Browser speech recognition is not available in this environment: enable and configure a speech plugin in Settings → Voice.",
+	"所选语音识别服务已不可用（插件可能已被停用或卸载）：请到「设置 → 语音」重新选择": "The selected speech recognition service is unavailable (its plugin may be disabled or removed): choose another one in Settings → Voice.",
+	"没有可用的语音识别服务：请到「设置 → 语音」启用并配置一个识别服务插件": "No speech recognition service is available: enable and configure a speech plugin in Settings → Voice.",
+	"语音输入已关闭：可在「设置 → 语音」重新选择识别服务": "Voice input is turned off: choose a recognition service again in Settings → Voice."
 };
 // packages/i18n/src/dict/hosts.ts
 /**
@@ -12581,6 +13573,20 @@ var HOSTS = {
 * key = 中文原文；未翻译的条目自动回落到中文。
 */
 var WORKSPACE = {
+	"请返回文件列表下载后用本机应用打开。": "Return to the file list to download, then open it with a local app.",
+	"打包下载文件夹": "Download folder as ZIP",
+	"按忽略规则打包会跳过 .gitignore 和默认规则排除的内容。选择包含被忽略项后，也可能打包 .env、密钥、Git 历史和缓存；请确认压缩包的用途。": "Filtered packaging skips .gitignore and default exclusions. Including ignored items may also package .env files, keys, Git history and caches; check how the archive will be used.",
+	"按忽略规则打包": "Apply ignore rules",
+	"包含被忽略项": "Include ignored items",
+	"下载包含隐藏文件的目录？": "Download folders including hidden files?",
+	"目录下载会包含其中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥、Git 历史和缓存。请确认后再下载或分享。": "Folder downloads include hidden files without applying .gitignore. They may contain .env files, keys, Git history and caches. Check before downloading or sharing.",
+	"确认下载": "Confirm download",
+	"压缩会包含所选目录中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥和缓存；确认压缩前请检查所选内容。": "Compression includes hidden files in selected folders without applying .gitignore. These may include .env files, keys and caches; review your selection before confirming.",
+	"大文件分段预览 · 第 {page}/{total} 段 · 行 {start}–{end}": "Large file preview · Part {page}/{total} · Lines {start}–{end}",
+	"上一段": "Previous part",
+	"下一段": "Next part",
+	"预览分段页码": "Preview part number",
+	"跳转": "Go",
 	"丢弃未保存的改动？": "Discard unsaved changes?",
 	"「{name}」有未保存的改动，关掉后这些改动会丢失。": "“{name}” has unsaved changes that will be lost if you close it.",
 	"松开鼠标，把这个目录添加为项目": "Release to add this folder as a project",
@@ -12814,6 +13820,7 @@ var WORKSPACE = {
 	"「{name}」有未保存的改动，关闭标签会丢弃它们。": "“{name}” has unsaved changes; closing the tab will discard them.",
 	"丢弃并关闭": "Discard and close",
 	"已刷新 {name}": "Refreshed {name}",
+	"刷新失败：{error}": "Refresh failed: {error}",
 	"已复制 {count} 项": "Copied {count} item(s)",
 	"已复制：{name}": "Copied: {name}",
 	"已剪切 {count} 项（Ctrl+V 或右键目标文件夹选「粘贴到此处」）": "Cut {count} item(s) (press Ctrl+V or right-click the target folder and choose “Paste here”)",
@@ -12860,6 +13867,9 @@ var WORKSPACE = {
 	"已复制绝对路径：{path}": "Absolute path copied: {path}",
 	"在文件管理器中显示": "Reveal in file manager",
 	"在文件管理器中打开": "Open in file manager",
+	"在终端中打开": "Open in terminal",
+	"文档目录": "Contents",
+	"这个工作区没有可用的目录，打不开终端": "This workspace has no usable directory; cannot open a terminal",
 	"下载（zip）": "Download (zip)",
 	"新建文件": "New file",
 	"新建文件夹": "New folder",
@@ -12914,6 +13924,8 @@ var WORKSPACE = {
 	"刷新文件树": "Refresh file tree",
 	"刷新 diff": "Refresh diff",
 	"返回文件列表": "Back to file list",
+	"收起文件列表": "Collapse file list",
+	"展开文件列表": "Expand file list",
 	"搜索文件内容": "Search file contents",
 	"搜索文件内容（Ctrl / ⌘ + Shift + F）": "Search file contents (Ctrl / ⌘ + Shift + F)",
 	"关闭搜索": "Close search",
@@ -12929,6 +13941,15 @@ var WORKSPACE = {
 	"{files} 个文件 · {hits} 处": "{files} file(s) · {hits} match(es)",
 	"结果较多，仅显示前 {count} 处": "Too many results; showing the first {count} matches",
 	"还有 {count} 处": "{count} more match(es)",
+	"搜索文件（Ctrl / ⌘ + Shift + F 搜内容）": "Search files (Ctrl / ⌘ + Shift + F for content)",
+	"文件名": "File name",
+	"内容": "Content",
+	"输入文件名或路径": "File name or path",
+	"搜索内容（至少 2 字符）": "Search content (min 2 chars)",
+	"搜索方式": "Search by",
+	"未找到匹配的文件或文件夹": "No matching files or folders",
+	"{count} 个结果": "{count} result(s)",
+	"结果较多，仅显示前 {count} 条": "Too many results; showing the first {count} items",
 	"未打开文件": "No file open",
 	"切换行号": "Toggle line numbers",
 	"切换自动换行": "Toggle word wrap",
@@ -13163,6 +14184,13 @@ var WORKSPACE = {
 	"先在「已暂存的更改」里暂存改动": "Stage changes under “Staged changes” first",
 	"推送": "Push",
 	"推送 {count}": "Push {count}",
+	"拉取此分支": "Pull this branch",
+	"推送此分支": "Push this branch",
+	"抓取此分支": "Fetch this branch",
+	"这个分支还没有设置上游（先推送一次）": "This branch has no upstream yet (push once to set it)",
+	"上游已删除": "Upstream deleted",
+	"待推送 {count} 个提交": "{count} commits to push",
+	"待拉取 {count} 个提交": "{count} commits to pull",
 	"推送到…": "Push to…",
 	"推送到远端（不做强推）": "Push to the remote (no force push)",
 	"抓取": "Fetch",
@@ -13427,7 +14455,51 @@ var WORKSPACE = {
 	"复制失败": "Copy failed",
 	"选择 Git 仓库：{repo}": "Select Git repository: {repo}",
 	"搜索仓库": "Search repositories",
-	"没有匹配的仓库": "No matching repositories"
+	"没有匹配的仓库": "No matching repositories",
+	"Git 设置…": "Git settings…",
+	"Git 设置": "Git settings",
+	"配置当前仓库或全局的 Git 选项。当前仓库的设置会覆盖全局值；留空表示未设置（沿用全局或系统默认）。": "Configure Git options for the current repository or globally. Repository settings override global values; leave a field empty to leave it unset (fall back to global or system defaults).",
+	"配置范围": "Scope",
+	"当前仓库": "Current repository",
+	"全局": "Global",
+	"Git 设置已保存": "Git settings saved",
+	"还没有设置提交身份：直接提交会报「Author identity unknown」。填好下面的 user.name 和 user.email 即可。": "No commit identity is configured: committing will fail with “Author identity unknown”. Fill in user.name and user.email below.",
+	"读取 Git 配置…": "Reading Git config…",
+	"提交身份": "Commit identity",
+	"分支与提交": "Branch & commits",
+	"拉取与推送": "Pull & push",
+	"换行符": "Line endings",
+	"用户名": "User name",
+	"邮箱": "Email",
+	"默认分支名": "Default branch name",
+	"签名提交": "Sign commits",
+	"签名密钥": "Signing key",
+	"拉取方式": "Pull mode",
+	"快进策略": "Fast-forward policy",
+	"默认推送行为": "Default push behavior",
+	"首次推送自动设置上游": "Set upstream automatically on first push",
+	"抓取时清理远端已删除的分支": "Prune deleted remote branches on fetch",
+	"换行符转换": "Line ending conversion",
+	"例如：张三": "e.g. Zhang San",
+	"GPG 密钥 ID 或 ssh 公钥路径": "GPG key ID or path to an SSH public key",
+	"初始化仓库时使用的初始分支名": "Initial branch name used by git init",
+	"未设置（继承 / 默认）": "Not set (inherit / default)",
+	"开启（true）": "On (true)",
+	"关闭（false）": "Off (false)",
+	"合并（merge）": "Merge (merge)",
+	"变基（rebase）": "Rebase (rebase)",
+	"允许快进": "Allow fast-forward",
+	"禁止快进（总是产生合并提交）": "Disallow fast-forward (always create a merge commit)",
+	"仅允许快进": "Fast-forward only",
+	"简单（simple）": "Simple (simple)",
+	"当前分支（current）": "Current branch (current)",
+	"上游分支（upstream）": "Upstream branch (upstream)",
+	"不推送（nothing）": "Do not push (nothing)",
+	"匹配同名分支（matching）": "Matching branches (matching)",
+	"不转换": "No conversion",
+	"检出时转 CRLF，提交时转 LF": "CRLF on checkout, LF on commit",
+	"仅提交时转 LF": "LF on commit only",
+	"当前生效：{value}": "Effective value: {value}"
 };
 ({
 	...COMMON,
@@ -13678,7 +14750,7 @@ function assembleStandard(deps) {
 		{ plugin: webToolsPlugin(deps.workspace.path, stopHooks, deps.workspaceBackend) }
 	];
 	return {
-		instructions: (deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? []) : "You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.") + (deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : ""),
+		instructions: (deps.workspace.path ? buildAgentSystemPrompt(deps.workspace.path, deps.workspace.name, deps.skills ?? [], void 0, void 0, void 0, deps.promptMode) : "You are Fizz’s conversational assistant. This session has no workspace, so you cannot read or write files or run commands. You can use web_fetch to retrieve web pages; answer questions and organize ideas based only on the conversation or fetched page content.") + (deps.extraPrompt?.trim() ? "\n\n" + deps.extraPrompt.trim() : ""),
 		plugins,
 		capabilities: { ...deps.subagents ? { subagents: deps.subagents } : {} }
 	};
@@ -13694,6 +14766,8 @@ async function mountAssembly(assembly, deps) {
 	try {
 		ctx.set("tools", new ToolsService(ctx));
 		ctx.set("models", new ModelsService(ctx));
+		ctx.set("speech", new SpeechService(ctx));
+		ctx.set("tts", new TtsService(ctx));
 		ctx.set("prompt", new PromptService(ctx));
 		const hooks = new HooksService(ctx);
 		ctx.set("hooks", hooks);
@@ -13703,16 +14777,13 @@ async function mountAssembly(assembly, deps) {
 			...deps.workspace.remote ? { remote: true } : {}
 		}));
 		ctx.set("locale", new LocaleService(ctx, getLanguage() === "en" ? "en" : "zh"));
-		if (deps.evidence) {
-			ctx.set("conversation", new ConversationService(ctx, deps.evidence));
-			if (deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
-				origin: "builtin",
-				source: "fizz-history",
-				priority: 1
-			});
-		}
+		if (deps.evidence && deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
+			origin: "builtin",
+			source: "fizz-history",
+			priority: 1
+		});
 		for (const mounted of assembly.plugins ?? []) try {
-			ctx.plugin(mounted.plugin, mounted.config);
+			await ctx.plugin(mounted.plugin, mounted.config).ready;
 		} catch (err) {
 			agentLog("warn", `[agent] 插件挂载失败，本轮跳过：${mounted.plugin?.name ?? "匿名插件"}`, err);
 		}
@@ -13762,6 +14833,19 @@ function resolveSubagentIdleTimeoutMs(raw) {
 }
 /** 跑一轮对话，把事件按顺序回调出去；返回值是这一轮的终态 */
 async function runAgent(opts) {
+	const workspace = resolveScopeWorkspace(opts.scope);
+	const callContext = {
+		trace: opts.traceTarget ?? currentPluginCallContext()?.trace,
+		...workspace.path ? { workspace: {
+			path: workspace.path,
+			...workspace.name ? { name: workspace.name } : {},
+			...workspace.remote ? { remote: true } : {}
+		} } : {},
+		language: getLanguage() === "en" ? "en" : "zh"
+	};
+	return withPluginCallContext(callContext, () => runAgentInternal(opts, callContext));
+}
+async function runAgentInternal(opts, callContext) {
 	const startedAt = Date.now();
 	const monotonicStartedAt = performance.now();
 	let previousStepTiming;
@@ -13839,7 +14923,8 @@ async function runAgent(opts) {
 	* 单次回复的输出上限：模型设置 > 配置上的旧字段 `maxTokens`（历史遗留，无 UI）。
 	* 非法值（0 / NaN / 负数）一律当「不限制」，别让手改坏的数据把模型钉死。
 	*/
-	const maxOutputTokens = modelSettings.maxOutputTokens ?? (typeof opts.model.maxTokens === "number" && Number.isFinite(opts.model.maxTokens) && opts.model.maxTokens > 0 ? Math.floor(opts.model.maxTokens) : void 0);
+	const modelOutputTokens = modelSettings.maxOutputTokens ?? (typeof opts.model.maxTokens === "number" && Number.isFinite(opts.model.maxTokens) && opts.model.maxTokens > 0 ? Math.floor(opts.model.maxTokens) : void 0);
+	const maxOutputTokens = opts.maxOutputTokens !== void 0 ? modelOutputTokens === void 0 ? opts.maxOutputTokens : Math.min(modelOutputTokens, opts.maxOutputTokens) : modelOutputTokens;
 	const temperature = typeof opts.model.temperature === "number" && Number.isFinite(opts.model.temperature) ? opts.model.temperature : void 0;
 	/**
 	* **连续**失败了几次（发 retry 事件时先 +1，作为「第几次重试」）。
@@ -14103,6 +15188,7 @@ async function runAgent(opts) {
 	* 装配输入：运行时把 scope / 权限通道 / 事件出口 / 行为开关汇总成这一份，
 	* 再交给调用方的 `assemble`（或标准装配）。装配函数是**纯函数**，不碰 context。
 	*/
+	const evidence = () => historyEvidence([...opts.evidenceHistory ?? opts.history, liveEvidence]);
 	const assemblyDeps = {
 		workspace,
 		...opts.workspaceBackend ? { workspaceBackend: opts.workspaceBackend } : {},
@@ -14128,7 +15214,7 @@ async function runAgent(opts) {
 		...opts.plugins ? { plugins: opts.plugins } : {},
 		...opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {},
 		historyUsage,
-		evidence: () => historyEvidence([...opts.evidenceHistory ?? opts.history, liveEvidence]),
+		evidence,
 		maxSteps: opts.maxSteps ?? MAX_STEPS
 	};
 	const assembly = opts.assemble ? await opts.assemble(assemblyDeps) : assembleStandard(assemblyDeps);

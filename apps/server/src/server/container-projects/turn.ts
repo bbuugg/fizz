@@ -26,6 +26,7 @@ import {
 } from '@fizz/contracts/types'
 import type {
   AgentChatMessage,
+  AgentStopInfo,
   AgentConfirmInput,
   AgentStreamEvent,
   AiModelConfig,
@@ -59,7 +60,7 @@ import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
 import { agentPrefs } from '../prefs'
 import { discoverServerPlugins } from '../plugin-roots'
-import { renderContextInjectionPrompt } from './prompt'
+import { renderContainerPluginPrompt } from './prompt'
 
 /** 工作区在容器里的挂载点（`docker run -v <项目目录>:/workspace`，不作环境变量传递） */
 const CONTAINER_WORKSPACE_PATH = '/workspace'
@@ -86,14 +87,13 @@ interface ContainerRunBody {
   /** 已启用子智能体及其解析后的模型配置（仅经宿主回环请求送入容器） */
   subagents?: ContainerSubagentOptions
   /**
-   * 工具意图插件（内置）是否启用：容器里没有插件加载器，宿主把设置 →「插件」的结论带过去。
-   * 缺省（老请求）= 开，与拆分前「引擎恒注入」的行为一致。
+   * 宿主当前启用的插件 id 列表：容器里没有插件加载器，由容器内联运行时按自己打包了哪些
+   * 插件源码决定挂载哪几个（未携带该字段的旧请求默认按全开兼容）。
    */
-  toolIntent?: boolean
-  /** 时间与步数感知插件是否启用（同一份设置页结论）；缺省开。 */
-  timeAwareness?: boolean
+  enabledPlugins?: string[]
   /** 子智能体空闲看门狗（毫秒）；0 = 关闭。缺省 120000（设置 → 子智能体） */
   subagentIdleTimeoutMs?: number
+  loopGuard?: ReturnType<typeof agentPrefs>['loopGuard']
 }
 
 /** 容器内的一帧（容器 → 宿主，SSE 的 `data:` 行） */
@@ -529,8 +529,10 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
     filesChangedTimer = setTimeout(flushFilesChanged, 500)
   }
 
+  let turnStop: AgentStopInfo | undefined
   const onEvent = (event: AgentStreamEvent): void => {
     if (event.type === 'finish') {
+      if (event.stopReason) turnStop = { stopReason: event.stopReason, steps: event.steps ?? 0, loop: event.loop }
       if (event.usage) turnUsage = event.usage
       historyReceipt = event.historyReceipt
     }
@@ -595,6 +597,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       requestId,
       title: conversationTitle,
       finishReason,
+      ...turnStop,
       ...(runError ? { error: runError } : {}),
       ...(excerpt ? { excerpt } : {}),
       finishedAt: Date.now()
@@ -684,14 +687,11 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       // 容器内工具白名单里刻意没有 browser_*，提示词也就不提（浏览器段落由挂工具的
       // coding profile 追加，标准工作区提示词里没有这一段）。
       //
-      // 插件发现放在这里：同一份结果既决定「工具意图」要不要带进容器，也用来现挂
-      // 内置插件「上下文注入」（容器里没有插件加载器，见 `./prompt.ts`）。
-      const descriptors = await discoverServerPlugins({
-        workspaceId: workspace.id,
-        workspacePath: workspace.path
-      })
+      // 插件发现放在这里：同一份结果既传给容器 `enabledPlugins`，也用来渲染声明了
+      // `containerPrompt` 的插件提示词段（容器里没有插件加载器，见 `./prompt.ts`）。
+      const descriptors = await discoverServerPlugins()
       if (stopped()) return settleTurn('aborted')
-      const pluginPrompt = await renderContextInjectionPrompt({
+      const pluginPrompt = await renderContainerPluginPrompt({
         descriptors,
         workspacePath: workspace.path,
         workspaceName: workspace.name
@@ -723,17 +723,6 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       // 容器确定在跑：从现在起「停止」要主动打容器的 abort 端点
       abortContainer = () => void abortContainerRun(ready.port, requestId)
 
-      /**
-       * 工具意图插件是否启用（设置 →「插件」）。容器里没有插件加载器，所以由宿主把结论
-       * 带过去（`/runs` 的 `toolIntent`），内联的那份插件据此决定挂不挂。
-       */
-      const toolIntentEnabled = descriptors.some(
-        (plugin) => plugin.id === 'tool-intent' && plugin.enabled
-      )
-      const timeAwarenessEnabled = descriptors.some(
-        (plugin) => plugin.id === 'time-awareness' && plugin.enabled
-      )
-
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))
       const historyMcp = domain.getHistoryMcp().builtin
@@ -752,10 +741,10 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           evidenceHistory: historyMcp ? conversation.messages : [],
           systemPrompt,
           skills,
-          // 工具意图插件（内置）：容器没有插件加载器，按宿主设置传结论
-          toolIntent: toolIntentEnabled,
-          timeAwareness: timeAwarenessEnabled,
+          // 已启用插件 id 列表：容器内联运行时据此决定挂它打包了哪几个插件
+          enabledPlugins: descriptors.filter(plugin => plugin.enabled).map(plugin => plugin.id),
           subagentIdleTimeoutMs: agentPrefs().subagentIdleTimeoutMs,
+          loopGuard: agentPrefs().loopGuard,
           ...(subagents ? { subagents } : {})
         },
         onEvent,
@@ -768,7 +757,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         assistantParts,
         turnUsage,
         input.assistantMessageId,
-        turnDurationMs, undefined, undefined, undefined, historyReceipt
+        turnDurationMs, turnStop, undefined, undefined, historyReceipt
       )
       if (result.finishReason === 'error' && result.error) {
         console.error('[server] 容器里这一轮出错：', result.error)

@@ -17,9 +17,10 @@
  * 让 chat-turn 的收尾把已产生的部分正文落盘，再退出。
  */
 import { randomUUID } from 'node:crypto'
-import type { AgentChatMessage, AiPermissionMode } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentConfirmInput, AiPermissionMode, QueuedMessage } from '@fizz/contracts/types'
 import type { ChatRunSummary, ChatStreamFrame } from '@fizz/contracts/agent-api'
 import { abortAcpTurn } from '@fizz/acp'
+import { emitTrace, hasTraceSubscribers } from '@fizz/plugin'
 import { chatRuns } from './state'
 
 /** 一条连接在这条 run 上的订阅位：run 只管把帧塞进来，怎么写到网络由调用方决定 */
@@ -59,6 +60,8 @@ export interface ChatRun {
    * ACP 会话另有一套 `acpPermissionMode`，这条字段对它们无意义。
    */
   permissionMode: AiPermissionMode
+  /** 当前 run 的审批通道；worker 写操作和普通 Agent 工具共用同一队列。 */
+  requestConfirm?: (req: AgentConfirmInput) => Promise<boolean>
   /**
    * 这一轮**活**的上下文窗口（token）。`runAgent` 拿 `getContextWindow` 现取 ——
    * 用户在模型面板里调窗口时，`POST /api/chat/context-window` 改的就是这个字段，
@@ -78,6 +81,8 @@ export interface ChatRun {
    * 只有 内置后端的 run 会收（steer 路由对 acp 会话直接 400）。
    */
   steerInbox: AgentChatMessage[]
+  /** 待生效插话的队列快照（仅本轮内存），用于取消后恢复原目标与附件，不写消息历史。 */
+  steerQueueItems?: Map<string, QueuedMessage>
   /** ACP 轮次的中止要杀进程（只 abort signal 不够）：会话坐标 */
   acpTarget?: { agentId: string; conversationId: string }
   /**
@@ -238,6 +243,11 @@ export function createRun(input: {
     startedAt: Date.now(),
     done
   }
+  emitTrace(run, 'turn-start', { startedAt: run.startedAt })
+  if (input.userMessage && hasTraceSubscribers()) emitTrace(run, 'user-message', {
+    text: input.userMessage.parts.filter(part => part.type === 'text').slice(0, 16)
+      .map(part => part.text.slice(0, 16384)).join('\n').slice(0, 16384)
+  })
   runs.set(requestId, run)
   activeByConversation.set(input.conversationId, requestId)
   // 存 resolve 供 finishRun 用（挂在函数属性上，不进 ChatRun 公开形状）
@@ -351,6 +361,17 @@ export function attach(run: ChatRun, sub: ChatRunSubscriber): ChatStreamFrame[] 
 /** 入帧日志 + 扇出给所有订阅者 */
 export function emit(run: ChatRun, frame: ChatStreamFrame): void {
   if (run.finishedAt !== undefined) return
+  if (frame.type === 'event') {
+    const event = frame.event
+    if (!event) return
+    if (!['text-delta', 'reasoning-delta', 'tool-call-delta', 'tool-output-delta', 'compaction-delta', 'subagent-event'].includes(event.type)) {
+      emitTrace(run, event.type, { ...event })
+    } else if (event.type === 'compaction-delta' && event.before !== undefined) {
+      emitTrace(run, 'compaction-start', { before: event.before })
+    } else if (event.type === 'subagent-event' && !['text-delta', 'reasoning-delta', 'tool-call-delta', 'tool-output-delta'].includes(event.event.type)) {
+      emitTrace({ ...run, parentToolCallId: event.toolCallId }, `subagent:${event.event.type}`, { ...event.event })
+    }
+  } else if (frame.type === 'end') emitTrace(run, 'turn-end', { finishReason: frame.finishReason })
   run.frames.push(frame)
   if (run.frames.length > MAX_FRAMES) run.frames = compactFrames(run.frames)
   for (const sub of run.subscribers) sub.push(frame)

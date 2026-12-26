@@ -74,6 +74,7 @@ export interface BuildAssistantMessageInput {
    * 它回答的是「这一轮为什么停」，不是「花了多少」，所以单独写。
    */
   stopReason?: AgentStopReason
+  loop?: AgentChatMessage['loop']
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给） */
   steps?: number
   /** 落盘时间戳，缺省即当下（测试用） */
@@ -98,6 +99,7 @@ export function buildAssistantMessage(input: BuildAssistantMessageInput): AgentC
       : input.durationMs != null
         ? { durationMs: input.durationMs }
         : {}),
+    ...(input.loop ? { loop: input.loop } : {}),
     ...(input.stopReason ? { stopReason: input.stopReason } : {}),
     ...(input.stopReason && input.steps != null ? { steps: input.steps } : {}),
     ...(input.contextUsage ? { contextUsage: input.contextUsage } : {})
