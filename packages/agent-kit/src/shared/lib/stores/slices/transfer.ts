@@ -1,5 +1,5 @@
 /**
- * 传输 slice：SFTP 上传 / 下载任务的现场（全局传输清单的唯一数据源）。
+ * 传输 slice：SFTP、文件管理器与工作区上传 / 下载任务的现场（全局传输清单的唯一数据源）。
  *
  * **为什么放全局 store 而不是组件里**：传输必须活得比发起它的组件长 —— SFTP 面板关掉、
  * 切到别的标签、甚至整个面板被回收，传输都要继续跑并继续被看见。所以状态在这里，
@@ -20,9 +20,15 @@ import type { AgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 export interface TransferTask {
   id: string
   kind: 'upload' | 'download'
-  hostId: string
+  source?: 'sftp' | 'file-manager' | 'workspace' | 'url'
+  batchId?: string
+  phase?: 'queued' | 'preparing' | 'transferring' | 'canceling'
+  canCancel?: boolean
+  canRetry?: boolean
+  handedOff?: boolean
+  hostId?: string
   /** 主机显示名：清单里要能区分「这是传到哪台机器」 */
-  hostLabel: string
+  hostLabel?: string
   /** 展示名（上传 = 本地文件名；下载 = 远端文件名） */
   name: string
   /** 上传 = 目标 dir/name；下载 = 源 path */
@@ -43,6 +49,8 @@ export interface TransferTask {
 export interface TransferSlice {
   /** 全部传输任务，按加入顺序（清单直接按这个顺序渲染） */
   transfers: TransferTask[]
+  transferPanelOpen: boolean
+  setTransferPanelOpen: (open: boolean) => void
   addTransfer: (task: TransferTask) => void
   /**
    * 浅合并一字段（进度 / 速度用）。
@@ -64,6 +72,8 @@ export interface TransferSlice {
 
 export const createTransferSlice: StateCreator<AgentStore, [], [], TransferSlice> = (set) => ({
   transfers: [],
+  transferPanelOpen: false,
+  setTransferPanelOpen: (transferPanelOpen) => set({ transferPanelOpen }),
 
   addTransfer: (task) => {
     set((state) => ({ transfers: [...state.transfers, task] }))
@@ -84,8 +94,8 @@ export const createTransferSlice: StateCreator<AgentStore, [], [], TransferSlice
 
   settleTransfer: (id, status, opts) => {
     set((state) => ({
-      transfers: state.transfers.map((t) =>
-        t.id === id
+      transfers: retainRecent(state.transfers.map((t) =>
+        t.id === id && t.status === 'active'
           ? {
               ...t,
               status,
@@ -96,15 +106,25 @@ export const createTransferSlice: StateCreator<AgentStore, [], [], TransferSlice
               ...(opts?.localPath !== undefined ? { localPath: opts.localPath } : {})
             }
           : t
-      )
+      ))
     }))
   },
 
   removeTransfer: (id) => {
-    set((state) => ({ transfers: state.transfers.filter((t) => t.id !== id) }))
+    set((state) => {
+      const transfers = state.transfers.filter((t) => t.id !== id)
+      return { transfers, transferPanelOpen: state.transferPanelOpen && transfers.length > 0 }
+    })
   },
 
   clearFinishedTransfers: () => {
-    set((state) => ({ transfers: state.transfers.filter((t) => t.status === 'active') }))
+    set((state) => ({ transfers: state.transfers.filter((t) => t.status === 'active'), transferPanelOpen: false }))
   }
 })
+
+export function retainRecent(tasks: TransferTask[]): TransferTask[] {
+  const finished = tasks.filter((task) => task.status !== 'active')
+  if (finished.length <= 100) return tasks
+  const stale = new Set(finished.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)).slice(100))
+  return tasks.filter((task) => !stale.has(task))
+}

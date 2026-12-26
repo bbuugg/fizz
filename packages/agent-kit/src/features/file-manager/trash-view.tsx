@@ -211,7 +211,7 @@ export function TrashView({
         </ContextMenuContent>
       </ContextMenu>
 
-      <BrowserProgress progress={trash.progress} uploads={[]} />
+      <BrowserProgress progress={trash.progress} />
 
       <ConfirmDialog
         open={confirm !== null}

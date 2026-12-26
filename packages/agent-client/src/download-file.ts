@@ -9,12 +9,15 @@
  * 分成 `fetchBlob` + `triggerBlobDownload` 两步而不是一个函数：调用方有时要先看 blob 才能定
  * 文件名（图片按 MIME 猜扩展名），合成一步就得多发一次请求。
  *
- * 文件是**整块**进内存的（blob 没有 Range），所以别拿它下几个 G 的东西；工作区媒体路由
- * 本来就不限大小，真要下载超大文件得另做流式 + `showSaveDialog`（现在没有）。
+ * 默认由浏览器保存 Blob；大文件可传入 write，按响应分块串行写入宿主。
  */
 import { getAgentHostOrNull } from './host'
 
 export interface DownloadFileOptions {
+  signal?: AbortSignal
+  onProgress?: (done: number, total: number) => void
+  /** 由调用端负责 close / abort；不传则交给浏览器保存。 */
+  write?: (bytes: Uint8Array) => Promise<void>
   /** 请求实现；缺省运行时解析宿主（desktop = IPC 桥，web = `globalThis.fetch`） */
   fetchImpl?: typeof fetch
   /** 额外请求头（工作区媒体要带 Authorization，`<a>` / `<video>` 带不了头） */
@@ -50,9 +53,18 @@ const defaultFetch: typeof fetch = (input, init) => {
 
 /** 拉一个 URL 成 blob（失败抛 `DownloadError`，消息就是人能读懂的那句） */
 export async function fetchBlob(url: string, options: DownloadFileOptions = {}): Promise<Blob> {
-  const res = await (options.fetchImpl ?? defaultFetch)(url, { headers: options.headers })
-  if (!res.ok) throw new DownloadError(`下载失败（HTTP ${res.status}）`, res.status)
+  const res = await requestDownload(url, options)
   return res.blob()
+}
+
+async function requestDownload(url: string, options: DownloadFileOptions): Promise<Response> {
+  options.signal?.throwIfAborted()
+  const res = await (options.fetchImpl ?? defaultFetch)(url, {
+    headers: options.headers, ...(options.signal ? { signal: options.signal } : {})
+  })
+  options.signal?.throwIfAborted()
+  if (!res.ok) throw new DownloadError(`下载失败（HTTP ${res.status}）`, res.status)
+  return res
 }
 
 /** 触发一次「浏览器另存为」；`revoke` 必须延后，Safari 立刻回收会拿不到数据 */
@@ -72,5 +84,45 @@ export async function downloadFile(
   fileName: string,
   options: DownloadFileOptions = {}
 ): Promise<void> {
-  triggerBlobDownload(await fetchBlob(url, options), fileName)
+  const { signal, onProgress, write } = options
+  const response = await requestDownload(url, options)
+  if (!response.body?.getReader || (!onProgress && !write)) {
+    const blob = await response.blob()
+    signal?.throwIfAborted()
+    if (write) {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      signal?.throwIfAborted()
+      await write(bytes)
+    } else triggerBlobDownload(blob, fileName)
+    onProgress?.(blob.size, blob.size)
+    return
+  }
+  // HTTP 解压后收到的字节数与 Content-Length 不一定一致。
+  const total = response.headers.get('content-encoding') ? 0 : Number(response.headers.get('content-length')) || 0
+  const reader = response.body.getReader()
+  const chunks: BlobPart[] = []
+  let done = 0
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    onProgress?.(0, total)
+    while (true) {
+      signal?.throwIfAborted()
+      const part = await reader.read()
+      signal?.throwIfAborted()
+      if (part.done) break
+      if (write) await write(part.value)
+      else chunks.push(part.value)
+      done += part.value.byteLength
+      onProgress?.(done, total)
+    }
+    if (!write) triggerBlobDownload(new Blob(chunks, { type: response.headers.get('content-type') ?? '' }), fileName)
+    else if (!done) await write(new Uint8Array())
+  } catch (error) {
+    cancel()
+    throw error
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    reader.releaseLock()
+  }
 }

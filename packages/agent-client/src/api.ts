@@ -80,7 +80,7 @@ import {
   resolveServerUrl,
   getServerBaseOverride,
 } from "./server-base";
-import { downloadFile, DownloadError } from "./download-file";
+import { downloadFile, DownloadError, type DownloadFileOptions } from "./download-file";
 import type {
   AgentBackend,
   AgentStreamEvent,
@@ -1658,6 +1658,7 @@ export function createApi(
       path: string,
       file: File,
       overwrite = false,
+      onProgress?: (done: number) => void,
     ): Promise<void> => {
       // 空文件或超过一次性上限：走分片（空文件也要靠首片空片把文件建出来）
       if (file.size === 0 || file.size > FS_UPLOAD_MAX_BYTES) {
@@ -1678,6 +1679,7 @@ export function createApi(
             method: "POST",
             body: JSON.stringify(input),
           });
+          onProgress?.(end);
         }
         return;
       }
@@ -1801,12 +1803,14 @@ export function createApi(
       fileName: string,
       isDir = false,
       includeIgnored = false,
+      options?: Pick<DownloadFileOptions, 'signal' | 'onProgress' | 'write'>,
     ): Promise<string | null> {
       try {
         const url = isDir
           ? `${API_ROUTES.workspaceFiles.replace(":id", id)}?zip=${encodeURIComponent(path)}${includeIgnored ? '&includeIgnored=1' : ''}`
           : `${API_ROUTES.workspaceMedia.replace(":id", id)}?path=${encodeURIComponent(path)}`;
         await downloadFile(endpoint(url), fileName, {
+          ...options,
           // ZIP 的 409 带可操作的说明（如需确认包含忽略项），不能被通用下载器吞成状态码。
           fetchImpl: async (input, init) => {
             const response = await fetchImpl(input, init)
@@ -2988,11 +2992,11 @@ export function createApi(
       /**
        * 下载到本机（浏览器另存为）。目录由服务端现场打 zip。
        *
-       * ⚠️ 整块进内存（blob 没有 Range）：几百 MB 的目录包会让渲染进程吃满 ——
-       * 这是现有 `downloadFile` 的共同限制，与工作区下载同一取舍。
+       * Web 默认攒 Blob 再触发保存；传入 write 时逐块落盘，实际分块粒度取决于宿主传输桥。
        */
-      async download(path: string, fileName: string): Promise<void> {
+      async download(path: string, fileName: string, options?: Pick<DownloadFileOptions, 'signal' | 'onProgress' | 'write'>): Promise<void> {
         await downloadFile(pathQuery(FILES_API.download, path), fileName, {
+          ...options,
           fetchImpl,
           headers: authHeaders(),
         });

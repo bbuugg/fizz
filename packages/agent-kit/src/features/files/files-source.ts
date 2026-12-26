@@ -7,6 +7,7 @@
  * 其余注释见接口方法自身。
  */
 import { t } from '@fizz/i18n'
+import { downloadJob, runTransfer } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
 import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { ApiError } from '@fizz/agent-client/api'
@@ -178,6 +179,24 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
     return `${head}${sep}${tail.replace(/[\\/]/g, sep)}`
   }
 
+  const download = async (path: string, fileName: string, isDir = false, includeIgnored = false) => {
+    const app = getApp()
+    if (!app?.api) return t('未连接')
+    const { api, downloadWorkspaceFile } = app
+    const hostLabel = app.workspaces.find((w) => w.id === workspaceId)?.name
+    try {
+      await downloadJob({ source: 'workspace', name: fileName, remotePath: path, hostLabel }, async (options) => {
+        // 排队或重试时连接已切换，不能向另一台服务端请求同名路径。
+        if (getApp()?.api !== api) throw new Error(t('未连接'))
+        const error = await downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored, options)
+        if (error) throw new Error(error)
+      })
+      return null
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  }
+
   return {
     rootLabel: getApp()?.workspaces.find((w) => w.id === workspaceId)?.name ?? '',
     // 只有这个来源支持「连被忽略的一起列」—— 忽略规则是工作区列表接口自己施加的
@@ -260,7 +279,18 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
       if (!app?.api) return { ok: false, error: t('未连接') }
       const path = dir ? `${dir}/${file.name}` : file.name
       try {
-        await app.api.uploadWorkspaceFile(workspaceId, path, file, overwrite ?? false)
+        const api = app.api
+        const outcome = await runTransfer({
+          source: 'workspace', kind: 'upload', name: file.name, remotePath: path, size: file.size,
+          hostLabel: app.workspaces.find((w) => w.id === workspaceId)?.name,
+          // 原接口直接写目标（包括确认覆盖），不允许中途取消留下半份，也不自动重放覆盖授权。
+          canCancel: false, retry: false,
+          needsConfirmation: (error) => !overwrite && error instanceof ApiError && error.status === 409,
+          run: async (_, report) => {
+            await api.uploadWorkspaceFile(workspaceId, path, file, overwrite ?? false, report)
+          }
+        })
+        if (outcome === 'canceled') return { ok: false, error: t('已取消') }
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
           return { ok: false, conflict: true, error: err.message }
@@ -271,12 +301,8 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
       return { ok: true }
     },
     // 只读动作：不写文件，不必 notifyWorkspaceFsChanged
-    download: (path, fileName) =>
-      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName) ?? Promise.resolve(t('未连接')),
-    // 文件夹下载：isDir 走 ZIP；包含忽略项的用户选择必须原样透传，不能复用“显示被忽略”开关。
-    downloadDir: (path, fileName, includeIgnored) =>
-      getApp()?.downloadWorkspaceFile(workspaceId, path, fileName, true, includeIgnored) ??
-      Promise.resolve(t('未连接')),
+    download,
+    downloadDir: (path, fileName, includeIgnored) => download(path, fileName, true, includeIgnored),
     /**
      * 在系统文件管理器里定位。本来源永远赋值它：这里要负责「相对路径 → 宿主机绝对路径」
      * 的拼接，而只有工作区来源知道 `ws.path`。

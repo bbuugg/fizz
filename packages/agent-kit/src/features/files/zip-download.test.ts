@@ -10,8 +10,9 @@ describe('目录压缩下载确认链路', () => {
     expect(panel).toContain("const mode = await choose({")
     expect(panel).toContain("if (mode === 'cancel') return")
     expect(panel).toContain("fsSource.downloadDir(path, fileName, mode === 'all')")
-    expect(read('./files-source.ts')).toContain('downloadWorkspaceFile(workspaceId, path, fileName, true, includeIgnored)')
-    expect(read('../../shared/lib/stores/slices/server-lists.ts')).toContain('api.downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored)')
+    expect(read('./files-source.ts')).toContain('download(path, fileName, true, includeIgnored)')
+    expect(read('./files-source.ts')).toContain('downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored, options)')
+    expect(read('../../shared/lib/stores/slices/server-lists.ts')).toContain('api.downloadWorkspaceFile(workspaceId, path, fileName, isDir, includeIgnored, options)')
     expect(read('../../../../agent-client/src/api.ts')).toContain("${includeIgnored ? '&includeIgnored=1' : ''}")
   })
   it('文件管理器右键与多选目录均经确认，压缩表单也明确包含隐藏内容', () => {

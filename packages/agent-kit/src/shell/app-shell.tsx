@@ -762,7 +762,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <BackgroundTasksBadge app={app} />
                   {/* 插件底层监听中的 TCP 服务清单（真实端口观测，点开看地址 / 去设置） */}
                   <PluginServicesBadge api={app.api} />
-                  {/* SFTP 上传 / 下载：原来是右下角一张常驻浮层，改成同款徽标（无传输时自己隐掉） */}
+                  {/* 文件传输：SFTP、文件管理器、工作区、链接下载共用清单 */}
                   <TransferBadge />
                   <AppUpdateBadge onOpenSettings={openSettings} />
                   <FilesButton />

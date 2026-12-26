@@ -65,9 +65,8 @@ export async function createSink(name: string): Promise<TransferSink | null> {
 
   // ---------- 1. desktop：系统保存框 + 逐片追加 ----------
   //
-  // ⚠️ 三个条件都要判：`platform` 认环境，两条方法认能力。宿主没实现（或将来被摘掉）时
-  // **不能**硬走这一支 —— 会变成「点了下载什么都不发生」。判不过就往下落到 web 支。
-  if (host?.platform === 'desktop' && host.fileAskSavePath && host.fileSaveChunk) {
+  // 以宿主实际提供的保存能力为准，缺失时回退到浏览器保存。
+  if (host?.fileAskSavePath && host.fileSaveChunk) {
     const path = await host.fileAskSavePath(name)
     if (!path) return null // 用户取消：一个请求都不发
     // 第一片截断创建（于是「同名文件直接覆盖」天然成立），其余追加
@@ -77,9 +76,8 @@ export async function createSink(name: string): Promise<TransferSink | null> {
       streaming: true,
       write: async (chunk) => {
         const written = await host.fileSaveChunk!(path, chunk, append)
-        append = true
-        // 失败（磁盘满 / 无权限 / 路径被占）当作异常上抛，由引擎收成 failed 并带上原因
         if (written === null) throw new Error(`写盘失败：${path}`)
+        append = true
       },
       close: async () => {
         // 每片都已经被主进程落盘了，收尾无事可做
@@ -87,7 +85,7 @@ export async function createSink(name: string): Promise<TransferSink | null> {
       abort: async () => {
         // 删掉半份文件：分片协议下它是**真实存在且内容完整**的一堆前缀字节，
         // 留着就是一个「看起来成功」的坏文件（与远端 abort 同一类问题）
-        await host.fileRemovePath?.(path)
+        if (append) await host.fileRemovePath?.(path)
       }
     }
   }

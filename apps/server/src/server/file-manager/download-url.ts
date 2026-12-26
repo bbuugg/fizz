@@ -79,6 +79,7 @@ export interface DownloadUrlOptions {
   overwrite?: boolean
   signal: AbortSignal
   log: BackgroundTaskLogger
+  onProgress?: (done: number, total: number) => void
 }
 
 /** 下载到 `dir/name`，返回最终绝对路径；失败 / 取消时清掉临时文件 */
@@ -105,7 +106,8 @@ export async function downloadUrlToFile(opts: DownloadUrlOptions): Promise<strin
     }
     if (!res.body) throw new Error('下载失败：响应没有内容')
 
-    const total = Number(res.headers.get('content-length')) || 0
+    const total = res.headers.get('content-encoding') ? 0 : Number(res.headers.get('content-length')) || 0
+    opts.onProgress?.(0, total)
     log(total ? `文件大小 ${formatBytes(total)}` : '文件大小未知（按已下载字节显示进度）')
 
     /*
@@ -115,6 +117,7 @@ export async function downloadUrlToFile(opts: DownloadUrlOptions): Promise<strin
     const meter = new Transform({
       transform(chunk: Buffer, _enc, callback) {
         received += chunk.length
+        opts.onProgress?.(received, total)
         const now = Date.now()
         if (now - loggedAt >= 500) {
           loggedAt = now

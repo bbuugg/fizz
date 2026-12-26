@@ -35,9 +35,9 @@ import type {
   BrowserSource,
   BrowserView,
   BrowserRemoveMode,
-  OpProgress,
-  UploadTask
+  OpProgress
 } from '@fizz/agent-kit/features/file-browser/browser-types'
+import { onDirectoryChanged } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
 
 const VIEW_KEY = 'fizz.file-manager.view'
 const HIDDEN_KEY = 'fizz.file-manager.show-hidden'
@@ -60,20 +60,6 @@ function readStoredHidden(): boolean {
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-let uploadSeq = 0
-
-/** 上传任务 id（`crypto.randomUUID` 在 file:// 下可能没有） */
-function newUploadId(): string {
-  const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
-  return `upload-${uuid ?? `${Date.now()}-${++uploadSeq}`}`
-}
-
-/** 远程下载的后台任务 id（同一条兜底） */
-function newDownloadTaskId(): string {
-  const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
-  return `download-${uuid ?? `${Date.now()}-${++uploadSeq}`}`
 }
 
 export interface BatchResult {
@@ -104,7 +90,6 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [clipboard, setClipboard] = useState<{ mode: 'copy' | 'cut'; paths: string[] } | null>(null)
   const [progress, setProgress] = useState<OpProgress | null>(null)
-  const [uploads, setUploads] = useState<UploadTask[]>([])
   /** 初始化失败后点「重试」：递增触发重新 init */
   const [initTick, setInitTick] = useState(0)
 
@@ -572,42 +557,27 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     [path, reload]
   )
 
-  /**
-   * 上传一批本地文件到当前目录。
-   *
-   * 分片、目录结构、失败文案都归 adapter；这里只负责「建一条任务、收尾刷新」。
-   * 只有声明 `uploadProgress` 的源才在面板底部画字节进度（本地）；SFTP 的进度在
-   * 状态栏的传输徽标里。
-   */
+  // 只刷新当前仍在看的目录；重试、切标签后重新挂载、后台下载也走同一入口。
+  useEffect(() => {
+    if (source.key !== 'local' || !path) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = onDirectoryChanged((dir) => {
+      if (dir !== path) return
+      clearTimeout(timer)
+      timer = setTimeout(() => reload({ silent: true }), 200)
+    })
+    return () => { stop(); clearTimeout(timer) }
+  }, [source.key, path, reload])
   const upload = useCallback(
     async (files: File[]): Promise<void> => {
       const src = sourceRef.current
       if (!files.length || !src.upload) return
-      const track = src.uploadProgress === true
-      const id = newUploadId()
-      const total = files.reduce((sum, file) => sum + file.size, 0)
-      if (track) {
-        setUploads((prev) => [
-          ...prev,
-          {
-            id,
-            label: files.length === 1 ? files[0].name : `${files.length} 个文件`,
-            done: 0,
-            total
-          }
-        ])
-      }
       try {
-        await src.upload(files, path, (sent) => {
-          if (!track) return
-          setUploads((prev) => prev.map((task) => (task.id === id ? { ...task, done: sent } : task)))
-        })
+        await src.upload(files, path)
       } catch (err) {
         toast.error(`上传失败：${messageOf(err)}`)
-      } finally {
-        if (track) setUploads((prev) => prev.filter((task) => task.id !== id))
       }
-      if (aliveRef.current) reload({ silent: true })
+      if (src.key !== 'local' && aliveRef.current) reload({ silent: true })
     },
     [path, reload]
   )
@@ -631,7 +601,6 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     selected,
     clipboard,
     progress,
-    uploads,
     canBack: historyIndex > 0,
     canForward: historyIndex < history.length - 1,
     canUp: crumbs.length > 1,

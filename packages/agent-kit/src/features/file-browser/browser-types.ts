@@ -62,14 +62,6 @@ export interface OpProgress {
   total: number
 }
 
-/** 一个正在进行的上传任务（`done` / `total` 是字节） */
-export interface UploadTask {
-  id: string
-  label: string
-  done: number
-  total: number
-}
-
 /** 预览只读能力；URL 由弹窗释放，不提供的方法不得回落到本机文件 API。 */
 export interface BrowserPreviewSource {
   read(path: string, signal: AbortSignal): Promise<{ content: string; encoding: 'utf8' | 'base64'; truncated: boolean }>
@@ -108,15 +100,8 @@ export interface BrowserSource {
   move?(path: string, destDir: string): Promise<void>
   download?(entries: BrowserEntry[]): Promise<void>
   preview?: BrowserPreviewSource
-  /**
-   * 上传一批本地文件到 `dir`。
-   *
-   * `report(sentBytes)` 只在能报**字节**进度时调用（本地）；SFTP 的进度归传输徽标，
-   * 不调它。失败由 adapter 自己 toast（各端文案/去向不同），共享层只负责收尾刷新。
-   */
-  upload?(files: File[], dir: string, report?: (sentBytes: number) => void): Promise<void>
-  /** 是否在面板底部画上传进度条（默认 false；本地开） */
-  uploadProgress?: boolean
+  /** 上传进度由各适配器写入全局传输清单。 */
+  upload?(files: File[], dir: string): Promise<void>
   /** 媒体直链（缩略图）；远端没有 */
   mediaUrl?(path: string): Promise<string>
   downloadUrl?(dir: string, url: string, name?: string): Promise<boolean>

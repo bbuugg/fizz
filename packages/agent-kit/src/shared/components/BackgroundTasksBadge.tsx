@@ -82,6 +82,9 @@ import { closedTaskPanel, reconcileTaskPanel } from '@fizz/agent-kit/shared/lib/
 import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
+import { syncDownloads } from '../lib/file-transfer/url-downloads'
+import { useAgentStore } from '../lib/stores/agent-store'
+
 /** 有任务在跑时的轮询间隔（要跟手：用户点了取消 / 转后台，2s 内要看到反应） */
 const POLL_ACTIVE_MS = 2_000
 /** 全空闲时的轮询间隔（只为发现别处起的任务，慢一点没影响） */
@@ -95,7 +98,7 @@ const ICON_BUTTON_CLASS =
 
 /** 子智能体走输入框上方的独立入口，不混进这张全局后台任务清单 */
 function visibleTasks(tasks: BackgroundTaskView[]): BackgroundTaskView[] {
-  return tasks.filter((task) => task.attachedToTurn !== true && task.kind !== 'subagent')
+  return tasks.filter((task) => task.kind !== 'file-download' && task.attachedToTurn !== true && task.kind !== 'subagent')
 }
 
 /** 毫秒 → 人话时长（`45s` / `3m 07s` / `1h 12m`） */
@@ -244,6 +247,7 @@ export function BackgroundTasksBadge({
   contentClassName?: string
 }) {
   const api = app.api
+  const downloading = useAgentStore((s) => s.transfers.some((row) => row.source === 'url' && row.status === 'active'))
   const [tasks, setTasks] = useState<BackgroundTaskView[]>([])
   const [{ open, expandedId, detail }, setPanel] = useState(closedTaskPanel)
   const setOpen = (open: boolean) => setPanel(panel => ({ ...panel, open }))
@@ -275,6 +279,7 @@ export function BackgroundTasksBadge({
       try {
         const result = await api.listBackgroundTasks()
         if (stopped) return
+        syncDownloads(result.tasks ?? [])
         const next = visibleTasks(result.tasks ?? [])
         replaceTasks(next)
 
@@ -284,7 +289,7 @@ export function BackgroundTasksBadge({
         )
         runningRef.current = new Set(next.filter((t) => t.status === 'running').map((t) => t.id))
         if (finishedWithWorkspace) void refreshRef.current()
-        if (runningRef.current.size > 0) delay = POLL_ACTIVE_MS
+        if (downloading || runningRef.current.size > 0) delay = POLL_ACTIVE_MS
       } catch {
         // 拉不到就按空闲节奏重试：这是一个徽标，不该为它弹错误
         delay = POLL_IDLE_MS
@@ -298,7 +303,7 @@ export function BackgroundTasksBadge({
       stopped = true
       if (timer) clearTimeout(timer)
     }
-  }, [api, open, replaceTasks])
+  }, [api, open, replaceTasks, downloading])
 
   // 有任务在跑才需要秒针；全结束就停掉（不然每秒一次无意义的重渲染）
   useEffect(() => {

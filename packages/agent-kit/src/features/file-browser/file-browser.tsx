@@ -371,7 +371,7 @@ export function FileBrowser({
         renderBlankMenu={renderBlankMenu}
       />
 
-      <BrowserProgress progress={browser.progress} uploads={browser.uploads} />
+      <BrowserProgress progress={browser.progress} directory={source.key === 'local' ? browser.path : undefined} />
 
       {/* 隐藏的文件选择框：上传文件（多选）/ 上传文件夹 */}
       <input

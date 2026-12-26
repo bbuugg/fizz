@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     kind: 'file-download',
     title: `下载 ${name}`,
     detail: target,
-    run: async (signal, log) => {
+    run: async (signal, log, onProgress) => {
       log(`来源 ${safeUrlForLog(rawUrl)}`)
       const path = await downloadUrlToFile({
         url: rawUrl,
@@ -72,6 +72,7 @@ export async function POST(request: Request) {
         name,
         ...(body.overwrite === true ? { overwrite: true } : {}),
         signal,
+        onProgress,
         log
       })
       return { value: path, summary: { path } }

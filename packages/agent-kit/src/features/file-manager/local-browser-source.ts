@@ -7,6 +7,9 @@
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { fileToBase64 } from '@fizz/agent-client/api'
+import { directoryChanged, downloadJob, runTransfer, transferId } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
+import { registerDownload } from '@fizz/agent-kit/shared/lib/file-transfer/url-downloads'
+import { t } from '@fizz/i18n'
 import { planUploadChunks } from '@fizz/agent-kit/shared/lib/file-transfer/plan'
 import { FM_UPLOAD_CHUNK_BYTES, FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/agent-api'
 import { joinFsPath } from '@fizz/agent-kit/features/file-browser/paths'
@@ -16,13 +19,6 @@ type FilesApi = AgentApi['files']
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-/** 远程下载的后台任务 id（`crypto.randomUUID` 在 file:// 下可能没有） */
-let taskSeq = 0
-function newDownloadTaskId(): string {
-  const uuid = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.()
-  return `download-${uuid ?? `${Date.now()}-${++taskSeq}`}`
 }
 
 /**
@@ -36,10 +32,13 @@ async function uploadOne(
   file: File,
   dir: string,
   name: string,
+  signal: AbortSignal,
   onSent: (sentBytes: number) => void
 ): Promise<void> {
   if (file.size <= FM_UPLOAD_INLINE_MAX_BYTES) {
-    await api.upload({ dir, name, dataBase64: await fileToBase64(file), overwrite: false })
+    const dataBase64 = await fileToBase64(file)
+    signal.throwIfAborted()
+    await api.upload({ dir, name, dataBase64, overwrite: false })
     onSent(file.size)
     return
   }
@@ -49,7 +48,9 @@ async function uploadOne(
   let written = false
   try {
     for (const part of plan) {
+      signal.throwIfAborted()
       const dataBase64 = await fileToBase64(file.slice(part.start, part.end))
+      signal.throwIfAborted()
       await api.uploadChunk({
         dir,
         name,
@@ -79,7 +80,6 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
   return {
     key: 'local',
     canTrash: true,
-    uploadProgress: true,
 
     startPath: async () => (await files().roots()).home,
 
@@ -140,14 +140,17 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
     },
 
     download: async (entries) => {
-      for (const item of entries) {
+      const api = files()
+      const batchId = transferId()
+      await Promise.all(entries.map(async (item) => {
+        const name = item.isDir ? `${item.name}.zip` : item.name
         try {
-          await files().download(item.path, item.isDir ? `${item.name}.zip` : item.name)
+          await downloadJob({ name, source: 'file-manager', remotePath: item.path, batchId },
+            (options) => api.download(item.path, name, options))
         } catch (err) {
           toast.error(`下载「${item.name}」失败：${messageOf(err)}`)
-          return
         }
-      }
+      }))
     },
 
     downloadUrl: async (dir, url, name) => {
@@ -157,14 +160,16 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
           dir,
           url,
           ...(trimmed ? { name: trimmed } : {}),
-          taskId: newDownloadTaskId()
+          taskId: transferId(),
+          background: true
         })
         if ('canceled' in result) {
           toast.info('已取消下载')
           return false
         }
         if ('detached' in result) {
-          toast.info('已转到后台下载，进度见状态栏')
+          registerDownload(result.taskId, joinFsPath(dir, trimmed || t('链接下载')))
+          toast.info(t('已加入文件传输'))
           return false
         }
         toast.success(`已下载到 ${result.paths?.[0] ?? dir}`)
@@ -199,41 +204,42 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
      * 文件夹上传（`webkitRelativePath`）先把相对路径里的各级目录建出来（`mkdir` 撞名
      * 就当已存在），再逐文件传 —— 目录结构才保得住。进度按**字节**走。
      */
-    upload: async (items, dir, report) => {
-      let sent = 0
-      const failures: string[] = []
-      let ok = 0
-      /** 已经确认存在的目录（含服务端回「已存在」的） */
-      const madeDirs = new Set<string>([dir])
-      for (const file of items) {
-        try {
-          const relative =
-            (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
-          const segments = relative.split('/').filter(Boolean)
-          const name = segments.pop() || file.name
-          let targetDir = dir
-          for (const segment of segments) {
-            const next = joinFsPath(targetDir, segment)
-            if (!madeDirs.has(next)) {
-              try {
-                await files().op({ op: 'mkdir', parent: targetDir, name: segment })
-              } catch {
-                /* 已存在：直接用它 */
+    upload: async (items, dir) => {
+      const api = files()
+      const batchId = transferId()
+      const madeDirs = new Map<string, Promise<unknown>>()
+      const results = await Promise.allSettled(items.map((file) => {
+        const segments = (file.webkitRelativePath || file.name).split('/').filter(Boolean)
+        const name = segments.pop() || file.name
+        const targetDir = segments.reduce(joinFsPath, dir)
+        return runTransfer({
+          source: 'file-manager', kind: 'upload', name, batchId, size: file.size,
+          remotePath: joinFsPath(targetDir, name),
+          run: async (signal, report) => {
+            let parent = dir
+            for (const segment of segments) {
+              signal.throwIfAborted()
+              const next = joinFsPath(parent, segment)
+              if (!madeDirs.has(next)) {
+                madeDirs.set(next, api.op({ op: 'mkdir', parent, name: segment }).catch(() => {
+                  // 目录可能已经存在；由写入接口确认。失败的 mkdir 不能阻止重试。
+                  madeDirs.delete(next)
+                }))
               }
-              madeDirs.add(next)
+              await madeDirs.get(next)
+              parent = next
             }
-            targetDir = next
+            signal.throwIfAborted()
+            await uploadOne(api, file, targetDir, name, signal, report)
+            directoryChanged(targetDir)
+            if (targetDir !== dir) directoryChanged(dir)
           }
-          await uploadOne(files(), file, targetDir, name, (bytes) => report?.(sent + bytes))
-          sent += file.size
-          report?.(sent)
-          ok++
-        } catch (err) {
-          failures.push(`${file.name}：${messageOf(err)}`)
-        }
-      }
-      if (ok) toast.success(`已上传 ${ok} 个文件`)
-      if (failures.length) toast.error(failures[0])
+        })
+      }))
+      const ok = results.filter((r) => r.status === 'fulfilled' && r.value === 'done').length
+      const failed = results.find((r) => r.status === 'rejected')
+      if (ok) toast.success(t('已上传 {count} 个文件', { count: ok }))
+      if (failed) toast.error(messageOf(failed.reason))
     }
   }
 }

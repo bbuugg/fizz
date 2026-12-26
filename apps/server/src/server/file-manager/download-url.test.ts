@@ -68,13 +68,16 @@ describe('downloadUrlToFile', () => {
         })
       )
     )
+    const onProgress = vi.fn()
     const target = await downloadUrlToFile({
+      onProgress,
       url: 'https://example.com/a.bin',
       dir,
       name: 'a.bin',
       signal: new AbortController().signal,
       log: () => undefined
     })
+    expect(onProgress.mock.calls).toEqual([[0, 3], [3, 3]])
     expect(target).toBe(join(dir, 'a.bin'))
     expect(await readFile(target)).toEqual(Buffer.from([1, 2, 3]))
     // 临时文件已被改名，目录里只剩目标

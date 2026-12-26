@@ -113,7 +113,7 @@ export interface StartBackgroundTaskInput {
    * 慢慢跑的活儿应该把关键节点和外部输出（git 的进度 / 报错原文）写进去 ——
    * 用户看不到「为什么还没好」时，日志就是唯一的解释。
    */
-  run: (signal: AbortSignal, log: BackgroundTaskLogger) => Promise<BackgroundTaskOutcome | void>
+  run: (signal: AbortSignal, log: BackgroundTaskLogger, report: (done: number, total: number) => void) => Promise<BackgroundTaskOutcome | void>
 }
 
 /** 等待结果：任务结束，或等待方主动撤（`detached`） */
@@ -146,6 +146,7 @@ export interface BackgroundTaskHandle {
 }
 
 interface Entry {
+  transferProgress?: BackgroundTaskView['transferProgress']
   id: string
   sessionId?: string
   kind: string
@@ -241,6 +242,7 @@ function toView(entry: Entry): BackgroundTaskView {
     ...(entry.error ? { error: entry.error } : {}),
     ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
     ...(entry.path ? { path: entry.path } : {}),
+    ...(entry.transferProgress ? { transferProgress: entry.transferProgress } : {}),
     cancelable: entry.status === 'running' && !entry.controller.signal.aborted,
     ...(last ? { lastLog: last.text } : {}),
     logCount: entry.logs.length,
@@ -440,7 +442,9 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
 
   entry.done = (async () => {
     try {
-      const outcome = (await input.run(entry.controller.signal, log)) ?? {}
+      const outcome = (await input.run(entry.controller.signal, log, (done, total) => {
+        entry.transferProgress = { done, total }
+      })) ?? {}
       if (entry.hardTimedOut) {
         entry.status = 'failed'
         entry.error = hardTimeoutMessage()

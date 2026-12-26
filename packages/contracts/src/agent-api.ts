@@ -1373,6 +1373,8 @@ export interface BackgroundTaskView {
    * 会话归属在登记那一刻**固定死**，之后切会话 / 改名 / 归档都不改。
    */
   sessionId?: string;
+  /** 传输快照，不从日志反解析单位和百分比。 */
+  transferProgress?: { done: number; total: number };
   /** 任务种类（决定图标与文案）：`git-clone` / `file-download` / `agent-command` */
   kind: string;
   /** 一行标题，如 `克隆 owner/repo` */
