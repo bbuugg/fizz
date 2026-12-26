@@ -62,7 +62,7 @@ export async function invokePluginRpc(opts: {
       }
       const controller = new AbortController()
       const timeoutMs = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
-      const data = await trackPluginRpc(runtime, () => runWithTimeout(
+      const data = await trackPluginRpc(runtime, opts.method, () => runWithTimeout(
         'rpc',
         Promise.resolve(
           runtime.rpc.invoke(opts.method, opts.payload, {

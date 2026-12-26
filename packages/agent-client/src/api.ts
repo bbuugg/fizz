@@ -2270,6 +2270,10 @@ export function createApi(
       request<import("@fizz/contracts/agent-api").PluginListeningServicesResponse>(
         "/api/plugins/listening-services",
       ),
+    pluginDiagnostics: (pluginId: string, action: 'read' | 'clear' = 'read') =>
+      request<import('@fizz/contracts').PluginDiagnostics>("/api/plugins/diagnostics", {
+        method: "POST", body: JSON.stringify({ pluginId, action }),
+      }),
     restartPlugin: (pluginId: string, taskId: string) =>
       request<{ taskId: string }>("/api/plugins/restart", {
         method: "POST", body: JSON.stringify({ pluginId, taskId }),

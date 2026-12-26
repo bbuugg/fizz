@@ -38,6 +38,7 @@ import {
 } from '@fizz/plugin'
 import { loadPluginDescriptor, withDeadline, pluginBreaker, stopPluginProcesses } from '@fizz/plugin/loader'
 import { domain, emitServerEvent } from './state'
+import { createPluginDiagnostics } from './plugin-diagnostics'
 import { discoverServerPlugins, invalidatePluginRegistry, pluginDataDir, serverRevision, withRuntimeConfig } from './plugin-roots'
 import { pluginMountBlocked, PluginLifecycle } from './plugin-lifecycle'
 import { createHostSessionsBridge } from './plugin-sessions-bridge'
@@ -48,6 +49,7 @@ import { invalidateTtsProviders } from './tts/providers'
 import { invalidatePluginModels } from './plugin-models'
 
 export interface PluginRuntime {
+  diagnostics: ReturnType<typeof createPluginDiagnostics>
   key: string
   pluginId: string
   fingerprint: string
@@ -91,13 +93,13 @@ function scheduleIdle(runtime: PluginRuntime) {
   activity.timer.unref?.()
 }
 
-export async function trackPluginRpc<T>(runtime: PluginRuntime, run: () => Promise<T>): Promise<T> {
+export async function trackPluginRpc<T>(runtime: PluginRuntime, method: string, run: () => Promise<T>): Promise<T> {
   const activity = runtime.activity
   clearTimeout(activity.timer)
   activity.calls++
   activity.active++
   const start = Date.now()
-  try { return await run() }
+  try { return await runtime.diagnostics.trace('rpc', run, method) }
   catch (error) { activity.failures++; throw error }
   finally {
     activity.lastMs = Date.now() - start
@@ -165,9 +167,13 @@ async function mountRuntime(
 ): Promise<PluginRuntime> {
   const [withConfig] = withRuntimeConfig([descriptor])
   const config = withConfig.config
-  const plugin = await withDeadline(`插件 ${descriptor.id} 加载`, () => loadPluginDescriptor(withConfig), 15_000)
+  const diagnostics = createPluginDiagnostics(descriptor.id, config, descriptor.manifest.settings,
+    domain.pluginSettingStates(descriptor.id).secretIds)
+  const plugin = await diagnostics.trace('load', () =>
+    withDeadline(`插件 ${descriptor.id} 加载`, () => loadPluginDescriptor(withConfig), 15_000))
 
   const ctx = createAppContext(`plugin-runtime:${descriptor.name}`)
+  ctx.logger.setLocalSink(diagnostics.log)
   // 供底层 net.Server.prototype.listen 观察器按 ALS 归属插件来源（监听服务状态栏面板用）
   ctx.set('pluginListenOrigin', { pluginId: descriptor.id, pluginName: descriptor.name })
   const tools = new ToolsService(ctx)
@@ -223,15 +229,19 @@ async function mountRuntime(
 
   let fork: Fork
   try {
-    fork = ctx.plugin(plugin, config)
-    await withDeadline(`插件 ${descriptor.id} 挂载`, () => fork.ready, 20_000)
-    if (descriptor.manifest.idleTimeoutMs && ws.getHandler()) throw new Error('启用空闲回收的插件不能注册 WS')
+    fork = await diagnostics.trace('mount', async () => {
+      const child = ctx.plugin(plugin, config)
+      await withDeadline(`插件 ${descriptor.id} 挂载`, () => child.ready, 20_000)
+      if (descriptor.manifest.idleTimeoutMs && ws.getHandler()) throw new Error('启用空闲回收的插件不能注册 WS')
+      return child
+    })
   } catch (err) {
     await tasks.close().catch(() => undefined)
     await ctx.dispose().catch(() => undefined)
     throw err
   }
   return {
+    diagnostics,
     key: descriptor.id,
     activity: { calls: 0, failures: 0, active: 0 },
     pluginId: descriptor.id,

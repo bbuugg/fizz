@@ -55,10 +55,23 @@ function forward(level: PluginLogLevel, path: string, args: unknown[]): void {
 }
 
 export class Logger {
+  private localSink?: PluginLogSink
+
+  /** 运行时在创建子 Context 前绑定；按实例归属，不从可重复的显示名推断插件 ID。 */
+  setLocalSink(next: PluginLogSink): void {
+    this.localSink = next
+  }
+
+  private emit(level: PluginLogLevel, args: unknown[]): void {
+    const path = this.path()
+    try { this.localSink?.({ level, path, args }) } catch { /* 诊断失败不影响业务和应用日志 */ }
+    forward(level, path, args)
+  }
+
   constructor(
     private readonly label: string,
     private readonly parent?: Logger
-  ) {}
+  ) { this.localSink = parent?.localSink }
 
   /** 完整路径，如 `app:turn:builtin-file-tools` */
   private path(): string {
@@ -72,17 +85,17 @@ export class Logger {
 
   info(...args: unknown[]): void {
     console.info(`[plugin:${this.path()}]`, ...args)
-    forward('info', this.path(), args)
+    this.emit('info', args)
   }
 
   warn(...args: unknown[]): void {
     console.warn(`[plugin:${this.path()}]`, ...args)
-    forward('warn', this.path(), args)
+    this.emit('warn', args)
   }
 
   error(...args: unknown[]): void {
     console.error(`[plugin:${this.path()}]`, ...args)
-    forward('error', this.path(), args)
+    this.emit('error', args)
   }
 
   /** 派生子 logger（名字追加一层），如 `ctx.logger.extend('mcp')` */

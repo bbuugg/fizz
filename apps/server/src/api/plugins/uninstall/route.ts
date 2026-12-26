@@ -25,6 +25,7 @@ import { refreshPluginModels  } from '@/lib/server/plugin-models'
 import { invalidatePluginRuntime } from '@/lib/server/plugin-runtime'
 import { domain } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
+import { clearPluginDiagnostics } from '../../../server/plugin-diagnostics'
 import { listGlobal, writableRoot } from '../_lib/list'
 
 export async function POST(request: Request): Promise<Response> {
@@ -65,6 +66,7 @@ async function uninstall(pluginId: string, deleteData: boolean): Promise<Respons
   try {
     await invalidatePluginRuntime(pluginId, { restart: false })
     await rm(targetPath, { recursive: true, force: true })
+    clearPluginDiagnostics(pluginId)
     invalidatePluginModule(item.file)
     if (deleteData) {
       await rm(dataPath, { recursive: true, force: true })

@@ -114,6 +114,7 @@ import { ttsPlayback } from '@fizz/agent-client/tts'
 import { stopAutoReadAloud } from '@fizz/agent-kit/features/chat/auto-read-aloud'
 import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
 import type { SpeechProviderInfo, TtsProviderInfo } from '@fizz/contracts'
+import { PluginDiagnosticsPanel } from '@fizz/agent-kit/features/plugins/PluginDiagnosticsPanel'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
@@ -2517,6 +2518,7 @@ export function PluginsPanel({
           </SettingsGroup>
         )}
 
+        {api && <PluginDiagnosticsPanel key={configPlugin.id} api={api} pluginId={configPlugin.id} copy={copyText} />}
         <SpeechProviderTest api={api} pluginId={configPlugin.id} />
         <TtsProviderTest api={api} pluginId={configPlugin.id} />
         {configPlugin.enabled && settingsPanels}

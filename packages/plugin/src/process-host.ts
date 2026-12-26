@@ -84,7 +84,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
         if (!recorded) {
           recorded = true
           pluginBreaker.failure(descriptor.id, version)
-          ctx.logger.error(`插件 ${descriptor.id} 隔离进程失败：`, error.message)
+          ctx.logger.extend('process').error(`插件 ${descriptor.id} 隔离进程失败：`, error.message)
         }
         wire?.close(error)
         stop()
