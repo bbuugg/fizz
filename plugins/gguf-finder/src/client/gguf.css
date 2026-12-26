@@ -1,0 +1,8 @@
+/* 搜索条件区：横向滚动的热门词条/标签不显示滚动条 */
+.gg-scroll-x {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.gg-scroll-x::-webkit-scrollbar {
+  display: none;
+}

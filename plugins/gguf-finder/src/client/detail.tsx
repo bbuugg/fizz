@@ -282,15 +282,18 @@ export function DetailView({
 
   const treeSeq = useRef(0)
   const readmeSeq = useRef(0)
+  const forceTreeRef = useRef(false)
 
   useEffect(() => {
     const seq = ++treeSeq.current
+    const force = forceTreeRef.current
+    forceTreeRef.current = false
     setLoading(true)
     setError('')
     setActiveItem(null)
     void (async () => {
       try {
-        const result = await ctx.rpc<TreeResponse>('tree', { repoId: model.id, mirror })
+        const result = await ctx.rpc<TreeResponse>('tree', { repoId: model.id, mirror, force })
         if (seq !== treeSeq.current) return
         setTree(result)
         setLoading(false)
@@ -312,6 +315,7 @@ export function DetailView({
     setReadmeMarkdown('')
     setReadmeError('')
     setReadmeLoading(false)
+    setReadmeNonce(0)
   }, [model.id, mirror])
 
   useEffect(() => {
@@ -321,7 +325,11 @@ export function DetailView({
     setReadmeError('')
     void (async () => {
       try {
-        const result = await ctx.rpc<ReadmeResponse>('readme', { repoId: model.id, mirror })
+        const result = await ctx.rpc<ReadmeResponse>('readme', {
+          repoId: model.id,
+          mirror,
+          force: readmeNonce > 0
+        })
         if (seq !== readmeSeq.current) return
         setReadmeMarkdown(result.markdown)
         setReadmeLoaded(true)
@@ -382,7 +390,10 @@ export function DetailView({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setNonce((value) => value + 1)}
+              onClick={() => {
+                forceTreeRef.current = true
+                setNonce((value) => value + 1)
+              }}
               disabled={loading}
             >
               <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden />
@@ -490,7 +501,14 @@ export function DetailView({
                 <div className="flex flex-col items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4">
                   <div className="text-sm font-medium text-foreground">{t('加载失败')}</div>
                   <div className="break-words text-xs text-muted-foreground">{error}</div>
-                  <Button variant="outline" size="sm" onClick={() => setNonce((value) => value + 1)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      forceTreeRef.current = true
+                      setNonce((value) => value + 1)
+                    }}
+                  >
                     <RefreshCw aria-hidden />
                     {t('重试')}
                   </Button>

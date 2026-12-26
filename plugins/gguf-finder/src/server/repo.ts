@@ -8,17 +8,53 @@ import type {
 import { buildResponseMirror } from './mirrors'
 import { groupRepoFiles, type RepoFile } from './group'
 import {
-  errorText,
-  fetchWithTimeout,
+  briefError,
+  fetchWithRetry,
   parseNextLink,
   readErrorMessage
 } from './http'
 import { parseReadmeRequest, parseTreeRequest } from './validate'
 import { encodeRepoPath } from '../shared/format'
 
-const REPO_TIMEOUT_MS = 12_000
+const REPO_TIMEOUT_MS = 9_000
 const MAX_TREE_PAGES = 6
 const MAX_README_CHARS = 500_000
+const TREE_CACHE_TTL = 3 * 60_000
+const README_CACHE_TTL = 5 * 60_000
+
+interface CacheEntry<T> {
+  value: T
+  expires: number
+}
+
+const treeCache = new Map<string, CacheEntry<TreeResponse>>()
+const readmeCache = new Map<string, CacheEntry<ReadmeResponse>>()
+
+function cacheGet<T>(map: Map<string, CacheEntry<T>>, key: string): T | null {
+  const entry = map.get(key)
+  if (!entry) return null
+  if (Date.now() >= entry.expires) {
+    map.delete(key)
+    return null
+  }
+  return entry.value
+}
+
+function cacheSet<T>(map: Map<string, CacheEntry<T>>, key: string, value: T, ttl: number) {
+  if (map.size >= 80) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, { value, expires: Date.now() + ttl })
+}
+
+function hostLabel(base: MirrorBase): string {
+  try {
+    return new URL(base).host
+  } catch {
+    return base
+  }
+}
 
 async function fetchHfTree(
   base: MirrorBase,
@@ -31,11 +67,12 @@ async function fetchHfTree(
   let page = 0
   while (url && page < MAX_TREE_PAGES) {
     page++
-    const res = await fetchWithTimeout(
+    const res = await fetchWithRetry(
       url,
       { headers: { Accept: 'application/json' } },
       REPO_TIMEOUT_MS,
-      signal
+      signal,
+      2
     )
     if (!res.ok) throw new Error(await readErrorMessage(res))
     const data: unknown = await res.json()
@@ -83,11 +120,12 @@ async function fetchModelScopeTree(
   const url =
     `https://www.modelscope.cn/api/v1/models/${encodeRepoPath(repoId)}/repo/files` +
     '?Revision=master&Recursive=true'
-  const res = await fetchWithTimeout(
+  const res = await fetchWithRetry(
     url,
     { headers: { Accept: 'application/json' } },
     REPO_TIMEOUT_MS,
-    signal
+    signal,
+    2
   )
   if (!res.ok) throw new Error(await readErrorMessage(res))
   const data: unknown = await res.json()
@@ -120,7 +158,12 @@ async function fetchModelScopeTree(
 
 export async function getTree(payload: unknown, signal?: AbortSignal): Promise<TreeResponse> {
   const request: TreeRequest = parseTreeRequest(payload)
-  let lastError: unknown = null
+  const cacheKey = `${request.mirror}|${request.repoId}`
+  if (!request.force) {
+    const cached = cacheGet(treeCache, cacheKey)
+    if (cached) return cached
+  }
+  const failures: string[] = []
   for (const base of buildResponseMirror(request.mirror)) {
     if (signal?.aborted) throw new Error('请求已取消')
     try {
@@ -130,7 +173,7 @@ export async function getTree(payload: unknown, signal?: AbortSignal): Promise<T
           : await fetchHfTree(base, request.repoId, signal)
       if (files.length === 0) throw new Error('仓库为空或未找到可下载文件')
       const grouped = groupRepoFiles(files)
-      return {
+      const result: TreeResponse = {
         ok: true,
         repoId: request.repoId,
         mirror: base,
@@ -140,12 +183,14 @@ export async function getTree(payload: unknown, signal?: AbortSignal): Promise<T
         allGroups: grouped.allGroups,
         fileCount: grouped.fileCount
       }
+      cacheSet(treeCache, cacheKey, result, TREE_CACHE_TTL)
+      return result
     } catch (err) {
       if (signal?.aborted) throw new Error('请求已取消')
-      lastError = err
+      failures.push(`${hostLabel(base)}：${briefError(err)}`)
     }
   }
-  throw new Error(`获取文件列表失败：${errorText(lastError)}`)
+  throw new Error(`获取文件列表失败：${failures.join('；')}`)
 }
 
 function stripFrontMatter(markdown: string): string {
@@ -172,30 +217,48 @@ export async function getReadme(
   signal?: AbortSignal
 ): Promise<ReadmeResponse> {
   const request: ReadmeRequest = parseReadmeRequest(payload)
-  let lastError: unknown = null
+  const cacheKey = `${request.mirror}|${request.repoId}`
+  if (!request.force) {
+    const cached = cacheGet(readmeCache, cacheKey)
+    if (cached) return cached
+  }
+  const failures: string[] = []
+  let sawNotFound = false
   for (const base of buildResponseMirror(request.mirror)) {
     if (signal?.aborted) throw new Error('请求已取消')
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchWithRetry(
         readmeUrl(base, request.repoId),
         { headers: { Accept: 'text/plain, text/markdown, */*' } },
         REPO_TIMEOUT_MS,
-        signal
+        signal,
+        2
       )
-      if (!res.ok) throw new Error(await readErrorMessage(res))
+      if (!res.ok) {
+        if (res.status === 404) sawNotFound = true
+        throw new Error(await readErrorMessage(res))
+      }
       const text = await res.text()
       if (!text.trim()) throw new Error('README 为空')
       let markdown = stripFrontMatter(text)
       if (markdown.length > MAX_README_CHARS) {
         markdown = `${markdown.slice(0, MAX_README_CHARS)}\n\n…（内容过长，已截断）`
       }
-      return { ok: true, repoId: request.repoId, mirror: base, markdown }
+      const result: ReadmeResponse = {
+        ok: true,
+        repoId: request.repoId,
+        mirror: base,
+        markdown
+      }
+      cacheSet(readmeCache, cacheKey, result, README_CACHE_TTL)
+      return result
     } catch (err) {
       if (signal?.aborted) throw new Error('请求已取消')
-      lastError = err
+      failures.push(`${hostLabel(base)}：${briefError(err)}`)
     }
   }
-  const message = errorText(lastError)
-  if (message.includes('404')) throw new Error('该模型没有 README.md')
-  throw new Error(`获取 README 失败：${message}`)
+  if (sawNotFound && failures.every((item) => item.includes('404'))) {
+    throw new Error('该模型没有 README.md')
+  }
+  throw new Error(`获取 README 失败：${failures.join('；')}`)
 }

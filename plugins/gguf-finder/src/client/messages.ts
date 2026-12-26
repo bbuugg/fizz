@@ -8,6 +8,7 @@ const en = {
   '清空搜索': 'Clear search',
   '热门搜索': 'Popular',
   '任务类型': 'Task',
+  '排序': 'Sort',
   '全部': 'All',
   '文本生成': 'Text generation',
   '任意转任意': 'Any-to-any',

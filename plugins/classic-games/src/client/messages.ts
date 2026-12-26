@@ -3,6 +3,7 @@ const en = {
   '共 {count} 款经典小游戏，即点即玩': '{count} classic mini-games, click to play',
   '搜索游戏名称、玩法或标签': 'Search games, genres or tags',
   '全部': 'All',
+  '游戏分类': 'Game categories',
   '返回游戏厅': 'Back to arcade',
   '重新开始': 'Restart',
   '全屏': 'Fullscreen',

@@ -72,6 +72,7 @@ export interface TreeGroup {
 export interface TreeRequest {
   repoId: string
   mirror: MirrorBase
+  force?: boolean
 }
 
 export interface TreeResponse {
@@ -88,6 +89,7 @@ export interface TreeResponse {
 export interface ReadmeRequest {
   repoId: string
   mirror: MirrorBase
+  force?: boolean
 }
 
 export interface ReadmeResponse {

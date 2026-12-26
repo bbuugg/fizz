@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
 import { ArrowLeft, Gamepad2, Maximize2, Minimize2, RotateCcw, Search, X } from 'lucide-react'
+import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
+import { Tabs, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { cn } from '@fizz/plugin-sdk/utils'
 import { categories, games, type GameEntry } from '../catalog'
 import { messages, type MessageKey } from './messages'
@@ -43,28 +45,25 @@ function GameCard({
       type="button"
       aria-label={tr('开始游戏：{name}', { name })}
       onClick={() => onPlay(game)}
-      className="group flex min-h-[154px] flex-col rounded-2xl border border-border bg-card p-4 text-left text-card-foreground transition-all hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:translate-y-0"
+      className="group flex min-h-[144px] min-w-0 flex-col rounded-2xl border border-border bg-card p-3 text-left text-card-foreground transition-all hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:translate-y-0 sm:min-h-[154px] sm:p-4"
     >
       <div className="flex w-full items-start justify-between gap-2">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-primary/10">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-primary/10 sm:size-11">
           <GameIcon html={game.icon} />
         </span>
-        <span className="max-w-[55%] truncate rounded-full border border-border px-2 py-0.5 text-[10px] leading-4 text-muted-foreground">
+        <Badge variant="outline" className="max-w-[55%] truncate px-2 py-0 text-[10px] font-normal text-muted-foreground">
           {category}
-        </span>
+        </Badge>
       </div>
-      <div className="mt-3 min-w-0">
+      <div className="mt-2.5 min-w-0 sm:mt-3">
         <div className="truncate text-sm font-semibold text-foreground">{name}</div>
         <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{desc}</p>
       </div>
-      <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
+      <div className="mt-auto flex flex-wrap gap-1.5 pt-2.5 sm:pt-3">
         {tags.map((tag) => (
-          <span
-            key={tag}
-            className="rounded-full bg-muted px-2 py-0.5 text-[10px] leading-4 text-muted-foreground"
-          >
+          <Badge key={tag} variant="secondary" className="px-2 py-0 text-[10px] font-normal">
             {tag}
-          </span>
+          </Badge>
         ))}
       </div>
     </button>
@@ -109,23 +108,23 @@ function GameLibrary({
 
   return (
     <div className="cg-library">
-      <div className="border-b border-border bg-gradient-to-br from-primary/10 via-background to-background">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-                <Gamepad2 className="size-6" aria-hidden="true" />
+      <div className="border-b border-border bg-card/60">
+        <div className="mx-auto max-w-6xl space-y-2.5 px-3 py-3 sm:space-y-3 sm:px-6 sm:py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary sm:size-10 sm:rounded-xl">
+                <Gamepad2 className="size-4 sm:size-5" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-foreground sm:text-base">
                   {tr('经典游戏')}
                 </h1>
-                <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">
+                <p className="mt-0.5 hidden text-xs text-muted-foreground sm:block">
                   {tr('共 {count} 款经典小游戏，即点即玩', { count: games.length })}
                 </p>
               </div>
             </div>
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full sm:w-64">
               <Search
                 className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -136,14 +135,15 @@ function GameLibrary({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={tr('搜索游戏名称、玩法或标签')}
                 aria-label={tr('搜索游戏名称、玩法或标签')}
-                className="pr-8 pl-8"
+                className="h-9 pr-8 pl-8 text-sm"
               />
               {query ? (
                 <button
                   type="button"
                   aria-label={tr('清空搜索')}
+                  title={tr('清空搜索')}
                   onClick={() => setQuery('')}
-                  className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="absolute top-1/2 right-1 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
@@ -151,44 +151,25 @@ function GameLibrary({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" role="tablist" aria-label={tr('全部')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={category === 'all'}
-              onClick={() => setCategory('all')}
-              className={cn(
-                'shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors',
-                category === 'all'
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-              )}
-            >
-              {tr('全部')}
-            </button>
-            {categories.map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={category === item}
-                onClick={() => setCategory(item)}
-                className={cn(
-                  'shrink-0 cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors',
-                  category === item
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                )}
-              >
-                {categoryLabels.get(item)}
-              </button>
-            ))}
-          </div>
+          <Tabs value={category} onValueChange={setCategory} className="gap-0">
+            <div className="cg-scroll-x -mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+              <TabsList className="w-max" aria-label={tr('游戏分类')}>
+                <TabsTrigger value="all" className="flex-none px-2.5 text-xs">
+                  {tr('全部')}
+                </TabsTrigger>
+                {categories.map((item) => (
+                  <TabsTrigger key={item} value={item} className="flex-none px-2.5 text-xs">
+                    {categoryLabels.get(item)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+          </Tabs>
         </div>
       </div>
 
-      <div className="mx-auto w-full max-w-6xl px-4 py-4 sm:px-6 sm:py-5">
-        <div className="mb-3 text-xs text-muted-foreground">
+      <div className="mx-auto w-full max-w-6xl px-3 py-3 sm:px-6 sm:py-5">
+        <div className="mb-2.5 text-xs text-muted-foreground sm:mb-3">
           {tr('找到 {count} 款游戏', { count: filtered.length })}
         </div>
         {filtered.length > 0 ? (
@@ -248,8 +229,15 @@ function GamePlayer({
 
   return (
     <div ref={playerRef} className="cg-player flex min-h-0 flex-1 flex-col bg-background">
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-card px-2 py-2 sm:gap-2 sm:px-3">
-        <Button variant="ghost" size="sm" className="shrink-0" onClick={onBack}>
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-card/60 px-2 py-2 sm:gap-2 sm:px-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          aria-label={tr('返回游戏厅')}
+          title={tr('返回游戏厅')}
+          onClick={onBack}
+        >
           <ArrowLeft aria-hidden="true" />
           <span className="hidden sm:inline">{tr('返回游戏厅')}</span>
         </Button>
@@ -269,6 +257,7 @@ function GamePlayer({
           size="sm"
           className="shrink-0"
           title={tr('重新开始')}
+          aria-label={tr('重新开始')}
           onClick={() => setReplay((value) => value + 1)}
         >
           <RotateCcw aria-hidden="true" />
@@ -279,6 +268,7 @@ function GamePlayer({
           size="sm"
           className="shrink-0"
           title={isFullscreen ? tr('退出全屏') : tr('全屏')}
+          aria-label={isFullscreen ? tr('退出全屏') : tr('全屏')}
           onClick={() => void toggleFullscreen()}
         >
           {isFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}

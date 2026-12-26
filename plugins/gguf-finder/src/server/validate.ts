@@ -64,7 +64,8 @@ export function parseTreeRequest(payload: unknown): TreeRequest {
   const raw = asRecord(payload)
   return {
     repoId: parseRepoId(raw.repoId),
-    mirror: parseMirror(raw.mirror)
+    mirror: parseMirror(raw.mirror),
+    force: raw.force === true
   }
 }
 
@@ -72,6 +73,7 @@ export function parseReadmeRequest(payload: unknown): ReadmeRequest {
   const raw = asRecord(payload)
   return {
     repoId: parseRepoId(raw.repoId),
-    mirror: parseMirror(raw.mirror)
+    mirror: parseMirror(raw.mirror),
+    force: raw.force === true
   }
 }

@@ -65,3 +65,11 @@
     gap: 10px;
   }
 }
+
+.cg-scroll-x {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cg-scroll-x::-webkit-scrollbar {
+  display: none;
+}

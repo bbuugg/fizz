@@ -36,6 +36,7 @@ import {
 import { DetailView } from './detail'
 import { mirrorLabel, mirrorShortLabel, pipelineLabel } from './helpers'
 import { messages } from './messages'
+import './gguf.css'
 
 export { messages }
 
@@ -263,24 +264,30 @@ function SearchView({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-background text-foreground">
-      <header className="flex-none border-b border-border bg-card/60 px-4 py-4 sm:px-6">
-        <div className="mx-auto max-w-6xl space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <Boxes className="size-5" aria-hidden />
+      <header className="flex-none border-b border-border bg-card/60 px-3 py-3 sm:px-6 sm:py-4">
+        <div className="mx-auto max-w-6xl space-y-2.5 sm:space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 sm:items-start sm:gap-3">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary sm:size-10 sm:rounded-xl">
+                <Boxes className="size-4 sm:size-5" aria-hidden />
               </span>
               <div className="min-w-0">
-                <h1 className="text-base font-semibold text-foreground">{t('GGUF 下载')}</h1>
-                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                <h1 className="truncate text-sm font-semibold text-foreground sm:text-base">
+                  {t('GGUF 下载')}
+                </h1>
+                <p className="mt-0.5 hidden text-xs leading-relaxed text-muted-foreground sm:block">
                   {t('搜索 Hugging Face 生态的 GGUF 量化模型，按量化规格获取多源直链')}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <span className="hidden text-xs text-muted-foreground sm:inline">{t('下载源')}</span>
               <Select value={mirror} onValueChange={(value) => changeMirror(value as MirrorBase)}>
-                <SelectTrigger variant="muted" className="h-8 w-44 text-xs" aria-label={t('下载源')}>
+                <SelectTrigger
+                  variant="muted"
+                  className="h-8 w-36 text-xs sm:w-44"
+                  aria-label={t('下载源')}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -294,8 +301,8 @@ function SearchView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[200px] flex-1">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden
@@ -312,7 +319,7 @@ function SearchView({
                 }}
                 placeholder={t('搜索 GGUF 模型，如 Qwen3、DeepSeek、Llama…')}
                 aria-label={t('搜索')}
-                className="h-10 pl-9 pr-9 text-sm"
+                className="h-9 pl-8 pr-8 text-sm sm:h-10 sm:pl-9"
               />
               {draft ? (
                 <button
@@ -320,20 +327,56 @@ function SearchView({
                   onClick={() => setDraft('')}
                   aria-label={t('清空搜索')}
                   title={t('清空搜索')}
-                  className="absolute right-1.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
+                  className="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
                 >
                   <X className="size-3.5" aria-hidden />
                 </button>
               ) : null}
             </div>
-            <Button onClick={() => submitSearch()} disabled={loading} className="h-10">
+            <Button
+              onClick={() => submitSearch()}
+              disabled={loading}
+              aria-label={t('搜索')}
+              title={t('搜索')}
+              className="h-9 shrink-0 px-2.5 sm:h-10 sm:px-4"
+            >
               <Search aria-hidden />
-              {t('搜索')}
+              <span className="hidden sm:inline">{t('搜索')}</span>
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div className="flex flex-wrap items-center gap-1">
+          <div className="flex items-center gap-2 sm:flex-wrap sm:gap-x-4">
+            {/* 手机：排序与任务类型并排两个下拉，占一行 */}
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:hidden">
+              <Select value={sort} onValueChange={(value) => changeSort(value as SortKey)}>
+                <SelectTrigger variant="muted" className="h-8 w-full text-xs" aria-label={t('排序')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SORT_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={pipelineTag || '__all'} onValueChange={changePipeline}>
+                <SelectTrigger variant="muted" className="h-8 w-full text-xs" aria-label={t('任务类型')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all">{t('全部')}</SelectItem>
+                  {PIPELINE_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* 桌面：排序按钮组 + 任务类型下拉 */}
+            <div className="hidden flex-wrap items-center gap-1 sm:flex">
               {SORT_OPTIONS.map((option) => (
                 <Button
                   key={option.value}
@@ -346,7 +389,7 @@ function SearchView({
                 </Button>
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="hidden items-center gap-2 sm:flex">
               <span className="text-xs text-muted-foreground">{t('任务类型')}</span>
               <Select value={pipelineTag || '__all'} onValueChange={changePipeline}>
                 <SelectTrigger variant="muted" className="h-8 w-40 text-xs" aria-label={t('任务类型')}>
@@ -364,14 +407,14 @@ function SearchView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-0.5 text-xs text-muted-foreground">{t('热门搜索')}</span>
+          <div className="gg-scroll-x flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="mr-0.5 shrink-0 text-xs text-muted-foreground">{t('热门搜索')}</span>
             {QUICK_KEYWORDS.map((keyword) => (
               <button
                 key={keyword}
                 type="button"
                 onClick={() => submitSearch(keyword)}
-                className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                className="shrink-0 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
               >
                 {keyword}
               </button>

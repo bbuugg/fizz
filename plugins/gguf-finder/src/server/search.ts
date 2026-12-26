@@ -6,10 +6,10 @@ import {
   type SearchResponse
 } from '../shared/types'
 import { extractParams } from '../shared/format'
-import { errorText, fetchWithTimeout, parseNextCursor, readErrorMessage } from './http'
+import { briefError, fetchWithRetry, parseNextCursor, readErrorMessage } from './http'
 import { parseSearchRequest } from './validate'
 
-const SEARCH_TIMEOUT_MS = 12_000
+const SEARCH_TIMEOUT_MS = 9_000
 
 interface RawModel {
   id?: unknown
@@ -83,7 +83,7 @@ export async function searchModels(
   signal?: AbortSignal
 ): Promise<SearchResponse> {
   const request: SearchRequest = parseSearchRequest(payload)
-  let lastError: unknown = null
+  const failures: string[] = []
 
   for (const base of searchBases(request.mirror)) {
     if (signal?.aborted) throw new Error('请求已取消')
@@ -98,11 +98,12 @@ export async function searchModels(
     const url = `${base}/api/models?${params.toString()}`
 
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchWithRetry(
         url,
         { headers: { Accept: 'application/json' } },
         SEARCH_TIMEOUT_MS,
-        signal
+        signal,
+        2
       )
       if (!res.ok) throw new Error(await readErrorMessage(res))
       const data: unknown = await res.json()
@@ -125,9 +126,9 @@ export async function searchModels(
       }
     } catch (err) {
       if (signal?.aborted) throw new Error('请求已取消')
-      lastError = err
+      failures.push(`${new URL(base).host}：${briefError(err)}`)
     }
   }
 
-  throw new Error(`搜索失败：${errorText(lastError)}`)
+  throw new Error(`搜索失败：${failures.join('；')}`)
 }
