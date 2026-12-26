@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { buildLoft, createFurTextures, furMaterial, knotSpline, smoothstep } from './fur'
 import { createGuardHair } from './guard-hair'
 import { createMaiden } from './maiden'
+import { createSkirt } from './skirt'
 import { createOutfits } from './outfits'
 import { createDisposer } from './palette'
 import { createStudio, type Studio } from './studio'
@@ -10,19 +11,56 @@ import { createStudio, type Studio } from './studio'
 export const RIG = { hipY: .7, chestY: .1, headY: .598, headZ: .012 }
 export type FoxModel = ReturnType<typeof createFoxModel>
 
-function createLeg(s: Studio, hips: THREE.Group, side: number) {
-  const leg = s.group(hips, [side * .084,0,0])
-  const knee = s.group(leg, [0,-.325,.009])
-  const ankle = s.group(knee, [0,-.316,-.009])
-  s.oval(leg, s.silk, [0,-.144,0], [.073,.222,.076])
-  s.oval(knee, s.pearl, [0,-.014,0], [.05,.056,.053])
-  s.drape(knee, s.pearl, 0, -.34, [.048,.054,.045,.035,.035], [.051,.059,.046,.036,.038], [0,0],[0,-.012])
-  for (let i = 0; i < 3; i++) {
-    const rib = s.mesh(knee, new THREE.TorusGeometry(.053,.003,6,28), s.silk)
-    rib.rotation.x = Math.PI / 2
-    rib.position.y = -.067 - i * .009
+export function createLeg(s: Studio, hips: THREE.Group, side: number) {
+  const leg = new THREE.Bone(), knee = new THREE.Bone(), ankle = new THREE.Bone()
+  leg.position.set(side * .084,0,0)
+  knee.position.set(0,-.325,.009)
+  ankle.position.set(0,-.316,-.009)
+  hips.add(leg)
+  leg.add(knee)
+  knee.add(ankle)
+
+  // 一张连续皮肤从大腿包到跟骨；在膝、踝两侧逐渐混合骨骼权重，不让弯曲露出截面。
+  const { skin, oval } = s
+  const top = .035, bottom = knee.position.y + ankle.position.y - .022
+  const white = new THREE.Color(0xffffff)
+  const geometry = s.track(buildLoft({
+    uSegs: 48, vSegs: 32,
+    point(u, a) {
+      const y = THREE.MathUtils.lerp(top, bottom, u)
+      const width = knotSpline([.054,.074,.072,.059,.046,.047,.05,.042,.027,.028,.006], u)
+      const depth = knotSpline([.057,.082,.08,.068,.05,.05,.054,.044,.029,.03,.006], u)
+      const z = knotSpline([0,0,.002,.004,.008,.009,-.009,-.014,-.005,0,-.006], u)
+      return [Math.sin(a) * width + side * .004 * Math.sin(Math.PI * u) ** 2 * u, y, z + Math.cos(a) * depth]
+    },
+    color: () => white
+  }))
+  const pos = geometry.getAttribute('position')
+  const indices = new Uint16Array(pos.count * 4), weights = new Float32Array(pos.count * 4)
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i), offset = i * 4
+    const toCalf = smoothstep(knee.position.y + .07, knee.position.y - .065, y)
+    const toHeel = smoothstep(knee.position.y + ankle.position.y + .073, bottom + .007, y)
+    // 每个顶点至多受两根相邻骨骼影响，两段过渡区不重叠。
+    indices.set([0, 1, 2, 0], offset)
+    weights.set([1 - toCalf, toCalf - toHeel, toHeel, 0], offset)
   }
-  s.oval(ankle, s.pearl, [0,-.021,.047], [.048,.038,.107])
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4))
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4))
+  const surface = new THREE.SkinnedMesh(geometry, skin)
+  surface.frustumCulled = false // 静态包围盒不包含屈腿和抬脚后的蒙皮。
+  leg.add(surface)
+  leg.updateWorldMatrix(true, true)
+  surface.bind(s.track(new THREE.Skeleton([leg, knee, ankle])))
+  // 跟骨、足弓与前掌共用踝关节，静止时足底在局部 y=-.059。
+  oval(ankle, skin, [0,-.022,-.006], [.034,.037,.043])
+  oval(ankle, skin, [0,-.019,.035], [.035,.029,.066]).rotation.x = .31
+  oval(ankle, skin, [-side * .002,-.039,.081], [.046,.02,.047])
+  for (let i = 0; i < 5; i++) {
+    const r = .0118 - i * .0012
+    const x = side * [-.033,-.012,.006,.022,.036][i]
+    oval(ankle, skin, [x,-.058 + r,.129 - .0017 * i * i], [r,r,.022 - .002 * i])
+  }
   return { leg, knee, ankle }
 }
 
@@ -61,14 +99,18 @@ function createPlume(s: Studio, hips: THREE.Group, fur: THREE.Material, grow: Re
   } }
 }
 
-function createProps(s: Studio, root: THREE.Group, head: THREE.Group) {
-  const fish = s.group(head), ball = s.group(root)
+function createProps(s: Studio, root: THREE.Group, chest: THREE.Group) {
+  const fish = s.group(chest), ball = s.group(root)
   const blue = s.fabric(0x98bdd5)
   s.oval(fish, blue,[0,0,0],[.069,.032,.018])
   s.oval(fish, blue,[-.065,0,0],[.016,.033,.008])
   s.oval(fish, s.fabric(0x292338),[.041,.009,.016],[.005,.005,.005])
-  s.oval(ball,s.red,[0,0,0],[.132,.132,.132])
-  s.mesh(ball,new THREE.TorusGeometry(.132,.012,8,32),s.gold).rotation.y = Math.PI / 2
+  const seam = s.fabric(0x362228)
+  s.oval(ball,s.fabric(0xe46827),[0,0,0],[.132,.132,.132])
+  for (const yaw of [0, Math.PI / 2, .68, -.68]) {
+    s.mesh(ball,new THREE.TorusGeometry(.131,.0035,6,40),seam).rotation.y = yaw
+  }
+  s.mesh(ball,new THREE.TorusGeometry(.131,.0035,6,40),seam).rotation.x = Math.PI / 2
   const shape = new THREE.Shape()
   shape.moveTo(0,-.25)
   shape.bezierCurveTo(-.5,.07,-.18,.38,0,.17)
@@ -91,7 +133,7 @@ export function createFoxModel() {
   const fur = s.track(furMaterial({ textures, vertexColors: false }))
   const plume = createPlume(s, hips, s.track(furMaterial({ textures })), createGuardHair(disposer))
   const maiden = createMaiden(s,head,fur)
-  const outfit = createOutfits(s,chest,hips)
+  const outfit = createOutfits(s,chest)
   const legs = [-1,1].map(side => createLeg(s, hips, side))
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
@@ -109,7 +151,8 @@ export function createFoxModel() {
   return {
     root, hips, chest, head, shadow, ...plume, ...maiden,
     legs: legs.map(l => l.leg), knees: legs.map(l => l.knee), ankles: legs.map(l => l.ankle),
-    arms: outfit.arms, forearms: outfit.forearms, dress: outfit.pose, setOutfit: outfit.apply,
-    props: createProps(s,root,head), dispose: () => disposer.dispose()
+    skirt: createSkirt(s, hips, chest, legs.map(l => l.leg)),
+    arms: outfit.arms, forearms: outfit.forearms, dress: outfit.pose, sleeves: outfit.sleeves, setOutfit: outfit.apply,
+    props: createProps(s,root,chest), dispose: () => disposer.dispose()
   }
 }

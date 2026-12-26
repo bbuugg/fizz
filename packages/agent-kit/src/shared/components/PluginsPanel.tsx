@@ -1257,10 +1257,11 @@ type InstallTaskDialogProps = {
   }
   tr: ReturnType<typeof useT>
   onCancel: () => void
+  onReplace: (id: string) => void
   onClose: () => void
 }
 
-function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDialogProps) {
+function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: InstallTaskDialogProps) {
   const logsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = logsRef.current
@@ -1269,6 +1270,9 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDia
 
   const stepStates = resolveInstallStepStates(task.status, task.logs)
   const running = task.status === 'running'
+  const conflict = task.status === 'failed'
+    ? /^\[plugin-conflict:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\] /.exec(task.error)
+    : null
   const title =
     task.status === 'done'
       ? tr('已安装「{name}」', { name: task.name })
@@ -1300,8 +1304,12 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDia
     >
       <DialogContent className="sm:max-w-md" showCloseButton={!running}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogTitle>{conflict ? tr('插件目录已存在') : title}</DialogTitle>
+          <DialogDescription>
+            {conflict
+              ? tr('覆盖将替换「{id}」目录中的全部文件，包括本地修改。安装失败或取消时会恢复原目录。', { id: conflict[1]! })
+              : description}
+          </DialogDescription>
         </DialogHeader>
 
         <ol className="space-y-2 py-1">
@@ -1350,12 +1358,17 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDia
 
         {task.status === 'failed' && task.error ? (
           <div className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive">
-            {task.error}
+            {conflict ? task.error.slice(conflict[0].length) : task.error}
           </div>
         ) : null}
 
         <DialogFooter>
-          {running ? (
+          {conflict ? (
+            <>
+              <Button variant="outline" autoFocus onClick={requestClose}>{tr('取消')}</Button>
+              <Button variant="destructive" onClick={() => onReplace(conflict[1]!)}>{tr('强制覆盖')}</Button>
+            </>
+          ) : running ? (
             <Button variant="outline" onClick={onCancel} disabled={task.cancelling}>
               {task.cancelling ? (
                 <>
@@ -1529,8 +1542,6 @@ export function PluginsPanel({
   } | null>(null)
   const installTaskCtlRef = useRef<{ aborted: boolean; serverStarted: boolean } | null>(null)
   const installTaskNameRef = useRef('')
-  /** 正在装插件根里声明过的 npm 依赖（npm 可能跑几十秒） */
-  const [syncingDeps, setSyncingDeps] = useState(false)
   /** 用户刚点了「取消安装」，正在等服务端杀 npm 并回滚 */
   const [cancellingDeps, setCancellingDeps] = useState(false)
   const [savingConfig, setSavingConfig] = useState(0)
@@ -1556,7 +1567,7 @@ export function PluginsPanel({
   /** 启停保存的串行链（见 `busyIds` 的说明） */
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve())
 
-  const busy = installing || syncingDeps || savingConfig > 0 || busyIds.length > 0
+  const busy = installing || savingConfig > 0 || busyIds.length > 0
   useEffect(() => {
     onBusyChange?.(busy)
     return () => onBusyChange?.(false)
@@ -1728,11 +1739,15 @@ export function PluginsPanel({
     | { taskId: string; source: 'git'; url: string }
     | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }> }
 
+  // 冲突重试使用原始包（含上传文件），关闭弹窗即释放。
+  const retryInputRef = useRef<InstallTaskInput | null>(null)
+
   // 所有插件安装统一走后台任务弹窗：展示步骤、实时日志与错误，取消在弹窗内完成。
   // 取消与断连分离（AGENTS.md）：关页面/断连只停轮询，不会杀掉服务端正在跑的任务。
   const launchInstallTask = async (
     label: string,
-    buildInput: (taskId: string) => Promise<InstallTaskInput>
+    buildInput: (taskId: string) => Promise<InstallTaskInput>,
+    replaceId?: string
   ): Promise<void> => {
     if (!api || !ready || installTask?.status === 'running') return
     const taskId =
@@ -1754,7 +1769,8 @@ export function PluginsPanel({
     try {
       const input = await buildInput(taskId)
       if (ctl.aborted || installTaskCtlRef.current !== ctl) return
-      const result = await api.startPluginInstallTask(input)
+      retryInputRef.current = input
+      const result = await api.startPluginInstallTask({ ...input, replaceId })
       ctl.serverStarted = true
       if (ctl.aborted || installTaskCtlRef.current !== ctl) {
         // 点取消时启动请求还在路上：服务端刚收到任务就立刻补一发取消
@@ -1871,6 +1887,7 @@ export function PluginsPanel({
   const closeInstallTaskDialog = (): void => {
     if (!installTask || installTask.status === 'running') return
     installTaskCtlRef.current = null
+    retryInputRef.current = null
     setInstallTask(null)
     // 关闭安装过程弹窗后同步状态到列表（插件库的「已安装」标记与已安装插件清单）
     void load()
@@ -1882,6 +1899,11 @@ export function PluginsPanel({
       task={installTask}
       tr={tr}
       onCancel={() => void cancelInstallTask()}
+      onReplace={(id) => {
+        const input = retryInputRef.current
+        if (input?.taskId !== installTask.taskId) return
+        void launchInstallTask(installTask.name, async taskId => ({ ...input, taskId }), id)
+      }}
       onClose={closeInstallTaskDialog}
     />
   ) : null
@@ -2104,35 +2126,6 @@ export function PluginsPanel({
     } finally {
       setUninstallingIds((prev) => prev.filter((x) => x !== id))
       markBusy(id, false)
-    }
-  }
-
-  /**
-   * **安装依赖**：把这一作用域里声明了 `dependencies` 的插件逐个交给 npm，装进各自目录的 `node_modules`（非扁平）。
-   *
-   * 入口是组名右侧的「安装依赖」图标；没有声明依赖时服务端会返回提示。
-   *
-   * 它服务的是**手工拷进目录**的插件：走「安装插件」的那条路服务端已经自动装过了。
-   */
-  const syncDeps = async (): Promise<void> => {
-    if (!api || !ready) return
-    setSyncingDeps(true)
-    try {
-      const result = await api.syncPluginDeps()
-      if (!result.changed) {
-        toast.info(tr('这个作用域里没有插件声明 npm 依赖，什么都没做'))
-      } else {
-        toast.success(tr('插件依赖已安装（{root}）', { root: result.root }))
-      }
-      for (const warning of result.warnings) toast.warning(warning)
-    } catch (err) {
-      const message = messageOf(err)
-      // npm 的原话最有信息量（没装 / 版本冲突 / 网络不通），原样给用户
-      if (message.includes('已取消')) toast.info(tr('已取消依赖安装'))
-      else toast.error(tr('依赖安装失败：{error}', { error: message }))
-    } finally {
-      setSyncingDeps(false)
-      setCancellingDeps(false)
     }
   }
 
@@ -2610,18 +2603,6 @@ export function PluginsPanel({
   /** 手机公共顶栏右侧操作：刷新在左、安装在右（与顶栏返回键同一颗液态玻璃按钮规格） */
   const headerGlassBtnClass =
     'flex min-h-10 min-w-10 shrink-0 items-center justify-center p-0 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
-  const installDepsButton = (
-    <button
-      type="button"
-      aria-label={tr('安装依赖')}
-      title={tr('安装依赖')}
-      disabled={loading || !ready || syncingDeps || installing}
-      onClick={() => void syncDeps()}
-      className={iconActionClass}
-    >
-      {syncingDeps ? <Loader2 className="size-3.5 animate-spin" /> : <Package className="size-3.5" />}
-    </button>
-  )
   const searchField = (
     <Input
       type="search"
@@ -2745,7 +2726,6 @@ export function PluginsPanel({
           <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
           <div className="flex shrink-0 items-center gap-1">
             {installMenu}
-            {installDepsButton}
             <button
               type="button"
               aria-label={tr('刷新')}
@@ -2772,17 +2752,14 @@ export function PluginsPanel({
         </div>
       )}
 
-      {/* 安装 / 装依赖进行中：明确告诉用户在干什么，并给一个真能停掉 npm 的取消入口 */}
-      {(installing || syncingDeps) && !catalogOpen && (
+      {installing && !catalogOpen && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <span className="flex min-w-0 items-center gap-2">
             <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground" />
             <span className="min-w-0">
               {cancellingDeps
                 ? tr('正在终止依赖安装并回滚…')
-                : syncingDeps && !installing
-                  ? tr('正在安装插件 npm 依赖…')
-                  : tr('正在安装插件及 npm 依赖（npm install），首次下载可能需要几分钟…')}
+                : tr('正在安装插件及 npm 依赖（npm install），首次下载可能需要几分钟…')}
             </span>
           </span>
           <Button
@@ -2832,14 +2809,7 @@ export function PluginsPanel({
       {mobileHost ? (
         plugins.length > 0 && (
           /* 与技能列表一致：分组标题 + 一张圆角卡片，搜索框和列表行都放在卡片里 */
-          <SettingsGroup
-            title={(
-              <span className="flex items-center justify-between gap-2">
-                <span>{tr('已安装插件')}</span>
-                {installDepsButton}
-              </span>
-            )}
-          >
+          <SettingsGroup title={tr('已安装插件')}>
             <div className="flex items-center gap-2 px-3.5 pt-3">
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />

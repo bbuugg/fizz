@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Outfit } from '../life'
-import type { Pose, WalkDirection, Work } from '../pose'
+import { DANCE_BPM, type Pose, type WalkDirection, type Work } from '../pose'
 import { createAnimator, damp, type Animator } from './animations'
 import { createFoxModel, type FoxModel } from './fox-model'
 import { createDanceStage, type DanceStage } from './dance-stage'
@@ -9,8 +9,6 @@ import { createLighting, type LightingRig } from './lighting'
 export interface LookRef {
   readonly current: { x: number; y: number }
 }
-
-const DANCE_BPM = 112
 
 /** 小麦的 3D 渲染引擎：模型 / 动画 / 舞台 / 相机 / 渲染循环都收在这里，组件只负责挂载与同步状态。 */
 export class FoxEngine {

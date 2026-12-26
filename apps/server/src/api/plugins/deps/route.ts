@@ -2,8 +2,7 @@
  * 安装插件的 npm 依赖：POST /api/plugins/deps
  *
  * 走 `/api/plugins/install-task` 装的插件会自动装依赖。
- * 这个端点服务的是「插件是手工拷进目录的」——把 `package.json` 写了 `dependencies` 的目录
- * 直接扔进 `~/.fizz/plugins`，然后点一下设置页的「安装依赖」。
+ * 此端点保留给手工复制到插件目录后需要补装依赖的场景。
  */
 import { writableRoot } from '@/app/api/plugins/_lib/list'
 import { jsonError } from '@/app/api/_lib/auth'

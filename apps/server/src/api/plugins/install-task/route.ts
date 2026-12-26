@@ -13,6 +13,7 @@ import { runPluginInstall, type PluginInstallTaskInput } from '@/lib/server/plug
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{
     taskId?: string
+    replaceId?: string
     source?: PluginInstallTaskInput['source']
     url?: string
     pluginId?: string
@@ -39,7 +40,9 @@ export async function POST(request: Request): Promise<Response> {
     kind: 'plugin-install',
     title: `安装插件 ${label}`,
     detail: label,
-    run: (signal, log) => runPluginInstall(input, { signal, log })
+    run: (signal, log) => runPluginInstall(input, {
+      signal, log, replaceId: typeof body.replaceId === 'string' ? body.replaceId : undefined
+    })
   })
   return Response.json({ taskId: task.id }, { status: 202 })
 }

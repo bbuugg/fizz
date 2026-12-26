@@ -12,26 +12,30 @@ export function Fox({ pose, outfit }: { pose: Pose; outfit: Outfit }) {
   return <svg viewBox="0 0 200 208" aria-hidden="true" strokeLinecap="round" strokeLinejoin="round">
     <defs>
       <linearGradient id={`${id}-hair`} x2=".8" y2="1">
+        <stop stopColor="#f8f8f9"/><stop offset=".42" stopColor="#e7e7ea"/><stop offset="1" stopColor="#b7b8bd"/>
+      </linearGradient>
+      <linearGradient id={`${id}-tail`} x2=".8" y2="1">
         <stop stopColor="#fff9f4"/><stop offset=".42" stopColor="#e1e6ff"/><stop offset="1" stopColor="#8596c4"/>
       </linearGradient>
       <linearGradient id={`${id}-silk`} x2="1" y2=".2">
         <stop stopColor="#c6cdeb"/><stop offset=".5" stopColor="#fff"/><stop offset="1" stopColor="#cccfe9"/>
       </linearGradient>
-      <radialGradient id={`${id}-face`}><stop stopColor="#fff4e9"/><stop offset="1" stopColor="#f1bfc0"/></radialGradient>
+      <radialGradient id={`${id}-face`}><stop stopColor="#ffe4d8"/><stop offset="1" stopColor="#ffd7cb"/></radialGradient>
+      <linearGradient id={`${id}-iris`} x2="0" y2="1"><stop stopColor="#233347"/><stop offset=".65" stopColor="#427c93"/><stop offset="1" stopColor="#95d1d3"/></linearGradient>
     </defs>
     <ellipse className="wc-shadow" cx="98" cy="196" rx="45" ry="6" fill="#2c173733"/>
     <g className="wc-fox" stroke="#7885ad" strokeWidth=".85" fill={paint('silk')}>
       <g className="wc-tail">
-        <path fill={paint('hair')} d="M91 156C9 173 5 94 43 59Q35 80 54 87L50 77Q74 89 66 113Q70 138 91 133Z"/>
+        <path fill={paint('tail')} d="M91 156C9 173 5 94 43 59Q35 80 54 87L50 77Q74 89 66 113Q70 138 91 133Z"/>
       </g>
       <path fill={paint('hair')} d="M78 48Q135 4 150 82Q168 112 196 106Q182 121 158 111L183 129Q134 130 119 94L127 139L86 112Z"/>
       {[-1,1].map(side => <g key={side} className={side === 1 ? 'wc-foot-r' : 'wc-foot-l'}>
-        <path transform={`translate(${96 + side * 10} 149)`} d="M-6 0H7L4 36Q12 50 -7 46L-4 38Z"/>
+        <path fill={paint('face')} stroke="#bd8582" transform={`translate(${96 + side * 10} 141) scale(${side} 1)`} d="M-6 0H6L5 14Q8 23 3 43L4 48Q12 53 8 55H-3Q-6 54 -3 47L-5 24Z"/>
       </g>)}
       <g className="wc-body">
         <path fill={accent} d="M71 103Q41 120 39 174L63 160L71 137H121L136 168L157 176Q156 132 123 102Z"/>
-        <path d="M75 104H118L133 164Q98 176 57 163Z"/>
-        <path fill={accent} d="M57 162Q93 174 133 163L135 169Q94 181 55 168Z"/>
+        <path d="M75 104H118L133 144Q98 156 57 143Z"/>
+        <path fill={accent} d="M57 142Q93 154 133 143L135 149Q94 161 55 148Z"/>
         <path d="M88 67H105L124 81L134 113L116 118H75L58 109L69 82Z"/>
         <path d="M85 69L98 81L86 114M108 69L98 81" fill="none" stroke="#c18b48" strokeWidth="1.5"/>
         {[81,91,101].map((y,i) => <path key={y} transform={`translate(${98-i*3} ${y})`} d="M0 0Q-9 -4 -5 1L5 -1Q8 3 0 0" stroke="#bd7730" fill="none"/>) }
@@ -52,19 +56,28 @@ export function Fox({ pose, outfit }: { pose: Pose; outfit: Outfit }) {
               <path d="M69 38Q58 24 60 7Q79 12 88 29Z"/><path d="M70 32L64 13L81 27Z" fill="#d9a9b9" stroke="none"/>
             </g>
           </g>)}
-          <path fill={paint('face')} d="M70 43Q92 13 118 43L114 62Q101 76 93 76Q77 72 72 60Z"/>
-          {[-1,1].map(side => <g key={side} transform={`translate(${94 + side * 11} 53) scale(${side} 1)`}>
-            <g className="wc-eye" stroke="#452b4a">
-              {closed ? <path d="M-7 0Q0 4 8 -1" fill="none"/> : <>
-                <path d="M-7 1Q0 -6 8 -2Q2 5 -7 1" fill="#fff"/>
-                <circle className="wc-pupil" r="3" fill="#5683ac"/><circle r="1.6" fill="#141734"/><circle cx="1" cy="-1" r=".9" fill="white" stroke="none"/>
-                <path d="M-7 1Q-1 -5 9 -3" fill="none" strokeWidth="1.5"/>
+          <path fill={paint('face')} stroke="#b78c7e" d="M70 46C70 30 80 25 94 25C108 25 118 31 118 46Q118 57 113 63C109 68 98 75 94 75C90 75 79 68 75 63Q70 57 70 46Z"/>
+          {[-1,1].map(side => <g key={side} transform={`translate(${94 + side * 10.5} 52) scale(${side} 1)`}>
+            <path d="M-5 -6Q0 -9 5 -7" stroke="#8d6d6f" fill="none"/>
+            <ellipse cx="3.7" cy="7" rx="3.6" ry="1.2" fill="#d8896d28" stroke="none"/>
+            <g transform="scale(.92 .72)">
+            <g className="wc-eye" stroke="#302838">
+              {closed ? <path d={pose === 'pet' ? 'M-6 1Q0 -5 6 0' : 'M-6 0Q0 4 6 -1'} fill="none" strokeWidth="1.4"/> : <>
+                <path d="M-6.8 0C-5 -7 3 -8 6.7 -1C5 6 -4 7 -6.8 0Z" fill="#fff9ef" stroke="#795563"/>
+                <g className="wc-pupil" stroke="none">
+                  <ellipse rx="4.1" ry="4.9" fill={paint('iris')}/><ellipse rx="2.3" ry="3.2" fill="#202a3e"/>
+                  <circle cx={-side * 1.45} cy="-2.3" r="1.3" fill="white"/><circle cx={side * 1.8} cy="1.9" r=".65" fill="#e7ffff"/>
+                </g>
+                <path d="M-6.8 0C-5 -7 3 -8 6.7 -1L8 -3" fill="none" strokeWidth="1.5"/>
               </>}
             </g>
-            <path d="M22 4V15" stroke="#daa755"/><path d="M22 15V22" stroke="#b92f42" strokeWidth="2"/>
+            </g>
+            <path d="M20 4V15" stroke="#daa755"/><path d="M20 15V22" stroke="#b92f42" strokeWidth="2"/>
           </g>)}
-          <path d="M91 61L94 62M87 66Q94 69 100 65" stroke="#b64761" fill="none"/>
-          <path fill={paint('hair')} d="M70 72Q52 24 91 21Q126 17 123 62L114 47L113 57L104 36L105 47L91 45L86 34L87 46L76 45Z"/>
+          <path d="M94 58L93 61L95 61.5" stroke="#9f6756" fill="none"/>
+          {pose === 'eat' ? <ellipse cx="94" cy="68" rx="2.7" ry="1.9" fill="#693d48" stroke="none"/> :
+            <path d={pose === 'pet' ? 'M90 67Q94 72 99 66' : 'M91.5 67Q94 69 97 66.5'} stroke="#855153" fill="none"/>}
+          <path fill={paint('hair')} d="M69 66C58 48 64 25 82 22C104 15 130 26 122 60C120 51 116 42 108 36Q110 44 111 46Q96 45 88 34Q90 41 92 44Q84 42 79 39C73 45 69 55 69 66Z"/>
           <g transform="translate(118 35)" fill="white">{[0,60,120,180,240,300].map(a => <ellipse key={a} transform={`rotate(${a})`} cy="-5" rx="3" ry="5"/>)}<circle r="3" fill="#eac584"/></g>
         </g>
       </g>

@@ -1,11 +1,11 @@
 /**
- * 所有来源共用的插件安装任务：由服务端推导目录，禁止覆盖已有插件，先落临时目录再改名。
+ * 所有来源共用的插件安装任务：由服务端推导目录，仅在用户确认同一 ID 后整体替换。
  * - `[step:N]` 步骤标记日志（1 校验准备 / 2 写入目录 / 3 安装 npm 依赖 / 4 校验清单），
  *   前端据此把对应步骤渲染成当前进行态 / 完成 / 失败；
  * - `signal` 取消：后台任务取消接口触发 `signal.aborted`，依赖安装子进程树被杀、临时目录
  *   或已写入的目标目录被撤回删除，不留半成品目录。
  */
-import { cp, lstat, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { cloneRepo, maskRepoUrl } from '@fizz/git'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import {
@@ -31,9 +31,8 @@ export type PluginInstallTaskInput =
   | { source: 'git'; url: string }
   | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
 
-async function pathExists(path: string): Promise<boolean> {
-  return stat(path).then(() => true, () => false)
-}
+// 同一进程内，校验冲突到回滚完成之间不能让另一个安装任务移走目标目录。
+const installing = new Set<string>()
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error('安装已取消')
@@ -101,7 +100,7 @@ async function refreshAfterInstall(pluginId: string): Promise<void> {
 
 export async function runPluginInstall(
   input: PluginInstallTaskInput,
-  options: { signal: AbortSignal; log: (line: string) => void }
+  options: { signal: AbortSignal; log: (line: string) => void; replaceId?: string }
 ): Promise<void> {
   const { signal, log } = options
   const rootDir = serverPluginRoots()[0]?.dir
@@ -110,10 +109,22 @@ export async function runPluginInstall(
   const tempDir = await mkdtemp(join(rootDir, '.install-'))
   let finalDir: string | null = null
   let committed = false
+  let lockKey: string | undefined
+  const backup = `${tempDir}.previous`
+  let restoreTo: string | undefined
 
   const rollback = async (): Promise<void> => {
-    if (finalDir && !committed) await rm(finalDir, { recursive: true, force: true }).catch(() => {})
-    if (!committed) await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    try {
+      if (finalDir) await rm(finalDir, { recursive: true, force: true, maxRetries: 3 })
+      if (restoreTo) {
+        await rename(backup, restoreTo)
+        log(`已恢复原插件目录：${restoreTo}`)
+      }
+    } catch (err) {
+      if (restoreTo) log(`自动恢复失败，原目录保留在 ${backup}`)
+      throw err
+    }
     if (finalDir) await invalidatePluginRuntime(basename(finalDir))
   }
 
@@ -147,10 +158,34 @@ export async function runPluginInstall(
     const { manifest } = await readPluginManifest(tempDir)
     log(`清单校验通过：${manifest.id}@${manifest.version ?? '0.0.0'}`)
     throwIfAborted(signal)
-    const existing = (await discoverServerPlugins()).some((plugin) => plugin.id === manifest.id)
-    const target = join(rootDir, manifest.id)
-    if (existing || (await pathExists(target))) {
-      throw new Error(`已存在同 id 的插件「${manifest.id}」，请先卸载再安装`)
+    const id = manifest.id
+    if (options.replaceId !== undefined && options.replaceId !== id) {
+      throw new Error('插件 ID 与确认覆盖的目录不一致，请重新安装')
+    }
+    if (/^node_modules$/i.test(id) || id.endsWith('.')) throw new Error('插件目录名不可用')
+    const target = join(rootDir, id)
+    const key = target.toLowerCase()
+    if (installing.has(key)) throw new Error('该插件正在安装，请稍后重试')
+    installing.add(key)
+    lockKey = key
+    const plugins = await discoverServerPlugins()
+    if (plugins.some(p => p.id === id && p.dir !== target)) {
+      throw new Error(`其他目录已有同 id 的插件「${id}」，请先卸载再安装`)
+    }
+    const entry = await lstat(target).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err
+      return undefined
+    })
+    if (entry) {
+      if (!entry.isDirectory() || plugins.some(p => p.dir === target && p.id !== id)) {
+        throw new Error(`目标「${id}」不是可覆盖的插件目录`)
+      }
+      if (!options.replaceId) throw new Error(`[plugin-conflict:${id}] 插件目录已存在：${target}`)
+      throwIfAborted(signal)
+      await invalidatePluginRuntime(id)
+      await rename(target, backup)
+      restoreTo = target
+      log(`已暂存原目录，准备全新安装：${target}`)
     }
 
     log('[step:2] 写入插件目录')
@@ -188,14 +223,20 @@ export async function runPluginInstall(
     }
     invalidatePluginModule(installed.file)
     throwIfAborted(signal)
-    committed = true
-    await rm(tempDir, { recursive: true, force: true }).catch(() => {})
     await refreshAfterInstall(manifest.id)
+    throwIfAborted(signal)
+    committed = true
+    if (restoreTo) {
+      await rm(backup, { recursive: true, force: true, maxRetries: 3 })
+        .catch(() => log(`旧目录清理失败，请手动清理：${backup}`))
+    }
     log('插件安装完成')
   } catch (err) {
     const cancelled = signal.aborted
     if (!committed) await rollback()
     if (cancelled) log('已撤回安装目录与依赖残留')
     throw err
+  } finally {
+    if (lockKey) installing.delete(lockKey)
   }
 }

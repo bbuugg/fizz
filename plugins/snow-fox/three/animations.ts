@@ -1,4 +1,7 @@
 import { poseTimes, type Pose, type WalkDirection, type Work } from '../pose'
+import { Quaternion, Vector3 } from 'three'
+import { danceFrame } from './dance'
+import { createReach } from './reach'
 import { RIG, type FoxModel } from './fox-model'
 
 export interface LookTarget {
@@ -15,7 +18,6 @@ export interface Animator {
 }
 
 const TAU = Math.PI * 2
-const DANCE_BPM = 112
 
 export function damp(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt))
@@ -67,6 +69,26 @@ export function createAnimator(model: FoxModel): Animator {
   let age = 0, stride = 0, celebration = 0
   let tipCurl = 0, hairLag = 0
   cur.hold = 1
+  const reach = createReach(model)
+  const palm = new Vector3(), lip = new Vector3()
+  const sole = new Vector3(), gravity = new Vector3(), headFrame = new Quaternion()
+  function groundFeet() {
+    // 用脚跟、前掌和趾端找支撑脚。只修正髋高，保留主动跳跃和坐在边缘时的悬腿。
+    const weight = (1 - cur.perch) * (1 - rise(-cur.hipsY, .09, .34))
+    if (weight < .001) return
+    let floor = Infinity
+    for (const ankle of model.ankles) {
+      ankle.updateWorldMatrix(true, false)
+      for (const z of [-.006, .081, .13]) {
+        sole.set(0, -.059, z).applyMatrix4(ankle.matrixWorld)
+        floor = Math.min(floor, sole.y)
+      }
+    }
+    model.hips.position.y += Math.max(-.09, Math.min(.09, cur.rootY - floor)) * weight
+  }
+  let doze = 0, restHands = 0
+  let grip = 0, lift = 0, bite = 0, chew = 0, portion = 0
+  let dribbles = 0, fall = 0
   const gaze = { x: 0, y: 0 }
   let blinkAt = 0, blinkEnd = 0
   let glanceAt = 0, glanceEnd = 0, direction = 1
@@ -218,19 +240,21 @@ export function createAnimator(model: FoxModel): Animator {
         break
       }
       case 'eat': {
-        base.rootRotY = 0.2
-        base.headRotX = 0.26 + Math.sin(t * 13) * 0.1 * amp
-        base.lid = 0.9
-        base.earL = -0.05
-        base.earR = -0.05
-        // 双手捧到嘴边
-        base.armL = -0.95
-        base.armR = -0.95
-        base.armLZ = 0.1
-        base.armRZ = -0.1
-        base.elbowL = -1.25
-        base.elbowR = -1.25
-        base.tailY = Math.sin(t * 4.2) * .26 * amp
+        const p = age * 1000 / poseTimes.eat
+        grip = rise(p, 0, .15) * (1 - rise(p, .81, 1))
+        lift = rise(p, .12, .31) - .52 * rise(p, .36, .46)
+          + .52 * rise(p, .51, .64) - rise(p, .71, .89)
+        bite = rise(p, .26, .31) - rise(p, .32, .37) + rise(p, .59, .64) - rise(p, .65, .71)
+        portion = rise(p, .1, .17) - .35 * rise(p, .32, .37) - .65 * rise(p, .65, .71)
+        const since = p < .64 ? p - .32 : p - .65
+        chew = since > 0 && since < .24 ? Math.sin(since * Math.PI / .08) ** 2 * (1 - since / .24) : 0
+        base.rootRotY = .22
+        base.headRotX = .1 + .15 * grip + (.08 * bite - .065 * chew) * amp
+        base.headRotZ = -.09 + .12 * lift * amp
+        base.lid = .2 + .68 * bite + .45 * chew + .43 * (rise(p,.7,.78) - rise(p,.84,.97))
+        base.earL = base.earR = -.09 * bite
+        base.chestRotX = .07 * lift * amp
+        base.tailY = Math.sin(t * 4.2) * .21 * amp
         break
       }
       case 'paw': {
@@ -252,51 +276,34 @@ export function createAnimator(model: FoxModel): Animator {
         break
       }
       case 'ball': {
-        const hop = Math.sin(age * 5.4) ** 2
-        base.kneeL = base.kneeR = .48 * hop * amp
-        base.rootRotY = 0.16
-        base.rootY = hop * 0.2 * amp
-        base.armL = -0.3 - hop * 2.1 * amp
-        base.armR = -0.3 - hop * 2.1 * amp
-        base.armLZ = -0.5
-        base.armRZ = 0.5
-        base.legL = -hop * 0.35 * amp
-        base.legR = -hop * 0.35 * amp
-        base.headRotX = -0.1 + Math.sin(t * 6.5) * 0.08 * amp
-        base.headRotZ = Math.sin(t * 3.25) * 0.06 * amp
-        base.tailY = Math.sin(t * 5.4 - .4) * .38 * amp
-        base.earX = -0.1 - hop * 0.12 * amp
+        const p = age * 1000 / poseTimes.ball
+        grip = rise(p, 0, .15) * (1 - rise(p, .86, 1))
+        dribbles = reduced ? 0 : Math.max(0, Math.min(3, (p - .16) * 3 / .68))
+        // 每次触地反转速度，回到手心时速度为零。
+        fall = (2 * Math.abs(dribbles - Math.round(dribbles))) ** 2
+        const bend = (.21 + .34 * Math.sin(Math.PI * dribbles + .5) ** 2) * grip * amp
+        base.kneeL = bend * .8
+        base.kneeR = bend
+        base.legL = base.ankleL = -.4 * bend
+        base.legR = base.ankleR = -.5 * bend
+        base.hipsY = -.07 * bend * bend
+        base.rootRotY = -.16
+        base.chestRotX = .21 * bend
+        base.chestRotZ = -.09 * grip * amp
+        base.armLZ = -.23 - .56 * bend
+        base.elbowL = -.43
+        base.headRotX = .17 + .24 * fall * amp
+        base.headRotY = .31 * grip
+        base.headRotZ = -.06 * grip
+        base.tailY = -.3 * Math.sin(dribbles * Math.PI - .4) * amp
+        base.earX = -.1 - bend * .15
         base.lid = 0.15
         break
       }
-      case 'sleep': {
-        // 坐下：腿前伸，躯干前倾，头垂向一侧
-        base.rootRotY = 0.38
-        base.hipsY = -0.6
-        base.hipsRotX = -0.06
-        base.legL = -1.5
-        base.legR = -1.5
-        base.legLZ = -0.12
-        base.legRZ = 0.12
-        base.chestRotX = 0.16
-        base.chestScaleY = 1 + Math.sin(t * 1.5) * 0.02 * amp
-        base.headY = -0.03
-        base.headRotZ = 0.3
-        base.headRotX = 0.22
-        base.earL = 0.45
-        base.earR = 0.45
-        base.earX = 0.2
-        base.armL = -0.55
-        base.armR = -0.55
-        base.elbowL = -0.7
-        base.elbowR = -0.7
-        base.lid = 1
-        base.tailX = -0.5
-        base.tailY = 0.5 + Math.sin(t * 1.2) * 0.08
+      case 'sleep':
         break
-      }
       case 'wake': {
-        const s = rise(age, .13, .64) * (1 - rise(age, .78, poseTimes.wake / 1000))
+        const s = rise(age, .54, 1.02) * (1 - rise(age, 1.19, poseTimes.wake / 1000))
         base.rootRotY = 0.2
         base.rootY = 0.03 * s * amp
         // 伸懒腰
@@ -310,49 +317,9 @@ export function createAnimator(model: FoxModel): Animator {
         base.earX = -0.12
         break
       }
-      case 'dance': {
-        const beat = t * (DANCE_BPM / 60)
-        const bounce = Math.sin(beat * Math.PI) ** 2
-        const shoulder = Math.sin((beat * Math.PI) / 2 - 0.48)
-        const sway = Math.sin((beat * Math.PI) / 2)
-        const beatIndex = Math.floor(beat)
-        const pulse = Math.sin((beat - beatIndex) * Math.PI) ** 2
-        const loop = beat % 8
-        const spin = !reduced && loop >= 6 ? easeInOut((loop - 6) / 2) * TAU : 0
-        const liftRight = beatIndex % 2 === 0 ? pulse : 0
-        const liftLeft = beatIndex % 2 === 1 ? pulse : 0
-        base.rootRotY = sway * 0.22 * amp + spin
-        base.hipsY = -.038 * (1 - bounce) * amp
-        base.kneeR = (.49 * (1 - bounce) + liftRight * .66) * amp
-        base.kneeL = (.49 * (1 - bounce) + liftLeft * .66) * amp
-        base.ankleR = base.ankleL = -.245 * (1 - bounce) * amp
-        base.hipsRotZ = sway * 0.16 * amp
-        base.hipsX = sway * 0.06 * amp
-        base.hipsRotY = sway * 0.2 * amp
-        base.chestRotZ = -shoulder * 0.16 * amp
-        base.chestRotY = -shoulder * 0.18 * amp
-        base.chestScaleY = 1 + bounce * 0.04 * amp
-        base.headRotX = -0.04 + bounce * 0.14 * amp
-        base.headRotZ = -sway * 0.16 * amp
-        base.headRotY = -sway * 0.14 * amp
-        base.earL = 0.1 + bounce * 0.25 * amp
-        base.earR = 0.1 + bounce * 0.25 * amp
-        base.earX = -0.06 - bounce * 0.1 * amp
-        base.tailY = -shoulder * 0.3 * amp
-        base.tailZ = Math.cos(beat * Math.PI / 2) * 0.18 * amp
-        base.tailX = -0.1
-        // 交替举手
-        base.armR = -0.3 - liftRight * 2.1 * amp
-        base.armL = -0.3 - liftLeft * 2.1 * amp
-        base.armRZ = 0.35 + liftRight * 0.4 * amp
-        base.armLZ = -0.35 - liftLeft * 0.4 * amp
-        base.elbowR = -0.5 - liftRight * 0.6 * amp
-        base.elbowL = -0.5 - liftLeft * 0.6 * amp
-        base.legR = -liftRight * .5 * amp - base.kneeR * .5
-        base.legL = -liftLeft * .5 * amp - base.kneeL * .5
-        base.lid = 0.2
+      case 'dance':
+        Object.assign(base, danceFrame(t, reduced))
         break
-      }
     }
   }
 
@@ -366,10 +333,49 @@ export function createAnimator(model: FoxModel): Animator {
     if (work === 'finished') celebration += dt
     attention(t, dt, look)
     poseTargets(pose === 'idle' || pose === 'sleep' ? t : age, amp, base, gaze)
+    if (pose === 'ball' || pose === 'eat') {
+      const playing = pose === 'ball'
+      gaze.x += ((playing ? .78 : 0) - gaze.x) * grip
+      gaze.y += ((playing ? .38 + .6 * fall : .8 - .38 * lift) - gaze.y) * grip
+    }
+    // 入睡先屈膝落座，再托腮闭眼；唤醒按相反顺序松手、起身，最后伸懒腰。
+    doze = Math.max(0, Math.min(1, doze + dt * (pose === 'sleep' ? .8 : -1.75)))
+    restHands = rise(doze, .34, .75)
+    if (doze > 0) {
+      const sit = rise(doze, 0, .6), lean = rise(doze, .48, .96)
+      const breath = amp * Math.sin(t * 1.46 + .14 * Math.sin(t * .67))
+      const bend = Math.sin(Math.PI * sit)
+      base.rootRotY = .2 + .53 * sit
+      base.hipsY = -.598 * sit
+      base.legL = -1.83 * sit - .3 * bend
+      base.legR = -1.74 * sit - .3 * bend
+      base.kneeL = .7 * sit + 1.04 * bend
+      base.kneeR = .53 * sit + 1.04 * bend
+      base.ankleL = .66 * sit - .44 * bend
+      base.ankleR = .78 * sit - .44 * bend
+      base.legLZ = .036 * sit
+      base.legRZ = -.035 * sit
+      base.chestRotY = -.32 * sit
+      base.chestRotX = .16 * bend + (.13 + .009 * breath) * lean
+      base.chestRotZ = .12 * lean
+      base.chestScaleY = 1 + .014 * breath * lean
+      base.headY = -.023 * lean
+      base.headRotZ = (.34 - .012 * breath) * lean
+      base.headRotY = -.19 * lean
+      base.headRotX = (.145 + .014 * breath) * lean
+      base.lid = .2 + .8 * rise(doze, .52, .88)
+      base.earL = .33 * lean
+      base.earR = .23 * lean
+      base.earX = .29 * lean
+      base.tailX = .27 * sit
+      base.tailY = (.92 + .028 * breath) * sit
+      base.tailZ = .08 * sit
+      base.shadowScale = 1 + .2 * sit
+    }
     // 坐姿只覆盖下半身，保留持笛、摸头、进食和视线跟随。
-    if (seated && (pose === 'idle' || pose === 'pet' || pose === 'eat' || pose === 'paw')) {
+    if (seated && (pose === 'idle' || pose === 'pet' || pose === 'eat' || pose === 'paw' || pose === 'sleep' || pose === 'wake')) {
       const phase = t * 2.6 + .46 * Math.sin(t * .78)
-      const swing = reduced ? 0 : .13 + .09 * Math.sin(t * .93)
+      const swing = reduced ? 0 : (.13 + .09 * Math.sin(t * .93)) * (1 - doze)
       base.perch = 1
       base.rootRotY = .42
       base.hipsY = -.045
@@ -431,36 +437,81 @@ export function createAnimator(model: FoxModel): Animator {
     model.knees[1].rotation.x = cur.kneeR
     model.ankles[0].rotation.x = cur.ankleL
     model.ankles[1].rotation.x = cur.ankleR
+    groundFeet()
     model.tail.rotation.set(cur.tailX, cur.tailY, cur.tailZ)
     tipCurl = damp(tipCurl, Math.min(1, Math.max(0, 0.45 + cur.tailY + 1.7 * cur.tailZ)), 3.2, dt)
     model.flexTail(tipCurl)
-    model.face(cur.lid, gaze.x, gaze.y)
+    const smile = pose === 'dance' ? .85 : pose === 'pet' ? rise(age, 0, .22) * (1 - rise(age, 1.45, 1.86)) : 0
+    model.face(cur.lid, gaze.x, gaze.y, pose === 'eat' ? bite + .32 * chew : 0, smile)
     // 银发滞后于转头，耳坠受重力回正，避免与头部一起僵硬旋转。
     hairLag = damp(hairLag, cur.headRotY + cur.chestRotY, 4, dt)
     const drag = hairLag - cur.headRotY - cur.chestRotY
-    model.mane.rotation.set(-.37 * cur.headRotX, drag, -.52 * cur.headRotZ + cur.tailZ * .4)
-    for (const drop of model.drops) drop.rotation.z = -.84 * cur.headRotZ + drag * .6
-    model.dress(cur.hold, cur.legL - cur.legR, Math.max(cur.perch, -cur.hipsY / .6), (cur.chestScaleY - 1) * 50)
+    // 根部跟头，转身的拖曳主要交给发面的弹簧，避免整片后发一起摆。
+    model.mane.rotation.set(-.16 * cur.headRotX, .13 * drag, -.17 * cur.headRotZ)
+    const turn = velocity.rootRotY + velocity.chestRotY + velocity.headRotY
+    const impulse = Math.tanh(.21 * turn - 1.65 * velocity.hipsX - .31 * velocity.headRotZ)
+    model.flowHair(t, dt, impulse * amp, reduced ? 0 : pose === 'sleep' ? .16 : .92)
+    model.head.getWorldQuaternion(headFrame)
+    gravity.set(0, -1, 0).applyQuaternion(headFrame.invert())
+    for (const drop of model.drops) {
+      drop.rotation.z = damp(drop.rotation.z, Math.atan2(gravity.x, -gravity.y) + drag * .35, 16, dt)
+      drop.rotation.x = damp(drop.rotation.x, -Math.asin(gravity.z), 16, dt)
+    }
+    model.dress(cur.hold, (cur.chestScaleY - 1) * 50)
+    model.skirt(dt, (velocity.rootRotY + velocity.hipsRotY) * amp,
+      (velocity.hipsX + .24 * velocity.hipsRotZ) * amp, (velocity.rootY + velocity.hipsY) * amp)
 
     model.shadow.scale.set(cur.shadowScale, cur.shadowScale * 1.15, 1)
     const shadowFade = 1 - Math.min(cur.rootY * 1.1, 0.45)
     model.shadow.material.opacity = shadowFade * (1 - cur.perch)
 
+    if (restHands > 0) {
+      // 以脸颊和大腿为锚点，呼吸、歪头及坐在边缘时仍保持接触。
+      model.head.updateMatrix()
+      palm.set(-.093, -.058, .109).applyMatrix4(model.head.matrix)
+      reach(0, palm, restHands)
+      const thigh = model.legs[1]
+      palm.set(-.025, -.246, .105).applyQuaternion(thigh.quaternion).add(thigh.position)
+      model.chest.worldToLocal(model.hips.localToWorld(palm))
+      reach(1, palm, restHands)
+    }
     // 道具
     const fish = model.props.fish
-    fish.visible = pose === 'eat'
-    if (fish.visible) {
-      const chew = Math.sin(age * 13)
-      fish.position.set(0, -.114 + chew * .008, .185 + chew * .012)
-      fish.rotation.z = chew * 0.16
-      fish.scale.setScalar(1 + chew * 0.05)
+    fish.visible = pose === 'eat' && portion > .001
+    if (pose === 'eat') {
+      // 嘴的位置使用已缓动的头部矩阵，坐姿和歪头时也能咬到鱼。
+      model.head.updateMatrix()
+      lip.set(0, -.072, .16).applyMatrix4(model.head.matrix)
+      lip.x -= .057 * portion
+      lip.z += .03 * portion
+      fish.position.set(0, .125, .245).lerp(lip, lift)
+      fish.rotation.set(0, .46 * lift, .12 * lift)
+      fish.scale.setScalar(portion)
+      for (let i = 0; i < 2; i++) {
+        palm.copy(fish.position)
+        palm.x += (i ? 1 : -1) * (.042 + .025 * portion)
+        palm.y -= .037 + .014 * i
+        reach(i, palm, grip)
+      }
     }
     const toy = model.props.ball
-    toy.visible = pose === 'ball'
+    toy.visible = pose === 'ball' && grip > .001
     if (toy.visible) {
-      toy.position.set(Math.sin(age * 2.6) * .5, .17 + Math.abs(Math.sin(age * 5.4)) * .5, .9)
-      toy.rotation.set(t * 2.2, 0, -t * 7)
+      const size = rise(grip, .45, 1)
+      const squash = .085 * rise(fall, .75, 1)
+      const x = .395 + .026 * Math.sin(dribbles * Math.PI)
+      const top = .91 - .035 * Math.sin(dribbles * Math.PI / 3)
+      const radius = .132 * size * (1 - squash)
+      toy.position.set(x, top + (radius - top) * fall, .215)
+      toy.scale.set(size * (1 + squash / 2), size * (1 - squash), size)
+      toy.rotation.set(0, -.32 + dribbles * 2.4, 0)
+      // 手掌只跟随出球和接球段，不跟着球触地。
+      palm.set(x, top + radius + .02 - .18 * Math.tanh(fall * 4.3), .215)
+      model.chest.worldToLocal(model.root.localToWorld(palm))
+      reach(1, palm, grip)
     }
+    // 持笛与道具 IK 确定手臂朝向后，才能求衣袖局部重力。
+    model.sleeves(dt)
     for (const [i, heart] of model.props.hearts.entries()) {
       const active = pose === 'pet'
       if (!active) {

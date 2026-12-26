@@ -5,7 +5,7 @@ import type { Studio } from './studio'
 /** 旧存档的衣橱键保持不变；套装改变裙衬与笛穗，不再给头饰叠帽子。 */
 export const accents: Record<Outfit, number> = { mint: 0xff9d99, berry: 0xb72b47, sailor: 0x659cd9, crown: 0xdfac53 }
 
-export function createOutfits(s: Studio, chest: THREE.Group, hips: THREE.Group) {
+export function createOutfits(s: Studio, chest: THREE.Group) {
   const { group, oval, cord, drape, gold, pearl, coral, silk, skin } = s
   drape(chest, skin, .54, .34, [.054,.052,.073], [.06,.05,.068])
   drape(chest, silk, .398, -.108, [.076,.164,.171,.157,.136,.116,.133,.159,.164],
@@ -33,10 +33,7 @@ export function createOutfits(s: Studio, chest: THREE.Group, hips: THREE.Group) 
     oval(flower, gold, [0,.019,0], [.008,.018,.005])
   }
   oval(chest, coral, [0,.05,.14], [.012,.012,.007])
-  const skirt = group(hips, [0,.125,0])
-  drape(skirt, silk, 0, -.465, [.14,.176,.194,.222,.27], [.127,.154,.163,.208,.259], [0,0],[0,0],.067)
-  drape(skirt, coral, -.423, -.494, [.263,.278,.295], [.254,.266,.276], [0,0],[0,0],.069)
-  drape(skirt, gold, -.454, -.462, [.28,.284], [.269,.271], [0,0],[0,0],.069)
+  const cuffs: THREE.Mesh[] = []
 
   const arms: THREE.Group[] = [], forearms: THREE.Group[] = []
   for (const side of [-1,1]) {
@@ -46,7 +43,20 @@ export function createOutfits(s: Studio, chest: THREE.Group, hips: THREE.Group) 
     drape(arm, silk, -.04, -.221, [.06,.057,.064,.082], [.062,.06,.066,.084])
     const fore = group(arm, [0,-.207,0])
     forearms.push(fore)
-    drape(fore, silk, .035, -.179, [.052,.078,.07,.056,.041], [.052,.077,.069,.057,.042])
+    const cuff = drape(fore, silk, .035, -.179, [.052,.078,.07,.056,.041], [.052,.077,.069,.057,.042])
+    // 袖筒中段可下垂，两端固定在肘部和腕口。三个形变分别对应局部 XYZ。
+    const geo = cuff.geometry, pos = geo.getAttribute('position')
+    geo.morphTargetsRelative = true
+    geo.morphAttributes.position = [0,1,2].map(axis => {
+      const delta = new Float32Array(pos.count * 3)
+      for (let i = 0; i < pos.count; i++) {
+        const u = (.035 - pos.getY(i)) / .214
+        delta[3 * i + axis] = (axis === 1 ? .009 : .028) * Math.sin(Math.PI * u) ** 2
+      }
+      return new THREE.BufferAttribute(delta, 3)
+    })
+    cuff.updateMorphTargets()
+    cuffs.push(cuff)
     oval(fore, skin, [0,-.205,0], [.033,.045,.024])
     for (let i = 0; i < 4; i++) {
       const digit = oval(fore, skin, [(i - 1.5) * .014,-.24,.006], [.008,.023 - .003 * Math.abs(i - 1),.009])
@@ -66,9 +76,15 @@ export function createOutfits(s: Studio, chest: THREE.Group, hips: THREE.Group) 
   return {
     arms, forearms,
     apply(outfit: Outfit) { coral.color.setHex(accents[outfit]) },
-    pose(hold: number, swing: number, sit: number, breath: number) {
-      skirt.rotation.x = -1.25 * sit - .08 * Math.abs(swing)
-      skirt.rotation.z = -.07 * swing
+    sleeves(dt: number) {
+      for (const cuff of cuffs) {
+        cuff.getWorldQuaternion(turn)
+        target.copy(down).applyQuaternion(turn.invert())
+        const weights = cuff.morphTargetInfluences!
+        for (let i = 0; i < 3; i++) weights[i] = THREE.MathUtils.damp(weights[i], target.getComponent(i), 14, dt)
+      }
+    },
+    pose(hold: number, breath: number) {
       flute.position.y = .117 + .012 * breath - .18 * (1 - hold)
       flute.visible = hold > .08
       flute.scale.setScalar(hold)

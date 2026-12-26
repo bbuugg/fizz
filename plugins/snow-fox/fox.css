@@ -52,7 +52,7 @@
 }
 .wc-bubble { font-size: 12px; font-weight: 600; line-height: 22px; padding: 0 11px; }
 .wc-tools { display: flex; justify-content: center; padding: 2px 4px; gap: 1px; }
-.wheat-fox .wc-tool { width: 26px; height: 30px; color: #784331; border-radius: 50%; }
+.wheat-fox .wc-tool { flex: none; width: 26px; height: 26px; color: #784331; border-radius: 50%; }
 .wheat-fox .wc-tool:hover, .wheat-fox .wc-tool:focus-visible { color: #006b68; background: #c1f6e9; }
 .wheat-fox .wc-tool[aria-pressed="true"] { color: #006b68; background: #c1f6e9; }
 .wheat-fox .wc-tool svg { width: 16px; height: 16px; }

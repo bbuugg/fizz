@@ -234,15 +234,10 @@ export const AGENT: Record<string, string> = {
   '不勾选则保留，重新安装同 id 插件后可继续使用。':
     'Leave unchecked to keep them for a future reinstall of the same plugin.',
   '没有匹配「{keyword}」的插件。': 'No plugins match “{keyword}”.',
-  '安装依赖': 'Install dependencies',
   'npm 依赖': 'npm dependencies',
   '打开安装位置': 'Open install location',
   '把插件声明的 npm 依赖装进这个作用域的插件目录（手工拷进来的插件点这里）':
     'Install the npm dependencies declared by plugins into this scope’s plugin directory (use this for plugins copied in by hand)',
-  '这个作用域里没有插件声明 npm 依赖，什么都没做':
-    'No plugin in this scope declares npm dependencies; nothing to do',
-  '插件依赖已安装（{root}）': 'Plugin dependencies installed ({root})',
-  '依赖安装失败：{error}': 'Dependency installation failed: {error}',
   '{name}@{range}（装在这个插件根的共享 node_modules 里）':
     '{name}@{range} (installed into the plugin root’s shared node_modules)',
   '已保存子智能体模型': 'Subagent model saved',
@@ -861,6 +856,10 @@ export const AGENT: Record<string, string> = {
   'Git 仓库': 'Git repository',
   '使用公开仓库的 HTTPS 地址。默认分支根目录须包含 plugin.json。':
     'Use the HTTPS URL of a public repository. The default branch must contain plugin.json at its root.',
+  '插件目录已存在': 'Plugin folder already exists',
+  '强制覆盖': 'Force overwrite',
+  '覆盖将替换「{id}」目录中的全部文件，包括本地修改。安装失败或取消时会恢复原目录。':
+    'Overwriting replaces all files in “{id}”, including local changes. The original folder will be restored if installation fails or is cancelled.',
   '取消安装': 'Cancel installation',
   '安装失败': 'Installation failed',
   '安装已取消': 'Installation cancelled',
@@ -879,11 +878,9 @@ export const AGENT: Record<string, string> = {
   '正在取消…': 'Cancelling…',
   '取消中…': 'Cancelling…',
   '正在终止依赖安装并回滚…': 'Stopping dependency installation and rolling back…',
-  '正在安装插件 npm 依赖…': 'Installing plugin npm dependencies…',
   '正在安装插件及 npm 依赖（npm install），首次下载可能需要几分钟…':
     'Installing plugin and npm dependencies (npm install); first download may take a few minutes…',
   '已取消安装「{name}」': 'Cancelled installation of "{name}"',
-  '已取消依赖安装': 'Dependency installation cancelled',
   '取消安装失败：{error}': 'Failed to cancel installation: {error}',
   '当前还在准备插件文件，进入依赖安装阶段后即可取消':
     'Preparing plugin files; you can cancel once dependency installation starts',

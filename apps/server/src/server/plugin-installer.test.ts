@@ -3,7 +3,7 @@
  * 不能留下每次扫盘都报错的半个插件目录。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,6 +43,7 @@ vi.mock('./conversation-hooks', () => ({ invalidateConversationHooks: vi.fn(asyn
 vi.mock('./speech/providers', () => ({ invalidateSpeechProviders: vi.fn() }))
 vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
 
+import { syncPluginRootDeps } from './plugin-deps'
 import { runPluginInstall } from './plugin-installer'
 
 function pluginFiles(id: string): Array<{ path: string; content: string }> {
@@ -87,6 +88,58 @@ describe('runPluginInstall 后台任务安装', () => {
     ).rejects.toThrow()
     expect(logs[0]).toContain('[step:1]')
     expect(await readdir(state.rootDir)).toEqual([])
+  })
+
+  it('残留目录默认不动，仅确认同一 ID 后才整目录替换', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const target = join(state.rootDir, 'demo')
+    await mkdir(target)
+    await writeFile(join(target, 'old'), 'old')
+    const input = { source: 'upload' as const, files: pluginFiles('demo') }
+    const opts = { signal: new AbortController().signal, log: vi.fn() }
+    await expect(runPluginInstall(input, opts)).rejects.toThrow('[plugin-conflict:demo]')
+    await expect(runPluginInstall(input, { ...opts, replaceId: 'other' })).rejects.toThrow()
+    expect(await readdir(target)).toEqual(['old'])
+    await runPluginInstall(input, { ...opts, replaceId: 'demo' })
+    expect(await readdir(target)).toEqual(['index.ts', 'plugin.json'])
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
+  it('覆盖安装依赖失败，保留旧版本及本地文件', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const opts = { signal: new AbortController().signal, log: vi.fn() }
+    const input = { source: 'upload' as const, files: pluginFiles('demo') }
+    await runPluginInstall(input, opts)
+    await writeFile(join(state.rootDir, 'demo', 'local'), 'local')
+    vi.mocked(syncPluginRootDeps).mockRejectedValueOnce(new Error('npm failed'))
+    await expect(runPluginInstall(input, { ...opts, replaceId: 'demo' })).rejects.toThrow('npm failed')
+    expect(await readdir(join(state.rootDir, 'demo'))).toContain('local')
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
+  it('目标目录属于不同 ID 时即使确认也不能删除', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const target = join(state.rootDir, 'demo')
+    await mkdir(target)
+    for (const file of pluginFiles('other')) await writeFile(join(target, file.path), file.content, 'base64')
+    await expect(runPluginInstall({ source: 'upload', files: pluginFiles('demo') }, {
+      replaceId: 'demo', signal: new AbortController().signal, log: vi.fn()
+    })).rejects.toThrow('不是可覆盖')
+    expect(await readdir(target)).toContain('plugin.json')
+  })
+
+  it('覆盖时取消，必须恢复原目录', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const target = join(state.rootDir, 'demo')
+    await mkdir(target)
+    await writeFile(join(target, 'old'), 'old')
+    const ctl = new AbortController()
+    await expect(runPluginInstall({ source: 'upload', files: pluginFiles('demo') }, {
+      replaceId: 'demo', signal: ctl.signal,
+      log: line => { if (line.startsWith('[step:3]')) ctl.abort() }
+    })).rejects.toThrow('取消')
+    expect(await readdir(target)).toEqual(['old'])
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
   })
 
   it('signal 已取消：立即中止且不留任何目录', async () => {

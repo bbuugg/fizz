@@ -2277,10 +2277,11 @@ export function createApi(
       request<{ plugins: PluginCatalogItem[] }>("/api/plugins/catalog"),
     /** 后台任务安装插件：立即返回 taskId，轮询 getBackgroundTask 看步骤/日志、cancelBackgroundTask 取消 */
     startPluginInstallTask: (
-      input:
+      input: { replaceId?: string } & (
         | { taskId?: string; source: "catalog"; pluginId: string }
         | { taskId: string; source: "git"; url: string }
         | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
+      )
     ) =>
       request<{ taskId: string }>("/api/plugins/install-task", {
         method: "POST",
@@ -2344,8 +2345,7 @@ export function createApi(
     /**
      * 同步一个插件根的 npm 依赖（各插件目录 `package.json` 的 `dependencies`）。
      *
-     * 走「安装插件」装的会自动装，这个接口只服务**手工拷进去**的插件：点了设置页那颗
-     * 「安装依赖」才跑。`changed: false` = 这个根里没有任何插件声明依赖，什么都没做。
+     * 常规安装自动处理依赖；此接口可用于手工复制的插件。`changed: false` 表示没有声明依赖。
      * 失败时服务端会把 pnpm 的原话放在 400 的 `error` 里（pnpm 没装 / 版本冲突 / 网络不通）。
      */
     syncPluginDeps: () =>
