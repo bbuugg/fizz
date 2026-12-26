@@ -16,6 +16,7 @@
 export * from './types'
 export * from './workspace-config'
 export * from './agent-api'
+export * from './plugin-data'
 export * from './browser'
 export * from './prefs'
 export * from './speech'

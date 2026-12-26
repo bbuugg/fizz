@@ -115,6 +115,11 @@ function hostCnShimCode() {
   return 'export const cn = __FIZZ_HOST__.lib.cn;'
 }
 
+// 外链必须复用宿主单例，不能把 agent-client 打进插件后拿到一份未初始化的 host。
+function hostUtilsShimCode() {
+  return `${hostCnShimCode()}\nexport const openExternal = __FIZZ_HOST__.lib.openExternal;\nexport const triggerBlobDownload = __FIZZ_HOST__.lib.triggerBlobDownload;`
+}
+
 /**
  * Vite 插件：把 React / ReactDOM / `@fizz/ui/*` / `cn` 的 import 指到虚拟 shim 模块。
  *
@@ -127,7 +132,7 @@ export async function hostShimPlugin() {
     ['react/jsx-runtime', jsxRuntimeShimCode()],
     ['react/jsx-dev-runtime', jsxRuntimeShimCode()],
     ['react-dom', reactDomShimCode()],
-    ['@fizz/plugin-sdk/utils', hostCnShimCode()],
+    ['@fizz/plugin-sdk/utils', hostUtilsShimCode()],
     ['@fizz/agent-kit/shared/lib/utils', hostCnShimCode()],
     [
       '@fizz/agent-kit/features/files/MonacoEditor',

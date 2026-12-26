@@ -1,0 +1,100 @@
+.nes-emulator-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+.nes-emulator-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #05070d;
+}
+.nes-emulator-stage iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #05070d;
+}
+.nes-emulator-stage:fullscreen {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+}
+.nes-emulator-stage:fullscreen iframe {
+  flex: 1;
+}
+.nes-emulator-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+  background: var(--background);
+  color: var(--foreground);
+}
+.nes-emulator-empty > * { flex-shrink: 0; }
+.nes-emulator-empty p { max-width: 440px; }
+.nes-emulator-home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  max-width: 800px;
+}
+.nes-emulator-home-help { width: 100%; max-width: 800px; }
+.nes-emulator-home-help p { max-width: none; }
+.nes-emulator-library {
+  width: 100%;
+  max-width: 800px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.nes-emulator-library p { max-width: none; }
+.nes-emulator-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.nes-emulator-game {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.nes-emulator-game-name { overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .nes-emulator-empty { padding: 12px; gap: 12px; }
+}
+.nes-emulator-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--background);
+  color: var(--foreground);
+}

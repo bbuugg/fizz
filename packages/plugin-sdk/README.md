@@ -49,6 +49,10 @@ const handlers: RpcHandlers<Methods> = {
 
 类型不代替输入校验。耗时操作应响应第二个参数的 `signal`。组件从 `@fizz/plugin-sdk/components` 导入，`cn` 从 `@fizz/plugin-sdk/utils` 导入，旧的 `@fizz/ui` 路径仍可用。
 
+打开外部链接使用 `import { openExternal } from '@fizz/plugin-sdk/utils'`（返回 `Promise<{ ok: boolean; error?: string }>`）。构建器会将其映射到宿主的 `@fizz/agent-client/web-host` 实现，保留桌面系统浏览器与 web 兜底分发；不要把持有独立宿主注册表的 agent-client 副本打入插件。此能力需要包含该工具桥的新版 Fizz 宿主。
+
+保存已在内存中的文件可用 `import { triggerBlobDownload } from '@fizz/plugin-sdk/utils'`，调用 `triggerBlobDownload(blob, fileName)`。它复用宿主公共下载实现，保留文件名并延后回收 Blob URL，避免 Safari 尚未读取数据就被回收；触发下载不等于确认用户已保存成功。
+
 1. 在设置 → 插件详情刷新运行状态。按需插件首次调用前显示未激活是正常的。检查挂载耗时、RPC 失败数和进程内存；重启会断开该插件的连接并取消任务。
 2. 安装失败查看后台任务日志；运行异常查看应用日志的 `plugin` 分类。不要记录密钥、请求头或完整用户输入。覆盖安装提交前如依赖安装或常驻挂载失败，会尝试还原旧目录；按需插件首次调用的业务异常不触发回滚，外部数据也不回滚。
 3. 新模板执行 `npm run check:release`，检查类型、构建、版本一致性、npm 实际收包文件和前端注册 ID。`npm pack` 也会自动检查。重命名入口或移动共享文件时同步修改 `check-release.mjs` 和 `package.json.files`。使用新模板前应确保所用 SDK 版本已包含 `/rpc` 和 `/components` 导出。

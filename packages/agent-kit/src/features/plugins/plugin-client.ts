@@ -58,6 +58,8 @@ import {
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
+import { triggerBlobDownload } from '@fizz/agent-client/download-file'
+import { openExternal } from '@fizz/agent-client/web-host'
 import type { WorkbenchSocket } from '@fizz/agent-client/host'
 
 /** 宿主 UI 命名空间：直接是 `@fizz/ui` 根入口的全部导出（新组件无需改任何清单） */
@@ -100,7 +102,7 @@ export interface PluginClientHost {
    * 从这里按属性取图标，所以任意图标都不需要单独打包或维护白名单。
    */
   icons: HostIcons
-  lib: { cn: typeof cn }
+  lib: { cn: typeof cn; openExternal: typeof openExternal; triggerBlobDownload: typeof triggerBlobDownload }
   /** 宿主那份 Monaco 编辑器（插件 import `@fizz/agent-kit/features/files/MonacoEditor` 映射到它） */
   MonacoEditor: typeof MonacoEditor
   /** 宿主的拖拽指针管线（插件 import `@fizz/agent-kit/shared/components/ResizeHandle` 映射到它） */
@@ -332,7 +334,7 @@ function buildHost(pluginId: string, ui: HostUi, icons: HostIcons): PluginClient
     ui,
     Recharts,
     icons,
-    lib: { cn },
+    lib: { cn, openExternal, triggerBlobDownload },
     MonacoEditor,
     useDragResize,
     SegmentedToggle,

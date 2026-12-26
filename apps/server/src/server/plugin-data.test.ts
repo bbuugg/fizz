@@ -1,0 +1,97 @@
+/** 防回归：清理前停止插件、只删除选中数据、不越目录边界；锁、取消和失败路径不留半活运行时。 */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+const f = vi.hoisted(() => ({
+  discover: vi.fn(), stop: vi.fn(), rm: vi.fn(), values: vi.fn(), flush: vi.fn(), eager: vi.fn(), models: vi.fn(),
+  release: vi.fn(), allowMount: vi.fn(), begin: vi.fn(), dataDir: vi.fn(),
+}))
+vi.mock('node:fs/promises', () => ({ rm: f.rm }))
+vi.mock('./plugin-roots', () => ({ discoverServerPlugins: f.discover, pluginDataRoot: () => '/data/plugins', pluginDataDir: f.dataDir }))
+vi.mock('./plugin-runtime', () => ({ invalidatePluginRuntime: f.stop }))
+vi.mock('./plugin-models', () => ({ refreshPluginModels: f.models }))
+vi.mock('./plugin-observability', () => ({ refreshEagerPlugins: f.eager }))
+vi.mock('./state', () => ({ domain: { deletePluginValues: f.values }, store: { flush: f.flush } }))
+vi.mock('./plugin-lifecycle', () => ({ beginPluginEdit: f.begin }))
+import { clearPluginData } from './plugin-data'
+beforeEach(() => {
+  vi.resetAllMocks()
+  f.discover.mockResolvedValue([{ id: 'tools', enabled: true }])
+  f.dataDir.mockReturnValue('/data/plugins/tools')
+  f.begin.mockReturnValue({ release: f.release, allowMount: f.allowMount })
+})
+const options = () => ({ signal: new AbortController().signal, log: vi.fn(), commit: vi.fn() })
+describe('clearPluginData', () => {
+  it.each(['settings', 'secrets'] as const)('只清 %s，不触碰磁盘存储或另一类配置', async category => {
+    const opts = options()
+    await clearPluginData('tools', [category], opts)
+    expect(f.values).toHaveBeenCalledWith('tools', { settings: category === 'settings', secrets: category === 'secrets' })
+    expect(f.flush).toHaveBeenCalledOnce()
+    expect(f.rm).not.toHaveBeenCalled()
+    expect(f.stop).toHaveBeenCalledWith('tools', { restart: false })
+    expect(f.stop.mock.invocationCallOrder[0]).toBeLessThan(f.values.mock.invocationCallOrder[0]!)
+    expect(opts.commit.mock.invocationCallOrder[0]).toBeLessThan(f.stop.mock.invocationCallOrder[0]!)
+    expect(f.eager).toHaveBeenCalledWith('tools', { strict: true })
+    expect(f.release).toHaveBeenCalledOnce()
+  })
+  it('仅清存储只删 ctx.storage 目录，不删代码或设置；停止完成后才删除', async () => {
+    await clearPluginData('tools', ['storage'], options())
+    expect(f.rm).toHaveBeenCalledExactlyOnceWith('/data/plugins/tools', { recursive: true, force: true })
+    expect(f.values).not.toHaveBeenCalled()
+    expect(f.stop.mock.invocationCallOrder[0]).toBeLessThan(f.rm.mock.invocationCallOrder[0]!)
+    expect(f.allowMount.mock.invocationCallOrder[0]).toBeLessThan(f.eager.mock.invocationCallOrder[0]!)
+    expect(f.eager.mock.invocationCallOrder[0]).toBeLessThan(f.release.mock.invocationCallOrder[0]!)
+  })
+  it('组合选择清全部数据，停用插件也允许清理但不强制启用', async () => {
+    f.discover.mockResolvedValue([{ id: 'tools', enabled: false }])
+    await clearPluginData('tools', ['storage', 'settings', 'secrets'], options())
+    expect(f.values).toHaveBeenCalledWith('tools', { settings: true, secrets: true })
+    expect(f.rm).toHaveBeenCalledOnce()
+  })
+  it.each([[], ['unknown'], ['storage', 'storage'], null])('非法类别 %j 不获取锁或停止运行时', async raw => {
+    await expect(clearPluginData('tools', raw, options())).rejects.toThrow()
+    expect(f.begin).not.toHaveBeenCalled()
+    expect(f.stop).not.toHaveBeenCalled()
+  })
+  it('重新发现后已卸载或路径越界，不提交删除；总会释放锁', async () => {
+    f.discover.mockResolvedValueOnce([])
+    await expect(clearPluginData('tools', ['storage'], options())).rejects.toThrow('不存在')
+    f.dataDir.mockReturnValue('/data/plugins/../other')
+    await expect(clearPluginData('tools', ['storage'], options())).rejects.toThrow('目录不合法')
+    expect(f.stop).not.toHaveBeenCalled()
+    expect(f.rm).not.toHaveBeenCalled()
+    expect(f.release).toHaveBeenCalledTimes(2)
+  })
+  it('提交前取消不停止或删除', async () => {
+    const controller = new AbortController()
+    const opts = { ...options(), signal: controller.signal }
+    f.discover.mockImplementation(async () => { controller.abort(); return [{ id: 'tools' }] })
+    await expect(clearPluginData('tools', ['storage'], opts)).rejects.toThrow()
+    expect(opts.commit).not.toHaveBeenCalled()
+    expect(f.rm).not.toHaveBeenCalled()
+    expect(f.release).toHaveBeenCalledOnce()
+  })
+  it('取消已发生或变更锁被其他任务占用时不停止 / 删除', async () => {
+    const controller = new AbortController(); controller.abort()
+    await expect(clearPluginData('tools', ['storage'], { ...options(), signal: controller.signal })).rejects.toThrow()
+    expect(f.begin).not.toHaveBeenCalled()
+    f.begin.mockImplementationOnce(() => { throw new Error('busy') })
+    await expect(clearPluginData('tools', ['storage'], options())).rejects.toThrow('busy')
+    expect(f.stop).not.toHaveBeenCalled()
+    expect(f.rm).not.toHaveBeenCalled()
+  })
+  it('清理后常驻能力恢复失败必须报错，不假报成功，仍释放变更锁', async () => {
+    f.eager.mockRejectedValueOnce(new Error('mount failed'))
+    await expect(clearPluginData('tools', ['settings'], options())).rejects.toThrow('mount failed')
+    expect(f.values).toHaveBeenCalledOnce()
+    expect(f.flush).toHaveBeenCalledOnce()
+    expect(f.release).toHaveBeenCalledOnce()
+  })
+  it('停止失败不删；删除失败仍恢复常驻能力、保留错误并释放锁', async () => {
+    f.stop.mockRejectedValueOnce(new Error('stop failed'))
+    await expect(clearPluginData('tools', ['storage'], options())).rejects.toThrow('stop failed')
+    expect(f.rm).not.toHaveBeenCalled()
+    f.rm.mockRejectedValueOnce(new Error('disk failed'))
+    await expect(clearPluginData('tools', ['storage'], options())).rejects.toThrow('disk failed')
+    expect(f.eager).toHaveBeenCalledOnce()
+    expect(f.release).toHaveBeenCalledTimes(2)
+  })
+})

@@ -1,0 +1,57 @@
+const en = {
+  'FC 模拟器': 'NES Emulator',
+  'WASM 模拟器 · FC / NES': 'WASM emulator · FC / NES',
+  '方向键移动 · Z=A · X=B · Enter 开始': 'Arrows move · Z=A · X=B · Enter start',
+  '选择 ROM 文件': 'Choose ROM file',
+  '更换 ROM': 'Change ROM',
+  '重新开始': 'Restart',
+  '全屏': 'Fullscreen',
+  '退出全屏': 'Exit fullscreen',
+  '全屏失败': 'Could not enter fullscreen',
+  '正在启动 WASM 核心…': 'Starting WASM core…',
+  '启动失败': 'Failed to start',
+  '重试': 'Retry',
+  '选择 NES / FC ROM 文件': 'Choose an NES / FC ROM file',
+  '支持 .nes / .unf / .zip，最大 32 MiB；导入后自动上传并保存到服务端游戏库。':
+    'Supports .nes / .unf / .zip, up to 32 MiB. Imported ROMs are uploaded and saved to the server library.',
+  '插件不内置商业游戏 ROM；请选择你有权使用的 FC / NES ROM 文件开始游戏。':
+    'Commercial game ROMs are not bundled; choose an FC / NES ROM you are authorized to use.',
+
+  '也可以把 ROM 文件拖到这里': 'You can also drop a ROM file here',
+  '只支持 .nes / .unf / .zip 文件': 'Only .nes / .unf / .zip files are supported',
+  'ROM 文件过大': 'ROM file is too large',
+  '读取 ROM 失败': 'Could not read the ROM file',
+  '游戏库': 'Game library',
+  '已保存的游戏': 'Saved games',
+  '下载 ROM': 'Download ROM',
+  '已发起 ROM 下载': 'ROM download requested',
+  '上传 ROM': 'Upload ROM',
+  '选择已上传的游戏开始玩，也可以下载原始 ROM 文件。': 'Choose an uploaded game to play, or download the original ROM file.',
+  '刷新': 'Refresh',
+  '开始游戏': 'Play',
+  '删除': 'Delete',
+  '确认删除': 'Confirm deletion',
+  '取消': 'Cancel',
+  '正在处理…': 'Working…',
+  '正在读取并保存 ROM…': 'Reading and saving ROM…',
+  'ROM 已保存到游戏库': 'ROM saved to the library',
+  'ROM 保存失败（库满或网络异常），本次仍可游玩；请稍后重新导入。': 'Could not save the ROM (library full or network error). You can still play this time; import it again later.',
+  '游戏库加载失败，请重试': 'Could not load the library. Please try again.',
+  '游戏库操作失败，请刷新后重试': 'Library operation failed. Refresh and try again.',
+  '打开链接失败': 'Could not open the link',
+  'ROM 保存在当前 Fizz 服务端，换设备连接同一服务端即可使用。游戏进度存档仍仅保存在当前浏览器。': 'ROMs are saved on this Fizz server and available on other devices connected to it. Game progress remains in the current browser only.',
+  '最多 128 个文件 / 256 MiB；同一服务端的使用者共享此游戏库。': 'Up to 128 files / 256 MiB. Users of the same server share this library.',
+  '还没有保存的游戏，导入 ROM 后会自动保存。': 'No saved games yet. Imported ROMs are saved automatically.',
+  '仅删除服务端 ROM，不会删除浏览器中的进度存档。确认删除？': 'Only the server ROM will be deleted, not browser game saves. Delete it?',
+  '获取 NES 游戏': 'Get NES games',
+  'NES 游戏分类': 'NES games',
+  'Morphcat Games 官方页面': 'Morphcat Games official page',
+  '有免费和付费的 NES 自制游戏，选择明确提供 .nes ROM 下载的作品。': 'Free and paid NES homebrew games. Choose titles that explicitly offer .nes ROM downloads.',
+  'NES 游戏开发者的发布页面，购买前确认商品包含 NES ROM，而不只是 PC 版。': 'The NES developer’s official releases. Before buying, confirm the product includes an NES ROM, not only a PC version.',
+  '请遵守作者许可，仅上传和使用你有权使用的 ROM。': 'Respect the author’s license. Only upload and use ROMs you are authorized to use.'
+}
+export const messages = {
+  zh: Object.fromEntries(Object.keys(en).map((key) => [key, key])) as Record<string, string>,
+  en
+}
+export type MessageKey = keyof typeof en

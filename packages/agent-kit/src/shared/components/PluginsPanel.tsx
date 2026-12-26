@@ -116,11 +116,12 @@ import { ttsPlayback } from '@fizz/agent-client/tts'
 import { stopAutoReadAloud } from '@fizz/agent-kit/features/chat/auto-read-aloud'
 import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
 import type { SpeechProviderInfo, TtsProviderInfo } from '@fizz/contracts'
+import { PluginClearDataDialog } from '@fizz/agent-kit/features/plugins/PluginClearDataDialog'
 import { PluginDiagnosticsPanel } from '@fizz/agent-kit/features/plugins/PluginDiagnosticsPanel'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/contracts'
+import type { BackgroundTaskLogLine, BackgroundTaskStatus, PluginDataCategory } from '@fizz/contracts'
 import {
   PLUGIN_INSTALL_STEPS,
   cleanInstallLogText,
@@ -1564,6 +1565,9 @@ export function PluginsPanel({
   const [pendingUninstall, setPendingUninstall] = useState<string | null>(null)
   /** 卸载确认框里的勾选项：是否同时删除插件数据（设置 / 密钥 / 存储），默认保留 */
   const [deletePluginData, setDeletePluginData] = useState(false)
+  const [clearDataOpen, setClearDataOpen] = useState(false)
+  const clearDataRunningRef = useRef(false)
+  const clearDataContextRef = useRef({ active: true })
   /** 选本地插件目录的隐藏 input（常挂树上、靠 ref 触发：每次新建 input 在 Safari 上会掉权限） */
   const installInputRef = useRef<HTMLInputElement | null>(null)
   /** 选插件压缩包的隐藏 input */
@@ -1614,6 +1618,13 @@ export function PluginsPanel({
    */
   const api = app.api
   const ready = Boolean(api)
+  useEffect(() => { setClearDataOpen(false) }, [api, configPluginId])
+  useEffect(() => {
+    const context = { active: true }
+    clearDataContextRef.current = context
+    clearDataRunningRef.current = false
+    return () => { context.active = false }
+  }, [api])
   const copy = COPY
 
   /** 改清单，并同步 `dataRef`（异步流程要读**刚写的**那一份，不是渲染快照） */
@@ -1696,6 +1707,40 @@ export function PluginsPanel({
       setRestartingId(null)
       await load()
       refreshSurfaces()
+    }
+  }
+
+  const clearData = async (id: string, categories: PluginDataCategory[], report: (lines: string[]) => void): Promise<boolean> => {
+    if (!api || busy || clearDataRunningRef.current) return false
+    clearDataRunningRef.current = true
+    const context = clearDataContextRef.current
+    const current = () => context.active
+    const taskId = globalThis.crypto?.randomUUID?.() ?? `clear-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    markBusy(id, true)
+    try {
+      const started = await api.clearPluginData({ pluginId: id, taskId, categories })
+      while (current()) {
+        const { task, logs } = await api.getBackgroundTask(started.taskId)
+        if (!current()) return false
+        report(logs.map(line => line.text))
+        if (task.status !== 'running') {
+          if (task.status !== 'done') throw new Error(task.error || tr('插件数据清理未完成'))
+          toast.success(tr('所选插件数据已清除'))
+          return true
+        }
+        await new Promise(resolve => setTimeout(resolve, 600))
+      }
+      return false
+    } catch (error) {
+      if (current()) toast.error(tr('插件数据清理失败：{error}', { error: messageOf(error) }))
+      return false
+    } finally {
+      markBusy(id, false)
+      if (current()) {
+        clearDataRunningRef.current = false
+        await load()
+        refreshSurfaces()
+      }
     }
   }
 
@@ -2687,6 +2732,13 @@ export function PluginsPanel({
             }
           />
           <SettingsActionRow
+            title={tr('清除数据')}
+            description={tr('选择清除插件的设置值、密钥与凭据或存储数据，不卸载插件。')}
+            destructive
+            disabled={busy || !ready}
+            onClick={() => setClearDataOpen(true)}
+          />
+          <SettingsActionRow
             title={
               uninstallingIds.includes(configPlugin.id) ? (
                 <span className="inline-flex items-center gap-1.5">
@@ -2697,7 +2749,7 @@ export function PluginsPanel({
                 tr('卸载插件')
               )
             }
-            description={tr('把它的文件从磁盘删掉，设置值和启停记录也会一起清除')}
+            description={tr('删除插件文件和启停记录；设置、密钥及存储数据默认保留。')}
             destructive
             disabled={busyIds.includes(configPlugin.id)}
             onClick={() => {
@@ -2707,6 +2759,13 @@ export function PluginsPanel({
           />
         </SettingsGroup>
       </section>
+      <PluginClearDataDialog
+        key={configPlugin.id}
+        open={clearDataOpen}
+        pluginName={pluginNameOf(configPlugin.manifest.i18n, configPlugin.name)}
+        onOpenChange={setClearDataOpen}
+        onConfirm={(categories, report) => clearData(configPlugin.id, categories, report)}
+      />
       {uninstallConfirmDialog}
       {installConfirmDialog}
       {installTaskDialog}

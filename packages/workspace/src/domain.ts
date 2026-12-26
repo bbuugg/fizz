@@ -3481,15 +3481,15 @@ export class AgentDomain {
   }
 
   /**
-   * 卸载插件并勾选「同时删除数据」时，清掉它留下的设置值（含密钥密文）。
+   * 本方法默认同时清掉设置值和密钥；详情页清理可分别选择两类，不触碰其他插件数据。
    *
    * 默认卸载**保留**设置值：插件 id 是 manifest.id，重新装回来会挂到同一条记录上，
    * 可以直接接着用上一次的配置。只有明确要彻底删除时才调这里，避免敏感凭据留在 store 里。
    */
-  deletePluginValues(pluginId: string): void {
+  deletePluginValues(pluginId: string, categories: { settings: boolean; secrets: boolean } = { settings: true, secrets: true }): void {
     this.store.mutate((d) => {
-      delete d.pluginValues[pluginId]
-      delete d.pluginSecrets[pluginId]
+      if (categories.settings) delete d.pluginValues[pluginId]
+      if (categories.secrets) delete d.pluginSecrets[pluginId]
     })
   }
 

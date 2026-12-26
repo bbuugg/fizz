@@ -2291,6 +2291,11 @@ export function createApi(
       request<import('@fizz/contracts').PluginDiagnostics>("/api/plugins/diagnostics", {
         method: "POST", body: JSON.stringify({ pluginId, action }),
       }),
+    /** 选择性清除插件数据；通过后台任务停止运行时并清理，不删除插件文件。 */
+    clearPluginData: (input: import('@fizz/contracts').ClearPluginDataInput) =>
+      request<{ taskId: string }>("/api/plugins/clear-data", {
+        method: "POST", body: JSON.stringify(input),
+      }),
     restartPlugin: (pluginId: string, taskId: string) =>
       request<{ taskId: string }>("/api/plugins/restart", {
         method: "POST", body: JSON.stringify({ pluginId, taskId }),

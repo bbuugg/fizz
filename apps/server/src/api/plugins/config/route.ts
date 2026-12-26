@@ -26,6 +26,7 @@ import { discoverServerPlugins } from '@/lib/server/plugin-roots'
 import { domain } from '@/lib/server/state'
 import { refreshPluginModels  } from '@/lib/server/plugin-models'
 import { invalidatePluginRuntime } from '@/lib/server/plugin-runtime'
+import { editingPlugin } from '@/lib/server/plugin-lifecycle'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
@@ -80,6 +81,7 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(400, '缺少 values')
   }
 
+  if (editingPlugin(body.id)) return jsonError(409, '插件正在变更')
   const all = await discoverServerPlugins()
   const target = all.find((d) => d.id === body.id)
   if (!target) return jsonError(404, '这个插件不存在或没被扫描到（可能已被删除）')
@@ -115,6 +117,8 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (Object.keys(patch).length === 0) return jsonError(400, '没有任何可保存的设置项')
 
+  // 发现与 inspect 都会 await：另一客户端可能已开始清理，写入前必须复查。
+  if (editingPlugin(target.id)) return jsonError(409, '插件正在变更')
   try {
     domain.savePluginValues(
       target.id,
