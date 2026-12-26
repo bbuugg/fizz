@@ -1,0 +1,21 @@
+{
+  "id": "snow-fox",
+  "name": "桌宠 · 小麦",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "银发狐耳、白衣执笛的小麦会散步、追鼠标，还能感知 AI 工作状态。轻点摸头，按住身体拖动，点击爪印查看好感度、饥饿值和衣橱。",
+  "i18n": {
+    "en": {
+      "name": "Wheat the Fox",
+      "description": "Silver-haired Wheat carries a flute, takes walks, follows the cursor and reacts to agent activity. Tap to pet, drag to move, or tap the paw for affection, hunger and outfits.",
+      "surface.fox.title": "Wheat"
+    }
+  },
+  "client": {
+    "entry": "client.js",
+    "surfaces": [{ "kind": "view", "id": "fox", "title": "小麦", "placement": "overlay" }]
+  }
+}

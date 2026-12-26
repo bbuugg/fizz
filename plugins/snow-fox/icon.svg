@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="hair" x2=".84" y2="1"><stop stop-color="#fff9f3"/><stop offset=".48" stop-color="#e2e9ff"/><stop offset="1" stop-color="#8597c7"/></linearGradient>
+    <radialGradient id="skin"><stop stop-color="#fff4eb"/><stop offset="1" stop-color="#f3bdc4"/></radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="31" fill="#2c385c"/>
+  <path fill="url(#hair)" d="M13 55L10 34Q6 14 34 12Q55 12 55 33L61 48L46 44L50 54Z"/>
+  <path fill="#ff9e98" d="M11 55L28 46H39L55 53Q38 71 11 55"/>
+  <path fill="white" stroke="#dfaa64" d="M19 59L24 49L32 57L39 48L46 59Q32 66 19 59"/>
+  <g transform="rotate(-10 32 31)">
+    <path fill="url(#hair)" stroke="#7d91bd" d="M13 27Q4 15 7 3Q21 7 27 17L37 16Q45 4 56 3Q60 18 51 28"/>
+    <path fill="#d9a7bb" d="M14 22L10 8L23 17ZM42 17L53 8L50 22Z"/>
+    <path fill="url(#skin)" d="M14 29Q23 13 48 26L46 41Q40 50 31 52Q14 46 14 29"/>
+    <path fill="url(#hair)" d="M15 48Q2 15 31 13Q54 11 51 45L44 32L40 21L41 29L30 28L27 20L27 29L17 28Z"/>
+    <g fill="#48759a" stroke="#39243e" stroke-width="1.4"><path d="M18 33Q23 30 27 35Q21 38 18 33Z"/><path d="M34 35Q39 30 44 33Q40 38 34 35Z"/></g>
+    <g fill="white"><circle cx="22" cy="33" r="1"/><circle cx="38" cy="33" r="1"/></g>
+    <path stroke="#bc415b" stroke-width="1.7" stroke-linecap="round" fill="none" d="M27 44Q31 46 35 43"/>
+    <path stroke="#d84b46" stroke-width="2" d="M48 39V51M13 39V51"/>
+    <g transform="translate(48 23)" stroke="#8596bb" stroke-width=".6" fill="white"><ellipse rx="8" ry="3"/><ellipse rx="8" ry="3" transform="rotate(60)"/><ellipse rx="8" ry="3" transform="rotate(120)"/><circle r="2.4" fill="#ecbc61"/></g>
+  </g>
+</svg>
