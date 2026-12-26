@@ -3,7 +3,7 @@
  *
  * | 宿主 | 落盘方式 | 内存 |
  * |---|---|---|
- * | desktop | 系统保存框 → 每片 `host.fileSaveChunk(path, data, append)` | **无上限**（逐片落盘） |
+ * | desktop | 系统保存框 → 每片 `host.fileSaveChunk(id, data)` | **无上限**（逐片落盘） |
  * | web / Chromium | `showSaveFilePicker()` → `FileSystemWritableFileStream.write()` | **无上限**（逐片落盘） |
  * | web / Firefox·Safari | 攒 `Uint8Array[]` → `close()` 时 `new Blob(parts)` + `<a download>` | **仍随文件增长** |
  *
@@ -66,27 +66,16 @@ export async function createSink(name: string): Promise<TransferSink | null> {
   // ---------- 1. desktop：系统保存框 + 逐片追加 ----------
   //
   // 以宿主实际提供的保存能力为准，缺失时回退到浏览器保存。
-  if (host?.fileAskSavePath && host.fileSaveChunk) {
-    const path = await host.fileAskSavePath(name)
-    if (!path) return null // 用户取消：一个请求都不发
-    // 第一片截断创建（于是「同名文件直接覆盖」天然成立），其余追加
-    let append = false
+  if (host?.fileAskSavePath && host.fileSaveChunk && host.fileFinishSave) {
+    const session = await host.fileAskSavePath(name)
+    if (!session) return null
+    const { path, id } = session
     return {
       localPath: path,
       streaming: true,
-      write: async (chunk) => {
-        const written = await host.fileSaveChunk!(path, chunk, append)
-        if (written === null) throw new Error(`写盘失败：${path}`)
-        append = true
-      },
-      close: async () => {
-        // 每片都已经被主进程落盘了，收尾无事可做
-      },
-      abort: async () => {
-        // 删掉半份文件：分片协议下它是**真实存在且内容完整**的一堆前缀字节，
-        // 留着就是一个「看起来成功」的坏文件（与远端 abort 同一类问题）
-        if (append) await host.fileRemovePath?.(path)
-      }
+      write: chunk => host.fileSaveChunk!(id, chunk),
+      close: () => host.fileFinishSave!(id, true),
+      abort: () => host.fileFinishSave!(id, false)
     }
   }
 

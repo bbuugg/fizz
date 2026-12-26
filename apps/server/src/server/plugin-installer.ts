@@ -100,7 +100,7 @@ async function refreshAfterInstall(pluginId: string): Promise<void> {
 
 export async function runPluginInstall(
   input: PluginInstallTaskInput,
-  options: { signal: AbortSignal; log: (line: string) => void; replaceId?: string }
+  options: { signal: AbortSignal; log: (line: string) => void; replaceId?: string; commit?: () => void }
 ): Promise<void> {
   const { signal, log } = options
   const rootDir = serverPluginRoots()[0]?.dir
@@ -112,11 +112,15 @@ export async function runPluginInstall(
   let lockKey: string | undefined
   const backup = `${tempDir}.previous`
   let restoreTo: string | undefined
+  let stoppedId: string | undefined
 
   const rollback = async (): Promise<void> => {
     await rm(tempDir, { recursive: true, force: true }).catch(() => {})
     try {
-      if (finalDir) await rm(finalDir, { recursive: true, force: true, maxRetries: 3 })
+      if (finalDir) {
+        await invalidatePluginRuntime(basename(finalDir), { restart: false })
+        await rm(finalDir, { recursive: true, force: true, maxRetries: 3 })
+      }
       if (restoreTo) {
         await rename(backup, restoreTo)
         log(`已恢复原插件目录：${restoreTo}`)
@@ -125,7 +129,7 @@ export async function runPluginInstall(
       if (restoreTo) log(`自动恢复失败，原目录保留在 ${backup}`)
       throw err
     }
-    if (finalDir) await invalidatePluginRuntime(basename(finalDir))
+    if (stoppedId) await refreshAfterInstall(stoppedId)
   }
 
   try {
@@ -182,7 +186,9 @@ export async function runPluginInstall(
       }
       if (!options.replaceId) throw new Error(`[plugin-conflict:${id}] 插件目录已存在：${target}`)
       throwIfAborted(signal)
-      await invalidatePluginRuntime(id)
+      stoppedId = id
+      await invalidatePluginRuntime(id, { restart: false })
+      throwIfAborted(signal)
       await rename(target, backup)
       restoreTo = target
       log(`已暂存原目录，准备全新安装：${target}`)
@@ -225,6 +231,7 @@ export async function runPluginInstall(
     throwIfAborted(signal)
     await refreshAfterInstall(manifest.id)
     throwIfAborted(signal)
+    options.commit?.()
     committed = true
     if (restoreTo) {
       await rm(backup, { recursive: true, force: true, maxRetries: 3 })

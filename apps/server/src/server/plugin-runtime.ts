@@ -95,7 +95,7 @@ async function disposeRuntime(entry: PluginRuntime): Promise<void> {
 }
 
 /** 作废某个插件（或全部）的长驻运行时；停用 / 卸载 / 改设置后调用 */
-export async function invalidatePluginRuntime(pluginId?: string): Promise<void> {
+export async function invalidatePluginRuntime(pluginId?: string, options?: { restart?: boolean }): Promise<void> {
   for (const [key, task] of pending) {
     if (!pluginId || key === runtimeKey(pluginId)) cancelledMounts.add(task)
   }
@@ -115,6 +115,8 @@ export async function invalidatePluginRuntime(pluginId?: string): Promise<void> 
   }
   // 声明了 manifest.eager 的常驻插件（任意 id）：配置改变或停用时按同一通用声明重挂 / 摘除，
   // 不等下一次打开插件页面。动态 import 避免与 plugin-observability 形成静态环。
+  // 覆盖安装先释放旧目录，等新目录就绪或旧目录恢复后才允许重挂。
+  if (options?.restart === false) return
   const { refreshEagerPlugins } = await import('./plugin-observability')
   await refreshEagerPlugins(pluginId)
 }

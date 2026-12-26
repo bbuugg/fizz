@@ -1794,7 +1794,7 @@ export function createApi(
      * 单文件复用 `/media` 路由（它本来就整块吐出文件体）；`isDir` 时改走
      * `/files?zip=`，由服务端把文件夹打包成 zip —— 浏览器只能下单个文件，目录必须先打包。
      * 桌面与 web 是同一个地址，差别只在 `fetchImpl` 走 IPC 桥还是真网络。
-     * 整块进内存大文件（见 `lib/download-file.ts` 的说明）。
+     * 提供 write 时由宿主按需拉取并串行写盘；浏览器默认整份 Blob 保存。
      * `includeIgnored` 只用于目录且须用户确认，不受文件树显示隐藏/忽略项开关影响。
      */
     async downloadWorkspaceFile(

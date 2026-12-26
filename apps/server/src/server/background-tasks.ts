@@ -112,8 +112,14 @@ export interface StartBackgroundTaskInput {
    * `log` 是这条任务专属的日志入口（写进状态栏那张清单，可展开查看）：
    * 慢慢跑的活儿应该把关键节点和外部输出（git 的进度 / 报错原文）写进去 ——
    * 用户看不到「为什么还没好」时，日志就是唯一的解释。
+   * 调用 commit() 前仍允许取消；它会检查取消信号并同步关闭取消入口，只用于不可逆提交。
    */
-  run: (signal: AbortSignal, log: BackgroundTaskLogger, report: (done: number, total: number) => void) => Promise<BackgroundTaskOutcome | void>
+  run: (
+    signal: AbortSignal,
+    log: BackgroundTaskLogger,
+    report: (done: number, total: number) => void,
+    commit: () => void
+  ) => Promise<BackgroundTaskOutcome | void>
 }
 
 /** 等待结果：任务结束，或等待方主动撤（`detached`） */
@@ -176,6 +182,8 @@ interface Entry {
   /** 日志行（上限 MAX_LOG_LINES，超了从最老的丢） */
   logs: BackgroundTaskLogLine[]
   controller: AbortController
+  /** 不可逆的提交已开始，取消只能等待真实终态。 */
+  committed?: boolean
   /** 「转到后台」：只让等待方撤，任务继续 */
   detachCtrl: AbortController
   done: Promise<void>
@@ -204,6 +212,10 @@ function notifyChanged(): void {
     // 事件总线不可用：清单轮询会兜住
   }
   for (const wake of [...changeWaiters]) wake()
+}
+
+function canCancel(entry: Entry): boolean {
+  return entry.status === 'running' && !entry.committed && !entry.controller.signal.aborted
 }
 
 /** 到点就 resolve 的 promise：`signal` 不 abort 则永不 settle */
@@ -243,7 +255,7 @@ function toView(entry: Entry): BackgroundTaskView {
     ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
     ...(entry.path ? { path: entry.path } : {}),
     ...(entry.transferProgress ? { transferProgress: entry.transferProgress } : {}),
-    cancelable: entry.status === 'running' && !entry.controller.signal.aborted,
+    cancelable: canCancel(entry),
     ...(last ? { lastLog: last.text } : {}),
     logCount: entry.logs.length,
     ...(entry.result !== undefined ? { hasResult: true } : {}),
@@ -328,7 +340,7 @@ function handleOf(entry: Entry): BackgroundTaskHandle {
     },
     cancel: async () => {
       if (entry.status !== 'running') return toView(entry)
-      entry.controller.abort()
+      if (canCancel(entry)) entry.controller.abort()
       await entry.done
       return toView(entry)
     },
@@ -377,7 +389,7 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
    * 由它自己的 `done` 链走，新任务不该被它拖住。
    */
   const previous = tasks.get(id)
-  if (previous && previous.status === 'running' && !previous.controller.signal.aborted) {
+  if (previous && canCancel(previous)) {
     previous.controller.abort()
   }
   tasks.set(id, entry)
@@ -424,7 +436,7 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
   if (entry.hardTimeoutAt !== undefined) {
     const remaining = Math.max(0, entry.hardTimeoutAt - Date.now())
     const timer = setTimeout(() => {
-      if (entry.status !== 'running') return
+      if (!canCancel(entry)) return
       entry.hardTimedOut = true
       try {
         log(
@@ -444,6 +456,10 @@ export function startBackgroundTask(input: StartBackgroundTaskInput): Background
     try {
       const outcome = (await input.run(entry.controller.signal, log, (done, total) => {
         entry.transferProgress = { done, total }
+      }, () => {
+        entry.controller.signal.throwIfAborted()
+        entry.committed = true
+        notifyChanged()
       })) ?? {}
       if (entry.hardTimedOut) {
         entry.status = 'failed'
@@ -567,8 +583,7 @@ export function stopSessionRunning(sessionId: string): number {
   let stopped = 0
   for (const entry of tasks.values()) {
     if (entry.sessionId !== sessionId) continue
-    if (entry.status !== 'running') continue
-    if (entry.controller.signal.aborted) continue
+    if (!canCancel(entry)) continue
     entry.controller.abort()
     stopped += 1
   }
@@ -587,8 +602,7 @@ export function stopSessionSubagents(sessionId: string): number {
   for (const entry of tasks.values()) {
     if (entry.sessionId !== sessionId) continue
     if (entry.kind !== 'subagent') continue
-    if (entry.status !== 'running') continue
-    if (entry.controller.signal.aborted) continue
+    if (!canCancel(entry)) continue
     entry.controller.abort()
     stopped += 1
   }
@@ -609,8 +623,7 @@ export function stopSessionSubagents(sessionId: string): number {
 export function stopAllRunning(): number {
   let stopped = 0
   for (const entry of tasks.values()) {
-    if (entry.status !== 'running') continue
-    if (entry.controller.signal.aborted) continue
+    if (!canCancel(entry)) continue
     entry.controller.abort()
     stopped += 1
   }

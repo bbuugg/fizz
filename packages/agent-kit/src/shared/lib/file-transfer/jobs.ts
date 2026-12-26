@@ -133,16 +133,17 @@ export function downloadJob(
 ) {
   return runTransfer({ ...meta, kind: 'download', run: async (signal, onProgress) => {
     const host = getAgentHostOrNull()
-    const desktop = !!(host?.fileAskSavePath && host.fileSaveChunk)
+    const desktop = !!(host?.fileAskSavePath && host.fileSaveChunk && host.fileFinishSave)
     const sink = desktop ? await createSink(meta.name) : null
     if (desktop && !sink) throw new DOMException('Canceled', 'AbortError')
     // 在本机管理器里另存时，不允许用源路径本身作为逐块覆盖的落点。
-    if (meta.source === 'file-manager' && sink?.localPath === meta.remotePath) {
-      throw new Error(t('请选择不同于源文件的保存路径'))
-    }
     try {
+      if (meta.source === 'file-manager' && sink?.localPath === meta.remotePath) {
+        throw new Error(t('请选择不同于源文件的保存路径'))
+      }
       signal.throwIfAborted()
       await fetchFile({ signal, onProgress, write: sink?.write })
+      signal.throwIfAborted()
       await sink?.close()
       return { localPath: sink?.localPath ?? undefined, handedOff: !sink }
     } catch (err) {

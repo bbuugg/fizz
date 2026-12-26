@@ -43,6 +43,7 @@ vi.mock('./conversation-hooks', () => ({ invalidateConversationHooks: vi.fn(asyn
 vi.mock('./speech/providers', () => ({ invalidateSpeechProviders: vi.fn() }))
 vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
 
+import { invalidatePluginRuntime } from './plugin-runtime'
 import { syncPluginRootDeps } from './plugin-deps'
 import { runPluginInstall } from './plugin-installer'
 
@@ -100,7 +101,12 @@ describe('runPluginInstall 后台任务安装', () => {
     await expect(runPluginInstall(input, opts)).rejects.toThrow('[plugin-conflict:demo]')
     await expect(runPluginInstall(input, { ...opts, replaceId: 'other' })).rejects.toThrow()
     expect(await readdir(target)).toEqual(['old'])
-    await runPluginInstall(input, { ...opts, replaceId: 'demo' })
+    vi.mocked(invalidatePluginRuntime).mockClear()
+    const commit = vi.fn()
+    await runPluginInstall(input, { ...opts, replaceId: 'demo', commit })
+    expect(invalidatePluginRuntime).toHaveBeenNthCalledWith(1, 'demo', { restart: false })
+    expect(invalidatePluginRuntime).toHaveBeenLastCalledWith('demo')
+    expect(commit).toHaveBeenCalledOnce()
     expect(await readdir(target)).toEqual(['index.ts', 'plugin.json'])
     expect(await readdir(state.rootDir)).toEqual(['demo'])
   })

@@ -86,7 +86,7 @@ export function StatusBarItem({ ctx }: { ctx: ClientContext }) {
 
           {data && providers.length === 0 && !loading && (
             <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
-              <Gauge aria-hidden className="size-6 text-muted-foreground/60" />
+              <Gauge aria-hidden className="size-6 text-muted-foreground" />
               <p className="text-xs text-muted-foreground">{t('还没有可显示的 AI 账号')}</p>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 {t('在插件设置里填写 API Key，或登录 Claude Code / Codex / GitHub Copilot / Gemini CLI 后会自动显示')}

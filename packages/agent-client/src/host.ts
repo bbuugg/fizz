@@ -402,21 +402,10 @@ export interface AgentHost {
    * **必须可选** —— web 端没有 host（`getAgentHostOrNull()` 回 `null`），
    * 且宿主有无本机文件系统是**运行时**才知道的事。
    */
-  fileAskSavePath?(defaultName: string): Promise<string | null>
-  /**
-   * 把**一片**字节写到 `target`（`append = false` 时截断，即第一片），返回实际路径；
-   * 失败返回 `null`（由渲染端收成 `failed`，不抛）。分片传输下载落盘用。
-   *
-   * 与 `zmodem.saveFileTo` 的区别就是「追加一片」vs「一次写完整份」—— 别互相顶替。
-   */
-  fileSaveChunk?(target: string, data: Uint8Array, append: boolean): Promise<string | null>
-  /**
-   * 删掉一个**文件**（取消下载时收拾落点上的半份文件）。只删文件、不递归，
-   * `true` = 删掉了或本来就不存在，`false` = 没删成。分片传输下载落盘用。
-   *
-   * 不实现（web）= 渲染端自己收尾（FSA 支 `stream.abort()`，Blob 支丢弃数组）。
-   */
-  fileRemovePath?(target: string): Promise<boolean>
+  fileAskSavePath?(defaultName: string): Promise<{ path: string; id: string } | null>
+  /** 仅向保存框签发的临时文件会话顺序追加；提交前不修改原文件。 */
+  fileSaveChunk?(id: string, data: Uint8Array): Promise<void>
+  fileFinishSave?(id: string, commit: boolean): Promise<void>
   /**
    * 打开**浏览器画面**连接（会话 screencast + 状态）；渲染端据此实时显示 Agent 操作的浏览器。
    * 不实现（web）= 浏览器实现打 `/api/browser`。

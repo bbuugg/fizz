@@ -14,6 +14,7 @@
  */
 import { SFTP_CHUNK_BYTES } from '@fizz/contracts/agent-api'
 import type { SftpAbortInput } from '@fizz/contracts/agent-api'
+import { t } from '@fizz/i18n'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
@@ -251,7 +252,14 @@ export async function runDownload(input: RunDownloadInput): Promise<DownloadOutc
    * 回 `null`，这里**一个分片请求都不发、清单里也不留任何记录**。反过来先 `addTransfer`
    * 的话，用户会看到一条永远停在 0% 的「已取消」，还得自己清掉。
    */
-  const sink = await (input.sink ? input.sink() : createSink(name))
+  let sink: TransferSink | null
+  try {
+    sink = await (input.sink ? input.sink() : createSink(name))
+  } catch (error) {
+    // 保存框确认后，目录可能不可写，创建临时文件也会失败。
+    toast.error(error instanceof Error ? error.message : String(error))
+    return 'failed'
+  }
   if (!sink) return 'skipped'
 
   const id = newTransferId()
@@ -275,9 +283,8 @@ export async function runDownload(input: RunDownloadInput): Promise<DownloadOutc
   try {
     // 空文件：一个请求都不发（`eof` 判定在 size === 0 上没有意义），直接把落点收尾
     if (size <= 0) {
-      await sink.close()
-      // 空文件也一样：`close()` 期间点了取消就按取消收场（与下面的成功路径同一条规矩）
       if (controller.signal.aborted) throw new TransferCanceled()
+      await sink.close()
       useAgentStore.getState().settleTransfer(id, 'done', { localPath: sink.localPath ?? undefined })
       return 'done'
     }
@@ -325,9 +332,10 @@ export async function runDownload(input: RunDownloadInput): Promise<DownloadOutc
       if (res.eof) break
     }
 
-    await sink.close()
-    // 同上传：最后一片刚落地时点了取消，不该报 done（用户点的取消要算数）
+    // 提交前可取消；一旦替换成功，不能再把完整文件报为取消。
     if (controller.signal.aborted) throw new TransferCanceled()
+    if (offset !== size) throw new Error(t('下载长度不符：预期 {expected} 字节，实际 {actual} 字节', { expected: size, actual: offset }))
+    await sink.close()
     useAgentStore.getState().settleTransfer(id, 'done', { localPath: sink.localPath ?? undefined })
 
     /**

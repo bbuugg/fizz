@@ -9,6 +9,7 @@
 /** IPC 通道名（主进程与 preload 共用，别手抄字符串） */
 export const AGENT_IPC = {
   http: 'agent:http',
+  httpRead: 'agent:http:read',
   httpCancel: 'agent:http:cancel',
   sseOpen: 'agent:sse:open',
   sseChunk: 'agent:sse:chunk',
@@ -45,14 +46,14 @@ export const AGENT_IPC = {
   zmodemAskSavePath: 'agent:zmodem:askSavePath',
   zmodemSaveFileTo: 'agent:zmodem:saveFileTo',
   /**
-   * SFTP 分片传输落盘的两条通道：选保存位置 / **追加**一片。
+   * 文件下载：选保存位置并创建临时文件 / 追加一片 / 提交或放弃。
    *
    * 与上面 zmodem 那两条**刻意并列、不合并**：`zmodemSaveFileTo` 是「一次写完整份、
    * `fs.writeFile` 覆盖」，传输要的是「追加一片」。混用会让两边的注释都跟实际行为对不上。
    */
   fileAskSavePath: 'agent:file:askSavePath',
   fileSaveChunk: 'agent:file:saveChunk',
-  fileRemovePath: 'agent:file:removePath',
+  fileFinishSave: 'agent:file:finishSave',
   /**
    * WebSocket 桥（状态推送 / 节点工作台）。
    *
@@ -75,6 +76,7 @@ export interface AgentTransportRequest {
   body?: string
   /** Optional renderer-generated id for canceling an in-flight one-shot request. */
   requestId?: string
+  streamBody?: boolean
 }
 
 export interface AgentHttpResponse {
@@ -83,6 +85,8 @@ export interface AgentHttpResponse {
   headers: [string, string][]
   /** 一次性响应的整个 body（ArrayBuffer 可直接喂给 `new Response(...)`） */
   body: ArrayBuffer
+  /** true 时 body 为空，按 requestId 逐片拉取。 */
+  streamed?: boolean
 }
 
 export interface AgentSseOpenRequest extends AgentTransportRequest {
@@ -199,6 +203,7 @@ export interface DroppedFile {
 export interface AgentTransportBridge {
   /** 一次性请求 */
   request(input: AgentTransportRequest): Promise<AgentHttpResponse>
+  readBody(requestId: string): Promise<Uint8Array | null>
   /** 中止一条正在主进程执行的一次性请求 */
   cancelRequest(requestId: string): Promise<void>
   /** 打开一条 SSE 读流；chunk / end 通过订阅回调送达 */
@@ -244,22 +249,9 @@ export interface AgentTransportBridge {
   /** ZMODEM：把字节写到指定路径，返回实际路径（失败返回 null） */
   zmodemSaveFileTo(target: string, data: Uint8Array): Promise<string | null>
   /** SFTP 分片传输：弹系统保存框，返回用户选定的绝对路径（用户取消返回 null） */
-  fileAskSavePath(defaultName: string): Promise<string | null>
-  /**
-   * SFTP 分片传输：把**一片**字节写到 `target`，返回实际路径（失败返回 null）。
-   *
-   * `append = false` 时截断（第一片），`true` 时追加 —— 与 `zmodemSaveFileTo` 的
-   * 「整份覆盖」语义不同，别互相顶替。
-   */
-  fileSaveChunk(target: string, data: Uint8Array, append: boolean): Promise<string | null>
-  /**
-   * SFTP 分片传输：删掉**一个文件**（取消下载时收拾落点上的半份文件）。
-   *
-   * 只删文件、**不递归**（传目录进来会失败并回 `false`）—— 免得变成一条「渲染端能 `rm -rf`
-   * 任意路径」的通道。路径本来就是用户自己在保存框里选的，`true` = 删掉了或本来就不存在
-   * （幂等），`false` = 没删成（失败 / 是目录）。
-   */
-  fileRemovePath(target: string): Promise<boolean>
+  fileAskSavePath(defaultName: string): Promise<{ path: string; id: string } | null>
+  fileSaveChunk(id: string, data: Uint8Array): Promise<void>
+  fileFinishSave(id: string, commit: boolean): Promise<void>
   /** 用系统默认浏览器打开链接（仅 http/https/mailto，失败返回 error） */
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>
   /** 用系统默认程序打开本地路径（文件夹 / 文件均可），失败返回 error */

@@ -60,9 +60,14 @@ export async function fetchBlob(url: string, options: DownloadFileOptions = {}):
 async function requestDownload(url: string, options: DownloadFileOptions): Promise<Response> {
   options.signal?.throwIfAborted()
   const res = await (options.fetchImpl ?? defaultFetch)(url, {
+    // 宿主 fetch 的内部选项，不发到网络，也不改变服务端内容协商。
+    ...(options.write ? { fizzStream: true } : {}),
     headers: options.headers, ...(options.signal ? { signal: options.signal } : {})
   })
-  options.signal?.throwIfAborted()
+  if (options.signal?.aborted) {
+    await res.body?.cancel().catch(() => undefined)
+    options.signal.throwIfAborted()
+  }
   if (!res.ok) throw new DownloadError(`下载失败（HTTP ${res.status}）`, res.status)
   return res
 }
@@ -116,6 +121,7 @@ export async function downloadFile(
       done += part.value.byteLength
       onProgress?.(done, total)
     }
+    if (total && done !== total) throw new DownloadError(`下载长度不符：预期 ${total} 字节，实际 ${done} 字节`, response.status)
     if (!write) triggerBlobDownload(new Blob(chunks, { type: response.headers.get('content-type') ?? '' }), fileName)
     else if (!done) await write(new Uint8Array())
   } catch (error) {

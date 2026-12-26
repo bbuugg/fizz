@@ -1260,6 +1260,7 @@ type InstallTaskDialogProps = {
     error: string
     logs: BackgroundTaskLogLine[]
     cancelling: boolean
+    cancelable?: boolean
   }
   tr: ReturnType<typeof useT>
   onCancel: () => void
@@ -1375,7 +1376,7 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
               <Button variant="destructive" onClick={() => onReplace(conflict[1]!)}>{tr('强制覆盖')}</Button>
             </>
           ) : running ? (
-            <Button variant="outline" onClick={onCancel} disabled={task.cancelling}>
+            <Button variant="outline" onClick={onCancel} disabled={task.cancelling || task.cancelable === false}>
               {task.cancelling ? (
                 <>
                   <Loader2 className="size-3.5 animate-spin" />
@@ -1545,8 +1546,9 @@ export function PluginsPanel({
     error: string
     logs: BackgroundTaskLogLine[]
     cancelling: boolean
+    cancelable?: boolean
   } | null>(null)
-  const installTaskCtlRef = useRef<{ aborted: boolean; serverStarted: boolean } | null>(null)
+  const installTaskCtlRef = useRef<{ aborted: boolean; submitted: boolean; serverStarted: boolean } | null>(null)
   const installTaskNameRef = useRef('')
   /** 用户刚点了「取消安装」，正在等服务端杀 npm 并回滚 */
   const [cancellingDeps, setCancellingDeps] = useState(false)
@@ -1760,7 +1762,7 @@ export function PluginsPanel({
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
         : `install-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const ctl = { aborted: false, serverStarted: false }
+    const ctl = { aborted: false, submitted: false, serverStarted: false }
     installTaskCtlRef.current = ctl
     installTaskNameRef.current = label
     // 插件库选择弹窗保持打开，安装过程弹窗叠在它上面；关闭安装弹窗后回到列表并同步安装状态
@@ -1776,14 +1778,18 @@ export function PluginsPanel({
       const input = await buildInput(taskId)
       if (ctl.aborted || installTaskCtlRef.current !== ctl) return
       retryInputRef.current = input
+      ctl.submitted = true
       const result = await api.startPluginInstallTask({ ...input, replaceId })
       ctl.serverStarted = true
       if (ctl.aborted || installTaskCtlRef.current !== ctl) {
         // 点取消时启动请求还在路上：服务端刚收到任务就立刻补一发取消
-        await api.cancelBackgroundTask(result.taskId).catch(() => undefined)
+        await api.cancelBackgroundTask(result.taskId).catch(err => {
+          toast.error(messageOf(err))
+          setInstallTask(prev => prev?.taskId === taskId ? { ...prev, cancelling: false } : prev)
+        })
       }
     } catch (err) {
-      if (ctl.aborted || installTaskCtlRef.current !== ctl) return
+      if ((ctl.aborted && !ctl.submitted) || installTaskCtlRef.current !== ctl) return
       const text = messageOf(err)
       setInstallTask((prev) =>
         prev && prev.taskId === taskId
@@ -1826,6 +1832,7 @@ export function PluginsPanel({
                 status: nextStatus,
                 error: detail.task.error ?? '',
                 logs: detail.logs,
+                cancelable: detail.task.cancelable,
                 cancelling: nextStatus === 'running' ? prev.cancelling : false
               }
             : prev
@@ -1851,12 +1858,14 @@ export function PluginsPanel({
   }, [pollingInstallTaskId, api])
 
   const cancelInstallTask = async (): Promise<void> => {
-    if (!api || !installTask || installTask.status !== 'running' || installTask.cancelling) return
+    if (!api || !installTask || installTask.status !== 'running' || installTask.cancelling || installTask.cancelable === false) return
     const { taskId } = installTask
     const ctl = installTaskCtlRef.current
     if (ctl) ctl.aborted = true
     setInstallTask((prev) => (prev ? { ...prev, cancelling: true } : prev))
     if (!ctl?.serverStarted) {
+      // 请求已发出时由启动回包补取消，轮询确认最终结果，不能提前宣称回滚成功。
+      if (ctl?.submitted) return
       // 还在本地打包/编码阶段，服务端任务尚未登记：直接标取消
       setInstallTask((prev) =>
         prev && prev.taskId === taskId

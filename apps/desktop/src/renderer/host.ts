@@ -285,16 +285,17 @@ function createIpcFetch(bridge: AgentTransportBridge): typeof fetch {
     const signal = init?.signal
     if (signal?.aborted) throw new DOMException('请求已中止', 'AbortError')
 
+    const streamBody = (init as (RequestInit & { fizzStream?: boolean }) | undefined)?.fizzStream === true
+    const requestId = `http-${httpRequestPrefix}-${++httpRequestSeq}`
     let res: Awaited<ReturnType<AgentTransportBridge['request']>>
     if (signal) {
-      const requestId = `http-${httpRequestPrefix}-${++httpRequestSeq}`
       res = await invokeWithAbort(
         signal,
-        () => bridge.request({ ...request, requestId }),
+        () => bridge.request({ ...request, requestId, streamBody }),
         () => bridge.cancelRequest(requestId)
       )
     } else {
-      res = await bridge.request(request)
+      res = await bridge.request(streamBody ? { ...request, requestId, streamBody } : request)
     }
     if (DEV) {
       console.log(`[api] ← ${res.status} ${method} ${request.path}（${Date.now() - started}ms）`)
@@ -302,7 +303,16 @@ function createIpcFetch(bridge: AgentTransportBridge): typeof fetch {
         console.log(`[api]   res: ${truncateLog(res.body)}`)
       }
     }
-    return new Response(NULL_BODY_STATUS.has(res.status) ? null : res.body, {
+    // 不预取：写盘完成后下载器才会再次 read，背压直接传回主进程。
+    const body = res.streamed ? new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const chunk = await bridge.readBody(requestId)
+        if (chunk === null) controller.close()
+        else controller.enqueue(chunk)
+      },
+      cancel: () => bridge.cancelRequest(requestId)
+    }, { highWaterMark: 0 }) : res.body
+    return new Response(NULL_BODY_STATUS.has(res.status) ? null : body, {
       status: res.status,
       statusText: res.statusText,
       headers: res.headers
@@ -871,9 +881,8 @@ export const desktopHost: AgentHost = {
    * 也不再边收边落盘」，而且不报错。
    */
   fileAskSavePath: (defaultName) => window.fizzHost.fileAskSavePath(defaultName),
-  fileSaveChunk: (target, data, append) =>
-    window.fizzHost.fileSaveChunk(target, data, append),
-  fileRemovePath: (target) => window.fizzHost.fileRemovePath(target),
+  fileSaveChunk: (id, data) => window.fizzHost.fileSaveChunk(id, data),
+  fileFinishSave: (id, commit) => window.fizzHost.fileFinishSave(id, commit),
   /**
    * 终端：**容器型项目**走服务端的 `docker exec`（`openBridgeContainerTerminal`，经 IPC 桥
    * 连内部 loopback 的 `/api/terminal`）；其余仍是主进程 node-pty（本机 PTY，web 端则是

@@ -34,6 +34,7 @@ export function createAgentTransportBridge(): AgentTransportBridge {
     request: (input: AgentTransportRequest) =>
       ipcRenderer.invoke(AGENT_IPC.http, input) as Promise<AgentHttpResponse>,
 
+    readBody: (requestId) => ipcRenderer.invoke(AGENT_IPC.httpRead, requestId),
     cancelRequest: (requestId: string) =>
       ipcRenderer.invoke(AGENT_IPC.httpCancel, requestId) as Promise<void>,
 
@@ -108,14 +109,11 @@ export function createAgentTransportBridge(): AgentTransportBridge {
       ipcRenderer.invoke(AGENT_IPC.zmodemSaveFileTo, target, data) as Promise<string | null>,
 
     fileAskSavePath: (defaultName: string) =>
-      ipcRenderer.invoke(AGENT_IPC.fileAskSavePath, defaultName) as Promise<string | null>,
+      ipcRenderer.invoke(AGENT_IPC.fileAskSavePath, defaultName),
 
     // `data` 走结构化克隆到主进程是 `Uint8Array`，主进程直接交给 `fs`，渲染端不做编码
-    fileSaveChunk: (target: string, data: Uint8Array, append: boolean) =>
-      ipcRenderer.invoke(AGENT_IPC.fileSaveChunk, target, data, append) as Promise<string | null>,
-
-    fileRemovePath: (target: string) =>
-      ipcRenderer.invoke(AGENT_IPC.fileRemovePath, target) as Promise<boolean>,
+    fileSaveChunk: (id, data) => ipcRenderer.invoke(AGENT_IPC.fileSaveChunk, id, data),
+    fileFinishSave: (id, commit) => ipcRenderer.invoke(AGENT_IPC.fileFinishSave, id, commit),
 
     openExternal: (url: string) =>
       ipcRenderer.invoke(AGENT_IPC.openExternal, url) as Promise<{ ok: boolean; error?: string }>,

@@ -21,6 +21,8 @@
  * 桌面端不必再单独维护一套 IPC。
  */
 import { BrowserWindow, ClipboardItem, clipboard, dialog, ipcMain, shell, type WebContents } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { createDownload, pullBody } from './download'
 import { promises as fs } from 'node:fs'
 import {
   AGENT_IPC,
@@ -66,7 +68,10 @@ interface StreamHandle {
   sender: WebContents
 }
 
+const downloads = new Map<string, { sender: WebContents; file?: Awaited<ReturnType<typeof createDownload>> }>()
+
 interface HttpRequestHandle {
+  body?: ReturnType<typeof pullBody>
   controller: AbortController
   sender: WebContents
 }
@@ -158,6 +163,11 @@ function dropStreamsOf(sender: WebContents): void {
 
 /** 页面卸载 / 窗口关闭时中止它发起的普通 HTTP 请求（例如仍在上传的附件）。 */
 function dropHttpRequestsOf(sender: WebContents): void {
+  for (const [id, session] of downloads) {
+    if (session.sender !== sender) continue
+    downloads.delete(id)
+    void session.file?.finish(false).catch(console.warn)
+  }
   for (const [id, handle] of httpRequests) {
     if (handle.sender !== sender) continue
     httpRequests.delete(id)
@@ -257,12 +267,22 @@ export function registerAgentTransportIpc(): void {
     const controller = new AbortController()
     const requestId = input.requestId
     const key = requestId ? httpRequestKey(event.sender, requestId) : undefined
+    const handle: HttpRequestHandle = { controller, sender: event.sender }
     if (key) {
       hookLifecycle(event.sender)
-      httpRequests.set(key, { controller, sender: event.sender })
+      httpRequests.set(key, handle)
     }
     try {
       const res = await backendManager.fetch(buildRequest(input, controller.signal))
+      // 仅显式下载走拉流；错误响应仍交给一次性 JSON 错误处理。
+      if (key && input.streamBody && res.ok && res.body) {
+        controller.signal.throwIfAborted()
+        const body = pullBody(res.body)
+        handle.body = body
+        controller.signal.addEventListener('abort', () => { void body.cancel().catch(() => {}) }, { once: true })
+        return { status: res.status, statusText: res.statusText, headers: [...res.headers.entries()],
+          streamed: true, body: new ArrayBuffer(0) }
+      }
       const body = await res.arrayBuffer()
       return {
         status: res.status,
@@ -271,9 +291,23 @@ export function registerAgentTransportIpc(): void {
         body
       }
     } finally {
-      if (key && httpRequests.get(key)?.controller === controller) {
+      if (key && !handle.body && httpRequests.get(key) === handle) {
         httpRequests.delete(key)
       }
+    }
+  })
+
+  ipcMain.handle(AGENT_IPC.httpRead, async (event, requestId: string) => {
+    const key = httpRequestKey(event.sender, requestId)
+    const handle = httpRequests.get(key)
+    if (!handle?.body || handle.sender !== event.sender) throw new Error('下载流已关闭')
+    let finished = true
+    try {
+      const chunk = await handle.body.read()
+      finished = chunk === null
+      return chunk
+    } finally {
+      if (finished && httpRequests.get(key) === handle) httpRequests.delete(key)
     }
   })
 
@@ -573,51 +607,41 @@ export function registerAgentTransportIpc(): void {
     }
   )
 
-  // ---------- SFTP 分片传输的落盘通道 ----------
-  //
-  // 与 zmodem 那两条**并列不合并**（`fileSaveChunk` 是追加语义，见 `channels.ts`）。
-  // 浏览器端没有这两条：那边的下载落盘由渲染端自己走 FSA / Blob（见 `@fizz/agent-kit` 的
-  // `shared/lib/file-transfer/sink.ts`）。
+  // ---------- 文件下载的临时落盘会话（普通下载和 SFTP 共用） ----------
 
-  /** 弹系统保存框，返回用户选定的落点（下载落盘用；取消返回 null，不是错误） */
-  ipcMain.handle(
-    AGENT_IPC.fileAskSavePath,
-    async (event, defaultName: string): Promise<string | null> =>
-      askSavePathFor(event.sender, defaultName)
-  )
-
-  /**
-   * 追加一片。`append = false` 时截断（第一片）→ 于是「同名文件直接覆盖」这条语义
-   * 天然成立。失败返回 null，由渲染端收成 failed（不抛，IPC 抛异常会把渲染端调用点
-   * 变成未捕获 rejection）。
-   */
-  ipcMain.handle(
-    AGENT_IPC.fileSaveChunk,
-    async (_event, target: string, data: Uint8Array, append: boolean): Promise<string | null> => {
-      try {
-        // ⚠️ `data` 经结构化克隆过来已经是 `Uint8Array`，`fs` 直接吃得下（Node 的
-        // `BinaryLike`）—— **不要**再 `Buffer.from` 包一层，那会多复制一份 4MB
-        if (append) await fs.appendFile(target, data)
-        else await fs.writeFile(target, data)
-        return target
-      } catch {
+  // 保存框签发会话，窗口切换页面时也必须回收尚未提交的临时文件。
+  ipcMain.handle(AGENT_IPC.fileAskSavePath, async ({ sender }, name: string) => {
+    hookLifecycle(sender)
+    const id = randomUUID()
+    downloads.set(id, { sender })
+    try {
+      const path = await askSavePathFor(sender, name)
+      if (!path || !downloads.has(id)) return null
+      const file = await createDownload(path)
+      const session = downloads.get(id)
+      if (!session) {
+        await file.finish(false)
         return null
       }
+      session.file = file
+      return { path, id }
+    } finally {
+      if (!downloads.get(id)?.file) downloads.delete(id)
     }
-  )
-
-  /**
-   * 删掉落点上的半份文件（取消下载时用）。只删文件、**不递归** —— `fs.rm` 不给 `recursive`
-   * 时对目录抛 `EISDIR`，于是「渲染端能 `rm -rf` 任意路径」这条口子天然关着。
-   * `force: true` 让「本来就不存在」也算成功（幂等）。
-   */
-  ipcMain.handle(AGENT_IPC.fileRemovePath, async (_event, target: string): Promise<boolean> => {
-    try {
-      await fs.rm(target, { force: true })
-      return true
-    } catch {
-      return false
+  })
+  ipcMain.handle(AGENT_IPC.fileSaveChunk, async ({ sender }, id: string, data: Uint8Array) => {
+    const session = downloads.get(id)
+    if (!session?.file || session.sender !== sender) throw new Error('保存会话已关闭')
+    await session.file.write(data)
+  })
+  ipcMain.handle(AGENT_IPC.fileFinishSave, async ({ sender }, id: string, commit: boolean) => {
+    const session = downloads.get(id)
+    if (!session?.file || session.sender !== sender) {
+      if (commit) throw new Error('保存会话已关闭')
+      return
     }
+    downloads.delete(id)
+    await session.file.finish(commit === true)
   })
 }
 

@@ -11,6 +11,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
 import { resolveTheme } from '@fizz/agent-kit'
 import { desktopHost } from './host'
+import { widgetDragHandle } from './widget-drag'
 
 function report(type: 'ready' | 'failed') { window.fizzWindow.widgetRequest({ type }) }
 
@@ -37,6 +38,7 @@ export function WidgetRoot({ widgetKey }: { widgetKey: string }) {
       }
     }
   }, [widgetKey])
+  const dragHandle = useMemo(() => widgetDragHandle(widget.setPosition), [widget])
   const [status, setStatus] = useState<WidgetStatus>('idle')
   const [notice, setNotice] = useState('')
   useEffect(() => {
@@ -73,8 +75,8 @@ export function WidgetRoot({ widgetKey }: { widgetKey: string }) {
     <div data-widget-shell="" className="group fixed inset-0 overflow-hidden" style={{ background: surface.widget?.transparent === false ? 'var(--background)' : 'transparent' }}>
       <PluginClientSurface key={surface.clientRev} app={app} id={surface.id} kind="view" pluginId={surface.pluginId}
         clientRev={surface.clientRev} inline widget={widget} agentStatus={status} onWidgetState={report} className="widget-slot absolute inset-0" />
-      <div data-widget-controls="" className="absolute top-0 right-0 flex max-w-full justify-end opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-        {surface.widget?.draggable !== false && <Button className="app-drag h-6 flex-1 cursor-grab select-none" variant="secondary" size="sm"
+      <div data-widget-controls="" className="absolute top-0 right-0 z-10 flex max-w-full justify-end opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        {surface.widget?.draggable !== false && <Button {...dragHandle} variant="secondary" size="sm"
           title={move} aria-label={move} onKeyDown={e => {
             const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
             const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')

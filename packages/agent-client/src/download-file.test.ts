@@ -34,6 +34,12 @@ describe('下载进度', () => {
     expect(progress).toHaveBeenLastCalledWith(2, 0)
   })
 
+  it('使用宿主分片接口时显式请求流式响应，并拒绝提前 EOF', async () => {
+    const fetchImpl = vi.fn(async () => response({ 'content-length': '4' }))
+    await expect(downloadFile('/file', 'a', { fetchImpl, write: async () => {} })).rejects.toThrow('长度不符')
+    expect(fetchImpl).toHaveBeenCalledWith('/file', expect.objectContaining({ fizzStream: true }))
+  })
+
   it('空文件也创建目标', async () => {
     const write = vi.fn(async () => {})
     await downloadFile('/empty', 'a', { fetchImpl: async () => new Response(null), write })

@@ -7,6 +7,7 @@ export const COMMON: Record<string, string> = {
   '请选择不同于源文件的保存路径': 'Choose a different path from the source file',
   '批量上传': 'Batch upload',
   '批量下载': 'Batch download',
+  '下载长度不符：预期 {expected} 字节，实际 {actual} 字节': 'Download size mismatch: expected {expected} bytes, got {actual} bytes',
   '文件传输': 'File transfers',
   '传输': 'Transfers',
   '文件管理器': 'File manager',

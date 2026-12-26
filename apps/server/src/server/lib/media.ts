@@ -61,6 +61,11 @@ export function parseRangeHeader(
   return { start, end }
 }
 
+// toWeb 默认按块计数，不能把 fs 的字节水位当成允许预读的块数。
+export function fileBody(abs: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
+  return Readable.toWeb(createReadStream(abs, range), { strategy: { highWaterMark: 1 } }) as ReadableStream<Uint8Array>
+}
+
 /** 组装媒体响应（整文件 200 / 分包 206 的统一入口） */
 export function mediaResponse(
   abs: string,
@@ -77,16 +82,12 @@ export function mediaResponse(
   const range = parseRangeHeader(rangeHeader, size)
   if (!range) {
     return new Response(
-      method === 'HEAD' ? null : (Readable.toWeb(createReadStream(abs)) as ReadableStream),
+      method === 'HEAD' ? null : fileBody(abs),
       { status: 200, headers: { ...base, 'content-length': String(size) } }
     )
   }
   return new Response(
-    method === 'HEAD'
-      ? null
-      : (Readable.toWeb(
-          createReadStream(abs, { start: range.start, end: range.end })
-        ) as ReadableStream),
+    method === 'HEAD' ? null : fileBody(abs, range),
     {
       status: 206,
       headers: {

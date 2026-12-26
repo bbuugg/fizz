@@ -7,10 +7,9 @@
  * 这里**不做 Range**：下载就是要整份，`mediaResponse` 的分包能力留给上面的
  * `/api/files/content`（预览用）。
  */
-import { createReadStream, promises as fs } from 'node:fs'
-import { Readable } from 'node:stream'
+import { promises as fs } from 'node:fs'
 import { describeError, jsonError } from '@/app/api/_lib/auth'
-import { mimeOf } from '@/lib/server/lib/media'
+import { fileBody, mimeOf } from '@/lib/server/lib/media'
 import { zipDirectory } from '@/lib/server/lib/zip'
 import { baseNameOf, normalizeTarget } from '@/lib/server/file-manager/paths'
 
@@ -22,7 +21,7 @@ export async function GET(request: Request) {
     const name = baseNameOf(abs)
 
     if (!stat.isDirectory()) {
-      return new Response(Readable.toWeb(createReadStream(abs)) as ReadableStream, {
+      return new Response(fileBody(abs), {
         headers: {
           'content-type': mimeOf(abs),
           'content-length': String(stat.size),

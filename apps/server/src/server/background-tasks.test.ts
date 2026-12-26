@@ -22,6 +22,23 @@ afterEach(() => {
 })
 
 describe('background-tasks · 硬上限与结果', () => {
+  it('提交后的备份清理不可取消，取消请求等待并返回真实终态', async () => {
+    let release!: () => void
+    const cleanup = new Promise<void>(resolve => { release = resolve })
+    const handle = startBackgroundTask({
+      id: 'install-commit', kind: 'plugin-install', title: 'install',
+      run: async (signal, _log, _report, commit) => {
+        commit()
+        await cleanup
+        signal.throwIfAborted()
+      }
+    })
+    const canceled = handle.cancel()
+    release()
+    expect(handle.view().cancelable).toBe(false)
+    expect((await canceled)?.status).toBe('done')
+  })
+
   it('到硬上限杀任务并标成 failed + [hard timeout]，与用户取消区分', async () => {
     vi.useFakeTimers()
     const handle = startBackgroundTask({
