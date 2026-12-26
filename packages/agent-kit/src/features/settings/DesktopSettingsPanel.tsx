@@ -12,7 +12,7 @@
  * `platform` / `form` 挑到这儿。`platform` 是必须的 —— 菜单里出现哪几项按宿主过滤
  * （手机版没有「快捷键」，见 `sections.ts`）。
  */
-import { useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SettingsNavList } from '@fizz/ui/settings-navigation'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -24,6 +24,10 @@ import type {
 } from '@fizz/agent-kit/features/settings/types'
 import { buildSettingsGroups, resolveInitialTab } from '@fizz/agent-kit/features/settings/sections'
 import { SettingsContent } from '@fizz/agent-kit/features/settings/SettingsContent'
+import {
+  SettingsNavigationProvider,
+  type SettingsNavigationValue
+} from '@fizz/agent-kit/features/settings/navigation'
 import { SettingsFooter } from '@fizz/agent-kit/features/settings/SettingsFooter'
 
 export function DesktopSettingsPanel({
@@ -49,10 +53,42 @@ export function DesktopSettingsPanel({
   // （例如手机版被传了 `shortcuts`），退回第一项，别渲染菜单里没有的空白页。
   const [ownTab, setOwnTab] = useState<string>(() => resolveInitialTab(groups, initialTab))
   const tab = resolveInitialTab(groups, tabProp ?? ownTab)
-  const selectTab = (next: string): void => {
+  /** 桌面内联子页栈：和手机页面栈同一套「每一级都入栈 / 返回弹一层」语义，只是不播横滑。 */
+  const [stack, setStack] = useState<Array<{
+    tab: string
+    subpage: string
+    params?: Record<string, string>
+    title: string
+  }>>([])
+  const [stackTab, setStackTab] = useState(tab)
+  const selectTab = useCallback((next: string): void => {
+    setStack([])
+    setStackTab(next)
     if (tabProp === undefined) setOwnTab(next)
     onTabChange?.(next)
-  }
+  }, [tabProp, onTabChange])
+  useEffect(() => {
+    if (stackTab === tab) return
+    setStackTab(tab)
+    setStack([])
+  }, [tab, stackTab])
+  const activeStack = stackTab === tab ? stack : []
+  const top = activeStack[activeStack.length - 1]
+  const navigation = useMemo<SettingsNavigationValue>(() => ({
+    openTab: (next, title) => {
+      void title
+      selectTab(next)
+    },
+    openSubpage: (subpage, target) => {
+      setStackTab(tab)
+      setStack((prev) => [
+        ...(stackTab === tab ? prev : []),
+        { tab, subpage, params: target.params, title: target.title }
+      ])
+    },
+    back: () => setStack((prev) => prev.slice(0, -1)),
+    stacked: false
+  }), [selectTab, stackTab, tab])
 
   return (
     <div className={cn('flex min-h-0 flex-1 gap-2 pr-2', className)}>
@@ -71,7 +107,9 @@ export function DesktopSettingsPanel({
           再切到「模型」，新分组会停在底部而不是顶部）。孩子本来就会随 tab 重挂。
         */}
         <div key={tab} className="min-h-0 flex-1 overflow-auto no-scrollbar">
-          <SettingsContent tab={tab} {...common} />
+          <SettingsNavigationProvider value={navigation}>
+            <SettingsContent tab={tab} subpage={top?.subpage} params={top?.params} {...common} />
+          </SettingsNavigationProvider>
         </div>
       </div>
     </div>

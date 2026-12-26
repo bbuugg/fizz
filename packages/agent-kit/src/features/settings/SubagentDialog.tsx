@@ -151,6 +151,11 @@ export function SubagentDialog({
 }) {
   const tr = useT()
   const formId = useId()
+  const nameId = `${formId}-name`
+  const descriptionId = `${formId}-description`
+  const instructionsId = `${formId}-instructions`
+  const stepsId = `${formId}-steps`
+  const modelId = `${formId}-model`
   const [draft, setDraft] = useState<SubagentDraft>(initial)
   const [error, setError] = useState<SubagentFormError | 'save' | null>(null)
   const [saving, setSaving] = useState(false)
@@ -218,9 +223,11 @@ export function SubagentDialog({
           }}
         >
           <div className="space-y-1.5">
-            <div className="text-xs font-medium">{tr('名称')}</div>
+            <label htmlFor={nameId} className="text-xs font-medium">{tr('名称')}</label>
             <Input
               variant="muted"
+              id={nameId}
+              name="name"
               value={draft.name}
               maxLength={SUBAGENT_NAME_MAX}
               placeholder={tr('例如：文档核对')}
@@ -229,9 +236,11 @@ export function SubagentDialog({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium">{tr('用途')}</div>
+            <label htmlFor={descriptionId} className="text-xs font-medium">{tr('用途')}</label>
             <Textarea
               variant="muted"
+              id={descriptionId}
+              name="description"
               value={draft.description}
               maxLength={SUBAGENT_DESCRIPTION_MAX}
               rows={3}
@@ -241,9 +250,11 @@ export function SubagentDialog({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium">{tr('指令（可选）')}</div>
+            <label htmlFor={instructionsId} className="text-xs font-medium">{tr('指令（可选）')}</label>
             <Textarea
               variant="muted"
+              id={instructionsId}
+              name="instructions"
               value={draft.instructions}
               maxLength={SUBAGENT_INSTRUCTIONS_MAX}
               rows={3}
@@ -280,11 +291,13 @@ export function SubagentDialog({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <div className="text-xs font-medium">{tr('步数上限')}</div>
+              <label htmlFor={stepsId} className="text-xs font-medium">{tr('步数上限')}</label>
               <Input
                 variant="muted"
+                id={stepsId}
+                name="maxSteps"
                 value={draft.maxSteps}
                 inputMode="numeric"
                 placeholder={tr('默认 80')}
@@ -293,7 +306,7 @@ export function SubagentDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <div className="text-xs font-medium">{tr('模型')}</div>
+              <label htmlFor={modelId} className="text-xs font-medium">{tr('模型')}</label>
               <Select
                 value={draft.model}
                 items={{
@@ -302,7 +315,7 @@ export function SubagentDialog({
                 }}
                 onValueChange={(value) => patch({ model: value })}
               >
-                <SelectTrigger variant="muted" className="h-9 w-full text-sm">
+                <SelectTrigger id={modelId} variant="muted" className="h-9 w-full text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

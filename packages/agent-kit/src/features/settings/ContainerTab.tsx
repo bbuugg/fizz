@@ -59,7 +59,15 @@ import {
 } from '@fizz/contracts'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
 import {
   CONTAINER_ENV_IMAGES,
   type ContainerEnvId,
@@ -135,7 +143,7 @@ function ImageRow({
   }
 
   return (
-    <div className="space-y-2 rounded-lg border border-border/60 p-3">
+    <div className="space-y-2 border-b border-border/60 px-3.5 py-3 last:border-b-0">
       <div className="flex items-start gap-2">
         {/*
           图标只表达「这个镜像在不在」，**不跟构建状态联动**：构建中换成 spinner 会让
@@ -377,7 +385,7 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
     })
 
   return (
-    <section className="space-y-2">
+    <section className="space-y-2 px-3.5 py-3">
       <div className="flex items-center gap-1.5 text-sm font-medium">
         <Globe className="size-3.5" />
         {tr('公网访问')}
@@ -483,7 +491,7 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
          * 域名有了、外面却进不来 —— 公网入口是独立端口，没启用时外面连不上。
          * 服务端只认「端口真的在监听」，所以这里不是错误、是还差一步。
          */
-        <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs leading-5 text-muted-foreground">
+        <div className="flex items-start gap-2 rounded-lg bg-muted/40 p-2.5 text-xs leading-5 text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0 space-y-1">
             <div className="font-medium text-foreground">{tr('域名已保存，但公网入口端口没在监听')}</div>
@@ -495,7 +503,7 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
           </div>
         </div>
       ) : (
-        <div className="space-y-1.5 rounded-lg border border-border/60 p-2.5">
+        <div className="space-y-1.5 rounded-lg bg-muted/40 p-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline">{tr('已启用')}</Badge>
             <span className="text-xs text-muted-foreground">
@@ -629,7 +637,7 @@ function DockerConnectionSection({ app, onSaved }: { app: AgentApp; onSaved: () 
   }
 
   return (
-    <section className="space-y-3">
+    <section className="space-y-3 px-3.5 py-3">
       <div className="flex items-center gap-1.5 text-sm font-medium">
         <Plug className="size-3.5" />
         {tr('Docker 连接')}
@@ -783,18 +791,21 @@ function ContainerRuntimeSection({ app, onSaved }: { app: AgentApp; onSaved: () 
   }
 
   return (
-    <section className="space-y-3">
+    <section className="space-y-3 px-3.5 py-3">
       <div className="flex items-center gap-1.5 text-sm font-medium">
         <Box className="size-3.5" />
         {tr('容器启动与镜像')}
       </div>
-      <div className="space-y-1.5">
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('冷启动时等待容器内 Agent 就绪的超时，默认 {n} 秒。', {
-            n: DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC
-          })}
-        </p>
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="text-sm text-foreground">{tr('容器启动超时')}</div>
+          <p className="text-xs leading-4 text-muted-foreground">
+            {tr('冷启动时等待容器内 Agent 就绪的超时，默认 {n} 秒。', {
+              n: DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC
+            })}
+          </p>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
           <NumberField
             variant="muted"
             value={wakeSec}
@@ -814,10 +825,10 @@ function ContainerRuntimeSection({ app, onSaved }: { app: AgentApp; onSaved: () 
               max: MAX_CONTAINER_WAKE_TIMEOUT_SEC
             })}
             aria-label={tr('容器启动超时')}
-            className="w-28 font-mono"
+            className="w-24 font-mono"
           />
           <span className="text-xs text-muted-foreground">{tr('秒')}</span>
-        </div>
+        </span>
       </div>
 
       <div className="space-y-2">
@@ -869,7 +880,7 @@ function ContainerRuntimeSection({ app, onSaved }: { app: AgentApp; onSaved: () 
   )
 }
 
-export function ContainerTab({ app }: { app: AgentApp }) {
+export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
   const api = app.api
   const projects = useStateValue<ContainerProjectsSnapshot>('containerProjects', EMPTY_PROJECTS)
@@ -879,6 +890,11 @@ export function ContainerTab({ app }: { app: AgentApp }) {
   /** 正在触发构建的键（请求往返期间按钮立即禁用，不等下一份快照） */
   const [pending, setPending] = useState<string | null>(null)
   const [rebuilding, setRebuilding] = useState<string | null>(null)
+  /** 根页 + 四个钻取页：公网访问、Docker 连接、运行配置、镜像管理。 */
+  const view = subpage === 'public' || subpage === 'docker' || subpage === 'runtime' || subpage === 'images'
+    ? subpage
+    : 'root'
+  const { openSubpage } = useSettingsNavigation()
 
   const refresh = useCallback(async () => {
     if (!api) {
@@ -946,21 +962,80 @@ export function ContainerTab({ app }: { app: AgentApp }) {
   }
 
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('访问入口')}>
-        <PublicAccessSection app={app} />
-      </SettingsSectionGroup>
+    <SettingsPage>
+      {view === 'root' && (
+        <SettingsGroup
+          title={tr('运行环境')}
+          footer={tr('公网入口、Docker 连接与运行环境镜像。')}
+        >
+          <SettingsRow
+            title={tr('公网访问')}
+            description={tr('项目预览的域名与访问入口')}
+            onClick={() => openSubpage('public', { title: tr('公网访问') })}
+          />
+          <SettingsRow
+            title={tr('Docker 连接')}
+            description={tr('自动检测失败时手动指定 socket 或 TCP 地址')}
+            onClick={() => openSubpage('docker', { title: tr('Docker 连接') })}
+          />
+          <SettingsRow
+            title={tr('运行配置')}
+            description={tr('容器启动等待超时与镜像 tag 覆盖')}
+            onClick={() => openSubpage('runtime', { title: tr('运行配置') })}
+          />
+          <SettingsRow
+            title={tr('镜像管理')}
+            description={tr('检测、构建与重建运行环境镜像')}
+            value={snapshot ? (snapshot.available ? tr('Docker 可用') : tr('Docker 不可用')) : tr('检测中…')}
+            onClick={() => openSubpage('images', { title: tr('镜像管理') })}
+          />
+        </SettingsGroup>
+      )}
 
-      <SettingsSectionGroup title={tr('Docker 连接')}>
-        <DockerConnectionSection app={app} onSaved={() => void refresh()} />
-      </SettingsSectionGroup>
+      {view === 'public' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('公网访问')}
+            backLabel={tr('返回运行环境')}
+          />
+          <SettingsGroup title={tr('访问入口')}>
+            <PublicAccessSection app={app} />
+          </SettingsGroup>
+        </>
+      )}
 
-      <SettingsSectionGroup title={tr('运行配置')}>
-        <ContainerRuntimeSection app={app} onSaved={() => void refresh()} />
-      </SettingsSectionGroup>
+      {view === 'docker' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('Docker 连接')}
+            backLabel={tr('返回运行环境')}
+          />
+          <SettingsGroup title={tr('Docker 连接')}>
+            <DockerConnectionSection app={app} onSaved={() => void refresh()} />
+          </SettingsGroup>
+        </>
+      )}
 
-      <SettingsSectionGroup title={tr('镜像管理')}>
-      <div className="flex items-start gap-2">
+      {view === 'runtime' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('运行配置')}
+            backLabel={tr('返回运行环境')}
+          />
+          <SettingsGroup title={tr('运行配置')}>
+            <ContainerRuntimeSection app={app} onSaved={() => void refresh()} />
+          </SettingsGroup>
+        </>
+      )}
+
+      {view === 'images' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('镜像管理')}
+            backLabel={tr('返回运行环境')}
+          />
+          <SettingsGroup title={tr('镜像管理')}>
+      <div className="flex items-start gap-2 px-3.5 pt-3">
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-1.5 text-sm font-medium">
             <Box className="size-3.5" />
@@ -982,19 +1057,19 @@ export function ContainerTab({ app }: { app: AgentApp }) {
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs leading-5 text-destructive">
+        <div className="mx-3.5 mt-3 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs leading-5 text-destructive">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
       {!snapshot ? (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 px-3.5 py-3 text-xs text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin" />
           {tr('正在检测 docker…')}
         </div>
       ) : !snapshot.available ? (
-        <div className="flex items-start gap-2 rounded-lg border border-border/60 p-3 text-xs leading-5 text-muted-foreground">
+        <div className="mx-3.5 mb-3 flex items-start gap-2 rounded-lg bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0">
             <div className="font-medium text-foreground">{tr('这台机器上没有可用的 docker')}</div>
@@ -1004,8 +1079,8 @@ export function ContainerTab({ app }: { app: AgentApp }) {
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="text-xs text-muted-foreground">
+        <div>
+          <div className="px-3.5 pt-3 pb-1 text-xs text-muted-foreground">
             docker {snapshot.version ?? 'unknown'}
           </div>
 
@@ -1017,7 +1092,7 @@ export function ContainerTab({ app }: { app: AgentApp }) {
             onBuild={() => void build('base')}
             onRebuild={() => undefined}
           />
-          <p className="-mt-1 px-1 text-[11px] leading-4 text-muted-foreground">
+          <p className="px-3.5 pb-3 pt-1 text-[11px] leading-4 text-muted-foreground">
             {tr('重建基础层后，环境镜像需各自重建')}
           </p>
 
@@ -1034,7 +1109,9 @@ export function ContainerTab({ app }: { app: AgentApp }) {
           ))}
         </div>
       )}
-      </SettingsSectionGroup>
-    </div>
+          </SettingsGroup>
+        </>
+      )}
+    </SettingsPage>
   )
 }

@@ -8,9 +8,13 @@ import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
 import { Select } from '@fizz/ui/select'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ModelsTab } from './ModelsTab'
 
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0 }))
+const navigation = vi.hoisted(() => ({
+  stack: [] as Array<{ subpage: string; params?: Record<string, string>; title: string }>
+}))
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -23,6 +27,20 @@ vi.mock('react', async (original) => ({
   useRef: (current: unknown) => ({ current }),
   useId: () => 'models-test',
 }))
+vi.mock('./navigation', () => ({
+  SettingsInlineSubpageHeader: ({ right }: { right?: ReactNode }) => right ?? null,
+  SettingsPageHeaderPortal: () => null,
+  useSettingsNavigation: () => ({
+    openTab: () => {},
+    openSubpage: (subpage: string, target: { title: string; params?: Record<string, string> }) => {
+      navigation.stack.push({ subpage, params: target.params, title: target.title })
+    },
+    back: () => {
+      navigation.stack.pop()
+    },
+    stacked: false
+  })
+}))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
   useT: () => (text: string, vars?: Record<string, unknown>) =>
     text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars?.[key] ?? `{${key}}`)),
@@ -32,7 +50,12 @@ type Element = ReactElement<Record<string, unknown>>
 function elements(node: ReactNode): Element[] {
   return Children.toArray(node).flatMap((child) => {
     if (!isValidElement<Record<string, unknown>>(child)) return []
-    return [child, ...elements(child.props.children as ReactNode)]
+    return [
+      child,
+      ...elements(child.props.children as ReactNode),
+      ...elements(child.props.title as ReactNode),
+      ...elements(child.props.trailing as ReactNode)
+    ]
   })
 }
 function find(tree: ReactNode, predicate: (element: Element) => boolean): Element {
@@ -53,14 +76,25 @@ function fixture(saved = true) {
     models: [{ id: 'cfg', name: 'Gateway', kind: 'openai', baseURL: 'https://example.invalid',
       models: [{ id: 'test-model', contextWindow: 200_000,
         settings: { toolCall: false, maxOutputTokens: 8_000, apiStyle: 'responses' } }] }],
+    acpAgents: [] as AgentApp['acpAgents'],
+    conversationTitleModel: null,
+    setConversationTitleModel: vi.fn(async () => saved),
     saveModel: vi.fn(async () => saved),
     probeUpstreamModels: vi.fn(async () => ['test-model', 'new-model']),
   } as unknown as AgentApp
-  const render = () => { hooks.cursor = 0; return ModelsTab({ app }) }
+  const render = () => {
+    hooks.cursor = 0
+    const top = navigation.stack[navigation.stack.length - 1]
+    return ModelsTab({ app, subpage: top?.subpage, params: top?.params })
+  }
   const dialog = (tree: ReactNode, index: number) => elements(tree).filter((el) => el.type === Dialog)[index]
   const click = (label: string) => {
-    const button = find(render(), (el) => el.props['aria-label'] === label)
+    const button = find(render(), (el) => el.props['aria-label'] === label || el.props.ariaLabel === label)
     ;(button.props.onClick as () => void)()
+  }
+  /** 根页直接列网关清单，编辑模型 / 拉取等动作都在网关详情页里 */
+  const openDetail = () => {
+    click('进入 Gateway')
   }
   const submit = async (index: number) => {
     const form = find(dialog(render(), index), (el) => el.type === 'form')
@@ -68,10 +102,10 @@ function fixture(saved = true) {
     await vi.waitFor(() => expect(app.saveModel).toHaveBeenCalledOnce())
     await Promise.resolve()
   }
-  return { app, render, dialog, click, submit }
+  return { app, render, dialog, click, openDetail, submit }
 }
 
-beforeEach(() => { hooks.values = []; hooks.cursor = 0 })
+beforeEach(() => { hooks.values = []; hooks.cursor = 0; navigation.stack = [] })
 
 describe('模型名称编辑', () => {
   function change(input: Element, value: string): void {
@@ -80,6 +114,7 @@ describe('模型名称编辑', () => {
 
   it('模型名称字段显示在模型 id 字段上方', () => {
     const f = fixture()
+    f.openDetail()
     f.click('编辑模型 test-model')
     const labels = elements(f.dialog(f.render(), 1))
       .filter((el) => el.type === 'label')
@@ -91,6 +126,7 @@ describe('模型名称编辑', () => {
 
   it('名称默认随 id，用户改名后保存不影响调用 id 和能力', async () => {
     const f = fixture()
+    f.openDetail()
     f.click('编辑模型 test-model')
     const input = (name: string) => find(f.dialog(f.render(), 1), (el) => el.type === Input && el.props.name === name)
     expect(input('modelName').props.value).toBe('test-model')
@@ -107,6 +143,7 @@ describe('模型名称编辑', () => {
   it('编辑已有名称时预填，留空保存恢复为 id', async () => {
     const f = fixture()
     f.app.models[0].models[0].name = '原名称'
+    f.openDetail()
     f.click('编辑模型 test-model')
     const input = find(f.dialog(f.render(), 1), (el) => el.type === Input && el.props.name === 'modelName')
     expect(input.props.value).toBe('原名称')
@@ -120,6 +157,7 @@ describe('模型名称编辑', () => {
   it('拉取时只修改已有模型名称也可以保存，不丢窗口和设置', async () => {
     const f = fixture()
     f.app.models[0].models[0].name = '原名称'
+    f.openDetail()
     f.click('从远端拉取 Gateway 的模型')
     const nameInput = () => find(f.dialog(f.render(), 2),
       (el) => el.type === Input && el.props.name === 'modelName:test-model')
@@ -136,6 +174,7 @@ describe('模型名称编辑', () => {
 
   it('拉取时勾选的新模型默认用 id，取消关闭不保存名称草稿', async () => {
     const f = fixture()
+    f.openDetail()
     f.click('从远端拉取 Gateway 的模型')
     const picker = () => f.dialog(f.render(), 2)
     const nameInput = () => find(picker(), (el) => el.type === Input && el.props.name === 'modelName:new-model')
@@ -156,6 +195,7 @@ describe('模型名称编辑', () => {
 describe('模型弹窗离场内容稳定', () => {
   it('模型保存成功只关闭，不在退出期间切成新增标题或移除接口风格字段', async () => {
     const f = fixture()
+    f.openDetail()
     f.click('编辑模型 test-model')
     const before = f.dialog(f.render(), 1)
     expect(before.props.open).toBe(true)
@@ -169,15 +209,14 @@ describe('模型弹窗离场内容稳定', () => {
 
   it('取消关闭也保留内容；下一次新增重新初始化，而不是沿用编辑值', () => {
     const f = fixture()
+    f.openDetail()
     f.click('编辑模型 test-model')
     const before = f.dialog(f.render(), 1)
     ;(before.props.onOpenChange as (open: boolean) => void)(false)
     const after = f.dialog(f.render(), 1)
     expect(after.props.open).toBe(false)
     expect(contents(after)).toEqual(contents(before))
-    const add = find(f.render(), (el) => typeof el.props.onClick === 'function' &&
-      Children.toArray(el.props.children as ReactNode).includes('添加模型'))
-    ;(add.props.onClick as () => void)()
+    f.click('添加模型')
     const added = f.dialog(f.render(), 1)
     expect(added.props.open).toBe(true)
     expect(find(added, (el) => el.type === DialogTitle).props.children).toBe('添加模型')
@@ -186,6 +225,7 @@ describe('模型弹窗离场内容稳定', () => {
 
   it('保存失败保持弹窗打开和原表单', async () => {
     const f = fixture(false)
+    f.openDetail()
     f.click('编辑模型 test-model')
     const before = f.dialog(f.render(), 1)
     await f.submit(1)
@@ -196,11 +236,42 @@ describe('模型弹窗离场内容稳定', () => {
 
   it('网关配置保存时同样保留标题、类型和表单内容', async () => {
     const f = fixture()
+    f.openDetail()
     f.click('编辑 Gateway 的网关设置')
     const before = f.dialog(f.render(), 0)
     await f.submit(0)
     const after = f.dialog(f.render(), 0)
     expect(after.props.open).toBe(false)
     expect(contents(after)).toEqual(contents(before))
+  })
+})
+
+describe('会话标题生成模型复用模型选择器', () => {
+  const codex = { id: 'codex', name: 'Codex', models: [{ value: 'm1', name: 'Model 1' }] } as AgentApp['acpAgents'][number]
+
+  it('复用 ModelPicker，支持选 ACP 模型并保存 acpModelId', async () => {
+    const f = fixture()
+    f.app.acpAgents = [codex]
+    const picker = find(f.render(), (el) => el.type === ModelPicker)
+    expect(picker.props.acpAgents).toEqual([codex])
+    expect(picker.props.onClear).toBeTypeOf('function')
+    ;(picker.props.onChange as (target: unknown) => void)({
+      backend: 'acp',
+      configId: 'codex',
+      modelId: 'm1'
+    })
+    await vi.waitFor(() =>
+      expect(f.app.setConversationTitleModel).toHaveBeenCalledWith({ acpAgentId: 'codex', acpModelId: 'm1' })
+    )
+  })
+
+  it('已保存 ACP 模型时回填对应目标，清空时传 null', async () => {
+    const f = fixture()
+    f.app.acpAgents = [codex]
+    f.app.conversationTitleModel = { acpAgentId: 'codex', acpModelId: 'm1' }
+    const picker = find(f.render(), (el) => el.type === ModelPicker)
+    expect(picker.props.value).toEqual({ backend: 'acp', configId: 'codex', modelId: 'm1' })
+    ;(picker.props.onClear as () => void)()
+    await vi.waitFor(() => expect(f.app.setConversationTitleModel).toHaveBeenCalledWith(null))
   })
 })

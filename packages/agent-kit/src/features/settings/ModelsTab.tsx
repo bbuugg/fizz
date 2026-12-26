@@ -33,7 +33,17 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  SettingsPageHeaderPortal,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
+import { ModelPicker, modelTargetLabel, type ModelTarget } from '@fizz/agent-kit/features/chat/ModelPicker'
 import {
   Dialog,
   DialogContent,
@@ -182,46 +192,55 @@ function modelSettingBadges(
   return out
 }
 
-export function ModelsTab({ app }: { app: AgentApp }) {
+export function ModelsTab({
+  app,
+  subpage,
+  params
+}: {
+  app: AgentApp
+  subpage?: string
+  params?: Record<string, string>
+}) {
   const tr = useT()
   const fieldId = useId()
 
   /**
-   * 会话标题生成模型：把所有配置下的模型摊平成一份清单（值 `configId::modelId`），
-   * 与「子智能体」页同一份口径。
+   * 会话标题生成模型：复用消息输入框的 ModelPicker（先选 Agent，再选它的模型）。
    *
-   * 这一项**就是开关**：`off` = 不自动生成标题（内置 / ACP 会话同一口径）；
+   * 这一项**就是开关**：不选 / 清空 = 不自动生成标题（内置 / ACP 会话同一口径）；
    * 选了 = 新会话发出的第一条消息用它起名。没有「沿用会话自己的模型」这一档 ——
    * 不选就不生成，不拿会话模型偷偷顶上。
    */
-  const titleModelChoices = app.models.flatMap((config) =>
-    (config.models ?? []).map((model) => ({
-      value: `${config.id}::${model.id}`,
-      label: `${config.name} · ${model.name || model.id}`
-    }))
-  )
-  const titleModelItems: Record<string, string> = Object.fromEntries([
-    ['off', tr('不启用')],
-    ...titleModelChoices.map((choice) => [choice.value, choice.label])
-  ])
-  const savedTitleModel = app.conversationTitleModel
-    ? `${app.conversationTitleModel.configId}::${app.conversationTitleModel.modelId}`
-    : ''
-  const titleModelAvailable = titleModelChoices.some((choice) => choice.value === savedTitleModel)
-  const titleModelValue = titleModelAvailable ? savedTitleModel : 'off'
-  /** 存着但指向已删的配置：界面上按「未启用」显示，并提示重选 */
-  const titleModelUnavailable = Boolean(savedTitleModel) && !titleModelAvailable
+  const titleTarget: ModelTarget | null = app.conversationTitleModel?.acpAgentId
+    ? {
+        backend: 'acp',
+        configId: app.conversationTitleModel.acpAgentId,
+        ...(app.conversationTitleModel.acpModelId ? { modelId: app.conversationTitleModel.acpModelId } : {})
+      }
+    : app.conversationTitleModel?.configId && app.conversationTitleModel?.modelId
+      ? {
+          backend: 'builtin',
+          configId: app.conversationTitleModel.configId,
+          modelId: app.conversationTitleModel.modelId
+        }
+      : null
+  /** 存着但指向已删的配置 / ACP agent：界面上按「未启用」显示，并提示重选 */
+  const titleModelUnavailable =
+    Boolean(titleTarget) && !modelTargetLabel(app.models, app.acpAgents, titleTarget, true)
 
-  const saveTitleModel = async (value: string): Promise<void> => {
-    const [configId, modelId] = value === 'off' ? [null, null] : value.split('::')
-    const ok = await app.setConversationTitleModel(
-      configId && modelId ? { configId, modelId } : null
-    )
+  const saveTitleModel = async (next: ModelTarget | null): Promise<void> => {
+    let setting: Parameters<typeof app.setConversationTitleModel>[0] = null
+    if (next?.backend === 'acp' && next.configId) {
+      setting = { acpAgentId: next.configId, ...(next.modelId ? { acpModelId: next.modelId } : {}) }
+    } else if (next?.backend === 'builtin' && next.configId && next.modelId) {
+      setting = { configId: next.configId, modelId: next.modelId }
+    }
+    const ok = await app.setConversationTitleModel(setting)
     if (!ok) {
       toast.error(tr('保存失败'))
       return
     }
-    toast.success(value === 'off' ? tr('已关闭会话标题生成') : tr('已保存会话标题模型'))
+    toast.success(setting ? tr('已保存会话标题模型') : tr('已关闭会话标题生成'))
   }
 
   // ---------- 配置弹窗（只管网关：名称 / 类型 / Base URL / API Key） ----------
@@ -264,6 +283,11 @@ export function ModelsTab({ app }: { app: AgentApp }) {
     | { kind: 'model'; item: ModelView; modelId: string }
     | null
   >(null)
+
+  /** 根页（网关清单直接内嵌）→ 单个网关详情（模型清单与网关操作）。 */
+  const view = subpage === 'detail' ? 'detail' : 'root'
+  const selectedProviderId = subpage === 'detail' ? (params?.providerId ?? null) : null
+  const { openTab, openSubpage, back } = useSettingsNavigation()
 
   // ---------- 上游拉取弹窗 ----------
   /** 拉取目标配置 id（null = 弹窗关着）；同样只存 id，避免写到过期快照上 */
@@ -563,208 +587,234 @@ export function ModelsTab({ app }: { app: AgentApp }) {
       : pending
         ? tr('「{name}」会从列表里移除{models}、网关地址与 API key 也一起丢掉，删掉就得重新填。', { name: pending.item.name, models: pendingCount > 0 ? tr('，它下面的 {count} 个模型 id', { count: pendingCount }) : '' })
         : ''
+  const selectedProvider =
+    selectedProviderId ? app.models.find((item) => item.id === selectedProviderId) ?? null : null
+  const detailActions = selectedProvider ? (
+    <>
+      <button
+        type="button"
+        aria-label={tr('编辑 {name} 的网关设置', { name: selectedProvider.name })}
+        title={tr('编辑网关设置')}
+        onClick={() => openEdit(selectedProvider)}
+        className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <Pencil aria-hidden className="size-4" />
+      </button>
+      <button
+        type="button"
+        aria-label={tr('删除模型配置 {name}', { name: selectedProvider.name })}
+        title={tr('删除模型配置')}
+        onClick={() => setPending({ kind: 'config', item: selectedProvider })}
+        className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/5 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <Trash2 aria-hidden className="size-4" />
+      </button>
+    </>
+  ) : null
 
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('默认行为')}>
-      {/* 会话标题生成模型：新会话首轮自动命名用它；不选 = 不生成 */}
-      <section className="space-y-1.5">
-        <div className="text-sm">{tr('会话标题生成模型')}</div>
-        <Select
-          value={titleModelValue}
-          items={titleModelItems}
-          onValueChange={(value) => void saveTitleModel(value)}
-        >
-          <SelectTrigger variant="muted" className="h-9 w-64 max-w-full text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="off">{tr('不启用')}</SelectItem>
-            {titleModelChoices.map((choice) => (
-              <SelectItem key={choice.value} value={choice.value}>
-                {choice.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('选中后，新会话发出的第一条消息会用它生成会话名，内置模型与外部 Agent（ACP）会话都适用；不选则不生成。只发一次很短的请求，选一个便宜的小模型即可。')}
-          {titleModelUnavailable
-            ? ` ${tr('原来选的模型已不可用，请重新选择；在此之前不会生成标题。')}`
-            : ''}
-        </p>
-      </section>
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('模型配置')}>
-      <p className="text-xs text-muted-foreground">
-        {tr('窗口是输入 + 输出的总上限；「默认」=')} {DEFAULT_CONTEXT_WINDOW.toLocaleString()}。
-      </p>
-
-      {app.models.map((item) => {
-        const modelList = item.models ?? []
-        return (
-          <div key={item.id} className="rounded-md border border-border/60 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm">{item.name}</span>
-                  {item.readOnly && (
-                    <span
-                      className="shrink-0 rounded-full bg-foreground/5 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
-                      title={
-                        item.sourceName
-                          ? tr('由插件「{name}」注册：在插件里修改', { name: item.sourceName })
-                          : tr('由插件注册：在插件里修改')
-                      }
-                    >
-                      {tr('插件')}{item.sourceName ? ` · ${item.sourceName}` : ''}
-                    </span>
-                  )}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {tr(KIND_LABELS[item.kind] ?? item.kind)}
-                  {item.baseURL ? ` · ${item.baseURL}` : ''}
-                  {item.hasApiKey ? tr(' · 有 API key') : tr(' · 无 API key')}
-                </div>
-              </div>
-              {!item.readOnly && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-7 p-0 text-muted-foreground"
-                    aria-label={tr('从远端拉取 {name} 的模型', { name: item.name })}
-                    title={tr('从远端拉取模型')}
-                    disabled={fetching && pickingId === item.id}
-                    onClick={() => openPicker(item)}
-                  >
-                    <Download className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-7 p-0 text-muted-foreground"
-                    aria-label={tr('编辑 {name} 的网关设置', { name: item.name })}
-                    title={tr('编辑网关设置')}
-                    onClick={() => openEdit(item)}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-7 p-0 text-muted-foreground hover:text-destructive"
-                    aria-label={tr('删除模型配置 {name}', { name: item.name })}
-                    title={tr('删除模型配置 {name}', { name: item.name })}
-                    onClick={() => setPending({ kind: 'config', item })}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </>
-              )}
-            </div>
-
-            {/* 模型清单：一行一个模型，窗口**只读展示**在 id 后面；要改窗口去 ✎ 打开模型弹窗。
-                删到 0 个也允许 —— 空配置只是暂时不能用于对话，不会连这份配置一起被删掉。 */}
-            {modelList.length > 0 ? (
-              /* 清单靠分隔线切分、每行不再单独套边框：卡片套卡片（配置卡 + 每行一圈）
-                 双层描边挨在一起，看着碎。 */
-              <div className="mt-2 divide-y divide-border/40">
-                {modelList.map((entry) => {
-                  const m = entry.id
-                  const stored = entry.contextWindow
-                  const badges = modelSettingBadges(tr, entry.settings)
-                  return (
-                    <div
-                      key={m}
-                      className="flex items-center gap-2 px-1 py-1.5"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem]" title={m}>
-                        {entry.name || m}
-                      </span>
-                      {/* 窗口跟在名字后面：没单独配也显示**生效的兜底值**，不写「默认」两个字 */}
-                      <span
-                        className={cn(
-                          'shrink-0 text-xs tabular-nums',
-                          stored == null ? 'text-muted-foreground' : 'text-foreground'
-                        )}
-                        title={
-                          stored == null
-                            ? tr('未单独配置，按 {value} 兜底', { value: DEFAULT_CONTEXT_WINDOW.toLocaleString() })
-                            : tr('上下文窗口 {size} token', { size: stored.toLocaleString() })
-                        }
-                      >
-                        {formatContextWindow(stored ?? DEFAULT_CONTEXT_WINDOW)}
-                      </span>
-                      {/* 非默认的进阶设置：不点开弹窗也能一眼看出被削过什么 */}
-                      {badges.length > 0 && (
-                        <span
-                          className="shrink-0 text-[0.6875rem] text-muted-foreground"
-                          title={badges.join(' · ')}
-                        >
-                          {badges.join(' · ')}
-                        </span>
-                      )}
-                      {!item.readOnly && (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="size-7 shrink-0 p-0 text-muted-foreground"
-                            aria-label={tr('编辑模型 {id}', { id: m })}
-                            title={tr('编辑模型名称 / id / 上下文窗口上限 / 输出上限 / 能力开关 / 接口风格')}
-                            onClick={() => openModelDialog(item, m)}
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="size-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
-                            aria-label={tr('移除模型 {id}', { id: m })}
-                            title={tr('移除模型 {id}', { id: m })}
-                            onClick={() => setPending({ kind: 'model', item, modelId: m })}
-                          >
-                            <X className="size-3.5" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              /* 空配置：网关 / key 都还在，只是暂时没有模型 —— 这份配置不该被当成可有可无 */
-              <p className="mt-2 text-[0.6875rem] text-muted-foreground">
-                {tr('还没有模型：点下面「添加模型」，或右上角从上游拉取（这个配置暂时不能用于对话）。')}
-              </p>
-            )}
-
-            {!item.readOnly && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="mt-1.5 h-7 px-2 text-xs text-muted-foreground"
-                onClick={() => openModelDialog(item)}
+      {view === 'root' && (
+        <SettingsGroup
+          title={(
+            <span className="flex items-center justify-between gap-2">
+              <span>{tr('模型配置')}</span>
+              <button
+                type="button"
+                aria-label={tr('添加模型配置')}
+                title={tr('添加模型配置')}
+                onClick={openAdd}
+                className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                <Plus className="size-3.5" /> {tr('添加模型')}
-              </Button>
-            )}
-          </div>
-        )
-      })}
-
-      {app.models.length === 0 && (
-        <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          {tr('还没有模型配置。加了模型 Agent 才能说话。')}
-        </p>
+                <Plus aria-hidden className="size-3.5" />
+              </button>
+            </span>
+          )}
+          footer={tr('插件注册的模型在插件设置里修改。')}
+        >
+          {app.models.map((item) => {
+            const count = item.models?.length ?? 0
+            return (
+              <SettingsRow
+                key={item.id}
+                title={item.name}
+                description={
+                  item.readOnly
+                    ? item.sourceName
+                      ? tr('由插件「{name}」注册', { name: item.sourceName })
+                      : tr('由插件注册')
+                    : `${tr(KIND_LABELS[item.kind] ?? item.kind)}${item.baseURL ? ` · ${item.baseURL}` : ''}`
+                }
+                value={tr('{count} 个模型', { count })}
+                ariaLabel={item.readOnly
+                  ? tr('打开插件设置查看 {name}', { name: item.name })
+                  : tr('进入 {name}', { name: item.name })}
+                onClick={() => {
+                  if (item.readOnly) {
+                    openTab('plugins')
+                    return
+                  }
+                  openSubpage('detail', { title: item.name, params: { providerId: item.id } })
+                }}
+              />
+            )
+          })}
+          {app.models.length === 0 && (
+            <SettingsRow
+              title={tr('还没有模型配置')}
+              description={tr('加了模型 Agent 才能说话。')}
+            />
+          )}
+        </SettingsGroup>
       )}
 
-      <Button size="sm" variant="outline" className="w-full" onClick={openAdd}>
-        <Plus className="size-3.5" /> {tr('添加模型配置')}
-      </Button>
-      </SettingsSectionGroup>
+      {view === 'root' && (
+        <SettingsGroup
+          title={tr('模型')}
+          footer={tr('窗口是输入 + 输出的总上限；「默认」=' + DEFAULT_CONTEXT_WINDOW.toLocaleString() + '。')}
+        >
+          <SettingsRow
+            title={tr('会话标题生成模型')}
+            description={titleModelUnavailable
+              ? tr('原来选的模型已不可用，请重新选择；在此之前不会生成标题。')
+              : tr('新会话发出的第一条消息用它生成会话名')}
+            trailing={
+              <ModelPicker
+                models={app.models}
+                acpAgents={app.acpAgents}
+                value={titleTarget}
+                onChange={(next) => void saveTitleModel(next)}
+                showProvider
+                emptyLabel={tr('不启用')}
+                emptyTitle={tr('新会话发出的第一条消息用它生成会话名')}
+                defaultContextWindow={app.defaultContextWindow ?? undefined}
+                onOpenSettings={(tab) => openTab(tab)}
+                onLoadAcpModels={app.loadAcpModels}
+                onClear={() => void saveTitleModel(null)}
+                clearLabel={tr('不启用')}
+              />
+            }
+          />
+          {app.models.some((item) => item.readOnly) && (
+            <SettingsRow
+              title={tr('插件注册的模型')}
+              description={tr('由插件提供，在插件设置里修改')}
+              onClick={() => openTab('plugins')}
+            />
+          )}
+        </SettingsGroup>
+      )}
+
+      {view === 'detail' && selectedProvider && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={selectedProvider.name}
+            backLabel={tr('返回模型配置')}
+            right={detailActions}
+          />
+          <SettingsPageHeaderPortal side="right">{detailActions}</SettingsPageHeaderPortal>
+          <SettingsGroup title={tr('网关')}>
+            <SettingsRow
+              title={tr('类型')}
+              value={tr(KIND_LABELS[selectedProvider.kind] ?? selectedProvider.kind)}
+            />
+            {selectedProvider.baseURL && (
+              <SettingsRow title={tr('Base URL')} description={selectedProvider.baseURL} />
+            )}
+            <SettingsRow
+              title={tr('API key')}
+              value={selectedProvider.hasApiKey ? tr('已配置') : tr('未配置')}
+            />
+          </SettingsGroup>
+
+          <SettingsGroup
+            title={(
+              <span className="flex items-center justify-between gap-2">
+                <span>{tr('模型清单')}</span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={tr('添加模型')}
+                    title={tr('添加模型')}
+                    onClick={() => openModelDialog(selectedProvider)}
+                    className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <Plus aria-hidden className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={tr('从远端拉取 {name} 的模型', { name: selectedProvider.name })}
+                    title={tr('从上游拉取模型')}
+                    onClick={() => openPicker(selectedProvider)}
+                    className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <Download aria-hidden className="size-3.5" />
+                  </button>
+                </span>
+              </span>
+            )}
+            footer={tr('上下文窗口只读展示；要改名称 / 窗口 / 能力去编辑模型。')}
+          >
+            {(selectedProvider.models ?? []).map((entry) => {
+              const m = entry.id
+              const stored = entry.contextWindow
+              const badges = modelSettingBadges(tr, entry.settings)
+              return (
+                <SettingsRow
+                  key={m}
+                  title={entry.name || m}
+                  description={[
+                    tr('上下文窗口 {size}', {
+                      size: formatContextWindow(stored ?? DEFAULT_CONTEXT_WINDOW)
+                    }),
+                    ...badges
+                  ].join(' · ')}
+                  value={stored == null ? tr('默认') : undefined}
+                  ariaLabel={tr('编辑模型 {id}', { id: m })}
+                  onClick={() => openModelDialog(selectedProvider, m)}
+                  trailing={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="size-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                      aria-label={tr('移除模型 {id}', { id: m })}
+                      title={tr('移除模型 {id}', { id: m })}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setPending({ kind: 'model', item: selectedProvider, modelId: m })
+                      }}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  }
+                />
+              )
+            })}
+            {(selectedProvider.models ?? []).length === 0 && (
+              <SettingsRow
+                title={tr('还没有模型')}
+                description={tr('点右上角加号添加模型，或从上游拉取。')}
+              />
+            )}
+          </SettingsGroup>
+        </>
+      )}
+
+      {view === 'detail' && !selectedProvider && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('模型配置')}
+            backLabel={tr('返回模型配置')}
+          />
+          <SettingsGroup>
+            <SettingsRow
+              title={tr('这份模型配置已不存在')}
+              description={tr('可能刚被删除；返回列表查看当前配置。')}
+              onClick={back}
+            />
+          </SettingsGroup>
+        </>
+      )}
 
       {/* 关闭时保留离场内容；下次打开时初始化，避免标题和字段在动画中跳变。 */}
       <Dialog open={adding} onOpenChange={(open) => !open && closeDialog()}>

@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Gauge, Loader2, MessageSquare, RefreshCw } from 'lucide-react'
 import type { UsageSummary } from '@fizz/contracts/agent-api'
 import { Button } from '@fizz/ui/button'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -101,8 +101,8 @@ useEffect(() => {
 
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('统计范围')}>
-      <div className="flex items-start justify-between gap-3">
+      <SettingsGroup title={tr('统计范围')}>
+      <div className="flex items-start justify-between gap-3 px-3.5 pt-3">
         <p className="text-xs leading-4 text-muted-foreground">
           {tr('数据来自每轮结束时落盘的 usage')}
         </p>
@@ -125,7 +125,7 @@ useEffect(() => {
       </div>
 
       {/* 窗口切换：统计是纯读，切窗口就重新拉一次 */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 px-3.5 pb-3">
         {WINDOWS.map((w) => (
           <button
             key={w}
@@ -148,17 +148,17 @@ onClick={() => {
         ))}
         {loading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
       </div>
-      </SettingsSectionGroup>
+      </SettingsGroup>
 
-      <SettingsSectionGroup title={tr('用量统计')}>
+      <SettingsGroup title={tr('用量统计')}>
       {error ? (
-        <p className="rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
+        <p className="mx-3.5 my-3 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
           {tr('统计失败：{error}', { error })}
         </p>
       ) : summary && (
         <>
           {/* 合计：数字要能拿去对账单，所以用完整写法而不是 compact */}
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-md border border-border/60 px-3 py-2">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border/60 px-3.5 py-3">
             <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
               <Gauge className="size-3.5" />
               合计
@@ -187,7 +187,7 @@ onClick={() => {
 
           {/* 每日柱状图 */}
           {peak > 0 ? (
-            <div className="space-y-1">
+            <div className="space-y-1 px-3.5 py-3">
               <div className="text-xs font-medium text-muted-foreground">{tr('每日消耗')}</div>
               <div
                 className="flex h-24 items-end gap-px overflow-hidden"
@@ -205,7 +205,7 @@ onClick={() => {
                       className="group relative min-w-0 flex-1"
                       style={{ height: `${height}%` }}
                     >
-                      <div className="h-full w-full rounded-sm bg-primary/70 transition-colors group-hover:bg-primary" />
+                      <div className="h-full w-full rounded-t-sm bg-primary/70 transition-colors group-hover:bg-primary" />
                       {/* 原生 title：不值得为一个 tooltip 引组件，且它能显示完整数字 */}
                       <div
                         className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded bg-foreground px-1.5 py-0.5 text-[0.625rem] text-background group-hover:block"
@@ -223,20 +223,20 @@ onClick={() => {
               </div>
             </div>
           ) : (
-            <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
+            <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
               {tr('这段时间还没有跑完的轮次。跑一轮对话后回来刷新。')}
             </p>
           )}
 
           {/* 最费的会话 */}
           {summary.byConversation.length > 0 && (
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 px-3.5 py-3">
               <div className="text-xs font-medium text-muted-foreground">{tr('最费的会话')}</div>
               <div className="space-y-1">
                 {summary.byConversation.map((item) => (
                   <div
                     key={item.conversationId}
-                    className="flex items-baseline gap-2 rounded-md border border-border/60 px-3 py-1.5"
+                    className="flex items-baseline gap-2 px-2 py-1.5"
                   >
                     <MessageSquare className="size-3 shrink-0 self-center text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate text-xs" title={item.title}>
@@ -255,7 +255,7 @@ onClick={() => {
           )}
         </>
       )}
-      </SettingsSectionGroup>
+      </SettingsGroup>
     </SettingsPage>
   )
 }

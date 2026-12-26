@@ -52,12 +52,20 @@ import {
 } from '@fizz/ui/alert-dialog'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
 
 /** 轮询间隔：下载是分钟级的，1.5s 足够跟手，又不至于把接口刷成流水 */
 const POLL_MS = 1500
 
-export function BrowserTab({ app }: { app: AgentApp }) {
+export function BrowserTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
   // `app` 每次渲染都是新对象，**不能进依赖数组**（流式期间每帧重渲染）；只取稳定的
   // 成员：`api` 是 createApi 的那一份，`refresh` 是 store 的 action
@@ -71,6 +79,8 @@ export function BrowserTab({ app }: { app: AgentApp }) {
   /** 安装日志的最新一行（进度条那行），`cleanLogLine` 已经把它压成一行 */
   const [lastLine, setLastLine] = useState<string | null>(null)
   const [confirmUninstall, setConfirmUninstall] = useState(false)
+  const view = subpage === 'runtime' || subpage === 'data' ? subpage : 'root'
+  const { openSubpage } = useSettingsNavigation()
 
   /**
    * 网站数据（每个会话一份 profile）。与运行时那份状态**分开取**：运行时那份被安装进度
@@ -204,10 +214,55 @@ export function BrowserTab({ app }: { app: AgentApp }) {
   const size = formatBytes(state?.runtime.sizeBytes ?? null)
   const dataSize = formatBytes(data?.sizeBytes ?? null)
 
+  if (view === 'root') {
+    const runtimeSummary = state === null
+      ? tr('检测中…')
+      : installed
+        ? size ? tr('已安装 · {size}', { size }) : tr('已安装')
+        : tr('未安装')
+    const dataSummary = data === null
+      ? tr('统计中…')
+      : data.count === 0
+        ? tr('暂无网站数据')
+        : dataSize
+          ? tr('{count} 份 · {size}', { count: data.count, size: dataSize })
+          : tr('{count} 份', { count: data.count })
+    return (
+      <SettingsPage>
+        <SettingsInlineSubpageHeader
+          title={tr('浏览器')}
+          backLabel={tr('返回 MCP')}
+        />
+        <SettingsGroup
+          title={tr('内置浏览器')}
+          footer={tr('约 150MB，不随安装包分发；没装时没有浏览器工具。')}
+        >
+          <SettingsRow
+            title={tr('运行时')}
+            description={tr('检测、安装或卸载内置浏览器')}
+            value={runtimeSummary}
+            onClick={() => openSubpage('runtime', { title: tr('运行时') })}
+          />
+          <SettingsRow
+            title={tr('网站数据')}
+            description={tr('每个会话各存一份；清除全部是兜底动作')}
+            value={dataSummary}
+            onClick={() => openSubpage('data', { title: tr('网站数据') })}
+          />
+        </SettingsGroup>
+      </SettingsPage>
+    )
+  }
+
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('运行时')}>
-      <section className="space-y-2">
+    <SettingsPage>
+      <SettingsInlineSubpageHeader
+        title={view === 'runtime' ? tr('运行时') : tr('网站数据')}
+        backLabel={tr('返回浏览器设置')}
+      />
+      {view === 'runtime' && (
+      <SettingsGroup title={tr('运行时')}>
+      <section className="space-y-2 px-3.5 py-3">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Globe className="size-3.5" />
           {tr('内置浏览器')}
@@ -219,7 +274,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
         </p>
 
         {/* 状态卡片：装没装、装在哪、占多少 */}
-        <div className="rounded-md border border-border px-3 py-2.5 text-xs">
+        <div className="space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
               className={
@@ -299,15 +354,16 @@ export function BrowserTab({ app }: { app: AgentApp }) {
         </div>
       </section>
 
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('数据与替代方案')}>
+      </SettingsGroup>
+      )}
+      {view === 'data' && (
+      <SettingsGroup title={tr('网站数据')}>
       {/*
         * 网站数据：一个会话一份 profile，所以「清缓存 / 清 Cookie」在这里只能是整份地删。
         * 日常入口在右侧「浏览器」面板（会话级），这里是**兜底**：删过会话的历史残留、
         * 或者干脆想全部重来。
         */}
-      <section className="space-y-2">
+      <section className="space-y-2 px-3.5 py-3">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Cookie className="size-3.5" />
           {tr('网站数据')}
@@ -318,7 +374,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
           )}
         </p>
 
-        <div className="rounded-md border border-border px-3 py-2.5 text-xs">
+        <div className="space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-medium">
               {data === null
@@ -352,19 +408,8 @@ export function BrowserTab({ app }: { app: AgentApp }) {
           )}
         </div>
       </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          {tr('也可以用 playwright MCP')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr(
-            '在「MCP」页加 npx @playwright/mcp@latest；它的画面不在右侧面板里'
-          )}
-        </p>
-      </section>
-      </SettingsSectionGroup>
-
+      </SettingsGroup>
+      )}
       <AlertDialog open={confirmUninstall} onOpenChange={(open) => !open && setConfirmUninstall(false)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -401,7 +446,7 @@ export function BrowserTab({ app }: { app: AgentApp }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsPage>
   )
 }
 

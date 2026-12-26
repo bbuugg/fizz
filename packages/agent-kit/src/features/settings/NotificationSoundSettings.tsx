@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Play, Upload } from 'lucide-react'
+import { Clock, Music, Play, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { DEFAULT_PREFS, NOTIFY_STYLES, NOTIFY_TIMINGS, normalizePref, type PrefKey } from '@fizz/contracts'
 import { Button } from '@fizz/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
+import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
+import { SettingsSwitchRow } from '@fizz/ui/settings-navigation'
 import { Slider } from '@fizz/ui/slider'
 import { Switch } from '@fizz/ui/switch'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -25,27 +26,6 @@ const events: Record<SoundEvent, string> = {
 
 function useSoundPref(key: PrefKey) {
   return normalizePref(key, usePreference(key, DEFAULT_PREFS[key]))
-}
-
-function SoundSelect({ pref, label, value, items }: {
-  pref: 'fizz.web.notifyStyle' | 'fizz.web.notifyTiming'
-  label: string
-  value: string
-  items: { value: string; label: string }[]
-}) {
-  return (
-    <div className="min-w-0 space-y-1.5">
-      <label htmlFor={pref} className="block">{label}</label>
-      <Select value={value} items={items} onValueChange={(next) => setPreference(pref, next)}>
-        <SelectTrigger id={pref} variant="muted" className="w-full">
-          <SelectValue className="min-w-0 truncate" />
-        </SelectTrigger>
-        <SelectContent>
-          {items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </div>
-  )
 }
 
 function CustomSound() {
@@ -96,14 +76,14 @@ function EventRow({ event, style, volume }: { event: SoundEvent; style: SoundSty
   const label = tr(events[event])
   return (
     <div className="flex items-center gap-2">
-      <Switch id={key} checked={enabled} onCheckedChange={(next) => setPreference(key, next ? '1' : '0')} />
-      <label htmlFor={key} className="flex-1">{label}</label>
+      <label htmlFor={key} className="min-w-0 flex-1">{label}</label>
       <Button size="sm" variant="ghost" aria-label={`${tr('试听')} · ${label}`} disabled={volume === 0}
         onClick={async () => {
           if (!await playSound({ event, style, volume }, true)) toast.error(tr('当前环境无法播放音效。'))
         }}>
         <Play />{tr('试听')}
       </Button>
+      <Switch id={key} checked={enabled} onCheckedChange={(next) => setPreference(key, next ? '1' : '0')} />
     </div>
   )
 }
@@ -115,37 +95,43 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
   const timing = useSoundPref('fizz.web.notifyTiming')
   const volume = Number(useSoundPref('fizz.web.notifyVolume'))
   return (
-    <div className="space-y-3 rounded-lg border p-3 text-sm">
-      <div className="flex items-center justify-between gap-3">
-        <label htmlFor="notify-sound" className="font-medium">{tr('通知音效')}</label>
-        <Switch id="notify-sound" checked={enabled} onCheckedChange={(next) => setPreference('fizz.web.notifySound', next ? '1' : '0')} />
-      </div>
+    <div className="text-sm">
+      <SettingsSwitchRow
+        id="notify-sound"
+        title={tr('通知音效')}
+        checked={enabled}
+        onCheckedChange={(next) => setPreference('fizz.web.notifySound', next ? '1' : '0')}
+      />
       {enabled && <>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <SoundSelect
-            pref="fizz.web.notifyStyle"
-            value={style}
-            label={tr('音效风格')}
-            items={NOTIFY_STYLES.map((value) => ({ value, label: tr(styles[value]) }))}
-          />
-          <SoundSelect
-            pref="fizz.web.notifyTiming"
-            value={timing}
-            label={tr('播放时机')}
-            items={NOTIFY_TIMINGS.map((value) => ({ value, label: tr(timings[value]) }))}
-          />
+        <SettingsChoicePopover
+          title={tr('音效风格')}
+          icon={<Music className="size-3.5" />}
+          valueLabel={tr(styles[style])}
+          value={style}
+          options={NOTIFY_STYLES.map((value) => ({ value, label: tr(styles[value]) }))}
+          onSelect={(next) => setPreference('fizz.web.notifyStyle', next)}
+        />
+        <SettingsChoicePopover
+          title={tr('播放时机')}
+          icon={<Clock className="size-3.5" />}
+          valueLabel={tr(timings[timing as SoundTiming])}
+          value={timing}
+          options={NOTIFY_TIMINGS.map((value) => ({ value, label: tr(timings[value]) }))}
+          onSelect={(next) => setPreference('fizz.web.notifyTiming', next)}
+        />
+        <div className="space-y-3 px-3.5 py-3">
+          {style === 'custom' && <CustomSound />}
+          <div className="flex items-center gap-3">
+            <span>{tr('音量')}</span>
+            <Slider className="min-w-0 flex-1" value={[volume]} thumbProps={{ 'aria-label': tr('音量'), 'aria-valuetext': `${volume}%` }}
+              onValueChange={([value]) => setPreference('fizz.web.notifyVolume', String(value))} />
+            <span className="w-12 text-right tabular-nums text-muted-foreground">{volume}%</span>
+          </div>
+          <div className="space-y-1 border-t pt-2">
+            {(['done', 'wait', 'error'] as const).map((event) => <EventRow key={event} event={event} style={style} volume={volume} />)}
+          </div>
+          {nativeShell && <p className="text-xs text-muted-foreground">{tr('安卓后台提醒的音色和音量由系统通知设置控制。')}</p>}
         </div>
-        {style === 'custom' && <CustomSound />}
-        <div className="flex items-center gap-3">
-          <span>{tr('音量')}</span>
-          <Slider className="min-w-0 flex-1" value={[volume]} thumbProps={{ 'aria-label': tr('音量'), 'aria-valuetext': `${volume}%` }}
-            onValueChange={([value]) => setPreference('fizz.web.notifyVolume', String(value))} />
-          <span className="w-12 text-right tabular-nums text-muted-foreground">{volume}%</span>
-        </div>
-        <div className="space-y-1 border-t pt-2">
-          {(['done', 'wait', 'error'] as const).map((event) => <EventRow key={event} event={event} style={style} volume={volume} />)}
-        </div>
-        {nativeShell && <p className="text-xs text-muted-foreground">{tr('安卓后台提醒的音色和音量由系统通知设置控制。')}</p>}
       </>}
     </div>
   )

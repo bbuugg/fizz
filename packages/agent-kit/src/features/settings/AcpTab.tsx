@@ -1,5 +1,5 @@
 /**
- * 设置弹窗 →「ACP agent」标签页：外部 ACP 进程的预设列表 + 检测 + 新增 / 编辑弹窗。
+ * 设置弹窗 →「ACP 智能体」标签页：外部 ACP 进程的预设列表 + 检测 + 新增 / 编辑弹窗。
  * ACP 命令在服务端执行，这里只维护「怎么启动它」的配置。
  *
  * 模型清单**不在这里维护**：每个 agent 的候选模型由聊天里的模型选择器在首次进入时
@@ -21,13 +21,11 @@
  * 删除走二次确认弹窗（名称 + 命令写进正文）：配置删掉就得重新敲一遍，
  * 比「点两次按钮就地确认」值得多问一句。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Loader2,
   LoaderPinwheel,
   LogIn,
@@ -39,8 +37,16 @@ import {
 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
-import { Textarea } from '@fizz/ui/textarea'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+  SettingsSectionGroup
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
 import { toast } from 'sonner'
 import {
   Select,
@@ -55,6 +61,7 @@ import {
   TooltipTrigger
 } from '@fizz/ui/tooltip'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
+import { AgentEnvFields } from '@fizz/agent-kit/shared/components/AgentEnvFields'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import {
   ACP_AGENT_PRESETS,
@@ -72,7 +79,7 @@ import {
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatCommandArgs, parseCommandArgs } from '@fizz/agent-kit/shared/lib/command-args'
-import { formatKvLines, parseKvLines } from '@fizz/agent-kit/shared/lib/kv-lines'
+import { acpEnvValues, savedEnvRows, type AgentEnvRow } from '@fizz/agent-kit/shared/lib/agent-env'
 import { formatDuration } from '@fizz/agent-kit/shared/lib/duration'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type {
@@ -88,16 +95,13 @@ function formatCheckedAt(ts: number): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
 }
 
-export function AcpTab({ app }: { app: AgentApp }) {
+export function AcpTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
+  const formId = useId()
   const [acpName, setAcpName] = useState('')
   const [acpCommand, setAcpCommand] = useState('')
   const [acpArgs, setAcpArgs] = useState('')
-  /**
-   * 表单里的环境变量（`K=V` 每行一个）：给 agent 进程补 / 覆盖服务端环境。
-   * 典型用途是 CLI 装在不属于服务端 PATH 的目录，agent 自己再去 spawn 伙伴命令。
-   */
-  const [acpEnv, setAcpEnv] = useState('')
+  const [acpEnv, setAcpEnv] = useState<AgentEnvRow[]>([])
   /** 表单里的协议版本：`v1` = stable（缺省）；`v2` = draft（会话恢复走 resume） */
   const [acpProtocol, setAcpProtocol] = useState<AcpProtocolVersion>('v1')
   /**
@@ -126,13 +130,15 @@ export function AcpTab({ app }: { app: AgentApp }) {
   const [picked, setPicked] = useState<string[]>([])
   /** 正在把勾中的候选逐个写进去 */
   const [savingPicked, setSavingPicked] = useState(false)
-  /** 待确认删除的 ACP agent（二次确认弹窗；null = 关着） */
+  /** 待确认删除的 ACP 智能体（二次确认弹窗；null = 关着） */
   const [deleteTarget, setDeleteTarget] = useState<AcpAgentView | null>(null)
+  /** 根页直接列出已配置的 ACP 智能体；快速添加 / 运行诊断仍是子页。 */
+  const view = subpage === 'add' || subpage === 'diagnostics' ? subpage : 'root'
+  const { openSubpage } = useSettingsNavigation()
   /** 正在检测可用性的 agent id（可同时检测不同 agent；同一行按钮显示转圈） */
   const [checkingIds, setCheckingIds] = useState<string[]>([])
 
-  /** 常驻进程诊断区：展开状态 / 快照 / 错误 */
-  const [processesOpen, setProcessesOpen] = useState(false)
+  /** 常驻进程诊断区：快照 / 错误 */
   const [processes, setProcesses] = useState<AcpProcessInfo[] | null>(null)
   const [processesLoading, setProcessesLoading] = useState(false)
   const [processesError, setProcessesError] = useState<string | null>(null)
@@ -165,27 +171,16 @@ export function AcpTab({ app }: { app: AgentApp }) {
     }
   }
 
-  // 展开时每 5 秒刷一次：这是诊断视图，用户盯着看的时候应该能看到进程自己消失
+  // 诊断页是独立栈页（每次进入都会新建实例）：进入即拉取，并每 5 秒刷新一次，
+  // 用户盯着看的时候应该能看到进程自己消失
   const processesApi = app.api
   useEffect(() => {
-    if (!processesOpen || !processesApi) return
-    // 用本帧的 api 建轮询：api 还没就绪时不要起一个永远拿不到数据的定时器
-    const load = async (): Promise<void> => {
-      setProcessesLoading(true)
-      setProcessesError(null)
-      try {
-        const res = await processesApi.listAcpProcesses()
-        setProcesses(res.sessions)
-      } catch (err) {
-        setProcessesError(err instanceof Error ? err.message : String(err))
-      } finally {
-        setProcessesLoading(false)
-      }
-    }
-    void load()
-    const timer = setInterval(() => void load(), 5000)
+    if (view !== 'diagnostics' || !processesApi) return
+    void loadProcesses()
+    const timer = setInterval(() => void loadProcesses(), 5000)
     return () => clearInterval(timer)
-  }, [processesOpen, processesApi])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, processesApi])
 
   /**
    * 已添加过的 agent 身份（命令 + 参数，判据与服务端 `acpAgentKey` 同一份）。
@@ -221,7 +216,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
     setAcpName(agent?.name ?? '')
     setAcpCommand(agent?.command ?? '')
     setAcpArgs(formatCommandArgs(agent?.args ?? []))
-    setAcpEnv(formatKvLines(agent?.env))
+    setAcpEnv(savedEnvRows(Object.keys(agent?.env ?? {})))
     setAcpProtocol(agent?.protocolVersion ?? 'v1')
     setAcpPresetId(agent?.preset ?? null)
     setAdding(true)
@@ -248,7 +243,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
     setAcpName(preset.name)
     setAcpCommand(preset.command)
     setAcpArgs(formatCommandArgs(preset.args))
-    setAcpEnv('')
+    setAcpEnv([])
     setAcpProtocol('v1')
     // 身份随预设一起定下来：之后在表单里改命令 / 参数，它仍然是这个 agent
     setAcpPresetId(preset.id)
@@ -263,8 +258,11 @@ export function AcpTab({ app }: { app: AgentApp }) {
    */
   const saveAcpAgent = async (): Promise<void> => {
     if (!acpCommand.trim() || duplicate) return
-    // 清空文本框 = 传空对象，服务端据此把已配的环境变量清掉（不传才是「沿用」）
-    const env = parseKvLines(acpEnv)
+    const env = acpEnvValues(acpEnv, app.acpAgents.find((agent) => agent.id === editingId)?.env)
+    if (!env) {
+      toast.error(tr('请填写不重复的变量名和变量值'))
+      return
+    }
     const ok = await app.saveAcpAgent({
       ...(editingId ? { id: editingId } : {}),
       name: acpName.trim() || acpCommand.trim(),
@@ -406,24 +404,53 @@ export function AcpTab({ app }: { app: AgentApp }) {
    */
   const protocolItems: Record<string, string> = {
     v1: tr('v1（stable，推荐）'),
-    v2: tr('v2（draft，agent 必须支持）')
+    v2: tr('v2（draft，需智能体支持）')
   }
 
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('已配置 Agents')}>
-      <p className="text-xs leading-4 text-muted-foreground">
-        {tr('命令在服务端执行')}
-      </p>
-
+      {view === 'root' && (
+        <>
+          <SettingsGroup
+            title={(
+              <span className="flex items-center justify-between gap-2">
+                <span>{tr('已配置的 ACP 智能体')}</span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={tr('检测已安装')}
+                    title={tr('检测已安装')}
+                    disabled={detecting}
+                    onClick={() => void runDetect()}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    {detecting ? (
+                      <LoaderPinwheel className="size-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={tr('添加 ACP 智能体')}
+                    title={tr('添加 ACP 智能体')}
+                    onClick={() => openSubpage('add', { title: tr('添加 ACP 智能体') })}
+                    className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <Plus className="size-4" />
+                  </button>
+                </span>
+              </span>
+            )}
+            footer={tr('命令在服务端执行')}
+          >
       {app.acpAgents.map((agent) => {
         const checking = checkingIds.includes(agent.id)
         const health = agent.health
         const failed = health?.status === 'error'
         const checkedAt = health?.status === 'ok' ? health.checkedAt : undefined
         return (
-          <div key={agent.id} className="rounded-md border border-border/60">
-            <div className="flex items-center gap-2 px-3 py-2">
+          <div key={agent.id} className="flex items-center gap-2 px-3.5 py-3">
               {/* size-9 = 右侧两行文字（text-sm 20 + text-xs 16）的总高，图标与文字块等高 */}
               <AcpAgentIcon presetId={agent.preset} command={agent.command} className="size-9" />
               <div className="min-w-0 flex-1">
@@ -446,8 +473,8 @@ export function AcpTab({ app }: { app: AgentApp }) {
                     )}
                     aria-label={
                       failed
-                        ? tr('重新检测 ACP agent {name}', { name: agent.name })
-                        : tr('检测 ACP agent {name}', { name: agent.name })
+                        ? tr('重新检测 ACP 智能体 {name}', { name: agent.name })
+                        : tr('检测 ACP 智能体 {name}', { name: agent.name })
                     }
                     aria-busy={checking}
                     onClick={() => void checkAgent(agent)}
@@ -483,7 +510,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
                       </div>
                     </div>
                   ) : (
-                    tr('检测这个 Agent 能否正常启动并完成 ACP 握手')
+                    tr('检测该智能体能否正常启动并完成 ACP 握手')
                   )}
                 </TooltipContent>
               </Tooltip>
@@ -503,8 +530,8 @@ export function AcpTab({ app }: { app: AgentApp }) {
                 size="sm"
                 variant="ghost"
                 className="size-7 p-0 text-muted-foreground"
-                aria-label={tr('编辑 ACP agent {name}', { name: agent.name })}
-                title={tr('编辑 ACP agent {name}', { name: agent.name })}
+                aria-label={tr('编辑 ACP 智能体 {name}', { name: agent.name })}
+                title={tr('编辑 ACP 智能体 {name}', { name: agent.name })}
                 onClick={() => openAcpForm(agent)}
               >
                 <Pencil className="size-3.5" />
@@ -514,50 +541,42 @@ export function AcpTab({ app }: { app: AgentApp }) {
                 size="sm"
                 variant="ghost"
                 className="size-7 p-0 text-muted-foreground hover:text-destructive"
-                aria-label={tr('删除 ACP agent {name}', { name: agent.name })}
-                title={tr('删除 ACP agent {name}', { name: agent.name })}
+                aria-label={tr('删除 ACP 智能体 {name}', { name: agent.name })}
+                title={tr('删除 ACP 智能体 {name}', { name: agent.name })}
                 onClick={() => setDeleteTarget(agent)}
               >
                 <Trash2 className="size-3.5" />
               </Button>
-            </div>
           </div>
         )
       })}
 
-      {/* 两个入口并排：检测（扫服务端 PATH → 弹窗勾选）与手动添加（走弹窗） */}
-      <div className="flex gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          className="flex-1"
-          disabled={detecting}
-          onClick={() => void runDetect()}
-        >
-          <span className="inline-flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
-            {detecting ? (
-              <LoaderPinwheel className="size-full animate-spin" />
-            ) : (
-              <RefreshCw className="size-full text-muted-foreground" />
-            )}
-          </span>
-          {tr('检测已安装')}
-        </Button>
-        <Button size="sm" variant="outline" className="flex-1" onClick={() => openAcpForm()}>
-          <Plus className="size-3.5" /> {tr('添加 ACP agent')}
-        </Button>
-      </div>
+      </SettingsGroup>
 
-      </SettingsSectionGroup>
+          <SettingsGroup
+            title={tr('ACP 智能体')}
+            footer={tr('命令在服务端执行。你可以在会话中选择已配置的 ACP 智能体。')}
+          >
+            <SettingsRow
+              title={tr('运行诊断')}
+              description={tr('查看运行中的 ACP 进程并结束空闲进程')}
+              value={processes ? String(processes.length) : '—'}
+              onClick={() => openSubpage('diagnostics', { title: tr('运行诊断') })}
+            />
+          </SettingsGroup>
+        </>
+      )}
 
-      {/*
-        预设清单：常见外部 agent 都带一份默认命令 / 参数，点一下只是**填进新增表单**，
-        保存前可以改。已添加过的按命令置灰 —— 再点一次只会造出一条重复配置。
-      */}
+      {view === 'add' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('添加 ACP 智能体')}
+            backLabel={tr('返回 ACP 智能体')}
+          />
       <SettingsSectionGroup title={tr('快速添加')}>
       <div className="space-y-1.5">
         <div className="text-xs text-muted-foreground">
-          {tr('预设 agent（点击填入默认命令与参数，保存前可以修改）')}
+          {tr('选择预设的 ACP 智能体可填入默认命令和参数，保存前可以修改。')}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {ACP_AGENT_PRESETS.map((preset) => {
@@ -589,103 +608,111 @@ export function AcpTab({ app }: { app: AgentApp }) {
 
       </SettingsSectionGroup>
 
-      {/* 常驻进程诊断：只在展开时拉取，5 秒轮询一次；空闲回收由 @fizz/acp 自己负责 */}
-      <SettingsSectionGroup title={tr('运行诊断')}>
-      <div className="rounded-md border border-border/60">
-        <button
-          type="button"
-          onClick={() => setProcessesOpen((v) => !v)}
-          className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-foreground/5"
-        >
-          {processesOpen ? (
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="min-w-0 flex-1">{tr('运行中的 ACP 进程')}</span>
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-            {processes ? processes.length : '—'}
+      {/* 常驻进程诊断：进入诊断页即拉取，5 秒轮询一次；空闲回收由 @fizz/acp 自己负责 */}
+          <SettingsGroup title={tr('手动添加')}>
+            <SettingsRow
+              title={tr('添加 ACP 智能体')}
+              description={tr('手动填写名称、命令与参数')}
+              onClick={() => openAcpForm()}
+            />
+          </SettingsGroup>
+        </>
+      )}
+
+      {view === 'diagnostics' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('运行诊断')}
+            backLabel={tr('返回 ACP 智能体')}
+          />
+      <SettingsGroup
+        title={(
+          <span className="flex items-center gap-2">
+            <span>{tr('运行中的 ACP 进程')}</span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {processes ? processes.length : '—'}
+            </span>
+            {processesLoading && <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />}
           </span>
-          {processesLoading && <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />}
-        </button>
-        {processesOpen && (
-          <div className="space-y-1.5 border-t border-border/60 px-3 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                {tr('空闲 10 分钟回收，运行中不回收')}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 shrink-0 px-2 text-xs"
-                disabled={processesLoading}
-                onClick={() => void loadProcesses()}
-              >
-                <RefreshCw className={cn('size-3.5', processesLoading && 'animate-spin')} />
-                {tr('刷新')}
-              </Button>
-            </div>
-            {processesError ? (
-              <p className="text-xs text-destructive">
-                {tr('读取失败：{error}', { error: processesError })}
-              </p>
-            ) : processes === null ? (
-              <p className="text-xs text-muted-foreground">{tr('正在读取…')}</p>
-            ) : processes.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{tr('当前没有常驻的 ACP 进程')}</p>
-            ) : (
-              processes.map((p) => {
-                const agentName = app.acpAgents.find((a) => a.id === p.agentId)?.name ?? p.agentId
-                const conv = app.conversations.find((c) => c.id === p.conversationId)
-                return (
-                  <div
-                    key={`${p.agentId}::${p.conversationId}`}
-                    className="flex items-center gap-2 text-xs"
-                  >
-                    <span
-                      className="min-w-0 flex-1 truncate"
-                      title={`${agentName} · ${conv?.title ?? p.conversationId}`}
-                    >
-                      {agentName} · {conv?.title ?? p.conversationId.slice(0, 8)}
-                    </span>
-                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
-                      PID {p.pid ?? '—'}
-                    </span>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded px-1.5 py-0.5 text-[0.625rem]',
-                        p.running
-                          ? 'bg-primary/10 text-primary'
-                          : 'bg-secondary text-muted-foreground'
-                      )}
-                    >
-                      {p.running
-                        ? tr('运行中')
-                        : tr('空闲 {time}', { time: formatDuration(p.idleMs) })}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="size-5 shrink-0 p-0 text-muted-foreground hover:text-destructive"
-                      title={
-                        p.running
-                          ? tr('运行中的轮次请先在输入框停止')
-                          : tr('结束进程')
-                      }
-                      aria-label={tr('结束进程')}
-                      disabled={p.running}
-                      onClick={() => setProcessKillTarget(p)}
-                    >
-                      <Power className="size-3" />
-                    </Button>
-                  </div>
-                )
-              })
-            )}
-          </div>
         )}
-      </div>
-      </SettingsSectionGroup>
+      >
+        <div className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-1.5">
+          <span className="text-xs text-muted-foreground">
+            {tr('空闲 10 分钟回收，运行中不回收')}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 shrink-0 px-2 text-xs"
+            disabled={processesLoading}
+            onClick={() => void loadProcesses()}
+          >
+            <RefreshCw className={cn('size-3.5', processesLoading && 'animate-spin')} />
+            {tr('刷新')}
+          </Button>
+        </div>
+        <div className="space-y-1.5 px-3.5 pb-3">
+          {processesError ? (
+            <p className="text-xs text-destructive">
+              {tr('读取失败：{error}', { error: processesError })}
+            </p>
+          ) : processes === null ? (
+            <p className="text-xs text-muted-foreground">{tr('正在读取…')}</p>
+          ) : processes.length === 0 ? (
+            <p className="text-xs text-muted-foreground">{tr('当前没有常驻的 ACP 进程')}</p>
+          ) : (
+            processes.map((p) => {
+              const agentName = app.acpAgents.find((a) => a.id === p.agentId)?.name ?? p.agentId
+              const conv = app.conversations.find((c) => c.id === p.conversationId)
+              return (
+                <div
+                  key={`${p.agentId}::${p.conversationId}`}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <span
+                    className="min-w-0 flex-1 truncate"
+                    title={`${agentName} · ${conv?.title ?? p.conversationId}`}
+                  >
+                    {agentName} · {conv?.title ?? p.conversationId.slice(0, 8)}
+                  </span>
+                  <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
+                    PID {p.pid ?? '—'}
+                  </span>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded px-1.5 py-0.5 text-[0.625rem]',
+                      p.running
+                        ? 'bg-primary/10 text-primary'
+                        : 'bg-secondary text-muted-foreground'
+                    )}
+                  >
+                    {p.running
+                      ? tr('运行中')
+                      : tr('空闲 {time}', { time: formatDuration(p.idleMs) })}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="size-5 shrink-0 p-0 text-muted-foreground hover:text-destructive"
+                    title={
+                      p.running
+                        ? tr('运行中的轮次请先在输入框停止')
+                        : tr('结束进程')
+                    }
+                    aria-label={tr('结束进程')}
+                    disabled={p.running}
+                    onClick={() => setProcessKillTarget(p)}
+                  >
+                    <Power className="size-3" />
+                  </Button>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </SettingsGroup>
+        </>
+      )}
 
       {/*
         新增与编辑共用这一个弹窗（`editingId` 为空 = 新增）。
@@ -698,9 +725,9 @@ export function AcpTab({ app }: { app: AgentApp }) {
           if (!open) closeAcpForm()
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{editingId ? tr('编辑 ACP agent') : tr('添加 ACP agent')}</DialogTitle>
+        <DialogContent className="flex max-h-[75vh] flex-col gap-3 overflow-hidden sm:max-w-md">
+          <DialogHeader className="shrink-0">
+            <DialogTitle>{editingId ? tr('编辑 ACP 智能体') : tr('添加 ACP 智能体')}</DialogTitle>
             <DialogDescription>
               {tr('命令在服务端上执行，工作目录是会话所属工作区。')}
               {editingId
@@ -709,57 +736,69 @@ export function AcpTab({ app }: { app: AgentApp }) {
             </DialogDescription>
           </DialogHeader>
 
-          {/* 包成 form：焦点在任一输入框时回车即保存。
-              `min-w-0` 不能省：DialogContent 是 grid，子项默认 `min-width: auto`，
-              权限策略那个 Select 的长文案（whitespace-nowrap）会把整条表单撑到
-              max-w 之外，溢出弹窗。 */}
           <form
-            className="min-w-0 space-y-3"
+            id={formId}
+            data-dialog-scroll=""
+            method="post"
+            className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain py-3"
             onSubmit={(e) => {
               e.preventDefault()
               void saveAcpAgent()
             }}
           >
-            <Input
-              variant="muted"
-              placeholder={tr('名称，如 Codex CLI')}
-              value={acpName}
-              onChange={(e) => setAcpName(e.target.value)}
-            />
-            <Input
-              variant="muted"
-              placeholder={tr('启动命令，如 codex-acp')}
-              value={acpCommand}
-              onChange={(e) => setAcpCommand(e.target.value)}
-            />
-            <Input
-              variant="muted"
-              placeholder={tr('启动参数（空格分隔，可留空）')}
-              value={acpArgs}
-              onChange={(e) => setAcpArgs(e.target.value)}
-            />
             <div className="space-y-1">
-              <Textarea
+              <label htmlFor={`${formId}-name`}>{tr('名称')}</label>
+              <Input
                 variant="muted"
-                rows={3}
-                placeholder={tr('环境变量（K=V 每行一个，可留空）') + '\nPI_ACP_PI_COMMAND=/path/to/pi'}
-                value={acpEnv}
-                onChange={(e) => setAcpEnv(e.target.value)}
+                id={`${formId}-name`}
+                name="name"
+                placeholder="Codex CLI"
+                value={acpName}
+                onChange={(e) => setAcpName(e.target.value)}
               />
-              <div className="text-xs text-muted-foreground">
-                {tr('这些变量在启动 agent 时追加 / 覆盖服务端环境，其余继承。CLI 不在服务端 PATH 上时就靠它。')}
-              </div>
             </div>
             <div className="space-y-1">
-              <div className="text-xs text-muted-foreground">
-                {tr('协议版本：v1 是稳定版；v2 仍是 draft（会话恢复走 session/resume，且没有 set_mode）')}
-              </div>
+              <label htmlFor={`${formId}-command`}>{tr('启动命令')} *</label>
+              <Input
+                variant="muted"
+                id={`${formId}-command`}
+                name="command"
+                required
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder="codex-acp"
+                value={acpCommand}
+                onChange={(e) => setAcpCommand(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor={`${formId}-args`}>{tr('启动参数（空格分隔，可留空）')}</label>
+              <Input
+                variant="muted"
+                id={`${formId}-args`}
+                name="args"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={acpArgs}
+                onChange={(e) => setAcpArgs(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor={`${formId}-protocol`}>{tr('协议版本')}</label>
               <Select
+                name="protocolVersion"
                 value={acpProtocol}
                 items={protocolItems}
                 onValueChange={(v) => setAcpProtocol(v as AcpProtocolVersion)}
               >
-                <SelectTrigger variant="muted" className="h-9 w-full min-w-0 overflow-hidden text-sm">
+                <SelectTrigger
+                  variant="muted"
+                  id={`${formId}-protocol`}
+                  aria-describedby={`${formId}-protocol-hint`}
+                  className="w-full min-w-0 overflow-hidden"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -767,16 +806,20 @@ export function AcpTab({ app }: { app: AgentApp }) {
                   <SelectItem value="v2">{protocolItems.v2}</SelectItem>
                 </SelectContent>
               </Select>
+              <p id={`${formId}-protocol-hint`} className="text-xs text-muted-foreground">
+                {tr('v2 使用 session/resume 恢复会话，不支持 set_mode。')}
+              </p>
             </div>
-            <DialogFooter className="pt-1">
-              <Button data-dialog-dismiss="" type="button" size="sm" variant="ghost" onClick={closeAcpForm}>
-                {tr('取消')}
-              </Button>
-              <Button type="submit" size="sm" disabled={!acpCommand.trim() || duplicate}>
-                {tr('保存')}
-              </Button>
-            </DialogFooter>
+            <AgentEnvFields rows={acpEnv} onChange={setAcpEnv} hint={tr('已有变量留空保留原值。')} />
           </form>
+          <DialogFooter className="shrink-0">
+            <Button data-dialog-dismiss="" type="button" size="sm" variant="ghost" onClick={closeAcpForm}>
+              {tr('取消')}
+            </Button>
+            <Button type="submit" form={formId} size="sm" disabled={!acpCommand.trim() || duplicate}>
+              {tr('保存')}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -788,7 +831,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
       <Dialog open={detectOpen} onOpenChange={(open) => !open && closeDetect()}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{tr('检测已安装的 ACP agent')}</DialogTitle>
+            <DialogTitle>{tr('检测已安装的 ACP 智能体')}</DialogTitle>
             <DialogDescription>
               {tr('这些是服务端 PATH 上找到的命令。勾选要添加的条目，点「添加」一次写进去；已经添加过的会自动勾上并标注。')}
             </DialogDescription>
@@ -798,7 +841,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
 
           {!detectError && detectRows.length === 0 && (
             <div className="text-xs leading-5 text-muted-foreground">
-              {tr('服务端 PATH 上没有找到可用的 ACP agent。可以点「添加 ACP agent」手动填启动命令。')}
+              {tr('在服务端 PATH 中未找到可用的 ACP 智能体。可点击「添加 ACP 智能体」手动填写启动命令。')}
             </div>
           )}
 
@@ -868,10 +911,10 @@ export function AcpTab({ app }: { app: AgentApp }) {
         </DialogContent>
       </Dialog>
 
-      {/* 删除 ACP agent：二次确认（写清删的是哪一条，避免列表里名字相近时点错） */}
+      {/* 删除 ACP 智能体：二次确认（写清删的是哪一条，避免列表里名字相近时点错） */}
       <ConfirmDeleteDialog
         open={deleteTarget !== null}
-        title={tr('删除 ACP agent？')}
+        title={tr('删除 ACP 智能体？')}
         description={
           deleteTarget
             ? tr('「{name}」（{command}）会从列表里移除，缓存的模型清单也一起丢掉。删掉就得重新添加。', { name: deleteTarget.name, command: `${deleteTarget.command} ${deleteTarget.args.join(' ')}` })
@@ -893,7 +936,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
         description={
           processKillTarget
             ? tr(
-                '「{agent}」在「{conversation}」上的 agent 进程会被结束；下一轮会自动重新连接并恢复上下文。',
+                '将结束「{agent}」在会话「{conversation}」中的 ACP 进程。下一轮会自动重新连接并恢复上下文。',
                 {
                   agent:
                     app.acpAgents.find((a) => a.id === processKillTarget.agentId)?.name ??
@@ -930,7 +973,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
               {tr('登录 {name}', { name: authAgent?.name ?? '' })}
             </DialogTitle>
             <DialogDescription>
-              {tr('登录方式由 agent 在初始化时广告；「终端」类型需要到终端里手动完成。')}
+              {tr('登录方式由 ACP 智能体在初始化时提供。「终端」类型需要在终端中手动完成登录。')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
@@ -942,7 +985,7 @@ export function AcpTab({ app }: { app: AgentApp }) {
             )}
             {!authBusy && authMethods.length === 0 && (
               <div className="text-xs text-muted-foreground">
-                {tr('没有广告登录方式')}
+                {tr('该智能体未提供登录方式')}
               </div>
             )}
             {!authBusy &&

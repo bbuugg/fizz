@@ -11,6 +11,6 @@ describe('PC 设置内容区留白', () => {
   })
 
   it('两栏布局的内容卡左右和底部留 16px，顶部保持 8px', () => {
-    expect(source('DesktopSettingsPanel')).toContain('bg-background p-4 pt-2')
+    expect(source('DesktopSettingsPanel')).toContain('rounded-lg bg-background p-4 pt-2')
   })
 })

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { KeyRound, RotateCcw, ShieldCheck, ShieldOff } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import type { TotpAction, TotpDraft, TotpStatus } from '@fizz/contracts/agent-api'
@@ -23,7 +23,7 @@ import { Checkbox } from '@fizz/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
-import { Switch } from '@fizz/ui/switch'
+import { SettingsGroup, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
 import { LoginDevices } from './LoginDevices'
 
 type Action = TotpAction | 'password'
@@ -67,7 +67,9 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
   }, [api, refresh])
 
   if (failed) return (
-    <Button variant="outline" size="sm" onClick={() => setRefresh(v => v + 1)}>{t('重新加载登录安全设置')}</Button>
+    <SettingsGroup>
+      <SettingsRow title={t('重新加载登录安全设置')} onClick={() => setRefresh(v => v + 1)} />
+    </SettingsGroup>
   )
   if (!api || !status?.available) return null
   const close = () => {
@@ -78,53 +80,63 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
     password: t('修改登录密码'), bind: t(status.enabled ? '重新绑定验证器' : '开启双重身份验证'),
     regenerate: t('重新生成恢复码'), disable: t('关闭双重身份验证')
   }
-  const button = (key: Action) => (
-    <Button type="button" size="sm" variant="outline" onClick={() => setAction(key)}>{titles[key]}</Button>
-  )
   return (
-    <section className="space-y-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-medium"><ShieldCheck className="size-3.5" />{t('登录安全')}</h3>
-      <p className="text-xs text-muted-foreground">
-        {status.enabled ? t('双重身份验证已开启，剩余 {count} 个恢复码', { count: status.recoveryRemaining })
-          : t(status.hasPassword ? '可使用 Microsoft Authenticator 等验证器保护登录。' : '请先设置登录密码')}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {button('password')}
+    <>
+      <SettingsGroup
+        title={t('登录安全')}
+        footer={
+          status.enabled
+            ? t('双重身份验证已开启，剩余 {count} 个恢复码', { count: status.recoveryRemaining })
+            : t(status.hasPassword ? '可使用 Microsoft Authenticator 等验证器保护登录。' : '请先设置登录密码')
+        }
+      >
+        <SettingsRow
+          icon={<KeyRound className="size-4" />}
+          title={t('修改登录密码')}
+          onClick={() => setAction('password')}
+        />
         <LoginDevices api={api} disconnect={app.disconnect} />
-        {status.hasPassword && button('bind')}
-        {status.enabled && button('regenerate')}
-        {status.enabled && button('disable')}
-      </div>
+        {status.hasPassword && (
+          <SettingsRow
+            icon={<ShieldCheck className="size-4" />}
+            title={titles.bind}
+            onClick={() => setAction('bind')}
+          />
+        )}
+        {status.enabled && (
+          <SettingsRow
+            icon={<RotateCcw className="size-4" />}
+            title={titles.regenerate}
+            onClick={() => setAction('regenerate')}
+          />
+        )}
+        {status.enabled && (
+          <SettingsRow
+            icon={<ShieldOff className="size-4" />}
+            title={titles.disable}
+            destructive
+            onClick={() => setAction('disable')}
+          />
+        )}
+      </SettingsGroup>
 
-      <div className="space-y-3 border-t border-border/60 pt-3">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="login-captcha-enabled"
-              checked={captchaEnabled}
-              onCheckedChange={(next) => setPreference('fizz.web.authCaptcha', next ? '1' : '0')}
-            />
-            <label htmlFor="login-captcha-enabled" className="text-xs text-muted-foreground">
-              {t('登录验证码（滑块）')}
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Switch
-              id="login-rate-limit-enabled"
-              checked={rateLimitEnabled}
-              onCheckedChange={(next) => setPreference('fizz.web.loginRateLimit', next ? '1' : '0')}
-            />
-            <label htmlFor="login-rate-limit-enabled" className="text-xs text-muted-foreground">
-              {t('登录失败限流')}
-            </label>
-          </div>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="space-y-1">
-            <p className="text-xs leading-4 text-muted-foreground">
-              {t('登录有效期，默认 {n} 分钟。', { n: DEFAULT_TOKEN_TTL_MIN })}
-            </p>
-            <div className="flex items-center gap-2">
+      <SettingsGroup title={t('登录保护')}>
+        <SettingsSwitchRow
+          id="login-captcha-enabled"
+          title={t('登录验证码（滑块）')}
+          checked={captchaEnabled}
+          onCheckedChange={(next) => setPreference('fizz.web.authCaptcha', next ? '1' : '0')}
+        />
+        <SettingsSwitchRow
+          id="login-rate-limit-enabled"
+          title={t('登录失败限流')}
+          checked={rateLimitEnabled}
+          onCheckedChange={(next) => setPreference('fizz.web.loginRateLimit', next ? '1' : '0')}
+        />
+        <SettingsRow
+          title={t('登录有效期，默认 {n} 分钟。', { n: DEFAULT_TOKEN_TTL_MIN })}
+          trailing={
+            <span className="flex shrink-0 items-center gap-1.5">
               <NumberField
                 variant="muted"
                 value={tokenTtlMin}
@@ -144,13 +156,13 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
                 className="w-24 font-mono"
               />
               <span className="text-xs text-muted-foreground">{t('分钟')}</span>
-            </div>
-          </div>
-          <div className="space-y-1">
-            <p className="text-xs leading-4 text-muted-foreground">
-              {t('限流窗口内最多尝试次数，默认 {n}。', { n: DEFAULT_LOGIN_RATE_MAX })}
-            </p>
-            <div className="flex items-center gap-2">
+            </span>
+          }
+        />
+        <SettingsRow
+          title={t('限流窗口内最多尝试次数，默认 {n}。', { n: DEFAULT_LOGIN_RATE_MAX })}
+          trailing={
+            <span className="flex shrink-0 items-center gap-1.5">
               <NumberField
                 variant="muted"
                 value={rateMax}
@@ -170,13 +182,13 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
                 aria-label={t('限流最大尝试次数')}
                 className="w-24 font-mono"
               />
-            </div>
-          </div>
-          <div className="space-y-1">
-            <p className="text-xs leading-4 text-muted-foreground">
-              {t('限流窗口长度，默认 {n} 秒。', { n: DEFAULT_LOGIN_RATE_WINDOW_SEC })}
-            </p>
-            <div className="flex items-center gap-2">
+            </span>
+          }
+        />
+        <SettingsRow
+          title={t('限流窗口长度，默认 {n} 秒。', { n: DEFAULT_LOGIN_RATE_WINDOW_SEC })}
+          trailing={
+            <span className="flex shrink-0 items-center gap-1.5">
               <NumberField
                 variant="muted"
                 value={rateWindowSec}
@@ -200,17 +212,17 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
                 className="w-24 font-mono"
               />
               <span className="text-xs text-muted-foreground">{t('秒')}</span>
-            </div>
-          </div>
-        </div>
-      </div>
+            </span>
+          }
+        />
+      </SettingsGroup>
 
       {action && (
         <SecurityDialog action={action} title={titles[action]} enabled={status.enabled} close={close}
           recovering={action === 'bind' && status.canReplace}
           api={api} disconnect={app.disconnect} />
       )}
-    </section>
+    </>
   )
 }
 
@@ -277,43 +289,49 @@ function SecurityDialog({ action, title, enabled, recovering, close, api, discon
   }
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
-        <DialogHeader>
+      <DialogContent
+        className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-md"
+        showCloseButton={!busy}
+      >
+        <DialogHeader className="shrink-0">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {t('保存后，所有远程客户端都需要重新登录。')}
           </DialogDescription>
         </DialogHeader>
-        <form method="post" className="min-w-0 space-y-4" onSubmit={submit}>
-          {draft ? (
-            <>
-              {draft.uri && (
-                <div className="space-y-2 text-sm">
-                  <p>{t('在 Microsoft Authenticator 中选择「添加账户 → 其他账户」，扫描二维码。')}</p>
-                  <QRCodeSVG className="mx-auto" value={draft.uri} size={184} marginSize={4} title={t('验证器绑定二维码')} />
-                  <details className="text-xs">
-                    <summary className="cursor-pointer">{t('无法扫码？手动输入密钥')}</summary>
-                    <code className="mt-1 block select-all break-all">{new URL(draft.uri).searchParams.get('secret')}</code>
-                  </details>
+        {/* 表单与其它设置弹窗同构：只有中间内容区滚动，标题与底部按钮固定。 */}
+        <form method="post" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4" onSubmit={submit}>
+          <div data-dialog-scroll="" className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto">
+            {draft ? (
+              <>
+                {draft.uri && (
+                  <div className="space-y-2 text-sm">
+                    <p>{t('在 Microsoft Authenticator 中选择「添加账户 → 其他账户」，扫描二维码。')}</p>
+                    <QRCodeSVG className="mx-auto" value={draft.uri} size={184} marginSize={4} title={t('验证器绑定二维码')} />
+                    <details className="text-xs">
+                      <summary className="cursor-pointer">{t('无法扫码？手动输入密钥')}</summary>
+                      <code className="mt-1 block select-all break-all">{new URL(draft.uri).searchParams.get('secret')}</code>
+                    </details>
+                  </div>
+                )}
+                <RecoveryCodes codes={draft.recoveryCodes} saved={saved} onSaved={setSaved} />
+                {draft.uri && <FactorInput allowRecovery={false} phase={feedback.phase} onEdit={editCode} variant="muted" />}
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <label htmlFor={passwordId} className="block text-xs font-medium">{t(changePassword ? '新密码' : '当前登录密码')}</label>
+                  <Input id={passwordId} type="password" name="password" autoFocus required variant="muted"
+                    autoComplete={changePassword ? 'new-password' : 'current-password'} />
                 </div>
-              )}
-              <RecoveryCodes codes={draft.recoveryCodes} saved={saved} onSaved={setSaved} />
-              {draft.uri && <FactorInput allowRecovery={false} phase={feedback.phase} onEdit={editCode} variant="muted" />}
-            </>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <label htmlFor={passwordId}>{t(changePassword ? '新密码' : '当前登录密码')}</label>
-                <Input id={passwordId} type="password" name="password" autoFocus required variant="muted"
-                  autoComplete={changePassword ? 'new-password' : 'current-password'} />
-              </div>
-              {enabled && !recovering && <FactorInput phase={feedback.phase} onEdit={editCode} variant="muted" />}
-              {recovering && <p className="text-sm">{t('恢复登录后，请在 10 分钟内完成换绑。')}</p>}
-              {enabled && action === 'bind' && <p className="text-xs text-muted-foreground">{t('新验证器确认前，原验证器仍然有效。')}</p>}
-            </>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>{t('取消')}</Button>
+                {enabled && !recovering && <FactorInput phase={feedback.phase} onEdit={editCode} variant="muted" />}
+                {recovering && <p className="text-sm">{t('恢复登录后，请在 10 分钟内完成换绑。')}</p>}
+                {enabled && action === 'bind' && <p className="text-xs text-muted-foreground">{t('新验证器确认前，原验证器仍然有效。')}</p>}
+              </>
+            )}
+          </div>
+          <DialogFooter className="shrink-0">
+            <Button data-dialog-dismiss="" type="button" variant="ghost" disabled={busy} onClick={close}>{t('取消')}</Button>
             <Button type="submit" variant={action === 'disable' ? 'destructive' : 'default'} disabled={busy || (!!draft && !saved)}>
               {busy ? t('处理中…') : !draft && (action === 'bind' || action === 'regenerate') ? t('下一步') : title}
             </Button>

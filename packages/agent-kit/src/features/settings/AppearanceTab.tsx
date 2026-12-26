@@ -26,7 +26,7 @@
  * 设置 → 外观 进（手机那套扩展组已删）。
  */
 import { useState, type ReactNode } from 'react'
-import { Check, Copy, Monitor, Moon, Palette, Pencil, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
+import { Check, Copy, Monitor, Moon, Pencil, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -35,12 +35,13 @@ import {
   COLOR_THEMES,
   TAB_STYLES,
   useColorTheme,
-  type CustomColorTheme
+  type CustomColorTheme,
+  type TabStyle
 } from '@fizz/agent-kit/shared/hooks/useColorTheme'
 import { ThemeEditor } from '@fizz/agent-kit/features/settings/ThemeEditor'
-import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { ToggleGroup, ToggleGroupItem } from '@fizz/ui/toggle-group'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
+import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -145,6 +146,10 @@ export function AppearanceTab() {
   const [resetting, setResetting] = useState<{ id: string; label: string } | null>(null)
   /** 存不下（配额满）/ 恢复失败时给条提示 */
   const [createError, setCreateError] = useState<string | null>(null)
+  const modeLabel = tr(THEME_MODES.find((item) => item.mode === mode)?.label ?? '跟随系统')
+  const tabStyleLabel = tr(
+    TAB_STYLES.find((item) => item.value === tabStyle)?.label ?? '跟随主题'
+  )
 
   /** 新建：以当前主题为种子（内置主题的色值从 CSS 读，不在 TS 里再抄一份） */
   const handleCreate = (): void => {
@@ -187,45 +192,31 @@ export function AppearanceTab() {
   }
 
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('显示与标签')}>
-      {/* 明暗放最上面：它影响整个窗口的观感，不属于某一套配色 */}
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Sun className="size-3.5" />
-          {tr('明暗')}
-        </div>
-        <Segmented
-          ariaLabel={tr('明暗')}
+    <SettingsPage>
+      <SettingsGroup title={tr('外观')}>
+        <SettingsChoicePopover
+          title={tr('明暗')}
+          valueLabel={modeLabel}
           value={mode}
-          onChange={setMode}
-          options={THEME_MODES.map(({ mode: value, label, icon: Icon }) => ({
-            value,
-            label: (
-              <>
-                <Icon className="size-3.5" />
-                {tr(label)}
-              </>
-            )
-          }))}
+          options={THEME_MODES.map((item) => ({ value: item.mode, label: tr(item.label) }))}
+          onSelect={(next) => setMode(next as typeof mode)}
         />
-      </section>
-
-      <section className="space-y-2">
-        <div className="text-sm font-medium">{tr('标签样式')}</div>
-        <Segmented
-          ariaLabel={tr('标签样式')}
+        <SettingsChoicePopover
+          title={tr('标签样式')}
+          valueLabel={tabStyleLabel}
           value={tabStyle}
-          onChange={(value) => {
-            if (!setTabStyle(value)) setCreateError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
+          options={[
+            { value: 'auto', label: tr('跟随主题') },
+            ...TAB_STYLES.map((item) => ({ value: item.value, label: tr(item.label) }))
+          ]}
+          onSelect={(value) => {
+            if (!setTabStyle(value as TabStyle | 'auto')) {
+              setCreateError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
+            }
           }}
-          options={[{ value: 'auto', label: '跟随主题' }, ...TAB_STYLES]}
         />
-      </section>
-
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('配色主题')}>
+      </SettingsGroup>
+      <SettingsGroup title={tr('配色主题')}>
       {/*
         `@container`：主题卡的列数按**这块内容自己的宽度**算，不看视口。
 
@@ -239,11 +230,7 @@ export function AppearanceTab() {
           16rem 不动，容器一窄就横向溢出；
         - `auto-fill` 让浏览器按可用宽度自己决定一行几格，不必为「2 格 / 3 格」写死断点。
       */}
-      <section className="@container space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Palette className="size-3.5" />
-          {tr('配色主题')}
-        </div>
+      <section className="@container space-y-2 p-3.5">
         <p className="text-xs leading-4 text-muted-foreground">
           {tr('点卡片右上角「编辑」修改主题；内置主题可派生或恢复原配置')}
         </p>
@@ -343,7 +330,7 @@ export function AppearanceTab() {
         </ToggleGroup>
         {createError && <p className="text-xs text-destructive">{createError}</p>}
       </section>
-      </SettingsSectionGroup>
+      </SettingsGroup>
 
       {editing && (
         <ThemeEditor
@@ -410,7 +397,7 @@ export function AppearanceTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SettingsPage>
   )
 }
 

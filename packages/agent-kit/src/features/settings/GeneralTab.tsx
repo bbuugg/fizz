@@ -1,58 +1,23 @@
 /**
- * 通用设置：结束通知 + 语音输入 + 屏幕常亮 + 系统监控 + 远程访问 + 软件更新。
+ * 通用设置：界面语言 + 系统监控 + 屏幕常亮。
  *
- * **跟 AI 行为有关的几项（工具权限 / 并发 / 意图 / 子智能体 / 审批超时 / 重试）不在
- * 这里**，已经搬到 `AiPreferencesTab`（设置 → AI → 通用）：通用只管「宿主环境与提醒」。
- * 「消息展开与折叠」也只影响 AI 消息列表，同样在 `AiPreferencesTab`。
- *
- * - 结束通知：任务出错 / 结束 / 中断、单轮结束、对话一轮结束时提醒一次 ——
- *   页面在后台走系统通知、在前台走应用内 toast（分流逻辑在 `lib/notify.ts`，
- *   这里只管偏好与系统通知的授权）。触发逻辑在 `hooks/use-notify-watcher.ts`。
- * - 屏幕常亮：手机息屏期间页面在后台收不到任何东西，锁屏把「跑完的结果」也一起挡掉了。
- *   三档（关 / 只在一轮跑的时候 / 始终），生命周期在 `lib/wake-lock.ts`，
- *   这里只管偏好与能力探测。
- * - 系统监控：状态栏左侧那条服务器性能监控的总开关（服务端全局一份）。关掉后
- *   服务端**连采样一起停**、状态栏也不再渲染监控条。
- * - 软件更新（打包版专属：desktop 安装包 / 安卓 APK）：应用自身的自动更新入口，
- *   见 `AppUpdateSection`。静默只检查、**下载必须用户点**（产品约定）。
+ * 通知、存储路径、远程访问与安全、软件更新都已经各自独立成页（见
+ * `NotificationsTab` / `StorageTab` / `RemoteAccessTab` / `AboutTab`），
+ * 这里只留日常交互偏好，按手机系统设置的「分组列表」呈现。
  */
-import { useEffect, useState, type ReactNode } from 'react'
-import { Activity, Bell, Copy, ExternalLink, Globe, Languages, Mic, Sun } from 'lucide-react'
+import { useState } from 'react'
+import { Activity, Languages, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { Input } from '@fizz/ui/input'
-import { Label } from '@fizz/ui/label'
-import { useDirectoryPicker } from '@fizz/agent-kit/shared/hooks/use-directory-picker'
-import { useStateSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
-import type { PrefsSnapshot } from '@fizz/contracts'
-import { LoginSecurity } from './LoginSecurity'
-import { NumberField } from '@fizz/ui/number-field'
-import { Switch } from '@fizz/ui/switch'
-import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
-import { getAgentHost, type RemoteAccessState } from '@fizz/agent-client/host'
+import { SettingsGroup, SettingsPage, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
+  APP_LANGUAGES,
   DEFAULT_SYSTEM_MONITOR_SETTINGS,
   type SystemMonitorSettings
 } from '@fizz/contracts'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
-import { APP_LANGUAGES } from '@fizz/contracts'
 import { toast } from 'sonner'
-import {
-  notifyPermission,
-  notifySupported,
-  refreshNotifyPermission,
-  requestNotifyPermission,
-  saveNotifyEnabled,
-  useNotifyEnabled,
-  type NotifyPermissionResult
-} from '@fizz/agent-kit/shared/lib/notify'
-import { isNativeShell } from '@fizz/agent-kit/shared/lib/native-notify'
-import {
-  setVoiceSilenceTimeout,
-  useVoiceSilenceTimeout
-} from '@fizz/agent-kit/shared/lib/voice-prefs'
 import {
   retryWakeLock,
   saveWakeLockMode,
@@ -62,44 +27,16 @@ import {
   wakeLockSupported,
   type WakeLockMode
 } from '@fizz/agent-kit/shared/lib/wake-lock'
-import { AppUpdateSection } from './AppUpdateSection'
-import { NotificationSoundSettings } from './NotificationSoundSettings'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
-import {
-  Segmented,
-  type SegmentedOption
-} from '@fizz/agent-kit/shared/components/Segmented'
+import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 
-/** 屏幕常亮的档位：关 / 只在一轮 Agent 跑的时候 / 页面在前台就始终 */
-const WAKE_LOCK_OPTIONS: ReadonlyArray<SegmentedOption<WakeLockMode>> = [
-  { value: 'off', label: '关闭', title: '不申请屏幕唤醒锁' },
-  {
-    value: 'running',
-    label: '会话进行中',
-    title: '只在有会话正在跑（含后台会话）时保持屏幕常亮，跑完立刻释放'
-  },
-  {
-    value: 'always',
-    label: '始终',
-    title: '页面在前台就保持屏幕常亮（旧版开关的行为）'
-  }
+const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 'running', label: '会话进行中' },
+  { value: 'always', label: '始终' }
 ]
 
 export function GeneralTab({ app }: { app: AgentApp }) {
   const tr = useT()
-  /** 语音输入在 desktop 宿主不可用（宿主缺语音服务）：下面那一节整块不渲染 */
-  const isDesktopHost = !getAgentHost().capabilities.voice
-
-  /** 语音输入静音超时（秒）：偏好存 localStorage，Composer 读它决定语音识别何时停 */
-  const silenceSec = useVoiceSilenceTimeout()
-
-  /**
-   * 屏幕常亮：偏好档位 + 浏览器能力 + **实际有没有锁上** + **当前该不该锁**。
-   *
-   * ⚠️ 状态文案不能只看偏好：这个 API 的锁随时可能被系统收掉（省电策略、用户锁屏），
-   * 而且「会话进行中」档在空闲时本来就该是没锁的 —— 只看档位会显示成「已开启」，
-   * 变成一个查不到的问题。
-   */
   const wakeSupported = wakeLockSupported()
   const wakeMode = useWakeLockMode()
   const wakeDesired = useWakeLockDesired()
@@ -117,36 +54,8 @@ export function GeneralTab({ app }: { app: AgentApp }) {
             ? '正在申请锁…'
             : '会话进行中时自动开启（当前没有任务）'
 
-  /**
-   * 结束通知：偏好（总闸门，两条通道都归它管）+ 系统授权（只影响后台那条系统通知）。
-   *
-   * 安卓壳里的系统权限只能**跨桥异步查询**，而 `notifyPermission()` 是同步函数
-   * （它读 `native-notify.ts` 的缓存），所以挂载后补一次真实状态，否则进设置页
-   * 会先闪一下「还没授权」。
-   */
-  const nativeShell = isNativeShell()
-  const supported = notifySupported()
-  const notifyEnabled = useNotifyEnabled()
-  const [permission, setPermission] = useState<NotifyPermissionResult>(notifyPermission)
-
-  useEffect(() => {
-    if (!nativeShell) return
-    let alive = true
-    void refreshNotifyPermission().then((next) => {
-      if (alive) setPermission(next)
-    })
-    return () => {
-      alive = false
-    }
-  }, [nativeShell])
-
-  /**
-   * 系统监控偏好（服务端全局一份，desktop / web 共享）。
-   * `null` = 还没拉到 → 按默认值（开）渲染，免得首帧闪一下「已关闭」。
-   */
   const systemMonitor = app.systemMonitorSettings ?? DEFAULT_SYSTEM_MONITOR_SETTINGS
   const [monitorSaving, setMonitorSaving] = useState(false)
-  /** 保存系统监控偏好：失败要说出来（同 saveBrowser） */
   const saveMonitor = async (patch: Partial<SystemMonitorSettings>): Promise<void> => {
     setMonitorSaving(true)
     const ok = await app.saveSystemMonitorSettings(patch)
@@ -154,164 +63,52 @@ export function GeneralTab({ app }: { app: AgentApp }) {
     if (!ok) toast.error(tr('保存失败：{reason}', { reason: useAgentStore.getState().error ?? tr('未知原因') }))
   }
 
-  /**
-   * 开：偏好先置上（前台的 toast 不需要任何授权），再顺手申请系统通知权限 ——
-   * 只有**后台**（页面不可见 / 窗口不在前台）那条通道要它。被拒 / 弹窗被静默拦截
-   * 都不影响前台提示，所以也不撤回偏好。
-   */
-  const onToggle = async (next: boolean): Promise<void> => {
-    if (!next) {
-      saveNotifyEnabled(false)
-      return
-    }
-    saveNotifyEnabled(true)
-    if (supported && permission !== 'granted') {
-      const result = await requestNotifyPermission()
-      setPermission(result)
-    }
-  }
-
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('界面与系统')}>
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Languages className="size-3.5" />
-          {tr('界面语言')}
-        </div>
-        <Segmented
-          ariaLabel={tr('界面语言')}
+    <SettingsPage>
+      <SettingsGroup title={tr('界面与系统')}>
+        <SettingsChoicePopover
+          title={tr('界面语言')}
+          icon={<Languages className="size-3.5" />}
+          valueLabel={app.language === 'en' ? 'English' : tr('中文')}
           value={app.language}
-          onChange={(next) => void app.saveLanguage(next)}
+          onSelect={(next) => void app.saveLanguage(next)}
           options={APP_LANGUAGES.map((item) => ({
             value: item.value,
             label: item.label === 'English' ? 'English' : tr('中文')
           }))}
         />
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Activity className="size-3.5" />
-          {tr('系统监控')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('关闭后停止采样并隐藏监控')}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch
-            id="system-monitor-enabled"
-            checked={systemMonitor.enabled}
-            disabled={monitorSaving}
-            onCheckedChange={(next) => void saveMonitor({ enabled: next })}
-          />
-          <label htmlFor="system-monitor-enabled" className="text-xs text-muted-foreground">
-            {systemMonitor.enabled ? tr('已开启') : tr('已关闭（后台不再采集性能数据）')}
-          </label>
-        </div>
-      </section>
-
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('交互与通知')}>
-      {/*
-        桌面端语音输入暂时不可用（Composer 的麦克风按钮、快捷键都已按平台收掉）：整节不渲染，
-        免得给一个调了不动的设置项。web 端正常展示。
-      */}
-      {!isDesktopHost && (
-        <section className="space-y-2">
-          <div className="flex items-center gap-1.5 text-sm font-medium">
-            <Mic className="size-3.5" />
-            {tr('语音输入静音超时')}
-          </div>
-          <p className="text-xs leading-4 text-muted-foreground">
-            {tr('0 = 不自动停止')}
-          </p>
-          <div className="flex items-center gap-2">
-            <NumberField
-              variant="muted"
-              value={silenceSec}
-              min={0}
-              max={3600}
-              onValueChange={(next) => setVoiceSilenceTimeout(next ?? 60)}
-              invalidHint={tr('需为 0–3600 的整数秒，离开输入框会夹到最近的边界')}
-              aria-label={tr('语音输入静音超时')}
-              className="w-28 font-mono"
-            />
-            <span className="text-xs text-muted-foreground">
-              {tr('秒')}{silenceSec === 0 ? tr('（不自动停）') : ''}
+        <SettingsSwitchRow
+          id="system-monitor-enabled"
+          title={(
+            <span className="inline-flex items-center gap-1.5">
+              <Activity className="size-3.5 text-muted-foreground" />
+              {tr('系统监控')}
             </span>
-          </div>
-        </section>
-      )}
+          )}
+          description={tr('关闭后停止采样并隐藏监控')}
+          checked={systemMonitor.enabled}
+          disabled={monitorSaving}
+          onCheckedChange={(next) => void saveMonitor({ enabled: next })}
+        />
+      </SettingsGroup>
 
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Bell className="size-3.5" />
-          {tr('结束通知')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('后台走系统通知，前台走应用内提示。')}
-          {nativeShell && tr(' 安卓端为本地通知，App 被系统清理后收不到。')}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch id="notify-enabled" aria-label={tr('结束通知')} checked={notifyEnabled} onCheckedChange={onToggle} />
-          <label htmlFor="notify-enabled" className="text-xs text-muted-foreground">
-            {!notifyEnabled ? tr('已关闭') : permission === 'granted' ? tr('已开启') : tr('已开启（前台为应用内提示）')}
-          </label>
-        </div>
-        {notifyEnabled && (supported ? (
-          <>
-            {permission === 'denied' && (
-              <p className="text-xs leading-4 text-muted-foreground">
-                {nativeShell
-                  ? tr('已被关闭，页面无法再申请。请到 系统设置 → 应用 → Fizz → 通知 允许；在此之前只有前台提示。')
-                  : tr('已被浏览器拒绝，页面无法再申请。请在站点设置里把「通知」改为允许并刷新；在此之前只有前台提示。')}
-              </p>
-            )}
-            {(permission === 'default' || permission === 'stuck') && (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button size="sm" variant="outline" onClick={() => void onToggle(true)}>
-                  {permission === 'stuck'
-                    ? tr('再试一次')
-                    : nativeShell
-                      ? tr('开启系统通知')
-                      : tr('授权浏览器通知')}
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  {permission === 'stuck'
-                    ? tr('弹窗被浏览器「安静模式」拦截：点地址栏左侧图标或到 网站设置 → 通知 改为「允许」后刷新。')
-                    : nativeShell
-                      ? tr('点此授权；只有后台提醒需要它')
-                      : tr('点此允许；只有后台提醒需要它')}
-                </span>
-              </div>
-            )}
-          </>
-        ) : (
-          <p className="text-xs leading-4 text-muted-foreground">
-            {tr('浏览器不支持系统通知，只有前台提示')}
-          </p>
-        ))}
-        {notifyEnabled && <NotificationSoundSettings nativeShell={nativeShell} />}
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Sun className="size-3.5" />
-          {tr('屏幕常亮')}
-        </div>
+      <SettingsGroup title={tr('交互')}>
         {wakeSupported ? (
           <>
-            <Segmented
-              ariaLabel={tr('屏幕常亮')}
+            <SettingsChoicePopover
+              title={tr('屏幕常亮')}
+              icon={<Sun className="size-3.5" />}
+              description={tr(wakeStatus)}
+              valueLabel={tr(WAKE_LOCK_OPTIONS.find((option) => option.value === wakeMode)?.label ?? '关闭')}
               value={wakeMode}
-              onChange={saveWakeLockMode}
-              options={WAKE_LOCK_OPTIONS.map((o) => ({ ...o, label: tr(String(o.label)), title: o.title ? tr(o.title) : undefined }))}
+              onSelect={saveWakeLockMode}
+              options={WAKE_LOCK_OPTIONS.map((option) => ({
+                value: option.value,
+                label: tr(option.label)
+              }))}
             />
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-muted-foreground">{tr(wakeStatus)}</span>
-              {wakeDesired && lockState === 'error' && (
+            {wakeDesired && lockState === 'error' && (
+              <div className="space-y-1.5 px-3.5 pb-3">
                 <Button
                   size="sm"
                   variant="outline"
@@ -319,318 +116,20 @@ export function GeneralTab({ app }: { app: AgentApp }) {
                 >
                   {tr('再试一次')}
                 </Button>
-              )}
-            </div>
-            {wakeDesired && lockState === 'error' && (
-              <p className="text-xs leading-4 text-muted-foreground">
-                {tr('点「再试一次」，或手动锁屏再解锁')}
-              </p>
+                <p className="text-xs leading-4 text-muted-foreground">
+                  {tr('点「再试一次」，或手动锁屏再解锁')}
+                </p>
+              </div>
             )}
           </>
         ) : (
-          <p className="text-xs leading-4 text-muted-foreground">
-            {tr('浏览器不支持唤醒锁，可改用系统设置')}
-          </p>
-        )}
-      </section>
-
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('项目与存储')}>
-      <ServerPathSetting
-        app={app}
-        prefKey="fizz.agent.worktreeRoot"
-        inputId="worktree-root"
-        defaultKey="defaultWorktreeRoot"
-        fallbackDefault="<数据目录>/worktrees"
-        title="worktree 根目录"
-        help="新工作树按项目分目录存放，已有目录不会移动。留空使用默认目录 {path}"
-        pickTitle="选择服务端上的 worktree 根目录"
-        savedMessage="worktree 目录已保存"
-      />
-      <ServerPathSetting
-        app={app}
-        prefKey="fizz.agent.projectsRoot"
-        inputId="projects-root"
-        defaultKey="defaultProjectsRoot"
-        fallbackDefault="<数据目录>/projects"
-        title="默认项目根目录"
-        help="新建项目时默认建在这里，已有项目不会移动。留空使用默认目录 {path}"
-        pickTitle="选择服务端上的项目根目录"
-        savedMessage="默认项目根目录已保存"
-      />
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('远程访问与安全')}>
-        <RemoteAccessSection app={app} />
-      </SettingsSectionGroup>
-
-      {/* 软件更新（desktop 打包版专属）：宿主没实现 appUpdate 时自己整块不渲染 */}
-      <AppUpdateSection />
-    </div>
-  )
-}
-
-/** 服务端路径需要在保存时校验，编辑中的值不随偏好广播覆盖。 */
-function ServerPathSetting({
-  app,
-  prefKey,
-  inputId,
-  defaultKey,
-  fallbackDefault,
-  title,
-  help,
-  pickTitle,
-  savedMessage
-}: {
-  app: AgentApp
-  prefKey: 'fizz.agent.worktreeRoot' | 'fizz.agent.projectsRoot'
-  inputId: string
-  defaultKey: 'defaultWorktreeRoot' | 'defaultProjectsRoot'
-  fallbackDefault: string
-  title: string
-  help: string
-  pickTitle: string
-  savedMessage: string
-}) {
-  const tr = useT()
-  const { api } = app
-  const live = useStateSnapshot<PrefsSnapshot>('prefs')?.[prefKey]
-  const [saved, setSaved] = useState('')
-  const [defaultRoot, setDefaultRoot] = useState('')
-  const [draft, setDraft] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const { pick, node } = useDirectoryPicker(app, tr(pickTitle))
-  useEffect(() => {
-    let cancelled = false
-    void api?.getPrefs().then(result => {
-      if (cancelled) return
-      setDefaultRoot(result[defaultKey] ?? '')
-      setSaved(result.prefs[prefKey] ?? '')
-    }).catch(err => { if (!cancelled) toast.error(String(err)) })
-    return () => { cancelled = true }
-  }, [api, defaultKey, prefKey])
-  useEffect(() => { if (live !== undefined) setSaved(live) }, [live])
-
-  const save = async () => {
-    if (!api || saving || draft === null) return
-    setSaving(true)
-    try {
-      const result = await api.savePrefs({ [prefKey]: draft.trim() })
-      setSaved(result.prefs[prefKey])
-      setDraft(null)
-      toast.success(tr(savedMessage))
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <section className="space-y-2">
-      <Label htmlFor={inputId}>{tr(title)}</Label>
-      <p id={`${inputId}-help`} className="break-all text-xs text-muted-foreground">
-        {tr(help, { path: defaultRoot || tr(fallbackDefault) })}
-      </p>
-      <Input id={inputId} aria-describedby={`${inputId}-help`} variant="muted"
-        value={draft ?? saved} placeholder={defaultRoot} disabled={!api || saving}
-        autoCapitalize="none" spellCheck={false} onChange={event => setDraft(event.target.value)} />
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={saving} onClick={async () => {
-          const path = await pick()
-          if (path) setDraft(path)
-        }}>{tr('选择目录')}</Button>
-        <Button variant="outline" size="sm" disabled={saving || !(draft ?? saved)} onClick={() => setDraft('')}>
-          {tr('恢复默认')}
-        </Button>
-        <Button size="sm" disabled={!api || saving || draft === null || draft.trim() === saved} onClick={() => void save()}>
-          {tr('保存')}
-        </Button>
-      </div>
-      {node}
-    </section>
-  )
-}
-
-/**
- * 远程访问（desktop 专属）：把进程内后端暴露到一个真实端口，浏览器里的 web 端直连。
- *
- * 能力探测：`AgentHost.loadRemoteAccess` 只有 desktop 实现 —— web 宿主没有「本机端口」
- * 这个概念（它是被托管的那一方），这一块就不渲染。
- *
- * ⚠️ hooks 全部无条件调用，「没实现就不渲染」放在 hooks **之后** return，
- * 不然条件 return 会让 hooks 顺序在两次渲染之间漂（React 直接报错）。
- */
-function RemoteAccessSection({ app }: { app: AgentApp }) {
-  const tr = useT()
-  const host = getAgentHost()
-  const save = host.saveRemoteAccess?.bind(host) ?? null
-  const initial = host.loadRemoteAccess?.() ?? null
-  const [state, setState] = useState<RemoteAccessState | null>(initial)
-  /** 端口是**草稿**：改完点应用（或拨开关）才落到主进程。`null` 只会在清空时短暂出现 */
-  const [portDraft, setPortDraft] = useState<number | null>(() => initial?.port ?? 7801)
-  const [busy, setBusy] = useState(false)
-
-  /** 图标按钮：把一段文本复制到剪贴板（`label` 同时用于提示与无障碍名） */
-  const copyButton = (text: string, label: string): ReactNode => (
-    <IconTip label={tr('复制{label}', { label })}>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={tr('复制{label}', { label })}
-        disabled={!text}
-        onClick={() => {
-          void writeClipboard(text).then(
-            () => toast.success(tr('已复制{label}', { label })),
-            () => toast.error(tr('复制失败，请手动选中'))
-          )
-        }}
-      >
-        <Copy />
-      </Button>
-    </IconTip>
-  )
-
-  if (!save) return <LoginSecurity app={app} />
-
-  /**
-   * 要列出来的地址。`urls` 是主进程按网卡现算的；`state.url` 那条兜底只为**热更新时
-   * 遇到旧 preload**（它不知道 `urls` 这个字段）不至于让整块面板崩掉。
-   */
-  const urls = state?.urls ?? (state?.url ? [state.url] : [])
-
-  /**
-   * 一条地址：地址 + 复制 + 在系统浏览器里打开。
-   *
-   * 每一条都挂「打开」—— 服务端绑的是 `0.0.0.0`，**本机对上面每个地址都能打开**，
-   * 所以这个按钮不存在「主进程替你挑」的问题；反倒是逐条点开、哪个能加载就是哪个
-   * 网卡有效，比看 IP 猜快得多。
-   */
-  const addressRow = (u: string, muted = false): ReactNode => (
-    <div
-      key={u}
-      className={
-        muted ? 'flex items-center gap-2 text-muted-foreground' : 'flex items-center gap-2'
-      }
-    >
-      {muted && <span className="shrink-0">{tr('本机')}</span>}
-      <code className="min-w-0 flex-1 truncate">{u}</code>
-      {copyButton(u, tr('访问地址'))}
-      <IconTip label={tr('在系统浏览器里打开')}>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={tr('在系统浏览器里打开')}
-          onClick={() => void host.openExternal?.(u)}
-        >
-          <ExternalLink />
-        </Button>
-      </IconTip>
-    </div>
-  )
-
-  /**
-   * 把主进程带回来的原始错误翻成人话。
-   *
-   * `startRemoteAccess` 失败时 `state.error` 里是 Node 的原文（`listen EADDRINUSE:
-   * address already in use 0.0.0.0:7801`），直接甩给用户等于没说 —— 端口占用是这一块
-   * 最常见、也最容易自己解决的失败，单独认出来。
-   */
-  const describeError = (error: string | undefined, port: number): string => {
-    if (!error) return tr('未知原因')
-    if (/EADDRINUSE/i.test(error)) {
-      return tr('端口 {port} 已被占用：换一个端口，或先关掉占用它的程序', { port })
-    }
-    if (/EACCES/i.test(error)) {
-      return tr('没有权限监听端口 {port}（1024 以下是特权端口）', { port })
-    }
-    return error
-  }
-
-  /** 落一次改动。主进程会**重启监听**才生效（服务端只在启动时读 `FIZZ_AUTH_*`） */
-  const apply = async (enabled: boolean): Promise<void> => {
-    setBusy(true)
-    try {
-      // 端口以输入框为准（输入框已经保证是 1–65535 的整数；清空时回落到当前配置）
-      const port = portDraft ?? state?.port ?? 7801
-      const next = await save({ enabled, port })
-      setState(next)
-      setPortDraft(next.port)
-      /**
-       * ⚠️ 失败**不会抛**：主进程（agent-host 的 `startRemoteAccess`）把 listen 的错误收进
-       * `info.error` 之后照常返回，所以 `await save()` 永远是成功。只看返回值的话，表现就是
-       * 「开关自己弹回去、界面一个字都没有」。这里必须自己判结果并吭一声。
-       */
-      if (enabled && !next.enabled) {
-        toast.error(tr('远程访问没能开启'), { description: describeError(next.error, next.port) })
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : tr('远程访问设置失败'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <div className="flex items-center gap-1.5 text-sm font-medium">
-        <Globe className="size-3.5" />
-        {tr('远程访问（局域网）')}
-      </div>
-      <div className="flex items-center gap-3">
-        <Switch
-          checked={state?.enabled === true}
-          onCheckedChange={(v) => void apply(v)}
-          disabled={busy}
-          aria-label={tr('开启端口监听')}
-        />
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          {tr('端口')}
-          <NumberField
-            variant="muted"
-            value={portDraft}
-            min={1}
-            max={65535}
-            onValueChange={(next) => setPortDraft(next ?? state?.port ?? 7801)}
-            invalidHint={tr('端口需为 1–65535 的整数，离开输入框会夹到最近的边界')}
-            className="h-7 w-24 tabular-nums"
-            disabled={busy}
-            aria-label={tr('监听端口')}
+          <SettingsRow
+            icon={<Sun className="size-3.5" />}
+            title={tr('屏幕常亮')}
+            description={tr('浏览器不支持唤醒锁，可改用系统设置')}
           />
-        </div>
-        {busy && <span className="text-xs text-muted-foreground">{tr('应用中…')}</span>}
-      </div>
-
-      {/*
-        失败原因**不放在 `state.enabled` 里**：失败时 `running` 恒为 false、这一块整段不渲染，
-        于是「端口被占用」这种最该看到的信息恰好被藏掉了（toast 会消失，这里留一条常驻的）。
-      */}
-      {state?.error && (
-        <div className="text-xs leading-4 text-destructive">{describeError(state.error, state.port)}</div>
-      )}
-
-      {state?.enabled && (
-        <div className="space-y-2 rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs">
-          <div className="space-y-1">
-            <span className="text-muted-foreground">{tr('访问地址')}</span>
-            {urls.map((u) => addressRow(u))}
-            {urls.length === 0 && (
-              <div className="text-muted-foreground">{tr('没找到对外网卡，只能在本机用')}</div>
-            )}
-            {/*
-              回环固定列一条：别的设备用不上，但「同机的隧道 / 反向代理」要填的就是它
-              （公网访问最常见的接法就是把 7801 转出去），所以不能只写在「没网卡」的兜底里。
-            */}
-            {addressRow(`http://127.0.0.1:${state.port}`, true)}
-          </div>
-          <LoginSecurity app={app} />
-          {!state.webServed && (
-            <div className="text-muted-foreground">
-              {tr('没找到 web 产物')}（<code>apps/web/dist</code>）：{tr('浏览器打开只有接口、没有界面。先在仓库根跑一次')} <code>npm run build:web</code> {tr('再开关一次这里。')}
-            </div>
-          )}
-        </div>
-      )}
-    </section>
+        )}
+      </SettingsGroup>
+    </SettingsPage>
   )
 }

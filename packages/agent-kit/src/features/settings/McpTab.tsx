@@ -15,14 +15,25 @@
  */
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
-import { Switch } from '@fizz/ui/switch'
 import type { HistoryMcpSettings } from '@fizz/contracts/types'
-import { Loader2, Pencil, Plus, Trash2, Wrench } from 'lucide-react'
+import { Loader2, Pencil, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
+import { Skeleton } from '@fizz/ui/skeleton'
 import { Input } from '@fizz/ui/input'
 import { Textarea } from '@fizz/ui/textarea'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+  SettingsSwitchRow
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  SettingsPageHeaderPortal,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
+import { BrowserTab } from '@fizz/agent-kit/features/settings/BrowserTab'
 import {
   Dialog,
   DialogContent,
@@ -36,9 +47,9 @@ import { formatKvLines, parseKvLines } from '@fizz/agent-kit/shared/lib/kv-lines
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { useMcpOAuth } from '@fizz/agent-kit/shared/hooks/useMcpOAuth'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { openExternal } from '@fizz/agent-client/web-host'
 // 只引 `/types` 子路径：这些是纯函数，`@fizz/mcp` 根入口会把 MCP SDK 拖进浏览器产物
 import {
   isStdioMcpServer,
@@ -78,30 +89,54 @@ function HistoryMcp({ api }: Pick<AgentApp, 'api'>) {
       setSaving(false)
     }
   }
-  return <fieldset className="space-y-2 rounded-md border p-3">
-    <legend className="px-1 text-sm font-medium">{tr('会话历史回溯')}</legend>
-    <p className="text-xs text-muted-foreground">{tr('内置 MCP · 在当前会话中搜索消息、分页读取工具记录。')}</p>
-    {failed && <p role="alert" className="text-xs text-destructive">{tr('无法加载历史回溯设置')}</p>}
-    {(['builtin', 'acp'] as const).map(key => <div key={key} className="flex items-center gap-3">
-      <div className="flex-1">
-        <label htmlFor={`${id}-${key}`} className="text-sm text-foreground">{key === 'builtin' ? tr('内置 Agent（含容器）') : tr('外部 Agent（ACP）')}</label>
-        {key === 'acp' && <p id={`${id}-hint`} className="text-xs text-muted-foreground">{tr('允许支持 HTTP MCP 的外部 Agent 读取本轮之前的对话和工具记录，内容可能发送给其模型服务商。')}</p>}
-      </div>
-      <Switch id={`${id}-${key}`} aria-describedby={key === 'acp' ? `${id}-hint` : undefined}
-        checked={settings?.[key] ?? false} disabled={!settings || saving} onCheckedChange={checked => void update(key, checked)} />
-    </div>)}
-    {settings?.acp && <div className="flex items-center gap-3 border-t pt-2">
-      <div className="flex-1">
-        <label className="text-sm text-foreground" htmlFor={`${id}-scope`}>{tr('仅本次交接')}</label>
-        <p id={`${id}-scope-hint`} className="text-xs text-muted-foreground">{tr('只允许回查本轮交接区间内的消息。没有新增交接时不可回查。')}</p>
-      </div>
-      <Switch id={`${id}-scope`} aria-describedby={`${id}-scope-hint`} checked={!!settings.incrementalOnly}
-        disabled={saving} onCheckedChange={checked => void update('incrementalOnly', checked)} />
-    </div>}
-  </fieldset>
+  return (
+    <SettingsGroup
+      title={tr('会话历史回溯')}
+      footer={tr('内置 MCP · 在当前会话中搜索消息、分页读取工具记录。')}
+    >
+      {failed && (
+        <p role="alert" className="px-3.5 py-3 text-xs text-destructive">
+          {tr('无法加载历史回溯设置')}
+        </p>
+      )}
+      <SettingsSwitchRow
+        id={`${id}-builtin`}
+        title={tr('内置 Agent（含容器）')}
+        checked={settings?.builtin ?? false}
+        disabled={!settings || saving}
+        onCheckedChange={(checked) => void update('builtin', checked)}
+      />
+      <SettingsSwitchRow
+        id={`${id}-acp`}
+        title={tr('外部 Agent（ACP）')}
+        description={tr('允许支持 HTTP MCP 的外部 Agent 读取本轮之前的对话和工具记录，内容可能发送给其模型服务商。')}
+        checked={settings?.acp ?? false}
+        disabled={!settings || saving}
+        onCheckedChange={(checked) => void update('acp', checked)}
+      />
+      {settings?.acp && (
+        <SettingsSwitchRow
+          id={`${id}-scope`}
+          title={tr('仅本次交接')}
+          description={tr('只允许回查本轮交接区间内的消息。没有新增交接时不可回查。')}
+          checked={!!settings.incrementalOnly}
+          disabled={saving}
+          onCheckedChange={(checked) => void update('incrementalOnly', checked)}
+        />
+      )}
+    </SettingsGroup>
+  )
 }
 
-export function McpTab({ app }: { app: AgentApp }) {
+export function McpTab({
+  app,
+  subpage,
+  params
+}: {
+  app: AgentApp
+  subpage?: string
+  params?: Record<string, string>
+}) {
   const tr = useT()
   const [adding, setAdding] = useState(false)
   /** 正在编辑的配置 id；null = 新增模式 */
@@ -117,50 +152,21 @@ export function McpTab({ app }: { app: AgentApp }) {
   const [mcpUrl, setMcpUrl] = useState('')
   const [mcpHeaders, setMcpHeaders] = useState('')
   /** 正在发起授权 / 注销（按钮防连点） */
-  const [oauthBusy, setOauthBusy] = useState(false)
-  /** 已打开浏览器、正在等回调的 server id（轮询授权状态） */
-  const [oauthPendingId, setOauthPendingId] = useState<string | null>(null)
+  const oauth = useMcpOAuth(app)
+  const { busy: oauthBusy, pendingId: oauthPendingId } = oauth
   /** 正在展示工具清单的 server id（Dialog，同时只开一个） */
   const [toolsServerId, setToolsServerId] = useState<string | null>(null)
   /** server id → 它自己的工具（按需拉，拉过就留着） */
   const [tools, setTools] = useState<Record<string, ToolsState>>({})
   /** 待确认删除的 MCP server（二次确认弹窗；null = 关着） */
   const [deleteTarget, setDeleteTarget] = useState<McpServerView | null>(null)
-  const api = app.api
-  const refresh = app.refresh
-
-  // 浏览器里授权完成后轮询状态：变为已授权就刷新清单（WS 断线时的兜底，正常也会被快照推到）
-  useEffect(() => {
-    if (!oauthPendingId || !api) return
-    let active = true
-    const deadline = Date.now() + 5 * 60 * 1000
-    const timer = setInterval(() => {
-      if (!active) return
-      if (Date.now() > deadline) {
-        active = false
-        clearInterval(timer)
-        setOauthPendingId(null)
-        void api.cancelMcpOAuth(oauthPendingId).catch(() => undefined)
-        return
-      }
-      void api
-        .getMcpOAuthStatus(oauthPendingId)
-        .then((status) => {
-          if (!active || !status.authorized) return
-          active = false
-          clearInterval(timer)
-          setOauthPendingId(null)
-          toast.success(tr('OAuth 授权成功'))
-          void refresh()
-        })
-        .catch(() => undefined)
-    }, 2000)
-    return () => {
-      active = false
-      clearInterval(timer)
-    }
-    // ⚠️ app 每次渲染都是新对象，不能进依赖；api / refresh 是稳定引用
-  }, [oauthPendingId, api, refresh])
+  const view = subpage === 'history' || subpage === 'detail'
+    ? subpage
+    : subpage === 'browser' || subpage === 'runtime' || subpage === 'data'
+      ? 'browser'
+      : 'root'
+  const selectedServerId = subpage === 'detail' ? (params?.serverId ?? null) : null
+  const { openSubpage, back } = useSettingsNavigation()
 
   /** 连一个 server 列它的工具（服务端连上、列完、断开） */
   const loadTools = async (id: string): Promise<void> => {
@@ -182,6 +188,18 @@ export function McpTab({ app }: { app: AgentApp }) {
     setToolsServerId(id)
     void loadTools(id)
   }
+
+  /** 打开 server 详情页；工具探测由详情页挂载后的 effect 负责。 */
+  const openServerDetail = (server: McpServerView): void => {
+    openSubpage('detail', { title: server.name, params: { serverId: server.id } })
+  }
+
+  // 详情页是独立栈页（每次进入都会新建实例）：挂载时自己探测该 server 的工具。
+  useEffect(() => {
+    if (view !== 'detail' || !selectedServerId) return
+    void loadTools(selectedServerId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, selectedServerId])
 
   /** 清空表单草稿（只有保存成功、或重新打开表单时才动它） */
   const resetMcpDraft = (): void => {
@@ -252,65 +270,31 @@ export function McpTab({ app }: { app: AgentApp }) {
   /** 发起 OAuth：表单还没保存过就先自动保存；拿到授权链接后打开系统浏览器并等待回调 */
   const authorize = async (): Promise<void> => {
     if (oauthBusy) return
-    setOauthBusy(true)
-    try {
-      if (!mcpUrl.trim()) {
-        toast.error(tr('请先填写服务地址'))
-        return
-      }
-      let target = oauthTarget
-      let force = !!target?.oauth?.authorized || !!target?.oauth?.needsReauth
-      if (!target) {
-        const saved = await persistMcpDraft()
-        if (!saved) {
-          toast.error(tr('保存 MCP 设置失败'))
-          return
-        }
-        target = saved
-        // 刚自动保存：新配置没有旧 token（换了地址时服务端也已清掉旧授权）
-        force = false
-      }
-      const result = await app.startMcpOAuth(target.id, force)
-      if (result.authorized) {
-        toast.success(tr('OAuth 授权成功'))
-        await app.refresh()
-        return
-      }
-      if (!result.authorizationUrl) {
-        toast.error(tr('未获取到授权链接'))
-        return
-      }
-      const opened = await openExternal(result.authorizationUrl)
-      if (!opened.ok) {
-        toast.error(opened.error ?? tr('无法打开浏览器'))
-        return
-      }
-      setOauthPendingId(target.id)
-      toast.message(tr('请在浏览器中完成授权'))
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setOauthBusy(false)
+    if (!mcpUrl.trim()) {
+      toast.error(tr('请先填写服务地址'))
+      return
     }
-  }
-
-  /** 取消等待中的 OAuth：立刻停止轮询并清掉服务端待办 state（旧回调再来按失效拒绝） */
-  const cancelOAuth = (serverId: string): void => {
-    setOauthPendingId((prev) => (prev === serverId ? null : prev))
-    void app.cancelMcpOAuth(serverId).catch(() => undefined)
+    let target = oauthTarget
+    let force = !!target?.oauth?.authorized || !!target?.oauth?.needsReauth
+    if (!target) {
+      const saved = await persistMcpDraft()
+      if (!saved) {
+        toast.error(tr('保存 MCP 设置失败'))
+        return
+      }
+      target = saved
+      // 刚自动保存：新配置没有旧 token（换了地址时服务端也已清掉旧授权）
+      force = false
+    }
+    await oauth.authorize(target.id, force)
   }
 
   /** 注销 OAuth：清掉 token 与客户端注册信息 */
   const revokeOAuth = async (serverId: string): Promise<void> => {
     if (oauthBusy) return
-    setOauthBusy(true)
-    try {
-      if (await app.revokeMcpOAuth(serverId)) {
-        setOauthPendingId((prev) => (prev === serverId ? null : prev))
-        toast.success(tr('已注销 OAuth 授权'))
-      }
-    } finally {
-      setOauthBusy(false)
+    if (await app.revokeMcpOAuth(serverId)) {
+      oauth.cancel(serverId)
+      toast.success(tr('已注销 OAuth 授权'))
     }
   }
 
@@ -379,96 +363,231 @@ export function McpTab({ app }: { app: AgentApp }) {
       ? oauthPendingId
       : null
 
+  const selectedServer =
+    selectedServerId ? app.mcpServers.find((server) => server.id === selectedServerId) ?? null : null
+  const selectedTools = selectedServerId ? tools[selectedServerId] : undefined
+  const detailActions = selectedServer ? (
+    <>
+      <button
+        type="button"
+        aria-label={tr('编辑 MCP server')}
+        title={tr('编辑 MCP server')}
+        onClick={() => openMcpForm(selectedServer)}
+        className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <Pencil aria-hidden className="size-4" />
+      </button>
+      <button
+        type="button"
+        aria-label={tr('删除 MCP server')}
+        title={tr('删除 MCP server')}
+        onClick={() => setDeleteTarget(selectedServer)}
+        className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/5 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        <Trash2 aria-hidden className="size-4" />
+      </button>
+    </>
+  ) : null
+
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('历史回溯')}>
-        <HistoryMcp api={app.api} />
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('外部 MCP Server')}>
-      <p className="text-xs leading-4 text-muted-foreground">
-        {tr('在输入框上方工具条里按会话启用')}
-      </p>
-
-      {app.mcpServers.map((server) => (
-        <div key={server.id} className="rounded-md border border-border/60">
-          <div className="flex items-center gap-2 px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm">{server.name}</div>
-              <div className="flex items-center gap-1.5">
-                {!isStdioMcpServer(server) && (
-                  <Badge variant="outline" className="h-4 shrink-0 px-1 text-[0.625rem]">
-                    {server.transport}
-                  </Badge>
-                )}
-                {server.auth === 'oauth' && (
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      'h-4 shrink-0 px-1 text-[0.625rem]',
-                      server.oauth?.authorized
-                        ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                        : server.oauth?.needsReauth
-                          ? 'border-amber-500/40 text-amber-600 dark:text-amber-400'
-                          : 'text-muted-foreground'
-                    )}
-                  >
-                    {server.oauth?.authorized
+      {view === 'root' && (
+        <>
+          <SettingsGroup
+            title={(
+              <span className="flex items-center justify-between gap-2">
+                <span>{tr('外部 MCP Server')}</span>
+                <button
+                  type="button"
+                  aria-label={tr('添加 MCP server')}
+                  title={tr('添加 MCP server')}
+                  onClick={() => openMcpForm()}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <Plus aria-hidden className="size-3.5" />
+                </button>
+              </span>
+            )}
+          >
+            {app.mcpServers.map((server) => (
+              <SettingsRow
+                key={server.id}
+                title={server.name}
+                description={mcpServerSummary(server)}
+                value={
+                  server.auth === 'oauth'
+                    ? server.oauth?.authorized
                       ? tr('OAuth 已授权')
                       : server.oauth?.needsReauth
                         ? tr('OAuth 需重新授权')
-                        : tr('OAuth 未授权')}
-                  </Badge>
-                )}
-                <div className="truncate font-mono text-xs text-muted-foreground">
-                  {mcpServerSummary(server)}
-                </div>
-              </div>
-            </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="size-7 shrink-0 p-0 text-muted-foreground"
-              aria-label={tr('看 {name} 提供了哪些工具', { name: server.name })}
-              title={tr('看 {name} 提供了哪些工具', { name: server.name })}
-              onClick={() => openTools(server.id)}
-            >
-              <Wrench className="size-3.5" />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="size-7 shrink-0 p-0 text-muted-foreground"
-              aria-label={tr('编辑 MCP server {name}', { name: server.name })}
-              title={tr('编辑 MCP server {name}', { name: server.name })}
-              onClick={() => openMcpForm(server)}
-            >
-              <Pencil className="size-3.5" />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="size-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"
-              aria-label={tr('删除 MCP server {name}', { name: server.name })}
-              title={tr('删除 MCP server {name}', { name: server.name })}
-              onClick={() => setDeleteTarget(server)}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      ))}
-
-      {app.mcpServers.length === 0 && (
-        <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          {tr('还没有外部 MCP server。')}
-        </p>
+                        : tr('OAuth 未授权')
+                    : !isStdioMcpServer(server)
+                      ? server.transport
+                      : undefined
+                }
+                onClick={() => openServerDetail(server)}
+              />
+            ))}
+            {app.mcpServers.length === 0 && (
+              <SettingsRow
+                title={tr('还没有外部 MCP server')}
+                description={tr('点右上角加号添加一个 stdio / http / sse 服务')}
+              />
+            )}
+          </SettingsGroup>
+          <SettingsGroup
+            title={tr('MCP')}
+            footer={tr('外部 MCP Server 在输入框上方工具条里按会话启用。')}
+          >
+            <SettingsRow
+              title={tr('历史回溯')}
+              description={tr('内置 MCP：在当前会话中搜索消息、分页读取工具记录')}
+              onClick={() => openSubpage('history', { title: tr('历史回溯') })}
+            />
+            <SettingsRow
+              title={tr('浏览器')}
+              description={tr('内置 MCP：检测、安装或卸载内置浏览器运行时')}
+              onClick={() => openSubpage('browser', { title: tr('浏览器') })}
+            />
+          </SettingsGroup>
+        </>
       )}
 
-      <Button size="sm" variant="outline" className="w-full" onClick={() => openMcpForm()}>
-        <Plus className="size-3.5" /> {tr('添加 MCP server')}
-      </Button>
-      </SettingsSectionGroup>
+      {view === 'history' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('历史回溯')}
+            backLabel={tr('返回 MCP')}
+          />
+          <HistoryMcp api={app.api} />
+        </>
+      )}
+
+      {view === 'browser' && <BrowserTab app={app} subpage={subpage} />}
+
+      {view === 'detail' && selectedServer && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={selectedServer.name}
+            backLabel={tr('返回 MCP 列表')}
+            right={detailActions}
+          />
+          <SettingsPageHeaderPortal side="right">{detailActions}</SettingsPageHeaderPortal>
+          <SettingsGroup title={tr('连接')}>
+            <SettingsRow
+              title={tr('传输方式')}
+              value={!isStdioMcpServer(selectedServer) ? selectedServer.transport : 'stdio'}
+              description={mcpServerSummary(selectedServer)}
+            />
+            {selectedServer.auth === 'oauth' && (
+              <SettingsRow
+                title={tr('OAuth')}
+                description={oauthStatusText(selectedServer)}
+                trailing={
+                  oauthBusy ? (
+                    <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void oauth.authorize(
+                            selectedServer.id,
+                            !!selectedServer.oauth?.authorized || !!selectedServer.oauth?.needsReauth
+                          )
+                        }
+                      >
+                        {selectedServer.oauth?.authorized || selectedServer.oauth?.needsReauth
+                          ? tr('重新授权')
+                          : tr('去授权')}
+                      </Button>
+                      {selectedServer.oauth?.authorized && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => void revokeOAuth(selectedServer.id)}
+                        >
+                          {tr('注销')}
+                        </Button>
+                      )}
+                    </div>
+                  )
+                }
+              />
+            )}
+          </SettingsGroup>
+
+          <SettingsGroup
+            title={(
+              <span className="flex items-center justify-between gap-2">
+                <span>{tr('工具')}</span>
+                <button
+                  type="button"
+                  aria-label={tr('重新读取工具')}
+                  title={tr('重新读取工具')}
+                  disabled={selectedTools === 'loading'}
+                  onClick={() => void loadTools(selectedServer.id)}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  <RefreshCw className={cn('size-3.5', selectedTools === 'loading' && 'animate-spin')} />
+                </button>
+              </span>
+            )}
+            footer={tr('连上该 server，列出它提供的工具（列完服务端就断开它）。')}
+          >
+            {selectedTools === 'loading' && (
+              <div
+                role="status"
+                aria-label={tr('正在读取工具…')}
+                className="space-y-3 px-3.5 py-3"
+              >
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="space-y-1.5">
+                    <Skeleton className={cn('h-3.5', i === 1 ? 'w-24' : 'w-32')} />
+                    <Skeleton className={cn('h-3', i === 1 ? 'w-2/3' : 'w-4/5')} />
+                  </div>
+                ))}
+              </div>
+            )}
+            {selectedTools && selectedTools !== 'loading' && (
+              <>
+                {selectedTools.errors.map((err, i) => (
+                  <SettingsRow key={i} title={tr('读取失败')} description={err} />
+                ))}
+                {selectedTools.infos.length === 0 && selectedTools.errors.length === 0 && (
+                  <SettingsRow title={tr('它没有提供任何工具。')} />
+                )}
+                {selectedTools.infos.map((tool) => (
+                  <SettingsRow
+                    key={tool.name}
+                    title={tool.name}
+                    description={tool.description ? tool.description.slice(0, 120) : undefined}
+                  />
+                ))}
+              </>
+            )}
+            {!selectedTools && <SettingsRow title={tr('还没有读取工具')} />}
+          </SettingsGroup>
+        </>
+      )}
+
+      {view === 'detail' && !selectedServer && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('MCP server')}
+            backLabel={tr('返回 MCP 列表')}
+          />
+          <SettingsGroup>
+            <SettingsRow
+              title={tr('这条 MCP server 已不存在')}
+              description={tr('可能刚被删除；返回列表查看当前配置。')}
+              onClick={back}
+            />
+          </SettingsGroup>
+        </>
+      )}
 
       {/* 关掉只收起、不清空：误点遮罩 / Esc 不该把刚填的一串参数弄丢（只有保存成功才清） */}
       <Dialog
@@ -586,7 +705,7 @@ export function McpTab({ app }: { app: AgentApp }) {
                             type="button"
                             size="sm"
                             variant="outline"
-                            onClick={() => cancelOAuth(waitingOAuthId)}
+                            onClick={() => oauth.cancel(waitingOAuthId)}
                           >
                             {tr('取消')}
                           </Button>
@@ -666,9 +785,17 @@ export function McpTab({ app }: { app: AgentApp }) {
 
           <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
             {toolsProbe === 'loading' && (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
-                {tr('正在连它、列工具…')}
+              <div
+                role="status"
+                aria-label={tr('正在读取工具…')}
+                className="space-y-2.5 py-1"
+              >
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="space-y-1.5">
+                    <Skeleton className={cn('h-3', i === 1 ? 'w-20' : 'w-28')} />
+                    <Skeleton className={cn('h-2.5', i === 1 ? 'w-3/5' : 'w-4/5')} />
+                  </div>
+                ))}
               </div>
             )}
 
@@ -721,7 +848,10 @@ export function McpTab({ app }: { app: AgentApp }) {
         onConfirm={() => {
           const target = deleteTarget
           setDeleteTarget(null)
-          if (target) void app.deleteMcpServer(target.id)
+          if (target) {
+            void app.deleteMcpServer(target.id)
+            if (target.id === selectedServerId) back()
+          }
         }}
       />
     </SettingsPage>
