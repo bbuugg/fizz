@@ -141,7 +141,8 @@ export async function readGitWorkbench(root: string, query: GitWorkbenchQuery, e
     const commits = parseWorkbenchLog(result.stdout)
     return { commits: commits.slice(0, 50), hasMore: commits.length > 50 }
   }
-  const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U20', '-M']
+  // --ignore-cr-at-eol：CRLF 文件只加一行（或工作区 LF / 库内 CRLF）时不把整文件报成替换；numstat 同步生效
+  const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--ignore-cr-at-eol', '-U20', '-M']
   let comparedTo = ''
   if (query.view === 'compare') {
     const from = query.from === 'EMPTY_TREE' ? checked(await exec(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' })).trim() : await commitId(root, query.from || 'HEAD', exec)
@@ -180,7 +181,7 @@ export async function readGitWorkbench(root: string, query: GitWorkbenchQuery, e
 async function untrackedDiff(root: string, path: string, backend: GitFileBackend): Promise<string> {
   const buf = await backend.readFile(backend.join(root, path), { maxBytes: MAX_UNTRACKED_BYTES }).catch(() => null)
   if (!buf || buf.includes(0)) return ''
-  const lines = buf.toString('utf8').split('\n')
+  const lines = buf.toString('utf8').split(/\r?\n/)
   if (lines.length && lines[lines.length - 1] === '') lines.pop()
   const head = [`diff --git a/${path} b/${path}`, 'new file mode 100644', '--- /dev/null', `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`].join('\n')
   return `${head}\n${lines.map((line) => `+${line}`).join('\n')}\n`
@@ -223,8 +224,9 @@ export async function writeGitWorkbench(root: string, action: GitWorkbenchAction
       const result = await readGitWorkbench(root, { view: 'diff', path: action.path, staged: action.staged }, exec, backend)
       if (result.truncated || result.fingerprint !== action.fingerprint) throw new Error('差异已经变化，请刷新后重试')
       const patch = selectGitHunk(result.diff ?? '', action.hunk)
-      const args = ['apply', '--cached', ...(action.staged ? ['--reverse'] : []), '--whitespace=nowarn', '-']
-      await command(['apply', '--check', '--cached', ...(action.staged ? ['--reverse'] : []), '-'], patch)
+      // --ignore-cr-at-eol 产出的上下文行不带 \r，匹配时忽略行尾空白；上下文行本体仍按索引原样保留
+      const args = ['apply', '--cached', ...(action.staged ? ['--reverse'] : []), '--whitespace=nowarn', '--ignore-whitespace', '-']
+      await command(['apply', '--check', '--cached', ...(action.staged ? ['--reverse'] : []), '--whitespace=nowarn', '--ignore-whitespace', '-'], patch)
       return command(args, patch)
     }
     case 'resolve-conflict': {

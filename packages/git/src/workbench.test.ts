@@ -119,6 +119,26 @@ describe('readGitWorkbench', () => {
     expect(result.fingerprint).toMatch(/^[a-f0-9]{64}$/)
   })
 
+  it('diff 与 numstat 都忽略行尾 CR，未跟踪 CRLF 文件不带行尾 CR', async () => {
+    const seen: string[][] = []
+    const { backend } = memoryBackend({ '/repo/new.txt': 'one\r\ntwo\r\n' })
+    const exec: GitExec = async (_cwd, args) => {
+      seen.push(args)
+      if (args[0] === 'diff') return ok('')
+      if (args[0] === 'ls-files') return { ok: false, stdout: '', stderr: '' }
+      throw new Error(`unexpected ${args.join(' ')}`)
+    }
+    const result = await readGitWorkbench('/repo', { view: 'diff', path: 'new.txt' }, exec, backend)
+    expect(result.diff).toContain('+one\n+two')
+    expect(result.diff).not.toContain('\r')
+
+    await readGitWorkbench('/repo', { view: 'diff' }, exec, backend)
+    const diffCalls = seen.filter((args) => args[0] === 'diff')
+    expect(diffCalls.some((args) => args.includes('--numstat'))).toBe(true)
+    expect(diffCalls.length).toBeGreaterThan(0)
+    for (const args of diffCalls) expect(args).toContain('--ignore-cr-at-eol')
+  })
+
   it('已跟踪但没有未暂存改动时不伪造新文件 diff', async () => {
     const { backend } = memoryBackend({})
     const exec: GitExec = async (_cwd, args) => {
@@ -220,6 +240,9 @@ describe('writeGitWorkbench', () => {
     await writeGitWorkbench('/repo', { action: 'apply-hunk', path: 'a.ts', staged: false, hunk: 1, fingerprint: meta.fingerprint! }, exec, backend)
     expect(commands[0]).toContain('--check')
     expect(commands[1]).not.toContain('--check')
+    // diff 带 --ignore-cr-at-eol 后上下文行不含 \r，apply 需要 --ignore-whitespace 才能匹配 CRLF 目标行
+    expect(commands[0]).toContain('--ignore-whitespace')
+    expect(commands[1]).toContain('--ignore-whitespace')
     expect(patchInputs[0]).toContain('@@ -5,2 +5,2 @@')
     expect(patchInputs[0]).not.toContain('+new')
   })

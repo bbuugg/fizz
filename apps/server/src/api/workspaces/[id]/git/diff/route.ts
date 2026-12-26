@@ -51,7 +51,7 @@ async function untrackedDiff(
   if (!stat || stat.type !== 'file' || stat.size > MAX_UNTRACKED_BYTES) return ''
   const buf = await backend.readFile(abs, { maxBytes: MAX_UNTRACKED_BYTES }).catch(() => null)
   if (!buf || buf.includes(0)) return ''
-  const lines = buf.toString('utf8').split('\n')
+  const lines = buf.toString('utf8').split(/\r?\n/)
   if (lines.length && lines[lines.length - 1] === '') lines.pop()
   const head = [
     `diff --git a/${path} b/${path}`,
@@ -85,6 +85,7 @@ export async function GET(
     '--no-color',
     '--no-ext-diff',
     '--no-textconv',
+    '--ignore-cr-at-eol',
     `-U${DIFF_CONTEXT_LINES}`
   ]
   if (staged) args.push('--cached')

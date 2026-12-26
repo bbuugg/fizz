@@ -1,7 +1,7 @@
 /** 仅取当前工作区暂存的内容。Git 在工作区目录执行，`.` 将子目录项目限制在本子树。 */
 import type { GitExec } from './git-panel'
 
-const DIFF = ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames']
+const DIFF = ['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-cr-at-eol']
 const PRIVATE_FILE = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|ed25519|ecdsa)|credentials(?:\..*)?|secrets?(?:\..*)?|.*\.(?:pem|key|p12|pfx))$/i
 const GENERATED = /(?:^|\/)(?:node_modules\/|dist\/|vendor\/|.*\.min\.[jc]s$|.*\.map$|package-lock\.json$|pnpm-lock\.yaml$|yarn\.lock$)/i
 

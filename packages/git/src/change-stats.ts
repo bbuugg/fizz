@@ -52,7 +52,7 @@ export async function addChangeStats(
     if (!needed) return new Map()
     try {
       const result = await git(root, [
-        'diff', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv',
+        'diff', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-cr-at-eol',
         ...(staged ? ['--cached'] : []), '--', ...(prefix ? [`:(literal)${prefix}`] : [])
       ], exec)
       return result.ok ? parseNumstatZ(result.stdout) : new Map()

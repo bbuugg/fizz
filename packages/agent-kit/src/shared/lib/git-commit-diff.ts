@@ -129,7 +129,8 @@ const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 export function splitDiffByFile(diff: string): { path: string; hunks: DiffHunk[] }[] {
   const out: ParsedDiffFile[] = []
   let current: ParsedDiffFile | undefined
-  for (const line of diff.split('\n')) {
+  for (const raw of diff.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     const header = FILE_HEADER.exec(line)
     if (header) {
       current = { path: headerPath(line), hunks: [] }

@@ -53,7 +53,9 @@ export interface DiffHunk {
 export function parseUnifiedDiff(text: string): DiffHunk[] {
   const hunks: DiffHunk[] = []
   let current: DiffHunk | null = null
-  for (const line of text.split('\n')) {
+  for (const raw of text.split('\n')) {
+    // git diff 对 CRLF 文件改动行仍会输出 \r；只剥行尾一个 \r，保留行内回车
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     if (line.startsWith('@@')) {
       const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
       current = {

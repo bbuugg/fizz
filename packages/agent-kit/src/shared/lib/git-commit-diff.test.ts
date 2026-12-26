@@ -3,6 +3,34 @@ import { describe, expect, it } from 'vitest'
 import { splitDiffByFile } from './git-commit-diff'
 
 describe('splitDiffByFile', () => {
+  it('CRLF 的 unified diff 不把行尾 CR 带进路径、hunk 头与行文本', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,2 +1,3 @@',
+      ' keep',
+      '-old',
+      '+new',
+      '+added'
+    ].join('\r\n') + '\r\n'
+
+    const result = splitDiffByFile(diff)
+    expect(result).toHaveLength(1)
+    expect(result[0].path).toBe('a.ts')
+    expect(result[0].hunks[0]).toEqual({
+      header: '@@ -1,2 +1,3 @@',
+      oldStart: 1,
+      newStart: 1,
+      lines: [
+        { type: 'context', text: 'keep' },
+        { type: 'del', text: 'old' },
+        { type: 'add', text: 'new' },
+        { type: 'add', text: 'added' }
+      ]
+    })
+  })
+
   it('解析含空格的路径，并使用元信息中的完整路径', () => {
     const diff = [
       'diff --git a/dir b/name.txt b/dir b/name.txt',

@@ -207,6 +207,22 @@ describe('diffGutterWidth', () => {
     expect(diffGutterWidth(hunks)).toBe('max(1ch + 0.5rem + 2px, 2.25rem)')
   })
 
+  it('CRLF diff 解析不带入行尾 CR，但保留行内回车', () => {
+    const hunks = parseUnifiedDiff(
+      '@@ -1,3 +1,4 @@\r\n line1\r\n-old\r\n+new\r\n+added\r\n c\rd\r\n'
+    )
+    expect(hunks).toHaveLength(1)
+    expect(hunks[0].header).toBe('@@ -1,3 +1,4 @@')
+    expect(hunks[0].lines).toEqual([
+      { type: 'context', text: 'line1' },
+      { type: 'del', text: 'old' },
+      { type: 'add', text: 'new' },
+      { type: 'add', text: 'added' },
+      { type: 'context', text: 'c\rd' }
+    ])
+    expect(diffStat(hunks)).toEqual({ adds: 2, dels: 1 })
+  })
+
   it('工具卡那种没有 hunk 头的片段按行数估（取旧 / 新两侧较大的那个）', () => {
     const hunks: DiffHunk[] = [
       { lines: Array.from({ length: 120 }, (_, i) => ({ type: 'context' as const, text: String(i) })) }

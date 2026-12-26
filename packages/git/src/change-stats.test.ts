@@ -40,7 +40,7 @@ describe('addChangeStats', () => {
     expect(changes[0]?.indexStat).toBeUndefined()
     expect(exec).toHaveBeenCalledTimes(2)
     for (const [, args] of exec.mock.calls) {
-      expect(args).toEqual(expect.arrayContaining(['--numstat', '-z', '--no-ext-diff', '--no-textconv']))
+      expect(args).toEqual(expect.arrayContaining(['--numstat', '-z', '--no-ext-diff', '--no-textconv', '--ignore-cr-at-eol']))
       expect(args.slice(-2)).toEqual(['--', ':(literal)src/'])
       expect(args).not.toContain('HEAD') // unborn 分支也能统计暂存新增
     }
