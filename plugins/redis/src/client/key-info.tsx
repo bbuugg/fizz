@@ -4,7 +4,7 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
 import { ScrollArea } from '@fizz/ui/scroll-area'
-import { Separator } from '@fizz/ui/separator'
+import { Activity, Clock3, Database, Gauge, HardDrive, Search, Server, Users } from 'lucide-react'
 import { Spinner } from '@fizz/ui/spinner'
 import { Switch } from '@fizz/ui/switch'
 import { Icon, messageOf } from './shared'
@@ -38,6 +38,7 @@ export function InfoMode({ rpc, notify, conn, nonce, t }) {
     const [busy, setBusy] = React.useState(false)
     const [filter, setFilter] = React.useState('')
     const [raw, setRaw] = React.useState(false)
+    const rawId = React.useId()
 
     const load = React.useCallback(async () => {
       setBusy(true)
@@ -59,15 +60,17 @@ export function InfoMode({ rpc, notify, conn, nonce, t }) {
 
     if (loadFailed) {
       return (
-        <div className="flex flex-col items-start gap-2 p-3">
-          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
+        <div className="rd-empty">
+          <Activity aria-hidden className="size-6" />
+          <Button variant="outline" size="sm" onClick={() => void load()}>{t('重试')}</Button>
         </div>
       )
     }
     if (!data) {
       return (
-        <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
-          <Spinner className="size-3.5" />{' '}{t("读取 INFO…")}{' '}</div>
+        <div className="rd-empty" role="status">
+          <Spinner className="size-5" />{t('读取 INFO…')}
+        </div>
       )
     }
 
@@ -93,31 +96,33 @@ export function InfoMode({ rpc, notify, conn, nonce, t }) {
       : String(data.raw || '')
 
     const cards = [
-      [t("版本"), overview.version],
-      [t("运行时长"), formatUptime(overview.uptime, t)],
-      [t("当前键数"), data.dbsize],
-      [t("连接数"), overview.clients],
-      [t("内存"), formatBytes(overview.memory)],
-      [t("命中率"), overview.hitRate === null ? '-' : `${overview.hitRate}%`],
-      [t("已执行命令"), overview.commands]
+      [t('版本'), overview.version, Server],
+      [t('运行时长'), formatUptime(overview.uptime, t), Clock3],
+      [t('当前键数'), data.dbsize, Database],
+      [t('连接数'), overview.clients, Users],
+      [t('内存'), formatBytes(overview.memory), HardDrive],
+      [t('命中率'), overview.hitRate == null ? '-' : `${overview.hitRate}%`, Gauge],
+      [t('已执行命令'), overview.commands, Activity]
     ]
 
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
+      <div className="rd-info">
+        <div className="rd-info-toolbar">
+          <div className="rd-info-search"><Search aria-hidden />
           <Input
             variant="muted"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             placeholder={t("过滤（字段名 / 值）")}
-            className="h-7 text-xs"
-          />
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Label htmlFor="redis-info-raw" className="text-xs text-muted-foreground">{' '}{t("原始")}{' '}</Label>
-            <Switch id="redis-info-raw" checked={raw} onCheckedChange={setRaw} />
+            aria-label={t('过滤（字段名 / 值）')}
+            className="h-8 pl-8 text-xs"
+          /></div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Label htmlFor={rawId} className="text-xs text-muted-foreground">{t('原始')}</Label>
+            <Switch id={rawId} checked={raw} onCheckedChange={setRaw} />
           </div>
           <Button
-            variant="ghost"
+            variant="bare"
             size="icon-sm"
             title={t("刷新")}
             aria-label={t("刷新")}
@@ -130,42 +135,33 @@ export function InfoMode({ rpc, notify, conn, nonce, t }) {
 
         <ScrollArea className="min-h-0 flex-1">
           {raw ? (
-            <pre className="whitespace-pre-wrap break-all p-3 font-mono text-[11px] leading-relaxed">
+            <pre className="rd-raw-info">
               {rawText}
             </pre>
           ) : (
-            <div className="flex flex-col gap-4 p-3">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {cards.map(([label, value]) => (
-                  <div key={label} className="rounded border px-2 py-1.5">
-                    <div className="text-[10px] text-muted-foreground">{label}</div>
-                    <div className="truncate text-xs font-medium" title={String(value)}>
-                      {String(value)}
+            <div className="rd-info-content">
+              <div className="rd-metrics">
+                {cards.map(([label, value, MetricIcon]) => (
+                  <div key={label} className="rd-metric">
+                    <div className="rd-metric-label"><MetricIcon aria-hidden />{label}</div>
+                    <div className="rd-metric-value" title={String(value ?? '-')}>
+                      {String(value ?? '-')}
                     </div>
                   </div>
                 ))}
               </div>
-              {sections.map((section) => (
-                <div key={section.name} className="flex flex-col gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-medium uppercase text-muted-foreground">
-                      {section.name}
-                    </span>
-                    <Separator className="flex-1" />
-                  </div>
-                  <ul className="flex flex-col">
+              {sections.map(section => (
+                <section key={section.name} className="rd-info-section">
+                  <h2>{section.name}</h2>
+                  <dl className="rd-info-fields">
                     {section.rows.map(([key, value]) => (
-                      <li key={key} className="flex gap-2 py-0.5 text-[11px]">
-                        <span className="w-48 shrink-0 truncate font-mono text-muted-foreground" title={key}>
-                          {key}
-                        </span>
-                        <span className="min-w-0 flex-1 break-all font-mono" title={value}>
-                          {value}
-                        </span>
-                      </li>
+                      <div key={key}>
+                        <dt title={key}>{key}</dt>
+                        <dd>{value}</dd>
+                      </div>
                     ))}
-                  </ul>
-                </div>
+                  </dl>
+                </section>
               ))}
               {sections.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t("没有匹配「{filter}」的字段。", { filter: filter })}</p>

@@ -209,6 +209,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
           surfaceId: decl.surfaceId,
           extensions: decl.extensions,
           priority: decl.priority ?? 0,
+          ...(decl.preview === undefined ? {} : { preview: decl.preview }),
           placement: targetSurface?.placement === 'sidePanel' ? 'sidePanel' : 'tab',
           ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {})
         })

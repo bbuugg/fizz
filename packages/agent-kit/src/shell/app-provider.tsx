@@ -19,6 +19,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
 import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
+import { findFilePreview } from '@fizz/agent-kit/shared/lib/file-openers'
 import { openWorkspaceFileWithPlugin } from '@fizz/agent-kit/features/files/open-file'
 import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import type { ShellDetectResult } from '@fizz/shells'
@@ -889,7 +890,7 @@ const containerWorkspaceIdList = app.workspaces
       const pluginTab = targetWorkspaceId ? openWorkspaceFileWithPlugin(path, targetWorkspaceId) : null
       if (pluginTab) return pluginTab
       // 不支持预览的文件（pdf / zip …）就地拦下，别在面板里显示空壳
-      if (!canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
+      if (!findFilePreview(path) && !canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
         toast.info(t('该文件类型不支持预览，请用本机应用打开'))
         return null
       }

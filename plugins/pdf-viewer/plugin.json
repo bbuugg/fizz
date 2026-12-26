@@ -7,11 +7,11 @@
   "activationEvents": [],
   "runtime": "host",
   "icon": "icon.svg",
-  "description": "接管工作区 PDF 文件打开：在插件标签页里用浏览器原生查看器预览，支持页码、缩放、搜索、打印与下载。",
+  "description": "在侧栏文件预览和文件管理器预览区中使用 PDF.js 预览 PDF，支持翻页、缩放与下载。",
   "i18n": {
     "en": {
       "name": "PDF Preview",
-      "description": "Opens workspace PDF files in a plugin tab with the browser's native viewer: page navigation, zoom, search, print and download.",
+      "description": "Previews PDFs with PDF.js inside the side panel and file manager preview, with page navigation, zoom and download.",
       "surface.pdf-viewer.title": "PDF Preview"
     }
   },
@@ -31,6 +31,7 @@
         "id": "pdf",
         "extensions": ["pdf"],
         "surfaceId": "pdf-viewer",
+        "preview": true,
         "priority": 0
       }
     ]

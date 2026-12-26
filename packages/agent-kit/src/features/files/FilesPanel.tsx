@@ -121,6 +121,7 @@ import {
 import { setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import { setFilesPaneCollapsed, useFilesPaneCollapsed } from '@fizz/agent-kit/shared/lib/files-pane-collapsed'
 import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
+import { findFilePreview } from '@fizz/agent-kit/shared/lib/file-openers'
 import { previewKindOf, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 import {
   type FilesSource,
@@ -541,7 +542,7 @@ export function FilesPanel({
     const fail = (err: unknown): void => {
       toast.error(t('刷新失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
     }
-    if (isMediaKind(tab.kind)) {
+    if (isMediaKind(tab.kind) || findFilePreview(path)) {
       try {
         // 媒体标签没有正文，只有可播放 URL；重新取一次即可（二进制箱里也可能被改动）
         const url = await fsSource.mediaUrl(path)
@@ -1184,10 +1185,11 @@ export function FilesPanel({
     opts: { viewMode?: OpenTab['viewMode'] } = {}
   ): Promise<boolean> => {
     if (!fsSource) return false
-    // 工作区文件被插件 fileOpeners 接管时，改开主区域的插件标签页（容器等自定义 source 不接管）
+    // 独立 View 打开器保持原路由；嵌入预览留在当前文件标签，读取由 fsSource 负责。
     if (!source && workspaceId && openWorkspaceFileWithPlugin(entry.path, workspaceId, { panelKey: panelKey ?? null })) return true
+    const pluginPreview = findFilePreview(entry.path)
     const kind = previewKindOf(entry.name)
-    if (!canOpenInPreview(kind)) {
+    if (!pluginPreview && !canOpenInPreview(kind)) {
       toast.info(t('该文件类型不支持预览，请用本机应用打开'))
       return false
     }
@@ -1227,7 +1229,7 @@ export function FilesPanel({
     }
 
     setPane('file')
-    if (isMediaKind(kind)) {
+    if (isMediaKind(kind) || pluginPreview) {
       // 二进制 / 媒体：只取可播放 URL，正文不读（binary 最终落到「不支持预览」）
       addTab({ ...base, viewMode: opts.viewMode ?? 'preview', mediaLoading: true })
       activateFile(entry.path)

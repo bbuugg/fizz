@@ -1,6 +1,10 @@
 /** 单个 key 的详情：按类型预览、保存 / 重命名 / 过期 / 删除 */
 import * as React from 'react'
 import { Badge } from '@fizz/ui/badge'
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle
+} from '@fizz/ui/alert-dialog'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle
@@ -8,7 +12,8 @@ import {
 import { Input } from '@fizz/ui/input'
 import { Spinner } from '@fizz/ui/spinner'
 import { Textarea } from '@fizz/ui/textarea'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { ArrowLeft, Clock3, KeyRound, Pencil, Save, Trash2 } from 'lucide-react'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { Field, Icon, messageOf, ttlLabel } from './shared'
 import { EntryDialog, fieldsFor } from './key-entry-dialog'
 
@@ -21,6 +26,8 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
     const [renaming, setRenaming] = React.useState(false)
     const [newName, setNewName] = React.useState('')
     const [confirmDelete, setConfirmDelete] = React.useState(false)
+    const [removingEntry, setRemovingEntry] = React.useState(null)
+    const valueId = React.useId()
 
     const load = React.useCallback(async () => {
       try {
@@ -57,18 +64,20 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
 
     if (loadFailed) {
       return (
-        <div className="flex flex-col items-start gap-2 p-3">
-          <div className="flex gap-1">
-            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
-            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onClosed}>{' '}{t("返回列表")}{' '}</Button>
+        <div className="rd-empty">
+          <KeyRound aria-hidden className="size-6" />
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => void load()}>{t('重试')}</Button>
+            <Button variant="bare" size="sm" onClick={onClosed}>{t('返回列表')}</Button>
           </div>
         </div>
       )
     }
     if (!detail) {
       return (
-        <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
-          <Spinner className="size-3.5" />{' '}{t("读取中…")}{' '}</div>
+        <div className="rd-empty" role="status">
+          <Spinner className="size-5" />{t('读取中…')}
+        </div>
       )
     }
 
@@ -77,77 +86,53 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
     const editable = Boolean(payload.editable)
 
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 flex-col gap-1.5 border-b px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-xs font-medium" title={name}>
-              {name}
-            </span>
-            <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[10px]">
-              {detail.type}
-            </Badge>
-            <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
-              TTL {ttlLabel(detail.ttl, t)}
-            </Badge>
+      <div className="rd-detail">
+        <header className="rd-detail-header">
+          <div className="rd-detail-title-row">
+            <Button autoFocus variant="bare" size="icon-sm" title={t('返回列表')} aria-label={t('返回列表')} onClick={onClosed}>
+              <ArrowLeft aria-hidden />
+            </Button>
+            <h2 title={name}>{name}</h2>
+            <Badge variant="secondary" className="font-mono text-xs">{detail.type}</Badge>
           </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-1.5 text-[11px]"
-              disabled={busy}
-              onClick={() => {
-                setNewName(name)
-                setRenaming(true)
-              }}
-            >{' '}{t("重命名")}{' '}</Button>
-            {[3600, 86400].map((seconds) => (
-              <Button
-                key={seconds}
-                variant="ghost"
-                size="sm"
-                className="h-6 px-1.5 text-[11px]"
-                disabled={busy}
-                onClick={() =>
-                  run(
-                    () => rpc('key.expire', { conn: conn.id, key: name, ttl: seconds }),
-                    t("过期设为 {ttl}", { ttl: ttlLabel(seconds, t) })
-                  )
-                }
-              >
-                {seconds === 3600 ? t("1 小时") : t("1 天")}
-              </Button>
-            ))}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-1.5 text-[11px]"
-              disabled={busy}
-              onClick={() =>
-                run(() => rpc('key.expire', { conn: conn.id, key: name, ttl: 0 }), t("已设为永久"))
-              }
-            >{' '}{t("永久")}{' '}</Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-1.5 text-[11px] text-red-500"
-              disabled={busy}
-              onClick={() => setConfirmDelete(true)}
-            >{' '}{t("删除")}{' '}</Button>
+          <div className="rd-detail-toolbar">
+            <span className="rd-ttl"><Clock3 aria-hidden />TTL <strong>{ttlLabel(detail.ttl, t)}</strong></span>
+            <div className="rd-detail-actions">
+              <Select value={null} disabled={busy} onValueChange={value => {
+                const ttl = Number(value)
+                void run(() => rpc('key.expire', { conn: conn.id, key: name, ttl }),
+                  ttl === 0 ? t('已设为永久') : t('过期设为 {ttl}', { ttl: ttlLabel(ttl, t) }))
+              }}>
+                <SelectTrigger variant="muted" className="h-7 w-28 text-xs" aria-label={t('设置过期时间')}>
+                  <SelectValue placeholder={t('设置过期时间')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="3600">{t('1 小时')}</SelectItem>
+                  <SelectItem value="86400">{t('1 天')}</SelectItem>
+                  <SelectItem value="0">{t('永久')}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button variant="bare" size="icon-sm" disabled={busy} title={t('重命名')} aria-label={t('重命名')}
+                onClick={() => { setNewName(name); setRenaming(true) }}><Pencil aria-hidden /></Button>
+              <Button variant="bare" size="icon-sm" disabled={busy} title={t('删除')} aria-label={t('删除')}
+                onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden /></Button>
+            </div>
           </div>
-        </div>
+        </header>
 
-        <div className="min-h-0 flex-1 overflow-auto p-3">
+        <div className="rd-value-area">
           {payload.kind === 'string' ? (
-            <div className="flex h-full flex-col gap-2">
+            <div className="rd-string-editor">
+              <div className="rd-value-label"><label htmlFor={valueId}>{t('值')}</label><span>{editable ? t('可编辑') : t('只读')}</span></div>
               <Textarea
+                id={valueId}
                 variant="muted"
                 value={draft}
                 readOnly={!editable}
-                className="min-h-32 flex-1 font-mono text-xs"
+                className="rd-value-input"
                 onChange={(event) => setDraft(event.target.value)}
               />
-              <div className="flex items-center justify-between gap-2">
+              <div className="rd-value-footer">
                 <span className="text-[11px] text-muted-foreground">
                   {t("{bytes} 字节{extra}", { bytes: payload.bytes, extra: payload.binary ? ` ${t("（二进制，只读）")}` : '' })}
                 </span>
@@ -159,12 +144,12 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
                     onClick={() =>
                       run(() => rpc('key.set', { conn: conn.id, key: name, value: draft }), t("已保存"))
                     }
-                  >{' '}{t("保存")}{' '}</Button>
+                  ><Save aria-hidden />{t('保存')}</Button>
                 ) : null}
               </div>
             </div>
           ) : payload.kind === 'other' ? (
-            <p className="text-xs text-muted-foreground">{t("这个类型的值不支持预览。")}</p>
+            <div className="rd-list-empty"><KeyRound aria-hidden /><p>{t('这个类型的值不支持预览。')}</p></div>
           ) : (
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
@@ -189,11 +174,11 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
                     <Icon name="Plus" className="size-3.5" />{' '}{t("新增")}{' '}</Button>
                 ) : null}
               </div>
-              <ul className="flex flex-col gap-1">
+              <ul className="rd-entries">
                 {entries.map((item) => (
                   <li
                     key={item.id}
-                    className="group flex items-start gap-2 rounded border px-2 py-1.5 hover:bg-accent"
+                    className="rd-entry"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-mono text-xs" title={item.label}>
@@ -206,11 +191,12 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
                       ) : null}
                     </div>
                     {editable ? (
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      <div className="flex shrink-0 items-center gap-1">
                         <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-1.5 text-[11px]"
+                          variant="bare"
+                          size="icon-sm"
+                          title={t('修改')}
+                          aria-label={t('修改')}
                           disabled={busy}
                           onClick={async () => {
                             try {
@@ -231,25 +217,16 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
                               notify.error(t(messageOf(err)))
                             }
                           }}
-                        >{' '}{t("修改")}{' '}</Button>
+                        ><Pencil aria-hidden /></Button>
                         <Button
-                          variant="ghost"
+                          variant="bare"
                           size="icon-sm"
                           title={t("删除")}
                           aria-label={t("删除")}
                           disabled={busy}
-                          onClick={() =>
-                            run(() =>
-                              rpc('entry.remove', {
-                                conn: conn.id,
-                                type: payload.kind,
-                                key: name,
-                                entry: item.id
-                              })
-                            )
-                          }
+                          onClick={() => setRemovingEntry(item)}
                         >
-                          <Icon name="Trash2" className="size-3" />
+                          <Trash2 aria-hidden />
                         </Button>
                       </div>
                     ) : null}
@@ -283,6 +260,40 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
             if (ok) setEntryDialog(null)
           }}
         />
+
+        <AlertDialog open={removingEntry !== null} onOpenChange={next => {
+          if (!next && !busy) setRemovingEntry(null)
+        }}>
+          <AlertDialogContent className="sm:max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t('删除这个条目？')}</AlertDialogTitle>
+              <AlertDialogDescription className="whitespace-pre-wrap wrap-anywhere">
+                {t('将从「{key}」中删除以下条目。此操作无法撤销。', { key: name })}
+                <span className="mt-2 block font-mono text-foreground">{removingEntry?.label}</span>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel autoFocus disabled={busy}>{t('取消')}</AlertDialogCancel>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                onClick={async () => {
+                  if (!removingEntry || busy) return
+                  const ok = await run(() => rpc('entry.remove', {
+                    conn: conn.id,
+                    type: payload.kind,
+                    key: name,
+                    entry: removingEntry.id
+                  }), t('已删除'))
+                  if (ok) setRemovingEntry(null)
+                }}
+              >
+                {busy && <Spinner className="size-3.5" />}{t('删除')}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* 重命名：不做行内编辑（key 名很长，行内一改整行就跳） */}
         <Dialog open={renaming} onOpenChange={(next) => (next ? undefined : setRenaming(false))}>

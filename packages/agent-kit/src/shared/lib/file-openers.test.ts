@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
-import { findFileOpener, getFileOpeners, openerExtensionOf, setFileOpeners } from './file-openers'
+import { findFileOpener, findFilePreview, getFileOpeners, openerExtensionOf, setFileOpeners } from './file-openers'
 
 const opener = (patch: Partial<PluginFileOpenerView>): PluginFileOpenerView => ({
   pluginId: 'p1',
@@ -44,6 +44,16 @@ describe('findFileOpener', () => {
     const first = opener({ pluginId: 'first', priority: 5 })
     const second = opener({ pluginId: 'second', priority: 5 })
     expect(findFileOpener('a.pptx', [first, second])?.pluginId).toBe('first')
+  })
+
+  it('仅嵌入模式参与文件预览，且遵守最终打开器优先级与启停状态', () => {
+    const preview = opener({ preview: true })
+    expect(findFilePreview('docs/A.PPTX', [preview])).toBe(preview)
+    expect(findFilePreview('a.pptx', [preview, opener({ priority: 10 })])).toBeUndefined()
+    setFileOpeners([preview])
+    expect(findFilePreview('a.pptx')).toBe(preview)
+    setFileOpeners([])
+    expect(findFilePreview('a.pptx')).toBeUndefined()
   })
 
   it('模块 store 可同步读写，undefined 归一为空数组', () => {

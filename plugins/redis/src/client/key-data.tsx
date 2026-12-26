@@ -5,7 +5,8 @@ import { Input } from '@fizz/ui/input'
 import { ScrollArea } from '@fizz/ui/scroll-area'
 import { Spinner } from '@fizz/ui/spinner'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { Icon, messageOf } from './shared'
+import { ArrowDown, KeyRound, Search, SearchX } from 'lucide-react'
+import { messageOf } from './shared'
 import { KeyDetail } from './key-detail'
 
   // -------------------------------------------------------------------------
@@ -20,6 +21,7 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
     const [busy, setBusy] = React.useState(false)
     const [scanFailed, setScanFailed] = React.useState(false)
     const [opened, setOpened] = React.useState(null)
+    const searchInput = React.useRef<HTMLInputElement>(null)
     /**
      * 跨页判重：`SCAN` 允许同一个元素被返回多次（它只保证「至少一次」）。
      * 不判重就会出现两条同 key 的项，React 列表直接报重复 key。
@@ -63,96 +65,78 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
     }, [conn.id, nonce])
 
     return (
-      <div className="flex h-full min-h-0">
-        <div className="flex w-64 shrink-0 flex-col border-r">
-          <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+      <div className="rd-data" data-open={opened !== null}>
+        <aside className="rd-key-browser" aria-label={t('键列表')}>
+          <div className="rd-browser-heading">
+            <h2><KeyRound aria-hidden />{t('键列表')}</h2>
+            <span className="rd-count">{keys.length}</span>
+          </div>
+          <form className="rd-search" onSubmit={event => {
+            event.preventDefault()
+            if (busy) return
+            setOpened(null)
+            void scan(true)
+          }}>
             <Input
+              ref={searchInput}
               variant="muted"
               value={pattern}
-              onChange={(event) => setPattern(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  // 换搜索条件 = 换一批 key：详情跟着关掉（不然会停在一个不在列表里的 key 上）
-                  setOpened(null)
-                  void scan(true)
-                }
+              onChange={event => setPattern(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault()
               }}
-              placeholder={t("MATCH，如 user:*")}
-              className="h-7 text-xs"
+              placeholder={t('MATCH，如 user:*')}
+              aria-label={t('MATCH，如 user:*')}
+              className="h-8 min-w-0 font-mono text-xs"
             />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title={t("搜索")}
-              aria-label={t("搜索")}
-              disabled={busy}
-              onClick={() => {
-                setOpened(null)
-                void scan(true)
-              }}
-            >
-              <Icon name="Search" className="size-3.5" />
+            <Button type="submit" variant="bare" size="icon-sm" title={t('搜索')} aria-label={t('搜索')} disabled={busy}>
+              <Search aria-hidden />
             </Button>
-          </div>
+          </form>
+          <div className="rd-search-hint">{t('使用 * 匹配任意字符，回车搜索')}</div>
           <ScrollArea className="min-h-0 flex-1">
             {scanFailed && keys.length === 0 ? (
-              <Button size="sm" variant="outline" onClick={() => void scan(true)}>{t("重试")}</Button>
+              <div className="rd-list-empty"><Button size="sm" variant="outline" onClick={() => void scan(true)}>{t('重试')}</Button></div>
             ) : keys.length === 0 && !busy ? (
-              <p className="p-2 text-xs text-muted-foreground">
-                {done ? t("没有匹配的 key。") : t("点右上角的搜索开始。")}
-              </p>
+              <div className="rd-list-empty"><SearchX aria-hidden /><p>{t('没有匹配的 key。')}</p></div>
             ) : (
-              <ul className="p-1">
-                {keys.map((item) => (
+              <ul className="rd-key-list">
+                {keys.map(item => (
                   <li key={item.key}>
                     <button
                       type="button"
                       disabled={item.binary}
-                      title={item.binary ? t("二进制 key 名（无法按名访问）") : item.key}
-                      className={cn(
-                        'flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs',
-                        item.binary
-                          ? 'cursor-not-allowed opacity-50'
-                          : opened === item.key
-                            ? 'bg-accent'
-                            : 'hover:bg-accent/60'
-                      )}
+                      aria-pressed={opened === item.key}
+                      title={item.binary ? t('二进制 key 名（无法按名访问）') : item.key}
+                      className={cn('rd-key-row', opened === item.key && 'rd-key-selected')}
                       onClick={() => setOpened(item.key)}
                     >
-                      <span className="truncate">{item.key}</span>
-                      <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                        {item.type}
-                      </span>
+                      <KeyRound aria-hidden className="rd-key-icon" />
+                      <span className="rd-key-name">{item.key}</span>
+                      <span className="rd-key-type">{item.type}</span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
-            {busy ? (
-              <div className="flex items-center gap-1.5 p-2 text-[11px] text-muted-foreground">
-                <Spinner className="size-3" />{' '}{t("扫描中…")}{' '}</div>
-            ) : keys.length > 0 && !done ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="m-1 h-7 text-xs"
-                style={{ width: 'calc(100% - 0.5rem)' }}
-                onClick={() => void scan(false)}
-              >{' '}{t("继续加载（已 {length} 条）", { length: keys.length })}{' '}</Button>
-            ) : keys.length > 0 ? (
-              <p className="p-2 text-[11px] text-muted-foreground">{t("已扫完，共 {length} 条。", { length: keys.length })}</p>
-            ) : null}
           </ScrollArea>
-        </div>
+          <footer className="rd-browser-footer" role="status">
+            {busy ? <span className="flex items-center gap-2"><Spinner className="size-3.5" />{t('扫描中…')}</span> :
+              !done && !scanFailed ? (
+                <Button variant="outline" size="sm" className="w-full text-xs" onClick={() => void scan(false)}>
+                  <ArrowDown aria-hidden />{t('继续加载（已 {length} 条）', { length: keys.length })}
+                </Button>
+              ) : scanFailed ? (
+                <Button variant="outline" size="sm" onClick={() => void scan(false)}>{t('重试')}</Button>
+              ) : <span>{t('已扫完，共 {length} 条。', { length: keys.length })}</span>}
+          </footer>
+        </aside>
 
-        {/*
-          `key` 只认「连接 + key 名」：把 `nonce` 也放进去的话，每次保存都会重建组件、
-          输入框丢草稿；`nonce` 通过 prop 传进去，让它自己重拉一次就够了。
-        */}
-        <div className="min-w-0 flex-1">
-          {opened ? (
+        {/* 详情身份不含 nonce，保存时不会重建编辑器。 */}
+        <div className="rd-detail-pane">
+          {opened !== null ? (
             <KeyDetail
-          t={t}
+              t={t}
               key={`${conn.id}:${opened}`}
               rpc={rpc}
               notify={notify}
@@ -160,10 +144,18 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
               name={opened}
               nonce={nonce}
               onChanged={onChanged}
-              onClosed={() => setOpened(null)}
+              onClosed={() => {
+                setOpened(null)
+                requestAnimationFrame(() => searchInput.current?.focus())
+              }}
             />
           ) : (
-            <div className="p-3 text-xs text-muted-foreground">{t("左边点一个 key 看内容。")}</div>
+            <div className="rd-empty">
+              <span className="rd-empty-icon"><KeyRound aria-hidden /></span>
+              <h2>{t('选择一个键')}</h2>
+              <p>{t('从左侧列表选择，查看内容与过期时间。')}</p>
+              <span className="rd-empty-caption">{conn.name} · DB {conn.db}</span>
+            </div>
           )}
         </div>
       </div>

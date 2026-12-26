@@ -3081,6 +3081,8 @@ export interface PluginFileOpenerView {
   surfaceId: string;
   extensions: string[];
   priority: number;
+  /** 在文件面板 / 文件管理器的现有预览区渲染，params.fileUrl 由宿主读取并管理生命周期。 */
+  preview?: boolean;
   /** 目标面的位置：缺省 / tab 开主区域标签；sidePanel 开进会话右侧 SidePanel */
   placement?: "tab" | "sidePanel";
   /** 插件清单静态文案词典（本地化插件名等） */

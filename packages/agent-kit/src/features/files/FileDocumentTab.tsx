@@ -24,6 +24,7 @@ import {
   Pencil,
   RefreshCw,
 } from 'lucide-react'
+import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
@@ -126,6 +127,8 @@ export function FileDocumentTab({
   const isDraft = !!draft
   const fileName = draft ? draft.name : (tab.path.split('/').pop() ?? tab.path)
   const kind = isDiff ? null : previewKindOf(fileName)
+  const fileOpeners = useFileOpeners()
+  const pluginPreview = !isDiff && !isDraft ? findFilePreview(fileName, fileOpeners) : undefined
   /**
    * 普通源码新标签默认编辑，但仍允许用户切到只读预览；这里保留已打开标签的选择，
    * 不能每次渲染都按默认值覆盖。没有双形态的类型（媒体 / 二进制）不提供模式切换。
@@ -141,10 +144,12 @@ export function FileDocumentTab({
     if (isDiff || isDraft || !fsSource) return
     if (tab.path.split('/').length === 0) return
     let cancelled = false
-    if (isMediaKind(kind)) {
+    if (isMediaKind(kind) || pluginPreview) {
       patch({ mediaLoading: true })
       void fsSource.mediaUrl(tab.path).then((url) => {
         if (!cancelled) patch({ mediaUrl: url, mediaLoading: false })
+      }).catch((err: unknown) => {
+        if (!cancelled) patch({ mediaLoading: false, error: err instanceof Error ? err.message : String(err) })
       })
     } else if (tab.content === '' && tab.savedContent === '' && !tab.error) {
       patch({ loading: true })
@@ -159,7 +164,7 @@ export function FileDocumentTab({
     return () => { cancelled = true }
     // 只在挂载 / 换 path 时读一次；patch 每次渲染都是新引用，进依赖会每帧重读
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.path, fsSource, isDiff, isDraft])
+  }, [tab.path, fsSource, isDiff, isDraft, pluginPreview])
 
   useEffect(() => {
     if (!refreshCmd || !isDiff) return
@@ -310,7 +315,7 @@ export function FileDocumentTab({
     const fail = (err: unknown): void => {
       toast.error(tr('刷新失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
     }
-    if (isMediaKind(kind)) {
+    if (isMediaKind(kind) || pluginPreview) {
       try {
         const url = await fsSource.mediaUrl(tab.path)
         if (!isLatest()) return

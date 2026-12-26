@@ -3,7 +3,7 @@
  *
  * 入口有两条路：
  * 1. `plugin.json` 的 `fileOpeners`：用户在工作区打开 `.pdf`（文件树 / @点名 / 工具卡文件名等），
- *    宿主在主区域开 `pdf-viewer` 面并传 `ctx.params = { workspaceId, path }`；
+ *    宿主在原文件预览区渲染 `pdf-viewer`，传 `ctx.params = { path, fileUrl }`（URL 归宿主管理）；
  * 2. 用户从「插件」列表手动点开：没有 `params.path`，给空态页，可直接 `pickFiles` 选本机 PDF 预览。
  *
  * 文件内容用 `ctx.fetchWorkspaceFileUrl(path, workspaceId)` 拉成带鉴权的 blob URL，再读出字节
@@ -127,6 +127,8 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   const { fetchWorkspaceFileUrl, setTitle, saveFile, pickFiles, notify } = ctx
   const params = ctx.params ?? {}
   const path = typeof params.path === 'string' ? params.path : ''
+  // 嵌入模式只使用宿主读取的 blob，绝不把文件管理器 / SFTP 的绝对路径发给工作区 API。
+  const fileUrl = typeof params.fileUrl === 'string' && params.fileUrl.startsWith('blob:') ? params.fileUrl : null
   const workspaceId =
     typeof params.workspaceId === 'string' && params.workspaceId ? params.workspaceId : undefined
 
@@ -156,7 +158,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   const effectiveScaleRef = useRef(1)
 
   useEffect(() => {
-    if (!path) {
+    if (fileUrl || !path) {
       setWsUrl(null)
       setLoading(false)
       return
@@ -187,7 +189,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
       cancelled = true
       if (created) URL.revokeObjectURL(created)
     }
-  }, [fetchWorkspaceFileUrl, path, workspaceId, reloadNonce])
+  }, [fetchWorkspaceFileUrl, path, workspaceId, reloadNonce, fileUrl])
 
   // 本地文件 object URL 的回收：替换或组件卸载时释放上一份
   useEffect(() => {
@@ -196,7 +198,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     }
   }, [localDoc])
 
-  const activeUrl = localDoc ? localDoc.url : wsUrl
+  const activeUrl = localDoc ? localDoc.url : fileUrl ?? wsUrl
   const activeName = localDoc ? localDoc.name : path ? basenameOf(path) : ''
   const fileName = activeName || 'PDF'
 

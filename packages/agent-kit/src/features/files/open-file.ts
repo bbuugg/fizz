@@ -38,7 +38,7 @@ import { toast } from 'sonner'
 import { getLanguage, t } from '@fizz/i18n'
 import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { previewKindOf, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
-import { findFileOpener, getFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
+import { findFileOpener, findFilePreview, getFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { openPluginSidePanelViaBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 
@@ -81,7 +81,7 @@ function emit(): void {
  * 请求在（某个标签的）文件面板里打开一个文件。
  *
  * 面板还没挂出来也没关系 —— 请求留在这里，面板挂上后的第一次渲染就会取走它。
- * 若扩展名被插件 `fileOpeners` 接管，直接开主区域插件标签页，返回 true（调用方据此不再切右侧文件面板）。
+ * 若扩展名被独立 View 打开器接管，返回新标签 key；嵌入预览仍留给原文件面板。
  *
  * @param panelKey 发起方所在标签的面板 key（见 `ConversationTab` 的 key）
  */
@@ -92,7 +92,7 @@ export function openWorkspaceFileWithPlugin(
 ): string | null {
   if (!path || !workspaceId) return null
   const opener = findFileOpener(path, getFileOpeners())
-  if (!opener) return null
+  if (!opener || opener.preview) return null
   const name = path.split(/[\\/]/).pop() || path
   const pluginName = localizePluginText(
     opener.pluginI18n,
@@ -133,7 +133,7 @@ export function requestOpenWorkspaceFile(
   if (openWorkspaceFileWithPlugin(path, workspaceId, { panelKey })) return true
   // 不支持预览的文件（pdf / zip / exe …）在这里就地挡下：一处覆盖所有外部入口，
   // 别让请求走到预览面板才显示「不支持预览」的空壳。
-  if (!canOpenInPreview(previewKindOf(path))) {
+  if (!findFilePreview(path) && !canOpenInPreview(previewKindOf(path))) {
     toast.info(t('该文件类型不支持预览，请用本机应用打开'))
     return false
   }

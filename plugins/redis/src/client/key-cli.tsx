@@ -4,6 +4,7 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { ScrollArea } from '@fizz/ui/scroll-area'
 import { Spinner } from '@fizz/ui/spinner'
+import { ArrowUp, CornerDownLeft, Terminal, Trash2 } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { messageOf } from './shared'
 
@@ -15,6 +16,7 @@ export function CliMode({ rpc, conn, onChanged, t }) {
     const [log, setLog] = React.useState([])
     const [line, setLine] = React.useState('')
     const [busy, setBusy] = React.useState(false)
+    const input = React.useRef<HTMLInputElement>(null)
     /** 上一条命令（↑ 回填）：命令行没有这个就不像命令行 */
     const history = React.useRef([])
     const [historyAt, setHistoryAt] = React.useState(-1)
@@ -35,50 +37,73 @@ export function CliMode({ rpc, conn, onChanged, t }) {
         setLog((prev) => [{ ok: false, text: `$ ${text}\n(error) ${messageOf(err)}` }, ...prev].slice(0, 50))
       } finally {
         setBusy(false)
+        input.current?.focus({ preventScroll: true })
       }
     }
 
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 items-center justify-between border-b px-3 py-1">
-          <span className="text-[11px] text-muted-foreground">
-            {log.length ? t("{length} 条输出（最新在上）", { length: log.length }) : t("直接敲 Redis 命令，如 GET foo")}
-          </span>
-          {log.length ? (
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => setLog([])}>{' '}{t("清空")}{' '}</Button>
-          ) : null}
+      <div className="rd-cli">
+        <div className="rd-cli-toolbar">
+          <span><Terminal aria-hidden />{log.length ? t('{length} 条输出（最新在上）', { length: log.length }) : t('命令行')}</span>
+          <Button variant="bare" size="icon-sm" disabled={!log.length} title={t('清空')} aria-label={t('清空')} onClick={() => setLog([])}>
+            <Trash2 aria-hidden />
+          </Button>
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
-          <div className="flex flex-col gap-1.5 p-3">
+          <div className="rd-cli-output">
             {log.map((item, index) => (
               <pre
                 key={`${index}-${item.text.slice(0, 16)}`}
                 className={cn(
-                  'whitespace-pre-wrap break-all rounded border px-2 py-1 font-mono text-[11px]',
-                  item.ok ? '' : 'border-destructive/40 text-destructive'
+                  'rd-cli-result',
+                  !item.ok && 'rd-cli-error'
                 )}
               >
                 {item.text}
               </pre>
             ))}
             {log.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{' '}{t("输出只留最近 50 条；写命令（SET / DEL / HSET…）会自动刷新左边的 key 列表。")}{' '}</p>
+              <div className="rd-cli-empty">
+                <span className="rd-empty-icon"><Terminal aria-hidden /></span>
+                <h2>{t('直接与 Redis 对话')}</h2>
+                <p>{t('直接敲 Redis 命令，如 GET foo')}</p>
+                <div className="rd-command-examples">
+                  {['PING', 'DBSIZE', 'INFO'].map(command => (
+                    <Button key={command} type="button" variant="outline" size="sm" onClick={() => setLine(command)}>{command}</Button>
+                  ))}
+                </div>
+                <p>{t('输出只留最近 50 条；写命令（SET / DEL / HSET…）会自动刷新左边的 key 列表。')}</p>
+              </div>
             ) : null}
           </div>
         </ScrollArea>
 
-        <div className="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
-          <span className="shrink-0 font-mono text-xs text-muted-foreground">&gt;</span>
+        <div className="rd-cli-composer">
+          <div className="rd-cli-prompt"><span>DB {conn.db}</span><span><ArrowUp aria-hidden />{t('历史命令')}</span></div>
+          <form onSubmit={event => { event.preventDefault(); void run() }}>
+          <span className="rd-prompt-symbol" aria-hidden>&gt;</span>
           <Input
+            ref={input}
             variant="muted"
             value={line}
-            disabled={busy}
-            className="h-7 flex-1 font-mono text-xs"
+            // 请求期间只读而非禁用，避免回车提交时把焦点从输入框移走。
+            readOnly={busy}
+            className="h-9 min-w-0 flex-1 font-mono text-xs"
+            aria-label={t('命令行')}
+            autoComplete="off"
+            spellCheck={false}
             placeholder="GET foo"
             onChange={(event) => setLine(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') void run()
+              if (busy) {
+                if (event.key === 'Enter') event.preventDefault()
+                return
+              }
+              if (event.nativeEvent.isComposing) {
+                if (event.key === 'Enter') event.preventDefault()
+                return
+              }
               // ↑ 往回翻历史：翻到头就停在第一条，别绕圈（绕圈会让人以为丢命令了）
               if (event.key === 'ArrowUp' && history.current.length) {
                 event.preventDefault()
@@ -94,8 +119,10 @@ export function CliMode({ rpc, conn, onChanged, t }) {
               }
             }}
           />
-          <Button size="sm" className="h-7 text-xs" disabled={busy || !line.trim()} onClick={() => void run()}>
-            {busy ? <Spinner className="size-3.5" /> : null}{' '}{t("执行")}{' '}</Button>
+          <Button type="submit" size="sm" disabled={busy || !line.trim()}>
+            {busy ? <Spinner className="size-3.5" /> : <CornerDownLeft aria-hidden />}{t('执行')}
+          </Button>
+          </form>
         </div>
       </div>
     )

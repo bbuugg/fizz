@@ -138,6 +138,8 @@ export interface PluginFileOpenerDeclaration {
   surfaceId: string
   /** 多个插件命中同一扩展名时，数值大的优先（缺省 0） */
   priority?: number
+  /** 在现有文件预览区嵌入渲染；宿主传 params.fileUrl（blob URL）与 params.path，不另开 View。URL 由宿主回收。 */
+  preview?: boolean
 }
 
 /**

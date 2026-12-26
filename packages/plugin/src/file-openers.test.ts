@@ -44,6 +44,13 @@ async function makePlugin(clientExtra: Record<string, unknown>): Promise<string>
 }
 
 describe('client.fileOpeners manifest 校验', () => {
+  it('保留嵌入文件预览声明，拒绝非布尔值', async () => {
+    await makePlugin({ fileOpeners: [{ id: 'pdf', extensions: ['pdf'], surfaceId: 'viewer', preview: true }] })
+    expect((await readPluginManifest(baseDir)).manifest.client?.fileOpeners?.[0]).toHaveProperty('preview', true)
+    await makePlugin({ fileOpeners: [{ id: 'pdf', extensions: ['pdf'], surfaceId: 'viewer', preview: 'yes' }] })
+    await expect(readPluginManifest(baseDir)).rejects.toThrow('preview')
+  })
+
   it('合法声明归一化扩展名、去重并保留 priority', async () => {
     const dir = await makePlugin({
       fileOpeners: [

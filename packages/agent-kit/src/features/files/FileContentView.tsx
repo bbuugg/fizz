@@ -14,6 +14,8 @@
  *
  * ⚠️ 只负责**内容区**：弹窗标题 / 底部按钮 / 读取失败后的整块错误页留在调用方。
  */
+import { PluginFilePreview } from '@fizz/agent-kit/features/files/PluginFilePreview'
+import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { Loader2 } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
@@ -93,7 +95,18 @@ export function FileContentView({
   className
 }: FileContentViewProps) {
   const t = useT()
+  const opener = findFilePreview(fileName, useFileOpeners())
   const preview = isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
+
+  if (opener) {
+    return <div className={className ?? 'h-full min-h-0'}>
+      {mediaLoading || !mediaUrl ? (
+        <div className="flex h-full items-center justify-center">
+          <Loader2 className="size-6 animate-spin text-muted-foreground" />
+        </div>
+      ) : <PluginFilePreview opener={opener} path={path ?? fileName} fileUrl={mediaUrl} />}
+    </div>
+  }
 
   if (kind === 'markdown' && viewMode === 'preview') {
     return (

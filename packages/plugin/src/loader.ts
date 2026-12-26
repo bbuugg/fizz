@@ -427,7 +427,7 @@ function parseFileOpeners(
     }
     const record = item as Record<string, unknown>
     for (const key of Object.keys(record)) {
-      if (!['id', 'extensions', 'surfaceId', 'priority'].includes(key)) {
+      if (!['id', 'extensions', 'surfaceId', 'priority', 'preview'].includes(key)) {
         throw new Error(`client.fileOpeners 里有未知字段「${key}」`)
       }
     }
@@ -464,10 +464,14 @@ function parseFileOpeners(
       }
       priority = Math.round(record.priority)
     }
+    if (record.preview !== undefined && typeof record.preview !== 'boolean') {
+      throw new Error(`client.fileOpeners「${id}」的 preview 必须是布尔值`)
+    }
     out.push({
       id,
       extensions,
       surfaceId,
+      ...(record.preview === undefined ? {} : { preview: record.preview as boolean }),
       ...(priority === undefined ? {} : { priority })
     })
   }

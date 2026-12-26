@@ -42,6 +42,7 @@ import {
   useLineNumbers,
   useWordWrap
 } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { previewKindOf } from '@fizz/agent-kit/shared/lib/preview'
 import { FileContentView } from '@fizz/agent-kit/features/files/FileContentView'
 import {
@@ -83,7 +84,9 @@ export function FilePreviewDialog({
     () => (entry ? canEditText(entry.name, kind) : false),
     [entry, kind]
   )
-  const isMedia = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf'
+  const fileOpeners = useFileOpeners()
+  const pluginPreview = entry ? findFilePreview(entry.name, fileOpeners) : undefined
+  const isMedia = !!pluginPreview || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf'
   const lineNumbers = useLineNumbers()
   const wordWrap = useWordWrap()
 
@@ -192,7 +195,7 @@ export function FilePreviewDialog({
             <div className="flex h-full items-center justify-center px-6">
               <p className="text-center text-sm text-destructive">{error}</p>
             </div>
-          ) : kind === 'pdf' && mediaUrl ? (
+          ) : kind === 'pdf' && mediaUrl && !pluginPreview ? (
             <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} className="h-full w-full" />
           ) : archive ? (
             <div className="h-full w-full overflow-auto p-2">

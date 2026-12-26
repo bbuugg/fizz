@@ -38,6 +38,15 @@ export function findFileOpener(
   return best
 }
 
+/** 只认最终胜出的打开器，避免低优先级预览抢走另一个插件的文件。 */
+export function findFilePreview(
+  path: string,
+  openers: readonly PluginFileOpenerView[] = getFileOpeners()
+): PluginFileOpenerView | undefined {
+  const opener = findFileOpener(path, openers)
+  return opener?.preview ? opener : undefined
+}
+
 let current: readonly PluginFileOpenerView[] = []
 const listeners = new Set<() => void>()
 

@@ -126,6 +126,23 @@ describe('requestOpenWorkspaceFile binary 拦截', () => {
  * 不能继续弹「不支持预览」或把请求塞进右侧内置文件面板；未命中时保持原有拦截行为。
  */
 describe('插件 fileOpeners 打开路由', () => {
+  // 防回归：嵌入预览必须保留文件面板请求，不能另开 View / 插件侧标签。
+  it('嵌入预览只向原文件面板发请求', async () => {
+    vi.mocked(openPluginTab).mockClear()
+    vi.mocked(openPluginSidePanelViaBridge).mockClear()
+    setFileOpeners([
+      { pluginId: 'pdf', pluginName: 'PDF', id: 'pdf', surfaceId: 'viewer', extensions: ['pdf'], priority: 0, preview: true }
+    ])
+    expect(openWorkspaceFileWithPlugin('docs/a.pdf', 'ws-preview')).toBeNull()
+    expect(requestOpenWorkspaceFile('chat:preview', 'ws-preview', 'docs/a.pdf')).toBe(true)
+    vi.mocked(useSyncExternalStore).mockImplementationOnce((_s, getSnapshot) => getSnapshot())
+    const request = useOpenFileRequest()
+    expect(request).toMatchObject({ panelKey: 'chat:preview', workspaceId: 'ws-preview', path: 'docs/a.pdf' })
+    expect(openPluginTab).not.toHaveBeenCalled()
+    expect(openPluginSidePanelViaBridge).not.toHaveBeenCalled()
+    if (request) consumeOpenFileRequest(request.nonce)
+  })
+
   it('命中 opener 时走 openPluginTab，不 toast、不发内置面板请求', async () => {
     const { toast } = await import('sonner')
     vi.mocked(toast.info).mockClear()
