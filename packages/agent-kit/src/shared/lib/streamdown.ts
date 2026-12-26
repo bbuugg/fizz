@@ -25,6 +25,7 @@ import { math as mathPlugin } from '@streamdown/math'
 import { mermaid as mermaidPlugin } from '@streamdown/mermaid'
 import { cjk as cjkPlugin } from '@streamdown/cjk'
 import { MarkdownImage } from '@fizz/agent-kit/shared/ai-elements/markdown-image'
+import { markdownLinkSafety } from '@fizz/agent-kit/shared/ai-elements/markdown-link'
 import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
 import { QuoteCardElement, quoteCardsPlugin } from '@fizz/agent-kit/features/chat/quote-cards'
 import { PasteCardElement, pasteCardsPlugin } from '@fizz/agent-kit/features/chat/paste-cards'
@@ -101,6 +102,8 @@ function groupMarkdownImages() {
 const BASE_OPTIONS = {
   lineNumbers: false,
   controls: { table: false },
+  // 第三方默认确认框只有 z-50，会被手机页面栈遮住；改用统一宿主弹层和外链通道。
+  linkSafety: markdownLinkSafety,
   parseMarkdownIntoBlocksFn: parseImageBlocks,
   // 图片没有内置的放大预览，用自定义渲染补一个（保留 Streamdown 传来的 img className）。
   // ⚠️ Streamdown 的 `Components` 索引签名把自定义组件的 props 定成

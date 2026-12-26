@@ -4,6 +4,9 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const CHAT: Record<string, string> = {
+  '打开外部链接': 'Open external link',
+  '你将离开当前应用并打开以下链接，请确认链接可信。': 'You are about to leave this app and open the following link. Make sure you trust it.',
+  '复制链接': 'Copy link',
   '正在创建会话，请稍候…': 'Creating conversation. Please wait…',
   '会话 ID 已被使用': 'This conversation ID is already in use.',
   '创建会话未完成，请重试': 'Conversation creation has not completed. Please try again.',
