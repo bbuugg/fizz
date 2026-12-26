@@ -1,5 +1,6 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import { McpPicker } from "@fizz/agent-kit/features/chat/McpPicker";
+import { useConversationPanelContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 
 /**
@@ -14,11 +15,13 @@ import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
  * 控件本身在 `McpPicker`（定时任务表单也用同一颗）—— 这里只负责把 `app` 里的数据灌进去。
  */
 export function McpSelect({ app }: { app: AgentApp }) {
+  const { openSettingsTab } = useConversationPanelContext();
   return (
     <McpPicker
       servers={app.mcpServers}
       value={app.mcpServerIds}
       onChange={app.setMcpServerIds}
+      onOpenSettings={openSettingsTab}
       disabled={app.streaming || (!app.activeConversationId && app.creatingConversation)}
     />
   );

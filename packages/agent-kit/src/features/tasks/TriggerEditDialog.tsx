@@ -147,8 +147,8 @@ export function TriggerEditDialog({
    * 参考数字，与「会话详情」那颗同源 —— 不传就按 `DEFAULT_CONTEXT_WINDOW`。
    */
   defaultContextWindow?: number
-  /** 模型下拉行尾的设置齿轮（打开 设置 → AI 模型 / 外部 Agent）；不传则不渲染齿轮 */
-  onOpenSettings?: (tab: 'models' | 'acp') => void
+  /** 模型 / MCP 下拉行尾的设置齿轮；不传则不渲染齿轮 */
+  onOpenSettings?: (tab: 'models' | 'acp' | 'mcp') => void
   /** 正在编辑的那条；`null` = 新建 */
   trigger: TaskTrigger | null
   open: boolean
@@ -239,7 +239,7 @@ function TriggerForm({
   defaultPermissionMode: AiPermissionMode
   browserInstalled: boolean
   defaultContextWindow?: number
-  onOpenSettings?: (tab: 'models' | 'acp') => void
+  onOpenSettings?: (tab: 'models' | 'acp' | 'mcp') => void
   /** null = 新建 */
   editing: TaskTrigger | null
   onDone: () => void
@@ -568,6 +568,7 @@ function TriggerForm({
                   servers={mcpServers}
                   value={mcpServerIds}
                   onChange={setMcpServerIds}
+                  onOpenSettings={onOpenSettings}
                 />
               )}
             </div>

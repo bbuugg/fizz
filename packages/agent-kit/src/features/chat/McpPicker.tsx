@@ -20,6 +20,7 @@
  * 清单为空时**整颗不渲染**：没有可选的东西就别在工具条上占一个位置（配置入口在
  * 设置 → MCP，那是另一件事）。
  */
+import { useState } from 'react'
 import type { McpServerView } from '@fizz/mcp/types'
 import { mcpServerSummary } from '@fizz/mcp/types'
 import {
@@ -29,7 +30,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
-import { Plug } from 'lucide-react'
+import { Plug, Settings } from 'lucide-react'
 import { CHAT_ICON_PILL } from '@fizz/agent-kit/features/chat/composer'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -41,6 +42,8 @@ export interface McpPickerProps {
   /** 已选中的 server id */
   value: string[]
   onChange: (ids: string[]) => void
+  /** 打开设置中的 MCP 分组；不传则隐藏入口。 */
+  onOpenSettings?: (tab: 'mcp') => void
   disabled?: boolean
 }
 
@@ -51,7 +54,8 @@ export interface McpPickerProps {
  * 在那之前直接按它算数量会显示「MCP · 2」却只剩一个可选 —— 看着像 bug。
  * 服务端 `setConversationTarget` 也会剔除已删除的 id，两边一致。
  */
-export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps) {
+export function McpPicker({ servers, value, onChange, onOpenSettings, disabled }: McpPickerProps) {
+  const [open, setOpen] = useState(false)
   // 订阅语言（aria-label / 分组标题都是渲染期求值的）
   useT()
   if (servers.length === 0) return null
@@ -65,7 +69,7 @@ export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         {/* 触发器只放图标：已选数量收成右上角小角标（0 个不显示），选了哪些进 tooltip */}
         <button
@@ -94,8 +98,23 @@ export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps
         collisionPadding={8}
         className="min-w-56"
       >
-        <DropdownMenuLabel className="px-2 py-1.5 text-xs font-normal text-muted-foreground">
+        <DropdownMenuLabel className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs font-normal text-muted-foreground">
           {t('选择 MCP')}
+          {onOpenSettings && (
+            <button
+              type="button"
+              title={t('打开设置 → {tab}', { tab: 'MCP' })}
+              aria-label={t('打开设置 → {tab}', { tab: 'MCP' })}
+              onClick={(event) => {
+                event.stopPropagation()
+                setOpen(false)
+                onOpenSettings('mcp')
+              }}
+              className="rounded p-0.5 transition-colors hover:bg-foreground/10 hover:text-foreground"
+            >
+              <Settings className="size-3.5" />
+            </button>
+          )}
         </DropdownMenuLabel>
         {servers.map((server) => {
           const needsAuth = server.auth === 'oauth' && !server.oauth?.authorized
