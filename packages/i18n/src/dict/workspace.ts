@@ -334,6 +334,8 @@ export const WORKSPACE: Record<string, string> = {
   '新建文件': 'New file',
   '新建文件夹': 'New folder',
   '上传文件': 'Upload file',
+  '松手上传到「{dir}」': 'Drop to upload to “{dir}”',
+  '暂不支持拖入文件夹，请选择文件上传': 'Folder drops are not supported yet. Please upload individual files.',
   '删除 {count} 项': 'Delete {count} item(s)',
   '已暂存': 'Staged',
   '未暂存': 'Unstaged',

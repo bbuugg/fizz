@@ -40,6 +40,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -106,6 +107,7 @@ import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/Confirm
 import { askTabCloseGuards, registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useContainerWidth } from '@fizz/agent-kit/features/chat/SidePanel'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
+import { collectUploadDrop, isUploadFileDrag, uploadDropDirectory } from '@fizz/agent-kit/features/files/file-upload-drop'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import {
@@ -636,13 +638,17 @@ export function FilesPanel({
   const [nameInput, setNameInput] = useState('')
   const [nameBusy, setNameBusy] = useState(false)
 
-  // ---- 上传文件（仅 web 工作区来源，见 canUpload）----
+  // ---- 上传文件（由数据源 upload 能力决定，Web / desktop 共用）----
   /** 隐藏的「选文件」input：`openUploadPicker` 先记目标目录，再由它的 onChange 收文件 */
   const uploadInputRef = useRef<HTMLInputElement>(null)
   /** 本次选文件要落到哪个目录（'' = 根目录）；`null` = 没有在等选择 */
   const [uploadTarget, setUploadTarget] = useState<string | null>(null)
   /** 还没上传的文件（正在传 / 等待重试）；空数组 = 空转 */
   const [uploading, setUploading] = useState<File[]>([])
+  /** 同一帧连放两次也不能启动两批上传；状态更新之前先用 ref 上闸。 */
+  const uploadBusyRef = useRef(false)
+  /** null = 没在拖；空串 = 上传到根目录。 */
+  const [uploadDropDir, setUploadDropDir] = useState<string | null>(null)
   /** 同名冲突待确认：目标目录 + 与磁盘上同名的那些文件（用户点「覆盖」才真传） */
   const [uploadConflict, setUploadConflict] = useState<{ dir: string; files: File[] } | null>(null)
 
@@ -1273,6 +1279,7 @@ export function FilesPanel({
     activateFile(null)
     setLoadError(null)
     setClipboard(null)
+    setUploadDropDir(null)
     setSelection([])
     anchorPathRef.current = null
     setMobileMenuEntry(null)
@@ -1739,7 +1746,8 @@ export function FilesPanel({
    */
   const runUpload = async (dir: string, files: File[], overwrite = false): Promise<void> => {
     const upload = fsSource?.upload
-    if (!upload || files.length === 0) return
+    if (!upload || files.length === 0 || uploadBusyRef.current) return
+    uploadBusyRef.current = true
     setUploading(files)
     const conflicts: File[] = []
     const failed: string[] = []
@@ -1752,6 +1760,7 @@ export function FilesPanel({
         else failed.push(`${file.name}：${r.error}`)
       }
     } finally {
+      uploadBusyRef.current = false
       setUploading([])
     }
     if (uploaded > 0) {
@@ -2317,7 +2326,7 @@ export function FilesPanel({
               icon: <FolderPlus className="size-4" />,
               run: () => handleNewEntry('folder', entry.path)
             },
-            // 上传到**这个目录**：仅 web 工作区来源（见 canUpload）
+            // 上传到这个目录：由数据源的 upload 能力决定。
             ...(canUpload
               ? [
                   {
@@ -2428,6 +2437,8 @@ export function FilesPanel({
         entry={entry}
         inspect={fsSource?.inspectLink}
         data-tree-path={entry.path}
+        data-tree-type={entry.type}
+        className={isDir && uploadDropDir === entry.path ? 'bg-primary/10 ring-1 ring-inset ring-primary' : undefined}
         depth={depth}
         name={entry.name}
         isDir={isDir}
@@ -2635,16 +2646,35 @@ export function FilesPanel({
         ]}
       />
     ) : null
-  /**
-   * 上传入口：**仅 web 宿主 + 工作区来源**。
-   *
-   * - desktop 不用它：工作区就在本机磁盘上，要搬文件直接拖资源管理器，绕一圈服务器反而多余；
-   * - 容器工作台也不用：那边的文件在容器里，本地选的文件得先过容器桥（另一套通道，暂时没有）。
-   *
-   * 两道判据都要（与 `canReveal` 同一教训）：`upload` 只有工作区来源实现了，但平台这层
-   * 得单独判 —— 否则 desktop 上也会冒出这个按钮。
-   */
-  const canUpload = !!fsSource?.upload && getAgentHostOrNull()?.platform === 'web'
+  /** 上传只看数据源能力；desktop 也复用 JSON + base64 通道，不依赖本机路径。 */
+  const canUpload = !!fsSource?.upload
+  const uploadDropBlocked = uploading.length > 0 || uploadConflict !== null
+
+  const dropDirectoryAt = (event: ReactDragEvent<HTMLDivElement>): string => {
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tree-path]') : null
+    return uploadDropDirectory(row && event.currentTarget.contains(row)
+      ? { path: row.dataset.treePath ?? '', type: row.dataset.treeType ?? 'file' }
+      : null)
+  }
+  const handleUploadDragOver = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!canUpload || !isUploadFileDrag(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const blocked = uploadBusyRef.current || uploadDropBlocked
+    event.dataTransfer.dropEffect = blocked ? 'none' : 'copy'
+    setUploadDropDir(blocked ? null : dropDirectoryAt(event))
+  }
+  const handleUploadDrop = (event: ReactDragEvent<HTMLDivElement>): void => {
+    if (!canUpload || !isUploadFileDrag(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setUploadDropDir(null)
+    if (uploadBusyRef.current || uploadDropBlocked) return
+    const dir = dropDirectoryAt(event)
+    const { files, directories } = collectUploadDrop(event.dataTransfer)
+    if (directories > 0) toast.info(t('暂不支持拖入文件夹，请选择文件上传'))
+    if (files.length > 0) void runUpload(dir, files)
+  }
   /** 右侧内容区要显示的报错：树加载失败优先，其次是当前标签自己的读写错误 */
   const panelError = loadError ?? activeTab?.error ?? null
 
@@ -2773,7 +2803,7 @@ export function FilesPanel({
    * 文件树列表本体。桌面端外面还套一层「空白处右键菜单」（见 `blankMenuItems`），手机端裸着
    * —— 手机上长按行已经有底部动作抽屉，再给空白处挂一层 ContextMenu 会和它抢长按手势。
    */
-  const treeList = (
+  const treeListContent = (
     <AutoHideScrollbar
       ref={treeListRef}
       className="min-h-0 flex-1 overflow-auto"
@@ -2817,6 +2847,30 @@ export function FilesPanel({
         <div data-fs-blank="" aria-hidden className="min-h-16 flex-1" />
       </div>
     </AutoHideScrollbar>
+  )
+  const treeList = (
+    <div
+      className="relative flex min-h-0 flex-1 flex-col"
+      onDragEnter={handleUploadDragOver}
+      onDragOver={handleUploadDragOver}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setUploadDropDir(null)
+      }}
+      onDrop={handleUploadDrop}
+    >
+      {treeListContent}
+      {canUpload && uploadDropDir !== null && !uploadDropBlocked ? (
+        <div className="pointer-events-none absolute inset-2 z-20 flex items-end justify-center rounded-md border-2 border-dashed border-primary bg-primary/5 p-3">
+          <div role="status" className="flex min-w-0 items-center gap-2 rounded-md bg-background px-3 py-2 text-sm text-foreground shadow-sm">
+            <Upload className="size-4 shrink-0 text-primary" />
+            <span className="min-w-0 break-all">
+              {t('松手上传到「{dir}」', { dir: uploadDropDir || rootLabel })}
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </div>
   )
 
   /**

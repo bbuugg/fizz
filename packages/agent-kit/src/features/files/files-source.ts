@@ -268,7 +268,7 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
         Promise.resolve(t('未连接'))
       ),
     /**
-     * 上传本机文件到工作区目录（web 文件面板的上传入口）。
+     * 上传本机文件到工作区目录（Web / desktop 文件选择器与拖拽共用）。
      *
      * 走 `app.api.uploadWorkspaceFile`（JSON + base64 → 服务端按**字节**落盘）：**不能**
      * 塞进上面的 `write` —— 那条路是 UTF-8 文本，图片 / 压缩包会被写坏。
