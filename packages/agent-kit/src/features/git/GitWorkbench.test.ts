@@ -1,9 +1,23 @@
-/** 防回归：Git 面板拉取 / 提交 / 重置后必须通知外层重新拉取提交历史（此前 pull 只刷改动列表，历史停在旧快照）。 */
+/** 防回归：Git 写操作刷新历史；错误提示只显示业务消息，不把 ApiError 类型名显示给用户。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '@fizz/agent-client/api'
+import { errorMessage } from '../../shared/lib/stores/shared'
 
 const workbench = readFileSync(new URL('./GitWorkbench.tsx', import.meta.url), 'utf8')
 const panel = readFileSync(new URL('./GitPanel.tsx', import.meta.url), 'utf8')
+
+it('Git 操作和加载失败的 toast 只显示错误消息，不拼接异常类型名', () => {
+  const message = '分支 feature/mcp 还没合并到任何其它分支：勾上「强制删除」才会删'
+  const error = new ApiError(message, 400)
+  expect(String(error)).toBe(`ApiError: ${message}`)
+  expect(errorMessage(error)).toBe(message)
+  expect(error.name).toBe('ApiError')
+  expect(error.status).toBe(400)
+  expect(errorMessage('读取失败')).toBe('读取失败')
+  expect(workbench).not.toContain('toast.error(String(error))')
+  expect(workbench.match(/toast\.error\(errorMessage\(error\)\)/g)).toHaveLength(2)
+})
 
 it('展开贮藏只顶起提交历史，不能把贮藏排到历史前面', () => {
   const sections = workbench.slice(workbench.indexOf('const sections ='), workbench.indexOf('const changesPane ='))
