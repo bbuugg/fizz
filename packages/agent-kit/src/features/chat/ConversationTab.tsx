@@ -144,18 +144,7 @@ import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
 import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { useMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 import { StreamdownCodeRunProvider } from '@fizz/agent-kit/shared/lib/streamdown-code-run'
-import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
-
-/** 终端识别出的 CLI agent id → AcpAgentIcon 预设图标 id */
-const TERMINAL_AGENT_ICON_PRESETS: Record<string, string> = {
-  claude: 'claude_code',
-  codex: 'codex',
-  codebuddy: 'code_buddy',
-  gemini: 'gemini',
-  opencode: 'open_code',
-  'cursor-agent': 'cursor',
-  pi: 'pi'
-}
+import { CliAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
 
 export function ConversationTab({
   tabKey,
@@ -627,11 +616,7 @@ export function ConversationTab({
         title: baseTitle,
         icon: agentIconId ? (
           <span className="relative inline-flex">
-            <AcpAgentIcon
-              presetId={TERMINAL_AGENT_ICON_PRESETS[agentIconId]}
-              command={agentIconId}
-              className="size-4"
-            />
+            <CliAgentIcon command={agentIconId} className="size-4" />
             {agentStatus && (
               <span
                 className={`absolute -right-0.5 -top-0.5 size-1.5 rounded-full ${agentDotClass}`}

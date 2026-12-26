@@ -12,7 +12,36 @@ import { useId } from 'react'
 import type { ComponentType } from 'react'
 import { Bot } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { findAcpPreset } from '@fizz/agent-kit/shared/lib/acp-agent-presets'
+import { acpCommandBasename, findAcpPreset } from '@fizz/agent-kit/shared/lib/acp-agent-presets'
+
+/** CLI 预设与 ACP 预设的命名不同，设置列表与终端标签共用这份映射。 */
+const CLI_ICON_PRESETS = new Map([
+  ['claude', 'claude_code'],
+  ['codex', 'codex'],
+  ['codebuddy', 'code_buddy'],
+  ['gemini', 'gemini'],
+  ['opencode', 'open_code'],
+  ['cursor-agent', 'cursor'],
+  ['pi', 'pi'],
+  ['copilot', 'copilot']
+])
+
+export function CliAgentIcon({ presetId, command, className }: {
+  presetId?: string
+  command: string
+  className: string
+}) {
+  const id = CLI_ICON_PRESETS.get(presetId ?? '') ?? CLI_ICON_PRESETS.get(acpCommandBasename(command))
+  if (id === 'copilot') {
+    return (
+      <svg aria-hidden className={cn('shrink-0 text-foreground', className)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 10V8a9 6 0 0 1 18 0v2l2 2v5l-3 2c-5 4-11 4-16 0l-3-2v-5zM4 10v9m16-9v9" />
+        <path d="M4 7q4-4 8-1-1 7-7 5zm16 0q-4-4-8-1 1 7 7 5zM9 15v2m6-2v2" />
+      </svg>
+    )
+  }
+  return <AcpAgentIcon presetId={id} command={command} className={className} />
+}
 
 interface IconProps {
   size?: string | number

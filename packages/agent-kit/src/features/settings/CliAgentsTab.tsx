@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
 import { Switch } from '@fizz/ui/switch'
 import { Textarea } from '@fizz/ui/textarea'
+import { CliAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
 import { AgentEnvFields } from '@fizz/agent-kit/shared/components/AgentEnvFields'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -100,31 +101,36 @@ export function CliAgentsTab({ app }: { app: AgentApp }) {
             <ul className="divide-y divide-border">
               {rows.map((agent) => (
                 <li key={agent.id} className="flex flex-wrap items-center gap-2 p-3">
-                  <div className="min-w-0 flex-1 basis-44 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="wrap-anywhere text-sm font-medium text-foreground">{agent.name}</span>
-                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        {agent.installed ? (
-                          <CheckCircle2 className="size-3.5 text-primary" />
-                        ) : (
-                          <CircleDashed className="size-3.5" />
-                        )}
-                        {!agent.enabled
-                          ? t('已停用')
-                          : !agent.installed
-                            ? t('未检测到')
-                            : agent.launchMode === 'auto'
-                              ? t('自动检测')
-                              : t('手动指定')}
-                        {!agent.allowDelegation && ` · ${t('仅手动')}`}
-                      </span>
+                  <div className="flex min-w-0 flex-1 basis-44 items-center gap-3">
+                    <span aria-hidden className="flex shrink-0">
+                      <CliAgentIcon presetId={agent.preset} command={agent.command} className="size-9" />
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="wrap-anywhere text-sm font-medium text-foreground">{agent.name}</span>
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          {agent.installed ? (
+                            <CheckCircle2 className="size-3.5 text-primary" />
+                          ) : (
+                            <CircleDashed className="size-3.5" />
+                          )}
+                          {!agent.enabled
+                            ? t('已停用')
+                            : !agent.installed
+                              ? t('未检测到')
+                              : agent.launchMode === 'auto'
+                                ? t('自动检测')
+                                : t('手动指定')}
+                          {!agent.allowDelegation && ` · ${t('仅手动')}`}
+                        </span>
+                      </div>
+                      {agent.description && (
+                        <p className="wrap-anywhere text-xs text-muted-foreground">{agent.description}</p>
+                      )}
+                      <code className="block wrap-anywhere text-xs text-muted-foreground">
+                        {agent.path ?? agent.command}
+                      </code>
                     </div>
-                    {agent.description && (
-                      <p className="wrap-anywhere text-xs text-muted-foreground">{agent.description}</p>
-                    )}
-                    <code className="block wrap-anywhere text-xs text-muted-foreground">
-                      {agent.path ?? agent.command}
-                    </code>
                   </div>
                   <div className="ml-auto flex items-center gap-1">
                     <Button
