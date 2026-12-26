@@ -119,6 +119,22 @@ export interface PluginClientHost {
 
 /** 一次 `render` 的上下文 */
 export interface PluginClientRenderContext {
+  /** 悬浮层可见的聚合状态，不含会话标识、消息或工具参数。 */
+  agentStatus?: 'idle' | 'working' | 'approval'
+  /** 仅 overlay 面提供；id 在面内唯一。初始位置为相对可用区域左上角的 CSS 像素。 */
+  OverlayWidget?: React.ComponentType<{
+    id: string
+    initial?: { x: number; y: number }
+    /** 装饰类挂件可将手柄叠在左上角；鼠标悬停、键盘聚焦或触屏时显示。 */
+    autoHideHandle?: boolean
+    /** 插件自行提供拖动和键盘操作时可完全移除手柄。 */
+    hideHandle?: boolean
+    controllerRef?: React.Ref<{
+      bounds(): { x: number; y: number; maxX: number; maxY: number; left: number; top: number }
+      moveTo(x: number, y: number, remember?: boolean): void
+    }>
+    children: React.ReactNode
+  }>
   pluginId: string
   /** manifest 里那句 `client.surfaces[].id` */
   surfaceId: string

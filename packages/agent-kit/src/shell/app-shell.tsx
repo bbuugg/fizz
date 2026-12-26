@@ -69,6 +69,7 @@ import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
 import { TunnelBadge } from "@fizz/agent-kit/features/tunnels/TunnelBadge";
 import { TerminalSessionsBadge } from "@fizz/agent-kit/features/terminal/TerminalSessionsBadge";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
+import { PluginOverlays } from "@fizz/agent-kit/features/plugins/PluginOverlays";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
 import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
@@ -826,6 +827,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               各自渲染一份会在「关一个、开另一个」的时序里把 body 的 pointer-events 收错。
             */}
             <ScriptRunHost app={app} />
+            <PluginOverlays app={app} />
 
             {/*
               「新建工作区」的三个弹窗 + 目录选择器：宿主是上面那个 `workspaceAdd`

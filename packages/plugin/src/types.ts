@@ -80,11 +80,12 @@ export interface PluginStaticSurface {
    *
    * `sidebar` 面由清单的 `client.activity` 引用；`sidePanel` 面不进「插件」列表可点击行，
    * 由 `ctx.openView({ surfaceId })`、宿主 `openPluginSideTabOf`、面板菜单或 `fileOpeners` 打开。
+   * `overlay` 面常驻应用窗口的透明全屏层，空白区域穿透，可用 ctx.OverlayWidget 放置浮动组件。
    * `statusBar` 面常驻 Web / 桌面底部状态栏，插件自行渲染紧凑入口与浮层。
    * `settings` 面在启用插件的设置详情内嵌渲染，可与静态 settings 共存，不占标签页。
    * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
-  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar'
+  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay'
 }
 
 /** 插件在活动栏贡献一个独立入口（图标 + 自己的侧边栏面） */
@@ -121,7 +122,7 @@ export interface PluginFileOpenerDeclaration {
   id: string
   /** 接管的扩展名（不含点，大小写不敏感；发现阶段归一为小写） */
   extensions: string[]
-  /** 渲染预览用的 `client.surfaces` 面 id（placement 不能是 sidebar、settings 或 statusBar；为 sidePanel 时预览开进右侧 SidePanel） */
+  /** 渲染预览用的 `client.surfaces` 面 id（placement 不能是 sidebar、settings、statusBar 或 overlay；为 sidePanel 时预览开进右侧 SidePanel） */
   surfaceId: string
   /** 多个插件命中同一扩展名时，数值大的优先（缺省 0） */
   priority?: number

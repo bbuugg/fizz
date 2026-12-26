@@ -68,6 +68,7 @@ import {
 } from "@fizz/agent-kit/shared/lib/command-palette";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
 import { MobileWorkspaceAddFlow } from "@fizz/agent-kit/features/chat/MobileWorkspaceAddFlow";
+import { PluginOverlays } from "@fizz/agent-kit/features/plugins/PluginOverlays";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { MobileTriggersPage } from "@/app/layout/MobileTriggersPage";
 import { MobilePluginsPage } from "@/app/layout/MobilePluginsPage";
@@ -1043,6 +1044,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               各自渲染一份会在「关一个、开另一个」的时序里把 body 的 pointer-events 收错。
             */}
             <ScriptRunHost app={app} />
+            {/* 高于页面栈（最高 90），低于抽屉遮罩（95）和对话框（200）。 */}
+            <PluginOverlays app={app} zIndex={94} />
 
             {/*
               「新建工作区」的表单弹窗（从 Git 导入 / 容器型项目）与表单那条路用的目录浏览器。

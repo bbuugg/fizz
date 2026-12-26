@@ -38,6 +38,36 @@ import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
 
 直接从 `@fizz/ui` 或 `@fizz/ui/button` 等子路径导入组件，无需安装私有包。React、ReactDOM、Recharts、Lucide 图标和 UI 在运行时来自宿主。独立项目直接使用 `recharts` 或 `lucide-react` 时建议也声明为开发依赖，供编辑器解析。其他前端依赖按普通 Vite 项目打包。
 
+## 窗口全屏绘制层
+
+在 `plugin.json` 的 `client.surfaces` 中加入：
+
+```json
+{ "kind": "view", "id": "desk", "title": "悬浮工具", "placement": "overlay" }
+```
+
+启用时自动挂载在 Web、桌面和手机版的应用窗口内，不创建标签，也不调用系统全屏。禁用时卸载。根层覆盖整个窗口，默认穿透指针；装饰图形可直接用绝对定位的 SVG / Canvas。自定义交互仅给必要的局部元素设 `pointerEvents: 'auto'`，不要覆盖整个工作区。浮动控件直接用 `ctx.OverlayWidget`：
+
+```tsx
+import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
+
+export function render(id: string, ctx: PluginClientRenderContext) {
+  const Widget = ctx.OverlayWidget
+  if (id !== 'desk' || !Widget) return null
+  return (
+    <Widget id="note" initial={{ x: 32, y: 96 }}>
+      <div style={{ background: '#fde68a', color: '#422006', padding: 12, borderRadius: 8 }}>
+        {ctx.i18n.language === 'en' ? 'Take a break' : '记得休息'}
+      </div>
+    </Widget>
+  )
+}
+```
+
+悬浮面可读 `ctx.agentStatus`（本窗口会话汇总：`idle`、`working`、`approval`，不含消息或会话标识）。自绘拖动区域可设 `hideHandle` 并传 `controllerRef`，自行处理指针和键盘移动。`controllerRef.current.bounds()` 返回安全区相对位置 `x/y`、最大坐标 `maxX/maxY` 和安全区在视口中的 `left/top`。`moveTo(x, y, remember = false)` 自动限制边界；建议仅在手动拖动结束时传 `true`，自动移动不写入存储。
+
+`autoHideHandle` 可将拖动手柄叠放在组件左上角，鼠标悬停或键盘聚焦时显示，触屏常显。同一面可以放多个组件，`id` 要稳定且面内唯一。`initial` 只在没有位置记录时使用，单位为 CSS 像素，以安全区左上角为原点。拖动手柄移动、点击轮换角落、方向键移动（Shift 微调）。位置按插件 / 面 / 组件保存在本机，窗口或内容尺寸变化后自动限制在可见范围。组件放在绘制层根部，不要嵌入其他定位容器。
+
 ## 维护者：npm 发布
 
 在 Fizz 仓库根运行 `npm ci`，然后 `npm run build -w @fizz/plugin-sdk` 生成本地声明。`prepack` 也会重新生成；React/Recharts 更新后提交 `src/host-exports.mjs`。每次发布先更新两个包各自的版本、脚手架里的 SDK 范围和 lockfile。确保拥有 npm `@fizz` 组织的公开发布权限。

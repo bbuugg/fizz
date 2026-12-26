@@ -222,6 +222,8 @@ export function PluginClientSurface({
   hostPanelKey,
   conversationId,
   inline,
+  OverlayWidget,
+  agentStatus,
   className
 }: {
   app: AgentApp
@@ -243,6 +245,8 @@ export function PluginClientSurface({
   conversationId?: string
   /** 行内槽位模式（输入框上方）：不占整高、加载中不显示大 spinner、不加外层 overflow 容器 */
   inline?: boolean
+  OverlayWidget?: PluginClientRenderContext['OverlayWidget']
+  agentStatus?: PluginClientRenderContext['agentStatus']
   className?: string
 }) {
   const [module, setModule] = useState<PluginClientModule | null>(null)
@@ -351,7 +355,7 @@ export function PluginClientSurface({
           )
         : ''
       // 常驻面不能再开成标签页，否则会重复创建播放器等长生命周期实例。
-      if (targetSurface?.placement === 'statusBar') return
+      if (targetSurface?.placement === 'statusBar' || targetSurface?.placement === 'overlay') return
       if (targetSurface?.placement === 'settings') {
         openPluginSettingsPage(pluginId, localizePluginText(targetSurface.pluginI18n, language, 'name', targetSurface.pluginName))
         return
@@ -540,6 +544,7 @@ export function PluginClientSurface({
     () => ({
       pluginId,
       surfaceId: id,
+      ...(OverlayWidget ? { OverlayWidget, agentStatus } : {}),
       kind,
       i18n: pluginI18n,
       t: pluginI18n.t,
@@ -565,6 +570,8 @@ export function PluginClientSurface({
       pluginId,
       id,
       kind,
+      OverlayWidget,
+      agentStatus,
       pluginI18n,
       params,
       workspaceId,
