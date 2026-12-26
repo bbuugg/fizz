@@ -14,7 +14,7 @@ import { EntryDialog, fieldsFor } from './key-entry-dialog'
 
 export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed, t }) {
     const [detail, setDetail] = React.useState(null)
-    const [error, setError] = React.useState('')
+    const [loadFailed, setLoadFailed] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
     const [draft, setDraft] = React.useState('')
     const [entryDialog, setEntryDialog] = React.useState(null)
@@ -27,9 +27,10 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
         const res = await rpc('key.detail', { conn: conn.id, key: name })
         setDetail(res)
         setDraft(res.payload && res.payload.kind === 'string' ? res.payload.text : '')
-        setError('')
+        setLoadFailed(false)
       } catch (err) {
-        setError(t(messageOf(err)))
+        setLoadFailed(true)
+        notify.error(t(messageOf(err)))
       }
     }, [rpc, conn.id, name])
 
@@ -54,10 +55,9 @@ export function KeyDetail({ rpc, notify, conn, name, nonce, onChanged, onClosed,
       }
     }
 
-    if (error) {
+    if (loadFailed) {
       return (
         <div className="flex flex-col items-start gap-2 p-3">
-          <p className="text-xs text-red-500">{error}</p>
           <div className="flex gap-1">
             <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
             <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onClosed}>{' '}{t("返回列表")}{' '}</Button>

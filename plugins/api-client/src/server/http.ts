@@ -4,6 +4,7 @@
  * 语义约定：网络层失败不抛异常，而是返回 `status: 0 + error`，调用方只处理一种
  * 「拿到结果」的路径。
  */
+import { lookup } from 'node:dns'
 import { randomUUID } from 'node:crypto'
 import { STATUS_CODES, request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -18,7 +19,30 @@ const brotliAsync = promisify(brotliDecompress)
 
 /** undici 的最小类型（仅用到的部分），避免硬依赖其类型声明 */
 type UndiciModule = {
-  Agent: new (o: Record<string, unknown>) => unknown
+  Agent: new (o: Record<string, unknown>) => { close(): Promise<void> }
+}
+
+// 浏览器将 *.localhost 视作本机，系统 DNS 不一定如此。只改变连接地址，保留 Host 和 TLS SNI。
+function isLocalDomain(host: string): boolean {
+  return /\.localhost\.?$/i.test(host)
+}
+
+function localLookup(host: string, options: { all?: boolean; family?: number }, callback: (...args: any[]) => void) {
+  // fetch 跟随重定向时会复用 dispatcher，不能把其他域名也送到本机。
+  if (!isLocalDomain(host)) return lookup(host, options, callback)
+  const addresses = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]
+    .filter(({ family }) => !options.family || family === options.family)
+  if (options.all) callback(null, addresses)
+  else callback(null, addresses[0].address, addresses[0].family)
+}
+
+function networkError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const cause = error.cause instanceof Error ? error.cause : error
+  if (cause instanceof AggregateError && cause.errors.length) {
+    return cause.errors.map((e) => e instanceof Error ? e.message : String(e)).join('; ')
+  }
+  return cause.message || error.message
 }
 
 /** 补全协议头：用户常直接填 api.example.com/users，fetch 必须有协议 */
@@ -199,22 +223,23 @@ async function bodyToBuffer(
  * Node 的 fetch（undici fetch）会直接拒绝 GET/HEAD body；`undici.request` 虽然允许，
  * 但插件安装在用户目录里时解析不到宿主依赖，不能依赖它一定存在。
  */
-async function requestWithBody(
+async function requestNative(
   targetUrl: string,
   method: string,
   headers: Record<string, string>,
-  payload: { buffer: Buffer; contentType?: string },
+  payload: { buffer: Buffer; contentType?: string } | null,
   signal: AbortSignal,
   rejectUnauthorized: boolean | undefined
 ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
   const url = new URL(targetUrl)
   const finalHeaders: Record<string, string> = { ...headers }
-  if (payload.contentType) finalHeaders['Content-Type'] = payload.contentType
-  if (!hasHeader(finalHeaders, 'content-length')) {
+  if (payload?.contentType) finalHeaders['Content-Type'] = payload.contentType
+  if (payload && !hasHeader(finalHeaders, 'content-length')) {
     finalHeaders['Content-Length'] = String(payload.buffer.length)
   }
   const transport = url.protocol === 'https:' ? httpsRequest : httpRequest
   const options: Record<string, unknown> = { method, headers: finalHeaders, signal }
+  if (isLocalDomain(url.hostname)) options.lookup = localLookup
   if (url.protocol === 'https:') options.rejectUnauthorized = rejectUnauthorized !== false
   return new Promise((resolve, reject) => {
     const client = transport(url, options as never, (res) => {
@@ -232,7 +257,7 @@ async function requestWithBody(
       res.on('error', reject)
     })
     client.on('error', reject)
-    if (payload.buffer.length) client.write(payload.buffer)
+    if (payload?.buffer.length) client.write(payload.buffer)
     client.end()
   })
 }
@@ -255,16 +280,21 @@ async function decodeResponseBody(buffer: Buffer, headers: Record<string, string
 
 function buildUndiciDispatcher(
   undici: UndiciModule,
-  req: ApiHttpRequest
-): { dispatcher?: unknown } {
+  req: ApiHttpRequest,
+  local: boolean
+) {
   const opts: Record<string, unknown> = {}
-  if (req.rejectUnauthorized === false) opts.connect = { rejectUnauthorized: false }
+  if (local || req.rejectUnauthorized === false) {
+    opts.connect = {
+      ...(local ? { lookup: localLookup } : {}),
+      ...(req.rejectUnauthorized === false ? { rejectUnauthorized: false } : {})
+    }
+  }
   if (!req.timeoutMs || req.timeoutMs <= 0) {
     opts.headersTimeout = 0
     opts.bodyTimeout = 0
   }
-  if (Object.keys(opts).length) return { dispatcher: new undici.Agent(opts) }
-  return {}
+  if (Object.keys(opts).length) return new undici.Agent(opts)
 }
 
 export async function executeHttp(
@@ -321,7 +351,9 @@ export async function executeHttp(
     error: msg
   })
 
+  let dispatcher: InstanceType<UndiciModule['Agent']> | undefined
   try {
+    const local = isLocalDomain(new URL(targetUrl).hostname)
     const undici = (await import('undici').catch(() => null)) as UndiciModule | null
     const prepared = await prepareBody(req)
     if (prepared.error) return fail(prepared.error)
@@ -329,11 +361,11 @@ export async function executeHttp(
     else if (prepared.contentType) reqHeaders['Content-Type'] = prepared.contentType
     const hasBody = prepared.body !== undefined
 
-    // GET / HEAD 带 body：Node fetch 会拒绝，改走原生 http/https
-    if ((method === 'GET' || method === 'HEAD') && hasBody) {
+    // 独立安装时可能没有 undici，此时本机子域名也走原生连接。
+    if (((method === 'GET' || method === 'HEAD') && hasBody) || (local && !undici)) {
       const payload = await bodyToBuffer(prepared.body)
-      if (!payload) return fail('请求体无法序列化')
-      const response = await requestWithBody(
+      if (hasBody && !payload) return fail('请求体无法序列化')
+      const response = await requestNative(
         targetUrl,
         method,
         reqHeaders,
@@ -354,7 +386,7 @@ export async function executeHttp(
     }
     if (hasBody) (init as { body?: unknown }).body = prepared.body
     if (undici) {
-      const { dispatcher } = buildUndiciDispatcher(undici, req)
+      dispatcher = buildUndiciDispatcher(undici, req, local)
       ;(init as { dispatcher?: unknown }).dispatcher = dispatcher
     }
     const res = await fetch(targetUrl, init)
@@ -365,8 +397,9 @@ export async function executeHttp(
     })
     return done(res.ok, res.status, res.statusText, headers, body)
   } catch (e) {
-    return fail(e instanceof Error ? e.message : String(e))
+    return fail(networkError(e))
   } finally {
+    void dispatcher?.close().catch(() => undefined)
     if (timer) clearTimeout(timer)
     if (signal) signal.removeEventListener('abort', onExternalAbort)
   }

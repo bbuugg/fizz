@@ -18,7 +18,7 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
     const [cursor, setCursor] = React.useState(0)
     const [done, setDone] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
-    const [error, setError] = React.useState('')
+    const [scanFailed, setScanFailed] = React.useState(false)
     const [opened, setOpened] = React.useState(null)
     /**
      * 跨页判重：`SCAN` 允许同一个元素被返回多次（它只保证「至少一次」）。
@@ -29,7 +29,7 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
     const scan = React.useCallback(
       async (reset) => {
         setBusy(true)
-        setError('')
+        setScanFailed(false)
         try {
           const res = await rpc('keys.scan', {
             conn: conn.id,
@@ -47,7 +47,8 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
           setCursor(res.cursor || 0)
           setDone(Boolean(res.done))
         } catch (err) {
-          setError(t(messageOf(err)))
+          setScanFailed(true)
+          notify.error(t(messageOf(err)))
         } finally {
           setBusy(false)
         }
@@ -94,8 +95,8 @@ export function DataMode({ rpc, notify, conn, nonce, onChanged, t }) {
             </Button>
           </div>
           <ScrollArea className="min-h-0 flex-1">
-            {error ? (
-              <p className="p-2 text-xs text-red-500">{error}</p>
+            {scanFailed && keys.length === 0 ? (
+              <Button size="sm" variant="outline" onClick={() => void scan(true)}>{t("重试")}</Button>
             ) : keys.length === 0 && !busy ? (
               <p className="p-2 text-xs text-muted-foreground">
                 {done ? t("没有匹配的 key。") : t("点右上角的搜索开始。")}

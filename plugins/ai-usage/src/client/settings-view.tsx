@@ -646,7 +646,7 @@ export function SettingsView({ ctx }: { ctx: ClientContext }) {
   const t = ctx.i18n.t
   const bridge = ctx.pluginSettings
   const [items, setItems] = React.useState<PluginSettingItem[] | null>(null)
-  const [loadError, setLoadError] = React.useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [refreshSec, setRefreshSec] = React.useState(300)
   const [relays, setRelays] = React.useState<RelayDraft[]>([])
@@ -699,14 +699,16 @@ export function SettingsView({ ctx }: { ctx: ClientContext }) {
 
   const load = React.useCallback(async () => {
     if (!bridge) {
-      setLoadError(t('当前宿主不支持自定义设置界面'))
+      setLoadFailed(true)
+      ctx.notify.error(t('当前宿主不支持自定义设置界面'))
       return
     }
-    setLoadError(null)
+    setLoadFailed(false)
     try {
       applyItems(await bridge.load())
     } catch (error) {
-      setLoadError(errorMessage(error))
+      setLoadFailed(true)
+      ctx.notify.error(errorMessage(error))
     }
   }, [bridge, applyItems, t])
 
@@ -790,10 +792,9 @@ export function SettingsView({ ctx }: { ctx: ClientContext }) {
   if (!bridge) {
     return <p className="text-sm text-muted-foreground">{t('当前宿主不支持自定义设置界面')}</p>
   }
-  if (loadError) {
+  if (loadFailed) {
     return (
       <div className="flex flex-col items-start gap-2 py-3">
-        <p className="text-sm text-muted-foreground">{loadError}</p>
         <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
           {t('重试')}
         </Button>

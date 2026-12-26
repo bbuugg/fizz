@@ -135,7 +135,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   /** 用户手动选的本机 PDF（覆盖当前展示；离开或替换时 revoke） */
   const [localDoc, setLocalDoc] = useState<{ name: string; url: string } | null>(null)
   const [loading, setLoading] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [saving, setSaving] = useState(false)
 
@@ -147,7 +147,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   const [zoom, setZoom] = useState<number | 'fit'>('fit')
   const [fitPercent, setFitPercent] = useState(100)
   const [docLoading, setDocLoading] = useState(false)
-  const [docError, setDocError] = useState<string | null>(null)
+  const [docFailed, setDocFailed] = useState(false)
   const [rendering, setRendering] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
 
@@ -164,7 +164,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     let cancelled = false
     let created: string | null = null
     setLoading(true)
-    setLoadError(null)
+    setLoadFailed(false)
     void (async () => {
       try {
         const url = await fetchWorkspaceFileUrl(path, workspaceId)
@@ -178,7 +178,8 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
       } catch (err) {
         if (cancelled) return
         setWsUrl(null)
-        setLoadError(err instanceof Error ? err.message : String(err))
+        setLoadFailed(true)
+        notify.error(err instanceof Error ? err.message : String(err))
         setLoading(false)
       }
     })()
@@ -208,7 +209,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     if (!activeUrl) {
       setPdf(null)
       setNumPages(0)
-      setDocError(null)
+      setDocFailed(false)
       setDocLoading(false)
       return
     }
@@ -218,7 +219,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     setPdf(null)
     setNumPages(0)
     setPageNo(1)
-    setDocError(null)
+    setDocFailed(false)
     setDocLoading(true)
     setZoom('fit')
     ensureWorkerSrc()
@@ -245,7 +246,8 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
         setDocLoading(false)
       } catch (err) {
         if (cancelled) return
-        setDocError(err instanceof Error ? err.message : String(err))
+        setDocFailed(true)
+        notify.error(err instanceof Error ? err.message : String(err))
         setDocLoading(false)
       }
     })()
@@ -269,7 +271,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
 
   /** 把当前页渲染到 canvas：devicePixelRatio 高清、缩放与适应宽度；切页 / 切缩放会取消旧渲染 */
   useEffect(() => {
-    if (!pdf || docError) return
+    if (!pdf || docFailed) return
     let cancelled = false
     let renderTask: RenderTask | null = null
     setRendering(true)
@@ -307,7 +309,8 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
         if (cancelled) return
         if ((err as { name?: string } | null)?.name === 'RenderingCancelledException') return
         setRendering(false)
-        setDocError(err instanceof Error ? err.message : String(err))
+        setDocFailed(true)
+        notify.error(err instanceof Error ? err.message : String(err))
       }
     })()
     return () => {
@@ -318,7 +321,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
         /* 取消失败不影响下一次渲染 */
       }
     }
-  }, [pdf, pageNo, zoom, containerWidth, docError])
+  }, [pdf, pageNo, zoom, containerWidth, docFailed])
 
   // 页码输入框跟随当前页（翻页后重置草稿）
   useEffect(() => {
@@ -359,7 +362,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
       const bytes = new Uint8Array(file.data.byteLength)
       bytes.set(file.data)
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
-      setLoadError(null)
+      setLoadFailed(false)
       setLocalDoc({ name: file.name, url })
     } catch (err) {
       notify.error(err instanceof Error ? err.message : String(err))
@@ -381,7 +384,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     }
   }, [activeUrl, saving, fileName, saveFile, notify])
 
-  const errorMessage = loadError ?? docError
+  const failed = loadFailed || docFailed
   const showEmpty = !activeUrl && !loading
   const zoomText = zoom === 'fit' ? `${fitPercent}%` : `${Math.round(zoom * 100)}%`
 
@@ -390,13 +393,11 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
       <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 p-6 text-center">
         <FileText className="size-8 text-muted-foreground" />
         <p className="text-sm font-medium text-foreground">
-          {errorMessage ? tr('error.title') : tr('empty.title')}
+          {failed ? tr('error.title') : tr('empty.title')}
         </p>
-        <p className="max-w-md text-xs break-all text-muted-foreground">
-          {errorMessage || tr('empty.hint')}
-        </p>
+        {!failed && <p className="max-w-md text-xs break-all text-muted-foreground">{tr('empty.hint')}</p>}
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-          {errorMessage && path ? (
+          {failed && path ? (
             <Button size="sm" variant="outline" onClick={() => setReloadNonce((n) => n + 1)}>
               <RefreshCw className="size-3.5" />
               {tr('action.retry')}
@@ -501,11 +502,10 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
         </div>
       </div>
       <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-auto bg-muted">
-        {errorMessage ? (
+        {failed ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
             <FileText className="size-7 text-muted-foreground" />
             <p className="text-sm font-medium text-foreground">{tr('error.title')}</p>
-            <p className="max-w-md text-xs break-all text-muted-foreground">{errorMessage}</p>
             <Button size="sm" variant="outline" onClick={() => setReloadNonce((n) => n + 1)}>
               <RefreshCw className="size-3.5" />
               {tr('action.retry')}

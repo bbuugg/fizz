@@ -32,7 +32,7 @@ export function Pane({ rpc, notify, params, openView, t }) {
 
 function ConnectedPane({ rpc, notify, connId, t }) {
     const [conn, setConn] = React.useState(null)
-    const [error, setError] = React.useState('')
+    const [loadFailed, setLoadFailed] = React.useState(false)
     const [mode, setMode] = React.useState('data')
     /** 数据被改过就 +1：让「数据」屏重拉列表（命令行里 SET 了也一样） */
     const [nonce, setNonce] = React.useState(0)
@@ -41,9 +41,10 @@ function ConnectedPane({ rpc, notify, connId, t }) {
       try {
         const view = await rpc('conns.get', { id: connId })
         setConn(view)
-        setError('')
+        setLoadFailed(false)
       } catch (err) {
-        setError(t(messageOf(err)))
+        setLoadFailed(true)
+        notify.error(t(messageOf(err)))
       }
     }, [rpc, connId])
 
@@ -61,10 +62,9 @@ function ConnectedPane({ rpc, notify, connId, t }) {
       }
     }
 
-    if (error) {
+    if (loadFailed) {
       return (
         <div className="flex flex-col items-start gap-2 p-3">
-          <p className="text-xs text-red-500">{error}</p>
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
         </div>
       )
@@ -124,7 +124,7 @@ function ConnectedPane({ rpc, notify, connId, t }) {
             <DataMode rpc={rpc} notify={notify} conn={conn} nonce={nonce} onChanged={() => setNonce((n) => n + 1)} t={t} />
           </TabsContent>
           <TabsContent value="info" className="mt-2 min-h-0 flex-1">
-            <InfoMode rpc={rpc} conn={conn} nonce={nonce} t={t} />
+            <InfoMode rpc={rpc} notify={notify} conn={conn} nonce={nonce} t={t} />
           </TabsContent>
           <TabsContent value="cli" className="mt-2 min-h-0 flex-1">
             <CliMode rpc={rpc} conn={conn} onChanged={() => setNonce((n) => n + 1)} t={t} />

@@ -92,7 +92,6 @@ function SidebarSurface({ ctx }: { ctx: any }) {
   const [openapiText, setOpenapiText] = useState('')
   const [openapiUrl, setOpenapiUrl] = useState('')
   const [openapiParsed, setOpenapiParsed] = useState<OpenApiImportResult | null>(null)
-  const [openapiError, setOpenapiError] = useState('')
   const [openapiBusy, setOpenapiBusy] = useState(false)
 
   const [groupDialog, setGroupDialog] = useState<{
@@ -199,13 +198,12 @@ function SidebarSurface({ ctx }: { ctx: any }) {
   }
 
   const parseOpenapi = (text: string) => {
-    setOpenapiError('')
     try {
       const parsed = parseOpenApiSpec(text, t)
       setOpenapiParsed(parsed)
     } catch (err) {
       setOpenapiParsed(null)
-      setOpenapiError(errText(err))
+      ctx.notify.error(errText(err))
     }
   }
 
@@ -218,24 +216,23 @@ function SidebarSurface({ ctx }: { ctx: any }) {
       setOpenapiText(text)
       parseOpenapi(text)
     } catch (err) {
-      setOpenapiError(errText(err))
+      ctx.notify.error(errText(err))
     }
   }
 
   const fetchOpenapiUrl = async () => {
     if (!openapiUrl.trim()) {
-      setOpenapiError(t('请填写规格地址'))
+      ctx.notify.warning(t('请填写规格地址'))
       return
     }
     setOpenapiBusy(true)
-    setOpenapiError('')
     try {
       const res = (await ctx.rpc('openapi.fetch', { url: openapiUrl.trim() })) as { text: string }
       setOpenapiText(res.text)
       parseOpenapi(res.text)
     } catch (err) {
       setOpenapiParsed(null)
-      setOpenapiError(errText(err))
+      ctx.notify.error(errText(err))
     } finally {
       setOpenapiBusy(false)
     }
@@ -749,10 +746,7 @@ function SidebarSurface({ ctx }: { ctx: any }) {
         open={openapiOpen}
         onOpenChange={(open: boolean) => {
           setOpenapiOpen(open)
-          if (!open) {
-            setOpenapiParsed(null)
-            setOpenapiError('')
-          }
+          if (!open) setOpenapiParsed(null)
         }}
       >
         <DialogContent className="sm:max-w-lg">
@@ -797,11 +791,6 @@ function SidebarSurface({ ctx }: { ctx: any }) {
               <Button size="xs" variant="outline" onClick={() => parseOpenapi(openapiText)}>
                 {t('解析文本')}
               </Button>
-              {openapiError && (
-                <span className="min-w-0 flex-1 truncate text-xs text-destructive" title={openapiError}>
-                  {openapiError}
-                </span>
-              )}
               {openapiParsed && (
                 <span className="text-xs text-muted-foreground">
                   {t('{format} · {length} 个接口', {

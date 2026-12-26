@@ -32,9 +32,9 @@ export function formatBytes(value) {
     return `${bytes} B`
   }
 
-export function InfoMode({ rpc, conn, nonce, t }) {
+export function InfoMode({ rpc, notify, conn, nonce, t }) {
     const [data, setData] = React.useState(null)
-    const [error, setError] = React.useState('')
+    const [loadFailed, setLoadFailed] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
     const [filter, setFilter] = React.useState('')
     const [raw, setRaw] = React.useState(false)
@@ -44,9 +44,10 @@ export function InfoMode({ rpc, conn, nonce, t }) {
       try {
         const res = await rpc('info', { conn: conn.id })
         setData(res)
-        setError('')
+        setLoadFailed(false)
       } catch (err) {
-        setError(t(messageOf(err)))
+        setLoadFailed(true)
+        notify.error(t(messageOf(err)))
       } finally {
         setBusy(false)
       }
@@ -56,10 +57,9 @@ export function InfoMode({ rpc, conn, nonce, t }) {
       void load()
     }, [load, nonce])
 
-    if (error) {
+    if (loadFailed) {
       return (
         <div className="flex flex-col items-start gap-2 p-3">
-          <p className="text-xs text-red-500">{error}</p>
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
         </div>
       )

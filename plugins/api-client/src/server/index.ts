@@ -273,9 +273,9 @@ export default {
       await writeChain
     }
 
-    const emitChanged = (): void => {
+    const emitChanged = (metadata?: { id: string; name: string; groupId: string }): void => {
       try {
-        ctx.stream.emit('data-changed', { at: Date.now() })
+        ctx.stream.emit('data-changed', { at: Date.now(), metadata })
       } catch {
         // 事件通道不可用不影响数据操作
       }
@@ -387,6 +387,25 @@ export default {
       return { groups: current.groups, requests: current.requests }
     })
 
+    // 侧栏只改元数据，不能用列表里的旧快照覆盖正在编辑的正文或请求头。
+    ctx.rpc.handle('request.edit', async (payload: unknown) => {
+      const p = asObj(payload) ?? {}
+      const current = await load()
+      const target = current.requests.find((r) => r.id === p.id)
+      if (!target) throw new Error('请求不存在')
+      const groupId = asStr(p.groupId).trim()
+      if (groupId && !current.groups.some((g) => g.id === groupId)) throw new Error('分组不存在')
+      const name = asStr(p.name).trim()
+      if (target.name === name && (target.groupId ?? '') === groupId) return current.requests
+      target.name = name
+      if (groupId) target.groupId = groupId
+      else delete target.groupId
+      target.updatedAt = Date.now()
+      await persist()
+      emitChanged({ id: target.id, name, groupId })
+      return current.requests
+    })
+
     ctx.rpc.handle('request.save', async (payload: unknown) => {
       const p = asObj(payload) ?? {}
       const input = asObj(p.request) ?? p
@@ -396,7 +415,7 @@ export default {
       const method = (asStr(input.method) || 'GET').toUpperCase()
       const protocol = input.protocol === 'ws' ? 'ws' : 'http'
       const fields: Partial<ApiRequestEntry> = {
-        name: asStr(input.name).trim(),
+        ...(typeof input.name === 'string' ? { name: input.name.trim() } : {}),
         method: protocol === 'ws' ? 'WS' : method,
         url: asStr(input.url).trim(),
         headers: Array.isArray(input.headers) ? (input.headers as ApiHeaderPair[]) : [],
@@ -426,9 +445,11 @@ export default {
       } else if (groupId) {
         fields.groupId = groupId
       }
+      let saved: ApiRequestEntry
       if (id) {
         const target = current.requests.find((r) => r.id === id)
         if (!target) throw new Error('请求不存在')
+        saved = target
         const previousGroup = target.groupId
         Object.assign(target, fields, { updatedAt: now })
         // 普通保存不碰归属：只有显式传了 groupId（或传空表示移出分组）才改
@@ -459,10 +480,11 @@ export default {
           updatedAt: now,
         }
         current.requests.push(created)
+        saved = created
       }
       await persist()
       emitChanged()
-      return current.requests
+      return p.returnSaved ? saved : current.requests
     })
 
     ctx.rpc.handle('request.delete', async (payload: unknown) => {

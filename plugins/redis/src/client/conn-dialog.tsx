@@ -28,12 +28,10 @@ export const EMPTY_CONN = {
 export function ConnDialog({ open, initial, rpc, notify, onClose, onSaved, t }) {
     const [form, setForm] = React.useState(EMPTY_CONN)
     const [busy, setBusy] = React.useState(false)
-    const [error, setError] = React.useState('')
 
     // 每次打开都从 `initial` 重置：**别把上一次的残值带进来**（尤其是密码框）
     React.useEffect(() => {
       if (!open) return
-      setError('')
       setForm(
         initial
           ? {
@@ -60,7 +58,6 @@ export function ConnDialog({ open, initial, rpc, notify, onClose, onSaved, t }) 
     async function submit() {
       if (busy) return
       setBusy(true)
-      setError('')
       try {
         await rpc('conns.save', {
           ...(initial ? { id: initial.id } : {}),
@@ -77,7 +74,7 @@ export function ConnDialog({ open, initial, rpc, notify, onClose, onSaved, t }) 
         onSaved()
         onClose()
       } catch (err) {
-        setError(t(messageOf(err)))
+        notify.error(t(messageOf(err)))
       } finally {
         setBusy(false)
       }
@@ -144,7 +141,6 @@ export function ConnDialog({ open, initial, rpc, notify, onClose, onSaved, t }) 
                 </Field>
               </div>
             </div>
-            {error ? <p className="text-xs text-red-500">{error}</p> : null}
           </div>
           <DialogFooter>
             <DialogClose asChild>

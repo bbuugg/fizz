@@ -23,7 +23,9 @@ function play(node: HTMLAudioElement, onFailure: () => void) {
   })
 }
 
-const Player = React.memo(function Player({ t }: { t: Translate }) {
+type Notify = { error(message: string): void }
+
+const Player = React.memo(function Player({ t, notify }: { t: Translate; notify: Notify }) {
   // 文件选择器和音频节点常驻状态栏，不能随浮层关闭卸载。
   const picker = React.useRef<HTMLInputElement>(null)
   const audio = React.useRef<HTMLAudioElement>(null)
@@ -33,7 +35,13 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
   const [position, setPosition] = React.useState(0)
   const [duration, setDuration] = React.useState(0)
   const [volume, setVolume] = React.useState(1)
-  const [failed, setFailed] = React.useState(false)
+  // 同一次播放失败可能同时触发 audio.error 和 play() 的拒绝。
+  const failed = React.useRef(false)
+  const reportFailure = () => {
+    if (failed.current) return
+    failed.current = true
+    notify.error(t('无法播放此音频，请尝试其他文件。'))
+  }
   const current = queue[index]
 
   React.useEffect(() => {
@@ -43,8 +51,8 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
     node.src = url
     setPosition(0)
     setDuration(0)
-    setFailed(false)
-    play(node, () => setFailed(true))
+    failed.current = false
+    play(node, reportFailure)
     return () => {
       node.pause()
       node.removeAttribute('src')
@@ -57,8 +65,8 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
     const node = audio.current
     if (!node) return
     if (node.paused) {
-      setFailed(false)
-      play(node, () => setFailed(true))
+      failed.current = false
+      play(node, reportFailure)
     } else node.pause()
   }
 
@@ -71,7 +79,7 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
         if (files.length) setQueue(previous => [...previous, ...files])
       }} />
       <audio ref={audio} onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)}
-        onError={() => { setPlaying(false); setFailed(true) }}
+        onError={() => { setPlaying(false); reportFailure() }}
         onTimeUpdate={event => setPosition(event.currentTarget.currentTime)}
         onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onEnded={() => { setPlaying(false); if (index + 1 < queue.length) setIndex(index + 1) }} />
@@ -98,7 +106,6 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
           </div>
           {!current ? <Button onClick={() => picker.current?.click()}><Plus />{t('选择本机音频')}</Button> : (
             <>
-              {failed && <p role="alert" className="text-xs text-destructive">{t('无法播放此音频，请尝试其他文件。')}</p>}
               <div>
                 <Slider thumbProps={{ 'aria-label': t('播放进度') }} min={0} max={duration || 1} step={0.1} disabled={!duration} value={[Math.min(position, duration)]}
                   onValueChange={([next]) => { if (audio.current) audio.current.currentTime = next; setPosition(next) }} />
@@ -129,6 +136,6 @@ const Player = React.memo(function Player({ t }: { t: Translate }) {
   )
 })
 
-export function render(id: string, ctx: { i18n: { t: Translate } }) {
-  return id === 'player' ? <Player t={ctx.i18n.t} /> : null
+export function render(id: string, ctx: { i18n: { t: Translate }; notify: Notify }) {
+  return id === 'player' ? <Player t={ctx.i18n.t} notify={ctx.notify} /> : null
 }

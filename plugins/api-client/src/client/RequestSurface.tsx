@@ -24,6 +24,7 @@ import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { errText, HostIcon, requestTabIcon, useApiData } from './common'
+import { useRequestSave } from './use-request-save'
 import { SaveRequestDialog } from './SaveRequestDialog'
 import { KeyValueTable, FormFieldTable } from './KeyValueTable'
 import {
@@ -81,19 +82,17 @@ function RequestSurface({ ctx }: { ctx: any }) {
   const [body, setBody] = useState('')
   const [urlencoded, setUrlencoded] = useState<ApiHeaderPair[]>([emptyHeader()])
   const [formFields, setFormFields] = useState<ApiFormField[]>([emptyFormField()])
-  const [dirty, setDirty] = useState(false)
-  const dirtyRef = useRef(false)
-  dirtyRef.current = dirty
+  const { saving, saveOpen, setSaveOpen, save, persist, confirmSaveDialog, isDirty } = useRequestSave(ctx, initialized, {
+    id: savedId ?? '', name, method, url: url.trim(), headers, body, bodyType,
+    bodyUrlencoded: urlencoded, bodyFormFields: formFields, protocol: 'http'
+  }, setName, setSavedId)
 
   const [response, setResponse] = useState<ApiHttpResponse | null>(null)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [formatJson, setFormatJson] = useState(true)
   const [respTab, setRespTab] = useState('body')
-  const [saving, setSaving] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const confirmResolveRef = useRef<((ok: boolean) => void) | null>(null)
-  const [saveOpen, setSaveOpen] = useState(false)
   const [resRatio, setResRatio] = useState(RES_RATIO_DEFAULT)
 
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -102,14 +101,10 @@ function RequestSurface({ ctx }: { ctx: any }) {
   const cancelledRef = useRef(false)
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
-  const initialIdsRef = useRef<Set<string>>(new Set())
-
-  const markDirty = () => setDirty(true)
 
   // 初始化：只做一次
   useEffect(() => {
     if (!data || initialized) return
-    initialIdsRef.current = new Set(data.requests.map((r) => r.id))
     const requestId = typeof params.requestId === 'string' ? params.requestId : ''
     const historyId = typeof params.historyId === 'string' ? params.historyId : ''
     if (requestId) {
@@ -162,7 +157,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
   useEffect(() => {
     if (!initialized) return
     ctxRef.current.setCloseGuard(async () => {
-      if (!dirtyRef.current) return true
+      if (!isDirty()) return true
       return await new Promise<boolean>((resolve) => {
         confirmResolveRef.current = resolve
         setConfirmOpen(true)
@@ -180,7 +175,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
 
   const changeBodyType = (next: ApiBodyType) => {
     setBodyType(next)
-    markDirty()
     if (next === 'none') return
     const canonical = contentTypeForBodyType(next)
     const current = contentTypeOf(headers)
@@ -195,71 +189,22 @@ function RequestSurface({ ctx }: { ctx: any }) {
     setUrl(next)
     const parsed = parseQueryParams(next)
     setParamsRows(tidyHeaderRows(parsed.length ? parsed : [emptyHeader()]))
-    markDirty()
   }
 
   const applyParams = (next: ApiHeaderPair[]) => {
     const tidy = tidyHeaderRows(next)
     setParamsRows(tidy)
     setUrl((prev) => withQuery(prev, serializeParams(tidy)))
-    markDirty()
-  }
-
-  const persistRequest = async (nextName: string, nextGroupId: string | undefined) => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const list = (await ctxRef.current.rpc('request.save', {
-        request: {
-          id: savedId ?? '',
-          name: nextName.trim(),
-          method,
-          url: url.trim(),
-          headers,
-          body,
-          bodyType,
-          bodyUrlencoded: urlencoded,
-          bodyFormFields: formFields,
-          protocol: 'http',
-          ...(nextGroupId ? { groupId: nextGroupId } : { groupId: '' })
-        }
-      })) as ApiRequestEntry[]
-      let created: ApiRequestEntry | undefined
-      if (savedId) created = list.find((r) => r.id === savedId)
-      else created = list.find((r) => !initialIdsRef.current.has(r.id))
-      if (created) {
-        setSavedId(created.id)
-        initialIdsRef.current.add(created.id)
-      }
-      setDirty(false)
-      ctxRef.current.notify.success(t("已保存"))
-    } catch (err) {
-      ctxRef.current.notify.error(t("保存失败：") + errText(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const saveRequest = () => persistRequest(name, groupId)
-
-  const openSaveDialog = () => setSaveOpen(true)
-
-  const confirmSaveDialog = async (nextName: string, nextGroupId: string | undefined) => {
-    setName(nextName)
-    setGroupId(nextGroupId)
-    setSaveOpen(false)
-    await persistRequest(nextName, nextGroupId)
   }
 
   const send = async () => {
     if (sending) return
     const trimmed = url.trim()
     if (!trimmed) {
-      setError(t("请填写请求地址"))
+      ctxRef.current.notify.warning(t("请填写请求地址"))
       return
     }
     setSending(true)
-    setError(null)
     setResponse(null)
     const sendId = crypto.randomUUID()
     sendIdRef.current = sendId
@@ -279,14 +224,12 @@ function RequestSurface({ ctx }: { ctx: any }) {
         })
       })) as ApiHttpResponse
     } catch (err) {
-      setError(errText(err))
       ctxRef.current.notify.error(t("请求失败：") + errText(err))
     } finally {
       setSending(false)
       sendIdRef.current = ''
       if (cancelledRef.current) {
         cancelledRef.current = false
-        setError(t("请求已取消"))
         ctxRef.current.notify.info(t("请求已取消"))
       } else if (res) {
         setResponse(res)
@@ -326,7 +269,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
     if (e.key.toLowerCase() === 's') {
       e.preventDefault()
       if (sending || saving) return
-      openSaveDialog()
+      save()
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (sending) cancelSend()
@@ -408,22 +351,21 @@ function RequestSurface({ ctx }: { ctx: any }) {
             placeholder={t("请求名称")}
             onChange={(e) => {
               setName(e.target.value)
-              markDirty()
             }}
           />
           <Button
             size="sm"
             variant="outline"
             className="h-8 shrink-0 gap-1.5"
-            disabled={saving}
-            onClick={openSaveDialog}
+            disabled={!initialized || saving}
+            onClick={save}
           >
             {saving ? <Spinner className="size-3.5" /> : <Save className="size-3.5" />}
             <span>{t("保存")}</span>
           </Button>
         </div>
         <div ref={reqRowRef} className="flex items-center gap-2">
-          <Select value={method} onValueChange={(v: string) => { setMethod(v); markDirty() }}>
+          <Select value={method} onValueChange={setMethod}>
             <SelectTrigger variant="muted" className="h-8 w-24 font-mono">
               <SelectValue />
             </SelectTrigger>
@@ -449,7 +391,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
               <HostIcon name="Play" className="size-3.5" />{' '}{t("发送")}{' '}</Button>
           )}
         </div>
-        {error && <div className="text-xs text-destructive">{error}</div>}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
@@ -624,11 +565,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
                 <Button size="xs" variant="outline" onClick={() => void saveResponse()}>{' '}{t("保存")}{' '}</Button>
               </>
             )}
-            {response?.error && (
-              <span className="w-full truncate text-xs text-destructive" title={response.error}>
-                {response.error}
-              </span>
-            )}
           </div>
           {!response ? (
             <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
@@ -691,8 +627,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
             >{' '}{t("不保存关闭")}{' '}</Button>
             <Button
               onClick={async () => {
-                await saveRequest()
-                resolveConfirm(true)
+                resolveConfirm(await persist(name, groupId))
               }}
             >{' '}{t("保存并关闭")}{' '}</Button>
           </DialogFooter>

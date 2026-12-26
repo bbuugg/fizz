@@ -36,7 +36,7 @@ import { ConnDialog } from './conn-dialog'
 
 export function ConnectionsView({ rpc, notify, openView, t, picker = false }) {
     const [conns, setConns] = React.useState(null)
-    const [error, setError] = React.useState('')
+    const [loadFailed, setLoadFailed] = React.useState(false)
     const [query, setQuery] = React.useState('')
     const [editing, setEditing] = React.useState(null)
     const [dialogOpen, setDialogOpen] = React.useState(false)
@@ -46,9 +46,10 @@ export function ConnectionsView({ rpc, notify, openView, t, picker = false }) {
       try {
         const res = await rpc('conns.list')
         setConns(res.conns || [])
-        setError('')
+        setLoadFailed(false)
       } catch (err) {
-        setError(t(messageOf(err)))
+        setLoadFailed(true)
+        notify.error(t(messageOf(err)))
       }
     }, [rpc])
 
@@ -135,9 +136,8 @@ export function ConnectionsView({ rpc, notify, openView, t, picker = false }) {
             </button>
           </div>
 
-          {error ? (
+          {loadFailed ? (
             <div className="flex flex-col gap-2 px-2 py-3">
-              <p className="text-xs text-red-500">{error}</p>
               <Button variant="outline" size="sm" className="h-7 self-start text-xs" onClick={() => void load()}>{' '}{t("重试")}{' '}</Button>
             </div>
           ) : conns === null ? (

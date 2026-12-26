@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AlertCircle, Gauge, Loader2, RefreshCw, Settings } from 'lucide-react'
+import { Gauge, Loader2, RefreshCw, Settings } from 'lucide-react'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@fizz/ui'
 import { formatRelative, summaryForSnapshot, visibleProviders } from './format'
 import { ProviderCard } from './provider-card'
@@ -7,7 +7,7 @@ import { useNow, useUsage, type ClientContext } from './use-usage'
 
 export function StatusBarItem({ ctx }: { ctx: ClientContext }) {
   const { t } = ctx.i18n
-  const { data, loading, error, load } = useUsage(ctx)
+  const { data, loading, failed, load } = useUsage(ctx)
   const [open, setOpen] = React.useState(false)
   const now = useNow(30_000, open)
   const summary = summaryForSnapshot(data, t)
@@ -71,17 +71,10 @@ export function StatusBarItem({ ctx }: { ctx: ClientContext }) {
         </div>
 
         <div className="aiu-scroll max-h-[min(56vh,420px)] space-y-2 overflow-y-auto p-3">
-          {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-1.5 rounded-lg bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
-            >
-              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 break-words">{error}</span>
-              <Button size="xs" variant="ghost" className="h-5 px-1.5 text-[11px]" onClick={() => void load(false)}>
-                {t('重试')}
-              </Button>
-            </div>
+          {failed && (
+            <Button size="xs" variant="ghost" disabled={loading} onClick={() => void load(false)}>
+              {t('重试')}
+            </Button>
           )}
 
           {!data && loading && (

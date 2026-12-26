@@ -277,11 +277,13 @@ function exportTraceJson(detail: { summary: TraceSummary; events: AgentTraceEven
 function TraceInspectorDialog({
   open,
   onOpenChange,
+  notify,
   rpc,
   saveFile,
   tr
 }: {
   open: boolean
+  notify: PluginClientRenderContext['notify']
   onOpenChange: (open: boolean) => void
   rpc: Rpc
   saveFile: PluginClientRenderContext['saveFile']
@@ -290,32 +292,32 @@ function TraceInspectorDialog({
   const [list, setList] = useState<{ rows: TraceSummary[]; dropped: number; lastError: string } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [detail, setDetail] = useState<{ summary: TraceSummary; events: AgentTraceEvent[] } | null>(null)
-  const [error, setError] = useState('')
-
-  const loadList = useCallback(async () => {
-    try {
-      setList(await rpc('list'))
-      setError('')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }, [rpc])
 
   useEffect(() => {
     if (!open) return
+    let cancelled = false
     setSelected(null)
     setDetail(null)
-    void loadList()
-  }, [open, loadList])
+    setList(null)
+    void rpc<NonNullable<typeof list>>('list')
+      .then((res) => { if (!cancelled) setList(res) })
+      .catch((err: unknown) => { if (!cancelled) notify.error(err instanceof Error ? err.message : String(err)) })
+    return () => { cancelled = true }
+  }, [open, rpc, notify])
 
   useEffect(() => {
     if (!selected || !open) return
     let cancelled = false
+    setDetail(null)
     void rpc<{ summary: TraceSummary; events: AgentTraceEvent[] }>('detail', { id: selected })
       .then((res) => { if (!cancelled) setDetail(res) })
-      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : String(err)) })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setSelected(null)
+        notify.error(err instanceof Error ? err.message : String(err))
+      })
     return () => { cancelled = true }
-  }, [selected, open, rpc])
+  }, [selected, open, rpc, notify])
 
   const nodes = useMemo(() => (detail ? traceNodes(detail.events) : []), [detail])
 
@@ -328,7 +330,6 @@ function TraceInspectorDialog({
             {tr('只读诊断记录；Token 与费用统计不依赖追踪明细，明细用于排查模型与工具执行过程。')}
           </DialogDescription>
         </DialogHeader>
-        {error ? <p className="shrink-0 text-xs text-destructive">{error}</p> : null}
         <div className="grid h-[62vh] min-h-0 grid-cols-1 gap-3 overflow-hidden md:grid-cols-[280px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
           <div className="h-40 min-h-0 overflow-y-auto rounded-lg border border-border/60 md:h-full">
             <div className="space-y-1 p-1.5">
@@ -398,6 +399,7 @@ interface ConversationDetailResponse {
 
 function ConversationDetailDialog({
   conversationId,
+  notify,
   onClose,
   rpc,
   saveFile,
@@ -405,6 +407,7 @@ function ConversationDetailDialog({
   tr
 }: {
   conversationId: string | null
+  notify: PluginClientRenderContext['notify']
   onClose: () => void
   rpc: Rpc
   saveFile: PluginClientRenderContext['saveFile']
@@ -413,7 +416,6 @@ function ConversationDetailDialog({
 }) {
   const [data, setData] = useState<ConversationDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
   const [traceDetail, setTraceDetail] = useState<{ summary: TraceSummary; events: AgentTraceEvent[] } | null>(null)
 
   useEffect(() => {
@@ -422,7 +424,6 @@ function ConversationDetailDialog({
     if (!conversationId) return
     let cancelled = false
     setLoading(true)
-    setError('')
     void rpc<ConversationDetailResponse>('conversationDetail', { id: conversationId })
       .then((res) => {
         if (cancelled) return
@@ -434,10 +435,10 @@ function ConversationDetailDialog({
           traces: Array.isArray(res?.traces) ? res.traces : []
         })
       })
-      .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : String(err)) })
+      .catch((err: unknown) => { if (!cancelled) notify.error(err instanceof Error ? err.message : String(err)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [conversationId, rpc])
+  }, [conversationId, rpc, notify])
 
   const nodes = useMemo(() => (traceDetail ? traceNodes(traceDetail.events) : []), [traceDetail])
 
@@ -451,7 +452,6 @@ function ConversationDetailDialog({
           </DialogDescription>
         </DialogHeader>
         {loading ? <p className="py-10 text-center text-sm text-muted-foreground">{tr('正在加载…')}</p> : null}
-        {error ? <p className="py-6 text-sm text-destructive">{error}</p> : null}
         {data ? (
           <>
             <Tabs defaultValue="messages" className="flex h-[60vh] min-h-0 flex-col">
@@ -570,7 +570,7 @@ export function ContextInsightPage(ctx: PluginClientRenderContext) {
   const [dateOpen, setDateOpen] = useState(false)
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const lastFailure = useRef('')
   const [refreshTick, setRefreshTick] = useState(0)
   const [heatMode, setHeatMode] = useState<'sessions' | 'tokens'>('tokens')
   const [sortBy, setSortBy] = useState<'updated' | 'tokens' | 'context'>('updated')
@@ -591,14 +591,17 @@ export function ContextInsightPage(ctx: PluginClientRenderContext) {
       .then((res) => {
         if (cancelled) return
         setData(res)
-        setError('')
+        lastFailure.current = ''
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (cancelled) return
+        const message = err instanceof Error ? err.message : String(err)
+        if (lastFailure.current !== message) notify.error(message)
+        lastFailure.current = message
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [range.since, range.until, refreshTick, rpc])
+  }, [range.since, range.until, refreshTick, rpc, notify])
 
   // 追踪落盘后服务端半广播 insight-changed：合并刷新，避免流式期间每个批次都全量拉一次
   useEffect(() => {
@@ -781,7 +784,10 @@ export function ContextInsightPage(ctx: PluginClientRenderContext) {
                       size="icon"
                       className="size-8"
                       disabled={loading}
-                      onClick={() => setRefreshTick((n) => n + 1)}
+                      onClick={() => {
+                        lastFailure.current = ''
+                        setRefreshTick((n) => n + 1)
+                      }}
                     >
                       <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
                     </Button>
@@ -807,15 +813,6 @@ export function ContextInsightPage(ctx: PluginClientRenderContext) {
               </Tooltip>
             </div>
           </div>
-
-          {error ? (
-            <Card className="border-destructive/50 py-3">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 text-sm text-destructive">
-                <span>{error}</span>
-                <Button size="sm" variant="outline" onClick={() => setRefreshTick((n) => n + 1)}>{tr('重试')}</Button>
-              </CardContent>
-            </Card>
-          ) : null}
 
           {/* KPI + 范围用量 */}
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -1203,8 +1200,9 @@ export function ContextInsightPage(ctx: PluginClientRenderContext) {
           </div>
         </div>
 
-        <TraceInspectorDialog open={traceOpen} onOpenChange={setTraceOpen} rpc={rpc} saveFile={saveFile} tr={tr} />
+        <TraceInspectorDialog notify={notify} open={traceOpen} onOpenChange={setTraceOpen} rpc={rpc} saveFile={saveFile} tr={tr} />
         <ConversationDetailDialog
+          notify={notify}
           conversationId={detailConvId}
           onClose={() => setDetailConvId(null)}
           rpc={rpc}

@@ -25,7 +25,7 @@ export function fieldsFor(kind, t) {
     return []
   }
 
-export function EntryDialog({ open, title, fields, values, busy, error, onClose, onSubmit, t }) {
+export function EntryDialog({ open, title, fields, values, busy, onClose, onSubmit, t }) {
     const [form, setForm] = React.useState({})
     React.useEffect(() => {
       if (open) setForm({ ...values })
@@ -61,7 +61,6 @@ export function EntryDialog({ open, title, fields, values, busy, error, onClose,
                 </Field>
               )
             )}
-            {error ? <p className="text-xs text-red-500">{error}</p> : null}
           </div>
           <DialogFooter>
             <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>{' '}{t("取消")}{' '}</Button>

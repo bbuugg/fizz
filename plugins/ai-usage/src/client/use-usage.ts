@@ -40,7 +40,7 @@ export interface ClientContext {
 export interface UsageState {
   data: UsageSnapshot | null
   loading: boolean
-  error: string | null
+  failed: boolean
   load: (force?: boolean) => Promise<void>
 }
 
@@ -49,37 +49,41 @@ export function useUsage(ctx: ClientContext): UsageState {
   rpcRef.current = ctx.rpc
   const [data, setData] = React.useState<UsageSnapshot | null>(null)
   const [loading, setLoading] = React.useState(true)
-  const [error, setError] = React.useState<string | null>(null)
+  const notifyRef = React.useRef(ctx.notify)
+  notifyRef.current = ctx.notify
+  const [failed, setFailed] = React.useState(false)
   const seqRef = React.useRef(0)
 
-  const load = React.useCallback(async (force = false) => {
+  const load = React.useCallback(async (force = false, background = false) => {
     const seq = ++seqRef.current
     setLoading(true)
     try {
       const snapshot = await rpcRef.current<UsageSnapshot>('usage', { force })
       if (seq !== seqRef.current) return
       setData(snapshot)
-      setError(null)
+      setFailed(false)
     } catch (err) {
       if (seq !== seqRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      setFailed(true)
+      if (!background) notifyRef.current.error(err instanceof Error ? err.message : String(err))
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }
   }, [])
 
   React.useEffect(() => {
-    void load(false)
+    void load(false, true)
+    return () => { seqRef.current++ }
   }, [load])
 
   const intervalMs = data?.refreshIntervalMs ?? 300_000
   React.useEffect(() => {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void load(false)
+      void load(false, true)
     }, intervalMs)
     const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void load(false)
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void load(false, true)
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
@@ -88,7 +92,7 @@ export function useUsage(ctx: ClientContext): UsageState {
     }
   }, [intervalMs, load])
 
-  return { data, loading, error, load }
+  return { data, loading, failed, load }
 }
 
 export function useNow(intervalMs = 30_000, active = true): number {

@@ -23,6 +23,7 @@ interface GoalTaskView {
   elapsedMs: number
 }
 interface RenderCtx {
+  notify: { error(message: string): void }
   conversationId?: string
   workspaceId?: string
   params?: Record<string, string | number | boolean>
@@ -94,7 +95,6 @@ function GoalTaskCard({ ctx }: { ctx: RenderCtx }) {
     (typeof ctx.params?.workspaceId === 'string' ? ctx.params.workspaceId : undefined)
   const [task, setTask] = useState<GoalTaskView | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
 
   useEffect(() => {
     if (!conversationId) {
@@ -159,7 +159,6 @@ function GoalTaskCard({ ctx }: { ctx: RenderCtx }) {
   const control = async (action: 'pause' | 'resume' | 'stop') => {
     if (busy) return
     setBusy(true)
-    setError('')
     try {
       if (action === 'resume') {
         const ok = ctx.confirm
@@ -179,7 +178,7 @@ function GoalTaskCard({ ctx }: { ctx: RenderCtx }) {
       }, workspaceId ? { workspaceId } : undefined)
       setTask(next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      ctx.notify.error(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -249,7 +248,6 @@ function GoalTaskCard({ ctx }: { ctx: RenderCtx }) {
         </div>
       )}
       {reason && <div style={{ ...muted, overflowWrap: 'anywhere' }}>{reason}</div>}
-      {error && <div style={{ color: 'var(--destructive)', overflowWrap: 'anywhere' }}>{error}</div>}
     </section>
   )
 }
