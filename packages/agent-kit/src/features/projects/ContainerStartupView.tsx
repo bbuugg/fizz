@@ -559,7 +559,7 @@ export function ContainerTabGate({
   const { app } = useAppContext()
   // 草稿与会话都按标签自己的项目过门；首条消息发出后归属来源从草稿切为会话。
   const conversationId = useTabConversation(tabKey)
-  const draftWorkspaceId = useAgentStore((state) => state.conversationDrafts[tabKey]?.workspaceId)
+  const draftWorkspaceId = useAgentStore((state) => state.localSessions[state.sessionIdsByTab[tabKey]]?.workspaceId)
   const workspaceId = containerWorkspaceOfTab(conversationId, app.conversations, draftWorkspaceId)
   return (
     <ContainerProjectGate app={app} workspaceId={workspaceId}>

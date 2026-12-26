@@ -16,7 +16,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import type { AgentApp as View } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { sessionAcp, type SessionAcpSource } from '@fizz/agent-kit/shared/lib/session-acp'
+type AgentApp = View & SessionAcpSource
 import { AcpPermissionPill } from './AcpPermissionPill'
 import { PermissionPill } from './composer'
 import { saveAcpPermissionMode } from '@fizz/agent-kit/shared/lib/permission'
@@ -67,6 +69,7 @@ const AGENT = 'agent-a'
 
 function app(patch: Partial<AgentApp> = {}) {
   return {
+    acpFor(this: AgentApp) { return sessionAcp(this) },
     activeConversationId: 'conv',
     conversations: [
       { id: 'conv', backend: 'acp', configId: AGENT, acpPermissionMode: 'confirm' },

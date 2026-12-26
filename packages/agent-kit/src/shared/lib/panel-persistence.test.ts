@@ -66,13 +66,13 @@ describe('parsePanelSnapshot / buildPanelSnapshot', () => {
     expect(parsed!.tabs.map((tab) => tab.key)).toEqual(['chat:1', 'local:1', 'files:list'])
   })
 
-  it('跑一次草稿：保留 storageScope 与空指向', () => {
+  it('跑一次草稿：保留 sessionId 与空指向', () => {
     const draftEntries: PersistedPanelTab[] = [
       {
         kind: 'conversation',
         key: 'chat:2',
         conversationId: null,
-        storageScope: 'draft:scope-a'
+        sessionId: 'a12bb254-1663-4a8d-9fa5-2fdeec5cd537'
       }
     ]
     const state: PanelState = {

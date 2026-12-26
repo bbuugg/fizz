@@ -11,17 +11,12 @@
  * 若按内容决定列在不在，切换模型时整块列表会先胀后缩、闪一下。所以列框始终立着，
  * 没有配置项时内容区留空。
  *
- * 数据来源有两条：
- * - 已有 ACP 会话 → `conversation.acpModes` / `conversation.acpOptions`（用户意图，切换立刻落盘）；
- * - 「开始新对话」页 → `draftAcp`（用户改过的值记在 `optionValues`，建会话后下发）。
- *
- * 草稿页的能力探测（`probeDraftAcp`）挂在这里：打开模型选择器进到 ACP 二级就是「现在需要
- * 知道这个 agent 有什么」的时刻。
+ * 展开选项列才请求能力。配置来源与提交时机由 sessionAcp 统一决定。
  */
 import { ChevronDown, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState } from '@fizz/contracts/types'
 import type { AcpAgentView } from '@fizz/contracts/agent-api'
 import { Switch } from '@fizz/ui/switch'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'
@@ -29,7 +24,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Loader } from '@fizz/agent-kit/shared/ai-elements/loader'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { resolveAcpOptionCurrent, type AcpOptionValues } from '@fizz/agent-kit/shared/lib/acp-options'
+import { resolveAcpOptionCurrent } from '@fizz/agent-kit/shared/lib/acp-options'
 
 /** 一行：名字在上、当前值在下；select 行内展开候选，boolean 就地切换 */
 function OptionRow({
@@ -146,99 +141,51 @@ function OptionRow({
   )
 }
 
-/** 读当前应该显示哪份配置：已有 ACP 会话优先，其次是同一 agent + 模型的草稿 */
-export function acpOptionsState(app: AgentApp, agent: AcpAgentView) {
-  const bound = app.conversations.find((c) => c.id === app.activeConversationId)
-  const target = app.chatTarget
-  const selected = target?.backend === 'acp' && target.configId === agent.id
-  const draft = selected && app.draftAcp?.agentId === agent.id && app.draftAcp.modelId === target.modelId
-    ? app.draftAcp : null
-  // 回复期间或预选其他 Agent 时写入本会话下一轮草稿，不能调用当前连接的配置接口。
-  const conversation = bound?.backend === 'acp' && bound.configId === agent.id && !draft &&
-    !app.streaming && !app.runningConversations?.[bound.id] ? bound : undefined
-  const isConversation = !!conversation
-  const modeOption = isConversation ? conversation.acpModes : draft?.modes
-  const modes: AcpModesState | null = modeOption?.configId ? modeOption : null
-  const thought: AcpThoughtLevelState | null = isConversation
-    ? conversation.acpThoughtLevel ?? null
-    : draft?.thoughtLevel ?? null
-  const options = isConversation ? conversation.acpOptions?.options ?? [] : draft?.options ?? []
-  const values: AcpOptionValues = draft?.optionValues ?? {}
-  const loading = (isConversation && !!app.acpConfigLoading) || !!draft?.loading
-  const error = isConversation ? app.acpConfigError : draft?.error ?? null
-  /** 草稿页选中 ACP 目标后还没探过能力 → 打开这一列时懒探一次 */
-  const needsProbe =
-    !conversation && selected && !draft
-  const disabled =
-    loading || needsProbe || (!bound && app.creatingConversation)
-  return { conversation, draft, modes, thought, options, values, loading, error, disabled, needsProbe }
-}
-
 export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgentView }) {
   const t = useT()
   const [expandedOption, setExpandedOption] = useState<string | null>(null)
   const closeOptions = useCallback(() => setExpandedOption(null), [])
-  const state = acpOptionsState(app, agent)
-  const { conversation, draft, modes, thought, options, values, loading, error, disabled, needsProbe } = state
-  const targetModelId = app.chatTarget?.backend === 'acp' ? app.chatTarget.modelId : undefined
-  const probe = app.probeDraftAcp
+  const state = app.acpFor(agent.id)
+  const { modes, thought, modeValue, thoughtValue, options, values, loading, error, disabled, needsProbe, probe } = state
   const busy = loading || needsProbe
 
-  useEffect(() => {
-    if (!needsProbe) return
-    void probe(agent.id, targetModelId)
-  }, [needsProbe, agent.id, targetModelId, probe])
+  useEffect(() => { void probe?.() }, [probe])
 
   const modeChoices = (modes?.available ?? []).map((mode) => ({
     value: mode.id,
     name: mode.name ?? mode.id,
     ...(mode.description ? { description: mode.description } : {}),
   }))
-  const modeValue =
-    draft?.mode && modeChoices.some((choice) => choice.value === draft.mode)
-      ? draft.mode
-      : modes?.current ?? null
 
   const thoughtChoices = (thought?.options ?? []).map((option) => ({
     value: option.value,
     name: option.name,
     ...(option.description ? { description: option.description } : {}),
   }))
-  const thoughtValue =
-    draft?.thought && thoughtChoices.some((choice) => choice.value === draft.thought)
-      ? draft.thought
-      : thought?.current ?? null
 
-  const pickThought = (value: string | boolean): void => {
-    if (typeof value !== 'string') return
-    if (!conversation) {
-      app.setDraftAcpThought(value)
-      return
+  // 同一帧内的连点也要拦住；切换会话或模型后不锁住新配置。
+  const pendingThought = useRef(new Set<string>())
+  const [savingThoughts, setSavingThoughts] = useState<ReadonlySet<string>>(new Set())
+  const pickThought = async (value: string | boolean): Promise<void> => {
+    const key = state.key
+    if (disabled || typeof value !== 'string' || pendingThought.current.has(key) ||
+        !thoughtChoices.some(choice => choice.value === value)) return
+    pendingThought.current.add(key)
+    setSavingThoughts(new Set(pendingThought.current))
+    try {
+      const res = await state.setThought(value)
+      if (!res.ok) toast.error(t('切换思考档失败：{error}', { error: res.error ?? t('未知错误') }))
+    } catch (err) {
+      toast.error(t('切换思考档失败：{error}', { error: err instanceof Error ? err.message : t('未知错误') }))
+    } finally {
+      pendingThought.current.delete(key)
+      setSavingThoughts(new Set(pendingThought.current))
     }
-    void app
-      .setAcpThoughtLevel(agent.id, conversation.id, value)
-      .then((res) => {
-        if (!res.ok) {
-          toast.error(t('切换思考档失败：{error}', { error: res.error ?? t('未知错误') }))
-        }
-      })
-      .catch((err) => {
-        toast.error(
-          t('切换思考档失败：{error}', {
-            error: err instanceof Error ? err.message : t('未知错误'),
-          })
-        )
-      })
   }
 
   const pickMode = (value: string | boolean): void => {
     if (typeof value !== 'string') return
-    if (!conversation) {
-      app.setDraftAcpMode(value)
-      return
-    }
-    void app
-      .setAcpAgentMode(agent.id, conversation.id, value)
+    void state.setMode(value)
       .then((res) => {
         if (!res.ok) {
           toast.error(t('切换模式失败：{error}', { error: res.error ?? t('未知错误') }))
@@ -254,12 +201,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
   }
 
   const pickOption = (option: AcpConfigOptionState, value: string | boolean): void => {
-    if (!conversation) {
-      app.setDraftAcpOption(option.configId, value)
-      return
-    }
-    void app
-      .setAcpConfigOption(agent.id, conversation.id, option.configId, value)
+    void state.setOption(option.configId, value)
       .then((res) => {
         if (!res.ok) {
           toast.error(t('切换配置失败：{error}', { error: res.error ?? t('未知错误') }))
@@ -362,6 +304,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
                   options: thoughtChoices,
                 }}
                 {...rowProps(`thought-${agent.id}`, thoughtValue, pickThought)}
+                disabled={disabled || savingThoughts.has(state.key)}
               />
             ) : null}
             {(modeChoices.length > 0 || thoughtChoices.length > 0) && options.length > 0 ? (
@@ -373,7 +316,7 @@ export function AcpOptionsPanel({ app, agent }: { app: AgentApp; agent: AcpAgent
                 option={option}
                 {...rowProps(
                   `option-${agent.id}-${option.configId}`,
-                  conversation ? option.current : resolveAcpOptionCurrent(option, values),
+                  resolveAcpOptionCurrent(option, values),
                   (value) => pickOption(option, value),
                 )}
               />

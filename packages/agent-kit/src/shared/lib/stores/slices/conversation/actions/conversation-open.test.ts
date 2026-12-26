@@ -53,6 +53,10 @@ function makeApi() {
 }
 
 /** 最小 store：只给 `openConversation` / `loadConversation` 这条链路实际会读的字段 */
+function local(state: Record<string, unknown>) {
+  return (state.localSessions as Record<string, {settings: unknown; acp: unknown; workspaceId: string}>).session
+}
+
 function makeStore(api: Record<string, unknown>) {
   const conversation = {
     id: CONVERSATION_ID,
@@ -99,6 +103,8 @@ function makeStore(api: Record<string, unknown>) {
   // `createConversationSlice` 的初始现场会盖掉上面铺的字段（它自己写 activeConversationId: null、
   // 空 slices），装完再摆回「新建会话刚建好、还没人装载」的那一刻
   Object.assign(state, boot, { activeConversationId: CONVERSATION_ID })
+  state.localSessions = { session: { sessionId: 'session', workspaceId: 'ws-1', persistence: 'local', settings: { chatTarget: null }, acp: null } }
+  state.sessionIdsByTab = { tab: 'session' }
 
   const sliceOf = (id: string): ConvSlice | undefined =>
     (state.slices as Record<string, ConvSlice>)[id]
@@ -206,39 +212,43 @@ describe('openConversation：切回新对话内容标签', () => {
       reasoningEffort: 'high'
     }
     const acp = { agentId: 'agent-a', modelId: 'model-a', mode: 'code' }
-    state.draftSettings = settings
-    state.draftAcp = acp
+    local(state).settings = settings
+    local(state).acp = acp
 
     ;(slice.openConversation as (
       id: string | null, opts?: { keepScroll?: boolean }
     ) => void)(null, { keepScroll: true })
 
     expect(state.activeConversationId).toBeNull()
-    expect(state.draftSettings).toEqual(settings)
-    expect(state.draftAcp).toEqual(acp)
+    expect(local(state).settings).toEqual(settings)
+    expect(local(state).acp).toEqual(acp)
   })
 
   it('显式开始新对话仍初始化草稿，不继承旧 MCP、思考强度或 ACP 档位', () => {
     const { state, slice } = makeStore(makeApi())
-    state.draftSettings = {
+    local(state).settings = {
       chatTarget: { backend: 'acp', configId: 'agent-a' },
       mcpServerIds: ['mcp-a'],
       browserSettings: null,
       reasoningEffort: 'high'
     }
-    state.draftAcp = { agentId: 'agent-a', mode: 'code' }
+    local(state).acp = { agentId: 'agent-a', mode: 'code' }
 
     ;(slice.openConversation as (id: string | null) => void)(null)
 
+    ;(slice.createConversationDraft as (key: string) => void)('new')
+    const id = (state.sessionIdsByTab as Record<string, string>).new
+    const fresh = (state.localSessions as Record<string, {settings: unknown; acp: unknown}>)[id]
     expect(state.activeConversationId).toBeNull()
-    expect(state.draftSettings).toEqual({
+    expect(fresh.settings).toEqual({
       chatTarget: null,
       mcpServerIds: [],
       browserSettings: null,
       reasoningEffort: null,
       collaborationEnabled: null
     })
-    expect(state.draftAcp).toBeNull()
+    expect(fresh.acp).toBeNull()
+    expect(local(state).acp).toMatchObject({ mode: 'code' })
   })
 })
 
@@ -273,7 +283,7 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
     const { state, slice } = makeStore(makeApi())
     state.models = MODELS
     state.activeConversationId = null
-    state.draftSettings = {
+    local(state).settings = {
       chatTarget: null,
       mcpServerIds: ['mcp-a'],
       browserSettings: null,
@@ -283,7 +293,7 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
 
     fill(slice)
 
-    expect(state.draftSettings).toEqual({
+    expect(local(state).settings).toEqual({
       chatTarget: { backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' },
       mcpServerIds: ['mcp-a'],
       browserSettings: null,
@@ -299,7 +309,7 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
 
     fill(slice)
 
-    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+    expect((local(state).settings as { chatTarget: unknown }).chatTarget).toBeNull()
   })
 
   it('草稿上已经选好了 → 不覆盖用户正在挑的那份', () => {
@@ -307,15 +317,15 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
     state.models = MODELS
     state.activeConversationId = null
     const chosen = { backend: 'builtin', configId: 'cfg-1', modelId: 'model-b' }
-    state.draftSettings = { chatTarget: chosen, mcpServerIds: [], browserSettings: null, reasoningEffort: null }
+    local(state).settings = { chatTarget: chosen, mcpServerIds: [], browserSettings: null, reasoningEffort: null }
     stubLastTarget({ backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' })
 
     fill(slice)
 
-    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBe(chosen)
+    expect((local(state).settings as { chatTarget: unknown }).chatTarget).toBe(chosen)
   })
 
-  it('正开着会话 → 不碰草稿（那是另一张页面的现场）', () => {
+  it('正开着会话也可补齐后台本地会话的空目标，不切换焦点', () => {
     const { state, slice } = makeStore(makeApi())
     state.models = MODELS
     state.activeConversationId = CONVERSATION_ID
@@ -323,7 +333,8 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
 
     fill(slice)
 
-    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+    expect(local(state).settings).toMatchObject({ chatTarget: { modelId: 'model-a' } })
+    expect(state.activeConversationId).toBe(CONVERSATION_ID)
   })
 
   it('上次用的是外部 Agent：agent 还在就预选（预选本身不起进程）', () => {
@@ -334,24 +345,24 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
 
     fill(slice)
 
-    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toEqual({
+    expect((local(state).settings as { chatTarget: unknown }).chatTarget).toEqual({
       backend: 'acp', configId: 'agent-a', modelId: 'model-x'
     })
     // 探测留给档位 pill 显示时懒触发：这里不写 draftAcp
-    expect(state.draftAcp).toBeNull()
+    expect(local(state).acp).toBeNull()
   })
 
   it('远端工作区不能跑 ACP → 不预选外部 Agent（下拉那一组本来就不可选）', () => {
     const { state, slice } = makeStore(makeApi())
     state.acpAgents = [{ id: 'agent-a', name: 'Agent A' }]
     state.activeConversationId = null
-    state.activeWorkspaceId = 'ws-remote'
+    local(state).workspaceId = 'ws-remote'
     state.workspaces = [{ id: 'ws-remote', path: '/home/me/proj', remote: { hostId: 'host-1' } }]
     stubLastTarget({ backend: 'acp', configId: 'agent-a' })
 
     fill(slice)
 
-    expect((state.draftSettings as { chatTarget: unknown }).chatTarget).toBeNull()
+    expect((local(state).settings as { chatTarget: unknown }).chatTarget).toBeNull()
   })
 
   it('切回一个还没铺过模型的后台草稿标签（keepScroll）：补上模型，MCP / 思考强度原样保留', () => {
@@ -359,7 +370,7 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
     state.models = MODELS
     // 正开着某条会话，草稿标签在后台（它的现场还是空的）
     state.activeConversationId = CONVERSATION_ID
-    state.draftSettings = {
+    local(state).settings = {
       chatTarget: null,
       mcpServerIds: ['mcp-a'],
       browserSettings: null,
@@ -373,7 +384,7 @@ describe('fillDraftTarget：清单到齐后补草稿页的预选', () => {
     )
 
     expect(state.activeConversationId).toBeNull()
-    expect(state.draftSettings).toEqual({
+    expect(local(state).settings).toEqual({
       chatTarget: { backend: 'builtin', configId: 'cfg-1', modelId: 'model-a' },
       mcpServerIds: ['mcp-a'],
       browserSettings: null,

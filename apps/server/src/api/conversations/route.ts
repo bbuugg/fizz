@@ -5,13 +5,13 @@
  * 桌面端引导加载需要全文，用 ?full=1 让服务端返回含完整消息的会话全集。
  */
 import { randomUUID } from 'node:crypto'
-import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace, isLocalConversationId, isRemoteWorkspace } from '@fizz/contracts/types'
 import { abortAcpTurn, createAcpSession } from '@fizz/acp'
 import { domain, markDirty } from '@/lib/server/state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
 import {
-  conversationCreateFields,
+  conversationCreateFields, recoveryVersion,
   type ConversationCreateBody
 } from '@/lib/server/conversation-create-fields'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
@@ -23,6 +23,9 @@ export async function GET(request: Request) {
   }
   return Response.json(domain.listConversations())
 }
+
+// 单进程内覆盖目录检查与 ACP session/new 的所有 await，避免双击启动两次进程。
+const creating = new Map<string, Promise<Response>>()
 
 export async function POST(request: Request) {
   /**
@@ -41,7 +44,29 @@ export async function POST(request: Request) {
    * - **必须给 `workspaceId`**（必须是登记过、目录还在的项目）；
    * - 没给 = 用户还没选项目：直接 400，由前端提示先选项目；会话归属必须在落库前明确。
    */
-  const id = input.id ?? randomUUID()
+  if (input.id === undefined) return create(input, randomUUID())
+  const id = input.id
+  if (!isLocalConversationId(id)) return jsonError(400, '无效的会话 ID')
+  const pending = creating.get(id)
+  if (pending) await pending
+  const existing = domain.getConversation(id)
+  if (existing) {
+    // 只允许找回丢失响应的同目标空会话。绝不走 saveConversation 覆写已有历史。
+    if (existing.workspaceId !== input.workspaceId || existing.messages.length || input.messages?.length ||
+        (existing.backend ?? 'builtin') !== (input.backend ?? 'builtin') ||
+        existing.configId !== input.configId || existing.modelId !== input.modelId ||
+        (input.acpSessionId && existing.acpSessionId !== input.acpSessionId)) {
+      return jsonError(409, '会话 ID 已被使用')
+    }
+    return Response.json({ ...existing, messageCount: 0, recoveryVersion: recoveryVersion(existing) })
+  }
+  if (pending) return jsonError(409, '创建会话未完成，请重试')
+  const task = create(input, id)
+  creating.set(id, task)
+  try { return await task } finally { creating.delete(id) }
+}
+
+async function create(input: ConversationCreateBody, id: string) {
   if (!input.workspaceId) return jsonError(400, '请先选择一个项目：会话必须归属某个项目')
   const workspace = domain.getWorkspace(input.workspaceId)
   if (!workspace) return jsonError(400, '工作区不存在，请先创建工作区')

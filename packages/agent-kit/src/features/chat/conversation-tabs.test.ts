@@ -72,7 +72,7 @@ describe('对话标签的指向表', () => {
   it('恢复按原 key 填回指向，并把自增序号顶到恢复的最大值', () => {
     restoreConversationTabs([
       { key: 'chat:7', conversationId: 'conv-7' },
-      { key: 'chat:9', conversationId: null, storageScope: 'draft:x' }
+      { key: 'chat:9', conversationId: null, sessionId: 'a12bb254-1663-4a8d-9fa5-2fdeec5cd537' }
     ])
     replacePanelState(initialState(['chat:7', 'chat:9']))
     expect(conversationOfTab('chat:7')).toBe('conv-7')

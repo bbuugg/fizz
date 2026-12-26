@@ -1,13 +1,12 @@
 /**
  * 防回归：输入的逐字订阅只能落在输入区，不能让整个消息历史跟着打字 / 连续退格重渲。
- * 保留草稿迁移 / 迟到的发送清理回调用例，用模拟 hook 重放状态与 effect，不依赖 DOM。
+ * 覆盖稳定会话地址和迟到的发送清理回调，用模拟 hook 重放状态与 effect，不依赖 DOM。
  * Node 环境检查装配边界；不冒充浏览器输入延迟或布局的实测。
  */
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PromptInputProvider, type PromptInputControllerProps } from './prompt-input'
 import { loadChatDraft } from '@fizz/agent-kit/shared/lib/chat-draft'
-import { DRAFT_PANEL_SCOPE } from '@fizz/agent-kit/shared/lib/panel-session'
 
 const hooks = vi.hoisted(() => ({
   index: 0,
@@ -113,64 +112,49 @@ describe('PromptInputProvider 草稿发送清理', () => {
     expect(reopen('conv-a').input.value).toBe('')
   })
 
-  it('草稿已迁移到会话后，提交时捕获的清理回调也必须清掉新键', () => {
-    const first = render(DRAFT_PANEL_SCOPE)
+  it('首发前后的存档地址不变，提交回调能清理已写盘正文', () => {
+    const first = render('conv-a')
     first.commit()
     first.input.setInput('第一条消息')
-    const submitting = render(DRAFT_PANEL_SCOPE)
-    submitting.commit()
-
+    vi.runAllTimers()
     render('conv-a').commit()
     expect(loadChatDraft('conv-a')).toBe('第一条消息')
-    submitting.input.clear()
+    first.input.clear()
     vi.runAllTimers()
-
-    expect(loadChatDraft(DRAFT_PANEL_SCOPE)).toBeNull()
     expect(loadChatDraft('conv-a')).toBeNull()
     expect(reopen('conv-a').input.value).toBe('')
   })
 
-  it('发送清理发生在迁移 effect 前，effect 不能把旧正文重新存回去', () => {
-    const first = render(DRAFT_PANEL_SCOPE)
+  it('清空与重新渲染交错不会复活旧正文', () => {
+    const first = render('conv-a')
     first.commit()
     first.input.setInput('第一条消息')
-    const submitting = render(DRAFT_PANEL_SCOPE)
-    submitting.commit()
-
-    const migrated = render('conv-a')
-    submitting.input.clear()
-    migrated.commit()
+    const next = render('conv-a')
+    first.input.clear()
+    next.commit()
     vi.runAllTimers()
-
-    expect(loadChatDraft(DRAFT_PANEL_SCOPE)).toBeNull()
     expect(loadChatDraft('conv-a')).toBeNull()
     expect(reopen('conv-a').input.value).toBe('')
   })
 
-  it('迁移前捕获的输入回调只写当前会话，未发送的新草稿仍可恢复', () => {
-    const first = render(DRAFT_PANEL_SCOPE)
+  it('首发前捕获的输入回调仍能保存下一条', () => {
+    const first = render('conv-a')
     first.commit()
     render('conv-a').commit()
     first.input.setInput('接着写的下一条')
     vi.advanceTimersByTime(200)
-
-    expect(loadChatDraft(DRAFT_PANEL_SCOPE)).toBeNull()
     expect(loadChatDraft('conv-a')).toBe('接着写的下一条')
     expect(reopen('conv-a').input.value).toBe('接着写的下一条')
   })
 
-  it('迁移 effect 尚未执行时继续输入，不能用渲染时的旧值覆盖新草稿', () => {
-    const first = render(DRAFT_PANEL_SCOPE)
+  it('重新渲染期间继续输入，不能用渲染时的旧值覆盖新草稿', () => {
+    const first = render('conv-a')
     first.commit()
     first.input.setInput('原来的草稿')
-    render(DRAFT_PANEL_SCOPE).commit()
-
-    const migrated = render('conv-a')
-    migrated.input.setInput('接着写的新草稿')
-    migrated.commit()
+    const next = render('conv-a')
+    next.input.setInput('接着写的新草稿')
+    next.commit()
     vi.runAllTimers()
-
-    expect(loadChatDraft(DRAFT_PANEL_SCOPE)).toBeNull()
     expect(loadChatDraft('conv-a')).toBe('接着写的新草稿')
     expect(reopen('conv-a').input.value).toBe('接着写的新草稿')
   })

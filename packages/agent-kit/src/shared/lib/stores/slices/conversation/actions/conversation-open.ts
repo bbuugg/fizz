@@ -4,6 +4,7 @@
  */
 import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveConversationId } from "../storage";
+import { localSessionOf } from '../session-index';
 import type { ConvInternals } from "../internals/context";
 import type { ConversationSlice } from "../types";
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
@@ -55,7 +56,7 @@ export function createConversationOpenActions(
       saveActiveConversationId(conversationId);
       if (!conversationId) {
         /**
-         * 标签导航只恢复已有草稿；显式「新建」才初始化下面的待定选择。
+         * 本地会话由标签创建；导航只恢复已有配置。
          *
          * 但「恢复」要顺手补一件事：这个草稿标签可能是启动时补出来的（谁都没走过
          * 「新建」入口），它的模型还是空的 —— 那不算「用户在挑」，补上上次用的模型才算
@@ -64,27 +65,11 @@ export function createConversationOpenActions(
          */
         if (opts?.keepScroll) {
           const tabKey = activeTabKey();
-          const draft = tabKey ? get().conversationDrafts[tabKey] : undefined;
+          const draft = tabKey ? localSessionOf(get(), tabKey) : undefined;
           if (draft) get().selectWorkspace(draft.workspaceId, false);
           get().fillDraftTarget();
           return;
         }
-        // 回到「开始新对话」页：预选清单第一份**有可用模型**的配置（具体的配置 + 模型，
-        // 下拉里显示真实名字）—— 不继承上一个会话的选择，也不存在「默认」概念。
-        // 各会话的现场都留在会话清单项上，切回来原样还在 —— 不清任何东西。
-        // MCP 待定选择照样清空：新会话建出来时会带上，残留会让新会话凭空多出几个 MCP。
-        // 浏览器偏好同理：清成「未设」（null）= 按全局默认显示。
-        // ACP 草稿档位一并清掉：那是上一个新任务页的临时选择，留着会让下一个新会话凭空带上。
-        set({
-          draftSettings: {
-            chatTarget: preferredTarget(),
-            mcpServerIds: [],
-            browserSettings: null,
-            collaborationEnabled: null,
-            reasoningEffort: null,
-          },
-          draftAcp: null,
-        });
         return;
       }
       /**
@@ -158,19 +143,15 @@ export function createConversationOpenActions(
      */
     fillDraftTarget: () => {
       set((state) => {
-        let conversationDrafts = state.conversationDrafts;
-        for (const [key, draft] of Object.entries(conversationDrafts)) {
+        let localSessions = state.localSessions;
+        for (const [key, draft] of Object.entries(localSessions)) {
           if (draft.settings.chatTarget) continue;
           const target = preferredTarget(draft.workspaceId);
-          if (target) conversationDrafts = { ...conversationDrafts, [key]: {
+          if (target) localSessions = { ...localSessions, [key]: {
             ...draft, settings: { ...draft.settings, chatTarget: target },
           } };
         }
-        const target = !state.activeConversationId && !state.draftSettings.chatTarget ? preferredTarget() : null;
-        return {
-          conversationDrafts,
-          ...(target ? { draftSettings: { ...state.draftSettings, chatTarget: target } } : {}),
-        };
+        return localSessions === state.localSessions ? state : { localSessions };
       });
     },
     retryLoadMessages: () => {

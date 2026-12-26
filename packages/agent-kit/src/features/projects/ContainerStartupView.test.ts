@@ -13,7 +13,7 @@ vi.mock('@fizz/agent-kit/shared/lib/state-ws', () => ({ useStateSnapshot: () => 
 vi.mock('@fizz/agent-kit/features/chat/conversation-tabs', () => ({ useTabConversation: () => mocks.conversationId }))
 vi.mock('@fizz/agent-kit/shared/lib/stores/agent-store', () => ({
   useAgentStore: (select: (state: unknown) => unknown) => select({
-    conversationDrafts: { 'chat:1': { workspaceId: mocks.draftWorkspaceId } },
+    sessionIdsByTab: { 'chat:1': 'session' }, localSessions: { session: { workspaceId: mocks.draftWorkspaceId } },
   }),
 }))
 vi.mock('@fizz/agent-kit/shared/hooks/use-app-context', () => ({

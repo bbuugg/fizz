@@ -27,6 +27,7 @@
  */
 import { streamText, type ToolSet } from 'ai'
 import { guardStream, LoopGuard } from './loop-guard'
+import { interruptibleStream, streamFailure } from './stream-lifecycle'
 import type { LoopGuardSettings } from '@fizz/contracts'
 import { z } from 'zod'
 import {
@@ -1108,8 +1109,17 @@ export function buildDelegationTools(
               stopWhen: stream.stopWhen,
               abortSignal: stream.abortSignal
             })
-            for await (const part of result.fullStream) {
+            let failure: string | undefined
+            for await (const part of interruptibleStream(result.fullStream, stream.abortSignal)) {
               const p = part as Record<string, unknown>
+              // 流内错误不一定抛异常；只保留安全文案，不能把 provider 原文交给父模型。
+              if (p.type === 'error' || p.type === 'abort') {
+                failure = 'Subagent stream failed before completion.'
+                break
+              }
+              if (p.type === 'finish' || p.type === 'finish-step') {
+                failure ??= streamFailure(p.finishReason)?.message
+              }
               /**
                * 正文 / 思考增量的字段名跨 AI SDK 版本不同（`text` vs `textDelta`）：
                * 取到一个就走，两个都没有就不发 —— 少一帧增量只是少一段过程，不影响结论。
@@ -1177,9 +1187,12 @@ export function buildDelegationTools(
                 })
               }
             }
-            // 文本被截断时流没有 finish 帧，不等可能永不 resolve 的 totalUsage。
-            const usage = stream.interrupted ? undefined : await Promise.resolve(result.totalUsage).catch(() => undefined)
+            // 取消或异常流未必有 finish 帧，不能再等 SDK 的聚合 Promise。
+            const usage = stream.interrupted || signal.aborted || failure
+              ? undefined : await Promise.resolve(result.totalUsage).catch(() => undefined)
             recordSubagentUsage(opts.stats, id, usage ?? stream.usage ?? {})
+            if (signal.aborted) return done('aborted', RESULT_TEXT_ABORTED)
+            if (failure) throw new Error(failure)
             if (guard.stop) {
               log?.(`检测到循环，已停止：${guard.stop.stopReason}`, 'warn')
               return done('failed', 'Repeated output without progress. Change the approach before delegating again.')
@@ -1187,6 +1200,7 @@ export function buildDelegationTools(
             const finalText = (await Promise.resolve(result.text).catch(() => '')).trim()
             /** 最后一步的正文（正常收尾时就是它）；为空才退到整段累积（见 `prose` 的注释） */
             const collected = prose.join('').trim()
+            if (signal.aborted) return done('aborted', RESULT_TEXT_ABORTED)
             const answer = finalText || collected
             if (!answer) {
               // 一个字都没吐就收场：被停的报 aborted，真的空转的报 empty

@@ -800,15 +800,6 @@ export function resetBrowserTabsForNewSession(panel: PanelSession): PanelSession
 }
 
 /**
- * 「新对话」内容的**持久化作用域**（面板宽度这类按会话记、要跨刷新留住的偏好）。
- *
- * 这类偏好按**会话**存（刷新后标签 key 是新的，按标签存就全丢了），新对话内容没有会话，
- * 就统一记在这个常量下。它是地址、不是身份，和已删除的「新对话面板 key」不是一回事：
- * 现场本身按标签 key 存（见文件头）。
- */
-export const DRAFT_PANEL_SCOPE = 'draft'
-
-/**
  * 把现场的**归属**换到另一个工作区（「新对话」页换了目标工作区时用）。
  *
  * 只改 `workspaceId` / `cwd`，**终端照旧**：每条终端自己记着建标签时定下的

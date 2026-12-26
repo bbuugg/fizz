@@ -367,7 +367,7 @@ function TriggerForm({
 
   /**
    * 底部「思考强度」的显示条件，与 `ModelSelect` 逐字同源：内置目标且具体模型都定了，
-   * 才有可作用的档位。ACP 的思考档归 agent 自己（`AcpThoughtLevelSelect`），这里不出现
+   * 才有可作用的档位。ACP 的思考档由 agent 自己提供（见 `AcpOptionsPanel`），这里不出现
    * —— 表单里切到外部 Agent 时滑块会当场收起，不会留下一个点了没反应的控件。
    */
   const showReasoningEffort =

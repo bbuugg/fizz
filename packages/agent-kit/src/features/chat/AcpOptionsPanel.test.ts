@@ -1,8 +1,11 @@
-/** 防回归：单选候选在行内展开，只有当前值高亮，按键不能误选外层模型。 */
+/** 防回归：单选候选只高亮当前值，按键不误选外层模型，思考档不重复提交或写错回合。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactElement, type KeyboardEventHandler } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import type { AgentApp as View } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { sessionAcp, type SessionAcpSource } from '@fizz/agent-kit/shared/lib/session-acp'
+type AgentApp = View & SessionAcpSource
+function acpFor(this: AgentApp, agentId?: string) { return sessionAcp(this, agentId) }
 import type { AcpAgentView } from '@fizz/contracts/agent-api'
 
 const disclosureState = vi.hoisted(() => ({
@@ -11,21 +14,94 @@ const disclosureState = vi.hoisted(() => ({
 }))
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
+  useRef: (current: unknown) => ({ current }),
   useCallback: (fn: unknown) => fn,
   useEffect: vi.fn(),
-  useState: vi.fn(() => [disclosureState.expanded, disclosureState.setExpanded]),
+  useState: vi.fn((initial: unknown) => initial instanceof Set
+    ? [initial, vi.fn()]
+    : [disclosureState.expanded, disclosureState.setExpanded]),
 }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
+const errorToast = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: errorToast } }))
 import { AcpOptionsPanel } from './AcpOptionsPanel'
 
+function findOptionRow(node: unknown, configId?: string): { onPick: (value: string) => void } | undefined {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const row = findOptionRow(child, configId)
+      if (row) return row
+    }
+    return
+  }
+  const { props } = node as { props?: { option?: { configId: string }; onPick?: (value: string) => void; children?: unknown } }
+  if (props?.option && props.onPick && (!configId || props.option.configId === configId)) return { onPick: props.onPick }
+  return findOptionRow(props?.children, configId)
+}
+
 beforeEach(() => {
+  errorToast.mockClear()
   disclosureState.expanded = null
   disclosureState.setExpanded.mockClear()
+})
+
+describe('模型选择器的 ACP 思考档', () => {
+  const agent = { id: 'agent' } as AcpAgentView
+  const thought = { configId: 'effort', name: 'Effort', current: 'vendor:fast', options: [
+    { value: 'vendor:deep', name: '深入', description: 'Agent 的原始说明' },
+    { value: 'vendor:fast', name: '快速' },
+  ] }
+  const draftAcp = { agentId: agent.id, modelId: 'model', thoughtLevel: thought, thought: 'vendor:fast' }
+  function setup(overrides: Record<string, unknown> = {}) {
+    const app = {
+      acpFor, activeConversationId: 'conv', chatTarget: { backend: 'acp', configId: agent.id, modelId: 'model' },
+      conversations: [{ id: 'conv', backend: 'acp', configId: agent.id, modelId: 'model', acpThoughtLevel: thought }],
+      setAcpThoughtLevel: vi.fn().mockResolvedValue({ ok: true }), setDraftAcpThought: vi.fn(), ...overrides,
+    } as unknown as AgentApp
+    const row = findOptionRow(AcpOptionsPanel({ app, agent }), '__thought')
+    return { app, row }
+  }
+
+  it('按原顺序展示名称、说明和当前值，提交原值而不是显示名', () => {
+    const { app, row } = setup({ creatingConversation: true })
+    disclosureState.expanded = 'thought-agent'
+    const html = renderToStaticMarkup(createElement(AcpOptionsPanel, { app, agent }))
+    expect(html).toContain('title="Agent 的原始说明"')
+    expect(html).toMatch(/aria-current="false"[^>]*>深入<.*aria-current="true"[^>]*>快速</)
+    row!.onPick('vendor:fast')
+    expect(app.setAcpThoughtLevel).not.toHaveBeenCalled()
+    row!.onPick('vendor:deep')
+    expect(app.setAcpThoughtLevel).toHaveBeenCalledWith('agent', 'conv', 'vendor:deep')
+  })
+
+  it.each([{ activeConversationId: null }, { streaming: true }])('草稿和生成中的选择只写下一轮：%o', override => {
+    const { app, row } = setup({ ...override, draftAcp })
+    row!.onPick('vendor:deep')
+    expect(app.setDraftAcpThought).toHaveBeenCalledWith('vendor:deep')
+    expect(app.setAcpThoughtLevel).not.toHaveBeenCalled()
+  })
+
+  it('不复用其他模型的探测结果', () => {
+    expect(setup({ activeConversationId: null, draftAcp: { ...draftAcp, modelId: 'old' } }).row).toBeUndefined()
+  })
+
+  it('正在保存时拒绝重复提交，失败提示后允许重试', async () => {
+    const setAcpThoughtLevel = vi.fn().mockResolvedValueOnce({ ok: false, error: '失败' }).mockResolvedValue({ ok: true })
+    const { row } = setup({ setAcpThoughtLevel })
+    row!.onPick('vendor:deep')
+    row!.onPick('vendor:deep')
+    expect(setAcpThoughtLevel).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(errorToast).toHaveBeenCalledOnce())
+    row!.onPick('vendor:deep')
+    expect(setAcpThoughtLevel).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('ACP 选项键盘边界（纯事件桩，不渲染 DOM）', () => {
   const panel = () => AcpOptionsPanel({
     app: {
+      acpFor,
       conversations: [{ id: 'conv', backend: 'acp', configId: 'agent', acpModes: { configId: 'mode', current: 'build', available: [{ id: 'build' }] } }],
       activeConversationId: 'conv',
     } as unknown as AgentApp,
@@ -68,6 +144,7 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
   const tree = (appOverride: Record<string, unknown> = {}): unknown => {
     return AcpOptionsPanel({
       app: {
+        acpFor,
         conversations: [{ id: 'conv', backend: 'acp', configId: 'agent' }],
         activeConversationId: 'conv',
         ...appOverride,
@@ -144,6 +221,7 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
 
   it('单选项在行内展开候选值，点击选项后收起', () => {
     const app = {
+      acpFor,
       conversations: [{
         id: 'conv',
         backend: 'acp',
@@ -178,21 +256,6 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
     expect(expanded).toMatch(/<button [^>]*aria-current="false"[^>]*>Plan<\/button>/)
 
     const optionTree = AcpOptionsPanel({ app, agent })
-    const findOptionRow = (node: unknown): { onPick?: (value: string) => void } | undefined => {
-      if (node === null || node === undefined || typeof node !== 'object') return undefined
-      if (Array.isArray(node)) {
-        for (const child of node) {
-          const found = findOptionRow(child)
-          if (found) return found
-        }
-        return undefined
-      }
-      const element = node as { type?: { name?: string }; props?: Record<string, unknown> }
-      if (element.type?.name === 'OptionRow' && element.props?.option) {
-        return element.props as { onPick?: (value: string) => void }
-      }
-      return findOptionRow(element.props?.children)
-    }
     const optionRow = findOptionRow(optionTree)
     optionRow?.onPick?.('build')
     expect(disclosureState.setExpanded).toHaveBeenCalledWith(null)
@@ -206,6 +269,7 @@ describe('ACP 选项列常驻、内容按状态收敛', () => {
   it('boolean 配置仍显示开关，不展开候选列表', () => {
     const html = renderToStaticMarkup(createElement(AcpOptionsPanel, {
       app: {
+        acpFor,
         conversations: [{
           id: 'conv',
           backend: 'acp',

@@ -13,7 +13,7 @@
  * - 编辑条：`EditMessageBar`、`SteerEditBar`；
  * - 待发送队列 / 插话：`QueuedMessages`、`QueuedRow`、`PendingSteers`、`SteerRow`、
  *   `RowIconButton`、`ExpandableRowText`、`queue-list`（两张列表共用的尺寸）；
- * - ACP 档位：`AcpPermissionPill`、`AcpModePill`、`AcpThoughtLevelSelect`；
+ * - ACP 权限由 `AcpPermissionPill` 控制，模式等模型选项由 `AcpOptionsPanel` 展示；
  * - 上下文圆环：`ContextRing`；用量：`UsageRow`；
  * - 两个受控选择器的会话版薄壳：`WorkspaceSelect`、`McpSelect`；
  * - ACP 判定：`session-backend`；加项目后选中：`select-new-workspace`。
@@ -85,7 +85,7 @@ import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment
  * @param panelKey 这个 ChatPanel 所属**标签**的 key（`ConversationTab` 传它自己那颗标签的）。
  * 面板现场按标签存，消息下方的改动卡要把文件开在**这个标签自己的**文件面板上 —— 按
  * 「当前会话」找面板会在多标签 / 分屏下开到别的标签上。
- * @param draftKey 输入草稿的存档键（**按会话**：会话 id，草稿页用常量作用域）。它是地址，
+ * @param draftKey 输入正文的存档键（从新对话打开时就使用同一会话 UUID）。它是地址，
  * 跨刷新要能按同一条会话读回，所以不跟着标签 key 走。
  */
 export function ChatPanel({

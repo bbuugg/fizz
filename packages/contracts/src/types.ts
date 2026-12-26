@@ -1410,6 +1410,11 @@ export interface ConversationAcpBinding {
   modelId?: string
 }
 
+/** 仅约束新建请求的客户端预分配地址，不限制历史会话的 ID。 */
+export function isLocalConversationId(id: unknown): boolean {
+  return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+}
+
 export interface AgentConversation {
   id: string
   /** 所属工作区 id */
@@ -2610,7 +2615,7 @@ export interface TaskTriggerTemplate {
    * 原样落到会话上，之后每轮由 `chat-turn` 读会话上那一档 —— 定时任务与手动会话走的是
    * 同一条装配路径，不该有第二套「思考强度」。
    *
-   * 外部 Agent（ACP）**不读**它：那边的思考档是 agent 自己的（`AcpThoughtLevelSelect`），
+   * 外部 Agent（ACP）**不读**它：思考档由 agent 的 `thought_level` 配置提供，
    * 所以表单里那颗滑块只在目标是内置模型时出现，切到 ACP 时也不会写这个字段。
    */
   reasoningEffort?: AiReasoningEffort

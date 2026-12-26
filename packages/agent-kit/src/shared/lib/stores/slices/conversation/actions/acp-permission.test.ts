@@ -1,3 +1,4 @@
+import { localSessionsByTab } from '../session-index'
 /**
  * 防回归：ACP 权限选中即记，同一 Agent 的下一条新会话（含刷新后、尚未探测的草稿）
  * 从创建请求起沿用；旧会话 / 已选择的草稿互不覆盖，也不能跨 Agent 扩大授权。
@@ -52,12 +53,13 @@ describe('ACP 权限偏好：选中即记并用于新会话', () => {
     store.getState().setDraftAcpPermissionMode('allow', 'first')
 
     const next = makeStore().store
-    await next.getState().probeDraftAcp('agent-a', 'another-model')
-    expect(next.getState().draftAcp?.permissionMode).toBe('allow')
-    await next.getState().probeDraftAcp('agent-b')
-    expect(next.getState().draftAcp?.permissionMode).toBeNull()
-    await next.getState().probeDraftAcp('agent-a')
-    expect(next.getState().draftAcp?.permissionMode).toBe('allow')
+    next.getState().createConversationDraft('new')
+    await next.getState().probeDraftAcp('agent-a', 'another-model', 'new')
+    expect(localSessionsByTab(next.getState()).new.acp?.permissionMode).toBe('allow')
+    await next.getState().probeDraftAcp('agent-b', undefined, 'new')
+    expect(localSessionsByTab(next.getState()).new.acp?.permissionMode).toBeNull()
+    await next.getState().probeDraftAcp('agent-a', undefined, 'new')
+    expect(localSessionsByTab(next.getState()).new.acp?.permissionMode).toBe('allow')
   })
 
   it('已有会话切权限会记为偏好；没启动草稿探测也随创建请求下发，不改其他旧会话', async () => {
@@ -69,7 +71,7 @@ describe('ACP 权限偏好：选中即记并用于新会话', () => {
 
     const { store: next, api } = makeStore()
     next.getState().createConversationDraft('new')
-    expect(next.getState().conversationDrafts.new.acp).toBeNull()
+    expect(localSessionsByTab(next.getState()).new.acp).toBeNull()
     await next.getState().newConversation('ws', undefined, target, undefined, 'new')
     expect(api.probeAcpCapabilities).not.toHaveBeenCalled()
     expect(api.createConversation).toHaveBeenCalledWith(expect.objectContaining({ acpPermissionMode: 'allow' }))
@@ -78,14 +80,16 @@ describe('ACP 权限偏好：选中即记并用于新会话', () => {
 
   it('重新选择每次询问也持久化，不能被旧的自动放行偏好覆盖', async () => {
     const { store } = makeStore()
-    store.getState().setChatTarget(target, null)
-    store.getState().setDraftAcpPermissionMode('allow')
-    store.getState().setDraftAcpPermissionMode('confirm')
+    store.getState().createConversationDraft('first')
+    store.getState().setChatTarget(target, null, 'first')
+    store.getState().setDraftAcpPermissionMode('allow', 'first')
+    store.getState().setDraftAcpPermissionMode('confirm', 'first')
 
     const { store: next, api } = makeStore()
-    await next.getState().probeDraftAcp('agent-a')
-    expect(next.getState().draftAcp?.permissionMode).toBeNull()
-    await next.getState().newConversation('ws', undefined, target)
+    next.getState().createConversationDraft('new')
+    await next.getState().probeDraftAcp('agent-a', undefined, 'new')
+    expect(localSessionsByTab(next.getState()).new.acp?.permissionMode).toBeNull()
+    await next.getState().newConversation('ws', undefined, target, undefined, 'new')
     expect(api.createConversation.mock.calls[0][0]).not.toHaveProperty('acpPermissionMode')
   })
 
@@ -97,7 +101,7 @@ describe('ACP 权限偏好：选中即记并用于新会话', () => {
     }
     store.getState().setDraftAcpPermissionMode('confirm', 'ask')
     store.getState().setDraftAcpPermissionMode('allow', 'allow')
-    expect(store.getState().conversationDrafts.ask.acp?.permissionMode).toBeNull()
+    expect(localSessionsByTab(store.getState()).ask.acp?.permissionMode).toBeNull()
     await store.getState().newConversation('ws', undefined, target, undefined, 'ask')
     expect(api.createConversation.mock.calls[0][0]).not.toHaveProperty('acpPermissionMode')
   })

@@ -226,15 +226,17 @@ export interface ConvSlice {
 }
 
 /**
- * 「开始新对话」页选中的 ACP agent 的档位快照（还没建会话，见 `ConversationSlice.draftAcp`）。
+ * 「开始新对话」页选中的 ACP agent 的档位快照（还没建会话，见 `ConversationSession.acp`）。
  *
  * 生命周期：选中 agent → `probeDraftAcp` 拿候选档位 → 用户挑 → 发送时建会话 →
  * 把 `mode` / `thought` 下发给这个会话 → 清空。
  */
 export interface DraftAcpState {
   agentId: string;
-  /** 能力取决于具体模型；缺省表示 agent 默认模型。仅为内存草稿，不落盘。 */
+  /** 能力取决于具体模型；缺省表示 agent 默认模型。 */
   modelId?: string;
+  /** 刷新只恢复用户选择，尚未读取能力；区别于已探测且没有选项。 */
+  needsProbe?: boolean;
   /** 探针在跑（pill 上转圈） */
   loading: boolean;
   /** 探针失败的原因（agent 起不来 / 超时）；pill 退化成「默认档」 */
@@ -269,13 +271,13 @@ export interface DraftAcpState {
   permissionMode: AcpPermissionMode | null;
 }
 
-/** 未发送对话的现场按标签隔离；storageScope 是可跨刷新恢复的草稿地址，不是标签身份。 */
-export interface ConversationDraft {
+/** 客户端会话视图。持久化只改变资源可用性，不改变 sessionId 或标签身份。 */
+export interface ConversationSession {
+  sessionId: string;
+  persistence: 'local' | 'creating' | 'persisted';
   workspaceId: string | null;
   settings: ScopedSettings;
   acp: DraftAcpState | null;
-  creating: boolean;
-  storageScope: string;
 }
 
 export interface ConversationSlice {
@@ -283,34 +285,12 @@ export interface ConversationSlice {
   slices: Record<string, ConvSlice>;
   activeWorkspaceId: string | null;
   activeConversationId: string | null;
-  /**
-   * 「开始新对话」页那一份**待定选择**（模型 / 思考强度 / MCP / 浏览器偏好）。
-   *
-   * 草稿页还没有会话，这四项只活在内存里；发出第一条消息时 `newConversation` 把它们
-   * 随会话一起落库、并并进会话清单项，之后每次读取都从清单派生（见 `scopedSettingsOf`），
-   * 这份草稿不再参与。
-   *
-   * ⚠️ 这**不是**「焦点会话的现场」。历史上这四项是 store 上的四个裸字段，语义就是
-   * 「焦点会话的现场」—— `openConversation` 每开一个会话都按那个会话重写一遍。单标签
-   * 时看不出问题（焦点即视图），分屏时就一起变：点一下标签，两个 composer 的模型 pill、
-   * MCP、浏览器开关跟着同步（用户报过）。现在会话的现场只有一份真源（会话清单项），
-   * 这一份只兼容无标签的旧入口；多标签视图使用 conversationDrafts[tabKey].settings。
-   */
-  draftSettings: ScopedSettings;
-  conversationDrafts: Record<string, ConversationDraft>;
-  createConversationDraft: (tabKey: string, storageScope?: string) => void;
-  dropConversationDraft: (tabKey: string) => void;
+  /** 本地会话由 UUID 唯一索引；标签绑定只持有地址，落库并显示后以服务端清单为准。 */
+  localSessions: Record<string, ConversationSession>;
+  sessionIdsByTab: Record<string, string>;
+  createConversationDraft: (tabKey: string, sessionId?: string) => void;
+  dropConversationDraft: (tabKey: string, boundConversationId?: string) => void;
   selectDraftWorkspace: (tabKey: string, workspaceId: string | null) => void;
-  /**
-   * 「开始新对话」页选中的 ACP agent 的**档位快照**（还没有会话，所以不能挂在会话上）。
-   *
-   * 为什么需要：ACP 的模式 / 思考档是 agent 在 `session/new` 应答里广告的，平时存在
-   * `conversation.acpModes` / `acpThoughtLevel` 上 —— 新任务页没有会话，那排 pill 就没数据。
-   * 选中 agent 时先探一次（`probeAcpCapabilities`，一次性会话、问完收掉），候选档位与用户的
-   * 选择临时放这里；会话建好后立刻把选中的档位下发（`setAcpAgentMode` / `setAcpThoughtLevel`），
-   * 然后清空。`null` = 当前没选 ACP。
-   */
-  draftAcp: DraftAcpState | null;
   /** 正在跑一轮对话的会话 id 集合（侧栏转圈按会话跟踪；与当前打开哪个无关） */
   runningConversations: Record<string, true>;
   /**
@@ -376,9 +356,8 @@ export interface ConversationSlice {
   /**
    * 取某个会话「自己的现场」（模型 / 思考强度 / MCP / 浏览器偏好）。
    *
-   * - `null`（新对话页）→ `draftSettings`（还没有会话，那份待定选择只活在内存里）；
-   * - 会话 → 从**会话清单项**派生（`persist*` 先乐观改清单，中间态因此也读得到）；
-   *   清单里还没有它（刚建出来、清单没刷到）时退回 `draftSettings` —— 那正是建它用的选择。
+   * - 新对话按标签取本地会话的设置；没有来源时返回空配置。
+   * - 已绑定会话从清单派生。目标标签或会话缺失时只返回空配置。
    *
    * 分屏时视图层必须走这里。别指望有一份「当前会话的现场」可读：那样的字段已经不存在了。
    */
@@ -388,7 +367,7 @@ export interface ConversationSlice {
    *
    * `scope`（第三个「作用域」参数全 store 统一）：
    * - 不传 = 旧行为，作用于 `activeConversationId`，没有会话就写草稿态；
-   * - `null` = 明确「新对话页」，只写 `draftSettings`，不落任何会话；
+   * - `null` = 明确「新对话页」，只写指定标签的本地会话，不落任何会话；
    * - 会话 id = 作用于**那个会话**（乐观改写它的清单项 + 落盘）。
    *
    * 没有 `scope` 的话，分屏里在 B 标签选模型会把 A（焦点）会话的待发目标一起改掉。
@@ -427,8 +406,6 @@ export interface ConversationSlice {
   ) => void;
   /** 新任务页选权限答复档（null = 逐次询问）；没有 draftAcp 时忽略 */
   setDraftAcpPermissionMode: (mode: AcpPermissionMode | null, draftTabKey?: string) => void;
-  /** 清掉草稿态（切回内置 agent / 建完会话后调） */
-  clearDraftAcp: (draftTabKey?: string) => void;
   /**
    * 设置允许使用的 MCP server 清单（全量覆盖，空 = 全不选）。
    * 有会话立刻持久化；没有（新任务页）则按 draftTabKey 写独立草稿，随会话创建落库。
@@ -438,7 +415,7 @@ export interface ConversationSlice {
   /**
    * 设置**某个会话**的浏览器偏好（总开关 / 来源）。传入的是**部分字段**，与该会话
    * 当前值合并后整体落库（服务端的 target 契约是整体对象语义）。
-   * 有会话立刻持久化；没有（新任务页）则写进 `draftSettings`，随会话创建落库。
+   * 有会话立刻持久化；没有（新任务页）则写进本地会话，随会话创建落库。
    * `scope` 语义同 `setChatTarget`。
    */
   setBrowserSettings: (
@@ -571,6 +548,8 @@ export interface ConversationSlice {
     draftTabKey?: string,
     options?: { activate?: boolean },
   ) => Promise<string | null>;
+  /** 持久化指定标签的会话；调用者在准备结束（含失败）时 reveal，不依赖当前焦点。 */
+  ensurePersisted: (tabKey: string, title?: string) => Promise<{ id: string; reveal: () => boolean } | null>;
   deleteConversation: (
     id: string,
   ) => Promise<{ ok: boolean; nextId: string | null }>;

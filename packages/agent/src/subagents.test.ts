@@ -484,6 +484,35 @@ async function runDelegation(
 }
 
 describe('子智能体收尾 · 结论不能被「最后一步是工具调用」吃掉', () => {
+  // 防止流内报错或截断时把半截正文当作成功结论交回父模型。
+  it.each(['error', 'length', 'content-filter', 'abort'])('已有正文后收到 %s 仍应失败', async reason => {
+    const built = build()
+    vi.mocked(streamText).mockReturnValue({
+      fullStream: (async function* () {
+        yield { type: 'text-delta', text: '半截' }
+        yield reason === 'error' || reason === 'abort' ? { type: reason } : { type: 'finish', finishReason: reason }
+      })(),
+      text: Promise.resolve('半截')
+    } as never)
+    await delegate(built)
+    expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-end', status: 'failed' }))
+  })
+
+  it('子智能体已有部分输出后被取消，不把半成品当作成功结论', async () => {
+    const parent = new AbortController()
+    const built = build({ parent })
+    vi.mocked(streamText).mockReturnValue({
+      fullStream: (async function* () {
+        yield { type: 'text-delta', text: '半截' }
+        parent.abort()
+        await new Promise(() => {})
+      })(),
+      text: Promise.resolve('半截')
+    } as never)
+    await delegate(built)
+    expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-end', status: 'aborted' }))
+  }, 1500)
+
   it('最后一步没正文时，交回已累积的正文，并标明是跑到上限才停', async () => {
     const { out, events } = await runDelegation('auth 的入口在 src/auth.ts:12。')
 

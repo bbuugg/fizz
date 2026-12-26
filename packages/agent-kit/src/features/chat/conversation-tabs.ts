@@ -25,7 +25,10 @@ const targets = new Map<string, ConversationTarget>()
 const listeners = new Set<() => void>()
 let chatSeq = 0
 let targetVersion = 0
-type DraftEvent = { tabKey: string } & ({ type: 'open'; storageScope?: string } | { type: 'drop' })
+type DraftEvent = { tabKey: string } & (
+  | { type: 'open'; sessionId?: string }
+  | { type: 'drop'; boundConversationId?: string }
+)
 const draftListeners = new Set<(event: DraftEvent) => void>()
 
 /** store 装配层接草稿生命周期；这里不反向导入 store 单例，避免创建 slice 时循环初始化。 */
@@ -55,7 +58,7 @@ export interface RestoredConversationTab {
   key: string
   conversationId: string | null
   /** 草稿的跨刷新存档作用域，只有草稿标签有 */
-  storageScope?: string
+  sessionId?: string
 }
 
 /**
@@ -75,7 +78,7 @@ export function restoreConversationTabs(entries: readonly RestoredConversationTa
     targets.set(key, entry.conversationId)
     changed = true
     if (entry.conversationId === null) {
-      emitDraft({ type: 'open', tabKey: key, storageScope: entry.storageScope })
+      emitDraft({ type: 'open', tabKey: key, sessionId: entry.sessionId })
     }
   }
   if (changed) emit()
@@ -151,10 +154,10 @@ export function useTabOfConversation(conversationId: string | null): string | nu
   return useSyncExternalStore(subscribe, () => tabOfConversation(conversationId), () => null)
 }
 
-function addConversationTab(target: ConversationTarget, focus: boolean, storageScope?: string): string {
+function addConversationTab(target: ConversationTarget, focus: boolean, sessionId?: string): string {
   const key = chatTabKey(++chatSeq)
   targets.set(key, target)
-  if (target === null) emitDraft({ type: 'open', tabKey: key, storageScope })
+  if (target === null) emitDraft({ type: 'open', tabKey: key, sessionId })
   if (focus) openTab(key)
   else ensureTab(key)
   return key
@@ -170,9 +173,9 @@ export function openConversationTab(conversationId: string): string {
   return addConversationTab(conversationId, true)
 }
 
-/** 每次新建都是独立草稿；storageScope 只由启动恢复传入，普通新建不继承旧正文。 */
-export function openNewConversationTab(storageScope?: string): string {
-  return addConversationTab(null, true, storageScope)
+/** 只有启动恢复传入原 UUID；普通新建不继承其他会话的正文。 */
+export function openNewConversationTab(sessionId?: string): string {
+  return addConversationTab(null, true, sessionId)
 }
 
 /** 将某颗仍处于新对话状态的标签绑定到一条新建会话。 */
@@ -184,7 +187,7 @@ export function bindConversationTab(
   const source = expectedTabKey ?? activeTabKey()
   if (!source || conversationOfTab(source) !== null) return 'no-source'
   targets.set(source, conversationId)
-  emitDraft({ type: 'drop', tabKey: source })
+  emitDraft({ type: 'drop', tabKey: source, boundConversationId: conversationId })
   emit()
   return 'bound'
 }

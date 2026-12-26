@@ -12,6 +12,7 @@
  *
  * 返回 204：清完没有可展示的新状态，占用数字由设置页那条全局 `GET /api/browser/data` 负责。
  */
+import { isLocalConversationId } from '@fizz/contracts/types'
 import { agentBrowserSessionId } from '@fizz/contracts'
 import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'
@@ -22,8 +23,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ): Promise<Response> {
   const { id } = await params
-  // 草稿会话还没有 conversation 记录，浏览器面板用标签 key（`chat:<n>`）当临时会话 id。
-  if (!domain.getConversation(id) && !/^chat:\d+$/.test(id)) return jsonError(404, '会话不存在')
+  // 本地会话尚未落库；旧客户端仍用标签 key。
+  if (!domain.getConversation(id) && !isLocalConversationId(id) && !/^chat:\d+$/.test(id)) return jsonError(404, '会话不存在')
   /**
    * `purge` 内部先 `close` 再删目录 —— 顺序不能反（Windows 上被占着的 profile 删不干净，
    * 会留下半份坏数据）。失败也按成功回：目录里可能有一个杀不掉的子进程占着文件，

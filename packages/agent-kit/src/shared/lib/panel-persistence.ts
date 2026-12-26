@@ -54,8 +54,8 @@ export interface PersistedConversationTab {
   key: string
   /** 指向的会话；`null` = 新对话草稿 */
   conversationId: string | null
-  /** 草稿的跨刷新存档作用域（`draft:<uuid>`），只有草稿标签有 */
-  storageScope?: string
+  /** 未绑定标签恢复时使用的最终会话 UUID。 */
+  sessionId?: string
 }
 
 export interface PersistedToolTab {
@@ -215,8 +215,8 @@ function sanitizeTabEntry(raw: unknown): PersistedPanelTab | null {
       key,
       conversationId
     }
-    const storageScope = stringField(raw, 'storageScope')
-    if (storageScope) entry.storageScope = storageScope
+    const sessionId = stringField(raw, 'sessionId')
+    if (conversationId === null && sessionId) entry.sessionId = sessionId
     return entry
   }
   if (raw.kind === 'tool') {

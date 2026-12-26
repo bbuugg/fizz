@@ -71,6 +71,7 @@ import {
 } from './subagents'
 import type { AgentTaskBridge } from './task-bridge'
 import { runEngine } from './engine'
+import { streamFailure } from './stream-lifecycle'
 import { LoopGuard } from './loop-guard'
 import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
@@ -322,7 +323,9 @@ function describeError(err: unknown): string {
  * （`runAgent` 按 `finishReason === 'other'` + 零内容合成，见 ./retry 的两条判定）。
  */
 function isRetryableAttemptError(err: unknown): boolean {
-  return isRetryableNetworkError(err) || isEmptyStreamOutputError(err)
+  // 调用方已排除本地取消；SDK 抛出的上游中断走网络重试，不能靠文案猜取消来源。
+  return isRetryableNetworkError(err) || isEmptyStreamOutputError(err) ||
+    (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))
 }
 
 /**
@@ -900,56 +903,27 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
   if (opts.signal?.aborted) runAbort.abort(opts.signal.reason)
   else opts.signal?.addEventListener('abort', forwardAbort, { once: true })
   const runSignal = runAbort.signal
-  /**
-   * 用户中止的「可 await 信号」：看门狗让 `next()` 变成可打断的 race 之后，中止也要
-   * 参与同一次 race —— 否则子智能体卡在 provider 上时，点停止还得等看门狗超时才收场。
-   * resolve `null` 而不是 reject：race 的结果统一按「没拿到 chunk」处理，避免无人
-   * 接管的 Promise rejection。
-   */
-  const abortedSignal = new Promise<null>((resolve) => {
-    if (runSignal.aborted) resolve(null)
-    else runSignal.addEventListener('abort', () => resolve(null), { once: true })
-  })
-
-  /**
-   * 正在跑的子智能体（父侧 toolCallId → 最近一次活动）。`agent-*` 的 tool-call 到达时登记，
-   * tool-result 回填时删除；子 agent 的正文 / 工具进度 / reasoning 都能续命。
-   */
-  const activeDelegations = new Map<string, { toolName?: string; lastAt: number }>()
+  // 只监控真实启动的前台派活。独立计时：子 run 可能在父流已阻塞于 next() 时才启动。
   const subagentIdleTimeoutMs = resolveSubagentIdleTimeoutMs(opts.subagentIdleTimeoutMs)
   let watchdogFired: string | null = null
 
-  /**
-   * 距离「最早一个子智能体超时」还有多少毫秒；没有活动派活 / 关闭看门狗时返回 null。
-   * 用 `Promise.race` 包住每次 `next()`，才能真正打断一个**卡在 provider 上、
-   * 一个 chunk 都不来**的子智能体（只靠 abortSignal 时，流可能根本不响应）。
-   */
-  const subagentIdleRemaining = (): number | null => {
-    if (subagentIdleTimeoutMs <= 0 || activeDelegations.size === 0) return null
-    const now = Date.now()
-    let earliest = Number.POSITIVE_INFINITY
-    for (const info of activeDelegations.values()) {
-      earliest = Math.min(earliest, info.lastAt + subagentIdleTimeoutMs - now)
-    }
-    return earliest
+  const activeDelegations = new Map<string, ReturnType<typeof setTimeout>>()
+  const clearWatchdogs = () => {
+    for (const timer of activeDelegations.values()) clearTimeout(timer)
+    activeDelegations.clear()
   }
-
-  const fireSubagentWatchdog = (): string => {
-    const now = Date.now()
-    for (const [toolCallId, info] of activeDelegations) {
-      if (now - info.lastAt < subagentIdleTimeoutMs) continue
+  const watchDelegation = (id: string, label: string) => {
+    if (!subagentIdleTimeoutMs || runSignal.aborted) return
+    clearTimeout(activeDelegations.get(id))
+    activeDelegations.set(id, setTimeout(() => {
+      if (runSignal.aborted) return
       const seconds = Math.round(subagentIdleTimeoutMs / 1000)
-      const label = info.toolName ?? toolCallId
       watchdogFired =
         `Subagent "${label}" made no progress for ${seconds} seconds; this turn was aborted. ` +
         'You can retry. If this happens often, assign the subagent a faster model in Settings → Subagents.'
       agentLog('error', '[subagent] ' + watchdogFired)
-      // 子 run 没有单独的取消句柄，只能中止整轮；这是有意取舍：
-      // 宁可给一句明确错误，也不让父 agent 无限等一个已经卡死的子智能体。
       runAbort.abort(new Error(watchdogFired))
-      return watchdogFired
-    }
-    return ''
+    }, subagentIdleTimeoutMs))
   }
 
   /**
@@ -991,7 +965,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    * **连续**失败了几次（发 retry 事件时先 +1，作为「第几次重试」）。
    *
    * ⚠️ 不是「整轮累计」：如果失败的这次尝试**产出过内容、且那份内容留得住**（能续跑，
-   * 前端不清空），这里就清零（catch 里 `if (canResume && attemptProduced) retries = 0`）。
+   * 前端不清空），且断点确实向前推进时才清零。
    * 语义上它衡量的是「上游连续抽了几次」，而不是「这一轮一共重试了几次」。
    *
    * 为什么必须这样（用户报的）：一轮里上游会发多次请求（多步续写，每步一次）。开头
@@ -1387,15 +1361,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
   // 并且 —— 要么有断点（续跑不重跑工具），要么压根没执行过工具（整轮重来才不会重复副作用）。
   for (;;) {
     contextMeasurement = undefined
-    /**
-     * 这次尝试**首个内容事件**的时刻（判「上游回了个空响应」还是「吐了半截才失败」用）、
-     * 模型上报的原始用量、本轮上下文估算。
-     *
-     * TPS 的分母不用它 —— 那个是轮级的 `turnGenClock`（只累计有输出增量的时间片）。
-     * **每次尝试各算一份**：放到 try 外面是为了 catch（异常 / 中止）分支里也能把已产出的
-     * token 补推出去 —— 路由侧只在 finish 事件带 usage 时才落盘（见 chat/route.ts 的 onEvent）。
-     */
-    let firstOutputAt: number | null = null
+    // 各次尝试独立统计；收尾时还要在 catch 里读取 usage。
     /**
      * 这一次尝试里**流内已经报过分**的错误文案（引擎把上游 / AI SDK 的 error part 转成的
      * `error` 事件）。null = 没报过。
@@ -1414,6 +1380,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
      * ⚠️ 判据只认「带内容的事件」：`finish` / `usage` 这类收尾事件**不算**。空响应尝试
      * 也会收到 `finish`，拿它当产出就等于给「上游永远回空」开了无限重试（次数永远不涨）。
      */
+    const stepsAtAttemptStart = resumeSteps
     let attemptProduced = false
     /**
      * 这条错误是不是**已经下发给前端**了。有产出时不攒着、当场下发，收尾处就不能再说一遍
@@ -1593,19 +1560,14 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
                * 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子智能体会被当成卡死。
                */
               emit: (event: AgentStreamEvent) => {
-                if (
-                  (event.type === 'subagent-start' ||
-                    event.type === 'subagent-event' ||
-                    event.type === 'subagent-end') &&
-                  event.toolCallId
-                ) {
-                  const info = activeDelegations.get(event.toolCallId)
-                  if (info) info.lastAt = Date.now()
-                  /**
-                   * 派活的 `tool-result` 来得早（只是一个 taskId），所以「这个子智能体结束了吗」
-                   * 只能看 `subagent-end` —— 在这里注销，看门狗才盯得住后台跑着的那一段。
-                   */
-                  if (event.type === 'subagent-end') activeDelegations.delete(event.toolCallId)
+                if (event.type === 'subagent-start') {
+                  watchDelegation(event.toolCallId, event.name ?? event.subagentId)
+                } else if (event.type === 'subagent-event') {
+                  activeDelegations.get(event.toolCallId)?.refresh()
+                } else if (event.type === 'subagent-end') {
+                  // 后台接管也会发 end，此后由任务系统负责。
+                  clearTimeout(activeDelegations.get(event.toolCallId))
+                  activeDelegations.delete(event.toolCallId)
                 }
                 // 子 run 的工具调用也补上展示元数据 / 插件归属（父轮出口不认嵌套事件）
                 if (event.type === 'subagent-event' && event.event.type === 'tool-call') {
@@ -1639,7 +1601,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       type EngineInput = Parameters<typeof runEngine>[0]
       const engineTools = { ...toolsForModel, ...(delegation?.tools ?? {}) } as EngineInput['tools']
       /** 进入本次尝试时整轮已完成的步数（续跑时非 0）：checkpoint 的基数，见那里 */
-      const stepsAtAttemptStart = resumeSteps
       /** 本次尝试的步数预算（续跑会扣掉已跑的，见下面的 `maxSteps`） */
       const attemptBudget = Math.max(1, (opts.maxSteps ?? MAX_STEPS) - resumeSteps)
       /**
@@ -1867,67 +1828,16 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           return checkpoint(next)
         }
       })
-      /**
-       * ⚠️ 不能直接 `for await`：看门狗需要在「一个事件都不来」时打断等待，
-       * 而 for-await 会一直挂在 `next()` 上。手动拿迭代器，每次 `next()` 与
-       * 「子智能体剩余空闲时间」赛跑。
-       */
-      const streamIterator = engine.events[Symbol.asyncIterator]()
-      let pendingChunk = streamIterator.next()
-      for (;;) {
-        if (runSignal.aborted) {
-          void pendingChunk.catch(() => undefined)
-          break
-        }
-        const idleRemaining = subagentIdleRemaining()
-        let idleTimer: ReturnType<typeof setTimeout> | null = null
-        let idleTimedOut = false
-        let chunkResult: IteratorResult<AgentStreamEvent> | null = null
-        try {
-          chunkResult =
-            idleRemaining === null
-              ? await pendingChunk
-              : await Promise.race([
-                  pendingChunk,
-                  abortedSignal,
-                  new Promise<null>((resolve) => {
-                    idleTimer = setTimeout(() => {
-                      idleTimedOut = true
-                      resolve(null)
-                    }, Math.max(0, idleRemaining))
-                  })
-                ])
-        } finally {
-          if (idleTimer) clearTimeout(idleTimer)
-        }
-        // 中止优先于看门狗：两个 race 同时落地时按「用户主动停止」收场，别报成超时。
-        if (runSignal.aborted) {
-          void pendingChunk.catch(() => undefined)
-          break
-        }
-        if (idleTimedOut) {
-          /**
-           * 定时器到点只是「父流这段时间没事件」，不等于子智能体卡死 —— 子 run 的事件不走
-           * 父流，它可能正在正常吐字。真正的判定在 `fireSubagentWatchdog` 里（按每个
-           * 子智能体各自的 `lastAt` 算），没判超时就继续等。
-           */
-          if (!fireSubagentWatchdog()) continue
-          void pendingChunk.catch(() => undefined)
-          void Promise.resolve(streamIterator.return?.()).catch(() => undefined)
-          break
-        }
-        if (!chunkResult || chunkResult.done) break
-        const event = chunkResult.value
-        pendingChunk = streamIterator.next()
+      // 引擎在原始 SDK 流上处理中止，生成器退出时会同步结算 engine.done。
+      for await (const event of engine.events) {
         /**
          * 流内 `error` = **这次请求失败了**（引擎把上游 / AI SDK 的 error part 原样转出来，
          * 典型是上游限流 / 断网，如 `AI_APICallError: concurrency reached, current: 11, limit: 10`）。
          * 主循环已关掉 AI SDK 自己的重试（`engine.ts` 的 `maxRetries: 0`），所以这里是
          * **第一次**失败的原话，不会再包一层 `Failed after 3 attempts. Last error: …`。
          *
-         * ⚠️ 一个内容都没产出的尝试里**不能当场把它下发**：这种尝试收尾时 `finishReason`
-         * 会停在 `other`、首字时刻仍是 null，于是还会合成一条「上游返回空响应」——
-         * 两条 `⚠️ ` 各挂一颗「重新加载」，同一个故障被说了两遍。
+         * ⚠️ 一个内容都没产出的尝试里**不能当场把它下发**：否则收尾时的空响应提示与
+         * 原始错误各挂一颗「重新加载」，同一个故障被说了两遍。
          * 所以先攒进 `attemptError`，收尾时按一次失败统一处理（文案优先用上游原文）。
          *
          * 已经产出过内容的**当场下发**（让用户知道后半截为什么停了），但同样记进
@@ -1937,7 +1847,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
          */
         if (event.type === 'error') {
           attemptError = event.message
-          if (firstOutputAt === null) {
+          if (!attemptProduced) {
             // 已攒着的工具入参增量要冲出去（`emitEvent` 平时负责这步，这里绕过了它）
             flushDelta()
             continue
@@ -1959,40 +1869,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         ) {
           attemptProduced = true
         }
-        if (event.type === 'tool-call') {
-          toolExecuted = true
-          // 派活工具：从这一刻开始盯它，直到对应的 tool-result 回来
-          if (event.toolName.startsWith('agent-')) {
-            activeDelegations.set(event.toolCallId, {
-              toolName: event.toolName,
-              lastAt: Date.now()
-            })
-          }
-        }
-        /**
-         * 前台派活的 tool-result 在子 run 结束后才到，后台派活的 tool-result 是立即句柄。
-         * 这里都不能提前摘除 watchdog 登记：真正的收工信号是 `subagent-end`（在 emit 包装里注销）。
-         */
-        if (
-          event.type === 'tool-result' &&
-          activeDelegations.has(event.toolCallId) &&
-          !activeDelegations.get(event.toolCallId)?.toolName?.startsWith('agent-')
-        ) {
-          activeDelegations.delete(event.toolCallId)
-        }
-        // 子智能体的任何动静都算「它还活着」（看门狗判的是「完全没动静」）
-        if (
-          event.type === 'subagent-start' ||
-          event.type === 'subagent-event' ||
-          event.type === 'subagent-end'
-        ) {
-          const info = activeDelegations.get(event.toolCallId)
-          if (info) info.lastAt = Date.now()
-        }
+        if (event.type === 'tool-call') toolExecuted = true
         const now = Date.now()
-        // 首字（正文 / 思考 / 工具参数都算）：这次尝试「产出过内容」的判据
-        // （收尾时用它区分「上游回了个空响应」和「吐了半截失败」）
-        if (firstOutputAt === null && event.type !== 'error') firstOutputAt = now
         /**
          * 生成窗口：**只累计有输出增量的时间片**（见 `TurnGenClock`）。
          * 工具执行 / 等审批的空窗会被 `TPS_IDLE_GAP_MS` 整段丢弃，不再把 TPS 拽低。
@@ -2000,13 +1878,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         if (isOutputDelta(event)) markTurnOutputDelta(turnGenClock, now)
         emitEvent(event)
       }
-      /**
-       * ⚠️ 手动迭代 + `break` **不会**自动关掉生成器（只有 `for await` 会）。
-       * 不显式 `return()` 的话，引擎的 `finally` 不跑、`engine.done` 永远不 resolve ——
-       * 用户点停止后整轮就挂在这里。生成器已经跑完时 return() 是空操作。
-       */
-      await Promise.resolve(streamIterator.return?.()).catch(() => undefined)
-      // 收尾：流跑完 / 被中止都会 resolve（引擎在 finally 里收尾，不会悬挂）
+      clearWatchdogs()
       const finished = await engine.done
       const measured = finished.contextMeasurement
       const measuredTokens = measuredContextTokens(measured?.usage)
@@ -2023,19 +1895,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        * 原因之前，是为了让中止的那批在 `turn:finish` 之前就把卡片收干净。
        */
       await settleDelegations?.()
-      /**
-       * 这次尝试的收尾失败。两种形状走同一条路：
-       *
-       * - 流里已经报过错（`attemptError`）—— 典型是 AI SDK 自己的 3 次重试全失败。
-       *   **产出过内容也算失败**：多步续写时「下一步请求」撞上限流 / 断网，正文只吐了半截，
-       *   报成 `done` 会把半截回复当成完整回答落盘（用户看到「说一半就没了」还查不出原因）。
-       * - 上游静默回了个空响应（`finishReason` 归到 `other`，首字时刻仍为 null）。这条
-       *   必须带「无产出」限定：有工具调用的轮次最后一步也常归到 `other`。
-       *
-       * 抛出去交给统一的收场（`catch` 里的重试判定 + 只报一条错误）。文案优先用上游原文：
-       * 有流内错误时**别再拼一条**「上游返回空响应」—— 那正是提示重复的来源。
-       * 中止不算 —— 那是用户主动停。
-       */
+      settleDelegations = null
       /**
        * 上游已上报的用量：**失败的尝试也要收下**。下面马上就要 throw，`finished` 出了 try
        * 就取不到了，而断点续跑要靠这份 usage 累加（失败那几段白烧的 token 也得显示）。
@@ -2043,13 +1903,14 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       if (!rawUsage) {
         rawUsage = normalizeUsage(finished.totalUsage)
       }
-      if (
-        !runSignal.aborted &&
-        (attemptError !== null || (firstOutputAt === null && finished.finishReason === 'other'))
-      ) {
-        throw attemptFailure(
-          attemptError ?? '上游返回空响应（finishReason "other"，整轮没有任何内容）'
-        )
+      if (!runSignal.aborted) {
+        const failure = streamFailure(finished.finishReason)
+        if (failure && !failure.retryable) throw new Error(failure.message)
+        const message = attemptError ?? failure?.message
+        if (message !== undefined) throw attemptFailure(message)
+        if (!attemptProduced && !finished.loopStop && ['other', 'stop'].includes(finished.finishReason)) {
+          throw attemptFailure(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`)
+        }
       }
       // 续跑前那几段白烧的 token 一并计入（finish 帧只报最后一段的话，用户看到的数会少一截）
       rawUsage = mergeRawUsage(carriedUsage, rawUsage)
@@ -2078,8 +1939,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         emitEvent({ type: 'finish', finishReason: 'error', ...finishTiming(usage) })
         return finish('error', usage, watchdogFired)
       }
-      // 手动 break 出来的收尾：与 catch 里的中止分支同一语义，不算错误。
-      // 没 abort 就说明 fullStream 是自然流尽的，走下面的正常返回。
+      // 本地取消优先于上游 finishReason。
       if (runSignal.aborted) {
         const usage = rawUsage
           ? buildTurnUsage(rawUsage, startedAt, turnGenClock.genMs, contextTokens, stats.subagents)
@@ -2123,6 +1983,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        * 后台子智能体留着就是白烧 token、派活卡永远转圈。`settle` 内部吞掉一切，
        * 不影响下面的错误判定与重试决策。
        */
+      clearWatchdogs()
       await settleDelegations?.()
       settleDelegations = null
       // 失败尝试的用量先并进来：下面算 usage、以及「续跑时累加白烧的 token」都以它为准
@@ -2138,8 +1999,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         return finish('error', usage, watchdogFired)
       }
       // 用户主动中止：不算错误（桌面端同样是 aborted 语义）
-      const aborted = runSignal.aborted || /abort/i.test(message)
-      if (aborted) {
+      if (runSignal.aborted) {
         emitEvent({ type: 'finish', finishReason: 'aborted', ...finishTiming(usage) })
         return finish('aborted', usage)
       }
@@ -2169,7 +2029,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        * - `attemptProduced`：只判能续跑还不够 —— 续跑起点是上一次留下的断点，这一次请求
        *   一个字节都没吐就撞限流（并发上限一直没降下来时就是这样）若也清零，同样会无限重试。
        */
-      if (canResume && attemptProduced) retries = 0
+      // 同一断点的半截正文不会进入续跑上下文，不算推进；否则反复断流会无限重试。
+      if (canResume && attemptProduced && resumeSteps > stepsAtAttemptStart) retries = 0
       if (
         isRetryableAttemptError(err) &&
         !steered &&

@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "sonner";
 import { t } from '@fizz/i18n';
+import { localSessionOf, sessionById } from '@fizz/agent-kit/shared/lib/stores/slices/conversation/session-index';
 import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
 import { setUnauthorizedHandler } from "@fizz/agent-client/api";
 import {
@@ -39,21 +40,17 @@ import {
   loadActiveConversationId,
   loadBlankIntent,
 } from "@fizz/agent-kit/shared/lib/stores/slices/conversation";
+import { sessionAcp } from '../lib/session-acp';
 import type {
   QueuedMessage,
-  ChatTarget,
   ConvSlice,
 } from "@fizz/agent-kit/shared/lib/stores/slices/conversation";
 import type {
-  AcpPermissionMode,
   AiPermissionMode,
-  AiReasoningEffort,
   AskFollowupAnswer,
-  BrowserSettings,
   UploadFileRef,
 } from "@fizz/contracts";
 import { DEFAULT_BROWSER_SETTINGS } from "@fizz/contracts";
-import { DRAFT_PANEL_SCOPE } from '@fizz/agent-kit/shared/lib/panel-session';
 import { isConversationRunLoaded } from '@fizz/agent-kit/shared/lib/conversation-seen';
 export type { QueuedMessage };
 
@@ -104,21 +101,20 @@ export type { QueuedMessage };
 export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKey?: string) {
   const api = s.getApi();
   const draftTabKey = !conversationId ? tabKey : undefined;
-  const draft = draftTabKey ? s.conversationDrafts[draftTabKey] : undefined;
+  const sessionId = conversationId ?? (draftTabKey ? s.sessionIdsByTab[draftTabKey] : null) ?? null;
+  const session = sessionId ? sessionById(s, sessionId) : undefined;
+  // 清单尚未载入时，绑定地址仍然有效，不能把服务器操作降级为新建会话。
+  const persistence = session?.persistence ?? (conversationId ? 'persisted' : 'local');
   const activeSlice = conversationId ? s.slices[conversationId] : undefined;
   const acpScope = conversationId ? { conversationId } : draftTabKey;
-  /**
-   * 这个视图所属会话的「现场」：模型 / 思考强度 / MCP / 浏览器偏好。
-   *
-   * 从**会话清单项**派生（`null` = 新对话页读草稿）。store 上没有「当前会话的现场」
-   * 那份共享状态可读 —— 有它的时候，分屏两个标签就会互相污染。
-   */
-  const scoped = draftTabKey ? s.scopedSettingsOf(conversationId, draftTabKey) : s.scopedSettingsOf(conversationId);
-  // 工作区也是视图现场：分屏下不能把焦点会话的目录 / 本地远端归属投影给其他标签。
-  // 清单尚未载入时宁可没有工作区，也不能回落到别人的工作区。
-  const workspaceId = conversationId
-     ? (itemById(s.conversations, conversationId)?.workspaceId ?? '')
-    : draft ? draft.workspaceId : s.activeWorkspaceId;
+  const bindSetting = <T>(write: (value: T, id: string | null, key?: string) => void) =>
+    (value: T) => write(value, conversationId, draftTabKey);
+  const selectWorkspace = (workspaceId: string | null, openNewest = true, targetTabKey = draftTabKey) => {
+    if (targetTabKey) s.selectDraftWorkspace(targetTabKey, workspaceId);
+    else s.selectWorkspace(workspaceId, openNewest);
+  };
+  const scoped = session?.settings ?? s.scopedSettingsOf(conversationId);
+  const workspaceId = session ? session.workspaceId : conversationId ? '' : s.activeWorkspaceId;
 
   return {
     // 状态
@@ -173,24 +169,35 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 这个视图的会话显式设置的上下文窗口；null = 跟随当前模型上限 */
     contextWindowOverride: scoped.contextWindow ?? null,
     /** 设置这个会话的实际上下文窗口；null = 恢复跟随当前模型上限 */
-    setContextWindow: (contextWindow: number | null) =>
-      s.setContextWindow(contextWindow, conversationId, draftTabKey),
-    /** 改这个视图的会话的思考强度（新任务页 = 待定选择） */
-    setReasoningEffort: (effort: AiReasoningEffort | null) =>
-      draftTabKey ? s.setReasoningEffort(effort, conversationId, draftTabKey) : s.setReasoningEffort(effort, conversationId),
-    /**
-     * 新任务页选中的 ACP agent 的档位快照（模式 / 思考档）—— 那时还没有会话，
-     * 这排 pill 的数据只能来自探测（见 `probeDraftAcp`）。`null` = 没选 ACP。
-     */
-    draftAcp: conversationId ? activeSlice?.nextAcp ?? null : draft ? draft.acp : s.draftAcp,
-    chatDraftScope: conversationId ?? draft?.storageScope ?? DRAFT_PANEL_SCOPE,
+    setContextWindow: bindSetting(s.setContextWindow),
+    setReasoningEffort: bindSetting(s.setReasoningEffort),
+    // 保留浅比较所需的快照引用，写入只通过 acpFor 暴露。
+    stagedAcp: session?.acp ?? null,
+    acpFor: (pickerAgentId?: string) => sessionAcp({
+      sessionId, activeConversationId: conversationId, conversations: s.conversations,
+      chatTarget: scoped.chatTarget, draftAcp: session?.acp ?? null,
+      streaming: !!activeSlice?.streaming, runningConversations: s.runningConversations,
+      creatingConversation: !!draftTabKey && persistence !== 'local',
+      acpConfigLoading: !!activeSlice?.acpConfigLoading, acpConfigError: activeSlice?.acpConfigError ?? null,
+      setAcpAgentMode: s.setAcpAgentMode, setAcpThoughtLevel: s.setAcpThoughtLevel,
+      setAcpConfigOption: s.setAcpConfigOption,
+      setAcpPermissionMode: (mode) => s.setAcpPermissionMode(mode, conversationId),
+      probeDraftAcp: (agentId, modelId) => s.probeDraftAcp(agentId, modelId, acpScope),
+      setDraftAcpMode: (mode) => s.setDraftAcpMode(mode, acpScope),
+      setDraftAcpThought: (value) => s.setDraftAcpThought(value, acpScope),
+      setDraftAcpOption: (key, value) => s.setDraftAcpOption(key, value, acpScope),
+      setDraftAcpPermissionMode: (mode) => s.setDraftAcpPermissionMode(mode, draftTabKey),
+    }, pickerAgentId),
+    // 只投影字段：不能把每次新建的对象泄漏给隐藏标签的浅比较。
+    sessionId,
+    persistence,
+    isPersisted: persistence === 'persisted',
     acpConfigLoading: !!activeSlice?.acpConfigLoading,
     acpConfigError: activeSlice?.acpConfigError ?? null,
     /** 这个视图的会话允许使用的 MCP server id 清单（持久化在会话上；空 = 全不选） */
     mcpServerIds: scoped.mcpServerIds,
     /** 改选这个视图的会话可用的 MCP（全量覆盖） */
-    setMcpServerIds: (ids: string[]) =>
-      draftTabKey ? s.setMcpServerIds(ids, conversationId, draftTabKey) : s.setMcpServerIds(ids, conversationId),
+    setMcpServerIds: bindSetting(s.setMcpServerIds),
     workspaces: s.workspaces,
     conversations: s.conversations,
     /** 会话清单是否已成功拉过至少一遍（空 ≠ 没加载，见字段注释） */
@@ -285,7 +292,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 拉一次兜底窗口（已缓存时是 no-op；圆环挂载时调） */
     loadDefaultContextWindow: s.loadDefaultContextWindow,
     /** 「发送即建会话」正在创建：输入框的发送钮转圈（见 store 的同名字段） */
-    creatingConversation: draft ? draft.creating : s.creatingConversation,
+    creatingConversation: !!draftTabKey && persistence !== 'local',
     error: s.error,
     /** 全局错误条：未知斜线命令这类「一次性的提示」也走这里（与 store 其他错误同路） */
     setError: s.setError,
@@ -354,12 +361,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
       s.disconnect();
     },
     refresh: s.refresh,
-    /** 切工作区（会顺手选中它最近的会话） */
-    selectWorkspace: draftTabKey
-      ? (workspaceId: string | null, _openNewest = true) => s.selectDraftWorkspace(draftTabKey, workspaceId)
-      : s.selectWorkspace,
-    /** 新建工作区只设置新标签，不通过来源草稿的作用域包装。 */
-    selectDraftWorkspace: s.selectDraftWorkspace,
+    /** 切工作区；显式指定新标签时只写入该标签，不能修改来源会话。 */
+    selectWorkspace,
     /** 打开某个会话（会拉完整消息）；传 null 回到空态 */
     openConversation: s.openConversation,
     /** 会话历史加载失败后的重试（重跑 loadConversation） */
@@ -367,6 +370,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 重接一条进行中的对话（连接中断后把现场接回来；页面从后台回来时也会自动调） */
     reconnectRun: s.reconnectRun,
     newConversation: s.newConversation,
+    ensurePersisted: s.ensurePersisted,
+    // 异步命令创建会话后不能再使用提交前捕获的空会话地址。
+    sendToConversation: (id: string, text: string) => s.send(text, undefined, undefined, id),
     deleteConversation: s.deleteConversation,
     /**
      * 发送一轮。带上本视图的会话：分屏时两个标签同时可见，不能靠「谁是活跃会话」
@@ -450,15 +456,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     searchWorkspaceFileContents: s.searchWorkspaceFileContents,
     listAcpAgentSessions: s.listAcpAgentSessions,
     listAcpAgentModes: s.listAcpAgentModes,
-    setAcpAgentMode: s.setAcpAgentMode,
-    /** 切换 acp 会话的思考档（configOptions 的 thought_level，pi 用它） */
-    setAcpThoughtLevel: s.setAcpThoughtLevel,
-    /** 切换 acp 会话的其它配置项（permission mode / sandbox / multitask 这类） */
-    setAcpConfigOption: s.setAcpConfigOption,
-    /** 草稿页改其它配置项（还没建会话；建会话后逐项下发） */
-    setDraftAcpOption: acpScope
-      ? (configId: string, value: string | boolean) => s.setDraftAcpOption(configId, value, acpScope)
-      : s.setDraftAcpOption,
     deleteAcpAgentSession: s.deleteAcpAgentSession,
     /** 读一个工作区文本文件（二进制/过大返回 null） */
     readWorkspaceFile: s.readWorkspaceFile,
@@ -498,9 +495,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
       s.setPermissionMode(mode, conversationId),
     /** 命令沙箱开关（显式开启才隔离；没有可用后端的平台会拒绝执行命令） */
     setSandboxMode: s.setSandboxMode,
-    /** 本标签 ACP 会话的权限答复策略（confirm = 逐次问；allow = 应用层自动放行） */
-    setAcpPermissionMode: (mode: AcpPermissionMode) =>
-      s.setAcpPermissionMode(mode, conversationId),
     /** confirm 审批超时（分钟；0 = 不超时）与设置动作 */
     confirmTimeoutMin: s.confirmTimeoutMin,
     setConfirmTimeoutMin: s.setConfirmTimeoutMin,
@@ -532,21 +526,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * 选本轮后端：`{backend:'acp', configId:<agent id>}` 或 `{backend:'builtin', configId:<model id>}`。
      * 选的是**这个视图的会话**那一份 —— 分屏时在非焦点标签换模型，不该改焦点会话的待发目标。
      */
-    setChatTarget: (target: ChatTarget | null) =>
-      draftTabKey ? s.setChatTarget(target, conversationId, draftTabKey) : s.setChatTarget(target, conversationId),
-    /**
-     * 新任务页选中 ACP agent 时探一次它的档位（模式 / 思考档）。
-     * 幂等、不抛；失败只写 `draftAcp.error`，pill 退化成「默认档」。
-     */
-    probeDraftAcp: acpScope ? (agentId: string, modelId?: string) => s.probeDraftAcp(agentId, modelId, acpScope) : s.probeDraftAcp,
-    /** 新任务页选模式（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpMode: acpScope ? (mode: string | null) => s.setDraftAcpMode(mode, acpScope) : s.setDraftAcpMode,
-    /** 新任务页选思考档（null = 跟随 agent 默认）；会话建好时下发 */
-    setDraftAcpThought: acpScope ? (value: string | null) => s.setDraftAcpThought(value, acpScope) : s.setDraftAcpThought,
-    /** 新任务页选权限档（null = 每次询问）；建会话时随创建请求下发 */
-    setDraftAcpPermissionMode: draftTabKey ? (mode: AcpPermissionMode | null) => s.setDraftAcpPermissionMode(mode, draftTabKey) : s.setDraftAcpPermissionMode,
-    /** 清掉 ACP 草稿档位（切回内置 agent 时） */
-    clearDraftAcp: draftTabKey ? () => s.clearDraftAcp(draftTabKey) : s.clearDraftAcp,
+    setChatTarget: bindSetting(s.setChatTarget),
     clearError: s.clearError,
     /** 新建 / 更新一个 ACP agent：带 `id` 走更新、不带走新建（更新时刻意不传 models） */
     saveAcpAgent: s.saveAcpAgent,
@@ -704,11 +684,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      *
      * 与外部 playwright-mcp 的冲突**不用手动处理**：装配时内置浏览器工具会整组让位。
      */
-    saveBrowserSettings: (patch: Partial<BrowserSettings>) =>
-      draftTabKey ? s.setBrowserSettings(patch, conversationId, draftTabKey) : s.setBrowserSettings(patch, conversationId),
+    saveBrowserSettings: bindSetting(s.setBrowserSettings),
     /** 保存这个视图的会话的协作开关（每个会话独立；下一轮生效）。 */
-    saveCollaborationEnabled: (enabled: boolean) =>
-      draftTabKey ? s.setCollaborationEnabled(enabled, conversationId, draftTabKey) : s.setCollaborationEnabled(enabled, conversationId),
+    saveCollaborationEnabled: bindSetting(s.setCollaborationEnabled),
     /**
      * 保存系统监控偏好（总开关）。关掉后服务端**停止采样**、状态栏也不再渲染监控条 ——
      * 只传要改的字段（服务端「缺字段 = 保留」）。见设置页「系统监控」小节。
@@ -789,9 +767,10 @@ export function createAgentAppViewSnapshot(conversationId: string | null, tabKey
       (!conversationId || !!state.runningConversations[conversationId] === !!previousState.runningConversations[conversationId]) &&
       Object.keys(state).length === Object.keys(previousState).length &&
       Object.keys(state).every((key) => key === 'slices' || key === 'runningConversations' ||
-        (conversationId && (key === 'activeConversationId' || key === 'activeWorkspaceId')) ||
-        (key === 'conversationDrafts' && tabKey && conversationId === null &&
-          state.conversationDrafts[tabKey] === previousState!.conversationDrafts[tabKey]) ||
+        (conversationId && (key === 'activeConversationId' || key === 'activeWorkspaceId' || key === 'sessionIdsByTab')) ||
+        (conversationId && key === 'localSessions' && state.localSessions[conversationId] === previousState!.localSessions[conversationId]) ||
+        ((key === 'localSessions' || key === 'sessionIdsByTab') && tabKey && conversationId === null &&
+          localSessionOf(state, tabKey) === localSessionOf(previousState!, tabKey)) ||
         Object.is(state[key as keyof AgentStore], previousState![key as keyof AgentStore]))) {
       previousState = state;
       return previousView;

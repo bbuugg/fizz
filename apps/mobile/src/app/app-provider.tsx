@@ -22,6 +22,7 @@ import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { localSessionOf, localSessionsByTab } from '@fizz/agent-kit/shared/lib/stores/slices/conversation/session-index'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'
@@ -258,12 +259,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    const sessionKey = focusedTab && conversationOfTab(focusedTab) !== undefined ? focusedTab : null
   const sessionKeyRef = useRef(sessionKey)
   sessionKeyRef.current = sessionKey
-   const conversationDrafts = useAgentStore((s) => s.conversationDrafts)
+   const conversationDrafts = useAgentStore(localSessionsByTab)
    const focusedDraft = sessionKey ? conversationDrafts[sessionKey] : undefined
    const focusedWorkspaceId = focusedDraft ? focusedDraft.workspaceId : app.activeWorkspaceId
    const focusedWorkspace = app.workspaces.find((w) => w.id === focusedWorkspaceId)
    const draftWorkspaceList = Object.entries(conversationDrafts).map(([key, draft]) => `${key}=${draft.workspaceId ?? ''}`).join('\n')
-   const draftScopeList = Object.values(conversationDrafts).map((draft) => draft.storageScope).join('\n')
+   const draftScopeList = Object.values(conversationDrafts).map((draft) => draft.sessionId).join('\n')
   const activePanel = sessionKey ? panelSessions[sessionKey] : undefined
   const sideTab = activePanel?.sideTab ?? null
   /**
@@ -314,7 +315,7 @@ const containerWorkspaceIdList = app.workspaces
       '',
       data.conversations,
       data.workspaces,
-      data.conversationDrafts[tabKey] ? data.conversationDrafts[tabKey].workspaceId : data.activeWorkspaceId
+      data.sessionIdsByTab[tabKey] ? localSessionOf(data, tabKey)?.workspaceId ?? null : data.activeWorkspaceId
     )
     return {
       id: `panel-${++panelSeq}`,
@@ -948,7 +949,7 @@ const containerWorkspaceIdList = app.workspaces
       */
       const live = useAgentStore.getState()
       const existing = panelSessionsRef.current[targetKey]
-      const draft = live.conversationDrafts[targetKey]
+      const draft = localSessionOf(live, targetKey)
       const resolved = resolveTerminalCwd(
         conversationOfTab(targetKey) ?? null,
         draft ? draft.workspaceId : existing?.workspaceId,

@@ -424,6 +424,79 @@ describe('runAgent 的失败提示', () => {
     expect(events.filter((e) => e.type === 'compaction-abort')).toHaveLength(0)
   })
 
+  // 防止流卡死、假派活和上游异常被误判为正常完成或用户取消。
+  it('底层 next 不响应取消时仍能停止', async () => {
+    const controller = new AbortController()
+    streamText.mockImplementation(() => ({ fullStream: (async function* () {
+      queueMicrotask(() => controller.abort())
+      await new Promise(() => {})
+    })() }))
+    const result = await runAgent({ ...baseOptions(() => {}), signal: controller.signal })
+    expect(result.finishReason).toBe('aborted')
+  }, 1500)
+
+  it('父流等待期间启动的前台派活卡死时，仍由看门狗收尾', async () => {
+    streamText.mockImplementationOnce((opts) => ({ fullStream: (async function* () {
+      await opts.tools['agent-explorer'].execute({ task: '查看' }, { toolCallId: 't' })
+    })() })).mockImplementationOnce(() => ({ fullStream: (async function* () {
+      await new Promise(() => {})
+    })() }))
+    const result = await runAgent({
+      ...baseOptions(() => {}), subagentIdleTimeoutMs: 30,
+      assemble: () => ({ instructions: 'SYS', capabilities: { subagents: { ids: ['explorer'] } } })
+    })
+    expect(result.finishReason).toBe('error')
+    expect(result.error).toContain('made no progress')
+  }, 1500)
+
+  it('抛出的上游 AbortError 也不等于用户取消', async () => {
+    streamText.mockImplementationOnce(() => { throw Object.assign(new Error('Request aborted'), { name: 'AbortError' }) })
+      .mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '恢复' }]))
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('done')
+  })
+
+  it('未启动就返回的派活不应触发超时', async () => {
+    streamText.mockImplementation(() => ({ fullStream: (async function* () {
+      yield { type: 'tool-call', toolName: 'agent-test', toolCallId: 't', input: {} }
+      yield { type: 'tool-result', toolName: 'agent-test', toolCallId: 't', output: 'not started' }
+      await new Promise(resolve => setTimeout(resolve, 30))
+      yield { type: 'text-delta', text: '继续' }
+    })() }))
+    const result = await runAgent({ ...baseOptions(() => {}), subagentIdleTimeoutMs: 5 })
+    expect(result.finishReason).toBe('done')
+  })
+
+  it.each(['length', 'content-filter', 'error', 'aborted'])('上游 %s 不算完成或主动取消', async finishReason => {
+    streamText.mockImplementation(() => fakeStream([{ type: 'text-delta', text: '部分' }, { type: 'finish', finishReason }]))
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('error')
+    if (finishReason === 'length' || finishReason === 'content-filter') expect(streamText).toHaveBeenCalledTimes(1)
+  })
+
+  it('在同一个断点反复收到半截正文和上游中断，不能无限重置重试次数', async () => {
+    streamText.mockImplementationOnce(opts => ({ fullStream: (async function* () {
+      yield { type: 'tool-call', toolName: 'echo', toolCallId: 't', input: {} }
+      yield { type: 'tool-result', toolName: 'echo', toolCallId: 't', output: 'ok' }
+      await opts.prepareStep({ messages: opts.messages, stepNumber: 1 })
+      yield { type: 'abort' }
+    })() })).mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '部分' }, { type: 'abort' }]))
+      .mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '不应重跑' }]))
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('error')
+    expect(streamText).toHaveBeenCalledTimes(2)
+  })
+
+  it('网关 aborted 错误仍可重试', async () => {
+    streamText.mockReturnValueOnce(fakeStream([{ type: 'error', error: new Error('Request aborted by upstream') }]))
+      .mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '恢复' }]))
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('done')
+    expect(streamText).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['stop', 'other'])('空白增量 + %s 仍按空响应重试', async finishReason => {
+    streamText.mockImplementation(() => fakeStream([{ type: 'text-delta', text: ' ' }, { type: 'finish', finishReason }]))
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('error')
+    expect(streamText).toHaveBeenCalledTimes(2)
+  })
+
   it('流内已报错且整轮无内容时，只下发一条错误（不再追加「上游返回空响应」）', async () => {
     streamText.mockImplementation(() => fakeStream([{ type: 'error', error: new Error(UPSTREAM_ERROR) }]))
 

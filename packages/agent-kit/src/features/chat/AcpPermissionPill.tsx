@@ -5,7 +5,6 @@ import { CHAT_ICON_PILL, PermissionPillContent } from "@fizz/agent-kit/features/
 import { IconTip } from "@fizz/agent-kit/shared/components/IconTip";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import { draftAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 
 /** ACP 权限档的中文名（pill 的 tooltip / aria / 面板选项共用） */
 const ACP_PERMISSION_LABELS = {
@@ -35,35 +34,16 @@ function AcpPermissionIcon({ mode }: { mode: "confirm" | "allow" }) {
  * ⚠️ ACP 没有运行时可设的「权限等级」：agent 自己配成 `deny` 时它根本不发请求，放宽无从谈起
  * —— `allow` 只是把它的 **ask** 变成放行。
  *
- * **草稿页（「开始新对话」，还没有会话）同样常驻**：选中 ACP agent 就要能选这一档。
- * 以前只认会话，于是每开一个新 ACP 会话都得先发出第一条消息、等会话建出来，这颗 pill
- * 才冒出来 —— 第一轮只能在缺省档下跑。草稿的选择记在 `draftAcp.permissionMode` 上，
- * 建会话时随创建请求一起落库（见 `newConversation`），所以第一轮就按用户选的档走。
+ * 首次发送前的选择也由会话配置管理，首轮即生效。
  *
  * 面板与内置权限共用 `PermissionPillContent`：小标题 + 紧凑单行选项，不带逐项说明；
  * 只统一外观，不改变 ACP 的两档授权语义。
  */
 export function AcpPermissionPill({ app }: { app: AgentApp }) {
   const t = useT();
-  const conversation = app.conversations.find(
-    (c) => c.id === app.activeConversationId,
-  );
-  /** 草稿页选中 ACP agent 就能选；尚未懒探出 `draftAcp` 时也显示已记住的权限。 */
-  const isDraft = !conversation && app.chatTarget?.backend === "acp";
-  if (conversation?.backend !== "acp" && !isDraft) return null;
-  const draft = isDraft ? app.draftAcp : null;
-  const chosen = conversation
-    ? conversation.acpPermissionMode
-    : app.chatTarget?.backend === "acp" && app.chatTarget.configId
-      ? draftAcpPermissionMode(app.chatTarget.configId, draft)
-      : null;
-  const mode: "confirm" | "allow" = chosen === "allow" ? "allow" : "confirm";
-  const onValueChange = (value: string): void => {
-    const next: "confirm" | "allow" = value === "allow" ? "allow" : "confirm";
-    // 已有会话：立刻落盘并回写清单；草稿页：先记下，建会话时下发
-    if (conversation) app.setAcpPermissionMode(next);
-    else app.setDraftAcpPermissionMode(next);
-  };
+  const { permission: mode, setPermission } = app.acpFor();
+  if (!mode) return null;
+  const onValueChange = (value: string): void => setPermission(value === 'allow' ? 'allow' : 'confirm');
   return (
     <Select
       value={mode}

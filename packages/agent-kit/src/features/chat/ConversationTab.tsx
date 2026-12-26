@@ -294,7 +294,7 @@ export function ConversationTab({
    * `browserVisible` 决定连上时是否自动启动：浏览器面板正被看着才自动拉起，后台标签只订阅。
    */
   const browserTabs = panel?.browserTabs ?? []
-  const browserSessionId = conversationId ?? key
+  const browserSessionId = app.sessionId ?? key
   const browserVisible = active && sideTab !== null && isBrowserTabKey(sideTab)
   const browser = useBrowserSession(browserSessionId, browserTabs.length > 0, browserVisible)
   const pendingNewBrowserTabFocus = useRef(false)
@@ -349,7 +349,7 @@ export function ConversationTab({
       base.browserTabs.some((tab) => tab.engineTabId !== null) ? closeAllBrowserTabs(base) : null
     )
   }, [browserClosed, key, patchPanelOf])
-  /** 草稿会话的临时浏览器数据：关闭最后一个浏览器标签 / 关闭标签 / 转正式会话时清掉 */
+  /** 仅丢弃未保存的现场时清理；首发沿用同一 profile 和引擎页面。 */
   const browserStarted = browser.started
   const draftStartedRef = useRef(false)
   const draftCleanupIdRef = useRef<string | null>(null)
@@ -357,11 +357,11 @@ export function ConversationTab({
   useEffect(() => {
     if (!conversationId) {
       wasDraftRef.current = true
-      draftCleanupIdRef.current = key
+      draftCleanupIdRef.current = browserSessionId
       if (browserStarted) draftStartedRef.current = true
       return
     }
-    if (wasDraftRef.current && draftCleanupIdRef.current && draftStartedRef.current) {
+    if (wasDraftRef.current && draftCleanupIdRef.current && draftCleanupIdRef.current !== browserSessionId && draftStartedRef.current) {
       const api = useAgentStore.getState().getApi()
       void api?.clearConversationBrowserData(draftCleanupIdRef.current).catch(() => undefined)
       patchPanelOf(key, (base) => resetBrowserTabsForNewSession(base))
@@ -369,7 +369,7 @@ export function ConversationTab({
     wasDraftRef.current = false
     draftStartedRef.current = false
     draftCleanupIdRef.current = null
-  }, [conversationId, key, browserStarted, patchPanelOf])
+  }, [conversationId, browserSessionId, key, browserStarted, patchPanelOf])
   useEffect(
     () => () => {
       if (!wasDraftRef.current || !draftCleanupIdRef.current || !draftStartedRef.current) return
@@ -795,7 +795,7 @@ export function ConversationTab({
         content: (
           <BrowserPane
             key={browserTab.id}
-            conversationId={conversationId ?? key}
+            conversationId={browserSessionId}
             engineTabId={browserTab.engineTabId}
             browser={browser}
             visible={active && sideTab === tabKey}
@@ -1237,7 +1237,7 @@ export function ConversationTab({
           <StreamdownCodeRunProvider
             onRunCommand={hasDirectory && !isRemote ? runCodeCommand : null}
           >
-            <ChatPanel app={app} panelKey={key} draftKey={app.chatDraftScope} composerRef={composerRef} active={active} />
+            <ChatPanel app={app} panelKey={key} draftKey={app.sessionId ?? key} composerRef={composerRef} active={active} />
           </StreamdownCodeRunProvider>
         </div>
         <SidePanel
@@ -1254,7 +1254,7 @@ export function ConversationTab({
           containerWidth={contentWidth}
           // 宽度与最大化状态都是**按会话**持久化的偏好（跨刷新要留着），所以作用域是会话 id；
           // 草稿按各自的存档地址隔离，不共用宽度 / 全屏状态。
-           scope={app.chatDraftScope}
+           scope={app.sessionId ?? key}
         />
       </div>
     </div>

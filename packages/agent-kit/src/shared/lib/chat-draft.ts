@@ -4,10 +4,8 @@
  * ## 为什么按「会话」存，而不是按标签 key
  *
  * 草稿要在**刷新之后**读得回来，所以键必须跨刷新稳定 —— 那是会话 id（地址），不是标签 key
- * （标签 key 是运行期身份，刷新后是新的）。「新对话」页还没有会话，各自生成随机存档地址
- * `draft:<uuid>`，刷新时枚举有正文的存档恢复；发出第一条消息、标签指向会话之后，
- * 输入框会把存档搬到会话 id 下（见 `prompt-input.tsx` 的 `PromptInputProvider`）。
- * 拿 `activeConversationId` 当键是不行的：新对话还没建会话时无处可存。
+ * （标签 key 是运行期身份，刷新后是新的）。新对话在打开时预分配最终 UUID，首次发送
+ * 不改变正文地址。只有带工作区标记的本地 UUID 需要恢复。
  *
  * 键直接拼在 localStorage 的 key 上（一个会话一条），刷新后按同一个键读回，
  * 不需要维护一份索引或整份 JSON。
@@ -17,6 +15,8 @@
  * localStorage 可能被隐私模式禁用、也可能配额满。任何异常都只放弃落盘，内存里的草稿
  * 不受影响 —— 与 `assistant-history.ts` / 其他客户端偏好的口径一致。
  */
+
+import { isLocalConversationId } from '@fizz/contracts/types'
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
 const WORKSPACE_PREFIX = 'fizz.agent.chat.draftWorkspace.v1:'
@@ -32,10 +32,16 @@ export function storedNewChatDrafts(): string[] {
       const key = localStorage.key(i)
       if (!key?.startsWith(PREFIX)) continue
       const scope = key.slice(PREFIX.length)
-      if (scope.startsWith('draft:') && localStorage.getItem(key)) scopes.push(scope)
+      if (isLocalConversationId(scope) && localStorage.getItem(WORKSPACE_PREFIX + scope) !== null && localStorage.getItem(key)) scopes.push(scope)
     }
   } catch { /* 存储禁用时只使用内存。 */ }
   return scopes
+}
+
+/** 绑定只注销本地会话标志；输入框可能已经写入下一条消息，不能清正文或撤销写入。 */
+export function markChatPersisted(key: string): void {
+  draftWorkspaces.delete(key)
+  try { localStorage.removeItem(WORKSPACE_PREFIX + key) } catch { /* 存储禁用 */ }
 }
 
 export function saveDraftWorkspace(scope: string, workspaceId: string | null): void {

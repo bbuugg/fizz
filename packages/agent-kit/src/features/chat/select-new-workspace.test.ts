@@ -30,25 +30,22 @@ describe('selectNewWorkspace', () => {
     expect(tabs.openNewConversationTab).not.toHaveBeenCalled()
   })
 
-  it('只设置新标签的工作区，不能调用来源草稿的 selectWorkspace', () => {
+  it('只设置新标签的工作区，不能隐式使用来源标签', () => {
     const app = {
       selectWorkspace: vi.fn(),
-      selectDraftWorkspace: vi.fn(),
       openConversation: vi.fn().mockResolvedValue(undefined),
     } as unknown as AgentApp
     const workspace = { id: 'ws-new' } as AgentWorkspace
 
     selectNewWorkspace(app, workspace)
 
-    expect(app.selectWorkspace).not.toHaveBeenCalled()
-    expect(app.selectDraftWorkspace).toHaveBeenCalledWith('chat:new', 'ws-new')
+    expect(app.selectWorkspace).toHaveBeenCalledExactlyOnceWith('ws-new', false, 'chat:new')
     expect(app.openConversation).toHaveBeenCalledWith(null)
   })
 
   it('顺手开一颗新对话标签（主区域可能停在别的标签上）', () => {
     const app = {
       selectWorkspace: vi.fn(),
-      selectDraftWorkspace: vi.fn(),
       openConversation: vi.fn().mockResolvedValue(undefined),
     } as unknown as AgentApp
     tabs.openNewConversationTab.mockClear()

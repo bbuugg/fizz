@@ -56,17 +56,7 @@ export interface CoreSlice {
   defaultContextWindow: number | null
   /** 拉一次兜底窗口（已缓存时不重复拉）；失败静默 —— 圆环按默认值展示 */
   loadDefaultContextWindow: () => Promise<void>
-  /**
-   * 「发送即建会话」正在创建（只由 `runRound` 在 `newConversation` 期间置位）。
-   *
-   * 输入框据此把发送钮换成转圈：ACP 那条路要起外部 agent 进程 + `session/new`，
-   * 从按键到会话可用有几秒钟完全没反馈，用户会以为没点上而反复点（用户报过）。
-   *
-   * ⚠️ 与 `streaming` 是两件事：这时这一轮还没开跑。会话建好后立刻熄（见 `newConversation`
-   * 的 `done`），**不要**拖到 `streamChat` 返回。
-   */
-  creatingConversation: boolean
-  }
+}
 
 const createCoreSlice: StateCreator<AgentStore, [], [], CoreSlice> = (set, get) => ({
   error: null,
@@ -92,7 +82,6 @@ const createCoreSlice: StateCreator<AgentStore, [], [], CoreSlice> = (set, get) 
       // 纯展示信息：拿不到就按默认窗口展示，不值得弹错打扰
     }
   },
-  creatingConversation: false
 })
 
 export type AgentStore = CoreSlice &
@@ -113,8 +102,8 @@ export const useAgentStore = create<AgentStore>()((set, get, storeApi) => ({
 
 subscribeConversationDrafts((event) => {
   const store = useAgentStore.getState()
-  if (event.type === 'open') store.createConversationDraft(event.tabKey, event.storageScope)
-  else store.dropConversationDraft(event.tabKey)
+  if (event.type === 'open') return store.createConversationDraft(event.tabKey, event.sessionId)
+  store.dropConversationDraft(event.tabKey, event.boundConversationId)
 })
 
 /** 队列可能由另一个设备或服务端自动泵修改；事件只作失效信号，详情仍从 API 取权威值。 */

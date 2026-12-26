@@ -21,12 +21,12 @@ import { agentAppFrom, createAgentAppViewSnapshot, createAgentShellSnapshot, sam
 
 it('外壳订阅忽略流式切片，但连接、焦点、草稿与权限变化正常发布', () => {
   const base = { slices: {}, runningConversations: {}, activeConversationId: null, permissionMode: 'confirm',
-    conversationDrafts: {}, connected: false } as unknown as AgentStore
+    sessionIdsByTab: {}, localSessions: {}, connected: false } as unknown as AgentStore
   const snapshot = createAgentShellSnapshot()
   expect(snapshot(base)).toBe(base)
   expect(snapshot({ ...base, slices: {}, runningConversations: { a: true } })).toBe(base)
   for (const extra of [{ activeConversationId: 'changed' }, { permissionMode: 'full' as const },
-    { conversationDrafts: {} }, { connected: true }]) {
+    { localSessions: {} }, { connected: true }]) {
     const next = { ...base, ...extra }
     expect(snapshot(next)).toBe(next)
     snapshot(base)
@@ -90,9 +90,11 @@ function makeStore(extra: Record<string, unknown> = {}) {
 describe('agentAppFrom：读的是本视图那条会话的现场', () => {
   it('两个空会话按标签分别投影工作区 / 创建状态 / 存档地址，动作带上草稿身份', () => {
     const { store, argsOf } = makeStore({
-      conversationDrafts: {
-        a: { workspaceId: 'ws-a', acp: null, creating: true, storageScope: 'draft:unique-a' },
-        b: { workspaceId: null, acp: null, creating: false, storageScope: 'draft:unique-b' },
+      sessionIdsByTab: { a: 'unique-a', b: 'unique-b' },
+      localSessions: {
+        'unique-a': { workspaceId: 'ws-a', acp: null, persistence: 'creating', sessionId: 'unique-a' },
+        'unique-b': { workspaceId: null, acp: { agentId: 'agent' }, persistence: 'local', sessionId: 'unique-b',
+          settings: { ...SCOPED, chatTarget: { backend: 'acp', configId: 'agent' } } },
       },
     })
     const a = agentAppFrom(store, null, 'a')
@@ -101,17 +103,18 @@ describe('agentAppFrom：读的是本视图那条会话的现场', () => {
     expect(b.activeWorkspaceId).toBeNull()
     expect(a.creatingConversation).toBe(true)
     expect(b.creatingConversation).toBe(false)
-    expect(a.chatDraftScope).not.toBe(b.chatDraftScope)
+    expect(a.sessionId).not.toBe(b.sessionId)
     b.setChatTarget(SCOPED.chatTarget)
     b.setMcpServerIds(['mcp-b'])
     b.setReasoningEffort('low')
     b.saveBrowserSettings({ enabled: true })
     b.selectWorkspace('ws-b', false)
-    b.setDraftAcpMode('code')
-    b.setDraftAcpThought('high')
-    b.setDraftAcpOption('sandbox', true)
-    b.setDraftAcpPermissionMode('allow')
-    void b.probeDraftAcp('agent')
+    const acp = b.acpFor()
+    void acp.setMode('code')
+    void acp.setThought('high')
+    void acp.setOption('sandbox', true)
+    acp.setPermission('allow')
+    expect(b).not.toHaveProperty('setDraftAcpMode')
     void b.send('hello')
     expect(argsOf('setChatTarget')).toEqual([SCOPED.chatTarget, null, 'b'])
     expect(argsOf('setMcpServerIds')).toEqual([['mcp-b'], null, 'b'])
@@ -122,7 +125,7 @@ describe('agentAppFrom：读的是本视图那条会话的现场', () => {
     expect(argsOf('setDraftAcpThought')).toEqual(['high', 'b'])
     expect(argsOf('setDraftAcpOption')).toEqual(['sandbox', true, 'b'])
     expect(argsOf('setDraftAcpPermissionMode')).toEqual(['allow', 'b'])
-    expect(argsOf('probeDraftAcp')).toEqual(['agent', undefined, 'b'])
+    expect(acp.needsProbe).toBe(false)
     expect(argsOf('send')).toEqual(['hello', undefined, undefined, null, 'b'])
   })
   it('工作区随本视图会话走，切换焦点不会改变远端工作区', () => {
@@ -171,12 +174,13 @@ describe('sameAgentAppView：隐藏标签只响应自己的现场变化', () => 
     let projections = 0
     const { store } = makeStore({ getApi: () => null, scopedSettingsOf: () => { projections++; return SCOPED } })
     // 真 store 的根字段可枚举，模拟它的更新方式。
-    const base = { ...Object.fromEntries(['slices', 'conversations', 'workspaces', 'models', 'acpAgents',
+    const base = { localSessions: {}, sessionIdsByTab: {}, ...Object.fromEntries(['slices', 'conversations', 'workspaces', 'models', 'acpAgents',
       'mcpServers', 'runningConversations', 'getApi', 'scopedSettingsOf'].map(key => [key, store[key as keyof AgentStore]])) } as unknown as AgentStore
     const snapshot = createAgentAppViewSnapshot(VIEW)
     const first = snapshot(base)
     snapshot({ ...base, slices: { ...base.slices, other: {} as never } })
     expect(projections).toBe(1)
+    expect(snapshot({ ...base, localSessions: { other: {} as never }, sessionIdsByTab: { tab: 'other' } })).toBe(first)
     expect(snapshot({ ...base, runningConversations: { other: true } })).toBe(first)
     expect(projections).toBe(1)
   })
@@ -239,7 +243,7 @@ describe('sameAgentAppView：隐藏标签只响应自己的现场变化', () => 
   it('两个相同设置的草稿仍保留各自动作身份', () => {
     const { store, calls } = makeStore({
       getApi: () => null,
-      conversationDrafts: {},
+      sessionIdsByTab: {}, localSessions: {},
     })
     const a = createAgentAppViewSnapshot(null, 'chat:a')(store)
     const b = createAgentAppViewSnapshot(null, 'chat:b')(store)
@@ -279,12 +283,25 @@ describe('agentAppFrom：写动作带上本视图的 id', () => {
     expect(argsOf('steer')[3]).toBe(VIEW)
   })
 
+  it('显式目标工作区不改来源标签，能力探测仍绑定来源会话', () => {
+    const { store, argsOf } = makeStore({
+      sessionIdsByTab: { a: 'first' },
+      localSessions: { first: { sessionId: 'first', persistence: 'local', acp: null,
+        settings: { ...SCOPED, chatTarget: { backend: 'acp', configId: 'agent' } } } },
+    })
+    const app = agentAppFrom(store, null, 'a')
+    app.selectWorkspace('ws-new', false, 'b')
+    void app.acpFor().probe?.()
+    expect(argsOf('selectDraftWorkspace')).toEqual(['b', 'ws-new'])
+    expect(argsOf('probeDraftAcp')).toEqual(['agent', undefined, 'a'])
+  })
+
   it('权限档也带视图 id', () => {
-    const { store, argsOf } = makeStore()
+    const { store, argsOf } = makeStore({ conversations: [{ id: VIEW, backend: 'acp', configId: 'agent' }] })
     const app = agentAppFrom(store, VIEW)
 
     app.setPermissionMode('full')
-    app.setAcpPermissionMode('allow')
+    app.acpFor().setPermission('allow')
 
     expect(argsOf('setPermissionMode')[1]).toBe(VIEW)
     expect(argsOf('setAcpPermissionMode')[1]).toBe(VIEW)

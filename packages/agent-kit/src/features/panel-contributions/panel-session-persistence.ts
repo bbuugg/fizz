@@ -69,7 +69,7 @@ export function restorePanelSession(): boolean {
       conversationEntries.push({
         key: tab.key,
         conversationId: tab.conversationId,
-        ...(tab.storageScope ? { storageScope: tab.storageScope } : {})
+        ...(tab.sessionId ? { sessionId: tab.sessionId } : {})
       })
     } else {
       toolEntries.push(tab.tool)
@@ -79,10 +79,11 @@ export function restorePanelSession(): boolean {
   // 先写元数据再替换面板状态：openKeys 变化会触发会话标签回收，目标表必须先就位
   if (toolEntries.length > 0) restoreToolTabs(toolEntries)
   if (conversationEntries.length > 0) restoreConversationTabs(conversationEntries)
+  // 正文扫描与布局恢复按同一个 UUID 去重。
+  const ids = useAgentStore.getState().sessionIdsByTab
   restoredDrafts = new Set(
-    conversationEntries
-      .filter((entry) => entry.conversationId === null && entry.storageScope)
-      .map((entry) => entry.storageScope as string)
+    conversationEntries.flatMap(({ key, conversationId }) =>
+      conversationId === null && ids[key] ? [ids[key]] : []),
   )
   replacePanelState(snapshot.state)
 
@@ -97,18 +98,18 @@ export function restorePanelSession(): boolean {
 
 function collectSnapshotEntries(): PersistedPanelTab[] {
   const state = getPanelState()
-  const drafts = useAgentStore.getState().conversationDrafts
+  const ids = useAgentStore.getState().sessionIdsByTab
   const entries: PersistedPanelTab[] = []
   for (const key of allTabKeys(state)) {
     if (isConversationTabKey(key)) {
       const conversationId = conversationOfTab(key)
       if (conversationId === undefined) continue
-      const storageScope = conversationId === null ? drafts[key]?.storageScope : undefined
+      const sessionId = conversationId === null ? ids[key] : undefined
       entries.push({
         kind: 'conversation',
         key,
         conversationId,
-        ...(storageScope ? { storageScope } : {})
+        ...(sessionId ? { sessionId } : {})
       })
       continue
     }

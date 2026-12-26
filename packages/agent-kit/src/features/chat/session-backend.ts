@@ -14,7 +14,7 @@ export function activeConversationIsAcp(app: AgentApp): boolean {
  *
  * 会话已定型就以会话为准；**没有会话时看 `chatTarget`** —— 「开始新对话」页现在允许
  * 直接选外部 Agent（见 ModelSelect 的 ACP 组），所以这一支不是兜底，是新任务页的正路：
- * 选中即写 `chatTarget`，档位由 `probeDraftAcp` 探回来（见 `AcpModePill` 的草稿分支）。
+ * 选中即写 `chatTarget`，`AcpOptionsPanel` 通过 `app.acpFor(agent.id)` 读取可用档位。
  */
 export function turnIsAcp(app: Pick<AgentApp, 'conversations' | 'activeConversationId' | 'chatTarget'>): boolean {
   const conversation = app.conversations.find(

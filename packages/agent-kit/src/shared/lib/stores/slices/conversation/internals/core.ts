@@ -8,11 +8,9 @@ import type {
   AgentBackend,
   AgentChatMessage,
   ConversationQueueOperation,
-  AiReasoningEffort,
 } from "@fizz/contracts/agent-api";
 import type { AiModelEntry, QueuedMessage } from "@fizz/contracts/types";
 import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
-import { type BrowserSettings } from "@fizz/contracts";
 import { loadLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { draftAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import { pruneAcpOptionValues } from "@fizz/agent-kit/shared/lib/acp-options";
@@ -22,8 +20,9 @@ import {
 } from "@fizz/agent-kit/shared/lib/acp-capability-cache";
 import { errorMessage } from "@fizz/agent-kit/shared/lib/stores/shared";
 import type { AcpProbeResult } from "@fizz/acp";
-import { emptySlice, SLICE_KEEP } from "../state";
+import { emptyDraftSettings, emptySlice, SLICE_KEEP } from "../state";
 import type { ConvSlice, ScopedSettings, DraftAcpState, AcpDraftScope } from "../types";
+import { localSessionOf, updateLocalSession } from '../session-index';
 import type { ConvDeps } from "./context";
 import { saveQueue, saveQueuePaused } from "../storage";
 import { itemById } from '@fizz/agent-kit/shared/lib/list-index';
@@ -179,17 +178,16 @@ export function createConversationCore(deps: ConvDeps) {
    *
    * ## 规则
    *
-   * - `null`（新对话页）→ `draftSettings`：还没有会话，那份待定选择只活在内存里；
-   * - 会话 → 清单项派生；清单里还没有它（刚建出来、清单没刷到）时同样退回草稿 ——
-   *   那份选择正是建它用的，第一轮不能因为「清单慢半拍」变成「请先选择模型」。
+   * - 新对话按显式标签读取，不保存无主配置。
+   * - 清单未到或标签已关闭时返回空配置，绝不能借用其他会话的选择。
    */
   const scopedSettingsOf = (conversationId: string | null, draftTabKey?: string): ScopedSettings => {
     const s = get();
-    if (!conversationId && draftTabKey) return s.conversationDrafts[draftTabKey]?.settings ?? s.draftSettings;
-    const conv = conversationId
-      ? itemById(s.conversations, conversationId)
-      : undefined;
-    if (!conv) return { ...s.draftSettings };
+    if (!conversationId) return draftTabKey
+      ? localSessionOf(s, draftTabKey)?.settings ?? emptyDraftSettings()
+      : emptyDraftSettings();
+    const conv = itemById(s.conversations, conversationId);
+    if (!conv) return emptyDraftSettings();
     const slice = s.slices[conv.id];
     const chatTarget = targetFromConversation(slice?.nextAgentTarget ?? conv);
     const draft = slice?.nextAcp;
@@ -213,27 +211,23 @@ export function createConversationCore(deps: ConvDeps) {
 
   const writeDraftSettings = (patch: Partial<ScopedSettings>, tabKey?: string): void => {
     set((s) => {
-      if (!tabKey) return { draftSettings: { ...s.draftSettings, ...patch } };
-      const draft = s.conversationDrafts[tabKey];
-      return draft ? { conversationDrafts: { ...s.conversationDrafts, [tabKey]: {
-        ...draft, settings: { ...draft.settings, ...patch },
-      } } } : s;
+      if (!tabKey) return s;
+      const draft = localSessionOf(s, tabKey);
+      return draft ? updateLocalSession(s, { ...draft, settings: { ...draft.settings, ...patch } }) : s;
     });
   };
   const draftAcpOf = (tabKey?: AcpDraftScope): DraftAcpState | null =>
     typeof tabKey === 'object' ? readSlice(tabKey.conversationId).nextAcp ?? null :
-    tabKey ? get().conversationDrafts[tabKey]?.acp ?? null : get().draftAcp;
+    tabKey ? localSessionOf(get(), tabKey)?.acp ?? null : null;
   const writeDraftAcp = (update: (acp: DraftAcpState | null) => DraftAcpState | null, tabKey?: AcpDraftScope): void => {
     if (typeof tabKey === 'object') {
       writeSlice(tabKey.conversationId, (slice) => ({ ...slice, nextAcp: update(slice.nextAcp ?? null) }));
       return;
     }
     set((s) => {
-      if (!tabKey) return { draftAcp: update(s.draftAcp) };
-      const draft = s.conversationDrafts[tabKey];
-      return draft ? { conversationDrafts: { ...s.conversationDrafts, [tabKey]: {
-        ...draft, acp: update(draft.acp),
-      } } } : s;
+      if (!tabKey) return s;
+      const draft = localSessionOf(s, tabKey);
+      return draft ? updateLocalSession(s, { ...draft, acp: update(draft.acp) }) : s;
     });
   };
 
@@ -309,9 +303,10 @@ export function createConversationCore(deps: ConvDeps) {
    */
 
   const probeDraftAcp = async (agentId: string, modelId?: string, draftTabKey?: AcpDraftScope): Promise<void> => {
+    if (!draftTabKey || (typeof draftTabKey === 'string' && !localSessionOf(get(), draftTabKey))) return;
     const current = draftAcpOf(draftTabKey);
     const sameAgent = current?.agentId === agentId;
-    const same = sameAgent && current.modelId === modelId;
+    const same = sameAgent && current.modelId === modelId && !current.needsProbe;
     const key = JSON.stringify([agentId, modelId ?? null]);
     const matches = (draft: typeof current): boolean => draft?.agentId === agentId && draft.modelId === modelId;
     const seed = {
@@ -432,7 +427,8 @@ export function createConversationCore(deps: ConvDeps) {
   };
 
   const targetWrites = new Map<string, Promise<unknown>>();
-  const targetRequests = new Map<string, symbol>();
+  // 对象身份区分模型请求，同时记录排在它后面的乐观配置，防止旧整包回显覆盖新选择。
+  const targetRequests = new Map<string, { edits: Record<string, unknown> }>();
   const switchingTargets = new Set<string>();
 
   /**
@@ -474,7 +470,7 @@ export function createConversationCore(deps: ConvDeps) {
       if (before && before.backend === target?.backend && before.configId === target?.configId &&
           before.modelId === target?.modelId) return;
     }
-    const request = Symbol();
+    const request = { edits: {} };
     targetRequests.set(conversationId, request);
     if (switching) {
       switchingTargets.add(conversationId);
@@ -530,7 +526,7 @@ export function createConversationCore(deps: ConvDeps) {
           const conversation = result.conversation;
           const { messages, ...summary } = conversation;
           set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId
-            ? { ...c, ...summary, messageCount: messages.length }
+            ? { ...c, ...summary, ...request.edits, messageCount: messages.length }
             : c) }));
           writeSlice(conversationId, (slice) => slice.streaming || slice.request
             ? slice : { ...slice, messages });
@@ -593,130 +589,30 @@ export function createConversationCore(deps: ConvDeps) {
       });
   };
 
-  /** 把会话的思考强度持久化（fire-and-forget，同 persistTarget 的约定） */
-
-  const persistReasoningEffort = (
-    conversationId: string,
-    effort: AiReasoningEffort | null,
+  /** 常规配置只有这一个写入口。模型切换和 ACP 指令另有进程副作用，不混入普通 PATCH。 */
+  const updateSettings = (
+    conversationId: string | null,
+    tabKey: string | undefined,
+    patch: Partial<Omit<ScopedSettings, 'chatTarget' | 'acpOverrides'>>,
   ): void => {
+    if (!conversationId) return writeDraftSettings(patch, tabKey);
     const api = get().getApi();
     if (!api) return;
-    const applyLocal = (): void => {
-      set((state) => ({
-        conversations: state.conversations.map((c) =>
-          c.id === conversationId
-            ? {
-                ...c,
-                ...(effort
-                  ? { reasoningEffort: effort }
-                  : { reasoningEffort: undefined }),
-              }
-            : c,
-        ),
-      }));
-    };
-    applyLocal();
-    void api
-      .setConversationTarget(conversationId, { reasoningEffort: effort })
-      .then(applyLocal)
-      .catch(() => undefined);
-  };
-
-  /** 把本会话上下文窗口覆盖值同步到清单，并与模型切换共用串行写队列。 */
-  const persistContextWindow = (
-    conversationId: string,
-    contextWindow: number | null,
-  ): void => {
-    const api = get().getApi();
-    if (!api) return;
-    const applyLocal = (): void => {
-      set((state) => ({
-        conversations: state.conversations.map((c) =>
-          c.id === conversationId
-            ? { ...c, contextWindow: contextWindow ?? undefined }
-            : c,
-        ),
-      }));
-    };
-    applyLocal();
-    const send = () => api.setConversationTarget(conversationId, { contextWindow });
+    const values = Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? undefined]));
+    const pending = targetRequests.get(conversationId);
+    if (pending) Object.assign(pending.edits, values);
+    set((state) => ({ conversations: state.conversations.map((c) =>
+      c.id === conversationId ? { ...c, ...values } : c),
+    }));
+    // 与模型切换共用会话级串行队列；旧回包不能再把旧值写回本地。
+    const send = () => get().getApi() === api ? api.setConversationTarget(conversationId, patch) : Promise.resolve(null);
     const previous = targetWrites.get(conversationId);
-    let write: Promise<unknown>;
-    write = (previous ? previous.then(send, send) : send())
-      .catch(() => undefined)
+    const write: Promise<unknown> = (previous ? previous.then(send, send) : send())
+      .catch((err) => { if (get().getApi() === api) get().setError(errorMessage(err)); })
       .finally(() => {
         if (targetWrites.get(conversationId) === write) targetWrites.delete(conversationId);
       });
     targetWrites.set(conversationId, write);
-  };
-
-  /**
-   * 把「这个会话允许用哪些 MCP」持久化（fire-and-forget，与 persistTarget 同一套约定：
-   * 失败不打扰，刷新时以服务端为准）。同时同步本地列表项 —— 会话摘要里带着 mcpServerIds，
-   * 打开会话时要用来恢复。
-   */
-
-  const persistMcp = (conversationId: string, ids: string[]): void => {
-    const api = get().getApi();
-    if (!api) return;
-    const applyLocal = (): void => {
-      set((state) => ({
-        conversations: state.conversations.map((c) =>
-          c.id === conversationId ? { ...c, mcpServerIds: ids } : c,
-        ),
-      }));
-    };
-    applyLocal();
-    void api
-      .setConversationTarget(conversationId, { mcpServerIds: ids })
-      .then(applyLocal)
-      .catch(() => undefined);
-  };
-
-  /**
-   * 把「这个会话的浏览器偏好」持久化（fire-and-forget，与 persistMcp 同一套约定：
-   * 失败不打扰，刷新时以服务端为准）。同时同步本地列表项 —— 会话摘要里带着
-   * `browserSettings`，切换会话 / 刷新后要用来恢复。
-   *
-   * 始终写**完整对象**（服务端 target 契约是整体语义）。
-   */
-
-  const persistBrowserSettings = (
-    conversationId: string,
-    settings: BrowserSettings,
-  ): void => {
-    const api = get().getApi();
-    if (!api) return;
-    const applyLocal = (): void => {
-      set((state) => ({
-        conversations: state.conversations.map((c) =>
-          c.id === conversationId ? { ...c, browserSettings: settings } : c,
-        ),
-      }));
-    };
-    applyLocal();
-    void api
-      .setConversationTarget(conversationId, { browserSettings: settings })
-      .then(applyLocal)
-      .catch(() => undefined);
-  };
-
-  /** 协作开关持久化（与 persistBrowserSettings 同一套：乐观更新本地会话 + fire-and-forget）。 */
-  const persistCollaborationEnabled = (conversationId: string, enabled: boolean): void => {
-    const api = get().getApi();
-    if (!api) return;
-    const applyLocal = (): void => {
-      set((state) => ({
-        conversations: state.conversations.map((c) =>
-          c.id === conversationId ? { ...c, collaborationEnabled: enabled } : c,
-        ),
-      }));
-    };
-    applyLocal();
-    void api
-      .setConversationTarget(conversationId, { collaborationEnabled: enabled })
-      .then(applyLocal)
-      .catch(() => undefined);
   };
 
   /** 串行提交意图；只有成功确认的前缀才能移除，失败后保留供下一次修改 / 显式派发重试。 */
@@ -883,6 +779,7 @@ export function createConversationCore(deps: ConvDeps) {
       configId?: string;
       modelId?: string;
     } | null,
+    tabKey?: string,
   ): boolean => {
     if (isTargetAlive(target)) return true;
     /**
@@ -892,7 +789,7 @@ export function createConversationCore(deps: ConvDeps) {
      * `scopedSettingsOf` 每次都返回新对象，引用永远不相等）。会话的死目标不用清 ——
      * 视图读的是派生值，`targetFromConversation` 对它本来就返回 null。
      */
-    const draft = get().draftSettings.chatTarget;
+    const draft = tabKey && localSessionOf(get(), tabKey)?.settings.chatTarget;
     if (
       target &&
       draft &&
@@ -900,9 +797,8 @@ export function createConversationCore(deps: ConvDeps) {
       draft.configId === target.configId &&
       draft.modelId === target.modelId
     ) {
-      set((state) => ({
-        draftSettings: { ...state.draftSettings, chatTarget: null },
-      }));
+      writeDraftSettings({ chatTarget: null }, tabKey);
+      writeDraftAcp(() => null, tabKey);
     }
     get().setError("请先在输入框上方选择模型（原来的配置或模型可能已被删除）");
     return false;
@@ -961,11 +857,7 @@ export function createConversationCore(deps: ConvDeps) {
     probeDraftAcp,
     markRunning,
     persistTarget,
-    persistReasoningEffort,
-    persistContextWindow,
-    persistMcp,
-    persistBrowserSettings,
-    persistCollaborationEnabled,
+    updateSettings,
     syncQueueToServer,
     flushQueueWrites,
     hasPendingQueueWrites,

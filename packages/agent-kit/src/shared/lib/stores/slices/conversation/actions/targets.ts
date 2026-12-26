@@ -2,15 +2,12 @@
  * action 层：targets。叶子层 —— action 之间只通过 `get().xxx()` 互相调用，
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  *
- * ## 这四项只有一份真源：会话清单项
- *
- * 模型 / 思考强度 / MCP / 浏览器偏好都落在会话清单那条上（`persist*` 一律「先乐观改
- * 清单项、再发请求」），`scopedSettingsOf` 只是把清单项拆成 composer 要的形状。全局只
- * 剩草稿页（还没有会话时）那一份 `draftSettings`。
+ * 模型 / 思考强度 / MCP / 浏览器偏好按会话保存。未落库时只改本地会话，
+ * 落库后先乐观修改清单项、再发请求。没有全局待定选择。
  *
  * `scope` 约定（全 store 统一）：
  * - 不传 → 旧行为，作用于 `activeConversationId`；
- * - `null` → 明确「新对话页」，只写 `draftSettings`，不落任何会话；
+ * - `null` → 明确「新对话页」，只写指定标签对应的本地会话；
  * - 会话 id → 作用于那个会话（乐观改写它的清单项 + 落盘）。
  *
  * 写错的代价是用户报过的那个 bug：分屏时在 B 标签选模型，A（焦点）会话的待发目标
@@ -30,9 +27,9 @@ export function createTargetsActions(
   ctx: ConvInternals,
 ): Pick<
   ConversationSlice,
-  "setReasoningEffort" | "setContextWindow" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpOption" | "setDraftAcpPermissionMode" | "clearDraftAcp" | "setMcpServerIds" | "setBrowserSettings" | "setCollaborationEnabled"
+  "setReasoningEffort" | "setContextWindow" | "setChatTarget" | "setDraftAcpMode" | "setDraftAcpThought" | "setDraftAcpOption" | "setDraftAcpPermissionMode" | "setMcpServerIds" | "setBrowserSettings" | "setCollaborationEnabled"
 > {
-  const { probeDraftAcp, draftAcpOf, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, persistReasoningEffort, persistContextWindow, persistMcp, persistBrowserSettings, persistCollaborationEnabled } = ctx;
+  const { probeDraftAcp, draftAcpOf, scopedSettingsOf, writeDraftSettings, writeDraftAcp, resolveConvId, persistTarget, updateSettings } = ctx;
 
   /**
    * 浏览器偏好的合并基线：草稿页用草稿里那份，会话用该会话落盘的配置。
@@ -45,21 +42,13 @@ export function createTargetsActions(
 
   return {
     setReasoningEffort: (effort, scope, draftTabKey) => {
-      const conversationId = resolveConvId(scope);
-      if (!conversationId) {
-        writeDraftSettings({ reasoningEffort: effort }, draftTabKey);
-        return;
-      }
-      persistReasoningEffort(conversationId, effort);
+      updateSettings(resolveConvId(scope), draftTabKey, { reasoningEffort: effort });
     },
     setContextWindow: (contextWindow, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
-      if (!conversationId) {
-        if (scopedSettingsOf(null, draftTabKey).chatTarget?.backend !== "builtin") return;
-        writeDraftSettings({ contextWindow }, draftTabKey);
-        return;
-      }
-      persistContextWindow(conversationId, contextWindow);
+      if (!conversationId && scopedSettingsOf(null, draftTabKey).chatTarget?.backend !== "builtin") return;
+      updateSettings(conversationId, draftTabKey, { contextWindow });
+      if (!conversationId) return;
 
       /**
        * 会话配置是「下一轮生效」的那一份；若这一轮还在跑，再发一条请求改 run 上的活值
@@ -85,46 +74,23 @@ export function createTargetsActions(
        * 又得重选一遍（用户报的就是这个）。记的是同一份 localStorage 偏好，与
        * `run-loop` 里的兜底写入互不影响。
        */
-      rememberTarget(target);
       const conversationId = resolveConvId(scope);
-      if (!conversationId) {
-        const current = scopedSettingsOf(null, draftTabKey);
-        const config = target?.backend === "builtin"
-          ? ctx.get().models.find((model) => model.id === target.configId)
-          : undefined;
-        const maximum = target?.backend === "builtin"
-          ? resolveContextWindow(
-              config?.models,
-              target.modelId,
-              ctx.get().defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-            )
-          : undefined;
-        const contextWindow =
-          current.contextWindow != null && maximum !== undefined && current.contextWindow > maximum
-            ? maximum
-            : current.contextWindow;
-        writeDraftSettings({ chatTarget: target, ...(contextWindow !== current.contextWindow ? { contextWindow } : {}) }, draftTabKey);
-      } else {
-        // persist* 会先乐观改清单：下拉 / pill 立刻生效，不用等往返
-        const existing = ctx.get().conversations.find((conversation) => conversation.id === conversationId);
-        const config = target?.backend === "builtin"
-          ? ctx.get().models.find((model) => model.id === target.configId)
-          : undefined;
-        const maximum = target?.backend === "builtin"
-          ? resolveContextWindow(
-              config?.models,
-              target.modelId,
-              ctx.get().defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW,
-            )
-          : undefined;
-        const clampedWindow =
-          existing?.contextWindow !== undefined && maximum !== undefined && existing.contextWindow > maximum
-            ? maximum
-            : undefined;
+      if (!conversationId && (!draftTabKey || !ctx.get().sessionIdsByTab[draftTabKey])) return;
+      rememberTarget(target);
+      const config = target?.backend === 'builtin'
+        ? ctx.get().models.find((model) => model.id === target.configId)
+        : undefined;
+      const maximum = target?.backend === 'builtin'
+        ? resolveContextWindow(config?.models, target.modelId, ctx.get().defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW)
+        : undefined;
+      const current = scopedSettingsOf(conversationId, draftTabKey).contextWindow;
+      const clampedWindow = current != null && maximum !== undefined && current > maximum ? maximum : undefined;
+      if (conversationId) {
         persistTarget(conversationId, target, clampedWindow);
         // 已有会话直接由 target 接口应用模型并回传能力，不启动无关的草稿探针。
         return;
       }
+      writeDraftSettings({ chatTarget: target, ...(clampedWindow !== undefined ? { contextWindow: clampedWindow } : {}) }, draftTabKey);
       /**
        * 新任务页（还没有会话）：切到 ACP 就顺手探一次档位，切回内置 agent 就把草稿清掉。
        * 已有会话时不探 —— 会话自己带着 `acpModes` / `acpThoughtLevel`，再探一次纯属白起
@@ -162,8 +128,7 @@ export function createTargetsActions(
       }, draftTabKey);
     },
     setDraftAcpPermissionMode: (mode, draftTabKey) => {
-      // 预选（上次用过）的 ACP 目标不会在创建草稿时启动探测，等模式 pill 首次渲染后
-      // 才懒探。权限 pill 不依赖探测、会先可点；若用户在模式 pill 的 effect 启动前点击，
+      // 预选上次使用的 ACP 目标时不会立即探测。若用户在打开模型选项前先点权限，
       // draftAcp 还是 null，单纯 writeDraftAcp 会静默丢掉这次选择。先启动探测（它在首个
       // await 前同步写入 seed），再写权限档，避免这段首帧窗口吞选择。
       const target = scopedSettingsOf(null, draftTabKey).chatTarget;
@@ -180,16 +145,8 @@ export function createTargetsActions(
       // 与模式 / 思考档不同：这份策略是我们自己的，不依赖探测结果，加载中 / 探测失败也能选。
       writeDraftAcp((draft) => draft ? { ...draft, permissionMode: mode === "allow" ? "allow" : null } : draft, draftTabKey);
     },
-    clearDraftAcp: (draftTabKey) => {
-      writeDraftAcp(() => null, draftTabKey);
-    },
     setMcpServerIds: (ids, scope, draftTabKey) => {
-      const conversationId = resolveConvId(scope);
-      if (!conversationId) {
-        writeDraftSettings({ mcpServerIds: ids }, draftTabKey);
-        return;
-      }
-      persistMcp(conversationId, ids);
+      updateSettings(resolveConvId(scope), draftTabKey, { mcpServerIds: ids });
     },
     setBrowserSettings: (patch, scope, draftTabKey) => {
       const conversationId = resolveConvId(scope);
@@ -197,19 +154,10 @@ export function createTargetsActions(
         ...browserBase(conversationId, draftTabKey),
         ...patch,
       };
-      if (!conversationId) {
-        writeDraftSettings({ browserSettings: next }, draftTabKey);
-        return;
-      }
-      persistBrowserSettings(conversationId, next);
+      updateSettings(conversationId, draftTabKey, { browserSettings: next });
     },
     setCollaborationEnabled: (enabled, scope, draftTabKey) => {
-      const conversationId = resolveConvId(scope);
-      if (!conversationId) {
-        writeDraftSettings({ collaborationEnabled: enabled }, draftTabKey);
-        return;
-      }
-      persistCollaborationEnabled(conversationId, enabled);
+      updateSettings(resolveConvId(scope), draftTabKey, { collaborationEnabled: enabled });
     },
   };
 }

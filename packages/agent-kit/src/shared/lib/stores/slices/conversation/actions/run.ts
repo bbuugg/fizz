@@ -14,7 +14,6 @@ export function createRunActions(
   "send" | "steer" | "stop" | "stopConversation" | "stopCommand" | "detachCommand"
 > {
   const {
-    set,
     get,
     api,
     readSlice,
@@ -42,16 +41,7 @@ export function createRunActions(
         onStarted?.();
         return true;
       }
-      /**
-       * 兜底熄转圈：`runRound` 的准备阶段已用 finally 收尾，这里
-       * 再加一层 —— 转圈卡住比不转更糟（按钮一直不可点 = 输入框废了），宁可多熄一次。
-       */
-      try {
-        return await runRound(trimmed, files, onStarted, scope, sourceTabKey);
-      } finally {
-        // 独立草稿由 runRound 按标签收尾；别撤掉另一入口尚在创建的标记。
-        if (!conversationId && !sourceTabKey && get().creatingConversation) set({ creatingConversation: false });
-      }
+      return runRound(trimmed, files, onStarted, scope, sourceTabKey);
     },
     /**
      * 运行中插话（steer）：活跃会话在跑 → 递给服务端收件箱（agent 下一个工具步骤

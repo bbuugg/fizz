@@ -6,7 +6,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearChatDraft, createChatDraftWriter, loadChatDraft, loadDraftWorkspace, saveChatDraft, saveDraftWorkspace, shouldClearChatDraft, storedNewChatDrafts } from './chat-draft'
-import { DRAFT_PANEL_SCOPE } from './panel-session'
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
 
@@ -44,18 +43,20 @@ afterEach(() => {
 
 describe('chat-draft', () => {
   it('多草稿按独立地址恢复正文和工作区，不混入已有会话', () => {
-    saveDraftWorkspace('draft:a', 'ws-a')
-    saveDraftWorkspace('draft:b', null)
-    saveChatDraft('draft:a', 'A 的正文')
-    saveChatDraft('draft:b', 'B 的正文')
+    const a = 'dc45ec83-a52e-44f9-bf5d-91598e18c2ea'
+    const b = 'dc45ec83-a52e-44f9-bf5d-91598e18c2eb'
+    saveDraftWorkspace(a, 'ws-a')
+    saveDraftWorkspace(b, null)
+    saveChatDraft(a, 'A 的正文')
+    saveChatDraft(b, 'B 的正文')
     saveChatDraft('conv-a', '已有会话的正文')
-    expect(storedNewChatDrafts()).toEqual(['draft:a', 'draft:b'])
-    expect(loadDraftWorkspace('draft:a', 'other')).toBe('ws-a')
-    expect(loadDraftWorkspace('draft:b', 'other')).toBeNull()
-    clearChatDraft('draft:a')
-    expect(storedNewChatDrafts()).toEqual(['draft:b'])
-    expect(loadChatDraft('draft:b')).toBe('B 的正文')
-    expect(loadDraftWorkspace('draft:a', 'fallback')).toBe('fallback')
+    expect(storedNewChatDrafts()).toEqual([a, b])
+    expect(loadDraftWorkspace(a, 'other')).toBe('ws-a')
+    expect(loadDraftWorkspace(b, 'other')).toBeNull()
+    clearChatDraft(a)
+    expect(storedNewChatDrafts()).toEqual([b])
+    expect(loadChatDraft(b)).toBe('B 的正文')
+    expect(loadDraftWorkspace(a, 'fallback')).toBe('fallback')
   })
 
   it('没有正文的草稿不落工作区元数据，正文清空再写仍恢复本草稿工作区', () => {
@@ -77,9 +78,10 @@ describe('chat-draft', () => {
     expect(loadChatDraft('conv-c')).toBeNull()
   })
 
-  it('草稿键是「新对话」的常量作用域时也能存', () => {
-    saveChatDraft(DRAFT_PANEL_SCOPE, '还没建会话')
-    expect(storage.getItem(`${PREFIX}${DRAFT_PANEL_SCOPE}`)).toBe('还没建会话')
+  it('旧草稿即使带有工作区标记也不恢复', () => {
+    saveDraftWorkspace('draft:old', 'ws')
+    saveChatDraft('draft:old', '旧正文')
+    expect(storedNewChatDrafts()).toEqual([])
   })
 
   it('空内容 = 删掉这一条，不留空串', () => {

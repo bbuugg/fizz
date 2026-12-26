@@ -4,6 +4,7 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const CHAT: Record<string, string> = {
+  '会话已发生变化，请检查配置后重试': 'The conversation has changed. Check its settings and try again.',
   '取消插话，退回队列': 'Cancel interjection and return to queue',
   '插话已生效，无法撤回。': 'This interjection has already taken effect and cannot be withdrawn.',
   'AI 操作中': 'AI in control',
@@ -358,9 +359,6 @@ export const CHAT: Record<string, string> = {
   '模式：{name}': 'Mode: {name}',
   '模式': 'Mode',
   '正在读取这个外部 Agent 的思考档…': 'Reading thinking levels from the external agent…',
-  '正在更新模型配置…': 'Updating model configuration…',
-  '读取思考档失败：{error}': 'Failed to read thinking levels: {error}',
-  '生成期间不能切换思考强度': 'Thinking level cannot be changed during generation',
   '当前模型不支持这个思考档': 'The current model does not support this thinking level',
   '会话正忙，请稍后切换思考档': 'The conversation is busy. Try changing the thinking level again later',
   '切换思考档失败：{error}': 'Failed to switch thinking level: {error}',

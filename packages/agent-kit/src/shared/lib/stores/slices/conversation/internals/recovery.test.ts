@@ -1,3 +1,4 @@
+import { localSessionsByTab } from '../session-index'
 /**
  * 回归：刷新恢复必须先补齐历史，再回放同一轮并续上直播。
  * 切会话时首批历史与落底信号必须同时发布，避免先闪出第一条消息。
@@ -658,7 +659,7 @@ describe('ACP · 发送前准备', () => {
     state.enqueueMessage('排队', [], f.id)
     state.setDraftAcpThought('low', scope)
     expect(f.read().queuedMessages[0]).toMatchObject({ acpOverrides: { thoughtLevel: 'high' } })
-    expect(f.store.getState().draftAcp).toBeNull()
+    expect(f.store.getState().localSessions).toEqual({})
     f.connection.resolve()
     f.store.setState({ runningConversations: {} })
     await f.send()
@@ -702,6 +703,15 @@ describe('ACP · 发送前准备', () => {
     expect(f.store.getState().conversations[0].title).toBe('最新标题')
   })
 
+  it('没有明确来源的首发不能使用全局配置偷偷建会话', async () => {
+    const f = sendingFixture()
+    const createConversation = vi.fn(async () => null)
+    Object.assign(f.api, { createConversation })
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {} })
+    expect(await f.store.getState().send('首条提问', undefined, f.started, null)).toBe(false)
+    expect(createConversation).not.toHaveBeenCalled()
+  })
+
   it('草稿首次发送在创建 / 检测期间只转发送钮，激活标签也不能触发恢复历史', async () => {
     const f = sendingFixture()
     const created = deferred<AgentConversation>()
@@ -709,9 +719,7 @@ describe('ACP · 发送前准备', () => {
     const alive = await f.api.listAcpProcesses()
     Object.assign(f.api, { createConversation: vi.fn(() => created.promise) })
     f.api.listAcpProcesses.mockImplementation(() => check.promise)
-    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {},
-      draftSettings: { chatTarget: { backend: 'acp', configId: 'cfg' },
-        mcpServerIds: [], reasoningEffort: null, browserSettings: null } })
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {} })
     const visibleStates: Array<{ loading: boolean; phase: string | null; count: number }> = []
     let activated = false
     const unsubscribe = f.store.subscribe((state) => {
@@ -723,9 +731,12 @@ describe('ACP · 发送前准备', () => {
         state.openConversation(f.id)
       }
     })
-    const pending = f.store.getState().send('首条提问', undefined, f.started, null)
+    const source = openNewConversationTab()
+    f.store.getState().createConversationDraft(source)
+    f.store.getState().setChatTarget({ backend: 'acp', configId: 'cfg' }, null, source)
+    const pending = f.store.getState().send('首条提问', undefined, f.started, null, source)
     try {
-      expect(f.store.getState().creatingConversation).toBe(true)
+      expect(localSessionsByTab(f.store.getState())[source].persistence).toBe('creating')
       expect(f.store.getState().activeConversationId).toBeNull()
       expect(f.started).not.toHaveBeenCalled()
       created.resolve(f.conversation)
@@ -735,7 +746,7 @@ describe('ACP · 发送前准备', () => {
       expect(f.read().recoveryPhase).toBeNull()
       expect(f.stream).not.toHaveBeenCalled()
       expect(f.store.getState().activeConversationId).toBeNull()
-      expect(f.store.getState().creatingConversation).toBe(true)
+      expect(localSessionsByTab(f.store.getState())[source].persistence).toBe('persisted')
       check.resolve(alive)
       await vi.waitFor(() => expect(f.stream).toHaveBeenCalledOnce())
       expect(f.started).toHaveBeenCalledOnce()
@@ -743,8 +754,9 @@ describe('ACP · 发送前准备', () => {
       expect(f.api.getAcpTranscript).not.toHaveBeenCalled()
       expect(visibleStates.length).toBeGreaterThan(0)
       expect(visibleStates.every((state) => !state.loading && state.phase === null && state.count >= 2)).toBe(true)
-      expect(f.store.getState().creatingConversation).toBe(false)
+      expect(conversationOfTab(source)).toBe(f.id)
     } finally {
+      resetLayout([])
       unsubscribe()
       created.resolve(f.conversation)
       check.resolve(alive)
@@ -760,9 +772,7 @@ describe('ACP · 发送前准备', () => {
     const createConversation = vi.fn(async () => f.conversation)
     Object.assign(f.api, { createConversation })
     f.api.listAcpProcesses.mockImplementation(() => check.promise)
-    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {},
-      draftSettings: { chatTarget: { backend: 'acp', configId: 'cfg' },
-        mcpServerIds: [], reasoningEffort: null, browserSettings: null } })
+    f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {} })
     const source = openNewConversationTab()
     f.store.getState().createConversationDraft(source)
     f.store.getState().setChatTarget({ backend: 'acp', configId: 'cfg' }, null, source)
@@ -778,7 +788,7 @@ describe('ACP · 发送前准备', () => {
       expect(conversationOfTab(source)).toBeNull()
       expect(f.store.getState().activeConversationId).toBeNull()
       expect(f.started).not.toHaveBeenCalled()
-      expect(f.store.getState().conversationDrafts[source]?.creating).toBe(true)
+      expect(localSessionsByTab(f.store.getState())[source]?.persistence).toBe('persisted')
       expect(await f.store.getState().send('重复点击', undefined, undefined, null, source)).toBe(false)
       expect(createConversation).toHaveBeenCalledOnce()
       const other = switchAway ? openNewConversationTab() : source
@@ -791,7 +801,7 @@ describe('ACP · 发送前准备', () => {
       expect(boundMessages[0].map((m) => m.role)).toEqual(['user', 'assistant'])
       expect(boundMessages[0][0].parts).toEqual([{ type: 'text', text: '首条提问' }])
       expect(f.started).toHaveBeenCalledOnce()
-      expect(f.store.getState().conversationDrafts[source]).toBeUndefined()
+      expect(localSessionsByTab(f.store.getState())[source]).toBeUndefined()
     } finally {
       unsubscribe()
       check.resolve(alive)
@@ -801,9 +811,10 @@ describe('ACP · 发送前准备', () => {
     }
   })
 
-  it('草稿首次发送准备失败时保留原草稿、停止转圈并显示错误', async () => {
+  it('首发检测失败仍绑定已保存会话，保留输入，重试只重新检测进程', async () => {
     const f = sendingFixture()
-    Object.assign(f.api, { createConversation: vi.fn(async () => f.conversation) })
+    const createConversation = vi.fn(async () => f.conversation)
+    Object.assign(f.api, { createConversation })
     f.api.listAcpProcesses.mockRejectedValue(new Error('进程检测失败'))
     f.store.setState({ activeConversationId: null, activeWorkspaceId: 'ws', conversations: [], slices: {} })
     const source = openNewConversationTab()
@@ -811,13 +822,15 @@ describe('ACP · 发送前准备', () => {
     f.store.getState().setChatTarget({ backend: 'acp', configId: 'cfg' }, null, source)
     try {
       expect(await f.store.getState().send('保留这条提问', undefined, f.started, null, source)).toBe(false)
-      expect(conversationOfTab(source)).toBeNull()
-      expect(f.store.getState().activeConversationId).toBeNull()
-      expect(f.store.getState().conversationDrafts[source]?.creating).toBe(false)
+      expect(conversationOfTab(source)).toBe(f.id)
+      expect(f.store.getState().activeConversationId).toBe(f.id)
       expect(f.read().preparingSend).toBe(false)
-      expect(f.store.getState().setError).toHaveBeenCalledWith('进程检测失败')
+      expect(f.read().error).toBe('进程检测失败')
       expect(f.started).not.toHaveBeenCalled()
       expect(f.stream).not.toHaveBeenCalled()
+      expect(await f.store.getState().send('保留这条提问', undefined, f.started, conversationOfTab(source), source)).toBe(false)
+      expect(createConversation).toHaveBeenCalledOnce()
+      expect(f.api.listAcpProcesses).toHaveBeenCalledTimes(2)
     } finally {
       resetLayout([])
     }

@@ -21,12 +21,23 @@
  * 这里是**唯一**的建会话入口：助手侧那条「在项目下建一个空会话」的路已随
  * `create_conversation` 工具一起移除（2026-11），别再把工具侧的建会话逻辑加回来。
  */
+import { createHash } from 'node:crypto'
 import type {
+  AgentConversation,
   AgentChatMessage,
   AiReasoningEffort,
   BrowserSettings,
   ConversationInput
 } from '@fizz/contracts'
+
+/** 配置修改刻意不动 updatedAt。只比较首发相关字段，忽略时间戳和探针运行态。 */
+export function recoveryVersion(c: AgentConversation): string {
+  return createHash('sha256').update(JSON.stringify([
+    c.id, c.workspaceId, c.backend, c.configId, c.modelId, c.acpSessionId,
+    c.mcpServerIds, c.browserSettings, c.collaborationEnabled, c.contextWindow,
+    c.reasoningEffort, c.acpPermissionMode,
+  ])).digest('hex')
+}
 
 /**
  * 创建会话的原始请求体。

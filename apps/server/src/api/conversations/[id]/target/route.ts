@@ -14,6 +14,7 @@ import {
   type BrowserSettings
 } from '@fizz/contracts'
 import { browserSessions } from '@fizz/tools'
+import { recoveryVersion } from '@/lib/server/conversation-create-fields'
 import { domain } from '@/lib/server/state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
@@ -25,15 +26,23 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const body = await parseJsonBody<ConversationTargetInput>(request)
-  if (!body) return jsonError(400, '请求体不是合法 JSON')
+  const input = await parseJsonBody<ConversationTargetInput & { recoveryVersion?: string }>(request)
+  if (!input) return jsonError(400, '请求体不是合法 JSON')
+  const { recoveryVersion: expected, ...body } = input
   let reserved = false
   try {
-    let before = domain.getConversation(id)
+    const before = domain.getConversation(id)
     if (!before) return jsonError(404, '会话不存在')
+    // 比较和写入之间不 await。另一端已发送、改配置或正在启动时，旧快照不得覆盖它。
+    if (expected !== undefined) {
+      if (before.messages.length || expected !== recoveryVersion(before) || !reserveConversationRunStart(id)) {
+        return jsonError(409, '会话已发生变化，请检查配置后重试')
+      }
+      reserved = true
+    }
     const switching = (body.backend !== undefined && (body.backend ?? undefined) !== before.backend) ||
       ((body.backend ?? before.backend) === 'acp' && body.configId !== undefined && (body.configId ?? undefined) !== before.configId)
-    if (switching) {
+    if (switching && !reserved) {
       if (!reserveConversationRunStart(id)) return jsonError(409, '请等待当前轮结束后再切换 Agent')
       reserved = true
     }
@@ -83,6 +92,7 @@ export async function PATCH(
         .close(agentBrowserSessionId(id), '浏览器来源已改')
         .catch(() => undefined)
     }
+    if (expected !== undefined) return Response.json({ conversation: next } satisfies ConversationTargetResult)
     return new Response(null, { status: 204 })
   } catch (err) {
     const { status, message } = describeError(err)

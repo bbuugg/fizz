@@ -17,6 +17,7 @@ import {
 import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
 import { randomUUID } from 'node:crypto'
 import { guardStream, LoopGuard } from './loop-guard'
+import { interruptibleStream } from './stream-lifecycle'
 import { withoutLoopHint } from './step-context'
 import { emitCurrentTrace, currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 
@@ -380,7 +381,7 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
 
   async function* generate(): AsyncGenerator<AgentStreamEvent> {
     try {
-      for await (const part of result.fullStream) {
+      for await (const part of interruptibleStream(result.fullStream, stream.abortSignal)) {
         const p = part as Record<string, unknown>
         if (!firstOutput && ['text-delta', 'reasoning-delta', 'tool-input-delta', 'tool-call'].includes(String(p.type))) {
           firstOutput = true

@@ -6,6 +6,7 @@ const mock = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), reserve: vi.fn(), r
 vi.mock('@fizz/acp', () => ({ setAcpSessionModel: mock.model }))
 vi.mock('@fizz/tools', () => ({ browserSessions: { close: vi.fn() } }))
 vi.mock('@/lib/server/state', () => ({ domain: { getConversation: mock.get, setConversationTarget: mock.set } }))
+vi.mock('@/lib/server/conversation-create-fields', () => import('../../../../server/conversation-create-fields'))
 vi.mock('@/lib/server/acp-mcp', () => ({ acpMcpServers: vi.fn() }))
 vi.mock('@/lib/server/acp-session-state', () => ({ refreshAcpSessionState: vi.fn() }))
 vi.mock('@/lib/server/acp-session-recovery', () => ({ recoverAcpConversation: mock.recover }))
@@ -15,8 +16,13 @@ vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => req
   describeError: (error: Error) => ({ status: 400, message: error.message }),
 }))
 import { PATCH } from './route'
+import { recoveryVersion } from '../../../../server/conversation-create-fields'
+import type { AgentConversation } from '@fizz/contracts/types'
 
-const before = { id: 'conv', backend: 'builtin', configId: 'model', messages: [], unifiedTimeline: true }
+const before: AgentConversation = {
+  id: 'conv', workspaceId: 'ws', title: '', createdAt: 1, updatedAt: 1,
+  backend: 'builtin', configId: 'model', messages: [], unifiedTimeline: true,
+}
 const next = { ...before, backend: 'acp', configId: 'agent' }
 const patch = () => PATCH(new Request('http://localhost/api/conversations/conv/target', {
   method: 'PATCH', body: JSON.stringify({ backend: 'acp', configId: 'agent', modelId: 'model' }),
@@ -27,6 +33,36 @@ beforeEach(() => {
   mock.get.mockReturnValue(before)
   mock.set.mockReturnValue(next)
   mock.reserve.mockReturnValue(true)
+})
+
+describe('首发恢复的条件写入', () => {
+  const recover = (version: string) => PATCH(new Request('http://localhost/api/conversations/conv/target', {
+    method: 'PATCH', body: JSON.stringify({ recoveryVersion: version, mcpServerIds: ['new'] }),
+  }), { params: Promise.resolve({ id: 'conv' }) })
+
+  it('空会话已被另一个客户端修改或写入消息时不覆盖，即使 updatedAt 未变', async () => {
+    const version = recoveryVersion(before)
+    for (const change of [{ mcpServerIds: ['other'] }, { messages: [{}] }]) {
+      mock.get.mockReturnValue({ ...before, ...change })
+      expect((await recover(version)).status).toBe(409)
+    }
+    expect(mock.set).not.toHaveBeenCalled()
+  })
+
+  it('已有轮次启动时不改配置，不释放他人的启动锁', async () => {
+    mock.reserve.mockReturnValue(false)
+    expect((await recover(recoveryVersion(before))).status).toBe(409)
+    expect(mock.set).not.toHaveBeenCalled()
+    expect(mock.release).not.toHaveBeenCalled()
+  })
+
+  it('版本匹配才应用修改，版本不作为配置写入', async () => {
+    const version = recoveryVersion(before)
+    mock.set.mockReturnValue({ ...before, mcpServerIds: ['new'] })
+    expect((await recover(version)).ok).toBe(true)
+    expect(mock.set).toHaveBeenCalledExactlyOnceWith('conv', { mcpServerIds: ['new'] })
+    expect(mock.release).toHaveBeenCalledExactlyOnceWith('conv')
+  })
 })
 
 describe('切换 Agent 目标', () => {

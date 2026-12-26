@@ -25,7 +25,6 @@ import { createQueueActions } from "./actions/queue";
 import { createRunActions } from "./actions/run";
 import { createApprovalsActions } from "./actions/approvals";
 import { createDraftActions } from "./actions/drafts";
-import { emptyDraftSettings } from "./state";
 import {
   loadActiveWorkspaceId,
   loadBackgroundHardTimeout,
@@ -64,12 +63,16 @@ export {
   recoveryStatusText,
 } from "./state";
 
+import { createSessionPersistence } from './internals/session-persistence';
+import { syncLocalSettings } from './local-conversation';
+
 export const createConversationSlice: StateCreator<
   AgentStore,
   [],
   [],
   ConversationSlice
 > = (set, get, api) => {
+  api?.subscribe?.((state, previous) => syncLocalSettings(state.localSessions, previous.localSessions));
   const deps = { set, get, api };
   const core = createConversationCore(deps);
   const runLoop = createConversationRunLoop({ ...deps, ...core });
@@ -81,10 +84,8 @@ export const createConversationSlice: StateCreator<
     slices: {},
     activeWorkspaceId: loadActiveWorkspaceId(),
     activeConversationId: null,
-    // 会话的现场只有一份真源（清单项），全局只留「新对话页」这一份草稿
-    draftSettings: emptyDraftSettings(),
-    conversationDrafts: {},
-    draftAcp: null,
+    localSessions: {},
+    sessionIdsByTab: {},
     runningConversations: {},
     blankIntent: false,
     permissionMode: loadPermissionMode(),
@@ -116,6 +117,7 @@ export const createConversationSlice: StateCreator<
     handleFrame: ctx.handleFrame,
     attachRun: ctx.attachRun,
     loadConversation: ctx.loadConversation,
+    ensurePersisted: createSessionPersistence(ctx),
     pump: ctx.pump,
     refreshConversationQueue: ctx.refreshConversationQueue,
     runRound: ctx.runRound,

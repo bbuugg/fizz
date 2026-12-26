@@ -1304,6 +1304,9 @@ export function createApi(
         body: JSON.stringify(patch),
       }),
     createConversation: (input: {
+      /** 新对话打开时预分配；导入等无本地现场的入口仍可由服务端生成。 */
+      id?: string;
+      collaborationEnabled?: boolean;
       /**
        * 会话归属的项目（**必填**）：没选项目就不建会话，服务端会以 400 拒。
        * 会话的 workspaceId 落库后不可改，所以必须在创建时给出。
@@ -1339,7 +1342,8 @@ export function createApi(
        */
       messages?: AgentChatMessage[];
     }) =>
-      request<ConversationSummary>(API_ROUTES.conversations, {
+      // 仅复用空会话时返回对账版本，不能写入会话清单。
+      request<ConversationSummary & { recoveryVersion?: string }>(API_ROUTES.conversations, {
         method: "POST",
         body: JSON.stringify(input),
       }),
@@ -1540,10 +1544,10 @@ export function createApi(
      * 设置 / 清除会话记住的模型（每个会话可选不同模型并持久化）。
      * `target` 字段显式传 null = 清除，回到「默认」。
      */
-    setConversationTarget: (id: string, target: ConversationTargetInput) =>
+    setConversationTarget: (id: string, target: ConversationTargetInput, recoveryVersion?: string) =>
       request<ConversationTargetResult | null>(API_ROUTES.conversationTarget.replace(":id", id), {
         method: "PATCH",
-        body: JSON.stringify(target),
+        body: JSON.stringify({ ...target, recoveryVersion }),
       }),
     /**
      * 读服务端权威队列与自动发送状态。

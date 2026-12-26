@@ -2,13 +2,15 @@
  * action 层：conversation-manage。叶子层 —— action 之间只通过 `get().xxx()` 互相调用，
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
-import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
+import { emptyDraftSettings } from '../state';
 import type { AgentChatMessage } from "@fizz/contracts/types";
 import { applyEvent } from "@fizz/agent-kit/shared/lib/parts";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";
+import { localSessionOf, updateLocalSession } from '../session-index';
 import type { ConvInternals } from "../internals/context";
-import type { ConversationSlice } from "../types";
+import type { ConversationTargetInput } from '@fizz/contracts';
+import type { ConversationSlice, DraftAcpState, ScopedSettings } from "../types";
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
 import { draftAcpPermissionMode } from '@fizz/agent-kit/shared/lib/permission';
 
@@ -39,6 +41,42 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> 
   });
 }
 
+/** 幂等 POST 不写入第二次请求的配置；只补空会话的差异，不重设模型或 ACP 绑定。 */
+function retrySettings(saved: ConversationTargetInput, wanted: ConversationTargetInput): ConversationTargetInput {
+  const patch: ConversationTargetInput = {};
+  const ids = wanted.mcpServerIds ?? [];
+  if (ids.length !== (saved.mcpServerIds?.length ?? 0) || ids.some((id, i) => id !== saved.mcpServerIds?.[i])) {
+    patch.mcpServerIds = ids;
+  }
+  if (saved.browserSettings?.enabled !== wanted.browserSettings?.enabled ||
+      saved.browserSettings?.channel !== wanted.browserSettings?.channel) {
+    patch.browserSettings = wanted.browserSettings ?? null;
+  }
+  if (!!saved.collaborationEnabled !== !!wanted.collaborationEnabled) patch.collaborationEnabled = !!wanted.collaborationEnabled;
+  if (saved.backend === 'acp') {
+    const mode = wanted.acpPermissionMode ?? 'confirm';
+    if ((saved.acpPermissionMode ?? 'confirm') !== mode) patch.acpPermissionMode = mode;
+  } else {
+    if (saved.reasoningEffort !== wanted.reasoningEffort) patch.reasoningEffort = wanted.reasoningEffort ?? null;
+    if (saved.contextWindow !== wanted.contextWindow) patch.contextWindow = wanted.contextWindow ?? null;
+  }
+  return patch;
+}
+
+/** 仅同步 POST 在途时发生的编辑；null 和空数组也代表明确选择。 */
+function changedSettings(before: ScopedSettings, after: ScopedSettings): ConversationTargetInput {
+  const { chatTarget, acpOverrides: _acp, ...fields } = after;
+  const patch: ConversationTargetInput = Object.fromEntries(
+    Object.entries(fields).filter(([key, value]) => before[key as keyof ScopedSettings] !== value),
+  );
+  if (chatTarget !== before.chatTarget) {
+    patch.backend = chatTarget?.backend ?? null;
+    patch.configId = chatTarget?.configId ?? null;
+    patch.modelId = chatTarget?.modelId ?? null;
+  }
+  return patch;
+}
+
 export function createConversationManageActions(
   ctx: ConvInternals,
 ): Pick<
@@ -56,35 +94,14 @@ export function createConversationManageActions(
 > {
   const { set, get, api, readSlice, writeSlice, dropSlice, preferredTarget, guardTarget, removeMessages, resolveConvId, isFocus } = ctx;
 
+  const pendingCreates = new Set<string>();
   return {
     selectWorkspace: (workspaceId, openNewest = true) => {
       // `null` = 不选项目（界面上的临时状态，见接口注释）：落盘一个 null，
       // 下次启动回到「没选」而不是被拽回第一个项目
       set({ activeWorkspaceId: workspaceId });
       saveActiveWorkspaceId(workspaceId);
-      /**
-       * 切到**远端工作区 / 容器型项目**时，把草稿页上挂着的 ACP 目标清掉。
-       *
-       * 这两类工作区都不能跑外部 Agent（ACP 要在服务端本机 spawn 一个进程、cwd 就是工作区
-       * 目录，远端目录够不着；容器里跑的是内置 Agent 运行时、没有 ACP 客户端）：模型下拉里
-       * 那一组已经整组不可选了，可**已经选好的那个目标还挂在 `draftSettings` 上** —— pill
-       * 继续显示那个 agent，一发就被服务端拒，用户看到的是「我明明没选它」。
-       *
-       * 只清 ACP 那一份：内置模型的目标在这两类工作区照样能用，别顺手把用户的选择抹掉。
-       * 所有入口（输入框下方那颗、侧栏项目行、深链恢复）最终都走这里，所以只写这一处。
-       */
-      const next = workspaceId
-        ? get().workspaces.find((w) => w.id === workspaceId)
-        : undefined;
-      if (
-        (isRemoteWorkspace(next) || isContainerWorkspace(next)) &&
-        get().draftSettings.chatTarget?.backend === "acp"
-      ) {
-        set((state) => ({
-          draftSettings: { ...state.draftSettings, chatTarget: null },
-          draftAcp: null,
-        }));
-      }
+      // 这里只同步壳层焦点。工作区是否允许 ACP 由 selectDraftWorkspace 按会话判断。
       if (!openNewest) return;
       const newest = get().conversations.find(
         (c) => c.workspaceId === workspaceId,
@@ -110,7 +127,7 @@ export function createConversationManageActions(
        * `wid` 必须落在一个真实项目上：**没选项目就不建会话**（服务端也会以 400 拒）。
        * 「不选项目」只是输入框上的临时状态，不再是能落库的归属 —— 先提示用户选一个。
        */
-      const sourceDraft = draftTabKey ? get().conversationDrafts[draftTabKey] : undefined;
+      const sourceDraft = draftTabKey ? localSessionOf(get(), draftTabKey) : undefined;
       if (draftTabKey && !sourceDraft) return settle(null);
       const wid = workspaceId ?? (sourceDraft ? sourceDraft.workspaceId : get().activeWorkspaceId);
       if (!wid) {
@@ -131,15 +148,29 @@ export function createConversationManageActions(
         );
         return settle(null);
       }
+      const localId = sourceDraft?.sessionId;
+      if (localId && pendingCreates.has(localId)) return settle(null);
+      if (sourceDraft?.persistence === 'persisted') return settle(sourceDraft.sessionId);
+      const transition = (persistence: 'creating' | 'persisted' | 'local') => {
+        if (!draftTabKey || !localId || get().getApi() !== api) return;
+        set((state) => {
+          const session = localSessionOf(state, draftTabKey);
+          if (session?.sessionId !== localId || session.persistence === persistence) return state;
+          return updateLocalSession(state, { ...session, persistence });
+        });
+      };
+      if (localId) pendingCreates.add(localId);
+      let persisted = false;
       try {
+        transition('creating');
         const clean = title?.trim();
         // 草稿页（新任务页）上选好的 MCP / 浏览器偏好 / 思考强度都是**待定选择**：
         // 跟着会话一起落库，否则用户白选。
         // `target` 里已显式带了 mcpServerIds 时以它为准（调用方更清楚）。
-        const draftSettings = sourceDraft?.settings ?? get().draftSettings;
+        const draftSettings = sourceDraft?.settings ?? emptyDraftSettings();
         const sourceConversationId = resolveConvId(undefined);
         const sourceWorkspaceId = get().activeWorkspaceId;
-        const draft = sourceDraft ? sourceDraft.acp : get().draftAcp;
+        const initialAcp = sourceDraft?.acp ?? null;
         const mcpServerIds = target?.mcpServerIds ?? draftSettings.mcpServerIds;
         const browserSettings = draftSettings.browserSettings;
         const collaborationEnabled = draftSettings.collaborationEnabled === true;
@@ -154,11 +185,9 @@ export function createConversationManageActions(
          */
         const acpPermissionMode =
           target?.backend === "acp" && target.configId
-            ? draftAcpPermissionMode(target.configId, draft)
+            ? draftAcpPermissionMode(target.configId, initialAcp)
             : null;
-        const created = await api.createConversation({
-          workspaceId: wid,
-          ...(clean ? { title: clean } : {}),
+        const initialSettings = {
           ...(target ?? {}),
           ...(mcpServerIds.length ? { mcpServerIds } : {}),
           ...(browserSettings ? { browserSettings } : {}),
@@ -166,6 +195,12 @@ export function createConversationManageActions(
           ...(reasoningEffort ? { reasoningEffort } : {}),
           ...(contextWindow != null ? { contextWindow } : {}),
           ...(acpPermissionMode ? { acpPermissionMode } : {}),
+        };
+        const { recoveryVersion, ...created } = await api.createConversation({
+          ...initialSettings,
+          ...(localId ? { id: localId } : {}),
+          workspaceId: wid,
+          ...(clean ? { title: clean } : {}),
         });
         /**
          * 并进清单时要**带上刚下发的选择**（模型 / 思考强度 / MCP / 浏览器偏好）。
@@ -175,18 +210,25 @@ export function createConversationManageActions(
          * 服务端返回的 `created` 一般带着它们，但那是另一端的实现细节；这里按**我刚发出去
          * 的那份**补齐，不赌它回显。
          */
-        const createdWithSettings = {
-          ...created,
-          ...(target?.backend ? { backend: target.backend } : {}),
-          ...(target?.configId ? { configId: target.configId } : {}),
-          ...(target?.modelId ? { modelId: target.modelId } : {}),
-          ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(contextWindow != null ? { contextWindow } : {}),
-          ...(mcpServerIds.length ? { mcpServerIds } : {}),
-          ...(browserSettings ? { browserSettings } : {}),
-          ...(collaborationEnabled ? { collaborationEnabled: true } : {}),
-          ...(acpPermissionMode ? { acpPermissionMode } : {}),
-        };
+        if (get().getApi() !== api) return settle(null);
+        // 复用时先对账，再发布绑定。失败保留本地选择，下一次用原 UUID 重试；
+        // 来源标签已关闭则不能拿过期快照修改服务端。请求期间新增的编辑由下方循环补发。
+        let reconciled: Record<string, unknown> = {};
+        if (recoveryVersion && localId && draftTabKey) {
+          if (get().sessionIdsByTab[draftTabKey] !== localId) return settle(null);
+          const patch = retrySettings(created, initialSettings);
+          if (Object.keys(patch).length) {
+            const result = await api.setConversationTarget(created.id, patch, recoveryVersion);
+            if (get().getApi() !== api) return settle(null);
+            // 只覆盖本次更改的字段，保留 WS 已推送的新状态。服务端可能过滤失效 MCP 或省略默认值。
+            const authoritative = result?.conversation;
+            reconciled = Object.fromEntries(Object.entries(patch).map(([key, value]) => [
+              key, authoritative ? authoritative[key as keyof typeof authoritative] : value ?? undefined,
+            ]));
+          }
+        }
+        persisted = true;
+        const createdWithSettings = { ...initialSettings, ...created, ...reconciled };
         // 刚创建的会话没有历史，空现场已经就绪。先建立现场再暴露到清单 / 标签，
         // 否则标签对齐会把它当成首次打开的旧会话，发送前就亮骨架并重启 ACP 回放。
         writeSlice(created.id, (s) => s);
@@ -196,7 +238,7 @@ export function createConversationManageActions(
           if (!existing) return { conversations: [createdWithSettings, ...conversations] };
           return {
             conversations: conversations.map((c) =>
-              c === existing ? { ...createdWithSettings, ...c } : c,
+              c === existing ? { ...createdWithSettings, ...c, ...reconciled } : c,
             ),
           };
         });
@@ -204,38 +246,54 @@ export function createConversationManageActions(
          * 会话已经落库、清单里可见，先通知调用方。发送入口仍需等档位下发和进程检测，
          * 由它保留草稿的发送中状态，直到首条消息就绪或准备失败。
          */
+        transition('persisted');
         settle(created.id);
-        /**
-         * 新任务页选好的 ACP 档位：会话一建好就下发。agent 侧 `session/new` 给的默认档
-         * 未必是用户选的那个，而这一轮马上就要发 —— 等下一轮再补就是「第一轮按错的档跑」。
-         * 失败 / 超时不挡发送：pill 会显示回滚后的真实档，用户能看见。
-         */
-        if (
-          created.backend === "acp" &&
-          draft &&
-          draft.agentId === created.configId
-        ) {
-          if (draft.mode)
-            await withSoftTimeout(
-              get().setAcpAgentMode(draft.agentId, created.id, draft.mode),
-              ACP_CONFIG_APPLY_TIMEOUT_MS,
-            );
-          if (draft.thought)
-            await withSoftTimeout(
-              get().setAcpThoughtLevel(
-                draft.agentId,
-                created.id,
-                draft.thought,
-              ),
-              ACP_CONFIG_APPLY_TIMEOUT_MS,
-            );
-          // 其它配置项（permission mode / sandbox / multitask 这类）：逐项下发，失败同样不挡发送
-          for (const [configId, value] of Object.entries(draft.optionValues ?? {})) {
-            await withSoftTimeout(
-              get().setAcpConfigOption(draft.agentId, created.id, configId, value),
-              ACP_CONFIG_APPLY_TIMEOUT_MS,
-            );
+        // 常规配置和 ACP 共用一个对账循环。每次 await 后重读最新选择，不能把
+        // 下发期间发生的编辑当作已经发送。ACP 每次只发一项，避免发送过期的后续选项。
+        let applied = sourceDraft;
+        let appliedAcp: Partial<DraftAcpState> = {};
+        let binding = { backend: created.backend, configId: created.configId, modelId: created.modelId };
+        for (;;) {
+          if (get().getApi() !== api) return settle(null);
+          const latest = draftTabKey ? localSessionOf(get(), draftTabKey) : undefined;
+          if (draftTabKey && (!latest || latest.sessionId !== localId)) break;
+          if (latest && applied && latest !== applied) {
+            const patch = changedSettings(applied.settings, latest.settings);
+            if (latest.acp?.permissionMode !== applied.acp?.permissionMode) {
+              patch.acpPermissionMode = latest.acp?.permissionMode ?? null;
+            }
+            applied = latest;
+            if (Object.keys(patch).length) {
+              const result = await api.setConversationTarget(created.id, patch);
+              if (get().getApi() !== api) return settle(null);
+              const values = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? undefined]));
+              set((s) => ({ conversations: s.conversations.map((c) => c.id === created.id
+                ? { ...c, ...values, ...result?.conversation } : c) }));
+              if ('backend' in patch) {
+                binding = { backend: patch.backend ?? undefined, configId: patch.configId ?? undefined, modelId: patch.modelId ?? undefined };
+                appliedAcp = {};
+              }
+              continue;
+            }
           }
+          const draft = latest ? latest.acp : initialAcp;
+          if (!draft || binding.backend !== 'acp' || draft.agentId !== binding.configId ||
+              (draft.modelId && binding.modelId && draft.modelId !== binding.modelId)) break;
+          if (draft.mode && draft.mode !== appliedAcp.mode) {
+            appliedAcp.mode = draft.mode;
+            await withSoftTimeout(get().setAcpAgentMode(draft.agentId, created.id, draft.mode), ACP_CONFIG_APPLY_TIMEOUT_MS);
+            continue;
+          }
+          if (draft.thought && draft.thought !== appliedAcp.thought) {
+            appliedAcp.thought = draft.thought;
+            await withSoftTimeout(get().setAcpThoughtLevel(draft.agentId, created.id, draft.thought), ACP_CONFIG_APPLY_TIMEOUT_MS);
+            continue;
+          }
+          const option = Object.entries(draft.optionValues ?? {}).find(([key, value]) => appliedAcp.optionValues?.[key] !== value);
+          if (!option) break;
+          const [key, value] = option;
+          appliedAcp.optionValues = { ...appliedAcp.optionValues, [key]: value };
+          await withSoftTimeout(get().setAcpConfigOption(draft.agentId, created.id, key, value), ACP_CONFIG_APPLY_TIMEOUT_MS);
         }
         // 页面切换放到所有异步准备之后：否则新会话会先以空列表露出，档位设置结束后才出现
         // 乐观用户消息，造成消息区闪一下。等待期间用户若切走，迟到结果只并入清单、不抢焦点。
@@ -252,12 +310,13 @@ export function createConversationManageActions(
           saveActiveWorkspaceId(created.workspaceId);
           saveActiveConversationId(created.id);
         }
-        // 只消费本次创建的草稿；等待期间新选的档位属于下一次创建。
-        if (!draftTabKey && draft && get().draftAcp === draft) set({ draftAcp: null });
         return settle(created.id);
       } catch (err) {
-        get().setError(errorMessage(err));
+        if (get().getApi() === api) get().setError(errorMessage(err));
         return settle(null);
+      } finally {
+        if (!persisted) transition('local');
+        if (localId) pendingCreates.delete(localId);
       }
     },
     deleteConversation: async (id) => {

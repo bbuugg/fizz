@@ -25,10 +25,8 @@ import { isFizzBrowserToolName } from "@fizz/agent-kit/shared/lib/browser-tool-n
 import { advanceLiveTps } from "@fizz/agent-kit/shared/lib/live-tps";
 import { httpStatusOf } from "@fizz/agent-client/api";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
-import { markNewConversation } from "@fizz/agent-kit/features/chat/conversation-tab-handoff";
-import { activeTabKey } from "@fizz/agent-kit/shared/lib/panel-store";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
-import { loadQueue, loadQueuePaused, saveQueue, saveActiveConversationId, saveActiveWorkspaceId } from "../storage";
+import { loadQueue, loadQueuePaused, saveQueue } from "../storage";
 import { subscribing, reconciling, sleep, sleepReconnect } from "../reconnect";
 import { isSteerAssistant } from "../state";
 import type { ConvCore } from "./context";
@@ -1193,9 +1191,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
 
     /**
      * 会话的现场（模型 / 思考强度 / MCP）**只有**清单项这一份来源（`scopedSettingsOf`）。
-     * 清单还没到时派生不出它自己的选择、会退回草稿那份 —— 那就会带着「上一个新对话页选
-     * 的模型」开跑。窗口极窄（刷新后深链秒发），但正是我们在治的那类串台，所以先等一趟
-     * （已到就是同步放行，不产生额外往返）。
+     * 清单还没到时只会拿到空配置。刷新后深链秒发等一趟清单，已到则同步放行。
      */
     if (
       resolveConvId(scope) &&
@@ -1210,75 +1206,30 @@ export function createConversationRunLoop(ctx: ConvCore) {
      * 之前算 —— 草稿页要靠它拿到 `chatTarget` 去建会话。
      */
     const draftTabKey = !resolveConvId(scope) ? sourceTabKey : undefined;
-    if (draftTabKey && !get().conversationDrafts[draftTabKey]) return false;
+    const sourceId = draftTabKey ? get().sessionIdsByTab[draftTabKey] : undefined;
+    if (!resolveConvId(scope) && !sourceId) return false;
     const nextAgentTarget = readSlice(resolveConvId(scope)).nextAgentTarget;
-    const scoped = get().scopedSettingsOf(resolveConvId(scope), draftTabKey);
+    let scoped = get().scopedSettingsOf(resolveConvId(scope), draftTabKey);
 
     /**
      * 发之前先确认目标还成立（见 `guardTarget`）。校验必须放在建会话之前，否则会留下
      * 一条绑着死目标的空会话。校验的是**这条会话**的目标，不是焦点会话的。
      */
-    if (!guardTarget(scoped.chatTarget)) return false;
+    if (!guardTarget(scoped.chatTarget, draftTabKey)) return false;
 
     let conversationId = resolveConvId(scope);
     let revealConversation: (() => void) | undefined;
-    let finishCreating: (() => void) | undefined;
+    let prepared = false;
     try {
       if (!conversationId) {
-        const sourceConversationId = resolveConvId(undefined);
-        const sourceWorkspaceId = get().activeWorkspaceId;
-        // 「开始新对话」页发送即建会话，按当前选择建立首个 Agent 绑定。
-        const { chatTarget } = scoped;
-        /**
-         * 建会话这段空窗要让输入框看得见（发送钮转圈）：ACP 要起外部 agent 进程 +
-         * `session/new` 才拿得到会话，几秒钟界面毫无反应，用户会以为没点上而反复点。
-         *
-         * 档位下发和进程检测也属于发送准备；直到首条消息就绪前始终保留草稿与转圈，
-         * 既不闪空态，也不能让重复点击再建一条会话。任何准备失败都在 finally 收尾。
-         */
-        const setCreating = (creating: boolean): void => {
-          if (!draftTabKey) { set({ creatingConversation: creating }); return; }
-          set((s) => {
-            const draft = s.conversationDrafts[draftTabKey];
-            return draft ? { conversationDrafts: { ...s.conversationDrafts, [draftTabKey]: { ...draft, creating } } } : s;
-          });
-        };
-        if (draftTabKey && get().conversationDrafts[draftTabKey]?.creating) {
-          // 不能静默丢：上一次点击的建会话还在途中（服务端握手最长 60s），
-          // 直接吞掉会表现为「点了发送完全没反应」。给一句提示，用户知道要等。
-          get().setError("正在创建会话，请稍候…");
-          return false;
-        }
-        setCreating(true);
-        finishCreating = () => setCreating(false);
-        conversationId = await get().newConversation(
-          undefined,
-          undefined,
-          chatTarget
-            ? {
-                backend: chatTarget.backend,
-                ...(chatTarget.configId ? { configId: chatTarget.configId } : {}),
-                ...(chatTarget.modelId ? { modelId: chatTarget.modelId } : {}),
-              }
-            : undefined,
-          undefined,
-          draftTabKey,
-          { activate: false },
-        );
-        if (!conversationId) return false;
-        const createdId = conversationId;
-        revealConversation = () => {
-          // 先有首条消息，再改变可见会话和标签指向；后台完成只绑定原标签，不抢焦点。
-          const created = get().conversations.find((c) => c.id === createdId);
-          if (created && resolveConvId(undefined) === sourceConversationId &&
-            get().activeWorkspaceId === sourceWorkspaceId &&
-            (!draftTabKey || activeTabKey() === draftTabKey)) {
-            set({ activeWorkspaceId: created.workspaceId, activeConversationId: createdId });
-            saveActiveWorkspaceId(created.workspaceId);
-            saveActiveConversationId(createdId);
-          }
-          markNewConversation(createdId, sourceTabKey ?? null);
-        };
+        if (!draftTabKey) return false;
+        const session = await get().ensurePersisted(draftTabKey);
+        if (!session) return false;
+        conversationId = session.id;
+        revealConversation = session.reveal;
+        if (draftTabKey && get().sessionIdsByTab[draftTabKey] !== sourceId) return false;
+        // 创建期间的编辑已同步到清单；首轮也必须使用刚确认的配置。
+        scoped = get().scopedSettingsOf(conversationId);
       }
 
       if (readSlice(conversationId).preparingSend) return false;
@@ -1313,11 +1264,11 @@ export function createConversationRunLoop(ctx: ConvCore) {
           if (current()) writeSlice(id, (s) => ({ ...s, preparingSend: false }));
         }
       }
+      prepared = !draftTabKey || get().sessionIdsByTab[draftTabKey] === sourceId;
+      if (!prepared) return false;
     } finally {
-      finishCreating?.();
-      // 新会话尚未绑定，切片错误在草稿页不可见；准备失败仍需给用户明确反馈。
-      const error = revealConversation && conversationId ? readSlice(conversationId).error : null;
-      if (error) get().setError(error);
+      // 成功时等乐观消息写入再显示；准备失败也要绑定已落库的会话，保留正文供重试。
+      if (!prepared) revealConversation?.();
     }
 
     /**

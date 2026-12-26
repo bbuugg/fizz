@@ -20,15 +20,15 @@ export function createLocalStateActions(
     clearAllLocalState: () => {
       clearQueueSyncState();
       clearAllQueues();
-      for (const draft of Object.values(get().conversationDrafts)) saveDraftWorkspace(draft.storageScope, null);
+      for (const draft of Object.values(get().localSessions)) saveDraftWorkspace(draft.sessionId, null);
       // 草稿页那份待定选择（模型 / MCP / 浏览器偏好）也要复位：登出后换个账号进来，
       // 草稿页不该还挂着上一个人选的模型
       // 标签布局仍可能常驻：保留草稿身份，清掉属于旧连接的工作区与待定选择。
       // 若直接丢表，重新登录后仍打开的草稿再也收不到 open 事件，发送会一直早退。
       set((state) => ({
-        slices: {}, draftSettings: emptyDraftSettings(), draftAcp: null,
-        conversationDrafts: Object.fromEntries(Object.entries(state.conversationDrafts).map(([key, draft]) => [key, {
-          ...draft, workspaceId: null, settings: emptyDraftSettings(), acp: null, creating: false,
+        slices: {},
+        localSessions: Object.fromEntries(Object.entries(state.localSessions).map(([key, draft]) => [key, {
+          ...draft, workspaceId: null, settings: emptyDraftSettings(), acp: null, persistence: 'local' as const,
         }])),
       }));
     },

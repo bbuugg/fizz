@@ -97,12 +97,13 @@ function makeStore() {
     models,
     acpAgents: [],
     // 草稿页（「开始新对话」）那份待定选择：与两条会话都不同
-    draftSettings: {
+    sessionIdsByTab: { tab: 'session' },
+    localSessions: { session: { sessionId: 'session', persistence: 'local', acp: null, settings: {
       chatTarget: DRAFT_TARGET,
       reasoningEffort: null,
       mcpServerIds: [],
       browserSettings: null
-    },
+    } } },
     slices: {},
     getApi: () => api,
     setBusy: () => undefined,
@@ -136,12 +137,16 @@ function makeStore() {
       (c) => c.id === id
     ) as Record<string, unknown>
 
-  const scopedOf = slice.scopedSettingsOf as (id: string | null) => {
+  const scopedOf = slice.scopedSettingsOf as (id: string | null, tab?: string) => {
     chatTarget: unknown
     mcpServerIds: string[]
   }
 
   return { state, api, slice, conversationOf, scopedOf }
+}
+
+function local(state: Record<string, unknown>) {
+  return (state.localSessions as Record<string, {settings: unknown; acp: unknown}>).session
 }
 
 describe('scopedSettingsOf：按会话取现场', () => {
@@ -163,20 +168,35 @@ describe('scopedSettingsOf：按会话取现场', () => {
   it('只有新对话页（null）才读草稿那份', () => {
     const { scopedOf } = makeStore()
 
-    expect(scopedOf(null).chatTarget).toEqual(DRAFT_TARGET)
+    expect(scopedOf(null).chatTarget).toBeNull()
+    expect(scopedOf(null, 'tab').chatTarget).toEqual(DRAFT_TARGET)
     // 会话读的永远不是草稿：以前两处共用一份，分屏时就是它俩互相污染
     expect(scopedOf(FOCUS).chatTarget).not.toEqual(DRAFT_TARGET)
   })
 
-  it('清单里还没有这条会话时退回草稿（刚建好、清单没刷到）', () => {
-    const { scopedOf } = makeStore()
-
-    // 退回草稿而不是 null：那份选择正是建它用的，第一轮不能变成「请先选择模型」
-    expect(scopedOf('conv-just-created').chatTarget).toEqual(DRAFT_TARGET)
+  it('清单未到或来源标签已关闭时不能借用无标签入口的选择', () => {
+    const { scopedOf, slice } = makeStore()
+    expect(scopedOf('conv-just-created').chatTarget).toBeNull()
+    const read = slice.scopedSettingsOf as (id: null, key: string) => { chatTarget: unknown }
+    expect(read(null, 'closed').chatTarget).toBeNull()
   })
 })
 
 describe('setChatTarget：作用域', () => {
+  it('切模型的旧快照不能覆盖随后选择的 MCP', async () => {
+    const { api, slice, conversationOf, scopedOf } = makeStore()
+    const pending = deferred<ConversationTargetResult>()
+    api.setConversationTarget.mockReturnValueOnce(pending.promise)
+    const change = slice.setChatTarget as (target: typeof DRAFT_TARGET, scope: string) => void
+    change(DRAFT_TARGET, OTHER)
+    const setMcp = slice.setMcpServerIds as (ids: string[], scope: string) => void
+    setMcp(['latest'], OTHER)
+    pending.resolve({ conversation: { ...conversationOf(OTHER), id: OTHER, workspaceId: 'ws', title: '对话',
+      messages: [], createdAt: 0, updatedAt: 0, mcpServerIds: ['old'] } })
+    await vi.waitFor(() => expect(api.setConversationTarget).toHaveBeenCalledTimes(2))
+    expect(scopedOf(OTHER).mcpServerIds).toEqual(['latest'])
+  })
+
   it('切换握手冻结发送和重复选取，完成后保留统一历史标记并解除冻结', async () => {
     const { api, slice, conversationOf, state } = makeStore()
     const pending = deferred<ConversationTargetResult>()
@@ -212,7 +232,7 @@ describe('setChatTarget：作用域', () => {
     const { state, api, slice, conversationOf } = makeStore()
     const setChatTarget = slice.setChatTarget as (
       target: { backend: string; configId: string; modelId: string },
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
     // 模拟「在 B 标签的下拉里从 model-b 换成 model-c」
@@ -228,7 +248,7 @@ describe('setChatTarget：作用域', () => {
     expect(conversationOf(FOCUS).modelId).toBe('model-a')
     // 草稿那份也不能被改（以前「焦点会话仍同步全局那份」就是从这里串的）
     expect(
-      (state.draftSettings as { chatTarget: unknown }).chatTarget
+      (local(state).settings as { chatTarget: unknown }).chatTarget
     ).toEqual(DRAFT_TARGET)
   })
 
@@ -236,13 +256,13 @@ describe('setChatTarget：作用域', () => {
     const { state, api, slice, conversationOf } = makeStore()
     const setChatTarget = slice.setChatTarget as (
       target: { backend: string; configId: string; modelId: string },
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
-    setChatTarget({ backend: 'builtin', configId: 'cfg-a', modelId: 'model-a' }, null)
+    setChatTarget({ backend: 'builtin', configId: 'cfg-a', modelId: 'model-a' }, null, "tab")
 
     expect(
-      (state.draftSettings as { chatTarget: unknown }).chatTarget
+      (local(state).settings as { chatTarget: unknown }).chatTarget
     ).toEqual({ backend: 'builtin', configId: 'cfg-a', modelId: 'model-a' })
     expect(conversationOf(FOCUS).modelId).toBe('model-a')
     expect(conversationOf(OTHER).modelId).toBe('model-b')
@@ -271,7 +291,7 @@ describe('setChatTarget：作用域', () => {
     conversationOf(OTHER).contextWindow = 96_000
     const setChatTarget = slice.setChatTarget as (
       target: { backend: string; configId: string; modelId: string },
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
     setChatTarget({ ...DRAFT_TARGET }, OTHER)
@@ -288,7 +308,7 @@ describe('setChatTarget：作用域', () => {
     const { api, slice, conversationOf } = makeStore()
     const setContextWindow = slice.setContextWindow as (
       contextWindow: number | null,
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
     setContextWindow(32_000, OTHER)
@@ -313,7 +333,7 @@ describe('setChatTarget：作用域', () => {
     state.slices = { [OTHER]: { request: { id: 'run-b' } } }
     const setContextWindow = slice.setContextWindow as (
       contextWindow: number | null,
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
     setContextWindow(32_000, OTHER)
@@ -328,7 +348,7 @@ describe('setChatTarget：作用域', () => {
     const { api, slice } = makeStore()
     const setContextWindow = slice.setContextWindow as (
       contextWindow: number | null,
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
     setContextWindow(32_000, OTHER)
     expect(api.setChatContextWindow).not.toHaveBeenCalled()
@@ -360,23 +380,23 @@ describe('ACP 模型卡配置同步', () => {
       const draft = { agentId: 'agent', modelId: 'model', loading, error,
         modes: { configId: 'mode', current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }, { id: 'vendor:plan', name: '规划' }] },
         mode: 'vendor:build', thoughtLevel: null, thought: null }
-      state.draftAcp = draft
-      const select = slice.setDraftAcpMode as (value: string | null) => void
-      select(loading || error ? 'vendor:plan' : 'invented')
-      expect(state.draftAcp).toBe(draft)
+      local(state).acp = draft
+      const select = slice.setDraftAcpMode as (value: string | null, tab: string) => void
+      select(loading || error ? 'vendor:plan' : 'invented', "tab")
+      expect(local(state).acp).toBe(draft)
     },
   )
 
   it('模式草稿保留原始值，允许清除选择；不触碰任何已有会话', () => {
     const { state, slice, api, conversationOf } = makeStore()
-    state.draftAcp = { agentId: 'agent', modelId: 'model', loading: false, error: null,
+    local(state).acp = { agentId: 'agent', modelId: 'model', loading: false, error: null,
       modes: { configId: 'mode', current: 'vendor:build', available: [{ id: 'vendor:build', name: '构建' }] },
       mode: null, thoughtLevel: null, thought: null }
-    const select = slice.setDraftAcpMode as (value: string | null) => void
-    select('vendor:build')
-    expect(state.draftAcp).toHaveProperty('mode', 'vendor:build')
-    select(null)
-    expect(state.draftAcp).toHaveProperty('mode', null)
+    const select = slice.setDraftAcpMode as (value: string | null, tab: string) => void
+    select('vendor:build', "tab")
+    expect(local(state).acp).toHaveProperty('mode', 'vendor:build')
+    select(null, "tab")
+    expect(local(state).acp).toHaveProperty('mode', null)
     expect(api.setConversationTarget).not.toHaveBeenCalled()
     expect(conversationOf(FOCUS).modelId).toBe('model-a')
     expect(conversationOf(OTHER).modelId).toBe('model-b')
@@ -438,30 +458,30 @@ describe('ACP 模型卡配置同步', () => {
 
   it('草稿按 agent + 模型缓存；新模型保留有效选择、移除无效选择', async () => {
     const { state, api, slice } = makeStore()
-    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
+    const probe = slice.probeDraftAcp as (agent: string, model: string, tab: string) => Promise<void>
     api.probeAcpCapabilities.mockResolvedValueOnce(capability(['low', 'high']))
       .mockResolvedValueOnce(capability(['high', 'max'])).mockResolvedValueOnce(capability([]))
-    await probe('agent', 'model-a')
-    ;(slice.setDraftAcpThought as (value: string) => void)('high')
-    await probe('agent', 'model-b')
-    expect(state.draftAcp).toMatchObject({ modelId: 'model-b', thought: 'high' })
-    await probe('agent', 'plain')
-    expect(state.draftAcp).toMatchObject({ modelId: 'plain', thought: null, thoughtLevel: null })
-    await probe('agent', 'model-b')
+    await probe('agent', 'model-a', "tab")
+    ;(slice.setDraftAcpThought as (value: string, tab: string) => void)("high", "tab")
+    await probe('agent', 'model-b', "tab")
+    expect(local(state).acp).toMatchObject({ modelId: 'model-b', thought: 'high' })
+    await probe('agent', 'plain', "tab")
+    expect(local(state).acp).toMatchObject({ modelId: 'plain', thought: null, thoughtLevel: null })
+    await probe('agent', 'model-b', "tab")
     expect(api.probeAcpCapabilities).toHaveBeenCalledTimes(3)
-    expect(state.draftAcp).toMatchObject({ modelId: 'model-b', thoughtLevel: effort(['high', 'max']) })
+    expect(local(state).acp).toMatchObject({ modelId: 'model-b', thoughtLevel: effort(['high', 'max']) })
   })
 
   it('草稿探测旧响应晚到也不能覆盖刚选的新模型', async () => {
     const { state, api, slice } = makeStore()
-    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
+    const probe = slice.probeDraftAcp as (agent: string, model: string, tab: string) => Promise<void>
     const old = deferred<AcpProbeResult>()
     api.probeAcpCapabilities.mockReturnValueOnce(old.promise).mockResolvedValueOnce(capability(['max']))
-    const pending = probe('agent', 'model-old')
-    await probe('agent', 'model-latest')
+    const pending = probe('agent', 'model-old', "tab")
+    await probe('agent', 'model-latest', "tab")
     old.resolve(capability(['low']))
     await pending
-    expect(state.draftAcp).toMatchObject({ modelId: 'model-latest', thoughtLevel: effort(['max']), loading: false })
+    expect(local(state).acp).toMatchObject({ modelId: 'model-latest', thoughtLevel: effort(['max']), loading: false })
   })
 })
 
@@ -474,54 +494,54 @@ describe('setDraftAcpPermissionMode：草稿的权限答复档', () => {
    */
   it('先探再选：换模型仍保留，换 agent 清空', async () => {
     const { state, api, slice } = makeStore()
-    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
-    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null) => void
+    const probe = slice.probeDraftAcp as (agent: string, model: string, tab: string) => Promise<void>
+    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null, tab: string) => void
     api.probeAcpCapabilities.mockResolvedValue(capability([]))
 
-    await probe('agent', 'model-a')
-    pick('allow')
-    expect(state.draftAcp).toMatchObject({ agentId: 'agent', permissionMode: 'allow' })
+    await probe('agent', 'model-a', "tab")
+    pick('allow', "tab")
+    expect(local(state).acp).toMatchObject({ agentId: 'agent', permissionMode: 'allow' })
 
-    await probe('agent', 'model-b')
-    expect(state.draftAcp).toMatchObject({ agentId: 'agent', modelId: 'model-b', permissionMode: 'allow' })
+    await probe('agent', 'model-b', "tab")
+    expect(local(state).acp).toMatchObject({ agentId: 'agent', modelId: 'model-b', permissionMode: 'allow' })
 
-    await probe('agent-2', 'model-a')
-    expect(state.draftAcp).toMatchObject({ agentId: 'agent-2', permissionMode: null })
+    await probe('agent-2', 'model-a', "tab")
+    expect(local(state).acp).toMatchObject({ agentId: 'agent-2', permissionMode: null })
   })
 
   it('探测中也能选（不依赖 agent 广告的模式），confirm 落成缺省 null', async () => {
     const { state, api, slice } = makeStore()
-    const probe = slice.probeDraftAcp as (agent: string, model?: string) => Promise<void>
-    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null) => void
+    const probe = slice.probeDraftAcp as (agent: string, model: string, tab: string) => Promise<void>
+    const pick = slice.setDraftAcpPermissionMode as (mode: 'allow' | 'confirm' | null, tab: string) => void
     api.probeAcpCapabilities.mockReturnValueOnce(new Promise(() => undefined))
 
-    void probe('agent', 'model-a')
-    expect(state.draftAcp).toMatchObject({ loading: true })
+    void probe('agent', 'model-a', "tab")
+    expect(local(state).acp).toMatchObject({ loading: true })
 
-    pick('allow')
-    expect(state.draftAcp).toMatchObject({ loading: true, permissionMode: 'allow' })
-    pick('confirm')
-    expect((state.draftAcp as { permissionMode: unknown }).permissionMode).toBeNull()
+    pick('allow', "tab")
+    expect(local(state).acp).toMatchObject({ loading: true, permissionMode: 'allow' })
+    pick('confirm', "tab")
+    expect((local(state).acp as { permissionMode: unknown }).permissionMode).toBeNull()
   })
 })
 
 describe('setMcpServerIds：作用域', () => {
   it('ACP 新对话的选择留在草稿，不误写焦点会话', () => {
     const { state, api, slice, scopedOf } = makeStore()
-    Object.assign(state.draftSettings as object, {
+    Object.assign(local(state).settings as object, {
       chatTarget: { backend: 'acp', configId: 'agent-a' }
     })
     const setMcpServerIds = slice.setMcpServerIds as (
-      ids: string[], scope: string | null
+      ids: string[], scope: string | null, tab?: string
     ) => void
 
-    setMcpServerIds(['mcp-files'], null)
+    setMcpServerIds(['mcp-files'], null, "tab")
 
-    expect(scopedOf(null).mcpServerIds).toEqual(['mcp-files'])
+    expect(scopedOf(null, "tab").mcpServerIds).toEqual(['mcp-files'])
     expect(api.setConversationTarget).not.toHaveBeenCalled()
   })
 
-  it('已有 ACP 会话选择和清空 MCP 都更新自身并请求持久化', () => {
+  it('已有 ACP 会话的 MCP 选择立即显示，清空请求按顺序持久化', async () => {
     const { api, slice, conversationOf, scopedOf } = makeStore()
     conversationOf(OTHER).backend = 'acp'
     const setMcpServerIds = slice.setMcpServerIds as (
@@ -536,16 +556,18 @@ describe('setMcpServerIds：作用域', () => {
     })
     setMcpServerIds([], OTHER)
     expect(scopedOf(OTHER).mcpServerIds).toEqual([])
-    expect(api.setConversationTarget).toHaveBeenLastCalledWith(OTHER, { mcpServerIds: [] })
+    expect(api.setConversationTarget).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(api.setConversationTarget).toHaveBeenLastCalledWith(OTHER, { mcpServerIds: [] }))
+    expect(scopedOf(OTHER).mcpServerIds).toEqual([])
     expect(conversationOf(FOCUS).mcpServerIds).toBeUndefined()
-    expect(scopedOf(null).mcpServerIds).toEqual([])
+    expect(scopedOf(null, "tab").mcpServerIds).toEqual([])
   })
 
   it('某个会话只改自己的清单，草稿那份不动', () => {
     const { state, slice, conversationOf } = makeStore()
     const setMcpServerIds = slice.setMcpServerIds as (
       ids: string[],
-      scope?: string | null
+      scope?: string | null, tab?: string
     ) => void
 
     setMcpServerIds(['mcp-files'], OTHER)
@@ -553,7 +575,7 @@ describe('setMcpServerIds：作用域', () => {
     expect(conversationOf(OTHER).mcpServerIds).toEqual(['mcp-files'])
     expect(conversationOf(FOCUS).mcpServerIds).toBeUndefined()
     expect(
-      (state.draftSettings as { mcpServerIds: string[] }).mcpServerIds
+      (local(state).settings as { mcpServerIds: string[] }).mcpServerIds
     ).toEqual([])
   })
 })
@@ -585,10 +607,10 @@ describe('setChatTarget：选中即记住上次的模型', () => {
     const { slice } = makeStore()
     const change = slice.setChatTarget as (
       target: { backend: string; configId: string; modelId: string },
-      scope: string | null
+      scope: string | null, tab?: string
     ) => void
 
-    change({ backend: 'builtin', configId: 'cfg-c', modelId: 'model-c' }, null)
+    change({ backend: 'builtin', configId: 'cfg-c', modelId: 'model-c' }, null, "tab")
 
     expect(JSON.parse(store.get(LAST_KEY)!)).toEqual({
       backend: 'builtin',
@@ -619,10 +641,10 @@ describe('setChatTarget：选中即记住上次的模型', () => {
     const { slice } = makeStore()
     const change = slice.setChatTarget as (
       target: { backend: string; configId: string; modelId: string } | null,
-      scope: string | null
+      scope: string | null, tab?: string
     ) => void
 
-    change(null, null)
+    change(null, null, "tab")
 
     expect(store.has(LAST_KEY)).toBe(false)
   })
