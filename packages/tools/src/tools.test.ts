@@ -166,6 +166,87 @@ describe('buildAgentTools · 全部经后端路由', () => {
     ).rejects.toThrow('old_string and new_string must differ')
   })
 
+  it('edit 的 edits 数组一次按顺序替换多处，只写一次盘', async () => {
+    const backend = fakeBackend()
+    backend.readFile = vi.fn(async () => Buffer.from('alpha\nbeta\ngamma\n'))
+    const tools = toolsWith(backend)
+    await run(tools, 'read', { file_path: 'a.txt' })
+    const out = await run(tools, 'edit', {
+      file_path: 'a.txt',
+      edits: [
+        { old_string: 'alpha', new_string: 'ALPHA' },
+        { old_string: 'gamma', new_string: 'GAMMA' }
+      ]
+    })
+    expect(out).toBe('The file a.txt has been updated successfully. (2 edits applied.)')
+    expect(backend.writeFile).toHaveBeenCalledTimes(1)
+    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'ALPHA\nbeta\nGAMMA\n', {
+      createParents: true
+    })
+  })
+
+  it('edit 的 edits 按顺序应用：后一条可以匹配前一条的结果', async () => {
+    const backend = fakeBackend()
+    backend.readFile = vi.fn(async () => Buffer.from('foo\n'))
+    const tools = toolsWith(backend)
+    await run(tools, 'read', { file_path: 'a.txt' })
+    await run(tools, 'edit', {
+      file_path: 'a.txt',
+      edits: [
+        { old_string: 'foo', new_string: 'bar' },
+        { old_string: 'bar', new_string: 'baz' }
+      ]
+    })
+    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'baz\n', { createParents: true })
+  })
+
+  it('edit 的 edits 有一条失败就整体不写盘', async () => {
+    const backend = fakeBackend()
+    const tools = toolsWith(backend)
+    await run(tools, 'read', { file_path: 'a.txt' })
+    await expect(
+      run(tools, 'edit', {
+        file_path: 'a.txt',
+        edits: [
+          { old_string: 'hello', new_string: 'hi' },
+          { old_string: 'zzz', new_string: 'y' }
+        ]
+      })
+    ).rejects.toThrow('edits[1]: old_string was not found in "a.txt"')
+    expect(backend.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('edit 的 edits 与顶层 old_string 互斥，空数组直接拒', async () => {
+    const backend = fakeBackend()
+    const tools = toolsWith(backend)
+    await expect(
+      run(tools, 'edit', {
+        file_path: 'a.txt',
+        old_string: 'a',
+        new_string: 'b',
+        edits: [{ old_string: 'a', new_string: 'b' }]
+      })
+    ).rejects.toThrow('provide either edits or old_string/new_string, not both')
+    await expect(run(tools, 'edit', { file_path: 'a.txt', edits: [] })).rejects.toThrow(
+      'edits must contain at least one edit'
+    )
+  })
+
+  it('edit 的 edits 每条独立支持 replace_all', async () => {
+    const backend = fakeBackend()
+    backend.readFile = vi.fn(async () => Buffer.from('a a\nb\n'))
+    const tools = toolsWith(backend)
+    await run(tools, 'read', { file_path: 'a.txt' })
+    await run(tools, 'edit', {
+      file_path: 'a.txt',
+      edits: [
+        { old_string: 'a', new_string: 'x', replace_all: true },
+        { old_string: 'b', new_string: 'y' }
+      ]
+    })
+    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'x x\ny\n', { createParents: true })
+  })
+
   it('grep 走 backend.search，输出 Found N matches 格式', async () => {
     const backend = fakeBackend()
     const out = await run(toolsWith(backend), 'grep', { pattern: 'needle' })

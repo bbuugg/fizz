@@ -19,6 +19,24 @@ describe('builtinFileDiff', () => {
     expect(diff?.hunks[0]?.lines.map((line) => line.type)).toEqual(['del', 'add'])
   })
 
+  it('内置 edit：edits 数组为每条替换各生成一个 hunk', () => {
+    const diff = builtinFileDiff(
+      call({
+        toolName: 'edit',
+        input: {
+          file_path: 'a.ts',
+          edits: [
+            { old_string: 'a', new_string: 'b' },
+            { old_string: 'c', new_string: 'd' }
+          ]
+        }
+      })
+    )
+    expect(diff?.path).toBe('a.ts')
+    expect(diff?.hunks).toHaveLength(2)
+    expect(diff?.hunks[1]?.lines.map((line) => line.type)).toEqual(['del', 'add'])
+  })
+
   it('ACP 的 edit（带 acpKind / acpContent）不走内置入参', () => {
     expect(builtinFileDiff(call({ acpKind: 'edit', input: { filePath: 'a.ts' } }))).toBeNull()
     expect(

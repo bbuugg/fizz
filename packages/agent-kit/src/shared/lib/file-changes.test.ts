@@ -33,6 +33,16 @@ const assistantMessage = (...parts: AgentMessagePart[]): AgentChatMessage => ({
 })
 
 describe('fileChangesOf', () => {
+  it('ACP 的 5000 行整文件快照换行风格变化，只统计真实修改的一行', () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => `line ${i}`)
+    const oldText = rows.join('\r\n')
+    rows[2400] = 'updated'
+    const message = assistantMessage({
+      type: 'tool-call', toolCallId: 'edit-large', toolName: 'edit', toolAdapterId: 'acp', input: {},
+      acpContent: [{ type: 'diff', path: 'large.ts', oldText, newText: rows.join('\n') }]
+    })
+    expect(fileChangesOf(message)).toEqual([{ path: 'large.ts', additions: 1, deletions: 1 }])
+  })
   it('旧消息复用统计结果，新 parts 才重新计算，避免流式帧反复计算历史 diff', () => {
     const message = assistantMessage(editCall('a.ts', 'a', 'b'))
     const first = fileChangesOf(message)
@@ -44,6 +54,26 @@ describe('fileChangesOf', () => {
     expect(
       fileChangesOf(assistantMessage(editCall('src/app.ts', 'a\nb\nc', 'a\nB\nc\nd')))
     ).toEqual([{ path: 'src/app.ts', additions: 2, deletions: 1 }])
+  })
+
+  it('edit 的 edits 数组逐条累计增删行数', () => {
+    expect(
+      fileChangesOf(
+        assistantMessage({
+          type: 'tool-call',
+          toolCallId: 'multi-edit',
+          toolName: 'edit',
+          input: {
+            file_path: 'src/a.ts',
+            edits: [
+              { old_string: 'a', new_string: 'a\nb' },
+              { old_string: 'x\ny', new_string: 'z' }
+            ]
+          },
+          output: EDIT_OK
+        } as AgentMessagePart)
+      )
+    ).toEqual([{ path: 'src/a.ts', additions: 2, deletions: 2 }])
   })
 
   it('write 算作全新增（结尾换行不多算一行）', () => {

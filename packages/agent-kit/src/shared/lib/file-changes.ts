@@ -15,9 +15,9 @@
  *
  * - **只认成功的调用**：内置走 `toolCallSucceeded`（只读模式 / 用户点拒绝返回的是正常
  *   文本，不判的话会把没写成的文件也列出来）；`isError` 的调用两边都跳过；
- * - `edit` 的增删行来自 `old_string` / `new_string` 的行级 diff（与工具卡里那张对比同一份
- *   `diffLines`，数字才对得上）；`replace_all` 只按一次替换计 —— 入参里没有原文件内容，
- *   精确不了，宁少算；
+ * - `edit` 的增删行来自每条替换（`edits[]` 逐条，或旧版 `old_string` / `new_string`）的行级
+ *   diff（与工具卡里那张对比同一份 `diffLines`，数字才对得上）；`replace_all` 只按一次
+ *   替换计 —— 入参里没有原文件内容，精确不了，宁少算；
  * - `write` 只能看到**写完之后的全文**，所以算作「全是新增」：新建文件是准的，覆盖已有
  *   文件时删除数会偏少（工具结果里没有旧内容，也不该为了这个把旧文件塞回上下文）；
  * - ACP 的 diff 内容通常是整文件前后文本，直接按 `diffLines` 计；
@@ -28,6 +28,7 @@
  */
 import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
 import { diffLines, diffStat } from './diff'
+import { builtinEditSpecs } from './file-diff'
 import { toolDisplayAdapterIdOf } from './tool-display-adapters'
 import { toolCallSucceeded } from './tool-call-status'
 import { workspaceRelativePath } from './workspace-path'
@@ -82,10 +83,16 @@ function builtinChangeOf(part: AgentMessagePart): FileChange | null {
   if (!path) return null
 
   if (part.toolName === 'edit') {
-    const { old_string: before, new_string: after } = fields
-    if (typeof before !== 'string' || typeof after !== 'string') return null
-    const { adds, dels } = diffStat([{ lines: diffLines(before, after) }])
-    return { path, additions: adds, deletions: dels }
+    const specs = builtinEditSpecs(fields)
+    if (specs.length === 0) return null
+    let additions = 0
+    let deletions = 0
+    for (const spec of specs) {
+      const { adds, dels } = diffStat([{ lines: diffLines(spec.old_string, spec.new_string) }])
+      additions += adds
+      deletions += dels
+    }
+    return { path, additions, deletions }
   }
   if (part.toolName === 'write') {
     const content = fields.content
