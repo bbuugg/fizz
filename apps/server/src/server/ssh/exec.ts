@@ -74,7 +74,7 @@ export interface RemoteExecOptions extends WorkspaceExecOptions {
 class RemoteExecService {
   private conns = new Map<string, PooledExec>()
   /** 在建中的连接（并发命令只建一条，避免重复握手） */
-  private opening = new Map<string, Promise<PooledExec>>()
+  private opening = new Map<string, { controller: AbortController; promise: Promise<PooledExec> }>()
 
   private async acquire(hostId: string): Promise<PooledExec> {
     const existing = this.conns.get(hostId)
@@ -83,23 +83,30 @@ class RemoteExecService {
       return existing
     }
     const pending = this.opening.get(hostId)
-    if (pending) return pending
+    if (pending) return pending.promise
 
-    const task = this.connect(hostId)
-    this.opening.set(hostId, task)
-    try {
-      const entry = await task
+    const controller = new AbortController()
+    const opening = { controller, promise: this.connect(hostId, controller.signal) }
+    this.opening.set(hostId, opening)
+    opening.promise = opening.promise.then((entry) => {
+      // 即使底层未及时响应取消，也绝不能把旧配置的连接重新发布进池。
+      if (controller.signal.aborted || this.opening.get(hostId) !== opening || entry.closed) {
+        this.drop(entry)
+        throw new Error('SSH 连接已失效，请重试')
+      }
       this.conns.set(hostId, entry)
+      this.touch(entry)
       return entry
-    } finally {
-      this.opening.delete(hostId)
-    }
+    }).finally(() => {
+      if (this.opening.get(hostId) === opening) this.opening.delete(hostId)
+    })
+    return opening.promise
   }
 
-  private async connect(hostId: string): Promise<PooledExec> {
+  private async connect(hostId: string, signal: AbortSignal): Promise<PooledExec> {
     const host = domain.resolveSshHost(hostId)
     const title = `${host.username}@${host.host}`
-    const chain = await connectWithJumps(host)
+    const chain = await connectWithJumps(host, { signal })
     const entry: PooledExec = {
       hostId,
       title,
@@ -110,16 +117,15 @@ class RemoteExecService {
       channelWaiters: [],
       closed: false
     }
-    chain.client.on('error', () => this.drop(hostId))
-    chain.client.on('close', () => this.drop(hostId))
-    this.touch(entry)
+    chain.client.on('error', () => this.drop(entry))
+    chain.client.on('close', () => this.drop(entry))
     return entry
   }
 
   private touch(entry: PooledExec): void {
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    if (entry.active > 0) return
-    entry.idleTimer = setTimeout(() => this.close(entry.hostId), IDLE_MS)
+    if (entry.closed || entry.active > 0) return
+    entry.idleTimer = setTimeout(() => this.drop(entry), IDLE_MS)
     entry.idleTimer.unref?.()
   }
 
@@ -425,26 +431,21 @@ class RemoteExecService {
   }
 
   disposeAll(): void {
-    for (const hostId of [...this.conns.keys()]) this.close(hostId)
+    for (const hostId of new Set([...this.conns.keys(), ...this.opening.keys()])) this.close(hostId)
   }
 
   private close(hostId: string): void {
+    const pending = this.opening.get(hostId)
+    this.opening.delete(hostId)
+    pending?.controller.abort()
     const entry = this.conns.get(hostId)
-    if (!entry) return
-    this.conns.delete(hostId)
-    if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    this.abortWaiters(entry)
-    try {
-      entry.dispose()
-    } catch {
-      // 可能已在掉线流程里关过
-    }
+    if (entry) this.drop(entry)
   }
 
-  private drop(hostId: string): void {
-    const entry = this.conns.get(hostId)
-    if (!entry) return
-    this.conns.delete(hostId)
+  private drop(entry: PooledExec): void {
+    if (entry.closed) return
+    // 旧链迟到的 close/error 只能回收自己，不能把同 hostId 的新链也摘掉。
+    if (this.conns.get(entry.hostId) === entry) this.conns.delete(entry.hostId)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     this.abortWaiters(entry)
     try {

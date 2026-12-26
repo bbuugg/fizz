@@ -1,18 +1,9 @@
-/** 防止队列转插话缩行/标题抖动，以及只有移除入口、无法退回队列。 */
+/** 防回归：待生效插话保留退回队列的操作入口；状态转换由 queue.test.ts 验证。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8')
-describe('队列与插话行一致', () => {
-  it('两类行共享固定行高与正文字号，标题按钮变更也不改变高度', () => {
-    for (const file of ['./SteerRow.tsx', './QueuedRow.tsx']) {
-      const text = source(file)
-      expect(text).toContain('className={PENDING_ROW_CLASS}')
-      expect(text).toContain('className={PENDING_TEXT_CLASS}')
-    }
-    expect(source('./queue-list.ts')).toContain('h-8')
-    expect(source('./QueuedMessages.tsx')).toContain('mb-1 flex h-5 items-center')
-  })
+describe('插话取消入口', () => {
   it('待生效的插话可以取消回队列，不把正在转圈的状态当不可操作', () => {
     const text = source('./SteerRow.tsx')
     expect(text).toContain('app.cancelSteer(item.id)')

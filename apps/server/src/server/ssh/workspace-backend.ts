@@ -14,8 +14,9 @@
  * - 查找返回相对 POSIX 路径，glob 用同一份 `globToRegExp`；
  * - `exec` 的 `stdout / stderr / exitCode / reason / truncated` 与 `localExec` 同形。
  *
- * 已知差异：SFTP 的 readdir 只回文件名，`readDir` 的类型来自逐条 lstat，拿不到
- * 「软链接」这一档 —— 软链接按文件展示（本地后端能区分出来）。这不影响读写。
+ * - 文件操作同时检查词法路径与真实路径；允许根目录自身为链接和指向工作区内部的链接。
+ * - 删除/重命名只解析父目录，允许处理外部链接本身，但绝不沿它访问目标。
+ * - SFTP 没有 openat/O_NOFOLLOW：这里防静态链接越界，不作为恶意远端并发改链的强沙箱。
  */
 import { posix } from 'node:path'
 import {
@@ -42,6 +43,7 @@ import {
   classifyConfinedRun
 } from '@fizz/tools'
 import { sftpService } from './sftp'
+import { normalizeSftpPath } from './sftp-path'
 import { remoteExecService } from './exec'
 import { buildConfinedScript } from './remote-command'
 import { remoteSandboxAvailability } from './sandbox'
@@ -67,6 +69,64 @@ interface CachedIgnore {
 
 /** `${hostId}:${root}` → 上次成功解析的忽略规则（按远端文件的 mtime:size 失效） */
 const ignoreCache = new Map<string, CachedIgnore>()
+
+function isMissingRemotePath(error: unknown): boolean {
+  const cause = error instanceof Error && error.cause ? error.cause : error
+  const code = (cause as { code?: unknown } | undefined)?.code
+  return code === 2 || code === 'ENOENT'
+}
+
+function inside(root: string, path: string): boolean {
+  const rel = posix.relative(root, path)
+  return rel !== '..' && !rel.startsWith('../') && !posix.isAbsolute(rel)
+}
+
+/** 校验实际送给 SFTP 的路径，不能让归一化把已校验的 POSIX 名字偷偷改成另一个路径。 */
+function unambiguousPath(path: string): string {
+  if (path.includes('\0') || normalizeSftpPath(path) !== path) throw new Error(`路径含不支持的歧义字符：${path}`)
+  return path
+}
+
+async function remotePathScope(hostId: string, rawRoot: string, rawPath: string) {
+  const base = unambiguousPath(posix.resolve(rawRoot))
+  const root = unambiguousPath(await sftpService.realpath(hostId, base))
+  const path = unambiguousPath(posix.resolve(base, rawPath))
+  // realpath(root) 可能不同于用户选择的逻辑根；文件树检查链接时会传回真实路径。
+  if (!inside(base, path) && !inside(root, path)) throw new Error(`路径越界：${rawPath}`)
+  return { root, path }
+}
+
+/**
+ * 文件工具、分片上传共同使用的真实路径边界。返回真实路径，让后续 I/O 不再走原链接。
+ * 新建文件逐层查找最近存在的父目录；lstat 区分「不存在」与「悬空链接」，不能把后者当新文件。
+ * 每次操作重新解析根，避免长会话在主机配置更新后复用旧机器的真实根缓存。
+ */
+export async function resolveRemoteWorkspacePath(
+  hostId: string,
+  rawRoot: string,
+  rawPath: string,
+  opts: { followLeaf?: boolean } = {}
+): Promise<string> {
+  const { root, path } = await remotePathScope(hostId, rawRoot, rawPath)
+  const suffix: string[] = opts.followLeaf === false ? [posix.basename(path)] : []
+  let current = opts.followLeaf === false ? posix.dirname(path) : path
+  for (;;) {
+    try {
+      const real = unambiguousPath(await sftpService.realpath(hostId, current))
+      const resolved = posix.join(real, ...suffix)
+      if (!inside(root, real) || !inside(root, resolved)) throw new Error(`路径越界（符号链接指向工作区之外）：${rawPath}`)
+      return resolved
+    } catch (error) {
+      if (!isMissingRemotePath(error)) throw error
+      if (await sftpService.lstat(hostId, current)) throw new Error(`路径越界或存在无法解析的符号链接：${rawPath}`)
+      const parent = posix.dirname(current)
+      if (parent === current) throw error
+      suffix.unshift(posix.basename(current))
+      current = parent
+    }
+  }
+}
+
 
 /** 远端不存在 / 不是文件时抛一句人能读的话（与本地 readTextFile 的文案同一口径） */
 function missingPath(subPath: string): Error {
@@ -167,6 +227,7 @@ function requireExecOk(result: WorkspaceExecResult, what: string): void {
 export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceBackend {
   const base = posix.resolve(rawRoot)
   const cacheKey = `${hostId}:${base}`
+  const checked = (path: string, opts?: { followLeaf?: boolean }) => resolveRemoteWorkspacePath(hostId, base, path, opts)
 
   const relOf = (abs: string): string => remoteRelPathOf(base, abs)
   const startRel = (abs: string): string => {
@@ -179,7 +240,7 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     opts: WorkspaceExecOptions = {}
   ): Promise<WorkspaceExecResult> => {
     // 执行目录也必须落在工作区内：`resolveInsidePosix` 对绝对路径同样做越界检查
-    const cwd = opts.cwd ? resolveInsidePosix(base, opts.cwd) : base
+    const cwd = await checked(opts.cwd || base)
     const { sandbox: policy, ...rest } = opts
     if (!policy) return remoteExecService.exec(hostId, command, { ...rest, cwd })
 
@@ -200,7 +261,8 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
         truncated: false
       }
     }
-    const result = await remoteExecService.exec(hostId, buildConfinedScript(policy, command), {
+    const confinedPolicy = { ...policy, workspaceRoot: await checked(base) }
+    const result = await remoteExecService.exec(hostId, buildConfinedScript(confinedPolicy, command), {
       ...rest,
       cwd
     })
@@ -222,7 +284,7 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
   }
 
   const readGitignore = async (): Promise<(rel: string, isDir: boolean) => boolean> => {
-    const file = posix.join(base, '.gitignore')
+    const file = await checked(posix.join(base, '.gitignore'))
     const st = await sftpService.stat(hostId, file).catch(() => null)
     const stamp = st ? `${st.mtimeMs ?? 0}:${st.size}` : 'missing'
     const cached = ignoreCache.get(cacheKey)
@@ -244,7 +306,8 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
 
   const searchRemote = async (opts: WorkspaceSearchOptions): Promise<WorkspaceSearchFile[]> => {
     const start = resolveInsidePosix(base, opts.subPath)
-    const st = await sftpService.stat(hostId, start)
+    const realStart = await checked(start)
+    const st = await sftpService.stat(hostId, realStart)
     if (!st) throw missingPath(opts.subPath)
     const explicitFile = st.type !== 'dir'
     const target = startRel(start)
@@ -278,7 +341,7 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     if (opts.context === 0) return files
 
     for (const file of files) {
-      const abs = resolveInsidePosix(base, file.file)
+      const abs = await checked(resolveInsidePosix(base, file.file))
       const info = await sftpService.stat(hostId, abs).catch(() => null)
       // 与本地 scan 一致：超大文件整份跳过（它本来就不该出现在搜索结果里）
       if (!info || info.type === 'dir' || info.size > opts.maxFileBytes) continue
@@ -292,7 +355,8 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
 
   const findRemote = async (opts: WorkspaceFindOptions): Promise<string[]> => {
     const start = resolveInsidePosix(base, opts.subPath)
-    const st = await sftpService.stat(hostId, start)
+    const realStart = await checked(start)
+    const st = await sftpService.stat(hostId, realStart)
     if (!st) throw missingPath(opts.subPath)
     const re = globToRegExp(opts.pattern)
     if (st.type !== 'dir') {
@@ -318,15 +382,26 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     kind: 'remote',
     root: base,
     resolve: (p) => resolveInsidePosix(base, p),
-    realpath: (p) => sftpService.realpath(hostId, p),
-    readlink: (p) => sftpService.readlink(hostId, p),
+    realpath: async (p) => {
+      const { path } = await remotePathScope(hostId, base, p)
+      // 仅解析元信息，文件树需要看到外部目标才能展示 outside；所有内容 I/O 另经 checked。
+      return sftpService.realpath(hostId, path)
+    },
+    readlink: async (p) => sftpService.readlink(hostId, await checked(p, { followLeaf: false })),
     rel: relOf,
     join: (...parts) => posix.join(...parts),
     dirname: (p) => posix.dirname(p),
     basename: (p) => posix.basename(p),
 
     async stat(p) {
-      const st = await sftpService.stat(hostId, p)
+      let real: string
+      try {
+        real = await checked(p)
+      } catch (error) {
+        if (isMissingRemotePath(error)) return null
+        throw error
+      }
+      const st = await sftpService.stat(hostId, real)
       if (!st) return null
       const type: WorkspaceStat['type'] = st.type
       return {
@@ -337,7 +412,7 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     },
 
     async readDir(p) {
-      const entries = await sftpService.list(hostId, p)
+      const entries = await sftpService.list(hostId, await checked(p))
       return entries.map((ent): WorkspaceDirEntry => {
         if (ent.isDir) return { name: ent.name, type: 'dir' }
         // 链接按 lstat 报 symlink（文件树据此再 stat 一次跟随链接），其余当普通文件
@@ -348,15 +423,16 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
       })
     },
 
-    readFile: (p, opts) => sftpService.readFile(hostId, p, opts),
+    readFile: async (p, opts) => sftpService.readFile(hostId, await checked(p), opts),
 
-    writeFile: (p, data, opts) => sftpService.writeBuffer(hostId, p, data, opts),
+    writeFile: async (p, data, opts) => sftpService.writeBuffer(hostId, await checked(p), data, opts),
 
-    mkdirp: (p) => sftpService.mkdirs(hostId, p),
+    mkdirp: async (p) => sftpService.mkdirs(hostId, await checked(p)),
 
-    remove: (p, opts) => sftpService.removePath(hostId, p, opts),
+    remove: async (p, opts) => sftpService.removePath(hostId, await checked(p, { followLeaf: false }), opts),
 
-    rename: (from, to) => sftpService.rename(hostId, from, to),
+    rename: async (from, to) => sftpService.rename(hostId,
+      await checked(from, { followLeaf: false }), await checked(to, { followLeaf: false })),
 
     ignoreChecker: readGitignore,
 

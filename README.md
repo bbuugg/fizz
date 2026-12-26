@@ -171,7 +171,9 @@ Register a host in **Hosts**, choose "Connect to remote server…" in the worksp
 
 From that point the agent's file tools and `run_command` run on that host, the terminal uses an SSH channel, and Git commands execute remotely. Conversations, approvals and history still live on your machine.
 
-> Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. The first connection to any host — from a terminal, SFTP, tunnel, Git, remote workspace or monitoring — pauses for a host-key confirmation dialog; once trusted, the fingerprint is saved and reused. A changed key is rejected. Unattended jobs with no UI connected time out and fail closed; trust such a host first through an interactive connection.
+> Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. The first connection to any unknown host — from a terminal, SFTP, tunnel, Git, remote workspace or monitoring — pauses for a host-key confirmation dialog. Trust can be session-only or permanent. A changed key is rejected, and concurrent connections presenting different keys for the same address cannot share an approval. Unattended jobs with no UI connected time out and fail closed; trust such a host first through an interactive connection.
+
+Changing a host's connection parameters closes its connections, terminals and tunnels, including those of hosts that transitively use it as a jump host. The next use reconnects with the new parameters; renaming or regrouping does not disconnect sessions. Remote workspace file operations check resolved paths: the workspace root may itself be a symlink, and links within the workspace are allowed, but following links outside it is rejected. An external symlink itself can still be deleted or renamed. SFTP path checks are not an OS-level sandbox against a malicious remote process concurrently replacing symlinks.
 
 ## Screenshots
 
@@ -226,10 +228,18 @@ There is no router and no second main view: the URL stays `/` and the work area 
 ```bash
 npm run typecheck           # all packages and apps
 npm run check:boundaries    # package boundaries + session scope; must be 0 violations
-npx vitest run              # unit tests (no npm script)
+npx vitest run              # full unit-test suite (no npm script)
 npm run build:server
 npm run build:web
 ```
+
+For everyday changes, run the affected test files first, for example
+`npx vitest run packages/agent-kit/src/shared/lib/stores/slices/assistant.test.ts`,
+or use `npx vitest related packages/agent-kit/src/shared/lib/stores/slices/assistant.ts --run`.
+Run the full suite for shared contracts/runtime changes, test-suite cleanups and releases.
+Tests should cover behavior and failure paths, not pin source-code spelling, CSS classes or JSX order;
+keep targeted structural checks only when they protect a critical integration that cannot be tested behaviorally.
+On a memory-constrained machine, add `--maxWorkers=1`.
 
 ## FAQ
 

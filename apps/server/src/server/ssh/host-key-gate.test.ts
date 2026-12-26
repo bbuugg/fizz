@@ -76,6 +76,21 @@ describe('host-key-gate', () => {
     await expect(second).resolves.toEqual({ approved: false, reason: 'rejected' })
   })
 
+  it.each([
+    { fingerprint: 'SHA256:other', algorithm: 'ssh-ed25519' },
+    { fingerprint: 'SHA256:x', algorithm: 'ssh-rsa' }
+  ])('同地址不同密钥不共享批准：%j', async (other) => {
+    const first = requestHostKeyCheck({
+      host: 'example.com', port: 22, fingerprint: 'SHA256:x', algorithm: 'ssh-ed25519'
+    })
+    const second = requestHostKeyCheck({ host: 'EXAMPLE.COM', port: 22, ...other })
+    const id = mocks.emitServerEvent.mock.calls[0][0].id
+    resolveHostKeyCheck(id, { approved: true })
+    await expect(first).resolves.toEqual({ approved: true })
+    await expect(second).resolves.toEqual({ approved: false, reason: 'mismatch' })
+    expect(mocks.emitServerEvent.mock.calls.filter(([event]) => event.type === 'ssh:host-key-check')).toHaveLength(1)
+  })
+
   it('不同 host:port 各自弹窗，互不复用', () => {
     requestHostKeyCheck({ host: 'a', port: 22, fingerprint: 'SHA256:a', algorithm: 'ssh-ed25519' })
     requestHostKeyCheck({ host: 'b', port: 2222, fingerprint: 'SHA256:b', algorithm: 'ssh-ed25519' })

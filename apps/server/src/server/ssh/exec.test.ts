@@ -125,6 +125,30 @@ describe('exec', () => {
     expect(client.exec).not.toHaveBeenCalled()
   })
 
+  it.each(['dispose', 'disposeAll'] as const)('建连期间 %s：旧连接不能回填、旧 finally 不能删除新建连', async (method) => {
+    let complete!: (chain: { client: FakeClient; dispose: () => void }) => void
+    let oldSignal: AbortSignal | undefined
+    connectMock.mockImplementationOnce((_host, opts) => {
+      oldSignal = opts?.signal
+      return new Promise((resolve) => { complete = resolve })
+    })
+    const old = new FakeClient({ stdout: 'old' })
+    const pending = remoteExecService.exec('changing', 'do-not-run')
+    remoteExecService[method]('changing')
+    const fresh = new FakeClient({ stdout: 'new' })
+    install(fresh)
+    complete({ client: old, dispose: old.dispose })
+    await expect(pending).resolves.toMatchObject({ reason: 'error' })
+    expect(oldSignal?.aborted).toBe(true)
+    expect(old.dispose).toHaveBeenCalledTimes(1)
+    expect(old.exec).not.toHaveBeenCalled()
+    await expect(remoteExecService.exec('changing', 'run')).resolves.toMatchObject({ stdout: 'new' })
+    old.emit('close')
+    await remoteExecService.exec('changing', 'run-again')
+    expect(fresh.dispose).not.toHaveBeenCalled()
+    expect(connectMock).toHaveBeenCalledTimes(2)
+  })
+
   it('收集 stdout / stderr 与退出码，命令经 pid 文件包装', async () => {
     const client = new FakeClient({ stdout: 'out\n', stderr: 'err\n', exitCode: 3 })
     install(client)

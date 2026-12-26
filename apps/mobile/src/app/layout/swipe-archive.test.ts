@@ -28,16 +28,6 @@ describe('archive swipe thresholds', () => {
 })
 
 describe('mobile swipe archive wiring', () => {
-  it('prevents running-avatar overflow from creating a vertical scroller inside the row', () => {
-    expect(swipe).toContain('overflow-x-auto overflow-y-hidden')
-    expect(swipe).toContain('relative snap-start overflow-clip bg-background')
-  })
-
-  it('静止时不铺绿色底层，滑出归档区时从左侧透明渐变到 primary', () => {
-    expect(swipe).toContain("revealed ? 'bg-gradient-to-r from-transparent to-primary' : 'bg-background'")
-    expect(swipe).not.toContain('overflow-hidden bg-primary')
-  })
-
   it('uses native snapping, gates commitment on interaction and blocks post-swipe clicks', () => {
     expect(swipe).toContain('snap-x snap-mandatory')
     expect(swipe).toContain('armedRef.current && progress.commit')

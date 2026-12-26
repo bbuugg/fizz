@@ -122,7 +122,8 @@ function settle(id: string, decision: HostKeyDecision): boolean {
 /**
  * 请求用户确认一台未知主机密钥。
  *
- * 并发首连同一 host:port 时复用同一个在途请求（所有连接收到同一份答复），避免弹窗堆叠。
+ * 并发首连同一 host:port 且密钥完全一致时复用在途请求，避免弹窗堆叠。
+ * 同地址出现不同指纹或算法必须失败关闭，绝不共享另一把密钥的批准。
  * 返回 Promise 在用户答复 / 超时 / 取消时 settle；任何失败路径都是 `approved: false`。
  */
 export function requestHostKeyCheck(req: HostKeyCheckRequest): Promise<HostKeyDecision> {
@@ -131,6 +132,9 @@ export function requestHostKeyCheck(req: HostKeyCheckRequest): Promise<HostKeyDe
   const inflightId = inflightHostKeyChecks.get(identity)
   const inflight = inflightId ? pendingHostKeyChecks.get(inflightId) : undefined
   if (inflightId && inflight) {
+    if (inflight.event.fingerprint !== req.fingerprint || inflight.event.algorithm !== req.algorithm) {
+      return Promise.resolve({ approved: false, reason: 'mismatch' })
+    }
     return new Promise<HostKeyDecision>((resolve) => {
       addWaiter(inflightId, inflight, req.signal, resolve)
     })

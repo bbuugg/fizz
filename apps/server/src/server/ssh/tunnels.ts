@@ -49,6 +49,7 @@ import { domain, markDirty } from '../state'
 
 /** 已启动隧道的运行时资源 */
 interface TunnelEntry {
+  hostId: string
   /** 本地监听（local / dynamic）；remote 的监听在服务器侧，没有本地 server */
   server: net.Server | null
   chain: ConnectedChain
@@ -108,6 +109,7 @@ function logError(message: string): void {
 
 class TunnelManager {
   private entries = new Map<string, TunnelEntry>()
+  private starting = new Map<string, { hostId: string; controller: AbortController }>()
   /** starting / error / stopped 等非运行态记录；running 以 entries 为准 */
   private runtime = new Map<string, SshTunnelRuntime>()
 
@@ -148,7 +150,7 @@ class TunnelManager {
    * **不向外抛错** —— 调用方（路由 / autoStart）只看快照里的状态。
    */
   async start(id: string): Promise<void> {
-    if (this.entries.has(id)) return
+    if (this.entries.has(id) || this.starting.has(id)) return
     const tunnel = domain.listSshTunnels().find((t) => t.id === id)
     if (!tunnel) {
       logError(`隧道启动失败：配置不存在（id ${id}）`)
@@ -166,66 +168,83 @@ class TunnelManager {
       return
     }
 
+    const opening = { hostId: tunnel.hostId, controller: new AbortController() }
+    const { signal } = opening.controller
+    this.starting.set(id, opening)
     this.setStatus(id, 'starting')
     logInfo(`「${name}」启动中：${tunnelRoute(tunnel)}`)
-    let chain: ConnectedChain
     try {
-      chain = await connectWithJumps(host)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      logError(`「${name}」启动失败：${message}`)
-      this.setStatus(id, 'error', message)
-      return
-    }
-
-    // SSH 连接意外断开（网络中断 / 被服务端踢出）：本地监听成了空壳、服务器侧监听已随连接消亡，
-    // 落为 error 而不是留一个假的「运行中」。stop() 会先删 entry，正常停止不会命中这里。
-    chain.client.once('close', () => {
-      if (!this.entries.has(id)) return
-      this.stop(id, { reason: '因 SSH 连接断开而中断', level: 'error' })
-      this.setStatus(id, 'error', 'SSH 连接已断开，隧道已停止')
-    })
-
-    if (tunnel.type === 'remote') {
-      await this.startRemote(id, tunnel, chain)
-      return
-    }
-
-    const server = net.createServer()
-    server.on('connection', (socket) => this.handleConnection(tunnel, chain, socket))
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: Error): void => reject(err)
-        server.once('error', onError)
-        server.listen(tunnel.bindPort, tunnel.bindHost, () => {
-          server.removeListener('error', onError)
-          resolve()
-        })
+      let chain: ConnectedChain
+      try {
+        chain = await connectWithJumps(host, { signal })
+      } catch (err) {
+        if (signal.aborted) return
+        const message = err instanceof Error ? err.message : String(err)
+        logError(`「${name}」启动失败：${message}`)
+        this.setStatus(id, 'error', message)
+        return
+      }
+      if (signal.aborted) {
+        chain.dispose()
+        return
+      }
+      chain.client.once('close', () => {
+        if (this.entries.get(id)?.chain !== chain && this.starting.get(id) !== opening) return
+        this.stop(id, { reason: '因 SSH 连接断开而中断', level: 'error' })
+        this.setStatus(id, 'error', 'SSH 连接已断开，隧道已停止')
       })
-    } catch (err) {
-      chain.dispose()
-      const message = err instanceof Error ? err.message : String(err)
-      logError(`「${name}」启动失败：监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${message}`)
-      this.setStatus(id, 'error', `监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${message}`)
-      return
-    }
 
-    const entry: TunnelEntry = {
-      server,
-      chain,
-      conns: 0,
-      sockets: new Set(),
-      startedAt: Date.now()
+      if (tunnel.type === 'remote') {
+        await this.startRemote(id, tunnel, chain, signal)
+        return
+      }
+
+      const server = net.createServer()
+      server.on('connection', (socket) => {
+        if (signal.aborted || this.entries.get(id)?.chain !== chain) { socket.destroy(); return }
+        this.handleConnection(tunnel, chain, socket)
+      })
+      // 从监听开始就保留 error handler：取消后迟到的监听错误不能变成未处理事件。
+      server.on('error', (err) => {
+        if (this.entries.get(id)?.server !== server) return
+        this.stop(id, { reason: `监听出错：${err.message}`, level: 'error' })
+        this.setStatus(id, 'error', err.message)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = (): void => {
+            server.removeListener('error', onError)
+            signal.removeEventListener('abort', onAbort)
+          }
+          const onError = (err: Error): void => { cleanup(); reject(err) }
+          const onAbort = (): void => { cleanup(); reject(new Error('隧道启动已取消')) }
+          server.once('error', onError)
+          signal.addEventListener('abort', onAbort, { once: true })
+          server.listen({ port: tunnel.bindPort, host: tunnel.bindHost, signal }, () => { cleanup(); resolve() })
+        })
+      } catch (err) {
+        server.close()
+        chain.dispose()
+        if (signal.aborted) return
+        const message = err instanceof Error ? err.message : String(err)
+        logError(`「${name}」启动失败：监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${message}`)
+        this.setStatus(id, 'error', `监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${message}`)
+        return
+      }
+      if (signal.aborted) {
+        server.close()
+        chain.dispose()
+        return
+      }
+      const entry: TunnelEntry = {
+        hostId: tunnel.hostId, server, chain, conns: 0, sockets: new Set(), startedAt: Date.now()
+      }
+      this.entries.set(id, entry)
+      logInfo(`「${name}」已启动`)
+      this.setStatus(id, 'running')
+    } finally {
+      if (this.starting.get(id) === opening) this.starting.delete(id)
     }
-    this.entries.set(id, entry)
-    // listen 之后的运行时错误（极少见）：整条隧道收尾并置为 error
-    server.on('error', (err) => {
-      if (!this.entries.has(id)) return
-      this.stop(id, { reason: `监听出错：${err.message}`, level: 'error' })
-      this.setStatus(id, 'error', err.message)
-    })
-    logInfo(`「${name}」已启动`)
-    this.setStatus(id, 'running')
   }
 
   /**
@@ -233,9 +252,10 @@ class TunnelManager {
    * 通道回到本进程后，再转发到 `targetHost:targetPort`（服务端所在机器可达）。
    * 绑定失败（端口被占 / 服务端不允许）与 -L 的监听失败同级：落 error，不抛错。
    */
-  private async startRemote(id: string, tunnel: SshTunnel, chain: ConnectedChain): Promise<void> {
+  private async startRemote(id: string, tunnel: SshTunnel, chain: ConnectedChain, signal: AbortSignal): Promise<void> {
     const name = tunnelName(tunnel)
     const entry: TunnelEntry = {
+      hostId: tunnel.hostId,
       server: null,
       chain,
       conns: 0,
@@ -247,24 +267,34 @@ class TunnelManager {
       _details: TcpConnectionDetails,
       accept: () => ClientChannel,
       reject: () => void
-    ): void => this.handleRemoteConnection(id, tunnel, accept, reject)
+    ): void => {
+      if (signal.aborted || this.entries.get(id)?.chain !== chain) { reject(); return }
+      this.handleRemoteConnection(id, tunnel, accept, reject)
+    }
     chain.client.on('tcp connection', listener)
     entry.remoteListener = listener
 
     const bindResult = await new Promise<{ err: Error | null; port: number }>((resolve) => {
+      const onAbort = (): void => resolve({ err: new Error('隧道启动已取消'), port: tunnel.bindPort })
+      signal.addEventListener('abort', onAbort, { once: true })
       try {
-        chain.client.forwardIn(tunnel.bindHost, tunnel.bindPort, (err, port) =>
+        chain.client.forwardIn(tunnel.bindHost, tunnel.bindPort, (err, port) => {
+          signal.removeEventListener('abort', onAbort)
+          if (signal.aborted && !err) {
+            try { chain.client.unforwardIn(tunnel.bindHost, port ?? tunnel.bindPort) } catch { /* 链可能已关闭 */ }
+          }
           resolve({ err: err ?? null, port: port ?? tunnel.bindPort })
-        )
+        })
       } catch (err) {
-        // 连接已失效时 forwardIn 同步抛出
+        signal.removeEventListener('abort', onAbort)
         resolve({ err: err instanceof Error ? err : new Error(String(err)), port: tunnel.bindPort })
       }
     })
-    if (bindResult.err) {
+    if (bindResult.err || signal.aborted) {
       chain.client.removeListener('tcp connection', listener)
       chain.dispose()
-      const message = `服务器监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${bindResult.err.message}`
+      if (signal.aborted) return
+      const message = `服务器监听 ${tunnel.bindHost}:${tunnel.bindPort} 失败：${bindResult.err!.message}`
       logError(`「${name}」启动失败：${message}`)
       this.setStatus(id, 'error', message)
       return
@@ -283,6 +313,9 @@ class TunnelManager {
    * `level='error'` 记成错误，正常停止（手动 / 配置变更 / 删除）记 info。
    */
   stop(id: string, opts?: { reason?: string; level?: 'info' | 'error' }): void {
+    const opening = this.starting.get(id)
+    this.starting.delete(id)
+    opening?.controller.abort()
     const entry = this.entries.get(id)
     if (entry) {
       this.entries.delete(id)
@@ -320,10 +353,8 @@ class TunnelManager {
 
   /** 停止所有引用该主机的隧道（主机配置被删除 / 改了连接参数时联动调用） */
   stopByHost(hostId: string): void {
-    for (const tunnel of domain.listSshTunnels()) {
-      if (tunnel.hostId === hostId && this.entries.has(tunnel.id)) {
-        this.stop(tunnel.id, { reason: '主机配置已变更' })
-      }
+    for (const [id, entry] of [...this.entries, ...this.starting]) {
+      if (entry.hostId === hostId) this.stop(id, { reason: '主机配置已变更' })
     }
   }
 
@@ -334,7 +365,7 @@ class TunnelManager {
    * dogi 靠 Electron 退出兜底，server 形态得自己收（`shutdown.ts` 调）。
    */
   stopAll(): void {
-    for (const id of [...this.entries.keys()]) this.stop(id, { reason: '服务退出' })
+    for (const id of new Set([...this.entries.keys(), ...this.starting.keys()])) this.stop(id, { reason: '服务退出' })
   }
 
   /**

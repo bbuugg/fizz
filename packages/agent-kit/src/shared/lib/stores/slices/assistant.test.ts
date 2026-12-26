@@ -155,7 +155,10 @@ describe('assistant slice · 编辑重发', () => {
     const abort = vi.fn().mockResolvedValue({ aborted: true })
     const streamAssistant = vi
       .fn()
-      .mockResolvedValueOnce(undefined) // 第一轮立刻收尾，留下一条可编辑的历史
+      .mockImplementationOnce(async (_input, onFrame) => {
+        onFrame({ type: 'end', requestId: 'finished-run' })
+        return 'finished-run'
+      }) // 第一轮完整收尾，留下一条可编辑的历史
       .mockImplementation(hangingStream) // 重发这一轮挂住（模拟正在回复）
     const { slice, read } = makeStore({ abort, streamAssistant })
 

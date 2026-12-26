@@ -22,6 +22,7 @@ import { domain } from '@/lib/server/state'
 import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
 import { sftpService } from '@/lib/server/ssh/sftp'
+import { resolveRemoteWorkspacePath } from '@/lib/server/ssh/workspace-backend'
 
 /** base64 严格形状（允许空串：零字节文件的首片就是空串） */
 const BASE64_RE = /^[A-Za-z0-9+/=\s]*$/
@@ -92,10 +93,12 @@ export async function POST(
     } else {
       const hostId = workspace.remote?.hostId
       if (!hostId) return jsonError(400, '远端工作区缺少主机信息')
+      // stat 的错误可能在存在性探测时被吞掉；写入前必须独立校验真实路径。
+      const checked = await resolveRemoteWorkspacePath(hostId, backend.root, abs)
       await sftpService.appendFile(
         hostId,
-        backend.dirname(abs),
-        backend.basename(abs),
+        backend.dirname(checked),
+        backend.basename(checked),
         bytes,
         { index }
       )

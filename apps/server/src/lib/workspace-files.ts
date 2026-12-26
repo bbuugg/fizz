@@ -44,6 +44,9 @@ export async function copyWithinWorkspace(
   dstAbs: string
 ): Promise<void> {
   if (backend.kind === 'remote') {
+    // cp 绕过 SFTP 内容接口，必须显式触发 backend 的真实路径校验（含尚不存在的目标父目录）。
+    await backend.stat(srcAbs)
+    await backend.stat(dstAbs)
     const res = await backend.exec(`cp -a -- ${shellQuote(srcAbs)} ${shellQuote(dstAbs)}`, {
       timeoutMs: 120_000
     })

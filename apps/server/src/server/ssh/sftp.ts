@@ -34,6 +34,8 @@ import { domain } from '../state'
 import { connectWithJumps } from './connect'
 import { linkFailure } from '../file-manager/links'
 import { appendFlagsFor } from './sftp-chunk'
+import { joinSftpPath, normalizeSftpPath } from './sftp-path'
+export { joinSftpPath, normalizeSftpPath } from './sftp-path'
 
 /** ssh2 的 readdir 回调项（库里的类型没导出，这里按实际字段收窄一份） */
 interface SftpReadDirItem {
@@ -67,15 +69,6 @@ export function isTransferCancelled(err: unknown): boolean {
   return err instanceof TransferCancelledError
 }
 
-/** 归一化远端路径：反斜杠转正斜杠、折叠重复斜杠、补前导斜杠、去掉尾部斜杠（根除外） */
-export function normalizeSftpPath(input: string): string {
-  const raw = String(input ?? '').trim()
-  if (!raw) return '/'
-  let p = raw.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
-  if (!p.startsWith('/')) p = '/' + p
-  if (p.length > 1) p = p.replace(/\/+$/, '')
-  return p || '/'
-}
 
 /**
  * 远端一项的元信息（工作区存在性探测 / 远端 backend 的 `stat` 用）。
@@ -88,11 +81,6 @@ export interface RemoteStat {
   mtimeMs?: number
 }
 
-/** 在目录下拼一项（根目录不会再拼出双斜杠：`/` + `name` → `/name`） */
-export function joinSftpPath(dir: string, name: string): string {
-  const base = normalizeSftpPath(dir)
-  return base === '/' ? `/${name}` : `${base}/${name}`
-}
 
 /** 回调风格的 SFTP 单步操作统一包成 Promise */
 function call<T>(fn: (cb: (err: Error | undefined, result: T) => void) => void): Promise<T> {
@@ -111,6 +99,7 @@ interface PooledConn {
   dispose: () => void
   /** 闲置回收定时器（每次使用重置）；建立瞬间还没设，故可缺省 */
   idleTimer?: NodeJS.Timeout
+  closed: boolean
 }
 
 class SftpService {
@@ -122,13 +111,13 @@ class SftpService {
    * 少了它，一次拖入多个文件会**并发**为同一台主机开多条 SSH 连接（每条都要完整握手，
    * 慢且浪费），而且先建好的那条会被后建好的覆盖掉、变成谁也关不掉的孤儿。
    */
-  private opening = new Map<string, Promise<PooledConn>>()
-  /** transferId → 取消函数（销毁两侧流） */
-  private transfers = new Map<string, () => void>()
+  private opening = new Map<string, { controller: AbortController; promise: Promise<PooledConn> }>()
+  /** transferId → 所属连接与取消函数；断线不能误取消其他主机或新连接的传输。 */
+  private transfers = new Map<string, { entry: PooledConn; cancel: () => void }>()
 
   /** 取消一笔进行中的上传；不存在（已结束）时静默忽略 —— 取消是幂等的 */
   abortTransfer(transferId: string): void {
-    this.transfers.get(transferId)?.()
+    this.transfers.get(transferId)?.cancel()
   }
 
   /**
@@ -141,47 +130,61 @@ class SftpService {
       return existing
     }
     const pending = this.opening.get(hostId)
-    if (pending) return pending
+    if (pending) return pending.promise
 
-    const task = this.connect(hostId)
-    this.opening.set(hostId, task)
-    try {
-      const entry = await task
+    const controller = new AbortController()
+    const opening = { controller, promise: this.connect(hostId, controller.signal) }
+    this.opening.set(hostId, opening)
+    opening.promise = opening.promise.then((entry) => {
+      if (controller.signal.aborted || this.opening.get(hostId) !== opening || entry.closed) {
+        this.drop(entry)
+        throw new Error('SFTP 连接已失效，请重试')
+      }
       this.conns.set(hostId, entry)
+      this.touch(entry)
       return entry
-    } finally {
-      this.opening.delete(hostId)
-    }
+    }).finally(() => {
+      if (this.opening.get(hostId) === opening) this.opening.delete(hostId)
+    })
+    return opening.promise
   }
 
-  private async connect(hostId: string): Promise<PooledConn> {
+  private async connect(hostId: string, signal: AbortSignal): Promise<PooledConn> {
     // 主机被删 / 是条本机终端配置 / 凭据解密失败：`resolveSshHost` 抛的话本身就是
     // 给用户看的（「SSH 主机不存在或已被删除」这类），原样往上带，别再包一层
     const host = domain.resolveSshHost(hostId)
 
     const title = `${host.username}@${host.host}`
-    const chain = await connectWithJumps(host)
+    const chain = await connectWithJumps(host, { signal })
     try {
+      signal.throwIfAborted()
       const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
         let settled = false
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
-          reject(new Error('SFTP 通道打开超时'))
-        }, OPEN_TIMEOUT_MS)
-        /** 失败统一收尾：清定时器 + 断开连接（成功路径不经这里） */
+        const cleanup = (): void => {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', onAbort)
+          chain.client.removeListener('error', fail)
+          chain.client.removeListener('close', onClose)
+        }
         const fail = (err: Error): void => {
           if (settled) return
           settled = true
-          clearTimeout(timer)
+          cleanup()
           reject(err)
         }
-        chain.client.on('error', (err: Error) => fail(err))
-        chain.client.on('close', () => fail(new Error('连接在建立 SFTP 通道前关闭')))
+        const onAbort = (): void => fail(new Error('SFTP 连接已取消'))
+        const onClose = (): void => fail(new Error('连接在建立 SFTP 通道前关闭'))
+        const timer = setTimeout(() => fail(new Error('SFTP 通道打开超时')), OPEN_TIMEOUT_MS)
+        signal.addEventListener('abort', onAbort, { once: true })
+        chain.client.on('error', fail)
+        chain.client.on('close', onClose)
         chain.client.sftp((err, s) => {
-          if (settled) return
+          if (settled) {
+            s?.end()
+            return
+          }
           settled = true
-          clearTimeout(timer)
+          cleanup()
           if (err || !s) {
             reject(err ?? new Error('无法打开 SFTP 通道'))
             return
@@ -195,12 +198,11 @@ class SftpService {
         title,
         client: chain.client,
         sftp,
-        dispose: chain.dispose
+        dispose: chain.dispose,
+        closed: false
       }
-      // 就绪后掉线：摘掉池里的条目（Promise 阶段挂的监听此时 reject 已是 no-op）
-      chain.client.on('error', () => this.drop(hostId))
-      chain.client.on('close', () => this.drop(hostId))
-      this.touch(entry)
+      chain.client.on('error', () => this.drop(entry))
+      chain.client.on('close', () => this.drop(entry))
       return entry
     } catch (err) {
       // 通道没开成：整条链都得收掉，否则留一条「连上了但没人用」的连接
@@ -235,7 +237,8 @@ class SftpService {
   /** 标记一次使用并重置闲置回收计时 */
   private touch(entry: PooledConn): void {
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    entry.idleTimer = setTimeout(() => this.close(entry.hostId), IDLE_MS)
+    if (entry.closed) return
+    entry.idleTimer = setTimeout(() => this.drop(entry), IDLE_MS)
     // 别让这个定时器把进程吊住（服务端该退出就退出）
     entry.idleTimer.unref?.()
   }
@@ -290,11 +293,11 @@ class SftpService {
       // 目录只在第一片时建：后续分片时它必然已存在，白跑一趟 mkdir 只是拖慢每一片
       if (opts.index === 0) await this.mkdirRecursive(entry.sftp, target)
       await this.writeFile(
-        entry.sftp,
+        entry,
         remotePath,
         data,
         flags,
-        opts.transferId ?? `ul-${Date.now()}-${name}`
+        opts.transferId ?? `ul-${randomUUID()}`
       )
       this.logOk('上传', entry, where)
     } catch (err) {
@@ -325,15 +328,17 @@ class SftpService {
    * ⚠️ 传错等于静默写坏文件 —— 截断的传成追加会接在旧内容尾巴上。
    */
   private writeFile(
-    sftp: SFTPWrapper,
+    entry: PooledConn,
     remotePath: string,
     data: Buffer,
     flags: 'w' | 'a' | 'wx',
     transferId: string
   ): Promise<void> {
+    if (entry.closed) return Promise.reject(new Error('SFTP 连接已断开'))
+    if (this.transfers.has(transferId)) return Promise.reject(new Error('传输正在进行中，请串行发送分片'))
     return new Promise<void>((resolve, reject) => {
       const read = Readable.from(chunksOf(data))
-      const write = sftp.createWriteStream(remotePath, { flags })
+      const write = entry.sftp.createWriteStream(remotePath, { flags })
       let settled = false
       const finish = (err?: Error): void => {
         if (settled) return
@@ -347,7 +352,7 @@ class SftpService {
         }
         resolve()
       }
-      this.transfers.set(transferId, () => finish(new TransferCancelledError()))
+      this.transfers.set(transferId, { entry, cancel: () => finish(new TransferCancelledError()) })
       read.on('error', (err: Error) => finish(err))
       write.on('error', (err: Error) => finish(err))
       // finish = 分片都已交给远端句柄；close = 句柄已关（autoClose 默认 true）。
@@ -393,11 +398,17 @@ class SftpService {
    * 两者必须分开：工作区巡检据此判断「目录被删」（可标 `dirMissing`）还是「主机暂时
    * 连不上」（不能把用户的目录标成丢了）。ssh2 的 ENOENT 是 code 2。
    */
-  async stat(hostId: string, rawPath: string): Promise<RemoteStat | null> {
+  async lstat(hostId: string, rawPath: string): Promise<RemoteStat | null> {
+    return this.stat(hostId, rawPath, false)
+  }
+
+  async stat(hostId: string, rawPath: string, followLinks = true): Promise<RemoteStat | null> {
     const entry = await this.acquire(hostId)
     const remote = normalizeSftpPath(rawPath)
     try {
-      const st = await call<Stats>((cb) => entry.sftp.stat(remote, cb as never))
+      const st = await call<Stats>((cb) => followLinks
+        ? entry.sftp.stat(remote, cb as never)
+        : entry.sftp.lstat(remote, cb as never))
       this.touch(entry)
       const type: RemoteStat['type'] = st.isDirectory()
         ? 'dir'
@@ -491,7 +502,7 @@ class SftpService {
       if (opts?.createParents !== false) await this.mkdirRecursive(entry.sftp, dir)
       if (opts?.exclusive) {
         try {
-          await this.writeFile(entry.sftp, target, bytes, 'wx', `ws-${randomUUID()}`)
+          await this.writeFile(entry, target, bytes, 'wx', `ws-${randomUUID()}`)
         } catch (err) {
           // SFTP v3 对 EXCL 冲突常只报 Failure；失败后确认占位，不做先查再写。
           const exists = await call<Stats>((cb) => entry.sftp.lstat(target, cb as never)).then(() => true, () => false)
@@ -501,11 +512,11 @@ class SftpService {
         return
       }
       if (!opts?.atomic) {
-        await this.writeFile(entry.sftp, target, bytes, 'w', `ws-${randomUUID()}`)
+        await this.writeFile(entry, target, bytes, 'w', `ws-${randomUUID()}`)
         return
       }
       const tmp = joinSftpPath(dir, `.fizz-tmp-${randomUUID().slice(0, 12)}`)
-      await this.writeFile(entry.sftp, tmp, bytes, 'w', `ws-${randomUUID()}`)
+      await this.writeFile(entry, tmp, bytes, 'w', `ws-${randomUUID()}`)
       try {
         await call<void>((cb) => entry.sftp.rename(tmp, target, cb as never))
       } catch (err) {
@@ -875,36 +886,30 @@ class SftpService {
 
   /** 主动关闭某台主机的连接（闲置回收与 `closeAll` 都走它） */
   close(hostId: string): void {
+    const pending = this.opening.get(hostId)
+    this.opening.delete(hostId)
+    pending?.controller.abort()
     const entry = this.conns.get(hostId)
-    if (!entry) return
-    this.conns.delete(hostId)
-    if (entry.idleTimer) clearTimeout(entry.idleTimer)
-    try {
-      entry.dispose()
-    } catch {
-      // 可能已经在掉线流程里关过了
-    }
+    if (entry) this.drop(entry)
   }
 
   closeAll(): void {
-    for (const hostId of [...this.conns.keys()]) this.close(hostId)
+    for (const hostId of new Set([...this.conns.keys(), ...this.opening.keys()])) this.close(hostId)
   }
 
-  /** 远端断开 / 出错后的统一清理（主动 close 的已先摘掉，不会再走到这） */
-  private drop(hostId: string): void {
-    const entry = this.conns.get(hostId)
-    if (!entry) return
-    this.conns.delete(hostId)
+  /** 只回收这一条链；旧链的迟到事件不得摘掉同 hostId 的新连接。 */
+  private drop(entry: PooledConn): void {
+    if (entry.closed) return
+    entry.closed = true
+    if (this.conns.get(entry.hostId) === entry) this.conns.delete(entry.hostId)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    for (const transfer of [...this.transfers.values()]) {
+      if (transfer.entry === entry) transfer.cancel()
+    }
     try {
       entry.dispose()
     } catch {
       // 忽略
-    }
-    // 掉线时把该连接上还在传的都掐掉，否则它们会一直挂在 transfers 里等一个永远不来的 finish
-    for (const [transferId, cancel] of [...this.transfers]) {
-      cancel()
-      this.transfers.delete(transferId)
     }
   }
 }

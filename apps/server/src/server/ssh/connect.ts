@@ -183,6 +183,11 @@ function buildVerifiedHopConfig(
       ...(signal ? { signal } : {})
     })
       .then((decision) => {
+        if (signal?.aborted) {
+          onReject('cancelled')
+          cb(false)
+          return
+        }
         if (decision.approved) {
           // 仅本次运行只在闸门内存里记指纹；只有永久信任（remember 缺省 / true）才落库
           if (decision.remember !== false) {
@@ -232,7 +237,7 @@ export async function connectWithJumps(
   host: ResolvedSshHost,
   opts: {
     onStage?: StageReporter
-    /** 取消信号：abort 时立刻拒绝在途的主机密钥确认（terminal kill 时传） */
+    /** 取消信号：终止握手、跳板转发和在途的主机密钥确认 */
     signal?: AbortSignal
     /**
      * 显式用户操作（打开 SSH 终端）：忽略该主机此前的拒绝记录，重新弹确认框。
@@ -254,6 +259,20 @@ export async function connectWithJumps(
       }
     }
   }
+
+  // 不仅取消指纹弹窗：认证/forwardOut 也可能一直没有回调，必须主动拒绝并收掉整条链。
+  const wait = <T>(run: () => Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      dispose()
+      reject(new Error('连接已取消'))
+    }
+    if (opts.signal?.aborted) {
+      onAbort()
+      return
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+    void run().then(resolve, reject).finally(() => opts.signal?.removeEventListener('abort', onAbort))
+  })
 
   const hopDetail = (hop: ResolvedSshHost, index: number): string | undefined =>
     total > 1 ? `第 ${index + 1}/${total} 跳：${hop.username}@${hop.host}` : undefined
@@ -350,8 +369,13 @@ export async function connectWithJumps(
       if (i > 0) {
         // 经上一跳开一条到本跳的 direct-tcpip 通道，作为本跳的 sock
         const via = chain[i - 1]
-        upstream = await new Promise<Duplex>((resolve, reject) => {
+        upstream = await wait(() => new Promise<Duplex>((resolve, reject) => {
           lastClient!.forwardOut('127.0.0.1', 0, hop.host, hop.port || 22, (err, stream) => {
+            if (opts.signal?.aborted) {
+              stream?.destroy()
+              reject(new Error('连接已取消'))
+              return
+            }
             if (err || !stream) {
               reject(
                 new Error(
@@ -363,9 +387,9 @@ export async function connectWithJumps(
             }
             resolve(stream)
           })
-        })
+        }))
       }
-      lastClient = await connectHop(hop, i, upstream)
+      lastClient = await wait(() => connectHop(hop, i, upstream))
     }
   } catch (err) {
     dispose()

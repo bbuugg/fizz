@@ -68,6 +68,19 @@ describe('remoteSandboxAvailability', () => {
     expect(execMock.exec).toHaveBeenCalledTimes(2)
   })
 
+  it('配置变更期间旧探针迟到：不得批准或覆盖新主机的缓存', async () => {
+    let complete!: (result: typeof OK) => void
+    execMock.exec.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve }))
+    const old = remoteSandboxAvailability('changing')
+    forgetRemoteSandbox('changing')
+    execMock.exec.mockResolvedValue({ ...OK, exitCode: 1, stderr: 'new host has no bwrap' })
+    await expect(remoteSandboxAvailability('changing')).resolves.toEqual({ available: false, reason: 'new host has no bwrap' })
+    complete(OK)
+    await expect(old).resolves.toMatchObject({ available: false })
+    await expect(remoteSandboxAvailability('changing')).resolves.toEqual({ available: false, reason: 'new host has no bwrap' })
+    expect(execMock.exec).toHaveBeenCalledTimes(2)
+  })
+
   it('连不上主机时按不可用收场（不抛）', async () => {
     execMock.exec.mockResolvedValue({
       stdout: '',

@@ -9,9 +9,7 @@
  */
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError } from '@/app/api/_lib/auth'
-import { dropHostMonitor } from '@/lib/server/ssh/monitor'
-import { terminalSessions } from '@/lib/server/terminal/persistent'
-import { tunnelManager } from '@/lib/server/ssh/tunnels'
+import { dependentSshHostIds, invalidateSshHostConnections } from '../../../../../server/ssh/host-connections'
 
 export async function DELETE(
   request: Request,
@@ -20,15 +18,12 @@ export async function DELETE(
   const { id } = await params
   const deleteHosts = new URL(request.url).searchParams.get('deleteHosts') === '1'
   try {
-    // 连主机一起删时，先把它们的采集连接与隧道收掉 —— 否则会留下没人管得到的
-    // 孤儿监听 / 后台连接，一直连到那台机器上（与 DELETE /api/ssh/hosts/:id 同一条理由）
+    // 删除前保存跨组的跳板依赖，删除后 jumpHostId/隧道配置已被领域层清掉。
+    const hosts = domain.listSshHosts()
     const doomed = deleteHosts ? domain.hostIdsInGroupSubtree(id) : []
+    const affected = new Set(doomed.flatMap((hostId) => dependentSshHostIds(hosts, hostId)))
     const next = domain.deleteHostGroup(id, deleteHosts)
-    for (const hostId of doomed) {
-      tunnelManager.stopByHost(hostId)
-      dropHostMonitor(hostId)
-      terminalSessions.closeHost(hostId)
-    }
+    invalidateSshHostConnections([...affected])
     return Response.json(next)
   } catch (err) {
     const { status, message } = describeError(err)

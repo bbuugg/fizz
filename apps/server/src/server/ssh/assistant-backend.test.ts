@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { sftp, exec } = vi.hoisted(() => ({
-  sftp: { stat: vi.fn(), readFile: vi.fn() },
+  sftp: { stat: vi.fn(), readFile: vi.fn(), realpath: vi.fn(), lstat: vi.fn() },
   exec: vi.fn()
 }))
 vi.mock('./sftp', () => ({ sftpService: sftp }))
@@ -17,6 +17,8 @@ const result = { stdout: '', stderr: '', exitCode: 0, reason: 'exit' as const, t
 beforeEach(() => {
   vi.resetAllMocks()
   sftp.stat.mockResolvedValue({ type: 'dir', size: 0 })
+  sftp.realpath.mockImplementation(async (_host, path) => path)
+  sftp.lstat.mockResolvedValue(null)
   exec.mockResolvedValue(result)
 })
 

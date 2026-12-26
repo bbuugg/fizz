@@ -17,10 +17,25 @@ type ExecutableTool = {
   execute: (args: unknown, options?: { toolCallId?: string }) => Promise<unknown>
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>((yes) => { resolve = yes })
+  return { promise, resolve }
+}
+
+function respondingGate(result: string) {
+  mocks.emit.mockImplementation((_run, frame) => {
+    if (frame.type === 'client-tool-call') {
+      mocks.pendingClientTools.get(frame.clientToolCallId)?.resolve({ ok: true, result })
+    }
+  })
+  return createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+}
+
 describe('client tool gate', () => {
   beforeEach(() => {
     mocks.pendingClientTools.clear()
-    mocks.emit.mockClear()
+    mocks.emit.mockReset()
   })
   afterEach(() => { vi.useRealTimers() })
 
@@ -87,8 +102,8 @@ describe('client tool gate', () => {
   })
 
   it('readonly 拒绝变更，confirm 拒绝不执行，confirm 同意才执行', async () => {
-    const invoke = vi.fn().mockResolvedValue('executed')
-    const gate = { invoke, releaseAll: vi.fn() }
+    const invoke = mocks.emit
+    const gate = respondingGate('executed')
     const specs: ClientToolSpec[] = [{ name: 'send_keys', mutating: true }]
 
     const readOnly = buildClientToolset(specs, gate, { permissionMode: 'readonly' }) as Record<string, ExecutableTool>
@@ -107,22 +122,24 @@ describe('client tool gate', () => {
   })
 
   it('完全访问可直接执行只标记为变更的客户端工具', async () => {
-    const invoke = vi.fn().mockResolvedValue('sent')
+    const invoke = mocks.emit
     const tools = buildClientToolset(
       [{ name: 'run_in_terminal', mutating: true }],
-      { invoke, releaseAll: vi.fn() },
+      respondingGate('sent'),
       { permissionMode: 'full' }
     ) as Record<string, ExecutableTool>
     await expect(tools.run_in_terminal.execute({ command: 'pwd' })).resolves.toBe('sent')
-    expect(invoke).toHaveBeenCalledWith('run_in_terminal', { command: 'pwd' })
+    expect(invoke).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      clientToolName: 'run_in_terminal', clientToolInput: { command: 'pwd' }
+    }))
   })
 
   it('同一轮中的权限档切换会在下一次工具调用时生效', async () => {
     let mode: 'readonly' | 'full' = 'readonly'
-    const invoke = vi.fn().mockResolvedValue('sent')
+    const invoke = mocks.emit
     const tools = buildClientToolset(
       [{ name: 'send_keys', mutating: true }],
-      { invoke, releaseAll: vi.fn() },
+      respondingGate('sent'),
       { getPermissionMode: () => mode }
     ) as Record<string, ExecutableTool>
 
@@ -132,11 +149,79 @@ describe('client tool gate', () => {
     expect(invoke).toHaveBeenCalledTimes(1)
   })
 
+  it('排队中的写操作在 full 降到 readonly 后不下发', async () => {
+    let mode: 'full' | 'readonly' = 'full'
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+    const tools = buildClientToolset([{ name: 'run_in_terminal', mutating: true }], gate, {
+      getPermissionMode: () => mode
+    }) as Record<string, ExecutableTool>
+    const first = tools.run_in_terminal.execute({ command: 'first' })
+    const second = tools.run_in_terminal.execute({ command: 'second' })
+    await vi.waitFor(() => expect(mocks.emit).toHaveBeenCalledTimes(1))
+    mode = 'readonly'
+    const call = mocks.emit.mock.calls[0]?.[1]
+    mocks.pendingClientTools.get(call.clientToolCallId)?.resolve({ ok: true, result: 'done' })
+    await first
+    await expect(second).resolves.toMatch(/只读模式/)
+    expect(mocks.emit).toHaveBeenCalledTimes(1)
+    gate.releaseAll()
+  })
+
+  it('等待审批期间降到 readonly，即使旧审批同意也不执行', async () => {
+    let mode: 'confirm' | 'readonly' = 'confirm'
+    const approval = deferred<boolean>()
+    const requestConfirm = vi.fn(() => approval.promise)
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+    const tools = buildClientToolset([{ name: 'send_keys', mutating: true }], gate, {
+      getPermissionMode: () => mode, requestConfirm
+    }) as Record<string, ExecutableTool>
+    const sending = tools.send_keys.execute({ keys: 'Enter' })
+    await vi.waitFor(() => expect(requestConfirm).toHaveBeenCalledTimes(1))
+    mode = 'readonly'
+    approval.resolve(true)
+    await expect(sending).resolves.toMatch(/只读模式/)
+    expect(mocks.emit).not.toHaveBeenCalled()
+    gate.releaseAll()
+  })
+
+  it('排队期间 full 降到 confirm 后先审批，拒绝时不下发', async () => {
+    let mode: 'full' | 'confirm' = 'full'
+    const requestConfirm = vi.fn().mockResolvedValue(false)
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+    const first = gate.invoke('read_terminal_output', {})
+    const tools = buildClientToolset([{ name: 'send_keys', mutating: true }], gate, {
+      getPermissionMode: () => mode, requestConfirm
+    }) as Record<string, ExecutableTool>
+    const sending = tools.send_keys.execute({ keys: 'Enter' }, { toolCallId: 'tool-a' })
+    mode = 'confirm'
+    const call = mocks.emit.mock.calls[0]?.[1]
+    mocks.pendingClientTools.get(call.clientToolCallId)?.resolve({ ok: true })
+    await first
+    await expect(sending).resolves.toMatch(/用户拒绝/)
+    expect(requestConfirm).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: 'tool-a' }))
+    expect(mocks.emit).toHaveBeenCalledTimes(1)
+    gate.releaseAll()
+  })
+
+  it('等待审批期间结束整轮，同意旧审批也不能下发', async () => {
+    const approval = deferred<boolean>()
+    const gate = createClientToolGate({ run: { requestId: 'req-a' } as ChatRun })
+    const tools = buildClientToolset([{ name: 'send_keys', mutating: true }], gate, {
+      permissionMode: 'confirm', requestConfirm: () => approval.promise
+    }) as Record<string, ExecutableTool>
+    const sending = tools.send_keys.execute({ keys: 'Enter' })
+    const rejected = expect(sending).rejects.toThrow('客户端工具调用被取消')
+    gate.releaseAll()
+    approval.resolve(true)
+    await rejected
+    expect(mocks.emit).not.toHaveBeenCalled()
+  })
+
   it('确认模式没有审批通道时拒绝变更调用', async () => {
-    const invoke = vi.fn()
+    const invoke = mocks.emit
     const tools = buildClientToolset(
       [{ name: 'send_keys', mutating: true }],
-      { invoke, releaseAll: vi.fn() },
+      respondingGate('sent'),
       { permissionMode: 'confirm' }
     ) as Record<string, ExecutableTool>
 

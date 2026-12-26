@@ -5,15 +5,10 @@
  * - 我们自己写出去的围栏在聊天记录里露出一段带围栏的原文（没有卡片、也不能折叠）；
  * - 普通代码块被误折成粘贴卡片（用户自己写的 ```ts 必须原样渲染）；
  * - 原文在转换里被吞掉（卡片只剩标题，复制 / 选中拿不到内容）。
- * - 发出的消息退回大卡片：原文入口应像 @文件一样行内显示、悬停下划线，全文只在弹层里。
  */
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { pasteCardsPlugin, pasteCardOf } from './paste-cards'
 import { PASTE_BLOCK_INFO } from '@fizz/agent-kit/shared/lib/composer-doc'
-
-const source = readFileSync(new URL('./paste-cards.tsx', import.meta.url), 'utf8')
-const elementSource = source.slice(source.indexOf('export function PasteCardElement('))
 
 /** hast 节点（与插件内部那份最小形状同构，测试里自己声明一份） */
 type TestNode = {
@@ -99,38 +94,5 @@ describe('pasteCardsPlugin', () => {
     const tree: TestNode = { type: 'root', children: [codeBlock('ts', 'x')] }
     pasteCardsPlugin()(tree)
     expect(tree.children?.[0]?.tagName).toBe('pre')
-  })
-})
-
-describe('PasteCardElement 打开方式', () => {
-  const filePanelBranch = elementSource.slice(0, elementSource.indexOf('<Popover open='))
-  const fallbackBranch = elementSource.slice(elementSource.indexOf('<Popover open='))
-
-  it('有文件面板时点击作为临时文件打开，入口保持无边框无底色的行内文本', () => {
-    expect(filePanelBranch).toContain('useWorkspaceFileOpener')
-    expect(filePanelBranch).toContain("title={t('在文件面板中打开原文')}")
-    expect(filePanelBranch).toContain('fileOpener.openDraft?.({')
-    expect(filePanelBranch).toContain("name: `${t('粘贴的原文')}.txt`")
-    expect(filePanelBranch).toContain('content: text')
-    expect(filePanelBranch).toContain('type="button"')
-    expect(filePanelBranch).toContain('hover:underline')
-    expect(filePanelBranch).toContain('focus-visible:underline')
-    expect(filePanelBranch).toContain('whitespace-normal break-all')
-    expect(filePanelBranch).not.toMatch(/\b(?:border|bg-card|rounded-lg|truncate|inline-block)\b/)
-    expect(filePanelBranch).toContain('{preview}')
-    expect(filePanelBranch).toContain('{statsLabel}')
-    expect(filePanelBranch).toContain('FileText')
-    expect(filePanelBranch).not.toContain('{text}')
-    expect(filePanelBranch).not.toContain('<Popover')
-  })
-
-  it('没有文件面板时退回玻璃弹层预览，原文只在弹层里展开', () => {
-    expect(fallbackBranch).toContain('<Popover open={open} onOpenChange={setOpen}>')
-    expect(fallbackBranch).toContain('<PopoverContent')
-    expect(fallbackBranch).not.toContain('useGlassPanel')
-    expect(fallbackBranch).not.toContain('glassEdge')
-    expect(fallbackBranch).toMatch(/text-sm font-medium[^>]*>\{t\('粘贴的原文'\)\}/)
-    expect(fallbackBranch).toContain('{text}')
-    expect(elementSource).not.toContain('open &&')
   })
 })

@@ -16,7 +16,8 @@ export function releaseClientToolsFor(requestId: string, reason: string): void {
 }
 
 export interface ClientToolGate {
-  invoke(name: string, input: unknown): Promise<unknown>
+  /** authorization 在出队时裁决，不能在排队前缓存权限结论。 */
+  invoke(name: string, input: unknown, authorization?: { approval: ClientToolApproval; toolCallId: string }): Promise<unknown>
   releaseAll(): void
 }
 
@@ -27,8 +28,26 @@ export function createClientToolGate(input: {
   const timeoutMs = input.timeoutMs ?? CLIENT_TOOL_TIMEOUT_MS
   let closed = false
   let tail: Promise<unknown> | undefined
-  const dispatch = (name: string, toolInput: unknown): Promise<unknown> => {
-    if (closed) return Promise.reject(new Error('对话已结束，客户端工具调用被取消'))
+  const dispatch = async (
+    name: string,
+    toolInput: unknown,
+    authorization?: { approval: ClientToolApproval; toolCallId: string }
+  ): Promise<unknown> => {
+    if (closed) throw new Error('对话已结束，客户端工具调用被取消')
+    if (authorization) {
+      const { approval, toolCallId } = authorization
+      let confirmed = false
+      for (;;) {
+        const mode = approval.getPermissionMode?.() ?? approval.permissionMode ?? 'full'
+        if (mode === 'full' || (mode === 'confirm' && confirmed)) break
+        const denial = await denialFor(name, toolInput, toolCallId, approval, mode)
+        if (denial) return denial
+        // 审批可能等很久：同意后重新现取档位，readonly 仍须拒绝。
+        confirmed = true
+      }
+    }
+    // 等审批期间可能整轮已结束，不能再登记或下发客户端调用。
+    if (closed) throw new Error('对话已结束，客户端工具调用被取消')
     const callId = randomUUID()
     return new Promise((resolve, reject) => {
       let settled = false
@@ -63,8 +82,9 @@ export function createClientToolGate(input: {
   }
   return {
     // 服务端先串行下发，避免客户端串行排队吃掉后续调用的 60s 执行预算。
-    invoke: (name, toolInput) => {
-      const run = tail ? tail.then(() => dispatch(name, toolInput)) : dispatch(name, toolInput)
+    invoke: (name, toolInput, authorization) => {
+      const next = () => dispatch(name, toolInput, authorization)
+      const run = tail ? tail.then(next) : next()
       tail = run.catch(() => undefined)
       return run
     },
@@ -127,17 +147,13 @@ export function buildClientToolset(
     const inputSchema = spec.inputSchema && typeof spec.inputSchema === 'object' && !Array.isArray(spec.inputSchema)
       ? spec.inputSchema
       : { type: 'object', properties: {} }
-    const invoke = (args: unknown) => gate.invoke(name, args)
     tools[name] = dynamicTool({
       description: spec.description || name,
       inputSchema: jsonSchema(inputSchema),
-      execute: spec.mutating === true
-        ? async (args: unknown, options: { toolCallId?: string } | undefined) => {
-            const mode = approval.getPermissionMode?.() ?? approval.permissionMode ?? 'full'
-            const denial = await denialFor(name, args, options?.toolCallId ?? '', approval, mode)
-            return denial ?? invoke(args)
-          }
-        : async (args: unknown) => invoke(args)
+      execute: async (args: unknown, options: { toolCallId?: string } | undefined) =>
+        spec.mutating === true
+          ? gate.invoke(name, args, { approval, toolCallId: options?.toolCallId ?? '' })
+          : gate.invoke(name, args)
     })
   }
   return tools

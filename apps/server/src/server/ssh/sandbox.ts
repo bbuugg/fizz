@@ -26,6 +26,8 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>()
+/** 配置变更会删除代次，旧主机的在途探针不得回填或批准新主机的命令。 */
+const generations = new Map<string, object>()
 
 /**
  * 问远端「bwrap 能用吗」。
@@ -37,6 +39,8 @@ const cache = new Map<string, CacheEntry>()
 export async function remoteSandboxAvailability(hostId: string): Promise<RemoteSandboxAvailability> {
   const hit = cache.get(hostId)
   if (hit && (!hit.expires || Date.now() - hit.at < FAILURE_TTL_MS)) return hit.value
+  const generation = generations.get(hostId) ?? {}
+  generations.set(hostId, generation)
 
   let value: RemoteSandboxAvailability
   try {
@@ -60,6 +64,7 @@ export async function remoteSandboxAvailability(hostId: string): Promise<RemoteS
   } catch (err) {
     value = { available: false, reason: err instanceof Error ? err.message : String(err) }
   }
+  if (generations.get(hostId) !== generation) return { available: false, reason: '主机连接配置已变更，请重试' }
   cache.set(hostId, { value, at: Date.now(), expires: !value.available })
   return value
 }
@@ -67,9 +72,11 @@ export async function remoteSandboxAvailability(hostId: string): Promise<RemoteS
 /** 删除主机 / 连接彻底重连时清掉（下次重新探） */
 export function forgetRemoteSandbox(hostId: string): void {
   cache.delete(hostId)
+  generations.delete(hostId)
 }
 
 /** 测试用：清空整个缓存 */
 export function clearRemoteSandboxCache(): void {
   cache.clear()
+  generations.clear()
 }

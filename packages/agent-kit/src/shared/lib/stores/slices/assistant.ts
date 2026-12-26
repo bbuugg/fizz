@@ -23,8 +23,11 @@
  * ## 与聊天切片的关系
  *
  * 差别是**收尾不做服务端对账** —— 历史本来就在本地，帧折进去就是最终结果。
+ * SSE 意外断开不等于结束：保留本轮身份与工具去重器，接回原 run 后从头重建这一轮。
  */
 import type { StateCreator } from 'zustand'
+import { httpStatusOf } from '@fizz/agent-client/api'
+import { tr } from '@fizz/i18n'
 import type {
   AgentChatMessage,
   AgentConfirmRequest,
@@ -328,8 +331,8 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
      * 带 sessionId 守卫 —— 这期间这段会话可能已经被删了，别写回去。
      */
     writeSession(sessionId, (s) =>
-      s.sessionId === sessionId
-        ? { ...s, streaming: false, request: null, pendingConfirms: [] }
+      s.request?.controller === request.controller
+        ? { ...s, streaming: false, request: null, pendingConfirms: [], error: null }
         : s
     )
   }
@@ -337,12 +340,12 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
   /**
    * 一帧 SSE → 现场状态（与 conversation.ts 的 handleFrame 同构，只保留助手用到的分支）。
    *
-   * `sessionId` 是这一轮开跑时那段会话的 id：中途被删掉就不再写 —— 否则迟到的帧会往
-   * 一段已经没了的会话里塞消息 / 审批卡。
+   * `sessionId` + `assistantId` 标识发起这一轮的现场：删除、停止或发起新轮后，
+   * 旧连接迟到的消息 / start / 审批帧都不能再修改当前请求。
    */
   const handleFrame = (sessionId: string, assistantId: string, frame: ChatStreamFrame): void => {
     const live = get().assistantConversations[sessionId]
-    if (!live || live.sessionId !== sessionId) return
+    if (!live || live.request?.assistantId !== assistantId || live.request.controller.signal.aborted) return
     if (frame.type === 'start') {
       writeSession(sessionId, (s) => ({
         ...s,
@@ -475,12 +478,15 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
        * 取的是**加占位之前**的 messages。
        */
       const history = get().assistantConversations[key]?.messages ?? []
-      /** 这一轮还是「同一段会话」吗（中途被删就为 false） */
-      const stillLive = (): boolean =>
-        get().assistantConversations[sessionId]?.sessionId === sessionId
       const controller = new AbortController()
-      const handleClientTool = createClientToolHandler(api, boundTerminalTabKey, controller.signal)
       const assistantId = nextLocalId('a')
+      /** 会话身份不等于轮次身份：停止后旧流仍可能晚到，不能碰新轮或新连接。 */
+      const stillLive = (): boolean =>
+        get().getApi() === api &&
+        get().assistantConversations[sessionId]?.request?.controller === controller &&
+        !controller.signal.aborted
+      // 整轮共用，重连不取消已下发的终端采集，也不丢掉工具调用去重记录。
+      const handleClientTool = createClientToolHandler(api, boundTerminalTabKey, controller.signal)
       writeSession(sessionId, (s) => ({
         ...s,
         streaming: true,
@@ -500,52 +506,149 @@ export const createAssistantSlice: StateCreator<AgentStore, [], [], AssistantSli
           { id: assistantId, role: 'assistant', parts: [], createdAt: Date.now() }
         ]
       }))
-      try {
-        await api.streamAssistant(
-          {
-            sessionId,
-            text,
-            history,
-            // 面板的模型偏好:带了就让服务端严格解析(悬空给 400 人话),不带走服务端缺省
-            ...(target ? { configId: target.configId, modelId: target.modelId } : {}),
-            scope: 'terminal',
-            clientTools,
-            // 工具权限档:服务端据此给客户端工具套闸
-            ...(permissionMode ? { permissionMode } : {}),
-            /**
-             * 模型请求重试次数:这是**客户端偏好**(设置页),与主会话同一份。
-             * 少传这一个字段,助手就会退回服务端缺省的 2 次 —— 表现为「开头重试两次,
-             * 中途再失败直接报错」,与设置页填的数字无关。
-             */
-            maxRetries: get().maxRetries
-          },
-          (frame) => {
-            if (frame.type === 'client-tool-call' || frame.type === 'client-tool-cancel') {
-              void handleClientTool(frame)
-              return
-            }
+      let requestId = ''
+      let ended = false
+      let reconnectAttempt = 0
+      /** 每条连接独立回放；未收齐回放时不覆盖旧正文，更不能重放已取消的命令。 */
+      const consume = async (
+        connect: (onFrame: (frame: ChatStreamFrame) => void) => Promise<unknown>
+      ): Promise<void> => {
+        let accepting = true
+        let replay: ChatStreamFrame[] | null = []
+        const deliver = (frame: ChatStreamFrame): void => {
+          if (frame.type === 'client-tool-call' || frame.type === 'client-tool-cancel') {
+            void handleClientTool(frame)
+          } else {
             handleFrame(sessionId, assistantId, frame)
-          },
-          controller.signal
-        )
-        // 收尾：历史在本地，不做服务端对账，把「正在回复」撤掉即可
-        if (stillLive()) writeSession(sessionId, (s) => ({ ...s, streaming: false, request: null }))
+          }
+        }
+        const flushReplay = (): void => {
+          if (!replay || !stillLive()) return
+          const frames = replay
+          replay = null
+          const pendingTools = new Map<string, ChatStreamFrame>()
+          writeSession(sessionId, (s) => ({
+            ...s,
+            pendingConfirms: [],
+            messages: s.messages.map((m) => m.id === assistantId ? { ...m, parts: [] } : m)
+          }))
+          for (const frame of frames) {
+            if (frame.type === 'client-tool-call' && frame.clientToolCallId) {
+              pendingTools.set(frame.clientToolCallId, frame)
+            } else {
+              if (frame.type === 'client-tool-cancel' && frame.clientToolCallId) {
+                pendingTools.delete(frame.clientToolCallId)
+              }
+              deliver(frame)
+            }
+          }
+          // 已结束 run 的回放只恢复显示，绝不能重新对终端产生副作用。
+          if (!ended) for (const frame of pendingTools.values()) deliver(frame)
+        }
+        try {
+          await connect((frame) => {
+            if (!accepting || !stillLive() || (requestId && frame.requestId !== requestId)) return
+            if (frame.type === 'start') {
+              requestId = frame.requestId
+              handleFrame(sessionId, assistantId, frame)
+              writeSession(sessionId, (s) => ({ ...s, error: null }))
+            }
+            if (frame.type === 'end') ended = true
+            if (replay) {
+              if (frame.type === 'replay-end') flushReplay()
+              else replay.push(frame)
+            } else deliver(frame)
+          })
+        } finally {
+          // end 可能已经到达，但连接在 replay-end 前关闭：完整结果仍然可以安全恢复。
+          if (ended) flushReplay()
+          accepting = false
+        }
+      }
+      const waitToReconnect = async (): Promise<void> => {
+        if (!stillLive()) return
+        writeSession(sessionId, (s) => ({ ...s, error: tr(
+          '终端助手连接中断，正在重新连接…（仍可点击停止）',
+          'Terminal assistant disconnected. Reconnecting… (Stop is still available.)'
+        ) }))
+        const delay = Math.min(500 * 2 ** Math.min(reconnectAttempt++, 4), 5_000)
+        await new Promise<void>((resolve) => {
+          const finish = (): void => {
+            clearTimeout(timer)
+            controller.signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          const timer = setTimeout(finish, delay)
+          controller.signal.addEventListener('abort', finish, { once: true })
+          if (controller.signal.aborted) finish()
+        })
+      }
+      try {
+        let failure: unknown
+        try {
+          await consume((onFrame) => api.streamAssistant(
+            {
+              sessionId, text, history,
+              ...(target ? { configId: target.configId, modelId: target.modelId } : {}),
+              scope: 'terminal', clientTools,
+              ...(permissionMode ? { permissionMode } : {}),
+              maxRetries: get().maxRetries
+            },
+            onFrame,
+            controller.signal
+          ))
+        } catch (err) {
+          // 请求本身被拒绝时不要重试 POST，也不能接管另一个客户端的轮次。
+          const status = httpStatusOf(err)
+          if (status && status >= 400 && status < 500) throw err
+          failure = err
+        }
+        while (stillLive() && !ended) {
+          if (!requestId) {
+            // start 帧也可能丢了；只查已有任务，绝不重发有副作用的 POST。
+            let active
+            try {
+              active = await api.activeRun(sessionId)
+            } catch (err) {
+              const status = httpStatusOf(err)
+              if (status && status >= 400 && status < 500) throw err
+              await waitToReconnect()
+              continue
+            }
+            if (!stillLive()) return
+            if (!active.run) throw failure ?? new Error(tr(
+              '终端助手连接已关闭，未找到可恢复的任务',
+              'The terminal assistant connection closed and no recoverable task was found.'
+            ))
+            requestId = active.run.requestId
+            writeSession(sessionId, (s) => ({
+              ...s, request: s.request ? { ...s.request, id: requestId } : null
+            }))
+          }
+          try {
+            await consume((onFrame) => api.attachRun(requestId, onFrame, controller.signal))
+          } catch (err) {
+            if (ended) break
+            const status = httpStatusOf(err)
+            if (status && status >= 400 && status < 500) throw err
+          }
+          if (!ended) await waitToReconnect()
+        }
+        if (stillLive()) writeSession(sessionId, (s) => ({
+          ...s, streaming: false, request: null, pendingConfirms: [], error: null
+        }))
       } catch (err) {
-        // 被删掉的那一轮：错误不该记到别的会话上
+        // 停止 / 删除 / 发起新轮后，旧请求迟到的异常不再回写。
         if (stillLive())
           writeSession(sessionId, (s) => ({
             ...s,
             streaming: false,
             request: null,
-            /**
-             * 用户点「停止」= 预期收场，不是错误：abort 会让 fetch 抛 AbortError
-             * （「The operation was aborted」），照原样写进去，面板上就多一条红字，
-             * 看着像「停下来出错了」。与主会话 `stopConversation` 同一口径。
-             */
-            error: controller.signal.aborted ? null : errorMessage(err)
+            pendingConfirms: [],
+            error: errorMessage(err)
           }))
       } finally {
-        // 流正常结束/报错也必须撤销本轮等待，不留下跨轮次的终端写入。
+        // 整轮结束/失败/停止才撤销工具等待；单条 SSE 断开不能取消整个回合。
         controller.abort()
       }
     },

@@ -6,22 +6,26 @@ import { join } from 'node:path'
 import { createLocalBackend } from '@fizz/tools'
 import type { FsUploadChunkInput } from '@fizz/contracts/agent-api'
 
-const state = vi.hoisted(() => ({ root: '' }))
+const state = vi.hoisted(() => ({ root: '', remote: false, checked: vi.fn(), append: vi.fn() }))
 
 vi.mock('@/lib/server/state', () => ({
   domain: {
-    getWorkspace: () => (state.root ? { id: 'ws-1', path: state.root } : null)
+    getWorkspace: () => (state.root ? { id: 'ws-1', path: state.root, ...(state.remote ? { remote: { hostId: 'host' } } : {}) } : null)
   }
 }))
 vi.mock('@/lib/workspace-files', () => ({
-  workspaceFilesBackend: (workspace: { path: string }) => createLocalBackend(workspace.path)
+  workspaceFilesBackend: (workspace: { path: string }) => state.remote ? {
+    ...createLocalBackend(workspace.path), kind: 'remote',
+    stat: async (path: string) => ({ type: path === state.root ? 'dir' : 'file', size: 3 })
+  } : createLocalBackend(workspace.path)
 }))
 vi.mock('@/lib/workspace-file-index', () => ({
   invalidateWorkspaceFileIndex: vi.fn()
 }))
 vi.mock('@/lib/server/ssh/sftp', () => ({
-  sftpService: { appendFile: vi.fn() }
+  sftpService: { appendFile: state.append }
 }))
+vi.mock('@/lib/server/ssh/workspace-backend', () => ({ resolveRemoteWorkspacePath: state.checked }))
 vi.mock('@/app/api/_lib/auth', () => ({
   parseJsonBody: async (request: Request) => {
     try {
@@ -66,6 +70,9 @@ let root = ''
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'fizz-ws-upload-'))
   state.root = root
+  state.remote = false
+  state.checked.mockReset()
+  state.append.mockReset()
 })
 
 afterEach(async () => {
@@ -73,6 +80,18 @@ afterEach(async () => {
 })
 
 describe('工作区分片上传', () => {
+  it('远端上传不能绕过真实路径检查；实际写入使用已校验的真实路径', async () => {
+    state.remote = true
+    state.checked.mockRejectedValueOnce(new Error('路径越界'))
+    const rejected = await POST(request(chunk({ data: 'abc', overwrite: true })), params)
+    expect(rejected.status).not.toBe(204)
+    expect(state.append).not.toHaveBeenCalled()
+    state.checked.mockResolvedValueOnce('/real/root/checked.bin')
+    const accepted = await POST(request(chunk({ data: 'abc', overwrite: true })), params)
+    expect(accepted.status).toBe(204)
+    expect(state.append).toHaveBeenCalledWith('host', '/real/root', 'checked.bin', Buffer.from('abc'), { index: 0 })
+  })
+
   it('按 index 串行拼接完整文件，末片核对大小', async () => {
     const head = 'hello '
     const tail = 'world'

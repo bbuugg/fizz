@@ -5,8 +5,7 @@
  */
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
-import { dropHostMonitor } from '@/lib/server/ssh/monitor'
-import { tunnelManager } from '@/lib/server/ssh/tunnels'
+import { dependentSshHostIds, invalidateSshHostConnections, sshConnectionChanged } from '../../../server/ssh/host-connections'
 
 export async function GET() {
   return Response.json(domain.listSshHosts())
@@ -15,23 +14,17 @@ export async function GET() {
 export async function POST(request: Request) {
   const body = await parseJsonBody<Parameters<typeof domain.saveSshHost>[0]>(request)
   if (!body) return jsonError(400, '请求体不是合法 JSON')
+  const before = domain.listSshHosts()
   try {
     domain.saveSshHost(body)
   } catch (err) {
     const { status, message } = describeError(err)
     return jsonError(status, message)
   }
-  /**
-   * 带 id 的保存 = 改了一条已有主机：把它的采集连接收掉，让下一次取数按**新参数**重连。
-   * 不收的话旧采集器还连着老地址，徽标会继续显示老机器的指标（一直到空闲回收为止），
-   * 看起来就是「改了没生效」。新建（不带 id）没有旧连接，调用是空操作。
-   *
-   * 同一条理由适用于隧道：改了主机地址 / 凭据后，旧隧道还挂在老连接上（而且地址已经
-   * 不是用户以为的那个了），先停掉、让用户按新参数重启 —— 与「改隧道配置」一致。
-   */
-  if (body.id) {
-    dropHostMonitor(body.id)
-    tunnelManager.stopByHost(body.id)
+  const next = domain.listSshHosts()
+  // 不能只回收监控和隧道：旧 exec/SFTP 可能仍连着原地址；跳板下游也使用同一旧链。
+  if (body.id && sshConnectionChanged(before.find((h) => h.id === body.id), next.find((h) => h.id === body.id), body)) {
+    invalidateSshHostConnections(dependentSshHostIds(before, body.id))
   }
-  return Response.json(domain.listSshHosts())
+  return Response.json(next)
 }

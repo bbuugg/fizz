@@ -16,6 +16,9 @@ const { sftpMock, execMock, sandboxMock } = vi.hoisted(() => ({
   },
   sftpMock: {
     stat: vi.fn(),
+    realpath: vi.fn(),
+    lstat: vi.fn(),
+    readlink: vi.fn(),
     list: vi.fn(),
     readFile: vi.fn(),
     writeBuffer: vi.fn(),
@@ -68,6 +71,8 @@ const searchBase = {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  sftpMock.realpath.mockImplementation(async (_host: string, path: string) => path)
+  sftpMock.lstat.mockResolvedValue(null)
 })
 
 describe('路径与元信息', () => {
@@ -126,6 +131,78 @@ describe('路径与元信息', () => {
       force: true
     })
     expect(sftpMock.rename).toHaveBeenCalledWith('h1', '/srv/app/a.txt', '/srv/app/b.txt')
+  })
+})
+
+/** 防回归：只检查词法路径会让 SFTP 跟随项目内的链接读写工作区之外。 */
+describe('远端工作区真实路径边界', () => {
+  it('直接调用 backend 也不能绕过词法检查', async () => {
+    const b = createRemoteBackend('h-boundary', '/srv/app')
+    await expect(b.readFile('/etc/passwd')).rejects.toThrow(/越界/)
+    expect(sftpMock.readFile).not.toHaveBeenCalled()
+  })
+
+  it('读、写、列表、元信息、建目录和执行目录均拒绝外部链接', async () => {
+    sftpMock.realpath.mockImplementation(async (_host, path: string) => path.replace('/srv/app/link', '/outside'))
+    const b = createRemoteBackend('h-boundary', '/srv/app')
+    for (const operation of [
+      () => b.stat('/srv/app/link/file'),
+      () => b.readFile('/srv/app/link/file'),
+      () => b.writeFile('/srv/app/link/file', 'secret'),
+      () => b.readDir('/srv/app/link'),
+      () => b.mkdirp('/srv/app/link/dir'),
+      () => b.remove('/srv/app/link/file'),
+      () => b.rename('/srv/app/a', '/srv/app/link/new'),
+      () => b.rename('/srv/app/link/a', '/srv/app/new'),
+      () => b.exec('pwd', { cwd: '/srv/app/link' }),
+      () => b.search({ ...searchBase, subPath: 'link' }),
+      () => b.find({ pattern: '*', subPath: 'link', maxResults: 10, ignore: () => false })
+    ]) await expect(operation()).rejects.toThrow(/越界/)
+    for (const fn of [sftpMock.stat, sftpMock.readFile, sftpMock.writeBuffer, sftpMock.list,
+      sftpMock.mkdirs, sftpMock.removePath, sftpMock.rename, execMock.exec]) expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('可以删除或重命名外部链接本身，但不能访问链接目标', async () => {
+    sftpMock.realpath.mockImplementation(async (_host, path: string) => path === '/srv/app/link' ? '/outside' : path)
+    const b = createRemoteBackend('h-boundary', '/srv/app')
+    await b.remove('/srv/app/link', { recursive: true })
+    await b.rename('/srv/app/link', '/srv/app/link2')
+    expect(sftpMock.removePath).toHaveBeenCalledWith('h-boundary', '/srv/app/link', { recursive: true })
+    expect(sftpMock.rename).toHaveBeenCalledWith('h-boundary', '/srv/app/link', '/srv/app/link2')
+    // realpath 只披露链接元信息，供文件树正确标记 outside；不读取目标内容。
+    await expect(b.realpath!('/srv/app/link')).resolves.toBe('/outside')
+  })
+
+  it('允许根目录本身为链接、允许内部链接，并实际操作解析后的路径', async () => {
+    sftpMock.realpath.mockImplementation(async (_host, path: string) => path.replace('/alias', '/real/app').replace('/link/', '/src/'))
+    const b = createRemoteBackend('h-alias', '/alias')
+    await b.readFile('/alias/link/file')
+    await b.stat('/real/app/src/file')
+    expect(sftpMock.readFile).toHaveBeenCalledWith('h-alias', '/real/app/src/file', undefined)
+    expect(sftpMock.stat).toHaveBeenCalledWith('h-alias', '/real/app/src/file')
+  })
+
+  it('新建多级文件检查最近存在的父目录；悬空链接和权限错误失败关闭', async () => {
+    const missing = Object.assign(new Error('missing'), { code: 2 })
+    sftpMock.realpath.mockImplementation(async (_host, path: string) => {
+      if (path.startsWith('/srv/app/new')) throw new Error('realpath', { cause: missing })
+      return path
+    })
+    const b = createRemoteBackend('h-new', '/srv/app')
+    await b.writeFile('/srv/app/new/dir/file', 'ok')
+    expect(sftpMock.writeBuffer).toHaveBeenCalledOnce()
+    sftpMock.writeBuffer.mockClear()
+    sftpMock.lstat.mockImplementation(async (_host, path) => path === '/srv/app/new' ? { type: 'symlink' } : null)
+    await expect(b.writeFile('/srv/app/new/dir/file', 'bad')).rejects.toThrow()
+    expect(sftpMock.writeBuffer).not.toHaveBeenCalled()
+    sftpMock.realpath.mockRejectedValue(Object.assign(new Error('denied'), { code: 3 }))
+    await expect(b.writeFile('/srv/app/file', 'bad')).rejects.toThrow('denied')
+  })
+
+  it('SFTP 会改写的歧义路径必须拒绝，不能校验一个路径而写另一个', async () => {
+    const b = createRemoteBackend('h-boundary', '/srv/app')
+    await expect(b.readFile('/srv/app/a\\\\b')).rejects.toThrow()
+    expect(sftpMock.readFile).not.toHaveBeenCalled()
   })
 })
 

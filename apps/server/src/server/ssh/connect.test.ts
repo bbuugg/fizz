@@ -184,6 +184,20 @@ describe('connectWithJumps 主机密钥校验', () => {
     expect(mocks.requestHostKeyCheck).not.toHaveBeenCalled()
   })
 
+  it('已取消连接收到迟到批准时不能再持久化信任', async () => {
+    reset()
+    let approve!: (decision: { approved: boolean }) => void
+    mocks.requestHostKeyCheck.mockImplementation(() => new Promise((resolve) => { approve = resolve }))
+    const controller = new AbortController()
+    const connecting = connectWithJumps(host(), { signal: controller.signal })
+    await vi.waitFor(() => expect(mocks.requestHostKeyCheck).toHaveBeenCalled())
+    controller.abort()
+    await expect(connecting).rejects.toThrow(/取消/)
+    approve({ approved: true })
+    await Promise.resolve()
+    expect(mocks.trustHostKey).not.toHaveBeenCalled()
+  })
+
   it('已被拒绝的主机自动重连直接失败：不触发确认、不建连，并带主机身份供监控停采', async () => {
     reset()
     mocks.findTrustedHostKey.mockReturnValue(undefined)
