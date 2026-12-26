@@ -163,7 +163,7 @@ import {
 import { GLASS_PANEL_CLASS } from "@fizz/ui/liquid-glass";
 import { OpenWorkspaceItems } from "@fizz/agent-kit/features/projects/OpenWorkspaceItems";
 import { DeleteConversationDialog } from "@fizz/agent-kit/features/chat/DeleteConversationDialog";
-import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
+import { addFolderToWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
 import { ForkDialog } from "@fizz/agent-kit/features/chat/ForkDialog";
 import { ConversationRowIcon } from "@fizz/agent-kit/features/chat/ConversationRowIcon";
 import { ConversationAcpAgentStack } from "@fizz/agent-kit/features/chat/ConversationAcpAgentStack";
@@ -896,22 +896,7 @@ export function AgentSidebar({
       return;
     }
 
-    /*
-     * 「已经加过」用返回的 id 判：服务端按 `(host, path)` 幂等（大小写不敏感的平台还会折叠
-     * 大小写，见 `sameWorkspacePath`），命中既有行时回的是**同一个 id**、不会新增一行 ——
-     * 所以不需要（也不该）在前端自己比一遍路径，那个口径永远会和后端差一点。
-     */
-    const before = new Set(projects.map((p) => p.id));
-    void app.addWorkspace({ path }).then((ws) => {
-      if (!ws) return;
-      if (before.has(ws.id)) {
-        toast.info(t("这个目录已经在项目里了"));
-        app.selectWorkspace(ws.id);
-        return;
-      }
-      toast.success(t("已添加项目：{name}", { name: ws.name }));
-      selectNewWorkspace(app, ws);
-    });
+    void addFolderToWorkspace(app, path, projects);
   };
 
   /** desktop 宿主才有「打开目录」能力；web 上右键菜单不显示那一组（也不留孤立分隔线） */

@@ -319,6 +319,7 @@ export const WORKSPACE: Record<string, string> = {
   '已复制绝对路径：{path}': 'Absolute path copied: {path}',
   '在文件管理器中显示': 'Reveal in file manager',
   '在文件管理器中打开': 'Open in file manager',
+  '添加到工作区': 'Add to workspace',
   '在终端中打开': 'Open in terminal',
   '文档目录': 'Contents',
   '这个工作区没有可用的目录，打不开终端': 'This workspace has no usable directory; cannot open a terminal',

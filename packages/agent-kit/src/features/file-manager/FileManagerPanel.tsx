@@ -9,7 +9,10 @@
  * 由 `BrowserSource` 的可选方法驱动显隐。
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Trash2 } from 'lucide-react'
+import { FolderPlus, Trash2 } from 'lucide-react'
+import { t } from '@fizz/i18n'
+import { ContextMenuItem } from '@fizz/ui/context-menu'
+import { addFolderToWorkspace } from '@fizz/agent-kit/features/chat/select-new-workspace'
 import { DropdownMenuItem } from '@fizz/ui/dropdown-menu'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { filesTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
@@ -85,6 +88,14 @@ export function FileManagerPanel(): React.JSX.Element {
         onOpenInTerminal={(dir) => {
           openLocalTerminalTab({ cwd: dir, shellId: terminalShellId })
         }}
+        extraItemMenu={(entry, targets) =>
+          entry.isDir && targets.length === 1 ? (
+            <ContextMenuItem onSelect={() => void addFolderToWorkspace(app, entry.path)}>
+              <FolderPlus className="size-3.5" />
+              {t('添加到工作区')}
+            </ContextMenuItem>
+          ) : null
+        }
         onNewDraft={() =>
           setEditorTarget({
             kind: 'untitled',

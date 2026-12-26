@@ -1,4 +1,6 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
+import { toast } from "sonner";
+import { t } from "@fizz/i18n";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import type { AgentWorkspace } from "@fizz/contracts/agent-api";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
@@ -17,4 +19,22 @@ export function selectNewWorkspace(app: AgentApp, ws: AgentWorkspace): void {
   const tabKey = openNewConversationTab();
   app.selectDraftWorkspace(tabKey, ws.id);
   void app.openConversation(null);
+}
+
+/** 侧栏拖入与文件管理器右键共用。按服务端返回的 id 判重，避免在前端重复实现路径折叠规则。 */
+export async function addFolderToWorkspace(
+  app: AgentApp,
+  path: string,
+  projects: readonly AgentWorkspace[] = app.workspaces,
+): Promise<void> {
+  const before = new Set(projects.map((p) => p.id));
+  const ws = await app.addWorkspace({ path });
+  if (!ws) return;
+  if (before.has(ws.id)) {
+    toast.info(t("这个目录已经在项目里了"));
+    app.selectWorkspace(ws.id);
+    return;
+  }
+  toast.success(t("已添加项目：{name}", { name: ws.name }));
+  selectNewWorkspace(app, ws);
 }
