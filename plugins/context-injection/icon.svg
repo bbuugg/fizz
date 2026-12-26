@@ -1,15 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
-  <defs>
-    <linearGradient id="context-injection-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FCD34D"/>
-      <stop offset=".55" stop-color="#F59E0B"/>
-      <stop offset="1" stop-color="#B45309"/>
-    </linearGradient>
-  </defs>
-  <rect width="24" height="24" rx="6" fill="url(#context-injection-tile)"/>
-  <g transform="translate(-0.96 -1.66) scale(1.08)">
-    <path d="M6.5 5.5h11a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2.5 2.5h-5.8L7.5 19.8V16.5h-1A2.5 2.5 0 0 1 4 14V8a2.5 2.5 0 0 1 2.5-2.5Z" fill="#fff"/>
-    <path d="M8 9.2h8" stroke="#B45309" stroke-width="1.7" stroke-linecap="round"/>
-    <path d="M8 12.6h5.5" stroke="#B45309" stroke-width="1.7" stroke-linecap="round"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="ar" x1="12" y1="0" x2="12" y2="9" gradientUnits="userSpaceOnUse"><stop stop-color="#F97316"/><stop offset="1" stop-color="#EA580C"/></linearGradient></defs>
+<polygon points="3.20,15.40 12,19.50 12,21.00 3.20,16.90" fill="#D97706"/><polygon points="12,19.50 20.80,15.40 20.80,16.90 12,21.00" fill="#B45309"/><polygon points="12,11.30 20.80,15.40 12,19.50 3.20,15.40" fill="#FBBF24"/>
+<polygon points="3.20,12.80 12,16.90 12,18.40 3.20,14.30" fill="#F59E0B"/><polygon points="12,16.90 20.80,12.80 20.80,14.30 12,18.40" fill="#D97706"/><polygon points="12,8.70 20.80,12.80 12,16.90 3.20,12.80" fill="#FCD34D"/>
+<polygon points="3.20,10.20 12,14.30 12,15.80 3.20,11.70" fill="#FBBF24"/><polygon points="12,14.30 20.80,10.20 20.80,11.70 12,15.80" fill="#F59E0B"/><polygon points="12,6.10 20.80,10.20 12,14.30 3.20,10.20" fill="#FEF3C7"/>
+<path d="M12 1.4v6.6M8.3 5.4 12 9.1l3.7-3.7" fill="none" stroke="url(#ar)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="4.6" cy="4.2" r=".9" fill="#FBBF24"/><circle cx="19.6" cy="3.2" r="1.1" fill="#F59E0B"/></svg>

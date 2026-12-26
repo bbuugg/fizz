@@ -1,15 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
-  <defs>
-    <linearGradient id="slash-commands-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#A5B4FC"/>
-      <stop offset=".55" stop-color="#6366F1"/>
-      <stop offset="1" stop-color="#3730A3"/>
-    </linearGradient>
-  </defs>
-  <rect width="24" height="24" rx="6" fill="url(#slash-commands-tile)"/>
-  <g transform="translate(-1.2 -1.2) scale(1.1)">
-    <path d="M15.4 5.8 8.6 18.2" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>
-    <circle cx="6.9" cy="16.9" r="1.1" fill="#fff" fill-opacity=".7"/>
-    <circle cx="17.1" cy="7.1" r="1.1" fill="#fff" fill-opacity=".7"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="kt" x1="12" y1="2.5" x2="12" y2="17.5" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient></defs>
+<rect x="2.4" y="4.4" width="19.2" height="17.4" rx="4.6" fill="#312E81"/>
+<rect x="2.4" y="3" width="19.2" height="17.4" rx="4.6" fill="#A5B4FC"/>
+<rect x="3.6" y="2.6" width="16.8" height="14.6" rx="3.5" fill="url(#kt)" stroke="#fff" stroke-width=".7"/>
+<path d="M13.9 6.3 10.1 13.5" stroke="#4F46E5" stroke-width="2.7" stroke-linecap="round"/></svg>

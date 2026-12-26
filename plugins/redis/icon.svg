@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
-  <defs>
-    <linearGradient id="redis-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FCA5A5"/>
-      <stop offset=".55" stop-color="#F87171"/>
-      <stop offset="1" stop-color="#B91C1C"/>
-    </linearGradient>
-  </defs>
-  <rect width="24" height="24" rx="6" fill="url(#redis-tile)"/>
-  <ellipse cx="12" cy="6.8" rx="6.6" ry="2.7" stroke="#fff" stroke-width="2.1"/>
-  <path d="M5.4 6.8v4.6c0 1.49 2.96 2.7 6.6 2.7s6.6-1.21 6.6-2.7V6.8" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
-  <path d="M5.4 11.4V16c0 1.49 2.96 2.7 6.6 2.7s6.6-1.21 6.6-2.7v-4.6" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><polygon points="2.80,16.60 12,20.60 12,22.50 2.80,18.50" fill="#DC2626"/><polygon points="12,20.60 21.20,16.60 21.20,18.50 12,22.50" fill="#B91C1C"/><polygon points="12,12.60 21.20,16.60 12,20.60 2.80,16.60" fill="#FF7A6B"/><polygon points="2.80,11.50 12,15.50 12,17.40 2.80,13.40" fill="#EF4444"/><polygon points="12,15.50 21.20,11.50 21.20,13.40 12,17.40" fill="#DC2626"/><polygon points="12,7.50 21.20,11.50 12,15.50 2.80,11.50" fill="#FF5F4D"/><polygon points="2.80,6.40 12,10.40 12,12.30 2.80,8.30" fill="#E02E24"/><polygon points="12,10.40 21.20,6.40 21.20,8.30 12,12.30" fill="#C81E14"/><polygon points="12,2.40 21.20,6.40 12,10.40 2.80,6.40" fill="#FF4438"/></svg>

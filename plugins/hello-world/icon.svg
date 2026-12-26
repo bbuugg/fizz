@@ -1,13 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
-  <defs>
-    <linearGradient id="hello-world-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#7DD3FC"/>
-      <stop offset=".55" stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#0369A1"/>
-    </linearGradient>
-  </defs>
-  <rect width="24" height="24" rx="6" fill="url(#hello-world-tile)"/>
-  <circle cx="12" cy="12" r="7.4" stroke="#fff" stroke-width="2.1"/>
-  <path d="M4.6 12h14.8" stroke="#fff" stroke-width="2.1"/>
-  <ellipse cx="12" cy="12" rx="3.4" ry="7.4" stroke="#fff" stroke-width="2.1"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><defs><radialGradient id="oc" cx=".35" cy=".3" r=".85"><stop stop-color="#7DD3FC"/><stop offset=".55" stop-color="#0EA5E9"/><stop offset="1" stop-color="#1D4ED8"/></radialGradient>
+<linearGradient id="ld" x1="4" y1="4" x2="16" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#86EFAC"/><stop offset="1" stop-color="#16A34A"/></linearGradient></defs>
+<circle cx="11.2" cy="12.8" r="9.4" fill="url(#oc)"/>
+<path d="M5.2 6.4c1.4-1 3.4-1.4 4.2-.4.6.8-.4 1.8.4 2.6.8.8 2.2.6 2.2 2 0 1.4-1.8 2-2 3.4-.2 1.4.8 2.8-.2 3.6-1 .8-2.2-1.4-2.6-3-.4-1.6-2.4-2-2.8-3.6-.4-1.6-.4-3.4.8-4.6Z" fill="url(#ld)"/>
+<path d="M14.8 5.4c1.6-.4 3.8.4 4.2 1.8.4 1.4-1.2 2.2-.6 3.4.6 1.2 1.8 2 1.2 3.6-.6 1.6-1.6 3.6-3 3.4-1.4-.2-1.6-2.4-2.4-3.6-.8-1.2-2.4-1.6-2.2-3 .2-1.4 1.8-2 1.6-3.2-.2-1-.4-2.2 1.2-2.4Z" fill="url(#ld)"/>
+<ellipse cx="7.8" cy="7.4" rx="3.6" ry="1.8" transform="rotate(-32 7.8 7.4)" fill="#fff" fill-opacity=".45"/>
+<path d="M19.4 1.2c.3 1.9 1.3 2.9 3.2 3.2-1.9.3-2.9 1.3-3.2 3.2-.3-1.9-1.3-2.9-3.2-3.2 1.9-.3 2.9-1.3 3.2-3.2Z" fill="#FBBF24"/></svg>
