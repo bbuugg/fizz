@@ -9,7 +9,7 @@ it('外部只收脱敏证据，不回灌思考、授权、附件正文和回查�
     { type: 'text', text: 'token=private 保留结论' },
     { type: 'tool-call', toolCallId: 't', toolName: 'read', input: { headers: { key: 'private' } },
       output: { nested: { accessToken: 'private' }, data: 'data:image/png;base64,cHJpdmF0ZQ==', text: 'Bearer private' } },
-    { type: 'tool-result', toolCallId: 'r', toolName: 'mcp__fizz-history__history_read', output: 'private' },
+    { type: 'tool-call', input: {}, toolCallId: 'r', toolName: 'mcp__fizz-history__history_read', output: 'private' },
     { type: 'tool-call', toolCallId: 'r2', toolName: 'read_handoff_history', input: {}, output: 'private' }
   ] }])
   expect(entries).toHaveLength(2)
@@ -42,11 +42,11 @@ describe('会话证据摊平', () => {
     expect(entries[1]!.text).toContain('TS2322')
   })
 
-  it('落盘形态（工具结果挂在 tool-result 上）也能摊平', () => {
+  it('工具返回非零 exitCode 时标记失败', () => {
     const entries = historyEvidence([{ id: 'a2', role: 'assistant', createdAt: 2, parts: [
-      { type: 'tool-result', toolCallId: 't2', toolName: 'run_command', output: { exitCode: 1 } }
+      { type: 'tool-call', input: {}, toolCallId: 't2', toolName: 'run_command', output: { exitCode: 1 } }
     ] }])
     expect(entries).toEqual([{ messageId: 'a2', role: 'assistant', toolCallId: 't2', toolName: 'run_command', status: 'error',
-      text: JSON.stringify({ toolName: 'run_command', output: { exitCode: 1 } }) }])
+      text: JSON.stringify({ toolName: 'run_command', input: {}, output: { exitCode: 1 } }) }])
   })
 })

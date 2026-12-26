@@ -56,23 +56,17 @@ export function externalHistoryEvidence(history: readonly AgentChatMessage[]): H
 
 export function historyEvidence(history: readonly AgentChatMessage[], filter?: (key: string, value: unknown) => unknown): HistoryEvidence[] {
   const entries: HistoryEvidence[] = []
-  const pending = new Map<string, { entry: HistoryEvidence; input: unknown }>()
   for (const message of history) for (const part of message.parts) {
     const meta = { messageId: message.id, role: message.role }
     if (part.type === 'text') entries.push({ ...meta, text: part.text })
-    if (part.type !== 'tool-call' && part.type !== 'tool-result') continue
-    const { toolCallId, toolName, output } = part
+    if (part.type !== 'tool-call') continue
+    const { toolCallId, toolName, input, output } = part
     if (/(?:history_(search|read)|read_handoff_history)$/i.test(toolName)) continue
-    const pair = part.type === 'tool-result' ? pending.get(toolCallId) : undefined
-    const input = part.type === 'tool-call' ? part.input : pair?.input
     const failed = part.isError || (output && typeof output === 'object' && 'exitCode' in output &&
       typeof output.exitCode === 'number' && output.exitCode !== 0)
-    const entry = pair?.entry ?? { ...meta, toolCallId, toolName, text: '' }
-    entry.status = failed ? 'error' : output === undefined ? 'pending' : 'success'
-    entry.text = JSON.stringify({ toolName, input, output }, filter)
-    if (!pair) entries.push(entry)
-    if (part.type === 'tool-call' && output === undefined) pending.set(toolCallId, { entry, input })
-    else pending.delete(toolCallId)
+    entries.push({ ...meta, toolCallId, toolName,
+      status: failed ? 'error' : output === undefined ? 'pending' : 'success',
+      text: JSON.stringify({ toolName, input, output }, filter) })
   }
   return entries
 }

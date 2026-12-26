@@ -35,12 +35,11 @@ describe('process adapters', () => {
     expect(taskProgress(steps, true)).toEqual({ total: 2, running: false, failed: true, failedCount: 1 })
   })
 
-  it('counts each failed tool call once when both call and result parts are present', () => {
+  it('counts each failed tool call once when an id repeats', () => {
     const steps: AgentMessagePart[] = [
       tool({ output: 'failed', isError: true }),
-      { type: 'tool-result', toolCallId: 'call-1', toolName: 'run_command', output: 'failed', isError: true },
-      tool({ toolCallId: 'call-2', output: 'ok' }),
-      { type: 'tool-result', toolCallId: 'call-2', toolName: 'run_command', output: 'ok' }
+      tool({ output: 'failed', isError: true }),
+      tool({ toolCallId: 'call-2', output: 'ok' })
     ]
     expect(taskProgress(steps, true)).toEqual({ total: 2, running: false, failed: true, failedCount: 1 })
   })

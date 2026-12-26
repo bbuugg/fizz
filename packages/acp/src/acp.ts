@@ -3322,7 +3322,6 @@ function appendDeltaPart(
     // file 也是位置性内容：跨过它合并把后文塞进前面的段落，图片位置会整体前移
     if (
       part.type === "tool-call" ||
-      part.type === "tool-result" ||
       part.type === "file"
     ) {
       break;
@@ -3375,7 +3374,7 @@ function foldReplayPart(
     // 旧 ACP 历史回放若包含重试帧，与实时流一样保留到最后一个已完成工具。
     for (let i = parts.length - 1; i >= 0; i--) {
       const part = parts[i];
-      if (part.type === "tool-result" || (part.type === "tool-call" && part.output !== undefined)) {
+      if (part.type === "tool-call" && part.output !== undefined) {
         return parts.slice(0, i + 1);
       }
     }
@@ -3450,28 +3449,18 @@ function foldReplayPart(
     ];
   }
   if (event.type === "tool-result") {
-    const index = parts.findIndex(
-      (p) => p.type === "tool-call" && p.toolCallId === event.toolCallId,
-    );
-    if (index >= 0) {
+    // ACP 仅能类型依赖 contracts；与 foldToolResult 一样只回填最近的同 id 调用。
+    for (let index = parts.length - 1; index >= 0; index--) {
+      const call = parts[index];
+      if (call?.type !== "tool-call" || call.toolCallId !== event.toolCallId) continue;
       const next = [...parts];
       next[index] = {
-        ...next[index],
+        ...call,
         output: event.output,
         ...(event.isError ? { isError: true } : {}),
-      } as AgentMessagePart;
+      };
       return next;
     }
-    return [
-      ...parts,
-      {
-        type: "tool-result",
-        toolCallId: event.toolCallId,
-        toolName: event.toolName,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {}),
-      },
-    ];
   }
   return parts;
 }

@@ -12,8 +12,7 @@
  * - `tool-call` 只留内置侧认的四项 + 落盘字段：丢掉 ACP 专有的 `acpKind` / `acpContent` /
  *   `title`（内置 UI 不认，留着只是脏数据），也丢掉三个**只喂流式渲染、不进落盘历史**
  *   的临时字段（`inputText` / `subagentText` / `liveOutput`，见契约里的注释）；
- * - `tool-result` 原样保留（含 `isError`）—— 悬空 tool-call / 孤儿 result 由
- *   `toModelMessages` 自己兜（补占位错误 / 丢弃），这里不替它裁定；
+ * - 原样保留 `tool-call.output` 与 `isError`；悬空调用由模型转换层补占位。
  * - `file` 保留：内置侧 user 消息认它（ACP 回放目前不产出附件 part，但哪天真有了，
  *   也不该在转换这一步被吃掉）；
  * - 消息级 `usage` / `contextUsage` **丢掉**：那是外部 agent 上报的用量 / 上下文快照，
@@ -41,11 +40,12 @@ function toBuiltinPart(part: AgentMessagePart): AgentMessagePart | null {
         type: 'tool-call',
         toolCallId: part.toolCallId,
         toolName: part.toolName,
-        input: part.input
+        input: part.input,
+        ...(part.output !== undefined ? { output: part.output } : {}),
+        ...(part.isError !== undefined ? { isError: part.isError } : {})
       }
     case 'text':
     case 'reasoning':
-    case 'tool-result':
       return part
     case 'file':
       /**

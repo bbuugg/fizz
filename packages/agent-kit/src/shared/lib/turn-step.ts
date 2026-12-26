@@ -51,7 +51,7 @@ export function turnStepSummary(parts: AgentMessagePart[]): string {
   for (const p of parts) {
     if (p.type === 'reasoning') {
       reasoning++
-    } else if (p.type === 'tool-call' || p.type === 'tool-result') {
+    } else if (p.type === 'tool-call') {
       if (p.toolName === ASK_FOLLOWUP_TOOL) followups++
       else tools++
     }
@@ -120,14 +120,7 @@ export function turnStepActivity(
 export function turnStepPreview(
   parts: AgentMessagePart[]
 ): { text: string; lineKey: number } | undefined {
-  /*
-   * 从尾巴往前找第一个「有内容可看」的 part，而不是只看最后一个。
-   *
-   * 正常落盘形状里工具结果是回填到 tool-call 上的，尾巴就是 tool-call，等价于只看最后一个；
-   * 但 ACP 的补全 / 孤儿结果可能让尾巴变成一个没有入参的 `tool-result`（见 `lib/parts.ts`
-   * 的 applyEvent 兜底分支）。只看最后一个的话，整组抬头右侧会突然空掉 —— 而它前面那条
-   * tool-call 明明带着路径 / 命令。往前找一格就能保住预览。
-   */
+  // 跳过没有预览内容的尾部步骤，保留最近的路径或命令。
   for (let i = parts.length - 1; i >= 0; i -= 1) {
     const part = parts[i]
     // 正文是分组的边界：越过它就变成「报上一步的内容」，而整轮结束的组尾部常压着正文，

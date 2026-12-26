@@ -47,8 +47,7 @@ describe('Agent handoff', () => {
     const assistant: AgentChatMessage = { ...history[1], role: 'assistant', parts: [
       { type: 'reasoning', text: 'private' },
       ...Array.from({ length: 300 }, (_, i) => ({ type: 'tool-call' as const, toolName: 'read', toolCallId: String(i), input: i, output: 'x'.repeat(2000) })),
-      { type: 'tool-call', toolCallId: 'check', toolName: 'shell', input: 'typecheck' },
-      { type: 'tool-result', toolCallId: 'check', toolName: 'shell', output: `START${'x'.repeat(80_000)}FAILED`, isError: true },
+      { type: 'tool-call', toolCallId: 'check', toolName: 'shell', input: 'typecheck', output: `START${'x'.repeat(80_000)}FAILED`, isError: true },
       { type: 'text', text: 'last reply' },
     ] }
     const result = buildHandoff([{ ...history[0], parts: [{ type: 'text', text: 'keep schema' }] }, assistant, history[2]])

@@ -38,7 +38,6 @@ export function scheduleTextPause(
  * - `compaction-summary` 还没收尾：摘要块自己闪着「正在压缩上下文…」。它下面再转一行
  *   「正在思考…」等于同时说两件事，而且说的还不是真的（这时跑的是摘要请求，不是模型在思考）；
  * - `tool-call` **还没出结果**：卡片上是 Running 徽章 —— 出了结果（`hasOutput`）才算落地；
- * - 孤儿 `tool-result`：落地。
  *
  * 这个判据顺带把「在等用户」的情况排掉了：`ask` 和「等审批」的工具都还没有
  * output，所以不会在那种时刻冒出「正在思考…」误导人。

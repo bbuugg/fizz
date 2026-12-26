@@ -20,7 +20,7 @@ import {
   turnStepSummary,
   workDurationLabel
 } from './turn-step'
-import { ASK_FOLLOWUP_TOOL, toolCardTitle, type ToolCallPart } from './parts'
+import { applyEvent, ASK_FOLLOWUP_TOOL, toolCardTitle, type ToolCallPart } from './parts'
 import type { AgentMessagePart } from '@fizz/contracts/types'
 
 /** 造一个最小的 tool-call part（只填抬头判定用得上的字段） */
@@ -167,13 +167,11 @@ describe('turnStepPreview（右格：这一步的内容）', () => {
     })
   })
 
-  it('尾巴是孤儿 tool-result 时，往前找最近一条有内容的 tool-call', () => {
-    expect(
-      turnStepPreview([
-        call('read', { input: { file_path: 'README.md' }, output: 'ok' }),
-        { type: 'tool-result', toolCallId: 'orphan', toolName: 'read', output: 'ok' }
-      ] as AgentMessagePart[])
-    ).toEqual({ text: 'README.md', lineKey: -1 })
+  it('孤儿结果不生成步骤，也不覆盖最近一次调用的预览', () => {
+    const parts = [call('read', { input: { file_path: 'README.md' }, output: 'ok' })]
+    const next = applyEvent(parts, { type: 'tool-result', toolCallId: 'orphan', toolName: 'read', output: 'ok' })
+    expect(next).toEqual(parts)
+    expect(turnStepPreview(next)).toEqual({ text: 'README.md', lineKey: -1 })
   })
 
   it('入参还在流式生成（inputText 半截 JSON）也要认得', () => {

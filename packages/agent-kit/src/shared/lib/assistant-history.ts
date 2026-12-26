@@ -23,6 +23,7 @@
  * - 整份 JSON 超过 {@link MAX_CHARS} 就先丢老会话、再对半砍最新那份的消息。
  * 任何一步失败（配额满 / 隐私模式禁用 storage）都只静默放弃落盘 —— 内存里的现场不受影响。
  */
+import { normalizeHistoryMessages } from '@fizz/contracts/types'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 
 /** 会话池存档 */
@@ -58,7 +59,7 @@ function normalize(entry: unknown): AssistantConversationRecord | null {
   if (!Array.isArray(rec.messages)) return null
   return {
     sessionId: rec.sessionId,
-    messages: rec.messages as AgentChatMessage[],
+    messages: normalizeHistoryMessages(rec.messages),
     updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : 0
   }
 }

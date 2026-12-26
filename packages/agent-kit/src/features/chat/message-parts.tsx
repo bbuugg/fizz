@@ -430,7 +430,7 @@ function MessagePartsInner({
    *
    * - `text`：**流式中一段都不收**（正在写的正文必须看得见）；**一轮结束后只留最后一段**
    *   （见 `lastTextIndex`）。
-   * - `reasoning` / `tool-call` / `tool-result`：**一律收** —— 流式中也收（抬头是最后那件事的
+   * - `reasoning` / `tool-call`：**一律收** —— 流式中也收（抬头是最后那件事的
    *   `intent` / 工具名 + 一行内容，点开才看完整过程），不再有「自动折叠」开关。
    *
    * 没被收的 part 照常铺在消息里，而且**会打断分组**（分组只吃连续的同类 part，
@@ -448,7 +448,7 @@ function MessagePartsInner({
     if (part.type === 'reasoning') return true
     // 插件声明为独立展示的工具（如计划快照）切开相邻任务，避免再套一层过程折叠。
     if (isStandalone(part)) return false
-    if (part.type === 'tool-call' || part.type === 'tool-result') {
+    if (part.type === 'tool-call') {
       /**
        * ⚠️ 没拿到答案的提问卡**不收进分组**：它是可点的（补答），而分组默认收起
        * —— 藏进去等于让人看不见那张还能答的卡。
@@ -591,7 +591,7 @@ function MessagePartsInner({
         awaiting={awaiting}
         stepCount={task.total}
         failedCount={task.failedCount}
-        tool={tail.type === 'tool-call' || tail.type === 'tool-result' ? tail : undefined}
+        tool={tail.type === 'tool-call' ? tail : undefined}
         // 只停这一段里正在跑的那一步（判据在 `groupHead`），整轮继续
         onStop={stopToolCallId ? () => onStopTool ? onStopTool(stopToolCallId) : void stopCommand(stopToolCallId) : undefined}
       >

@@ -9,6 +9,16 @@ import { describe, expect, it } from 'vitest'
 import type { AgentMessagePart } from '@fizz/contracts/types'
 import { foldEventIntoParts } from './agent-parts'
 
+it('快照只回填同 id 调用，孤儿结果不生成残卡或重试断点', () => {
+  const parts: AgentMessagePart[] = []
+  const result = { type: 'tool-result' as const, toolCallId: 'a', toolName: 'read', output: 'ok' }
+  foldEventIntoParts(parts, result)
+  expect(parts).toEqual([])
+  foldEventIntoParts(parts, { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {} })
+  foldEventIntoParts(parts, result)
+  expect(parts).toEqual([{ type: 'tool-call', toolCallId: 'a', toolName: 'read', input: {}, output: 'ok' }])
+})
+
 const imageEvent = {
   type: 'file-part' as const,
   url: 'data:image/png;base64,AAAA',

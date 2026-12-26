@@ -64,6 +64,8 @@ import type {
 } from '@fizz/contracts/agent-api'
 import {
   appendPartDelta,
+  foldToolResult,
+  normalizeHistoryMessages,
   normalizeReasoningEffort
 } from '@fizz/contracts/types'
 import type { AcpAgentConfig, AcpAgentHealth, AcpModelOption } from '@fizz/acp'
@@ -499,23 +501,7 @@ function foldDelegationStreamEvent(parts: AgentMessagePart[], event: DelegationS
     return
   }
   if (event.type === 'tool-result') {
-    const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
-    if (index >= 0) {
-      const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
-      parts[index] = {
-        ...call,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {})
-      }
-    } else {
-      parts.push({
-        type: 'tool-result',
-        toolCallId: event.toolCallId,
-        toolName: event.toolName,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {})
-      })
-    }
+    foldToolResult(parts, event)
   }
 }
 
@@ -1337,7 +1323,7 @@ export class AgentDomain {
       workspaceId: input.workspaceId,
       title: input.title?.trim() || prev?.title || '新会话',
       // 显式给 messages 就整体覆盖（桌面端保存本地真值用）；否则沿用已有
-      messages: isAcp ? (prev?.messages ?? []) : Array.isArray(input.messages) ? input.messages : (prev?.messages ?? []),
+      messages: isAcp ? (prev?.messages ?? []) : Array.isArray(input.messages) ? normalizeHistoryMessages(input.messages) : (prev?.messages ?? []),
       ...((!prev && !input.acpSessionId) || prev?.unifiedTimeline ? { unifiedTimeline: true as const } : {}),
       ...(!replacesHistory && prev?.acpBindings ? { acpBindings: prev.acpBindings } : {}),
       backend: input.backend ?? prev?.backend,

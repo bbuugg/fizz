@@ -6,7 +6,7 @@
  * 这样同一段历史在三个端渲染出来是一致的。
  */
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 import { t } from '@fizz/i18n'
 import { toolDisplayOf, toolDisplayAdapterIdOf } from './tool-display-adapters'
 import { pluginToolSummaryOf, pluginToolTitleOf } from './plugin-tool-views'
@@ -67,8 +67,6 @@ export function truncateToLastSettledTool(parts: AgentMessagePart[]): AgentMessa
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
     if (!part) continue
-    // tool-result 是「找不到对应 tool-call」时的兜底 part，它本身就是落定的结果
-    if (part.type === 'tool-result') return parts.slice(0, i + 1)
     if (part.type === 'tool-call' && part.output !== undefined) return parts.slice(0, i + 1)
   }
   return []
@@ -363,29 +361,7 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       } as AgentMessagePart
       return next    }
     case 'tool-result': {
-      // 结果回填到同 id 的 tool-call 上；找不到就单独追加（异常情况也不丢数据）
-      const index = next.findIndex(
-        (p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId
-      )
-      if (index === -1) {
-        next.push({
-          type: 'tool-result',
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          output: event.output,
-          ...(event.isError ? { isError: true } : {})
-        })
-        return next
-      }
-      const call = next[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
-      // 结果到了 = 运行期结束：`liveOutput`（实时输出）清口 —— 工具卡换成结果直显。
-      // 用解构丢字段而不是置 undefined（与上面的收口同一理由）。
-      const { liveOutput: _live, inputText: _streamed, ...rest } = call
-      next[index] = {
-        ...rest,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {})
-      } as AgentMessagePart
+      foldToolResult(next, event)
       return next
     }
     case 'error':
@@ -710,7 +686,7 @@ export function toolCardTitle(name: string, kind?: string): string {
   return toolLabel(name)
 }
 
-/** 工具卡只画在 tool-call part 上（tool-result 兜底卡单独渲染） */
+/** 工具卡只画在 tool-call part 上 */
 export type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }>
 
 /**

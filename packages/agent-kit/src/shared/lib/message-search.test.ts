@@ -9,7 +9,7 @@ describe('searchMessages', () => {
     { type: 'reasoning', text: 'needle in reasoning' },
     { type: 'compaction-summary', text: 'needle in summary' },
     { type: 'tool-call', toolCallId: 't', toolName: 'read', input: {}, output: 'needle in result' },
-    { type: 'tool-result', toolCallId: 't2', toolName: 'read', output: 'NEEDLE legacy' },
+    { type: 'tool-call', toolCallId: 't2', toolName: 'read', input: {}, output: 'NEEDLE', isError: true },
     { type: 'file', name: 'needle.png', mediaType: 'image/png', url: '/needle.png' },
     { type: 'text', text: 'last needle' },
   ] }

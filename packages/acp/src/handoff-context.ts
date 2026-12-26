@@ -38,7 +38,6 @@ function latestSummary(history: AgentChatMessage[]) {
 }
 
 type Call = Extract<AgentMessagePart, { type: 'tool-call' }>
-type Result = Extract<AgentMessagePart, { type: 'tool-result' }>
 
 function todoList(call: Call, output: unknown): TodoItem[] | undefined {
   if (!/^(todo|todowrite)$/i.test(call.toolName)) return
@@ -94,9 +93,8 @@ export function buildHandoff(history: AgentChatMessage[], budget = 48_000) {
     remaining -= text.length + 2
   }
 
-  // 倒序配结果，只序列化能放进工具预算的调用。即使旧过程已压缩，仍取最后一次成功的清单。
+  // 倒序取最近调用，只序列化能放进工具预算的调用。即使旧过程已压缩，仍取最后一次成功的清单。
   let toolBudget = Math.min(8_000, Math.floor(remaining / 4))
-  const results = new Map<string, Result>()
   let foundList = false
   const prose: Prose[] = []
   for (let index = history.length - 1; index >= 0; index--) {
@@ -106,13 +104,8 @@ export function buildHandoff(history: AgentChatMessage[], budget = 48_000) {
     const lines: Entry[] = []
     for (let order = parts.length - 1; order >= 0; order--) {
       const part = parts[order]
-      if (part.type === 'tool-result') {
-        results.set(part.toolCallId, part)
-      } else if (part.type === 'tool-call') {
-        const result = results.get(part.toolCallId)
-        results.delete(part.toolCallId)
-        const output = part.output !== undefined ? part.output : result?.output
-        const failed = part.isError ?? result?.isError
+      if (part.type === 'tool-call') {
+        const { output, isError: failed } = part
         const tasks = !failed && output !== undefined ? todoList(part, output) : undefined
         if (tasks) {
           if (!foundList) {

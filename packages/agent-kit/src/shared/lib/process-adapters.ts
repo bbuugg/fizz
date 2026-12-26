@@ -59,7 +59,7 @@ export function webSourcesOf(parts: AgentMessagePart[]): ProcessSource[] {
     if (part.type === 'tool-call' && part.delegation) {
       for (const source of webSourcesOf(part.delegation.parts)) sources.set(source.url, source)
     }
-    if ((part.type !== 'tool-call' && part.type !== 'tool-result') || part.toolName !== 'web_fetch' || part.isError) continue
+    if (part.type !== 'tool-call' || part.toolName !== 'web_fetch' || part.isError) continue
     const header = toolOutputText(part.output)?.match(/^# (.+)\r?\nSource URL: (https?:\/\/\S+)/i)
     if (!header) continue
     try {
@@ -136,7 +136,7 @@ export function exitCodeOf(value: unknown): number | null {
 const failureCache = new WeakMap<AgentMessagePart, boolean>()
 
 export function processFailed(part: AgentMessagePart): boolean {
-  if (part.type !== 'tool-call' && part.type !== 'tool-result') return false
+  if (part.type !== 'tool-call') return false
   const cached = failureCache.get(part)
   if (cached !== undefined) return cached
   const failed = computeProcessFailed(part)
@@ -144,36 +144,27 @@ export function processFailed(part: AgentMessagePart): boolean {
   return failed
 }
 
-function computeProcessFailed(part: Extract<AgentMessagePart, { type: 'tool-call' | 'tool-result' }>): boolean {
-  if (part.isError || (part.type === 'tool-call' && part.delegation?.status === 'failed')) return true
+function computeProcessFailed(part: Extract<AgentMessagePart, { type: 'tool-call' }>): boolean {
+  if (part.isError || part.delegation?.status === 'failed') return true
   return part.toolName === 'run_command' && (Boolean(exitCodeOf(part.output)) ||
     (typeof part.output === 'string' && /^\[(?:timed out after \d+ms|stopped: cancelled)\]$/m.test(part.output)))
 }
 
 /** 一个过程组对应一项任务。并行工具可能乱序结束，派活句柄到达也不表示任务结束。 */
 export function taskProgress(steps: readonly AgentMessagePart[], turnDone: boolean) {
-  const byCall = new Map<string, {
-    parts: (Extract<AgentMessagePart, { type: 'tool-call' | 'tool-result' }>)[]
-    call?: Extract<AgentMessagePart, { type: 'tool-call' }>
-    hasResult: boolean
-  }>()
+  const byCall = new Map<string, Extract<AgentMessagePart, { type: 'tool-call' }>>()
   let running = false
   for (const part of steps) {
-    if (part.type !== 'tool-call' && part.type !== 'tool-result') continue
-    const progress = byCall.get(part.toolCallId) ?? { parts: [], hasResult: false }
-    progress.parts.push(part)
-    if (part.type === 'tool-call') progress.call = part
-    else progress.hasResult = true
-    byCall.set(part.toolCallId, progress)
+    if (part.type === 'tool-call') byCall.set(part.toolCallId, part)
   }
 
   let failedCount = 0
-  for (const { parts, call, hasResult } of byCall.values()) {
-    const status = call?.delegation?.status
-    const failed = parts.some(processFailed) || status === 'aborted' || status === 'empty'
+  for (const call of byCall.values()) {
+    const status = call.delegation?.status
+    const failed = processFailed(call) || status === 'aborted' || status === 'empty'
     if (failed) failedCount++
-    if (!call || call.toolName === ASK_FOLLOWUP_TOOL) continue
-    const hasOutput = toolState(call).hasOutput || hasResult
+    if (call.toolName === ASK_FOLLOWUP_TOOL) continue
+    const hasOutput = toolState(call).hasOutput
     if (status ? status === 'running' : !hasOutput) {
       if (turnDone) {
         if (!failed) failedCount++

@@ -4,7 +4,7 @@
  * 纯内存操作:不 emit、不落盘 —— 事件下发与持久化由调用方自己做。
  */
 import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 
 /**
  * 错误占位的文本 part（`⚠️ ` 前缀，渲染成醒目的一段）。
@@ -96,25 +96,7 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
       })
     }
   } else if (event.type === 'tool-result') {
-    const index = parts.findIndex((p) => p.type === 'tool-call' && p.toolCallId === event.toolCallId)
-    if (index >= 0) {
-      // 收窄成 tool-call 变体再写 `output` / `isError`：这两个字段就定义在它上面
-      // （见 contracts 的 AgentMessagePart），不需要再强转整个 union。
-      const call = parts[index] as Extract<AgentMessagePart, { type: 'tool-call' }>
-      parts[index] = {
-        ...call,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {})
-      }
-    } else {
-      parts.push({
-        type: 'tool-result',
-        toolCallId: event.toolCallId,
-        toolName: event.toolName,
-        output: event.output,
-        ...(event.isError ? { isError: true } : {})
-      })
-    }
+    foldToolResult(parts, event)
   } else if (event.type === 'subagent-start') {
     /**
      * 派活开跑:在**派活卡**上建一份过程记录。找不到卡就丢弃 —— 父侧 tool-call 一定
@@ -184,11 +166,6 @@ function truncateToLastSettledTool(parts: AgentMessagePart[]): void {
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]
     if (!part) continue
-    // tool-result 是「找不到对应 tool-call」时的兜底 part，它本身就是落定的结果
-    if (part.type === 'tool-result') {
-      parts.length = i + 1
-      return
-    }
     if (part.type === 'tool-call' && part.output !== undefined) {
       parts.length = i + 1
       return

@@ -1249,7 +1249,7 @@ export type AcpPermissionMode = 'confirm' | 'allow'
 /**
  * 流式增量并入 parts：接进**本步内最近的一条同类型 part**，不一个字一个 part。
  *
- * 「本步」的边界是工具调用：往回找的路上撞到 `tool-call` / `tool-result` 就另起一段 ——
+ * 「本步」的边界是工具调用：往回找的路上撞到 `tool-call` 就另起一段 ——
  * 那是被切开的另一段过程，正文不该跨过工具卡继续长。错误块（`⚠️ ` 前缀）同样是边界，
  * 否则一段正常回答会被并进错误提示里，跟着一起渲染成错误。
  *
@@ -1274,7 +1274,7 @@ export function appendPartDelta(
     if (!part) continue
     // file 也是「位置性」内容：跨过它把后文并进它前面那段，图片在时间线上的位置
     // 就整体往前挪了（表现为「先说完话，图又跑到开头」）。遇到就收手，另起一段。
-    if (part.type === 'tool-call' || part.type === 'tool-result' || part.type === 'file') break
+    if (part.type === 'tool-call' || part.type === 'file') break
     // 错误块不接增量（见上面注释）；判据与渲染端的 `isErrorText` 同一口径
     if (part.type === 'text' && part.text.trimStart().startsWith(ERROR_TEXT_PREFIX)) break
     if (part.type !== type) continue
@@ -1363,14 +1363,18 @@ export function foldToolResult(
   for (let index = parts.length - 1; index >= 0; index -= 1) {
     const part = parts[index]
     if (!part || part.type !== 'tool-call' || part.toolCallId !== result.toolCallId) continue
-    // 同样用复制替换（理由见 `appendPartDelta`）；`isError` 一旦置上不再摘掉
-    parts[index] = {
-      ...part,
-      output: result.output,
-      ...(result.isError ? { isError: true } : {})
-    }
+    parts[index] = settledToolCall(part, result)
     return
   }
+}
+
+function settledToolCall(
+  part: Extract<AgentMessagePart, { type: 'tool-call' }>,
+  result: { output: unknown; isError?: boolean }
+): Extract<AgentMessagePart, { type: 'tool-call' }> {
+  // 替换而不修改旧快照；工具结束后不再保留实时输出和流式入参。
+  const { liveOutput: _live, inputText: _input, ...call } = part
+  return { ...call, output: result.output, ...(result.isError ? { isError: true } : {}) }
 }
 
 /** 每个外部 Agent 的独立续接点。pending 表示投递结果不确定，下次必须新建原生会话。 */
@@ -1709,21 +1713,48 @@ export type AgentMessagePart =
        * 缺省 = 这次调用没有结果（用户中止 / 工具没跑完）：渲染端据此判「运行中」，
        * 历史转换据此补占位结果。
        *
-       * ⚠️ 字段名必须与 `tool-result` part 的 `output` 完全一致，且
-       * `packages/agent/src/model-messages.ts` 必须同时认这两种形状 —— 写岔了
-       * 不会报错，表现是「下一轮模型以为所有历史工具调用都被中止、输出为空」。
+       * 旧记录的独立结果在读入时由 normalizeHistoryMessages 回填。
        */
       output?: unknown
       /** 工具执行失败（`output` 是错误文本） */
       isError?: boolean
     }
-  | {
-      type: 'tool-result'
-      toolCallId: string
-      toolName: string
-      output: unknown
-      isError?: boolean
+
+/** 只在反序列化边界接受旧的独立结果，不让它进入新消息或流式快照。 */
+type StoredPart = AgentMessagePart | Extract<DelegationStreamEvent, { type: 'tool-result' }>
+
+function normalizeStoredParts(parts: StoredPart[]): AgentMessagePart[] {
+  const out: AgentMessagePart[] = []
+  const calls = new Map<string, number>()
+  for (const part of parts) {
+    if (part?.type === 'tool-result') {
+      const index = calls.get(part.toolCallId)
+      const call = index === undefined ? undefined : out[index]
+      if (index !== undefined && call?.type === 'tool-call' && call.output === undefined) {
+        out[index] = settledToolCall(call, part)
+      }
+      continue
     }
+    if (part?.type === 'tool-call') {
+      calls.set(part.toolCallId, out.length)
+      if (Array.isArray(part.delegation?.parts)) {
+        out.push({ ...part, delegation: { ...part.delegation, parts: normalizeStoredParts(part.delegation.parts) } })
+        continue
+      }
+    }
+    out.push(part)
+  }
+  return out
+}
+
+/** 每条消息独立配对。普通历史不复制工具输出，也不改写原始快照。 */
+export function normalizeHistoryMessages(messages: AgentChatMessage[]): AgentChatMessage[] {
+  return messages.map(message => {
+    const parts: StoredPart[] = message?.parts
+    if (!Array.isArray(parts) || !parts.some(p => p?.type === 'tool-result' || (p?.type === 'tool-call' && p.delegation))) return message
+    return { ...message, parts: normalizeStoredParts(parts) }
+  })
+}
 
 /**
  * 子智能体的运行状态。

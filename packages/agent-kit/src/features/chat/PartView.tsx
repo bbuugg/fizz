@@ -551,7 +551,7 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
     } else if (item?.type === 'content' && item.content?.type === 'text' && item.content.text) {
       // 工具回的文本一律按原样展示（等宽 pre），与其它工具输出同一口径：
       // 不猜它是不是 markdown，免得把读回来的原文 / 终端输出重排。
-      const output = (part as { output?: unknown }).output
+      const output = part.output
       // 失败时最终 rawOutput 也会进入统一错误块；如果过程 content 是同一正文，只保留错误块那份。
       if (part.isError !== true || !isDuplicateToolErrorText(item.content.text, output)) {
         nodes.push(display.semantic === 'command'
@@ -591,12 +591,11 @@ function renderAcpDirect(part: AgentMessagePart): DirectResult | null {
   const detail = display.detail
   const command = display.semantic === 'command' ? display.value : undefined
   if (nodes.length === 0 && (display.semantic === 'command' || content.some((i) => i?.type === 'terminal'))) {
-    // output 是 tool-result 回填进来的（contracts 的 tool-call 形状没声明）：运行时一定在
     // 失败时只留命令回声：错误正文由外层统一的 `⚠️` 块渲染，别再拼一遍
     const outputText =
       part.isError === true
         ? null
-        : toolOutputText((part as { output?: unknown }).output)
+        : toolOutputText(part.output)
     if (outputText) nodes.push(<TerminalOutput key="output" text={outputText} />)
   }
 
@@ -921,32 +920,6 @@ function PartViewInner({
         budgetWarning={part.tailBudgetMet === false}
         variant="compaction"
       />
-    )
-  }
-
-  // 单独出现的 tool-result（正常流里会被回填到 tool-call 上，这里兜底渲染）。
-  // 这里**不传 acpKind**：`tool-result` 这个 part 本身不带类别（见 contracts 的
-  // AgentMessagePart），类型信息只活在配对的 `tool-call` 上。名字认不出时保留默认扳手
-  // 就是诚实的结果 —— 别为了「看起来对」去猜。
-  if (part.type === 'tool-result') {
-    return (
-      <ToolCallCard
-        title={toolLabel(part.toolName)}
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
-        state={processFailed(part) ? 'output-error' : 'output-available'}
-        turnDone={turnDone}
-        itemDone
-        foldStateKey={foldStateKey}
-      >
-        {/* 错误时只给「人话」文本：output 是对象（ACP 的 rawOutput）时，
-            再渲染一份 JSON 代码块会在卡片上把同一件事说两遍 */}
-        <TestResults output={part.output} />
-        {part.isError && <StackTrace text={toolErrorText(part.output)} />}
-        <ToolOutput
-          output={part.isError ? undefined : part.output}
-          errorText={part.isError ? toolErrorText(part.output) : undefined}
-        />
-      </ToolCallCard>
     )
   }
 

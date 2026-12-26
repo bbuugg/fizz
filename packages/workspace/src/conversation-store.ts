@@ -18,6 +18,7 @@
  * （那会在磁盘上凭空长出一个空项目目录），只写兜底位置。
  */
 import { promises as fs, readFileSync } from 'node:fs'
+import { normalizeHistoryMessages } from '@fizz/contracts/types'
 import { join } from 'node:path'
 import type {
   AcpConfigOptionsState,
@@ -52,6 +53,12 @@ const savedMessages = new Map<string, WeakRef<AgentChatMessage[]>>()
 const messageCounts = new WeakMap<AgentConversation, number>()
 const lazyMessagePaths = new WeakMap<AgentConversation, string>()
 const lazySnapshots = new Map<string, Set<WeakRef<AgentConversation>>>()
+
+function parseMessages(raw: string, path: string): AgentChatMessage[] {
+  const messages: unknown = JSON.parse(raw)
+  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
+  return normalizeHistoryMessages(messages)
+}
 
 function materializeMessages(conversation: AgentConversation, messages: AgentChatMessage[]) {
   Object.defineProperty(conversation, 'messages', { enumerable: true, configurable: true, writable: true, value: messages })
@@ -90,8 +97,7 @@ export function messagesForScan(conversation: AgentConversation): AgentChatMessa
   if (!path) return conversation.messages
   const cached = recentMessages.get(path)
   if (cached) return cached
-  const messages = JSON.parse(readFileSync(path, 'utf8')) as AgentChatMessage[]
-  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
+  const messages = parseMessages(readFileSync(path, 'utf8'), path)
   rememberMessages(path, messages)
   return messages
 }
@@ -103,8 +109,7 @@ export async function messagesForScanAsync(conversation: AgentConversation): Pro
   const cached = recentMessages.get(path)
   if (cached) return cached
   const version = savedMessages.get(path)
-  const messages = JSON.parse(await fs.readFile(path, 'utf8')) as AgentChatMessage[]
-  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
+  const messages = parseMessages(await fs.readFile(path, 'utf8'), path)
   if (lazyMessagePaths.get(conversation) !== path) return conversation.messages
   // 读盘期间可能有新一轮落盘，不能把旧读结果盖回最新缓存。
   if (savedMessages.get(path) === version) rememberMessages(path, messages)
@@ -398,7 +403,7 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     id: data.id,
     workspaceId: typeof data.workspaceId === 'string' ? data.workspaceId : '',
     title: typeof data.title === 'string' && data.title ? data.title : '新会话',
-    messages: Array.isArray(data.messages) ? data.messages : [],
+    messages: Array.isArray(data.messages) ? normalizeHistoryMessages(data.messages) : [],
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
     ...(acpBindings ? { acpBindings } : {}),
     ...(acpAgentsUsed ? { acpAgentsUsed } : {}),
