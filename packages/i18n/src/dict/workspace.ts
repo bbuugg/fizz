@@ -4,6 +4,13 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '移到回收站？': 'Move to trash?',
+  '移到回收站': 'Move to trash',
+  '彻底删除？': 'Delete permanently?',
+  '删除？': 'Delete?',
+  '所选项目会移到回收站，之后可以还原。': 'You can restore the selected items from the trash later.',
+  '所选项目将被永久删除，无法恢复。': 'The selected items will be permanently deleted. This cannot be undone.',
+  '直接删除，不移到回收站': 'Delete permanently without moving to trash',
   '请返回文件列表下载后用本机应用打开。': 'Return to the file list to download, then open it with a local app.',
   '打包下载文件夹': 'Download folder as ZIP',
   '按忽略规则打包会跳过 .gitignore 和默认规则排除的内容。选择包含被忽略项后，也可能打包 .env、密钥、Git 历史和缓存；请确认压缩包的用途。': 'Filtered packaging skips .gitignore and default exclusions. Including ignored items may also package .env files, keys, Git history and caches; check how the archive will be used.',

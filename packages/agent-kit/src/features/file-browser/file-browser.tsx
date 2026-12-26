@@ -9,7 +9,9 @@
  * 通用弹窗（新建 / 改名 / 删除确认 / 属性 / 压缩 / 解压 / 远程下载）也在这里，避免两个
  * 面板各写一套文案与按钮。
  */
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
+import { Checkbox } from '@fizz/ui/checkbox'
+import { Label } from '@fizz/ui/label'
 import {
   ClipboardPaste,
   Copy,
@@ -105,7 +107,7 @@ export function FileBrowser({
   const singleEntry = selectedEntries.length === 1 ? selectedEntries[0] : null
   const count = selectedEntries.length
   const canTrash = source.canTrash === true
-  const deleteMode: BrowserRemoveMode = canTrash ? 'trash' : 'permanent'
+  const permanentId = useId()
 
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null)
   const [confirm, setConfirm] = useState<ConfirmState>(null)
@@ -124,7 +126,10 @@ export function FileBrowser({
       .map((path) => entries.find((entry) => entry.path === path))
       .filter((entry): entry is BrowserEntry => entry !== undefined)
 
-  const requestDelete = (paths: string[]): void => setConfirm({ mode: deleteMode, paths })
+  const toTrash = confirm?.mode === 'trash'
+  const requestDelete = (paths: string[], permanent = false): void => {
+    if (source.remove) setConfirm({ mode: canTrash && !permanent ? 'trash' : 'permanent', paths })
+  }
   const requestDownload = async (items: BrowserEntry[]): Promise<void> => {
     if (items.some((item) => item.isDir)) {
       const accepted = await confirmDownload({
@@ -178,7 +183,7 @@ export function FileBrowser({
           : undefined
       }
       onTrash={canTrash ? () => requestDelete(targets) : undefined}
-      onDeleteForever={source.remove ? () => setConfirm({ mode: 'permanent', paths: targets }) : undefined}
+      onDeleteForever={source.remove ? () => requestDelete(targets, true) : undefined}
       onProperties={() => setPropsEntry(entry)}
       extra={extraItemMenu?.(entry, targets)}
     />
@@ -433,22 +438,32 @@ export function FileBrowser({
 
       <ConfirmDialog
         open={confirm !== null}
-        title={confirm?.mode === 'trash' ? '移到回收站？' : canTrash ? '彻底删除？' : '删除？'}
+        destructive={!toTrash}
+        title={toTrash ? t('移到回收站？') : canTrash ? t('彻底删除？') : t('删除？')}
         description={
-          confirm?.mode === 'trash'
-            ? '文件会移到回收站，之后可以还原。'
-            : canTrash
-              ? '这一步不进回收站，删掉就找不回来了。'
-              : '该操作不可撤销。'
+          toTrash
+            ? t('所选项目会移到回收站，之后可以还原。')
+            : t('所选项目将被永久删除，无法恢复。')
         }
         extra={(confirm?.paths ?? []).join('\n')}
-        confirmText={confirm?.mode === 'trash' ? '移到回收站' : canTrash ? '彻底删除' : '删除'}
+        confirmText={toTrash ? t('移到回收站') : canTrash ? t('彻底删除') : t('删除')}
         onOpenChange={(open) => !open && setConfirm(null)}
         onConfirm={() => {
           if (!confirm) return
           void browser.remove(confirm.paths, confirm.mode)
         }}
-      />
+      >
+        {canTrash && confirm && (
+          <Label htmlFor={permanentId} className="flex min-h-6 cursor-pointer items-center gap-2">
+            <Checkbox
+              id={permanentId}
+              checked={!toTrash}
+              onCheckedChange={(checked) => requestDelete(confirm.paths, checked)}
+            />
+            {t('直接删除，不移到回收站')}
+          </Label>
+        )}
+      </ConfirmDialog>
 
       <PropertiesDialog entry={propsEntry} onClose={() => setPropsEntry(null)} />
 

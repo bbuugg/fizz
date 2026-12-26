@@ -34,7 +34,7 @@ export interface BrowserContentProps {
   /** 请求重命名（打开弹窗） */
   onRequestRename: (entry: BrowserEntry) => void
   /** 请求删除（打开确认框；mode 由面板决定） */
-  onRequestDelete: (paths: string[]) => void
+  onRequestDelete: (paths: string[], permanent: boolean) => void
   /** 条目菜单项 */
   renderEntryMenu: (entry: BrowserEntry, targets: string[]) => React.ReactNode
   /** 空白处菜单项 */
@@ -187,7 +187,7 @@ export function BrowserContent({
     }
     if (event.key === 'Delete' && selectedEntries.length) {
       event.preventDefault()
-      onRequestDelete(selectedEntries.map((entry) => entry.path))
+      onRequestDelete(selectedEntries.map((entry) => entry.path), event.shiftKey)
       return
     }
     if (event.key === 'F2' && singleEntry && source.rename) {

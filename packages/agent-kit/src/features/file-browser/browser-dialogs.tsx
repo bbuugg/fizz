@@ -202,6 +202,8 @@ export function ConfirmDialog({
   description,
   confirmText = '删除',
   extra,
+  children,
+  destructive = true,
   onOpenChange,
   onConfirm
 }: {
@@ -211,30 +213,34 @@ export function ConfirmDialog({
   confirmText?: string
   /** 列表性的补充说明（被删的都有哪些） */
   extra?: string
+  children?: React.ReactNode
+  destructive?: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }): React.JSX.Element {
+  const t = useT()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Trash2 className="size-4 text-destructive" />
+            <Trash2 className={destructive ? 'size-4 text-destructive' : 'size-4'} />
             {title}
           </DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription aria-live="polite">{description}</DialogDescription>
         </DialogHeader>
         {extra ? (
           <pre className="max-h-40 overflow-auto rounded-md bg-secondary/60 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
             {extra}
           </pre>
         ) : null}
+        {children}
         <DialogFooter>
           <Button data-dialog-dismiss="" autoFocus variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {t('取消')}
           </Button>
           <Button
-            variant="destructive"
+            variant={destructive ? 'destructive' : 'default'}
             onClick={() => {
               onConfirm()
               onOpenChange(false)
