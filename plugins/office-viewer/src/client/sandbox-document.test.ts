@@ -9,6 +9,7 @@ describe('Office sandbox document', () => {
     expect(html).not.toContain("script-src 'unsafe-inline'")
     expect(html).toContain('id="content"')
     expect(html).toContain('globalThis.__OFFICE_PARENT_ORIGIN__="https://app.example.com"')
+    expect(html).toContain('globalThis.__OFFICE_CONNECT_TOKEN__="aabbcc112233"')
   })
   it('escapes closing script delimiters and parent-origin literals', () => {
     const html = officeSandboxDocument('const text="</ScRiPt><script>";', 'abc', 'https://example.com/</script>')

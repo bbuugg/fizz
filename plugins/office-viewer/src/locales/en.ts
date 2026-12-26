@@ -12,6 +12,7 @@ export const en: Record<keyof typeof zh, string> = {
   'error.archive': 'The file is damaged, encrypted or does not match its extension.',
   'error.parse': 'Unable to parse this document. It may contain unsupported content. Download the original to open it in Office.',
   'error.load': 'Unable to read the file. Please retry.',
+  'error.startup': 'The previewer failed to start. Reopen the file or update the Office Preview plugin.',
   'error.timeout': 'Document parsing timed out. Download it to open with a local application.',
   'limit.file': 'Lightweight previews support files up to 25 MB.',
   'limit.archive': 'The expanded document or number of entries exceeds the preview limit.',

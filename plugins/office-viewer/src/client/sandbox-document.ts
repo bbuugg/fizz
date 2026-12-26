@@ -2,7 +2,7 @@
 export function officeSandboxDocument(renderer: string, nonce: string, parentOrigin: string): string {
   if (!/^[A-Za-z0-9+/=_-]+$/.test(nonce)) throw new Error('Invalid CSP nonce')
   const originLiteral = JSON.stringify(parentOrigin).replace(/</g, '\\u003c')
-  const script = `globalThis.__OFFICE_PARENT_ORIGIN__=${originLiteral};\n${renderer}`.replace(/<\/script/gi, '<\\/script')
+  const script = `globalThis.__OFFICE_PARENT_ORIGIN__=${originLiteral};globalThis.__OFFICE_CONNECT_TOKEN__=${JSON.stringify(nonce)};\n${renderer}`.replace(/<\/script/gi, '<\\/script')
   // style-src 允许解析器生成的页内排版；脚本仅放行这段可信构建产物，禁止远程资源和文档脚本。
   const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><style>

@@ -6,6 +6,7 @@ import renderer from 'virtual:office-renderer'
 import { MAX_FILE_BYTES, officeFormat, type OfficeFormat } from '../shared/office'
 import { messages, translator, type MessageKey } from '../locales'
 import { officeSandboxDocument } from './sandbox-document'
+import { createSandboxSession } from './sandbox-session'
 import { readNavigationState, type NavigationCommand, type NavigationState } from '../shared/navigation'
 
 export { messages }
@@ -65,28 +66,30 @@ function Sandbox({ document: doc, language, retry, onNavigation, commandRef }: {
     const publishNavigation = (): void => {
       if (ready && navigation) onNavigation({ doc, language, state: navigation })
     }
-    const timer = window.setTimeout(() => {
+    const session = createSandboxSession(() => {
+      const copy = doc.bytes.slice().buffer
+      channel.port1.postMessage({ bytes: copy, format: doc.format, language }, [copy])
+    }, (key) => {
       if (disposed) return
-      setStatus('error.timeout')
+      setStatus(key)
       clearNavigation()
       channel.port1.close()
       frame.remove()
-    }, 45000)
+    })
     channel.port1.onmessage = (event: MessageEvent) => {
-      if (disposed) return
+      if (disposed || !session.accept(event.data?.type)) return
       if (event.data?.type === 'navigation') {
         navigation = readNavigationState(event.data.state)
         publishNavigation()
       } else if (event.data?.type === 'ready') {
-        clearTimeout(timer)
         ready = true
         commandRef.current = (command) => channel.port1.postMessage(command)
         setStatus('ready')
         publishNavigation()
       } else if (event.data?.type === 'error') {
-        clearTimeout(timer)
         clearNavigation()
         setStatus(errorKey(event.data.key, 'error.parse'))
+        channel.port1.close()
         frame.remove()
       }
     }
@@ -94,14 +97,12 @@ function Sandbox({ document: doc, language, retry, onNavigation, commandRef }: {
       frame.onload = null
       if (disposed || !frame.contentWindow) return
       // sandbox 不透明源只能以 * 交接无内容的端口；敏感字节仅走私有 MessagePort。
-      frame.contentWindow.postMessage({ type: 'office:connect' }, '*', [channel.port2])
-      const copy = doc.bytes.slice().buffer
-      channel.port1.postMessage({ bytes: copy, format: doc.format, language }, [copy])
+      frame.contentWindow.postMessage({ type: 'office:connect', token: nonce }, '*', [channel.port2])
     }
     host.replaceChildren(frame)
     return () => {
       disposed = true
-      clearTimeout(timer)
+      session.dispose()
       frame.onload = null
       channel.port1.close()
       channel.port2.close()

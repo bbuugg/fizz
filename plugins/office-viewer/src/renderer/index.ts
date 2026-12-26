@@ -7,7 +7,12 @@ import { translator } from '../locales'
 import { mergedCellPlacement } from '../shared/sheet-layout'
 import { movePage, readNavigationCommand, type NavigationBridge, type NavigationCommand } from '../shared/navigation'
 
-declare global { var __OFFICE_PARENT_ORIGIN__: string }
+import { acceptsOfficeConnection } from '../shared/connection'
+
+declare global {
+  var __OFFICE_PARENT_ORIGIN__: string
+  var __OFFICE_CONNECT_TOKEN__: string
+}
 const root = document.getElementById('content')!
 let connected = false
 
@@ -146,7 +151,7 @@ document.addEventListener('click', (event) => {
 }, true)
 
 window.addEventListener('message', function connect(event: MessageEvent) {
-  if (connected || event.source !== parent || event.origin !== globalThis.__OFFICE_PARENT_ORIGIN__) return
+  if (connected || !acceptsOfficeConnection(event, parent, globalThis.__OFFICE_PARENT_ORIGIN__, globalThis.__OFFICE_CONNECT_TOKEN__)) return
   if (event.data?.type !== 'office:connect' || !event.ports[0]) return
   connected = true
   window.removeEventListener('message', connect)
@@ -187,4 +192,5 @@ window.addEventListener('message', function connect(event: MessageEvent) {
     }
   }
   port.start()
+  port.postMessage({ type: 'connected' })
 })

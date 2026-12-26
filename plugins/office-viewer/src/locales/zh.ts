@@ -11,6 +11,7 @@ export const zh = {
   'error.archive': '文件损坏、加密或与扩展名不匹配，无法预览。',
   'error.parse': '文档解析失败，可能包含暂不支持的内容。可下载原文件用 Office 打开。',
   'error.load': '文件读取失败，请重试。',
+  'error.startup': '预览器启动失败，请重新打开文件或更新 Office 预览插件。',
   'error.timeout': '文档解析超时，请下载后使用本机应用打开。',
   'limit.file': '轻量预览仅支持不超过 25 MB 的文件。',
   'limit.archive': '文档解压体积或内部条目过多，已停止预览。',
