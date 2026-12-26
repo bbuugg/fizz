@@ -7,6 +7,8 @@
   user-select: none;
   -webkit-user-select: none;
 }
+.wc-desk { display: flex; justify-content: center; padding-top: 36px; pointer-events: none; }
+.wc-desk .wheat-fox { pointer-events: auto; }
 .wheat-fox .wc-stage {
   position: relative;
   display: block;
@@ -42,7 +44,7 @@
   .wc-zzz i { animation: wc-dream 2.5s ease-in-out infinite both; }
   .wc-zzz i + i { animation-delay: .65s; }
 }
-.wc-speech { height: 27px; display: grid; place-items: center; }
+.wc-speech { height: 27px; display: grid; place-items: center; pointer-events: none; }
 .wc-bubble, .wc-tools {
   color: #733b2a;
   background: #fff9ed;

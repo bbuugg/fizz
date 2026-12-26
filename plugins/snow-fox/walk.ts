@@ -7,6 +7,7 @@ import { stepToward, type Point } from './life'
 type WidgetProps = React.ComponentProps<NonNullable<PluginClientRenderContext['OverlayWidget']>>
 type Controller = NonNullable<WidgetProps['controllerRef']> extends React.Ref<infer C> ? C : never
 export type MotionRef = React.RefObject<Controller | null>
+type Stage = Controller & { screen?: boolean }
 
 /** 自动移动只改临时坐标；手动拖动/键盘操作才把新家写入宿主。 */
 export function useWalk(ref: MotionRef, paused: boolean, wander: boolean, chase: boolean, power: number) {
@@ -144,30 +145,37 @@ export function useWalk(ref: MotionRef, paused: boolean, wander: boolean, chase:
 
   const rest = React.useRef(0)
   React.useEffect(() => () => window.clearTimeout(rest.current), [])
+  function point(event: { clientX: number; clientY: number; screenX: number; screenY: number }) {
+    const screen = !!(ref.current as Stage | null)?.screen
+    return screen ? { x: event.screenX, y: event.screenY } : { x: event.clientX, y: event.clientY }
+  }
 
   const stage: React.ButtonHTMLAttributes<HTMLButtonElement> = {
     onPointerDown(event) {
       if (!event.isPrimary || event.button !== 0 || !ref.current || drag.current) return
       cancel()
       window.clearTimeout(rest.current)
-      samples.current = [{ x: event.clientX, y: event.clientY, time: performance.now() }]
+      // 桌面挂件拖动时窗口本身在被 setPosition 移动；用屏幕坐标算位移，避免局部坐标跟着窗口漂移。
+      const start = point(event)
+      samples.current = [{ ...start, time: performance.now() }]
       moved.current = false
-      drag.current = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: ref.current.bounds() }
+      drag.current = { pointer: event.pointerId, start, origin: ref.current.bounds() }
       event.currentTarget.setPointerCapture(event.pointerId)
     },
     onPointerMove(event) {
       const from = drag.current
       if (!from || event.pointerId !== from.pointer) return
-      const dx = event.clientX - from.start.x
-      const dy = event.clientY - from.start.y
+      const pointAt = point(event)
+      const dx = pointAt.x - from.start.x
+      const dy = pointAt.y - from.start.y
       if (!moved.current && Math.hypot(dx, dy) < 5) return
       if (!moved.current) perch.leave()
       moved.current = true
       const time = performance.now()
       const last = samples.current.at(-1)!
       const dt = Math.max(8, time - last.time)
-      samples.current = [...samples.current.filter(s => time - s.time < 110), { x: event.clientX, y: event.clientY, time }]
-      motion.current = { stride: 0, wind: Math.tanh((event.clientX - last.x) / dt), fall: Math.tanh((event.clientY - last.y) / dt), impact: 0, at: time }
+      samples.current = [...samples.current.filter(s => time - s.time < 110), { ...pointAt, time }]
+      motion.current = { stride: 0, wind: Math.tanh((pointAt.x - last.x) / dt), fall: Math.tanh((pointAt.y - last.y) / dt), impact: 0, at: time }
       setDragging(true)
       ref.current?.moveTo(from.origin.x + dx, from.origin.y + dy)
     },

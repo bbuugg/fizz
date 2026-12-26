@@ -6,7 +6,7 @@ type Press = Pointer & Pick<PointerEvent, 'button' | 'isPrimary'> & { currentTar
 export function widgetDragHandle(setPosition: (x: number, y: number) => void) {
   let drag: { id: number; offsetX: number; offsetY: number } | undefined
   return {
-    className: 'app-no-drag h-6 flex-1 cursor-grab touch-none select-none active:cursor-grabbing',
+    className: 'app-no-drag size-6 rounded-full p-0 text-muted-foreground hover:bg-foreground/10 hover:text-foreground active:bg-foreground/15 active:cursor-grabbing cursor-grab touch-none select-none',
     onPointerDown(e: Press, origin: ScreenPoint = window) {
       if (drag || !e.isPrimary || e.button !== 0) return
       e.currentTarget.setPointerCapture(e.pointerId)

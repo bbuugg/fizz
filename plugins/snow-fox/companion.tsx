@@ -6,6 +6,7 @@ import type { Action, Work } from './pose'
 import { advance, initial, phase, play } from './behavior'
 import { Character, localPack, packFiles, type Pack } from './character'
 import { Toolbar } from './toolbar'
+import { useWorkbenchVisible, setWorkbenchVisible } from './visibility'
 import { useWalk, type MotionRef } from './walk'
 
 const storageKey = 'fizz:snow-fox:life:v1'
@@ -23,6 +24,7 @@ export const Companion = React.memo(function Companion({ t, control, status, con
   status: NonNullable<PluginClientRenderContext['agentStatus']>
 }) {
   const [life, setLife] = React.useState(load)
+  const workbenchVisible = useWorkbenchVisible()
   const [open, setOpen] = React.useState(false)
   const [state, setState] = React.useState(() => initial(performance.now()))
   const [clock, setClock] = React.useState(() => performance.now())
@@ -172,6 +174,8 @@ export const Companion = React.memo(function Companion({ t, control, status, con
         life={life}
         onOutfit={outfit => setLife(old => ({ ...old, outfit }))}
         onToggle={(key, value) => setLife(old => ({ ...old, [key]: value }))}
+        workbenchVisible={workbenchVisible}
+        onToggleWorkbench={setWorkbenchVisible}
         options={{ choose, kind: pack?.kind,
           onPower: power => setLife(old => ({ ...old, power })) }}
         onRecenter={recenter} />

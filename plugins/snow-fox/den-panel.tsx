@@ -13,11 +13,13 @@ export interface DenPanelProps {
     onPower(power: number): void
   }
   onToggle(key: 'wander' | 'chase' | 'auto', value: boolean): void
+  workbenchVisible: boolean
+  onToggleWorkbench(visible: boolean): void
   onRecenter(): void
 }
 
 /** 爪印按钮弹出的「小麦的小窝」：好感度、饥饿值、衣橱、自主行为开关。 */
-export function DenPanel({ t, life, onOutfit, onToggle, onRecenter, options }: DenPanelProps) {
+export function DenPanel({ t, life, onOutfit, onToggle, workbenchVisible, onToggleWorkbench, onRecenter, options }: DenPanelProps) {
   return (
     <PopoverContent side="top" align="end" className="wc-den" style={{ overflowY: 'auto', maxHeight: 'min(80dvh, var(--radix-popover-content-available-height, 80dvh))' }} aria-label={t('小麦的小窝')}>
       <strong><PawPrint size={17} />{t('小麦的小窝')}</strong>
@@ -47,6 +49,11 @@ export function DenPanel({ t, life, onOutfit, onToggle, onRecenter, options }: D
           <Switch checked={life[key] !== false} onCheckedChange={(checked: boolean) => onToggle(key, checked)} />
         </label>
       ))}
+      <strong>{t('显示位置')}</strong>
+      <label>
+        {t('工作台内显示')}
+        <Switch checked={workbenchVisible} onCheckedChange={(checked: boolean) => onToggleWorkbench(checked)} />
+      </label>
       <strong>{t('甩抛力度')}</strong>
       <div className="wc-outfits">
         {([0, .55, 1] as const).map((power, i) => (

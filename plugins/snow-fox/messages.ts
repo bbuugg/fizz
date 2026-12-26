@@ -13,7 +13,10 @@ export const en = {
   '月蓝': 'Moonlight blue', '鎏金': 'Gilded silk', '自主散步': 'Take walks', '追逐鼠标': 'Chase cursor',
   '肚子咕咕叫…': 'Hungry…', '吃饱啦！': 'All full!', '陪你工作…': 'Working…', '等你审批！': 'Approval needed!',
   '忙完啦！': 'All quiet!', '好想你呀': 'Missed you!', '休息中': 'Resting', '小麦': 'Wheat', '回到右下角': 'Move to bottom right',
-  '跳个舞': 'Dance', '不跳啦': 'Stop dancing', '一起摇摆！': 'Dance with me!'
+  '跳个舞': 'Dance', '不跳啦': 'Stop dancing', '一起摇摆！': 'Dance with me!',
+  '显示位置': 'Where Wheat appears', '工作台内显示': 'Show in workbench',
+  '关闭后只隐藏工作台内的小麦，不影响桌面挂件。': 'Hides Wheat in the workbench only; the desktop widget is not affected.',
+  '桌面小麦由「设置 → 插件 → 桌面挂件」单独控制，两边互不影响。': 'Desktop Wheat is controlled separately in Settings → Plugins → Desktop widgets.'
 }
 export const messages = { zh: Object.fromEntries(Object.keys(en).map(key => [key, key])), en }
 export type MessageKey = keyof typeof en

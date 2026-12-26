@@ -1,7 +1,10 @@
 import * as React from 'react'
 import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
 import { Companion } from './companion'
+import { DesktopPet } from './desktop-pet'
 import type { Translate } from './messages'
+import { WorkbenchSettings } from './settings'
+import { useWorkbenchVisible } from './visibility'
 import type { MotionRef } from './walk'
 import './fox.css'
 
@@ -22,8 +25,23 @@ function Pet({ Widget, status, t, context }: {
   )
 }
 
+function WorkbenchPet({ context, Widget, status, t }: {
+  context: PluginClientRenderContext
+  Widget: NonNullable<PluginClientRenderContext['OverlayWidget']>
+  status: PluginClientRenderContext['agentStatus']
+  t: Translate
+}) {
+  const visible = useWorkbenchVisible()
+  if (!visible) return null
+  return <Pet context={context} Widget={Widget} status={status} t={t} />
+}
+
 export function render(id: string, context: PluginClientRenderContext) {
-  const { i18n, OverlayWidget, agentStatus } = context
+  const { i18n, OverlayWidget, agentStatus, widget } = context
+  if (id === 'settings') return <WorkbenchSettings t={i18n.t} />
+  if (id === 'desk' && widget) {
+    return <DesktopPet context={context} widget={widget} status={agentStatus} t={i18n.t} />
+  }
   if (id !== 'fox' || !OverlayWidget) return null
-  return <Pet context={context} Widget={OverlayWidget} status={agentStatus} t={i18n.t} />
+  return <WorkbenchPet context={context} Widget={OverlayWidget} status={agentStatus} t={i18n.t} />
 }

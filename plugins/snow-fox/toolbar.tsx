@@ -17,6 +17,8 @@ export interface ToolbarProps {
   onOutfit(outfit: Outfit): void
   options: DenPanelProps['options']
   onToggle: DenPanelProps['onToggle']
+  workbenchVisible: boolean
+  onToggleWorkbench(visible: boolean): void
   onRecenter(): void
 }
 
@@ -36,7 +38,7 @@ const AWAKE: Tool[] = [
 const ASLEEP: Tool[] = [{ action: 'wake', label: '叫醒小麦', Icon: Sun }]
 
 /** 小麦下方的互动按钮条 + 小窝入口。 */
-export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, onToggleDance, life, onOutfit, onToggle, onRecenter, options }: ToolbarProps) {
+export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, onToggleDance, life, onOutfit, onToggle, workbenchVisible, onToggleWorkbench, onRecenter, options }: ToolbarProps) {
   const tools = sleeping ? ASLEEP : AWAKE
   return (
     <div className="wc-tools" role="group" aria-label={t('和小麦玩')}>
@@ -58,7 +60,8 @@ export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, on
             <PawPrint />
           </Button>
         </PopoverTrigger>
-        <DenPanel options={options} t={t} life={life} onOutfit={onOutfit} onToggle={onToggle} onRecenter={onRecenter} />
+        <DenPanel options={options} t={t} life={life} onOutfit={onOutfit} onToggle={onToggle}
+          workbenchVisible={workbenchVisible} onToggleWorkbench={onToggleWorkbench} onRecenter={onRecenter} />
       </Popover>
     </div>
   )
