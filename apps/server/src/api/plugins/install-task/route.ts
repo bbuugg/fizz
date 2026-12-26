@@ -9,10 +9,15 @@
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { runPluginInstall, type PluginInstallTaskInput } from '@/lib/server/plugin-installer'
+import { discardGitPluginPreview, pluginGitUrl, previewGitPlugin } from '@/lib/server/plugin-git-preview'
 
 export async function POST(request: Request): Promise<Response> {
   const body = await parseJsonBody<{
     taskId?: string
+    previewOnly?: boolean
+    revision?: string
+    previewId?: string
+    discardPreviewId?: string
     replaceId?: string
     source?: PluginInstallTaskInput['source']
     url?: string
@@ -20,19 +25,55 @@ export async function POST(request: Request): Promise<Response> {
     files?: Array<{ path?: string; content?: string }>
   }>(request)
 
+  if (typeof body?.discardPreviewId === 'string') {
+    await discardGitPluginPreview(body.discardPreviewId)
+    return Response.json({ ok: true })
+  }
+
   let input: PluginInstallTaskInput
   let label: string
   if (body?.source === 'catalog' && typeof body.pluginId === 'string' && body.pluginId.trim()) {
     input = { source: 'catalog', pluginId: body.pluginId.trim() }
     label = input.pluginId
   } else if (body?.source === 'git' && typeof body.url === 'string' && body.url.trim()) {
-    input = { source: 'git', url: body.url.trim() }
+    try {
+      input = {
+        source: 'git', url: pluginGitUrl(body.url.trim()),
+        ...(typeof body.revision === 'string' ? { revision: body.revision } : {}),
+        ...(typeof body.previewId === 'string' ? { previewId: body.previewId } : {})
+      }
+    } catch {
+      return Response.json({ error: '请填写不含凭据、查询参数或片段的 HTTPS 仓库地址' }, { status: 400 })
+    }
     label = 'Git 仓库'
   } else if (body?.source === 'upload' && Array.isArray(body.files) && body.files.length > 0) {
     input = { source: 'upload', files: body.files }
     label = '本地插件包'
   } else {
     return Response.json({ error: '安装参数不合法' }, { status: 400 })
+  }
+
+  if (body?.previewOnly) {
+    if (input.source !== 'git' || typeof body.taskId !== 'string' || !body.taskId.trim()) {
+      return Response.json({ error: '检测参数不合法' }, { status: 400 })
+    }
+    const url = input.url
+    const task = startBackgroundTask({
+      id: body.taskId.trim(), kind: 'plugin-preview', title: '检测 Git 插件',
+      hardTimeoutMs: 120_000,
+      run: async (signal, log, _report, commit) => {
+        const preview = await previewGitPlugin(url, signal, log)
+        try {
+          // 检测刚完成时收到取消也要删暂存包，不能留下取消成功但仍占磁盘的源码。
+          commit()
+          return { result: JSON.stringify(preview) }
+        } catch (err) {
+          await discardGitPluginPreview(preview.previewId)
+          throw err
+        }
+      }
+    })
+    return Response.json({ taskId: task.id }, { status: 202 })
   }
 
   const task = startBackgroundTask({

@@ -2317,11 +2317,21 @@ export function createApi(
     /** 离线插件库及安装状态。 */
     listPluginCatalog: () =>
       request<{ plugins: PluginCatalogItem[] }>("/api/plugins/catalog"),
+    /** Git 安装前只读预检：结果经后台任务详情的 result 返回，不执行插件或 npm。 */
+    startPluginGitPreview: (taskId: string, url: string) =>
+      request<{ taskId: string }>("/api/plugins/install-task", {
+        method: "POST",
+        body: JSON.stringify({ taskId, source: "git", url, previewOnly: true }),
+      }),
+    discardPluginGitPreview: (previewId: string) =>
+      request<{ ok: boolean }>("/api/plugins/install-task", {
+        method: "POST", body: JSON.stringify({ discardPreviewId: previewId }),
+      }),
     /** 后台任务安装插件：立即返回 taskId，轮询 getBackgroundTask 看步骤/日志、cancelBackgroundTask 取消 */
     startPluginInstallTask: (
       input: { replaceId?: string } & (
         | { taskId?: string; source: "catalog"; pluginId: string }
-        | { taskId: string; source: "git"; url: string }
+        | { taskId: string; source: "git"; url: string; revision?: string; previewId?: string }
         | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
       )
     ) =>

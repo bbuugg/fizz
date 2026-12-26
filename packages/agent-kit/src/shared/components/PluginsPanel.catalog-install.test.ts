@@ -18,7 +18,7 @@ describe('插件安装流程', () => {
 
   it('所有安装入口都先进入二次确认，确认后才启动安装任务', () => {
     expect(source).toContain("setPendingInstall({ kind: 'catalog', item })")
-    expect(source).toContain("setPendingInstall({ kind: 'git', url })")
+    expect(source).toContain("setPendingInstall({ kind: 'git', url, preview, revision: preview.revision, previewId: preview.previewId })")
     expect(source).toContain("kind: 'directory'")
     expect(source).toMatch(/setPendingInstall\(\{\s*kind: 'zip',\s*archive/)
     const start = source.indexOf('const confirmPendingInstall')
@@ -35,6 +35,23 @@ describe('插件安装流程', () => {
     expect(source.match(/void installDirectory\(/g)?.length).toBe(1)
     expect(source.match(/void installZip\(/g)?.length).toBe(1)
     expect(source).toContain("tr('确认安装')")
+  })
+
+  it('Git 先检测再确认，按钮显示 loading，确认卡片与本地来源共用', () => {
+    const check = source.slice(source.indexOf('const checkGitPlugin'), source.indexOf('const closeGitDialog'))
+    expect(check).toContain('api.startPluginGitPreview(check.id, url)')
+    expect(check).toContain("detail.task.status === 'done'")
+    expect(check).not.toContain('launchInstallTask(')
+    expect(source).toContain('loading={gitChecking}')
+    expect(source).toContain("gitChecking ? tr('检测中…') : tr('检测插件')")
+    expect(source).toContain('disabled={gitChecking}')
+    expect(source).toContain("installItem?.kind === 'zip' || installItem?.kind === 'git'")
+    expect(source).toContain('revision: pending.revision')
+    expect(source).toContain('previewId: pending.previewId')
+    expect(source).toContain('api?.discardPluginGitPreview(pendingInstall.previewId)')
+    expect(source).toContain('await api.cancelBackgroundTask(check.id)')
+    expect(source).toContain('role="status"')
+    expect(source).toContain('role="alert"')
   })
 
   it('安装过程弹窗嵌在插件选择弹窗内，关闭时同步安装状态到列表', () => {

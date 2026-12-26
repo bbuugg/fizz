@@ -50,6 +50,7 @@ import {
 import { toast } from 'sonner'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
+import { SpinnerButton } from '@fizz/ui/spinner-button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import { Textarea } from '@fizz/ui/textarea'
@@ -229,7 +230,7 @@ async function parseManifestPreview(
 /** 待二次确认的安装来源：选择 / 填完后先落到这里，确认后才真正启动安装任务 */
 type PendingInstall =
   | { kind: 'catalog'; item: PluginCatalogItem }
-  | { kind: 'git'; url: string }
+  | { kind: 'git'; url: string; preview: InstallPreview; revision: string; previewId: string }
   | {
       kind: 'directory'
       rootName: string
@@ -1528,6 +1529,11 @@ export function PluginsPanel({
   const [installing, setInstalling] = useState(false)
   const gitUrlId = useId()
   const [gitOpen, setGitOpen] = useState(false)
+  const [gitChecking, setGitChecking] = useState(false)
+  const [gitCancelling, setGitCancelling] = useState(false)
+  const [gitCheckError, setGitCheckError] = useState('')
+  const gitCheckRef = useRef<{ id: string; cancelled: boolean; started: Promise<unknown> } | null>(null)
+  useEffect(() => () => { gitCheckRef.current = null }, [])
   /** 待确认的安装：插件库点安装、填完 Git 地址、选完目录 / 压缩包都先停在这里，二次确认后才启动 */
   const [pendingInstall, setPendingInstall] = useState<PendingInstall | null>(null)
   /** 退场期间仍保留最后一份待安装内容，避免 `pendingInstall` 一清空就把 `<Dialog>` 根卸载 */
@@ -1576,7 +1582,7 @@ export function PluginsPanel({
   /** 启停保存的串行链（见 `busyIds` 的说明） */
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve())
 
-  const busy = installing || savingConfig > 0 || busyIds.length > 0
+  const busy = installing || gitChecking || savingConfig > 0 || busyIds.length > 0
   useEffect(() => {
     onBusyChange?.(busy)
     return () => onBusyChange?.(false)
@@ -1776,7 +1782,7 @@ export function PluginsPanel({
    */
   type InstallTaskInput =
     | { taskId: string; source: 'catalog'; pluginId: string }
-    | { taskId: string; source: 'git'; url: string }
+    | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string }
     | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }> }
 
   // 冲突重试使用原始包（含上传文件），关闭弹窗即释放。
@@ -1934,6 +1940,10 @@ export function PluginsPanel({
   const closeInstallTaskDialog = (): void => {
     if (!installTask || installTask.status === 'running') return
     installTaskCtlRef.current = null
+    const input = retryInputRef.current
+    if (input?.source === 'git' && input.previewId) {
+      void api?.discardPluginGitPreview(input.previewId).catch(err => toast.error(messageOf(err)))
+    }
     retryInputRef.current = null
     setInstallTask(null)
     // 关闭安装过程弹窗后同步状态到列表（插件库的「已安装」标记与已安装插件清单）
@@ -2271,6 +2281,76 @@ export function PluginsPanel({
    * 插件库选择、Git 地址提交、目录 / 压缩包选择都只登记 `pendingInstall`；
    * 任何一个入口漏了这一步都会变成「点一下就装」。
    */
+  /** 检测走独立后台任务；关闭连接不等于取消，只有用户点取消才发取消请求。 */
+  const checkGitPlugin = async (url: string): Promise<void> => {
+    if (!api || gitCheckRef.current) return
+    setGitChecking(true)
+    setGitCheckError('')
+    const check = { id: crypto.randomUUID(), cancelled: false, started: Promise.resolve<unknown>(undefined) }
+    gitCheckRef.current = check
+    try {
+      check.started = api.startPluginGitPreview(check.id, url)
+      await check.started
+      while (gitCheckRef.current === check && !check.cancelled) {
+        const detail = await api.getBackgroundTask(check.id)
+        if (gitCheckRef.current !== check || check.cancelled) return
+        if (detail.task.status === 'done') {
+          const preview = JSON.parse(detail.result || '{}') as import('@fizz/plugin').PluginGitPreview
+          if (!preview.id || !preview.name || !preview.revision || !preview.previewId) throw new Error(tr('插件信息检测失败'))
+          setPendingInstall({ kind: 'git', url, preview, revision: preview.revision, previewId: preview.previewId })
+          return
+        }
+        if (detail.task.status !== 'running') throw new Error(detail.task.error || tr('插件信息检测失败'))
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+    } catch (err) {
+      if (gitCheckRef.current === check && !check.cancelled) setGitCheckError(messageOf(err))
+    } finally {
+      if (gitCheckRef.current === check && !check.cancelled) {
+        gitCheckRef.current = null
+        setGitChecking(false)
+      }
+    }
+  }
+
+  const closeGitDialog = async (): Promise<void> => {
+    if (gitCancelling) return
+    const check = gitCheckRef.current
+    if (check && api) {
+      check.cancelled = true
+      setGitCancelling(true)
+      try {
+        const started = await check.started.then(() => true, () => false)
+        if (started) {
+          await api.cancelBackgroundTask(check.id)
+          // 取消可能刚好晚于预检完成；已完成的任务不再取消，但其暂存包仍要回收。
+          const detail = await api.getBackgroundTask(check.id)
+          if (detail.task.status === 'done' && detail.result) {
+            const preview = JSON.parse(detail.result) as import('@fizz/plugin').PluginGitPreview
+            if (preview.previewId) await api.discardPluginGitPreview(preview.previewId)
+          }
+        }
+      } catch (err) {
+        // 保留检测界面，允许重试取消；不能把取消失败伪装成已经停止。
+        setGitCheckError(messageOf(err))
+        setGitCancelling(false)
+        return
+      }
+      gitCheckRef.current = null
+      setGitChecking(false)
+      setGitCancelling(false)
+    }
+    setGitCheckError('')
+    setGitOpen(false)
+  }
+
+  const dismissPendingInstall = (): void => {
+    if (pendingInstall?.kind === 'git') {
+      void api?.discardPluginGitPreview(pendingInstall.previewId).catch(err => toast.error(messageOf(err)))
+    }
+    setPendingInstall(null)
+  }
+
   const confirmPendingInstall = (): void => {
     const pending = pendingInstall
     if (!pending) return
@@ -2280,10 +2360,12 @@ export function PluginsPanel({
     } else if (pending.kind === 'git') {
       setGitOpen(false)
       setPendingInstall(null)
-      void launchInstallTask(tr('Git 仓库'), async (taskId) => ({
+      void launchInstallTask(pluginNameOf(pending.preview.i18n, pending.preview.name), async (taskId) => ({
         taskId,
         source: 'git',
-        url: pending.url
+        url: pending.url,
+        revision: pending.revision,
+        previewId: pending.previewId
       }))
     } else if (pending.kind === 'directory') {
       setPendingInstall(null)
@@ -2297,13 +2379,13 @@ export function PluginsPanel({
   if (pendingInstall) lastPendingInstallRef.current = pendingInstall
   const installItem = pendingInstall ?? lastPendingInstallRef.current
   /**
-   * 二次确认里的插件卡片：插件库与本地文件（目录 / 压缩包）走同一套字段与样式。
-   * 本地文件在读不到 `plugin.json` 时退回文件名，仍会展示占位图标，不再只显示一行文件名。
+   * 二次确认里的插件卡片：插件库、Git 与本地文件（目录 / 压缩包）走同一套字段与样式。
+   * 本地文件在读不到 `plugin.json` 时退回文件名，Git 必须先通过服务端静态清单检测。
    */
   const installPreview: InstallPreview | null =
     installItem?.kind === 'catalog'
       ? installItem.item
-      : installItem?.kind === 'directory' || installItem?.kind === 'zip'
+      : installItem?.kind === 'directory' || installItem?.kind === 'zip' || installItem?.kind === 'git'
         ? installItem.preview
         : null
   const installPreviewName = installPreview
@@ -2319,15 +2401,13 @@ export function PluginsPanel({
     <Dialog
       open={pendingInstall !== null}
       onOpenChange={(open) => {
-        if (!open) setPendingInstall(null)
+        if (!open) dismissPendingInstall()
       }}
     >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {installItem.kind === 'git'
-              ? tr('从 Git 仓库安装插件？')
-              : tr('安装插件「{name}」？', { name: installPreviewName })}
+            {tr('安装插件「{name}」？', { name: installPreviewName })}
           </DialogTitle>
           <DialogDescription>
             {tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
@@ -2369,17 +2449,18 @@ export function PluginsPanel({
               )}
             </div>
           </div>
-        ) : installItem.kind === 'git' ? (
+        ) : null}
+        {installItem.kind === 'git' && (
           <p className="break-all rounded-md border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-xs text-muted-foreground">
             {installItem.url}
           </p>
-        ) : null}
+        )}
         <DialogFooter>
           <Button
             type="button"
             variant="ghost"
             data-dialog-dismiss=""
-            onClick={() => setPendingInstall(null)}
+            onClick={dismissPendingInstall}
           >
             {tr('取消')}
           </Button>
@@ -3164,7 +3245,7 @@ export function PluginsPanel({
         </p>
       )}
 
-      <Dialog open={gitOpen} onOpenChange={setGitOpen}>
+      <Dialog open={gitOpen} onOpenChange={(open) => { if (!open) void closeGitDialog() }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{tr('从 Git 仓库安装')}</DialogTitle>
@@ -3175,17 +3256,19 @@ export function PluginsPanel({
           <form className="space-y-4" method="post" onSubmit={(event) => {
             event.preventDefault()
             const url = (event.currentTarget.elements.namedItem('url') as HTMLInputElement).value.trim()
-            setPendingInstall({ kind: 'git', url })
+            void checkGitPlugin(url)
           }}>
             <div className="space-y-2">
               <label className="text-sm font-medium" htmlFor={gitUrlId}>{tr('仓库地址')}</label>
-              <Input id={gitUrlId} variant="muted" name="url" type="url" required pattern="https://.+"
+              <Input id={gitUrlId} variant="muted" name="url" type="url" required pattern="https://.+" disabled={gitChecking}
                 aria-describedby={`${gitUrlId}-hint`} autoCapitalize="none" autoCorrect="off" spellCheck={false}
                 placeholder="https://github.com/owner/plugin.git" />
             </div>
+            {gitChecking && <p role="status" className="text-xs text-muted-foreground">{tr('正在克隆仓库并检测插件信息，不会安装或执行插件…')}</p>}
+            {gitCheckError && <p role="alert" className="break-words text-xs text-destructive">{gitCheckError}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setGitOpen(false)}>{tr('取消')}</Button>
-              <Button type="submit" disabled={installing}>{tr('安装插件')}</Button>
+              <SpinnerButton type="button" variant="ghost" loading={gitCancelling} spinnerClassName="motion-reduce:animate-none" onClick={() => void closeGitDialog()}>{gitCancelling ? tr('正在取消…') : tr('取消')}</SpinnerButton>
+              <SpinnerButton type="submit" loading={gitChecking} spinnerClassName="motion-reduce:animate-none" disabled={installing}>{gitChecking ? tr('检测中…') : tr('检测插件')}</SpinnerButton>
             </DialogFooter>
           </form>
         </DialogContent>

@@ -326,6 +326,9 @@ export interface PluginCatalogItem {
   installed: boolean
 }
 
+/** Git 预检静态信息及限时暂存凭据；确认后安装同一份源码，不再次请求仓库。 */
+export type PluginGitPreview = Omit<PluginCatalogItem, 'installed'> & { revision: string; previewId: string }
+
 /** 插件启停偏好：**默认全启用**，`disabled` 里是被用户关掉的插件 id */
 export interface PluginSettings {
   disabled: string[]

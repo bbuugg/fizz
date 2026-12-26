@@ -6,7 +6,8 @@
  *   或已写入的目标目录被撤回删除，不留半成品目录。
  */
 import { cp, lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
-import { cloneRepo, maskRepoUrl } from '@fizz/git'
+import { cloneRepo, gitOrThrow, maskRepoUrl } from '@fizz/git'
+import { discardGitPluginPreview, leaseGitPluginPreview, pluginGitUrl } from './plugin-git-preview'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import {
   invalidatePluginModule,
@@ -28,7 +29,7 @@ const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 export type PluginInstallTaskInput =
   | { source: 'catalog'; pluginId: string }
-  | { source: 'git'; url: string }
+  | { source: 'git'; url: string; revision?: string; previewId?: string }
   | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
 
 // 同一进程内，校验冲突到回滚完成之间不能让另一个安装任务移走目标目录。
@@ -113,6 +114,7 @@ export async function runPluginInstall(
   let restoreTo: string | undefined
   let stoppedId: string | undefined
   let edit: ReturnType<typeof beginPluginEdit> | undefined
+  let previewLease: ReturnType<typeof leaseGitPluginPreview> | undefined
 
   const rollback = async (): Promise<void> => {
     edit?.blockMount()
@@ -142,16 +144,22 @@ export async function runPluginInstall(
       if (!candidate) throw new Error('找不到这个插件')
       log(`从插件库复制：${candidate.dir}`)
       await copyPluginToDir(candidate.dir, tempDir, signal)
+    } else if (input.source === 'git' && input.previewId) {
+      previewLease = leaseGitPluginPreview(input.previewId, input.url, input.revision)
+      log('使用检测时暂存的插件源码，无需再次克隆仓库')
+      await copyPluginToDir(previewLease.dir, tempDir, signal)
     } else if (input.source === 'git') {
-      const url = new URL(input.url)
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname === '/') {
-        throw new Error('请填写不含凭据、查询参数或片段的 HTTPS 仓库地址')
-      }
+      const url = pluginGitUrl(input.url)
       const destDir = await mkdtemp(join(rootDir, '.clone-'))
       try {
-        log(`git clone --progress -- ${maskRepoUrl(url.href)} ${destDir}`)
-        const result = await cloneRepo({ url: url.href, destDir, signal, onLog: line => log(maskRepoUrl(line)) })
+        log(`git clone --progress -- ${maskRepoUrl(url)} ${destDir}`)
+        const result = await cloneRepo({ url, destDir, signal, onLog: line => log(maskRepoUrl(line)) })
         if (result.code !== 0) throw new Error('Git 克隆失败，请检查仓库地址和安装日志')
+        if (input.revision) {
+          log('git rev-parse HEAD')
+          const revision = (await gitOrThrow(['rev-parse', 'HEAD'], { cwd: destDir, signal })).trim()
+          if (revision !== input.revision) throw new Error('仓库在检测后发生变化，请重新检测并确认安装')
+        }
         await copyPluginToDir(destDir, tempDir, signal)
       } finally {
         await rm(destDir, { recursive: true, force: true })
@@ -245,5 +253,12 @@ export async function runPluginInstall(
     throw err
   } finally {
     edit?.release()
+    try {
+      if (previewLease) await previewLease.release(committed || signal.aborted)
+      else if (input.source === 'git' && input.previewId && signal.aborted) await discardGitPluginPreview(input.previewId)
+    } catch (err) {
+      // 安装已经提交时不能把缓存删除失败误报成「安装失败，已撤回」。
+      log(`暂存包清理失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 }

@@ -34,6 +34,10 @@ vi.mock('./plugin-roots', async (importOriginal) => ({
     return list
   }
 }))
+vi.mock('@fizz/git', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fizz/git')>()),
+  cloneRepo: vi.fn(), gitOrThrow: vi.fn()
+}))
 vi.mock('./plugin-deps', () => ({
   syncPluginRootDeps: vi.fn(async () => ({ ok: true, output: '', warnings: [], changed: false }))
 }))
@@ -43,10 +47,24 @@ vi.mock('./conversation-hooks', () => ({ invalidateConversationHooks: vi.fn(asyn
 vi.mock('./speech/providers', () => ({ invalidateSpeechProviders: vi.fn() }))
 vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
 
+import { cloneRepo, gitOrThrow } from '@fizz/git'
 import { invalidatePluginRuntime } from './plugin-runtime'
 import { syncPluginRootDeps } from './plugin-deps'
 import { beginPluginEdit, editingPlugin } from './plugin-lifecycle'
 import { runPluginInstall } from './plugin-installer'
+import { discardGitPluginPreview, leaseGitPluginPreview, previewGitPlugin } from './plugin-git-preview'
+
+const previewIds: string[] = []
+async function prepareGit(id: string) {
+  vi.mocked(cloneRepo).mockImplementationOnce(async ({ destDir }) => {
+    for (const file of pluginFiles(id)) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
+    return { code: 0, stdout: '', stderr: '' }
+  })
+  vi.mocked(gitOrThrow).mockResolvedValueOnce('confirmed-revision\n')
+  const preview = await previewGitPlugin('https://example.com/plugin.git', new AbortController().signal, vi.fn())
+  previewIds.push(preview.previewId)
+  return { source: 'git' as const, url: 'https://example.com/plugin.git', revision: preview.revision, previewId: preview.previewId }
+}
 
 function pluginFiles(id: string): Array<{ path: string; content: string }> {
   const json = JSON.stringify({ apiVersion: 1, id, name: id, version: '1.0.0', entry: 'index.ts' })
@@ -57,10 +75,80 @@ function pluginFiles(id: string): Array<{ path: string; content: string }> {
 }
 
 afterEach(async () => {
+  for (const id of previewIds.splice(0)) await discardGitPluginPreview(id)
   if (state.rootDir) await rm(state.rootDir, { recursive: true, force: true })
+  vi.clearAllMocks()
 })
 
 describe('runPluginInstall 后台任务安装', () => {
+  it('检测到确认安装总共只克隆一次，安装后清理暂存目录', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const input = await prepareGit('git-reuse')
+    await runPluginInstall(input, { signal: new AbortController().signal, log: vi.fn() })
+    expect(cloneRepo).toHaveBeenCalledOnce()
+    expect(await readdir(state.rootDir)).toEqual(['git-reuse'])
+    expect(() => leaseGitPluginPreview(input.previewId, input.url)).toThrow('过期')
+  })
+
+  it('冲突后确认覆盖继续复用检测包，不重复克隆', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const input = await prepareGit('git-replace')
+    const target = join(state.rootDir, 'git-replace')
+    await mkdir(target)
+    await writeFile(join(target, 'old'), 'old')
+    const options = { signal: new AbortController().signal, log: vi.fn() }
+    await expect(runPluginInstall(input, options)).rejects.toThrow('[plugin-conflict:git-replace]')
+    expect(await readdir(target)).toEqual(['old'])
+    await runPluginInstall(input, { ...options, replaceId: 'git-replace' })
+    expect(cloneRepo).toHaveBeenCalledOnce()
+    expect(await readdir(state.rootDir)).toEqual(['git-replace'])
+    expect(await readdir(target)).toEqual(['index.ts', 'plugin.json'])
+  })
+
+  it('安装时取消会清理暂存包及新目录，等待回滚完成才退出', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const input = await prepareGit('git-cancel')
+    const ctl = new AbortController()
+    await expect(runPluginInstall(input, {
+      signal: ctl.signal,
+      log: line => { if (line.startsWith('[step:3]')) ctl.abort() }
+    })).rejects.toThrow('取消')
+    expect(cloneRepo).toHaveBeenCalledOnce()
+    expect(await readdir(state.rootDir)).toEqual([])
+  })
+
+  it('暂存包丢失时要求重新检测，绝不偷偷再次克隆', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    await expect(runPluginInstall({ source: 'git', url: 'https://example.com/plugin.git', previewId: 'missing' }, {
+      signal: new AbortController().signal, log: vi.fn()
+    })).rejects.toThrow('重新检测')
+    expect(cloneRepo).not.toHaveBeenCalled()
+    expect(await readdir(state.rootDir)).toEqual([])
+  })
+  it('Git 检测后仓库变动时拒绝安装，不留下目标目录', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    vi.mocked(cloneRepo).mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' })
+    vi.mocked(gitOrThrow).mockResolvedValueOnce('new-revision\n')
+    await expect(runPluginInstall(
+      { source: 'git', url: 'https://example.com/plugin.git', revision: 'confirmed-revision' },
+      { signal: new AbortController().signal, log: vi.fn() }
+    )).rejects.toThrow('仓库在检测后发生变化')
+    expect(await readdir(state.rootDir)).toEqual([])
+  })
+
+  it('Git 提交未变化时安装已经确认的插件', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    vi.mocked(cloneRepo).mockImplementationOnce(async ({ destDir }) => {
+      for (const file of pluginFiles('git-demo')) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    vi.mocked(gitOrThrow).mockResolvedValueOnce('confirmed-revision\n')
+    await runPluginInstall(
+      { source: 'git', url: 'https://example.com/plugin.git', revision: 'confirmed-revision' },
+      { signal: new AbortController().signal, log: vi.fn() }
+    )
+    expect(await readdir(state.rootDir)).toEqual(['git-demo'])
+  })
   it('上传插件成功：打完 1-4 步骤标记，目录落在用户根并清理临时目录', async () => {
     state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
     const logs: string[] = []

@@ -887,6 +887,10 @@ export const AGENT: Record<string, string> = {
   '确认安装': 'Install',
   '从 Git 仓库安装': 'Install from Git repository',
   'Git 仓库': 'Git repository',
+  '检测插件': 'Check plugin',
+  '插件信息检测失败': 'Could not inspect plugin information',
+  '正在克隆仓库并检测插件信息，不会安装或执行插件…':
+    'Cloning the repository and checking plugin information. No plugin will be installed or executed…',
   '使用公开仓库的 HTTPS 地址。默认分支根目录须包含 plugin.json。':
     'Use the HTTPS URL of a public repository. The default branch must contain plugin.json at its root.',
   '插件目录已存在': 'Plugin folder already exists',

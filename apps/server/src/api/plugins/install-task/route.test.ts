@@ -1,0 +1,59 @@
+/** 防回归：Git 检测登记为可取消后台任务，而不是直接安装；结果只包含静态预览。 */
+import { beforeEach, expect, it, vi } from 'vitest'
+vi.mock('@/lib/server/background-tasks', () => ({ startBackgroundTask: vi.fn(() => ({ id: 'preview-1' })) }))
+vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => request.json() }))
+vi.mock('@/lib/server/plugin-installer', () => ({ runPluginInstall: vi.fn() }))
+vi.mock('@/lib/server/plugin-git-preview', async () => ({
+  ...(await import('../../../server/plugin-git-preview')),
+  previewGitPlugin: vi.fn(async () => ({ id: 'demo', name: 'Demo', revision: 'abc', previewId: 'prepared-1' })),
+  discardGitPluginPreview: vi.fn(async () => {})
+}))
+import { startBackgroundTask } from '@/lib/server/background-tasks'
+import { runPluginInstall } from '@/lib/server/plugin-installer'
+import { discardGitPluginPreview, previewGitPlugin } from '@/lib/server/plugin-git-preview'
+import { POST } from './route'
+const request = (body: unknown) => new Request('http://localhost/api/plugins/install-task', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
+beforeEach(() => vi.clearAllMocks())
+
+it('检测返回 202，任务有超时、日志与可序列化预览，不调用安装器', async () => {
+  const response = await POST(request({ taskId: 'preview-1', source: 'git', url: 'https://example.com/demo.git', previewOnly: true }))
+  expect(response.status).toBe(202)
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  expect(task).toMatchObject({ id: 'preview-1', kind: 'plugin-preview', hardTimeoutMs: 120_000 })
+  const log = vi.fn(), signal = new AbortController().signal
+  const commit = vi.fn()
+  const result = await task.run(signal, log, vi.fn(), commit)
+  expect(commit).toHaveBeenCalledOnce()
+  expect(previewGitPlugin).toHaveBeenCalledWith('https://example.com/demo.git', signal, log)
+  expect(JSON.parse(result!.result!)).toEqual({ id: 'demo', name: 'Demo', revision: 'abc', previewId: 'prepared-1' })
+  expect(runPluginInstall).not.toHaveBeenCalled()
+})
+it('检测完成与取消相撞时不返回成功结果，清理刚生成的暂存包', async () => {
+  await POST(request({ taskId: 'preview-1', source: 'git', url: 'https://example.com/demo.git', previewOnly: true }))
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  await expect(task.run(new AbortController().signal, vi.fn(), vi.fn(), () => {
+    throw new Error('aborted')
+  })).rejects.toThrow('aborted')
+  expect(discardGitPluginPreview).toHaveBeenCalledWith('prepared-1')
+})
+it('主动放弃确认时删除暂存包，不再登记后台任务', async () => {
+  const response = await POST(request({ discardPreviewId: 'prepared-1' }))
+  expect(response.status).toBe(200)
+  expect(discardGitPluginPreview).toHaveBeenCalledWith('prepared-1')
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
+it('检测必须带渲染端生成的任务 ID，确保用户能取消', async () => {
+  expect((await POST(request({ source: 'git', url: 'https://example.com/demo.git', previewOnly: true }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
+it('非法地址在登记任务前被拒绝，不把凭据写入日志', async () => {
+  expect((await POST(request({ taskId: 'preview-1', source: 'git', url: 'https://user:secret@example.com/demo.git', previewOnly: true }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
+it('确认安装时将已检测的提交号和暂存凭据交给安装器', async () => {
+  await POST(request({ taskId: 'install-1', source: 'git', url: 'https://example.com/demo.git', revision: 'abc', previewId: 'prepared-1' }))
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  await task.run(new AbortController().signal, vi.fn(), vi.fn(), vi.fn())
+  expect(runPluginInstall).toHaveBeenCalledWith({ source: 'git', url: 'https://example.com/demo.git', revision: 'abc', previewId: 'prepared-1' }, expect.anything())
+  expect(previewGitPlugin).not.toHaveBeenCalled()
+})

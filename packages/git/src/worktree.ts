@@ -57,21 +57,22 @@ export interface GitRunOptions {
 /**
  * 杀掉一个子进程**整棵树**。
  * Windows 上 `execFile` 的 `kill()` 只终止直接子进程，`taskkill /T` 才是连子孙一起；
- * POSIX 没有进程组概念可用（execFile 未 detached），SIGKILL 直接子进程后，
- * 孤儿子进程写管道会拿到 EPIPE 自行退出。
+ * POSIX 的 spawn 使用独立进程组，取消时同时杀 git 和 remote-https / index-pack，
+ * 防止子进程继续持有 stdout / stderr 管道，导致 close 与后台取消永久等待。
  */
 function killTree(child: ChildProcess | null): Promise<void> {
   if (!child?.pid) return Promise.resolve()
   if (process.platform !== 'win32') {
     try {
-      child.kill('SIGKILL')
+      process.kill(-child.pid, 'SIGKILL')
     } catch {
       // 进程已经没了：正常收场
     }
     return Promise.resolve()
   }
   return new Promise((done) => {
-    execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () =>
+    // 只杀本次命令的树，不按进程名终止其它 git / 用户进程。
+    execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, () =>
       done()
     )
   })
@@ -113,21 +114,26 @@ export function git(args: string[], options: GitRunOptions = {}): Promise<GitRun
     let stdout = ''
     let stderr = ''
     let timer: ReturnType<typeof setTimeout> | undefined
+    let exitTimer: ReturnType<typeof setTimeout> | undefined
+    let termination: Promise<void> | undefined
+    const terminate = (): Promise<void> => termination ??= killTree(child)
 
     const finish = (result: GitRunResult): void => {
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
+      if (exitTimer) clearTimeout(exitTimer)
       signal?.removeEventListener('abort', onAbort)
-      resolve(result)
+      // Windows 的 close 可能比 taskkill /T 的回调更早；先等整树终止命令收场。
+      void (termination ?? Promise.resolve()).then(() => resolve(result))
     }
     const onAbort = (): void => {
-      void killTree(child)
+      void terminate()
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     timer = setTimeout(() => {
       timedOut = true
-      void killTree(child)
+      void terminate()
     }, timeoutMs)
 
     /**
@@ -169,6 +175,7 @@ export function git(args: string[], options: GitRunOptions = {}): Promise<GitRun
       cwd: options.cwd,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       windowsHide: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe']
     })
     child.stdout?.setEncoding('utf8')
@@ -187,7 +194,7 @@ export function git(args: string[], options: GitRunOptions = {}): Promise<GitRun
       errReader?.flush()
       finish({ code: 1, stdout, stderr: stderr || err.message })
     })
-    child.on('close', (code, sig) => {
+    const complete = (code: number | null, sig: NodeJS.Signals | null): void => {
       outReader?.flush()
       errReader?.flush()
       // 被超时 / 信号砍掉时 code 是 null：一律归到非 0（调用方只看 stderr 有没有话说）
@@ -199,6 +206,18 @@ export function git(args: string[], options: GitRunOptions = {}): Promise<GitRun
         stdout,
         stderr: stderr || timeoutNote || (sig ? `被信号 ${sig} 终止` : '')
       })
+    }
+    child.on('close', complete)
+    child.on('exit', (code, sig) => {
+      // 根进程已退出，但 Windows 上继承的管道句柄可能迟迟不 close。
+      // 宽限期后再确认整树终止、关闭本地管道；绝不在 git 仍运行时假报取消完成。
+      exitTimer = setTimeout(() => {
+        void terminate().then(() => {
+          child?.stdout?.destroy()
+          child?.stderr?.destroy()
+          complete(code, sig)
+        })
+      }, 2_000)
     })
   })
 }
