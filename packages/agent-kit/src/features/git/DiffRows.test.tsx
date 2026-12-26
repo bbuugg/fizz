@@ -23,7 +23,7 @@ function expectAlignedGutter(html: string) {
     expect(sign[1]).toContain('whitespace-pre')
     expect(sign[1]).toContain('select-none')
   }
-  const code = Array.from(html.matchAll(/<span class="([^"]*)">(unchanged|before|after)<\/span>/g))
+  const code = Array.from(html.matchAll(/<span data-diff-code="" class="([^"]*)">(unchanged|before|after)<\/span>/g))
   expect(code).toHaveLength(3)
   for (const span of code) expect(span[1]).not.toContain('select-none')
   expect(html).toContain('border-emerald-500')

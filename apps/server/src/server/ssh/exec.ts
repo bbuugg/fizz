@@ -67,6 +67,8 @@ interface PooledExec {
 /** 后台任务取消回包前需要等远端进程组清理完成。timeoutMs: 0 表示不设执行超时。 */
 export interface RemoteExecOptions extends WorkspaceExecOptions {
   waitForCleanup?: boolean
+  /** 二进制 stdout 原样收集后编码；不经过文本解码 / ANSI 过滤，上限按原始字节算。 */
+  stdoutEncoding?: 'base64'
 }
 
 class RemoteExecService {
@@ -258,6 +260,8 @@ class RemoteExecService {
 
     let settled = false
     let stdout = ''
+    const stdoutBuffers: Buffer[] = []
+    let stdoutBytes = 0
     let stderr = ''
     let truncated = false
     let exitCode: number | null = null
@@ -283,7 +287,8 @@ class RemoteExecService {
         slotHeld = false
         this.releaseChannel(entry)
       }
-      stdout += decodeOut.flush()
+      if (opts.stdoutEncoding === 'base64') stdout = Buffer.concat(stdoutBuffers).toString('base64')
+      else stdout += decodeOut.flush()
       stderr += decodeErr.flush()
       if (reason === 'error') {
         const commandPreview = command.length > 300 ? `${command.slice(0, 300)}…` : command
@@ -369,7 +374,14 @@ class RemoteExecService {
             finish('error', err?.message ?? '无法打开远端命令通道')
             return
           }
-          stream.on('data', (data: Buffer) => append('stdout', decodeOut.decode(data)))
+          stream.on('data', (data: Buffer) => {
+            if (settled) return
+            if (opts.stdoutEncoding !== 'base64') { append('stdout', decodeOut.decode(data)); return }
+            const remaining = Math.max(0, limits.maxBytes - stdoutBytes)
+            if (data.length > remaining) truncated = true
+            if (remaining) stdoutBuffers.push(Buffer.from(data.subarray(0, remaining)))
+            stdoutBytes += Math.min(data.length, remaining)
+          })
           stream.stderr.on('data', (data: Buffer) => append('stderr', decodeErr.decode(data)))
           stream.on('exit', (code: number | null) => {
             exitSeen = true

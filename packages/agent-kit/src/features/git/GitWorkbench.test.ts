@@ -5,6 +5,12 @@ import { describe, expect, it } from 'vitest'
 const workbench = readFileSync(new URL('./GitWorkbench.tsx', import.meta.url), 'utf8')
 const panel = readFileSync(new URL('./GitPanel.tsx', import.meta.url), 'utf8')
 
+it('展开贮藏只顶起提交历史，不能把贮藏排到历史前面', () => {
+  const sections = workbench.slice(workbench.indexOf('const sections ='), workbench.indexOf('const changesPane ='))
+  expect(sections).toMatch(/<GitHistorySection\b[\s\S]*<GitStashesSection\b/)
+  expect(sections).not.toMatch(/(?:historyOpen|stashesOpen)\s*\?/)
+})
+
 describe('Git 提交历史随本地操作刷新', () => {
   it('GitWorkbench 用独立 historyRevision 驱动历史分区，并把 refreshHistory 交给本地更改面板', () => {
     expect(workbench).toContain('const contentRefreshed = refreshed + historyRevision')
@@ -12,6 +18,25 @@ describe('Git 提交历史随本地操作刷新', () => {
       '<GitHistorySection api={api} workspaceId={workspaceId} repo={repo} visible={visible} refreshed={contentRefreshed}'
     )
     expect(workbench).toContain('onHistoryRefresh: refreshHistory')
+  })
+
+  it('分支选择器的推送走 GitPanel 确认框（与面板推送共用强制推送勾选），不再直接执行', () => {
+    expect(workbench).toContain('onPushBranch={name => transferRef.current?.pushBranch(name)}')
+    expect(workbench).not.toContain("onPushBranch={name => void run({ action: 'push', branch: name })}")
+    expect(panel).toContain('async function pushBranch(branch: string): Promise<void>')
+    expect(panel).toContain('pushBranch: branch => void pushBranch(branch)')
+    const confirmStart = panel.indexOf('async function confirmPush()')
+    const confirmEnd = panel.indexOf('/**', confirmStart)
+    expect(panel.slice(confirmStart, confirmEnd)).toContain('branch: target.branch')
+    expect(panel.slice(confirmStart, confirmEnd)).toContain('force')
+    // 确认框仍需强制推送勾选框，并显示指定分支的推送说明
+    expect(panel).toContain("checked={forcePush}")
+    expect(panel).toContain("t('推送分支「{branch}」？'")
+  })
+
+  it('本地 diff 预览把选区定位行号透传给打开文件入口，不能被包装函数吞掉', () => {
+    expect(workbench).toContain('openFile={(path, line) => openWorkspaceFile(path, line)}')
+    expect(workbench).toContain('requestOpenWorkspaceFile(tabKey, workspaceId, path, { viewMode: \'edit\', line })')
   })
 
   it('GitPanel 的写操作 run 与重置在本地刷新后通知外层刷新历史', () => {

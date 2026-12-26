@@ -10,6 +10,11 @@ const history = source.slice(
 const stashes = source.slice(source.indexOf('export function GitStashesSection'))
 
 describe('GitHistorySection hover card', () => {
+  it('实际工作台列表的右键菜单保留复制完整提交信息（不仅是 Hash）', () => {
+    expect(history).toContain("t('复制提交信息')")
+    expect(history).toContain('readCommitMessage(')
+    expect(history).toContain('writeClipboard(message)')
+  })
   it('每个提交行都用 HoverCard 包住并保留右键菜单', () => {
     expect(history).toContain('<HoverCard')
     expect(history).toContain('openDelay={hoverCardWarm ? 0 : HOVER_CARD_OPEN_DELAY}')
@@ -33,6 +38,11 @@ describe('GitHistorySection hover card', () => {
 })
 
 describe('GitStashesSection selection', () => {
+  it('空贮藏区不显示空态文案，但标题和创建入口保留', () => {
+    expect(stashes).not.toContain("t('还没有贮藏')")
+    expect(stashes).toContain("label={t('贮藏')}")
+    expect(stashes).toContain('onClick={openStashDialog}')
+  })
   it('点击贮藏交给外层右侧详情展示变更文件，不在贮藏列表下方内联文件列表', () => {
     expect(stashes).toContain('onSelectStash(stash)')
     expect(stashes).not.toContain('变更文件')

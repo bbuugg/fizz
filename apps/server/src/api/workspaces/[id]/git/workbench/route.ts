@@ -13,7 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const root = await selectedRoot(workspace, request)
   if (!root) return jsonError(400, notRepoMessage(workspace))
   const query = Object.fromEntries(new URL(request.url).searchParams)
-  if (!['log', 'compare', 'diff', 'state', 'conflict', 'reflog'].includes(query.view)) return jsonError(400, '未知 Git 查询')
+  if (!['log', 'compare', 'diff', 'state', 'conflict', 'reflog', 'image'].includes(query.view)) return jsonError(400, '未知 Git 查询')
   try {
     return Response.json(await readGitWorkbench(root, {
       ...query, view: query.view as GitWorkbenchQuery['view'], skip: Number(query.skip || 0),

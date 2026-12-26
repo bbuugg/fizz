@@ -41,6 +41,8 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { CommitHoverCard, CommitTime, commitIdentity } from '@fizz/agent-kit/features/git/CommitHoverCard'
+import { commitMessageText } from './commit-message-text'
+export { commitMessageText } from './commit-message-text'
 
 /** 悬停详情卡首次弹出的延迟（与侧栏会话列表同一口径：扫过列表不闪卡）。 */
 const HOVER_CARD_OPEN_DELAY = 450
@@ -80,11 +82,6 @@ function copyHash(text: string, kind: 'full' | 'short'): void {
         t('复制失败：{error}', { error: err instanceof Error ? err.message : String(err) })
       )
   )
-}
-
-/** 展开内容和复制入口共用完整信息；旧接口没有正文时仍能复制标题。 */
-export function commitMessageText(commit: Pick<GitCommitDiffResult, 'subject' | 'body'>): string {
-  return [commit.subject, commit.body].filter(Boolean).join('\n\n')
 }
 
 /** 空提交信息与剪贴板失败都明确提示。 */

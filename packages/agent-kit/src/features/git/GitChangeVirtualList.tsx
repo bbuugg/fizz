@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from 'react'
 import type { GitChange } from '@fizz/git'
 import { changeListRows, type ChangeTreeDir, type TreePathItem } from '@fizz/agent-kit/shared/lib/git-change-tree'
 import { VirtualList } from '@fizz/ui/virtual-list'
-import { ChangeTreeRow } from '@fizz/agent-kit/features/git/GitChangeTree'
+import { ChangeTreeList, ChangeTreeRow } from '@fizz/agent-kit/features/git/GitChangeTree'
 
 const DEFAULT_ROW_HEIGHT = 28
 const OVERSCAN = 6
@@ -29,13 +29,18 @@ export function VirtualChangeList<T extends TreePathItem = GitChange>({
   hideActions?: boolean
   estimatedHeight?: number
 }) {
+  // 一屏左右的树按目录整体过渡；长树仍只挂载可见行，使用虚拟列表的位移动画。
+  const animateFolders = treeView && changes.length <= 32
   const rows = useMemo(
-    () => changeListRows(changes, treeView, collapsed),
-    [changes, treeView, collapsed]
+    () => animateFolders ? [] : changeListRows(changes, treeView, collapsed),
+    [animateFolders, changes, treeView, collapsed]
   )
 
+  if (animateFolders) return <ChangeTreeList changes={changes} collapsed={collapsed} onToggleDir={onToggleDir}
+    renderFile={renderFile} hideActions={hideActions} renderDirActions={renderDirActions} renderDirMenu={renderDirMenu} />
+
   return (
-    <VirtualList items={rows} getItemKey={row => row.key}
+    <VirtualList items={rows} getItemKey={row => row.key} animateReorder={treeView}
       scrollSelector="[data-git-scroll]" estimateSize={estimatedHeight} overscan={OVERSCAN}
       renderItem={row => <ChangeTreeRow
         row={row}

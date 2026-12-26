@@ -3,7 +3,7 @@ import type { GitCommit, GitCommitFileStat } from './types'
 
 export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert'
 export interface GitWorkbenchQuery {
-  view: 'log' | 'compare' | 'diff' | 'state' | 'conflict' | 'reflog'
+  view: 'log' | 'compare' | 'diff' | 'state' | 'conflict' | 'reflog' | 'image'
   from?: string
   to?: string
   path?: string
@@ -31,6 +31,7 @@ export interface GitConflictContent {
 }
 export interface GitReflogEntry { hash: string; selector: string; subject: string }
 export interface GitWorkbenchResult {
+  imageDiff?: GitImageDiff
   commits?: GitCommit[]
   files?: GitCommitFileStat[]
   diff?: string
@@ -40,6 +41,20 @@ export interface GitWorkbenchResult {
   state?: GitOperationState
   conflict?: GitConflictContent
   reflog?: GitReflogEntry[]
+}
+/** 图片只读比较：每侧独立报告缺失 / 限额 / 失败，不把失败伪装成新增或删除。 */
+export interface GitImageSide {
+  path: string
+  revision: string
+  state: 'ready' | 'missing' | 'too-large' | 'unsupported' | 'error'
+  size?: number
+  mime?: string
+  dataUrl?: string
+  error?: string
+}
+export interface GitImageDiff {
+  before: GitImageSide
+  after: GitImageSide
 }
 export type GitWorkbenchAction =
   | { action: 'fetch'; remote?: string; branch?: string }

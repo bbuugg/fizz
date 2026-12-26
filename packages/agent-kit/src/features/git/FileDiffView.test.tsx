@@ -2,8 +2,19 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileDiffView } from './FileDiffView'
+import type { SelectionBubbleLayerProps } from '@fizz/agent-kit/shared/components/SelectionBubble'
+import { DiffToolbar } from './DiffToolbar'
 
 const prefs = vi.hoisted(() => ({ useWordWrap: vi.fn((): 'on' | 'off' => 'on') }))
+const captureBubble = vi.hoisted(() => vi.fn())
+const captureToolbar = vi.hoisted(() => vi.fn())
+vi.mock('@fizz/agent-kit/shared/components/SelectionBubble', () => ({
+  SelectionBubbleLayer: (props: unknown) => { captureBubble(props); return null }
+}))
+vi.mock('./DiffToolbar', async (original) => {
+  const actual = await original<typeof import('./DiffToolbar')>()
+  return { ...actual, DiffToolbar: (props: Parameters<typeof DiffToolbar>[0]) => { captureToolbar(props); return actual.DiffToolbar(props) } }
+})
 vi.mock('@fizz/agent-kit/shared/lib/editor-view-prefs', () => ({
   useWordWrap: prefs.useWordWrap,
   setWordWrap: vi.fn()
@@ -13,6 +24,43 @@ vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
 }))
 
 const hunks = [{ lines: [{ type: 'add' as const, text: `  ${'long code '.repeat(100)}` }] }]
+
+describe('diff 编辑入口定位', () => {
+  const changes = [{ oldStart: 50, newStart: 40, lines: [
+    { type: 'context' as const, text: 'same' },
+    { type: 'del' as const, text: 'old' },
+    { type: 'add' as const, text: 'new' }
+  ] }]
+  it('工具条打开时传首处改动，而不是 hunk 上下文首行', () => {
+    const open = vi.fn()
+    renderToStaticMarkup(<FileDiffView path="a.ts" hunks={changes} toolbar onOpenInFiles={open} />)
+    const props = captureToolbar.mock.calls.at(-1)![0] as Parameters<typeof DiffToolbar>[0]
+    props.onOpenInFiles!()
+    expect(open).toHaveBeenCalledWith(41)
+  })
+  it('选区气泡编辑使用捕获的首行，并保留复制 / 全选 / 添加到会话', () => {
+    const open = vi.fn()
+    renderToStaticMarkup(<FileDiffView path="a.ts" hunks={changes} onOpenInFiles={open} onInsertSnippet={vi.fn()} />)
+    const props = captureBubble.mock.calls.at(-1)![0] as SelectionBubbleLayerProps<{ line: number | undefined }>
+    expect(props.actions.map(action => action.id)).toEqual(['edit', 'insert', 'copy', 'select-all'])
+    expect(props.capture).toBeTypeOf('function')
+    const edit = props.actions.find(action => action.id === 'edit')!
+    if (edit.kind === 'copy') throw new Error('edit must be an action')
+    edit.onSelect({ line: 87 }, {} as never)
+    expect(open).toHaveBeenCalledWith(87)
+  })
+  it.each([false, true])('没有打开能力或文件已删除时不渲染编辑气泡（deleted=%s）', (deleted) => {
+    renderToStaticMarkup(<FileDiffView path="a.ts" hunks={changes} deleted={deleted} onOpenInFiles={deleted ? vi.fn() : undefined} />)
+    const props = captureBubble.mock.calls.at(-1)![0] as SelectionBubbleLayerProps
+    expect(props.actions.map(action => action.id)).not.toContain('edit')
+  })
+  it.each(['unified', 'split'] as const)('两种视图都带代码选择与行号映射标记（%s）', (viewMode) => {
+    const html = renderToStaticMarkup(<FileDiffView path="a.ts" hunks={changes} viewMode={viewMode} />)
+    expect(html).toContain('data-diff-line="add::41"')
+    expect(html).toContain('data-diff-code=""')
+    expect(html).toContain('data-allow-select=""')
+  })
+})
 
 describe('已删除文件的差异', () => {
   it('删除标记不能遮住 Git 返回的原文', () => {

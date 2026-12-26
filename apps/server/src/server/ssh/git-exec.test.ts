@@ -35,6 +35,20 @@ describe('buildGitCommand', () => {
 describe('createRemoteGitExec', () => {
   beforeEach(() => execMock.mockReset())
 
+  it('blob 二进制请求走 base64，截断即失败，不让损坏图片进入界面', async () => {
+    const id = 'a'.repeat(40)
+    execMock.mockResolvedValue({ stdout: 'iVBORw==', stderr: '', exitCode: 0, reason: 'exit', truncated: false })
+    const exec = createRemoteGitExec('h1')
+    expect((await exec('/repo', ['cat-file', 'blob', id], { binary: true })).ok).toBe(true)
+    expect(execMock).toHaveBeenCalledWith('h1', buildGitCommand(['cat-file', 'blob', id]), expect.objectContaining({ stdoutEncoding: 'base64' }))
+    execMock.mockResolvedValue({ stdout: 'broken', stderr: '', exitCode: 0, reason: 'exit', truncated: true })
+    expect((await exec('/repo', ['cat-file', 'blob', id], { binary: true })).ok).toBe(false)
+  })
+  it('binary 不能用来运行非 blob 命令', async () => {
+    expect((await createRemoteGitExec('h1')('/repo', ['show', 'HEAD:file'], { binary: true })).ok).toBe(false)
+    expect(execMock).not.toHaveBeenCalled()
+  })
+
   it('退出码 0 = 成功，cwd / 超时原样透传', async () => {
     execMock.mockResolvedValue({ stdout: 'ok', stderr: '', exitCode: 0, reason: 'exit', truncated: false })
     const res = await createRemoteGitExec('h1')('/srv/app', ['status'], { timeoutMs: 1234 })

@@ -10,11 +10,13 @@ import { Field, FieldLabel } from '@fizz/ui/field'
 import { Label } from '@fizz/ui/label'
 import { Spinner } from '@fizz/ui/spinner'
 import MonacoEditor, { monacoLanguageOf } from '@fizz/agent-kit/features/files/MonacoEditor'
+import { ReadOnlyFileText } from '@fizz/agent-kit/features/files/ReadOnlyFileText'
 import MonacoDiffEditor, { type DiffCodeLensItem } from '@fizz/agent-kit/features/files/MonacoDiffEditor'
 import { applyConflictChoice, parseConflictBlocks, type ConflictChoice } from '@fizz/agent-kit/features/git/conflict-markers'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
+import { usesCoarsePointer } from '@fizz/agent-kit/shared/lib/supports-touch'
 
 function sameConflict(a: GitConflictContent, b: GitConflictContent): boolean {
   return a.path === b.path && a.base === b.base && a.ours === b.ours && a.theirs === b.theirs &&
@@ -30,6 +32,7 @@ export function GitConflictEditor({ api, workspaceId, repo, path, busy, execute,
 }) {
   const t = useT()
   const language = monacoLanguageOf(path)
+  const coarsePointer = usesCoarsePointer()
   // `app.api` 每次父渲染都是新对象，不能直接进 effect 依赖（会随父重渲反复拉冲突内容）
   const apiRef = useRef(api)
   apiRef.current = api
@@ -118,13 +121,17 @@ export function GitConflictEditor({ api, workspaceId, repo, path, busy, execute,
       {([['ours', '当前侧（stage 2）', data.ours, data.oursDeleted], ['theirs', '传入侧（stage 3）', data.theirs, data.theirsDeleted]] as const).map(([key, label, text, deleted]) => <Field key={key} className="min-w-0 gap-1">
         <div className="flex items-center justify-between gap-1"><FieldLabel className="text-xs font-normal">{t(label)}</FieldLabel><Button size="xs" variant="outline" disabled={busy} onClick={() => { setResult(text); setRemove(deleted) }}>{t('使用此侧')}</Button></div>
         <div role="group" aria-label={t(label)} className="h-56 overflow-hidden rounded-md border">
-          <MonacoEditor value={deleted ? t('此侧已删除文件') : text} language={language} readOnly showHeader={false} path={path} onInsertSnippet={onInsertSnippet} />
+          {coarsePointer ? (
+            <ReadOnlyFileText value={deleted ? t('此侧已删除文件') : text} fileName={path} path={path} wordWrap="on" lineNumbers={false} onInsertSnippet={onInsertSnippet} />
+          ) : (
+            <MonacoEditor value={deleted ? t('此侧已删除文件') : text} language={language} readOnly showHeader={false} path={path} onInsertSnippet={onInsertSnippet} />
+          )}
         </div>
       </Field>)}
     </div>
     <Collapsible>
       <CollapsibleTrigger asChild><Button type="button" variant="bare" size="xs" className="group h-auto font-normal"><ChevronRight className="size-3 transition-transform group-data-panel-open:rotate-90" />{t('共同祖先（stage 1）')}</Button></CollapsibleTrigger>
-      <CollapsibleContent><div role="group" aria-label={t('共同祖先（stage 1）')} className="mt-1 h-40 overflow-hidden rounded-md border"><MonacoEditor value={data.base} language={language} readOnly showHeader={false} path={path} onInsertSnippet={onInsertSnippet} /></div></CollapsibleContent>
+      <CollapsibleContent><div role="group" aria-label={t('共同祖先（stage 1）')} className="mt-1 h-40 overflow-hidden rounded-md border">{coarsePointer ? <ReadOnlyFileText value={data.base} fileName={path} path={path} wordWrap="on" lineNumbers={false} onInsertSnippet={onInsertSnippet} /> : <MonacoEditor value={data.base} language={language} readOnly showHeader={false} path={path} onInsertSnippet={onInsertSnippet} />}</div></CollapsibleContent>
     </Collapsible>
     <Field className="min-h-0 flex-1 gap-1">
       <div className="flex items-center justify-between gap-1">

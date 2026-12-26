@@ -1,11 +1,11 @@
-/** 历史 / 贮藏分区：与「更改」共用同一个滚动列（`[data-git-scroll]`），右侧预览由外层承接。 */
+/** 历史 / 贮藏分区各自滚动，右侧预览由外层承接。 */
+import { GitChevron, GitDisclosure, GitSection, useGitHeaderResize } from './GitDisclosure'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitBranchesResult, GitCommit, GitStashEntry, GitStatusResult, GitActionInput, GitWorkbenchResult } from '@fizz/git'
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Copy, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@fizz/ui/collapsible'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@fizz/ui/context-menu'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@fizz/ui/hover-card'
 import { GLASS_PANEL_CLASS } from '@fizz/ui/liquid-glass'
@@ -24,6 +24,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { CommitHoverCard } from './CommitHoverCard'
 import { gitGraphRows, nextGitHistorySearchToggle } from './git-workbench-state'
+import { readCommitMessage } from './commit-message-text'
 
 export type GitPage = 'changes' | 'history' | 'stashes'
 /** 悬停详情卡首次弹出的延迟（与侧栏会话列表同一口径：扫过列表不闪卡）。 */
@@ -44,27 +45,30 @@ function commitListDateTime(commit: Pick<GitCommit, 'date' | 'committedDate'>): 
 }
 
 /** 分区标题：与「已暂存 / 更改」同一套吸顶标题与 hover 底色。 */
-function SectionHeader({ label, open, onToggle, loading, actions, children }: {
+function SectionHeader({ section, label, open, onToggle, loading, actions, children }: {
+  section: 'history' | 'stashes'
   label: string; open: boolean; onToggle: () => void; loading?: boolean; actions?: ReactNode; children?: ReactNode
 }) {
   const t = useT()
+  const { draggable, held, ...handlers } = useGitHeaderResize(section, onToggle)
   return (
     <div className="group/header relative sticky top-0 z-10 flex items-center gap-1.5 bg-background pr-1.5 text-sm font-medium text-muted-foreground">
       {/* hover 底色铺满整行（与 GitPanel 里两组变更的标题同一套） */}
       <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-foreground/10 opacity-0 transition-opacity group-hover/header:opacity-100" />
       <button
         type="button"
-        onClick={onToggle}
+        {...handlers}
         aria-busy={loading}
-        title={open ? t('收起这一组') : t('展开这一组')}
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm font-medium text-muted-foreground"
+        aria-expanded={open}
+        title={draggable ? t('拖动调整高度') : open ? t('收起这一组') : t('展开这一组')}
+        aria-keyshortcuts={draggable ? 'ArrowUp ArrowDown' : undefined}
+        className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm font-medium text-muted-foreground',
+          draggable && 'touch-none select-none', held ? 'cursor-grab' : 'cursor-pointer')}
       >
         {loading ? (
           <Spinner className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : open ? (
-          <ChevronDown className="size-3.5 shrink-0" />
         ) : (
-          <ChevronRight className="size-3.5 shrink-0" />
+          <GitChevron open={open} />
         )}
         <span className="shrink-0">{label}</span>
         {children}
@@ -78,7 +82,7 @@ function SectionHeader({ label, open, onToggle, loading, actions, children }: {
  * 提交历史分区：搜索 / 筛选 + 提交图列表（虚拟滚动）+ 加载更多。
  * 点某次提交 → 外层在右侧预览区展示提交详情；右键菜单提供复制 / 比较 / cherry-pick / revert / 检出 / 重置。
  */
-export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, busy, branches, selectedCommit, mainline, onSelectCommit, onCompareHead, execute }: {
+export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, busy, branches, selectedCommit, mainline, onSelectCommit, onCompareHead, execute, open, onOpenChange }: {
   api: NonNullable<AgentApp['api']>; workspaceId: string; repo?: string
   visible: boolean; refreshed: number; busy: boolean; branches: GitBranchesResult | null
   execute: (action: GitActionInput, description: string) => void
@@ -86,14 +90,13 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   selectedCommit?: GitCommit; mainline: string
   onSelectCommit?: (commit: GitCommit | undefined) => void
   onCompareHead?: (commit: GitCommit) => void
+  open: boolean; onOpenChange: (open: boolean) => void
 }) {
   const t = useT()
   // `app.api` 每次父渲染都是新对象，不能直接进 effect 依赖（会随父重渲反复请求）
   const apiRef = useRef(api)
   apiRef.current = api
   const apiReady = Boolean(api)
-  /** 提交历史默认收起：首次展开时才发起 log 请求（effect 由 active = visible && open 把关） */
-  const [open, setOpen] = useState(false)
   const [commits, setCommits] = useState<GitCommit[]>([])
   const [query, setQuery] = useState({ search: '', author: '', since: '', path: '', from: '' })
   const [filter, setFilter] = useState(query)
@@ -170,18 +173,31 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   function chooseCommit(commit: GitCommit) {
     onSelectCommit?.(commit)
   }
+  async function copyMessage(commit: GitCommit): Promise<void> {
+    // 使用点击瞬间的仓库/提交快照，切仓库不能把另一个提交的正文拷进剪贴板。
+    const currentApi = apiRef.current
+    try {
+      const message = await readCommitMessage(commit, () => currentApi.gitCommit(workspaceId, commit.hash, repo))
+      if (!message) { toast.error(t('没有可复制的提交信息')); return }
+      await writeClipboard(message)
+      toast.success(t('已复制提交信息'))
+    } catch (err) {
+      toast.error(t('复制失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
+    }
+  }
   const graph = useMemo(() => gitGraphRows(commits), [commits])
   const references = [...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
   const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7! min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
   /** 搜索栏要分区展开 + searchOpen 才真的看得见；按钮的文案 / 高亮 / 点击都按它走 */
   const searchVisible = open && searchOpen
 
-  return <div>
+  return <GitSection id="history" open={open}>
     <SectionHeader
+      section="history"
       label={t('提交历史')}
       open={open}
       loading={loading}
-      onToggle={() => setOpen(v => !v)}
+      onToggle={() => onOpenChange(!open)}
       actions={
         <IconTip label={searchVisible ? t('收起搜索') : t('搜索提交')}>
           <Button
@@ -193,7 +209,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
             onClick={() => {
               // 折叠状态下点搜索要先展开分区，否则搜索栏藏在 hidden 容器里点了也看不见
               const next = nextGitHistorySearchToggle(open, searchOpen)
-              setOpen(next.open)
+              onOpenChange(next.open)
               setSearchOpen(next.searchOpen)
             }}
           >
@@ -203,22 +219,21 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
       }
     />
     {/* 折叠时只隐藏不卸载：保留虚拟列表的测量缓存与滚动位置，展开时不会重新塌陷 / 闪动 */}
-    <div className={open ? undefined : 'hidden'}>
-      <div className={searchOpen ? undefined : 'hidden'}>
-        <Collapsible open={filtersOpen} onOpenChange={setFiltersOpen} className="border-b p-2">
+    <GitDisclosure open={open} keepMounted>
+      <GitDisclosure open={searchOpen}>
+        <div className="border-b p-2">
           <form onSubmit={event => { event.preventDefault(); setFilter(query) }}>
             <div className="flex gap-1">
               <Input variant="muted" aria-label={t('搜索提交')} placeholder={t('搜索提交')} value={query.search} onChange={event => setQuery({ ...query, search: event.target.value })} className="h-7 min-w-0 flex-1 text-xs" />
-              <CollapsibleTrigger asChild>
-                <Button type="button" variant="outline" className="h-7 gap-1 px-2 text-xs">
+                <Button type="button" variant="outline" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(v => !v)} className="h-7 gap-1 px-2 text-xs">
                   <SlidersHorizontal className="size-3.5" />
                   {t('筛选条件')}
                   {advancedCount > 0 && <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium text-primary-foreground">{advancedCount}</span>}
                 </Button>
-              </CollapsibleTrigger>
               <Button type="submit" className="h-7 px-3 text-xs">{t('筛选')}</Button>
             </div>
-            <CollapsibleContent className="grid grid-cols-2 gap-1 pt-1">
+            <GitDisclosure open={filtersOpen}>
+            <div className="grid grid-cols-2 gap-1 pt-1">
               <Input variant="muted" aria-label={t('作者')} placeholder={t('作者')} value={query.author} onChange={event => setQuery({ ...query, author: event.target.value })} className="h-7 text-xs" />
               <DatePicker ariaLabel={t('起始日期')} placeholder={t('起始日期')} value={query.since ? new Date(`${query.since}T00:00:00`) : null} onChange={day => setQuery({ ...query, since: day ? `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` : '' })} className="h-7 min-w-0 gap-1 px-2! text-xs" />
               <Input variant="muted" aria-label={t('文件路径')} placeholder={t('文件路径')} value={query.path} onChange={event => setQuery({ ...query, path: event.target.value })} className="col-span-2 h-7 text-xs" />
@@ -226,10 +241,11 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
                 {referenceSelect(query.from || 'HEAD', value => setQuery({ ...query, from: value }), t('历史分支范围'))}
                 <Button type="button" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={() => { const empty = { search: '', author: '', since: '', path: '', from: '' }; setQuery(empty); setFilter(empty) }}>{t('全部分支')}</Button>
               </div>
-            </CollapsibleContent>
+            </div>
+            </GitDisclosure>
           </form>
-        </Collapsible>
-      </div>
+        </div>
+      </GitDisclosure>
       {error && <Alert variant="destructive" className="m-2 w-auto p-2 text-xs"><AlertDescription className="break-words text-xs">{error}</AlertDescription></Alert>}
       <VirtualList items={graph} getItemKey={row => row.commit.hash} estimateSize={40} scrollSelector="[data-git-scroll]" stateRef={logState} renderItem={({ commit, lane, laneColor, before, beforeColors, after, afterColors }) => {
         // 合并提交的 cherry-pick / revert / reset 需要主线父节点序号：选中的行沿用详情区里的 mainline，其余默认 1
@@ -265,6 +281,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
             </HoverCardTrigger>
             <ContextMenuContent className="w-auto min-w-56 whitespace-nowrap">
               <ContextMenuItem onSelect={() => void writeClipboard(commit.hash).then(() => toast.success(t('已复制')), () => toast.error(t('复制失败')))}>{t('复制 Hash')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => void copyMessage(commit)}><Copy className="size-3.5" />{t('复制提交信息')}</ContextMenuItem>
               <ContextMenuItem disabled={busy} onSelect={() => onCompareHead?.(commit)}>{t('与 HEAD 比较')}</ContextMenuItem>
               <ContextMenuSeparator />
               {(['cherry-pick', 'revert'] as const).map(action => <ContextMenuItem key={action} disabled={busy} onSelect={() => execute({ action, ref: commit.hash, mainline: rowMainline }, action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）'))}>{action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）')}</ContextMenuItem>)}
@@ -284,21 +301,21 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
         </HoverCard>
       }} />
       {hasMore && <div className="px-2 pb-1 pt-0.5"><Button variant="ghost" size="sm" className="h-6 w-full justify-center text-xs text-muted-foreground" disabled={loading || loadingMore} onClick={() => void loadMore()}>{loadingMore && <Spinner className="size-3" aria-hidden="true" />}{t('加载更多')}</Button></div>}
-    </div>
-  </div>
+    </GitDisclosure>
+  </GitSection>
 }
 
 /**
  * 贮藏分区：创建贮藏 + 贮藏列表（应用 / 弹出 / 删除）；点某条贮藏由外层在右侧预览区展示变更文件（与提交历史同一套详情）。
  */
-export function GitStashesSection({ status, execute, busy, selectedStash, onSelectStash }: {
+export function GitStashesSection({ status, execute, busy, selectedStash, onSelectStash, open, onOpenChange }: {
   status: GitStatusResult | null
   execute: (action: GitActionInput, description: string) => void; busy: boolean
   selectedStash?: string
   onSelectStash: (stash: GitStashEntry) => void
+  open: boolean; onOpenChange: (open: boolean) => void
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
   const [stashOpen, setStashOpen] = useState(false)
   const [stashMessage, setStashMessage] = useState('')
   const [includeUntracked, setIncludeUntracked] = useState(false)
@@ -309,17 +326,18 @@ export function GitStashesSection({ status, execute, busy, selectedStash, onSele
   }
   function submitStash() {
     setStashOpen(false)
-    setOpen(true)
+    onOpenChange(true)
     execute({ action: 'stash-push', message: stashMessage.trim() || undefined, includeUntracked }, t('贮藏当前改动并清理工作区'))
   }
   const stashes = status?.stashes ?? []
   const noChanges = !status?.changes.length
 
-  return <div>
+  return <GitSection id="stashes" open={open}>
     <SectionHeader
+      section="stashes"
       label={t('贮藏')}
       open={open}
-      onToggle={() => setOpen(v => !v)}
+      onToggle={() => onOpenChange(!open)}
       actions={
         <IconTip label={noChanges ? t('没有可贮藏的改动') : t('贮藏当前更改')}>
           <Button
@@ -335,10 +353,8 @@ export function GitStashesSection({ status, execute, busy, selectedStash, onSele
         </IconTip>
       }
     />
-    <div className={open ? undefined : 'hidden'}>
-      {stashes.length === 0 ? (
-        <p className="px-2 py-1 text-xs text-muted-foreground">{t('还没有贮藏')}</p>
-      ) : (
+    <GitDisclosure open={open}>
+      {stashes.length > 0 && (
         <div>
           {stashes.map(stash => {
             const selected = selectedStash === stash.ref
@@ -376,7 +392,7 @@ export function GitStashesSection({ status, execute, busy, selectedStash, onSele
           })}
         </div>
       )}
-    </div>
+    </GitDisclosure>
     {/* 贮藏当前更改：说明可空（git 会自动补 `WIP on <分支>`），可选连未跟踪文件一起收 */}
     <Dialog open={stashOpen} onOpenChange={setStashOpen}>
       <DialogContent className="sm:max-w-[420px]">
@@ -420,5 +436,5 @@ export function GitStashesSection({ status, execute, busy, selectedStash, onSele
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </div>
+  </GitSection>
 }

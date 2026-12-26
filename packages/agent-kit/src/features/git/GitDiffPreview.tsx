@@ -7,6 +7,7 @@ import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
 import { FileDiffView } from './FileDiffView'
 import { gitPreviewKey, type GitPreviewTarget } from './git-workbench-state'
+import { isImageDiffPath } from './image-diff-state'
 
 /** 一次 diff 读取的结果（连同它属于哪个预览目标，切换文件时用来继续展示上一份内容） */
 type PreviewData = {
@@ -21,7 +22,7 @@ type PreviewData = {
 
 export function GitDiffPreview({ api, workspaceId, repo, target, refreshed, openFile, scrolls, onInsertSnippet, headerStart, headerEnd }: {
   api: NonNullable<AgentApp['api']>; workspaceId: string; repo?: string; target: Exclude<GitPreviewTarget, { kind: 'conflict' }>
-  refreshed: number; openFile: (path: string) => void; scrolls: Map<string, number>
+  refreshed: number; openFile: (path: string, line?: number) => void; scrolls: Map<string, number>
   /** diff 选区气泡「添加到会话」 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 预览头部左右两侧的外部操作（返回列表 / 上一文件 / 下一文件），与路径 / 统计 / 工具条合并成一行 */
@@ -58,7 +59,8 @@ export function GitDiffPreview({ api, workspaceId, repo, target, refreshed, open
       setError('')
     }
     // 服务端工作台自己补未跟踪文件的全文 diff，并返回块级操作所需的指纹。
-    const read = api.gitWorkbench(workspaceId, { view: kind === 'compare' ? 'compare' : 'diff', path, staged, from, to }, repo)
+    const read = isImageDiffPath(path) ? Promise.resolve({ diff: '' } as import('@fizz/git').GitWorkbenchResult)
+      : api.gitWorkbench(workspaceId, { view: kind === 'compare' ? 'compare' : 'diff', path, staged, from, to }, repo)
     void read.then(value => {
       if (disposed) return
       const next: PreviewData = {
@@ -116,7 +118,8 @@ export function GitDiffPreview({ api, workspaceId, repo, target, refreshed, open
         <Alert className="m-3 w-auto"><AlertDescription>{t('差异过大，请使用外部工具查看；块级操作已禁用。')}</AlertDescription></Alert>
       </>
     ) : (
-      <FileDiffView path={data.path} hunks={hunks} toolbar fill rawText={data.diff} highlightPath={data.path} deleted={data.deleted} headerStart={headerStart} headerEnd={headerEnd} onInsertSnippet={onInsertSnippet} onOpenInFiles={data.openPath ? () => openFile(data.openPath!) : undefined} />
+      <FileDiffView path={data.path} hunks={hunks} toolbar fill rawText={data.diff} highlightPath={data.path} deleted={data.deleted} headerStart={headerStart} headerEnd={headerEnd} onInsertSnippet={onInsertSnippet} onOpenInFiles={data.openPath ? (line) => openFile(data.openPath!, line) : undefined}
+        imageSource={{ api, workspaceId, repo, staged, from, to, refreshKey: refreshed }} />
     )}
   </div>
 }

@@ -27,8 +27,10 @@ export interface CommitMessageJob {
 export interface StartCommitMessageJobInput {
   workspaceId: string
   conversationId?: string
-  configId: string
-  modelId: string
+  configId?: string
+  modelId?: string
+  acpAgentId?: string
+  acpModelId?: string
   repo?: string
 }
 
@@ -162,7 +164,14 @@ export function startCommitMessageJob(
   void api
     .generateGitCommitMessage(
       input.workspaceId,
-      { taskId, configId: input.configId, modelId: input.modelId, conversationId: input.conversationId },
+      {
+        taskId,
+        ...(input.configId ? { configId: input.configId } : {}),
+        ...(input.modelId ? { modelId: input.modelId } : {}),
+        ...(input.acpAgentId ? { acpAgentId: input.acpAgentId } : {}),
+        ...(input.acpModelId ? { acpModelId: input.acpModelId } : {}),
+        conversationId: input.conversationId
+      },
       input.repo
     )
     .then((result) => {
