@@ -1,6 +1,7 @@
 "use client";
 
 import { useContext, useLayoutEffect, useRef } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useDrag } from 'react-dnd'
 import { ChevronLeft, ChevronRight, GripVertical } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -52,6 +53,7 @@ export function PanelGroupHeader({ group, edges, actions, focused, canCloseGroup
   }, [id, reserved, reportCrowded])
 
   const tabs = useTabScroll(activeTabId)
+  const reduceMotion = useReducedMotion()
   const overflow = tabs.edges.overflow
   const [, drag] = useDrag<PanelTabDragItem, void>(() => ({
     type: PANEL_TAB_TYPE,
@@ -93,18 +95,29 @@ export function PanelGroupHeader({ group, edges, actions, focused, canCloseGroup
         {arrow(-1)}
         <div ref={tabs.viewport} className="app-no-drag h-full min-w-0 max-w-full overflow-x-auto no-scrollbar">
           <div ref={tabs.strip} className="flex h-full w-max items-center">
-            {tabIds.map((key, index) => (
-              <PanelTabMetaSlot key={key} tabKey={key}>
-                {(meta) => (
-                  <PanelTabItem
-                    tabKey={key} groupId={id} groupTabIds={tabIds} index={index}
-                    active={key === activeTabId} focused={focused} meta={meta} canCloseGroup={canCloseGroup}
-                    onActivate={actions.activateAndSync} onClose={actions.closeAndSync}
-                    onCloseGroup={actions.closeGroupAndSync} onRename={actions.renameTab} onReload={actions.reloadTab}
-                  />
-                )}
-              </PanelTabMetaSlot>
-            ))}
+            <AnimatePresence initial={false}>
+              {tabIds.map((key, index) => (
+                <motion.div
+                  key={key}
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: 'auto', opacity: 1 }}
+                  exit={{ width: 0, opacity: 0 }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                  className="flex h-full shrink-0 items-center overflow-hidden"
+                >
+                  <PanelTabMetaSlot tabKey={key}>
+                    {(meta) => (
+                      <PanelTabItem
+                        tabKey={key} groupId={id} groupTabIds={tabIds} index={index}
+                        active={key === activeTabId} focused={focused} meta={meta} canCloseGroup={canCloseGroup}
+                        onActivate={actions.activateAndSync} onClose={actions.closeAndSync}
+                        onCloseGroup={actions.closeGroupAndSync} onRename={actions.renameTab} onReload={actions.reloadTab}
+                      />
+                    )}
+                  </PanelTabMetaSlot>
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
         </div>
         {arrow(1)}

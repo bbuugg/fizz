@@ -352,6 +352,8 @@ export function alignToTabs(state: PanelState, tabKeys: string[]): PanelState {
 export type PanelLayoutMode =
   | 'single'
   | 'auto'
+  | 'horizontal'
+  | 'vertical'
   | 'cols-1'
   | 'cols-2'
   | 'cols-3'
@@ -363,7 +365,7 @@ export type PanelLayoutMode =
 /** 自动网格的排布方向：横屏优先按列排，竖屏优先按行排 */
 export type PanelLayoutOrientation = 'landscape' | 'portrait'
 
-type GridLayoutMode = Exclude<PanelLayoutMode, 'single' | 'main-right' | 'main-left'>
+type GridLayoutMode = Exclude<PanelLayoutMode, 'single' | 'main-right' | 'main-left' | 'horizontal' | 'vertical'>
 
 /** 按布局树的可视顺序展开全部标签（而不是按 groups 对象的插入顺序） */
 function orderedTabKeys(state: PanelState): string[] {
@@ -413,6 +415,7 @@ function layoutRows(keys: string[], mode: GridLayoutMode, orientation: PanelLayo
  * 自动布局：合并为单组，或把面板内**全部标签各自拆成独立分栏**。
  *
  * - `single`：按可视顺序合并全部标签，保留焦点组与活动标签；
+ * - `horizontal` / `vertical`：全部标签在同一行 / 同一列均分，绝不换行；
  * - 列数模式：每行最多 `cols` 格，行与行上下堆叠；
  * - 行数模式：先按行数算列数，行内横向并排、行间上下堆叠；
  * - `auto`：横屏按方阵优先列，竖屏优先行（窄侧栏里两个标签会自动上下排）。
@@ -449,7 +452,17 @@ export function applyAutoLayout(
   }
 
   let layout: PaneNode
-  if (mode === 'main-right' || mode === 'main-left') {
+  if (mode === 'horizontal' || mode === 'vertical') {
+    // 「横 / 竖等分」是单轴布局，不是固定两列 / 两行的网格；标签再多也不折到另一轴。
+    const leaves = keys.map(makeGroupLeaf)
+    layout = {
+      id: genPaneId(),
+      type: 'split',
+      direction: mode === 'horizontal' ? 'row' : 'col',
+      sizes: leaves.map(() => 1 / leaves.length),
+      children: leaves
+    }
+  } else if (mode === 'main-right' || mode === 'main-left') {
     // 按可视顺序取标签：左主栏用首标签，右主栏用末标签，不因镜像布局打乱顺序。
     const stackOnRight = mode === 'main-right'
     const mainKey = stackOnRight ? keys[0] : keys[keys.length - 1]

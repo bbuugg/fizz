@@ -512,6 +512,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // 应用内快捷键分发：捕获阶段拦下（优先于输入框 / xterm 自己的按键处理）。
   // 输入法组合中 / 长按重复 / 设置页录制中都不参与匹配。
   useEffect(() => {
+    /** 收麦广播：回到按下时那一栏（中途拖分屏 / 切标签后现读会停到别的麦上） */
+    const dispatchVoiceStop = (tabKey: string | null): void => {
+      window.dispatchEvent(
+        new CustomEvent<VoiceShortcutDetail>(APP_EVENTS.voiceStop, { detail: { tabKey } }),
+      );
+    };
+    /** 松开按键（或失焦兜底）：清掉按住状态并把停麦广播出去 */
+    const releaseVoice = (): void => {
+      if (voiceHeldRef.current === null) return;
+      voiceHeldRef.current = null;
+      const tabKey = voiceTabKeyRef.current;
+      voiceTabKeyRef.current = null;
+      dispatchVoiceStop(tabKey);
+    };
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing || e.repeat || isShortcutRecording()) return;
       const hit = findShortcutByEvent(shortcuts, e);
@@ -529,6 +543,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (!voiceShortcutAvailable) return;
         e.preventDefault();
         e.stopPropagation();
+        /*
+         * 上一次 keyup 没收到（窗口失焦 / 系统菜单吞键 / Alt 单独按下）时这里还留着旧的
+         * 按住状态：先补一次停麦，否则下面 start 会被「已在听」挡掉，表现为再按打不开。
+         */
+        releaseVoice();
         voiceHeldRef.current = e.code;
         // 焦点组此刻显示的那个标签：只有它的 Composer 该开麦（分屏时另一栏不能跟着开）
         const tabKey = activeTabKey();
@@ -554,21 +573,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         e.code,
       );
       if (!isMainKey && !isModifier) return;
-      voiceHeldRef.current = null;
       e.preventDefault();
       e.stopPropagation();
-      // 收麦必须回到**按下时**那一栏：中途拖分屏 / 切标签后现读会停到别的麦上
-      const tabKey = voiceTabKeyRef.current;
-      voiceTabKeyRef.current = null;
-      window.dispatchEvent(
-        new CustomEvent<VoiceShortcutDetail>(APP_EVENTS.voiceStop, { detail: { tabKey } })
-      );
+      releaseVoice();
+    };
+    // 失焦 / 页面隐藏时 keyup 不会再来：兜底把麦收掉，别让「按住说话」卡在收音态
+    const onBlur = (): void => releaseVoice();
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "hidden") releaseVoice();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
     // shortcuts 变化要重新挂监听（分发器读的是闭包里的清单）
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -718,7 +740,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               right={<StatusBarNodes app={app} />}
               /*
                 右端 `actions` 槽：**后台任务** + **SFTP 传输**两个清单入口 + **更新指示条**
-                （有事才出现的信息位）+ 文件管理 / 应用日志两颗入口。
+                （有事才出现的信息位）+ 终端 / 文件管理 / 应用日志三颗入口。
                 更新指示条点它只打开设置（不直接下载，理由见 AppUpdateBadge 文件头）。
                 两颗清单徽标放最左（紧贴 spacer）：它们比「有新版本」更常用，点开都是一张
                 清单；靠右留给「定位到别处去」的入口，日志压在最末。

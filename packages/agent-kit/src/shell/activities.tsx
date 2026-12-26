@@ -23,7 +23,8 @@ import {
 } from '@fizz/agent-kit/shared/lib/activity-ids'
 import { useActiveActivityId, useActivityOrder } from '@fizz/agent-kit/shared/lib/activity-state'
 import { useSidebarCollapsed } from '@fizz/agent-kit/shared/lib/sidebar-collapsed'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 
 /**
  * 活动侧边栏面板的 props 契约。
@@ -95,7 +96,7 @@ function pluginActivitySidebar(
   if (cached) return cached
   const Panel = function PluginActivitySidebarHost(props: ActivityPanelProps) {
     const { app } = props
-    const surfaces = usePluginSurfaces(app, app.activeWorkspaceId ?? undefined)
+    const surfaces = usePluginSurfaces(app)
     const surface = surfaces.find(
       (item) => item.pluginId === pluginId && item.kind === 'view' && item.id === surfaceId
     )
@@ -160,7 +161,8 @@ export function useActiveActivity(): {
   const order = useActivityOrder()
   const sidebarCollapsed = useSidebarCollapsed()
   const app = useContext(AppContext)?.app ?? null
-  const surfaces = usePluginSurfaces(app, app?.activeWorkspaceId ?? undefined)
+  const language = useLanguage()
+  const surfaces = usePluginSurfaces(app)
 
   /** 插件在 plugin.json 的 client.activity 里声明的独立入口（图标 + 自己的侧边栏） */
   const pluginActivities = useMemo(() => {
@@ -181,13 +183,13 @@ export function useActiveActivity(): {
       seen.add(id)
       out.push({
         id,
-        label: decl.title,
+        label: localizePluginText(surface.pluginI18n, language, 'activity.title', decl.title),
         icon: pluginActivityIcon(decl.icon),
         sidebar: pluginActivitySidebar(surface.pluginId, decl.surfaceId)
       })
     }
     return out
-  }, [surfaces])
+  }, [surfaces, language])
 
   const activities = useMemo(
     () =>
