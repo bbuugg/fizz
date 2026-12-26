@@ -1,4 +1,4 @@
-/** 防回归：Git 面板正确解析命令输出，并保留可注入的远端执行入口。 */
+/** 防回归：Git 面板不能污染手动终端的环境；正确解析命令输出并保留远端执行入口。 */
 import { describe, expect, it, vi } from 'vitest'
 const simpleGitSpy = vi.hoisted(() => vi.fn())
 vi.mock('simple-git', () => ({ simpleGit: simpleGitSpy }))
@@ -15,10 +15,34 @@ import {
   type GitExec
 } from './git-panel'
 
+describe('Git 提示隔离', () => {
+  it('加载面板不改变宿主环境，仅面板子进程禁用提示并过滤受控变量', async () => {
+    vi.stubEnv('GIT_TERMINAL_PROMPT', undefined)
+    vi.stubEnv('HTTPS_PROXY', 'http://proxy.invalid')
+    vi.stubEnv('EDITOR', 'vim')
+    vi.stubEnv('GIT_DIR', '/other')
+    try {
+      vi.resetModules()
+      const panel = await import('./git-panel')
+      expect(process.env.GIT_TERMINAL_PROMPT).toBeUndefined()
+      vi.stubEnv('GIT_TERMINAL_PROMPT', '1')
+      const env = vi.fn()
+      simpleGitSpy.mockReturnValueOnce({ env })
+      panel.gitPanel(process.cwd())
+      expect(env).toHaveBeenCalledWith(expect.objectContaining({ GIT_TERMINAL_PROMPT: '0', HTTPS_PROXY: 'http://proxy.invalid' }))
+      expect(env.mock.calls[0]?.[0]).not.toHaveProperty('EDITOR')
+      expect(env.mock.calls[0]?.[0]).not.toHaveProperty('GIT_DIR')
+      expect(process.env.GIT_TERMINAL_PROMPT).toBe('1')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
 describe('binary Git blob', () => {
   it('使用 binaryCatFile，绝不把图像当 raw UTF-8 字符串读', async () => {
     const bytes = Buffer.from([0x89, 0xff, 0, 0x80])
-    const client = { outputHandler: vi.fn(), binaryCatFile: vi.fn(async () => bytes), raw: vi.fn() }
+    const client = { env: vi.fn(), outputHandler: vi.fn(), binaryCatFile: vi.fn(async () => bytes), raw: vi.fn() }
     simpleGitSpy.mockReturnValueOnce(client)
     const result = await localGitExec(process.cwd(), ['cat-file', 'blob', 'a'.repeat(40)], { binary: true })
     expect(result.ok).toBe(true)
@@ -175,7 +199,7 @@ describe('commitShow 元信息', () => {
 
 describe('git 的可注入执行层', () => {
   it('simple-git 放行 workbench 跳过交互编辑器用的 core.editor / sequence.editor', () => {
-    simpleGitSpy.mockReturnValue({ outputHandler: vi.fn(), raw: vi.fn() })
+    simpleGitSpy.mockReturnValue({ env: vi.fn(), outputHandler: vi.fn(), raw: vi.fn() })
     gitPanel(process.cwd())
     expect(simpleGitSpy).toHaveBeenCalledWith(
       expect.objectContaining({

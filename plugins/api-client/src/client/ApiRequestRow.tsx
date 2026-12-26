@@ -23,6 +23,7 @@ function ApiRequestRow({
   onDragStart,
   onDragEnd,
   onOpen,
+  onEdit,
   onDuplicate,
   onMoveOut,
   onDelete,
@@ -38,6 +39,7 @@ function ApiRequestRow({
   onDragStart: (e: DragEvent<HTMLDivElement>, payload: DragPayload) => void
   onDragEnd: () => void
   onOpen: () => void
+  onEdit: () => void
   onDuplicate: () => void
   onMoveOut: () => void
   onDelete: () => void
@@ -135,7 +137,7 @@ function ApiRequestRow({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-44">
-        <ContextMenuItem onSelect={onOpen}>
+        <ContextMenuItem onSelect={onEdit}>
           <Pencil className="size-3.5" />
           {t('编辑')}
         </ContextMenuItem>

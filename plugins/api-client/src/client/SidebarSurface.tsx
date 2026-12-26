@@ -56,6 +56,7 @@ import {
   type ApiGroupNode
 } from './client-utils'
 import { ApiGroupRow } from './ApiGroupRow'
+import { SaveRequestDialog } from './SaveRequestDialog'
 import { ApiRequestRow } from './ApiRequestRow'
 import { ApiHistoryGroup } from './ApiHistoryGroup'
 import { UngroupedDropZone } from './UngroupedDropZone'
@@ -94,6 +95,8 @@ function SidebarSurface({ ctx }: { ctx: any }) {
   const [openapiParsed, setOpenapiParsed] = useState<OpenApiImportResult | null>(null)
   const [openapiBusy, setOpenapiBusy] = useState(false)
 
+  const [editing, setEditing] = useState<ApiRequestEntry | null>(null)
+  const [editingBusy, setEditingBusy] = useState(false)
   const [groupDialog, setGroupDialog] = useState<{
     open: boolean
     id?: string
@@ -256,6 +259,26 @@ function SidebarSurface({ ctx }: { ctx: any }) {
       ctx.notify.error(t('导入失败：') + errText(err))
     } finally {
       setOpenapiBusy(false)
+    }
+  }
+
+  const editRequest = async (name: string, groupId?: string) => {
+    if (!editing || editingBusy) return
+    if (name === editing.name && groupId === editing.groupId) {
+      setEditing(null)
+      return
+    }
+    setEditingBusy(true)
+    try {
+      const next = await ctx.rpc('request.edit', { id: editing.id, name, groupId }) as ApiRequestEntry[]
+      setData((prev) => prev ? { ...prev, requests: next } : prev)
+      if (groupId) expandAncestors(groupId)
+      setEditing(null)
+      ctx.notify.success(t('已保存'))
+    } catch (err) {
+      ctx.notify.error(t('保存失败：') + errText(err))
+    } finally {
+      setEditingBusy(false)
     }
   }
 
@@ -550,6 +573,7 @@ function SidebarSurface({ ctx }: { ctx: any }) {
       onDragStart={beginDrag}
       onDragEnd={endDrag}
       onOpen={() => openRequest(r)}
+      onEdit={() => setEditing(r)}
       onDuplicate={() => void duplicateRequest(r)}
       onMoveOut={() => moveOutOfGroup(r)}
       onDelete={() => setDeleteRequestTarget(r)}
@@ -715,6 +739,18 @@ function SidebarSurface({ ctx }: { ctx: any }) {
           onClearHistory={() => void clearHistory()}
         />
       </div>
+
+      <SaveRequestDialog
+        ctx={ctx}
+        editing
+        open={!!editing}
+        onOpenChange={(open) => { if (!open && !editingBusy) setEditing(null) }}
+        groups={groups}
+        defaultName={editing?.name ?? ''}
+        defaultGroupId={editing?.groupId}
+        saving={editingBusy}
+        onConfirm={editRequest}
+      />
 
       <Dialog open={curlOpen} onOpenChange={setCurlOpen}>
         <DialogContent className="sm:max-w-md">

@@ -14,17 +14,11 @@
  *    而 simple-git 的 raw()/各 typed API 只回 stdout —— 面板的 `output` 字段会变成空串。
  *    所以 `git()` 里用 outputHandler 把 stderr 流拼接进 GitRun，行为与 execFile 时代一致。
  *
- * 2. **simple-git 4.x 默认剥离所有 `GIT_*` 环境变量**（防 env 注入的安全守卫），且
- *    `.env()` 是显式供给：受控键（EDITOR / PAGER / GIT_* 等）只要出现在显式 env 里
- *    就直接抛错 —— 而哪些键存在取决于部署机器，逐个白名单不可靠。所以这里**不动
- *    `.env()`**（子进程继承完整 process.env，守卫只做静默剥离），需要的变量在
- *    进程级兜底 + `allowEnvironment` 放行。代价是其余 `GIT_*`（GIT_DIR / GIT_ASKPASS
- *    等）不再透传 —— 对面板的非交互命令这是更安全的选择，需要它们的场景应该配 git config。
+ * 2. simple-git 4.x 的 `.env()` 替换整个环境，显式传入受控键会抛错。用库自己的
+ *    判定过滤宿主环境，保留 PATH、HOME、代理等普通变量，只放行下面的提示开关。
  *
- * 3. **`GIT_TERMINAL_PROMPT=0` 在模块加载时兜底写进 process.env**：面板没有 TTY，
- *    Linux 上 git 的凭据提示会直接读 /dev/tty 把 HTTP 请求挂死，必须禁掉。只在未设置时
- *    兜底（尊重部署方的显式配置）；副作用是同进程的内置终端里的 git 也禁用终端提示 ——
- *    Windows 上凭据走 GCM 弹窗不受影响，纯终端提示的场景本来也该配 credential helper。
+ * 3. 面板没有 TTY，Git 读 /dev/tty 可能挂死请求。只给子进程禁用提示，绝不写
+ *    process.env，否则同进程启动的交互终端也会继承禁用状态。
  *
  * 4. **status 仍用 `--porcelain=v2` + 自有解析器**（见 status route 的 parseStatus），
  *    没换成 simple-git 的 `status()`：它的解析器走 porcelain v1，对「刚 init 还没有
@@ -37,13 +31,9 @@
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
+import { isGuardedEnvKey } from '@simple-git/argv-parser'
 import { simpleGit, type SimpleGit } from 'simple-git'
 import type { GitBranchTracking, GitCommitDiffResult, GitCommitFileStat, GitLogResult, GitTagRef } from './types'
-
-// 见头注释第 3 条：进程级兜底禁用 git 的终端凭据提示
-if (process.env.GIT_TERMINAL_PROMPT === undefined) {
-  process.env.GIT_TERMINAL_PROMPT = '0'
-}
 
 /** 单条 git 命令的空闲超时（stdout/stderr 有输出就重置）：防凭据 / ssh 提示把请求挂死 */
 const GIT_TIMEOUT_MS = 300_000
@@ -131,7 +121,6 @@ export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS, signal
     // `-c sequence.editor=true` 跳过交互编辑器；simple-git 4.x 默认拦截这两个配置键
     // （防命令执行），这里只显式放行这两个受控键，其余 unsafe 配置仍保持拦截。
     allowConfig: ['core.editor', 'sequence.editor'],
-    // 进程级已兜底 GIT_TERMINAL_PROMPT（见头注释第 2/3 条），这里放行让它穿透守卫
     allowEnvironment: ['GIT_TERMINAL_PROMPT'],
     timeout: { block: timeoutMs },
     // simple-git 默认只在「退出码≠0 且 stderr 非空」时报错 —— 而 show-ref --quiet /
@@ -145,6 +134,8 @@ export function gitPanel(cwd: string, timeoutMs: number = GIT_TIMEOUT_MS, signal
       return error
     }
   })
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !isGuardedEnvKey(key)))
+  client.env({ ...env, GIT_TERMINAL_PROMPT: '0' })
   return client
 }
 
@@ -186,7 +177,9 @@ export const localGitExec: GitExec = async (cwd, args, opts) => {
 function gitWithInput(cwd: string, args: string[], opts: NonNullable<Parameters<GitExec>[2]>): Promise<GitRun> {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) return resolve({ ok: false, stdout: '', stderr: 'Git operation canceled' })
-    const child = spawn('git', ['-c', 'core.quotePath=false', ...args], { cwd, windowsHide: true, stdio: 'pipe' })
+    const child = spawn('git', ['-c', 'core.quotePath=false', ...args], {
+      cwd, windowsHide: true, stdio: 'pipe', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    })
     let stdout = ''
     let stderr = ''
     let error = ''

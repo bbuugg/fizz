@@ -26,6 +26,7 @@ interface SaveRequestDialogProps {
   groups: ApiGroup[]
   defaultName: string
   defaultGroupId?: string
+  editing?: boolean
   saving?: boolean
   onConfirm: (name: string, groupId: string | undefined) => void | Promise<void>
 }
@@ -43,6 +44,7 @@ function SaveRequestDialog({
   groups,
   defaultName,
   defaultGroupId,
+  editing,
   saving,
   onConfirm
 }: SaveRequestDialogProps) {
@@ -114,7 +116,7 @@ function SaveRequestDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-base uppercase tracking-wide">{t("保存请求")}</DialogTitle>
+          <DialogTitle className="text-base uppercase tracking-wide">{editing ? t("编辑请求") : t("保存请求")}</DialogTitle>
           <DialogDescription>{t("保存到分组后可在侧边栏里再次打开。")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
@@ -122,6 +124,7 @@ function SaveRequestDialog({
             <Label htmlFor="api-request-save-name">{t("请求名称")}</Label>
             <Input
               variant="muted"
+              autoFocus
               id="api-request-save-name"
               value={dialogName}
               placeholder={t("留空则显示为「方法 + 地址」")}

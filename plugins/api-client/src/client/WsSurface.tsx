@@ -20,7 +20,8 @@ import { errText, HostIcon, requestTabIcon, useApiData } from './common'
 import { SaveRequestDialog } from './SaveRequestDialog'
 import { KeyValueTable } from './KeyValueTable'
 import { emptyHeader, normalizeHeaders, pairsToHeaders } from './client-utils'
-import type { ApiHeaderPair, ApiRequestEntry, WsEvent } from '../shared/types'
+import { useRequestSave } from './use-request-save'
+import type { ApiHeaderPair, WsEvent } from '../shared/types'
 
 // ---------- WebSocket 调试页 ----------
 
@@ -57,11 +58,6 @@ function WsSurface({ ctx }: { ctx: any }) {
   const [headers, setHeaders] = useState<ApiHeaderPair[]>([emptyHeader()])
   const [subprotocolsText, setSubprotocolsText] = useState('')
   const [rejectUnauthorized, setRejectUnauthorized] = useState(true)
-  const [dirty, setDirty] = useState(false)
-  const dirtyRef = useRef(false)
-  dirtyRef.current = dirty
-  const [saving, setSaving] = useState(false)
-  const [saveOpen, setSaveOpen] = useState(false)
 
   const [status, setStatus] = useState<'idle' | 'connecting' | 'open' | 'closed'>('idle')
   const [log, setLog] = useState<WsLogEntry[]>([])
@@ -71,7 +67,6 @@ function WsSurface({ ctx }: { ctx: any }) {
   const socketRef = useRef<any>(null)
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
-  const initialIdsRef = useRef<Set<string>>(new Set())
 
   const appendLog = useCallback((kind: WsLogEntry['kind'], text: string) => {
     setLog((prev) => [...prev.slice(-499), { id: crypto.randomUUID(), kind, text, at: Date.now() }])
@@ -79,7 +74,6 @@ function WsSurface({ ctx }: { ctx: any }) {
 
   useEffect(() => {
     if (!data || initialized) return
-    initialIdsRef.current = new Set(data.requests.map((r) => r.id))
     const requestId = typeof params.requestId === 'string' ? params.requestId : ''
     if (requestId) {
       const req = data.requests.find((r) => r.id === requestId)
@@ -131,49 +125,10 @@ function WsSurface({ ctx }: { ctx: any }) {
       .map((s) => s.trim())
       .filter(Boolean)
 
-  const persistRequest = async (nextName: string, nextGroupId: string | undefined) => {
-    if (saving) return
-    setSaving(true)
-    try {
-      const list = (await ctxRef.current.rpc('request.save', {
-        request: {
-          id: savedId ?? '',
-          name: nextName.trim(),
-          method: 'WS',
-          protocol: 'ws',
-          url: url.trim(),
-          headers,
-          body: '',
-          bodyType: 'none',
-          bodyUrlencoded: [],
-          bodyFormFields: [],
-          subprotocols: subprotocols(),
-          rejectUnauthorized,
-          ...(nextGroupId ? { groupId: nextGroupId } : { groupId: '' })
-        }
-      })) as ApiRequestEntry[]
-      const created = savedId
-        ? list.find((r) => r.id === savedId)
-        : list.find((r) => !initialIdsRef.current.has(r.id))
-      if (created) {
-        setSavedId(created.id)
-        initialIdsRef.current.add(created.id)
-      }
-      setDirty(false)
-      ctxRef.current.notify.success(t("已保存"))
-    } catch (err) {
-      ctxRef.current.notify.error(t("保存失败：") + errText(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const confirmSaveDialog = async (nextName: string, nextGroupId: string | undefined) => {
-    setName(nextName)
-    setGroupId(nextGroupId)
-    setSaveOpen(false)
-    await persistRequest(nextName, nextGroupId)
-  }
+  const { saving, saveOpen, setSaveOpen, save, confirmSaveDialog } = useRequestSave(ctx, initialized, {
+    id: savedId ?? '', name, method: 'WS', protocol: 'ws', url: url.trim(), headers,
+    body: '', bodyType: 'none', subprotocols: subprotocols(), rejectUnauthorized
+  }, setName, setSavedId)
 
   const handleEvent = (ev: WsEvent) => {
     if (ev.type === 'open') {
@@ -282,25 +237,30 @@ function WsSurface({ ctx }: { ctx: any }) {
     status === 'open' ? t("已连接") : status === 'connecting' ? t("连接中…") : status === 'closed' ? t("已断开") : t("未连接")
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div
+      className="flex h-full min-h-0 flex-col bg-background"
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault()
+          save()
+        }
+      }}
+    >
       <div className="flex flex-col gap-2 border-b p-3">
         <div className="flex items-center gap-2">
           <Input variant="muted"
             className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm font-semibold"
             value={name}
             placeholder={t("连接名称")}
-            onChange={(e) => {
-              setName(e.target.value)
-              setDirty(true)
-            }}
+            onChange={(e) => setName(e.target.value)}
           />
           <Badge variant={status === 'open' ? 'secondary' : 'outline'} className="shrink-0">{statusLabel}</Badge>
           <Button
             size="sm"
             variant="outline"
             className="h-8 shrink-0 gap-1.5"
-            disabled={saving}
-            onClick={() => setSaveOpen(true)}
+            disabled={!initialized || saving}
+            onClick={save}
           >
             {saving ? <Spinner className="size-3.5" /> : <Save className="size-3.5" />}
             <span>{t("保存")}</span>
@@ -311,10 +271,7 @@ function WsSurface({ ctx }: { ctx: any }) {
             className="h-8 flex-1 font-mono text-xs"
             value={url}
             placeholder="wss://echo.websocket.org"
-            onChange={(e) => {
-              setUrl(e.target.value)
-              setDirty(true)
-            }}
+            onChange={(e) => setUrl(e.target.value)}
           />
           {status === 'open' || status === 'connecting' ? (
             <Button size="sm" variant="destructive" onClick={disconnect}>{' '}{t("断开")}{' '}</Button>
@@ -339,10 +296,7 @@ function WsSurface({ ctx }: { ctx: any }) {
               <KeyValueTable
                 t={t}
                 rows={headers}
-                onChange={(next) => {
-                  setHeaders(next)
-                  setDirty(true)
-                }}
+                onChange={setHeaders}
                 keyPlaceholder={t("Header 名称")}
                 valuePlaceholder={t("Header 值")}
               />
@@ -354,20 +308,14 @@ function WsSurface({ ctx }: { ctx: any }) {
                 className="h-8 font-mono text-xs"
                 value={subprotocolsText}
                 placeholder={t("例如：graphql-ws, graphql-transport-ws")}
-                onChange={(e) => {
-                  setSubprotocolsText(e.target.value)
-                  setDirty(true)
-                }}
+                onChange={(e) => setSubprotocolsText(e.target.value)}
               />
             </div>
             <div className="flex items-center gap-2">
               <Switch
                 id="api-ws-tls"
                 checked={rejectUnauthorized}
-                onCheckedChange={(checked: boolean) => {
-                  setRejectUnauthorized(checked)
-                  setDirty(true)
-                }}
+                onCheckedChange={setRejectUnauthorized}
               />
               <Label htmlFor="api-ws-tls">{t("校验 TLS 证书（关闭后可连接 wss 自签证书）")}</Label>
             </div>

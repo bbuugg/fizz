@@ -167,6 +167,7 @@ export function git(args: string[], options: GitRunOptions = {}): Promise<GitRun
 
     child = spawn('git', [...configArgs, ...args], {
       cwd: options.cwd,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     })

@@ -354,6 +354,7 @@ describe('createLocalBackend · 命令执行', () => {
 
     const options = vi.mocked(spawn).mock.calls[0]?.[2] as { env?: NodeJS.ProcessEnv }
     expect(options.env?.ELECTRON_RUN_AS_NODE).toBe('1')
+    expect(options.env?.GIT_TERMINAL_PROMPT).toBe('0')
   })
 })
 

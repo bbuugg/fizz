@@ -145,13 +145,9 @@ export function resolveShellSpawn(
           `[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;${command}`
         ]
     : ['-lc', command]
-  const env =
-    isWin && useBash
-      ? {
-          ...process.env,
-          PATH: `${join(dirname(bashPath!), '..', 'usr', 'bin')};${process.env.PATH ?? ''}`
-        }
-      : process.env
+  // Agent 前台和后台命令都没有交互终端，不让 Git 等待凭据输入。
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  if (isWin && useBash) env.PATH = `${join(dirname(bashPath!), '..', 'usr', 'bin')};${process.env.PATH ?? ''}`
   return { shellCmd, shellArgs, env, isWin }
 }
 

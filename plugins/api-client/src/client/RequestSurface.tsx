@@ -52,8 +52,7 @@ import type {
   ApiBodyType,
   ApiFormField,
   ApiHeaderPair,
-  ApiHttpResponse,
-  ApiRequestEntry
+  ApiHttpResponse
 } from '../shared/types'
 
 /** 响应面板高度占比的默认值与上下限（拖动分隔条时按此范围夹取） */
@@ -413,10 +412,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
             <KeyValueTable
               t={t}
               rows={headers}
-              onChange={(next) => {
-                setHeaders(next)
-                markDirty()
-              }}
+              onChange={setHeaders}
               keyPlaceholder={t("Header 名称")}
               valuePlaceholder={t("Header 值")}
             />
@@ -442,10 +438,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
                 <MonacoEditor
                   value={body}
                   language={bodyLang}
-                  onChange={(value: string) => {
-                    setBody(value)
-                    markDirty()
-                  }}
+                  onChange={setBody}
                   showHeader
                 />
               </div>
@@ -454,10 +447,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
               <KeyValueTable
                 t={t}
                 rows={urlencoded}
-                onChange={(next) => {
-                  setUrlencoded(next)
-                  markDirty()
-                }}
+                onChange={setUrlencoded}
                 keyPlaceholder={t("字段名")}
                 valuePlaceholder={t("字段值")}
               />
@@ -466,10 +456,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
               <FormFieldTable
                 rows={formFields}
                 ctx={ctx}
-                onChange={(next) => {
-                  setFormFields(next)
-                  markDirty()
-                }}
+                onChange={setFormFields}
               />
             )}
           </TabsContent>

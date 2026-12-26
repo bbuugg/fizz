@@ -25,6 +25,7 @@ export const en = {
   "保存到分组后可在侧边栏里再次打开。": "Saved to a group and can be reopened from the sidebar.",
   "保存失败：": "Save failed: ",
   "保存并关闭": "Save and close",
+  "编辑请求": "Edit request",
   "保存请求": "Save request",
   "值": "Value",
   "关闭后未保存的修改会丢失。": "Unsaved changes will be lost when closing.",

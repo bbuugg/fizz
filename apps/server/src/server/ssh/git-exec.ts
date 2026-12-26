@@ -9,8 +9,7 @@
  *   SSH 账号跑 git 会撞上 `detected dubious ownership`，连 `rev-parse` 都失败。
  *   逐条命令放行，而不是让用户去远端执行 `git config --global --add safe.directory`
  *   ——那是主机级状态，且每登记一个新目录都得再加一次，初始化完照样"不能用"；
- * - `GIT_TERMINAL_PROMPT=0`：面板没有 TTY，凭据提示会把请求挂死（本地是进程级兜底，
- *   远端进程不继承本机环境，必须每次显式带上）。
+ * - `GIT_TERMINAL_PROMPT=0`：与本地面板一样，逐条命令禁用终端提示，避免等待凭据。
  *
  * 输出上限 16MB：status / diff 在超大仓库里可能很长，远端 exec 只保留**最后** maxBytes
  * 字符；面板本来就会对 diff（400k）与改动列表（2000 条）做截断，这里只防内存爆掉。
