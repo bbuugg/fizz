@@ -14,8 +14,10 @@
  *
  * 它负责把普通 React 源码打成宿主能直接 `new Function` 执行的单文件 `client.js`：
  * - 单文件 IIFE，无顶层 `import` / `export`；
- * - `react` / `react-dom` / `@fizz/ui/*` / `cn` / `MonacoEditor` / `useDragResize`
- *   映射到宿主注入的 `host`，不重复打包 React；
+ * - `react` / `react-dom` / `cn` / `MonacoEditor` / `useDragResize` 映射到宿主注入的
+ *   `host`；整个 `@fizz/ui`（根入口与子路径）与 `lucide-react` 作为外部模块分别接到
+ *   `host.ui` / `host.icons` 命名空间，不重复打包 React / UI / 图标，也不需要逐个组件
+ *   维护映射表；
  * - 其它 npm 依赖（如 `three`）正常从插件根 `node_modules` 解析并打进产物；
  * - CSS 自动内联成 `host.injectStyle('<css>')`；
  * - 顶层同步注册 `window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => ...)`；
@@ -120,83 +122,38 @@ async function reactExportNames() {
   }
 }
 
-/** `@fizz/ui/<模块>` → 宿主 `host.ui` 里对应组件名（与 plugin-client.ts 的模块表一一对应） */
-const HOST_UI_SHIMS = {
-  badge: ['Badge'],
-  button: ['Button'],
-  card: [
-    'Card',
-    'CardAction',
-    'CardContent',
-    'CardDescription',
-    'CardFooter',
-    'CardHeader',
-    'CardTitle'
-  ],
-  'date-picker': ['DatePicker'],
-  dialog: [
-    'Dialog',
-    'DialogClose',
-    'DialogContent',
-    'DialogDescription',
-    'DialogFooter',
-    'DialogHeader',
-    'DialogTitle'
-  ],
-  input: ['Input'],
-  label: ['Label'],
-  progress: ['Progress'],
-  'scroll-area': ['ScrollArea'],
-  select: ['Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue'],
-  separator: ['Separator'],
-  'settings-navigation': [
-    'SettingsActionRow',
-    'SettingsChoiceList',
-    'SettingsChoiceSheet',
-    'SettingsDetailHeader',
-    'SettingsGroup',
-    'SettingsNavList',
-    'SettingsPage',
-    'SettingsRow',
-    'SettingsSectionGroup',
-    'SettingsSubpageHeader',
-    'SettingsSwitchRow',
-    'SettingsValueRow'
-  ],
-  skeleton: ['Skeleton'],
-  spinner: ['Spinner'],
-  switch: ['Switch'],
-  table: ['Table', 'TableBody', 'TableCell', 'TableHead', 'TableHeader', 'TableRow'],
-  tabs: ['Tabs', 'TabsContent', 'TabsList', 'TabsTrigger'],
-  textarea: ['Textarea'],
-  popover: [
-    'Popover',
-    'PopoverAnchor',
-    'PopoverContent',
-    'PopoverDescription',
-    'PopoverHeader',
-    'PopoverPanelHeader',
-    'PopoverTitle',
-    'PopoverTrigger'
-  ],
-  calendar: ['Calendar', 'CalendarDayButton'],
-  'toggle-group': ['ToggleGroup', 'ToggleGroupItem'],
-  tooltip: ['Tooltip', 'TooltipTrigger', 'TooltipContent', 'TooltipProvider'],
-  chart: [
-    'ChartContainer',
-    'ChartTooltip',
-    'ChartTooltipContent',
-    'ChartLegend',
-    'ChartLegendContent'
-  ],
-  trace: [
-    'Trace',
-    'TraceCollapsibleTrigger',
-    'TraceDescription',
-    'TraceIcon',
-    'TraceLine',
-    'TraceTitle'
-  ]
+/**
+ * `@fizz/ui` 整包（根入口与任意子路径）都走宿主注入的命名空间对象，**不逐个组件维护映射**：
+ * 宿主 `host.ui` 就是 `import('@fizz/ui')` 的完整命名空间（见 plugin-client.ts），
+ * 插件里 `import { Button } from '@fizz/ui'` 或旧的 `@fizz/ui/button` 都解析成
+ * `__FIZZ_HOST_UI__.Button`；新增组件只要从 `packages/ui/src/index.ts` 导出即可。
+ */
+export const HOST_UI_GLOBAL = '__FIZZ_HOST_UI__'
+
+export function isHostUiModule(id) {
+  return id === '@fizz/ui' || id.startsWith('@fizz/ui/')
+}
+
+/**
+ * 图标同理：`lucide-react` 整包走宿主注入的 `host.icons`（完整命名空间），
+ * 插件用任意图标都不需要另装依赖，也不必维护常用图标白名单。
+ */
+export const HOST_ICONS_GLOBAL = '__FIZZ_HOST_ICONS__'
+
+export function isHostIconModule(id) {
+  return id === 'lucide-react'
+}
+
+/** Vite lib 构建的 external / globals：把 @fizz/ui 与 lucide-react 接到宿主命名空间对象上 */
+export const PLUGIN_ROLLUP_OPTIONS = {
+  external: (id) => isHostUiModule(id) || isHostIconModule(id),
+  output: {
+    globals: (id) => {
+      if (isHostUiModule(id)) return HOST_UI_GLOBAL
+      if (isHostIconModule(id)) return HOST_ICONS_GLOBAL
+      return id
+    }
+  }
 }
 
 async function rechartsExportNames() {
@@ -258,14 +215,6 @@ export const flushSync = __RD.flushSync;
 export const version = __RD.version;`
 }
 
-/** 生成某个 `@fizz/ui/*` 模块的 shim */
-function hostUiShimCode(names) {
-  return [
-    'const __ui = __FIZZ_HOST__.ui;',
-    ...names.map((name) => `export const ${name} = __ui.${name};`)
-  ].join('\n')
-}
-
 /** 生成 `@fizz/agent-kit/shared/lib/utils` 的 shim */
 function hostCnShimCode() {
   return 'export const cn = __FIZZ_HOST__.lib.cn;'
@@ -298,9 +247,6 @@ export async function hostShimPlugin() {
       'export const SegmentedToggle = __FIZZ_HOST__.SegmentedToggle;'
     ]
   ])
-  for (const [subpath, names] of Object.entries(HOST_UI_SHIMS)) {
-    shims.set(`@fizz/ui/${subpath}`, hostUiShimCode(names))
-  }
   shims.set('recharts', rechartsShimCode(await rechartsExportNames()))
   const prefix = '\0fizz-host:'
   return {
@@ -353,6 +299,8 @@ export function wrapBundle(id, code, css) {
   ]
   if (css) lines.push(`  __FIZZ_HOST__.injectStyle(${JSON.stringify(css)});`)
   lines.push(
+    `  var ${HOST_UI_GLOBAL} = __FIZZ_HOST__.ui;`,
+    `  var ${HOST_ICONS_GLOBAL} = __FIZZ_HOST__.icons;`,
     code,
     `  var __m = __fizzModule;`,
     `  if (__m && typeof __m.render !== 'function' && __m.default) {`,
@@ -438,6 +386,7 @@ export async function fizzPluginPreset(opts = {}) {
       target: 'es2020',
       // 图片 / 字体 / SVG 一律内联成 data URI，产物保持单文件
       assetsInlineLimit: 64 * 1024 * 1024,
+      rollupOptions: PLUGIN_ROLLUP_OPTIONS,
       lib: {
         entry,
         formats: ['iife'],

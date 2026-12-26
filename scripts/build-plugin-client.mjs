@@ -23,6 +23,7 @@ import { build as viteBuild } from 'vite'
 import {
   hostShimPlugin,
   PLUGIN_BUILD_DEFINE,
+  PLUGIN_ROLLUP_OPTIONS,
   readPluginId,
   validateBundle,
   wrapBundle
@@ -72,6 +73,7 @@ async function bundleWithVite(dir, entryFile) {
       target: 'es2020',
       // 图片 / 字体 / SVG 一律内联成 data URI，产物保持单文件
       assetsInlineLimit: 64 * 1024 * 1024,
+      rollupOptions: PLUGIN_ROLLUP_OPTIONS,
       lib: {
         entry: resolve(dir, entryFile),
         formats: ['iife'],

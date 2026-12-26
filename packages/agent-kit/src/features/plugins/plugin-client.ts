@@ -19,8 +19,8 @@
  * ```
  *
  * 用仓库的 `npm run build:plugins` 从项目源码（`client.tsx` / `package.json`）打包时，
- * 构建脚本会自动生成这层外壳，并把 `react` / `react/jsx-runtime` / `@fizz/ui/*` 等
- * import 映射到宿主模块表（见 `scripts/build-plugin-client.mjs`）。author 按普通
+ * 构建脚本会自动生成这层外壳，并把 `react` / `react/jsx-runtime` / `@fizz/ui*` /
+ * `lucide-react` 等 import 映射到宿主模块表（见 `scripts/build-plugin-client.mjs`）。author 按普通
  * React 项目写 `import { useState } from 'react'` 即可，不需要手动写这段外壳。
  *
  * - 顶层**同步**注册（异步注册一律视为失败：宿主只等这一次 `new Function` 执行完）；
@@ -47,114 +47,8 @@
 import * as React from 'react'
 import * as ReactDOM from 'react-dom'
 import * as Recharts from 'recharts'
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  Circle,
-  CircleCheck,
-  CircleDot,
-  CircleX,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCw,
-  Search,
-  Settings2,
-  Square,
-  Trash2,
-  X
-} from 'lucide-react'
-import { Badge } from '@fizz/ui/badge'
-import { Button } from '@fizz/ui/button'
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle
-} from '@fizz/ui/card'
-import { DatePicker } from '@fizz/ui/date-picker'
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@fizz/ui/dialog'
-import { Input } from '@fizz/ui/input'
-import { Label } from '@fizz/ui/label'
-import { Calendar, CalendarDayButton } from '@fizz/ui/calendar'
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent
-} from '@fizz/ui/chart'
-import {
-  Popover,
-  PopoverAnchor,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverPanelHeader,
-  PopoverTitle,
-  PopoverTrigger
-} from '@fizz/ui/popover'
-import { ToggleGroup, ToggleGroupItem } from '@fizz/ui/toggle-group'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@fizz/ui/tooltip'
-import { Progress } from '@fizz/ui/progress'
-import { ScrollArea } from '@fizz/ui/scroll-area'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@fizz/ui/select'
-import { Separator } from '@fizz/ui/separator'
-import {
-  SettingsActionRow,
-  SettingsChoiceList,
-  SettingsChoiceSheet,
-  SettingsDetailHeader,
-  SettingsGroup,
-  SettingsNavList,
-  SettingsPage,
-  SettingsRow,
-  SettingsSectionGroup,
-  SettingsSubpageHeader,
-  SettingsSwitchRow,
-  SettingsValueRow
-} from '@fizz/ui/settings-navigation'
-import { Skeleton } from '@fizz/ui/skeleton'
-import { Spinner } from '@fizz/ui/spinner'
-import { Switch } from '@fizz/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@fizz/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
-import { Textarea } from '@fizz/ui/textarea'
-import {
-  Trace,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle
-} from '@fizz/ui/trace'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import type { PluginClientI18n, PluginClientLanguage, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
+import type { PluginClientI18n, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 export type { PluginClientI18n } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import {
   registerPluginToolViews,
@@ -166,24 +60,24 @@ import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
 import type { WorkbenchSocket } from '@fizz/agent-client/host'
 
-/** 插件常用图标（bundle 也可以自己打包 lucide，这里只是省事） */
-const PLUGIN_ICONS = {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  Circle,
-  CircleCheck,
-  CircleDot,
-  CircleX,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCw,
-  Search,
-  Settings: Settings2,
-  Square,
-  Trash2,
-  X
+/** 宿主 UI 命名空间：直接是 `@fizz/ui` 根入口的全部导出（新组件无需改任何清单） */
+type HostUi = typeof import('@fizz/ui')
+/** 宿主图标命名空间：`lucide-react` 的全部导出（任意图标都可以直接 import，无需白名单） */
+type HostIcons = typeof import('lucide-react')
+
+/**
+ * 懒加载整个 `@fizz/ui` / `lucide-react`（异步 chunk）：不把主界面没用到的基础组件与
+ * 图标塞进首屏包，同时保证插件用到任意组件 / 图标时都有对应代码与 CSS。
+ */
+let hostUiPromise: Promise<HostUi> | undefined
+function loadHostUi(): Promise<HostUi> {
+  hostUiPromise ??= import('@fizz/ui')
+  return hostUiPromise
+}
+let hostIconsPromise: Promise<HostIcons> | undefined
+function loadHostIcons(): Promise<HostIcons> {
+  hostIconsPromise ??= import('lucide-react')
+  return hostIconsPromise
 }
 
 /** 传给插件 bundle 的模块表（**唯一**依赖来源，插件不该自带这些） */
@@ -194,97 +88,18 @@ export interface PluginClientHost {
   ReactDOM: typeof ReactDOM
   /** `React.createElement` 的别名，写起来短一点 */
   h: typeof React.createElement
-  ui: {
-    Badge: typeof Badge
-    Button: typeof Button
-    Card: typeof Card
-    CardAction: typeof CardAction
-    CardContent: typeof CardContent
-    CardDescription: typeof CardDescription
-    CardFooter: typeof CardFooter
-    CardHeader: typeof CardHeader
-    CardTitle: typeof CardTitle
-    DatePicker: typeof DatePicker
-    /**
-     * 弹窗全套（radix + 宿主样式，Portal 到 `document.body`）。
-     *
-     * 为什么必须由宿主给：自绘遮罩会漏掉 focus trap / `Esc` / 滚动锁，
-     * 而这些在一个 200px 宽的侧栏里出问题时最难查。
-     */
-    Dialog: typeof Dialog
-    DialogClose: typeof DialogClose
-    DialogContent: typeof DialogContent
-    DialogDescription: typeof DialogDescription
-    DialogFooter: typeof DialogFooter
-    DialogHeader: typeof DialogHeader
-    DialogTitle: typeof DialogTitle
-    Input: typeof Input
-    Label: typeof Label
-    Progress: typeof Progress
-    ScrollArea: typeof ScrollArea
-    Select: typeof Select
-    SelectContent: typeof SelectContent
-    SelectItem: typeof SelectItem
-    SelectTrigger: typeof SelectTrigger
-    SelectValue: typeof SelectValue
-    Separator: typeof Separator
-    SettingsActionRow: typeof SettingsActionRow
-    SettingsChoiceList: typeof SettingsChoiceList
-    SettingsChoiceSheet: typeof SettingsChoiceSheet
-    SettingsDetailHeader: typeof SettingsDetailHeader
-    SettingsGroup: typeof SettingsGroup
-    SettingsNavList: typeof SettingsNavList
-    SettingsPage: typeof SettingsPage
-    SettingsRow: typeof SettingsRow
-    SettingsSectionGroup: typeof SettingsSectionGroup
-    SettingsSubpageHeader: typeof SettingsSubpageHeader
-    SettingsSwitchRow: typeof SettingsSwitchRow
-    SettingsValueRow: typeof SettingsValueRow
-    Skeleton: typeof Skeleton
-    Spinner: typeof Spinner
-    Switch: typeof Switch
-    Table: typeof Table
-    TableBody: typeof TableBody
-    TableCell: typeof TableCell
-    TableHead: typeof TableHead
-    TableHeader: typeof TableHeader
-    TableRow: typeof TableRow
-    Tabs: typeof Tabs
-    TabsContent: typeof TabsContent
-    TabsList: typeof TabsList
-    TabsTrigger: typeof TabsTrigger
-    Textarea: typeof Textarea
-    Popover: typeof Popover
-    PopoverAnchor: typeof PopoverAnchor
-    PopoverContent: typeof PopoverContent
-    PopoverDescription: typeof PopoverDescription
-    PopoverHeader: typeof PopoverHeader
-    PopoverPanelHeader: typeof PopoverPanelHeader
-    PopoverTitle: typeof PopoverTitle
-    PopoverTrigger: typeof PopoverTrigger
-    Calendar: typeof Calendar
-    CalendarDayButton: typeof CalendarDayButton
-    ToggleGroup: typeof ToggleGroup
-    ToggleGroupItem: typeof ToggleGroupItem
-    Tooltip: typeof Tooltip
-    TooltipTrigger: typeof TooltipTrigger
-    TooltipContent: typeof TooltipContent
-    TooltipProvider: typeof TooltipProvider
-    ChartContainer: typeof ChartContainer
-    ChartTooltip: typeof ChartTooltip
-    ChartTooltipContent: typeof ChartTooltipContent
-    ChartLegend: typeof ChartLegend
-    ChartLegendContent: typeof ChartLegendContent
-    Trace: typeof Trace
-    TraceCollapsibleTrigger: typeof TraceCollapsibleTrigger
-    TraceDescription: typeof TraceDescription
-    TraceIcon: typeof TraceIcon
-    TraceLine: typeof TraceLine
-    TraceTitle: typeof TraceTitle
-  }
+  /**
+   * `@fizz/ui` 根入口的完整命名空间。插件构建产物把 `@fizz/ui` 及子路径整体当成
+   * 外部模块，从这里按属性取组件，所以不需要任何逐组件映射表。
+   */
+  ui: HostUi
   /** 宿主那份 recharts（import 'recharts' 会映射到这里，与宿主图表组件同实例） */
   Recharts: typeof Recharts
-  icons: typeof PLUGIN_ICONS
+  /**
+   * `lucide-react` 的完整命名空间。插件构建产物把 `lucide-react` 整体当成外部模块，
+   * 从这里按属性取图标，所以任意图标都不需要单独打包或维护白名单。
+   */
+  icons: HostIcons
   lib: { cn: typeof cn }
   /** 宿主那份 Monaco 编辑器（插件 import `@fizz/agent-kit/features/files/MonacoEditor` 映射到它） */
   MonacoEditor: typeof MonacoEditor
@@ -437,95 +252,14 @@ export function clearPluginStyles(pluginId: string): void {
   }
 }
 
-function buildHost(pluginId: string): PluginClientHost {
+function buildHost(pluginId: string, ui: HostUi, icons: HostIcons): PluginClientHost {
   return {
     React,
     ReactDOM,
     h: React.createElement,
-    ui: {
-      Badge,
-      Button,
-      Card,
-      CardAction,
-      CardContent,
-      CardDescription,
-      CardFooter,
-      CardHeader,
-      CardTitle,
-      Dialog,
-      DialogClose,
-      DialogContent,
-      DialogDescription,
-      DialogFooter,
-      DialogHeader,
-      DialogTitle,
-      DatePicker,
-      Input,
-      Label,
-      Progress,
-      ScrollArea,
-      Select,
-      SelectContent,
-      SelectItem,
-      SelectTrigger,
-      SelectValue,
-      Separator,
-      SettingsActionRow,
-      SettingsChoiceList,
-      SettingsChoiceSheet,
-      SettingsDetailHeader,
-      SettingsGroup,
-      SettingsNavList,
-      SettingsPage,
-      SettingsRow,
-      SettingsSectionGroup,
-      SettingsSubpageHeader,
-      SettingsSwitchRow,
-      SettingsValueRow,
-      Skeleton,
-      Spinner,
-      Switch,
-      Table,
-      TableBody,
-      TableCell,
-      TableHead,
-      TableHeader,
-      TableRow,
-      Tabs,
-      TabsContent,
-      TabsList,
-      TabsTrigger,
-      Textarea,
-      Popover,
-      PopoverAnchor,
-      PopoverContent,
-      PopoverDescription,
-      PopoverHeader,
-      PopoverPanelHeader,
-      PopoverTitle,
-      PopoverTrigger,
-      Calendar,
-      CalendarDayButton,
-      ToggleGroup,
-      ToggleGroupItem,
-      Tooltip,
-      TooltipTrigger,
-      TooltipContent,
-      TooltipProvider,
-      ChartContainer,
-      ChartTooltip,
-      ChartTooltipContent,
-      ChartLegend,
-      ChartLegendContent,
-      Trace,
-      TraceCollapsibleTrigger,
-      TraceDescription,
-      TraceIcon,
-      TraceLine,
-      TraceTitle
-    },
+    ui,
     Recharts,
-    icons: PLUGIN_ICONS,
+    icons,
     lib: { cn },
     MonacoEditor,
     useDragResize,
@@ -540,17 +274,19 @@ function buildHost(pluginId: string): PluginClientHost {
  * 注册是**同步**的：`new Function(code)()` 这一行里插件必须调完 `__FIZZ_PLUGIN__`。
  * 这样宿主不需要「等一个可能永远不来的回调」，也不会出现「脚本报错但界面一直转圈」。
  */
-function evaluateBundle(pluginId: string, code: string): PluginClientModule {
+async function evaluateBundle(pluginId: string, code: string): Promise<PluginClientModule> {
   const previous = window.__FIZZ_PLUGIN__
-  const host = buildHost(pluginId)
+  const [ui, icons] = await Promise.all([loadHostUi(), loadHostIcons()])
+  const host = buildHost(pluginId, ui, icons)
   let factory: PluginClientFactory | undefined
   window.__FIZZ_PLUGIN__ = (id, incoming) => {
     // 只认自己那一条：bundle 里写错 id 是最常见的低级错误，直接报出来
     if (id === pluginId) factory = incoming
   }
   try {
-    // `__FIZZ_HOST__` 参数给构建产物里的宿主模块 shim 用（`react` / `@fizz/ui/*` 等）；
-    // 见 `scripts/build-plugin-client.mjs`。
+    // `__FIZZ_HOST__` 参数给构建产物里的宿主模块 shim 用（`react` / `cn` 等），
+    // `@fizz/ui` / `lucide-react` 走外层注入的 `__FIZZ_HOST_UI__` / `__FIZZ_HOST_ICONS__`；
+    // 见 `scripts/plugin-vite-preset.mjs`。
     // eslint-disable-next-line no-new-func -- 见文件头「为什么是 new Function」
     new Function('__FIZZ_HOST__', code)(host)
   } finally {
@@ -606,7 +342,7 @@ export async function loadPluginClient(opts: {
       }
       clearPluginStyles(pluginId)
     }
-    const module = evaluateBundle(pluginId, code)
+    const module = await evaluateBundle(pluginId, code)
     loaded.set(pluginId, { rev, module })
     // 工具渲染扩展：模块换版本 / 消失时同步换掉注册表里的那一份
     if (module.tools && Object.keys(module.tools).length) {
