@@ -21,6 +21,7 @@ bootstrapColorTheme()
 // 顶栏和工作区由 AppShell 统一布局，背景媒体的半透明遮罩也只画一次。
 const widgetKey = window.fizzWindow.widgetKey
 if (widgetKey) {
+  document.documentElement.dataset.fizzWidget = ''
   for (const node of [document.documentElement, document.body, container]) node.style.setProperty('background', 'transparent', 'important')
   window.addEventListener('error', () => window.fizzWindow.widgetRequest({ type: 'failed' }), { once: true })
 }

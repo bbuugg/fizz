@@ -29,6 +29,16 @@
 }
 
 /*
+ * 桌面挂件窗口是透明窗：主题纹理 / 背景媒体画在 `body::before` 与 `#fizz-bg-video` 上，
+ * 这两层不受 html/body 的内联 transparent 影响，会把挂件圆角外本应透出桌面的四角铺上
+ * 主题底色（暖砂 / 暮紫暗色 / 终端等带纹理的主题下表现为四角变白）。挂件窗口里直接隐藏。
+ */
+html[data-fizz-widget] body::before,
+html[data-fizz-widget] #fizz-bg-video {
+  display: none;
+}
+
+/*
  * ════ 模态遮罩铺满整屏（desktop） ════
  *
  * `--overlay-top` 默认 = 顶栏下沿（定义见 `@fizz/ui-tokens` 的 tokens.css）。这里覆盖成
