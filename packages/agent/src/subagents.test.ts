@@ -1135,11 +1135,14 @@ describe('读图子智能体（image_reader）', () => {
     const pluginEcho = { execute: vi.fn() }
     const built = build({
       ids: ['image_reader'],
+      images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) },
       pluginTools: { plugin_echo: pluginEcho }
     })
     vi.mocked(streamText).mockClear()
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
-    await delegate(built)
+    await (built.tools['agent-image_reader'] as DelegationTool).execute(
+      { task: '描述截图' }, { toolCallId: 'reader-plugin' }
+    )
 
     expect(lastRunArgs().tools.plugin_echo).toBe(pluginEcho)
   })

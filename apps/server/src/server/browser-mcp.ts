@@ -25,6 +25,7 @@ import {
   type BrowserToolOptions,
   type BrowserToolResult
 } from '@fizz/tools'
+import { browserMarkdownTool } from './image-tools'
 import { domain, emitServerEvent } from './state'
 import { appLog } from '@fizz/workspace'
 
@@ -79,12 +80,12 @@ export async function browserMcpResponse(request: Request, resolveAccess: () => 
     )
   }
   const tools: Record<string, HostedMcpTool> = Object.fromEntries(
-    definitions.map((def) => [
+    (definitions.length ? [...definitions, browserMarkdownTool(access.conversationId)] : []).map((def) => [
       def.name,
       {
         description: def.description,
         inputSchema: def.inputSchema as HostedMcpTool['inputSchema'],
-        annotations: def.annotations ?? { openWorldHint: true },
+        annotations: 'annotations' in def ? def.annotations ?? { openWorldHint: true } : { openWorldHint: false },
         execute: async (input: unknown): Promise<HostedMcpResult> => {
           const current = resolveAccess()
           if (!current || current.conversationId !== access.conversationId || !access.turnId || current.turnId !== access.turnId) {

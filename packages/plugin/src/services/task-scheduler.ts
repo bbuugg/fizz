@@ -198,8 +198,10 @@ export function createManagedTasks(
 
     return {
       get: conversationId => serial(() => {
-        const t = states.findLast(item => matches(item, conversationId))
-        return t ? find(t.id) : null
+        for (let i = states.length - 1; i >= 0; i--) {
+          if (matches(states[i], conversationId)) return find(states[i].id)
+        }
+        return null
       }),
       start: input => serial(() => {
         if (!/^[a-zA-Z0-9-]{8,80}$/.test(input.id) || states.some(t => t.id === input.id)) throw new Error('任务 id 非法或重复')

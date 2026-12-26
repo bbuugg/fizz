@@ -5,7 +5,7 @@
  * **投影**,库里改了就要立刻对齐 —— 15 秒一次的 tick 也会对账,这里只是让改动即时生效。
  */
 import { randomUUID } from 'node:crypto'
-import { parseExpression } from 'cron-parser'
+import { CronExpressionParser } from 'cron-parser'
 import { isRemoteWorkspace, type AgentWorkspace, type TaskTrigger, type TaskTriggerInput } from '@fizz/contracts/types'
 import { triggerDomain, domain } from './state'
 import { syncTriggers } from './scheduler'
@@ -17,7 +17,7 @@ import { validateTriggerAction } from './trigger-actions'
  */
 export function isValidCron(expr: string): boolean {
   try {
-    parseExpression(expr)
+    CronExpressionParser.parse(expr)
     return true
   } catch {
     return false

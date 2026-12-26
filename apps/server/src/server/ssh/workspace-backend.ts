@@ -318,6 +318,7 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     kind: 'remote',
     root: base,
     resolve: (p) => resolveInsidePosix(base, p),
+    realpath: (p) => sftpService.realpath(hostId, p),
     rel: relOf,
     join: (...parts) => posix.join(...parts),
     dirname: (p) => posix.dirname(p),

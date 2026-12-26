@@ -19,11 +19,14 @@ export function serverMediaBase(): string {
 /** 业务层取图片字节：只把本服务端媒体交给宿主，外链 / blob 绝不携带凭据。 */
 export async function fetchImageBlob(src: string): Promise<Blob> {
   const host = getAgentHostOrNull()
-  const base = serverMediaBase()
+  const base = new URL(serverMediaBase())
   const url = new URL(src, base)
-  const own = url.protocol !== 'blob:' && url.protocol !== 'data:' &&
-    url.origin === new URL(base).origin &&
-    /^\/api\/(?:uploads\/|screenshots\/|workspaces\/[^/]+\/media(?:\/|$))/.test(url.pathname)
+  // file: 的 origin 同为 null，只有桌面本地 IPC 可接受无主机名的 file: 路径。
+  const sameServer = url.protocol === 'file:'
+    ? host?.capabilities.localMediaFetch && base.protocol === 'file:' && !url.host && !base.host
+    : (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === base.origin
+  const own = sameServer &&
+    /^\/api\/(?:uploads\/|screenshots\/|chat-images\/|workspaces\/[^/]+\/media(?:\/|$))/.test(url.pathname)
   let res: Response
   if (own) {
     const path = url.pathname + url.search
@@ -41,8 +44,10 @@ export async function fetchImageBlob(src: string): Promise<Blob> {
 // Match the server screenshot route exactly; never route absolute/external URLs through desktop IPC.
 const SCREENSHOT_URL_RE = /^\/api\/screenshots\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|webp)$/
 
-export function isServerScreenshotUrl(url: string): boolean {
-  return SCREENSHOT_URL_RE.test(url)
+const CHAT_IMAGE_URL_RE = /^\/api\/chat-images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp|gif)$/
+
+export function needsMarkdownBlob(url: string): boolean {
+  return CHAT_IMAGE_URL_RE.test(url) || (SCREENSHOT_URL_RE.test(url) && !!getAgentHostOrNull()?.capabilities.localMediaFetch)
 }
 
 export function resolveServerMediaUrl(url: string): string {
@@ -52,8 +57,9 @@ export function resolveServerMediaUrl(url: string): string {
 }
 
 /** The caller owns the returned Blob and any object URL it creates; no screenshot cache is retained here. */
-export async function fetchServerScreenshot(url: string): Promise<Blob> {
-  if (!isServerScreenshotUrl(url)) throw new Error('Invalid screenshot URL')
+export async function fetchMarkdownBlob(url: string): Promise<Blob> {
+  if (CHAT_IMAGE_URL_RE.test(url)) return fetchImageBlob(url)
+  if (!SCREENSHOT_URL_RE.test(url)) throw new Error('Invalid screenshot URL')
   const res = await hostFetch(url)
   if (!res.ok) throw new Error(`Screenshot load failed (HTTP ${res.status})`)
   const blob = await res.blob()

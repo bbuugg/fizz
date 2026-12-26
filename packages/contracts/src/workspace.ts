@@ -416,6 +416,8 @@ export interface WorkspaceBackend {
   readonly root: string
 
   resolve(p: string): string
+  /** 将符号链接展开到真实路径；需要读取并对外发送文件时再次检查工作区边界。 */
+  realpath?(p: string): Promise<string>
   rel(abs: string): string
   join(...parts: string[]): string
   dirname(p: string): string

@@ -318,6 +318,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
     kind: 'local',
     root: base,
     resolve: (p) => resolveInside(base, p),
+    realpath: (p) => fs.realpath(p),
     rel: (abs) => relPathOf(base, abs),
     join: (...parts) => join(...parts),
     dirname: (p) => dirname(p),

@@ -25,6 +25,7 @@ import { AutoReadAloud } from '@fizz/agent-kit/features/chat/AutoReadAloud'
 import { MessageReadAloudButton } from '@fizz/agent-kit/features/chat/MessageReadAloudButton'
 import { Sources } from './ProcessTrace'
 import { taskProgress, webSourcesOf } from '@fizz/agent-kit/shared/lib/process-adapters'
+import { MessageImageGallery } from './MessageImageGallery'
 import { PartView } from '@fizz/agent-kit/features/chat/PartView'
 import { TurnStepGroup } from '@fizz/agent-kit/features/chat/TurnStepGroup'
 import {
@@ -400,7 +401,7 @@ function MessagePartsInner({
         partIndex = end - 1
       } else out.push(renderPart(part, partIndex))
     }
-    return <>{out}</>
+    return <MessageImageGallery parts={parts}>{out}</MessageImageGallery>
   }
 
   // 用户消息：原样铺开 —— 它只有正文，没有任何可折叠的过程
@@ -657,7 +658,7 @@ function MessagePartsInner({
     )
   }
 
-  return <>{nodes}</>
+  return <MessageImageGallery parts={parts}>{nodes}</MessageImageGallery>
 }
 
 /**

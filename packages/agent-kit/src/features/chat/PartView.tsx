@@ -15,7 +15,8 @@
  * 我们的事件模型是服务端自定义的 `AgentMessagePart`，这里负责把它翻译成
  * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
  */
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useMessageImage } from './MessageImageGallery'
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
 import { downloadFile } from '@fizz/agent-client/download-file'
 import { hostFetch } from '@fizz/agent-client/api'
@@ -77,7 +78,7 @@ import { usePluginToolUi } from '@fizz/agent-kit/features/plugins/plugin-tool-ui
 import { isAcpToolDisplaySource, toolDisplayOf } from '@fizz/agent-kit/shared/lib/tool-display-adapters'
 import { diffLines } from '@fizz/agent-kit/shared/lib/diff'
 import { collapsedBody, shouldRefreshSnapshot } from '@fizz/agent-kit/shared/lib/collapse-swap'
-import { loadMediaObjectUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
+import { fetchImageBlob, loadMediaObjectUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import type { AgentMessagePart, SubagentDelegation } from '@fizz/contracts/types'
 // 值导入：派活句柄的前缀是契约常量（引擎造这句话，界面认这句话）
@@ -1464,8 +1465,16 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
     setLoadedSrc('')
     setIntrinsic(null)
     setFailed(false)
-    loadMediaObjectUrl(part.url)
-      .then((resolved) => {
+    // 私有截图必须带连接凭据，且不进入桌面端的全局 objectURL 缓存。
+    let privateUrl: string | undefined
+    const source = part.url.startsWith('/api/chat-images/')
+      ? fetchImageBlob(part.url).then((blob) => {
+          if (!alive) return ''
+          privateUrl = URL.createObjectURL(blob)
+          return privateUrl
+        })
+      : loadMediaObjectUrl(part.url)
+    source.then((resolved) => {
         if (alive) setSrc(resolved)
       })
       .catch(() => {
@@ -1473,8 +1482,21 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
       })
     return () => {
       alive = false
+      if (privateUrl) URL.revokeObjectURL(privateUrl)
     }
   }, [isImage, part.url])
+
+  const download = useCallback(() => {
+    if (downloading) return
+    setDownloading(true)
+    void saveImageLocally(src, { name: part.name, mime: part.mediaType })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err)
+        toast.error(tr('下载失败：{error}', { error: msg }))
+      })
+      .finally(() => setDownloading(false))
+  }, [downloading, src, part.name, part.mediaType, tr])
+  const gallery = useMessageImage(part.url, failed ? '' : loadedSrc, download)
 
   if (!isImage) {
     const downloadDocument = (): void => {
@@ -1515,16 +1537,6 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
       </span>
     )
   }
-  const download = (): void => {
-    if (downloading) return
-    setDownloading(true)
-    void saveImageLocally(src, { name: part.name, mime: part.mediaType })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        toast.error(tr('下载失败：{error}', { error: msg }))
-      })
-      .finally(() => setDownloading(false))
-  }
   const box = fitMessageImageSize(intrinsic?.width ?? 0, intrinsic?.height ?? 0)
   const boxStyle = {
     '--img-width': box ? `${box.width}px` : undefined,
@@ -1547,7 +1559,7 @@ function FilePartView({ part }: { part: Extract<AgentMessagePart, { type: 'file'
               setLoadedSrc(src)
             }}
             onError={() => setFailed(true)}
-            onClick={() => setZoomOpen(true)}
+            onClick={() => gallery ? gallery.open(part.url) : setZoomOpen(true)}
             className={cn('absolute inset-0 size-full cursor-zoom-in object-contain', loadedSrc !== src && 'invisible')}
           />
         )}

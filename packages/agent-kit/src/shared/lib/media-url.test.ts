@@ -1,6 +1,6 @@
 // APK 的 WebView 不与服务端同源：防止媒体请求误打到 localhost。
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { fetchImageBlob, loadMediaObjectUrl } from './media-url'
+import { fetchImageBlob, fetchMarkdownBlob, loadMediaObjectUrl, needsMarkdownBlob } from './media-url'
 
 const state = vi.hoisted(() => ({ local: false, base: 'http://192.0.2.1:7801' as string | null }))
 
@@ -23,6 +23,44 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 // 防回归：桌面媒体必须走 IPC，跨源媒体走服务端地址和鉴权，外链绝不能收到 token。
+it('Markdown 私有图片所有端预取，公开截图只在桌面预取，不接管外链', () => {
+  const id = '9145d3bf-fb86-495b-ada9-f7eeaad22ddc'
+  const image = `/api/chat-images/${id}.gif`
+  const shot = `/api/screenshots/${id}.png`
+  expect(needsMarkdownBlob(image)).toBe(true)
+  expect(needsMarkdownBlob(shot)).toBe(false)
+  state.local = true
+  expect(needsMarkdownBlob(image)).toBe(true)
+  expect(needsMarkdownBlob(shot)).toBe(true)
+  expect(needsMarkdownBlob(`https://other.example${image}`)).toBe(false)
+  expect(needsMarkdownBlob(`//other.example${image}`)).toBe(false)
+  expect(needsMarkdownBlob(`/api/chat-images/../uploads/${id}.png`)).toBe(false)
+})
+
+it('私有聊天图片用连接凭据获取，不把 token 拼在地址上', async () => {
+  vi.mocked(hostFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' })))
+  const path = '/api/chat-images/9145d3bf-fb86-495b-ada9-f7eeaad22ddc.png'
+  await expect(fetchMarkdownBlob(`https://other.example${path}`)).rejects.toThrow()
+  expect(hostFetch).not.toHaveBeenCalled()
+  expect((await fetchMarkdownBlob(path)).type).toBe('image/png')
+  expect(hostFetch).toHaveBeenCalledWith(`${state.base}${path}`, {
+    headers: { Authorization: 'Bearer secret' }
+  })
+})
+
+it('桌面 Markdown 私有图片使用 IPC，不把其他不透明来源当成本地服务', async () => {
+  state.local = true
+  state.base = null
+  vi.stubGlobal('location', { href: 'file:///app/renderer/index.html' })
+  const path = '/api/chat-images/9145d3bf-fb86-495b-ada9-f7eeaad22ddc.webp'
+  vi.mocked(hostFetch).mockResolvedValue(new Response(new Blob(['webp'], { type: 'image/webp' })))
+  expect((await fetchMarkdownBlob(path)).type).toBe('image/webp')
+  expect(hostFetch).toHaveBeenCalledWith(path, expect.anything())
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('external')))
+  await fetchImageBlob(`file://other.example${path}`)
+  expect(hostFetch).toHaveBeenCalledTimes(1)
+})
+
 it('桌面 file: 上传图片地址通过相对路径交给 IPC', async () => {
   state.local = true
   state.base = null

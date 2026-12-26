@@ -20,11 +20,11 @@ import { Download, ImageOff, RotateCw } from 'lucide-react'
 import { ImageLoadingGrid } from '@fizz/agent-kit/shared/ai-elements/image-loading-grid'
 import { ImageViewer } from '@fizz/ui/image-viewer'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { getAgentHostOrNull } from '@fizz/agent-client/host'
+import { openExternal } from '@fizz/agent-client/web-host'
 import { fitMessageImageSize } from '@fizz/agent-kit/shared/lib/message-image-size'
 import { saveImageLocally } from '@fizz/agent-kit/shared/lib/image-download'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
-import { fetchServerScreenshot, isServerScreenshotUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
+import { fetchMarkdownBlob, needsMarkdownBlob, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import './message-image-grid.css'
 
@@ -38,15 +38,14 @@ async function downloadImage(src: string, alt: string | undefined, screenshot?: 
   try {
     await saveImageLocally(src, { name: alt, blob: screenshot })
   } catch {
-    if (!screenshot) window.open(src, '_blank', 'noopener')
+    if (!screenshot) void openExternal(src)
   }
 }
 
 export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
   const tr = useT()
   const source = typeof src === 'string' ? src : ''
-  const desktopScreenshot =
-    isServerScreenshotUrl(source) && getAgentHostOrNull()?.capabilities.localServer
+  const useBlob = needsMarkdownBlob(source)
   // 下载中去抖：blob 往返期间禁掉按钮，免得连点叠出多个下载
   const [downloading, setDownloading] = useState(false)
   /** 全屏查看器开关：点图打开 */
@@ -74,10 +73,10 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
 
   useEffect(() => {
     setScreenshot(null)
-    if (!desktopScreenshot) return
+    if (!useBlob) return
     let alive = true
     let objectUrl = ''
-    void fetchServerScreenshot(source)
+    void fetchMarkdownBlob(source)
       .then((blob) => {
         if (!alive) return
         objectUrl = URL.createObjectURL(blob)
@@ -90,7 +89,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
       alive = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [source, nonce, desktopScreenshot])
+  }, [source, nonce, useBlob])
 
   // React 的 img src 是可选的；没有源就什么都不渲染（Streamdown 默认会渲染一个坏图占位）
   if (!source) return null
@@ -100,7 +99,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
   const status = load.src === source && load.nonce === nonce ? load.status : 'loading'
   const currentScreenshot = screenshot?.src === source && screenshot.nonce === nonce ? screenshot : null
   const mediaUrl = resolveServerMediaUrl(source)
-  const displayedSrc = desktopScreenshot ? currentScreenshot?.url : mediaUrl
+  const displayedSrc = useBlob ? currentScreenshot?.url : mediaUrl
   const box = status === 'loaded' ? fitMessageImageSize(load.width, load.height) : null
   const boxStyle = {
     '--img-width': box ? `${box.width}px` : undefined,
@@ -111,7 +110,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
     setNonce((n) => n + 1)
   }
   const download = (): void => {
-    if (desktopScreenshot && !currentScreenshot) return
+    if (useBlob && !currentScreenshot) return
     setDownloading(true)
     void downloadImage(mediaUrl, alt, currentScreenshot?.blob).finally(() => setDownloading(false))
   }
@@ -193,7 +192,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
           data-md-img-download=""
           title={tr('下载图片')}
           aria-label={tr('下载图片')}
-          disabled={downloading || (desktopScreenshot && !currentScreenshot)}
+          disabled={downloading || (useBlob && !currentScreenshot)}
           onClick={(e) => {
             e.stopPropagation()
             download()

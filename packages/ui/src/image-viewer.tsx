@@ -51,7 +51,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { Copy, Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from "cn"
 import {
@@ -83,6 +83,13 @@ export interface ImageViewerProps {
   onDownload?: () => void
   /** 业务层负责取字节与写剪贴板；不传则不显示复制项。 */
   onCopy?: () => Promise<void>
+  navigation?: {
+    previous: () => void
+    next: () => void
+    previousLabel: string
+    nextLabel: string
+    position: string
+  }
 }
 
 /** 工具条按钮的共用样式 */
@@ -108,7 +115,7 @@ type Gesture =
       cy: number
     }
 
-export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }: ImageViewerProps) {
+export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy, navigation }: ImageViewerProps) {
   /** 仅用于工具条上的百分比与按钮禁用态；手势期间涨幅直接写 DOM，不回 React */
   const [scale, setScale] = useState(1)
   /** 复制图片往返期间禁掉菜单项，免得连点叠出多次写入 */
@@ -213,7 +220,10 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return
       if (e.key === 'Escape') onOpenChange(false)
+      else if (navigation && e.key === 'ArrowLeft') navigation.previous()
+      else if (navigation && e.key === 'ArrowRight') navigation.next()
       else if (e.key === '+' || e.key === '=') zoomIn()
       else if (e.key === '-' || e.key === '_') zoomOut()
       else if (e.key === 'r' || e.key === 'R') rotateBy(-ROTATE_STEP)
@@ -221,7 +231,7 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onOpenChange, zoomIn, zoomOut, rotateBy, reset])
+  }, [open, onOpenChange, zoomIn, zoomOut, rotateBy, reset, navigation])
 
   // 浮层开着时锁住 body 滚动
   useEffect(() => {
@@ -444,6 +454,19 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy }
               ⚠️ 出现方向**只上浮、不动透明度**（`opacity` 恒为 1，只有退场才淡出）：
               透明祖先会让玻璃的 `backdrop-filter` 采样不到背后的图片，整段上浮期间工具条
               是一块没有磨砂的透明色（见文件头）。 */}
+          {navigation && (
+            <div data-image-viewer-toolbar className="absolute top-6 left-1/2 -translate-x-1/2" onClick={stop}>
+              <LiquidGlassSurface className="flex items-center gap-1 px-1.5 py-1 text-foreground">
+                <button type="button" className={TOOLBAR_BTN} aria-label={navigation.previousLabel} onClick={navigation.previous}>
+                  <ChevronLeft className="size-4" />
+                </button>
+                <span role="status" className="whitespace-nowrap text-xs tabular-nums">{navigation.position}</span>
+                <button type="button" className={TOOLBAR_BTN} aria-label={navigation.nextLabel} onClick={navigation.next}>
+                  <ChevronRight className="size-4" />
+                </button>
+              </LiquidGlassSurface>
+            </div>
+          )}
           <div className="absolute bottom-6 left-1/2 -translate-x-1/2">
             <motion.div
               data-image-viewer-toolbar

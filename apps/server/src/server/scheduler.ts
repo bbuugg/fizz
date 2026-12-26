@@ -26,7 +26,7 @@
  * 在内存里排队，单个会话跑几分钟也不堵死别的。
  */
 import { randomUUID } from 'node:crypto'
-import { parseExpression } from 'cron-parser'
+import { CronExpressionParser } from 'cron-parser'
 import { isRemoteWorkspace, type TaskTrigger } from '@fizz/contracts/types'
 import { domain, triggerDomain } from './state'
 import { refreshPluginModels } from './plugin-models'
@@ -525,7 +525,7 @@ function tickCron(state: SchedulerState): void {
     liveCronIds.add(trigger.id)
     let prev: number
     try {
-      prev = parseExpression(trigger.cron, { currentDate: now }).prev().getTime()
+      prev = CronExpressionParser.parse(trigger.cron, { currentDate: now }).prev().getTime()
     } catch (err) {
       // 校验路由已经拦过非法表达式，这里只剩「手工改库」的脏数据：跳过即可
       console.error(`[triggers] 定时任务 ${trigger.id} 的 cron 解析失败：`, err)

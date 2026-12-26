@@ -94,6 +94,8 @@ import { appendAcpTranscript } from './acp-transcripts'
 import { describeError, errorDetail } from './lib/http'
 import { appLog } from '@fizz/workspace'
 import { buildAssistantMessage } from './assistant-message'
+import { imageTools } from './image-tools'
+import { createLocalBackend } from '@fizz/tools'
 import { createRemoteBackend } from './ssh/workspace-backend'
 import { isAiPermissionMode, resolvePermissionMode } from './permission-mode'
 import { dispatchConversationQueue } from './conversation-queue-pump'
@@ -906,6 +908,14 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         )
       }
     }
+    plugins.push({
+      plugin: rawToolsPlugin('server:images', imageTools({
+        conversationId: conversation.id,
+        browser: Object.keys(browserTools).length > 0,
+        backend: workspaceBackend ?? (workspace.path && !remoteWorkspace ? createLocalBackend(workspace.path) : undefined),
+        deliver: onEvent
+      }), { origin: 'builtin', source: 'server:images' })
+    })
     plugins.push({
       plugin: rawToolsPlugin(
         'server:ask-followup',

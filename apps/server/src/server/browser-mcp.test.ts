@@ -63,7 +63,10 @@ describe('内部浏览器 MCP', () => {
   it('即使会话缺席也能发现工具；执行时按当前状态复核', async () => {
     mock.getConversation.mockReturnValue(undefined)
     const list = await call('tools/list', {})
-    expect(list.tools?.map((tool) => tool.name)).toEqual(['browser_snapshot'])
+    expect(list.tools?.map((tool) => tool.name)).toEqual(['browser_snapshot', 'send_browser_screenshot'])
+    const screenshot = await call('tools/call', { name: 'send_browser_screenshot', arguments: {} })
+    expect(screenshot.isError).toBe(true)
+    expect(screenshot.content?.[0]?.text).toContain('会话不存在')
     expect(list.tools?.[0]?.inputSchema).toEqual({
       type: 'object',
       properties: {},

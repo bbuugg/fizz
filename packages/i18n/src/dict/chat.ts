@@ -76,6 +76,8 @@ export const CHAT: Record<string, string> = {
   '截取当前画面': 'Capture viewport',
   '截图': 'Screenshot',
   '截图 #{number}': 'Screenshot #{number}',
+  '上一张图片': 'Previous image',
+  '下一张图片': 'Next image',
   '上一张截图': 'Previous screenshot',
   '下一张截图': 'Next screenshot',
   '{title}导航': '{title} navigation',
