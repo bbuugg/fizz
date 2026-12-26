@@ -1,0 +1,103 @@
+{
+  "id": "speech-aliyun",
+  "name": "阿里云语音识别",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "通过阿里云智能语音交互（ISI）实时语音识别 Node.js SDK（alibabacloud-nls）提供流式语音转写，支持标点预测、数字转换与定制词表",
+  "dependencies": {
+    "alibabacloud-nls": "^1.0.4"
+  },
+  "settings": [
+    {
+      "id": "appKey",
+      "title": "AppKey",
+      "type": "string",
+      "placeholder": "智能语音交互控制台「全部项目」里的项目 Appkey",
+      "description": "在阿里云智能语音交互控制台（nls-portal.console.aliyun.com）「全部项目」页面查看；Appkey 需与获取 Token 的 AccessKey 属于同一个阿里云账号。"
+    },
+    {
+      "id": "accessKeyId",
+      "title": "AccessKey ID",
+      "type": "string",
+      "secret": true,
+      "placeholder": "阿里云 AccessKey ID（推荐）",
+      "description": "在阿里云 RAM 控制台「AccessKey 管理」创建；建议用只授予 AliyunNLSSpeechServiceAccess 权限的 RAM 子账号。插件会用它自动获取并续期 Token。"
+    },
+    {
+      "id": "accessKeySecret",
+      "title": "AccessKey Secret",
+      "type": "string",
+      "secret": true,
+      "placeholder": "阿里云 AccessKey Secret",
+      "description": "与 AccessKey ID 成对出现；保存后不会回显明文（只显示「已设置」）。"
+    },
+    {
+      "id": "token",
+      "title": "临时 Token（可选）",
+      "type": "string",
+      "secret": true,
+      "placeholder": "控制台获取的临时 Token，仅调试用",
+      "description": "仅调试用：Token 有有效期且不会自动刷新；填了 Token 时优先使用它。正式使用建议改填 AccessKey，让插件自动获取并续期 Token。"
+    },
+    {
+      "id": "gateway",
+      "title": "网关地址",
+      "type": "string",
+      "default": "wss://nls-gateway.cn-shanghai.aliyuncs.com/ws/v1",
+      "placeholder": "wss://nls-gateway.cn-shanghai.aliyuncs.com/ws/v1",
+      "description": "实时语音识别网关地址，不确定就保持默认（上海）。其他地域可改为对应网关，例如 wss://nls-gateway.cn-beijing.aliyuncs.com/ws/v1。"
+    },
+    {
+      "id": "vocabularyId",
+      "title": "定制词表 ID（可选）",
+      "type": "string",
+      "placeholder": "在智能语音交互控制台创建的热词 / 定制词表 ID",
+      "description": "需要针对专有名词优化识别时填写；随 StartTranscription 作为 vocabulary_id 带上，不用就留空。"
+    },
+    {
+      "id": "punctuation",
+      "title": "标点预测",
+      "type": "boolean",
+      "default": true,
+      "description": "自动给识别结果加标点（enable_punctuation_prediction）。"
+    },
+    {
+      "id": "itn",
+      "title": "数字智能转换",
+      "type": "boolean",
+      "default": true,
+      "description": "把口语数字转成阿拉伯数字（enable_inverse_text_normalization，如「二零二六」→「2026」）。"
+    },
+    {
+      "id": "intermediate",
+      "title": "实时中间结果",
+      "type": "boolean",
+      "default": true,
+      "description": "开启后边说边显示临时识别文本；关闭后只在停止录音时返回整段结果。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Aliyun speech recognition",
+      "description": "Streaming speech transcription via Aliyun Intelligent Speech Interaction (ISI) Node.js SDK (alibabacloud-nls), with punctuation prediction, number conversion and custom vocabulary",
+      "settings.appKey.description": "Found under \"All projects\" in the Aliyun NLS console (nls-portal.console.aliyun.com); the AppKey must belong to the same Aliyun account as the AccessKey used for Token.",
+      "settings.accessKeyId.description": "Create it under AccessKey Management in the Aliyun RAM console; use a RAM user with only AliyunNLSSpeechServiceAccess. The plugin automatically fetches and refreshes the Token.",
+      "settings.accessKeySecret.description": "Paired with AccessKey ID. Plaintext is never echoed after saving (only \"Configured\" is shown).",
+      "settings.token.title": "Temporary Token (optional)",
+      "settings.token.description": "For debugging only: Tokens expire and are not refreshed automatically; when filled it takes precedence. Prefer AccessKey for regular use so Token renewal is automatic.",
+      "settings.gateway.title": "Gateway URL",
+      "settings.gateway.description": "Real-time speech gateway URL; keep the default (Shanghai) if unsure. For other regions use their gateway, e.g. wss://nls-gateway.cn-beijing.aliyuncs.com/ws/v1.",
+      "settings.vocabularyId.title": "Custom vocabulary ID (optional)",
+      "settings.vocabularyId.description": "Fill in to improve recognition of proper nouns; passed as vocabulary_id to StartTranscription. Leave empty if unused.",
+      "settings.punctuation.title": "Punctuation prediction",
+      "settings.punctuation.description": "Automatically add punctuation to results (enable_punctuation_prediction).",
+      "settings.itn.title": "Inverse text normalization",
+      "settings.itn.description": "Convert spoken numbers to digits (enable_inverse_text_normalization, e.g. \"二零二六\" → \"2026\").",
+      "settings.intermediate.title": "Live intermediate results",
+      "settings.intermediate.description": "When on, tentative text is shown while speaking; when off, only the final result is returned after stopping recording."
+    }
+  }
+}

@@ -33,20 +33,22 @@
  * 而且 `transition-transform` 必须**常驻**（在基础类里），不能只在动画那一帧补 —— 首帧
  * 没有过渡属性时状态一切换就是瞬移。
  *
- * ## 二级页必须自带实底（`bg-surface-1`）
+ * ## 二级页必须自带实底（`bg-background`）
  *
  * 两页是满宽**叠**在一起的（`absolute` 两块同位置）。分栏时中间有 `gap`、两栏同底色，
  * 谁都看不出「没铺底」；叠起来之后，内容页要是透明，底下的菜单文字会原样透上来 ——
  * 用户看到的就是「二级菜单打开了，背景是纯透明的」。所以：
- * - 内容页铺 `bg-surface-1`（比画布实一档，见 `themes.css`「压在人上面的面板用
- *   surface」），它是一整块**盖在菜单上**的面板；
- * - 菜单左移 `-20%` 后右缘会空出 20%，那一条交给宿主画（`SettingsPage` 的根是
- *   `bg-surface-1`）。两层**同色同透明度**，中间那块底不会比页面更实或更淡。
+ * - 内容页铺 `bg-background`（与宿主 `SettingsTabContent` 的根、两栏形态的菜单底色一致），
+ *   它是一整块**盖在菜单上**的面板；
+ * - 菜单左移 `-20%` 后右缘会空出 20%，那一条交给宿主画（`SettingsTabContent` 的根是
+ *   `bg-background`）。两层**同色同透明度**，中间那块底不会比页面更实或更淡。
+ * - 面板根也用 `bg-background`：web / desktop 窄到两级形态时，一级列表底色必须与两栏
+ *   形态的菜单一致，不能变成 `bg-muted` 的一整块灰。
  *
  * ⚠️ 别给菜单再铺一层底：菜单走到屏外时铺了也看不见，但滑出去的途中它和内容页的
  * 半透明底会**叠两次**，中间那 250ms 那一块会明显比两边实（闪一下）。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SettingsDetailHeader, SettingsNavList } from '@fizz/ui/settings-navigation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type {
@@ -65,6 +67,11 @@ import {
   resolveInitialTab
 } from '@fizz/agent-kit/features/settings/sections'
 import { SettingsContent } from '@fizz/agent-kit/features/settings/SettingsContent'
+import {
+  SettingsNavigationProvider,
+  SettingsPageHeaderProvider,
+  type SettingsNavigationValue
+} from '@fizz/agent-kit/features/settings/navigation'
 
 /** 二级页的标题 / 返回动作：宿主（如整页设置）接管顶部标题与返回键时使用 */
 export interface MobileSettingsDetail {
@@ -116,10 +123,43 @@ export function MobileSettingsPanel({
   // 受控时以宿主为准（设置标签把它提在标签层，见 `SettingsSelectionProps`）；不受控时
   // 自己管。过 `resolveInitialTab` 的作用同桌面壳：分组不在这台宿主上就退回第一项。
   const tab = resolveInitialTab(groups, tabProp ?? ownTab)
-  const selectTab = (next: string): void => {
+  /** 子页栈：在这个窄屏两级面板里也用栈语义，返回键逐级弹出。 */
+  const [stack, setStack] = useState<Array<{
+    tab: string
+    subpage: string
+    params?: Record<string, string>
+    title: string
+  }>>([])
+  const [stackTab, setStackTab] = useState(tab)
+  const selectTab = useCallback((next: string): void => {
+    setStack([])
+    setStackTab(next)
     if (tabProp === undefined) setOwnTab(next)
     onTabChange?.(next)
-  }
+  }, [tabProp, onTabChange])
+  useEffect(() => {
+    if (stackTab === tab) return
+    setStackTab(tab)
+    setStack([])
+  }, [tab, stackTab])
+  const activeStack = stackTab === tab ? stack : []
+  const top = activeStack[activeStack.length - 1]
+  const navigation = useMemo<SettingsNavigationValue>(() => ({
+    openTab: (next, title) => {
+      void title
+      selectTab(next)
+    },
+    openSubpage: (subpage, target) => {
+      setStackTab(tab)
+      setStack((prev) => [
+        ...(stackTab === tab ? prev : []),
+        { tab, subpage, params: target.params, title: target.title }
+      ])
+    },
+    back: () => setStack((prev) => prev.slice(0, -1)),
+    // 面板自己画当前层级的标题栏（子页标题 / 返回由它统一提供），内容里不再重复画
+    stacked: true
+  }), [selectTab, stackTab, tab])
   /**
    * 是否停在「菜单」这一层。选中项 `tab` **不跟着重置** —— 从某项退回来再进去，
    * 还停在原来那一项上。
@@ -145,6 +185,12 @@ export function MobileSettingsPanel({
    * 新造的箭头函数，就是一个「渲染 → 上报新对象 → 宿主 setState → 再渲染」的死循环。
    */
   const back = useCallback((): void => setMenuOpen(true), [])
+  /** 弹出子页栈一层（标题栏返回在子页里走它，退到设置项根页） */
+  const popSubpage = useCallback((): void => setStack((prev) => prev.slice(0, -1)), [])
+  const detailTitle = top?.title ?? currentLabel
+  const detailBack = top ? popSubpage : back
+  const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null)
+  const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!onDetailChange) return
@@ -152,8 +198,8 @@ export function MobileSettingsPanel({
       onDetailChange(null)
       return
     }
-    onDetailChange({ title: currentLabel, back })
-  }, [currentLabel, menuOpen, onDetailChange, back])
+    onDetailChange({ title: detailTitle, back: detailBack })
+  }, [detailTitle, menuOpen, onDetailChange, detailBack])
 
   /**
    * 点一项：`action` 项就地执行，其余切到内容页（内容占一屏，所以顺手收起菜单）。
@@ -177,7 +223,7 @@ export function MobileSettingsPanel({
     */
     <div
       className={cn(
-        'relative flex min-h-0 flex-1 overflow-hidden',
+        'relative flex min-h-0 flex-1 overflow-hidden bg-background',
         // 宽屏不播转场时退回原来的两栏（菜单定宽 + 内容占余宽）
         !animate && 'gap-2',
         className
@@ -231,9 +277,9 @@ export function MobileSettingsPanel({
           'flex min-w-0 flex-col p-2',
           animate
             ? cn(
-                // `bg-surface-1`：这一块是**盖在菜单上**的整屏面板，不铺底就是透明的
+                // `bg-background`：这一块是**盖在菜单上**的整屏面板，不铺底就是透明的
                 // （底下菜单的字直接透上来，见文件头「二级页必须自带实底」）
-                'absolute inset-y-0 w-full bg-surface-1 transition-[left] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]',
+                'absolute inset-y-0 w-full bg-background transition-[left] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]',
                 menuOpen ? 'left-full' : 'left-0'
               )
             : 'relative flex-1'
@@ -242,9 +288,16 @@ export function MobileSettingsPanel({
         aria-hidden={menuOpen || undefined}
         inert={menuOpen || undefined}
       >
-        {/* 宿主没接管标题栏时（窄屏 web 的弹窗）才画在这里 */}
+        <SettingsPageHeaderProvider left={leftSlot} right={rightSlot}>
+        {/* 宿主没接管标题栏时（窄屏 web 的弹窗）才画在这里；在子页里标题与返回跟着子页走 */}
         {!onDetailChange && (
-          <SettingsDetailHeader title={currentLabel} backLabel={tr('返回设置')} onBack={back} />
+          <SettingsDetailHeader
+            title={detailTitle}
+            backLabel={top ? tr('返回') : tr('返回设置')}
+            onBack={detailBack}
+            left={<div ref={setLeftSlot} className="flex min-h-8 items-center gap-1 [&:empty]:hidden" />}
+            right={<div ref={setRightSlot} className="flex min-h-8 items-center gap-1 [&:empty]:hidden" />}
+          />
         )}
 
         {/*
@@ -256,8 +309,17 @@ export function MobileSettingsPanel({
           会往下跳一格。上下留白统一由内容页的 `p-2` 出。
         */}
         <div key={tab} className="min-h-0 flex-1 overflow-auto pb-[var(--settings-scroll-bottom,0px)] no-scrollbar">
-          <SettingsContent tab={tab} extraGroups={extraGroups} {...common} />
+          <SettingsNavigationProvider value={navigation}>
+            <SettingsContent
+              tab={tab}
+              subpage={top?.subpage}
+              params={top?.params}
+              extraGroups={extraGroups}
+              {...common}
+            />
+          </SettingsNavigationProvider>
         </div>
+        </SettingsPageHeaderProvider>
       </div>
     </div>
   )

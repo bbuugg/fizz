@@ -1,7 +1,7 @@
 {
   "name": "@fizz/plugin",
   "version": "0.1.0",
-  "description": "Fizz 的插件元框架（Cordis 风格精简版）：服务容器 Context、effect 逆序回收、依赖注入 inject、插件挂载 Fork、类型化事件；三服务 ctx.tools / ctx.prompt / ctx.events，外加轻服务 ctx.ui，源码直接被打包",
+  "description": "Fizz 的插件元框架（Cordis 风格精简版）：服务容器 Context、effect 逆序回收、依赖注入 inject、插件挂载 Fork、类型化事件；服务如 ctx.tools / ctx.prompt / ctx.events，设置项只在 plugin.json 静态声明，源码直接被打包",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -30,6 +30,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "ai": "^7.0.99",
     "jiti": "^2.7.0",
     "js-yaml": "^4.1.0"
   },

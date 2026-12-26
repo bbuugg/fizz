@@ -1,9 +1,9 @@
 /**
  * 麦克风采集：把「话筒里的声音」变成 **16kHz 单声道 Float32** 的连续小块。
  *
- * 为什么不复用 `useVoiceInput`（Web Speech API）：那条路在 Electron 里没有可用的识别
- * 服务，`start()` 不报错但永远收不到音频。本机转写必须自己采音频，再把 PCM 发给自己这端
- * 的服务端（见 `@fizz/contracts` 的 `speech.ts`）。
+ * 为什么不复用 Web Speech API：那条路在 Electron 里没有可用的识别服务，`start()` 不报错
+ * 但永远收不到音频。服务端适配器必须自己采音频，再把 PCM 发给服务端交给插件 provider
+ * （见 `@fizz/contracts` 的 `speech.ts`）。
  *
  * ## 三件必须做对的事
  *

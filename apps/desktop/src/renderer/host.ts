@@ -827,8 +827,8 @@ export const desktopHost: AgentHost = {
     nativeTitleBar: true,
     /**
      * 桌面端有语音入口 —— 但走的**不是**浏览器自带识别（Electron 里没有那套云服务，
-     * `SpeechRecognition` 点下去永远收不到音频）。这里实现的是
-     * 「渲染端采 PCM → IPC 桥 → 进程内后端跑本地模型」（见 `openSpeechSocket`）。
+     * `SpeechRecognition` 点下去永远收不到音频）。这里走服务端适配器：
+     * 「渲染端采 PCM → IPC 桥（`openSpeechSocket`）→ 服务端插件 provider 转写」。
      */
     voice: true,
     localServer: true,

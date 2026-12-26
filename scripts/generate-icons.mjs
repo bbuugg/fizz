@@ -18,7 +18,7 @@ import { join } from 'node:path'
 const root = join(import.meta.dirname, '..')
 const source = join(root, 'resources', 'app-icon.png')
 
-/** 各端脚本的输入：历史上是同一张图的两份拷贝，这里始终以根图为源 */
+/** 各端脚本的输入始终以根图为源；平台留白在各自生成器里处理，不在此处互相覆盖。 */
 for (const target of [
   join(root, 'build', 'icon.png'),
   join(root, 'apps', 'mobile', 'assets', 'logo.png')
@@ -31,7 +31,7 @@ function run(relativePath) {
   execFileSync(process.execPath, [join(root, relativePath)], { stdio: 'inherit' })
 }
 
-// 桌面：build/icons/*、build/icon.ico、apps/desktop/resources/*
+// 桌面：build/icons/*、build/icon.ico、apps/desktop/resources/*（裁透明边后按桌面占比输出）
 run('apps/desktop/scripts/generate-icons.mjs')
 // 移动端：apps/mobile/assets/android/*（启动图标 / 自适应前景 / 启动屏）
 run('apps/mobile/scripts/generate-icons.mjs')

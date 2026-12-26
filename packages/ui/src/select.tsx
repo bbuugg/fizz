@@ -5,9 +5,14 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
+import { collectSelectItems, markSelectItemComponent } from "./select-label-items"
 import { useGlassPanel } from "./liquid-glass"
 import { resolveCollisionPadding } from "./safe-area"
 
+export const SELECT_CONTENT_CLASS =
+  "relative z-50 flex max-h-[min(var(--available-height,calc(100vh_-_2rem)),calc(100vh_-_2rem))] max-w-[calc(100vw_-_1rem)] min-w-[8rem] origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95"
+
+export const SELECT_LIST_SCROLL_CLASS = "min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
 type SelectRootProps = Omit<
   SelectPrimitive.Root.Props<any>,
   "onValueChange"
@@ -23,15 +28,24 @@ type SelectRootProps = Omit<
   ) => void
 }
 
-function SelectRoot({ onValueChange, ...props }: SelectRootProps) {
+function SelectRoot({ onValueChange, items, children, ...props }: SelectRootProps) {
+  // Base UI 的 Value 只从 Root 的 items 查 label，不读 SelectItem children；
+  // 调用方没传 items 时自动从 JSX 里的 SelectItem 提取，避免触发器显示原始 value。
+  const inferredItems = React.useMemo(
+    () => (items === undefined ? collectSelectItems(children) : undefined),
+    [children, items]
+  )
   return (
     <SelectPrimitive.Root
       {...props}
+      items={items ?? inferredItems}
       onValueChange={(value, eventDetails) => {
         if (value === null || value === undefined) return
         onValueChange?.(value, eventDetails)
       }}
-    />
+    >
+      {children}
+    </SelectPrimitive.Root>
   )
 }
 
@@ -180,7 +194,7 @@ function SelectContent({
             // 尺寸兜底（窄窗口 / 小屏）：
             // - 高度取「可用高度」与「视口高度 - 2rem」的**较小者**，超了就面板内滚；
             // - 宽度封顶到视口宽 - 1rem：否则 `min-w-*` / 长选项会把面板撑出视口。
-            "relative z-50 flex max-h-[min(var(--available-height),calc(100vh_-_2rem))] max-w-[calc(100vw_-_1rem)] min-w-[8rem] origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
+            SELECT_CONTENT_CLASS,
             glass.className,
             className
           )}
@@ -204,7 +218,10 @@ function SelectContent({
               header ? "p-2" : "p-1",
               // List 是面板里唯一的滚动区：必须能收缩到内容以下才滚得起来，
               // 否则会把面板顶高、把面板撑出视口。
-              "min-h-0"
+              // 滚动样式必须写在这里：Base UI 只在 alignItemWithTrigger 生效时才给 List
+              // 注入 overflow-y:auto，回退成普通定位（或显式 alignItemWithTrigger={false}）
+              // 后列表就没有滚动，内容会把面板顶出视口。
+              SELECT_LIST_SCROLL_CLASS
             )}
           >
             {children}
@@ -306,6 +323,8 @@ function SelectItem({
     </SelectPrimitive.Item>
   )
 }
+
+markSelectItemComponent(SelectItem)
 
 function SelectSeparator({
   className,

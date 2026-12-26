@@ -1,0 +1,19 @@
+/* CodeBlockContent 的 scroll-fade-x / data-wrap:scroll-fade-y 会 mask 整个 pre，
+ * sticky 行号同样被透明化。代码正文需要保持可读，文件预览局部取消遮罩及对应动画，
+ * 不改聊天代码块；!important 同时压住动画产生的 mask 效果，保留原生滚动与焦点框。 */
+[data-file-text-preview] [data-slot="code-block-content"] {
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  animation: none !important;
+}
+
+/* 只影响文件预览，聊天代码块保持原样。行号与正文共用 grid 行高和同一个纵向滚动层。
+ * sticky 只设置横轴；不设 top，所以行号仍随对应的正文一起上下滚动。
+ * 行号使用伪元素保持选中复制时不混入数字；底色和左侧补底遮住横滚经过的正文。 */
+[data-file-text-preview] [data-numbered] [data-slot="code-block-line"]::before {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--background);
+  box-shadow: -0.75rem 0 0 var(--background);
+}

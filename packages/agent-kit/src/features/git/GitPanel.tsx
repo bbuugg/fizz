@@ -95,7 +95,7 @@ import { VirtualChangeList } from '@fizz/agent-kit/features/git/GitChangeVirtual
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
 import { NotARepoState } from '@fizz/agent-kit/features/git/NotARepoState'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
-import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
+import { GitChevron, GitDisclosure, GitSection, GitSectionStack, type ReferenceSections } from './GitDisclosure'
 
 import { requestOpenWorkspaceFile } from '@fizz/agent-kit/features/files/open-file'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
@@ -318,7 +318,7 @@ function RepositoryPicker(props: GitPanelProps) {
 function RepositoryPanel({
   app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
   onOpenCommitDiff, onDiffsRefresh, onHistoryRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
-}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReactNode; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
+}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReferenceSections; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
   const isMobile = useIsMobile()
   const { showSideTabOf } = useConversationPanelContext()
@@ -332,7 +332,7 @@ function RepositoryPanel({
     (rel: string) => {
       if (!tabKey || !workspaceId || !rel) return
       showSideTabOf(tabKey, 'files')
-      requestOpenWorkspaceFile(tabKey, workspaceId, rel)
+      requestOpenWorkspaceFile(tabKey, workspaceId, rel, { viewMode: 'edit' })
     },
     [tabKey, workspaceId, showSideTabOf]
   )
@@ -363,8 +363,8 @@ function RepositoryPanel({
   const consumedGeneration = useRef<string | null>(null)
   const [busyAction, setBusyAction] = useState<GitBusyAction | null>(null)
   const [pushing, setPushing] = useState(false)
-  /** 待确认的推送目标（`remote` 为 undefined 表示按上游推）与确认框里是否勾了强制推送 */
-  const [pushTarget, setPushTarget] = useState<{ remote?: string } | null>(null)
+  /** 待确认的推送目标（`remote` 为 undefined 表示按上游推；`branch` 给定时推指定本地分支，否则推当前分支）与确认框里是否勾了强制推送 */
+  const [pushTarget, setPushTarget] = useState<{ remote?: string; branch?: string } | null>(null)
   const [forcePush, setForcePush] = useState(false)
   const busy = writing || pushing
   const transferLabel = pushing ? t('正在推送…') : busyAction === 'pull' ? t('正在拉取…') : null
@@ -398,9 +398,29 @@ function RepositoryPanel({
   const [suggestion, setSuggestion] = useState('')
   const messageField = useRef<HTMLInputElement>(null)
   const edited = useRef(false)
-  const target = app.chatTarget?.backend === 'builtin' ? app.chatTarget : app.conversationTitleModel
-  const modelId = target?.modelId
-  const configId = target?.configId
+  // 优先当前会话模型（内置或 ACP）；当前会话给不了时回落「会话标题生成模型」设置（该设置本身也可能是 ACP agent）
+  let configId: string | undefined
+  let modelId: string | undefined
+  let acpAgentId: string | undefined
+  let acpModelId: string | undefined
+  const chatTarget = app.chatTarget
+  const titleSetting = app.conversationTitleModel
+  if (chatTarget?.backend === 'builtin' && chatTarget.configId && chatTarget.modelId) {
+    configId = chatTarget.configId
+    modelId = chatTarget.modelId
+  } else if (chatTarget?.backend === 'acp' && chatTarget.configId) {
+    acpAgentId = chatTarget.configId
+    acpModelId = chatTarget.modelId
+  } else if (titleSetting?.acpAgentId) {
+    acpAgentId = titleSetting.acpAgentId
+    acpModelId = titleSetting.acpModelId
+  } else if (titleSetting?.configId && titleSetting?.modelId) {
+    configId = titleSetting.configId
+    modelId = titleSetting.modelId
+  }
+  const acpAgentName = acpAgentId ? (app.acpAgents.find(agent => agent.id === acpAgentId)?.name || acpAgentId) : undefined
+  const generationTargetLabel = acpAgentName ?? modelId
+  const hasGenerationTarget = !!acpAgentId || !!(configId && modelId)
   const conversationId = app.activeConversationId ?? undefined
   /**
    * 生成状态住在模块级（`commit-message-job.ts`）：面板卸载 / 重开后任务与结果都还在。
@@ -912,6 +932,7 @@ function RepositoryPanel({
   const changes = status?.changes ?? []
   const stagedChanges = changes.filter((c) => c.index !== '.' && c.index !== '?')
   const unstagedChanges = changes.filter((c) => c.worktree !== '.')
+  const changesOpen = (stagedChanges.length > 0 && stagedOpen) || (unstagedChanges.length > 0 && unstagedOpen)
 
   /** 批量回滚要动的文件：「更改」组标题的入口 = 只回滚未暂存 + 未跟踪的那一组 */
   const bulkChanges = bulkRollback === 'unstaged' ? unstagedChanges : []
@@ -924,9 +945,9 @@ function RepositoryPanel({
 
   const generateHint = generating ? t('取消生成提交信息')
     : !stagedChanges.length ? t('先在「已暂存的更改」里暂存改动')
-      : !modelId || !configId ? t('请选择内置模型或配置会话标题模型')
-        : t('用 {model} 根据已暂存的更改生成提交信息', { model: modelId })
-  const canGenerate = !!(modelId && configId && stagedChanges.length && !writing && !rowBusy && !generating)
+      : !hasGenerationTarget ? t('请选择内置模型、配置会话标题模型或绑定 ACP agent')
+        : t('用 {model} 根据已暂存的更改生成提交信息', { model: generationTargetLabel ?? '' })
+  const canGenerate = !!(hasGenerationTarget && stagedChanges.length && !writing && !rowBusy && !generating)
   useEffect(() => {
     if (writing || rowBusy || !stagedChanges.length) {
       if (generationJob?.status === 'running') staleGeneration.current = generationJob.taskId
@@ -967,11 +988,17 @@ function RepositoryPanel({
       if (pending) void pending.catch((error) => gitToastError(t(errText(error))))
       return
     }
-    if (!canGenerate || !configId || !modelId) return
+    if (!canGenerate) return
     edited.current = false
     staleGeneration.current = null
     setSuggestion('')
-    startCommitMessageJob(jobKey, api, { workspaceId, conversationId, configId, modelId, repo })
+    startCommitMessageJob(jobKey, api, {
+      workspaceId,
+      conversationId,
+      ...(configId && modelId ? { configId, modelId } : {}),
+      ...(acpAgentId ? { acpAgentId, ...(acpModelId ? { acpModelId } : {}) } : {}),
+      repo
+    })
   }
 
   async function commit(): Promise<void> {
@@ -1042,9 +1069,11 @@ function RepositoryPanel({
    * 只回一句话 —— 以前这里只判 `remotes.length === 0`，非仓库的 `remotes` 也是空数组，
    * 于是快捷键会弹出一个填了地址也 set 不上的「管理远端」。
    */
-  async function push(remote?: string): Promise<void> {
+  async function openPushConfirm(remote?: string, branch?: string): Promise<void> {
     if (repoSwitching) return
-    const gate = pushGate(status, remote)
+    let gate = pushGate(status, remote)
+    // 指定分支推送不依赖当前 HEAD：分离头指针时仍然可以推某个本地分支
+    if (branch && gate === 'detached') gate = 'ok'
     if (gate === 'no-remote') {
       openRemoteDialog()
       return
@@ -1055,7 +1084,16 @@ function RepositoryPanel({
       return
     }
     setForcePush(false)
-    setPushTarget({ remote })
+    setPushTarget({ remote, branch })
+  }
+
+  async function push(remote?: string): Promise<void> {
+    await openPushConfirm(remote)
+  }
+
+  /** 分支选择器里的「推送此分支」：与面板推送共用同一个确认框与强制推送勾选 */
+  async function pushBranch(branch: string): Promise<void> {
+    await openPushConfirm(undefined, branch)
   }
 
   /** 确认框点「推送 / 强制推送」后才真正发起请求 */
@@ -1065,7 +1103,12 @@ function RepositoryPanel({
     const force = forcePush
     setPushTarget(null)
     await run(
-      () => app.gitAction(workspaceId, { action: 'push', remote: target.remote, force }),
+      () => app.gitAction(workspaceId, {
+        action: 'push',
+        ...(target.remote ? { remote: target.remote } : {}),
+        ...(target.branch ? { branch: target.branch } : {}),
+        force
+      }),
       undefined,
       'push'
     )
@@ -1378,7 +1421,7 @@ function RepositoryPanel({
   }
 
   // 顶部栏的拉取 / 推送直接复用这里的实现，避免两个入口的判据、提示与忙碌态各自一套
-  registerTransfer?.({ pull, push: remote => void push(remote), manageRemotes: openRemoteDialog })
+  registerTransfer?.({ pull, push: remote => void push(remote), pushBranch: branch => void pushBranch(branch), manageRemotes: openRemoteDialog })
 
   /**
    * 界面上这份 `status` 还不是当前仓库的（切仓库的静默刷新还没落定）：保留旧界面不让它
@@ -1495,24 +1538,18 @@ function RepositoryPanel({
             </div>
           )}
 
-          {/* 变更列表 + 历史 */}
-          {/* 只留左右 / 底部内边距：顶部不留 —— 否则 sticky 标题滚动时会被这条 padding 顶出一段空隙，看着像浮着 */}
-          <AutoHideScrollbar
-            data-git-scroll
-            // 文件切换由点击行保持位置；异步 diff 增长时也不要让浏览器改锚到下面的历史列表。
-            style={{ overflowAnchor: 'none' }}
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2 space-y-1"
-          >
-            {changes.length > 0 && (
-              <>
-                {status.truncated && (
-                  <div className="mx-2 mb-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-600">
-                    {t('改动太多，只列出前 {count} 项（多半是没配', { count: changes.length })}{' '}
-                    <code>.gitignore</code>{' '}
-                    {t('的依赖 / 产物目录）。为避免漏提交，批量暂存已停用，建议先把这些目录加进')}{' '}
-                    <code>.gitignore</code>{t('。')}
-                  </div>
-                )}
+          {/* 只有展开的分区分配剩余高度；全部折叠时标题自然靠上。 */}
+          <GitSectionStack changes={changesOpen} sections={sections}>
+            {status.truncated && changes.length > 0 && (
+              <div className="mx-2 shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-600">
+                {t('改动太多，只列出前 {count} 项（多半是没配', { count: changes.length })}{' '}
+                <code>.gitignore</code>{' '}
+                {t('的依赖 / 产物目录）。为避免漏提交，批量暂存已停用，建议先把这些目录加进')}{' '}
+                <code>.gitignore</code>{t('。')}
+              </div>
+            )}
+            {(!sections || changes.length > 0) && (
+              <GitSection open={!sections || changesOpen} headers={stagedChanges.length && unstagedChanges.length ? 2 : 1}>
                 {stagedChanges.length > 0 && (
                   <div>
                     {/* 标题行 sticky：滚动时这一组（或下一组）的标题总有一个钉在顶部，随时知道自己在看哪一段 */}
@@ -1524,14 +1561,11 @@ function RepositoryPanel({
                       <button
                         type="button"
                         onClick={() => setStagedOpen((v) => !v)}
+                        aria-expanded={stagedOpen}
                         title={stagedOpen ? t('收起这一组') : t('展开这一组')}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm font-medium text-muted-foreground"
                       >
-                        {stagedOpen ? (
-                          <ChevronDown className="size-3.5 shrink-0" />
-                        ) : (
-                          <ChevronRight className="size-3.5 shrink-0" />
-                        )}
+                        <GitChevron open={stagedOpen} />
                         <span className="shrink-0">{t('已暂存的更改')}</span>
                         <span className="shrink-0 text-muted-foreground">
                           {stagedChanges.length}
@@ -1565,7 +1599,7 @@ function RepositoryPanel({
                         </SpinnerButton>
                       </IconTip>
                     </div>
-                    {stagedOpen && (
+                    <GitDisclosure open={stagedOpen}>
                       <VirtualChangeList
                         changes={stagedChanges}
                         treeView={treeView}
@@ -1576,7 +1610,7 @@ function RepositoryPanel({
                         renderDirMenu={(dir) => dirMenu(dir, true)}
                         hideActions={isMobile}
                       />
-                    )}
+                    </GitDisclosure>
                   </div>
                 )}
 
@@ -1591,14 +1625,11 @@ function RepositoryPanel({
                       <button
                         type="button"
                         onClick={() => setUnstagedOpen((v) => !v)}
+                        aria-expanded={unstagedOpen}
                         title={unstagedOpen ? t('收起这一组') : t('展开这一组')}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm font-medium text-muted-foreground"
                       >
-                        {unstagedOpen ? (
-                          <ChevronDown className="size-3.5 shrink-0" />
-                        ) : (
-                          <ChevronRight className="size-3.5 shrink-0" />
-                        )}
+                        <GitChevron open={unstagedOpen} />
                         <span className="shrink-0">{t('更改')}</span>
                         <span className="shrink-0 text-muted-foreground">
                           {unstagedChanges.length}
@@ -1644,7 +1675,7 @@ function RepositoryPanel({
                         </Button>
                       </IconTip>
                     </div>
-                    {unstagedOpen && (
+                    <GitDisclosure open={unstagedOpen}>
                       <VirtualChangeList
                         changes={unstagedChanges}
                         treeView={treeView}
@@ -1655,15 +1686,9 @@ function RepositoryPanel({
                         renderDirMenu={(dir) => dirMenu(dir, false)}
                         hideActions={isMobile}
                       />
-                    )}
+                    </GitDisclosure>
                   </div>
                 )}
-              </>
-            )}
-
-            {/* 独立工作台把「提交历史 / 贮藏」分区挂在变更列表下面，与更改共用同一个滚动列 */}
-            {sections}
-
             {/* 历史：点某次提交就地展开文件清单（树状 / 平铺随头部偏好），点文件在右侧打开 diff；
                 「检出」切到那次提交（分离头指针），用分支下拉切回去。展开态的异步与缓存都在 GitHistory 里 */}
             {!embedded && <GitHistory
@@ -1744,7 +1769,9 @@ function RepositoryPanel({
                 </div>
               )}
             </div>}
-          </AutoHideScrollbar>
+              </GitSection>
+            )}
+          </GitSectionStack>
         </>
       )}
 
@@ -2014,13 +2041,21 @@ function RepositoryPanel({
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{forcePush ? t('强制推送？') : t('推送当前分支？')}</DialogTitle>
+            <DialogTitle>
+              {forcePush
+                ? t('强制推送？')
+                : pushTarget?.branch
+                  ? t('推送分支「{branch}」？', { branch: pushTarget.branch })
+                  : t('推送当前分支？')}
+            </DialogTitle>
             <DialogDescription>
-              {pushTarget?.remote
-                ? t('将当前分支推送到远端「{remote}」。', { remote: pushTarget.remote })
-                : status?.upstream
-                  ? t('将当前分支推送到上游「{upstream}」。', { upstream: status.upstream })
-                  : t('将当前分支推送到默认远端。')}
+              {pushTarget?.branch
+                ? t('将分支「{branch}」推送到它的上游（没有上游时推送到默认远端）。', { branch: pushTarget.branch })
+                : pushTarget?.remote
+                  ? t('将当前分支推送到远端「{remote}」。', { remote: pushTarget.remote })
+                  : status?.upstream
+                    ? t('将当前分支推送到上游「{upstream}」。', { upstream: status.upstream })
+                    : t('将当前分支推送到默认远端。')}
               {forcePush && t(' 强制推送会覆盖远端分支历史，请确认不会影响他人。')}
             </DialogDescription>
           </DialogHeader>

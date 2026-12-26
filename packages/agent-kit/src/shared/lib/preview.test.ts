@@ -10,10 +10,21 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   canOpenInPreview,
   createSvgPreview,
+  defaultFileViewMode,
+  hasDualView,
   isEditable,
   isPreviewable,
   previewKindOf
 } from './preview'
+
+describe('文件新标签默认模式', () => {
+  it.each(['index.ts', 'package-lock.json', '.env', 'notes.txt', 'script.sh'])('%s 默认编辑，不与支持预览切换混为一谈', (name) => {
+    expect(defaultFileViewMode(previewKindOf(name))).toBe('edit')
+  })
+  it.each(['readme.md', 'index.html', 'logo.svg', 'photo.png', 'clip.mp4', 'sound.mp3'])('%s 默认展示渲染/媒体预览', (name) => {
+    expect(defaultFileViewMode(previewKindOf(name))).toBe('preview')
+  })
+})
 
 // 防回归：SVG 源码预览必须使用当前编辑内容，并允许调用方释放旧 URL。
 it('SVG 预览从当前源码创建图片 Blob，清理时撤销 URL', async () => {
@@ -67,5 +78,20 @@ describe('canOpenInPreview', () => {
     expect(isPreviewable(null)).toBe(false)
     expect(isEditable(null)).toBe(true)
     expect(canOpenInPreview(null)).toBe(true)
+  })
+})
+
+describe('hasDualView', () => {
+  it('所有可编辑文本（含普通源码）都支持预览 / 编辑切换', () => {
+    expect(hasDualView(null)).toBe(true)
+    expect(hasDualView('markdown')).toBe(true)
+    expect(hasDualView('html')).toBe(true)
+    expect(hasDualView('svg')).toBe(true)
+  })
+
+  it('纯媒体 / 二进制没有编辑形态', () => {
+    expect(hasDualView('image')).toBe(false)
+    expect(hasDualView('video')).toBe(false)
+    expect(hasDualView('binary')).toBe(false)
   })
 })

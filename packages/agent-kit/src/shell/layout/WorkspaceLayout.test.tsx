@@ -66,4 +66,11 @@ describe('侧栏收起后的标题栏', () => {
     expect(controls).toContain('md:top-1.5')
     expect(controls).not.toContain('-_0.375rem')
   })
+
+  it('标题栏排在主区域之后：拖拽区按 DOM 顺序覆盖主面板溢出标签的 no-drag', () => {
+    const html = render(false)
+    // 主面板标签栏横向滚动时，滚出视口的 app-no-drag 标签矩形会伸进标题栏且不被裁剪；
+    // 标题栏的 app-drag 必须在它之后声明，否则整块侧栏顶部拖不动。
+    expect(html.indexOf('<main')).toBeLessThan(html.indexOf('<header'))
+  })
 })

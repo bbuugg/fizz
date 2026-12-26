@@ -23,3 +23,10 @@ it('服务端发现被忽略/未列出的同名文件时返回冲突，不自动
   await expect(source.saveAs!('.env', 'new', false)).resolves.toMatchObject({ ok: false, conflict: true })
   expect(writeWorkspaceFile).toHaveBeenCalledOnce()
 })
+
+it('searchFiles 把工作区 id、查询词与 limit 透传给按名称搜索接口', async () => {
+  const searchWorkspaceFiles = vi.fn(async () => ({ entries: [] }))
+  const source = workspaceSource(() => ({ workspaces: [], searchWorkspaceFiles }) as unknown as AgentApp, 'ws-2')
+  await source.searchFiles?.('panel', { limit: 50 })
+  expect(searchWorkspaceFiles).toHaveBeenCalledWith('ws-2', 'panel', 50)
+})

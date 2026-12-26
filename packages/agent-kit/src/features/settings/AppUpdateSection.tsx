@@ -78,21 +78,23 @@ export function AppUpdateSection() {
             「有更新时提醒我」：关掉只影响**打扰**（状态栏指示 + 应用内 toast），
             这一节本身永远显示 —— 用户说的「只在设置中显示」就是它。
           */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <label htmlFor="update-notify-enabled" className="block text-xs text-foreground">
+                {tr('有更新时提醒我')}
+              </label>
+              <p className="text-xs leading-4 text-muted-foreground">
+                {notifyEnabled
+                  ? tr('有新版本时会提醒你')
+                  : tr('关闭后只在设置里显示')}
+              </p>
+            </div>
             <Switch
               id="update-notify-enabled"
               checked={notifyEnabled}
               onCheckedChange={saveUpdateNotifyEnabled}
             />
-            <label htmlFor="update-notify-enabled" className="text-xs text-muted-foreground">
-              {tr('有更新时提醒我')}
-            </label>
           </div>
-          <p className="text-xs leading-4 text-muted-foreground">
-            {notifyEnabled
-              ? tr('有新版本时会提醒你')
-              : tr('关闭后只在设置里显示')}
-          </p>
 
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-muted-foreground">

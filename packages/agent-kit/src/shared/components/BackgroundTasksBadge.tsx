@@ -53,7 +53,7 @@
  * 跟随指针的流光由通用 `PopoverContent` 统一铺。**滚动必须留在内层清单**：流光层是
  * `absolute inset-0`，放进滚动容器里就会跟着名单一起滚走。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   AlertCircle,
@@ -70,7 +70,6 @@ import {
   XCircle
 } from 'lucide-react'
 import type {
-  BackgroundTaskDetail,
   BackgroundTaskLogLine,
   BackgroundTaskStatus,
   BackgroundTaskView
@@ -79,6 +78,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { taskHandoffPrompt } from '@fizz/agent-kit/shared/lib/task-handoff'
+import { closedTaskPanel, reconcileTaskPanel } from '@fizz/agent-kit/shared/lib/background-task-panel'
 import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
@@ -245,11 +245,12 @@ export function BackgroundTasksBadge({
 }) {
   const api = app.api
   const [tasks, setTasks] = useState<BackgroundTaskView[]>([])
-  const [open, setOpen] = useState(false)
-  /** 当前展开日志的任务 id（一次只开一个：两张日志面板并排没人读得下去） */
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  /** 展开那条任务的详情（任务 + 日志）；切行 / 收起时清掉 */
-  const [detail, setDetail] = useState<BackgroundTaskDetail | null>(null)
+  const [{ open, expandedId, detail }, setPanel] = useState(closedTaskPanel)
+  const setOpen = (open: boolean) => setPanel(panel => ({ ...panel, open }))
+  const replaceTasks = useCallback((next: BackgroundTaskView[]) => {
+    setTasks(next)
+    setPanel(panel => reconcileTaskPanel(panel, next))
+  }, [])
   /** 每秒走一格的「现在」：跑着的任务要显示实时时长（只有真有活时才起定时器） */
   const [now, setNow] = useState(() => Date.now())
   /** 正在把哪条任务的结果交给当前会话的 Agent */
@@ -262,7 +263,10 @@ export function BackgroundTasksBadge({
 
   // `open` 进依赖：打开弹层时立刻再拉一次，弹层里看到的就是最新清单
   useEffect(() => {
-    if (!api) return
+    if (!api) {
+      replaceTasks([])
+      return
+    }
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -272,7 +276,7 @@ export function BackgroundTasksBadge({
         const result = await api.listBackgroundTasks()
         if (stopped) return
         const next = visibleTasks(result.tasks ?? [])
-        setTasks(next)
+        replaceTasks(next)
 
         // 刚跑完且产出了新项目（转到后台的克隆就是这样收场的）：把项目列表拉一次
         const finishedWithWorkspace = next.some(
@@ -294,7 +298,7 @@ export function BackgroundTasksBadge({
       stopped = true
       if (timer) clearTimeout(timer)
     }
-  }, [api, open])
+  }, [api, open, replaceTasks])
 
   // 有任务在跑才需要秒针；全结束就停掉（不然每秒一次无意义的重渲染）
   useEffect(() => {
@@ -304,19 +308,6 @@ export function BackgroundTasksBadge({
     return () => clearInterval(timer)
   }, [tasks])
 
-  /**
-   * 任务被关掉 / 被清空后，展开态要跟着收起来。
-   *
-   * 放在 effect 里而不是渲染期判空：渲染期 setState 会触发 React 的警告，
-   * 而这里本来就要等下一轮列表刷新才知道「那条没了」。
-   */
-  useEffect(() => {
-    if (expandedId && !tasks.some((task) => task.id === expandedId)) {
-      setExpandedId(null)
-      setDetail(null)
-    }
-  }, [tasks, expandedId])
-
   /** 展开那条任务的状态：任务一从 running 变成结束，下面的详情 effect 会重跑一次拿终局日志 */
   const expandedStatus = tasks.find((task) => task.id === expandedId)?.status
 
@@ -324,14 +315,12 @@ export function BackgroundTasksBadge({
     if (!api || !open || !expandedId) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    // 换行时先把上一条的日志清掉，否则会短暂看到「上一行的日志挂在这一行下面」
-    setDetail((prev) => (prev?.task.id === expandedId ? prev : null))
 
     const load = async (): Promise<void> => {
       try {
         const next = await api.getBackgroundTask(expandedId)
         if (stopped) return
-        setDetail(next)
+        setPanel(panel => panel.expandedId === expandedId ? { ...panel, detail: next } : panel)
         // 还在跑就继续跟；收场了就停（列表那边状态一变，本 effect 会重跑拿最终日志）
         if (next.task.status === 'running') timer = setTimeout(() => void load(), LOG_POLL_MS)
       } catch {
@@ -353,7 +342,7 @@ export function BackgroundTasksBadge({
 
   /** 每条操作接口都回全量清单，拿回来直接整体替换（不用自己算增删） */
   const applyResult = (result: { tasks: BackgroundTaskView[] }): void => {
-    setTasks(visibleTasks(result.tasks))
+    replaceTasks(visibleTasks(result.tasks))
   }
 
   const cancelTask = (id: string): void => {
@@ -501,7 +490,11 @@ export function BackgroundTasksBadge({
                       <button
                         type="button"
                         aria-expanded={expanded}
-                        onClick={() => setExpandedId(expanded ? null : task.id)}
+                        onClick={() => setPanel(panel => ({
+                          ...panel,
+                          expandedId: panel.expandedId === task.id ? null : task.id,
+                          detail: null
+                        }))}
                         className="mt-0.5 inline-flex items-center gap-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:text-foreground"
                       >
                         <ChevronRight

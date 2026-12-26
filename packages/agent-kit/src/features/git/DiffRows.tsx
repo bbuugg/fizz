@@ -170,7 +170,7 @@ function LineView({
   return (
     <div
       className={cn('flex w-full', toneOf(line.type))}
-      data-diff-line={search ? diffLineKey(line) : undefined}
+      data-diff-line={diffLineKey(line)}
     >
       {/*
         ⚠️ 行号 / 增删号必须 `select-none`：它们是排版用的角标，不是内容 ——
@@ -210,6 +210,7 @@ function LineView({
         {signOf(line.type)}
       </span>
       <span
+        data-diff-code=""
         className={cn(
           'px-1 text-foreground',
           wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-words' : 'shrink-0 whitespace-pre'
@@ -238,7 +239,7 @@ function SplitCell({
   return (
     <div
       className={cn('flex min-w-0', wrap ? ['border-l-2', borderOf(line.type)] : 'h-lh', toneOf(line.type))}
-      data-diff-line={search ? diffLineKey(line) : undefined}
+      data-diff-line={diffLineKey(line)}
     >
       {/* 行号 / 增删号同样 `select-none`（理由见 `LineView`）：复制时只要代码 */}
       <span className={cn(
@@ -257,7 +258,7 @@ function SplitCell({
       )}>
         {signOf(line.type)}
       </span>
-      <span className={cn('px-1 text-foreground', wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-words' : 'shrink-0 whitespace-pre')}>
+      <span data-diff-code="" className={cn('px-1 text-foreground', wrap ? 'min-w-0 flex-1 whitespace-pre-wrap break-words' : 'shrink-0 whitespace-pre')}>
         <LineText line={line} search={search} />
       </span>
     </div>

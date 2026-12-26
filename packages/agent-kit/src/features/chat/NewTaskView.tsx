@@ -4,7 +4,8 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { WorkspaceSelect } from "@fizz/agent-kit/features/chat/WorkspaceSelect";
 import { MainChatComposer } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
-import { useFileMentions } from "@fizz/agent-kit/features/chat/file-mentions";
+import { AutoReadAloudStopButton } from "@fizz/agent-kit/features/chat/AutoReadAloudStopButton";
+import { useMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 import type { RefObject } from "react";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
 
@@ -52,7 +53,7 @@ export function NewTaskView({
    * `@` 点名文件：这一页还没建会话，工作区就是标题句里选中的那个 —— 搜的 / 点开的就是
    * 那个项目里的文件。选中后**原地写进正文**（`@相对路径`），发送时原样带出去。
    */
-  const fileMentions = useFileMentions({
+  const fileMentions = useMentions({
     app,
     workspaceId: app.activeWorkspaceId ?? "",
     panelKey,
@@ -70,6 +71,7 @@ export function NewTaskView({
           <WorkspaceSelect app={app} variant="inline" />
           <span>{after.trim()}</span>
         </div>
+        <div className="mb-2 flex justify-center empty:hidden"><AutoReadAloudStopButton /></div>
         {/* 草稿在「确认开跑」后才清：建 ACP 会话要先起外部进程，失败时输入框必须还在 */}
         <MainChatComposer
           app={app}
@@ -82,8 +84,8 @@ export function NewTaskView({
             onRemoveAttachment: draft.removeAttachment,
             onClearAttachments: draft.clearAttachments,
             onCancelUpload: draft.cancelUpload,
-            // `@` 点名：搜索入口 + 点开已选好的点名（选中后由输入框原地写进正文）
-            onSearchFiles: fileMentions.search,
+            // `@` 点名：混合搜索入口 + 点开已选好的点名（按类型处理；选中后由输入框原地写进正文）
+            onSearchMentions: fileMentions.search,
             onOpenMention: fileMentions.open,
             onSubmit: (text, onStarted) => {
               // 附件还在上传 → 不发（按钮与 Enter 已拦，这里是兜底）

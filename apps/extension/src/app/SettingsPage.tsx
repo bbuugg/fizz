@@ -10,14 +10,11 @@
  *   「先退二级页、再关页面」，见 `android-back.ts`）。
  * - 设置是**独占**的：进去就是配置，不需要边看对话边配。
  *
- * ## 数据 / 退出 = 真正的设置入口（不走旁路）
+ * ## 退出 = 真正的设置入口（不走旁路）
  *
- * 桌面 / web 的「导入 / 导出」在设置外面（左下角菜单的子菜单），共享的分组清单里
- * 本来没有对应分组；手机版没有那个菜单，它们必须进设置页 —— 走的是手机壳的**宿主扩展点**
- * （`SettingsShell` 的 `extraGroups`）：渲染成与内置分组完全同款的导航项（菜单 / 详情
- * 两级导航、返回行、同一滚动容器），内容也用各 Tab 同款的分节样式（`space-y-6` 根 + `space-y-2`
- * 分节 + 胶囊按钮）。第一版曾把它们做成页面顶部的自绘快捷区块，UI 与设置页其它项
- * 明显不一致 —— 就是没有扩展点时旁路造的杈，已废。
+ * 「退出」走的是手机壳的**宿主扩展点**（`SettingsShell` 的 `extraGroups`）：渲染成与
+ * 内置分组完全同款的导航项。数据导入 / 导出已经提升为内置设置项（设置 → 数据），三端统一，
+ * 不再由手机壳单独注入。
  *
  * 本工程恒用这一页（没有「宽屏换回 `SettingsDialog`」的分支）：从外壳到页面都按
  * 手机形态写死，平板横屏 / 桌面浏览器调试时也是同一套整页设置。
@@ -49,11 +46,10 @@ import {
   useState,
   type TransitionEvent
 } from 'react'
-import { ChevronLeft, Database, FileDown, FileUp, LogOut, Settings, X } from 'lucide-react'
+import { ChevronLeft, LogOut, Settings, X } from 'lucide-react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentShortcutConfig } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { DataTransferDialog, type TransferMode } from '@fizz/agent-kit/features/transfer/DataTransferDialog'
 import { useAndroidBackHandler } from '@/app/android-back'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useIsWide, WIDE_QUERY } from '@/app/use-is-wide'
@@ -61,6 +57,7 @@ import {
   SettingsShell,
   type SettingsShellDetail
 } from '@fizz/agent-kit/features/settings/SettingsShell'
+import { SettingsPageHeaderProvider } from '@fizz/agent-kit/features/settings/navigation'
 import type { SettingsExtraGroup } from '@fizz/agent-kit/features/settings/types'
 import { getAgentHost } from '@fizz/agent-client/host'
 
@@ -169,7 +166,7 @@ function useSlideOut(
  */
 function wrapperClass(entered: boolean, leaving: boolean): string {
   return cn(
-    'fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-1 text-foreground',
+    'fixed inset-0 z-50 flex flex-col overflow-hidden bg-muted text-foreground',
     slideFrame(entered && !leaving)
   )
 }
@@ -191,10 +188,10 @@ export function SettingsPage({
   initialTab?: 'models' | 'acp'
   onClose: () => void
 }) {
-  /** 导入 / 导出对话框的模式（null = 关闭） */
-  const [transfer, setTransfer] = useState<TransferMode>(null)
   /** 二级菜单的标题 / 返回动作：由 SettingsShell 上报，标题栏因此能跟着一起变 */
   const [mobileDetail, setMobileDetail] = useState<SettingsShellDetail | null>(null)
+  /** 页面操作按钮（编辑 / 删除等）挂到标题栏右侧的槽位 */
+  const [rightSlot, setRightSlot] = useState<HTMLDivElement | null>(null)
   /** 「退出」是「连接型宿主」（web / 手机）才有的概念（宿主能力叫 `canDisconnect`）：desktop 内置后端恒在 */
   const canDisconnect = getAgentHost().canDisconnect
   /**
@@ -236,53 +233,13 @@ export function SettingsPage({
 
   /**
    * 宿主扩展入口：追加在内置分组之后（导航列表底端）—— 只有手机壳有这一层。
-   * 设置项（数据）进二级页、与内置项同一款式；一次性动作（退出）就是列表最后
-   * 单独一行，点一下直接执行。
+   * 一次性动作（退出）就是列表最后单独一行，点一下直接执行。
    *
-   * ⚠️ 「外观」**不在这里**了：配色主题 / 明暗 / 强调色已经升格成内置分组
-   * （`sections.ts` 里的 `appearance`，三端同一份），再留一份会变成两个「外观」。
+   * ⚠️ 「外观」与「数据」都不在这里了：它们已经升格成内置分组
+   * （`sections.ts` 里的 `appearance` / `data`，三端同一份），再留一份会变成重复入口。
    */
   const tr = useT()
   const extraGroups: SettingsExtraGroup[] = [
-    {
-      title: tr('数据'),
-      items: [
-        {
-          id: 'data',
-          label: tr('数据'),
-          icon: Database,
-          content: (
-            <div className="space-y-6">
-              <section className="space-y-2">
-                <div className="flex items-center gap-1.5 text-sm font-medium">
-                  <FileUp className="size-3.5" />
-                  {tr('导入 / 导出')}
-                </div>
-                <p className="text-xs leading-4 text-muted-foreground">
-                  {tr('把两类数据（主机 / 脚本）打包导出成文件带走，或在别的设备上导回。导入会按名称合并同名项，不会先清空现有数据。')}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setTransfer('export')}
-                    className={cn(CHIP_BASE, CHIP_IDLE)}
-                  >
-                    {tr('导出数据')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTransfer('import')}
-                    className={cn(CHIP_BASE, CHIP_IDLE)}
-                  >
-                    {tr('导入数据')}
-                  </button>
-                </div>
-              </section>
-            </div>
-          )
-        }
-      ]
-    },
     // 「退出」是一个动作、不是一组设置：不画分组标题，导航列表底部就是一行「退出」，
     // 点一下直接退出（不进二级页 —— 那个页面里本来也只有一个按钮）
     ...(canDisconnect
@@ -360,24 +317,28 @@ export function SettingsPage({
             {mobileDetail?.title ?? tr('设置')}
           </h1>
         </div>
-        <button
-          type="button"
-          aria-label={tr('关闭设置')}
-          title={tr('关闭设置')}
-          onClick={close}
-          className="-mr-1 ml-auto rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
-        >
-          <X className="size-5" />
-        </button>
+        <div className="ml-auto flex items-center gap-1">
+          <div ref={setRightSlot} className="flex min-h-10 items-center gap-1 [&:empty]:hidden" />
+          <button
+            type="button"
+            aria-label={tr('关闭设置')}
+            title={tr('关闭设置')}
+            onClick={close}
+            className="-mr-1 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
       </header>
 
       {/*
         面板自己带滚动容器（每个分组一个，见 MobileSettingsPanel 的 `key={tab}` —— 由
         `SettingsShell` 转交），
-        这里只把剩余高度交给它；横向留白与标题栏对齐。数据 / 退出
+        这里只把剩余高度交给它；横向留白与标题栏对齐。退出
         经 `extraGroups` 注入 —— 与内置分组同一套两级导航，不再是旁边的自绘区块。
       */}
       <div className="flex min-h-0 flex-1 flex-col p-2 pt-0">
+        <SettingsPageHeaderProvider left={null} right={rightSlot}>
         <SettingsShell
           platform="mobile"
           // 手机壳恒两级；宽屏（平板横屏 / 桌面调试）不播转场，退回并排两栏
@@ -392,12 +353,9 @@ export function SettingsPage({
           animate={animate}
           onDetailChange={setMobileDetail}
         />
+        </SettingsPageHeaderProvider>
       </div>
 
-      {/*
-        导入 / 导出对话框。modal，放在页面层（z-50 同级、DOM 在后 = 盖在设置页上）。
-      */}
-      <DataTransferDialog app={app} mode={transfer} onClose={() => setTransfer(null)} />
     </div>
   )
 }

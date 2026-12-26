@@ -14,13 +14,14 @@
  * - 权限档与上下文圆环从卡片内搬到这一条右侧。
  */
 import { useEffect, useRef, useState } from 'react'
-import { Cloud, Folder, GitBranch } from 'lucide-react'
+import { Cloud, Container, Folder, GitBranch } from 'lucide-react'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { AcpPermissionPill } from '@fizz/agent-kit/features/chat/AcpPermissionPill'
 import { ContextRing } from '@fizz/agent-kit/features/chat/ContextRing'
 import { turnIsAcp } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { isContainerWorkspace } from '@fizz/contracts/types'
 import { useConversationPanelContext, useConversationPanelSession } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { subscribeWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'
@@ -163,7 +164,7 @@ function BranchPill({ app, panelKey }: { app: AgentApp; panelKey: string }) {
         className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors @sm/status:pl-3 enabled:hover:bg-foreground/5 enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
       >
         <GitBranch className="size-3.5 shrink-0" />
-        <span className="hidden min-w-0 items-center @sm/status:inline-flex">
+        <span className="inline-flex min-w-0 items-center">
           {branchLoading ? (
             <Skeleton className="h-4 w-24 rounded-md" />
           ) : (
@@ -197,16 +198,22 @@ function WorkspaceLocationPill({ app, panelKey }: { app: AgentApp; panelKey: str
   const { toggleSideTabOf } = useConversationPanelContext()
   const workspace = app.activeWorkspace
   if (!workspace?.path) return null
-  const remote = workspace.remote
+  const container = isContainerWorkspace(workspace)
+  const remote = !container && workspace.remote
   const hostName = remote
     ? app.sshHosts.find((host) => host.id === remote.hostId)?.name
     : undefined
-  const Icon = remote ? Cloud : Folder
-  // 远端尽量报主机名（「远程 · termux」比一个泛泛的「远程」有用）；主机已删就退回「远程」
-  const label = remote ? (hostName ?? tr('远程')) : tr('本地')
+  // 本地 / 远程 / 容器型项目靠图标区分，文字直接显示工作区名字
+  const Icon = container ? Container : remote ? Cloud : Folder
+  const label = workspace.name
+  const tip = container
+    ? tr('容器型项目 · {name}', { name: workspace.name })
+    : remote
+      ? tr('远程 · {host} · {name}', { host: hostName ?? tr('远程'), name: workspace.name })
+      : tr('本地 · {name}', { name: workspace.name })
   return (
     <div className="flex min-w-0 items-center text-sm text-muted-foreground">
-      <IconTip label={workspace.name}>
+      <IconTip label={tip}>
         <button
           type="button"
           onClick={() => toggleSideTabOf(panelKey, 'files')}
@@ -214,7 +221,7 @@ function WorkspaceLocationPill({ app, panelKey }: { app: AgentApp; panelKey: str
           className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left transition-colors @sm/status:pl-3 hover:bg-foreground/5 hover:text-foreground"
         >
           <Icon className="size-3.5 shrink-0" />
-          <span className="hidden max-w-40 truncate @sm/status:block">{label}</span>
+          <span className="block max-w-40 truncate">{label}</span>
         </button>
       </IconTip>
     </div>
@@ -260,7 +267,7 @@ export function ComposerStatusBar({
   // 空会话：无会话 → 权限 pill 与上下文圆环都不渲染）整条只剩左侧 24px，横条会矮一截、
   // 和卡片底部对不上。统一锁到「显示时」的高度。
   return (
-    // 横条自身不足 24rem（384px，手机级别）时，左侧仅保留图标与改动数徽章，给右侧实时速度和控件留空间。
+    // 横条在任何宽度下都显示左侧工作区与分支文字（超长截断），不再按容器宽度隐藏。
     <div className="@container/status flex h-8 w-full min-w-0 items-center gap-2">
       <WorkspaceLocationPill app={app} panelKey={panelKey} />
       <BranchPill app={app} panelKey={panelKey} />

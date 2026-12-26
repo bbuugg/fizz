@@ -46,15 +46,22 @@ import { cn } from 'cn'
 import { Command, CommandItem } from './command'
 import { useHeightTransition } from './height-transition'
 import { PopoverContent } from './popover'
+import { DialogContent, DialogTitle } from './dialog'
 import { SearchField } from './search-field'
 import { SlidingHighlight } from './sliding-highlight'
 import { closeActiveTooltip } from './tooltip'
 import { VirtualList, type VirtualListProps } from './virtual-list'
 
-/** cmdk 的高亮是逻辑焦点而非 DOM focus：一起保留高亮及相邻选项，键盘可持续越过窗口边界。 */
+/**
+ * cmdk 的高亮是逻辑焦点而非 DOM focus：一起保留高亮及相邻选项，键盘可持续越过窗口边界。
+ * 但这里不能让 `activeKey` 触发 `scrollToIndex`：cmdk 的 value 在鼠标悬停时就会变，
+ * 鼠标移出再移回或视口高度重测都会把列表重新滚向当前悬停行（甚至盖掉用户手动滚动）。
+ * 初次打开由 `scrollToKey` / `commandDefaultValue` 定位；键盘上下移动由 cmdk 自带
+ * `scrollIntoView({ block: 'nearest' })` 跟随。
+ */
 function VirtualPickerList<T>(props: Omit<VirtualListProps<T>, 'activeKey'>) {
   const activeKey = useCommandState(state => state.value)
-  return <VirtualList {...props} activeKey={activeKey} />
+  return <VirtualList {...props} activeKey={activeKey} scrollToActiveKey={false} />
 }
 
 /**
@@ -66,19 +73,19 @@ function VirtualPickerList<T>(props: Omit<VirtualListProps<T>, 'activeKey'>) {
  *
  * 高度上限**必须吃 Radix 算出来的可用高度**（`--radix-popper-available-height`，由
  * `Popper.Content` 以内联变量给出，已扣掉 `collisionPadding`），再与 26rem 取小，
- * 并**再减掉 `--overlay-top`**：
+ * 并**再减掉 `--chrome-top`**：
  *
  * - 只写 `100dvh` 是错的：那是**整窗高度**，模型 / 工作区列表一长，面板就长到将近一屏，
  *   贴在输入框上方的面板直接顶出视口上沿 —— 搜索框被窗口裁掉，看起来像「溢出、顶部被遮挡」。
  *   Radix 的翻转只在两侧都放得下时才有用，面板比两侧空间都高时它只能留在原位溢出。
  * - `26rem` 是桌面上的舒适上限：再高就该滚了，不该继续长。
- * - `--overlay-top` 是**顶部 chrome 的几何让位**（desktop = 自绘标题栏高度；web = 0；
+ * - `--chrome-top` 是**顶部 chrome 的几何让位**（desktop = 自绘标题栏高度；web = 0；
  *   手机 = 系统栏安全区）。必须减：Radix 的碰撞边界是整块视口，它认为标题栏那条也算
  *   「可用空间」，于是又高又长的面板会一路顶进标题栏。而 Windows 上 `-webkit-app-region: drag`
  *   是**系统级 caption 命中**（窗口过程对那条矩形返回 `HTCAPTION`，与 DOM 的 z 序无关）——
  *   面板画在标题栏上层也照样点不到，二级视图顶部的「返回 / 设置」与搜索框全部失效
  *   （用户实测：「模型选择面板的 header 点不了」）。抬 z-index 治不了，只能几何避开。
- *   与 Dialog / Sheet / Drawer 的遮罩上沿读同一个 token，那条链路的注释见 `tokens.css`。
+ *   与模态遮罩的 `--overlay-top` 分开（遮罩现在铺满整屏，见 `tokens.css`）。
  *
  * `min-h-0` + `flex-1` 让中间的列表收缩并自己滚（不要给列表写死 `h-*`）。
  * `dvh` 那一段只是首帧兜底：可用高度是量出来才写上去的，第一次绘制时可能还没值。
@@ -91,21 +98,34 @@ function PickerPanel({
   header,
   footer,
   wrapCommand,
+  drawer = false,
+  drawerTitle,
   className,
+  commandDefaultValue,
   ...props
 }: React.ComponentProps<typeof PopoverContent> & {
+  /** 手机宽度下用底部抽屉承载（Dialog 在手机壳里自动呈现为 Drawer） */
+  drawer?: boolean
+  drawerTitle?: React.ReactNode
   /** 顶部固定区（二级的「返回 + 标题」这类）；不传 = 没有这一块 */
   header?: React.ReactNode
   /** 底部固定区（`PickerFooter`）；不传 = 没有这一块 */
   footer?: React.ReactNode
   /** 可在列表两侧放置独立控件，让它们的方向键和回车不触发 Command 选项。 */
   wrapCommand?: (command: React.ReactNode) => React.ReactNode
+  /**
+   * 内部 cmdk 的非受控初始高亮 value：打开时让当前选中行带上 `aria-selected="true"`。
+   * 不传时 cmdk 默认高亮第一项，并会在挂载后补一拍 `scrollIntoView` 把列表拉回顶部，
+   * 盖掉虚拟列表滚到当前选中项的定位。
+   */
+  commandDefaultValue?: string
 }) {
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const attachPanel = useHeightTransition(panelRef)
   const command = (
     <Command
       shouldFilter={false}
+      defaultValue={commandDefaultValue}
       className={cn(
         'h-auto min-h-0 flex-1 gap-0 bg-transparent',
         // 没有 header 时给顶部留出与底部（PickerList 的 pb-2）对称的 8px；
@@ -117,6 +137,27 @@ function PickerPanel({
     </Command>
   )
 
+  if (drawer) {
+    return (
+      <DialogContent
+        showCloseButton={false}
+        className={cn(
+          'flex h-[min(82dvh,48rem)] max-h-[calc(100dvh-var(--chrome-top,0px))] w-full flex-col gap-0 overflow-hidden rounded-t-2xl p-0',
+          className
+        )}
+      >
+        <DialogTitle className="sr-only">{drawerTitle}</DialogTitle>
+        {header}
+        {wrapCommand ? wrapCommand(command) : command}
+        {footer ? (
+          <div className="pb-[calc(var(--safe-area-inset-bottom,0px)+1.5rem)]">
+            {footer}
+          </div>
+        ) : null}
+      </DialogContent>
+    )
+  }
+
   return (
     <PopoverContent
       {...props}
@@ -126,7 +167,7 @@ function PickerPanel({
       initialFocus={false}
       className={cn(
         // 液态玻璃外壳（底 / 描边 / 景深 + 边缘流光）由通用 `PopoverContent` 统一给。
-        'flex max-h-[min(26rem,calc(var(--available-height,calc(100dvh_-_3rem))_-_var(--overlay-top,0px)))] w-72 flex-col gap-0 overflow-hidden rounded-xl p-0',
+        'flex max-h-[min(26rem,calc(var(--available-height,calc(100dvh_-_3rem))_-_var(--chrome-top,0px)))] w-72 flex-col gap-0 overflow-hidden rounded-xl p-0',
         className
       )}
     >

@@ -338,6 +338,7 @@ function makeTestBridge() {
 }
 
 interface Built {
+  stats: ReturnType<typeof makeDelegationStats>
   tools: Record<string, unknown>
   events: AgentStreamEvent[]
   /** 父轮收尾（真实调用点在 `agent.ts`：流结束 / 出错 / 重试换一份之前） */
@@ -374,6 +375,7 @@ function build(
 ): Built {
   const events: AgentStreamEvent[] = []
   const commandStops = new Map<string, () => void>()
+  const stats = makeDelegationStats()
   const set = buildDelegationTools((extra.ids ?? ['explorer']) as SubagentId[], {
     workspacePath: 'D:/fake-workspace',
     workspaceName: 'fake',
@@ -392,9 +394,9 @@ function build(
     ...(extra.taskBridge ? { taskBridge: extra.taskBridge } : {}),
     ...(extra.commandDetaches ? { commandDetaches: extra.commandDetaches } : {}),
     commandStops,
-    stats: makeDelegationStats()
+    stats
   })
-  return { tools: set.tools, events, settle: set.settle, commandStops }
+  return { tools: set.tools, events, settle: set.settle, commandStops, stats }
 }
 
 /** 最小的假后端：只实现读图实际用到的 resolve / stat / readFile */
@@ -748,6 +750,21 @@ describe('批量领取后台任务结果', () => {
  * 设置页的步数上限要真的走到 `stepCountIs` 上。
  */
 describe('子智能体步数上限 · 设置 → 引擎', () => {
+  it('子任务文本循环：保留首帧结论，按已完成步骤计费，不等截断后的总用量', async () => {
+    const built = build()
+    vi.mocked(streamText).mockReturnValueOnce({
+      fullStream: (async function* () {
+        yield { type: 'finish-step', usage: { inputTokens: 5, outputTokens: 12 } }
+        yield { type: 'text-delta', text: '已定位。' + '哈'.repeat(400) }
+      })(),
+      totalUsage: new Promise(() => {})
+    } as never)
+    await delegate(built)
+    expect(built.stats.subagents.explorer).toMatchObject({ calls: 1, totalTokens: 17 })
+    expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-event',
+      event: { type: 'text-delta', delta: expect.stringMatching(/^已定位。哈{0,32}$/) } }))
+  })
+
   it('没设过就用规格默认值（两端同一个真源）', () => {
     expect(resolveMaxSteps('explorer')).toBe(SUBAGENT_META.explorer.defaultMaxSteps)
     expect(resolveMaxSteps('reviewer')).toBe(SUBAGENT_META.reviewer.defaultMaxSteps)

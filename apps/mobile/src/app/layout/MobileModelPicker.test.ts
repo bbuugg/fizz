@@ -2,14 +2,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const mobilePicker = readFileSync(new URL('./MobileModelPicker.tsx', import.meta.url), 'utf8')
-const sharedPicker = readFileSync(
-  new URL('../../../../../packages/agent-kit/src/features/chat/ModelPicker.tsx', import.meta.url),
-  'utf8'
+const read = (url: URL) => readFileSync(url, 'utf8').replace(/\r\n/g, '\n')
+const mobilePicker = read(new URL('./MobileModelPicker.tsx', import.meta.url))
+const sharedPicker = read(
+  new URL('../../../../../packages/agent-kit/src/features/chat/ModelPicker.tsx', import.meta.url)
 )
-const mobilePickerPanel = readFileSync(new URL('../../ui/picker-panel.tsx', import.meta.url), 'utf8')
-const sharedPanel = readFileSync(new URL('../../../../../packages/ui/src/picker-panel.tsx', import.meta.url), 'utf8')
-const viteConfig = readFileSync(new URL('../../../vite.config.ts', import.meta.url), 'utf8')
+const mobilePickerPanel = read(new URL('../../ui/picker-panel.tsx', import.meta.url))
+const sharedPanel = read(new URL('../../../../../packages/ui/src/picker-panel.tsx', import.meta.url))
+const viteConfig = read(new URL('../../../vite.config.ts', import.meta.url))
 
 describe('mobile model picker', () => {
   it('uses a mobile-only Dialog drawer implementation', () => {
@@ -19,7 +19,8 @@ describe('mobile model picker', () => {
     expect(mobilePickerPanel).toContain('showCloseButton={false}')
     expect(mobilePickerPanel).toContain('h-[min(82dvh,48rem)]')
     expect(mobilePickerPanel).toContain('pb-[calc(var(--safe-area-inset-bottom,0px)+1.5rem)]')
-    expect(mobilePicker).toContain('min-h-14 items-center gap-1.5')
+    expect(mobilePicker).toContain('min-h-14 items-center gap-1')
+    expect(mobilePicker).toContain('{icon ? <span className="-ml-1 flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">{icon}</span> : null}')
     expect(mobilePicker).toContain('centered && \'absolute inset-x-14 text-center\'')
     expect(mobilePicker).toContain('[&_button_svg]:size-4')
     expect(mobilePicker).toContain("centered />")

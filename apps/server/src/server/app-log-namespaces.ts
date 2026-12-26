@@ -29,6 +29,7 @@ export function registerBuiltinNamespaces(): void {
   registerNamespace({ id: 'plugin', label: '插件', order: 110 })
   registerNamespace({ id: 'mcp', label: 'MCP', order: 120 })
   registerNamespace({ id: 'browser', label: '浏览器', order: 130 })
+  registerNamespace({ id: 'tts', label: '语音合成', order: 135 })
   registerNamespace({ id: 'auth', label: '鉴权', order: 140 })
   registerNamespace({ id: 'system', label: '系统', order: 150 })
 }

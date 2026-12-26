@@ -104,7 +104,8 @@ describe('工具调用头部单行居中对齐', () => {
     expect(stopAt).toBeGreaterThan(html.indexOf('$ npm run typecheck'))
     expect(html.indexOf('lucide-chevron-right')).toBeGreaterThan(stopAt)
     expect(html.slice(0, stopAt)).toContain('</button>')
-    expect(stop![0]).toContain('size-6')
+    expect(stop![0]).toContain('size-5')
+    expect(stop![0]).toContain('shrink-0')
     const icon = stop![1]!.match(/<svg\b[^>]*>/)?.[0]
     expect(icon).toContain('size-3')
     expect(icon).toContain('text-destructive')
@@ -135,7 +136,7 @@ describe('工具调用头部单行居中对齐', () => {
     const content = html.match(/data-slot="trace-line"[^>]*class="([^"]+)"/)?.[1].split(/\s+/)
     expect(html).toContain('data-status="error"')
     const labels = classLists.find((classes) => classes.includes('flex-1') && classes.includes('gap-2'))
-    const actions = classLists.find((classes) => classes.includes('size-6') && classes.includes('shrink-0'))
+    const actions = classLists.find((classes) => classes.includes('size-5') && classes.includes('shrink-0'))
 
     for (const classes of [row, content, labels, actions]) {
       expect(classes).toContain('items-center')

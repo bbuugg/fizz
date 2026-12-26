@@ -24,6 +24,7 @@ import type {
 } from '@fizz/contracts/types'
 import type { TerminalAgentStatus } from '@fizz/contracts'
 import type { ChatRun } from './chat-run'
+import { recoverInterruptedWorkers } from './orchestration-state'
 import { configureAuthSecurity } from '../lib/auth-security'
 
 /**
@@ -149,6 +150,8 @@ interface FizzState {
       agentName?: string
       /** 身份证据来源（launch / hook / process / title / osc），用于避免弱证据覆盖强证据 */
       agentSource?: string
+      launchId?: string
+      completionMode?: import('@fizz/contracts').CliAgentConfig['completionMode']
       /** 收到过 hook / OSC 7501 的显式状态：输出活跃度兜底不再覆盖状态 */
       statusExplicit?: boolean
       /** 用户 / 编排向终端写过输入：有输入后的输出才算开始干活，启动画面不算 */
@@ -263,7 +266,16 @@ async function getState(): Promise<FizzState> {
 
   const store = makeLiveStore(await JsonStore.open(), (conversationOnly, countChanged) =>
     stateBus.emit('dirty', conversationOnly ? (countChanged ? ['conversations', 'health'] : ['conversations']) : STORE_KEYS))
+  if (store.snapshot().orchestrationDispatches?.some(d =>
+    d.status === 'running' || (d.detachedAt === undefined && d.processEndedAt === undefined)
+  )) {
+    store.mutate(recoverInterruptedWorkers)
+    await store.flushCore()
+  }
   const domain = new AgentDomain(store)
+  // 队列会话数据跨服务进程持久化；重启后旧的运行轮次已不存在，待发送消息保留但暂停，
+  // 由用户在会话页显式恢复，避免首次打开时把它们当作自然收尾后的下一条自动发送。
+  domain.pausePendingConversationQueues()
   // 登录安全设置（验证码 / 限流 / token 有效期）以 prefs 为真源，底层鉴权模块读这份镜像
   configureAuthSecurity(domain.getPrefs())
   /**

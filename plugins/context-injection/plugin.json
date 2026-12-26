@@ -4,5 +4,98 @@
   "version": "1.4.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "注入长期约定、项目规则和双层记忆索引，通过 memory 工具管理全局与项目记忆"
+  "runtime": "host",
+  "containerPrompt": true,
+  "icon": "icon.svg",
+  "description": "注入长期约定、项目规则和双层记忆索引，通过 memory 工具管理全局与项目记忆",
+  "settings": [
+    {
+      "id": "enabled",
+      "title": "启用自己的提示词",
+      "type": "boolean",
+      "default": true,
+      "description": "关掉后正文保留但不注入；从下一轮对话开始生效"
+    },
+    {
+      "id": "prompt",
+      "title": "提示词正文",
+      "type": "string",
+      "multiline": true,
+      "placeholder": "例如：始终用中文回答；修改代码前先读相关文件；不要主动提交 git。",
+      "description": "每轮对话追加在系统提示词末尾。留空 = 不注入；改完从下一轮开始生效。"
+    },
+    {
+      "id": "projectDoc",
+      "title": "注入项目规则（AGENTS.md）",
+      "type": "boolean",
+      "default": true,
+      "description": "把工作区根的 AGENTS.md / CLAUDE.md（含全局配置目录那份）注入系统提示词；子目录规则仍按需加载"
+    },
+    {
+      "id": "globalConfigDir",
+      "title": "全局规则目录",
+      "type": "string",
+      "placeholder": "~/.config/fizz",
+      "description": "读取其中的 AGENTS.md / CLAUDE.md；留空使用 $XDG_CONFIG_HOME/fizz 或 ~/.config/fizz。"
+    },
+    {
+      "id": "globalMemoryIndex",
+      "title": "注入全局记忆索引",
+      "type": "boolean",
+      "default": true,
+      "description": "跨项目共享 ~/.fizz/memory/MEMORY.md。"
+    },
+    {
+      "id": "globalMemoryMaxChars",
+      "title": "全局索引最大字符数",
+      "type": "number",
+      "default": 2000,
+      "description": "1–32000，默认 2000"
+    },
+    {
+      "id": "allowGlobalWrite",
+      "title": "允许写入全局记忆",
+      "type": "boolean",
+      "default": true,
+      "description": "关闭后 memory 工具只能读取全局记忆。"
+    },
+    {
+      "id": "memoryIndex",
+      "title": "注入项目记忆索引",
+      "type": "boolean",
+      "default": true,
+      "description": "每轮加载 .fizz/memory/MEMORY.md，正文按需读取。"
+    },
+    {
+      "id": "memoryMaxChars",
+      "title": "项目索引最大字符数",
+      "type": "number",
+      "default": 4000,
+      "description": "1–32000，默认 4000"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Context injection",
+      "description": "Injects long-term conventions, project rules and two-level memory indexes, and manages global and project memory via the memory tool",
+      "settings.enabled.title": "Enable custom prompt",
+      "settings.enabled.description": "When disabled the text is kept but not injected; takes effect from the next turn",
+      "settings.prompt.title": "Prompt body",
+      "settings.prompt.description": "Appended to the end of the system prompt on each turn. Empty = not injected; changes take effect on the next turn.",
+      "settings.projectDoc.title": "Inject project rules (AGENTS.md)",
+      "settings.projectDoc.description": "Inject workspace AGENTS.md / CLAUDE.md (including the one in the global config directory) into the system prompt; subdirectory rules are still loaded on demand",
+      "settings.globalConfigDir.title": "Global rules directory",
+      "settings.globalConfigDir.description": "Reads AGENTS.md / CLAUDE.md from it; leave empty to use $XDG_CONFIG_HOME/fizz or ~/.config/fizz.",
+      "settings.globalMemoryIndex.title": "Inject global memory index",
+      "settings.globalMemoryIndex.description": "Shares ~/.fizz/memory/MEMORY.md across projects.",
+      "settings.globalMemoryMaxChars.title": "Maximum global index characters",
+      "settings.globalMemoryMaxChars.description": "1–32000, default 2000",
+      "settings.allowGlobalWrite.title": "Allow global memory writes",
+      "settings.allowGlobalWrite.description": "When disabled, the memory tool can only read global memory.",
+      "settings.memoryIndex.title": "Inject project memory index",
+      "settings.memoryIndex.description": "Loads .fizz/memory/MEMORY.md each turn and reads details on demand.",
+      "settings.memoryMaxChars.title": "Maximum project index characters",
+      "settings.memoryMaxChars.description": "1–32000, default 4000"
+    }
+  }
 }

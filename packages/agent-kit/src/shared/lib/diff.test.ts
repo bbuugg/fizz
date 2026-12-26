@@ -2,17 +2,46 @@
 // 1. 行内高亮把整个标识符切开（只给 `$reg` 加底色，而不是 `$registrations`）；
 // 2. 上下文折叠把行号也一起「折」掉（展开后行号必须还从原来的位置继续）；
 // 3. 多 hunk / 多段上下文的 diff，折叠后剩余行数与位置不对。
+// 4. CRLF 或大文件局部编辑被工具卡误报为整文件重写。
 import { describe, expect, it } from 'vitest'
 import {
   annotateInlineChanges,
   diffGutterWidth,
   diffLines,
+  diffStat,
   diffRows,
   parseUnifiedDiff,
   type DiffHunk,
   type DiffLine
 } from './diff'
 import { splitDiffRows } from './diff-split'
+
+describe('工具卡行级对比', () => {
+  it('纯换行风格转换不计增删', () => {
+    const lines = diffLines('a\r\n  b\r\n', 'a\n  b\n')
+    expect(diffStat([{ lines }])).toEqual({ adds: 0, dels: 0 })
+  })
+  it('超过搜索预算也只统计被重写的中段', () => {
+    const lines = diffLines(`first\n${'old\n'.repeat(1500)}last`, `first\nnew\nlast`)
+    expect(diffStat([{ lines }])).toEqual({ adds: 1, dels: 1500 })
+  })
+  it('忽略混合 CRLF / LF，保留缩进、尾空格和行内回车', () => {
+    const lines = diffLines('a\r\nb\nc\rd\r\n', 'a\nb \r\nc\rd\n')
+    expect(lines.filter(line => line.type !== 'context')).toEqual([{ type: 'del', text: 'b' }, { type: 'add', text: 'b ' }])
+    expect(lines).toContainEqual({ type: 'context', text: 'c\rd' })
+  })
+  it('空文件不产生虚假删除，末尾换行不多计一行，保留真实空行', () => {
+    expect(diffStat([{ lines: diffLines('', 'a\r\n\r\n') }])).toEqual({ adds: 2, dels: 0 })
+  })
+  it('大文件两端有改动，中间数千行重复内容也能正确对齐', () => {
+    const before = ['old', ...Array(4000).fill('same'), 'end']
+    const after = ['new', 'insert', ...Array(4000).fill('same'), 'changed']
+    const lines = diffLines(before.join('\n'), after.join('\n'))
+    expect(diffStat([{ lines }])).toEqual({ adds: 3, dels: 2 })
+    expect(lines.filter(l => l.type !== 'add').map(l => l.text)).toEqual(before)
+    expect(lines.filter(l => l.type !== 'del').map(l => l.text)).toEqual(after)
+  })
+})
 
 describe('annotateInlineChanges', () => {
   it('删 / 增配对后，行内改动扩到整词', () => {

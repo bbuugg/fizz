@@ -18,7 +18,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
-import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
+import { openWorkspaceFileWithPlugin } from '@fizz/agent-kit/features/files/open-file'
+import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -29,6 +31,7 @@ import { useMonacoWarmup } from '@fizz/agent-kit/shared/hooks/use-monaco-warmup'
 import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
+import { prunePanelMaximized } from '@fizz/agent-kit/shared/lib/panel-maximized'
 import {
   BROWSER_PANELS_PREF_KEY,
   pruneLocalBrowserPanels,
@@ -76,8 +79,10 @@ import {
   shouldRefreshPanelGit,
   terminalTabKey,
   newTerminalId,
+  openPluginSideTab,
   withSideTab,
   type FilePanelTab,
+  type OpenPluginSideTabInput,
   type PanelSession,
   type PanelGitScope,
   type PanelTabKey,
@@ -279,7 +284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 那边是整页 `SettingsPage`，要靠「请求了哪一页」来决定首屏落到哪个分组。
    */
   const settingsTab = null
-  const openSettingsTab = useCallback((tab: 'models' | 'acp'): void => {
+  const openSettingsTab = useCallback((tab: string): void => {
     openSettingsPanelTab(tab)
   }, [])
   const clearSettingsTab = useCallback((): void => {}, [])
@@ -431,6 +436,7 @@ const containerWorkspaceIdList = app.workspaces
       gitMounted: false,
       fileTabs: [],
       browserTabs: [],
+      pluginTabs: [],
       previewMounted: false,
       gitChanges: null,
       gitBranch: null
@@ -583,6 +589,26 @@ const containerWorkspaceIdList = app.workspaces
     (key: PanelTabKey): void => showSideTabOf(sessionKey, key),
     [showSideTabOf, sessionKey]
   )
+  const openPluginSideTabOf = useCallback(
+    (key: string | null, input: OpenPluginSideTabInput): string | null => {
+      if (!key || !input.pluginId || !input.surfaceId) return null
+      let openedKey: string | null = null
+      patchPanelOf(key, (base) => {
+        const result = openPluginSideTab(base, input)
+        openedKey = result.key
+        return result.panel
+      })
+      return openedKey
+    },
+    [patchPanelOf]
+  )
+  const sessionKeyForPluginBridgeRef = useRef(sessionKey)
+  sessionKeyForPluginBridgeRef.current = sessionKey
+  useEffect(() => {
+    return registerPluginSidePanelBridge((req) =>
+      openPluginSideTabOf(req.panelKey ?? sessionKeyForPluginBridgeRef.current, req)
+    )
+  }, [openPluginSideTabOf])
 
   /** 顶栏 Globe / 手机菜单：打开或聚焦最近一颗浏览器标签（没有就建占位） */
   const openBrowserTabOf = useCallback(
@@ -816,6 +842,10 @@ const containerWorkspaceIdList = app.workspaces
       ...conversationIdList.split('\n').filter(Boolean),
         ...draftScopeList.split('\n').filter(Boolean)
     ])
+    prunePanelMaximized([
+      ...conversationIdList.split('\n').filter(Boolean),
+        ...draftScopeList.split('\n').filter(Boolean)
+    ])
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [conversationIdList, app.conversationsLoaded, draftScopeList])
 
@@ -836,9 +866,8 @@ const containerWorkspaceIdList = app.workspaces
     id,
     path,
     diff,
-    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
-    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
-    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    // 新标签：有渲染/媒体形态的文件默认预览，普通源码默认编辑，diff 保持只读对比。
+    viewMode: diff ? 'edit' : defaultFileViewMode(previewKindOf(path.split('/').pop() ?? path)),
     content: '',
     savedContent: '',
     loading: false,
@@ -855,6 +884,9 @@ const containerWorkspaceIdList = app.workspaces
   const openFileTabOf = useCallback(
     (targetKey: string | null, path: string, options?: { viewMode?: FilePanelTab['viewMode'] }): string | null => {
       if (!targetKey || !path) return null
+      const targetWorkspaceId = panelSessionsRef.current[targetKey]?.workspaceId || app.activeWorkspaceId
+      const pluginTab = targetWorkspaceId ? openWorkspaceFileWithPlugin(path, targetWorkspaceId) : null
+      if (pluginTab) return pluginTab
       // 不支持预览的文件（pdf / zip …）就地拦下，别在面板里显示空壳
       if (!canOpenInPreview(previewKindOf(path.split('/').pop() ?? path))) {
         toast.info(t('该文件类型不支持预览，请用本机应用打开'))
@@ -878,7 +910,7 @@ const containerWorkspaceIdList = app.workspaces
       })
       return tabKey
     },
-    [patchPanelOf]
+    [patchPanelOf, app.activeWorkspaceId]
   )
 
   /**
@@ -1385,6 +1417,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     collapseSidePanelOf,
@@ -1427,6 +1460,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,

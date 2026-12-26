@@ -1,24 +1,21 @@
 /**
- * 插件 UI 声明表：`ctx.ui` 的实体。**插件往界面里塞东西的唯一入口（轻服务）。**
+ * 插件设置项的 schema 定义与静态校验。
  *
- * 三件事：
- * 1. **设置项** `setting()` —— 设置 →「插件」里的可编辑表单；
- * 2. **图标** `icon()` —— 「插件」侧栏里这一行的图标（`plugin.json` 的 `icon` 优先）；
- * 3. **自定义界面** —— 不走这里：插件界面只有**前端半**一条路（`plugin.json` 的
- *    `client.entry` + `client.surfaces`，见 `skills/create-fizz-plugin/SKILL.md`）。
- *
- * 早先的「服务端 `render()` 返回块（`UiBlock`）」已整体移除；老插件调用 `ctx.ui.view`
- * 会在这里拿到一条明确的迁移报错，而不是 `is not a function`。
+ * 设置项**只在 `plugin.json` 的 `settings` 数组里静态声明**，不再通过运行时代码
+ * （`ctx.ui.setting`）注册：宿主读取 `plugin.json` 就能渲染设置表单，不需要执行插件代码，
+ * 停用 / 安全模式 / 源码不可读时也能展示。
  *
  * ## 设置项的值（`value`）住在宿主，不在插件
  *
  * 插件声明 schema，**值由设置页填、服务端存**，挂载时作为 `apply(ctx, config)` 的第二个
  * 参数交给插件：
  *
+ * ```json
+ * "settings": [{ "id": "token", "title": "API 令牌", "type": "string", "secret": true }]
+ * ```
  * ```ts
- * ctx.ui.setting({ id: 'token', title: 'API 令牌', type: 'string', secret: true })
  * // apply 里：
- * const token = config?.token ?? process.env.MY_TOKEN
+ * const token = config?.token
  * ```
  *
  * 约定：**设置项的 `id` 就是 config 里的键名**。生效优先级
@@ -28,11 +25,54 @@
  * 密钥项（`secret: true`）：值**不回传浏览器**（GET 只给 `hasValue`，与模型配置的
  * `hasApiKey` 同款），落盘经 `SecretBox` 加密 —— 明文只在进程内存里存在。
  */
-import { Service } from '../service'
-import type { Context } from '../context'
-import type { Dispose } from '../types'
 
-export type UiSettingType = 'boolean' | 'string' | 'number' | 'select'
+export type UiSettingType =
+  | 'boolean'
+  | 'string'
+  | 'number'
+  | 'select'
+  | 'multiselect'
+  | 'range'
+  | 'color'
+  | 'path'
+  | 'datetime'
+  | 'json'
+  | 'keyvalue'
+  | 'action'
+
+/**
+ * 插件设置项的值（JSON 可表示）：既有标量，也支持 `multiselect` 的字符串数组、
+ * `json` / `keyvalue` 的对象。
+ *
+ * 顶层 `null` 只出现在保存接口的补丁里（= 清空该项），落盘数据里不会出现。
+ */
+export type PluginSettingValue =
+  | string
+  | number
+  | boolean
+  | null
+  | PluginSettingValue[]
+  | { [key: string]: PluginSettingValue }
+
+/** 判一个不可信的值是否是可落盘的 JSON 值（数字必须有限、对象必须是普通映射） */
+export function isPluginSettingValue(value: unknown): value is PluginSettingValue {
+  if (value === null) return true
+  if (typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isPluginSettingValue)
+  if (typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  return Object.values(value as Record<string, unknown>).every(isPluginSettingValue)
+}
+
+/** 设置项联动显示规则：依赖项当前值与 `equals` 相同（省略 `equals` 时要求为真值）才显示 */
+export interface UiSettingDependsOn {
+  /** 同插件里另一个设置项的 id */
+  id: string
+  /** 期望值；省略 = 依赖项当前值为真值（非空字符串 / 非 0 数字 / true / 非空数组或对象） */
+  equals?: PluginSettingValue
+}
 
 export interface UiSettingItem {
   /** 设置项 id —— **同时是 config 里的键名**（插件用 `config[id]` 读它） */
@@ -40,39 +80,41 @@ export interface UiSettingItem {
   title: string
   description?: string
   type: UiSettingType
-  default?: unknown
-  /** `type === 'select'` 时的候选 */
+  default?: PluginSettingValue
+  /** `type === 'select'` / `multiselect` 时的候选 */
   options?: { label: string; value: string }[]
-  /** 密钥项：值不回传浏览器、落盘加密（见文件头） */
+  /** 密钥项：值不回传浏览器、落盘加密（见文件头）；仅 `string` / `select` 可用 */
   secret?: boolean
-  /** 输入框占位提示（`string` / `number` 用） */
+  /** 输入框占位提示（`string` / `number` / `range` / `path` / `json` / `keyvalue` 用） */
   placeholder?: string
   /**
-   * `type === 'number'` 的取值范围与整数约束：设置页失焦时与保存接口都会校验，
-   * 不合法当场报错，不等到插件运行时才炸（如任务预算非法）。
+   * `type === 'number'` / `range` 的取值范围与整数约束：设置页失焦时与保存接口都会校验，
+   * 不合法当场报错，不等到插件运行时才炸（如任务预算非法）。`range` 必须同时给 `min` / `max`。
    */
   min?: number
   max?: number
   integer?: boolean
+  /** `number` / `range` 的步长；不传时 `integer` 为 1，否则交给前端按 `any` 处理 */
+  step?: number
   /**
    * 多行文本（仅 `type === 'string'`）：前端渲染成 textarea，回车是换行、失焦才提交。
    * 系统提示词 / 模板这类整段文本用它；普通短串（URL / token）不要开。
    */
   multiline?: boolean
+  /** `type === 'path'` 的语义：`file`（默认）/ `directory`（桌面端可调系统目录选择框） */
+  pathKind?: 'file' | 'directory'
+  /** `type === 'action'` 要调用的插件 RPC 方法名（`ctx.rpc.handle` 注册的名字） */
+  action?: string
+  /** `type === 'action'` 按钮文案；缺省用 `title` */
+  actionLabel?: string
+  /** 联动显示规则：不满足时整行隐藏（依赖项值变化后实时更新） */
+  dependsOn?: UiSettingDependsOn
+  /**
+   * 设置页里的分组标题（可选）。宿主会把同名的设置项收进同一张子页，根页只列
+   * 「分组名 + 项数」；不写时归入「常规设置」。只影响界面分组，不影响值存储。
+   */
+  section?: string
 }
-
-/**
- * 插件图标允许的形状：**`data:image/*` 的 data URI**。
- *
- * 为什么只收 data URI：
- * - **不收远程 URL** —— 渲染端可能跑在 file:// / 自定义协议下（桌面端），外链图片要靠 CSP
- *   放行，而且列表一打开就往外发请求（隐私 + 离线不可用）；
- * - **不收裸 SVG 源码** —— 本仓库的硬规矩是「SVG 一律经 `<img>` 渲染，绝不注入 DOM」，
- *   收源码就等于给插件一个往界面注入标记的口子。包成 data URI 后前端只当图片源用。
- */
-const ICON_RE = /^data:image\/[a-z0-9.+-]+[;,]/i
-/** 图标大小上限（data URI 形态）：够放一个 96×96 的 PNG，又不至于让列表拖成几兆 */
-const MAX_ICON_CHARS = 96 * 1024
 
 /**
  * 一个插件声明的 UI 汇总（按插件 id 归集，见 loader 的 `inspectPluginUi`）。
@@ -82,8 +124,6 @@ const MAX_ICON_CHARS = 96 * 1024
  */
 export interface PluginUiDeclaration {
   settings: UiSettingItem[]
-  /** 插件图标（`data:image/*` data URI）；没声明 = 列表里不出图标 */
-  icon?: string
 }
 
 /**
@@ -93,14 +133,13 @@ export interface PluginUiDeclaration {
  * - 密钥项：**只给 `hasValue`**，明文绝不出网（同模型配置的 `hasApiKey`）。
  */
 export interface PluginSettingView extends UiSettingItem {
-  value?: string | number | boolean
+  value?: PluginSettingValue
   hasValue?: boolean
 }
 
 /** 发给前端的插件 UI：schema + 当前值（**不含任何函数**） */
 export interface PluginUiView {
   settings: PluginSettingView[]
-  icon?: string
 }
 
 /** `POST /api/plugins/config` 的请求体 */
@@ -113,108 +152,87 @@ export interface PluginConfigInput {
    * `null` = 清空该项；密钥项传空串 = **不改**（界面上留空表示「保持原值」，因为明文
    * 根本不在浏览器手里，没法回传）。没声明过的键会被服务端丢掉。
    */
-  values: Record<string, string | number | boolean | null>
+  values: Record<string, PluginSettingValue | null>
 }
 
-const SETTING_TYPES = new Set<UiSettingType>(['boolean', 'string', 'number', 'select'])
+const SETTING_TYPES = new Set<UiSettingType>([
+  'boolean',
+  'string',
+  'number',
+  'select',
+  'multiselect',
+  'range',
+  'color',
+  'path',
+  'datetime',
+  'json',
+  'keyvalue',
+  'action'
+])
 
-export class UiService extends Service {
-  private readonly _settings = new Map<string, UiSettingItem>()
-  private _icon?: string
-
-  constructor(ctx: Context) {
-    super(ctx)
+/**
+ * 校验一条静态设置声明；形状不对**当场抛错**（manifest 校验期大声报错，好过用户对着
+ * 一个空白的设置项猜）：缺 id / type 不认识 / select 没给候选都会在这里被拦下。
+ */
+export function validateSettingItem(raw: unknown): UiSettingItem {
+  const item = raw as Partial<UiSettingItem> | null | undefined
+  if (!item || typeof item !== 'object' || !item.id || typeof item.id !== 'string' || /\s/.test(item.id)) {
+    throw new Error('设置项需要一个非空、不含空白的 id（它同时是 config 里的键名）')
   }
-
-  get name(): string {
-    return 'ui'
-  }
-
-  /**
-   * 声明插件图标（列表里显示在名字前面）。
-   *
-   * 必须是 **`data:image/*` 的 data URI**（为什么只收这个形状见 `ICON_RE` 的说明）；
-   * 形状不对 / 太大**当场抛错**（错误显示在插件列表顶部），免得界面上出现一个破图。
-   *
-   * ```ts
-   * ctx.ui.icon('data:image/png;base64,iVBORw0KGgo…')
-   * ```
-   */
-  icon(dataUri: string): Dispose {
-    if (typeof dataUri !== 'string' || !ICON_RE.test(dataUri)) {
-      throw new Error(
-        'ctx.ui.icon 只接受 data:image/* 的 data URI（不收远程 URL，也不收裸 SVG 源码）'
-      )
-    }
-    if (dataUri.length > MAX_ICON_CHARS) {
-      throw new Error(
-        `ctx.ui.icon 太大了（${Math.round(dataUri.length / 1024)}KB > ${MAX_ICON_CHARS / 1024}KB）：` +
-          '先缩一下图（列表里最大也就 32px 展示）'
-      )
-    }
-    this._icon = dataUri
-    return this.bind(() => {
-      if (this._icon === dataUri) this._icon = undefined
-    })
-  }
-
-  /** 声明的图标（没声明 = undefined） */
-  get iconValue(): string | undefined {
-    return this._icon
-  }
-
-  /**
-   * 声明一个设置项。形状不对**当场抛错**（装配期大声报错，好过用户对着一个空白的设置项
-   * 猜）：缺 id / type 不认识 / select 没给候选都会在这里被拦下，错误会显示在插件列表顶部。
-   */
-  setting(item: UiSettingItem): Dispose {
-    if (!item?.id || typeof item.id !== 'string' || /\s/.test(item.id)) {
-      throw new Error('ctx.ui.setting 需要一个非空、不含空白的 id（它同时是 config 里的键名）')
-    }
-    if (!SETTING_TYPES.has(item.type)) {
-      throw new Error(
-        `设置项「${item.id}」的 type 不认识：${String(item.type)}（只能是 boolean / string / number / select）`
-      )
-    }
-    if (item.type === 'select' && (!Array.isArray(item.options) || item.options.length === 0)) {
-      throw new Error(`设置项「${item.id}」是 select，但没有给 options`)
-    }
-    if (item.type === 'number') {
-      if (item.min !== undefined && !Number.isFinite(item.min)) {
-        throw new Error(`设置项「${item.id}」的 min 必须是有限数字`)
-      }
-      if (item.max !== undefined && !Number.isFinite(item.max)) {
-        throw new Error(`设置项「${item.id}」的 max 必须是有限数字`)
-      }
-      if (item.min !== undefined && item.max !== undefined && item.min > item.max) {
-        throw new Error(`设置项「${item.id}」的 min 不能大于 max`)
-      }
-    }
-    this._settings.set(item.id, item)
-    return this.bind(() => {
-      if (this._settings.get(item.id) === item) this._settings.delete(item.id)
-    })
-  }
-
-  settings(): UiSettingItem[] {
-    return [...this._settings.values()]
-  }
-
-  /**
-   * 早先的服务端 blocks 界面已整体移除。保留这个方法只为给老插件一条清楚的迁移报错：
-   * 插件界面请改用 `plugin.json` 的 `client.entry` + `client.surfaces`（前端半）。
-   */
-  view(): never {
+  if (!SETTING_TYPES.has(item.type as UiSettingType)) {
     throw new Error(
-      'ctx.ui.view 已移除：插件界面改为在 plugin.json 里声明 client.entry / client.surfaces，' +
-        '用前端 bundle 渲染（见 skills/create-fizz-plugin/SKILL.md 的「自带前端半」）'
+      `设置项「${item.id}」的 type 不认识：${String(item.type)}（只能是 ${[...SETTING_TYPES].join(' / ')}）`
     )
   }
-
-  /** 同 `view()`，早先的只读面板声明也已移除 */
-  panel(): never {
-    throw new Error(
-      'ctx.ui.panel 已移除：插件不再声明只读面板，界面请用前端 bundle（plugin.json 的 client）'
-    )
+  if ((item.type === 'select' || item.type === 'multiselect') && (!Array.isArray(item.options) || item.options.length === 0)) {
+    throw new Error(`设置项「${item.id}」是 ${item.type}，但没有给 options`)
   }
+  if (item.secret && item.type !== 'string' && item.type !== 'select') {
+    throw new Error(`设置项「${item.id}」的 secret 只支持 string / select（当前是 ${item.type}）`)
+  }
+  if (item.type === 'number' || item.type === 'range') {
+    if (item.min !== undefined && !Number.isFinite(item.min)) {
+      throw new Error(`设置项「${item.id}」的 min 必须是有限数字`)
+    }
+    if (item.max !== undefined && !Number.isFinite(item.max)) {
+      throw new Error(`设置项「${item.id}」的 max 必须是有限数字`)
+    }
+    if (item.min !== undefined && item.max !== undefined && item.min > item.max) {
+      throw new Error(`设置项「${item.id}」的 min 不能大于 max`)
+    }
+    if (item.step !== undefined && (!Number.isFinite(item.step) || item.step <= 0)) {
+      throw new Error(`设置项「${item.id}」的 step 必须是大于 0 的有限数字`)
+    }
+    if (item.type === 'range' && (item.min === undefined || item.max === undefined)) {
+      throw new Error(`设置项「${item.id}」是 range，必须同时给 min / max`)
+    }
+    if (item.type === 'range' && item.min === item.max) {
+      throw new Error(`设置项「${item.id}」的 min 不能等于 max`)
+    }
+  }
+  if (item.type === 'action' && (!item.action || typeof item.action !== 'string' || !item.action.trim())) {
+    throw new Error(`设置项「${item.id}」是 action，但没有给 action（要调用的 RPC 方法名）`)
+  }
+  if (item.section !== undefined && (typeof item.section !== 'string' || !item.section.trim())) {
+    throw new Error(`设置项「${item.id}」的 section 必须是非空字符串`)
+  }
+  if (item.dependsOn) {
+    if (typeof item.dependsOn.id !== 'string' || !item.dependsOn.id || /\s/.test(item.dependsOn.id)) {
+      throw new Error(`设置项「${item.id}」的 dependsOn.id 不合法`)
+    }
+    if (item.dependsOn.id === item.id) {
+      throw new Error(`设置项「${item.id}」的 dependsOn 不能指向自己`)
+    }
+  }
+  return item as UiSettingItem
+}
+
+/** 校验整份静态设置声明；重复 id 后者覆盖前者（与原先 Map 行为一致）。 */
+export function validateSettingItems(items: readonly unknown[]): UiSettingItem[] {
+  const byId = new Map<string, UiSettingItem>()
+  for (const raw of items) {
+    const item = validateSettingItem(raw)
+    byId.set(item.id, item)
+  }
+  return [...byId.values()]
 }

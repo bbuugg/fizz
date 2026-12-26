@@ -155,7 +155,7 @@ let activeDrag: (() => void) | null = null
  * 返回的任意对象会原样交给 `onMove` —— 起点状态就放在那里，别在 `onMove` 里读 state
  * （那是闭包里的旧值）。
  */
-export function useDragResize<C>({
+export function useDragResize<C, E extends HTMLElement = HTMLDivElement>({
   axis,
   cursor,
   onStart,
@@ -165,10 +165,10 @@ export function useDragResize<C>({
   axis: 'x' | 'y'
   /** 拖动期间 body 上的光标；缺省按轴用 `col-resize` / `row-resize` */
   cursor?: string
-  onStart?: (e: ReactPointerEvent<HTMLDivElement>) => C | null
+  onStart?: (e: ReactPointerEvent<E>) => C | null
   onMove: (delta: number, ctx: C) => void
   onEnd?: () => void
-}): (e: ReactPointerEvent<HTMLDivElement>) => void {
+}): (e: ReactPointerEvent<E>) => void {
   /** 回调每次渲染都是新函数：存进 ref，免得拖拽中途换成新实现后读到旧值 */
   const latest = useRef({ onStart, onMove, onEnd })
   latest.current = { onStart, onMove, onEnd }
@@ -183,7 +183,7 @@ export function useDragResize<C>({
   )
 
   return useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>): void => {
+    (e: ReactPointerEvent<E>): void => {
       // 只认主键 / 单指：右键（要弹菜单）、中键、以及另一根手指按在别处，都不该被当成拖拽起点
       if (!e.isPrimary) return
       if (e.pointerType === 'mouse' && e.button !== 0) return

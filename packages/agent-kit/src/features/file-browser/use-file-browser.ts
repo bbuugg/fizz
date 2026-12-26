@@ -81,9 +81,15 @@ export interface BatchResult {
   failures: string[]
 }
 
-export function useFileBrowser(source: BrowserSource) {
+/**
+ * `initialPath`：挂载时直接进这个目录（不再走 `source.startPath()`）。只在首次挂载时
+ * 读一次 —— 之后换目标目录走 `navigateTo`（文件管理面板的「在某个目录打开」指令），
+ * 不能因为父级重渲染换了参数就把用户弹回起点。
+ */
+export function useFileBrowser(source: BrowserSource, initialPath?: string) {
   const sourceRef = useRef(source)
   sourceRef.current = source
+  const initialPathRef = useRef(initialPath)
 
   const [path, setPath] = useState('')
   const [entries, setEntries] = useState<BrowserEntry[]>([])
@@ -191,7 +197,7 @@ export function useFileBrowser(source: BrowserSource) {
     setLoading(true)
     void (async () => {
       try {
-        const start = await sourceRef.current.startPath()
+        const start = initialPathRef.current || (await sourceRef.current.startPath())
         if (cancelled || !aliveRef.current) return
         const result = await loadDir(start)
         if (cancelled || !aliveRef.current || !result) return

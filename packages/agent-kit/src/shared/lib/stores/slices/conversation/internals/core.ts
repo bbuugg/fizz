@@ -59,10 +59,12 @@ export function createConversationCore(deps: ConvDeps) {
   const pendingQueueOperations = new Map<string, ConversationQueueOperation[]>();
   const queueLocalRevisions = new Map<string, number>();
   const queueRefreshTokens = new Map<string, object>();
+  const queueTransitions = new Map<string, Set<object>>();
+  const deferredQueueRefresh = new Set<string>();
 
   /** 登出 / 删除会话同时撤销尚未发送的意图；旧请求返回也不能认领新现场的队列。 */
   const clearQueueSyncState = (conversationId?: string): void => {
-    for (const map of [queueMutationChains, pendingQueueOperations, queueLocalRevisions, queueRefreshTokens]) {
+    for (const map of [queueMutationChains, pendingQueueOperations, queueLocalRevisions, queueRefreshTokens, queueTransitions, deferredQueueRefresh]) {
       if (conversationId === undefined) map.clear();
       else map.delete(conversationId);
     }
@@ -755,6 +757,23 @@ export function createConversationCore(deps: ConvDeps) {
   const hasPendingQueueWrites = (conversationId: string): boolean =>
     !!pendingQueueOperations.get(conversationId)?.length;
 
+  /** 队列↔插话的 HTTP 应答落地前，不让先到的 WS 回读把同一条消息删空或画成两条。 */
+  const beginQueueTransition = (conversationId: string): (() => void) => {
+    const locks = queueTransitions.get(conversationId) ?? new Set<object>();
+    const lock = {};
+    locks.add(lock);
+    queueTransitions.set(conversationId, locks);
+    if (queueRefreshTokens.has(conversationId)) deferredQueueRefresh.add(conversationId);
+    queueRefreshTokens.delete(conversationId);
+    return () => {
+      if (queueTransitions.get(conversationId) !== locks) return;
+      locks.delete(lock);
+      if (locks.size) return;
+      queueTransitions.delete(conversationId);
+      if (deferredQueueRefresh.delete(conversationId)) void refreshConversationQueue(conversationId);
+    };
+  };
+
   /** 乐观修改先落缓存，再按会话串行提交；失败的意图不能被 WS 权威快照抹掉。 */
 
   const syncQueueToServer = (
@@ -790,6 +809,10 @@ export function createConversationCore(deps: ConvDeps) {
   const refreshConversationQueue = async (conversationId: string): Promise<void> => {
     const api = get().getApi();
     if (!api || !get().slices[conversationId]) return;
+    if (queueTransitions.get(conversationId)?.size) {
+      deferredQueueRefresh.add(conversationId);
+      return;
+    }
     const token = {};
     queueRefreshTokens.set(conversationId, token);
     const current = (): boolean => get().getApi() === api &&
@@ -946,6 +969,7 @@ export function createConversationCore(deps: ConvDeps) {
     syncQueueToServer,
     flushQueueWrites,
     hasPendingQueueWrites,
+    beginQueueTransition,
     clearQueueSyncState,
     refreshConversationQueue,
     syncSteerOrder,

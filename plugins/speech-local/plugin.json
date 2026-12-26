@@ -1,0 +1,32 @@
+{
+  "id": "speech-local",
+  "name": "本地语音识别",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "process",
+  "settings": [],
+  "description": "使用本机 GGUF 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",
+  "icon": "icon.svg",
+  "dependencies": {
+    "transcribe-cpp": "0.5.2"
+  },
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "models",
+        "title": "本地语音模型",
+        "order": 0
+      }
+    ]
+  },
+  "i18n": {
+    "en": {
+      "name": "Local speech recognition",
+      "description": "Offline speech recognition with on-device GGUF models; models are downloaded on demand and not bundled with Fizz",
+      "surface.models.title": "Local speech models"
+    }
+  }
+}

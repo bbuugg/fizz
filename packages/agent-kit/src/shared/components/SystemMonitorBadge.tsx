@@ -17,10 +17,12 @@ const DEFAULT_INTERVAL_MS = 3_000
 
 export function SystemMonitorBadge({
   api,
-  refreshIntervalMs
+  refreshIntervalMs,
+  side = 'top'
 }: {
   api: AgentApi | null
   refreshIntervalMs?: number
+  side?: 'top' | 'bottom'
 }) {
   const tr = useT()
   const apiRef = useRef(api)
@@ -93,7 +95,7 @@ export function SystemMonitorBadge({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
+        side={side}
         align="end"
         collisionPadding={8}
         className={cn(

@@ -2,6 +2,7 @@
  * 插件框架的公共类型（纯类型，无运行时）。
  */
 import type { Context } from './context'
+import type { UiSettingItem } from './services/ui'
 
 /** 清理函数：`ctx.effect()` / `ctx.plugin()` 的返回值都长这样；可异步 */
 export type Dispose = () => void | Promise<void>
@@ -17,11 +18,11 @@ export type Dispose = () => void | Promise<void>
 export interface PluginObject<C = unknown> {
   name?: string
   inject?: string[]
-  apply(ctx: Context, config: C): void | Dispose
+  apply(ctx: Context, config: C): void | Dispose | Promise<void | Dispose>
 }
 
 /** 函数形式的插件：等价于只有 `apply` 的对象插件 */
-export type PluginFunction<C = unknown> = (ctx: Context, config: C) => void | Dispose
+export type PluginFunction<C = unknown> = (ctx: Context, config: C) => void | Dispose | Promise<void | Dispose>
 
 /**
  * 类形式的插件：`new Plugin(ctx, config)`，实例上若有 `dispose()` 会在卸载时调用。
@@ -39,21 +40,17 @@ export type Listener = (...args: unknown[]) => unknown
 
 // ---------- 发现 / 加载（镜像技能根的形态；纯类型，加载实现在子路径 loader） ----------
 
-/** 插件来源根目录（内置、`<工作区>/.fizz/plugins`、`~/.fizz/plugins`） */
+/** 插件来源根目录 */
 export interface PluginRoot<S extends string = string> {
   source: S
   dir: string
 }
 
-/**
- * 标准插件来源：
- * - `builtin`：**随产品分发**的内置插件根（`<仓库/安装目录>/plugins`，目录标记由宿主判定，
- *   见 `apps/server/src/server/builtin-dirs.ts`），
- *   对所有项目生效；开关在设置 →「插件」里（与用户级共用那一份全局启停）；
- * - `workspace`：`<工作区>/.fizz/plugins`，只对该项目生效，开关在项目「更多 → 插件」里；
- * - `user`：`~/.fizz/plugins`，所有项目生效，开关在设置 →「插件」里。
- */
-export type StandardPluginSource = 'builtin' | 'workspace' | 'user'
+/** 已安装插件统一来自用户目录，安装渠道不影响运行时。 */
+export type StandardPluginSource = 'user'
+
+/** 插件运行方式：`host` 在宿主进程内加载；`process` 起独立监督进程隔离 */
+export type PluginRuntimeMode = 'host' | 'process'
 
 /**
  * 插件自带前端 bundle 里声明的一个界面。
@@ -78,12 +75,14 @@ export interface PluginStaticSurface {
   /** 排序（升序；缺省 100）。最小的那个就是点插件时默认打开的面 */
   order?: number
   /**
-   * 这一面放在哪：`tab`（主区域标签页，缺省）/ `sidebar`（活动栏功能区的侧边栏）。
+   * 这一面放在哪：`tab`（主区域标签页，缺省）/ `sidebar`（活动栏功能区的侧边栏）/
+   * `sidePanel`（会话右侧 SidePanel 里的标签）/ `composer`（对话输入框上方槽位）。
    *
-   * `sidebar` 面由清单的 `client.activity` 引用，不出现在「插件」列表的可点击行里；
-   * 它通过 `ctx.openView` 打开主区域标签页。
+   * `sidebar` 面由清单的 `client.activity` 引用；`sidePanel` 面不进「插件」列表可点击行，
+   * 由 `ctx.openView({ surfaceId })`、宿主 `openPluginSideTabOf`、面板菜单或 `fileOpeners` 打开。
+   * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
-  placement?: 'tab' | 'sidebar'
+  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer'
 }
 
 /** 插件在活动栏贡献一个独立入口（图标 + 自己的侧边栏面） */
@@ -108,13 +107,66 @@ export interface PluginActivityDeclaration {
  * 顶层调用 `window.__FIZZ_PLUGIN__(<id>, factory)`，factory 收到宿主注入的模块表，
  * 返回 `{ render(surfaceId, ctx) }`。**React 只能从模块表取**，自带一份会让 hooks 报错。
  */
+/**
+ * 文件格式打开器声明：声明「我支持用 `surfaceId` 这个面打开这些扩展名」。
+ *
+ * 宿主在工作区里打开文件（文件树、@点名、工具卡文件名等）时先查这份清单：
+ * 命中且插件已启用就开 `surfaceId` 对应的面，并把 `{ workspaceId, path }` 放进 `ctx.params`；
+ * 不命中再回落宿主内置预览。清单随插件界面清单一并下发，不执行插件代码。
+ */
+export interface PluginFileOpenerDeclaration {
+  /** opener id（插件内唯一） */
+  id: string
+  /** 接管的扩展名（不含点，大小写不敏感；发现阶段归一为小写） */
+  extensions: string[]
+  /** 渲染预览用的 `client.surfaces` 面 id（placement 不能是 sidebar；为 sidePanel 时预览开进右侧 SidePanel） */
+  surfaceId: string
+  /** 多个插件命中同一扩展名时，数值大的优先（缺省 0） */
+  priority?: number
+}
+
+/**
+ * 插件贡献的斜线命令（`/name args`）。
+ *
+ * 宿主只做通用流程：检查插件已启用 / 会话后端、可选的完全访问权限检查、确认框、
+ * 必要时新建草稿会话、调用插件 RPC，并在失败时清理未使用的草稿。命令业务逻辑全在插件里。
+ * 文案可用 `i18n` 的 `command.<name>.*` 键覆盖（`title` / `description` / `argsHint` /
+ * `confirm.title` / `confirm.description` / `confirmLabel`）。
+ */
+export interface PluginCommandDeclaration {
+  /** 命令名（不含斜线）：`[a-z][a-z0-9-]*`，在已启用插件之间唯一 */
+  name: string
+  title: string
+  description: string
+  argsHint?: string
+  noArgs?: boolean
+  noAttachments?: boolean
+  /** 命令要求当前会话处于完全访问权限档（宿主不会自动提权） */
+  requiresFullAccess?: boolean
+  /** 命令只在本机内置 Agent 会话可用（ACP / 远端 / 容器工作区不显示） */
+  requiresBuiltinAgent?: boolean
+  /** 命令要求工作区有磁盘目录（`activeWorkspace.path` 非空） */
+  requiresWorkspacePath?: boolean
+  confirm?: { title: string; description: string; confirmLabel?: string }
+  /** 调用的插件 RPC 方法名（缺省 = 命令名） */
+  rpc?: string
+  /** 启动失败时用来检查任务是否已建立的 RPC 方法名（缺省 `get`）；返回空则清理草稿会话 */
+  statusRpc?: string
+  /** 没有活动会话时允许新建草稿会话（缺省 true） */
+  createConversation?: boolean
+}
+
 export interface PluginClientManifest {
-  /** bundle 相对路径（目录内，如 `client.js`；必须以 `.js` 结尾） */
-  entry: string
+  /** bundle 相对路径（目录内，如 `client.js`；必须以 `.js` 结尾）。只有 `commands` 时可省 */
+  entry?: string
   /** 这个插件要占的界面 */
   surfaces?: PluginStaticSurface[]
   /** 可选：在活动栏贡献一个独立入口 + 自己的侧边栏 */
   activity?: PluginActivityDeclaration
+  /** 可选：接管某些文件格式的打开 / 预览 */
+  fileOpeners?: PluginFileOpenerDeclaration[]
+  /** 可选：贡献斜线命令（宿主走通用流程，业务由插件 RPC 执行） */
+  commands?: PluginCommandDeclaration[]
 }
 
 /**
@@ -123,6 +175,16 @@ export interface PluginClientManifest {
  * 一个插件 = 一个目录，入口由 manifest 的 `entry` 指定（不再支持单文件插件）。
  * `id` 是**稳定身份**：启停状态、设置值、模型配置 id 都按它记，改目录名不会失联。
  */
+/**
+ * 清单静态文案的多语言词典（宿主 UI 直接展示：插件名 / 描述 / 面标题 / 活动栏 / 设置项）。
+ *
+ * key 是固定点路径：`name`、`description`、`surface.<id>.title`、`activity.title`、
+ * `settings.<id>.title`、`settings.<id>.description`、`settings.<id>.section`、
+ * `settings.<id>.actionLabel`、`settings.<id>.options.<value>`；`zh` 可省（缺省用清单原字段）。
+ * 运行时插件界面文案不放这里，放插件源码 `locales/*.ts`（经 `ctx.i18n.t` 使用）。
+ */
+export type PluginManifestI18n = Partial<Record<'zh' | 'en', Record<string, string>>>
+
 export interface PluginManifest {
   /** 全局唯一 id（`[A-Za-z0-9][A-Za-z0-9._-]*`，最长 64）；装插件时也用它做目录名 */
   id: string
@@ -135,15 +197,17 @@ export interface PluginManifest {
   /** 入口源码（目录内相对路径，如 `index.ts` / `src/main.ts`） */
   entry: string
   /**
-   * 插件图标：`data:image/*` 的 data URI（「插件」侧栏的列表行用它）。
+   * 插件图标（「插件」列表行与活动栏入口使用）：可以是 `data:image/*` 的 data URI，
+   * 也可以是插件目录内图片文件的相对路径（如 `icon.svg`；发现时读成 data URI）。
    *
-   * 写在这里比在 `apply()` 里调 `ctx.ui.icon(...)` 更省事 —— 静态声明，列表不必先把插件
-   * 跑起来；服务端取它优先于 `ctx.ui.icon(...)` 的声明。尺寸控制在 64KB 以内（太重会让
-   * 每次拉清单都变慢），只放行 `data:image/` 开头。
+   * 静态声明，列表不必先把插件跑起来；停用后图标也仍可见。尺寸控制在 64KB 以内（太重会让
+   * 每次拉清单都变慢），只放行图片类型。
    */
   icon?: string
   /** 可选说明 */
   description?: string
+  /** 可选：清单静态文案的多语言词典（`zh` / `en`），宿主 UI 按当前语言取 */
+  i18n?: PluginManifestI18n
   /** 可选作者 */
   author?: string
   /**
@@ -152,18 +216,36 @@ export interface PluginManifest {
    */
   client?: PluginClientManifest
   /**
-   * 这个插件要装哪些 npm 包（包名 → semver range）。
+   * 这个插件要装哪些服务端 npm 包（包名 → semver range）。
    *
-   * 装到**插件根目录**的一份共享 `node_modules` 里（不是每个插件一份）：
-   * pnpm + `nodeLinker: hoisted`，缺的 peer 由宿主的解析层兜底，于是全进程只有一个
-   * `@fizz/plugin` 实例。代价是同一个包的两个不兼容版本只能有一个生效（安装时会给 warning）。
+   * 会与插件目录 `package.json` 的 `dependencies` 合并（同名时以 `package.json` 为准），
+   * 装进**本插件目录**自己的 `node_modules`（非扁平，每个插件独立一份），版本互不顶掉；
+   * 卸载插件删掉目录即连依赖一起删除。npm 参数带 `--legacy-peer-deps --omit=dev`，
+   * 不装 peer 也不装 devDependencies，缺的 peer 由宿主解析层兜底。
    *
-   * 禁止写 `@fizz/*`：那是宿主自己的包，插件版本一旦覆盖上去，`ctx` 的 `instanceof`
-   * 判定就全乱了（见 `loader.ts` 的 `HOST_SHARED_PACKAGES`）。
+   * 禁止写 `@fizz/*` 与宿主共享包（`zod` / `ai` 等，见 `loader.ts` 的 `HOST_ALIAS_PACKAGES`）：
+   * 那是宿主自己的包，插件版本一旦覆盖上去，`ctx` 的 `instanceof` 判定或 schema 实例就会分裂。
    */
   dependencies?: Record<string, string>
   /** 兼容性声明：`{ "fizz": ">=1.2.0" }`。不满足时**不加载**（与配置无关，是作者声明） */
   engines?: { fizz?: string }
+  /**
+   * 运行方式声明：`host` 在宿主进程内加载（共享主线程事件循环），`process` 起独立
+   * 隔离进程。缺省 `process`；声明 `host` 的插件与宿主同进程，崩溃 / 阻塞会影响整个
+   * 服务，只适合可信代码。
+   */
+  runtime?: PluginRuntimeMode
+  /** 静态设置声明。提供（包括 []）后，列表和配置校验不执行插件 apply。 */
+  settings?: UiSettingItem[]
+  /**
+   * 是否需要在后台服务启动时即挂载长驻运行时（缺省 false，首次 RPC / 对话轮再按需挂载）。
+   * 适用于被动订阅追踪或会话事件、不希望漏掉首条事件的插件。停用或改配置后由宿主按同一声明重挂。
+   */
+  eager?: boolean
+  /** 允许挂载到远端工作区（无本地工作区目录）的对话轮；默认 false（仅本地工作区加载）。 */
+  supportsRemote?: boolean
+  /** 允许容器项目由宿主渲染该插件的 prompt 段拼进 systemPrompt（容器内无插件加载器）；默认 false。 */
+  containerPrompt?: boolean
 }
 
 /** 扫描到的一个插件（一个目录 + 一份 manifest） */
@@ -193,7 +275,33 @@ export interface PluginDescriptor<S extends string = string> extends PluginCandi
   config?: unknown
 }
 
+/**
+ * 插件库中的候选项（扫描随产品分发的 `plugins/` 目录得到）。
+ *
+ * 插件**不自动安装**：只有用户在「安装插件 → 从插件库安装」里选中并安装后，
+ * 它才会被复制进用户级插件根（`~/.fizz/plugins`）并出现在已安装插件列表里。
+ */
+export interface PluginCatalogItem {
+  id: string
+  name: string
+  description?: string
+  version?: string
+  /** 已转成 data URI 的图标 */
+  icon?: string
+  /** 清单静态文案多语言词典（安装弹窗按当前语言展示） */
+  i18n?: PluginManifestI18n
+  /** 是否已安装（同 id 已存在于已发现的插件列表） */
+  installed: boolean
+}
+
 /** 插件启停偏好：**默认全启用**，`disabled` 里是被用户关掉的插件 id */
 export interface PluginSettings {
   disabled: string[]
+  /**
+   * 不在活动栏显示的插件 id（只影响声明了 `client.activity` 的插件）。
+   *
+   * 与 `disabled` 分开：停用是整颗插件不生效，这里只是把活动栏那颗入口收起来，
+   * 插件本身照常启用、标签页照常可开。
+   */
+  hiddenActivities: string[]
 }

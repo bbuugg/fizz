@@ -12,32 +12,21 @@
  * - 服务端启动（`background.ts`）；
  * - 每一轮对话 / 定时任务 / 助手回合开始前（`refreshPluginModels()` 内部按指纹短路，
  *   文件与设置值都没变时只是几次 stat）；
- * - 插件的安装 / 卸载 / 启停 / 设置保存（`invalidatePluginModels()` 清指纹，下一次读即重建）；
+ * - 插件安装 / 卸载 / 启停 / 保存设置（由 `invalidatePluginRuntime` 统一调 `invalidatePluginModels()` 清指纹）；
  * - `GET /api/models`（设置页打开时顺带刷新）。
  *
  * 指纹 = 插件目录源码（递归路径 + mtime + size + 启用态）+ 设置页里存的值（含密钥密文），
  * 统一由 `pluginFingerprint` 计算 —— 改插件源码 / 填完 token 下一次对话就生效。
  *
- * ## 作用域：只收集**全局**插件（内置 + 用户级）
- *
- * 模型列表是全局的，不属于任何项目。工作区级插件（`<项目>/.fizz/plugins`）注册的配置
- * 不会进设置页 —— 否则「同一个模型在 A 项目有、B 项目没有」会变成看不见的状态。
- * 这类插件在回合 context 里照样能拿到 `ctx.models`（不会因为 inject 被推迟），只是不落账。
+ * 模型列表由全局已安装插件提供，插件库不参与加载。
  */
-import {
-  HooksService,
-  ModelsService,
-  PromptService,
-  ToolsService,
-  UiService,
-  createAppContext
-} from '@fizz/plugin'
-import { loadPlugins } from '@fizz/plugin/loader'
+import type { ModelsService } from '@fizz/plugin'
 import type { AiModelConfig } from '@fizz/contracts/types'
-import { discoverServerPlugins, pluginFingerprint, withRuntimeConfig } from './plugin-roots'
+import { discoverServerPlugins, pluginFingerprint } from './plugin-roots'
 import { domain } from './state'
 import type { PluginModelEntry } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
+import { getPluginRuntime } from './plugin-runtime'
 
 /**
  * 宿主给插件配置 id 加的前缀。用**插件 manifest 的 id**（稳定、跨安装）做命名空间：
@@ -84,46 +73,26 @@ function toEntry(
 export async function refreshPluginModels(): Promise<void> {
   if (pending) return pending
   const task = (async () => {
-    const descriptors = await discoverServerPlugins({})
+    const descriptors = await discoverServerPlugins()
     const enabled = descriptors.filter((d) => d.enabled)
     const fingerprint = await pluginFingerprint(enabled)
     if (fingerprint === appliedFingerprint) return
 
-    const ctx = createAppContext('plugin-models')
-    ctx.set('tools', new ToolsService(ctx))
-    ctx.set('prompt', new PromptService(ctx))
-    ctx.set('hooks', new HooksService(ctx))
-    ctx.set('ui', new UiService(ctx))
-    const models = new ModelsService(ctx)
-    ctx.set('models', models)
-
+    const entries: PluginModelEntry[] = []
     try {
-      const { loaded, errors } = await loadPlugins(withRuntimeConfig(enabled))
-      for (const err of errors) {
-        console.warn('[models] 插件加载失败（它的模型配置不可用）：', err)
-        appLog.warn('plugin', '插件加载失败（它的模型配置不可用）', String(err))
-      }
-      const byId = new Map(descriptors.map((d) => [d.id, d]))
-      const entries: PluginModelEntry[] = []
-      for (const item of loaded) {
-        const owner = byId.get(item.id)
-        // 用「apply 前后注册表长度的差」归属本次注册：ModelsService 在 context 上只有一份，
-        // 没有按插件 fiber 隔离，而 `ctx.plugin` 的 apply 是同步的 —— 这一段新增的就属于
-        // 当前插件。依赖未齐被推迟的 apply（自定义服务名）收不到，属于已知取舍。
-        const before = models.list().length
+      for (const descriptor of enabled) {
         try {
-          ctx.plugin(item.plugin, item.config)
+          const runtime = await getPluginRuntime(descriptor)
+          for (const reg of runtime.models.list()) {
+            entries.push(toEntry(descriptor.id, descriptor.name, reg))
+          }
         } catch (err) {
-          console.warn(`[models] 插件 apply 失败（已跳过）：${item.id}`, err)
+          console.warn(`[models] 插件挂载失败（已跳过）：${descriptor.id}`, err)
           appLog.warn(
             'plugin',
-            `插件 apply 失败（已跳过）：${item.id}`,
+            `插件挂载失败（已跳过）：${descriptor.id}`,
             err instanceof Error ? (err.stack ?? err.message) : String(err)
           )
-          continue
-        }
-        for (const reg of models.list().slice(before)) {
-          entries.push(toEntry(item.id, owner?.name ?? reg.source, reg))
         }
       }
       domain.setExternalModels(entries)
@@ -135,8 +104,6 @@ export async function refreshPluginModels(): Promise<void> {
         '刷新插件模型配置失败（保留上一次的清单）',
         err instanceof Error ? (err.stack ?? err.message) : String(err)
       )
-    } finally {
-      await ctx.dispose().catch(() => {})
     }
   })().finally(() => {
     pending = null

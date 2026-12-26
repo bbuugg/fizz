@@ -8,7 +8,7 @@
  * - **自定义**（`custom-*`）：定义随设置落盘（`subagentSettings.definitions`），可新建 /
  *   编辑 / 删除。
  *
- * 两类卡片都直接显示模型与步数上限：
+ * 列表仅显示条目状态与操作，模型和步数在编辑表单里配置：
  * - 内置的模型 / 步数走 `models[id]` / `maxSteps[id]`（覆盖表里不放这两项，避免两处真源）；
  * - 自定义的模型 / 步数写回定义本身（`definitions[].modelConfigId/modelId/maxSteps`）。
  *
@@ -17,29 +17,29 @@
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Pencil, Plus, RotateCcw, Timer, Trash2, Users } from 'lucide-react'
+import { Pencil, Plus, RotateCcw, Timer, Trash2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import { Switch } from '@fizz/ui/switch'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { NumberField } from '@fizz/ui/number-field'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import {
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow
+} from '@fizz/ui/settings-navigation'
+import {
+  SettingsInlineSubpageHeader,
+  useSettingsNavigation
+} from '@fizz/agent-kit/features/settings/navigation'
+import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import {
   DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
   MAX_SUBAGENT_IDLE_TIMEOUT_SEC
 } from '@fizz/contracts'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@fizz/ui/select'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
   BUILTIN_SUBAGENT_IDS,
-  SUBAGENT_MAX_STEPS,
   SUBAGENT_META,
-  SUBAGENT_MIN_STEPS,
   type BuiltinSubagentView,
   type SubagentDefinition,
   type SubagentId
@@ -62,7 +62,7 @@ interface DialogState {
   builtinId?: SubagentId
 }
 
-export function SubagentsTab({ app }: { app: AgentApp }) {
+export function SubagentsTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
   const [dialog, setDialog] = useState<DialogState | null>(null)
   /** 待确认删除的自定义子智能体 */
@@ -196,104 +196,6 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
     return entry?.settings?.imageInput === false
   })()
 
-  /** 步数越界不夹边界，直接拒绝并说清范围（两个入口共用） */
-  const stepsInvalid = (steps: number | null): boolean =>
-    steps !== null &&
-    (!Number.isInteger(steps) || steps < SUBAGENT_MIN_STEPS || steps > SUBAGENT_MAX_STEPS)
-
-  const stepsRangeError = (): void => {
-    toast.error(
-      tr('步数需为 {min}–{max} 的整数', { min: SUBAGENT_MIN_STEPS, max: SUBAGENT_MAX_STEPS })
-    )
-  }
-
-  /** 提交内置子智能体的步数上限（空 = 回到默认值） */
-  const saveSubagentMaxSteps = async (
-    id: SubagentId,
-    name: string,
-    steps: number | null
-  ): Promise<void> => {
-    if (stepsInvalid(steps)) {
-      stepsRangeError()
-      return
-    }
-    const ok = await app.setSubagentMaxSteps(id, steps)
-    if (!ok) {
-      toast.error(tr('保存失败：{error}', { error: useAgentStore.getState().error ?? tr('未知原因') }))
-      return
-    }
-    toast.success(
-      steps === null
-        ? tr('「{name}」已恢复默认步数', { name })
-        : tr('「{name}」步数上限已设为 {n}', { name, n: steps })
-    )
-  }
-
-  /** 自定义子智能体：改定义里的一个字段并整份保存 */
-  const patchCustomDefinition = async (
-    def: SubagentDefinition,
-    patch: Partial<SubagentDefinition>,
-    success: string
-  ): Promise<boolean> => {
-    const next = subagentDefinitions.map((item) =>
-      item.id === def.id ? { ...item, ...patch } : item
-    )
-    const failure = await saveSubagentDefinitions(next)
-    if (failure) {
-      toast.error(failure)
-      return false
-    }
-    toast.success(success)
-    return true
-  }
-
-  /** 自定义子智能体的模型（写回定义；若曾有 per-id 覆盖，一并清掉让它生效） */
-  const saveCustomModelFor = async (def: SubagentDefinition, value: string): Promise<void> => {
-    const ref = modelRefOf(value)
-    const patched: SubagentDefinition = { ...def }
-    delete patched.modelConfigId
-    delete patched.modelId
-    if (ref) {
-      patched.modelConfigId = ref.configId
-      patched.modelId = ref.modelId
-    }
-    const ok = await patchCustomDefinition(
-      def,
-      {
-        modelConfigId: patched.modelConfigId,
-        modelId: patched.modelId
-      },
-      value !== 'inherit'
-        ? tr('「{name}」已单独指定模型', { name: def.name })
-        : tr('「{name}」已改为沿用兜底模型', { name: def.name })
-    )
-    // `models[id]` 会盖过定义里的模型：用户刚在卡片上改过，就必须让它生效
-    if (ok && subagentSettings?.models?.[def.id]) {
-      await app.setSubagentModelFor(def.id, null)
-    }
-  }
-
-  /** 自定义子智能体的步数（写回定义；同样清掉可能盖住它的 per-id 覆盖） */
-  const saveCustomSteps = async (
-    def: SubagentDefinition,
-    steps: number | null
-  ): Promise<void> => {
-    if (stepsInvalid(steps)) {
-      stepsRangeError()
-      return
-    }
-    const ok = await patchCustomDefinition(
-      def,
-      { maxSteps: steps ?? undefined },
-      steps === null
-        ? tr('「{name}」已恢复默认步数', { name: def.name })
-        : tr('「{name}」步数上限已设为 {n}', { name: def.name, n: steps })
-    )
-    if (ok && subagentSettings?.maxSteps?.[def.id] !== undefined) {
-      await app.setSubagentMaxSteps(def.id, null)
-    }
-  }
-
   /** 某个内置项是否已经不是系统默认（覆盖 / 专属模型 / 专属步数任一存在） */
   const customized = (view: BuiltinSubagentView): boolean =>
     view.overridden ||
@@ -367,6 +269,22 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
       : [...subagentDefinitions, built.definition]
     const failure = await saveSubagentDefinitions(next)
     if (failure) return failure
+    if (exists && subagentSettings?.models?.[built.definition.id]) {
+      const ok = await app.setSubagentModelFor(built.definition.id, null)
+      if (!ok) {
+        return tr('保存失败：{error}', {
+          error: useAgentStore.getState().error ?? tr('未知原因')
+        })
+      }
+    }
+    if (exists && subagentSettings?.maxSteps?.[built.definition.id] !== undefined) {
+      const ok = await app.setSubagentMaxSteps(built.definition.id, null)
+      if (!ok) {
+        return tr('保存失败：{error}', {
+          error: useAgentStore.getState().error ?? tr('未知原因')
+        })
+      }
+    }
     if (!exists) await app.toggleSubagent(built.definition.id, true)
     toast.success(tr('已保存'))
     return null
@@ -382,20 +300,16 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
     toast.success(tr('「{name}」已恢复默认配置', { name: view.name }))
   }
 
-  /** 一个子智能体的启停勾选（内置 / 自定义共用） */
-  const toggleButton = (id: SubagentId, name: string) => {
-    const enabled = (subagentSettings?.enabled ?? []).includes(id)
+  /** 内置和自定义子智能体共用的行尾开关。 */
+  const enabledSwitch = (id: SubagentId, name: string) => {
     return (
-      <button
-        type="button"
-        aria-label={
-          enabled
-            ? tr('停用子智能体 {name}', { name })
-            : tr('启用子智能体 {name}', { name })
-        }
-        aria-pressed={enabled}
-        onClick={async () => {
-          const ok = await app.toggleSubagent(id, !enabled)
+      <Switch
+        className="ml-2"
+        aria-label={tr('启用子智能体 {name}', { name })}
+        checked={subagentSettings?.enabled.includes(id) ?? false}
+        disabled={!app.api}
+        onCheckedChange={async (enabled) => {
+          const ok = await app.toggleSubagent(id, enabled)
           // ⚠️ 必须自己看结果：`withRefresh` 失败只往 store 写 error，而
           // `app.error` **只有登录页会渲染**（ConnectGate）。不在这里
           // 兜一次的话，保存失败的表现就是「点了没反应」。
@@ -405,7 +319,7 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
                 error: useAgentStore.getState().error ?? tr('未知原因')
               })
             )
-          } else if (enabled) {
+          } else if (!enabled) {
             toast.success(tr('已停用「{name}」子智能体', { name }))
           } else {
             // 开启也要吭一声：开了不等于这一轮就会派活，别让用户盯着
@@ -415,318 +329,233 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
             })
           }
         }}
-        className={cn(
-          'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
-          enabled
-            ? 'border-primary bg-primary text-primary-foreground'
-            : 'border-border text-transparent'
-        )}
-      >
-        <Check className="size-3" />
-      </button>
+      />
     )
   }
 
-  /** 步数输入框（内置 / 自定义共用一套外观与校验文案） */
-  const stepsField = (
-    id: SubagentId,
-    name: string,
-    value: number | null,
-    defaultSteps: number,
-    onChange: (steps: number | null) => void
-  ) => (
-    <NumberField
-      variant="muted"
-      value={value}
-      min={SUBAGENT_MIN_STEPS}
-      max={SUBAGENT_MAX_STEPS}
-      clamp={false}
-      commitWhileTyping={false}
-      placeholder={tr('默认 {n}', { n: defaultSteps })}
-      aria-label={tr('「{name}」步数上限', { name })}
-      invalidHint={tr('步数需为 {min}–{max} 的整数', {
-        min: SUBAGENT_MIN_STEPS,
-        max: SUBAGENT_MAX_STEPS
-      })}
-      onValueChange={onChange}
-      // w-24：占位文案「默认 12」加三位数步数要放得下，w-20 下会顶到边上
-      className="h-7 w-24 font-mono text-xs"
-    />
-  )
-
-  /** 模型下拉（内置 / 自定义共用） */
-  const modelSelect = (
-    value: string,
-    name: string,
-    onChange: (value: string) => void
-  ) => (
-    <Select
-      value={value}
-      items={{ inherit: tr('沿用兜底模型'), ...subagentModelItems }}
-      onValueChange={onChange}
-    >
-      <SelectTrigger
-        variant="muted"
-        className="h-7 w-52 max-w-full text-xs"
-        aria-label={tr('「{name}」模型', { name })}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="inherit">{tr('沿用兜底模型')}</SelectItem>
-        {subagentModelChoices.map((choice) => (
-          <SelectItem key={choice.value} value={choice.value}>
-            {choice.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
+  const view = subpage === 'defaults' ? 'defaults' : 'root'
+  const { openSubpage } = useSettingsNavigation()
 
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('子智能体列表')}>
-      <section className="space-y-2">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            <Users className="size-3.5 shrink-0" />
-            {tr('子智能体（subagent）')}
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
-            onClick={() => setDialog({ draft: emptySubagentDraft() })}
-          >
-            <Plus className="size-3.5" />
-            {tr('新建')}
-          </Button>
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('把长任务交给子智能体，省主对话上下文。可以为每个子智能体单独选择可用工具。')}
-          {tr('每项可单独设步数上限，留空用默认。')}
-        </p>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('内置子智能体可以编辑并恢复默认，但不能删除；自定义子智能体可新建、编辑、删除。')}
-        </p>
-
-        <div className="space-y-2">
-          {builtinViews.map((view) => {
-            const id = view.id
-            const savedSteps = subagentSettings?.maxSteps?.[id]
-            const defaultSteps = SUBAGENT_META[id]?.defaultMaxSteps ?? 80
-            return (
-              <div
-                key={id}
-                className="flex items-start gap-2 rounded-md border border-border/60 px-3 py-2"
+    <SettingsPage>
+      {view === 'root' && (
+        <SettingsGroup
+          title={(
+            <span className="flex items-center justify-between gap-2">
+              <span>{tr('子智能体（subagent）')}</span>
+              <button
+                type="button"
+                aria-label={tr('新建子智能体')}
+                title={tr('新建子智能体')}
+                onClick={() => setDialog({ draft: emptySubagentDraft() })}
+                className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                {toggleButton(id, view.name)}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm">{view.name}</span>
-                    <code className="text-[0.625rem] text-muted-foreground">agent-{id}</code>
-                    <span className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
-                      {tr('内置')}
-                    </span>
-                  </div>
-                  <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">
-                    {view.description}
-                  </div>
-                  {view.tools.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {view.tools.map((key) => (
-                        <span
-                          key={key}
-                          className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
-                        >
-                          {toolLabel(key)}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[0.625rem] text-muted-foreground">{tr('步数上限')}</span>
-                    {stepsField(id, view.name, savedSteps ?? null, defaultSteps, (next) =>
-                      void saveSubagentMaxSteps(id, view.name, next)
-                    )}
-                    <span className="ml-1 text-[0.625rem] text-muted-foreground">
-                      {tr('模型')}
-                    </span>
-                    {modelSelect(modelValueOf(id), view.name, (value) =>
-                      void saveSubagentModelFor(id, view.name, value)
-                    )}
-                    {id === 'image_reader' && imageReaderHasNoVision && (
-                      <span className="text-[0.6875rem] leading-4 text-destructive">
-                        {tr('这个模型没有开启图片输入，读图会直接失败。')}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={tr('编辑 {name}', { name: view.name })}
-                    disabled={!builtinsLoaded}
-                    onClick={() => editBuiltin(view)}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={tr('恢复默认 {name}', { name: view.name })}
-                    disabled={!builtinsLoaded || !customized(view)}
-                    onClick={() => void restoreBuiltin(view)}
-                  >
-                    <RotateCcw className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
-
-          {subagentDefinitions.map((def) => {
-            const defaultSteps = def.maxSteps ?? SUBAGENT_META[def.id]?.defaultMaxSteps ?? 80
-            return (
-              <div
-                key={def.id}
-                className="flex items-start gap-2 rounded-md border border-border/60 px-3 py-2"
-              >
-                {toggleButton(def.id, def.name)}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-sm">{def.name}</span>
-                    <code className="shrink-0 text-[0.625rem] text-muted-foreground">
-                      agent-{def.id}
-                    </code>
-                  </div>
-                  <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">
-                    {def.description}
-                  </div>
-                  {def.tools.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {def.tools.map((key) => (
-                        <span
-                          key={key}
-                          className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
-                        >
-                          {toolLabel(key)}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[0.625rem] text-muted-foreground">{tr('步数上限')}</span>
-                    {stepsField(
-                      def.id,
-                      def.name,
-                      subagentSettings?.maxSteps?.[def.id] ?? def.maxSteps ?? null,
-                      defaultSteps,
-                      (next) => void saveCustomSteps(def, next)
-                    )}
-                    <span className="ml-1 text-[0.625rem] text-muted-foreground">
-                      {tr('模型')}
-                    </span>
-                    {modelSelect(customModelValueOf(def), def.name, (value) =>
-                      void saveCustomModelFor(def, value)
-                    )}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={tr('编辑 {name}', { name: def.name })}
-                    onClick={() => setDialog({ draft: draftOf(def) })}
-                  >
-                    <Pencil className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 text-muted-foreground hover:text-destructive"
-                    aria-label={tr('删除 {name}', { name: def.name })}
-                    onClick={() => setDeletingSubagent(def)}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('子智能体默认关闭；是否派活由主 Agent 判断。')}
-        </p>
-      </section>
-
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('默认行为')}>
-      <section className="space-y-1.5">
-        <div className="text-xs font-medium">{tr('子智能体兜底模型')}</div>
-        {/* 固定宽度、不铺满：这是个下拉选项，不是正文；全宽在宽屏设置页里
-            会拉成一条几百像素的空框，和下面那行说明的层次也对不上 */}
-        <Select
-          value={subagentModelValue}
-          items={{ inherit: tr('沿用父会话模型'), ...subagentModelItems }}
-          onValueChange={(value) => void saveSubagentModel(value)}
+                <Plus aria-hidden className="size-3.5" />
+              </button>
+            </span>
+          )}
+          description={
+            <>
+              {tr('把长任务交给子智能体，省主对话上下文。可以为每个子智能体单独选择可用工具。')}
+              {tr('每项可单独设步数上限，留空用默认。')}
+            </>
+          }
+          footer={tr('内置子智能体可以编辑并恢复默认，但不能删除；自定义子智能体可新建、编辑、删除。')}
         >
-          <SelectTrigger variant="muted" className="h-9 w-64 max-w-full text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="inherit">{tr('沿用父会话模型')}</SelectItem>
-            {subagentModelChoices.map((choice) => (
-              <SelectItem key={choice.value} value={choice.value}>
-                {choice.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('模型不可用时自动退回父会话模型')}
-          {savedSubagentModelUnavailable ? tr(' 原模型已不可用。') : ''}
-        </p>
-        <p className="text-xs leading-4 text-muted-foreground">{tr('没指定就用这里的兜底模型')}</p>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Timer className="size-3.5" />
-          {tr('子智能体空闲超时')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。', {
-            n: DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC
-          })}
-        </p>
-        <div className="flex items-center gap-2">
-          <NumberField
-            variant="muted"
-            value={app.subagentIdleTimeoutSec}
-            min={0}
-            max={MAX_SUBAGENT_IDLE_TIMEOUT_SEC}
-            onValueChange={(next) =>
-              app.setSubagentIdleTimeoutSec(next ?? DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC)
-            }
-            invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-              min: 0,
-              max: MAX_SUBAGENT_IDLE_TIMEOUT_SEC
+          <ul className="divide-y divide-border">
+            {builtinViews.map((view) => {
+              const id = view.id
+              return (
+                <li key={id} className="flex flex-wrap items-center gap-2 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm text-foreground">{view.name}</span>
+                      <code className="text-[0.625rem] text-muted-foreground">agent-{id}</code>
+                      <span className="text-xs text-muted-foreground">{tr('内置')}</span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                      {view.description}
+                    </p>
+                    {view.tools.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {view.tools.map((key) => (
+                          <span
+                            key={key}
+                            className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
+                          >
+                            {toolLabel(key)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={tr('编辑 {name}', { name: view.name })}
+                      disabled={!builtinsLoaded}
+                      onClick={() => editBuiltin(view)}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={tr('恢复默认 {name}', { name: view.name })}
+                      disabled={!builtinsLoaded || !customized(view)}
+                      onClick={() => void restoreBuiltin(view)}
+                    >
+                      <RotateCcw className="size-3.5" />
+                    </Button>
+                    {enabledSwitch(id, view.name)}
+                  </div>
+                  {id === 'image_reader' && imageReaderHasNoVision && (
+                    <p className="basis-full text-[0.6875rem] leading-4 text-destructive">
+                      {tr('这个模型没有开启图片输入，读图会直接失败。')}
+                    </p>
+                  )}
+                </li>
+              )
             })}
-            aria-label={tr('子智能体空闲超时')}
-            className="w-28 font-mono"
+
+            {subagentDefinitions.map((def) => {
+              const effectiveSteps = subagentSettings?.maxSteps?.[def.id] ?? def.maxSteps
+              return (
+                <li key={def.id} className="flex flex-wrap items-center gap-2 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm text-foreground">{def.name}</span>
+                      <code className="wrap-anywhere text-[0.625rem] text-muted-foreground">
+                        agent-{def.id}
+                      </code>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                      {def.description}
+                    </p>
+                    {def.tools.length > 0 && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {def.tools.map((key) => (
+                          <span
+                            key={key}
+                            className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
+                          >
+                            {toolLabel(key)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7"
+                      aria-label={tr('编辑 {name}', { name: def.name })}
+                      onClick={() =>
+                        setDialog({
+                          draft: {
+                            ...draftOf(def),
+                            model: customModelValueOf(def),
+                            maxSteps: effectiveSteps !== undefined ? String(effectiveSteps) : ''
+                          }
+                        })
+                      }
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-destructive"
+                      aria-label={tr('删除 {name}', { name: def.name })}
+                      onClick={() => setDeletingSubagent(def)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                    {enabledSwitch(def.id, def.name)}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+
+        </SettingsGroup>
+      )}
+
+      {view === 'root' && (
+        <SettingsGroup
+          title={tr('子智能体')}
+          footer={tr('子智能体默认关闭；是否派活由主 Agent 判断。')}
+        >
+          <SettingsRow
+            title={tr('默认行为')}
+            description={tr('兜底模型与空闲超时')}
+            onClick={() => openSubpage('defaults', { title: tr('默认行为') })}
           />
-          <span className="text-xs text-muted-foreground">
-            {tr('秒')}{app.subagentIdleTimeoutSec === 0 ? tr('（不限制）') : ''}
-          </span>
-        </div>
-      </section>
-      </SettingsSectionGroup>
+        </SettingsGroup>
+      )}
+
+      {view === 'defaults' && (
+        <>
+          <SettingsInlineSubpageHeader
+            title={tr('默认行为')}
+            backLabel={tr('返回子智能体')}
+          />
+          <SettingsGroup title={tr('默认行为')}>
+            <SettingsChoicePopover
+              title={tr('子智能体兜底模型')}
+              description={
+                savedSubagentModelUnavailable
+                  ? tr('原模型已不可用。')
+                  : `${tr('没指定就用这里的兜底模型')} ${tr('模型不可用时自动退回父会话模型')}`
+              }
+              valueLabel={
+                subagentModelValue === 'inherit'
+                  ? tr('沿用父会话模型')
+                  : subagentModelItems[subagentModelValue] ?? tr('沿用父会话模型')
+              }
+              value={subagentModelValue}
+              options={[
+                { value: 'inherit', label: tr('沿用父会话模型') },
+                ...subagentModelChoices
+              ]}
+              onSelect={(value) => {
+                if (value !== subagentModelValue) void saveSubagentModel(value)
+              }}
+            />
+            <SettingsRow
+              icon={<Timer className="size-3.5" />}
+              title={tr('子智能体空闲超时')}
+              description={tr('派活后多久没有任何进展就中止整轮；0 = 关闭。默认 {n} 秒。', {
+                n: DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC
+              })}
+              trailing={(
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <NumberField
+                    variant="muted"
+                    value={app.subagentIdleTimeoutSec}
+                    min={0}
+                    max={MAX_SUBAGENT_IDLE_TIMEOUT_SEC}
+                    onValueChange={(next) =>
+                      app.setSubagentIdleTimeoutSec(next ?? DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC)
+                    }
+                    invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                      min: 0,
+                      max: MAX_SUBAGENT_IDLE_TIMEOUT_SEC
+                    })}
+                    aria-label={tr('子智能体空闲超时')}
+                    className="w-24 font-mono"
+                  />
+                  <span className="text-xs text-muted-foreground">{tr('秒')}</span>
+                </span>
+              )}
+            />
+          </SettingsGroup>
+        </>
+      )}
 
       <SubagentDialog
         open={dialog !== null}
@@ -763,7 +592,7 @@ export function SubagentsTab({ app }: { app: AgentApp }) {
           })()
         }}
       />
-    </div>
+    </SettingsPage>
   )
 }
 

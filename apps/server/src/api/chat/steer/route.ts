@@ -17,7 +17,7 @@ import {
   type SteerRemoveResult,
   type SteerReorderInput
 } from '@fizz/contracts/agent-api'
-import { resolveModelSettings, type AgentChatMessage } from '@fizz/contracts/types'
+import { resolveModelSettings, type AgentChatMessage, type QueuedMessage } from '@fizz/contracts/types'
 import { domain, emitServerEvent } from '@/lib/server/state'
 import { findActiveByConversation } from '@/lib/server/chat-run'
 import { validateUploadFiles } from '@/lib/server/upload/index'
@@ -81,12 +81,15 @@ export async function POST(request: Request) {
   }
   // 队列「立即发送」转成插话时，先在同一同步区间从服务端队列移除，再放入收件箱。
   // 否则 run 恰好此刻收尾，自动队列泵可能先于客户端后续 PATCH 再派发同一条。
+  let queueItem: QueuedMessage = { id: `q-${randomUUID()}`, text, files, createdAt: message.createdAt }
   if (body.queuedMessageId) {
     try {
       const queued = domain.getConversationQueueState(body.conversationId).items
-      if (!queued.some((item) => item.id === body.queuedMessageId)) {
+      const original = queued.find((item) => item.id === body.queuedMessageId)
+      if (!original) {
         return jsonError(409, '该队列消息已被其他操作处理，请刷新队列后重试')
       }
+      queueItem = original
       domain.mutateConversationQueue(body.conversationId, [
         { type: 'remove', id: body.queuedMessageId }
       ])
@@ -95,6 +98,11 @@ export async function POST(request: Request) {
       return jsonError(400, err instanceof Error ? err.message : '无法从队列转为插话')
     }
   }
+  // 收件箱消费后删除旧快照，避免长轮次中反复插话留下无界附件引用。
+  run.steerQueueItems ??= new Map()
+  const pendingIds = new Set(run.steerInbox.map((item) => item.id))
+  for (const id of run.steerQueueItems.keys()) if (!pendingIds.has(id)) run.steerQueueItems.delete(id)
+  run.steerQueueItems.set(message.id, queueItem)
   run.steerInbox.push(message)
   return Response.json({ ok: true, message })
 }
@@ -158,7 +166,22 @@ export async function DELETE(request: Request) {
   if (!run || run.finishedAt !== undefined) return jsonError(409, '当前没有运行中的任务')
   const index = run.steerInbox.findIndex((m) => m.id === messageId)
   const removed = index >= 0
-  if (removed) run.steerInbox.splice(index, 1)
-  const result: SteerRemoveResult = { ok: true, removed }
+  let queuedMessage: QueuedMessage | undefined
+  if (removed) {
+    if (url.searchParams.get('requeue') === '1') {
+      // 不使用客户端回传的消息，防止内容/目标被替换；先成功写队列再退箱，中间没有 await。
+      queuedMessage = run.steerQueueItems?.get(messageId)
+      if (!queuedMessage) return jsonError(409, '无法恢复这条插话的队列快照，请编辑或移除后重试')
+      try {
+        domain.mutateConversationQueue(conversationId, [{ type: 'enqueue', item: queuedMessage }])
+      } catch (err) {
+        return jsonError(500, err instanceof Error ? err.message : '恢复队列失败')
+      }
+    }
+    run.steerInbox.splice(index, 1)
+    run.steerQueueItems?.delete(messageId)
+    if (queuedMessage) emitServerEvent({ type: 'conversation:queue-changed', conversationId })
+  }
+  const result: SteerRemoveResult = { ok: true, removed, ...(queuedMessage ? { queuedMessage } : {}) }
   return Response.json(result)
 }

@@ -16,12 +16,13 @@
  *
  * 正文划选 → 通用选区气泡（`SelectionBubbleLayer`）浮出「复制 / 全选」；调用方给了
  * `onInsertSnippet`（会话里的文件 / diff 标签与 Git 面板）时再加一颗「添加到会话」。
+ * 有 `onOpenInFiles` 时再给「编辑」：选区首条代码行映射到新文件，顶栏入口则定位首处改动。
  * 三端行为一样（Electron 壳没有原生右键菜单，Web 端也不依赖它）。
  *
  * 不放进工具返回值、不送回模型：那样会把整文件灌进模型上下文。
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { MessageSquarePlus, TextSelect } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { FilePenLine, MessageSquarePlus, TextSelect } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { languageOfFile } from '@fizz/agent-kit/shared/lib/code-language'
@@ -39,6 +40,9 @@ import { SplitRows, UnifiedRows } from '@fizz/agent-kit/features/git/DiffRows'
 import { DiffToolbar, type DiffViewMode } from '@fizz/agent-kit/features/git/DiffToolbar'
 import { DiffFindBar } from '@fizz/agent-kit/features/git/DiffFindBar'
 import { useHighlightedHunks } from '@fizz/agent-kit/features/git/diff-highlight'
+import { diffEditLocations, selectedDiffEditLine } from './diff-edit-location'
+import { GitImageDiffView, type GitImageDiffSource } from './GitImageDiffView'
+import { isImageDiffPath } from './image-diff-state'
 import {
   EMPTY_DIFF_FIND_RESULT,
   buildDiffFindResult,
@@ -78,7 +82,15 @@ export function DiffStat({ adds, dels }: { adds: number; dels: number }) {
 
 /** 分段控件里的一格（统一 / 并排）已随顶栏一起搬到 `DiffToolbar` */
 
-export function FileDiffView({
+export function FileDiffView({ imageSource, ...props }: ComponentProps<typeof TextFileDiffView> & { imageSource?: GitImageDiffSource }) {
+  const path = props.highlightPath ?? props.path
+  if (imageSource && isImageDiffPath(path)) return <GitImageDiffView key={`${imageSource.workspaceId}\0${imageSource.repo ?? ''}\0${path}\0${imageSource.from ?? ''}\0${imageSource.to ?? ''}\0${imageSource.staged ? 1 : 0}`} path={path} source={imageSource}
+    fill={props.fill} hideHeader={props.hideHeader} headerStart={props.headerStart} headerEnd={props.headerEnd}
+    onOpenInFiles={props.onOpenInFiles && !props.deleted ? () => props.onOpenInFiles!(1) : undefined} />
+  return <TextFileDiffView {...props} />
+}
+
+function TextFileDiffView({
   path,
   hunks,
   deleted,
@@ -126,8 +138,8 @@ export function FileDiffView({
   rawText?: string
   /** 真实文件路径（只用来按后缀挑语法高亮语言；`path` 可能是带「（提交 xxx）」的展示串） */
   highlightPath?: string
-  /** 在工作区文件面板打开当前文件并进入编辑模式。 */
-  onOpenInFiles?: () => void
+  /** 在工作区文件面板打开当前文件并进入编辑模式；传新文件中的 1-based 目标行号。 */
+  onOpenInFiles?: (line: number) => void
   /** 选区气泡「添加到会话」：把选中内容作为代码片段交给当前对话的输入框（只有会话里的面板传） */
   onInsertSnippet?: (snippet: EditorSnippet) => void
 }) {
@@ -155,6 +167,7 @@ export function FileDiffView({
   const split = useMemo(() => splitDiffRows(highlighted), [highlighted])
   // 并排不折行时，两侧的滚动区必须跨越所有 hunk，不能每个片段 / 每行各滚各的。
   const splitEntries = useMemo(() => split.flat(), [split])
+  const editLocations = useMemo(() => diffEditLocations(hunks), [hunks])
 
   // 行号列宽：按最大行号位数算（`ch` 随字号变，5 位数的行号也不会压到代码上）
   const noWidth = useMemo(() => diffGutterWidth(hunks), [hunks])
@@ -303,14 +316,21 @@ export function FileDiffView({
   }
   /** 体现实路径用 `highlightPath`（展示串可能带「（提交 xxx）」或 `old → new`） */
   const snippetPath = highlightPath ?? path
-  const bubbleActions: SelectionBubbleAction<undefined>[] = [
+  const bubbleActions: SelectionBubbleAction<{ line: number | undefined }>[] = [
+    ...(onOpenInFiles && !deleted ? [{
+      id: 'edit',
+      label: t('编辑'),
+      title: t('在文件面板中打开并编辑'),
+      icon: <FilePenLine className="size-3.5" aria-hidden="true" />,
+      onSelect: ({ line }: { line: number | undefined }) => onOpenInFiles(line ?? editLocations.first)
+    }] : []),
     ...(onInsertSnippet && snippetPath
       ? [
           {
             id: 'insert',
             label: t('添加到会话'),
             icon: <MessageSquarePlus className="size-3.5" />,
-            onSelect: (_context: undefined, selection: { text: string }) =>
+            onSelect: (_context: { line: number | undefined }, selection: { text: string }) =>
               onInsertSnippet({
                 path: snippetPath,
                 text: selection.text,
@@ -391,7 +411,7 @@ export function FileDiffView({
               allExpanded={allExpanded}
               onToggleAll={toggleAll}
               rawText={rawText}
-              onOpenInFiles={onOpenInFiles}
+              onOpenInFiles={onOpenInFiles && !deleted ? () => onOpenInFiles(editLocations.first) : undefined}
             />
             {headerEnd}
           </div>
@@ -471,7 +491,8 @@ export function FileDiffView({
               </div>
             )}
           </div>
-          <SelectionBubbleLayer scopeRef={bodyRef} actions={bubbleActions} />
+          <SelectionBubbleLayer scopeRef={bodyRef} actions={bubbleActions}
+            capture={({ range }) => ({ line: bodyRef.current ? selectedDiffEditLine(bodyRef.current, range, editLocations.lines) : undefined })} />
         </>
       )}
     </div>

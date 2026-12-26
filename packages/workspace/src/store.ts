@@ -14,6 +14,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { CliAgentConfig } from '@fizz/contracts'
 import type {
   AgentConversation,
   AgentWorkspace,
@@ -29,21 +30,19 @@ import type {
 import type { AcpAgentConfig } from '@fizz/acp'
 import type { McpOAuthPending, McpServerConfig } from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
-import type { PluginSettings } from '@fizz/plugin'
-import type { PluginConversationTask } from '@fizz/contracts'
+import { isPluginSettingValue, type PluginSettingValue, type PluginSettings } from '@fizz/plugin'
 import type {
   OrchestrationRun,
   OrchestrationTask,
   OrchestrationDispatch,
   OrchestrationMessage
 } from '@fizz/contracts'
-import { recoverPluginTasks } from './plugin-task-domain'
 import {
   normalizeSubagentSettings,
   type SubagentSettings
 } from '@fizz/contracts/types'
 // 读盘归一化模型清单用（写盘那条路在 domain.ts 里，共用同一个函数，别另写一份）
-import { normalizeModelEntries } from './domain'
+import { normalizeModelEntries } from './model-entries'
 // ⚠️ 走**根入口**而不是 `@fizz/contracts/browser` 子路径：各端的 vite config 只为
 // 「列出来的」子路径写了 alias（前缀匹配下未列出的子路径会被拼成 index.ts/browser），
 // 而根入口四处都登记过。browser.ts 本身就是浏览器安全的，从根入口引不会带进 Node 代码。
@@ -170,8 +169,6 @@ export interface StoredMcpOAuth {
 
 /** 落盘的数据形状（和桌面端的 electron-store 不同：这里是**服务端自己的**一份） */
 export interface CoreData {
-  /** v7 新增。缺省 = 升级前没有插件长任务。 */
-  pluginTasks?: PluginConversationTask[]
   /** 多智能体编排：Run / Task / Dispatch / Message。新增空数组，旧数据缺省为空。 */
   orchestrationRuns?: OrchestrationRun[]
   orchestrationTasks?: OrchestrationTask[]
@@ -181,6 +178,8 @@ export interface CoreData {
   models: AiModelConfig[]
   /** 外部 ACP agent 配置（backend === 'acp' 的会话用） */
   acpAgents: AcpAgentConfig[]
+  /** 仅保存预设覆盖与用户新增配置；env 全部为 SecretBox 密文。 */
+  cliAgents?: Array<CliAgentConfig & { env?: Record<string, string> }>
   /** MCP server 配置（惰性连接，不进会话；不含任何 OAuth token） */
   mcpServers: McpServerConfig[]
   /** MCP server 的 OAuth 凭据与授权过程状态（按 server id；凭据字段加密） */
@@ -302,7 +301,7 @@ export interface CoreData {
    * key 用插件 id（manifest.id，稳定身份；改目录名不影响）：项目级插件在不同项目里就是
    * 不同的文件，天然分开，不需要再按 workspaceId 分一层。密钥项不在这里（见 `pluginSecrets`）。
    */
-  pluginValues: Record<string, Record<string, string | number | boolean>>
+  pluginValues: Record<string, Record<string, PluginSettingValue>>
   /**
    * 插件**密钥项**的取值：`{ <插件 id>: { <设置项 id>: <SecretBox 密文> } }`。
    *
@@ -333,7 +332,7 @@ function detectDefaultLanguage(): AppLanguage {
   return detectLanguageFromLocale(locale)
 }
 
-const DATA_VERSION = 7
+const DATA_VERSION = 8
 
 function emptyData(): CoreData {
   return {
@@ -358,11 +357,10 @@ function emptyData(): CoreData {
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
     dockerConnectionSettings: normalizeDockerConnectionSettings(undefined),
     pluginSettings: {},
-    globalPluginSettings: { disabled: [] },
+    globalPluginSettings: { disabled: [], hiddenActivities: [] },
     pluginValues: {},
     pluginSecrets: {},
     taskTriggers: [],
-    pluginTasks: [],
     orchestrationRuns: [],
     orchestrationTasks: [],
     orchestrationDispatches: [],
@@ -463,8 +461,16 @@ function normalizePluginSettings(value: unknown): Record<string, PluginSettings>
   const out: Record<string, PluginSettings> = {}
   for (const [workspaceId, settings] of Object.entries(value as Record<string, unknown>)) {
     const disabled = (settings as PluginSettings | undefined)?.disabled
-    if (Array.isArray(disabled)) {
-      out[workspaceId] = { disabled: disabled.filter((x): x is string => typeof x === 'string') }
+    const hiddenActivities = (settings as PluginSettings | undefined)?.hiddenActivities
+    if (Array.isArray(disabled) || Array.isArray(hiddenActivities)) {
+      out[workspaceId] = {
+        disabled: Array.isArray(disabled)
+          ? disabled.filter((x): x is string => typeof x === 'string')
+          : [],
+        hiddenActivities: Array.isArray(hiddenActivities)
+          ? hiddenActivities.filter((x): x is string => typeof x === 'string')
+          : []
+      }
     }
   }
   return out
@@ -476,14 +482,15 @@ function normalizePluginSettings(value: unknown): Record<string, PluginSettings>
  *
  * 密钥那份（密文）同款处理，只是值要求是字符串。
  */
-function normalizePluginValues(value: unknown): Record<string, Record<string, string | number | boolean>> {
+function normalizePluginValues(value: unknown): Record<string, Record<string, PluginSettingValue>> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  const out: Record<string, Record<string, string | number | boolean>> = {}
+  const out: Record<string, Record<string, PluginSettingValue>> = {}
   for (const [pluginId, raw] of Object.entries(value as Record<string, unknown>)) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
-    const items: Record<string, string | number | boolean> = {}
+    const items: Record<string, PluginSettingValue> = {}
     for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      // 顶层 null 是保存接口的「清空」哨兵，不该落盘；嵌套 JSON 里的 null 仍由 isPluginSettingValue 放行
+      if (val !== null && isPluginSettingValue(val)) {
         items[key] = val
       }
     }
@@ -512,8 +519,12 @@ function normalizePluginSecrets(value: unknown): Record<string, Record<string, s
  */
 function normalizeOnePluginSettings(value: unknown): PluginSettings {
   const disabled = (value as PluginSettings | undefined)?.disabled
+  const hiddenActivities = (value as PluginSettings | undefined)?.hiddenActivities
   return {
-    disabled: Array.isArray(disabled) ? disabled.filter((x): x is string => typeof x === 'string') : []
+    disabled: Array.isArray(disabled) ? disabled.filter((x): x is string => typeof x === 'string') : [],
+    hiddenActivities: Array.isArray(hiddenActivities)
+      ? hiddenActivities.filter((x): x is string => typeof x === 'string')
+      : []
   }
 }
 
@@ -639,6 +650,7 @@ export class JsonStore {
           : [],
         // 旧数据文件没有 ACP 字段：读进来时补齐（否则新功能在旧数据上直接崩）
         acpAgents: Array.isArray(raw.acpAgents) ? raw.acpAgents : [],
+        cliAgents: arrayOr(raw.cliAgents),
         mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : [],
         mcpOAuth: normalizeMcpOAuth(raw.mcpOAuth),
         // SSH 主机：旧数据文件没这个字段，缺了 / 手改坏了都当归空
@@ -665,7 +677,10 @@ export class JsonStore {
             : detectDefaultLanguage(),
         // 客户端偏好：新字段，旧数据文件没有 —— 按 `DEFAULT_PREFS` 补齐（与升级前的前端
         // 行为一致）；已写着的值只有非法时才回落默认，合法值原样保留
-        prefs: normalizePrefs(raw.prefs),
+        // v8：旧快照补上防循环偏好，保留已有的其它偏好。
+        prefs: normalizePrefs((raw.version ?? 0) < 8
+          ? { 'fizz.web.loopGuard': DEFAULT_PREFS['fizz.web.loopGuard'], ...raw.prefs }
+          : raw.prefs),
         // 插件偏好：按项目归集（见 CoreData.pluginSettings）
         pluginSettings: normalizePluginSettings(raw.pluginSettings),
         globalPluginSettings: normalizeOnePluginSettings(raw.globalPluginSettings),
@@ -681,8 +696,6 @@ export class JsonStore {
         // 这里刻意不用 `?? []` 而是 `Array.isArray` 判一下 —— 手改坏了（比如写成 `{}`）
         // 也不会让整个 store 起来就炸，跟上面几项一个待遇。
         taskTriggers: arrayOr(raw.taskTriggers),
-        // v7：旧数据补空；所有版本的未完成执行在重启后都必须手动恢复。
-        pluginTasks: recoverPluginTasks(arrayOr(raw.pluginTasks)),
         // 多智能体编排：旧数据没这几个字段，缺了 / 手改坏了都当归空数组
         orchestrationRuns: arrayOr(raw.orchestrationRuns),
         orchestrationTasks: arrayOr(raw.orchestrationTasks),

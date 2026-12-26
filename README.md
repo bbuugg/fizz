@@ -40,7 +40,7 @@ While a conversation is idle, use the model picker to switch between the built-i
 - **Projects that boot their own box.** Node, PHP, Go, Vite/React/Tailwind and Next.js images start a private container per project. Preview ports map into the UI; exposing a preview on `*.<domain>` is an explicit switch, never the default.
 - **Remote hosts, same workflow.** Attach a directory on an SSH host. Files go over SFTP, commands over a POSIX shell, terminals over an SSH channel, and Git runs remotely. Sessions and approvals stay on your machine. The same panel manages tunnels (`-L`, `-R`, `-D`) and chunked transfers.
 - **The rest of the workbench.** HTTP/WebSocket client with cURL and OpenAPI import, saved scripts, cron and one-shot tasks, background jobs with streamed logs, app logs, token usage by day and zip import/export.
-- **Extension points at every layer.** Skills drop in as `SKILL.md`. Eight TypeScript plugins ship in the box — S3-compatible uploads, storage.to, WeCom notifications, RTK output filtering, context injection, todo lists, tool-intent labels and time awareness. Time awareness reports step/tool wall-clock durations to the built-in Agent and adds a step-budget reminder only near the limit; disabling it does not remove the hard limit. MCP servers and ACP agents plug in too. `AGENTS.md` is injected every turn by the context-injection plugin; rules in subdirectories load when the model reaches them.
+- **Extension points at every layer.** Skills drop in as `SKILL.md`. In Settings → Plugins, install from the offline library, a public Git repository (HTTPS, with `plugin.json` at the root), a local folder or a ZIP archive for features such as uploads, notifications, speech, meetings and time awareness. Time awareness reports step/tool wall-clock durations to the built-in Agent and adds a step-budget reminder only near the limit; disabling it does not remove the hard limit. MCP servers and ACP agents plug in too. Install and enable the context-injection plugin to load `AGENTS.md` each turn in local workspaces and subdirectory rules as the model reaches them. Bundled and third-party plugins default to a separate process and may declare `runtime: "host"` to run in the main process.
 - **Three clients, one backend.** Web, Electron desktop (tray, in-process server, LAN remote access) and Capacitor Android (hosted, or with the whole runtime on-device). Clients advertise capability flags; behavior branches on those, never on a platform string.
 
 ## Get started
@@ -128,13 +128,12 @@ No root, Termux or computer is needed on the phone. Release APKs must also use a
 
 </details>
 
-To prepare a release, run `npm run version:set -- v0.1.3`. This requires a system `tar` with xz support (on Debian, install `tar` and `xz-utils`) and network access to Termux, GitHub source archives, Samba and Docker Hub. It does not require a running Docker daemon. Before writing any files it checks:
+To prepare a release, run `npm run version:set -- v0.1.3`. This requires a system `tar` with xz support (on Debian, install `tar` and `xz-utils`) and network access to Termux, GitHub source archives and Samba. It does not require a running Docker daemon. Before writing any files it checks:
 
 - **Android launcher**: both ARM64 and x86_64 packages for `proot`, `libtalloc` and `libandroid-shmem`. It verifies SHA-256, package dependencies, archive layout, ELF architecture and dynamic library names, bundled notices and availability of the corresponding upstream sources. A numeric Termux revision such as `-1` is kept in package filenames but omitted from upstream source tags. ABI changes, unsupported dependencies, downgrades or incomplete mirror updates stop the release.
-- **Node images**: the official Bookworm build and slim runtime images must provide Linux ARM64 and amd64 with the same exact Node version. Only registry metadata is fetched. The command pins the multi-architecture digests and records the Node version in `apps/mobile/runtime/Dockerfile`.
 - **npm**: checks lock entries for the native runtime dependencies and reports the Electron / Capacitor versions and available Node requirements. It does not upgrade npm dependencies or GitHub Actions.
 
-Commit `apps/mobile/runtime/prepare-launcher.mjs` and `apps/mobile/runtime/Dockerfile` changes together with the version files before pushing a tag. The Android build rechecks the selected launcher's hashes and ELF dependencies, compares the build and rootfs Node versions, and loads `node-pty`, `ssh2` and `koffi` in the target Linux image before packaging.
+Commit `apps/mobile/runtime/prepare-launcher.mjs` changes together with the version files before pushing a tag. The Android build rechecks the selected launcher's hashes and ELF dependencies, compares the build and rootfs Node versions, and loads `node-pty`, `ssh2` and `koffi` in the target Linux image before packaging.
 
 ### First turn
 
@@ -152,6 +151,14 @@ Commit `apps/mobile/runtime/prepare-launcher.mjs` and `apps/mobile/runtime/Docke
 **Local terminal profiles** use the same keep-alive path: click a local terminal profile to start a connection; reloading or closing its tab only detaches, and live sessions can be resumed from the host terminals group of the same status-bar badge. Deleting the profile ends all of its connections.
 
 Conversation and standalone SSH terminals share a limit of 20 per server with 2,000 lines of scrollback each. They expire 24 hours after the last client disconnects. Send the first message in a draft before switching devices. Sessions live in server memory and cannot survive a server restart or the loss of the underlying SSH channel.
+
+## Scheduled command and script history
+
+Command and script runs on local workspaces save their execution snapshot, status, exit code, stdout and stderr under `<workspace>/.fizz/trigger-runs/<run ID>/{meta.json,output.jsonl}`. This history survives server restarts and deleting the scheduled task. It is not stored in the global data directory. New history directories are Git-ignored; keep existing `.fizz` ignore rules in place and avoid committing logs or credentials.
+
+Open a task's **Run history** to inspect its output, download a JSONL log, or permanently delete an individual finished run using the two-step delete button. **Workspace run history** at the top of Scheduled tasks also shows runs belonging to deleted tasks, including when no tasks remain. **Background tasks** still provides live status and cancellation. Web, desktop and mobile use the same history.
+
+History is not automatically removed. Each run saves at most 10 MiB of log data, including JSONL metadata; saving further output also stops if the bounded disk-write buffer fills. Both cases show an explicit truncation warning. The page previews the latest 400 output chunks; downloading includes all saved chunks and the execution metadata. A restart marks unfinished records as **Service interrupted, outcome unknown** when their history is next read, without retrying commands or guessing an end time. Only runs made after this feature is installed are recorded. If history cannot be created, the command is not started. Monitor workspace disk usage, back up `.fizz/trigger-runs/` if required, and treat all saved output and command arguments as potentially sensitive; URL credential masking is not a general secret filter.
 
 ## Git worktree directory
 

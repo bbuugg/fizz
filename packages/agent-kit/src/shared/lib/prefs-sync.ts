@@ -159,6 +159,7 @@ let pendingPatch: PrefsPatch = {}
 const pendingKeys = new Set<string>()
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushing = false
 
 function scheduleFlush(delay: number): void {
   if (flushTimer !== null) return
@@ -179,10 +180,11 @@ export function configurePrefsSync(send: PrefsSender | null): void {
 }
 
 async function flushPrefs(): Promise<void> {
-  if (!sendPrefs) return
+  if (!sendPrefs || flushing) return
   const patch = pendingPatch
   if (Object.keys(patch).length === 0) return
   pendingPatch = {}
+  flushing = true
   try {
     await sendPrefs(patch)
     // 服务端收下了：解除「本地写优先」的保护，后续快照可以正常覆盖本地
@@ -197,6 +199,8 @@ async function flushPrefs(): Promise<void> {
     }
     scheduleFlush(5_000)
     return
+  } finally {
+    flushing = false
   }
   // 发送期间又攒了新的
   if (Object.keys(pendingPatch).length > 0) scheduleFlush(120)

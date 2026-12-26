@@ -18,7 +18,8 @@ import {
   isPrefKey,
   normalizePref,
   normalizePrefs,
-  normalizePrefsPatch
+  normalizePrefsPatch,
+  ttsPrefetchCountFromPref
 } from './prefs'
 
 describe('normalizePrefsPatch（写入口）', () => {
@@ -195,6 +196,27 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     expect(normalizePref('fizz.web.sandboxMode', 'workspace-write')).toBe('workspace-write')
     // 拼错的开关不能悄悄变成「开」
     expect(normalizePref('fizz.web.sandboxMode', 'on')).toBe('off')
+  })
+
+  it('语音合成服务支持 browser，不会在 POST /api/prefs 归一化时被静默丢弃', () => {
+    expect(normalizePrefsPatch({ 'fizz.agent.ttsProvider': 'browser' })).toEqual({
+      'fizz.agent.ttsProvider': 'browser'
+    })
+    expect(normalizePref('fizz.agent.ttsProvider', 'browser')).toBe('browser')
+    expect(normalizePrefs({ 'fizz.agent.ttsProvider': 'browser' })['fizz.agent.ttsProvider']).toBe('browser')
+    expect(normalizePref('fizz.agent.ttsProvider', 'not-a-provider')).toBe('auto')
+  })
+
+  it('自动朗读预取段数默认 1，夹在 0–5，缺失字段补齐默认', () => {
+    expect(DEFAULT_PREFS['fizz.agent.ttsPrefetchCount']).toBe('1')
+    expect(ttsPrefetchCountFromPref(undefined)).toBe(1)
+    expect(ttsPrefetchCountFromPref('0')).toBe(0)
+    expect(ttsPrefetchCountFromPref('3')).toBe(3)
+    expect(ttsPrefetchCountFromPref('-2')).toBe(0)
+    expect(ttsPrefetchCountFromPref('99')).toBe(5)
+    expect(ttsPrefetchCountFromPref('abc')).toBe(1)
+    expect(normalizePrefsPatch({ 'fizz.agent.ttsPrefetchCount': 'abc' })).toEqual({})
+    expect(normalizePrefs({})['fizz.agent.ttsPrefetchCount']).toBe('1')
   })
 
   it('每个白名单 key 都有默认值（加 key 忘了补默认会在这里炸）', () => {

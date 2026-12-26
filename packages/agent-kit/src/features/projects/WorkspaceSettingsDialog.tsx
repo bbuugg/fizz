@@ -13,7 +13,6 @@ import {
   Folder,
   GitFork,
   Loader2,
-  Plug,
   Settings2,
   Trash2
 } from 'lucide-react'
@@ -28,7 +27,6 @@ import type { SettingsNavigationGroup, SettingsNavigationItem } from '@fizz/ui/s
 import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { PluginsPanel } from '@fizz/agent-kit/shared/components/PluginsPanel'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
 import { useConversationSeenBlocker } from '@fizz/agent-kit/shared/hooks/use-conversation-seen-blocker'
@@ -49,7 +47,7 @@ interface WorkspaceSettingsProps {
 }
 
 type SectionBusyHandler = (busy: boolean) => void
-export type WorkspaceSettingsPageId = 'general' | 'manage' | 'import' | 'plugins' | 'container'
+export type WorkspaceSettingsPageId = 'general' | 'manage' | 'import' | 'container'
 /** 一个分节一个处理器：各自报各自的忙碌状态，外层只做「有一项在忙」的汇总。 */
 type BusyHandlers = Record<WorkspaceSettingsPageId, SectionBusyHandler>
 interface WorkspaceSettingsGroup extends SettingsNavigationGroup {
@@ -67,8 +65,7 @@ export function buildWorkspaceSettingsGroups(workspace: AgentWorkspace): Workspa
     ] })
   }
   const project: WorkspaceSettingsGroup = { title: t('项目'), items: [
-    { id: 'import', label: t('导入会话'), icon: Download },
-    { id: 'plugins', label: t('插件'), icon: Plug }
+    { id: 'import', label: t('导入会话'), icon: Download }
   ] }
   if (workspace.container) project.items.push({ id: 'container', label: t('容器'), icon: Box })
   groups.push(project)
@@ -142,7 +139,7 @@ export function WorkspaceSettingsContent({
     }
     return {
       general: forSection('general'), manage: forSection('manage'),
-        import: forSection('import'), plugins: forSection('plugins'), container: forSection('container')
+        import: forSection('import'), container: forSection('container')
     }
   }, [completion])
   const busy = Object.values(busySections).some(Boolean)
@@ -217,7 +214,6 @@ export function WorkspaceSettingsPages({
           {page.id === 'import' && (
             <ImportConversationsPage app={app} workspace={workspace} onBusyChange={busyHandlers.import} onImported={(ids) => onImported(ids, workspace.id)} />
           )}
-          {page.id === 'plugins' && <PluginsPanel app={app} scope="workspace" workspaceId={workspace.id} inlineSettings onBusyChange={busyHandlers.plugins} />}
           {page.id === 'container' && (dirMissing ? <UnavailableNotice workspace={workspace} /> : (
             <WorkspaceContainerSettings app={app} workspace={workspace} active={active === 'container'} onBusyChange={busyHandlers.container} />
           ))}

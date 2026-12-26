@@ -30,25 +30,53 @@ function Input({
   className,
   type,
   variant = "default",
+  prepend,
   ...props
-}: React.ComponentProps<"input"> & VariantProps<typeof inputVariants>) {
+}: React.ComponentProps<"input"> & VariantProps<typeof inputVariants> & {
+  /** 框内左侧前置内容（如下拉切换器）：与输入框同处一个外框，焦点仍落在内部 input 上 */
+  prepend?: React.ReactNode
+}) {
+  /**
+   * 系统画的数字上下箭头：各家主题下都是同一副灰、宽度随数值位数浮动，
+   * 还会把内容挤向左边。`NumberField` 里换成自绘的一对小箭头，这里统一收掉原生的。
+   */
+  const numberClass =
+    type === "number"
+      ? "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+      : undefined
+
+  if (prepend) {
+    return (
+      <div
+        data-slot="input-prepend"
+        className={cn(
+          inputVariants({ variant }),
+          "flex items-center gap-0 p-0 focus-within:border-ring",
+          variant === "muted" && "focus-within:border-transparent",
+          className
+        )}
+      >
+        <div className="flex shrink-0 items-center self-stretch pl-1.5">{prepend}</div>
+        <input
+          type={type}
+          data-slot="input"
+          data-variant={variant}
+          className={cn(
+            "h-full min-w-0 flex-1 bg-transparent py-1 pr-2 pl-1 text-base text-foreground outline-none placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground md:text-sm",
+            numberClass
+          )}
+          {...props}
+        />
+      </div>
+    )
+  }
+
   return (
     <input
       type={type}
       data-slot="input"
       data-variant={variant}
-      className={cn(
-        inputVariants({ variant, className }),
-        /**
-         * 系统画的数字上下箭头：各家主题下都是同一副灰、宽度随数值位数浮动，
-         * 还会把内容挤向左边。`NumberField` 里换成自绘的一对小箭头，这里统一收掉原生的。
-         *
-         * 直接写 `<Input type="number">`（不回传 NumberField）的地方**不受影响**：
-         * 键盘 ArrowUp / ArrowDown 是 input 的原生行为，与这枚 spinner 无关。
-         */
-        type === "number" &&
-          "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-      )}
+      className={cn(inputVariants({ variant, className }), numberClass)}
       {...props}
     />
   )

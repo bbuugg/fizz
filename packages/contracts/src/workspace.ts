@@ -289,6 +289,8 @@ export interface WorkspaceExecOptions {
   cwd?: string
   timeoutMs?: number
   signal?: AbortSignal
+  /** 本机无人值守执行：取消 / 退出都等进程 close、管道关闭后再交还任务槽位。 */
+  waitForClose?: boolean
   /** 单条输出流（stdout / stderr）各自的内存上限（字符） */
   maxBytes?: number
   /** 实时增量（已解码，未剥 ANSI 之外的清洗由调用方做） */

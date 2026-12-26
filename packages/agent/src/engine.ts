@@ -9,14 +9,16 @@
  * 本文件只负责「跑一轮、吐事件」，不碰领域逻辑（压缩、插话、用量记账都在 `agent.ts`）。
  */
 import {
-  stepCountIs,
   streamText,
   type LanguageModel,
   type ModelMessage,
   type ToolSet
 } from 'ai'
 import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
-import type { StepTiming } from '@fizz/plugin'
+import { randomUUID } from 'node:crypto'
+import { guardStream, LoopGuard } from './loop-guard'
+import { withoutLoopHint } from './step-context'
+import { emitCurrentTrace, currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 
 /** 一个工具步结束、下一步请求之前：可以改写下一步的 messages（插话注入） */
 export interface EngineStepBoundary {
@@ -63,6 +65,8 @@ export interface AgentEngineOptions {
   tools: ToolSet
   /** 最大步数（一次请求 + 一轮工具执行 = 1 步） */
   maxSteps: number
+  loopGuard?: LoopGuard
+  hasPendingSteer?: () => boolean
   abortSignal?: AbortSignal
   modelSettings?: {
     maxOutputTokens?: number
@@ -91,6 +95,7 @@ export interface AgentEngineResult {
    * 最后一步也可能是 `'tool-calls'`（工具跑完、模型还想继续但循环自然结束）。
    */
   steps: number
+  loopStop?: LoopGuard['stop']
   /** 整轮累计（多步相加） */
   totalUsage?: unknown
   /** **最后一步**的 usage —— 它才是「当前上下文有多大」 */
@@ -229,6 +234,9 @@ function errorText(err: unknown): string {
  * - `finish` / `finish-step` part 带 usage：前者是整轮累计，后者是单步 —— 别混用。
  */
 export function runEngine(opts: AgentEngineOptions): AgentEngine {
+  const engineId = randomUUID()
+  let stepNumberForTrace = 0
+  let firstOutput = false
   let stepStartedAt = performance.now()
   let toolTimings: StepTiming['tools'] = []
   let previousStep: StepTiming | undefined
@@ -248,13 +256,18 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
         const records = toolTimings
         const record = { toolCallId: context?.toolCallId ?? '', toolName: name, durationMs: 0, failed: false }
         records.push(record)
+        emitCurrentTrace('tool-execute-start', { engineId, step: stepNumberForTrace, toolCallId: record.toolCallId, toolName: name })
+        const parent = currentPluginCallContext()
         try {
-          return await execute(input, context)
+          return await withPluginCallContext({ ...parent, ...(parent?.trace ? {
+            trace: { ...parent.trace, parentToolCallId: record.toolCallId }
+          } : {}) }, () => execute(input, context))
         } catch (error) {
           record.failed = true
           throw error
         } finally {
           record.durationMs = Math.max(0, performance.now() - startedAt)
+          emitCurrentTrace('tool-execute-end', { engineId, step: stepNumberForTrace, ...record })
         }
       }
     } as ToolSet[string]
@@ -262,6 +275,8 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
   let requestMessages = opts.messages
   let contextMeasurement: EngineContextMeasurement | undefined
 
+  const guard = opts.loopGuard ?? new LoopGuard()
+  const stream = guardStream(guard, opts.maxSteps, opts.abortSignal, opts.hasPendingSteer)
   const result = streamText({
     model: opts.model,
     system: opts.system,
@@ -282,8 +297,8 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
      * 没有外层循环接手重试，留着 AI SDK 的默认重试更划算。
      */
     maxRetries: 0,
-    stopWhen: stepCountIs(Math.max(1, opts.maxSteps)),
-    ...(opts.abortSignal ? { abortSignal: opts.abortSignal } : {}),
+    stopWhen: stream.stopWhen,
+    abortSignal: stream.abortSignal,
     ...(opts.modelSettings
       ? {
           ...(opts.modelSettings.maxOutputTokens !== undefined
@@ -298,6 +313,11 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
         }
       : {}),
     onStepEnd: (step) => {
+      guard.recordStep(step.content)
+      emitCurrentTrace('step-end', {
+        engineId, step: stepNumberForTrace, durationMs: Math.max(0, performance.now() - stepStartedAt),
+        usage: step.usage, finishReason: step.finishReason
+      })
       previousStep = {
         durationMs: Math.max(0, performance.now() - stepStartedAt),
         tools: toolTimings.map((tool) => ({ ...tool }))
@@ -309,20 +329,24 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
       }
     },
     prepareStep: async ({ messages, stepNumber }) => {
+      const clean = withoutLoopHint(messages)
       const next = await opts.onStepBoundary?.({
-        messages,
+        messages: clean,
         stepNumber,
         measurement: contextMeasurement,
         ...(previousStep ? { previousStep } : {})
       })
-      requestMessages = next?.messages ?? messages
+      requestMessages = guard.prepare(next?.messages ?? clean)
       // 压缩 / 插话 / 插件准备不冒充模型请求耗时；它们仍计入整轮经过时间。
       stepStartedAt = performance.now()
+      stepNumberForTrace = stepNumber
+      firstOutput = false
+      emitCurrentTrace('step-start', { engineId, step: stepNumber, model: typeof opts.model === 'string' ? opts.model : opts.model.modelId })
       toolTimings = []
-      if (!next) return undefined
+      if (!next && requestMessages === messages) return undefined
       return {
-        ...(next.messages ? { messages: next.messages } : {}),
-        ...(next.toolChoice ? { toolChoice: next.toolChoice } : {})
+        ...(next?.messages || requestMessages !== messages ? { messages: requestMessages } : {}),
+        ...(next?.toolChoice ? { toolChoice: next.toolChoice } : {})
       }
     }
   })
@@ -358,6 +382,10 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
     try {
       for await (const part of result.fullStream) {
         const p = part as Record<string, unknown>
+        if (!firstOutput && ['text-delta', 'reasoning-delta', 'tool-input-delta', 'tool-call'].includes(String(p.type))) {
+          firstOutput = true
+          emitCurrentTrace('step-first-output', { engineId, step: stepNumberForTrace, latencyMs: Math.max(0, performance.now() - stepStartedAt) })
+        }
         if (debugParts && typeof p.type === 'string' && !seenPartTypes.has(p.type)) {
           seenPartTypes.add(p.type)
           console.log(
@@ -368,6 +396,7 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
           steps += 1
           // 单步 usage：最后一次请求的那个才是「当前上下文有多大」
           if (p.usage) lastStepUsage = p.usage
+          stream.finishStep(p.usage)
           if (typeof p.finishReason === 'string') finishReason = p.finishReason
           continue
         }
@@ -382,6 +411,14 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
         }
         const event = adaptStreamPart(part)
         if (!event) continue
+        if (event.type === 'text-delta') {
+          const delta = stream.text(event.delta)
+          if (stream.interrupted) {
+            finishReason = 'stop'
+            if (delta) yield { ...event, delta }
+            break
+          }
+        }
         if (event.type === 'error') error = p.error ?? event.message
         yield event
       }
@@ -390,7 +427,8 @@ export function runEngine(opts: AgentEngineOptions): AgentEngine {
       throw err
     } finally {
       if (opts.abortSignal?.aborted && finishReason === 'other') finishReason = 'aborted'
-      settle({ finishReason, steps, totalUsage, lastStepUsage, contextMeasurement, error })
+      settle({ finishReason, steps, totalUsage: totalUsage ?? stream.usage, lastStepUsage, contextMeasurement, error,
+        ...(guard.stop ? { loopStop: guard.stop } : {}) })
     }
   }
 

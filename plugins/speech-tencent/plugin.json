@@ -1,0 +1,244 @@
+{
+  "id": "speech-tencent",
+  "name": "腾讯云语音识别",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "通过腾讯云一句话识别（SentenceRecognition）提供语音转写：支持中英粤日韩引擎、热词、脏词/语气词/标点过滤与数字转换",
+  "dependencies": {
+    "tencentcloud-sdk-nodejs-asr": "^4.1.365"
+  },
+  "settings": [
+    {
+      "id": "secretId",
+      "title": "SecretId",
+      "type": "string",
+      "secret": true,
+      "placeholder": "腾讯云 API 密钥 SecretId",
+      "description": "在腾讯云控制台「访问管理 → 用户 → API 密钥」里创建；建议使用只授予「语音识别（ASR）」权限的子账号密钥。"
+    },
+    {
+      "id": "secretKey",
+      "title": "SecretKey",
+      "type": "string",
+      "secret": true,
+      "placeholder": "腾讯云 API 密钥 SecretKey",
+      "description": "与 SecretId 成对出现；保存后不会回显明文（只显示「已设置」）。"
+    },
+    {
+      "id": "region",
+      "title": "地域",
+      "type": "select",
+      "default": "ap-shanghai",
+      "options": [
+        {
+          "label": "上海（ap-shanghai）",
+          "value": "ap-shanghai"
+        },
+        {
+          "label": "广州（ap-guangzhou）",
+          "value": "ap-guangzhou"
+        },
+        {
+          "label": "北京（ap-beijing）",
+          "value": "ap-beijing"
+        },
+        {
+          "label": "中国香港（ap-hongkong）",
+          "value": "ap-hongkong"
+        }
+      ],
+      "description": "一句话识别的接入地域，选离你近的即可；不确定就保持上海。"
+    },
+    {
+      "id": "engine",
+      "title": "识别引擎",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        {
+          "label": "跟随识别语言（自动）",
+          "value": "auto"
+        },
+        {
+          "label": "中文普通话（16k_zh）",
+          "value": "16k_zh"
+        },
+        {
+          "label": "中英粤混合（16k_zh-PY）",
+          "value": "16k_zh-PY"
+        },
+        {
+          "label": "英语（16k_en）",
+          "value": "16k_en"
+        },
+        {
+          "label": "粤语（16k_yue）",
+          "value": "16k_yue"
+        },
+        {
+          "label": "多方言（16k_zh_dialect）",
+          "value": "16k_zh_dialect"
+        },
+        {
+          "label": "日语（16k_ja）",
+          "value": "16k_ja"
+        },
+        {
+          "label": "韩语（16k_ko）",
+          "value": "16k_ko"
+        }
+      ],
+      "description": "「跟随识别语言」按设置页选择的识别语言自动映射到对应引擎；固定引擎会覆盖语言选择。"
+    },
+    {
+      "id": "hotwords",
+      "title": "临时热词",
+      "type": "string",
+      "placeholder": "专有名词、产品名等，用逗号或换行分隔",
+      "multiline": true,
+      "description": "每次识别随请求带上（腾讯云临时热词表，最多 128 个、单个不超过 30 字符），适合专有名词 / 人名 / 产品名；不需要可留空。"
+    },
+    {
+      "id": "hotwordId",
+      "title": "热词表 ID（可选）",
+      "type": "string",
+      "placeholder": "在腾讯云控制台创建的热词表 ID",
+      "description": "已经在线下维护了热词表时填这里；同时填了「临时热词」时腾讯云优先用临时热词。"
+    },
+    {
+      "id": "customizationId",
+      "title": "自学习模型 ID（可选）",
+      "type": "string",
+      "placeholder": "在腾讯云控制台训练的自学习模型 ID",
+      "description": "需要针对特定领域优化识别时填写；不用就留空。"
+    },
+    {
+      "id": "filterDirty",
+      "title": "脏词过滤",
+      "type": "select",
+      "default": "0",
+      "options": [
+        {
+          "label": "不过滤",
+          "value": "0"
+        },
+        {
+          "label": "过滤脏词",
+          "value": "1"
+        },
+        {
+          "label": "把脏词替换为 *",
+          "value": "2"
+        }
+      ],
+      "description": "仅中文普通话引擎生效。"
+    },
+    {
+      "id": "filterModal",
+      "title": "语气词过滤",
+      "type": "select",
+      "default": "0",
+      "options": [
+        {
+          "label": "不过滤",
+          "value": "0"
+        },
+        {
+          "label": "部分过滤",
+          "value": "1"
+        },
+        {
+          "label": "严格过滤",
+          "value": "2"
+        }
+      ],
+      "description": "去掉「嗯、啊、呃」这类语气词，仅中文普通话引擎生效。"
+    },
+    {
+      "id": "filterPunc",
+      "title": "标点符号过滤",
+      "type": "select",
+      "default": "0",
+      "options": [
+        {
+          "label": "不过滤",
+          "value": "0"
+        },
+        {
+          "label": "过滤句末标点",
+          "value": "1"
+        },
+        {
+          "label": "过滤所有标点",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "id": "convertNumMode",
+      "title": "数字智能转换",
+      "type": "select",
+      "default": "1",
+      "options": [
+        {
+          "label": "开启（二零二六 → 2026）",
+          "value": "1"
+        },
+        {
+          "label": "关闭（保留中文数字）",
+          "value": "0"
+        }
+      ]
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Tencent Cloud speech recognition",
+      "description": "Speech transcription via Tencent Cloud SentenceRecognition: zh/en/yue/ja/ko engines, hotwords, profanity/filler/punctuation filters and number conversion",
+      "settings.secretId.description": "Create under Access Management → Users → API Keys in the Tencent Cloud console; use a sub-account key scoped to Speech Recognition (ASR).",
+      "settings.secretKey.description": "Paired with SecretId. Plaintext is never echoed after saving (only \"Configured\" is shown).",
+      "settings.region.title": "Region",
+      "settings.region.description": "Region for SentenceRecognition; pick one close to you. Keep Shanghai if unsure.",
+      "settings.region.options.ap-shanghai": "Shanghai (ap-shanghai)",
+      "settings.region.options.ap-guangzhou": "Guangzhou (ap-guangzhou)",
+      "settings.region.options.ap-beijing": "Beijing (ap-beijing)",
+      "settings.region.options.ap-hongkong": "Hong Kong, China (ap-hongkong)",
+      "settings.engine.title": "Recognition engine",
+      "settings.engine.description": "\"Follow recognition language\" maps the language chosen in Settings to an engine; a fixed engine overrides the language choice.",
+      "settings.engine.options.auto": "Follow recognition language (auto)",
+      "settings.engine.options.16k_zh": "Mandarin (16k_zh)",
+      "settings.engine.options.16k_zh-PY": "Chinese-English-Cantonese mix (16k_zh-PY)",
+      "settings.engine.options.16k_en": "English (16k_en)",
+      "settings.engine.options.16k_yue": "Cantonese (16k_yue)",
+      "settings.engine.options.16k_zh_dialect": "Multi-dialect (16k_zh_dialect)",
+      "settings.engine.options.16k_ja": "Japanese (16k_ja)",
+      "settings.engine.options.16k_ko": "Korean (16k_ko)",
+      "settings.hotwords.title": "Temporary hotwords",
+      "settings.hotwords.description": "Sent with each recognition request (temporary hotword list, max 128 entries of up to 30 characters each), ideal for proper nouns, names and product names. Leave empty if unused.",
+      "settings.hotwordId.title": "Hotword table ID (optional)",
+      "settings.hotwordId.description": "Fill in if you maintain a hotword table in the console; temporary hotwords take precedence when both are filled.",
+      "settings.customizationId.title": "Customization model ID (optional)",
+      "settings.customizationId.description": "Fill in for domain-adapted recognition trained in the console; leave empty otherwise.",
+      "settings.filterDirty.title": "Profanity filter",
+      "settings.filterDirty.description": "Applies only to the Mandarin engine.",
+      "settings.filterDirty.options.0": "Do not filter",
+      "settings.filterDirty.options.1": "Filter profanity",
+      "settings.filterDirty.options.2": "Replace profanity with *",
+      "settings.filterModal.title": "Filler word filter",
+      "settings.filterModal.description": "Remove fillers such as um, ah and er; applies only to the Mandarin engine.",
+      "settings.filterModal.options.0": "Do not filter",
+      "settings.filterModal.options.1": "Partial filter",
+      "settings.filterModal.options.2": "Strict filter",
+      "settings.filterPunc.title": "Punctuation filter",
+      "settings.filterPunc.options.0": "Do not filter",
+      "settings.filterPunc.options.1": "Filter sentence-ending punctuation",
+      "settings.filterPunc.options.2": "Filter all punctuation",
+      "settings.convertNumMode.title": "Number conversion",
+      "settings.convertNumMode.options.1": "On (二零二六 → 2026)",
+      "settings.convertNumMode.options.0": "Off (keep Chinese numerals)"
+    }
+  }
+}

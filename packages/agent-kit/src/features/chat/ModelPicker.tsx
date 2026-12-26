@@ -34,7 +34,7 @@
  * 二级标题行尾挂一枚齿轮，按当前组跳到对应的设置页（内置 → AI 模型，ACP → 外部 Agent）。
  * 一级不再放配置入口（用户要求去掉底部那两行）。
  */
-import { Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal, Star } from 'lucide-react'
+import { Ban, Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal, Star } from 'lucide-react'
 import { favoriteKey, filterModelSections, toggleModelFavorite, useModelFavorites } from './model-favorites'
 import type {
   MouseEvent as ReactMouseEvent,
@@ -234,6 +234,13 @@ export interface ModelPickerProps {
   /** 还没选时触发器的 tooltip（选了就显示完整目标） */
   emptyTitle?: string
   /**
+   * 提供后一级列表顶部显示「不启用」项；选中时回调（用于「这一项就是开关」的设置）。
+   * 只在两级面板的一级显示，锁定 agent 后不可用。
+   */
+  onClear?: () => void
+  /** 「不启用」项文案；缺省用内置文案 */
+  clearLabel?: string
+  /**
    * 模型没单独配上下文窗口时的兜底值（`app.defaultContextWindow`）。
    * 不传就按 `DEFAULT_CONTEXT_WINDOW` 显示 —— 只是给人看的参考数字。
    */
@@ -288,6 +295,8 @@ export function ModelPicker({
   showProvider = false,
   emptyLabel,
   emptyTitle,
+  onClear,
+  clearLabel,
   defaultContextWindow = DEFAULT_CONTEXT_WINDOW,
   onOpenSettings,
   onLoadAcpModels,
@@ -794,6 +803,9 @@ export function ModelPicker({
    * 与开跑是同一拍）。下一次打开本来就是重新挂载，key 在那一帧更新不会多出第二次动画。
    */
   const groupKey = activeGroup?.kind === 'acp' ? `acp:${activeGroup.agentId}` : activeGroup?.kind ?? 'level1'
+  // 传给 cmdk 的初始高亮 key：不设的话 cmdk 默认高亮第一行并在挂载后滚回顶部，盖掉 VirtualList 定位
+  const currentModelKey = (level2Acp ? level2AcpRows : visibleSections.flatMap((section) => section.rows))
+    .find((row) => row.active)?.key
   const railRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (open && columns) railRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -916,6 +928,7 @@ export function ModelPicker({
       </PopoverTrigger>
       {/* 与另外两颗 pill 同款：向上弹 + 6px 间距（贴边时 Radix 自动翻转） */}
       <PickerPanel
+        commandDefaultValue={currentModelKey}
         // 切换组时整块重挂载：`useHeightTransition` 首帧不动画，高度直接落到新内容，
         // 不会出现「一级高度 → 空列表 → 加载完的列表」两段动画叠在一起（看着就是闪）。
         // ⚠️ 用冻结的 key（见 `panelKeyRef`）：关场里不能再换，否则退场动画会重播一遍
@@ -923,6 +936,9 @@ export function ModelPicker({
         side="top"
         align="end"
         sideOffset={6}
+        // 并排模式切换 Agent 时面板宽度会变，定位层做平滑过渡；两级模式切组会整块重挂载
+        // PickerPanel，若仍开过渡就会从页面左上角滑到指针位置（用户实测的错位动画）。
+        animatePosition={columns}
         collisionPadding={8}
         // 内置模型只占两栏，外部 Agent 另加 14rem 的选项栏。
         className={columns
@@ -1074,6 +1090,19 @@ export function ModelPicker({
                   onSelect={() => enterGroup({ kind: 'favorites' })}
                 >
                   {t('收藏')}
+                </PickerItem>
+              )}
+              {onClear && (
+                <PickerItem
+                  icon={<Ban aria-hidden />}
+                  value="group:none"
+                  active={value === null}
+                  onSelect={() => {
+                    onClear()
+                    if (closeOnSelect) setOpen(false)
+                  }}
+                >
+                  {clearLabel ?? t('不启用')}
                 </PickerItem>
               )}
               {/* ---- 一级：一条平铺清单（内置 Agent + 各 ACP agent，不再分两组） ---- */}

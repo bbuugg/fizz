@@ -1,0 +1,97 @@
+{
+  "id": "speech-baidu",
+  "name": "百度语音识别",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "外置插件：通过百度短语音识别标准版（vop.baidu.com/server_api）提供语音转写，支持普通话 / 英语 / 粤语 / 四川话，单次最长 60 秒",
+  "settings": [
+    {
+      "id": "apiKey",
+      "title": "API Key",
+      "type": "string",
+      "secret": true,
+      "placeholder": "百度智能云应用的 API Key",
+      "description": "在百度智能云控制台「语音技术 → 应用列表」创建应用后获取；建议单独建一个只用于语音识别的应用。"
+    },
+    {
+      "id": "secretKey",
+      "title": "Secret Key",
+      "type": "string",
+      "secret": true,
+      "placeholder": "百度智能云应用的 Secret Key",
+      "description": "与 API Key 成对出现；保存后不会回显明文（只显示「已设置」）。"
+    },
+    {
+      "id": "devPid",
+      "title": "识别模型",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        {
+          "label": "跟随识别语言（自动）",
+          "value": "auto"
+        },
+        {
+          "label": "普通话（纯中文，1537）",
+          "value": "1537"
+        },
+        {
+          "label": "普通话（中英混合，1536）",
+          "value": "1536"
+        },
+        {
+          "label": "英语（1737）",
+          "value": "1737"
+        },
+        {
+          "label": "粤语（1637）",
+          "value": "1637"
+        },
+        {
+          "label": "四川话（1837）",
+          "value": "1837"
+        },
+        {
+          "label": "普通话（远场，1936）",
+          "value": "1936"
+        },
+        {
+          "label": "极速版普通话（80001）",
+          "value": "80001"
+        }
+      ],
+      "description": "「跟随识别语言」按设置页选择的识别语言自动选模型（中文 1537 / 英语 1737 / 粤语 1637）；固定模型会覆盖语言选择。"
+    },
+    {
+      "id": "cuid",
+      "title": "用户标识（cuid）",
+      "type": "string",
+      "placeholder": "fizz-baidu-speech",
+      "description": "百度用来区分用户的机器标识（最长 60 字符），留空用默认值即可。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Baidu speech recognition",
+      "description": "Baidu short speech recognition (vop.baidu.com/server_api): Mandarin, English, Cantonese and Sichuanese, up to 60 seconds per clip",
+      "settings.apiKey.title": "API Key",
+      "settings.apiKey.description": "Create an app under Speech Technology → Applications in the Baidu Intelligent Cloud console. A dedicated app for speech recognition is recommended.",
+      "settings.secretKey.description": "Paired with the API Key. Plaintext is never echoed after saving (only \"Configured\" is shown).",
+      "settings.devPid.title": "Recognition model",
+      "settings.devPid.description": "\"Follow recognition language\" picks a model from the language selected in Settings (zh 1537 / en 1737 / yue 1637); a fixed model overrides the language choice.",
+      "settings.devPid.options.auto": "Follow recognition language (auto)",
+      "settings.devPid.options.1537": "Mandarin (pure Chinese, 1537)",
+      "settings.devPid.options.1536": "Mandarin (Chinese-English mix, 1536)",
+      "settings.devPid.options.1737": "English (1737)",
+      "settings.devPid.options.1637": "Cantonese (1637)",
+      "settings.devPid.options.1837": "Sichuanese (1837)",
+      "settings.devPid.options.1936": "Mandarin (far-field, 1936)",
+      "settings.devPid.options.80001": "Express Mandarin (80001)",
+      "settings.cuid.title": "Client ID (cuid)",
+      "settings.cuid.description": "Machine identifier Baidu uses to distinguish users (up to 60 characters); leave empty for the default."
+    }
+  }
+}

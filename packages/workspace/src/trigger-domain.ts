@@ -1,5 +1,5 @@
 /**
- * 定时任务的领域层：只做「什么时候自动起一个会话」的规则存储，不碰调度与执行。
+ * 定时任务的领域层：只做「何时执行哪个自动化动作」的规则存储，不碰调度与执行。
  *
  * 与 `AgentDomain` **分开**：定时任务与「工作区 / 会话 / 模型」在概念上并列，
  * 混在一起会让那个文件继续膨胀。两者共用同一个 `JsonStore`。
@@ -50,6 +50,17 @@ export class TriggerDomain {
         ...prev.filter((x) => x !== conversationId)
       ]
       // 一次性触发（at）跑过就自己关掉，避免同一条规则反复起会话
+      if (target.at !== undefined) target.enabled = false
+    })
+  }
+
+  /** 命令执行前先落收据；一次性动作重启后不自动重放，避免重复副作用。 */
+  markBackgroundTriggered(id: string, taskId: string): void {
+    this.store.mutate((d) => {
+      const target = d.taskTriggers.find((t) => t.id === id)
+      if (!target) return
+      target.lastTriggeredAt = Date.now()
+      target.lastBackgroundTaskId = taskId
       if (target.at !== undefined) target.enabled = false
     })
   }

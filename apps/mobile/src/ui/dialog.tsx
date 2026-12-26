@@ -58,11 +58,8 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        // 上沿读 `--overlay-top`，**不写死 `inset-0`**：desktop 那条自绘标题栏右端是
-        // 窗口的最小化 / 最大化 / 关闭，且整条是 `app-drag`（Windows / Linux 下是系统级
-        // caption 命中，遮罩盖上去 mousedown 会被窗口过程拿去拖窗口），蒙住就等于把窗口
-        // 按钮收走了；web 那边这个 token 覆盖成 0，整屏压暗；手机 = 安全区，也是整屏。
-        // 各端取值在 tokens.css / 各端 styles.css 里，组件一行判断都不用加。
+        // 上沿读 `--overlay-top`（手机 = 系统栏安全区，整屏压暗；desktop / web 在各自
+        // styles.css 里覆盖成 0，连标题栏一起盖住），见 tokens.css。
         "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] isolate z-[200] duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
         className
       )}

@@ -44,7 +44,7 @@ describe('Android runtime bundle manifest', () => {
     await import('./build-runtime.mjs')
 
     expect(writeFile).toHaveBeenCalledTimes(2)
-    const manifest = JSON.parse(String(vi.mocked(writeFile).mock.calls.find(([path]) => String(path).endsWith('/manifest.json'))![1]))
+    const manifest = JSON.parse(String(vi.mocked(writeFile).mock.calls.find(([path]) => String(path).replaceAll('\\', '/').endsWith('/manifest.json'))![1]))
     for (const part of ['system', 'engine']) {
       expect(manifest[part]).toEqual({
         file: `${part}.tgz`,

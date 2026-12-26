@@ -28,38 +28,41 @@ describe('sendAgentMessage', () => {
     expect(AGENT_SUBMIT_DELAY_MS).toBeGreaterThan(120)
   })
 
-  it('先写正文、延迟后单独写回车', () => {
+  it('先写正文、延迟后单独写回车', async () => {
     const write = vi.fn<(text: string) => boolean>(() => true)
-    expect(sendAgentMessage(write, 'hello\n')).toBe(true)
+    const sent = sendAgentMessage(write, 'hello\n')
     expect(write).toHaveBeenCalledTimes(1)
     expect(write).toHaveBeenCalledWith('hello')
     vi.advanceTimersByTime(AGENT_SUBMIT_DELAY_MS - 1)
     expect(write).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(1)
+    expect(await sent).toBe(true)
     expect(write).toHaveBeenCalledTimes(2)
     expect(write).toHaveBeenLastCalledWith('\r')
   })
 
-  it('多行消息保留内部换行，末尾回车独立提交', () => {
+  it('多行消息保留内部换行，末尾回车独立提交', async () => {
     const write = vi.fn<(text: string) => boolean>(() => true)
-    sendAgentMessage(write, '第一行\r\n第二行\n')
+    const sent = sendAgentMessage(write, '第一行\r\n第二行\n')
     expect(write).toHaveBeenNthCalledWith(1, '第一行\n第二行')
     vi.advanceTimersByTime(AGENT_SUBMIT_DELAY_MS)
+    expect(await sent).toBe(true)
     expect(write).toHaveBeenNthCalledWith(2, '\r')
   })
 
-  it('终端已关闭（正文写失败）时不排回车', () => {
+  it('终端已关闭（正文写失败）时不排回车', async () => {
     const write = vi.fn<(text: string) => boolean>(() => false)
-    expect(sendAgentMessage(write, 'hello\n')).toBe(false)
+    expect(await sendAgentMessage(write, 'hello\n')).toBe(false)
     vi.advanceTimersByTime(AGENT_SUBMIT_DELAY_MS)
     expect(write).toHaveBeenCalledTimes(1)
   })
 
-  it('消息只有换行时仍会回车提交', () => {
+  it('消息只有换行时仍会回车提交', async () => {
     const write = vi.fn<(text: string) => boolean>(() => true)
-    expect(sendAgentMessage(write, '\n')).toBe(true)
+    const sent = sendAgentMessage(write, '\n')
     expect(write).not.toHaveBeenCalled()
     vi.advanceTimersByTime(AGENT_SUBMIT_DELAY_MS)
+    expect(await sent).toBe(true)
     expect(write).toHaveBeenCalledWith('\r')
   })
 

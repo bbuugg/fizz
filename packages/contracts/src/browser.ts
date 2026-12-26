@@ -203,7 +203,7 @@ export interface BrowserDisplay {
    *
    * headless Chromium 不知道自己跑在什么亮暗的系统上，`emulateMedia({ colorScheme: null })`
    * 永远回落 light；所以「跟随系统」（`scheme: null`）时由引擎用这个值做模拟，
-   * 并在客户端系统亮暗变化时随 display 命令更新。
+    * 并在客户端系统亮暗变化时随 display 命令更新（不因收到其它客户端状态而自动回写）。
    */
   systemScheme: 'light' | 'dark'
   quality: number
@@ -257,7 +257,8 @@ export const BROWSER_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024
 export type BrowserCommand =
   | { op: 'networkDetail' | 'networkBody'; id: number }
   | { op: 'tab'; action: 'new' | 'select' | 'close'; id?: number; url?: string }
-  | { op: 'display'; display: BrowserDisplay }
+  /** 只提交本次修改的字段；引擎串行合并最新状态，避免多客户端拿旧快照覆盖其它设置。 */
+  | { op: 'display'; display: Partial<BrowserDisplay> }
   | { op: 'control'; mode: BrowserControl }
   | { op: 'stop' | 'logs' | 'performance' | 'markdown' | 'snapshot' | 'selection' | 'devices' }
   | { op: 'liveDevices'; enabled: boolean }
@@ -288,6 +289,8 @@ export type BrowserCommand =
   /** 放弃一次未完成的 upload（客户端读文件 / 单片失败时清理服务端已收分片） */
   | { op: 'uploadCancel'; id: number }
 export interface BrowserResult {
+  /** display 成功后的权威快照；失败没有此字段，表单据此保留草稿供重试。 */
+  display?: BrowserDisplay
   networkDetail?: BrowserNetworkDetail
   networkBody?: BrowserNetworkBody
   text?: string

@@ -46,6 +46,7 @@
 
 import * as React from 'react'
 import * as ReactDOM from 'react-dom'
+import * as Recharts from 'recharts'
 import {
   AlertTriangle,
   Check,
@@ -71,6 +72,7 @@ import {
   CardHeader,
   CardTitle
 } from '@fizz/ui/card'
+import { DatePicker } from '@fizz/ui/date-picker'
 import {
   Dialog,
   DialogClose,
@@ -82,6 +84,26 @@ import {
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
+import { Calendar, CalendarDayButton } from '@fizz/ui/calendar'
+import {
+  ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent
+} from '@fizz/ui/chart'
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverPanelHeader,
+  PopoverTitle,
+  PopoverTrigger
+} from '@fizz/ui/popover'
+import { ToggleGroup, ToggleGroupItem } from '@fizz/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@fizz/ui/tooltip'
 import { Progress } from '@fizz/ui/progress'
 import { ScrollArea } from '@fizz/ui/scroll-area'
 import {
@@ -92,6 +114,20 @@ import {
   SelectValue
 } from '@fizz/ui/select'
 import { Separator } from '@fizz/ui/separator'
+import {
+  SettingsActionRow,
+  SettingsChoiceList,
+  SettingsChoiceSheet,
+  SettingsDetailHeader,
+  SettingsGroup,
+  SettingsNavList,
+  SettingsPage,
+  SettingsRow,
+  SettingsSectionGroup,
+  SettingsSubpageHeader,
+  SettingsSwitchRow,
+  SettingsValueRow
+} from '@fizz/ui/settings-navigation'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { Spinner } from '@fizz/ui/spinner'
 import { Switch } from '@fizz/ui/switch'
@@ -106,8 +142,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Textarea } from '@fizz/ui/textarea'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import type { PluginClientLanguage, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
+import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
 import type { WorkbenchSocket } from '@fizz/agent-client/host'
 
 /** 插件常用图标（bundle 也可以自己打包 lucide，这里只是省事） */
@@ -144,6 +182,7 @@ export interface PluginClientHost {
     CardFooter: typeof CardFooter
     CardHeader: typeof CardHeader
     CardTitle: typeof CardTitle
+    DatePicker: typeof DatePicker
     /**
      * 弹窗全套（radix + 宿主样式，Portal 到 `document.body`）。
      *
@@ -167,6 +206,18 @@ export interface PluginClientHost {
     SelectTrigger: typeof SelectTrigger
     SelectValue: typeof SelectValue
     Separator: typeof Separator
+    SettingsActionRow: typeof SettingsActionRow
+    SettingsChoiceList: typeof SettingsChoiceList
+    SettingsChoiceSheet: typeof SettingsChoiceSheet
+    SettingsDetailHeader: typeof SettingsDetailHeader
+    SettingsGroup: typeof SettingsGroup
+    SettingsNavList: typeof SettingsNavList
+    SettingsPage: typeof SettingsPage
+    SettingsRow: typeof SettingsRow
+    SettingsSectionGroup: typeof SettingsSectionGroup
+    SettingsSubpageHeader: typeof SettingsSubpageHeader
+    SettingsSwitchRow: typeof SettingsSwitchRow
+    SettingsValueRow: typeof SettingsValueRow
     Skeleton: typeof Skeleton
     Spinner: typeof Spinner
     Switch: typeof Switch
@@ -181,13 +232,38 @@ export interface PluginClientHost {
     TabsList: typeof TabsList
     TabsTrigger: typeof TabsTrigger
     Textarea: typeof Textarea
+    Popover: typeof Popover
+    PopoverAnchor: typeof PopoverAnchor
+    PopoverContent: typeof PopoverContent
+    PopoverDescription: typeof PopoverDescription
+    PopoverHeader: typeof PopoverHeader
+    PopoverPanelHeader: typeof PopoverPanelHeader
+    PopoverTitle: typeof PopoverTitle
+    PopoverTrigger: typeof PopoverTrigger
+    Calendar: typeof Calendar
+    CalendarDayButton: typeof CalendarDayButton
+    ToggleGroup: typeof ToggleGroup
+    ToggleGroupItem: typeof ToggleGroupItem
+    Tooltip: typeof Tooltip
+    TooltipTrigger: typeof TooltipTrigger
+    TooltipContent: typeof TooltipContent
+    TooltipProvider: typeof TooltipProvider
+    ChartContainer: typeof ChartContainer
+    ChartTooltip: typeof ChartTooltip
+    ChartTooltipContent: typeof ChartTooltipContent
+    ChartLegend: typeof ChartLegend
+    ChartLegendContent: typeof ChartLegendContent
   }
+  /** 宿主那份 recharts（import 'recharts' 会映射到这里，与宿主图表组件同实例） */
+  Recharts: typeof Recharts
   icons: typeof PLUGIN_ICONS
   lib: { cn: typeof cn }
   /** 宿主那份 Monaco 编辑器（插件 import `@fizz/agent-kit/features/files/MonacoEditor` 映射到它） */
   MonacoEditor: typeof MonacoEditor
   /** 宿主的拖拽指针管线（插件 import `@fizz/agent-kit/shared/components/ResizeHandle` 映射到它） */
   useDragResize: typeof useDragResize
+  /** 宿主的分段切换组件（插件 import `@fizz/agent-kit/shared/components/SegmentedToggle` 映射到它） */
+  SegmentedToggle: typeof SegmentedToggle
   /**
    * 往文档里塞一段 CSS（自动去重、按插件打标记）。
    *
@@ -204,13 +280,35 @@ export interface PluginClientRenderContext {
   /** manifest 里那句 `client.surfaces[].id` */
   surfaceId: string
   kind: 'view'
+  /**
+   * 插件自己的多语言（命名空间按 pluginId 隔离）：`language` 跟宿主当前界面语言，
+   * `t(key, vars?)` 只查插件前端 bundle 导出的 `messages`（源码 `locales/*.ts`），
+   * 缺英文回落中文、再缺返回 key，**不查宿主字典**。
+   */
+  i18n: PluginClientI18n
+  /**
+   * @deprecated 旧 API：等价于 `ctx.i18n.t`（只查本插件词典，不再转发宿主 t）。
+   * 新代码请统一用 `ctx.i18n.t`。
+   */
+  t?: (key: string, vars?: Record<string, string | number>) => string
   /** 这一面被打开时的参数（「一个连接一页」这种） */
   params?: Record<string, string | number | boolean>
+  /** 当前活动工作区 id（composer 槽位等随会话渲染的插件面用） */
+  workspaceId?: string
+  /** 当前活动会话 id（composer 槽位随会话渲染，切换会话时更新） */
+  conversationId?: string
+  /** 宿主确认框（插件面需要二次确认时用；不传则插件自己画） */
+  confirm?: (options: {
+    title: string
+    description?: React.ReactNode
+    confirmLabel?: string
+    destructive?: boolean
+  }) => Promise<boolean>
   /**
-   * 请宿主在主视图区**开一个标签页**（同一个面 + 不同 `params` = 另一页）。
+   * 请宿主开一个标签页（同一个面 + 不同 `params` = 另一页）。
    *
-   * 标签是宿主的东西（key 分配、拖拽分屏、关闭保护都归它），插件只能请求。
-   * 侧栏「点一条连接 → 开出它的详情页」就靠它。
+   * 目标面 `placement: 'sidePanel'` 时开进对话右侧 SidePanel（缺省开进当前宿主所在对话），
+   * 否则在主视图区开标签页。标签是宿主的东西（key 分配、拖拽分屏、关闭保护都归它），插件只能请求。
    */
   openView: (req: {
     /** 要打开哪个面（`client.surfaces[].id`） */
@@ -221,8 +319,19 @@ export interface PluginClientRenderContext {
     /** 悬浮标题（缺省同 `label`） */
     title?: string
   }) => void
-  /** 调插件服务端半注册的方法；失败会抛错（消息是插件写的那句） */
-  rpc: <T = unknown>(method: string, payload?: unknown) => Promise<T>
+  /**
+   * 调插件服务端半注册的方法；失败会抛错（消息是插件写的那句）。
+   * 文件打开器等场景应通过 `options.workspaceId` 显式指定目标工作区，避免分屏下用全局激活工作区串数据。
+   */
+  rpc: <T = unknown>(method: string, payload?: unknown, options?: { workspaceId?: string }) => Promise<T>
+  /**
+   * 拉取工作区内某个文件的内容并返回 blob URL（带鉴权 fetch，web / desktop 通用，远端工作区走分片流）。
+   *
+   * 适合 PPT / PDF 等解析器直接 `fetch(url).arrayBuffer()` 或交给内嵌查看器；
+   * `workspaceId` 缺省用当前激活工作区（文件打开器面板请显式传 `ctx.params.workspaceId`）。
+   * **调用方负责在不用时 `URL.revokeObjectURL(url)`**，否则整份文件字节会一直留在内存里。
+   */
+  fetchWorkspaceFileUrl: (path: string, workspaceId?: string) => Promise<string>
   notify: {
     success: (message: string) => void
     error: (message: string) => void
@@ -241,10 +350,25 @@ export interface PluginClientRenderContext {
   pickFiles: () => Promise<Array<{ name: string; size: number; data: Uint8Array }>>
   /** 弹保存框 / 触发下载，把字节写到用户选择的位置；取消返回 null */
   saveFile: (defaultName: string, data: Uint8Array) => Promise<string | null>
+  /** 请宿主打开一条会话（自动切到所属工作区并落到对话标签） */
+  openConversation: (conversationId: string, workspaceId?: string) => void
+  /** 弹出当前插件自身的设置表单（由宿主渲染 `plugin.json` 的 `settings`） */
+  openPluginSettings: () => void
+}
+
+/** 插件界面的多语言上下文（命名空间隔离，词典只属于本插件） */
+export interface PluginClientI18n {
+  language: PluginClientLanguage
+  t: (key: string, vars?: Record<string, string | number>) => string
 }
 
 export interface PluginClientModule {
   render: (surfaceId: string, ctx: PluginClientRenderContext) => React.ReactNode
+  /**
+   * 插件自己的多语言词典（来自源码 `locales/*.ts`，`client.tsx` 里
+   * `export const messages = { zh, en }` 即可）。宿主按 pluginId 绑定到 `ctx.i18n`。
+   */
+  messages?: PluginMessages
   /** 插件被卸载 / 换版本时调（清定时器、关连接用） */
   dispose?: () => void
 }
@@ -308,6 +432,7 @@ function buildHost(pluginId: string): PluginClientHost {
       DialogFooter,
       DialogHeader,
       DialogTitle,
+      DatePicker,
       Input,
       Label,
       Progress,
@@ -318,6 +443,18 @@ function buildHost(pluginId: string): PluginClientHost {
       SelectTrigger,
       SelectValue,
       Separator,
+      SettingsActionRow,
+      SettingsChoiceList,
+      SettingsChoiceSheet,
+      SettingsDetailHeader,
+      SettingsGroup,
+      SettingsNavList,
+      SettingsPage,
+      SettingsRow,
+      SettingsSectionGroup,
+      SettingsSubpageHeader,
+      SettingsSwitchRow,
+      SettingsValueRow,
       Skeleton,
       Spinner,
       Switch,
@@ -331,12 +468,35 @@ function buildHost(pluginId: string): PluginClientHost {
       TabsContent,
       TabsList,
       TabsTrigger,
-      Textarea
+      Textarea,
+      Popover,
+      PopoverAnchor,
+      PopoverContent,
+      PopoverDescription,
+      PopoverHeader,
+      PopoverPanelHeader,
+      PopoverTitle,
+      PopoverTrigger,
+      Calendar,
+      CalendarDayButton,
+      ToggleGroup,
+      ToggleGroupItem,
+      Tooltip,
+      TooltipTrigger,
+      TooltipContent,
+      TooltipProvider,
+      ChartContainer,
+      ChartTooltip,
+      ChartTooltipContent,
+      ChartLegend,
+      ChartLegendContent
     },
+    Recharts,
     icons: PLUGIN_ICONS,
     lib: { cn },
     MonacoEditor,
     useDragResize,
+    SegmentedToggle,
     injectStyle: (css) => injectStyleFor(pluginId, css)
   }
 }

@@ -1,0 +1,7 @@
+{
+  "name": "agent-trace",
+  "private": true,
+  "dependencies": {
+    "react-activity-calendar": "^3.2.7"
+  }
+}

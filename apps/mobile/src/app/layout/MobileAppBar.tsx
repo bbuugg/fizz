@@ -6,7 +6,7 @@
  * 手机上原来叠着三层 36px 的桌面外壳：品牌顶栏 + 主区域标签条（VS Code 那套方形
  * 标签、可拖拽分屏）+ 底部状态栏（系统监控 / 日志 / 更新）。
  * 竖屏本来只有 600–800px 高，三条 chrome 就吃掉 100px+，观感就是一个被压扁的桌面应用。
- * 现在顶栏只留这一条 `h-14`（底部胶囊导航只在首页 / 设置页显示）：
+ * 现在顶栏只留这一条悬浮胶囊栏（底部胶囊导航只在首页 / 设置页显示）：
  *
  * - **左**：返回首页按钮（首页才是会话列表）；
  * - **中**：当前会话的标题。标题只有 `ConversationTab` 知道（会话名 / 草稿 / 工作区
@@ -50,14 +50,26 @@
 import { useCallback } from 'react'
 import { setMobileConversationHeaderSlot } from '@fizz/agent-kit/shared/lib/mobile-conversation-header'
 import { useActiveTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
+import { isConversationTabKey, isPluginTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
+import { usePluginViewStackState } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { MobilePanelActionsMenu } from '@/app/layout/MobilePanelActionsMenu'
 import { MobileSubpageHeader } from '@/app/layout/MobileSubpageHeader'
 
-export function MobileAppBar({ onBack }: { onBack: () => void }) {
+export function MobileAppBar({
+  onBack,
+  onClosePlugin
+}: {
+  onBack: () => void
+  /** 插件标签的显式关闭入口（关闭整个插件标签并过关闭守卫） */
+  onClosePlugin?: () => void | Promise<void>
+}) {
   const t = useT()
   /** 当前标签的面板操作菜单（由面板自己登记；没有登记时那颗入口不渲染） */
   const activeTab = useActiveTabKey()
+  const pluginStackKey = activeTab && isPluginTabKey(activeTab) ? activeTab : ''
+  const pluginStack = usePluginViewStackState(pluginStackKey)
+  const nestedPluginView = pluginStack.active.length > 1
 
   /**
    * 会话顶栏槽位：`ConversationTab` 在单标签模式下把 `ViewHeader` portal 到这里。
@@ -70,12 +82,14 @@ export function MobileAppBar({ onBack }: { onBack: () => void }) {
 
   return (
     <MobileSubpageHeader
-      backLabel={t('返回首页')}
+      className={activeTab && isConversationTabKey(activeTab) ? 'bg-gradient-to-b from-background to-transparent' : undefined}
+      backLabel={t(nestedPluginView ? '返回上一级' : '返回首页')}
       onBack={onBack}
       titleSlotRef={headerSlotRef}
       right={
         <MobilePanelActionsMenu
           tabKey={activeTab}
+          onClosePlugin={onClosePlugin}
           triggerClassName="app-no-drag"
         />
       }

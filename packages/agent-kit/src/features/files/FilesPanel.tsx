@@ -47,6 +47,8 @@ import {
 } from 'react'
 import {
   AtSign,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
@@ -63,7 +65,6 @@ import {
   FolderPlus,
   FolderSearch,
   GitBranch,
-  Hash,
   History,
   ListX,
   Loader2,
@@ -72,10 +73,8 @@ import {
   PanelRightClose,
   Pencil,
   RefreshCw,
-  Save,
   Scissors,
   Search,
-  WrapText,
   Eye,
   EyeOff,
   SquareTerminal,
@@ -85,8 +84,15 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@fizz/ui/dropdown-menu'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { ResizeHandle } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
@@ -96,7 +102,7 @@ import {
 } from '@fizz/agent-kit/features/files/MobileFilesControls'
 import { PanelTab } from '@fizz/agent-kit/shared/components/PanelTab'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
-import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { useChoose, useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { askTabCloseGuards, registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import { useContainerWidth } from '@fizz/agent-kit/features/chat/SidePanel'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
@@ -112,14 +118,18 @@ import {
   setFilesPaneWidth,
   useFilesPaneWidth
 } from '@fizz/agent-kit/shared/lib/files-pane-width'
-import { setLineNumbers, setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { setFilesPaneCollapsed, useFilesPaneCollapsed } from '@fizz/agent-kit/shared/lib/files-pane-collapsed'
+import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
 import { previewKindOf, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 import {
   type FilesSource,
   workspaceSource
 } from '@fizz/agent-kit/features/files/files-source'
 import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
-import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
+import { FilesPanelBodies } from '@fizz/agent-kit/features/files/FilesPanelBodies'
+import { planFileReload, preloadImage } from '@fizz/agent-kit/features/files/file-refresh'
+import { defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
 import type { Clipboard, DiffTab, MenuAction, NameDialogText, OpenTab } from '@fizz/agent-kit/features/files/files-panel-types'
 import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
@@ -132,9 +142,11 @@ import {
 import { diffRefreshIsNoop, showsDiffPlaceholder } from '@fizz/agent-kit/features/files/git-diff-tab'
 import type { CommitDiffOpenTarget } from '@fizz/agent-kit/features/git/GitHistory'
 import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
+import { isImageDiffPath } from '@fizz/agent-kit/features/git/image-diff-state'
 import {
   consumeOpenFileRequest,
   matchesOpenFileRequest,
+  openWorkspaceFileWithPlugin,
   useOpenFileRequest
 } from '@fizz/agent-kit/features/files/open-file'
 import {
@@ -144,7 +156,7 @@ import {
 import { scheduleContentSearch } from '@fizz/agent-kit/features/files/content-search-run'
 import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tree-prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentFsEntry, FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult } from '@fizz/contracts/agent-api'
+import type { AgentFsEntry, FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
 import type { GitChange } from '@fizz/git'
 import {
   ContextMenu,
@@ -160,6 +172,8 @@ import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { ApiError } from '@fizz/agent-client/api'
 import { FileTypeIcon, TreeRow, type TouchHandlers } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { ContentSearchResults } from '@fizz/agent-kit/features/files/ContentSearchResults'
+import { FileNameSearchResults } from '@fizz/agent-kit/features/files/FileNameSearchResults'
+import { MIN_FILE_NAME_SEARCH_LENGTH, filterFileNameHitsByScope } from '@fizz/agent-kit/features/files/file-name-search'
 import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
 import { normalizeSearchPath } from '@fizz/agent-kit/features/files/content-search-path'
 import { PaneShell, SplitFrame } from '@fizz/agent-kit/features/files/FilesPanelLayout'
@@ -268,6 +282,7 @@ export function FilesPanel({
    */
   onOpenInTerminal?: (absoluteDir: string) => void
 }) {
+  const reduceMotion = useReducedMotion()
   const [dirs, setDirs] = useState<Record<string, DirState>>({})
   const pendingMentionRef = useRef<{ path: string; kind: 'file' | 'dir' } | null>(null)
   // 等菜单释放焦点后再移交给输入框，键盘选菜单也不能被默认回焦抢回文件树。
@@ -320,14 +335,17 @@ export function FilesPanel({
 
   /** 目录（树）加载失败的错误 —— 与某个文件标签自己的读写错误是两码事 */
   const [loadError, setLoadError] = useState<string | null>(null)
-  /** 正文搜索：输入 / 结果 / 错误；`resultQuery` 是**产出当前结果**的查询（高亮与定位都读它） */
+  /** 搜索：模式（文件名 / 内容）+ 输入 / 结果；`resultQuery` 是**产出当前结果**的查询（高亮与定位都读它） */
   const [searchOpen, setSearchOpen] = useState(false)
+  const [searchMode, setSearchMode] = useState<'filename' | 'content'>('filename')
   const [searchQuery, setSearchQuery] = useState('')
   /** 搜索范围（相对工作区根的目录；空 = 整个工作区）。目录右键「在此目录中搜索」会填它。 */
   const [searchPath, setSearchPath] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResult, setSearchResult] = useState<FsContentSearchResult | null>(null)
   const [resultQuery, setResultQuery] = useState('')
+  const [nameResult, setNameResult] = useState<FsSearchResult | null>(null)
+  const [nameResultQuery, setNameResultQuery] = useState('')
   const searchRunRef = useRef<ReturnType<typeof scheduleContentSearch> | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   /** 待确认刷新的脏标签：刷新要用磁盘上的最新内容覆盖本地未保存的改动，先问一句 */
@@ -345,6 +363,11 @@ export function FilesPanel({
 
   /** 当前激活的标签（没打开任何文件时为 null） */
   const activeTab = tabs.find((t) => t.path === activeId) ?? null
+  /** 读盘回来时拿最新标签状态（判断读盘期间用户有没有又编辑 / 标签是否已关） */
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
+  /** 每个标签的刷新请求序号：连点多次时只让最后一次响应写回 */
+  const reloadSeqRef = useRef(new Map<string, number>())
   const activeDiff = diffTabs.find((tab) => tab.key === activeDiffKey) ?? null
   /** 右下角「定位当前文件」要定位的树内路径：草稿没有磁盘位置，不参与 */
   const activeTreePath = activeTab && !activeTab.draft ? activeTab.path : activeDiff?.path ?? null
@@ -458,27 +481,33 @@ export function FilesPanel({
   }
 
   /**
-   * 为每个打开的文件标签登记关闭守卫：脏（`content !== savedContent`）时关标签先确认
-   * 「丢弃未保存的改动」。临时文件草稿没有落盘路径，关闭时直接丢弃、不二次确认。
+   * 为每个打开的文件标签登记关闭守卫：未落盘的草稿和有改动的文件都要先确认。
+   * 草稿用显示名提示用户，不能把内部的临时路径显示在确认框里。
    * 守卫读的是最新脏状态（走 ref），所以只随「打开了哪些路径」变化
    * 重登记，编辑内容本身不触发重登记。
    */
   const t = useT()
   const confirm = useConfirm()
-  const dirtyMapRef = useRef<Map<string, boolean>>(new Map())
-  const nextDirty = new Map<string, boolean>()
-  for (const tab of tabs) nextDirty.set(tab.path, !tab.draft && tab.content !== tab.savedContent)
-  dirtyMapRef.current = nextDirty
+  const choose = useChoose()
+  const unsavedNamesRef = useRef<Map<string, string>>(new Map())
+  const unsavedNames = new Map<string, string>()
+  for (const tab of tabs) {
+    if (tab.draft || tab.content !== tab.savedContent) {
+      unsavedNames.set(tab.path, tab.draft?.name ?? tab.path.split('/').pop() ?? tab.path)
+    }
+  }
+  unsavedNamesRef.current = unsavedNames
   const tabPathsKey = tabs.map((t) => t.path).join('\n')
   useEffect(() => {
     const paths = tabPathsKey ? tabPathsKey.split('\n') : []
     const disposers = paths.map((path) =>
       registerTabCloseGuard(fileTabKey(path), {
         beforeClose: async () => {
-          if (!dirtyMapRef.current.get(path)) return 'close'
+          const name = unsavedNamesRef.current.get(path)
+          if (name === undefined) return 'close'
           const ok = await confirm({
             title: t('关闭未保存的文件？'),
-            description: t('「{name}」有未保存的改动，关闭标签会丢弃它们。', { name: path.split('/').pop() ?? path }),
+            description: t('「{name}」有未保存的改动，关闭标签会丢弃它们。', { name }),
             confirmLabel: t('丢弃并关闭'),
             destructive: true
           })
@@ -487,31 +516,65 @@ export function FilesPanel({
       })
     )
     return () => disposers.forEach((d) => d())
-  }, [tabPathsKey, confirm])
+  }, [tabPathsKey, confirm, t])
 
   /**
    * 重新从磁盘拉取一个已打开标签的内容（标签条上的刷新按钮）：文件与磁盘不一致时用它拉最新的
    * （Agent 改过文件之后最常见）。拉回来的内容同时写进 `savedContent`，标签回到「干净」。
+   *
+   * **无感刷新**：不置 `loading` / `mediaLoading`，也不清空正在显示的内容 —— 旧内容一直留在
+   * 屏幕上，新内容到手才原地替换（内容没变时一个字段都不动）；读盘失败也只 toast 报错，
+   * 不拿整页错误把用户正在看的东西顶掉。以前先置 `loading: true` 会把编辑器 value 清空 /
+   * 预览换成转圈，读完再换回来，看着就是「闪一下」。
    */
-  const reloadTab = async (path: string): Promise<void> => {
+  const reloadTab = async (path: string, confirmedContent?: string): Promise<void> => {
     if (!fsSource) return
     const tab = tabs.find((t) => t.path === path)
     if (!tab || tab.draft) return
+    const startedClean = tab.content === tab.savedContent
+    const seq = (reloadSeqRef.current.get(path) ?? 0) + 1
+    reloadSeqRef.current.set(path, seq)
+    const isLatest = (): boolean => reloadSeqRef.current.get(path) === seq
+    const name = path.split('/').pop() ?? path
+    const fail = (err: unknown): void => {
+      toast.error(t('刷新失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
+    }
     if (isMediaKind(tab.kind)) {
-      // 媒体标签没有正文，只有可播放 URL；重新取一次即可（二进制箱里也可能被改动）
-      patchTab(path, { mediaLoading: true })
-      const url = await fsSource.mediaUrl(path)
-      patchTab(path, { mediaUrl: url, mediaLoading: false })
+      try {
+        // 媒体标签没有正文，只有可播放 URL；重新取一次即可（二进制箱里也可能被改动）
+        const url = await fsSource.mediaUrl(path)
+        if (!isLatest()) return
+        if (!url) {
+          fail(new Error(t('预览加载失败')))
+          return
+        }
+        // 图片先把新 URL 解码好再换，避免 src 一换先闪一帧空白；视频 / 音频保持旧源到新 URL 就绪
+        if (tab.kind === 'image') await preloadImage(url)
+        if (!isLatest()) return
+        patchTab(path, { mediaUrl: url, mediaLoading: false, error: null })
+      } catch (err) {
+        if (!isLatest()) return
+        fail(err)
+      }
       return
     }
-    patchTab(path, { loading: true, error: null })
     try {
       const file = await fsSource.read(path)
-      const content = file?.content ?? ''
-      patchTab(path, { content, savedContent: content, loading: false })
-      toast.success(t('已刷新 {name}', { name: path.split('/').pop() ?? path }))
+      if (!isLatest()) return
+      const latest = tabsRef.current.find((t) => t.path === path)
+      if (!latest || latest.draft) return
+      const overwriteDirty = confirmedContent !== undefined && !startedClean
+      const outcome = planFileReload(latest, file?.content ?? null, {
+        overwriteDirty,
+        ...(confirmedContent !== undefined ? { confirmedContent } : {})
+      })
+      if (outcome.kind === 'read-error') return fail(new Error(t('文件读取失败，已保留原内容')))
+      if (outcome.kind === 'keep-edits') return
+      if (outcome.kind === 'apply') patchTab(path, outcome.patch)
+      toast.success(t('已刷新 {name}', { name }))
     } catch (err) {
-      patchTab(path, { loading: false, error: err instanceof Error ? err.message : String(err) })
+      if (!isLatest()) return
+      fail(err)
     }
   }
 
@@ -612,6 +675,15 @@ export function FilesPanel({
    */
   const split = containerWidth > 0 && !singlePane
 
+  /**
+   * 左侧文件列表面板默认展开（状态落盘，记住用户上次的选择）。
+   * 只作用于并排两栏形态：单栏形态本来就是一页整屏，不存在「左侧栏」。
+   */
+  const paneCollapsed = useFilesPaneCollapsed()
+  const treePaneHidden = !singlePane && paneCollapsed
+  const treeWidthCss = storedPaneWidth === null ? FILES_PANE_DEFAULT_WIDTH_CSS : `${storedPaneWidth}px`
+  const toggleTreeLabel = paneCollapsed ? t('展开文件列表') : t('收起文件列表')
+
   /** 双击拖拽条：清掉记忆值，回到「按容器算的默认宽」 */
   const resetTreePaneWidth = (): void => {
     setFilesPaneWidth(0)
@@ -641,6 +713,12 @@ export function FilesPanel({
    * **首次打开**（还没有 hunks）才显示占位；原文没变时连 state 都不动。
    */
   const loadGitDiff = async (tab: Pick<DiffTab, 'key' | 'path' | 'staged' | 'deleted'>): Promise<void> => {
+    if (isImageDiffPath(tab.path)) {
+      setDiffTabs(current => current.map(item => item.key === tab.key ? {
+        ...item, deleted: tab.deleted, loading: false, error: null, hunks: [], imageRevision: (item.imageRevision ?? 0) + 1
+      } : item))
+      return
+    }
     const request = (diffRequestsRef.current.get(tab.key) ?? 0) + 1
     diffRequestsRef.current.set(tab.key, request)
     const before = diffTabsRef.current.find((item) => item.key === tab.key)
@@ -874,8 +952,14 @@ export function FilesPanel({
   const canShowIgnored = !source && !!workspaceId
   const showIgnored = useShowIgnored()
 
-  /** 正文搜索入口的判据：只有工作区来源实现了它（容器来源没有对应的服务端接口） */
+  /** 搜索入口的判据：只有工作区来源实现了它们（容器来源没有对应的服务端接口） */
   const canSearchContent = typeof fsSource?.searchContent === 'function'
+  const canSearchFiles = typeof fsSource?.searchFiles === 'function'
+  const canSearch = canSearchContent || canSearchFiles
+  const activeSearchMode: 'filename' | 'content' =
+    searchMode === 'filename'
+      ? canSearchFiles ? 'filename' : 'content'
+      : canSearchContent ? 'content' : 'filename'
 
   /** 输入框刚挂载时 `autoFocus` 会处理；已经开着再按快捷键 / 点目录，得手动聚焦 */
   const focusSearchInput = (): void => {
@@ -883,11 +967,14 @@ export function FilesPanel({
   }
 
   /**
-   * 打开正文搜索。`path` 给了就同时把搜索范围切到那个目录（目录右键「在此目录中搜索」用）。
-   * 不带 path 时**保留**当前范围：按快捷键只是想回来继续刚才的搜索。
+   * 打开搜索。`path` 给了就同时把搜索范围切到那个目录（目录右键「在此目录中搜索」用，默认进内容模式）。
+   * 不带 path 时**保留**当前范围；`mode` 不传时保留当前模式。
    */
-  const openSearch = (path?: string): void => {
+  const openSearch = (path?: string, mode?: 'filename' | 'content'): void => {
+    // 搜索框与结果都在左侧文件列表栏里：收起状态下按快捷键先把它展开
+    if (split && paneCollapsed) setFilesPaneCollapsed(false)
     if (path !== undefined) setSearchPath(path)
+    setSearchMode(mode ?? (path !== undefined ? 'content' : searchMode))
     setSearchOpen(true)
     focusSearchInput()
   }
@@ -898,6 +985,9 @@ export function FilesPanel({
     setSearchPath('')
     setSearchResult(null)
     setResultQuery('')
+    setNameResult(null)
+    setNameResultQuery('')
+    setSearching(false)
     setSearchOpen(false)
   }
 
@@ -922,19 +1012,56 @@ export function FilesPanel({
       toast.info(t('当前环境不支持搜索文件内容'))
       return
     }
-    openSearch()
+    openSearch(undefined, 'content')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentSearchRequest, panelKey, canSearchContent])
 
   /**
-   * 正文搜索：300ms 防抖，回车立即重搜，丢弃过期响应。
+   * 文件 / 正文搜索：300ms 防抖，回车立即重搜，丢弃过期响应。
    *
-   * 少于 2 个字符不发请求：单字符几乎每个文件都命中，还会让 rg 白扫一遍仓库。
+   * 正文少于 2 个字符不发请求：单字符几乎每个文件都命中，还会让 rg 白扫一遍仓库；
+   * 文件名 1 个字符即可（走缓存索引的子序列匹配）。
    * 请求开始时**不清空**旧结果 —— 列表由 `loading` 盖住，避免每次按键都闪一下空白。
-   * 搜索范围也参与防抖与序号：改范围等于换了一次查询，旧范围的响应必须被丢弃。
+   * 搜索范围与模式也参与防抖与序号：改它们等于换了一次查询，旧响应必须被丢弃。
    */
   useEffect(() => {
     const needle = searchQuery.trim()
+    if (activeSearchMode === 'filename') {
+      setSearchResult(null)
+      setResultQuery('')
+      if (!searchOpen || !canSearchFiles || needle.length < MIN_FILE_NAME_SEARCH_LENGTH) {
+        setSearching(false)
+        setNameResult(null)
+        setNameResultQuery('')
+        return
+      }
+      const scope = normalizeSearchPath(searchPath)
+      setSearching(true)
+      const search = scheduleContentSearch((isCurrent) => {
+        setSearching(true)
+        void (async () => {
+          try {
+            const res = await fsSource?.searchFiles?.(needle, { limit: 50 })
+            if (!isCurrent()) return
+            setNameResult(res ? { ...res, entries: filterFileNameHitsByScope(res.entries, scope) } : null)
+            setNameResultQuery(needle)
+            setSearching(false)
+          } catch (err) {
+            if (!isCurrent()) return
+            setNameResult(null)
+            toast.error(err instanceof Error ? err.message : String(err), { id: 'file-name-search-error' })
+            setSearching(false)
+          }
+        })()
+      })
+      searchRunRef.current = search
+      return () => {
+        search.cancel()
+        searchRunRef.current = null
+      }
+    }
+    setNameResult(null)
+    setNameResultQuery('')
     if (!searchOpen || !canSearchContent || needle.length < 2) {
       setSearching(false)
       setSearchResult(null)
@@ -971,7 +1098,7 @@ export function FilesPanel({
       search.cancel()
       searchRunRef.current = null
     }
-  }, [searchQuery, searchPath, searchOpen, canSearchContent, fsSource])
+  }, [searchQuery, searchPath, searchOpen, activeSearchMode, canSearchContent, canSearchFiles, fsSource])
 
   /**
    * 拉取一个目录的文件列表。
@@ -1051,6 +1178,8 @@ export function FilesPanel({
     opts: { viewMode?: OpenTab['viewMode'] } = {}
   ): Promise<boolean> => {
     if (!fsSource) return false
+    // 工作区文件被插件 fileOpeners 接管时，改开主区域的插件标签页（容器等自定义 source 不接管）
+    if (!source && workspaceId && openWorkspaceFileWithPlugin(entry.path, workspaceId, { panelKey: panelKey ?? null })) return true
     const kind = previewKindOf(entry.name)
     if (!canOpenInPreview(kind)) {
       toast.info(t('该文件类型不支持预览，请用本机应用打开'))
@@ -1072,9 +1201,8 @@ export function FilesPanel({
     const base: OpenTab = {
       path: entry.path,
       kind,
-      // 有预览形态的文本类（svg / markdown / html）默认进预览 —— 点开是「看」的第一步；
-      // 纯源码与二进制默认也是各自的唯一形态
-      viewMode: opts.viewMode ?? (hasDualView(kind) ? 'preview' : 'edit'),
+      // 仅渲染/媒体文件默认预览，普通代码默认编辑；显式指定模式优先。
+      viewMode: opts.viewMode ?? defaultFileViewMode(kind),
       content: '',
       savedContent: '',
       loading: false,
@@ -1230,13 +1358,17 @@ export function FilesPanel({
       return
     }
     const segments = openRequest.path.split(/[\\/]/)
+    // 先登记位置，正文异步加载完成后再下发给 Monaco；重复打开不重读、不覆盖未保存内容。
+    if (openRequest.line !== undefined) {
+      setRevealRequest({ path: openRequest.path, line: openRequest.line, query: '', nonce: ++revealSeqRef.current })
+    }
     void doOpen(
       {
         name: segments[segments.length - 1] || openRequest.path,
         path: openRequest.path,
         type: 'file'
       },
-      { viewMode: openRequest.viewMode }
+      { viewMode: openRequest.line !== undefined ? 'edit' : openRequest.viewMode }
     )
     // `doOpen` 每次渲染都是新函数，进依赖等于每帧重跑一遍；「有没有变化」由请求的 nonce 表达
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1465,8 +1597,19 @@ export function FilesPanel({
   /** 下载一个文件夹（树右键 / 手机菜单）：服务端打包成 zip 再落盘，所以文件名补 `.zip` */
   const handleDownloadDir = async (path: string, name: string): Promise<void> => {
     if (!fsSource?.downloadDir) return
+    const mode = await choose({
+      title: t('打包下载文件夹'),
+      description: t('按忽略规则打包会跳过 .gitignore 和默认规则排除的内容。选择包含被忽略项后，也可能打包 .env、密钥、Git 历史和缓存；请确认压缩包的用途。'),
+      cancelValue: 'cancel',
+      actions: [
+        { value: 'cancel', label: t('取消'), variant: 'ghost' },
+        { value: 'filtered', label: t('按忽略规则打包'), variant: 'outline' },
+        { value: 'all', label: t('包含被忽略项') },
+      ],
+    })
+    if (mode === 'cancel') return
     const fileName = `${name}.zip`
-    const err = await fsSource.downloadDir(path, fileName)
+    const err = await fsSource.downloadDir(path, fileName, mode === 'all')
     if (err) toast.error(t('下载失败：{error}', { error: err }))
     else toast.success(t('已开始下载 {name}', { name: fileName }))
   }
@@ -1817,6 +1960,17 @@ export function FilesPanel({
         query: resultQuery,
         nonce: ++revealSeqRef.current
       })
+      setPane('file')
+      onOpenFile?.()
+    })()
+  }
+
+  /** 打开一条文件名搜索命中的文件：普通打开（无行号定位需求，默认预览 / 编辑模式由文件类型决定） */
+  const openFileNameHit = (hit: FsSearchHit): void => {
+    if (!fsSource) return
+    void (async () => {
+      const opened = await doOpen({ name: hit.name, path: hit.path, type: 'file' })
+      if (!opened) return
       setPane('file')
       onOpenFile?.()
     })()
@@ -2286,18 +2440,31 @@ export function FilesPanel({
           </ContextMenu>
         )}
         {/* 展开态由行首箭头表示，不再渲染「读取中 / 空文件夹」占位行：
-            孩子目录未加载完 / 为空时直接什么都不画 */}
-        {open && child?.entries?.map((e) => renderEntry(e, depth + 1))}
-        {/* 目录太大、服务端只回了一批：必须说一声。悄悄少列一半，用户只会得出
-            「我的文件不见了」—— 那是最难自证、也最难被想到去查的一类问题 */}
-        {open && child?.truncated && (
-          <div
-            style={{ paddingLeft: treeIndent(depth + 1, 14, 8) }}
-            className="py-1 pr-2 text-xs text-amber-600/90 dark:text-amber-400/90"
-          >
-            {t("目录条目过多，未全部列出")}
-          </div>
-        )}
+            孩子目录未加载完 / 为空时直接什么都不画。子条目用高度过渡展开 / 收起 */}
+        <AnimatePresence initial={false}>
+          {open && child?.entries && (child.entries.length > 0 || child.truncated) && (
+            <motion.div
+              key="children"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.2, 0, 0, 1] }}
+              className="overflow-hidden"
+            >
+              {child.entries.map((e) => renderEntry(e, depth + 1))}
+              {/* 目录太大、服务端只回了一批：必须说一声。悄悄少列一半，用户只会得出
+                  「我的文件不见了」—— 那是最难自证、也最难被想到去查的一类问题 */}
+              {child.truncated && (
+                <div
+                  style={{ paddingLeft: treeIndent(depth + 1, 14, 8) }}
+                  className="py-1 pr-2 text-xs text-amber-600/90 dark:text-amber-400/90"
+                >
+                  {t("目录条目过多，未全部列出")}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     )
   }
@@ -2400,10 +2567,8 @@ export function FilesPanel({
   /**
    * 「预览 / 编辑源码」切换钮：挂在**标签条右侧动作区的最右端**（`保存` 之后）。
    *
-   * 位置是刻意的。这一排里「行号 / 换行 / 保存」只在**编辑态**出现，动作区又是右对齐的
-   * —— 所以整排里唯一「切换模式时不会动」的位置就是最右端。切换钮正是那颗「点它就换模式」
-   * 的按钮，它自己绝不能跳；把它放中间的话，切一次预览/编辑，它就被旁边一进一出的三颗
-   * 按钮推着横移几十像素，鼠标底下那颗换了人。
+   * 行号 / 换行 / 保存按文件类型和模式显示，统一放在模式切换左侧。
+   * 动作区不换行，模式切换在最右端，不能随编辑态工具显隐跳位。
    *
    * （历史上它一度被塞进 Monaco 自己的工具栏，理由是「跟行号/换行同生共死」；代价是
    * **预览态下 Monaco 整块不挂、切换钮跟着消失** —— 切到预览就再也切不回来。标签条这条
@@ -2607,12 +2772,10 @@ export function FilesPanel({
   )
 
   /**
-   * 定位右侧当前 active 文件在树里的那一行：先收起搜索、依次展开祖先目录（没加载过的拉一次），
-   * 等树渲染出这一行后滚到视口中间并选它。草稿标签没有磁盘路径，按钮会禁用。
+   * 在树里展开祖先目录（没加载过的拉一次），滚到目标行并选中它。
+   * 定位当前文件与文件名搜索里的目录命中共用这一条。
    */
-  const locateActiveFile = async (): Promise<void> => {
-    const target = activeTreePath
-    if (!target) return
+  const revealInTree = async (target: string, type: 'file' | 'dir'): Promise<void> => {
     if (searchOpen) closeSearch()
     const segments = target.split('/').filter(Boolean)
     const ancestors = segments
@@ -2626,7 +2789,7 @@ export function FilesPanel({
     const entry: AgentFsEntry = {
       name: segments[segments.length - 1] || target,
       path: target,
-      type: 'file'
+      type
     }
     setSelection([entry])
     anchorPathRef.current = target
@@ -2645,6 +2808,15 @@ export function FilesPanel({
       row.scrollIntoView({ block: 'center', behavior: 'smooth' })
     }
     requestAnimationFrame(scrollToRow)
+  }
+
+  /**
+   * 定位右侧当前 active 文件在树里的那一行。草稿标签没有磁盘路径，按钮会禁用。
+   */
+  const locateActiveFile = async (): Promise<void> => {
+    const target = activeTreePath
+    if (!target) return
+    await revealInTree(target, 'file')
   }
 
   type OrderedPanelTab =
@@ -2697,43 +2869,39 @@ export function FilesPanel({
       containerRef={containerRef}
       onKeyDownCapture={handleKeyDown}
     >
-      {/* 左：文件树。两栏形态写死像素宽、容器变化时右栏吃剩余；单栏形态整屏，点开文件后让给内容区。 */}
+      {/* 只过渡负边距：树内布局和滚动位置不变，右栏同步吃掉腾出的空间，拖宽时仍跟手。 */}
       <PaneShell
-        className={
-          split
-            ? 'flex min-h-0 min-w-0 shrink-0 flex-col border-r border-border/70'
-            : cn(
-                'flex min-h-0 min-w-0 flex-col outline-none',
-                singlePane ? 'flex-1' : 'shrink-0 border-r border-border/70',
-                singlePane && filePaneShown && 'hidden'
-              )
-        }
-        style={
-          split
-            ? {
-                width: storedPaneWidth === null ? FILES_PANE_DEFAULT_WIDTH_CSS : storedPaneWidth,
-                maxWidth: FILES_PANE_MAX_WIDTH_CSS,
-                overflow: 'hidden'
-              }
-            : singlePane
-              ? undefined
-              : { width: treePaneWidth }
-        }
+        inert={treePaneHidden}
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col outline-none',
+          singlePane ? 'flex-1' : 'shrink-0 overflow-hidden border-r border-border/70',
+          singlePane && filePaneShown && 'hidden',
+          split && 'motion-safe:transition-[margin-left] motion-safe:duration-200 motion-safe:ease-out'
+        )}
+        style={singlePane ? undefined : {
+          width: treeWidthCss,
+          maxWidth: FILES_PANE_MAX_WIDTH_CSS,
+          marginLeft: treePaneHidden ? `calc(-1 * min(${treeWidthCss}, ${FILES_PANE_MAX_WIDTH_CSS}))` : 0
+        }}
       >
         <div className="flex h-10 shrink-0 items-center gap-1.5 px-2">
           <span className="min-w-0 flex-1 truncate text-sm font-medium" title={rootLabel}>
             {rootLabel}
           </span>
           <div className="flex min-w-0 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
-            {canSearchContent && (
-              <IconTip label={searchOpen ? t('关闭搜索') : t('搜索文件内容（Ctrl / ⌘ + Shift + F）')}>
+            {canSearch && (
+              <IconTip label={searchOpen ? t('关闭搜索') : t('搜索文件（Ctrl / ⌘ + Shift + F 搜内容）')}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   className={cn('size-7!', searchOpen ? 'text-primary' : 'text-muted-foreground')}
-                  aria-label={searchOpen ? t('关闭搜索') : t('搜索文件内容（Ctrl / ⌘ + Shift + F）')}
+                  aria-label={searchOpen ? t('关闭搜索') : t('搜索文件（Ctrl / ⌘ + Shift + F 搜内容）')}
                   aria-pressed={searchOpen}
-                  onClick={() => (searchOpen ? closeSearch() : openSearch())}
+                  onClick={() =>
+                    searchOpen
+                      ? closeSearch()
+                      : openSearch(undefined, canSearchFiles ? 'filename' : 'content')
+                  }
                 >
                   <Search />
                 </Button>
@@ -2825,17 +2993,60 @@ export function FilesPanel({
             </IconTip>
           </div>
         </div>
-        {canSearchContent && searchOpen && (
+        {canSearch && searchOpen && (
           <div className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={searchInputRef}
                 autoFocus
                 variant="muted"
+                prepend={
+                  <div className="flex items-center gap-1">
+                    {canSearchFiles && canSearchContent ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          aria-label={t('搜索方式')}
+                          className="flex h-6 items-center gap-0.5 rounded px-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10"
+                        >
+                          {activeSearchMode === 'filename' ? t('文件名') : t('内容')}
+                          <ChevronDown className="size-3" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" sideOffset={6} className="min-w-28">
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSearchMode('filename')
+                              focusSearchInput()
+                            }}
+                          >
+                            <span className="flex-1">{t('文件名')}</span>
+                            {activeSearchMode === 'filename' && <Check className="size-3.5 text-primary" />}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSearchMode('content')
+                              focusSearchInput()
+                            }}
+                          >
+                            <span className="flex-1">{t('内容')}</span>
+                            {activeSearchMode === 'content' && <Check className="size-3.5 text-primary" />}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      <span className="px-1 text-xs text-muted-foreground">
+                        {activeSearchMode === 'filename' ? t('文件名') : t('内容')}
+                      </span>
+                    )}
+                    <span aria-hidden className="h-3.5 w-px bg-border" />
+                  </div>
+                }
                 value={searchQuery}
-                placeholder={t('输入关键字搜索文件内容（至少 2 个字符）')}
-                className="h-8 pr-7 pl-7 text-sm"
+                placeholder={
+                  activeSearchMode === 'filename'
+                    ? t('输入文件名或路径')
+                    : t('搜索内容（至少 2 字符）')
+                }
+                className="h-8 pr-7 text-sm"
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
@@ -2896,13 +3107,25 @@ export function FilesPanel({
         )}
         {/* 树的快捷键挂在列表这一层（不是整个面板）：右 Monaco 的文本编辑快捷键不能被吞掉。
             桌面端整块再套一层 ContextMenu：右击空白处弹「粘贴 / 复制当前路径 / 新建 / 上传 / 刷新」 */}
-        {searchOpen && searchQuery.trim().length >= 2 ? (
-          <ContentSearchResults
-            query={resultQuery}
-            result={searchResult}
-            loading={searching}
-            onOpen={openSearchHit}
-          />
+        {searchOpen &&
+        searchQuery.trim().length >=
+          (activeSearchMode === 'filename' ? MIN_FILE_NAME_SEARCH_LENGTH : 2) ? (
+          activeSearchMode === 'filename' ? (
+            <FileNameSearchResults
+              query={nameResultQuery}
+              result={nameResult}
+              loading={searching}
+              onOpenFile={openFileNameHit}
+              onOpenDir={(hit) => void revealInTree(hit.path, 'dir')}
+            />
+          ) : (
+            <ContentSearchResults
+              query={resultQuery}
+              result={searchResult}
+              loading={searching}
+              onOpen={openSearchHit}
+            />
+          )
         ) : isMobile ? (
           treeList
         ) : (
@@ -2913,7 +3136,7 @@ export function FilesPanel({
         )}
       </PaneShell>
 
-      {split && (
+      {split && !paneCollapsed && (
         <ResizeHandle
           width={treePaneWidth}
           min={FILES_PANE_MIN_WIDTH}
@@ -2921,6 +3144,24 @@ export function FilesPanel({
           onResize={setFilesPaneWidth}
           onDoubleClick={resetTreePaneWidth}
         />
+      )}
+
+      {split && (
+        <div className="relative z-20 w-0 shrink-0">
+          <button
+            type="button"
+            aria-label={toggleTreeLabel}
+            aria-expanded={!paneCollapsed}
+            title={toggleTreeLabel}
+            onClick={() => setFilesPaneCollapsed(!paneCollapsed)}
+            className={cn(
+              'absolute top-1/5 left-0 flex h-9 w-5 items-center justify-center border border-border bg-background text-muted-foreground shadow-sm hover:bg-muted hover:text-foreground motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out',
+              paneCollapsed ? 'rounded-r-md border-l-0' : '-translate-x-full rounded-l-md border-r-0'
+            )}
+          >
+            {paneCollapsed ? <ChevronRight className="size-4" /> : <ChevronLeft className="size-4" />}
+          </button>
+        </div>
       )}
 
       {/* 右：标签条 + 预览 / 编辑区 */}
@@ -2932,7 +3173,16 @@ export function FilesPanel({
         }
         style={split ? { overflow: 'hidden' } : undefined}
       >
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-1">
+        <div
+          className="flex h-9 shrink-0 items-center gap-1 border-b border-border/70 px-1"
+          onDoubleClick={(event) => {
+            if (!fsSource?.write || event.button !== 0) return
+            const target = event.target
+            if (target === event.currentTarget || target === tabScroll.viewport.current || target === tabScroll.strip.current) {
+              handleNewDraft('')
+            }
+          }}
+        >
           {singlePane && (
             <button
               type="button"
@@ -2950,12 +3200,8 @@ export function FilesPanel({
             className="flex h-full min-w-0 flex-1 items-center overflow-x-auto no-scrollbar"
           >
             <div ref={tabScroll.strip} className="flex h-full w-max items-center">
-            {orderedPanelTabs.length === 0 ? (
-              <span className="flex items-center px-2.5 text-sm text-muted-foreground">
-                {t('未打开文件')}
-              </span>
-            ) : (
-              orderedPanelTabs.map((entry) => {
+            <AnimatePresence initial={false}>
+              {orderedPanelTabs.map((entry) => {
                 if (entry.type === 'diff') {
                   const diffTab = entry.tab
                   const name = diffTab.path.split('/').pop() ?? diffTab.path
@@ -2966,7 +3212,15 @@ export function FilesPanel({
                       : t('未暂存')
                   const fullPath = diffTab.commit?.label ?? diffTab.path
                   return (
-                    <ContextMenu key={diffTab.key}>
+                    <motion.div
+                      key={diffTab.key}
+                      initial={{ width: 0, opacity: 0 }}
+                      animate={{ width: 'auto', opacity: 1 }}
+                      exit={{ width: 0, opacity: 0 }}
+                      transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                      className="flex h-full shrink-0 items-center overflow-hidden"
+                    >
+                    <ContextMenu>
                       <ContextMenuTrigger asChild>
                         <PanelTab
                           data-tab-key={diffTab.key}
@@ -2999,6 +3253,7 @@ export function FilesPanel({
                         {tabMenuItems(diffTab.key)}
                       </ContextMenuContent>
                     </ContextMenu>
+                    </motion.div>
                   )
                 }
                 const fileTab = entry.tab
@@ -3008,7 +3263,15 @@ export function FilesPanel({
                 const name =
                   fileTab.draft?.name ?? fileTab.path.split('/').pop() ?? fileTab.path
                 return (
-                  <ContextMenu key={entry.key}>
+                  <motion.div
+                    key={entry.key}
+                      initial={{ width: 0, opacity: 0 }}
+                    animate={{ width: 'auto', opacity: 1 }}
+                    exit={{ width: 0, opacity: 0 }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.2, 0, 0, 1] }}
+                    className="flex h-full shrink-0 items-center overflow-hidden"
+                  >
+                  <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <PanelTab
                         data-tab-key={entry.key}
@@ -3046,9 +3309,10 @@ export function FilesPanel({
                       {tabMenuItems(entry.key)}
                     </ContextMenuContent>
                   </ContextMenu>
+                  </motion.div>
                 )
-              })
-            )}
+              })}
+            </AnimatePresence>
             </div>
           </div>
           {tabArrow(1)}
@@ -3067,86 +3331,36 @@ export function FilesPanel({
                   </Button>
                 </IconTip>
               )}
-              {!activeTab.draft && canDownload && (
-                <IconTip label={t('下载')}>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="size-7! text-muted-foreground"
-                    aria-label={t('下载')}
-                    onClick={() => void handleDownload(activeTab.path, fileName ?? '')}
-                  >
-                    <Download />
-                  </Button>
-                </IconTip>
-              )}
-              {editable && activeTab.viewMode === 'edit' && (
-                <>
-                  <IconTip label={lineNumbers ? t('隐藏行号') : t('显示行号')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        lineNumbers ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('切换行号')}
-                      aria-pressed={lineNumbers}
-                      onClick={() => setLineNumbers(!lineNumbers)}
-                    >
-                      <Hash />
-                    </Button>
-                  </IconTip>
-                  <IconTip label={wordWrap === 'on' ? t('关闭自动换行（Alt+Z）') : t('开启自动换行（Alt+Z）')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('切换自动换行')}
-                      aria-pressed={wordWrap === 'on'}
-                      onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-                    >
-                      <WrapText />
-                    </Button>
-                  </IconTip>
-                  <IconTip label={isMobile ? t('保存') : t('保存（Ctrl+S）')}>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      className={cn(
-                        'size-7!',
-                        dirty ? 'text-primary' : 'text-muted-foreground'
-                      )}
-                      aria-label={t('保存')}
-                      disabled={!dirty || activeTab.saving}
-                      onClick={() => void save()}
-                    >
-                      {activeTab.saving ? <Loader2 className="animate-spin" /> : <Save />}
-                    </Button>
-                  </IconTip>
-                </>
+              {editable && (
+                <FileTextActions kind={activeTab.kind} viewMode={activeTab.viewMode} editable={editable}
+                  lineNumbers={lineNumbers} wordWrap={wordWrap}
+                  saving={activeTab.saving} saveDisabled={!dirty} onSave={() => void save()} />
               )}
               {viewModeToggle}
             </div>
           )}
         </div>
 
-        <FilesPanelFileBody
-          activeTab={activeTab}
-          diffTab={activeDiff}
-          diffHeaderStart={activeDiff ? reloadDiffAction(activeDiff) : undefined}
+        <FilesPanelBodies
+          imageSource={app?.api && workspaceId ? { api: app.api, workspaceId } : undefined}
+          files={tabs}
+          diffs={diffTabs}
+          activeFilePath={activeId}
+          activeDiffKey={activeDiffKey}
+          renderDiffHeader={reloadDiffAction}
+          onOpenDiffFile={(diff, line) => {
+            if (diff.deleted) return
+            setRevealRequest({ path: diff.path, line, query: '', nonce: ++revealSeqRef.current })
+            void doOpen({ name: diff.path.split('/').pop() ?? diff.path, path: diff.path, type: 'file' }, { viewMode: 'edit' })
+          }}
           panelError={panelError}
-          fileName={fileName}
           source={fsSource ?? undefined}
           wordWrap={wordWrap}
           onWordWrapChange={setWordWrap}
           lineNumbers={lineNumbers}
           reveal={revealTarget}
           onInsertSnippet={onInsertSnippet}
-          onChange={(content) => activeTab && patchTab(activeTab.path, { content })}
+          onChange={(path, content) => patchTab(path, { content })}
           onZoom={setImageZoomSrc}
         />
       </PaneShell>
@@ -3218,8 +3432,9 @@ export function FilesPanel({
         pendingReload={pendingReload}
         onCloseReload={() => setPendingReload(null)}
         onConfirmReload={(path) => {
+          const confirmedContent = tabsRef.current.find((tab) => tab.path === path)?.content
           setPendingReload(null)
-          void reloadTab(path)
+          if (confirmedContent !== undefined) void reloadTab(path, confirmedContent)
         }}
         imageZoomSrc={imageZoomSrc}
         fileName={fileName}

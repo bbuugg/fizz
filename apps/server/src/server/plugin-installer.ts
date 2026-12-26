@@ -1,0 +1,201 @@
+/**
+ * 所有来源共用的插件安装任务：由服务端推导目录，禁止覆盖已有插件，先落临时目录再改名。
+ * - `[step:N]` 步骤标记日志（1 校验准备 / 2 写入目录 / 3 安装 npm 依赖 / 4 校验清单），
+ *   前端据此把对应步骤渲染成当前进行态 / 完成 / 失败；
+ * - `signal` 取消：后台任务取消接口触发 `signal.aborted`，依赖安装子进程树被杀、临时目录
+ *   或已写入的目标目录被撤回删除，不留半成品目录。
+ */
+import { cp, lstat, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cloneRepo, maskRepoUrl } from '@fizz/git'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import {
+  invalidatePluginModule,
+  readPluginManifest
+} from '@fizz/plugin/loader'
+import type { PluginDescriptor } from '@fizz/plugin'
+import { discoverServerPlugins, serverPluginRoots } from './plugin-roots'
+import { getCatalogPluginCandidate } from './plugin-catalog'
+import { syncPluginRootDeps } from './plugin-deps'
+import { refreshPluginModels  } from './plugin-models'
+import { invalidatePluginRuntime } from './plugin-runtime'
+
+
+export const PLUGIN_INSTALL_STEP_COUNT = 4
+
+const MAX_PACKAGE_BYTES = 20 * 1024 * 1024
+const MAX_FILES = 400
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+
+export type PluginInstallTaskInput =
+  | { source: 'catalog'; pluginId: string }
+  | { source: 'git'; url: string }
+  | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
+
+async function pathExists(path: string): Promise<boolean> {
+  return stat(path).then(() => true, () => false)
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error('安装已取消')
+}
+
+function normalizeRelPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim().replace(/\\/g, '/')
+  if (!value || value.startsWith('/') || value.includes('\0')) return null
+  const parts = value.split('/')
+  if (parts.some((part) => !part || part === '.' || part === '..')) return null
+  return parts.join('/')
+}
+
+/** 解码并写入临时目录 */
+async function writeUploadToDir(
+  files: Array<{ path?: string; content?: string }>,
+  tempDir: string
+): Promise<void> {
+  if (!Array.isArray(files) || files.length === 0) throw new Error('没有收到插件文件')
+  if (files.length > MAX_FILES) throw new Error(`插件文件过多（上限 ${MAX_FILES} 个）`)
+
+  const decoded: Array<{ rel: string; bytes: Buffer }> = []
+  let totalBytes = 0
+  for (const item of files) {
+    const rel = normalizeRelPath(item.path)
+    if (!rel) throw new Error(`非法文件路径：${String(item.path)}`)
+    const content = item.content ?? ''
+    if (content.length % 4 !== 0 || !BASE64_RE.test(content)) {
+      throw new Error(`文件编码不合法：${rel}`)
+    }
+    const bytes = Buffer.from(content, 'base64')
+    totalBytes += bytes.byteLength
+    if (totalBytes > MAX_PACKAGE_BYTES) throw new Error('插件包过大（上限 20MB）')
+    decoded.push({ rel, bytes })
+  }
+
+  for (const { rel, bytes } of decoded) {
+    const dest = resolve(tempDir, rel)
+    if (dest !== tempDir && !dest.startsWith(tempDir + sep)) throw new Error(`非法文件路径：${rel}`)
+    await mkdir(dirname(dest), { recursive: true })
+    await writeFile(dest, bytes)
+  }
+}
+
+async function copyPluginToDir(sourceDir: string, tempDir: string, signal: AbortSignal): Promise<void> {
+  await cp(sourceDir, tempDir, {
+    recursive: true,
+    filter: async (src) => {
+      throwIfAborted(signal)
+      const rel = relative(sourceDir, src)
+      if (!rel) return true
+      if (basename(src) === 'node_modules' || basename(src).startsWith('.')) return false
+      if ((await lstat(src)).isSymbolicLink()) throw new Error(`插件包不支持符号链接：${rel}`)
+      return true
+    }
+  })
+}
+
+/** 装完清缓存并热生效 */
+async function refreshAfterInstall(pluginId: string): Promise<void> {
+  await invalidatePluginRuntime(pluginId)
+  await refreshPluginModels()
+}
+
+export async function runPluginInstall(
+  input: PluginInstallTaskInput,
+  options: { signal: AbortSignal; log: (line: string) => void }
+): Promise<void> {
+  const { signal, log } = options
+  const rootDir = serverPluginRoots()[0]?.dir
+  if (!rootDir) throw new Error('当前部署没有可写的插件目录')
+  await mkdir(rootDir, { recursive: true })
+  const tempDir = await mkdtemp(join(rootDir, '.install-'))
+  let finalDir: string | null = null
+  let committed = false
+
+  const rollback = async (): Promise<void> => {
+    if (finalDir && !committed) await rm(finalDir, { recursive: true, force: true }).catch(() => {})
+    if (!committed) await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    if (finalDir) await invalidatePluginRuntime(basename(finalDir))
+  }
+
+  try {
+    log('[step:1] 准备并校验插件包')
+    throwIfAborted(signal)
+    if (input.source === 'catalog') {
+      const candidate = await getCatalogPluginCandidate(input.pluginId)
+      if (!candidate) throw new Error('找不到这个插件')
+      log(`从插件库复制：${candidate.dir}`)
+      await copyPluginToDir(candidate.dir, tempDir, signal)
+    } else if (input.source === 'git') {
+      const url = new URL(input.url)
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname === '/') {
+        throw new Error('请填写不含凭据、查询参数或片段的 HTTPS 仓库地址')
+      }
+      const destDir = await mkdtemp(join(rootDir, '.clone-'))
+      try {
+        log(`git clone --progress -- ${maskRepoUrl(url.href)} ${destDir}`)
+        const result = await cloneRepo({ url: url.href, destDir, signal, onLog: line => log(maskRepoUrl(line)) })
+        if (result.code !== 0) throw new Error('Git 克隆失败，请检查仓库地址和安装日志')
+        await copyPluginToDir(destDir, tempDir, signal)
+      } finally {
+        await rm(destDir, { recursive: true, force: true })
+      }
+    } else {
+      log(`收到 ${input.files.length} 个文件，正在写入临时目录…`)
+      await writeUploadToDir(input.files, tempDir)
+    }
+
+    const { manifest } = await readPluginManifest(tempDir)
+    log(`清单校验通过：${manifest.id}@${manifest.version ?? '0.0.0'}`)
+    throwIfAborted(signal)
+    const existing = (await discoverServerPlugins()).some((plugin) => plugin.id === manifest.id)
+    const target = join(rootDir, manifest.id)
+    if (existing || (await pathExists(target))) {
+      throw new Error(`已存在同 id 的插件「${manifest.id}」，请先卸载再安装`)
+    }
+
+    log('[step:2] 写入插件目录')
+    throwIfAborted(signal)
+    await rename(tempDir, target)
+    finalDir = target
+    log(`已写入 ${target}`)
+
+    log('[step:3] 安装 npm 依赖')
+    throwIfAborted(signal)
+    const deps = manifest.dependencies ?? {}
+    const depCount = Object.keys(deps).length
+    const depSync = await syncPluginRootDeps({
+      rootDir,
+      pluginId: manifest.id,
+      signal,
+      log: (line) => log(line)
+    })
+    throwIfAborted(signal)
+    if (!depSync.ok) {
+      if ((depSync as { cancelled?: boolean }).cancelled || signal.aborted) {
+        throw new Error('依赖安装已取消')
+      }
+      throw new Error(`依赖安装失败，已撤回插件：\n${depSync.output}`)
+    }
+    log(depCount > 0 ? `npm 依赖安装完成（${depCount} 个包）` : '未声明 npm 依赖，无需安装')
+
+    log('[step:4] 校验插件清单')
+    throwIfAborted(signal)
+    const installed: PluginDescriptor | undefined = (await discoverServerPlugins()).find(
+      (plugin) => plugin.dir === target
+    )
+    if (!installed) {
+      throw new Error('这个插件加载不起来，已撤回：plugin.json 未通过校验')
+    }
+    invalidatePluginModule(installed.file)
+    throwIfAborted(signal)
+    committed = true
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {})
+    await refreshAfterInstall(manifest.id)
+    log('插件安装完成')
+  } catch (err) {
+    const cancelled = signal.aborted
+    if (!committed) await rollback()
+    if (cancelled) log('已撤回安装目录与依赖残留')
+    throw err
+  }
+}

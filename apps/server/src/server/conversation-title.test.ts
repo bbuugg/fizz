@@ -17,20 +17,31 @@ const { generateConversationTitle, resolveModel } = vi.hoisted(() => ({
   resolveModel: vi.fn(() => ({ id: 'fake-model' }))
 }))
 
-vi.mock('@fizz/agent', () => ({ generateConversationTitle, resolveModel }))
+vi.mock('@fizz/agent', () => ({
+  generateConversationTitle,
+  resolveModel,
+  buildConversationTitlePrompt: (s: { userText?: string }) => ({ system: 'SYS', prompt: s.userText ? `PROMPT:${s.userText}` : '' }),
+  sanitizeConversationTitle: (raw: string) => raw.trim().split(/\r?\n/)[0] || undefined
+}))
+
+const { runAcpAgent, abortAcpTurn } = vi.hoisted(() => ({ runAcpAgent: vi.fn(), abortAcpTurn: vi.fn() }))
+vi.mock('@fizz/acp', () => ({ runAcpAgent, abortAcpTurn }))
 
 const { domain } = vi.hoisted(() => ({
   domain: {
     getConversation: vi.fn(),
     renameConversation: vi.fn(),
     getConversationTitleModel: vi.fn(),
-    resolveModelConfig: vi.fn()
+    resolveModelConfig: vi.fn(),
+    getWorkspace: vi.fn(),
+    listWorkspaces: vi.fn(() => []),
+    resolveAcpAgent: vi.fn()
   }
 }))
 
 vi.mock('./state', () => ({ domain }))
 
-const { appLog } = vi.hoisted(() => ({ appLog: { warn: vi.fn() } }))
+const { appLog } = vi.hoisted(() => ({ appLog: { warn: vi.fn(), error: vi.fn() } }))
 vi.mock('@fizz/workspace', () => ({ appLog }))
 vi.mock('@fizz/tools', () => ({ cleanLogLine: (text: string) => text }))
 
@@ -67,6 +78,8 @@ beforeEach(() => {
   // 默认「设置里选好了一档便宜的标题模型」
   domain.getConversationTitleModel.mockReturnValue({ configId: 'cfg-1', modelId: 'gpt-test' })
   domain.resolveModelConfig.mockReturnValue(modelConfig)
+  domain.getWorkspace.mockReturnValue({ id: 'w1', name: 'w1', path: '/w1', createdAt: 1, updatedAt: 1 })
+  domain.resolveAcpAgent.mockReturnValue({ id: 'acp-title', name: 'Title ACP' })
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
 
@@ -316,5 +329,27 @@ describe('initialConversationTitle：ACP 不能按空历史反复触发首轮命
     const fresh = conversation({ messages: [] })
     expect(initialConversationTitle(fresh, '```pasted-text\n未闭合')).toBe('```pasted-text 未闭合')
     expect(initialConversationTitle(fresh, '````pasted-text\n```ts\nx\n```\n````')).toBe('```ts x ```')
+  })
+
+  it('标题生成模型设为 ACP agent 时走一次性外部会话生成并回收进程', async () => {
+    const current = conversation()
+    domain.getConversation.mockReturnValue(current)
+    domain.getConversationTitleModel.mockReturnValue({ acpAgentId: 'acp-title' })
+    runAcpAgent.mockImplementation(async (opts: { onEvent?: (e: unknown) => void }) => {
+      opts.onEvent?.({ type: 'text-delta', delta: '修复登录跳转\n解释第二行' })
+      return { finishReason: 'done' }
+    })
+
+    scheduleConversationTitle({ conversationId: 'c1', placeholder: '截断标题', userText: '帮我修登录跳转' })
+    await flush()
+
+    expect(runAcpAgent).toHaveBeenCalledTimes(1)
+    const opts = runAcpAgent.mock.calls[0]![0]
+    expect(opts.conversationId.startsWith('probe::title-')).toBe(true)
+    expect(opts.requestPermission).toBeUndefined()
+    expect(generateConversationTitle).not.toHaveBeenCalled()
+    expect(domain.resolveModelConfig).not.toHaveBeenCalled()
+    expect(domain.renameConversation).toHaveBeenCalledWith('c1', '修复登录跳转', { touch: false })
+    expect(abortAcpTurn).toHaveBeenCalledWith('acp-title', opts.conversationId)
   })
 })

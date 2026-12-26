@@ -23,11 +23,11 @@
  * 所以在设置页里它们是**只读**的 —— 不能编辑网关 / 增删模型，要改就改插件源码或它的设置项。
  * 插件被停用 / 卸载后，配置自然从列表里消失（正在用它的会话会得到「配置不存在」的明确报错）。
  *
- * ## 只认全局插件（内置 / 用户级）
+ * ## 只认全局插件（用户级）
  *
  * 模型列表是**全局**的（不属于某个项目）。工作区级插件（`<项目>/.fizz/plugins`）在某一轮
  * 对话里注册的配置不会进设置页，也不会参与模型解析 —— 那会让「同一个模型 id 在 A 项目有、
- * B 项目没有」变成隐形的状态。要全局可见就把插件放到内置 / 用户级目录。
+ * B 项目没有」变成隐形的状态。要全局可见就把插件放到用户级目录。
  *
  * ## id 会被宿主加前缀
  *
@@ -103,12 +103,17 @@ function normalizeModels(raw: unknown): AiModelEntry[] {
 export class ModelsService extends Service {
   private readonly _byId = new Map<string, PluginModelRegistration>()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly onChange?: () => void) {
     super(ctx)
   }
 
   get name(): string {
     return 'models'
+  }
+
+  /** 插件自管的模型配置变了（如下载/鉴权状态更新）→ 请宿主重建插件模型清单 */
+  refresh(): void {
+    this.onChange?.()
   }
 
   /**

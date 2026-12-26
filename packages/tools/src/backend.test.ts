@@ -262,6 +262,24 @@ describe('createLocalBackend · 命令执行', () => {
     expect(reaped(child)).toBe(true)
   })
 
+  it('自动化取消必须等 close，不能发完 kill 就报已取消', async () => {
+    const child = fakeChild()
+    vi.mocked(spawn).mockReturnValue(child as never)
+    const ctrl = new AbortController()
+    let finished = false
+    const pending = createLocalBackend(root).exec('sleep 10', { signal: ctrl.signal, waitForClose: true })
+    void pending.then(() => { finished = true })
+    ctrl.abort()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(finished).toBe(false)
+    child.emit('exit', null)
+    await Promise.resolve()
+    expect(finished).toBe(false)
+    child.emit('close', null)
+    await expect(pending).resolves.toMatchObject({ reason: 'aborted' })
+  })
+
   it('启动失败走 error（不抛）', async () => {
     const child = fakeChild()
     vi.mocked(spawn).mockReturnValue(child as never)

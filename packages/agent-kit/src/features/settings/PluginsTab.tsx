@@ -1,15 +1,12 @@
 /**
  * 设置 →「插件」：**全局（用户级）插件**的管理页。
  *
- * 只管 `~/.fizz/plugins` 那一份，启停存服务端全局一份、与项目无关 —— 用户级插件对所有
- * 项目生效，开关自然也该是全局的。**项目自己的插件**由「项目设置 → 插件」页管
- * （见 `features/projects/WorkspaceSettingsDialog`），两个面刻意不混。
+ * 插件只有全局作用域（内置 + `~/.fizz/plugins`），启停存服务端全局一份、与项目无关。
  *
- * 内容本体是与项目设置共用的 `shared/components/PluginsPanel`（同一份列表 / 启停逻辑），
- * 这里只把作用域定死成 `global`，并在下方放全局的插件 RPC 超时设置。
+ * 内容本体是 `shared/components/PluginsPanel`，这里在其下方放全局的插件 RPC 超时设置。
  */
 import { NumberField } from '@fizz/ui/number-field'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
 import {
   DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
   MAX_PLUGIN_RPC_TIMEOUT_SEC
@@ -17,42 +14,70 @@ import {
 import { PluginsPanel } from '@fizz/agent-kit/shared/components/PluginsPanel'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useSettingsNavigation } from '@fizz/agent-kit/features/settings/navigation'
 
-export function PluginsTab({ app }: { app: AgentApp }) {
+export function PluginsTab({
+  app,
+  subpage,
+  params
+}: {
+  app: AgentApp
+  subpage?: string
+  params?: Record<string, string>
+}) {
   const tr = useT()
+  const nav = useSettingsNavigation()
+  const pluginId = params?.pluginId ?? null
+  const pluginSection = subpage === 'plugin-section' ? (params?.section ?? null) : null
+  const inDetail = subpage === 'plugin' || subpage === 'plugin-section'
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('已安装插件')}>
-        <PluginsPanel app={app} scope="global" />
-      </SettingsSectionGroup>
+      <PluginsPanel
+        app={app}
+        inlineSettings
+        route={{ pluginId, section: pluginSection }}
+        onOpenPlugin={(plugin) =>
+          nav.openSubpage('plugin', { title: plugin.name, params: { pluginId: plugin.id } })
+        }
+        onOpenSection={(plugin, section) =>
+          nav.openSubpage('plugin-section', {
+            title: section,
+            params: { pluginId: plugin.id, section }
+          })
+        }
+        onBack={nav.back}
+      />
 
-      <SettingsSectionGroup title={tr('插件超时')}>
-        <div className="max-w-md space-y-1.5">
-          <p className="text-xs leading-4 text-muted-foreground">
-            {tr('插件 RPC 调用的超时，默认 {n} 秒。', {
-              n: DEFAULT_PLUGIN_RPC_TIMEOUT_SEC
-            })}
-          </p>
-          <div className="flex items-center gap-2">
-            <NumberField
-              variant="muted"
-              value={app.pluginRpcTimeoutSec}
-              min={1}
-              max={MAX_PLUGIN_RPC_TIMEOUT_SEC}
-              onValueChange={(next) =>
-                app.setPluginRpcTimeoutSec(next ?? DEFAULT_PLUGIN_RPC_TIMEOUT_SEC)
-              }
-              invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-                min: 1,
-                max: MAX_PLUGIN_RPC_TIMEOUT_SEC
-              })}
-              aria-label={tr('插件 RPC 超时')}
-              className="w-28 font-mono"
-            />
-            <span className="text-xs text-muted-foreground">{tr('秒')}</span>
-          </div>
-        </div>
-      </SettingsSectionGroup>
+      {!inDetail && (
+      <SettingsGroup title={tr('插件超时')}>
+        <SettingsRow
+          title={tr('插件 RPC 超时')}
+          description={tr('插件 RPC 调用的超时，默认 {n} 秒。', {
+            n: DEFAULT_PLUGIN_RPC_TIMEOUT_SEC
+          })}
+          trailing={(
+            <span className="flex shrink-0 items-center gap-1.5">
+              <NumberField
+                variant="muted"
+                value={app.pluginRpcTimeoutSec}
+                min={1}
+                max={MAX_PLUGIN_RPC_TIMEOUT_SEC}
+                onValueChange={(next) =>
+                  app.setPluginRpcTimeoutSec(next ?? DEFAULT_PLUGIN_RPC_TIMEOUT_SEC)
+                }
+                invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
+                  min: 1,
+                  max: MAX_PLUGIN_RPC_TIMEOUT_SEC
+                })}
+                aria-label={tr('插件 RPC 超时')}
+                className="w-24 font-mono"
+              />
+              <span className="text-xs text-muted-foreground">{tr('秒')}</span>
+            </span>
+          )}
+        />
+      </SettingsGroup>
+      )}
     </SettingsPage>
   )
 }

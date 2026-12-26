@@ -50,6 +50,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       description:
         'Start a NEW CLI agent worker in a managed terminal for an orchestration task. ' +
         'Use this to delegate a well-scoped subtask to another terminal agent (Claude Code, Codex, etc). ' +
+        'Check worker_agents for enabled, delegatable profiles; choose an installed profile by purpose and pass its exact id. ' +
         'Before calling this, call worker_list in the current turn: if the user already has terminal CLI agents running in this conversation ' +
         '(see terminalAgents, including manually launched ones), adopt them with worker_adopt instead of starting duplicates. ' +
         'Returns the task id and dispatch id; use worker_wait to collect its result. ' +
@@ -78,7 +79,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
     worker_adopt: tool({
       description:
         'Attach an already-running terminal CLI agent (usually manually launched; see terminalAgents in worker_list) ' +
-        'to an orchestration task as a worker. Does not restart the terminal or send a prompt; use worker_send next. ' +
+        'to an orchestration task as a worker. Does not restart the terminal or send a prompt; if awaitingInstruction is true, use worker_send before waiting. ' +
         'Call worker_list in the current turn first to get the fresh terminalAgents list.',
       inputSchema: z.object({
         terminalId: z
@@ -106,9 +107,10 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       description:
         'Wait until ANY target worker finishes its current round (completed/failed/cancelled), or the timeout elapses. ' +
         'Pass dispatchIds/taskIds; omit all targets to wait for any running worker in this conversation. ' +
-        'Returns the finished dispatch, all settled targets, still-running dispatch ids and messages. ' +
-        'After handling the result, call worker_wait again with the remaining running ids (or omit targets). ' +
-        'A completed dispatch still has a live terminal process unless processEndedAt is set.',
+        'Returns the first full result in dispatch, additional results in settled, running ids and up to 20 current-round message previews. Verify inferredCompletion results. ' +
+        'Returns early for awaitingInstruction (send the task with worker_send) or waitingForInput (ask the user to resolve the terminal prompt). Neither means completed. ' +
+        'After handling the result, call worker_wait again with the remaining running ids. ' +
+        'Reuse completed dispatches only when neither processEndedAt nor detachedAt is set.',
       inputSchema: z.object({
         dispatchIds: z
           .array(z.string())
@@ -146,7 +148,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       execute: async (input) => stringify(await callbacks.stop(input))
     }),
     worker_agents: tool({
-      description: 'List available CLI agent types and whether they are installed on this machine.',
+      description: 'List CLI profiles enabled for delegation, their purpose, preset and installation status. Several profiles can share a preset; use the profile id.',
       inputSchema: z.object({}),
       execute: async () => stringify(await callbacks.agents())
     })

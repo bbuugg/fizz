@@ -20,11 +20,10 @@
  * ## Office 不预览
  *
  * docx / xlsx / pptx 要做服务端转码（LibreOffice 那一套，镜像会胖一大圈），第一版不做：
- * 这类文件给「下载 / 用本机应用打开」两条路，明确说清楚，别让人等一个永远不来的转圈。
+ * 这类文件提示回列表下载后用本机应用打开，预览区不重复放列表已有的下载入口。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
-import { Download, FileArchive, Loader2, Pencil } from 'lucide-react'
+import { FileArchive, Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -37,6 +36,7 @@ import {
 import type { FmArchiveEntry } from '@fizz/contracts/agent-api'
 import type { BrowserEntry, BrowserPreviewSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   setWordWrap,
   useLineNumbers,
@@ -65,6 +65,7 @@ export function FilePreviewDialog({
   onEdit?: (entry: BrowserEntry) => void
 }): React.JSX.Element {
   const { app } = useAppContext()
+  const t = useT()
   /** api 的最新值（不进依赖数组，见 use-file-browser 文件头） */
   const apiRef = useRef(app.api)
   apiRef.current = app.api
@@ -170,16 +171,6 @@ export function FilePreviewDialog({
     }
   }, [entry, kind, isMedia, editable, source])
 
-  const download = async (): Promise<void> => {
-    if (!entry) return
-    try {
-      if (source) await source.download(entry)
-      else await files().download(entry.path, entry.name)
-    } catch (err) {
-      toast.error('下载失败：' + (err instanceof Error ? err.message : String(err)))
-    }
-  }
-
   const hasContent = text !== null || mediaUrl !== null || archive !== null
 
   return (
@@ -239,7 +230,7 @@ export function FilePreviewDialog({
               <div>
                 这类文件没有内建预览。
                 <br />
-                下载后用本机应用打开即可。
+                {t('请返回文件列表下载后用本机应用打开。')}
               </div>
             </div>
           )}
@@ -256,10 +247,6 @@ export function FilePreviewDialog({
               编辑
             </Button>
           ) : null}
-          <Button variant="ghost" onClick={() => void download()}>
-            <Download className="size-4" />
-            下载
-          </Button>
           <Button data-dialog-dismiss="" variant="ghost" onClick={onClose}>
             关闭
           </Button>

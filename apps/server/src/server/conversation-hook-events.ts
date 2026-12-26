@@ -149,6 +149,7 @@ export function conversationHookDispatch(
           ...(event.excerpt ? { excerpt: event.excerpt } : {}),
           ...(event.error ? { error: event.error } : {}),
           ...(event.stopReason ? { stopReason: event.stopReason } : {}),
+          ...(event.loop ? { loop: event.loop } : {}),
           ...(event.steps !== undefined ? { steps: event.steps } : {}),
           finishedAt: event.finishedAt
         },

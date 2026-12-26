@@ -47,6 +47,8 @@ import type {
   BrowserRemoveMode
 } from '@fizz/agent-kit/features/file-browser/browser-types'
 import type { FileBrowserController } from '@fizz/agent-kit/features/file-browser/use-file-browser'
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export interface FileBrowserProps {
   browser: FileBrowserController
@@ -94,6 +96,8 @@ export function FileBrowser({
   uploadDisabled
 }: FileBrowserProps): React.JSX.Element {
   const { source, entries, selected } = browser
+  const confirmDownload = useConfirm()
+  const t = useT()
   const selectedEntries = useMemo(
     () => entries.filter((entry) => selected.has(entry.path)),
     [entries, selected]
@@ -121,6 +125,17 @@ export function FileBrowser({
       .filter((entry): entry is BrowserEntry => entry !== undefined)
 
   const requestDelete = (paths: string[]): void => setConfirm({ mode: deleteMode, paths })
+  const requestDownload = async (items: BrowserEntry[]): Promise<void> => {
+    if (items.some((item) => item.isDir)) {
+      const accepted = await confirmDownload({
+        title: t('下载包含隐藏文件的目录？'),
+        description: t('目录下载会包含其中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥、Git 历史和缓存。请确认后再下载或分享。'),
+        confirmLabel: t('确认下载'),
+      })
+      if (!accepted) return
+    }
+    await browser.download(items)
+  }
 
   // ---------------- 菜单 ----------------
 
@@ -148,7 +163,7 @@ export function FileBrowser({
       }
       onCut={source.copy && source.move ? () => browser.cutSelection(targets) : undefined}
       onPaste={source.copy && source.move ? () => void browser.paste() : undefined}
-      onDownload={source.download ? () => void browser.download(entriesOf(targets)) : undefined}
+      onDownload={source.download ? () => void requestDownload(entriesOf(targets)) : undefined}
       onCompress={
         source.compress
           ? () => {
@@ -195,7 +210,7 @@ export function FileBrowser({
       icon: <Download className="size-3.5" />,
       label: '下载选中项',
       disabled: !count,
-      onClick: () => void browser.download(selectedEntries)
+      onClick: () => void requestDownload(selectedEntries)
     })
   }
   if (source.copy && source.move) {
@@ -334,7 +349,11 @@ export function FileBrowser({
         uploadDisabled={uploadDisabled}
       />
 
-      <BrowserSelectionBar count={count} actions={actions} />
+      <BrowserSelectionBar
+        count={count}
+        actions={actions}
+        blankMenu={renderBlankMenu()}
+      />
 
       <BrowserContent
         browser={browser}

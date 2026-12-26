@@ -20,7 +20,11 @@ import {
   ensureBrowserPanelTab,
   fileTabKey,
   focusTab,
+  isPluginSideTabKey,
   isTabMounted,
+  openPluginSideTab,
+  pluginSideTabKey,
+  renamePluginSideTab,
   reorderPanelTab,
   resolvePanelGitWorkspace,
   resolvePanelWorkspace,
@@ -719,5 +723,66 @@ describe('ensureBrowserPanelTab / closeAllBrowserTabs', () => {
     expect(next.browserTabs).toEqual([{ id: 'b-1', engineTabId: null, title: '', url: '' }])
     expect(next.sideTab).toBe('browser:b-1')
     expect(next.tabOrder).toEqual(['browser:b-1'])
+  })
+})
+
+/**
+ * 防回归：插件 SidePanel 标签走 `plugin-view:` 前缀。
+ * 绝不能落进 `focusTab` 末尾的 `withMounted`（否则点开插件标签会把 gitMounted 置 true、
+ * 把标签开在源代码管理页后面）；去重必须键序无关且保留动态改过的标题。
+ */
+describe('插件 SidePanel 标签现场', () => {
+  it('打开时只挂出插件标签并展开面板，不误开 git / files 标记', () => {
+    const base = panel({})
+    const { panel: next, key } = openPluginSideTab(base, {
+      pluginId: 'p1',
+      surfaceId: 'viewer',
+      label: '报表',
+      params: { workspaceId: 'w-a', path: 'a.pptx' }
+    })
+    expect(isPluginSideTabKey(key)).toBe(true)
+    expect(next.sideTab).toBe(key)
+    expect(next.filesMounted).toBe(false)
+    expect(next.gitMounted).toBe(false)
+    expect(isTabMounted(next, key)).toBe(true)
+    expect(aliveTabs(next)).toContain(key)
+  })
+
+  it('params 键序无关去重并保留 setTitle 标题；不同 params 或 newInstance 另开', () => {
+    const first = openPluginSideTab(panel({}), {
+      pluginId: 'p1', surfaceId: 's', label: '第一页', params: { a: 1, b: 2 }
+    })
+    const renamed = renamePluginSideTab(first.panel, first.key, '动态标题 2/5')
+    expect(renamed.pluginTabs?.[0]?.label).toBe('动态标题 2/5')
+    expect(renamePluginSideTab(renamed, first.key, '动态标题 2/5')).toBe(renamed)
+
+    const again = openPluginSideTab(renamed, {
+      pluginId: 'p1', surfaceId: 's', label: '第二页', params: { b: 2, a: 1 }
+    })
+    expect(again.key).toBe(first.key)
+    expect(again.panel.pluginTabs).toHaveLength(1)
+    expect(again.panel.pluginTabs?.[0]?.label).toBe('动态标题 2/5')
+
+    const otherParams = openPluginSideTab(again.panel, {
+      pluginId: 'p1', surfaceId: 's', label: '另一份', params: { a: 2 }
+    })
+    expect(otherParams.key).not.toBe(first.key)
+    const forced = openPluginSideTab(otherParams.panel, {
+      pluginId: 'p1', surfaceId: 's', label: '强制新开', params: { a: 1, b: 2 }, newInstance: true
+    })
+    expect(forced.panel.pluginTabs).toHaveLength(3)
+    expect(new Set(forced.panel.pluginTabs?.map((t) => pluginSideTabKey(t.id))).size).toBe(3)
+  })
+
+  it('关闭当前插件标签后清掉 tabOrder 并把焦点交回剩余标签', () => {
+    const one = openPluginSideTab(panel({}), { pluginId: 'p1', surfaceId: 's', label: 'A' })
+    const two = openPluginSideTab(one.panel, { pluginId: 'p1', surfaceId: 's', label: 'B', params: { n: 1 } })
+    const closed = closePanelTab(two.panel, two.key)
+    expect(closed.pluginTabs).toHaveLength(1)
+    expect(closed.tabOrder).not.toContain(two.key)
+    expect(closed.sideTab).toBe(one.key)
+    const allClosed = closePanelTab(closed, one.key)
+    expect(allClosed.pluginTabs).toHaveLength(0)
+    expect(allClosed.sideTab).toBeNull()
   })
 })

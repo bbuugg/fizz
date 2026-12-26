@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
-import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
+import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -28,8 +29,13 @@ import { useMonacoWarmup } from '@fizz/agent-kit/shared/hooks/use-monaco-warmup'
 import { useTerminalShell, getTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { prunePanelWidths } from '@fizz/agent-kit/shared/lib/panel-width'
+import { prunePanelMaximized } from '@fizz/agent-kit/shared/lib/panel-maximized'
 import { setMobileSidebarOpen, useMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
-import { setMobileScreen } from '@/app/mobile-screen'
+import { getMobileScreen, queueMobileContentEnter, setMobileScreen } from '@/app/mobile-screen'
+import {
+  holdConversationViewEntry,
+  releaseConversationViewEntry
+} from '@fizz/agent-kit/shared/lib/conversation-entry-hold'
 import {
   activeTabKey,
   useActiveTabKey,
@@ -39,6 +45,7 @@ import {
 import {
   conversationOfTab,
   openConversationTab,
+  tabOfConversation,
   useConversationTabsVersion,
 } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import { isConversationTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
@@ -62,8 +69,10 @@ import {
   shouldRefreshPanelGit,
   terminalTabKey,
   newTerminalId,
+  openPluginSideTab,
   withSideTab,
   type FilePanelTab,
+  type OpenPluginSideTabInput,
   type PanelSession,
   type PanelGitScope,
   type PanelTabKey,
@@ -137,10 +146,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ) {
         app.selectWorkspace(targetWorkspaceId, false)
       }
-      void app.openConversation(conversationId)
+      const wasContent = getMobileScreen() === 'content'
+      // 该会话已经在当前标签里挂载着：只需切回内容屏，不用再拿骨架盖一下。
+      const alreadyMounted =
+        current.activeConversationId === conversationId &&
+        conversationOfTab(activeTabKey() ?? '') === conversationId &&
+        tabOfConversation(conversationId) !== null
+      const deferEntry = !wasContent && !alreadyMounted
+      if (deferEntry) holdConversationViewEntry(conversationId)
       openConversationTab(conversationId)
-      // 手机版首页是会话列表：任何入口「打开具体会话」都把主区域切到会话内容屏。
-      setMobileScreen('content')
+      if (deferEntry) {
+        // 先进页面再加载消息：先切屏让会话壳 + 骨架滑入，落位后再装消息。
+        queueMobileContentEnter(() => {
+          releaseConversationViewEntry(conversationId)
+          void app.openConversation(conversationId)
+        })
+        setMobileScreen('content')
+      } else {
+        if (!wasContent) setMobileScreen('content')
+        void app.openConversation(conversationId)
+      }
     },
     [app]
   )
@@ -163,8 +188,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   )
 
   // ---- 「打开设置并落到某个分组」：状态在这里，弹窗本体在 AppShell ----
-  const [settingsTab, setSettingsTab] = useState<'models' | 'acp' | null>(null)
-  const openSettingsTab = useCallback((tab: 'models' | 'acp'): void => setSettingsTab(tab), [])
+  const [settingsTab, setSettingsTab] = useState<string | null>(null)
+  const openSettingsTab = useCallback((tab: string): void => setSettingsTab(tab), [])
   const clearSettingsTab = useCallback((): void => setSettingsTab(null), [])
 
   // ---------------------------------------------------------------------------
@@ -304,6 +329,7 @@ const containerWorkspaceIdList = app.workspaces
       gitMounted: false,
       fileTabs: [],
       browserTabs: [],
+      pluginTabs: [],
       previewMounted: false,
       gitChanges: null,
       gitBranch: null
@@ -454,6 +480,26 @@ const containerWorkspaceIdList = app.workspaces
     (key: PanelTabKey): void => showSideTabOf(sessionKey, key),
     [showSideTabOf, sessionKey]
   )
+  const openPluginSideTabOf = useCallback(
+    (key: string | null, input: OpenPluginSideTabInput): string | null => {
+      if (!key || !input.pluginId || !input.surfaceId) return null
+      let openedKey: string | null = null
+      patchPanelOf(key, (base) => {
+        const result = openPluginSideTab(base, input)
+        openedKey = result.key
+        return result.panel
+      })
+      return openedKey
+    },
+    [patchPanelOf]
+  )
+  const sessionKeyForPluginBridgeRef = useRef(sessionKey)
+  sessionKeyForPluginBridgeRef.current = sessionKey
+  useEffect(() => {
+    return registerPluginSidePanelBridge((req) =>
+      openPluginSideTabOf(req.panelKey ?? sessionKeyForPluginBridgeRef.current, req)
+    )
+  }, [openPluginSideTabOf])
 
   /** 顶栏 Globe / 手机菜单：打开或聚焦最近一颗浏览器标签（没有就建占位） */
   const openBrowserTabOf = useCallback(
@@ -628,6 +674,10 @@ const containerWorkspaceIdList = app.workspaces
       ...conversationIdList.split('\n').filter(Boolean),
        ...draftScopeList.split('\n').filter(Boolean)
     ])
+    prunePanelMaximized([
+      ...conversationIdList.split('\n').filter(Boolean),
+       ...draftScopeList.split('\n').filter(Boolean)
+    ])
     // eslint-disable-next-line react-hooks/exhaustive-deps
    }, [conversationIdList, app.conversationsLoaded, draftScopeList])
 
@@ -648,9 +698,8 @@ const containerWorkspaceIdList = app.workspaces
     id,
     path,
     diff,
-    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
-    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
-    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    // 新标签的默认模式与 web/desktop 共用判定，已打开标签仍保留用户自己的模式。
+    viewMode: diff ? 'edit' : defaultFileViewMode(previewKindOf(path.split('/').pop() ?? path)),
     content: '',
     savedContent: '',
     loading: false,
@@ -1184,6 +1233,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     collapseSidePanelOf,
@@ -1227,6 +1277,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,

@@ -22,26 +22,28 @@ export function prepareAgentMessage(message: string): string {
   return message.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
 }
 
-/**
- * 发送消息并在正文落定后单独回车提交。
- *
- * `write` 返回 false 表示终端已关闭：正文都写不进去时直接返回 false，不再排回车。
- */
-export function sendAgentMessage(
+const submissions = new Map<string, Promise<void>>()
+
+/** 同一终端的正文、延迟回车和状态提交不可交错；失败不阻塞下一条。 */
+export function serializeAgentInput<T>(terminalId: string, run: () => Promise<T>): Promise<T> {
+  const previous = submissions.get(terminalId)
+  const result = previous ? previous.then(run) : run()
+  const clear = (): void => {
+    if (submissions.get(terminalId) === tail) submissions.delete(terminalId)
+  }
+  const tail = result.then(clear, clear)
+  submissions.set(terminalId, tail)
+  return result
+}
+
+/** 正文和回车都写入才算提交成功。 */
+export async function sendAgentMessage(
   write: (text: string) => boolean,
   message: string,
   delayMs = AGENT_SUBMIT_DELAY_MS
-): boolean {
+): Promise<boolean> {
   const body = prepareAgentMessage(message)
   if (body && !write(body)) return false
-  const submit = (): void => {
-    write('\r')
-  }
-  if (delayMs > 0) {
-    const timer = setTimeout(submit, delayMs)
-    if (typeof timer === 'object' && timer !== null) timer.unref?.()
-  } else {
-    submit()
-  }
-  return true
+  if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+  return write('\r')
 }

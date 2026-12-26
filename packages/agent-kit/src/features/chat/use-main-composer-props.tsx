@@ -1,7 +1,8 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
-import { GoalTaskCard } from './GoalTaskCard'
+import { PluginComposerSlots } from '@fizz/agent-kit/features/plugins/PluginComposerSlots'
+import { usePluginCommands } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import {
   AttachmentPreviewRow,
   AttachmentUploadButton,
@@ -21,7 +22,8 @@ import {
   builtinSlashCommands,
   resolveSlashDispatchFor,
 } from "@fizz/agent-kit/shared/lib/slash-commands";
-import type { FsSearchResult, UploadFileRef } from "@fizz/contracts/agent-api";
+import type { UploadFileRef } from "@fizz/contracts/agent-api";
+import type { MentionItem, MentionSearchResult } from "@fizz/agent-kit/shared/lib/mention-types";
 import { ComposerToolbar } from "@fizz/agent-kit/features/chat/ComposerToolbar";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
@@ -30,6 +32,7 @@ import { type AgentChatMessage } from "@fizz/contracts/types";
 import { ComposerStatusBar } from "@fizz/agent-kit/features/chat/ComposerStatusBar";
 import { EditMessageBar } from "@fizz/agent-kit/features/chat/EditMessageBar";
 import { McpSelect } from "@fizz/agent-kit/features/chat/McpSelect";
+import { McpAuthNotice } from "@fizz/agent-kit/features/chat/McpAuthNotice";
 import { QueuedMessages } from "@fizz/agent-kit/features/chat/QueuedMessages";
 import { SteerEditBar } from "@fizz/agent-kit/features/chat/SteerEditBar";
 import { attachmentsSupported, composerSendingState } from "@fizz/agent-kit/features/chat/session-backend";
@@ -104,15 +107,12 @@ export function useMainComposerProps(
     /** 队列「编辑」写回时还原附件（seed 用来生成稳定的附件 id） */
     onRestoreQueueFiles?: (files: UploadFileRef[], seed: string) => void;
     /**
-     * `@` 点名的文件搜索（引用稳定性由调用方保证，见 `useFileMentions`）：
+     * `@` 点名的混合搜索（文件 / 技能 / …；引用稳定性由调用方保证，见 `useMentions`）：
      * 不传 = 本输入框没有 `@` 功能。
-     *
-     * 选中之后由输入框自己把 `@词` 原地换成 `@相对路径 `（就是普通正文），这里**不需要**
-     * 再收一份点名状态 —— 发出去的就是用户看到的那段文字。
      */
-    onSearchFiles?: (query: string) => Promise<FsSearchResult>;
-    /** 点输入框里已经选好的点名：在文件面板打开它（不传 = 只上色，不可点） */
-    onOpenMention?: (path: string) => void;
+    onSearchMentions?: (query: string) => Promise<MentionSearchResult>;
+    /** 点输入框里已经选好的点名（按 kind 做不同处理；不传 = 只上色，不可点） */
+    onOpenMention?: (item: MentionItem) => void;
     /**
      * 这个输入框所属**标签**的 key（必填）：输入卡片下方那条状态横条（git 分支 / 文件入口
      * / 权限档 / 上下文）要改**本标签**的面板现场，得知道自己是哪颗标签。「开始新对话」页
@@ -144,6 +144,8 @@ export function useMainComposerProps(
    * 先答当前这条，答复后下一条自然顶上来。
    */
   const pendingFollowup = Object.values(app.followupRequests)[0] ?? null;
+  // 订阅插件命令清单（随插件界面清单一起刷新）；slash 命令列表据此实时更新
+  usePluginCommands(app);
   const slashContext: SlashCommandContext = { app, running, confirm, panelKey: opts.panelKey };
   /**
    * 命令分发（submit 路径）：浮层只在「前缀输入阶段」开着，带了参数后 Enter 走的
@@ -164,8 +166,8 @@ export function useMainComposerProps(
     const outcome = slashDispatchOf(text);
     if (outcome.kind === "run") {
       if (commandLock.current) return true
-      if (outcome.command.name === 'goal' && opts.attachments?.length) {
-        app.setError(t('请先移除附件，再启动目标；相关文件可在目标中描述'))
+      if (outcome.command.noAttachments && opts.attachments?.length) {
+        app.setError(t('该命令不支持附件，请先移除附件'))
         return true
       }
       commandLock.current = true
@@ -292,7 +294,7 @@ export function useMainComposerProps(
     // 直接用 Fragment 包住即可，插话与队列两组行照样共用同一个 manager。
     header: (
       <>
-        <GoalTaskCard app={app} />
+        <PluginComposerSlots app={app} />
         {/* 预览行自己区分手动移除的退场动画与发送时的立即清空。 */}
         {opts.onRemoveAttachment ? (
           <AttachmentPreviewRow
@@ -337,6 +339,8 @@ export function useMainComposerProps(
         <ComposerToolbar app={app}>
           <McpSelect app={app} />
         </ComposerToolbar>
+        {/* 已选 MCP 需要 OAuth 授权：在发送前就地提示并提供「去授权」入口 */}
+        <McpAuthNotice app={app} />
         {/*
           会话自己的后台进程（agent 用 runInBackground 起的 dev server / watch）**不在这里**：
           它和「运行中的子智能体」合成了一排入口药丸，挂在 `ChatSurface` 的 `above` 里
@@ -422,7 +426,7 @@ export function useMainComposerProps(
     // `@` 点名文件：**编辑态照给**。点名只是正文里的一段文字（见 lib/composer-doc.ts），
     // 改一句话时补一个文件引用是正常需求，也不影响「重发会删掉后续消息」的语义 ——
     // 早先跟着斜线命令一起被挡掉了，结果是编辑时敲 `@` 只会得到一片死寂（用户报过）。
-    onSearchFiles: opts.onSearchFiles,
+    onSearchMentions: opts.onSearchMentions,
     onOpenMention: opts.onOpenMention,
   };
 }

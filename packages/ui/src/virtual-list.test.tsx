@@ -3,9 +3,25 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import source from './virtual-list.tsx?raw'
 import { Virtualizer } from '@tanstack/react-virtual'
-import { VirtualList, retainedRange, type VirtualListState } from './virtual-list'
+import { VirtualList, listScrollMargin, retainedRange, type VirtualListState } from './virtual-list'
 
 describe('通用虚拟列表', () => {
+  it('模型浮层缩放入场时，深滚动不能把可见窗口挪到悬停行之外', () => {
+    const scroll = { scrollTop: 16000, clientTop: 1, getBoundingClientRect: () => ({ top: 100 }) } as HTMLElement
+    const root = {
+      offsetParent: scroll, offsetTop: 4,
+      getBoundingClientRect: () => ({ top: 100 + (1 + 4 - scroll.scrollTop) * 0.95 }),
+    } as unknown as HTMLElement
+    const list = new Virtualizer({
+      count: 1000, estimateSize: () => 32, overscan: 4,
+      getScrollElement: () => null, observeElementRect: () => undefined,
+      observeElementOffset: () => undefined, scrollToFn: vi.fn(),
+      initialRect: { width: 300, height: 256 }, initialOffset: scroll.scrollTop,
+      scrollMargin: listScrollMargin(root, scroll), rangeExtractor: range => retainedRange(range, -1, null, 504),
+    })
+    expect(list.getVirtualIndexes()).toEqual(expect.arrayContaining([500, 504, 507]))
+  })
+
   it('5000 行首屏只调用少量 renderItem，不先创建完整 children', () => {
     const renderItem = vi.fn((item: number) => <button>row-{item}</button>)
     const html = renderToStaticMarkup(<VirtualList

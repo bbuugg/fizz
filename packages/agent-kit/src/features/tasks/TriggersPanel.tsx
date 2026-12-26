@@ -60,6 +60,8 @@ import { permissionOption } from '@fizz/agent-kit/shared/lib/permission'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { TriggerEditDialog } from '@fizz/agent-kit/features/tasks/TriggerEditDialog'
+import { TriggerActionDetails } from '@fizz/agent-kit/features/tasks/TriggerActionDetails'
+import { TriggerRunHistory, WorkspaceTriggerRunHistory } from '@fizz/agent-kit/features/tasks/TriggerRunHistory'
 import { reasoningEffortLabel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
 import {
   lastText,
@@ -246,9 +248,10 @@ export function TriggersPanel() {
       {/* 顶部工具条：版式见 `PanelHeader`（标题在左、按钮在右，窄了按钮只留图标） */}
       <PanelHeader
         title={t('定时任务')}
-        description={t('到点自动起一轮会话')}
+        description={t('按时间表开启对话、执行命令或脚本')}
         actions={
           <>
+            {app.api && <WorkspaceTriggerRunHistory api={app.api} workspaces={app.workspaces} />}
             <Button
               variant="ghost"
               size="sm"
@@ -508,6 +511,7 @@ export function TriggersPanel() {
                 <dd>{lastText(selected, now)}</dd>
                 <dt className="text-muted-foreground">{t('创建时间')}</dt>
                 <dd>{new Date(selected.createdAt).toLocaleString()}</dd>
+                {(!selected.action || selected.action.type === 'conversation') && <>
                 <dt className="text-muted-foreground">{t('权限')}</dt>
                 <dd
                   className={cn(
@@ -565,8 +569,12 @@ export function TriggersPanel() {
                     </dd>
                   </>
                 )}
+                </>}
               </dl>
 
+              <TriggerActionDetails trigger={selected} />
+              {app.api && selected.action && selected.action.type !== 'conversation' && <TriggerRunHistory api={app.api} workspaceId={selected.workspaceId} triggerId={selected.id} />}
+              {(!selected.action || selected.action.type === 'conversation') && <>
               <div className="space-y-1.5">
                 <h3 className="text-sm font-medium">{t('需求')}</h3>
                 {selected.template.prompt ? (
@@ -636,6 +644,7 @@ export function TriggersPanel() {
                 {t('跑出来的会话与手动新建的一样。')}
                 {t('每次触发都落在上面那个工作区。')}
               </p>
+              </>}
             </div>
           )}
         </div>

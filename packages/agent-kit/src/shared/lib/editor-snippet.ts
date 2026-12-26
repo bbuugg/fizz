@@ -8,7 +8,7 @@
  * 所以代码块只能写成「围栏行 + 逐行段落 + 收尾围栏」：缩进、换行都在文本里原样保留，
  * 发出去之后聊天区按 markdown 渲染成代码块，重新解析回草稿也还是这些行。
  */
-import { codeFenceOf, type ComposerBlockNode, type ComposerInlineNode } from '@fizz/agent-kit/shared/lib/composer-doc'
+import { codeFenceOf, mentionChipOf, type ComposerBlockNode, type ComposerInlineNode } from '@fizz/agent-kit/shared/lib/composer-doc'
 
 export interface EditorSnippet {
   /** 工作区相对路径（不做归一：编辑器拿到的是文件面板的路径，本来就是规范形态） */
@@ -43,7 +43,7 @@ function paragraphOf(text: string): ComposerBlockNode {
 export function snippetParagraphsOf(snippet: EditorSnippet): ComposerBlockNode[] {
   const path = snippet.path.trim()
   if (!path) return []
-  const head: ComposerInlineNode[] = [{ type: 'mention', attrs: { path, kind: 'file' } }]
+  const head: ComposerInlineNode[] = [mentionChipOf({ path, kind: 'file' })]
   if (snippet.startLine !== undefined && snippet.endLine !== undefined) {
     head.push({ type: 'text', text: `:${snippet.startLine}-${snippet.endLine}` })
   }

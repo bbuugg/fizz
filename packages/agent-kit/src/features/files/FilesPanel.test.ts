@@ -55,11 +55,37 @@ describe('文件标签条与主区域标签条对齐', () => {
     expect(tab).toContain('var(--tab-bg')
   })
 
+  it('触摸端行尾动作进入 flex 流，不再靠动态 pe 让位（否则短名标签会闪烁 / 被按钮盖住）', () => {
+    expect(tab).toContain('[@media(hover:none)]:static')
+    expect(tab).toContain('[@media(hover:none)]:bg-none!')
+    expect(tab).not.toContain('[@media(hover:none)]:pe-')
+  })
+
   it('溢出检测与左右滚动箭头和主区域共用同一份 hook', () => {
     expect(panel).toContain("from '@fizz/agent-kit/shared/hooks/use-tab-scroll'")
     expect(panel).toContain('useTabScroll(activeStripKey)')
     expect(panel).toContain('data-tab-scroll={direction}')
     expect(panel).toContain('data-tab-key={')
     expect(header).toContain("from '@fizz/agent-kit/shared/hooks/use-tab-scroll'")
+  })
+})
+
+/** 默认只作用于新标签，不能按模式归一化覆盖用户已选的预览/编辑状态。 */
+describe('文件打开默认模式与内容现场', () => {
+  it('面板和两端宿主都共用默认模式函数，不再用 hasDualView 判默认', () => {
+    const panel = source('./FilesPanel.tsx')
+    expect(panel).toContain('opts.viewMode ?? defaultFileViewMode(kind)')
+    for (const file of ['../../shell/app-provider.tsx', '../../../../../apps/mobile/src/app/app-provider.tsx']) {
+      const text = source(file)
+      expect(text).toContain("diff ? 'edit' : defaultFileViewMode(")
+      expect(text).not.toContain('!hasDualView(previewKindOf(')
+    }
+  })
+  it('文件面板传全部文件和 diff 给常驻正文层，不再共用一份 activeTab 正文', () => {
+    const panel = source('./FilesPanel.tsx')
+    expect(panel).toContain('<FilesPanelBodies')
+    expect(panel).toContain('files={tabs}')
+    expect(panel).toContain('diffs={diffTabs}')
+    expect(panel).not.toContain('<FilesPanelFileBody')
   })
 })

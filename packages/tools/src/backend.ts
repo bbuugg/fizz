@@ -157,6 +157,7 @@ export function resolveShellSpawn(
 
 /** 本地执行：与改造前的 `runCommand` 同一套进程树终止 / 解码 / 截断语义，只返回原始结果 */
 async function localExec(command: string, cwd: string, opts: WorkspaceExecOptions): Promise<WorkspaceExecResult> {
+  if (opts.signal?.aborted) return { stdout: '', stderr: '', exitCode: null, reason: 'aborted', truncated: false }
   const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
     sandboxed: opts.sandbox !== undefined
   })
@@ -211,8 +212,15 @@ async function localExec(command: string, cwd: string, opts: WorkspaceExecOption
 
   return new Promise<WorkspaceExecResult>((resolve) => {
     let settled = false
+    let closed = false
+    let deferred: { reason: WorkspaceExecResult['reason']; exitCode?: number | null; error?: string } | undefined
     const finish = (reason: WorkspaceExecResult['reason'], exitCode?: number | null, error?: string): void => {
       if (settled) return
+      if (opts.waitForClose && !closed) {
+        // 取消 / 超时优先，随后到来的 exit 不能把它改写为普通退出。
+        if (!deferred || deferred.reason === 'exit') deferred = { reason, exitCode, error }
+        return
+      }
       settled = true
       clearTimeout(timer)
       opts.signal?.removeEventListener('abort', onAbort)
@@ -286,6 +294,11 @@ async function localExec(command: string, cwd: string, opts: WorkspaceExecOption
     })
     child.on('error', (err) => finish('error', null, err.message))
     child.on('exit', (code) => finish('exit', code))
+    child.on('close', (code) => {
+      closed = true
+      const result = deferred ?? { reason: 'exit' as const, exitCode: code }
+      finish(result.reason, result.exitCode, result.error)
+    })
   })
 }
 

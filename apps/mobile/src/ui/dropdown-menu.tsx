@@ -344,7 +344,7 @@ function DropdownMenuSubContent({
           className={cn(
             // 与主面板同一套液态玻璃外壳 + 边缘流光（滚动同样下放到内层）：
             // 子菜单是**另一个组件**（DropdownMenuSubContent），不会跟着 Content 一起改。
-            "relative z-[200] flex min-w-[8rem] origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
+            "relative z-[200] flex max-h-[min(var(--available-height,calc(100vh_-_2rem)),calc(100vh_-_2rem))] min-w-[8rem] origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
             glass.className,
             className
           )}

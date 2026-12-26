@@ -43,8 +43,9 @@ export default {
       return next()
     })
 
-    // 4) 声明设置项 / 面板（目前只读展示，不需要 import 任何前端代码）
-    ctx.ui.setting({ id: 'my-plugin.enabled-hint', title: '示例开关', type: 'boolean', default: true })
+    // 4) 设置项只在同目录 plugin.json 的 settings 里静态声明，例如：
+    //    "settings": [{ "id": "greeting", "title": "问候语", "type": "string", "default": "你好" }]
+    //    插件在 apply 里从 config?.greeting 读取；不需要在代码里注册设置项。
 
     // 5) 需要手动清理时：要么 ctx.effect(fn)，要么直接 return 一个清理函数
     // 工具 / 监听器 / effect 在插件卸载时会自动回收，通常不必手写

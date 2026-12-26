@@ -9,7 +9,6 @@
 import { useEffect, useState } from 'react'
 import { ClipboardPaste, Copy, History, ScrollText, Sparkles, SquareTerminal } from 'lucide-react'
 import type { ShellDetectResult } from '@fizz/shells'
-import { Switch } from '@fizz/ui/switch'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
   setTerminalCommandHistoryEnabled,
@@ -26,10 +25,10 @@ import {
   type TerminalScrollback
 } from '@fizz/agent-kit/shared/lib/terminal-prefs'
 import { setTerminalShell, useTerminalShell } from '@fizz/agent-kit/shared/lib/terminal-shell'
-import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
+import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
-import { SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
 
 /** 「跟随系统默认」在 ToggleGroup 里的取值（ToggleGroup 只收字符串，null 用哨兵代替） */
 const PLATFORM_DEFAULT = '__platform-default__'
@@ -66,152 +65,112 @@ export function TerminalTab({ app }: { app: AgentApp }) {
   }, [listTerminalShells])
 
   return (
-    <div className="space-y-6">
-      <SettingsSectionGroup title={tr('交互')}>
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Copy className="size-3.5" />
-          {tr('选中即复制')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('选中终端文字后自动复制。')}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch
-            id="terminal-copy-on-select"
-            checked={copyOnSelect}
-            onCheckedChange={setTerminalCopyOnSelect}
-          />
-          <label htmlFor="terminal-copy-on-select" className="text-xs text-muted-foreground">
-            {copyOnSelect ? tr('已开启') : tr('已关闭')}
-          </label>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <ClipboardPaste className="size-3.5" />
-          {tr('右键粘贴')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('选中文字时仍弹原菜单')}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch
-            id="terminal-paste-on-right-click"
-            checked={pasteOnRightClick}
-            onCheckedChange={setTerminalPasteOnRightClick}
-          />
-          <label htmlFor="terminal-paste-on-right-click" className="text-xs text-muted-foreground">
-            {pasteOnRightClick ? tr('已开启') : tr('已关闭')}
-          </label>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Sparkles className="size-3.5" />
-          {tr('命令预测')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr(
+    <SettingsPage>
+      <SettingsGroup title={tr('交互')}>
+        <SettingsSwitchRow
+          id="terminal-copy-on-select"
+          title={(
+            <span className="inline-flex items-center gap-1.5">
+              <Copy className="size-3.5 text-muted-foreground" />
+              {tr('选中即复制')}
+            </span>
+          )}
+          description={tr('选中终端文字后自动复制。')}
+          checked={copyOnSelect}
+          onCheckedChange={setTerminalCopyOnSelect}
+        />
+        <SettingsSwitchRow
+          id="terminal-paste-on-right-click"
+          title={(
+            <span className="inline-flex items-center gap-1.5">
+              <ClipboardPaste className="size-3.5 text-muted-foreground" />
+              {tr('右键粘贴')}
+            </span>
+          )}
+          description={tr('选中文字时仍弹原菜单')}
+          checked={pasteOnRightClick}
+          onCheckedChange={setTerminalPasteOnRightClick}
+        />
+        <SettingsSwitchRow
+          id="terminal-command-prediction"
+          title={(
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="size-3.5 text-muted-foreground" />
+              {tr('命令预测')}
+            </span>
+          )}
+          description={tr(
             isMobile
               ? '根据历史与常见命令给出补全建议。'
               : '根据历史与常见命令给出补全建议；→ 接受，Ctrl+↑/↓ 换选。'
           )}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch
-            id="terminal-command-prediction"
-            checked={commandPrediction}
-            onCheckedChange={setTerminalCommandPrediction}
-          />
-          <label htmlFor="terminal-command-prediction" className="text-xs text-muted-foreground">
-            {commandPrediction ? tr('已开启') : tr('已关闭')}
-          </label>
-        </div>
-      </section>
+          checked={commandPrediction}
+          onCheckedChange={setTerminalCommandPrediction}
+        />
+      </SettingsGroup>
 
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('历史与显示')}>
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <History className="size-3.5" />
-          {tr('记录命令历史')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('关闭后不再新增记录')}
-        </p>
-        <div className="flex items-center gap-3">
-          <Switch
-            id="terminal-command-history"
-            checked={commandHistoryEnabled}
-            onCheckedChange={setTerminalCommandHistoryEnabled}
-          />
-          <label htmlFor="terminal-command-history" className="text-xs text-muted-foreground">
-            {commandHistoryEnabled ? tr('已开启') : tr('已关闭')}
-          </label>
-        </div>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <ScrollText className="size-3.5" />
-          {tr('滚动缓冲')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('每个标签各占一份内存，别开太多')}
-        </p>
-        <Segmented
-          ariaLabel={tr('滚动缓冲')}
+      <SettingsGroup title={tr('历史与显示')}>
+        <SettingsSwitchRow
+          id="terminal-command-history"
+          title={(
+            <span className="inline-flex items-center gap-1.5">
+              <History className="size-3.5 text-muted-foreground" />
+              {tr('记录命令历史')}
+            </span>
+          )}
+          description={tr('关闭后不再新增记录')}
+          checked={commandHistoryEnabled}
+          onCheckedChange={setTerminalCommandHistoryEnabled}
+        />
+        <SettingsChoicePopover
+          title={tr('滚动缓冲')}
+          icon={<ScrollText className="size-3.5" />}
+          description={tr('每个标签各占一份内存，别开太多')}
+          valueLabel={tr('{n} 行', { n: scrollback })}
           value={String(scrollback)}
           // 选项只来自 TERMINAL_SCROLLBACK_OPTIONS，回填的值一定合法（prefs 里还有一道校验）
-          onChange={(v) => setTerminalScrollback(Number(v) as TerminalScrollback)}
+          onSelect={(v) => setTerminalScrollback(Number(v) as TerminalScrollback)}
           options={TERMINAL_SCROLLBACK_OPTIONS.map((n) => ({
             value: String(n),
             label: tr('{n} 行', { n })
           }))}
         />
-      </section>
+      </SettingsGroup>
 
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={tr('终端选择')}>
-      <section className="space-y-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <SquareTerminal className="size-3.5" />
-          {tr('默认终端')}
-        </div>
-        <p className="text-xs leading-4 text-muted-foreground">
-          {tr('只影响新开的终端')}
-        </p>
+      <SettingsGroup title={tr('终端选择')}>
         {shells === null ? (
-          <p className="text-xs text-muted-foreground">{tr('正在检测可用终端…')}</p>
+          <SettingsRow
+            icon={<SquareTerminal className="size-3.5" />}
+            title={tr('默认终端')}
+            description={tr('正在检测可用终端…')}
+          />
+        ) : shells.shells.length === 0 ? (
+          <SettingsRow
+            icon={<SquareTerminal className="size-3.5" />}
+            title={tr('默认终端')}
+            description={tr('宿主没提供可选的终端，只能用平台默认。')}
+          />
         ) : (
-          <Segmented
-            ariaLabel={tr('默认终端')}
+          <SettingsChoicePopover
+            title={tr('默认终端')}
+            icon={<SquareTerminal className="size-3.5" />}
+            description={tr('只影响新开的终端')}
+            valueLabel={shells.shells.find((shell) => shell.id === defaultShell)?.name ?? tr('跟随系统默认')}
             value={defaultShell ?? PLATFORM_DEFAULT}
-            onChange={(id) => setTerminalShell(id === PLATFORM_DEFAULT ? null : id)}
+            onSelect={(id) => setTerminalShell(id === PLATFORM_DEFAULT ? null : id)}
             options={[
               {
                 value: PLATFORM_DEFAULT,
-                label: tr('跟随系统默认'),
-                title: tr('使用宿主平台的默认终端')
+                label: tr('跟随系统默认')
               },
               ...shells.shells.map((shell) => ({
                 value: shell.id,
-                label: shell.name,
-                title: tr('默认使用 {name}', { name: shell.name })
+                label: shell.name
               }))
             ]}
           />
         )}
-        {shells !== null && shells.shells.length === 0 && (
-          <p className="text-xs text-muted-foreground">{tr('宿主没提供可选的终端，只能用平台默认。')}</p>
-        )}
-      </section>
-      </SettingsSectionGroup>
-    </div>
+      </SettingsGroup>
+    </SettingsPage>
   )
 }

@@ -36,3 +36,7 @@ apps/mobile/public/monaco-editor
 apps/extension/public/monaco-editor
 # mobile 的「server 托管」版产物（build --mode hosted → base=/m/），与 APK 的 dist/ 分家
 apps/mobile/dist-server
+# 内置插件只随包分发源码（用户手动安装时依赖装进用户级插件目录），不在仓库 plugins/ 里装依赖
+plugins/*/node_modules/
+
+.fizz-signing/

@@ -13,17 +13,21 @@ import type { AgentShortcutConfig } from '@fizz/agent-kit/shared/lib/shortcuts'
 export type SettingsTabId =
   | 'general'
   | 'appearance'
+  | 'notifications'
   | 'shortcuts'
   | 'voice'
   | 'terminal'
   | 'history'
   | 'container'
+  | 'remote-access'
+  | 'data'
+  | 'about'
   | 'ai-prefs'
   | 'subagents'
   | 'models'
   | 'acp'
+  | 'cli-agents'
   | 'mcp'
-  | 'browser'
   | 'skills'
   | 'plugins'
   | 'usage'
@@ -101,6 +105,12 @@ export interface SettingsCommonProps {
   shortcuts: AgentShortcutConfig[]
   onSaveShortcuts: (shortcuts: AgentShortcutConfig[]) => void
   onShortcutRecordingChange: (recording: boolean) => void
+}
+
+/** 设置项内部子页面的路由参数：`subpage` 由各页自行定义，`params` 传实体 id 等。 */
+export interface SettingsRouteProps {
+  subpage?: string
+  params?: Record<string, string>
 }
 
 /**

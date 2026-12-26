@@ -64,7 +64,7 @@ export interface GitRun {
 export type GitExec = (
   cwd: string,
   args: string[],
-  opts?: { timeoutMs?: number; signal?: AbortSignal; input?: string; onLine?: (line: string) => void }
+  opts?: { timeoutMs?: number; signal?: AbortSignal; input?: string; onLine?: (line: string) => void; /** 仅 cat-file blob：stdout 返回 base64，绝不能经 UTF-8 解码。 */ binary?: boolean }
 ) => Promise<GitRun>
 
 /**
@@ -159,13 +159,18 @@ export const localGitExec: GitExec = async (cwd, args, opts) => {
   const client = gitPanel(cwd, opts?.timeoutMs, opts?.signal)
   let stderrText = ''
   client.outputHandler((_command, _stdout, stderr) => {
-    _stdout?.on('data', (chunk: Buffer) => opts?.onLine?.(chunk.toString('utf8')))
+    if (!opts?.binary) _stdout?.on('data', (chunk: Buffer) => opts?.onLine?.(chunk.toString('utf8')))
     stderr?.on('data', (chunk: Buffer) => {
       stderrText += chunk.toString('utf8')
       opts?.onLine?.(chunk.toString('utf8'))
     })
   })
   try {
+    if (opts?.binary) {
+      if (args.length !== 3 || args[0] !== 'cat-file' || args[1] !== 'blob' || !/^[a-f0-9]{40,64}$/.test(args[2])) throw new Error('不支持的二进制 Git 命令')
+      const bytes: Buffer = await client.binaryCatFile(args.slice(1))
+      return { ok: true, stdout: bytes.toString('base64'), stderr: stderrText }
+    }
     const stdout = await client.raw(args)
     return { ok: true, stdout, stderr: stderrText }
   } catch (err) {

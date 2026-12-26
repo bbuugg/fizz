@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
-import { Eye, Loader2, Pencil, Save } from 'lucide-react'
+import { Eye, Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -38,6 +38,9 @@ import { FileContentView } from '@fizz/agent-kit/features/files/FileContentView'
 import { ConfirmDialog } from '@fizz/agent-kit/features/file-browser/browser-dialogs'
 import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
 import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-html-preview'
+import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
+import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   SaveFileDialog,
   type SaveFileResult
@@ -64,6 +67,8 @@ export function FileEditorDialog({
   onSaved?: (path?: string) => void
 }): React.JSX.Element {
   const { app } = useAppContext()
+  const t = useT()
+  const [monacoHeaderHost, setMonacoHeaderHost] = useState<HTMLDivElement | null>(null)
   const apiRef = useRef(app.api)
   apiRef.current = app.api
 
@@ -273,7 +278,8 @@ export function FileEditorDialog({
                 onWordWrapChange={setWordWrap}
                 lineNumbers={lineNumbers}
                 onChange={setContent}
-                showMonacoHeader={viewMode === 'edit'}
+                showMonacoHeader={Boolean(monacoHeaderHost)}
+                monacoHeaderHost={monacoHeaderHost}
                 showLanguageSelector
                 showCopyButton
               />
@@ -284,45 +290,23 @@ export function FileEditorDialog({
             <p className="shrink-0 text-xs text-amber-600">{error}</p>
           ) : null}
 
-          <div className="flex shrink-0 items-center justify-between gap-2">
-            {dualView ? (
-              <div className="flex items-center gap-0.5 rounded border border-border/70 p-0.5">
-                <Button
-                  size="sm"
-                  variant={viewMode === 'preview' ? 'secondary' : 'ghost'}
-                  className="h-6 gap-1 px-2 text-xs"
-                  aria-pressed={viewMode === 'preview'}
-                  onClick={() => setViewMode('preview')}
-                >
-                  <Eye className="size-3.5" />
-                  预览
-                </Button>
-                <Button
-                  size="sm"
-                  variant={viewMode === 'edit' ? 'secondary' : 'ghost'}
-                  className="h-6 gap-1 px-2 text-xs"
-                  aria-pressed={viewMode === 'edit'}
-                  onClick={() => setViewMode('edit')}
-                >
-                  <Pencil className="size-3.5" />
-                  源码
-                </Button>
-              </div>
-            ) : (
-              <span />
-            )}
-            <div className="flex items-center gap-2">
-              <Button data-dialog-dismiss="" variant="ghost" onClick={requestClose} disabled={saving}>
-                关闭
-              </Button>
-              <Button
-                onClick={() => void save()}
-                disabled={saving || loading || (!dirty && !untitled)}
-              >
-                {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-                {untitled ? '保存…' : '保存'}
-              </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button data-dialog-dismiss="" variant="ghost" onClick={requestClose} disabled={saving}>
+              {t('关闭')}
+            </Button>
+            {/* 语言 / 格式化 / 复制进入同一排，窄屏只横滚这组；右侧模式切换保持固定。 */}
+            <div className="flex min-w-0 flex-1 items-center overflow-x-auto no-scrollbar">
+              <div ref={setMonacoHeaderHost} className="ml-auto flex shrink-0 items-center" />
             </div>
+            <FileTextActions kind={previewKind} viewMode={viewMode} editable={editable}
+              lineNumbers={lineNumbers} wordWrap={wordWrap} saving={saving}
+              saveDisabled={loading || !editable || (!dirty && !untitled)} onSave={() => void save()} />
+            {dualView && (
+              <SegmentedToggle value={viewMode} onChange={setViewMode} options={[
+                { value: 'preview', label: t('预览'), icon: <Eye className="size-4" /> },
+                { value: 'edit', label: t('编辑源码'), icon: <Pencil className="size-4" /> }
+              ]} />
+            )}
           </div>
         </DialogContent>
       </Dialog>

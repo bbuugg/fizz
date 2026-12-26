@@ -35,6 +35,11 @@ describe('workspace picker icon contracts', () => {
     expect(text.slice(text.indexOf('ref={textRef}'), text.indexOf("style={{ left:"))).not.toContain('text-[0.85em]')
   })
 
+  it('手机宽度的工作区选择走底部抽屉，而不是 Popover', () => {
+    expect(source).toContain('drawer={isMobile}')
+    expect(source).toContain("drawerTitle={t('选择工作区')}")
+  })
+
   it('renders the pill selection badge while retaining an empty folder state', () => {
     expect(pill).toContain('current ? (')
     expect(pill).toContain('<WorkspaceBadge name={current.name} iconData={current.iconData}')

@@ -10,7 +10,8 @@ import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 export interface SegmentedOption<T extends string> {
   value: T
   label: string
-  icon: ReactNode
+  /** 传 icon 渲染纯图标格（24×24 + IconTip）；不传则渲染文字格 */
+  icon?: ReactNode
 }
 
 export function SegmentedToggle<T extends string>({
@@ -28,6 +29,24 @@ export function SegmentedToggle<T extends string>({
     <div className={cn('flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5', className)}>
       {options.map((option) => {
         const active = value === option.value
+        if (!option.icon) {
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(option.value)}
+              className={cn(
+                'flex h-6 items-center justify-center rounded-[4px] px-2.5 text-xs font-medium whitespace-nowrap transition-colors',
+                active
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {option.label}
+            </button>
+          )
+        }
         return (
           <IconTip key={option.value} label={option.label}>
             <button

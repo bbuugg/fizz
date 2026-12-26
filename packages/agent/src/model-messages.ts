@@ -18,7 +18,7 @@
 import type { FilePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
 import { isToolContentOutput } from '@fizz/contracts'
-import { STEP_CONTEXT_MARKER } from './step-context'
+import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
 
 /**
  * Agent 消息（渲染端历史的结构化镜像，与 `@fizz/contracts/types.AgentMessagePart`
@@ -95,7 +95,7 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
   const text = typeof message.content === 'string'
     ? message.content
     : message.content.find((part) => part.type === 'text')?.text ?? ''
-  return !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER)
+  return !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER) && !text.startsWith(LOOP_GUARD_MARKER)
 }
 
 export function compactionSummaryMessage(text: string): ModelMessage {

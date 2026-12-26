@@ -24,6 +24,9 @@
       /* `@/*` 指本 app 自己的 `src/`（外壳在 `src/app/`，与 web / desktop 各一份） */
       "@/*": ["./src/*"],
       "@fizz/agent-kit/features/chat/ModelPicker": ["./src/app/layout/MobileModelPicker.tsx"],
+      "@fizz/agent-kit/features/chat/BranchPicker": ["./src/app/layout/MobileBranchPicker.tsx"],
+      "@fizz/agent-kit/features/settings/CliAgentsTab": ["../../packages/agent-kit/src/features/settings/CliAgentsTab.tsx"],
+      "@fizz/agent-kit/features/settings/*": ["./src/features/settings/*"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
       "@fizz/agent-kit": ["../../packages/agent-kit/src/index.ts"],
       "@fizz/ui/*": ["./src/ui/*"],

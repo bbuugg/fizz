@@ -19,15 +19,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import {
-  Download,
   Eye,
   FolderSearch,
-  Hash,
-  Loader2,
   Pencil,
   RefreshCw,
-  Save,
-  WrapText
 } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { t } from '@fizz/i18n'
@@ -37,11 +32,11 @@ import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedTogg
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import {
-  setLineNumbers,
   setWordWrap,
   useLineNumbers,
   useWordWrap
 } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
+import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
 import {
   previewKindOf,
   isEditable,
@@ -50,11 +45,11 @@ import {
 } from '@fizz/agent-kit/shared/lib/preview'
 import { parseUnifiedDiff } from '@fizz/agent-kit/shared/lib/diff'
 import { diffRefreshIsNoop } from '@fizz/agent-kit/features/files/git-diff-tab'
+import { isImageDiffPath } from '@fizz/agent-kit/features/git/image-diff-state'
 import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import type { FilePanelTab } from '@fizz/agent-kit/shared/lib/panel-session'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { FilesPanelFileBody } from '@fizz/agent-kit/features/files/FilesPanelFileBody'
 import { FilesPanelOverlays } from '@fizz/agent-kit/features/files/FilesPanelOverlays'
 import { refreshDiffsChannel } from '@fizz/agent-kit/features/files/file-preview-bridge'
@@ -62,6 +57,7 @@ import { fileRevealChannel, type FileRevealTarget } from '@fizz/agent-kit/featur
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { workspaceSource, type FilesSource } from '@fizz/agent-kit/features/files/files-source'
 import { documentReloadTarget, fileTransferActions } from '@fizz/agent-kit/features/files/file-document-actions'
+import { planFileReload, preloadImage } from '@fizz/agent-kit/features/files/file-refresh'
 import {
   SaveFileDialog,
   type SaveFileDirSource,
@@ -92,7 +88,7 @@ export function FileDocumentTab({
   /** SidePanel 请求刷新时递增；复用文件自身未保存保护与重新读取逻辑 */
   reloadNonce?: number
   source?: FilesSource
-  onOpenInFiles?: () => void
+  onOpenInFiles?: (line: number) => void
   /** 右键「添加文本 / 选区到会话」（会话标签传；文件管理器等宿主不传） */
   onInsertSnippet?: (snippet: EditorSnippet) => void
   /** 临时文件草稿保存成功：把当前标签落成真实路径 */
@@ -114,6 +110,11 @@ export function FileDocumentTab({
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const reloadRef = useRef<() => void>(() => {})
   const diffSeqRef = useRef(0)
+  /** 读盘回来时拿最新标签状态（判断读盘期间用户有没有又编辑 / 标签是否已换路径） */
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  /** 连点多次刷新时只让最后一次响应写回 */
+  const reloadSeqRef = useRef(0)
   /** GitPanel 轮询发来的刷新命令（nonce 变化时重拉 diff） */
   const [diffRefreshNonce, setDiffRefreshNonce] = useState(0)
   const refreshCmd = refreshDiffsChannel.use(panelKey)
@@ -126,9 +127,8 @@ export function FileDocumentTab({
   const fileName = draft ? draft.name : (tab.path.split('/').pop() ?? tab.path)
   const kind = isDiff ? null : previewKindOf(fileName)
   /**
-   * 纯源码（kind=null）没有预览形态，一律按编辑态处理。
-   * 兼容早期把这类标签的 viewMode 初始化成 'preview' 的现场 —— 否则 Monaco 的 header
-   * （语言选择器 / 行号 / 换行 / 保存）永远藏着（用户报的「打开 sh 脚本没有语言选择」）。
+   * 普通源码新标签默认编辑，但仍允许用户切到只读预览；这里保留已打开标签的选择，
+   * 不能每次渲染都按默认值覆盖。没有双形态的类型（媒体 / 二进制）不提供模式切换。
    */
   const viewMode = !isDiff && !hasDualView(kind) ? 'edit' : tab.viewMode
   const dirty = !isDiff && tab.content !== tab.savedContent
@@ -170,7 +170,7 @@ export function FileDocumentTab({
   /** 工作区 git diff：序号丢弃过期响应，原文没变就不动 state（轮询静默刷新） */
   useEffect(() => {
     const currentApp = appRef.current
-    if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId) return
+    if (!isDiff || tab.diff?.commit || !currentApp || !workspaceId || isImageDiffPath(tab.path)) return
     const seq = ++diffSeqRef.current
     void currentApp.gitDiff(workspaceId, tab.path, tab.diff?.staged ?? false, tab.diff?.repo).then((result) => {
       if (diffSeqRef.current !== seq) return
@@ -189,12 +189,12 @@ export function FileDocumentTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.path, tab.diff?.staged, tab.diff?.commit, tab.diff?.repo, isDiff, workspaceId, diffRefreshNonce])
 
-  /** 脏文件关标签先确认（登记到通用关闭守卫表，SidePanel 的 × 会 await 它）；临时文件草稿直接关闭 */
+  /** 未落盘的草稿和有改动的文件都要先确认，再关闭标签。 */
   useEffect(() => {
     if (isDiff) return
     return registerTabCloseGuard(tabKey, {
       beforeClose: () => {
-        if (isDraft || tab.content === tab.savedContent) return 'close'
+        if (!unsaved) return 'close'
         return confirm({
           title: tr('丢弃未保存的改动？'),
           description: tr('「{name}」有未保存的改动，关掉后这些改动会丢失。', { name: fileName }),
@@ -203,7 +203,7 @@ export function FileDocumentTab({
         }).then((ok) => (ok ? 'close' : 'cancel'))
       }
     })
-  }, [tabKey, isDiff, isDraft, tab.content, tab.savedContent, fileName, confirm, tr])
+  }, [tabKey, isDiff, unsaved, fileName, confirm, tr])
 
   const saveDirSource = useMemo<SaveFileDirSource | null>(() => {
     if (!fsSource) return null
@@ -289,7 +289,11 @@ export function FileDocumentTab({
     }
   }
 
-  const reload = async (): Promise<void> => {
+  /**
+   * 刷新按钮：与文件面板标签条的刷新同一口径 —— **无感刷新**，不置 loading / mediaLoading、
+   * 不清空当前内容，新内容到手才原地替换；内容没变不动 state，失败只 toast 并保留旧内容。
+   */
+  const reload = async (confirmedContent?: string): Promise<void> => {
     const target = documentReloadTarget(tab.diff)
     if (target === null) return
     if (target === 'diff') {
@@ -297,20 +301,47 @@ export function FileDocumentTab({
       return
     }
     if (!fsSource) return
+    const startedClean = tab.content === tab.savedContent
+    const seq = ++reloadSeqRef.current
+    const isLatest = (): boolean => reloadSeqRef.current === seq
+    const fail = (err: unknown): void => {
+      toast.error(tr('刷新失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
+    }
     if (isMediaKind(kind)) {
-      patch({ mediaLoading: true })
-      const url = await fsSource.mediaUrl(tab.path)
-      patch({ mediaUrl: url, mediaLoading: false })
+      try {
+        const url = await fsSource.mediaUrl(tab.path)
+        if (!isLatest()) return
+        if (!url) {
+          fail(new Error(tr('预览加载失败')))
+          return
+        }
+        // 图片先把新 URL 解码好再换，避免 src 一换先闪一帧空白
+        if (kind === 'image') await preloadImage(url)
+        if (!isLatest()) return
+        patch({ mediaUrl: url, mediaLoading: false, error: null })
+      } catch (err) {
+        if (!isLatest()) return
+        fail(err)
+      }
       return
     }
-    patch({ loading: true, error: null })
     try {
       const file = await fsSource.read(tab.path)
-      const content = file?.content ?? ''
-      patch({ content, savedContent: content, loading: false })
+      if (!isLatest()) return
+      const latest = tabRef.current
+      if (latest.path !== tab.path) return
+      const overwriteDirty = confirmedContent !== undefined && !startedClean
+      const outcome = planFileReload(latest, file?.content ?? null, {
+        overwriteDirty,
+        ...(confirmedContent !== undefined ? { confirmedContent } : {})
+      })
+      if (outcome.kind === 'read-error') return fail(new Error(tr('文件读取失败，已保留原内容')))
+      if (outcome.kind === 'keep-edits') return
+      if (outcome.kind === 'apply') patch(outcome.patch)
       toast.success(tr('已刷新 {name}', { name: fileName }))
     } catch (err) {
-      patch({ loading: false, error: err instanceof Error ? err.message : String(err) })
+      if (!isLatest()) return
+      fail(err)
     }
   }
 
@@ -326,7 +357,7 @@ export function FileDocumentTab({
   }, [reloadNonce])
 
   const remoteWorkspace = !!workspaceId && !!app?.workspaces.find((w) => w.id === workspaceId)?.remote
-  const { reveal: canReveal, download: canDownload } = fileTransferActions({
+  const { reveal: canReveal } = fileTransferActions({
     reveal: !!fsSource?.revealInFileManager,
     download: !!fsSource?.download,
     hostReveal: !!getAgentHostOrNull()?.revealInFileManager
@@ -397,14 +428,14 @@ export function FileDocumentTab({
   // diff 的刷新并入文件头；普通文件仍保留原有工具条，无操作时不留空白行。
   const showToolbar = !isDiff && (
     reloadButton !== null ||
-    canReveal || canDownload ||
-    (editable && viewMode === 'edit') ||
+    canReveal ||
+    editable ||
     viewModeToggle !== null
   )
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={handleKeyDown}>
-      {/* 工具条分两组：刷新 / 定位 / 下载靠左（「把文件交给外面」），
+      {/* 工具条分两组：刷新 / 定位靠左，下载留在文件列表菜单中，
           行号 / 换行 / 保存 / 视图切换靠右（「怎么显示与编辑这个文件」）。 */}
       {showToolbar && <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto px-2 no-scrollbar">
         {reloadButton}
@@ -421,60 +452,12 @@ export function FileDocumentTab({
             </Button>
           </IconTip>
         )}
-        {!isDiff && !isDraft && canDownload && (
-          <IconTip label={tr('下载')}>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="size-7! text-muted-foreground"
-              aria-label={tr('下载')}
-              onClick={() => void fsSource?.download?.(tab.path, fileName)}
-            >
-              <Download />
-            </Button>
-          </IconTip>
-        )}
         {/* 把剩下的按钮推到右边 */}
         <div className="ml-auto" />
-        {editable && viewMode === 'edit' && (
-          <>
-            <IconTip label={lineNumbers ? tr('隐藏行号') : tr('显示行号')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', lineNumbers ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('切换行号')}
-                aria-pressed={lineNumbers}
-                onClick={() => setLineNumbers(!lineNumbers)}
-              >
-                <Hash />
-              </Button>
-            </IconTip>
-            <IconTip label={wordWrap === 'on' ? tr('关闭自动换行（Alt+Z）') : tr('开启自动换行（Alt+Z）')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', wordWrap === 'on' ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('切换自动换行')}
-                aria-pressed={wordWrap === 'on'}
-                onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-              >
-                <WrapText />
-              </Button>
-            </IconTip>
-            <IconTip label={getAgentHostOrNull()?.platform === 'web' ? tr('保存') : tr('保存（Ctrl+S）')}>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className={cn('size-7!', unsaved ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={tr('保存')}
-                disabled={(!unsaved && !isDraft) || tab.saving}
-                onClick={() => void save()}
-              >
-                {tab.saving ? <Loader2 className="animate-spin" /> : <Save />}
-              </Button>
-            </IconTip>
-          </>
+        {editable && (
+          <FileTextActions kind={kind} viewMode={viewMode} editable={editable}
+            lineNumbers={lineNumbers} wordWrap={wordWrap}
+            saving={tab.saving} saveDisabled={!unsaved && !isDraft} onSave={() => void save()} />
         )}
         {viewModeToggle}
       </div>}
@@ -485,6 +468,7 @@ export function FileDocumentTab({
         编辑区高度塌陷（用户报的「文件预览高度不对」就是这么来的）。
       */}
       <FilesPanelFileBody
+        imageSource={app?.api && workspaceId ? { api: app.api, workspaceId, repo: tab.diff?.repo, refreshKey: diffRefreshNonce } : undefined}
         activeTab={openTab}
         diffTab={diffTab}
         diffHeaderStart={isDiff ? reloadButton : undefined}
@@ -504,7 +488,11 @@ export function FileDocumentTab({
       <FilesPanelOverlays
         pendingReload={pendingReload}
         onCloseReload={() => setPendingReload(null)}
-        onConfirmReload={() => { setPendingReload(null); void reload() }}
+        onConfirmReload={() => {
+          const confirmedContent = tabRef.current.content
+          setPendingReload(null)
+          void reload(confirmedContent)
+        }}
         imageZoomSrc={imageZoomSrc}
         fileName={fileName}
         onImageZoomOpenChange={(open) => { if (!open) setImageZoomSrc(null) }}

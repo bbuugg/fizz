@@ -55,6 +55,12 @@ export interface OrchestrationDispatch {
   agentId: string
   /** 当前 / 最近一轮的状态；`completed` 只代表这一轮结束，进程可能仍存活 */
   status: OrchestrationDispatchStatus
+  /** 已绑定任务，尚未向接管的终端提交首条指令。 */
+  awaitingInstruction?: boolean
+  /** 本轮第一条消息，避免追问时回放之前的轮次。 */
+  roundMessageId?: string
+  /** 未收到显式完成事件，仅由持续输出空闲推断。 */
+  inferredCompletion?: boolean
   startedAt: number
   /** 终端来源：managed = 编排层启动；adopted = worker_adopt 接管已有终端（缺省按 managed 处理） */
   origin?: 'managed' | 'adopted'

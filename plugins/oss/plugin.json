@@ -4,5 +4,89 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "提供 upload_to_oss 工具，把工作区文件传到 S3 兼容对象存储（OSS / COS / R2 / MinIO）并生成分享链接"
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "提供 upload_to_oss 工具，把工作区文件传到 S3 兼容对象存储（OSS / COS / R2 / MinIO）并生成分享链接",
+  "settings": [
+    {
+      "id": "enableTools",
+      "title": "提供 upload_to_oss 工具",
+      "type": "boolean",
+      "default": true,
+      "description": "开启后模型可以调用 upload_to_oss 把工作区里的文件传上去并拿到直链"
+    },
+    {
+      "id": "endpoint",
+      "title": "S3 兼容 Endpoint",
+      "type": "string",
+      "placeholder": "https://s3.oss-cn-hangzhou.aliyuncs.com",
+      "description": "要带 s3. 前缀的 S3 兼容地址（阿里云 OSS）；腾讯云 COS 形如 https://cos.ap-guangzhou.myqcloud.com，Cloudflare R2 形如 https://<账号>.r2.cloudflarestorage.com，MinIO 填你自己的地址"
+    },
+    {
+      "id": "region",
+      "title": "Region",
+      "type": "string",
+      "placeholder": "cn-hangzhou",
+      "description": "OSS / COS 填地域 ID；Cloudflare R2 填 auto；MinIO 常见 us-east-1"
+    },
+    {
+      "id": "bucket",
+      "title": "Bucket",
+      "type": "string",
+      "placeholder": "my-bucket"
+    },
+    {
+      "id": "accessKeyId",
+      "title": "AccessKey ID",
+      "type": "string",
+      "description": "建议用只授予该桶读写权限的 RAM 子账号，不要用主账号 AK"
+    },
+    {
+      "id": "secretAccessKey",
+      "title": "AccessKey Secret",
+      "type": "string",
+      "secret": true,
+      "description": "落盘经 SecretBox 加密，明文不回传浏览器"
+    },
+    {
+      "id": "publicBaseUrl",
+      "title": "公网访问基址",
+      "type": "string",
+      "placeholder": "https://my-bucket.oss-cn-hangzhou.aliyuncs.com",
+      "description": "桶的公网可读地址（或你自己的 CDN 域名），用于生成可公开访问的文件分享链接"
+    },
+    {
+      "id": "keyPrefix",
+      "title": "对象键前缀",
+      "type": "string",
+      "default": "fizz/",
+      "placeholder": "fizz/",
+      "description": "上传文件的键前缀，默认 fizz/"
+    },
+    {
+      "id": "verifyPublicRead",
+      "title": "上传后回读校验",
+      "type": "boolean",
+      "default": true,
+      "description": "上传完立刻 GET 一次公网地址，取不到就当场报错，避免生成不可访问的分享链接"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "OSS upload",
+      "description": "Provides the upload_to_oss tool to upload workspace files to S3-compatible object storage (OSS / COS / R2 / MinIO) and generate share links",
+      "settings.enableTools.title": "Provide the upload_to_oss tool",
+      "settings.enableTools.description": "When enabled, the model can call upload_to_oss to upload workspace files and get a link",
+      "settings.endpoint.description": "S3-compatible URL (Aliyun OSS with s3. prefix); Tencent COS looks like https://cos.ap-guangzhou.myqcloud.com, Cloudflare R2 like https://<account>.r2.cloudflarestorage.com, for MinIO enter your own URL",
+      "settings.region.description": "OSS / COS: region ID; Cloudflare R2: auto; MinIO: commonly us-east-1",
+      "settings.accessKeyId.description": "Use a RAM sub-account scoped to read/write on this bucket only, not the root account AK",
+      "settings.secretAccessKey.description": "Encrypted with SecretBox on disk; plaintext is never sent back to the browser",
+      "settings.publicBaseUrl.title": "Public base URL",
+      "settings.publicBaseUrl.description": "Public base address of the bucket (or your CDN domain), used to build publicly accessible share links",
+      "settings.keyPrefix.title": "Object key prefix",
+      "settings.keyPrefix.description": "Prefix for uploaded object keys, default fizz/",
+      "settings.verifyPublicRead.title": "Verify public read after upload",
+      "settings.verifyPublicRead.description": "Immediately GET the public URL after upload and fail on error, avoiding broken share links"
+    }
+  }
 }

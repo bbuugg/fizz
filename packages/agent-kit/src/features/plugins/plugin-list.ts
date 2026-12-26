@@ -5,13 +5,14 @@
  * 或者「打开错的面」，在界面上很难一眼看出来。渲染在 `PluginsSidebar.tsx`，判定全在这里。
  */
 import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
+import { localizePluginText, type PluginClientLanguage } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 
 /** 列表里的一行 = 一个插件 */
 export interface PluginListEntry {
   pluginId: string
   /** 插件名（清单里的 `name`，服务端原样带回） */
   name: string
-  /** 插件图标（`ctx.ui.icon` 或清单 `icon`）；没有就回退 Puzzle */
+  /** 插件图标（清单 `icon`）；没有就回退 Puzzle */
   icon?: string
   /** 插件说明（清单 `description`）；没写就不渲染第二行 */
   description?: string
@@ -47,11 +48,14 @@ function lowest(
  *
  * 「点开谁」：`order` 最小的 `view` 面。
  */
-export function pluginListOf(surfaces: PluginSurfaceView[]): PluginListEntry[] {
+export function pluginListOf(
+  surfaces: PluginSurfaceView[],
+  language: PluginClientLanguage = 'zh'
+): PluginListEntry[] {
   const groups = new Map<string, PluginSurfaceView[]>()
-  // `placement: 'sidebar'` 的面属于活动栏独立入口（client.activity），不出现在「插件」列表里
+  // `sidebar` / `sidePanel` / `composer` 面都不是主区域默认页，不出现在「插件」列表里
   for (const surface of surfaces) {
-    if (surface.placement === 'sidebar') continue
+    if (surface.placement === 'sidebar' || surface.placement === 'sidePanel' || surface.placement === 'composer') continue
     const list = groups.get(surface.pluginId)
     if (list) list.push(surface)
     else groups.set(surface.pluginId, [surface])
@@ -68,19 +72,88 @@ export function pluginListOf(surfaces: PluginSurfaceView[]): PluginListEntry[] {
     )
     // 图标 / 说明 / 版本取「任一面上带的那份」：服务端在每个面上都塞了同一份，取第一个即可
     const icon = list.find((s) => s.pluginIcon)?.pluginIcon
-    const description = list.find((s) => s.pluginDescription)?.pluginDescription
+    const rawDescription = list.find((s) => s.pluginDescription)?.pluginDescription
+    const i18n = list.find((s) => s.pluginI18n)?.pluginI18n
+    const description = rawDescription !== undefined || i18n
+      ? localizePluginText(i18n, language, 'description', rawDescription) || undefined
+      : undefined
     const version = list.find((s) => s.pluginVersion)?.pluginVersion
     entries.push({
       pluginId,
-      name: target.pluginName || pluginId,
+      name: localizePluginText(i18n, language, 'name', target.pluginName || pluginId),
       ...(icon ? { icon } : {}),
       ...(description ? { description } : {}),
       ...(version ? { version } : {}),
-      target,
+      target: {
+        ...target,
+        title: localizePluginText(i18n, language, `surface.${target.id}.title`, target.title)
+      },
       rank
     })
   }
 
   // 稳定排序：没写 order 的（rank = Infinity）保持服务端给的顺序
+  return entries.sort((a, b) => a.rank - b.rank)
+}
+
+/**
+ * 手机端「插件中心」入口列表（与桌面 `pluginListOf` 分开，桌面列表口径不变）。
+ *
+ * 手机没有活动栏，`client.activity` 的图标入口也不能靠活动栏点出来，所以这里必须收编
+ * `client.activity` 对应的面。默认面优先级：
+ * 1. `pluginActivity.surfaceId` 指定的那一面（如 `api-client` 的 `sidebar` 面、`redis` 的 `connections`）；
+ *    注意不能落到普通 `tab` 面（如 `api-client` 的 `request` 面是给 `ctx.openView` 传参开子页用的，
+ *    没参数直接打开是错页）。
+ * 2. 清单里带 `pluginActivity` 为空但插件仍有 `placement: 'sidebar'` 的面（例如桌面把活动图标
+ *    加进了 `hiddenActivities`：手机端本就没有活动图标，主界面仍是那个侧栏面）。
+ * 3. 非 `sidebar` 的 `view` 面中 `order` 最小者（普通插件，同桌面口径）。
+ */
+export function mobilePluginListOf(
+  surfaces: PluginSurfaceView[],
+  language: PluginClientLanguage = 'zh'
+): PluginListEntry[] {
+  const groups = new Map<string, PluginSurfaceView[]>()
+  for (const surface of surfaces) {
+    if (surface.kind !== 'view') continue
+    const list = groups.get(surface.pluginId)
+    if (list) list.push(surface)
+    else groups.set(surface.pluginId, [surface])
+  }
+
+  const entries: PluginListEntry[] = []
+  for (const [pluginId, list] of groups) {
+    const activitySurfaceId = list.find((s) => s.pluginActivity)?.pluginActivity?.surfaceId
+    const byActivity = activitySurfaceId
+      ? list.find((s) => s.id === activitySurfaceId)
+      : undefined
+    const sidebarSurfaces = list.filter((s) => s.placement === 'sidebar')
+    const tabSurfaces = list.filter((s) => s.placement !== 'sidebar' && s.placement !== 'sidePanel' && s.placement !== 'composer')
+    const target =
+      byActivity ??
+      lowest(sidebarSurfaces, 'view') ??
+      lowest(tabSurfaces, 'view')
+    if (!target) continue
+
+    const icon = list.find((s) => s.pluginIcon)?.pluginIcon
+    const rawDescription = list.find((s) => s.pluginDescription)?.pluginDescription
+    const i18n = list.find((s) => s.pluginI18n)?.pluginI18n
+    const description = rawDescription !== undefined || i18n
+      ? localizePluginText(i18n, language, 'description', rawDescription) || undefined
+      : undefined
+    const version = list.find((s) => s.pluginVersion)?.pluginVersion
+    entries.push({
+      pluginId,
+      name: localizePluginText(i18n, language, 'name', target.pluginName || pluginId),
+      ...(icon ? { icon } : {}),
+      ...(description ? { description } : {}),
+      ...(version ? { version } : {}),
+      target: {
+        ...target,
+        title: localizePluginText(i18n, language, `surface.${target.id}.title`, target.title)
+      },
+      rank: target.order ?? Number.POSITIVE_INFINITY
+    })
+  }
+
   return entries.sort((a, b) => a.rank - b.rank)
 }

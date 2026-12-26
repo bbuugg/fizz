@@ -3,7 +3,7 @@
  * 之间传信号 —— 两者不在同一棵可直接传 props 的树里，事件是最省事的解耦方式）。
  *
  * - `voiceStart` / `voiceStop`：按住说话语音快捷键 —— app-shell 监听到快捷键后向
- *   Composer 广播，Composer 把信号转成对 `useVoiceInput` 的 start / stop 调用。
+ *   Composer 广播，Composer 把信号转成对 `useVoiceCapture` 的 start / stop 调用。
  *   `detail` 带**焦点组正在显示的那个标签 key**（见 `VoiceShortcutDetail`）：分屏时
  *   两栏各有一个 Composer 都挂着监听，不带这一项就会两边同时开麦。
  * - `titleAction`：自定义标题栏（desktop 宿主，另一棵 React 树）上的功能按钮 ——

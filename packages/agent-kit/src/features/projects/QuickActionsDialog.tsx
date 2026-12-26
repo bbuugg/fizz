@@ -20,7 +20,7 @@
  * 不再钉死固定高度 —— 只有一两条快捷功能时，定高会在底部留一大块空白。
  * 高度变化（加载完 / 加一条）由 `DialogContent` 的
  * `useHeightTransition` 补一段过渡（与选择器面板同一份，见 `height-transition.ts`），
- * 不会「啪」地跳；超过封顶之后只有列表区内部滚动。
+ * 不会「啪」地跳；超过封顶之后只有列表区内部滚动，添加按钮在列表外的固定底栏。
  * 外层 `min-h-0` 不能删：DialogContent 是 grid，grid 子项默认 `min-height: auto`，
  * 不给 0 的话这个 `flex-1` 容器宁可顶破 `max-h-*` 也不交出高度，列表滚不起来。
  *
@@ -294,7 +294,7 @@ export function QuickActionsDialog({
 
           {/* 列表区：`min-h-0 flex-1` + 内部滚动（见文件头「排版」）。
               `data-dialog-scroll`：滚动条贴弹窗右沿，且没条时右侧也留满 16px（见 styles.css）。 */}
-          <div data-dialog-scroll="" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-1">
+          <div data-quick-actions-list data-dialog-scroll="" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pt-1">
             {rows.length === 0 ? (
               <Empty className="border border-border/70 py-8">
                 <EmptyHeader>
@@ -314,7 +314,7 @@ export function QuickActionsDialog({
                   moveTo={moveTo}
                   onDragEnd={() => void commitOrder()}
                   /* 带边框的卡片外壳（与改版前一致）；行容器与把手来自 `SortableRow` */
-                  className="border border-border/70 px-2 py-1.5"
+                  className="shrink-0 border border-border/70 px-2 py-1.5"
                 >
                   <ActionRow
                     action={action}
@@ -325,6 +325,8 @@ export function QuickActionsDialog({
                 </SortableRow>
               ))
             )}
+          </div>
+          <div data-quick-actions-footer data-slot="dialog-footer" className="shrink-0 border-t border-border pt-3">
             <Button
               variant="outline"
               disabled={busy}
@@ -348,7 +350,7 @@ export function QuickActionsDialog({
       */}
       <Dialog open={draft !== null} onOpenChange={(next) => (next ? undefined : setDraft(null))}>
         <DialogContent
-          className="flex max-h-[min(480px,85dvh)] flex-col overflow-hidden sm:max-w-[480px]"
+          className="flex max-h-[min(480px,85dvh)] flex-col overflow-hidden sm:max-w-md"
           // 编辑弹窗同样不自动聚焦：下面的名称输入框也不挂 autoFocus
           initialFocus={false}
         >

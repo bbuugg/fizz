@@ -8,13 +8,15 @@
  */
 import { triggerDomain } from '@/lib/server/state'
 import { fireTriggerNow } from '@/lib/server/scheduler'
-import { jsonError } from '@/app/api/_lib/auth'
+import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 
 type Ctx = { params: Promise<{ id: string }> }
 
-export async function POST(_request: Request, { params }: Ctx) {
+export async function POST(request: Request, { params }: Ctx) {
   const { id } = await params
   if (!triggerDomain.getTrigger(id)) return jsonError(404, '定时任务不存在')
-  fireTriggerNow(id)
+  const body = await parseJsonBody<{ taskId?: string }>(request)
+  if (body?.taskId !== undefined && !/^[a-zA-Z0-9-]{8,80}$/.test(body.taskId)) return jsonError(400, '任务 id 非法')
+  try { fireTriggerNow(id, body?.taskId) } catch (err) { return jsonError(409, err instanceof Error ? err.message : String(err)) }
   return Response.json({ ok: true })
 }

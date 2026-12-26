@@ -1,7 +1,7 @@
 /**
  * 防止组内失败使整个过程折叠条标红或在收起时显示失败数，同时保留思考态动效和工具卡头部布局。
  *
- * 两处的停止钮都是 `icon-xs`（`size-6`，24px），图标在按钮内居中。分组抬头里的停止钮
+ * 两处的停止钮都是 `size-5`（20px），与工具标题行文字行高一致，图标在按钮内居中。分组抬头里的停止钮
  * 必须落在展开 / 折叠箭头左侧，且不能嵌真 `<button>`（触发区本身是 `<button>`）。
  *
  * 静态渲染只检查布局约束，不把类名断言当成浏览器像素验证；无需 DOM 环境。
@@ -44,7 +44,7 @@ describe('过程折叠条抬头与工具卡头部同一套居中', () => {
     )
     const stop = html.match(/<span\b[^>]*role="button"[^>]*aria-label="停止"[^>]*>([\s\S]*?)<\/span>/)
     expect(stop).not.toBeNull()
-    expect(stop![0]).toContain('size-6')
+    expect(stop![0]).toContain('size-5')
     expect(stop![0]).toContain('shrink-0')
     const icon = stop![1]!.match(/<svg\b[^>]*>/)?.[0]
     expect(icon).toContain('size-3')

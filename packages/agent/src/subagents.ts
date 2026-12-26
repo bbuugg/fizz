@@ -25,7 +25,9 @@
  * 工具已全部放开（读 / 写 / 搜索 / 命令 / 联网 / 技能），权限仍由父轮的权限档统一裁决
  * （`readonly` / `confirm` / `full`），子智能体不是绕过审批的后门。
  */
-import { stepCountIs, streamText, type ToolSet } from 'ai'
+import { streamText, type ToolSet } from 'ai'
+import { guardStream, LoopGuard } from './loop-guard'
+import type { LoopGuardSettings } from '@fizz/contracts'
 import { z } from 'zod'
 import {
   buildAgentTools,
@@ -589,6 +591,7 @@ function recordSubagentUsage(stats: DelegationStats, id: string, usage: unknown)
 // ---------- 派活工具 ----------
 
 export interface BuildDelegationToolsOptions {
+  loopGuard?: LoopGuardSettings
   workspacePath: string
   workspaceName: string
   /**
@@ -1065,6 +1068,8 @@ export function buildDelegationTools(
             for (const off of parentLinks) off()
           }
           const signal = combined.signal
+          const guard = new LoopGuard(opts.loopGuard)
+          const stream = guardStream(guard, maxSteps, signal)
           try {
             const result = streamText({
               model: model as never,
@@ -1090,8 +1095,10 @@ export function buildDelegationTools(
                 }
               ],
               tools: tools as ToolSet,
-              stopWhen: stepCountIs(maxSteps),
-              abortSignal: signal
+              onStepEnd: step => guard.recordStep(step.content),
+              prepareStep: ({ messages }) => ({ messages: guard.prepare(messages) }),
+              stopWhen: stream.stopWhen,
+              abortSignal: stream.abortSignal
             })
             for await (const part of result.fullStream) {
               const p = part as Record<string, unknown>
@@ -1102,10 +1109,14 @@ export function buildDelegationTools(
               const chunk =
                 typeof p.text === 'string' ? p.text : typeof p.textDelta === 'string' ? p.textDelta : ''
               if (p.type === 'text-delta') {
-                if (chunk) {
-                  prose.push(chunk)
-                  opts.emit({ type: 'subagent-event', toolCallId, event: { type: 'text-delta', delta: chunk } })
+                const delta = stream.text(chunk)
+                if (delta) {
+                  prose.push(delta)
+                  opts.emit({ type: 'subagent-event', toolCallId, event: { type: 'text-delta', delta } })
                 }
+                if (stream.interrupted) break
+              } else if (p.type === 'finish-step') {
+                stream.finishStep(p.usage)
               } else if (p.type === 'start-step') {
                 // 步与步之间的正文要断开：上一步的最后一句和下一步的第一句会粘成一行
                 if (prose.length) prose.push('\n\n')
@@ -1158,8 +1169,13 @@ export function buildDelegationTools(
                 })
               }
             }
-            const usage = await Promise.resolve(result.totalUsage).catch(() => undefined)
-            recordSubagentUsage(opts.stats, id, usage)
+            // 文本被截断时流没有 finish 帧，不等可能永不 resolve 的 totalUsage。
+            const usage = stream.interrupted ? undefined : await Promise.resolve(result.totalUsage).catch(() => undefined)
+            recordSubagentUsage(opts.stats, id, usage ?? stream.usage ?? {})
+            if (guard.stop) {
+              log?.(`检测到循环，已停止：${guard.stop.stopReason}`, 'warn')
+              return done('failed', 'Repeated output without progress. Change the approach before delegating again.')
+            }
             const finalText = (await Promise.resolve(result.text).catch(() => '')).trim()
             /** 最后一步的正文（正常收尾时就是它）；为空才退到整段累积（见 `prose` 的注释） */
             const collected = prose.join('').trim()

@@ -35,11 +35,11 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
 describe('download-only Android runtime configuration', () => {
   it('only includes the launcher and license notices, never archives', async () => {
     await import('./configure-android-runtime.mjs')
-    const gradle = vi.mocked(writeFileSync).mock.calls.find(([file]) => String(file).endsWith('app/build.gradle'))!
+    const gradle = vi.mocked(writeFileSync).mock.calls.find(([file]) => String(file).replaceAll('\\', '/').endsWith('app/build.gradle'))!
     expect(String(gradle[1])).toContain("assets.srcDir '../../runtime/out/arm64-v8a/apk-assets'")
     expect(String(gradle[1])).not.toContain("/arm64-v8a/assets'")
     expect(vi.mocked(copyFileSync).mock.calls).toHaveLength(7)
-    expect(vi.mocked(copyFileSync).mock.calls.every(([source]) => String(source).includes('/notices/'))).toBe(true)
+    expect(vi.mocked(copyFileSync).mock.calls.every(([source]) => String(source).replaceAll('\\', '/').includes('/notices/'))).toBe(true)
     expect(vi.mocked(createReadStream).mock.calls.every(([file]) => !String(file).endsWith('.tgz'))).toBe(true)
     expect(mkdirSync).toHaveBeenCalled()
   })

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 const { generateText } = vi.hoisted(() => ({ generateText: vi.fn() }))
 vi.mock('ai', () => ({ generateText }))
-import { generateGitCommitMessage } from './git-commit-message'
+import { cleanCommitSubject, generateGitCommitMessage } from './git-commit-message'
 
 const input = { model: 'test/model' as const, context: 'staged changes', language: 'zh' as const, abortSignal: new AbortController().signal }
 
@@ -17,5 +17,10 @@ describe('generateGitCommitMessage', () => {
   it.each([{ text: '' }, { text: 'unfinished', finishReason: 'length' }, { text: '<think>something' }, { text: 'x'.repeat(201) }])('拒绝不可用的输出 %#', async (result) => {
     generateText.mockResolvedValueOnce(result)
     await expect(generateGitCommitMessage(input)).rejects.toThrow('模型未返回')
+  })
+  it('cleanCommitSubject 供 ACP 路径复用同一套清洗与校验', () => {
+    expect(cleanCommitSubject('```text\nfix: 修复生成提交信息\nbody\n```')).toBe('fix: 修复生成提交信息')
+    expect(cleanCommitSubject('提交信息：feat: support acp')).toBe('feat: support acp')
+    expect(() => cleanCommitSubject('<think>unfinished')).toThrow('模型未返回')
   })
 })

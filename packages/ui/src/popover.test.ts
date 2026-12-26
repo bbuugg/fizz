@@ -22,6 +22,7 @@ import { PopoverContent } from './popover'
 type PortalElement = ReactElement<{
   children: ReactElement<{
     positionMethod?: string
+    className?: string
     children: ReactElement<{ className?: string }>
   }>
 }>
@@ -37,6 +38,15 @@ function positionerPositionMethod(): string | undefined {
 }
 
 describe('PopoverContent', () => {
+  it('仅按需过渡定位层，保留 Popup 开合动画并尊重减少动态效果设置', () => {
+    const normal = PopoverContent({}) as PortalElement
+    const animated = PopoverContent({ animatePosition: true }) as PortalElement
+    expect(normal.props.children.props.className).not.toContain('transition-[')
+    expect(animated.props.children.props.className).toContain('transition-[top,left,right,bottom,transform]')
+    expect(animated.props.children.props.className).toContain('motion-reduce:transition-none')
+    expect(animated.props.children.props.children.props.className).toContain('data-open:animate-in')
+  })
+
   it('退场动画带 fill-mode-forwards，避免卸载前弹回不透明闪一下', () => {
     const className = popupClassName()
     expect(className).toContain('data-closed:animate-out')
@@ -45,5 +55,11 @@ describe('PopoverContent', () => {
 
   it('默认 fixed 定位，避免滚动列表时弹层把文档撑出滚动条', () => {
     expect(positionerPositionMethod()).toBe('fixed')
+  })
+
+  it('高度按可用空间封顶并允许内部滚动，避免弹层溢出视口', () => {
+    const className = popupClassName()
+    expect(className).toContain('max-h-[min(var(--available-height,calc(100vh_-_2rem)),calc(100vh_-_2rem))]')
+    expect(className).toContain('overflow-y-auto')
   })
 })

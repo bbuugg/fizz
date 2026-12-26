@@ -1,28 +1,45 @@
-/** 通用会话任务端口。只由受信宿主提供；插件不得自己 import server 或拼 HTTP。 */
-import type { PluginConversationTask, PluginTaskLimits } from '@fizz/contracts'
-import type { Plugin } from '../types'
+import type { PluginTaskLimits, PluginTaskState } from '@fizz/contracts'
+import type { PluginTurnInput } from './turns'
 
+/** 一次性后台任务使用 start；需要检查点和多轮调度时使用 define。 */
 export interface PluginTaskRuntime {
   readonly signal: AbortSignal
-  snapshot(): PluginConversationTask
-  checkpoint(data: unknown): Promise<void>
   log(message: string): void
-  /** 复用正常对话链路；插件只声明本轮额外挂的能力。硬限制与权限仍由宿主裁决。 */
-  turn(text: string, plugin?: Plugin): Promise<void>
-  finish(status: 'completed' | 'waiting' | 'paused', reason: string): Promise<void>
 }
+
 export interface PluginTaskStart {
+  /** 任务 id（由插件生成，同一时刻全局唯一） */
   id: string
   conversationId: string
+  /** 后台任务种类（用于宿主后台任务面板展示） */
   kind: string
   title: string
-  data: unknown
-  limits: PluginTaskLimits
-  authorized: boolean
+  run(task: PluginTaskRuntime): Promise<void>
 }
+
+export interface PluginTaskPolicy<Data> {
+  kind: string
+  limits: PluginTaskLimits
+  parse(value: unknown): Data
+  prepare(task: PluginTaskState<Data>, checkpoint: (update: (current: Data) => Data) => Promise<void>, log: PluginTaskRuntime['log']): Pick<PluginTurnInput, 'text' | 'plugin'>
+  decide(before: Data, current: PluginTaskState<Data>): {
+    status: 'continue' | 'paused' | 'waiting' | 'completed'
+    reason?: string
+    data?: Data
+  }
+}
+
+export interface ManagedPluginTasks<Data> {
+  get(conversationId: string): Promise<PluginTaskState<Data> | null>
+  start(input: { id: string; conversationId: string; workspaceId?: string; authorized: true; title: string; data: Data }): Promise<PluginTaskState<Data>>
+  control(input: { id: string; conversationId: string; action: 'pause' | 'resume' | 'stop'; authorized?: boolean }): Promise<PluginTaskState<Data>>
+}
+
 export interface PluginTasksService {
-  define(kind: string, run: (task: PluginTaskRuntime) => Promise<void>): void
-  get(conversationId: string): PluginConversationTask | null
-  start(input: PluginTaskStart): Promise<PluginConversationTask>
-  control(conversationId: string, id: string, action: 'pause' | 'resume' | 'stop', authorized?: boolean): Promise<PluginConversationTask>
+  define<Data>(policy: PluginTaskPolicy<Data>): ManagedPluginTasks<Data>
+  /** 登记并立刻开跑；立即返回，不等任务结束 */
+  start(input: PluginTaskStart): Promise<void>
+  /** 取消并等待任务收场；任务不存在 / 已结束直接返回 */
+  cancel(id: string): Promise<void>
+  isRunning(id: string): boolean
 }

@@ -8,6 +8,9 @@
 export * from './types'
 export { Logger, setPluginLogSink } from './logger'
 export type { PluginLogLevel, PluginLogRecord, PluginLogSink } from './logger'
+export { currentPluginCallContext, currentWireCallContext, withPluginCallContext } from './call-context'
+export { emitTrace, emitCurrentTrace, hasTraceSubscribers, subscribeTrace, sanitizeTraceData } from './trace'
+export type { PluginCallContext, PluginWireCallContext } from './call-context'
 export { Service } from './service'
 export { Context, Fork, createAppContext } from './context'
 export { EventsService } from './services/events'
@@ -17,19 +20,21 @@ export { PromptService } from './services/prompt'
 export type { PromptSection, PromptSectionOptions, PromptSectionText } from './services/prompt'
 export { LocaleService } from './services/locale'
 export type { PluginLanguage } from './services/locale'
-export { UiService } from './services/ui'
+export { I18nService } from './services/i18n'
+export type { PluginMessages } from './services/i18n'
+export { validateSettingItem, validateSettingItems, isPluginSettingValue } from './services/ui'
 export type {
   PluginConfigInput,
+  PluginSettingValue,
   PluginSettingView,
   PluginUiDeclaration,
   PluginUiView,
+  UiSettingDependsOn,
   UiSettingItem,
   UiSettingType
 } from './services/ui'
 export { WorkspaceService } from './services/workspace'
 export type { WorkspaceInfo } from './services/workspace'
-export { ConversationService } from './services/conversation'
-export type { ConversationEvidence } from './services/conversation'
 export { RpcService } from './services/rpc'
 export type { RpcCallContext, RpcHandler, RpcHandleOptions } from './services/rpc'
 export { PluginStorageService } from './services/storage'
@@ -37,9 +42,38 @@ export { PluginStreamService } from './services/stream'
 export type { PluginStreamEmitter } from './services/stream'
 export { PluginWsService } from './services/ws'
 export type { PluginWsConnection, PluginWsHandler, PluginWsRequestInfo } from './services/ws'
-export type { PluginTaskRuntime, PluginTaskStart, PluginTasksService } from './services/tasks'
+export { SessionsService } from './services/sessions'
+export type {
+  ListConversationsOptions,
+  MessageFactsQuery,
+  SessionMessageFact,
+  SessionsHostBridge
+} from './services/sessions'
+export { TraceService } from './services/trace'
+export type { TraceHostBridge } from './services/trace'
+export { createManagedTasks } from './services/task-scheduler'
+export type { ManagedPluginTasks, PluginTaskPolicy, PluginTaskRuntime, PluginTaskStart, PluginTasksService } from './services/tasks'
+export type { PluginTurnInput, PluginTurnResult, PluginTurnsService } from './services/turns'
 export { ModelsService } from './services/models'
 export type { PluginModelConfig, PluginModelRegistration } from './services/models'
+export { SpeechService } from './services/speech'
+export type {
+  SpeechAudio,
+  SpeechCapabilities,
+  SpeechHostContext,
+  SpeechInterim,
+  SpeechOpenOptions,
+  SpeechProviderRegistration,
+  SpeechSession
+} from './services/speech'
+export { TtsService } from './services/tts'
+export type {
+  TtsCapabilities,
+  TtsHostContext,
+  TtsProviderRegistration,
+  TtsSynthesizeOptions,
+  TtsSynthesizedAudio
+} from './services/tts'
 export { HOOKS, HooksService, hookValue } from './hooks'
 export type {
   ConversationConfirmListener,

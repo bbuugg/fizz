@@ -24,7 +24,11 @@ export {
   parseTransferPayload
 } from './transfer'
 export { TriggerDomain } from './trigger-domain'
-export { PluginTaskDomain } from './plugin-task-domain'
+export {
+  startTriggerRun, listTriggerRuns, getTriggerRunLogs, deleteTriggerRun,
+  TriggerRunError, TRIGGER_RUN_MAX_BYTES
+} from './trigger-run-store'
+export type { TriggerRunWriter } from './trigger-run-store'
 // 应用日志：全局 logger 单例 + 命名空间注册表（各功能模块用 registerNamespace 自报家门）
 export {
   appLog,

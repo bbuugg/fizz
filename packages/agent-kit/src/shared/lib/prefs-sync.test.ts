@@ -86,3 +86,45 @@ describe('prefs-sync', () => {
     expect(onRetries).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('跨端偏好上行顺序', () => {
+  it('前一批未确认时不并发发送后一批，也不能提前解除新值的下行保护', async () => {
+    vi.useFakeTimers()
+    const data = new Map<string, string>([['fizz.web.prefsSyncedOnce', '1']])
+    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value) } })
+    vi.resetModules()
+    const prefs = await import('./prefs-sync')
+    const key = 'fizz.web.maxRetries'
+    const waiting: (() => void)[] = []
+    const send = vi.fn(() => new Promise<void>(resolve => waiting.push(resolve)))
+    prefs.configurePrefsSync(send)
+    try {
+      prefs.writePref(key, '3')
+      await vi.advanceTimersByTimeAsync(120)
+      expect(send).toHaveBeenCalledTimes(1)
+      prefs.writePref(key, '7')
+      await vi.advanceTimersByTimeAsync(120)
+      expect(send).toHaveBeenCalledTimes(1)
+      prefs.applyServerPrefs({ [key]: '1' })
+      expect(prefs.readPref(key)).toBe('7')
+      waiting.shift()!()
+      await vi.advanceTimersByTimeAsync(120)
+      expect(send).toHaveBeenCalledTimes(2)
+      expect(send).toHaveBeenLastCalledWith({ [key]: '7' })
+      // 第二批已经发出但尚未确认：旧下行仍不能覆盖最新草稿。
+      prefs.applyServerPrefs({ [key]: '3' })
+      expect(prefs.readPref(key)).toBe('7')
+      waiting.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      prefs.applyServerPrefs({ [key]: '5' })
+      expect(prefs.readPref(key)).toBe('5')
+      expect(send).toHaveBeenCalledTimes(2) // 下行不回写，不产生协同回声。
+    } finally {
+      waiting.splice(0).forEach(resolve => resolve())
+      prefs.configurePrefsSync(null)
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+})

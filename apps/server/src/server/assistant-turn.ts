@@ -155,6 +155,7 @@ async function startAssistantTurnReserved(
 
 
   const runner: Promise<RunAgentResult> = runAgent({
+    loopGuard: prefs.loopGuard,
     // 助手是跨项目的全局会话：没有工作区根，也不该为了复用运行时伪造一个
     scope: { kind: 'global', id: input.sessionId, name: 'AI 助手' },
     history,

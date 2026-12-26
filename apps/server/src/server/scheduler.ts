@@ -1,5 +1,5 @@
 /**
- * 定时任务调度器（进程内 cron）：到点自动起会话。
+ * 定时任务调度器（进程内 cron）：宿主自带调度，到点执行对话 / 命令 / 脚本。
  *
  * ## 演进：为什么从 BullMQ + Redis 换回进程内 cron
  *
@@ -31,7 +31,13 @@ import { isRemoteWorkspace, type TaskTrigger } from '@fizz/contracts/types'
 import { domain, triggerDomain } from './state'
 import { refreshPluginModels } from './plugin-models'
 import { errorDetail } from './lib/http'
-import { appLog } from '@fizz/workspace'
+import { appLog, startTriggerRun, type TriggerRunWriter } from '@fizz/workspace'
+import { realpath, stat } from 'node:fs/promises'
+import { resolveInside } from '@fizz/contracts/workspace'
+import { createLocalBackend, resolveShellSpawn } from '@fizz/tools'
+import { maskRepoUrl } from '@fizz/git'
+import { startBackgroundTask, type BackgroundTaskLogger } from './background-tasks'
+import { validateTriggerAction, scriptCommand } from './trigger-actions'
 
 /** cron 轮询间隔：cron 最小单位是分钟，15 秒精度足够，且空转成本只是几次表达式解析 */
 const TICK_MS = 15_000
@@ -65,6 +71,7 @@ interface SchedulerState {
   running: number
   /** 并发满时排队的派发任务 */
   pending: Array<() => void>
+  occupied: Set<string>
 }
 
 const GLOBAL_KEY = '__FIZZ_TRIGGER_SCHEDULER__'
@@ -78,7 +85,8 @@ function s(): SchedulerState {
     atTimers: new Map(),
     lastCronFire: new Map(),
     running: 0,
-    pending: []
+    pending: [],
+    occupied: new Set()
   }
   ;(globalThis as Record<string, unknown>)[GLOBAL_KEY] = state
   return state
@@ -177,7 +185,102 @@ interface ProcessFireOptions {
 
 async function processFire(
   triggerId: string,
-  options: ProcessFireOptions = {}
+  options: ProcessFireOptions = {},
+  taskId: string = randomUUID()
+): Promise<TriggerFireResult> {
+  const trigger = triggerDomain.getTrigger(triggerId)
+  if (!trigger || (!trigger.enabled && !options.manual)) return { skipped: '任务已删除或停用' }
+  if (!options.manual && trigger.at !== undefined && trigger.lastTriggeredAt !== undefined) return { skipped: '一次性任务已经触发过' }
+  const action = validateTriggerAction(trigger.action)
+  let settle!: () => void
+  const completed = new Promise<void>(resolve => { settle = resolve })
+  const handle = startBackgroundTask({
+    id: taskId, kind: 'automation', title: trigger.name,
+    detail: trigger.workspaceId,
+    ...(action && action.type !== 'conversation' ? { hardTimeoutMs: action.timeoutMs } : {}),
+    run: async (signal, log) => {
+      try {
+      log(`开始自动化：${trigger.name}`)
+      if (action && action.type !== 'conversation') {
+        let history: TriggerRunWriter | undefined
+        let exitCode: number | null | undefined
+        let reason: string | undefined
+        let command: string | undefined
+        const startedAt = Date.now()
+        try {
+        const workspace = domain.getWorkspace(trigger.workspaceId)
+        if (!workspace?.path || workspace.removedAt || workspace.remote || workspace.container) throw new Error('命令 / 脚本只支持本机真实目录工作区')
+        if (!(await domain.isWorkspaceDirAvailable(workspace.path))) throw new Error('工作区目录不存在')
+        history = await startTriggerRun(workspace.path, {
+          id: taskId, triggerId: trigger.id, triggerName: maskRepoUrl(trigger.name),
+          workspaceId: workspace.id, source: options.manual ? 'manual' : 'schedule',
+          startedAt, cwd: workspace.path,
+          action: action.type === 'command'
+            ? { ...action, command: maskRepoUrl(action.command) }
+            : { ...action, path: maskRepoUrl(action.path), args: action.args.map(maskRepoUrl) }
+        })
+        if (signal.aborted) throw new Error('任务已取消')
+        command = action.type === 'command' ? action.command : ''
+        if (action.type === 'script') {
+          const root = await realpath(workspace.path)
+          const path = await realpath(resolveInside(root, action.path))
+          resolveInside(root, path)
+          if (!(await stat(path)).isFile()) throw new Error('脚本不是文件')
+          const powershell = resolveShellSpawn('').shellArgs.includes('-Command')
+          command = scriptCommand(action.interpreter, path, action.args, powershell)
+        }
+        if (signal.aborted) throw new Error('任务已取消')
+        triggerDomain.markBackgroundTriggered(trigger.id, taskId)
+        log(`cwd: ${workspace.path}`)
+        log(maskRepoUrl(command))
+        history.append('system', `cwd: ${workspace.path}\n${maskRepoUrl(command)}\n`)
+        const result = await createLocalBackend(workspace.path).exec(command, {
+          signal, timeoutMs: action.timeoutMs, maxBytes: 64_000, waitForClose: true,
+          onOutput: (stream, chunk) => {
+            history!.append(stream, maskRepoUrl(chunk))
+            for (const line of chunk.split(/\r\n|[\r\n]/)) if (line) log(maskRepoUrl(line), stream === 'stderr' ? 'warn' : 'info')
+          }
+        })
+        exitCode = result.exitCode
+        reason = result.reason
+        log(`exitCode: ${result.exitCode ?? '-'}; reason: ${result.reason}`)
+        history.append('system', `exitCode: ${result.exitCode ?? '-'}; reason: ${result.reason}\n`)
+        if (signal.aborted || result.reason !== 'exit' || result.exitCode !== 0) throw new Error(result.error || `命令执行失败：${result.reason}（${result.exitCode ?? '-'}）`)
+        const finishedHistory = history
+        history = undefined
+        await finishedHistory.finish({ status: 'done', exitCode, reason, command: maskRepoUrl(command) })
+        return { result: maskRepoUrl(`${result.stdout}\n${result.stderr}`), summary: { workspaceId: workspace.id } }
+        } catch (err) {
+          const error = maskRepoUrl(err instanceof Error ? err.message : String(err))
+          if (history) {
+            history.append('system', `${error}\n`)
+            // 后台任务硬超时也会 abort；结合本轮预算区分用户取消与超时。
+            const timedOut = reason === 'timeout' || (signal.aborted && Date.now() - startedAt >= action.timeoutMs)
+            await history.finish({ status: timedOut ? 'timeout' : signal.aborted ? 'canceled' : 'failed',
+              error, reason, exitCode, ...(command ? { command: maskRepoUrl(command) } : {}) })
+              .catch(saveError => { log(`保存运行历史失败：${String(saveError)}`, 'error') })
+          }
+          throw new Error(error)
+        }
+      }
+      const result = await executeConversation(triggerId, options, signal, log, taskId)
+      return { value: result }
+      } finally { settle() }
+    }
+  })
+  const result = await handle.wait()
+  // 用户点「转后台」只撤等待方，不能提前释放调度并发槽与同任务互斥。
+  await completed
+  if (!result.detached && result.status === 'failed') throw new Error(result.error)
+  return !result.detached && result.value ? result.value as TriggerFireResult : {}
+}
+
+async function executeConversation(
+  triggerId: string,
+  options: ProcessFireOptions,
+  signal: AbortSignal,
+  log: BackgroundTaskLogger,
+  taskId: string
 ): Promise<TriggerFireResult> {
   // 无头任务也可能绑插件注册的模型：解析前刷新一次
   await refreshPluginModels()
@@ -269,6 +372,7 @@ async function processFire(
   // ⚠️ 动态 import：调度器会被构建配置当普通模块打包，绝不能在顶层把 内置 /
   // agent 编排那一大串拖进启动路径 —— 只有真的要跑会话了才加载。
   const { startTurn, releaseUnattendedWaits } = await import('./chat-turn')
+  if (signal.aborted) throw new Error('任务已取消')
 
   const conversation = domain.saveConversation({
     id: conversationId,
@@ -321,9 +425,12 @@ async function processFire(
    * 已经在库里、能看到 —— 就算这一轮没跑完，痕迹也留得住。
    */
   triggerDomain.markTriggered(trigger.id, conversation.id)
+  triggerDomain.markBackgroundTriggered(trigger.id, taskId)
+  log(`会话：${conversation.id}`)
 
   const text =
     trigger.template.prompt?.trim() || '（定时任务没有填写需求，请汇报当前工作区状态）'
+  const { abortRun } = await import('./chat-run')
   const started = await startTurn({
     conversationId: conversation.id,
     text,
@@ -331,6 +438,14 @@ async function processFire(
     configId: target.configId,
     ...(target.modelId ? { modelId: target.modelId } : {}),
     permissionMode
+  }, {
+    guard: () => !signal.aborted,
+    onRun: run => {
+      const abort = (): void => { abortRun(run) }
+      signal.addEventListener('abort', abort, { once: true })
+      if (signal.aborted) abort()
+      void run.done.finally(() => signal.removeEventListener('abort', abort))
+    }
   })
   if (!started.ok) throw new Error(started.message)
   const run = started.run
@@ -342,7 +457,9 @@ async function processFire(
   followupTimer.unref?.()
 
   // run 由 chat-run 托管，与 SSE 连接无关 —— 这里只等它跑完
-  await run.done
+  try { await run.done } finally { clearTimeout(followupTimer) }
+  log(`finishReason: ${run.finishReason ?? '?'}`)
+  if (run.finishReason === 'error') throw new Error('自动化对话执行失败，请查看会话详情')
 
   console.log(
     `[triggers] 定时任务「${trigger.name}」起了会话 ${conversation.id}（finishReason: ${run.finishReason ?? '?'}）`
@@ -360,11 +477,13 @@ async function processFire(
  */
 export function fireTrigger(triggerId: string): void {
   const state = s()
+  if (!state.started || state.occupied.has(triggerId)) return
+  state.occupied.add(triggerId)
   dispatch(state, () =>
     processFire(triggerId).catch((err: unknown) => {
       console.error(`[triggers] 定时任务 ${triggerId} 执行失败：`, err instanceof Error ? err.message : err)
       appLog.error('task', `定时任务 ${triggerId} 执行失败`, errorDetail(err))
-    })
+    }).finally(() => { state.occupied.delete(triggerId) })
   )
 }
 
@@ -375,16 +494,18 @@ export function fireTrigger(triggerId: string): void {
  * 停用的任务手动跑一次是**合理需求**（先试跑再启用）；一次性任务跑过之后再跑一次
  * 也由用户自己点的，不算「重复触发」。
  */
-export function fireTriggerNow(triggerId: string): void {
+export function fireTriggerNow(triggerId: string, taskId?: string): void {
   const state = s()
+  if (state.occupied.has(triggerId)) throw new Error('该任务仍在执行或排队，本轮不会重叠执行')
+  state.occupied.add(triggerId)
   dispatch(state, () =>
-    processFire(triggerId, { manual: true }).catch((err: unknown) => {
+    processFire(triggerId, { manual: true }, taskId).catch((err: unknown) => {
       console.error(
         `[triggers] 定时任务 ${triggerId} 手动执行失败：`,
         err instanceof Error ? err.message : err
       )
       appLog.error('task', `定时任务 ${triggerId} 手动执行失败`, errorDetail(err))
-    })
+    }).finally(() => { state.occupied.delete(triggerId) })
   )
 }
 

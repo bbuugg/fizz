@@ -427,6 +427,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // 应用内快捷键分发：捕获阶段拦下（优先于输入框 / xterm 自己的按键处理）。
   // 输入法组合中 / 长按重复 / 设置页录制中都不参与匹配。
   useEffect(() => {
+    /** 松开按键（或失焦兜底）：清掉按住状态并把停麦广播出去 */
+    const releaseVoice = (): void => {
+      if (voiceHeldRef.current === null) return;
+      voiceHeldRef.current = null;
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStop));
+    };
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing || e.repeat || shortcutRecordingRef.current) return;
       const hit = findShortcutByEvent(shortcuts, e);
@@ -444,6 +450,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (!voiceShortcutAvailable) return;
         e.preventDefault();
         e.stopPropagation();
+        // 上一次 keyup 没收到时先补一次停麦，否则新一次按下会被「已在听」挡掉
+        releaseVoice();
         voiceHeldRef.current = e.code;
         window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStart));
         return;
@@ -464,16 +472,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         e.code,
       );
       if (!isMainKey && !isModifier) return;
-      voiceHeldRef.current = null;
       e.preventDefault();
       e.stopPropagation();
-      window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStop));
+      releaseVoice();
+    };
+    // 失焦 / 页面隐藏时 keyup 不会再来：兜底收麦
+    const onBlur = (): void => releaseVoice();
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "hidden") releaseVoice();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
     // shortcuts 变化要重新挂监听（分发器读的是闭包里的清单）
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -610,7 +626,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 shortcuts={shortcuts}
                 onSaveShortcuts={(next) => setShortcuts(next)}
                 onShortcutRecordingChange={handleShortcutRecordingChange}
-                initialTab={settingsTab ?? undefined}
+                initialTab={settingsTab === 'models' || settingsTab === 'acp' ? settingsTab : undefined}
                 onClose={closeSettings}
               />
             )}

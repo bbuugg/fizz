@@ -1,5 +1,5 @@
 /**
- * 插件前端半的 bundle 源码：GET /api/plugins/client?pluginId=…&workspaceId=…
+ * 插件前端半的 bundle 源码：GET /api/plugins/client?pluginId=…
  *
  * ## 为什么是「读文件 + 返回文本」而不是静态托管
  *
@@ -26,9 +26,7 @@ export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url)
   const pluginId = (url.searchParams.get('pluginId') ?? '').trim()
   if (!pluginId) return jsonError(400, '缺少 pluginId')
-  const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim() || undefined
-
-  const all = await discoverServerPlugins(workspaceId ? { workspaceId } : {})
+  const all = await discoverServerPlugins()
   const descriptor = all.find((item) => item.id === pluginId)
   if (!descriptor) return jsonError(404, `找不到插件 ${pluginId}`)
   if (!descriptor.enabled) return jsonError(404, `插件「${descriptor.name}」已停用`)

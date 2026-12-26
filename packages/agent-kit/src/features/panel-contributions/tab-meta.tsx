@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { t } from '@fizz/i18n'
 import { useLanguage } from '@fizz/agent-kit/shared/lib/language'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
@@ -88,7 +89,7 @@ export function useTabMeta(): (key: string) => TabMeta {
   const language = useLanguage()
   const { app } = useAppContext()
   /** 插件界面清单：标签条上要显示插件声明的图标与名字（数据来自服务端，不在前端算） */
-  const pluginSurfaces = usePluginSurfaces(app, app.activeWorkspaceId ?? undefined)
+  const pluginSurfaces = usePluginSurfaces(app)
   useConversationTabsVersion()
   // 标签名可能被就地改（设置面板换分组 / 用户给标签起别名），而登记表自己不发通知。
   // 不订阅这个版本号，标签条会一直停在旧名字上，直到下一次由别的原因触发的重渲染。
@@ -231,9 +232,12 @@ export function useTabMeta(): (key: string) => TabMeta {
           (s) => s.pluginId === tool?.pluginId && s.id === tool?.surfaceId
         )
         const icon = surface?.icon ?? surface?.pluginIcon
+        const surfaceTitle = surface
+          ? localizePluginText(surface.pluginI18n, language, `surface.${surface.id}.title`, surface.title)
+          : ''
         return {
-          label: tool?.label || '插件',
-          title: tool?.title || '插件界面',
+          label: tool?.label || surfaceTitle || '插件',
+          title: tool?.title || surfaceTitle || '插件界面',
           icon: icon ? (
             <img
               src={icon}

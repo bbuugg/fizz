@@ -9,11 +9,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  acceleratorFromEvent,
   DEFAULT_AGENT_SHORTCUTS,
   findShortcutByEvent,
+  formatShortcutForPlatform,
+  isUsableAccelerator,
   loadShortcuts,
   PANEL_SCOPED_SHORTCUT_ACTIONS,
   saveShortcuts,
+  singleModifierKeyFromCode,
   type AgentShortcutConfig,
   type KeyComboEvent
 } from './shortcuts'
@@ -137,34 +141,40 @@ describe('关闭侧栏标签：默认值与面板级归属', () => {
 })
 
 /**
- * 语音输入：默认值不能撞桌面端标题栏的「视图」菜单。
+ * 语音输入：默认值不能撞桌面端标题栏的「视图」菜单，且默认改为右 Alt 单键。
  *
  * 防的回归：
  * - Alt+V 是 `apps/desktop` 里 `isViewMenuKey` 的固定组合，标题栏在**捕获阶段**先吃掉它。
  *   语音输入默认值一旦回到 Alt+V，桌面端就变成「按住只会弹菜单、麦克风毫无反应」；
- * - 老配置（localStorage）里存着旧默认值时要跟着迁到新默认值，否则这次改键对老用户
- *   完全不生效（存的还是 Alt+V，撞车照旧）；用户自己改过的组合不能被顺手改掉。
+ * - 老配置（localStorage）里存着旧默认值（Alt+V / Alt+M）时要跟着迁到新默认值，否则这次
+ *   改键对老用户完全不生效；用户自己改过的组合不能被顺手改掉。
  */
 describe('语音输入：默认值与旧默认值迁移', () => {
   const voiceAccelerator = (shortcuts: AgentShortcutConfig[]): string | undefined =>
     shortcuts.find((shortcut) => shortcut.action === 'voice-input')?.accelerator
 
-  it('默认 Alt+M，Alt+V 不再被任何应用快捷键占用', () => {
+  it('默认按住右 Alt（单修饰键），Alt+V / Alt+M 不再被占用', () => {
     const shortcuts = loadShortcuts()
 
-    expect(voiceAccelerator(shortcuts)).toBe('Alt+M')
-    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'KeyM', altKey: true }))?.action)
+    expect(voiceAccelerator(shortcuts)).toBe('AltRight')
+    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'AltRight', altKey: true }))?.action)
       .toBe('voice-input')
+    expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'KeyM', altKey: true }))).toBeNull()
     expect(findShortcutByEvent(shortcuts, keyEvent({ code: 'KeyV', altKey: true }))).toBeNull()
   })
 
-  it('老配置里存着旧默认值 Alt+V：迁移到 Alt+M', () => {
+  it('老配置里存着旧默认值 Alt+V / Alt+M：迁移到 AltRight', () => {
     storage.set(STORAGE_KEY, JSON.stringify({
       version: 1,
       shortcuts: [{ action: 'voice-input', accelerator: 'Alt+V' }]
     }))
+    expect(voiceAccelerator(loadShortcuts())).toBe('AltRight')
 
-    expect(voiceAccelerator(loadShortcuts())).toBe('Alt+M')
+    storage.set(STORAGE_KEY, JSON.stringify({
+      version: 2,
+      shortcuts: [{ action: 'voice-input', accelerator: 'Alt+M' }]
+    }))
+    expect(voiceAccelerator(loadShortcuts())).toBe('AltRight')
   })
 
   it('用户自己改过的组合原样保留', () => {
@@ -180,5 +190,26 @@ describe('语音输入：默认值与旧默认值迁移', () => {
     saveShortcuts([{ action: 'voice-input', accelerator: 'Alt+V' }])
 
     expect(voiceAccelerator(loadShortcuts())).toBe('Alt+V')
+  })
+})
+
+describe('单键快捷键（单个修饰键）', () => {
+  it('按物理键码识别成单键 accelerator，而不是拼成 Alt+…', () => {
+    expect(singleModifierKeyFromCode('AltRight')).toBe('AltRight')
+    expect(acceleratorFromEvent(keyEvent({ code: 'AltRight', altKey: true }))).toBe('AltRight')
+    expect(acceleratorFromEvent(keyEvent({ code: 'ControlLeft', ctrlKey: true }))).toBe('ControlLeft')
+    // 普通组合仍走原路径
+    expect(acceleratorFromEvent(keyEvent({ code: 'KeyM', altKey: true }))).toBe('Alt+M')
+  })
+
+  it('单个修饰键是合法快捷键，裸字母仍被拒绝', () => {
+    expect(isUsableAccelerator('AltRight')).toBe(true)
+    expect(isUsableAccelerator('ControlLeft')).toBe(true)
+    expect(isUsableAccelerator('A')).toBe(false)
+  })
+
+  it('展示时区分左右键', () => {
+    expect(formatShortcutForPlatform('AltRight', 'win32')).toBe('Right Alt')
+    expect(formatShortcutForPlatform('AltRight', 'darwin')).toBe('右 ⌥')
   })
 })

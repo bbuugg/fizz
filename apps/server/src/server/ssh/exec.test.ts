@@ -18,7 +18,7 @@ vi.mock('../state', () => ({ domain: { resolveSshHost: resolveHostMock } }))
 import { remoteExecService } from './exec'
 
 interface Behavior {
-  stdout?: string
+  stdout?: string | Buffer
   stderr?: string
   exitCode?: number | null
   closeWithoutExit?: boolean
@@ -81,6 +81,20 @@ afterEach(() => {
 })
 
 describe('exec', () => {
+  it('二进制 stdout 不经 UTF-8 解码，base64 往返字节一致', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0, 0xff, 0xfe, 0x80])
+    install(new FakeClient({ stdout: bytes }))
+    const result = await remoteExecService.exec('binary-host', 'git cat-file', { stdoutEncoding: 'base64' })
+    expect(Buffer.from(result.stdout, 'base64')).toEqual(bytes)
+    expect(result.truncated).toBe(false)
+  })
+  it('二进制上限按原始字节截断并显式报告，不保留可误用的尾巴', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0, 0xff, 0xfe, 0x80])
+    install(new FakeClient({ stdout: bytes }))
+    const result = await remoteExecService.exec('binary-limit-host', 'git cat-file', { stdoutEncoding: 'base64', maxBytes: 3 })
+    expect(Buffer.from(result.stdout, 'base64')).toEqual(bytes.subarray(0, 3))
+    expect(result.truncated).toBe(true)
+  })
   it('已经中止的 signal 立即返回，不建连接', async () => {
     const ctrl = new AbortController()
     ctrl.abort()

@@ -1,41 +1,48 @@
 /** `@` 搜索只在 Composer 防抖一次。这里合并同词请求，短暂保留可用命中供退格复用。 */
-import type { FsSearchResult } from '@fizz/contracts/agent-api'
+interface MentionResultShape {
+  entries: unknown[]
+  truncated?: boolean
+  indexTruncated?: boolean
+}
 
 /** 搜索中（undefined）和失败重试（null）仍接管按键，成功返回空列表时收起。 */
-export function shouldShowMentionList(query: string | null, result: FsSearchResult | null | undefined): boolean {
+export function shouldShowMentionList(
+  query: string | null,
+  result: MentionResultShape | null | undefined
+): boolean {
   return query !== null && result?.entries.length !== 0
 }
 
 /** 等待下一次结果时只保留已有命中供展示，按键选择仍只使用当前查询的结果。 */
-export function mentionPanelResult(
-  current: FsSearchResult | null | undefined,
-  previous: FsSearchResult | null | undefined
-) {
+export function mentionPanelResult<T extends MentionResultShape>(
+  current: T | null | undefined,
+  previous: T | null | undefined
+): T | null | undefined {
   if (current === null) return null
   const result = current ?? previous
   return result?.entries.length ? result : undefined
 }
 
-interface MentionSearchOptions {
-  search: (query: string) => Promise<FsSearchResult>
+interface MentionSearchOptions<T extends MentionResultShape> {
+  search: (query: string) => Promise<T>
   cacheLimit?: number
   cacheTtlMs?: number
   now?: () => number
 }
 
-interface CachedResult {
-  result: FsSearchResult
+interface CachedResult<T> {
+  result: T
   at: number
 }
 
-export function createMentionSearcher(options: MentionSearchOptions) {
+export function createMentionSearcher<T extends MentionResultShape>(options: MentionSearchOptions<T>) {
   const limit = Math.max(0, options.cacheLimit ?? 40)
   const ttl = Math.max(0, options.cacheTtlMs ?? 1500)
   const now = options.now ?? Date.now
-  const cache = new Map<string, CachedResult>()
-  const inflight = new Map<string, Promise<FsSearchResult>>()
+  const cache = new Map<string, CachedResult<T>>()
+  const inflight = new Map<string, Promise<T>>()
 
-  function search(query: string): Promise<FsSearchResult> {
+  function search(query: string): Promise<T> {
     // 纯文件名模糊搜索不区分大小写；路径直查需要保留 POSIX 路径大小写。
     const raw = query.trim()
     const key = /[\\/]/.test(raw) ? raw : raw.toLowerCase()

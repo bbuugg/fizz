@@ -1,14 +1,10 @@
 /**
- * 极简行级 diff（LCS），用来在工具卡里渲染「修改前 → 修改后」的 git 风格对比。
- *
- * 为什么自己写一个而不是引库：
- * - 项目里没有 `diff` 依赖，为这么一个工具卡加一个依赖不划算；
- * - 我们只在工具卡里用，输入是「edit 的 old_string/new_string 片段」或「write 的整文件」，
- *   规模小、对性能不敏感，一个 O(n·m) 的 LCS 足够（见 `MIN_LCS_COST` 兜底）。
+ * 工具卡与消息汇总共用的行级 diff，输入可能是编辑片段，也可能是 ACP 的整文件快照。
  *
  * 产出的是扁平的「行类型 + 文本」列表，由视图层负责拼成带 `@@` 头与配色的 unified diff。
  * 行内（词级）高亮在 `diff-inline.ts`，这里只负责行级对齐与上下文折叠。
  */
+import { diffArrays } from 'diff'
 import { annotateInlineChanges } from './diff-inline'
 
 export type DiffLineType = 'context' | 'del' | 'add'
@@ -78,11 +74,8 @@ export function parseUnifiedDiff(text: string): DiffHunk[] {
   return hunks
 }
 
-/**
- * 超过这个格子数对就放弃逐行对齐，直接「原样全删 / 新样全加」。
- * 正常代码改动远到不了（一个 2000 行的片段也就 4M 次比较），只防极端大输入卡住 UI。
- */
-const MIN_LCS_COST = 2_000_000
+// 按编辑距离限制 Myers 搜索，避免整文件重写时阻塞消息列表。
+const MAX_EDIT_LENGTH = 1200
 
 /**
  * 统计一组 hunk 的增删行数（`+N / −M`）。
@@ -103,45 +96,41 @@ export function diffStat(hunks: DiffHunk[]): { adds: number; dels: number } {
   return { adds, dels }
 }
 
+function textLines(text: string): string[] {
+  if (!text) return []
+  const rows = text.split(/\r?\n/)
+  if (text.endsWith('\n')) rows.pop()
+  return rows
+}
+
 export function diffLines(before: string, after: string): DiffLine[] {
-  const a = before.split('\n')
-  const b = after.split('\n')
-
-  if (a.length * b.length > MIN_LCS_COST) {
-    const lines: DiffLine[] = []
-    for (const t of a) lines.push({ type: 'del', text: t })
-    for (const t of b) lines.push({ type: 'add', text: t })
-    return lines
-  }
-
-  // 后缀对齐的 LCS 表：dp[i][j] = a[i..] 与 b[j..] 的最长公共子序列长度
-  const n = a.length
-  const m = b.length
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
-    }
-  }
-
+  const a = textLines(before)
+  const b = textLines(after)
   const lines: DiffLine[] = []
-  let i = 0
-  let j = 0
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      lines.push({ type: 'context', text: a[i] })
-      i++
-      j++
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      lines.push({ type: 'del', text: a[i] })
-      i++
-    } else {
-      lines.push({ type: 'add', text: b[j] })
-      j++
-    }
+  // 先保留公共首尾。即使中间整段重写超出预算，也只把该段算作替换。
+  let start = 0
+  while (start < a.length && a[start] === b[start]) {
+    lines.push({ type: 'context', text: a[start++] })
   }
-  while (i < n) lines.push({ type: 'del', text: a[i++] })
-  while (j < m) lines.push({ type: 'add', text: b[j++] })
+  let endA = a.length
+  let endB = b.length
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--
+    endB--
+  }
+  const changes = start < endA && start < endB && Math.abs(endA - endB) <= MAX_EDIT_LENGTH
+    ? diffArrays(a.slice(start, endA), b.slice(start, endB), { maxEditLength: MAX_EDIT_LENGTH })
+    : undefined
+  if (changes) {
+    for (const change of changes) {
+      const type = change.added ? 'add' : change.removed ? 'del' : 'context'
+      for (const text of change.value) lines.push({ type, text })
+    }
+  } else {
+    for (let i = start; i < endA; i++) lines.push({ type: 'del', text: a[i] })
+    for (let i = start; i < endB; i++) lines.push({ type: 'add', text: b[i] })
+  }
+  for (let i = endA; i < a.length; i++) lines.push({ type: 'context', text: a[i] })
   return lines
 }
 

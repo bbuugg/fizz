@@ -64,7 +64,7 @@ export function ExpandableRowText({
   className,
 }: {
   text: string;
-  /** 字号 / 颜色由调用方给（队列是 `text-sm`，插话是 `text-xs`） */
+  /** 字号 / 颜色由调用方给；待发送列表的队列与插话共用同一份行高/文字类。 */
   className?: string;
 }) {
   const t = useT();

@@ -5,8 +5,9 @@
  * 直接读取同一份面板操作登记表，把菜单渲染成底部动作抽屉。
  */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
+import { ChevronLeft, ChevronRight, EllipsisVertical, X } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { isPluginTabKey } from '@fizz/agent-kit/shared/lib/panel-tabs'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
   resolvePanelEntryBadge,
@@ -21,6 +22,8 @@ import {
   ActionDrawerItem
 } from '@fizz/ui/action-drawer'
 import { useHeightTransition } from '@/ui/height-transition'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
+import { MOBILE_HEADER_GLASS_BUTTON } from '@/app/layout/MobileSubpageHeader'
 
 const BADGE_TONE_CLASS: Record<PanelActionBadgeTone, string> = {
   primary: 'bg-primary text-primary-foreground',
@@ -30,15 +33,36 @@ const BADGE_TONE_CLASS: Record<PanelActionBadgeTone, string> = {
 
 export function MobilePanelActionsMenu({
   tabKey,
+  onClosePlugin,
   className,
   triggerClassName
 }: {
   tabKey: string | null
+  /** 插件标签的显式关闭入口（关闭整个插件标签并过关闭守卫） */
+  onClosePlugin?: () => void | Promise<void>
   className?: string
   triggerClassName?: string
 }) {
   const tr = useT()
   const items = usePanelActions(tabKey)
+  const rootItems: PanelActionItem[] =
+    tabKey && isPluginTabKey(tabKey) && onClosePlugin
+      ? [
+          ...items,
+          ...(items.length > 0
+            ? [{ kind: 'separator' as const, id: 'close-plugin-page-separator' }]
+            : []),
+          {
+            id: 'close-plugin-page',
+            label: tr('关闭插件页面'),
+            icon: <X />,
+            danger: true,
+            onSelect: () => {
+              void onClosePlugin()
+            }
+          }
+        ]
+      : items
   const [open, setOpen] = useState(false)
   const [stack, setStack] = useState<PanelActionItem[]>([])
   const [direction, setDirection] = useState<'forward' | 'back'>('forward')
@@ -51,13 +75,13 @@ export function MobilePanelActionsMenu({
     setDirection('forward')
   }, [tabKey])
 
-  if (!tabKey || items.length === 0) return null
+  if (!tabKey || rootItems.length === 0) return null
 
-  const entryBadge = resolvePanelEntryBadge(items)
+  const entryBadge = resolvePanelEntryBadge(rootItems)
   const parent = stack.length > 0 ? stack[stack.length - 1] : null
   const parentAction =
     parent && parent.kind !== 'separator' && parent.kind !== 'label' ? parent : null
-  const currentItems = parentAction?.children ?? items
+  const currentItems = parentAction?.children ?? rootItems
   const title = parentAction?.label ?? tr('面板操作')
   const stackKey = stack.length > 0 ? stack.map((item) => item.id).join('|') : 'root'
 
@@ -137,8 +161,10 @@ export function MobilePanelActionsMenu({
 
   return (
     <span className={cn('inline-flex shrink-0', className)}>
-      <button
-        type="button"
+      {/* 与左侧返回键同一颗液态玻璃按钮：之前套在 LiquidGlassSurface 里再放普通 button，
+          图标颜色 / 圆角 / 边框厚度都和返回键对不上 */}
+      <LiquidGlassButton
+        tone="contrast"
         aria-label={tr('面板操作')}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -147,12 +173,9 @@ export function MobilePanelActionsMenu({
           setStack([])
           setOpen(true)
         }}
-        className={cn(
-          'relative flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          triggerClassName
-        )}
+        className={cn(MOBILE_HEADER_GLASS_BUTTON, triggerClassName)}
       >
-        <Ellipsis className="size-5" />
+        <EllipsisVertical aria-hidden className="size-5" />
         {entryBadge?.content ? (
           <span
             aria-label={entryBadge.label}
@@ -165,7 +188,7 @@ export function MobilePanelActionsMenu({
             {entryBadge.content}
           </span>
         ) : null}
-      </button>
+      </LiquidGlassButton>
 
       <ActionDrawer
         title={title}

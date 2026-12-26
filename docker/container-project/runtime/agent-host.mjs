@@ -44,7 +44,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 6
+const PROTOCOL_VERSION = 7
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -191,15 +191,18 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     [...CONTAINER_AGENT_TOOL_KEYS]
   )
   const images = subagentImagesFromHistory(body.history)
+  // 容器里没有插件加载器：内联插件用同一份源码（见 runtime/entry.ts），由宿主传 enabledPlugins
+  // 决定挂哪几个；请求未带该字段时默认全开（与旧行为一致）。
+  const enabledPlugins = Array.isArray(body.enabledPlugins) ? new Set(body.enabledPlugins) : null
+  const mounted = (id, plugin) =>
+    enabledPlugins && !enabledPlugins.has(id) ? [] : [{ plugin }]
   return {
     instructions: String(body.systemPrompt ?? ''),
     plugins: [
       { plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) },
-      // 容器里没有插件加载器：这些内置插件用同一份源码内联（见 runtime/entry.ts）
-      { plugin: todowritePlugin },
-      // 工具意图：跟随宿主设置（`/runs` 的 toolIntent；缺省开，与旧宿主行为一致）
-      ...(body.toolIntent === false ? [] : [{ plugin: toolIntentPlugin }]),
-      ...(body.timeAwareness === false ? [] : [{ plugin: timeAwarenessPlugin }])
+      ...mounted('todowrite', todowritePlugin),
+      ...mounted('tool-intent', toolIntentPlugin),
+      ...mounted('time-awareness', timeAwarenessPlugin)
     ],
     ...(body.subagents?.ids?.length
       ? {
@@ -328,6 +331,7 @@ async function handleRuns(req, res) {
 
   /** 这一轮完成的信号：`runAgent` 自己返回，或 abort 抢先（`undefined` = 被 abort 打断） */
   const agentPromise = runAgent({
+    loopGuard: body.loopGuard,
     // 容器里的会话恒定绑定 `/workspace`（global 作用域没有意义：容器本来就是一个工作区）
     scope: { kind: 'workspace', workspace: { id: runId, name: ENV_ID, path: WORKSPACE } },
     history: Array.isArray(body.history) ? body.history : [],

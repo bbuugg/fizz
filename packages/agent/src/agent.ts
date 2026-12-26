@@ -35,7 +35,11 @@ import {
   PromptService,
   ToolsService,
   ModelsService,
-  WorkspaceService
+  SpeechService,
+  TtsService,
+  WorkspaceService,
+  currentPluginCallContext,
+  withPluginCallContext
 } from '@fizz/plugin'
 import {
   MAX_STEPS,
@@ -67,6 +71,10 @@ import {
 } from './subagents'
 import type { AgentTaskBridge } from './task-bridge'
 import { runEngine } from './engine'
+import { LoopGuard } from './loop-guard'
+import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
+export type { RawUsage } from './usage'
+import type { LoopGuardSettings } from '@fizz/contracts'
 import { resolveModel } from './resolve-model'
 import { agentLog } from './log'
 import { isEmptyStreamOutputError, isRetryableNetworkError, retryDelayMs, sleepWithSignal } from './retry'
@@ -74,14 +82,14 @@ import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/a
 import {
   resolveModelSettings,
   withModelApiStyle,
-  type AgentStopReason
+  type AgentStopInfo
 } from '@fizz/contracts/types'
 import type { SandboxMode, WorkspaceBackend } from '@fizz/contracts/workspace'
 import { getLanguage } from '@fizz/i18n'
-import { ConversationService, LocaleService } from '@fizz/plugin'
+import { I18nService, LocaleService } from '@fizz/plugin'
 import type {
   Context,
-  ConversationEvidence,
+  PluginCallContext,
   ToolAnnotation,
   ToolAnnotationInput,
   TurnFinishPayload,
@@ -103,7 +111,7 @@ import type {
   TurnUsage
 } from '@fizz/contracts/types'
 import type { SkillInfo } from '@fizz/skills'
-import { historyEvidence, type AdoptCommandRequest } from '@fizz/tools'
+import { historyEvidence, type AdoptCommandRequest, type HistoryEvidence } from '@fizz/tools'
 import { historyTools } from '@fizz/mcp/history'
 
 // 这两个形状下沉到了 contracts（@fizz/acp 的 acp.ts 也要用），这里转出保持原公开 API 不变
@@ -126,6 +134,8 @@ export interface RunAgentOptions {
    * 远端工作区由服务端注入 SSH 后端。
    */
   workspaceBackend?: WorkspaceBackend
+  /** 本轮输出 token 上限；后台长任务用它收紧剩余预算。 */
+  maxOutputTokens?: number
   history: AgentChatMessage[]
   model: AiModelConfig
   skills: SkillInfo[]
@@ -213,6 +223,8 @@ export interface RunAgentOptions {
    * 只有内置后端会传（ACP 是外部 agent，协议给不了插话）。
    */
   pollSteer?: () => Promise<AgentChatMessage | null>
+  hasPendingSteer?: () => boolean
+  loopGuard?: LoopGuardSettings
   /**
    * 附件读取策略：统一以内联 base64 发送，读取失败时附一行说明。
    * server 注入 `createAttachmentResolver`；容器使用宿主已内联的 data URL。
@@ -250,6 +262,8 @@ export interface RunAgentOptions {
    * 缺省 = `DEFAULT_TOOL_CALL_CONCURRENCY`；服务端把设置页里的偏好按轮传进来。
    */
   toolCallConcurrency?: number
+  /** 只读诊断坐标，不进入模型消息。 */
+  traceTarget?: import('@fizz/contracts').AgentTraceTarget
   /** 每条流事件（已经转成桌面端同款的 AgentStreamEvent） */
   onEvent?: (event: AgentStreamEvent) => void
   /**
@@ -345,62 +359,6 @@ type EngineMessages = Parameters<typeof runEngine>[0]['messages']
  * 会直接 400。关掉它只是退回老行为（模型可能再调一次工具然后被硬停），提醒照旧生效。
  */
 const FORCE_FINAL_TEXT_STEP = true
-
-/** 累加两段用量（断点续跑：失败那几段白烧的 token 也要算进 finish 帧） */
-function mergeRawUsage(a: RawUsage | null, b: RawUsage | null): RawUsage | null {
-  if (!a) return b
-  if (!b) return a
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    totalTokens: a.totalTokens + b.totalTokens,
-    ...(a.reasoningTokens !== undefined || b.reasoningTokens !== undefined
-      ? { reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) }
-      : {}),
-    ...(a.cachedInputTokens !== undefined || b.cachedInputTokens !== undefined
-      ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) }
-      : {})
-  }
-}
-
-/** 模型上报的原始 token 用量（各家字段名不同，统一到这里） */
-export type RawUsage = {
-  inputTokens: number
-  outputTokens: number
-  totalTokens: number
-  reasoningTokens?: number
-  cachedInputTokens?: number
-}
-
-/**
- * 把各家形状的 usage 归一化。
- *
- * 字段名按版本 / 供应商做了防御式兼容（v4 的 promptTokens/completionTokens、v5 的
- * inputTokens/outputTokens；思考与缓存的明细在 output/inputTokenDetails 里）。
- */
-function normalizeUsage(usage: unknown): RawUsage | null {
-  if (!usage || typeof usage !== 'object') return null
-  const u = usage as Record<string, unknown>
-  const num = (v: unknown): number | undefined =>
-    typeof v === 'number' && Number.isFinite(v) ? v : undefined
-  const inputTokens = num(u.inputTokens ?? u.promptTokens) ?? 0
-  const outputTokens = num(u.outputTokens ?? u.completionTokens) ?? 0
-  const totalTokens = num(u.totalTokens) ?? inputTokens + outputTokens
-  const reasoningTokens =
-    num(u.reasoningTokens) ??
-    num((u.outputTokenDetails as Record<string, unknown> | undefined)?.reasoningTokens)
-  const cachedInputTokens =
-    num(u.cachedInputTokens) ??
-    num((u.inputTokenDetails as Record<string, unknown> | undefined)?.cacheReadTokens)
-  return {
-    inputTokens,
-    outputTokens,
-    totalTokens,
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {})
-  }
-}
-
 
 /**
  * 相邻两个输出增量的间隔超过这么久，就认为模型**没在吐字**（工具执行、等审批、
@@ -617,13 +575,8 @@ export interface AgentAssemblyDeps {
   extraPrompt?: string
   /** 系统提示词身份模式（缺省 coding；协作模式替换为协调者提示词） */
   promptMode?: AgentPromptMode
-  /**
-   * 当前会话的证据源（压缩前的原文 + 本轮已发生的工具过程）：装配期挂成 `ctx.conversation`，
-   * 和内置 MCP 的 read_handoff_history 共用同一个来源。
-   *
-   * 只有 `runAgent` 拿得到（`liveEvidence` 就在它手里），所以装配函数不必填它。
-   */
-  evidence?: () => readonly ConversationEvidence[]
+  /** 当前会话的证据源（供 historyTools 读取压缩前原文与本轮工具过程；由 runAgent 现取） */
+  evidence?: () => readonly HistoryEvidence[]
   historyUsage?: HistoryReceipt
   /**
    * 本轮的工具步数预算。宿主执行硬限制，临近上限的提示由时间感知插件在步骤边界注入，
@@ -773,6 +726,8 @@ async function mountAssembly(
     // 工作区级插件可能声明 `inject: ['models']`：给一份空注册表只为不推迟挂载。
     // 这里注册的模型**不会**进全局模型列表（模型是全局的，见 server/plugin-models.ts）。
     ctx.set('models', new ModelsService(ctx))
+    ctx.set('speech', new SpeechService(ctx))
+    ctx.set('tts', new TtsService(ctx))
     ctx.set('prompt', new PromptService(ctx))
     // 钩子总线挂在**这一轮的 context**（不是插件 fiber）上：监听器落在这一层，
     // 插件卸载时 disposer 随 fiber 回收。见 @fizz/plugin 的 hooks.ts 注释。
@@ -793,19 +748,17 @@ async function mountAssembly(
     // 界面语言：插件生成的提示词段落（项目规则说明等）要跟界面走。插件不能 import
     // `@fizz/i18n`（jiti 现场跑源码，打包后解析不到），所以由宿主交过来，见 LocaleService。
     ctx.set('locale', new LocaleService(ctx, getLanguage() === 'en' ? 'en' : 'zh'))
-    // 保留第三方插件的会话服务。进程内直接挂同一组只读 MCP 工具，以便读取本轮刚完成的调用。
-    if (deps.evidence) {
-      ctx.set('conversation', new ConversationService(ctx, deps.evidence))
-      if (deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
-        origin: 'builtin', source: 'fizz-history', priority: 1
-      })
-    }
+    ctx.set('i18n', new I18nService(ctx))
+    // 历史回溯工具：压缩前原文 + 本轮已完成的工具过程。
+    if (deps.evidence && deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
+      origin: 'builtin', source: 'fizz-history', priority: 1
+    })
 
-    // **逐个 try/catch**：一个插件挂载失败不该拖垮整轮对话（与 loadPlugins 的取舍一致）。
+    // **逐个 try/catch**：一个插件挂载失败不该拖垮整轮对话。
     // 典型失败：注册的工具形状不对（缺 execute）、与内置工具同名并列最高 priority。
     for (const mounted of assembly.plugins ?? []) {
       try {
-        ctx.plugin(mounted.plugin, mounted.config)
+        await ctx.plugin(mounted.plugin, mounted.config).ready
       } catch (err) {
         const name = (mounted.plugin as { name?: string } | null)?.name ?? '匿名插件'
         agentLog('warn', `[agent] 插件挂载失败，本轮跳过：${name}`, err)
@@ -867,10 +820,30 @@ function resolveSubagentIdleTimeoutMs(raw: number | undefined): number {
 
 /** 跑一轮对话，把事件按顺序回调出去；返回值是这一轮的终态 */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
+  const workspace = resolveScopeWorkspace(opts.scope)
+  const callContext: PluginCallContext = {
+    trace: opts.traceTarget ?? currentPluginCallContext()?.trace,
+    ...(workspace.path
+      ? {
+          workspace: {
+            path: workspace.path,
+            ...(workspace.name ? { name: workspace.name } : {}),
+            ...(workspace.remote ? { remote: true } : {})
+          }
+        }
+      : {}),
+    language: getLanguage() === 'en' ? 'en' : 'zh'
+  }
+  // 全局唯一的插件运行时跨工作区共用：本轮工具 / 提示词 / 钩子调用期间经 ALS 暴露当前工作区。
+  return withPluginCallContext(callContext, () => runAgentInternal(opts, callContext))
+}
+
+async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallContext): Promise<RunAgentResult> {
   // 整轮计时的起点（用量统计里的耗时 / TPS 都以它为基准）
   const startedAt = Date.now()
   const monotonicStartedAt = performance.now()
   let previousStepTiming: StepTiming | undefined
+  const loopGuard = new LoopGuard(opts.loopGuard)
   /** 这一轮的 id：`turn:start` / `turn:finish` 钩子与排障日志用它串起同一轮 */
   const turnId = `turn-${startedAt.toString(36)}-${++turnSeq}`
 
@@ -957,13 +930,16 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 单次回复的输出上限：模型设置 > 配置上的旧字段 `maxTokens`（历史遗留，无 UI）。
    * 非法值（0 / NaN / 负数）一律当「不限制」，别让手改坏的数据把模型钉死。
    */
-  const maxOutputTokens =
+  const modelOutputTokens =
     modelSettings.maxOutputTokens ??
     (typeof opts.model.maxTokens === 'number' &&
     Number.isFinite(opts.model.maxTokens) &&
     opts.model.maxTokens > 0
       ? Math.floor(opts.model.maxTokens)
       : undefined)
+  const maxOutputTokens = opts.maxOutputTokens !== undefined
+    ? modelOutputTokens === undefined ? opts.maxOutputTokens : Math.min(modelOutputTokens, opts.maxOutputTokens)
+    : modelOutputTokens
   const temperature =
     typeof opts.model.temperature === 'number' && Number.isFinite(opts.model.temperature)
       ? opts.model.temperature
@@ -1109,8 +1085,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     finishReason: RunAgentResult['finishReason'],
     usage?: TurnUsage,
     error?: string,
-    /** 被预算截断时补的两个字段（见 `AgentStopReason`）：只有「正常跑完但用满步数」那条路给 */
-    stop?: { stopReason: AgentStopReason; steps: number }
+    stop?: AgentStopInfo
   ): Promise<RunAgentResult> => {
     if (usage && contextMeasurement) usage.contextMeasurement = contextMeasurement
     opts.signal?.removeEventListener('abort', forwardAbort)
@@ -1147,7 +1122,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       finishReason,
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
-      ...(stop ? { stopReason: stop.stopReason, steps: stop.steps } : {})
+      ...stop
     }
   }
 
@@ -1252,6 +1227,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
    * 装配输入：运行时把 scope / 权限通道 / 事件出口 / 行为开关汇总成这一份，
    * 再交给调用方的 `assemble`（或标准装配）。装配函数是**纯函数**，不碰 context。
    */
+  const evidence = () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence])
   const assemblyDeps: AgentAssemblyDeps = {
     workspace,
     ...(opts.workspaceBackend ? { workspaceBackend: opts.workspaceBackend } : {}),
@@ -1281,7 +1257,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     ...(opts.plugins ? { plugins: opts.plugins } : {}),
     ...(opts.extraPrompt ? { extraPrompt: opts.extraPrompt } : {}),
     historyUsage,
-    evidence: () => historyEvidence([...(opts.evidenceHistory ?? opts.history), liveEvidence]),
+    evidence,
     // 预算只报**总量**：续跑时本次尝试的剩余会变，那部分由边界提醒现算（见 onStepBoundary）
     maxSteps: opts.maxSteps ?? MAX_STEPS
   }
@@ -1523,6 +1499,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         modelSettings.toolCall &&
         ((subagentCaps?.ids.length ?? 0) > 0 || Boolean(opts.taskBridge))
           ? buildDelegationTools(subagentCaps?.ids ?? [], {
+              loopGuard: opts.loopGuard,
               workspacePath: workspace.path,
               workspaceName: workspace.name,
               ...(opts.workspaceBackend ? { backend: opts.workspaceBackend } : {}),
@@ -1612,6 +1589,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         // 续跑会新建一个引擎，步数预算要扣掉已经跑完的：否则每续跑一次都是一份完整的
         // `MAX_STEPS`，一个反复失败的轮次能把步数上限放大很多倍
         maxSteps: attemptBudget,
+        loopGuard,
+        hasPendingSteer: opts.hasPendingSteer,
         abortSignal: runSignal,
         toolCallConcurrency: resolveToolCallConcurrency(opts.toolCallConcurrency),
         ...(maxOutputTokens !== undefined ||
@@ -1745,6 +1724,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
 
           const steer = (await opts.pollSteer?.()) ?? null
           if (!steer) return checkpoint(next)
+          loopGuard.reset()
           steered = true
           // 先广播再注入：服务端据此记下「parts 到此为止」的切片边界。
           opts.onEvent?.({ type: 'user-injected', message: steer })
@@ -2055,7 +2035,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
       const hitStepLimit =
         !runSignal.aborted &&
         (forcedWrapUp || (finished.steps >= attemptBudget && finished.finishReason === 'tool-calls'))
-      const stop = hitStepLimit
+      const stop = finished.loopStop
+        ? { ...finished.loopStop, steps: stepsAtAttemptStart + finished.steps }
+        : hitStepLimit
         ? { stopReason: 'max-steps' as const, steps: stepsAtAttemptStart + finished.steps }
         : undefined
       emitEvent({

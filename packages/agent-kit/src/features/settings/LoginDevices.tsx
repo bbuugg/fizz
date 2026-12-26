@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
+import { MonitorSmartphone } from 'lucide-react'
 import { toast } from 'sonner'
 import type { LoginSessionsResult, RevokeLoginInput } from '@fizz/contracts/agent-api'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Button } from '@fizz/ui/button'
+import { SettingsRow } from '@fizz/ui/settings-navigation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 
 export function LoginDevices({ api, disconnect }: { api: NonNullable<AgentApp['api']>; disconnect: () => void }) {
@@ -46,7 +48,12 @@ export function LoginDevices({ api, disconnect }: { api: NonNullable<AgentApp['a
   const target = confirm?.action === 'one' ? data?.sessions.find(row => row.id === confirm.id) : undefined
   const title = confirm?.action === 'all' ? '退出全部设备' : confirm?.action === 'others' ? '退出其他设备' : '退出此设备'
   return <>
-    <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>{t('登录设备')}</Button>
+    <SettingsRow
+      icon={<MonitorSmartphone className="size-4" />}
+      title={t('登录设备')}
+      description={t('每次登录单独列出，共用该登录的标签页会一起退出。')}
+      onClick={() => setOpen(true)}
+    />
     <Dialog open={open} onOpenChange={value => {
       if (busy) return
       setOpen(value)

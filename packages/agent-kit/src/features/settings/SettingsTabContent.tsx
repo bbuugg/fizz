@@ -117,7 +117,7 @@ export function SettingsTabContent() {
      */
     <div
       ref={rootRef}
-      className={cn('flex h-full min-h-0 flex-col', form === 'two-level' && 'p-2 pt-0')}
+      className={cn('flex h-full min-h-0 flex-col bg-background', form === 'two-level' && 'p-2 pt-0')}
     >
       <SettingsShell
         // 显式请求要重挂外壳：`MobileSettingsPanel` 的「直接进二级页」只在挂载时决定

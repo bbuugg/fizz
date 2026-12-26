@@ -1,4 +1,19 @@
 /** 文件标签工具栏的纯决策，避免文件 / 工作区 diff / 提交快照混用同一条刷新路径。 */
+import { isEditable, type PreviewKind } from '@fizz/agent-kit/shared/lib/preview'
+
+/** 工具跟正文形态走：渲染后的 Markdown/HTML/SVG 没有源码行号，预览不可保存。 */
+export function fileTextActionVisibility(
+  kind: PreviewKind | null | undefined,
+  viewMode: 'preview' | 'edit',
+  editable: boolean,
+): { textControls: boolean; save: boolean } {
+  const text = isEditable(kind)
+  return {
+    textControls: text && (kind === null || viewMode === 'edit'),
+    save: text && editable && viewMode === 'edit',
+  }
+}
+
 export function documentReloadTarget(
   diff: { commit?: { hash: string } } | undefined
 ): 'file' | 'diff' | null {

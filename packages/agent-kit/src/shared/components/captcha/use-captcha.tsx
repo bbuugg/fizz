@@ -64,6 +64,8 @@ interface CaptchaDialogProps {
 function CaptchaDialog({ open, base, onResolve }: CaptchaDialogProps) {
   const [challenge, setChallenge] = useState<CaptchaChallenge | null>(null)
   const [status, setStatus] = useState<CaptchaStatus>('idle')
+  /** 拿到挑战（或确认加载失败）之前不打开弹窗，避免未启用验证码时闪一下空弹窗 */
+  const [visible, setVisible] = useState(false)
   const [hint, setHint] = useState<string>(t('向右拖动滑块完成拼图'))
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -93,6 +95,10 @@ function CaptchaDialog({ open, base, onResolve }: CaptchaDialogProps) {
     }
   }, [])
 
+  useEffect(() => {
+    if (!open) setVisible(false)
+  }, [open])
+
   const load = useCallback(
     async (serverBase?: string) => {
       const seq = ++seqRef.current
@@ -120,11 +126,13 @@ function CaptchaDialog({ open, base, onResolve }: CaptchaDialogProps) {
         setChallenge(data.challenge)
         setStatus('ready')
         setHint(text().idle)
+        setVisible(true)
       } catch {
         if (seq !== seqRef.current) return
         setLoadError(text().loadFailed)
         setStatus('error')
         setHint(text().loadFailed)
+        setVisible(true)
       } finally {
         if (seq === seqRef.current) setLoading(false)
       }
@@ -180,7 +188,7 @@ function CaptchaDialog({ open, base, onResolve }: CaptchaDialogProps) {
   const disabled = status === 'verifying' || status === 'passed' || !!loadError
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open && visible} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{text().title}</DialogTitle>

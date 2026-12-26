@@ -10,77 +10,33 @@
  * **编译期**收集的（只收 `api` 下那些 `route.ts`），这个目录里的文件不会变成路由，
  * 纯属共享代码。
  */
-import { inspectPluginUi } from '@fizz/plugin/loader'
+import { inspectPluginUi, pluginBreaker, pluginsSafeMode } from '@fizz/plugin/loader'
+
 import {
   discoverServerPlugins,
   serverPluginRoots,
-  toPluginUiView,
-  withRuntimeConfig
+  toPluginUiView
 } from '@/lib/server/plugin-roots'
 import { domain } from '@/lib/server/state'
-import { iconOnlyUi } from './stopped-icons'
-
-/** 请求的作用域：global = 内置 + 用户级（设置页）；其余 = 某个项目（项目弹窗） */
-export type PluginScope = 'global' | 'workspace'
-
-/** 解析这次请求针对哪个项目：只认显式给出的有效 workspaceId */
-export function resolveWorkspace(workspaceId?: string | null) {
-  return workspaceId ? domain.getWorkspace(workspaceId) : undefined
-}
 
 /**
- * 这个作用域下**可写**的插件根目录。
+ * **可写**的插件根目录：固定为用户级（`~/.fizz/plugins`）。
  *
- * 只可能是**用户级**（`~/.fizz/plugins`）或**项目级**（`<项目>/.fizz/plugins`）——
- * **内置根不可写**：它随产品分发（进 git、打包后进 resourcesPath 还可能只读），
- * 往里写等于污染仓库。目录由服务端按 scope 推导，**不接受客户端传绝对路径**。
+ * **插件库只读**：它随产品分发（进 git、打包后进 resourcesPath 还可能只读），
+ * 往里写等于污染仓库。目录由服务端推导，**不接受客户端传绝对路径**。
  */
-export function writableRoot(
-  scope: PluginScope,
-  workspaceId?: string | null
-): { dir: string; source: string } | null {
-  if (scope === 'global') {
-    return serverPluginRoots({}).find((root) => root.source === 'user') ?? null
-  }
-  const workspace = resolveWorkspace(workspaceId)
-  if (!workspace) return null
-  return (
-    serverPluginRoots({ workspacePath: workspace.path }).find(
-      (root) => root.source === 'workspace'
-    ) ?? null
-  )
+export function writableRoot(): { dir: string; source: string } | null {
+  return serverPluginRoots()[0] ?? null
 }
 
 /**
- * 扫一遍**全局**（内置 + 用户级）插件根，返回列表 + 全局启停设置 + 已启用插件声明的 UI。
- * 不传 `workspacePath` → 只扫这两类根（这正是「全局」的语义）。
+ * 扫一遍全局插件根，返回列表 + 全局启停设置 + 已启用插件声明的 UI。
  */
 export async function listGlobal() {
   const settings = domain.getGlobalPluginSettings()
-  const roots = serverPluginRoots({})
-  const plugins = await discoverServerPlugins({})
+  const roots = serverPluginRoots()
+  const plugins = await discoverServerPlugins()
   return respond(plugins, settings, roots)
-}
-
-/**
- * 扫一遍**该项目**的插件根目录。**只返回项目自己的插件**：内置 / 用户级插件归设置页
- * （全局）管，摆在这里既点不动（项目开关对它无效）又容易让人以为「在这里关掉就全局关了」。
- */
-export async function listWorkspace(workspaceId?: string | null) {
-  const workspace = resolveWorkspace(workspaceId)
-  const settings = workspace ? domain.getPluginSettings(workspace.id) : { disabled: [] }
-  const all = await discoverServerPlugins({
-    workspaceId: workspace?.id,
-    workspacePath: workspace?.path
-  })
-  const roots = serverPluginRoots({ workspacePath: workspace?.path }).filter(
-    (root) => root.source === 'workspace'
-  )
-  return respond(
-    all.filter((plugin) => plugin.source === 'workspace'),
-    settings,
-    roots
-  )
 }
 
 /**
@@ -89,46 +45,34 @@ export async function listWorkspace(workspaceId?: string | null) {
  * 声明（设置项 / 面板 / 界面）**只收已启用**的插件：停用的插件不该在列表里
  * 显示「它给了我什么能力」，更不该占着「配置」入口。
  *
- * **但图标例外** —— 见下面 `stoppedIcons`。图标是插件的**身份**（列表里那一格小图），
- * 不是它对外提供的能力：把插件停用之后它在列表里退化成统一占位图，用户会认不出
- * 刚停用的是哪一个，也会以为「停用把插件弄坏了」。
+ * 图标不在这里收集：统一写在 `plugin.json` 的 `icon`（发现时已转成 data URI），
+ * 停用后列表仍能直接显示，不需要执行插件代码。
  *
- * 收集声明要真跑一遍 apply，所以这里顺带就是「加载 + 校验」的体检结果（含工具形状报错）。**原样回给前端**，
- * 在插件列表里直接显示，别让用户对着一句「执行中」猜。
+ * 设置项来自 `plugin.json` 的静态 `settings`（不执行插件代码）。
  *
  * `ui` 还要再过一道 `toPluginUiView`：把**当前值**挂上去（密钥项只给 `hasValue`，值不出网），
  * 设置页才是一个能编辑的表单而不是只读清单。
  */
 async function respond(
   plugins: Awaited<ReturnType<typeof discoverServerPlugins>>,
-  settings: { disabled: string[] },
+  settings: { disabled: string[]; hiddenActivities: string[] },
   roots: Array<{ source: string; dir: string }>
 ) {
   const enabled = plugins.filter((p) => p.enabled)
-  const stopped = plugins.filter((p) => !p.enabled)
-  const { ui, errors } = await inspectPluginUi(withRuntimeConfig(enabled))
-
-  /**
-   * 停用插件的**图标**：单独再 inspect 一遍，只取 `icon`（为什么只留它，规则写在
-   * `iconOnlyUi` 的文件头）。
-   *
-   * 之所以要多这一遍：图标是 `ctx.ui.icon()` **命令式**声明的，`plugin.json` 里没有静态
-   * 副本 —— 只 inspect 启用插件的话 `ui[id]` 整条不存在，前端就退回统一占位图，
-   * 于是「禁用插件」看起来像把插件弄坏了。
-   *
-   * 代价是每个停用插件多一次 apply（与它启用时那份相同量级）：禁用的收益在**对话轮次**
-   * 里不再挂载它，而不是「连设置页列表都不碰它」。
-   */
-  const stoppedIcons = stopped.length
-    ? iconOnlyUi((await inspectPluginUi(withRuntimeConfig(stopped))).ui)
-    : {}
+  const { ui, errors } = await inspectPluginUi(enabled)
+  if (pluginsSafeMode()) errors.push('当前处于安全模式：插件代码不会加载；可在这里停用故障插件，然后正常重启应用')
+  for (const status of pluginBreaker.status()) {
+    if (status.retryAt > Date.now() && plugins.some(plugin => plugin.id === status.id)) {
+      errors.push(`插件「${status.id}」连续失败 ${status.failures} 次，已暂时隔离；稍后重试或停用后重新启用`)
+    }
+  }
 
   for (const err of errors) console.warn('[server] 插件加载/校验失败：', err)
   return Response.json({
     plugins,
     settings,
     roots,
-    ui: toPluginUiView({ ...ui, ...stoppedIcons }),
+    ui: toPluginUiView(ui),
     errors
   })
 }

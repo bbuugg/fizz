@@ -43,6 +43,7 @@ function makeStore() {
     pumpConversationQueue: vi.fn(async () => ({ started: true })),
     setConversationTarget: vi.fn(async () => ({ ok: true })),
     abort: vi.fn(async (): Promise<{ aborted?: boolean; ok?: boolean }> => ({ ok: true })),
+    removeSteer: vi.fn(async (_conversationId: string, _id: string, _requeue?: boolean): Promise<import('@fizz/contracts/agent-api').SteerRemoveResult> => ({ ok: true, removed: true })),
     // 兜底停止成功后要拉权威历史（`stopConversation` 的「本地没有 request」分支）
     getConversation: vi.fn(async () => ({ messages: [], backend: 'builtin' as const })),
     // 运行中「点队列发送」= 插话：投进服务端收件箱，回一条带 id 的消息
@@ -147,6 +148,8 @@ function makeStore() {
       id: string,
       scope?: string | null
     ) => Promise<boolean>,
+    cancelSteer: slice.cancelSteer as (id: string, scope: string) => Promise<boolean>,
+    removeSteer: slice.removeSteer as (id: string, scope: string) => Promise<boolean>,
     stopConversation: slice.stopConversation as (id: string) => Promise<void>,
     updateQueuedMessage: slice.updateQueuedMessage as (id: string, text: string, scope: string) => void,
     removeQueuedMessage: slice.removeQueuedMessage as (id: string, scope: string) => void,
@@ -284,6 +287,85 @@ describe('sendQueuedMessage：跑着时 = 插话', () => {
     expect(runRound).not.toHaveBeenCalled()
     expect(readSlice(FOCUS).queuedMessages).toEqual([])
     expect(readSlice(FOCUS).pendingSteers.map((m) => m.id)).toEqual(['steer-1'])
+  })
+})
+
+describe('未生效插话的取消/移除', () => {
+  it('WS 先通知队列出队、插话 POST 后应答时，回读不能先把原行删空', async () => {
+    const f = makeStore()
+    f.queueIn(OTHER, ['原消息'])
+    f.state.runningConversations = { [OTHER]: true }
+    const pending = deferred<Awaited<ReturnType<typeof f.api.steer>>>()
+    f.api.steer.mockReturnValue(pending.promise)
+    const sending = f.sendQueuedMessage('conv-b-q0', OTHER)
+    await vi.waitFor(() => expect(f.api.steer).toHaveBeenCalledOnce())
+    await f.refreshConversationQueue(OTHER)
+    expect(f.readSlice(OTHER).queuedMessages).toHaveLength(1)
+    pending.resolve({ message: { id: 'steer-late', role: 'user', parts: [{ type: 'text', text: '原消息' }], createdAt: 1 } })
+    await sending
+    expect(f.readSlice(OTHER).queuedMessages).toEqual([])
+    expect(f.readSlice(OTHER).pendingSteers.map((item) => item.id)).toEqual(['steer-late'])
+  })
+
+  it('服务端确认后同一提交把插话退回原会话队列；原目标不变，焦点会话不受影响', async () => {
+    const f = makeStore()
+    f.queueIn(OTHER, ['原消息'])
+    f.state.runningConversations = { [OTHER]: true }
+    const queued = f.readSlice(OTHER).queuedMessages[0]
+    await f.sendQueuedMessage(queued.id, OTHER)
+    f.api.removeSteer.mockResolvedValue({ ok: true, removed: true, queuedMessage: queued })
+    expect(await f.cancelSteer('steer-1', OTHER)).toBe(true)
+    expect(f.api.removeSteer).toHaveBeenCalledWith(OTHER, 'steer-1', true)
+    expect(f.readSlice(OTHER).pendingSteers).toEqual([])
+    expect(f.readSlice(OTHER).queuedMessages).toEqual([queued])
+    expect(f.readSlice(FOCUS).queuedMessages).toEqual([])
+    expect(f.api.abort).not.toHaveBeenCalled()
+  })
+
+  it('网络失败保留插话并报错，不能在客户端伪造取消/入队成功', async () => {
+    const f = makeStore()
+    f.queueIn(OTHER, ['原消息'])
+    f.state.runningConversations = { [OTHER]: true }
+    await f.sendQueuedMessage('conv-b-q0', OTHER)
+    f.api.removeSteer.mockRejectedValue(new Error('网络异常'))
+    expect(await f.cancelSteer('steer-1', OTHER)).toBe(false)
+    expect(f.readSlice(OTHER).pendingSteers).toHaveLength(1)
+    expect(f.readSlice(OTHER).queuedMessages).toEqual([])
+    expect(await f.removeSteer('steer-1', OTHER)).toBe(false)
+    expect(f.readSlice(OTHER).pendingSteers).toHaveLength(1)
+    expect(f.state.setError).toHaveBeenCalledWith('网络异常')
+  })
+
+  it('服务端已消费时提示不可撤回，不再次入队造成重复发送', async () => {
+    const f = makeStore()
+    f.queueIn(OTHER, ['原消息'])
+    f.state.runningConversations = { [OTHER]: true }
+    await f.sendQueuedMessage('conv-b-q0', OTHER)
+    f.api.removeSteer.mockResolvedValue({ ok: true, removed: false })
+    expect(await f.cancelSteer('steer-1', OTHER)).toBe(false)
+    expect(f.readSlice(OTHER).queuedMessages).toEqual([])
+    expect(f.readSlice(OTHER).pendingSteers).toEqual([])
+    expect(f.state.setError).toHaveBeenCalledWith(expect.stringContaining('已生效'))
+  })
+
+  it('队列转插话只写一次消息总数，避免先删后加造成一帧缩高', async () => {
+    const f = makeStore()
+    f.queueIn(OTHER, ['原消息'])
+    f.state.runningConversations = { [OTHER]: true }
+    const totals: number[] = []
+    let underlyingState = f.state.slices
+    Object.defineProperty(f.state, 'slices', {
+      configurable: true,
+      get: () => underlyingState,
+      set: (value) => {
+        underlyingState = value
+        const slice = (value as Record<string, { queuedMessages: unknown[]; pendingSteers: unknown[] }>)[OTHER]
+        if (slice) totals.push(slice.queuedMessages.length + slice.pendingSteers.length)
+      },
+    })
+    await f.sendQueuedMessage('conv-b-q0', OTHER)
+    expect(totals.length).toBeGreaterThan(0)
+    expect(totals.every((total) => total === 1)).toBe(true)
   })
 })
 

@@ -125,9 +125,19 @@
   );
 }
 
-/* 首页会话列表滚动区底部留白：让最后一行能滚到胶囊导航上方（列表本身仍铺到胶囊下面） */
 .mobile-home-list {
   padding-bottom: var(--mobile-bottom-nav-space);
+}
+
+.mobile-home-status {
+  max-width: 100%;
+}
+
+.mobile-home-status button {
+  min-height: 2.5rem;
+  min-width: 2.5rem;
+  flex-shrink: 0;
+  scroll-snap-align: start;
 }
 
 /*
@@ -370,6 +380,8 @@
  * 这里 —— 桌面版的 `sm:max-w-*` 该生效就生效。
  */
 [data-mobile-dialog] [data-slot='mobile-dialog-body'] {
+  /* 「从插件库安装」等居中弹窗用 width 留出屏幕两侧空隙，抽屉只需内容自身的内边距。 */
+  width: 100%;
   max-width: none;
 }
 

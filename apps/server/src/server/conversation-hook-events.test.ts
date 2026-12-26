@@ -63,6 +63,13 @@ describe('conversationHookDispatch', () => {
     })
   })
 
+  it('finished：防循环停止时把循环详情交给插件', () => {
+    const loop = { tools: ['read', 'grep'], count: 4 }
+    const dispatch = conversationHookDispatch({ ...base, type: 'conversation:finished', finishReason: 'done',
+      stopReason: 'tool-loop', loop, finishedAt: 456 }, workspace)
+    expect(dispatch?.payload).toMatchObject({ stopReason: 'tool-loop', loop })
+  })
+
   it('confirm：只挑通知用得上的字段，选项原样带上', () => {
     const confirm: AgentConfirmRequest = {
       id: 'confirm-1',

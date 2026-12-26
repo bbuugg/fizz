@@ -23,6 +23,7 @@
  * 一句 `加载中…`（这条文案在 `i18n` 里有英文对照，别写死）。
  */
 import Editor from '@monaco-editor/react'
+import { createPortal } from 'react-dom'
 import './monaco-editor.css'
 import { Braces, Check, Code, Copy, Download, Hash, Lock, WrapText } from 'lucide-react'
 import {
@@ -261,6 +262,8 @@ export interface MonacoEditorProps {
   onDownload?: () => void
   /** 是否显示顶部工具栏（语言标签 / 各切换按钮 / toolbar / actions），默认 true */
   showHeader?: boolean
+  /** 由文件管理器提供同一行工具栏宿主；只搬工具栏，不搬编辑器实例。 */
+  headerHost?: HTMLElement | null
   /**
    * 打开后定位到某一行（正文搜索结果用）：滚到该行居中并选中命中的文字。
    * 按 `nonce` 去重，同一个请求只处理一次；内容还是空的时候先不动，等 `value` 落地。
@@ -294,6 +297,7 @@ const MonacoEditor = ({
   showDownloadButton = false,
   onDownload,
   showHeader = true,
+  headerHost,
   reveal,
   path,
   onInsertSnippet
@@ -560,13 +564,12 @@ const MonacoEditor = ({
   const toolBtn =
     'inline-flex size-7! shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
 
-  return (
-    <div className="fizz-monaco flex h-full flex-col bg-background">
-      {/* showHeader=false 时整条收起（只留编辑区），用 hidden 而非不渲染 ——
-          工具栏里有依赖 mounted 的按钮，卸载重建会多一次挂载开销 */}
+  const header = (
       <div
         className={cn(
-          'flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto px-2 no-scrollbar',
+          headerHost
+            ? 'flex shrink-0 items-center gap-1'
+            : 'flex h-10 shrink-0 items-center justify-between gap-2 overflow-x-auto px-2 no-scrollbar',
           !showHeader && 'hidden'
         )}
       >
@@ -677,7 +680,12 @@ const MonacoEditor = ({
           )}
         </div>
       </div>
+  )
 
+  return (
+    <div className="fizz-monaco flex h-full flex-col bg-background">
+      {/* 外部工具栏宿主就绪前不显示第二行；portal 不改变编辑器正文的挂载父节点。 */}
+      {headerHost ? createPortal(header, headerHost) : header}
       <div ref={containerRef} className="min-h-0 flex-1">
         <Editor
           height="100%"

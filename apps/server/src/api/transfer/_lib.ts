@@ -7,7 +7,7 @@
  * 两端必须同一条协议。
  *
  * 一个导入包有两种形态，靠**内容**分流而不是扩展名（用户可能改过名）：
- * - **zip**：里面有 `hosts.json` / `scripts.json`（dogi 导出的就是这个形态）；
+ * - **zip**：里面有 `hosts.json` / `scripts.json` / `models.json`（dogi 导出的就是这个形态）；
  * - **裸 JSON**：单个 `TransferPayload`，类型从内容里的 `kind` 读。
  */
 import { Buffer } from 'node:buffer'
@@ -22,7 +22,7 @@ import type {
 } from '@fizz/contracts/types'
 
 /** 认得出哪些 kind（路由入参校验用；顺序即界面里的显示顺序） */
-const KINDS: TransferKind[] = ['hosts', 'scripts']
+const KINDS: TransferKind[] = ['hosts', 'scripts', 'models']
 
 /** 把路由入参里的 `kinds` 收敛成合法列表（去重、丢掉不认识的） */
 export function pickKinds(raw: unknown): TransferKind[] {
@@ -88,7 +88,7 @@ export function parseBundle(buf: Buffer, fileName: string): ParsedBundle {
       })
     }
     if (entries.length === 0) {
-      throw new Error('压缩包里没有可导入的数据（需要 hosts.json / scripts.json）')
+      throw new Error('压缩包里没有可导入的数据（需要 hosts.json / scripts.json / models.json）')
     }
     return { format: 'zip', payloads, entries }
   }

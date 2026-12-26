@@ -14,6 +14,7 @@ import {
   isRemoteWorkspace,
   mergeAcpToolContent,
   MIN_CONTEXT_WINDOW,
+  normalizeConversationTitleModel,
   resolveEffectiveContextWindow,
 } from './types'
 
@@ -201,5 +202,19 @@ describe('mergeAcpToolContent', () => {
   it('没有旧内容时直接用新内容；空 update 保留旧内容', () => {
     expect(mergeAcpToolContent(undefined, [text('x')])).toEqual([text('x')])
     expect(mergeAcpToolContent([text('x')], undefined)).toEqual([text('x')])
+  })
+})
+
+describe('normalizeConversationTitleModel', () => {
+  it('支持内置模型与 ACP agent，空串与半份配置按未配置处理', () => {
+    expect(normalizeConversationTitleModel({ configId: 'cfg', modelId: 'm' }))
+      .toEqual({ configId: 'cfg', modelId: 'm' })
+    expect(normalizeConversationTitleModel({ acpAgentId: ' codex ', acpModelId: 'gpt-5' }))
+      .toEqual({ acpAgentId: 'codex', acpModelId: 'gpt-5' })
+    expect(normalizeConversationTitleModel({ acpAgentId: 'codex', acpModelId: '' }))
+      .toEqual({ acpAgentId: 'codex' })
+    expect(normalizeConversationTitleModel({ configId: 'cfg' })).toBeNull()
+    expect(normalizeConversationTitleModel({ acpAgentId: '  ' })).toBeNull()
+    expect(normalizeConversationTitleModel(null)).toBeNull()
   })
 })

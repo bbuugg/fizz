@@ -122,6 +122,26 @@ describe('MCP OAuth 存储', () => {
     expect(domain.mcpOAuthStorage(server.id).tokens()).toBeUndefined()
   })
 
+  it('重新发起授权前只清 discovery 缓存，不动已注册的客户端信息', () => {
+    const server = domain.saveMcpServer({
+      name: 'remote',
+      transport: 'http',
+      url: 'https://mcp.example/mcp',
+      auth: 'oauth'
+    })
+    const storage = domain.mcpOAuthStorage(server.id)
+    storage.saveClientInformation({ client_id: 'client-1' })
+    storage.saveDiscoveryState?.({
+      authorizationServerUrl: 'https://auth.example',
+      authorizationServerMetadata: { issuer: 'https://auth.example' }
+    } as never)
+    expect(storage.discoveryState?.()).toBeTruthy()
+
+    domain.clearMcpOAuthDiscovery(server.id)
+    expect(storage.discoveryState?.()).toBeUndefined()
+    expect(storage.clientInformation()).toEqual({ client_id: 'client-1' })
+  })
+
   it('待办授权按 state 找回；回调地址变化时清掉旧的客户端注册信息', () => {
     const server = domain.saveMcpServer({
       name: 'remote',

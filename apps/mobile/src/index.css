@@ -28,3 +28,11 @@ body,
 #root {
   height: 100%;
 }
+
+/* 归档轨道仍使用原生横滑，只隐藏滚动条（含旧版 iOS WebKit）。 */
+.mobile-swipe-archive-track {
+  scrollbar-width: none;
+}
+.mobile-swipe-archive-track::-webkit-scrollbar {
+  display: none;
+}

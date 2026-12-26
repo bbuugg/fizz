@@ -316,7 +316,10 @@ ${created ? 'Created file' : 'Updated file'}
 }
 
 /** edit 的模型可见文本 */
-function formatEditOutput(display: string, replaceAll: boolean): string {
+function formatEditOutput(display: string, replaceAll: boolean, editCount = 1): string {
+  if (editCount > 1) {
+    return `The file ${display} has been updated successfully. (${editCount} edits applied.)`
+  }
   return replaceAll
     ? `The file ${display} has been updated. All occurrences were successfully replaced.`
     : `The file ${display} has been updated successfully.`
@@ -354,6 +357,46 @@ export function applyLiteralEdit(
 
   const next = replaceAll ? lf.split(needle).join(replacement) : lf.replace(needle, replacement)
   return { text: crlf ? next.replace(/\n/g, '\r\n') : next, count }
+}
+
+/** 一次 edit 调用里的一条替换（与模型入参 `edits[]` 同形） */
+export interface LiteralEditSpec {
+  old_string: string
+  new_string: string
+  replace_all?: boolean
+}
+
+/**
+ * 按顺序应用多条字面量替换，**要么全成、要么不改**。
+ *
+ * 后一条在前一条的结果上匹配，所以多条改动可以互相依赖（例如先替换整段、再改其中
+ * 一行）。任意一条失败直接抛错，调用方还没写盘，文件保持原样。
+ */
+export function applyLiteralEdits(
+  text: string,
+  edits: readonly LiteralEditSpec[],
+  display: string
+): { text: string; count: number } {
+  if (edits.length === 0) throw new Error('edits must contain at least one edit')
+  let current = text
+  let total = 0
+  for (let i = 0; i < edits.length; i += 1) {
+    const edit = edits[i]
+    if (edit.old_string.length === 0) {
+      throw new Error(`edits[${i}]: old_string must be a non-empty string`)
+    }
+    if (edit.old_string === edit.new_string) {
+      throw new Error(`edits[${i}]: old_string and new_string must differ`)
+    }
+    try {
+      const out = applyLiteralEdit(current, edit.old_string, edit.new_string, edit.replace_all ?? false, display)
+      current = out.text
+      total += out.count
+    } catch (e) {
+      throw new Error(`edits[${i}]: ${(e as Error).message}`)
+    }
+  }
+  return { text: current, count: total }
 }
 
 // ---------- 命令执行 ----------
@@ -744,30 +787,66 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
 
     edit: tool({
       description:
-        'Edit an existing UTF-8 text file by replacing literal text.',
+        'Edit an existing UTF-8 text file by replacing literal text. Pass `edits` to apply multiple replacements in one call; they run in order and are all-or-nothing.',
       inputSchema: z.object({
         file_path: z
           .string()
           .describe(
-            'Path to edit. Provide `file_path` before `old_string` and `new_string` in the arguments.'
+            'Path to edit. Provide `file_path` before `edits` (or `old_string` / `new_string`) in the arguments.'
           ),
-        old_string: z.string().describe('Literal text to replace.'),
+        old_string: z
+          .string()
+          .optional()
+          .describe(
+            'Literal text to replace. Single-edit shorthand: provide either old_string + new_string, or edits.'
+          ),
         new_string: z
           .string()
+          .optional()
           .describe('Literal replacement text. Use an empty string to delete the match.'),
         replace_all: z
           .boolean()
           .optional()
           .describe(
             'Replace all matches. Defaults to false; when false, old_string must appear exactly once.'
+          ),
+        edits: z
+          .array(
+            z.object({
+              old_string: z.string().describe('Literal text to replace.'),
+              new_string: z
+                .string()
+                .describe('Literal replacement text. Use an empty string to delete the match.'),
+              replace_all: z
+                .boolean()
+                .optional()
+                .describe(
+                  'Replace all matches of this old_string. Defaults to false; when false, it must appear exactly once.'
+                )
+            })
+          )
+          .optional()
+          .describe(
+            'Multiple edits to the same file, applied in order. Each old_string must match exactly once unless its replace_all is true. Prefer this over separate edit calls when changing several places in one file. Do not combine with top-level old_string / new_string / replace_all.'
           )
       }),
       execute: async (input, options) => {
-        const { file_path, old_string, new_string } = input
-        const replaceAll = input.replace_all ?? false
+        const { file_path, old_string, new_string, edits } = input
         if (file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
-        if (old_string.length === 0) throw new Error('old_string must be a non-empty string')
-        if (old_string === new_string) throw new Error('old_string and new_string must differ')
+        const hasSingle =
+          old_string !== undefined || new_string !== undefined || input.replace_all !== undefined
+        if (edits !== undefined && hasSingle) {
+          throw new Error('provide either edits or old_string/new_string, not both')
+        }
+        if (edits !== undefined) {
+          if (edits.length === 0) throw new Error('edits must contain at least one edit')
+        } else {
+          if (old_string === undefined || new_string === undefined) {
+            throw new Error('old_string and new_string are required when edits is not provided')
+          }
+          if (old_string.length === 0) throw new Error('old_string must be a non-empty string')
+          if (old_string === new_string) throw new Error('old_string and new_string must differ')
+        }
 
         const abs = backend.resolve(file_path)
         const display = backend.rel(abs)
@@ -776,19 +855,42 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
 
         // 先在内存里算完再走审批：匹配失败是注定失败的调用，不该先打扰用户
         const before = await readTextFile(backend, abs, display)
-        const { text, count } = applyLiteralEdit(before, old_string, new_string, replaceAll, display)
+        let text: string
+        let count: number
+        let replaceAll: boolean
+        if (edits !== undefined) {
+          const out = applyLiteralEdits(before, edits, display)
+          text = out.text
+          count = out.count
+          replaceAll = edits.length === 1 ? (edits[0]?.replace_all ?? false) : false
+        } else {
+          const out = applyLiteralEdit(
+            before,
+            old_string!,
+            new_string!,
+            input.replace_all ?? false,
+            display
+          )
+          text = out.text
+          count = out.count
+          replaceAll = input.replace_all ?? false
+        }
+        const editCount = edits === undefined ? 1 : edits.length
 
         const refused = await guardWrite('The file was not edited', {
           toolCallId: options.toolCallId,
           toolName: 'edit',
-          command: `Edit file ${display} (${count} replacement(s))`
+          command:
+            editCount > 1
+              ? `Edit file ${display} (${count} replacement(s) across ${editCount} edits)`
+              : `Edit file ${display} (${count} replacement(s))`
         })
         if (refused) return refused
 
         await backend.writeFile(abs, text, { createParents: true })
         const after = await backend.stat(abs)
         if (after) observed.set(abs, versionOf(after))
-        return formatEditOutput(display, replaceAll)
+        return formatEditOutput(display, replaceAll, editCount)
       }
     }),
 

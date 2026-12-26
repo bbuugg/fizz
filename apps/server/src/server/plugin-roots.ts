@@ -1,15 +1,12 @@
 /**
- * 服务端视角的插件根：「一次插件发现」的统一组装口。
+ * 服务端视角的已安装插件根：「一次插件发现」的统一组装口。
  *
- * 内置插件根（随产品分发，`<仓库根>/plugins`）**在哪儿**由 `builtin-dirs.ts` 探测
- * （三种运行形态 + 标记文件判据，见那份文件头）。
- *
- * 这里存在的理由：每轮对话、插件路由与模型收集都要「根目录 + 按来源分开的
- * 启停偏好」这一份组装规则。各写一遍的话，早晚出现「对话侧扫了内置插件、模型侧没扫」
- * 这种只在某处少一个参数的 bug。
+ * 只扫用户级根 `~/.fizz/plugins`；随产品分发的 `plugins/` 目录是插件**候选目录**
+ * （位置由 `builtin-dirs.ts` 探测），不自动安装，须经 `plugin-catalog.ts` /
+ * `api/plugins/install-task` 安装进用户级根后才会出现在这里。
  */
 import { homedir } from 'node:os'
-import { discoverPlugins, pluginSourceSignature, standardPluginRoots } from '@fizz/plugin/loader'
+import { discoverPlugins, pluginSourceSignature, pluginsSafeMode, standardPluginRoots } from '@fizz/plugin/loader'
 import type {
   PluginDescriptor,
   PluginRoot,
@@ -19,12 +16,16 @@ import type {
 } from '@fizz/plugin'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { resolveBuiltinPluginsDir } from './builtin-dirs'
 import { domain, store } from './state'
 
-/** 插件数据目录：`<服务端数据目录>/plugins/<pluginId>`（内置 / 用户级 / 项目级共用一份） */
+/** 插件数据根目录：`<服务端数据目录>/plugins`（所有插件的 `ctx.storage` 都在它下面） */
+export function pluginDataRoot(): string {
+  return join(store.dataDir, 'plugins')
+}
+
+/** 插件数据目录：`<服务端数据目录>/plugins/<pluginId>`（全局共用一份） */
 export function pluginDataDir(pluginId: string): string {
-  return join(store.dataDir, 'plugins', pluginId)
+  return join(pluginDataRoot(), pluginId)
 }
 
 /**
@@ -45,7 +46,7 @@ export async function clientBundleRev(clientFile?: string): Promise<string | und
  * 插件的**运行时配置** = `plugins.yml` 里的 config **叠加**设置页里存的值（后者优先：
  * 界面上显式改过的更新）。挂载时作为 `apply(ctx, config)` 的第二个参数交给插件。
  *
- * 约定：设置项的 `id` 就是 config 里的键名（见 `ctx.ui.setting` 的说明），所以两者能直接合并。
+ * 约定：设置项的 `id` 就是 config 里的键名（见 `plugin.json` `settings` 的说明），所以两者能直接合并。
  * 返回值在没有配置时是 `undefined`（与「这个插件没配过任何东西」逐字节一致，老插件无感）。
  *
  * 密钥项在这里已经是**明文**（来自 `resolvePluginConfigValues`）—— 它只交给插件进程内存，
@@ -62,7 +63,7 @@ export function pluginRuntimeConfig(pluginId: string, ymlConfig?: unknown): unkn
 }
 
 /**
- * 把描述符的 `config` 换成运行时配置（供 `loadPlugins` / `inspectPluginUi` 直接用）。
+ * 把描述符的 `config` 换成运行时配置（供 `plugin-runtime` / `inspectPluginUi` 直接用）。
  *
  * 每轮对话、模型收集与设置页 inspect 都要这一道 —— 各写一遍的话，早晚
  * 出现「设置页里填的值，某条路径上没生效」，而那种漏法完全不报错。
@@ -86,7 +87,6 @@ export function toPluginUiView(
     const { values, secretIds } = domain.pluginSettingStates(pluginId)
     const secrets = new Set(secretIds)
     out[pluginId] = {
-      ...(decl.icon ? { icon: decl.icon } : {}),
       settings: decl.settings.map((item) => {
         if (item.secret) return { ...item, hasValue: secrets.has(item.id) }
         const value = values[item.id]
@@ -130,43 +130,33 @@ export async function pluginFingerprint(descriptors: PluginDescriptor[]): Promis
   return parts.sort().join('\n')
 }
 
-/** 标准插件根列表（内置 + 项目 + 用户级），顺序见 `standardPluginRoots` */
-export function serverPluginRoots(opts: { workspacePath?: string }): Array<
-  PluginRoot<StandardPluginSource>
-> {
-  return standardPluginRoots({
-    workspacePath: opts.workspacePath,
-    home: homedir(),
-    builtinDir: resolveBuiltinPluginsDir()
-  })
+/**
+ * 已安装插件的根列表：**只有用户级 `~/.fizz/plugins`**。
+ *
+ * 随产品分发的 `plugins/`（`resolvePluginCatalogDir()`）只是「插件库」，
+ * 里面的插件不自动安装、不参与扫描挂载；用户在设置页选中后复制到用户级根里才会生效
+ * （候选目录列表见 `plugin-catalog.ts`）。
+ */
+export function serverPluginRoots(): Array<PluginRoot<StandardPluginSource>> {
+  return standardPluginRoots({ home: homedir() })
 }
 
 /**
- * 发现插件：根目录 + **按来源分开的启停偏好**（内置 / 用户级认全局那份，项目级认项目那份）。
+ * 发现已安装插件：用户级根 + **全局**启停偏好。
  *
  * 每轮对话、插件路由与模型收集都用它 —— 组装规则只有一份，才不会出现
- * 「对话侧扫了内置插件、模型侧没扫」这种只在某一处少一个参数的 bug。
+ * 「对话侧扫了插件、模型侧没扫」这种只在某一处少一个参数的 bug。
  */
-export async function discoverServerPlugins(opts: {
-  workspaceId?: string
-  workspacePath?: string
-}): Promise<PluginDescriptor[]> {
-  return discoverPlugins({
-    workspacePath: opts.workspacePath,
+export async function discoverServerPlugins(): Promise<PluginDescriptor[]> {
+  const plugins = await discoverPlugins({
     home: homedir(),
-    builtinDir: resolveBuiltinPluginsDir(),
-    settings: opts.workspaceId ? domain.getPluginSettings(opts.workspaceId) : undefined,
-    globalSettings: domain.getGlobalPluginSettings()
+    settings: domain.getGlobalPluginSettings()
   })
+  return pluginsSafeMode() ? plugins.map(item => ({ ...item, enabled: false })) : plugins
 }
 
-/** 远端只挂与本地工作区无关的内置时间感知；不能把远端 POSIX 路径交给本地发现器。 */
-export async function discoverChatPlugins(opts: {
-  workspaceId?: string
-  workspacePath?: string
-  remote?: boolean
-}): Promise<PluginDescriptor[]> {
-  const descriptors = await discoverServerPlugins(opts.remote ? {} : opts)
-  return descriptors.filter((plugin) => plugin.enabled && (!opts.remote ||
-    (plugin.source === 'builtin' && plugin.id === 'time-awareness')))
+/** 远端只挂声明了 `manifest.supportsRemote` 的插件（与本地目录无关、可在远端环境工作）。 */
+export async function discoverChatPlugins(opts: { remote?: boolean } = {}): Promise<PluginDescriptor[]> {
+  const descriptors = await discoverServerPlugins()
+  return descriptors.filter((plugin) => plugin.enabled && (!opts.remote || plugin.manifest?.supportsRemote === true))
 }

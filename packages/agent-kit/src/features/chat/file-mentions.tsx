@@ -1,21 +1,23 @@
 /**
- * 输入区 `@` 点名文件的 UI：浮层列表 + 消息里的可点 chip。
+ * 输入区 `@` 点名的 UI：混合浮层列表（文件 / 技能 / …）+ 消息里的可点 chip。
  *
  * 点名现在是**编辑器里的节点**（`composer-editor.tsx` 的 mention 节点）：敲 `@` 弹浮层、
- * 选中插入、整段删、方向键跨过都由编辑器负责，输入框不再需要「镜像层 + 正则判据」。
+ * 选中插入、整段删、方向键跨过都由编辑器负责。各来源按 `MentionProvider` 并行搜索，
+ * 结果混装进同一个列表，按 `kind` 使用不同图标、插入不同节点、点击做不同处理。
  *
  * 本文件只剩三件与 React 挂钩的东西：
- * - `useFileMentions`：搜文件 / 打开文件的稳定回调；
- * - `FileMentionList`：浮层里的文件列表（渲染在 Composer 的玻璃 Popover 里）；
- * - `FileMentionChip` / `MentionChipElement`：**消息列表**里的可点 chip —— 那边是
- *   Streamdown 流式 markdown，不吃编辑器，点名按链接形态精确识别
+ * - `useMentions`：组合各 provider 的稳定搜索 / 打开回调；
+ * - `FileMentionList`：浮层里的混合列表（渲染在 Composer 的玻璃 Popover 里）；
+ * - `FileMentionChip` / `SkillMentionChip` / `MentionChipElement`：**消息列表**里的可点 chip ——
+ *   那边是 Streamdown 流式 markdown，不吃编辑器，点名按链接形态精确识别
  *   （见 `lib/streamdown-mentions.ts`），不靠正则猜。
  */
-import { useCallback, useEffect, useMemo, useRef } from 'react'
-import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
-import { useConversationPanelContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useCallback, useContext, useEffect, useMemo, useRef } from 'react'
+import { BookOpen } from 'lucide-react'
+import { useConversationPanelContext, AppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
+  openWorkspaceFileWithPlugin,
   requestOpenWorkspaceFile,
   useWorkspaceFileOpener
 } from '@fizz/agent-kit/features/files/open-file'
@@ -24,41 +26,112 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { mentionDirOf, mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { createMentionSearcher } from '@fizz/agent-kit/shared/lib/mention-search'
+import {
+  searchMentionProviders,
+  type MentionItem,
+  type MentionProvider,
+  type MentionSearchResult
+} from '@fizz/agent-kit/shared/lib/mention-types'
 
 /**
  * 点名相关的稳定回调：搜文件（浮层用）与打开文件（点输入框里的点名用）。
  *
  * `app` 每帧都变，走 ref 现读。切换工作区时换一份搜索缓存和回调，浮层在原词上重新搜。
  */
-export function useFileMentions({
+export function useMentions({
   app,
   workspaceId,
   panelKey
 }: {
   app: AgentApp
-  /** 文件路径相对哪个工作区（'' = 没有工作区，此时搜不到任何东西） */
+  /** 文件路径相对哪个工作区（'' = 没有工作区，此时搜不到任何文件） */
   workspaceId: string
   /** 本输入框所属**标签**的 key：点开点名时文件要落进这颗标签自己的面板 */
   panelKey: string
 }) {
-  const { showSideTabOf } = useConversationPanelContext()
+  const { showSideTabOf, openSettingsTab } = useConversationPanelContext()
   const appRef = useRef(app)
   appRef.current = app
-  const { search } = useMemo(() => createMentionSearcher({
-    search: (query) => appRef.current.searchWorkspaceFiles(workspaceId, query)
-  }), [workspaceId])
+
+  const providers = useMemo<MentionProvider[]>(() => {
+    const fileSearcher = createMentionSearcher<MentionSearchResult>({
+      search: async (query) => {
+        const result = await appRef.current.searchWorkspaceFiles(workspaceId, query)
+        return {
+          ...(result.truncated ? { truncated: true } : {}),
+          ...(result.indexTruncated ? { indexTruncated: true } : {}),
+          entries: result.entries.map((hit) => ({
+            key: `file:${hit.kind}:${hit.path}`,
+            kind: hit.kind,
+            id: hit.path,
+            label: hit.name,
+            description: mentionDirOf(hit.path),
+            providerId: 'file'
+          }))
+        }
+      }
+    })
+    // 搜索结果里技能排在最上面，文件紧随其后
+    return [
+      {
+        id: 'skill',
+        search: async (query) => {
+          const data = appRef.current.skills
+          if (!data) {
+            void appRef.current.reloadSkills()
+            return { entries: [] }
+          }
+          const disabled = new Set(data.settings.disabled)
+          const keyword = query.trim().toLowerCase()
+          const entries: MentionItem[] = data.skills
+            .filter((skill) => !disabled.has(skill.id))
+            .filter((skill) =>
+              !keyword ||
+              skill.name.toLowerCase().includes(keyword) ||
+              skill.description.toLowerCase().includes(keyword)
+            )
+            .slice(0, 20)
+            .map((skill) => ({
+              key: `skill:${skill.id}`,
+              kind: 'skill',
+              id: skill.name,
+              label: skill.name,
+              description: skill.description,
+              providerId: 'skill',
+              source: skill.source
+            }))
+          return { entries }
+        }
+      },
+      { id: 'file', search: fileSearcher.search }
+    ]
+  }, [workspaceId])
+
+  const search = useCallback(
+    (query: string) => searchMentionProviders(providers, query),
+    [providers]
+  )
 
   const open = useCallback(
-    (path: string) => {
+    (item: MentionItem) => {
+      if (item.kind === 'skill') {
+        openSettingsTab('skills')
+        return
+      }
+      const path = item.id
       if (!panelKey || !workspaceId || !path) return
+      if (openWorkspaceFileWithPlugin(path, workspaceId, { panelKey })) return
       showSideTabOf(panelKey, 'files')
       requestOpenWorkspaceFile(panelKey, workspaceId, path)
     },
-    [panelKey, workspaceId, showSideTabOf]
+    [panelKey, workspaceId, showSideTabOf, openSettingsTab]
   )
 
-  return { search, open }
+  return { search, open, providers }
 }
+
+/** 兼容旧调用名：等价于 `useMentions`（文件只是其中一个 provider）。 */
+export const useFileMentions = useMentions
 
 /**
  * `@` 浮层里的文件列表（渲染在 Composer 的玻璃 Popover 里）。
@@ -75,11 +148,11 @@ export function FileMentionList({
   onHover
 }: {
   /** null 请求失败。 */
-  result: FsSearchResult | null
+  result: MentionSearchResult | null
   pending: boolean
   onRetry: () => void
   activeIndex: number
-  onPick: (hit: FsSearchHit) => void
+  onPick: (item: MentionItem) => void
   onHover: (index: number) => void
 }) {
   const t = useT()
@@ -110,35 +183,37 @@ export function FileMentionList({
       {result === null ? (
         <button type="button" className="px-2 py-1.5 text-xs text-primary hover:underline"
           onMouseDown={(event) => event.preventDefault()} onClick={onRetry}>
-          {t('文件搜索失败，点击重试')}
+          {t('搜索失败，点击重试')}
         </button>
       ) : (
-        result.entries.map((hit, index) => {
-          const dir = mentionDirOf(hit.path)
-          const isDir = hit.kind === 'dir'
+        result.entries.map((item, index) => {
+          const dir = item.kind === 'skill' ? '' : mentionDirOf(item.id)
+          const isDir = item.kind === 'dir'
           return (
             <button
-              key={hit.path}
+              key={item.key}
               type="button"
               role="option"
               disabled={pending}
               aria-selected={index === activeIndex}
               onMouseEnter={() => onHover(index)}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onPick(hit)}
+              onClick={() => onPick(item)}
               className={cn(
                 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors',
                 index === activeIndex ? 'bg-foreground/10' : 'hover:bg-foreground/5'
               )}
             >
-              <FileTypeIcon name={hit.name} kind={hit.kind} />
+              {item.kind === 'skill'
+                ? <BookOpen className="size-4 shrink-0 text-muted-foreground" />
+                : <FileTypeIcon name={item.label} kind={item.kind} />}
               <span className="max-w-[14rem] shrink-0 truncate text-sm text-foreground">
-                {hit.name}
+                {item.label}
                 {isDir && <span className="text-muted-foreground">/</span>}
               </span>
-              {dir && (
+              {(dir || item.description) && (
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {dir}
+                  {item.kind === 'skill' ? item.description : dir}
                 </span>
               )}
             </button>
@@ -169,6 +244,54 @@ export function FileMentionList({
  * 没有宿主通道（容器工作台的片段渲染、终端助手）时**退回纯文字** —— 一个点了没反应
  * 的按钮比不可点更糟。
  */
+/** 消息里的技能点名：图标 + 技能名；有宿主上下文时点击打开设置 → 技能。 */
+export function SkillMentionChip({
+  id,
+  label,
+  source
+}: {
+  id: string
+  label?: string
+  source?: string
+}) {
+  const t = useT()
+  const appContext = useContext(AppContext)
+  const name = label || id
+  const openable = !!appContext?.openSettingsTab
+  const content = (
+    <>
+      <span className="mr-0.5 inline-block align-[-0.125em]" aria-hidden="true">
+        <BookOpen className="size-[1em]" />
+      </span>
+      {name}
+    </>
+  )
+  if (!openable) {
+    return (
+      <span className="inline whitespace-normal break-all text-primary" title={source ?? name}>
+        {content}
+      </span>
+    )
+  }
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      onClick={() => appContext?.openSettingsTab('skills')}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          appContext?.openSettingsTab('skills')
+        }
+      }}
+      title={t('打开技能设置：{name}', { name })}
+      className="mx-0.5 inline cursor-pointer whitespace-normal break-all rounded-sm text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {content}
+    </span>
+  )
+}
+
 export function FileMentionChip({
   path,
   source,
@@ -224,9 +347,16 @@ export function FileMentionChip({
  * 路径就退回原文，绝不渲染一个空按钮。
  */
 export function MentionChipElement(props: Record<string, unknown>) {
-  const path = typeof props.path === 'string' ? props.path : ''
+  const kind = props.kind
   const source = typeof props.source === 'string' ? props.source : undefined
-  const kind = props.kind === 'dir' ? 'dir' : 'file'
+  if (kind === 'skill') {
+    const id = typeof props.id === 'string' ? props.id : ''
+    const label = typeof props.label === 'string' ? props.label : id
+    if (!id) return <>{source ?? null}</>
+    return <SkillMentionChip id={id} label={label} source={source} />
+  }
+  const path = typeof props.path === 'string' ? props.path : ''
+  const fileKind = kind === 'dir' ? 'dir' : 'file'
   if (!path) return <>{source ?? null}</>
-  return <FileMentionChip path={path} source={source} kind={kind} />
+  return <FileMentionChip path={path} source={source} kind={fileKind} />
 }

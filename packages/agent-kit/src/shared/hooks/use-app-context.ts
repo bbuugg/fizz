@@ -25,7 +25,7 @@ import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
-import type { FilePanelTab, PanelSession, PanelTabKey, SideTabKey } from '@fizz/agent-kit/shared/lib/panel-session'
+import type { FilePanelTab, OpenPluginSideTabInput, PanelSession, PanelTabKey, SideTabKey } from '@fizz/agent-kit/shared/lib/panel-session'
 
 export interface AppContextValue {
   /** 数据层（连接 / 工作区 / 会话 / 消息 / 模型 / 技能…） */
@@ -62,8 +62,8 @@ export interface AppContextValue {
    * （`ToolTab.settingsTab`），所以 `settingsTab` 恒为 `null`、`clearSettingsTab`
    * 是空操作。别在 web 侧又照着「读到 settingsTab 就开弹窗」写一遍。
    */
-  settingsTab: 'models' | 'acp' | null
-  openSettingsTab: (tab: 'models' | 'acp') => void
+  settingsTab: string | null
+  openSettingsTab: (tab: string) => void
   clearSettingsTab: () => void
   /**
    * 「当前会话的现场」挂在哪颗**标签**下（现场按标签 key 存，见 `panel-session.ts`）：
@@ -131,6 +131,11 @@ export interface AppContextValue {
   patchPanelOf: (key: string, fn: (base: PanelSession) => PanelSession | null) => void
   /** 挂出并切到指定标签的某个面板标签 */
   showSideTabOf: (key: string, tabKey: PanelTabKey) => void
+  /**
+   * 在指定对话标签（key 为 null 时无操作）的右侧 SidePanel 里打开或聚焦一颗插件标签。
+   * 默认同 pluginId + surfaceId + params 去重复用；返回侧栏标签 key（没开成返回 null）。
+   */
+  openPluginSideTabOf: (key: string | null, input: OpenPluginSideTabInput) => string | null
   /** 打开或聚焦指定标签的最近一颗浏览器标签（没有就建一颗占位标签） */
   openBrowserTabOf: (key: string | null) => void
   /** 指定标签的「文件 / 源码管理」按钮语义：正看着就收起，否则挂出并切过去 */
@@ -225,6 +230,7 @@ export type ConversationPanelContextValue = Pick<
   | 'panelOf'
   | 'patchPanelOf'
   | 'showSideTabOf'
+  | 'openPluginSideTabOf'
   | 'openBrowserTabOf'
   | 'toggleSideTabOf'
   | 'closeSideTabOf'

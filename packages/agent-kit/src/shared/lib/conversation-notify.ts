@@ -22,6 +22,7 @@ import type {
 } from '@fizz/contracts/types'
 import { truncateText } from '@fizz/agent-kit/shared/lib/notify'
 import type { SoundEvent } from './notification-sound'
+import { t } from '@fizz/i18n'
 
 /** 值得发一条通知的三类会话事件（其余事件本模块一律不管，见 `isConversationNotifyEvent`） */
 export type ConversationNotifyEvent = Extract<
@@ -85,6 +86,8 @@ function finishedBody(event: Extract<ConversationNotifyEvent, { type: 'conversat
    * 撞步数上限：`finishReason` 仍是 `done`（它不是错误），但**绝不能**当成正常跑完报
    * 摘要 —— 用户最需要知道的就是「它被截断了，不是自己说完的」。
    */
+  if (event.stopReason === 'tool-loop') return t('检测到重复工具调用，本轮自动停止')
+  if (event.stopReason === 'text-loop') return t('检测到重复文本，本轮自动停止')
   if (event.stopReason === 'max-steps') {
     return event.steps
       ? `已用满 ${event.steps} 步工具预算，本轮自动停止`

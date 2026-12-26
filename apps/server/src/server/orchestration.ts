@@ -13,6 +13,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { CoreData } from '@fizz/workspace'
+import type { AgentConfirmInput, AiPermissionMode } from '@fizz/contracts/types'
 import type {
   AdoptWorkerInput,
   CreateOrchestrationRunInput,
@@ -35,9 +36,10 @@ import {
 import { terminalSessions, type Attachment } from './terminal/persistent'
 import { openTerminalSession } from './terminal/pty'
 import { cleanTerminalResultText } from './terminal/screen-text'
-import { buildCliAgentArgv, getCliAgent, listCliAgents } from './terminal/agent-catalog'
+import { canDelegate, cliProfile, listCliAgents, resolveCliLaunch } from './terminal/agent-resolver'
 import { hasCliAgentCompletionHook } from './terminal/agent-hooks'
-import { sendAgentMessage } from './terminal/agent-input'
+import { sendAgentMessage, serializeAgentInput } from './terminal/agent-input'
+import { refreshTaskDependencies } from './orchestration-state'
 import type { OrchestrationToolCallbacks } from '@fizz/tools'
 import {
   applyTerminalHookEvent,
@@ -142,8 +144,8 @@ export function summarizeConversationOrchestrationForWorkerList(conversationId: 
   const snapshot = listConversationOrchestration(conversationId)
   const dispatches = [...snapshot.dispatches]
     .sort((a, b) => {
-      const aAlive = a.status === 'running' || a.processEndedAt === undefined ? 0 : 1
-      const bAlive = b.status === 'running' || b.processEndedAt === undefined ? 0 : 1
+      const aAlive = a.processEndedAt === undefined && a.detachedAt === undefined ? 0 : 1
+      const bAlive = b.processEndedAt === undefined && b.detachedAt === undefined ? 0 : 1
       if (aAlive !== bAlive) return aAlive - bAlive
       return b.startedAt - a.startedAt
     })
@@ -227,7 +229,7 @@ function queueWorkerNotification(notice: WorkerCompletionNotice): void {
     ...notice,
     extraLines: () => {
       const remaining = listConversationOrchestration(notice.conversationId)
-        .dispatches.filter((dispatch) => dispatch.status === 'running' && dispatch.id !== notice.id)
+        .dispatches.filter((dispatch) => dispatch.status === 'running' && !dispatch.awaitingInstruction && dispatch.id !== notice.id)
         .map((dispatch) => dispatch.id)
       return remaining.length > 0
         ? [
@@ -263,19 +265,15 @@ function ensureRun(input: { runId?: string; conversationId: string; workspaceId:
   return createOrchestrationRun({ conversationId: input.conversationId, workspaceId: input.workspaceId })
 }
 
-function computeReady(task: OrchestrationTask, tasks: OrchestrationTask[]): OrchestrationTask['status'] {
-  if (task.status !== 'pending' && task.status !== 'ready') return task.status
-  const deps = task.dependsOn.map((id) => tasks.find((t) => t.id === id)).filter(Boolean) as OrchestrationTask[]
-  if (deps.some((t) => t.status === 'failed' || t.status === 'cancelled')) return 'blocked'
-  return deps.every((t) => t.status === 'completed') ? 'ready' : 'pending'
+function validateDependencies(ids: string[], tasks: OrchestrationTask[]): void {
+  const known = new Set(tasks.map(t => t.id))
+  for (const id of ids) if (!known.has(id)) throw new Error(`任务依赖不存在：${id}`)
 }
 
-function refreshTaskDependencies(data: CoreData): void {
-  const tasks = data.orchestrationTasks ?? []
-  for (const task of tasks) {
-    if (task.status === 'pending' || task.status === 'ready') {
-      task.status = computeReady(task, tasks)
-    }
+function requireReady(task: OrchestrationTask, tasks: OrchestrationTask[]): void {
+  validateDependencies(task.dependsOn, tasks)
+  if (!task.dependsOn.every(id => tasks.find(t => t.id === id)?.status === 'completed')) {
+    throw new Error('任务依赖尚未完成')
   }
 }
 
@@ -283,7 +281,8 @@ export function createOrchestrationTask(input: CreateOrchestrationTaskInput): Or
   return mutate((data) => {
     const run = data.orchestrationRuns!.find((r) => r.id === input.runId)
     if (!run) throw new Error('编排 Run 不存在')
-    const deps = (input.dependsOn ?? []).filter((id) => data.orchestrationTasks!.some((t) => t.id === id))
+    const deps = [...new Set(input.dependsOn)]
+    validateDependencies(deps, data.orchestrationTasks!)
     const now = Date.now()
     const task: OrchestrationTask = {
       id: `task-${randomUUID()}`,
@@ -296,7 +295,6 @@ export function createOrchestrationTask(input: CreateOrchestrationTaskInput): Or
       createdAt: now,
       updatedAt: now
     }
-    task.status = computeReady(task, data.orchestrationTasks!)
     data.orchestrationTasks!.push(task)
     run.updatedAt = now
     refreshTaskDependencies(data)
@@ -371,12 +369,15 @@ function finalizeRound(
   status: Exclude<OrchestrationDispatch['status'], 'running'>,
   result?: string,
   error?: string,
-  reusable = true
+  reusable = true,
+  inferred = false
 ): void {
   const notice = mutate((data): WorkerCompletionNotice | undefined => {
     const dispatch = data.orchestrationDispatches!.find((d) => d.id === dispatchId)
     if (!dispatch || dispatch.status !== 'running') return undefined
     dispatch.status = status
+    delete dispatch.awaitingInstruction
+    if (inferred) dispatch.inferredCompletion = true
     dispatch.endedAt = Date.now()
     if (result !== undefined) dispatch.result = result
     if (error !== undefined) dispatch.error = error
@@ -410,7 +411,8 @@ function finalizeRound(
       status,
       ...(result !== undefined ? { result } : {}),
       ...(error !== undefined ? { error } : {}),
-      ...(reusable ? { reusable: true } : {}),
+      ...(status === 'completed' && reusable ? { reusable: true } : {}),
+      ...(inferred ? { inferredCompletion: true } : {}),
       createdAt: Date.now()
     }
   })
@@ -452,6 +454,133 @@ const dispatchWatchers = new Map<string, ReturnType<typeof setInterval>>()
 /** 编排层只读观察者的 detach 句柄（worker 结束后释放，不占着终端 owner） */
 const dispatchObservers = new Map<string, { detach(): void }>()
 
+const submitting = new Set<string>()
+
+function createWorkerObserver(dispatch: Pick<OrchestrationDispatch, 'id' | 'terminalId' | 'agentId' | 'origin'>, instanceId?: string) {
+  const { terminalId, agentId } = dispatch
+  const adopted = dispatch.origin === 'adopted'
+  let exiting = false
+  // 手动启动的 CLI 可能退出到 shell，或在同一个 PTY 内被另一个实例替代。
+  function stillAttached(): boolean {
+    if (exiting) return false
+    if (!adopted) return true
+    const status = getTerminalAgentStatus(terminalId)
+    if (status && status.active !== false && status.agentId === agentId && status.instanceId === instanceId) return true
+    exiting = true
+    finalizeRound(dispatch.id, 'failed', undefined, '接管的 CLI Agent 已退出或被替换', false)
+    markProcessEnded(dispatch.id)
+    return false
+  }
+  let outputTail = ''
+  let attachment: Attachment | undefined
+  /** 当前轮等待输入的空闲起点（新的一轮开始时要清零） */
+  let waitingSince: number | null = null
+  const profile = cliProfile(agentId)
+  const mode = profile?.completionMode ?? 'auto'
+  const hooked = hasCliAgentCompletionHook(profile?.preset ?? agentId)
+  const grace = profile?.idleTimeoutMs ?? (hooked && mode === 'auto' ? 30_000 : 10_000)
+  const beginRound = (message?: string): void => {
+    outputTail = ''
+    waitingSince = null
+    // 立即把终端状态拨回 working：否则 watcher 下一拍会看到上一轮残留的 done / waiting，
+    // 把刚发出的一轮误判成已经结束。这是宿主自己拨的状态，不能标成显式通道，
+    // 否则无 hook / OSC 的 agent 在 worker_send 第二轮会失去输出空闲兜底、永远收不了尾。
+    applyTerminalHookEvent(
+      terminalId,
+      {
+        event: 'working',
+        ...(message ? { prompt: message } : {})
+      },
+      'hook',
+      { explicit: false }
+    )
+  }
+  const peer = {
+    onData: (buf: Buffer) => {
+      if (waitingSince !== null && cleanTerminalResultText(buf.toString('utf8'))) waitingSince = null
+      // 保留原始字节，转义序列可能跨 chunk 被切开，等落定取结果时再整体剥离
+      outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
+    },
+    onExit: (code: number, killed?: boolean) => {
+      exiting = true
+      void (async () => {
+        const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+        if (!current || current.processEndedAt !== undefined || current.detachedAt !== undefined) return
+        // 进程退出时如果还有一轮没落定，按退出码把这一轮收掉；已经 completed 的轮次
+        // 结果保持不变，只补上「进程已结束」。
+        if (current.status === 'running') {
+          if (killed) {
+            // 用户手动停止终端（关标签 / 点停止 / 删会话）：静默取消，不生成通知唤醒主 Agent
+            finalizeRound(dispatch.id, 'cancelled', undefined, '终端被手动停止')
+          } else if (current.awaitingInstruction) {
+            finalizeRound(dispatch.id, 'failed', undefined, '指令提交前终端已退出', false)
+          } else {
+            const text = await readWorkerResultText(attachment, outputTail)
+            // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
+            const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
+            if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
+              // 进程已退出：这轮结果不可再复用该 worker
+              if (code === 0) finalizeRound(dispatch.id, 'completed', text, undefined, false)
+              else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`, false)
+            }
+          }
+        }
+        markProcessEnded(dispatch.id, code)
+      })()
+    },
+    onProgress: () => undefined,
+    send: () => undefined
+  }
+  function attach(observer: Attachment): void {
+    attachment = observer
+    dispatchObservers.set(dispatch.id, observer)
+    orchestrationWorkers.set(dispatch.id, {
+      terminalId,
+      // 观察者不是 owner，统一走 TerminalSessions 的直写 / 直停接口（用户在终端面板接管也能发消息）
+      adopted,
+      write: (text) => stillAttached() && terminalSessions.write(terminalId, text),
+      kill: () => {
+        if (!adopted) terminalSessions.kill(terminalId)
+      },
+      beginRound
+    })
+    const watcher = setInterval(() => {
+      void (async () => {
+        if (!stillAttached() || submitting.has(dispatch.id)) return
+        const current = store.snapshot().orchestrationDispatches?.find(d => d.id === dispatch.id)
+        // 只有「当前这一轮还在跑」时才判定轮次完成；completed 后 watcher 继续活着，等下一次
+        // worker_send 把 status 拨回 running（进程退出的收尾由 peer.onExit 负责）。
+        if (!current || current.awaitingInstruction || current.processEndedAt !== undefined || current.status !== 'running') return
+        const status = getTerminalAgentStatus(terminalId)
+        if (!status || status.active === false || status.initializing) return
+        if (status.state !== 'error' && (mode === 'exit' ||
+          ((mode === 'hook' || mode === 'osc') && status.signalSource !== mode))) return
+        if (mode === 'idle' && status.state === 'done') return
+        if (status.state === 'waiting' && !status.waitingForInput) {
+          // 只允许无显式信号的输出空闲兜底；人工授权 / 提问无论等多久都不算完成。
+          waitingSince ??= Date.now()
+          if (Date.now() - waitingSince < grace) return
+        } else {
+          waitingSince = null
+          if (status.state !== 'done' && status.state !== 'error') return
+        }
+        const round = current.roundMessageId
+        const failed = status.state === 'error'
+        const text = (!failed && status.message) || await readWorkerResultText(attachment, outputTail)
+        const latest = getTerminalAgentStatus(terminalId)
+        if (!dispatchObservers.has(dispatch.id) || !stillAttached() || submitting.has(dispatch.id) ||
+          latest?.state !== status.state || latest.updatedAt !== status.updatedAt || latest.waitingForInput ||
+          getOrchestrationDispatch(dispatch.id)?.roundMessageId !== round) return
+        if (failed) finalizeRound(dispatch.id, 'failed', text, status.message ?? 'Worker error')
+        else finalizeRound(dispatch.id, 'completed', text, undefined, true, status.state === 'waiting')
+      })()
+    }, 1000)
+    watcher.unref?.()
+    dispatchWatchers.set(dispatch.id, watcher)
+  }
+  return { peer, attach }
+}
+
 export async function dispatchOrchestrationWorker(
   input: DispatchWorkerInput,
   context: { conversationId?: string; workspaceId?: string } = {}
@@ -464,14 +593,12 @@ export async function dispatchOrchestrationWorker(
   if (task.status !== 'ready' && task.status !== 'pending') {
     throw new Error(`任务当前状态为 ${task.status}，不能派发`)
   }
-  if (task.status === 'pending') {
-    const deps = task.dependsOn.map((id) => snapshot.tasks.find((t) => t.id === id)).filter(Boolean) as OrchestrationTask[]
-    if (!deps.every((t) => t.status === 'completed')) throw new Error('任务依赖尚未完成')
-  }
+  requireReady(task, snapshot.tasks)
   const agentId = input.agentId ?? task.agentId ?? 'claude'
-  const agent = getCliAgent(agentId)
+  const agent = cliProfile(agentId)
   if (!agent) throw new Error(`未知的 CLI agent：${agentId}`)
   const prompt = input.prompt ?? task.prompt
+  if (!canDelegate(agentId)) throw new Error(`此 CLI 智能体不允许委派：${agentId}`)
   const conversationId = run.conversationId || context.conversationId || ''
   const workspaceId = run.workspaceId || context.workspaceId || ''
   const workspace = workspaceId ? domain.getWorkspace(workspaceId) : undefined
@@ -506,60 +633,9 @@ export async function dispatchOrchestrationWorker(
     })
   })
 
-  let outputTail = ''
-  let attachment: Attachment | undefined
-  /** 当前轮等待输入的空闲起点（新的一轮开始时要清零） */
-  let waitingSince: number | null = null
-  const hooked = hasCliAgentCompletionHook(agent.id)
-  const beginRound = (message?: string): void => {
-    outputTail = ''
-    waitingSince = null
-    // 立即把终端状态拨回 working：否则 watcher 下一拍会看到上一轮残留的 done / waiting，
-    // 把刚发出的一轮误判成已经结束。这是宿主自己拨的状态，不能标成显式通道，
-    // 否则无 hook / OSC 的 agent 在 worker_send 第二轮会失去输出空闲兜底、永远收不了尾。
-    applyTerminalHookEvent(
-      terminalId,
-      {
-        event: 'working',
-        ...(message ? { prompt: message } : {})
-      },
-      'hook',
-      { explicit: false }
-    )
-  }
-  const peer = {
-    onData: (buf: Buffer) => {
-      // 保留原始字节，转义序列可能跨 chunk 被切开，等落定取结果时再整体剥离
-      outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
-    },
-    onExit: (code: number, killed?: boolean) => {
-      void (async () => {
-        const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-        if (!current || current.processEndedAt !== undefined) return
-        // 进程退出时如果还有一轮没落定，按退出码把这一轮收掉；已经 completed 的轮次
-        // 结果保持不变，只补上「进程已结束」。
-        if (current.status === 'running') {
-          if (killed) {
-            // 用户手动停止终端（关标签 / 点停止 / 删会话）：静默取消，不生成通知唤醒主 Agent
-            finalizeRound(dispatch.id, 'cancelled', undefined, '终端被手动停止')
-          } else {
-            const text = await readWorkerResultText(attachment, outputTail)
-            // 取屏幕文本期间可能已被取消 / 结束，重新确认再落定
-            const latest = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-            if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-              // 进程已退出：这轮结果不可再复用该 worker
-              if (code === 0) finalizeRound(dispatch.id, 'completed', text, undefined, false)
-              else finalizeRound(dispatch.id, 'failed', text, `进程退出码 ${code}`, false)
-            }
-          }
-        }
-        markProcessEnded(dispatch.id, code)
-      })()
-    },
-    onProgress: () => undefined,
-    send: () => undefined
-  }
+  const { peer, attach } = createWorkerObserver(dispatch)
   try {
+    const agentCommand = resolveCliLaunch(agentId, prompt, true)
     const params = new URLSearchParams({
       terminalId,
       workspaceId,
@@ -570,7 +646,7 @@ export async function dispatchOrchestrationWorker(
       prompt
     })
     if (conversationId) params.set('conversationId', conversationId)
-    attachment = terminalSessions.connect(
+    const attachment = terminalSessions.connect(
       new URL(`http://localhost/api/terminal?${params.toString()}`),
       (sink) =>
         openTerminalSession(
@@ -586,7 +662,7 @@ export async function dispatchOrchestrationWorker(
             prompt,
             launchedAgent: true,
             // CLI agent 当 PTY 主进程启动：退出即结束终端，不需要再套 shell / 退出标记
-            agentCommand: buildCliAgentArgv(agent, prompt)
+            agentCommand
           },
           sink
         ),
@@ -594,55 +670,7 @@ export async function dispatchOrchestrationWorker(
       undefined,
       { observer: true }
     )
-    dispatchObservers.set(dispatch.id, attachment)
-    orchestrationWorkers.set(dispatch.id, {
-      terminalId,
-      // 观察者不是 owner，统一走 TerminalSessions 的直写 / 直停接口（用户在终端面板接管也能发消息）
-      write: (text) => terminalSessions.write(terminalId, text),
-      kill: () => {
-        terminalSessions.kill(terminalId)
-      },
-      beginRound
-    })
-    const watcher = setInterval(() => {
-      void (async () => {
-        const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-        // 只有「当前这一轮还在跑」时才判定轮次完成；completed 后 watcher 继续活着，等下一次
-        // worker_send 把 status 拨回 running（进程退出的收尾由 peer.onExit 负责）。
-        if (!current || current.processEndedAt !== undefined || current.status !== 'running') return
-        const status = getTerminalAgentStatus(terminalId)
-        if (!status || status.active === false) return
-        if (status.state === 'done') {
-          finalizeRound(
-            dispatch.id,
-            'completed',
-            status.message ?? (await readWorkerResultText(attachment, outputTail))
-          )
-        } else if (status.state === 'error') {
-          const text = await readWorkerResultText(attachment, outputTail)
-          finalizeRound(dispatch.id, 'failed', text, status.message ?? 'Worker error')
-        } else if (status.state === 'waiting') {
-          /**
-           * 交互式 CLI 干完一轮后停在输入提示符上，进程不退出；没有 hook 的 agent 只能靠
-           * 「输出安静后回到等待输入」兜底完成。有 hook 的给 30s 宽限：hook 还没上报或旧版
-           * CLI 不认注入的 hook 时，也不至于让协调者永远等下去。
-           */
-          waitingSince ??= Date.now()
-          const grace = hooked ? 30_000 : 0
-          if (Date.now() - waitingSince >= grace) {
-            finalizeRound(
-              dispatch.id,
-              'completed',
-              status.message ?? (await readWorkerResultText(attachment, outputTail))
-            )
-          }
-        } else {
-          waitingSince = null
-        }
-      })()
-    }, 1000)
-    watcher.unref?.()
-    dispatchWatchers.set(dispatch.id, watcher)
+    attach(attachment)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     finalizeRound(dispatch.id, 'failed', undefined, message, false)
@@ -679,7 +707,7 @@ export function listAdoptableTerminalAgents(
   )
   const result: AdoptableTerminalAgent[] = []
   for (const status of listTerminalAgentStatuses()) {
-    if (status.active === false || occupied.has(status.terminalId)) continue
+    if (status.active === false || occupied.has(status.terminalId) || !canDelegate(status.agentId)) continue
     const info = terminalSessions.info(status.terminalId)
     if (!info) continue
     if (info.workspaceId !== workspaceId) continue
@@ -723,12 +751,7 @@ export async function adoptOrchestrationWorker(
     if (targetTask.status !== 'ready' && targetTask.status !== 'pending') {
       throw new Error(`任务当前状态为 ${targetTask.status}，不能接管`)
     }
-    if (targetTask.status === 'pending') {
-      const deps = targetTask.dependsOn
-        .map((id) => snapshot.tasks.find((t) => t.id === id))
-        .filter(Boolean) as OrchestrationTask[]
-      if (!deps.every((t) => t.status === 'completed')) throw new Error('任务依赖尚未完成')
-    }
+    requireReady(targetTask, snapshot.tasks)
   } else if (input.runId) {
     targetRun = snapshot.runs.find((r) => r.id === input.runId)
     if (!targetRun) throw new Error('编排 Run 不存在')
@@ -768,56 +791,13 @@ export async function adoptOrchestrationWorker(
   if (duplicate) throw new Error(`该终端已被接管或派发（dispatch ${duplicate.id}）`)
 
   const agentId = status.agentId
-  const agentName = status.agentName || getCliAgent(agentId)?.name || agentId
+  if (!canDelegate(agentId)) throw new Error(`此 CLI 智能体不允许委派：${agentId}`)
+  const agentName = status.agentName || cliProfile(agentId)?.name || agentId
   const dispatchId = `dispatch-${randomUUID()}`
   const prompt = input.prompt ?? status.prompt ?? status.message ?? `Attached terminal ${terminalId}`
   const title = input.title ?? targetTask?.title ?? `接管 ${agentName}`
-
-  let outputTail = ''
-  let waitingSince: number | null = null
-  let attachment: Attachment | undefined
-  const beginRound = (message?: string): void => {
-    outputTail = ''
-    waitingSince = null
-    applyTerminalHookEvent(
-      terminalId,
-      {
-        event: 'working',
-        ...(message ? { prompt: message } : {})
-      },
-      'hook',
-      { explicit: false }
-    )
-  }
-  const peer = {
-    onData: (buf: Buffer) => {
-      outputTail = (outputTail + buf.toString('utf8')).slice(-12000)
-    },
-    onExit: (code: number, killed?: boolean) => {
-      void (async () => {
-        const current = readSnapshot().dispatches.find((d) => d.id === dispatchId)
-        if (!current || current.processEndedAt !== undefined || current.detachedAt !== undefined) return
-        if (current.status === 'running') {
-          if (killed) {
-            // 用户手动停止终端：静默取消，不生成通知唤醒主 Agent
-            finalizeRound(dispatchId, 'cancelled', undefined, '终端被手动停止')
-          } else {
-            const text = await readWorkerResultText(attachment, outputTail)
-            const latest = readSnapshot().dispatches.find((d) => d.id === dispatchId)
-            if (latest && latest.status === 'running' && latest.processEndedAt === undefined) {
-              // 进程已退出：这轮结果不可再复用该 worker
-              if (code === 0) finalizeRound(dispatchId, 'completed', text, undefined, false)
-              else finalizeRound(dispatchId, 'failed', text, `进程退出码 ${code}`, false)
-            }
-          }
-        }
-        markProcessEnded(dispatchId, code)
-      })()
-    },
-    onProgress: () => undefined,
-    send: () => undefined
-  }
-  attachment = terminalSessions.observe(terminalId, peer) ?? undefined
+  const { peer, attach } = createWorkerObserver({ id: dispatchId, terminalId, agentId, origin: 'adopted' }, status.instanceId)
+  const attachment = terminalSessions.observe(terminalId, peer)
   if (!attachment) throw new Error('终端不存在或已关闭，无法接管')
 
   const run =
@@ -844,7 +824,9 @@ export async function adoptOrchestrationWorker(
     agentId,
     status: 'running',
     startedAt: now,
-    origin: 'adopted'
+    origin: 'adopted',
+    ...(targetTask || input.prompt || (status.state !== 'working' && !status.waitingForInput)
+      ? { awaitingInstruction: true } : {})
   }
   mutate((data) => {
     data.orchestrationDispatches!.push(dispatch)
@@ -864,89 +846,7 @@ export async function adoptOrchestrationWorker(
       content: `Adopted terminal agent ${agentName} (terminal ${terminalId})`
     })
   })
-  dispatchObservers.set(dispatch.id, attachment)
-  orchestrationWorkers.set(dispatch.id, {
-    terminalId,
-    adopted: true,
-    write: (text) => terminalSessions.write(terminalId, text),
-    kill: () => undefined,
-    beginRound
-  })
-
-  const hooked = hasCliAgentCompletionHook(agentId)
-  const watcher = setInterval(() => {
-    void (async () => {
-      const current = readSnapshot().dispatches.find((d) => d.id === dispatch.id)
-      if (
-        !current ||
-        current.processEndedAt !== undefined ||
-        current.detachedAt !== undefined ||
-        current.status !== 'running'
-      ) {
-        return
-      }
-      const currentStatus = getTerminalAgentStatus(terminalId)
-      if (!currentStatus || currentStatus.active === false) return
-      if (currentStatus.state === 'done') {
-        finalizeRound(
-          dispatch.id,
-          'completed',
-          currentStatus.message ?? (await readWorkerResultText(attachment, outputTail))
-        )
-      } else if (currentStatus.state === 'error') {
-        const text = await readWorkerResultText(attachment, outputTail)
-        finalizeRound(dispatch.id, 'failed', text, currentStatus.message ?? 'Worker error')
-      } else if (currentStatus.state === 'waiting') {
-        waitingSince ??= Date.now()
-        const grace = hooked ? 30_000 : 0
-        if (Date.now() - waitingSince >= grace) {
-          finalizeRound(
-            dispatch.id,
-            'completed',
-            currentStatus.message ?? (await readWorkerResultText(attachment, outputTail))
-          )
-        }
-      } else {
-        waitingSince = null
-      }
-    })()
-  }, 1000)
-  watcher.unref?.()
-  dispatchWatchers.set(dispatch.id, watcher)
-
-  // 接管时若 agent 当前没在干活（空闲 / 已完成），直接把这次「接管」记成一轮完成，
-  // 不触发自动唤醒；之后协调者 worker_send 会把它重新拨回 running 开新一轮。
-  if (status.state !== 'working') {
-    const failed = status.state === 'error'
-    const result =
-      status.message ??
-      status.prompt ??
-      (await readWorkerResultText(attachment, outputTail)) ??
-      (failed ? undefined : '已接管（当前空闲）')
-    mutate((data) => {
-      const target = data.orchestrationDispatches!.find((d) => d.id === dispatch.id)
-      if (!target || target.status !== 'running') return
-      target.status = failed ? 'failed' : 'completed'
-      target.endedAt = Date.now()
-      if (failed) {
-        if (result !== undefined) target.error = result
-        else target.error = 'Worker error'
-      } else if (result !== undefined) {
-        target.result = result
-      }
-      const targetTask = data.orchestrationTasks!.find((t) => t.id === target.taskId)
-      if (targetTask) {
-        targetTask.status = failed ? 'failed' : 'completed'
-        if (failed) {
-          if (result !== undefined) targetTask.error = result
-        } else if (result !== undefined) {
-          targetTask.result = result
-        }
-        targetTask.updatedAt = Date.now()
-      }
-      refreshTaskDependencies(data)
-    })
-  }
+  attach(attachment)
 
   return readSnapshot().dispatches.find((d) => d.id === dispatch.id) ?? dispatch
 }
@@ -986,31 +886,58 @@ export function completeOrchestrationDispatch(
   return readSnapshot().dispatches.find((d) => d.id === dispatchId)
 }
 
-export function sendWorkerMessage(dispatchId: string, message: string): OrchestrationMessage {
+export async function sendWorkerMessage(dispatchId: string, message: string): Promise<OrchestrationMessage> {
+  const current = getOrchestrationDispatch(dispatchId)
+  if (!current) throw new Error('Dispatch 不存在')
+  return serializeAgentInput(current.terminalId, () => submitWorkerMessage(dispatchId, message))
+}
+
+async function submitWorkerMessage(dispatchId: string, message: string): Promise<OrchestrationMessage> {
   const snapshot = readSnapshot()
   const dispatch = snapshot.dispatches.find((d) => d.id === dispatchId)
   if (!dispatch) throw new Error('Dispatch 不存在')
   if (dispatch.detachedAt !== undefined) throw new Error('Worker 已解除接管')
   if (dispatch.processEndedAt !== undefined) throw new Error('Worker 进程已结束')
   if (dispatch.status !== 'running' && dispatch.status !== 'completed') throw new Error('Worker 已结束')
+  if (!canDelegate(dispatch.agentId)) throw new Error(`此 CLI 智能体不允许委派：${dispatch.agentId}`)
   const runtime = orchestrationWorkers.get(dispatchId)
   if (!runtime) throw new Error('Worker 终端不可写入（服务可能已重启）')
-  const resuming = dispatch.status === 'completed'
-  if (!sendAgentMessage(runtime.write, message)) {
-    throw new Error('Worker 终端已关闭，无法写入')
+  const resuming = dispatch.status === 'completed' || dispatch.awaitingInstruction
+  // 提交延迟长于通知调度延迟，不能等到回车之后再撤销旧通知。
+  if (resuming) clearWorkerNotification(dispatchId)
+  submitting.add(dispatchId)
+  try {
+    const sent = await sendAgentMessage(text => {
+      if (orchestrationWorkers.get(dispatchId) !== runtime) return false
+      const current = getOrchestrationDispatch(dispatchId)
+      if (!current || current.status !== dispatch.status || current.roundMessageId !== dispatch.roundMessageId) return false
+      return runtime.write(text)
+    }, message)
+    if (!sent) throw new Error('Worker 终端已关闭或状态已变化，无法提交消息')
+  } finally {
+    submitting.delete(dispatchId)
   }
   if (resuming) {
-    // 主动给已完成 worker 开新一轮：上一轮尚未投递的完成通知作废，等新一轮结束再通知
-    clearWorkerNotification(dispatchId)
     runtime.beginRound?.(message)
   }
   return mutate((data) => {
+    const entry = addMessageInternal(data, {
+      runId: dispatch.runId,
+      taskId: dispatch.taskId,
+      dispatchId,
+      from: 'coordinator',
+      kind: 'note',
+      content: message
+    })
     if (resuming) {
       const target = data.orchestrationDispatches!.find((d) => d.id === dispatchId)
-      if (target && target.status === 'completed') {
+      if (target && (target.status === 'completed' || target.awaitingInstruction)) {
         // 从「一轮完成」重新进入运行态：清掉上一轮结果，等新一轮结束再写回；
         // 进程没有退出（processEndedAt 仍为空），所以允许反复追问。
         target.status = 'running'
+        target.roundMessageId = entry.id
+        delete target.awaitingInstruction
+        delete target.inferredCompletion
         delete target.endedAt
         delete target.result
         delete target.error
@@ -1025,14 +952,7 @@ export function sendWorkerMessage(dispatchId: string, message: string): Orchestr
         refreshTaskDependencies(data)
       }
     }
-    return addMessageInternal(data, {
-      runId: dispatch.runId,
-      taskId: dispatch.taskId,
-      dispatchId,
-      from: 'coordinator',
-      kind: 'note',
-      content: message
-    })
+    return entry
   })
 }
 
@@ -1043,6 +963,8 @@ export interface OrchestrationDispatchWaitResult {
   settled: OrchestrationDispatch[]
   /** 仍在运行的 dispatch id（供下一次 worker_wait 继续等） */
   running: string[]
+  awaitingInstruction?: string[]
+  waitingForInput?: string[]
   timedOut: boolean
 }
 
@@ -1060,8 +982,8 @@ export async function waitForOrchestrationDispatches(
   if (ids.length === 0) return { dispatch: null, settled: [], running: [], timedOut: false }
   const deadline = Date.now() + Math.max(0, timeoutMs)
   for (;;) {
-    const snapshot = readSnapshot()
-    const targets = ids.map((id) => snapshot.dispatches.find((d) => d.id === id))
+    const dispatches = store.snapshot().orchestrationDispatches
+    const targets = ids.map(id => dispatches?.find(d => d.id === id))
     // 全部目标都不存在（错 id）：不白等整个超时
     if (targets.every((dispatch) => !dispatch)) {
       return { dispatch: null, settled: [], running: [], timedOut: false }
@@ -1069,13 +991,19 @@ export async function waitForOrchestrationDispatches(
     const settled = targets.filter(
       (dispatch): dispatch is OrchestrationDispatch =>
         !!dispatch && dispatch.status !== 'running'
-    )
-    const running = targets
-      .filter((dispatch): dispatch is OrchestrationDispatch => !!dispatch && dispatch.status === 'running')
-      .map((dispatch) => dispatch.id)
-    if (settled.length > 0) {
+    ).map(d => ({ ...d }))
+    const running: string[] = []
+    const awaitingInstruction: string[] = []
+    const waitingForInput: string[] = []
+    for (const d of targets) {
+      if (d?.status !== 'running') continue
+      if (d.awaitingInstruction) awaitingInstruction.push(d.id)
+      else if (getTerminalAgentStatus(d.terminalId)?.waitingForInput) waitingForInput.push(d.id)
+      else running.push(d.id)
+    }
+    if (settled.length || awaitingInstruction.length || waitingForInput.length) {
       for (const dispatch of settled) clearWorkerNotification(dispatch.id)
-      return { dispatch: settled[0] ?? null, settled, running, timedOut: false }
+      return { dispatch: settled[0] ?? null, settled, running, awaitingInstruction, waitingForInput, timedOut: false }
     }
     if (Date.now() >= deadline) return { dispatch: null, settled: [], running, timedOut: true }
     await new Promise((resolve) => setTimeout(resolve, 250))
@@ -1104,7 +1032,8 @@ export function getOrchestrationTask(taskId: string): OrchestrationTask | undefi
 }
 
 export function getOrchestrationDispatch(dispatchId: string): OrchestrationDispatch | undefined {
-  return readSnapshot().dispatches.find((d) => d.id === dispatchId)
+  const d = store.snapshot().orchestrationDispatches?.find(item => item.id === dispatchId)
+  return d && { ...d }
 }
 
 export function listOrchestrationMessages(dispatchId: string): OrchestrationMessage[] {
@@ -1115,10 +1044,29 @@ export function listOrchestrationMessages(dispatchId: string): OrchestrationMess
 export function createOrchestrationToolCallbacks(input: {
   conversationId: string
   workspaceId: string
+  getPermissionMode?: () => AiPermissionMode
+  requestConfirm?: (req: AgentConfirmInput) => Promise<boolean>
 }): OrchestrationToolCallbacks {
   const { conversationId, workspaceId } = input
+  const authorize = async (toolName: string, command: string): Promise<void> => {
+    const mode = input.getPermissionMode?.() ?? 'full'
+    if (mode === 'readonly') throw new Error(`当前是只读模式：已拒绝调用「${toolName}」。`)
+    if (mode !== 'confirm') return
+    if (!input.requestConfirm) throw new Error(`「${toolName}」需要用户确认，但当前没有可用的确认通道，已取消这次调用。`)
+    if (!await input.requestConfirm({ toolCallId: randomUUID(), toolName, command })) {
+      throw new Error(`用户拒绝了这次调用：未执行「${toolName}」。`)
+    }
+    // A user may downgrade permissions while the confirmation card is pending.
+    if (input.getPermissionMode?.() === 'readonly') {
+      throw new Error(`审批等待期间权限已切换为只读模式：已拒绝调用「${toolName}」。`)
+    }
+  }
   return {
     start: async (startInput) => {
+      if (startInput.dependsOn?.length) validateDependencies(startInput.dependsOn, listConversationOrchestration(conversationId).tasks)
+      const agentId = startInput.agentId ?? 'claude'
+      await authorize('worker_start', `启动协作 Agent（${agentId}）：${startInput.title ?? startInput.prompt.slice(0, 60)}\n${startInput.prompt}`)
+      if (!canDelegate(agentId)) throw new Error(`此 CLI 智能体不允许委派：${agentId}`)
       const run = startInput.runId
         ? ensureOrchestrationRun({
             runId: startInput.runId,
@@ -1151,14 +1099,18 @@ export function createOrchestrationToolCallbacks(input: {
       // 历史编排数据只返回有界摘要，避免大结果 / 全部历史消息把 worker_list 撑爆
       ...summarizeConversationOrchestrationForWorkerList(conversationId)
     }),
-    adopt: async (adoptInput) =>
-      adoptOrchestrationWorker(adoptInput, { conversationId, workspaceId }),
-    dispatch: async (dispatchInput) =>
-      dispatchOrchestrationWorker({
+    adopt: async (adoptInput) => {
+      await authorize('worker_adopt', `接管终端 Agent：${adoptInput.terminalId ?? adoptInput.taskId ?? '当前工作区'}`)
+      return adoptOrchestrationWorker(adoptInput, { conversationId, workspaceId })
+    },
+    dispatch: async (dispatchInput) => {
+      await authorize('worker_dispatch', `派发协作任务：${dispatchInput.taskId}\n${dispatchInput.prompt ?? ''}`)
+      return dispatchOrchestrationWorker({
         taskId: dispatchInput.taskId,
         ...(dispatchInput.agentId ? { agentId: dispatchInput.agentId } : {}),
         ...(dispatchInput.prompt ? { prompt: dispatchInput.prompt } : {})
-      }),
+      })
+    },
     wait: async (waitInput) => {
       const snapshot = listConversationOrchestration(conversationId)
       const latestDispatchIn = (taskId: string) =>
@@ -1169,7 +1121,9 @@ export function createOrchestrationToolCallbacks(input: {
       const addTarget = (dispatchId: string | undefined): void => {
         if (dispatchId && !targetIds.includes(dispatchId)) targetIds.push(dispatchId)
       }
-      for (const dispatchId of waitInput.dispatchIds ?? []) addTarget(dispatchId)
+      for (const dispatchId of waitInput.dispatchIds ?? []) {
+        if (snapshot.dispatches.some(d => d.id === dispatchId)) addTarget(dispatchId)
+      }
       for (const taskId of waitInput.taskIds ?? []) addTarget(latestDispatchIn(taskId)?.id)
 
       const hasExplicitTarget =
@@ -1196,16 +1150,37 @@ export function createOrchestrationToolCallbacks(input: {
         targetIds,
         waitInput.timeoutMs ?? 120_000
       )
+      const current = listConversationOrchestration(conversationId)
+      const targets = new Set(targetIds)
+      const starts = new Map(current.dispatches.filter(d => targets.has(d.id)).map(d => [d.id, d.roundMessageId]))
+      const messages = current.messages.filter(m => {
+        if (!m.dispatchId || !starts.has(m.dispatchId)) return false
+        const first = starts.get(m.dispatchId)
+        if (first && first !== m.id) return false
+        starts.set(m.dispatchId, undefined)
+        return m.kind !== 'worker_done'
+      })
       return {
         dispatch: result.dispatch,
-        settled: result.settled,
+        // 首个完整结果已在 dispatch，其余结果在 settled 各保留一次。
+        settled: result.settled.map(d => d.id === result.dispatch?.id ? { id: d.id, status: d.status } : d),
         running: result.running,
-        messages: targetIds.flatMap((dispatchId) => listOrchestrationMessages(dispatchId)),
+        awaitingInstruction: result.awaitingInstruction,
+        waitingForInput: result.waitingForInput,
+        messages: messages.slice(-WORKER_LIST_LIMITS.messages).map(summarizeOrchestrationMessage),
+        omittedMessages: Math.max(0, messages.length - WORKER_LIST_LIMITS.messages),
         timedOut: result.timedOut
       }
     },
-    send: async (sendInput) => sendWorkerMessage(sendInput.dispatchId, sendInput.message),
-    stop: async (stopInput) => cancelOrchestrationDispatch(stopInput.dispatchId),
-    agents: async () => listCliAgents()
+    send: async (sendInput) => {
+      await authorize('worker_send', `向协作 Agent 发送指令：${sendInput.message}`)
+      return sendWorkerMessage(sendInput.dispatchId, sendInput.message)
+    },
+    stop: async (stopInput) => {
+      await authorize('worker_stop', `停止协作 Agent：${stopInput.dispatchId}`)
+      return cancelOrchestrationDispatch(stopInput.dispatchId)
+    },
+    agents: async () => (await listCliAgents()).filter(agent => canDelegate(agent.id))
+      .map(({ id, name, description, preset, installed }) => ({ id, name, description, preset, installed }))
   }
 }

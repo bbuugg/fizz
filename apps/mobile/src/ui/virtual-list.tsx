@@ -89,6 +89,12 @@ export interface VirtualListProps<T> {
   overscan?: number
   initialHeight?: number
   activeKey?: string | null
+  /**
+   * 是否在 `activeKey` 或视口高度变化时自动滚到 `activeKey`（默认 true）。
+   * 传 `activeKey` 仅用于保留离屏行（如 cmdk 鼠标悬停高亮）时传 false，
+   * 初始定位交给 `scrollToKey`，键盘移动交给调用方自己的 scrollIntoView。
+   */
+  scrollToActiveKey?: boolean
   /** Scroll this keyed item into view once it becomes available (e.g. selected model on open). */
   scrollToKey?: string | null
   animateReorder?: boolean
@@ -103,7 +109,7 @@ export interface VirtualListProps<T> {
 
 export function VirtualList<T>({
   items, getItemKey, renderItem, estimateSize, scrollSelector, enabled = true,
-  overscan = 5, initialHeight = 800, activeKey, animateReorder = false,
+  overscan = 5, initialHeight = 800, activeKey, scrollToActiveKey = true, animateReorder = false,
   rowPaddingBottom = 0, className, style, followEnd = false, stateRef, apiRef, scrollToKey,
 }: VirtualListProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -287,14 +293,14 @@ export function VirtualList<T>({
     }
   }, [enabled, followEnd, items.length, margin, virtualizer])
   useLayoutEffect(() => {
-    if (!enabled) { positioned.current = null; return }
+    if (!enabled || !scrollToActiveKey) { positioned.current = null; return }
     if (!activeKey || !virtualizer.scrollElement ||
       (positioned.current?.key === activeKey && positioned.current.height === viewportHeight)) return
     const index = keyIndex.get(activeKey)
     if (index === undefined) return
     positioned.current = { key: activeKey, height: viewportHeight }
     virtualizer.scrollToIndex(index, { align: 'auto' })
-  }, [enabled, activeKey, keyIndex, margin, viewportHeight, virtualizer])
+  }, [enabled, scrollToActiveKey, activeKey, keyIndex, margin, viewportHeight, virtualizer])
 
   const rows = virtualizer.getVirtualItems()
   const previous = useRef<{ keys: string[]; starts: Map<string, number>; offset: number } | null>(null)

@@ -18,7 +18,6 @@
  *
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
-import { loadPlugins } from '@fizz/plugin/loader'
 import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type ConversationQueuePumpInput, type UploadFileRef } from '@fizz/contracts/agent-api'
 import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
@@ -27,7 +26,7 @@ import {
   resolveContextWindow,
   resolveEffectiveContextWindow,
   resolveModelSettings,
-  type AgentStopReason
+  type AgentStopInfo
 } from '@fizz/contracts/types'
 import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
 import { buildMcpToolset } from '@fizz/mcp'
@@ -44,7 +43,8 @@ import {
   spawnBackgroundShell
 } from '@fizz/tools'
 import { getAcpImageSupport, runAcpAgent } from '@fizz/acp'
-import { discoverChatPlugins, withRuntimeConfig } from './plugin-roots'
+import { discoverChatPlugins } from './plugin-roots'
+import { getPluginRuntime, pluginRuntimeContribution } from './plugin-runtime'
 import { refreshPluginModels } from './plugin-models'
 import { serverSkillsForAgent } from './skill-roots'
 import { initialConversationTitle, scheduleConversationTitle } from './conversation-title'
@@ -161,7 +161,7 @@ export function persistAssistantMessage(
    * 被单轮步数上限截断时给（见 `AgentStopReason`）：落盘后刷新仍在，用户不会过一会儿
    * 又不知道为什么停的。与 `durationMs` 不互斥（一个说「为什么停」、一个说「花了多久」）。
    */
-  stop?: { stopReason: AgentStopReason; steps: number },
+  stop?: AgentStopInfo,
   contextUsage?: AcpContextUsage,
   agentTarget?: AgentChatMessage['agentTarget'],
   historyReceipt?: AgentChatMessage['historyReceipt']
@@ -596,6 +596,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
   })
   const waitForConfirmReply = gate.waitForConfirmReply
   const requestConfirm = gate.requestConfirm
+  run.requestConfirm = requestConfirm
 
   /**
    * ACP 的权限请求答复。
@@ -664,7 +665,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
    * 这一轮**被预算截断**了（撞上 `maxSteps`）。从 finish 帧取，收尾时落进助手消息
    * （`AgentChatMessage.stopReason`），界面据此在消息底部补一行「已用满 N 步」。
    */
-  let turnStop: { stopReason: AgentStopReason; steps: number } | undefined
+  let turnStop: AgentStopInfo | undefined
   /**
    * 运行中插话的注入记录：`index` = user-injected 事件到达时 assistantParts 的长度
    * （= 该条插话之前已产出的部分），`message` = 那条 user 消息（含 id）。
@@ -793,7 +794,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       if (event.durationMs != null) turnDurationMs = event.durationMs
       // 撞步数上限：**不是错误**（finishReason 仍是 done），只是多了这一位
       if (event.stopReason) {
-        turnStop = { stopReason: event.stopReason, steps: event.steps ?? 0 }
+        turnStop = { stopReason: event.stopReason, steps: event.steps ?? 0, ...(event.loop ? { loop: event.loop } : {}) }
       }
     }
     // 内容折叠(聊天 / 助手共用,见 `agent-parts.ts`):tool-call-delta 不落盘、retry 按
@@ -930,7 +931,9 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
           buildOrchestrationTools(
             createOrchestrationToolCallbacks({
               conversationId: conversation.id,
-              workspaceId: workspace.id
+              workspaceId: workspace.id,
+              getPermissionMode: () => run.permissionMode,
+              requestConfirm
             })
           ),
           { origin: 'builtin', source: 'server:orchestration-workers' }
@@ -956,29 +959,23 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       })
     }
     /**
-     * 磁盘上的插件：**内置**（随产品分发）、项目级（`<工作区>/.fizz/plugins`）、
-     * 用户级（`~/.fizz/plugins`）。每轮现发现、现加载，**只挂启用过的**；加载失败的插件
-     * 只记一行日志（`loadPlugins` 内部逐项 try/catch），绝不因为一个坏插件拖垮整轮对话。
-     *
-     * 停用清单按来源分开（内置 / 用户级认全局偏好，项目级认项目偏好），组装规则只有一份：
-     * `discoverChatPlugins`（见 `plugin-roots.ts`）沿用同一份发现规则并筛选远端可用插件，
-     * 免得某处漏扫了内置插件。
+     * 磁盘上的插件：**内置**（随产品分发）与**用户级**（`~/.fizz/plugins`）。
+     * 插件运行时全局只有一份（`plugin-runtime.ts`），每轮只把它的工具 / 提示词 /
+     * 装饰器 / 钩子投影进本轮 turn context，不再每轮 fork 隔离进程。
+     * 加载失败的插件只记一行日志，绝不因为一个坏插件拖垮整轮对话。
      */
-    // 远端只加载与本地目录无关的内置时间感知，其余插件仍跳过。
+    // 远端只加载 manifest.supportsRemote 的插件，其余插件跳过。
     try {
-      const descriptors = await discoverChatPlugins({
-        workspaceId: workspace.id,
-        workspacePath: workspace.path,
-        remote: !!remoteWorkspace
-      })
-      // 运行时配置（plugins.yml + 设置页里填的值）在挂载前合上：插件读 `config.xxx`
-      const { loaded, errors } = await loadPlugins(withRuntimeConfig(descriptors))
-      for (const err of errors) {
-        console.warn('[server] 插件加载失败（已跳过）：', err)
-        appLog.warn('plugin', '插件加载失败（已跳过）', errorDetail(err))
-      }
-      for (const item of loaded) {
-        plugins.push({ plugin: item.plugin, config: item.config })
+      const descriptors = await discoverChatPlugins({ remote: !!remoteWorkspace })
+      for (const descriptor of descriptors) {
+        try {
+          const runtime = await getPluginRuntime(descriptor)
+          const contribution = pluginRuntimeContribution(runtime)
+          if (contribution) plugins.push({ plugin: contribution })
+        } catch (err) {
+          console.warn(`[server] 插件加载失败（已跳过）：${descriptor.id}`, err)
+          appLog.warn('plugin', `插件加载失败（已跳过）：${descriptor.id}`, errorDetail(err))
+        }
       }
     } catch (err) {
       console.warn('[server] 插件发现失败（继续跑内置能力）：', err)
@@ -1053,9 +1050,13 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       .map((f) => ({ name: f.name, url: f.url, mediaType: f.mediaType }))
 
     return runAgent({
+      hasPendingSteer: () => run.steerInbox.length > 0,
+      loopGuard: prefs.loopGuard,
+      traceTarget: { conversationId: conversation.id, requestId, workspaceId: workspace.id, backend: 'builtin' },
       scope: { kind: 'workspace', workspace },
       // 远端工作区的文件 / 命令走 SSH；不传 = 本地（行为与改造前一致）
       ...(workspaceBackend ? { workspaceBackend } : {}),
+      ...(input.maxOutputTokens !== undefined ? { maxOutputTokens: input.maxOutputTokens } : {}),
       history: historyForTurn(conversation, userMessage),
       evidenceHistory: conversation.messages,
       historyMcp: domain.getHistoryMcp().builtin,

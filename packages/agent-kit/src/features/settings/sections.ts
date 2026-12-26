@@ -19,16 +19,19 @@
  */
 import {
   Archive,
+  Bell,
   Bot,
   Box,
   Cpu,
   Gauge,
-  Globe,
+  HardDrive,
   Keyboard,
   Mic,
   Palette,
   Plug,
   Puzzle,
+  RefreshCw,
+  Shield,
   SlidersHorizontal,
   Sparkles,
   SquareTerminal,
@@ -36,6 +39,7 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
+import { appUpdateAvailable } from '@fizz/agent-kit/shared/lib/app-update'
 import type { SettingsPlatform, SettingsTabId } from '@fizz/agent-kit/features/settings/types'
 import { t } from '@fizz/i18n'
 
@@ -65,7 +69,13 @@ export function buildSettingsGroups(app: AgentApp, platform: SettingsPlatform): 
   return allSettingsGroups(app)
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.platforms || item.platforms.includes(platform))
+      items: group.items.filter((item) => {
+        if (item.platforms && !item.platforms.includes(platform)) return false
+        // 「关于与更新」只有实现了 appUpdate 桥的打包版（桌面 / 安卓原生壳）才有；
+        // web、手机 hosted 网页版与扩展都没有更新能力，不显示这一项。
+        if (item.id === 'about' && !appUpdateAvailable()) return false
+        return true
+      })
     }))
     .filter((group) => group.items.length > 0)
 }
@@ -98,8 +108,8 @@ type MenuLike = readonly { items: readonly { id: string }[] }[]
  *
  * - 基础：日常使用偏好（通用 / 外观 / 快捷键 / 语音）；
  * - 终端：本机终端偏好（SSH 主机在活动栏「主机」功能区）；
- * - AI 模型与智能体：AI 的默认行为、模型、子智能体与 ACP agent；
- * - AI 能力与扩展：MCP、内置浏览器、技能、插件；
+ * - AI 模型与智能体：AI 的默认行为、模型、子智能体、CLI 智能体与 ACP 智能体；
+ * - AI 能力与扩展：MCP（内置历史回溯、内置浏览器）、技能、插件；
  * - 运行与数据：运行环境（容器）、用量、历史会话。
  *
  * 数字类后缀（模型 / MCP / 技能）现算 —— 菜单每次渲染都重建，不需要缓存。
@@ -113,6 +123,8 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
         // 外观（配色主题 / 明暗 / 强调色）是**内置**分组，不再由各宿主自己拼：
         // 手机版原来把它塞在 extraGroups 里、web / desktop 藏在左下角菜单，同一个功能两套入口。
         { id: 'appearance', label: t('外观'), icon: Palette },
+        // 通知独立成页：结束通知 / 系统通知权限 / 通知音效。
+        { id: 'notifications', label: t('通知'), icon: Bell },
         // 快捷键：**手机版没有**（只有软键盘，键位无从谈起，见文件头）。桌面 / web 保留。
         {
           id: 'shortcuts',
@@ -122,17 +134,14 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
         },
         // 语音输入：模型下载 / 引擎选择 / 推理设备。桌面端必须在这里下模型才用得上
         // （Electron 里浏览器识别是死的，走的是本机模型转写，见 features/settings/VoiceTab）
-        { id: 'voice', label: t('语音'), icon: Mic }
+        { id: 'voice', label: t('语音'), icon: Mic },
+        // 「SSH 主机」不在这里：它已经升格成活动栏里的「主机」功能区（清单在侧栏、
+        // 表单在 features/hosts/HostDialog），设置页只管本机终端偏好。
+        { id: 'terminal', label: t('终端'), icon: SquareTerminal }
       ]
     },
     {
-      // 「SSH 主机」不在这里：它已经升格成活动栏里的「主机」功能区（清单在侧栏、
-      // 表单在 features/hosts/HostDialog），设置页只管本机终端偏好。
-      title: t('终端'),
-      items: [{ id: 'terminal', label: t('偏好'), icon: SquareTerminal }]
-    },
-    {
-      title: t('AI 模型与智能体'),
+      title: t('AI'),
       items: [
         // 「AI 通用」= 只作用于 AI 的默认行为（命令沙箱 / 并发 / 步数 / 折叠 / 审批超时 /
         // 重试 / 上下文压缩），见 `AiPreferencesTab`。放第一项：先定「这套 AI 怎么干活」，
@@ -141,17 +150,9 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
         { id: 'models', label: t('模型 ({count})', { count: app.models.length }), icon: Cpu },
         // 子智能体独立成页：内置三项也支持编辑 / 恢复默认（不可删除），自定义的增删改也在这里。
         { id: 'subagents', label: t('子智能体'), icon: Users },
-        { id: 'acp', label: t('Agents ({count})', { count: app.acpAgents.length }), icon: Bot }
-      ]
-    },
-    {
-      title: t('AI 能力与扩展'),
-      items: [
+        { id: 'cli-agents', label: t('CLI 智能体'), icon: SquareTerminal },
+        { id: 'acp', label: t('ACP 智能体'), icon: Bot },
         { id: 'mcp', label: t('MCP ({count})', { count: app.mcpServers.length }), icon: Plug },
-        // 内置浏览器（Playwright headless shell）的检测 / 安装 / 卸载。跟着 MCP 排：
-        // 两者回答的是同一类问题「这台机器上有什么能替我操作网页」。
-        // 也不带「装没装」的角标：那会让菜单宽度随安装状态跳。
-        { id: 'browser', label: t('浏览器'), icon: Globe },
         { id: 'skills', label: t('技能 ({count})', { count: app.skills?.skills.length ?? 0 }), icon: Sparkles },
         // 设置页只管用户级（`~/.fizz/plugins`）那一份，项目自己的插件在侧栏那个项目的
         // 「更多 → 插件」里管。也不带计数 —— 清单是现拉的，菜单渲染时手里没有这个数。
@@ -165,10 +166,15 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
         // 导航上叫「运行环境」而不是「容器」：将来还会有别的运行形态，且「容器」在用户眼里
         // 更像一个具体技术名词，不如「运行环境」直白（tab id 仍是 `container`，别跟着改）
         { id: 'container', label: t('运行环境'), icon: Box },
+        // 从「通用」拆出的高风险 / 低频配置：独立成页，避免混在日常偏好里。
+        { id: 'remote-access', label: t('远程访问'), icon: Shield },
+        // 项目目录与主机 / 脚本导入导出共用一个入口，内容页内分为两个设置组。
+        { id: 'data', label: t('数据与存储'), icon: HardDrive },
         { id: 'usage', label: t('用量'), icon: Gauge },
         // 「历史会话」（归档）：存量数据，放最后（日常不常来）。
         // ⚠️ **不带条数**：这个数字随归档 / 删除实时变，导航项宽度一变整列菜单就重排。
-        { id: 'history', label: t('历史会话'), icon: Archive }
+        { id: 'history', label: t('历史会话'), icon: Archive },
+        { id: 'about', label: t('关于与更新'), icon: RefreshCw }
       ]
     }
   ]

@@ -33,13 +33,13 @@ describe('runtime release signing', () => {
   it('signs the exact manifest bytes and exports independently downloadable assets', async () => {
     await import('./sign-runtime-manifest.mjs')
     const [file, contents] = vi.mocked(writeFile).mock.calls[0]!
-    expect(String(file)).toMatch(/release\/arm64-v8a\/fizz-runtime-arm64-v8a-manifest.json$/)
+    expect(String(file).replaceAll('\\', '/')).toMatch(/release\/arm64-v8a\/fizz-runtime-arm64-v8a-manifest.json$/)
     const envelope = JSON.parse(String(contents))
     expect(Buffer.from(envelope.payload, 'base64')).toEqual(payload)
     expect(verify('RSA-SHA256', payload, keys.publicKey, Buffer.from(envelope.signature, 'base64'))).toBe(true)
     expect(String(contents)).not.toContain('PRIVATE KEY')
     for (const part of ['system', 'engine']) {
-      expect(copyFile).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`/${part}\\.tgz$`)), expect.stringContaining(`fizz-runtime-arm64-v8a-${part}.tgz`))
+      expect(copyFile).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`[\\\\/]${part}\\.tgz$`)), expect.stringContaining(`fizz-runtime-arm64-v8a-${part}.tgz`))
     }
   })
 

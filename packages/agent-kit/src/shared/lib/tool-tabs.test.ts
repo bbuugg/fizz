@@ -1,6 +1,6 @@
 /** 防回归：定时任务标签只描述绑定工作区内的会话，不宣传自动创建工作区。 */
 import { describe, expect, it, vi } from 'vitest'
-import { getToolTab, openHostTab, openLocalTerminalTab, openTriggersTab, pruneToolTabs, restoreToolTabs } from './tool-tabs'
+import { getToolTab, openFilesTab, openHostTab, openLocalTerminalTab, openTriggersTab, pruneToolTabs, restoreToolTabs } from './tool-tabs'
 import type { SshHostConfig } from '@fizz/contracts/types'
 
 vi.mock('@fizz/agent-kit/shared/lib/panel-store', () => ({ openTab: vi.fn(), ensureTab: vi.fn() }))
@@ -37,6 +37,26 @@ describe('定时任务标签', () => {
   it('提示定时会话在绑定的工作区内运行', () => {
     const key = openTriggersTab()
     expect(getToolTab(key)?.title).toBe('定时任务 · 到点在绑定的工作区内自动起一轮会话')
+    pruneToolTabs([])
+  })
+})
+
+describe('文件管理标签的目录请求', () => {
+  it('带路径打开递增请求序号并记住目录，不带路径不覆盖已有目录', () => {
+    pruneToolTabs([])
+    const key = openFilesTab('/data/a')
+    expect(getToolTab(key)?.filesPath).toBe('/data/a')
+    expect(getToolTab(key)?.filesRequestSeq).toBe(1)
+    // 普通入口（不带路径）不该把用户弹回请求过的目录 / 清掉目录
+    openFilesTab()
+    expect(getToolTab(key)?.filesPath).toBe('/data/a')
+    expect(getToolTab(key)?.filesRequestSeq).toBe(1)
+    // 同一目录再点一次也得重新触发
+    openFilesTab('/data/a')
+    expect(getToolTab(key)?.filesRequestSeq).toBe(2)
+    openFilesTab('/data/b')
+    expect(getToolTab(key)?.filesPath).toBe('/data/b')
+    expect(getToolTab(key)?.filesRequestSeq).toBe(3)
     pruneToolTabs([])
   })
 })

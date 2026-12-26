@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { t } from '@fizz/i18n'
-import { previewKindOf, canOpenInPreview, hasDualView } from '@fizz/agent-kit/shared/lib/preview'
+import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agent-kit/shared/lib/preview'
+import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import type { ShellDetectResult } from '@fizz/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -61,8 +62,10 @@ import {
   shouldRefreshPanelGit,
   terminalTabKey,
   newTerminalId,
+  openPluginSideTab,
   withSideTab,
   type FilePanelTab,
+  type OpenPluginSideTabInput,
   type PanelSession,
   type PanelGitScope,
   type PanelTabKey,
@@ -160,8 +163,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   )
 
   // ---- 「打开设置并落到某个分组」：状态在这里，弹窗本体在 AppShell ----
-  const [settingsTab, setSettingsTab] = useState<'models' | 'acp' | null>(null)
-  const openSettingsTab = useCallback((tab: 'models' | 'acp'): void => setSettingsTab(tab), [])
+  const [settingsTab, setSettingsTab] = useState<string | null>(null)
+  const openSettingsTab = useCallback((tab: string): void => setSettingsTab(tab), [])
   const clearSettingsTab = useCallback((): void => setSettingsTab(null), [])
 
   // ---------------------------------------------------------------------------
@@ -301,6 +304,7 @@ const containerWorkspaceIdList = app.workspaces
       gitMounted: false,
       fileTabs: [],
       browserTabs: [],
+      pluginTabs: [],
       previewMounted: false,
       gitChanges: null,
       gitBranch: null
@@ -451,6 +455,26 @@ const containerWorkspaceIdList = app.workspaces
     (key: PanelTabKey): void => showSideTabOf(sessionKey, key),
     [showSideTabOf, sessionKey]
   )
+  const openPluginSideTabOf = useCallback(
+    (key: string | null, input: OpenPluginSideTabInput): string | null => {
+      if (!key || !input.pluginId || !input.surfaceId) return null
+      let openedKey: string | null = null
+      patchPanelOf(key, (base) => {
+        const result = openPluginSideTab(base, input)
+        openedKey = result.key
+        return result.panel
+      })
+      return openedKey
+    },
+    [patchPanelOf]
+  )
+  const sessionKeyForPluginBridgeRef = useRef(sessionKey)
+  sessionKeyForPluginBridgeRef.current = sessionKey
+  useEffect(() => {
+    return registerPluginSidePanelBridge((req) =>
+      openPluginSideTabOf(req.panelKey ?? sessionKeyForPluginBridgeRef.current, req)
+    )
+  }, [openPluginSideTabOf])
 
   /** 顶栏 Globe / 手机菜单：打开或聚焦最近一颗浏览器标签（没有就建占位） */
   const openBrowserTabOf = useCallback(
@@ -645,9 +669,8 @@ const containerWorkspaceIdList = app.workspaces
     id,
     path,
     diff,
-    // 双形态（md/html/svg）默认预览；纯源码（ts/js/sh…）直接进编辑态，
-    // 否则 Monaco 的 header（语言选择器 / 行号 / 换行 / 保存）会因 viewMode='preview' 一直藏着
-    viewMode: diff || !hasDualView(previewKindOf(path.split('/').pop() ?? path)) ? 'edit' : 'preview',
+    // 与 web / 手机共用新标签默认值：普通源码编辑，渲染类文件和媒体预览。
+    viewMode: diff ? 'edit' : defaultFileViewMode(previewKindOf(path.split('/').pop() ?? path)),
     content: '',
     savedContent: '',
     loading: false,
@@ -1181,6 +1204,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     collapseSidePanelOf,
@@ -1224,6 +1248,7 @@ const containerWorkspaceIdList = app.workspaces
     panelOf,
     patchPanelOf,
     showSideTabOf,
+    openPluginSideTabOf,
     openBrowserTabOf,
     toggleSideTabOf,
     closeSideTabOf,

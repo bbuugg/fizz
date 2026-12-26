@@ -9,13 +9,15 @@
  * 历史提交只是不给目录行操作 / 文件行按提交样式画。
  */
 import { Fragment, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
+import { Folder } from 'lucide-react'
+import { GitChevron, GitDisclosure } from './GitDisclosure'
 import type { GitChange } from '@fizz/git'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@fizz/ui/context-menu'
 import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
-  changeListRows,
+  buildChangeTree,
+  type ChangeTreeNode,
   changeTreeIndent,
   type ChangeListRow,
   type ChangeTreeDir,
@@ -53,11 +55,7 @@ export function ChangeTreeDirRow<T extends TreePathItem>({
         style={changeTreeIndent(node.depth)}
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
       >
-        {collapsed ? (
-          <ChevronRight className="size-3.5 shrink-0" />
-        ) : (
-          <ChevronDown className="size-3.5 shrink-0" />
-        )}
+        <GitChevron open={!collapsed} />
         <Folder className="size-4 shrink-0 text-primary/80" />
         {/* 平时目录名吃满整行；hover 整行时才让出浮层那一段（两颗按钮）；手机上不渲染浮层 */}
         <span
@@ -150,22 +148,14 @@ export function ChangeTreeList<T extends TreePathItem = GitChange>({
   /** 手机上隐藏行尾操作浮层（改走 `renderDirMenu`），与文件行的 `ChangeRow` 同一判据 */
   hideActions?: boolean
 }) {
-  const rows = changeListRows(changes, true, collapsed)
-  return (
-    <>
-      {rows.map((row) => (
-        <Fragment key={row.key}>
-          <ChangeTreeRow
-            row={row}
-            collapsed={collapsed}
-            onToggleDir={onToggleDir}
-            renderFile={renderFile}
-            hideActions={hideActions}
-            renderDirActions={renderDirActions}
-            renderDirMenu={renderDirMenu}
-          />
-        </Fragment>
-      ))}
-    </>
-  )
+  function renderNode(node: ChangeTreeNode<T>): ReactNode {
+    if (node.kind === 'file') return <Fragment key={node.change.path}>{renderFile(node.change, node.depth)}</Fragment>
+    const open = !collapsed.has(node.path)
+    return <Fragment key={node.path}>
+      <ChangeTreeDirRow node={node} collapsed={!open} onToggleDir={onToggleDir}
+        hideActions={hideActions} renderDirActions={renderDirActions} renderDirMenu={renderDirMenu} />
+      <GitDisclosure open={open}>{open && node.children.map(renderNode)}</GitDisclosure>
+    </Fragment>
+  }
+  return <>{buildChangeTree(changes).map(renderNode)}</>
 }

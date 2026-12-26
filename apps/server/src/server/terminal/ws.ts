@@ -19,7 +19,7 @@ import { domain } from '../state'
 import { containerNameOf } from '../container-projects/root'
 import { handleTerminalChannel, type TerminalChannelSession } from './channel'
 import { openTerminalSession } from './pty'
-import { buildCliAgentArgv, getCliAgent } from './agent-catalog'
+import { cliProfile, resolveCliLaunch } from './agent-resolver'
 
 /**
  * 解析 `?args=`（JSON 字符串数组）。只认「字符串数组」这一种形状，
@@ -70,10 +70,7 @@ export function handleTerminalUpgrade(
   const workspaceId = url.searchParams.get('workspaceId') || undefined
   const agentId = url.searchParams.get('agent') || undefined
   const prompt = url.searchParams.get('prompt') || undefined
-  const agent = agentId ? getCliAgent(agentId) : undefined
-  // 显式 agent 终端：直接以 CLI agent 为主进程启动（不套 shell），退出 agent 即结束终端
-  const agentCommand = agent ? buildCliAgentArgv(agent, prompt) : undefined
-  const resolvedAutoCommand = agentCommand ? undefined : autoCommand
+  const resolvedAutoCommand = agentId ? undefined : autoCommand
 
   handleTerminalChannel({
     req,
@@ -85,6 +82,9 @@ export function handleTerminalUpgrade(
     failureTitle: '终端启动失败',
     failureContext: () => (cwd ? `工作目录: ${cwd}` : ''),
     create: (sink): TerminalChannelSession => {
+      // 只在真正创建 PTY 时解析，重连已有终端不受配置变动影响。
+      const agentCommand = agentId ? resolveCliLaunch(agentId, prompt) : undefined
+      const agent = agentId ? cliProfile(agentId) : undefined
       let container: { name: string; shellPath?: string } | undefined
       if (containerWorkspaceId) {
         const cfg = domain.getWorkspace(containerWorkspaceId)?.container

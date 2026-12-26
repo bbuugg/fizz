@@ -48,10 +48,10 @@ export { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
 export { default as todowritePlugin } from '../../../plugins/todowrite/index'
 
 /**
- * 工具意图插件（`tool-intent`）：容器没有插件加载器，而 `/runs` 会带一个 `toolIntent`
+ * 工具意图插件（`tool-intent`）：容器没有插件加载器，而 `/runs` 会带 `enabledPlugins`（含工具意图插件 id）
  * 开关（宿主按设置 →「插件」里的启停算好传进来），少了它容器会话就没有工具卡标题。
  */
 export { default as toolIntentPlugin } from '../../../plugins/tool-intent/index'
 
-/** 时间与预算提醒共用宿主那一份插件，按 /runs 的 timeAwareness 启停。 */
+/** 时间与预算提醒共用宿主那一份插件，按 /runs 的 enabledPlugins 启停。 */
 export { default as timeAwarenessPlugin } from '../../../plugins/time-awareness/index'

@@ -24,7 +24,7 @@
  * - `Esc`：弹窗里是关闭、面板里是退回上一级页面 —— 这层归外壳管，本体不拦。
  *
  * 默认数据源是**跑 Agent 那台机器**的目录（浏览器碰不到文件系统，只能让 server 列目录
- * `GET /api/fs/dirs`、代劳建目录 `POST /api/fs/mkdir`；桌面端本机就是服务端，但走的仍是
+ * `GET /api/fs/dirs`、代劳建目录 `POST /api/fs/dirs`；桌面端本机就是服务端，但走的仍是
  * 同一个接口 —— 一份实现三端通用），所以路径可直接编辑后回车跳转，也能进子目录 / 回上级 /
  * 跳到某个盘符根 / **在当前目录下新建文件夹**。
  *
@@ -40,7 +40,7 @@
  * 远端工作区（`source` 是 SFTP）不画：那目录不在这台机器的文件系统里。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Check, Folder, FolderPlus, FolderSearch, Loader2 } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, Folder, FolderPlus, FolderSearch, Loader2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   CommandDialog,
@@ -52,6 +52,13 @@ import {
   CommandList
 } from '@fizz/ui/command'
 import { Input } from '@fizz/ui/input'
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle
+} from '@fizz/ui/drawer'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
@@ -88,57 +95,28 @@ export interface DirPickerSource {
 }
 
 /**
- * 浏览本体：顶栏（上一级 · 路径 · 新建 · 添加）+ 目录清单。
- *
- * 只管「浏览 + 选定」，**不画外壳也不管开关**：弹窗传 `active={open}`，
- * 命令面板的目录页一直是打开的（页面本身挂载即生效）。
+ * 目录浏览的共用状态：弹窗（桌面命令面板外壳）与手机底部抽屉共用同一份加载 / 新建 /
+ * 选中逻辑，避免两套外壳各写一遍后行为漂开。
  */
-export function DirectoryBrowser({
+function useDirectoryBrowserState({
   app,
   source,
-  active = true,
+  active,
   initialPath,
-  leading,
-  listClassName,
   onPick
 }: {
-  /** 默认数据源用的 AgentApp；给了 `source` 时可以不传 */
   app?: AgentApp
-  /** 自定义数据源（远端工作区用 SFTP）；不传则走 `app` 的服务端目录接口 */
   source?: DirPickerSource
-  /** 是否处于「打开」状态：切到 true 才加载，切回 false 清现场 */
-  active?: boolean
-  /** 打开时从哪个目录开始；缺省交给数据源（服务端是本机用户主目录） */
+  active: boolean
   initialPath?: string
-  /**
-   * 顶栏最左侧的外壳动作（命令面板那枚「返回上一级页面」）。
-   *
-   * 不传 = 顶栏左边什么都不画（弹窗外壳就是这种：它没有「上一级页面」可回，
-   * 上一级**目录**是清单第一行的 `..`）。
-   */
-  leading?: ReactNode
-  /**
-   * 清单的高度类，**会整个替换**默认那条 `h-[min(20rem,calc(85dvh_-_10rem))]`
-   * （不是叠加，别两条高度一起生效）。
-   *
-   * - 不传：清单自己定高（面板页走这条，外壳高度是内容撑的）；
-   * - 外壳自己定了高度时传 `flex-1 min-h-0`（弹窗走这条，清单吃满剩下的那块）。
-   *
-   * **别再传 `max-h`** —— 那是「高度跟内容走」，加载完一长条清单就会把外壳顶高、
-   * 顶栏与底栏跟着跳。
-   */
-  listClassName?: string
-  /** 用户确认了当前目录（绝对路径） */
   onPick: (path: string) => void
 }) {
-  const tr = useT()
-  const isMobile = useIsMobile()
   const [data, setData] = useState<DirPickerListing | null>(null)
   /** 输入框里的路径：回车才跳转，免得边打字边发请求 */
   const [draft, setDraft] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** 「新建文件夹」输入行是否展开（列表顶部那一行） */
+  /** 「新建文件夹」输入行是否展开 */
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   /** 正在提交新建（期间禁掉输入与按钮，别让用户连点建出好几个） */
@@ -160,22 +138,6 @@ export function DirectoryBrowser({
   /** 打开时下一次加载从哪开始（同样走 ref，effect 只在「打开」时跑一次） */
   const initialPathRef = useRef(initialPath)
   initialPathRef.current = initialPath
-
-  /**
-   * 打开时把焦点放到本体上，**不放在路径输入框里**。
-   *
-   * 底栏写着 `Backspace 上一级`（与参考 UI 一致）：焦点在输入框里的话它是删字，
-   * 提示就成了假的。焦点在本体上时所有键都冒泡到 cmdk 根，↑↓ / ⏎ / Backspace / Esc
-   * 全部按底栏说的来；想敲路径点一下顶栏那行即可（反正列表不参与过滤，打开就打字没意义）。
-   *
-   * 用 rAF 而不是直接 focus：Radix 打开时自己会聚焦一次，抢在它后面才留得住焦点。
-   */
-  const rootRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!active) return
-    const id = requestAnimationFrame(() => rootRef.current?.focus())
-    return () => cancelAnimationFrame(id)
-  }, [active])
 
   const load = useCallback(async (path: string): Promise<void> => {
     const src = sourceRef.current
@@ -226,11 +188,112 @@ export function DirectoryBrowser({
     }
   }
 
-  /** 添加当前目录（右上角按钮 / ⌘⏎）：唯一把路径交回调用方的出口 */
+  /** 添加当前目录（按钮 / ⌘⏎）：唯一把路径交回调用方的出口 */
   const pickCurrent = (): void => {
     if (!data || loading) return
     onPick(data.path)
   }
+
+  return {
+    hasSource: Boolean(sourceRef.current),
+    canMkdir: Boolean(sourceRef.current?.mkdir),
+    data,
+    draft,
+    setDraft,
+    loading,
+    error,
+    setError,
+    creating,
+    setCreating,
+    newName,
+    setNewName,
+    creatingBusy,
+    load,
+    createFolder,
+    pickCurrent
+  }
+}
+
+/**
+ * 浏览本体：顶栏（上一级 · 路径 · 新建 · 添加）+ 目录清单。
+ *
+ * 只管「浏览 + 选定」，**不画外壳也不管开关**：弹窗传 `active={open}`，
+ * 命令面板的目录页一直是打开的（页面本身挂载即生效）。
+ */
+export function DirectoryBrowser({
+  app,
+  source,
+  active = true,
+  initialPath,
+  leading,
+  listClassName,
+  onPick
+}: {
+  /** 默认数据源用的 AgentApp；给了 `source` 时可以不传 */
+  app?: AgentApp
+  /** 自定义数据源（远端工作区用 SFTP）；不传则走 `app` 的服务端目录接口 */
+  source?: DirPickerSource
+  /** 是否处于「打开」状态：切到 true 才加载，切回 false 清现场 */
+  active?: boolean
+  /** 打开时从哪个目录开始；缺省交给数据源（服务端是本机用户主目录） */
+  initialPath?: string
+  /**
+   * 顶栏最左侧的外壳动作（命令面板那枚「返回上一级页面」）。
+   *
+   * 不传 = 顶栏左边什么都不画（弹窗外壳就是这种：它没有「上一级页面」可回，
+   * 上一级**目录**是清单第一行的 `..`）。
+   */
+  leading?: ReactNode
+  /**
+   * 清单的高度类，**会整个替换**默认那条 `h-[min(20rem,calc(85dvh_-_10rem))]`
+   * （不是叠加，别两条高度一起生效）。
+   *
+   * - 不传：清单自己定高（面板页走这条，外壳高度是内容撑的）；
+   * - 外壳自己定了高度时传 `flex-1 min-h-0`（弹窗走这条，清单吃满剩下的那块）。
+   *
+   * **别再传 `max-h`** —— 那是「高度跟内容走」，加载完一长条清单就会把外壳顶高、
+   * 顶栏与底栏跟着跳。
+   */
+  listClassName?: string
+  /** 用户确认了当前目录（绝对路径） */
+  onPick: (path: string) => void
+}) {
+  const tr = useT()
+  const isMobile = useIsMobile()
+  const {
+    hasSource,
+    canMkdir,
+    data,
+    draft,
+    setDraft,
+    loading,
+    error,
+    setError,
+    creating,
+    setCreating,
+    newName,
+    setNewName,
+    creatingBusy,
+    load,
+    createFolder,
+    pickCurrent
+  } = useDirectoryBrowserState({ app, source, active, initialPath, onPick })
+
+  /**
+   * 打开时把焦点放到本体上，**不放在路径输入框里**。
+   *
+   * 底栏写着 `Backspace 上一级`（与参考 UI 一致）：焦点在输入框里的话它是删字，
+   * 提示就成了假的。焦点在本体上时所有键都冒泡到 cmdk 根，↑↓ / ⏎ / Backspace / Esc
+   * 全部按底栏说的来；想敲路径点一下顶栏那行即可（反正列表不参与过滤，打开就打字没意义）。
+   *
+   * 用 rAF 而不是直接 focus：Radix 打开时自己会聚焦一次，抢在它后面才留得住焦点。
+   */
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!active) return
+    const id = requestAnimationFrame(() => rootRef.current?.focus())
+    return () => cancelAnimationFrame(id)
+  }, [active])
 
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     // 路径被改过：⏎ 是「跳到这个路径」。必须挡住 cmdk 根节点上的 Enter，
@@ -272,9 +335,7 @@ export function DirectoryBrowser({
     }
   }
 
-  if (!sourceRef.current) return null
-
-  const canMkdir = Boolean(sourceRef.current.mkdir)
+  if (!hasSource) return null
   /**
    * 多盘符（Windows）时顶部那排「跳到哪个盘」是否出现。
    *
@@ -556,6 +617,239 @@ export function SystemDirPickerLink({
   )
 }
 
+/**
+ * 手机版目录浏览：底部抽屉（Base UI Drawer），不走命令面板那套外壳。
+ * 路径输入 + 上一级 / 新建文件夹 + 可滚动的目录清单 + 底部取消 / 选择当前目录。
+ */
+function MobileDirPickerDrawer({
+  app,
+  source,
+  open,
+  onOpenChange,
+  onPick,
+  title,
+  description,
+  initialPath
+}: {
+  app?: AgentApp
+  source?: DirPickerSource
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onPick: (path: string) => void
+  title: string
+  description: string
+  initialPath?: string
+}) {
+  const tr = useT()
+  const {
+    canMkdir,
+    data,
+    draft,
+    setDraft,
+    loading,
+    error,
+    setError,
+    creating,
+    setCreating,
+    newName,
+    setNewName,
+    creatingBusy,
+    load,
+    createFolder,
+    pickCurrent
+  } = useDirectoryBrowserState({
+    app,
+    source,
+    active: open,
+    initialPath,
+    onPick: (path) => {
+      onPick(path)
+      onOpenChange(false)
+    }
+  })
+
+  const hasRootRow = (data?.roots?.length ?? 0) > 1
+
+  return (
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent className="max-h-[88dvh]" data-mobile-dir-picker="">
+        <DrawerHeader className="pb-2 text-left">
+          <DrawerTitle>{title}</DrawerTitle>
+          {description ? (
+            <DrawerDescription className="text-xs leading-4">{description}</DrawerDescription>
+          ) : null}
+        </DrawerHeader>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+          <div className="space-y-2">
+            <Input
+              variant="muted"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  const next = draft.trim()
+                  if (next) void load(next)
+                }
+              }}
+              placeholder={tr('绝对路径，回车跳转')}
+              aria-label={tr('当前路径')}
+              spellCheck={false}
+              className="h-9 w-full font-mono text-xs"
+            />
+            {hasRootRow ? (
+              <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+                {data?.roots?.map((root) => (
+                  <button
+                    key={root.path}
+                    type="button"
+                    onClick={() => void load(root.path)}
+                    className={cn(
+                      'shrink-0 rounded-md px-2 py-1 text-xs transition-colors',
+                      root.path === data?.path
+                        ? 'bg-secondary text-foreground'
+                        : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                    )}
+                  >
+                    {root.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 px-2.5 text-xs"
+                disabled={!data?.parent || loading}
+                onClick={() => data?.parent && void load(data.parent)}
+              >
+                <ArrowUp className="size-3.5" />
+                {tr('上一级')}
+              </Button>
+              {canMkdir ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1.5 px-2.5 text-xs"
+                  disabled={!data || loading || creating}
+                  onClick={() => {
+                    setCreating(true)
+                    setNewName('')
+                    setError(null)
+                  }}
+                >
+                  <FolderPlus className="size-3.5" />
+                  {tr('新建文件夹')}
+                </Button>
+              ) : null}
+            </div>
+            {creating ? (
+              <div className="flex items-center gap-2">
+                <Input
+                  variant="muted"
+                  autoFocus
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void createFolder()
+                  }}
+                  disabled={creatingBusy}
+                  placeholder={tr('新文件夹名字，回车创建')}
+                  aria-label={tr('新文件夹名字')}
+                  className="h-9 min-w-0 flex-1 text-xs"
+                />
+                <Button
+                  size="sm"
+                  className="h-9 shrink-0"
+                  disabled={!newName.trim() || creatingBusy}
+                  onClick={() => void createFolder()}
+                >
+                  {tr('创建')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-9 shrink-0"
+                  disabled={creatingBusy}
+                  onClick={() => setCreating(false)}
+                >
+                  {tr('取消')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          {error ? (
+            <p role="alert" className="text-xs leading-4 text-destructive">{error}</p>
+          ) : null}
+
+          <div className="max-h-[46dvh] min-h-24 overflow-y-auto overscroll-contain rounded-xl border border-border/60 divide-y divide-border/60">
+            {!data && !error ? (
+              <div className="flex items-center justify-center gap-2 px-3 py-10 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                {tr('读取目录…')}
+              </div>
+            ) : (
+              <>
+                {data?.parent ? (
+                  <button
+                    type="button"
+                    onClick={() => void load(data.parent!)}
+                    className="flex min-h-12 w-full items-center gap-3 px-3.5 text-left text-sm transition-colors hover:bg-secondary/50 active:bg-secondary/50"
+                  >
+                    <ArrowUp className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">..</span>
+                  </button>
+                ) : null}
+                {data?.entries.map((entry) => (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    onClick={() => void load(entry.path)}
+                    className="flex min-h-12 w-full items-center gap-3 px-3.5 text-left text-sm transition-colors hover:bg-secondary/50 active:bg-secondary/50"
+                  >
+                    <Folder className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+                {!loading && data && data.entries.length === 0 && !data.parent ? (
+                  <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+                    {tr('这个目录下没有子目录')}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-10 flex-1"
+              onClick={() => onOpenChange(false)}
+            >
+              {tr('取消')}
+            </Button>
+            <Button
+              type="button"
+              className="h-10 flex-1 gap-1.5"
+              disabled={!data || loading}
+              onClick={pickCurrent}
+            >
+              <Check className="size-4" />
+              {tr('选择当前目录')}
+            </Button>
+          </div>
+        </div>
+      </DrawerContent>
+    </Drawer>
+  )
+}
+
 /** 独立弹窗的外壳：固定高度的面板 + 底栏键位提示。表单里的「选择文件夹…」用它。 */
 export function ServerDirPicker({
   app,
@@ -602,6 +896,20 @@ export function ServerDirPicker({
 }) {
   const tr = useT()
   const isMobile = useIsMobile()
+  if (isMobile) {
+    return (
+      <MobileDirPickerDrawer
+        app={app}
+        source={source}
+        open={open}
+        onOpenChange={onOpenChange}
+        onPick={onPick}
+        title={title ?? tr('选择目录')}
+        description={description ?? tr('选中的目录会登记为项目。')}
+        initialPath={initialPath}
+      />
+    )
+  }
   return (
     <CommandDialog
       open={open}
@@ -648,14 +956,12 @@ export function ServerDirPicker({
         就白设了。左组加 `min-w-0` 才压得窄 —— flex 项默认 `min-width: auto`，内容宽就顶开。
       */}
       <CommandFooter className="flex-nowrap items-center justify-between gap-x-3">
-        {!isMobile && (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <CommandFooterHint keys={['↑', '↓']} label={tr('选择')} />
-            <CommandFooterHint keys={['⏎']} label={tr('进入')} />
-            <CommandFooterHint keys={['Backspace']} label={tr('上一级')} />
-            <CommandFooterHint keys={['Esc']} label={tr('关闭')} />
-          </span>
-        )}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <CommandFooterHint keys={['↑', '↓']} label={tr('选择')} />
+          <CommandFooterHint keys={['⏎']} label={tr('进入')} />
+          <CommandFooterHint keys={['Backspace']} label={tr('上一级')} />
+          <CommandFooterHint keys={['Esc']} label={tr('关闭')} />
+        </span>
         {/* 远端工作区（`source` 是 SFTP）不给本机入口：那目录不在这台机器的文件系统里 */}
         {source || !onPickNative ? null : (
           <SystemDirPickerLink className="shrink-0" onPick={onPickNative} />

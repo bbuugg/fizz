@@ -1,10 +1,6 @@
 /**
- * 事件总线服务：`ctx.events` 的实体。
- *
- * 之所以还要它（而不是只留 `ctx.on` / `ctx.emit`）：插件想「声明依赖事件能力」时可以
- * `inject: ['events']`，也可以在配置里被换掉（测试时给个记录用的假总线）。
- * 行为完全委托给 Context —— 事件沿 Context 树**向上冒泡**（子层注册的监听器先触发，
- * 再到父层），这样 App 层能统一监听所有 turn 的事件。
+ * 事件方法基座：给 `HooksService` 复用（不挂载为 `ctx.events` 服务；Context 本身已有
+ * `on` / `emit` / `emitSafe` / `waterfall` / `bail`，不另起一套并行入口）。
  */
 import { Service } from '../service'
 import type { Context } from '../context'

@@ -13,6 +13,16 @@ afterEach(() => {
 })
 
 describe('Context.emitSafe', () => {
+  it('异步监听器拒绝也会记录，不产生未处理拒绝', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ctx = createAppContext('async-hook')
+    ctx.on('event', async () => { throw new Error('async boom') })
+    ctx.emitSafe('event')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(console.warn).toHaveBeenCalledOnce()
+    expect(String(vi.mocked(console.warn).mock.calls[0]?.[0])).toContain('async-hook')
+  })
   it('单个监听器抛错后，后面的监听器与父层监听器都照常执行', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const app = createAppContext('app')
@@ -52,6 +62,38 @@ describe('Context.emitSafe', () => {
 })
 
 describe('Context 能力边界', () => {
+  it('异步挂载失败回收该插件已登记的资源，不影响兄弟插件', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ctx = createAppContext()
+    const clean = vi.fn()
+    const bad = ctx.plugin({ async apply(fiber: Context) {
+      fiber.effect(() => clean)
+      throw new Error('mount failed')
+    } })
+    await expect(bad.ready).rejects.toThrow('mount failed')
+    expect(bad.ctx.disposed).toBe(true)
+    expect(clean).toHaveBeenCalledOnce()
+    const good = ctx.plugin({ apply() {} })
+    await good.ready
+    expect(good.ctx.disposed).toBe(false)
+    await ctx.dispose()
+  })
+  it('挂起的清理有等待上限，dispose 监听器抛错不会跳过其他清理', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const ctx = createAppContext()
+      const clean = vi.fn()
+      ctx.effect(() => clean)
+      ctx.effect(() => () => new Promise<void>(() => {}))
+      ctx.on('dispose', () => { throw new Error('dispose boom') })
+      const done = ctx.dispose()
+      await vi.advanceTimersByTimeAsync(2_001)
+      await done
+      expect(clean).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
   it('不再提供附件上传服务入口', () => {
     const ctx = createAppContext()
     expect('uploads' in ctx).toBe(false)

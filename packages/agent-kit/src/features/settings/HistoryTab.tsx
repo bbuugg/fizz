@@ -32,7 +32,7 @@
  */
 import { useMemo, useState } from 'react'
 import { ArchiveRestore, Folder, Loader2 } from 'lucide-react'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
@@ -227,16 +227,16 @@ export function HistoryTab({ app }: { app: AgentApp }) {
 
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('归档会话')}>
+      <SettingsGroup title={tr('归档会话')}>
         {/* 清单没落地前不下「还没有归档会话」这个结论（否则打开设置先闪一句空态） */}
         {!app.conversationsLoaded && !app.error ? (
-          <div className="px-2 py-6 text-center text-xs text-muted-foreground">{tr('正在加载会话…')}</div>
+          <div className="px-3.5 py-6 text-center text-xs text-muted-foreground">{tr('正在加载会话…')}</div>
         ) : archived.length === 0 ? (
-          <div className="rounded-md border border-dashed px-3 py-6 text-center text-xs leading-5 text-muted-foreground">
+          <div className="px-3.5 py-6 text-center text-xs leading-5 text-muted-foreground">
             {tr('还没有归档会话。')}
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 px-3.5 py-2">
             {groups.map((group) => {
               const isClearing = clearing === group.id
               const armed = pendingClear === group.id
@@ -297,7 +297,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
             })}
           </div>
         )}
-      </SettingsSectionGroup>
+      </SettingsGroup>
     </SettingsPage>
   )
 }

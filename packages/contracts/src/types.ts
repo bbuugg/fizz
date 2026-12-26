@@ -657,7 +657,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 6
+export const CONTAINER_PROTOCOL_VERSION = 7
 
 /**
  * 创建容器型项目的入参。
@@ -925,10 +925,21 @@ export interface TodoItem {
  * 「这一轮怎么结束的」的总开关，前端渲染、系统通知、队列 worker、`conversation:finished`
  * 全都在按那三档判 —— 改它的取值域会牵连一整片，而这里要补的只是「被截断」这一条附加信息。
  *
- * 目前只有 `'max-steps'`（单轮工具步数用满）。以后若有「时间上限 / token 上限」这类，
- * 往这个联合里加，别动 `finishReason`。
+ * 步数上限、工具循环、流式正文循环均属于宿主截断。
  */
-export type AgentStopReason = 'max-steps'
+export type AgentStopReason = 'max-steps' | 'tool-loop' | 'text-loop'
+
+export interface AgentStopInfo {
+  stopReason: AgentStopReason
+  steps: number
+  loop?: LoopStopInfo
+}
+
+/** 只存展示所需的计数和工具名，参数与输出留在原始工具记录中。 */
+export interface LoopStopInfo {
+  count: number
+  tools: string[]
+}
 
 /** 会话历史回溯：内置 Agent（含容器）和外部 ACP 分别授权。 */
 export interface HistoryMcpSettings {
@@ -1028,7 +1039,7 @@ export interface AgentChatMessage {
     outputTokens: number
   }
   /**
-   * 这一轮是**被截断**的（目前只有「撞上 `maxSteps` 工具步数上限」）：有值就说明模型
+   * 这一轮是**被截断**的（步数上限或防循环保护）：有值就说明模型
    * 是被闸停下的，不是自己说完的。
    *
    * 为什么挂在消息上而不是做成一个 part：part 会被 `toModelMessages` 回传进模型上下文，
@@ -1038,6 +1049,7 @@ export interface AgentChatMessage {
    * 缺省 = 正常结束（老数据也都没有这个字段，渲染完全不变）。
    */
   stopReason?: AgentStopReason
+  loop?: LoopStopInfo
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给：撞上限时用户要看「用满了多少」） */
   steps?: number
   /**
@@ -1952,6 +1964,7 @@ export type AgentStreamEvent =
        * `finishReason` 仍是 `'done'`（它不是错误、也不是用户停的），只是多了这一位。
        */
       stopReason?: AgentStopReason
+      loop?: LoopStopInfo
       /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给） */
       steps?: number
     }
@@ -2104,6 +2117,7 @@ export interface RunAgentResult {
   usage?: TurnUsage
   /** 被单轮步数上限截断时给（见 `AgentStopReason`）；服务端据此落盘并在界面提示 */
   stopReason?: AgentStopReason
+  loop?: LoopStopInfo
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给） */
   steps?: number
 }
@@ -2159,6 +2173,7 @@ export interface ConversationFinishedEvent extends ConversationEventBase {
    * 否则用户只会收到一条像是正常跑完的摘要。
    */
   stopReason?: AgentStopReason
+  loop?: LoopStopInfo
   /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给） */
   steps?: number
   finishedAt: number
@@ -2332,20 +2347,62 @@ export type ServerEvent =
 
 // ============================================================================
 // 定时任务
+
+/** 命令 / 脚本的永久执行记录；存于工作区 .fizz/trigger-runs，与任务规则的生命周期独立。 */
+export interface TriggerRunRecord {
+  id: string
+  triggerId: string
+  triggerName: string
+  workspaceId: string
+  source: 'manual' | 'schedule'
+  startedAt: number
+  finishedAt?: number
+  status: 'running' | 'done' | 'failed' | 'canceled' | 'timeout' | 'interrupted'
+  action: Exclude<TaskTriggerAction, { type: 'conversation' }>
+  cwd: string
+  command?: string
+  exitCode?: number | null
+  reason?: string
+  error?: string
+  logBytes: number
+  logTruncated: boolean
+}
+
+export interface TriggerRunLog {
+  at: number
+  stream: 'stdout' | 'stderr' | 'system'
+  text: string
+}
+
+export type TriggerRunSummary = Pick<TriggerRunRecord,
+  'id' | 'triggerId' | 'triggerName' | 'workspaceId' | 'source' | 'startedAt' | 'finishedAt' | 'status'>
+
+export interface TriggerRunPage {
+  runs: TriggerRunSummary[]
+  nextCursor?: string
+}
+
+export interface TriggerRunLogPage {
+  run: TriggerRunRecord
+  logs: TriggerRunLog[]
+  /** 下一页 JSONL 字节偏移；列表不携带日志。 */
+  nextOffset: number
+  hasMore: boolean
+}
 // ============================================================================
 //
 // 定时任务与「工作区 + 会话」**并列**但**不共用**：它只是一条「什么时候该起一个会话」的
 // 规则，落盘在 `CoreData.taskTriggers`，派发时仍然是普通会话（agent 跑在宿主机上）。
 
 /**
- * 一条「什么时候起这个会话」的规则 —— 定时任务。
+ * 一条「什么时候执行动作」的规则 —— 定时任务。
  *
  * 为什么要有它：会话原本**只能由人发起**，人一离开浏览器，agent 就只会等、不会动。
  * 定时任务补上的是「自己会跑起来」的那一半。
  *
- * 到点后由服务端的调度器（`apps/server/src/server/scheduler.ts`，进程内 cron）
- * 调度：cron 轮询到点 / at 定时器到点。派发后**不起容器任务**，而是建一个真实聊天会话
- * 跑一轮 —— 会话留在侧栏里可回看。
+ * 到点后由服务端自带的调度器（`apps/server/src/server/scheduler.ts`，进程内 cron）
+ * 调度：cron 轮询到点 / at 定时器到点。
+ * 对话动作创建真实会话；命令 / 脚本由宿主后台任务执行，均不起容器任务。
  *
  * 只有 `cron` 与 `at` 两种来源；`manual` / `webhook` 已退场，老记录里的残留字段
  * （如 `slug`）不再写入也不再读取。
@@ -2366,6 +2423,10 @@ export interface TaskTrigger {
   at?: number
   /** 触发时交给 agent 的模板（需求原文 + 可选的模型绑定） */
   template: TaskTriggerTemplate
+  /** 缺省仍是旧版的对话动作，不改变已有模板语义。 */
+  action?: TaskTriggerAction
+  /** 最近一次宿主后台执行；进程重启后日志可能已回收。 */
+  lastBackgroundTaskId?: string
   /** 是否启用；关掉后调度器不再触发它，但记录保留 */
   enabled: boolean
   createdAt: number
@@ -2393,6 +2454,19 @@ export interface TaskTrigger {
    */
   lastTaskId?: string
 }
+
+/** 自动化执行动作。命令 / 脚本必须由用户明确授权为完全访问。 */
+export type TaskTriggerAction =
+  | { type: 'conversation' }
+  | { type: 'command'; command: string; timeoutMs: number; authorized: true }
+  | {
+      type: 'script'
+      path: string
+      interpreter: 'bash' | 'python' | 'node' | 'powershell'
+      args: string[]
+      timeoutMs: number
+      authorized: true
+    }
 
 /**
  * 定时任务的「交给 agent 什么」模板。
@@ -2489,6 +2563,7 @@ export interface TaskTriggerInput {
   cron?: string
   at?: number
   template?: TaskTriggerTemplate
+  action?: TaskTriggerAction
   enabled?: boolean
 }
 
@@ -2863,17 +2938,21 @@ export interface SubagentModelRef {
  * 为什么需要单独配：标题是一次极短的后台请求，用一个便宜的小模型就够；让它跟着
  * 会话自己的大模型走，等于每开一个新会话都多烧一次贵模型的调用。
  */
-export interface ConversationTitleModelSetting {
-  configId: string
-  modelId: string
-}
+export type ConversationTitleModelSetting =
+  | { configId: string; modelId: string; acpAgentId?: never; acpModelId?: never }
+  | { acpAgentId: string; acpModelId?: string; configId?: never; modelId?: never }
 
-/** 收敛：两半缺一 / 空串 / 手改坏了都按「没配」处理 */
+/** 收敛：ACP 给 acpAgentId；内置需 configId + modelId 两半齐全；空串 / 手改坏了按「没配」处理 */
 export function normalizeConversationTitleModel(
   value: unknown
 ): ConversationTitleModelSetting | null {
   if (!value || typeof value !== 'object') return null
-  const input = value as Partial<ConversationTitleModelSetting>
+  const input = value as { acpAgentId?: unknown; acpModelId?: unknown; configId?: unknown; modelId?: unknown }
+  const acpAgentId = typeof input.acpAgentId === 'string' ? input.acpAgentId.trim() : ''
+  if (acpAgentId) {
+    const acpModelId = typeof input.acpModelId === 'string' ? input.acpModelId.trim() : ''
+    return { acpAgentId, ...(acpModelId ? { acpModelId } : {}) }
+  }
   const configId = typeof input.configId === 'string' ? input.configId.trim() : ''
   const modelId = typeof input.modelId === 'string' ? input.modelId.trim() : ''
   return configId && modelId ? { configId, modelId } : null
@@ -3271,9 +3350,9 @@ export interface ScriptsAndGroups {
  * 可导入 / 导出的数据类型（一种类型 = 一个 JSON 文件 / zip 里的一个条目）。
  *
  * `hosts` 这个 kind 名与 dogi **保持一致**，否则 dogi 导出的文件会被判成
- * 「内容类型与文件名不符」而拒收。「主机脚本」是 fizz 自己的扩展。
+ * 「内容类型与文件名不符」而拒收。「脚本 / 模型配置」是 fizz 自己的扩展。
  */
-export type TransferKind = 'hosts' | 'scripts'
+export type TransferKind = 'hosts' | 'scripts' | 'models'
 
 /** 导出的文件形态：`zip` = 一个压缩包（可含多类）；`json` = 单类一份纯 JSON */
 export type TransferFormat = 'zip' | 'json'

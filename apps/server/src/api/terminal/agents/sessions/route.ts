@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   if (!body?.terminalId || !body.action) return jsonError(400, '缺少 terminalId 或 action')
   if (body.action === 'send') {
     if (typeof body.text !== 'string' || !body.text) return jsonError(400, '缺少 text')
-    const ok = agentRuntime.send(body.terminalId, body.text)
+    const ok = await agentRuntime.send(body.terminalId, body.text)
     return ok ? Response.json({ ok }) : jsonError(404, '终端不存在或已结束')
   }
   if (body.action === 'interrupt') {

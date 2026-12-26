@@ -8,6 +8,7 @@
  * 属性 / 批量重命名 / 压缩 / 解压 / 取消），本地与 SFTP 用同一套顺序。
  */
 import { ActionDivider, ToolButton } from '@fizz/agent-kit/features/file-browser/browser-tile'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@fizz/ui/context-menu'
 
 export interface BrowserAction {
   key: string
@@ -23,14 +24,20 @@ export interface BrowserAction {
 export function BrowserSelectionBar({
   count,
   actions,
-  label
+  label,
+  blankMenu
 }: {
   count: number
   actions: BrowserAction[]
   /** 左侧文案（默认「已选 N 项」；回收站传「N 项已删除 · 选中 M」） */
   label?: string
+  /**
+   * 空白处右键菜单（与内容区空白处同一份）：右击「已选 N 项」这条操作栏的空白处
+   * 也能弹出新建 / 粘贴 / 上传 / 刷新等目录级菜单。不传则只是普通操作栏（回收站）。
+   */
+  blankMenu?: React.ReactNode
 }): React.JSX.Element {
-  return (
+  const bar = (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-1">
       <span className="shrink-0 text-xs text-muted-foreground">{label ?? `已选 ${count} 项`}</span>
       <div className="ml-auto flex flex-wrap items-center gap-0.5">
@@ -48,5 +55,12 @@ export function BrowserSelectionBar({
         ))}
       </div>
     </div>
+  )
+  if (!blankMenu) return bar
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{bar}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">{blankMenu}</ContextMenuContent>
+    </ContextMenu>
   )
 }

@@ -1,0 +1,10 @@
+{
+  "name": "fizz-plugin-pdf-viewer",
+  "private": true,
+  "scripts": {
+    "build": "node ../../node_modules/vite/bin/vite.js build"
+  },
+  "dependencies": {
+    "pdfjs-dist": "4.10.38"
+  }
+}

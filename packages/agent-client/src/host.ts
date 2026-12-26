@@ -185,11 +185,11 @@ export interface AgentCapabilities {
   /** 有原生标题栏（desktop 的 main 进程画）；false 时 web 自己画 `WebTitleBar` */
   nativeTitleBar: boolean
   /**
-   * 这个宿主有没有**语音输入入口**。
+   * 这个宿主有没有**语音输入入口**（快捷键 / 设置项是否展示）。
    *
-   * 有入口不等于「有云识别」：桌面端走的是「渲染端采 PCM → 本机 server 跑本地模型」
-   * （见 `@fizz/contracts` 的 `speech.ts`），浏览器端可以走 Web Speech API。
-   * 具体走哪条由 `useVoiceCapture` 按 `localServer` 与运行时状态决定，
+   * 有入口不等于「有可用的识别服务」：语音识别不再内置本地模型，而是
+   * 「客户端适配器（浏览器 Web Speech API）+ 服务端插件 provider（见 `@fizz/contracts`
+   * 的 `speech.ts`）」。具体用哪个由 `useVoiceCapture` 按偏好与运行时 provider 清单决定，
    * **别拿这个位去判断平台**。
    */
   voice: boolean

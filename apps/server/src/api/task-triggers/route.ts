@@ -16,6 +16,7 @@ import {
 } from '@/lib/server/task-triggers'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { fail } from '@/app/api/_lib/http'
+import { validateTriggerAction } from '@/lib/server/trigger-actions'
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
@@ -43,18 +44,30 @@ export async function POST(request: Request) {
   // - 内置模型（内置 / 缺省）：配置 + 模型都要有；
   // - 外部 Agent（acp）：只要 agent（configId），模型可省 = 跟随 agent 自己的默认
   const template = body.template
-  if (!template?.configId) {
-    return jsonError(400, '请选择模型或外部 Agent：定时任务触发时没人值守，不会替你挑一份配置')
+  let action: ReturnType<typeof validateTriggerAction>
+  try {
+    action = validateTriggerAction(body.action)
+  } catch (err) {
+    return jsonError(400, err instanceof Error ? err.message : String(err))
   }
-  if (template.backend === 'acp') {
-    try {
-      domain.resolveAcpAgent(template.configId)
-    } catch {
-      return jsonError(400, '所选外部 Agent 不存在或已被删除，请重新选择')
+  if (!action || action.type === 'conversation') {
+    if (!template?.configId) {
+      return jsonError(400, '请选择模型或外部 Agent：定时任务触发时没人值守，不会替你挑一份配置')
     }
-  } else if (!template.modelId) {
-    return jsonError(400, '请选择模型：定时任务触发时没人值守，不会替你挑一份配置')
+    if (template.backend === 'acp') {
+      try {
+        domain.resolveAcpAgent(template.configId)
+      } catch {
+        return jsonError(400, '所选外部 Agent 不存在或已被删除，请重新选择')
+      }
+    } else if (!template.modelId) {
+      return jsonError(400, '请选择模型：定时任务触发时没人值守，不会替你挑一份配置')
+    }
+  } else {
+    const workspace = domain.getWorkspace(body.workspaceId)
+    if (!workspace?.path || workspace.remote || workspace.container) return jsonError(400, '命令 / 脚本只支持本机真实目录工作区')
   }
+  if (body.cron && body.at !== undefined) return jsonError(400, 'cron 与指定时刻只能选择一种')
   if (!body.cron && body.at === undefined) {
     return jsonError(400, '请选择触发方式：填 cron 表达式或定时时刻')
   }

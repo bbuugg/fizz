@@ -102,6 +102,27 @@ export function WorkspaceLayout({ mobile, collapsed, hasSidebar, main, children 
       className="relative grid min-h-0 flex-1"
       style={{ gridTemplateColumns: 'auto minmax(0, 1fr)', gridTemplateRows: 'var(--app-titlebar-height) minmax(0, 1fr)' }}
     >
+      <div className="col-start-1 row-start-2 flex min-h-0">{children}</div>
+      <main className={cn(
+        // `pr-1.5`：面板右缘与窗口右缘留一条 6px 的画布缝（顶栏按钮 / 窗口控件落在白面板内）。
+        'col-start-2 flex min-h-0 min-w-0 flex-col pr-1.5',
+        /*
+         * `md:pt-1.5` 只属于**融合态**（`integrated`：顶栏并进主面板顶部，面板从窗口上沿
+         * 起、自己让出 6px）。顶栏被挤到独占一行（分栏后窗口变窄 → `crowded`）时，主面板
+         * 已经落到 `row-start-2`、紧挨顶栏下方，再加这 6px 顶部留白会让顶部灰区比底部
+         * （状态栏）凭空高一截 —— 用户报的「顶部的 titlebar 加上内容区内边距更高」。
+         */
+        integrated ? 'row-span-2 row-start-1 md:pt-1.5' : 'row-start-2',
+        mobile && 'px-2'
+      )}>
+        <HeaderLayoutContext.Provider value={layout}>{main}</HeaderLayoutContext.Provider>
+      </main>
+      {/*
+        ⚠️ 标题栏必须排在 `<main>` **之后**（布局靠 grid 定位，视觉 / z-20 叠放不变）：
+        Electron 的拖拽区按 DOM 顺序结算「后声明的 drag 覆盖先声明的 no-drag」。
+        主面板的横向滚动标签栏里，滚出视口的 `app-no-drag` 标签矩形**不会被 overflow 裁剪**，
+        会一路伸进左侧标题栏；标题栏若在前面，整个侧栏顶部会被这些隐形矩形减成不可拖。
+      */}
       {/* inline-size 隔离标题的固有宽度，侧栏动画期间不能把网格左列撑开。 */}
       <header
         className={cn(
@@ -129,21 +150,6 @@ export function WorkspaceLayout({ mobile, collapsed, hasSidebar, main, children 
         ) : brand}
         {!compact && tools}
       </header>
-      <div className="col-start-1 row-start-2 flex min-h-0">{children}</div>
-      <main className={cn(
-        // `pr-1.5`：面板右缘与窗口右缘留一条 6px 的画布缝（顶栏按钮 / 窗口控件落在白面板内）。
-        'col-start-2 flex min-h-0 min-w-0 flex-col pr-1.5',
-        /*
-         * `md:pt-1.5` 只属于**融合态**（`integrated`：顶栏并进主面板顶部，面板从窗口上沿
-         * 起、自己让出 6px）。顶栏被挤到独占一行（分栏后窗口变窄 → `crowded`）时，主面板
-         * 已经落到 `row-start-2`、紧挨顶栏下方，再加这 6px 顶部留白会让顶部灰区比底部
-         * （状态栏）凭空高一截 —— 用户报的「顶部的 titlebar 加上内容区内边距更高」。
-         */
-        integrated ? 'row-span-2 row-start-1 md:pt-1.5' : 'row-start-2',
-        mobile && 'px-2'
-      )}>
-        <HeaderLayoutContext.Provider value={layout}>{main}</HeaderLayoutContext.Provider>
-      </main>
       <div className={cn(
         'absolute z-30 flex items-center',
         integrated

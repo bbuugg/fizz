@@ -31,6 +31,7 @@ const fake = vi.hoisted(() => {
       pendings.set(serverId, pending)
     }),
     ensureMcpOAuthRedirect: vi.fn(),
+    clearMcpOAuthDiscovery: vi.fn(),
     clearMcpOAuthTokens: vi.fn(),
     markMcpOAuthNeedsReauth: vi.fn(),
     mcpOAuthStorage: vi.fn((serverId: string) => ({
@@ -119,6 +120,8 @@ describe('MCP OAuth 回调与发起', () => {
     expect(result).toEqual({ authorized: false, authorizationUrl: 'https://auth.example/authorize?x=1' })
     expect(fake.domain.saveMcpOAuthPending).toHaveBeenCalledTimes(1)
     expect(fake.pendings.has('s1')).toBe(true)
+    // 发起授权前必须清掉旧 discovery 缓存，否则服务端修好元数据后重试仍复用旧元数据
+    expect(fake.domain.clearMcpOAuthDiscovery).toHaveBeenCalledWith('s1')
 
     mcp.startMcpOAuth.mockResolvedValueOnce({ authorized: false, authorizationUrl: 'https://auth.example/authorize?x=2' })
     await startMcpOAuthFlow(fake.servers[0]!, new Request('http://localhost:7801/api/mcp/servers/s1/oauth/start', { method: 'POST' }), true)

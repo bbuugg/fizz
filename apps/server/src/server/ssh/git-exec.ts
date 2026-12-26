@@ -48,6 +48,9 @@ export function buildGitCommand(args: string[]): string {
 /** 绑一台主机的 git 执行器；每次路由请求现建一个，连接由 RemoteExecService 池化 */
 export function createRemoteGitExec(hostId: string): GitExec {
   return async (cwd, args, opts) => {
+    if (opts?.binary && (args.length !== 3 || args[0] !== 'cat-file' || args[1] !== 'blob' || !/^[a-f0-9]{40,64}$/.test(args[2]))) {
+      return { ok: false, stdout: '', stderr: '不支持的二进制 Git 命令' }
+    }
     const res = await remoteExecService.exec(hostId, buildGitCommand(args), {
       cwd,
       timeoutMs: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
@@ -55,6 +58,7 @@ export function createRemoteGitExec(hostId: string): GitExec {
       signal: opts?.signal,
       waitForCleanup: true,
       stdin: opts?.input,
+      stdoutEncoding: opts?.binary ? 'base64' : undefined,
       onOutput: (_stream, chunk) => opts?.onLine?.(chunk)
     })
     if (res.reason !== 'exit') {
@@ -66,6 +70,7 @@ export function createRemoteGitExec(hostId: string): GitExec {
             : `连不上远端主机：${res.error ?? '连接已断开'}`
       return { ok: false, stdout: res.stdout, stderr: reason } satisfies GitRun
     }
-    return { ok: res.exitCode === 0, stdout: res.stdout, stderr: res.stderr }
+    return { ok: res.exitCode === 0 && !(opts?.binary && res.truncated), stdout: res.stdout,
+      stderr: opts?.binary && res.truncated ? 'Git 图片数据超过读取上限' : res.stderr }
   }
 }

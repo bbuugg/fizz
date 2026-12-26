@@ -1,20 +1,22 @@
-/** 手机版底部悬浮胶囊导航：首页 / 设置 / 定时任务（磨砂玻璃胶囊 + 仅下方渐变模糊遮罩）。 */
+/** 手机版底部悬浮胶囊导航：首页 / 插件 / 定时任务 / 设置（磨砂玻璃胶囊 + 仅下方渐变模糊遮罩）。 */
 import { useRef } from 'react'
-import { CalendarClock, House, Settings } from 'lucide-react'
+import { CalendarClock, House, Puzzle, Settings } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { SlidingHighlight } from '@/ui/sliding-highlight'
 
-export type MobileBottomTab = 'home' | 'settings' | 'triggers'
+export type MobileBottomTab = 'home' | 'plugins' | 'settings' | 'triggers'
 
 export function MobileBottomNav({
   active,
   onHome,
+  onPlugins,
   onSettings,
   onTriggers
 }: {
   active: MobileBottomTab
   onHome: () => void
+  onPlugins: () => void
   onSettings: () => void
   onTriggers: () => void
 }) {
@@ -22,7 +24,7 @@ export function MobileBottomNav({
   const itemsRef = useRef<HTMLDivElement>(null)
   const item = (selected: boolean) =>
     cn(
-      'relative z-10 flex min-w-16 flex-col items-center justify-center gap-0.5 rounded-full px-3 py-1.5 text-xs leading-none font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      'relative z-10 flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-full px-1 py-1 text-xs leading-tight font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       selected ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
     )
   return (
@@ -38,9 +40,9 @@ export function MobileBottomNav({
       >
         <nav
           aria-label={tr('主导航')}
-          className="pointer-events-auto flex items-center rounded-full border border-border/50 bg-card/80 p-1 shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_10px_30px_-8px_rgb(0_0_0/0.28)] ring-1 ring-white/20 backdrop-blur-[22px] backdrop-saturate-[180%] supports-[backdrop-filter]:bg-card/50 dark:ring-white/10"
+          className="pointer-events-auto w-full max-w-sm rounded-full border border-border/50 bg-card/80 p-1 shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_10px_30px_-8px_rgb(0_0_0/0.28)] ring-1 ring-white/20 backdrop-blur-[22px] backdrop-saturate-[180%] supports-[backdrop-filter]:bg-card/50 dark:ring-white/10"
         >
-          <div ref={itemsRef} className="relative flex items-center gap-0.5">
+          <div ref={itemsRef} className="relative grid grid-cols-4 gap-0.5">
             <SlidingHighlight
               containerRef={itemsRef}
               activeSelector='[aria-current="page"]'
@@ -52,8 +54,17 @@ export function MobileBottomNav({
               onClick={onHome}
               className={item(active === 'home')}
             >
-              <House className="size-4" />
+              <House className="size-5" />
               <span>{tr('首页')}</span>
+            </button>
+            <button
+              type="button"
+              aria-current={active === 'plugins' ? 'page' : undefined}
+              onClick={onPlugins}
+              className={item(active === 'plugins')}
+            >
+              <Puzzle className="size-5" />
+              <span>{tr('插件')}</span>
             </button>
             <button
               type="button"
@@ -61,7 +72,7 @@ export function MobileBottomNav({
               onClick={onTriggers}
               className={item(active === 'triggers')}
             >
-              <CalendarClock className="size-4" />
+              <CalendarClock className="size-5" />
               <span>{tr('定时任务')}</span>
             </button>
             <button
@@ -70,7 +81,7 @@ export function MobileBottomNav({
               onClick={onSettings}
               className={item(active === 'settings')}
             >
-              <Settings className="size-4" />
+              <Settings className="size-5" />
               <span>{tr('设置')}</span>
             </button>
           </div>

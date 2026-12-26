@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { SettingsPage, SettingsSectionGroup } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
 import {
   Dialog,
   DialogContent,
@@ -26,6 +26,7 @@ import {
   formatShortcut,
   isUsableAccelerator,
   shortcutLabel,
+  singleModifierKeyFromCode,
   type AgentShortcutAction,
   type AgentShortcutConfig
 } from '@fizz/agent-kit/shared/lib/shortcuts'
@@ -61,8 +62,8 @@ export function ShortcutsTab({
     return () => onRecordingChange(false)
   }, [recording, onRecordingChange])
 
-  // 桌面端语音输入暂时不可用（宿主缺语音服务）：这一行不列出，免得用户看到一个
-  // 按下去没有任何反应的绑定。web 端完整展示、可改键。
+  // 宿主没有语音输入入口（如浏览器扩展页）：这一行不列出，免得用户看到一个
+  // 按下去没有任何反应的绑定。其余宿主完整展示、可改键。
   const shortcutActions = useMemo(
     () =>
       getAgentHost().capabilities.voice
@@ -74,6 +75,22 @@ export function ShortcutsTab({
   // 捕获模式：window keydown 组成 accelerator 后写入并退出录制
   useEffect(() => {
     if (!recording) return
+    /**
+     * 刚按下的修饰键：等 keyup 再决定是「单键快捷键」还是「组合键的前缀」。
+     * 修饰键 keydown 当场结算的话，录 Ctrl+C 会在按下 Ctrl 那一刻就录成 ControlLeft。
+     */
+    let heldModifier: string | null = null
+    const commit = (acc: string): void => {
+      // 裸字母 / 数字在应用内匹配下会把该键整个吃掉，不收，提示重录
+      if (!isUsableAccelerator(acc)) {
+        setWarning(tr('请至少带上 Ctrl 或 Alt；也可用单个修饰键（如右 Alt）或 F1–F12 功能键'))
+        return
+      }
+      // 录到合法组合：不直接保存，先弹二次确认
+      setPending({ kind: 'change', action: recording, accelerator: acc })
+      setWarning(null)
+      setRecording(null)
+    }
     const handler = (e: KeyboardEvent): void => {
       e.preventDefault()
       e.stopPropagation()
@@ -88,36 +105,51 @@ export function ShortcutsTab({
         setRecording(null)
         return
       }
-      const acc = acceleratorFromEvent(e)
-      if (!acc) return
-      // 裸字母 / 数字在应用内匹配下会把该键整个吃掉，不收，提示重录
-      if (!isUsableAccelerator(acc)) {
-        setWarning(tr('请至少带上 Ctrl 或 Alt（F1–F12 这类功能键可以单独使用）'))
+      // 单个修饰键（如右 Alt）：先记下，松手时没按过别的键才算单键快捷键
+      const modifier = singleModifierKeyFromCode(e.code)
+      if (modifier) {
+        heldModifier = modifier
         return
       }
-      // 录到合法组合：不直接保存，先弹二次确认
-      setPending({ kind: 'change', action: recording, accelerator: acc })
-      setWarning(null)
-      setRecording(null)
+      heldModifier = null
+      const acc = acceleratorFromEvent(e)
+      if (!acc) return
+      commit(acc)
+    }
+    const handlerUp = (e: KeyboardEvent): void => {
+      if (!heldModifier || e.code !== heldModifier) return
+      e.preventDefault()
+      e.stopPropagation()
+      const acc = heldModifier
+      heldModifier = null
+      commit(acc)
     }
     window.addEventListener('keydown', handler, true)
-    return () => window.removeEventListener('keydown', handler, true)
-  }, [recording])
+    window.addEventListener('keyup', handlerUp, true)
+    return () => {
+      window.removeEventListener('keydown', handler, true)
+      window.removeEventListener('keyup', handlerUp, true)
+    }
+  }, [recording, tr])
 
   const conflicts = findShortcutConflicts(shortcuts)
   const conflictList = shortcutActions.filter((a) => conflicts.has(a.action))
 
   return (
     <SettingsPage>
-      <SettingsSectionGroup title={tr('快捷键')}>
-      <p className="text-xs leading-4 text-muted-foreground">
-        {tr('仅应用在前台时生效，')}<span className="font-medium">{tr('不占用系统级热键')}</span>{tr('。')}
-        <code className="mx-1 rounded bg-secondary px-1">CommandOrControl</code>
-        {tr('在 Mac 为 ⌘、其他平台为 Ctrl；Esc 取消录制，Backspace / Delete 清除。')}
-      </p>
+      <SettingsGroup
+        title={tr('快捷键')}
+        footer={(
+          <span className="text-xs leading-4 text-muted-foreground">
+            {tr('仅应用在前台时生效，')}<span className="font-medium">{tr('不占用系统级热键')}</span>{tr('。')}
+            <code className="mx-1 rounded bg-secondary px-1">CommandOrControl</code>
+            {tr('在 Mac 为 ⌘、其他平台为 Ctrl；Esc 取消录制，Backspace / Delete 清除。')}
+          </span>
+        )}
+      >
 
       {conflictList.length > 0 && (
-        <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[0.75rem] text-destructive">
+        <div className="mx-3.5 mt-3 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[0.75rem] text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             {tr('存在冲突的快捷键（同一组合被多个动作占用，仅其中一个会生效）：')}
@@ -128,7 +160,7 @@ export function ShortcutsTab({
         </div>
       )}
 
-      <div className="divide-y divide-border/60 rounded-md border border-border/60">
+      <div className="divide-y divide-border/60">
         {shortcutActions.map((meta) => {
           const cfg = shortcuts.find((s) => s.action === meta.action)
           const accelerator = cfg?.accelerator ?? ''
@@ -185,13 +217,13 @@ export function ShortcutsTab({
         })}
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex justify-end px-3.5 py-2.5">
         <Button variant="ghost" size="sm" onClick={() => setPending({ kind: 'reset' })}>
           <RotateCcw className="size-3.5" />
           {tr('恢复默认')}
         </Button>
       </div>
-      </SettingsSectionGroup>
+      </SettingsGroup>
 
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
         <DialogContent>

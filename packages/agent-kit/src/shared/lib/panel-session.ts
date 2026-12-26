@@ -86,6 +86,110 @@ export function newBrowserTabId(): string {
 }
 
 /**
+ * 插件贡献在会话右侧 SidePanel 的标签 key 前缀。
+ *
+ * 与主区域插件标签的 `plugin:<n>` 分开命名空间；key 只含不透明 id，pluginId 与 params
+ * 放在 `PluginSideTabEntry` 记录里（key 是身份不是地址）。
+ */
+const PLUGIN_SIDE_TAB_PREFIX = 'plugin-view:'
+
+export function pluginSideTabKey(id: string): string { return `${PLUGIN_SIDE_TAB_PREFIX}${id}` }
+export function isPluginSideTabKey(key: string | null | undefined): boolean {
+  return typeof key === 'string' && key.startsWith(PLUGIN_SIDE_TAB_PREFIX)
+}
+export function newPluginSideTabId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  return 'pv-' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * 打开或聚焦一颗插件 SidePanel 标签：同 `pluginId + surfaceId + paramsKey`（且未要求
+ * `newInstance`）时聚焦已有标签、不覆盖它当前的 label（保留 `setTitle` 改过的动态标题）；
+ * 否则新建一颗挂到末尾并切过去（面板随之展开）。
+ */
+export function openPluginSideTab(
+  panel: PanelSession,
+  input: OpenPluginSideTabInput,
+  createId: () => string = newPluginSideTabId
+): { panel: PanelSession; key: string } {
+  const current = panel.pluginTabs ?? []
+  const wanted = pluginSideParamsKey(input.params)
+  const existing = input.newInstance
+    ? undefined
+    : current.find(
+        (t) =>
+          t.pluginId === input.pluginId &&
+          t.surfaceId === input.surfaceId &&
+          pluginSideParamsKey(t.params) === wanted
+      )
+  if (existing) {
+    const key = pluginSideTabKey(existing.id)
+    return { panel: focusTab(panel, key), key }
+  }
+  const id = createId()
+  const label = input.label.trim() || input.surfaceId
+  const entry: PluginSideTabEntry = {
+    id,
+    pluginId: input.pluginId,
+    surfaceId: input.surfaceId,
+    label,
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.icon ? { icon: input.icon } : {}),
+    ...(input.params ? { params: input.params } : {})
+  }
+  const key = pluginSideTabKey(id)
+  const next = focusTab({ ...panel, pluginTabs: [...current, entry] }, key)
+  return { panel: next, key }
+}
+
+/** 插件经 `ctx.setTitle` 改侧栏标签短名；内容没变时原样返回同一引用避免白重渲染 */
+export function renamePluginSideTab(
+  panel: PanelSession,
+  tabKey: string,
+  label: string
+): PanelSession {
+  const nextLabel = label.trim()
+  if (!nextLabel) return panel
+  const current = panel.pluginTabs ?? []
+  const target = current.find((t) => pluginSideTabKey(t.id) === tabKey)
+  if (!target || target.label === nextLabel) return panel
+  return {
+    ...panel,
+    pluginTabs: current.map((t) => (t.id === target.id ? { ...t, label: nextLabel } : t))
+  }
+}
+
+export interface PluginSideTabEntry {
+  /** 不透明 id；标签 key = pluginSideTabKey(id) */
+  id: string
+  pluginId: string
+  surfaceId: string
+  label: string
+  title?: string
+  /** 图标 data URI（可选；缺省由 ConversationTab 从清单查） */
+  icon?: string
+  params?: Record<string, string | number | boolean>
+}
+
+export interface OpenPluginSideTabInput {
+  pluginId: string
+  surfaceId: string
+  label: string
+  title?: string
+  icon?: string
+  params?: Record<string, string | number | boolean>
+  /** 默认 false：同 pluginId + surfaceId + params 复用同一颗；true = 每次新开一颗 */
+  newInstance?: boolean
+}
+
+/** 参数的稳定 key（键序无关）：判「是不是同一屏」用 */
+export function pluginSideParamsKey(params?: Record<string, string | number | boolean>): string {
+  if (!params) return ''
+  const keys = Object.keys(params).sort()
+  return JSON.stringify(keys.map((k) => [k, params[k]]))
+}
+
+/**
  * 一颗浏览器侧栏标签（对应引擎里一颗 Chromium page）。
  *
  * 引擎 `state.tabs` 是页面清单的真源；这里只是布局镜像：`engineTabId` 在引擎页面出现时
@@ -249,6 +353,11 @@ export type PanelSession = {
    * 增删 / 绑定 / 更新标题。空数组 = 没有浏览器标签（连接由是否有标签驱动）。
    */
   browserTabs: BrowserPanelTab[]
+  /**
+   * 打开的插件 SidePanel 标签（可选以兼容旧测试夹具 / 旧快照；数组里有它就等于已挂出）。
+   * 纯内存现场，与 `fileTabs` 一样刷新后不保留。
+   */
+  pluginTabs?: PluginSideTabEntry[]
   /** 容器型项目的预览面板是否已挂出（挂出 = webview 常驻，切标签不重载页面） */
   previewMounted: boolean
   /**
@@ -269,6 +378,7 @@ export function isTabMounted(panel: PanelSession, key: PanelTabKey): boolean {
   if (isFileTabKey(key)) return panel.fileTabs.some((t) => fileTabKey(t.id) === key)
   if (isDiffTabKey(key)) return panel.fileTabs.some((t) => diffTabKey(t.id) === key)
   if (isBrowserTabKey(key)) return panel.browserTabs.some((t) => browserTabKey(t.id) === key)
+  if (isPluginSideTabKey(key)) return (panel.pluginTabs ?? []).some((t) => pluginSideTabKey(t.id) === key)
   if (key === 'preview') return panel.previewMounted
   if (key === 'files') return panel.filesMounted
   if (key === 'git') return panel.gitMounted
@@ -396,7 +506,9 @@ export function closePanelTab(panel: PanelSession, tabKey: PanelTabKey): PanelSe
       ? { ...panel, browserTabs: panel.browserTabs.filter((t) => browserTabKey(t.id) !== tabKey) }
       : isDocumentTabKey(tabKey)
         ? { ...panel, fileTabs: panel.fileTabs.filter((t) => tabKey !== fileTabKey(t.id) && tabKey !== diffTabKey(t.id)) }
-        : withoutMounted(panel, tabKey as SideTabKey)
+        : isPluginSideTabKey(tabKey)
+          ? { ...panel, pluginTabs: (panel.pluginTabs ?? []).filter((t) => pluginSideTabKey(t.id) !== tabKey) }
+          : withoutMounted(panel, tabKey as SideTabKey)
   const next: PanelSession = {
     ...dropped,
     tabOrder: dropped.tabOrder.filter((k) => k !== tabKey)
@@ -437,8 +549,11 @@ export function reorderPanelTab(
  * 这里只补一下 `tabOrder`；文件 / git 才需要 toggle 挂出标记。
  */
 export function focusTab(panel: PanelSession, key: PanelTabKey): PanelSession {
-  // 终端 / 文件 / diff / 浏览器标签在各自的数组里就已经是「已挂出」，这里只补 tabOrder
-  let next = isTerminalTabKey(key) || isDocumentTabKey(key) || isBrowserTabKey(key) ? panel : withMounted(panel, key as SideTabKey)
+  // 终端 / 文件 / diff / 浏览器 / 插件标签在各自的数组里就已经是「已挂出」，这里只补 tabOrder
+  let next =
+    isTerminalTabKey(key) || isDocumentTabKey(key) || isBrowserTabKey(key) || isPluginSideTabKey(key)
+      ? panel
+      : withMounted(panel, key as SideTabKey)
   const orderKey = key
   const tabOrder = normalizePanelTabOrder(next.tabOrder)
   if (!tabOrder.includes(orderKey)) tabOrder.push(orderKey)
@@ -474,6 +589,7 @@ export function aliveTabs(panel: PanelSession): PanelTabKey[] {
   return orderTabs(panel, [
     ...panel.terminals.map((t) => terminalTabKey(t.id)),
     ...panel.fileTabs.map((t) => (t.diff ? diffTabKey(t.id) : fileTabKey(t.id))),
+    ...(panel.pluginTabs ?? []).map((t) => pluginSideTabKey(t.id)),
     ...(panel.workspaceId ? panel.browserTabs.map((t) => browserTabKey(t.id)) : []),
     ...(panel.previewMounted && panel.workspaceId ? ['preview'] : []),
     ...(panel.filesMounted && panel.workspaceId ? ['files'] : []),

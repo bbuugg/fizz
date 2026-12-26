@@ -42,6 +42,7 @@ import { toast } from 'sonner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { LiquidGlassSurface } from '@fizz/ui/liquid-glass'
 
 /** 浮层与选区之间的间距（px）：贴在选区下方时，按钮顶边停在选区底边下方这么远 */
 const TOOLBAR_GAP = 8
@@ -55,6 +56,21 @@ const TOOLBAR_GAP = 8
  * 差几像素只是判定保守一点。
  */
 const TOOLBAR_HEIGHT = 30
+
+/**
+ * 一次 `pointerdown` 是否该清掉旧选区（「点别处取消选中」）。
+ *
+ * ⚠️ 触摸（`pointerType === 'touch'`）永远不清：手机上滚动查看刚选中的内容、或长按拖选，
+ * 起手都是触摸 `pointerdown`；在这里清会把选区连同气泡一起弄没（手机版没有气泡的根因之一）。
+ * 触摸后的选区交给系统原生行为清理，浮层本身由 `close()` 收起。
+ */
+export function shouldClearSelectionOnPointerDown(event: {
+  pointerType: string
+  button: number
+  shiftKey: boolean
+}): boolean {
+  return event.pointerType !== 'touch' && event.button === 0 && !event.shiftKey
+}
 
 /**
  * 选区所在的**滚动容器**，浮层的可见边界就是它。
@@ -114,7 +130,7 @@ const EXIT_MS = 160
  * 溢出由下面的水平夹取负责收回来（见 `left` 的计算）。
  */
 const TOOLBAR_BUTTON =
-  'flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted'
+  'flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/15'
 
 export interface SelectionInfo {
   /** 选区文本（已 trim） */
@@ -451,6 +467,18 @@ export function SelectionBubbleLayer<C = undefined>({
       const target = event.target as Element | null
       // 点在浮层自己身上：交给按钮（它们的 `pointerdown` 已 preventDefault）
       if (target?.closest('[data-quote-layer]')) return
+      // 触摸不设拖选闸：长按选区由系统产生，拖选区手柄发生在系统层，不保证再发
+      // pointerup；置了 draggingRef 会永久卡在「拖选中」，气泡永远不出。
+      if (event.pointerType === 'touch') {
+        close()
+        return
+      }
+      // 鼠标 / 笔点击别处 = 取消选中（原来挂在 mousedown 上，但触摸长按后 WebView 会补发
+      // 兼容 mousedown 把刚建好的选区清掉；统一改成按 pointerType 分流，彻底避开兼容事件）
+      if (shouldClearSelectionOnPointerDown(event)) {
+        const sel = window.getSelection()
+        if (sel && !sel.isCollapsed) sel.removeAllRanges()
+      }
       draggingRef.current = true
       close()
     }
@@ -468,38 +496,9 @@ export function SelectionBubbleLayer<C = undefined>({
       draggingRef.current = false
       schedule()
     }
-    /**
-     * 点「任何地方」都能取消选中 —— 包括消息区之外（侧栏、标签条、输入框、空白处）。
-     *
-     * 浏览器的默认行为只在**可选中的文字**上清选区：点在 `user-select: none` 的界面元素
-     * （外壳、按钮、标签条）上时选区会保留，于是浮层一直挂着，用户只能回到正文里点一下
-     * 才能收掉。
-     *
-     * 判据只有两条：
-     * - 点在浮层自己身上 → 交给按钮的 onClick（它们的 `pointerdown` 已 preventDefault）；
-     * - 其余**任何位置**（正文、侧栏、标签条、输入框、空白处）→ 清选区并收掉浮层。
-     *
-     * 正文**不排除**：清掉旧选区正是浏览器的默认行为（重新拖选会立刻建一个新的），
-     * 而正文里那些 `user-select: none` 的按钮 / 卡片头不会清 —— 那正是「点了没收掉」的来源。
-     * 唯一让路的是 `shift + 点`（扩选），那是浏览器的活。
-     *
-     * 用 `mousedown` 而不是 `pointerdown`：移动端滚动列表时 `pointerdown` 先到，
-     * 边滚边清会把「选一段正在输出的内容再滚着看」这条路堵死；`mousedown` 只在
-     * 真正的按下（点击）时来，滚动不会触发。
-     */
-    const onMouseDown = (event: MouseEvent): void => {
-      if (event.button !== 0 || event.shiftKey) return
-      const target = event.target as Element | null
-      if (target?.closest('[data-quote-layer]')) return
-      const sel = window.getSelection()
-      if (!sel || sel.isCollapsed) return
-      sel.removeAllRanges()
-      close()
-    }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('pointerup', onPointerUp, true)
     document.addEventListener('pointercancel', onPointerUp, true)
-    document.addEventListener('mousedown', onMouseDown, true)
     document.addEventListener('selectionchange', schedule)
     /**
      * 滚动 / 改窗口大小：**重算位置，而不是藏起来**。流式输出期间消息区一直在自动滚，
@@ -525,7 +524,6 @@ export function SelectionBubbleLayer<C = undefined>({
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('pointerup', onPointerUp, true)
       document.removeEventListener('pointercancel', onPointerUp, true)
-      document.removeEventListener('mousedown', onMouseDown, true)
       document.removeEventListener('selectionchange', schedule)
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', schedule)
@@ -593,7 +591,10 @@ export function SelectionBubbleLayer<C = undefined>({
       data-quote-layer
       // `-translate-y-full` 只在浮层位于选区**上方**时用（下方时它本来就该往下长）
       className={cn(
-        'fixed z-50 -translate-x-1/2',
+        // 必须高于手机壳的内容页层：`apps/mobile` 的会话页是 z-[100]（SwipeBackLayer），
+        // 旧值 z-50 会被整页盖住 —— 手机版选了字却完全没有气泡的根因。
+        // 仍低于移动端弹层（z-[200]），不抢对话框 / 菜单的层级。
+        'fixed z-[120] -translate-x-1/2',
         at.below ? 'translate-y-0' : '-translate-y-full'
       )}
       style={{ left, top: at.y }}
@@ -619,47 +620,49 @@ export function SelectionBubbleLayer<C = undefined>({
           open ? 'scale-100 opacity-100' : 'scale-90 opacity-0'
         )}
       >
-        <div className="flex items-stretch overflow-hidden rounded-full border border-border bg-background text-foreground shadow-sm">
-          {actionsRef.current.map((action, index) => (
-            <Fragment key={action.id}>
-              {index > 0 && <span className="w-px shrink-0 bg-border" />}
-              {action.kind === 'copy' ? (
-                <button
-                  type="button"
-                  /**
-                   * ⚠️ `pointerdown` 必须 `preventDefault`：不拦的话浏览器会先把选区清掉，
-                   * 等 onClick 里再读 `getSelection()` 就是空的 —— 内容当场丢掉。
-                   */
-                  onPointerDown={(e) => e.preventDefault()}
-                  onClick={runCopy}
-                  // ⚠️ 文案**不换**（只换图标）：换了文字浮层会变宽，而它是 `-translate-x-1/2`
-                  // 居中的，一宽就整体横移几像素 —— 一个贴着选区的小浮层原地跳一下很显眼
-                  title={copied ? t('已复制') : t('复制选中文字')}
-                  aria-label={copied ? t('已复制') : t('复制选中文字')}
-                  className={TOOLBAR_BUTTON}
-                >
-                  {copied ? (
-                    <Check className="size-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                  {action.label ?? t('复制')}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.preventDefault()}
-                  onClick={() => runAction(action)}
-                  title={action.title}
-                  className={TOOLBAR_BUTTON}
-                >
-                  {action.icon}
-                  {action.label}
-                </button>
-              )}
-            </Fragment>
-          ))}
-        </div>
+        <LiquidGlassSurface className="flex items-stretch rounded-full" tone="contrast">
+          <div className="flex items-stretch overflow-hidden rounded-full">
+            {actionsRef.current.map((action, index) => (
+              <Fragment key={action.id}>
+                {index > 0 && <span aria-hidden className="w-px shrink-0 bg-foreground/15" />}
+                {action.kind === 'copy' ? (
+                  <button
+                    type="button"
+                    /**
+                     * ⚠️ `pointerdown` 必须 `preventDefault`：不拦的话浏览器会先把选区清掉，
+                     * 等 onClick 里再读 `getSelection()` 就是空的 —— 内容当场丢掉。
+                     */
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={runCopy}
+                    // ⚠️ 文案**不换**（只换图标）：换了文字浮层会变宽，而它是 `-translate-x-1/2`
+                    // 居中的，一宽就整体横移几像素 —— 一个贴着选区的小浮层原地跳一下很显眼
+                    title={copied ? t('已复制') : t('复制选中文字')}
+                    aria-label={copied ? t('已复制') : t('复制选中文字')}
+                    className={TOOLBAR_BUTTON}
+                  >
+                    {copied ? (
+                      <Check className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    {action.label ?? t('复制')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => runAction(action)}
+                    title={action.title}
+                    className={TOOLBAR_BUTTON}
+                  >
+                    {action.icon}
+                    {action.label}
+                  </button>
+                )}
+              </Fragment>
+            ))}
+          </div>
+        </LiquidGlassSurface>
       </div>
     </div>,
     document.body

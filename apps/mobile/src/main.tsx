@@ -7,6 +7,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { bootstrapLanguage, hydrateConnection } from '@fizz/agent-kit'
 import { setSingleTabMode } from '@fizz/agent-kit/shared/lib/panel-store'
+import { setPluginViewStackMode } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { bootstrapColorTheme } from '@fizz/agent-kit/shared/hooks/useColorTheme'
 import { ClientRoot } from './app/client-root'
 import './index.css'
@@ -19,6 +20,13 @@ import './index.css'
  * 按多标签建出旧标签。放在模块体里就行（import 求值完、首次渲染前）。
  */
 setSingleTabMode(true)
+
+/**
+ * 手机版插件页内多级视图：插件调 `ctx.openView` 时在当前插件标签内压栈，返回逐级
+ * pop，到栈底才离开内容屏并关闭插件标签（见 plugin-view-stack.ts）。
+ * 扩展虽然也是单标签，但没有内容屏返回链路，不打开这个开关。
+ */
+setPluginViewStackMode(true)
 
 const container = document.getElementById('root')
 if (!container) throw new Error('找不到 #root 容器')

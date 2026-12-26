@@ -1,8 +1,85 @@
 {
   "id": "goal",
-  "name": "目标长任务 / Goal",
+  "name": "目标长任务",
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
-  "description": "通过 /goal 在当前对话持续执行目标，支持检查点、预算、暂停和恢复 / Persistent goal-driven conversation tasks"
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "通过 /goal 在当前对话持续执行目标，支持检查点、预算、暂停和恢复",
+  "i18n": {
+    "en": {
+      "name": "Goal task",
+      "description": "Run a persistent goal across turns with /goal, checkpoints, budgets, pause and resume",
+      "surface.task-card.title": "Goal task",
+      "command.goal.title": "Goal task",
+      "command.goal.description": "Work toward a goal with durable checkpoints and bounded continuation",
+      "command.goal.argsHint": "Goal to achieve",
+      "command.goal.confirm.title": "Start a goal task?",
+      "command.goal.confirm.description": "Automatically runs multiple turns with full access and uses model credits. Continues after closing this page; you can pause or stop at any time. Does not authorize publishing or pushing.",
+      "command.goal.confirm.confirmLabel": "Authorize and start",
+      "settings.maxRounds.title": "Maximum rounds",
+      "settings.maxMinutes.title": "Active minutes limit (minutes)",
+      "settings.maxTokens.title": "Total token budget"
+    }
+  },
+  "settings": [
+    {
+      "id": "maxRounds",
+      "title": "总轮数上限",
+      "type": "number",
+      "default": 20,
+      "min": 1,
+      "max": 100,
+      "integer": true
+    },
+    {
+      "id": "maxMinutes",
+      "title": "运行时长上限（分钟）",
+      "type": "number",
+      "default": 60,
+      "min": 1,
+      "max": 1440,
+      "integer": true
+    },
+    {
+      "id": "maxTokens",
+      "title": "累计 token 上限",
+      "type": "number",
+      "default": 500000,
+      "min": 1,
+      "max": 5000000,
+      "integer": true
+    }
+  ],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "task-card",
+        "title": "目标长任务",
+        "placement": "composer",
+        "order": 0
+      }
+    ],
+    "commands": [
+      {
+        "name": "goal",
+        "title": "目标长任务",
+        "description": "持续执行目标，自动保存进度并在预算内续跑",
+        "argsHint": "要完成的目标",
+        "noAttachments": true,
+        "requiresFullAccess": true,
+        "requiresBuiltinAgent": true,
+        "confirm": {
+          "title": "启动目标长任务？",
+          "description": "将在完全访问权限下自动执行多轮，消耗模型额度。关闭页面后仍会继续；可随时暂停或停止，不会自动发布或推送。",
+          "confirmLabel": "授权并启动"
+        },
+        "rpc": "start",
+        "statusRpc": "get"
+      }
+    ]
+  }
 }
