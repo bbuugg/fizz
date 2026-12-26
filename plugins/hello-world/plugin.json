@@ -45,6 +45,22 @@
       "default": false
     },
     {
+      "id": "greetDescription",
+      "title": "hello_world_greet 工具描述",
+      "description": "模型看到的 hello_world_greet 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "用 Hello World 插件向指定对象打招呼（可省略 name，默认 World）"
+    },
+    {
+      "id": "contextDescription",
+      "title": "hello_world_context 工具描述",
+      "description": "模型看到的 hello_world_context 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "返回当前工作区与界面语言信息（演示 ctx.workspace / ctx.locale）"
+    },
+    {
       "id": "prefix",
       "title": "问候前缀",
       "description": "替换默认的 Hello",
@@ -119,6 +135,10 @@
       "surface.race.title": "Three.js racer",
       "settings.enableTools.title": "Register sample tools",
       "settings.enableTools.description": "When enabled, register hello_world_greet / hello_world_context / hello_world_evidence tools for the Agent (off by default)",
+      "settings.greetDescription.title": "hello_world_greet tool description",
+      "settings.greetDescription.description": "The hello_world_greet tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
+      "settings.contextDescription.title": "hello_world_context tool description",
+      "settings.contextDescription.description": "The hello_world_context tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.prefix.title": "Greeting prefix",
       "settings.prefix.description": "Replaces the default Hello",
       "settings.excited.title": "Excited by default",

@@ -73,7 +73,10 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
         ...(event.label || call.label ? { label: event.label ?? call.label } : {}),
         // 插件工具声明的展示元数据：落盘后刷新仍能还原工具卡标题与图标
         ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
-        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {}),
+        ...(event.toolPluginId || call.toolPluginId
+          ? { toolPluginId: event.toolPluginId ?? call.toolPluginId }
+          : {})
       }
     } else {
       parts.push({
@@ -88,7 +91,8 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
         ...(event.title ? { title: event.title } : {}),
         ...(event.label ? { label: event.label } : {}),
         ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
-        ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
+        ...(event.toolIcon ? { toolIcon: event.toolIcon } : {}),
+        ...(event.toolPluginId ? { toolPluginId: event.toolPluginId } : {})
       })
     }
   } else if (event.type === 'tool-result') {

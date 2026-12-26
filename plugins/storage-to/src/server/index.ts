@@ -387,11 +387,16 @@ export default {
       tools: { register: (name: string, tool: unknown, opts?: unknown) => unknown }
       workspace: { path: string; label: string; resolve: (p: string) => string }
     },
-    config?: { token?: string; visitorToken?: string }
+    config?: { token?: string; visitorToken?: string; uploadDescription?: string }
   ) {
     // 凭据只认设置页（不读环境变量，见文件头）
     const token = normalizeToken(pick(config?.token))
     const visitorToken = pick(config?.visitorToken) || processVisitorToken
+    const uploadDescription =
+      pick(config?.uploadDescription) ||
+      '把本地一个文件上传到 storage.to，返回一条**分享页链接**（供人点开查看 / 下载）。' +
+        '注意这是分享页而不是图片直链，模型自己取不到它的内容；文件按账号类型过期' +
+        '（匿名约 3 天）。path 用相对工作区根的路径（或绝对路径）。'
 
     /** 认证头：有 API 令牌就带 Bearer（永久保存 + 配额更高），否则用访客令牌 */
     const authHeaders = (): Record<string, string> =>
@@ -407,10 +412,7 @@ export default {
       c.tools.register(
         'upload_to_storage_to',
         tool({
-          description:
-            '把本地一个文件上传到 storage.to，返回一条**分享页链接**（供人点开查看 / 下载）。' +
-            '注意这是分享页而不是图片直链，模型自己取不到它的内容；文件按账号类型过期' +
-            '（匿名约 3 天）。path 用相对工作区根的路径（或绝对路径）。',
+          description: uploadDescription,
           inputSchema: z.object({
             path: z.string().describe('文件路径：相对工作区根，或绝对路径')
           }),

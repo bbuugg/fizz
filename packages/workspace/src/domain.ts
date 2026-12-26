@@ -474,14 +474,26 @@ function foldDelegationStreamEvent(parts: AgentMessagePart[], event: DelegationS
       parts[index] = {
         ...call,
         toolName: call.toolName && call.toolName !== 'tool' ? call.toolName : event.toolName,
-        input: { ...(call.input ?? {}), ...(event.input ?? {}) }
+        input: { ...(call.input ?? {}), ...(event.input ?? {}) },
+        ...(event.toolLabel || call.toolLabel
+          ? { toolLabel: event.toolLabel ?? call.toolLabel }
+          : {}),
+        ...(event.toolIcon || call.toolIcon
+          ? { toolIcon: event.toolIcon ?? call.toolIcon }
+          : {}),
+        ...(event.toolPluginId || call.toolPluginId
+          ? { toolPluginId: event.toolPluginId ?? call.toolPluginId }
+          : {})
       }
     } else {
       parts.push({
         type: 'tool-call',
         toolCallId: event.toolCallId,
         toolName: event.toolName,
-        input: event.input
+        input: event.input,
+        ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
+        ...(event.toolIcon ? { toolIcon: event.toolIcon } : {}),
+        ...(event.toolPluginId ? { toolPluginId: event.toolPluginId } : {})
       })
     }
     return

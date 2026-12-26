@@ -16,6 +16,14 @@
       "description": "开启后模型可以调用 notify 工具，并按下方开关自动推送会话状态；关掉则保留配置但不再注册任何能力"
     },
     {
+      "id": "notifyDescription",
+      "title": "notify 工具描述",
+      "description": "模型看到的 notify 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "往企业微信群推一条消息（群机器人 webhook）。用在「人不在电脑前、但这件事需要立刻知道」的场景：后台任务跑完、巡检发现 CVE、构建失败、需要人工介入的卡点。msgtype 默认 markdown（支持标题 / 粗体 / 行内代码），正文超长会自动截断。⚠️ 消息发出去就收不回来了，且群里的每个人都会看到 —— 别拿它当「给自己留个备注」。"
+    },
+    {
       "id": "webhookUrl",
       "title": "群机器人 Webhook 地址",
       "type": "string",
@@ -51,6 +59,8 @@
       "description": "Sends messages through a WeCom group bot webhook and exposes a notify tool to the model",
       "settings.enabled.title": "Enable WeCom notifications",
       "settings.enabled.description": "When on, the model can call the notify tool and session status is pushed per the switches below; when off, settings are kept but nothing is registered",
+      "settings.notifyDescription.title": "notify tool description",
+      "settings.notifyDescription.description": "The notify tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.webhookUrl.title": "Group bot webhook URL",
       "settings.webhookUrl.description": "In a WeCom group choose Add group bot → copy the webhook URL. WARNING: the key in this URL is the bot's secret — do not commit it to git.",
       "settings.defaultMentions.title": "Default mentions (@)",

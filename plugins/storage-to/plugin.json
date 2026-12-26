@@ -21,6 +21,14 @@
       "title": "访客令牌（匿名用）",
       "type": "string",
       "description": "匿名上传用来归集配额的随机字符串（同一令牌共享 24 小时 100GB 配额）。不填就每次进程启动随机一个 —— 想跨重启续配额就填个固定的。"
+    },
+    {
+      "id": "uploadDescription",
+      "title": "upload_to_storage_to 工具描述",
+      "description": "模型看到的 upload_to_storage_to 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "把本地一个文件上传到 storage.to，返回一条**分享页链接**（供人点开查看 / 下载）。注意这是分享页而不是图片直链，模型自己取不到它的内容；文件按账号类型过期（匿名约 3 天）。path 用相对工作区根的路径（或绝对路径）。"
     }
   ],
   "i18n": {
@@ -28,6 +36,8 @@
       "name": "storage.to upload",
       "settings.token.title": "API token",
       "settings.token.description": "Create under Account → API Tokens on storage.to. Filled = permanent storage + higher quota; empty = anonymous upload (files expire after about 3 days).",
+      "settings.uploadDescription.title": "upload_to_storage_to tool description",
+      "settings.uploadDescription.description": "The upload_to_storage_to tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.visitorToken.title": "Visitor token (anonymous uploads)",
       "settings.visitorToken.description": "Random string grouping anonymous upload quota (shared 100 GB / 24 h per token). If left empty one is generated per process start; set a fixed value to keep quota across restarts.",
       "description": "Upload workspace files to storage.to and get a share link (tool plugin)"

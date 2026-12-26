@@ -474,14 +474,8 @@ const TOOL_HEAD_ICONS: Record<string, LucideIcon> = {
   grep: SearchIcon,
   // 抓网页：与 ACP 的 `fetch` 类别同一颗地球，扫流时「联网取资料」一眼可辨
   web_fetch: GlobeIcon,
-  // 待办清单：与 `ListChecks` 字形一致，一眼看出这是在维护任务列表
-  todowrite: ListChecksIcon,
   // 读取技能说明：书本，与「读文件」的文件字形分开
   skill: BookOpenIcon,
-  // 查找 MCP 工具：与「搜内容」同一颗放大镜
-  tool_search: SearchIcon,
-  // 调用延迟加载的 MCP 工具：与默认工具同一颗扳手，和「查找」的放大镜分开
-  tool_call: WrenchIcon,
 };
 
 /**

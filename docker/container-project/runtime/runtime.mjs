@@ -2306,6 +2306,7 @@ var ToolsService = class extends Service {
 		if (typeof tool !== "object" || tool === null || typeof tool.execute !== "function") throw new Error(`工具「${name}」没有可调用的 execute（来源 ${opts.source ?? "unknown"}）：AI SDK 的工具对象必须是 { description, execute } 的形状（无参工具可省略 inputSchema）；handler 是别家的叫法，这里必须叫 execute。`);
 		const label = opts.label?.trim();
 		const icon = opts.icon?.trim();
+		const pluginId = opts.pluginId?.trim();
 		const reg = {
 			name,
 			tool,
@@ -2314,7 +2315,8 @@ var ToolsService = class extends Service {
 			source: opts.source ?? "unknown",
 			mutating: opts.mutating ?? false,
 			...label ? { label } : {},
-			...icon ? { icon } : {}
+			...icon ? { icon } : {},
+			...pluginId ? { pluginId } : {}
 		};
 		const list = this._byName.get(name);
 		if (list) list.push(reg);
@@ -10068,7 +10070,7 @@ function buildDelegationTools(ids, opts) {
 				onStart: (id, stop) => stopCommand(id, stop),
 				onEnd: (id) => releaseStop(id)
 			}, opts.backend),
-			...opts.todowrite ? { todowrite: opts.todowrite } : {},
+			...opts.pluginTools ?? {},
 			...opts.taskBridge ? {
 				task_list: out.task_list,
 				task_wait: out.task_wait,
@@ -10087,7 +10089,10 @@ function buildDelegationTools(ids, opts) {
 		const picked = new Set(include);
 		if (picked.has("run_command") && opts.taskBridge) for (const key of BACKGROUND_TASK_TOOL_KEYS) picked.add(key);
 		return {
-			tools: Object.fromEntries(Object.entries(allTools).filter(([key]) => picked.has(key))),
+			tools: {
+				...Object.fromEntries(Object.entries(allTools).filter(([key]) => picked.has(key) && !(opts.pluginTools && key in opts.pluginTools))),
+				...opts.pluginTools ?? {}
+			},
 			unregisterParentStops
 		};
 	};
@@ -15164,10 +15169,11 @@ async function mountAssembly(assembly, deps) {
 		const entries = ctx.tools.entries();
 		const toolDisplay = {};
 		for (const { name, registration } of entries) {
-			if (!registration.label && !registration.icon) continue;
+			if (!registration.label && !registration.icon && !registration.pluginId) continue;
 			toolDisplay[name] = {
 				...registration.label ? { label: registration.label } : {},
-				...registration.icon ? { icon: registration.icon } : {}
+				...registration.icon ? { icon: registration.icon } : {},
+				...registration.pluginId ? { pluginId: registration.pluginId } : {}
 			};
 		}
 		let tools = wrapToolsWithApproval(entries, {
@@ -15178,6 +15184,16 @@ async function mountAssembly(assembly, deps) {
 		tools = await ctx.tools.applyDecorators(tools);
 		tools = wrapToolsWithHooks(tools, hooks);
 		if (assembly.filterTools) tools = assembly.filterTools(tools);
+		/**
+		* 插件来源的工具：子智能体（独立 streamText、不经过插件管线）靠父轮透传获得它们。
+		* 取最终工具集里的同一份对象（审批 / 装饰 / 钩子壳都保留），不按名字硬编码任何插件工具。
+		*
+		* 判定用「`origin === 'plugin'` 且带 `pluginId`」：插件运行时自动给注册补 pluginId；
+		* 容器内联挂载的内置插件在注册时显式写 pluginId。宿主自己塞进来的 raw MCP 工具没有
+		* pluginId，不跟着整包下发给子智能体（避免几十个 `mcp__*` 把子 run 的提示词撑爆）。
+		*/
+		const pluginOriginNames = new Set(entries.filter(({ registration }) => registration.origin === "plugin" && registration.pluginId).map(({ name }) => name));
+		const pluginTools = Object.fromEntries(Object.entries(tools).filter(([name]) => pluginOriginNames.has(name)));
 		ctx.prompt.section("builtin", assembly.instructions, { priority: 0 });
 		const rendered = await ctx.prompt.render();
 		return {
@@ -15185,7 +15201,8 @@ async function mountAssembly(assembly, deps) {
 			tools,
 			hooks,
 			ctx,
-			toolDisplay
+			toolDisplay,
+			pluginTools
 		};
 	} catch (err) {
 		/**
@@ -15398,7 +15415,8 @@ async function runAgentInternal(opts, callContext) {
 		if (!meta) return {};
 		return {
 			...meta.label ? { toolLabel: meta.label } : {},
-			...meta.icon ? { toolIcon: meta.icon } : {}
+			...meta.icon ? { toolIcon: meta.icon } : {},
+			...meta.pluginId ? { toolPluginId: meta.pluginId } : {}
 		};
 	};
 	/**
@@ -15824,7 +15842,7 @@ async function runAgentInternal(opts, callContext) {
 				...subagentCaps?.overrides ? { overrides: subagentCaps?.overrides } : {},
 				...subagentCaps?.perIdModels ? { perIdModels: Object.fromEntries(Object.entries(subagentCaps?.perIdModels).map(([id, config]) => [id, withModelApiStyle(config)])) } : {},
 				...subagentCaps?.images ? { images: subagentCaps?.images } : {},
-				...agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {},
+				...Object.keys(agentSetup.pluginTools).length ? { pluginTools: agentSetup.pluginTools } : {},
 				/**
 				* 子 run 的事件**不经过父流**（它是工具里自己起的流），所以看门狗的心跳
 				* 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子智能体会被当成卡死。
@@ -15838,6 +15856,16 @@ async function runAgentInternal(opts, callContext) {
 						* 只能看 `subagent-end` —— 在这里注销，看门狗才盯得住后台跑着的那一段。
 						*/
 						if (event.type === "subagent-end") activeDelegations.delete(event.toolCallId);
+					}
+					if (event.type === "subagent-event" && event.event.type === "tool-call") {
+						emitEvent({
+							...event,
+							event: {
+								...event.event,
+								...toolDisplayFields(event.event.toolName)
+							}
+						});
+						return;
 					}
 					emitEvent(event);
 				},
@@ -16340,8 +16368,10 @@ async function runAgentInternal(opts, callContext) {
 * 内置插件：多步任务的待办清单工具（`todowrite`）。
 *
 * 模型用它**提交整份清单**（content / priority / status），`execute` 原样返回这份数组 ——
-* 没有独立存储：结果随消息历史落盘，界面按工具名渲染成勾选清单 + 进度
-* （见 `packages/agent-kit` 的 PartView）。
+* 没有独立存储：结果随消息历史落盘；勾选清单与进度的界面渲染由本插件的前端半
+* （`client.tsx` 的 `tools.todowrite`）通过宿主工具渲染扩展提供。
+*
+* 工具 description 可在设置页 `toolDescription` 里手动改写（留空回退默认文案）。
 *
 * 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯写在下面
 * `TODOWRITE_PLANNING_SECTION`（设置项 `planningPrompt` 的默认值，可在设置页 textarea 修改，
@@ -16355,7 +16385,7 @@ async function runAgentInternal(opts, callContext) {
 *
 * ## 子智能体那份
 *
-* 子 run 是独立 `streamText`、不经过插件，所以由父轮把**同一个工具对象**传下去
+* 子 run 是独立 `streamText`、不经过插件，所以由父轮把**全部插件工具**通用透传下去
 * （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。子智能体提示词不含本段。
 *
 * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
@@ -16426,13 +16456,14 @@ var server_default$1 = {
 	inject: [],
 	apply(ctx, config) {
 		const planningPrompt = typeof config?.planningPrompt === "string" ? config.planningPrompt.trim() : TODOWRITE_PLANNING_SECTION;
+		const toolDescription = typeof config?.toolDescription === "string" && config.toolDescription.trim() ? config.toolDescription.trim() : TODOWRITE_DESCRIPTION;
 		ctx.inject(["tools", "prompt"], (c) => {
 			if (planningPrompt) c.prompt.section("todowrite:planning", planningPrompt, {
 				priority: 5,
 				source: "todowrite"
 			});
 			c.tools.register("todowrite", tool({
-				description: TODOWRITE_DESCRIPTION,
+				description: toolDescription,
 				inputSchema: z.object({ todos: z.array(z.object({
 					content: z.string().describe("Brief description of the task"),
 					priority: z.string().describe("Priority level of the task: high, medium, low"),
@@ -16441,6 +16472,7 @@ var server_default$1 = {
 				execute: async ({ todos }) => todos
 			}), {
 				source: "todowrite",
+				pluginId: "todowrite",
 				label: "更新待办清单",
 				icon: "list"
 			});

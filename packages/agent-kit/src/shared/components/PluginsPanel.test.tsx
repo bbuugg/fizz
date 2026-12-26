@@ -58,7 +58,11 @@ describe('PluginSettingsForm', () => {
       expect(html).toContain(title)
     }
     expect(html).toContain('min-h-8')
-    expect(html).toContain('min-h-24')
+    // 多行文本固定高度 + 内部滚动 + 可纵向拉伸（不被 field-sizing-content 撑开）
+    expect(html).toContain('h-32')
+    expect(html).toContain('overflow-y-auto')
+    expect(html).toContain('resize-y')
+    expect(html).toContain('field-sizing:fixed')
   })
 
   it('dependsOn 不满足时整行隐藏', () => {

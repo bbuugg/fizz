@@ -16,6 +16,14 @@
       "description": "开启后模型可以调用 upload_to_oss 把工作区里的文件传上去并拿到直链"
     },
     {
+      "id": "uploadDescription",
+      "title": "upload_to_oss 工具描述",
+      "description": "模型看到的 upload_to_oss 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "把一个本地文件上传到对象存储，返回可公开访问的直链（用于把产出物分享出去）。path 用相对工作区根的路径（或绝对路径）。"
+    },
+    {
       "id": "endpoint",
       "title": "S3 兼容 Endpoint",
       "type": "string",
@@ -77,6 +85,8 @@
       "description": "Provides the upload_to_oss tool to upload workspace files to S3-compatible object storage (OSS / COS / R2 / MinIO) and generate share links",
       "settings.enableTools.title": "Provide the upload_to_oss tool",
       "settings.enableTools.description": "When enabled, the model can call upload_to_oss to upload workspace files and get a link",
+      "settings.uploadDescription.title": "upload_to_oss tool description",
+      "settings.uploadDescription.description": "The upload_to_oss tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.endpoint.description": "S3-compatible URL (Aliyun OSS with s3. prefix); Tencent COS looks like https://cos.ap-guangzhou.myqcloud.com, Cloudflare R2 like https://<account>.r2.cloudflarestorage.com, for MinIO enter your own URL",
       "settings.region.description": "OSS / COS: region ID; Cloudflare R2: auto; MinIO: commonly us-east-1",
       "settings.accessKeyId.description": "Use a RAM sub-account scoped to read/write on this bucket only, not the root account AK",

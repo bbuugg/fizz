@@ -17,6 +17,9 @@ import { setFileOpeners } from './file-openers'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
 let surfaces: PluginSurfaceView[] = []
+/** 所有带前端 bundle 的已启用插件：pluginId → 版本指纹（含没有界面面 / 命令、只提供工具渲染扩展的插件） */
+let pluginClients = new Map<string, string>()
+let surfacesVersion = 0
 const listeners = new Set<() => void>()
 
 /** 正在飞的那一批（同一个 workspaceId 的重复请求共用一次，别打两遍） */
@@ -42,6 +45,7 @@ const FOCUS_REVALIDATE_MS = 1000
 let requestSeq = 0
 
 function emit(): void {
+  surfacesVersion += 1
   for (const listener of listeners) listener()
 }
 
@@ -60,6 +64,25 @@ export function getPluginSurfaces(): PluginSurfaceView[] {
   return surfaces
 }
 
+/** 插件清单 store 的订阅 / 版本号（工具渲染扩展等非界面消费方用） */
+export function subscribePluginSurfaces(listener: () => void): () => void {
+  return subscribe(listener)
+}
+
+export function getPluginSurfacesVersion(): number {
+  return surfacesVersion
+}
+
+/** 带前端 bundle 的插件版本指纹；没有 bundle / 插件停用时为 undefined */
+export function getPluginClientRev(pluginId: string): string | undefined {
+  return pluginClients.get(pluginId)
+}
+
+/** 最近一次拉清单用的目标 app（加载插件前端 bundle 时取它的 api） */
+export function getPluginSurfaceTargetApp(): AgentApp | null {
+  return lastTarget.app
+}
+
 /** 拉一次清单（同一目标已在飞就复用） */
 export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
   const api = app?.api
@@ -75,6 +98,9 @@ export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
     .then((result) => {
       if (seq !== requestSeq) return
       surfaces = result?.surfaces ?? []
+      pluginClients = new Map(
+        (result?.pluginClients ?? []).map((entry) => [entry.pluginId, entry.rev] as const)
+      )
       setPluginCommands(result?.commands ?? [])
       setEnabledPluginIds(result?.enabledPluginIds)
       setFileOpeners(result?.fileOpeners)
@@ -82,8 +108,13 @@ export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
        * 清单变了就顺手回收前端半：停用 / 卸载的插件不能继续留着定时器、连接和注入的 CSS。
        * 放在这里而不是各宿主组件里，是因为**这份 store 是清单的唯一入口**；
        * 让图标栏、侧栏、标签条各清一遍，一定会漏一个。
+       *
+       * 注意要把「只有工具渲染扩展、没有界面面」的插件也算进保留集合：否则每次刷新
+       * 清单都会把它刚加载的模块卸掉。
        */
-      retainPluginClients(new Set(surfaces.map((item) => item.pluginId)))
+      retainPluginClients(
+        new Set([...surfaces.map((item) => item.pluginId), ...pluginClients.keys()])
+      )
       emit()
     })
     .catch(() => {

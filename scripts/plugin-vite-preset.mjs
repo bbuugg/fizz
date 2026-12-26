@@ -188,6 +188,14 @@ const HOST_UI_SHIMS = {
     'ChartTooltipContent',
     'ChartLegend',
     'ChartLegendContent'
+  ],
+  trace: [
+    'Trace',
+    'TraceCollapsibleTrigger',
+    'TraceDescription',
+    'TraceIcon',
+    'TraceLine',
+    'TraceTitle'
   ]
 }
 

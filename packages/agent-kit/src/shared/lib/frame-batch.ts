@@ -77,6 +77,9 @@ export function mergeDeltaFrames(
         ...(a.toolIcon ?? b.toolIcon
           ? { toolIcon: a.toolIcon ?? b.toolIcon }
           : {}),
+        ...(a.toolPluginId ?? b.toolPluginId
+          ? { toolPluginId: a.toolPluginId ?? b.toolPluginId }
+          : {}),
         inputTextDelta: a.inputTextDelta + b.inputTextDelta
       }
     }

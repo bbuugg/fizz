@@ -222,14 +222,38 @@ describe('工具流式入参展示来源', () => {
 })
 
 /**
- * 待办清单工具在 2026-11 由 `todo` 改名 `todowrite`（现由内置插件 `plugins/todowrite` 提供）。
- *
- * 标签只认当前注册名；已移除的旧名与其他未知工具一样按原名兜底。
+ * 插件工具（待办清单 / MCP 渐进加载等）的标签与图标归插件注册元数据，
+ * 宿主静态表不再硬编码这些工具名；没有元数据时按原名兜底。
  */
-describe('待办清单工具名 · 当前注册名与未知名兜底', () => {
-  it('todowrite 使用中文标签，不恢复旧名 todo 的标签别名', () => {
-    expect(toolLabel('todowrite')).toBe('更新待办清单')
-    expect(toolLabel('todo')).toBe('todo')
+describe('插件工具名 · 宿主不再硬编码标签', () => {
+  it('插件工具名没有宿主静态标签，元数据由事件 / part 携带', () => {
+    expect(toolLabel('todowrite')).toBe('todowrite')
+    expect(toolLabel('tool_search')).toBe('tool_search')
+    const head = toolCardHead({
+      ...toolCall('todowrite'),
+      toolLabel: '更新待办清单',
+      toolIcon: 'list'
+    })
+    expect(head.title).toBe('更新待办清单')
+    expect(head.toolIcon).toBe('list')
+  })
+
+  it('toolPluginId 随流事件落到 part 上（delta 与收口都保留）', () => {
+    let parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'todowrite',
+      inputTextDelta: '{"todos":',
+      toolPluginId: 'todowrite'
+    })
+    expect(parts[0]).toMatchObject({ toolPluginId: 'todowrite' })
+    parts = applyEvent(parts, {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'todowrite',
+      input: { todos: [] }
+    })
+    expect(parts[0]).toMatchObject({ toolPluginId: 'todowrite' })
   })
 })
 

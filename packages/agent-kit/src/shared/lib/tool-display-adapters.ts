@@ -124,15 +124,6 @@ function builtin(part: ToolDisplayPart): ToolDisplayDescriptor {
     const value = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string').join('、') : undefined
     return { semantic: 'task-cancel', ...(value ? { value, detail: oneLine(value) } : {}), previewDetailFields: ['taskIds'] }
   }
-  if (name === 'todowrite' || name === 'todo') {
-    const todos = Array.isArray(input.todos) ? input.todos : []
-    const done = todos.filter((item) => item && typeof item === 'object' &&
-      (item as { status?: unknown }).status === 'completed').length
-    return {
-      semantic: 'generic',
-      ...(todos.length ? { detail: `${done}/${todos.length} tasks` } : {})
-    }
-  }
   return { semantic: 'generic' }
 }
 

@@ -63,6 +63,9 @@ function configuredInteger(config: unknown, key: string, fallback: number, max: 
     ? Math.min(max, number) : fallback
 }
 
+/** 设置项 `reportDescription` 的默认值（`plugin.json` 里同一份文案，改文案两边一起改） */
+export const GOAL_REPORT_DESCRIPTION = 'Save goal acceptance criteria, concrete progress, verification evidence and the next action. This does not bypass host budgets or stop controls.'
+
 const commandSchema = z.object({ conversationId: z.string().min(1), id: z.string().min(1) })
 const startSchema = commandSchema.extend({
   text: z.string().trim().min(1).max(8000), authorized: z.literal(true), workspaceId: z.string().optional()
@@ -75,6 +78,14 @@ export default {
   name: 'goal',
   apply(ctx: Context, config?: unknown) {
     if (ctx.has('i18n')) ctx.i18n.provide(messages)
+    const rawReportDescription =
+      typeof config === 'object' && config !== null
+        ? (config as Record<string, unknown>).reportDescription
+        : undefined
+    const reportDescription =
+      typeof rawReportDescription === 'string' && rawReportDescription.trim()
+        ? rawReportDescription.trim()
+        : GOAL_REPORT_DESCRIPTION
     ctx.inject(['tasks', 'rpc'], c => {
       const tasks = c.tasks.define<GoalData>({
         kind: 'goal',
@@ -96,7 +107,7 @@ export default {
             apply(turnCtx: Context) {
               turnCtx.prompt.section('goal:rules', GOAL_RULES, { priority: 50 })
               turnCtx.tools.register('goal_report', tool({
-                description: 'Save goal acceptance criteria, concrete progress, verification evidence and the next action. This does not bypass host budgets or stop controls.',
+                description: reportDescription,
                 inputSchema: reportSchema,
                 execute: async input => {
                   const report = reportSchema.parse(input)

@@ -610,12 +610,12 @@ export interface BuildDelegationToolsOptions {
   /** 父轮可用的技能：传了才挂 `skill` 工具（否则模型拿着一份空清单乱试） */
   skills?: AgentToolOptions['skills']
   /**
-   * 父轮的待办清单工具（`plugins/todowrite` 注册的那一个）。
+   * 父轮装配出的**插件工具**（`origin === 'plugin'`，含审批 / 钩子壳）。
    *
-   * 子 run 不经过插件管线，所以只认**父轮传下来的同一份对象**；父轮没有（插件被停用 /
-   * 自定义装配没挂）就不给子智能体 —— 白名单里写了 `todowrite` 也只是静默少一个工具。
+   * 子 run 是独立 streamText、不经过插件管线，所以由父轮把同一份工具对象通用透传下来；
+   * 不按任何插件工具名硬编码。可不可用由插件自己决定（父轮没挂就不在表里）。
    */
-  todowrite?: unknown
+  pluginTools?: Record<string, unknown>
   /**
    * 子智能体专用模型（设置页选的完整配置）。不传 = 沿用父模型；某个子智能体规格里的
    * `preferredModelId` 仍优先（它要求模型在父配置的 models 清单里）。
@@ -776,9 +776,8 @@ export function buildDelegationTools(
         },
         opts.backend
       ),
-      // 父轮的 `todowrite` 由插件提供（`plugins/todowrite`）；子 run 是独立 streamText、
-      // 不经过插件，所以用父轮**同一个工具对象**，免得容器 / 宿主各维护一份定义。
-      ...(opts.todowrite ? { todowrite: opts.todowrite } : {}),
+      // 父轮插件工具通用透传（见 `pluginTools` 说明），不按工具名硬编码
+      ...(opts.pluginTools ?? {}),
       // 后台任务管理工具挂在有任务桥接时（与父轮同一套对象 / 同一任务池）；
       // `run_command` 的 `run_in_background` 会返回 taskId，没有这组工具就领不到结果
       ...(opts.taskBridge
@@ -798,9 +797,18 @@ export function buildDelegationTools(
     if (picked.has('run_command') && opts.taskBridge) {
       for (const key of BACKGROUND_TASK_TOOL_KEYS) picked.add(key)
     }
-    const tools = Object.fromEntries(
-      Object.entries(allTools).filter(([key]) => picked.has(key))
-    ) as ToolSet
+    /**
+     * 白名单只筛内置工具；插件工具（`pluginTools`）由插件自己决定可用性，整组透传给
+     * 子 run。放在最后也保证与父轮同名时用的是父轮胜出的那一份（含装饰 / 审批壳）。
+     */
+    const tools = {
+      ...Object.fromEntries(
+        Object.entries(allTools).filter(
+          ([key]) => picked.has(key) && !(opts.pluginTools && key in opts.pluginTools)
+        )
+      ),
+      ...(opts.pluginTools ?? {})
+    } as ToolSet
     return { tools, unregisterParentStops }
   }
 

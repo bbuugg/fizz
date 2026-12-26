@@ -109,7 +109,9 @@ export default function (ctx) {
 
 `register` 的 opts：`priority`（缺省 0）、`origin`（`'plugin'` | `'builtin'`）、`source`（冲突报错里显示的名字）、`mutating`（是否改东西，审批闸门据此决定要不要确认）、`label`（消息列表工具卡的展示标题，不传时退回内置中文名表 / 原工具名）、`icon`（头部图标名，**任意 lucide 图标名**，kebab-case 如 `mail`、`file-text`、`shield-check`；常用图标同步显示，其余首次出现时按需加载，未知名称回退扳手）。
 
-`label` / `icon` 随 `tool-call` 事件落盘到 `part.toolLabel` / `part.toolIcon`，刷新页面后仍能还原；模型写的步骤标题（`tool:annotate` 的 `label`）依旧优先于 `label`，此时 `label` 退到标题右侧的明细位。
+`label` / `icon` 随 `tool-call` 事件落盘到 `part.toolLabel` / `part.toolIcon`，刷新页面后仍能还原；模型写的步骤标题（`tool:annotate` 的 `label`）依旧优先于 `label`，此时 `label` 退到标题右侧的明细位。事件同时带 `toolPluginId`（插件运行时自动填成 `plugin.json.id`；容器内联挂载的内置插件在注册时显式传 `pluginId`）。
+
+**工具卡内容归插件前端**：插件前端 bundle（`client.tsx`）除了 `render`，还可以导出按工具名索引的 `tools` 渲染扩展：`tools.todowrite = { standalone?: boolean, title?(ctx), summary?(ctx), render?(ctx) }`（`ctx = { pluginId, toolName, input, output, isError, live, turnDone, i18n }`；没有界面面 / 命令的插件只需在 `plugin.json` 写 `"client": { "entry": "client.js" }`）。`summary` 进工具卡头部与过程分组抬头，`render` 替换工具卡展开内容（宿主仍包统一折叠外壳，渲染抛错自动落回通用 JSON 卡），`standalone: true` 让卡片不进过程分组（如计划快照）。插件停用 / 旧历史没有 `toolPluginId` 时自动落回通用卡 —— 宿主不认识任何插件工具名。
 
 **覆盖规则（信任模型，见 `packages/plugin/src/services/tools.ts`）**：同名工具 **priority 最高者胜出**；最高 priority **并列时加载期直接抛错**。内置工具以 priority 0 注册，所以插件想覆盖内置工具必须**显式把 priority 调到 > 0**，否则整轮装配就炸。
 
@@ -332,7 +334,7 @@ redis/
 ```
 
 - 服务端实现放 `src/server/index.ts`（导出插件对象），根 `index.ts` 只 re-export；
-- 前端实现放 `src/client/index.tsx`（导出 `render(surfaceId, ctx)`，多语言再导出 `messages`，需要清理资源时导出 `dispose`），根 `client.tsx` 只 re-export；
+- 前端实现放 `src/client/index.tsx`（导出 `render(surfaceId, ctx)`，多语言再导出 `messages`，工具卡渲染扩展再导出 `tools`，需要清理资源时导出 `dispose`），根 `client.tsx` 只 re-export；
 - 测试与被测模块同目录放 `src/` 下（如 `src/server/store.test.ts`、`src/client/view-model.test.ts`）；读清单用 `new URL('../../plugin.json', import.meta.url)`；
 - 旧扁平布局仍被加载器接受（`entry` 只要求目录内相对路径），但新增/迁移的插件统一按上面的 `src/` 结构。
 
@@ -455,7 +457,7 @@ export function dispose() {}
 （可直接抄 `assets/client-project-template.tsx`，类型声明见 `assets/client-project.d.ts`。）
 
 - **构建期三方依赖**（`react-activity-calendar` / `three` / `zustand` 等）声明在**插件自己的 `package.json`**（不放仓库根 `package.json`），在插件目录跑 `npm install --workspaces=false --ignore-scripts` 装进插件自己的 `node_modules`（`--workspaces=false` 避免 npm 把上级 monorepo workspace 写进插件 lockfile），构建时从插件根 `node_modules` 解析并打进 `client.js`；**`node_modules` 只在构建期存在**，不提交、不随安装复制（服务端安装插件库与前端上传安装都会跳过隐藏文件与 `node_modules`；前端上传安装包总量上限 20MB、文件数 400）。安装后前端跑的是预构建的 `client.js`，用户机器不需要装前端依赖。
-- **构建期映射到宿主**（Vite 插件自动做，不用装包、也不打进产物）：`react` / `react/jsx-runtime` / `react/jsx-dev-runtime` / `react-dom` → 宿主那一份（双 React 会直接让 hooks 报错）；`@fizz/ui/*` 的常用原语（`button` / `input` / `card` / `badge` / `tabs` / `table` / `select` / `dialog` / `progress` / `spinner` / `skeleton` / `separator` / `switch` / `textarea` / `scroll-area` / `label` / `popover` / `calendar` / `toggle-group` / `tooltip` / `chart` 等，完整清单见 `scripts/plugin-vite-preset.mjs` 的 `HOST_UI_SHIMS`）→ `host.ui`；`recharts` → `host.Recharts`（宿主已装的图表库，直接 `import { Bar, Line, PieChart } from 'recharts'`，图表外层配 `ChartContainer`）；`@fizz/agent-kit/shared/lib/utils` 的 `cn` → `host.lib.cn`；分段切换（同文件面板「预览 / 编辑」开关）直接 `import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'` → `host.SegmentedToggle`，`value` 是单个字符串（非数组），`options` 为 `{ value, label, icon? }[]`（传 `icon` 是 24px 纯图标格，不传 `icon` 是文字胶囊格，`onChange(next)` 直接拿新值）。注意 `@fizz/ui/toggle-group` 是 Base UI 实现，`value` 为数组（单选也传 `value={[v]}`、`onValueChange={(v) => setV(v[0])}`），没有 `type="single"`；`@fizz/ui/select` 也是 Base UI，`<SelectValue />` 不传函数子节点且 `Select` 没传 `items` 时会直接显示原始 value，应写 `<SelectValue>{(v) => labelOf(String(v))}</SelectValue>`。第三方日历热力图可用 `react-activity-calendar`（打进插件 bundle，热力格颜色配 `theme` 用固定色值）。
+- **构建期映射到宿主**（Vite 插件自动做，不用装包、也不打进产物）：`react` / `react/jsx-runtime` / `react/jsx-dev-runtime` / `react-dom` → 宿主那一份（双 React 会直接让 hooks 报错）；`@fizz/ui/*` 的常用原语（`button` / `input` / `card` / `badge` / `tabs` / `table` / `select` / `dialog` / `progress` / `spinner` / `skeleton` / `separator` / `switch` / `textarea` / `scroll-area` / `label` / `popover` / `calendar` / `toggle-group` / `tooltip` / `chart` / `trace` 等，完整清单见 `scripts/plugin-vite-preset.mjs` 的 `HOST_UI_SHIMS`）→ `host.ui`；`recharts` → `host.Recharts`（宿主已装的图表库，直接 `import { Bar, Line, PieChart } from 'recharts'`，图表外层配 `ChartContainer`）；`@fizz/agent-kit/shared/lib/utils` 的 `cn` → `host.lib.cn`；分段切换（同文件面板「预览 / 编辑」开关）直接 `import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'` → `host.SegmentedToggle`，`value` 是单个字符串（非数组），`options` 为 `{ value, label, icon? }[]`（传 `icon` 是 24px 纯图标格，不传 `icon` 是文字胶囊格，`onChange(next)` 直接拿新值）。注意 `@fizz/ui/toggle-group` 是 Base UI 实现，`value` 为数组（单选也传 `value={[v]}`、`onValueChange={(v) => setV(v[0])}`），没有 `type="single"`；`@fizz/ui/select` 也是 Base UI，`<SelectValue />` 不传函数子节点且 `Select` 没传 `items` 时会直接显示原始 value，应写 `<SelectValue>{(v) => labelOf(String(v))}</SelectValue>`。第三方日历热力图可用 `react-activity-calendar`（打进插件 bundle，热力格颜色配 `theme` 用固定色值）。
 - **CSS**：`client.tsx` 里 `import './styles.css'`（或任何被 import 的样式）会在构建时抽出并自动注入为 `host.injectStyle('<css>')`；插件停用 / 卸载 / 热更新时宿主按 `data-fizz-plugin` 整段摘掉。**Tailwind 注意**：web / desktop / extension 的宿主 CSS 已用 `@source` 扫描仓库内 `plugins/` 目录，插件的 Tailwind 类会直接生成；但**仓库外的用户安装插件**不在宿主扫描范围内，宿主没生成过的类（尤其任意值类）要自己编译 CSS import 或用内联 style，颜色优先用 `var(--foreground)` / `var(--muted)` 等宿主令牌。
 - **资源**：构建脚本把图片 / 字体 / SVG 内联成 data URI（`assetsInlineLimit` 已拉满），保持产物是单文件；过大的资源会报"有资源没能内联进单文件"，改用 data URI 或经 RPC 返回内容。
 - **产物硬约束**：单文件、不能有顶层 `import` / `export`、顶层**同步**注册（宿主用 `new Function(code)` 只等这一次执行完）；`client.js` 上限 **10MB**（超了多半是把整棵 `node_modules` 或无用大资源打进去了）。

@@ -16,12 +16,12 @@
  * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
  */
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { CircleCheck, CircleDot, CircleX, Circle, Route, CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
+import { CircleQuestionMark, Download, FileText, ImageOff, Layers, ListTree, Loader2, RotateCw } from 'lucide-react'
 import { downloadFile } from '@fizz/agent-client/download-file'
 import { hostFetch } from '@fizz/agent-client/api'
 import { toast } from 'sonner'
 import { CodeBlock, CodeBlockContent, CodeBlockHeader } from '@fizz/ui/code-block'
-import { Trace, TraceCollapsibleTrigger, TraceLine, TraceIcon, TraceTitle, TraceDescription } from '@fizz/ui/trace'
+import { Trace } from '@fizz/ui/trace'
 import { StackTrace, TerminalOutput, TestResults } from './ProcessTrace'
 import { processFailed } from '@fizz/agent-kit/shared/lib/process-adapters'
 import { Button } from '@fizz/ui/button'
@@ -73,13 +73,13 @@ import {
 } from '@fizz/agent-kit/shared/lib/parts'
 import { isTerminalTool, stripAnsi, terminalOutputForDisplay } from '@fizz/agent-kit/shared/lib/terminal/display'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { todoItemsOf, todoProgress } from '@fizz/agent-kit/shared/lib/todo-list'
+import { usePluginToolUi } from '@fizz/agent-kit/features/plugins/plugin-tool-ui'
 import { isAcpToolDisplaySource, toolDisplayOf } from '@fizz/agent-kit/shared/lib/tool-display-adapters'
 import { diffLines } from '@fizz/agent-kit/shared/lib/diff'
 import { collapsedBody, shouldRefreshSnapshot } from '@fizz/agent-kit/shared/lib/collapse-swap'
 import { loadMediaObjectUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
-import type { AgentMessagePart, SubagentDelegation, TodoItem } from '@fizz/contracts/types'
+import type { AgentMessagePart, SubagentDelegation } from '@fizz/contracts/types'
 // 值导入：派活句柄的前缀是契约常量（引擎造这句话，界面认这句话）
 import { DELEGATION_HANDLE_PREFIX } from '@fizz/contracts/types'
 import type { AskFollowupAnswer } from '@fizz/contracts/types'
@@ -206,7 +206,6 @@ function ToolCallCard({
   detail,
   detailAction,
   detailExtra,
-  plan,
   quoteSource,
   status,
   onStop,
@@ -218,7 +217,6 @@ function ToolCallCard({
   children
 }: {
   title: string
-  plan?: { progress: string; running: boolean }
   type: ToolUIPart['type']
   state: ToolUIPart['state']
   /** ACP 工具类别：工具名认不出时给头部兜底那颗图标（见 `ToolHeaderProps.acpKind`） */
@@ -311,15 +309,7 @@ function ToolCallCard({
       }}
       defaultOpen={false}
     >
-      {plan ? (
-        <TraceCollapsibleTrigger>
-          <TraceLine status={plan.running ? 'running' : undefined}>
-            <TraceIcon><Route /></TraceIcon>
-            <TraceTitle>{title}</TraceTitle>
-            <TraceDescription>{plan.progress}</TraceDescription>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-      ) : <ToolHeader
+      <ToolHeader
         title={title}
         type={type}
         state={state}
@@ -332,7 +322,7 @@ function ToolCallCard({
         onStop={onStop}
         onDetach={onDetach}
         live={live}
-      />}
+      />
       <ToolContent>{body}</ToolContent>
     </Tool>
   )
@@ -478,29 +468,6 @@ function LiveOutputBlock({ live }: { live: { stdout: string; stderr: string } })
         <span ref={contentRef}>{text || tr('（这个命令还没有产生任何 stdout / stderr。它可能正在跑，也可能一直沉默。）')}</span>
       </CodeBlockContent>
     </CodeBlock>
-  )
-}
-
-/** 每次写入都是当时的计划快照，历史快照不播放运行中动画。 */
-function PlanSteps({ items, live }: { items: TodoItem[]; live: boolean }) {
-  const t = useT()
-  const priority: Record<string, string> = { high: t('高优先级'), medium: t('中优先级'), low: t('低优先级') }
-  const labels: Record<string, string> = { pending: t('待办'), in_progress: t('进行中'), completed: t('已完成'), cancelled: t('已取消') }
-  return (
-    <Trace role="list">
-      {items.map(({ content, status, priority: level }, i) => {
-        const Icon = status === 'completed' ? CircleCheck : status === 'in_progress' ? CircleDot : status === 'cancelled' ? CircleX : Circle
-        return (
-          <TraceLine role="listitem" key={i} className="items-start"
-            status={status === 'pending' ? 'pending' : live && status === 'in_progress' ? 'running' : undefined}>
-            <TraceIcon className="mt-0.5"><Icon /></TraceIcon>
-            <span className="sr-only">{labels[status] ?? status} </span>
-            <TraceTitle className={cn('whitespace-normal break-words', status === 'cancelled' && 'line-through')}>{content}</TraceTitle>
-            {level && <TraceDescription className="text-xs">{priority[level] ?? level}</TraceDescription>}
-          </TraceLine>
-        )
-      })}
-    </Trace>
   )
 }
 
@@ -866,6 +833,11 @@ function PartViewInner({
   const cardHead = (target: ToolCallPart, detail?: string) => toolCardHead(target, detail)
   /** 「查看过程」的打开通道（由会话宿主 `ChatSurface` 提供；容器侧的片段渲染里是 null） */
   const openSubagent = useOpenSubagent()
+  // 插件工具渲染扩展：工具事件带 toolPluginId 时按需加载插件前端 bundle，取 tools[toolName]
+  const pluginToolUi = usePluginToolUi(
+    part.type === 'tool-call' ? part.toolPluginId : undefined,
+    part.type === 'tool-call' ? part.toolName : undefined
+  )
   /**
    * 「点工具卡里的文件名 → 在右侧文件面板里打开」的宿主通道
    * （由 `ChatPanel` 提供，见 `features/files/open-file.ts`）。
@@ -1085,43 +1057,43 @@ function PartViewInner({
     )
   }
 
-  // 待办清单（todowrite；保留 todo 历史别名）：入参 / 结果都是任务数组，画成清单，
-  // 不铺「输入 / 输出 JSON」。这是「动态规划」在界面上的落点 —— 模型每改写一次清单，
-  // 就多一张卡，用户能看到计划是怎么随执行推进而演变的。
-  //
-  // `!streamingInput`：入参还在流式生成时 `part.input` 还是 undefined（只有 inputText），
-  // 这时抠不出条目，交给下面的流式预览分支；否则会闪一下「清单已清空」。
-  // ⚠️ 两个名字都要认：工具在 2026-11 由 `todo` 改名 `todowrite`（见 tools/todowrite.ts），
-  // 老会话历史里落的还是 `todo` —— 只认新名的话，翻旧对话时清单会掉进「入参 / 结果 JSON」
-  // 的兜底卡（用户报过：之前的清单现在变成 JSON 了）。
-  if (
-    (part.toolName === 'todowrite' || part.toolName === 'todo') &&
-    !streamingInput &&
-    !part.isError
-  ) {
-    const items = todoItemsOf(part.input, output)
-    const { completed, inProgress, total } = todoProgress(items)
-    return (
-      <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
-        state={state}
-        live={turnLive}
-        turnDone={turnDone}
-        itemDone={hasOutput}
-        foldStateKey={foldStateKey}
-        title={part.label || t('执行计划')}
-        plan={{
-          progress: t('已完成 {done}/{total}', { done: completed, total }),
-          running: !!turnLive && inProgress > 0
-        }}
-      >
-        {items.length ? (
-          <PlanSteps items={items} live={!!turnLive} />
-        ) : (
-          <AcpTextBlock text={t('（待办清单已清空）')} />
-        )}
-      </ToolCallCard>
-    )
+  // 插件工具渲染扩展：插件前端在 `tools[toolName].render` 里自绘卡片内容（如待办清单），
+  // 宿主只保留统一折叠外壳与头部；旧历史 / 插件停用 / 渲染失败都落回通用卡片。
+  // `!streamingInput`：入参还在流式生成时交给下面的流式预览分支。
+  const pluginView = part.type === 'tool-call' ? pluginToolUi.view : undefined
+  if (pluginView?.render && part.toolPluginId && !streamingInput && !isError) {
+    let pluginContent: ReactNode = null
+    try {
+      pluginContent = pluginView.render({
+        pluginId: part.toolPluginId,
+        toolName: part.toolName,
+        input: part.input,
+        output,
+        isError: false,
+        live: !!turnLive,
+        turnDone,
+        i18n: pluginToolUi.i18n
+      })
+    } catch (err) {
+      console.warn(`[plugin-tool-ui] ${part.toolPluginId}/${part.toolName} render failed`, err)
+    }
+    if (pluginContent !== null && pluginContent !== undefined && pluginContent !== false) {
+      return (
+        <ToolCallCard
+          type={`tool-${part.toolName}` as ToolUIPart['type']}
+          state={state}
+          live={turnLive}
+          turnDone={turnDone}
+          itemDone={hasOutput}
+          foldStateKey={foldStateKey}
+          {...cardHead(part, toolDetailOf(part))}
+          quoteSource={quoteSourceOf(fileTargetOf(part))}
+          onStop={onStop}
+        >
+          {pluginContent}
+        </ToolCallCard>
+      )
+    }
   }
 
   // 派活卡（toolName = `agent-<id>`）：入参是「给子 agent 的任务说明」，输出是「子 agent

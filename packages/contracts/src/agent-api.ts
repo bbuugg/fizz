@@ -3054,6 +3054,13 @@ export interface PluginCommandView {
   pluginI18n?: Record<string, Record<string, string>>;
 }
 
+/** 带前端 bundle 的已启用插件（即使没有 declared surfaces，也可能提供工具渲染扩展） */
+export interface PluginClientEntryView {
+  pluginId: string;
+  /** 前端 bundle 版本指纹（同 PluginSurfaceView.clientRev） */
+  rev: string;
+}
+
 export interface PluginSurfacesResult {
   surfaces: PluginSurfaceView[];
   /** 当前已启用插件贡献的文件格式打开器（可选以兼容旧服务端响应） */
@@ -3062,6 +3069,8 @@ export interface PluginSurfacesResult {
   commands?: PluginCommandView[];
   /** 当前全部已启用插件的 id（含无前端界面的插件，供斜线命令等判断插件可用性） */
   enabledPluginIds?: string[];
+  /** 所有带前端 bundle 的已启用插件（供工具渲染扩展按 toolPluginId 加载模块） */
+  pluginClients?: PluginClientEntryView[];
 }
 
 /**

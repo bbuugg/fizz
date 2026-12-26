@@ -31,6 +31,15 @@ export default {
         : 5000
     const hasToken = typeof config?.token === 'string' && config.token.length > 0
     const enableTools = config?.enableTools === true
+    // 工具描述可在设置页手动改写；留空回退默认
+    const greetDescription =
+      typeof config?.greetDescription === 'string' && config.greetDescription.trim()
+        ? config.greetDescription.trim()
+        : '用 Hello World 插件向指定对象打招呼（可省略 name，默认 World）'
+    const contextDescription =
+      typeof config?.contextDescription === 'string' && config.contextDescription.trim()
+        ? config.contextDescription.trim()
+        : '返回当前工作区与界面语言信息（演示 ctx.workspace / ctx.locale）'
 
     const buildGreeting = (rawName: unknown): string => {
       const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : 'World'
@@ -62,7 +71,7 @@ export default {
         c.tools.register(
           'hello_world_greet',
           {
-            description: '用 Hello World 插件向指定对象打招呼（可省略 name，默认 World）',
+            description: greetDescription,
             inputSchema: z.object({
               name: z.string().optional().describe('要问候的名字')
             }),
@@ -77,7 +86,7 @@ export default {
         c.tools.register(
           'hello_world_context',
           {
-            description: '返回当前工作区与界面语言信息（演示 ctx.workspace / ctx.locale）',
+            description: contextDescription,
             execute: async () =>
               JSON.stringify({
                 workspace: {

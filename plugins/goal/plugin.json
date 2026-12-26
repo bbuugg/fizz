@@ -18,12 +18,22 @@
       "command.goal.confirm.title": "Start a goal task?",
       "command.goal.confirm.description": "Automatically runs multiple turns with full access and uses model credits. Continues after closing this page; you can pause or stop at any time. Does not authorize publishing or pushing.",
       "command.goal.confirm.confirmLabel": "Authorize and start",
+      "settings.reportDescription.title": "goal_report tool description",
+      "settings.reportDescription.description": "The goal_report tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.maxRounds.title": "Maximum rounds",
       "settings.maxMinutes.title": "Active minutes limit (minutes)",
       "settings.maxTokens.title": "Total token budget"
     }
   },
   "settings": [
+    {
+      "id": "reportDescription",
+      "title": "goal_report 工具描述",
+      "description": "模型看到的 goal_report 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Save goal acceptance criteria, concrete progress, verification evidence and the next action. This does not bypass host budgets or stop controls."
+    },
     {
       "id": "maxRounds",
       "title": "总轮数上限",

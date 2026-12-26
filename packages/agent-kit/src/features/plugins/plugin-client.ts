@@ -51,6 +51,10 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleX,
   Play,
   Plus,
   RefreshCw,
@@ -141,8 +145,22 @@ import {
 } from '@fizz/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Textarea } from '@fizz/ui/textarea'
+import {
+  Trace,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle
+} from '@fizz/ui/trace'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import type { PluginClientLanguage, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
+import type { PluginClientI18n, PluginClientLanguage, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
+export type { PluginClientI18n } from '@fizz/agent-kit/shared/lib/plugin-i18n'
+import {
+  registerPluginToolViews,
+  unregisterPluginToolViews,
+  type PluginToolViewMap
+} from '@fizz/agent-kit/shared/lib/plugin-tool-views'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
@@ -153,6 +171,10 @@ const PLUGIN_ICONS = {
   AlertTriangle,
   Check,
   ChevronDown,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  CircleX,
   Play,
   Plus,
   RefreshCw,
@@ -253,6 +275,12 @@ export interface PluginClientHost {
     ChartTooltipContent: typeof ChartTooltipContent
     ChartLegend: typeof ChartLegend
     ChartLegendContent: typeof ChartLegendContent
+    Trace: typeof Trace
+    TraceCollapsibleTrigger: typeof TraceCollapsibleTrigger
+    TraceDescription: typeof TraceDescription
+    TraceIcon: typeof TraceIcon
+    TraceLine: typeof TraceLine
+    TraceTitle: typeof TraceTitle
   }
   /** 宿主那份 recharts（import 'recharts' 会映射到这里，与宿主图表组件同实例） */
   Recharts: typeof Recharts
@@ -356,12 +384,6 @@ export interface PluginClientRenderContext {
   openPluginSettings: () => void
 }
 
-/** 插件界面的多语言上下文（命名空间隔离，词典只属于本插件） */
-export interface PluginClientI18n {
-  language: PluginClientLanguage
-  t: (key: string, vars?: Record<string, string | number>) => string
-}
-
 export interface PluginClientModule {
   render: (surfaceId: string, ctx: PluginClientRenderContext) => React.ReactNode
   /**
@@ -369,6 +391,11 @@ export interface PluginClientModule {
    * `export const messages = { zh, en }` 即可）。宿主按 pluginId 绑定到 `ctx.i18n`。
    */
   messages?: PluginMessages
+  /**
+   * 插件工具的渲染扩展（按**工具名**索引）：工具事件带 `toolPluginId` 时宿主据此
+   * 渲染工具卡内容 / 摘要 / 独立分组。见 `plugin-tool-views.ts`。
+   */
+  tools?: PluginToolViewMap
   /** 插件被卸载 / 换版本时调（清定时器、关连接用） */
   dispose?: () => void
 }
@@ -489,7 +516,13 @@ function buildHost(pluginId: string): PluginClientHost {
       ChartTooltip,
       ChartTooltipContent,
       ChartLegend,
-      ChartLegendContent
+      ChartLegendContent,
+      Trace,
+      TraceCollapsibleTrigger,
+      TraceDescription,
+      TraceIcon,
+      TraceLine,
+      TraceTitle
     },
     Recharts,
     icons: PLUGIN_ICONS,
@@ -575,6 +608,12 @@ export async function loadPluginClient(opts: {
     }
     const module = evaluateBundle(pluginId, code)
     loaded.set(pluginId, { rev, module })
+    // 工具渲染扩展：模块换版本 / 消失时同步换掉注册表里的那一份
+    if (module.tools && Object.keys(module.tools).length) {
+      registerPluginToolViews(pluginId, module.tools, module.messages)
+    } else {
+      unregisterPluginToolViews(pluginId)
+    }
     return module
   })()
 
@@ -598,6 +637,7 @@ export function unloadPluginClient(pluginId: string): void {
     loaded.delete(pluginId)
   }
   clearPluginStyles(pluginId)
+  unregisterPluginToolViews(pluginId)
 }
 
 /**
@@ -616,4 +656,14 @@ export function retainPluginClients(keep: Set<string>): void {
 /** 当前已加载的插件 id（排障 / 测试用） */
 export function loadedPluginClients(): string[] {
   return [...loaded.keys()].sort()
+}
+
+/** 已加载模块的只读查询（工具渲染扩展按需取词典等） */
+export function getLoadedPluginClient(pluginId: string): PluginClientModule | undefined {
+  return loaded.get(pluginId)?.module
+}
+
+/** 已加载模块的版本指纹（没加载 / 已被卸载时为 undefined） */
+export function getLoadedPluginClientRev(pluginId: string): string | undefined {
+  return loaded.get(pluginId)?.rev
 }

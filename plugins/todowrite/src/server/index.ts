@@ -2,8 +2,10 @@
  * 内置插件：多步任务的待办清单工具（`todowrite`）。
  *
  * 模型用它**提交整份清单**（content / priority / status），`execute` 原样返回这份数组 ——
- * 没有独立存储：结果随消息历史落盘，界面按工具名渲染成勾选清单 + 进度
- * （见 `packages/agent-kit` 的 PartView）。
+ * 没有独立存储：结果随消息历史落盘；勾选清单与进度的界面渲染由本插件的前端半
+ * （`client.tsx` 的 `tools.todowrite`）通过宿主工具渲染扩展提供。
+ *
+ * 工具 description 可在设置页 `toolDescription` 里手动改写（留空回退默认文案）。
  *
  * 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯写在下面
  * `TODOWRITE_PLANNING_SECTION`（设置项 `planningPrompt` 的默认值，可在设置页 textarea 修改，
@@ -17,7 +19,7 @@
  *
  * ## 子智能体那份
  *
- * 子 run 是独立 `streamText`、不经过插件，所以由父轮把**同一个工具对象**传下去
+ * 子 run 是独立 `streamText`、不经过插件，所以由父轮把**全部插件工具**通用透传下去
  * （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。子智能体提示词不含本段。
  *
  * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
@@ -89,6 +91,8 @@ export const TODOWRITE_PLANNING_SECTION = [
 ].join('\n')
 
 interface TodoWriteConfig {
+  /** 工具描述（设置页 textarea）；undefined / 留空 = 用默认 `TODOWRITE_DESCRIPTION` */
+  toolDescription?: unknown
   /** 任务规划提示词正文（设置页 textarea）；undefined = 用默认值，空串 = 不注入 */
   planningPrompt?: unknown
 }
@@ -115,6 +119,11 @@ export default {
       typeof config?.planningPrompt === 'string'
         ? config.planningPrompt.trim()
         : TODOWRITE_PLANNING_SECTION
+    // 工具描述可手动改写；留空回退默认（description 为空模型会看不懂工具）
+    const toolDescription =
+      typeof config?.toolDescription === 'string' && config.toolDescription.trim()
+        ? config.toolDescription.trim()
+        : TODOWRITE_DESCRIPTION
     ctx.inject(['tools', 'prompt'], (c) => {
       if (planningPrompt) {
         // priority 5：排在装配产出的内置提示词之后（与 tool-intent 同一套顺序语义）
@@ -126,7 +135,7 @@ export default {
       c.tools.register(
         'todowrite',
         tool({
-          description: TODOWRITE_DESCRIPTION,
+          description: toolDescription,
           inputSchema: z.object({
             todos: z
               .array(
@@ -143,7 +152,13 @@ export default {
           // 不改写 content，保留命令、flags 和原始顺序。工具结果本身就是完整清单。
           execute: async ({ todos }: { todos: unknown[] }) => todos
         }),
-        { source: 'todowrite', label: '更新待办清单', icon: 'list' }
+        {
+          source: 'todowrite',
+          // 容器内联挂载时不经插件运行时，显式带插件 id 供前端加载工具渲染扩展
+          pluginId: 'todowrite',
+          label: '更新待办清单',
+          icon: 'list'
+        }
       )
     })
   }

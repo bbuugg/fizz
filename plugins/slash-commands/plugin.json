@@ -6,6 +6,7 @@
   "entry": "index.ts",
   "runtime": "host",
   "description": "为输入框提供内置斜线命令（/git-commit 等） / Built-in slash commands for the composer",
+  "icon": "icon.svg",
   "i18n": {
     "en": {
       "name": "Slash commands",

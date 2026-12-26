@@ -716,10 +716,11 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
  * 标准会话与自造 profile 都经由这里，差异只在 `assembly` 的内容 —— 不会再出现
  * 「传了 setup 就绕开钩子与审批壳」的旁路。
  */
-/** 工具注册时声明的展示元数据（插件 `ctx.tools.register(..., { label, icon })`） */
+/** 工具注册时声明的展示元数据（插件 `ctx.tools.register(..., { label, icon, pluginId })`） */
 export interface ToolDisplayMeta {
   label?: string
   icon?: string
+  pluginId?: string
 }
 
 async function mountAssembly(
@@ -731,6 +732,8 @@ async function mountAssembly(
   hooks: HooksService
   ctx: Context
   toolDisplay: Record<string, ToolDisplayMeta>
+  /** 插件来源的工具（含展示元数据 / 审批壳），供子智能体通用透传 */
+  pluginTools: Record<string, unknown>
 }> {
   const ctx = createAppContext('agent-assembly')
   try {
@@ -781,10 +784,11 @@ async function mountAssembly(
     const entries = ctx.tools.entries()
     const toolDisplay: Record<string, ToolDisplayMeta> = {}
     for (const { name, registration } of entries) {
-      if (!registration.label && !registration.icon) continue
+      if (!registration.label && !registration.icon && !registration.pluginId) continue
       toolDisplay[name] = {
         ...(registration.label ? { label: registration.label } : {}),
-        ...(registration.icon ? { icon: registration.icon } : {})
+        ...(registration.icon ? { icon: registration.icon } : {}),
+        ...(registration.pluginId ? { pluginId: registration.pluginId } : {})
       }
     }
 
@@ -802,6 +806,22 @@ async function mountAssembly(
     // 钩子壳：`tool:call` 可改写入参、`tool:result` 可改写返回（没插件时原样透传）
     tools = wrapToolsWithHooks(tools, hooks)
     if (assembly.filterTools) tools = assembly.filterTools(tools)
+    /**
+     * 插件来源的工具：子智能体（独立 streamText、不经过插件管线）靠父轮透传获得它们。
+     * 取最终工具集里的同一份对象（审批 / 装饰 / 钩子壳都保留），不按名字硬编码任何插件工具。
+     *
+     * 判定用「`origin === 'plugin'` 且带 `pluginId`」：插件运行时自动给注册补 pluginId；
+     * 容器内联挂载的内置插件在注册时显式写 pluginId。宿主自己塞进来的 raw MCP 工具没有
+     * pluginId，不跟着整包下发给子智能体（避免几十个 `mcp__*` 把子 run 的提示词撑爆）。
+     */
+    const pluginOriginNames = new Set(
+      entries
+        .filter(({ registration }) => registration.origin === 'plugin' && registration.pluginId)
+        .map(({ name }) => name)
+    )
+    const pluginTools = Object.fromEntries(
+      Object.entries(tools).filter(([name]) => pluginOriginNames.has(name))
+    )
 
     // 提示词也走注册表：装配产出的正文是唯一一段内置内容，插件可再追加（priority 更大的排在后面）
     ctx.prompt.section('builtin', assembly.instructions, { priority: 0 })
@@ -809,7 +829,7 @@ async function mountAssembly(
     // `render()` 是异步的：插件可以用函数段在渲染时现读内容（见 `PromptService.section`）。
     const rendered = await ctx.prompt.render()
     const instructions = hooks.waterfall(HOOKS.promptRender, [rendered], hookValue) as string
-    return { instructions, tools, hooks, ctx, toolDisplay }
+    return { instructions, tools, hooks, ctx, toolDisplay, pluginTools }
   } catch (err) {
     /**
      * 挂载失败 = 这一轮起不来：context 里已经挂上的插件（定时器 / 连接 / 监听器）
@@ -1054,12 +1074,15 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
     }
   }
   /** 插件工具声明的展示元数据 → 事件字段（没声明就什么都不加） */
-  const toolDisplayFields = (toolName?: string): { toolLabel?: string; toolIcon?: string } => {
+  const toolDisplayFields = (
+    toolName?: string
+  ): { toolLabel?: string; toolIcon?: string; toolPluginId?: string } => {
     const meta = toolName ? agentSetup.toolDisplay[toolName] : undefined
     if (!meta) return {}
     return {
       ...(meta.label ? { toolLabel: meta.label } : {}),
-      ...(meta.icon ? { toolIcon: meta.icon } : {})
+      ...(meta.icon ? { toolIcon: meta.icon } : {}),
+      ...(meta.pluginId ? { toolPluginId: meta.pluginId } : {})
     }
   }
   /**
@@ -1561,8 +1584,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
                   }
                 : {}),
               ...(subagentCaps?.images ? { images: subagentCaps?.images } : {}),
-              // 待办清单来自插件；父轮没有就不给子智能体（见 subagents.ts 的 todowrite 说明）
-              ...(agentSetup.tools.todowrite ? { todowrite: agentSetup.tools.todowrite } : {}),
+              // 父轮装配出的插件工具通用透传给子 run（不按插件工具名硬编码）
+              ...(Object.keys(agentSetup.pluginTools).length
+                ? { pluginTools: agentSetup.pluginTools }
+                : {}),
               /**
                * 子 run 的事件**不经过父流**（它是工具里自己起的流），所以看门狗的心跳
                * 必须在这里刷新 —— 否则一个跑了 3 分钟但一直在吐字的子智能体会被当成卡死。
@@ -1581,6 +1606,17 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
                    * 只能看 `subagent-end` —— 在这里注销，看门狗才盯得住后台跑着的那一段。
                    */
                   if (event.type === 'subagent-end') activeDelegations.delete(event.toolCallId)
+                }
+                // 子 run 的工具调用也补上展示元数据 / 插件归属（父轮出口不认嵌套事件）
+                if (event.type === 'subagent-event' && event.event.type === 'tool-call') {
+                  emitEvent({
+                    ...event,
+                    event: {
+                      ...event.event,
+                      ...toolDisplayFields(event.event.toolName)
+                    }
+                  })
+                  return
                 }
                 emitEvent(event)
               },

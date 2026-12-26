@@ -9,7 +9,7 @@
  * RPC 走 `plugin-runtime.ts` 的长驻运行时（跨调用保留连接 / 缓存，指纹变化自动重建）；
  * 界面清单完全来自静态 manifest，不加载插件模块、不执行 apply。
  */
-import type { PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginClientEntryView, PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/contracts/agent-api'
 import {
   clientBundleRev,
   discoverServerPlugins,
@@ -114,7 +114,7 @@ async function runWithTimeout<T>(
  * 只列**已启用**的（停用的插件不该出现在界面清单里）。
  * 单个插件加载失败只进 `errors`，不影响其它插件 —— 界面清单挂掉比它慢更糟。
  */
-export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; errors: string[]; enabledPluginIds: string[] }> {
+export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; errors: string[]; enabledPluginIds: string[]; pluginClients: PluginClientEntryView[] }> {
   const all = await discoverServerPlugins()
   const enabled = withRuntimeConfig(all.filter((p) => p.enabled))
   const globalHidden = new Set(domain.getGlobalPluginSettings().hiddenActivities ?? [])
@@ -122,13 +122,16 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
   const fileOpeners: PluginFileOpenerView[] = []
   const commands: PluginCommandView[] = []
   const errors: string[] = []
+  const pluginClients: PluginClientEntryView[] = []
 
   for (const item of enabled) {
     const clientSurfaces = item.manifest.client?.surfaces ?? []
     const clientCommands = item.manifest.client?.commands ?? []
+    const clientRev = item.clientFile ? await clientBundleRev(item.clientFile) : undefined
+    // 任何带前端 bundle 的插件都进 pluginClients：可能只有工具渲染扩展、没有面 / 命令
+    if (clientRev) pluginClients.push({ pluginId: item.id, rev: clientRev })
     // 没有前端面也没有命令的插件不占界面清单，不必为了它跑一遍 apply
     if (!clientSurfaces.length && !clientCommands.length) continue
-    const clientRev = clientSurfaces.length ? await clientBundleRev(item.clientFile) : undefined
     if (clientSurfaces.length && !clientRev) {
       errors.push(`${item.name}：plugin.json 声明了 client.surfaces，但 client.entry 文件不存在`)
       continue
@@ -224,7 +227,14 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
       a.pluginName.localeCompare(b.pluginName) ||
       a.id.localeCompare(b.id)
   )
-  return { surfaces, fileOpeners, commands, errors, enabledPluginIds: enabled.map((item) => item.id) }
+  return {
+    surfaces,
+    fileOpeners,
+    commands,
+    errors,
+    enabledPluginIds: enabled.map((item) => item.id),
+    pluginClients
+  }
 }
 
 /** 把工作区领域对象转成插件调用期上下文的工作区信息 */

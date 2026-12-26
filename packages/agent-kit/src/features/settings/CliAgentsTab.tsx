@@ -428,6 +428,8 @@ function CliEditor({
                   id={`${uid}-dirs`}
                   value={dirs}
                   onChange={(e) => setDirs(e.target.value)}
+                  style={{ fieldSizing: 'fixed' }}
+                  className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
                 />
               </div>
             )}
@@ -440,6 +442,8 @@ function CliEditor({
                 spellCheck={false}
                 value={args}
                 onChange={(e) => setArgs(e.target.value)}
+                style={{ fieldSizing: 'fixed' }}
+                className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
               />
             </div>
             {choice(

@@ -278,7 +278,8 @@ export function pluginRuntimeContribution(runtime: PluginRuntime): PluginObject 
           source: reg.source,
           mutating: reg.mutating,
           ...(reg.label ? { label: reg.label } : {}),
-          ...(reg.icon ? { icon: reg.icon } : {})
+          ...(reg.icon ? { icon: reg.icon } : {}),
+          ...(reg.pluginId ? { pluginId: reg.pluginId } : { pluginId: runtime.pluginId })
         })
       }
       for (const decorate of decorators) ctx.tools.decorate(decorate)

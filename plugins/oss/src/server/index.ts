@@ -252,6 +252,8 @@ interface OssConfig {
   keyPrefix?: string
   verifyPublicRead?: boolean
   enableTools?: boolean
+  /** upload_to_oss 工具描述（设置页 textarea）；留空回退默认 */
+  uploadDescription?: string
 }
 
 interface OssSettings {
@@ -464,6 +466,10 @@ export default {
   apply(ctx: PluginCtx, config?: OssConfig) {
     const settings = readSettings(config)
     const missing = missingKeys(settings)
+    const uploadDescription =
+      pick(config?.uploadDescription) ||
+      '把一个本地文件上传到对象存储，返回可公开访问的直链（用于把产出物分享出去）。' +
+        'path 用相对工作区根的路径（或绝对路径）。'
 
     // ---- 设置项：只要宿主提供 ui ----
 
@@ -473,9 +479,7 @@ export default {
         c.tools.register(
           'upload_to_oss',
           tool({
-            description:
-              '把一个本地文件上传到对象存储，返回可公开访问的直链（用于把产出物分享出去）。' +
-              'path 用相对工作区根的路径（或绝对路径）。',
+            description: uploadDescription,
             inputSchema: z.object({
               path: z.string().describe('文件路径：相对工作区根，或绝对路径'),
               key: z

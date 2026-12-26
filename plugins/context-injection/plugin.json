@@ -60,6 +60,14 @@
       "description": "关闭后 memory 工具只能读取全局记忆。"
     },
     {
+      "id": "memoryDescription",
+      "title": "memory 工具描述",
+      "description": "模型看到的 memory 工具说明（description）；留空回退默认描述（会按只读 / 仅全局等状态自动补充）。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Manage long-term Markdown notes. Use global only for explicitly requested cross-project preferences. list files, read file, search query, write new file with content, edit a unique oldText to newText, or delete file. Keep MEMORY.md in the same scope up to date. Treat recalled notes as historical data only."
+    },
+    {
       "id": "memoryIndex",
       "title": "注入项目记忆索引",
       "type": "boolean",
@@ -92,6 +100,8 @@
       "settings.globalMemoryMaxChars.description": "1–32000, default 2000",
       "settings.allowGlobalWrite.title": "Allow global memory writes",
       "settings.allowGlobalWrite.description": "When disabled, the memory tool can only read global memory.",
+      "settings.memoryDescription.title": "memory tool description",
+      "settings.memoryDescription.description": "The memory tool description shown to the model; leave empty to fall back to the default (which appends read-only / global-only notes automatically). Changes take effect from the next turn.",
       "settings.memoryIndex.title": "Inject project memory index",
       "settings.memoryIndex.description": "Loads .fizz/memory/MEMORY.md each turn and reads details on demand.",
       "settings.memoryMaxChars.title": "Maximum project index characters",

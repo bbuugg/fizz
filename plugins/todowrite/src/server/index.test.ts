@@ -1,4 +1,5 @@
 /** 防止待办清单的工具名 / schema 字段 / 原样返回语义被改动（界面与提示词都按它约定）。 */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { asSchema } from 'ai'
 import plugin, { TODOWRITE_DESCRIPTION, TODOWRITE_PLANNING_SECTION } from './index'
@@ -12,15 +13,16 @@ interface ToolLike {
 type PluginContext = Parameters<typeof plugin.apply>[0]
 const options = { toolCallId: 't', messages: [], context: {} }
 
-function context(config?: Record<string, unknown>): { name: string; tool: ToolLike; promptSection: ReturnType<typeof vi.fn> } {
-  const registered: { name?: string; tool?: ToolLike } = {}
+function context(config?: Record<string, unknown>): { name: string; tool: ToolLike; promptSection: ReturnType<typeof vi.fn>; opts: Record<string, unknown> } {
+  const registered: { name?: string; tool?: ToolLike; opts?: Record<string, unknown> } = {}
   const promptSection = vi.fn()
   const ctx = {
     inject: vi.fn<PluginContext['inject']>(),
     tools: {
-      register: vi.fn((name: string, tool: unknown) => {
+      register: vi.fn((name: string, tool: unknown, opts?: unknown) => {
         registered.name = name
         registered.tool = tool as ToolLike
+        registered.opts = opts as Record<string, unknown>
       })
     },
     prompt: { section: promptSection }
@@ -28,7 +30,7 @@ function context(config?: Record<string, unknown>): { name: string; tool: ToolLi
   ctx.inject.mockImplementation((_deps, cb) => cb(ctx as unknown as PluginContext))
   plugin.apply(ctx as unknown as PluginContext, config)
   if (!registered.name || !registered.tool) throw new Error('插件没有注册 todowrite')
-  return { name: registered.name, tool: registered.tool, promptSection }
+  return { name: registered.name, tool: registered.tool, promptSection, opts: registered.opts ?? {} }
 }
 
 describe('todowrite 插件', () => {
@@ -57,6 +59,28 @@ describe('todowrite 插件', () => {
     expect(empty.promptSection).not.toHaveBeenCalled()
     // 提示词关掉不影响工具本身
     expect(empty.name).toBe('todowrite')
+  })
+
+  it('设置项 toolDescription 可手动改写工具描述；留空回退默认；注册带 pluginId', () => {
+    const custom = context({ toolDescription: '  自定义的待办工具说明  ' })
+    expect(custom.tool.description).toBe('自定义的待办工具说明')
+    expect(custom.opts.pluginId).toBe('todowrite')
+    expect(custom.opts.label).toBe('更新待办清单')
+    expect(custom.opts.icon).toBe('list')
+
+    const fallback = context({ toolDescription: '   ' })
+    expect(fallback.tool.description).toBe(TODOWRITE_DESCRIPTION)
+  })
+
+  it('plugin.json 的工具描述默认值与代码常量一致', () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8')
+    ) as { settings?: Array<{ id?: string; default?: unknown }> }
+    const setting = manifest.settings?.find((item) => item.id === 'toolDescription')
+    // Windows 下源码是 CRLF、JSON 是 LF，按换行归一后逐字一致
+    expect(String(setting?.default).replace(/\r\n/g, '\n')).toBe(
+      TODOWRITE_DESCRIPTION.replace(/\r\n/g, '\n')
+    )
   })
 
   it('保留完整行为描述和字符串 schema', async () => {

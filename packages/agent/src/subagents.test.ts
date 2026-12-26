@@ -371,6 +371,8 @@ function build(
     taskBridge?: AgentTaskBridge
     commandDetaches?: Map<string, () => Promise<{ id: string } | null>>
     permissionMode?: 'full' | 'confirm' | 'readonly'
+    /** 父轮插件工具（通用透传给子 run） */
+    pluginTools?: Record<string, unknown>
   } = {}
 ): Built {
   const events: AgentStreamEvent[] = []
@@ -386,8 +388,7 @@ function build(
     ...(extra.perIdModels ? { perIdModels: extra.perIdModels } : {}),
     ...(extra.images ? { images: extra.images } : {}),
     ...(extra.backend ? { backend: extra.backend } : {}),
-    // 待办清单由父轮的插件提供；子 run 只拿父轮传下来的同一个对象
-    todowrite: { execute: vi.fn() },
+    ...(extra.pluginTools ? { pluginTools: extra.pluginTools } : {}),
     emit: (event) => events.push(event),
     ...(extra.parent ? { signal: extra.parent.signal } : {}),
     ...(extra.permissionMode ? { permissionMode: extra.permissionMode } : {}),
@@ -1119,7 +1120,7 @@ describe('读图子智能体（image_reader）', () => {
           id: 'explorer',
           name: '侦察',
           description: '按需改文件',
-          tools: ['write', 'run_command', 'todowrite']
+          tools: ['write', 'run_command']
         }
       }
     })
@@ -1127,7 +1128,20 @@ describe('读图子智能体（image_reader）', () => {
     vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
-    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['run_command', 'todowrite', 'write'])
+    expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['run_command', 'write'])
+  })
+
+  it('父轮插件工具不按名字硬编码：整组透传给子 run（零内置工具的也拿到）', async () => {
+    const pluginEcho = { execute: vi.fn() }
+    const built = build({
+      ids: ['image_reader'],
+      pluginTools: { plugin_echo: pluginEcho }
+    })
+    vi.mocked(streamText).mockClear()
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    await delegate(built)
+
+    expect(lastRunArgs().tools.plugin_echo).toBe(pluginEcho)
   })
 
   it('勾选执行命令时自动带上后台任务管理工具（不用用户手动勾）', async () => {

@@ -246,6 +246,8 @@ export function SubagentDialog({
               rows={3}
               placeholder={tr('写清「什么活派给它」。这段就是派活工具的描述，模型靠它决定何时调用。')}
               onChange={(e) => patch({ description: e.target.value })}
+              style={{ fieldSizing: 'fixed' }}
+              className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
             />
           </div>
 
@@ -260,6 +262,8 @@ export function SubagentDialog({
               rows={3}
               placeholder={tr('给这个子智能体的额外要求：关注什么、输出什么格式。不许提问、结论格式这些约定仍然生效。')}
               onChange={(e) => patch({ instructions: e.target.value })}
+              style={{ fieldSizing: 'fixed' }}
+              className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
             />
           </div>
 

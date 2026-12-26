@@ -57,6 +57,11 @@ import { writeClipboard, writeClipboardRich } from '@fizz/agent-kit/shared/lib/c
 import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { isStandalonePluginTool } from '@fizz/agent-kit/shared/lib/plugin-tool-views'
+import {
+  useEnsurePluginToolClients,
+  usePluginToolViewsVersion
+} from '@fizz/agent-kit/features/plugins/plugin-tool-ui'
 import type { AgentMessagePart, AskFollowupAnswer, AgentConfirmRequest } from '@fizz/contracts/types'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 
@@ -256,6 +261,20 @@ function MessagePartsInner({
   const display = useMemo(() => coalescePartFragments(message.parts), [message.parts])
   const parts = display.parts
   const textOutputAfter = useMemo(() => textOutputAfterByPart(parts), [parts])
+  // 插件工具渲染扩展：预加载本消息用到的插件前端 bundle，并在模块加载后重渲染
+  // （`standalone` 独立快照分组依赖插件模块里声明的视图元数据）
+  const toolPluginIds = useMemo(
+    () => [
+      ...new Set(
+        parts.flatMap((part) =>
+          part.type === 'tool-call' && part.toolPluginId ? [part.toolPluginId] : []
+        )
+      )
+    ],
+    [parts]
+  )
+  useEnsurePluginToolClients(toolPluginIds)
+  usePluginToolViewsVersion()
   const isTextSegmentComplete = (partIndex: number): boolean => {
     if (turnDone) return true
     for (let i = partIndex + 1; i < parts.length; i++) {
@@ -285,8 +304,10 @@ function MessagePartsInner({
       }
     }
   }
-  const isPlan = (part: AgentMessagePart) => part.type === 'tool-call' && (part.toolName === 'todowrite' || part.toolName === 'todo')
-  let lastPlanIndex = -1
+  // 插件声明为独立展示的工具（如计划快照）：不进过程分组；具体是哪个工具归插件前端
+  const isStandalone = (part: AgentMessagePart) =>
+    part.type === 'tool-call' && isStandalonePluginTool(part)
+  let lastStandaloneIndex = -1
   const renderPart = (part: AgentMessagePart, partIndex: number): ReactNode => {
     const tcid = part.type === 'tool-call' ? part.toolCallId : undefined
     const followupReq = tcid ? followup?.requests[tcid] : undefined
@@ -324,7 +345,7 @@ function MessagePartsInner({
         turnDone={turnDone}
         foldStateKey={foldStatePrefix ? `${foldStatePrefix}:part:${partIndex}` : undefined}
         // 停止钮的判据：**整条消息在跑**（不要求是最后一个 part）—— 见 PartViewProps.turnLive。
-        turnLive={isStreamingLast && (!isPlan(part) || partIndex === lastPlanIndex)}
+        turnLive={isStreamingLast && (!isStandalone(part) || partIndex === lastStandaloneIndex)}
         followupPending={!!followupReq}
         followupResumable={resumable}
         awaitingApproval={isAwaitingApproval(part, confirmingToolCallIds)}
@@ -398,7 +419,7 @@ function MessagePartsInner({
   let lastVisibleIndex = -1
   parts.forEach((part, i) => {
     if (isBlankPart(part)) return
-    if (isPlan(part)) lastPlanIndex = i
+    if (isStandalone(part)) lastStandaloneIndex = i
     lastVisibleIndex = i
     if (part.type === 'text' && part.text.trim() && !isErrorText(part.text)) lastTextIndex = i
   })
@@ -424,8 +445,8 @@ function MessagePartsInner({
       return partIndex !== lastTextIndex
     }
     if (part.type === 'reasoning') return true
-    // 计划是独立的进度快照，切开相邻任务，避免再套一层过程折叠。
-    if (isPlan(part)) return false
+    // 插件声明为独立展示的工具（如计划快照）切开相邻任务，避免再套一层过程折叠。
+    if (isStandalone(part)) return false
     if (part.type === 'tool-call' || part.type === 'tool-result') {
       /**
        * ⚠️ 没拿到答案的提问卡**不收进分组**：它是可点的（补答），而分组默认收起
@@ -524,12 +545,12 @@ function MessagePartsInner({
     }
     // 整轮结束：**不给 preview**（右格留白）—— 抬头这时是一句总结，不是「下一步做什么」。
     // 刻意不写成 `preview: undefined`，省得将来有人以为漏传了。
-    if (lastPlanIndex >= 0) {
+    if (lastStandaloneIndex >= 0) {
       for (let i = parts.length - 1; i >= 0; i--) {
         if (parts[i].type === 'tool-call') return { label: turnStepActivity([parts[i]]), active: false, live: false }
       }
     }
-    const doneLabel = durationMs != null && lastPlanIndex < 0 ? workDurationLabel(durationMs) : turnStepSummary(parts)
+    const doneLabel = durationMs != null && lastStandaloneIndex < 0 ? workDurationLabel(durationMs) : turnStepSummary(parts)
     return { label: doneLabel, active: false, live: false }
   }
 

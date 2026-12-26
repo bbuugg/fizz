@@ -31,6 +31,8 @@ export interface ToolRegistration {
   label?: string
   /** 消息列表工具卡的头部图标名（lucide 名称白名单，见 agent-kit 的 tool.tsx）；未知回退扳手 */
   icon?: string
+  /** 注册该工具的插件 id（`manifest.id`），供前端加载插件的工具渲染扩展 */
+  pluginId?: string
 }
 
 export interface RegisterToolOptions {
@@ -53,6 +55,12 @@ export interface RegisterToolOptions {
   label?: string
   /** 工具卡头部图标名（lucide 名称白名单，见 agent-kit 的 tool.tsx）；未知 / 不传回退扳手 */
   icon?: string
+  /**
+   * 注册该工具的插件 id（`manifest.id`）：随事件落盘供前端加载插件的工具渲染扩展。
+   * 内置插件在容器里直接挂载（不经过插件运行时）时由注册方显式提供；其它插件由
+   * `pluginRuntimeContribution` 自动补上。
+   */
+  pluginId?: string
 }
 
 /** `entries()` 的元素：解析后的胜出工具 + 它的注册信息 */
@@ -104,6 +112,7 @@ export class ToolsService extends Service {
     }
     const label = opts.label?.trim()
     const icon = opts.icon?.trim()
+    const pluginId = opts.pluginId?.trim()
     const reg: ToolRegistration = {
       name,
       tool,
@@ -112,7 +121,8 @@ export class ToolsService extends Service {
       source: opts.source ?? 'unknown',
       mutating: opts.mutating ?? false,
       ...(label ? { label } : {}),
-      ...(icon ? { icon } : {})
+      ...(icon ? { icon } : {}),
+      ...(pluginId ? { pluginId } : {})
     }
     const list = this._byName.get(name)
     if (list) list.push(reg)

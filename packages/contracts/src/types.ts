@@ -907,8 +907,8 @@ export type TodoStatus = string
 /**
  * 待办清单里的一条（Agent 自己维护、边做边更新的任务项）。
  *
- * 它是**工具结果的形状**、会随消息历史一起落盘（渲染端据此画勾选清单），
- * 不是独立存储 —— 见 `todowrite` 与 PartView 的任务清单分支。
+ * 它是**工具结果的形状**、会随消息历史一起落盘，不是独立存储；历史交接等
+ * 非界面路径也用它解析待办快照，界面渲染归提供工具的插件前端。
  */
 export interface TodoItem {
   /** 要做的事（一句话、可执行；顺序即执行顺序） */
@@ -1622,6 +1622,11 @@ export type AgentMessagePart =
       toolLabel?: string
       toolIcon?: string
       /**
+       * 注册该工具的插件 id（`manifest.id`）：供前端加载插件的工具渲染扩展。
+       * 旧历史与内置工具没有这个字段，界面落回通用卡片。
+       */
+      toolPluginId?: string
+      /**
        * **流式期**的原始入参文本（累积的模型输出，通常是**截断的** JSON）。
        *
        * 只喂渲染（写文件时能看到内容一点点变长）；完整 `tool-call` 到达时会被丢掉
@@ -1794,6 +1799,7 @@ export type DelegationStreamEvent =
       label?: string
       toolLabel?: string
       toolIcon?: string
+      toolPluginId?: string
     }
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
 
@@ -1907,6 +1913,8 @@ export type AgentStreamEvent =
       /** 插件工具声明的展示标题 / 图标名（见 AgentMessagePart 的 toolLabel / toolIcon） */
       toolLabel?: string
       toolIcon?: string
+      /** 注册该工具的插件 id（见 AgentMessagePart 的 toolPluginId） */
+      toolPluginId?: string
     }
   | {
       /**
@@ -1942,6 +1950,8 @@ export type AgentStreamEvent =
       /** 插件工具声明的展示标题 / 图标名（见 AgentMessagePart 的 toolLabel / toolIcon） */
       toolLabel?: string
       toolIcon?: string
+      /** 注册该工具的插件 id（见 AgentMessagePart 的 toolPluginId） */
+      toolPluginId?: string
     }
   | {
       type: 'tool-result'
@@ -2878,7 +2888,8 @@ export const BUILTIN_SUBAGENT_IDS: readonly string[] = ['explorer', 'reviewer', 
  * 子智能体**可以选择**的全部内置工具（设置页「可用工具」的勾选清单）。
  *
  * 不在清单里的（`browser_*`、`mcp__*`、`ask`、会话级客户端工具）本来就不属于子 run 的
- * 装配范围，列出来只会让用户勾了不生效。
+ * 装配范围，列出来只会让用户勾了不生效。插件提供的工具也不在这里：它们由父轮通用透传
+ * 给子 run，可不可用由插件自己决定。
  */
 export const SUBAGENT_TOOL_KEYS = [
   'read',
@@ -2888,8 +2899,7 @@ export const SUBAGENT_TOOL_KEYS = [
   'grep',
   'run_command',
   'skill',
-  'web_fetch',
-  'todowrite'
+  'web_fetch'
 ] as const
 export type SubagentToolKey = (typeof SUBAGENT_TOOL_KEYS)[number]
 

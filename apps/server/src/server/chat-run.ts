@@ -179,6 +179,9 @@ export function compactFrames(frames: ChatStreamFrame[]): ChatStreamFrame[] {
           ...(prevEvent.toolIcon ?? event.toolIcon
             ? { toolIcon: prevEvent.toolIcon ?? event.toolIcon }
             : {}),
+          ...(prevEvent.toolPluginId ?? event.toolPluginId
+            ? { toolPluginId: prevEvent.toolPluginId ?? event.toolPluginId }
+            : {}),
           inputTextDelta: prevEvent.inputTextDelta + event.inputTextDelta
         }
       }

@@ -55,6 +55,11 @@ export const TOOL_SEARCH_NAME = 'tool_search'
 export const TOOL_CALL_NAME = 'tool_call'
 export const DEFAULT_MIN_TOOLS = 12
 export const DEFAULT_MAX_RESULTS = 8
+/** 设置项 `searchDescription` / `callDescription` 的默认值（`plugin.json` 同一份文案） */
+export const DEFAULT_SEARCH_DESCRIPTION =
+  'Search deferred MCP tools by keywords. Returns matched tool names, descriptions and inputSchema (JSON Schema). Invoke a matched tool with `tool_call`.'
+export const DEFAULT_CALL_DESCRIPTION =
+  "Invoke a deferred MCP tool returned by `tool_search`. `name` must match a tool name from the search result; `arguments` must follow that tool's inputSchema."
 
 /** 提示词：仅在真的启用了渐进加载时注入（priority 6，排在内置提示词与 tool-intent 之后） */
 export const MCP_SEARCH_HINT = [
@@ -82,6 +87,9 @@ export interface ToolSearchState {
 interface PluginConfig {
   minTools?: unknown
   maxResults?: unknown
+  /** 工具描述（设置页 textarea）；留空回退默认 */
+  searchDescription?: unknown
+  callDescription?: unknown
 }
 
 /**
@@ -305,10 +313,9 @@ function collectMcpNames(ctx: PluginCtx, tools: Record<string, unknown>): Set<st
 }
 
 /** 常驻检索工具：返回命中工具的 name / description / serverName / inputSchema */
-function createSearchTool(state: ToolSearchState, maxResults: number) {
+function createSearchTool(state: ToolSearchState, maxResults: number, description: string) {
   return dynamicTool({
-    description:
-      'Search deferred MCP tools by keywords. Returns matched tool names, descriptions and inputSchema (JSON Schema). Invoke a matched tool with `tool_call`.',
+    description,
     inputSchema: jsonSchema({
       type: 'object',
       properties: {
@@ -343,10 +350,9 @@ function createSearchTool(state: ToolSearchState, maxResults: number) {
 }
 
 /** 常驻分发工具：按 name 找到延迟工具并真正执行，只放行延迟集合里的 MCP 工具 */
-function createCallTool(state: ToolSearchState) {
+function createCallTool(state: ToolSearchState, description: string) {
   return dynamicTool({
-    description:
-      "Invoke a deferred MCP tool returned by `tool_search`. `name` must match a tool name from the search result; `arguments` must follow that tool's inputSchema.",
+    description,
     inputSchema: jsonSchema({
       type: 'object',
       properties: {
@@ -424,14 +430,34 @@ export default {
   apply(ctx: PluginCtx, config?: PluginConfig) {
     const minTools = clampInt(config?.minTools, DEFAULT_MIN_TOOLS, 1, 100)
     const maxResults = clampInt(config?.maxResults, DEFAULT_MAX_RESULTS, 1, 20)
-
+    const searchDescription =
+      typeof config?.searchDescription === 'string' && config.searchDescription.trim()
+        ? config.searchDescription.trim()
+        : DEFAULT_SEARCH_DESCRIPTION
+    const callDescription =
+      typeof config?.callDescription === 'string' && config.callDescription.trim()
+        ? config.callDescription.trim()
+        : DEFAULT_CALL_DESCRIPTION
 
     const state: ToolSearchState = { active: false, catalog: [], deferred: {} }
 
     ctx.inject(['tools'], (c) => {
-      const meta = { priority: 0, origin: 'builtin', source: 'builtin:mcp-tool-search' }
-      c.tools.register(TOOL_SEARCH_NAME, createSearchTool(state, maxResults), meta)
-      c.tools.register(TOOL_CALL_NAME, createCallTool(state), meta)
+      const meta = {
+        priority: 0,
+        origin: 'builtin',
+        source: 'builtin:mcp-tool-search',
+        pluginId: 'mcp-tool-search'
+      }
+      c.tools.register(TOOL_SEARCH_NAME, createSearchTool(state, maxResults, searchDescription), {
+        ...meta,
+        label: '搜索工具',
+        icon: 'search'
+      })
+      c.tools.register(TOOL_CALL_NAME, createCallTool(state, callDescription), {
+        ...meta,
+        label: '调用工具',
+        icon: 'wrench'
+      })
       c.tools.decorate(async (tools) => {
         const result = await applyToolSearchDeferral(tools, {
           mcpNames: collectMcpNames(c, tools),

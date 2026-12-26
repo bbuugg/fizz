@@ -705,7 +705,9 @@ function PluginSettingRow({
           autoComplete="off"
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commitJson}
-          className="min-h-24 w-full resize-y font-mono text-sm"
+          // 固定高度 + 内部滚动：长 JSON 不把设置卡整页撑开；resize-y 允许手动拉高
+          style={{ fieldSizing: 'fixed' }}
+          className="h-32 min-h-24 w-full resize-y overflow-y-auto font-mono text-sm"
         />
       </div>
     )
@@ -814,7 +816,7 @@ function PluginSettingRow({
     return (
       <div className="space-y-3 px-3.5 py-3">
         {label}
-        {/* 多行文本在设置卡片中纵向展开，保留足够编辑空间。 */}
+        {/* 固定高度 + 内部滚动：长提示词 / 工具描述不把设置卡整页撑开；resize-y 允许手动拉高 */}
         <Textarea
           variant="muted"
           value={draft}
@@ -824,7 +826,8 @@ function PluginSettingRow({
           autoComplete="off"
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
-          className="min-h-24 w-full resize-y text-sm"
+          style={{ fieldSizing: 'fixed' }}
+          className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
         />
       </div>
     )

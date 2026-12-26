@@ -27,6 +27,22 @@
       "max": 20,
       "integer": true,
       "description": "tool_search 一次最多返回几个匹配工具（默认 8）"
+    },
+    {
+      "id": "searchDescription",
+      "title": "tool_search 工具描述",
+      "description": "模型看到的 tool_search 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Search deferred MCP tools by keywords. Returns matched tool names, descriptions and inputSchema (JSON Schema). Invoke a matched tool with `tool_call`."
+    },
+    {
+      "id": "callDescription",
+      "title": "tool_call 工具描述",
+      "description": "模型看到的 tool_call 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Invoke a deferred MCP tool returned by `tool_search`. `name` must match a tool name from the search result; `arguments` must follow that tool's inputSchema."
     }
   ],
   "i18n": {
@@ -36,7 +52,11 @@
       "settings.minTools.title": "Activation threshold (MCP tool count)",
       "settings.minTools.description": "Progressive loading activates only when the session has at least this many MCP tools; below it all tools are listed directly and tool_search / tool_call are not mounted",
       "settings.maxResults.title": "Max search results per query",
-      "settings.maxResults.description": "Maximum number of matching tools returned by one tool_search call (default 8)"
+      "settings.maxResults.description": "Maximum number of matching tools returned by one tool_search call (default 8)",
+      "settings.searchDescription.title": "tool_search tool description",
+      "settings.searchDescription.description": "The tool_search tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
+      "settings.callDescription.title": "tool_call tool description",
+      "settings.callDescription.description": "The tool_call tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn."
     }
   }
 }

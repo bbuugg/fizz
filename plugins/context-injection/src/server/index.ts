@@ -67,6 +67,8 @@ interface ContextInjectConfig {
   globalMemoryIndex?: boolean
   globalMemoryMaxChars?: number
   allowGlobalWrite?: boolean
+  /** memory 工具描述（设置页 textarea）；留空回退默认（并保留只读 / 仅全局等动态补充） */
+  memoryDescription?: string
 }
 
 /**
@@ -135,7 +137,7 @@ export default {
     const projectRoot = (c: PluginCtx) =>
       c.workspace.remote || resolve(c.workspace.path) === resolve(home) ? undefined : c.workspace.path
     ctx.inject(['tools', 'workspace'], c => {
-      c.tools.register('memory', memoryTool(home, () => projectRoot(c), config?.allowGlobalWrite !== false), {
+      c.tools.register('memory', memoryTool(home, () => projectRoot(c), config?.allowGlobalWrite !== false, config?.memoryDescription), {
         source: 'context-injection',
         mutating: isMemoryMutation,
         label: '读写记忆',

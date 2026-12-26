@@ -86,6 +86,8 @@ interface WecomConfig {
   defaultMentions?: string
   notifyOnFinish?: boolean
   notifyOnWait?: boolean
+  /** notify 工具描述（设置页 textarea）；留空回退默认 */
+  notifyDescription?: string
 }
 
 interface WecomSettings {
@@ -96,6 +98,7 @@ interface WecomSettings {
   notifyOnFinish: boolean
   /** 等审批 / 等回答自动推送（默认开：错过审批的代价更高） */
   notifyOnWait: boolean
+  notifyDescription: string
 }
 
 /** 取配置值：只去首尾空白，空串当「没配」 */
@@ -118,7 +121,13 @@ function readSettings(config?: WecomConfig): WecomSettings {
       : [],
     // 缺省口径与 UI 上的 default 保持一致：完成通知默认关，等待通知默认开
     notifyOnFinish: config?.notifyOnFinish === true,
-    notifyOnWait: config?.notifyOnWait !== false
+    notifyOnWait: config?.notifyOnWait !== false,
+    notifyDescription:
+      pick(config?.notifyDescription) ||
+      '往企业微信群推一条消息（群机器人 webhook）。用在「人不在电脑前、但这件事需要立刻知道」的场景：' +
+        '后台任务跑完、巡检发现 CVE、构建失败、需要人工介入的卡点。' +
+        'msgtype 默认 markdown（支持标题 / 粗体 / 行内代码），正文超长会自动截断。' +
+        '⚠️ 消息发出去就收不回来了，且群里的每个人都会看到 —— 别拿它当「给自己留个备注」。'
   }
 }
 
@@ -404,11 +413,7 @@ export default {
       c.tools.register(
         'notify',
         tool({
-          description:
-            '往企业微信群推一条消息（群机器人 webhook）。用在「人不在电脑前、但这件事需要立刻知道」的场景：' +
-            '后台任务跑完、巡检发现 CVE、构建失败、需要人工介入的卡点。' +
-            'msgtype 默认 markdown（支持标题 / 粗体 / 行内代码），正文超长会自动截断。' +
-            '⚠️ 消息发出去就收不回来了，且群里的每个人都会看到 —— 别拿它当「给自己留个备注」。',
+          description: settings.notifyDescription,
           inputSchema: z.object({
             content: z.string().describe('消息正文（markdown）。想 @ 人就在正文里写 <@userid> 或 <@all>'),
             title: z

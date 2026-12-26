@@ -14,6 +14,12 @@ export type PluginClientLanguage = 'zh' | 'en'
 /** 插件自己的词典：按语言分桶，key 只要求插件内部唯一 */
 export type PluginMessages = Partial<Record<PluginClientLanguage, Record<string, string>>>
 
+/** 插件的多语言上下文（`ctx.i18n`；插件前端与工具渲染扩展共用） */
+export interface PluginClientI18n {
+  language: PluginClientLanguage
+  t: (key: string, vars?: Record<string, string | number>) => string
+}
+
 function interpolate(template: string, vars?: Record<string, string | number>): string {
   if (!vars) return template
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>

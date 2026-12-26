@@ -9,6 +9,7 @@ import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz
 import { appendPartDelta, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
 import { t } from '@fizz/i18n'
 import { toolDisplayOf, toolDisplayAdapterIdOf } from './tool-display-adapters'
+import { pluginToolSummaryOf, pluginToolTitleOf } from './plugin-tool-views'
 
 /**
  * 这条文本 part 是不是**一条错误**（见 `ERROR_TEXT_PREFIX` 的注释）。
@@ -183,7 +184,8 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           inputText: event.inputTextDelta,
           ...(event.label ? { label: event.label } : {}),
           ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
-          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
+          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {}),
+          ...(event.toolPluginId ? { toolPluginId: event.toolPluginId } : {})
         })
         return next
       }
@@ -201,7 +203,10 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         // 步骤标题可能每一帧都在变（模型还没写完整句）：有就给最新的
         ...(event.label ? { label: event.label } : {}),
         ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
-        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {}),
+        ...(event.toolPluginId || call.toolPluginId
+          ? { toolPluginId: event.toolPluginId ?? call.toolPluginId }
+          : {})
       }
       return next
     }
@@ -316,7 +321,8 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           ...(event.title ? { title: event.title } : {}),
           ...(event.label ? { label: event.label } : {}),
           ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
-          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
+          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {}),
+          ...(event.toolPluginId ? { toolPluginId: event.toolPluginId } : {})
         })
         return next
       }
@@ -350,7 +356,10 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         // 步骤标题（插件 `tool:annotate`）：后到的覆盖
         ...(event.label || call.label ? { label: event.label ?? call.label } : {}),
         ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
-        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {}),
+        ...(event.toolPluginId || call.toolPluginId
+          ? { toolPluginId: event.toolPluginId ?? call.toolPluginId }
+          : {})
       } as AgentMessagePart
       return next    }
     case 'tool-result': {
@@ -615,8 +624,6 @@ export const TOOL_LABELS: Record<string, string> = {
   read_terminal_output: '读取终端输出',
   send_keys: '发送按键',
   list_terminal_sessions: '列出终端会话',
-  // Agent 维护的任务清单（`todo` 是 2026-11 之前的旧名，界面不再兼容）
-  todowrite: '更新待办清单',
   // 全局只读工具：不依赖工作区，任何会话（含未绑定目录的「任务」会话）都可用
   web_fetch: '抓取网页',
   screenshot: '网页截图',
@@ -631,10 +638,7 @@ export const TOOL_LABELS: Record<string, string> = {
   task_list: '查看后台任务',
   task_wait: '等待后台任务',
   // 提前结束一条后台任务（子智能体 / 后台命令）
-  task_cancel: '停止后台任务',
-  // MCP 工具渐进加载（内置插件 mcp-tool-search）：模型按需搜出被延迟的 MCP 工具并分发调用
-  tool_search: '查找工具',
-  tool_call: '调用工具'
+  task_cancel: '停止后台任务'
 }
 
 /** ACP agent 不给 name 时的占位工具名（与 @fizz/acp 的 acp.ts 里 ACP_UNNAMED_TOOL 一致） */
@@ -736,16 +740,19 @@ export function toolCardHead(
   const adaptedLabel = toolDisplayOf(part).label
   // 插件工具注册时声明的展示标题（ctx.tools.register 的 label）：它比内置表 / 原工具名更贴切
   const pluginLabel = typeof part.toolLabel === 'string' ? part.toolLabel.trim() : ''
+  const step = typeof part.label === 'string' ? part.label.trim() : ''
+  // 插件前端工具视图提供的标题兜底 / 摘要（如计划快照）；没有插件就什么也不加
+  const pluginTitle = step ? undefined : pluginToolTitleOf(part)
   const label = delegationName
     ? t('子智能体 · {name}', { name: delegationName })
-    : adaptedLabel ?? (pluginLabel || toolTitleForPart(part))
-  const step = typeof part.label === 'string' ? part.label.trim() : ''
+    : pluginTitle || adaptedLabel || (pluginLabel || toolTitleForPart(part))
   const kind = {
     ...(acpKind ? { acpKind } : {}),
     ...(toolIcon ? { toolIcon } : {})
   }
-  if (!step) return detail ? { title: label, detail, ...kind } : { title: label, ...kind }
-  const extra = detail?.trim()
+  const effectiveDetail = detail ?? pluginToolSummaryOf(part)
+  if (!step) return effectiveDetail ? { title: label, detail: effectiveDetail, ...kind } : { title: label, ...kind }
+  const extra = effectiveDetail?.trim()
   return extra
     ? { title: step, detail: `${label} · ${extra}`, ...kind }
     : { title: step, detail: label, ...kind }
@@ -781,7 +788,7 @@ function oneLine(text: string): string {
  * 工具调用的**主入参明细**：命令 / 路径 / 搜索词 / 派活 prompt（一行）。
  *
  * 与 `ToolHeader` 的 `detail` 是两个用途：那个是卡片自己的明细位，由 `PartView` 按分支
- * 各算各的（todowrite 是「1/5 tasks」这种摘要）；这里只服务过程分组抬头右侧——
+ * 各算各的（插件工具可由前端 `tools[name].summary` 提供）；这里只服务过程分组抬头右侧——
  * 要求各工具口径一致，而且**入参还在流式生成时也认得**（`input` 还没收口，只能从
  * `inputText` 的半截 JSON 里抠）。
  *
@@ -790,6 +797,9 @@ function oneLine(text: string): string {
 export function toolDetailOf(part: ToolCallPart): string | undefined {
   const display = toolDisplayOf(part)
   if (display.detail) return display.detail
+  // 插件前端声明的摘要（如待办进度）优先于通用兜底
+  const pluginSummary = part.inputText ? undefined : pluginToolSummaryOf(part)
+  if (pluginSummary) return oneLine(pluginSummary)
   if (part.inputText && display.previewDetailFields?.length) {
     for (const key of display.previewDetailFields) {
       const value = partialJsonString(part.inputText, key)

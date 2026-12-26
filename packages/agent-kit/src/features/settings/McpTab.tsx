@@ -669,6 +669,8 @@ export function McpTab({
                   placeholder={tr('环境变量（K=V 每行一个，可留空）') + '\nAPI_KEY=...'}
                   value={mcpEnv}
                   onChange={(e) => setMcpEnv(e.target.value)}
+                  style={{ fieldSizing: 'fixed' }}
+                  className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
                 />
               </>
             ) : (
@@ -747,6 +749,8 @@ export function McpTab({
                     placeholder={tr('请求头（K=V 每行一个，可留空）') + '\nAuthorization=Bearer ...'}
                     value={mcpHeaders}
                     onChange={(e) => setMcpHeaders(e.target.value)}
+                    style={{ fieldSizing: 'fixed' }}
+                    className="h-32 min-h-24 w-full resize-y overflow-y-auto text-sm"
                   />
                 )}
               </>
