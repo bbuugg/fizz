@@ -13,6 +13,8 @@ import { sftpService } from './sftp'
 
 describe('SFTP 文件列表修改时间', () => {
   const readdir = vi.fn()
+  const stat = vi.fn()
+  const unlink = vi.fn()
   const lstat = vi.fn()
   const createWriteStream = vi.fn()
 
@@ -21,7 +23,7 @@ describe('SFTP 文件列表修改时间', () => {
     mocks.resolveHost.mockReturnValue({ username: 'u', host: 'example.com' })
     const client = Object.assign(new EventEmitter(), {
       sftp: (cb: (err: Error | undefined, sftp: SFTPWrapper) => void) => {
-        cb(undefined, { readdir, lstat, createWriteStream } as unknown as SFTPWrapper)
+        cb(undefined, { readdir, lstat, stat, unlink, createWriteStream } as unknown as SFTPWrapper)
       }
     })
     mocks.connect.mockResolvedValue({ client, dispose: vi.fn() })
@@ -69,6 +71,23 @@ describe('SFTP 文件列表修改时间', () => {
       cb(undefined, { mtime, size: 0, isDirectory: () => false, isSymbolicLink: () => false })
     })
     expect((await sftpService.list('host', '/srv'))[0]?.mtime).toBe(0)
+  })
+
+  it('目录链接显示文件夹角标，但递归下载不能把它当成真实子目录', async () => {
+    lstat.mockImplementation((_path, cb) => cb(null, { isDirectory: () => false, isSymbolicLink: () => true }))
+    stat.mockImplementation((_path, cb) => cb(null, { isDirectory: () => true }))
+    const [entry] = await sftpService.list('host', '/srv', true)
+    expect(entry).toMatchObject({ isDir: false, isSymlink: true, linkInfo: { state: 'ok', isDir: true } })
+  })
+
+  it('SFTP 面板和远端工作区删除目录软链接时只 unlink，不遍历目标', async () => {
+    lstat.mockImplementation((_path, cb) => cb(null, { isDirectory: () => false, isSymbolicLink: () => true }))
+    unlink.mockImplementation((_path, cb) => cb(null))
+    await sftpService.remove('host', '/srv/alias')
+    await sftpService.removePath('host', '/srv/alias', { recursive: true })
+    expect(unlink).toHaveBeenCalledTimes(2)
+    expect(unlink).toHaveBeenCalledWith('/srv/alias', expect.any(Function))
+    expect(readdir).not.toHaveBeenCalled()
   })
 
   it('单条属性查询失败仍返回条目，不伪造修改时间', async () => {

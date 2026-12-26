@@ -277,6 +277,7 @@ export interface WorkspaceStat {
 export interface WorkspaceDirEntry {
   name: string
   type: WorkspaceEntryType
+  nlink?: number
   /** 文件大小（拿不到时缺省；目录不填） */
   size?: number
 }
@@ -418,6 +419,7 @@ export interface WorkspaceBackend {
   resolve(p: string): string
   /** 将符号链接展开到真实路径；需要读取并对外发送文件时再次检查工作区边界。 */
   realpath?(p: string): Promise<string>
+  readlink?(p: string): Promise<string>
   rel(abs: string): string
   join(...parts: string[]): string
   dirname(p: string): string

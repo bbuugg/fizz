@@ -32,6 +32,7 @@ import type { SftpEntry } from '@fizz/contracts/agent-api'
 import { appLog } from '@fizz/workspace'
 import { domain } from '../state'
 import { connectWithJumps } from './connect'
+import { linkFailure } from '../file-manager/links'
 import { appendFlagsFor } from './sftp-chunk'
 
 /** ssh2 的 readdir 回调项（库里的类型没导出，这里按实际字段收窄一份） */
@@ -247,7 +248,16 @@ class SftpService {
       return await call<string>((cb) => entry.sftp.realpath(target, cb as never))
     } catch (err) {
       this.touch(entry)
-      throw new Error(`解析远端路径失败：${err instanceof Error ? err.message : String(err)}`)
+      throw new Error(`解析远端路径失败：${err instanceof Error ? err.message : String(err)}`, { cause: err })
+    }
+  }
+
+  async readlink(hostId: string, path: string): Promise<string> {
+    const entry = await this.acquire(hostId)
+    try {
+      return await call<string>((cb) => entry.sftp.readlink(path, cb as never))
+    } finally {
+      this.touch(entry)
     }
   }
 
@@ -561,7 +571,7 @@ class SftpService {
    * 排序在服务端做（目录优先、各自按名）而不是交给两端各排一次：web 与 desktop 的
    * `localeCompare` 行为不一定一致，放一处才能保证两边看到的顺序相同。
    */
-  async list(hostId: string, rawPath: string): Promise<SftpEntry[]> {
+  async list(hostId: string, rawPath: string, withLinkTypes = false): Promise<SftpEntry[]> {
     const entry = await this.acquire(hostId)
     const path = normalizeSftpPath(rawPath)
     try {
@@ -571,7 +581,17 @@ class SftpService {
           const full = joinSftpPath(path, item.filename)
           try {
             const st = await call<Stats>((cb) => entry.sftp.lstat(full, cb as never))
+            let linkInfo: SftpEntry['linkInfo']
+            if (withLinkTypes && st.isSymbolicLink()) {
+              try {
+                const target = await call<Stats>((cb) => entry.sftp.stat(full, cb as never))
+                linkInfo = { state: 'ok', isDir: target.isDirectory() }
+              } catch (err) {
+                linkInfo = { state: linkFailure(err) }
+              }
+            }
             return {
+              ...(linkInfo ? { linkInfo } : {}),
               name: item.filename,
               path: full,
               isDir: st.isDirectory(),

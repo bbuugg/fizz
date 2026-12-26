@@ -1075,7 +1075,27 @@ export interface AgentChatMessage {
 }
 
 /** 工作区目录项（文件树用；`path` 相对工作区根、统一 '/' 分隔） */
-export interface AgentFsEntry {
+export type FileLinkKind = 'symlink' | 'lnk' | 'url'
+export interface FileLinkInfo {
+  state: 'ok' | 'missing' | 'denied' | 'loop' | 'outside' | 'unknown' | 'unverified'
+  /** 展示 / 复制用；不可直接交给文件操作。 */
+  target?: string
+  /** 仅已验证目标提供，工作区为相对路径，文件管理器为绝对路径。 */
+  path?: string
+  isDir?: boolean
+  size?: number
+}
+
+export interface LocalLinkMetadata {
+  /** 普通文件有多个硬链接时才填。 */
+  nlink?: number
+  /** Win32 已确认是目录联接；无法确认时按符号链接展示。 */
+  junction?: boolean
+}
+
+export interface AgentFsEntry extends LocalLinkMetadata {
+  isLink?: boolean
+  linkInfo?: FileLinkInfo
   name: string
   path: string
   type: 'file' | 'dir'

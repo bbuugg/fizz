@@ -39,6 +39,23 @@ beforeEach(() => {
 
 const request = (query: string) => GET(new Request(`http://localhost/api/workspaces/ws/files?${query}`), { params: Promise.resolve({ id: 'ws' }) })
 
+it('文件树跟随目录软链时保留链接身份，断链和根外链接不能展开', async () => {
+  Object.assign(state.backend, {
+    root: '/ws', kind: 'remote', dirname: posix.dirname,
+    readDir: async () => ['alias', 'broken', 'outside'].map(name => ({ name, type: 'symlink' })),
+    realpath: async (p: string) => {
+      if (p === '/ws/broken') throw Object.assign(new Error(), { code: 2 })
+      return p === '/ws/alias' ? '/ws/data' : p === '/ws/outside' ? '/elsewhere' : p
+    }
+  })
+  const response = await request('dir=')
+  expect((await response.json()).entries).toMatchObject([
+    { path: 'alias', type: 'dir', isLink: true, linkInfo: { path: 'data', state: 'ok' } },
+    { path: 'broken', type: 'file', isLink: true, linkInfo: { state: 'missing' } },
+    { path: 'outside', type: 'file', isLink: true, linkInfo: { state: 'outside' } }
+  ])
+})
+
 describe('工作区目录 ZIP', () => {
   it.each([false, true])('被忽略的根目录不再假成功返回空 ZIP，remote=%s', async (remote) => {
     state.remote = remote

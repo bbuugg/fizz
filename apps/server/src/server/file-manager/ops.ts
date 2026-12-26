@@ -49,8 +49,7 @@ function isInside(root: string, candidate: string): boolean {
 /**
  * 复制一条路径到目录 `to`（递归）。
  *
- * `fs.cp` 从 Node 16.7 起就有，`verbatimSymlinks: false` 是默认值 —— 链接按**内容**复制，
- * 复制出来的不是指向原处的第二个链接（对「拷一份走」这个用途更符合直觉）。
+ * 保留相对链接原文，避免复制整棵目录后内部链接仍指向原目录。
  */
 async function copyPath(from: string, to: string): Promise<string> {
   const target = join(to, baseNameOf(from))
@@ -58,7 +57,7 @@ async function copyPath(from: string, to: string): Promise<string> {
   if (isInside(from, target)) throw new ConflictError('不能把一个目录复制到它自己里面')
   if (await exists(target)) throw new ConflictError(`目标里已经有同名的「${baseNameOf(from)}」`)
   await fs.mkdir(to, { recursive: true })
-  await fs.cp(from, target, { recursive: true, errorOnExist: true, force: false })
+  await fs.cp(from, target, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false })
   return target
 }
 
@@ -78,7 +77,7 @@ async function movePath(from: string, to: string): Promise<string> {
     await fs.rename(from, target)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    await fs.cp(from, target, { recursive: true, errorOnExist: true, force: false })
+    await fs.cp(from, target, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false })
     await fs.rm(from, { recursive: true, force: true })
   }
   return target

@@ -8,6 +8,7 @@
  * - **删除即永久**：SFTP 没有回收站，`canTrash` 不设。
  * - **上传进度归传输徽标**：`runUpload` 的进度在状态栏，不往面板底部再画一条。
  */
+import { t } from '@fizz/i18n'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { runDownload, runUpload } from '@fizz/agent-kit/shared/lib/file-transfer/engine'
@@ -35,6 +36,7 @@ function toEntry(entry: SftpEntry): BrowserEntry {
     size: entry.size,
     mtime: entry.mtime,
     isLink: entry.isSymlink === true,
+    linkInfo: entry.linkInfo,
     hidden: entry.name.startsWith('.'),
     mode: entry.mode,
     uid: entry.uid,
@@ -67,7 +69,7 @@ export function createSftpBrowserSource(
 
   /** 递归下载整个远端文件夹（逐文件走 `runDownload` + blob sink，浏览器不能一次存目录） */
   const downloadDir = async (entry: BrowserEntry): Promise<void> => {
-    const count = { ok: 0, fail: 0 }
+    const count = { ok: 0, fail: 0, skipped: 0 }
     const walk = async (remotePath: string, relPrefix: string): Promise<void> => {
       let list: SftpEntry[]
       try {
@@ -79,6 +81,10 @@ export function createSftpBrowserSource(
       }
       for (const child of list) {
         if (isDotEntry(child.name)) continue
+        if (child.isSymlink) {
+          count.skipped++
+          continue
+        }
         const rel = relPrefix ? `${relPrefix}/${child.name}` : child.name
         if (child.isDir) {
           await walk(child.path, rel)
@@ -99,12 +105,14 @@ export function createSftpBrowserSource(
     }
     toast.info(`开始下载文件夹「${entry.name}」…`)
     await walk(entry.path, '')
+    if (count.skipped) toast.info(`${t('目录下载已跳过符号链接')}：${count.skipped}`)
     if (count.ok) toast.success(`文件夹「${entry.name}」已下载 ${count.ok} 个文件`)
-    else if (!count.fail) toast.info(`文件夹「${entry.name}」是空的`)
+    else if (!count.fail && !count.skipped) toast.info(`文件夹「${entry.name}」是空的`)
   }
 
   const source: BrowserSource = {
     key: `sftp:${host.id}`,
+    inspectLink: (path, kind) => api().fileLink(path, kind, { hostId: host.id }),
 
     startPath: realpath,
 
@@ -142,6 +150,10 @@ export function createSftpBrowserSource(
 
     download: async (entries) => {
       for (const entry of entries) {
+        if (entry.isLink && entry.linkInfo?.isDir) {
+          toast.info(t('请打开链接目标后再下载目录'))
+          continue
+        }
         if (entry.isDir) {
           await downloadDir(entry)
           continue

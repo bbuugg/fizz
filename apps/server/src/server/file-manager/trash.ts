@@ -20,17 +20,11 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { FmTrashItem } from '@fizz/contracts/agent-api'
+import { localLinkMetadata } from './links'
 import { baseNameOf, isInsideTrash, trashRoot } from './paths'
 
 /** `meta.json` 的形状（只在本模块内用，不对浏览器暴露） */
-interface TrashMeta {
-  id: string
-  name: string
-  originalPath: string
-  deletedAt: number
-  isDir: boolean
-  size: number
-}
+type TrashMeta = FmTrashItem
 
 function itemDir(id: string): string {
   return join(trashRoot(), id)
@@ -63,6 +57,7 @@ export async function moveToTrash(abs: string): Promise<string> {
   if (isInsideTrash(abs)) throw new Error('不能把回收站自己删掉')
   const stat = await fs.lstat(abs)
   const isDir = stat.isDirectory()
+  const metadata = await localLinkMetadata(abs, stat)
   const name = baseNameOf(abs)
   const id = randomUUID()
   const dataDir = join(itemDir(id), 'data')
@@ -73,7 +68,7 @@ export async function moveToTrash(abs: string): Promise<string> {
     await fs.rename(abs, dest)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    await fs.cp(abs, dest, { recursive: true, force: false, errorOnExist: true })
+    await fs.cp(abs, dest, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })
     await fs.rm(abs, { recursive: true, force: true })
   }
 
@@ -83,6 +78,8 @@ export async function moveToTrash(abs: string): Promise<string> {
     originalPath: abs,
     deletedAt: Date.now(),
     isDir,
+    isLink: stat.isSymbolicLink(),
+    ...metadata,
     size: isDir ? 0 : Number(stat.size) || 0
   }
   await fs.writeFile(metaPath(id), JSON.stringify(meta, null, 2), 'utf8')
@@ -114,6 +111,9 @@ export async function listTrash(): Promise<FmTrashItem[]> {
       originalPath: meta.originalPath,
       deletedAt: meta.deletedAt,
       isDir: meta.isDir,
+      isLink: meta.isLink ?? await fs.lstat(payloadOf(id, meta.name)).then(s => s.isSymbolicLink(), () => false),
+      junction: meta.junction,
+      nlink: meta.nlink,
       size: meta.size
     })
   }
@@ -152,7 +152,7 @@ export async function restoreFromTrash(id: string): Promise<string> {
     await fs.rename(from, dest)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    await fs.cp(from, dest, { recursive: true, force: false, errorOnExist: true })
+    await fs.cp(from, dest, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })
     await fs.rm(from, { recursive: true, force: true })
   }
   // 本体已经搬走，整个条目目录一起清掉（meta 也跟着走）

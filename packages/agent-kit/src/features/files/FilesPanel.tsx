@@ -170,6 +170,8 @@ import { useTabScroll } from '@fizz/agent-kit/shared/hooks/use-tab-scroll'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 // 只有要区分「409 = 同名冲突」这一种错误，才需要摸到 api 层的错误类型
 import { ApiError } from '@fizz/agent-client/api'
+import { actionLabels, LinkDialog, runLinkAction, type LinkAction } from '../file-browser/LinkIcon'
+import { linkKind, repeatsAncestor } from '../file-browser/file-link'
 import { FileTypeIcon, TreeRow, type TouchHandlers } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { ContentSearchResults } from '@fizz/agent-kit/features/files/ContentSearchResults'
 import { FileNameSearchResults } from '@fizz/agent-kit/features/files/FileNameSearchResults'
@@ -618,6 +620,7 @@ export function FilesPanel({
   const [mobileMenuEntry, setMobileMenuEntry] = useState<AgentFsEntry | null>(null)
 
   // ---- 删除确认弹窗（支持多选，空数组 = 关着）----
+  const [linkEntry, setLinkEntry] = useState<AgentFsEntry | null>(null)
   const [deletingEntries, setDeletingEntries] = useState<AgentFsEntry[]>([])
 
   // ---- 粘贴确认弹窗----
@@ -854,7 +857,10 @@ export function FilesPanel({
           entries: result.entries.map((entry) => ({
             name: entry.name,
             path: entry.path,
-            isDir: entry.type === 'dir'
+            isDir: entry.type === 'dir',
+            isLink: entry.isLink,
+            junction: entry.junction,
+            linkInfo: entry.linkInfo
           }))
         }
       },
@@ -1268,6 +1274,7 @@ export function FilesPanel({
     setSelection([])
     anchorPathRef.current = null
     setMobileMenuEntry(null)
+    setLinkEntry(null)
     setDeletingEntries([])
     setPastingDir(null)
     setNameDialog(null)
@@ -1933,6 +1940,21 @@ export function FilesPanel({
     setSelection([entry])
     anchorPathRef.current = entry.path
     // 只有普通点击才展开目录 / 打开文件；Ctrl、Shift 是在挑东西，不该顺带把目录展开
+    if (fsSource?.inspectLink && linkKind(entry) && entry.linkInfo?.state !== 'ok') {
+      setLinkEntry(entry)
+      return
+    }
+    if (entry.isLink && entry.type === 'dir' && !dirs[entry.path]?.open) {
+      const ancestors: AgentFsEntry[] = []
+      for (let path = parentDirOf(entry.path); path; path = parentDirOf(path)) {
+        const item = dirs[parentDirOf(path)]?.entries?.find(e => e.path === path)
+        if (item) ancestors.push(item)
+      }
+      if (repeatsAncestor(entry, ancestors)) {
+        toast.error(t('循环链接'))
+        return
+      }
+    }
     if (entry.type === 'dir') {
       toggleDir(entry.path)
       return
@@ -2110,13 +2132,35 @@ export function FilesPanel({
    * 标签上带「N 项」让用户看清这一下会动多少东西；「新建」只在单独选中一个目录时给，
    * 多选时不知道该往哪个目录里建。下载 / 定位同理只给**单个文件**：目录打包成 zip 没做。
    */
+  const runLink = (entry: AgentFsEntry, action: LinkAction) => {
+    if (!fsSource?.inspectLink) return
+    void runLinkAction(entry, fsSource.inspectLink, action, (info, locate) => {
+      setLinkEntry(null)
+      if (locate || info.isDir) {
+        void revealInTree(info.path, info.isDir ? 'dir' : 'file').then(() => {
+          if (!locate && info.isDir && !dirs[info.path]?.open) loadDir(info.path)
+        })
+        return
+      }
+      void doOpen({ name: info.path.split('/').pop()!, path: info.path, type: 'file' })
+      if (singlePane) setPane('file')
+      onOpenFile?.()
+    }, t)
+  }
+
   const menuActionsOf = (entry: AgentFsEntry): MenuAction[] => {
     const targets = targetsOf(entry)
     const n = targets.length
     const bulk = n > 1
     /** 「复制绝对路径」的拼接方（来源没提供 = 这个入口不渲染，见 `FilesSource.absolutePath`） */
     const absolutePathOf = fsSource?.absolutePath
+    const kind = linkKind(entry)
+    const actions: LinkAction[] = kind === 'url' ? ['open', 'copy'] : ['open', 'locate', 'copy']
     return [
+      ...(!bulk && kind && fsSource?.inspectLink ? [
+        ...actions.map(action => ({ label: t(actionLabels[action]), icon: <FileSymlink className="size-4" />, run: () => runLink(entry, action) })),
+        { label: t('链接属性'), icon: <FileSymlink className="size-4" />, run: () => setLinkEntry(entry) }
+      ] : []),
       ...(!bulk && onInsertFile
         ? [
             {
@@ -2284,7 +2328,7 @@ export function FilesPanel({
           ]
         : []),
       {
-        label: bulk ? t('删除 {count} 项', { count: n }) : t('删除'),
+        label: bulk ? t('删除 {count} 项', { count: n }) : kind ? t('删除链接…') : t('删除'),
         icon: <Trash2 className="size-4" />,
         danger: true,
         run: () => handleDelete(targets)
@@ -2379,6 +2423,8 @@ export function FilesPanel({
 
     const body = (
       <TreeRow
+        entry={entry}
+        inspect={fsSource?.inspectLink}
         data-tree-path={entry.path}
         depth={depth}
         name={entry.name}
@@ -3398,6 +3444,8 @@ export function FilesPanel({
           refresh()
         }}
       />
+      {linkEntry && fsSource?.inspectLink && <LinkDialog entry={linkEntry} inspect={fsSource.inspectLink}
+        close={() => setLinkEntry(null)} run={action => runLink(linkEntry, action)} />}
       <FilesPanelOverlays
         mobileMenuEntry={mobileMenuEntry}
         menuActionsOf={menuActionsOf}

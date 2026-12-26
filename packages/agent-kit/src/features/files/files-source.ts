@@ -28,6 +28,7 @@ import type { FsContentSearchResult, FsListResult, FsSearchResult } from '@fizz/
  * web 宿主只有 `download`。
  */
 export interface FilesSource {
+  inspectLink?: import('../file-browser/file-link').InspectLink
   /** 根目录显示名（工作区名 / 容器工作区） */
   rootLabel: string
   /**
@@ -200,6 +201,7 @@ export function workspaceSource(getApp: () => AgentApp | undefined, workspaceId:
   return {
     rootLabel: getApp()?.workspaces.find((w) => w.id === workspaceId)?.name ?? '',
     // 只有这个来源支持「连被忽略的一起列」—— 忽略规则是工作区列表接口自己施加的
+    inspectLink: (path, kind) => getApp()?.api?.fileLink(path, kind, { workspaceId }) ?? Promise.reject(new Error(t('未连接'))),
     list: (dir, includeIgnored) =>
       getApp()?.listWorkspaceFiles(workspaceId, dir, includeIgnored) ??
       Promise.resolve<FsListResult>({ entries: [] }),

@@ -1,3 +1,5 @@
+import { LinkIcon } from '../file-browser/LinkIcon'
+import type { InspectLink, LinkEntry } from '../file-browser/file-link'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { treeIndent } from '@fizz/agent-kit/shared/lib/tree-indent'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -66,6 +68,7 @@ export function FileTypeIcon({
  * Radix ContextMenuTrigger 的合成 props 必须透传到真实 DOM，右键菜单才能工作。
  */
 export function TreeRow({
+  entry, inspect,
   depth,
   name,
   isDir,
@@ -79,6 +82,8 @@ export function TreeRow({
   cut,
   ...rest
 }: {
+  entry?: LinkEntry
+  inspect?: InspectLink
   depth: number
   name: string
   isDir: boolean
@@ -122,12 +127,14 @@ export function TreeRow({
         {isDir ? (
           <>
             {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-            {open ? <FolderOpen className="size-4 shrink-0 text-primary/80" /> : <Folder className="size-4 shrink-0 text-primary/80" />}
+            <LinkIcon entry={entry} inspect={inspect}>
+              {open ? <FolderOpen className="size-4 shrink-0 text-primary/80" /> : <Folder className="size-4 shrink-0 text-primary/80" />}
+            </LinkIcon>
           </>
         ) : (
           <>
             <span className="w-3.5 shrink-0" />
-            <FileTypeIcon name={name} />
+            <LinkIcon entry={entry} inspect={inspect}><FileTypeIcon name={name} /></LinkIcon>
           </>
         )}
         <span className="min-w-0 flex-1 truncate">{name}</span>

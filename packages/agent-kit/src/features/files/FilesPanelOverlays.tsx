@@ -11,6 +11,7 @@ import {
   DialogTitle
 } from '@fizz/ui/dialog'
 import { ActionDrawer, ActionDrawerContent, ActionDrawerItem } from '@fizz/ui/action-drawer'
+import { linkKind } from '../file-browser/file-link'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentFsEntry } from '@fizz/contracts/agent-api'
 import type { Clipboard, MenuAction, NameDialogText } from '@fizz/agent-kit/features/files/files-panel-types'
@@ -129,6 +130,7 @@ export function FilesPanelOverlays({
             <DialogTitle>
               {deletingEntries.length > 1
                 ? t('删除这 {count} 项？', { count: deletingEntries.length })
+                : deletingEntries[0] && linkKind(deletingEntries[0]) ? t('删除链接？')
                 : t('删除{kind}？', { kind: deletingEntries[0]?.type === 'dir' ? t('文件夹') : t('文件') })}
             </DialogTitle>
             <DialogDescription>
@@ -137,6 +139,8 @@ export function FilesPanelOverlays({
                     names: deletingEntries.slice(0, 5).map((entry) => `「${entry.name}」`).join(t('、')),
                     more: deletingEntries.length > 5 ? t(' 等 {count} 项', { count: deletingEntries.length }) : ''
                   })
+                : deletingEntries[0] && linkKind(deletingEntries[0])
+                  ? `${deletingEntries[0].name} · ${t('仅移除链接，不会删除它指向的文件或文件夹。')}`
                 : t('「{name}」{suffix}将被永久删除，无法恢复。', {
                     name: deletingEntries[0]?.name ?? '',
                     suffix: deletingEntries[0]?.type === 'dir' ? t('及其全部子内容') : ''

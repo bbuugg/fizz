@@ -17,6 +17,8 @@ import {
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
+import { LinkIcon } from '@fizz/agent-kit/features/file-browser/LinkIcon'
+import { isBrowseDirectory, type LinkEntry } from '@fizz/agent-kit/features/file-browser/file-link'
 import type { BrowserSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { dirOf, trimSep } from '@fizz/agent-kit/features/file-browser/paths'
 
@@ -27,9 +29,7 @@ function messageOf(err: unknown): string {
 export type SaveFileResult = { ok: true; path: string } | { ok: false; error: string; conflict?: boolean }
 
 /** 另存为弹窗的目录项（工作区相对路径与本地绝对路径共用这一形状） */
-export interface SaveFileDirEntry {
-  name: string
-  path: string
+export interface SaveFileDirEntry extends LinkEntry {
   isDir: boolean
 }
 
@@ -149,14 +149,14 @@ export function SaveFileDialog({
     }
   }, [open, initialDir, defaultName, load, formatDir])
 
-  const dirs = entries.filter((entry) => entry.isDir).sort((a, b) => a.name.localeCompare(b.name))
+  const dirs = entries.filter(isBrowseDirectory).sort((a, b) => a.name.localeCompare(b.name))
   const trimmed = name.trim()
   const invalidName =
     !trimmed || /[\\/]/.test(trimmed) || trimmed === '.' || trimmed === '..'
   const collisionEntry = !invalidName ? entries.find((entry) => entry.name === trimmed) : undefined
-  const folderCollision = collisionEntry?.isDir === true
+  const folderCollision = !!collisionEntry && isBrowseDirectory(collisionEntry)
   const target = JSON.stringify([dir, trimmed])
-  const fileCollision = (collisionEntry !== undefined && !collisionEntry.isDir) || conflictTarget === target
+  const fileCollision = (collisionEntry !== undefined && !folderCollision) || conflictTarget === target
   const overwriteArmed = overwriteTarget === target
 
   const parent = dirSource ? dirSource.parent(dir) : dirOf(dir)
@@ -278,7 +278,9 @@ export function SaveFileDialog({
                   className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-background/80"
                   onClick={() => void load(entry.path, dir)}
                 >
-                  <Folder className="size-3.5 shrink-0 text-amber-500" />
+                  <LinkIcon entry={entry} inspect={dirSource ? undefined : source?.inspectLink}>
+                    <Folder className="size-3.5 shrink-0 text-amber-500" />
+                  </LinkIcon>
                   <span className="truncate">{entry.name}</span>
                 </button>
               ))

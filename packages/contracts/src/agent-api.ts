@@ -37,6 +37,7 @@ import type {
   AskFollowupRequest,
   FollowupAnswerItem,
   QueuedMessage,
+  LocalLinkMetadata,
   RemoteWorkspaceRef,
   UploadFileRef,
 } from "./types";
@@ -3269,6 +3270,8 @@ export interface SftpEntry {
    * 文件树用它决定要不要再 `stat` 一次跟随链接问出真实类型；其余消费方可以忽略。
    */
   isSymlink?: boolean;
+  /** 仅浏览视图使用，不改变递归操作所依据的 lstat 类型。 */
+  linkInfo?: import('./types').FileLinkInfo;
   /**
    * lstat 的 `st_mode`（含文件类型位）。列表视图用它画 `drwxr-xr-x`；
    * 老服务端可能不带 —— 缺省时界面不显示权限列。
@@ -3537,7 +3540,7 @@ export const FILES_API = {
 } as const
 
 /** 文件管理器里的一条目录项（**绝对路径**） */
-export interface FmEntry {
+export interface FmEntry extends LocalLinkMetadata {
   /** 文件名（不含上级目录） */
   name: string;
   /** 绝对路径（已归一化，可直接喂回 list / stat / op） */
@@ -3545,6 +3548,7 @@ export interface FmEntry {
   isDir: boolean;
   /** 符号链接 / Windows 目录联接（界面上加一个小箭头标记） */
   isLink: boolean;
+  linkInfo?: import('./types').FileLinkInfo;
   /** 目录恒为 0；文件取 lstat 的字节数 */
   size: number;
   /** 最后修改时间（毫秒时间戳；取不到时为 0） */
@@ -3734,7 +3738,7 @@ export type FmDownloadUrlResult =
   | { detached: true; taskId: string };
 
 /** 回收站里的一项 */
-export interface FmTrashItem {
+export interface FmTrashItem extends LocalLinkMetadata {
   /** 回收站内的条目 id（还原 / 彻底删除都用它） */
   id: string;
   /** 原始文件名 */
@@ -3744,6 +3748,8 @@ export interface FmTrashItem {
   /** 删除时间（毫秒时间戳） */
   deletedAt: number;
   isDir: boolean;
+  /** 旧回收站元数据未记录此标记。 */
+  isLink?: boolean;
   /** 文件字节数；目录为 0 */
   size: number;
 }

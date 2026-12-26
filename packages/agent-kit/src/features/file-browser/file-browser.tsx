@@ -50,6 +50,9 @@ import type {
 } from '@fizz/agent-kit/features/file-browser/browser-types'
 import type { FileBrowserController } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { LinkDetails, runLinkAction, type LinkAction } from './LinkIcon'
+import { linkKind } from './file-link'
+import { dirOf, nameOf } from './paths'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export interface FileBrowserProps {
@@ -127,6 +130,15 @@ export function FileBrowser({
       .filter((entry): entry is BrowserEntry => entry !== undefined)
 
   const toTrash = confirm?.mode === 'trash'
+  const deletingLink = confirm?.paths.length === 1 && entriesOf(confirm.paths).some(e => !!linkKind(e))
+  const runLink = (entry: BrowserEntry, action: LinkAction) => {
+    if (!source.inspectLink) return
+    void runLinkAction(entry, source.inspectLink, action, (info, locate) => {
+      setPropsEntry(null)
+      if (locate || info.isDir) void browser.navigateTo(locate ? dirOf(info.path) : info.path)
+      else onOpenFile?.({ path: info.path, name: nameOf(info.path), isDir: false, size: info.size ?? 0, mtime: 0 })
+    }, t)
+  }
   const requestDelete = (paths: string[], permanent = false): void => {
     if (source.remove) setConfirm({ mode: canTrash && !permanent ? 'trash' : 'permanent', paths })
   }
@@ -148,17 +160,17 @@ export function FileBrowser({
     <ItemMenuItems
       entry={entry}
       targets={targets}
-      onOpen={entry.isDir ? () => void browser.navigateTo(entry.path) : undefined}
+      onOpen={entry.isDir && !entry.isLink ? () => void browser.navigateTo(entry.path) : undefined}
       onOpenInTerminal={
         entry.isDir && targets.length === 1 && onOpenInTerminal
           ? () => onOpenInTerminal(entry.path)
           : undefined
       }
       onPreview={
-        !entry.isDir && onOpenFile ? () => onOpenFile(entry) : undefined
+        !entry.isDir && !linkKind(entry) && onOpenFile ? () => onOpenFile(entry) : undefined
       }
       onEdit={
-        !entry.isDir && onEdit && canEditText(entry.name, kindOf(entry.name, false))
+        !entry.isDir && !linkKind(entry) && onEdit && canEditText(entry.name, kindOf(entry.name, false))
           ? () => onEdit(entry)
           : undefined
       }
@@ -178,12 +190,13 @@ export function FileBrowser({
           : undefined
       }
       onExtract={
-        !entry.isDir && kindOf(entry.name, false) === 'archive' && source.extract
+        !entry.isDir && !entry.isLink && kindOf(entry.name, false) === 'archive' && source.extract
           ? () => setExtractEntry(entry)
           : undefined
       }
       onTrash={canTrash ? () => requestDelete(targets) : undefined}
       onDeleteForever={source.remove ? () => requestDelete(targets, true) : undefined}
+      onLink={source.inspectLink && linkKind(entry) ? action => runLink(entry, action) : undefined}
       onProperties={() => setPropsEntry(entry)}
       extra={extraItemMenu?.(entry, targets)}
     />
@@ -301,7 +314,7 @@ export function FileBrowser({
   if (
     source.extract &&
     singleEntry &&
-    kindOf(singleEntry.name, singleEntry.isDir) === 'archive'
+    !singleEntry.isLink && kindOf(singleEntry.name, singleEntry.isDir) === 'archive'
   ) {
     actions.push({
       key: 'extract',
@@ -367,7 +380,9 @@ export function FileBrowser({
         mediaUrl={source.mediaUrl}
         cachePrefix={`${source.key}:`}
         onOpenEntry={(entry) => {
-          if (entry.isDir) void browser.navigateTo(entry.path)
+          if (entry.isLink && source.inspectLink) runLink(entry, 'open')
+          else if (linkKind(entry) && source.inspectLink) setPropsEntry(entry)
+          else if (entry.isDir) void browser.navigateTo(entry.path)
           else onOpenFile?.(entry)
         }}
         onRequestRename={(entry) => setNameDialog({ kind: 'rename', entry })}
@@ -441,7 +456,7 @@ export function FileBrowser({
         destructive={!toTrash}
         title={toTrash ? t('移到回收站？') : canTrash ? t('彻底删除？') : t('删除？')}
         description={
-          toTrash
+          deletingLink ? t('仅移除链接，不会删除它指向的文件或文件夹。') : toTrash
             ? t('所选项目会移到回收站，之后可以还原。')
             : t('所选项目将被永久删除，无法恢复。')
         }
@@ -465,7 +480,11 @@ export function FileBrowser({
         )}
       </ConfirmDialog>
 
-      <PropertiesDialog entry={propsEntry} onClose={() => setPropsEntry(null)} />
+      <PropertiesDialog entry={propsEntry} onClose={() => setPropsEntry(null)}>
+        {propsEntry && linkKind(propsEntry) && source.inspectLink && (
+          <LinkDetails entry={propsEntry} inspect={source.inspectLink} run={action => runLink(propsEntry, action)} />
+        )}
+      </PropertiesDialog>
 
       {source.compress ? (
         <CompressDialog

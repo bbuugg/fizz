@@ -14,6 +14,9 @@ import {
   iconOf,
   type FileKind
 } from '@fizz/agent-kit/features/file-browser/file-kind'
+import { LinkIcon } from './LinkIcon'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { hasLinkBadge, isBrowseDirectory, linkLabel, type InspectLink, type LinkEntry } from './file-link'
 import { formatMode } from '@fizz/agent-kit/features/file-browser/file-mode'
 
 /** 图标按钮（工具栏 / 操作栏）：`label` 兼作无障碍标签，省一层 Tooltip */
@@ -115,6 +118,8 @@ function useThumbnail(
 }
 
 export interface TileProps {
+  entry?: LinkEntry
+  inspect?: InspectLink
   /** 条目绝对路径 */
   id: string
   name: string
@@ -137,6 +142,7 @@ export interface TileProps {
 
 /** 网格视图里的一块磁贴（图片走缩略图，其余走类型图标） */
 export function GridTile({
+  entry, inspect,
   id,
   name,
   kind,
@@ -149,11 +155,11 @@ export function GridTile({
   mediaUrl,
   cachePrefix = ''
 }: TileProps): React.JSX.Element {
-  const { Icon, className } = iconOf(kind, kind === 'dir')
+  const { Icon, className } = iconOf(kind, entry ? isBrowseDirectory(entry) : kind === 'dir')
   const thumb = useThumbnail(
     `${cachePrefix}${id}`,
     id,
-    kind === 'image' && size > 0 && size < THUMB_MAX_BYTES,
+    !entry?.isLink && kind === 'image' && size > 0 && size < THUMB_MAX_BYTES,
     mediaUrl
   )
   return (
@@ -171,6 +177,7 @@ export function GridTile({
       onDoubleClick={onOpen}
       title={name}
     >
+      <LinkIcon entry={entry} inspect={inspect} large>
       {thumb ? (
         <img
           src={thumb}
@@ -183,6 +190,7 @@ export function GridTile({
       ) : (
         <Icon className={cn('size-10 shrink-0', className)} strokeWidth={1.5} />
       )}
+      </LinkIcon>
       <span className="line-clamp-2 w-full text-xs leading-snug break-all">{name}</span>
     </button>
   )
@@ -190,6 +198,7 @@ export function GridTile({
 
 /** 列表视图的一行 */
 export function ListRow({
+  entry, inspect,
   id,
   name,
   kind,
@@ -210,7 +219,9 @@ export function ListRow({
   /** 这一批条目有权限位（没有就不画整列，避免本地文件管理器多出一列空占位） */
   showMode?: boolean
 }): React.JSX.Element {
-  const { Icon, className } = iconOf(kind, kind === 'dir')
+  const t = useT()
+  const directory = entry ? isBrowseDirectory(entry) : kind === 'dir'
+  const { Icon, className } = iconOf(kind, directory)
   return (
     <div
       data-fb-id=""
@@ -230,8 +241,13 @@ export function ListRow({
         onClick={(e) => e.stopPropagation()}
         onCheckedChange={onCheck}
       />
-      <Icon className={cn('size-4 shrink-0', className)} />
+      <LinkIcon entry={entry} inspect={inspect}><Icon className={cn('size-4 shrink-0', className)} /></LinkIcon>
       <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+      {entry && hasLinkBadge(entry) && (
+        <span className="hidden shrink-0 text-xs text-muted-foreground @xl/file-browser:block">
+          {t(linkLabel(entry))}
+        </span>
+      )}
       {showMode ? (
         <span
           className="hidden w-24 shrink-0 font-mono text-[11px] text-muted-foreground @md/file-browser:block"
@@ -241,7 +257,7 @@ export function ListRow({
         </span>
       ) : null}
       <span className="w-20 shrink-0 text-right font-mono text-xs text-muted-foreground">
-        {kind === 'dir' ? '-' : formatSize(size)}
+        {directory ? '-' : formatSize(size)}
       </span>
       <span className="hidden w-32 shrink-0 text-xs text-muted-foreground @xl/file-browser:block">
         {formatTime(mtime)}

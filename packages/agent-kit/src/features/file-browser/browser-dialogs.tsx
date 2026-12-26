@@ -6,6 +6,7 @@
  *
  * 样式一律 `sm:max-w-md`（AGENTS.md 的表单弹窗口径），窄屏上下排。
  */
+import { hasLinkBadge, isHardLink, linkLabel } from './file-link'
 import { useEffect, useState } from 'react'
 import { FileArchive, FolderInput, Info, Link, Trash2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -400,11 +401,14 @@ export function ExtractDialog({
 /** 属性：路径 / 大小 / 修改时间 / 类型（远端另有权限与属主） */
 export function PropertiesDialog({
   entry,
+  children,
   onClose
 }: {
+  children?: React.ReactNode
   entry: BrowserEntry | null
   onClose: () => void
 }): React.JSX.Element {
+  const t = useT()
   return (
     <Dialog open={!!entry} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -419,7 +423,11 @@ export function PropertiesDialog({
           <dt className="text-muted-foreground">路径</dt>
           <dd className="font-mono break-all">{entry?.path}</dd>
           <dt className="text-muted-foreground">类型</dt>
-          <dd>{entry?.isDir ? '文件夹' : entry?.isLink ? '链接 / 文件' : '文件'}</dd>
+          <dd>{entry && hasLinkBadge(entry) ? t(linkLabel(entry)) : entry?.isDir ? '文件夹' : '文件'}</dd>
+          {entry && isHardLink(entry) && <>
+            <dt className="text-muted-foreground">{t('硬链接数')}</dt>
+            <dd>{entry.nlink} · {t('这些文件名共享同一份内容，修改会同步生效。')}</dd>
+          </>}
           {entry?.mode != null ? (
             <>
               <dt className="text-muted-foreground">权限</dt>
@@ -439,6 +447,7 @@ export function PropertiesDialog({
           <dt className="text-muted-foreground">修改时间</dt>
           <dd>{formatTime(entry?.mtime ?? 0)}</dd>
         </dl>
+        {children}
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={onClose}>
             关闭

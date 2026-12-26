@@ -10,7 +10,9 @@
  */
 
 /** 共享浏览器的一条目录项（本地 / 远端同形） */
-export interface BrowserEntry {
+import type { LocalLinkMetadata } from '@fizz/contracts/types'
+
+export interface BrowserEntry extends LocalLinkMetadata {
   name: string
   /** 绝对路径（远端是 POSIX 绝对路径） */
   path: string
@@ -21,6 +23,7 @@ export interface BrowserEntry {
   hidden?: boolean
   /** 符号链接 / Windows 目录联接（属性弹窗用） */
   isLink?: boolean
+  linkInfo?: import('@fizz/contracts/types').FileLinkInfo
   /** POSIX 权限位（lstat 的 st_mode）；没有就不画权限列 */
   mode?: number
   /** 属主 / 属组（数字；远端才有） */
@@ -80,6 +83,7 @@ export interface BrowserPreviewSource {
  * - `canTrash` = 删除默认进回收站，否则只有「永久删除」。
  */
 export interface BrowserSource {
+  inspectLink?: import('./file-link').InspectLink
   /** 身份：变化时才重新初始化（本地是 `local`，SFTP 是 `sftp:<hostId>`） */
   key: string
   /** 打开面板时进入的目录（本地是 home；SFTP 是 realpath 兜底） */

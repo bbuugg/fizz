@@ -317,6 +317,8 @@ export function BrowserContent({
                       {...browser.folderDropProps(entry)}
                     >
                       <GridTile
+                        entry={entry}
+                        inspect={source.inspectLink}
                         id={entry.path}
                         name={entry.name}
                         kind={kindOf(entry.name, entry.isDir)}
@@ -349,6 +351,8 @@ export function BrowserContent({
                       {...browser.folderDropProps(entry)}
                     >
                       <ListRow
+                        entry={entry}
+                        inspect={source.inspectLink}
                         id={entry.path}
                         name={entry.name}
                         kind={kindOf(entry.name, entry.isDir)}

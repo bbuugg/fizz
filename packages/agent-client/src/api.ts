@@ -1614,6 +1614,17 @@ export function createApi(
       ),
 
     // ---------- 工作区文件树 / 媒体（桌面 Agent 文件面板在 web 上的对等能力） ----------
+    /** 按需解析链接，路径与来源同域，不在渲染端跨工作区拼接。 */
+    fileLink: (path: string, kind: import('@fizz/contracts/types').FileLinkKind, scope?: { workspaceId: string } | { hostId: string }) => {
+      type Info = import('@fizz/contracts/types').FileLinkInfo
+      if (scope && 'hostId' in scope) return request<Info>(`${API_ROUTES.sftpFileList}?link=${kind}`, {
+        method: 'POST', body: JSON.stringify({ hostId: scope.hostId, path })
+      })
+      return request<Info>(scope
+        ? `${API_ROUTES.workspaceFiles.replace(':id', scope.workspaceId)}?dir=${encodeURIComponent(path)}&link=${kind}`
+        : `${pathQuery(FILES_API.stat, path)}&link=${kind}`)
+    },
+
     /**
      * 列工作区某目录。`includeIgnored` = 连命中忽略规则（默认黑名单 + 工作区
      * `.gitignore`）的条目也一起列 —— 文件树的「显示被忽略」开关用它；那些条目会带

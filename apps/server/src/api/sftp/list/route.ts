@@ -11,6 +11,8 @@
  */
 import type { SftpListInput, SftpListResult } from '@fizz/contracts/agent-api'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
+import { createRemoteBackend } from '@/lib/server/ssh/workspace-backend'
+import { inspectLink, requestedLink } from '@/lib/server/file-manager/links'
 import { normalizeSftpPath, sftpService } from '@/lib/server/ssh/sftp'
 
 export async function POST(request: Request): Promise<Response> {
@@ -23,7 +25,9 @@ export async function POST(request: Request): Promise<Response> {
 
   const path = normalizeSftpPath(body.path)
   try {
-    const entries = await sftpService.list(hostId, path)
+    const link = requestedLink(new URL(request.url))
+    if (link) return Response.json(await inspectLink(createRemoteBackend(hostId, '/'), path, link, false))
+    const entries = await sftpService.list(hostId, path, true)
     return Response.json({ path, entries } satisfies SftpListResult)
   } catch (err) {
     const { status, message } = describeError(err)

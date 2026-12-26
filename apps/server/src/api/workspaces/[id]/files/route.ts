@@ -5,6 +5,8 @@
  * 文件操作一律走 `WorkspaceBackend`：本地是 fs，远端工作区是 SFTP。路由只认 backend
  * 的路径语义（`resolve` 负责越界检查，rel 统一 '/'），所以远端目录不用在本机先镜像。
  */
+import { junctionMetadata } from '../../../../server/file-manager/junction'
+import { directoryLinks, inspectLink, requestedLink } from '../../../../server/file-manager/links'
 import type { AgentFsEntry } from '@fizz/contracts/types'
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
@@ -42,8 +44,11 @@ export async function GET(
   } catch {
     return jsonError(403, '路径越界')
   }
+  const link = requestedLink(url)
+  if (link) return Response.json(await inspectLink(backend, abs, link, true))
   const ignore = await backend.ignoreChecker()
   const dirents = await backend.readDir(abs)
+  const inspectSymlink = directoryLinks(backend, abs)
   const entries: AgentFsEntry[] = []
   let truncated = false
   for (const d of dirents) {
@@ -54,11 +59,13 @@ export async function GET(
      */
     let type: AgentFsEntry['type'] | null =
       d.type === 'dir' ? 'dir' : d.type === 'file' ? 'file' : null
+    const entryAbs = backend.join(abs, d.name)
+    const linkInfo = d.type === 'symlink' ? await inspectSymlink(entryAbs) : undefined
+    if (linkInfo) type = linkInfo.isDir ? 'dir' : 'file'
     if (!type) {
-      const target = await backend.stat(backend.join(abs, d.name)).catch(() => null)
+      const target = await backend.stat(entryAbs).catch(() => null)
       type = target?.type === 'dir' ? 'dir' : 'file'
     }
-    const entryAbs = backend.join(abs, d.name)
     const rel = backend.rel(entryAbs)
     const isDir = type === 'dir'
     const ignored = ignore(rel, isDir)
@@ -67,6 +74,9 @@ export async function GET(
       name: d.name,
       path: rel,
       type,
+      ...(linkInfo ? { isLink: true, linkInfo } : {}),
+      ...(linkInfo && backend.kind === 'local' ? await junctionMetadata(entryAbs) : {}),
+      ...(d.type === 'file' && d.nlink && d.nlink > 1 ? { nlink: d.nlink } : {}),
       ...(ignored ? { ignored: true } : {})
     })
     if (entries.length >= MAX_ENTRIES) {

@@ -79,6 +79,7 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
 
   return {
     key: 'local',
+    inspectLink: (path, kind) => getApi()?.fileLink(path, kind) ?? Promise.reject(new Error(t('未连接'))),
     canTrash: true,
 
     startPath: async () => (await files().roots()).home,

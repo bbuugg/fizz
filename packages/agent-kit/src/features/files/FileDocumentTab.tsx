@@ -221,7 +221,10 @@ export function FileDocumentTab({
           entries: result.entries.map((entry) => ({
             name: entry.name,
             path: entry.path,
-            isDir: entry.type === 'dir'
+            isDir: entry.type === 'dir',
+            isLink: entry.isLink,
+            junction: entry.junction,
+            linkInfo: entry.linkInfo
           }))
         }
       },

@@ -315,6 +315,7 @@ export function createLocalBackend(root: string): WorkspaceBackend {
     root: base,
     resolve: (p) => resolveInside(base, p),
     realpath: (p) => fs.realpath(p),
+    readlink: (p) => fs.readlink(p),
     rel: (abs) => relPathOf(base, abs),
     join: (...parts) => join(...parts),
     dirname: (p) => dirname(p),
@@ -339,11 +340,11 @@ export function createLocalBackend(root: string): WorkspaceBackend {
             : ent.isSymbolicLink()
               ? 'symlink'
               : 'other'
-        let size: number | undefined
-        if (type === 'file' && withSize) {
-          size = await fs.stat(join(p, ent.name)).then((s) => s.size).catch(() => undefined)
-        }
-        out.push({ name: ent.name, type, size })
+        const stat = type === 'file' && withSize
+          ? await fs.lstat(join(p, ent.name)).catch(() => undefined)
+          : undefined
+        out.push({ name: ent.name, type, size: stat?.size,
+          ...(stat && stat.nlink > 1 && stat.isFile() ? { nlink: stat.nlink } : {}) })
       }
       return sortEntries(out)
     },

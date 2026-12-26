@@ -18,6 +18,7 @@ import {
 } from '@fizz/ui/context-menu'
 import type { FmTrashItem } from '@fizz/contracts/agent-api'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { LinkIcon } from '@fizz/agent-kit/features/file-browser/LinkIcon'
 import { ConfirmDialog } from '@fizz/agent-kit/features/file-browser/browser-dialogs'
 import {
   ToolButton
@@ -271,7 +272,9 @@ function TrashRow({
         onClick={(event) => event.stopPropagation()}
         onCheckedChange={() => onSelect({ ctrlKey: true, metaKey: false, shiftKey: false })}
       />
-      <Icon className={cn('size-4 shrink-0', className)} />
+      <LinkIcon entry={{ ...item, path: item.originalPath }}>
+        <Icon className={cn('size-4 shrink-0', className)} />
+      </LinkIcon>
       <span className="min-w-0 flex-1 truncate text-sm">{item.name}</span>
       <span className="hidden min-w-0 max-w-56 truncate font-mono text-[10px] text-muted-foreground sm:block">
         {item.originalPath}

@@ -1,5 +1,5 @@
 /**
- * 防回归：SFTP 数据源的两处远端特性 ——
+ * 防回归：SFTP 数据源递归下载不跟随链接，并保留两处远端特性 ——
  *
  * 1. ssh2 的 readdir 会把 `.` / `..` 一起返回，界面上不能出现；
  * 2. 上传文件夹时 `runUpload` 只认 `file.name`，必须按 `webkitRelativePath` 逐级建目录，
@@ -10,11 +10,13 @@ import type { AgentApi } from '@fizz/agent-client/api'
 import type { SshHostConfig } from '@fizz/contracts/types'
 import { createSftpBrowserSource } from './sftp-browser-source'
 
-const { runUpload } = vi.hoisted(() => ({ runUpload: vi.fn(async () => 'done') }))
+const { runUpload, runDownload } = vi.hoisted(() => ({
+  runUpload: vi.fn(async () => 'done'), runDownload: vi.fn(async () => 'done')
+}))
 
 vi.mock('@fizz/agent-kit/shared/lib/file-transfer/engine', () => ({
   runUpload,
-  runDownload: vi.fn(async () => 'done')
+  runDownload
 }))
 
 const host: SshHostConfig = {
@@ -66,6 +68,18 @@ describe('createSftpBrowserSource', () => {
     expect(listing.entries[1].mode).toBe(0o100644)
     expect(listing.entries[1].uid).toBe(1000)
     expect(listing.entries[1].gid).toBe(1000)
+  })
+
+  it('递归下载跳过文件和目录链接，普通文件照常下载', async () => {
+    const file = { name: 'a', path: '/x/a', size: 1, mtime: 0, isDir: false }
+    const api = fakeApi({ sftpList: async () => ({ path: '/x', entries: [
+      file, { ...file, name: 'b', path: '/x/b', isSymlink: true },
+      { ...file, name: 'c', path: '/x/c', isSymlink: true, linkInfo: { state: 'ok', isDir: true } }
+    ] }) })
+    const source = createSftpBrowserSource(host, () => api)
+    await source.download!([{ ...file, name: 'x', path: '/x', isDir: true }])
+    expect(runDownload).toHaveBeenCalledTimes(1)
+    expect(runDownload).toHaveBeenCalledWith(expect.objectContaining({ path: '/x/a' }))
   })
 
   it('上传文件夹时逐级建目录，再传到最深层', async () => {

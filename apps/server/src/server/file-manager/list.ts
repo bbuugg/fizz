@@ -4,6 +4,7 @@
  * 三条都只读磁盘、不改任何东西，所以与 `ops.ts`（改动动作）分开 —— 前者可以随便重试，
  * 后者每一条都要想清楚「中途失败会留下什么」。
  */
+import { linkFailure, localLinkMetadata } from './links'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import type { FmEntry, FmListResult, FmPlace, FmRootsResult } from '@fizz/contracts/agent-api'
@@ -21,8 +22,10 @@ const MAX_ENTRIES = 5000
 async function entryOf(dir: string, dirent: { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }): Promise<FmEntry | null> {
   const abs = join(dir, dirent.name)
   const isLink = dirent.isSymbolicLink()
+  let linkInfo: FmEntry['linkInfo']
   let isDir = dirent.isDirectory()
-  let stat = await fs.lstat(abs).catch(() => null)
+  const own = await fs.lstat(abs).catch(() => null)
+  let stat = own
   /**
    * 符号链接 / Windows 目录联接：`Dirent.isDirectory()` 是 **lstat 语义**，链接两个都为
    * false，不额外问一次就会被当成「既不是文件也不是目录」丢掉 —— 用户自己造的软链
@@ -32,9 +35,12 @@ async function entryOf(dir: string, dirent: { name: string; isDirectory(): boole
    * 而不是看不见。
    */
   if (!isDir && !dirent.isFile()) {
-    const target = await fs.stat(abs).catch(() => null)
+    const target = await fs.stat(abs).catch(async (err) => {
+      if (isLink) linkInfo = { state: linkFailure(err), target: await fs.readlink(abs).catch(() => undefined) }
+      return null
+    })
     isDir = target?.isDirectory() === true
-    stat = stat ?? target
+    stat ??= target
   }
   if (!stat) return null
   return {
@@ -42,6 +48,8 @@ async function entryOf(dir: string, dirent: { name: string; isDirectory(): boole
     path: abs,
     isDir,
     isLink,
+    ...(own ? await localLinkMetadata(abs, own) : {}),
+    ...(linkInfo ? { linkInfo } : {}),
     // 目录的大小在界面上恒显示 `-`，这里给 0 免得把「目录项本身占的 4KB」当成内容大小
     size: isDir ? 0 : Number(stat.size) || 0,
     mtime: Math.round(Number(stat.mtimeMs) || 0),
@@ -86,6 +94,7 @@ export async function statPath(path?: string | null): Promise<FmEntry> {
     path: abs,
     isDir,
     isLink,
+    ...await localLinkMetadata(abs, stat),
     size: isDir ? 0 : Number(stat.size) || 0,
     mtime: Math.round(Number(stat.mtimeMs) || 0),
     hidden: baseNameOf(abs).startsWith('.')

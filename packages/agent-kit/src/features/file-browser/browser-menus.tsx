@@ -31,6 +31,8 @@ import {
   ContextMenuItem,
   ContextMenuSeparator
 } from '@fizz/ui/context-menu'
+import { linkKind } from './file-link'
+import { actionLabels, type LinkAction } from './LinkIcon'
 import { t } from '@fizz/i18n'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
@@ -54,6 +56,7 @@ export interface ItemMenuProps {
   onExtract?: () => void
   onTrash?: () => void
   onDeleteForever?: () => void
+  onLink?: (action: LinkAction) => void
   onProperties?: () => void
   /** 各端额外项（SFTP 的「复制到… / 移动到…」） */
   extra?: React.ReactNode
@@ -75,6 +78,7 @@ export function ItemMenuItems({
   onExtract,
   onTrash,
   onDeleteForever,
+  onLink,
   onProperties,
   extra
 }: ItemMenuProps): React.JSX.Element {
@@ -87,6 +91,11 @@ export function ItemMenuItems({
 
   return (
     <>
+      {!many && onLink && <>
+        <ContextMenuItem onSelect={() => onLink('open')}><FolderOpen />{t(actionLabels.open)}</ContextMenuItem>
+        {linkKind(entry) !== 'url' && <ContextMenuItem onSelect={() => onLink('locate')}><FolderInput />{t(actionLabels.locate)}</ContextMenuItem>}
+        <ContextMenuItem onSelect={() => onLink('copy')}><Copy />{t(actionLabels.copy)}</ContextMenuItem>
+      </>}
       {entry.isDir && onOpen ? (
         <ContextMenuItem onSelect={onOpen}>
           <FolderOpen className="size-3.5" />
@@ -181,7 +190,7 @@ export function ItemMenuItems({
               : '彻底删除…'
             : many
               ? `删除 ${targets.length} 项…`
-              : '删除…'}
+              : onLink ? t('删除链接…') : '删除…'}
         </ContextMenuItem>
       ) : null}
     </>
