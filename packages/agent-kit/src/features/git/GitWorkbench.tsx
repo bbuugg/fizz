@@ -11,6 +11,7 @@ import { Spinner } from '@fizz/ui/spinner'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@fizz/ui/alert-dialog'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { errorMessage } from '@fizz/agent-kit/shared/lib/stores/shared'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 import { setPanelWidth, usePanelWidth } from '@fizz/agent-kit/shared/lib/panel-width'
@@ -214,7 +215,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
           return changed ? next : old
         })
       }
-    }).catch(error => { if (!disposed) toast.error(String(error)) })
+    }).catch(error => { if (!disposed) toast.error(errorMessage(error)) })
     return () => { disposed = true }
   }, [apiReady, workspaceId, repo, visible, contentRefreshed, status])
 
@@ -225,7 +226,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
       await api.gitAction(workspaceId, action, repo)
       toast.success(t('操作完成'))
     } catch (error) {
-      toast.error(String(error))
+      toast.error(errorMessage(error))
     } finally {
       setBusy(false)
       setRevision(value => value + 1)
