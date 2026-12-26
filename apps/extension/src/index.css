@@ -17,6 +17,7 @@
 /* 领域组件与无业务原语 */
 @source '../../../packages/agent-kit/src';
 @source '../../../packages/ui/src';
+@source '../../../plugins';
 /*
  * ⚠️ Streamdown（助手正文的 markdown 渲染器）的类名只在它自己的 dist 里，而 Tailwind
  * 默认不扫 node_modules。漏了这条，代码块 / 表格就是浏览器默认样式（又散又占位）。
