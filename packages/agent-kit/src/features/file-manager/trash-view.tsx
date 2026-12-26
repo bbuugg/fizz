@@ -24,7 +24,6 @@ import {
   ToolButton
 } from '@fizz/agent-kit/features/file-browser/browser-tile'
 import { TrashMenuItems } from '@fizz/agent-kit/features/file-browser/browser-menus'
-import { BrowserProgress } from '@fizz/agent-kit/features/file-browser/browser-progress'
 import { BrowserSelectionBar } from '@fizz/agent-kit/features/file-browser/browser-selection-bar'
 import {
   formatSize,
@@ -212,7 +211,6 @@ export function TrashView({
         </ContextMenuContent>
       </ContextMenu>
 
-      <BrowserProgress progress={trash.progress} />
 
       <ConfirmDialog
         open={confirm !== null}

@@ -43,6 +43,8 @@ import type {
   FmEntry,
   FmListResult,
   FmOpInput,
+  FmOperationTaskInput,
+  FmOperationTaskResult,
   FmOpResult,
   FmReadResult,
   FmRootsResult,
@@ -2959,6 +2961,13 @@ export function createApi(
       /** 所有改动动作的总线（新建 / 改名 / 复制 / 移动 / 删除 / 压缩 / 解压…） */
       op: (input: FmOpInput) =>
         request<FmOpResult>(FILES_API.op, {
+          method: "POST",
+          body: JSON.stringify(input),
+        }),
+
+      /** 耗时动作整批交给服务端；取消、日志和进度统一走后台任务接口。 */
+      startOperationTask: (input: FmOperationTaskInput) =>
+        request<FmOperationTaskResult>(FILES_API.op, {
           method: "POST",
           body: JSON.stringify(input),
         }),

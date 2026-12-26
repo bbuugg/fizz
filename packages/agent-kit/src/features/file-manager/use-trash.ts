@@ -7,10 +7,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { FmTrashItem } from '@fizz/contracts/agent-api'
+import type { FmTrashItem, FmTaskOperation } from '@fizz/contracts/agent-api'
+import { t } from '@fizz/i18n'
+import { onDirectoryChanged, transferId } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { applySelection } from '@fizz/agent-kit/features/file-browser/browser-selection'
-import type { OpProgress } from '@fizz/agent-kit/features/file-browser/browser-types'
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -31,7 +32,6 @@ export function useTrash(active = true) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
-  const [progress, setProgress] = useState<OpProgress | null>(null)
 
   const seqRef = useRef(0)
   const aliveRef = useRef(true)
@@ -62,6 +62,13 @@ export function useTrash(active = true) {
 
   useEffect(() => {
     if (active) void load()
+  }, [active, load])
+
+  useEffect(() => {
+    if (!active) return
+    return onDirectoryChanged((dir) => {
+      if (dir === '*') void load({ silent: true })
+    })
   }, [active, load])
 
   // 条目变化后剔除已不存在的选中项
@@ -97,74 +104,33 @@ export function useTrash(active = true) {
     [items]
   )
 
-  /** 逐条跑，收集失败，最后静默刷新 */
-  const runBatch = useCallback(
-    async (label: string, ids: string[], fn: (id: string) => Promise<unknown>) => {
-      if (!ids.length) return { ok: 0, failures: [] as string[] }
-      const failures: string[] = []
-      let ok = 0
-      setProgress({ label, done: 0, total: ids.length })
-      for (let i = 0; i < ids.length; i++) {
-        try {
-          await fn(ids[i])
-          ok++
-        } catch (err) {
-          failures.push(messageOf(err))
-        }
-        if (!aliveRef.current) return { ok, failures }
-        setProgress({ label, done: i + 1, total: ids.length })
-      }
-      setProgress(null)
-      return { ok, failures }
-    },
-    []
-  )
-
-  const afterBatch = useCallback(
-    (result: { ok: number; failures: string[] }, successText: string) => {
-      if (result.ok) toast.success(`${successText} ${result.ok} 项`)
-      if (result.failures.length) toast.error(result.failures[0])
-      setSelected(new Set())
-      void load({ silent: true })
-    },
-    [load]
-  )
-
-  const restore = useCallback(
-    async (ids: string[]) => {
-      const result = await runBatch('正在还原', ids, (id) => files().op({ op: 'restore', id }))
-      afterBatch(result, '已还原')
-    },
-    [runBatch, afterBatch]
-  )
-
-  const deleteForever = useCallback(
-    async (ids: string[]) => {
-      const result = await runBatch('正在彻底删除', ids, (id) =>
-        files().op({ op: 'deleteTrash', id })
-      )
-      afterBatch(result, '已彻底删除')
-    },
-    [runBatch, afterBatch]
-  )
-
-  const empty = useCallback(async () => {
+  /** 提交即返回，离开回收站页面不影响任务；完成后的统一通知会刷新清单。 */
+  const enqueue = useCallback(async (operations: FmTaskOperation[]) => {
+    if (!operations.length) return
     try {
-      await files().op({ op: 'emptyTrash' })
-      toast.success('回收站已清空')
-      setSelected(new Set())
-      void load({ silent: true })
+      await files().startOperationTask({ taskId: transferId(), operations })
+      if (aliveRef.current) setSelected(new Set())
+      toast.info(t('已加入后台任务'))
     } catch (err) {
       toast.error(messageOf(err))
     }
-  }, [load])
+  }, [])
+
+  const restore = useCallback(
+    (ids: string[]) => enqueue(ids.map(id => ({ op: 'restore', id }))),
+    [enqueue]
+  )
+  const deleteForever = useCallback(
+    (ids: string[]) => enqueue(ids.map(id => ({ op: 'deleteTrash', id }))),
+    [enqueue]
+  )
+  const empty = useCallback(() => enqueue([{ op: 'emptyTrash' }]), [enqueue])
 
   return {
     items,
     loading,
     error,
     selected,
-    progress,
     load,
     reload: load,
     selectItem,

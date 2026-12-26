@@ -4,6 +4,8 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '已加入后台任务': 'Added to background tasks',
+  '文件操作进度': 'File operation progress',
   '移到回收站？': 'Move to trash?',
   '移到回收站': 'Move to trash',
   '彻底删除？': 'Delete permanently?',

@@ -12,6 +12,7 @@ import { registerDownload } from '@fizz/agent-kit/shared/lib/file-transfer/url-d
 import { t } from '@fizz/i18n'
 import { planUploadChunks } from '@fizz/agent-kit/shared/lib/file-transfer/plan'
 import { FM_UPLOAD_CHUNK_BYTES, FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/agent-api'
+import type { FmTaskOperation } from '@fizz/contracts/agent-api'
 import { joinFsPath } from '@fizz/agent-kit/features/file-browser/paths'
 import type { BrowserSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 
@@ -77,8 +78,24 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
     return api.files
   }
 
+  const enqueue = async (operations: FmTaskOperation[]): Promise<void> => {
+    await files().startOperationTask({ taskId: transferId(), operations })
+    toast.info(t('已加入后台任务'))
+  }
+
   return {
     key: 'local',
+    enqueueOperation: async (operation) => {
+      if (operation.op === 'copy' || operation.op === 'move') {
+        const { op, paths, to } = operation
+        await enqueue(paths.map(path => ({ op, path, to })))
+      } else if (operation.op === 'trash' || operation.op === 'delete') {
+        const { op, paths } = operation
+        await enqueue(paths.map(path => ({ op, path })))
+      } else if (operation.op === 'batchRename') {
+        await enqueue([operation])
+      }
+    },
     inspectLink: (path, kind) => getApi()?.fileLink(path, kind) ?? Promise.reject(new Error(t('未连接'))),
     canTrash: true,
 
@@ -125,7 +142,7 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
     },
 
     batchRename: async (paths, base) => {
-      await files().op({ op: 'batchRename', paths, base })
+      await enqueue([{ op: 'batchRename', paths, base }])
     },
 
     remove: async (path, mode) => {
@@ -182,18 +199,12 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
     },
 
     compress: async (paths, to) => {
-      const result = await files().op({ op: 'compress', paths, to })
-      toast.success(
-        result.skipped
-          ? `已压缩 ${paths.length} 项（跳过 ${result.skipped} 项：太大或超数量上限）`
-          : `已压缩 ${paths.length} 项`
-      )
+      await enqueue([{ op: 'compress', paths, to }])
       return true
     },
 
     extract: async (archive, to) => {
-      const result = await files().op({ op: 'extract', path: archive, to })
-      toast.success(result.message ?? '已解压')
+      await enqueue([{ op: 'extract', path: archive, to }])
       return true
     },
 

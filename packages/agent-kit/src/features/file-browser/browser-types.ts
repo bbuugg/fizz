@@ -73,6 +73,12 @@ export interface BrowserPreviewSource {
   archive?(path: string): Promise<{ entries: import('@fizz/contracts/agent-api').FmArchiveEntry[] }>
 }
 
+/** 可整批托管给数据源的耗时动作；远端未提供时保留原有逐项执行。 */
+export type BrowserBackgroundOperation =
+  | { op: 'copy' | 'move'; paths: string[]; to: string }
+  | { op: 'trash' | 'delete'; paths: string[] }
+  | { op: 'batchRename'; paths: string[]; base: string }
+
 /**
  * 文件浏览器的数据源。
  *
@@ -94,6 +100,8 @@ export interface BrowserSource {
   /** 主目录（没有 roots 时给工具栏那颗房子按钮用） */
   home?(): Promise<string>
   roots?(): Promise<BrowserRoots>
+  /** 提交即返回；最终状态、日志及取消由全局后台任务负责。 */
+  enqueueOperation?(operation: BrowserBackgroundOperation): Promise<void>
   mkdir?(parent: string, name: string): Promise<void>
   createFile?(parent: string, name: string): Promise<void>
   rename?(path: string, name: string): Promise<void>

@@ -83,7 +83,10 @@ import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fi
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
 import { syncDownloads } from '../lib/file-transfer/url-downloads'
+import { syncFileOperationTasks } from '@fizz/agent-kit/features/file-manager/file-operation-tasks'
+import { t } from '@fizz/i18n'
 import { useAgentStore } from '../lib/stores/agent-store'
+import { subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 
 /** 有任务在跑时的轮询间隔（要跟手：用户点了取消 / 转后台，2s 内要看到反应） */
 const POLL_ACTIVE_MS = 2_000
@@ -272,14 +275,21 @@ export function BackgroundTasksBadge({
       return
     }
     let stopped = false
+    let polling = false
+    let pending = false
     let timer: ReturnType<typeof setTimeout> | undefined
 
     const poll = async (): Promise<void> => {
+      if (stopped) return
+      if (polling) { pending = true; return }
+      polling = true
+      clearTimeout(timer)
       let delay = POLL_IDLE_MS
       try {
         const result = await api.listBackgroundTasks()
         if (stopped) return
         syncDownloads(result.tasks ?? [])
+        syncFileOperationTasks(result.tasks ?? [])
         const next = visibleTasks(result.tasks ?? [])
         replaceTasks(next)
 
@@ -294,13 +304,21 @@ export function BackgroundTasksBadge({
         // 拉不到就按空闲节奏重试：这是一个徽标，不该为它弹错误
         delay = POLL_IDLE_MS
       } finally {
-        if (!stopped) timer = setTimeout(() => void poll(), delay)
+        polling = false
+        if (!stopped) timer = setTimeout(() => void poll(), pending ? 0 : delay)
+        pending = false
       }
     }
 
+    // 登记/结束事件立即拉清单，避免快任务完成后还要等 8 秒才出现、刷新文件。
+    // 事件与兜底轮询合流，同一时间只发一个请求。
+    const unsubscribe = subscribeServerEvent((event) => {
+      if (event.type === 'backgroundTasks:changed') void poll()
+    })
     void poll()
     return () => {
       stopped = true
+      unsubscribe()
       if (timer) clearTimeout(timer)
     }
   }, [api, open, replaceTasks, downloading])
@@ -347,6 +365,7 @@ export function BackgroundTasksBadge({
 
   /** 每条操作接口都回全量清单，拿回来直接整体替换（不用自己算增删） */
   const applyResult = (result: { tasks: BackgroundTaskView[] }): void => {
+    syncFileOperationTasks(result.tasks)
     replaceTasks(visibleTasks(result.tasks))
   }
 
@@ -473,6 +492,19 @@ export function BackgroundTasksBadge({
                     {task.detail && (
                       <div className="truncate text-[0.6875rem] text-muted-foreground" title={task.detail}>
                         {task.detail}
+                      </div>
+                    )}
+                    {task.kind === 'file-operation' && task.transferProgress && task.transferProgress.total > 0 && (
+                      <div className="flex items-center gap-2">
+                        <progress
+                          className="h-1 min-w-0 flex-1 accent-primary"
+                          aria-label={t('文件操作进度')}
+                          value={task.transferProgress.done}
+                          max={task.transferProgress.total}
+                        />
+                        <span role="status" className="shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">
+                          {task.transferProgress.done} / {task.transferProgress.total}
+                        </span>
                       </div>
                     )}
                     {/* 跑着的任务：最新一行日志就是进度（`Receiving objects: 45%`）；

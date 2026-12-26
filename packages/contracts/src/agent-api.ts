@@ -3527,7 +3527,7 @@ export const FILES_API = {
   content: '/api/files/content',
   /** GET `?path=` → 附件下载（文件原样吐，目录现场打 zip） */
   download: '/api/files/download',
-  /** POST `FmOpInput` → `FmOpResult`（所有**改动**动作的总线） */
+  /** POST `FmOpInput` → `FmOpResult`；或 `FmOperationTaskInput` → `FmOperationTaskResult`（202，整批后台执行） */
   op: '/api/files/op',
   /** POST `FmUploadInput` → `FmOpResult`（**JSON + base64**，禁止 multipart，见 AGENTS.md） */
   upload: '/api/files/upload',
@@ -3647,6 +3647,20 @@ export type FmOpInput =
   | { op: 'compress'; paths: string[]; to: string }
   /** 解压到目录 `to`（zip / tar / tar.gz / tgz / gz） */
   | { op: 'extract'; path: string; to: string };
+
+/** 耗时文件动作：沿用 op 总线，整批由服务端后台任务托管。 */
+export type FmTaskOperation = Exclude<FmOpInput, { op: 'mkdir' | 'create' | 'rename' | 'write' }>;
+
+/** POST /api/files/op：与单条 FmOpInput 互斥的后台任务请求。 */
+export interface FmOperationTaskInput {
+  /** 渲染端生成的永久任务句柄，用于状态栏取消与查看日志。 */
+  taskId: string;
+  operations: FmTaskOperation[];
+}
+
+export interface FmOperationTaskResult {
+  taskId: string;
+}
 
 /** 所有改动动作的应答 */
 export interface FmOpResult {

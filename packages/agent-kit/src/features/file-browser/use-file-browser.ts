@@ -31,6 +31,7 @@ import {
 import { useBrowserDrag } from '@fizz/agent-kit/features/file-browser/use-browser-drag'
 import type {
   BrowserEntry,
+  BrowserBackgroundOperation,
   BrowserRoots,
   BrowserSource,
   BrowserView,
@@ -328,6 +329,15 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     }
   }, [])
 
+  /** 后台提交成功不等于文件操作完成；这里只清选中，完成刷新由全局任务同步负责。 */
+  const enqueueOperation = useCallback(async (operation: BrowserBackgroundOperation): Promise<boolean> => {
+    const enqueue = sourceRef.current.enqueueOperation
+    if (!enqueue) return false
+    const ok = await runOp(() => enqueue(operation))
+    if (ok && aliveRef.current) setSelected(new Set())
+    return ok
+  }, [runOp])
+
   /**
    * 批量动作的统一壳：逐条跑，收集失败，最后静默刷新一次。
    * `label` 直接显示在进度条上（「正在复制」「正在删除」）。
@@ -406,6 +416,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     async (paths: string[], base: string): Promise<boolean> => {
       const src = sourceRef.current
       if (!src.batchRename) return false
+      if (src.enqueueOperation) return enqueueOperation({ op: 'batchRename', paths, base })
       const ok = await runOp(() => src.batchRename!(paths, base), `已重命名 ${paths.length} 项`)
       if (ok) {
         setSelected(new Set())
@@ -413,7 +424,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       }
       return ok
     },
-    [runOp, reload]
+    [runOp, reload, enqueueOperation]
   )
 
   const copySelection = useCallback((paths: string[]) => {
@@ -431,6 +442,11 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     const src = sourceRef.current
     if (!clipboard || !src.copy || !src.move) return
     const { mode: clipMode, paths } = clipboard
+    if (src.enqueueOperation) {
+      const accepted = await enqueueOperation({ op: clipMode === 'cut' ? 'move' : 'copy', paths, to: path })
+      if (accepted && clipMode === 'cut') setClipboard(null)
+      return
+    }
     const run = clipMode === 'cut' ? src.move : src.copy
     const result = await runBatch(clipMode === 'cut' ? '正在移动' : '正在复制', paths, (item) =>
       run(item, path)
@@ -438,7 +454,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     afterBatch(result, clipMode === 'cut' ? '已移动' : '已复制')
     // 剪切成功后剪贴板就该空了；复制保留（可以连续粘贴到多个目录）
     if (clipMode === 'cut' && !result.failures.length) setClipboard(null)
-  }, [clipboard, path, runBatch, afterBatch])
+  }, [clipboard, path, runBatch, afterBatch, enqueueOperation])
 
   /**
    * 把一批路径**移动 / 复制到某个目录**（拖拽到文件夹 / 面包屑上时走这里）。
@@ -468,23 +484,31 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
         return
       }
       if (!items.length) return
+      if (src.enqueueOperation) {
+        await enqueueOperation({ op, paths: items, to: destDir })
+        return
+      }
       const result = await runBatch(op === 'copy' ? '正在复制' : '正在移动', items, (item) =>
         run(item, destDir)
       )
       afterBatch(result, op === 'copy' ? '已复制' : '已移动')
     },
-    [runBatch, afterBatch]
+    [runBatch, afterBatch, enqueueOperation]
   )
 
   const drag = useBrowserDrag(source.key, (paths, destDir, op) => {
     void transfer(paths, destDir, op)
   })
 
-  /** 删除（回收站 / 永久）；批量走进度条 */
+  /** 删除（回收站 / 永久）；支持托管的数据源整批入后台，否则保留逐项进度。 */
   const remove = useCallback(
     async (paths: string[], mode: BrowserRemoveMode): Promise<void> => {
       const src = sourceRef.current
       if (!src.remove || !paths.length) return
+      if (src.enqueueOperation) {
+        await enqueueOperation({ op: mode === 'trash' ? 'trash' : 'delete', paths })
+        return
+      }
       const result = await runBatch(
         mode === 'trash' ? '正在移到回收站' : '正在删除',
         paths,
@@ -492,7 +516,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       )
       afterBatch(result, mode === 'trash' ? '已移到回收站' : '已删除')
     },
-    [runBatch, afterBatch]
+    [runBatch, afterBatch, enqueueOperation]
   )
 
   const compress = useCallback(
@@ -562,7 +586,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     if (source.key !== 'local' || !path) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop = onDirectoryChanged((dir) => {
-      if (dir !== path) return
+      if (dir !== '*' && dir !== path) return
       clearTimeout(timer)
       timer = setTimeout(() => reload({ silent: true }), 200)
     })
