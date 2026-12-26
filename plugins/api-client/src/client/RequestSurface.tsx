@@ -482,7 +482,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
           className="flex shrink-0 flex-col overflow-hidden border-t bg-background"
           style={{ height: `${Math.round(resRatio * 100)}%` }}
         >
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 px-3">
             {response && (
               <div className="flex items-center gap-3">
                 {(['body', 'headers'] as const).map((tab) => (
@@ -522,7 +522,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
                   <IconTip label={t("格式化")}>
                     <Button
                       size="icon-sm"
-                      variant={formatJson ? 'secondary' : 'ghost'}
+                      variant="bare"
                       aria-label={t("格式化")}
                       aria-pressed={formatJson}
                       onClick={() => setFormatJson((v) => !v)}
@@ -531,12 +531,12 @@ function RequestSurface({ ctx }: { ctx: any }) {
                     </Button>
                   </IconTip>
                   <IconTip label={t("复制")}>
-                    <Button size="icon-sm" variant="ghost" aria-label={t("复制")} onClick={copyResponse}>
+                    <Button size="icon-sm" variant="bare" aria-label={t("复制")} onClick={copyResponse}>
                       <Copy aria-hidden="true" />
                     </Button>
                   </IconTip>
                   <IconTip label={t("保存")}>
-                    <Button size="icon-sm" variant="ghost" aria-label={t("保存")} onClick={() => void saveResponse()}>
+                    <Button size="icon-sm" variant="bare" aria-label={t("保存")} onClick={() => void saveResponse()}>
                       <Save aria-hidden="true" />
                     </Button>
                   </IconTip>
