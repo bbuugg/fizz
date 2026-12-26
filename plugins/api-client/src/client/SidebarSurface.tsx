@@ -729,7 +729,7 @@ function SidebarSurface({ ctx }: { ctx: any }) {
           </DialogHeader>
           <Textarea
             variant="muted"
-            className="min-h-40 font-mono text-xs"
+            className="min-h-[min(10rem,20dvh)] min-w-0 overflow-y-auto font-mono text-xs"
             value={curlText}
             placeholder="curl 'https://api.example.com/users' -H 'Accept: application/json'"
             onChange={(e) => setCurlText(e.target.value)}
@@ -762,7 +762,7 @@ function SidebarSurface({ ctx }: { ctx: any }) {
               {t('支持 OpenAPI 3.x 与 Swagger 2.0 的 JSON / YAML。')}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2">
+          <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto">
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => void pickOpenapiFile()}>
                 {t('选择文件')}
@@ -785,7 +785,7 @@ function SidebarSurface({ ctx }: { ctx: any }) {
             </div>
             <Textarea
               variant="muted"
-              className="min-h-36 font-mono text-xs"
+              className="min-h-[min(9rem,18dvh)] min-w-0 overflow-y-auto font-mono text-xs"
               value={openapiText}
               placeholder={t('也可以直接粘贴 JSON / YAML 规格内容')}
               onChange={(e) => {

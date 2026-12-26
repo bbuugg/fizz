@@ -82,7 +82,7 @@ function AlertDialogContent({
           // 来自 `GLASS_PANEL_CLASS`，跟随指针的边缘光圈由 `LiquidGlassPanel` 铺在内容之上。
           // ⚠️ 别再往这里加 `bg-*`：会把实色底换成别的（透明）颜色。
           // 退场停帧的理由与 `DialogContent` 完全一致（见 dialog.tsx）
-          "app-no-drag group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-popover-foreground outline-none duration-100 data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+          "app-no-drag group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-popover-foreground outline-none duration-100 data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
           glass.className,
           className
         )}

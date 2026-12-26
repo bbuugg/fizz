@@ -104,7 +104,7 @@ function DialogContent({
           // tw-animate 的 `animate-out` 默认 `animation-fill-mode: none`，动画一结束透明度
           // 就弹回 1。关闭时只要还有别的动画把节点多留几帧（内容变了触发的高度过渡，见
           // `height-transition.ts`），就会看到「淡出 → 又亮一下 → 消失」，看着像关了又开。
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm text-popover-foreground outline-none duration-100 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+          "fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain [&_:where(textarea.field-sizing-content)]:max-h-[40dvh] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm text-popover-foreground outline-none duration-100 sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
           glass.className,
           className
         )}

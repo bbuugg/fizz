@@ -37,7 +37,7 @@ export function EntryDialog({ open, title, fields, values, busy, error, onClose,
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
+          <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto">
             {fields.map((field) =>
               field.multiline ? (
                 <Field key={field.id} label={t(field.label)}>

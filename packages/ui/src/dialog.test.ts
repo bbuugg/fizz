@@ -51,6 +51,23 @@ function expectHeightProtection(content: PortalElement): void {
   expect(popup.props.ref).toBeTypeOf('function')
 }
 
+// 长文本不能把居中弹窗的两端撑出视口；自带滚动区的弹窗仍可覆盖默认策略。
+describe('弹窗视口约束', () => {
+  it('默认限制高度，内容过长可以在弹窗内滚动', () => {
+    for (const popup of [DialogContent({}), AlertDialogContent({})]) {
+      const classes = popupClassName(popup as PortalElement).split(' ')
+      expect(classes).toContain('max-h-[calc(100dvh-2rem)]')
+      expect(classes).toContain('overflow-y-auto')
+      expect(classes).toContain('grid-cols-1')
+    }
+  })
+  it('保留调用方自己的高度与滚动布局', () => {
+    const classes = popupClassName(DialogContent({ className: 'flex max-h-[85dvh] overflow-hidden' }) as PortalElement)
+    expect(classes).not.toContain('max-h-[calc(100dvh-2rem)]')
+    expect(classes).not.toContain('overflow-y-auto')
+  })
+})
+
 describe('DialogContent', () => {
   it('内容接上统一高度保护', () => {
     expectHeightProtection(DialogContent({}) as PortalElement)
