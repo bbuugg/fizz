@@ -1258,6 +1258,7 @@ type InstallTaskDialogProps = {
   task: {
     taskId: string
     name: string
+    updating?: boolean
     status: BackgroundTaskStatus
     error: string
     logs: BackgroundTaskLogLine[]
@@ -1284,20 +1285,20 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
     : null
   const title =
     task.status === 'done'
-      ? tr('已安装「{name}」', { name: task.name })
+      ? tr(task.updating ? '已更新「{name}」' : '已安装「{name}」', { name: task.name })
       : task.status === 'failed'
-        ? tr('安装失败')
+        ? tr(task.updating ? '更新失败' : '安装失败')
         : task.status === 'canceled'
-          ? tr('安装已取消')
-          : tr('正在安装 {name}', { name: task.name })
+          ? tr(task.updating ? '更新已取消' : '安装已取消')
+          : tr(task.updating ? '正在更新 {name}' : '正在安装 {name}', { name: task.name })
   const description =
     task.status === 'done'
       ? tr('已写入插件目录并完成加载体检。')
       : task.status === 'failed'
-        ? tr('安装未完成，已撤回写入的文件。')
+        ? tr(task.updating ? '更新未完成；已尝试恢复原版本，请查看日志确认恢复结果。' : '安装未完成，已撤回写入的文件。')
         : task.status === 'canceled'
-          ? tr('安装已取消，临时文件已清理。')
-          : tr('安装中…')
+          ? tr(task.updating ? '更新已取消，已恢复原版本。' : '安装已取消，临时文件已清理。')
+          : tr(task.updating ? '更新中…' : '安装中…')
 
   const [open, setOpen] = useState(true)
   const requestClose = (): void => setOpen(false)
@@ -1321,6 +1322,7 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
           </DialogDescription>
         </DialogHeader>
 
+        <p role="status" aria-live="polite" className="sr-only">{title}</p>
         <ol className="space-y-2 py-1">
           {PLUGIN_INSTALL_STEPS.map((label, index) => (
             <li key={label} className="flex items-center gap-2.5 text-sm">
@@ -1381,11 +1383,11 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
             <Button variant="outline" onClick={onCancel} disabled={task.cancelling || task.cancelable === false}>
               {task.cancelling ? (
                 <>
-                  <Loader2 className="size-3.5 animate-spin" />
+                  <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                   {tr('取消中…')}
                 </>
               ) : (
-                tr('取消安装')
+                tr(task.updating ? '取消更新' : '取消安装')
               )}
             </Button>
           ) : (
@@ -1402,7 +1404,7 @@ function InstallStepIcon({ state }: { state: InstallStepState }) {
     case 'done':
       return <CheckCircle2 className="size-4 shrink-0 text-primary" />
     case 'running':
-      return <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+      return <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
     case 'error':
       return <XCircle className="size-4 shrink-0 text-destructive" />
     case 'canceled':
@@ -1525,8 +1527,6 @@ export function PluginsPanel({
     setOwnSectionView(null)
     setOwnConfigPluginId(null)
   }
-  /** 正在安装（读文件 + 发过去 + 服务端体检期间） */
-  const [installing, setInstalling] = useState(false)
   const gitUrlId = useId()
   const [gitOpen, setGitOpen] = useState(false)
   const [gitChecking, setGitChecking] = useState(false)
@@ -1541,14 +1541,15 @@ export function PluginsPanel({
   /** 插件库弹窗：plugins/ 目录只作候选库，用户选中才安装进用户级目录 */
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalogItems, setCatalogItems] = useState<PluginCatalogItem[] | null>(null)
+  const catalogGenRef = useRef(0)
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogKeyword, setCatalogKeyword] = useState('')
-  const [installingCatalogId, setInstallingCatalogId] = useState<string | null>(null)
   // 后台任务安装插件：弹窗展示步骤 / 日志 / 错误，取消走 background-tasks 接口（不依赖连接断开）
   const [installTask, setInstallTask] = useState<{
     taskId: string
     name: string
+    updating?: boolean
     status: BackgroundTaskStatus
     error: string
     logs: BackgroundTaskLogLine[]
@@ -1557,8 +1558,6 @@ export function PluginsPanel({
   } | null>(null)
   const installTaskCtlRef = useRef<{ aborted: boolean; submitted: boolean; serverStarted: boolean } | null>(null)
   const installTaskNameRef = useRef('')
-  /** 用户刚点了「取消安装」，正在等服务端杀 npm 并回滚 */
-  const [cancellingDeps, setCancellingDeps] = useState(false)
   const [savingConfig, setSavingConfig] = useState(0)
   /** 待确认卸载的插件 id —— 卸载是**删磁盘上的文件**，所以两步：先点一次出确认 */
   const [pendingUninstall, setPendingUninstall] = useState<string | null>(null)
@@ -1582,6 +1581,8 @@ export function PluginsPanel({
   /** 启停保存的串行链（见 `busyIds` 的说明） */
   const saveChainRef = useRef<Promise<unknown>>(Promise.resolve())
 
+  /** 安装与更新均由后台任务驱动，取消只发到当前任务，不使用旧的全局依赖取消接口。 */
+  const installing = installTask?.status === 'running'
   const busy = installing || gitChecking || savingConfig > 0 || busyIds.length > 0
   useEffect(() => {
     onBusyChange?.(busy)
@@ -1781,7 +1782,7 @@ export function PluginsPanel({
    * 不重拉的话新插件的图标要等下次进设置才出现。
    */
   type InstallTaskInput =
-    | { taskId: string; source: 'catalog'; pluginId: string }
+    | { taskId: string; source: 'catalog'; pluginId: string; update?: boolean }
     | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string }
     | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }> }
 
@@ -1793,7 +1794,8 @@ export function PluginsPanel({
   const launchInstallTask = async (
     label: string,
     buildInput: (taskId: string) => Promise<InstallTaskInput>,
-    replaceId?: string
+    replaceId?: string,
+    updating = false
   ): Promise<void> => {
     if (!api || !ready || installTask?.status === 'running') return
     const taskId =
@@ -1807,6 +1809,7 @@ export function PluginsPanel({
     setInstallTask({
       taskId,
       name: label,
+      updating,
       status: 'running',
       error: '',
       logs: [{ at: Date.now(), level: 'info', text: tr('准备插件包…') }],
@@ -1851,6 +1854,7 @@ export function PluginsPanel({
   })
 
   const pollingInstallTaskId = installTask?.status === 'running' ? installTask.taskId : null
+  const updatingInstallTask = installTask?.updating === true
   useEffect(() => {
     if (!pollingInstallTaskId || !api) return
     const id = pollingInstallTaskId
@@ -1878,7 +1882,7 @@ export function PluginsPanel({
         if (nextStatus !== 'running') {
           stopped = true
           if (nextStatus === 'done') {
-            toast.success(tr('已安装「{name}」', { name: installTaskNameRef.current }))
+            toast.success(tr(updatingInstallTask ? '已更新「{name}」' : '已安装「{name}」', { name: installTaskNameRef.current }))
           }
         }
       } catch {
@@ -1893,7 +1897,7 @@ export function PluginsPanel({
       stopped = true
       clearInterval(timer)
     }
-  }, [pollingInstallTaskId, api])
+  }, [pollingInstallTaskId, api, tr, updatingInstallTask])
 
   const cancelInstallTask = async (): Promise<void> => {
     if (!api || !installTask || installTask.status !== 'running' || installTask.cancelling || installTask.cancelable === false) return
@@ -1978,18 +1982,25 @@ export function PluginsPanel({
 
   const loadCatalog = useCallback(async (): Promise<void> => {
     if (!api || !ready) return
+    const gen = ++catalogGenRef.current
     setCatalogLoading(true)
     setCatalogError(null)
     try {
       const result = await api.listPluginCatalog()
-      setCatalogItems(result.plugins)
+      if (gen === catalogGenRef.current) setCatalogItems(result.plugins)
     } catch (err) {
-      const message = messageOf(err)
-      setCatalogError(message)
+      if (gen === catalogGenRef.current) setCatalogError(messageOf(err))
     } finally {
-      setCatalogLoading(false)
+      if (gen === catalogGenRef.current) setCatalogLoading(false)
     }
   }, [api, ready])
+
+  useEffect(() => {
+    // 连接变化时先废弃旧请求；未连接时 loadCatalog 会直接返回。
+    catalogGenRef.current++
+    setCatalogItems(null)
+    void loadCatalog()
+  }, [loadCatalog])
 
   const openCatalogDialog = (): void => {
     setCatalogKeyword('')
@@ -2002,25 +2013,9 @@ export function PluginsPanel({
     await launchInstallTask(pluginNameOf(item.i18n, item.name), async (taskId) => ({
       taskId,
       source: 'catalog',
-      pluginId: item.id
-    }))
-  }
-
-  /** 取消当前正在跑的插件依赖安装：由服务端杀掉 npm 整棵进程树并走回滚 */
-  const cancelInstallDeps = async (): Promise<void> => {
-    if (!api || cancellingDeps) return
-    setCancellingDeps(true)
-    try {
-      const result = await api.cancelPluginDepsSync()
-      if (!result.cancelled) {
-        toast.info(tr('当前还在准备插件文件，进入依赖安装阶段后即可取消'))
-        setCancellingDeps(false)
-      }
-      // 取消成功时由外层安装请求的 finally 负责把 cancellingDeps 复位
-    } catch (err) {
-      toast.error(tr('取消安装失败：{error}', { error: messageOf(err) }))
-      setCancellingDeps(false)
-    }
+      pluginId: item.id,
+      update: item.updateAvailable === true
+    }), undefined, item.updateAvailable === true)
   }
 
   /**
@@ -2167,6 +2162,7 @@ export function PluginsPanel({
       if (gen !== loadGenRef.current) return
       applyData(result)
       refreshSurfaces()
+      void loadCatalog()
       setPendingUninstall(null)
       setDeletePluginData(false)
       // 它的设置弹窗可能还开着：关掉，免得对着一个已删除的插件编辑
@@ -2388,6 +2384,7 @@ export function PluginsPanel({
       : installItem?.kind === 'directory' || installItem?.kind === 'zip' || installItem?.kind === 'git'
         ? installItem.preview
         : null
+  const updatingPreview = installItem?.kind === 'catalog' && installItem.item.updateAvailable === true
   const installPreviewName = installPreview
     ? pluginNameOf(installPreview.i18n, installPreview.name)
     : ''
@@ -2407,10 +2404,12 @@ export function PluginsPanel({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {tr('安装插件「{name}」？', { name: installPreviewName })}
+            {tr(updatingPreview ? '更新插件「{name}」？' : '安装插件「{name}」？', { name: installPreviewName })}
           </DialogTitle>
           <DialogDescription>
-            {tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
+            {updatingPreview
+              ? tr('更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。失败或取消时恢复原版本。')
+              : tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
           </DialogDescription>
         </DialogHeader>
         {installPreview ? (
@@ -2437,7 +2436,7 @@ export function PluginsPanel({
                 </span>
                 {installPreview.version && (
                   <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                    v{installPreview.version}
+                    {updatingPreview && installItem.kind === 'catalog' ? `v${installItem.item.installedVersion} → ` : ''}v{installPreview.version}
                   </span>
                 )}
               </div>
@@ -2465,12 +2464,30 @@ export function PluginsPanel({
             {tr('取消')}
           </Button>
           <Button type="button" onClick={confirmPendingInstall}>
-            {tr('确认安装')}
+            {updatingPreview ? tr('确认更新') : tr('确认安装')}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   ) : null
+
+  /** 三端共用同一个版本判定结果和确认/后台任务入口。 */
+  const renderUpdateAction = (id: string) => {
+    const item = catalogItems?.find(candidate => candidate.id === id && candidate.updateAvailable)
+    if (!item) return null
+    return <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      disabled={busy || loading || !ready}
+      title={tr('从 {current} 更新至 {next}', { current: item.installedVersion ?? '', next: item.version ?? '' })}
+      aria-label={tr('更新插件 {name}', { name: pluginNameOf(item.i18n, item.name) })}
+      onClick={(event) => {
+        event.stopPropagation()
+        setPendingInstall({ kind: 'catalog', item })
+      }}
+    >{tr('更新')}</Button>
+  }
 
   // 列表与详情两条分支都会触发卸载，弹窗抽出来共用：漏挂任何一条都会「点了没提示」
   const uninstallConfirmDialog = (
@@ -2558,6 +2575,7 @@ export function PluginsPanel({
                 )}
               </span>
             }
+            value={renderUpdateAction(configPlugin.id)}
             description={
               pluginDescOf(configPlugin.manifest.i18n, configPlugin.manifest.description) ??
               configPlugin.file
@@ -2699,6 +2717,7 @@ export function PluginsPanel({
     // 手放进去的插件也要立刻出现在图标栏：清单和界面清单是两份缓存
     refreshSurfaces()
     void load()
+    void loadCatalog()
   }
   const installDisabled = loading || !ready || installing
   const installMenuContent = (
@@ -2895,28 +2914,6 @@ export function PluginsPanel({
         </div>
       )}
 
-      {installing && !catalogOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-2">
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-foreground" />
-            <span className="min-w-0">
-              {cancellingDeps
-                ? tr('正在终止依赖安装并回滚…')
-                : tr('正在安装插件及 npm 依赖（npm install），首次下载可能需要几分钟…')}
-            </span>
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-6 shrink-0 px-2 text-xs"
-            disabled={cancellingDeps}
-            onClick={() => void cancelInstallDeps()}
-          >
-            {cancellingDeps ? tr('正在取消…') : tr('取消安装')}
-          </Button>
-        </div>
-      )}
-
       {/* 首屏加载：列表区给一个明确的加载态，别让用户对着一片空白以为「没有插件」 */}
       {pending && roots.length === 0 && (
         <div
@@ -3020,6 +3017,7 @@ export function PluginsPanel({
                       className="flex shrink-0 items-center gap-1"
                       onClick={(event) => event.stopPropagation()}
                     >
+                      {renderUpdateAction(plugin.id)}
                       <Switch
                         checked={enabled}
                         disabled={busyIds.includes(plugin.id)}
@@ -3145,7 +3143,8 @@ export function PluginsPanel({
                       </Badge>
                     )}
                   </div>
-                  <div className="shrink-0" onClick={(event) => event.stopPropagation()}>
+                  <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
+                    {renderUpdateAction(plugin.id)}
                     <Switch
                       checked={enabled}
                       disabled={busyIds.includes(plugin.id)}
@@ -3368,7 +3367,7 @@ export function PluginsPanel({
                               {pluginNameOf(item.i18n, item.name)}
                             </span>
                             {item.version && (
-                              <span className="shrink-0 text-[0.625rem] text-muted-foreground">v{item.version}</span>
+                              <span className="shrink-0 text-[0.625rem] text-muted-foreground">{item.updateAvailable && item.installedVersion ? `v${item.installedVersion} → ` : ''}v{item.version}</span>
                             )}
                           </div>
                           {/* 标题 20px + 间距 4px + 一行描述 16px = 40px，与图标等高 */}
@@ -3380,33 +3379,15 @@ export function PluginsPanel({
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {(() => {
-                            const installingThis = installingCatalogId === item.id
-                            return (
-                              <Button
-                                size="sm"
-                                variant={item.installed || installingThis ? 'outline' : 'secondary'}
-                                className="shrink-0"
-                                disabled={
-                                  item.installed ||
-                                  (installingThis ? cancellingDeps : installing || !ready)
-                                }
-                                onClick={() => {
-                                  if (installingThis) void cancelInstallDeps()
-                                  else setPendingInstall({ kind: 'catalog', item })
-                                }}
-                              >
-                                {installingThis && <Loader2 className="size-3.5 animate-spin" />}
-                                {item.installed
-                                  ? tr('已安装')
-                                  : installingThis
-                                    ? cancellingDeps
-                                      ? tr('取消中…')
-                                      : tr('取消')
-                                    : tr('安装')}
-                              </Button>
-                            )
-                          })()}
+                          <Button
+                            size="sm"
+                            variant={item.installed ? 'outline' : 'secondary'}
+                            className="shrink-0"
+                            disabled={(item.installed && !item.updateAvailable) || busy || !ready}
+                            onClick={() => setPendingInstall({ kind: 'catalog', item })}
+                          >
+                            {item.updateAvailable ? tr('更新') : item.installed ? tr('已安装') : tr('安装')}
+                          </Button>
                         </div>
                       </li>
                     ))}

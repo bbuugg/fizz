@@ -1,4 +1,4 @@
-/** 防回归：Git 检测登记为可取消后台任务，而不是直接安装；结果只包含静态预览。 */
+/** 防回归：Git 检测与插件库更新均登记为可取消后台任务；更新意图不能退化为普通安装。 */
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('@/lib/server/background-tasks', () => ({ startBackgroundTask: vi.fn(() => ({ id: 'preview-1' })) }))
 vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => request.json() }))
@@ -14,6 +14,18 @@ import { discardGitPluginPreview, previewGitPlugin } from '@/lib/server/plugin-g
 import { POST } from './route'
 const request = (body: unknown) => new Request('http://localhost/api/plugins/install-task', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
 beforeEach(() => vi.clearAllMocks())
+
+it('插件库更新沿用安装任务、日志与取消通道，并把更新意图交给服务端版本检查', async () => {
+  expect((await POST(request({ taskId: 'update-1', source: 'catalog', pluginId: 'demo', update: true }))).status).toBe(202)
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  expect(task).toMatchObject({ id: 'update-1', kind: 'plugin-install', title: '更新插件 demo' })
+  const signal = new AbortController().signal, log = vi.fn(), commit = vi.fn()
+  await task.run(signal, log, vi.fn(), commit)
+  expect(runPluginInstall).toHaveBeenCalledWith(
+    { source: 'catalog', pluginId: 'demo', update: true },
+    { signal, log, commit, replaceId: undefined }
+  )
+})
 
 it('检测返回 202，任务有超时、日志与可序列化预览，不调用安装器', async () => {
   const response = await POST(request({ taskId: 'preview-1', source: 'git', url: 'https://example.com/demo.git', previewOnly: true }))

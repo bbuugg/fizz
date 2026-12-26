@@ -15,7 +15,7 @@ import {
 } from '@fizz/plugin/loader'
 import type { PluginDescriptor } from '@fizz/plugin'
 import { discoverServerPlugins, serverPluginRoots } from './plugin-roots'
-import { getCatalogPluginCandidate } from './plugin-catalog'
+import { getCatalogPluginCandidate, isNewerPluginVersion } from './plugin-catalog'
 import { syncPluginRootDeps } from './plugin-deps'
 import { refreshPluginModels  } from './plugin-models'
 import { invalidatePluginRuntime } from './plugin-runtime'
@@ -28,7 +28,7 @@ const MAX_FILES = 400
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 export type PluginInstallTaskInput =
-  | { source: 'catalog'; pluginId: string }
+  | { source: 'catalog'; pluginId: string; update?: boolean }
   | { source: 'git'; url: string; revision?: string; previewId?: string }
   | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
 
@@ -180,6 +180,15 @@ export async function runPluginInstall(
     const target = join(rootDir, id)
     edit = beginPluginEdit(id)
     const plugins = await discoverServerPlugins({ refresh: true })
+    const updating = input.source === 'catalog' && input.update === true
+    if (updating) {
+      const current = plugins.find(p => p.id === id && p.dir === target)
+      if (!current) throw new Error('插件未安装在可更新目录，请重新读取插件列表')
+      if (!isNewerPluginVersion(manifest.version, current.manifest.version)) {
+        throw new Error('没有可更新的版本，请刷新插件列表')
+      }
+      log(`更新插件 ${id}：${current.manifest.version} → ${manifest.version}；保留设置、密钥、存储数据和启停状态`)
+    }
     if (plugins.some(p => p.id === id && p.dir !== target)) {
       throw new Error(`其他目录已有同 id 的插件「${id}」，请先卸载再安装`)
     }
@@ -187,18 +196,19 @@ export async function runPluginInstall(
       if (err.code !== 'ENOENT') throw err
       return undefined
     })
+    if (updating && !entry) throw new Error('插件目录已变化，请刷新插件列表后重试')
     if (entry) {
       if (!entry.isDirectory() || plugins.some(p => p.dir === target && p.id !== id)) {
         throw new Error(`目标「${id}」不是可覆盖的插件目录`)
       }
-      if (!options.replaceId) throw new Error(`[plugin-conflict:${id}] 插件目录已存在：${target}`)
+      if (!options.replaceId && !updating) throw new Error(`[plugin-conflict:${id}] 插件目录已存在：${target}`)
       throwIfAborted(signal)
       stoppedId = id
       await invalidatePluginRuntime(id, { restart: false })
       throwIfAborted(signal)
       await rename(target, backup)
       restoreTo = target
-      log(`已暂存原目录，准备全新安装：${target}`)
+      log(`已暂存原目录，准备${updating ? '更新' : '全新安装'}：${target}`)
     }
 
     log('[step:2] 写入插件目录')
@@ -245,7 +255,7 @@ export async function runPluginInstall(
       await rm(backup, { recursive: true, force: true, maxRetries: 3 })
         .catch(() => log(`旧目录清理失败，请手动清理：${backup}`))
     }
-    log('插件安装完成')
+    log(updating ? '插件更新完成' : '插件安装完成')
   } catch (err) {
     const cancelled = signal.aborted
     if (!committed) await rollback()

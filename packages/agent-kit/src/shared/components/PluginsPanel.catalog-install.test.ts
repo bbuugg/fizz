@@ -6,6 +6,17 @@ import { describe, expect, it } from 'vitest'
 import source from './PluginsPanel.tsx?raw'
 
 describe('插件安装流程', () => {
+  it('插件库和已安装列表共用更新入口，提交 update 标记并展示版本及保留说明', () => {
+    expect(source).toContain('update: item.updateAvailable === true')
+    expect(source).toContain('item.installed && !item.updateAvailable')
+    expect(source).toContain('const renderUpdateAction')
+    expect(source.match(/renderUpdateAction\(plugin.id\)/g)?.length).toBe(2)
+    expect(source).toContain('renderUpdateAction(configPlugin.id)')
+    expect(source).toContain("tr('确认更新')")
+    expect(source).toContain("tr('更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。失败或取消时恢复原版本。')")
+    expect(source).toContain('void loadCatalog()')
+  })
+
   it('启动安装任务时保留插件选择弹窗', () => {
     const start = source.indexOf('const launchInstallTask = async')
     const end = source.indexOf('const refreshAfterInstallRef')

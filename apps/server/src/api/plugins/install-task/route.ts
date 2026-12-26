@@ -19,6 +19,7 @@ export async function POST(request: Request): Promise<Response> {
     previewId?: string
     discardPreviewId?: string
     replaceId?: string
+    update?: boolean
     source?: PluginInstallTaskInput['source']
     url?: string
     pluginId?: string
@@ -33,7 +34,7 @@ export async function POST(request: Request): Promise<Response> {
   let input: PluginInstallTaskInput
   let label: string
   if (body?.source === 'catalog' && typeof body.pluginId === 'string' && body.pluginId.trim()) {
-    input = { source: 'catalog', pluginId: body.pluginId.trim() }
+    input = { source: 'catalog', pluginId: body.pluginId.trim(), ...(body.update === true ? { update: true } : {}) }
     label = input.pluginId
   } else if (body?.source === 'git' && typeof body.url === 'string' && body.url.trim()) {
     try {
@@ -76,10 +77,11 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ taskId: task.id }, { status: 202 })
   }
 
+  const updating = input.source === 'catalog' && input.update === true
   const task = startBackgroundTask({
     id: typeof body.taskId === 'string' ? body.taskId.trim() || undefined : undefined,
     kind: 'plugin-install',
-    title: `安装插件 ${label}`,
+    title: `${updating ? '更新' : '安装'}插件 ${label}`,
     detail: label,
     run: (signal, log, _report, commit) => runPluginInstall(input, {
       signal, log, commit, replaceId: typeof body.replaceId === 'string' ? body.replaceId : undefined

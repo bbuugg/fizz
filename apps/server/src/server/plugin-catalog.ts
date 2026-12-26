@@ -5,6 +5,7 @@
  * 按 id 服务端侧拷贝安装。真正被加载 / 挂载的插件一律来自用户级根（见 `plugin-roots.ts`）。
  */
 import { resolve, sep } from 'node:path'
+import semver from 'semver'
 import { scanPluginRoot } from '@fizz/plugin/loader'
 import type { PluginCatalogItem, PluginCandidate } from '@fizz/plugin'
 import { resolvePluginCatalogDir } from './builtin-dirs'
@@ -24,18 +25,29 @@ async function scanCatalogCandidates(): Promise<Array<PluginCandidate<'catalog'>
   })
 }
 
+/** 同列表展示和更新提交共用，非法/缺失版本不能推断为可更新。 */
+export function isNewerPluginVersion(candidate: string | undefined, installed: string | undefined): boolean {
+  return Boolean(candidate && installed && semver.valid(candidate) && semver.valid(installed) && semver.gt(candidate, installed))
+}
+
 export async function listPluginCatalog(): Promise<PluginCatalogItem[]> {
   const candidates = await scanCatalogCandidates()
-  const installedIds = new Set((await discoverServerPlugins()).map((item) => item.id))
-  return candidates.map((item) => ({
-    id: item.id,
-    name: item.name,
-    ...(item.manifest.description ? { description: item.manifest.description } : {}),
-    ...(item.manifest.i18n ? { i18n: item.manifest.i18n } : {}),
-    ...(item.manifest.version ? { version: item.manifest.version } : {}),
-    ...(item.manifest.icon ? { icon: item.manifest.icon } : {}),
-    installed: installedIds.has(item.id)
-  }))
+  const installed = new Map((await discoverServerPlugins()).map((item) => [item.id, item]))
+  return candidates.map((item) => {
+    const current = installed.get(item.id)
+    const installedVersion = current?.manifest?.version
+    return {
+      id: item.id,
+      name: item.name,
+      ...(item.manifest.description ? { description: item.manifest.description } : {}),
+      ...(item.manifest.i18n ? { i18n: item.manifest.i18n } : {}),
+      ...(item.manifest.version ? { version: item.manifest.version } : {}),
+      ...(item.manifest.icon ? { icon: item.manifest.icon } : {}),
+      installed: Boolean(current),
+      ...(installedVersion ? { installedVersion } : {}),
+      updateAvailable: isNewerPluginVersion(item.manifest.version, installedVersion)
+    }
+  })
 }
 
 /**

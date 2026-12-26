@@ -55,6 +55,8 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 
 ### Agent 与模型
 
+- **修改插件后必须提高插件版本号**：改动 `plugins/<id>/` 的功能、修复、界面、文案、依赖或清单时，同步递增 `plugin.json` 的 `version`（遵循 semver，普通修复至少升 patch）；存在 `package.json` / lockfile 的插件也要同步其中的自身版本，前端改动重新构建随包产物。内置插件库只有版本**严格高于**已安装版本才显示「更新」，只改代码不升版本会让用户收不到更新。
+
 - **插件运行模式由 manifest 声明**：内置和第三方插件均可声明 `runtime: "host"` 在主进程执行（支持同步 hook），缺省 `process`。业务路径统一经 `loadPluginDescriptor` 加载，不直调 `loadPluginModule`。`ctx.plugin(...).ready` 必须等待。runner 独立构建并 `asarUnpack`，依赖闭包也在真实磁盘；`--safe-mode` / `FIZZ_SAFE_MODE=1` 禁止执行插件代码。详情见 `docs/plugin-isolation.md`。
 
 - 历史消息里的工具过程**必须用原生 `tool-call` / `tool-result`**，压成文本摘要会让模型开始照抄假调用。

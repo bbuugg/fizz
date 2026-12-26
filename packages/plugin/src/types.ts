@@ -324,6 +324,10 @@ export interface PluginCatalogItem {
   i18n?: PluginManifestI18n
   /** 是否已安装（同 id 已存在于已发现的插件列表） */
   installed: boolean
+  /** 当前已安装版本（未安装或清单缺失版本时省略） */
+  installedVersion?: string
+  /** 插件库版本按 semver 严格高于已安装版本；由服务端判定。 */
+  updateAvailable?: boolean
 }
 
 /** Git 预检静态信息及限时暂存凭据；确认后安装同一份源码，不再次请求仓库。 */

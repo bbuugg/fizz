@@ -1,7 +1,7 @@
-// 防回归：插件库目录列表标记 installed；安装复制到用户级根并跳过 node_modules/隐藏文件，重复安装拒绝且不残留临时目录。
+// 防回归：插件库标注安装版本与可更新状态；更新只允许升级、保留数据及启停偏好，失败/取消恢复旧目录。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -68,6 +68,7 @@ import { GET } from './route'
 import { POST as uninstall } from '../uninstall/route'
 import { domain } from '@/lib/server/state'
 import { runPluginInstall } from '../../../server/plugin-installer'
+import { isNewerPluginVersion } from '../../../server/plugin-catalog'
 
 const post = (body: unknown) =>
   new Request('http://localhost/api/plugins/uninstall', {
@@ -96,6 +97,7 @@ async function seedCandidate(dirName: string, id: string, name = id) {
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  mocks.syncDeps.mockReset().mockResolvedValue({ ok: true, changed: false, output: '' })
   const base = await mkdtemp(join(tmpdir(), 'fizz-catalog-api-'))
   mocks.catalogDir = join(base, 'catalog')
   mocks.userDir = join(base, 'user')
@@ -106,10 +108,11 @@ beforeEach(async () => {
   await seedCandidate('beta-dir', 'beta', 'Beta')
   mocks.discover.mockImplementation(async () => {
     // 模拟发现用户级根：扫 alpha / beta 是否已复制过去
-    const found: Array<{ id: string; name: string; enabled: boolean; dir: string; root: string }> = []
+    const found: Array<{ id: string; name: string; enabled: boolean; dir: string; root: string; manifest: { version: string } }> = []
     for (const id of ['alpha', 'beta']) {
       if (existsSync(join(mocks.userDir, id, 'plugin.json'))) {
-        found.push({ id, name: id === 'alpha' ? 'Alpha' : 'Beta', enabled: true, dir: join(mocks.userDir, id), root: mocks.userDir })
+        const manifest = JSON.parse(await readFile(join(mocks.userDir, id, 'plugin.json'), 'utf8'))
+        found.push({ id, name: id === 'alpha' ? 'Alpha' : 'Beta', enabled: false, dir: join(mocks.userDir, id), root: mocks.userDir, manifest })
       }
     }
     return found
@@ -121,6 +124,81 @@ afterEach(async () => {
 })
 
 describe('插件库与安装接口', () => {
+  const update = () => runPluginInstall(
+    { source: 'catalog', pluginId: 'alpha', update: true },
+    { signal: new AbortController().signal, log: vi.fn() }
+  )
+  const setCatalogVersion = async (version: string) => {
+    const file = join(mocks.catalogDir, 'alpha-dir', 'plugin.json')
+    const manifest = JSON.parse(await readFile(file, 'utf8'))
+    await writeFile(file, JSON.stringify({ ...manifest, version }))
+  }
+
+  it.each([
+    ['1.2.4', true], ['1.10.0', true], ['2.0.0-beta.1', true],
+    ['1.2.3', false], ['1.2.2', false], ['1.2.3+build.2', false], ['1.2.3-rc.1', false]
+  ])('按 semver 比较插件库 %s 与已安装版本，而非按字符串排序', async (version, updateAvailable) => {
+    await install('alpha')
+    await setCatalogVersion(version)
+    const { plugins } = await (await GET()).json()
+    expect(plugins.find((p: { id: string }) => p.id === 'alpha')).toMatchObject({
+      installed: true, installedVersion: '1.2.3', version, updateAvailable
+    })
+    expect(plugins.find((p: { id: string }) => p.id === 'beta')).toMatchObject({ installed: false, updateAvailable: false })
+  })
+
+  it.each([[undefined, '1.0.0'], ['1.0.0', undefined], ['invalid', '1.0.0'], ['1.0.0', 'invalid']])('缺失或非法版本不推断为可更新：%s / %s', (candidate, current) => {
+    expect(isNewerPluginVersion(candidate, current)).toBe(false)
+  })
+
+  it('更新保留设置、密钥、数据和停用状态，整体替换代码并刷新版本状态', async () => {
+    await install('alpha')
+    await setCatalogVersion('1.3.0')
+    const dataDir = join(mocks.dataDir, 'plugins', 'alpha')
+    await mkdir(dataDir, { recursive: true })
+    await writeFile(join(dataDir, 'state.json'), 'keep')
+    await writeFile(join(mocks.userDir, 'alpha', 'obsolete.js'), 'old')
+    await update()
+    expect(JSON.parse(await readFile(join(mocks.userDir, 'alpha', 'plugin.json'), 'utf8')).version).toBe('1.3.0')
+    expect(existsSync(join(mocks.userDir, 'alpha', 'obsolete.js'))).toBe(false)
+    expect(await readFile(join(dataDir, 'state.json'), 'utf8')).toBe('keep')
+    expect(domain.deletePluginValues).not.toHaveBeenCalled()
+    expect(domain.saveGlobalPluginSettings).not.toHaveBeenCalled()
+    const { plugins } = await (await GET()).json()
+    expect(plugins.find((p: { id: string }) => p.id === 'alpha')).toMatchObject({ installedVersion: '1.3.0', updateAvailable: false })
+    expect(await readdir(mocks.userDir)).toEqual(['alpha'])
+  })
+
+  it('更新拒绝未安装、同版本和降级，即使调用方确认覆盖也不绕过版本检查', async () => {
+    await expect(update()).rejects.toThrow('未安装')
+    await install('alpha')
+    await expect(update()).rejects.toThrow('没有可更新的版本')
+    await setCatalogVersion('1.0.0')
+    await expect(runPluginInstall({ source: 'catalog', pluginId: 'alpha', update: true }, {
+      signal: new AbortController().signal, log: vi.fn(), replaceId: 'alpha'
+    })).rejects.toThrow('没有可更新的版本')
+    expect(JSON.parse(await readFile(join(mocks.userDir, 'alpha', 'plugin.json'), 'utf8')).version).toBe('1.2.3')
+    expect(await readdir(mocks.userDir)).toEqual(['alpha'])
+  })
+
+  it.each(['failure', 'cancel'])('更新 %s 时恢复旧代码，清理新目录且保留数据', async (mode) => {
+    await install('alpha')
+    await setCatalogVersion('1.3.0')
+    await writeFile(join(mocks.userDir, 'alpha', 'old.js'), 'keep')
+    const controller = new AbortController()
+    mocks.syncDeps.mockImplementationOnce(async () => {
+      if (mode === 'cancel') controller.abort()
+      throw new Error('mock dependency failure')
+    })
+    await expect(runPluginInstall({ source: 'catalog', pluginId: 'alpha', update: true }, {
+      signal: controller.signal, log: vi.fn()
+    })).rejects.toThrow()
+    expect(JSON.parse(await readFile(join(mocks.userDir, 'alpha', 'plugin.json'), 'utf8')).version).toBe('1.2.3')
+    expect(await readFile(join(mocks.userDir, 'alpha', 'old.js'), 'utf8')).toBe('keep')
+    expect(domain.deletePluginValues).not.toHaveBeenCalled()
+    expect(domain.saveGlobalPluginSettings).not.toHaveBeenCalled()
+    expect(await readdir(mocks.userDir)).toEqual(['alpha'])
+  })
   it('卸载默认保留数据，清除启停记录和安装副本，保留插件库原件并允许重新安装', async () => {
     await install('alpha')
     const dataDir = join(mocks.dataDir, 'plugins', 'alpha')
