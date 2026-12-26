@@ -31,14 +31,15 @@ describe('入队时旧草稿与新队列不叠加占高', () => {
 
 describe('composer stops voice input on send', () => {
   it('回车、发送按钮与发送菜单共用关麦后的提交入口', () => {
-    expect(source).toContain('const submit = (): void => {\n    voiceStartedByShortcutRef.current = false\n    voice.cancel()\n    onSubmit()\n  }')
+    expect(source).toContain('if (canSendDraft()) onSubmit()')
+    expect(source).toContain('if (!voice.busy()) return true')
     expect(source).toContain('event.preventDefault()\n        submit()')
     expect(source).toContain('onClick={showStop ? onCancel : submit}')
     expect(source).toContain('onSelect={submit}')
   })
 
   it('放入队列也关闭麦克风，但不改停止本轮的行为', () => {
-    expect(source).toContain('const enqueue = (): void => {\n    voiceStartedByShortcutRef.current = false\n    voice.cancel()\n    onEnqueue?.()\n  }')
+    expect(source).toContain('if (canSendDraft()) onEnqueue?.()')
     expect(source).toContain('onSelect={enqueue}')
     expect(source).toContain('onClick={showStop ? onCancel : submit}')
   })

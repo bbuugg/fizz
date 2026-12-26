@@ -29,6 +29,10 @@ export interface VoiceStartOptions {
 
 /** 会话回调 */
 export interface VoiceSessionCallbacks {
+  /** 真正开始采集 / 停止采集。停止后仍可回传最终结果，直到 onEnd。 */
+  onListening?(): void
+  onProcessing?(): void
+  onSpeech?(): void
   /** 未确认的中间结果（清空时传空串） */
   onInterim(text: string): void
   /** 最终文本（一段话结束点触发一次） */

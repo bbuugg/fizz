@@ -5,6 +5,8 @@
  *
  * 内容本体是 `shared/components/PluginsPanel`，这里在其下方放全局的插件 RPC 超时设置。
  */
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
+import { WidgetSettings } from './WidgetSettings'
 import { Timer } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
 import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
@@ -27,6 +29,7 @@ export function PluginsTab({
   subpage?: string
   params?: Record<string, string>
 }) {
+  const widgets = getAgentHostOrNull()?.capabilities.desktopWidgets
   const tr = useT()
   const nav = useSettingsNavigation()
   const pluginId = params?.pluginId ?? null
@@ -53,6 +56,7 @@ export function PluginsTab({
         onBack={nav.back}
       />
 
+      {!inDetail && widgets && <WidgetSettings app={app} host={widgets} />}
       {!inDetail && (
       <SettingsGroup title={tr('插件超时')}>
         <SettingsRow

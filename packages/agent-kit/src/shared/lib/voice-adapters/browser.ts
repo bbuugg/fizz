@@ -211,15 +211,16 @@ export function createBrowserVoiceAdapter(): VoiceAdapter {
 
       /** 看门狗到点后的收尾：收掉「录音中」，并把失败告诉调用方 */
       const failStart = (): void => {
+        if (ended || stopRequested) return
         stopRequested = true
         clearTimers()
+        callbacks.onUnavailable?.()
         try {
           rec.abort()
         } catch {
           // ignore
         }
         finish()
-        callbacks.onUnavailable?.()
       }
 
       /**
@@ -256,27 +257,22 @@ export function createBrowserVoiceAdapter(): VoiceAdapter {
         if (!ms || ms <= 0) return
         silenceTimer = window.setTimeout(() => {
           silenceTimer = null
-          // 到点 = 用户不想再说了：标记成「主动停」，让 onend 走收尾分支而不是续听
-          stopRequested = true
-          clearRestartTimer()
-          clearStartTimer()
-          try {
-            rec.stop()
-          } catch {
-            // ignore
-          }
-          finish()
+          stop()
         }, ms)
       }
 
       const engineAlive = (): void => {
         clearStartTimer()
+        if (!stopRequested && !ended) callbacks.onListening?.()
       }
       rec.onaudiostart = engineAlive
-      rec.onspeechstart = engineAlive
+      rec.onspeechstart = () => {
+        engineAlive()
+        callbacks.onSpeech?.()
+      }
       rec.onresult = (e: SpeechRecognitionEvent) => {
         if (cancelled || ended) return
-        clearStartTimer()
+        engineAlive()
         let final = ''
         let interimText = ''
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -289,7 +285,7 @@ export function createBrowserVoiceAdapter(): VoiceAdapter {
         if (final.trim()) callbacks.onTranscript(final.trim())
         callbacks.onInterim(interimText)
         // 来结果 = 人在说：重置静音闸门
-        armSilenceTimer()
+        if (!stopRequested) armSilenceTimer()
       }
       rec.onend = () => {
         if (stopRequested || ended) {
@@ -317,8 +313,8 @@ export function createBrowserVoiceAdapter(): VoiceAdapter {
         stopRequested = true
         clearTimers()
         const message = FATAL_MESSAGES[e.error]
+        if (message && !cancelled && !ended) callbacks.onError(message)
         finish()
-        if (message) callbacks.onError(message)
       }
 
       const attempt = (): void => {
@@ -344,28 +340,24 @@ export function createBrowserVoiceAdapter(): VoiceAdapter {
       startExtended = false
       attempt()
 
+      // 静音和手动停止都要等最后一帧 onresult，不能提前 finish。
+      function stop(): void {
+        if (stopRequested || ended) return
+        stopRequested = true
+        clearTimers()
+        callbacks.onProcessing?.()
+        stopFallbackTimer = window.setTimeout(finish, 1500)
+        if (listening) {
+          try {
+            rec.stop()
+          } catch {
+            finish()
+          }
+        }
+      }
+
       return {
-        stop() {
-          // 先标记主动停，再停识别：onend 回来后才会走收尾、不会又给续听起来。
-          // 不在这里直接 finish：浏览器在 stop() 之后还会补一帧最终结果（onresult），
-          // 提前收尾会把那半句丢掉。
-          stopRequested = true
-          clearTimers()
-          if (listening) {
-            try {
-              rec.stop()
-            } catch {
-              // ignore
-            }
-          }
-          // 兜底：个别环境 stop() 后不派 onend，别让会话永远挂着
-          if (stopFallbackTimer === null) {
-            stopFallbackTimer = window.setTimeout(() => {
-              stopFallbackTimer = null
-              finish()
-            }, 1500)
-          }
-        },
+        stop,
         cancel() {
           cancelled = true
           stopRequested = true

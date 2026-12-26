@@ -1,0 +1,23 @@
+{
+  "id": "pomodoro-timer",
+  "name": "番茄时钟",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "icon": "icon.svg",
+  "description": "和小番茄一起专注 25 分钟、休息 5 分钟，每四轮长休息。支持动画、提示音和独立计时。",
+  "i18n": {
+    "en": {
+      "name": "Pomodoro Timer",
+      "description": "Focus for 25 minutes and rest for 5 with an animated tomato. Includes sound cues and a long break every four sessions.",
+      "surface.timer.title": "Focus companion"
+    }
+  },
+  "client": {
+    "entry": "client.js",
+    "surfaces": [{
+      "kind": "view", "id": "timer", "title": "专注搭子", "placement": "desktop-widget",
+      "widget": { "defaultSize": { "width": 300, "height": 330 }, "transparent": true, "clickThrough": "auto" }
+    }]
+  }
+}

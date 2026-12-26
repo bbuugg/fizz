@@ -16,7 +16,7 @@
  * 都是**可选**的：不实现时 `web-host.ts` 会回退到**浏览器实现**（同源 fetch / WS）。
  * 所以 web 宿主可以什么都不实现就用起来，desktop 只覆盖它真正不同的那几条。
  */
-import type { AiPermissionMode, SshConnectProgress } from '@fizz/contracts/agent-api'
+import type { AiPermissionMode, SshConnectProgress, WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/contracts/agent-api'
 import type { Connection } from './api'
 
 /**
@@ -172,6 +172,16 @@ export interface StateSocket {
   close(): void
 }
 
+/** 工作台的挂件管理能力。挂件子窗口不持有管理接口。 */
+export interface DesktopWidgets {
+  forget(pluginId: string): void
+  sync(specs: WidgetSpec[]): void
+  report(status: WidgetStatus): void
+  command(key: string, action: WidgetAction): void
+  subscribe(listener: () => void): () => void
+  snapshot(): WidgetState[]
+}
+
 /**
  * 宿主能力位：把「环境差异」从 `platform` 字符串比较里拎出来。
  *
@@ -182,6 +192,7 @@ export interface StateSocket {
  * 有无，是两条都要能跑的路。
  */
 export interface AgentCapabilities {
+  desktopWidgets?: DesktopWidgets
   /** 有原生标题栏（desktop 的 main 进程画）；false 时 web 自己画 `WebTitleBar` */
   nativeTitleBar: boolean
   /**

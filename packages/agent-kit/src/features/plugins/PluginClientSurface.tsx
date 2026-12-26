@@ -224,6 +224,8 @@ export function PluginClientSurface({
   inline,
   OverlayWidget,
   agentStatus,
+  widget,
+  onWidgetState,
   className
 }: {
   app: AgentApp
@@ -247,10 +249,16 @@ export function PluginClientSurface({
   inline?: boolean
   OverlayWidget?: PluginClientRenderContext['OverlayWidget']
   agentStatus?: PluginClientRenderContext['agentStatus']
+  widget?: PluginClientRenderContext['widget']
+  onWidgetState?: (state: 'ready' | 'failed') => void
   className?: string
 }) {
   const [module, setModule] = useState<PluginClientModule | null>(null)
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (error) onWidgetState?.('failed')
+    else if (module) onWidgetState?.('ready')
+  }, [module, error, onWidgetState])
   const [attempt, setAttempt] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const appContext = useContext(AppContext)
@@ -382,7 +390,7 @@ export function PluginClientSurface({
           )
         : ''
       // 常驻面不能再开成标签页，否则会重复创建播放器等长生命周期实例。
-      if (targetSurface?.placement === 'statusBar' || targetSurface?.placement === 'overlay') return
+      if (targetSurface?.placement === 'statusBar' || targetSurface?.placement === 'overlay' || targetSurface?.placement === 'desktop-widget') return
       if (targetSurface?.placement === 'settings') {
         openPluginSettingsPage(pluginId, localizePluginText(targetSurface.pluginI18n, language, 'name', targetSurface.pluginName))
         return
@@ -571,7 +579,9 @@ export function PluginClientSurface({
     () => ({
       pluginId,
       surfaceId: id,
-      ...(OverlayWidget ? { OverlayWidget, agentStatus } : {}),
+      ...(OverlayWidget ? { OverlayWidget } : {}),
+      ...(widget ? { widget } : {}),
+      ...(agentStatus ? { agentStatus } : {}),
       kind,
       i18n: pluginI18n,
       t: pluginI18n.t,
@@ -599,6 +609,7 @@ export function PluginClientSurface({
       id,
       kind,
       OverlayWidget,
+      widget,
       agentStatus,
       pluginI18n,
       params,
@@ -687,7 +698,10 @@ export function PluginClientSurface({
         key={`${pluginId}:${clientRev ?? attempt}:${id}`}
         title={tr('插件界面崩了')}
         retryLabel={tr('重试')}
-        onError={(err) => console.error(`[plugin ${pluginId}] ${kind}/${id} 渲染失败`, err)}
+        onError={(err) => {
+          console.error(`[plugin ${pluginId}] ${kind}/${id} 渲染失败`, err)
+          onWidgetState?.('failed')
+        }}
       >
         {module.render(id, context)}
       </PluginSurfaceBoundary>

@@ -33,9 +33,17 @@ const displayPicker: DisplayPickerBridge = {
   respond: (requestId: number, sourceId: string | null, options) =>
     ipcRenderer.invoke(DISPLAY_PICKER_IPC.respond, requestId, sourceId, options)
 }
-contextBridge.exposeInMainWorld('fizzDisplayPicker', displayPicker)
-
+const widgetArg = process.argv.find(arg => arg.startsWith('--fizz-widget='))
+if (!widgetArg) contextBridge.exposeInMainWorld('fizzDisplayPicker', displayPicker)
 const windowBridge: DesktopWindowBridge = {
+  widgetKey: widgetArg ? decodeURIComponent(widgetArg.slice('--fizz-widget='.length)) : null,
+  widgetInfo: () => ipcRenderer.invoke(WINDOW_IPC.widgetInfo),
+  widgetRequest: request => ipcRenderer.send(WINDOW_IPC.widget, request),
+  onWidget(cb) {
+    const receive = (_: unknown, data: Parameters<typeof cb>[0]) => cb(data)
+    ipcRenderer.on(WINDOW_IPC.widget, receive)
+    return () => { ipcRenderer.off(WINDOW_IPC.widget, receive) }
+  },
   minimize: () => ipcRenderer.invoke(WINDOW_IPC.minimize) as Promise<void>,
   toggleMaximize: () => ipcRenderer.invoke(WINDOW_IPC.toggleMaximize) as Promise<void>,
   close: () => ipcRenderer.invoke(WINDOW_IPC.close) as Promise<void>,
@@ -93,4 +101,8 @@ const windowBridge: DesktopWindowBridge = {
   }
 }
 
-contextBridge.exposeInMainWorld('fizzWindow', windowBridge)
+// 挂件窗口不暴露退出、更新、远程访问及主窗口控制等桌面管理接口。
+contextBridge.exposeInMainWorld('fizzWindow', widgetArg ? {
+  widgetKey: windowBridge.widgetKey, widgetRequest: windowBridge.widgetRequest,
+  widgetInfo: windowBridge.widgetInfo, onWidget: windowBridge.onWidget
+} : windowBridge)

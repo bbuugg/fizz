@@ -9,6 +9,7 @@
  * 拉不到清单**静默**：没有插件界面是很常见的状态，不该弹一个错误打扰用户。
  */
 import { useEffect, useSyncExternalStore } from 'react'
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
 import { retainPluginClients } from '@fizz/agent-kit/features/plugins/plugin-client'
 import { setEnabledPluginIds } from './plugin-enabled'
@@ -107,6 +108,10 @@ export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
     .then((result) => {
       if (seq !== requestSeq) return
       surfaces = result?.surfaces ?? []
+      // 只同步成功拉取的完整清单；暂时断线不应清空用户的桌面布局。
+      getAgentHostOrNull()?.capabilities.desktopWidgets?.sync(surfaces
+        .filter(surface => surface.placement === 'desktop-widget')
+        .map(surface => ({ key: surface.key, rev: surface.clientRev ?? '', options: surface.widget })))
       pluginClients = new Map(
         (result?.pluginClients ?? []).map((entry) => [entry.pluginId, entry.rev] as const)
       )

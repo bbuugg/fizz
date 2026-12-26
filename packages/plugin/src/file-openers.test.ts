@@ -97,7 +97,18 @@ describe('client.fileOpeners manifest 校验', () => {
     await expect(readPluginManifest(baseDir)).rejects.toThrow('未知字段')
   })
 
-  it.each(['settings', 'statusBar', 'overlay'])('%s 面可以独立声明，但不能用于文件预览', async (placement) => {
+  it('桌面挂件只接受限定的窗口选项，不允许声明 URL 或窗口权限', async () => {
+    const widget = { defaultSize: { width: 240, height: 128 }, clickThrough: 'auto', alwaysOnTop: false }
+    const surface = { kind: 'view', id: 'clock', title: 'Clock', placement: 'desktop-widget', widget }
+    const dir = await makePlugin({ surfaces: [surface] })
+    expect((await readPluginManifest(dir)).manifest.client?.surfaces?.[0].widget).toEqual(widget)
+    for (const invalid of [{ url: 'data:foo' }, { webPreferences: {} }, { draggable: 'yes' }, { defaultSize: { width: -1, height: 100 } }]) {
+      await makePlugin({ surfaces: [{ ...surface, widget: invalid }] })
+      await expect(readPluginManifest(dir)).rejects.toThrow('widget')
+    }
+  })
+
+  it.each(['settings', 'statusBar', 'overlay', 'desktop-widget'])('%s 面可以独立声明，但不能用于文件预览', async (placement) => {
     const surfaces = [{ kind: 'view', id: 'models', title: '模型', placement }]
     const dir = await makePlugin({ surfaces })
     expect((await readPluginManifest(dir)).manifest.client?.surfaces?.[0]?.placement).toBe(placement)

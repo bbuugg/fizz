@@ -5,9 +5,30 @@
  * 而且 preload / 渲染端两边的 tsconfig 都能直接 include 这个纯类型文件。
  */
 import type { ZoomAction } from './keys'
+import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/contracts/agent-api'
+
+export type WidgetRect = { x: number; y: number; width: number; height: number }
+export type WidgetRequest =
+  | { type: 'forget'; pluginId: string }
+  | { type: 'position'; x: number; y: number }
+  | { type: 'size'; width: number; height: number }
+  | { type: 'pin'; pinned: boolean }
+  | { type: 'pass'; pass: WidgetState['pass'] }
+  | { type: 'sync'; specs: WidgetSpec[] }
+  | { type: 'status'; status: WidgetStatus }
+  | { type: 'command'; key: string; action: WidgetAction }
+  | { type: 'move'; dx: number; dy: number }
+  | { type: 'ready' | 'failed' | 'snapshot' | 'close' }
+  | { type: 'hit'; active: boolean }
+export type WidgetEvent =
+  | { type: 'state'; windows: WidgetState[] }
+  | { type: 'cursor'; x: number; y: number }
+  | { type: 'status'; status: WidgetStatus }
 
   /** IPC 通道名（main 与 preload 共用，别手抄字符串） */
 export const WINDOW_IPC = {
+  widgetInfo: 'fizz:widget-info',
+  widget: 'fizz:widget',
   minimize: 'agent-window:minimize',
   toggleMaximize: 'agent-window:toggleMaximize',
   close: 'agent-window:close',
@@ -199,6 +220,10 @@ export interface AppUpdateStatus {
 
 /** 渲染端能用的窗口桥（由 preload 经 contextBridge 暴露） */
 export interface DesktopWindowBridge {
+  widgetKey: string | null
+  widgetInfo(): Promise<{ bounds: WidgetRect; displays: WidgetRect[] }>
+  widgetRequest(request: WidgetRequest): void
+  onWidget(listener: (event: WidgetEvent) => void): () => void
   minimize(): Promise<void>
   toggleMaximize(): Promise<void>
   close(): Promise<void>

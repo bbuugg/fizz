@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { setAgentHost } from '@fizz/agent-client/host'
 import { applyThemeClass, bootstrapLanguage, hydrateConnection, resolveTheme } from '@fizz/agent-kit'
 import { bootstrapColorTheme } from '@fizz/agent-kit/shared/hooks/useColorTheme'
+import { WidgetRoot } from './WidgetRoot'
 import { ClientRoot } from './app/client-root'
 import { desktopHost } from './host'
 import './index.css'
@@ -18,8 +19,13 @@ bootstrapLanguage()
 bootstrapColorTheme()
 
 // 顶栏和工作区由 AppShell 统一布局，背景媒体的半透明遮罩也只画一次。
+const widgetKey = window.fizzWindow.widgetKey
+if (widgetKey) {
+  for (const node of [document.documentElement, document.body, container]) node.style.setProperty('background', 'transparent', 'important')
+  window.addEventListener('error', () => window.fizzWindow.widgetRequest({ type: 'failed' }), { once: true })
+}
 createRoot(container).render(
   <StrictMode>
-    <ClientRoot />
+    {widgetKey ? <WidgetRoot widgetKey={widgetKey} /> : <ClientRoot />}
   </StrictMode>
 )

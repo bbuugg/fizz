@@ -146,6 +146,7 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
         if (!listening || ended) return
         listening = false
         stopRequested = true
+        callbacks.onProcessing?.()
         clearTimers()
         const currentCapture = capture
         capture = null
@@ -172,7 +173,7 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
         try {
           current.send(JSON.stringify(message))
         } catch {
-          teardown()
+          fail('语音通道已断开')
           return
         }
         if (finalTimer === null) {
@@ -252,8 +253,8 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
         handleServerMessage(String(data))
       })
       created.onClose((reason) => {
-        // 服务端主动断开（进程重启 / 鉴权失败）：只要还在收就报错收场
-        if (!listening || socket !== created) return
+        // 等 final 期间断线也要立即报错；主动清理前已将 socket 置空。
+        if (ended || socket !== created) return
         fail(reason || '语音通道已断开')
       })
       const startMessage: SpeechClientMessage = {
@@ -262,7 +263,12 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
         ...(options.language ? { language: options.language } : {}),
         ...(options.hints && options.hints.length > 0 ? { hints: [...options.hints] } : {})
       }
-      created.send(JSON.stringify(startMessage))
+      try {
+        created.send(JSON.stringify(startMessage))
+      } catch {
+        fail('语音通道已断开')
+        return null
+      }
 
       const bufferedBytes = (): number => buffered.reduce((sum, pcm) => sum + pcm.byteLength, 0)
 
@@ -282,7 +288,10 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
             },
             onLevel: (level) => {
               if (socket !== created) return
-              if (level >= SILENCE_LEVEL) lastVoiceAt = Date.now()
+              if (level >= SILENCE_LEVEL) {
+                lastVoiceAt = Date.now()
+                callbacks.onSpeech?.()
+              }
             },
             onEnded: () => {
               if (listening && socket === created) stop()
@@ -294,6 +303,7 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
             return
           }
           capture = started
+          callbacks.onListening?.()
         } catch (error) {
           if (socket !== created) return
           fail(error instanceof Error ? error.message : String(error))

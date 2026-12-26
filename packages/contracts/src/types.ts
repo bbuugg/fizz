@@ -13,6 +13,15 @@ import type { AcpToolCallContent } from '@fizz/acp'
 import type { BrowserSettings } from './browser'
 import type { SandboxMode } from './workspace'
 
+export interface DesktopWidgetOptions {
+  defaultSize?: { width: number; height: number }
+  transparent?: boolean
+  alwaysOnTop?: boolean
+  draggable?: boolean
+  resizable?: boolean
+  clickThrough?: 'auto' | 'always' | 'never'
+}
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 
 export type AiProviderKind =

@@ -6,6 +6,7 @@ const mock = vi.hoisted(() => ({
     sent: Array<string | Uint8Array>
     onMessage: (callback: (data: unknown, binary: boolean) => void) => void
     onClose: (callback: (reason: string) => void) => void
+    disconnected?: (reason: string) => void
     message?: (data: unknown, binary: boolean) => void
     send: (data: string | Uint8Array) => void
     close: () => void
@@ -19,7 +20,7 @@ vi.mock('@fizz/agent-client/web-host', () => ({
     const socket: NonNullable<typeof mock.socket> = {
       sent: [] as Array<string | Uint8Array>,
       onMessage(callback: (data: unknown, binary: boolean) => void) { socket.message = callback },
-      onClose: vi.fn(),
+      onClose(callback) { socket.disconnected = callback },
       send(data: string | Uint8Array) { socket.sent.push(data) },
       close: vi.fn()
     }
@@ -46,7 +47,7 @@ describe('server voice adapter stop before ready', () => {
 
   it('flushes buffered PCM before sending stop when ready arrives after release', async () => {
     vi.stubGlobal('window', globalThis)
-    const callbacks = { onInterim: vi.fn(), onTranscript: vi.fn(), onError: vi.fn(), onUnavailable: vi.fn(), onEnd: vi.fn() }
+    const callbacks = { onListening: vi.fn(), onProcessing: vi.fn(), onInterim: vi.fn(), onTranscript: vi.fn(), onError: vi.fn(), onUnavailable: vi.fn(), onEnd: vi.fn() }
     const session = createServerVoiceAdapter('provider').start({}, callbacks)
     await Promise.resolve()
     const pcm = new Float32Array([0.1, 0.2])
@@ -60,5 +61,23 @@ describe('server voice adapter stop before ready', () => {
     expect(mock.socket!.sent).toHaveLength(3)
     expect(mock.socket!.sent[1]).toBeInstanceOf(Uint8Array)
     expect(mock.socket!.sent[2]).toBe(JSON.stringify({ type: 'stop' }))
+    expect(callbacks.onListening).toHaveBeenCalledOnce()
+    expect(callbacks.onProcessing).toHaveBeenCalledOnce()
+    expect(callbacks.onEnd).not.toHaveBeenCalled()
+    mock.socket!.message?.(JSON.stringify({ type: 'final', text: '关麦后返回' }), false)
+    expect(callbacks.onTranscript).toHaveBeenCalledWith('关麦后返回')
+    expect(callbacks.onEnd).toHaveBeenCalledOnce()
+  })
+
+  it('采集设备自动停麦后连接中断，应立即结束等待并报告错误', async () => {
+    vi.stubGlobal('window', globalThis)
+    const callbacks = { onProcessing: vi.fn(), onInterim: vi.fn(), onTranscript: vi.fn(), onError: vi.fn(), onEnd: vi.fn() }
+    createServerVoiceAdapter('provider').start({}, callbacks)
+    await Promise.resolve()
+    mock.captureOptions!.onEnded?.()
+    expect(callbacks.onProcessing).toHaveBeenCalledOnce()
+    mock.socket!.disconnected?.('连接中断')
+    expect(callbacks.onError).toHaveBeenCalledWith('连接中断')
+    expect(callbacks.onEnd).toHaveBeenCalledOnce()
   })
 })

@@ -1,4 +1,5 @@
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { getAgentHostOrNull } from '@fizz/agent-client/host'
+import { createContext, useEffect, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { GripVertical } from 'lucide-react'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
@@ -136,15 +137,18 @@ function Widget({ storageKey, initial, autoHideHandle, hideHandle, controllerRef
 
 /** 全屏绘制层不拦截工作台输入，交互由插件局部开启。层级低于模态框。 */
 export function PluginOverlays({ app, zIndex = 30 }: { app: AgentApp; zIndex?: number }) {
-  const overlays = usePluginSurfaces(app).filter(surface => surface.placement === 'overlay')
-  const enabled = overlays.length > 0
+  const surfaces = usePluginSurfaces(app)
+  const overlays = surfaces.filter(surface => surface.placement === 'overlay')
+  const desktop = getAgentHostOrNull()?.capabilities.desktopWidgets
+  const enabled = overlays.length > 0 || (!!desktop && surfaces.some(s => s.placement === 'desktop-widget'))
   const agentStatus = useAgentStore(state => {
     if (!enabled) return 'idle'
     const ids = Object.keys(state.runningConversations)
     if (ids.some(id => state.slices[id]?.pendingConfirms.length)) return 'approval'
     return ids.length ? 'working' : 'idle'
   })
-  if (!enabled) return null
+  useEffect(() => { desktop?.report(agentStatus) }, [desktop, agentStatus])
+  if (!overlays.length) return null
   return (
     <div className="pointer-events-none fixed inset-0 overflow-hidden" style={{ zIndex }}>
       {overlays.map(surface => {

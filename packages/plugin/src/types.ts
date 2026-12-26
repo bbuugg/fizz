@@ -80,12 +80,15 @@ export interface PluginStaticSurface {
    *
    * `sidebar` 面由清单的 `client.activity` 引用；`sidePanel` 面不进「插件」列表可点击行，
    * 由 `ctx.openView({ surfaceId })`、宿主 `openPluginSideTabOf`、面板菜单或 `fileOpeners` 打开。
+   * `desktop-widget` 由桌面端设置按实例开启，独立窗口内通过 ctx.widget 控制自身。
    * `overlay` 面常驻应用窗口的透明全屏层，空白区域穿透，可用 ctx.OverlayWidget 放置浮动组件。
    * `statusBar` 面常驻 Web / 桌面底部状态栏，插件自行渲染紧凑入口与浮层。
    * `settings` 面在启用插件的设置详情内嵌渲染，可与静态 settings 共存，不占标签页。
    * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
-  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay'
+  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay' | 'desktop-widget'
+  /** 独立桌面挂件的初始窗口偏好；是否启用由用户决定。 */
+  widget?: import('@fizz/contracts/types').DesktopWidgetOptions
   /**
    * 仅 `placement: 'settings'` 可用：自定义设置面取代自动生成的设置分组列表。
    * 插件仍需在 `settings` 里声明字段（服务端据此做类型收敛 / 密钥加密），只是界面由自定义面接管。
@@ -127,7 +130,7 @@ export interface PluginFileOpenerDeclaration {
   id: string
   /** 接管的扩展名（不含点，大小写不敏感；发现阶段归一为小写） */
   extensions: string[]
-  /** 渲染预览用的 `client.surfaces` 面 id（placement 不能是 sidebar、settings、statusBar 或 overlay；为 sidePanel 时预览开进右侧 SidePanel） */
+  /** 渲染预览用的 `client.surfaces` 面 id（placement 不能是 sidebar、settings、statusBar、overlay 或 desktop-widget；为 sidePanel 时预览开进右侧 SidePanel） */
   surfaceId: string
   /** 多个插件命中同一扩展名时，数值大的优先（缺省 0） */
   priority?: number

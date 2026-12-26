@@ -147,7 +147,19 @@ export interface PluginSettingsBridge {
 
 /** 一次 `render` 的上下文 */
 export interface PluginClientRenderContext {
-  /** 悬浮层可见的聚合状态，不含会话标识、消息或工具参数。 */
+  /** 仅独立桌面挂件提供。坐标/尺寸使用 DIP；命中测试为窗口内 CSS 像素。 */
+  widget?: {
+    readonly instanceId: string
+    close(): void
+    setSize(width: number, height: number): void
+    setPosition(x: number, y: number): void
+    setAlwaysOnTop(pinned: boolean): void
+    setClickThrough(pass: 'auto' | 'always' | 'never'): void
+    getBounds(): Promise<{ x: number; y: number; width: number; height: number }>
+    getDisplays(): Promise<{ x: number; y: number; width: number; height: number }[]>
+    setHitTest(test: (x: number, y: number) => boolean): () => void
+  }
+  /** 工作台悬浮层和独立桌面挂件可见的聚合状态，不含会话标识、消息或工具参数。 */
   agentStatus?: 'idle' | 'working' | 'approval'
   /** 仅 overlay 面提供；id 在面内唯一。初始位置为相对可用区域左上角的 CSS 像素。 */
   OverlayWidget?: React.ComponentType<{

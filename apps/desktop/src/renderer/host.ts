@@ -24,6 +24,7 @@ import {
   type SshConnectProgress
 } from '@fizz/contracts/agent-api'
 import { SPEECH_WS_PATH, agentBrowserSessionId } from '@fizz/contracts'
+import { widgetBridge } from './widget-bridge'
 import { invokeWithAbort } from '@fizz/agent-host/channels'
 import type {
   AgentTransportBridge,
@@ -824,6 +825,7 @@ export const desktopHost: AgentHost = {
   title: 'Fizz',
   platform: 'desktop',
   capabilities: {
+    desktopWidgets: widgetBridge(),
     nativeTitleBar: true,
     /**
      * 桌面端有语音入口 —— 但走的**不是**浏览器自带识别（Electron 里没有那套云服务，

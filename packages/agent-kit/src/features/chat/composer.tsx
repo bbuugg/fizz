@@ -22,6 +22,7 @@ import { WorkBars } from '@fizz/agent-kit/shared/ai-elements/work-bars'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { FileMentionList } from '@fizz/agent-kit/features/chat/file-mentions'
 import { composerActionState } from '@fizz/agent-kit/features/chat/chat-surface-state'
+import { VoiceStatus } from './VoiceStatus'
 import { useVoiceCapture } from '@fizz/agent-kit/shared/hooks/useVoiceCapture'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
@@ -77,6 +78,7 @@ import {
   Clock,
   Eye,
   ImagePlus,
+  Check,
   Loader2,
   Mic,
   Send,
@@ -837,7 +839,11 @@ export function Composer({
        * 拼到末尾。点麦克风按钮不会清掉编辑器的选区，`insertPlainTextAt` 现读即可。
        */
       const instance = editorApiRef.current
-      if (instance) insertPlainTextAt(instance, text)
+      if (!instance || instance.isDestroyed) return
+      // 等待期间可能新选中了文字，不让迟到的结果覆盖选区。
+      const { empty, to } = instance.state.selection
+      if (!empty) instance.commands.setTextSelection(to)
+      insertPlainTextAt(instance, text)
     },
     silenceTimeoutMs: silenceSec > 0 ? silenceSec * 1000 : 0,
     /*
@@ -862,21 +868,27 @@ export function Composer({
    * 接住「按住说话」快捷键：app-shell 在 keydown / keyup 时广播开启 / 取消。
    * - 开启：直接 start（不支持 / 未就绪时由 disabled 守卫挡掉；已经在听 —— 比如点了按钮
    *   开着的 —— 不接管，避免松手时误关掉别人的麦）。
-   * - 取消（松手）：stop 停止收音（并清掉半句临时结果，即「取消输入」），再把焦点交回
-   *   输入框，方便接着打字 —— 这正是「松手为取消 + 自动 focus 输入框」。
+   * - 松手只停止采集，保留临时文字，等最终结果写回草稿。
    * 会话进行中（streaming）也能用：麦克风按钮不再禁用，按住说的字并进草稿、本轮结束自动发。
    */
   const voiceStartedByShortcutRef = useRef(false)
-  // 发送的是此刻草稿；终止采集并丢弃迟到的识别结果，不能再写回已清空的输入框。
-  const submit = (): void => {
+  const starting = voice.phase === 'starting'
+  const waiting = voice.phase === 'processing'
+  const micAction = starting ? tr('取消启动麦克风') : voice.listening ? tr('停止录音')
+    : waiting ? (voice.pendingCount > 1 ? tr('取消全部识别') : tr('取消识别')) : tr('语音输入')
+  // 关麦不代表草稿已完整；等用户确认最终文字后再发送，不自动补发。
+  const canSendDraft = (): boolean => {
+    if (!voice.busy()) return true
     voiceStartedByShortcutRef.current = false
-    voice.cancel()
-    onSubmit()
+    voice.stop()
+    toast.info(tr('请等待语音识别完成或取消识别后再发送。'))
+    return false
+  }
+  const submit = (): void => {
+    if (canSendDraft()) onSubmit()
   }
   const enqueue = (): void => {
-    voiceStartedByShortcutRef.current = false
-    voice.cancel()
-    onEnqueue?.()
+    if (canSendDraft()) onEnqueue?.()
   }
   /** 输入卡片本体：没有 `voiceScope` 的宿主靠「焦点在不在卡片里」判断语音广播归谁 */
   const rootRef = useRef<HTMLDivElement>(null)
@@ -1061,7 +1073,7 @@ export function Composer({
    * 文件拖进 / 离开由 `dragActive` 表达（`dragDepth` 已抵消子元素抖动），收音看
    * `voice.listening`。减少动态效果时不开流光，退回一圈静态内描边（见卡片 class）。
    */
-  const beamRequested = voice.listening || dragActive
+  const beamRequested = voice.listening || voice.processing || dragActive
   const beamActive = beamRequested && !reducedMotion
   /** 输入卡片的边缘流光：指针在卡片上移动时只亮边框那一圈 */
   const lens = useLiquidGlassLens()
@@ -1076,7 +1088,7 @@ export function Composer({
         colorVariant="colorful"
         theme={theme}
         active={beamActive}
-        strength={0.9}
+        strength={waiting && !dragActive ? 0.45 : 0.9}
       >
         <PopoverAnchor asChild>
           <div
@@ -1143,7 +1155,8 @@ export function Composer({
               )}
             </div>
 
-            {/* 语音识别临时文本：边说边显，停止后消失。放在卡片内、操作行上方，与输入框浑然一体 */}
+            <VoiceStatus voice={voice} disabled={!!disabled} />
+            {/* 关麦后保留临时文本，最终结果由会话队列按序插入。 */}
             {voice.interim && (
               <div className="px-3 pb-1 text-xs text-muted-foreground italic">{voice.interim}</div>
             )}
@@ -1167,8 +1180,8 @@ export function Composer({
                 {voice.supported && (
                   <IconTip
                     label={
-                      voice.listening
-                        ? tr('停止录音')
+                      voice.listening || starting || waiting
+                        ? micAction
                         : isMobile
                           ? tr('语音输入')
                           : voiceShortcutLabel
@@ -1186,14 +1199,16 @@ export function Composer({
                         竖条自己就在跳，按钮就不再叠一层呼吸动画。
                     */}
                     <LiquidGlassButton
-                      tone={voice.listening ? 'accent' : 'contrast'}
-                      aria-label={voice.listening ? tr('停止录音') : tr('语音输入')}
-                      aria-pressed={voice.listening}
-                      disabled={disabled}
-                      onClick={voice.listening ? voice.stop : voice.start}
+                      tone={voice.listening || starting || waiting ? 'accent' : 'contrast'}
+                      aria-label={micAction}
+                      disabled={disabled && !voice.busy()}
+                      onClick={voice.listening ? voice.stop : waiting || starting ? voice.cancel : voice.start}
                       className="inline-flex size-8 shrink-0 items-center justify-center rounded-full p-0"
                     >
-                      {voice.listening ? <WorkBars className="size-4" /> : <Mic className="size-4" />}
+                      {voice.listening ? <WorkBars className="size-4" />
+                        : starting || waiting ? <Loader2 className={cn('size-4', !reducedMotion && (starting || voice.showSpinner) && 'animate-spin')} />
+                        : voice.phase === 'success' ? <Check className="size-4 text-emerald-600" />
+                        : <Mic className="size-4" />}
                     </LiquidGlassButton>
                   </IconTip>
                 )}

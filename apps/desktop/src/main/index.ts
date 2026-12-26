@@ -12,6 +12,7 @@
  */
 // ⚠️ 必须排在所有 `@fizz/*` 导入之前：dev-profile 要在 agent-host/env 读取 FIZZ_DATA_DIR 之前求值
 import { IS_DEV_INSTANCE } from './dev-profile'
+import { registerDesktopWidgets } from './desktop-widgets'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
@@ -961,6 +962,7 @@ void app.whenReady().then(() => {
   // 传输桥先注册：窗口一加载就可能发请求
   registerAgentTransportIpc()
   registerWindowIpc()
+  registerDesktopWidgets(() => mainWindow, sharedWebPreferences, loadRenderer)
   // 屏幕共享：不注册 handler 时 getDisplayMedia 会直接抛 NotSupportedError: Not supported
   installDisplayMediaPicker({ getParentWindow: () => mainWindow })
   createTray()

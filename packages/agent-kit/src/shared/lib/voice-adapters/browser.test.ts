@@ -137,9 +137,11 @@ describe('browser voice adapter', () => {
     rec.onaudiostart?.()
     vi.advanceTimersByTime(1000)
     expect(rec.stop).toHaveBeenCalledOnce()
-    expect(callbacks.onEnd).toHaveBeenCalledOnce()
-
+    expect(callbacks.onEnd).not.toHaveBeenCalled()
+    rec.onresult?.(resultEvent('静音后的最后一句', true))
+    expect(callbacks.onTranscript).toHaveBeenCalledWith('静音后的最后一句')
     rec.onend?.()
+    expect(callbacks.onEnd).toHaveBeenCalledOnce()
     vi.advanceTimersByTime(500)
     expect(rec.start).toHaveBeenCalledOnce()
   })

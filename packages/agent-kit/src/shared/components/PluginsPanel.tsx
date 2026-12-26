@@ -2106,6 +2106,7 @@ export function PluginsPanel({
         pluginId: id,
         ...(deleteData ? { deleteData: true } : {})
       })
+      getAgentHostOrNull()?.capabilities.desktopWidgets?.forget(id)
       if (gen !== loadGenRef.current) return
       applyData(result)
       refreshSurfaces()
