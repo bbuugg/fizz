@@ -21,7 +21,6 @@ const DOWNLOAD_BASES: Record<string, string> = {
   huggingface: CANONICAL_HF
 }
 const DEFAULT_DOWNLOAD_SOURCE = 'hf-mirror'
-type Config = Record<string, unknown>
 type ModelState = { selectedId?: string; downloadSource?: string }
 type Progress = { modelId: string; receivedBytes: number; totalBytes: number; percent: number }
 
@@ -192,7 +191,7 @@ async function downloadModel(
 
 export default {
   name: '本地语音识别',
-  apply(ctx: PluginContext, config?: Config) {
+  apply(ctx: PluginContext) {
     if (ctx.has?.('i18n')) ctx.i18n.provide(messages)
     // 模型与下载源由插件设置面板管理（RPC + 插件存储）。
     ctx.inject(['speech', 'rpc', 'storage', 'stream'], (c) => {
@@ -220,18 +219,12 @@ export default {
       let queue: Promise<unknown> = Promise.resolve()
       const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout }>()
 
-      // 旧版本把这两项存在插件设置里（apply 的 config）：state 里还没有对应值时回退读取，
-      // 用户在页面上改一次就会写进 local-speech.json，之后以 state 为准。
-      const legacySelectedId = validModel(config?.modelId)?.id
-      const legacyDownloadSource = validDownloadSource(config?.downloadSource)
       const readState = (): ModelState => {
         let raw: Record<string, unknown> = {}
         try { raw = JSON.parse(readFileSync(stateFile, 'utf8')) as Record<string, unknown> } catch {}
-        const hasSelected = Object.prototype.hasOwnProperty.call(raw, 'selectedId')
-        const hasSource = Object.prototype.hasOwnProperty.call(raw, 'downloadSource')
         return {
-          selectedId: hasSelected ? validModel(raw.selectedId)?.id : legacySelectedId,
-          downloadSource: hasSource ? validDownloadSource(raw.downloadSource) : legacyDownloadSource
+          selectedId: validModel(raw.selectedId)?.id,
+          downloadSource: validDownloadSource(raw.downloadSource)
         }
       }
       // 状态文件是整份读改写：下载完成回写与设置 / 选模型 / 删模型并发时串行执行，避免互相覆盖。

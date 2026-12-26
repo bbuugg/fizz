@@ -58,22 +58,6 @@ function parseRelayMode(value: string | undefined): RelayMode {
   return 'auto'
 }
 
-/**
- * 一条中转站配置：`站点地址 | Token | 用户 ID（可选） | 查询方式（可选）`。
- * 键（名称）由调用方给；缺地址或 Token 的条目忽略。
- */
-function parseRelayEntry(name: string, raw: string): Omit<RelayConfig, 'id'> | null {
-  const [baseUrl = '', token = '', userId = '', modeRaw = ''] = raw.split('|').map((part) => part.trim())
-  if (!baseUrl || !token) return null
-  return {
-    name: name.trim() || '中转站',
-    baseUrl,
-    token,
-    userId,
-    mode: parseRelayMode(modeRaw)
-  }
-}
-
 function parseObject(raw: unknown): Record<string, unknown> | null {
   let value = raw
   if (typeof value === 'string') {
@@ -99,11 +83,8 @@ function parseStringRecord(raw: unknown): Record<string, string> {
 }
 
 /**
- * 解析中转站列表：
- * - 新结构：`relayList` 存非密钥元数据（id / 名称 / 地址 / 用户 ID / 查询方式），
- *   `relayTokens` 是加密 keyvalue（id → Token），两者按 id 合并；
- * - 兼容上一版加密 `relays` keyvalue（名称 → `地址 | Token | 用户 ID | 方式`）；
- * - 兼容最初单中转站字段，避免升级后已有配置直接失效。
+ * 解析中转站列表：`relayList` 存非密钥元数据（id / 名称 / 地址 / 用户 ID / 查询方式），
+ * `relayTokens` 是加密 keyvalue（id → Token），两者按 id 合并。
  */
 function parseRelays(config: RawConfig): RelayConfig[] {
   const tokens = parseStringRecord(config.relayTokens)
@@ -134,29 +115,6 @@ function parseRelays(config: RawConfig): RelayConfig[] {
         mode: parseRelayMode(typeof rec.mode === 'string' ? rec.mode : '')
       })
     }
-  }
-  if (out.length === 0) {
-    const legacyMap = parseObject(config.relays)
-    if (legacyMap) {
-      let index = 0
-      for (const [name, value] of Object.entries(legacyMap)) {
-        if (typeof value !== 'string') continue
-        const relay = parseRelayEntry(name, value)
-        if (relay) out.push({ ...relay, id: `legacy-${index++}` })
-      }
-    }
-  }
-  if (out.length === 0) {
-    const legacy = parseRelayEntry(
-      str(config, 'relayName', '中转站') || '中转站',
-      [
-        str(config, 'relayBaseUrl'),
-        str(config, 'relayToken'),
-        str(config, 'relayUserId'),
-        str(config, 'relayMode')
-      ].join('|')
-    )
-    if (legacy) out.push({ ...legacy, id: 'legacy-0' })
   }
   return out
 }

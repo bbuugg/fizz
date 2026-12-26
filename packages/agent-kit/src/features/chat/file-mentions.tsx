@@ -135,9 +135,6 @@ export function useMentions({
   return { search, open, providers }
 }
 
-/** 兼容旧调用名：等价于 `useMentions`（文件只是其中一个 provider）。 */
-export const useFileMentions = useMentions
-
 /**
  * `@` 浮层里的文件列表（渲染在 Composer 的玻璃 Popover 里）。
  *

@@ -47,7 +47,7 @@ export interface SyncResult {
   output: string
   /** 保留字段：非扁平后插件间不再因共享表产生版本冲突告警 */
   warnings: string[]
-  /** 本次是否真的动了依赖（装了依赖或清理了旧的根级安装残留）；false 表示完全无事发生 */
+  /** 本次是否真的装了依赖；false 表示无事发生 */
   changed: boolean
   /** 用户主动取消依赖安装时为 true */
   cancelled?: boolean
@@ -55,60 +55,6 @@ export interface SyncResult {
 
 const NPM_INSTALL_CMD =
   'npm install --legacy-peer-deps --omit=dev --workspaces=false --no-audit --no-fund'
-
-/** 旧版扁平方案写过的 `.npmrc` 原文（一字不差才删，用户自己的 `.npmrc` 不动） */
-const LEGACY_NPMRC = `# 由 Fizz 生成
-node-linker=hoisted
-auto-install-peers=false
-strict-peer-dependencies=false
-`
-
-/**
- * 清理旧 pnpm 方案的文本残留（随时安全，不影响正在运行的模块解析）。
- * 返回是否删到了东西（用于判断 `changed`）。
- */
-async function cleanupLegacyPnpmTextFiles(rootDir: string): Promise<boolean> {
-  let changed = false
-  for (const name of ['pnpm-workspace.yaml', 'pnpm-lock.yaml']) {
-    const p = join(rootDir, name)
-    const existed = await fs.stat(p).then((s) => s.isFile(), () => false)
-    if (existed) {
-      await fs.rm(p, { force: true }).catch(() => {})
-      changed = true
-    }
-  }
-  const npmrcPath = join(rootDir, '.npmrc')
-  const npmrc = await fs.readFile(npmrcPath, 'utf8').catch(() => null)
-  if (npmrc !== null && npmrc.trim() === LEGACY_NPMRC.trim()) {
-    await fs.rm(npmrcPath, { force: true }).catch(() => {})
-    changed = true
-  }
-  return changed
-}
-
-/**
- * 清理旧版「整个插件根合成一份 package.json + 根级共享 node_modules」的残留。
- *
- * 只在所有目标插件都装完各自依赖（或当前根已没有任何依赖声明）后调用：
- * 否则中途失败会把老插件还在依赖的根级 `node_modules` 先删掉，旧插件直接起不来。
- */
-async function removeLegacyRootProject(rootDir: string): Promise<boolean> {
-  const pkgPath = join(rootDir, 'package.json')
-  const pkgText = await fs.readFile(pkgPath, 'utf8').catch(() => null)
-  let isFizzRootPkg = false
-  if (pkgText !== null) {
-    try {
-      isFizzRootPkg = (JSON.parse(pkgText) as { name?: unknown }).name === 'fizz-plugin-root'
-    } catch {
-      isFizzRootPkg = false
-    }
-  }
-  if (!isFizzRootPkg) return false
-  await fs.rm(pkgPath, { force: true }).catch(() => {})
-  await fs.rm(join(rootDir, 'package-lock.json'), { force: true }).catch(() => {})
-  await fs.rm(join(rootDir, 'node_modules'), { recursive: true, force: true }).catch(() => {})
-  return true
-}
 
 /** 杀整个进程树：Windows 下 `child.kill()` 只杀 `cmd.exe`，真正的 `npm` / `node` 子进程会变成孤儿继续跑 */
 function killProcessTree(child: ChildProcess): void {
@@ -331,8 +277,6 @@ export function cancelRootDependencySync(rootDir: string): boolean {
 interface SyncOptions {
   rootDir: string
   owners: DependencyOwner[]
-  /** 只同步部分插件时，其他插件可能仍在使用旧的根级依赖。 */
-  partial?: boolean
   log?: (line: string) => void
   signal?: AbortSignal
 }
@@ -431,12 +375,6 @@ async function syncRootDependenciesInner(opts: SyncOptions, key: string): Promis
       if (!res.ok) {
         return { ...res, changed }
       }
-    }
-    // 全部装完再清理旧的根级共享 node_modules，保证此刻每个插件都有自己的依赖兜底
-    if (signal.aborted) return cancelled()
-    if (!opts.partial) {
-      changed = (await cleanupLegacyPnpmTextFiles(rootDir)) || changed
-      changed = (await removeLegacyRootProject(rootDir)) || changed
     }
     return { ok: true, output: lastOutput, warnings: [], changed }
   } finally {

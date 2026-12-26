@@ -20,12 +20,6 @@ describe('消息 Checkpoint', () => {
     expect(html).toContain('Claude')
     expect(html).not.toContain('<button')
   })
-  it('同一 Agent 的连续轮次只显示实际查询次数', () => {
-    const html = renderToStaticMarkup(createElement(MessageCheckpoint, { model: 'Codex', historyQueries: 2 }))
-    expect(html).toContain('回查 2 次')
-    expect(html).not.toContain('已交接')
-    expect(html).not.toContain('<button')
-  })
   it('新回执有独立查询详情，不把查询当作交接成功', () => {
     const html = renderToStaticMarkup(createElement(MessageCheckpoint, { model: 'Codex', handoff: { mode: 'unconfirmed' },
       history: { status: 'used', scope: 'prior', queries: 2, characters: 100, sources: [{ messageId: 'old', action: 'read' }] }

@@ -89,7 +89,6 @@ export function buildTriggerRecord(body: TaskTriggerInput, existing?: TaskTrigge
     ...(existing?.conversationIds?.length
       ? { conversationIds: existing.conversationIds }
       : {}),
-    ...(existing?.lastTaskId !== undefined ? { lastTaskId: existing.lastTaskId } : {}),
     ...(existing?.lastBackgroundTaskId ? { lastBackgroundTaskId: existing.lastBackgroundTaskId } : {})
   }
 }

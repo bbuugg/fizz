@@ -1122,7 +1122,6 @@ const containerWorkspaceIdList = app.workspaces
       workspaceId: string,
       config: {
         version: number
-        defaultTerminal: string | null
         quickActions: WorkspaceConfigSnapshot['config']['quickActions']
         approvedCommands: string[]
       }

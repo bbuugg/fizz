@@ -917,10 +917,6 @@ export class AgentDomain {
       // 工作区没了，它的会话也一并清掉（避免留下永远看不到的孤儿数据）
       d.conversations = d.conversations.filter((c) => !ids.has(c.workspaceId))
       d.taskTriggers = d.taskTriggers.filter((t) => !t.workspaceId || !ids.has(t.workspaceId))
-      // 插件偏好按 workspaceId 归集，项目没了它也就没意义了
-      d.pluginSettings = Object.fromEntries(
-        Object.entries(d.pluginSettings).filter(([wid]) => !ids.has(wid))
-      )
     })
   }
 
@@ -3345,26 +3341,6 @@ export class AgentDomain {
   }
 
   // ---------- 插件启停偏好 ----------
-
-  /** @deprecated 插件已改为全局作用域（不再支持工作区插件）；仅保留旧数据兼容 */
-  getPluginSettings(workspaceId: string): PluginSettings {
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
-  }
-
-  /**
-   * @deprecated 插件已改为全局作用域（不再支持工作区插件）；仅保留旧数据兼容。
-   * 存**某个项目**的插件偏好。`disabled` / `hiddenActivities` 都是完整清单。
-   */
-  savePluginSettings(workspaceId: string, patch: Partial<PluginSettings>): PluginSettings {
-    this.store.mutate((d) => {
-      const prev = d.pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
-      d.pluginSettings[workspaceId] = {
-        disabled: [...new Set(patch.disabled ?? prev.disabled)],
-        hiddenActivities: [...new Set(patch.hiddenActivities ?? prev.hiddenActivities ?? [])]
-      }
-    })
-    return this.store.snapshot().pluginSettings[workspaceId] ?? { disabled: [], hiddenActivities: [] }
-  }
 
   /**
    * 读**全局（用户级）**插件偏好（`~/.fizz/plugins`，与项目无关）。

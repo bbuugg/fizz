@@ -9,9 +9,8 @@
  * （会话标签条右端圆按钮里的「管理快捷功能…」），于是「工作区设置」这个概念不再存在，
  * 弹窗只剩快捷功能一块内容 —— 单块内容不需要 Tab 条，直接用一块滚动区。
  *
- * 同一份 `workspace.json` 里另外两个字段**照旧原样带过**（见 `persist` 里的
- * `defaultTerminal` / `approvedCommands`）：它们还有别的写入方（终端偏好会记住上次选择；
- * agent 点「始终允许此命令」会直接写盘），这里要是「按字段重建」就等于静默清空。
+ * 同一份 `workspace.json` 里的 `approvedCommands` **照旧原样带过**（见 `persist`）：
+ * agent 点「始终允许此命令」会直接写盘，这里要是「按字段重建」就等于静默清空。
  * 「免确认命令」那一页随弹窗一起移除后**没有 UI 入口了**，想删只能手改文件。
  *
  * ## 排版
@@ -162,7 +161,6 @@ export function QuickActionsDialog({
     workspaceId: string,
     config: {
       version: number
-      defaultTerminal: string | null
       quickActions: QuickAction[]
       approvedCommands: string[]
     }
@@ -180,11 +178,6 @@ export function QuickActionsDialog({
   const tr = useT()
   const configActions = snapshot?.config.quickActions
   const actions = useMemo(() => configActions ?? [], [configActions])
-  /**
-   * 旧版的「工作区默认终端」字段：设置页已不再提供入口，但保存时要原样带过，
-   * 别把用户以前配过（以及旧版本写的）值冲掉。
-   */
-  const currentDefault = snapshot?.config.defaultTerminal ?? null
   /**
    * 免确认命令（confirm 档审批卡上点过「始终允许此命令」的清单）：管理入口已随
    * 「工作区设置」弹窗一起移除，这里**只负责原样带过**，别让它被保存快捷功能时清空。
@@ -222,8 +215,7 @@ export function QuickActionsDialog({
     try {
       await onSave(workspaceId, {
         version: snapshot?.config.version ?? WORKSPACE_CONFIG_VERSION,
-        // 保存快捷功能时一并带上默认终端与免确认命令，别把它们冲掉
-        defaultTerminal: currentDefault,
+        // 保存快捷功能时一并带上免确认命令，别把它们冲掉
         quickActions: next,
         approvedCommands
       })

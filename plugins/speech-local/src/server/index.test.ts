@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createContext(config?: Record<string, unknown>, stateDir?: string) {
+function createContext(stateDir?: string) {
   const registrations: any[] = []
   const methods = new Map<string, (...args: any[]) => any>()
   const writes: Array<{ file: string; value: unknown }> = []
@@ -48,7 +48,7 @@ function createContext(config?: Record<string, unknown>, stateDir?: string) {
       )
     }
   }
-  plugin.apply(context as never, config)
+  plugin.apply(context as never)
   return { registrations, methods, writes, requestedDeps }
 }
 
@@ -84,13 +84,6 @@ describe('speech-local plugin contract', () => {
     await expect(methods.get('settings.save')!({ downloadSource: 'unknown' }, {})).rejects.toThrow('未知的模型下载源')
   })
 
-  it('falls back to legacy plugin settings until the page writes state', async () => {
-    const { methods } = createContext({ modelId: 'whisper-medium-q8', downloadSource: 'huggingface' })
-    const listed = await methods.get('models.list')!({}, {})
-    expect(listed.selectedId).toBe('whisper-medium-q8')
-    expect(listed.downloadSource).toBe('huggingface')
-  })
-
   it('取消下载后立即重新下载会真正启动新任务', async () => {
     const { methods } = createContext()
     const fetchMock = vi.fn((_url: string, init?: { signal?: AbortSignal }) => new Promise<Response>((_resolve, reject) => {
@@ -111,7 +104,7 @@ describe('speech-local plugin contract', () => {
     const modelId = 'whisper-medium-q8'
     writeFileSync(join(dir, 'local-speech.json'), JSON.stringify({ selectedId: modelId, downloadSource: 'huggingface' }))
     try {
-      const { methods } = createContext(undefined, dir)
+      const { methods } = createContext(dir)
       await Promise.all([
         methods.get('settings.save')!({ downloadSource: 'hf-mirror' }, {}),
         methods.get('models.remove')!({ modelId }, {})

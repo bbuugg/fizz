@@ -41,8 +41,6 @@ declare global {
 }
 
 const THEME_KEY = 'fizz.desktop.theme'
-/** 旧版 useTheme 直写的 key（迁移用，见 loadTheme） */
-const LEGACY_THEME_KEY = 'fizz.web.theme'
 /** 命令执行权限：默认 confirm，与 web 端一致 */
 const PERMISSION_KEY = 'fizz.desktop.permissionMode'
 /** confirm 审批超时（分钟）：默认 10，0 = 不超时 */
@@ -757,14 +755,12 @@ export const desktopHost: AgentHost = {
   fetch: createIpcFetch(window.fizzHost),
   /*
    * 三种模式：light / dark / system（**默认**，跟随系统）；没存过、存坏、storage 被禁都回落 system。
-   * 旧版 UI 的 useTheme 直接写 web 的 key（fizz.web.theme），本宿主的 key 当时
-   * 无人写入 —— 已存的主题选择要从旧 key 迁移一次（saveTheme 会写到新 key，之后走新 key）。
    *
    * ⚠️ 回落值必须与 `index.html` 里那段首帧前内联脚本一致，否则首帧会闪。
    * `readKey` 自带 try/catch（storage 被禁时返回 null），所以这里不用再包。
    */
   loadTheme: () => {
-    const raw = readKey(THEME_KEY) ?? readKey(LEGACY_THEME_KEY)
+    const raw = readKey(THEME_KEY)
     return raw === 'light' || raw === 'dark' ? raw : 'system'
   },
   saveTheme: (theme) => {

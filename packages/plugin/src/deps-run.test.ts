@@ -1,4 +1,4 @@
-/** 防回归：逐插件安装、旧根迁移、取消与失败回滚。只模拟 npm 进程，文件写入临时目录。 */
+/** 防回归：逐插件安装、取消与失败回滚。只模拟 npm 进程，文件写入临时目录。 */
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { promises as fs, existsSync, writeFileSync } from 'node:fs'
@@ -53,22 +53,14 @@ it('探测 npm 期间取消不会继续安装', async () => {
   expect(npm.install).not.toHaveBeenCalled()
 })
 
-it('仅全量成功后才删除共享依赖；无依赖的单插件安装也不能清根', async () => {
-  await fs.writeFile(join(rootDir, 'package.json'), '{"name":"fizz-plugin-root"}')
-  await fs.mkdir(join(rootDir, 'node_modules'))
-  await fs.writeFile(join(rootDir, 'pnpm-lock.yaml'), 'lockfileVersion: 9')
+it('按 id 排序逐插件装进各自目录，不改动根目录文件', async () => {
   await fs.writeFile(join(rootDir, '.npmrc'), 'audit=false')
-  for (const owners of [[], [owner('a')]]) {
-    await syncRootDependencies({ rootDir, owners, partial: true })
-    expect(existsSync(join(rootDir, 'node_modules'))).toBe(true)
-    expect(existsSync(join(rootDir, 'pnpm-lock.yaml'))).toBe(true)
-  }
-  npm.install.mockClear()
   const result = await syncRootDependencies({ rootDir, owners: [owner('b'), owner('a')] })
   expect(result.ok).toBe(true)
   expect(npm.install.mock.calls.map(([dir]) => dir)).toEqual([owner('a').dir, owner('b').dir])
   for (const [, command] of npm.install.mock.calls) expect(command).toContain('install --legacy-peer-deps --omit=dev --workspaces=false')
-  for (const name of ['node_modules', 'package.json', 'pnpm-lock.yaml']) expect(existsSync(join(rootDir, name))).toBe(false)
+  expect(existsSync(join(rootDir, 'package.json'))).toBe(false)
+  expect(existsSync(join(rootDir, 'node_modules'))).toBe(false)
   expect(await fs.readFile(join(rootDir, '.npmrc'), 'utf8')).toBe('audit=false')
   // 依赖声明就是 package.json 本身：安装器不改写它（连原格式都保持原样）
   expect(await fs.readFile(join(owner('a').dir, 'package.json'), 'utf8')).toBe(original)

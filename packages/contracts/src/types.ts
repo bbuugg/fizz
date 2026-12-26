@@ -1005,8 +1005,6 @@ export interface AgentChatMessage {
   /** 产生此消息的目标；只作来源标记，不进入模型上下文。 */
   agentTarget?: AgentTarget
   handoff?: AgentHandoff
-  /** 旧版仅记录次数。 */
-  historyQueries?: number
   historyReceipt?: HistoryReceipt
   role: 'user' | 'assistant'
   parts: AgentMessagePart[]
@@ -2489,11 +2487,6 @@ export interface TaskTrigger {
    * 存量任务没有这个字段 = 没记录过历史（只有 `lastConversationId` 那一条可看）。
    */
   conversationIds?: string[]
-  /**
-   * ⚠️ 旧字段残留：定时任务曾经起的是容器任务，这里存任务 id。现在触发走会话，
-   * 新数据一律写 `lastConversationId`，这个字段不再写入 —— 只为老记录保留读取。
-   */
-  lastTaskId?: string
 }
 
 /** 自动化执行动作。命令 / 脚本必须由用户明确授权为完全访问。 */
@@ -2593,7 +2586,7 @@ export interface TaskTriggerTemplate {
  * 新建 / 更新定时任务的入参（`POST /api/task-triggers`）。
  *
  * 与存储形状 `TaskTrigger` 分开，是因为 `id` / `createdAt` 由服务端给，
- * `lastTriggeredAt` / `lastTaskId` 是调度器写的回执 —— 客户端都不该带。
+ * `lastTriggeredAt` 等回执字段由调度器写 —— 客户端都不该带。
  */
 export interface TaskTriggerInput {
   /** 带 id = 更新那条；不带 = 新建 */

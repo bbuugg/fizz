@@ -53,11 +53,6 @@ export interface QuickAction {
 
 export interface WorkspaceConfig {
   version: number
-  /**
-   * 旧版的「工作区默认终端」（shell 的 id，如 `pwsh` / `gitbash`）：**已废弃**。
-   * 工作区设置里不再提供入口，打开终端时也不再读它；保留字段只为读写旧文件时不丢数据。
-   */
-  defaultTerminal: string | null
   quickActions: QuickAction[]
   /**
    * confirm 模式下点过「始终允许」的**免确认命令**清单。
@@ -90,7 +85,6 @@ export interface WorkspaceConfigSnapshot {
 export function createEmptyWorkspaceConfig(): WorkspaceConfig {
   return {
     version: WORKSPACE_CONFIG_VERSION,
-    defaultTerminal: null,
     quickActions: [],
     approvedCommands: []
   }
@@ -140,8 +134,6 @@ export function normalizeWorkspaceConfig(raw: unknown): WorkspaceConfig {
     typeof src.version === 'number' && Number.isFinite(src.version)
       ? src.version
       : WORKSPACE_CONFIG_VERSION
-  // 工作区默认终端：只认字符串；空 / 非法类型归一成 null（= 跟随系统默认）
-  const defaultTerminal = asString(src.defaultTerminal) || null
   // 免确认命令：trim、丢空串与超长项、去重、封顶条数（老文件没有这个字段 = 空清单）
   const rawApproved = Array.isArray(src.approvedCommands) ? src.approvedCommands : []
   const approvedCommands: string[] = []
@@ -151,7 +143,7 @@ export function normalizeWorkspaceConfig(raw: unknown): WorkspaceConfig {
     if (!approvedCommands.includes(cmd)) approvedCommands.push(cmd)
     if (approvedCommands.length >= MAX_APPROVED_COMMANDS) break
   }
-  return { version, defaultTerminal, quickActions, approvedCommands }
+  return { version, quickActions, approvedCommands }
 }
 
 /**

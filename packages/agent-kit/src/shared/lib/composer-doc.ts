@@ -52,17 +52,6 @@ export interface ComposerTextNode {
 /** 行内 chip 的业务种类：引用、技能、文件、目录共用同一个编辑器节点与插入链路 */
 export type InlineChipKind = 'quote' | 'skill' | 'file' | 'dir'
 
-/** 旧版点名节点 JSON：只作为 `serializeComposerDoc` 的兼容输入保留，不再由编辑器生成 */
-export interface ComposerMentionNode {
-  type: 'mention'
-  attrs: {
-    path?: string
-    kind?: 'file' | 'dir' | 'skill'
-    id?: string
-    label?: string
-  }
-}
-
 export type MentionRefKind = 'file' | 'dir' | 'skill'
 
 /** 点名链接解析结果：文件/目录 id 是相对路径，技能 id 是技能名 */
@@ -72,19 +61,16 @@ export interface MentionRef {
   label: string
 }
 
-/** 旧版引用节点 JSON：只作为 `serializeComposerDoc` 的兼容输入保留 */
-export interface ComposerQuoteNode {
-  type: 'quote'
-  attrs: {
-    text: string
-    messageId: string | null
-    start: number | null
-    end: number | null
-    prefix: string
-    suffix: string
-    source: string
-    comment: string
-  }
+/** 一条引用的出处处境；没有出处时除原文外全空 */
+export interface ComposerQuoteAttrs {
+  text: string
+  messageId: string | null
+  start: number | null
+  end: number | null
+  prefix: string
+  suffix: string
+  source: string
+  comment: string
 }
 
 /**
@@ -116,8 +102,6 @@ export interface ComposerInlineChipNode {
 export type ComposerInlineNode =
   | ComposerTextNode
   | ComposerInlineChipNode
-  | ComposerMentionNode
-  | ComposerQuoteNode
   | ComposerPasteNode
 
 export interface ComposerParagraphNode {
@@ -147,9 +131,6 @@ export interface ComposerPasteNode {
     text: string
   }
 }
-
-/** 一条引用的出处处境；没有出处时除原文外全空 */
-export type ComposerQuoteAttrs = ComposerQuoteNode['attrs']
 
 export const EMPTY_QUOTE_ATTRS: ComposerQuoteAttrs = {
   text: '',
@@ -397,11 +378,6 @@ function inlineText(node: ComposerParagraphNode): string {
     .map((inline) => {
       if (inline.type === 'text') return inline.text
       if (inline.type === 'paste') return '' // 粘贴块由 `blockText` 拆成独立围栏，不进这一行
-      // 兼容外部传进来的旧版 JSON 节点（编辑器内部已统一成 inlineChip）
-      if (inline.type === 'mention') {
-        return mentionChipLinkOf({ ...inline.attrs, kind: inline.attrs.kind ?? 'file' })
-      }
-      if (inline.type === 'quote') return quoteChipLinkOf(inline.attrs)
       return inline.attrs.kind === 'quote'
         ? quoteChipLinkOf(inline.attrs)
         : mentionChipLinkOf(inline.attrs)

@@ -11,7 +11,7 @@
  *
  * - `off`：不锁（**默认**：能亮屏到多久由系统说了算，不默认替用户改）；
  * - `running`：**只有会话还在跑时**才锁（省电：跑完就释放，不会整晚亮着）；
- * - `always`：页面在前台就一直锁（与旧版布尔开关的 `true` 等价）。
+ * - `always`：页面在前台就一直锁。
  *
  * 「会话在跑」由外壳把 `conversation-activity` 的全局运行态喂进来
  * （`setWakeLockSessionRunning`），本模块不自己去订阅 store / WS —— 它只负责
@@ -60,7 +60,6 @@ function emit(): void {
 
 /**
  * 默认**关**：亮不亮屏是用户自己的事，不该由一个聊天工具默认替他决定。
- * 想要的自己开（旧版布尔时代的 `'1'` 仍然按 `always` 读，别让老用户的选择丢掉）。
  *
  * ⚠️ 默认值改过一次（`always` → `off`）：改这里等于改所有**没存过值**的用户的
  * 行为，别顺手调回去。
@@ -73,8 +72,7 @@ function readInitial(): WakeLockMode {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw === 'running') return 'running'
-    // 旧版是布尔开关，`'1'` = 用户**主动打开过**，继续按 `always` 认
-    if (raw === 'always' || raw === '1') return 'always'
+    if (raw === 'always') return 'always'
     return 'off'
   } catch {
     return 'off'

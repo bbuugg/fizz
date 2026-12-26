@@ -954,8 +954,6 @@ void app.whenReady().then(() => {
   installApplicationMenu()
   // 窗口偏好要在建窗口 / 注册 IPC 之前读出来，close 拦截才有正确的行为
   windowPrefs = loadWindowPrefs()
-  // 顺手重写一次：把旧版本 `remoteAccess` 里的明文 username / password 字段清掉
-  saveWindowPrefs()
   // 上次的主题模式先设上：托盘菜单（原生 UI）从一开始就跟随应用主题，
   // 渲染端 useTheme 挂载后会再推一次当前值（幂等）
   nativeTheme.themeSource = windowPrefs.theme ?? 'system'

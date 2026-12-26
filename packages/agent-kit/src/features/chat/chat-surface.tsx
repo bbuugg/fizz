@@ -941,7 +941,7 @@ export function MessageList({
                     >
                       {message.role === 'assistant' && target && (
                         <MessageCheckpoint model={targetLabel(target)} from={switchedFrom} handoff={message.handoff}
-                          historyQueries={message.historyQueries} history={message.historyReceipt} onSource={revealSource} />
+                          history={message.historyReceipt} onSource={revealSource} />
                       )}
                       <MessageContent className="gap-2 text-[0.9375rem]">
                         <ChatBody user={message.role === 'user'} editing={isEditing}>

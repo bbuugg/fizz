@@ -11,9 +11,8 @@ const historyStatus = {
 }
 const actions = { overview: '概况', search: '搜索', read: '读取', around: '前后文', tools: '工具记录', tasks: '任务清单' }
 
-/** 自动交接与主动查询独立记账。旧消息没有回执时仍只显示模型标记。 */
-export function MessageCheckpoint({ model, from, handoff, historyQueries, history, onSource }: {
-  historyQueries?: number
+/** 自动交接与主动查询独立记账。 */
+export function MessageCheckpoint({ model, from, handoff, history, onSource }: {
   history?: HistoryReceipt
   onSource?: (messageId: string) => void
   model: string
@@ -31,7 +30,6 @@ export function MessageCheckpoint({ model, from, handoff, historyQueries, histor
         <span className="sr-only">{t('切换至')}</span>
       </>}
       <span className="min-w-0 truncate font-medium text-foreground">{model}</span>
-      {!history && !!historyQueries && <span className="shrink-0">{t('回查 {count} 次', { count: historyQueries })}</span>}
       {handoff?.mode === 'unconfirmed' && <span className="shrink-0 text-destructive">{t('交接未确认')}</span>}
     </>
   )

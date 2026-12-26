@@ -19,8 +19,7 @@ import { appLog } from '@fizz/workspace'
 /**
  * 同步一个插件根下各插件的依赖。
  *
- * `changed`：本次是否真的装了依赖或清理了旧版根级共享安装的残留（没有任何插件声明依赖
- * 且没有旧残留时为 `false`，调用方据此决定是否重挂插件）。
+ * `changed`：本次是否真的装了依赖（没有任何插件声明依赖时为 `false`，调用方据此决定是否重挂插件）。
  */
 export async function syncPluginRootDeps(opts: {
   rootDir: string
@@ -42,7 +41,6 @@ export async function syncPluginRootDeps(opts: {
   const result = await syncRootDependencies({
     rootDir,
     owners,
-    partial: !!opts.pluginId,
     signal: opts.signal,
     log: (line) => {
       opts.log?.(line)

@@ -3178,8 +3178,8 @@ export async function runAcpAgent(
             : opts.handoff.pending || opts.handoff.coveredThrough || (fresh && opts.loadSessionId) ? 'rebuilt' : 'initial';
           const delivery = current.connection?.injectHistory
             ? await Promise.race([current.connection.injectHistory(source.sessionId, messages.map((message) => {
-                if (!message.handoff && !message.historyQueries && !message.historyReceipt) return message;
-                const { handoff: _receipt, historyQueries: _queries, historyReceipt: _lookups, ...history } = message;
+                if (!message.handoff && !message.historyReceipt) return message;
+                const { handoff: _receipt, historyReceipt: _lookups, ...history } = message;
                 return history;
               })), abortGate])
             : 'unsupported';

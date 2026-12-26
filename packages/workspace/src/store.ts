@@ -280,19 +280,10 @@ export interface CoreData {
    */
   dockerConnectionSettings: DockerConnectionSettings
   /**
-   * **项目级**插件（`<项目>/.fizz/plugins`）的启停偏好，按项目归集（key = workspaceId）；
-   * 缺省 = 该项目全启用。形状见 @fizz/plugin 的 PluginSettings。
-   *
-   * ⚠️ 只作用于**工作区根**。用户级插件（`~/.fizz/plugins`）不在这里 —— 那份是全局的，
-   * 见下面的 `globalPluginSettings`。两份刻意不共用：用户的说法是「插件在设置里管，
-   * 项目插件各项目自己管」，混成一份就会重新长出「A 项目关了、B 项目也变了」。
-   */
-  pluginSettings: Record<string, PluginSettings>
-  /**
    * **全局（用户级）**插件（`~/.fizz/plugins`）的启停偏好，服务端全局一份、与项目无关。
    *
-   * 用户级插件对所有项目都生效，所以它的开关也该是全局的 —— 在设置 →「插件」页统一管，
-   * 侧栏项目的「插件」弹窗只管项目自己那份。形状同 PluginSettings。
+   * 用户级插件对所有项目都生效，所以它的开关也该是全局的 —— 在设置 →「插件」页统一管。
+   * 形状同 PluginSettings。
    */
   globalPluginSettings: PluginSettings
   /**
@@ -356,7 +347,6 @@ function emptyData(): CoreData {
     prefs: { ...DEFAULT_PREFS },
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
     dockerConnectionSettings: normalizeDockerConnectionSettings(undefined),
-    pluginSettings: {},
     globalPluginSettings: { disabled: [], hiddenActivities: [] },
     pluginValues: {},
     pluginSecrets: {},
@@ -445,33 +435,6 @@ function normalizeTrustedHostKeys(value: unknown): TrustedHostKey[] {  if (!Arra
       createdAt: typeof e.createdAt === 'number' ? e.createdAt : 0,
       updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : 0
     })
-  }
-  return out
-}
-
-/**
- * 收敛「按项目的插件启停偏好」：只保留 `{ <workspaceId>: { disabled: string[] } }`
- * 这种形状，坏值一律丢弃。
- *
- * 老数据文件里是**全局一份** `{ disabled: string[] }`（没有 workspaceId 的那层），
- * 这里认不出就整体返回 `{}` —— 每个项目都退回「全启用」，不会让 store 起不来。
- */
-function normalizePluginSettings(value: unknown): Record<string, PluginSettings> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  const out: Record<string, PluginSettings> = {}
-  for (const [workspaceId, settings] of Object.entries(value as Record<string, unknown>)) {
-    const disabled = (settings as PluginSettings | undefined)?.disabled
-    const hiddenActivities = (settings as PluginSettings | undefined)?.hiddenActivities
-    if (Array.isArray(disabled) || Array.isArray(hiddenActivities)) {
-      out[workspaceId] = {
-        disabled: Array.isArray(disabled)
-          ? disabled.filter((x): x is string => typeof x === 'string')
-          : [],
-        hiddenActivities: Array.isArray(hiddenActivities)
-          ? hiddenActivities.filter((x): x is string => typeof x === 'string')
-          : []
-      }
-    }
   }
   return out
 }
@@ -681,8 +644,6 @@ export class JsonStore {
         prefs: normalizePrefs((raw.version ?? 0) < 8
           ? { 'fizz.web.loopGuard': DEFAULT_PREFS['fizz.web.loopGuard'], ...raw.prefs }
           : raw.prefs),
-        // 插件偏好：按项目归集（见 CoreData.pluginSettings）
-        pluginSettings: normalizePluginSettings(raw.pluginSettings),
         globalPluginSettings: normalizeOnePluginSettings(raw.globalPluginSettings),
         pluginValues: normalizePluginValues(raw.pluginValues),
         pluginSecrets: normalizePluginSecrets(raw.pluginSecrets),

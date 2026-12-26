@@ -376,8 +376,7 @@ export function handleInlineChipBackspace(view: EditorView, event: InputEvent): 
  * - `atom: true` + `selectable: false`：光标进不去、方向键一次跨过、不会被「替换选中内容」吃掉；
  * - Backspace 的键盘快捷键与软键盘 `beforeinput` 共用 `inlineChipBackspaceRange` 一套范围计算，
  *   对四种 `inlineChip` 一视同仁（不是给 `@` 单独打的补丁）；
- * - 正文协议（`[name](./path)` / `fizz-quote` 链接）与历史草稿由 `composer-doc.ts` 原样保证，
- *   这里额外保留 `data-mention` / `data-quote-chip` 的 HTML 解析兼容旧剪贴板片段。
+ * - 正文协议（`[name](./path)` / `fizz-quote` 链接）与历史草稿由 `composer-doc.ts` 原样保证。
  */
 const InlineChipNode = Node.create({
   name: 'inlineChip',
@@ -438,22 +437,6 @@ const InlineChipNode = Node.create({
             label: el.getAttribute('data-mention-label') ?? ''
           }
         }
-      },
-      {
-        tag: 'span[data-mention]',
-        getAttrs: (element) => {
-          const el = element as HTMLElement
-          return {
-            kind: inlineChipKindOf(el.getAttribute('data-mention-kind')),
-            path: el.getAttribute('data-mention') ?? '',
-            id: el.getAttribute('data-mention-id') ?? '',
-            label: el.getAttribute('data-mention-label') ?? ''
-          }
-        }
-      },
-      {
-        tag: 'span[data-quote-chip]',
-        getAttrs: (element) => ({ kind: 'quote', text: (element as HTMLElement).textContent ?? '' })
       }
     ]
   },

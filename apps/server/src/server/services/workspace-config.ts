@@ -139,7 +139,7 @@ export async function approvedCommandsOf(workspacePath: string): Promise<string[
 }
 
 /**
- * 把一条命令记进免确认清单（读-改-写，quickActions / defaultTerminal 原样保留）。
+ * 把一条命令记进免确认清单（读-改-写，quickActions 原样保留）。
  *
  * 返回 false = 没写盘（空串 / 超长 / 已在清单里 —— 前两者由调用方退回内存记忆）。
  * JSON 损坏时**抛错且绝不覆盖**：用户可能正手改到一半，把整份配置冲成默认值

@@ -12,7 +12,7 @@
 
       判定逻辑必须与下面两处完全一致，改那两处时记得同步这里：
       - apps/desktop/src/renderer/host.ts 的 loadTheme()：只认 'light' / 'dark'，
-        其余（含未存过、存坏、storage 被禁）回落 'system'；新 key 没有时读旧版的 web key
+        其余（含未存过、存坏、storage 被禁）回落 'system'
       - packages/agent-kit/src/shared/hooks/useTheme.ts：mode = 'system' 时才看 prefers-color-scheme
 
       所以这里**先按系统偏好取一个值**，再用存下来的 light / dark 覆盖它。
@@ -21,9 +21,7 @@
       ;(function () {
         var dark = window.matchMedia('(prefers-color-scheme: dark)').matches
         try {
-          // 新 key 优先；没有才读旧版 UI 写的那把（与 host.ts 的 loadTheme 同序）
           var mode = localStorage.getItem('fizz.desktop.theme')
-          if (mode === null) mode = localStorage.getItem('fizz.web.theme')
           if (mode === 'light') dark = false
           else if (mode === 'dark') dark = true
           // 'system' / null / 存坏：保持上面按系统偏好取的值

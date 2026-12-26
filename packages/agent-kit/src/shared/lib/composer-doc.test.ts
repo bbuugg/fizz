@@ -106,8 +106,8 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
     })
   })
 
-  it('历史 JSON 里的旧 mention / quote 节点仍能序列化成相同正文链接', () => {
-    const unified = serializeComposerDoc({
+  it('混排点名与引用节点序列化成对应正文链接', () => {
+    const text = serializeComposerDoc({
       type: 'doc',
       content: [{
         type: 'paragraph',
@@ -119,20 +119,7 @@ describe('serializeComposerDoc / parseComposerDoc 往返', () => {
         ]
       }]
     })
-    const legacy = serializeComposerDoc({
-      type: 'doc',
-      content: [{
-        type: 'paragraph',
-        content: [
-          { type: 'mention', attrs: { path: 'src/a.ts' } },
-          { type: 'mention', attrs: { kind: 'dir', path: 'src' } },
-          { type: 'mention', attrs: { kind: 'skill', id: 'review', label: 'review' } },
-          { type: 'quote', attrs: { text: '原文', messageId: null, start: null, end: null, prefix: '', suffix: '', source: '', comment: '' } }
-        ]
-      }]
-    })
-    expect(unified).toBe(legacy)
-    expect(roundTrip(legacy)).toBe(legacy)
+    expect(roundTrip(text)).toBe(text)
   })
 })
 
