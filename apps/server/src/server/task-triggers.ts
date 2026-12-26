@@ -9,6 +9,7 @@ import { parseExpression } from 'cron-parser'
 import { isRemoteWorkspace, type AgentWorkspace, type TaskTrigger, type TaskTriggerInput } from '@fizz/contracts/types'
 import { triggerDomain, domain } from './state'
 import { syncTriggers } from './scheduler'
+import { validateTriggerAction } from './trigger-actions'
 
 /**
  * cron 校验:交给 cron-parser(与调度器用的是同一套语法)真解析一遍,
@@ -57,6 +58,11 @@ export async function requireUsableTriggerWorkspace(workspaceId: string): Promis
 export function buildTriggerRecord(body: TaskTriggerInput, existing?: TaskTrigger): TaskTrigger {
   // 工作区必填：在落库前拒绝缺少归属的任务，避免到触发时才失败。
   if (!body.workspaceId) throw new Error('请选择一个项目：定时任务必须绑定工作区')
+  const action = validateTriggerAction(body.action)
+  // 非对话动作没有模型权限档，避免残留旧模板在详情中制造假配置。
+  const template = action && action.type !== 'conversation'
+    ? { permissionMode: 'full' as const }
+    : body.template ?? { prompt: '' }
   return {
     id: existing?.id ?? randomUUID(),
     workspaceId: body.workspaceId,
@@ -64,7 +70,8 @@ export function buildTriggerRecord(body: TaskTriggerInput, existing?: TaskTrigge
     ...(body.cron ? { cron: body.cron.trim() } : {}),
     ...(body.at !== undefined ? { at: body.at } : {}),
     // 模板原样存:权限档也在里面(缺省由调度器回落到 full,见 TaskTriggerTemplate)
-    template: body.template ?? { prompt: '' },
+    template,
+    ...(action ? { action } : {}),
     // 已触发过的一次性任务不给「重新启用」机会(否则改一下就再跑一遍),其余按入参来,默认启用
     enabled:
       existing?.at !== undefined && existing.lastTriggeredAt !== undefined
@@ -82,7 +89,8 @@ export function buildTriggerRecord(body: TaskTriggerInput, existing?: TaskTrigge
     ...(existing?.conversationIds?.length
       ? { conversationIds: existing.conversationIds }
       : {}),
-    ...(existing?.lastTaskId !== undefined ? { lastTaskId: existing.lastTaskId } : {})
+    ...(existing?.lastTaskId !== undefined ? { lastTaskId: existing.lastTaskId } : {}),
+    ...(existing?.lastBackgroundTaskId ? { lastBackgroundTaskId: existing.lastBackgroundTaskId } : {})
   }
 }
 

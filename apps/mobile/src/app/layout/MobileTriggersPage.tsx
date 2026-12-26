@@ -19,7 +19,6 @@ import { toast } from 'sonner'
 import {
   CalendarClock,
   Folder,
-  FolderPlus,
   Loader2,
   MessageSquare,
   Pencil,
@@ -38,26 +37,28 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { reasoningEffortLabel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'
 import { TriggerEditDialog } from '@fizz/agent-kit/features/tasks/TriggerEditDialog'
+import { TriggerActionDetails } from '@fizz/agent-kit/features/tasks/TriggerActionDetails'
+import { TriggerRunHistory, WorkspaceTriggerRunHistory } from '@fizz/agent-kit/features/tasks/TriggerRunHistory'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import {
   lastText,
   modelTextOf,
-  ORPHAN_NAME,
   RECENT_MS,
   scheduleText,
   shortTime,
-  triggerIcon,
-  UNBOUND_NAME
+  triggerIcon
 } from '@fizz/agent-kit/features/tasks/trigger-display'
 import { useAndroidBackHandler } from '@/app/android-back'
 import {
   MOBILE_PAGE_LEAVE_MS,
   MobilePageStack
 } from '@/app/layout/MobilePageStack'
-import { MobileSubpageHeader } from '@/app/layout/MobileSubpageHeader'
-
-const HEADER_ACTION =
-  'flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
+import {
+  MOBILE_HEADER_GLASS_BUTTON,
+  MobileSubpageHeader
+} from '@/app/layout/MobileSubpageHeader'
+import { WorkspaceBadge } from '@fizz/agent-kit/features/chat/WorkspaceBadge'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
 
 const DETAIL_ACTION =
   'flex h-10 min-w-0 items-center justify-center gap-1.5 rounded-full border px-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -172,34 +173,12 @@ export function MobileTriggersPage({
     return true
   })
 
-  const byWorkspace = useMemo(() => {
-    const map = new Map<string, TaskTrigger[]>()
-    for (const trigger of triggers.list) {
-      const key = trigger.workspaceId || UNBOUND_NAME
-      const list = map.get(key) ?? []
-      list.push(trigger)
-      map.set(key, list)
-    }
-    for (const list of map.values()) list.sort((a, b) => b.createdAt - a.createdAt)
-    return map
-  }, [triggers.list])
-
-  const groups = useMemo(() => {
-    const known = app.workspaces
-      .filter((workspace) => byWorkspace.has(workspace.id))
-      .map((workspace) => ({ id: workspace.id, name: workspace.name }))
-    const orphans = [...byWorkspace.keys()]
-      .filter((id) => !app.workspaces.some((workspace) => workspace.id === id))
-      .map((id) => ({ id, name: ORPHAN_NAME }))
-    return [...known, ...orphans]
-  }, [app.workspaces, byWorkspace])
+  const sortedTriggers = useMemo(
+    () => [...triggers.list].sort((a, b) => b.createdAt - a.createdAt),
+    [triggers.list]
+  )
 
   const total = triggers.list.length
-
-  const workspaceNameOf = (id?: string): string => {
-    if (!id) return t(UNBOUND_NAME)
-    return app.workspaces.find((workspace) => workspace.id === id)?.name ?? t(ORPHAN_NAME)
-  }
 
   const selectedWorkspaceMissing = !!(
     selected?.workspaceId &&
@@ -256,7 +235,9 @@ export function MobileTriggersPage({
   }
 
   const renderRow = (trigger: TaskTrigger) => {
-    const Icon = triggerIcon(trigger)
+    const workspace = trigger.workspaceId
+      ? app.workspaces.find((item) => item.id === trigger.workspaceId)
+      : undefined
     const recent =
       trigger.lastTriggeredAt !== undefined && now - trigger.lastTriggeredAt < RECENT_MS
     return (
@@ -275,15 +256,21 @@ export function MobileTriggersPage({
           <span
             className={cn(
               'relative flex size-11 shrink-0 items-center justify-center rounded-full',
-              recent
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-500'
-                : 'bg-secondary text-muted-foreground'
+              !workspace && 'bg-secondary text-muted-foreground'
             )}
           >
-            <Icon className="size-5" />
+            {workspace ? (
+              <WorkspaceBadge
+                name={workspace.name}
+                iconData={workspace.iconData}
+                className="size-11 rounded-full text-base [&>img]:rounded-full"
+              />
+            ) : (
+              <Folder className="size-5" />
+            )}
             {recent && (
               <span
-                className="absolute top-0.5 right-0.5 size-2 animate-pulse rounded-full bg-emerald-500"
+                className="absolute top-0.5 right-0.5 size-2 animate-pulse rounded-full bg-emerald-500 ring-2 ring-background"
                 aria-label={t('刚触发过')}
               />
             )}
@@ -308,32 +295,30 @@ export function MobileTriggersPage({
 
   const base = (
     <>
-      <header className="flex h-14 shrink-0 items-center gap-2 px-3">
-        <span className="flex size-10 shrink-0 items-center justify-center text-muted-foreground">
-          <CalendarClock className="size-6" />
-        </span>
-        <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-foreground">
+      <header className="relative z-10 flex h-14 shrink-0 items-center gap-2 px-3">
+        <h1 className="min-w-0 flex-1 truncate text-[1.375rem] leading-8 font-semibold text-foreground">
           {t('定时任务')}
         </h1>
-        <button
-          type="button"
+        {app.api && <WorkspaceTriggerRunHistory api={app.api} workspaces={app.workspaces} />}
+        <LiquidGlassButton
+          tone="contrast"
           aria-label={t('刷新')}
           title={t('刷新')}
           disabled={refreshing}
           onClick={() => void refresh()}
-          className={HEADER_ACTION}
+          className={cn(MOBILE_HEADER_GLASS_BUTTON, 'disabled:opacity-50')}
         >
           <RefreshCw className={cn('size-5', refreshing && 'animate-spin')} />
-        </button>
-        <button
-          type="button"
+        </LiquidGlassButton>
+        <LiquidGlassButton
+          tone="contrast"
           aria-label={t('新建定时任务')}
           title={t('新建定时任务')}
           onClick={openCreate}
-          className="flex size-10 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-secondary/50 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={MOBILE_HEADER_GLASS_BUTTON}
         >
           <Plus className="size-5" />
-        </button>
+        </LiquidGlassButton>
       </header>
 
       <div
@@ -363,24 +348,7 @@ export function MobileTriggersPage({
         ) : (
           <>
             <div className="flex flex-col pb-2">
-              {groups.map((group) => (
-                <div key={group.id} className="flex flex-col">
-                  <div
-                    className={cn(
-                      'flex items-center gap-1.5 px-4 pt-3 pb-1 text-xs font-medium',
-                      group.name === ORPHAN_NAME
-                        ? 'text-amber-600 dark:text-amber-500'
-                        : 'text-muted-foreground'
-                    )}
-                  >
-                    <Folder className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {group.name === ORPHAN_NAME ? t(ORPHAN_NAME) : group.name}
-                    </span>
-                  </div>
-                  {(byWorkspace.get(group.id) ?? []).map(renderRow)}
-                </div>
-              ))}
+              {sortedTriggers.map(renderRow)}
             </div>
           </>
         )}
@@ -391,19 +359,20 @@ export function MobileTriggersPage({
   const detailContent = selected ? (
     <>
       <MobileSubpageHeader
+        safeAreaTop={false}
         title={selected.name}
         backLabel={t('返回定时任务')}
         onBack={popDetail}
         right={
-          <button
-            type="button"
+          <LiquidGlassButton
+            tone="contrast"
             aria-label={t('编辑定时任务')}
             title={t('编辑定时任务')}
             onClick={() => openEdit(selected)}
-            className={cn(HEADER_ACTION, 'size-9')}
+            className={MOBILE_HEADER_GLASS_BUTTON}
           >
             <Pencil className="size-5" />
-          </button>
+          </LiquidGlassButton>
         }
       />
 
@@ -421,17 +390,7 @@ export function MobileTriggersPage({
                 })()}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                  {selected.workspaceId ? (
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <FolderPlus className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 truncate">
-                    {workspaceNameOf(selected.workspaceId)}
-                  </span>
-                </p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
@@ -500,6 +459,7 @@ export function MobileTriggersPage({
               <InfoRow label={t('创建时间')}>
                 {new Date(selected.createdAt).toLocaleString()}
               </InfoRow>
+              {(!selected.action || selected.action.type === 'conversation') && <>
               <InfoRow label={t('权限')}>
                 <span
                   className={cn(
@@ -548,9 +508,13 @@ export function MobileTriggersPage({
                   </InfoRow>
                 </>
               )}
+              </>}
             </dl>
           </section>
 
+          <TriggerActionDetails trigger={selected} />
+          {app.api && selected.action && selected.action.type !== 'conversation' && <TriggerRunHistory api={app.api} workspaceId={selected.workspaceId} triggerId={selected.id} />}
+          {(!selected.action || selected.action.type === 'conversation') && <>
           <section className="space-y-1.5">
             <h3 className="px-1 text-xs font-medium text-muted-foreground">
               {t('需求')}
@@ -616,11 +580,9 @@ export function MobileTriggersPage({
 
           <p className="flex items-start gap-1.5 px-1 text-xs leading-5 text-muted-foreground">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              {t('跑出来的会话与手动新建的一样。')}
-              {t('每次触发都落在上面那个工作区。')}
-            </span>
+            <span>{t('跑出来的会话与手动新建的一样。')}</span>
           </p>
+          </>}
         </div>
       </div>
     </>

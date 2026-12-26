@@ -43,7 +43,7 @@
 import { useState } from 'react'
 import { CalendarClock, Loader2, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
-import type { AiPermissionMode, AiReasoningEffort, TaskTrigger } from '@fizz/contracts/types'
+import type { AiPermissionMode, AiReasoningEffort, TaskTrigger, TaskTriggerAction } from '@fizz/contracts/types'
 import { isRemoteWorkspace } from '@fizz/contracts/types'
 import { DEFAULT_BROWSER_SETTINGS, type BrowserSettings } from '@fizz/contracts'
 import type { AgentWorkspace, AcpAgentView, ModelView } from '@fizz/contracts/agent-api'
@@ -60,6 +60,8 @@ import {
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
+import { Checkbox } from '@fizz/ui/checkbox'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { PermissionPill } from '@fizz/agent-kit/features/chat/composer'
 import {
@@ -159,13 +161,12 @@ export function TriggerEditDialog({
           不要用 `overflow-y-auto` 直接挂在 DialogContent 上 —— 那会让整块（标题、表单、按钮）
           共用一个滚动条，标题和底部按钮都跟着内容滚走（见 QuickActionsDialog 同款方案）。
           overflow-x-hidden + 各行的 min-w-0：长文本不再撑出横向滚动条 */}
-      {/* `sm:max-w-2xl`（672px）：需求框里要横排「权限 … 模型」+ 下面那条工作区窄条，
-          窄了模型 pill 只能截断、下方窄条也被挤成两行 —— 与聊天输入框的宽度感一致 */}
+      {/* 统一表单弹窗宽度；工具条和工作区在窄屏内截断，不用双列摊宽。 */}
       {/* 打开时**不自动聚焦**输入框：Radix 默认把焦点丢给第一个可聚焦元素，光标会直接跳进
           「名称」里 —— 想先扫一遍表单再决定填什么的人，会先看到一半文字已经被键盘输入吃掉。
           `preventDefault` 后焦点留在触发它的那颗按钮上，Tab 进来照样能填。 */}
       <DialogContent
-        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-2xl"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-md"
         initialFocus={false}
       >
         <DialogHeader className="shrink-0">
@@ -270,6 +271,16 @@ function TriggerForm({
   /** 一次性触发的时刻（时间戳，本地时区；`null` = 还没选） */
   const [at, setAt] = useState<number | null>(editing?.at ?? null)
   const [prompt, setPrompt] = useState(editing?.template.prompt ?? '')
+  const [actionType, setActionType] = useState<TaskTriggerAction['type']>(editing?.action?.type ?? 'conversation')
+  const initialAction = editing?.action
+  const [command, setCommand] = useState(initialAction?.type === 'command' ? initialAction.command : '')
+  const [scriptPath, setScriptPath] = useState(initialAction?.type === 'script' ? initialAction.path : '')
+  const [interpreter, setInterpreter] = useState<'bash' | 'python' | 'node' | 'powershell'>(initialAction?.type === 'script' ? initialAction.interpreter : 'bash')
+  const [argsText, setArgsText] = useState(initialAction?.type === 'script' ? JSON.stringify(initialAction.args) : '[]')
+  const [timeoutSeconds, setTimeoutSeconds] = useState(String(initialAction && initialAction.type !== 'conversation' ? initialAction.timeoutMs / 1000 : 600))
+  // 编辑命令后必须重新授权，不能借一条旧授权悄悄替换执行内容。
+  const [authorized, setAuthorized] = useState(false)
+  const isConversation = actionType === 'conversation'
   /** 权限档：新建时预填全局那一档，缺省值本身仍是「完全访问」（调度器口径） */
   const [permissionMode, setPermissionMode] = useState<AiPermissionMode>(
     editing?.template.permissionMode ?? defaultPermissionMode
@@ -374,15 +385,15 @@ function TriggerForm({
     // 没选 = 不让存：触发时没人值守，存一条没有模型的任务只会变成「到点就报错」
     // （调度器不再回退到清单第一份，见 `scheduler` 的 `resolveHeadlessTarget`）
     // 校验失败统一 toast，弹窗里不再有内联错误区
-    if (!modelTarget?.configId) {
+    if (isConversation && !modelTarget?.configId) {
       toast.error(
         t('先选一个模型或外部 Agent：定时任务触发时没人值守，不会替你挑一份配置')
       )
       return
     }
-    const { backend, configId, modelId } = modelTarget
+    const { backend, configId, modelId } = modelTarget ?? { backend: 'builtin' as const, configId: '', modelId: '' }
     // 内置模型必须挑到具体模型；外部 Agent 允许「跟随 agent 默认」（modelId 为空）
-    if (backend === 'builtin' && !modelId) {
+    if (isConversation && backend === 'builtin' && !modelId) {
       toast.error(t('先选一个模型：定时任务触发时没人值守，不会替你挑一份配置'))
       return
     }
@@ -393,13 +404,33 @@ function TriggerForm({
     }
     // 只存**当前还存在**的 server id（设置里删掉的那些不必写进模板）
     const chosenMcpIds = mcpServerIds.filter((id) => mcpServers.some((s) => s.id === id))
+    let action: TaskTriggerAction = { type: 'conversation' }
+    if (!isConversation) {
+      const timeoutMs = Number(timeoutSeconds) * 1000
+      if (!authorized || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 86400000 || !(actionType === 'command' ? command.trim() : scriptPath.trim())) {
+        toast.error(t('请填写执行内容、有效超时，并明确授权执行'))
+        return
+      }
+      if (!selectedWorkspace?.path || selectedWorkspace.remote || selectedWorkspace.container) {
+        toast.error(t('命令 / 脚本只支持本机真实目录工作区'))
+        return
+      }
+      if (actionType === 'command') action = { type: 'command', command, timeoutMs, authorized: true }
+      else {
+        let args: unknown
+        try { args = JSON.parse(argsText) } catch { toast.error(t('脚本参数必须是 JSON 字符串数组')); return }
+        if (!Array.isArray(args) || args.some(a => typeof a !== 'string')) { toast.error(t('脚本参数必须是 JSON 字符串数组')); return }
+        action = { type: 'script', path: scriptPath.trim(), interpreter, args, timeoutMs, authorized: true }
+      }
+    }
     const ok = await triggers.saveTrigger({
       ...(editing ? { id: editing.id } : {}),
       workspaceId,
       name: name.trim() || t('定时任务'),
       ...(mode === 'cron' ? { cron: cron.trim() } : {}),
       ...(mode === 'at' && at !== null ? { at } : {}),
-      template: {
+      action,
+      template: isConversation ? {
         prompt: prompt.trim(),
         permissionMode,
         backend,
@@ -419,7 +450,7 @@ function TriggerForm({
               browserSettings,
               ...(chosenMcpIds.length ? { mcpServerIds: chosenMcpIds } : {})
             })
-      },
+      } : { permissionMode: 'full' },
       enabled: editing?.enabled ?? true
     })
     if (ok) onDone()
@@ -445,6 +476,47 @@ function TriggerForm({
         />
       </div>
 
+      <div className="space-y-1.5">
+        <Label htmlFor="trigger-action">{t('执行动作')}</Label>
+        {/* Base UI 的弹层未挂载时需由 items 解析选中项标签，否则首帧会显示内部 value。 */}
+        <Select items={{ conversation: t('开启 AI 对话'), command: t('执行命令'), script: t('执行脚本') }} value={actionType} onValueChange={value => { setActionType(value as TaskTriggerAction['type']); setAuthorized(false) }}>
+          <SelectTrigger id="trigger-action" variant="muted"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="conversation">{t('开启 AI 对话')}</SelectItem>
+            <SelectItem value="command">{t('执行命令')}</SelectItem>
+            <SelectItem value="script">{t('执行脚本')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      {!isConversation && <div className="space-y-3">
+        {actionType === 'command' ? <div className="space-y-1.5">
+          <Label htmlFor="trigger-command">{t('命令')}</Label>
+          <Input id="trigger-command" variant="muted" value={command} required spellCheck={false} autoCapitalize="none" onChange={e => { setCommand(e.target.value); setAuthorized(false) }} />
+        </div> : <>
+          <div className="space-y-1.5"><Label htmlFor="trigger-script">{t('脚本路径（工作区内）')}</Label>
+            <Input id="trigger-script" variant="muted" value={scriptPath} required spellCheck={false} autoCapitalize="none" onChange={e => { setScriptPath(e.target.value); setAuthorized(false) }} />
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="trigger-interpreter">{t('解释器')}</Label>
+            <Select items={{ bash: 'bash', python: 'python', node: 'node', powershell: 'PowerShell (pwsh)' }} value={interpreter} onValueChange={value => { setInterpreter(value as typeof interpreter); setAuthorized(false) }}>
+              <SelectTrigger id="trigger-interpreter" variant="muted"><SelectValue /></SelectTrigger>
+              <SelectContent>{(['bash', 'python', 'node', 'powershell'] as const).map(value => <SelectItem key={value} value={value}>{value === 'powershell' ? 'PowerShell (pwsh)' : value}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="trigger-args">{t('参数（JSON 字符串数组）')}</Label>
+            <Input id="trigger-args" variant="muted" value={argsText} spellCheck={false} autoCapitalize="none" onChange={e => { setArgsText(e.target.value); setAuthorized(false) }} />
+          </div>
+        </>}
+        <div className="space-y-1.5"><Label htmlFor="trigger-timeout">{t('超时（秒）')}</Label>
+          <Input id="trigger-timeout" variant="muted" type="number" min={1} max={86400} required value={timeoutSeconds} onChange={e => { setTimeoutSeconds(e.target.value); setAuthorized(false) }} />
+        </div>
+        <WorkspacePicker value={workspaceId} workspaces={workspaces.filter(w => !!w.path && !w.remote && !w.container)} onChange={id => { setWorkspaceId(id); setAuthorized(false) }} placeholder={t('选择工作区')} />
+        <p id="trigger-execution-help" className="text-xs leading-5 text-muted-foreground">{t('命令在 Fizz 服务所在机器执行，不在手机或浏览器中执行。使用宿主默认 Shell，以完全访问权限运行，不受工作区写入沙箱限制；上一轮未结束时跳过下一轮。')}</p>
+        <div className="flex items-start gap-2">
+          <Checkbox id="trigger-authorized" checked={authorized} onCheckedChange={value => setAuthorized(value === true)} aria-describedby="trigger-execution-help" />
+          <Label htmlFor="trigger-authorized">{t('我授权按此时间表执行上述命令 / 脚本')}</Label>
+        </div>
+      </div>}
+
       {/*
         需求框：**逐像素照「开始新对话」页的输入卡片**（`chat-surface.tsx` 的
         `ChatComposer` 那一坨）。聊天里那块是四层叠出来的，这里一层都不能少 ——
@@ -460,7 +532,7 @@ function TriggerForm({
         4. 卡片**下方**那条工作区窄条（`bg-sidebar/60` + `mx-3` + 圆下角），
            与聊天里「选择工作区」那条**同一个东西、同一个位置**。
       */}
-      <div className="space-y-1.5">
+      {isConversation && <div className="space-y-1.5">
         <Label htmlFor="trigger-prompt">{t('需求')}</Label>
         <div>
           {/* 与聊天工具条同一条判据：浏览器没装 → 那颗不出现；连 MCP 也没配 →
@@ -593,7 +665,7 @@ function TriggerForm({
             : t('浏览器工具跑在服务端。')}
           {t('必须选一个目标，不会替你挑。')}
         </p>
-      </div>
+      </div>}
 
       <div className="space-y-1.5">
         <Label>{t('触发方式')}</Label>
@@ -661,7 +733,7 @@ function TriggerForm({
         ⚠️ confirm 档在无人值守下等于「写操作全被拒」——`guardWrite` 等不到答复会 fail-closed。
         这不是能靠提示糊过去的小字，所以在选中它时给一条醒目的警告。
       */}
-      {permissionMode === 'confirm' && (
+      {isConversation && permissionMode === 'confirm' && (
         <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-700 dark:text-amber-500">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           <span>
@@ -677,7 +749,7 @@ function TriggerForm({
         自动放行，其余档一律等用户答复 —— 无人值守时等于等超时再拒绝。这条必须显式说出来，
         否则用户会看到「任务跑了，但 agent 什么也没干」。
       */}
-      {isAcpTarget && permissionMode !== 'full' && (
+      {isConversation && isAcpTarget && permissionMode !== 'full' && (
         <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-700 dark:text-amber-500">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           <span>
@@ -688,12 +760,12 @@ function TriggerForm({
         </p>
       )}
 
-      <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+      {isConversation && <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
         <CalendarClock className="mt-0.5 size-3.5 shrink-0" />
         {t(
           '触发的会话与手动新建的会话完全一样（侧栏可回看、可继续对话），区别只是「谁按的开始」。'
         )}
-      </p>
+      </p>}
     </form>
   )
 }
