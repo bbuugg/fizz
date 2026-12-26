@@ -13,13 +13,13 @@
  *
  * 界面**都不是**服务端 `render()` 吐的块，而是插件自带的前端半画的（见下一节）。
  *
- * ## 双面包：本文件是服务端半，`client.jsx` 是前端半
+ * ## 双面包：本文件是服务端半，`client.tsx` 是前端半
  *
  * | 文件 | 角色 |
  * | --- | --- |
  * | `plugin.json` | 声明 `icon`、两个 `view` 面（`connections` / `key`）与 `client.entry` |
  * | **`index.ts`（本文件）** | 服务端半：只挂 `ctx.rpc` 处理器与 Redis 连接池，**不注册任何 UI 面** |
- * | `client.jsx` | 前端半源码：React 组件 + 按 surface id 认领渲染函数 |
+ * | `client.tsx` | 前端半源码：React 组件 + 按 surface id 认领渲染函数 |
  * | `client.js` | 前端半**构建产物**（`npm run build:plugins`，别手改） |
  *
  * 插件界面面只在 `plugin.json` 声明（`client.entry` + `client.surfaces`），服务端半不声明界面。

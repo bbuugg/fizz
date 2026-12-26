@@ -1,4 +1,4 @@
-/* 由 plugin-vite-preset 生成，别手改 —— 改 client.tsx */
+/* 由 @fizz/plugin-sdk/vite 生成，别手改 —— 改插件前端源码 */
 window.__FIZZ_PLUGIN__("speech-local", (__FIZZ_HOST__) => {
   var __FIZZ_HOST_UI__ = __FIZZ_HOST__.ui;
   var __FIZZ_HOST_ICONS__ = __FIZZ_HOST__.icons;

@@ -20,6 +20,7 @@ export const FILE_SEARCH_LIMIT = 50
 export interface WorkspaceFileSearchOptions {
   /** 少要几条（仍受 `FILE_SEARCH_LIMIT` 封顶） */
   limit?: number
+  kind?: 'file' | 'dir'
   /**
    * 索引缓存的键（**工作区 id**）。不给 = 现列一次、不进缓存（单测 / 一次性调用）。
    * 远端两个主机的根路径可能一模一样，所以键不能拿 `kind + root` 凑。
@@ -179,7 +180,12 @@ export async function searchWorkspaceFiles(
   const limit = Math.max(1, Math.min(options.limit ?? FILE_SEARCH_LIMIT, FILE_SEARCH_LIMIT))
   const cached = options.cacheKey ? await getWorkspaceFileIndex(backend, options.cacheKey) : undefined
   const index = cached ?? await buildWorkspaceFileIndex(backend)
-  const result = rankWorkspaceFiles(index.entries, needle, limit, index.truncated)
+  // 先按类型筛选再取前 N 条，避免大量同名文件挤掉目录（反之亦然）。
+  const rank = (snapshot: typeof index) => rankWorkspaceFiles(
+    options.kind ? snapshot.entries.filter(hit => hit.kind === options.kind) : snapshot.entries,
+    needle, limit, snapshot.truncated
+  )
+  const result = rank(index)
   if (!needle) return result
 
   // 普通模糊词命中时不为每个字符增加 SSH 往返。显式路径应优先于同名后缀或相似结果。
@@ -187,7 +193,7 @@ export async function searchWorkspaceFiles(
   if (!needle.endsWith('/') && (explicit || !result.entries.length) &&
       !result.entries.some(hit => hit.path === needle)) {
     const exact = await lookupPath(backend, needle)
-    if (exact) {
+    if (exact && (!options.kind || exact.kind === options.kind)) {
       result.entries.unshift(exact)
       if (result.entries.length > limit) {
         result.entries.pop()
@@ -198,7 +204,7 @@ export async function searchWorkspaceFiles(
   }
   if (!result.entries.length && cached && options.cacheKey) {
     const refreshed = await refreshOnMiss(backend, options.cacheKey, cached)
-    if (refreshed !== cached) return rankWorkspaceFiles(refreshed.entries, needle, limit, refreshed.truncated)
+    if (refreshed !== cached) return rank(refreshed)
   }
   return result
 }

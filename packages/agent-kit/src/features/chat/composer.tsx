@@ -31,7 +31,7 @@ import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/
 import { formatShortcut, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mentionPanelResult, shouldShowMentionList } from '@fizz/agent-kit/shared/lib/mention-search'
-import type { MentionItem, MentionSearchResult } from '@fizz/agent-kit/shared/lib/mention-types'
+import { mentionKinds, parseMentionQuery, toggleMentionKind, type MentionItem, type MentionKind, type MentionSearchResult } from '@fizz/agent-kit/shared/lib/mention-types'
 import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { t } from '@fizz/i18n'
 import type { SlashCommand, SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
@@ -86,9 +86,9 @@ import {
   Terminal
 } from 'lucide-react'
 import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from 'react'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { clipboardImages, stripImageAlts } from '@fizz/agent-kit/shared/lib/clipboard'
 import { fetchImageBlob, serverMediaBase } from '@fizz/agent-kit/shared/lib/media-url'
 
@@ -426,26 +426,30 @@ export function Composer({
   const mentionFrom = mentionRange?.from
   const reply = mentionReply && mentionReply.from === mentionFrom && mentionReply.search === onSearchMentions
     ? mentionReply : undefined
-  const mentionResult = reply?.query === mentionQuery ? reply?.result : undefined
-  const mentionOpen = shouldShowMentionList(mentionQuery, mentionResult)
-  const panelResult = mentionPanelResult(mentionResult, reply?.result)
-  const mentionVisible = panelResult !== undefined
-  const searchingAt = mentionOpen && mentionResult === undefined ? mentionRange?.from : undefined
+  const typesOnly = mentionQuery === ''
+  const mentionResult = typesOnly ? { entries: [] } : reply?.query === mentionQuery ? reply?.result : undefined
+  const mentionVisible = shouldShowMentionList(mentionQuery, mentionResult, reply?.result)
+  const mentionPending = mentionQuery !== null && mentionResult === undefined
+  const searchingAt = mentionPending ? mentionRange?.from : undefined
   const searchingAtRef = useRef<number | undefined>(undefined)
+  const mentionFilter = parseMentionQuery(mentionQuery ?? '').kind
+  const previous = reply && parseMentionQuery(reply.query).kind === mentionFilter ? reply.result : undefined
+  const panelResult = mentionPanelResult(mentionResult, previous)
   const mentionHits = mentionResult?.entries ?? []
   const retryMention = () => {
     setMentionReply(undefined)
     setMentionRetry((count) => count + 1)
   }
   useEffect(() => {
-    if (mentionQuery === null || mentionFrom === undefined || !onSearchMentions) {
+    if (!mentionQuery || mentionFrom === undefined || !onSearchMentions) {
+      setMentionIndex(0)
       setMentionReply(undefined)
       return
     }
     let active = true
     const finish = (result: MentionSearchResult | null) => {
       if (!active) return
-      setMentionIndex(0)
+      setMentionIndex(result?.entries.length ? 0 : -1)
       setMentionReply({ from: mentionFrom, query: mentionQuery, search: onSearchMentions, result })
     }
     const timer = setTimeout(() => {
@@ -483,7 +487,7 @@ export function Composer({
    * 替换范围用的是 `mentionRange`（敲 `@` 那一刻算出来的），不是现读光标：用户可能用
    * 方向键把光标挪走了，按光标替换会吃掉别的正文。
    */
-  const pickMention = (item: MentionItem): void => {
+  const pickMention = (item: MentionItem | MentionKind): void => {
     const instance = editorApiRef.current
     if (!instance || !mentionRange) return
     // 文档已经被换掉（清空 / 换会话灌了别的内容）：位置对不上，什么都不动，只收浮层
@@ -495,6 +499,11 @@ export function Composer({
     )
     if (text !== `@${mentionRange.query}`) {
       closeMention()
+      return
+    }
+    if (typeof item === 'string') {
+      const token = toggleMentionKind(mentionRange.query, item)
+      instance.chain().focus().insertContentAt(mentionRange, { type: 'text', text: token }).run()
       return
     }
     // 先收搜索浮层再插节点：浮层以 `finalFocus={false}` 关闭、绝不回焦，焦点全程留在编辑器里
@@ -549,7 +558,7 @@ export function Composer({
         decorations: ({ doc }) => {
           const from = searchingAtRef.current
           if (from === undefined || from >= doc.content.size || doc.textBetween(from, from + 1) !== '@') return null
-          // 只装饰原字符，保留字宽、光标位置和复制出来的正文。
+          // 只装饰 @，不改变字宽、光标位置和复制出来的正文。
           return DecorationSet.create(doc, [Decoration.inline(from, from + 1, {
             class: 'relative text-transparent caret-foreground after:pointer-events-none after:absolute after:inset-0 after:m-auto after:size-[0.85em] after:rounded-full after:border-2 after:border-primary after:border-t-transparent after:animate-spin motion-reduce:after:[animation-duration:6s]'
           })])
@@ -580,7 +589,7 @@ export function Composer({
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed || searchingAtRef.current === searchingAt) return
     searchingAtRef.current = searchingAt
-    // 搜索返回时文档没有变化，主动刷新装饰，不产生编辑记录。
+    // 搜索状态变化只刷新装饰，不产生编辑记录。
     editor.view.updateState(editor.state)
   }, [editor, searchingAt])
 
@@ -662,6 +671,12 @@ export function Composer({
     lastEscape.current = null
     if (event.key === 'Escape') {
       if (event.isComposing || event.keyCode === 229 || event.repeat) return false
+      if (mentionVisible || mentionPending || mentionFilter) {
+        event.preventDefault()
+        if (mentionFilter) pickMention(mentionFilter)
+        else closeMention()
+        return true
+      }
       if (!disabled && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         if (previous !== null && event.timeStamp - previous <= 500) {
           event.preventDefault()
@@ -674,32 +689,26 @@ export function Composer({
     }
     // `@` 点名浮层打开时优先接管导航键：↑↓ 选、Enter / Tab 选中、Esc 收起。
     // 必须排在「Enter = 发送」之前 —— 否则回车会把半截 `@ev` 当正文发出去。
-    if (mentionOpen) {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        closeMention()
-        return true
-      }
+    if (mentionVisible || mentionPending) {
       if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) return false
-      if (!mentionResult && (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
+      if ((mentionResult === undefined || (mentionResult === null && mentionIndex < 0)) &&
+          (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
         event.preventDefault()
         if (mentionResult === null) retryMention()
         return true
       }
-      if (mentionHits.length > 0) {
+      if (mentionResult !== undefined && (!mentionFilter || mentionHits.length > 0)) {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
-          // **不循环**：到头就停住，不会从第一项绕回最后一项
-          setMentionIndex((index) => Math.max(0, Math.min(mentionHits.length - 1, index + step)))
+          // 从第一项向上可以直达固定类型栏，不必穿过整页搜索结果。
+          const count = mentionHits.length + (mentionFilter ? 0 : mentionKinds.length)
+          setMentionIndex(index => index < 0 ? (step > 0 ? 0 : count - 1) : (index + step + count) % count)
           return true
         }
-        if (
-          event.key === 'Tab' ||
-          (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
-        ) {
+        if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
           event.preventDefault()
-          const hit = mentionHits[mentionIndex]
+          const hit = mentionHits[mentionIndex] ?? (!mentionFilter && mentionKinds[mentionIndex - mentionHits.length])
           if (hit) pickMention(hit)
           return true
         }
@@ -1124,9 +1133,7 @@ export function Composer({
               >
                 <ComposerEditor editor={editor} compact={compact} />
               </ComposerEditorProvider>
-              {searchingAt !== undefined && (
-                <progress className="sr-only" aria-label={tr('正在搜索文件或文件夹…')} />
-              )}
+              {mentionPending && <progress className="sr-only" aria-label={tr('搜索中…')} />}
               {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}
               {value.length === 0 && placeholder && (
                 <span className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
@@ -1319,11 +1326,12 @@ export function Composer({
           // （否则选中 @ 项或 Esc 收起浮层时，Base UI 会把焦点从编辑器拽走）。
           initialFocus={false}
           finalFocus={false}
-          role="listbox"
-          aria-busy={!paletteVisible && searchingAt !== undefined}
+          role={paletteVisible ? 'listbox' : 'group'}
+          aria-busy={!paletteVisible && mentionPending}
           aria-label={paletteVisible ? tr('斜线命令') : tr('选择要引用的内容')}
           className={cn(
             // 液态玻璃外壳与边缘流光由通用 `PopoverContent` 统一给。
+            !paletteVisible && mentionFilter && 'min-h-[min(8rem,max(0px,calc(var(--available-height,calc(100dvh_-_1rem))_-_var(--app-titlebar-height,0px))))]',
             // 16rem 只是舒适上限；必须再按锚点侧的可用高度收缩，并让出外壳标题栏。
             // 系统安全区已由 Popover 的 collisionPadding 扣除，不能只拿整窗高度封顶；
             // desktop 标题栏是系统拖拽区，抬 z-index 也救不了伸进去的列表顶部。
@@ -1377,7 +1385,9 @@ export function Composer({
           ) : mentionVisible && (
             <FileMentionList
               result={panelResult}
-              pending={mentionResult === undefined}
+              filter={mentionFilter}
+              onFilter={pickMention}
+              pending={mentionPending}
               onRetry={retryMention}
               activeIndex={mentionIndex}
               onPick={pickMention}

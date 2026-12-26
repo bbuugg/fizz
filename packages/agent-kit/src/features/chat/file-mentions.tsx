@@ -13,7 +13,7 @@
  *   （见 `lib/streamdown-mentions.ts`），不靠正则猜。
  */
 import { useCallback, useContext, useEffect, useMemo, useRef } from 'react'
-import { BookOpen } from 'lucide-react'
+import { BookOpen, ChevronRight, File, Folder } from 'lucide-react'
 import { useConversationPanelContext, AppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
@@ -27,6 +27,8 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { mentionDirOf, mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { createMentionSearcher } from '@fizz/agent-kit/shared/lib/mention-search'
 import {
+  mentionKinds,
+  type MentionKind,
   searchMentionProviders,
   type MentionItem,
   type MentionProvider,
@@ -54,9 +56,9 @@ export function useMentions({
   appRef.current = app
 
   const providers = useMemo<MentionProvider[]>(() => {
-    const fileSearcher = createMentionSearcher<MentionSearchResult>({
+    const workspaceSearch = (kind?: 'file' | 'dir') => createMentionSearcher<MentionSearchResult>({
       search: async (query) => {
-        const result = await appRef.current.searchWorkspaceFiles(workspaceId, query)
+        const result = await appRef.current.searchWorkspaceFiles(workspaceId, query, undefined, kind)
         return {
           ...(result.truncated ? { truncated: true } : {}),
           ...(result.indexTruncated ? { indexTruncated: true } : {}),
@@ -71,16 +73,20 @@ export function useMentions({
         }
       }
     })
-    // 搜索结果里技能排在最上面，文件紧随其后
+    const searches = { all: workspaceSearch(), file: workspaceSearch('file'), dir: workspaceSearch('dir') }
     return [
       {
+        id: 'file',
+        kinds: ['file', 'dir'],
+        search: (query, kind) => searches[kind === 'dir' || kind === 'file' ? kind : 'all'].search(query)
+      },
+      {
         id: 'skill',
+        kinds: ['skill'],
         search: async (query) => {
+          if (!appRef.current.skills) await appRef.current.reloadSkills()
           const data = appRef.current.skills
-          if (!data) {
-            void appRef.current.reloadSkills()
-            return { entries: [] }
-          }
+          if (!data) return { entries: [] }
           const disabled = new Set(data.settings.disabled)
           const keyword = query.trim().toLowerCase()
           const entries: MentionItem[] = data.skills
@@ -90,7 +96,7 @@ export function useMentions({
               skill.name.toLowerCase().includes(keyword) ||
               skill.description.toLowerCase().includes(keyword)
             )
-            .slice(0, 20)
+            .sort((a, b) => Number(b.name.toLowerCase().startsWith(keyword)) - Number(a.name.toLowerCase().startsWith(keyword)))
             .map((skill) => ({
               key: `skill:${skill.id}`,
               kind: 'skill',
@@ -102,8 +108,7 @@ export function useMentions({
             }))
           return { entries }
         }
-      },
-      { id: 'file', search: fileSearcher.search }
+      }
     ]
   }, [workspaceId])
 
@@ -141,6 +146,8 @@ export const useFileMentions = useMentions
  */
 export function FileMentionList({
   result,
+  filter,
+  onFilter,
   pending,
   onRetry,
   activeIndex,
@@ -148,7 +155,9 @@ export function FileMentionList({
   onHover
 }: {
   /** null 请求失败。 */
-  result: MentionSearchResult | null
+  result: MentionSearchResult | null | undefined
+  filter?: MentionKind
+  onFilter: (kind: MentionKind) => void
   pending: boolean
   onRetry: () => void
   activeIndex: number
@@ -166,7 +175,7 @@ export function FileMentionList({
   useEffect(() => {
     const list = listRef.current
     const item = list?.children[activeIndex] as HTMLElement | undefined
-    if (!list || !item) return
+    if (!list || !item || !hits?.[activeIndex]) return
     const top = item.offsetTop
     const bottom = top + item.offsetHeight
     if (top < list.scrollTop) list.scrollTop = top
@@ -174,8 +183,25 @@ export function FileMentionList({
       list.scrollTop = bottom - list.clientHeight
     }
   }, [activeIndex, hits])
-  return (
-    <div
+  const labels = { file: t('文件'), dir: t('文件夹'), skill: t('技能') }
+  const icons = { file: File, dir: Folder, skill: BookOpen }
+  return <>
+    {filter && (
+      <button
+        type="button"
+        title={t('返回')}
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => onFilter(filter)}
+        className="flex min-h-7 shrink-0 items-center px-3 text-xs font-medium text-foreground hover:bg-foreground/5"
+      >
+        <span className="sr-only">{t('返回')}</span>
+        {labels[filter]}
+        <kbd aria-hidden="true" className="ml-auto hidden text-xs text-muted-foreground sm:block">Esc</kbd>
+      </button>
+    )}
+    {result !== undefined && <div
+      role="listbox"
+      aria-label={t('选择要引用的内容')}
       ref={listRef}
       // `relative`：下面按 `offsetTop` 算滚动位置，它必须是滚动容器自己的偏移基准
       className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
@@ -187,7 +213,6 @@ export function FileMentionList({
         </button>
       ) : (
         result.entries.map((item, index) => {
-          const dir = item.kind === 'skill' ? '' : mentionDirOf(item.id)
           const isDir = item.kind === 'dir'
           return (
             <button
@@ -211,9 +236,9 @@ export function FileMentionList({
                 {item.label}
                 {isDir && <span className="text-muted-foreground">/</span>}
               </span>
-              {(dir || item.description) && (
+              {item.description && (
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {item.kind === 'skill' ? item.description : dir}
+                  {item.description}
                 </span>
               )}
             </button>
@@ -226,8 +251,32 @@ export function FileMentionList({
             : t('只显示了前 {count} 个匹配，再敲几个字缩小范围', { count: hits.length })}
         </p>
       )}
-    </div>
-  )
+    </div>}
+    {!filter && <div className={cn('mx-1 grid shrink-0 grid-cols-3 py-1 sm:grid-cols-1', result !== undefined && 'border-t border-border')}>
+      {mentionKinds.map((kind, offset) => {
+        const Icon = icons[kind]
+        const index = (hits?.length ?? 0) + offset
+        return (
+          <button
+            key={kind}
+            type="button"
+            onMouseDown={event => event.preventDefault()}
+            onMouseEnter={() => onHover(index)}
+            onClick={() => onFilter(kind)}
+            className={cn(
+              'flex min-h-8 w-full items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-sm pointer-coarse:min-h-9 sm:justify-start sm:gap-2 sm:px-2',
+              'text-foreground',
+              index === activeIndex ? 'bg-foreground/10' : 'hover:bg-foreground/5'
+            )}
+          >
+            <Icon aria-hidden="true" className="size-4 shrink-0" />
+            {labels[kind]}
+            <ChevronRight aria-hidden="true" className="ml-auto hidden size-4 text-muted-foreground sm:block" />
+          </button>
+        )
+      })}
+    </div>}
+  </>
 }
 
 /**

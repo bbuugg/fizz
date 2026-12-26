@@ -30,12 +30,14 @@
     "koffi": "^3.1.1",
     "node-pty": "^1.1.0",
     "otpauth": "^9.6.0",
+    "semver": "^7.8.6",
     "ssh2": "^1.17.0",
     "ws": "^8.18.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/dockerode": "^4.0.2",
+    "@types/semver": "^7.7.0",
     "@types/ssh2": "^1.15.5",
     "@types/ws": "^8.18.0"
   }

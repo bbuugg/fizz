@@ -3,7 +3,7 @@
  * `package.json` 的 `scripts.build` 触发这条路径（见 scripts/build-plugin-client.mjs 自定义构建）。
  */
 import { defineConfig } from 'vite'
-import { fizzPluginPreset } from '../../scripts/plugin-vite-preset.mjs'
+import { fizzPluginPreset } from '@fizz/plugin-sdk/vite'
 import { pdfAssetsPlugin } from './scripts/pdf-assets-plugin.mjs'
 
 export default defineConfig(async () => {

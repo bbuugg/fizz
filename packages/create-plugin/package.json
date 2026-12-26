@@ -1,0 +1,10 @@
+{
+  "name": "@fizz/create-plugin",
+  "version": "0.1.0",
+  "description": "Create a standalone Fizz plugin",
+  "repository": { "type": "git", "url": "git+https://github.com/bbuugg/fizz.git", "directory": "packages/create-plugin" },
+  "type": "module",
+  "files": ["index.mjs"],
+  "bin": { "create-plugin": "index.mjs" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" }
+}

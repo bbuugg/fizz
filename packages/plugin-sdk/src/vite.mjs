@@ -2,12 +2,12 @@
  * 插件前端构建的共享 Vite preset（宿主契约的唯一实现处）。
  *
  * 两份消费方：
- * 1. 仓库内的 `scripts/build-plugin-client.mjs`（批量 / 旧轻量 / 自定义构建模式）；
+ * 1. 仓库内的 `scripts/build-plugin-client.mjs`（批量构建）；
  * 2. 插件自己的 `vite.config.ts`：
  *
  * ```ts
  * import { defineConfig } from 'vite'
- * import { fizzPluginPreset } from '../../scripts/plugin-vite-preset.mjs'
+ * import { fizzPluginPreset } from '@fizz/plugin-sdk/vite'
  *
  * export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }))
  * ```
@@ -26,101 +26,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-/** 宿主 React 的命名导出清单（构建期从仓库安装的 react 上取，取不到就用兜底列表） */
-const FALLBACK_REACT_EXPORTS = [
-  'Children',
-  'Component',
-  'Fragment',
-  'Profiler',
-  'PureComponent',
-  'StrictMode',
-  'Suspense',
-  'cloneElement',
-  'createContext',
-  'createElement',
-  'createRef',
-  'forwardRef',
-  'isValidElement',
-  'lazy',
-  'memo',
-  'startTransition',
-  'use',
-  'useActionState',
-  'useCallback',
-  'useContext',
-  'useDebugValue',
-  'useDeferredValue',
-  'useEffect',
-  'useId',
-  'useImperativeHandle',
-  'useInsertionEffect',
-  'useLayoutEffect',
-  'useMemo',
-  'useOptimistic',
-  'useReducer',
-  'useRef',
-  'useState',
-  'useSyncExternalStore',
-  'useTransition',
-  'version'
-]
-
-const RESERVED_WORDS = new Set([
-  'default',
-  'class',
-  'function',
-  'var',
-  'let',
-  'const',
-  'return',
-  'if',
-  'else',
-  'for',
-  'while',
-  'switch',
-  'case',
-  'break',
-  'continue',
-  'new',
-  'delete',
-  'typeof',
-  'instanceof',
-  'in',
-  'of',
-  'void',
-  'yield',
-  'await',
-  'async',
-  'this',
-  'super',
-  'import',
-  'export',
-  'extends',
-  'static',
-  'enum',
-  'null',
-  'true',
-  'false'
-])
-
-async function reactExportNames() {
-  try {
-    const mod = await import('react')
-    const names = new Set(FALLBACK_REACT_EXPORTS)
-    for (const name of Object.keys(mod)) {
-      if (
-        /^[A-Za-z_$][\w$]*$/.test(name) &&
-        !RESERVED_WORDS.has(name) &&
-        !name.startsWith('__')
-      ) {
-        names.add(name)
-      }
-    }
-    return [...names].sort()
-  } catch {
-    return FALLBACK_REACT_EXPORTS
-  }
-}
+import { reactNames, rechartsNames } from './host-exports.mjs'
 
 /**
  * `@fizz/ui` 整包（根入口与任意子路径）都走宿主注入的命名空间对象，**不逐个组件维护映射**：
@@ -153,17 +59,6 @@ export const PLUGIN_ROLLUP_OPTIONS = {
       if (isHostIconModule(id)) return HOST_ICONS_GLOBAL
       return id
     }
-  }
-}
-
-async function rechartsExportNames() {
-  try {
-    const mod = await import('recharts')
-    return Object.keys(mod).filter(
-      (name) => /^[A-Za-z_$][\w$]*$/.test(name) && !RESERVED_WORDS.has(name) && !name.startsWith('__')
-    )
-  } catch {
-    return []
   }
 }
 
@@ -227,7 +122,6 @@ function hostCnShimCode() {
  * `window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => {...})` 提供。
  */
 export async function hostShimPlugin() {
-  const reactNames = await reactExportNames()
   const shims = new Map([
     ['react', reactShimCode(reactNames)],
     ['react/jsx-runtime', jsxRuntimeShimCode()],
@@ -247,7 +141,7 @@ export async function hostShimPlugin() {
       'export const SegmentedToggle = __FIZZ_HOST__.SegmentedToggle;'
     ]
   ])
-  shims.set('recharts', rechartsShimCode(await rechartsExportNames()))
+  shims.set('recharts', rechartsShimCode(rechartsNames))
   const prefix = '\0fizz-host:'
   return {
     name: 'fizz-plugin-host-shims',
@@ -294,7 +188,7 @@ export function validateBundle(file, label) {
 /** 套上宿主契约外壳：`window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => { ...; return module })` */
 export function wrapBundle(id, code, css) {
   const lines = [
-    `/* 由 plugin-vite-preset 生成，别手改 —— 改 client.tsx */`,
+    `/* 由 @fizz/plugin-sdk/vite 生成，别手改 —— 改插件前端源码 */`,
     `window.__FIZZ_PLUGIN__(${JSON.stringify(id)}, (__FIZZ_HOST__) => {`
   ]
   if (css) lines.push(`  __FIZZ_HOST__.injectStyle(${JSON.stringify(css)});`)
@@ -318,19 +212,21 @@ export function wrapBundle(id, code, css) {
 /**
  * 把 Vite 的 `.build/` 产物收口成插件根的 `client.js`。
  *
- * 放在 `closeBundle`：此时 JS / CSS 资产都已落盘，读出 CSS 内联进外壳、校验后
- * 清掉中间目录。失败直接抛错，Vite 以非 0 退出。
+ * 只在 writeBundle 成功写盘后收口，避免构建失败时误读上一次的中间产物。
  */
 function fizzPluginWrapPlugin({ id, root }) {
   const outDir = join(root, '.build')
   return {
     name: 'fizz-plugin-wrap',
-    closeBundle() {
-      const jsFile = join(outDir, 'client.js')
-      const cssFile = join(outDir, 'client.css')
-      if (!existsSync(jsFile)) return
-      const code = readFileSync(jsFile, 'utf8')
-      const css = existsSync(cssFile) ? readFileSync(cssFile, 'utf8') : ''
+    writeBundle(_options, bundle) {
+      const chunk = bundle['client.js']
+      if (chunk?.type !== 'chunk' || !chunk.exports.some(name => name === 'render' || name === 'default')) {
+        throw new Error(`${root} 的前端入口必须导出 render 或默认导出`)
+      }
+      const extra = Object.keys(bundle).filter(name => name !== 'client.js' && name !== 'client.css')
+      if (extra.length) throw new Error(`插件必须是单文件，请内联额外资源：${extra.join('、')}`)
+      const code = chunk.code
+      const css = bundle['client.css']?.source?.toString() ?? ''
       const finalCode = wrapBundle(id, code, css)
       const outFile = join(root, 'client.js')
       writeFileSync(outFile, finalCode)
@@ -348,7 +244,7 @@ function fizzPluginWrapPlugin({ id, root }) {
 /**
  * 插件自己的 Vite 配置 preset。
  *
- * 返回完整的 Vite 配置（异步：要读取宿主 React 的导出名）。
+ * 返回完整的异步 Vite 配置。
  * `root` 传插件目录（`import.meta.dirname`）；`id` 缺省从 `<root>/plugin.json` 读。
  */
 /**

@@ -1,0 +1,35 @@
+{
+  "name": "@fizz/plugin-sdk",
+  "version": "0.1.0",
+  "description": "Vite preset and host API types for Fizz plugins",
+  "repository": { "type": "git", "url": "git+https://github.com/bbuugg/fizz.git", "directory": "packages/plugin-sdk" },
+  "type": "module",
+  "files": ["src", "dist"],
+  "exports": {
+    "./vite": { "types": "./src/vite.d.mts", "import": "./src/vite.mjs" },
+    "./client": { "types": "./dist/client.d.ts" },
+    "./server": { "types": "./src/server.d.ts" },
+    "./ui": { "types": "./dist/ui.d.ts" },
+    "./components/*": { "types": "./dist/ui/*.d.ts" }
+  },
+  "scripts": { "build": "node build.mjs", "prepack": "node build.mjs" },
+  "peerDependencies": { "vite": "^8.3.0", "react": "^19.3.0", "react-dom": "^19.3.0" },
+  "dependencies": {
+    "@base-ui/react": "^1.8.0",
+    "@shadcn/react": "^0.3.1",
+    "@tanstack/react-virtual": "^3.15.3",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.1",
+    "class-variance-authority": "^0.7.1",
+    "cmdk": "^1.1.1",
+    "color": "^5.0.3",
+    "embla-carousel-react": "^8.6.0",
+    "input-otp": "^1.5.0",
+    "lucide-react": "^1.48.0",
+    "react-day-picker": "^10.0.1",
+    "react-resizable-panels": "^4.13.3",
+    "recharts": "^3.8.0",
+    "sonner": "^2.0.8"
+  },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" }
+}

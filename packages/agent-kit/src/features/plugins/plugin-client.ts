@@ -286,7 +286,7 @@ async function evaluateBundle(pluginId: string, code: string): Promise<PluginCli
   try {
     // `__FIZZ_HOST__` 参数给构建产物里的宿主模块 shim 用（`react` / `cn` 等），
     // `@fizz/ui` / `lucide-react` 走外层注入的 `__FIZZ_HOST_UI__` / `__FIZZ_HOST_ICONS__`；
-    // 见 `scripts/plugin-vite-preset.mjs`。
+    // 见 `@fizz/plugin-sdk/vite`。
     // eslint-disable-next-line no-new-func -- 见文件头「为什么是 new Function」
     new Function('__FIZZ_HOST__', code)(host)
   } finally {

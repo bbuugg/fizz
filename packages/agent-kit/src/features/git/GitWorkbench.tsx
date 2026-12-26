@@ -243,6 +243,8 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   const currentIndex = selected ? navigation.findIndex(item => item.kind === selected.kind && item.path === selected.path && (item.kind !== 'local' || selected.kind !== 'local' || item.staged === selected.staged)) : -1
   const icon = (label: string, content: ReactNode, onClick: () => void, disabled = false) => <IconTip label={label}><Button type="button" variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} disabled={disabled}>{content}</Button></IconTip>
   const backButton = (onClick: () => void, className?: string) => <IconTip label={t('返回列表')}><Button type="button" variant="ghost" size="icon-sm" aria-label={t('返回列表')} className={className} onClick={onClick}><ArrowLeft /></Button></IconTip>
+  // 32px 按钮内的箭头居中；抵消标题栏 8px 左内边距，与文件行的展开箭头对齐。
+  const detailBackButton = backButton(() => setPreviewOpen(false), '-ml-2 @3xl/git:hidden')
   const navIcons = <>
     {icon(t('上一文件'), <ArrowLeft />, () => select(navigation[currentIndex - 1], navigation), currentIndex <= 0)}
     {icon(t('下一文件'), <ArrowRight />, () => select(navigation[currentIndex + 1], navigation), currentIndex < 0 || currentIndex >= navigation.length - 1)}
@@ -379,12 +381,12 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
               onMainlineChange={setMainline}
               refreshed={contentRefreshed + previewRevision}
               onInsertSnippet={onInsertSnippet}
-              headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')}
+              headerStart={detailBackButton}
               onOpenFile={(path, line) => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel, line) }}
             />
           ) : page === 'history' && historyView ? (
             // 返回列表按钮并入「变更文件 · N」同一行（窄宽下才显示，宽屏列表可见时不需要）
-            <GitCommitDetail key={`${historyView.commit.hash}:${historyView.from}`} api={api} workspaceId={workspaceId} repo={repo} commit={historyView.commit} from={historyView.from} onFromChange={changeHistoryFrom} mainline={mainline} onMainlineChange={setMainline} refreshed={contentRefreshed + previewRevision} onInsertSnippet={onInsertSnippet} headerStart={backButton(() => setPreviewOpen(false), '@3xl/git:hidden')} onOpenFile={(path, line) => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel, line) }} />
+            <GitCommitDetail key={`${historyView.commit.hash}:${historyView.from}`} api={api} workspaceId={workspaceId} repo={repo} commit={historyView.commit} from={historyView.from} onFromChange={changeHistoryFrom} mainline={mainline} onMainlineChange={setMainline} refreshed={contentRefreshed + previewRevision} onInsertSnippet={onInsertSnippet} headerStart={detailBackButton} onOpenFile={(path, line) => { const root = app.workspaces.find(item => item.id === workspaceId)?.path ?? ''; const rel = repoPathOpenPath(path, root, status?.root); if (rel) openWorkspaceFile(rel, line) }} />
           ) : selected?.kind === 'conflict' ? <>
             <div className="flex shrink-0 items-center gap-1 p-1 text-xs">
               {backButton(() => setPreviewOpen(false), '@3xl/git:hidden')}

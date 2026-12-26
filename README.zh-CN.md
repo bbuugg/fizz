@@ -175,6 +175,10 @@ npm run android:build
   <img src="screenshots/mobile_conversation.png" alt="手机端 · 会话" width="300" />
 </p>
 
+## 独立开发插件
+
+首次发布到 npm 后，使用 Node.js 24 执行 `npm create @fizz/plugin@latest my-plugin`，进入目录后依次执行 `npm install`、`npm run typecheck`、`npm run build`。无需克隆 Fizz；构建配置和宿主类型由 [插件 SDK](packages/plugin-sdk/README.md) 提供。
+
 ## 代码结构
 
 server 是 Hono，Next 风格的 `route.ts` 文件按路径自动挂载——加接口就是加文件，不用改路由表。各包源码直接被打包，没有各自的构建步骤。
