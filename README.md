@@ -201,6 +201,10 @@ External ACP access is off by default. Enabling it allows agents that advertise 
   <img src="screenshots/mobile_conversation.png" alt="Fizz on Android — conversation" width="300" />
 </p>
 
+## Standalone plugins
+
+After the first npm release, use `npm create @fizz/plugin@latest my-plugin` with Node.js 24. Run `npm install`, `npm run typecheck` and `npm run build` in the new directory. The [plugin SDK](packages/plugin-sdk/README.md) supplies the Vite preset and host types without a Fizz checkout.
+
 ## Repository map
 
 The server is Hono with Next-style `route.ts` files mounted by path — adding an endpoint means adding a file, not editing a router. Packages are bundled directly, so there is no separate build step for each one.

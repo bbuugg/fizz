@@ -1,0 +1,71 @@
+name: Plugin SDK
+on:
+  pull_request:
+    paths:
+      - 'packages/plugin-sdk/**'
+      - 'packages/create-plugin/**'
+      - 'packages/ui/src/**'
+      - 'packages/plugin/src/**'
+      - 'packages/agent-kit/src/features/plugins/plugin-client.ts'
+      - 'packages/agent-kit/src/shared/lib/plugin-i18n.ts'
+      - 'packages/agent-client/src/host.ts'
+      - 'packages/acp/src/types.ts'
+      - 'packages/contracts/src/**'
+      - 'package-lock.json'
+      - '.github/workflows/plugin-sdk.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked tarballs to npm (requires trusted publishing)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Pack and build outside the checkout
+        run: |
+          npm pack -w @fizz/plugin-sdk -w @fizz/create-plugin --pack-destination "$RUNNER_TEMP"
+          git diff --exit-code -- packages/plugin-sdk/src/host-exports.mjs
+          cd "$RUNNER_TEMP"
+          mkdir smoke && cd smoke
+          npm init -y
+          npm install --ignore-scripts ../fizz-create-plugin-*.tgz
+          ./node_modules/.bin/create-plugin smoke-plugin
+          cd smoke-plugin
+          npm install --ignore-scripts ../../fizz-plugin-sdk-*.tgz
+          npm run typecheck -- --skipLibCheck false
+          npm run build
+          grep -Fq '__FIZZ_PLUGIN__' client.js
+          grep -Fq '__FIZZ_HOST__.ui' client.js
+          npm pack --ignore-scripts
+          tar tf fizz-plugin-smoke-plugin-*.tgz | grep -Fx 'package/src/server/index.ts'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-packages
+          path: ${{ runner.temp }}/fizz-*.tgz
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    needs: check
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-packages
+      - run: |
+          npm publish ./fizz-plugin-sdk-*.tgz --access public --provenance
+          npm publish ./fizz-create-plugin-*.tgz --access public --provenance

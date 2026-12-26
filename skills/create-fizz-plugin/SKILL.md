@@ -416,15 +416,20 @@ redis/
 - 插件停用时 opener 不再下发，文件自动回落内置预览或提示不支持；若用户从「插件」列表手动点开该面（没有 `path`），界面应处理空 `params`。
 - 拿文件字节用 `await ctx.fetchWorkspaceFileUrl(path, workspaceId)`（返回带鉴权的 blob URL，用 `fetch(url).then(r => r.arrayBuffer())` 或直接给查看器，**用完调 `URL.revokeObjectURL(url)`**），或 `ctx.rpc(method, payload, { workspaceId })` 走服务端半解析。别依赖全局 `activeWorkspaceId` 当默认工作区。
 
+#### 仓库外开发（npm）
+
+SDK 发布后用 `npm create @fizz/plugin@latest my-plugin`，进入目录执行 `npm install`、`npm run typecheck`、`npm run build`。`vite.config.mts` 从 `@fizz/plugin-sdk/vite` 导入 `fizzPluginPreset`；不要复制 preset 或 extends 仓库 tsconfig。服务端、前端类型分别 `import type` 自 `@fizz/plugin-sdk/server`、`@fizz/plugin-sdk/client`，`compilerOptions.types` 加 `@fizz/plugin-sdk/ui`。声明 `engines.fizz` 时宿主按 semver 范围检查，不兼容的插件禁用并在管理列表报错。分发要包含 `src/server` 和 `client.js`。详见 `packages/plugin-sdk/README.md`。
+
+仓库内用 `npm run create:plugin -- my-plugin`；先在根运行 `npm run build -w @fizz/plugin-sdk` 生成类型。内置插件统一从 `@fizz/plugin-sdk/vite` 引用 preset，不要按相对路径引用仓库脚本。
+
 #### 构建（`npm run build:plugins`）
 
 `scripts/build-plugin-client.mjs` 按插件目录自动选模式：
 
 | 模式 | 触发 | 行为 |
 | --- | --- | --- |
-| **项目模式（推荐）** | 插件根有 `client.tsx` / `client.ts`（或 `client.jsx` 里有 `export`） | 用仓库自带的 Vite 打包成单文件 IIFE，自动包上 `window.__FIZZ_PLUGIN__(id, (__FIZZ_HOST__) => {...})` 外壳 |
+| **项目模式（推荐）** | 插件根有 `client.tsx` / `client.ts` / `client.jsx` 模块 | 批量脚本调用 SDK 的 `fizzPluginPreset`，生成注册到宿主的单文件 IIFE；入口必须导出 `render` 或默认导出 |
 | **自定义构建** | 插件根 `package.json` 的 `scripts.build` | 直接跑 `npm run build`（Vue / Svelte / webpack / 自定义 Vite 都走这条），产物 `client.js` 自己负责注册契约 |
-| **轻量模式（兼容）** | `client.jsx` 里没有 `export`、直接写 `window.__FIZZ_PLUGIN__` | 沿用 tsc 经典 JSX 转换，不打包依赖 |
 
 项目模式里作者按普通 React 项目写 `import`：
 
