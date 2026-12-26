@@ -23,6 +23,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { canRecreateSession, historySince } from './handoff';
 import { buildHandoff } from './handoff-context';
 import { ACP_COLLABORATION_INSTRUCTIONS } from './collaboration';
+import { AcpContextUsageGuard } from './context-usage-guard';
 import { acpLog } from './log';
 import type {
   AcpConfigOptionState,
@@ -630,15 +631,15 @@ export function toAcpStreamEvent(
        * 上下文占用（`{ used, size }`，可选带 `cost`）：`used` = 当前上下文 tokens、
        * `size` = agent 的上下文窗口。原样转成一帧 `context-usage`，前端拿它画圆环。
        *
-       * 协议里这个字段标着 UNSTABLE，有的 agent 根本不发；数值缺 / 非数字 / 负数时
-       * 直接不发（宁可圆环保持空，也别画个 NaN 出来）。`cost` 目前不用，丢弃。
+       * 协议里这个字段标着 UNSTABLE，有的 agent 根本不发；数值缺 / 非数字 / 非正数时
+       * 直接不发（宁可圆环保持空，也别画个 NaN / 瞬时 0% 出来）。`cost` 目前不用，丢弃。
        */
       const used = Number(update.used);
       const size = Number(update.size);
       if (
         !Number.isFinite(used) ||
         !Number.isFinite(size) ||
-        used < 0 ||
+        used <= 0 ||
         size <= 0
       )
         return [];
@@ -701,6 +702,8 @@ interface AcpSessionEntry {
   onConfigOptionsChanged?: () => void;
   /** 模式只认 configOptions 的 `category: 'mode'`，与模型、思考档独立。 */
   modeOptionSelector: AcpModeOptionSelector | null;
+  /** 过滤轮中瞬时 0 / 骤降的 `usage_update`；常驻进程跨轮保留基线，重建 / load 时重置。 */
+  contextUsageGuard: AcpContextUsageGuard;
   /**
    * agent 广告的**其它 configOptions**（`permission_mode` / `sandbox` / `multitask` 这类
    * 语义由 agent 自定义的项）。模式 / 模型 / 思考档各有自己的选择器，这里只收剩下的。
@@ -1629,6 +1632,7 @@ async function ensureSession(
     );
   }
   entry.source = result.source;
+  entry.contextUsageGuard.reset();
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
   updateConfigOptions(entry, result.configOptions);
   if (entry.modelSelector) {
@@ -1694,6 +1698,7 @@ async function loadTurnSource(
       : new Error(message, { cause: err instanceof Error ? err : undefined });
   }
   entry.source = result.source;
+  entry.contextUsageGuard.reset();
   entry.mcpConfigHash = mcpConfigHash(mcpServers);
   updateConfigOptions(entry, result.configOptions);
   return result.source;
@@ -2830,6 +2835,7 @@ function getOrCreateEntry(opts: {
     thoughtLevelSelector: null,
     configOptionsKnown: false,
     modeOptionSelector: null,
+    contextUsageGuard: new AcpContextUsageGuard(),
     extraOptions: [],
     promptCapabilities: null,
     authMethods: [],
@@ -3246,7 +3252,10 @@ export async function runAcpAgent(
           },
           inputMemory,
         );
-        for (const event of events) emit(event);
+        for (const event of events) {
+          if (event.type === "context-usage" && !current.contextUsageGuard.accept(event)) continue;
+          emit(event);
+        }
       }
       emit({ type: "finish", finishReason: "aborted", durationMs: elapsedMs() });
       return { finishReason: "aborted" };
@@ -3652,7 +3661,7 @@ async function replayAcpSessionOnce(opts: {
       // 上下文占用不是消息内容：挂到当前助手消息的 `contextUsage` 上（回放里带它，
       // 刷新后圆环才能恢复）。还没有助手消息就先不挂 —— 不为它单独造一条空消息。
       if (event.type === "context-usage") {
-        if (target)
+        if (target && entry.contextUsageGuard.accept(event))
           target.contextUsage = { used: event.used, size: event.size };
         continue;
       }

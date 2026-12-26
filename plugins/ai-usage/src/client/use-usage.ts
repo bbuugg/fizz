@@ -1,0 +1,80 @@
+import * as React from 'react'
+import type { UsageSnapshot } from '../shared/types'
+import type { Translate } from './format'
+
+export interface ClientContext {
+  i18n: { t: Translate; language?: string }
+  rpc: <T = unknown>(method: string, payload?: unknown) => Promise<T>
+  openPluginSettings: () => void
+  openView: (req: {
+    surfaceId: string
+    label?: string
+    title?: string
+    params?: Record<string, string | number | boolean>
+  }) => void
+}
+
+export interface UsageState {
+  data: UsageSnapshot | null
+  loading: boolean
+  error: string | null
+  load: (force?: boolean) => Promise<void>
+}
+
+export function useUsage(ctx: ClientContext): UsageState {
+  const rpcRef = React.useRef(ctx.rpc)
+  rpcRef.current = ctx.rpc
+  const [data, setData] = React.useState<UsageSnapshot | null>(null)
+  const [loading, setLoading] = React.useState(true)
+  const [error, setError] = React.useState<string | null>(null)
+  const seqRef = React.useRef(0)
+
+  const load = React.useCallback(async (force = false) => {
+    const seq = ++seqRef.current
+    setLoading(true)
+    try {
+      const snapshot = await rpcRef.current<UsageSnapshot>('usage', { force })
+      if (seq !== seqRef.current) return
+      setData(snapshot)
+      setError(null)
+    } catch (err) {
+      if (seq !== seqRef.current) return
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void load(false)
+  }, [load])
+
+  const intervalMs = data?.refreshIntervalMs ?? 300_000
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void load(false)
+    }, intervalMs)
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void load(false)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [intervalMs, load])
+
+  return { data, loading, error, load }
+}
+
+export function useNow(intervalMs = 30_000, active = true): number {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(timer)
+  }, [intervalMs, active])
+  return now
+}

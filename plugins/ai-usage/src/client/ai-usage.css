@@ -1,0 +1,27 @@
+.aiu-bar {
+  position: relative;
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted-foreground) 16%, transparent);
+}
+
+.aiu-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.aiu-bar-fill[data-tone='warn'] {
+  background: #f59e0b;
+}
+
+.aiu-bar-fill[data-tone='danger'] {
+  background: var(--destructive);
+}
+
+.aiu-scroll {
+  scrollbar-width: thin;
+}

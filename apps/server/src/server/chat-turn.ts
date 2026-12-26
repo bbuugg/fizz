@@ -768,6 +768,12 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
             : {})
         }
       : rawEvent
+    if (
+      event.type === 'context-usage' &&
+      (!Number.isFinite(event.used) || !Number.isFinite(event.size) || event.used <= 0 || event.size <= 0)
+    ) {
+      return
+    }
     if (event.type === 'context-usage' && isAcpConversation) {
       // ACP 上报的上下文占用：一并写进会话配置，刷新页面后圆环还能显示。
       // 值没变时 `setAcpContextUsage` 内部直接返回（不写盘、不标脏）；也刻意不动 updatedAt。

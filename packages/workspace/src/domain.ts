@@ -1843,6 +1843,15 @@ export class AgentDomain {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
     if (existing.backend !== 'acp') return existing
+    // 瞬时 0 / 非法值不落盘：否则刷新后圆环会先闪一下 0。
+    if (
+      !Number.isFinite(usage.used) ||
+      !Number.isFinite(usage.size) ||
+      usage.used <= 0 ||
+      usage.size <= 0
+    ) {
+      return existing
+    }
     const prev = existing.acpContextUsage
     if (prev && prev.used === usage.used && prev.size === usage.size) return existing
     return this.commitConversation({ ...existing, acpContextUsage: usage })

@@ -574,6 +574,15 @@ export function createConversationRunLoop(ctx: ConvCore) {
       return;
     }
     if (event.type === "context-usage") {
+      // 瞬时 0 / 非法值直接忽略：服务端已经过滤，这里兜底旧服务端 / 帧日志回放。
+      if (
+        !Number.isFinite(event.used) ||
+        !Number.isFinite(event.size) ||
+        event.used <= 0 ||
+        event.size <= 0
+      ) {
+        return;
+      }
       // 上下文占用快照（`used` / `size`）。两条来源都走这里、同一形状：
       // - **ACP agent** 上报（session/update 的 usage_update）——ACP 拿不到 finish.usage，
       //   圆环的数据只能走它；跨刷新保留的那份由**服务端**写进会话配置（见 chat-turn.ts

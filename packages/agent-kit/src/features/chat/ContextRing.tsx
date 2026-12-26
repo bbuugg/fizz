@@ -1,6 +1,6 @@
 // 从 `ChatPanel.tsx` 抽出（原文件太大，按「一块视图一个文件」拆开）。
 import { Gauge, Layers } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@fizz/ui/popover";
 import { Button } from "@fizz/ui/button";
 import { Progress } from "@fizz/ui/progress";
@@ -12,7 +12,9 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   findModelEntry,
   resolveEffectiveContextWindow,
+  type AcpContextUsage,
 } from "@fizz/contracts/types";
+import { isUsableAcpContextUsage, pickAcpContextUsage } from "./acp-context-usage";
 import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
 
 /**
@@ -118,7 +120,27 @@ export function ContextRing({ app }: { app: AgentApp }) {
    * 两份都没有就整个不显示（不画一个永远空的环）；上面两个 useMemo 必须先执行
    * （hooks 顺序），所以这个早退放在它们之后。
    */
-  const acpUsage = liveContextUsage ?? conversation?.acpContextUsage ?? null;
+  const acpUsageRaw = liveContextUsage ?? conversation?.acpContextUsage ?? null;
+  /**
+   * 前端兜底：旧服务端 / 历史会话配置里可能还存着瞬时 `used: 0`。
+   * 同一会话内遇到非法值（0 / NaN / 非法 size）沿用上一份有效值，避免圆环闪一下 0；
+   * 切换会话时清空记忆，避免串会话。
+   */
+  const acpUsageCacheRef = useRef<{
+    conversationId: string | null | undefined;
+    usage: AcpContextUsage | null;
+  }>({ conversationId: undefined, usage: null });
+  const rawAcpUsage = isUsableAcpContextUsage(acpUsageRaw) ? acpUsageRaw : null;
+  const sameConversation =
+    acpUsageCacheRef.current.conversationId === app.activeConversationId;
+  const acpUsage = pickAcpContextUsage(
+    rawAcpUsage,
+    sameConversation ? acpUsageCacheRef.current.usage : null,
+  );
+  acpUsageCacheRef.current = {
+    conversationId: app.activeConversationId,
+    usage: acpUsage,
+  };
   /*
    * ACP：两份都没有、或 agent 报了个非法的 size（0 / NaN）就整个不显示。
    * `size` 是分母，为 0 时 `used / size` 会变成 Infinity —— 圆环被顶满、直接判红，
