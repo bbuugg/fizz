@@ -23,5 +23,22 @@ export const en = {
   '这条待办已不存在': 'This todo no longer exists',
   '操作已失效': 'Action is no longer available',
   '编辑待办': 'Edit todo',
-  '按 Enter 保存，Esc 取消': 'Press Enter to save, Esc to cancel'
+  '按 Enter 保存，Esc 取消': 'Press Enter to save, Esc to cancel',
+  '把想做的事，先记下来': 'Make room for what matters',
+  '{count} 项待完成': '{count} to go',
+  '全部完成，做得不错': 'All done. Nicely done.',
+  '所有待办已完成': 'You’re all caught up',
+  '从一件小事开始': 'Start with one small thing',
+  '休息一下，或记下新的计划': 'Take a break, or make a new plan',
+  '在下方添加你的第一条待办': 'Add your first todo below',
+  '添加待办': 'Add a todo',
+  '接下来想做什么？': 'What’s next?',
+  '正在添加…': 'Adding…',
+  '回车添加 · 双击文字编辑': 'Enter to add · Double-click text to edit',
+  '清除全部已完成事项？': 'Clear all completed todos?',
+  '取消': 'Cancel',
+  '清除': 'Clear',
+  '保存': 'Save',
+  '删除这条待办？': 'Delete this todo?',
+  '确认删除': 'Confirm delete'
 }

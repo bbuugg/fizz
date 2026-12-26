@@ -192,6 +192,8 @@ export const AGENT: Record<string, string> = {
   '复制错误': 'Copy error',
   '复制日志': 'Copy logs',
   '搜索日志': 'Search logs',
+  '日志级别': 'Log level',
+  '将清空此插件的全部运行日志和最近一次错误，不仅是当前筛选结果。此操作无法撤销。': 'Clears all runtime logs and the most recent error for this plugin, not just the filtered results. This cannot be undone.',
   '确认清空此插件全部诊断': 'Clear all diagnostics for this plugin',
   '日志请求失败，请重试': 'Log request failed. Please try again.',
   '没有匹配的日志': 'No matching logs',

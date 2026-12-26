@@ -219,6 +219,40 @@
   min-width: 0;
   height: 28px;
 }
+.td-edit-form {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.td-edit-footer,
+.td-delete-confirm {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.td-edit-footer > span {
+  flex: 1;
+}
+.td-row[data-editing='true'] {
+  align-items: flex-start;
+}
+.td-row[data-editing='true'] .td-check {
+  margin-top: 5px;
+}
+.td-row[data-confirming='true'] {
+  flex-wrap: wrap;
+}
+.td-delete-confirm {
+  justify-content: flex-end;
+  width: 100%;
+}
+.td-check:disabled {
+  cursor: default;
+}
 .td-actions {
   display: flex;
   flex: none;
@@ -384,82 +418,205 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 20px;
-  background: var(--surface-1);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
+  background: var(--card);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14);
   container-type: inline-size;
 }
 .td-widget-head {
-  display: flex;
   flex: none;
-  align-items: center;
-  /* 右侧留出宿主拖动 / 关闭控件的位置，避免悬停时叠住标题 */
-  padding: 13px 58px 10px 14px;
+  /* 宿主拖动 / 关闭按钮在右上角，不用插件再实现一套。 */
+  padding: 18px 64px 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, color-mix(in oklab, var(--primary) 7%, var(--card)), var(--card));
 }
 .td-widget-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
-  font-size: 13px;
+}
+.td-widget-title h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  font-size: 15px;
   font-weight: 650;
-  letter-spacing: -0.005em;
+  line-height: 1.5;
+  letter-spacing: -0.025em;
 }
 .td-widget-badge {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--primary) 12%, var(--card));
   color: var(--primary);
 }
 .td-widget-badge svg {
+  width: 16px;
+  height: 16px;
+}
+.td-widget-subtitle {
+  margin: 5px 0 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.td-widget-banner {
+  flex: none;
+  margin: 8px 12px 0;
+  padding: 4px 8px;
+}
+.td-widget-banner > svg {
+  flex: none;
   width: 14px;
   height: 14px;
 }
-.td-widget .td-composer {
-  flex: none;
-  margin: 0 12px 8px;
-  padding: 4px;
-  border-radius: 14px;
-}
-.td-widget .td-composer input {
-  height: 30px;
-}
-.td-widget .td-composer-submit {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 9px;
+.td-widget-banner > span {
+  flex: 1;
 }
 .td-widget-body {
   flex: 1 1 0;
   min-height: 0;
-  padding-bottom: 4px;
+  padding: 8px;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 .td-widget .td-list {
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+  overflow: visible;
 }
 .td-widget .td-row {
   gap: 9px;
-  padding: 8px 13px;
+  min-height: 46px;
+  padding: 8px;
+  border: 0;
+  border-radius: 9px;
+  animation: none;
+}
+.td-widget .td-row + .td-row {
+  margin-top: 2px;
 }
 .td-widget .td-check {
-  width: 18px;
-  height: 18px;
+  min-width: 24px;
+  min-height: 24px;
+  border-color: var(--muted-foreground);
+  border-radius: 8px;
 }
-.td-widget .td-empty {
-  padding: 28px 12px;
-  border: 0;
-  background: transparent;
+.td-widget .td-check[aria-checked='true'] {
+  border-color: var(--primary);
+}
+.td-widget .td-text {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.td-widget .td-row[data-done='true'] .td-text {
+  background-image: none;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+/* 操作始终可发现，不要求用户先猜出悬停 / 双击。 */
+.td-widget .td-actions {
+  gap: 0;
+  opacity: 1;
+  transform: none;
+}
+.td-widget .td-actions button {
+  min-width: 26px;
+  min-height: 28px;
+}
+.td-widget .td-row[data-editing='true'] {
+  background: var(--muted);
+}
+.td-widget-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.td-widget-empty > strong {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 550;
+}
+.td-widget-empty > button {
+  margin-top: 4px;
+}
+.td-widget-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 14px;
+  background: var(--muted);
+  color: var(--primary);
+}
+.td-widget-empty-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.td-widget-completed {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.td-widget-completed > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  list-style: none;
+  cursor: pointer;
+}
+.td-widget-completed > summary::-webkit-details-marker {
+  display: none;
+}
+.td-widget-completed > summary:hover {
+  background: var(--muted);
+}
+.td-widget-completed > summary > svg {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.15s ease;
+}
+.td-widget-completed[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.td-widget-count {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.td-widget-clear {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.td-widget-clear > span {
+  flex: 1 1 100%;
 }
 .td-widget .td-skeleton {
   border: 0;
@@ -467,37 +624,75 @@
   background: transparent;
 }
 .td-widget .td-skeleton-row {
-  padding: 10px 14px;
+  min-height: 46px;
+  padding: 10px 8px;
 }
 .td-widget .td-skeleton-row + .td-skeleton-row {
   border-top: 0;
 }
-.td-widget-progress {
-  flex: none;
-  height: 3px;
-  background: var(--muted);
-  overflow: hidden;
-}
-.td-widget-progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--primary);
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
 .td-widget-foot {
   display: flex;
   flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 14px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.td-widget-input-label {
   color: var(--muted-foreground);
   font-size: 11px;
 }
-.td-widget-foot .td-clear {
-  padding: 3px 6px;
-  font-size: 11px;
+.td-widget .td-composer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+}
+.td-widget .td-composer input {
+  height: 34px;
+  font-size: 12px;
+}
+.td-widget .td-composer-submit {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+}
+.td-widget-hint {
+  color: var(--muted-foreground);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.td-widget button:focus-visible,
+.td-widget summary:focus-visible,
+.td-widget input:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: 2px;
+}
+.td-spinner {
+  animation: td-spin 0.8s linear infinite;
+}
+@keyframes td-spin {
+  to { transform: rotate(360deg); }
+}
+@container (max-width: 260px) {
+  .td-widget-head { padding-inline-start: 14px; }
+  .td-widget .td-row { flex-wrap: wrap; }
+  .td-widget .td-actions { margin-inline-start: auto; }
+  .td-widget-hint { display: none; }
+}
+@media (pointer: coarse) {
+  .td-widget .td-check,
+  .td-widget .td-actions button,
+  .td-widget .td-delete-confirm button,
+  .td-widget .td-edit-footer button,
+  .td-widget-completed > summary {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
