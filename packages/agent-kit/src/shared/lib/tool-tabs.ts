@@ -168,6 +168,16 @@ export interface ToolTab {
   settingsTab?: string
   /** 设置面板：分组请求的序号（每次 `openSettingsTab(tab)` 都 +1，见上） */
   settingsRequestSeq?: number
+  /**
+   * 文件管理面板：**这次要在哪个目录打开**（不传 = 保持当前目录 / 首次进主目录）。
+   *
+   * 与 `settingsTab` 同一类「一次性指令」：标签已开着时 `openTab` 只激活、不 emit，
+   * 所以配 `filesRequestSeq` —— 每次带路径调用都 +1，面板读到新序号就跳过去
+   * （同一目录连点两次也重新列一次）。
+   */
+  filesPath?: string
+  /** 文件管理面板：目录请求的序号（每次 `openFilesTab(path)` 带路径调用都 +1，见上） */
+  filesRequestSeq?: number
 }
 
 const tabs = new Map<string, ToolTab>()
@@ -381,15 +391,25 @@ function paramsKeyOf(params?: Record<string, string | number | boolean>): string
  * 的文件系统（整盘，绝对路径），与当前工作区 / 会话都无关，所以与日志 / 隧道 / 脚本
  * 同一取舍：一份现场、一条标签，已在时只聚焦 —— 开两份会让当前目录、选中项、
  * 剪贴板各算一套，人反而分不清哪个是真的。
+ *
+ * `path` 是「打开后落到哪个目录」的一次性指令（插件面板的扫描位置入口）：标签已开着时
+ * 不是重开一条，而是原地跳过去 —— 机制见 `ToolTab.filesPath`。不带路径调用不覆盖已有
+ * 目录，用户正停在哪就还在哪。
  */
-export function openFilesTab(): string {
+export function openFilesTab(path?: string): string {
   const key = filesTabKey()
+  const prev = tabs.get(key)
   tabs.set(key, {
     key,
     kind: 'files',
     label: '文件管理',
-    title: '文件管理 · 服务端这台机器上的文件（整盘，可上传 / 下载 / 压缩 / 回收站）'
+    title: '文件管理 · 服务端这台机器上的文件（整盘，可上传 / 下载 / 压缩 / 回收站）',
+    filesPath: path ?? prev?.filesPath,
+    filesRequestSeq: path ? (prev?.filesRequestSeq ?? 0) + 1 : prev?.filesRequestSeq
   })
+  // 已开着时 `openTab` 只激活、不 emit（状态引用没变），面板只能靠版本号知道
+  // 表被就地改了
+  if (prev) bumpToolTabsVersion()
   openTab(key)
   return key
 }

@@ -9,7 +9,6 @@
  * - `url` 留空 = 同源；填了地址就是跨源，需要 server 侧自行处理跨域。
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
-import type { PluginConversationTask } from '@fizz/contracts'
 import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/git'
 import {
   API_ROUTES,
@@ -23,7 +22,8 @@ import {
   type RevokeLoginInput,
   FILES_API,
   normalizeUploadMediaType,
-  speechModelPath,
+  speechProviderPath,
+  ttsProviderPath,
 } from "@fizz/contracts/agent-api";
 import type {
   AppLanguage,
@@ -31,8 +31,10 @@ import type {
   BrowserSettings,
   PrefsPatch,
   PrefsResult,
-  SpeechModelsResult,
-  SpeechStatus,
+  SpeechProvidersResult,
+  TtsProvidersResult,
+  TtsSynthesizeInput,
+  TtsSynthesizeResult,
 } from "@fizz/contracts";
 import type {
   AppLogFrame,
@@ -182,6 +184,8 @@ import type {
   SubagentModelRef,
   TaskTrigger,
   TaskTriggerInput,
+  TriggerRunPage,
+  TriggerRunLogPage,
   QueuedMessage,
 } from "@fizz/contracts/types";
 import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
@@ -225,7 +229,9 @@ export interface ContainerPublicSettingsView {
   enabled: boolean;
 }
 import type {
+  PluginCatalogItem,
   PluginDescriptor,
+  PluginSettingValue,
   PluginSettings,
   PluginUiView,
 } from "@fizz/plugin";
@@ -251,16 +257,15 @@ export interface PluginsResponse {
   settings: PluginSettings;
   roots: Array<{ source: string; dir: string }>;
   /**
-   * 插件 id → 它 `ctx.ui` 声明的设置项 / 面板 **+ 当前值**（无声明 = 没有这个键）。
+   * 插件 id → 它 `plugin.json` 声明的设置项 **+ 当前值**（无声明 = 没有这个键）。
    *
    * 设置项是**可编辑**的：值由服务端存（密钥项只给 `hasValue`，明文不出网），
    * 保存走 `api.savePluginConfig`。
    */
   ui: Record<string, PluginUiView>;
   /**
-   * 加载 / 校验失败的插件（一条一个插件，含失败原因）。
-   * 收集 UI 时会把插件真跑一遍 apply，所以这里也涵盖了「工具形状不对」这类装配期错误
-   * —— 这类插件本轮不生效，得让用户看见（不然只会看到对话卡在「执行中」）。
+   * 加载 / 校验失败的插件（一条一个插件，含失败原因）—— 如 `plugin.json` 未通过校验、
+   * 安全模式不加载插件代码、连续失败被暂时隔离。
    */
   errors: string[];
 }
@@ -589,31 +594,41 @@ export function createApi(
         body: JSON.stringify({ prefs: patch }),
       }),
 
-    // ---------- 本机语音转写（模型管理；音频走 WS，见 openSpeechSocket） ----------
+    // ---------- 语音识别服务（插件 provider；音频走 WS，见 openSpeechSocket） ----------
 
     /**
-     * 语音链路状态：这台机器能不能跑、选了哪个模型、装没装、本进程加载了没有。
+     * 可用的语音识别服务清单 + 当前选择 + 扫描插件时的错误。
      *
-     * 输入框第一次准备显示麦克风时、设置页打开时各问一次；下载进度也在这里面
-     * （`models[].download`），所以下载期间前端只要轮询这一个接口。
+     * 输入框判断「有没有可用的识别服务」、设置页渲染服务列表与配置表单都读它；
+     * 服务端按插件源码 / 设置值的指纹缓存，读取很轻。
      */
-    speechStatus: () => request<SpeechStatus>(API_ROUTES.speechStatus),
+    speechProviders: () => request<SpeechProvidersResult>(API_ROUTES.speechProviders),
 
-    /** 可下载的语音模型清单 */
-    speechModels: () => request<SpeechModelsResult>(API_ROUTES.speechModels),
+    /** 测试某个 provider 的连通性（设置页「测试连接」）；失败时接口回 400 + 错误原文 */
+    speechTestProvider: (providerId: string) =>
+      request<{ ok: boolean; message?: string }>(speechProviderPath(providerId, "test"), {
+        method: "POST",
+      }),
 
-    /**
-     * 开始下载某个模型：**立刻**回最新清单，不等下载完成（700MB 量级）。
-     *
-     * 进度看 `speechStatus()` 的 `download` 字段；取消走后台任务那条
-     * （`speechDownloadTaskId(id)` → `backgroundTaskCancel`）。
-     */
-    speechDownloadModel: (modelId: string) =>
-      request<SpeechModelsResult>(speechModelPath(modelId, "download"), { method: "POST" }),
+    // ---------- 语音合成服务（插件 provider；同步返回整段音频的 base64） ----------
 
-    /** 删除本地模型文件（删的正好是选中项时服务端会自动改选） */
-    speechRemoveModel: (modelId: string) =>
-      request<SpeechModelsResult>(speechModelPath(modelId), { method: "DELETE" }),
+    /** 可用的语音合成服务清单 + 当前选择 + 扫描插件时的错误 */
+    ttsProviders: () => request<TtsProvidersResult>(API_ROUTES.ttsProviders),
+
+    /** 测试某个 TTS provider 的连通性；失败时接口回 400 + 错误原文 */
+    ttsTestProvider: (providerId: string) =>
+      request<{ ok: boolean; message?: string }>(ttsProviderPath(providerId, "test"), {
+        method: "POST",
+      }),
+
+    /** 合成一段语音（返回 base64 音频，调用方自行播放 / 缓存） */
+    ttsSynthesize: (input: TtsSynthesizeInput, signal?: AbortSignal) =>
+      request<TtsSynthesizeResult>(API_ROUTES.ttsSynthesize, {
+        signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      }),
 
     // ---------- 附件上传 ----------
 
@@ -1158,7 +1173,7 @@ export function createApi(
      * 名字只收单层目录名，服务端会校验（见 `apps/server/src/routes/fs.ts`）。
      */
     createServerDir: (input: FsMkdirInput) =>
-      request<FsMkdirResult>(API_ROUTES.fsMkdir, {
+      request<FsMkdirResult>(API_ROUTES.fsDirs, {
         method: "POST",
         body: JSON.stringify(input),
       }),
@@ -1773,19 +1788,29 @@ export function createApi(
      * `/files?zip=`，由服务端把文件夹打包成 zip —— 浏览器只能下单个文件，目录必须先打包。
      * 桌面与 web 是同一个地址，差别只在 `fetchImpl` 走 IPC 桥还是真网络。
      * 整块进内存大文件（见 `lib/download-file.ts` 的说明）。
+     * `includeIgnored` 只用于目录且须用户确认，不受文件树显示隐藏/忽略项开关影响。
      */
     async downloadWorkspaceFile(
       id: string,
       path: string,
       fileName: string,
       isDir = false,
+      includeIgnored = false,
     ): Promise<string | null> {
       try {
         const url = isDir
-          ? `${API_ROUTES.workspaceFiles.replace(":id", id)}?zip=${encodeURIComponent(path)}`
+          ? `${API_ROUTES.workspaceFiles.replace(":id", id)}?zip=${encodeURIComponent(path)}${includeIgnored ? '&includeIgnored=1' : ''}`
           : `${API_ROUTES.workspaceMedia.replace(":id", id)}?path=${encodeURIComponent(path)}`;
         await downloadFile(endpoint(url), fileName, {
-          fetchImpl,
+          // ZIP 的 409 带可操作的说明（如需确认包含忽略项），不能被通用下载器吞成状态码。
+          fetchImpl: async (input, init) => {
+            const response = await fetchImpl(input, init)
+            if (!response.ok) {
+              const error = await toError(response)
+              throw new DownloadError(error.message, response.status)
+            }
+            return response
+          },
           headers: authHeaders(),
         });
         return null;
@@ -1876,6 +1901,10 @@ export function createApi(
       }),
     /** 扫服务端 PATH 上已装的 ACP agent（只读探测） */
     detectAcpAgents: () => request<DetectedAcpAgent[]>(API_ROUTES.acpDetect),
+    configureCliAgent: (input: import('@fizz/contracts').CliAgentAction) =>
+      request<import('@fizz/contracts').CliAgentActionResult>(API_ROUTES.cliAgents, {
+        method: 'POST', body: JSON.stringify(input)
+      }),
     /**
      * 检测某个 ACP agent 能否正常启动并完成握手。
      *
@@ -2211,81 +2240,53 @@ export function createApi(
       }),
 
     // ---------- 插件（磁盘上的 .ts / .js，服务端发现；不加载模块） ----------
-    //
-    // 两个面刻意分开（服务端 `?scope=global` 与 `?workspaceId=` 是同一份路由）：
-    // 「插件」在设置页管，「项目插件」在侧栏项目「更多」→「插件」里管，互不牵动。
-    /** 读**某个项目**的插件清单（只含该项目自己的插件）+ 该项目启停偏好 */
-    listPlugins: (workspaceId: string) =>
-      request<PluginsResponse>(
-        `/api/plugins?workspaceId=${encodeURIComponent(workspaceId)}`,
-      ),
-    /**
-     * 全量保存**某个项目**的启停（`disabled` 是完整清单；传 `[]` = 该项目全启用）。
-     * 只影响该项目自己的插件 —— 用户级插件的开关是全局的，不在这里。
-     */
-    savePlugins: (workspaceId: string, disabled: string[]) =>
+    /** 读插件清单（已安装）+ 全局启停偏好 — 设置 →「插件」用 */
+    listGlobalPlugins: () =>
+      request<PluginsResponse>("/api/plugins"),
+    /** 全量保存全局插件偏好（`disabled` / `hiddenActivities` 都是完整清单） */
+    saveGlobalPlugins: (settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {
         method: "POST",
-        body: JSON.stringify({ workspaceId, disabled }),
+        body: JSON.stringify(settings),
       }),
     /**
      * 保存一个插件的**设置项**（增量：只写传上来的键；`null` = 清空）。
      *
      * 密钥项留空 = 不改（明文不在浏览器手里，没法回传）；要清空显式传 `null`。
-     * 项目级插件的设置项也要带 `workspaceId` 才找得到（它按项目扫）。
      */
     savePluginConfig: (
       pluginId: string,
-      values: Record<string, string | number | boolean | null>,
-      workspaceId?: string,
+      values: Record<string, PluginSettingValue | null>,
     ) =>
       request<{ ok: boolean }>("/api/plugins/config", {
         method: "POST",
-        body: JSON.stringify({
-          id: pluginId,
-          values,
-          ...(workspaceId ? { workspaceId } : {}),
-        }),
+        body: JSON.stringify({ id: pluginId, values }),
       }),
-    /** 读**全局（用户级）**插件清单（`~/.fizz/plugins`）+ 全局启停偏好 — 设置 →「插件」用 */
-    listGlobalPlugins: () =>
-      request<PluginsResponse>("/api/plugins?scope=global"),
-    /** 全量保存**全局（用户级）**插件的启停（`disabled` 是完整清单；传 `[]` = 全启用） */
-    saveGlobalPlugins: (disabled: string[]) =>
-      request<PluginsResponse>("/api/plugins", {
-        method: "POST",
-        body: JSON.stringify({ scope: "global", disabled }),
-      }),
-    /**
-     * **安装**一个插件目录：把目录内所有文件（相对路径 + base64）发给服务端，
-     * 由它写进**对应作用域的插件目录** —— 安装目录名取 `plugin.json` 的 `id`，
-     * 客户端不能传绝对路径。协议只能是 JSON + base64（desktop 的 IPC 桥 body 只支持
-     * 字符串，multipart 过不去，见 `api/uploads` 的说明）。
-     *
-     * 服务端装完会**立刻体检**（manifest 校验 + apply 一遍），坏插件会被撤回并报错（400）。
-     * 返回的是**重扫后的完整清单** —— 前端直接覆盖，不必再拉一次（这就是热重载）。
-     */
-    installPlugin: (input: {
-      scope: "global" | "workspace";
-      workspaceId?: string;
-      /** 目录内文件清单；`path` 是相对路径（不含最外层目录名） */
-      files: Array<{ path: string; content: string }>;
-    }) =>
-      request<PluginsResponse>("/api/plugins/install", {
+    /** 离线插件库及安装状态。 */
+    listPluginCatalog: () =>
+      request<{ plugins: PluginCatalogItem[] }>("/api/plugins/catalog"),
+    /** 后台任务安装插件：立即返回 taskId，轮询 getBackgroundTask 看步骤/日志、cancelBackgroundTask 取消 */
+    startPluginInstallTask: (
+      input:
+        | { taskId?: string; source: "catalog"; pluginId: string }
+        | { taskId: string; source: "git"; url: string }
+        | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
+    ) =>
+      request<{ taskId: string }>("/api/plugins/install-task", {
         method: "POST",
         body: JSON.stringify(input),
       }),
     /**
-     * **卸载**一个插件：服务端从磁盘删掉它的文件，并清掉设置值 / 启停名单里的残留。
+     * **卸载**一个插件：服务端从磁盘删掉它的文件并清掉启停名单里的残留。
      *
-     * **内置插件会被拒绝（400）** —— 它随产品分发，不能卸载，只能停用。
+     * 设置值、密钥和存储数据默认保留；只有 `deleteData: true` 才一起清除。
      * 同样返回重扫后的完整清单。
      */
     uninstallPlugin: (input: {
-      scope: "global" | "workspace";
-      workspaceId?: string;
       /** 插件 id（= 目录里 plugin.json 的 id） */
       pluginId: string;
+      /** 是否同时删除插件数据（设置值、密钥、`ctx.storage` 目录），默认保留 */
+      deleteData?: boolean;
     }) =>
       request<PluginsResponse>("/api/plugins/uninstall", {
         method: "POST",
@@ -2298,10 +2299,8 @@ export function createApi(
      *
      * 全是 `view`（标签页）——「插件」侧栏的列表与 `PanelView` 的标签都吃它。
      */
-    listPluginSurfaces: (workspaceId?: string) =>
-      request<PluginSurfacesResult>(
-        `/api/plugins/surfaces${workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ""}`,
-      ),
+    listPluginSurfaces: () =>
+      request<PluginSurfacesResult>("/api/plugins/surfaces"),
 
     /**
      * 插件前端半的 bundle 源码。
@@ -2310,15 +2309,9 @@ export function createApi(
      * （走 IPC 桥，`<script>` 根本发不出去），而且 `<script>` 带不了 `authorization` 头。
      * 三端共用这一条 JSON 通道，前端拿到源码后用 `new Function` 执行并只喂给模块表。
      */
-    /*
-     * `workspaceId` 不能省：**项目级插件**只在那一个项目的插件根里，不带它会 404
-     * （表现是「这个插件的前端面在别的项目里好好的，在这个项目里打不开」）。
-     */
-    loadPluginClient: (pluginId: string, workspaceId?: string) =>
+    loadPluginClient: (pluginId: string) =>
       request<{ code: string; rev: string }>(
-        `/api/plugins/client?pluginId=${encodeURIComponent(pluginId)}${
-          workspaceId ? `&workspaceId=${encodeURIComponent(workspaceId)}` : ''
-        }`,
+        `/api/plugins/client?pluginId=${encodeURIComponent(pluginId)}`,
       ),
 
     /**
@@ -2338,15 +2331,6 @@ export function createApi(
         body: JSON.stringify(input),
       }),
 
-    listPluginTasks: (conversationId: string) =>
-      request<PluginConversationTask[]>(`/api/conversations/${encodeURIComponent(conversationId)}/plugin-tasks`),
-
-    controlPluginTask: (conversationId: string, input: {
-      id: string; action: 'pause' | 'resume' | 'stop'; authorized?: boolean;
-    }) => request<PluginConversationTask>(`/api/conversations/${encodeURIComponent(conversationId)}/plugin-tasks`, {
-      method: 'POST', body: JSON.stringify(input),
-    }),
-
     /**
      * 同步一个插件根的 npm 依赖（`plugin.json` 的 `dependencies`）。
      *
@@ -2354,7 +2338,7 @@ export function createApi(
      * 「安装依赖」才跑。`changed: false` = 这个根里没有任何插件声明依赖，什么都没做。
      * 失败时服务端会把 pnpm 的原话放在 400 的 `error` 里（pnpm 没装 / 版本冲突 / 网络不通）。
      */
-    syncPluginDeps: (input: { scope: "global" | "workspace"; workspaceId?: string }) =>
+    syncPluginDeps: () =>
       request<{
         ok: boolean;
         changed: boolean;
@@ -2363,7 +2347,15 @@ export function createApi(
         output: string;
       }>("/api/plugins/deps", {
         method: "POST",
-        body: JSON.stringify(input),
+        body: JSON.stringify({}),
+      }),
+    /**
+     * 取消正在进行的插件依赖安装（服务端杀 pnpm 进程树并回滚，走所有安装路径共用）。
+     * `cancelled: false` 表示当前没有正在跑的依赖安装（比如还在传文件准备阶段）。
+     */
+    cancelPluginDepsSync: () =>
+      request<{ ok: boolean; cancelled: boolean }>("/api/plugins/deps", {
+        method: "DELETE",
       }),
 
     /**
@@ -2505,8 +2497,19 @@ export function createApi(
     runTaskTrigger: (id: string) =>
       request<{ ok: true }>(
         `${API_ROUTES.taskTriggerDetail.replace(":id", id)}/run`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ taskId: crypto.randomUUID() }) },
       ),
+    listTriggerRuns: (workspaceId: string, triggerId?: string, cursor?: string) =>
+      request<TriggerRunPage>(`${API_ROUTES.triggerRuns.replace(':id', encodeURIComponent(workspaceId))}?${new URLSearchParams({ ...(triggerId ? { triggerId } : {}), ...(cursor ? { cursor } : {}) })}`),
+    getTriggerRunLogs: (workspaceId: string, runId: string, offset = 0) =>
+      request<TriggerRunLogPage>(`${API_ROUTES.triggerRuns.replace(':id', encodeURIComponent(workspaceId))}/${encodeURIComponent(runId)}?offset=${offset}`),
+    deleteTriggerRun: (workspaceId: string, runId: string) =>
+      request<{ ok: true }>(`${API_ROUTES.triggerRuns.replace(':id', encodeURIComponent(workspaceId))}/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+    async downloadTriggerRun(workspaceId: string, runId: string): Promise<void> {
+      await downloadFile(endpoint(`${API_ROUTES.triggerRuns.replace(':id', encodeURIComponent(workspaceId))}/${encodeURIComponent(runId)}?download=1`), `trigger-run-${runId}.jsonl`, {
+        fetchImpl, headers: authHeaders()
+      })
+    },
     deleteTaskTrigger: (id: string) =>
       request<{ ok: boolean }>(
         API_ROUTES.taskTriggerDetail.replace(":id", id),
@@ -2603,9 +2606,9 @@ export function createApi(
       }),
 
     /** 撤回一条还没生效的插话（removed=false = 已被 agent 消费，撤不回了） */
-    removeSteer: (conversationId: string, messageId: string) =>
+    removeSteer: (conversationId: string, messageId: string, requeue = false) =>
       request<SteerRemoveResult>(
-        `${API_ROUTES.chatSteer}?conversationId=${encodeURIComponent(conversationId)}&messageId=${encodeURIComponent(messageId)}`,
+        `${API_ROUTES.chatSteer}?conversationId=${encodeURIComponent(conversationId)}&messageId=${encodeURIComponent(messageId)}${requeue ? '&requeue=1' : ''}`,
         { method: "DELETE" },
       ),
 

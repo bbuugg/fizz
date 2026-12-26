@@ -22,6 +22,7 @@ import { Label } from '@fizz/ui/label'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { formatSize, formatTime } from '@fizz/agent-kit/features/file-browser/file-kind'
 import { formatMode } from '@fizz/agent-kit/features/file-browser/file-mode'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /** 新建 / 改名共用的输入弹窗 */
 export function NameDialog({
@@ -264,6 +265,7 @@ export function CompressDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: (fileName: string) => void
 }): React.JSX.Element {
+  const t = useT()
   const [name, setName] = useState(defaultName)
   useEffect(() => {
     if (open) setName(defaultName)
@@ -284,6 +286,9 @@ export function CompressDialog({
             把选中的 {count} 项打包到 {dirPath}
           </DialogDescription>
         </DialogHeader>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {t('压缩会包含所选目录中的隐藏文件，不应用 .gitignore 过滤，可能包含 .env、密钥和缓存；确认压缩前请检查所选内容。')}
+        </p>
         <div className="space-y-2">
           <Label htmlFor="fm-zip-name">压缩包名</Label>
           <Input

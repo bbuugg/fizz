@@ -12,7 +12,7 @@
  * 划选正文 → 通用选区气泡（`SelectionBubbleLayer`）浮出「添加到会话 / 复制」；只有调用方
  * 给了 `onInsertSnippet`（会话里的文件标签）才出现「添加到会话」。
  *
- * 正文有两个以上标题时，右上角浮出「文档目录」按钮：渲染后扫描 `h1`–`h6` 补锚点 id，
+ * 正文有至少两个标题时，右侧贴边显示目录按钮：渲染后扫描 `h1`–`h6` 补锚点 id，
  * 点目录项平滑滚到对应标题，并随滚动高亮当前章节。目录只作用于文件预览，不影响聊天正文。
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -157,25 +157,25 @@ export function FileMarkdownPreview({
     { id: 'copy', kind: 'copy' }
   ]
   return (
-    <div ref={rootRef} className={cn('px-4 py-3', className)}>
+    <div ref={rootRef} className={cn('min-h-full px-4 py-3', className)}>
       {showToc && (
-        <div className="pointer-events-none sticky top-0 z-20 -mx-4 -mt-3 mb-1 flex justify-end px-4 pt-2">
+        <div className="pointer-events-none sticky top-1/5 z-20 -mr-4 -mb-9 flex h-9 justify-end">
           <Popover open={tocOpen} onOpenChange={setTocOpen}>
             <PopoverTrigger asChild>
               <Button
                 type="button"
                 variant="floating"
-                size="xs"
-                className="pointer-events-auto h-7 gap-1 px-2 text-xs"
+                size="icon"
+                className="pointer-events-auto w-5 rounded-r-none border-r-0 bg-background text-muted-foreground shadow-sm hover:bg-muted hover:text-foreground"
                 aria-label={t('文档目录')}
+                title={t('文档目录')}
               >
                 <ListTree className="size-3.5" />
-                {t('文档目录')}
               </Button>
             </PopoverTrigger>
             <PopoverContent
-              side="bottom"
-              align="end"
+              side="left"
+              align="start"
               sideOffset={6}
               collisionPadding={8}
               className="w-64 gap-0 overflow-hidden rounded-xl p-0"

@@ -7,7 +7,7 @@
  * - markdown → `FileMarkdownPreview`
  * - html → `FileHtmlPreview`（相对资源内联）
  * - 图片 / SVG / 视频 / 音频 → 媒体预览
- * - 其余文本 → `MonacoEditor`
+ * - 其余文本 → `MonacoEditor`（手机 / 平板只读预览走 `ReadOnlyFileText`，可原生选字复制）
  *
  * 以前文件管理器的预览弹窗自己写了 `<pre>` + `<textarea>`：markdown / html 只能看源码，
  * 编辑也没有语法高亮。把「按 kind 选渲染方式」这件事收到这里之后，两处不会再各长一套。
@@ -24,6 +24,7 @@ import {
 import { FileMarkdownPreview } from '@fizz/agent-kit/features/files/FileMarkdownPreview'
 import { FileHtmlPreview, type HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
 import MonacoEditor, { monacoLanguageOf } from '@fizz/agent-kit/features/files/MonacoEditor'
+import { ReadOnlyFileText } from '@fizz/agent-kit/features/files/ReadOnlyFileText'
 import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-reveal-channel'
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 
@@ -60,6 +61,7 @@ export interface FileContentViewProps {
   readOnly?: boolean
   /** Monaco 顶部工具栏（语言 / 行号 / 换行 / 保存）；缺省编辑态显示、预览态收起 */
   showMonacoHeader?: boolean
+  monacoHeaderHost?: HTMLElement | null
   showLanguageSelector?: boolean
   showCopyButton?: boolean
   /** Monaco 下载按钮（编辑器弹窗里不需要，走弹窗底部的下载） */
@@ -85,6 +87,7 @@ export function FileContentView({
   onZoom,
   readOnly,
   showMonacoHeader,
+  monacoHeaderHost,
   showLanguageSelector = false,
   showCopyButton = false,
   className
@@ -151,16 +154,38 @@ export function FileContentView({
     )
   }
 
+  const readOnlyView = readOnly ?? viewMode === 'preview'
+  /**
+   * 普通文本的预览形态固定使用只读代码组件：它按文件类型做 Shiki 高亮，且 DOM 文本可原生选择。
+   * 与 Markdown / HTML 一样，预览和编辑由上层 viewMode 切换；编辑态仍使用 Monaco。
+   */
+  if (readOnlyView && kind === null) {
+    return (
+      <div className={className ?? 'h-full'}>
+        <ReadOnlyFileText
+          value={loading ? '' : content}
+          fileName={fileName}
+          path={path}
+          wordWrap={wordWrap}
+          lineNumbers={lineNumbers}
+          reveal={reveal}
+          onInsertSnippet={onInsertSnippet}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className={className ?? 'h-full'}>
       <MonacoEditor
         value={loading ? '' : content}
         onChange={onChange}
         language={monacoLanguageOf(fileName)}
-        readOnly={readOnly ?? viewMode === 'preview'}
+        readOnly={readOnlyView}
         showLanguageSelector={showLanguageSelector}
         showCopyButton={showCopyButton}
         showHeader={showMonacoHeader ?? viewMode === 'edit'}
+        headerHost={monacoHeaderHost}
         wordWrap={wordWrap}
         onWordWrapChange={onWordWrapChange}
         lineNumbers={lineNumbers}

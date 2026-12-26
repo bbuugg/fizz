@@ -118,6 +118,17 @@ export function BrowserContent({
     if (event.button !== 0) return
     // 点在条目 / 滚动条 / 按钮上都不算框选起点
     if ((event.target as HTMLElement).closest('[data-fb-id],button,input,[role="checkbox"]')) return
+    // 原生滚动条也属于滚动容器（会以容器为 target 派发 pointerdown）：按在滚动条上
+    // 若也起框选，拖竖向滚动条时会画出一个 0 宽的小点贴在右缘，把内容顶宽 →
+    // 横向滚动条冒出来（用户反馈）。滚动条区域 = 内容盒（clientWidth/Height）之外。
+    const container = event.currentTarget
+    const rect = container.getBoundingClientRect()
+    if (
+      event.clientX >= rect.left + container.clientWidth ||
+      event.clientY >= rect.top + container.clientHeight
+    ) {
+      return
+    }
     const keep = event.ctrlKey || event.metaKey
     if (!keep) browser.clearSelection()
     marqueeStartRef.current = { x: event.clientX, y: event.clientY }
@@ -275,109 +286,135 @@ export function BrowserContent({
               <Loader2 className="size-4 animate-spin" />
               {loadingText}
             </div>
-          ) : visibleEntries.length === 0 ? (
-            <div className="mx-4 mt-10 rounded-md px-4 py-8 text-center text-xs text-muted-foreground">
-              {browser.showHidden
-                ? '这个目录是空的。'
-                : '这个目录是空的（也可能全是隐藏文件，点右上角那只眼睛）。'}
-            </div>
-          ) : viewIsGrid ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1 p-2">
-              {visibleEntries.map((entry) => (
-                <div
-                  key={entry.path}
-                  className="min-w-0"
-                  draggable
-                  onDragStart={(event) => {
-                    const paths = selected.has(entry.path)
-                      ? selectedEntries.map((item) => item.path)
-                      : [entry.path]
-                    if (!selected.has(entry.path)) browser.setSelected(new Set([entry.path]))
-                    browser.onItemDragStart(paths, event)
-                  }}
-                  onDragEnd={browser.resetDrag}
-                  {...browser.folderDropProps(entry)}
-                >
-                  <GridTile
-                    id={entry.path}
-                    name={entry.name}
-                    kind={kindOf(entry.name, entry.isDir)}
-                    size={entry.size}
-                    selected={selected.has(entry.path)}
-                    dragging={browser.dragging && browser.dragPathsRef.current.includes(entry.path)}
-                    dropActive={browser.dropPath === entry.path}
-                    mediaUrl={mediaUrl}
-                    cachePrefix={cachePrefix}
-                    onSelect={(event) => browser.selectItem(entry.path, event)}
-                    onOpen={() => onOpenEntry(entry)}
-                  />
-                </div>
-              ))}
-            </div>
           ) : (
-            <div className="flex flex-col">
-              {visibleEntries.map((entry) => (
-                <div
-                  key={entry.path}
-                  draggable
-                  onDragStart={(event) => {
-                    const paths = selected.has(entry.path)
-                      ? selectedEntries.map((item) => item.path)
-                      : [entry.path]
-                    if (!selected.has(entry.path)) browser.setSelected(new Set([entry.path]))
-                    browser.onItemDragStart(paths, event)
-                  }}
-                  onDragEnd={browser.resetDrag}
-                  {...browser.folderDropProps(entry)}
-                >
-                  <ListRow
-                    id={entry.path}
-                    name={entry.name}
-                    kind={kindOf(entry.name, entry.isDir)}
-                    size={entry.size}
-                    mtime={entry.mtime}
-                    mode={entry.mode}
-                    isLink={entry.isLink}
-                    showMode={showMode}
-                    selected={selected.has(entry.path)}
-                    dragging={browser.dragging && browser.dragPathsRef.current.includes(entry.path)}
-                    dropActive={browser.dropPath === entry.path}
-                    onSelect={(event) => browser.selectItem(entry.path, event)}
-                    onOpen={() => onOpenEntry(entry)}
-                    onCheck={() =>
-                      browser.selectItem(entry.path, {
-                        ctrlKey: true,
-                        metaKey: false,
-                        shiftKey: false
-                      })
-                    }
-                  />
+            /*
+             * `min-h-full` + 末尾 `flex-1` 的留白：列表短时把剩余高度铺满，长时也至少留一截
+             * 空白 —— 那块空白正是右键「新建 / 粘贴 / 上传 / 刷新」等目录级菜单的落点
+             * （与文件面板 `FilesPanel` 的文件树同一套做法）。
+             */
+            <div className="flex min-h-full flex-col">
+              {visibleEntries.length === 0 ? (
+                <div className="mx-4 mt-10 rounded-md px-4 py-8 text-center text-xs text-muted-foreground">
+                  {browser.showHidden
+                    ? '这个目录是空的。'
+                    : '这个目录是空的（也可能全是隐藏文件，点右上角那只眼睛）。'}
                 </div>
-              ))}
+              ) : viewIsGrid ? (
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1 p-2">
+                  {visibleEntries.map((entry) => (
+                    <div
+                      key={entry.path}
+                      className="min-w-0"
+                      draggable
+                      onDragStart={(event) => {
+                        const paths = selected.has(entry.path)
+                          ? selectedEntries.map((item) => item.path)
+                          : [entry.path]
+                        if (!selected.has(entry.path)) browser.setSelected(new Set([entry.path]))
+                        browser.onItemDragStart(paths, event)
+                      }}
+                      onDragEnd={browser.resetDrag}
+                      {...browser.folderDropProps(entry)}
+                    >
+                      <GridTile
+                        id={entry.path}
+                        name={entry.name}
+                        kind={kindOf(entry.name, entry.isDir)}
+                        size={entry.size}
+                        selected={selected.has(entry.path)}
+                        dragging={browser.dragging && browser.dragPathsRef.current.includes(entry.path)}
+                        dropActive={browser.dropPath === entry.path}
+                        mediaUrl={mediaUrl}
+                        cachePrefix={cachePrefix}
+                        onSelect={(event) => browser.selectItem(entry.path, event)}
+                        onOpen={() => onOpenEntry(entry)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col">
+                  {visibleEntries.map((entry) => (
+                    <div
+                      key={entry.path}
+                      draggable
+                      onDragStart={(event) => {
+                        const paths = selected.has(entry.path)
+                          ? selectedEntries.map((item) => item.path)
+                          : [entry.path]
+                        if (!selected.has(entry.path)) browser.setSelected(new Set([entry.path]))
+                        browser.onItemDragStart(paths, event)
+                      }}
+                      onDragEnd={browser.resetDrag}
+                      {...browser.folderDropProps(entry)}
+                    >
+                      <ListRow
+                        id={entry.path}
+                        name={entry.name}
+                        kind={kindOf(entry.name, entry.isDir)}
+                        size={entry.size}
+                        mtime={entry.mtime}
+                        mode={entry.mode}
+                        isLink={entry.isLink}
+                        showMode={showMode}
+                        selected={selected.has(entry.path)}
+                        dragging={browser.dragging && browser.dragPathsRef.current.includes(entry.path)}
+                        dropActive={browser.dropPath === entry.path}
+                        onSelect={(event) => browser.selectItem(entry.path, event)}
+                        onOpen={() => onOpenEntry(entry)}
+                        onCheck={() =>
+                          browser.selectItem(entry.path, {
+                            ctrlKey: true,
+                            metaKey: false,
+                            shiftKey: false
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {browser.truncated ? (
+                <p className="px-3 py-2 text-xs text-amber-600">
+                  条目太多，只显示了前 5000 项 —— 请进入更具体的目录。
+                </p>
+              ) : null}
+              <div data-fb-blank="" aria-hidden className="min-h-16 flex-1" />
             </div>
           )}
 
-          {browser.truncated ? (
-            <p className="px-3 py-2 text-xs text-amber-600">
-              条目太多，只显示了前 5000 项 —— 请进入更具体的目录。
-            </p>
-          ) : null}
-
           {marquee ? (
-            <div
-              className="pointer-events-none absolute z-10 rounded-sm border border-primary bg-primary/10"
-              style={{
-                left:
-                  Math.min(marquee.x1, marquee.x2) -
-                  (containerRef.current?.getBoundingClientRect().left ?? 0),
-                top:
-                  Math.min(marquee.y1, marquee.y2) -
-                  (containerRef.current?.getBoundingClientRect().top ?? 0) +
-                  (containerRef.current?.scrollTop ?? 0),
-                width: Math.abs(marquee.x2 - marquee.x1),
-                height: Math.abs(marquee.y2 - marquee.y1)
-              }}
-            />
+            (() => {
+              const container = containerRef.current
+              if (!container) return null
+              const rect = container.getBoundingClientRect()
+              const scrollTop = container.scrollTop
+              // 夹在内容盒内：指针拖到右缘 / 滚动条上时，框选层不能比容器更宽（否则
+              // 会把滚动容器撑出横向滚动条）；描边改用 ring（box-shadow 不计入滚动溢出）。
+              const left = Math.max(0, Math.min(marquee.x1, marquee.x2) - rect.left)
+              const top = Math.max(
+                0,
+                Math.min(marquee.y1, marquee.y2) - rect.top + scrollTop
+              )
+              const right = Math.min(
+                container.clientWidth,
+                Math.max(marquee.x1, marquee.x2) - rect.left
+              )
+              const bottom = Math.min(
+                container.scrollHeight,
+                Math.max(marquee.y1, marquee.y2) - rect.top + scrollTop
+              )
+              const width = Math.max(0, right - left)
+              const height = Math.max(0, bottom - top)
+              if (width === 0 && height === 0) return null
+              return (
+                <div
+                  className="pointer-events-none absolute z-10 rounded-sm bg-primary/10 ring-1 ring-primary"
+                  style={{ left, top, width, height }}
+                />
+              )
+            })()
           ) : null}
         </div>
       </ContextMenuTrigger>

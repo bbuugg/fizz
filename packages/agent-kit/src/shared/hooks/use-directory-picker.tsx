@@ -35,7 +35,7 @@
  *
  * ## 「新建文件夹」两边都有
  *
- * 面板里那枚走服务端的 `POST /api/fs/mkdir`（浏览器自己建不了）；系统框自带 ——
+ * 面板里那枚走服务端的 `POST /api/fs/dirs`（浏览器自己建不了）；系统框自带 ——
  * Windows 的 `IFileOpenDialog`（`FOS_PICKFOLDERS`）、GTK 的目录选择器、
  * macOS（`properties: ['createDirectory']`）都提供，所以这也不是取舍。
  */

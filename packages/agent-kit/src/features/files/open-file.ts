@@ -35,8 +35,12 @@
  */
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { t } from '@fizz/i18n'
+import { getLanguage, t } from '@fizz/i18n'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { previewKindOf, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
+import { findFileOpener, getFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
+import { openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openPluginSidePanelViaBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 
 interface OpenFileRequestBase {
   /** 发起方所在标签的 key（`ConversationTab` 传它自己那颗标签的；不是会话 id） */
@@ -54,6 +58,8 @@ export type OpenFileRequest =
       path: string
       /** 打开时的初始视图（缺省按文件类型决定；源码类文件可由入口指定进编辑态） */
       viewMode?: 'preview' | 'edit'
+      /** 打开编辑器后定位的 1-based 行号；重复点击由 nonce 区分。 */
+      line?: number
     })
   | (OpenFileRequestBase & {
       kind: 'draft'
@@ -75,21 +81,61 @@ function emit(): void {
  * 请求在（某个标签的）文件面板里打开一个文件。
  *
  * 面板还没挂出来也没关系 —— 请求留在这里，面板挂上后的第一次渲染就会取走它。
+ * 若扩展名被插件 `fileOpeners` 接管，直接开主区域插件标签页，返回 true（调用方据此不再切右侧文件面板）。
  *
  * @param panelKey 发起方所在标签的面板 key（见 `ConversationTab` 的 key）
  */
+export function openWorkspaceFileWithPlugin(
+  path: string,
+  workspaceId: string,
+  options?: { panelKey?: string | null }
+): string | null {
+  if (!path || !workspaceId) return null
+  const opener = findFileOpener(path, getFileOpeners())
+  if (!opener) return null
+  const name = path.split(/[\\/]/).pop() || path
+  const pluginName = localizePluginText(
+    opener.pluginI18n,
+    getLanguage() === 'en' ? 'en' : 'zh',
+    'name',
+    opener.pluginName
+  )
+  // 目标面声明了 placement: 'sidePanel'：开进发起方那个对话的右侧 SidePanel，不占主区域标签
+  if (opener.placement === 'sidePanel') {
+    return openPluginSidePanelViaBridge({
+      panelKey: options?.panelKey ?? null,
+      pluginId: opener.pluginId,
+      surfaceId: opener.surfaceId,
+      label: name,
+      title: `${name} · ${pluginName}`,
+      params: { workspaceId, path }
+    })
+  }
+  return openPluginTab({
+    pluginId: opener.pluginId,
+    surfaceId: opener.surfaceId,
+    label: name,
+    title: `${name} · ${pluginName}`,
+    // 只传文件引用，字节由插件经 ctx.fetchWorkspaceFileUrl 或 ctx.rpc 自取；
+    // workspaceId 必须显式带上（不能用全局 activeWorkspaceId，分屏下会串工作区）。
+    params: { workspaceId, path }
+  })
+}
+
 export function requestOpenWorkspaceFile(
   panelKey: string,
   workspaceId: string,
   path: string,
-  options?: { viewMode?: 'preview' | 'edit' }
-): void {
-  if (!panelKey || !workspaceId || !path) return
+  options?: { viewMode?: 'preview' | 'edit'; line?: number }
+): boolean {
+  if (!panelKey || !workspaceId || !path) return false
+  // 声明了接管的插件优先；没命中再回落内置预览 / 编辑。
+  if (openWorkspaceFileWithPlugin(path, workspaceId, { panelKey })) return true
   // 不支持预览的文件（pdf / zip / exe …）在这里就地挡下：一处覆盖所有外部入口，
   // 别让请求走到预览面板才显示「不支持预览」的空壳。
   if (!canOpenInPreview(previewKindOf(path))) {
     toast.info(t('该文件类型不支持预览，请用本机应用打开'))
-    return
+    return false
   }
   current = {
     panelKey,
@@ -97,9 +143,12 @@ export function requestOpenWorkspaceFile(
     kind: 'file',
     path,
     ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
+    ...(options?.line !== undefined && Number.isFinite(options.line)
+      ? { line: Math.max(1, Math.floor(options.line)) } : {}),
     nonce: ++seq
   }
   emit()
+  return true
 }
 
 /**

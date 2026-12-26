@@ -1,4 +1,4 @@
-import type { ComponentProps, CSSProperties, ReactNode, RefCallback } from 'react'
+import type { ComponentProps, ReactNode, RefCallback } from 'react'
 
 /**
  * 文件面板的两栏骨架（纯 flex，**不用** `ResizablePanelGroup`）。
@@ -20,20 +20,12 @@ export function SplitFrame({
   children: ReactNode
 }) {
   return (
-    <div ref={containerRef} onKeyDownCapture={onKeyDownCapture} className="flex h-full min-h-0 w-full bg-background">
+    <div ref={containerRef} onKeyDownCapture={onKeyDownCapture} className="flex h-full min-h-0 w-full overflow-clip bg-background">
       {children}
     </div>
   )
 }
 
-export function PaneShell({
-  className,
-  style,
-  children
-}: {
-  className: string
-  style?: CSSProperties
-  children: ReactNode
-}) {
-  return <div className={className} style={style}>{children}</div>
+export function PaneShell(props: ComponentProps<'div'>) {
+  return <div {...props} />
 }
