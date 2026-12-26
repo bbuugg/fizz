@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+	<title>蜘蛛纸牌 (WinXP 经典 1:1 复刻版) - 单色/双色/四色 - 休闲游戏</title>
+	<meta name="description" content="免费在线 Windows XP 经典蜘蛛纸牌 (Spider Solitaire) 1:1 复刻版，支持单色（初级）、双色（中级）、四色（高级）三种难度，流畅拖拽与双击自动移牌、智能提示、无限撤销与重做、经典 500 分计分与收牌特效，纯浏览器离线畅玩。" />
+	<meta name="keywords" content="蜘蛛纸牌,在线蜘蛛纸牌,Spider Solitaire,WinXP蜘蛛纸牌,纸牌接龙,HTML5小游戏,休闲游戏" />
+	<meta name="robots" content="index, follow" />
+	<meta property="og:type" content="website" />
+	<meta property="og:locale" content="zh_CN" />
+	<meta property="og:title" content="蜘蛛纸牌 (WinXP 经典复刻版) - 休闲游戏" />
+	<meta property="og:description" content="WinXP 经典蜘蛛纸牌 1:1 复刻，支持单色/双色/四色、丝滑拖拽、智能提示与无限撤销。" />
+	<meta name="twitter:card" content="summary" />
+	<meta name="twitter:title" content="蜘蛛纸牌 - 休闲游戏" />
+	<meta name="twitter:description" content="经典蜘蛛纸牌 HTML5 离线复刻版。" />
+	<script type="application/ld+json">
+	{
+		"@context": "https://schema.org",
+		"@type": "VideoGame",
+		"name": "蜘蛛纸牌 (Spider Solitaire)",
+		"description": "Windows XP 经典蜘蛛纸牌 HTML5 复刻版，支持单色/双色/四色、拖拽移牌、提示与无限撤销。",
+		"applicationCategory": "Game",
+		"operatingSystem": "Any",
+		"offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+	}
+	</script>
+	<style>
+		:root {
+			--felt-1: #1d7a46;
+			--felt-2: #0f4d2a;
+			--card-w: clamp(32px, 8.6vw, 94px);
+			--card-h: calc(var(--card-w) * 1.42);
+			--card-radius: clamp(4px, 0.7vw, 8px);
+		}
+		* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+			background: radial-gradient(circle at 50% 18%, var(--felt-1) 0%, var(--felt-2) 82%);
+			color: #f1f5f9; min-height: 100vh; min-height: 100dvh;
+			display: flex; flex-direction: column; overflow-x: hidden;
+		}
+		a { color: inherit; text-decoration: none; }
+		button { font-family: inherit; }
+
+		/* 顶部导航栏 */
+		.topbar {
+			position: sticky; top: 0; z-index: 100; height: 52px;
+			background: rgba(10, 32, 19, 0.88); backdrop-filter: blur(12px);
+			border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+		}
+		.topbar-inner {
+			max-width: 1180px; height: 100%; margin: 0 auto; padding: 0 14px;
+			display: flex; align-items: center; justify-content: space-between; gap: 10px;
+		}
+		h1.brand { font-size: 15.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+		.brand-icon {
+			width: 26px; height: 26px; border-radius: 7px;
+			background: linear-gradient(135deg, #10b981, #059669);
+			color: #fff; font-size: 16px; display: inline-flex; align-items: center; justify-content: center;
+		}
+		.topbar-right { display: flex; align-items: center; gap: 7px; }
+		.top-btn {
+			display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+			height: 32px; padding: 0 12px; border-radius: 99px; font-size: 12.5px; font-weight: 500;
+			background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.18); color: #e2e8f0;
+			cursor: pointer; transition: all 0.2s;
+		}
+		.top-btn:hover { color: #fde047; border-color: #fde047; }
+
+		/* 牌桌工具条 */
+		.toolbar {
+			max-width: 1120px; width: 100%; margin: 10px auto 6px; padding: 0 12px;
+			display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+		}
+		.tool-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+		.pill-btn {
+			height: 32px; padding: 0 12px; border-radius: 8px;
+			border: 1px solid rgba(255, 255, 255, 0.22);
+			background: rgba(0, 0, 0, 0.24); color: #f1f5f9;
+			font-size: 12.5px; font-weight: 600; cursor: pointer;
+			display: inline-flex; align-items: center; gap: 4px; transition: all 0.18s;
+		}
+		.pill-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); border-color: #fde047; color: #fde047; }
+		.pill-btn.active { background: #eab308; border-color: #fde047; color: #1a202c; }
+		.pill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+		.hud-strip {
+			display: flex; align-items: center; gap: 14px;
+			padding: 5px 14px; border-radius: 99px;
+			background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.14);
+			font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+		}
+		.hud-strip b { color: #fde047; margin-left: 3px; }
+
+		/* 主牌桌：10 列 Tableau */
+		.table-wrap {
+			flex: 1; max-width: 1120px; width: 100%; margin: 4px auto 0; padding: 4px 10px 130px;
+			display: flex; flex-direction: column; position: relative;
+		}
+		.tableau {
+			display: grid; grid-template-columns: repeat(10, 1fr); gap: clamp(3px, 0.9vw, 10px);
+			align-items: start; width: 100%;
+		}
+		.col {
+			position: relative; min-height: calc(var(--card-h) + 20px);
+			border-radius: var(--card-radius);
+			border: 1.5px dashed rgba(255, 255, 255, 0.22);
+			background: rgba(0, 0, 0, 0.08);
+			transition: border-color 0.15s, background-color 0.15s;
+		}
+		.col.drop-ok {
+			border-color: #fde047; background: rgba(253, 224, 71, 0.14);
+		}
+
+		/* 扑克牌样式 */
+		.card {
+			position: absolute; left: 0; width: 100%; height: var(--card-h);
+			border-radius: var(--card-radius);
+			background: #ffffff; color: #111827;
+			border: 1px solid #cbd5e1;
+			box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
+			cursor: grab; transition: box-shadow 0.12s;
+			overflow: hidden; touch-action: none;
+		}
+		.card.flipping {
+			animation: cardFlip 0.2s ease-out;
+		}
+		@keyframes cardFlip {
+			0% { transform: scaleX(0.12); filter: brightness(0.85); }
+			100% { transform: scaleX(1); filter: brightness(1); }
+		}
+		.card.red { color: #dc2626; }
+		.card.down {
+			background:
+				repeating-linear-gradient(45deg, rgba(255,255,255,0.12) 0 4px, transparent 4px 8px),
+				repeating-linear-gradient(-45deg, rgba(255,255,255,0.12) 0 4px, transparent 4px 8px),
+				linear-gradient(135deg, #1d4ed8, #1e3a8a);
+			border: 2px solid #e2e8f0;
+			cursor: default;
+		}
+		.card.selected {
+			box-shadow: 0 0 0 2.5px #fde047, 0 8px 18px rgba(0, 0, 0, 0.45);
+		}
+		.card.hint-glow {
+			box-shadow: 0 0 0 3px #4ade80, 0 0 16px rgba(74, 222, 128, 0.85);
+			animation: hintPulse 0.9s infinite alternate;
+		}
+		@keyframes hintPulse { from { transform: translateY(0); } to { transform: translateY(-3px); } }
+		.card.locked { filter: brightness(0.95); }
+
+		.card-top {
+			display: flex; align-items: center; justify-content: space-between;
+			padding: clamp(2px, 0.35vw, 4px) clamp(3px, 0.45vw, 6px) 0;
+			font-size: clamp(11px, 1.45vw, 17px); font-weight: 800; line-height: 1.05;
+		}
+		.card-suit-sm { font-size: clamp(10px, 1.3vw, 15px); }
+		.card-center {
+			position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%);
+			font-size: clamp(18px, 3.2vw, 38px); line-height: 1; opacity: 0.9;
+			pointer-events: none;
+		}
+
+		/* 拖拽与发牌飞行浮层 */
+		#dragLayer {
+			position: fixed; left: 0; top: 0; pointer-events: none; z-index: 900;
+		}
+		#dragLayer .card {
+			width: var(--card-w); box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+		}
+		#fxLayer {
+			position: fixed; inset: 0; pointer-events: none; z-index: 950; overflow: hidden;
+		}
+		.fly-card {
+			position: fixed; left: 0; top: 0; width: var(--card-w); height: var(--card-h);
+			box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+			transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1);
+			will-change: transform;
+		}
+
+		/* 底部：左下已完成花色堆 + 右下发牌堆 */
+		.deck-dock {
+			position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+			pointer-events: none; padding: 10px 16px 14px;
+			display: flex; align-items: flex-end; justify-content: space-between;
+			max-width: 1120px; margin: 0 auto;
+		}
+		.completed-pile {
+			display: flex; align-items: center; pointer-events: auto;
+			min-height: 64px;
+		}
+		.done-card {
+			width: 48px; height: 66px; border-radius: 6px;
+			background: #fff; border: 1px solid #cbd5e1; color: #111827;
+			box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+			display: flex; flex-direction: column; align-items: center; justify-content: center;
+			font-weight: 900; font-size: 16px; margin-left: -26px;
+		}
+		.done-card:first-child { margin-left: 0; }
+		.done-card.red { color: #dc2626; }
+
+		.stock-pile {
+			display: flex; align-items: center; pointer-events: auto; cursor: pointer;
+			position: relative; padding: 4px;
+		}
+		.stock-pack {
+			width: 50px; height: 68px; border-radius: 6px;
+			background:
+				repeating-linear-gradient(45deg, rgba(255,255,255,0.14) 0 4px, transparent 4px 8px),
+				linear-gradient(135deg, #2563eb, #1e3a8a);
+			border: 2px solid #f8fafc;
+			box-shadow: 0 3px 9px rgba(0, 0, 0, 0.4);
+			margin-left: -34px; transition: transform 0.15s;
+		}
+		.stock-pack:first-child { margin-left: 0; }
+		.stock-pile:hover .stock-pack:last-child { transform: translateY(-4px); border-color: #fde047; }
+		.stock-badge {
+			position: absolute; right: -4px; top: -6px;
+			background: #eab308; color: #111827; font-size: 11px; font-weight: 800;
+			padding: 1px 6px; border-radius: 99px; box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+		}
+
+		/* 胜利弹窗 */
+		.win-mask {
+			position: fixed; inset: 0; z-index: 500; display: none;
+			align-items: center; justify-content: center; padding: 16px;
+			background: rgba(6, 24, 14, 0.72); backdrop-filter: blur(4px);
+		}
+		.win-mask.show { display: flex; }
+		#winCanvas {
+			position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+		}
+		.win-card {
+			position: relative; z-index: 2;
+			width: 100%; max-width: 360px; padding: 26px 24px; border-radius: 18px;
+			background: rgba(16, 42, 27, 0.94); border: 2px solid #fde047; text-align: center;
+			box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+		}
+		.win-title { font-size: 28px; font-weight: 900; color: #fde047; margin-bottom: 8px; }
+		.win-desc { font-size: 14px; color: #d1fae5; line-height: 1.75; margin-bottom: 18px; }
+		.win-btn {
+			padding: 10px 28px; border-radius: 99px; border: none; cursor: pointer;
+			background: linear-gradient(135deg, #eab308, #f59e0b); color: #111827;
+			font-size: 15px; font-weight: 800;
+		}
+
+		.toast {
+			position: fixed; left: 50%; top: 64px; transform: translateX(-50%) translateY(-10px);
+			background: rgba(15, 23, 42, 0.92); color: #fde047; padding: 7px 16px; border-radius: 99px;
+			font-size: 12.5px; font-weight: 600; opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 999;
+			white-space: nowrap; border: 1px solid rgba(253, 224, 71, 0.35);
+		}
+		.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+		@media (max-width: 640px) {
+			.topbar-inner { padding: 0 10px; }
+			.top-btn { padding: 0 9px; font-size: 11.5px; }
+			.toolbar { padding: 0 8px; }
+			.pill-btn { height: 29px; padding: 0 9px; font-size: 11.5px; }
+			.hud-strip { padding: 4px 10px; gap: 10px; font-size: 11.5px; }
+			.table-wrap { padding: 4px 4px 110px; }
+			.card-center { display: none; }
+		}
+	</style>
+</head>
+<body>
+	<header class="topbar">
+		<div class="topbar-inner">
+			<h1 class="brand"><span class="brand-icon">♠</span>蜘蛛纸牌</h1>
+			<div class="topbar-right">
+				<button type="button" class="top-btn" id="soundBtn">🔊 音效</button>
+				<a href="../index.html" class="top-btn">← 游戏厅</a>
+				<a href="../../../" class="top-btn">主页</a>
+			</div>
+		</div>
+	</header>
+
+	<div class="toolbar">
+		<div class="tool-group" id="suitGroup">
+			<button type="button" class="pill-btn active" data-suits="1">初级·单色 ♠</button>
+			<button type="button" class="pill-btn" data-suits="2">中级·双色 ♠♥</button>
+			<button type="button" class="pill-btn" data-suits="4">高级·四色 ♠♥♣♦</button>
+		</div>
+
+		<div class="hud-strip">
+			<span>得分<b id="scoreVal">500</b></span>
+			<span>步数<b id="movesVal">0</b></span>
+			<span>用时<b id="timeVal">00:00</b></span>
+			<span>已收<b id="doneVal">0/8</b></span>
+		</div>
+
+		<div class="tool-group">
+			<button type="button" class="pill-btn" id="undoBtn" disabled>↶ 撤销</button>
+			<button type="button" class="pill-btn" id="redoBtn" disabled>↷ 重做</button>
+			<button type="button" class="pill-btn" id="hintBtn">💡 提示</button>
+			<button type="button" class="pill-btn" id="replayBtn" title="重新挑战当前这副牌">重玩本局</button>
+			<button type="button" class="pill-btn" id="newBtn">新开一局</button>
+		</div>
+	</div>
+
+	<main class="table-wrap">
+		<div class="tableau" id="tableau"></div>
+	</main>
+
+	<div class="deck-dock">
+		<div class="completed-pile" id="completedPile" title="已收齐的 K→A 同花套牌"></div>
+		<div class="stock-pile" id="stockPile" title="点击发一轮新牌（10 张）"></div>
+	</div>
+
+	<div id="dragLayer"></div>
+	<div id="fxLayer"></div>
+
+	<div class="win-mask" id="winMask">
+		<canvas id="winCanvas"></canvas>
+		<div class="win-card">
+			<div class="win-title">🎉 恭喜通关！</div>
+			<div class="win-desc" id="winDesc">8 套 K→A 全部收齐！</div>
+			<button type="button" class="win-btn" id="winAgainBtn">再来一局</button>
+		</div>
+	</div>
+
+	<div class="toast" id="toast"></div>
+
+	<script>
+	(function() {
+		'use strict';
+
+		// ==================== 音效合成 ====================
+		var soundOn = true, audioCtx = null;
+		var soundBtn = document.getElementById('soundBtn');
+		soundBtn.addEventListener('click', function() {
+			soundOn = !soundOn;
+			soundBtn.textContent = soundOn ? '🔊 音效' : '🔇 静音';
+		});
+		function sfx(type) {
+			if (!soundOn) return;
+			try {
+				var AC = window.AudioContext || window.webkitAudioContext;
+				if (!AC) return;
+				if (!audioCtx) audioCtx = new AC();
+				if (audioCtx.state === 'suspended') audioCtx.resume();
+				var now = audioCtx.currentTime;
+				if (type === 'card' || type === 'deal') {
+					var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+					o.type = 'triangle';
+					o.frequency.setValueAtTime(type === 'deal' ? 320 : 440, now);
+					o.frequency.exponentialRampToValueAtTime(160, now + 0.045);
+					g.gain.setValueAtTime(0.08, now);
+					g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+					o.connect(g); g.connect(audioCtx.destination);
+					o.start(now); o.stop(now + 0.055);
+				} else if (type === 'complete' || type === 'win') {
+					var notes = type === 'win' ? [523, 659, 784, 1046, 1318] : [523, 659, 784, 1046];
+					notes.forEach(function(f, idx) {
+						var o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
+						o2.type = 'sine'; o2.frequency.setValueAtTime(f, now + idx * 0.075);
+						g2.gain.setValueAtTime(0.11, now + idx * 0.075);
+						g2.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.075 + 0.22);
+						o2.connect(g2); g2.connect(audioCtx.destination);
+						o2.start(now + idx * 0.075); o2.stop(now + idx * 0.075 + 0.24);
+					});
+				}
+			} catch (e) {}
+		}
+
+		var toastEl = document.getElementById('toast'), toastTimer = null;
+		function showToast(msg) {
+			toastEl.textContent = msg; toastEl.classList.add('show');
+			clearTimeout(toastTimer);
+			toastTimer = setTimeout(function() { toastEl.classList.remove('show'); }, 2200);
+		}
+
+		// ==================== 纸牌与规则引擎 ====================
+		var SUITS = { s: '♠', h: '♥', c: '♣', d: '♦' };
+		var RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+		function isRed(suit) { return suit === 'h' || suit === 'd'; }
+
+		var suitCount = 1; // 1 | 2 | 4
+		var columns = [];  // 10 columns, each array of { suit, rank, up }
+		var stock = [];    // 5 packs of 10 cards
+		var completed = []; // array of suit chars ('s','h',...)
+		var score = 500, moves = 0, elapsedSec = 0, timerId = null;
+		var BEST_KEY = 'onenav_spider_best';
+		var bestScores = { 1: 0, 2: 0, 4: 0 };
+		try { Object.assign(bestScores, JSON.parse(localStorage.getItem(BEST_KEY) || '{}')); } catch (e) {}
+		var flippedKeys = {}; // 本帧刚翻开的牌（触发翻牌动效）
+		var selected = null; // { col, idx }
+		var hintPair = null; // { fromCol, fromIdx, toCol }
+		var history = [], historyIndex = -1;
+		var isDealing = false;
+		var fxTimers = [];
+		var fxLayer = document.getElementById('fxLayer');
+		var winAnimId = null;
+
+		function fmtTime(s) {
+			return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+		}
+		function stopTimer() { if (timerId) { clearInterval(timerId); timerId = null; } }
+		function ensureTimer() {
+			if (timerId) return;
+			timerId = setInterval(function() {
+				elapsedSec++;
+				document.getElementById('timeVal').textContent = fmtTime(elapsedSec);
+			}, 1000);
+		}
+		function stopWinFx() {
+			if (winAnimId) { cancelAnimationFrame(winAnimId); winAnimId = null; }
+		}
+		function startWinFx() {
+			stopWinFx();
+			var wc = document.getElementById('winCanvas');
+			var wctx = wc.getContext('2d');
+			wc.width = window.innerWidth; wc.height = window.innerHeight;
+			var pieces = [];
+			var colors = ['#fde047', '#4ade80', '#38bdf8', '#f472b6', '#ffffff', '#fb923c'];
+			var syms = ['♠', '♥', '♣', '♦'];
+			for (var i = 0; i < 64; i++) {
+				pieces.push({
+					x: Math.random() * wc.width,
+					y: -Math.random() * wc.height * 0.6,
+					vx: (Math.random() - 0.5) * 3.2,
+					vy: 2 + Math.random() * 3.5,
+					rot: Math.random() * Math.PI * 2,
+					vrot: (Math.random() - 0.5) * 0.14,
+					col: colors[i % colors.length],
+					sym: syms[i % 4],
+					isCard: i < 16
+				});
+			}
+			function step() {
+				wctx.clearRect(0, 0, wc.width, wc.height);
+				pieces.forEach(function(p) {
+					p.x += p.vx; p.y += p.vy; p.rot += p.vrot;
+					if (p.y > wc.height + 30) { p.y = -24; p.x = Math.random() * wc.width; }
+					wctx.save();
+					wctx.translate(p.x, p.y); wctx.rotate(p.rot);
+					if (p.isCard) {
+						wctx.fillStyle = '#fff'; wctx.fillRect(-13, -18, 26, 36);
+						wctx.strokeStyle = '#cbd5e1'; wctx.strokeRect(-13, -18, 26, 36);
+						wctx.fillStyle = (p.sym === '♥' || p.sym === '♦') ? '#dc2626' : '#111827';
+						wctx.font = 'bold 16px sans-serif'; wctx.textAlign = 'center'; wctx.textBaseline = 'middle';
+						wctx.fillText(p.sym, 0, 1);
+					} else {
+						wctx.fillStyle = p.col; wctx.fillRect(-4, -4, 8, 8);
+					}
+					wctx.restore();
+				});
+				winAnimId = requestAnimationFrame(step);
+			}
+			step();
+		}
+
+		// 收齐 K→A 时 13 张牌依次飞向左下角收牌堆
+		function animateCollectSuit(colIdx, startIdx, suitChar) {
+			var colEl = tableauEl.children[colIdx];
+			var compEl = document.getElementById('completedPile');
+			if (!colEl || !compEl) return;
+			var dstRect = compEl.getBoundingClientRect();
+			var dstX = dstRect.left + Math.min(completed.length * 22, 160);
+			var dstY = dstRect.top;
+			for (var i = 0; i < 13; i++) {
+				var srcEl = colEl.children[startIdx + i];
+				if (!srcEl) continue;
+				(function(cardRank, sRect, delay) {
+					var t1 = setTimeout(function() {
+						var fly = makeCardEl({ suit: suitChar, rank: cardRank, up: true });
+						fly.classList.add('fly-card');
+						fly.style.width = sRect.width + 'px';
+						fly.style.height = sRect.height + 'px';
+						fly.style.transform = 'translate(' + sRect.left + 'px, ' + sRect.top + 'px) scale(1)';
+						fxLayer.appendChild(fly);
+						fly.getBoundingClientRect();
+						fly.style.transform = 'translate(' + dstX + 'px, ' + dstY + 'px) scale(0.58) rotate(-12deg)';
+						var t2 = setTimeout(function() { if (fly.parentNode) fly.parentNode.removeChild(fly); }, 240);
+						fxTimers.push(t2);
+					}, delay);
+					fxTimers.push(t1);
+				})(13 - i, srcEl.getBoundingClientRect(), (12 - i) * 26);
+			}
+		}
+
+		function cancelDealAnim() {
+			fxTimers.forEach(function(id) { clearTimeout(id); });
+			fxTimers = [];
+			fxLayer.innerHTML = '';
+			isDealing = false;
+		}
+
+		// 原版 WinXP 蜘蛛纸牌逐张飞牌发牌动效
+		function animateDealCards(targetCols, staggerMs, onDone) {
+			cancelDealAnim();
+			isDealing = true;
+			var stockEl = document.getElementById('stockPile');
+			var sRect = stockEl.getBoundingClientRect();
+			var startX = sRect.width ? (sRect.left + sRect.width / 2 - 25) : (window.innerWidth - 80);
+			var startY = sRect.height ? (sRect.top + sRect.height / 2 - 34) : (window.innerHeight - 90);
+
+			var items = [];
+			targetCols.forEach(function(c) {
+				var colEl = tableauEl.children[c];
+				if (!colEl || !colEl.lastElementChild) return;
+				var cardEl = colEl.lastElementChild;
+				var dstRect = cardEl.getBoundingClientRect();
+				cardEl.style.opacity = '0';
+				items.push({ col: c, cardEl: cardEl, card: columns[c][columns[c].length - 1], dst: dstRect });
+			});
+
+			if (!items.length) { isDealing = false; if (onDone) onDone(); return; }
+
+			var finished = 0;
+			items.forEach(function(it, idx) {
+				var t1 = setTimeout(function() {
+					var fly = makeCardEl(it.card);
+					fly.classList.add('fly-card');
+					fly.style.width = it.dst.width + 'px';
+					fly.style.height = it.dst.height + 'px';
+					fly.style.transform = 'translate(' + startX + 'px, ' + startY + 'px) scale(0.72) rotate(-10deg)';
+					fxLayer.appendChild(fly);
+					sfx('deal');
+
+					// 触发强制重排后执行丝滑飞行过渡
+					fly.getBoundingClientRect();
+					fly.style.transform = 'translate(' + it.dst.left + 'px, ' + it.dst.top + 'px) scale(1) rotate(0deg)';
+
+					var t2 = setTimeout(function() {
+						if (fly.parentNode) fly.parentNode.removeChild(fly);
+						it.cardEl.style.opacity = '1';
+						finished++;
+						if (finished === items.length) {
+							isDealing = false;
+							fxTimers = [];
+							if (onDone) onDone();
+						}
+					}, 235);
+					fxTimers.push(t2);
+				}, idx * staggerMs);
+				fxTimers.push(t1);
+			});
+		}
+
+		function cloneState() {
+			return {
+				columns: columns.map(function(col) {
+					return col.map(function(c) { return { suit: c.suit, rank: c.rank, up: c.up }; });
+				}),
+				stock: stock.map(function(c) { return { suit: c.suit, rank: c.rank, up: c.up }; }),
+				completed: completed.slice(),
+				score: score,
+				moves: moves
+			};
+		}
+		function pushHistory() {
+			history = history.slice(0, historyIndex + 1);
+			history.push(cloneState());
+			historyIndex = history.length - 1;
+		}
+		function restoreHistory(idx) {
+			historyIndex = idx;
+			var s = history[idx];
+			columns = s.columns.map(function(col) {
+				return col.map(function(c) { return { suit: c.suit, rank: c.rank, up: c.up }; });
+			});
+			stock = s.stock.map(function(c) { return { suit: c.suit, rank: c.rank, up: c.up }; });
+			completed = s.completed.slice();
+			score = s.score;
+			moves = s.moves;
+			selected = null; hintPair = null;
+			document.getElementById('winMask').classList.remove('show');
+			render();
+		}
+
+		function buildDeck(nSuits) {
+			var suitPool = nSuits === 1 ? ['s','s','s','s','s','s','s','s']
+				: (nSuits === 2 ? ['s','s','s','s','h','h','h','h']
+				: ['s','s','h','h','c','c','d','d']);
+			var deck = [];
+			suitPool.forEach(function(st) {
+				for (var r = 1; r <= 13; r++) deck.push({ suit: st, rank: r, up: false });
+			});
+			// Fisher-Yates 洗牌
+			for (var i = deck.length - 1; i > 0; i--) {
+				var j = Math.floor(Math.random() * (i + 1));
+				var t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+			}
+			return deck;
+		}
+
+		function newGame() {
+			cancelDealAnim();
+			stopWinFx();
+			stopTimer();
+			elapsedSec = 0;
+			document.getElementById('timeVal').textContent = '00:00';
+			var deck = buildDeck(suitCount);
+			columns = [];
+			for (var c = 0; c < 10; c++) columns.push([]);
+			var ptr = 0;
+			for (var c2 = 0; c2 < 10; c2++) {
+				var count = c2 < 4 ? 6 : 5;
+				for (var k = 0; k < count; k++) {
+					var card = deck[ptr++];
+					card.up = (k === count - 1);
+					columns[c2].push(card);
+				}
+			}
+			stock = deck.slice(ptr);
+			completed = [];
+			score = 500; moves = 0;
+			selected = null; hintPair = null;
+			history = []; historyIndex = -1;
+			document.getElementById('winMask').classList.remove('show');
+			pushHistory();
+			render();
+			animateDealCards([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 45);
+		}
+
+		// 检查从 (col, idx) 开始到底部是否为同花色严格递减的可移动序列
+		function isMovableRun(colIdx, cardIdx) {
+			var col = columns[colIdx];
+			if (!col || cardIdx < 0 || cardIdx >= col.length || !col[cardIdx].up) return false;
+			for (var i = cardIdx; i < col.length - 1; i++) {
+				if (col[i].suit !== col[i + 1].suit || col[i].rank !== col[i + 1].rank + 1) return false;
+			}
+			return true;
+		}
+
+		function canDrop(fromCol, fromIdx, toCol) {
+			if (fromCol === toCol) return false;
+			var movingTop = columns[fromCol][fromIdx];
+			var dst = columns[toCol];
+			if (dst.length === 0) return true;
+			var dstTop = dst[dst.length - 1];
+			return dstTop.up && dstTop.rank === movingTop.rank + 1;
+		}
+
+		function checkCompleteRun(colIdx) {
+			var col = columns[colIdx];
+			if (col.length < 13) return false;
+			var start = col.length - 13;
+			var st = col[start].suit;
+			if (!col[start].up || col[start].rank !== 13) return false;
+			for (var i = 0; i < 13; i++) {
+				var c = col[start + i];
+				if (!c.up || c.suit !== st || c.rank !== 13 - i) return false;
+			}
+			animateCollectSuit(colIdx, start, st);
+			col.splice(start, 13);
+			if (col.length > 0 && !col[col.length - 1].up) {
+				col[col.length - 1].up = true;
+				flippedKeys[colIdx + ':' + (col.length - 1)] = true;
+			}
+			completed.push(st);
+			score += 100;
+			if (completed.length === 8) {
+				stopTimer();
+				if (score > (bestScores[suitCount] || 0)) {
+					bestScores[suitCount] = score;
+					try { localStorage.setItem(BEST_KEY, JSON.stringify(bestScores)); } catch (e) {}
+				}
+				sfx('win');
+				document.getElementById('winDesc').innerHTML =
+					'最终得分：<b>' + score + '</b>（历史最高：<b>' + bestScores[suitCount] + '</b>）<br>' +
+					'总步数：<b>' + moves + '</b>　用时：<b>' + fmtTime(elapsedSec) + '</b>';
+				document.getElementById('winMask').classList.add('show');
+				startWinFx();
+			} else {
+				sfx('complete');
+				showToast('✨ 收齐一套 ' + SUITS[st] + ' K→A！+100 分');
+			}
+			return true;
+		}
+
+		function performMove(fromCol, fromIdx, toCol) {
+			if (!isMovableRun(fromCol, fromIdx) || !canDrop(fromCol, fromIdx, toCol)) return false;
+			ensureTimer();
+			var moving = columns[fromCol].splice(fromIdx);
+			columns[toCol] = columns[toCol].concat(moving);
+			if (columns[fromCol].length > 0 && !columns[fromCol][columns[fromCol].length - 1].up) {
+				columns[fromCol][columns[fromCol].length - 1].up = true;
+				flippedKeys[fromCol + ':' + (columns[fromCol].length - 1)] = true;
+			}
+			moves++;
+			score = Math.max(0, score - 1);
+			selected = null; hintPair = null;
+			sfx('card');
+			checkCompleteRun(toCol);
+			pushHistory();
+			render();
+			return true;
+		}
+
+		function dealRow() {
+			if (isDealing) return;
+			if (stock.length < 10) { showToast('发牌堆已空'); return; }
+			var totalOnBoard = columns.reduce(function(sum, c) { return sum + c.length; }, 0);
+			var hasEmpty = columns.some(function(c) { return c.length === 0; });
+			if (hasEmpty && totalOnBoard >= 10) {
+				showToast('有空列时不能发牌，请先向空列移入一张牌');
+				return;
+			}
+			for (var c = 0; c < 10; c++) {
+				var card = stock.pop();
+				card.up = true;
+				columns[c].push(card);
+			}
+			selected = null; hintPair = null;
+			render();
+			animateDealCards([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 55, function() {
+				var anyCompleted = false;
+				for (var c2 = 0; c2 < 10; c2++) {
+					if (checkCompleteRun(c2)) anyCompleted = true;
+				}
+				pushHistory();
+				if (anyCompleted) render();
+				else {
+					document.getElementById('undoBtn').disabled = historyIndex <= 0;
+					document.getElementById('redoBtn').disabled = historyIndex >= history.length - 1;
+				}
+			});
+		}
+
+		// 智能查找最佳可移动目标（用于双击自动移牌 & 提示按钮）
+		function findBestTarget(fromCol, fromIdx) {
+			var moving = columns[fromCol][fromIdx];
+			var sameSuitCol = -1, diffSuitCol = -1, emptyCol = -1;
+			for (var t = 0; t < 10; t++) {
+				if (t === fromCol || !canDrop(fromCol, fromIdx, t)) continue;
+				if (columns[t].length === 0) { if (emptyCol < 0) emptyCol = t; }
+				else if (columns[t][columns[t].length - 1].suit === moving.suit) { if (sameSuitCol < 0) sameSuitCol = t; }
+				else { if (diffSuitCol < 0) diffSuitCol = t; }
+			}
+			if (sameSuitCol >= 0) return sameSuitCol;
+			if (diffSuitCol >= 0) return diffSuitCol;
+			return emptyCol;
+		}
+
+		function findHint() {
+			var best = null, bestPri = -1;
+			for (var c = 0; c < 10; c++) {
+				var col = columns[c];
+				// 找到该列最长的可移动同花顺起点
+				var start = col.length - 1;
+				while (start > 0 && isMovableRun(c, start - 1)) start--;
+				if (start < 0 || !isMovableRun(c, start)) continue;
+				var topCard = col[start];
+				for (var t = 0; t < 10; t++) {
+					if (t === c || !canDrop(c, start, t)) continue;
+					var dst = columns[t];
+					var pri = 0;
+					if (dst.length > 0 && dst[dst.length - 1].suit === topCard.suit) pri = 30;
+					else if (dst.length > 0) pri = 15;
+					else if (start > 0) pri = 10; // 移到空列仅当能露出下方牌时有意义
+					else continue;
+					// 如果原牌已经在同花顺里且移到非同花，降权避免原地打转
+					if (start > 0 && col[start - 1].up && col[start - 1].suit === topCard.suit && col[start - 1].rank === topCard.rank + 1) continue;
+					if (start > 0 && !col[start - 1].up) pri += 12; // 能翻开暗牌加分
+					if (pri > bestPri) { bestPri = pri; best = { fromCol: c, fromIdx: start, toCol: t }; }
+				}
+			}
+			return best;
+		}
+
+		// ==================== 渲染与丝滑拖拽交互 ====================
+		var tableauEl = document.getElementById('tableau');
+		var dragLayer = document.getElementById('dragLayer');
+		var drag = null;
+
+		function makeCardEl(card) {
+			var el = document.createElement('div');
+			el.className = 'card' + (card.up ? (isRed(card.suit) ? ' red' : '') : ' down');
+			if (card.up) {
+				var rStr = RANKS[card.rank], sStr = SUITS[card.suit];
+				el.innerHTML =
+					'<div class="card-top"><span>' + rStr + '</span><span class="card-suit-sm">' + sStr + '</span></div>' +
+					'<div class="card-center">' + sStr + '</div>';
+			}
+			return el;
+		}
+
+		function render() {
+			tableauEl.innerHTML = '';
+			var compact = window.innerWidth < 640;
+
+			for (var c = 0; c < 10; c++) {
+				var colEl = document.createElement('div');
+				colEl.className = 'col';
+				colEl.dataset.col = c;
+				var col = columns[c];
+				var y = 0;
+				// 根据列长度动态压缩牌间距，避免超长列溢出屏幕太远
+				var downGap = compact ? 6 : (col.length > 14 ? 7 : 10);
+				var upGap = compact ? (col.length > 12 ? 15 : 19) : (col.length > 15 ? 20 : 27);
+
+				for (var i = 0; i < col.length; i++) {
+					var card = col[i];
+					var el = makeCardEl(card);
+					el.style.top = y + 'px';
+					el.dataset.col = c;
+					el.dataset.idx = i;
+					if (card.up && !isMovableRun(c, i)) el.classList.add('locked');
+					if (flippedKeys[c + ':' + i]) el.classList.add('flipping');
+					if (selected && selected.col === c && i >= selected.idx) el.classList.add('selected');
+					if (hintPair && ((hintPair.fromCol === c && i >= hintPair.fromIdx) || (hintPair.toCol === c && i === col.length - 1))) {
+						el.classList.add('hint-glow');
+					}
+					colEl.appendChild(el);
+					y += card.up ? upGap : downGap;
+				}
+				if (hintPair && hintPair.toCol === c && col.length === 0) colEl.classList.add('drop-ok');
+				colEl.style.minHeight = Math.max(130, y + 115) + 'px';
+				tableauEl.appendChild(colEl);
+			}
+
+			// 底部已收套牌与发牌堆
+			var compEl = document.getElementById('completedPile');
+			compEl.innerHTML = '';
+			completed.forEach(function(st) {
+				var d = document.createElement('div');
+				d.className = 'done-card' + (isRed(st) ? ' red' : '');
+				d.innerHTML = '<span>K</span><span>' + SUITS[st] + '</span>';
+				compEl.appendChild(d);
+			});
+
+			var stockEl = document.getElementById('stockPile');
+			stockEl.innerHTML = '';
+			var packs = Math.floor(stock.length / 10);
+			for (var p = 0; p < packs; p++) {
+				var pk = document.createElement('div');
+				pk.className = 'stock-pack';
+				stockEl.appendChild(pk);
+			}
+			if (packs > 0) {
+				var bd = document.createElement('span');
+				bd.className = 'stock-badge';
+				bd.textContent = '发牌 ×' + packs;
+				stockEl.appendChild(bd);
+			}
+
+			flippedKeys = {};
+			document.getElementById('scoreVal').textContent = score;
+			document.getElementById('movesVal').textContent = moves;
+			document.getElementById('doneVal').textContent = completed.length + '/8';
+			document.getElementById('undoBtn').disabled = historyIndex <= 0;
+			document.getElementById('redoBtn').disabled = historyIndex >= history.length - 1;
+		}
+
+		// 拖拽 + 点选 + 双击自动移牌
+		var lastTapTime = 0, lastTapKey = '';
+
+		tableauEl.addEventListener('pointerdown', function(e) {
+			if (isDealing) return;
+			var cardEl = e.target.closest('.card');
+			if (!cardEl) {
+				var colEl = e.target.closest('.col');
+				if (colEl && selected) {
+					var tc = +colEl.dataset.col;
+					if (!performMove(selected.col, selected.idx, tc)) { selected = null; render(); }
+				}
+				return;
+			}
+			var col = +cardEl.dataset.col, idx = +cardEl.dataset.idx;
+			// 若已有选中牌且点到另一列 -> 尝试直接移牌
+			if (selected && selected.col !== col) {
+				if (performMove(selected.col, selected.idx, col)) return;
+			}
+			if (!isMovableRun(col, idx)) return;
+
+			var rect = cardEl.getBoundingClientRect();
+			drag = {
+				col: col, idx: idx,
+				startX: e.clientX, startY: e.clientY,
+				offX: e.clientX - rect.left, offY: e.clientY - rect.top,
+				moved: false, srcEls: []
+			};
+		});
+
+		window.addEventListener('pointermove', function(e) {
+			if (!drag) return;
+			if (!drag.moved) {
+				if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+				drag.moved = true;
+				selected = null; hintPair = null;
+				// 构建拖拽浮层
+				dragLayer.innerHTML = '';
+				var gap = window.innerWidth < 640 ? 18 : 26;
+				var colEl = tableauEl.children[drag.col];
+				for (var i = drag.idx; i < columns[drag.col].length; i++) {
+					var orig = colEl.children[i];
+					if (orig) { orig.style.visibility = 'hidden'; drag.srcEls.push(orig); }
+					var clone = makeCardEl(columns[drag.col][i]);
+					clone.style.top = ((i - drag.idx) * gap) + 'px';
+					dragLayer.appendChild(clone);
+				}
+			}
+			dragLayer.style.transform = 'translate(' + (e.clientX - drag.offX) + 'px, ' + (e.clientY - drag.offY) + 'px)';
+			// 高亮可放置目标列
+			document.querySelectorAll('.col.drop-ok').forEach(function(el) { el.classList.remove('drop-ok'); });
+			var hit = document.elementFromPoint(e.clientX, e.clientY);
+			var dstCol = hit && hit.closest ? hit.closest('.col') : null;
+			if (dstCol && canDrop(drag.col, drag.idx, +dstCol.dataset.col)) {
+				dstCol.classList.add('drop-ok');
+			}
+		});
+
+		window.addEventListener('pointerup', function(e) {
+			if (!drag) return;
+			var d = drag;
+			drag = null;
+			dragLayer.innerHTML = '';
+			document.querySelectorAll('.col.drop-ok').forEach(function(el) { el.classList.remove('drop-ok'); });
+
+			if (d.moved) {
+				var hit = document.elementFromPoint(e.clientX, e.clientY);
+				var dstCol = hit && hit.closest ? hit.closest('.col') : null;
+				if (dstCol && performMove(d.col, d.idx, +dstCol.dataset.col)) return;
+				d.srcEls.forEach(function(el) { el.style.visibility = ''; });
+				return;
+			}
+
+			// 未拖动 -> 单击选中 / 双击自动智能移牌
+			var now = Date.now(), key = d.col + ':' + d.idx;
+			if (key === lastTapKey && now - lastTapTime < 340) {
+				lastTapKey = '';
+				var best = findBestTarget(d.col, d.idx);
+				if (best >= 0) { performMove(d.col, d.idx, best); return; }
+			}
+			lastTapTime = now; lastTapKey = key;
+			if (selected && selected.col === d.col && selected.idx === d.idx) selected = null;
+			else selected = { col: d.col, idx: d.idx };
+			render();
+		});
+
+		// ==================== 按钮与快捷键 ====================
+		document.getElementById('stockPile').addEventListener('click', dealRow);
+		document.getElementById('newBtn').addEventListener('click', newGame);
+		document.getElementById('winAgainBtn').addEventListener('click', newGame);
+		document.getElementById('replayBtn').addEventListener('click', function() {
+			if (isDealing || !history.length) return;
+			stopWinFx(); stopTimer();
+			elapsedSec = 0; document.getElementById('timeVal').textContent = '00:00';
+			history = [history[0]];
+			restoreHistory(0);
+			showToast('已重置为本局初始牌面');
+		});
+		document.getElementById('undoBtn').addEventListener('click', function() {
+			if (!isDealing && historyIndex > 0) restoreHistory(historyIndex - 1);
+		});
+		document.getElementById('redoBtn').addEventListener('click', function() {
+			if (!isDealing && historyIndex < history.length - 1) restoreHistory(historyIndex + 1);
+		});
+		document.getElementById('hintBtn').addEventListener('click', function() {
+			var h = findHint();
+			if (h) {
+				hintPair = h; selected = null;
+				render();
+			} else if (stock.length >= 10) {
+				showToast('当前无明显可合牌，建议点击右下角发牌');
+			} else {
+				showToast('当前暂无可用提示，可尝试撤销调整策略');
+			}
+		});
+
+		document.getElementById('suitGroup').addEventListener('click', function(e) {
+			var btn = e.target.closest('.pill-btn');
+			if (!btn) return;
+			suitCount = parseInt(btn.getAttribute('data-suits'), 10) || 1;
+			document.querySelectorAll('#suitGroup .pill-btn').forEach(function(b) {
+				b.classList.toggle('active', b === btn);
+			});
+			newGame();
+		});
+
+		document.addEventListener('keydown', function(e) {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+				e.preventDefault();
+				if (!isDealing && historyIndex > 0) restoreHistory(historyIndex - 1);
+			} else if (e.key.toLowerCase() === 'm') {
+				if (!isDealing) document.getElementById('hintBtn').click();
+			} else if (e.key.toLowerCase() === 'd') {
+				dealRow();
+			}
+		});
+		window.addEventListener('resize', render);
+
+		newGame();
+	})();
+	</script>
+
+	<footer class="site-copyright" style="width:100%;text-align:center;padding:12px 16px 16px;font-size:12px;line-height:1.5;color:inherit;opacity:0.65;flex-shrink:0;">© 2026 <a href="https://hik.win" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none;">hik.win</a> · 版权所有</footer>
+</body>
+</html>

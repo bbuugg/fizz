@@ -126,6 +126,20 @@ describe('requestOpenWorkspaceFile binary 拦截', () => {
  * 不能继续弹「不支持预览」或把请求塞进右侧内置文件面板；未命中时保持原有拦截行为。
  */
 describe('插件 fileOpeners 打开路由', () => {
+  it('临时选择可覆盖高优先级打开器，同时保留工作区和面板归属', () => {
+    const first = { pluginId: 'first', pluginName: 'First', id: 'pdf', surfaceId: 'reader', extensions: ['pdf'], priority: 20 }
+    const second = { ...first, pluginId: 'second', priority: 0, placement: 'sidePanel' as const }
+    setFileOpeners([first, second])
+    vi.mocked(openPluginTab).mockClear()
+    vi.mocked(openPluginSidePanelViaBridge).mockClear()
+    expect(openWorkspaceFileWithPlugin('a.pdf', 'ws-choice', { panelKey: 'chat:choice', selectedOpener: second })).toBe('plugin-view:pv-1')
+    expect(openPluginTab).not.toHaveBeenCalled()
+    expect(openPluginSidePanelViaBridge).toHaveBeenCalledWith(expect.objectContaining({ panelKey: 'chat:choice', pluginId: 'second', params: { workspaceId: 'ws-choice', path: 'a.pdf' } }))
+    expect(openWorkspaceFileWithPlugin('a.pdf', 'ws-choice')).toBe('plugin:1')
+    expect(openPluginTab).toHaveBeenLastCalledWith(expect.objectContaining({ pluginId: 'first' }))
+    setFileOpeners([])
+  })
+
   // 防回归：嵌入预览必须保留文件面板请求，不能另开 View / 插件侧标签。
   it('嵌入预览只向原文件面板发请求', async () => {
     vi.mocked(openPluginTab).mockClear()

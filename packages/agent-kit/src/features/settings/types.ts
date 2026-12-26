@@ -11,6 +11,7 @@ import type { AgentShortcutConfig } from '@fizz/agent-kit/shared/lib/shortcuts'
 
 /** 内置设置项（内容在 `SettingsContent` 里按 id 渲染） */
 export type SettingsTabId =
+  | 'default-file-openers'
   | 'general'
   | 'appearance'
   | 'notifications'

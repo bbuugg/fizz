@@ -14,6 +14,7 @@
  *
  * ⚠️ 只负责**内容区**：弹窗标题 / 底部按钮 / 读取失败后的整块错误页留在调用方。
  */
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { PluginFilePreview } from '@fizz/agent-kit/features/files/PluginFilePreview'
 import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { Loader2 } from 'lucide-react'
@@ -31,6 +32,7 @@ import type { FileRevealTarget } from '@fizz/agent-kit/features/files/file-revea
 import type { EditorSnippet } from '@fizz/agent-kit/shared/lib/editor-snippet'
 
 export interface FileContentViewProps {
+  selectedOpener?: PluginFileOpenerView
   /** 文件名（推断 Monaco 语言用） */
   fileName: string
   /** 文件路径（HTML 预览解析相对资源用；与 `htmlSource` 配套） */
@@ -71,6 +73,7 @@ export interface FileContentViewProps {
 }
 
 export function FileContentView({
+  selectedOpener,
   fileName,
   path,
   kind,
@@ -95,7 +98,7 @@ export function FileContentView({
   className
 }: FileContentViewProps) {
   const t = useT()
-  const opener = findFilePreview(fileName, useFileOpeners())
+  const opener = findFilePreview(fileName, useFileOpeners(), selectedOpener)
   const preview = isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
 
   if (opener) {

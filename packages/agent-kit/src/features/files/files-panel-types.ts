@@ -1,9 +1,11 @@
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import type { PreviewKind } from '@fizz/agent-kit/shared/lib/preview'
 import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import type { ReactNode } from 'react'
 
 /** 当前打开的文件标签及其编辑 / 预览状态。 */
 export interface OpenTab {
+  selectedOpener?: PluginFileOpenerView
   /** 文件路径，兼作标签 id */
   path: string
   kind: PreviewKind | null

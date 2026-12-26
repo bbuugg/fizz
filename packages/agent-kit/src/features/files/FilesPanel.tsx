@@ -123,7 +123,9 @@ import {
 import { setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import { setFilesPaneCollapsed, useFilesPaneCollapsed } from '@fizz/agent-kit/shared/lib/files-pane-collapsed'
 import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
-import { findFilePreview } from '@fizz/agent-kit/shared/lib/file-openers'
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import { OpenWithDialog } from '@fizz/agent-kit/features/files/OpenWithDialog'
+import { findFileOpener, findFilePreview, getFileOpeners, matchingFileOpeners, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { previewKindOf, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
 import {
   type FilesSource,
@@ -397,6 +399,8 @@ export function FilesPanel({
    * 只认**自己这个工作区**的那一条 —— 各会话各挂一套面板，同时活着的可能不止一套。
    */
   const openRequest = useOpenFileRequest()
+  const fileOpeners = useFileOpeners()
+  const [openWithEntry, setOpenWithEntry] = useState<AgentFsEntry | null>(null)
 
   /** 文件树滚动容器：定位当前文件时用来找行并滚进视口 */
   const treeListRef = useRef<HTMLDivElement | null>(null)
@@ -544,7 +548,7 @@ export function FilesPanel({
     const fail = (err: unknown): void => {
       toast.error(t('刷新失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
     }
-    if (isMediaKind(tab.kind) || findFilePreview(path)) {
+    if (isMediaKind(tab.kind) || findFilePreview(path, getFileOpeners(), tab.selectedOpener)) {
       try {
         // 媒体标签没有正文，只有可播放 URL；重新取一次即可（二进制箱里也可能被改动）
         const url = await fsSource.mediaUrl(path)
@@ -1188,12 +1192,13 @@ export function FilesPanel({
    */
   const doOpen = async (
     entry: AgentFsEntry,
-    opts: { viewMode?: OpenTab['viewMode'] } = {}
+    opts: { viewMode?: OpenTab['viewMode']; selectedOpener?: PluginFileOpenerView } = {}
   ): Promise<boolean> => {
     if (!fsSource) return false
     // 独立 View 打开器保持原路由；嵌入预览留在当前文件标签，读取由 fsSource 负责。
-    if (!source && workspaceId && openWorkspaceFileWithPlugin(entry.path, workspaceId, { panelKey: panelKey ?? null })) return true
-    const pluginPreview = findFilePreview(entry.path)
+    const selectedOpener = findFileOpener(entry.path, getFileOpeners().filter(o => o.preview || (!source && !!workspaceId)), opts.selectedOpener)
+    if (!source && workspaceId && openWorkspaceFileWithPlugin(entry.path, workspaceId, { panelKey: panelKey ?? null, selectedOpener })) return true
+    const pluginPreview = selectedOpener?.preview ? selectedOpener : undefined
     const kind = previewKindOf(entry.name)
     if (!pluginPreview && !canOpenInPreview(kind)) {
       toast.info(t('该文件类型不支持预览，请用本机应用打开'))
@@ -1204,6 +1209,18 @@ export function FilesPanel({
 
     const existing = tabs.find((t) => !t.draft && t.path === entry.path)
     if (existing) {
+      if (opts.selectedOpener) {
+        patchTab(entry.path, { selectedOpener, viewMode: 'preview' })
+        if (pluginPreview && !existing.mediaUrl) {
+          patchTab(entry.path, { mediaLoading: true })
+          try {
+            const url = await fsSource.mediaUrl(entry.path)
+            patchTab(entry.path, { mediaUrl: url, mediaLoading: false })
+          } catch (err) {
+            patchTab(entry.path, { mediaLoading: false, error: String(err) })
+          }
+        }
+      }
       if (opts.viewMode && existing.viewMode !== opts.viewMode) {
         patchTab(entry.path, { viewMode: opts.viewMode })
       }
@@ -1213,6 +1230,7 @@ export function FilesPanel({
     }
 
     const base: OpenTab = {
+      selectedOpener,
       path: entry.path,
       kind,
       // 仅渲染/媒体文件默认预览，普通代码默认编辑；显式指定模式优先。
@@ -1283,6 +1301,7 @@ export function FilesPanel({
     setSelection([])
     anchorPathRef.current = null
     setMobileMenuEntry(null)
+    setOpenWithEntry(null)
     setLinkEntry(null)
     setDeletingEntries([])
     setPastingDir(null)
@@ -2168,6 +2187,9 @@ export function FilesPanel({
     const kind = linkKind(entry)
     const actions: LinkAction[] = kind === 'url' ? ['open', 'copy'] : ['open', 'locate', 'copy']
     return [
+      ...(!bulk && !kind && entry.type === 'file' && matchingFileOpeners(entry.path, fileOpeners).some(o => o.preview || (!source && !!workspaceId)) ? [{
+        label: t('打开方式…'), icon: <Eye className="size-4" />, run: () => { setMobileMenuEntry(null); setOpenWithEntry(entry) }
+      }] : []),
       ...(!bulk && kind && fsSource?.inspectLink ? [
         ...actions.map(action => ({ label: t(actionLabels[action]), icon: <FileSymlink className="size-4" />, run: () => runLink(entry, action) })),
         { label: t('链接属性'), icon: <FileSymlink className="size-4" />, run: () => setLinkEntry(entry) }
@@ -3266,6 +3288,16 @@ export function FilesPanel({
         </div>
       )}
 
+      {openWithEntry && <OpenWithDialog
+        key={openWithEntry.path}
+        path={openWithEntry.path}
+        previewOnly={!!source || !workspaceId}
+        onClose={() => setOpenWithEntry(null)}
+        onChoose={opener => {
+          setOpenWithEntry(null)
+          void doOpen(openWithEntry, { selectedOpener: opener, viewMode: 'preview' })
+        }}
+      />}
       {/* 右：标签条 + 预览 / 编辑区 */}
       <PaneShell
         className={

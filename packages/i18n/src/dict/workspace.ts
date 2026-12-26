@@ -4,6 +4,16 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '打开方式': 'Open with',
+  '打开方式…': 'Open with…',
+  '默认打开方式': 'Default file openers',
+  '选择打开插件': 'Choose a plugin',
+  '没有可用的打开方式': 'No available file opener',
+  '设为 .{ext} 文件的默认打开方式': 'Use by default for .{ext} files',
+  '.{ext} 的默认打开方式': 'Default opener for .{ext}',
+  '清除 .{ext} 的默认打开方式': 'Clear default opener for .{ext}',
+  '仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。': 'Only explicitly configured file types are shown. Clearing a default restores plugin priority; disabling or uninstalling a plugin removes its defaults.',
+  '尚未设置默认打开方式。请在文件菜单的“打开方式”中选择并设为默认。': 'No default file openers yet. Choose “Open with” in a file menu and set a default.',
   '已加入后台任务': 'Added to background tasks',
   '文件操作进度': 'File operation progress',
   '移到回收站？': 'Move to trash?',

@@ -22,6 +22,7 @@
  * docx / xlsx / pptx 要做服务端转码（LibreOffice 那一套，镜像会胖一大圈），第一版不做：
  * 这类文件提示回列表下载后用本机应用打开，预览区不重复放列表已有的下载入口。
  */
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileArchive, Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -53,11 +54,13 @@ import {
 import { htmlPreviewTargetFor } from '@fizz/agent-kit/features/file-manager/fm-html-preview'
 
 export function FilePreviewDialog({
+  selectedOpener,
   entry,
   source,
   onClose,
   onEdit
 }: {
+  selectedOpener?: PluginFileOpenerView
   entry: BrowserEntry | null
   /** 缺省使用本地文件 API；远端传独立数据源，绝不把远端路径交给本地 API。 */
   source?: BrowserPreviewSource
@@ -85,7 +88,7 @@ export function FilePreviewDialog({
     [entry, kind]
   )
   const fileOpeners = useFileOpeners()
-  const pluginPreview = entry ? findFilePreview(entry.name, fileOpeners) : undefined
+  const pluginPreview = entry ? findFilePreview(entry.name, fileOpeners.filter(o => o.preview), selectedOpener) : undefined
   const isMedia = !!pluginPreview || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf'
   const lineNumbers = useLineNumbers()
   const wordWrap = useWordWrap()
@@ -216,6 +219,7 @@ export function FilePreviewDialog({
             </div>
           ) : hasContent ? (
             <FileContentView
+              selectedOpener={pluginPreview}
               fileName={entry?.name ?? ''}
               path={htmlTarget?.path ?? entry?.path}
               kind={previewKind}

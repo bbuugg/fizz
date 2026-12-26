@@ -103,6 +103,7 @@ export const PREF_KEYS = [
   'fizz.web.fsShowIgnored',
   /** 'on' / 'off'（Monaco 的 wordWrap 取值，不是 1/0） */
   'fizz.web.editorWordWrap',
+  'fizz.web.fileOpenerDefaults',
   'fizz.web.editorLineNumbers',
   /** 'list' / 'grid' */
   'fizz.file-manager.view',
@@ -518,6 +519,33 @@ const ttsProvider: PrefCodec = (raw) => {
  * ⚠️ 顺序与 `PREF_KEYS` 无关（是 Record），但**加 key 时必须两处都加**：`PREF_KEYS` 决定
  * 服务端收不收、推不推，这里决定收下之后存成什么。
  */
+export interface FileOpenerPreference { pluginId: string; id: string }
+
+/** 用户显式设置的扩展名映射；不接受原型键或任意嵌套数据。 */
+export function normalizeFileOpenerDefaults(raw: unknown): Record<string, FileOpenerPreference> {
+  const out: Record<string, FileOpenerPreference> = {}
+  try {
+    const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+    for (const [ext, value] of Object.entries(parsed).slice(0, 256)) {
+      if (!/^[a-z0-9][a-z0-9_+-]{0,31}$/.test(ext) || !value || typeof value !== 'object') continue
+      const item = value as Record<string, unknown>
+      if (typeof item.pluginId !== 'string' || !item.pluginId || item.pluginId.length > 1024 ||
+          typeof item.id !== 'string' || !item.id || item.id.length > 128) continue
+      out[ext] = { pluginId: item.pluginId, id: item.id }
+    }
+  } catch { /* 损坏配置按空映射处理。 */ }
+  return out
+}
+
+function fileOpenerDefaultsCodec(raw: unknown): string | null {
+  try {
+    const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    return JSON.stringify(normalizeFileOpenerDefaults(value))
+  } catch { return null }
+}
+
 const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.permissionMode': oneOf(['full', 'confirm', 'readonly']),
   // 沙箱是**显式开启**的能力：默认 off，且没有可用后端的平台保持 off（见 CommandSandboxMode）
@@ -561,6 +589,7 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.gitTreeView': bool,
   'fizz.web.fsShowIgnored': bool,
   'fizz.web.editorWordWrap': oneOf(['on', 'off']),
+  'fizz.web.fileOpenerDefaults': fileOpenerDefaultsCodec,
   'fizz.web.editorLineNumbers': bool,
   'fizz.file-manager.view': oneOf(['list', 'grid']),
   'fizz.file-manager.show-hidden': bool,
@@ -623,6 +652,7 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.gitTreeView': '1',
   'fizz.web.fsShowIgnored': '0',
   'fizz.web.editorWordWrap': 'on',
+  'fizz.web.fileOpenerDefaults': '{}',
   'fizz.web.editorLineNumbers': '1',
   'fizz.file-manager.view': 'grid',
   'fizz.file-manager.show-hidden': '0',

@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+	<title>数独勇者 (Sudoku RPG · 数独地牢闯关) - 休闲游戏</title>
+	<meta name="description" content="创新数独 + RPG 地牢闯关游戏！填对数字发动连击斩击，完成行/列/九宫格触发三倍暴击大招，填错将遭怪物反击。内置草稿笔记、圣光启示/圣盾/连锁雷击三大主动技能与营地装备升级系统。" />
+	<meta name="keywords" content="数独RPG,数独游戏,Sudoku RPG,数独闯关,益智RPG,HTML5游戏,休闲游戏" />
+	<meta name="robots" content="index, follow" />
+	<meta property="og:type" content="website" />
+	<meta property="og:locale" content="zh_CN" />
+	<meta property="og:title" content="数独勇者 (Sudoku RPG · 数独地牢闯关) - 休闲游戏" />
+	<meta property="og:description" content="填数斩怪、行/列/宫三倍暴击、RPG 技能与装备养成，打造最好玩的数独冒险！" />
+	<meta name="twitter:card" content="summary" />
+	<meta name="twitter:title" content="数独勇者 (Sudoku RPG) - 休闲游戏" />
+	<meta name="twitter:description" content="融合经典数独与 RPG 地下城打怪养成的网页小游戏。" />
+	<script type="application/ld+json">
+	{
+		"@context": "https://schema.org",
+		"@type": "VideoGame",
+		"name": "数独勇者 (Sudoku RPG)",
+		"description": "融合经典 9×9 数独与 RPG 打怪升级、技能释放与装备养成的策略益智游戏。",
+		"applicationCategory": "Game",
+		"operatingSystem": "Any",
+		"offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+	}
+	</script>
+	<style>
+		* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+		body {
+			font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+			background: radial-gradient(circle at 50% 0%, #251b3d 0%, #0b0a14 80%);
+			color: #f1f5f9;
+			min-height: 100vh;
+			min-height: 100dvh;
+			display: flex;
+			flex-direction: column;
+			overflow-x: hidden;
+		}
+		a { color: inherit; text-decoration: none; }
+		button { font-family: inherit; cursor: pointer; }
+
+		.topbar {
+			position: sticky; top: 0; z-index: 100; height: 52px;
+			background: rgba(13, 11, 24, 0.94); backdrop-filter: blur(12px);
+			border-bottom: 1px solid rgba(168, 85, 247, 0.25);
+		}
+		.topbar-inner {
+			max-width: 1080px; height: 100%; margin: 0 auto; padding: 0 14px;
+			display: flex; align-items: center; justify-content: space-between; gap: 8px;
+		}
+		h1.brand { font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+		.brand-dot { width: 10px; height: 10px; border-radius: 3px; background: #a855f7; box-shadow: 0 0 10px #a855f7; }
+		.topbar-right { display: flex; align-items: center; gap: 6px; }
+		.top-btn {
+			display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+			height: 32px; padding: 0 11px; border-radius: 16px;
+			background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
+			color: #f1f5f9; font-size: 12px; font-weight: 600; transition: all 0.16s; white-space: nowrap;
+		}
+		.top-btn:hover { background: rgba(255, 255, 255, 0.16); }
+		.top-btn.on { background: rgba(168, 85, 247, 0.28); border-color: #a855f7; color: #e9d5ff; }
+
+		/* 主容器：左侧 RPG 战场 + 右侧 9×9 数独盘面 */
+		.stage-wrap {
+			flex: 1;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			padding: 12px 10px 18px;
+			gap: 10px;
+		}
+		.rpg-layout {
+			width: 100%;
+			max-width: 920px;
+			display: grid;
+			grid-template-columns: 340px minmax(0, 1fr);
+			gap: 14px;
+			align-items: start;
+		}
+
+		/* ==================== 左侧 RPG 战斗与养成面板 ==================== */
+		.rpg-card {
+			background: linear-gradient(180deg, #1d1730 0%, #120e20 100%);
+			border: 2px solid #4c3b73;
+			border-radius: 16px;
+			padding: 13px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+		}
+		.floor-row {
+			display: flex; align-items: center; justify-content: space-between;
+			background: rgba(168, 85, 247, 0.16);
+			border: 1px solid rgba(192, 132, 252, 0.35);
+			border-radius: 10px; padding: 7px 11px;
+		}
+		.floor-badge { font-size: 14px; font-weight: 900; color: #e9d5ff; }
+		.diff-tag { font-size: 11.5px; font-weight: 700; color: #fde047; }
+
+		/* 对战舞台 */
+		.arena {
+			position: relative;
+			background: radial-gradient(circle at 50% 80%, #2d1e4a 0%, #110c1e 85%);
+			border: 1px solid rgba(255, 255, 255, 0.12);
+			border-radius: 12px;
+			padding: 12px 10px 10px;
+			display: grid;
+			grid-template-columns: 1fr auto 1fr;
+			align-items: center;
+			gap: 8px;
+			overflow: hidden;
+		}
+		.fighter { text-align: center; position: relative; }
+		.sprite {
+			font-size: 42px; line-height: 1.1; display: inline-block;
+			transition: transform 0.15s;
+			filter: drop-shadow(0 6px 10px rgba(0,0,0,0.6));
+		}
+		.sprite.atk-right { transform: translateX(22px) scale(1.12); }
+		.sprite.atk-left  { transform: translateX(-22px) scale(1.12); }
+		.sprite.hurt { animation: hurtShake 0.32s ease; }
+		@keyframes hurtShake {
+			0%, 100% { transform: translateX(0); filter: brightness(1); }
+			25% { transform: translateX(-6px); filter: brightness(2) saturate(2); }
+			60% { transform: translateX(6px); filter: brightness(1.8); }
+		}
+		.f-name { font-size: 12px; font-weight: 800; margin-top: 3px; color: #f8fafc; }
+		.f-sub { font-size: 10.5px; color: #94a3b8; margin-bottom: 5px; }
+		.bar-wrap {
+			width: 100%; height: 9px; border-radius: 99px;
+			background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.14);
+			overflow: hidden; margin-bottom: 3px;
+		}
+		.bar-fill { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
+		.hp-hero { background: linear-gradient(90deg, #16a34a, #4ade80); }
+		.mp-hero { background: linear-gradient(90deg, #2563eb, #38bdf8); }
+		.hp-boss { background: linear-gradient(90deg, #b91c1c, #f87171); }
+		.bar-txt { font-size: 10.5px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+		.vs-col { text-align: center; }
+		.vs-txt { font-size: 13px; font-weight: 900; color: #f59e0b; letter-spacing: 1px; }
+		.combo-badge {
+			margin-top: 4px; font-size: 11px; font-weight: 900;
+			color: #fde047; background: rgba(245, 158, 11, 0.22);
+			border: 1px solid rgba(251, 191, 36, 0.45);
+			padding: 2px 7px; border-radius: 99px; display: inline-block;
+		}
+		.shield-tag {
+			position: absolute; top: -4px; right: 2px;
+			font-size: 11px; font-weight: 900; color: #67e8f9;
+			background: rgba(8, 145, 178, 0.45); border: 1px solid #22d3ee;
+			padding: 1px 6px; border-radius: 99px;
+		}
+		.float-dmg {
+			position: absolute; left: 50%; top: 18px; transform: translateX(-50%);
+			font-size: 18px; font-weight: 900; pointer-events: none;
+			text-shadow: 0 2px 6px #000;
+			animation: floatUp 0.85s ease-out forwards;
+			white-space: nowrap;
+		}
+		@keyframes floatUp {
+			0% { opacity: 1; transform: translate(-50%, 0) scale(0.9); }
+			30% { opacity: 1; transform: translate(-50%, -14px) scale(1.15); }
+			100% { opacity: 0; transform: translate(-50%, -34px) scale(1); }
+		}
+
+		/* 勇者属性条 */
+		.hero-stats {
+			display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+		}
+		.hs-box {
+			background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(255,255,255,0.1);
+			border-radius: 9px; padding: 5px 4px; text-align: center;
+		}
+		.hs-box span { display: block; font-size: 10px; color: #94a3b8; }
+		.hs-box strong { font-size: 13.5px; font-weight: 900; font-variant-numeric: tabular-nums; }
+
+		/* 三大 RPG 主动技能 */
+		.skills-title { font-size: 11.5px; font-weight: 700; color: #c4b5fd; display: flex; justify-content: space-between; }
+		.skills-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+		.skill-btn {
+			padding: 7px 4px; border-radius: 10px;
+			border: 1px solid rgba(168, 85, 247, 0.42);
+			background: rgba(168, 85, 247, 0.14);
+			color: #f3e8ff; text-align: center; transition: all 0.15s;
+		}
+		.skill-btn:hover:not(:disabled) { background: rgba(168, 85, 247, 0.3); border-color: #d8b4fe; transform: translateY(-1px); }
+		.skill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+		.skill-btn .sk-ico { font-size: 18px; display: block; }
+		.skill-btn .sk-name { font-size: 11.5px; font-weight: 800; display: block; margin-top: 2px; }
+		.skill-btn .sk-mp { font-size: 10px; color: #7dd3fc; font-weight: 700; }
+
+		.camp-row { display: flex; gap: 8px; }
+		.camp-btn {
+			flex: 1; padding: 8px 10px; border-radius: 10px;
+			border: 1px solid rgba(251, 191, 36, 0.45);
+			background: rgba(245, 158, 11, 0.16);
+			color: #fef08a; font-size: 12.5px; font-weight: 800;
+		}
+		.camp-btn:hover { background: rgba(245, 158, 11, 0.3); }
+
+		.battle-log {
+			background: rgba(0, 0, 0, 0.35);
+			border: 1px solid rgba(255, 255, 255, 0.09);
+			border-radius: 9px; padding: 7px 9px;
+			font-size: 11.5px; color: #cbd5e1; line-height: 1.5; min-height: 44px;
+		}
+
+		/* ==================== 右侧 9×9 数独棋盘与数字键 ==================== */
+		.sudoku-card {
+			position: relative;
+			background: linear-gradient(180deg, #1a162c 0%, #110e1e 100%);
+			border: 2px solid #4c3b73;
+			border-radius: 16px;
+			padding: 12px;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58);
+		}
+		.board-grid {
+			width: 100%;
+			aspect-ratio: 1 / 1;
+			display: grid;
+			grid-template-columns: repeat(9, 1fr);
+			grid-template-rows: repeat(9, 1fr);
+			border: 2.5px solid #a855f7;
+			border-radius: 8px;
+			overflow: hidden;
+			background: #0d0a18;
+		}
+		.cell {
+			position: relative;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			border-right: 1px solid rgba(148, 163, 184, 0.22);
+			border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+			font-size: clamp(17px, 3vw, 24px);
+			font-weight: 800;
+			cursor: pointer;
+			transition: background 0.1s;
+		}
+		.cell:nth-child(9n) { border-right: none; }
+		.cell:nth-child(n+73) { border-bottom: none; }
+		.cell.b-right { border-right: 2px solid #8b5cf6; }
+		.cell.b-bottom { border-bottom: 2px solid #8b5cf6; }
+
+		.cell.given { color: #e2e8f0; background: rgba(255, 255, 255, 0.04); }
+		.cell.filled { color: #38bdf8; }
+		.cell.peer { background: rgba(168, 85, 247, 0.11); }
+		.cell.same-num { background: rgba(56, 189, 248, 0.24); }
+		.cell.selected { background: rgba(245, 158, 11, 0.32) !important; box-shadow: inset 0 0 0 2px #fde047; }
+		.cell.wrong { background: rgba(239, 68, 68, 0.45) !important; color: #fecaca !important; animation: hurtShake 0.32s ease; }
+		.cell.crit-flash { animation: critGlow 0.6s ease; }
+		@keyframes critGlow {
+			0% { background: rgba(250, 204, 21, 0.65); }
+			100% { background: transparent; }
+		}
+
+		/* 草稿笔记 3×3 小数字 */
+		.notes-grid {
+			width: 100%; height: 100%;
+			display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+			padding: 2px; pointer-events: none;
+		}
+		.notes-grid span {
+			font-size: clamp(8px, 1.3vw, 10.5px);
+			font-weight: 700; color: #94a3b8;
+			display: flex; align-items: center; justify-content: center; line-height: 1;
+		}
+
+		/* 数字输入键盘 */
+		.pad-tools {
+			display: flex; align-items: center; justify-content: space-between; gap: 8px;
+		}
+		.mode-pill {
+			flex: 1; padding: 7px 10px; border-radius: 10px;
+			border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06);
+			color: #e2e8f0; font-size: 12.5px; font-weight: 700;
+		}
+		.mode-pill.active { background: rgba(56, 189, 248, 0.25); border-color: #38bdf8; color: #bae6fd; }
+		.num-pad {
+			display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px;
+		}
+		.num-btn {
+			padding: 8px 2px 6px; border-radius: 10px;
+			border: 1px solid rgba(168, 85, 247, 0.35);
+			background: rgba(168, 85, 247, 0.14);
+			color: #f8fafc; display: flex; flex-direction: column; align-items: center;
+			transition: all 0.12s;
+		}
+		.num-btn:hover:not(:disabled) { background: rgba(168, 85, 247, 0.34); transform: translateY(-1px); }
+		.num-btn:active:not(:disabled) { transform: scale(0.95); }
+		.num-btn strong { font-size: 18px; line-height: 1.1; }
+		.num-btn span { font-size: 10px; color: #a78bfa; margin-top: 2px; }
+		.num-btn:disabled { opacity: 0.28; cursor: default; }
+		.num-btn.locked { background: rgba(56, 189, 248, 0.35); border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, 0.35); }
+		.num-btn.weak-num { border-color: #f59e0b; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.55); }
+		.num-btn.weak-num strong { color: #fde047; }
+		.weak-pill {
+			display: inline-block; margin-top: 4px; padding: 2px 7px; border-radius: 99px;
+			background: rgba(245, 158, 11, 0.22); border: 1px solid rgba(251, 191, 36, 0.55);
+			color: #fde047; font-size: 10.5px; font-weight: 900;
+		}
+		.run-meta {
+			display: flex; align-items: center; justify-content: space-between; gap: 8px;
+			font-size: 11px; color: #94a3b8; padding: 0 2px;
+		}
+		.run-meta b { color: #e2e8f0; font-variant-numeric: tabular-nums; }
+
+		/* 弹窗（营地商店 / 过关 / 失败） */
+		.modal {
+			position: fixed; inset: 0; display: none;
+			align-items: center; justify-content: center;
+			background: rgba(8, 6, 16, 0.82); backdrop-filter: blur(5px);
+			z-index: 200; padding: 16px;
+		}
+		.modal.show { display: flex; }
+		.modal-card {
+			width: 100%; max-width: 440px;
+			background: linear-gradient(180deg, #241b3d 0%, #140f24 100%);
+			border: 2px solid #a855f7; border-radius: 16px;
+			padding: 18px 20px; box-shadow: 0 22px 50px rgba(0,0,0,0.75);
+		}
+		.modal-hd {
+			display: flex; align-items: center; justify-content: space-between;
+			padding-bottom: 10px; margin-bottom: 12px;
+			border-bottom: 1px solid rgba(192, 132, 252, 0.25);
+		}
+		.modal-hd h3 { font-size: 18px; font-weight: 900; color: #fde047; }
+		.close-x {
+			width: 28px; height: 28px; border-radius: 50%;
+			border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08);
+			color: #fff; font-weight: 800;
+		}
+		.shop-item {
+			width: 100%; display: flex; align-items: center; justify-content: space-between;
+			padding: 10px 12px; margin-bottom: 8px; border-radius: 10px;
+			border: 1px solid rgba(251, 191, 36, 0.35); background: rgba(245, 158, 11, 0.12);
+			color: #fef3c7; font-size: 13px; font-weight: 700; text-align: left;
+		}
+		.shop-item:hover:not(:disabled) { background: rgba(245, 158, 11, 0.28); }
+		.shop-item:disabled { opacity: 0.42; cursor: not-allowed; }
+		.shop-item small { display: block; font-size: 11px; color: #cbd5e1; font-weight: 500; margin-top: 2px; }
+		.primary-btn {
+			padding: 10px 26px; border-radius: 999px; border: 2px solid #fef08a;
+			background: linear-gradient(180deg, #9333ea 0%, #6b21a8 100%);
+			color: #fff; font-size: 14.5px; font-weight: 800;
+		}
+
+		@media (max-width: 820px) {
+			.topbar-inner { padding: 0 10px; }
+			.top-btn { padding: 0 8px; font-size: 11px; height: 30px; }
+			.rpg-layout { grid-template-columns: 1fr; max-width: 520px; gap: 10px; }
+			.rpg-card { padding: 10px; gap: 8px; }
+			.sprite { font-size: 34px; }
+			.sudoku-card { padding: 9px; gap: 8px; }
+			.num-pad { gap: 4px; }
+			.num-btn strong { font-size: 16px; }
+		}
+	</style>
+</head>
+<body>
+	<header class="topbar">
+		<div class="topbar-inner">
+			<h1 class="brand"><span class="brand-dot"></span>数独勇者 · Sudoku RPG</h1>
+			<div class="topbar-right">
+				<button type="button" class="top-btn on" id="soundBtn">🔊 音效</button>
+				<button type="button" class="top-btn" id="newRunBtn">↻ 新冒险</button>
+				<a href="../index.html" class="top-btn">← 游戏厅</a>
+				<a href="../../" class="top-btn">主页</a>
+			</div>
+		</div>
+	</header>
+
+	<main class="stage-wrap">
+		<div class="rpg-layout">
+			<!-- 左侧：RPG 战斗与养成面板 -->
+			<section class="rpg-card">
+				<div class="floor-row">
+					<span class="floor-badge" id="stageEl">🏰 地牢第 1 层</span>
+					<span class="diff-tag" id="diffEl">入门 · 36 空格</span>
+				</div>
+
+				<div class="arena" id="arena">
+					<div class="fighter" id="heroBox">
+						<span class="shield-tag" id="shieldTag" style="display:none;">🛡️ 护盾</span>
+						<div class="sprite" id="heroSprite">🧙‍♂️</div>
+						<div class="f-name">数独勇者 <span id="heroLvEl" style="color:#fde047;">Lv.1</span></div>
+						<div class="f-sub">攻 <b id="atkInline">18</b> · 防 <b id="defInline">5</b></div>
+						<div class="bar-wrap"><div class="bar-fill hp-hero" id="heroHpBar" style="width:100%;"></div></div>
+						<div class="bar-txt" id="heroHpTxt">HP 120 / 120</div>
+						<div class="bar-wrap" style="margin-top:4px;"><div class="bar-fill mp-hero" id="heroMpBar" style="width:50%;"></div></div>
+						<div class="bar-txt" id="heroMpTxt">MP 50 / 100</div>
+					</div>
+
+					<div class="vs-col">
+						<div class="vs-txt">VS</div>
+						<div class="combo-badge" id="comboEl">0 连击</div>
+					</div>
+
+					<div class="fighter" id="bossBox">
+						<div class="sprite" id="bossSprite">🟢</div>
+						<div class="f-name" id="bossName">史莱姆之王</div>
+						<div class="f-sub">反击 <b id="bossAtkEl" style="color:#f87171;">18</b> · <span class="weak-pill" id="weakNumEl">🎯 弱点: 7</span></div>
+						<div class="bar-wrap"><div class="bar-fill hp-boss" id="bossHpBar" style="width:100%;"></div></div>
+						<div class="bar-txt" id="bossHpTxt">剩余 36 格</div>
+					</div>
+				</div>
+
+				<div class="run-meta">
+					<span>⏱ 本层用时 <b id="timerEl">00:00</b></span>
+					<span>💥 失误 <b id="mistakeEl">0</b> 次</span>
+					<span>🏆 最高连击 <b id="maxComboEl">0</b></span>
+				</div>
+
+				<div class="hero-stats">
+					<div class="hs-box"><span>🪙 金币</span><strong id="goldEl" style="color:#fde047;">0</strong></div>
+					<div class="hs-box"><span>✨ 经验</span><strong id="expEl" style="color:#c084fc;">0/100</strong></div>
+					<div class="hs-box"><span>⚔ 攻击</span><strong id="atkEl" style="color:#f87171;">18</strong></div>
+					<div class="hs-box"><span>🛡 防御</span><strong id="defEl" style="color:#60a5fa;">5</strong></div>
+				</div>
+
+				<div class="skills-title">
+					<span>✨ 勇者技能（Q / E / R 快捷释放）</span>
+					<span style="color:#fde047;">🎯 填弱点数字 = 2倍打击</span>
+				</div>
+				<div class="skills-grid">
+					<button type="button" class="skill-btn" id="skHint">
+						<span class="sk-ico">🔮</span>
+						<span class="sk-name">圣光启示 (Q)</span>
+						<span class="sk-mp">30 MP · 填1格</span>
+					</button>
+					<button type="button" class="skill-btn" id="skShield">
+						<span class="sk-ico">🛡️</span>
+						<span class="sk-name">圣盾护体 (E)</span>
+						<span class="sk-mp">25 MP · 免1伤</span>
+					</button>
+					<button type="button" class="skill-btn" id="skBolt">
+						<span class="sk-ico">⚡</span>
+						<span class="sk-name">连锁雷击 (R)</span>
+						<span class="sk-mp">55 MP · 填2格</span>
+					</button>
+				</div>
+
+				<div class="camp-row">
+					<button type="button" class="camp-btn" id="drinkPotBtn" style="border-color:rgba(74,222,128,0.5);background:rgba(22,163,74,0.2);color:#bbf7d0;">🧪 喝药水 (<span id="potCountEl">1</span>) [H]</button>
+					<button type="button" class="camp-btn" id="shopBtn">⛺ 营地铁匠铺</button>
+				</div>
+
+				<div class="battle-log" id="battleLog">选中空格填入正确数字即可斩击怪物！命中 Boss 弱点数字触发 2 倍打击，完成行/列/宫触发 3 倍暴击！</div>
+			</section>
+
+			<!-- 右侧：9×9 数独棋盘 -->
+			<section class="sudoku-card">
+				<div class="board-grid" id="boardGrid"></div>
+
+				<div class="pad-tools">
+					<button type="button" class="mode-pill" id="noteModeBtn">✏️ 笔记: 关 (N)</button>
+					<button type="button" class="mode-pill" id="fastModeBtn" title="先锁定数字，再连续点击空格快速填入">⚡ 连填: 关 (F)</button>
+					<button type="button" class="mode-pill" id="autoNoteBtn" title="自动为所有空格标出合法候选数字">📝 智能候选</button>
+					<button type="button" class="mode-pill" id="eraseBtn">🧹 擦除</button>
+				</div>
+
+				<div class="num-pad" id="numPad"></div>
+			</section>
+		</div>
+	</main>
+
+	<!-- 通用弹窗 -->
+	<div class="modal" id="modal">
+		<div class="modal-card">
+			<div class="modal-hd">
+				<h3 id="modalTitle">营地商店</h3>
+				<button type="button" class="close-x" id="modalClose">✕</button>
+			</div>
+			<div id="modalBody"></div>
+		</div>
+	</div>
+
+	<script>
+	(function () {
+		'use strict';
+
+		var SAVE_KEY = 'onenav_sudokurpg_save_v1';
+
+		var BOSSES = [
+			{ name: '史莱姆之王', ico: '🟢', atk: 18, holes: 34, diff: '入门', gold: 80,  exp: 70 },
+			{ name: '骷髅领主',   ico: '💀', atk: 24, holes: 39, diff: '普通', gold: 120, exp: 100 },
+			{ name: '暗影巫师',   ico: '🧙', atk: 30, holes: 44, diff: '进阶', gold: 170, exp: 140 },
+			{ name: '炎魔骑士',   ico: '👹', atk: 36, holes: 48, diff: '困难', gold: 230, exp: 180 },
+			{ name: '冰霜巨龙',   ico: '🐉', atk: 42, holes: 52, diff: '史诗', gold: 320, exp: 240 },
+			{ name: '深渊魔王',   ico: '👑', atk: 50, holes: 55, diff: '传奇', gold: 450, exp: 320 }
+		];
+
+		var boardGridEl = document.getElementById('boardGrid');
+		var numPadEl = document.getElementById('numPad');
+		var battleLog = document.getElementById('battleLog');
+		var modal = document.getElementById('modal');
+		var modalTitle = document.getElementById('modalTitle');
+		var modalBody = document.getElementById('modalBody');
+		var soundBtn = document.getElementById('soundBtn');
+		var noteModeBtn = document.getElementById('noteModeBtn');
+
+		// ==================== 音效引擎 ====================
+		var soundOn = true, audioCtx = null;
+		function getAC() {
+			if (!soundOn) return null;
+			if (!audioCtx) {
+				var AC = window.AudioContext || window.webkitAudioContext;
+				if (AC) audioCtx = new AC();
+			}
+			if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+			return audioCtx;
+		}
+		function tone(f, d, t, v, endF) {
+			var ac = getAC(); if (!ac) return;
+			var now = ac.currentTime;
+			var o = ac.createOscillator(), g = ac.createGain();
+			o.type = t || 'triangle';
+			o.frequency.setValueAtTime(f, now);
+			if (endF) o.frequency.exponentialRampToValueAtTime(endF, now + d);
+			g.gain.setValueAtTime(v || 0.09, now);
+			g.gain.exponentialRampToValueAtTime(0.001, now + d);
+			o.connect(g); g.connect(ac.destination);
+			o.start(now); o.stop(now + d);
+		}
+		var SFX = {
+			slash:  function (combo) { tone(440 + Math.min(combo, 10) * 35, 0.09, 'triangle', 0.11, 680); },
+			crit:   function () {
+				tone(523, 0.08, 'sawtooth', 0.1);
+				setTimeout(function () { tone(784, 0.1, 'sawtooth', 0.1); }, 65);
+				setTimeout(function () { tone(1046, 0.16, 'triangle', 0.12); }, 130);
+			},
+			hurt:   function () { tone(180, 0.18, 'sawtooth', 0.13, 85); },
+			shield: function () { tone(620, 0.12, 'sine', 0.11, 980); },
+			skill:  function () { tone(587, 0.12, 'sine', 0.11, 1174); },
+			buy:    function () { tone(523, 0.07, 'triangle', 0.11); setTimeout(function () { tone(784, 0.1, 'triangle', 0.11); }, 70); },
+			win:    function () { [523, 659, 784, 1046].forEach(function (f, i) { setTimeout(function () { tone(f, 0.15, 'triangle', 0.12); }, i * 95); }); },
+			die:    function () { [320, 260, 200, 140].forEach(function (f, i) { setTimeout(function () { tone(f, 0.18, 'sawtooth', 0.1); }, i * 120); }); }
+		};
+
+		// ==================== 数独生成引擎（保证有解且均衡） ====================
+		function shuffle(arr) {
+			for (var i = arr.length - 1; i > 0; i--) {
+				var j = Math.floor(Math.random() * (i + 1));
+				var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+			}
+			return arr;
+		}
+		function generateFullBoard() {
+			var grid = [];
+			for (var i = 0; i < 81; i++) grid.push(0);
+			function ok(idx, num) {
+				var r = Math.floor(idx / 9), c = idx % 9;
+				var br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+				for (var k = 0; k < 9; k++) {
+					if (grid[r * 9 + k] === num || grid[k * 9 + c] === num) return false;
+					if (grid[(br + Math.floor(k / 3)) * 9 + (bc + (k % 3))] === num) return false;
+				}
+				return true;
+			}
+			function solve(idx) {
+				if (idx === 81) return true;
+				var nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+				for (var i = 0; i < 9; i++) {
+					if (ok(idx, nums[i])) {
+						grid[idx] = nums[i];
+						if (solve(idx + 1)) return true;
+						grid[idx] = 0;
+					}
+				}
+				return false;
+			}
+			solve(0);
+			return grid;
+		}
+		function countSolutions(puzzle, limit) {
+			var g = puzzle.slice();
+			var count = 0;
+			function ok(idx, num) {
+				var r = Math.floor(idx / 9), c = idx % 9;
+				var br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+				for (var k = 0; k < 9; k++) {
+					if (g[r * 9 + k] === num || g[k * 9 + c] === num) return false;
+					if (g[(br + Math.floor(k / 3)) * 9 + (bc + (k % 3))] === num) return false;
+				}
+				return true;
+			}
+			function dfs() {
+				if (count >= limit) return;
+				var bestIdx = -1, bestOpts = null;
+				for (var i = 0; i < 81; i++) {
+					if (g[i] !== 0) continue;
+					var opts = [];
+					for (var n = 1; n <= 9; n++) if (ok(i, n)) opts.push(n);
+					if (opts.length === 0) return;
+					if (!bestOpts || opts.length < bestOpts.length) {
+						bestOpts = opts; bestIdx = i;
+						if (opts.length === 1) break;
+					}
+				}
+				if (bestIdx === -1) { count++; return; }
+				for (var j = 0; j < bestOpts.length; j++) {
+					g[bestIdx] = bestOpts[j];
+					dfs();
+					if (count >= limit) return;
+				}
+				g[bestIdx] = 0;
+			}
+			dfs();
+			return count;
+		}
+		function makePuzzle(holes) {
+			var sol = generateFullBoard();
+			var puz = sol.slice();
+			var indices = shuffle(Array.from({ length: 81 }, function (_, i) { return i; }));
+			var removed = 0;
+			for (var i = 0; i < indices.length && removed < holes; i++) {
+				var idx = indices[i];
+				var bak = puz[idx];
+				puz[idx] = 0;
+				if (countSolutions(puz, 2) !== 1) {
+					puz[idx] = bak;
+				} else {
+					removed++;
+				}
+			}
+			return { solution: sol, puzzle: puz, holes: removed };
+		}
+
+		// ==================== 游戏状态 ====================
+		var hero, stage, boss, puzzle, solution, fixed, notes, selectedIdx = -1, noteMode = false, fastMode = false, lockedNum = 0, combo = 0, maxCombo = 0, mistakes = 0, stageSec = 0, weakNum = 1, totalHoles = 34, remainHoles = 34, completedUnits = {};
+		var upgradeLevels = { sword: 0, armor: 0, chalice: 0 };
+		var fastModeBtn = document.getElementById('fastModeBtn');
+		var drinkPotBtn = document.getElementById('drinkPotBtn');
+
+		function pickWeakNum() {
+			var counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+			for (var i = 0; i < 81; i++) if (puzzle[i] > 0) counts[puzzle[i]]++;
+			var cands = [];
+			for (var n = 1; n <= 9; n++) if (counts[n] < 9) cands.push(n);
+			if (!cands.length) return 0;
+			return cands[Math.floor(Math.random() * cands.length)];
+		}
+
+		function formatTime(s) {
+			var m = Math.floor(s / 60), sec = s % 60;
+			return String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+		}
+
+		function getBossForStage(st) {
+			var base = BOSSES[Math.min(BOSSES.length - 1, st - 1)];
+			var extra = Math.max(0, st - BOSSES.length);
+			return {
+				name: extra > 0 ? (base.name + ' +' + extra) : base.name,
+				ico: base.ico,
+				atk: base.atk + extra * 8,
+				holes: Math.min(58, base.holes + extra),
+				diff: base.diff,
+				gold: base.gold + extra * 90,
+				exp: base.exp + extra * 60
+			};
+		}
+
+		function saveGame() {
+			try {
+				localStorage.setItem(SAVE_KEY, JSON.stringify({
+					hero: hero, stage: stage, boss: boss,
+					puzzle: puzzle, solution: solution, fixed: fixed,
+					notes: notes, combo: combo, maxCombo: maxCombo,
+					mistakes: mistakes, stageSec: stageSec, weakNum: weakNum,
+					totalHoles: totalHoles, remainHoles: remainHoles,
+					completedUnits: completedUnits, upgradeLevels: upgradeLevels
+				}));
+			} catch (e) {}
+		}
+
+		function startNewAdventure() {
+			hero = { lv: 1, hp: 120, maxHp: 120, mp: 50, maxMp: 100, atk: 18, def: 5, gold: 40, exp: 0, nextExp: 100, shield: 0, potions: 1 };
+			upgradeLevels = { sword: 0, armor: 0, chalice: 0 };
+			stage = 1;
+			closeModal();
+			startStage(1);
+		}
+
+		function startStage(st) {
+			stage = st;
+			boss = getBossForStage(st);
+			var gen = makePuzzle(boss.holes);
+			solution = gen.solution;
+			puzzle = gen.puzzle.slice();
+			fixed = gen.puzzle.map(function (v) { return v !== 0; });
+			notes = Array.from({ length: 81 }, function () { return []; });
+			totalHoles = gen.holes;
+			remainHoles = gen.holes;
+			completedUnits = {};
+			combo = 0; maxCombo = 0; mistakes = 0; stageSec = 0;
+			weakNum = pickWeakNum();
+			selectedIdx = puzzle.indexOf(0);
+			setLog('🏰 进入地牢第 ' + st + ' 层，遭遇【' + boss.name + '】！优先寻找弱点数字「' + weakNum + '」可触发双倍打击！');
+			renderBoard();
+			syncUI();
+			saveGame();
+		}
+
+		function setLog(txt) { battleLog.textContent = txt; }
+
+		function spawnFloatDmg(targetEl, txt, col) {
+			var div = document.createElement('div');
+			div.className = 'float-dmg';
+			div.style.color = col || '#fde047';
+			div.textContent = txt;
+			targetEl.appendChild(div);
+			setTimeout(function () { div.remove(); }, 880);
+		}
+
+		function animateHit(isHeroAttack) {
+			var hSp = document.getElementById('heroSprite');
+			var bSp = document.getElementById('bossSprite');
+			if (isHeroAttack) {
+				hSp.classList.add('atk-right');
+				bSp.classList.remove('hurt'); void bSp.offsetWidth; bSp.classList.add('hurt');
+				setTimeout(function () { hSp.classList.remove('atk-right'); }, 170);
+			} else {
+				bSp.classList.add('atk-left');
+				hSp.classList.remove('hurt'); void hSp.offsetWidth; hSp.classList.add('hurt');
+				setTimeout(function () { bSp.classList.remove('atk-left'); }, 170);
+			}
+		}
+
+		function checkLevelUp() {
+			var leveled = false;
+			while (hero.exp >= hero.nextExp) {
+				hero.exp -= hero.nextExp;
+				hero.lv++;
+				hero.nextExp = Math.round(hero.nextExp * 1.35);
+				hero.maxHp += 25;
+				hero.hp = Math.min(hero.maxHp, hero.hp + 45);
+				hero.atk += 5;
+				hero.def += 2;
+				leveled = true;
+			}
+			if (leveled) {
+				spawnFloatDmg(document.getElementById('heroBox'), 'LEVEL UP! Lv.' + hero.lv, '#4ade80');
+			}
+		}
+
+		// 检查刚填入的格子是否完成了整行 / 整列 / 九宫格 -> 触发三倍暴击
+		function checkCompletedUnits(idx) {
+			var r = Math.floor(idx / 9), c = idx % 9;
+			var b = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+			var crits = [];
+			var flashCells = [];
+
+			if (!completedUnits['r' + r]) {
+				var okR = true;
+				for (var i = 0; i < 9; i++) if (puzzle[r * 9 + i] === 0) { okR = false; break; }
+				if (okR) {
+					completedUnits['r' + r] = true; crits.push('整行完成');
+					for (var i2 = 0; i2 < 9; i2++) flashCells.push(r * 9 + i2);
+				}
+			}
+			if (!completedUnits['c' + c]) {
+				var okC = true;
+				for (var j = 0; j < 9; j++) if (puzzle[j * 9 + c] === 0) { okC = false; break; }
+				if (okC) {
+					completedUnits['c' + c] = true; crits.push('整列完成');
+					for (var j2 = 0; j2 < 9; j2++) flashCells.push(j2 * 9 + c);
+				}
+			}
+			if (!completedUnits['b' + b]) {
+				var br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+				var okB = true;
+				for (var k = 0; k < 9; k++) if (puzzle[(br + Math.floor(k / 3)) * 9 + (bc + (k % 3))] === 0) { okB = false; break; }
+				if (okB) {
+					completedUnits['b' + b] = true; crits.push('九宫完成');
+					for (var k2 = 0; k2 < 9; k2++) flashCells.push((br + Math.floor(k2 / 3)) * 9 + (bc + (k2 % 3)));
+				}
+			}
+			return { names: crits, cells: flashCells };
+		}
+
+		function clearPeerNotes(idx, num) {
+			var r = Math.floor(idx / 9), c = idx % 9;
+			var br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+			for (var k = 0; k < 9; k++) {
+				var targets = [r * 9 + k, k * 9 + c, (br + Math.floor(k / 3)) * 9 + (bc + (k % 3))];
+				targets.forEach(function (ti) {
+					var pos = notes[ti].indexOf(num);
+					if (pos !== -1) notes[ti].splice(pos, 1);
+				});
+			}
+		}
+
+		function placeCorrect(idx, num, fromSkill) {
+			puzzle[idx] = num;
+			notes[idx] = [];
+			clearPeerNotes(idx, num);
+			remainHoles--;
+			combo++;
+			if (combo > maxCombo) maxCombo = combo;
+
+			var unitRes = checkCompletedUnits(idx);
+			var isCrit = unitRes.names.length > 0;
+			var isWeak = (num === weakNum);
+			var mult = (isCrit ? 3 : 1) * (isWeak ? 2 : 1);
+			var dmg = Math.round(hero.atk * (1 + Math.min(combo, 15) * 0.08) * mult);
+			var mpGain = fromSkill ? 0 : ((isCrit ? 20 : 8) + (isWeak ? 10 : 0));
+			var goldGain = (isCrit ? 20 : 4) + (isWeak ? 10 : 0);
+			hero.mp = Math.min(hero.maxMp, hero.mp + mpGain);
+			hero.gold += goldGain;
+			hero.exp += (isCrit ? 15 : 4) + (isWeak ? 6 : 0);
+
+			// 若弱点数字已全部填完，切换下一个弱点
+			if (isWeak) {
+				var cnt = 0;
+				for (var ci = 0; ci < 81; ci++) if (puzzle[ci] === weakNum) cnt++;
+				if (cnt >= 9) weakNum = pickWeakNum();
+			}
+
+			if (isCrit) {
+				hero.hp = Math.min(hero.maxHp, hero.hp + 12);
+				SFX.crit();
+				spawnFloatDmg(document.getElementById('bossBox'), '⚡ 暴击 -' + dmg, '#fde047');
+				setLog('⚡ ' + unitRes.names.join(' + ') + (isWeak ? ' + 弱点命中' : '') + '！暴击伤害 ' + dmg + '，回复 12 HP、+' + goldGain + ' 金币！');
+			} else if (isWeak) {
+				SFX.crit();
+				spawnFloatDmg(document.getElementById('bossBox'), '🎯 弱点 -' + dmg, '#fbbf24');
+				setLog('🎯 命中 Boss 弱点数字 ' + num + '！双倍伤害 ' + dmg + '，额外回蓝 +' + mpGain + ' MP、+' + goldGain + ' 金币！');
+			} else {
+				SFX.slash(combo);
+				spawnFloatDmg(document.getElementById('bossBox'), '-' + dmg, '#38bdf8');
+				setLog('⚔️ 填入 ' + num + ' 命中【' + boss.name + '】！造成 ' + dmg + ' 伤害（' + combo + ' 连击）');
+			}
+			animateHit(true);
+			checkLevelUp();
+			renderBoard(unitRes.cells);
+			syncUI();
+			saveGame();
+
+			if (remainHoles <= 0) {
+				setTimeout(handleStageClear, 420);
+			}
+		}
+
+		function inputNumber(num) {
+			if (modal.classList.contains('show') || selectedIdx < 0 || fixed[selectedIdx] || puzzle[selectedIdx] !== 0) return;
+
+			if (noteMode) {
+				var arr = notes[selectedIdx];
+				var p = arr.indexOf(num);
+				if (p === -1) { arr.push(num); arr.sort(); }
+				else arr.splice(p, 1);
+				renderBoard();
+				saveGame();
+				return;
+			}
+
+			if (solution[selectedIdx] === num) {
+				placeCorrect(selectedIdx, num, false);
+			} else {
+				// 填错 -> 怪物反击！
+				var cellEl = boardGridEl.children[selectedIdx];
+				if (cellEl) {
+					cellEl.textContent = num;
+					cellEl.classList.add('wrong');
+					setTimeout(function () { renderBoard(); }, 460);
+				}
+				if (hero.shield > 0) {
+					hero.shield--;
+					SFX.shield();
+					spawnFloatDmg(document.getElementById('heroBox'), '🛡️ 圣盾抵挡!', '#67e8f9');
+					setLog('🛡️ 填错了数字 ' + num + '，但【圣盾护体】帮你完全抵挡了反击伤害并保住了连击！');
+				} else {
+					combo = 0;
+					mistakes++;
+					var dmg = Math.max(5, boss.atk - hero.def);
+					hero.hp = Math.max(0, hero.hp - dmg);
+					SFX.hurt();
+					animateHit(false);
+					spawnFloatDmg(document.getElementById('heroBox'), '-' + dmg + ' HP', '#f87171');
+					setLog('💥 填入 ' + num + ' 错误！【' + boss.name + '】反击造成 ' + dmg + ' 点伤害，连击中断！');
+					if (hero.hp <= 0) {
+						SFX.die();
+						openDefeatModal();
+					}
+				}
+				syncUI();
+				saveGame();
+			}
+		}
+
+		// ==================== RPG 技能 ====================
+		function findEmptyTarget(preferSelected) {
+			if (preferSelected && selectedIdx >= 0 && puzzle[selectedIdx] === 0) return selectedIdx;
+			var empties = [];
+			for (var i = 0; i < 81; i++) if (puzzle[i] === 0) empties.push(i);
+			if (!empties.length) return -1;
+			return empties[Math.floor(Math.random() * empties.length)];
+		}
+
+		document.getElementById('skHint').addEventListener('click', function () {
+			if (hero.mp < 30 || remainHoles <= 0) return;
+			var idx = findEmptyTarget(true);
+			if (idx < 0) return;
+			hero.mp -= 30;
+			selectedIdx = idx;
+			SFX.skill();
+			placeCorrect(idx, solution[idx], true);
+		});
+
+		document.getElementById('skShield').addEventListener('click', function () {
+			if (hero.mp < 25) return;
+			hero.mp -= 25;
+			hero.shield++;
+			SFX.shield();
+			spawnFloatDmg(document.getElementById('heroBox'), '🛡️ 圣盾 +1', '#67e8f9');
+			setLog('🛡️ 释放【圣盾护体】！当前拥有 ' + hero.shield + ' 层护盾，可抵挡填错反击。');
+			syncUI(); saveGame();
+		});
+
+		document.getElementById('skBolt').addEventListener('click', function () {
+			if (hero.mp < 55 || remainHoles <= 0) return;
+			hero.mp -= 55;
+			SFX.crit();
+			var count = Math.min(2, remainHoles);
+			for (var k = 0; k < count; k++) {
+				var idx = findEmptyTarget(k === 0);
+				if (idx >= 0) {
+					selectedIdx = idx;
+					placeCorrect(idx, solution[idx], true);
+				}
+			}
+		});
+
+		function drinkPotion() {
+			if (modal.classList.contains('show')) return;
+			if ((hero.potions || 0) <= 0 || hero.hp >= hero.maxHp) return;
+			hero.potions--;
+			var heal = Math.min(hero.maxHp - hero.hp, 60);
+			hero.hp += heal;
+			SFX.shield();
+			spawnFloatDmg(document.getElementById('heroBox'), '🧪 +' + heal + ' HP', '#4ade80');
+			setLog('🧪 饮下治疗药水，恢复 ' + heal + ' 点生命值！（剩余 ' + hero.potions + ' 瓶）');
+			syncUI(); saveGame();
+		}
+		drinkPotBtn.addEventListener('click', drinkPotion);
+
+		function fillAutoCandidates() {
+			var filled = 0;
+			for (var i = 0; i < 81; i++) {
+				if (puzzle[i] !== 0) continue;
+				var r = Math.floor(i / 9), c = i % 9;
+				var br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+				var used = {};
+				for (var k = 0; k < 9; k++) {
+					used[puzzle[r * 9 + k]] = true;
+					used[puzzle[k * 9 + c]] = true;
+					used[puzzle[(br + Math.floor(k / 3)) * 9 + (bc + (k % 3))]] = true;
+				}
+				var cands = [];
+				for (var n = 1; n <= 9; n++) if (!used[n]) cands.push(n);
+				notes[i] = cands;
+				filled++;
+			}
+			SFX.skill();
+			setLog('📝 已为全部 ' + filled + ' 个空格自动标出合法候选数字！');
+			renderBoard(); saveGame();
+		}
+		document.getElementById('autoNoteBtn').addEventListener('click', fillAutoCandidates);
+
+		// ==================== 营地商店与过关/战败弹窗 ====================
+		function openModal(title, html) {
+			modalTitle.textContent = title;
+			modalBody.innerHTML = html;
+			modal.classList.add('show');
+		}
+		function closeModal() { modal.classList.remove('show'); }
+
+		function openCampShop(isBetweenStage, clearSummaryHtml) {
+			function renderShop() {
+				var swCost = 45 + upgradeLevels.sword * 35;
+				var arCost = 45 + upgradeLevels.armor * 35;
+				var chCost = 55 + upgradeLevels.chalice * 40;
+				var potCost = 35;
+				var html = (clearSummaryHtml || '') +
+					'<p style="font-size:13px;color:#cbd5e1;margin-bottom:12px;">持有金币：<b style="color:#fde047;font-size:15px;">🪙 ' + hero.gold + '</b> · 随身药水：<b style="color:#86efac;">🧪 ×' + (hero.potions || 0) + '</b></p>';
+				html += '<button class="shop-item" data-up="pot" ' + (hero.gold < potCost ? 'disabled' : '') + '><div>🧪 随身治疗药水 +1<small>战斗中随时按 H 饮用回复 60 HP</small></div><span style="color:#fde047;">' + potCost + ' G</span></button>';
+				html += '<button class="shop-item" data-up="sword" ' + (hero.gold < swCost ? 'disabled' : '') + '><div>⚔ 锻造长剑 Lv.' + (upgradeLevels.sword + 1) + '<small>永久攻击力 +6</small></div><span style="color:#fde047;">' + swCost + ' G</span></button>';
+				html += '<button class="shop-item" data-up="armor" ' + (hero.gold < arCost ? 'disabled' : '') + '><div>🛡️ 强化护甲 Lv.' + (upgradeLevels.armor + 1) + '<small>永久防御力 +3（显著降低填错反击伤害）</small></div><span style="color:#fde047;">' + arCost + ' G</span></button>';
+				html += '<button class="shop-item" data-up="chalice" ' + (hero.gold < chCost ? 'disabled' : '') + '><div>❤️ 生命圣杯 Lv.' + (upgradeLevels.chalice + 1) + '<small>最大生命值 +30 并回复 30 HP</small></div><span style="color:#fde047;">' + chCost + ' G</span></button>';
+				if (isBetweenStage) {
+					html += '<div style="text-align:center;margin-top:14px;"><button type="button" class="primary-btn" id="goNextStage">⚔️ 挑战第 ' + (stage + 1) + ' 层 →</button></div>';
+				}
+				openModal(isBetweenStage ? '🎉 击败【' + boss.name + '】· 营地整备' : '⛺ 营地铁匠铺', html);
+
+				modalBody.querySelectorAll('[data-up]').forEach(function (btn) {
+					btn.addEventListener('click', function () {
+						var k = btn.getAttribute('data-up');
+						if (k === 'pot' && hero.gold >= potCost) {
+							hero.gold -= potCost; hero.potions = (hero.potions || 0) + 1;
+						} else if (k === 'sword' && hero.gold >= swCost) {
+							hero.gold -= swCost; upgradeLevels.sword++; hero.atk += 6;
+						} else if (k === 'armor' && hero.gold >= arCost) {
+							hero.gold -= arCost; upgradeLevels.armor++; hero.def += 3;
+						} else if (k === 'chalice' && hero.gold >= chCost) {
+							hero.gold -= chCost; upgradeLevels.chalice++; hero.maxHp += 30; hero.hp += 30;
+						} else return;
+						SFX.buy(); syncUI(); saveGame(); renderShop();
+					});
+				});
+				var nextBtn = document.getElementById('goNextStage');
+				if (nextBtn) {
+					nextBtn.addEventListener('click', function () { closeModal(); startStage(stage + 1); });
+				}
+			}
+			renderShop();
+		}
+
+		function handleStageClear() {
+			SFX.win();
+			var perfect = (mistakes === 0);
+			var bonusGold = perfect ? Math.round(boss.gold * 0.5) : 0;
+			hero.gold += boss.gold + bonusGold;
+			hero.exp += boss.exp;
+			hero.hp = Math.min(hero.maxHp, hero.hp + 30);
+			hero.mp = Math.min(hero.maxMp, hero.mp + 30);
+			if (perfect) hero.potions = (hero.potions || 0) + 1;
+			checkLevelUp();
+			syncUI(); saveGame();
+			var summary =
+				'<div style="background:rgba(168,85,247,0.16);border:1px solid rgba(192,132,252,0.35);border-radius:10px;padding:9px 11px;margin-bottom:12px;font-size:12px;line-height:1.6;color:#e9d5ff;">' +
+				'⏱ 用时 <b>' + formatTime(stageSec) + '</b> · 最高 <b>' + maxCombo + '</b> 连击 · 失误 <b>' + mistakes + '</b> 次<br>' +
+				'💰 战利品：<b>+' + (boss.gold + bonusGold) + ' 金币</b>、<b>+' + boss.exp + ' 经验</b>' +
+				(perfect ? ' · <b style="color:#4ade80;">🏆 无伤完美通关（额外 +50% 金币 & 赠药水 +1）！</b>' : '') +
+				'</div>';
+			openCampShop(true, summary);
+		}
+
+		function openDefeatModal() {
+			openModal('💀 勇者力竭倒下',
+				'<div style="text-align:center;">' +
+				'<p style="font-size:13.5px;color:#fecaca;line-height:1.7;margin-bottom:16px;">你在地牢第 <b>' + stage + '</b> 层倒在了【' + boss.name + '】的反击之下！<br>已到达等级：<b>Lv.' + hero.lv + '</b></p>' +
+				'<div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">' +
+				'<button type="button" class="primary-btn" id="reviveBtn">💖 满血重试本层</button>' +
+				'<button type="button" class="top-btn" id="fullRestartBtn" style="height:40px;padding:0 18px;">从第 1 层重来</button>' +
+				'</div></div>'
+			);
+			document.getElementById('reviveBtn').addEventListener('click', function () {
+				hero.hp = hero.maxHp; hero.mp = Math.max(hero.mp, 40);
+				closeModal(); startStage(stage);
+			});
+			document.getElementById('fullRestartBtn').addEventListener('click', startNewAdventure);
+		}
+
+		// ==================== 棋盘与 UI 渲染 ====================
+		function renderBoard(flashCells) {
+			var flashSet = {};
+			if (flashCells) flashCells.forEach(function (i) { flashSet[i] = true; });
+
+			var selVal = (fastMode && lockedNum) ? lockedNum : ((selectedIdx >= 0 && puzzle[selectedIdx] !== 0) ? puzzle[selectedIdx] : 0);
+			var sr = selectedIdx >= 0 ? Math.floor(selectedIdx / 9) : -1;
+			var sc = selectedIdx >= 0 ? selectedIdx % 9 : -1;
+			var sb = selectedIdx >= 0 ? Math.floor(sr / 3) * 3 + Math.floor(sc / 3) : -1;
+
+			boardGridEl.innerHTML = '';
+			for (var i = 0; i < 81; i++) {
+				var r = Math.floor(i / 9), c = i % 9;
+				var b = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+				var div = document.createElement('div');
+				var cls = 'cell';
+				if (c === 2 || c === 5) cls += ' b-right';
+				if (r === 2 || r === 5) cls += ' b-bottom';
+				if (fixed[i]) cls += ' given';
+				else if (puzzle[i] !== 0) cls += ' filled';
+				if (i === selectedIdx) cls += ' selected';
+				else if (selVal && puzzle[i] === selVal) cls += ' same-num';
+				else if (selectedIdx >= 0 && (r === sr || c === sc || b === sb)) cls += ' peer';
+				if (flashSet[i]) cls += ' crit-flash';
+				div.className = cls;
+
+				if (puzzle[i] !== 0) {
+					div.textContent = puzzle[i];
+				} else if (notes[i].length > 0) {
+					var ng = document.createElement('div');
+					ng.className = 'notes-grid';
+					for (var n = 1; n <= 9; n++) {
+						var sp = document.createElement('span');
+						sp.textContent = notes[i].indexOf(n) !== -1 ? n : '';
+						ng.appendChild(sp);
+					}
+					div.appendChild(ng);
+				}
+
+				(function (idx) {
+					div.addEventListener('click', function () {
+						selectedIdx = idx;
+						if (fastMode && lockedNum > 0 && puzzle[idx] === 0 && !fixed[idx]) {
+							inputNumber(lockedNum);
+						} else {
+							renderBoard();
+						}
+					});
+				})(i);
+				boardGridEl.appendChild(div);
+			}
+			renderNumPad();
+		}
+
+		function renderNumPad() {
+			var counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+			for (var i = 0; i < 81; i++) if (puzzle[i] > 0) counts[puzzle[i]]++;
+			if (fastMode && lockedNum && counts[lockedNum] >= 9) lockedNum = 0;
+			numPadEl.innerHTML = '';
+			for (var n = 1; n <= 9; n++) {
+				var rem = 9 - counts[n];
+				var btn = document.createElement('button');
+				btn.type = 'button';
+				var cls = 'num-btn';
+				if (fastMode && lockedNum === n) cls += ' locked';
+				if (n === weakNum && rem > 0) cls += ' weak-num';
+				btn.className = cls;
+				btn.disabled = rem <= 0;
+				btn.innerHTML = '<strong>' + n + '</strong><span>' + (rem > 0 ? (n === weakNum ? '🎯剩' + rem : '剩' + rem) : '✓') + '</span>';
+				(function (num) {
+					btn.addEventListener('click', function () {
+						if (fastMode) {
+							lockedNum = (lockedNum === num) ? 0 : num;
+							renderBoard();
+						} else {
+							inputNumber(num);
+						}
+					});
+				})(n);
+				numPadEl.appendChild(btn);
+			}
+		}
+
+		function syncUI() {
+			document.getElementById('stageEl').textContent = '🏰 地牢第 ' + stage + ' 层';
+			document.getElementById('diffEl').textContent = boss.diff + ' · 剩 ' + remainHoles + ' 格';
+			document.getElementById('heroLvEl').textContent = 'Lv.' + hero.lv;
+			document.getElementById('atkInline').textContent = hero.atk;
+			document.getElementById('defInline').textContent = hero.def;
+			document.getElementById('heroHpBar').style.width = Math.max(0, Math.min(100, (hero.hp / hero.maxHp) * 100)) + '%';
+			document.getElementById('heroHpTxt').textContent = 'HP ' + hero.hp + ' / ' + hero.maxHp;
+			document.getElementById('heroMpBar').style.width = Math.max(0, Math.min(100, (hero.mp / hero.maxMp) * 100)) + '%';
+			document.getElementById('heroMpTxt').textContent = 'MP ' + hero.mp + ' / ' + hero.maxMp;
+
+			var shieldTag = document.getElementById('shieldTag');
+			if (hero.shield > 0) { shieldTag.style.display = 'inline-block'; shieldTag.textContent = '🛡️ ×' + hero.shield; }
+			else shieldTag.style.display = 'none';
+
+			document.getElementById('bossSprite').textContent = boss.ico;
+			document.getElementById('bossName').textContent = boss.name;
+			document.getElementById('bossAtkEl').textContent = boss.atk;
+			document.getElementById('weakNumEl').textContent = weakNum ? ('🎯 弱点: ' + weakNum) : '🎯 已击破';
+			var bossPct = totalHoles > 0 ? (remainHoles / totalHoles) * 100 : 0;
+			document.getElementById('bossHpBar').style.width = Math.max(0, bossPct) + '%';
+			document.getElementById('bossHpTxt').textContent = 'Boss HP ' + remainHoles + ' / ' + totalHoles;
+
+			document.getElementById('comboEl').textContent = combo + ' 连击';
+			document.getElementById('timerEl').textContent = formatTime(stageSec);
+			document.getElementById('mistakeEl').textContent = mistakes;
+			document.getElementById('maxComboEl').textContent = maxCombo;
+			document.getElementById('goldEl').textContent = hero.gold;
+			document.getElementById('expEl').textContent = hero.exp + '/' + hero.nextExp;
+			document.getElementById('atkEl').textContent = hero.atk;
+			document.getElementById('defEl').textContent = hero.def;
+
+			var pots = hero.potions || 0;
+			document.getElementById('potCountEl').textContent = pots;
+			drinkPotBtn.disabled = pots <= 0 || hero.hp >= hero.maxHp;
+
+			document.getElementById('skHint').disabled = hero.mp < 30 || remainHoles <= 0;
+			document.getElementById('skShield').disabled = hero.mp < 25;
+			document.getElementById('skBolt').disabled = hero.mp < 55 || remainHoles <= 0;
+		}
+
+		// 每秒计时器
+		setInterval(function () {
+			if (hero && hero.hp > 0 && remainHoles > 0 && !modal.classList.contains('show')) {
+				stageSec++;
+				document.getElementById('timerEl').textContent = formatTime(stageSec);
+			}
+		}, 1000);
+
+		// ==================== 交互事件 ====================
+		noteModeBtn.addEventListener('click', function () {
+			noteMode = !noteMode;
+			noteModeBtn.textContent = noteMode ? '✏️ 笔记: 开 (N)' : '✏️ 笔记: 关 (N)';
+			noteModeBtn.classList.toggle('active', noteMode);
+		});
+		fastModeBtn.addEventListener('click', function () {
+			fastMode = !fastMode;
+			if (!fastMode) lockedNum = 0;
+			fastModeBtn.textContent = fastMode ? '⚡ 连填: 开 (F)' : '⚡ 连填: 关 (F)';
+			fastModeBtn.classList.toggle('active', fastMode);
+			renderBoard();
+		});
+		document.getElementById('eraseBtn').addEventListener('click', function () {
+			if (selectedIdx >= 0 && puzzle[selectedIdx] === 0) {
+				notes[selectedIdx] = [];
+				renderBoard(); saveGame();
+			}
+		});
+		document.getElementById('shopBtn').addEventListener('click', function () { openCampShop(false); });
+		document.getElementById('modalClose').addEventListener('click', closeModal);
+		modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+		document.getElementById('newRunBtn').addEventListener('click', function () {
+			if (confirm('确定放弃当前进度，从第 1 层重新开始冒险吗？')) startNewAdventure();
+			this.blur();
+		});
+		soundBtn.addEventListener('click', function () {
+			soundOn = !soundOn;
+			soundBtn.textContent = soundOn ? '🔊 音效' : '🔇 静音';
+			soundBtn.classList.toggle('on', soundOn);
+			this.blur();
+		});
+
+		window.addEventListener('keydown', function (e) {
+			if (modal.classList.contains('show')) { if (e.key === 'Escape') closeModal(); return; }
+			if (e.key >= '1' && e.key <= '9') {
+				var n = parseInt(e.key, 10);
+				if (fastMode) { lockedNum = n; renderBoard(); } else inputNumber(n);
+				return;
+			}
+			if (e.key === 'n' || e.key === 'N') { noteModeBtn.click(); return; }
+			if (e.key === 'f' || e.key === 'F') { fastModeBtn.click(); return; }
+			if (e.key === 'q' || e.key === 'Q') { document.getElementById('skHint').click(); return; }
+			if (e.key === 'e' || e.key === 'E') { document.getElementById('skShield').click(); return; }
+			if (e.key === 'r' || e.key === 'R') { document.getElementById('skBolt').click(); return; }
+			if (e.key === 'h' || e.key === 'H') { drinkPotion(); return; }
+			if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
+				if (selectedIdx >= 0 && puzzle[selectedIdx] === 0) { notes[selectedIdx] = []; renderBoard(); saveGame(); }
+				return;
+			}
+			if (selectedIdx < 0) selectedIdx = 0;
+			var r = Math.floor(selectedIdx / 9), c = selectedIdx % 9;
+			if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); selectedIdx = ((r + 8) % 9) * 9 + c; renderBoard(); }
+			else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); selectedIdx = ((r + 1) % 9) * 9 + c; renderBoard(); }
+			else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); selectedIdx = r * 9 + ((c + 8) % 9); renderBoard(); }
+			else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); selectedIdx = r * 9 + ((c + 1) % 9); renderBoard(); }
+		});
+
+		// 启动：自动恢复存档或开启新冒险
+		var loaded = false;
+		try {
+			var raw = localStorage.getItem(SAVE_KEY);
+			if (raw) {
+				var d = JSON.parse(raw);
+				if (d && d.hero && d.puzzle && d.puzzle.length === 81 && d.hero.hp > 0) {
+					hero = d.hero; stage = d.stage; boss = d.boss;
+					if (typeof hero.potions !== 'number') hero.potions = 1;
+					puzzle = d.puzzle; solution = d.solution; fixed = d.fixed;
+					notes = d.notes || Array.from({ length: 81 }, function () { return []; });
+					combo = d.combo || 0; maxCombo = d.maxCombo || combo;
+					mistakes = d.mistakes || 0; stageSec = d.stageSec || 0;
+					weakNum = d.weakNum || pickWeakNum();
+					totalHoles = d.totalHoles; remainHoles = d.remainHoles;
+					completedUnits = d.completedUnits || {}; upgradeLevels = d.upgradeLevels || { sword: 0, armor: 0, chalice: 0 };
+					selectedIdx = puzzle.indexOf(0);
+					renderBoard(); syncUI();
+					setLog('📂 已恢复地牢第 ' + stage + ' 层进度，继续对抗【' + boss.name + '】！');
+					loaded = true;
+				}
+			}
+		} catch (e) {}
+		if (!loaded) startNewAdventure();
+	})();
+	</script>
+
+	<footer class="site-copyright" style="width:100%;text-align:center;padding:12px 16px 16px;font-size:12px;line-height:1.5;color:inherit;opacity:0.65;flex-shrink:0;">© 2026 <a href="https://hik.win" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none;">hik.win</a> · 版权所有</footer>
+</body>
+</html>

@@ -22,6 +22,7 @@ import { FileBrowser } from '@fizz/agent-kit/features/file-browser/file-browser'
 import { useFileBrowser } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { createSftpBrowserSource } from '@fizz/agent-kit/features/sftp/sftp-browser-source'
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
 import type { SshHostConfig } from '@fizz/contracts/types'
 
@@ -41,7 +42,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
     [host.id, host.name, host.username, host.host, host.port]
   )
   const browser = useFileBrowser(source)
-  const [previewEntry, setPreviewEntry] = useState<BrowserEntry | null>(null)
+  const [previewEntry, setPreviewEntry] = useState<(BrowserEntry & { selectedOpener?: PluginFileOpenerView }) | null>(null)
 
   /** 本主机有上传在跑：顶住「同一台主机不要并发刷连接」 */
   const uploading = useAgentStore((s) =>
@@ -74,7 +75,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
         browser={browser}
         loadingText="正在连接…"
         uploadDisabled={browser.loading || Boolean(browser.error) || uploading}
-        onOpenFile={setPreviewEntry}
+        onOpenFile={(entry, selectedOpener) => setPreviewEntry({ ...entry, selectedOpener })}
         toolbarExtra={
           <ToolButton
             icon={<FolderSearch className="size-4" />}
@@ -97,6 +98,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
       />
 
       <FilePreviewDialog
+        selectedOpener={previewEntry?.selectedOpener}
         key={source.key}
         entry={previewEntry}
         source={source.preview}

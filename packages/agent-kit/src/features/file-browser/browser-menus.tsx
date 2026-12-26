@@ -46,6 +46,7 @@ export interface ItemMenuProps {
   /** 在终端中打开该目录（文件夹右键） */
   onOpenInTerminal?: () => void
   onPreview?: () => void
+  onOpenWith?: () => void
   onEdit?: () => void
   onRename?: () => void
   onCopy?: () => void
@@ -68,6 +69,7 @@ export function ItemMenuItems({
   onOpen,
   onOpenInTerminal,
   onPreview,
+  onOpenWith,
   onEdit,
   onRename,
   onCopy,
@@ -114,6 +116,9 @@ export function ItemMenuItems({
           预览
         </ContextMenuItem>
       ) : null}
+      {!entry.isDir && !many && onOpenWith && <ContextMenuItem onSelect={onOpenWith}>
+        <FolderOpen className="size-3.5" />{t('打开方式…')}
+      </ContextMenuItem>}
       {hasEditSection ? (
         <ContextMenuItem onSelect={onEdit}>
           <FilePenLine className="size-3.5" />

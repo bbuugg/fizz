@@ -28,6 +28,7 @@ import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser
 import { createLocalBrowserSource } from '@fizz/agent-kit/features/file-manager/local-browser-source'
 import { useTrash } from '@fizz/agent-kit/features/file-manager/use-trash'
 import { TrashView } from '@fizz/agent-kit/features/file-manager/trash-view'
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
 import {
   FileEditorDialog,
@@ -55,7 +56,7 @@ export function FileManagerPanel(): React.JSX.Element {
   const [mode, setMode] = useState<'files' | 'trash'>('files')
   const trash = useTrash(mode === 'trash')
 
-  const [previewEntry, setPreviewEntry] = useState<BrowserEntry | null>(null)
+  const [previewEntry, setPreviewEntry] = useState<(BrowserEntry & { selectedOpener?: PluginFileOpenerView }) | null>(null)
   const [editorTarget, setEditorTarget] = useState<FileEditorTarget | null>(null)
   const draftSeq = useRef(0)
 
@@ -83,7 +84,7 @@ export function FileManagerPanel(): React.JSX.Element {
       <FileBrowser
         browser={browser}
         uploadDisabled={browser.loading}
-        onOpenFile={setPreviewEntry}
+        onOpenFile={(entry, selectedOpener) => setPreviewEntry({ ...entry, selectedOpener })}
         onEdit={(entry) => setEditorTarget({ kind: 'file', entry })}
         onOpenInTerminal={(dir) => {
           openLocalTerminalTab({ cwd: dir, shellId: terminalShellId })
@@ -112,6 +113,7 @@ export function FileManagerPanel(): React.JSX.Element {
       />
 
       <FilePreviewDialog
+        selectedOpener={previewEntry?.selectedOpener}
         entry={previewEntry}
         onClose={() => setPreviewEntry(null)}
         onEdit={(target) => {

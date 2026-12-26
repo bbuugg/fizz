@@ -10,6 +10,8 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { FileOpenerPreference } from '@fizz/contracts'
+import { getFileOpenerDefaults, pruneFileOpenerDefaults, subscribeFileOpenerDefaults, useFileOpenerDefaults } from './file-opener-prefs'
 
 /** 取扩展名（小写、不含点；无扩展名返回空串） */
 export function openerExtensionOf(fileNameOrPath: string): string {
@@ -20,15 +22,22 @@ export function openerExtensionOf(fileNameOrPath: string): string {
 }
 
 /**
- * 为文件挑一个打开器：扩展名大小写无关；多个命中时 `priority` 大者优先，
+ * 为文件挑一个打开器：扩展名大小写无关；有效的临时选择 > 用户显式默认 > priority；
  * 同优先级保持入参顺序（服务端已按 priority 降序 + 插件名稳定排序）。
  */
 export function findFileOpener(
   fileNameOrPath: string,
-  openers: readonly PluginFileOpenerView[]
+  openers: readonly PluginFileOpenerView[],
+  selection?: FileOpenerPreference
 ): PluginFileOpenerView | undefined {
   const ext = openerExtensionOf(fileNameOrPath)
   if (!ext || !openers.length) return undefined
+  const matches = matchingFileOpeners(fileNameOrPath, openers)
+  for (const pref of [selection, getFileOpenerDefaults()[ext]]) {
+    if (!pref) continue
+    const selected = matches.find(o => o.pluginId === pref.pluginId && o.id === pref.id)
+    if (selected) return selected
+  }
   let best: PluginFileOpenerView | undefined
   for (const item of openers) {
     const matched = item.extensions.some((e) => e.toLowerCase() === ext)
@@ -38,22 +47,33 @@ export function findFileOpener(
   return best
 }
 
+/** 列出全部命中项，供打开方式选择器使用。 */
+export function matchingFileOpeners(path: string, openers: readonly PluginFileOpenerView[] = getFileOpeners()): PluginFileOpenerView[] {
+  const ext = openerExtensionOf(path)
+  return ext ? openers.filter(o => o.extensions.some(e => e.toLowerCase() === ext)) : []
+}
+
 /** 只认最终胜出的打开器，避免低优先级预览抢走另一个插件的文件。 */
 export function findFilePreview(
   path: string,
-  openers: readonly PluginFileOpenerView[] = getFileOpeners()
+  openers: readonly PluginFileOpenerView[] = getFileOpeners(),
+  selection?: FileOpenerPreference
 ): PluginFileOpenerView | undefined {
-  const opener = findFileOpener(path, openers)
+  const opener = findFileOpener(path, openers, selection)
   return opener?.preview ? opener : undefined
 }
 
 let current: readonly PluginFileOpenerView[] = []
+let loaded = false
 const listeners = new Set<() => void>()
 
 export function setFileOpeners(openers: readonly PluginFileOpenerView[] | undefined): void {
   const next = Array.isArray(openers) ? openers : []
-  if (next.length === current.length && next.every((item, i) => item === current[i])) return
+  loaded = Array.isArray(openers)
+  const unchanged = next.length === current.length && next.every((item, i) => item === current[i])
   current = next
+  if (loaded) pruneFileOpenerDefaults(next)
+  if (unchanged) return
   for (const listener of listeners) listener()
 }
 
@@ -68,10 +88,16 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
+subscribeFileOpenerDefaults(() => {
+  if (loaded) pruneFileOpenerDefaults(current)
+  for (const listener of listeners) listener()
+})
+
 function snapshot(): readonly PluginFileOpenerView[] {
   return current
 }
 
 export function useFileOpeners(): readonly PluginFileOpenerView[] {
+  useFileOpenerDefaults()
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }

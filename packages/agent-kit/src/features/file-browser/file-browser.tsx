@@ -9,6 +9,9 @@
  * 通用弹窗（新建 / 改名 / 删除确认 / 属性 / 压缩 / 解压 / 远程下载）也在这里，避免两个
  * 面板各写一套文案与按钮。
  */
+import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import { OpenWithDialog } from '@fizz/agent-kit/features/files/OpenWithDialog'
+import { matchingFileOpeners, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { useId, useMemo, useRef, useState } from 'react'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { Label } from '@fizz/ui/label'
@@ -60,7 +63,7 @@ export interface FileBrowserProps {
   title?: React.ReactNode
   loadingText?: string
   /** 双击文件（预览） */
-  onOpenFile?: (entry: BrowserEntry) => void
+  onOpenFile?: (entry: BrowserEntry, opener?: PluginFileOpenerView) => void
   /** 右键「编辑」 */
   onEdit?: (entry: BrowserEntry) => void
   /** 目录右键 / 空白处的「在终端中打开」：传该目录的绝对路径 */
@@ -101,6 +104,7 @@ export function FileBrowser({
   uploadDisabled
 }: FileBrowserProps): React.JSX.Element {
   const { source, entries, selected } = browser
+  const fileOpeners = useFileOpeners()
   const confirmDownload = useConfirm()
   const t = useT()
   const selectedEntries = useMemo(
@@ -112,6 +116,7 @@ export function FileBrowser({
   const canTrash = source.canTrash === true
   const permanentId = useId()
 
+  const [openWithEntry, setOpenWithEntry] = useState<{ entry: BrowserEntry; sourceKey: string } | null>(null)
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null)
   const [confirm, setConfirm] = useState<ConfirmState>(null)
   const [propsEntry, setPropsEntry] = useState<BrowserEntry | null>(null)
@@ -166,6 +171,8 @@ export function FileBrowser({
           ? () => onOpenInTerminal(entry.path)
           : undefined
       }
+      onOpenWith={!entry.isDir && !linkKind(entry) && onOpenFile && matchingFileOpeners(entry.name, fileOpeners).some(o => o.preview)
+        ? () => setOpenWithEntry({ entry, sourceKey: source.key }) : undefined}
       onPreview={
         !entry.isDir && !linkKind(entry) && onOpenFile ? () => onOpenFile(entry) : undefined
       }
@@ -371,6 +378,10 @@ export function FileBrowser({
         blankMenu={renderBlankMenu()}
       />
 
+      {openWithEntry && openWithEntry.sourceKey === source.key && <OpenWithDialog key={openWithEntry.entry.path} path={openWithEntry.entry.path} previewOnly
+        onClose={() => setOpenWithEntry(null)}
+        onChoose={opener => { setOpenWithEntry(null); onOpenFile?.(openWithEntry.entry, opener) }}
+      />}
       <BrowserContent
         browser={browser}
         loadingText={loadingText}

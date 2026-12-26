@@ -24,6 +24,16 @@ import {
 } from './prefs'
 
 describe('normalizePrefsPatch（写入口）', () => {
+  it('默认打开方式只同步显式合法映射；非法 JSON 不覆盖原配置', () => {
+    const key = 'fizz.web.fileOpenerDefaults'
+    expect(DEFAULT_PREFS[key]).toBe('{}')
+    expect(normalizePrefsPatch({ [key]: '{' })).toEqual({})
+    expect(normalizePrefsPatch({ [key]: [] })).toEqual({})
+    const raw = '{"pdf":{"pluginId":"pdf-reader","id":"preview","ignored":true},"__proto__":{"pluginId":"bad","id":"bad"},"bad.ext":{"pluginId":"bad","id":"bad"},"txt":{"pluginId":3,"id":"bad"}}'
+    expect(JSON.parse(normalizePref(key, raw))).toEqual({ pdf: { pluginId: 'pdf-reader', id: 'preview' } })
+    expect(normalizePrefsPatch({ [key]: '{}' })).toEqual({ [key]: '{}' })
+  })
+
   it('通知音量夹在 0–100，只同步合法的音效选项，不同步自定义文件', () => {
     expect(normalizePrefsPatch({
       'fizz.web.notifyVolume': -1,

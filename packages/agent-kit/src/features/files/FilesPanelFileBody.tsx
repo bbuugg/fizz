@@ -148,6 +148,7 @@ export function FilesPanelFileBody({
         编辑区压矮。格式化仍可用右键菜单里的「格式化文档」（Monaco 自带）。
       */}
       <FileContentView
+        selectedOpener={activeTab.selectedOpener}
         fileName={fileName ?? activeTab.path.split('/').pop() ?? ''}
         path={activeTab.path}
         kind={activeTab.kind}
