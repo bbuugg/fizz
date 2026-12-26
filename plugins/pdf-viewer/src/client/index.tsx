@@ -10,7 +10,7 @@
  * 交给 `pdfjs-dist`（打包进本插件单文件 bundle）在 `<canvas>` 上分页渲染：
  * - worker 源码、CMap（CJK 等字符映射）与标准字体全部内联（见 `pdf-assets-plugin.mjs`），
  *   运行时不需要任何外部资源 URL，也不依赖 Edge/Electron 是否启用内置 PDF 查看器；
- * - 支持上一页 / 下一页 / 页码跳转、缩放、适应宽度、重新读取与下载。
+ * - 支持单页 / 纵向连续阅读、上一页 / 下一页 / 页码跳转、缩放、适应宽度、重新读取与下载。
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -30,13 +30,14 @@ import { Input } from '@fizz/ui/input'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type {
   PDFDocumentLoadingTask,
-  PDFDocumentProxy,
-  RenderTask
+  PDFDocumentProxy
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerCode from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?raw'
 import { cmaps, standardFonts } from 'virtual:pdfjs-assets'
 import type { PluginClientRenderContext } from '@fizz/agent-kit/features/plugins/plugin-client'
 import { messages } from '../locales'
+import { PdfPage } from './PdfPage'
+import { pageAtOffset } from './page-layout'
 
 /** 前端 bundle 导出词典：宿主据此按 pluginId 注入 `ctx.i18n` */
 export { messages }
@@ -150,12 +151,16 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   const [fitPercent, setFitPercent] = useState(100)
   const [docLoading, setDocLoading] = useState(false)
   const [docFailed, setDocFailed] = useState(false)
-  const [rendering, setRendering] = useState(false)
+  const [continuous, setContinuous] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pagesRef = useRef<HTMLDivElement | null>(null)
+  const pendingPageRef = useRef<number | null>(null)
+  const scrollFrameRef = useRef<number | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const effectiveScaleRef = useRef(1)
+  const pageNoRef = useRef(pageNo)
+  useEffect(() => { pageNoRef.current = pageNo }, [pageNo])
 
   useEffect(() => {
     if (fileUrl || !path) {
@@ -221,6 +226,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
     setPdf(null)
     setNumPages(0)
     setPageNo(1)
+    pendingPageRef.current = null
     setDocFailed(false)
     setDocLoading(true)
     setZoom('fit')
@@ -264,66 +270,78 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
-    const update = (): void => setContainerWidth(el.clientWidth)
+    let previousWidth = el.clientWidth
+    const update = (): void => {
+      const width = el.clientWidth
+      if (width !== previousWidth) pendingPageRef.current = pageNoRef.current
+      previousWidth = width
+      setContainerWidth(width)
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
   }, [activeUrl])
 
-  /** 把当前页渲染到 canvas：devicePixelRatio 高清、缩放与适应宽度；切页 / 切缩放会取消旧渲染 */
+  const renderError = useCallback((err: unknown) => {
+    setDocFailed(true)
+    notify.error(err instanceof Error ? err.message : String(err))
+  }, [notify])
+
+  const updateCurrentPage = useCallback(() => {
+    const root = viewportRef.current
+    const pages = pagesRef.current
+    if (!root || !pages || !pdf) return
+    const current = continuous
+      ? pageAtOffset(pages.children.length, (i) => (pages.children[i] as HTMLElement).offsetTop, root.scrollTop + 24)
+      : pageNoRef.current
+    if (continuous) setPageNo(current)
+    const baseWidth = Number((pages.querySelector(`[data-page="${current}"]`) as HTMLElement | null)?.dataset.pageWidth) || 612
+    const scale = zoom === 'fit' ? Math.max(0.1, (containerWidth - CANVAS_PADDING) / baseWidth) : zoom
+    effectiveScaleRef.current = scale
+    setFitPercent(Math.round(scale * 100))
+  }, [continuous, pdf, zoom, containerWidth])
+
+  const queueScrollUpdate = useCallback(() => {
+    if (scrollFrameRef.current !== null) return
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null
+      updateCurrentPage()
+    })
+  }, [updateCurrentPage])
+
+  const goToPage = useCallback((next: number) => {
+    pageNoRef.current = next
+    setPageNo(next)
+    if (continuous) {
+      const el = pagesRef.current?.querySelector(`[data-page="${next}"]`) as HTMLElement | null
+      if (el && viewportRef.current) viewportRef.current.scrollTop = Math.max(0, el.offsetTop - 12)
+    } else if (viewportRef.current) viewportRef.current.scrollTop = 0
+  }, [continuous])
+
+  // 切换模式与缩放后定位当前页；普通滚动更新页码不反向触发跳转。
   useEffect(() => {
-    if (!pdf || docFailed) return
-    let cancelled = false
-    let renderTask: RenderTask | null = null
-    setRendering(true)
-    void (async () => {
-      try {
-        const page = await pdf.getPage(pageNo)
-        if (cancelled) return
-        const base = page.getViewport({ scale: 1 })
-        const fitScale =
-          containerWidth > 0 ? Math.max(0.1, (containerWidth - CANVAS_PADDING) / base.width) : 1
-        const scale = zoom === 'fit' ? fitScale : zoom
-        effectiveScaleRef.current = scale
-        if (zoom === 'fit') {
-          const percent = Math.round(scale * 100)
-          setFitPercent((prev) => (prev === percent ? prev : percent))
-        }
-        const viewport = page.getViewport({ scale })
-        const canvas = canvasRef.current
-        if (!canvas) return
-        const dpr = window.devicePixelRatio || 1
-        canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
-        canvas.height = Math.max(1, Math.floor(viewport.height * dpr))
-        canvas.style.width = `${Math.floor(viewport.width)}px`
-        canvas.style.height = `${Math.floor(viewport.height)}px`
-        const context2d = canvas.getContext('2d')
-        if (!context2d) throw new Error('Canvas 2D context unavailable')
-        renderTask = page.render({
-          canvasContext: context2d,
-          viewport,
-          ...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {})
-        })
-        await renderTask.promise
-        if (!cancelled) setRendering(false)
-      } catch (err) {
-        if (cancelled) return
-        if ((err as { name?: string } | null)?.name === 'RenderingCancelledException') return
-        setRendering(false)
-        setDocFailed(true)
-        notify.error(err instanceof Error ? err.message : String(err))
-      }
-    })()
-    return () => {
-      cancelled = true
-      try {
-        renderTask?.cancel()
-      } catch {
-        /* 取消失败不影响下一次渲染 */
-      }
+    if (!pdf) return
+    if (pendingPageRef.current !== null) {
+      goToPage(pendingPageRef.current)
+      pendingPageRef.current = null
     }
-  }, [pdf, pageNo, zoom, containerWidth, docFailed])
+    updateCurrentPage()
+  }, [continuous, zoom, containerWidth, pdf, goToPage, updateCurrentPage])
+
+  const observedSinglePage = continuous ? 0 : pageNo
+  useEffect(() => {
+    const pages = pagesRef.current
+    if (!pages) return
+    queueScrollUpdate()
+    const observer = new ResizeObserver(queueScrollUpdate)
+    for (const el of pages.children) observer.observe(el)
+    return () => observer.disconnect()
+  }, [pdf, continuous, observedSinglePage, queueScrollUpdate])
+
+  useEffect(() => () => {
+    if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current)
+  }, [])
 
   // 页码输入框跟随当前页（翻页后重置草稿）
   useEffect(() => {
@@ -337,16 +355,18 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
       return
     }
     const next = clamp(parsed, 1, Math.max(1, numPages))
-    setPageNo(next)
+    goToPage(next)
     setPageDraft(String(next))
-  }, [pageDraft, numPages, pageNo])
+  }, [pageDraft, numPages, pageNo, goToPage])
 
   const zoomIn = useCallback(() => {
+    pendingPageRef.current = pageNoRef.current
     setZoom(
       clamp(Math.round((effectiveScaleRef.current + ZOOM_STEP) * 100) / 100, ZOOM_MIN, ZOOM_MAX)
     )
   }, [])
   const zoomOut = useCallback(() => {
+    pendingPageRef.current = pageNoRef.current
     setZoom(
       clamp(Math.round((effectiveScaleRef.current - ZOOM_STEP) * 100) / 100, ZOOM_MIN, ZOOM_MAX)
     )
@@ -431,10 +451,22 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
             <>
               <Button
                 size="sm"
+                variant={continuous ? 'secondary' : 'outline'}
+                aria-pressed={continuous}
+                title={tr('toolbar.switchMode')}
+                onClick={() => {
+                  pendingPageRef.current = pageNo
+                  setContinuous((value) => !value)
+                }}
+              >
+                {continuous ? tr('toolbar.continuous') : tr('toolbar.single')}
+              </Button>
+              <Button
+                size="sm"
                 variant="outline"
                 title={tr('toolbar.prev')}
                 disabled={pageNo <= 1}
-                onClick={() => setPageNo((n) => Math.max(1, n - 1))}
+                onClick={() => goToPage(Math.max(1, pageNo - 1))}
               >
                 <ChevronLeft className="size-3.5" />
               </Button>
@@ -458,7 +490,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
                 variant="outline"
                 title={tr('toolbar.next')}
                 disabled={pageNo >= numPages}
-                onClick={() => setPageNo((n) => Math.min(numPages, n + 1))}
+                onClick={() => goToPage(Math.min(numPages, pageNo + 1))}
               >
                 <ChevronRight className="size-3.5" />
               </Button>
@@ -475,7 +507,10 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
                 size="sm"
                 variant={zoom === 'fit' ? 'secondary' : 'outline'}
                 title={tr('toolbar.fitWidth')}
-                onClick={() => setZoom('fit')}
+                onClick={() => {
+                  pendingPageRef.current = pageNo
+                  setZoom('fit')
+                }}
               >
                 <Maximize2 className="size-3.5" />
               </Button>
@@ -503,7 +538,7 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
           </Button>
         </div>
       </div>
-      <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-auto bg-muted">
+      <div ref={viewportRef} onScroll={queueScrollUpdate} tabIndex={0} aria-label={tr('toolbar.document')} className="relative min-h-0 flex-1 overflow-auto bg-muted">
         {failed ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
             <FileText className="size-7 text-muted-foreground" />
@@ -514,19 +549,18 @@ function PdfViewerSurface(ctx: PluginClientRenderContext) {
             </Button>
           </div>
         ) : (
-          <div className="flex min-h-full w-full justify-center p-3">
-            <canvas ref={canvasRef} className="bg-background shadow-sm" />
+          <div ref={pagesRef} className="flex min-h-full w-max min-w-full flex-col gap-3 p-3">
+            {pdf && (continuous ? Array.from({ length: numPages }, (_, i) => i + 1) : [pageNo]).map((n) => (
+              <PdfPage key={`${reloadNonce}:${n}`} pdf={pdf} pageNo={n} width={containerWidth}
+                zoom={zoom} continuous={continuous} root={viewportRef}
+                label={`${tr('toolbar.pageInput')} ${n}`} onError={renderError} onMeasure={queueScrollUpdate} />
+            ))}
           </div>
         )}
         {docLoading || loading ? (
           <div className="absolute inset-0 flex items-center justify-center gap-2 bg-background/70 text-xs text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             {tr('status.loading')}
-          </div>
-        ) : rendering ? (
-          <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1.5 rounded-md bg-background/90 px-2 py-1 text-[0.6875rem] text-muted-foreground shadow-sm">
-            <Loader2 className="size-3 animate-spin" />
-            {tr('status.rendering')}
           </div>
         ) : null}
       </div>
