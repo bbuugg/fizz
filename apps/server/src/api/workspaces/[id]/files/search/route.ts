@@ -21,6 +21,7 @@ export async function GET(
   const workspace = domain.getWorkspace(id)
   if (!workspace) return jsonError(404, '工作区不存在')
   const url = new URL(request.url)
+  const kind = url.searchParams.get('kind')
   const query = url.searchParams.get('q') ?? ''
   // `limit` 只用来「少要几条」，不能超过服务端上限（浮层最多也就展示这么多）
   const requested = Number(url.searchParams.get('limit') ?? '')
@@ -32,6 +33,7 @@ export async function GET(
     return Response.json(
       await searchWorkspaceFiles(workspaceFilesBackend(workspace), query, {
         limit,
+        kind: kind === 'dir' || kind === 'file' ? kind : undefined,
         // 缓存键用**工作区 id**：远端两个主机的根路径可能一模一样
         cacheKey: workspace.id
       })

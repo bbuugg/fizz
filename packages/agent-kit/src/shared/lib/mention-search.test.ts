@@ -19,6 +19,20 @@ describe('shouldShowMentionList', () => {
     expect(mentionPanelResult(hit('src/b.ts'), previous)).toEqual(hit('src/b.ts'))
   })
 
+  it('连续输入时沿用上次的面板状态，不因等待搜索而重新打开空面板', () => {
+    expect(shouldShowMentionList('xyz1', undefined, { entries: [] })).toBe(false)
+    expect(shouldShowMentionList('File:xyz1', undefined, { entries: [] })).toBe(false)
+    expect(shouldShowMentionList('src', undefined, hit('src.ts'))).toBe(true)
+    expect(shouldShowMentionList('', undefined, { entries: [] })).toBe(true)
+  })
+
+  it('单独 @ 保留类型入口，带类型的查询没有命中时隐藏', () => {
+    expect(shouldShowMentionList('', { entries: [] })).toBe(true)
+    for (const query of ['File:', 'Folder:src', 'Skill:x']) {
+      expect(shouldShowMentionList(query, { entries: [] })).toBe(false)
+    }
+  })
+
   it('没有匹配项时收起浮层，索引不完整也不显示空列表', () => {
     expect(shouldShowMentionList('xyz', { entries: [] })).toBe(false)
     expect(shouldShowMentionList('xyz', { entries: [], indexTruncated: true })).toBe(false)

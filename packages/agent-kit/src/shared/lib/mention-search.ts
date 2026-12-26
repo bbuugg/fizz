@@ -5,12 +5,14 @@ interface MentionResultShape {
   indexTruncated?: boolean
 }
 
-/** 搜索中（undefined）和失败重试（null）仍接管按键，成功返回空列表时收起。 */
+/** 等待期间沿用上次的可见性，避免每次输入都重新弹出刚收起的空面板。 */
 export function shouldShowMentionList(
   query: string | null,
-  result: MentionResultShape | null | undefined
+  result: MentionResultShape | null | undefined,
+  previous?: MentionResultShape | null
 ): boolean {
-  return query !== null && result?.entries.length !== 0
+  const displayed = result === undefined ? previous : result
+  return query === '' || (query !== null && displayed?.entries.length !== 0)
 }
 
 /** 等待下一次结果时只保留已有命中供展示，按键选择仍只使用当前查询的结果。 */

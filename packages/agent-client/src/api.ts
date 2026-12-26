@@ -1613,11 +1613,11 @@ export function createApi(
      * 只搜文件名 / 相对路径，走服务端的忽略规则；远端工作区也是同一条接口
      * （服务端那边换成 SFTP 后端），前端不必区分本地 / 远端。
      */
-    searchWorkspaceFiles: (id: string, query: string, limit?: number) =>
+    searchWorkspaceFiles: (id: string, query: string, limit?: number, kind?: "file" | "dir") =>
       request<FsSearchResult>(
         `${API_ROUTES.workspaceFileSearch.replace(":id", id)}?q=${encodeURIComponent(query)}${
           limit ? `&limit=${limit}` : ""
-        }`,
+        }${kind ? `&kind=${kind}` : ""}`,
       ),
     /**
      * 按文件**正文**搜索工作区（文件面板的内容搜索）。

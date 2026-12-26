@@ -28,24 +28,40 @@ export interface MentionSearchResult {
   indexTruncated?: boolean
 }
 
-export interface MentionProvider {
-  id: string
-  search(query: string): Promise<MentionSearchResult>
+export const mentionPrefixes = { file: 'File:', dir: 'Folder:', skill: 'Skill:' } as const
+export const mentionKinds = Object.keys(mentionPrefixes) as MentionKind[]
+
+/** query 不含 @；只认完整的类型前缀，路径中的其它冒号保持原样。 */
+export function parseMentionQuery(query: string) {
+  const kind = mentionKinds.find(k => query.toLowerCase().startsWith(mentionPrefixes[k].toLowerCase()))
+  return { kind, keyword: kind ? query.slice(mentionPrefixes[kind].length) : query }
 }
 
-/** 合并多个来源的命中：保留各自顺序，按 key 去重，超出上限截断。 */
+export function toggleMentionKind(query: string, next: MentionKind): string {
+  const { kind, keyword } = parseMentionQuery(query)
+  return `@${kind === next ? '' : mentionPrefixes[next]}${keyword}`
+}
+
+export interface MentionProvider {
+  id: string
+  kinds: MentionKind[]
+  search(query: string, kind?: MentionKind): Promise<MentionSearchResult>
+}
+
+/** 合并多个来源的命中：按各来源内部排名交错，按 key 去重，超出上限截断。 */
 export function mergeMentionResults(
   results: MentionSearchResult[],
   limit = 50
 ): MentionSearchResult {
   const seen = new Set<string>()
   const entries: MentionItem[] = []
-  let truncated = false
-  let indexTruncated = false
-  for (const result of results) {
-    if (result.truncated) truncated = true
-    if (result.indexTruncated) indexTruncated = true
-    for (const item of result.entries) {
+  let truncated = results.some(result => result.truncated)
+  const indexTruncated = results.some(result => result.indexTruncated)
+  const rows = Math.max(0, ...results.map(result => result.entries.length))
+  for (let i = 0; i < rows; i++) {
+    for (const result of results) {
+      const item = result.entries[i]
+      if (!item) continue
       if (seen.has(item.key)) continue
       seen.add(item.key)
       if (entries.length >= limit) {
@@ -67,11 +83,16 @@ export async function searchMentionProviders(
   providers: MentionProvider[],
   query: string
 ): Promise<MentionSearchResult> {
-  const results = await Promise.allSettled(providers.map((provider) => provider.search(query)))
+  const { kind, keyword } = parseMentionQuery(query)
+  const sources = providers.filter(provider => !kind || provider.kinds.includes(kind))
+  const results = await Promise.allSettled(sources.map(provider => provider.search(keyword, kind)))
   const fulfilled: MentionSearchResult[] = []
   let firstError: unknown
   for (const result of results) {
-    if (result.status === 'fulfilled') fulfilled.push(result.value)
+    if (result.status === 'fulfilled') {
+      const value = result.value
+      fulfilled.push(kind ? { ...value, entries: value.entries.filter(item => item.kind === kind) } : value)
+    }
     else if (firstError === undefined) firstError = result.reason
   }
   if (fulfilled.length === 0 && results.length > 0) throw firstError

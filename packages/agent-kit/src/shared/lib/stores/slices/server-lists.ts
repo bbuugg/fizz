@@ -539,7 +539,8 @@ export interface ServerListsSlice {
   searchWorkspaceFiles: (
     workspaceId: string,
     query: string,
-    limit?: number
+    limit?: number,
+    kind?: 'file' | 'dir'
   ) => Promise<FsSearchResult>
   /**
    * 按文件正文搜索工作区（文件面板的内容搜索）。
@@ -1464,10 +1465,10 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         return { entries: [] }
       }
     },
-    searchWorkspaceFiles: async (workspaceId, query, limit) => {
+    searchWorkspaceFiles: async (workspaceId, query, limit, kind) => {
       const api = get().getApi()
       if (!api || !workspaceId) throw new Error('未连接服务端')
-      return api.searchWorkspaceFiles(workspaceId, query, limit)
+      return api.searchWorkspaceFiles(workspaceId, query, limit, kind)
     },
     searchWorkspaceFileContents: async (workspaceId, query, opts) => {
       const api = get().getApi()

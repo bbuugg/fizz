@@ -76,6 +76,14 @@ const TREE: Tree = {
 }
 
 describe('searchWorkspaceFiles', () => {
+  it('类型筛选在分页前生效，精确路径也不能绕过筛选', async () => {
+    const backend = fakeBackend(TREE)
+    const files = await searchWorkspaceFiles(backend, '', { kind: 'file', limit: 1 })
+    expect(files.entries.map(hit => hit.path)).toEqual(['README.md'])
+    const dirs = await searchWorkspaceFiles(backend, 'src/api/Tag.php', { kind: 'dir' })
+    expect(dirs.entries).toEqual([])
+  })
+
   it.each(['./src/api/Tag.php', 'src\\api\\Tag.php', '/ws/src/api/Tag.php', 'src//api/./Tag.php'])('归一化 %s', async (query) => {
     const result = await searchWorkspaceFiles(fakeBackend(TREE), query)
     expect(result.entries[0]?.path).toBe('src/api/Tag.php')
