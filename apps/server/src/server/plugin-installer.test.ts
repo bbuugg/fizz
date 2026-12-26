@@ -45,6 +45,7 @@ vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
 
 import { invalidatePluginRuntime } from './plugin-runtime'
 import { syncPluginRootDeps } from './plugin-deps'
+import { beginPluginEdit, editingPlugin } from './plugin-lifecycle'
 import { runPluginInstall } from './plugin-installer'
 
 function pluginFiles(id: string): Array<{ path: string; content: string }> {
@@ -105,9 +106,25 @@ describe('runPluginInstall 后台任务安装', () => {
     const commit = vi.fn()
     await runPluginInstall(input, { ...opts, replaceId: 'demo', commit })
     expect(invalidatePluginRuntime).toHaveBeenNthCalledWith(1, 'demo', { restart: false })
-    expect(invalidatePluginRuntime).toHaveBeenLastCalledWith('demo')
+    expect(invalidatePluginRuntime).toHaveBeenLastCalledWith('demo', { strict: true })
     expect(commit).toHaveBeenCalledOnce()
     expect(await readdir(target)).toEqual(['index.ts', 'plugin.json'])
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
+  it('提交前刷新期间不允许卸载，提交失败恢复旧目录并释放锁', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
+    const input = { source: 'upload' as const, files: pluginFiles('demo') }
+    const opts = { signal: new AbortController().signal, log: vi.fn() }
+    await runPluginInstall(input, opts)
+    await writeFile(join(state.rootDir, 'demo', 'old'), 'old')
+    await expect(runPluginInstall(input, { ...opts, replaceId: 'demo', commit() {
+      expect(editingPlugin('demo')).toBe(true)
+      expect(() => beginPluginEdit('DEMO')).toThrow()
+      throw new Error('commit failed')
+    } })).rejects.toThrow('commit failed')
+    expect(editingPlugin('demo')).toBe(false)
+    expect(await readdir(join(state.rootDir, 'demo'))).toContain('old')
     expect(await readdir(state.rootDir)).toEqual(['demo'])
   })
 

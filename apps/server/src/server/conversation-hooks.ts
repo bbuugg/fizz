@@ -25,7 +25,7 @@ import {
   conversationHookDispatch,
   type ConversationHookWorkspace
 } from './conversation-hook-events'
-import { discoverServerPlugins } from './plugin-roots'
+import { activates, discoverServerPlugins } from './plugin-roots'
 import { getPluginRuntime, invalidatePluginRuntime } from './plugin-runtime'
 import { domain, eventBus } from './state'
 
@@ -90,7 +90,7 @@ async function drain(key: string, lane: Lane): Promise<void> {
     const batch = lane.events.splice(0)
     let descriptors
     try {
-      descriptors = (await discoverServerPlugins()).filter((item) => item.enabled)
+      descriptors = (await discoverServerPlugins()).filter((item) => activates(item, 'onConversation'))
     } catch (err) {
       appLog.warn(
         'plugin',

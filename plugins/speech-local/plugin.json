@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "activationEvents": ["onSpeech", "onRpc"],
   "runtime": "process",
   "settings": [],
   "description": "使用本机 GGUF 与 sherpa-onnx 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   userDir: '',
   dataDir: '',
   clone: vi.fn(),
+  invalidateRegistry: vi.fn(),
   discover: vi.fn(),
   syncDeps: vi.fn(async () => ({ ok: true, changed: false, output: '' }))
 }))
@@ -23,7 +24,9 @@ vi.mock('../../../server/plugin-roots', () => ({
   discoverServerPlugins: mocks.discover,
   withRuntimeConfig: (items: unknown[]) => items
 }))
+vi.mock('@/lib/server/plugin-lifecycle', () => import('../../../server/plugin-lifecycle'))
 vi.mock('@/lib/server/plugin-roots', () => ({
+  invalidatePluginRegistry: mocks.invalidateRegistry,
   serverPluginRoots: () => [{ source: 'user', dir: mocks.userDir }],
   discoverServerPlugins: mocks.discover,
   pluginDataRoot: () => `${mocks.dataDir}/plugins`,
@@ -123,7 +126,9 @@ describe('插件库与安装接口', () => {
     const dataDir = join(mocks.dataDir, 'plugins', 'alpha')
     await mkdir(dataDir, { recursive: true })
     await writeFile(join(dataDir, 'state.json'), 'keep')
+    mocks.invalidateRegistry.mockClear()
     expect((await uninstall(post({ pluginId: 'alpha' }))).status).toBe(200)
+    expect(mocks.invalidateRegistry).toHaveBeenCalledOnce()
     expect(await readdir(mocks.userDir)).toEqual([])
     expect(domain.deletePluginValues).not.toHaveBeenCalled()
     expect(existsSync(join(dataDir, 'state.json'))).toBe(true)

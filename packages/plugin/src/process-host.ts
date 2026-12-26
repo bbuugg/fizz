@@ -12,13 +12,17 @@ import { pluginBreaker, pluginsSafeMode, withDeadline } from './resilience'
 import type { Context } from './context'
 import type { Plugin, PluginDescriptor } from './types'
 
-const children = new Set<{ stop: () => void; pluginId: string }>()
+type RunningChild = { stop: () => void; pluginId: string; rss?: number }
+const children = new Set<RunningChild>()
+export function pluginProcessRss(id: string): number | undefined {
+  for (const child of children) if (child.pluginId === id) return child.rss
+}
 // 不按每个请求 fork。实例由全局插件 runtime 持有，每个插件最多一个进程，回收时退出。
 const START_TIMEOUT_MS = 15_000
 const HEARTBEAT_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 180_000
 let listenOwnerSeq = 0
-const SERVICES = ['tools', 'prompt', 'models', 'rpc', 'speech', 'tts', 'storage', 'stream', 'workspace', 'locale', 'i18n', 'hooks', 'ws', 'sessions', 'trace']
+import { processServices as SERVICES } from './activation'
 
 export function resolvePluginRunner(): string {
   const here = dirname(fileURLToPath(import.meta.url))
@@ -85,7 +89,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
         wire?.close(error)
         stop()
       }
-      const entry = { stop, pluginId: descriptor.id }
+      const entry: RunningChild = { stop, pluginId: descriptor.id }
       children.add(entry)
       ctx._pushEffect(stop)
       try {
@@ -101,6 +105,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
         child.on('message', (message: any) => {
           if (message?.type === 'heartbeat') {
             lastHeartbeat = Date.now()
+            if (typeof message.rss === 'number') entry.rss = message.rss
             if (typeof message.rss === 'number' && message.rss > 768 * 1024 * 1024) fail(new Error(`插件 ${descriptor.id} RSS 超过 768MiB，已终止`))
             return
           }
@@ -156,7 +161,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
           if (Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) fail(new Error(`插件 ${descriptor.id} 心跳超时（主线程阻塞），已终止`))
         }, 1_000)
         heartbeat.unref()
-        withContext(ctx, () => installSnapshot(ctx, snapshot, fail))
+        withContext(ctx, () => installSnapshot(ctx, snapshot, fail, wire))
         ctx._pushEffect(async () => {
           // stop() 已经关闭 wire 并杀进程（如显式停用 / 卸载先调 stopPluginProcesses），
           // 这时再发 dispose RPC 必然以「插件进程已关闭」失败，只会在日志里刷 effect 回收失败。
@@ -174,7 +179,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
   }
 }
 
-function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => void): void {
+function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => void, wire: ProcessWire): void {
   for (const model of snapshot.models) ctx.models.register(model, { source: model.source })
   for (const section of snapshot.prompt) ctx.prompt.section(section.id, typeof section.text === 'function'
     ? () => withDeadline(`插件 ${ctx.name} 提示词`, () => section.text(), 15_000,
@@ -208,12 +213,25 @@ function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => vo
   })
   if (snapshot.tts) for (const reg of snapshot.tts) ctx.tts.register(reg)
   for (const rpc of snapshot.rpc) ctx.rpc.handle(rpc.method, async (payload, call) => {
-    const abort = (): void => fail(new Error(`插件 RPC ${rpc.method} 已超时 / 中止`))
-    if (call.signal?.aborted) { abort(); throw new Error('插件 RPC 已中止') }
+    call.signal?.throwIfAborted()
+    // ProcessWire 转发 AbortSignal。仅在处理器未能协作退出时升级为进程故障。
+    let grace: ReturnType<typeof setTimeout> | undefined
+    const abort = (): void => {
+      grace = setTimeout(() => fail(new Error(`插件 RPC ${rpc.method} 中止后仍未退出`)), 10_000)
+      grace.unref?.()
+    }
     call.signal?.addEventListener('abort', abort, { once: true })
-    try { return await rpc.invoke(payload, call) }
-    catch (error) { ctx.logger.warn(`插件 RPC ${rpc.method} 调用失败：`, error); throw error }
-    finally { call.signal?.removeEventListener('abort', abort) }
+    try {
+      const result = await wire.invokeRpc(rpc.invoke, [payload, call])
+      call.signal?.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!call.signal?.aborted) ctx.logger.warn(`插件 RPC ${rpc.method} 调用失败：`, error)
+      throw error
+    } finally {
+      clearTimeout(grace)
+      call.signal?.removeEventListener('abort', abort)
+    }
   }, { timeoutMs: rpc.timeoutMs })
   if (snapshot.ws) {
     const ws = ctx.ws

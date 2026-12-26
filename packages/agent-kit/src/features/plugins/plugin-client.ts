@@ -294,6 +294,8 @@ declare global {
   }
 }
 
+import { ClientModules } from './client-modules'
+
 const STYLE_ATTR = 'data-fizz-plugin'
 
 /** 把一段 CSS 挂上文档（同插件只留一段，便于热重载反复调用） */
@@ -344,10 +346,8 @@ function buildHost(pluginId: string, ui: HostUi, icons: HostIcons): PluginClient
  * 注册是**同步**的：`new Function(code)()` 这一行里插件必须调完 `__FIZZ_PLUGIN__`。
  * 这样宿主不需要「等一个可能永远不来的回调」，也不会出现「脚本报错但界面一直转圈」。
  */
-async function evaluateBundle(pluginId: string, code: string): Promise<PluginClientModule> {
+function evaluateBundle(pluginId: string, code: string, host: PluginClientHost): PluginClientModule {
   const previous = window.__FIZZ_PLUGIN__
-  const [ui, icons] = await Promise.all([loadHostUi(), loadHostIcons()])
-  const host = buildHost(pluginId, ui, icons)
   let factory: PluginClientFactory | undefined
   window.__FIZZ_PLUGIN__ = (id, incoming) => {
     // 只认自己那一条：bundle 里写错 id 是最常见的低级错误，直接报出来
@@ -376,9 +376,16 @@ async function evaluateBundle(pluginId: string, code: string): Promise<PluginCli
 }
 
 /** 已加载的 bundle：`pluginId` → 版本号 + 模块（版本变了就换） */
-const loaded = new Map<string, { rev: string; module: PluginClientModule }>()
-/** 正在加载的（同一个面并发渲染时只跑一次） */
-const inflight = new Map<string, Promise<PluginClientModule>>()
+const styles = new WeakMap<PluginClientModule, string>()
+const clients = new ClientModules<PluginClientModule>(module => {
+  try { module.dispose?.() } catch { /* 回收失败不能阻塞切换 */ }
+}, (id, module) => {
+  clearPluginStyles(id)
+  if (module) injectStyleFor(id, styles.get(module) ?? '')
+  if (module?.tools && Object.keys(module.tools).length) {
+    registerPluginToolViews(id, module.tools, module.messages)
+  } else unregisterPluginToolViews(id)
+})
 
 /**
  * 加载（或复用）一个插件的前端 bundle。
@@ -394,56 +401,25 @@ export async function loadPluginClient(opts: {
   fetchCode: () => Promise<{ code: string; rev: string }>
 }): Promise<PluginClientModule> {
   const { pluginId, rev } = opts
-  const cached = loaded.get(pluginId)
-  if (cached && cached.rev === rev) return cached.module
-
-  const running = inflight.get(pluginId)
-  if (running) return await running
-
-  const task = (async () => {
-    const { code } = await opts.fetchCode()
-    const previous = loaded.get(pluginId)
-    if (previous) {
-      // 换版本之前先收拾旧世界：定时器、连接、注入的 CSS
-      try {
-        previous.module.dispose?.()
-      } catch {
-        /* 插件的 dispose 自己炸了不该连累新版本加载 */
-      }
-      clearPluginStyles(pluginId)
+  return clients.load(pluginId, rev, async current => {
+    const [bundle, ui, icons] = await Promise.all([opts.fetchCode(), loadHostUi(), loadHostIcons()])
+    if (!current() || bundle.rev !== rev) throw new Error('插件版本已变更，请刷新插件列表')
+    const host = buildHost(pluginId, ui, icons)
+    let css = ''
+    let module: PluginClientModule | undefined
+    host.injectStyle = value => {
+      if (!module) css = value
+      else if (clients.get(pluginId)?.module === module) injectStyleFor(pluginId, value)
     }
-    const module = await evaluateBundle(pluginId, code)
-    loaded.set(pluginId, { rev, module })
-    // 工具渲染扩展：模块换版本 / 消失时同步换掉注册表里的那一份
-    if (module.tools && Object.keys(module.tools).length) {
-      registerPluginToolViews(pluginId, module.tools, module.messages)
-    } else {
-      unregisterPluginToolViews(pluginId)
-    }
+    module = evaluateBundle(pluginId, bundle.code, host)
+    styles.set(module, css)
     return module
-  })()
-
-  inflight.set(pluginId, task)
-  try {
-    return await task
-  } finally {
-    inflight.delete(pluginId)
-  }
+  })
 }
 
 /** 卸载一个插件的前端半（插件被删 / 停用时调） */
 export function unloadPluginClient(pluginId: string): void {
-  const entry = loaded.get(pluginId)
-  if (entry) {
-    try {
-      entry.module.dispose?.()
-    } catch {
-      /* 卸载阶段的异常不往外抛 */
-    }
-    loaded.delete(pluginId)
-  }
-  clearPluginStyles(pluginId)
-  unregisterPluginToolViews(pluginId)
+  clients.unload(pluginId)
 }
 
 /**
@@ -454,22 +430,20 @@ export function unloadPluginClient(pluginId: string): void {
  * 它在后台每分钟请求一次」，只能靠重启应用解决。
  */
 export function retainPluginClients(keep: Set<string>): void {
-  for (const pluginId of [...loaded.keys()]) {
-    if (!keep.has(pluginId)) unloadPluginClient(pluginId)
-  }
+  clients.retain(keep)
 }
 
 /** 当前已加载的插件 id（排障 / 测试用） */
 export function loadedPluginClients(): string[] {
-  return [...loaded.keys()].sort()
+  return clients.ids()
 }
 
 /** 已加载模块的只读查询（工具渲染扩展按需取词典等） */
 export function getLoadedPluginClient(pluginId: string): PluginClientModule | undefined {
-  return loaded.get(pluginId)?.module
+  return clients.get(pluginId)?.module
 }
 
 /** 已加载模块的版本指纹（没加载 / 已被卸载时为 undefined） */
 export function getLoadedPluginClientRev(pluginId: string): string | undefined {
-  return loaded.get(pluginId)?.rev
+  return clients.get(pluginId)?.rev
 }

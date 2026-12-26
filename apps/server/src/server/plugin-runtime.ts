@@ -36,9 +36,10 @@ import {
   type PluginTasksService,
   type PluginTurnsService
 } from '@fizz/plugin'
-import { loadPluginDescriptor, pluginSourceSignature, pluginBreaker, stopPluginProcesses } from '@fizz/plugin/loader'
+import { loadPluginDescriptor, withDeadline, pluginBreaker, stopPluginProcesses } from '@fizz/plugin/loader'
 import { domain, emitServerEvent } from './state'
-import { pluginDataDir, withRuntimeConfig } from './plugin-roots'
+import { discoverServerPlugins, invalidatePluginRegistry, pluginDataDir, serverRevision, withRuntimeConfig } from './plugin-roots'
+import { pluginMountBlocked, PluginLifecycle } from './plugin-lifecycle'
 import { createHostSessionsBridge } from './plugin-sessions-bridge'
 import { cancelPluginTasks, createPluginTasksService } from './plugin-tasks'
 import { createPluginTurnsService } from './plugin-turns'
@@ -63,23 +64,56 @@ export interface PluginRuntime {
   tts: TtsService
   tasks: PluginTasksService & { close(): Promise<void> }
   turns: PluginTurnsService
+  activity: { calls: number; failures: number; active: number; lastMs?: number; timer?: ReturnType<typeof setTimeout> }
 }
 
-const runtimes = new Map<string, PluginRuntime>()
-const pending = new Map<string, Promise<PluginRuntime>>()
-const cancelledMounts = new WeakSet<Promise<PluginRuntime>>()
+const lifecycle = new PluginLifecycle<PluginRuntime>()
+const stopping = new Map<string, number>()
 
-function runtimeKey(pluginId: string): string {
-  return pluginId
+export function pluginRuntimeStatus(id: string) {
+  const entry = lifecycle.get(id)
+  const activity = entry?.value.activity
+  const state = stopping.has(id) || pluginMountBlocked(id) ? 'stopping' : entry?.value.fork.ctx.disposed ? 'failed' : lifecycle.state(id)
+  return { state, started: entry?.started, mountMs: entry?.mountMs, calls: activity?.calls ?? 0,
+    failures: activity?.failures ?? 0, active: activity?.active ?? 0, lastMs: activity?.lastMs }
+}
+
+function scheduleIdle(runtime: PluginRuntime) {
+  const ms = runtime.descriptor.manifest.idleTimeoutMs
+  const activity = runtime.activity
+  clearTimeout(activity.timer)
+  if (!ms || activity.active || lifecycle.get(runtime.pluginId)?.value !== runtime) return
+  activity.timer = setTimeout(() => {
+    if (!activity.active && lifecycle.get(runtime.pluginId)?.value === runtime) {
+      void lifecycle.stop(runtime.pluginId, disposeRuntime).catch(err => console.warn('[plugin] idle cleanup', err))
+    }
+  }, ms)
+  activity.timer.unref?.()
+}
+
+export async function trackPluginRpc<T>(runtime: PluginRuntime, run: () => Promise<T>): Promise<T> {
+  const activity = runtime.activity
+  clearTimeout(activity.timer)
+  activity.calls++
+  activity.active++
+  const start = Date.now()
+  try { return await run() }
+  catch (error) { activity.failures++; throw error }
+  finally {
+    activity.lastMs = Date.now() - start
+    activity.active--
+    scheduleIdle(runtime)
+  }
 }
 
 export async function pluginRuntimeFingerprint(descriptor: PluginDescriptor): Promise<string> {
-  const source = await pluginSourceSignature(descriptor.dir)
+  const source = await serverRevision(descriptor)
   const values = domain.pluginValuesFingerprint(descriptor.id)
   return `${source}|${values}`
 }
 
 async function disposeRuntime(entry: PluginRuntime): Promise<void> {
+  clearTimeout(entry.activity.timer)
   try {
     entry.ws.closeAll()
   } catch {
@@ -95,30 +129,34 @@ async function disposeRuntime(entry: PluginRuntime): Promise<void> {
 }
 
 /** 作废某个插件（或全部）的长驻运行时；停用 / 卸载 / 改设置后调用 */
-export async function invalidatePluginRuntime(pluginId?: string, options?: { restart?: boolean }): Promise<void> {
-  for (const [key, task] of pending) {
-    if (!pluginId || key === runtimeKey(pluginId)) cancelledMounts.add(task)
+export async function invalidatePluginRuntime(pluginId?: string, options?: { restart?: boolean; strict?: boolean }): Promise<void> {
+  invalidatePluginRegistry()
+  const ids = pluginId ? [pluginId] : [...lifecycle.ids()]
+  for (const id of ids) stopping.set(id, (stopping.get(id) ?? 0) + 1)
+  try {
+    const stops = ids.map(id => lifecycle.stop(id, disposeRuntime))
+    pluginBreaker.reset(pluginId)
+    stopPluginProcesses(pluginId)
+    const results = await Promise.allSettled([...stops, cancelPluginTasks(pluginId)])
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure) throw failure.reason
+  } finally {
+    for (const id of ids) {
+      const remaining = (stopping.get(id) ?? 1) - 1
+      if (remaining) stopping.set(id, remaining)
+      else stopping.delete(id)
+    }
   }
-  pluginBreaker.reset(pluginId)
-  stopPluginProcesses(pluginId)
-  await cancelPluginTasks(pluginId)
   // 所有插件能力清单（模型 / 语音识别 / 语音合成）共用这一个失效入口，路由不再手工三连。
   invalidatePluginModels()
   invalidateSpeechProviders(pluginId)
   invalidateTtsProviders(pluginId)
-  const targets = [...runtimes.values()].filter(
-    (entry) => !pluginId || entry.pluginId === pluginId
-  )
-  for (const entry of targets) {
-    runtimes.delete(entry.key)
-    await disposeRuntime(entry)
-  }
   // 声明了 manifest.eager 的常驻插件（任意 id）：配置改变或停用时按同一通用声明重挂 / 摘除，
   // 不等下一次打开插件页面。动态 import 避免与 plugin-observability 形成静态环。
   // 覆盖安装先释放旧目录，等新目录就绪或旧目录恢复后才允许重挂。
   if (options?.restart === false) return
   const { refreshEagerPlugins } = await import('./plugin-observability')
-  await refreshEagerPlugins(pluginId)
+  await refreshEagerPlugins(pluginId, options)
 }
 
 async function mountRuntime(
@@ -127,7 +165,7 @@ async function mountRuntime(
 ): Promise<PluginRuntime> {
   const [withConfig] = withRuntimeConfig([descriptor])
   const config = withConfig.config
-  const plugin = await loadPluginDescriptor(withConfig)
+  const plugin = await withDeadline(`插件 ${descriptor.id} 加载`, () => loadPluginDescriptor(withConfig), 15_000)
 
   const ctx = createAppContext(`plugin-runtime:${descriptor.name}`)
   // 供底层 net.Server.prototype.listen 观察器按 ALS 归属插件来源（监听服务状态栏面板用）
@@ -186,13 +224,16 @@ async function mountRuntime(
   let fork: Fork
   try {
     fork = ctx.plugin(plugin, config)
-    await fork.ready
+    await withDeadline(`插件 ${descriptor.id} 挂载`, () => fork.ready, 20_000)
+    if (descriptor.manifest.idleTimeoutMs && ws.getHandler()) throw new Error('启用空闲回收的插件不能注册 WS')
   } catch (err) {
+    await tasks.close().catch(() => undefined)
     await ctx.dispose().catch(() => undefined)
     throw err
   }
   return {
-    key: runtimeKey(descriptor.id),
+    key: descriptor.id,
+    activity: { calls: 0, failures: 0, active: 0 },
     pluginId: descriptor.id,
     fingerprint,
     descriptor,
@@ -217,41 +258,20 @@ async function mountRuntime(
  * 同一插件并发发起多个 RPC / WS / 对话时共用一次挂载；指纹变了就换新实例，旧实例先 dispose。
  */
 export async function getPluginRuntime(descriptor: PluginDescriptor): Promise<PluginRuntime> {
-  const key = runtimeKey(descriptor.id)
-  const fingerprint = await pluginRuntimeFingerprint(descriptor)
-  const cached = runtimes.get(key)
-  if (cached && !cached.fork.ctx.disposed && cached.fingerprint === fingerprint) return cached
+  const id = descriptor.id
+  const available = () => !stopping.has(id) && !pluginMountBlocked(id)
+  if (!available()) throw new Error('插件正在变更，请稍后重试')
+  // 长驻 provider 可能还持有旧描述符；以当前注册中心的启用状态和版本为准。
+  const current = (await discoverServerPlugins()).find(item => item.id === id && item.enabled)
+  if (!current) throw new Error('插件已停用或卸载')
+  const fingerprint = await pluginRuntimeFingerprint(current)
+  if (!(await discoverServerPlugins()).includes(current) || !available()) throw new Error('插件配置已变更，请重试')
 
-  const running = pending.get(key)
-  if (running) {
-    if (cancelledMounts.has(running)) await running.catch(() => undefined)
-    else {
-      const entry = await running
-      if (!entry.fork.ctx.disposed && entry.fingerprint === fingerprint) return entry
-    }
-    return getPluginRuntime(descriptor)
-  }
+  const runtime = await lifecycle.ensure(id, fingerprint, () => mountRuntime(current, fingerprint), disposeRuntime,
+    entry => available() && !entry.fork.ctx.disposed)
 
-  const task: Promise<PluginRuntime> = Promise.resolve().then(async () => {
-    const previous = runtimes.get(key)
-    if (previous) {
-      runtimes.delete(key)
-      await disposeRuntime(previous)
-    }
-    const entry = await mountRuntime(descriptor, fingerprint)
-    if (cancelledMounts.has(task)) {
-      await disposeRuntime(entry)
-      throw new Error('插件配置已变更，本次挂载已取消，请重试')
-    }
-    runtimes.set(key, entry)
-    return entry
-  })
-  pending.set(key, task)
-  try {
-    return await task
-  } finally {
-    if (pending.get(key) === task) pending.delete(key)
-  }
+  scheduleIdle(runtime)
+  return runtime
 }
 
 const turnContributions = new WeakMap<PluginRuntime, PluginObject | null>()

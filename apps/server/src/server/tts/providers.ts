@@ -17,7 +17,7 @@ import {
   type TtsProvidersResult
 } from '@fizz/contracts'
 import { appLog } from '@fizz/workspace'
-import { discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
+import { activates, discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
 import { domain } from '../state'
 import { cancelAllActiveTtsRequests } from './active'
 import { getPluginRuntime } from '../plugin-runtime'
@@ -82,7 +82,7 @@ export async function refreshTtsProviders(): Promise<void> {
   if (pending) return pending
   const task = (async () => {
     const descriptors = await discoverServerPlugins()
-    const enabled = descriptors.filter((d) => d.enabled)
+    const enabled = descriptors.filter((d) => activates(d, 'onTts'))
     const fingerprint = await pluginFingerprint(enabled)
     if (fingerprint === appliedFingerprint) return
 

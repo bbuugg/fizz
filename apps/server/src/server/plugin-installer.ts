@@ -32,7 +32,7 @@ export type PluginInstallTaskInput =
   | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
 
 // 同一进程内，校验冲突到回滚完成之间不能让另一个安装任务移走目标目录。
-const installing = new Set<string>()
+import { beginPluginEdit } from './plugin-lifecycle'
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new Error('安装已取消')
@@ -93,8 +93,8 @@ async function copyPluginToDir(sourceDir: string, tempDir: string, signal: Abort
 }
 
 /** 装完清缓存并热生效 */
-async function refreshAfterInstall(pluginId: string): Promise<void> {
-  await invalidatePluginRuntime(pluginId)
+async function refreshAfterInstall(pluginId: string, strict = false): Promise<void> {
+  await invalidatePluginRuntime(pluginId, { strict })
   await refreshPluginModels()
 }
 
@@ -109,12 +109,13 @@ export async function runPluginInstall(
   const tempDir = await mkdtemp(join(rootDir, '.install-'))
   let finalDir: string | null = null
   let committed = false
-  let lockKey: string | undefined
   const backup = `${tempDir}.previous`
   let restoreTo: string | undefined
   let stoppedId: string | undefined
+  let edit: ReturnType<typeof beginPluginEdit> | undefined
 
   const rollback = async (): Promise<void> => {
+    edit?.blockMount()
     await rm(tempDir, { recursive: true, force: true }).catch(() => {})
     try {
       if (finalDir) {
@@ -129,6 +130,7 @@ export async function runPluginInstall(
       if (restoreTo) log(`自动恢复失败，原目录保留在 ${backup}`)
       throw err
     }
+    edit?.allowMount()
     if (stoppedId) await refreshAfterInstall(stoppedId)
   }
 
@@ -168,11 +170,8 @@ export async function runPluginInstall(
     }
     if (/^node_modules$/i.test(id) || id.endsWith('.')) throw new Error('插件目录名不可用')
     const target = join(rootDir, id)
-    const key = target.toLowerCase()
-    if (installing.has(key)) throw new Error('该插件正在安装，请稍后重试')
-    installing.add(key)
-    lockKey = key
-    const plugins = await discoverServerPlugins()
+    edit = beginPluginEdit(id)
+    const plugins = await discoverServerPlugins({ refresh: true })
     if (plugins.some(p => p.id === id && p.dir !== target)) {
       throw new Error(`其他目录已有同 id 的插件「${id}」，请先卸载再安装`)
     }
@@ -221,7 +220,7 @@ export async function runPluginInstall(
 
     log('[step:4] 校验插件清单')
     throwIfAborted(signal)
-    const installed: PluginDescriptor | undefined = (await discoverServerPlugins()).find(
+    const installed: PluginDescriptor | undefined = (await discoverServerPlugins({ refresh: true })).find(
       (plugin) => plugin.dir === target
     )
     if (!installed) {
@@ -229,7 +228,8 @@ export async function runPluginInstall(
     }
     invalidatePluginModule(installed.file)
     throwIfAborted(signal)
-    await refreshAfterInstall(manifest.id)
+    edit.allowMount()
+    await refreshAfterInstall(manifest.id, true)
     throwIfAborted(signal)
     options.commit?.()
     committed = true
@@ -244,6 +244,6 @@ export async function runPluginInstall(
     if (cancelled) log('已撤回安装目录与依赖残留')
     throw err
   } finally {
-    if (lockKey) installing.delete(lockKey)
+    edit?.release()
   }
 }

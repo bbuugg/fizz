@@ -29,7 +29,8 @@ export async function syncPluginRootDeps(opts: {
   log?: (line: string) => void
 }): Promise<SyncResult & { changed: boolean }> {
   const rootDir = resolve(opts.rootDir)
-  const all = await discoverServerPlugins()
+  // 安装前冲突检查缓存的是旧目录；依赖必须取自刚落盘的版本。
+  const all = await discoverServerPlugins({ refresh: true })
   const owners = all
     .filter((plugin) => resolve(plugin.root) === rootDir)
     .filter((plugin) => !opts.pluginId || plugin.id === opts.pluginId)

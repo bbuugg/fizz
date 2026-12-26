@@ -14,10 +14,11 @@ vi.mock('./state', () => ({
   store: { dataDir: '/data' }
 }))
 
-import { discoverChatPlugins, discoverServerPlugins } from './plugin-roots'
+import { discoverChatPlugins, discoverServerPlugins, invalidatePluginRegistry } from './plugin-roots'
 
 describe('对话插件发现', () => {
   beforeEach(() => {
+    invalidatePluginRegistry()
     vi.clearAllMocks()
     mocks.safeMode.mockReturnValue(false)
     mocks.globalSettings.mockReturnValue({ disabled: [], hiddenActivities: [] })
@@ -50,6 +51,15 @@ describe('对话插件发现', () => {
       { id: 'future', enabled: false }, { id: 'compatible', enabled: true }
     ])
     expect((await discoverChatPlugins()).map(item => item.id)).toEqual(['compatible'])
+  })
+
+  it('合并发现并缓存快照，按需插件不参与对话，手动刷新失效', async () => {
+    mocks.discover.mockResolvedValue([{ id: 'ui', enabled: true, manifest: { activationEvents: ['onRpc'] } }])
+    await Promise.all([discoverServerPlugins(), discoverServerPlugins()])
+    expect(await discoverChatPlugins()).toEqual([])
+    expect(mocks.discover).toHaveBeenCalledTimes(1)
+    await discoverServerPlugins({ refresh: true })
+    expect(mocks.discover).toHaveBeenCalledTimes(2)
   })
 
   it('本地会话保留所有已启用插件', async () => {

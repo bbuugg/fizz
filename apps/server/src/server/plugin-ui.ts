@@ -20,7 +20,7 @@ import { sortPluginCandidates } from '@fizz/plugin/loader'
 import { withPluginCallContext, type PluginCallContext, type WorkspaceInfo } from '@fizz/plugin'
 import { domain } from './state'
 import { agentPrefs } from './prefs'
-import { getPluginRuntime, invalidatePluginRuntime } from './plugin-runtime'
+import { getPluginRuntime, invalidatePluginRuntime, trackPluginRpc } from './plugin-runtime'
 
 /**
  * 调一次插件注册的 RPC 方法（`ctx.rpc.handle`）。
@@ -62,7 +62,7 @@ export async function invokePluginRpc(opts: {
       }
       const controller = new AbortController()
       const timeoutMs = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
-      const data = await runWithTimeout(
+      const data = await trackPluginRpc(runtime, () => runWithTimeout(
         'rpc',
         Promise.resolve(
           runtime.rpc.invoke(opts.method, opts.payload, {
@@ -73,7 +73,7 @@ export async function invokePluginRpc(opts: {
         ),
         timeoutMs,
         () => controller.abort()
-      )
+      ))
       return { ok: true, data: data ?? null }
     })
   } catch (err) {

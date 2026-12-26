@@ -2,7 +2,7 @@
 import { currentWireCallContext, withPluginCallContext, type PluginWireCallContext } from './call-context'
 export type WireMessage = { type: string; id?: number; value?: any; error?: string; target?: number; args?: any; context?: PluginWireCallContext }
 type Scope = { ids: Map<object, number>; cleanup: Array<() => void> }
-type Pending = { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout>; scope?: Scope }
+type Pending = { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> | undefined; scope?: Scope }
 const TAG = '__fizz_wire__'
 const resultReleases = new WeakMap<object, () => void>()
 /** 返回会话结束时同时释放入参回调、取消信号及对端会话方法。 */
@@ -12,6 +12,13 @@ export function releaseWireResult(value: object): void {
   release?.()
 }
 export class ProcessWire {
+  private proxyIds = new WeakMap<object, number>()
+  /** RPC 业务截止时间由路由控制，不能叠加普通 IPC 调用的 180s 看门狗。 */
+  invokeRpc(proxy: object, args: unknown[]): Promise<unknown> {
+    const id = this.proxyIds.get(proxy)
+    if (id === undefined) return Promise.reject(new Error('无效的插件 RPC 代理'))
+    return this.call(id, args, 0)
+  }
   private sequence = 0
   private functions = new Map<number, (...args: any[]) => any>()
   private functionIds = new WeakMap<(...args: any[]) => any, number>()
@@ -61,7 +68,9 @@ export class ProcessWire {
   decode(value: any, onFunction?: (id: number) => void): any {
     if (value?.[TAG] === 'function') {
       onFunction?.(value.id)
-      return (...args: any[]) => this.call(value.id, args)
+      const proxy = (...args: any[]) => this.call(value.id, args)
+      this.proxyIds.set(proxy, value.id)
+      return proxy
     }
     if (value?.[TAG] === 'signal') {
       const existing = this.signals.get(value.id)
@@ -86,7 +95,7 @@ export class ProcessWire {
     if (this.pending.size >= 128) return Promise.reject(new Error('插件 IPC 并发上限（128）'))
     const id = ++this.sequence
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = ms === 0 ? undefined : setTimeout(() => {
         const error = new Error(`插件调用超时（${ms}ms），已终止隔离进程`)
         this.fail(error)
         this.close(error)

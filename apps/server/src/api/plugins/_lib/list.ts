@@ -10,7 +10,8 @@
  * **编译期**收集的（只收 `api` 下那些 `route.ts`），这个目录里的文件不会变成路由，
  * 纯属共享代码。
  */
-import { inspectPluginUi, pluginBreaker, pluginsSafeMode, sortPluginCandidates } from '@fizz/plugin/loader'
+import { pluginRuntimeStatus } from '@/lib/server/plugin-runtime'
+import { inspectPluginUi, pluginBreaker, pluginProcessRss, pluginsSafeMode, sortPluginCandidates } from '@fizz/plugin/loader'
 
 import {
   discoverServerPlugins,
@@ -37,7 +38,7 @@ export async function listGlobal() {
   const settings = domain.getGlobalPluginSettings()
   const roots = serverPluginRoots()
   // 新安装的插件排在前面（安装时间倒序），已安装插件列表按这份顺序渲染
-  const plugins = sortPluginCandidates(await discoverServerPlugins())
+  const plugins = sortPluginCandidates(await discoverServerPlugins({ refresh: true }))
   return respond(plugins, settings, roots)
 }
 
@@ -67,7 +68,8 @@ async function respond(
     if (error) errors.push(error)
   }
   if (pluginsSafeMode()) errors.push('当前处于安全模式：插件代码不会加载；可在这里停用故障插件，然后正常重启应用')
-  for (const status of pluginBreaker.status()) {
+  const breakers = pluginBreaker.status()
+  for (const status of breakers) {
     if (status.retryAt > Date.now() && plugins.some(plugin => plugin.id === status.id)) {
       errors.push(`插件「${status.id}」连续失败 ${status.failures} 次，已暂时隔离；稍后重试或停用后重新启用`)
     }
@@ -76,6 +78,12 @@ async function respond(
   for (const err of errors) console.warn('[server] 插件加载/校验失败：', err)
   return Response.json({
     plugins,
+    runtimeStatus: Object.fromEntries(plugins.map(plugin => {
+      const runtime = pluginRuntimeStatus(plugin.id)
+      const breaker = breakers.find(item => item.id === plugin.id)
+      const state = !plugin.enabled ? 'disabled' : breaker && breaker.retryAt > Date.now() ? 'circuit-open' : runtime.state
+      return [plugin.id, { ...runtime, state, rss: pluginProcessRss(plugin.id), retryAt: breaker?.retryAt }]
+    })),
     settings,
     roots,
     ui: toPluginUiView(ui),

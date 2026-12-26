@@ -22,7 +22,7 @@
  */
 import type { ModelsService } from '@fizz/plugin'
 import type { AiModelConfig } from '@fizz/contracts/types'
-import { discoverServerPlugins, pluginFingerprint } from './plugin-roots'
+import { activates, discoverServerPlugins, pluginFingerprint } from './plugin-roots'
 import { domain } from './state'
 import type { PluginModelEntry } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
@@ -74,7 +74,7 @@ export async function refreshPluginModels(): Promise<void> {
   if (pending) return pending
   const task = (async () => {
     const descriptors = await discoverServerPlugins()
-    const enabled = descriptors.filter((d) => d.enabled)
+    const enabled = descriptors.filter((d) => activates(d, 'onModelDiscovery'))
     const fingerprint = await pluginFingerprint(enabled)
     if (fingerprint === appliedFingerprint) return
 

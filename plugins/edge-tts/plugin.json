@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "activationEvents": ["onTts"],
+  "requires": { "services": ["tts"] },
   "runtime": "host",
   "icon": "icon.svg",
   "description": "使用微软 Edge 在线语音合成服务（@andresaya/edge-tts）提供多语言语音朗读：无需 API Key，可选常用中英日音色并调整语速、音调与音量",

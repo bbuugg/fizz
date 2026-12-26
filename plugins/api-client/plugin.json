@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "activationEvents": ["onRpc", "onWs"],
+  "requires": { "services": ["rpc", "ws", "storage", "stream"] },
   "runtime": "host",
   "icon": "icon.svg",
   "description": "接口调试：HTTP 请求、WebSocket 调试、分组管理与 OpenAPI / cURL 导入",

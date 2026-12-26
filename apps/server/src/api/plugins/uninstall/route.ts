@@ -19,7 +19,8 @@
 import { dirname, resolve } from 'node:path'
 import { rm } from 'node:fs/promises'
 import { invalidatePluginModule } from '@fizz/plugin/loader'
-import { discoverServerPlugins, pluginDataDir, pluginDataRoot } from '@/lib/server/plugin-roots'
+import { beginPluginEdit, editingPlugin } from '@/lib/server/plugin-lifecycle'
+import { discoverServerPlugins, invalidatePluginRegistry, pluginDataDir, pluginDataRoot } from '@/lib/server/plugin-roots'
 import { refreshPluginModels  } from '@/lib/server/plugin-models'
 import { invalidatePluginRuntime } from '@/lib/server/plugin-runtime'
 import { domain } from '@/lib/server/state'
@@ -31,10 +32,19 @@ export async function POST(request: Request): Promise<Response> {
 
   const pluginId = typeof body?.pluginId === 'string' ? body.pluginId.trim() : ''
   if (!pluginId) return jsonError(400, '缺少 pluginId')
-  const deleteData = body?.deleteData === true
+  if (editingPlugin(pluginId)) return jsonError(409, '插件正在变更')
+  const edit = beginPluginEdit(pluginId)
+  try {
+    return await uninstall(pluginId, body?.deleteData === true)
+  } finally {
+    edit.release()
+  }
+}
+
+async function uninstall(pluginId: string, deleteData: boolean): Promise<Response> {
 
   // 先扫盘再找：只卸真实存在的插件（见文件头「只认扫盘扫到的插件」）
-  const descriptors = await discoverServerPlugins()
+  const descriptors = await discoverServerPlugins({ refresh: true })
   const item = descriptors.find((d) => d.id === pluginId) ?? null
   if (!item) return jsonError(404, '插件清单里没有它（可能已经卸载了）')
   // 插件永远是一个目录：删整个目录（入口 / helper / manifest 一起走）
@@ -52,23 +62,22 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(400, '插件 id 不合法，拒绝删除数据目录')
   }
 
-  await rm(targetPath, { recursive: true, force: true })
-
-  // 依赖非扁平地装在插件目录内的 `node_modules`（见 `@fizz/plugin/deps`），上面删目录时已一并删干净。
-
-  // ---- 清运行时残留（模块 / 运行时 / 模型 / 启停记录，见文件头）----
-  invalidatePluginModule(item.file)
-  await invalidatePluginRuntime(pluginId)
-  if (deleteData) {
-    // 运行时已停掉再删存储目录，避免插件进程还在往里写文件
-    await rm(dataPath, { recursive: true, force: true })
-    domain.deletePluginValues(pluginId)
+  try {
+    await invalidatePluginRuntime(pluginId, { restart: false })
+    await rm(targetPath, { recursive: true, force: true })
+    invalidatePluginModule(item.file)
+    if (deleteData) {
+      await rm(dataPath, { recursive: true, force: true })
+      domain.deletePluginValues(pluginId)
+    }
+    const global = domain.getGlobalPluginSettings()
+    domain.saveGlobalPluginSettings({
+      disabled: global.disabled.filter((x) => x !== pluginId),
+      hiddenActivities: global.hiddenActivities.filter((x) => x !== pluginId)
+    })
+  } finally {
+    invalidatePluginRegistry()
   }
-  const global = domain.getGlobalPluginSettings()
-  domain.saveGlobalPluginSettings({
-    disabled: global.disabled.filter((x) => x !== pluginId),
-    hiddenActivities: global.hiddenActivities.filter((x) => x !== pluginId)
-  })
   await refreshPluginModels()
   return listGlobal()
 }

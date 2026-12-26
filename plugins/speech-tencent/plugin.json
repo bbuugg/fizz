@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "activationEvents": ["onSpeech"],
+  "requires": { "services": ["speech"] },
   "runtime": "host",
   "icon": "icon.svg",
   "description": "通过腾讯云一句话识别（SentenceRecognition）提供语音转写：支持中英粤日韩引擎、热词、脏词/语气词/标点过滤与数字转换",

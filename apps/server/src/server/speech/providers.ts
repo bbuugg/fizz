@@ -33,7 +33,7 @@ import {
   type SpeechProvidersResult
 } from '@fizz/contracts'
 import { appLog } from '@fizz/workspace'
-import { discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
+import { activates, discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
 import { domain } from '../state'
 import { cancelAllActiveSpeechSessions } from './active'
 import { getPluginRuntime } from '../plugin-runtime'
@@ -98,7 +98,7 @@ export async function refreshSpeechProviders(): Promise<void> {
   if (pending) return pending
   const task = (async () => {
     const descriptors = await discoverServerPlugins()
-    const enabled = descriptors.filter((d) => d.enabled)
+    const enabled = descriptors.filter((d) => activates(d, 'onSpeech'))
     const fingerprint = await pluginFingerprint(enabled)
     if (fingerprint === appliedFingerprint) return
 

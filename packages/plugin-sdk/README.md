@@ -1,6 +1,6 @@
 # @fizz/plugin-sdk
 
-Fizz 插件的构建工具和类型声明。使用 Node.js 24 和 npm；不需要克隆 Fizz。SDK 0.1 面向 `apiVersion: 1`，模板要求 Fizz `>=0.0.51`。宿主版本和 SDK 版本独立。
+Fizz 插件的构建工具和类型声明。使用 Node.js 24 和 npm；不需要克隆 Fizz。SDK 0.1 面向 `apiVersion: 1`，模板要求 Fizz `>=0.0.52`。宿主版本和 SDK 版本独立。
 
 ```sh
 npm create @fizz/plugin@latest my-plugin
@@ -11,6 +11,43 @@ npm run build
 ```
 
 在 Fizz 设置 → 插件 → 安装插件中选择项目目录。不要只复制 `client.js`：模板的 `index.ts` 还会加载 `src/server/index.ts`。发布到 Git 仓库时一并提交构建后的 `client.js`；`npm pack` 可以制作分发归档，新增图标等静态资源时同步更新 `package.json.files`。插件运行时（服务端）依赖放 `package.json` 的 `dependencies`，前端构建依赖与 SDK 等开发工具留在 `devDependencies`。
+
+## 激活、调试与发布
+
+新模板使用 `runtime: "process"`、`activationEvents: ["onRpc"]` 和 `requires: { "services": ["rpc"] }`。未声明 `activationEvents` 的老插件沿用原来的发现行为；`[]` 适合只有前端、服务端 `apply` 为空的插件。声明后要列全所需的入口：
+
+| 场景 | 事件 |
+| --- | --- |
+| Agent 工具、提示词和对话轮内 hook | `onAgentTurn` |
+| 会话事件、模型发现 | `onConversation`、`onModelDiscovery` |
+| 语音识别、语音合成 | `onSpeech`、`onTts` |
+| 启动即常驻（等价于 eager） | `onStartup` |
+| 界面显式调用 | `onRpc`、`onWs` |
+
+显式 RPC / WS 仍能按需挂载，并不受事件列表限制。`requires.services` 做兼容性校验，不是权限控制；`process` 隔离故障，不是安全沙箱。`tasks`、`turns`、`syncHooks`、`toolDecorators` 仅限 `host`。仅提供 RPC、无后台工作且可丢弃内存状态的 process 插件可配置 `idleTimeoutMs`（1000–2147483647），不要给长连接插件开启。
+
+`src/shared/rpc.ts` 为两端共享的类型契约。例如：
+
+```ts
+import type { RpcClient, RpcHandlers } from '@fizz/plugin-sdk/rpc'
+type Methods = { greet: { input: { name: string }; output: string } }
+const handlers: RpcHandlers<Methods> = {
+  greet(raw) {
+    if (!raw || typeof raw !== 'object' || !('name' in raw) || typeof raw.name !== 'string') {
+      throw new Error('缺少 name')
+    }
+    return `Hello ${raw.name}`
+  }
+}
+// 服务端：ctx.rpc.handle('greet', handlers.greet)
+// 前端：const call: RpcClient<Methods> = ctx.rpc; await call('greet', { name: 'Fizz' })
+```
+
+类型不代替输入校验。耗时操作应响应第二个参数的 `signal`。组件从 `@fizz/plugin-sdk/components` 导入，`cn` 从 `@fizz/plugin-sdk/utils` 导入，旧的 `@fizz/ui` 路径仍可用。
+
+1. 在设置 → 插件详情刷新运行状态。按需插件首次调用前显示未激活是正常的。检查挂载耗时、RPC 失败数和进程内存；重启会断开该插件的连接并取消任务。
+2. 安装失败查看后台任务日志；运行异常查看应用日志的 `plugin` 分类。不要记录密钥、请求头或完整用户输入。覆盖安装提交前如依赖安装或常驻挂载失败，会尝试还原旧目录；按需插件首次调用的业务异常不触发回滚，外部数据也不回滚。
+3. 新模板执行 `npm run check:release`，检查类型、构建、版本一致性、npm 实际收包文件和前端注册 ID。`npm pack` 也会自动检查。重命名入口或移动共享文件时同步修改 `check-release.mjs` 和 `package.json.files`。使用新模板前应确保所用 SDK 版本已包含 `/rpc` 和 `/components` 导出。
 
 ## 迁移已有插件
 

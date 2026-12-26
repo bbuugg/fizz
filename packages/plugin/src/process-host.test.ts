@@ -2,13 +2,14 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppContext } from './context'
+import { RpcService } from './services/rpc'
 import { ProcessWire } from './process-wire'
 import type { PluginDescriptor } from './types'
 
 const state = vi.hoisted(() => ({
   children: [] as any[],
   killers: [] as Array<{ command: string; args: string[] }>,
-  hangMount: false
+  rpc: false, hangMount: false
 }))
 vi.mock('node:child_process', () => ({
   fork: vi.fn(() => {
@@ -18,7 +19,8 @@ vi.mock('node:child_process', () => ({
     child.kill = vi.fn()
     const remote = new ProcessWire(message => { queueMicrotask(() => child.emit('message', message)) }, vi.fn())
     remote.expose(() => state.hangMount ? new Promise(() => {}) : ({
-      tools: [], hooks: [], speech: [], prompt: [], models: [], rpc: [], ws: null,
+      tools: [], hooks: [], speech: [], prompt: [], models: [], rpc: state.rpc ? [{ method: 'wait', timeoutMs: 0, invoke: (payload: unknown, call: { signal: AbortSignal }) =>
+        payload === 'fast' ? 'ok' : new Promise(resolve => call.signal.addEventListener('abort', () => resolve('cancelled'))) }] : [], ws: null,
       dispose: () => {}
     }))
     child.send = (message: any, callback: any) => { void remote.receive(message); callback?.() }
@@ -39,7 +41,7 @@ import { pluginBreaker } from './resilience'
 const descriptor = (id: string) => ({ id, name: id, file: '/fake/index.ts', source: 'user' }) as PluginDescriptor
 
 beforeEach(() => {
-  state.children = []; state.killers = []; state.hangMount = false; pluginBreaker.reset()
+  state.children = []; state.killers = []; state.rpc = false; state.hangMount = false; pluginBreaker.reset()
   vi.spyOn(process, 'kill').mockReturnValue(true)
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -68,6 +70,26 @@ function expectOnlyKilled(pid: number): void {
   }
 }
 describe('plugin process supervisor', () => {
+  it('取消单个 RPC 不杀进程；不限时 RPC 不被 IPC 默认上限截断', async () => {
+    vi.useFakeTimers()
+    state.rpc = true
+    const root = createAppContext()
+    root.set('rpc', new RpcService(root))
+    const fork = root.plugin(isolatedPlugin(descriptor('rpc'), 'v1'))
+    await fork.ready
+    const controller = new AbortController()
+    const slow = root.rpc.invoke('wait', 'slow', { signal: controller.signal })
+    const outcome = Promise.allSettled([slow])
+    for (let i = 0; i < 38; i++) {
+      state.children[0].emit('message', { type: 'heartbeat' })
+      await vi.advanceTimersByTimeAsync(5000)
+    }
+    controller.abort()
+    await outcome
+    expect(killedPids()).toEqual([])
+    expect(await root.rpc.invoke('wait', 'fast', {})).toBe('ok')
+    await root.dispose()
+  })
   it('只有坏插件被终止，健康插件仍可用；崩溃会留下熔断计数', async () => {
     const root = createAppContext()
     const bad = root.plugin(isolatedPlugin(descriptor('bad'), 'v1'))

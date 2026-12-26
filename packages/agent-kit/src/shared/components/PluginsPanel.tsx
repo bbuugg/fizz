@@ -115,7 +115,7 @@ import { stopAutoReadAloud } from '@fizz/agent-kit/features/chat/auto-read-aloud
 import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
 import type { SpeechProviderInfo, TtsProviderInfo } from '@fizz/contracts'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { fileToBase64, type PluginsResponse } from '@fizz/agent-client/api'
+import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/contracts'
 import {
@@ -1659,6 +1659,37 @@ export function PluginsPanel({
     }
   }, [ready, fetchList, applyData, tr])
 
+  const [restartingId, setRestartingId] = useState<string | null>(null)
+  const runtimeLabel = (status: PluginRuntimeStatus) => ({
+    idle: tr('未激活'), starting: tr('启动中'), running: tr('运行中'), stopping: tr('停止中'),
+    failed: tr('运行异常'), disabled: tr('已停用'), 'circuit-open': tr('已熔断')
+  })[status.state]
+  const restart = async (id: string): Promise<void> => {
+    if (!api || busy || restartingId) return
+    const taskId = globalThis.crypto?.randomUUID?.() ?? `restart-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    setRestartingId(id)
+    markBusy(id, true)
+    try {
+      await api.restartPlugin(id, taskId)
+      for (;;) {
+        const { task } = await api.getBackgroundTask(taskId)
+        if (task.status !== 'running') {
+          if (task.status !== 'done') throw new Error(task.error || tr('插件重启失败'))
+          toast.success(tr('插件已重启'))
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 600))
+      }
+    } catch (error) {
+      toast.error(messageOf(error))
+    } finally {
+      markBusy(id, false)
+      setRestartingId(null)
+      await load()
+      refreshSurfaces()
+    }
+  }
+
   // 只在挂载时清空（`load` 的依赖已经收敛到 `api`，不会被对话推送带着重跑）。
   useEffect(() => {
     applyData(null)
@@ -2392,6 +2423,7 @@ export function PluginsPanel({
   )
 
   if (configPlugin) {
+    const runtime = data?.runtimeStatus?.[configPlugin.id]
     const configDeps = Object.entries(configPlugin.manifest.dependencies ?? {})
     if (sectionView) {
       const sectionItems = configSections.find(([key]) => key === sectionView)?.[1]
@@ -2467,6 +2499,23 @@ export function PluginsPanel({
             />
           )}
         </SettingsGroup>
+
+        {runtime && (
+          <SettingsGroup title={tr('插件运行状态')}>
+            <SettingsRow title={`${configPlugin.manifest.runtime ?? 'process'} · ${runtimeLabel(runtime)}`}
+              description={configPlugin.manifest.activationEvents?.join(' · ') || configPlugin.id}
+              value={<Button size="xs" variant="outline" disabled={loading || busy} onClick={() => void load()}>{tr('刷新')}</Button>} />
+            {runtime.mountMs !== undefined && <SettingsRow title={tr('挂载耗时')} value={`${runtime.mountMs} ms`} />}
+            {runtime.started !== undefined && <SettingsRow title={tr('运行时长')} value={`${Math.max(0, Math.floor((Date.now() - runtime.started) / 1000))} s`} />}
+            {runtime.rss !== undefined && <SettingsRow title={tr('插件进程内存')} value={`${(runtime.rss / 1048576).toFixed(1)} MiB`} />}
+            <SettingsRow title={tr('RPC 调用 / 失败 / 进行中')} value={`${runtime.calls} / ${runtime.failures} / ${runtime.active}`} />
+            {runtime.lastMs !== undefined && <SettingsRow title={tr('最近一次 RPC 耗时')} value={`${runtime.lastMs} ms`} />}
+            {configPlugin.enabled && <SettingsRow title={tr('重启插件')} description={tr('将中断该插件的任务和连接，不影响其他插件。')}
+              value={<Button variant="outline" size="xs" disabled={busy || !!restartingId} onClick={() => void restart(configPlugin.id)}>
+                {restartingId === configPlugin.id ? tr('重启中…') : tr('重启插件')}
+              </Button>} />}
+          </SettingsGroup>
+        )}
 
         <SpeechProviderTest api={api} pluginId={configPlugin.id} />
         <TtsProviderTest api={api} pluginId={configPlugin.id} />
@@ -3023,6 +3072,11 @@ export function PluginsPanel({
                   </div>
                 </div>
 
+                {data?.runtimeStatus?.[plugin.id] && (
+                  <div className="text-xs text-muted-foreground">
+                    {plugin.manifest.runtime ?? 'process'} · {runtimeLabel(data.runtimeStatus[plugin.id])}
+                  </div>
+                )}
                 {/* 路径 + 同一行右侧三个同规格图标：复制位置、配置、卸载 */}
                 <div className="flex min-w-0 items-center gap-1">
                   <span

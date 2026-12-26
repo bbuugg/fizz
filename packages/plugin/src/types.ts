@@ -200,7 +200,15 @@ export interface PluginClientManifest {
  */
 export type PluginManifestI18n = Partial<Record<'zh' | 'en', Record<string, string>>>
 
+export type PluginActivation = 'onAgentTurn' | 'onConversation' | 'onModelDiscovery' | 'onSpeech' | 'onTts' | 'onStartup' | 'onRpc' | 'onWs'
+export type PluginRequirement = 'tools' | 'prompt' | 'models' | 'rpc' | 'speech' | 'tts' | 'storage' | 'stream' | 'workspace' | 'locale' | 'i18n' | 'hooks' | 'ws' | 'sessions' | 'trace' | 'tasks' | 'turns' | 'syncHooks' | 'toolDecorators'
+
 export interface PluginManifest {
+  /** 未声明时沿用旧版全量发现。显式 RPC/WS 入口始终可以按需激活。 */
+  activationEvents?: PluginActivation[]
+  requires?: { services: PluginRequirement[] }
+  /** 仅供无状态、无后台工作、只提供 RPC 的独立进程使用。 */
+  idleTimeoutMs?: number
   /** 全局唯一 id（`[A-Za-z0-9][A-Za-z0-9._-]*`，最长 64）；装插件时也用它做目录名 */
   id: string
   /** 展示名（设置页 / 报错里出现） */

@@ -37,7 +37,7 @@ import { reactNames, rechartsNames } from './host-exports.mjs'
 export const HOST_UI_GLOBAL = '__FIZZ_HOST_UI__'
 
 export function isHostUiModule(id) {
-  return id === '@fizz/ui' || id.startsWith('@fizz/ui/')
+  return id === '@fizz/plugin-sdk/components' || id.startsWith('@fizz/plugin-sdk/components/') || id === '@fizz/ui' || id.startsWith('@fizz/ui/')
 }
 
 /**
@@ -127,6 +127,7 @@ export async function hostShimPlugin() {
     ['react/jsx-runtime', jsxRuntimeShimCode()],
     ['react/jsx-dev-runtime', jsxRuntimeShimCode()],
     ['react-dom', reactDomShimCode()],
+    ['@fizz/plugin-sdk/utils', hostCnShimCode()],
     ['@fizz/agent-kit/shared/lib/utils', hostCnShimCode()],
     [
       '@fizz/agent-kit/features/files/MonacoEditor',

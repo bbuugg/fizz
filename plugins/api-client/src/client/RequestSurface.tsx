@@ -19,11 +19,11 @@ import {
 } from '@fizz/ui/select'
 import { Spinner } from '@fizz/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
-import { Save } from 'lucide-react'
+import { Braces, Copy, Save } from 'lucide-react'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { errText, HostIcon, requestTabIcon, useApiData } from './common'
+import { errText, HostIcon, IconTip, requestTabIcon, useApiData } from './common'
 import { useRequestSave } from './use-request-save'
 import { SaveRequestDialog } from './SaveRequestDialog'
 import { KeyValueTable, FormFieldTable } from './KeyValueTable'
@@ -485,48 +485,24 @@ function RequestSurface({ ctx }: { ctx: any }) {
           <div className="flex flex-wrap items-center gap-2 px-3 py-2">
             {response && (
               <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setRespTab('body')}
-                  className={cn(
-                    'flex flex-col items-center gap-1.5 text-sm transition-colors',
-                    respTab === 'body'
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <span>{t("响应体")}</span>
-                  <span
-                    aria-hidden
-                    style={{
-                      width: 16,
-                      height: 2,
-                      borderRadius: 9999,
-                      background: respTab === 'body' ? 'var(--primary)' : 'transparent'
-                    }}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRespTab('headers')}
-                  className={cn(
-                    'flex flex-col items-center gap-1.5 text-sm transition-colors',
-                    respTab === 'headers'
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <span>{t("响应头（{length}）", { length: Object.keys(response.headers).length })}</span>
-                  <span
-                    aria-hidden
-                    style={{
-                      width: 16,
-                      height: 2,
-                      borderRadius: 9999,
-                      background: respTab === 'headers' ? 'var(--primary)' : 'transparent'
-                    }}
-                  />
-                </button>
+                {(['body', 'headers'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    aria-pressed={respTab === tab}
+                    onClick={() => setRespTab(tab)}
+                    className={cn(
+                      'inline-flex h-8 items-center text-sm transition-colors',
+                      respTab === tab
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {tab === 'body'
+                      ? t("响应体")
+                      : t("响应头（{length}）", { length: Object.keys(response.headers).length })}
+                  </button>
+                ))}
               </div>
             )}
             {sending && <Spinner className="size-3.5 text-muted-foreground" />}
@@ -542,14 +518,29 @@ function RequestSurface({ ctx }: { ctx: any }) {
                 <span className="text-xs text-muted-foreground">
                   {formatBytes(new TextEncoder().encode(response.body).length)}
                 </span>
-                <div className="flex-1" />
-                <Button
-                  size="xs"
-                  variant={formatJson ? 'default' : 'outline'}
-                  onClick={() => setFormatJson((v) => !v)}
-                >{' '}{t("格式化")}{' '}</Button>
-                <Button size="xs" variant="outline" onClick={copyResponse}>{' '}{t("复制")}{' '}</Button>
-                <Button size="xs" variant="outline" onClick={() => void saveResponse()}>{' '}{t("保存")}{' '}</Button>
+                <div className="ml-auto flex items-center gap-1">
+                  <IconTip label={t("格式化")}>
+                    <Button
+                      size="icon-sm"
+                      variant={formatJson ? 'secondary' : 'ghost'}
+                      aria-label={t("格式化")}
+                      aria-pressed={formatJson}
+                      onClick={() => setFormatJson((v) => !v)}
+                    >
+                      <Braces aria-hidden="true" />
+                    </Button>
+                  </IconTip>
+                  <IconTip label={t("复制")}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t("复制")} onClick={copyResponse}>
+                      <Copy aria-hidden="true" />
+                    </Button>
+                  </IconTip>
+                  <IconTip label={t("保存")}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t("保存")} onClick={() => void saveResponse()}>
+                      <Save aria-hidden="true" />
+                    </Button>
+                  </IconTip>
+                </div>
               </>
             )}
           </div>

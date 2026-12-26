@@ -14,21 +14,31 @@ export async function createPlugin(parent, name) {
   const files = {
     'plugin.json': json({
       id: name, name, version: '1.0.0', apiVersion: 1, entry: 'index.ts', description: `${name} 插件`,
-      engines: { fizz: '>=0.0.51' },
+      engines: { fizz: '>=0.0.52' },
+      runtime: 'process', activationEvents: ['onRpc'], requires: { services: ['rpc'] },
       settings: [{ id: 'message', title: '问候语', type: 'string', default: 'Hello' }],
       client: { entry: 'client.js', surfaces: [{ kind: 'view', id: 'main', title: name, order: 0 }] }
     }),
     'index.ts': `export { default } from './src/server/index'\n`,
+    'src/shared/rpc.ts': `export interface Methods {
+  ping: { input: void; output: { message: string; serverTime: string } }
+}
+`,
     'src/server/index.ts': `import type { PluginObject } from '@fizz/plugin-sdk/server'
+import type { RpcHandlers } from '@fizz/plugin-sdk/rpc'
+import type { Methods } from '../shared/rpc'
 
 export default {
   name: '${name}',
   apply(ctx, config) {
     ctx.inject(['rpc'], (c) => {
-      c.rpc.handle('ping', () => ({
-        message: (typeof config?.message === 'string' && config.message.trim()) || 'Hello',
-        serverTime: new Date().toLocaleString()
-      }))
+      const handlers: RpcHandlers<Methods> = {
+        ping: () => ({
+          message: (typeof config?.message === 'string' && config.message.trim()) || 'Hello',
+          serverTime: new Date().toLocaleString()
+        })
+      }
+      c.rpc.handle('ping', handlers.ping)
     })
   }
 } satisfies PluginObject<{ message?: string }>
@@ -36,15 +46,16 @@ export default {
     'client.tsx': `export { render } from './src/client/index'\n`,
     'src/client/index.tsx': `import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
 import { useState } from 'react'
-import { Badge } from '@fizz/ui/badge'
-import { Button } from '@fizz/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@fizz/ui/card'
+import type { RpcClient } from '@fizz/plugin-sdk/rpc'
+import type { Methods } from '../shared/rpc'
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@fizz/plugin-sdk/components'
 
 function Main({ rpc, notify }: PluginClientRenderContext) {
   const [result, setResult] = useState('')
   const ping = async () => {
     try {
-      const res = await rpc<{ message: string }>('ping')
+      const call: RpcClient<Methods> = rpc
+      const res = await call('ping')
       setResult(res.message)
       notify.success('pong')
     } catch (err) {
@@ -76,6 +87,30 @@ import { fizzPluginPreset } from '@fizz/plugin-sdk/vite'
 
 export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }))
 `,
+    'check-release.mjs': `// 仅读取 npm 的打包清单与文件，不执行插件代码。
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { Script } from 'node:vm'
+
+const manifest = JSON.parse(readFileSync('plugin.json', 'utf8'))
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+if (manifest.apiVersion !== 1 || !manifest.id || pkg.version !== manifest.version) {
+  throw new Error('请检查插件 ID、apiVersion 和两个清单的版本号')
+}
+const result = JSON.parse(execFileSync(process.execPath, [process.env.npm_execpath,
+  'pack', '--dry-run', '--ignore-scripts', '--json'], { encoding: 'utf8' }))
+const pack = Array.isArray(result) ? result[0] : result[pkg.name]
+const paths = new Set(pack.files.map(file => file.path))
+for (const file of ['plugin.json', manifest.entry, manifest.client.entry, 'src/server/index.ts', 'src/shared/rpc.ts']) {
+  if (!paths.has(file)) throw new Error('发布包缺少文件：' + file)
+}
+const code = readFileSync(manifest.client.entry, 'utf8')
+new Script(code, { filename: manifest.client.entry })
+if (!code.includes('window.__FIZZ_PLUGIN__(' + JSON.stringify(manifest.id) + ',')) {
+  throw new Error('前端产物注册 ID 不一致，请重新构建')
+}
+console.log(manifest.id, manifest.version, paths.size + ' files')
+`,
     'tsconfig.json': json({
       compilerOptions: {
         strict: true, noEmit: true, skipLibCheck: true, target: 'ES2022', resolveJsonModule: true,
@@ -87,7 +122,11 @@ export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }
     'package.json': json({
       name: `fizz-plugin-${name.toLowerCase()}`, version: '1.0.0', private: true,
       files: ['plugin.json', 'index.ts', 'client.js', 'src/server', 'src/shared'],
-      scripts: { build: 'vite build', typecheck: 'tsc --noEmit', prepack: 'npm run typecheck && npm run build' },
+      scripts: {
+        build: 'vite build', typecheck: 'tsc --noEmit',
+        'check:release': 'npm run typecheck && npm run build && node check-release.mjs',
+        prepack: 'npm run check:release'
+      },
       devDependencies: {
         '@fizz/plugin-sdk': '^0.1.0', '@types/node': '^24.0.0',
         '@types/react': '^19.2.2', '@types/react-dom': '^19.2.1',
@@ -95,7 +134,7 @@ export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }
       }
     }),
     '.gitignore': 'node_modules/\n.build/\n',
-    'README.md': `# ${name}\n\nnpm install → npm run typecheck → npm run build\n\nKeep plugin.json, index.ts, src/server and client.js together when installing in Fizz.\n`
+    'README.md': `# ${name}\n\nnpm install → npm run typecheck → npm run build\n\nKeep plugin.json, index.ts, src/server, src/shared and client.js together when installing in Fizz. Run npm pack --dry-run before publishing.\n`
   }
   await mkdir(parent, { recursive: true })
   // 原子占位；只有成功创建目录之后才允许失败回滚。

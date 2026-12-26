@@ -158,7 +158,7 @@ export function surfaceKeyOf(
 export async function pluginFingerprint(descriptors: PluginDescriptor[]): Promise<string> {
   const parts: string[] = []
   for (const item of descriptors) {
-    const signature = await pluginSourceSignature(item.dir)
+    const signature = await serverRevision(item)
     parts.push(
       `${item.id}|${item.enabled ? 1 : 0}|${signature}|${domain.pluginValuesFingerprint(item.id)}`
     )
@@ -183,13 +183,40 @@ export function serverPluginRoots(): Array<PluginRoot<StandardPluginSource>> {
  * 每轮对话、插件路由与模型收集都用它 —— 组装规则只有一份，才不会出现
  * 「对话侧扫了插件、模型侧没扫」这种只在某一处少一个参数的 bug。
  */
-export async function discoverServerPlugins(): Promise<PluginDescriptor[]> {
-  const plugins = await discoverPlugins({
-    home: homedir(),
-    settings: domain.getGlobalPluginSettings()
-  })
+let snapshot: { key: string; expires: number; plugins: Promise<PluginDescriptor[]> } | undefined
+const revisions = new WeakMap<PluginDescriptor, Promise<string>>()
+
+export function invalidatePluginRegistry(): void { snapshot = undefined }
+
+/** 描述符只属于一代目录快照，按需计算服务端指纹并合并并发读取。 */
+export function serverRevision(item: PluginDescriptor): Promise<string> {
+  let revision = revisions.get(item)
+  if (!revision) {
+    revision = pluginSourceSignature(item.dir, item)
+    revisions.set(item, revision)
+    void revision.catch(() => revisions.delete(item))
+  }
+  return revision
+}
+
+export async function discoverServerPlugins(options: { refresh?: boolean } = {}): Promise<PluginDescriptor[]> {
+  const settings = domain.getGlobalPluginSettings()
   const safeMode = pluginsSafeMode()
-  return plugins.map(item => safeMode || pluginVersionError(item) ? { ...item, enabled: false } : item)
+  const key = JSON.stringify([settings.disabled, safeMode])
+  if (options.refresh || !snapshot || snapshot.key !== key || Date.now() >= snapshot.expires) {
+    const plugins = discoverPlugins({ home: homedir(), settings }).then(items =>
+      items.map(item => safeMode || pluginVersionError(item) ? { ...item, enabled: false } : item))
+    snapshot = { key, plugins, expires: Date.now() + (process.env.NODE_ENV === 'development' ? 1000 : 30_000) }
+    void plugins.catch(() => { if (snapshot?.plugins === plugins) invalidatePluginRegistry() })
+  }
+  const current = snapshot
+  const items = await current.plugins
+  if (snapshot !== current) return discoverServerPlugins()
+  return [...items]
+}
+
+export function activates(item: PluginDescriptor, event: import('@fizz/plugin').PluginActivation): boolean {
+  return item.enabled && (item.manifest?.activationEvents?.includes(event) ?? true)
 }
 
 /** 保留在管理列表里，但在执行任何插件代码之前禁用。 */
@@ -203,5 +230,5 @@ export function pluginVersionError(item: PluginDescriptor): string | undefined {
 /** 远端只挂声明了 `manifest.supportsRemote` 的插件（与本地目录无关、可在远端环境工作）。 */
 export async function discoverChatPlugins(opts: { remote?: boolean } = {}): Promise<PluginDescriptor[]> {
   const descriptors = await discoverServerPlugins()
-  return descriptors.filter((plugin) => plugin.enabled && (!opts.remote || plugin.manifest?.supportsRemote === true))
+  return descriptors.filter((plugin) => activates(plugin, 'onAgentTurn') && (!opts.remote || plugin.manifest?.supportsRemote === true))
 }

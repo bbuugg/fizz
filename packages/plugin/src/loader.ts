@@ -23,8 +23,9 @@ import { readPluginsFile, type PluginEntry } from './config'
 import { validateSettingItems, type PluginUiDeclaration } from './services/ui'
 import { isolatedPlugin } from './process-host'
 import { pluginBreaker, pluginsSafeMode } from './resilience'
-export { pluginBreaker, pluginsSafeMode } from './resilience'
-export { stopPluginProcesses } from './process-host'
+import { activationPolicy } from './activation'
+export { pluginBreaker, pluginsSafeMode, withDeadline } from './resilience'
+export { stopPluginProcesses, pluginProcessRss } from './process-host'
 import type {
   Plugin,
   PluginCandidate,
@@ -66,6 +67,9 @@ const MANIFEST_FIELDS = new Set([
   'runtime',
   'settings',
   'eager',
+  'requires',
+  'activationEvents',
+  'idleTimeoutMs',
   'supportsRemote',
   'containerPrompt'
 ])
@@ -734,7 +738,7 @@ export async function readPluginManifest(dir: string): Promise<{
       ...(engines ? { engines } : {}),
       runtime,
       ...(settings ? { settings } : {}),
-      ...(record.eager === true ? { eager: true } : {}),
+      ...activationPolicy(record, runtime),
       ...(record.supportsRemote === true ? { supportsRemote: true } : {}),
       ...(record.containerPrompt === true ? { containerPrompt: true } : {})
     },
@@ -749,7 +753,7 @@ export async function readPluginManifest(dir: string): Promise<{
  * 目录式插件可以 `import './helper'`，只盯入口文件的 mtime 会让 helper 改了不生效。
  * 跳过隐藏文件与 `node_modules`（它们不是插件源码，也不该随插件分发）。
  */
-export async function pluginSourceSignature(dir: string): Promise<string> {
+export async function pluginSourceSignature(dir: string, server?: Pick<PluginDescriptor, 'file' | 'clientFile'>): Promise<string> {
   const root = resolve(dir)
   const files: string[] = []
   async function walk(current: string): Promise<void> {
@@ -757,6 +761,12 @@ export async function pluginSourceSignature(dir: string): Promise<string> {
     for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
       const full = join(current, entry.name)
+      // 仅排除约定的前端专属目录和入口；共享源码仍使两端失效。
+      if (server && full !== server.file) {
+        const rel = relative(root, full).replaceAll('\\', '/')
+        if (full === server.clientFile || /^(?:client\.[jt]sx?|icon\.svg)$/.test(rel)) continue
+        if (rel === 'src/client' && !relative(root, server.file).replaceAll('\\', '/').startsWith('src/client/')) continue
+      }
       if (entry.isDirectory()) await walk(full)
       else if (entry.isFile()) files.push(full)
     }

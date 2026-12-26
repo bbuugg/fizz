@@ -257,7 +257,20 @@ export type {
   PluginListeningServicesResponse,
 } from "@fizz/contracts/agent-api";
 
+export interface PluginRuntimeStatus {
+  state: 'idle' | 'starting' | 'running' | 'stopping' | 'failed' | 'disabled' | 'circuit-open';
+  started?: number;
+  mountMs?: number;
+  rss?: number;
+  calls: number;
+  failures: number;
+  active: number;
+  lastMs?: number;
+  retryAt?: number;
+}
+
 export interface PluginsResponse {
+  runtimeStatus?: Record<string, PluginRuntimeStatus>;
   plugins: PluginDescriptor[];
   settings: PluginSettings;
   roots: Array<{ source: string; dir: string }>;
@@ -2257,6 +2270,10 @@ export function createApi(
       request<import("@fizz/contracts/agent-api").PluginListeningServicesResponse>(
         "/api/plugins/listening-services",
       ),
+    restartPlugin: (pluginId: string, taskId: string) =>
+      request<{ taskId: string }>("/api/plugins/restart", {
+        method: "POST", body: JSON.stringify({ pluginId, taskId }),
+      }),
     /** 全量保存全局插件偏好（`disabled` / `hiddenActivities` 都是完整清单） */
     saveGlobalPlugins: (settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {

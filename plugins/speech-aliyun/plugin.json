@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
+  "activationEvents": ["onSpeech"],
+  "requires": { "services": ["speech"] },
   "runtime": "host",
   "icon": "icon.svg",
   "description": "通过阿里云智能语音交互（ISI）实时语音识别 Node.js SDK（alibabacloud-nls）提供流式语音转写，支持标点预测、数字转换与定制词表",

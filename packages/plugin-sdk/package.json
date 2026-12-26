@@ -10,6 +10,9 @@
     "./client": { "types": "./dist/client.d.ts" },
     "./server": { "types": "./src/server.d.ts" },
     "./ui": { "types": "./dist/ui.d.ts" },
+    "./components": { "types": "./dist/ui/index.d.ts" },
+    "./utils": { "types": "./src/utils.d.ts" },
+    "./rpc": { "types": "./src/rpc.d.ts" },
     "./components/*": { "types": "./dist/ui/*.d.ts" }
   },
   "scripts": { "build": "node build.mjs", "prepack": "node build.mjs" },
