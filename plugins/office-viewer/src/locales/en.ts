@@ -1,0 +1,26 @@
+import type { zh } from './zh'
+export const en: Record<keyof typeof zh, string> = {
+  'title': 'Office Preview',
+  'pick': 'Choose file',
+  'download': 'Download original',
+  'retry': 'Reload',
+  'loading': 'Parsing document…',
+  'empty': 'Choose a Word, Excel or PowerPoint file',
+  'empty.hint': 'Supports .docx / .xlsx / .pptx. You can also open files directly from the file list. All parsing takes place in your browser.',
+  'page': 'Page',
+  'error.format': 'Unsupported format. Please use a .docx / .xlsx / .pptx file.',
+  'error.archive': 'The file is damaged, encrypted or does not match its extension.',
+  'error.parse': 'Unable to parse this document. It may contain unsupported content. Download the original to open it in Office.',
+  'error.load': 'Unable to read the file. Please retry.',
+  'error.timeout': 'Document parsing timed out. Download it to open with a local application.',
+  'limit.file': 'Lightweight previews support files up to 25 MB.',
+  'limit.archive': 'The expanded document or number of entries exceeds the preview limit.',
+  'limit.slides': 'Lightweight previews support up to 200 slides.',
+  'sheet.limit': 'Showing at most 10,000 rows and 100 columns. Charts, images and print layout are not shown. Formulas display saved cached results only.',
+  'sheet.empty': 'No visible worksheets.',
+  'sheet.caption': 'Worksheet',
+  'previous': 'Previous',
+  'next': 'Next',
+  'slide': 'Slide',
+  'rows': 'Rows'
+}

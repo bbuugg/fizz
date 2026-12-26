@@ -1,0 +1,4 @@
+{
+  "extends": "../../packages/agent-kit/tsconfig.json",
+  "include": ["./*.ts", "./*.tsx", "./src/**/*.ts", "./src/**/*.tsx"]
+}
