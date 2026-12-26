@@ -25,6 +25,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { toast } from 'sonner'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -78,6 +79,7 @@ export function RunScriptDialog({
   /** 带预设脚本进入：锁定该脚本，不再做下拉预选 */
   const hasPreset = Boolean(scriptId)
 
+  const tr = useT()
   const [selectedScript, setSelectedScript] = useState('')
   const [selectedHost, setSelectedHost] = useState('')
   const [running, setRunning] = useState(false)
@@ -130,7 +132,7 @@ export function RunScriptDialog({
         shellName: local.shellName,
         label: local.name,
         args: local.args,
-        autoCommand: local.autoCommand,
+        // 脚本取代普通启动命令，不能让两个独立输入源争用同一个 shell。
         scriptInput
       })
       return
@@ -145,7 +147,7 @@ export function RunScriptDialog({
     try {
       openTarget(host, scriptToTerminalInput(script.content))
       onOpenChange(false)
-      toast.success(`已在「${host.name}」执行「${script.name}」`)
+      toast.info(tr('正在连接「{host}」，准备发送「{script}」', { host: host.name, script: script.name }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       setError(msg)

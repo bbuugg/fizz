@@ -347,6 +347,9 @@ export function TerminalPanel({
   /** 会话序号：终端退出后「重新打开」时 +1，让下面的 effect 拆掉旧的 term/PTY 重建一条 */
   const [sessionSeq, setSessionSeq] = useState(0)
   const [control, setControl] = useState<TerminalControl | null>(null)
+  // 快照、control、ResizeObserver 可能在同一次 React 提交前抵达。
+  const canFitRef = useRef(true)
+  const restoringGridRef = useRef(false)
   const hostedHost = !!(persistent && tabKey && (sshHostId || persistent.localHostId))
   /** 保活终端短 id：与悬浮条进度区共用，只进 tooltip / 菜单提示 */
   const hostedTerminalId = hostedHost ? (persistent?.terminalId.slice(-6) ?? null) : null
@@ -864,6 +867,7 @@ export function TerminalPanel({
     const proc = processRef.current
     if (!proc) return
     proc.kill()
+    scriptPendingRef.current = null
     setControl(null)
     setConnectProgress(null)
     exitedRef.current = true
@@ -1289,6 +1293,9 @@ export function TerminalPanel({
     // 连接已断开的会话（shell 退出 / 建连失败 / 取消连接）：标签右端不显示快捷入口
     if (!tabKey || terminalPhase === 'exited') return []
     const items: PanelActionItem[] = []
+    if (!hostedHost) {
+      items.push({ id: 'terminal:lifetime', label: tr('临时终端 · 关闭标签即结束'), icon: <Unplug />, disabled: true, onSelect: () => undefined })
+    }
     const showStatus =
       !!control &&
       (!!hostedTerminalId || control === 'reconnecting' || !control.writable || control.clients > 1)
@@ -1304,7 +1311,7 @@ export function TerminalPanel({
         })
       } else {
         const statusLabel = hostedTerminalId
-          ? tr('已连接 {count} 个客户端 · 终端 {id}', {
+          ? tr('保活终端 {id} · {count} 个客户端', {
               count: control.clients,
               id: hostedTerminalId
             })
@@ -1558,13 +1565,18 @@ export function TerminalPanel({
     // onZoom 收到目标字号后由 applyFontSize 夹到 [MIN,MAX] 并走 fit）
     const detachTouchScroll = supportsTouch()
       ? attachTerminalTouchScroll(term, container, {
+          panGrid: () => !canFitRef.current,
           getFontSize: () => fontSizeRef.current,
           onZoom: (size) => applyFontSize(size)
         })
       : null
 
     // 容器尺寸变化 → 重新 fit → 回写 PTY 尺寸（面板拖拽 / 窗口缩放共用这一条路）
+    canFitRef.current = !persistent
+    restoringGridRef.current = false
+    setControl(null)
     const observer = new ResizeObserver(() => {
+      if (!canFitRef.current || restoringGridRef.current) return
       const prevCols = term.cols
       const prevRows = term.rows
       try {
@@ -1648,22 +1660,49 @@ export function TerminalPanel({
     try {
       // SSH 主机：走宿主 / 服务端的 SSH 通道（只说 hostId，凭据不出服务端）；
       // 本机终端：走 openTerminal 覆盖（容器工作台）或服务端 PTY，需要 cwd
-      const proc = persistent ? openConversationTerminal({
+      const fitOwner = (): void => {
+        if (!canFitRef.current || restoringGridRef.current) return
+        try {
+          fit.fit()
+          proc.resize(term.cols, term.rows)
+        } catch { /* 隐藏标签由 ResizeObserver 补齐 */ }
+      }
+      const proc: TerminalProcess = persistent ? openConversationTerminal({
         ...persistent, resume: persistent.resume && sessionSeq === 0,
         cwd: cwd ?? '', cols: term.cols, rows: term.rows, sshHostId,
         localHostId: persistent.localHostId ?? null,
         shellId: shellId ?? undefined, containerWorkspaceId, containerShell,
         ...(args?.length ? { args } : {}),
         ...(autoCommand ? { autoCommand } : {}),
-        onControl: setControl,
+        onInputOverflow: () => toast.error(tr('连接期间输入过多，已清空待发送输入，请在连接后重试')),
+        onControl: state => {
+          // open() 同步失败也可能立即发 reconnecting，此时 proc 尚未初始化。
+          if (termRef.current !== term) return
+          const wasWritable = canFitRef.current
+          canFitRef.current = !!state && state !== 'reconnecting' && state.writable
+          setControl(state)
+          if (state === 'reconnecting' && scriptPendingRef.current) {
+            scriptPendingRef.current = null
+            toast.error(tr('脚本发送失败'))
+          }
+          if (term.element) term.element.style.width = state && state !== 'reconnecting' && !state.writable ? 'max-content' : ''
+          if (!wasWritable && canFitRef.current) fitOwner()
+        },
+        onGrid: (cols, rows) => {
+          if (processRef.current !== proc || canFitRef.current) return
+          term.write('\x00', () => {
+            if (processRef.current === proc && !canFitRef.current) term.resize(cols, rows)
+          })
+        },
         onSnapshot: (screen, cols, rows) => {
           if (processRef.current !== proc) return
           if (hostedHost) onHostAttached?.()
+          restoringGridRef.current = true
           term.resize(cols, rows)
           term.write('\x1bc' + screen, () => {
             if (processRef.current !== proc) return
-            fit.fit()
-            proc.resize(term.cols, term.rows)
+            restoringGridRef.current = false
+            fitOwner()
           })
         }
       }) : sshHostId
@@ -1696,7 +1735,7 @@ export function TerminalPanel({
          * 已经看见绿点了（用户报过）。什么时候换绿见下面的 `settleConnect`。
          */
         /**
-         * SSH 建连进度：只有 SSH 终端实现了 `onProgress`（本机 / 容器终端没有这条通道）。
+         * SSH 的 ready 和保活本机 PTY 的 ready 均在快照与控制权分配后到达。
          * 收到 `ready` 即代表连上，收起进度卡片；其余阶段刷新卡片。
          * ⚠️ 换会话后旧进程的 progress 会晚一拍回来，用 `processRef` 判当前会话（同 onExit）。
          */
@@ -1716,29 +1755,15 @@ export function TerminalPanel({
         /**
          * 连上了：收起连接进度卡片 + 标签条换绿点。
          *
-         * 两个入口共用（**同一处判定，别分叉**）：SSH 的 `ready` 帧、以及首帧输出
-         * —— 本机 / 容器终端没有 `onProgress`，首帧输出是唯一能观测到的「shell 起来了」。
+         * SSH 必须等 ready，本机另外允许首帧实时输出兜底。
          * 重复调用无害（`setTerminalPhase` 同值不通知）。
          */
         const settleConnect = (): void => {
           connectSettled = true
           setConnectProgress(null)
           if (tabKey) setTerminalPhase(tabKey, 'alive')
-          /**
-           * shell 起来了：再量一次布局并把**当前**行列回写 PTY。
-           *
-           * 建连那段时间布局还在变（面板刚展开、字体刚量完），而 `resize` 在 WS 打开前
-           * 到不了服务端 —— PTY 会停在「开进程时那个偏小的尺寸」上。表现是第一次打开
-           * 终端跑 htop 只占半屏（xterm 的网格已经 fit 大了，只有 PTY 还是旧行列），
-           * 拖一下面板宽度才恢复（用户报过）。这里以「shell 就绪」为准再对齐一次，
-           * 与 ResizeObserver 里那条路完全同一个动作，重复调用无害。
-           */
-          try {
-            fit.fit()
-          } catch {
-            // 容器此刻不可测（标签刚被切走 / 面板宽度为 0）：ResizeObserver 那条路还会补
-          }
-          proc.resize(term.cols, term.rows)
+          // 建连期间窗口可能调整过，只有控制端能在快照解析完后重排网格。
+          fitOwner()
         }
         /**
          * 运行脚本：终端就绪时把待写入的脚本输入（逐行回车）写进 PTY，写一次即清空。
@@ -1748,10 +1773,15 @@ export function TerminalPanel({
           const pending = scriptPendingRef.current
           if (!pending || processRef.current !== proc) return
           scriptPendingRef.current = null
+          if (!canFitRef.current) {
+            toast.error(tr('终端只读，脚本未发送'))
+            return
+          }
           try {
             proc.write(pending)
+            toast.success(tr('脚本已发送到终端'))
           } catch {
-            // 写入失败（进程刚没了）：忽略，脚本没跑成也不该让终端报错
+            toast.error(tr('脚本发送失败'))
           }
         }
         const offProgress = proc.onProgress?.((progress) => {
@@ -1779,10 +1809,11 @@ export function TerminalPanel({
           raw.text += chunk
           if (outputRef.current && /[0-9:]/.test(chunk)) outputRef.current(raw.text.slice(-chunk.length - 80))
           if (raw.text.length > RAW_OUTPUT_KEEP * 2) raw.text = raw.text.slice(-RAW_OUTPUT_KEEP)
-          // 收到首帧输出 = 连接已就绪（`ready` 帧之外再兜一道）：收起进度卡片、标签条换绿点
-          if (!connectSettled) settleConnect()
-          // 本机终端没有 `onProgress`：首帧输出就是「shell 起来了」的信号，在这里补写脚本
-          flushScriptInput()
+          // SSH 失败信息也走二进制输出，绝不能当作 shell 就绪。
+          if (!sshHostId && !connectSettled) {
+            settleConnect()
+            flushScriptInput()
+          }
           /*
            * 输出统一交给 ZMODEM 控制器：排水期丢弃、挂了嗅探器就过 Sentry、
            * 没挂（容器工作台）直接写终端 —— 三条路都在 `consume` 里（见 zmodem-controller.ts）。
@@ -1798,6 +1829,8 @@ export function TerminalPanel({
            */
           if (processRef.current !== proc) return
           exitedRef.current = true
+          if (scriptPendingRef.current) toast.error(tr('脚本发送失败'))
+          scriptPendingRef.current = null
           // 标签条上换红点（同理只认当前这条会话的退出，旧进程晚一拍的 exit 已经在上面的
           // 守卫里 return 了）
           if (tabKey) setTerminalPhase(tabKey, 'exited')
@@ -1908,6 +1941,7 @@ export function TerminalPanel({
     const fit = fitRef.current
     if (!term || !fit) return
     term.options.fontSize = fontSize
+    if (!canFitRef.current || restoringGridRef.current) return
     try {
       fit.fit()
     } catch {
@@ -2050,7 +2084,8 @@ export function TerminalPanel({
       <div
         ref={containerRef}
         className={cn(
-          'relative min-h-0 flex-1 touch-none px-2',
+          'relative min-h-0 flex-1 px-2',
+          control && control !== 'reconnecting' && !control.writable ? 'overflow-auto touch-pan-x touch-pan-y' : 'touch-none',
           // 拖放高亮：真有文件悬在终端上、且这次拖放有地方可去时才亮
           dropActive && 'rounded-md ring-2 ring-inset ring-primary/60'
         )}

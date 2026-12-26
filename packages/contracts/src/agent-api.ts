@@ -1137,7 +1137,23 @@ export interface TerminalSessionSummary {
   ownerId: string
 }
 
+export interface TerminalSessionList {
+  limit: number
+  used: number
+  sessions: TerminalSessionDetail[]
+}
+
+export interface TerminalSessionDetail {
+  id: string
+  label?: string
+  startedAt: number
+  clients: number
+  cwd: string
+  shellId: string | null
+}
+
 export type TerminalServerMessage =
+  | { type: "grid"; cols: number; rows: number }
   | { type: "snapshot"; screen: string; cols: number; rows: number }
   | { type: "control"; writable: boolean; clients: number }
   | { type: "failure"; reason: string }
@@ -1145,7 +1161,7 @@ export type TerminalServerMessage =
   /** 对客户端 `ping` 的应答（见 `TerminalClientMessage` 的 `ping`） */
   | { type: "pong" }
   /**
-   * SSH 建连进度（仅 `/api/ssh/terminal` 会发；本机 PTY `/api/terminal` 不发）。
+   * SSH 建连进度；保活本机 PTY 也会在就绪和接回时发 ready。
    * 渲染端把它转成 `SshConnectProgress` 回调，连上后浮层收起。
    */
   | ({ type: "progress" } & SshConnectProgress);

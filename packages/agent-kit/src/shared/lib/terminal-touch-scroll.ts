@@ -76,6 +76,8 @@ function pinchDistance(touches: TouchList): number {
 
 /** 双指捏合缩放：手势状态（在 `surface` 上监听的双指距离）与回调 */
 export interface TerminalTouchScrollOptions {
+  /** 只读网格比本机窗口大时，把单指拖动交给容器的原生双向滚动。 */
+  panGrid?: () => boolean
   /** 读当前字号：双指按下的那一刻取一次，作为整个捏合手势的缩放基准 */
   getFontSize?: () => number
   /** 缩放：传入目标字号（未夹取，由调用方 clamp 到合法范围并 fit） */
@@ -152,6 +154,11 @@ export function attachTerminalTouchScroll(
     cancelFling()
     const n = event.touches.length
     if (n === 1) {
+      if (options.panGrid?.() && (surface.scrollWidth > surface.clientWidth || surface.scrollHeight > surface.clientHeight)) {
+        mode = 'none'
+        trackingId = null
+        return
+      }
       const touch = event.changedTouches[0]
       if (!touch) return
       mode = 'scroll'

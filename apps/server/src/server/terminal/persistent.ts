@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import type { ConversationTerminal, TerminalServerMessage, TerminalSessionSummary } from '@fizz/contracts/agent-api'
+import type { ConversationTerminal, TerminalServerMessage, TerminalSessionDetail, TerminalSessionList, TerminalSessionSummary } from '@fizz/contracts/agent-api'
 import type { TerminalChannelOptions, TerminalChannelSession, TerminalChannelSink } from './channel'
 import { readTerminalBufferText } from './screen-text'
 
@@ -54,6 +54,9 @@ class Screen {
 
 class Session {
   private ready = false
+  readonly startedAt = Date.now()
+  label?: string
+  get clientCount(): number { return this.clients.size - this.observers.size }
   get hostId(): string | undefined { return this.workspaceId ? undefined : this.tab.sshHostId }
   get localHostId(): string | undefined { return this.workspaceId ? undefined : this.tab.localHostId }
   get indexed(): boolean { return !!(this.conversationId || this.hostId || this.localHostId) }
@@ -81,11 +84,16 @@ class Session {
     try {
       this.proc = create({
         onProgress: progress => {
-          if (progress.stage === 'ready') this.ready = true
-          this.clients.forEach((_, peer) => peer.onProgress(progress))
+          if (progress.stage === 'ready') {
+            this.markReady()
+          } else {
+            this.clients.forEach((_, peer) => peer.onProgress(progress))
+          }
         },
         onData: data => {
           if (this.ended) return
+          // 本机即使在无人接入时输出提示符，也要记住就绪。SSH 错误行不是 ready。
+          if (!tab.sshHostId) this.markReady()
           const visible = this.screen.write(data)
           this.clients.forEach((pending, peer) => {
             if (!visible && peer !== this.owner) return
@@ -152,8 +160,17 @@ class Session {
 
   get detached(): boolean { return this.clients.size === 0 }
 
+  private markReady(): void {
+    if (this.ready || this.ended) return
+    this.ready = true
+    // 快照屏障内的客户端等 control 下发后再补 ready，否则脚本可能被丢弃。
+    this.clients.forEach((pending, peer) => {
+      if (!pending) peer.onProgress({ stage: 'ready' })
+    })
+  }
+
   private broadcast(): void {
-    const writableClients = this.clients.size - this.observers.size
+    const writableClients = this.clientCount
     this.clients.forEach((pending, peer) => {
       if (!pending) peer.send({ type: 'control', writable: this.owner === peer, clients: writableClients })
     })
@@ -165,22 +182,25 @@ class Session {
     else this.owner ??= peer
     const pending: Buffer[] = []
     this.clients.set(peer, pending)
-    const alreadyReady = this.ready
     // xterm.write 异步解析。NUL 在解析队列里作屏障，之后的字节按 WS 顺序补发一次。
     this.screen.term.write('\x00', () => {
       if (!this.clients.has(peer)) return
       this.screen.snapshot(peer)
       this.clients.set(peer, null)
       this.broadcast()
-      if (alreadyReady) peer.onProgress({ stage: 'ready' })
+      if (this.ready) peer.onProgress({ stage: 'ready' })
       pending.forEach(data => peer.onData(data))
     })
     return {
       write: data => { if (peer === this.owner) this.proc.write(data) },
       resize: (cols, rows) => {
         if (peer !== this.owner || !validSize(cols, rows)) return
+        const changed = cols !== this.screen.term.cols || rows !== this.screen.term.rows
         this.screen.term.resize(cols, rows)
         this.proc.resize(cols, rows)
+        if (changed) this.clients.forEach((queue, other) => {
+          if (!queue && other !== peer) other.send({ type: 'grid', cols, rows })
+        })
       },
       kill: () => { if (peer === this.owner) this.kill() },
       bind: id => {
@@ -241,6 +261,24 @@ export class TerminalSessions {
       }
     }
     return result
+  }
+
+  rename(id: string, label: string): boolean {
+    const session = this.sessions.get(id)
+    if (!session?.indexed) return false
+    session.label = label.trim().slice(0, 64) || undefined
+    return true
+  }
+
+  /** 仅保活列表展开时读取；工作目录不进入全局推送。 */
+  details(): TerminalSessionList {
+    const sessions: TerminalSessionDetail[] = []
+    for (const s of this.sessions.values()) {
+      if (!s.indexed) continue
+      const { id, cwd, shellId } = s.tab
+      sessions.push({ id, label: s.label, cwd, shellId: shellId ?? null, startedAt: s.startedAt, clients: s.clientCount })
+    }
+    return { limit: MAX_SESSIONS, used: this.sessions.size, sessions }
   }
 
   closeHost(id: string): void {

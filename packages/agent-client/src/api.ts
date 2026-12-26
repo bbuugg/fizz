@@ -2388,6 +2388,10 @@ export function createApi(
         `/api/conversations/${encodeURIComponent(id)}/terminals?terminalId=${encodeURIComponent(terminalId)}${force ? '&force=1' : ''}`,
         { method: 'DELETE' },
       ),
+    terminalSessionDetails: () =>
+      request<import('@fizz/contracts/agent-api').TerminalSessionList>('/api/terminal/sessions'),
+    renameTerminalSession: (id: string, label: string) =>
+      request<{ ok: boolean }>('/api/terminal/sessions', { method: 'PATCH', body: JSON.stringify({ id, label }) }),
     closeHostTerminal: (terminalId: string) =>
       request<{ closed: boolean }>(
         `/api/terminal/sessions?terminalId=${encodeURIComponent(terminalId)}`,

@@ -253,6 +253,8 @@ export function openTerminalSession(
   )
 
   /** PTY 输出 → 转录 + 前端（抽成具名函数：从前台组探测要"扣住"输出那段历史留下的入口） */
+  // 只在首次输出后写一次；先消费再写，避免命令回显触发第二次。
+  let pendingCommand = autoCommand
   const dispatchData = (data: Buffer): void => {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as string)
     const oscReply = feedTerminalOutput(id, buf)
@@ -265,12 +267,22 @@ export function openTerminalSession(
     }
     transcript.output(buf)
     handlers.onData(buf)
+    if (!killed && pendingCommand) {
+      const input = `${pendingCommand}\r`
+      pendingCommand = undefined
+      try {
+        transcript.input(input)
+        proc.write(input)
+      } catch {
+        // 进程已退出，不能重试启动命令
+      }
+    }
     agentMonitor.poke()
   }
   proc.onData((data) => dispatchData(Buffer.isBuffer(data) ? data : Buffer.from(data as string)))
   proc.onExit(({ exitCode }) => {
     sessions.delete(id)
-    clearAutoTimer()
+    pendingCommand = undefined
     agentMonitor.stop()
     finishTerminalAgentStatus(id, exitCode)
     // 「程序跑完自己退了」与「用户关掉终端」都会到这里 —— 后者 kill() 已经把 killed 置位，
@@ -281,29 +293,6 @@ export function openTerminalSession(
     appLog.info('terminal', `终端 ${id} ${how}（退出码 ${exitCode}）`)
     handlers.onExit(initial && !initialSubmitted && exitCode === 0 ? 1 : exitCode)
   })
-
-  // 启动后自动执行：shell 起来后有一小段初始化（读 rc / 打 banner），立刻写会被吞掉，
-  // 所以等一拍再送 —— 命令末尾的 `\r` 就是「回车」。
-  let autoTimer: ReturnType<typeof setTimeout> | undefined
-  const clearAutoTimer = (): void => {
-    if (autoTimer) {
-      clearTimeout(autoTimer)
-      autoTimer = undefined
-    }
-  }
-  if (autoCommand) {
-    const command = autoCommand
-    autoTimer = setTimeout(() => {
-      autoTimer = undefined
-      try {
-        // 自动执行的命令也是「输入」，一并记进转录（它不走下面的 write，会漏掉）
-        transcript.input(`${command}\r`)
-        proc.write(`${command}\r`)
-      } catch {
-        // 进程可能刚退出：静默
-      }
-    }, 400)
-  }
 
   return {
     id,
@@ -330,7 +319,7 @@ export function openTerminalSession(
     },
     kill: () => {
       killed = true
-      clearAutoTimer()
+      pendingCommand = undefined
       agentMonitor.stop()
       killProcessTree(proc)
       sessions.delete(id)

@@ -16,9 +16,12 @@
  * - `conversation`：`openConversation` + `openConversationTab` +
  *   `showSideTabOf(tabKey, terminalTabKey(id))` 跳到对应会话并展开那条终端。
  */
-import { useState } from 'react'
-import { SquareTerminal, X } from 'lucide-react'
-import type { ConversationTerminal, TerminalSessionSummary } from '@fizz/contracts/agent-api'
+import { useEffect, useState } from 'react'
+import { Check, Loader2, Pencil, Square, SquareTerminal, X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Input } from '@fizz/ui/input'
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import type { ConversationTerminal, TerminalSessionSummary, TerminalSessionList } from '@fizz/contracts/agent-api'
 import type { HostConfig, LocalHostConfig } from '@fizz/contracts/types'
 import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -65,6 +68,24 @@ export function TerminalSessionsBadge({
   const { app, openConversation, showSideTabOf, patchPanelOf } = useAppContext()
   const live = useStateSnapshot<TerminalSessionSummary[]>('terminalSessions')
   const [open, setOpen] = useState(false)
+  const confirm = useConfirm()
+  const api = app.api
+  const [details, setDetails] = useState<TerminalSessionList | null>(null)
+  const [editing, setEditing] = useState<{ id: string; label: string } | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [revision, refresh] = useState(0)
+  useEffect(() => {
+    if (!open || !api) {
+      setDetails(null)
+      setEditing(null)
+      return
+    }
+    let ignore = false
+    void api.terminalSessionDetails().then(result => {
+      if (!ignore) setDetails(result)
+    }).catch(() => { if (!ignore) setDetails(null) })
+    return () => { ignore = true }
+  }, [open, api, live, revision])
 
   const hostEntries: HostEntry[] = []
   const conversationEntries: ConversationEntry[] = []
@@ -127,20 +148,78 @@ export function TerminalSessionsBadge({
       .finally(() => setOpen(false))
   }
 
-  const stopConversation = async (entry: ConversationEntry): Promise<void> => {
+  const stop = async (id: string, title: string, conversationId?: string): Promise<void> => {
+    if (busy) return
+    setBusy(id)
     try {
-      await app.api?.closeConversationTerminal(entry.conversationId, entry.id, true)
+      if (!await confirm({
+        title: tr('停止「{name}」的终端 {id}？', { name: title, id: id.slice(-6) }),
+        description: tr('所有设备都会断开。只想离开时，关闭标签即可。'),
+        confirmLabel: tr('停止终端'), destructive: true
+      })) return
+      if (!api) throw new Error(tr('未连接服务端'))
+      const result = conversationId
+        ? await api.closeConversationTerminal(conversationId, id, true)
+        : await api.closeHostTerminal(id)
+      if (!result.closed) toast.error(tr('未能停止终端，可能已结束或不属于此会话'))
+      else toast.success(tr('终端已停止'))
     } catch (error) {
-      console.warn('停止终端失败', error)
+      toast.error(tr('停止终端失败：{error}', { error: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setBusy(null)
     }
   }
 
-  const stopHost = async (id: string): Promise<void> => {
+  const rename = async (id: string, label: string) => {
+    if (busy) return
+    setBusy(id)
     try {
-      await app.api?.closeHostTerminal(id)
+      if (!api) throw new Error(tr('未连接服务端'))
+      await api.renameTerminalSession(id, label)
+      setEditing(null)
+      refresh(n => n + 1)
     } catch (error) {
-      console.warn('停止终端失败', error)
+      toast.error(tr('重命名失败：{error}', { error: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setBusy(null)
     }
+  }
+
+  const row = (id: string, title: string, attach: () => void, conversationId?: string) => {
+    const detail = details?.sessions.find(s => s.id === id)
+    const name = detail?.label ? `${detail.label} · ${title}` : title
+    const subtitle = detail && [
+      detail.shellId, detail.cwd && tr('启动目录：{path}', { path: detail.cwd }),
+      tr('启动于 {time}', { time: new Date(detail.startedAt).toLocaleString() }),
+      detail.clients ? tr('已连接 {count} 个客户端', { count: detail.clients }) : tr('后台保活')
+    ].filter(Boolean).join(' · ')
+    const action = 'shrink-0 rounded p-1 text-muted-foreground hover:bg-secondary disabled:opacity-50'
+    if (editing?.id === id) return (
+      <form key={id} className={ROW_CLASS} onSubmit={event => { event.preventDefault(); void rename(id, editing.label) }}>
+        <Input variant="muted" autoFocus maxLength={64} aria-label={tr('终端名称')} placeholder={title}
+          value={editing.label} onChange={e => setEditing({ id, label: e.target.value })} />
+        <button type="submit" disabled={!!busy} className={action} aria-label={tr('保存')}><Check className="size-4" /></button>
+        <button type="button" className={action} aria-label={tr('取消')} onClick={() => setEditing(null)}><X className="size-4" /></button>
+      </form>
+    )
+    return (
+      <div key={id} className={ROW_CLASS}>
+        <button type="button" className="min-w-0 flex-1 text-left" onClick={attach} title={[name, subtitle].filter(Boolean).join('\n')}>
+          <span className="flex items-center gap-2">
+            <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-foreground">{name}</span>
+            <span className="font-mono text-muted-foreground">{id.slice(-6)}</span>
+          </span>
+          {subtitle && <span className="mt-1 block break-all text-muted-foreground">{subtitle}</span>}
+        </button>
+        <button type="button" disabled={!!busy} className={action} aria-label={tr('终端名称')} title={tr('终端名称')}
+          onClick={() => setEditing({ id, label: detail?.label ?? '' })}><Pencil className="size-3.5" /></button>
+        <button type="button" disabled={!!busy} className={action} aria-label={tr('停止终端')} title={tr('停止终端')}
+          onClick={() => void stop(id, name, conversationId)}>
+          {busy === id ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3.5 fill-current" />}
+        </button>
+      </div>
+    )
   }
 
   return (
@@ -174,42 +253,19 @@ export function TerminalSessionsBadge({
           <div className="space-y-3">
             <PopoverPanelHeader
               icon={<SquareTerminal />}
-              title={tr('保活的终端 {count} 条', { count: total })}
+              title={details ? tr('保活终端 {used} / {limit}', { used: details.used, limit: details.limit }) : tr('保活的终端 {count} 条', { count: total })}
               className="p-0"
             />
+            {details && details.used >= details.limit * 0.8 && (
+              <p className="text-xs text-muted-foreground">{tr('保活名额即将用完，请停止不再使用的终端。')}</p>
+            )}
             {hostEntries.length > 0 && (
               <div className="space-y-1">
                 <div className={GROUP_TITLE_CLASS}>
                   {tr('主机终端 {count}', { count: hostEntries.length })}
                 </div>
                 <div className="space-y-0.5">
-                  {hostEntries.map(({ host, id }) => (
-                    <div key={id} className={ROW_CLASS}>
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        onClick={() => resumeHost(host, id)}
-                      >
-                        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate text-foreground">{host.name}</span>
-                        {host.kind === 'local' && (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            {tr('本机')}
-                          </span>
-                        )}
-                        <span className="shrink-0 font-mono text-muted-foreground">{id.slice(-6)}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={tr('停止终端')}
-                        title={tr('停止终端')}
-                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground"
-                        onClick={() => void stopHost(id)}
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                  {hostEntries.map(({ host, id }) => row(id, host.kind === 'local' ? `${host.name} · ${tr('本机')}` : host.name, () => resumeHost(host, id)))}
                 </div>
               </div>
             )}
@@ -219,30 +275,7 @@ export function TerminalSessionsBadge({
                   {tr('会话终端 {count}', { count: conversationEntries.length })}
                 </div>
                 <div className="space-y-0.5">
-                  {conversationEntries.map((entry) => (
-                    <div key={entry.id} className={ROW_CLASS}>
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        onClick={() => attachConversation(entry)}
-                      >
-                        <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate text-foreground">{entry.title}</span>
-                        <span className="shrink-0 font-mono text-muted-foreground">
-                          {entry.id.slice(-6)}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={tr('停止终端')}
-                        title={tr('停止终端')}
-                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground"
-                        onClick={() => void stopConversation(entry)}
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                  {conversationEntries.map(entry => row(entry.id, entry.title, () => attachConversation(entry), entry.conversationId))}
                 </div>
               </div>
             )}

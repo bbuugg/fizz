@@ -21,6 +21,55 @@ function setup() {
 describe('会话终端', () => {
   afterEach(() => { vi.useRealTimers() })
 
+  it('详情按需返回启动位置、名称和在线数；退出后不能误改同名主机', () => {
+    const t = setup()
+    t.url.search = `?terminalId=${t.id}&localHostId=h&cols=80&rows=24&cwd=/code&shell=bash`
+    const a = t.attach()
+    const b = t.attach()
+    expect(t.sessions.rename(t.id, '  build  ')).toBe(true)
+    expect(t.sessions.details()).toMatchObject({ limit: 20, used: 1, sessions: [
+      { id: t.id, cwd: '/code', shellId: 'bash', label: 'build', clients: 2 }
+    ] })
+    b.client.detach()
+    expect(t.sessions.details().sessions[0].clients).toBe(1)
+    a.client.kill()
+    expect(t.sessions.rename(t.id, 'gone')).toBe(false)
+    expect(t.sessions.details().used).toBe(0)
+  })
+
+  it('SSH 错误行不是就绪事件', async () => {
+    const t = setup()
+    t.url.searchParams.set('hostId', 'h')
+    const a = t.attach()
+    t.output('SSH 连接失败')
+    await vi.waitFor(() => expect(a.peer.onData).toHaveBeenCalledOnce())
+    expect(a.peer.onProgress).not.toHaveBeenCalledWith({ stage: 'ready' })
+    t.exit()
+  })
+
+  it('空闲本机接回补就绪，控制端改变网格同步到观察端', async () => {
+    const t = setup()
+    t.attach().client.detach()
+    t.output('prompt> ')
+    const a = t.attach()
+    const b = t.attach()
+    await vi.waitFor(() => expect(b.peer.onProgress).toHaveBeenCalledWith({ stage: 'ready' }))
+    a.client.resize(132, 42)
+    expect(b.peer.send).toHaveBeenCalledWith({ type: 'grid', cols: 132, rows: 42 })
+    a.client.kill()
+  })
+
+  it('SSH 在快照屏障前就绪也必须先分配控制权再通知一次', async () => {
+    const t = setup()
+    t.url.searchParams.set('hostId', 'h')
+    const a = t.attach()
+    t.create.mock.calls[0][0].onProgress({ stage: 'ready' })
+    await vi.waitFor(() => expect(a.peer.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'control' })))
+    expect(a.peer.onProgress).toHaveBeenCalledOnce()
+    expect(a.peer.onProgress.mock.invocationCallOrder[0]).toBeGreaterThan(a.peer.send.mock.invocationCallOrder[1])
+    a.client.kill()
+  })
+
   it('独立 SSH 按主机隔离，恢复空闲 shell 时补发就绪，删除主机后不能重建', async () => {
     const t = setup()
     t.url.search = `?terminalId=${t.id}&hostId=h&cols=80&rows=24`

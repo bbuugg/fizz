@@ -310,7 +310,7 @@ export function openLocalTerminalTab(options: {
     shellId: options.shellId,
     shellName: options.shellName,
     ...(options.args?.length ? { args: options.args } : {}),
-    ...(options.autoCommand ? { autoCommand: options.autoCommand } : {}),
+    ...(options.autoCommand && !options.scriptInput ? { autoCommand: options.autoCommand } : {}),
     ...(options.scriptInput && !options.resumeId ? { scriptInput: options.scriptInput } : {}),
     ...(options.hostId
       ? {
@@ -643,7 +643,11 @@ export function restoreToolTabs(entries: readonly ToolTab[]): void {
   let changed = false
   for (const entry of entries) {
     if (!entry?.key || tabs.has(entry.key)) continue
-    tabs.set(entry.key, { ...entry })
+    // 布局快照不是新建请求。旧进程已过期时只能由用户按 Enter 显式重开。
+    const tab = { ...entry }
+    if (tab.kind === 'host' || tab.kind === 'local') tab.resume = true
+    delete tab.scriptInput
+    tabs.set(entry.key, tab)
     advanceTabSeq(entry.key)
     changed = true
   }

@@ -19,6 +19,18 @@ it('同主机新连接互相独立，重复接入聚焦原标签，恢复不重�
   pruneToolTabs([])
 })
 
+it('布局恢复只能接回保活终端，脚本启动不叠加自动命令', () => {
+  const key = openLocalTerminalTab({ hostId: 'h', cwd: '', shellId: null, autoCommand: 'init', scriptInput: 'run\r' })
+  const tab = getToolTab(key)!
+  pruneToolTabs([])
+  restoreToolTabs([tab, { key: 'host:h#1', kind: 'host', label: 'h', title: 'h', sshHostId: 'h', sshTerminalId: 't' }])
+  expect(getToolTab(key)?.resume).toBe(true)
+  expect(getToolTab('host:h#1')?.resume).toBe(true)
+  expect(getToolTab(key)?.scriptInput).toBeUndefined()
+  expect(tab.autoCommand).toBeUndefined()
+  pruneToolTabs([])
+})
+
 it('恢复工具标签保留原 key 并推进各序列，后续新建不撞 key', () => {
   restoreToolTabs([
     { key: 'local:7', kind: 'local', label: '终端', title: '终端' },
@@ -26,6 +38,8 @@ it('恢复工具标签保留原 key 并推进各序列，后续新建不撞 key'
     { key: 'plugin:3', kind: 'plugin', label: '插件', title: '插件', pluginId: 'p', surfaceId: 's' }
   ])
   expect(getToolTab('local:7')?.kind).toBe('local')
+  expect(getToolTab('local:7')?.resume).toBe(true)
+  expect(getToolTab('host:h#4')?.resume).toBe(true)
   const nextLocal = openLocalTerminalTab({ cwd: '', shellId: null })
   expect(nextLocal).toBe('local:8')
   const nextHost = openHostTab({ id: 'h', name: 'test', host: 'localhost', username: 'user', port: 22 } as SshHostConfig)

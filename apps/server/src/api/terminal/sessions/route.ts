@@ -8,6 +8,17 @@
 import { terminalSessions } from '@/lib/server/terminal/persistent'
 import { jsonError } from '@/app/api/_lib/auth'
 
+export function GET() {
+  return Response.json(terminalSessions.details(), { headers: { 'Cache-Control': 'no-store' } })
+}
+
+export async function PATCH(request: Request) {
+  const body = await request.json().catch(() => null)
+  if (typeof body?.id !== 'string' || typeof body.label !== 'string') return jsonError(400, '无效的终端名称')
+  if (!terminalSessions.rename(body.id, body.label)) return jsonError(404, '终端已结束或已过期')
+  return Response.json({ ok: true })
+}
+
 export async function DELETE(request: Request) {
   const terminalId = new URL(request.url).searchParams.get('terminalId')
   if (!terminalId) return jsonError(400, '缺少 terminalId')
