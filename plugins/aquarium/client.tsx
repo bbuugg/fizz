@@ -167,7 +167,7 @@ function Aquarium({ ctx }: { ctx: Context }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [show, setShow] = useState(true)
   const status = useSyncExternalStore(watch, () => activity)
-  const mini = ctx.surfaceId === 'bowl', desk = ctx.surfaceId === 'desk', side = ctx.surfaceId === 'reef'
+  const mini = ctx.surfaceId === 'bowl', desk = ctx.surfaceId === 'desk'
   const compact = mini || desk
   const enabled = !!tank && (!mini || !!tank.mini)
   const en = ctx.i18n.language === 'en'
@@ -208,14 +208,14 @@ function Aquarium({ ctx }: { ctx: Context }) {
     <div className="aq-bar">
       <Button variant="ghost" onClick={() => feed()} aria-label={t('投喂', 'Feed')}><Fish />{!compact && t('投喂', 'Feed')} {tank.food}</Button>
       {!desk && <Button variant="ghost" size="icon" title={t('迷你鱼缸', 'Mini tank')} aria-label={t('迷你鱼缸', 'Mini tank')} aria-pressed={tank.mini} onClick={() => send({ type: 'toggle', key: 'mini' })}>{mini ? <X /> : <Monitor />}</Button>}
-      {(side || mini) && <Button variant="ghost" onClick={open} aria-label={t('打开水族馆', 'Open aquarium')}><Maximize2 />{side && t('进入', 'Open')}</Button>}
-      {!side && !compact && <Button variant="ghost" aria-pressed={show} onClick={() => setShow(!show)}><Waves />{t('管理', 'Manage')}</Button>}
+      {mini && <Button variant="ghost" onClick={open} aria-label={t('打开水族馆', 'Open aquarium')}><Maximize2 /></Button>}
+      {!compact && <Button variant="ghost" aria-pressed={show} onClick={() => setShow(!show)}><Waves />{t('管理', 'Manage')}</Button>}
       {desk && <Button variant="ghost" size="icon" aria-label={t('切换海域', 'Change lighting')} onClick={() => send({ type: 'theme', index: (tank.theme + 1) % themes.length })}><Waves /></Button>}
     </div>
   </div>
   const content = <section className="aq-tank" data-mode={ctx.surfaceId}>
     {scene}
-    {!compact && (side || show) && <Nursery tank={tank} send={send} en={en} />}
+    {!compact && show && <Nursery tank={tank} send={send} en={en} />}
   </section>
   if (mini && Widget) return <Widget id="mini" autoHideHandle initial={{ x: 20, y: Math.max(0, innerHeight - 265) }}>{content}</Widget>
   return content
