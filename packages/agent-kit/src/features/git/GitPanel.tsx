@@ -318,7 +318,7 @@ function RepositoryPicker(props: GitPanelProps) {
 function RepositoryPanel({
   app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
   onOpenCommitDiff, onDiffsRefresh, onHistoryRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
-}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReferenceSections; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: () => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
+}: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReferenceSections; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: (remote?: string) => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
   const isMobile = useIsMobile()
   const { showSideTabOf } = useConversationPanelContext()
@@ -1116,16 +1116,22 @@ function RepositoryPanel({
 
   /**
    * 拉取当前分支：与「更多」菜单、顶部栏共用同一份。
-   * 没配远端时直接开「管理远端」；没有上游或分离头指针时不动（菜单项标题会说明原因）。
+   * `remote` 给定时从那个远端拉取当前同名分支（「拉取」子菜单挑的）—— 不要求已有上游，
+   * 也不改上游配置；不给就按上游走。
+   * 没配远端时直接开「管理远端」；没有上游且未指定远端、或分离头指针时不动。
    */
-  function pull(): void {
+  function pull(remote?: string): void {
     if (!status) return
     if (status.remotes.length === 0) {
       openRemoteDialog()
       return
     }
-    if (status.detached || !status.upstream) return
-    void run(() => app.gitAction(workspaceId, { action: 'pull' }), t('已拉取'), 'pull')
+    if (status.detached || (!remote && !status.upstream)) return
+    void run(
+      () => app.gitAction(workspaceId, { action: 'pull', ...(remote ? { remote } : {}) }),
+      t('已拉取'),
+      'pull'
+    )
   }
 
   /**

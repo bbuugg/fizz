@@ -1612,19 +1612,22 @@ export function ChatSurface({
     <ChatComposer
       {...props}
       onOpenQuote={props.onOpenQuote ?? openQuote}
-      // 工具栏与活动入口共享一行；量宽度与审批 cover 的让位规则保持一致。
+      // 工具栏与活动入口共享一行；「停止朗读」和后台任务 / 子智能体药丸排在一起、整体居右，
+      // 哪边出现就显示哪边。
       above={
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {props.above}
-            <AutoReadAloudStopButton />
           </div>
-          <ComposerDock
-            app={app}
-            conversationId={conversationId}
-            subagents={runningSubagents}
-            onOpenSubagent={openSubagent}
-          />
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
+            <AutoReadAloudStopButton />
+            <ComposerDock
+              app={app}
+              conversationId={conversationId}
+              subagents={runningSubagents}
+              onOpenSubagent={openSubagent}
+            />
+          </div>
         </div>
       }
     />

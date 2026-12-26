@@ -71,7 +71,7 @@ export function NewTaskView({
           <WorkspaceSelect app={app} variant="inline" />
           <span>{after.trim()}</span>
         </div>
-        <div className="mb-2 flex justify-center empty:hidden"><AutoReadAloudStopButton /></div>
+        <div className="mb-2 flex justify-end empty:hidden"><AutoReadAloudStopButton /></div>
         {/* 草稿在「确认开跑」后才清：建 ACP 会话要先起外部进程，失败时输入框必须还在 */}
         <MainChatComposer
           app={app}

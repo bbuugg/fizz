@@ -316,9 +316,11 @@ export type GitActionInput =
    * - 不给 `branch`：对当前分支执行 `git pull`；
    * - 给 `branch`：拉取指定本地分支。当前分支同样走 `git pull`；非当前分支只更新该分支引用
    *   （快进，不动工作区），分叉时拒绝并提示先切过去合并 / 变基。
-   * 没有上游时会报错 —— 先推送一次设好上游，或先配置远端。
+   * - 不给 `remote`：按上游拉取；`remote` 给定时从指定远端拉取同名分支
+   *   （`git pull <remote> <branch>`），不要求先配置上游，也不改上游配置。
+   * 没有上游又没指定远端时会报错 —— 先推送一次设好上游，或先配置远端。
    */
-  | { action: 'pull'; branch?: string }
+  | { action: 'pull'; branch?: string; remote?: string }
   /**
    * 贮藏当前改动（`git stash push`）：把工作区（和暂存区）的改动收进 stash 栈，工作区回到干净状态。
    *

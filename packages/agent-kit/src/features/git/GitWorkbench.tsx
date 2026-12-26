@@ -42,7 +42,7 @@ export interface GitChangesSlot {
   /** 本地更改面板的写操作忙碌态与进行中文案（顶部栏据此禁用 / 展示忙碌指示） */
   onBusyChange: (busy: boolean, label?: string | null) => void
   /** 顶部栏拉取 / 推送 / 管理远端复用本地更改面板的实现（判据、多远端选择、忙碌态与提示共用一套） */
-  registerTransfer: (handlers: { pull: () => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void
+  registerTransfer: (handlers: { pull: (remote?: string) => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void
   /** 本地更改面板的写操作（拉取 / 提交 / 重置…）完成后通知外层刷新提交历史、分支与预览 */
   onHistoryRefresh: () => void
   selected: GitPreviewTarget | null
@@ -98,7 +98,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
   const [changesRefreshing, setChangesRefreshing] = useState(false)
   const [changesBusy, setChangesBusy] = useState(false)
   const [changesBusyLabel, setChangesBusyLabel] = useState<string | null>(null)
-  const transferRef = useRef<{ pull: () => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined>(undefined)
+  const transferRef = useRef<{ pull: (remote?: string) => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined>(undefined)
   const treeView = useGitTreeView()
   const [pending, setPending] = useState<{ action: GitActionInput; description: string }>()
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -321,7 +321,16 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
         </IconTip>
         <DropdownMenuContent align="end" className="min-w-44">
           <DropdownMenuItem disabled={busy || changesBusy || !status?.isRepo} onSelect={() => void run({ action: 'fetch' })}><CloudDownload className="size-3.5" />{t('抓取')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={busy || changesBusy || !status?.isRepo || status.detached} onSelect={() => transferRef.current?.pull()}><ArrowDown className="size-3.5" />{t('拉取')}</DropdownMenuItem>
+          {status && status.remotes.length > 1 ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={busy || changesBusy || !status?.isRepo || status.detached}><ArrowDown className="size-3.5" />{t('拉取')}</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {status.remotes.map(remote => <DropdownMenuItem key={remote.name} title={remote.url} disabled={busy || changesBusy || status.detached} onSelect={() => transferRef.current?.pull(remote.name)}><span className="min-w-0 truncate">{remote.name}</span></DropdownMenuItem>)}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : (
+            <DropdownMenuItem disabled={busy || changesBusy || !status?.isRepo || status.detached} onSelect={() => transferRef.current?.pull()}><ArrowDown className="size-3.5" />{t('拉取')}</DropdownMenuItem>
+          )}
           {status && status.remotes.length > 1 ? (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger disabled={busy || changesBusy || status.detached}><Upload className="size-3.5" />{t('推送')}</DropdownMenuSubTrigger>

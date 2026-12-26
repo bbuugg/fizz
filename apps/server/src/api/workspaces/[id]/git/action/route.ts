@@ -679,15 +679,27 @@ async function executeAction(
         `refs/heads/${branch}`
       ])
       const [upRemote = '', upRef = '', upShort = ''] = up.stdout.trim().split('\0')
-      if (!upRemote || !upRef) {
+      // 界面上「拉取」子菜单挑的远端；没挑就按上游那条老路走
+      const chosen = (body.remote ?? '').trim()
+      if (chosen) {
+        const remotes = (await gitAt(root, ['remote'])).stdout
+          .split('\n').map((s) => s.trim()).filter(Boolean)
+        if (!remotes.includes(chosen)) return jsonError(400, `没有这个远端：${chosen}`)
+      }
+      // 指定远端时拉取该远端的同名分支；否则按上游
+      const targetRemote = chosen || upRemote
+      const targetRef = chosen ? `refs/heads/${branch}` : upRef
+      const targetShort = chosen ? `${chosen}/${branch}` : upShort
+      if (!targetRemote || !targetRef) {
         return jsonError(
           400,
           `分支「${branch}」还没有设置上游（upstream）：先推送一次（面板上的「推送」按钮）设好上游，或在终端里跑 git push --set-upstream origin ${branch}`
         )
       }
-      // 当前分支（或不指定分支）走原来的 `git pull`：尊重用户的 merge / rebase 配置
+      // 当前分支（或不指定分支）走原来的 `git pull`：尊重用户的 merge / rebase 配置。
+      // 指定远端时显式传远端 + 同名分支（不传的话 pull 仍按 branch.<name>.remote 走）。
       if (!requested || branch === currentBranch) {
-        const res = await gitAt(root, ['pull'])
+        const res = await gitAt(root, chosen ? ['pull', chosen, branch] : ['pull'])
         if (!res.ok) {
           const detail = res.stderr || res.stdout || 'git pull 失败'
           // 冲突时 git pull 的退出码是 1，stderr 里会有冲突文件列表；这里把原话带给前端
@@ -696,32 +708,32 @@ async function executeAction(
         return Response.json({ output: outputOf(res) })
       }
       // 非当前分支：只更新引用，不动工作区 —— 先刷新远端跟踪分支，再判断能否快进
-      if (upRemote === '.') {
+      if (targetRemote === '.') {
         return jsonError(400, `分支「${branch}」的上游是本地分支：先切换到该分支再拉取`)
       }
-      const fetched = await gitAt(root, ['fetch', upRemote, `+${upRef}:refs/remotes/${upShort}`])
-      if (!fetched.ok) return jsonError(500, outputOf(fetched) || `git fetch ${upRemote} 失败`)
+      const fetched = await gitAt(root, ['fetch', targetRemote, `+${targetRef}:refs/remotes/${targetShort}`])
+      if (!fetched.ok) return jsonError(500, outputOf(fetched) || `git fetch ${targetRemote} 失败`)
       const counts = await gitAt(root, [
         'rev-list', '--left-right', '--count',
-        `refs/heads/${branch}...refs/remotes/${upShort}`
+        `refs/heads/${branch}...refs/remotes/${targetShort}`
       ])
       if (!counts.ok) return jsonError(500, outputOf(counts) || '无法比较分支与上游')
       const [aheadRaw = '0', behindRaw = '0'] = counts.stdout.trim().split(/\s+/)
       const ahead = Number(aheadRaw) || 0
       const behind = Number(behindRaw) || 0
       if (behind === 0) {
-        return Response.json({ output: `分支 ${branch} 已是最新（没有需要从 ${upShort} 拉取的提交）` })
+        return Response.json({ output: `分支 ${branch} 已是最新（没有需要从 ${targetShort} 拉取的提交）` })
       }
       if (ahead > 0) {
         return jsonError(
           409,
-          `分支「${branch}」与上游 ${upShort} 已经分叉（领先 ${ahead}、落后 ${behind}）：无法直接快进，请先切到该分支合并或变基`
+          `分支「${branch}」与上游 ${targetShort} 已经分叉（领先 ${ahead}、落后 ${behind}）：无法直接快进，请先切到该分支合并或变基`
         )
       }
       // 本地是上游的祖先：快进更新引用（git fetch 自带非快进拒绝；被别的 worktree 占用也会拒绝）
-      const fastForward = await gitAt(root, ['fetch', upRemote, `${upRef}:refs/heads/${branch}`])
+      const fastForward = await gitAt(root, ['fetch', targetRemote, `${targetRef}:refs/heads/${branch}`])
       if (!fastForward.ok) return jsonError(500, outputOf(fastForward) || `无法快进分支 ${branch}`)
-      return Response.json({ output: `已从 ${upShort} 快进分支 ${branch}（${behind} 个提交）` })
+      return Response.json({ output: `已从 ${targetShort} 快进分支 ${branch}（${behind} 个提交）` })
     }
 
     case 'stash-push': {

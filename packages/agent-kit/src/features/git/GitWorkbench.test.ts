@@ -34,6 +34,13 @@ describe('Git 提交历史随本地操作刷新', () => {
     expect(panel).toContain("t('推送分支「{branch}」？'")
   })
 
+  it('多远端时推送与拉取都展开远端选择，拉取走 GitPanel 的统一入口', () => {
+    expect(workbench).toContain("transferRef.current?.push(remote.name)")
+    expect(workbench).toContain("transferRef.current?.pull(remote.name)")
+    expect(panel).toContain('function pull(remote?: string): void')
+    expect(panel).toContain("action: 'pull', ...(remote ? { remote } : {})")
+  })
+
   it('本地 diff 预览把选区定位行号透传给打开文件入口，不能被包装函数吞掉', () => {
     expect(workbench).toContain('openFile={(path, line) => openWorkspaceFile(path, line)}')
     expect(workbench).toContain('requestOpenWorkspaceFile(tabKey, workspaceId, path, { viewMode: \'edit\', line })')
