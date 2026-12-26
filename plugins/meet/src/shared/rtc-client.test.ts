@@ -65,6 +65,26 @@ it.each(['toggleAudio', 'toggleVideo', 'toggleScreen'] as const)('%s 退会后�
   expect(capture).toHaveBeenCalledOnce()
 })
 
+it('外部信令 welcome 未带 iceServers 时保留插件配置兜底，带了则以服务器下发为准', () => {
+  const fallback = [{ urls: 'turn:turn.local:3478', username: 'u', credential: 'p' }]
+  const client = new MeshMeetingClient({
+    room: 'r1',
+    name: '测试',
+    openSocket: () => ({} as never),
+    onChange: () => {},
+    iceServers: fallback
+  })
+  const handle = (msg: Record<string, unknown>) =>
+    (client as unknown as { handleServerMessage(text: string): void }).handleServerMessage(
+      JSON.stringify(msg)
+    )
+  handle({ type: 'welcome', selfId: 'me' })
+  expect((client as unknown as { iceServers: unknown }).iceServers).toEqual(fallback)
+  const fromServer = [{ urls: 'stun:external.example.com:3478' }]
+  handle({ type: 'welcome', selfId: 'me', iceServers: fromServer })
+  expect((client as unknown as { iceServers: unknown }).iceServers).toEqual(fromServer)
+})
+
 it('分片进度递增，单个接收端断线不能误报成功，也不阻塞下一次发送', async () => {
   const client = makeClient(vi.fn())
   const channel = { readyState: 'open', bufferedAmount: 0, send: vi.fn() }

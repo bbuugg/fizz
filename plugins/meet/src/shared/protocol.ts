@@ -2,6 +2,25 @@
  * 视频会议插件的纯协议助手（服务端信令 hub 与浏览器前端共用）。
  *
  * 不依赖 Node 专属 API 与 DOM，方便在 node 环境直接单测。
+ *
+ * 信令协议（内置信令 hub `src/server/hub.ts` 与外部信令服务器
+ * `signaling-server/server.mjs` 共用，外部实现必须兼容这一份）：
+ *
+ * 连接：`ws(s)://<地址>?room=<房间号>&name=<昵称>&token=<可选令牌>`
+ * - 入房连接必须有合法的 `room`（1–64 位，不含空白/控制字符）；
+ * - 仅查询房间列表的连接不带 `room`，连上后发 `{ type: 'list-rooms' }`。
+ *
+ * 上行（客户端 → 服务器）：
+ * - `{ type: 'signal', to, data }`  定向转发 WebRTC 信令，`data.kind` 为 `offer | answer | ice`；
+ * - `{ type: 'chat-to', to, message }`  DataChannel 未建连时的文字兜底；
+ * - `{ type: 'ping' }`；`{ type: 'list-rooms' }`（房间列表扩展）。
+ *
+ * 下行（服务器 → 客户端）：
+ * - `welcome { selfId, room, peers, iceServers, maxRoomSize }`  入房握手；
+ * - `peer-joined { peer }` / `peer-left { peerId }`  成员进出广播；
+ * - `signal { from, fromName, data }`  `from` 由服务器盖章，客户端无法冒充；
+ * - `chat-relay { from, name, message }`  文字兜底转发；
+ * - `pong { at }`；`error { message }`；`rooms { rooms, maxRoomSize }`（房间列表响应）。
  */
 
 export const CHANNEL_LABEL = 'fizz-meet-room'
@@ -13,6 +32,9 @@ export const MAX_FILE_SIZE = 200 * 1024 * 1024
 export const MAX_SIGNAL_FRAME_BYTES = 1024 * 1024
 export const MAX_CHAT_CHARS = 4000
 export const DEFAULT_MAX_ROOM_SIZE = 12
+/** 外部信令服务器房间列表扩展（可选，不实现时客户端超时降级为手动输入房间号） */
+export const LIST_ROOMS_REQUEST = 'list-rooms'
+export const LIST_ROOMS_RESPONSE = 'rooms'
 
 export interface IceServerConfig {
   urls: string | string[]
@@ -37,6 +59,12 @@ export interface ChatPayload {
   timestamp: number
 }
 
+export interface RoomSummary {
+  id: string
+  count: number
+  startedAt: number
+}
+
 export function normalizeRoomId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const id = raw.trim()
@@ -55,6 +83,74 @@ export function normalizePeerName(raw: unknown): string {
 export function clampRoomSize(raw: unknown): number {
   const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.floor(raw) : DEFAULT_MAX_ROOM_SIZE
   return Math.max(2, Math.min(32, n))
+}
+
+/**
+ * 规范化外部信令服务器地址：只接受 `ws://` / `wss://`（`http(s)://` 自动换成对应协议），
+ * 保留路径与查询参数（如 `?token=xxx`）。空串或非法地址返回 null。
+ */
+export function normalizeSignalingUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text) return null
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return null
+  }
+  if (url.protocol === 'http:') url.protocol = 'ws:'
+  else if (url.protocol === 'https:') url.protocol = 'wss:'
+  else if (url.protocol !== 'ws:' && url.protocol !== 'wss:') return null
+  if (!url.hostname) return null
+  url.hash = ''
+  return url.toString()
+}
+
+/** 外部信令 Token：去首尾空白，非字符串或空串视为未设置 */
+export function normalizeSignalingToken(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  return raw.trim().slice(0, 512)
+}
+
+/**
+ * 在外部信令地址上拼接 `token` 与附加查询串（保留地址自带参数；同名参数以显式传入的为准）。
+ * `query` 就是 `room=...&name=...` 这种 raw query 串。
+ */
+export function buildSignalingSocketUrl(
+  base: string,
+  options: { token?: string; query?: string } = {}
+): string {
+  const url = new URL(base)
+  url.hash = ''
+  if (options.token) url.searchParams.set('token', options.token)
+  if (options.query) {
+    for (const [key, value] of new URLSearchParams(options.query)) {
+      url.searchParams.set(key, value)
+    }
+  }
+  return url.toString()
+}
+
+/** 解析 `list-rooms` 响应；形状不对返回 null */
+export function parseRoomListResponse(
+  msg: Record<string, unknown>
+): { rooms: RoomSummary[]; maxRoomSize?: number } | null {
+  if (msg.type !== LIST_ROOMS_RESPONSE || !Array.isArray(msg.rooms)) return null
+  const rooms: RoomSummary[] = []
+  for (const raw of msg.rooms) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const item = raw as Record<string, unknown>
+    const id = normalizeRoomId(item.id)
+    if (!id) continue
+    const count =
+      typeof item.count === 'number' && Number.isFinite(item.count) ? Math.max(0, Math.floor(item.count)) : 0
+    const startedAt =
+      typeof item.startedAt === 'number' && Number.isFinite(item.startedAt) ? item.startedAt : Date.now()
+    rooms.push({ id, count, startedAt })
+  }
+  const maxRoomSize = typeof msg.maxRoomSize === 'number' ? clampRoomSize(msg.maxRoomSize) : undefined
+  return maxRoomSize === undefined ? { rooms } : { rooms, maxRoomSize }
 }
 
 /** 从插件设置项拼 WebRTC iceServers（默认带 Google STUN，可配 TURN） */

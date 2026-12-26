@@ -31,14 +31,46 @@ import {
   SelectTrigger,
   SelectValue
 } from '@fizz/ui/select'
-import { normalizeRoomId } from '../shared/protocol'
+import {
+  DEFAULT_MAX_ROOM_SIZE,
+  buildSignalingSocketUrl,
+  normalizeRoomId,
+  normalizeSignalingUrl,
+  type IceServerConfig
+} from '../shared/protocol'
 import {
   MeshMeetingClient,
   type MeetingMessage,
   type MeetingSnapshot,
   type PeerSnapshot
 } from '../shared/rtc-client'
+import { createBrowserMeetingSocket, fetchSignalingRooms } from './signaling'
 import './meeting.css'
+
+interface EmbeddedServerStatus {
+  enabled: boolean
+  running: boolean
+  host: string
+  port: number
+  error: string | null
+}
+
+interface MeetingConfig {
+  /** 外部信令服务器地址（已规范化）；空串 = 使用 Fizz 同源内置信令 */
+  signalingUrl: string
+  signalingToken: string
+  iceServers: IceServerConfig[]
+  maxRoomSize: number
+  embeddedServer: EmbeddedServerStatus
+}
+
+const FALLBACK_CONFIG: MeetingConfig = {
+  signalingUrl: '',
+  signalingToken: '',
+  iceServers: [],
+  maxRoomSize: DEFAULT_MAX_ROOM_SIZE,
+  embeddedServer: { enabled: false, running: false, host: '', port: 0, error: null }
+}
 
 const NAME_STORAGE_KEY = 'fizz.meet.displayName'
 
@@ -128,13 +160,17 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
 
 function LobbyView({
   ctx,
+  config,
   onEnter
 }: {
   ctx: any
+  config: MeetingConfig
   onEnter: (room: string, name: string) => void
 }) {
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
+  const configRef = useRef(config)
+  configRef.current = config
   const { t } = ctx.i18n
   const [joinOpen, setJoinOpen] = useState(false)
   const [name, setName] = useState(() => loadSavedName())
@@ -149,10 +185,21 @@ function LobbyView({
     setLoadingRooms(true)
     setLoadFailed(false)
     try {
-      const res = await ctxRef.current.rpc('listRooms')
-      if (!Array.isArray(res?.rooms)) throw new Error('Invalid listRooms response')
-      setRooms(res.rooms)
-      setCapacity(res.maxRoomSize ?? Infinity)
+      const cfg = configRef.current
+      if (cfg.signalingUrl) {
+        // 外部信令模式：房间列表来自外部服务器（不支持时按失败处理，允许手动输房间号加入）
+        const listUrl = buildSignalingSocketUrl(cfg.signalingUrl, {
+          token: cfg.signalingToken || undefined
+        })
+        const res = await fetchSignalingRooms(listUrl)
+        setRooms(res.rooms)
+        setCapacity(res.maxRoomSize ?? cfg.maxRoomSize)
+      } else {
+        const res = await ctxRef.current.rpc('listRooms')
+        if (!Array.isArray(res?.rooms)) throw new Error('Invalid listRooms response')
+        setRooms(res.rooms)
+        setCapacity(res.maxRoomSize ?? Infinity)
+      }
     } catch {
       setLoadFailed(true)
       ctxRef.current.notify?.error?.(t('房间列表加载失败，请刷新重试。'))
@@ -226,7 +273,13 @@ function LobbyView({
               )
             })}
           </div>
-        ) : !loadFailed && (
+        ) : loadFailed ? (
+          <div className="fm-empty" role="status">
+            <span className="fm-mark"><Icon name="video" size={24} /></span>
+            <strong>{t('房间列表加载失败')}</strong>
+            <p className="fm-hint">{t('可直接点击「加入房间」输入房间号加入会议。')}</p>
+          </div>
+        ) : (
           <div className="fm-empty" role="status">
             <span className="fm-mark"><Icon name="video" size={24} /></span>
             {loadingRooms ? t('正在获取房间列表…') : <>
@@ -286,6 +339,7 @@ interface RoomParams {
   room: string
   name: string
   ctx: any
+  config: MeetingConfig
   onBackToLobby: () => void
 }
 
@@ -557,7 +611,7 @@ function DeviceDialog({
   )
 }
 
-function RoomView({ room, name, ctx, onBackToLobby }: RoomParams) {
+function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
   const t = ctx.i18n.t
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
@@ -574,10 +628,20 @@ function RoomView({ room, name, ctx, onBackToLobby }: RoomParams) {
 
   useEffect(() => {
     setLeft(false)
+    const external = config.signalingUrl
     const client = new MeshMeetingClient({
       room,
       name,
-      openSocket: (query) => ctxRef.current.openSocket(query),
+      iceServers: config.iceServers,
+      openSocket: (query) =>
+        external
+          ? createBrowserMeetingSocket(
+              buildSignalingSocketUrl(external, {
+                token: config.signalingToken || undefined,
+                query
+              })
+            )
+          : ctxRef.current.openSocket(query),
       onChange: (next) => setSnap(next),
       onNotice: (kind, text, params) => ctxRef.current.notify?.[kind]?.(ctxRef.current.i18n.t(text, params))
     })
@@ -587,7 +651,7 @@ function RoomView({ room, name, ctx, onBackToLobby }: RoomParams) {
       client.leave()
       if (clientRef.current === client) clientRef.current = null
     }
-  }, [room, name, epoch])
+  }, [room, name, epoch, config])
 
   const msgCount = snap?.messages.length ?? 0
   const lastMsgKey = snap?.messages[msgCount - 1]?.id
@@ -859,13 +923,68 @@ function MeetView({ ctx }: { ctx: any }) {
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
   const [session, setSession] = useState<{ room: string; name: string } | null>(null)
+  const [config, setConfig] = useState<MeetingConfig | null>(null)
 
   useEffect(() => {
     ctxRef.current.setTitle?.(session ? t("会议 {room}", { room: session.room }) : t("视频会议"))
   }, [session])
 
+  // 连接配置（外部信令地址 / Token / ICE 兜底）在插件挂载时取一次；旧服务端没有该 RPC 时回落内置信令
+  useEffect(() => {
+    let cancelled = false
+    const load = async (): Promise<void> => {
+      try {
+        const res = await ctxRef.current.rpc('config')
+        if (cancelled) return
+        if (res?.signalingInvalid) {
+          ctxRef.current.notify?.error?.(
+            ctxRef.current.i18n.t('外部信令服务器地址不合法（需为 ws:// 或 wss://），已回退内置信令')
+          )
+        }
+        const embeddedRaw = res?.embeddedServer
+        const embeddedServer: EmbeddedServerStatus = {
+          enabled: Boolean(embeddedRaw?.enabled),
+          running: Boolean(embeddedRaw?.running),
+          host: typeof embeddedRaw?.host === 'string' ? embeddedRaw.host : '',
+          port: typeof embeddedRaw?.port === 'number' ? embeddedRaw.port : 0,
+          error: typeof embeddedRaw?.error === 'string' && embeddedRaw.error ? embeddedRaw.error : null
+        }
+        if (embeddedServer.enabled && embeddedServer.error) {
+          ctxRef.current.notify?.error?.(
+            ctxRef.current.i18n.t('内置信令服务启动失败：{error}', { error: embeddedServer.error })
+          )
+        }
+        setConfig({
+          signalingUrl: typeof res?.signalingUrl === 'string' ? (normalizeSignalingUrl(res.signalingUrl) ?? '') : '',
+          signalingToken: typeof res?.signalingToken === 'string' ? res.signalingToken : '',
+          iceServers: Array.isArray(res?.iceServers) ? res.iceServers : [],
+          maxRoomSize: typeof res?.maxRoomSize === 'number' ? res.maxRoomSize : DEFAULT_MAX_ROOM_SIZE,
+          embeddedServer
+        })
+      } catch {
+        if (!cancelled) setConfig(FALLBACK_CONFIG)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (!config) {
+    return (
+      <div className="fm-root">
+        <div className="fm-stage" style={{ overflow: 'auto' }}>
+          <div className="fm-overlay-tip">
+            <div className="fm-muted" style={{ fontSize: 12 }}>{t('正在连接会议室…')}</div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (!session) {
-    return <LobbyView ctx={ctx} onEnter={(room, name) => setSession({ room, name })} />
+    return <LobbyView ctx={ctx} config={config} onEnter={(room, name) => setSession({ room, name })} />
   }
   return (
     <RoomView
@@ -873,6 +992,7 @@ function MeetView({ ctx }: { ctx: any }) {
       room={session.room}
       name={session.name}
       ctx={ctx}
+      config={config}
       onBackToLobby={() => setSession(null)}
     />
   )

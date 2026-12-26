@@ -1,13 +1,17 @@
 /**
- * 防回归：会议房间号校验、STUN/TURN 设置拼装与二进制文件分块帧编解码。
+ * 防回归：会议房间号校验、STUN/TURN 设置拼装、外部信令地址/列表解析与二进制文件分块帧编解码。
  */
 import { describe, expect, it } from 'vitest'
 import {
   buildIceServers,
+  buildSignalingSocketUrl,
   decodeBinaryFrame,
   encodeBinaryFrame,
   normalizePeerName,
-  normalizeRoomId
+  normalizeRoomId,
+  normalizeSignalingToken,
+  normalizeSignalingUrl,
+  parseRoomListResponse
 } from './protocol'
 
 describe('normalizeRoomId / normalizePeerName', () => {
@@ -49,6 +53,64 @@ describe('buildIceServers', () => {
       'turn:turn.example.com:3478'
     ])
     expect(list[3]).toMatchObject({ username: 'u1', credential: 'p1' })
+  })
+})
+
+describe('外部信令地址与房间列表', () => {
+  it('normalizeSignalingUrl 只接受 ws/wss，http(s) 自动换协议并保留路径与查询参数', () => {
+    expect(normalizeSignalingUrl('  wss://meet.example.com/ws?token=abc  ')).toBe(
+      'wss://meet.example.com/ws?token=abc'
+    )
+    expect(normalizeSignalingUrl('https://meet.example.com:8443/ws')).toBe(
+      'wss://meet.example.com:8443/ws'
+    )
+    expect(normalizeSignalingUrl('http://192.168.1.2:8787/ws')).toBe('ws://192.168.1.2:8787/ws')
+    expect(normalizeSignalingUrl('wss://meet.example.com/ws#hash')).toBe('wss://meet.example.com/ws')
+    expect(normalizeSignalingUrl('')).toBeNull()
+    expect(normalizeSignalingUrl('   ')).toBeNull()
+    expect(normalizeSignalingUrl('meet.example.com/ws')).toBeNull()
+    expect(normalizeSignalingUrl('ftp://meet.example.com/ws')).toBeNull()
+    expect(normalizeSignalingUrl(123)).toBeNull()
+  })
+
+  it('normalizeSignalingToken 去空白，非字符串视为未设置', () => {
+    expect(normalizeSignalingToken('  token-1  ')).toBe('token-1')
+    expect(normalizeSignalingToken('')).toBe('')
+    expect(normalizeSignalingToken(undefined)).toBe('')
+  })
+
+  it('buildSignalingSocketUrl 保留地址自带参数，再合并 token 与 room/name 查询串', () => {
+    const url = buildSignalingSocketUrl('wss://meet.example.com/ws?env=prod&token=old', {
+      token: 'new-token',
+      query: 'room=中文房间&name=小 明'
+    })
+    const parsed = new URL(url)
+    expect(parsed.protocol).toBe('wss:')
+    expect(parsed.pathname).toBe('/ws')
+    expect(parsed.searchParams.get('env')).toBe('prod')
+    expect(parsed.searchParams.get('token')).toBe('new-token')
+    expect(parsed.searchParams.get('room')).toBe('中文房间')
+    expect(parsed.searchParams.get('name')).toBe('小 明')
+  })
+
+  it('parseRoomListResponse 收敛房间项，形状不对返回 null', () => {
+    expect(parseRoomListResponse({ type: 'welcome' })).toBeNull()
+    const parsed = parseRoomListResponse({
+      type: 'rooms',
+      maxRoomSize: 99,
+      rooms: [
+        { id: 'room-1', count: 2.8, startedAt: 1000 },
+        { id: 'bad id', count: 1 },
+        { count: 1 },
+        null,
+        { id: 'room-2', count: -3 }
+      ]
+    })!
+    expect(parsed.maxRoomSize).toBe(32)
+    expect(parsed.rooms).toEqual([
+      { id: 'room-1', count: 2, startedAt: 1000 },
+      { id: 'room-2', count: 0, startedAt: expect.any(Number) }
+    ])
   })
 })
 

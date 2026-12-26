@@ -194,12 +194,15 @@ export class MeshMeetingClient {
     openSocket: (query?: string) => MeetingSocket
     onChange: (snapshot: MeetingSnapshot) => void
     onNotice?: MeshMeetingClient['onNotice']
+    /** 本端兜底 ICE 配置：外部信令 welcome 未下发 iceServers 时使用 */
+    iceServers?: IceServerConfig[]
   }) {
     this.room = opts.room
     this.displayName = opts.name
     this.openSocket = opts.openSocket
     this.onChange = opts.onChange
     this.onNotice = opts.onNotice
+    if (opts.iceServers?.length) this.iceServers = opts.iceServers
   }
 
   start(): void {

@@ -85,8 +85,9 @@ const CLIENT_EXT = new Set(['.js', '.mjs'])
 /**
  * 由宿主别名提供、插件不许自带的包（唯一真源，`HOST_SHARED_PACKAGES` 从它派生）。
  * 两个处都要用：别名映射（加载期）+ dependencies 校验（发现期）。
+ * `ws` 给需要自建 WebSocket 服务的插件使用（如视频会议的内置信令监听）。
  */
-const HOST_ALIAS_PACKAGES = new Set(['zod', 'ai'])
+const HOST_ALIAS_PACKAGES = new Set(['zod', 'ai', 'ws'])
 /** npm 包名（含 scope）；故意比 npm 官方校验松一点，但挡掉 URL / `file:` / 路径 */
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 /**
@@ -435,7 +436,7 @@ function parseDependencies(raw: unknown): Record<string, string> | undefined {
     if (name.startsWith('@fizz/')) {
       throw new Error(`dependencies 不能声明宿主的包「${name}」（它由宿主提供，自带一份会让 ctx 分裂）`)
     }
-    // zod / ai 走宿主别名（见 HOST_SHARED_PACKAGES）：写进 dependencies 也不会生效，
+    // zod / ai / ws 走宿主别名（见 HOST_SHARED_PACKAGES）：写进 dependencies 也不会生效，
     // 静默忽略比报错更难查 —— 「为什么我锁的版本没起作用」会查一整天。
     if (HOST_ALIAS_PACKAGES.has(name)) {
       throw new Error(`dependencies 不能声明「${name}」：它由宿主提供（别名指向宿主那份），写了也不会生效`)
@@ -819,18 +820,19 @@ export async function discoverPlugins(opts: {
 }
 
 /**
- * 宿主与插件共享的包：插件可以 `import { z } from 'zod'` / `import { tool } from 'ai'`，
- * **不管插件文件放在哪**。
+ * 宿主与插件共享的包：插件可以 `import { z } from 'zod'` / `import { tool } from 'ai'` /
+ * `import { WebSocketServer } from 'ws'`，**不管插件文件放在哪**。
  *
  * 为什么需要别名：插件常在 `~/.fizz/plugins` 这种「仓库树之外」的目录里，而 Node 的裸包名
  * 解析是从**插件文件所在目录**往上找 node_modules —— 那里没有它们，于是
  * `Cannot find module 'zod'`（实测）。没有 schema 就写不出带参数的工具（裸 JSON Schema
  * 会被 AI SDK 当函数调用，见 SKILL.md 的形态表），所以「用户级插件只能写无参工具」曾经是
- * 个硬限制。别名把这两个裸包名指到**宿主自己那份**（版本因此总与宿主一致，插件不必自带依赖）。
+ * 个硬限制。别名把这些裸包名指到**宿主自己那份**（版本因此总与宿主一致，插件不必自带依赖）。
  *
- * 只映射这两个：它们是「写工具」的最小依赖面，再多了就等于把宿主的依赖树变成插件的公共 API。
+ * 只映射这三个：zod / ai 是「写工具」的最小依赖面，ws 是「插件自建 WebSocket 服务」
+ * （视频会议内置信令监听）的最小依赖面；再多了就等于把宿主的依赖树变成插件的公共 API。
  *
- * ⚠️ 别名是**强制**的：插件 `dependencies` 里写 `zod` / `ai` 会在发现阶段直接报错
+ * ⚠️ 别名是**强制**的：插件 `dependencies` 里写 `zod` / `ai` / `ws` 会在发现阶段直接报错
  * （见 `parseDependencies`），因为写进去也不会生效。
  */
 const HOST_SHARED_PACKAGES = [...HOST_ALIAS_PACKAGES]

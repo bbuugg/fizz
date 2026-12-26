@@ -495,11 +495,11 @@ export function dispose() {}
 
 ## 4. import 解析
 
-插件由 jiti 直接跑 TS 源码。裸包名能不能解析，**取决于从插件文件往上找不找得到 `node_modules`** —— 但 `zod` 与 `ai` 是例外：**宿主给它们配了别名**（`packages/plugin/src/loader.ts` 的 `hostSharedAliases`），所以这两个不管插件放在哪都能 import：
+插件由 jiti 直接跑 TS 源码。裸包名能不能解析，**取决于从插件文件往上找不找得到 `node_modules`** —— 但 `zod`、`ai`、`ws` 是例外：**宿主给它们配了别名**（`packages/plugin/src/loader.ts` 的 `hostSharedAliases`），所以这几个不管插件放在哪都能 import：
 
 | 导入的包 | 仓库内 / 项目级 / `~/.fizz/plugins` |
 | --- | --- |
-| `zod`、`ai` | ✅ 都行（宿主别名，版本与宿主一致）—— 带参数的工具因此可以放在**任意位置** |
+| `zod`、`ai`、`ws` | ✅ 都行（宿主别名，版本与宿主一致）—— 带参数的工具 / 插件自建 WebSocket 服务因此可以放在**任意位置** |
 | `@fizz/*`（仓库内部包） | 只在「沿目录树能命中仓库」时可用（`<仓库>/.fizz/plugins`），别指望 |
 | 其它第三方包 | 先写进 `plugin.json` 的 `dependencies`（见 3.7），装好后由插件根的 `node_modules` 解析；没声明就是 `Cannot find module 'x'` |
 

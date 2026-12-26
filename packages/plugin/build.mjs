@@ -43,4 +43,4 @@ async function copyPackage(name, from) {
   await cp(source, target, { recursive: true, filter: file => !file.slice(source.length).split(/[\\/]/).includes('node_modules') })
   for (const dependency of Object.keys(manifest.dependencies ?? {})) await copyPackage(dependency, join(source, 'package.json'))
 }
-for (const name of ['jiti', 'js-yaml', 'ai', 'zod']) await copyPackage(name, import.meta.url)
+for (const name of ['jiti', 'js-yaml', 'ai', 'zod', 'ws']) await copyPackage(name, import.meta.url)
