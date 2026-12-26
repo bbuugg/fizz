@@ -428,7 +428,7 @@ export default {
             return `已上传：${url}\n（${(bytes.length / 1024).toFixed(1)}KB，分享页链接）`
           }
         }),
-        { source: 'storage-to', mutating: true }
+        { source: 'storage-to', mutating: true, label: '上传到存储分享', icon: 'upload' }
       )
     })
   }

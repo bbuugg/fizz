@@ -495,7 +495,7 @@ export default {
               return `已上传：${url}\n（${(bytes / 1024).toFixed(1)}KB，${mediaType}）`
             }
           }),
-          { source: 'oss', mutating: true }
+          { source: 'oss', mutating: true, label: '上传到对象存储', icon: 'cloud' }
         )
       })
     }

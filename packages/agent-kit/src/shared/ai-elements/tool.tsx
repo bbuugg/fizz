@@ -12,23 +12,40 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import type { ToolUIPart } from "ai";
 import {
   ArrowRightLeftIcon,
+  BellIcon,
   BookOpenIcon,
-  BrainIcon,
   BotIcon,
+  BrainIcon,
+  CalendarIcon,
   CheckIcon,
   ClockIcon,
+  CloudIcon,
+  CodeIcon,
   CopyIcon,
+  DatabaseIcon,
+  DownloadIcon,
   FilePenIcon,
   FilePlusIcon,
   FileSearchIcon,
   FileSymlinkIcon,
   FileTextIcon,
   FileXIcon,
+  FolderIcon,
   GlobeIcon,
+  ImageIcon,
+  LinkIcon,
   ListChecksIcon,
+  MailIcon,
+  MessageSquareIcon,
+  PackageIcon,
+  PuzzleIcon,
   SearchIcon,
+  SettingsIcon,
+  SparklesIcon,
   Square,
   SquareTerminalIcon,
+  UploadIcon,
+  UsersIcon,
   WrenchIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -68,6 +85,12 @@ export type ToolHeaderProps = {
    * 「文字写『读取』、图标是扳手」。内置工具不传。
    */
   acpKind?: string;
+  /**
+   * 插件工具声明的头部图标名（`ctx.tools.register(..., { icon })`）：任意 lucide 图标名
+   * （`mail` / `file-text` / `shield-check` …）。常用图标走 `TOOL_ICON_NAMES` 同步显示，
+   * 其余首次出现时动态加载；未知名称回退原有兜底链（内置表 → ACP 类别 → 扳手）。
+   */
+  toolIcon?: string;
   /**
     * 明细（命令 / 主入参 / 读写的文件）：在标题后显示，宽度不足时视觉截断。
    *
@@ -488,19 +511,45 @@ const ACP_KIND_ICONS: Record<string, LucideIcon> = {
 };
 
 /**
- * 工具名 + ACP 类别 → 头部图标；认不出的一律扳手。
+ * 插件工具声明的常用图标快速表（`ctx.tools.register(..., { icon })`）。
  *
- * 顺序是**工具名优先、类别兜底**：
- * - 内置工具（`run_command` / `read` / 派活 `agent-*` …）只靠名字，图标一个都不变；
- * - 外部 Agent 报了 `name` 且命中表时照名字走（不同 agent 可能复用 `read` 之类的名字）；
- * - 名字认不出（多半是占位名 `"tool"` 或各家自己的命名）再看 `acpKind`，最后才扳手。
- *   ⚠️ 别把顺序倒过来：`kind` 是粗类别，命中它会把 `run_command`、派活卡这些各有专门字形的
- *   工具压成「一类一个图标」。
- *
- * 导出给过程分组的抬头用（`TurnStepGroup` 的 `kind + toolName + acpKind`）：那里与这里
- * 必须是**同一颗**，否则展开前后（组抬头 / 组内的卡）同一步会换图标。
+ * 用 lucide 名称字符串而不是组件：插件进程跨 IPC / 源码现场跑，不能传 React 组件。
+ * 这里只放最常用的图标：同步命中、首帧立即显示；**不是白名单** —— 其余任意 lucide
+ * 图标名（如 `shield-check`）走 `lucide-react` 按需动态加载，加载前先显示扳手兜底。
  */
-export function toolHeadIcon(toolName: string, acpKind?: string | null): LucideIcon {
+export const TOOL_ICON_NAMES: Record<string, LucideIcon> = {
+  wrench: WrenchIcon,
+  puzzle: PuzzleIcon,
+  globe: GlobeIcon,
+  search: SearchIcon,
+  "file-text": FileTextIcon,
+  folder: FolderIcon,
+  terminal: SquareTerminalIcon,
+  code: CodeIcon,
+  database: DatabaseIcon,
+  mail: MailIcon,
+  message: MessageSquareIcon,
+  bell: BellIcon,
+  calendar: CalendarIcon,
+  image: ImageIcon,
+  book: BookOpenIcon,
+  list: ListChecksIcon,
+  sparkles: SparklesIcon,
+  cloud: CloudIcon,
+  download: DownloadIcon,
+  upload: UploadIcon,
+  link: LinkIcon,
+  settings: SettingsIcon,
+  users: UsersIcon,
+  package: PackageIcon,
+  bot: BotIcon,
+  clock: ClockIcon,
+  copy: CopyIcon,
+  check: CheckIcon,
+};
+
+/** 工具名 / ACP 类别 / 插件图标名都没命中时的同步兜底链 */
+function fallbackToolHeadIcon(toolName: string, acpKind?: string | null): LucideIcon {
   if (toolName.startsWith("agent-")) return BotIcon;
   return (
     TOOL_HEAD_ICONS[toolName] ??
@@ -509,9 +558,143 @@ export function toolHeadIcon(toolName: string, acpKind?: string | null): LucideI
   );
 }
 
-/** `tool-<工具名>` → 头部图标；不是工具类型（`dynamic-tool` 之类）也退到扳手 */
-function toolTypeIcon(type: string, acpKind?: string | null): LucideIcon {
-  return toolHeadIcon(type.startsWith("tool-") ? type.slice("tool-".length) : type, acpKind);
+/**
+ * 工具名 + ACP 类别 + 插件声明图标名 → 头部图标（同步路径）。
+ *
+ * 顺序是**插件声明优先、工具名其次、类别兜底**：
+ * - 插件工具注册时声明了 icon（常用表同步命中）就用它（如「发送通知」配信封）；
+ * - 内置工具（`run_command` / `read` / 派活 `agent-*` …）只靠名字，图标一个都不变；
+ * - 外部 Agent 报了 `name` 且命中表时照名字走（不同 agent 可能复用 `read` 之类的名字）；
+ * - 名字认不出（多半是占位名 `"tool"` 或各家自己的命名）再看 `acpKind`，最后才扳手。
+ *   ⚠️ 别把顺序倒过来：`kind` 是粗类别，命中它会把 `run_command`、派活卡这些各有专门字形的
+ *   工具压成「一类一个图标」。
+ *
+ * 任意 lucide 图标名的异步解析见 `useToolHeadIcon`（组件里请用那个）。
+ */
+export function toolHeadIcon(
+  toolName: string,
+  acpKind?: string | null,
+  toolIcon?: string | null
+): LucideIcon {
+  const declared = toolIcon ? TOOL_ICON_NAMES[toolIcon.trim()] : undefined;
+  if (declared) return declared;
+  return fallbackToolHeadIcon(toolName, acpKind);
+}
+
+/** `mail` / `file-text` / `Mail` / `ShieldCheckIcon` / `shield_check` → lucide 的 kebab 名称 */
+function lucideKebabName(raw: string): string {
+  let name = raw.trim();
+  if (!name) return "";
+  if (name.startsWith("Lucide")) name = name.slice("Lucide".length);
+  if (name.endsWith("Icon") && name.length > "Icon".length) name = name.slice(0, -"Icon".length);
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .replace(/[_\s]+/g, "-")
+    .toLowerCase();
+}
+
+/** 已解析的插件图标缓存（含动态加载失败的 null，避免反复尝试） */
+const LUCIDE_ICON_CACHE = new Map<string, LucideIcon | null>();
+const LUCIDE_ICON_PENDING = new Map<string, Promise<LucideIcon | null>>();
+
+type LucideDynamicImports = Record<string, () => Promise<{ default?: unknown }>>;
+
+/**
+ * 按需加载任意 lucide 图标（`lucide-react/dynamic` 的按图标拆包：只拉用到的那一颗）。
+ * 找不到 / 加载失败返回 null，调用方据此退回同步兜底链。
+ */
+export function loadLucideToolIcon(raw: string): Promise<LucideIcon | null> {
+  const key = raw.trim();
+  if (!key) return Promise.resolve(null);
+  const cached = LUCIDE_ICON_CACHE.get(key);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const pending = LUCIDE_ICON_PENDING.get(key);
+  if (pending) return pending;
+  const task = (async () => {
+    try {
+      const { dynamicIconImports } = (await import("lucide-react/dynamic")) as {
+        dynamicIconImports: LucideDynamicImports;
+      };
+      const loader = dynamicIconImports[lucideKebabName(key)];
+      const mod = loader ? await loader() : null;
+      const icon = mod?.default;
+      const resolved =
+        typeof icon === "function" || (typeof icon === "object" && icon !== null)
+          ? (icon as LucideIcon)
+          : null;
+      LUCIDE_ICON_CACHE.set(key, resolved);
+      return resolved;
+    } catch {
+      LUCIDE_ICON_CACHE.set(key, null);
+      return null;
+    } finally {
+      LUCIDE_ICON_PENDING.delete(key);
+    }
+  })();
+  LUCIDE_ICON_PENDING.set(key, task);
+  return task;
+}
+
+function cachedToolIcon(key: string): LucideIcon | null | undefined {
+  if (!key) return undefined;
+  const fast = TOOL_ICON_NAMES[key];
+  if (fast) return fast;
+  return LUCIDE_ICON_CACHE.get(key);
+}
+
+/**
+ * 组件里解析工具头部图标（支持任意 lucide 图标名）：
+ * 常用表 / 已缓存 / 内置工具同步返回；其余先返回兜底图标，动态加载完成后自动替换。
+ *
+ * 导出给过程分组的抬头用（`TurnStepGroup` 的 `toolName + acpKind + toolIcon`）：那里与
+ * `ToolHeader` 必须是**同一颗**，否则展开前后（组抬头 / 组内的卡）同一步会换图标。
+ */
+export function useToolHeadIcon(
+  toolName: string,
+  acpKind?: string | null,
+  toolIcon?: string | null
+): LucideIcon {
+  const key = (toolIcon ?? "").trim();
+  const [loaded, setLoaded] = useState<{ key: string; icon: LucideIcon | null }>(() => ({
+    key,
+    icon: cachedToolIcon(key) ?? null
+  }));
+  useEffect(() => {
+    if (!key) {
+      setLoaded({ key, icon: null });
+      return;
+    }
+    const direct = cachedToolIcon(key);
+    if (direct !== undefined) {
+      setLoaded({ key, icon: direct });
+      return;
+    }
+    let alive = true;
+    void loadLucideToolIcon(key).then((icon) => {
+      if (alive) setLoaded({ key, icon });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  const declared = key
+    ? (TOOL_ICON_NAMES[key] ?? (loaded.key === key ? loaded.icon : null))
+    : null;
+  return declared ?? fallbackToolHeadIcon(toolName, acpKind);
+}
+
+/** `tool-<工具名>` → 头部图标 hook（组件里用），兼容非工具类型退到扳手 */
+function useToolTypeIcon(
+  type: string,
+  acpKind?: string | null,
+  toolIcon?: string | null
+): LucideIcon {
+  return useToolHeadIcon(
+    type.startsWith("tool-") ? type.slice("tool-".length) : type,
+    acpKind,
+    toolIcon
+  );
 }
 
 export const ToolHeader = ({
@@ -520,6 +703,7 @@ export const ToolHeader = ({
   type,
   state,
   acpKind,
+  toolIcon,
   detail,
   detailAction,
   detailExtra,
@@ -545,7 +729,7 @@ export const ToolHeader = ({
   const traceStatus = failed ? "error" : pending ? "pending" : running && live ? "running" : undefined;
   const detailOpenable = touch && !!detail;
   const openDetail = (): void => setDetailOpen(true);
-  const HeadIcon = toolTypeIcon(type, acpKind);
+  const HeadIcon = useToolTypeIcon(type, acpKind, toolIcon);
   const trigger = (
     <TraceCollapsibleTrigger className={className} {...props} showChevron={!onStop && !onDetach}>
       <TraceLine status={traceStatus}>

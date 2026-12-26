@@ -476,7 +476,7 @@ export default {
           }
         }),
         // mutating: false —— 发通知不改工作区、不动文件，所以不该被当成破坏性操作拦审批。
-        { source: 'wecom', mutating: false }
+        { source: 'wecom', mutating: false, label: '发送企微通知', icon: 'message' }
       )
     })
 

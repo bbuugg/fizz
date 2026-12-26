@@ -27,6 +27,10 @@ export interface ToolRegistration {
   source: string
   /** 是否会改动东西（写文件 / 执行命令）。审批闸门据此决定要不要走确认 */
   mutating: boolean | ((input: unknown) => boolean)
+  /** 消息列表工具卡的展示标题（缺省回退内置中文名表 / 原工具名） */
+  label?: string
+  /** 消息列表工具卡的头部图标名（lucide 名称白名单，见 agent-kit 的 tool.tsx）；未知回退扳手 */
+  icon?: string
 }
 
 export interface RegisterToolOptions {
@@ -42,6 +46,13 @@ export interface RegisterToolOptions {
    * 同一套语义。混合读写工具可传同步判定函数，按每次实际调用的入参决定。
    */
   mutating?: ToolRegistration['mutating']
+  /**
+   * 消息列表工具卡的展示标题（如「发送通知」）。不传时退回内置中文名表 / 原工具名。
+   * 步骤标题（`tool:annotate` / 模型 `intent`）仍然排在它前面。
+   */
+  label?: string
+  /** 工具卡头部图标名（lucide 名称白名单，见 agent-kit 的 tool.tsx）；未知 / 不传回退扳手 */
+  icon?: string
 }
 
 /** `entries()` 的元素：解析后的胜出工具 + 它的注册信息 */
@@ -91,13 +102,17 @@ export class ToolsService extends Service {
           "handler 是别家的叫法，这里必须叫 execute。"
       )
     }
+    const label = opts.label?.trim()
+    const icon = opts.icon?.trim()
     const reg: ToolRegistration = {
       name,
       tool,
       priority: opts.priority ?? 0,
       origin: opts.origin ?? 'plugin',
       source: opts.source ?? 'unknown',
-      mutating: opts.mutating ?? false
+      mutating: opts.mutating ?? false,
+      ...(label ? { label } : {}),
+      ...(icon ? { icon } : {})
     }
     const list = this._byName.get(name)
     if (list) list.push(reg)

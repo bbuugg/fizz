@@ -137,7 +137,9 @@ export default {
     ctx.inject(['tools', 'workspace'], c => {
       c.tools.register('memory', memoryTool(home, () => projectRoot(c), config?.allowGlobalWrite !== false), {
         source: 'context-injection',
-        mutating: isMemoryMutation
+        mutating: isMemoryMutation,
+        label: '读写记忆',
+        icon: 'book'
       })
     })
     if (config?.globalMemoryIndex !== false) {

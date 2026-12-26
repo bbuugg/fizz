@@ -102,12 +102,14 @@ export default function (ctx) {
       inputSchema: z.object({ text: z.string().describe('要数的文本') }),
       execute: async ({ text }) => `${text.length} 字`
     }),
-    { source: 'word-count', mutating: false }
+    { source: 'word-count', mutating: false, label: '统计字数', icon: 'file-text' }
   )
 }
 ```
 
-`register` 的 opts：`priority`（缺省 0）、`origin`（`'plugin'` | `'builtin'`）、`source`（冲突报错里显示的名字）、`mutating`（是否改东西，审批闸门据此决定要不要确认）。
+`register` 的 opts：`priority`（缺省 0）、`origin`（`'plugin'` | `'builtin'`）、`source`（冲突报错里显示的名字）、`mutating`（是否改东西，审批闸门据此决定要不要确认）、`label`（消息列表工具卡的展示标题，不传时退回内置中文名表 / 原工具名）、`icon`（头部图标名，**任意 lucide 图标名**，kebab-case 如 `mail`、`file-text`、`shield-check`；常用图标同步显示，其余首次出现时按需加载，未知名称回退扳手）。
+
+`label` / `icon` 随 `tool-call` 事件落盘到 `part.toolLabel` / `part.toolIcon`，刷新页面后仍能还原；模型写的步骤标题（`tool:annotate` 的 `label`）依旧优先于 `label`，此时 `label` 退到标题右侧的明细位。
 
 **覆盖规则（信任模型，见 `packages/plugin/src/services/tools.ts`）**：同名工具 **priority 最高者胜出**；最高 priority **并列时加载期直接抛错**。内置工具以 priority 0 注册，所以插件想覆盖内置工具必须**显式把 priority 调到 > 0**，否则整轮装配就炸。
 

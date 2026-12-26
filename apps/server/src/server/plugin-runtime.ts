@@ -276,7 +276,9 @@ export function pluginRuntimeContribution(runtime: PluginRuntime): PluginObject 
           priority: reg.priority,
           origin: reg.origin,
           source: reg.source,
-          mutating: reg.mutating
+          mutating: reg.mutating,
+          ...(reg.label ? { label: reg.label } : {}),
+          ...(reg.icon ? { icon: reg.icon } : {})
         })
       }
       for (const decorate of decorators) ctx.tools.decorate(decorate)

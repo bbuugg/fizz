@@ -68,7 +68,7 @@ export default {
             }),
             execute: async ({ name }: { name?: string }) => buildGreeting(name)
           },
-          { source: 'hello-world', mutating: false }
+          { source: 'hello-world', mutating: false, icon: 'message' }
         )
       })
 
@@ -89,7 +89,7 @@ export default {
                 language: c.locale.language
               })
           },
-          { source: 'hello-world', mutating: false }
+          { source: 'hello-world', mutating: false, label: '查看工作区信息', icon: 'globe' }
         )
       })
     }

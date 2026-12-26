@@ -70,7 +70,10 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
         // agent 的展示标题单独存(ACP 的 title 不是工具名,可能是整段命令)
         ...(event.title || call.title ? { title: event.title ?? call.title } : {}),
         // 步骤标题（插件 `tool:annotate`）：后到的覆盖，落盘后刷新仍能显示
-        ...(event.label || call.label ? { label: event.label ?? call.label } : {})
+        ...(event.label || call.label ? { label: event.label ?? call.label } : {}),
+        // 插件工具声明的展示元数据：落盘后刷新仍能还原工具卡标题与图标
+        ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
       }
     } else {
       parts.push({
@@ -83,7 +86,9 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
         ...(event.acpKind ? { acpKind: event.acpKind } : {}),
         ...(event.acpContent ? { acpContent: event.acpContent } : {}),
         ...(event.title ? { title: event.title } : {}),
-        ...(event.label ? { label: event.label } : {})
+        ...(event.label ? { label: event.label } : {}),
+        ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
+        ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
       })
     }
   } else if (event.type === 'tool-result') {

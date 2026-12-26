@@ -36,3 +36,17 @@ describe('ToolsService.decorate', () => {
     expect(await tools.applyDecorators({})).toEqual({})
   })
 })
+
+describe('ToolsService.register · 展示元数据', () => {
+  it('保留插件声明的 label / icon（去空白、空串不写字段）', () => {
+    const ctx = createAppContext('t')
+    const tools = new ToolsService(ctx)
+    const tool = { execute: async () => 'ok' }
+    tools.register('greet', tool, { source: 'demo', label: '  打个招呼  ', icon: 'message' })
+    tools.register('bare', tool, { source: 'demo', label: '   ' })
+    const [greet, bare] = tools.entries()
+    expect(greet?.registration).toMatchObject({ label: '打个招呼', icon: 'message' })
+    expect(bare?.registration.label).toBeUndefined()
+    expect(bare?.registration.icon).toBeUndefined()
+  })
+})

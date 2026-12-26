@@ -202,6 +202,7 @@ function ToolCallCard({
   type,
   state,
   acpKind,
+  toolIcon,
   detail,
   detailAction,
   detailExtra,
@@ -222,6 +223,8 @@ function ToolCallCard({
   state: ToolUIPart['state']
   /** ACP 工具类别：工具名认不出时给头部兜底那颗图标（见 `ToolHeaderProps.acpKind`） */
   acpKind?: string
+  /** 插件工具声明的图标名（见 `ToolHeaderProps.toolIcon`） */
+  toolIcon?: string
   /** 头部明细（命令 / 主入参）：截断显示在工具名后面，悬停出 Tooltip 看全文 */
   detail?: string
   /** 明细可点时的动作（文件类工具：点开那个文件）；透传给头部，见 `ToolHeaderProps.detailAction` */
@@ -321,6 +324,7 @@ function ToolCallCard({
         type={type}
         state={state}
         acpKind={acpKind}
+        toolIcon={toolIcon}
         detail={detail}
         detailAction={detailAction}
         detailExtra={detailExtra}

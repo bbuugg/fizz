@@ -181,7 +181,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           ...(event.toolAdapterId ? { toolAdapterId: event.toolAdapterId } : {}),
           ...(event.toolAdapterProfile ? { toolAdapterProfile: event.toolAdapterProfile } : {}),
           inputText: event.inputTextDelta,
-          ...(event.label ? { label: event.label } : {})
+          ...(event.label ? { label: event.label } : {}),
+          ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
+          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
         })
         return next
       }
@@ -197,7 +199,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           : {}),
         inputText: (call.inputText ?? '') + event.inputTextDelta,
         // 步骤标题可能每一帧都在变（模型还没写完整句）：有就给最新的
-        ...(event.label ? { label: event.label } : {})
+        ...(event.label ? { label: event.label } : {}),
+        ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
       }
       return next
     }
@@ -310,7 +314,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
           ...(event.acpKind ? { acpKind: event.acpKind } : {}),
           ...(event.acpContent ? { acpContent: event.acpContent } : {}),
           ...(event.title ? { title: event.title } : {}),
-          ...(event.label ? { label: event.label } : {})
+          ...(event.label ? { label: event.label } : {}),
+          ...(event.toolLabel ? { toolLabel: event.toolLabel } : {}),
+          ...(event.toolIcon ? { toolIcon: event.toolIcon } : {})
         })
         return next
       }
@@ -342,7 +348,9 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
         // agent 的展示标题单独存：它不是工具名，后到的覆盖
         ...(event.title || call.title ? { title: event.title ?? call.title } : {}),
         // 步骤标题（插件 `tool:annotate`）：后到的覆盖
-        ...(event.label || call.label ? { label: event.label ?? call.label } : {})
+        ...(event.label || call.label ? { label: event.label ?? call.label } : {}),
+        ...(event.toolLabel || call.toolLabel ? { toolLabel: event.toolLabel ?? call.toolLabel } : {}),
+        ...(event.toolIcon || call.toolIcon ? { toolIcon: event.toolIcon ?? call.toolIcon } : {})
       } as AgentMessagePart
       return next    }
     case 'tool-result': {
@@ -714,22 +722,28 @@ export type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }>
 export function toolCardHead(
   part: ToolCallPart,
   detail?: string
-): { title: string; detail?: string; acpKind?: string } {
+): { title: string; detail?: string; acpKind?: string; toolIcon?: string } {
   /**
-   * 类别一并带出去：卡片头部用它兜底图标（工具名认不出时按 `read` / `edit` … 取字形）。
+   * 类别与插件声明的图标一并带出去：卡片头部用它兜底图标（工具名认不出时按 `read` / `edit` … 取字形）。
    * 放在这个返回值里而不是让每个调用点自己传 —— 卡片的标题与图标必须同一来源，
    * 漏一个就会出现「文字写『读取』、图标是扳手」（用户报过）。
    */
   const acpKind = part.acpKind
+  const toolIcon = typeof part.toolIcon === 'string' && part.toolIcon.trim() ? part.toolIcon.trim() : undefined
   // 派活卡：用「子智能体 · <显示名>」。自定义子智能体的名字随 delegation 落盘，
   // 所以定义被删掉之后历史卡片仍显示当时的名字，而不是 `agent-custom-1a2b3c4d`。
   const delegationName = part.toolName.startsWith('agent-') ? part.delegation?.name : undefined
   const adaptedLabel = toolDisplayOf(part).label
+  // 插件工具注册时声明的展示标题（ctx.tools.register 的 label）：它比内置表 / 原工具名更贴切
+  const pluginLabel = typeof part.toolLabel === 'string' ? part.toolLabel.trim() : ''
   const label = delegationName
     ? t('子智能体 · {name}', { name: delegationName })
-    : adaptedLabel ?? toolTitleForPart(part)
+    : adaptedLabel ?? (pluginLabel || toolTitleForPart(part))
   const step = typeof part.label === 'string' ? part.label.trim() : ''
-  const kind = acpKind ? { acpKind } : {}
+  const kind = {
+    ...(acpKind ? { acpKind } : {}),
+    ...(toolIcon ? { toolIcon } : {})
+  }
   if (!step) return detail ? { title: label, detail, ...kind } : { title: label, ...kind }
   const extra = detail?.trim()
   return extra

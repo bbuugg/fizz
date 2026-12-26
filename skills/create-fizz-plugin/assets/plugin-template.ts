@@ -34,7 +34,7 @@ export default {
         inputSchema: z.object({ text: z.string().describe('要数的文本') }),
         execute: async ({ text }) => `${text.length} 字`
       }),
-      { source: 'my-plugin', mutating: false }
+      { source: 'my-plugin', mutating: false, label: '统计字数', icon: 'file-text' }
     )
 
     // 3) 拦截工具调用（waterfall 的 around 范式：先 next() 放行，再加工结果）

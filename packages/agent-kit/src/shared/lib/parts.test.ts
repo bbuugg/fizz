@@ -144,6 +144,45 @@ describe('toolCardHead · 类别随抬头一起出去', () => {
   it('内置工具：没有类别就不凭空造一个', () => {
     expect(toolCardHead(toolCall('run_command'), undefined).acpKind).toBeUndefined()
   })
+
+  it('插件工具声明的 label/icon：标题与图标一起带出', () => {
+    const head = toolCardHead({
+      ...toolCall('hello_world_greet'),
+      toolLabel: '打个招呼',
+      toolIcon: 'message'
+    })
+    expect(head.title).toBe('打个招呼')
+    expect(head.toolIcon).toBe('message')
+  })
+
+  it('步骤标题（intent）仍优先于插件声明标题，插件标题退到明细', () => {
+    const head = toolCardHead({
+      ...toolCall('hello_world_greet'),
+      label: '向用户问好',
+      toolLabel: '打个招呼'
+    })
+    expect(head.title).toBe('向用户问好')
+    expect(head.detail).toBe('打个招呼')
+  })
+
+  it('声明的 toolIcon 随流事件落到 part 上（tool-call-delta 与收口都保留）', () => {
+    let parts = applyEvent([], {
+      type: 'tool-call-delta',
+      toolCallId: 'call-1',
+      toolName: 'hello_world_greet',
+      inputTextDelta: '{"name":',
+      toolLabel: '打个招呼',
+      toolIcon: 'message'
+    })
+    expect(parts[0]).toMatchObject({ toolLabel: '打个招呼', toolIcon: 'message' })
+    parts = applyEvent(parts, {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'hello_world_greet',
+      input: { name: 'World' }
+    })
+    expect(parts[0]).toMatchObject({ toolLabel: '打个招呼', toolIcon: 'message' })
+  })
 })
 
 describe('工具流式入参展示来源', () => {

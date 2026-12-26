@@ -716,10 +716,22 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
  * 标准会话与自造 profile 都经由这里，差异只在 `assembly` 的内容 —— 不会再出现
  * 「传了 setup 就绕开钩子与审批壳」的旁路。
  */
+/** 工具注册时声明的展示元数据（插件 `ctx.tools.register(..., { label, icon })`） */
+export interface ToolDisplayMeta {
+  label?: string
+  icon?: string
+}
+
 async function mountAssembly(
   assembly: AgentAssembly,
   deps: AgentAssemblyDeps
-): Promise<{ instructions: string; tools: Record<string, unknown>; hooks: HooksService; ctx: Context }> {
+): Promise<{
+  instructions: string
+  tools: Record<string, unknown>
+  hooks: HooksService
+  ctx: Context
+  toolDisplay: Record<string, ToolDisplayMeta>
+}> {
   const ctx = createAppContext('agent-assembly')
   try {
     ctx.set('tools', new ToolsService(ctx))
@@ -765,9 +777,20 @@ async function mountAssembly(
       }
     }
 
+    // 工具展示元数据：按 toolName 索引，供事件出口写进 tool-call / tool-call-delta。
+    const entries = ctx.tools.entries()
+    const toolDisplay: Record<string, ToolDisplayMeta> = {}
+    for (const { name, registration } of entries) {
+      if (!registration.label && !registration.icon) continue
+      toolDisplay[name] = {
+        ...(registration.label ? { label: registration.label } : {}),
+        ...(registration.icon ? { icon: registration.icon } : {})
+      }
+    }
+
     // 审批闸门：`mutating: true` 的工具按权限模式走（readonly 拒绝 / confirm 询问 / full 放行）。
     // 内置文件工具**不经这里**（它们自己管自己的 guardWrite），所以行为与从前一致。
-    let tools = wrapToolsWithApproval(ctx.tools.entries(), {
+    let tools = wrapToolsWithApproval(entries, {
       permissionMode: deps.permissionMode ?? 'full',
       ...(deps.getPermissionMode ? { getPermissionMode: deps.getPermissionMode } : {}),
       // exactOptionalPropertyTypes 下不能传 undefined，条件展开
@@ -786,7 +809,7 @@ async function mountAssembly(
     // `render()` 是异步的：插件可以用函数段在渲染时现读内容（见 `PromptService.section`）。
     const rendered = await ctx.prompt.render()
     const instructions = hooks.waterfall(HOOKS.promptRender, [rendered], hookValue) as string
-    return { instructions, tools, hooks, ctx }
+    return { instructions, tools, hooks, ctx, toolDisplay }
   } catch (err) {
     /**
      * 挂载失败 = 这一轮起不来：context 里已经挂上的插件（定时器 / 连接 / 监听器）
@@ -1030,6 +1053,15 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       return {}
     }
   }
+  /** 插件工具声明的展示元数据 → 事件字段（没声明就什么都不加） */
+  const toolDisplayFields = (toolName?: string): { toolLabel?: string; toolIcon?: string } => {
+    const meta = toolName ? agentSetup.toolDisplay[toolName] : undefined
+    if (!meta) return {}
+    return {
+      ...(meta.label ? { toolLabel: meta.label } : {}),
+      ...(meta.icon ? { toolIcon: meta.icon } : {})
+    }
+  }
   /**
    * 这一轮的派活统计（subagent 用量 + 钩子错误）。**每轮一个对象**：轮次之间可能重叠
    * （队列里排着下一轮 + steer 插话），模块级会把 A 轮的账记到 B 轮头上。
@@ -1065,7 +1097,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       toolCallId,
       ...(toolName ? { toolName } : {}),
       inputTextDelta: text,
-      ...(label ? { label } : {})
+      ...(label ? { label } : {}),
+      ...toolDisplayFields(toolName)
     })
   }
 
@@ -1175,7 +1208,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       })
       if (label) callLabels.set(event.toolCallId, label)
       flushDelta()
-      opts.onEvent?.(label ? { ...event, label } : event)
+      const display = toolDisplayFields(event.toolName)
+      opts.onEvent?.({ ...event, ...(label ? { label } : {}), ...display })
       return
     }
     if (event.type !== 'tool-call-delta') {

@@ -6,7 +6,7 @@ import { WorkingOrb } from '@fizz/ui/working-orb'
 import { buttonVariants } from '@fizz/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { ReasoningPreview } from '@fizz/agent-kit/shared/ai-elements/reasoning'
-import { toolHeadIcon } from '@fizz/agent-kit/shared/ai-elements/tool'
+import { useToolHeadIcon } from '@fizz/agent-kit/shared/ai-elements/tool'
 import { useConversationOptional } from '@fizz/agent-kit/shared/ai-elements/conversation'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -45,7 +45,7 @@ export function TurnStepGroup({
   textOutputReached = false,
   children
 }: {
-  tool?: { toolName: string; acpKind?: string }
+  tool?: { toolName: string; acpKind?: string; toolIcon?: string }
   label: string
   stepCount?: number
   failedCount?: number
@@ -142,7 +142,8 @@ export function TurnStepGroup({
   }, [scrollRef, stopScroll])
 
   const showPreview = !!preview && !open
-  const ToolIcon = !turnDone && tool && toolHeadIcon(tool.toolName, tool.acpKind)
+  const resolvedToolIcon = useToolHeadIcon(tool?.toolName ?? '', tool?.acpKind, tool?.toolIcon)
+  const ToolIcon = !turnDone && tool && resolvedToolIcon
   // 工具之间等待下一步时保持展开态标题稳定，审批期间始终显示等待提示。
   const working = live && open && !awaiting
   // 组内步骤的失败由对应工具卡单独标红，不提升为整个分组的错误状态。

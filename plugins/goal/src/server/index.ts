@@ -107,7 +107,7 @@ export default {
                   log(report.summary)
                   return { saved: true, decision: report.decision }
                 }
-              }), { origin: 'plugin', source: 'goal' })
+              }), { origin: 'plugin', source: 'goal', label: '提交目标进展', icon: 'check' })
             }
           } }
         },

@@ -109,7 +109,7 @@ export default {
           // 不改写 content，保留命令、flags 和原始顺序。工具结果本身就是完整清单。
           execute: async ({ todos }: { todos: unknown[] }) => todos
         }),
-        { source: 'todowrite' }
+        { source: 'todowrite', label: '更新待办清单', icon: 'list' }
       )
     })
   }

@@ -1614,6 +1614,14 @@ export type AgentMessagePart =
        */
       label?: string
       /**
+       * 插件工具注册时声明的展示元数据（`ctx.tools.register(..., { label, icon })`）：
+       * 工具卡标题与图标，页面刷新后仍由落盘的 part 直接还原。
+       * 标题优先级：`label`（步骤标题）> `toolLabel` > 内置表 > 原工具名；
+       * 图标优先级：`toolIcon`（白名单名）> 内置表 > ACP 类别 > 扳手。
+       */
+      toolLabel?: string
+      toolIcon?: string
+      /**
        * **流式期**的原始入参文本（累积的模型输出，通常是**截断的** JSON）。
        *
        * 只喂渲染（写文件时能看到内容一点点变长）；完整 `tool-call` 到达时会被丢掉
@@ -1778,7 +1786,15 @@ export type DelegationStreamEvent =
       stream: 'stdout' | 'stderr'
       delta: string
     }
-  | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
+  | {
+      type: 'tool-call'
+      toolCallId: string
+      toolName: string
+      input: unknown
+      label?: string
+      toolLabel?: string
+      toolIcon?: string
+    }
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
 
 /** Agent 流事件（形状与 AiStreamEvent 一致；reasoning-delta 为思考内容增量） */
@@ -1888,6 +1904,9 @@ export type AgentStreamEvent =
       inputTextDelta: string
       /** 步骤标题（插件 `tool:annotate` 钩子的结果）：让卡片第一帧就有标题，而不是等入参收口 */
       label?: string
+      /** 插件工具声明的展示标题 / 图标名（见 AgentMessagePart 的 toolLabel / toolIcon） */
+      toolLabel?: string
+      toolIcon?: string
     }
   | {
       /**
@@ -1920,6 +1939,9 @@ export type AgentStreamEvent =
       title?: string
       /** 步骤标题（见 AgentMessagePart 的 tool-call 说明）：插件给的一句话，界面拿它当卡标题 */
       label?: string
+      /** 插件工具声明的展示标题 / 图标名（见 AgentMessagePart 的 toolLabel / toolIcon） */
+      toolLabel?: string
+      toolIcon?: string
     }
   | {
       type: 'tool-result'

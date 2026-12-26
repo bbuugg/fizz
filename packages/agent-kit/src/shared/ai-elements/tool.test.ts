@@ -13,8 +13,8 @@
  * 以及**顺序不能倒**（类别是粗粒度，倒过来会把 `run_command` 这类有专门字形的工具压成一类一个图标）。
  */
 import { describe, expect, it } from 'vitest'
-import { FilePenIcon, FileTextIcon, SquareTerminalIcon, WrenchIcon } from 'lucide-react'
-import { toolHeadIcon } from './tool'
+import { FilePenIcon, FileTextIcon, MailIcon, SquareTerminalIcon, WrenchIcon } from 'lucide-react'
+import { loadLucideToolIcon, toolHeadIcon } from './tool'
 
 describe('toolHeadIcon · ACP 类别兜底', () => {
   it('占位名 "tool" + acpKind：按类别取图标', () => {
@@ -31,5 +31,18 @@ describe('toolHeadIcon · ACP 类别兜底', () => {
   it('名字和类别都认不出才退回扳手', () => {
     expect(toolHeadIcon('tool')).toBe(WrenchIcon)
     expect(toolHeadIcon('tool', 'some-unknown-kind')).toBe(WrenchIcon)
+  })
+
+  it('插件声明的常用图标同步命中，未知名称回退原有兜底链', () => {
+    expect(toolHeadIcon('hello_world_greet', undefined, 'mail')).toBe(MailIcon)
+    expect(toolHeadIcon('hello_world_greet', undefined, 'not-an-icon')).toBe(WrenchIcon)
+    expect(toolHeadIcon('read', undefined, 'not-an-icon')).toBe(FileTextIcon)
+  })
+
+  it('非常用 lucide 名称可按需动态解析（kebab-case / PascalCase 都认，未知返回 null）', async () => {
+    const shield = await loadLucideToolIcon('shield-check')
+    expect(shield).toBeTruthy()
+    expect(await loadLucideToolIcon('ShieldCheck')).toBe(shield)
+    expect(await loadLucideToolIcon('zzz-not-a-real-lucide-icon')).toBeNull()
   })
 })
