@@ -1,0 +1,38 @@
+{
+  "id": "todo",
+  "name": "待办事项",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "轻量待办清单：页面内管理与桌面挂件实时同步，随手记录、勾选完成。",
+  "i18n": {
+    "en": {
+      "name": "Todo",
+      "description": "A lightweight todo list shared between the in-app page and the desktop widget.",
+      "surface.board.title": "Todo",
+      "surface.widget.title": "Todo widget"
+    }
+  },
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      { "kind": "view", "id": "board", "title": "待办事项", "placement": "tab", "order": 0 },
+      {
+        "kind": "view",
+        "id": "widget",
+        "title": "待办挂件",
+        "placement": "desktop-widget",
+        "order": 10,
+        "widget": {
+          "defaultSize": { "width": 320, "height": 420 },
+          "transparent": true,
+          "draggable": true,
+          "resizable": true,
+          "clickThrough": "auto"
+        }
+      }
+    ]
+  }
+}

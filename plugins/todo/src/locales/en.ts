@@ -1,0 +1,27 @@
+/** Todo plugin dictionary (English) */
+export const en = {
+  '待办事项': 'Todo',
+  '添加待办，回车保存': 'Add a todo, press Enter to save',
+  '添加': 'Add',
+  '加载中…': 'Loading…',
+  '还没有待办': 'No todos yet',
+  '暂无待办': 'No todos',
+  '全部': 'All',
+  '未完成': 'Active',
+  '已完成': 'Done',
+  '清除已完成': 'Clear completed',
+  '全部完成': 'All done',
+  '{count} 项未完成': '{count} left',
+  '标记完成': 'Mark as done',
+  '编辑': 'Edit',
+  '删除': 'Delete',
+  '重试': 'Retry',
+  '连接失败': 'Connection failed',
+  '待办内容不能为空': 'Todo text cannot be empty',
+  '待办内容过长': 'Todo text is too long',
+  '待办数量已达上限': 'Too many todos',
+  '这条待办已不存在': 'This todo no longer exists',
+  '操作已失效': 'Action is no longer available',
+  '编辑待办': 'Edit todo',
+  '按 Enter 保存，Esc 取消': 'Press Enter to save, Esc to cancel'
+}

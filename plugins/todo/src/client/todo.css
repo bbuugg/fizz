@@ -1,0 +1,509 @@
+/* 待办事项：页面标签页与桌面挂件共用一套行样式，全部吃宿主主题令牌 */
+.td-page,
+.td-widget {
+  color: var(--foreground);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------- 页面 */
+.td-page {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  background: var(--background);
+  container-type: inline-size;
+}
+.td-page-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+.td-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.td-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.td-hero-badge {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+.td-hero-badge svg {
+  width: 20px;
+  height: 20px;
+}
+.td-hero-copy {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.td-hero-copy h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.td-hero-copy p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.td-hero-ratio {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.td-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--muted);
+  overflow: hidden;
+}
+.td-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--primary) 70%, transparent), var(--primary));
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------------------------------------------------------------- 输入区 */
+.td-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius, 0.75rem) + 6px);
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.td-composer:focus-within {
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 12%, transparent);
+}
+.td-composer input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.td-composer-submit {
+  flex: none;
+}
+@container (max-width: 420px) {
+  .td-submit-label {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- 列表 */
+.td-list {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius, 0.75rem) + 6px);
+  background: var(--card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.04);
+  overflow: hidden;
+}
+.td-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  animation: td-row-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 0.15s ease;
+}
+.td-row:last-child {
+  border-bottom: 0;
+}
+.td-row:hover {
+  background: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+}
+@keyframes td-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.td-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 1.5px solid color-mix(in oklab, var(--muted-foreground) 45%, var(--border));
+  border-radius: 50%;
+  background: transparent;
+  color: var(--primary-foreground);
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+.td-check:hover {
+  border-color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+.td-check:active {
+  transform: scale(0.88);
+}
+.td-check:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--primary) 55%, transparent);
+  outline-offset: 2px;
+}
+.td-check svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+  opacity: 0;
+  transform: scale(0);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.12s ease;
+}
+.td-check[aria-checked='true'] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.td-check[aria-checked='true'] svg {
+  opacity: 1;
+  transform: scale(1);
+}
+.td-text {
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.5px;
+  transition: color 0.2s ease, background-size 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.td-row[data-done='true'] .td-text {
+  color: var(--muted-foreground);
+  background-size: 100% 1.5px;
+}
+.td-row input.td-edit {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 28px;
+}
+.td-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.td-actions button {
+  color: var(--muted-foreground);
+}
+.td-actions button:hover {
+  color: var(--foreground);
+}
+@media (hover: hover) and (pointer: fine) {
+  .td-actions {
+    opacity: 0;
+    transform: translateX(4px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  .td-row:hover .td-actions,
+  .td-row:focus-within .td-actions {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------------------------------------------------------------- 工具条 / 状态 */
+.td-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.td-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.td-clear svg {
+  width: 13px;
+  height: 13px;
+}
+.td-clear:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.td-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.td-link {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.td-link:hover {
+  text-decoration: underline;
+}
+.td-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 16px;
+  border: 1px dashed var(--border);
+  border-radius: calc(var(--radius, 0.75rem) + 6px);
+  background: color-mix(in oklab, var(--muted) 40%, transparent);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-align: center;
+}
+.td-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.td-empty-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.td-empty-small {
+  padding: 24px 16px;
+}
+
+/* ---------------------------------------------------------------- 加载骨架 */
+.td-skeleton {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius, 0.75rem) + 6px);
+  background: var(--card);
+  overflow: hidden;
+}
+.td-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.td-skeleton-row + .td-skeleton-row {
+  border-top: 1px solid var(--border);
+}
+.td-skeleton-dot {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.td-skeleton-line {
+  height: 10px;
+  border-radius: 999px;
+}
+.td-skeleton-dot,
+.td-skeleton-line {
+  background: linear-gradient(
+    90deg,
+    var(--muted) 25%,
+    color-mix(in oklab, var(--muted) 55%, var(--card)) 50%,
+    var(--muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: td-shimmer 1.3s linear infinite;
+}
+@keyframes td-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ---------------------------------------------------------------- 桌面挂件 */
+.td-widget {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface-1);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
+  container-type: inline-size;
+}
+.td-widget-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  /* 右侧留出宿主拖动 / 关闭控件的位置，避免悬停时叠住标题 */
+  padding: 13px 58px 10px 14px;
+}
+.td-widget-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+.td-widget-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  color: var(--primary);
+}
+.td-widget-badge svg {
+  width: 14px;
+  height: 14px;
+}
+.td-widget .td-composer {
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 4px;
+  border-radius: 14px;
+}
+.td-widget .td-composer input {
+  height: 30px;
+}
+.td-widget .td-composer-submit {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+}
+.td-widget-body {
+  flex: 1 1 0;
+  min-height: 0;
+  padding-bottom: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.td-widget .td-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.td-widget .td-row {
+  gap: 9px;
+  padding: 8px 13px;
+}
+.td-widget .td-check {
+  width: 18px;
+  height: 18px;
+}
+.td-widget .td-empty {
+  padding: 28px 12px;
+  border: 0;
+  background: transparent;
+}
+.td-widget .td-skeleton {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.td-widget .td-skeleton-row {
+  padding: 10px 14px;
+}
+.td-widget .td-skeleton-row + .td-skeleton-row {
+  border-top: 0;
+}
+.td-widget-progress {
+  flex: none;
+  height: 3px;
+  background: var(--muted);
+  overflow: hidden;
+}
+.td-widget-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.td-widget-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.td-widget-foot .td-clear {
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .td-page *,
+  .td-widget * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
