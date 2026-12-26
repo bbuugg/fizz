@@ -50,8 +50,10 @@ import {
 } from '@fizz/ui/settings-navigation'
 import {
   SettingsInlineSubpageHeader,
+  SettingsPageHeaderPortal,
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
+import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import {
   DropdownMenu,
@@ -2320,15 +2322,17 @@ export function PluginsPanel({
                 >
                   <Copy className="size-3.5" />
                 </button>
-                <button
-                  type="button"
-                  aria-label={tr('在文件管理器中打开插件目录 {dir}', { dir: configPlugin.dir })}
-                  title={tr('打开插件目录')}
-                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                  onClick={() => openDir(configPlugin.dir)}
-                >
-                  <FolderOpen className="size-3.5" />
-                </button>
+                {!stacked && (
+                  <button
+                    type="button"
+                    aria-label={tr('在文件管理器中打开插件目录 {dir}', { dir: configPlugin.dir })}
+                    title={tr('打开插件目录')}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                    onClick={() => openDir(configPlugin.dir)}
+                  >
+                    <FolderOpen className="size-3.5" />
+                  </button>
+                )}
               </span>
             }
           />
@@ -2369,6 +2373,38 @@ export function PluginsPanel({
   /** 与「已配置 Agents」组名右侧一致的纯图标按钮规格 */
   const iconActionClass =
     'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  const refreshPlugins = (): void => {
+    // 手放进去的插件也要立刻出现在图标栏：清单和界面清单是两份缓存
+    refreshSurfaces()
+    void load()
+  }
+  const installDisabled = loading || !ready || installing
+  const installMenuContent = (
+    <DropdownMenuContent align="end" className="min-w-44">
+      <DropdownMenuItem disabled={installDisabled} onClick={openCatalogDialog}>
+        <Package />
+        {tr('从插件库安装')}
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={installDisabled} onClick={() => setGitOpen(true)}>
+        <GitBranch />
+        {tr('从 Git 仓库安装')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={installDisabled}
+        onClick={openInstallDirectory}
+      >
+        <FolderOpen />
+        {tr('从文件夹安装')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={installDisabled}
+        onClick={openInstallZip}
+      >
+        <FileArchive />
+        {tr('从压缩包安装')}
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  )
   const installMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -2376,37 +2412,45 @@ export function PluginsPanel({
           type="button"
           aria-label={tr('安装插件')}
           title={tr('安装插件')}
-          disabled={loading || !ready || installing}
+          disabled={installDisabled}
           className={iconActionClass}
         >
           {installing ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
-        <DropdownMenuItem disabled={loading || !ready || installing} onClick={openCatalogDialog}>
-          <Package />
-          {tr('从插件库安装')}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={loading || !ready || installing} onClick={() => setGitOpen(true)}>
-          <GitBranch />
-          {tr('从 Git 仓库安装')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={loading || !ready || installing}
-          onClick={openInstallDirectory}
-        >
-          <FolderOpen />
-          {tr('从文件夹安装')}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={loading || !ready || installing}
-          onClick={openInstallZip}
-        >
-          <FileArchive />
-          {tr('从压缩包安装')}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      {installMenuContent}
     </DropdownMenu>
+  )
+  /** 手机公共顶栏右侧操作：刷新在左、安装在右（与顶栏返回键同一颗液态玻璃按钮规格） */
+  const headerGlassBtnClass =
+    'flex min-h-10 min-w-10 shrink-0 items-center justify-center p-0 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  const installDepsButton = (
+    <button
+      type="button"
+      aria-label={tr('安装依赖')}
+      title={tr('安装依赖')}
+      disabled={loading || !ready || syncingDeps || installing}
+      onClick={() => void syncDeps()}
+      className={iconActionClass}
+    >
+      {syncingDeps ? <Loader2 className="size-3.5 animate-spin" /> : <Package className="size-3.5" />}
+    </button>
+  )
+  const searchField = (
+    <Input
+      type="search"
+      name="plugin-search"
+      variant="muted"
+      value={keyword}
+      onChange={(e) => setKeyword(e.target.value)}
+      placeholder={tr('搜索插件（名字 / 路径）…')}
+      aria-label={tr('搜索插件')}
+      autoComplete="off"
+      data-lpignore="true"
+      data-1p-ignore="true"
+      data-form-type="other"
+      className="h-8 pl-7 text-xs"
+    />
   )
 
   return (
@@ -2462,48 +2506,66 @@ export function PluginsPanel({
         }}
       />
 
-      <div className="flex items-center justify-between gap-2 px-1">
-        <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
-        <div className="flex shrink-0 items-center gap-1">
-          {installMenu}
-          <button
-            type="button"
-            aria-label={tr('安装依赖')}
-            title={tr('安装依赖')}
-            disabled={loading || !ready || syncingDeps || installing}
-            onClick={() => void syncDeps()}
-            className={iconActionClass}
-          >
-            {syncingDeps ? <Loader2 className="size-3.5 animate-spin" /> : <Package className="size-3.5" />}
-          </button>
-          <button
-            type="button"
+      {stacked && (
+        <SettingsPageHeaderPortal side="right">
+          <LiquidGlassButton
+            tone="contrast"
+            className={headerGlassBtnClass}
             aria-label={tr('刷新')}
             title={tr('刷新')}
             disabled={loading || !ready || installing}
-            onClick={() => {
-              // 手放进去的插件也要立刻出现在图标栏：清单和界面清单是两份缓存
-              refreshSurfaces()
-              void load()
-            }}
-            className={iconActionClass}
+            onClick={refreshPlugins}
           >
-            {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCw className="size-3.5" />}
-          </button>
-          <button
-            type="button"
-            aria-label={tr('打开安装位置')}
-            title={tr('打开安装位置')}
-            disabled={!ready || !installDir}
-            onClick={() => {
-              if (installDir) openDir(installDir)
-            }}
-            className={iconActionClass}
-          >
-            <FolderOpen className="size-3.5" />
-          </button>
+            {loading ? <Loader2 className="size-5 animate-spin" /> : <RotateCw className="size-5" />}
+          </LiquidGlassButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <LiquidGlassButton
+                tone="contrast"
+                className={headerGlassBtnClass}
+                aria-label={tr('安装插件')}
+                title={tr('安装插件')}
+                disabled={installDisabled}
+              >
+                {installing ? <Loader2 className="size-5 animate-spin" /> : <Plus className="size-5" />}
+              </LiquidGlassButton>
+            </DropdownMenuTrigger>
+            {installMenuContent}
+          </DropdownMenu>
+        </SettingsPageHeaderPortal>
+      )}
+
+      {!stacked && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
+          <div className="flex shrink-0 items-center gap-1">
+            {installMenu}
+            {installDepsButton}
+            <button
+              type="button"
+              aria-label={tr('刷新')}
+              title={tr('刷新')}
+              disabled={loading || !ready || installing}
+              onClick={refreshPlugins}
+              className={iconActionClass}
+            >
+              {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCw className="size-3.5" />}
+            </button>
+            <button
+              type="button"
+              aria-label={tr('打开安装位置')}
+              title={tr('打开安装位置')}
+              disabled={!ready || !installDir}
+              onClick={() => {
+                if (installDir) openDir(installDir)
+              }}
+              className={iconActionClass}
+            >
+              <FolderOpen className="size-3.5" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 安装 / 装依赖进行中：明确告诉用户在干什么，并给一个真能停掉 npm 的取消入口 */}
       {(installing || syncingDeps) && !catalogOpen && (
@@ -2562,6 +2624,126 @@ export function PluginsPanel({
         </div>
       )}
 
+      {stacked ? (
+        plugins.length > 0 && (
+          /* 与技能列表一致：分组标题 + 一张圆角卡片，搜索框和列表行都放在卡片里 */
+          <SettingsGroup
+            title={(
+              <span className="flex items-center justify-between gap-2">
+                <span>{tr('已安装插件')}</span>
+                {installDepsButton}
+              </span>
+            )}
+          >
+            <div className="flex items-center gap-2 px-3.5 pt-3">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                {searchField}
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {kw ? `${shown.length}/${plugins.length}` : tr('{count} 个', { count: plugins.length })}
+              </span>
+            </div>
+
+            <div className="pt-1">
+              {shown.map((plugin) => {
+                const enabled = !disabled.includes(plugin.id)
+                const fromConfig = !plugin.enabled && enabled
+                const pluginIcon = plugin.manifest.icon
+                const pluginName = pluginNameOf(plugin.manifest.i18n, plugin.name)
+                const desc = pluginDescOf(plugin.manifest.i18n, plugin.manifest.description)
+                return (
+                  <div
+                    key={plugin.id}
+                    onClick={() => {
+                      returnFocusPluginRef.current = plugin.id
+                      openPlugin(plugin)
+                    }}
+                    className="flex min-w-0 cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors active:bg-primary-soft"
+                  >
+                    {pluginIcon ? (
+                      <img
+                        src={pluginIcon}
+                        alt=""
+                        aria-hidden
+                        className="size-10 shrink-0 rounded-lg object-contain"
+                      />
+                    ) : (
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
+                        <Puzzle className="size-5 text-muted-foreground" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
+                          {pluginName}
+                        </span>
+                        {fromConfig && (
+                          <Badge
+                            variant="outline"
+                            className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground"
+                            title={tr('这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用')}
+                          >
+                            {tr('plugins.yml 停用')}
+                          </Badge>
+                        )}
+                      </div>
+                      {desc && (
+                        <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">{desc}</div>
+                      )}
+                      <div
+                        className="truncate text-[0.625rem] text-muted-foreground"
+                        title={plugin.file}
+                      >
+                        {plugin.file}
+                      </div>
+                    </div>
+                    <div
+                      className="flex shrink-0 items-center gap-1"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <Switch
+                        checked={enabled}
+                        disabled={busyIds.includes(plugin.id)}
+                        onCheckedChange={(next) => void toggle(plugin.id, next)}
+                        aria-label={enabled ? tr('停用插件 {name}', { name: pluginName }) : tr('启用插件 {name}', { name: pluginName })}
+                      />
+                      <button
+                        type="button"
+                        title={uninstallingIds.includes(plugin.id) ? tr('正在卸载…') : tr('卸载（把它的文件从磁盘删掉）')}
+                        aria-label={
+                          uninstallingIds.includes(plugin.id)
+                            ? tr('正在卸载 {name}', { name: pluginName })
+                            : tr('卸载插件 {name}', { name: pluginName })
+                        }
+                        aria-busy={uninstallingIds.includes(plugin.id) || undefined}
+                        disabled={busyIds.includes(plugin.id)}
+                        onClick={() => {
+                          setDeletePluginData(false)
+                          setPendingUninstall(plugin.id)
+                        }}
+                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {uninstallingIds.includes(plugin.id) ? (
+                          <Loader2 className="size-3.5 animate-spin text-destructive" />
+                        ) : (
+                          <Trash2 className="size-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            {shown.length === 0 && (
+              <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
+                {tr('没有匹配「{keyword}」的插件。', { keyword: keyword.trim() })}
+              </p>
+            )}
+          </SettingsGroup>
+        )
+      ) : (
+        <>
       {plugins.length > 1 && (
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
@@ -2569,20 +2751,7 @@ export function PluginsPanel({
             {/* `type="search"`：Chrome 的自动填充/密码管理器只认文本输入框，搜索框用
                 search 类型能从源头避免被回填（回填会触发 onChange，把插件列表筛空）。
                 `name` + 各类密码管理器的忽略标记再兜一层。 */}
-            <Input
-              type="search"
-              name="plugin-search"
-              variant="muted"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder={tr('搜索插件（名字 / 路径）…')}
-              aria-label={tr('搜索插件')}
-              autoComplete="off"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-form-type="other"
-              className="h-8 pl-7 text-xs"
-            />
+            {searchField}
           </div>
           <span className="shrink-0 text-xs text-muted-foreground">
             {kw ? `${shown.length}/${plugins.length}` : tr('{count} 个', { count: plugins.length })}
@@ -2734,6 +2903,14 @@ export function PluginsPanel({
         })}
       </div>
 
+      {plugins.length > 0 && shown.length === 0 && (
+        <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
+          {tr('没有匹配「{keyword}」的插件。', { keyword: keyword.trim() })}
+        </p>
+      )}
+        </>
+      )}
+
       {!pending && !loading && !loadError && plugins.length === 0 && (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
           {tr(copy.empty)}
@@ -2742,11 +2919,6 @@ export function PluginsPanel({
       {loadError && !data && (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
           {tr('读取插件失败：{error}', { error: loadError })}
-        </p>
-      )}
-      {plugins.length > 0 && shown.length === 0 && (
-        <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          {tr('没有匹配「{keyword}」的插件。', { keyword: keyword.trim() })}
         </p>
       )}
 

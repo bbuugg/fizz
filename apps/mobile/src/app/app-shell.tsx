@@ -1002,7 +1002,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               /*
                 根级「设置」组里那三条全局面板入口不画：手机壳只接了系统监控 / 文件管理，
                 没有日志面板 —— 点「应用日志」会落到 `PanelView` 的兜底终端。
-                系统监控在首页底部有入口（`MobileHomeStatus`），不必在这条清单里再来一个。
+                系统监控在首页顶栏有入口（`MobileHomeBar`），不必在这条清单里再来一个。
               */
               globalPanels={false}
               workspaceAdd={workspaceAdd}

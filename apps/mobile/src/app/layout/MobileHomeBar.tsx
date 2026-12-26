@@ -1,6 +1,6 @@
 /**
  * 手机首页顶栏：左侧项目筛选 + 点击后展开的横向项目列表（可添加项目），
- * 右侧放新建对话按钮；运行状态独立放在底部导航上方。
+ * 右侧「新对话」按钮左边放系统监控 / 后台任务 / 保活终端徽标；传输与隧道徽标仍在下方状态条。
  */
 import { useMemo } from 'react'
 import { Folder, ListFilter, MessageSquarePlus, Plus } from 'lucide-react'
@@ -84,6 +84,18 @@ export function MobileHomeBar({
           </span>
           <ListFilter aria-hidden className={cn('size-4 shrink-0', filterOpen || selected ? 'text-primary' : 'text-muted-foreground')} />
         </button>
+        <div className="flex h-10 shrink-0 items-center gap-0.5 [&>button]:h-9 [&>button]:rounded-full [&>button]:px-2">
+          {app.systemMonitorSettings?.enabled !== false && (
+            <SystemMonitorBadge
+              api={app.api}
+              refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
+              side="bottom"
+              className="h-9 w-auto gap-1.5 rounded-full px-2 text-[0.6875rem]"
+            />
+          )}
+          <BackgroundTasksBadge app={app} side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
+          <TerminalSessionsBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
+        </div>
         <LiquidGlassButton
           tone="contrast"
           aria-label={tr('新对话')}
@@ -179,20 +191,10 @@ export function MobileHomeBar({
 }
 
 export function MobileHomeStatus() {
-  const { app } = useAppContext()
   return (
     <div className="mobile-home-status no-scrollbar flex h-10 shrink-0 snap-x items-center gap-1 overflow-x-auto px-3 empty:hidden">
-      {app.systemMonitorSettings?.enabled !== false && (
-        <SystemMonitorBadge
-          api={app.api}
-          refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
-          side="bottom"
-        />
-      )}
-      <BackgroundTasksBadge app={app} side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
       <TransferBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
       <TunnelBadge side="bottom" />
-      <TerminalSessionsBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
     </div>
   )
 }

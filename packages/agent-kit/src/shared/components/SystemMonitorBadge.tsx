@@ -18,11 +18,14 @@ const DEFAULT_INTERVAL_MS = 3_000
 export function SystemMonitorBadge({
   api,
   refreshIntervalMs,
-  side = 'top'
+  side = 'top',
+  className
 }: {
   api: AgentApi | null
   refreshIntervalMs?: number
   side?: 'top' | 'bottom'
+  /** 触发器额外类名（如手机顶栏传紧凑宽度覆盖默认 `w-32`） */
+  className?: string
 }) {
   const tr = useT()
   const apiRef = useRef(api)
@@ -69,7 +72,7 @@ export function SystemMonitorBadge({
         <button
           type="button"
           aria-label={tr('系统监控')}
-          className={cn(STATUS_ITEM_CLASS, 'w-32 shrink-0 justify-center gap-3')}
+          className={cn(STATUS_ITEM_CLASS, 'w-32 shrink-0 justify-center gap-3', className)}
         >
           {snapshot ? (
             <>

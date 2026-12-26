@@ -67,7 +67,6 @@ import { MobileAnimatedList } from '@/app/layout/MobileAnimatedList'
 import { MobileSwipeArchive } from '@/app/layout/MobileSwipeArchive'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { MobileSubpageHeader } from '@/app/layout/MobileSubpageHeader'
-import { MobileRunningAvatarRing } from '@/app/layout/MobileRunningAvatarRing'
 import { useWorkspaceGitInfos } from '@/app/layout/use-workspace-git-infos'
 
 const ROW_CLASS =
@@ -78,22 +77,19 @@ function ProjectAvatar({
   waiting,
   reloading,
   running,
-  unseen,
-  reducedMotion
+  unseen
 }: {
   workspace?: AgentWorkspace
   waiting: ReturnType<typeof getActivity>['waiting']
   reloading: boolean
   running: boolean
   unseen?: boolean
-  reducedMotion: boolean
 }) {
   const avatar = (
     <span
       className={cn(
-        'relative z-[1] flex size-12 items-center justify-center rounded-full',
-        workspace ? 'bg-transparent' : 'bg-secondary text-muted-foreground',
-        running && reducedMotion && 'shadow-[inset_0_0_0_2px_var(--primary)]'
+        'relative flex size-12 items-center justify-center rounded-full',
+        workspace ? 'bg-transparent' : 'bg-secondary text-muted-foreground'
       )}
     >
       {workspace ? (
@@ -109,14 +105,24 @@ function ProjectAvatar({
   )
   return (
     <span className="relative flex size-12 shrink-0 items-center justify-center overflow-visible">
-      {running && <MobileRunningAvatarRing reducedMotion={reducedMotion} />}
       {avatar}
       {reloading ? (
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full border-2 border-background bg-background text-muted-foreground">
+        <span className="absolute -right-0.5 -bottom-0.5 z-20 flex size-5 items-center justify-center rounded-full border-2 border-background bg-background text-muted-foreground">
           <Loader2 className="size-3 animate-spin" />
         </span>
+      ) : running ? (
+        <span className="absolute -right-0.5 -bottom-0.5 z-20 flex size-5 items-center justify-center gap-[1.5px] rounded-full border-2 border-background bg-background text-primary">
+          {[0, 1, 2].map((i) => (
+            <span
+              key={i}
+              aria-hidden
+              className="size-[3px] rounded-full bg-current animate-typing-dot"
+              style={{ animationDelay: `${i * 0.15}s` }}
+            />
+          ))}
+        </span>
       ) : waiting ? (
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full border-2 border-background bg-background text-amber-500">
+        <span className="absolute -right-0.5 -bottom-0.5 z-20 flex size-5 items-center justify-center rounded-full border-2 border-background bg-background text-amber-500">
           {waiting.kind === 'confirm' ? (
             <ShieldQuestion className="size-3" />
           ) : (
@@ -128,7 +134,7 @@ function ProjectAvatar({
         <span
           aria-label="未查看"
           role="img"
-          className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background bg-destructive"
+          className="absolute -top-0.5 -right-0.5 z-20 size-2.5 rounded-full border-2 border-background bg-destructive"
         />
       )}
     </span>
@@ -258,7 +264,6 @@ export function MobileConversationList({
           reloading={reloading}
           running={running}
           unseen={conversation.unseen}
-          reducedMotion={reducedMotion}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex min-w-0 items-start gap-2">

@@ -44,9 +44,16 @@ describe('mobile conversation list', () => {
     expect(list).not.toContain('gitLine: null')
   })
 
-  it('uses the dedicated mobile running-avatar glow instead of BorderBeam', () => {
+  it('removes running border glow, keeps Loader2 for reloading and uses three dots only for running', () => {
     expect(list).not.toContain('BorderBeam')
-    expect(list).toContain('MobileRunningAvatarRing')
+    expect(list).not.toContain('MobileRunningAvatarRing')
+    expect(list).not.toContain('mobile-running-ring')
+    expect(list).toContain('{reloading ? (')
+    expect(list).toContain('<Loader2 className="size-3 animate-spin" />')
+    expect(list).toContain(') : running ? (')
+    expect(list).toContain('animate-typing-dot')
+    expect(list).not.toContain('reloading || running')
+    expect(list).toContain('z-20')
   })
 
   it('animates both active and archived lists through the extracted animated list', () => {
@@ -85,6 +92,28 @@ describe('mobile conversation list', () => {
     expect(homeBar).toContain('size-12 rounded-full text-base [&>img]:rounded-full')
     expect(homeBar).toContain("const PICKER_ITEM_ACTIVE = 'text-primary'")
     expect(homeBar).toContain('PICKER_ACTIVE_RING')
+  })
+
+  it('places sysmon, background tasks and keep-alive terminal badges left of home header new-chat button', () => {
+    const rowStart = homeBar.indexOf('flex h-14 items-center gap-2 px-3')
+    const newChatIdx = homeBar.indexOf("aria-label={tr('新对话')}")
+    expect(rowStart).toBeGreaterThan(-1)
+    expect(newChatIdx).toBeGreaterThan(rowStart)
+    const leftCluster = homeBar.slice(rowStart, newChatIdx)
+    expect(leftCluster).toContain('<SystemMonitorBadge')
+    expect(leftCluster).toContain('<BackgroundTasksBadge')
+    expect(leftCluster).toContain('<TerminalSessionsBadge')
+    expect(leftCluster.indexOf('<SystemMonitorBadge')).toBeLessThan(
+      leftCluster.indexOf('<BackgroundTasksBadge')
+    )
+
+    const statusStart = homeBar.indexOf('export function MobileHomeStatus')
+    const statusSlice = homeBar.slice(statusStart)
+    expect(statusSlice).not.toContain('SystemMonitorBadge')
+    expect(statusSlice).not.toContain('BackgroundTasksBadge')
+    expect(statusSlice).not.toContain('TerminalSessionsBadge')
+    expect(statusSlice).toContain('<TransferBadge')
+    expect(statusSlice).toContain('<TunnelBadge')
   })
 
   it('uses the same liquid glass button for creating a chat on the home header', () => {
