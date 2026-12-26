@@ -158,6 +158,20 @@ describe('容器 Agent 装配', () => {
     expect(assembly.plugins).not.toContainEqual({ plugin: mocks.timeAwarenessPlugin })
   })
 
+  it('把宿主传入的插件设置项（如 todowrite 提示词）作为 config 交给内联插件', async () => {
+    await post('/runs', {
+      ...body,
+      pluginConfigs: { todowrite: { planningPrompt: '自定义规划提示词' } }
+    })
+    const options = mocks.runAgent.mock.calls[0]![0]
+    if (options.scope.kind !== 'workspace') throw new Error('缺少工作区作用域')
+    const assembly = await options.assemble!({ workspace: options.scope.workspace })
+    expect(assembly.plugins).toContainEqual({
+      plugin: mocks.todowritePlugin,
+      config: { planningPrompt: '自定义规划提示词' }
+    })
+  })
+
   it('把已启用的子智能体能力和当前用户图片接入 runAgent 装配', async () => {
     const imageUrl = 'data:image/png;base64,iVBORw0KGgo='
     const history = [{

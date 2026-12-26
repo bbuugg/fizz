@@ -194,8 +194,20 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
   // 容器里没有插件加载器：内联插件用同一份源码（见 runtime/entry.ts），由宿主传 enabledPlugins
   // 决定挂哪几个；请求未带该字段时默认全开（与旧行为一致）。
   const enabledPlugins = Array.isArray(body.enabledPlugins) ? new Set(body.enabledPlugins) : null
-  const mounted = (id, plugin) =>
-    enabledPlugins && !enabledPlugins.has(id) ? [] : [{ plugin }]
+  // 容器读不到宿主设置存储：宿主把内联插件的非密钥设置项随请求体带进来
+  const pluginConfigs =
+    body.pluginConfigs && typeof body.pluginConfigs === 'object' && !Array.isArray(body.pluginConfigs)
+      ? body.pluginConfigs
+      : {}
+  const mounted = (id, plugin) => {
+    if (enabledPlugins && !enabledPlugins.has(id)) return []
+    const config = pluginConfigs[id]
+    return [
+      config && typeof config === 'object' && !Array.isArray(config)
+        ? { plugin, config }
+        : { plugin }
+    ]
+  }
   return {
     instructions: String(body.systemPrompt ?? ''),
     plugins: [

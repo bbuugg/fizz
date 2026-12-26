@@ -7,10 +7,22 @@
   "runtime": "host",
   "description": "多步任务的待办清单工具（todowrite）：模型边做边维护进度，界面渲染成勾选清单",
   "icon": "icon.svg",
+  "settings": [
+    {
+      "id": "planningPrompt",
+      "title": "任务规划提示词",
+      "description": "注入系统提示词的任务规划约定；留空 = 不注入。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Task planning (multi-step tasks):\n- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;\n- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;\n- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;\n- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;\n- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply."
+    }
+  ],
   "i18n": {
     "en": {
       "name": "Todo list",
-      "description": "Todo list tool for multi-step tasks (todowrite): the model maintains progress as it works and the UI renders a checkable list"
+      "description": "Todo list tool for multi-step tasks (todowrite): the model maintains progress as it works and the UI renders a checkable list",
+      "settings.planningPrompt.title": "Task planning prompt",
+      "settings.planningPrompt.description": "Planning conventions injected into the system prompt; leave empty to inject nothing. Changes take effect from the next turn."
     }
   }
 }

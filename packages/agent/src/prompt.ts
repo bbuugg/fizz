@@ -108,6 +108,10 @@ export type AgentPromptMode = 'coding' | 'collaboration'
  * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
  * 见 skills.ts 的渐进式披露说明）。
  *
+ * ⚠️ **插件工具的行为约定不在这里写死**（如 `todowrite` 的任务规划段落归
+ * `plugins/todowrite` 的 `ctx.prompt.section`）：宿主不认识可开关插件的工具名，
+ * 写在这里会在插件关闭后留下「教模型用不存在的工具」的死指引。
+ *
  * ⚠️ **项目规则（AGENTS.md）不在这里拼**：注入归内置插件（`plugins/context-injection`，
  * 显示名「上下文注入」），它自己读盘、拼段落、按开关决定注不注。这里只管「这段身份 +
  * 工具约定 + 安全边界」的骨架，容器项目也一样 —— 它们由宿主额外渲染插件的提示词段。
@@ -185,7 +189,6 @@ export function buildAgentSystemPrompt(
           'Conventions:',
           ...commonConventions
         ]
-  lines.push('', buildPlanningSection())
   const skillsSection = buildSkillsPromptSection(skills)
   if (skillsSection) lines.push('', skillsSection)
   if (previewPort !== undefined) lines.push('', buildPreviewPortSection(previewPort))
@@ -259,25 +262,6 @@ function buildContainerStartSection(previewPort?: number, autoStart?: string): s
     )
   }
   return lines.join('\n')
-}
-
-/**
- * 任务规划与动态重规划。
- *
- * `todowrite` 的 schema 里已经写了怎么用它；这里补的是跨轮的规划习惯：
- * 什么时候该建清单、**做到一半发现计划不对时要主动改**（这才是「动态规划」的关键，
- * 光给工具不说这句，模型会倾向于把最初那份清单当成不可改的合同一路跑到底）、
- * 以及「清单是给自己对进度用的、不是给用户看的交付物」这个边界。
- */
-function buildPlanningSection(): string {
-  return [
-    'Task planning (multi-step tasks):',
-    '- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;',
-    '- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;',
-    '- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;',
-    '- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;',
-    '- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply.'
-  ].join('\n')
 }
 
 function describeError(err: unknown): string {

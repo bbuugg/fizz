@@ -31,7 +31,10 @@ vi.mock('../chat-turn', () => ({
 vi.mock('../confirm-gate', () => ({ DEFAULT_CONFIRM_TIMEOUT_MS: 100, createConfirmGate: () => ({ releaseAll: vi.fn(), requestConfirm: vi.fn() }) }))
 vi.mock('../followup-gate', () => ({ createFollowupGate: () => ({ releaseAll: vi.fn(), requestFollowup: vi.fn() }) }))
 vi.mock('../conversation-title', () => ({ scheduleConversationTitle: vi.fn() }))
-vi.mock('../plugin-roots', () => ({ discoverServerPlugins: async () => mock.descriptors }))
+vi.mock('../plugin-roots', () => ({
+  discoverServerPlugins: async () => mock.descriptors,
+  containerPluginSettings: () => ({})
+}))
 vi.mock('./prompt', () => ({ renderContainerPluginPrompt: async () => '' }))
 vi.mock('./lifecycle', () => ({ ensureContainerAgentReady: mock.ready }))
 vi.mock('./skills', () => ({ containerSkillList: async () => [] }))

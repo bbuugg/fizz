@@ -546,6 +546,7 @@ var PREF_KEYS = [
 	"fizz.web.backgroundHardTimeout",
 	"fizz.web.maxRetries",
 	"fizz.web.maxSteps",
+	"fizz.web.loopGuard",
 	"fizz.web.toolCallConcurrency",
 	"fizz.web.compactionThreshold",
 	"fizz.web.compactionTarget",
@@ -589,10 +590,19 @@ var PREF_KEYS = [
 	"fizz.web.voiceLanguage",
 	"fizz.agent.speechProvider",
 	"fizz.agent.ttsAutoPlay",
-	"fizz.agent.ttsProvider"
+	"fizz.agent.ttsProvider",
+	"fizz.agent.ttsPrefetchCount"
 ];
 var DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048;
 var DEFAULT_COMPACTION_SAFETY_MARGIN = 1024;
+var DEFAULT_LOOP_GUARD = {
+	enabled: true,
+	warn: 5,
+	stop: 8,
+	cycles: true,
+	text: true
+};
+JSON.stringify(DEFAULT_LOOP_GUARD);
 new Set(PREF_KEYS);
 // packages/contracts/src/quote-pointer.ts
 /**
@@ -681,6 +691,12 @@ function quotesToPlainText(text) {
 }
 // packages/agent/src/step-context.ts
 var STEP_CONTEXT_MARKER = "[System notice: step context]";
+var LOOP_GUARD_MARKER = "[System notice: loop guard]";
+/** SDK 会把 prepareStep 返回的消息带到下一步。压缩、断点和插话处理之前先撤掉临时提醒。 */
+function withoutLoopHint(messages) {
+	const isHint = (message) => message.role === "user" && typeof message.content === "string" && message.content.startsWith("[System notice: loop guard]");
+	return messages.some(isHint) ? messages.filter((message) => !isHint(message)) : messages;
+}
 function applyStepContext(messages, text) {
 	const isContext = (message) => {
 		if (message.role !== "user") return false;
@@ -713,7 +729,7 @@ var COMPACTION_MARKER = "[Compacted conversation history]";
 function isConversationUserMessage(message) {
 	if (message.role !== "user") return false;
 	const text = typeof message.content === "string" ? message.content : message.content.find((part) => part.type === "text")?.text ?? "";
-	return !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER);
+	return !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER) && !text.startsWith("[System notice: loop guard]");
 }
 function compactionSummaryMessage(text) {
 	return {
@@ -1847,11 +1863,6 @@ var Context = class Context {
 		if (!s) throw new Error("prompt 服务未提供：请先 ctx.set(\"prompt\", new PromptService(ctx))");
 		return s;
 	}
-	get ui() {
-		const s = this.get("ui");
-		if (!s) throw new Error("ui 服务未提供：请先 ctx.set(\"ui\", new UiService(ctx))");
-		return s;
-	}
 	/**
 	* 模型配置注册表（`ctx.models`）。
 	*
@@ -1927,6 +1938,18 @@ var Context = class Context {
 		if (!s) throw new Error("storage 服务未提供：这个 context 没有插件存储目录（请用 inject: [\"storage\"] 声明依赖）");
 		return s;
 	}
+	/** 通用后台任务端口（`ctx.tasks`）：登记 / 取消宿主后台任务 */
+	get tasks() {
+		const s = this.get("tasks");
+		if (!s) throw new Error("tasks 服务未提供：这个 context 没有后台任务能力（请用 inject: [\"tasks\"] 声明依赖）");
+		return s;
+	}
+	/** 通用会话续轮端口（`ctx.turns`）：复用正常对话链路跑一轮，硬闸仍由宿主裁决 */
+	get turns() {
+		const s = this.get("turns");
+		if (!s) throw new Error("turns 服务未提供：这个 context 没有会话续轮能力（请用 inject: [\"turns\"] 声明依赖）");
+		return s;
+	}
 	/** 插件事件广播（`ctx.stream`）：前端半用 ctx.subscribe 订阅 */
 	get stream() {
 		const s = this.get("stream");
@@ -1954,12 +1977,23 @@ var Context = class Context {
 	/**
 	* 界面语言（`ctx.locale`）：见 `LocaleService`。
 	*
-	* 只有**回合 context** 提供（宿主建 turn context 时 set），设置页 inspect 与长驻 context
-	* 都没有 —— 想用它生成提示词文案的插件请写 `ctx.inject(['locale'], …)`。
+	* 回合 context 与长驻 runtime 都提供（调用期优先，无调用期时读宿主当前语言 getter）；
+	* 设置页 inspect 等不执行 apply 的场景没有 —— 想用它的插件请写 `ctx.inject(['locale'], …)`。
 	*/
 	get locale() {
 		const s = this.get("locale");
 		if (!s) throw new Error("locale 服务未提供：这个 context 不知道界面语言（请用 inject: [\"locale\"] 声明依赖）");
+		return s;
+	}
+	/**
+	* 插件自己的多语言词典服务（`ctx.i18n`）：见 `I18nService`。
+	*
+	* 词典按插件命名空间隔离，插件在 `apply()` 里 `ctx.i18n.provide({ zh, en })` 登记；
+	* 查不到只回落中文 / key，绝不查宿主字典。
+	*/
+	get i18n() {
+		const s = this.get("i18n");
+		if (!s) throw new Error("i18n 服务未提供：这个 context 没有插件多语言能力（请用 inject: [\"i18n\"] 声明依赖）");
 		return s;
 	}
 	/**
@@ -2270,13 +2304,17 @@ var ToolsService = class extends Service {
 	/** 注册单个工具；返回 disposer（从注册表摘掉这一条） */
 	register(name, tool, opts = {}) {
 		if (typeof tool !== "object" || tool === null || typeof tool.execute !== "function") throw new Error(`工具「${name}」没有可调用的 execute（来源 ${opts.source ?? "unknown"}）：AI SDK 的工具对象必须是 { description, execute } 的形状（无参工具可省略 inputSchema）；handler 是别家的叫法，这里必须叫 execute。`);
+		const label = opts.label?.trim();
+		const icon = opts.icon?.trim();
 		const reg = {
 			name,
 			tool,
 			priority: opts.priority ?? 0,
 			origin: opts.origin ?? "plugin",
 			source: opts.source ?? "unknown",
-			mutating: opts.mutating ?? false
+			mutating: opts.mutating ?? false,
+			...label ? { label } : {},
+			...icon ? { icon } : {}
 		};
 		const list = this._byName.get(name);
 		if (list) list.push(reg);
@@ -2497,10 +2535,57 @@ var LocaleService = class extends Service {
 	}
 	/** 当前界面语言（中文为源语言） */
 	get language() {
-		return this.fixed ?? currentPluginCallContext()?.language ?? "zh";
+		return (typeof this.fixed === "function" ? this.fixed() : this.fixed) ?? currentPluginCallContext()?.language ?? "zh";
 	}
 	get name() {
 		return "locale";
+	}
+};
+// packages/plugin/src/services/i18n.ts
+/**
+* 服务端插件多语言服务（`ctx.i18n`）：命名空间按插件自身隔离的词典查询。
+*
+* 词典来源与前端半一致，都是插件目录里的 `locales/*.ts`：插件在 `apply()` 里
+* `ctx.i18n.provide({ zh, en })` 登记一次（前端则在 `client.tsx` 导出 `messages`，
+* 由宿主 `PluginClientSurface` 按 pluginId 注入 `ctx.i18n`）。宿主词典不参与查询，
+* 插件之间也互相看不到词条。
+*
+* 语言优先级：调用期上下文（ALS，工具 / RPC / 钩子）→ 同 context 的 `ctx.locale`
+* （长驻 runtime 注入的宿主当前语言 getter）→ 构造时兜底 → `zh`。
+* 最后两级保证后台定时任务 / 启动钩子这类没有调用期上下文的场景也能拿到正确语言。
+*/
+function interpolate(template, vars) {
+	if (!vars) return template;
+	return template.replace(/\{(\w+)\}/g, (match, key) => key in vars ? String(vars[key]) : match);
+}
+var I18nService = class extends Service {
+	fallbackLanguage;
+	messages;
+	constructor(ctx, fallbackLanguage) {
+		super(ctx);
+		this.fallbackLanguage = fallbackLanguage;
+	}
+	/** 插件在 apply 里登记自己的多语言词典（与前端 `locales/*.ts` 同一份） */
+	provide(messages) {
+		this.messages = messages;
+	}
+	/** 当前界面语言 */
+	get language() {
+		const fromCall = currentPluginCallContext()?.language;
+		if (fromCall) return fromCall;
+		if (this.ctx.has("locale")) return this.ctx.locale.language;
+		return this.fallbackLanguage?.() ?? "zh";
+	}
+	/**
+	* 取本插件词典里的文案：`dict[language][key] ?? dict.zh[key] ?? key`，支持 `{name}` 插值。
+	* 查不到时不回落到宿主字典（命名空间隔离）。
+	*/
+	t(key, vars) {
+		const lang = this.language;
+		return interpolate(this.messages?.[lang]?.[key] ?? this.messages?.zh?.[key] ?? key, vars);
+	}
+	get name() {
+		return "i18n";
 	}
 };
 // packages/plugin/src/services/workspace.ts
@@ -2599,11 +2684,11 @@ var WorkspaceService = class extends Service {
 * 所以在设置页里它们是**只读**的 —— 不能编辑网关 / 增删模型，要改就改插件源码或它的设置项。
 * 插件被停用 / 卸载后，配置自然从列表里消失（正在用它的会话会得到「配置不存在」的明确报错）。
 *
-* ## 只认全局插件（内置 / 用户级）
+* ## 只认全局插件（用户级）
 *
 * 模型列表是**全局**的（不属于某个项目）。工作区级插件（`<项目>/.fizz/plugins`）在某一轮
 * 对话里注册的配置不会进设置页，也不会参与模型解析 —— 那会让「同一个模型 id 在 A 项目有、
-* B 项目没有」变成隐形的状态。要全局可见就把插件放到内置 / 用户级目录。
+* B 项目没有」变成隐形的状态。要全局可见就把插件放到用户级目录。
 *
 * ## id 会被宿主加前缀
 *
@@ -2721,7 +2806,7 @@ var ModelsService = class extends Service {
 *
 * - 注册随插件 fiber 回收（`fork.dispose()` 自动摘除）；插件停用 / 改配置 → 宿主重建运行时，
 *   注册表随之刷新，旧 provider 名下进行中的会话会被宿主取消；
-* - **只收集全局插件**（内置 / 用户级）：语音识别服务是全局的，项目级插件注册的 provider
+* - **只收集全局插件**（用户级）：语音识别服务是全局的，项目级插件注册的 provider
 *   不会出现在设置页 / 不会参与转写（与 `ctx.models` 同一口径）；
 * - 适配器里的 `config` 由宿主在挂载时注入（设置页的值，密钥项已解密）；插件不要自己读环境变量；
 * - provider 的**可用性**若会随插件自己管理的状态变化（如按需下载的本地模型），
@@ -2822,7 +2907,7 @@ var SpeechService = class extends Service {
 *
 * - 注册随插件 fiber 回收（`fork.dispose()` 自动摘除）；插件停用 / 改配置 → 宿主重建运行时，
 *   注册表随之刷新，旧 provider 名下进行中的合成会被宿主取消；
-* - **只收集全局插件**（内置 / 用户级）：语音合成服务是全局的；
+* - **只收集全局插件**（用户级）：语音合成服务是全局的；
 * - 适配器里的 `config` 由宿主在挂载时注入（设置页的值，密钥项已解密）；插件不要自己读环境变量；
 * - provider 的可用性若会随插件自己管理的状态变化，变化后调 `ctx.tts.refresh()` 让宿主重建清单。
 *
@@ -8734,6 +8819,10 @@ function stepBudgetRemaining(state) {
 * `skills` 非空时追加「可用技能」段落（只有名称 + 描述，正文由 skill 按需加载，
 * 见 skills.ts 的渐进式披露说明）。
 *
+* ⚠️ **插件工具的行为约定不在这里写死**（如 `todowrite` 的任务规划段落归
+* `plugins/todowrite` 的 `ctx.prompt.section`）：宿主不认识可开关插件的工具名，
+* 写在这里会在插件关闭后留下「教模型用不存在的工具」的死指引。
+*
 * ⚠️ **项目规则（AGENTS.md）不在这里拼**：注入归内置插件（`plugins/context-injection`，
 * 显示名「上下文注入」），它自己读盘、拼段落、按开关决定注不注。这里只管「这段身份 +
 * 工具约定 + 安全边界」的骨架，容器项目也一样 —— 它们由宿主额外渲染插件的提示词段。
@@ -8778,7 +8867,6 @@ function buildAgentSystemPrompt(workspacePath, workspaceName, skills = [], previ
 		"Conventions:",
 		...commonConventions
 	];
-	lines.push("", buildPlanningSection());
 	const skillsSection = buildSkillsPromptSection(skills);
 	if (skillsSection) lines.push("", skillsSection);
 	if (previewPort !== void 0) lines.push("", buildPreviewPortSection(previewPort));
@@ -8836,24 +8924,6 @@ function buildContainerStartSection(previewPort, autoStart) {
 	if (previewPort !== void 0) lines.push(`- A service started by the script must listen on the preview port ${previewPort} and bind to \`0.0.0.0\` to be visible to users.`);
 	if (autoStart) lines.push("", `**This image already has autostart; do not write a startup script**: when the workspace has no \`.fizz/container/start.mjs\`, container startup prepares the template (only if there is no \`package.json\`) and runs \`npm run ${autoStart}\`` + (previewPort === void 0 ? "" : `; the image supplies framework-specific arguments that bind the service to \`0.0.0.0\` port ${previewPort}`) + ". The service itself listens on the preview port.", "- Writing a startup script **overrides** autostart (only one runs), so write one only when you really need a different command;", "- If the dev server dies or breaks: check the `[fizz-start]` lines in the container log first, fix it, then restart the container;", "- On the first start of an empty workspace, logs will show template setup and dependency installation — that is normal.");
 	return lines.join("\n");
-}
-/**
-* 任务规划与动态重规划。
-*
-* `todowrite` 的 schema 里已经写了怎么用它；这里补的是跨轮的规划习惯：
-* 什么时候该建清单、**做到一半发现计划不对时要主动改**（这才是「动态规划」的关键，
-* 光给工具不说这句，模型会倾向于把最初那份清单当成不可改的合同一路跑到底）、
-* 以及「清单是给自己对进度用的、不是给用户看的交付物」这个边界。
-*/
-function buildPlanningSection() {
-	return [
-		"Task planning (multi-step tasks):",
-		"- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;",
-		"- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;",
-		"- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;",
-		"- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;",
-		"- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply."
-	].join("\n");
 }
 // packages/agent/src/plugins.ts
 /**
@@ -9027,6 +9097,265 @@ function wrapToolsWithHooks(tools, hooks) {
 	}
 	return out;
 }
+// packages/agent/src/usage.ts
+function normalizeUsage(usage) {
+	if (!usage || typeof usage !== "object") return null;
+	const u = usage;
+	const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+	const inputTokens = num(u.inputTokens ?? u.promptTokens) ?? 0;
+	const outputTokens = num(u.outputTokens ?? u.completionTokens) ?? 0;
+	const totalTokens = num(u.totalTokens) ?? inputTokens + outputTokens;
+	const reasoningTokens = num(u.reasoningTokens ?? u.reasonedTokens) ?? num(u.outputTokenDetails?.reasoningTokens);
+	const cachedInputTokens = num(u.cachedInputTokens) ?? num(u.inputTokenDetails?.cacheReadTokens);
+	return {
+		inputTokens,
+		outputTokens,
+		totalTokens,
+		...reasoningTokens !== void 0 ? { reasoningTokens } : {},
+		...cachedInputTokens !== void 0 ? { cachedInputTokens } : {}
+	};
+}
+function mergeRawUsage(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	return {
+		inputTokens: a.inputTokens + b.inputTokens,
+		outputTokens: a.outputTokens + b.outputTokens,
+		totalTokens: a.totalTokens + b.totalTokens,
+		...a.reasoningTokens !== void 0 || b.reasoningTokens !== void 0 ? { reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) } : {},
+		...a.cachedInputTokens !== void 0 || b.cachedInputTokens !== void 0 ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) } : {}
+	};
+}
+// packages/agent/src/log.ts
+var sink = null;
+/** 单个参数 → 可读文本；格式化本身绝不能抛 */
+function textOf(value) {
+	if (typeof value === "string") return value;
+	if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
+	try {
+		return JSON.stringify(value) ?? String(value);
+	} catch {
+		return String(value);
+	}
+}
+/**
+* 记一条引擎日志：**console 照旧** + 转发给注入的出口（若有）。
+*
+* 参数形态与原生 `console.warn(message, ...args)` 一致，所以把原来的
+* `console.warn(...)` 直接换成 `agentLog('warn', ...)` 不改变控制台输出。
+*/
+function agentLog(level, message, ...args) {
+	if (level === "error") console.error(message, ...args);
+	else if (level === "warn") console.warn(message, ...args);
+	else console.info(message, ...args);
+	if (!sink) return;
+	try {
+		const detail = args.length ? args.map(textOf).join("\n") : void 0;
+		sink({
+			level,
+			message,
+			...detail ? { detail } : {}
+		});
+	} catch {}
+}
+// packages/agent/src/loop-guard.ts
+/** 每次 SDK 请求链独立累计用量和中止信号；断点续跑只复用检测历史。 */
+function guardStream(guard, maxSteps, signal, pending) {
+	const controller = new AbortController();
+	const budget = stepCountIs(Math.max(1, maxSteps));
+	let completed = null;
+	return {
+		abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+		stopWhen(context) {
+			if (guard.stop && pending?.()) guard.reset();
+			return !!guard.stop || budget(context);
+		},
+		finishStep(usage) {
+			completed = mergeRawUsage(completed, normalizeUsage(usage));
+		},
+		get usage() {
+			return completed ?? void 0;
+		},
+		text(delta) {
+			const prefix = guard.text(delta);
+			if (guard.stop?.stopReason === "text-loop") controller.abort();
+			return prefix;
+		},
+		get interrupted() {
+			return controller.signal.aborted;
+		}
+	};
+}
+/** 忽略对象键序，保留数组顺序。非 JSON 输出不能可靠比较，宁可中断计数。 */
+function fingerprint(value) {
+	try {
+		const json = JSON.stringify(value, (_, v) => {
+			if (v instanceof Error) return [v.name, v.message];
+			if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+			return Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]));
+		});
+		return createHash("sha256").update(json).digest("hex");
+	} catch {
+		return;
+	}
+}
+/** 每个 run 独立持有；断点续跑沿用，用户插话清空。只保留有限数量的指纹。 */
+var LoopGuard = class {
+	config;
+	history = [];
+	step = 0;
+	fence = "";
+	line = "";
+	hint = "";
+	tail = "";
+	unchecked = 0;
+	stop;
+	constructor(config = DEFAULT_LOOP_GUARD) {
+		this.config = config;
+	}
+	reset() {
+		this.history = [];
+		this.hint = "";
+		this.stop = void 0;
+		this.startStep();
+	}
+	startStep() {
+		this.tail = "";
+		this.unchecked = 0;
+		this.fence = "";
+		this.line = "";
+	}
+	/** 按模型发出的调用顺序配对，不把并行完成顺序、调用 ID 或中间进度算进指纹。 */
+	recordStep(content = []) {
+		if (!this.config.enabled || this.stop) return;
+		this.hint = "";
+		const step = ++this.step;
+		const batch = [];
+		const results = /* @__PURE__ */ new Map();
+		for (const part of content) if (part.toolCallId && !part.preliminary && (part.type === "tool-result" || part.type === "tool-error")) results.set(part.toolCallId, part);
+		for (const call of content) {
+			if (call.type !== "tool-call") continue;
+			const result = call.toolCallId && results.get(call.toolCallId);
+			if (!result || !call.toolName) return this.reset();
+			const output = result.type === "tool-error" ? result.error : result.output;
+			const failed = result.type === "tool-error" || typeof output === "string" && /\[exit code: [1-9]\d*\]/.test(output) || output && typeof output === "object" && "isError" in output && output.isError === true;
+			const key = fingerprint([
+				call.toolName,
+				call.input,
+				result.type,
+				output
+			]);
+			if (!key) return this.reset();
+			batch.push({
+				step,
+				name: call.toolName,
+				key,
+				failure: failed ? fingerprint([call.toolName, output]) : void 0
+			});
+		}
+		const sample = batch.at(-1);
+		if (!sample) return;
+		for (let size = 1; size <= 4 && size < batch.length; size++) if (batch.length % size === 0 && batch.every((v, i) => v.key === batch[i % size].key)) {
+			batch.length = size;
+			break;
+		}
+		const h = this.history;
+		const limit = Math.max(16, this.config.stop);
+		h.push(...batch.slice(-limit));
+		if (h.length > limit) h.splice(0, h.length - limit);
+		const n = h.length;
+		const streak = (field) => {
+			let count = 0;
+			for (let i = n - 1; i >= 0 && h[i][field] === sample[field]; i--) if (h[i].step !== h[i + 1]?.step) count++;
+			return count;
+		};
+		const same = streak("key");
+		if (same === 3) agentLog("info", `[loop] ${sample.name} 连续 3 次返回相同结果`);
+		if (same >= this.config.stop) {
+			this.stop = {
+				stopReason: "tool-loop",
+				loop: {
+					count: same,
+					tools: [sample.name]
+				}
+			};
+			return;
+		}
+		if (this.config.cycles) for (let size = 2; size <= 4 && size * 4 <= n; size++) {
+			const cycle = h.slice(-size);
+			if (cycle.every((v) => v.key === sample.key)) continue;
+			const rounds = h.slice(-size * 4);
+			if (rounds.every((v, i) => v.key === cycle[i % size].key && (i < size || i % size !== 0 || v.step !== rounds[i - size].step))) {
+				this.stop = {
+					stopReason: "tool-loop",
+					loop: {
+						count: 4,
+						tools: cycle.map((v) => v.name)
+					}
+				};
+				return;
+			}
+		}
+		if (same === this.config.warn) this.hint = `The same tool call returned identical results ${same} times in a row.`;
+		else if (sample.failure && streak("failure") === this.config.warn) this.hint = `The same tool error occurred ${this.config.warn} times in a row.`;
+	}
+	/** 合成提示只供下一次上游请求使用。 */
+	prepare(messages) {
+		this.startStep();
+		messages = withoutLoopHint(messages);
+		if (!this.hint) return messages;
+		const content = `${LOOP_GUARD_MARKER} ${this.hint} Do not repeat the operation. Change strategy or explain the blocker to the user.`;
+		this.hint = "";
+		return [...messages, {
+			role: "user",
+			content
+		}];
+	}
+	/** 返回当前 chunk 可发送的前缀；已发出的内容不回滚。代码块和结构化数据允许更长的重复。 */
+	text(delta) {
+		if (!this.config.enabled || !this.config.text) return delta;
+		for (let i = 0; i < delta.length;) {
+			const length = Math.min(32 - this.unchecked, delta.length - i);
+			const chunk = delta.slice(i, i + length);
+			this.tail = (this.tail + chunk).slice(-4096);
+			const lines = (this.line + chunk).split("\n");
+			this.line = lines.pop().slice(0, 80);
+			for (const line of lines) {
+				const marker = line.trimStart().slice(0, 3);
+				if (marker === "```" || marker === "~~~") {
+					if (!this.fence) this.fence = marker;
+					else if (this.fence === marker) this.fence = "";
+				}
+			}
+			i += length;
+			this.unchecked += length;
+			if (this.unchecked < 32) break;
+			this.unchecked = 0;
+			const s = this.tail;
+			for (let size = 1; size <= Math.min(512, s.length / 8); size++) {
+				if (s.length < 192 || s.at(-1) !== s.at(-1 - size)) continue;
+				const block = s.slice(-size);
+				if (!s.endsWith(block, s.length - size) || !/[\p{L}\p{N}]/u.test(block)) continue;
+				const structured = this.fence || /[\n\d,;<>\[\]{}|=]/.test(block);
+				const count = Math.max(8, Math.ceil((structured ? 2048 : 192) / size));
+				if (count * size > s.length) continue;
+				if (s.endsWith(block.repeat(count))) {
+					this.stop = {
+						stopReason: "text-loop",
+						loop: {
+							count,
+							tools: []
+						}
+					};
+					let end = Math.max(0, i - (count - 1) * size);
+					if (end && /[\uD800-\uDBFF]/.test(delta[end - 1])) end--;
+					return delta.slice(0, end);
+				}
+			}
+		}
+		return delta;
+	}
+};
 // packages/agent/src/resolve-model.ts
 var sseEncoder = new TextEncoder();
 /**
@@ -9248,38 +9577,6 @@ function resolveModel(config) {
 				fetch: debugHttpFetch
 			}).responses(config.model);
 	}
-}
-// packages/agent/src/log.ts
-var sink = null;
-/** 单个参数 → 可读文本；格式化本身绝不能抛 */
-function textOf(value) {
-	if (typeof value === "string") return value;
-	if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
-	try {
-		return JSON.stringify(value) ?? String(value);
-	} catch {
-		return String(value);
-	}
-}
-/**
-* 记一条引擎日志：**console 照旧** + 转发给注入的出口（若有）。
-*
-* 参数形态与原生 `console.warn(message, ...args)` 一致，所以把原来的
-* `console.warn(...)` 直接换成 `agentLog('warn', ...)` 不改变控制台输出。
-*/
-function agentLog(level, message, ...args) {
-	if (level === "error") console.error(message, ...args);
-	else if (level === "warn") console.warn(message, ...args);
-	else console.info(message, ...args);
-	if (!sink) return;
-	try {
-		const detail = args.length ? args.map(textOf).join("\n") : void 0;
-		sink({
-			level,
-			message,
-			...detail ? { detail } : {}
-		});
-	} catch {}
 }
 // packages/agent/src/subagents.ts
 /**
@@ -9972,6 +10269,8 @@ function buildDelegationTools(ids, opts) {
 						for (const off of parentLinks) off();
 					};
 					const signal = combined.signal;
+					const guard = new LoopGuard(opts.loopGuard);
+					const stream = guardStream(guard, maxSteps, signal);
 					try {
 						const result = streamText({
 							model,
@@ -9996,8 +10295,10 @@ function buildDelegationTools(ids, opts) {
 								}] : taskForRun
 							}],
 							tools,
-							stopWhen: stepCountIs(maxSteps),
-							abortSignal: signal
+							onStepEnd: (step) => guard.recordStep(step.content),
+							prepareStep: ({ messages }) => ({ messages: guard.prepare(messages) }),
+							stopWhen: stream.stopWhen,
+							abortSignal: stream.abortSignal
 						});
 						for await (const part of result.fullStream) {
 							const p = part;
@@ -10007,18 +10308,21 @@ function buildDelegationTools(ids, opts) {
 							*/
 							const chunk = typeof p.text === "string" ? p.text : typeof p.textDelta === "string" ? p.textDelta : "";
 							if (p.type === "text-delta") {
-								if (chunk) {
-									prose.push(chunk);
+								const delta = stream.text(chunk);
+								if (delta) {
+									prose.push(delta);
 									opts.emit({
 										type: "subagent-event",
 										toolCallId,
 										event: {
 											type: "text-delta",
-											delta: chunk
+											delta
 										}
 									});
 								}
-							} else if (p.type === "start-step") {
+								if (stream.interrupted) break;
+							} else if (p.type === "finish-step") stream.finishStep(p.usage);
+							else if (p.type === "start-step") {
 								if (prose.length) prose.push("\n\n");
 							} else if (p.type === "reasoning-delta") {
 								if (chunk) opts.emit({
@@ -10059,8 +10363,12 @@ function buildDelegationTools(ids, opts) {
 								}
 							});
 						}
-						const usage = await Promise.resolve(result.totalUsage).catch(() => void 0);
-						recordSubagentUsage(opts.stats, id, usage);
+						const usage = stream.interrupted ? void 0 : await Promise.resolve(result.totalUsage).catch(() => void 0);
+						recordSubagentUsage(opts.stats, id, usage ?? stream.usage ?? {});
+						if (guard.stop) {
+							log?.(`检测到循环，已停止：${guard.stop.stopReason}`, "warn");
+							return done("failed", "Repeated output without progress. Change the approach before delegating again.");
+						}
 						const finalText = (await Promise.resolve(result.text).catch(() => "")).trim();
 						/** 最后一步的正文（正常收尾时就是它）；为空才退到整段累积（见 `prose` 的注释） */
 						const collected = prose.join("").trim();
@@ -10590,6 +10898,8 @@ function runEngine(opts) {
 	}
 	let requestMessages = opts.messages;
 	let contextMeasurement;
+	const guard = opts.loopGuard ?? new LoopGuard();
+	const stream = guardStream(guard, opts.maxSteps, opts.abortSignal, opts.hasPendingSteer);
 	const result = streamText({
 		model: opts.model,
 		system: opts.system,
@@ -10610,14 +10920,15 @@ function runEngine(opts) {
 		* 没有外层循环接手重试，留着 AI SDK 的默认重试更划算。
 		*/
 		maxRetries: 0,
-		stopWhen: stepCountIs(Math.max(1, opts.maxSteps)),
-		...opts.abortSignal ? { abortSignal: opts.abortSignal } : {},
+		stopWhen: stream.stopWhen,
+		abortSignal: stream.abortSignal,
 		...opts.modelSettings ? {
 			...opts.modelSettings.maxOutputTokens !== void 0 ? { maxOutputTokens: opts.modelSettings.maxOutputTokens } : {},
 			...opts.modelSettings.temperature !== void 0 ? { temperature: opts.modelSettings.temperature } : {},
 			...opts.modelSettings.reasoningEffort !== void 0 ? { reasoning: opts.modelSettings.reasoningEffort } : {}
 		} : {},
 		onStepEnd: (step) => {
+			guard.recordStep(step.content);
 			emitCurrentTrace("step-end", {
 				engineId,
 				step: stepNumberForTrace,
@@ -10636,13 +10947,14 @@ function runEngine(opts) {
 			};
 		},
 		prepareStep: async ({ messages, stepNumber }) => {
+			const clean = withoutLoopHint(messages);
 			const next = await opts.onStepBoundary?.({
-				messages,
+				messages: clean,
 				stepNumber,
 				measurement: contextMeasurement,
 				...previousStep ? { previousStep } : {}
 			});
-			requestMessages = next?.messages ?? messages;
+			requestMessages = guard.prepare(next?.messages ?? clean);
 			stepStartedAt = performance.now();
 			stepNumberForTrace = stepNumber;
 			firstOutput = false;
@@ -10652,10 +10964,10 @@ function runEngine(opts) {
 				model: typeof opts.model === "string" ? opts.model : opts.model.modelId
 			});
 			toolTimings = [];
-			if (!next) return void 0;
+			if (!next && requestMessages === messages) return void 0;
 			return {
-				...next.messages ? { messages: next.messages } : {},
-				...next.toolChoice ? { toolChoice: next.toolChoice } : {}
+				...next?.messages || requestMessages !== messages ? { messages: requestMessages } : {},
+				...next?.toolChoice ? { toolChoice: next.toolChoice } : {}
 			};
 		}
 	});
@@ -10708,6 +11020,7 @@ function runEngine(opts) {
 				if (p.type === "finish-step") {
 					steps += 1;
 					if (p.usage) lastStepUsage = p.usage;
+					stream.finishStep(p.usage);
 					if (typeof p.finishReason === "string") finishReason = p.finishReason;
 					continue;
 				}
@@ -10722,6 +11035,17 @@ function runEngine(opts) {
 				}
 				const event = adaptStreamPart(part);
 				if (!event) continue;
+				if (event.type === "text-delta") {
+					const delta = stream.text(event.delta);
+					if (stream.interrupted) {
+						finishReason = "stop";
+						if (delta) yield {
+							...event,
+							delta
+						};
+						break;
+					}
+				}
 				if (event.type === "error") error = p.error ?? event.message;
 				yield event;
 			}
@@ -10733,10 +11057,11 @@ function runEngine(opts) {
 			settle({
 				finishReason,
 				steps,
-				totalUsage,
+				totalUsage: totalUsage ?? stream.usage,
 				lastStepUsage,
 				contextMeasurement,
-				error
+				error,
+				...guard.stop ? { loopStop: guard.stop } : {}
 			});
 		}
 	}
@@ -11244,7 +11569,9 @@ var COMMON = {
 	"应用日志 · 全部业务事件记录（按命名空间分组）": "App logs · All business event records (grouped by namespace)",
 	"定时任务 · 到点在绑定的工作区内自动起一轮会话": "Scheduled tasks · Start a chat on schedule in the bound workspace",
 	"脚本 · 管理可复用的命令（按分组整理，选任意主机运行）": "Scripts · Manage reusable commands (grouped; run on any host)",
-	"设置 · 模型 / 智能体 / 工具与技能 / 外观 / 快捷键": "Settings · Models / Agents / Tools & skills / Appearance / Shortcuts"
+	"设置 · 模型 / 智能体 / 工具与技能 / 外观 / 快捷键": "Settings · Models / Agents / Tools & skills / Appearance / Shortcuts",
+	"返回上一级": "Back one level",
+	"关闭插件页面": "Close plugin page"
 };
 // packages/i18n/src/dict/settings.ts
 /**
@@ -11293,10 +11620,14 @@ var SETTINGS = {
 	"保存失败": "Failed to save",
 	"选中后，新会话发出的第一条消息会用它生成会话名，内置模型与外部 Agent（ACP）会话都适用；不选则不生成。只发一次很短的请求，选一个便宜的小模型即可。": "When selected, the first message of a new conversation is used to name it — for both built-in models and external Agent (ACP) sessions. Leave it off to disable title generation. It is a single short request, so a cheap small model is enough.",
 	"原来选的模型已不可用，请重新选择；在此之前不会生成标题。": "The previously selected model is no longer available. Pick another one; until then no titles will be generated.",
-	"Agents ({count})": "Agents ({count})",
+	"ACP 智能体": "ACP Agents",
 	"MCP ({count})": "MCP ({count})",
 	"技能 ({count})": "Skills ({count})",
 	"插件": "Plugins",
+	"没有可打开的插件界面": "No plugin interfaces to open",
+	"在「设置 → 插件」里安装并启用带页面的插件后，会出现在这里。": "Install and enable plugins with UI pages in Settings → Plugins and they will appear here.",
+	"去插件设置": "Open plugin settings",
+	"刷新插件列表": "Refresh plugin list",
 	"还没有可用的插件。在「设置 → 插件」里启用后，它会出现在这里。": "No plugins yet. Enable one in Settings → Plugins and it will show up here.",
 	"运行环境": "Runtime",
 	"用量": "Usage",
@@ -11322,7 +11653,12 @@ var SETTINGS = {
 	"模型配置": "Model configurations",
 	"历史回溯": "Conversation history recall",
 	"外部 MCP Server": "External MCP servers",
-	"已配置 Agents": "Configured agents",
+	"已配置的 ACP 智能体": "Configured ACP Agents",
+	"返回 ACP 智能体": "Back to ACP Agents",
+	"命令在服务端执行。你可以在会话中选择已配置的 ACP 智能体。": "Commands run on the server. You can select a configured ACP agent in a conversation.",
+	"查看运行中的 ACP 进程并结束空闲进程": "View running ACP processes and stop idle ones",
+	"手动添加": "Add manually",
+	"手动填写名称、命令与参数": "Enter the name, command, and arguments manually",
 	"快速添加": "Quick add",
 	"运行诊断": "Runtime diagnostics",
 	"技能发现位置": "Skill discovery locations",
@@ -11764,6 +12100,11 @@ var SETTINGS = {
 	"语音输出": "Voice output",
 	"自动朗读新消息": "Read new messages aloud",
 	"AI 回复的每个完整文本段结束后自动朗读；多个文本段会按顺序播放。": "Automatically read each completed text segment in AI replies; multiple segments play in order.",
+	"配置保存后可以在这里测试连接；试听按当前音色、语速等参数实际播放效果。": "Test the connection after saving, or preview speech using the current voice, rate, and other settings.",
+	"自动朗读预取段数": "Auto-read prefetch segments",
+	"播放当前段时提前合成后续几段，减少段间停顿；0 = 不预取，仅对服务端插件合成生效。": "Pre-synthesize upcoming segments while playing the current one to reduce pauses. 0 disables prefetching. Only applies to server-side plugin synthesis.",
+	"需为 0–5 的整数": "An integer between 0 and 5",
+	"段": "segments",
 	"合成服务": "Synthesis service",
 	"自动 / 关闭 / 服务端插件。": "Auto / off / server-side plugin.",
 	"自动 / 关闭 / 浏览器 / 服务端插件。": "Automatic / off / browser / server plugins.",
@@ -11825,6 +12166,71 @@ var SETTINGS = {
 * key = 中文原文；未翻译的条目自动回落到中文。
 */
 var AGENT = {
+	"CLI 智能体": "CLI agents",
+	"管理 CLI 智能体…": "Manage CLI agents…",
+	"已重新检测 CLI 智能体": "CLI agents rescanned",
+	"添加 CLI 智能体": "Add CLI agent",
+	"编辑 CLI 智能体": "Edit CLI agent",
+	"暂无自定义配置": "No custom profiles yet",
+	"内置预设": "Built-in presets",
+	"自定义配置": "Custom profiles",
+	"手动指定": "Manually configured",
+	"仅手动": "Manual only",
+	"指定路径": "Set path",
+	"删除 CLI 智能体？": "Delete CLI agent?",
+	"将移除「{name}」的自定义配置和环境变量。": "Custom settings and environment variables for “{name}” will be removed.",
+	"选择 CLI 所在目录，再选择可执行文件。": "Choose the folder containing the CLI, then select the executable.",
+	"此目录下没有可执行文件": "No executables found in this folder",
+	"请填写不重复的变量名和变量值": "Enter a unique variable name and a value for each new variable.",
+	"版本测试通过": "Version check passed",
+	"路径指向 Fizz 服务主机。测试会用当前参数运行 --version。": "Paths are on the Fizz host. Testing runs --version with the current arguments.",
+	"启动配置": "Launch settings",
+	"标识符": "Identifier",
+	"用途（供主智能体选择）": "Purpose (helps the coordinator choose an agent)",
+	"继承预设": "Base preset",
+	"启动方式": "Launch method",
+	"自定义命令": "Custom command",
+	"可执行文件绝对路径": "Absolute executable path",
+	"程序名或绝对路径": "Command name or absolute path",
+	"额外搜索目录（每行一个绝对路径）": "Extra search folders (one absolute path per line)",
+	"启动参数（每行一个，无需引号）": "Arguments (one per line, no quotes needed)",
+	"初始任务传递方式": "Initial prompt delivery",
+	"位置参数": "Positional argument",
+	"指定参数": "Named flag",
+	"参数模板 {prompt}": "Argument template {prompt}",
+	"启动后输入": "Type after launch",
+	"不传任务（仅手动）": "No prompt (manual only)",
+	"任务参数名": "Prompt flag",
+	"启动后等待（毫秒）": "Startup delay (ms)",
+	"完成检测": "Completion detection",
+	"自动判断": "Automatic",
+	"内置 Hook": "Built-in hook",
+	"输出空闲": "Output inactivity",
+	"进程退出": "Process exit",
+	"空闲宽限时间（毫秒）": "Idle grace period (ms)",
+	"允许主智能体委派": "Allow delegation by the main agent",
+	"环境变量": "Environment variables",
+	"变量值加密保存。已有变量留空保留原值。": "Values are encrypted. Leave an existing value blank to keep it.",
+	"变量名": "Variable name",
+	"变量值": "Value",
+	"添加环境变量": "Add variable",
+	"测试版本": "Test version",
+	"命令沙箱、工具调用并发、最大步数与防循环": "Sandbox, tool concurrency, step limit and loop protection",
+	"防循环": "Loop protection",
+	"检测到重复工具调用，本轮自动停止": "This turn stopped automatically because tool calls kept repeating.",
+	"检测到重复文本，本轮自动停止": "This turn stopped automatically because the model kept repeating text.",
+	"停止循环的回复": "Stop repetitive responses",
+	"工具、参数和结果连续相同时，先提醒模型换方法，再停止本轮。仅错误相同只提醒。": "When the same call returns identical results, prompt the model to change strategy, then stop the turn. Matching errors alone only trigger a reminder.",
+	"重复提醒次数": "Remind after this many calls",
+	"重复停止次数": "Stop after this many calls",
+	"检测多步骤循环": "Detect multi-step loops",
+	"相同的 2–4 个工具调用及结果连续重复 4 轮时停止。": "Stop when a sequence of 2–4 calls and their results repeats four times.",
+	"检测重复文本": "Detect repetitive text",
+	"正文连续重复相同片段且没有新内容时，停止生成。": "Stop generation when the response keeps repeating the same passage.",
+	"模型连续生成重复文本，已停止本轮。": "The model kept repeating text. This turn was stopped.",
+	"工具序列 {tools} 连续重复 {n} 轮且结果相同，已停止本轮。": "The sequence {tools} repeated {n} times with identical results. This turn was stopped.",
+	"工具 {tool} 连续调用 {n} 次，参数和结果相同，已停止本轮。": "The tool {tool} ran {n} times with identical arguments and results. This turn was stopped.",
+	"发送新指示即可继续。可在「AI 通用 → 执行与工具」调整防循环设置。": "Send new instructions to continue. Adjust loop protection in AI General → Execution and tools.",
 	"会话追踪": "Conversation traces",
 	"会话追踪列表": "Conversation trace list",
 	"仅记录启用后的执行过程；缺失指标显示 —，并行耗时不累加，步骤 usage 不与整轮重复计费。": "Only activity after enabling is recorded. Missing metrics show —; parallel durations and step/turn usage are not added together.",
@@ -11976,7 +12382,9 @@ var AGENT = {
 	"卸载（把它的文件从磁盘删掉）": "Uninstall (delete its files from disk)",
 	"卸载插件 {name}": "Uninstall plugin {name}",
 	"卸载插件「{name}」？": "Uninstall plugin “{name}”?",
-	"它的文件会从磁盘删掉，设置值和启停记录也会一起清除。": "Its files will be deleted from disk, and its settings and enabled state will be cleared.",
+	"它的文件会从磁盘删掉，启停记录也会清除；设置、密钥和存储数据默认保留，重新安装后可继续使用。": "Its files will be deleted from disk and its enabled state will be cleared; settings, secrets, and storage data are kept by default so they remain available after reinstalling.",
+	"同时删除插件数据（设置、密钥和存储数据）": "Also delete plugin data (settings, secrets, and storage)",
+	"不勾选则保留，重新安装同 id 插件后可继续使用。": "Leave unchecked to keep them for a future reinstall of the same plugin.",
 	"没有匹配「{keyword}」的插件。": "No plugins match “{keyword}”.",
 	"安装依赖": "Install dependencies",
 	"npm 依赖": "npm dependencies",
@@ -12160,22 +12568,27 @@ var AGENT = {
 	"命令在服务端执行": "Commands run on the server",
 	"挑 {name} 的模型": "Choose models for {name}",
 	"挑 {name} 的模型（已选 {count} 个）": "Choose models for {name} ({count} selected)",
-	"编辑 ACP agent {name}": "Edit ACP agent {name}",
-	"删除 ACP agent {name}": "Delete ACP agent {name}",
+	"编辑 ACP 智能体 {name}": "Edit ACP agent {name}",
+	"删除 ACP 智能体 {name}": "Delete ACP agent {name}",
 	"移除模型 {name}": "Remove model {name}",
 	"检测已安装": "Detect installed",
-	"检测 ACP agent {name}": "Check ACP agent {name}",
-	"重新检测 ACP agent {name}": "Recheck ACP agent {name}",
-	"检测这个 Agent 能否正常启动并完成 ACP 握手": "Check whether this agent can start and complete the ACP handshake",
+	"检测 ACP 智能体 {name}": "Check ACP agent {name}",
+	"重新检测 ACP 智能体 {name}": "Recheck ACP agent {name}",
+	"检测该智能体能否正常启动并完成 ACP 握手": "Check whether this agent can start and complete the ACP handshake",
 	"正在检测…": "Checking…",
 	"检测失败": "Check failed",
 	"检测失败：{error}": "Check failed: {error}",
 	"点击重试": "Click to retry",
 	"检测正常": "Check passed",
 	"上次检测：{time}": "Last checked: {time}",
-	"没有广告登录方式": "It advertises no sign-in methods",
-	"添加 ACP agent": "Add ACP agent",
-	"预设 agent（点击填入默认命令与参数，保存前可以修改）": "Preset agents (click to fill in the default command and arguments; you can edit them before saving)",
+	"登录 {name}": "Sign in to {name}",
+	"正在读取登录方式…": "Loading sign-in methods…",
+	"需要在终端里完成": "Complete sign-in in the terminal",
+	"退出登录": "Sign out",
+	"登录方式由 ACP 智能体在初始化时提供。「终端」类型需要在终端中手动完成登录。": "The ACP agent provides sign-in methods at startup. For terminal sign-in, complete the steps in your terminal.",
+	"该智能体未提供登录方式": "This agent provides no sign-in methods",
+	"添加 ACP 智能体": "Add ACP Agent",
+	"选择预设的 ACP 智能体可填入默认命令和参数，保存前可以修改。": "Select an ACP agent preset to fill in the default command and arguments. You can edit them before saving.",
 	"运行中的 ACP 进程": "Running ACP processes",
 	"空闲 10 分钟回收，运行中不回收": "Idle processes are reclaimed after 10 minutes; running ones are not",
 	"当前没有常驻的 ACP 进程": "No resident ACP processes",
@@ -12183,21 +12596,25 @@ var AGENT = {
 	"结束进程": "End process",
 	"结束这个 ACP 进程？": "End this ACP process?",
 	"运行中的轮次请先在输入框停止": "Stop the running turn before ending the process",
-	"「{agent}」在「{conversation}」上的 agent 进程会被结束；下一轮会自动重新连接并恢复上下文。": "The agent process for “{conversation}” under “{agent}” will be ended; the next turn reconnects automatically and restores context.",
-	"编辑 ACP agent": "Edit ACP agent",
+	"将结束「{agent}」在会话「{conversation}」中的 ACP 进程。下一轮会自动重新连接并恢复上下文。": "The ACP process for “{agent}” in “{conversation}” will stop. The next turn will reconnect automatically and restore context.",
+	"编辑 ACP 智能体": "Edit ACP Agent",
 	"命令在服务端上执行，工作目录是会话所属工作区。": "Commands run on the server, with the conversation workspace as the working directory.",
 	"改完保存即可，已挑好的模型清单不受影响。": "Just save; the selected model list is unaffected.",
 	"同一个命令（含参数）只能添加一次。": "The same command (including arguments) can only be added once.",
-	"名称，如 Codex CLI": "Name, e.g. Codex CLI",
-	"启动命令，如 codex-acp": "Command, e.g. codex-acp",
-	"这些变量在启动 agent 时追加 / 覆盖服务端环境，其余继承。CLI 不在服务端 PATH 上时就靠它。": "These variables are added on top of / override the server environment when launching the agent; everything else is inherited. Use this when the CLI is not on the server’s PATH.",
-	"检测已安装的 ACP agent": "Detected ACP agents",
+	"启动命令": "Launch command",
+	"已有变量留空保留原值。": "Leave an existing value blank to keep it.",
+	"协议版本": "Protocol version",
+	"v1（stable，推荐）": "v1 (stable, recommended)",
+	"v2（draft，需智能体支持）": "v2 (draft, requires agent support)",
+	"v2 使用 session/resume 恢复会话，不支持 set_mode。": "v2 uses session/resume to resume sessions and does not support set_mode.",
+	"检测已安装的 ACP 智能体": "Detect Installed ACP Agents",
 	"这些是服务端 PATH 上找到的命令。勾选要添加的条目，点「添加」一次写进去；已经添加过的会自动勾上并标注。": "These commands were found on the server PATH. Check the ones to add and click “Add”; already-added ones are checked and marked.",
 	"探测失败：{error}": "Detection failed: {error}",
-	"服务端 PATH 上没有找到可用的 ACP agent。可以点「添加 ACP agent」手动填启动命令。": "No usable ACP agent found on the server PATH. Click “Add ACP agent” to enter a command manually.",
+	"在服务端 PATH 中未找到可用的 ACP 智能体。可点击「添加 ACP 智能体」手动填写启动命令。": "No available ACP agents were found on the server PATH. Select “Add ACP Agent” to enter a launch command manually.",
 	"已添加": "Added",
 	"（{count} 个）": "({count})",
-	"删除 ACP agent？": "Delete ACP agent?",
+	"删除 ACP 智能体？": "Delete ACP Agent?",
+	"「{name}」（{command}）会从列表里移除，缓存的模型清单也一起丢掉。删掉就得重新添加。": "“{name}” ({command}) and its cached model list will be removed. To use this agent again, you’ll need to add it again.",
 	"「{name}」（{command}）会从列表里移除，为它挑好的模型清单也一起丢掉。删掉就得重新添加。": "“{name}” ({command}) will be removed along with its selected model list. You will need to add it again.",
 	"移除模型？": "Remove model?",
 	"「{model}」会从「{agent}」的模型白名单里移除；之后可以再点「模型」把它加回来。": "“{model}” will be removed from the model list of “{agent}”; you can add it back via “Models”.",
@@ -12536,7 +12953,10 @@ var AGENT = {
 	"只删除诊断追踪记录，不删除会话聊天历史。运行中的会话会继续产生新记录。": "Deletes diagnostic traces only, not conversation history. Running conversations will continue to produce new traces.",
 	"已清理追踪记录": "Trace records cleared",
 	"安装后对所有项目生效": "Active for all projects once installed",
-	"选择内置插件": "Select built-in plugins",
+	"从插件库安装": "Install from plugin library",
+	"从 Git 仓库安装": "Install from Git repository",
+	"Git 仓库": "Git repository",
+	"使用公开仓库的 HTTPS 地址。默认分支根目录须包含 plugin.json。": "Use the HTTPS URL of a public repository. The default branch must contain plugin.json at its root.",
 	"取消安装": "Cancel installation",
 	"安装失败": "Installation failed",
 	"安装已取消": "Installation cancelled",
@@ -12562,8 +12982,8 @@ var AGENT = {
 	"取消安装失败：{error}": "Failed to cancel installation: {error}",
 	"当前还在准备插件文件，进入依赖安装阶段后即可取消": "Preparing plugin files; you can cancel once dependency installation starts",
 	"列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。": "Plugins shipped in the plugins directory are listed here. They are only installed on this machine and enabled once you select them.",
-	"正在加载内置插件…": "Loading built-in plugins…",
-	"没有找到可安装的内置插件": "No built-in plugins available to install"
+	"正在加载插件库…": "Loading plugin library…",
+	"插件库中没有可安装的插件": "No plugins available in the library"
 };
 // packages/i18n/src/dict/chat.ts
 /**
@@ -12959,6 +13379,9 @@ var CHAT = {
 	"上传附件": "Upload attachments",
 	"上传附件（图片 / 文档）": "Upload attachments (images / documents)",
 	"选择要引用的文件或文件夹": "Choose a file or folder to reference",
+	"选择要引用的内容": "Choose content to reference",
+	"搜索失败，点击重试": "Search failed. Click to retry",
+	"打开技能设置：{name}": "Open skill settings: {name}",
 	"正在搜索文件或文件夹…": "Searching files and folders…",
 	"文件搜索失败，点击重试": "File search failed. Click to retry",
 	"文件索引不完整，部分结果可能缺失。可输入完整路径查找。": "The file index is incomplete. Some results may be missing. Try the full path.",
@@ -13249,33 +13672,18 @@ var CHAT = {
 	"正在准备发送…": "Preparing to send…",
 	"暂时无法发送": "Cannot send right now",
 	"斜线命令": "Slash commands",
-	"目标长任务": "Goal task",
-	"持续执行目标，自动保存进度并在预算内续跑": "Work toward a goal with durable checkpoints and bounded continuation",
-	"要完成的目标": "Goal to achieve",
 	"先选择项目和模型": "Select a project and model first",
-	"长任务需要完全访问权限，请先切换权限档": "Goal tasks require full access. Change the permission mode first.",
-	"启动目标长任务？": "Start a goal task?",
-	"将在完全访问权限下自动执行多轮，消耗模型额度。关闭页面后仍会继续；可随时暂停或停止，不会自动发布或推送。": "Automatically runs multiple turns with full access and uses model credits. Continues after closing this page; you can pause or stop at any time. Does not authorize publishing or pushing.",
-	"授权并启动": "Authorize and start",
-	"目标启动失败": "Could not start goal",
+	"该命令需要完全访问权限，请先切换权限档": "This command requires full access. Change the permission mode first.",
+	"命令执行失败": "Command failed",
+	"命令发送被拦住（没有可用会话），稍后再试": "The command was blocked (no available conversation). Try again later.",
 	"该命令不支持附件，请先移除附件": "Remove attachments before running this command.",
-	"恢复目标长任务？": "Resume goal task?",
-	"将沿用现有检查点和剩余预算，在完全访问权限下继续执行。": "Continue from the existing checkpoint with the remaining budget and full access.",
-	"授权并恢复": "Authorize and resume",
-	"等待补充信息": "Waiting for input",
-	"轮数": "Rounds",
-	"{elapsed}/{total} 分钟": "{elapsed}/{total} min",
 	"测试脚本": "Test script",
 	"展开录制工具条": "Show recording toolbar",
 	"恢复自动生成": "Regenerate",
 	"可以手动编辑；导出时使用这里的内容，回放仍按已录制的操作步骤执行。": "Edit freely — exports use this script; replay still runs the recorded steps.",
 	"{count} 步": "{count} steps",
-	"验收进度": "Acceptance progress",
 	"待完成": "Pending",
 	"提交改动": "Commit changes",
-	"让模型看当前改动、生成提交信息并提交": "Have the model review the changes, write the commit message and commit",
-	"先选一个有磁盘目录的项目（内置「任务」没有目录，提交不了）": "Select a project with a directory first (the built-in \"Tasks\" workspace has no directory, so it cannot commit)",
-	"没能发出 /git-commit：这一下被拦住了（没有可用会话），稍后再试": "Could not send /git-commit: it was blocked (no available conversation). Try again later.",
 	"工具权限：{label}": "Tool permission: {label}",
 	"切换模型（下一轮生效）": "Switch model (applies next turn)",
 	"没有可选项": "Nothing to choose",
@@ -13319,6 +13727,8 @@ var CHAT = {
 	"收起面板": "Hide panel",
 	"展开/收起面板": "Show/hide panel",
 	"更多面板入口": "More panel entries",
+	"插件视图": "Plugin views",
+	"没有可用的对话面板": "No conversation panel available",
 	"浏览器里打不开本机路径：{path}（这个动作需要在宿主机上执行）": "Cannot open a local path in the browser: {path} (this action must run on the host machine)",
 	"外部 Agent：{name}": "External agent: {name}",
 	"新会话": "New conversation",
@@ -13821,6 +14231,7 @@ var WORKSPACE = {
 	"丢弃并关闭": "Discard and close",
 	"已刷新 {name}": "Refreshed {name}",
 	"刷新失败：{error}": "Refresh failed: {error}",
+	"文件读取失败，已保留原内容": "Could not read the file. The original content was kept.",
 	"已复制 {count} 项": "Copied {count} item(s)",
 	"已复制：{name}": "Copied: {name}",
 	"已剪切 {count} 项（Ctrl+V 或右键目标文件夹选「粘贴到此处」）": "Cut {count} item(s) (press Ctrl+V or right-click the target folder and choose “Paste here”)",
@@ -14171,7 +14582,6 @@ var WORKSPACE = {
 	"正在推送…": "Pushing…",
 	"正在拉取…": "Pulling…",
 	"用 {model} 根据已暂存的更改生成提交信息": "Generate a commit message from staged changes with {model}",
-	"请选择内置模型或配置会话标题模型": "Select a built-in model or configure a conversation title model",
 	"采用": "Apply",
 	"暂存区已变化，请重新生成提交信息": "Staged changes have changed. Generate a new message.",
 	"没有可用于生成提交信息的暂存改动": "No eligible staged changes to summarize",
@@ -14179,6 +14589,10 @@ var WORKSPACE = {
 	"请先解决合并冲突": "Resolve merge conflicts first",
 	"无法读取暂存区，请检查 Git 仓库": "Cannot read staged changes. Check the Git repository.",
 	"生成提交信息失败，请检查模型配置后重试": "Could not generate a commit message. Check the model settings and retry.",
+	"生成提交信息失败，请检查模型或 ACP agent 配置后重试": "Could not generate a commit message. Check the model or ACP agent settings and retry.",
+	"请选择内置模型或 ACP agent": "Select a built-in model or an ACP agent.",
+	"请选择内置模型、配置会话标题模型或绑定 ACP agent": "Select a built-in model, configure the session title model, or bind an ACP agent.",
+	"远端或容器工作区暂不支持用 ACP agent 生成提交信息": "Generating commit messages with an ACP agent is not yet supported in remote or container workspaces.",
 	"生成提交信息超时": "Commit message generation timed out",
 	"提交已暂存的改动": "Commit the staged changes",
 	"先在「已暂存的更改」里暂存改动": "Stage changes under “Staged changes” first",
@@ -14563,41 +14977,6 @@ function attemptFailure(message) {
 	err.isRetryable = true;
 	return err;
 }
-/** 累加两段用量（断点续跑：失败那几段白烧的 token 也要算进 finish 帧） */
-function mergeRawUsage(a, b) {
-	if (!a) return b;
-	if (!b) return a;
-	return {
-		inputTokens: a.inputTokens + b.inputTokens,
-		outputTokens: a.outputTokens + b.outputTokens,
-		totalTokens: a.totalTokens + b.totalTokens,
-		...a.reasoningTokens !== void 0 || b.reasoningTokens !== void 0 ? { reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) } : {},
-		...a.cachedInputTokens !== void 0 || b.cachedInputTokens !== void 0 ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) } : {}
-	};
-}
-/**
-* 把各家形状的 usage 归一化。
-*
-* 字段名按版本 / 供应商做了防御式兼容（v4 的 promptTokens/completionTokens、v5 的
-* inputTokens/outputTokens；思考与缓存的明细在 output/inputTokenDetails 里）。
-*/
-function normalizeUsage(usage) {
-	if (!usage || typeof usage !== "object") return null;
-	const u = usage;
-	const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
-	const inputTokens = num(u.inputTokens ?? u.promptTokens) ?? 0;
-	const outputTokens = num(u.outputTokens ?? u.completionTokens) ?? 0;
-	const totalTokens = num(u.totalTokens) ?? inputTokens + outputTokens;
-	const reasoningTokens = num(u.reasoningTokens) ?? num(u.outputTokenDetails?.reasoningTokens);
-	const cachedInputTokens = num(u.cachedInputTokens) ?? num(u.inputTokenDetails?.cacheReadTokens);
-	return {
-		inputTokens,
-		outputTokens,
-		totalTokens,
-		...reasoningTokens !== void 0 ? { reasoningTokens } : {},
-		...cachedInputTokens !== void 0 ? { cachedInputTokens } : {}
-	};
-}
 /**
 * 相邻两个输出增量的间隔超过这么久，就认为模型**没在吐字**（工具执行、等审批、
 * 网络空窗），这一段不计入生成窗口。
@@ -14755,12 +15134,6 @@ function assembleStandard(deps) {
 		capabilities: { ...deps.subagents ? { subagents: deps.subagents } : {} }
 	};
 }
-/**
-* 挂载装配产物：**全项目唯一的工具注册 / 审批 / 钩子 / 提示词收口点**。
-*
-* 标准会话与自造 profile 都经由这里，差异只在 `assembly` 的内容 —— 不会再出现
-* 「传了 setup 就绕开钩子与审批壳」的旁路。
-*/
 async function mountAssembly(assembly, deps) {
 	const ctx = createAppContext("agent-assembly");
 	try {
@@ -14777,6 +15150,7 @@ async function mountAssembly(assembly, deps) {
 			...deps.workspace.remote ? { remote: true } : {}
 		}));
 		ctx.set("locale", new LocaleService(ctx, getLanguage() === "en" ? "en" : "zh"));
+		ctx.set("i18n", new I18nService(ctx));
 		if (deps.evidence && deps.historyUsage) ctx.tools.registerAll(historyTools(deps.evidence, deps.historyUsage), {
 			origin: "builtin",
 			source: "fizz-history",
@@ -14787,7 +15161,16 @@ async function mountAssembly(assembly, deps) {
 		} catch (err) {
 			agentLog("warn", `[agent] 插件挂载失败，本轮跳过：${mounted.plugin?.name ?? "匿名插件"}`, err);
 		}
-		let tools = wrapToolsWithApproval(ctx.tools.entries(), {
+		const entries = ctx.tools.entries();
+		const toolDisplay = {};
+		for (const { name, registration } of entries) {
+			if (!registration.label && !registration.icon) continue;
+			toolDisplay[name] = {
+				...registration.label ? { label: registration.label } : {},
+				...registration.icon ? { icon: registration.icon } : {}
+			};
+		}
+		let tools = wrapToolsWithApproval(entries, {
 			permissionMode: deps.permissionMode ?? "full",
 			...deps.getPermissionMode ? { getPermissionMode: deps.getPermissionMode } : {},
 			...deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {}
@@ -14801,7 +15184,8 @@ async function mountAssembly(assembly, deps) {
 			instructions: hooks.waterfall(HOOKS.promptRender, [rendered], hookValue),
 			tools,
 			hooks,
-			ctx
+			ctx,
+			toolDisplay
 		};
 	} catch (err) {
 		/**
@@ -14849,6 +15233,7 @@ async function runAgentInternal(opts, callContext) {
 	const startedAt = Date.now();
 	const monotonicStartedAt = performance.now();
 	let previousStepTiming;
+	const loopGuard = new LoopGuard(opts.loopGuard);
 	/** 这一轮的 id：`turn:start` / `turn:finish` 钩子与排障日志用它串起同一轮 */
 	const turnId = `turn-${startedAt.toString(36)}-${++turnSeq}`;
 	/**
@@ -15007,6 +15392,15 @@ async function runAgentInternal(opts, callContext) {
 			return {};
 		}
 	};
+	/** 插件工具声明的展示元数据 → 事件字段（没声明就什么都不加） */
+	const toolDisplayFields = (toolName) => {
+		const meta = toolName ? agentSetup.toolDisplay[toolName] : void 0;
+		if (!meta) return {};
+		return {
+			...meta.label ? { toolLabel: meta.label } : {},
+			...meta.icon ? { toolIcon: meta.icon } : {}
+		};
+	};
 	/**
 	* 这一轮的派活统计（subagent 用量 + 钩子错误）。**每轮一个对象**：轮次之间可能重叠
 	* （队列里排着下一轮 + steer 插话），模块级会把 A 轮的账记到 B 轮头上。
@@ -15039,7 +15433,8 @@ async function runAgentInternal(opts, callContext) {
 			toolCallId,
 			...toolName ? { toolName } : {},
 			inputTextDelta: text,
-			...label ? { label } : {}
+			...label ? { label } : {},
+			...toolDisplayFields(toolName)
 		});
 	};
 	/**
@@ -15080,10 +15475,7 @@ async function runAgentInternal(opts, callContext) {
 			finishReason,
 			...error ? { error } : {},
 			...usage ? { usage } : {},
-			...stop ? {
-				stopReason: stop.stopReason,
-				steps: stop.steps
-			} : {}
+			...stop
 		};
 	};
 	/**
@@ -15142,10 +15534,12 @@ async function runAgentInternal(opts, callContext) {
 			});
 			if (label) callLabels.set(event.toolCallId, label);
 			flushDelta();
-			opts.onEvent?.(label ? {
+			const display = toolDisplayFields(event.toolName);
+			opts.onEvent?.({
 				...event,
-				label
-			} : event);
+				...label ? { label } : {},
+				...display
+			});
 			return;
 		}
 		if (event.type !== "tool-call-delta") {
@@ -15414,6 +15808,7 @@ async function runAgentInternal(opts, callContext) {
 			* （见 `subagents.ts`）。不启用时是空对象 —— 与没有这个能力时逐字节一致。
 			*/
 			const delegation = modelSettings.toolCall && ((subagentCaps?.ids.length ?? 0) > 0 || Boolean(opts.taskBridge)) ? buildDelegationTools(subagentCaps?.ids ?? [], {
+				loopGuard: opts.loopGuard,
 				workspacePath: workspace.path,
 				workspaceName: workspace.name,
 				...opts.workspaceBackend ? { backend: opts.workspaceBackend } : {},
@@ -15481,6 +15876,8 @@ async function runAgentInternal(opts, callContext) {
 				messages,
 				tools: engineTools,
 				maxSteps: attemptBudget,
+				loopGuard,
+				hasPendingSteer: opts.hasPendingSteer,
 				abortSignal: runSignal,
 				toolCallConcurrency: resolveToolCallConcurrency(opts.toolCallConcurrency),
 				...maxOutputTokens !== void 0 || temperature !== void 0 || opts.reasoningEffort !== void 0 ? { modelSettings: {
@@ -15589,6 +15986,7 @@ async function runAgentInternal(opts, callContext) {
 					next = applyStepContext(next, stepText);
 					const steer = await opts.pollSteer?.() ?? null;
 					if (!steer) return checkpoint(next);
+					loopGuard.reset();
 					steered = true;
 					opts.onEvent?.({
 						type: "user-injected",
@@ -15819,7 +16217,23 @@ async function runAgentInternal(opts, callContext) {
 				return finish("aborted", usage);
 			}
 			const usage = rawUsage ? buildTurnUsage(rawUsage, startedAt, turnGenClock.genMs, contextTokens, stats.subagents) : void 0;
-			const stop = !runSignal.aborted && (forcedWrapUp || finished.steps >= attemptBudget && finished.finishReason === "tool-calls") ? {
+			/**
+			* 撞没撞步数上限 —— **只看步数不够，也不能只看 `finishReason`**：
+			*
+			* - `forcedWrapUp`：最后一步被我们钉成了纯文本（`toolChoice: 'none'`）。这种情况
+			*   `finishReason` 会是 `'stop'`（模型正常吐完字），但它是被闸停的 —— 模型本来
+			*   还想继续，只是没机会了。
+			* - `finished.steps >= attemptBudget && finishReason === 'tool-calls'`：没钉住
+			*   （关掉了 `FORCE_FINAL_TEXT_STEP`，或网关不认 `tool_choice`）时由
+			*   `stepCountIs` 硬停，特征是最后一步仍然是「工具调用」。
+			*
+			* 步数用**整轮累计**（续跑前那几段也算），用户看到的是「这一轮一共跑了多少步」。
+			*/
+			const hitStepLimit = !runSignal.aborted && (forcedWrapUp || finished.steps >= attemptBudget && finished.finishReason === "tool-calls");
+			const stop = finished.loopStop ? {
+				...finished.loopStop,
+				steps: stepsAtAttemptStart + finished.steps
+			} : hitStepLimit ? {
 				stopReason: "max-steps",
 				steps: stepsAtAttemptStart + finished.steps
 			} : void 0;
@@ -15921,7 +16335,7 @@ async function runAgentInternal(opts, callContext) {
 		}
 	}
 }
-// plugins/todowrite/index.ts
+// plugins/todowrite/src/server/index.ts
 /**
 * 内置插件：多步任务的待办清单工具（`todowrite`）。
 *
@@ -15929,23 +16343,20 @@ async function runAgentInternal(opts, callContext) {
 * 没有独立存储：结果随消息历史落盘，界面按工具名渲染成勾选清单 + 进度
 * （见 `packages/agent-kit` 的 PartView）。
 *
-* 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯由系统提示词的
-* 任务规划段落补（见 `@fizz/agent` 的 prompt.ts）—— 那两处一个是工具契约，一个是行为约定。
+* 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯写在下面
+* `TODOWRITE_PLANNING_SECTION`（设置项 `planningPrompt` 的默认值，可在设置页 textarea 修改，
+* 留空即不注入），经 `ctx.prompt.section` 注入系统提示词 —— 工具契约与行为约定都归本插件，
+* 不经宿主 `prompt.ts` 写死插件工具名。
 *
-* ## 依赖只有 `tools`
+* ## 停用它
 *
-* 不读工作区、不碰会话证据，`ctx.inject(['tools'], …)` 就够了（设置页那次 inspect 没有
-* tools 也无所谓：这里没有设置项要声明）。
+* 设置 →「插件」里关掉「待办清单」。工具与提示词段一起消失，不会出现「提示词教模型用
+* `todowrite` 但工具不存在」的分裂（与 `tool-intent` 同一原则：关掉就一起消失）。
 *
 * ## 子智能体那份
 *
 * 子 run 是独立 `streamText`、不经过插件，所以由父轮把**同一个工具对象**传下去
-* （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。
-*
-* ## 停用它
-*
-* 设置 →「插件」里关掉「待办清单」。关掉后模型不再有清单工具，系统提示词里那段
-* 「用 `todowrite` 规划」的约定也就无从落地（提示词是快照，闸门在工具）。
+* （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。子智能体提示词不含本段。
 *
 * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
 * 所以这里**只准用 `ai` / `zod`**，不要 import `@fizz/*`。
@@ -15994,11 +16405,32 @@ Skip it:
 - "Run npm install and tell me what happened" -> one command
 
 When in doubt, use it.`;
-var todowrite_default = {
+/**
+* 任务规划与动态重规划：跨轮的规划习惯（什么时候建清单、做到一半发现计划不对要主动改）。
+*
+* `TODOWRITE_DESCRIPTION` 里已写了怎么用；这里补的是行为约定。放在插件里而不是宿主
+* `@fizz/agent` 的提示词里：插件可开关，关掉时工具与这段提示词必须一起消失。
+*
+* 这也是设置项 `planningPrompt` 的默认值（`plugin.json` 里同一份文案，改文案两边一起改）。
+*/
+var TODOWRITE_PLANNING_SECTION = [
+	"Task planning (multi-step tasks):",
+	"- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;",
+	"- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;",
+	"- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;",
+	"- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;",
+	"- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply."
+].join("\n");
+var server_default$1 = {
 	name: "todowrite",
 	inject: [],
-	apply(ctx) {
-		ctx.inject(["tools"], (c) => {
+	apply(ctx, config) {
+		const planningPrompt = typeof config?.planningPrompt === "string" ? config.planningPrompt.trim() : TODOWRITE_PLANNING_SECTION;
+		ctx.inject(["tools", "prompt"], (c) => {
+			if (planningPrompt) c.prompt.section("todowrite:planning", planningPrompt, {
+				priority: 5,
+				source: "todowrite"
+			});
 			c.tools.register("todowrite", tool({
 				description: TODOWRITE_DESCRIPTION,
 				inputSchema: z.object({ todos: z.array(z.object({
@@ -16007,11 +16439,15 @@ var todowrite_default = {
 					status: z.string().describe("Current status of the task: pending, in_progress, completed, cancelled")
 				})).describe("The updated todo list") }),
 				execute: async ({ todos }) => todos
-			}), { source: "todowrite" });
+			}), {
+				source: "todowrite",
+				label: "更新待办清单",
+				icon: "list"
+			});
 		});
 	}
 };
-// plugins/tool-intent/index.ts
+// plugins/tool-intent/src/server/index.ts
 /**
 * 内置插件：让模型为**每一次工具调用**写一句「这一步要干什么」（字段名 `intent`）。
 *
@@ -16116,7 +16552,7 @@ function stripInjected(base) {
 		};
 	};
 }
-var tool_intent_default = {
+var server_default$2 = {
 	name: "tool-intent",
 	inject: [],
 	apply(ctx) {
@@ -16138,7 +16574,7 @@ var tool_intent_default = {
 		});
 	}
 };
-// plugins/time-awareness/index.ts
+// plugins/time-awareness/src/server/index.ts
 /** 延续原预算阈值：总量 15%，夹进 [3, 8]。续跑始终传整轮总量。 */
 function renderStepContext(info) {
 	const seconds = (ms) => `${(Math.max(0, ms) / 1e3).toFixed(1)} s`;
@@ -16151,7 +16587,7 @@ function renderStepContext(info) {
 	if (remaining <= Math.max(3, Math.min(8, Math.ceil(info.maxSteps * .15)))) lines.push(remaining <= 1 ? `Step budget: This is the **last step** of this turn (${info.usedSteps} / ${info.maxSteps} used). Do not call any more tools — reply in text now: what you finished, what is still open, and what you would do next.` : `Step budget: ${info.usedSteps} / ${info.maxSteps} steps used, ${remaining} left. Stop opening new threads: finish what is in hand and land the answer (done / left / next). Do not skip necessary verification. If you cannot finish, say so and let the user decide whether to continue.`);
 	return lines.join("\n");
 }
-var time_awareness_default = {
+var server_default = {
 	name: "time-awareness",
 	inject: [],
 	apply(ctx) {
@@ -16162,4 +16598,4 @@ var time_awareness_default = {
 		});
 	}
 };
-export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, time_awareness_default as timeAwarenessPlugin, todowrite_default as todowritePlugin, tool_intent_default as toolIntentPlugin };
+export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent, server_default as timeAwarenessPlugin, server_default$1 as todowritePlugin, server_default$2 as toolIntentPlugin };

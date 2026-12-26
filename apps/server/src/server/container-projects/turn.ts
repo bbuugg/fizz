@@ -59,7 +59,7 @@ import { resolveContainerSubagents, type ContainerSubagentOptions } from './suba
 import { trackContainerCommandStop } from './command-stops'
 import { resolvePermissionMode } from '../permission-mode'
 import { agentPrefs } from '../prefs'
-import { discoverServerPlugins } from '../plugin-roots'
+import { containerPluginSettings, discoverServerPlugins } from '../plugin-roots'
 import { renderContainerPluginPrompt } from './prompt'
 
 /** 工作区在容器里的挂载点（`docker run -v <项目目录>:/workspace`，不作环境变量传递） */
@@ -91,6 +91,8 @@ interface ContainerRunBody {
    * 插件源码决定挂载哪几个（未携带该字段的旧请求默认按全开兼容）。
    */
   enabledPlugins?: string[]
+  /** 内联插件的非密钥设置项（容器读不到宿主设置存储；如 todowrite 的提示词正文） */
+  pluginConfigs?: Record<string, Record<string, unknown>>
   /** 子智能体空闲看门狗（毫秒）；0 = 关闭。缺省 120000（设置 → 子智能体） */
   subagentIdleTimeoutMs?: number
   loopGuard?: ReturnType<typeof agentPrefs>['loopGuard']
@@ -719,6 +721,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         CONTAINER_ENV_IMAGES.find((image) => image.id === workspace.container?.image)?.autoStart
       )
       const systemPrompt = pluginPrompt ? `${basePrompt}\n\n${pluginPrompt}` : basePrompt
+      const pluginConfigs = containerPluginSettings(descriptors)
 
       // 容器确定在跑：从现在起「停止」要主动打容器的 abort 端点
       abortContainer = () => void abortContainerRun(ready.port, requestId)
@@ -743,6 +746,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           skills,
           // 已启用插件 id 列表：容器内联运行时据此决定挂它打包了哪几个插件
           enabledPlugins: descriptors.filter(plugin => plugin.enabled).map(plugin => plugin.id),
+          ...(Object.keys(pluginConfigs).length > 0 ? { pluginConfigs } : {}),
           subagentIdleTimeoutMs: agentPrefs().subagentIdleTimeoutMs,
           loopGuard: agentPrefs().loopGuard,
           ...(subagents ? { subagents } : {})

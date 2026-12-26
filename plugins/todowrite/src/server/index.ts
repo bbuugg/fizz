@@ -5,23 +5,20 @@
  * 没有独立存储：结果随消息历史落盘，界面按工具名渲染成勾选清单 + 进度
  * （见 `packages/agent-kit` 的 PartView）。
  *
- * 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯由系统提示词的
- * 任务规划段落补（见 `@fizz/agent` 的 prompt.ts）—— 那两处一个是工具契约，一个是行为约定。
+ * 什么时候用、怎么维护写在 description 里；跨轮的「动态重规划」习惯写在下面
+ * `TODOWRITE_PLANNING_SECTION`（设置项 `planningPrompt` 的默认值，可在设置页 textarea 修改，
+ * 留空即不注入），经 `ctx.prompt.section` 注入系统提示词 —— 工具契约与行为约定都归本插件，
+ * 不经宿主 `prompt.ts` 写死插件工具名。
  *
- * ## 依赖只有 `tools`
+ * ## 停用它
  *
- * 不读工作区、不碰会话证据，`ctx.inject(['tools'], …)` 就够了（设置页那次 inspect 没有
- * tools 也无所谓：这里没有设置项要声明）。
+ * 设置 →「插件」里关掉「待办清单」。工具与提示词段一起消失，不会出现「提示词教模型用
+ * `todowrite` 但工具不存在」的分裂（与 `tool-intent` 同一原则：关掉就一起消失）。
  *
  * ## 子智能体那份
  *
  * 子 run 是独立 `streamText`、不经过插件，所以由父轮把**同一个工具对象**传下去
- * （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。
- *
- * ## 停用它
- *
- * 设置 →「插件」里关掉「待办清单」。关掉后模型不再有清单工具，系统提示词里那段
- * 「用 `todowrite` 规划」的约定也就无从落地（提示词是快照，闸门在工具）。
+ * （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。子智能体提示词不含本段。
  *
  * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
  * 所以这里**只准用 `ai` / `zod`**，不要 import `@fizz/*`。
@@ -75,20 +72,57 @@ Skip it:
 When in doubt, use it.`
 
 /**
+ * 任务规划与动态重规划：跨轮的规划习惯（什么时候建清单、做到一半发现计划不对要主动改）。
+ *
+ * `TODOWRITE_DESCRIPTION` 里已写了怎么用；这里补的是行为约定。放在插件里而不是宿主
+ * `@fizz/agent` 的提示词里：插件可开关，关掉时工具与这段提示词必须一起消失。
+ *
+ * 这也是设置项 `planningPrompt` 的默认值（`plugin.json` 里同一份文案，改文案两边一起改）。
+ */
+export const TODOWRITE_PLANNING_SECTION = [
+  'Task planning (multi-step tasks):',
+  '- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;',
+  '- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;',
+  '- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;',
+  '- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;',
+  '- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply.'
+].join('\n')
+
+interface TodoWriteConfig {
+  /** 任务规划提示词正文（设置页 textarea）；undefined = 用默认值，空串 = 不注入 */
+  planningPrompt?: unknown
+}
+
+/**
  * 插件 ctx 的最小结构化类型（不 import `@fizz/plugin`）：插件目录可能不在仓库里，
  * 指望能解析到 workspace 包不可靠；`ai` / `zod` 是例外（工具要建 schema）。
  */
 interface PluginCtx {
   inject(deps: string[], cb: (c: PluginCtx) => void | (() => void)): unknown
   tools: { register: (name: string, tool: unknown, opts?: unknown) => unknown }
+  prompt: {
+    section: (id: string, text: string, opts?: { priority?: number; source?: string }) => unknown
+  }
 }
 
 export default {
   name: 'todowrite',
   inject: [],
 
-  apply(ctx: PluginCtx) {
-    ctx.inject(['tools'], (c) => {
+  apply(ctx: PluginCtx, config?: TodoWriteConfig) {
+    // `default` 只是界面初值、不会进 config：没配过用默认文案，显式留空（''）则不注入
+    const planningPrompt =
+      typeof config?.planningPrompt === 'string'
+        ? config.planningPrompt.trim()
+        : TODOWRITE_PLANNING_SECTION
+    ctx.inject(['tools', 'prompt'], (c) => {
+      if (planningPrompt) {
+        // priority 5：排在装配产出的内置提示词之后（与 tool-intent 同一套顺序语义）
+        c.prompt.section('todowrite:planning', planningPrompt, {
+          priority: 5,
+          source: 'todowrite'
+        })
+      }
       c.tools.register(
         'todowrite',
         tool({

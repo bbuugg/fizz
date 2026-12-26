@@ -73,6 +73,32 @@ export function withRuntimeConfig(descriptors: PluginDescriptor[]): PluginDescri
 }
 
 /**
+ * 容器请求体要带的插件设置：容器里没有插件加载器、也读不到宿主设置存储，但内联挂载的插件
+ * （如 `todowrite` 的可编辑提示词）需要用户改过的值。只带插件自己声明过的**非密钥**设置项，
+ * 避免把密钥类配置带进容器请求体。
+ */
+export function containerPluginSettings(
+  descriptors: PluginDescriptor[]
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const descriptor of descriptors) {
+    if (!descriptor.enabled) continue
+    const settings = descriptor.manifest?.settings ?? []
+    const allowed = new Set(
+      settings.filter((item) => !item.secret && item.type !== 'action').map((item) => item.id)
+    )
+    if (allowed.size === 0) continue
+    const stored = domain.resolvePluginConfigValues(descriptor.id)
+    const values: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(stored)) {
+      if (allowed.has(key) && value !== undefined) values[key] = value
+    }
+    if (Object.keys(values).length > 0) out[descriptor.id] = values
+  }
+  return out
+}
+
+/**
  * 把「声明」合成「给前端的视图」：挂上当前值。
  *
  * - 非密钥项：带 `value`（没设过就不带，前端回落到 `default` / 占位提示）；

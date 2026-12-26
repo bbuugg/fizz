@@ -1,7 +1,7 @@
 /** 防止待办清单的工具名 / schema 字段 / 原样返回语义被改动（界面与提示词都按它约定）。 */
 import { describe, expect, it, vi } from 'vitest'
 import { asSchema } from 'ai'
-import plugin, { TODOWRITE_DESCRIPTION } from './index'
+import plugin, { TODOWRITE_DESCRIPTION, TODOWRITE_PLANNING_SECTION } from './index'
 
 interface ToolLike {
   description?: string
@@ -12,8 +12,9 @@ interface ToolLike {
 type PluginContext = Parameters<typeof plugin.apply>[0]
 const options = { toolCallId: 't', messages: [], context: {} }
 
-function context(): { name: string; tool: ToolLike } {
+function context(config?: Record<string, unknown>): { name: string; tool: ToolLike; promptSection: ReturnType<typeof vi.fn> } {
   const registered: { name?: string; tool?: ToolLike } = {}
+  const promptSection = vi.fn()
   const ctx = {
     inject: vi.fn<PluginContext['inject']>(),
     tools: {
@@ -21,21 +22,41 @@ function context(): { name: string; tool: ToolLike } {
         registered.name = name
         registered.tool = tool as ToolLike
       })
-    }
+    },
+    prompt: { section: promptSection }
   }
   ctx.inject.mockImplementation((_deps, cb) => cb(ctx as unknown as PluginContext))
-  plugin.apply(ctx as unknown as PluginContext)
+  plugin.apply(ctx as unknown as PluginContext, config)
   if (!registered.name || !registered.tool) throw new Error('插件没有注册 todowrite')
-  return { name: registered.name, tool: registered.tool }
+  return { name: registered.name, tool: registered.tool, promptSection }
 }
 
 describe('todowrite 插件', () => {
-  it('工具名固定为 todowrite，且只依赖 tools', () => {
-    const ctx = { inject: vi.fn<PluginContext['inject']>(), tools: { register: vi.fn() } }
+  it('工具名固定为 todowrite，依赖 tools 与 prompt，规划提示词随插件注册', () => {
+    const prompt = { section: vi.fn() }
+    const ctx = { inject: vi.fn<PluginContext['inject']>(), tools: { register: vi.fn() }, prompt }
     ctx.inject.mockImplementation((_deps, cb) => cb(ctx as unknown as PluginContext))
     plugin.apply(ctx as unknown as PluginContext)
-    expect(ctx.inject.mock.calls.map(([deps]) => deps)).toEqual([['tools']])
-    expect(context().name).toBe('todowrite')
+    expect(ctx.inject.mock.calls.map(([deps]) => deps)).toEqual([['tools', 'prompt']])
+    const { name, promptSection } = context()
+    expect(name).toBe('todowrite')
+    expect(promptSection).toHaveBeenCalledWith('todowrite:planning', TODOWRITE_PLANNING_SECTION, {
+      priority: 5,
+      source: 'todowrite'
+    })
+  })
+
+  it('设置项 planningPrompt 可覆盖默认提示词；留空则不注入提示词段', () => {
+    const custom = context({ planningPrompt: '  只在我需要时用 todowrite  ' })
+    expect(custom.promptSection).toHaveBeenCalledWith('todowrite:planning', '只在我需要时用 todowrite', {
+      priority: 5,
+      source: 'todowrite'
+    })
+
+    const empty = context({ planningPrompt: '   ' })
+    expect(empty.promptSection).not.toHaveBeenCalled()
+    // 提示词关掉不影响工具本身
+    expect(empty.name).toBe('todowrite')
   })
 
   it('保留完整行为描述和字符串 schema', async () => {
