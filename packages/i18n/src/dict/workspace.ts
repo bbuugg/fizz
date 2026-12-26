@@ -428,6 +428,7 @@ export const WORKSPACE: Record<string, string> = {
   '该文件类型不支持预览': 'Preview is not supported for this file type',
   '该文件类型不支持预览，请用本机应用打开': 'This file type cannot be previewed; open it in a local app instead',
   '预览加载失败': 'Failed to load preview',
+  '视频预览需要安装并启用视频播放器插件': 'Install and enable the Video Player plugin to preview videos',
   '文件预览 · {name} · {workspace}': 'File preview · {name} · {workspace}',
   '文件预览 · {name}': 'File preview · {name}',
   '从左侧选择一个文件查看或编辑': 'Select a file on the left to view or edit',

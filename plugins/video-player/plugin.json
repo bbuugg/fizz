@@ -1,0 +1,30 @@
+{
+  "id": "video-player",
+  "name": "视频播放器",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "activationEvents": [],
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "播放 HLS、HTTP-FLV 和浏览器支持的视频，并接管系统文件视频预览。无需转码或外部播放器。",
+  "i18n": {
+    "en": {
+      "name": "Video Player",
+      "description": "Play HLS, HTTP-FLV and browser-supported videos, including embedded file previews. No transcoding or external player required.",
+      "surface.player.title": "Video Player"
+    }
+  },
+  "settings": [],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [{ "kind": "view", "id": "player", "title": "视频播放器", "order": 0 }],
+    "fileOpeners": [{
+      "id": "video",
+      "extensions": ["mp4", "webm", "ogv", "mov", "m4v", "mkv", "avi", "wmv", "flv", "mpg", "mpeg"],
+      "surfaceId": "player",
+      "preview": true,
+      "priority": 0
+    }]
+  }
+}

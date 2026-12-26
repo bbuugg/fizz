@@ -6,7 +6,7 @@
  *
  * - markdown → `FileMarkdownPreview`
  * - html → `FileHtmlPreview`（相对资源内联）
- * - 图片 / SVG / 视频 / 音频 → 媒体预览
+ * - 图片 / SVG / 音频 → 媒体预览；视频 → 视频播放器插件
  * - 其余文本 → `MonacoEditor`（手机 / 平板只读预览走 `ReadOnlyFileText`，可原生选字复制）
  *
  * 以前文件管理器的预览弹窗自己写了 `<pre>` + `<textarea>`：markdown / html 只能看源码，
@@ -108,6 +108,13 @@ export function FileContentView({
     </div>
   }
 
+  // 视频播放只由插件提供。缺少插件时不等待 mediaUrl，也不偷偷回落到另一份原生播放器。
+  if (kind === 'video') {
+    return <div className={className ?? 'flex h-full items-center justify-center p-4'}>
+      <p className="text-sm text-muted-foreground">{t('视频预览需要安装并启用视频播放器插件')}</p>
+    </div>
+  }
+
   if (kind === 'markdown' && viewMode === 'preview') {
     return (
       <div className={className ?? 'h-full overflow-auto'}>
@@ -149,12 +156,6 @@ export function FileContentView({
               onClick={() => onZoom?.(mediaUrl)}
               className="max-h-full max-w-full cursor-zoom-in object-contain"
             />
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
-          )
-        ) : kind === 'video' ? (
-          mediaUrl ? (
-            <video src={mediaUrl} controls className="max-h-full max-w-full" style={{ maxWidth: '100%' }} />
           ) : (
             <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
           )
