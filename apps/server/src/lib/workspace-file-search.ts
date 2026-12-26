@@ -181,10 +181,15 @@ export async function searchWorkspaceFiles(
   const cached = options.cacheKey ? await getWorkspaceFileIndex(backend, options.cacheKey) : undefined
   const index = cached ?? await buildWorkspaceFileIndex(backend)
   // 先按类型筛选再取前 N 条，避免大量同名文件挤掉目录（反之亦然）。
-  const rank = (snapshot: typeof index) => rankWorkspaceFiles(
-    options.kind ? snapshot.entries.filter(hit => hit.kind === options.kind) : snapshot.entries,
-    needle, limit, snapshot.truncated
-  )
+  // 补全到已知目录后限定搜索范围，避免同名嵌套目录挤占结果。
+  const prefix = needle.slice(0, needle.lastIndexOf('/'))
+  const rank = (snapshot: typeof index) => {
+    const scoped = needle.includes('/') && snapshot.entries.some(hit => hit.kind === 'dir' && hit.path === prefix)
+    const entries = snapshot.entries.filter(hit =>
+      (!options.kind || hit.kind === options.kind) && (!scoped || hit.path.startsWith(`${prefix}/`))
+    )
+    return rankWorkspaceFiles(entries, needle, limit, snapshot.truncated)
+  }
   const result = rank(index)
   if (!needle) return result
 

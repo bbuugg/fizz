@@ -42,6 +42,16 @@ export function toggleMentionKind(query: string, next: MentionKind): string {
   return `@${kind === next ? '' : mentionPrefixes[next]}${keyword}`
 }
 
+export function mentionInputToken(query: string, item: MentionItem | MentionKind, tab: boolean): string | null {
+  if (typeof item === 'string') return toggleMentionKind(query, item)
+  if (!tab || item.kind !== 'dir') return null
+  // 目录补全退出 Folder: 筛选；特殊路径避免空格、@ 或类型前缀截断点名词。
+  const path = item.id
+  return /[\s@%]/.test(path) || parseMentionQuery(path).kind
+    ? `@./${path.split('/').map(encodeURIComponent).join('/')}/`
+    : `@${path}/`
+}
+
 export interface MentionProvider {
   id: string
   kinds: MentionKind[]
@@ -84,8 +94,14 @@ export async function searchMentionProviders(
   query: string
 ): Promise<MentionSearchResult> {
   const { kind, keyword } = parseMentionQuery(query)
-  const sources = providers.filter(provider => !kind || provider.kinds.includes(kind))
-  const results = await Promise.allSettled(sources.map(provider => provider.search(keyword, kind)))
+  const isPath = !kind && keyword.includes('/')
+  const sources = providers.filter(provider => kind ? provider.kinds.includes(kind)
+    : !isPath || provider.kinds.some(k => k === 'file' || k === 'dir'))
+  let term = keyword
+  if (isPath && keyword.startsWith('./')) {
+    try { term = decodeURIComponent(keyword) } catch { /* 尚未输入完整的转义序列 */ }
+  }
+  const results = await Promise.allSettled(sources.map(provider => provider.search(term, kind)))
   const fulfilled: MentionSearchResult[] = []
   let firstError: unknown
   for (const result of results) {

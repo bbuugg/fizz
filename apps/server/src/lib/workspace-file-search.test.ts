@@ -173,6 +173,15 @@ describe('searchWorkspaceFiles', () => {
     expect(result.entries.map((e) => e.path)).toEqual(['src/api/Tag.php', 'src/api/index.js'])
   })
 
+  it('补全目录后不混入其它路径下的同名目录内容', async () => {
+    const tree: Tree = {
+      '': [dir('src'), dir('lib')], src: [file('abc.ts')],
+      lib: [dir('src')], 'lib/src': [file('a.ts')]
+    }
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'src/a')
+    expect(result.entries.map(hit => hit.path)).toEqual(['src/abc.ts'])
+  })
+
   it('带 / 的查询不会命中间隔字符的路径', async () => {
     const tree: Tree = {
       '': [dir('src')],

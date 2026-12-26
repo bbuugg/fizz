@@ -31,7 +31,7 @@ import { permissionOption, permissionOptions } from '@fizz/agent-kit/shared/lib/
 import { formatShortcut, useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mentionPanelResult, shouldShowMentionList } from '@fizz/agent-kit/shared/lib/mention-search'
-import { mentionKinds, parseMentionQuery, toggleMentionKind, type MentionItem, type MentionKind, type MentionSearchResult } from '@fizz/agent-kit/shared/lib/mention-types'
+import { mentionInputToken, mentionKinds, parseMentionQuery, type MentionItem, type MentionKind, type MentionSearchResult } from '@fizz/agent-kit/shared/lib/mention-types'
 import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { t } from '@fizz/i18n'
 import type { SlashCommand, SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
@@ -488,7 +488,7 @@ export function Composer({
    * 替换范围用的是 `mentionRange`（敲 `@` 那一刻算出来的），不是现读光标：用户可能用
    * 方向键把光标挪走了，按光标替换会吃掉别的正文。
    */
-  const pickMention = (item: MentionItem | MentionKind): void => {
+  const pickMention = (item: MentionItem | MentionKind, tab = false): void => {
     const instance = editorApiRef.current
     if (!instance || !mentionRange) return
     // 文档已经被换掉（清空 / 换会话灌了别的内容）：位置对不上，什么都不动，只收浮层
@@ -502,11 +502,12 @@ export function Composer({
       closeMention()
       return
     }
-    if (typeof item === 'string') {
-      const token = toggleMentionKind(mentionRange.query, item)
+    const token = mentionInputToken(mentionRange.query, item, tab)
+    if (token !== null) {
       instance.chain().focus().insertContentAt(mentionRange, { type: 'text', text: token }).run()
       return
     }
+    if (typeof item === 'string') return
     // 先收搜索浮层再插节点：浮层以 `finalFocus={false}` 关闭、绝不回焦，焦点全程留在编辑器里
     closeMention()
     if (item.kind === 'skill') {
@@ -688,12 +689,12 @@ export function Composer({
         lastEscape.current = event.timeStamp
       }
     }
-    // `@` 点名浮层打开时优先接管导航键：↑↓ 选、Enter / Tab 选中、Esc 收起。
+    // `@` 点名浮层打开时优先接管导航键：↑↓ 选、Enter 确认、Tab 补全目录、Esc 收起。
     // 必须排在「Enter = 发送」之前 —— 否则回车会把半截 `@ev` 当正文发出去。
     if (mentionVisible || mentionPending) {
-      if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) return false
-      if ((mentionResult === undefined || (mentionResult === null && mentionIndex < 0)) &&
-          (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))) {
+      if (event.isComposing || event.keyCode === 229) return false
+      const confirm = !event.shiftKey && (event.key === 'Tab' || event.key === 'Enter')
+      if ((mentionResult === undefined || (mentionResult === null && mentionIndex < 0)) && confirm) {
         event.preventDefault()
         if (mentionResult === null) retryMention()
         return true
@@ -706,10 +707,10 @@ export function Composer({
           setMentionIndex(index => index < 0 ? (step > 0 ? 0 : count - 1) : (index + step + count) % count)
           return true
         }
-        if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        if (confirm) {
           event.preventDefault()
           const hit = typesOnly ? mentionKinds[mentionIndex] : mentionHits[mentionIndex]
-          if (hit) pickMention(hit)
+          if (hit) pickMention(hit, event.key === 'Tab')
           return true
         }
       }
