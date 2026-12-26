@@ -14,6 +14,7 @@ import { inspectPluginUi, pluginBreaker, pluginsSafeMode } from '@fizz/plugin/lo
 
 import {
   discoverServerPlugins,
+  pluginVersionError,
   serverPluginRoots,
   toPluginUiView
 } from '@/lib/server/plugin-roots'
@@ -60,6 +61,10 @@ async function respond(
 ) {
   const enabled = plugins.filter((p) => p.enabled)
   const { ui, errors } = await inspectPluginUi(enabled)
+  for (const plugin of plugins) {
+    const error = pluginVersionError(plugin)
+    if (error) errors.push(error)
+  }
   if (pluginsSafeMode()) errors.push('当前处于安全模式：插件代码不会加载；可在这里停用故障插件，然后正常重启应用')
   for (const status of pluginBreaker.status()) {
     if (status.retryAt > Date.now() && plugins.some(plugin => plugin.id === status.id)) {

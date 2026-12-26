@@ -16,6 +16,8 @@ import type {
 } from '@fizz/plugin'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
+import semver from 'semver'
+import { version as hostVersion } from '../../package.json'
 import { domain, store } from './state'
 
 /** 插件数据根目录：`<服务端数据目录>/plugins`（所有插件的 `ctx.storage` 都在它下面） */
@@ -178,7 +180,16 @@ export async function discoverServerPlugins(): Promise<PluginDescriptor[]> {
     home: homedir(),
     settings: domain.getGlobalPluginSettings()
   })
-  return pluginsSafeMode() ? plugins.map(item => ({ ...item, enabled: false })) : plugins
+  const safeMode = pluginsSafeMode()
+  return plugins.map(item => safeMode || pluginVersionError(item) ? { ...item, enabled: false } : item)
+}
+
+/** 保留在管理列表里，但在执行任何插件代码之前禁用。 */
+export function pluginVersionError(item: PluginDescriptor): string | undefined {
+  const range = item.manifest?.engines?.fizz
+  if (range && !semver.satisfies(hostVersion, range)) {
+    return `插件「${item.id}」要求 Fizz ${range}，当前版本 ${hostVersion}，请更新宿主或安装兼容的插件版本。`
+  }
 }
 
 /** 远端只挂声明了 `manifest.supportsRemote` 的插件（与本地目录无关、可在远端环境工作）。 */

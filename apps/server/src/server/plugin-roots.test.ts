@@ -41,6 +41,17 @@ describe('对话插件发现', () => {
     expect(plugins.map((plugin) => plugin.id)).toEqual(enabled ? ['any-remote-safe'] : [])
   })
 
+  it('保留版本不兼容的插件以便管理，但不允许加载', async () => {
+    mocks.discover.mockResolvedValue([
+      { id: 'future', enabled: true, manifest: { engines: { fizz: '>=999.0.0' } } },
+      { id: 'compatible', enabled: true, manifest: { engines: { fizz: '>=0.0.1 || >=1' } } }
+    ])
+    expect(await discoverServerPlugins()).toMatchObject([
+      { id: 'future', enabled: false }, { id: 'compatible', enabled: true }
+    ])
+    expect((await discoverChatPlugins()).map(item => item.id)).toEqual(['compatible'])
+  })
+
   it('本地会话保留所有已启用插件', async () => {
     const plugins = [{ id: 'user-tool', source: 'user', enabled: true }]
     mocks.discover.mockResolvedValue(plugins)
