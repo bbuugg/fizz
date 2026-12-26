@@ -4,7 +4,8 @@ import { TTS_NONE_PROVIDER_ID } from '@fizz/contracts'
 import { usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { enqueueAutoReadAloud } from './auto-read-aloud'
 
-export function AutoReadAloud({ text, segmentKey, complete, streamingMessage }: {
+export function AutoReadAloud({ conversationId, text, segmentKey, complete, streamingMessage }: {
+  conversationId?: string
   text: string
   segmentKey: string
   complete: boolean
@@ -20,18 +21,18 @@ export function AutoReadAloud({ text, segmentKey, complete, streamingMessage }: 
     if (!mountedRef.current) {
       mountedRef.current = true
       completeRef.current = complete
-      if (streamingMessage && complete && enabled && providerId !== TTS_NONE_PROVIDER_ID) {
-        enqueueAutoReadAloud(text, segmentKey)
+      if (conversationId && streamingMessage && complete && enabled && providerId !== TTS_NONE_PROVIDER_ID) {
+        enqueueAutoReadAloud(conversationId, text, segmentKey)
       }
       return
     }
-    if (!enabled || providerId === TTS_NONE_PROVIDER_ID || !complete || completeRef.current) {
+    if (!conversationId || !enabled || providerId === TTS_NONE_PROVIDER_ID || !complete || completeRef.current) {
       completeRef.current = complete
       return
     }
     completeRef.current = true
-    enqueueAutoReadAloud(text, segmentKey)
-  }, [complete, enabled, providerId, segmentKey, streamingMessage, text])
+    enqueueAutoReadAloud(conversationId, text, segmentKey)
+  }, [complete, conversationId, enabled, providerId, segmentKey, streamingMessage, text])
 
   return null
 }

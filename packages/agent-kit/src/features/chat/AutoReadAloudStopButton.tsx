@@ -8,19 +8,22 @@ import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefersReducedMotion'
 import {
   getAutoReadAloudState,
+  isAutoReadAloudActiveFor,
   stopAutoReadAloud,
   subscribeAutoReadAloud,
   type AutoReadAloudState
 } from './auto-read-aloud'
+import { IDLE_AUTO_READ_ALOUD_STATE } from './auto-read-aloud-state'
 
-const IDLE_STATE: AutoReadAloudState = { active: false, key: null }
+const IDLE_STATE: AutoReadAloudState = IDLE_AUTO_READ_ALOUD_STATE
 
-export function AutoReadAloudStopButton() {
+export function AutoReadAloudStopButton({ conversationId }: { conversationId?: string }) {
   const tr = useT()
   const { theme } = useTheme()
   const reducedMotion = usePrefersReducedMotion()
   const state = useSyncExternalStore(subscribeAutoReadAloud, getAutoReadAloudState, () => IDLE_STATE)
-  if (!state.active) return null
+  // 自动朗读是按会话独立的：只在本会话正在朗读时出现，新对话页 / 其它会话不显示。
+  if (!isAutoReadAloudActiveFor(state, conversationId)) return null
   return (
     // 与输入框上方活动药丸（ComposerDock）同一套：同尺寸胶囊 + 边框流光，
     // 减少动态效果时退成静态内描边。
@@ -34,7 +37,7 @@ export function AutoReadAloudStopButton() {
     >
       <button
         type="button"
-        onClick={() => stopAutoReadAloud()}
+        onClick={() => stopAutoReadAloud(conversationId)}
         aria-label={tr('停止朗读')}
         title={tr('停止朗读')}
         className={cn(

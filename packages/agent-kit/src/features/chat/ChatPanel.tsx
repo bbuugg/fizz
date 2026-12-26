@@ -593,7 +593,7 @@ function ChatPanelInner({
            * 现在由 `renderActions` 通过 `usageSlot` 塞进操作行（见下面两处）。
            * `renderFooter` 就此不用了。
            */
-          renderActions: ({ message, index, total, onBackToPreviousUser }) => {
+          renderActions: ({ message, conversationId, index, total, onBackToPreviousUser }) => {
             /*
              * 「本轮用量」那颗图标：所有**助手**消息都给（有真值 `usage`，或有客户端
              * 估算的 `estimatedUsage`）。内置 agent 每轮 finish 一定带 usage；ACP 没有
@@ -616,6 +616,7 @@ function ChatPanelInner({
               return (
                 <CopyOnlyActions
                   message={message}
+                  conversationId={conversationId}
                   index={index}
                   total={total}
                   usageSlot={usageSlot}
@@ -634,6 +635,7 @@ function ChatPanelInner({
             return (
               <MessageActionRow
                 message={message}
+                conversationId={conversationId}
                 deleteCount={total - index}
                 usageSlot={usageSlot}
                 onBackToPreviousUser={onBackToPreviousUser}

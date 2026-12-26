@@ -10,27 +10,29 @@ import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { getTtsProviders, refreshTtsProviders } from '@fizz/agent-kit/shared/lib/tts-status'
 import {
   getAutoReadAloudState,
+  isAutoReadAloudActiveFor,
   stopAutoReadAloud,
   subscribeAutoReadAloud,
   type AutoReadAloudState
 } from './auto-read-aloud'
+import { IDLE_AUTO_READ_ALOUD_STATE } from './auto-read-aloud-state'
 import { canReadMessage, messageSpeechText } from './message-speech'
 
-const IDLE_AUTO_STATE: AutoReadAloudState = { active: false, key: null }
+const IDLE_AUTO_STATE: AutoReadAloudState = IDLE_AUTO_READ_ALOUD_STATE
 
-export function MessageReadAloudButton({ message }: { message: AgentChatMessage }) {
+export function MessageReadAloudButton({ message, conversationId }: { message: AgentChatMessage; conversationId?: string }) {
   const providerId = usePreference('fizz.agent.ttsProvider', 'auto')
   if (!canReadMessage(message, providerId)) return null
-  return <ReadAloudButton key={`${message.id}:${providerId}`} message={message} providerId={providerId} />
+  return <ReadAloudButton key={`${message.id}:${providerId}`} message={message} providerId={providerId} conversationId={conversationId} />
 }
 
-function ReadAloudButton({ message, providerId }: { message: AgentChatMessage; providerId: string }) {
+function ReadAloudButton({ message, providerId, conversationId }: { message: AgentChatMessage; providerId: string; conversationId?: string }) {
   const tr = useT()
   const [active, setActive] = useState(false)
   const requestRef = useRef<AbortController | null>(null)
   const state = useSyncExternalStore(ttsPlayback.subscribe, ttsPlayback.getState, () => 'idle')
   const autoState = useSyncExternalStore(subscribeAutoReadAloud, getAutoReadAloudState, () => IDLE_AUTO_STATE)
-  const autoReading = autoState.active && autoState.key !== null && autoState.key.startsWith(`${message.id}:`)
+  const autoReading = isAutoReadAloudActiveFor(autoState, conversationId, message.id)
 
   useEffect(() => {
     // 历史消息可能有数百条：复用缓存 / 同一条 in-flight 请求，不能每行 force 刷新。
@@ -78,7 +80,7 @@ function ReadAloudButton({ message, providerId }: { message: AgentChatMessage; p
       aria-label={label}
       className="rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-auto"
       onClick={() => {
-        if (autoReading) stopAutoReadAloud()
+        if (autoReading) stopAutoReadAloud(conversationId)
         else if (requestRef.current) requestRef.current.abort()
         else void play()
       }}

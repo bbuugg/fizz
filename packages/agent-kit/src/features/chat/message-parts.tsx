@@ -158,6 +158,8 @@ export interface MessagePartsProps {
   reloading?: boolean
   /** 消息 id 在流式结束后会替换；用稳定的消息作用域记住过程组 / 卡片的开合状态。 */
   foldStatePrefix?: string
+  /** 这条消息所属会话：自动朗读按会话独立，也用来限定「朗读消息」按钮的停止态。 */
+  conversationId?: string
   /** 搜索目标正文临时铺开，不展开思考 / 工具，也不改用户保存的开合状态。 */
   searchPartIndex?: number
 }
@@ -207,6 +209,7 @@ function MessagePartsInner({
   onReload,
   reloading,
   foldStatePrefix,
+  conversationId,
   searchPartIndex
 }: MessagePartsProps) {
   // 订阅语言：折叠条摘要（思考 ×N / 工具调用 ×N）在渲染期用 `t()` 算，切语言要跟着变
@@ -337,8 +340,9 @@ function MessagePartsInner({
               : undefined
         }
         />
-        {part.type === 'text' && part.text.trim() && (
+        {conversationId && part.type === 'text' && part.text.trim() && (
           <AutoReadAloud
+            conversationId={conversationId}
             text={part.text}
             segmentKey={`${message.id}:${partIndex}`}
             complete={isTextSegmentComplete(partIndex)}
@@ -671,6 +675,7 @@ export const MessageParts = memo(
     prev.total === next.total &&
     prev.streaming === next.streaming &&
     prev.foldStatePrefix === next.foldStatePrefix &&
+    prev.conversationId === next.conversationId &&
     prev.searchPartIndex === next.searchPartIndex &&
     prev.pendingConfirms === next.pendingConfirms &&
     prev.followup?.requests === next.followup?.requests &&
@@ -701,6 +706,7 @@ export type DeleteMessageMode = 'single' | 'from'
  */
 export function MessageActionRow({
   message,
+  conversationId,
   deleteCount,
   onEdit,
   onRetry,
@@ -710,6 +716,8 @@ export function MessageActionRow({
   onBackToPreviousUser
 }: {
   message: AgentChatMessage
+  /** 这条消息所属会话；自动朗读状态按会话隔离 */
+  conversationId?: string
   /** 含本条在内、会被一起删掉的消息条数 */
   deleteCount: number
   /** 不传 = 不渲染「编辑并重发」（容器侧改不了历史消息） */
@@ -833,7 +841,7 @@ export function MessageActionRow({
         {copied ? <Check className="size-4 text-emerald-500" /> : <Copy className="size-4" />}
       </button>
 
-      {message.role === 'assistant' && <MessageReadAloudButton message={message} />}
+      {message.role === 'assistant' && <MessageReadAloudButton message={message} conversationId={conversationId} />}
 
       {/* 「返回到上一条用户消息」：读完一段长回答后回头看一眼问的是什么。
           只导航、不动历史；`ArrowUp` 表示往上滚，与右侧目录的跳转是同一件事的两个入口。 */}

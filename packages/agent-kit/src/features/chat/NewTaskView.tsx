@@ -4,7 +4,6 @@ import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { WorkspaceSelect } from "@fizz/agent-kit/features/chat/WorkspaceSelect";
 import { MainChatComposer } from "@fizz/agent-kit/features/chat/use-main-composer-props";
 import { useAttachmentDraft } from "@fizz/agent-kit/features/chat/use-attachment-draft";
-import { AutoReadAloudStopButton } from "@fizz/agent-kit/features/chat/AutoReadAloudStopButton";
 import { useMentions } from "@fizz/agent-kit/features/chat/file-mentions";
 import type { RefObject } from "react";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
@@ -71,7 +70,6 @@ export function NewTaskView({
           <WorkspaceSelect app={app} variant="inline" />
           <span>{after.trim()}</span>
         </div>
-        <div className="mb-2 flex justify-end empty:hidden"><AutoReadAloudStopButton /></div>
         {/* 草稿在「确认开跑」后才清：建 ACP 会话要先起外部进程，失败时输入框必须还在 */}
         <MainChatComposer
           app={app}

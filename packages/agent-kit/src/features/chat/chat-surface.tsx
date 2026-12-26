@@ -382,6 +382,8 @@ export interface MessageListProps {
 /** `MessageList` 里 `renderActions` 的参数 */
 export interface MessageActionArgs {
   message: AgentChatMessage
+  /** 这条消息所属会话；自动朗读按会话独立，按钮只用本会话的状态 */
+  conversationId?: string
   /** 该条在消息列表中的下标 */
   index: number
   /** 消息总条数（`deleteCount` 由此算出：含本条在内会被一起删掉的条数） */
@@ -902,6 +904,7 @@ export function MessageList({
                 const actions =
                   renderActions?.({
                     message,
+                    conversationId,
                     index: fullIndex,
                     total: fullTotal,
                     ...(previousUserId
@@ -960,6 +963,7 @@ export function MessageList({
                             onStopTool={onStopTool}
                             onStopTurn={onStopTurn}
                             message={message}
+                            conversationId={conversationId}
                             foldStatePrefix={foldStatePrefix}
                             index={fullIndex}
                             total={fullTotal}
@@ -1229,6 +1233,7 @@ function StreamingStatusNotice({
  */
 export function CopyOnlyActions({
   message,
+  conversationId,
   index,
   total,
   onFork,
@@ -1239,6 +1244,7 @@ export function CopyOnlyActions({
   return (
     <MessageActionRow
       message={message}
+      conversationId={conversationId}
       deleteCount={total - index}
       onFork={onFork}
       usageSlot={usageSlot}
@@ -1620,7 +1626,7 @@ export function ChatSurface({
             {props.above}
           </div>
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
-            <AutoReadAloudStopButton />
+            <AutoReadAloudStopButton conversationId={conversationId} />
             <ComposerDock
               app={app}
               conversationId={conversationId}
