@@ -1,1 +1,16 @@
-<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24'><rect x='9' y='3' width='6' height='11' rx='3' fill='#22c55e'/><path d='M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8' fill='none' stroke='#22c55e' stroke-width='2' stroke-linecap='round'/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="speech-local-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#86EFAC"/>
+      <stop offset=".55" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#15803D"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#speech-local-tile)"/>
+  <g transform="translate(-1.2 -2.3) scale(1.1)">
+    <rect x="9" y="5" width="6" height="9.4" rx="3" fill="#fff"/>
+    <path d="M6.2 11.4a5.8 5.8 0 0 0 11.6 0" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M12 17.2v2.3" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M8.9 19.9h6.2" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+  </g>
+</svg>

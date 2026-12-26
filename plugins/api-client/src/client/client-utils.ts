@@ -2,14 +2,16 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 const fallbackT: Translate = (key, vars) => vars ? key.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key
 
 /**
- * 接口请求插件的纯函数工具集（无 React / 无副作用）：请求头整理、cURL 解析、
+ * 接口调试插件的纯函数工具集（无 React / 无副作用）：请求头整理、cURL 解析、
  * 查询参数、响应体格式化等。
  */
 import type {
   ApiBodyType,
   ApiFormField,
+  ApiGroup,
   ApiHeaderPair,
-  ApiHttpRequest
+  ApiHttpRequest,
+  ApiRequestEntry
 } from '../shared/types'
 
 export const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']
@@ -499,7 +501,130 @@ export function utf8ToBase64(text: string): string {
   return bytesToBase64(new TextEncoder().encode(text))
 }
 
+/** 请求地址的展示文案：去掉协议头；侧栏已有方法徽标时直接用它，不再重复拼方法 */
+export function requestUrlLabel(url: string): string {
+  return String(url || '').replace(/^https?:\/\//i, '')
+}
+
 export function requestNameOf(method: string, url: string): string {
-  const trimmed = String(url || '').replace(/^https?:\/\//i, '')
+  const trimmed = requestUrlLabel(url)
   return trimmed ? `${String(method || '').toUpperCase()} ${trimmed}` : String(method || '').toUpperCase()
+}
+
+/** 分组树节点：children 按 groups 数组顺序（= 展示顺序），items 是直接挂在组内的请求 */
+export interface ApiGroupNode {
+  group: ApiGroup
+  children: ApiGroupNode[]
+  items: ApiRequestEntry[]
+}
+
+export interface ApiTree {
+  roots: ApiGroupNode[]
+  ungrouped: ApiRequestEntry[]
+}
+
+/** 由「扁平分组数组 + 请求列表」构建分组树（与主机侧栏 group-tree 同一套口径） */
+export function buildApiTree(groups: ApiGroup[], requests: ApiRequestEntry[]): ApiTree {
+  const nodes = new Map<string, ApiGroupNode>()
+  for (const g of groups) {
+    nodes.set(g.id, { group: g, children: [], items: [] })
+  }
+  const roots: ApiGroupNode[] = []
+  for (const g of groups) {
+    const node = nodes.get(g.id)!
+    const parent = g.parentId ? nodes.get(g.parentId) : undefined
+    if (parent && parent !== node) parent.children.push(node)
+    else roots.push(node)
+  }
+  for (const r of requests) {
+    const node = r.groupId ? nodes.get(r.groupId) : undefined
+    if (node) node.items.push(r)
+  }
+  const ungrouped = requests.filter((r) => !r.groupId || !nodes.has(r.groupId))
+  return { roots, ungrouped }
+}
+
+/**
+ * 按查询词过滤分组树（与主机侧栏 host-search 同一套规则）：
+ * 1. 分组名命中 → 整棵子树原样保留；
+ * 2. 请求命中（名称 / 地址 / 方法）→ 保留该请求与整条祖先链；
+ * 3. 都没命中 → 该分支消失。
+ */
+export function filterApiTree(
+  tree: ApiTree,
+  query: string
+): { tree: ApiTree; total: number } {
+  const keyword = query.trim().toLowerCase()
+  if (!keyword) return { tree, total: 0 }
+  const matchesGroup = (name: string): boolean => name.toLowerCase().includes(keyword)
+  const matchesRequest = (r: ApiRequestEntry): boolean =>
+    [r.name || '', r.url || '', r.method || '', requestNameOf(r.method, r.url)].some((s) =>
+      s.toLowerCase().includes(keyword)
+    )
+  let total = 0
+  const walk = (node: ApiGroupNode, inherited: boolean): ApiGroupNode | null => {
+    const groupHit = inherited || matchesGroup(node.group.name)
+    const items = groupHit ? node.items : node.items.filter(matchesRequest)
+    total += items.length
+    const children: ApiGroupNode[] = []
+    for (const child of node.children) {
+      const kept = walk(child, groupHit)
+      if (kept) children.push(kept)
+    }
+    if (!groupHit && items.length === 0 && children.length === 0) return null
+    return { group: node.group, children, items }
+  }
+  const roots: ApiGroupNode[] = []
+  for (const node of tree.roots) {
+    const kept = walk(node, false)
+    if (kept) roots.push(kept)
+  }
+  const ungrouped = tree.ungrouped.filter(matchesRequest)
+  total += ungrouped.length
+  return { tree: { roots, ungrouped }, total }
+}
+
+export interface ApiBlock {
+  groupId?: string
+  items: ApiRequestEntry[]
+}
+
+/** 摊平成拖拽落点用的显示块（首块固定未分组，其后是分组 DFS 前序） */
+export function flattenApiBlocks(tree: ApiTree): ApiBlock[] {
+  const blocks: ApiBlock[] = [{ groupId: undefined, items: tree.ungrouped }]
+  const walk = (node: ApiGroupNode): void => {
+    blocks.push({ groupId: node.group.id, items: node.items })
+    for (const child of node.children) walk(child)
+  }
+  for (const node of tree.roots) walk(node)
+  return blocks
+}
+
+/** 分组（含自身）的所有子孙分组 id */
+export function subtreeOfGroups(groups: ApiGroup[], id: string): Set<string> {
+  const out = new Set<string>()
+  const byChildren = new Map<string, string[]>()
+  for (const g of groups) {
+    if (!g.parentId) continue
+    const list = byChildren.get(g.parentId) ?? []
+    list.push(g.id)
+    byChildren.set(g.parentId, list)
+  }
+  const walk = (gid: string): void => {
+    if (out.has(gid)) return
+    out.add(gid)
+    for (const c of byChildren.get(gid) ?? []) walk(c)
+  }
+  walk(id)
+  return out
+}
+
+/** 分组子树（含自身）直接 / 间接拥有的请求总数（删除确认文案用） */
+export function countSubtreeRequests(
+  groups: ApiGroup[],
+  requests: ApiRequestEntry[],
+  id: string
+): number {
+  const subtree = subtreeOfGroups(groups, id)
+  return requests.filter((r) => r.groupId && subtree.has(r.groupId)).length
 }

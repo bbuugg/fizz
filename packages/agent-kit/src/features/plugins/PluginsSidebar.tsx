@@ -27,7 +27,7 @@
  * `Activity.sidebar` 上（见 `shell/activities.tsx` 的说明）。
  */
 import { useMemo, useState } from 'react'
-import { Puzzle, Settings } from 'lucide-react'
+import { Blocks, Puzzle } from 'lucide-react'
 import { SearchField } from '@fizz/ui/search-field'
 import { ActivitySidebar } from '@fizz/agent-kit/shared/components/activity-sidebar'
 import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
@@ -83,15 +83,15 @@ export function PluginsSidebar({
         </SearchField>
         <button
           type="button"
-          aria-label={t('插件设置')}
-          title={t('插件设置')}
+          aria-label={t('管理插件')}
+          title={t('管理插件')}
           onClick={() => {
             openSettingsTab('plugins')
             if (mobileOpen) onMobileOpenChange(false)
           }}
           className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-8"
         >
-          <Settings aria-hidden className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+          <Blocks aria-hidden className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
         </button>
       </div>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-1.5">

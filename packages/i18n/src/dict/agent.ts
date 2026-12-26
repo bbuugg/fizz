@@ -773,6 +773,7 @@ export const AGENT: Record<string, string> = {
   // 上下文洞察（原会话追踪插件升级后的洞察面板）
   '上下文洞察': 'Context Insight',
   '插件设置': 'Plugin settings',
+  '管理插件': 'Manage plugins',
   '该插件没有可配置的设置项': 'This plugin has no configurable settings',
   '会话追踪明细': 'Conversation trace details',
   '只读诊断记录；Token 与费用统计不依赖追踪明细，明细用于排查模型与工具执行过程。':
@@ -848,6 +849,12 @@ export const AGENT: Record<string, string> = {
   // 插件库安装
   '安装后对所有项目生效': 'Active for all projects once installed',
   '从插件库安装': 'Install from plugin library',
+  '安装插件「{name}」？': 'Install plugin “{name}”?',
+  '从 Git 仓库安装插件？': 'Install plugin from Git repository?',
+  '插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。':
+    'The plugin will be written to the local plugin directory and enabled immediately; npm install will also run if it declares dependencies.',
+  '共 {count} 个文件': '{count} files',
+  '确认安装': 'Install',
   '从 Git 仓库安装': 'Install from Git repository',
   'Git 仓库': 'Git repository',
   '使用公开仓库的 HTTPS 地址。默认分支根目录须包含 plugin.json。':

@@ -124,6 +124,34 @@ function messageOf(err: unknown): string {
 const MAX_PLUGIN_PACKAGE_BYTES = 20 * 1024 * 1024
 const MAX_PLUGIN_FILES = 400
 
+/** 待二次确认的安装来源：选择 / 填完后先落到这里，确认后才真正启动安装任务 */
+type PendingInstall =
+  | { kind: 'catalog'; item: PluginCatalogItem }
+  | { kind: 'git'; url: string }
+  | { kind: 'directory'; rootName: string; entries: Array<{ file: File; path: string }> }
+  | { kind: 'zip'; archive: File }
+
+/** 从目录选择的文件清单里筛出可安装文件（跳过隐藏文件与 node_modules） */
+function prepareDirectoryEntries(
+  picked: File[]
+): { rootName: string; entries: Array<{ file: File; path: string }> } | null {
+  const entries: Array<{ file: File; path: string }> = []
+  let rootName = ''
+  for (const file of picked) {
+    const rel = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
+    const segments = rel.split('/')
+    // 跳过隐藏文件 / node_modules：它们不是插件源码，传上去只会拖慢安装
+    if (segments.some((part) => !part || part.startsWith('.') || part === 'node_modules')) continue
+    // 有 webkitRelativePath 时去掉最外层目录名；单选文件（无相对路径）用文件名
+    const path = file.webkitRelativePath ? segments.slice(1).join('/') : file.name
+    if (!path) continue
+    if (!rootName && file.webkitRelativePath) rootName = segments[0] ?? ''
+    entries.push({ file, path })
+  }
+  if (!entries.length) return null
+  return { rootName, entries }
+}
+
 /** Uint8Array → base64（分块，避免大数组展开参数爆栈） */
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -1335,6 +1363,8 @@ export function PluginsPanel({
   const [installing, setInstalling] = useState(false)
   const gitUrlId = useId()
   const [gitOpen, setGitOpen] = useState(false)
+  /** 待确认的安装：插件库点安装、填完 Git 地址、选完目录 / 压缩包都先停在这里，二次确认后才启动 */
+  const [pendingInstall, setPendingInstall] = useState<PendingInstall | null>(null)
   /** 插件库弹窗：plugins/ 目录只作候选库，用户选中才安装进用户级目录 */
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalogItems, setCatalogItems] = useState<PluginCatalogItem[] | null>(null)
@@ -1773,27 +1803,15 @@ export function PluginsPanel({
    * 目录里必须有 `plugin.json`（接口见 `@fizz/plugin` 的 `PluginManifest`）。路径去掉
    * 最外层目录名（`my-plugin/index.ts` → `index.ts`），服务端用 manifest.id 当安装目录名。
    */
-  const installDirectory = async (picked: File[]): Promise<void> => {
-    const entries: Array<{ file: File; path: string }> = []
-    let rootName = ''
-    for (const file of picked) {
-      const rel = (file.webkitRelativePath || file.name).replace(/\\/g, '/')
-      const segments = rel.split('/')
-      // 跳过隐藏文件 / node_modules：它们不是插件源码，传上去只会拖慢安装
-      if (segments.some((part) => !part || part.startsWith('.') || part === 'node_modules')) continue
-      // 有 webkitRelativePath 时去掉最外层目录名；单选文件（无相对路径）用文件名
-      const path = file.webkitRelativePath ? segments.slice(1).join('/') : file.name
-      if (!path) continue
-      if (!rootName && file.webkitRelativePath) rootName = segments[0] ?? ''
-      entries.push({ file, path })
-    }
-    if (!entries.length) {
-      toast.error(tr('这个目录里没有可安装的文件'))
-      return
-    }
-    await submitInstall(rootName || tr('插件'), async () =>
+  const installDirectory = async (
+    pending: Extract<PendingInstall, { kind: 'directory' }>
+  ): Promise<void> => {
+    await submitInstall(pending.rootName, async () =>
       Promise.all(
-        entries.map(async ({ file, path }) => ({ path, content: await fileToBase64(file) }))
+        pending.entries.map(async ({ file, path }) => ({
+          path,
+          content: await fileToBase64(file)
+        }))
       )
     )
   }
@@ -2039,6 +2057,120 @@ export function PluginsPanel({
   const configHasActivity = Boolean(configPlugin?.manifest.client?.activity)
   const configShowInActivityBar = configPlugin ? !hiddenActivities.includes(configPlugin.id) : false
 
+  /**
+   * 二次确认后才真正启动安装任务。
+   *
+   * 插件库选择、Git 地址提交、目录 / 压缩包选择都只登记 `pendingInstall`；
+   * 任何一个入口漏了这一步都会变成「点一下就装」。
+   */
+  const confirmPendingInstall = (): void => {
+    const pending = pendingInstall
+    if (!pending) return
+    if (pending.kind === 'catalog') {
+      setPendingInstall(null)
+      void installCatalog(pending.item)
+    } else if (pending.kind === 'git') {
+      setGitOpen(false)
+      setPendingInstall(null)
+      void launchInstallTask(tr('Git 仓库'), async (taskId) => ({
+        taskId,
+        source: 'git',
+        url: pending.url
+      }))
+    } else if (pending.kind === 'directory') {
+      setPendingInstall(null)
+      void installDirectory(pending)
+    } else {
+      setPendingInstall(null)
+      void installZip(pending.archive)
+    }
+  }
+
+  const installConfirmDialog = pendingInstall ? (
+    <Dialog
+      open={pendingInstall !== null}
+      onOpenChange={(open) => {
+        if (!open) setPendingInstall(null)
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {pendingInstall.kind === 'git'
+              ? tr('从 Git 仓库安装插件？')
+              : tr('安装插件「{name}」？', {
+                  name:
+                    pendingInstall.kind === 'catalog'
+                      ? pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)
+                      : pendingInstall.kind === 'directory'
+                        ? pendingInstall.rootName
+                        : pendingInstall.archive.name
+                })}
+          </DialogTitle>
+          <DialogDescription>
+            {tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
+          </DialogDescription>
+        </DialogHeader>
+        {pendingInstall.kind === 'catalog' ? (
+          <div className="flex items-start gap-2.5 rounded-md border border-border/60 px-3 py-2.5">
+            {pendingInstall.item.icon ? (
+              <img
+                src={pendingInstall.item.icon}
+                alt=""
+                aria-hidden
+                className="size-8 shrink-0 rounded-md object-contain"
+              />
+            ) : (
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+                <Puzzle className="size-4 text-muted-foreground" />
+              </span>
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className="min-w-0 truncate text-sm font-medium text-foreground"
+                  title={pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)}
+                >
+                  {pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)}
+                </span>
+                {pendingInstall.item.version && (
+                  <span className="shrink-0 text-[0.625rem] text-muted-foreground">
+                    v{pendingInstall.item.version}
+                  </span>
+                )}
+              </div>
+              <p className="line-clamp-2 text-xs text-muted-foreground">
+                {pluginDescOf(pendingInstall.item.i18n, pendingInstall.item.description) ||
+                  pendingInstall.item.id}
+              </p>
+            </div>
+          </div>
+        ) : pendingInstall.kind === 'git' ? (
+          <p className="break-all rounded-md border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-xs text-muted-foreground">
+            {pendingInstall.url}
+          </p>
+        ) : pendingInstall.kind === 'directory' ? (
+          <p className="text-xs text-muted-foreground">
+            {tr('共 {count} 个文件', { count: pendingInstall.entries.length })}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            data-dialog-dismiss=""
+            onClick={() => setPendingInstall(null)}
+          >
+            {tr('取消')}
+          </Button>
+          <Button type="button" onClick={confirmPendingInstall}>
+            {tr('确认安装')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  ) : null
+
   // 列表与详情两条分支都会触发卸载，弹窗抽出来共用：漏挂任何一条都会「点了没提示」
   const uninstallConfirmDialog = (
     <ConfirmDeleteDialog
@@ -2222,6 +2354,7 @@ export function PluginsPanel({
         </SettingsGroup>
       </section>
       {uninstallConfirmDialog}
+      {installConfirmDialog}
       {installTaskDialog}
       </>
     )
@@ -2298,7 +2431,17 @@ export function PluginsPanel({
           const picked = e.target.files ? Array.from(e.target.files) : []
           // 清空 value：同一个目录连选两次也要再触发一次 change
           e.target.value = ''
-          if (picked.length) void installDirectory(picked)
+          if (!picked.length) return
+          const prepared = prepareDirectoryEntries(picked)
+          if (!prepared) {
+            toast.error(tr('这个目录里没有可安装的文件'))
+            return
+          }
+          setPendingInstall({
+            kind: 'directory',
+            rootName: prepared.rootName || tr('插件'),
+            entries: prepared.entries
+          })
         }}
       />
       <input
@@ -2309,7 +2452,13 @@ export function PluginsPanel({
         onChange={(e) => {
           const archive = e.target.files?.[0]
           e.target.value = ''
-          if (archive) void installZip(archive)
+          if (!archive) return
+          if (archive.size > MAX_PLUGIN_PACKAGE_BYTES) {
+            const maxMb = Math.round(MAX_PLUGIN_PACKAGE_BYTES / 1024 / 1024)
+            toast.error(tr('插件包太大：超过 {size}MB 上限', { size: maxMb }))
+            return
+          }
+          setPendingInstall({ kind: 'zip', archive })
         }}
       />
 
@@ -2493,10 +2642,12 @@ export function PluginsPanel({
                   <Puzzle className="size-5 text-muted-foreground" />
                 </div>
               )}
-              <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 truncate text-sm text-foreground">{pluginName}</span>
+                    <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
+                      {pluginName}
+                    </span>
                     {fromConfig && (
                       <Badge
                         variant="outline"
@@ -2610,8 +2761,7 @@ export function PluginsPanel({
           <form className="space-y-4" method="post" onSubmit={(event) => {
             event.preventDefault()
             const url = (event.currentTarget.elements.namedItem('url') as HTMLInputElement).value.trim()
-            setGitOpen(false)
-            void launchInstallTask(tr('Git 仓库'), async taskId => ({ taskId, source: 'git', url }))
+            setPendingInstall({ kind: 'git', url })
           }}>
             <div className="space-y-2">
               <label className="text-sm font-medium" htmlFor={gitUrlId}>{tr('仓库地址')}</label>
@@ -2625,6 +2775,7 @@ export function PluginsPanel({
             </DialogFooter>
           </form>
         </DialogContent>
+        {gitOpen ? installConfirmDialog : null}
       </Dialog>
 
       <Dialog
@@ -2634,7 +2785,7 @@ export function PluginsPanel({
           if (!open) setCatalogError(null)
         }}
       >
-        <DialogContent className="flex max-h-[70vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl md:max-w-2xl xl:max-w-4xl">
+        <DialogContent className="flex h-[70vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl md:max-w-2xl xl:max-w-4xl">
           <DialogHeader className="shrink-0 px-4 pt-4 pb-3 pr-12">
             <DialogTitle>{tr('从插件库安装')}</DialogTitle>
             <DialogDescription>
@@ -2701,22 +2852,33 @@ export function PluginsPanel({
                         className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3"
                       >
                         {item.icon ? (
-                          <img src={item.icon} alt="" className="size-8 shrink-0 rounded-md object-contain" />
+                          <img
+                            src={item.icon}
+                            alt=""
+                            className="size-10 shrink-0 rounded-lg object-contain"
+                          />
                         ) : (
-                          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-                            <Puzzle className="size-4 text-muted-foreground" />
+                          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+                            <Puzzle className="size-5 text-muted-foreground" />
                           </span>
                         )}
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-medium text-foreground">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className="min-w-0 truncate text-sm font-medium text-foreground"
+                              title={pluginNameOf(item.i18n, item.name)}
+                            >
                               {pluginNameOf(item.i18n, item.name)}
                             </span>
                             {item.version && (
-                              <span className="text-[0.625rem] text-muted-foreground">v{item.version}</span>
+                              <span className="shrink-0 text-[0.625rem] text-muted-foreground">v{item.version}</span>
                             )}
                           </div>
-                          <p className="line-clamp-2 text-xs text-muted-foreground">
+                          {/* 标题 20px + 间距 4px + 一行描述 16px = 40px，与图标等高 */}
+                          <p
+                            className="line-clamp-1 text-xs text-muted-foreground"
+                            title={pluginDescOf(item.i18n, item.description) || item.id}
+                          >
                             {pluginDescOf(item.i18n, item.description) || item.id}
                           </p>
                         </div>
@@ -2734,7 +2896,7 @@ export function PluginsPanel({
                                 }
                                 onClick={() => {
                                   if (installingThis) void cancelInstallDeps()
-                                  else void installCatalog(item)
+                                  else setPendingInstall({ kind: 'catalog', item })
                                 }}
                               >
                                 {installingThis && <Loader2 className="size-3.5 animate-spin" />}
@@ -2756,12 +2918,14 @@ export function PluginsPanel({
               })()}
           </div>
         </DialogContent>
-        {/* 安装过程弹窗挂在选择弹窗的 Root 里（Base UI 的嵌套弹窗）：Esc / 遮罩只关最上层，
-            关掉安装弹窗后回到插件库列表 */}
+        {/* 安装确认 / 安装过程弹窗挂在选择弹窗的 Root 里（Base UI 的嵌套弹窗）：Esc / 遮罩只关最上层，
+            关掉上层弹窗后回到插件库列表 */}
+        {catalogOpen ? installConfirmDialog : null}
         {catalogOpen ? installTaskDialog : null}
       </Dialog>
 
       {uninstallConfirmDialog}
+      {catalogOpen || gitOpen ? null : installConfirmDialog}
       {catalogOpen ? null : installTaskDialog}
     </div>
   )

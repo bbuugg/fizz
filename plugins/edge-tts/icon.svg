@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="edge-tts-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5EEAD4"/>
+      <stop offset=".55" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#edge-tts-tile)"/>
+  <g transform="translate(-1.74 -2.4) scale(1.2)">
+    <path d="M5.4 9.5h2.2l4-3.3c.56-.46 1.4-.06 1.4.66v10.28c0 .72-.84 1.12-1.4.66l-4-3.3H5.4A1.4 1.4 0 0 1 4 13.1v-2.2a1.4 1.4 0 0 1 1.4-1.4Z" fill="#fff"/>
+    <path d="M15.1 8.7a4.5 4.5 0 0 1 0 6.6" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+    <path d="M17.8 6.3a8 8 0 0 1 0 11.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

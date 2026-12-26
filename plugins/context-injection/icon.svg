@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v13H8l-3 3z"/><path d="M8 8h8"/><path d="M8 11h6"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="context-injection-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FCD34D"/>
+      <stop offset=".55" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#B45309"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#context-injection-tile)"/>
+  <g transform="translate(-0.96 -1.66) scale(1.08)">
+    <path d="M6.5 5.5h11a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2.5 2.5h-5.8L7.5 19.8V16.5h-1A2.5 2.5 0 0 1 4 14V8a2.5 2.5 0 0 1 2.5-2.5Z" fill="#fff"/>
+    <path d="M8 9.2h8" stroke="#B45309" stroke-width="1.7" stroke-linecap="round"/>
+    <path d="M8 12.6h5.5" stroke="#B45309" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+</svg>

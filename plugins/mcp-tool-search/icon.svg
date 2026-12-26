@@ -1,1 +1,13 @@
-<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#0ea5e9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><path d='m21 21-4.3-4.3'/><path d='M11 8v6'/><path d='M8 11h6'/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="mcp-tool-search-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F0ABFC"/>
+      <stop offset=".55" stop-color="#E879F9"/>
+      <stop offset="1" stop-color="#A21CAF"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#mcp-tool-search-tile)"/>
+  <circle cx="10.6" cy="10.6" r="6.1" stroke="#fff" stroke-width="2.3"/>
+  <path d="M15.3 15.3 20 20" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M10.6 7.7v5.8M7.7 10.6h5.8" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+</svg>

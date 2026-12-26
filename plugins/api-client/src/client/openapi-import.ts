@@ -2,7 +2,7 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 const fallbackT: Translate = (key, vars) => vars ? key.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key
 
 /**
- * OpenAPI / Swagger 规格导入解析器：把一份 JSON / YAML 规格解析成「接口请求」侧边栏的条目 + 分组。
+ * OpenAPI / Swagger 规格导入解析器：把一份 JSON / YAML 规格解析成「接口调试」侧边栏的条目 + 分组。
  *
  * 支持两种**同源但结构不同**的格式（Swagger 是 OpenAPI 的旧称，两者不是一回事；Swagger 3 就是
  * OpenAPI 3）：

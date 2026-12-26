@@ -1,5 +1,5 @@
 /**
- * 「接口请求」插件的服务端半。
+ * 「接口调试」插件的服务端半。
  *
  * - HTTP 发送 / 取消：`http.send` / `http.abort`（请求由服务端发出，绕开渲染端 CORS）；
  * - WebSocket 调试中继：`ctx.ws.handle` 在 `/api/plugins/ws/api-client` 上中继目标连接；
@@ -252,7 +252,7 @@ async function connectTarget(
 }
 
 export default {
-  name: '接口请求',
+  name: '接口调试',
   inject: ['rpc', 'ws', 'storage', 'stream'],
   apply(ctx: any) {
     let data: ApiData | null = null
@@ -499,6 +499,16 @@ export default {
         at: typeof entry.at === 'number' ? entry.at : Date.now(),
       }
       current.history = [record, ...current.history].slice(0, HISTORY_LIMIT)
+      await persist()
+      emitChanged()
+      return current.history
+    })
+
+    ctx.rpc.handle('history.delete', async (payload: unknown) => {
+      const p = asObj(payload) ?? {}
+      const id = asStr(p.id).trim()
+      const current = await load()
+      current.history = current.history.filter((h) => h.id !== id)
       await persist()
       emitChanged()
       return current.history

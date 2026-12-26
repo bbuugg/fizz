@@ -1,6 +1,6 @@
 {
   "id": "api-client",
-  "name": "接口请求",
+  "name": "接口调试",
   "version": "1.0.0",
   "apiVersion": 1,
   "entry": "index.ts",
@@ -11,21 +11,21 @@
     "entry": "client.js",
     "activity": {
       "id": "api-client",
-      "title": "接口请求",
+      "title": "接口调试",
       "surfaceId": "sidebar"
     },
     "surfaces": [
       {
         "kind": "view",
         "id": "sidebar",
-        "title": "接口请求",
+        "title": "接口调试",
         "placement": "sidebar",
         "order": 0
       },
       {
         "kind": "view",
         "id": "request",
-        "title": "接口请求",
+        "title": "接口调试",
         "order": 10
       },
       {
@@ -38,11 +38,11 @@
   },
   "i18n": {
     "en": {
-      "name": "API client",
+      "name": "API debugger",
       "description": "API testing: HTTP requests, WebSocket debugging, groups, and OpenAPI / cURL import",
-      "activity.title": "API client",
-      "surface.sidebar.title": "API client",
-      "surface.request.title": "API client",
+      "activity.title": "API debugger",
+      "surface.sidebar.title": "API debugger",
+      "surface.request.title": "API debugger",
       "surface.ws.title": "WebSocket debugger"
     }
   }

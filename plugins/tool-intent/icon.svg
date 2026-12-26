@@ -1,1 +1,13 @@
-<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#0ea5e9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v3'/><path d='M12 18v3'/><path d='M3 12h3'/><path d='M18 12h3'/><circle cx='12' cy='12' r='4'/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="tool-intent-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#93C5FD"/>
+      <stop offset=".55" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#1E3A8A"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#tool-intent-tile)"/>
+  <circle cx="12" cy="12" r="4.5" stroke="#fff" stroke-width="2.1"/>
+  <path d="M12 4.2v3M12 16.8v3M4.2 12h3M16.8 12h3" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="12" cy="12" r="1.4" fill="#fff"/>
+</svg>

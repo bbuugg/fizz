@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#0f172a"/><path d="M14 29v5.5A3.5 3.5 0 0 0 17.5 38h13a3.5 3.5 0 0 0 3.5-3.5V29" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" fill="none"/><path d="M24 30V12" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/><path d="M16 20l8-8 8 8" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="storage-to-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#475569"/>
+      <stop offset=".55" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#storage-to-tile)"/>
+  <path d="M5.8 14v3.2a2.4 2.4 0 0 0 2.4 2.4h7.6a2.4 2.4 0 0 0 2.4-2.4V14" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M12 15.2V4.6" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M7.9 8.3 12 4.2l4.1 4.1" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

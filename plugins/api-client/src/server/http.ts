@@ -4,21 +4,21 @@
  * 语义约定：网络层失败不抛异常，而是返回 `status: 0 + error`，调用方只处理一种
  * 「拿到结果」的路径。
  */
-import { STATUS_CODES } from 'node:http'
+import { randomUUID } from 'node:crypto'
+import { STATUS_CODES, request as httpRequest, type IncomingHttpHeaders } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { extname } from 'node:path'
+import { promisify } from 'node:util'
+import { brotliDecompress, gunzip, inflate } from 'node:zlib'
 import type { ApiBodyType, ApiHttpRequest, ApiHttpResponse } from '../shared/types'
+
+const gunzipAsync = promisify(gunzip)
+const inflateAsync = promisify(inflate)
+const brotliAsync = promisify(brotliDecompress)
 
 /** undici 的最小类型（仅用到的部分），避免硬依赖其类型声明 */
 type UndiciModule = {
   Agent: new (o: Record<string, unknown>) => unknown
-  request: (
-    url: string,
-    init: Record<string, unknown>
-  ) => Promise<{
-    statusCode: number
-    headers: unknown
-    body: AsyncIterable<Buffer | string>
-  }>
 }
 
 /** 补全协议头：用户常直接填 api.example.com/users，fetch 必须有协议 */
@@ -102,13 +102,17 @@ async function prepareBody(req: ApiHttpRequest): Promise<PreparedBody> {
       if (!key) continue
       params.append(key, f?.value ?? '')
     }
+    const encoded = params.toString()
+    // 没填任何参数 = 没有请求体；否则 GET / HEAD 会被 fetch 按「带 body」拒绝
+    if (!encoded) return {}
     const contentType = hasHeader(req.headers ?? {}, 'content-type')
       ? undefined
       : 'application/x-www-form-urlencoded'
-    return { body: params.toString(), contentType }
+    return { body: encoded, contentType }
   }
   if (mode === 'form-data') {
     const form = new FormData()
+    let appended = 0
     for (const f of req.formFields ?? []) {
       if (f?.enabled === false) continue
       const key = (f?.key ?? '').trim()
@@ -120,13 +124,133 @@ async function prepareBody(req: ApiHttpRequest): Promise<PreparedBody> {
         if (!bytes) return { error: `表单字段「${key}」的文件内容不是合法 base64` }
         const fileName = (f.fileName ?? '').trim() || 'file'
         form.append(key, new Blob([new Uint8Array(bytes)], { type: mimeOfFile(fileName) }), fileName)
+        appended++
       } else {
         form.append(key, String(f?.value ?? ''))
+        appended++
       }
     }
+    if (!appended) return {}
     return { body: form, contentType: null }
   }
+  // raw 模式清空编辑器后 req.body 是空串：按「没有请求体」处理，避免 GET / HEAD 报错
+  if (req.body === undefined || req.body === null || req.body === '') return {}
   return { body: req.body }
+}
+
+function normalizeNodeHeaders(raw: IncomingHttpHeaders): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue
+    headers[key] = Array.isArray(value) ? value.join(', ') : String(value)
+  }
+  return headers
+}
+
+/** FormData 在原生 http/https 下要自己拼 multipart；返回最终请求体与带 boundary 的 Content-Type */
+async function serializeFormData(
+  form: FormData
+): Promise<{ buffer: Buffer; contentType: string }> {
+  const boundary = `----FizzFormBoundary${randomUUID().replace(/-/g, '')}`
+  const escapeName = (value: string): string => value.replace(/"/g, '%22').replace(/[\r\n]/g, ' ')
+  const chunks: Buffer[] = []
+  for (const [name, value] of form.entries()) {
+    const safeName = escapeName(name)
+    if (typeof value === 'string') {
+      chunks.push(
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n${value}\r\n`,
+          'utf8'
+        )
+      )
+      continue
+    }
+    const fileName = escapeName(value.name || 'file')
+    const type = value.type || 'application/octet-stream'
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"; filename="${fileName}"\r\nContent-Type: ${type}\r\n\r\n`,
+        'utf8'
+      )
+    )
+    chunks.push(Buffer.from(await value.arrayBuffer()))
+    chunks.push(Buffer.from('\r\n', 'utf8'))
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'))
+  return { buffer: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` }
+}
+
+async function bodyToBuffer(
+  body: unknown
+): Promise<{ buffer: Buffer; contentType?: string } | null> {
+  if (body === undefined || body === null) return null
+  if (typeof body === 'string') return { buffer: Buffer.from(body, 'utf8') }
+  if (body instanceof URLSearchParams) return { buffer: Buffer.from(body.toString(), 'utf8') }
+  if (body instanceof FormData) return serializeFormData(body)
+  if (Buffer.isBuffer(body)) return { buffer: body }
+  if (body instanceof Uint8Array) return { buffer: Buffer.from(body) }
+  if (body instanceof ArrayBuffer) return { buffer: Buffer.from(body) }
+  return { buffer: Buffer.from(String(body), 'utf8') }
+}
+
+/**
+ * 带请求体的 GET / HEAD 走原生 http/https。
+ *
+ * Node 的 fetch（undici fetch）会直接拒绝 GET/HEAD body；`undici.request` 虽然允许，
+ * 但插件安装在用户目录里时解析不到宿主依赖，不能依赖它一定存在。
+ */
+async function requestWithBody(
+  targetUrl: string,
+  method: string,
+  headers: Record<string, string>,
+  payload: { buffer: Buffer; contentType?: string },
+  signal: AbortSignal,
+  rejectUnauthorized: boolean | undefined
+): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+  const url = new URL(targetUrl)
+  const finalHeaders: Record<string, string> = { ...headers }
+  if (payload.contentType) finalHeaders['Content-Type'] = payload.contentType
+  if (!hasHeader(finalHeaders, 'content-length')) {
+    finalHeaders['Content-Length'] = String(payload.buffer.length)
+  }
+  const transport = url.protocol === 'https:' ? httpsRequest : httpRequest
+  const options: Record<string, unknown> = { method, headers: finalHeaders, signal }
+  if (url.protocol === 'https:') options.rejectUnauthorized = rejectUnauthorized !== false
+  return new Promise((resolve, reject) => {
+    const client = transport(url, options as never, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      })
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: normalizeNodeHeaders(res.headers),
+          body: Buffer.concat(chunks)
+        })
+      })
+      res.on('error', reject)
+    })
+    client.on('error', reject)
+    if (payload.buffer.length) client.write(payload.buffer)
+    client.end()
+  })
+}
+
+async function decodeResponseBody(buffer: Buffer, headers: Record<string, string>): Promise<string> {
+  const encoding = (
+    headers['content-encoding'] ??
+    Object.entries(headers).find(([key]) => key.toLowerCase() === 'content-encoding')?.[1] ??
+    ''
+  ).toLowerCase()
+  try {
+    if (encoding.includes('gzip')) return (await gunzipAsync(buffer)).toString('utf8')
+    if (encoding.includes('deflate')) return (await inflateAsync(buffer)).toString('utf8')
+    if (encoding.includes('br')) return (await brotliAsync(buffer)).toString('utf8')
+  } catch {
+    // 解码失败就按原文返回，别把服务端响应吞掉
+  }
+  return buffer.toString('utf8')
 }
 
 function buildUndiciDispatcher(
@@ -205,33 +329,21 @@ export async function executeHttp(
     else if (prepared.contentType) reqHeaders['Content-Type'] = prepared.contentType
     const hasBody = prepared.body !== undefined
 
-    // GET / HEAD 带 body：Node fetch 会拒绝，改走更底层的 undici.request
-    if ((method === 'GET' || method === 'HEAD') && hasBody && undici) {
-      const { dispatcher } = buildUndiciDispatcher(undici, req)
-      const ures = await undici.request(targetUrl, {
+    // GET / HEAD 带 body：Node fetch 会拒绝，改走原生 http/https
+    if ((method === 'GET' || method === 'HEAD') && hasBody) {
+      const payload = await bodyToBuffer(prepared.body)
+      if (!payload) return fail('请求体无法序列化')
+      const response = await requestWithBody(
+        targetUrl,
         method,
-        headers: reqHeaders,
-        body: prepared.body as never,
-        signal: ctrl.signal,
-        dispatcher
-      } as Record<string, unknown>)
-      const headers: Record<string, string> = {}
-      // undici 的 `headers` 是普通对象（小写键），不是 Fetch Headers；两种形状都认
-      const rawHeaders = ures.headers as unknown
-      if (rawHeaders && typeof (rawHeaders as { forEach?: unknown }).forEach === 'function') {
-        ;(rawHeaders as { forEach: (cb: (v: string, k: string) => void) => void }).forEach((v, k) => {
-          headers[k] = v
-        })
-      } else if (rawHeaders && typeof rawHeaders === 'object') {
-        for (const [k, v] of Object.entries(rawHeaders as Record<string, unknown>)) {
-          headers[k] = Array.isArray(v) ? v.join(', ') : String(v)
-        }
-      }
-      let bodyText = ''
-      for await (const chunk of ures.body) {
-        bodyText += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
-      }
-      const status = ures.statusCode
+        reqHeaders,
+        payload,
+        ctrl.signal,
+        req.rejectUnauthorized
+      )
+      const headers = response.headers
+      const bodyText = await decodeResponseBody(response.body, headers)
+      const status = response.status
       return done(status >= 200 && status < 300, status, STATUS_CODES[status] ?? '', headers, bodyText)
     }
 

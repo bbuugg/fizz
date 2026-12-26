@@ -16,6 +16,27 @@ describe('插件安装流程', () => {
     expect(launchSlice).toContain('setInstallTask({')
   })
 
+  it('所有安装入口都先进入二次确认，确认后才启动安装任务', () => {
+    expect(source).toContain("setPendingInstall({ kind: 'catalog', item })")
+    expect(source).toContain("setPendingInstall({ kind: 'git', url })")
+    expect(source).toContain("kind: 'directory'")
+    expect(source).toContain("setPendingInstall({ kind: 'zip', archive })")
+    const start = source.indexOf('const confirmPendingInstall')
+    const end = source.indexOf('const installConfirmDialog', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const confirmSlice = source.slice(start, end)
+    expect(confirmSlice).toContain('void installCatalog(pending.item)')
+    expect(confirmSlice).toContain('void installDirectory(pending)')
+    expect(confirmSlice).toContain('void installZip(pending.archive)')
+    expect(confirmSlice).toContain("source: 'git'")
+    // 安装任务只在确认回调里启动，卡片 / 表单 / 文件选择不直接触发
+    expect(source.match(/void installCatalog\(/g)?.length).toBe(1)
+    expect(source.match(/void installDirectory\(/g)?.length).toBe(1)
+    expect(source.match(/void installZip\(/g)?.length).toBe(1)
+    expect(source).toContain("tr('确认安装')")
+  })
+
   it('安装过程弹窗嵌在插件选择弹窗内，关闭时同步安装状态到列表', () => {
     const start = source.indexOf('const closeInstallTaskDialog')
     const end = source.indexOf('const installTaskDialog =', start)

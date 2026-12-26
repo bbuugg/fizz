@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M7 10l3 2.5-3 2.5"/><path d="M13 15h4"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="rtk-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#BEF264"/>
+      <stop offset=".55" stop-color="#A3E635"/>
+      <stop offset="1" stop-color="#4D7C0F"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#rtk-tile)"/>
+  <g transform="translate(-0.96 -0.96) scale(1.08)">
+    <rect x="4" y="5.2" width="16" height="13.6" rx="3.2" fill="#fff"/>
+    <path d="M8.2 10.2 10.9 12.2 8.2 14.2" stroke="#4D7C0F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.8 14.4h3.2" stroke="#4D7C0F" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,1 +1,14 @@
-<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#0ea5e9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 7h16'/><path d='M4 12h10'/><path d='M4 17h7'/><path d='m16 16 2 2 4-4'/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="api-tile" x1="3" y1="0" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset=".55" stop-color="#0EA5E9"/>
+      <stop offset="1" stop-color="#0369A1"/>
+    </linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6" fill="url(#api-tile)"/>
+  <g transform="translate(-2.4 -1.55) scale(1.2)">
+    <path d="M19.1 4.9 4.9 11.1l4.8 1.75 1.75 4.85L19.1 4.9Z" fill="#FFFFFF" fill-opacity=".97" stroke="#FFFFFF" stroke-width=".8" stroke-linejoin="round"/>
+    <path d="M19.1 4.9 9.7 12.85" stroke="#075985" stroke-opacity=".45" stroke-width="1.05" stroke-linecap="round"/>
+  </g>
+</svg>
