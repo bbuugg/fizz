@@ -110,14 +110,20 @@ export function McpPicker({ servers, value, onChange, disabled }: McpPickerProps
               onSelect={(e) => e.preventDefault()}
               title={
                 needsAuth
-                  ? `${mcpServerSummary(server)} — ${t('需先在 设置 → MCP 完成 OAuth 授权')}`
+                  ? `${mcpServerSummary(server)} — ${
+                      t(
+                        server.oauth?.needsReauth
+                          ? 'OAuth 授权已失效，可在输入框上方重新授权'
+                          : '尚未授权，可在输入框上方点「去授权」'
+                      )
+                    }`
                   : mcpServerSummary(server)
               }
             >
               <span className="truncate">{server.name}</span>
               {needsAuth && (
-                <span className="ml-auto pl-2 text-[0.625rem] text-muted-foreground">
-                  {t('未授权')}
+                <span className="ml-auto pl-2 text-[0.625rem] text-amber-600 dark:text-amber-400">
+                  {server.oauth?.needsReauth ? t('需重新授权') : t('未授权')}
                 </span>
               )}
             </DropdownMenuCheckboxItem>

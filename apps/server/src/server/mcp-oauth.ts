@@ -387,6 +387,9 @@ export async function startMcpOAuthFlow(
     return { authorized: true }
   }
   domain.ensureMcpOAuthRedirect(server.id, redirectUrl)
+  // 每次发起授权都丢掉上一次缓存的 discovery 元数据，强制重新发现：SDK 有缓存时不会
+  // 再看服务端当前返回的元数据，服务端补上 DCR 端点后「重新授权」仍会复用旧错误
+  domain.clearMcpOAuthDiscovery(server.id)
   if (force) domain.clearMcpOAuthTokens(server.id)
   const state = randomBytes(24).toString('hex')
   domain.saveMcpOAuthPending(server.id, { state, redirectUrl, startedAt: Date.now() })
