@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 数据导入 / 导出对话框（左下角菜单「导入 / 导出」进入，对齐 dogi 的 `DataTransferDialog`）。
+ * 数据导入 / 导出对话框（设置 → 数据 进入，对齐 dogi 的 `DataTransferDialog`）。
  *
  * ## 导出
  *
@@ -55,11 +55,12 @@ export type TransferMode = 'export' | 'import' | null
 
 const KIND_LABEL: Record<TransferKind, string> = {
   hosts: '主机',
-  scripts: '脚本'
+  scripts: '脚本',
+  models: '模型配置'
 }
 
 /** 显示顺序：主机（有凭据要重填的坑）在前，脚本最后 */
-const ALL_KINDS: TransferKind[] = ['hosts', 'scripts']
+const ALL_KINDS: TransferKind[] = ['hosts', 'scripts', 'models']
 
 /** 导入时认的扩展名（`.json` 单文件 / `.zip` 整包） */
 const ACCEPT = '.json,.zip,application/json,application/zip'
@@ -117,7 +118,11 @@ export function DataTransferDialog({
   }, [selected, format])
 
   const countOf = (kind: TransferKind): number =>
-    kind === 'hosts' ? app.sshHosts.length : app.scripts.length
+    kind === 'hosts'
+      ? app.sshHosts.length
+      : kind === 'scripts'
+        ? app.scripts.length
+        : app.models.filter((model) => !model.readOnly).length
 
   const toggle = (kind: TransferKind, checked: boolean): void => {
     setSelected((prev) => (checked ? [...prev, kind] : prev.filter((k) => k !== kind)))
@@ -184,8 +189,8 @@ export function DataTransferDialog({
 
   return (
     <Dialog open={mode !== null} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-md">
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
             {exporting ? <FileUp className="size-4" /> : <FileDown className="size-4" />}
             {exporting ? '导出数据' : '导入数据'}
@@ -197,99 +202,102 @@ export function DataTransferDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {exporting ? (
-          <div className="space-y-3">
-            <div className="space-y-1">
-              {ALL_KINDS.map((kind) => (
-                <label
-                  key={kind}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 transition-colors hover:bg-foreground/5"
-                >
-                  <Checkbox
-                    checked={selected.includes(kind)}
-                    onCheckedChange={(v) => toggle(kind, v === true)}
-                  />
-                  <span className="text-sm">{KIND_LABEL[kind]}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">{countOf(kind)} 条</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="space-y-1.5 rounded-md border border-border/60 p-2.5">
-              <RadioGroup
-                value={format}
-                onValueChange={(v) => setFormat(v as TransferFormat)}
-                className="gap-1.5"
-              >
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem value="zip" id="transfer-format-zip" />
-                  <Label htmlFor="transfer-format-zip" className="text-sm font-normal">
-                    压缩包（zip）
-                  </Label>
-                  <span className="ml-auto text-xs text-muted-foreground">可一次带走多类</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem
-                    value="json"
-                    id="transfer-format-json"
-                    disabled={selected.length !== 1}
-                  />
-                  <Label
-                    htmlFor="transfer-format-json"
-                    className="text-sm font-normal"
+        <div data-dialog-scroll="" className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto">
+          {exporting ? (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                {ALL_KINDS.map((kind) => (
+                  <label
+                    key={kind}
+                    className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-primary-soft"
                   >
-                    单文件 JSON
-                  </Label>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {selected.length === 1 ? '与 zip 内的同名文件同构' : '需只勾一类'}
-                  </span>
-                </div>
-              </RadioGroup>
-            </div>
+                    <Checkbox
+                      checked={selected.includes(kind)}
+                      onCheckedChange={(v) => toggle(kind, v === true)}
+                    />
+                    <span className="min-w-0 flex-1 text-sm text-foreground">{KIND_LABEL[kind]}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{countOf(kind)} 条</span>
+                  </label>
+                ))}
+              </div>
 
-            <p className="text-xs leading-5 text-muted-foreground">
-              主机只导出连接信息（地址 / 端口 / 账号 / 跳板），密码与私钥由本机密钥加密、
-              仅本机可用，**不导出** —— 导入后需要重新填写。
-            </p>
-          </div>
-        ) : bundle ? (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {bundle.fileName}：勾选要导入的数据（**同 id 会覆盖**现有条目）：
-            </p>
-            <div className="space-y-1">
-              {bundle.entries.map((entry) => (
-                <label
-                  key={entry.kind}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 transition-colors hover:bg-foreground/5"
+              <div className="space-y-1.5 rounded-md border border-border/60 p-2.5">
+                <RadioGroup
+                  value={format}
+                  onValueChange={(v) => setFormat(v as TransferFormat)}
+                  className="gap-1.5"
                 >
-                  <Checkbox
-                    checked={selected.includes(entry.kind)}
-                    onCheckedChange={(v) => toggle(entry.kind, v === true)}
-                  />
-                  <span className="text-sm">{KIND_LABEL[entry.kind]}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">
-                    {entry.itemCount} 条 · {entry.groupCount} 个分组
-                  </span>
-                </label>
-              ))}
-            </div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void handlePick()}>
-              <FolderOpen className="size-3.5" />
-              重新选择文件
-            </Button>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-2 py-4">
-            <p className="text-sm text-muted-foreground">选择之前导出的 zip 数据包，或单个 JSON</p>
-            <Button variant="outline" disabled={busy} onClick={() => void handlePick()}>
-              <FolderOpen className="size-3.5" />
-              选择数据包…
-            </Button>
-          </div>
-        )}
+                  <div className="flex min-h-9 items-center gap-2">
+                    <RadioGroupItem value="zip" id="transfer-format-zip" />
+                    <Label htmlFor="transfer-format-zip" className="text-sm font-normal">
+                      压缩包（zip）
+                    </Label>
+                    <span className="ml-auto text-xs text-muted-foreground">可一次带走多类</span>
+                  </div>
+                  <div className="flex min-h-9 items-center gap-2">
+                    <RadioGroupItem
+                      value="json"
+                      id="transfer-format-json"
+                      disabled={selected.length !== 1}
+                    />
+                    <Label
+                      htmlFor="transfer-format-json"
+                      className="text-sm font-normal"
+                    >
+                      单文件 JSON
+                    </Label>
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      {selected.length === 1 ? '与 zip 内的同名文件同构' : '需只勾一类'}
+                    </span>
+                  </div>
+                </RadioGroup>
+              </div>
 
-        <DialogFooter>
+              <p className="text-xs leading-5 text-muted-foreground">
+                主机只导出连接信息（地址 / 端口 / 账号 / 跳板），密码与私钥由本机密钥加密、
+                仅本机可用，不导出 —— 导入后需要重新填写。模型配置只导出网关与模型清单，
+                API Key 同样不导出。
+              </p>
+            </div>
+          ) : bundle ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                {bundle.fileName}：勾选要导入的数据（同 id 会覆盖现有条目）：
+              </p>
+              <div className="space-y-1">
+                {bundle.entries.map((entry) => (
+                  <label
+                    key={entry.kind}
+                    className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-primary-soft"
+                  >
+                    <Checkbox
+                      checked={selected.includes(entry.kind)}
+                      onCheckedChange={(v) => toggle(entry.kind, v === true)}
+                    />
+                    <span className="min-w-0 flex-1 text-sm text-foreground">{KIND_LABEL[entry.kind]}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {entry.itemCount} 条 · {entry.groupCount} 个分组
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void handlePick()}>
+                <FolderOpen className="size-3.5" />
+                重新选择文件
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2 py-4">
+              <p className="text-sm text-muted-foreground">选择之前导出的 zip 数据包，或单个 JSON</p>
+              <Button variant="outline" disabled={busy} onClick={() => void handlePick()}>
+                <FolderOpen className="size-3.5" />
+                选择数据包…
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="shrink-0">
           <Button data-dialog-dismiss="" variant="ghost" onClick={handleClose} disabled={busy}>
             取消
           </Button>

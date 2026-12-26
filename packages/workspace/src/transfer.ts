@@ -28,6 +28,10 @@
  * 而不是留一个指不到东西的 id。
  */
 import type {
+  AiApiStyle,
+  AiModelConfig,
+  AiModelEntry,
+  AiProviderKind,
   HostConfig,
   HostGroup,
   ScriptEntry,
@@ -38,17 +42,20 @@ import type {
   TransferPayload
 } from '@fizz/contracts/types'
 import type { CoreData, StoredHost, StoredLocalHost, StoredSshHost } from './store'
+import { normalizeModelEntries } from './model-entries'
 
 /** 类型 → 包里的文件名（dogi 同款名字；`kind` 与文件名的对应关系是导入时的判据之一） */
 export const FILE_OF: Record<TransferKind, string> = {
   hosts: 'hosts.json',
-  scripts: 'scripts.json'
+  scripts: 'scripts.json',
+  models: 'models.json'
 }
 
 /** 各类数据的显示名（界面文案与错误信息共用一份） */
 export const KIND_LABEL: Record<TransferKind, string> = {
   hosts: '主机',
-  scripts: '脚本'
+  scripts: '脚本',
+  models: '模型配置'
 }
 
 /** 文件名 → 类型（只认这两个名字，其它文件在 zip 里被忽略） */
@@ -62,7 +69,7 @@ export function kindOfFile(fileName: string): TransferKind | null {
 }
 
 /** 全部类型（界面「全选」与默认勾选） */
-export const ALL_TRANSFER_KINDS: TransferKind[] = ['hosts', 'scripts']
+export const ALL_TRANSFER_KINDS: TransferKind[] = ['hosts', 'scripts', 'models']
 
 // ---------------------------------------------------------------------------
 // 导出：把库里的数据整理成「干净」的可移植结构
@@ -75,11 +82,26 @@ export const ALL_TRANSFER_KINDS: TransferKind[] = ['hosts', 'scripts']
  * `CoreData`：主机那几条 list 方法顺手做了脱敏（`toSshView` / `toHostView`），
  * 这里再实现一遍「哪些字段不能出去」就等于把同一条安全规则写了两份。
  */
+export interface ModelTransferSource {
+  id: string
+  name: string
+  kind: AiProviderKind
+  models: AiModelEntry[]
+  baseURL?: string
+  apiStyle?: AiApiStyle
+  temperature?: number
+  maxTokens?: number
+  contextMessages?: number
+  createdAt: number
+  updatedAt: number
+}
+
 export interface TransferSnapshot {
   hosts: HostConfig[]
   hostGroups: HostGroup[]
   scripts: ScriptEntry[]
   scriptGroups: ScriptGroup[]
+  models: ModelTransferSource[]
 }
 
 /** 分组的可移植形状：只留 id / name / parentId / createdAt */
@@ -142,6 +164,26 @@ function hostOut(h: HostConfig): Record<string, unknown> {
   }
 }
 
+/**
+ * 模型配置的可移植形状：网关 + 模型清单 + 采样参数。
+ * **不含 API key / hasApiKey / 插件只读标记**（密钥加密绑定本机，导入后重新填写）。
+ */
+function modelOut(m: ModelTransferSource): Record<string, unknown> {
+  return {
+    id: m.id,
+    name: m.name,
+    kind: m.kind,
+    models: m.models,
+    ...(m.baseURL ? { baseURL: m.baseURL } : {}),
+    ...(m.apiStyle ? { apiStyle: m.apiStyle } : {}),
+    ...(m.temperature !== undefined ? { temperature: m.temperature } : {}),
+    ...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
+    ...(m.contextMessages !== undefined ? { contextMessages: m.contextMessages } : {}),
+    createdAt: m.createdAt,
+    updatedAt: m.updatedAt
+  }
+}
+
 /** 脚本的可移植形状 */
 function scriptOut(s: ScriptEntry): Record<string, unknown> {
   return {
@@ -172,6 +214,10 @@ export function buildTransferPayload(
     case 'scripts':
       groups = snap.scriptGroups.map(groupOut)
       items = snap.scripts.map(scriptOut)
+      break
+    case 'models':
+      groups = []
+      items = snap.models.map(modelOut)
       break
   }
   return {
@@ -230,7 +276,7 @@ function validateShape(fileName: string, raw: string): { kind: TransferKind; pay
   }
   const obj = json as Partial<TransferPayload>
   const kind = obj.kind
-  if (kind !== 'hosts' && kind !== 'scripts') {
+  if (kind !== 'hosts' && kind !== 'scripts' && kind !== 'models') {
     throw new Error(`${fileName} 不认识的数据类型：${String(kind)}`)
   }
   if (obj.version !== 1) throw new Error(`${fileName} 的数据版本不受支持（${String(obj.version)}）`)
@@ -261,6 +307,50 @@ function pickGroup(raw: unknown): PortableGroup | null {
   const name = str(raw.name)
   if (!id || !name) return null
   return { id, name, parentId: str(raw.parentId), createdAt: num(raw.createdAt, Date.now()) }
+}
+
+const AI_PROVIDER_KINDS: AiProviderKind[] = [
+  'openai',
+  'anthropic',
+  'deepseek',
+  'google',
+  'openai-compatible'
+]
+
+function optionalNumber(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
+}
+
+/** 模型配置收敛：必须有 id 与合法 kind；模型清单逐条走同一份归一化，API key 不读取。 */
+function pickModelItem(raw: unknown): AiModelConfig | null {
+  if (!isRecord(raw)) return null
+  const id = str(raw.id)
+  if (!id) return null
+  const kind = raw.kind as AiProviderKind
+  if (!AI_PROVIDER_KINDS.includes(kind)) return null
+  const models = normalizeModelEntries(raw.models)
+  const now = Date.now()
+  const item: AiModelConfig = {
+    id,
+    name: str(raw.name) ?? models[0]?.id ?? '未命名模型',
+    kind,
+    models,
+    model: models[0]?.id ?? '',
+    createdAt: num(raw.createdAt, now),
+    updatedAt: num(raw.updatedAt, now)
+  }
+  const baseURL = str(raw.baseURL)
+  if (baseURL) item.baseURL = baseURL
+  if (raw.apiStyle === 'chat-completions' || raw.apiStyle === 'responses') {
+    item.apiStyle = raw.apiStyle
+  }
+  const temperature = optionalNumber(raw.temperature)
+  if (temperature !== undefined) item.temperature = temperature
+  const maxTokens = optionalNumber(raw.maxTokens)
+  if (maxTokens !== undefined) item.maxTokens = maxTokens
+  const contextMessages = optionalNumber(raw.contextMessages)
+  if (contextMessages !== undefined) item.contextMessages = contextMessages
+  return item
 }
 
 /** 脚本收敛：必须有 id 与 name */
@@ -370,7 +460,40 @@ export function applyTransferPayload(
   data: CoreData
 ): TransferPatch {
   if (kind === 'hosts') return applyHosts(payload, data)
+  if (kind === 'models') return applyModels(payload, data)
   return applyScripts(payload, data)
+}
+
+/**
+ * 模型配置：按 id upsert；覆盖时**保留本机已保存的 API key 与 createdAt**。
+ * 导入包不携带密钥，不能因为覆盖配置把用户原来填过的 key 抹掉。
+ */
+function applyModels(payload: TransferPayload, data: CoreData): TransferPatch {
+  const models = [...data.models]
+  let added = 0
+  let updated = 0
+  let skipped = 0
+  for (const raw of payload.items) {
+    const item = pickModelItem(raw)
+    if (!item) {
+      skipped++
+      continue
+    }
+    const idx = models.findIndex((m) => m.id === item.id)
+    if (idx >= 0) {
+      const prev = models[idx]
+      models[idx] = {
+        ...item,
+        createdAt: prev.createdAt,
+        ...(prev.apiKey ? { apiKey: prev.apiKey } : {})
+      }
+      updated++
+    } else {
+      models.push(item)
+      added++
+    }
+  }
+  return { patch: { models }, added, updated, skipped }
 }
 
 /**
