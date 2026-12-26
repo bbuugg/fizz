@@ -96,6 +96,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import type { ComposerHandle } from './composer-editor'
 import type { BrowserSessionHost, RequestBrowser } from './use-browser-session'
+import { nextBrowserThemeIntent, type BrowserThemeIntent } from './browser-display'
 import {
   addressTarget,
   dataFile,
@@ -239,15 +240,15 @@ export function BrowserPane({
     if (!current || current.control === 'observe' || current.activeTab === engineTabId) return
     void request({ op: 'tab', action: 'select', id: engineTabId })
   }, [visible, engineTabId, request, hasSessionState])
-  /*
-   * 「跟随系统」不能依赖 headless Chromium 自己探测系统主题（它恒为 light）：
-   * 由可见客户端把当前应用/系统亮暗随 display 命令同步过去。首次拿到会话状态、
-   * 应用主题变化、或系统跟随切换时都会对上服务器状态；观察模式（只读）不签发。
-   */
+  const themeIntent = useRef<BrowserThemeIntent | null>(null)
   useEffect(() => {
-    if (!state || state.control === 'observe' || state.display.systemScheme === appTheme) return
-    void request({ op: 'display', display: { ...state.display, systemScheme: appTheme } })
-  }, [state, appTheme, request])
+    const next = nextBrowserThemeIntent(themeIntent.current, {
+      scope: `${conversationId}:${engineTabId}`, theme: appTheme, visible,
+      readOnly: state?.control === 'observe', display: state?.display
+    })
+    themeIntent.current = next.intent
+    if (next.patch) void request({ op: 'display', display: next.patch })
+  }, [state, appTheme, request, visible, conversationId, engineTabId])
   const [address, setAddress] = useState('')
   const addressField = useRef<HTMLInputElement>(null)
   const [zoom, setZoom] = useState(0)
@@ -304,6 +305,8 @@ export function BrowserPane({
   const latestFrame = useRef<string | undefined>(undefined)
   latestFrame.current = frame?.data
   const pendingUploads = state?.uploadId
+  /** AI 正在操作浏览器（本会话在跑或引擎在跑工具）：此时上传/下载不自动弹面板 */
+  const agentDriving = running || !!state?.agentBusy
   const projectUrls = [...new Set([...services, ...projects])]
   const matches = [...new Set([...projectUrls, ...stars, ...history])]
 
@@ -343,9 +346,10 @@ export function BrowserPane({
   useEffect(() => {
     if (pendingUploads !== undefined && lastUpload.current !== pendingUploads) {
       lastUpload.current = pendingUploads
-      setSide('files')
+      // AI 操作期间触发的文件选择器只记录，不抢焦点；用户可点状态栏「文件」手动打开
+      if (!agentDriving) setSide('files')
     }
-  }, [pendingUploads])
+  }, [pendingUploads, agentDriving])
   useEffect(() => {
     const downloads = state?.downloads
     if (!downloads) return
@@ -361,8 +365,8 @@ export function BrowserPane({
         fresh = true
       }
     }
-    if (fresh) setSide('files')
-  }, [state?.downloads])
+    if (fresh && !agentDriving) setSide('files')
+  }, [state?.downloads, agentDriving])
   useEffect(() => {
     if (previewMode !== 'live' || !visible) return
     let stopped = false
@@ -721,7 +725,7 @@ export function BrowserPane({
     void request({ op: 'tab', action: 'new' })
   }
   const updateDisplay = (patch: Partial<BrowserDisplay>) =>
-    void request({ op: 'display', display: { ...display, systemScheme: appTheme, ...patch } })
+    void request({ op: 'display', display: { ...patch, ...(patch.scheme === null ? { systemScheme: appTheme } : {}) } })
   const toggleLivePreview = () => {
     previewSeq.current++
     setPreviewImages([])

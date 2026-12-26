@@ -9,7 +9,7 @@ import { Slider } from '@fizz/ui/slider'
 import { Download, File as FileIcon, Folder, FolderDown, FolderOpen, Monitor, RotateCw, Smartphone, Upload, X } from 'lucide-react'
 import { IconAction } from './BrowserToolbar'
 import { fileToBase64 } from '@fizz/agent-client'
-import { BROWSER_UPLOAD_MAX_BYTES, type AgentFsEntry, type BrowserDisplay, type BrowserLog, type BrowserSessionState } from '@fizz/contracts'
+import { BROWSER_UPLOAD_MAX_BYTES, type AgentFsEntry, type BrowserDisplay, type BrowserDownload, type BrowserLog, type BrowserSessionState } from '@fizz/contracts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -20,6 +20,7 @@ import type { RequestBrowser } from './use-browser-session'
 import { uploadBrowserFile } from './browser-upload'
 import { downloadBrowserFile } from './browser-download'
 import { BrowserNetwork } from './BrowserNetwork'
+import { browserDisplayPatch } from './browser-display'
 
 const presets = [
   ['iPhone SE', 375, 667, 2],
@@ -34,7 +35,10 @@ const presets = [
 
 export function DisplayTools({ display, request, onApplied }: { display: BrowserDisplay; request: RequestBrowser; onApplied?: () => void }) {
   const tr = useT()
-  const [d, set] = useState(display)
+  const [draft, set] = useState<Partial<BrowserDisplay>>({})
+  const [applying, setApplying] = useState(false)
+  const d = { ...display, ...draft }
+  const change = (patch: Partial<BrowserDisplay>) => set(previous => ({ ...previous, ...patch }))
   const invalid = d.width * d.height * d.dpr * d.dpr > 10000000
   const fields = [
     ['width', tr('宽度'), 240, 2560], ['height', tr('高度'), 240, 2560],
@@ -46,10 +50,18 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
       className="space-y-3 p-3 text-xs"
       onSubmit={(e) => {
         e.preventDefault()
-        void request({ op: 'display', display: d })
-        onApplied?.()
+        if (applying || invalid) return
+        const patch = browserDisplayPatch(display, draft)
+        if (!Object.keys(patch).length) { onApplied?.(); return }
+        setApplying(true)
+        void request({ op: 'display', display: patch }).then(result => {
+          if (!result.display) return
+          set({})
+          onApplied?.()
+        }).finally(() => setApplying(false))
       }}
     >
+      <fieldset disabled={applying} className="min-w-0 space-y-3">
       <div className="flex flex-wrap gap-1" role="group" aria-label={tr('预设')}>
         {presets.map(([name, width, height, dpr]) => (
           <Button
@@ -60,8 +72,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
             aria-pressed={d.width === width && d.height === height}
             className="h-7 aria-pressed:bg-primary/10 aria-pressed:text-primary"
             onClick={() =>
-              set({
-                ...d,
+              change({
                 width,
                 height,
                 dpr,
@@ -85,7 +96,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
               min={min}
               max={max}
               value={d[key]}
-              onValueChange={(value) => set({ ...d, [key]: value ?? min })}
+              onValueChange={(value) => change({ [key]: value ?? min })}
             />
           </div>
         ))}
@@ -98,9 +109,9 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
           value={[d.width]}
           min={240}
           max={2560}
-          onValueChange={([width]) => set({ ...d, width })}
+          onValueChange={([width]) => change({ width })}
         />
-        <IconAction title={tr('旋转')} onClick={() => set({ ...d, width: d.height, height: d.width })}>
+        <IconAction title={tr('旋转')} onClick={() => change({ width: d.height, height: d.width })}>
           <RotateCw />
         </IconAction>
       </div>
@@ -110,6 +121,7 @@ export function DisplayTools({ display, request, onApplied }: { display: Browser
         </Button>
       </div>
       {invalid && <p role="alert" className="text-destructive">{tr('请降低尺寸或 DPR（上限 1000 万像素）')}</p>}
+      </fieldset>
     </form>
   )
 }
@@ -142,9 +154,8 @@ export function DisplayMenu({
         </Button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-80 gap-0 p-0">
-        {!disabled && (
+        {open && !disabled && (
           <DisplayTools
-            key={JSON.stringify(display)}
             display={display}
             request={request}
             onApplied={() => setOpen(false)}
@@ -172,15 +183,20 @@ export function BrowserFiles({
   const [progress, setProgress] = useState<{ name: string; sent: number; total: number } | null>(null)
   const [downloading, setDownloading] = useState<{ name: string; received: number; total: number } | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const busyRef = useRef(false)
+  const downloadingRef = useRef(false)
   const uploadId = state.uploadId
   const maxMiB = Math.round(BROWSER_UPLOAD_MAX_BYTES / 1024 / 1024)
   async function job(run: () => Promise<void>) {
+    if (busyRef.current || downloadingRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       await run()
     } catch (error) {
       toast.error(String(error))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -221,8 +237,37 @@ export function BrowserFiles({
       URL.revokeObjectURL(url)
     }
   }
+  // 下载单独走一套互斥标记，不动 busy：下载时整张列表的按钮不能被禁用态闪一下
+  async function saveDownload(item: BrowserDownload, workspace: boolean) {
+    if (busyRef.current || downloadingRef.current) return
+    if (workspace && (!api || !workspaceId)) return
+    downloadingRef.current = true
+    setDownloading({ name: item.name, received: 0, total: item.total ?? 0 })
+    try {
+      const file = await downloadBrowserFile({
+        id: item.id,
+        request,
+        onProgress: (received, total) => setDownloading({ name: item.name, received, total })
+      })
+      if (!file) return
+      const name = file.name.replace(/[^\p{L}\p{N} ._-]/gu, '_').replace(/^\.+/, '') || 'download'
+      const buffer = new ArrayBuffer(file.bytes.byteLength)
+      new Uint8Array(buffer).set(file.bytes)
+      const output = new File([buffer], name, { type: 'application/octet-stream' })
+      if (!workspace) saveBlob(output, name)
+      else if (api && workspaceId) {
+        await api.uploadWorkspaceFile(workspaceId, name, output)
+        toast.success(tr('已保存到工作区'))
+      }
+    } catch (error) {
+      toast.error(String(error))
+    } finally {
+      downloadingRef.current = false
+      setDownloading(null)
+    }
+  }
   return (
-    <fieldset disabled={busy} className="min-w-0 space-y-2 p-3 text-xs">
+    <div className="min-w-0 space-y-2 p-3 text-xs">
       <p className="text-muted-foreground">{tr('在网页中点击上传后选择文件。传输上限 {size} MiB。', { size: maxMiB })}</p>
       {uploadId !== undefined && (
         <>
@@ -238,11 +283,11 @@ export function BrowserFiles({
                 if (f) void job(() => upload(f))
               }}
             />
-            <Button size="sm" onClick={() => fileInput.current?.click()}>
+            <Button size="sm" disabled={busy} onClick={() => fileInput.current?.click()}>
               <Upload />{tr('上传本地文件')}
             </Button>
             {workspaceId && (
-              <Button variant="outline" size="sm" onClick={() => void list('')}>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => void list('')}>
                 <FolderOpen />{tr('从工作区选择')}
               </Button>
             )}
@@ -264,6 +309,7 @@ export function BrowserFiles({
             <Button
               variant="ghost"
               size="sm"
+              disabled={busy}
               className="max-w-full"
               onClick={() => void list(folder.split('/').slice(0, -1).join('/'))}
             >
@@ -275,6 +321,7 @@ export function BrowserFiles({
               key={entry.path}
               variant="ghost"
               size="sm"
+              disabled={busy}
               className="flex w-full justify-start text-xs"
               onClick={() =>
                 entry.type === 'dir' ? void list(entry.path) : void job(() => workspaceFile(entry))
@@ -285,20 +332,6 @@ export function BrowserFiles({
             </Button>
           ))}
         </>
-      )}
-      {downloading && (
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate">{downloading.name}</span>
-          <Progress
-            className={cn('h-1.5 w-20', !downloading.total && 'motion-safe:animate-pulse')}
-            aria-label={tr('下载中')}
-            value={downloading.total ? Math.min(100, (downloading.received / downloading.total) * 100) : null}
-          />
-          <span className="shrink-0 text-muted-foreground">
-            {Math.round(downloading.received / 1024)}
-            {downloading.total ? ` / ${Math.round(downloading.total / 1024)}` : ''} KiB
-          </span>
-        </div>
       )}
       {state.downloads.length > 0 && (
         <div className="flex items-center justify-between border-t pt-1 text-muted-foreground">
@@ -341,34 +374,7 @@ export function BrowserFiles({
                   key={String(workspace)}
                   title={workspace ? tr('保存到工作区') : tr('下载')}
                   variant="bare"
-                  onClick={() =>
-                    void job(async () => {
-                      setDownloading({ name: item.name, received: 0, total: item.total ?? 0 })
-                      try {
-                        const file = await downloadBrowserFile({
-                          id: item.id,
-                          request,
-                          onProgress: (received, total) =>
-                            setDownloading({ name: item.name, received, total })
-                        })
-                        if (!file) return
-                        const name =
-                          file.name.replace(/[^\p{L}\p{N} ._-]/gu, '_').replace(/^\.+/, '') || 'download'
-                        const buffer = new ArrayBuffer(file.bytes.byteLength)
-                        new Uint8Array(buffer).set(file.bytes)
-                        const output = new File([buffer], name, {
-                          type: 'application/octet-stream'
-                        })
-                        if (!workspace) saveBlob(output, name)
-                        else if (api && workspaceId) {
-                          await api.uploadWorkspaceFile(workspaceId, name, output)
-                          toast.success(tr('已保存到工作区'))
-                        }
-                      } finally {
-                        setDownloading(null)
-                      }
-                    })
-                  }
+                  onClick={() => void saveDownload(item, workspace)}
                 >
                   {workspace ? <FolderDown /> : <Download />}
                 </IconAction>
@@ -377,7 +383,21 @@ export function BrowserFiles({
           )}
         </div>
       ))}
-    </fieldset>
+      {downloading && (
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate">{downloading.name}</span>
+          <Progress
+            className={cn('h-1.5 w-20', !downloading.total && 'motion-safe:animate-pulse')}
+            aria-label={tr('下载中')}
+            value={downloading.total ? Math.min(100, (downloading.received / downloading.total) * 100) : null}
+          />
+          <span className="shrink-0 text-muted-foreground">
+            {Math.round(downloading.received / 1024)}
+            {downloading.total ? ` / ${Math.round(downloading.total / 1024)}` : ''} KiB
+          </span>
+        </div>
+      )}
+    </div>
   )
 }
 

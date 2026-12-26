@@ -77,6 +77,7 @@ interface FakePage {
   viewportSize: () => { width: number; height: number }
   emulateMedia: (...args: unknown[]) => Promise<void>
   goto: (url: string) => Promise<void>
+  reload: () => Promise<void>
   context: () => FakeContext
   close: () => Promise<void>
   setUrl: (url: string) => void
@@ -121,6 +122,7 @@ function fakePage(context: FakeContext, opts: FakePageOptions = {}): FakePage {
     goto: vi.fn(async (next: string) => {
       url = next
     }),
+    reload: vi.fn(async () => undefined),
     context: () => context,
     close: vi.fn(async () => {
       if (closed) return
@@ -206,6 +208,48 @@ function handlers() {
 }
 
 describe('浏览器 CDP 端点', () => {
+  it('双客户端的 display patch 在队列内合并，主题更新不能拿旧尺寸覆盖新预设', async () => {
+    const id = 'agent-browser:display-patches'
+    const h = handlers()
+    const session = new BrowserSession(id, h)
+    await session.start('bundled')
+    const tab = session.state().activeTab
+    const page = context.pages()[0]!
+    await Promise.all([
+      session.command(tab, { op: 'display', display: { width: 375, height: 667, dpr: 2, mode: 'mobile', touch: true } }),
+      session.command(tab, { op: 'display', display: { systemScheme: 'dark' } })
+    ])
+    expect(session.state().display).toMatchObject({ width: 375, height: 667, dpr: 2, systemScheme: 'dark' })
+    const updates = h.onState.mock.calls.length
+    vi.mocked(page.setViewportSize).mockClear()
+    vi.mocked(page.emulateMedia).mockClear()
+    await session.command(tab, { op: 'display', display: { systemScheme: 'dark' } })
+    expect(page.setViewportSize).not.toHaveBeenCalled()
+    expect(page.emulateMedia).not.toHaveBeenCalled()
+    expect(h.onState).toHaveBeenCalledTimes(updates)
+    await session.close()
+    releaseBrowserCdpEndpoint(id)
+  })
+
+  it('只改主题 / 休眠不重启画面流，不重设视口，不触碰另一标签的尺寸', async () => {
+    const id = 'agent-browser:display-streams'
+    const session = new BrowserSession(id, handlers())
+    await session.start('bundled')
+    const tab = session.state().activeTab
+    const page = context.pages()[0]!
+    session.watchTab(tab, true)
+    await vi.waitFor(() => expect(context.cdps).toHaveLength(1))
+    await vi.waitFor(() => expect(context.cdps[0].calls.some(([method]) => method === 'Page.startScreencast')).toBe(true))
+    context.cdps[0].calls.length = 0
+    vi.mocked(page.setViewportSize).mockClear()
+    await session.command(tab, { op: 'display', display: { systemScheme: 'dark' } })
+    await session.command(tab, { op: 'display', display: { idleMinutes: 10 } })
+    expect(page.setViewportSize).not.toHaveBeenCalled()
+    expect(context.cdps[0].calls.some(([method]) => method === 'Page.stopScreencast')).toBe(false)
+    await session.close()
+    releaseBrowserCdpEndpoint(id)
+  })
+
   it('启动前预留稳定端点，重启沿用同一端口，释放后换新端口', async () => {
     const id = 'agent-browser:cdp-stable'
     const endpoint = await prepareBrowserCdpEndpoint(id)

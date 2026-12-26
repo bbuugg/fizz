@@ -1085,12 +1085,22 @@ export class BrowserSession {
         }
         break
       }
-      case 'display':
+      case 'display': {
+        let applied: BrowserDisplay | undefined
         await this.enqueue(async () => {
           if (this.closed || page.isClosed()) throw new Error('Tab changed')
-          const d = validateDisplay(cmd.display)
+          if (!cmd.display || typeof cmd.display !== 'object' || Array.isArray(cmd.display)) throw new Error('Invalid display patch')
+          const before = this.displayFor(page)
+          // 必须在队列内现取：其它客户端可能刚改完尺寸 / 画质，不能在 await 前抓旧快照。
+          const d = validateDisplay({ ...before, ...cmd.display })
+          applied = d
+          if ((Object.keys(before) as (keyof BrowserDisplay)[]).every(key => before[key] === d[key])) return
           const device = this.deviceOf(page)
           const reload = device.mode !== d.mode
+          const deviceChanged = device.width !== d.width || device.height !== d.height || device.dpr !== d.dpr ||
+            device.mode !== d.mode || device.touch !== d.touch
+          const schemeChanged = device.scheme !== d.scheme || this.systemScheme !== d.systemScheme
+          const streamChanged = this.stream.quality !== d.quality || this.stream.fps !== d.fps
           this.pageDevices.set(page, {
             width: d.width,
             height: d.height,
@@ -1102,14 +1112,18 @@ export class BrowserSession {
           this.stream = { quality: d.quality, fps: d.fps, idleMinutes: d.idleMinutes }
           this.systemScheme = d.systemScheme
           this.activity()
-          await Promise.all(
-            this.pages().map((p) => this.applyPageEmulation(p).catch(() => {}))
-          )
-          await this.restartStreams()
+          if (deviceChanged) await this.applyPageEmulation(page)
+          if (schemeChanged) {
+            await Promise.all(this.pages().map(p => p.emulateMedia({ colorScheme: this.deviceOf(p).scheme ?? this.systemScheme }).catch(() => {})))
+          }
+          // 主题 / 休眠只改对应属性，不能重置所有标签视口并重启每一条画面流。
+          if (streamChanged) await this.restartStreams()
+          else if (deviceChanged) await this.restartScreencastFor(page)
           this.pushState()
           if (reload) await this.reload(tab)
         })
-        break
+        return { display: applied }
+      }
       case 'liveDevices':
         return { images: await this.devicePreview.sample(this.browser!, page.url()) }
       case 'devices':
