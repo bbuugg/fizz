@@ -186,7 +186,13 @@ export function serverPluginRoots(): Array<PluginRoot<StandardPluginSource>> {
 let snapshot: { key: string; expires: number; plugins: Promise<PluginDescriptor[]> } | undefined
 const revisions = new WeakMap<PluginDescriptor, Promise<string>>()
 
-export function invalidatePluginRegistry(): void { snapshot = undefined }
+let registryGeneration = 0
+/** 显式生命周期变更才推进代号；列表刷新和缓存过期不使在途调用失效。 */
+export function pluginRegistryGeneration(): number { return registryGeneration }
+export function invalidatePluginRegistry(): void {
+  registryGeneration++
+  snapshot = undefined
+}
 
 /** 描述符只属于一代目录快照，按需计算服务端指纹并合并并发读取。 */
 export function serverRevision(item: PluginDescriptor): Promise<string> {

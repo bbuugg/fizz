@@ -52,6 +52,20 @@ describe('本地会话首次持久化', () => {
     expect(await (await post({ id })).json()).toMatchObject({ id, recoveryVersion: expect.any(String), mcpServerIds: ['old'] })
     expect(mocks.saveConversation).toHaveBeenCalledOnce()
   })
+  it('丢回包后切换内置模型仍找回原空会话，由条件 PATCH 对账而不直接覆盖', async () => {
+    const original = { id, workspaceId: 'w', backend: 'builtin', configId: 'cfg-a', modelId: 'a', messages: [] }
+    mocks.getConversation.mockReturnValue(original)
+    const response = await post({ id, backend: 'builtin', configId: 'cfg-b', modelId: 'b' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ ...original, recoveryVersion: expect.any(String) })
+    expect(mocks.saveConversation).not.toHaveBeenCalled()
+  })
+  it('ACP 切换模型可找回，但不能把导入的外部会话绑定到另一个 session', async () => {
+    mocks.getConversation.mockReturnValue({ id, workspaceId: 'w', backend: 'acp', configId: 'agent', modelId: 'a', acpSessionId: 'external', messages: [] })
+    expect((await post({ id, backend: 'acp', configId: 'agent', modelId: 'b' })).status).toBe(200)
+    expect((await post({ id, backend: 'acp', configId: 'agent', modelId: 'b', acpSessionId: 'other' })).status).toBe(409)
+    expect(mocks.createAcpSession).not.toHaveBeenCalled()
+  })
   it('跨项目或已有消息时不覆盖会话', async () => {
     mocks.getConversation.mockReturnValue({ id, workspaceId: 'other', messages: [] })
     expect((await post({ id })).status).toBe(409)

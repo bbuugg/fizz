@@ -1,4 +1,5 @@
 /** 首发与插件命令共用的持久化边界。落库与显示分开：消息准备期间仍显示原输入框。 */
+import { t } from '@fizz/i18n'
 import { markNewConversation } from '@fizz/agent-kit/features/chat/conversation-tab-handoff'
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store'
 import { saveActiveConversationId, saveActiveWorkspaceId } from '../storage'
@@ -14,7 +15,7 @@ export function createSessionPersistence({ get, set, resolveConvId }: ConvCore):
     if (!api || !source) return null
     // 已经落库但还未绑定时，原操作可能仍在等待 ACP 或插件 RPC，不能重复提交。
     if (source.persistence !== 'local') {
-      state.setError('正在创建会话，请稍候…')
+      state.setError(t('正在创建会话，请稍候…'))
       return null
     }
     const sourceConversationId = resolveConvId(undefined)

@@ -41,9 +41,13 @@ function withSoftTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> 
   });
 }
 
-/** 幂等 POST 不写入第二次请求的配置；只补空会话的差异，不重设模型或 ACP 绑定。 */
+/** 幂等 POST 不写入第二次请求的配置；模型与其他选择统一通过条件 PATCH 对账。 */
 function retrySettings(saved: ConversationTargetInput, wanted: ConversationTargetInput): ConversationTargetInput {
   const patch: ConversationTargetInput = {};
+  if (saved.configId !== wanted.configId || saved.modelId !== wanted.modelId) {
+    patch.configId = wanted.configId ?? null;
+    patch.modelId = wanted.modelId ?? null;
+  }
   const ids = wanted.mcpServerIds ?? [];
   if (ids.length !== (saved.mcpServerIds?.length ?? 0) || ids.some((id, i) => id !== saved.mcpServerIds?.[i])) {
     patch.mcpServerIds = ids;
@@ -252,7 +256,7 @@ export function createConversationManageActions(
         // 下发期间发生的编辑当作已经发送。ACP 每次只发一项，避免发送过期的后续选项。
         let applied = sourceDraft;
         let appliedAcp: Partial<DraftAcpState> = {};
-        let binding = { backend: created.backend, configId: created.configId, modelId: created.modelId };
+        let binding = { backend: createdWithSettings.backend, configId: createdWithSettings.configId, modelId: createdWithSettings.modelId };
         for (;;) {
           if (get().getApi() !== api) return settle(null);
           const latest = draftTabKey ? localSessionOf(get(), draftTabKey) : undefined;

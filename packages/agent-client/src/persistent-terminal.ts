@@ -28,6 +28,8 @@ export function connectTerminal(o: PersistentOptions, open: (path: string) => Wo
   const progress = new Set<(event: SshConnectProgress) => void>()
   const initial: (string | Uint8Array)[] = []
   let { conversationId, cols, rows, resume } = o
+  // 是否允许暂存取决于本次是否新建，不能被 snapshot 对下次连接的 resume 标记改变。
+  const initiallyCreating = !o.resume
   let firstConnection = true
   let shellReady = !o.sshHostId
   let controlKnown = false
@@ -139,7 +141,7 @@ export function connectTerminal(o: PersistentOptions, open: (path: string) => Wo
     write(chunk) {
       if (closed) return
       if (writable && shellReady) input(chunk)
-      else if (!overflowed && firstConnection && (writable || (!controlKnown && !resume))) {
+      else if (!overflowed && firstConnection && (writable || (!controlKnown && initiallyCreating))) {
         // 整段拒绝超限输入，避免只执行粘贴命令的前半段。
         if (queuedSize + chunk.length > 64 * 1024 || initial.length >= 1024) {
           clearInitial()

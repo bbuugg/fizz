@@ -39,7 +39,7 @@ import {
 import { loadPluginDescriptor, withDeadline, pluginBreaker, stopPluginProcesses } from '@fizz/plugin/loader'
 import { domain, emitServerEvent } from './state'
 import { createPluginDiagnostics } from './plugin-diagnostics'
-import { discoverServerPlugins, invalidatePluginRegistry, pluginDataDir, serverRevision, withRuntimeConfig } from './plugin-roots'
+import { discoverServerPlugins, invalidatePluginRegistry, pluginDataDir, pluginRegistryGeneration, serverRevision, withRuntimeConfig } from './plugin-roots'
 import { pluginMountBlocked, PluginLifecycle } from './plugin-lifecycle'
 import { createHostSessionsBridge } from './plugin-sessions-bridge'
 import { cancelPluginTasks, createPluginTasksService } from './plugin-tasks'
@@ -269,13 +269,21 @@ async function mountRuntime(
  */
 export async function getPluginRuntime(descriptor: PluginDescriptor): Promise<PluginRuntime> {
   const id = descriptor.id
-  const available = () => !stopping.has(id) && !pluginMountBlocked(id)
+  const generation = pluginRegistryGeneration()
+  const available = () => !stopping.has(id) && !pluginMountBlocked(id) && pluginRegistryGeneration() === generation
   if (!available()) throw new Error('插件正在变更，请稍后重试')
   // 长驻 provider 可能还持有旧描述符；以当前注册中心的启用状态和版本为准。
   const current = (await discoverServerPlugins()).find(item => item.id === id && item.enabled)
   if (!current) throw new Error('插件已停用或卸载')
   const fingerprint = await pluginRuntimeFingerprint(current)
-  if (!(await discoverServerPlugins()).includes(current) || !available()) throw new Error('插件配置已变更，请重试')
+  const latest = (await discoverServerPlugins()).find(item => item.id === id && item.enabled)
+  // 刷新清单会重建描述符，不能用引用相等判断插件是否变化。
+  // 显式失效代号防止停用再启用的 ABA；源码 / 设置指纹防止换代期间加载旧配置。
+  if (!latest || latest.dir !== current.dir || latest.file !== current.file ||
+      JSON.stringify(latest.config) !== JSON.stringify(current.config) ||
+      await pluginRuntimeFingerprint(latest) !== fingerprint || !available()) {
+    throw new Error('插件配置已变更，请重试')
+  }
 
   const runtime = await lifecycle.ensure(id, fingerprint, () => mountRuntime(current, fingerprint), disposeRuntime,
     entry => available() && !entry.fork.ctx.disposed)

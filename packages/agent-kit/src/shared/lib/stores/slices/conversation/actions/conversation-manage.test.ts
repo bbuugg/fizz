@@ -192,6 +192,39 @@ describe('newConversation：创建响应与会话清单同步', () => {
   })
 })
 
+describe('newConversation：丢回包恢复', () => {
+  // 防回归：创建已落库但响应丢失，用户换模型后仍用原 UUID，通过版本检查完成对账。
+  it('首次失败后切换模型，恢复原 ID 并在绑定前同步新目标', async () => {
+    const { state, api, draftOf, newConversation } = makeStore(BUILTIN_TARGET)
+    api.createConversation.mockRejectedValueOnce(new Error('network'))
+    expect(await newConversation(LOCAL_WS.id, undefined, BUILTIN_TARGET)).toBeNull()
+    const wanted = { ...BUILTIN_TARGET, configId: 'cfg-b', modelId: 'model-b' }
+    draftOf().chatTarget = wanted
+    api.createConversation.mockResolvedValueOnce({
+      ...BUILTIN_TARGET, id: 'session', workspaceId: LOCAL_WS.id, recoveryVersion: 'version-a',
+    } as unknown as Awaited<ReturnType<typeof api.createConversation>>)
+    expect(await newConversation(LOCAL_WS.id, undefined, wanted)).toBe('session')
+    expect(api.createConversation.mock.calls.map(args => (args as unknown as [{ id: string }])[0].id)).toEqual(['session', 'session'])
+    expect(api.setConversationTarget).toHaveBeenCalledWith('session', {
+      configId: 'cfg-b', modelId: 'model-b',
+    }, 'version-a')
+    expect(state.conversations).toEqual([expect.objectContaining(wanted)])
+  })
+
+  it('恢复对账冲突时保留本地选择和原 UUID，下次可以继续重试', async () => {
+    const { state, api, draftOf, newConversation } = makeStore(BUILTIN_TARGET)
+    api.createConversation.mockResolvedValue({
+      ...BUILTIN_TARGET, modelId: 'old', id: 'session', workspaceId: LOCAL_WS.id, recoveryVersion: 'version-a',
+    } as unknown as Awaited<ReturnType<typeof api.createConversation>>)
+    api.setConversationTarget.mockRejectedValueOnce(new Error('conflict'))
+    expect(await newConversation(LOCAL_WS.id, undefined, BUILTIN_TARGET)).toBeNull()
+    expect(draftOf().chatTarget).toEqual(BUILTIN_TARGET)
+    expect(state.conversations).toEqual([])
+    expect(await newConversation(LOCAL_WS.id, undefined, BUILTIN_TARGET)).toBe('session')
+    expect(api.setConversationTarget).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('newConversation：ACP 的 MCP 选择', () => {
   it('将草稿 MCP 选择提交并保留到新会话，即使服务端没有回显', async () => {
     const { state, api, draftOf, newConversation } = makeStore(ACP_TARGET)

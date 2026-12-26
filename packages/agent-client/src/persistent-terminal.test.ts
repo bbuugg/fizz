@@ -61,6 +61,32 @@ describe('会话终端重连', () => {
     t.process.detach?.()
   })
 
+  it.each([undefined, 'h'])('新建终端快照到控制确认之间的输入按序保留（SSH=%s）', (sshHostId) => {
+    vi.useFakeTimers()
+    const t = setup(sshHostId)
+    t.process.write('before')
+    t.frame({ type: 'snapshot', screen: '', cols: 80, rows: 24 })
+    t.process.write('between')
+    t.frame({ type: 'control', writable: true, clients: 1 })
+    t.frame({ type: 'progress', stage: 'ready' })
+    expect(t.send.mock.calls.map(([s]) => JSON.parse(s)).filter(m => m.type === 'input').map(m => m.data))
+      .toEqual(['before', 'between'])
+    t.process.detach?.()
+  })
+
+  it('恢复连接在控制确认前不缓存按键，首次旁观连接也丢弃候选输入', () => {
+    vi.useFakeTimers()
+    for (const resume of [true, false]) {
+      const t = setup(undefined, { resume })
+      t.frame({ type: 'snapshot', screen: '', cols: 80, rows: 24 })
+      t.process.write('discard')
+      if (!resume) t.frame({ type: 'control', writable: false, clients: 2 })
+      t.frame({ type: 'control', writable: true, clients: 1 })
+      expect(t.send.mock.calls.map(([s]) => JSON.parse(s)).filter(m => m.type === 'input')).toEqual([])
+      t.process.detach?.()
+    }
+  })
+
   it('本机自动命令和启动参数只随新建请求发送，断线重试和刷新恢复都不携带', () => {
     vi.useFakeTimers()
     const startup = { autoCommand: 'echo start', args: ['-l'] }

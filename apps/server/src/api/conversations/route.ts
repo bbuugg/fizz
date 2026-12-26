@@ -51,10 +51,11 @@ export async function POST(request: Request) {
   if (pending) await pending
   const existing = domain.getConversation(id)
   if (existing) {
-    // 只允许找回丢失响应的同目标空会话。绝不走 saveConversation 覆写已有历史。
+    // 只找回同工作区、同后端（ACP 还需同 Agent）的空会话，不直接写入重试请求的选择。
+    // 模型可以在丢回包后改变，由客户端用 recoveryVersion 做条件 PATCH。
     if (existing.workspaceId !== input.workspaceId || existing.messages.length || input.messages?.length ||
         (existing.backend ?? 'builtin') !== (input.backend ?? 'builtin') ||
-        existing.configId !== input.configId || existing.modelId !== input.modelId ||
+        (existing.backend === 'acp' && existing.configId !== input.configId) ||
         (input.acpSessionId && existing.acpSessionId !== input.acpSessionId)) {
       return jsonError(409, '会话 ID 已被使用')
     }
