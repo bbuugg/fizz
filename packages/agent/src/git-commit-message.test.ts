@@ -18,6 +18,12 @@ describe('generateGitCommitMessage', () => {
     generateText.mockResolvedValueOnce(result)
     await expect(generateGitCommitMessage(input)).rejects.toThrow('模型未返回')
   })
+  it('不把 Markdown 章节名或说明当作提交标题，只恢复唯一明确的提交行', () => {
+    expect(cleanCommitSubject('## Context\n调整点名菜单\n## Commit\n```text\nfix(chat): 搜索时隐藏分类\n```')).toBe('fix(chat): 搜索时隐藏分类')
+    expect(() => cleanCommitSubject('## Context\n调整点名菜单')).toThrow('模型未返回')
+    expect(() => cleanCommitSubject('## Context\nfix: A\nfeat: B')).toThrow('模型未返回')
+    expect(cleanCommitSubject('#123 修复点名菜单')).toBe('#123 修复点名菜单')
+  })
   it('cleanCommitSubject 供 ACP 路径复用同一套清洗与校验', () => {
     expect(cleanCommitSubject('```text\nfix: 修复生成提交信息\nbody\n```')).toBe('fix: 修复生成提交信息')
     expect(cleanCommitSubject('提交信息：feat: support acp')).toBe('feat: support acp')

@@ -15,10 +15,18 @@ export function commitSubjectInstructions(language: AppLanguage): string {
 
 /** 清洗模型 / 外部 agent 输出为单行提交标题（剥离思考、围栏、首行与引号前缀并做长度校验）。 */
 export function cleanCommitSubject(raw: string): string {
-  const subject = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
-    .replace(/^```[^\n]*\n/, '').split(/\r?\n/, 1)[0].trim()
+  const lines = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+    .replace(/^```[^\n]*\n/, '').split(/\r?\n/)
+  let subject = lines[0].trim()
     .replace(/^(?:commit message|提交信息|提交消息)\s*[:：]\s*/i, '')
     .replace(/^([`"'])(.+)\1$|^“(.+)”$/, '$2$3').trim()
+  // 章节标题后可能是解释或多个候选，不能直接取下一行。
+  if (/^#{1,6}(?:\s|$)/.test(subject)) {
+    const candidates = lines.slice(1).map(line => line.trim()).filter(line =>
+      /^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([^)]+\))?!?:\s+\S/i.test(line)
+    )
+    subject = candidates.length === 1 ? candidates[0] : ''
+  }
   if (!subject || subject.length > 200 || /^(?:```|<think>)/i.test(subject)) {
     throw new Error('模型未返回可用的提交信息')
   }

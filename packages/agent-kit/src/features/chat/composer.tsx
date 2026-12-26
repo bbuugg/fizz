@@ -428,13 +428,14 @@ export function Composer({
     ? mentionReply : undefined
   const typesOnly = mentionQuery === ''
   const mentionResult = typesOnly ? { entries: [] } : reply?.query === mentionQuery ? reply?.result : undefined
-  const mentionVisible = shouldShowMentionList(mentionQuery, mentionResult, reply?.result)
   const mentionPending = mentionQuery !== null && mentionResult === undefined
   const searchingAt = mentionPending ? mentionRange?.from : undefined
   const searchingAtRef = useRef<number | undefined>(undefined)
   const mentionFilter = parseMentionQuery(mentionQuery ?? '').kind
   const previous = reply && parseMentionQuery(reply.query).kind === mentionFilter ? reply.result : undefined
   const panelResult = mentionPanelResult(mentionResult, previous)
+  const mentionVisible = shouldShowMentionList(mentionQuery, mentionResult, previous) &&
+    (typesOnly || !!mentionFilter || panelResult !== undefined)
   const mentionHits = mentionResult?.entries ?? []
   const retryMention = () => {
     setMentionReply(undefined)
@@ -697,18 +698,17 @@ export function Composer({
         if (mentionResult === null) retryMention()
         return true
       }
-      if (mentionResult !== undefined && (!mentionFilter || mentionHits.length > 0)) {
+      if (mentionResult !== undefined && (typesOnly || mentionHits.length > 0)) {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
-          // 从第一项向上可以直达固定类型栏，不必穿过整页搜索结果。
-          const count = mentionHits.length + (mentionFilter ? 0 : mentionKinds.length)
+          const count = typesOnly ? mentionKinds.length : mentionHits.length
           setMentionIndex(index => index < 0 ? (step > 0 ? 0 : count - 1) : (index + step + count) % count)
           return true
         }
         if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
           event.preventDefault()
-          const hit = mentionHits[mentionIndex] ?? (!mentionFilter && mentionKinds[mentionIndex - mentionHits.length])
+          const hit = typesOnly ? mentionKinds[mentionIndex] : mentionHits[mentionIndex]
           if (hit) pickMention(hit)
           return true
         }
@@ -1384,6 +1384,7 @@ export function Composer({
           </div>
           ) : mentionVisible && (
             <FileMentionList
+              typesOnly={typesOnly}
               result={panelResult}
               filter={mentionFilter}
               onFilter={pickMention}

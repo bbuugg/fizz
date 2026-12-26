@@ -145,6 +145,7 @@ export const useFileMentions = useMentions
  * 输入框先失焦，Composer 那边「失焦即收起浮层」的守卫会把列表摘掉，点击落到空处。
  */
 export function FileMentionList({
+  typesOnly,
   result,
   filter,
   onFilter,
@@ -154,6 +155,7 @@ export function FileMentionList({
   onPick,
   onHover
 }: {
+  typesOnly: boolean
   /** null 请求失败。 */
   result: MentionSearchResult | null | undefined
   filter?: MentionKind
@@ -252,10 +254,9 @@ export function FileMentionList({
         </p>
       )}
     </div>}
-    {!filter && <div className={cn('mx-1 grid shrink-0 grid-cols-3 py-1 sm:grid-cols-1', result !== undefined && 'border-t border-border')}>
-      {mentionKinds.map((kind, offset) => {
+    {typesOnly && <div className="mx-1 grid shrink-0 grid-cols-3 py-1 sm:grid-cols-1">
+      {mentionKinds.map((kind, index) => {
         const Icon = icons[kind]
-        const index = (hits?.length ?? 0) + offset
         return (
           <button
             key={kind}
