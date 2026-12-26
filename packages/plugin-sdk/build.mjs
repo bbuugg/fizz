@@ -27,7 +27,7 @@ for (const pkg of ['ui', 'plugin', 'contracts']) {
   for (const file of readdirSync(out, { recursive: true })) {
     if (!file.endsWith('.d.ts')) continue
     const path = join(out, file)
-    if (file.endsWith('.test.d.ts') || (pkg === 'contracts' && !['types', 'workspace', 'browser', 'agent-trace', 'plugin-task'].includes(file.slice(0, -5)))) {
+    if (file.endsWith('.test.d.ts') || (pkg === 'contracts' && !['types', 'workspace', 'browser', 'agent-trace', 'plugin-task', 'plugin-palette'].includes(file.slice(0, -5)))) {
       rmSync(path)
       continue
     }
@@ -37,7 +37,7 @@ for (const pkg of ['ui', 'plugin', 'contracts']) {
     write(path, text)
   }
 }
-write('dist/contracts/index.d.ts', "export * from './agent-trace'\nexport * from './plugin-task'\n")
+write('dist/contracts/index.d.ts', "export * from './agent-trace'\nexport * from './plugin-task'\nexport * from './plugin-palette'\n")
 
 // 只提取独立的公开接口，不携带宿主运行时和跨包依赖。
 function declaration(file, name) {

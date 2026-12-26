@@ -14,6 +14,7 @@ import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
 import { retainPluginClients } from '@fizz/agent-kit/features/plugins/plugin-client'
 import { setEnabledPluginIds } from './plugin-enabled'
 import { setPluginCommands, subscribePluginCommands, getPluginCommands } from './plugin-commands'
+import { setPluginPaletteProviders } from './plugin-palette'
 import { setFileOpeners } from './file-openers'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
@@ -116,6 +117,7 @@ export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
         (result?.pluginClients ?? []).map((entry) => [entry.pluginId, entry.rev] as const)
       )
       setPluginCommands(result?.commands ?? [])
+      setPluginPaletteProviders(result?.palette ?? [])
       setEnabledPluginIds(result?.enabledPluginIds)
       setFileOpeners(result?.fileOpeners)
       /*

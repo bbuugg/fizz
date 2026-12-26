@@ -3123,6 +3123,8 @@ export interface PluginSurfacesResult {
   fileOpeners?: PluginFileOpenerView[];
   /** 当前已启用插件贡献的斜线命令（可选以兼容旧服务端响应） */
   commands?: PluginCommandView[];
+  /** 命令面板数据源，独立于斜线命令。 */
+  palette?: import('./plugin-palette').PluginPaletteProviderView[];
   /** 当前全部已启用插件的 id（含无前端界面的插件，供斜线命令等判断插件可用性） */
   enabledPluginIds?: string[];
   /** 所有带前端 bundle 的已启用插件（供工具渲染扩展按 toolPluginId 加载模块） */

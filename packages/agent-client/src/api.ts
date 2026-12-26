@@ -2384,6 +2384,8 @@ export function createApi(
      * 也不想让它直接摸到 `/api/*` 的其它能力。体积上限 256KB，超时 60s。
      */
     pluginRpc: (input: {
+      /** 启用命令面板查询校验与 5s 截止（不会改变普通 RPC 行为）。 */
+      paletteSearch?: boolean;
       pluginId: string;
       method: string;
       payload?: unknown;

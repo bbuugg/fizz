@@ -15,6 +15,7 @@
  * 加载：用 jiti **直接跑 TS/JS 源码**（`moduleCache:false`，缓存由本模块自己管），
  * 入口归一化成 Core 的 `Plugin`（默认导出：函数 / 类 / `{ apply }` 对象）。
  */
+import { parsePluginPalette } from '@fizz/contracts'
 import { promises as fs } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
@@ -147,7 +148,7 @@ function parseClientManifest(raw: unknown): {
   }
   const record = raw as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity' && key !== 'fileOpeners' && key !== 'commands') {
+    if (key !== 'entry' && key !== 'surfaces' && key !== 'activity' && key !== 'fileOpeners' && key !== 'commands' && key !== 'palette') {
       throw new Error(`client 里有未知字段「${key}」`)
     }
   }
@@ -310,6 +311,7 @@ function parseClientManifest(raw: unknown): {
   }
   const fileOpeners = parseFileOpeners(record.fileOpeners, surfaces)
   const commands = parseCommands(record.commands)
+  const palette = parsePluginPalette(record.palette, surfaces)
   if ((surfaces.length || activity || fileOpeners.length) && !clientEntry) {
     throw new Error('client.entry 不合法：声明了界面 / 活动栏 / 文件打开器时必须给 .js / .mjs 相对路径')
   }
@@ -319,7 +321,8 @@ function parseClientManifest(raw: unknown): {
       ...(surfaces.length ? { surfaces } : {}),
       ...(activity ? { activity } : {}),
       ...(fileOpeners.length ? { fileOpeners } : {}),
-      ...(commands.length ? { commands } : {})
+      ...(commands.length ? { commands } : {}),
+      ...(palette.length ? { palette } : {})
     },
     ...(clientEntry ? { clientEntry } : {})
   }

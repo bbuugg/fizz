@@ -9,6 +9,8 @@
  * RPC 走 `plugin-runtime.ts` 的长驻运行时（跨调用保留连接 / 缓存，指纹变化自动重建）；
  * 界面清单完全来自静态 manifest，不加载插件模块、不执行 apply。
  */
+import { createHash } from 'node:crypto'
+import { parsePaletteQuery, parsePaletteResult, type PluginPaletteProviderView } from '@fizz/contracts'
 import type { PluginClientEntryView, PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/contracts/agent-api'
 import {
   clientBundleRev,
@@ -34,6 +36,8 @@ export async function invokePluginRpc(opts: {
   method: string
   payload?: unknown
   workspaceId?: string
+  /** 命令面板只读查询：方法必须在 manifest 声明，宿主强制 5s 截止。 */
+  paletteSearch?: boolean
 }): Promise<{ ok: true; data: unknown } | { ok: false; status: 404 | 400; error: string }> {
   try {
     const workspace = opts.workspaceId ? domain.getWorkspace(opts.workspaceId) : undefined
@@ -52,6 +56,12 @@ export async function invokePluginRpc(opts: {
         await invalidatePluginRuntime(opts.pluginId)
         return { ok: false, status: 404, error: `插件「${descriptor.name}」已停用，先在设置里开启它` }
       }
+      let paletteQuery: ReturnType<typeof parsePaletteQuery> | undefined
+      if (opts.paletteSearch) {
+        paletteQuery = parsePaletteQuery(opts.payload)
+        const provider = descriptor.manifest.client?.palette?.find(p => p.id === paletteQuery!.providerId)
+        if (!provider?.rpc || provider.rpc !== opts.method) throw new Error('palette：未声明的搜索方法')
+      }
       const runtime = await getPluginRuntime(descriptor)
       if (!runtime.rpc.methods().length) {
         return {
@@ -61,7 +71,8 @@ export async function invokePluginRpc(opts: {
         }
       }
       const controller = new AbortController()
-      const timeoutMs = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
+      const configuredTimeout = runtime.rpc.timeoutMsOf(opts.method) ?? agentPrefs().pluginRpcTimeoutMs
+      const timeoutMs = opts.paletteSearch ? Math.min(configuredTimeout || 5000, 5000) : configuredTimeout
       const data = await trackPluginRpc(runtime, opts.method, () => runWithTimeout(
         'rpc',
         Promise.resolve(
@@ -74,7 +85,7 @@ export async function invokePluginRpc(opts: {
         timeoutMs,
         () => controller.abort()
       ))
-      return { ok: true, data: data ?? null }
+      return { ok: true, data: paletteQuery ? parsePaletteResult(data, paletteQuery, descriptor.manifest.client?.surfaces ?? []) : data ?? null }
     })
   } catch (err) {
     return { ok: false, status: 400, error: err instanceof Error ? err.message : String(err) }
@@ -115,7 +126,7 @@ async function runWithTimeout<T>(
  * 只列**已启用**的（停用的插件不该出现在界面清单里）。
  * 单个插件加载失败只进 `errors`，不影响其它插件 —— 界面清单挂掉比它慢更糟。
  */
-export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; errors: string[]; enabledPluginIds: string[]; pluginClients: PluginClientEntryView[] }> {
+export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; palette: PluginPaletteProviderView[]; errors: string[]; enabledPluginIds: string[]; pluginClients: PluginClientEntryView[] }> {
   const all = await discoverServerPlugins()
   // 新安装的插件排前面：侧栏 / 手机插件页按安装时间倒序展示
   const enabled = withRuntimeConfig(sortPluginCandidates(all.filter((p) => p.enabled)))
@@ -123,17 +134,19 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
   const surfaces: PluginSurfaceView[] = []
   const fileOpeners: PluginFileOpenerView[] = []
   const commands: PluginCommandView[] = []
+  const palette: PluginPaletteProviderView[] = []
   const errors: string[] = []
   const pluginClients: PluginClientEntryView[] = []
 
   for (const item of enabled) {
     const clientSurfaces = item.manifest.client?.surfaces ?? []
     const clientCommands = item.manifest.client?.commands ?? []
+    const clientPalette = item.manifest.client?.palette ?? []
     const clientRev = item.clientFile ? await clientBundleRev(item.clientFile) : undefined
     // 任何带前端 bundle 的插件都进 pluginClients：可能只有工具渲染扩展、没有面 / 命令
     if (clientRev) pluginClients.push({ pluginId: item.id, rev: clientRev })
     // 没有前端面也没有命令的插件不占界面清单，不必为了它跑一遍 apply
-    if (!clientSurfaces.length && !clientCommands.length) continue
+    if (!clientSurfaces.length && !clientCommands.length && !clientPalette.length) continue
     if (clientSurfaces.length && !clientRev) {
       errors.push(`${item.name}：plugin.json 声明了 client.surfaces，但 client.entry 文件不存在`)
       continue
@@ -179,6 +192,10 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
           order: typeof decl.order === 'number' ? decl.order : 0,
           clientRev: clientRev ?? ''
         })
+      }
+      for (const decl of clientPalette) {
+        palette.push({ ...decl, ...(decl.icon ?? pluginIcon ? { icon: decl.icon ?? pluginIcon } : {}), pluginId: item.id, pluginName, revision: `${item.manifest.version}:${clientRev ?? ''}:${createHash('sha256').update(JSON.stringify(decl)).digest('hex')}`,
+          ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {}) })
       }
       for (const decl of clientCommands) {
         commands.push({
@@ -237,6 +254,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
     surfaces,
     fileOpeners,
     commands,
+    palette,
     errors,
     enabledPluginIds: enabled.map((item) => item.id),
     pluginClients

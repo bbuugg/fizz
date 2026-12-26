@@ -4,6 +4,14 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '搜索当前模块及其下级命令': 'Search this module and its descendants',
+  '搜索当前模块…': 'Search this module…',
+  '此数据源暂不可用，其他结果不受影响': 'This source is temporarily unavailable. Other results are unaffected.',
+  '该命令模块已停用或移除': 'This command module has been disabled or removed',
+  '只读模式下不能执行此命令': 'This command cannot run in read-only mode',
+  '执行插件命令': 'Run plugin command',
+  '当前上下文已变化，请重新执行命令': 'The current context has changed. Run the command again.',
+  '命令已执行': 'Command completed',
   '打开方式': 'Open with',
   '打开方式…': 'Open with…',
   '默认打开方式': 'Default file openers',

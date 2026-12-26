@@ -3,6 +3,7 @@
  */
 import type { Context } from './context'
 import type { UiSettingItem } from './services/ui'
+export type { PaletteAction, PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from '@fizz/contracts'
 
 /** 清理函数：`ctx.effect()` / `ctx.plugin()` 的返回值都长这样；可异步 */
 export type Dispose = () => void | Promise<void>
@@ -174,7 +175,9 @@ export interface PluginCommandDeclaration {
 }
 
 export interface PluginClientManifest {
-  /** bundle 相对路径（目录内，如 `client.js`；必须以 `.js` 结尾）。只有 `commands` 时可省 */
+  /** 命令面板数据源（与聊天 /命令独立）；不需要前端 bundle 也可声明。 */
+  palette?: import('@fizz/contracts').PluginPaletteDeclaration[]
+  /** bundle 相对路径（目录内，如 `client.js`；必须以 `.js` 结尾）。只有 `commands` / `palette` 时可省 */
   entry?: string
   /** 这个插件要占的界面 */
   surfaces?: PluginStaticSurface[]
@@ -197,7 +200,8 @@ export interface PluginClientManifest {
  *
  * key 是固定点路径：`name`、`description`、`surface.<id>.title`、`activity.title`、
  * `settings.<id>.title`、`settings.<id>.description`、`settings.<id>.section`、
- * `settings.<id>.actionLabel`、`settings.<id>.options.<value>`；`zh` 可省（缺省用清单原字段）。
+ * `settings.<id>.actionLabel`、`settings.<id>.options.<value>`、`palette.<id>.title` / `.description`、
+ * `palette.<id>.item.<用 / 连接的完整路径>.title` / `.description`；`zh` 可省（缺省用清单原字段）。
  * 运行时插件界面文案不放这里，放插件源码 `locales/*.ts`（经 `ctx.i18n.t` 使用）。
  */
 export type PluginManifestI18n = Partial<Record<'zh' | 'en', Record<string, string>>>

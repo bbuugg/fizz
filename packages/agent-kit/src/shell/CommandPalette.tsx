@@ -26,6 +26,18 @@
  * 面板高度**跟随内容**（不写死 `h-*`）：命令少就是一块矮面板，多了由列表的
  * `max-h` 封顶后自己滚，二级切换同理 —— 只有功能与列表内容变化，外壳不变形。
  */
+import { defaultFilter } from 'cmdk'
+import { toast } from 'sonner'
+import { getLanguage } from '@fizz/i18n'
+import type { PaletteResultItem, PluginPaletteProviderView } from '@fizz/contracts'
+import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { openRunScriptDialog } from '@fizz/agent-kit/shared/lib/script-run'
+import { getPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import { getPluginPaletteProviders, usePluginPaletteProviders, paletteProviderKey } from '@fizz/agent-kit/shared/lib/plugin-palette'
+import { localizePaletteProvider, pluginPaletteProvider } from '@fizz/agent-kit/shared/lib/palette-plugin-provider'
+import { hostSearchProvider, scriptSearchProvider } from '@fizz/agent-kit/shared/lib/palette-builtin-providers'
+import { paletteItemKey, type PaletteProvider, type PaletteResultCache } from '@fizz/agent-kit/shared/lib/palette-data'
+import { PaletteProviderResults } from './PaletteProviderResults'
 import {
   ADD_DIR_ACTION,
   ADD_REMOTE_ACTION,
@@ -44,7 +56,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatShortcut } from '@fizz/agent-kit/shared/lib/shortcuts'
-import { openFilesTab, openLogsTab, openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openFilesTab, openLogsTab, openTunnelTab, openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import type { HostConfig } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import {
@@ -74,7 +86,7 @@ import {
   Settings,
   Sun
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CommandPaletteEntry } from '@fizz/agent-kit/shared/lib/command-palette'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { CommandPaletteSearch } from './CommandPaletteSearch'
@@ -84,11 +96,12 @@ import { CommandPaletteSearch } from './CommandPaletteSearch'
  *
  * 第 0 项恒为 `root`（命令列表）；下次打开时按 `initialPage` 复位。
  */
-type PalettePage =
+type PalettePage = (
   | { kind: 'root' }
   | { kind: 'new-workspace' }
   | { kind: 'hosts' }
   | { kind: 'scripts' }
+  | { kind: 'provider'; providerKey: string; path: string[]; title: string }
   | { kind: 'search-sessions' }
   /**
    * 目录页。`onPick` 是「选中目录之后干什么」，由压栈的那条命令给
@@ -112,6 +125,7 @@ type PalettePage =
       source: DirPickerSource
       onPick: (path: string) => void
     }
+) & { saved?: { query: string; selection: string; scrollTop: number } }
 
 const ROOT_PAGE: PalettePage = { kind: 'root' }
 
@@ -211,10 +225,23 @@ export function CommandPalette({
   /**
    * 根级输入框里**已经敲的词**。
    *
-   * 只服务一件事：「搜索会话」那一行换成「在所有会话中搜索『xx』」，并把词带进二级视图。
-   * 根级清单的过滤仍然交给 cmdk，这里不参与任何过滤逻辑 —— 所以它晚一拍更新也无所谓。
+   * 同时驱动内置命令的本地过滤、Provider 聚合搜索，以及「搜索会话」的带词跳转。
+   * 搜索词与 cmdk 的当前选中 value 必须分开，否则按方向键会把搜索词改成命令 ID。
    */
   const [rootQuery, setRootQuery] = useState('')
+  const [selection, setSelection] = useState('')
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const pendingRestore = useRef<PalettePage['saved']>(undefined)
+  const resultCache = useRef<PaletteResultCache>(new Map())
+  const registeredProviders = usePluginPaletteProviders()
+  const locale = getLanguage() === 'en' ? 'en' : 'zh'
+  const localizedProviders = useMemo(() => registeredProviders.map(p => localizePaletteProvider(p, locale)), [registeredProviders, locale])
+  const confirm = useConfirm()
+  const appRef = useRef(app)
+  appRef.current = app
+  const executing = useRef(new Set<string>())
+  const disposed = useRef(false)
+  useEffect(() => { disposed.current = false; return () => { disposed.current = true } }, [])
 
   /**
    * 每次「从关到开」都把栈与输入现场复位（宿主若按 `key` 重挂组件，这一步天然不会跑）。
@@ -230,26 +257,36 @@ export function CommandPalette({
       )
       setKeyword('')
       setRootQuery('')
+      setSelection('')
+      pendingRestore.current = undefined
+      resultCache.current.clear()
     }
     wasOpen.current = open
   }, [open, initialPage])
 
   /** 进下一级。每页都从空词开始：上一页的词留着也没处显示，还会把新页筛空 */
   const push = (next: PalettePage): void => {
+    const saved = { query: page.kind === 'root' ? rootQuery : keyword, selection, scrollTop: listRef.current?.scrollTop ?? 0 }
+    pendingRestore.current = undefined
     setKeyword('')
-    setStack((prev) => [...prev, next])
+    setSelection('')
+    setStack(prev => [...prev.slice(0, -1), { ...prev[prev.length - 1]!, saved }, next])
   }
 
   /**
    * 回上一级。已经在根级就什么都不做（根级的「返回」= 关面板，归 Esc / 点外面）。
    *
-   * 退到根级时顺手清 `rootQuery`：根级输入框会重新挂载成空的，不清的话「搜索会话」那一行
-   * 还留着上一轮的词（`value` 里带着它，点进去就莫名其妙带词搜）。
+   * 返回时恢复上一页的搜索词、选中项和滚动位置，不把多级导航当成重新打开面板。
    */
   const pop = (): void => {
-    setKeyword('')
-    if (stack.length <= 2) setRootQuery('')
-    setStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev))
+    if (stack.length <= 1) return
+    const previous = stack[stack.length - 2]!
+    const saved = previous.saved ?? { query: '', selection: '', scrollTop: 0 }
+    pendingRestore.current = saved
+    setKeyword(previous.kind === 'root' ? '' : saved.query)
+    setRootQuery(previous.kind === 'root' ? saved.query : rootQuery)
+    setSelection(saved.selection)
+    setStack(prev => prev.slice(0, -1))
   }
 
   /** 找动作当前的快捷键展示文本（未绑定返回 undefined，不渲染提示） */
@@ -268,6 +305,92 @@ export function CommandPalette({
   }
 
   const activeWorkspaceId = app.activeWorkspaceId
+
+  const executePluginItem = async (view: PluginPaletteProviderView, item: PaletteResultItem): Promise<void> => {
+    const key = paletteItemKey(paletteProviderKey(view), item.path)
+    if (executing.current.has(key)) return
+    executing.current.add(key)
+    const origin = appRef.current
+    const available = (): boolean => !disposed.current && getPluginPaletteProviders().some(p => p.pluginId === view.pluginId && p.id === view.id && p.revision === view.revision)
+    try {
+      if (!available()) throw new Error(t('该命令模块已停用或移除'))
+      const action = item.action
+      if (!action) return
+      onOpenChange(false)
+      if (action.type === 'surface') {
+        const surface = getPluginSurfaces().find(s => s.pluginId === view.pluginId && s.id === action.surfaceId && (!s.placement || s.placement === 'tab'))
+        if (!surface) throw new Error(t('该命令模块已停用或移除'))
+        openPluginTab({ pluginId: view.pluginId, surfaceId: surface.id, label: item.title, params: action.params })
+        return
+      }
+      if (!origin.api) throw new Error(t('未连接服务端'))
+      if (origin.permissionMode === 'readonly') throw new Error(t('只读模式下不能执行此命令'))
+      if (!(await confirm({ title: t('执行插件命令'), description: action.confirm ?? `${view.pluginName} · ${item.title}`, confirmLabel: t('执行') }))) return
+      const latest = appRef.current
+      if (!available()) throw new Error(t('该命令模块已停用或移除'))
+      if (latest.sessionId !== origin.sessionId || latest.activeWorkspaceId !== origin.activeWorkspaceId || latest.api !== origin.api) throw new Error(t('当前上下文已变化，请重新执行命令'))
+      if (latest.permissionMode === 'readonly') throw new Error(t('只读模式下不能执行此命令'))
+      const response = await origin.api.pluginRpc({ pluginId: view.pluginId, method: action.method, payload: action.payload,
+        ...(origin.activeWorkspaceId ? { workspaceId: origin.activeWorkspaceId } : {}) })
+      if (!response?.ok) throw new Error(t('命令执行失败'))
+      toast.success(t('命令已执行'))
+    } catch (err) { toast.error(err instanceof Error ? err.message : t('命令执行失败')) }
+    finally { executing.current.delete(key) }
+  }
+  // t 的身份稳定，但读取的是全局语言；locale 是必要的失效键。
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  const conversationDefinition = useMemo(() => ({ id: 'conversation-search', title: t('搜索会话'), rpc: 'search' }), [t, locale])
+  const api = app.api
+  const providers: PaletteProvider[] = [
+    ...localizedProviders.map(view => pluginPaletteProvider(view, api, activeWorkspaceId ?? undefined, executePluginItem)),
+    hostSearchProvider(app.sshHosts, app.hostGroups ?? [], t('主机'), t('未分组'), host => run(() => onOpenHost(host))()),
+    scriptSearchProvider(app.scripts, app.scriptGroups ?? [], t('脚本'), t('未分组'), id => run(() => openRunScriptDialog(id))()),
+    ...(api ? [{ key: 'builtin:conversation-search', definition: conversationDefinition, searchOnly: true, context: api,
+      load: async (query: import('@fizz/contracts').PaletteQuery) => {
+        const hits = await api.searchConversations(query.query, query.limit)
+        return { items: (hits ?? []).slice(0, query.limit).map((hit): PaletteResultItem => ({
+          id: hit.where === 'message' ? `${hit.conversationId}-${hit.messageId}` : `${hit.conversationId}-title`,
+          path: [hit.where === 'message' ? `${hit.conversationId}-${hit.messageId}` : `${hit.conversationId}-title`], title: hit.title || t('未命名会话'), description: hit.where === 'message' ? hit.snippet : undefined,
+          kind: 'action', action: { type: 'rpc', method: 'conversation.open', payload: { id: hit.conversationId, workspaceId: hit.workspaceId } },
+          breadcrumb: [app.workspaces.find(w => w.id === hit.workspaceId)?.name ?? '']
+        })) }
+      }, execute: (item: PaletteResultItem) => {
+        const target = item.action?.type === 'rpc' ? item.action.payload as { id: string; workspaceId?: string } : undefined
+        if (target) run(() => onOpenConversation(target.id, target.workspaceId))()
+      } } satisfies PaletteProvider] : [])
+  ]
+  const currentProvider = page.kind === 'provider' ? providers.find(p => p.key === page.providerKey) : undefined
+  const openProviderPage = (provider: PaletteProvider, path: string[], title: string): void => {
+    push({ kind: 'provider', providerKey: provider.key, path, title })
+  }
+  const restorePosition = (values: string[]): void => {
+    const saved = pendingRestore.current
+    if (!saved || (saved.selection && !values.includes(saved.selection))) return
+    pendingRestore.current = undefined
+    setSelection(saved.selection)
+    if (listRef.current) listRef.current.scrollTop = saved.scrollTop
+  }
+  useEffect(() => {
+    const saved = pendingRestore.current
+    // 内置 cmdk 行不经过 Provider 的 onReady；在 DOM 提交后恢复它们的滚动现场。
+    if (!saved || saved.selection.startsWith('palette:')) return
+    pendingRestore.current = undefined
+    if (listRef.current) listRef.current.scrollTop = saved.scrollTop
+  }, [page])
+  const providerKeys = JSON.stringify(providers.map(p => p.key))
+  useEffect(() => {
+    const available = new Set(JSON.parse(providerKeys) as string[])
+    if (page.kind !== 'provider' || available.has(page.providerKey)) return
+    // 从已消失的插件页退到最近一个仍可用的祖先，不把不可用页留在返回栈中。
+    let index = stack.length - 2
+    while (index > 0 && stack[index]?.kind === 'provider' && !available.has((stack[index] as Extract<PalettePage, { kind: 'provider' }>).providerKey)) index--
+    const previous = stack[index] ?? ROOT_PAGE
+    setStack(prev => prev.slice(0, index + 1))
+    setKeyword(previous.kind === 'root' ? '' : previous.saved?.query ?? '')
+    setRootQuery(previous.kind === 'root' ? previous.saved?.query ?? '' : rootQuery)
+    setSelection(previous.saved?.selection ?? '')
+    pendingRestore.current = previous.saved
+  }, [page, stack, providerKeys, rootQuery])
 
   /** 二级页面头部的「回上一级」按钮（主机 / 脚本 / 新建工作区 / 目录页四处同款） */
   const backButton = (
@@ -293,7 +416,7 @@ export function CommandPalette({
       ? [
           { keys: ['↑', '↓'], label: t('选择') },
           { keys: ['Enter'], label: t('执行') },
-          { keys: ['Esc'], label: t('关闭') }
+          { keys: ['Esc'], label: rootQuery.trim() ? t('清除') : t('关闭') }
         ]
       : [
           { keys: ['↑', '↓'], label: t('选择') },
@@ -323,6 +446,17 @@ export function CommandPalette({
           title: t('新建工作区'),
           description: t('选择文件夹、从 Git 导入、连接远端服务器或新建容器型项目')
         }
+      case 'provider': {
+        let title = currentProvider?.definition.title ?? page.title
+        let nodes = currentProvider?.definition.items ?? []
+        for (const part of page.path) {
+          const node = nodes.find(n => n.id === part)
+          if (!node) { title = page.title; break }
+          title = node.title
+          nodes = node.children ?? []
+        }
+        return { title, description: t('搜索当前模块及其下级命令') }
+      }
       case 'hosts':
         return { title: t('主机'), description: t('选一台主机，在内容区域打开它的终端') }
       case 'scripts':
@@ -381,16 +515,23 @@ export function CommandPalette({
       commandProps={{
         // 「搜索会话」的命中来自服务端（含消息正文）；两个目录页的输入框里装的是路径，
         // 都不能再被 cmdk 拿标题 / value 筛一遍
-        ...(page.kind === 'search-sessions' ||
+        ...(page.kind === 'root' ? { filter: (value, search, keywords) => value.startsWith('palette:') ? 1 : defaultFilter(value, search, keywords) } : {}),
+        ...(page.kind === 'search-sessions' || page.kind === 'provider' ||
         page.kind === 'dir' ||
         page.kind === 'remote-dir'
           ? { shouldFilter: false }
           : {}),
-        onValueChange: setRootQuery
+        value: selection,
+        onKeyDown: event => { if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) pendingRestore.current = undefined },
+        onPointerMove: () => { pendingRestore.current = undefined },
+        onValueChange: setSelection
       }}
       onEscapeKeyDown={(event) => {
         // 根级：交给 Radix 关面板
-        if (stack.length === 1) return
+        if (stack.length === 1) {
+          if (rootQuery.trim()) { event.preventDefault(); setRootQuery(''); pendingRestore.current = undefined }
+          return
+        }
         /*
           有上一级就别关面板：这一层敲了词先清词，清完才退一层（`preventDefault` 挡住
           Radix 的「Esc = 关闭」）。目录页没有词可清，Esc 直接退回上一级页面 ——
@@ -404,10 +545,11 @@ export function CommandPalette({
       {page.kind === 'root' ? (
         <>
           {/* autoFocus 兜两条路径：面板打开（与 Radix 的初始聚焦同目标）、从二级视图返回根级 */}
-          <CommandInput placeholder={t("输入命令名称…")} autoFocus />
+          <CommandInput placeholder={t("输入命令名称…")} aria-label={t('搜索并执行命令')} value={rootQuery} onValueChange={value => { pendingRestore.current = undefined; setRootQuery(value) }} maxLength={256} autoFocus />
           {/* 列表限高而不是面板限高：内容少时面板自然矮，超出 24rem（约 8 行）才自己滚；
               视口很矮（横屏手机 / 小窗）时按 85dvh 减去输入行与底栏封顶，别顶出屏幕 */}
-          <CommandList className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
+          <CommandList ref={listRef} className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
+            <PaletteProviderResults providers={providers} cache={resultCache.current} query={rootQuery} root active={open} onPage={openProviderPage} onReady={restorePosition} />
             <CommandEmpty>{t("没有匹配的命令。")}</CommandEmpty>
 
             {/*
@@ -614,6 +756,15 @@ export function CommandPalette({
                 </>
               )}
             </CommandGroup>
+          </CommandList>
+        </>
+      ) : page.kind === 'provider' ? (
+        <>
+          <CommandInput leading={backButton} aria-label={t('搜索当前模块及其下级命令')} placeholder={t('搜索当前模块…')} value={keyword}
+            onValueChange={value => { pendingRestore.current = undefined; setKeyword(value) }} maxLength={256} autoFocus />
+          <CommandList ref={listRef} className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
+            {currentProvider ? <PaletteProviderResults providers={[currentProvider]} cache={resultCache.current} scopeTitle={pageMeta.title} path={page.path} query={keyword} active={open} onPage={openProviderPage} onReady={restorePosition} />
+              : <p role="status" className="px-3 py-6 text-sm text-muted-foreground">{t('该命令模块已停用或移除')}</p>}
           </CommandList>
         </>
       ) : page.kind === 'new-workspace' ? (

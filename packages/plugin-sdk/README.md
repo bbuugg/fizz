@@ -12,6 +12,10 @@ npm run build
 
 在 Fizz 设置 → 插件 → 安装插件中选择项目目录。不要只复制 `client.js`：模板的 `index.ts` 还会加载 `src/server/index.ts`。发布到 Git 仓库时一并提交构建后的 `client.js`；`npm pack` 可以制作分发归档，新增图标等静态资源时同步更新 `package.json.files`。插件运行时（服务端）依赖放 `package.json` 的 `dependencies`，前端构建依赖与 SDK 等开发工具留在 `devDependencies`。
 
+## 命令面板数据源
+
+通过 `plugin.json.client.palette` 注册静态多级工具树，或声明 `rpc` 动态提供列表和搜索结果。根级跨模块搜索，进入下级后仅搜索当前范围；独立于聊天 `/命令`，兼容 process 插件。声明、路径 / 分页协议、动作权限及本地化见[命令面板 Provider 接口](../../docs/plugin-palette.md)。服务端类型 `PaletteQuery`、`PaletteResult` 等从 `@fizz/plugin-sdk/server` 导入。
+
 ## 激活、调试与发布
 
 新模板使用 `runtime: "process"`、`activationEvents: ["onRpc"]` 和 `requires: { "services": ["rpc"] }`。未声明 `activationEvents` 的老插件沿用原来的发现行为；`[]` 适合只有前端、服务端 `apply` 为空的插件。声明后要列全所需的入口：

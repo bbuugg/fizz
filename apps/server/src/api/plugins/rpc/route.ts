@@ -25,6 +25,7 @@ export async function POST(request: Request): Promise<Response> {
     method?: unknown
     payload?: unknown
     workspaceId?: unknown
+    paletteSearch?: unknown
   }>(request)
 
   const pluginId = typeof body?.pluginId === 'string' ? body.pluginId.trim() : ''
@@ -51,6 +52,7 @@ export async function POST(request: Request): Promise<Response> {
   const result = await invokePluginRpc({
     pluginId,
     method,
+    ...(body?.paletteSearch === true ? { paletteSearch: true } : {}),
     ...(body?.payload === undefined ? {} : { payload: body.payload }),
     ...(workspaceId ? { workspaceId } : {})
   })
