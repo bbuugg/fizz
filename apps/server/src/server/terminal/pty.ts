@@ -2,12 +2,17 @@
  * 三端会话终端共用的 PTY 进程层。连接管理、保活和屏幕快照由 persistent.ts 负责。
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
+import type { CliLaunch } from './agent-resolver'
+import { buildWindowsAgentLaunch } from './agent-windows'
+import { sendAgentMessage, serializeAgentInput } from './agent-input'
 import { homedir } from 'node:os'
 import * as pty from 'node-pty'
 import { appLog, killPtyTree, startTerminalTranscript } from '@fizz/workspace'
 import { resolveShell } from '@fizz/shells'
 import {
+  applyTerminalHookEvent,
+  getTerminalAgentStatus,
   feedTerminalOutput,
   finishTerminalAgentStatus,
   noteTerminalAgentInput,
@@ -67,33 +72,6 @@ function safeCwd(cwd: string): string {
   return homedir()
 }
 
-/**
- * Windows 上把 CLI agent 的主进程换成 PowerShell 包装：
- * `codex` / `claude` 常是 `.cmd` / shim（npm、pnpm、mise），ConPTY 直接 CreateProcess 启动
- * 批处理会把参数拼错（实测 mise 报 `batch file arguments are invalid`）。用 PowerShell 的
- * 调用运算符解析 PATH 上的命令并转发参数，codex 退出后 PowerShell 也退出（PTY 仍直接结束）。
- */
-function resolveWindowsPowerShell(): string {
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const candidate = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
-  return existsSync(candidate) ? candidate : 'powershell.exe'
-}
-
-function psSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`
-}
-
-function buildWindowsAgentLaunch(agent: { command: string; args: string[] }): {
-  file: string
-  args: string[]
-} {
-  const invocation = [`& ${psSingleQuote(agent.command)}`, ...agent.args.map(psSingleQuote)].join(' ')
-  return {
-    file: resolveWindowsPowerShell(),
-    args: ['-NoLogo', '-NoProfile', '-Command', `${invocation}; exit $LASTEXITCODE`]
-  }
-}
-
 /** 活跃会话表：id → pty 进程（kill / 收尾用） */
 const sessions = new Map<string, pty.IPty>()
 /** 全局 Claude hook 只装一次（写用户级 ~/.claude/settings.json，带环境门控） */
@@ -134,7 +112,7 @@ export function openTerminalSession(
     prompt?: string
     launchedAgent?: boolean
     /** 直接把 CLI agent 当 PTY 主进程启动（不套 shell；退出 agent 即结束终端） */
-    agentCommand?: { command: string; args: string[] }
+    agentCommand?: CliLaunch
   },
   handlers: TerminalHandlers
 ): TerminalSession {
@@ -165,12 +143,17 @@ export function openTerminalSession(
    *    `echo $$` 取一次记下）。
    */
   const containerTarget = options.container
-  let directAgent = options.agentCommand
+  const launch = options.agentCommand
+  let directAgent: { command: string; args: string[] } | undefined = launch
   // 交互式 CLI agent 干完一轮不会退出进程：启动时按 agent 类型接上完成 hook（claude / codex）
-  if (directAgent && options.agentId) {
+  if (directAgent && launch?.preset && ['auto', 'hook'].includes(launch.completionMode)) {
     try {
-      directAgent = withCliAgentHooks(options.agentId, directAgent)
+      const interpreter = /(?:^|[/\\])(?:node(?:js)?|bun|python3?)(?:\.exe)?$/i.test(directAgent.command)
+      const script = interpreter && /\.(?:[cm]?js|py)$/i.test(directAgent.args[0] ?? '') ? directAgent.args.slice(0, 1) : []
+      directAgent = withCliAgentHooks(launch.preset, { command: directAgent.command, args: directAgent.args.slice(script.length) })
+      directAgent = { ...directAgent, args: [...script, ...directAgent.args] }
     } catch (error) {
+      if (launch.completionMode === 'hook') throw error
       appLog.warn('terminal', `CLI agent hook 安装失败（${options.agentId}）`, error instanceof Error ? error.message : String(error))
     }
   }
@@ -200,7 +183,9 @@ export function openTerminalSession(
     ...(options.agentId ? { agentId: options.agentId } : {}),
     ...(options.agentName ? { agentName: options.agentName } : {}),
     ...(options.cwd ? { cwd: options.cwd } : {}),
-    ...(options.prompt ? { prompt: options.prompt } : {}),
+    ...(options.prompt && !launch?.terminalInput ? { prompt: options.prompt } : {}),
+    completionMode: launch?.completionMode,
+    initializing: !!launch?.terminalInput,
     ...(options.launchedAgent ? { launchedAgent: true } : {})
   })
   let proc: pty.IPty
@@ -212,15 +197,38 @@ export function openTerminalSession(
       cwd: spawnCwd,
       // encoding: null → onData 收原始 Buffer，ANSI 转义 / 中文多字节都按字节保真
       encoding: null,
-      env: { ...process.env, TERM: TERM_TYPE, COLORTERM: 'truecolor', ...identityEnv } as Record<string, string>
+      env: { ...process.env, ...launch?.env, TERM: TERM_TYPE, COLORTERM: 'truecolor', ...identityEnv } as Record<string, string>
     })
   } catch (error) {
     unregisterTerminalIdentity(id)
     throw error
   }
   sessions.set(id, proc)
+  const initial = launch?.terminalInput
+  let initialSubmitted = false
+  if (initial) {
+    // 先占住同终端发送队列，避免追问抢在首条指令之前；退出后绝不写入重用该 id 的 PTY。
+    void serializeAgentInput(id, async () => {
+      await new Promise(resolve => setTimeout(resolve, launch.inputDelayMs))
+      const sent = await sendAgentMessage(chunk => {
+        if (killed || sessions.get(id) !== proc) return false
+        const status = getTerminalAgentStatus(id)
+        if (!status || status.waitingForInput || status.active === false || status.state === 'error') return false
+        if (chunk === '\r') applyTerminalHookEvent(id, { event: 'working', prompt: initial }, 'hook', { explicit: false })
+        noteTerminalAgentInput(id, chunk)
+        proc.write(chunk)
+        return true
+      }, initial)
+      initialSubmitted = sent
+      if (!sent && sessions.get(id) === proc && !killed) {
+        applyTerminalHookEvent(id, { event: 'error', message: 'CLI 未就绪，未提交初始任务' })
+      }
+    }).catch(() => {
+      if (sessions.get(id) === proc) killProcessTree(proc)
+    })
+  }
   // 前台进程识别：手动在终端里敲 claude / codex 也能认出身份（Windows / 容器内不走 ps）
-  const agentMonitor = startAgentProcessMonitor(id, proc.pid, { unavailable: Boolean(containerTarget) })
+  const agentMonitor = startAgentProcessMonitor(id, proc.pid, { unavailable: Boolean(containerTarget || launch) })
   // 记进应用日志（日志面板的「终端」Tab）：**打开事件 + 整场输入输出**（转录持续回填到
   // 这一条上，见 `transcript.ts` 的「一次会话一条日志」）。
   // 这里是全 App 唯一开出「本机 PTY」的地方（web 的服务端终端、桌面端的本机终端、
@@ -271,7 +279,7 @@ export function openTerminalSession(
     // 先收尾转录（回填到「打开终端」那一条），再单独记一条退出事件：前者是过程，后者是结果
     transcript.finish(`[${how}（退出码 ${exitCode}）]`)
     appLog.info('terminal', `终端 ${id} ${how}（退出码 ${exitCode}）`)
-    handlers.onExit(exitCode)
+    handlers.onExit(initial && !initialSubmitted && exitCode === 0 ? 1 : exitCode)
   })
 
   // 启动后自动执行：shell 起来后有一小段初始化（读 rc / 打 banner），立刻写会被吞掉，

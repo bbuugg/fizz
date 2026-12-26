@@ -39,6 +39,27 @@ describe('terminal agent-status', () => {
     setTerminalHookBaseUrl(null)
   })
 
+  it('预设的 Hook、进程识别和 OSC 不会把配置实例改回内置 id', () => {
+    const terminalId = 'profile'
+    registerTerminalIdentity({ terminalId, agentId: 'review', agentName: 'Reviewer', launchedAgent: true })
+    const instanceId = getTerminalAgentStatus(terminalId)?.instanceId
+    observeTerminalAgent(terminalId, { source: 'process', agentId: 'claude' })
+    applyTerminalHookEvent(terminalId, { event: 'working', agentId: 'claude' })
+    expect(getTerminalAgentStatus(terminalId)).toMatchObject({ instanceId, agentId: 'review', signalSource: 'hook' })
+    feedTerminalOutput(terminalId, '\u001b]7501;state=done:app=claude-code\u0007')
+    expect(getTerminalAgentStatus(terminalId)).toMatchObject({ instanceId, agentId: 'review', agentName: 'Reviewer', signalSource: 'osc', state: 'done' })
+  })
+
+  it('启动后输入：提交前不接收启动画面的完成信号', () => {
+    const terminalId = 'initializing'
+    registerTerminalIdentity({ terminalId, agentId: 'custom', launchedAgent: true, initializing: true })
+    applyTerminalHookEvent(terminalId, { event: 'done' })
+    expect(getTerminalAgentStatus(terminalId)?.initializing).toBe(true)
+    applyTerminalHookEvent(terminalId, { event: 'working' }, 'hook', { explicit: false })
+    applyTerminalHookEvent(terminalId, { event: 'done', message: 'ok' })
+    expect(getTerminalAgentStatus(terminalId)).toMatchObject({ state: 'done', message: 'ok' })
+  })
+
   it('启动时签发终端身份环境变量与逐终端 hook token', () => {
     const env = registerTerminalIdentity({
       terminalId: 'term-a',
@@ -84,6 +105,7 @@ describe('terminal agent-status', () => {
       prompt: 'do it'
     })
     feedTerminalOutput('term-b', '\u001b]7501;{"state":"waiting","message":"approval needed","agent":"codex"}\u0007')
+    expect(getTerminalAgentStatus('term-b')?.waitingForInput).toBe(true)
     expect(getTerminalAgentStatus('term-b')).toMatchObject({
       state: 'waiting',
       message: 'approval needed'

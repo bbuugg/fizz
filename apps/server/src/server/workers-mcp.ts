@@ -19,6 +19,7 @@ import { hostedMcpResponse, type HostedMcpResult, type HostedMcpTool } from '@fi
 import { buildOrchestrationHostedTools } from '@fizz/tools'
 import { domain } from './state'
 import { createOrchestrationToolCallbacks } from './orchestration'
+import { findActiveByConversation } from './chat-run'
 
 const path = '/_fizz/mcp/workers'
 
@@ -48,7 +49,12 @@ export async function workersMcpResponse(
   const definitions = await buildOrchestrationHostedTools(
     createOrchestrationToolCallbacks({
       conversationId: access.conversationId,
-      workspaceId: conversation.workspaceId
+      workspaceId: conversation.workspaceId,
+      getPermissionMode: () => findActiveByConversation(access.conversationId)?.permissionMode ?? 'readonly',
+      requestConfirm: async (request) => {
+        const run = findActiveByConversation(access.conversationId)
+        return run?.requestConfirm ? run.requestConfirm(request) : false
+      }
     })
   )
   const tools: Record<string, HostedMcpTool> = Object.fromEntries(

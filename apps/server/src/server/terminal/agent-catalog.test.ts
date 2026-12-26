@@ -18,7 +18,7 @@ describe('cli agent catalog', () => {
     expect(buildCliAgentCommand(claude, 'fix the bug')).toContain('fix the bug')
     const opencode = getCliAgent('opencode')!
     expect(buildCliAgentCommand(opencode, 'fix the bug')).toBe(
-      'opencode --prompt "fix the bug"'
+      process.platform === 'win32' ? 'opencode --prompt "fix the bug"' : "opencode --prompt 'fix the bug'"
     )
   })
 

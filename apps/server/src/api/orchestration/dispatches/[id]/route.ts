@@ -33,7 +33,7 @@ export async function POST(request: Request, { params }: Context) {
     }
     if (body.action === 'message') {
       if (!body.message) return jsonError(400, '缺少 message')
-      return Response.json({ message: sendWorkerMessage(id, body.message) })
+      return Response.json({ message: await sendWorkerMessage(id, body.message) })
     }
     if (body.action === 'wait') {
       return Response.json({

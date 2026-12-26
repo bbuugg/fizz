@@ -9,10 +9,16 @@ export type TerminalAgentState = 'idle' | 'working' | 'waiting' | 'done' | 'erro
 
 /** 一条终端内 CLI agent 的实时状态（state-ws 的 `terminalAgents` 快照域） */
 export interface TerminalAgentStatus {
+  signalSource?: 'hook' | 'osc' | 'idle'
+  initializing?: boolean
   terminalId: string
   agentId: string
   agentName: string
   state: TerminalAgentState
+  /** Hook / OSC 明确报告等待交互，不能当作输出空闲。 */
+  waitingForInput?: boolean
+  /** 同一终端内 CLI 退出再启动时更换，即使 agentId 相同。 */
+  instanceId?: string
   prompt?: string
   tool?: string
   model?: string
@@ -27,8 +33,50 @@ export interface TerminalAgentStatus {
   updatedAt: number
 }
 
+/** 预设是协议适配身份；id 是用户配置身份，同一预设可以有多个实例。 */
+export interface CliAgentConfig {
+  id: string
+  name: string
+  description?: string
+  preset?: string
+  enabled: boolean
+  allowDelegation: boolean
+  launchMode: 'auto' | 'path' | 'custom'
+  command: string
+  args: string[]
+  searchDirs?: string[]
+  promptMode: 'arg' | 'flag' | 'template' | 'terminal-input' | 'none'
+  promptFlag?: string
+  completionMode: 'auto' | 'hook' | 'osc' | 'idle' | 'exit'
+  idleTimeoutMs?: number
+  inputDelayMs?: number
+}
+
+export interface CliAgentView extends CliAgentConfig {
+  builtin: boolean
+  overridden: boolean
+  installed: boolean
+  path?: string
+  envKeys: string[]
+}
+
+export type CliAgentAction =
+  | { action: 'refresh' }
+  | { action: 'remove'; id: string }
+  | { action: 'toggle'; id: string; enabled: boolean }
+  | { action: 'files'; directory: string }
+  | { action: 'save' | 'test'; config: CliAgentConfig; create?: boolean; env?: Record<string, string | null> }
+
+export interface CliAgentActionResult {
+  path?: string
+  version?: string
+  files?: string[]
+}
+
 /** CLI agent 目录项（GET /api/terminal/agents；`installed` / `path` 是运行时探测值） */
 export interface CliAgentCatalogEntry {
+  enabled?: boolean
+  allowDelegation?: boolean
   id: string
   name: string
   description?: string

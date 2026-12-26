@@ -15,6 +15,7 @@ vi.mock('./state', () => ({
   }
 }))
 vi.mock('@fizz/acp', () => ({
+  ACP_COLLABORATION_INSTRUCTIONS: 'worker instructions',
   acpWorkersAccess: vi.fn(),
   setAcpWorkersEndpoint: vi.fn()
 }))
@@ -24,6 +25,7 @@ vi.mock('@fizz/tools', () => ({
 vi.mock('./orchestration', () => ({
   createOrchestrationToolCallbacks: mock.createCallbacks
 }))
+vi.mock('./chat-run', () => ({ findActiveByConversation: vi.fn(() => undefined) }))
 
 import { workersMcpResponse } from './workers-mcp'
 

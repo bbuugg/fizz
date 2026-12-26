@@ -35,6 +35,8 @@ export interface TerminalIdentityInput {
   prompt?: string
   /** 终端直接由 CLI agent 启动（不是用户手动敲进去）→ 初始状态就是 working */
   launchedAgent?: boolean
+  initializing?: boolean
+  completionMode?: import('@fizz/contracts').CliAgentConfig['completionMode']
 }
 
 export type AgentEvidenceSource = 'launch' | 'hook' | 'process' | 'osc' | 'title'
@@ -88,6 +90,7 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
     ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(input.agentName ? { agentName: input.agentName } : {}),
     ...(input.agentId ? { agentSource: 'launch' } : {}),
+    ...(input.launchedAgent ? { launchId: input.agentId, completionMode: input.completionMode } : {}),
     ...(input.cwd ? { cwd: input.cwd } : {}),
     // 启动时直接带的 prompt 等价于一次输入：没有 hook / OSC 的 agent 仍要靠输出活跃度兜底
     ...(input.prompt ? { inputPending: true } : {}),
@@ -100,6 +103,8 @@ export function registerTerminalIdentity(input: TerminalIdentityInput): Record<s
       agentId: input.agentId,
       agentName: input.agentName ?? input.agentId,
       state: input.prompt ? 'working' : input.launchedAgent ? 'waiting' : 'idle',
+      instanceId: randomBytes(12).toString('hex'),
+      ...(input.initializing ? { initializing: true } : {}),
       active: true,
       ...(input.prompt ? { prompt: input.prompt } : {}),
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
@@ -225,6 +230,7 @@ export function observeTerminalAgent(
   const meta = terminalHookMeta.get(terminalId)
   const previous = terminalAgentStatuses.get(terminalId)
   const activePrevious = previous && previous.active !== false ? previous : undefined
+  if (meta?.launchId && activePrevious) return activePrevious
   const agentName = input.agentName ?? agentDisplayName(input.agentId)
   const incomingRank = SOURCE_RANK[input.source]
   const currentRank = sourceRank(meta?.agentSource)
@@ -258,6 +264,7 @@ export function observeTerminalAgent(
     agentId: input.agentId,
     agentName,
     state: 'idle',
+    instanceId: randomBytes(12).toString('hex'),
     active: true,
     ...(meta?.conversationId ?? previous?.conversationId
       ? { conversationId: meta?.conversationId ?? previous?.conversationId }
@@ -335,15 +342,26 @@ export function applyTerminalHookEvent(
     }
     return status
   }
-  clearActivityTimer(terminalId)
   const meta = terminalHookMeta.get(terminalId)
   const previous = terminalAgentStatuses.get(terminalId)
-  const agentId = input.agentId ?? previous?.agentId ?? meta?.agentId ?? 'cli'
+  if (options.explicit !== false && input.event !== 'waiting' && input.event !== 'error') {
+    if (previous?.initializing) return previous
+    // 严格模式不能让另一条通道紧随其后的 idle / done 覆盖选中的完成信号。
+    if ((meta?.completionMode === 'hook' || meta?.completionMode === 'osc') && source !== meta.completionMode) {
+      return previous ?? null
+    }
+  }
+  clearActivityTimer(terminalId)
+  if (meta?.completionMode === 'idle' && (input.event === 'done' || input.event === 'idle')) {
+    noteOutputActivity(terminalId)
+    return previous ?? null
+  }
+  const agentId = meta?.launchId ?? input.agentId ?? previous?.agentId ?? meta?.agentId ?? 'cli'
   // 只有同一 agent 才沿用上一轮的状态细节；换 agent（同一终端里 claude → codex）不能带旧名字/旧 prompt
-  const sameAgentPrevious = previous?.agentId === agentId ? previous : undefined
+  const sameAgentPrevious = previous?.agentId === agentId && previous.active !== false ? previous : undefined
   const sameAgentMeta = meta?.agentId === agentId ? meta : undefined
   const agentName =
-    input.agentName ??
+    (meta?.launchId ? meta.agentName : input.agentName) ??
     sameAgentPrevious?.agentName ??
     sameAgentMeta?.agentName ??
     (agentId === 'cli' ? 'CLI Agent' : agentDisplayName(agentId))
@@ -354,16 +372,20 @@ export function applyTerminalHookEvent(
     // hook / OSC 7501 是显式状态通道：之后终端重绘、动画输出不再用「有输出=工作中」兜底。
     // 编排层自己拨回 working（beginRound）不算显式通道，否则没有 hook / OSC 的 agent
     // （Pi / gemini / opencode 等）在 worker_send 第二轮开始后输出兜底被永久关掉、永远等不到完成。
-    if (options.explicit !== false && (source === 'hook' || source === 'osc')) {
+    if (options.explicit !== false && (source === 'hook' || source === 'osc') && meta.completionMode !== 'idle') {
       meta.statusExplicit = true
     }
-    delete meta.inputPending
+    // 编排层在提交回车后重置轮次，保留刚写入的输入标记供无 hook CLI 使用。
+    if (options.explicit !== false && meta.completionMode !== 'idle') delete meta.inputPending
   }
   const status: TerminalAgentStatus = {
     terminalId,
     agentId,
     agentName,
     state: stateFromEvent(input.event),
+    ...(source === 'hook' || source === 'osc' ? { signalSource: source } : {}),
+    instanceId: sameAgentPrevious?.instanceId ?? randomBytes(12).toString('hex'),
+    ...(input.event === 'waiting' ? { waitingForInput: true } : {}),
     active: true,
     ...(input.prompt ?? sameAgentPrevious?.prompt ? { prompt: input.prompt ?? sameAgentPrevious?.prompt } : {}),
     ...(input.tool ?? sameAgentPrevious?.tool ? { tool: input.tool ?? sameAgentPrevious?.tool } : {}),
@@ -448,7 +470,7 @@ const TITLE_PATTERN = /\u001b\](?:0|2);([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g
  */
 function noteOutputActivity(terminalId: string): void {
   const current = terminalAgentStatuses.get(terminalId)
-  if (!current || current.active === false) return
+  if (!current || current.active === false || current.waitingForInput || current.initializing) return
   const meta = terminalHookMeta.get(terminalId)
   if (!meta || meta.statusExplicit || !meta.inputPending) return
   if (current.state !== 'working') {
@@ -463,7 +485,7 @@ function noteOutputActivity(terminalId: string): void {
     const latestMeta = terminalHookMeta.get(terminalId)
     if (latestMeta) delete latestMeta.inputPending
     if (!latest || latest.state !== 'working') return
-    terminalAgentStatuses.set(terminalId, { ...latest, state: 'waiting', updatedAt: Date.now() })
+    terminalAgentStatuses.set(terminalId, { ...latest, state: 'waiting', signalSource: 'idle', updatedAt: Date.now() })
     markDirty(['terminalAgents'])
   }, OUTPUT_IDLE_MS)
   timer.unref?.()

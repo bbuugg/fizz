@@ -5,9 +5,9 @@
  * `agent-status` 的 hook / OSC 状态维护，生命周期归 `terminalSessions`。
  */
 import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/contracts'
-import { listCliAgents } from './agent-catalog'
+import { listCliAgents } from './agent-resolver'
 import { getTerminalAgentStatus, listTerminalAgentStatuses } from './agent-status'
-import { sendAgentMessage } from './agent-input'
+import { sendAgentMessage, serializeAgentInput } from './agent-input'
 import { terminalSessions } from './persistent'
 
 export const agentRuntime = {
@@ -23,8 +23,12 @@ export const agentRuntime = {
     return getTerminalAgentStatus(terminalId)
   },
   /** 给运行中的 CLI agent 终端发送文本（正文落定后单独回车提交） */
-  send(terminalId: string, text: string): boolean {
-    return sendAgentMessage((chunk) => terminalSessions.write(terminalId, chunk), text)
+  send(terminalId: string, text: string): Promise<boolean> {
+    const instance = getTerminalAgentStatus(terminalId)?.instanceId
+    return serializeAgentInput(terminalId, () => sendAgentMessage(chunk => {
+      const status = getTerminalAgentStatus(terminalId)
+      return !!status && status.active !== false && status.instanceId === instance && terminalSessions.write(terminalId, chunk)
+    }, text))
   },
   /** 中断当前前台任务（Ctrl+C） */
   interrupt(terminalId: string): boolean {
