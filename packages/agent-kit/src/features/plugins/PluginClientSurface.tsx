@@ -15,7 +15,7 @@
  * 的东西（出错时才出现）。
  */
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, RotateCw } from 'lucide-react'
+import { AlertTriangle, Puzzle, RotateCw } from 'lucide-react'
 import { toast } from 'sonner'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { AppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
@@ -36,7 +36,11 @@ import {
   setPluginViewTitle
 } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { initStateClient, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
-import { getPluginSurfaces, refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import {
+  getPluginSurfaces,
+  refreshPluginSurfaces,
+  usePluginSurfaces
+} from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { openPluginSidePanelViaBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { refreshSpeechProviders } from '@fizz/agent-kit/shared/lib/speech-status'
@@ -244,6 +248,7 @@ export function PluginClientSurface({
   const [attempt, setAttempt] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const appContext = useContext(AppContext)
+  const surfaces = usePluginSurfaces(app)
   const workspaceId = app.activeWorkspaceId ?? undefined
   const confirm = useConfirm()
   const tr = useT()
@@ -571,9 +576,34 @@ export function PluginClientSurface({
 
   if (!module) {
     if (inline) return null
+    const surface = surfaces.find(
+      (item) => item.pluginId === pluginId && item.kind === kind && item.id === id
+    )
+    const iconSrc = surface?.icon || surface?.pluginIcon
     return (
-      <div className={cn('flex h-full items-center justify-center', className)}>
-        <Spinner className="size-4 text-muted-foreground" />
+      // 与手机版首屏 splash 同款：图标严格居中，三个点绝对定位在下方依次亮起
+      <div className={cn('relative flex h-full items-center justify-center', className)}>
+        {iconSrc ? (
+          <img src={iconSrc} alt="" aria-hidden className="size-12 object-contain" />
+        ) : (
+          <Puzzle className="size-12 text-muted-foreground" />
+        )}
+        <div
+          role="status"
+          aria-label={tr('加载中…')}
+          className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1 text-muted-foreground"
+          style={{ top: 'calc(50% + 38px)' }}
+        >
+          <span className="size-1 animate-pulse rounded-full bg-current" />
+          <span
+            className="size-1 animate-pulse rounded-full bg-current"
+            style={{ animationDelay: '0.2s' }}
+          />
+          <span
+            className="size-1 animate-pulse rounded-full bg-current"
+            style={{ animationDelay: '0.4s' }}
+          />
+        </div>
       </div>
     )
   }
