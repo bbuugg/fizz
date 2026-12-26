@@ -29,8 +29,8 @@ const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 export type PluginInstallTaskInput =
   | { source: 'catalog'; pluginId: string; update?: boolean }
-  | { source: 'git'; url: string; revision?: string; previewId?: string }
-  | { source: 'upload'; files: Array<{ path?: string; content?: string }> }
+  | { source: 'git'; url: string; revision?: string; previewId?: string; update?: boolean }
+  | { source: 'upload'; files: Array<{ path?: string; content?: string }>; update?: boolean }
 
 // 同一进程内，校验冲突到回滚完成之间不能让另一个安装任务移走目标目录。
 import { beginPluginEdit } from './plugin-lifecycle'
@@ -180,7 +180,7 @@ export async function runPluginInstall(
     const target = join(rootDir, id)
     edit = beginPluginEdit(id)
     const plugins = await discoverServerPlugins({ refresh: true })
-    const updating = input.source === 'catalog' && input.update === true
+    const updating = input.update === true
     if (updating) {
       const current = plugins.find(p => p.id === id && p.dir === target)
       if (!current) throw new Error('插件未安装在可更新目录，请重新读取插件列表')

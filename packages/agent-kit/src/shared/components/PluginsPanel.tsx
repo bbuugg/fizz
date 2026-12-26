@@ -95,6 +95,7 @@ import {
   type PluginMessages
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { pluginUpdateVersion } from '@fizz/agent-kit/shared/lib/plugin-update'
 import { refreshPluginSurfaces, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import {
   groupAutoPluginSettings,
@@ -1783,8 +1784,8 @@ export function PluginsPanel({
    */
   type InstallTaskInput =
     | { taskId: string; source: 'catalog'; pluginId: string; update?: boolean }
-    | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string }
-    | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }> }
+    | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string; update?: boolean }
+    | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }>; update?: boolean }
 
   // 冲突重试使用原始包（含上传文件），关闭弹窗即释放。
   const retryInputRef = useRef<InstallTaskInput | null>(null)
@@ -1971,13 +1972,16 @@ export function PluginsPanel({
 
   const submitInstall = async (
     rootName: string,
-    buildPayload: () => Promise<Array<{ path: string; content: string }>>
+    buildPayload: () => Promise<Array<{ path: string; content: string }>>,
+    preview?: InstallPreview
   ): Promise<void> => {
+    const updating = Boolean(pluginUpdateVersion(preview, dataRef.current?.plugins ?? []))
     await launchInstallTask(rootName, async (taskId) => ({
       taskId,
       source: 'upload',
+      update: updating,
       files: await buildPayload()
-    }))
+    }), updating ? preview?.id : undefined, updating)
   }
 
   const loadCatalog = useCallback(async (): Promise<void> => {
@@ -2033,7 +2037,8 @@ export function PluginsPanel({
           path,
           content: await fileToBase64(file)
         }))
-      )
+      ),
+      pending.preview
     )
   }
 
@@ -2128,7 +2133,7 @@ export function PluginsPanel({
   /**
    * **安装压缩包**：前端用 fflate 解压成与服务端相同的 `files[]` 清单，再走同一条安装接口。
    */
-  const installZip = async (archive: File, displayName: string): Promise<void> => {
+  const installZip = async (archive: File, displayName: string, preview?: InstallPreview): Promise<void> => {
     if (!api || !ready) return
     const maxMb = Math.round(MAX_PLUGIN_PACKAGE_BYTES / 1024 / 1024)
     if (archive.size > MAX_PLUGIN_PACKAGE_BYTES) {
@@ -2141,7 +2146,7 @@ export function PluginsPanel({
         path,
         content: bytesToBase64(bytes)
       }))
-    })
+    }, preview)
   }
 
   /**
@@ -2354,6 +2359,7 @@ export function PluginsPanel({
       setPendingInstall(null)
       void installCatalog(pending.item)
     } else if (pending.kind === 'git') {
+      const updating = Boolean(pluginUpdateVersion(pending.preview, dataRef.current?.plugins ?? []))
       setGitOpen(false)
       setPendingInstall(null)
       void launchInstallTask(pluginNameOf(pending.preview.i18n, pending.preview.name), async (taskId) => ({
@@ -2361,14 +2367,15 @@ export function PluginsPanel({
         source: 'git',
         url: pending.url,
         revision: pending.revision,
-        previewId: pending.previewId
-      }))
+        previewId: pending.previewId,
+        update: updating
+      }), updating ? pending.preview.id : undefined, updating)
     } else if (pending.kind === 'directory') {
       setPendingInstall(null)
       void installDirectory(pending)
     } else {
       setPendingInstall(null)
-      void installZip(pending.archive, pluginNameOf(pending.preview.i18n, pending.preview.name))
+      void installZip(pending.archive, pluginNameOf(pending.preview.i18n, pending.preview.name), pending.preview)
     }
   }
 
@@ -2384,7 +2391,10 @@ export function PluginsPanel({
       : installItem?.kind === 'directory' || installItem?.kind === 'zip' || installItem?.kind === 'git'
         ? installItem.preview
         : null
-  const updatingPreview = installItem?.kind === 'catalog' && installItem.item.updateAvailable === true
+  const installedPreviewVersion = installItem?.kind === 'catalog'
+    ? (installItem.item.updateAvailable ? installItem.item.installedVersion : undefined)
+    : pluginUpdateVersion(installPreview, plugins)
+  const updatingPreview = Boolean(installedPreviewVersion)
   const installPreviewName = installPreview
     ? pluginNameOf(installPreview.i18n, installPreview.name)
     : ''
@@ -2436,7 +2446,7 @@ export function PluginsPanel({
                 </span>
                 {installPreview.version && (
                   <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                    {updatingPreview && installItem.kind === 'catalog' ? `v${installItem.item.installedVersion} → ` : ''}v{installPreview.version}
+                    {updatingPreview ? `v${installedPreviewVersion} → ` : ''}v{installPreview.version}
                   </span>
                 )}
               </div>

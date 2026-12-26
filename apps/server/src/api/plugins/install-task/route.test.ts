@@ -27,6 +27,20 @@ it('插件库更新沿用安装任务、日志与取消通道，并把更新意�
   )
 })
 
+it.each([
+  { source: 'git', url: 'https://example.com/demo.git', revision: 'abc', previewId: 'prepared-1' },
+  { source: 'upload', files: [{ path: 'plugin.json', content: 'e30=' }] }
+])('$source 更新标记与确认 ID 必须传入后台任务，不能退化成冲突安装', async (input) => {
+  expect((await POST(request({ ...input, taskId: 'update-1', update: true, replaceId: 'demo' }))).status).toBe(202)
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  expect(task.title).toMatch(/^更新插件 /)
+  const signal = new AbortController().signal, log = vi.fn(), commit = vi.fn()
+  await task.run(signal, log, vi.fn(), commit)
+  expect(runPluginInstall).toHaveBeenCalledWith(
+    { ...input, update: true }, { signal, log, commit, replaceId: 'demo' }
+  )
+})
+
 it('检测返回 202，任务有超时、日志与可序列化预览，不调用安装器', async () => {
   const response = await POST(request({ taskId: 'preview-1', source: 'git', url: 'https://example.com/demo.git', previewOnly: true }))
   expect(response.status).toBe(202)

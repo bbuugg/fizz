@@ -2329,8 +2329,8 @@ export function createApi(
       }),
     /** 后台任务安装插件：立即返回 taskId，轮询 getBackgroundTask 看步骤/日志、cancelBackgroundTask 取消 */
     startPluginInstallTask: (
-      input: { replaceId?: string } & (
-        | { taskId?: string; source: "catalog"; pluginId: string; update?: boolean }
+      input: { replaceId?: string; update?: boolean } & (
+        | { taskId?: string; source: "catalog"; pluginId: string }
         | { taskId: string; source: "git"; url: string; revision?: string; previewId?: string }
         | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
       )

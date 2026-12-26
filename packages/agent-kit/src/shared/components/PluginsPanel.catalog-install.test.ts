@@ -17,6 +17,17 @@ describe('插件安装流程', () => {
     expect(source).toContain('void loadCatalog()')
   })
 
+  it('本地与 Git 包在确认前判断版本，显示更新并携带确认 ID 及更新意图', () => {
+    expect(source).toContain('pluginUpdateVersion(installPreview, plugins)')
+    expect(source).toContain('pluginUpdateVersion(pending.preview, dataRef.current?.plugins ?? [])')
+    expect(source).toContain('pluginUpdateVersion(preview, dataRef.current?.plugins ?? [])')
+    expect(source).toContain('updating ? pending.preview.id : undefined, updating')
+    expect(source).toContain('updating ? preview?.id : undefined, updating')
+    expect(source).toContain('pending.preview\n    )')
+    expect(source).toContain('pending.preview.name), pending.preview)')
+    expect(source).toContain('v${installedPreviewVersion} → ')
+  })
+
   it('启动安装任务时保留插件选择弹窗', () => {
     const start = source.indexOf('const launchInstallTask = async')
     const end = source.indexOf('const refreshAfterInstallRef')

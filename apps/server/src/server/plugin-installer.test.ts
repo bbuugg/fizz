@@ -3,7 +3,7 @@
  * 不能留下每次扫盘都报错的半个插件目录。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -55,9 +55,9 @@ import { runPluginInstall } from './plugin-installer'
 import { discardGitPluginPreview, leaseGitPluginPreview, previewGitPlugin } from './plugin-git-preview'
 
 const previewIds: string[] = []
-async function prepareGit(id: string) {
+async function prepareGit(id: string, version = '1.0.0') {
   vi.mocked(cloneRepo).mockImplementationOnce(async ({ destDir }) => {
-    for (const file of pluginFiles(id)) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
+    for (const file of pluginFiles(id, version)) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
     return { code: 0, stdout: '', stderr: '' }
   })
   vi.mocked(gitOrThrow).mockResolvedValueOnce('confirmed-revision\n')
@@ -66,8 +66,8 @@ async function prepareGit(id: string) {
   return { source: 'git' as const, url: 'https://example.com/plugin.git', revision: preview.revision, previewId: preview.previewId }
 }
 
-function pluginFiles(id: string): Array<{ path: string; content: string }> {
-  const json = JSON.stringify({ apiVersion: 1, id, name: id, version: '1.0.0', entry: 'index.ts' })
+function pluginFiles(id: string, version = '1.0.0'): Array<{ path: string; content: string }> {
+  const json = JSON.stringify({ apiVersion: 1, id, name: id, version, entry: 'index.ts' })
   return [
     { path: 'plugin.json', content: Buffer.from(json).toString('base64') },
     { path: 'index.ts', content: Buffer.from('export default {}').toString('base64') }
@@ -81,6 +81,69 @@ afterEach(async () => {
 })
 
 describe('runPluginInstall 后台任务安装', () => {
+  it.each(['upload', 'git'] as const)('%s 新版本直接更新，不先抛目录冲突，保留原 Git 检测包', async (source) => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
+    const options = { signal: new AbortController().signal, log: vi.fn() }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '1.2.0') }, options)
+    const input = source === 'git'
+      ? { ...await prepareGit('demo', '1.10.0'), update: true }
+      : { source: 'upload' as const, files: pluginFiles('demo', '1.10.0'), update: true }
+    await runPluginInstall(input, options)
+    const manifest = JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8'))
+    expect(manifest.version).toBe('1.10.0')
+    expect(options.log).toHaveBeenCalledWith('插件更新完成')
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+    if (source === 'git') expect(cloneRepo).toHaveBeenCalledOnce()
+  })
+
+  it.each(['1.2.0', '1.1.0', 'invalid'])('上传更新拒绝同版本、降级或非法版本 %s，不能用覆盖标记绕过', async (version) => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
+    const options = { signal: new AbortController().signal, log: vi.fn(), replaceId: 'demo' }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '1.2.0') }, options)
+    const input = { source: 'upload' as const, files: pluginFiles('demo', version), update: true }
+    await expect(runPluginInstall(input, options)).rejects.toThrow(version === 'invalid' ? 'version 不合法' : '没有可更新的版本')
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('1.2.0')
+  })
+
+  it('不存在的插件不能用上传更新意图安装，确认后 ID 改变也不能更新别的目录', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
+    const input = { source: 'upload' as const, files: pluginFiles('demo', '2.0.0'), update: true }
+    const options = { signal: new AbortController().signal, log: vi.fn() }
+    await expect(runPluginInstall(input, options)).rejects.toThrow('插件未安装')
+    await expect(runPluginInstall(input, { ...options, replaceId: 'other' })).rejects.toThrow('ID')
+    expect(await readdir(state.rootDir)).toEqual([])
+  })
+
+  it.each(['upload', 'git'] as const)('%s 更新失败和取消均恢复旧版本及本地代码，不留新目录', async (source) => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
+    const options = { signal: new AbortController().signal, log: vi.fn() }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '1.0.0') }, options)
+    await writeFile(join(state.rootDir, 'demo/local'), 'local-code')
+    const input = source === 'git'
+      ? { ...await prepareGit('demo', '2.0.0'), update: true }
+      : { source: 'upload' as const, files: pluginFiles('demo', '2.0.0'), update: true }
+    vi.mocked(syncPluginRootDeps).mockRejectedValueOnce(new Error('npm failed'))
+    await expect(runPluginInstall(input, options)).rejects.toThrow('npm failed')
+    const ctl = new AbortController()
+    await expect(runPluginInstall(input, { signal: ctl.signal, log: (line) => {
+      if (line.startsWith('[step:3]')) ctl.abort()
+    } })).rejects.toThrow('取消')
+    expect(await readFile(join(state.rootDir, 'demo/local'), 'utf8')).toBe('local-code')
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('1.0.0')
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
+  it('Git 更新也拒绝同版本和降级，暂存包可供重新确认', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
+    const options = { signal: new AbortController().signal, log: vi.fn(), replaceId: 'demo' }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '2.0.0') }, options)
+    for (const version of ['2.0.0', '1.9.0']) {
+      const input = { ...await prepareGit('demo', version), update: true }
+      await expect(runPluginInstall(input, options)).rejects.toThrow('没有可更新的版本')
+    }
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('2.0.0')
+  })
+
   it('检测到确认安装总共只克隆一次，安装后清理暂存目录', async () => {
     state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-install-test-'))
     const input = await prepareGit('git-reuse')

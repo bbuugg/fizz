@@ -41,14 +41,15 @@ export async function POST(request: Request): Promise<Response> {
       input = {
         source: 'git', url: pluginGitUrl(body.url.trim()),
         ...(typeof body.revision === 'string' ? { revision: body.revision } : {}),
-        ...(typeof body.previewId === 'string' ? { previewId: body.previewId } : {})
+        ...(typeof body.previewId === 'string' ? { previewId: body.previewId } : {}),
+        ...(body.update === true ? { update: true } : {})
       }
     } catch {
       return Response.json({ error: '请填写不含凭据、查询参数或片段的 HTTPS 仓库地址' }, { status: 400 })
     }
     label = 'Git 仓库'
   } else if (body?.source === 'upload' && Array.isArray(body.files) && body.files.length > 0) {
-    input = { source: 'upload', files: body.files }
+    input = { source: 'upload', files: body.files, ...(body.update === true ? { update: true } : {}) }
     label = '本地插件包'
   } else {
     return Response.json({ error: '安装参数不合法' }, { status: 400 })
@@ -77,7 +78,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ taskId: task.id }, { status: 202 })
   }
 
-  const updating = input.source === 'catalog' && input.update === true
+  const updating = input.update === true
   const task = startBackgroundTask({
     id: typeof body.taskId === 'string' ? body.taskId.trim() || undefined : undefined,
     kind: 'plugin-install',
