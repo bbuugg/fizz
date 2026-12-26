@@ -117,6 +117,34 @@ export interface PluginClientHost {
   injectStyle: (css: string) => void
 }
 
+/** 自定义 settings 面读取 / 保存插件设置项时用的视图形状（与宿主 `PluginSettingView` 对齐） */
+export interface PluginSettingsBridgeItem {
+  id: string
+  title: string
+  description?: string
+  type: string
+  secret?: boolean
+  value?: unknown
+  hasValue?: boolean
+  placeholder?: string
+  options?: Array<{ label: string; value: string }>
+  min?: number
+  max?: number
+  default?: unknown
+  multiline?: boolean
+  integer?: boolean
+}
+
+/**
+ * 插件设置读写桥：只对 `placement: 'settings'` 的自定义设置面开放。
+ * `load` 返回宿主已合并当前值的设置视图（密钥项只有 `hasValue`，明文不出网）；
+ * `save` 走与设置页相同的 `POST /api/plugins/config` 校验 / 加密链路。
+ */
+export interface PluginSettingsBridge {
+  load: () => Promise<PluginSettingsBridgeItem[]>
+  save: (patch: Record<string, unknown>) => Promise<void>
+}
+
 /** 一次 `render` 的上下文 */
 export interface PluginClientRenderContext {
   /** 悬浮层可见的聚合状态，不含会话标识、消息或工具参数。 */
@@ -215,6 +243,8 @@ export interface PluginClientRenderContext {
   openConversation: (conversationId: string, workspaceId?: string) => void
   /** 打开当前插件的设置：有自定义设置面时进入详情页，否则弹出静态表单。 */
   openPluginSettings: () => void
+  /** 自定义设置面读写宿主设置项（普通面不提供） */
+  pluginSettings?: PluginSettingsBridge
 }
 
 export interface PluginClientModule {

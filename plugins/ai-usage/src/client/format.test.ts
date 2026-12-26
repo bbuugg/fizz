@@ -66,27 +66,24 @@ describe('format', () => {
     expect(summary).toBe('62%')
   })
 
-  it('本地缓存命中率不当作额度占用，回落显示今日 Token', () => {
+  it('余额类账号回落显示剩余金额', () => {
     const summary = summaryForSnapshot(
       {
         fetchedAt: 1,
         refreshIntervalMs: 300_000,
         providers: [
           {
-            id: 'local',
-            name: 'Fizz 本地用量',
-            kind: 'local',
+            id: 'relay:0',
+            name: '中转站 A',
+            kind: 'balance',
             status: 'ok',
-            metrics: [
-              { key: 'today_tokens', used: 1500, format: 'tokens' },
-              { key: 'cache_hit', percent: 92, format: 'percent' }
-            ],
+            metrics: [{ key: 'balance', remaining: 12.5, format: 'currency', unit: '$' }],
             updatedAt: 1
           }
         ]
       },
       t
     )
-    expect(summary).toBe('1.5K')
+    expect(summary).toBe('$12.50')
   })
 })

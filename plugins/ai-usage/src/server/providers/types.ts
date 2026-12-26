@@ -15,22 +15,7 @@ export interface ProviderAdapter {
   fetch(now: number): Promise<ProviderData>
 }
 
-export interface SessionsBridge {
-  listMessageFacts(query: { since?: number; until?: number }): Promise<
-    Array<{
-      role: 'user' | 'assistant'
-      createdAt: number
-      modelId?: string
-      inputTokens?: number
-      outputTokens?: number
-      totalTokens?: number
-      cachedInputTokens?: number
-    }>
-  >
-}
-
 export interface PluginCtx {
-  sessions?: SessionsBridge
   rpc: {
     handle(
       method: string,

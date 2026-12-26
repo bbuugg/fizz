@@ -111,7 +111,7 @@ export function formatRelative(ts: number, t: Translate, now = Date.now()): stri
 }
 
 export function providerName(provider: ProviderUsage, t: Translate): string {
-  if (provider.id === 'relay') {
+  if (provider.id === 'relay' || provider.id.startsWith('relay:')) {
     const custom = provider.name && provider.name !== '中转站'
     return custom ? provider.name : translateOr(t, 'provider.relay', provider.name)
   }
@@ -119,9 +119,7 @@ export function providerName(provider: ProviderUsage, t: Translate): string {
 }
 
 export function providerKindLabel(provider: ProviderUsage, t: Translate): string {
-  if (provider.kind === 'balance') return t('按量余额')
-  if (provider.kind === 'quota') return t('订阅额度')
-  return t('本地用量')
+  return provider.kind === 'quota' ? t('订阅额度') : t('按量余额')
 }
 
 export function sourceLabel(source: string | undefined, t: Translate): string | undefined {
@@ -148,12 +146,11 @@ export function summaryForSnapshot(snapshot: UsageSnapshot | null, t: Translate)
   const ok = snapshot.providers.filter((p) => p.status === 'ok')
   const quotaProviders = ok.filter((p) => p.kind === 'quota')
   const balanceProviders = ok.filter((p) => p.kind === 'balance')
-  const localProviders = ok.filter((p) => p.kind === 'local')
 
   let highestPercent: number | undefined
   const considerPercent = (provider: ProviderUsage) => {
     for (const metric of provider.metrics) {
-      if (metric.unlimited || metric.key === 'cache_hit') continue
+      if (metric.unlimited) continue
       const percent = metricPercent(metric)
       if (percent !== undefined && (highestPercent === undefined || percent > highestPercent)) {
         highestPercent = percent
@@ -172,20 +169,10 @@ export function summaryForSnapshot(snapshot: UsageSnapshot | null, t: Translate)
   }
   balanceProviders.forEach(considerPercent)
   if (highestPercent !== undefined) return `${Math.round(highestPercent)}%`
-
-  for (const provider of localProviders) {
-    const today = provider.metrics.find((m) => m.key === 'today_tokens')
-    if (today && typeof today.used === 'number') return formatCompact(today.used)
-  }
   return ''
 }
 
 export function visibleProviders(snapshot: UsageSnapshot | null): ProviderUsage[] {
   if (!snapshot) return []
   return snapshot.providers.filter((p) => p.status !== 'unconfigured')
-}
-
-export function unconfiguredProviders(snapshot: UsageSnapshot | null): ProviderUsage[] {
-  if (!snapshot) return []
-  return snapshot.providers.filter((p) => p.status === 'unconfigured')
 }

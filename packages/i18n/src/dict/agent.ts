@@ -49,6 +49,8 @@ export const AGENT: Record<string, string> = {
   '允许主智能体委派': 'Allow delegation by the main agent',
   '环境变量': 'Environment variables',
   '变量值加密保存。已有变量留空保留原值。': 'Values are encrypted. Leave an existing value blank to keep it.',
+  '已有项留空保持原值。': 'Leave an existing value blank to keep it.',
+  '值（留空保持原值）': 'Value (blank keeps current)',
   '变量名': 'Variable name',
   '变量值': 'Value',
   '添加环境变量': 'Add variable',

@@ -5,15 +5,12 @@ import { fetchClaudeCode } from './claude-code'
 import { fetchCodex } from './codex'
 import { fetchCopilot } from './copilot'
 import { fetchGemini } from './gemini'
-import { localProvider } from './local'
 import { fetchOpenAIAdmin } from './openai'
 import { fetchRelay } from './relay'
 import type { PluginCtx, ProviderAdapter } from './types'
 
 export function buildProviders(ctx: PluginCtx, settings: UsageSettings): ProviderAdapter[] {
   const list: ProviderAdapter[] = []
-
-  if (settings.showLocal) list.push(localProvider(ctx, settings))
 
   if (settings.deepseekKey) {
     list.push({
@@ -47,15 +44,14 @@ export function buildProviders(ctx: PluginCtx, settings: UsageSettings): Provide
       fetch: () => fetchOpenRouter(settings.openrouterKey)
     })
   }
-  if (settings.relayBaseUrl && settings.relayToken) {
+  settings.relays.forEach((relay) => {
     list.push({
-      id: 'relay',
-      name: settings.relayName || '中转站',
+      id: `relay:${relay.id}`,
+      name: relay.name || '中转站',
       kind: 'balance',
-      fetch: (now) =>
-        fetchRelay(settings.relayBaseUrl, settings.relayToken, settings.relayUserId, settings.relayMode, now)
+      fetch: (now) => fetchRelay(relay.baseUrl, relay.token, relay.userId, relay.mode, now)
     })
-  }
+  })
   if (settings.openaiAdminKey) {
     list.push({
       id: 'openai',

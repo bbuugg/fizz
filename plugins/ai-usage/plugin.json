@@ -6,15 +6,17 @@
   "entry": "index.ts",
   "runtime": "host",
   "icon": "icon.svg",
-  "description": "在状态栏查看各 AI 账号的余额、订阅额度与 Fizz 本地 Token 用量；悬停展开详情，支持 DeepSeek、Moonshot、SiliconFlow、OpenRouter、中转站、OpenAI / Anthropic Admin、Claude Code、Codex、GitHub Copilot 与 Gemini CLI。",
+  "description": "在状态栏查看各 AI 账号的余额、订阅额度与中转站额度；悬停展开详情，支持 DeepSeek、Moonshot、SiliconFlow、OpenRouter、多个中转站、OpenAI / Anthropic Admin、Claude Code、Codex、GitHub Copilot 与 Gemini CLI。",
   "client": {
     "entry": "client.js",
     "surfaces": [
       {
         "kind": "view",
-        "id": "details",
-        "title": "AI 用量",
-        "order": 0
+        "id": "settings",
+        "title": "AI 用量设置",
+        "placement": "settings",
+        "order": 0,
+        "replacesSettings": true
       },
       {
         "kind": "view",
@@ -29,39 +31,13 @@
     {
       "id": "refreshInterval",
       "title": "刷新间隔（秒）",
-      "description": "状态栏数据缓存多久后重新查询；打开详情页或点击刷新会按需更新。",
+      "description": "状态栏数据缓存多久后重新查询；点击刷新会按需更新。",
       "section": "通用",
       "type": "number",
       "default": 300,
       "min": 30,
       "max": 3600,
       "integer": true
-    },
-    {
-      "id": "showLocal",
-      "title": "显示 Fizz 本地用量",
-      "description": "汇总当前 Fizz 会话的今日 / 近 7 天 Token、缓存命中率与按模型单价估算的费用。",
-      "section": "通用",
-      "type": "boolean",
-      "default": true
-    },
-    {
-      "id": "currency",
-      "title": "本地费用货币符号",
-      "description": "仅用于本地用量费用展示，如 ¥、$、€。",
-      "section": "通用",
-      "type": "string",
-      "default": "¥",
-      "placeholder": "¥"
-    },
-    {
-      "id": "priceRules",
-      "title": "模型单价映射（每百万 Token）",
-      "description": "键填模型 ID（支持 * 通配，如 deepseek-*）；值填「输入单价,输出单价[,缓存单价]」，如 2,8,0.5。未配置单价的模型不计费。",
-      "section": "通用",
-      "type": "keyvalue",
-      "default": {},
-      "placeholder": "模型 ID"
     },
     {
       "id": "deepseekKey",
@@ -145,53 +121,21 @@
       "default": ""
     },
     {
-      "id": "relayName",
-      "title": "中转站名称",
-      "description": "显示在状态栏与详情中的名称。",
+      "id": "relayList",
+      "title": "中转站元数据",
+      "description": "由上方自定义设置界面维护：名称、地址、用户 ID 与查询方式。",
       "section": "中转站（One-API / New-API）",
-      "type": "string",
-      "default": "中转站",
-      "placeholder": "中转站"
+      "type": "json",
+      "default": []
     },
     {
-      "id": "relayBaseUrl",
-      "title": "中转站地址",
-      "description": "填写站点根地址（如 https://relay.example.com），无需带 /v1。",
+      "id": "relayTokens",
+      "title": "中转站 Token",
+      "description": "由上方自定义设置界面维护：按中转站 id 加密保存 Token，不回传浏览器。",
       "section": "中转站（One-API / New-API）",
-      "type": "string",
-      "default": "",
-      "placeholder": "https://relay.example.com"
-    },
-    {
-      "id": "relayToken",
-      "title": "中转站 Token / API Key",
-      "description": "用于调用账单或令牌用量接口的 Bearer Token。",
-      "section": "中转站（One-API / New-API）",
-      "type": "string",
+      "type": "keyvalue",
       "secret": true,
-      "default": ""
-    },
-    {
-      "id": "relayUserId",
-      "title": "New-API 用户 ID（可选）",
-      "description": "New-API 查询 /api/user/self 时需要，作为 New-Api-User 请求头；One-API 可留空。",
-      "section": "中转站（One-API / New-API）",
-      "type": "string",
-      "default": ""
-    },
-    {
-      "id": "relayMode",
-      "title": "查询方式",
-      "description": "自动会依次尝试 OpenAI 账单接口、One-API Token 用量接口与 New-API 用户信息接口。",
-      "section": "中转站（One-API / New-API）",
-      "type": "select",
-      "default": "auto",
-      "options": [
-        { "label": "自动", "value": "auto" },
-        { "label": "OpenAI 账单接口", "value": "openai-billing" },
-        { "label": "One-API Token 用量", "value": "one-api" },
-        { "label": "New-API 用户信息", "value": "new-api" }
-      ]
+      "default": {}
     },
     {
       "id": "claudeCodeEnabled",
@@ -282,22 +226,12 @@
   "i18n": {
     "en": {
       "name": "AI account usage",
-      "description": "Show balances, subscription quotas, and local Fizz token usage for AI accounts in the status bar; hover for details. Supports DeepSeek, Moonshot, SiliconFlow, OpenRouter, relay gateways, OpenAI / Anthropic Admin, Claude Code, Codex, GitHub Copilot, and Gemini CLI.",
-      "surface.details.title": "AI usage",
+      "description": "Show balances, subscription quotas, and relay gateway quotas for AI accounts in the status bar; hover for details. Supports DeepSeek, Moonshot, SiliconFlow, OpenRouter, multiple relay gateways, OpenAI / Anthropic Admin, Claude Code, Codex, GitHub Copilot, and Gemini CLI.",
+      "surface.settings.title": "AI usage settings",
       "surface.status.title": "AI usage",
       "settings.refreshInterval.title": "Refresh interval (seconds)",
       "settings.refreshInterval.section": "General",
-      "settings.refreshInterval.description": "How long cached status bar data stays fresh; opening the details view or clicking refresh updates on demand.",
-      "settings.showLocal.title": "Show local Fizz usage",
-      "settings.showLocal.section": "General",
-      "settings.showLocal.description": "Aggregate today / 7-day tokens, cache hit rate, and estimated cost from Fizz sessions using configured model prices.",
-      "settings.currency.title": "Local cost currency symbol",
-      "settings.currency.section": "General",
-      "settings.currency.description": "Display symbol for local usage cost, e.g. ¥, $, €.",
-      "settings.priceRules.title": "Model price map (per million tokens)",
-      "settings.priceRules.section": "General",
-      "settings.priceRules.description": "Key is the model ID (supports * wildcard, e.g. deepseek-*); value is \"input price,output price[,cache price]\", e.g. 2,8,0.5. Models without prices are not costed.",
-      "settings.priceRules.placeholder": "Model ID",
+      "settings.refreshInterval.description": "How long cached status bar data stays fresh; clicking refresh updates on demand.",
       "settings.deepseekKey.title": "DeepSeek API key",
       "settings.deepseekKey.section": "API balances & billing",
       "settings.deepseekKey.description": "Calls /user/balance to read account balance. Secret value: encrypted at rest and never sent back to the browser.",
@@ -328,27 +262,12 @@
       "settings.anthropicAdminKey.title": "Anthropic Admin key",
       "settings.anthropicAdminKey.section": "API balances & billing",
       "settings.anthropicAdminKey.description": "Requires an Admin key (sk-ant-admin…) to read organization month / today cost and tokens.",
-      "settings.relayName.title": "Relay gateway name",
-      "settings.relayName.section": "Relay gateway (One-API / New-API)",
-      "settings.relayName.description": "Display name shown in the status bar and details.",
-      "settings.relayName.placeholder": "Relay gateway",
-      "settings.relayBaseUrl.title": "Relay gateway URL",
-      "settings.relayBaseUrl.section": "Relay gateway (One-API / New-API)",
-      "settings.relayBaseUrl.description": "Site root URL (e.g. https://relay.example.com), without /v1.",
-      "settings.relayBaseUrl.placeholder": "https://relay.example.com",
-      "settings.relayToken.title": "Relay token / API key",
-      "settings.relayToken.section": "Relay gateway (One-API / New-API)",
-      "settings.relayToken.description": "Bearer token used for billing or token usage endpoints.",
-      "settings.relayUserId.title": "New-API user ID (optional)",
-      "settings.relayUserId.section": "Relay gateway (One-API / New-API)",
-      "settings.relayUserId.description": "Required by New-API /api/user/self as the New-Api-User header; leave empty for One-API.",
-      "settings.relayMode.title": "Query mode",
-      "settings.relayMode.section": "Relay gateway (One-API / New-API)",
-      "settings.relayMode.description": "Auto tries OpenAI billing, One-API token usage, and New-API user info in order.",
-      "settings.relayMode.options.auto": "Auto",
-      "settings.relayMode.options.openai-billing": "OpenAI billing API",
-      "settings.relayMode.options.one-api": "One-API token usage",
-      "settings.relayMode.options.new-api": "New-API user info",
+      "settings.relayList.title": "Relay metadata",
+      "settings.relayList.section": "Relay gateways (One-API / New-API)",
+      "settings.relayList.description": "Maintained by the custom settings view above: name, base URL, user ID, and query mode.",
+      "settings.relayTokens.title": "Relay tokens",
+      "settings.relayTokens.section": "Relay gateways (One-API / New-API)",
+      "settings.relayTokens.description": "Maintained by the custom settings view above: tokens are encrypted per relay id and never sent back to the browser.",
       "settings.claudeCodeEnabled.title": "Read Claude Code limits",
       "settings.claudeCodeEnabled.section": "CLI subscriptions",
       "settings.claudeCodeEnabled.description": "Reads local Claude Code credentials for 5-hour / weekly limits; falls back to local transcript totals on failure.",

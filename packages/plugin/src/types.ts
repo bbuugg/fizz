@@ -86,6 +86,11 @@ export interface PluginStaticSurface {
    * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
   placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay'
+  /**
+   * 仅 `placement: 'settings'` 可用：自定义设置面取代自动生成的设置分组列表。
+   * 插件仍需在 `settings` 里声明字段（服务端据此做类型收敛 / 密钥加密），只是界面由自定义面接管。
+   */
+  replacesSettings?: boolean
 }
 
 /** 插件在活动栏贡献一个独立入口（图标 + 自己的侧边栏面） */

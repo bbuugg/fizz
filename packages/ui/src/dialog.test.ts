@@ -30,6 +30,7 @@ import { useHeightTransition } from './height-transition'
 
 type PortalElement = ReactElement<{ children: ReactElement[] }>
 type WithClassName = ReactElement<{ className?: string }>
+type WithForceRender = ReactElement<{ forceRender?: boolean }>
 
 /** 内容层里最外那颗（Popup）的 className：Portal 的第二个孩子 */
 function popupClassName(content: PortalElement): string {
@@ -59,6 +60,9 @@ describe('DialogContent', () => {
     const content = popupClassName(DialogContent({}) as PortalElement)
     expectExitKeepsLastFrame(overlay, content)
   })
+  it('嵌套 Dialog 也强制渲染自己的遮罩', () => {
+    expect((DialogOverlay({}) as WithForceRender).props.forceRender).toBe(true)
+  })
 })
 
 describe('AlertDialogContent', () => {
@@ -69,5 +73,8 @@ describe('AlertDialogContent', () => {
     const overlay = (AlertDialogOverlay({}) as WithClassName).props.className ?? ''
     const content = popupClassName(AlertDialogContent({}) as PortalElement)
     expectExitKeepsLastFrame(overlay, content)
+  })
+  it('嵌套确认框也强制渲染自己的遮罩', () => {
+    expect((AlertDialogOverlay({}) as WithForceRender).props.forceRender).toBe(true)
   })
 })

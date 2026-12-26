@@ -2,7 +2,7 @@
 import { GitChevron, GitDisclosure, GitSection, useGitHeaderResize } from './GitDisclosure'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { GitBranchesResult, GitCommit, GitStashEntry, GitStatusResult, GitActionInput, GitWorkbenchResult } from '@fizz/git'
-import { Archive, ArchiveRestore, Copy, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Copy, GitBranch, GitCommitHorizontal, GitCompareArrows, Hash, RefreshCw, RotateCcw, Search, SlidersHorizontal, Trash2, TriangleAlert, Undo2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
@@ -280,14 +280,14 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
               </ContextMenuTrigger>
             </HoverCardTrigger>
             <ContextMenuContent className="w-auto min-w-56 whitespace-nowrap">
-              <ContextMenuItem onSelect={() => void writeClipboard(commit.hash).then(() => toast.success(t('已复制')), () => toast.error(t('复制失败')))}>{t('复制 Hash')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => void writeClipboard(commit.hash).then(() => toast.success(t('已复制')), () => toast.error(t('复制失败')))}><Hash className="size-3.5" />{t('复制 Hash')}</ContextMenuItem>
               <ContextMenuItem onSelect={() => void copyMessage(commit)}><Copy className="size-3.5" />{t('复制提交信息')}</ContextMenuItem>
-              <ContextMenuItem disabled={busy} onSelect={() => onCompareHead?.(commit)}>{t('与 HEAD 比较')}</ContextMenuItem>
+              <ContextMenuItem disabled={busy} onSelect={() => onCompareHead?.(commit)}><GitCompareArrows className="size-3.5" />{t('与 HEAD 比较')}</ContextMenuItem>
               <ContextMenuSeparator />
-              {(['cherry-pick', 'revert'] as const).map(action => <ContextMenuItem key={action} disabled={busy} onSelect={() => execute({ action, ref: commit.hash, mainline: rowMainline }, action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）'))}>{action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）')}</ContextMenuItem>)}
-              <ContextMenuItem disabled={busy} onSelect={() => execute({ action: 'checkout', ref: commit.hash }, t('检出此提交（分离 HEAD）'))}>{t('检出')}</ContextMenuItem>
+              {(['cherry-pick', 'revert'] as const).map(action => <ContextMenuItem key={action} disabled={busy} onSelect={() => execute({ action, ref: commit.hash, mainline: rowMainline }, action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）'))}>{action === 'revert' ? <Undo2 className="size-3.5" /> : <GitCommitHorizontal className="size-3.5" />}{action === 'revert' ? t('创建反向提交（Revert）') : t('应用此提交（Cherry-pick）')}</ContextMenuItem>)}
+              <ContextMenuItem disabled={busy} onSelect={() => execute({ action: 'checkout', ref: commit.hash }, t('检出此提交（分离 HEAD）'))}><GitBranch className="size-3.5" />{t('检出')}</ContextMenuItem>
               <ContextMenuSeparator />
-              {(['soft', 'mixed', 'hard'] as const).map(mode => <ContextMenuItem key={mode} disabled={busy} onSelect={() => execute({ action: 'reset', ref: commit.hash, mode }, `${t('重置分支')} · ${mode}`)}>{mode === 'soft' ? t('软重置') : mode === 'mixed' ? t('混合重置') : t('硬重置（丢弃改动）')}</ContextMenuItem>)}
+              {(['soft', 'mixed', 'hard'] as const).map(mode => <ContextMenuItem key={mode} disabled={busy} onSelect={() => execute({ action: 'reset', ref: commit.hash, mode }, `${t('重置分支')} · ${mode}`)}>{mode === 'soft' ? <RotateCcw className="size-3.5" /> : mode === 'mixed' ? <RefreshCw className="size-3.5" /> : <TriangleAlert className="size-3.5" />}{mode === 'soft' ? t('软重置') : mode === 'mixed' ? t('混合重置') : t('硬重置（丢弃改动）')}</ContextMenuItem>)}
             </ContextMenuContent>
           </ContextMenu>
           <HoverCardContent

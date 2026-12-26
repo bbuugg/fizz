@@ -3421,11 +3421,27 @@ export class AgentDomain {
   pluginSettingStates(pluginId: string): {
     values: Record<string, PluginSettingValue>
     secretIds: string[]
+    /** 加密的 keyvalue 设置只暴露键名（值保持隐藏），供设置页展示已有条目 */
+    secretKeyNames: Record<string, string[]>
   } {
     const data = this.store.snapshot()
+    const secretKeyNames: Record<string, string[]> = {}
+    for (const [key, cipher] of Object.entries(data.pluginSecrets?.[pluginId] ?? {})) {
+      try {
+        const plain = this.store.decryptSecret(cipher)
+        if (!plain) continue
+        const parsed = JSON.parse(plain) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          secretKeyNames[key] = Object.keys(parsed as Record<string, unknown>)
+        }
+      } catch {
+        // 普通字符串密钥不是 JSON，忽略即可
+      }
+    }
     return {
       values: { ...(data.pluginValues?.[pluginId] ?? {}) },
-      secretIds: Object.keys(data.pluginSecrets?.[pluginId] ?? {})
+      secretIds: Object.keys(data.pluginSecrets?.[pluginId] ?? {}),
+      secretKeyNames
     }
   }
 
@@ -3454,7 +3470,40 @@ export class AgentDomain {
           continue
         }
         if (secretKeys.has(key)) {
-          const cipher = this.store.encryptSecret(String(raw))
+          let plain: string
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            // 加密的 keyvalue：整张表按 JSON 加密；值为空串表示保留已有键的原值
+            const existing: Record<string, string> = {}
+            const prevCipher = secrets[key]
+            if (prevCipher) {
+              try {
+                const prevPlain = this.store.decryptSecret(prevCipher)
+                const parsed = prevPlain ? (JSON.parse(prevPlain) as unknown) : null
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+                    if (typeof v === 'string') existing[k] = v
+                  }
+                }
+              } catch {
+                // 旧值损坏时按空表处理
+              }
+            }
+            const merged: Record<string, string> = {}
+            for (const [k, v] of Object.entries(raw)) {
+              const name = k.trim()
+              if (!name || typeof v !== 'string') continue
+              merged[name] = v === '' && existing[name] !== undefined ? existing[name] : v
+            }
+            if (Object.keys(merged).length === 0) {
+              delete secrets[key]
+              delete values[key]
+              continue
+            }
+            plain = JSON.stringify(merged)
+          } else {
+            plain = String(raw)
+          }
+          const cipher = this.store.encryptSecret(plain)
           if (cipher) secrets[key] = cipher
           delete values[key]
         } else {

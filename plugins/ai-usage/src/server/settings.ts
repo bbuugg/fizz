@@ -1,10 +1,16 @@
 export type RelayMode = 'auto' | 'openai-billing' | 'one-api' | 'new-api'
 
+export interface RelayConfig {
+  id: string
+  name: string
+  baseUrl: string
+  token: string
+  userId: string
+  mode: RelayMode
+}
+
 export interface UsageSettings {
   refreshIntervalMs: number
-  showLocal: boolean
-  currency: string
-  priceRules: Record<string, string>
   deepseekKey: string
   moonshotKey: string
   moonshotBaseUrl: string
@@ -14,11 +20,7 @@ export interface UsageSettings {
   openaiAdminKey: string
   openaiOrgId: string
   anthropicAdminKey: string
-  relayName: string
-  relayBaseUrl: string
-  relayToken: string
-  relayUserId: string
-  relayMode: RelayMode
+  relays: RelayConfig[]
   claudeCodeEnabled: boolean
   claudeCodeCredPath: string
   codexEnabled: boolean
@@ -50,36 +52,119 @@ function int(config: RawConfig, key: string, fallback: number, min: number, max:
   return Math.max(min, Math.min(max, Math.round(parsed)))
 }
 
-function priceRules(config: RawConfig): Record<string, string> {
-  let raw = config.priceRules
-  if (typeof raw === 'string') {
+function parseRelayMode(value: string | undefined): RelayMode {
+  const mode = (value ?? '').trim().toLowerCase()
+  if (mode === 'openai-billing' || mode === 'one-api' || mode === 'new-api') return mode
+  return 'auto'
+}
+
+/**
+ * 一条中转站配置：`站点地址 | Token | 用户 ID（可选） | 查询方式（可选）`。
+ * 键（名称）由调用方给；缺地址或 Token 的条目忽略。
+ */
+function parseRelayEntry(name: string, raw: string): Omit<RelayConfig, 'id'> | null {
+  const [baseUrl = '', token = '', userId = '', modeRaw = ''] = raw.split('|').map((part) => part.trim())
+  if (!baseUrl || !token) return null
+  return {
+    name: name.trim() || '中转站',
+    baseUrl,
+    token,
+    userId,
+    mode: parseRelayMode(modeRaw)
+  }
+}
+
+function parseObject(raw: unknown): Record<string, unknown> | null {
+  let value = raw
+  if (typeof value === 'string') {
     try {
-      raw = JSON.parse(raw)
+      value = JSON.parse(value)
     } catch {
-      return {}
+      return null
     }
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function parseStringRecord(raw: unknown): Record<string, string> {
+  const obj = parseObject(raw)
+  if (!obj) return {}
   const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof value === 'string' && value.trim()) out[key] = value.trim()
+  for (const [key, value] of Object.entries(obj)) {
+    if (typeof value === 'string') out[key] = value
   }
   return out
 }
 
-function relayMode(config: RawConfig): RelayMode {
-  const value = str(config, 'relayMode', 'auto')
-  if (value === 'openai-billing' || value === 'one-api' || value === 'new-api') return value
-  return 'auto'
+/**
+ * 解析中转站列表：
+ * - 新结构：`relayList` 存非密钥元数据（id / 名称 / 地址 / 用户 ID / 查询方式），
+ *   `relayTokens` 是加密 keyvalue（id → Token），两者按 id 合并；
+ * - 兼容上一版加密 `relays` keyvalue（名称 → `地址 | Token | 用户 ID | 方式`）；
+ * - 兼容最初单中转站字段，避免升级后已有配置直接失效。
+ */
+function parseRelays(config: RawConfig): RelayConfig[] {
+  const tokens = parseStringRecord(config.relayTokens)
+  const rawList = config.relayList
+  let list: unknown = rawList
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      list = null
+    }
+  }
+  const out: RelayConfig[] = []
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const rec = item as Record<string, unknown>
+      const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+      const baseUrl = typeof rec.baseUrl === 'string' ? rec.baseUrl.trim() : ''
+      const token = id ? (tokens[id] ?? '').trim() : ''
+      if (!id || !baseUrl || !token) continue
+      out.push({
+        id,
+        name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '中转站',
+        baseUrl,
+        token,
+        userId: typeof rec.userId === 'string' ? rec.userId.trim() : '',
+        mode: parseRelayMode(typeof rec.mode === 'string' ? rec.mode : '')
+      })
+    }
+  }
+  if (out.length === 0) {
+    const legacyMap = parseObject(config.relays)
+    if (legacyMap) {
+      let index = 0
+      for (const [name, value] of Object.entries(legacyMap)) {
+        if (typeof value !== 'string') continue
+        const relay = parseRelayEntry(name, value)
+        if (relay) out.push({ ...relay, id: `legacy-${index++}` })
+      }
+    }
+  }
+  if (out.length === 0) {
+    const legacy = parseRelayEntry(
+      str(config, 'relayName', '中转站') || '中转站',
+      [
+        str(config, 'relayBaseUrl'),
+        str(config, 'relayToken'),
+        str(config, 'relayUserId'),
+        str(config, 'relayMode')
+      ].join('|')
+    )
+    if (legacy) out.push({ ...legacy, id: 'legacy-0' })
+  }
+  return out
 }
 
 export function parseSettings(config: RawConfig = {}): UsageSettings {
   const refreshSec = int(config, 'refreshInterval', 300, 30, 3600)
   return {
     refreshIntervalMs: refreshSec * 1000,
-    showLocal: bool(config, 'showLocal', true),
-    currency: str(config, 'currency', '¥') || '¥',
-    priceRules: priceRules(config),
     deepseekKey: str(config, 'deepseekKey'),
     moonshotKey: str(config, 'moonshotKey'),
     moonshotBaseUrl: str(config, 'moonshotBaseUrl', 'https://api.moonshot.cn') || 'https://api.moonshot.cn',
@@ -90,11 +175,7 @@ export function parseSettings(config: RawConfig = {}): UsageSettings {
     openaiAdminKey: str(config, 'openaiAdminKey'),
     openaiOrgId: str(config, 'openaiOrgId'),
     anthropicAdminKey: str(config, 'anthropicAdminKey'),
-    relayName: str(config, 'relayName', '中转站') || '中转站',
-    relayBaseUrl: str(config, 'relayBaseUrl'),
-    relayToken: str(config, 'relayToken'),
-    relayUserId: str(config, 'relayUserId'),
-    relayMode: relayMode(config),
+    relays: parseRelays(config),
     claudeCodeEnabled: bool(config, 'claudeCodeEnabled', true),
     claudeCodeCredPath: str(config, 'claudeCodeCredPath'),
     codexEnabled: bool(config, 'codexEnabled', true),
@@ -116,7 +197,7 @@ export function collectSecrets(settings: UsageSettings): string[] {
     settings.openrouterKey,
     settings.openaiAdminKey,
     settings.anthropicAdminKey,
-    settings.relayToken,
-    settings.copilotToken
+    settings.copilotToken,
+    ...settings.relays.map((relay) => relay.token)
   ].filter((v) => v.length > 0)
 }

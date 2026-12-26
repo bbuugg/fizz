@@ -2,16 +2,39 @@ import * as React from 'react'
 import type { UsageSnapshot } from '../shared/types'
 import type { Translate } from './format'
 
+export interface PluginSettingItem {
+  id: string
+  title?: string
+  description?: string
+  type: string
+  secret?: boolean
+  value?: unknown
+  hasValue?: boolean
+  placeholder?: string
+  options?: Array<{ label: string; value: string }>
+  default?: unknown
+}
+
 export interface ClientContext {
   i18n: { t: Translate; language?: string }
   rpc: <T = unknown>(method: string, payload?: unknown) => Promise<T>
   openPluginSettings: () => void
-  openView: (req: {
-    surfaceId: string
-    label?: string
-    title?: string
-    params?: Record<string, string | number | boolean>
-  }) => void
+  notify: {
+    success: (message: string) => void
+    error: (message: string) => void
+    info: (message: string) => void
+    warning: (message: string) => void
+  }
+  pluginSettings?: {
+    load: () => Promise<PluginSettingItem[]>
+    save: (patch: Record<string, unknown>) => Promise<void>
+  }
+  confirm?: (options: {
+    title: string
+    description?: string
+    confirmLabel?: string
+    destructive?: boolean
+  }) => Promise<boolean>
 }
 
 export interface UsageState {

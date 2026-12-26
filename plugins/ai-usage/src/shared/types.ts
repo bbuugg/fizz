@@ -1,4 +1,4 @@
-export type ProviderKind = 'balance' | 'quota' | 'local'
+export type ProviderKind = 'balance' | 'quota'
 
 export type ProviderStatus = 'ok' | 'error' | 'unconfigured'
 

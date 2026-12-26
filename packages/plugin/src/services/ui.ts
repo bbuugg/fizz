@@ -24,6 +24,7 @@
  *
  * 密钥项（`secret: true`）：值**不回传浏览器**（GET 只给 `hasValue`，与模型配置的
  * `hasApiKey` 同款），落盘经 `SecretBox` 加密 —— 明文只在进程内存里存在。
+ * `keyvalue` 也可标 `secret`：整张表按 JSON 加密，视图只回传键名（值留空表示保持原值）。
  */
 
 export type UiSettingType =
@@ -83,7 +84,7 @@ export interface UiSettingItem {
   default?: PluginSettingValue
   /** `type === 'select'` / `multiselect` 时的候选 */
   options?: { label: string; value: string }[]
-  /** 密钥项：值不回传浏览器、落盘加密（见文件头）；仅 `string` / `select` 可用 */
+  /** 密钥项：值不回传浏览器、落盘加密（见文件头）；仅 `string` / `select` / `keyvalue` 可用 */
   secret?: boolean
   /** 输入框占位提示（`string` / `number` / `range` / `path` / `json` / `keyvalue` 用） */
   placeholder?: string
@@ -187,8 +188,8 @@ export function validateSettingItem(raw: unknown): UiSettingItem {
   if ((item.type === 'select' || item.type === 'multiselect') && (!Array.isArray(item.options) || item.options.length === 0)) {
     throw new Error(`设置项「${item.id}」是 ${item.type}，但没有给 options`)
   }
-  if (item.secret && item.type !== 'string' && item.type !== 'select') {
-    throw new Error(`设置项「${item.id}」的 secret 只支持 string / select（当前是 ${item.type}）`)
+  if (item.secret && item.type !== 'string' && item.type !== 'select' && item.type !== 'keyvalue') {
+    throw new Error(`设置项「${item.id}」的 secret 只支持 string / select / keyvalue（当前是 ${item.type}）`)
   }
   if (item.type === 'number' || item.type === 'range') {
     if (item.min !== undefined && !Number.isFinite(item.min)) {

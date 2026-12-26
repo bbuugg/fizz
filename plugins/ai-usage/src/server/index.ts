@@ -5,7 +5,7 @@ import { parseSettings } from './settings'
 export default {
   name: 'ai-usage',
   apply(ctx: PluginCtx, config: Record<string, unknown> = {}) {
-    ctx.inject(['rpc', 'sessions'], (c) => {
+    ctx.inject(['rpc'], (c) => {
       const settings = parseSettings(config)
       const service = new UsageService(c, settings)
       c.rpc.handle(

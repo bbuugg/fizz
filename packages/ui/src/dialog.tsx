@@ -57,6 +57,8 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
+      // Base UI 默认不给 React 上下文内嵌套的 Dialog 渲染 Backdrop；弹窗套弹窗时内层也要有自己的遮罩。
+      forceRender
       className={cn(
         // 上沿读 `--overlay-top`：desktop / web 都覆盖成 0，整屏压暗（连自绘标题栏与主面板
         // 标签栏一起盖住，弹窗打开时不能再点标签栏切换面板）；手机 = 安全区，也是整屏。

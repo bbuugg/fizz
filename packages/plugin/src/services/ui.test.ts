@@ -13,9 +13,10 @@ describe('validateSettingItems 新字段类型', () => {
       { id: 'at', title: 'T', type: 'datetime' },
       { id: 'raw', title: 'J', type: 'json' },
       { id: 'kv', title: 'K', type: 'keyvalue' },
+      { id: 'secretKv', title: 'SK', type: 'keyvalue', secret: true },
       { id: 'run', title: 'Run', type: 'action', action: 'test' }
     ])
-    expect(items).toHaveLength(8)
+    expect(items).toHaveLength(9)
   })
 
   it('形状不对的声明直接抛错', () => {

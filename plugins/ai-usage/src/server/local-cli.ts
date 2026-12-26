@@ -3,8 +3,20 @@ import os from 'node:os'
 import path from 'node:path'
 import { ProviderError, UnconfiguredError } from './errors'
 import { num } from './http'
-import { startOfLocalDay, startOfLocalWeek } from './providers/local'
 import type { UsageSettings } from './settings'
+
+function startOfLocalDay(now: number): number {
+  const d = new Date(now)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+function startOfLocalWeek(now: number): number {
+  const d = new Date(now)
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - 6)
+  return d.getTime()
+}
 
 export function homeDir(): string {
   return os.homedir()

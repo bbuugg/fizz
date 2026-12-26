@@ -171,7 +171,7 @@ function parseClientManifest(raw: unknown): {
           'client.surfaces 不再有 opens：插件不占图标栏，点插件默认打开 order 最小的那个面'
         )
       }
-      if (!['kind', 'id', 'title', 'icon', 'order', 'placement'].includes(key)) {
+      if (!['kind', 'id', 'title', 'icon', 'order', 'placement', 'replacesSettings'].includes(key)) {
         throw new Error(`client.surfaces 里有未知字段「${key}」`)
       }
     }
@@ -208,13 +208,24 @@ function parseClientManifest(raw: unknown): {
       }
       placement = matched
     }
+    let replacesSettings: boolean | undefined
+    if (surface.replacesSettings !== undefined) {
+      if (typeof surface.replacesSettings !== 'boolean') {
+        throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 必须是布尔值`)
+      }
+      if (surface.replacesSettings && placement !== 'settings') {
+        throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 只能用于 placement: settings`)
+      }
+      replacesSettings = surface.replacesSettings
+    }
     surfaces.push({
       kind: kind as PluginStaticSurface['kind'],
       id: surfaceId,
       title,
       ...(icon ? { icon } : {}),
       ...(order === undefined ? {} : { order }),
-      ...(placement ? { placement } : {})
+      ...(placement ? { placement } : {}),
+      ...(replacesSettings ? { replacesSettings: true } : {})
     })
   }
 

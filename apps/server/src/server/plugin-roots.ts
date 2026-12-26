@@ -112,11 +112,19 @@ export function toPluginUiView(
 ): Record<string, PluginUiView> {
   const out: Record<string, PluginUiView> = {}
   for (const [pluginId, decl] of Object.entries(ui)) {
-    const { values, secretIds } = domain.pluginSettingStates(pluginId)
+    const { values, secretIds, secretKeyNames } = domain.pluginSettingStates(pluginId)
     const secrets = new Set(secretIds)
     out[pluginId] = {
       settings: decl.settings.map((item) => {
-        if (item.secret) return { ...item, hasValue: secrets.has(item.id) }
+        if (item.secret) {
+          if (item.type === 'keyvalue') {
+            // 加密的键值表只回传键名，值一律留空（留空 = 保持原值）
+            const keys = secretKeyNames[item.id] ?? []
+            const value = Object.fromEntries(keys.map((key) => [key, '']))
+            return { ...item, value, hasValue: secrets.has(item.id) }
+          }
+          return { ...item, hasValue: secrets.has(item.id) }
+        }
         const value = values[item.id]
         return value === undefined ? { ...item } : { ...item, value }
       })

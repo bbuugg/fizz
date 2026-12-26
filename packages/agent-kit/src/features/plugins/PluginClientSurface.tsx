@@ -255,6 +255,9 @@ export function PluginClientSurface({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const appContext = useContext(AppContext)
   const surfaces = usePluginSurfaces(app)
+  const isSettingsSurface = surfaces.some(
+    (surface) => surface.pluginId === pluginId && surface.id === id && surface.placement === 'settings'
+  )
   const workspaceId = app.activeWorkspaceId ?? undefined
   const confirm = useConfirm()
   const tr = useT()
@@ -274,6 +277,8 @@ export function PluginClientSurface({
   const api = app.api
   const apiRef = useRef(api)
   apiRef.current = api
+  const appRef = useRef(app)
+  appRef.current = app
   const connected = Boolean(api)
 
   useEffect(() => {
@@ -300,6 +305,28 @@ export function PluginClientSurface({
       cancelled = true
     }
   }, [connected, pluginId, workspaceId, clientRev, attempt])
+
+  /** 自定义设置面读取 / 保存插件设置项；走与设置页相同的接口与校验链路 */
+  const pluginSettings = useMemo(
+    () => ({
+      load: async () => {
+        const current = apiRef.current
+        if (!current) throw new Error(tr('还没连上服务端'))
+        const data = await current.listGlobalPlugins()
+        return data.ui[pluginId]?.settings ?? []
+      },
+      save: async (patch: Record<string, unknown>) => {
+        const current = apiRef.current
+        if (!current) throw new Error(tr('还没连上服务端'))
+        await current.savePluginConfig(
+          pluginId,
+          patch as Record<string, PluginSettingValue | null>
+        )
+        refreshPluginSurfaces(appRef.current)
+      }
+    }),
+    [pluginId, tr]
+  )
 
   /** 插件调服务端半的方法：`ctx.rpc('list')` */
   const rpc = useCallback(
@@ -564,7 +591,8 @@ export function PluginClientSurface({
       pickFiles,
       saveFile,
       openConversation,
-      openPluginSettings
+      openPluginSettings,
+      ...(isSettingsSurface ? { pluginSettings } : {})
     }),
     [
       pluginId,
@@ -589,7 +617,9 @@ export function PluginClientSurface({
       pickFiles,
       saveFile,
       openConversation,
-      openPluginSettings
+      openPluginSettings,
+      pluginSettings,
+      isSettingsSurface
     ]
   )
 

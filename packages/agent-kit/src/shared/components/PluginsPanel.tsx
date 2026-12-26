@@ -94,7 +94,7 @@ import {
   type PluginMessages
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import { refreshPluginSurfaces, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { invalidatePluginSettingsEntryMetaCache } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import {
   refreshSpeechProviders,
@@ -891,6 +891,9 @@ function PluginSettingRow({
     return (
       <div className="space-y-3 px-3.5 py-3">
         {label}
+        {item.secret && (
+          <p className="text-xs leading-4 text-muted-foreground">{tr('已有项留空保持原值。')}</p>
+        )}
         <div className="space-y-2">
           {kvRows.map((row, index) => (
             <div key={index} className="flex items-center gap-1">
@@ -899,7 +902,7 @@ function PluginSettingRow({
                 value={row.key}
                 disabled={busy}
                 aria-label={`${item.title} ${tr('键')}`}
-                placeholder={tr('键')}
+                placeholder={item.placeholder || tr('键')}
                 autoComplete="off"
                 onChange={(e) => {
                   const next = kvRows.map((entry, i) =>
@@ -914,9 +917,10 @@ function PluginSettingRow({
                 variant="muted"
                 value={row.value}
                 disabled={busy}
+                type={item.secret ? 'password' : undefined}
                 aria-label={`${item.title} ${tr('值')}`}
-                placeholder={tr('值')}
-                autoComplete="off"
+                placeholder={item.secret ? tr('值（留空保持原值）') : tr('值')}
+                autoComplete={item.secret ? 'new-password' : 'off'}
                 onChange={(e) => {
                   const next = kvRows.map((entry, i) =>
                     i === index ? { ...entry, value: e.target.value } : entry
@@ -1418,6 +1422,7 @@ export function PluginsPanel({
 }) {
   const tr = useT()
   const language = useLanguage()
+  const pluginSurfaces = usePluginSurfaces(app)
   /** 插件清单静态文案：`i18n` 点路径查不到回落原字段 */
   const pluginNameOf = (
     i18n: PluginMessages | undefined,
@@ -2458,7 +2463,12 @@ export function PluginsPanel({
         <TtsProviderTest api={api} pluginId={configPlugin.id} />
         {configPlugin.enabled && settingsPanels}
 
-        {configSections.length > 0 && (
+        {configSections.length > 0 && !pluginSurfaces.some(
+          (surface) =>
+            surface.pluginId === configPlugin.id &&
+            surface.placement === 'settings' &&
+            surface.replacesSettings
+        ) && (
           <SettingsGroup title={tr('设置')} footer={tr('每个分组独立一页，避免一屏塞满所有表单项。')}>
             {configSections.map(([key, items]) => (
               <SettingsRow

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AlertCircle, ChevronRight, Gauge, Loader2, RefreshCw, Settings } from 'lucide-react'
+import { AlertCircle, Gauge, Loader2, RefreshCw, Settings } from 'lucide-react'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@fizz/ui'
 import { formatRelative, summaryForSnapshot, visibleProviders } from './format'
 import { ProviderCard } from './provider-card'
@@ -37,7 +37,7 @@ export function StatusBarItem({ ctx }: { ctx: ClientContext }) {
         align="end"
         sideOffset={8}
         aria-label={t('AI 账号用量')}
-        className="w-[360px] gap-0 rounded-2xl p-0 duration-200 motion-reduce:animate-none"
+        className="w-[420px] max-w-[calc(100vw-24px)] gap-0 rounded-2xl p-0 duration-200 motion-reduce:animate-none"
       >
         <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2.5">
           <Gauge aria-hidden className="size-4 shrink-0 text-primary" />
@@ -107,18 +107,6 @@ export function StatusBarItem({ ctx }: { ctx: ClientContext }) {
           {providers.map((provider) => (
             <ProviderCard key={provider.id} provider={provider} t={t} now={now} />
           ))}
-        </div>
-
-        <div className="border-t border-border/60 p-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-center text-xs"
-            onClick={() => ctx.openView({ surfaceId: 'details', title: t('AI 用量'), label: t('AI 用量') })}
-          >
-            {t('查看详情')}
-            <ChevronRight className="size-3.5" />
-          </Button>
         </div>
       </PopoverContent>
     </Popover>

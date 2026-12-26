@@ -52,6 +52,8 @@ function SheetOverlay({
   return (
     <SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
+      // Base UI 默认不给 React 上下文内嵌套的抽屉渲染 Backdrop；嵌套时内层也要有自己的遮罩。
+      forceRender
       className={cn(
         // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（desktop / web 覆盖成 0 = 整屏，
         // 连标题栏一起盖住；手机 = 安全区），见 tokens.css

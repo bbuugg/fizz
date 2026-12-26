@@ -10,7 +10,7 @@
  * 取回来的结果**按 hash 缓存**：反复展开同一次提交不再打网络。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Copy, Loader2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Copy, GitBranch, Loader2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import type { GitCommit, GitCommitDiffResult, GitCommitFileStat } from '@fizz/git'
 import { t } from '@fizz/i18n'
@@ -496,6 +496,7 @@ export function GitHistory({
                       </ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem disabled={busy} onSelect={() => onCheckout(c.hash)}>
+                        <GitBranch className="size-3.5" />
                         {t('检出这次提交（分离头指针）')}
                       </ContextMenuItem>
                       {                      /*
@@ -505,6 +506,7 @@ export function GitHistory({
                       */}
                       <ContextMenuSub>
                         <ContextMenuSubTrigger disabled={busy}>
+                          <RotateCcw className="size-3.5" />
                           {t('重置到此提交')}
                         </ContextMenuSubTrigger>
                         <ContextMenuSubContent className="w-64">
@@ -512,12 +514,14 @@ export function GitHistory({
                             disabled={busy}
                             onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'soft' })}
                           >
+                            <RotateCcw className="size-3.5" />
                             {t('软重置（只移动 HEAD，改动保持已暂存）')}
                           </ContextMenuItem>
                           <ContextMenuItem
                             disabled={busy}
                             onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'mixed' })}
                           >
+                            <RefreshCw className="size-3.5" />
                             {t('混合重置（保留工作区改动）')}
                           </ContextMenuItem>
                           <ContextMenuItem
@@ -525,6 +529,7 @@ export function GitHistory({
                             disabled={busy}
                             onSelect={() => onReset({ hash: c.hash, short: c.short, subject: c.subject, mode: 'hard' })}
                           >
+                            <TriangleAlert className="size-3.5" />
                             {t('硬重置（丢弃所有改动）')}
                           </ContextMenuItem>
                         </ContextMenuSubContent>
