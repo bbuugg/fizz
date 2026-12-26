@@ -34,7 +34,7 @@
  * 二级标题行尾挂一枚齿轮，按当前组跳到对应的设置页（内置 → AI 模型，ACP → 外部 Agent）。
  * 一级不再放配置入口（用户要求去掉底部那两行）。
  */
-import { Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal, Star } from 'lucide-react'
+import { Ban, Bot, ChevronLeft, RefreshCw, Settings, SlidersHorizontal, Star } from 'lucide-react'
 import { favoriteKey, filterModelSections, toggleModelFavorite, useModelFavorites } from '@fizz/agent-kit/features/chat/model-favorites'
 import type {
   MouseEvent as ReactMouseEvent,
@@ -192,7 +192,7 @@ function PickerGroupHeader({
 }) {
   return (
     <div className={cn(
-      'relative flex min-h-14 items-center gap-1.5 px-4 pt-3 pb-2 text-base font-medium text-foreground',
+      'relative flex min-h-14 items-center gap-1 px-4 pt-3 pb-2 text-base font-medium text-foreground',
       centered && 'justify-end'
     )}>
       {onBack ? (
@@ -201,12 +201,12 @@ function PickerGroupHeader({
           aria-label={t('返回')}
           title={t('返回')}
           onClick={onBack}
-          className="-ml-2 flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-foreground/10 hover:text-foreground"
+          className="-ml-2 flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-foreground/10 hover:text-foreground"
         >
           <ChevronLeft className="size-5" />
         </button>
       ) : null}
-      {icon ? <span className="flex size-9 shrink-0 items-center justify-center [&_svg]:size-4">{icon}</span> : null}
+      {icon ? <span className="-ml-1 flex size-4 shrink-0 items-center justify-center [&_svg]:size-4">{icon}</span> : null}
       <span className={cn('min-w-0 flex-1 truncate leading-6', centered && 'absolute inset-x-14 text-center')}>{label}</span>
       {action ? <span className="flex shrink-0 items-center gap-0 [&_button]:relative [&_button]:flex [&_button]:size-9 [&_button]:items-center [&_button]:justify-center [&_button]:rounded-xl [&_button_svg]:size-4">{action}</span> : null}
     </div>
@@ -238,6 +238,13 @@ export interface ModelPickerProps {
   emptyLabel?: string
   /** 还没选时触发器的 tooltip（选了就显示完整目标） */
   emptyTitle?: string
+  /**
+   * 提供后一级列表顶部显示「不启用」项；选中时回调（用于「这一项就是开关」的设置）。
+   * 只在两级面板的一级显示，锁定 agent 后不可用。
+   */
+  onClear?: () => void
+  /** 「不启用」项文案；缺省用内置文案 */
+  clearLabel?: string
   /**
    * 模型没单独配上下文窗口时的兜底值（`app.defaultContextWindow`）。
    * 不传就按 `DEFAULT_CONTEXT_WINDOW` 显示 —— 只是给人看的参考数字。
@@ -293,6 +300,8 @@ export function ModelPicker({
   showProvider = false,
   emptyLabel,
   emptyTitle,
+  onClear,
+  clearLabel,
   defaultContextWindow = DEFAULT_CONTEXT_WINDOW,
   onOpenSettings,
   onLoadAcpModels,
@@ -918,6 +927,7 @@ export function ModelPicker({
       <PickerPanel
         drawer={isMobile}
         drawerTitle={builtinOnly ? t('选择模型') : t('选择后端')}
+        commandDefaultValue={(level2Acp ? level2AcpRows : visibleSections.flatMap((section) => section.rows)).find((row) => row.active)?.key}
         // 切换组时整块重挂载：`useHeightTransition` 首帧不动画，高度直接落到新内容，
         // 不会出现「一级高度 → 空列表 → 加载完的列表」两段动画叠在一起（看着就是闪）。
         // ⚠️ 用冻结的 key（见 `panelKeyRef`）：关场里不能再换，否则退场动画会重播一遍
@@ -1076,6 +1086,20 @@ export function ModelPicker({
                   onSelect={() => enterGroup({ kind: 'favorites' })}
                 >
                   {t('收藏')}
+                </PickerItem>
+              )}
+              {onClear && (
+                <PickerItem
+                  icon={<Ban aria-hidden />}
+                  value="group:none"
+                  active={value === null}
+                  onSelect={() => {
+                    onClear()
+                    if (closeOnSelect) setOpen(false)
+                  }}
+                  className="h-8"
+                >
+                  {clearLabel ?? t('不启用')}
                 </PickerItem>
               )}
               {/* ---- 一级：一条平铺清单（内置 Agent + 各 ACP agent，不再分两组） ---- */}

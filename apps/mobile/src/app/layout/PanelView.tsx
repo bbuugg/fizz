@@ -49,6 +49,7 @@ import {
   useShortcuts
 } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { pruneToolTabs } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { prunePluginViewStacks } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { useSshTabRestore } from '@fizz/agent-kit/shared/hooks/useSshTabRestore'
 import {
   pruneTabReloads,
@@ -267,6 +268,8 @@ export function PanelView() {
    */
   useEffect(() => {
     pruneToolTabs(allTabKeys(state))
+    // 插件页内视图栈跟着插件标签回收（被关闭 / 单标签替换后不能留下旧页面和定时器）
+    prunePluginViewStacks(allTabKeys(state))
     // 同一次回收里带上「刷新代号」：已关闭标签的代号留着也只是几个 map 条目，但重开同名
     // 标签（`local:1` / `api:<requestId>` 都可能复用 key）会莫名继承上一次的刷新状态
     pruneTabReloads(allTabKeys(state))

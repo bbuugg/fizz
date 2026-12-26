@@ -32,36 +32,47 @@ import {
 import { MobileConversationList } from "@/app/layout/MobileConversationList";
 import { useMobileFilterGestures } from "@/app/layout/use-mobile-filter-gestures";
 import { useAndroidBackHandler } from "@/app/android-back";
-import { MobilePageStack } from "@/app/layout/MobilePageStack";
+import { MOBILE_PAGE_LEAVE_MS, MobilePageStack } from "@/app/layout/MobilePageStack";
 import { SwipeBackLayer } from "@/app/layout/SwipeBackLayer";
 import { MobileTabPager } from "@/app/layout/MobileTabPager";
 import { MobileAppBar } from "@/app/layout/MobileAppBar";
 import { MobileHomeBar } from "@/app/layout/MobileHomeBar";
-import { MobileBottomNav } from "@/app/layout/MobileBottomNav";
-import { setMobileScreen, useMobileScreen } from "@/app/mobile-screen";
+import { MobileBottomNav, type MobileBottomTab } from "@/app/layout/MobileBottomNav";
+import {
+  cancelMobileContentEnter,
+  flushMobileContentEnter,
+  getMobileScreen,
+  setMobileScreen,
+  useMobileScreen
+} from "@/app/mobile-screen";
 import {
   openHostTab,
   openLocalTerminalTab,
+  openPluginTab,
 } from "@fizz/agent-kit/shared/lib/tool-tabs";
 import {
+  activeTabKey,
+  closeTab,
   cycleTab,
 } from "@fizz/agent-kit/shared/lib/panel-store";
+import { isPluginTabKey } from "@fizz/agent-kit/shared/lib/panel-tabs";
+import { popPluginView } from "@fizz/agent-kit/shared/lib/plugin-view-stack";
+import { askTabCloseGuards } from "@fizz/agent-kit/shared/lib/tab-close";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import {
-  requestCommandPalette,
   setCommandPaletteOpener,
   type CommandPaletteEntry,
 } from "@fizz/agent-kit/shared/lib/command-palette";
-import {
-  ADD_REMOTE_ACTION,
-  useWorkspaceAddActions,
-} from "@fizz/agent-kit/features/chat/workspace-add-actions";
+import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
+import { MobileWorkspaceAddFlow } from "@fizz/agent-kit/features/chat/MobileWorkspaceAddFlow";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { MobileTriggersPage } from "@/app/layout/MobileTriggersPage";
+import { MobilePluginsPage } from "@/app/layout/MobilePluginsPage";
 import { QuickActionsDialog } from "@fizz/agent-kit/features/projects/QuickActionsDialog";
-import { SettingsPage } from "@/app/SettingsPage";
+import { SettingsStack, useMobileSettingsData, type MobileSettingsPage } from "@/app/SettingsPage";
+import { MobileSettingsHomePage } from "@/app/layout/MobileSettingsPages";
 import { TooltipProvider } from "@fizz/ui/tooltip";
 import { ConfirmProvider } from "@fizz/agent-kit/shared/components/ConfirmProvider";
 import { DndProvider } from "react-dnd";
@@ -220,13 +231,83 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     startDraftConversation(ws.id),
   );
 
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const settingsReturnRef = useRef<{ screen: 'home' | 'content'; triggers: boolean } | null>(null);
-  const [triggersOpen, setTriggersOpen] = useState(false);
-  /** 设置页里是否打开了二级 / 多级页面：打开时页签左右滑切换让路给返回上级 */
-  const [settingsDetailOpen, setSettingsDetailOpen] = useState(false);
+  /**
+   * 底部胶囊导航停在哪个页签：**首页 / 定时任务 / 设置首页完全对等**，都是分页器里
+   * 的一级页面，共用同一个 `bottomTab` 状态与左右滑动，设置不做任何单独的切换逻辑。
+   */
+  const [bottomTab, setBottomTab] = useState<MobileBottomTab>("home");
+  /**
+   * 设置项内容页压在页面栈里（`settingsPages`），与设置首页无关：
+   * 任何入口都能把任意设置项压进当前栈，返回时自然露出下层。
+   */
+  const [settingsPages, setSettingsPages] = useState<MobileSettingsPage[]>([]);
+  const settingsPagesRef = useRef(settingsPages);
+  settingsPagesRef.current = settingsPages;
+  const settingsLeaveTimerRef = useRef<number | null>(null);
+  const settingsSeqRef = useRef(0);
+  /**
+   * 设置项内容页栈是否**盖在前面**（只算还开着的页）：正在滑出的离场页不算，
+   * 否则右滑返回后分页器还要等 340ms 离场动画播完才重新接受横向手势，切页会发涩。
+   */
+  const settingsDetailOpen = settingsPages.some((page) => page.open !== false);
+  /** 首页导航列表与设置项内容页共用同一份设置数据 */
+  const settingsData = useMobileSettingsData(app);
   /** 定时任务详情页是否打开：打开时页签左右滑切换让路给右滑返回 */
   const [triggersDetailOpen, setTriggersDetailOpen] = useState(false);
+
+  const clearSettingsLeaveTimer = useCallback((): void => {
+    if (settingsLeaveTimerRef.current !== null) {
+      window.clearTimeout(settingsLeaveTimerRef.current);
+      settingsLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearSettingsLeaveTimer(), [clearSettingsLeaveTimer]);
+
+  /**
+   * 压入一页设置项内容页（设置首页是分页器的一级页面，不走这里）。
+   * `options.subpage / params` 用于同一设置项内部的多级页面：每一级都是独立栈页，
+   * 右滑 / 返回键逐级退回，顶栏统一由公共 `MobileSubpageHeader` 渲染。
+   */
+  const pushSettingsPage = useCallback((tab: string, title?: string, options?: { subpage?: string; params?: Record<string, string> }): void => {
+    const current = settingsPagesRef.current;
+    const top = [...current].reverse().find((page) => page.open !== false);
+    const subpage = options?.subpage;
+    const sameParams = JSON.stringify(top?.params ?? {}) === JSON.stringify(options?.params ?? {});
+    if (top && top.tab === tab && top.subpage === subpage && sameParams) return;
+    const next: MobileSettingsPage[] = [
+      ...current,
+      {
+        key: `${tab}${subpage ? `.${subpage}` : ''}:${++settingsSeqRef.current}`,
+        tab,
+        subpage,
+        params: options?.params,
+        title,
+        open: true
+      }
+    ];
+    settingsPagesRef.current = next;
+    setSettingsPages(next);
+  }, []);
+
+  /** 弹出栈顶设置项页面；滑出动画播完后再从数组里移除。 */
+  const popSettingsPage = useCallback((): void => {
+    const current = settingsPagesRef.current;
+    const top = [...current].reverse().find((page) => page.open !== false);
+    if (!top) return;
+    const next = current.map((page) =>
+      page.key === top.key ? { ...page, open: false } : page
+    );
+    settingsPagesRef.current = next;
+    setSettingsPages(next);
+    clearSettingsLeaveTimer();
+    settingsLeaveTimerRef.current = window.setTimeout(() => {
+      settingsLeaveTimerRef.current = null;
+      const kept = settingsPagesRef.current.filter((page) => page.open !== false);
+      settingsPagesRef.current = kept;
+      setSettingsPages(kept);
+    }, MOBILE_PAGE_LEAVE_MS);
+  }, [clearSettingsLeaveTimer]);
   /** 首页里的「已归档」二级列表：隐藏首页顶栏与底部胶囊导航，只留左上角返回 */
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [homeProjectFilter, setHomeProjectFilter] = useState<string | null>(null);
@@ -242,16 +323,69 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   });
   const mobileScreen = useMobileScreen();
   const contentActive = mobileScreen === "content";
+  /** 退场动画结束时要关掉的插件标签 key（见 leaveContent / handleContentExited） */
+  const pendingPluginCloseRef = useRef<string | null>(null);
+  /**
+   * 退出内容屏回首页。手机是单标签、没有标签条可点关闭：插件页离开时必须把当前
+   * 插件标签真正关掉，否则插件面会一直常挂在屏外，既看不到也卸不掉。
+   * 会话标签不在这里关 —— 它要保留滚动、xterm、未发送内容等现场，下次打开会被替换。
+   *
+   * ⚠️ 插件标签的卸载（连带插件 client cleanup）必须等退场动画结束再做（onExited）：
+   * 在动画起点同步关标签会重渲染并卸载整棵插件树，直接卡住右滑退场的那几帧。
+   */
+  const leaveContent = useCallback((): void => {
+    const key = activeTabKey();
+    pendingPluginCloseRef.current = key && isPluginTabKey(key) ? key : null;
+    setMobileScreen("home");
+  }, []);
+  const handleContentExited = useCallback((): void => {
+    const key = pendingPluginCloseRef.current;
+    pendingPluginCloseRef.current = null;
+    if (key) closeTab(key);
+  }, []);
+  const handleContentEntered = useCallback((): void => {
+    // 进场后又被打开时，上一次离场挂起的关闭作废（同一插件标签可能被复用）
+    pendingPluginCloseRef.current = null;
+    flushMobileContentEnter();
+  }, []);
+  /**
+   * 内容屏返回（顶栏返回 / 右滑 / 安卓返回共用）：
+   * 当前是插件标签且其页内视图栈还能退一层时，先 pop 栈并返回 true
+   * （右滑手势层据此回弹到原位）；到栈底才走原来的离开内容屏并延迟关闭标签。
+   */
+  const handleContentBack = useCallback((): boolean => {
+    const key = activeTabKey();
+    if (key && isPluginTabKey(key) && popPluginView(key)) return true;
+    leaveContent();
+    return false;
+  }, [leaveContent]);
+  /**
+   * 显式「关闭插件页面」：先过插件关闭守卫（未保存等），允许后离开内容屏，
+   * 退场动画结束再由 handleContentExited 真正关闭标签。
+   */
+  const closePluginPage = useCallback(async (): Promise<void> => {
+    const key = activeTabKey();
+    if (!key || !isPluginTabKey(key)) return;
+    const approved = await askTabCloseGuards([key]);
+    if (!approved.includes(key)) return;
+    if (activeTabKey() !== key) return;
+    if (getMobileScreen() !== "content") {
+      closeTab(key);
+      return;
+    }
+    pendingPluginCloseRef.current = key;
+    setMobileScreen("home");
+  }, []);
+  // 没等进场动画结束就退回首页时，丢弃还没执行的「进入后再装载」并松开消息区保持。
+  useEffect(() => {
+    if (!contentActive) cancelMobileContentEnter();
+  }, [contentActive]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteEntry, setPaletteEntry] = useState<CommandPaletteEntry>("root");
   const [paletteSession, setPaletteSession] = useState(0);
 
-  // 首页「添加项目」与命令面板里的「新建工作区」共用同一套四条入口，但落点不同：
-  // 首页添加后只把筛选切到新项目并留在列表；命令面板仍进入新项目的草稿页。
-  const homeWorkspaceAdd = useWorkspaceAddActions(app, (ws) => {
-    setHomeProjectFilter(ws.id);
-    setProjectBarOpen(false);
-  });
+  /** 首页「添加项目」抽屉（手机版共享的 MobileWorkspaceAddFlow） */
+  const [homeAddOpen, setHomeAddOpen] = useState(false);
 
   /**
    * 打开命令面板。命令面板由快捷键与共享的 `requestCommandPalette()`
@@ -289,28 +423,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useNotifyWatcher({
     // 会话页现在是盖在整个胶囊分页器之上的全局层：它在最上面就说明正文可见，
     // 与底下停在哪个页签无关。
-    contentVisible: mobileScreen === "content" && !paletteOpen,
+    contentVisible: mobileScreen === "content" && !paletteOpen && !settingsDetailOpen,
     singlePane: true,
   });
 
   /**
-   * 安卓返回（见 `android-back.ts`）：会话内容页先回首页，首页项目筛选展开时先收筛选条。
-   * 设置页自己注册的处理器后挂载，按「后进的先问」压在它之上。
+   * 安卓返回（见 `android-back.ts`）：设置页栈先退栈顶，其次会话内容页回首页，
+   * 再退归档 / 定时任务页 / 首页筛选条。
    */
   useAndroidBackHandler(() => {
-    // 会话页盖在所有页签之上，返回先关它，自然露出进来之前所在的页签 / 嵌套页。
-    if (mobileScreen === "content") {
-      setMobileScreen("home");
+    // 设置页栈在最上层：返回先退栈顶页面，退完自然露出下面原本的屏幕。
+    if (settingsPagesRef.current.some((page) => page.open !== false)) {
+      popSettingsPage();
       return true;
     }
-    if (settingsOpen) return false;
+    // 会话页盖在所有页签之上，返回先关它，自然露出进来之前所在的页签 / 嵌套页。
+    // 插件页内视图栈还有上一级时，handleContentBack 只 pop 栈、仍停在内容屏。
+    if (mobileScreen === "content") {
+      handleContentBack();
+      return true;
+    }
     if (archiveOpen) {
       setArchiveOpen(false);
       return true;
     }
-    if (triggersOpen) {
-      if (triggersDetailOpen) return false;
-      setTriggersOpen(false);
+    // 底部胶囊的每个一级页签行为一致：返回回到首页那一页（定时任务详情先让给详情页自己处理）。
+    if (bottomTab !== "home") {
+      if (bottomTab === "triggers" && triggersDetailOpen) return false;
+      setBottomTab("home");
       return true;
     }
     if (projectBarOpen) {
@@ -343,20 +483,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    */
   useErrorToast(app.error, app.clearError);
 
-  /** 打开设置：本工程恒为**独立整页**（`SettingsPage`，见它的文件头），没有弹窗形态。 */
-  const openSettings = (): void => {
-    // 清掉「指定分组」的请求：普通入口（侧栏菜单 / 快捷键）落回「通用」
-    clearSettingsTab();
-    setTriggersOpen(false);
-    setSettingsOpen(true);
-    // 会话页是全局最上层，进设置时先关掉它，否则设置页会被盖在下面。
+  /** 切换底部胶囊页签：首页 / 定时任务 / 设置完全对等，只顺带关掉设置项栈与首页筛选条。 */
+  const selectBottomTab = (tab: MobileBottomTab): void => {
+    closeSettingsPages();
+    setBottomTab(tab);
     setMobileScreen("home");
+    if (tab === "home") setProjectBarOpen(false);
   };
 
-  /** 关闭设置：顺手清掉「指定分组」请求，下次从普通入口打开落回「通用」 */
-  const closeSettings = (): void => {
-    setSettingsOpen(false);
+  /** 打开设置首页：就是从任意入口切到设置页签，并清掉可能残留的设置项栈。 */
+  const openSettings = (): void => {
     clearSettingsTab();
+    selectBottomTab("settings");
+  };
+
+  /** 关闭设置项内容页栈（全部滑出后清空），不影响分页器当前停在哪一页。 */
+  const closeSettingsPages = (): void => {
+    clearSettingsTab();
+    const current = settingsPagesRef.current;
+    if (current.length === 0) return;
+    const next = current.map((page) => ({ ...page, open: false }));
+    settingsPagesRef.current = next;
+    setSettingsPages(next);
+    clearSettingsLeaveTimer();
+    settingsLeaveTimerRef.current = window.setTimeout(() => {
+      settingsLeaveTimerRef.current = null;
+      settingsPagesRef.current = [];
+      setSettingsPages([]);
+    }, MOBILE_PAGE_LEAVE_MS);
   };
 
   /**
@@ -370,29 +524,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setShortcutRecording(recording);
   };
 
-  /** 模型选择下拉的设置入口请求到了某个分组：开弹窗，initialTab 随 props 透传下去 */
+  /** 任意入口请求打开某个设置项：直接把该页压进设置项栈，不经过设置首页。 */
   useEffect(() => {
-    if (settingsTab) {
-      // Keep the view that requested a specific settings group (model picker, scheduled task, etc.)
-      // so the settings detail's generic swipe-back can return directly to that context.
-      settingsReturnRef.current = { screen: mobileScreen, triggers: triggersOpen };
-      setTriggersOpen(false);
-      setSettingsOpen(true);
-      setMobileScreen("home");
-    }
-    // `mobileScreen` and `triggersOpen` are intentionally captured on the settingsTab request;
-    // including them would recapture the already-open settings page on the next render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settingsTab]);
-
-  const returnFromSettingsToPreviousView = (): void => {
-    const previous = settingsReturnRef.current;
-    if (!previous) return;
-    settingsReturnRef.current = null;
-    closeSettings();
-    setTriggersOpen(previous.triggers);
-    setMobileScreen(previous.screen);
-  };
+    if (!settingsTab) return;
+    pushSettingsPage(settingsTab);
+    clearSettingsTab();
+  }, [settingsTab, pushSettingsPage, clearSettingsTab]);
 
   const runShortcutAction = (action: AgentShortcutAction): void => {
     switch (action) {
@@ -404,7 +541,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         openSettings();
         break;
       case "toggle-sidebar-alt":
-        setMobileScreen(mobileScreen === "home" ? "content" : "home");
+        if (mobileScreen === "home") setMobileScreen("content");
+        else leaveContent();
         break;
       case "toggle-terminal":
         // 与顶栏终端主按钮同一套语义：正看着某条终端就收起面板，否则回到最后一条 / 新开一条
@@ -494,6 +632,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // 应用内快捷键分发：捕获阶段拦下（优先于输入框 / xterm 自己的按键处理）。
   // 输入法组合中 / 长按重复 / 设置页录制中都不参与匹配。
   useEffect(() => {
+    /** 松开按键（或失焦兜底）：清掉按住状态并把停麦广播出去 */
+    const releaseVoice = (): void => {
+      if (voiceHeldRef.current === null) return;
+      voiceHeldRef.current = null;
+      window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStop));
+    };
     const onKey = (e: KeyboardEvent): void => {
       if (e.isComposing || e.repeat || shortcutRecordingRef.current) return;
       const hit = findShortcutByEvent(shortcuts, e);
@@ -511,6 +655,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (!voiceShortcutAvailable) return;
         e.preventDefault();
         e.stopPropagation();
+        // 上一次 keyup 没收到时先补一次停麦，否则新一次按下会被「已在听」挡掉
+        releaseVoice();
         voiceHeldRef.current = e.code;
         window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStart));
         return;
@@ -531,16 +677,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         e.code,
       );
       if (!isMainKey && !isModifier) return;
-      voiceHeldRef.current = null;
       e.preventDefault();
       e.stopPropagation();
-      window.dispatchEvent(new CustomEvent(APP_EVENTS.voiceStop));
+      releaseVoice();
+    };
+    // 失焦 / 页面隐藏时 keyup 不会再来：兜底收麦
+    const onBlur = (): void => releaseVoice();
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === "hidden") releaseVoice();
     };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
     // shortcuts 变化要重新挂监听（分发器读的是闭包里的清单）
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -591,7 +745,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       */}
           {/*
         系统栏安全区**由各页顶栏 / 主区自己补**：顶部是 `MobileHomeBar` / `MobileAppBar` /
-        `SettingsPage` 的 padding-top，底部是 `main` 的 padding-bottom 或底部导航留白。
+        设置页各自顶栏的安全区，底部是 `main` 的 padding-bottom 或底部导航留白。
         两处各自画 `bg-background`，安全区与栏体 / 画布同色、不会露出跟主题对不上的
         原生色带；外壳根不再垫底色、也不再带 padding，否则会多叠一层、把媒体背景盖掉。
 
@@ -616,8 +770,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             */}
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {/*
-                首页 / 设置 = 底部胶囊导航的两页，横向 swiper 跟手滑动切换；
-                会话内容页挂在首页页内（从右侧滑入 / 滑回右侧露出首页），常挂载不丢 xterm。
+                首页 / 定时任务 / 设置首页 = 底部胶囊导航的三页，横向 swiper 跟手滑动切换；
+                设置项内容页是压在最上层的独立页面栈（见下方 `SettingsStack`）；
+                会话内容页盖在分页器之上（从右侧滑入 / 滑回右侧露出分页器），常挂载不丢 xterm。
               */}
               <div
                 className="absolute inset-0"
@@ -625,32 +780,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 inert={contentActive || undefined}
               >
                 <MobileTabPager
-                  value={settingsOpen ? "settings" : triggersOpen ? "triggers" : "home"}
+                  value={bottomTab}
                   onChange={(tab) => {
-                    if (tab === "settings") {
-                      if (!settingsOpen) openSettings();
-                      return;
+                    if (tab === "home" || tab === "plugins" || tab === "triggers" || tab === "settings") {
+                      selectBottomTab(tab);
                     }
-                    if (tab === "triggers") {
-                      if (!triggersOpen) {
-                        if (settingsOpen) closeSettings();
-                        setTriggersOpen(true);
-                      }
-                      return;
-                    }
-                    if (settingsOpen) closeSettings();
-                    setTriggersOpen(false);
-                    setMobileScreen("home");
-                    setProjectBarOpen(false);
                   }}
                   enabled={
                     !paletteOpen &&
                     !contentActive &&
-                    (settingsOpen
-                      ? !settingsDetailOpen
-                      : triggersOpen
-                        ? !triggersDetailOpen
-                        : !archiveOpen)
+                    !settingsDetailOpen &&
+                    !triggersDetailOpen &&
+                    !(bottomTab === "home" && archiveOpen)
                   }
                   pages={[
                     {
@@ -675,14 +816,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                       : null;
                                   startDraftConversation(filterWorkspace);
                                 }}
-                                addActions={homeWorkspaceAdd.actions}
-                                onAddAction={(value) => {
-                                  if (value === ADD_REMOTE_ACTION) {
-                                    requestCommandPalette("new-workspace");
-                                    return;
-                                  }
-                                  homeWorkspaceAdd.onAction(value);
-                                }}
+                                onOpenAdd={() => setHomeAddOpen(true)}
                               />
                               <MobileConversationList
                                 scrollRef={homeListScrollRef}
@@ -725,8 +859,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             if (archiveOpen) setArchiveOpen(false);
                           }}
                           active={
-                            !settingsOpen &&
-                            !triggersOpen &&
+                            bottomTab === "home" &&
+                            !settingsDetailOpen &&
                             !paletteOpen &&
                             !contentActive
                           }
@@ -734,11 +868,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       )
                     },
                     {
+                      key: "plugins",
+                      content: (
+                        <MobilePluginsPage
+                          active={bottomTab === "plugins"}
+                          onOpenPlugin={(entry) => {
+                            openPluginTab({
+                              pluginId: entry.pluginId,
+                              surfaceId: entry.target.id,
+                              label: entry.target.title || entry.name,
+                              title: `${entry.name} · ${entry.target.title}`
+                            });
+                            // bottomTab 保持 "plugins"：内容屏返回（顶栏返回 / 右滑 / 安卓返回）落回本页
+                            setMobileScreen("content");
+                          }}
+                          onOpenPluginSettings={(title) => {
+                            openSettings();
+                            pushSettingsPage("plugins", title);
+                          }}
+                        />
+                      )
+                    },
+                    {
                       key: "triggers",
                       content: (
                         <MobileTriggersPage
-                          active={triggersOpen}
-                          covered={contentActive}
+                          active={bottomTab === "triggers"}
+                          covered={contentActive || settingsDetailOpen}
                           onDetailActiveChange={setTriggersDetailOpen}
                           onOpenConversation={(conversationId, workspaceId) => {
                             openConversation(conversationId, workspaceId);
@@ -747,22 +903,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       )
                     },
                     {
+                      // 设置首页是一级页面：和首页 / 定时任务并排，能跟手滑动进入；
+                      // 点某项打开的是压在上面的内容页栈（`SettingsStack`）。
                       key: "settings",
                       content: (
-                        <SettingsPage
-                          embedded
-                          active={settingsOpen}
-                          covered={contentActive}
-                          onDetailActiveChange={setSettingsDetailOpen}
-                          app={app}
-                          shortcuts={shortcuts}
-                          onSaveShortcuts={(next) => setShortcuts(next)}
-                          onShortcutRecordingChange={handleShortcutRecordingChange}
-                          initialTab={settingsTab ?? undefined}
-                          onClose={closeSettings}
-                          onReturnToPreviousView={
-                            settingsReturnRef.current ? returnFromSettingsToPreviousView : undefined
-                          }
+                        <MobileSettingsHomePage
+                          groups={settingsData.groups}
+                          onOpenTab={pushSettingsPage}
                         />
                       )
                     }
@@ -777,16 +924,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               */}
               <SwipeBackLayer
                 active={contentActive}
-                enabled={contentActive && !paletteOpen}
-                exitImmediately={
-                  settingsOpen && settingsReturnRef.current?.screen === 'content'
-                }
-                onBack={() => setMobileScreen("home")}
+                enabled={contentActive && !paletteOpen && !settingsDetailOpen}
+                onEntered={handleContentEntered}
+                onExited={handleContentExited}
+                onBack={handleContentBack}
                 // 必须压过所有页签内部的嵌套页层（MobilePageStack 最高 z-90）
                 className="z-[100] bg-background"
                 scrimClassName="z-[95]"
               >
-                <MobileAppBar onBack={() => setMobileScreen("home")} />
+                <MobileAppBar onBack={handleContentBack} onClosePlugin={closePluginPage} />
                 <main
                   className="relative flex min-w-0 flex-1 flex-col bg-background"
                   // 底部手势条安全区由画布自己让（内容屏不显示底部胶囊导航）。
@@ -797,26 +943,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </SwipeBackLayer>
 
               {/*
-                底部胶囊导航常驻在 z-40：首页 / 设置首页在它下面正常可见；
-                会话页、设置二级页、归档页都是 z-50 以上的整页层，直接把它盖住而不是隐藏它。
+                底部胶囊导航常驻在 z-40：首页 / 定时任务在它下面正常可见；
+                会话页、设置页栈、归档页都是 z-50 以上的整页层，直接把它盖住而不是隐藏它。
               */}
               <MobileBottomNav
-                active={settingsOpen ? "settings" : triggersOpen ? "triggers" : "home"}
-                onHome={() => {
-                  if (settingsOpen) closeSettings();
-                  setTriggersOpen(false);
-                  setMobileScreen("home");
-                  setProjectBarOpen(false);
-                }}
-                onSettings={() => {
-                  if (!settingsOpen) openSettings();
-                }}
-                onTriggers={() => {
-                  if (!triggersOpen) {
-                    if (settingsOpen) closeSettings();
-                    setTriggersOpen(true);
-                  }
-                }}
+                active={bottomTab}
+                onHome={() => selectBottomTab("home")}
+                onPlugins={() => selectBottomTab("plugins")}
+                onSettings={() => openSettings()}
+                onTriggers={() => selectBottomTab("triggers")}
+              />
+
+              {/*
+                设置项内容页栈：任何入口（设置首页 / 模型选择器 / 定时任务表单 / 命令面板…）
+                都直接往这个栈里压页面，压在所有页签与会话页之上；返回时露出来源页。
+              */}
+              <SettingsStack
+                data={settingsData}
+                app={app}
+                shortcuts={shortcuts}
+                onSaveShortcuts={(next) => setShortcuts(next)}
+                onShortcutRecordingChange={handleShortcutRecordingChange}
+                pages={settingsPages}
+                active={settingsDetailOpen && !paletteOpen}
+                onPop={popSettingsPage}
+                onPushPage={pushSettingsPage}
               />
             </div>
 
@@ -851,7 +1002,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               /*
                 根级「设置」组里那三条全局面板入口不画：手机壳只接了系统监控 / 文件管理，
                 没有日志面板 —— 点「应用日志」会落到 `PanelView` 的兜底终端。
-                系统监控在首页顶栏有入口（`MobileHomeBar`），不必在这条清单里再来一个。
+                系统监控在首页底部有入口（`MobileHomeStatus`），不必在这条清单里再来一个。
               */
               globalPanels={false}
               workspaceAdd={workspaceAdd}
@@ -890,7 +1041,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               挂在这里而不是面板里：选中一条时面板先关、弹窗再开，跟着面板走会被一起卸载。
             */}
             {workspaceAdd.dialogs}
-            {homeWorkspaceAdd.dialogs}
+            <MobileWorkspaceAddFlow
+              app={app}
+              open={homeAddOpen}
+              onOpenChange={setHomeAddOpen}
+              onAdded={(ws) => {
+                setHomeProjectFilter(ws.id);
+                setProjectBarOpen(false);
+              }}
+            />
           </div>
         </DndProvider>
       </ConfirmProvider>

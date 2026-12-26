@@ -7,6 +7,7 @@
  * 顶部「已归档」入口点进去是二级归档列表，顶部返回中央列表。
  */
 import { useMemo, useState, type Ref } from 'react'
+import { toast } from 'sonner'
 import {
   Archive,
   ArchiveRestore,
@@ -63,6 +64,8 @@ import {
   ActionDrawerTrigger
 } from '@fizz/ui/action-drawer'
 import { MobileAnimatedList } from '@/app/layout/MobileAnimatedList'
+import { MobileSwipeArchive } from '@/app/layout/MobileSwipeArchive'
+import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { MobileSubpageHeader } from '@/app/layout/MobileSubpageHeader'
 import { MobileRunningAvatarRing } from '@/app/layout/MobileRunningAvatarRing'
 import { useWorkspaceGitInfos } from '@/app/layout/use-workspace-git-infos'
@@ -209,7 +212,7 @@ export function MobileConversationList({
     onOpenChatView()
   }
 
-  const renderRow = (conversation: ConversationSummary, archived: boolean) => {
+  const renderRow = (conversation: ConversationSummary, archived: boolean, exiting = false) => {
     const workspace = workspaceById.get(conversation.workspaceId)
     const active = conversation.id === app.activeConversationId
     const renaming = renamingId === conversation.id
@@ -333,7 +336,31 @@ export function MobileConversationList({
         title={conversationTitle(conversation.title)}
         cancelLabel={t('取消')}
       >
-        <ActionDrawerTrigger asChild>{row}</ActionDrawerTrigger>
+        {archived ? (
+          <ActionDrawerTrigger asChild>{row}</ActionDrawerTrigger>
+        ) : (
+          <MobileSwipeArchive
+            label={t('归档会话')}
+            disabled={renaming || exiting}
+            reducedMotion={reducedMotion}
+            onArchive={async () => {
+              await app.archiveConversation(conversation.id, true)
+              const succeeded = !!useAgentStore.getState().conversations.find((item) => item.id === conversation.id)?.archivedAt
+              if (succeeded) {
+                toast.success(t('已归档'), {
+                  description: conversationTitle(conversation.title),
+                  action: {
+                    label: t('撤销'),
+                    onClick: () => { void app.archiveConversation(conversation.id, false) }
+                  }
+                })
+              }
+              return succeeded
+            }}
+          >
+            <ActionDrawerTrigger asChild>{row}</ActionDrawerTrigger>
+          </MobileSwipeArchive>
+        )}
         <ActionDrawerContent>
           {workspace && !archived && (
             <ActionDrawerItem
@@ -415,7 +442,7 @@ export function MobileConversationList({
             backLabel={t('返回中央列表')}
             onBack={() => onBack?.()}
             right={
-              <span className="shrink-0 pr-2 text-xs text-muted-foreground">
+              <span className="shrink-0 px-3 text-xs text-muted-foreground">
                 {t('{count} 个会话', { count: archivedConversations.length })}
               </span>
             }
@@ -519,7 +546,7 @@ export function MobileConversationList({
               <MobileAnimatedList
                 items={visibleRows}
                 getKey={(conversation) => conversation.id}
-                renderItem={(conversation) => renderRow(conversation, false)}
+                renderItem={(conversation, { exiting }) => renderRow(conversation, false, exiting)}
                 reducedMotion={reducedMotion}
                 empty={
                   <div className="px-4 py-8 text-center text-xs leading-5 text-muted-foreground">

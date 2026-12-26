@@ -1,6 +1,6 @@
 {
   "name": "@fizz/mobile",
-  "version": "0.0.49",
+  "version": "0.0.51",
   "description": "Fizz 安卓端：Capacitor + 可切换远程服务端或按需下载的本机运行环境",
   "private": true,
   "type": "module",
@@ -12,9 +12,9 @@
     "add:android": "cap add android",
     "assets": "node scripts/copy-assets.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "sync": "cap sync android && npm run assets && node scripts/set-android-version.mjs && node scripts/configure-android-signing.mjs && node scripts/configure-android-runtime.mjs",
+    "sync": "cap sync android && npm run assets && node scripts/set-android-version.mjs && node scripts/configure-android-signing.mjs && node scripts/configure-android-runtime.mjs && node scripts/configure-android-permissions.mjs",
     "open": "cap open android",
-    "build:android": "node scripts/set-android-version.mjs && node scripts/configure-android-signing.mjs && node scripts/configure-android-runtime.mjs && node scripts/build-android.mjs"
+    "build:android": "node scripts/set-android-version.mjs && node scripts/configure-android-signing.mjs && node scripts/configure-android-runtime.mjs && node scripts/configure-android-permissions.mjs && node scripts/build-android.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
@@ -38,6 +38,7 @@
     "cn": "^0.4.0",
     "color": "^5.0.3",
     "embla-carousel-react": "^8.6.0",
+    "gsap": "^3.12.7",
     "input-otp": "^1.5.0",
     "lucide-react": "^1.48.0",
     "motion": "^13.4.0",

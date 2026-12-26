@@ -64,7 +64,6 @@ export function MobilePageStack({
 }) {
   const openPages = pages.filter((page) => page.open !== false)
   const topOpenKey = openPages.length ? openPages[openPages.length - 1].key : null
-  const openIndex = new Map(openPages.map((page, index) => [page.key, index]))
 
   return (
     <div className={cn('relative h-full min-h-0 w-full overflow-hidden', className)}>
@@ -76,10 +75,9 @@ export function MobilePageStack({
         {base}
       </div>
 
-      {pages.map((page) => {
+      {pages.map((page, index) => {
         const open = page.open !== false
         const isTop = open && page.key === topOpenKey
-        const index = openIndex.get(page.key) ?? 0
         return (
           <SwipeBackLayer
             key={page.key}
@@ -87,6 +85,9 @@ export function MobilePageStack({
             enabled={active && isTop && page.swipeBack !== false}
             animateOnMount={page.animateOnMount}
             onBack={page.onBack ?? onPop}
+            // 层级按页面在栈数组里的位置算，而不是「当前打开页的序号」：
+            // 关闭中的页 `open=false` 已经退出打开列表，若仍按打开序号回落到 0，
+            // 退场动画会被压到下层页面下面、看起来像瞬间消失。
             className={cn(zClass(index, LAYER_Z), page.layerClassName)}
             scrimClassName={zClass(index, SCRIM_Z)}
           >

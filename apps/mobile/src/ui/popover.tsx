@@ -67,11 +67,14 @@ function PopoverContent({
   anchor,
   /* 定位策略默认 fixed：Base UI 默认 absolute 按文档算坐标，滚动列表时会把文档撑出滚动条 */
   positionMethod = "fixed",
+  animatePosition = false,
   ref,
   ...props
 }: PopoverPrimitive.Popup.Props &
   PopoverPositionerProps & {
     positionMethod?: PopoverPrimitive.Positioner.Props["positionMethod"]
+    /** 与共享 Popover 一致：仅定位层平滑移动，避免干扰 Popup 开合动画。 */
+    animatePosition?: boolean
     /**
      * 面板元素本身。**量高度 / 给高度变化加动画**的调用方要它（如 `PickerPanel`）：
      * 那种动画只能在 DOM 节点上做（FLIP），拿不到节点就只能整体重挂载。
@@ -95,7 +98,7 @@ function PopoverContent({
         /* 禁止翻到左右两侧：横向 fallback 的可用高度约等于整窗高，面板不会按上下空间压矮 */
         collisionAvoidance={collisionAvoidance ?? { fallbackAxisSide: 'none' }}
         anchor={anchor ?? anchorRef ?? undefined}
-        className="isolate z-[200]"
+        className={cn("isolate z-[200]", animatePosition && "transition-[top,left,right,bottom,transform] duration-200 ease-out motion-reduce:transition-none")}
       >
         <PopoverPrimitive.Popup
           {...props}
@@ -118,7 +121,7 @@ function PopoverContent({
             // 尺寸兜底（窄窗口 / 小屏）：`w-72` 这类固定宽度在窄视窗里会撑出屏幕，
             // 超出的部分不会「溢出窗口」而是被浏览器裁掉 —— 所以宽度封顶视口宽 - 1rem，
             // 高度封顶视口高 - 2rem（超了内部滚）。
-            "relative z-[200] flex max-h-[calc(100vh_-_2rem)] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg p-2.5 text-sm text-popover-foreground outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+            "relative z-[200] flex max-h-[min(var(--available-height,calc(100vh_-_2rem)),calc(100vh_-_2rem))] w-72 max-w-[calc(100vw_-_1rem)] origin-(--transform-origin) flex-col gap-2.5 overflow-y-auto rounded-lg p-2.5 text-sm text-popover-foreground outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
             glass.className,
             className
           )}
