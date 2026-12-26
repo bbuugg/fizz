@@ -342,7 +342,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
 
   return (
     <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-background" onKeyDown={onKeyDown}>
-      <div className="flex flex-col gap-2 border-b p-3">
+      <div className="flex flex-col gap-2 px-3">
         <div className="flex items-center gap-2">
           <Input variant="muted"
             className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm font-semibold"
