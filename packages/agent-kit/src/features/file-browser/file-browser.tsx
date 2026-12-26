@@ -26,7 +26,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { DropdownMenuItem, DropdownMenuSeparator } from '@fizz/ui/dropdown-menu'
+import { DropdownMenuItem } from '@fizz/ui/dropdown-menu'
 import {
   CompressDialog,
   ConfirmDialog,
@@ -334,14 +334,12 @@ export function FileBrowser({
 
   // ---------------- 上传下拉的额外项 ----------------
 
+  // 与上传项之间的分隔线由 BrowserToolbar 统一添加，额外项不再自带。
   const remoteDownloadItem = source.downloadUrl ? (
-    <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => setDownloadUrlOpen(true)}>
-        <Globe className="size-3.5" />
-        远程下载
-      </DropdownMenuItem>
-    </>
+    <DropdownMenuItem onSelect={() => setDownloadUrlOpen(true)}>
+      <Globe className="size-3.5" />
+      远程下载
+    </DropdownMenuItem>
   ) : null
   const uploadExtra =
     remoteDownloadItem || uploadMenuExtra ? (
