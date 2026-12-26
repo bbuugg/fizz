@@ -38,6 +38,14 @@ function Pomodoro({ instanceId, language }: { instanceId: string; language: 'zh'
     if (before === next) return
     current.current = next
     setState(next)
+    // 同源插件可选订阅，仅公开一次性完成事件，不共享计时器存档或窗口标识。
+    if (next.completed > before.completed && typeof BroadcastChannel !== 'undefined') {
+      try {
+        const channel = new BroadcastChannel('fizz:focus-completed:v1')
+        channel.postMessage({ id: `${time}-${Math.random().toString(36).slice(2)}`, minutes: 25 })
+        channel.close()
+      } catch { /* 通知不可用时不影响计时和铃声 */ }
+    }
     if (!next.sound) audio.stop()
     else if (before.deadline !== null && next.finished) audio.play('done')
     else if (action === 'toggle') audio.play(next.deadline === null ? 'pause' : 'start')
