@@ -33,6 +33,7 @@ export function createOutfits(s: Studio, chest: THREE.Group) {
     oval(flower, gold, [0,.019,0], [.008,.018,.005])
   }
   oval(chest, coral, [0,.05,.14], [.012,.012,.007])
+  const wrists: THREE.Group[] = [], digits: THREE.Mesh[][] = []
   const cuffs: THREE.Mesh[] = []
 
   const arms: THREE.Group[] = [], forearms: THREE.Group[] = []
@@ -57,12 +58,16 @@ export function createOutfits(s: Studio, chest: THREE.Group) {
     })
     cuff.updateMorphTargets()
     cuffs.push(cuff)
-    oval(fore, skin, [0,-.205,0], [.033,.045,.024])
+    const wrist = group(fore, [0,-.178,0])
+    wrists.push(wrist)
+    const fingers: THREE.Mesh[] = []
+    digits.push(fingers)
+    oval(wrist, skin, [0,-.027,0], [.033,.045,.024])
     for (let i = 0; i < 4; i++) {
-      const digit = oval(fore, skin, [(i - 1.5) * .014,-.24,.006], [.008,.023 - .003 * Math.abs(i - 1),.009])
-      digit.rotation.x = -.36
+      const digit = oval(wrist, skin, [(i - 1.5) * .014,-.062,.006], [.008,.023 - .003 * Math.abs(i - 1),.009])
+      fingers.push(digit)
     }
-    oval(fore, skin, [-side * .027,-.208,.016], [.011,.026,.012]).rotation.z = side * .48
+    oval(wrist, skin, [-side * .027,-.03,.016], [.011,.026,.012]).rotation.z = side * .48
   }
   const flute = group(chest, [-.048,.117,.237])
   flute.rotation.z = .37
@@ -76,6 +81,21 @@ export function createOutfits(s: Studio, chest: THREE.Group) {
   return {
     arms, forearms,
     apply(outfit: Outfit) { coral.color.setHex(accents[outfit]) },
+    gesture(dt: number, beat: number, dance: number, grasp: number, spread: number) {
+      for (const [i, wrist] of wrists.entries()) {
+        const side = i ? 1 : -1
+        const wave = Math.sin(beat - side * .8) * dance
+        wrist.rotation.z = THREE.MathUtils.damp(wrist.rotation.z, .42 * wave, 17, dt)
+        wrist.rotation.x = THREE.MathUtils.damp(wrist.rotation.x, -.22 * grasp + .22 * wave, 17, dt)
+        for (const [j, digit] of digits[i].entries()) {
+          const bend = .28 + .82 * grasp - .23 * spread + .22 * dance * Math.sin(beat - j * .32)
+          digit.rotation.x = THREE.MathUtils.damp(digit.rotation.x, -bend, 23, dt)
+          digit.rotation.z = (j - 1.5) * (.13 * spread + .07 * dance)
+          digit.position.z = -.019 * Math.sin(digit.rotation.x)
+          digit.position.y = -.043 - .019 * Math.cos(digit.rotation.x)
+        }
+      }
+    },
     sleeves(dt: number) {
       for (const cuff of cuffs) {
         cuff.getWorldQuaternion(turn)

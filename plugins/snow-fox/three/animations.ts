@@ -1,4 +1,4 @@
-import { poseTimes, type Pose, type WalkDirection, type Work } from '../pose'
+import { DANCE_BPM, poseTimes, type Pose, type WalkDirection, type Work } from '../pose'
 import { Quaternion, Vector3 } from 'three'
 import { danceFrame } from './dance'
 import { createReach } from './reach'
@@ -7,6 +7,7 @@ import { RIG, type FoxModel } from './fox-model'
 export interface LookTarget {
   x: number
   y: number
+  motion?: { current: { wind: number; fall: number; impact: number; at: number; stride?: number } }
 }
 
 export interface Animator {
@@ -55,8 +56,27 @@ const easeInOut = (x: number) => (x < 0.5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x
 
 const rise = (t: number, start: number, end: number) => easeInOut(Math.max(0, Math.min(1, (t - start) / (end - start))))
 
-/** 临界阻尼的解析解，切换目标时保留每个关节的速度。 */
-export function createAnimator(model: FoxModel): Animator {
+export type MotionFrame = {
+  joints: Readonly<Channels>; gaze: { x: number; y: number }; mouth: number; smile: number
+  grip: number; lift: number; portion: number; restHands: number; groom: number
+  ball: ReturnType<typeof basketball>; speed: number
+}
+
+// 换手发生在球落地时；起跳抛球后沿抛物线回到手边。
+export function basketball(beats: number, grip: number, shot: number) {
+  const fall = (2 * Math.abs(beats - Math.round(beats))) ** 2
+  const side = 1 - 2 * rise(beats, 1, 2) + 2 * rise(beats, 2, 3)
+  const size = rise(grip, .45, 1), squash = .085 * rise(fall, .75, 1)
+  const radius = .132 * size * (1 - squash)
+  const arc = 4 * shot * (1 - shot)
+  const top = .91 - .035 * Math.sin(beats * Math.PI / 3)
+  return { side, size, squash, x: .395 * side - .21 * arc, y: top + (radius - top) * fall + .86 * arc,
+    z: .215 + .17 * (1 - side * side), spin: -.32 + beats * 2.4 + shot * 6.28,
+    palmY: top + radius + .02 - .18 * Math.tanh(fall * 4.3) + .46 * Math.sin(Math.PI * shot) }
+}
+
+/** 同一套节奏与阻尼，输出到内置骨架或 VRM 标准骨架。 */
+export function createAnimator(target: FoxModel | ((frame: MotionFrame) => void)): Animator {
   let pose: Pose = 'idle'
   let work: Work = 'idle'
   let walking: WalkDirection = ''
@@ -69,10 +89,10 @@ export function createAnimator(model: FoxModel): Animator {
   let age = 0, stride = 0, celebration = 0
   let tipCurl = 0, hairLag = 0
   cur.hold = 1
-  const reach = createReach(model)
+  const reach = typeof target === 'function' ? null : createReach(target)
   const palm = new Vector3(), lip = new Vector3()
   const sole = new Vector3(), gravity = new Vector3(), headFrame = new Quaternion()
-  function groundFeet() {
+  function groundFeet(model: FoxModel) {
     // 用脚跟、前掌和趾端找支撑脚。只修正髋高，保留主动跳跃和坐在边缘时的悬腿。
     const weight = (1 - cur.perch) * (1 - rise(-cur.hipsY, .09, .34))
     if (weight < .001) return
@@ -88,7 +108,7 @@ export function createAnimator(model: FoxModel): Animator {
   }
   let doze = 0, restHands = 0
   let grip = 0, lift = 0, bite = 0, chew = 0, portion = 0
-  let dribbles = 0, fall = 0
+  let dribbles = 0, fall = 0, shot = 0, groom = 0
   const gaze = { x: 0, y: 0 }
   let blinkAt = 0, blinkEnd = 0
   let glanceAt = 0, glanceEnd = 0, direction = 1
@@ -277,8 +297,13 @@ export function createAnimator(model: FoxModel): Animator {
       }
       case 'ball': {
         const p = age * 1000 / poseTimes.ball
-        grip = rise(p, 0, .15) * (1 - rise(p, .86, 1))
-        dribbles = reduced ? 0 : Math.max(0, Math.min(3, (p - .16) * 3 / .68))
+        grip = rise(p, 0, .09) * (1 - rise(p, .92, 1))
+        dribbles = reduced ? 0 : Math.max(0, Math.min(3, (p - .1) * 3 / .54))
+        shot = reduced ? 0 : Math.max(0, Math.min(1, (p - .65) / .26))
+        const jump = Math.sin(Math.PI * shot)
+        base.rootY = .09 * jump
+        base.hipsX = -.054 * Math.sin(Math.PI * dribbles / 3) * amp
+        base.chestRotY = .28 * Math.sin(dribbles * Math.PI * .66) * amp
         // 每次触地反转速度，回到手心时速度为零。
         fall = (2 * Math.abs(dribbles - Math.round(dribbles))) ** 2
         const bend = (.21 + .34 * Math.sin(Math.PI * dribbles + .5) ** 2) * grip * amp
@@ -292,8 +317,8 @@ export function createAnimator(model: FoxModel): Animator {
         base.chestRotZ = -.09 * grip * amp
         base.armLZ = -.23 - .56 * bend
         base.elbowL = -.43
-        base.headRotX = .17 + .24 * fall * amp
-        base.headRotY = .31 * grip
+        base.headRotX = .17 + .24 * fall * amp - .46 * jump
+        base.headRotY = .31 * grip * basketball(dribbles, grip, shot).side
         base.headRotZ = -.06 * grip
         base.tailY = -.3 * Math.sin(dribbles * Math.PI - .4) * amp
         base.earX = -.1 - bend * .15
@@ -329,14 +354,35 @@ export function createAnimator(model: FoxModel): Animator {
     const base: Channels = { ...REST }
 
     age += dt
-    if (walking && pose === 'idle' && work === 'idle') stride += dt * 6.6
+    if (walking && pose === 'idle' && work === 'idle') stride = look.motion?.current.stride ?? stride + dt * 6.6
     if (work === 'finished') celebration += dt
     attention(t, dt, look)
     poseTargets(pose === 'idle' || pose === 'sleep' ? t : age, amp, base, gaze)
+    const force = look.motion?.current
+    const fade = force && !reduced ? Math.exp(-Math.max(0, performance.now() - force.at) / 125) : 0
+    const wind = (force?.wind ?? 0) * fade
+    const vertical = (force?.fall ?? 0) * fade
+    const bend = (force?.impact ?? 0) * fade
+    base.tailY -= wind * .55
+    base.headRotZ += wind * .15
+    if (pose === 'idle' && !seated) {
+      base.hipsY -= .105 * bend
+      base.legL -= .48 * bend
+      base.legR -= .48 * bend
+      base.kneeL += .96 * bend
+      base.kneeR += .96 * bend
+      base.ankleL -= .48 * bend
+      base.ankleR -= .48 * bend
+    }
+    const ball = basketball(dribbles, grip, shot)
+    const comb = !reduced && pose === 'idle' && work === 'idle' && !walking ? age % 23 : 0
+    groom = damp(groom, rise(comb, 12, 12.7) - rise(comb, 13.35, 14.1), 10, dt)
+    base.hold *= 1 - groom
+    base.headRotZ += groom * .18
     if (pose === 'ball' || pose === 'eat') {
       const playing = pose === 'ball'
-      gaze.x += ((playing ? .78 : 0) - gaze.x) * grip
-      gaze.y += ((playing ? .38 + .6 * fall : .8 - .38 * lift) - gaze.y) * grip
+      gaze.x += ((playing ? ball.x * 1.9 : 0) - gaze.x) * grip
+      gaze.y += ((playing ? 1.1 - ball.y * .8 : .8 - .38 * lift) - gaze.y) * grip
     }
     // 入睡先屈膝落座，再托腮闭眼；唤醒按相反顺序松手、起身，最后伸懒腰。
     doze = Math.max(0, Math.min(1, doze + dt * (pose === 'sleep' ? .8 : -1.75)))
@@ -416,6 +462,15 @@ export function createAnimator(model: FoxModel): Animator {
       velocity[key] = (velocity[key] - omega * impulse) * decay
     }
 
+    const smile = pose === 'dance' ? .85 : pose === 'pet' ? rise(age, 0, .22) * (1 - rise(age, 1.45, 1.86)) :
+      pose === 'eat' ? rise(age, 2.12, 2.55) * (1 - rise(age, 2.78, 3.2)) : work === 'finished' ? .8 : .12
+    const mouth = pose === 'eat' ? bite + .32 * chew : pose === 'wake' ? .65 * (rise(age, .44, .91) - rise(age, 1.04, 1.5)) : 0
+    if (typeof target === 'function') {
+      target({ joints: cur, gaze, smile, mouth, restHands, groom, grip, lift, portion, ball, speed: Math.hypot(wind, vertical) })
+      return
+    }
+    const model = target
+    if (!reach) return
     // 应用骨架
     model.root.position.y = cur.rootY
     model.root.rotation.y = cur.rootRotY
@@ -437,19 +492,18 @@ export function createAnimator(model: FoxModel): Animator {
     model.knees[1].rotation.x = cur.kneeR
     model.ankles[0].rotation.x = cur.ankleL
     model.ankles[1].rotation.x = cur.ankleR
-    groundFeet()
+    groundFeet(model)
     model.tail.rotation.set(cur.tailX, cur.tailY, cur.tailZ)
     tipCurl = damp(tipCurl, Math.min(1, Math.max(0, 0.45 + cur.tailY + 1.7 * cur.tailZ)), 3.2, dt)
     model.flexTail(tipCurl)
-    const smile = pose === 'dance' ? .85 : pose === 'pet' ? rise(age, 0, .22) * (1 - rise(age, 1.45, 1.86)) : 0
-    model.face(cur.lid, gaze.x, gaze.y, pose === 'eat' ? bite + .32 * chew : 0, smile)
+    model.face(cur.lid, gaze.x, gaze.y, mouth, smile)
     // 银发滞后于转头，耳坠受重力回正，避免与头部一起僵硬旋转。
     hairLag = damp(hairLag, cur.headRotY + cur.chestRotY, 4, dt)
     const drag = hairLag - cur.headRotY - cur.chestRotY
     // 根部跟头，转身的拖曳主要交给发面的弹簧，避免整片后发一起摆。
     model.mane.rotation.set(-.16 * cur.headRotX, .13 * drag, -.17 * cur.headRotZ)
     const turn = velocity.rootRotY + velocity.chestRotY + velocity.headRotY
-    const impulse = Math.tanh(.21 * turn - 1.65 * velocity.hipsX - .31 * velocity.headRotZ)
+    const impulse = Math.tanh(-wind + .21 * turn - 1.65 * velocity.hipsX - .31 * velocity.headRotZ)
     model.flowHair(t, dt, impulse * amp, reduced ? 0 : pose === 'sleep' ? .16 : .92)
     model.head.getWorldQuaternion(headFrame)
     gravity.set(0, -1, 0).applyQuaternion(headFrame.invert())
@@ -459,12 +513,17 @@ export function createAnimator(model: FoxModel): Animator {
     }
     model.dress(cur.hold, (cur.chestScaleY - 1) * 50)
     model.skirt(dt, (velocity.rootRotY + velocity.hipsRotY) * amp,
-      (velocity.hipsX + .24 * velocity.hipsRotZ) * amp, (velocity.rootY + velocity.hipsY) * amp)
+      (velocity.hipsX + wind + .24 * velocity.hipsRotZ) * amp, (velocity.rootY + velocity.hipsY - vertical) * amp)
 
     model.shadow.scale.set(cur.shadowScale, cur.shadowScale * 1.15, 1)
     const shadowFade = 1 - Math.min(cur.rootY * 1.1, 0.45)
     model.shadow.material.opacity = shadowFade * (1 - cur.perch)
 
+    if (groom > .001) {
+      model.head.updateMatrix()
+      palm.set(.136, .032 + .038 * groom, .083 - .074 * groom).applyMatrix4(model.head.matrix)
+      reach(1, palm, groom)
+    }
     if (restHands > 0) {
       // 以脸颊和大腿为锚点，呼吸、歪头及坐在边缘时仍保持接触。
       model.head.updateMatrix()
@@ -497,20 +556,18 @@ export function createAnimator(model: FoxModel): Animator {
     const toy = model.props.ball
     toy.visible = pose === 'ball' && grip > .001
     if (toy.visible) {
-      const size = rise(grip, .45, 1)
-      const squash = .085 * rise(fall, .75, 1)
-      const x = .395 + .026 * Math.sin(dribbles * Math.PI)
-      const top = .91 - .035 * Math.sin(dribbles * Math.PI / 3)
-      const radius = .132 * size * (1 - squash)
-      toy.position.set(x, top + (radius - top) * fall, .215)
+      const { size, squash, x, y, z, spin, palmY, side } = ball
+      toy.position.set(x, y, z)
       toy.scale.set(size * (1 + squash / 2), size * (1 - squash), size)
-      toy.rotation.set(0, -.32 + dribbles * 2.4, 0)
-      // 手掌只跟随出球和接球段，不跟着球触地。
-      palm.set(x, top + radius + .02 - .18 * Math.tanh(fall * 4.3), .215)
+      toy.rotation.set(0, spin, 0)
+      palm.set(x, palmY, z)
       model.chest.worldToLocal(model.root.localToWorld(palm))
-      reach(1, palm, grip)
+      reach(1, palm, grip * rise(side, -.5, .65))
+      reach(0, palm, grip * rise(-side, -.5, .65))
     }
     // 持笛与道具 IK 确定手臂朝向后，才能求衣袖局部重力。
+    model.gesture(dt, age * DANCE_BPM / 60 * Math.PI, pose === 'dance' ? amp : 0,
+      Math.max(cur.hold, pose === 'eat' ? grip : 0), pose === 'paw' || pose === 'ball' || pose === 'wake' ? 1 : 0)
     model.sleeves(dt)
     for (const [i, heart] of model.props.hearts.entries()) {
       const active = pose === 'pet'
@@ -529,7 +586,8 @@ export function createAnimator(model: FoxModel): Animator {
 
   return {
     setPose(next) {
-      if (pose !== next) age = 0
+      age = 0
+      grip = lift = bite = chew = portion = dribbles = fall = shot = 0
       pose = next
     },
     setWork(next) {

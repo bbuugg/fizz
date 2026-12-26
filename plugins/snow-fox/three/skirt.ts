@@ -5,6 +5,54 @@ import type { Studio } from './studio'
 const rings = 20, count = 64
 const clamp = THREE.MathUtils.clamp
 
+// 将裙面投成圆环，接缝两侧复用同一纹样；弯腿和旋转时刺绣与布面一起变形。
+function silkMap(s: Studio, geo: THREE.BufferGeometry) {
+  const uv = new THREE.BufferAttribute(new Float32Array((rings + 1) * count * 2), 2)
+  for (let r = 0; r <= rings; r++) for (let j = 0; j < count; j++) {
+    const a = j * Math.PI * 2 / count, radius = (72 + r * 9) / 512
+    uv.setXY(r * count + j, .5 + Math.sin(a) * radius, .5 + Math.cos(a) * radius)
+  }
+  geo.setAttribute('uv', uv)
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 512
+  const ctx = canvas.getContext('2d')!
+  ctx.translate(256, 256)
+  const wash = ctx.createRadialGradient(0, 0, 72, 0, 0, 225)
+  wash.addColorStop(0, '#e5e6f4')
+  wash.addColorStop(.42, '#ffffff')
+  wash.addColorStop(1, '#cfdff3')
+  ctx.fillStyle = wash
+  ctx.fillRect(-256, -256, 512, 512)
+  for (let i = 0; i < 12; i++) {
+    ctx.save()
+    ctx.translate(0, i % 2 ? -198 : -181)
+    ctx.rotate(i % 2 ? .38 : -.38)
+    ctx.strokeStyle = '#bb9468'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(-16, -14)
+    ctx.bezierCurveTo(14, -25, 6, 32, 29, 38)
+    ctx.stroke()
+    ctx.fillStyle = '#8396bd'
+    ctx.beginPath()
+    ctx.ellipse(16, 17, 4, 10, .63, 0, Math.PI * 2)
+    ctx.fill()
+    for (let j = 0; j < 5; j++) {
+      ctx.rotate(Math.PI * 2 / 5)
+      ctx.beginPath()
+      ctx.ellipse(0, -9, 6, 10, 0, 0, Math.PI * 2)
+      ctx.fillStyle = '#fff9f2'
+      ctx.fill()
+      ctx.stroke()
+    }
+    ctx.restore()
+    ctx.rotate(Math.PI / 6)
+  }
+  const texture = s.track(new THREE.CanvasTexture(canvas))
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 // 以髋部为坐标原点。裙身、衬边和金线共用顶点，变形时不会分离。
 export function createSkirt(s: Studio, hips: THREE.Group, chest: THREE.Group, legs: THREE.Object3D[]) {
   const geo = new THREE.BufferGeometry()
@@ -29,6 +77,7 @@ export function createSkirt(s: Studio, hips: THREE.Group, chest: THREE.Group, le
     mat.side = THREE.DoubleSide
     return mat
   })
+  materials[0].map = silkMap(s, geo)
   const mesh = new THREE.Mesh(s.track(geo), materials)
   hips.add(mesh)
   const point = new THREE.Vector3(), waist = new THREE.Vector3(), local = new THREE.Vector3()

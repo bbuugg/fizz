@@ -9,7 +9,7 @@ export const DANCE_BPM = 128
 export const poseTimes: Record<Exclude<Pose, 'idle' | 'sleep'>, number> = {
   pet: 1900,
   eat: 3200,
-  ball: 2900,
+  ball: 4300,
   paw: 1700,
   wake: 1750,
   dance: 32 * 60000 / DANCE_BPM

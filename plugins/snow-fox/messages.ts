@@ -1,4 +1,10 @@
 export const en = {
+  '自主互动': 'Autonomous actions', '甩抛力度': 'Throw strength', '关闭甩抛': 'Off', '轻柔': 'Gentle', '标准': 'Normal',
+  '内置小麦': 'Built-in Wheat', '本地模型': 'Local model', '透明动画': 'Transparent video',
+  '导入角色包': 'Import character', '恢复内置小麦': 'Restore Wheat',
+  '无法导入角色包，请检查文件名、格式和总大小': 'Could not import the character. Check file names, formats and total size.',
+  '角色包加载失败，已使用内置小麦': 'Could not load character. Restored Wheat.',
+  '选择一个 GLB、VRM（可同时选 VRMA 动作）或含 idle.webm 的动画包（共 ≤96 MiB）': 'Select one GLB, a VRM with optional VRMA motions, or videos including idle.webm (≤96 MiB total).',
   '摸摸小麦，拖动或用方向键移动': 'Pet Wheat. Drag or use arrow keys to move.', '喂零食': 'Give a treat', '击掌': 'High five', '玩球': 'Play ball',
   '睡一会儿': 'Take a nap', '叫醒小麦': 'Wake Wheat', '嗷呜～': 'Yip~', '再摸摸嘛': 'More pats!',
   '好舒服呀': 'That feels good!', '好香！': 'Yum!', '接住啦！': 'Got it!', '啪！': 'High five!', '醒啦！': 'I’m up!',

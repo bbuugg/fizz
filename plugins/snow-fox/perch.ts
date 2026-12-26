@@ -1,14 +1,13 @@
 import * as React from 'react'
 import type { MotionRef } from './walk'
 
-// 相机投影下，坐姿臀部在画布高度的约 2/3 处。只在手动放下时命中测试。
+// 相机投影下，坐姿臀部在画布高度的约 2/3 处。
 function contact(stage: HTMLButtonElement) {
   const r = stage.getBoundingClientRect()
   return { x: r.left + r.width / 2, y: r.top + r.height * .67 }
 }
 
-function findEdge(stage: HTMLButtonElement) {
-  const { x, y } = contact(stage)
+function findEdge(stage: HTMLButtonElement, { x, y } = contact(stage)) {
   let nearest: Element | null = null
   let distance = 33
   const overlay = stage.closest('.wheat-fox')
@@ -27,6 +26,19 @@ function findEdge(stage: HTMLButtonElement) {
     }
   }
   return nearest
+}
+
+/** 只在散步开始时探测附近的边，不在动画帧里遍历页面。 */
+export function nearbySeat(stage: HTMLButtonElement, pos: { x: number; y: number; maxX: number; maxY: number }) {
+  const p = contact(stage)
+  for (const dx of [90, -90, 155, -155]) {
+    const x = pos.x + dx
+    if (x < 0 || x > pos.maxX) continue
+    const edge = findEdge(stage, { x: p.x + dx, y: p.y })
+    if (!edge) continue
+    const y = pos.y + edge.getBoundingClientRect().top - p.y
+    if (y >= 0 && y <= pos.maxY) return { x, y }
+  }
 }
 
 export function usePerch(ref: MotionRef) {

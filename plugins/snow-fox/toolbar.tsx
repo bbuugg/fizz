@@ -1,6 +1,6 @@
 import { Button, Popover, PopoverTrigger } from '@fizz/ui'
 import { Fish, Hand, Moon, PartyPopper, PawPrint, Sun, Volleyball, type LucideIcon } from 'lucide-react'
-import { DenPanel } from './den-panel'
+import { DenPanel, type DenPanelProps } from './den-panel'
 import type { Life, Outfit } from './life'
 import type { Action } from './pose'
 import type { MessageKey, Translate } from './messages'
@@ -15,7 +15,8 @@ export interface ToolbarProps {
   onToggleDance(): void
   life: Life
   onOutfit(outfit: Outfit): void
-  onToggle(key: 'wander' | 'chase', value: boolean): void
+  options: DenPanelProps['options']
+  onToggle: DenPanelProps['onToggle']
   onRecenter(): void
 }
 
@@ -35,7 +36,7 @@ const AWAKE: Tool[] = [
 const ASLEEP: Tool[] = [{ action: 'wake', label: '叫醒小麦', Icon: Sun }]
 
 /** 小麦下方的互动按钮条 + 小窝入口。 */
-export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, onToggleDance, life, onOutfit, onToggle, onRecenter }: ToolbarProps) {
+export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, onToggleDance, life, onOutfit, onToggle, onRecenter, options }: ToolbarProps) {
   const tools = sleeping ? ASLEEP : AWAKE
   return (
     <div className="wc-tools" role="group" aria-label={t('和小麦玩')}>
@@ -57,7 +58,7 @@ export function Toolbar({ t, sleeping, dancing, open, onOpenChange, onAction, on
             <PawPrint />
           </Button>
         </PopoverTrigger>
-        <DenPanel t={t} life={life} onOutfit={onOutfit} onToggle={onToggle} onRecenter={onRecenter} />
+        <DenPanel options={options} t={t} life={life} onOutfit={onOutfit} onToggle={onToggle} onRecenter={onRecenter} />
       </Popover>
     </div>
   )

@@ -1,6 +1,6 @@
 export const outfits = ['mint', 'berry', 'sailor', 'crown'] as const
 export type Outfit = typeof outfits[number]
-export type Life = { affection: number; hunger: number; updated: number; outfit: Outfit; wander: boolean; chase: boolean }
+export type Life = { affection: number; hunger: number; updated: number; outfit: Outfit; wander: boolean; chase: boolean; auto?: boolean; power?: number }
 const interval = 12 * 60_000
 const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
 
@@ -14,7 +14,9 @@ export function restoreLife(raw: Partial<Life> | null, now: number): Life {
     updated: updated + ticks * interval,
     outfit: raw?.outfit && outfits.includes(raw.outfit) ? raw.outfit : 'mint',
     wander: raw?.wander !== false,
-    chase: raw?.chase !== false
+    chase: raw?.chase !== false,
+    ...(raw?.auto === false ? { auto: false } : {}),
+    ...(raw?.power === 0 || raw?.power === .55 ? { power: raw.power } : {})
   }
 }
 

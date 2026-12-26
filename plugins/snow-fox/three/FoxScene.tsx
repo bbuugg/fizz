@@ -5,6 +5,7 @@ import { Fox } from '../fox'
 import { FoxEngine } from './engine'
 
 export interface FoxSceneProps {
+  turn?: number
   pose: Pose
   outfit: Outfit
   work: Work
@@ -15,7 +16,7 @@ export interface FoxSceneProps {
 }
 
 /** 3D 小麦的 React 壳：挂载 canvas、跟随尺寸变化、把状态同步给引擎；WebGL 不可用时回落到 2D 插画。 */
-export function FoxScene({ pose, outfit, work, walking, seated, look }: FoxSceneProps) {
+export function FoxScene({ pose, turn, outfit, work, walking, seated, look }: FoxSceneProps) {
   const hostRef = React.useRef<HTMLDivElement>(null)
   const engineRef = React.useRef<FoxEngine | null>(null)
   const lookRef = React.useRef(look)
@@ -68,7 +69,7 @@ export function FoxScene({ pose, outfit, work, walking, seated, look }: FoxScene
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  React.useEffect(() => { engineRef.current?.setPose(pose) }, [pose])
+  React.useEffect(() => { engineRef.current?.setPose(pose) }, [pose, turn])
   React.useEffect(() => { engineRef.current?.setOutfit(outfit) }, [outfit])
   React.useEffect(() => { engineRef.current?.setWork(work) }, [work])
   React.useEffect(() => { engineRef.current?.setWalking(walking, seated) }, [walking, seated])

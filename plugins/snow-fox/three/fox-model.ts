@@ -99,12 +99,16 @@ function createPlume(s: Studio, hips: THREE.Group, fur: THREE.Material, grow: Re
   } }
 }
 
-function createProps(s: Studio, root: THREE.Group, chest: THREE.Group) {
+export function createProps(s: Studio, root: THREE.Group, chest: THREE.Group) {
   const fish = s.group(chest), ball = s.group(root)
   const blue = s.fabric(0x98bdd5)
   s.oval(fish, blue,[0,0,0],[.069,.032,.018])
-  s.oval(fish, blue,[-.065,0,0],[.016,.033,.008])
-  s.oval(fish, s.fabric(0x292338),[.041,.009,.016],[.005,.005,.005])
+  for (const side of [-1, 1]) {
+    s.oval(fish, blue,[-.071,side * .016,0],[.024,.012,.009]).rotation.z = -side * .6
+    s.oval(fish, s.pearl,[.039,.009,side * .016],[.009,.009,.004])
+    s.oval(fish, s.fabric(0x292338),[.041,.009,side * .019],[.005,.005,.003])
+  }
+  s.oval(fish, s.pearl,[.006,-.014,0],[.051,.019,.016])
   const seam = s.fabric(0x362228)
   s.oval(ball,s.fabric(0xe46827),[0,0,0],[.132,.132,.132])
   for (const yaw of [0, Math.PI / 2, .68, -.68]) {
@@ -135,6 +139,17 @@ export function createFoxModel() {
   const maiden = createMaiden(s,head,fur)
   const outfit = createOutfits(s,chest)
   const legs = [-1,1].map(side => createLeg(s, hips, side))
+  const shadow = createContactShadow(s.track)
+  return {
+    root, hips, chest, head, shadow, ...plume, ...maiden,
+    legs: legs.map(l => l.leg), knees: legs.map(l => l.knee), ankles: legs.map(l => l.ankle),
+    skirt: createSkirt(s, hips, chest, legs.map(l => l.leg)),
+    arms: outfit.arms, forearms: outfit.forearms, gesture: outfit.gesture, dress: outfit.pose, sleeves: outfit.sleeves, setOutfit: outfit.apply,
+    props: createProps(s,root,chest), dispose: () => disposer.dispose()
+  }
+}
+
+export function createContactShadow(track: Studio['track']) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 64
   const ctx = canvas.getContext('2d')!
@@ -143,16 +158,10 @@ export function createFoxModel() {
   gradient.addColorStop(1,'rgba(37,20,43,0)')
   ctx.fillStyle = gradient
   ctx.fillRect(0,0,64,64)
-  const shadow = new THREE.Mesh(s.track(new THREE.CircleGeometry(.59,40)),s.track(new THREE.MeshBasicMaterial({
-    map: s.track(new THREE.CanvasTexture(canvas)), transparent: true, depthWrite: false
+  const shadow = new THREE.Mesh(track(new THREE.CircleGeometry(.59,40)),track(new THREE.MeshBasicMaterial({
+    map: track(new THREE.CanvasTexture(canvas)), transparent: true, depthWrite: false
   })))
   shadow.rotation.x = -Math.PI / 2
   shadow.position.y = .006
-  return {
-    root, hips, chest, head, shadow, ...plume, ...maiden,
-    legs: legs.map(l => l.leg), knees: legs.map(l => l.knee), ankles: legs.map(l => l.ankle),
-    skirt: createSkirt(s, hips, chest, legs.map(l => l.leg)),
-    arms: outfit.arms, forearms: outfit.forearms, dress: outfit.pose, sleeves: outfit.sleeves, setOutfit: outfit.apply,
-    props: createProps(s,root,chest), dispose: () => disposer.dispose()
-  }
+  return shadow
 }

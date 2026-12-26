@@ -2,8 +2,9 @@ import * as React from 'react'
 import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
 import { care, restoreLife, type Life } from './life'
 import { pats, replies, type Translate } from './messages'
-import { poseTimes, type Action, type Pose, type Work } from './pose'
-import { FoxScene } from './three/FoxScene'
+import type { Action, Work } from './pose'
+import { advance, initial, phase, play } from './behavior'
+import { Character, localPack, packFiles, type Pack } from './character'
 import { Toolbar } from './toolbar'
 import { useWalk, type MotionRef } from './walk'
 
@@ -15,21 +16,47 @@ function load(): Life {
 }
 
 /** 小麦的日常：生活数值、互动姿态、说话气泡，以及 3D 舞台与工具栏的装配。 */
-export const Companion = React.memo(function Companion({ t, control, status }: {
+export const Companion = React.memo(function Companion({ t, control, status, context }: {
+  context: PluginClientRenderContext
   t: Translate
   control: MotionRef
   status: NonNullable<PluginClientRenderContext['agentStatus']>
 }) {
   const [life, setLife] = React.useState(load)
   const [open, setOpen] = React.useState(false)
-  const [state, setState] = React.useState<{ pose: Pose; turn: number }>({ pose: 'idle', turn: 0 })
-  const { pose, turn } = state
+  const [state, setState] = React.useState(() => initial(performance.now()))
+  const [clock, setClock] = React.useState(() => performance.now())
+  const stage = phase(state.current, clock)
+  const { turn } = state
+  const pose = state.current?.pose ?? 'idle'
+  const [pack, setPack] = React.useState<Pack | null>(null)
+  const report = React.useRef(() => {})
+  report.current = () => context.notify.error(t('角色包加载失败，已使用内置小麦'))
+  const failed = React.useCallback(() => {
+    setPack(null)
+    void localPack(null).catch(() => {})
+    report.current()
+  }, [])
+  React.useEffect(() => {
+    let alive = true
+    void localPack().then(value => { if (alive) setPack(value) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+  async function choose(reset: boolean) {
+    try {
+      const files = reset ? [] : await context.pickFiles()
+      if (!reset && !files.length) return
+      const value = reset ? null : packFiles(files)
+      await localPack(value)
+      setPack(value)
+    } catch { context.notify.error(t('无法导入角色包，请检查文件名、格式和总大小')) }
+  }
   const sleeping = pose === 'sleep'
   const dancing = pose === 'dance'
   const previous = React.useRef(status)
   const [finished, setFinished] = React.useState(false)
-  const look = React.useRef({ x: 0, y: 0 })
-  const walk = useWalk(control, open || pose !== 'idle' || status !== 'idle' || finished, life.wander, life.chase)
+  const walk = useWalk(control, open || pose !== 'idle' || status !== 'idle' || finished, life.wander, life.chase, life.power ?? 1)
+  const look = React.useRef({ x: 0, y: 0, motion: walk.motion })
 
   // 离线饥饿结算 + 多窗口同步
   React.useEffect(() => {
@@ -62,23 +89,33 @@ export const Companion = React.memo(function Companion({ t, control, status }: {
     return () => window.clearTimeout(timer)
   }, [status])
 
-  // 互动姿态自动收尾
+  const busy = status !== 'idle' ? status : finished ? 'finished' : 'idle'
+  const blocked = open || walk.dragging || walk.flying || !!walk.direction
   React.useEffect(() => {
-    if (pose === 'idle' || pose === 'sleep') return
-    const timer = window.setTimeout(
-      () => setState(old => (old.turn === turn ? { pose: 'idle', turn } : old)),
-      poseTimes[pose]
-    )
-    return () => window.clearTimeout(timer)
-  }, [pose, turn])
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    function tick() {
+      const now = performance.now()
+      const auto = life.auto !== false && !reduced.matches
+      if (!state.current && busy === 'idle' && (blocked || document.hidden || walk.hovered.current)) return
+      const next = advance(state, now, busy, auto, life, new Date().getHours(), Math.random())
+      if (phase(next.current, now) !== stage || next !== state) setClock(now)
+      if (state !== next) setState(old => old === state ? next : old)
+    }
+    tick()
+    const timer = window.setInterval(tick, state.current ? 80 : 750)
+    return () => window.clearInterval(timer)
+  }, [state, stage, busy, blocked, life, walk.hovered])
 
   function interact(next: Action) {
-    setState(old => ({ pose: next, turn: old.turn + 1 }))
+    if (status === 'approval') return
+    const now = performance.now()
+    setClock(now)
+    setState(old => play(old, next, now))
     setLife(old => care(restoreLife(old, Date.now()), next))
   }
 
   function toggleDance() {
-    if (dancing) setState(old => ({ pose: 'idle', turn: old.turn + 1 }))
+    if (dancing) setState(old => play(old, 'idle', performance.now()))
     else interact('dance')
   }
 
@@ -104,12 +141,12 @@ export const Companion = React.memo(function Companion({ t, control, status }: {
 
   return (
     <div className="wheat-fox" data-pose={pose} data-outfit={life.outfit} data-open={open}
-      data-work={work} data-walk={walk.direction} data-drag={walk.dragging}
+      data-phase={stage} data-work={work} data-walk={walk.direction} data-drag={walk.dragging}
       onPointerEnter={() => { walk.hovered.current = true }} onPointerLeave={() => { walk.hovered.current = false }}>
       <span className="wc-speech" aria-live="polite">
         {message && <span key={message + turn} className={sleeping ? 'sr-only' : 'wc-bubble'}>{message}</span>}
       </span>
-      <button type="button" className="wc-stage" aria-label={t(sleeping ? '叫醒小麦' : '摸摸小麦，拖动或用方向键移动')}
+      <button ref={walk.button} type="button" className="wc-stage" aria-label={t(sleeping ? '叫醒小麦' : '摸摸小麦，拖动或用方向键移动')}
         {...walk.stage} onClick={() => interact(sleeping ? 'wake' : 'pet')}
         onPointerMove={event => {
           walk.stage.onPointerMove?.(event)
@@ -117,17 +154,17 @@ export const Companion = React.memo(function Companion({ t, control, status }: {
           const rect = event.currentTarget.getBoundingClientRect()
           const nx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1))
           const ny = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1))
-          look.current = { x: nx, y: ny }
+          look.current = { x: nx, y: ny, motion: walk.motion }
           // 2D 兜底插画用的视线偏移
           event.currentTarget.style.setProperty('--wc-x', `${nx * 2}px`)
           event.currentTarget.style.setProperty('--wc-y', `${ny * 2}px`)
         }}
         onPointerLeave={event => {
-          look.current = { x: 0, y: 0 }
+          look.current = { x: 0, y: 0, motion: walk.motion }
           event.currentTarget.style.removeProperty('--wc-x')
           event.currentTarget.style.removeProperty('--wc-y')
         }}>
-        <FoxScene pose={pose} outfit={life.outfit} work={work} walking={walk.direction} seated={walk.seated} look={look} />
+        <Character hunger={life.hunger} stage={stage} pack={pack} failed={failed} turn={turn} pose={pose} outfit={life.outfit} work={work} walking={walk.direction} seated={walk.seated} look={look} />
         {sleeping && <span className="wc-zzz" aria-hidden="true"><i>z</i><i>Z</i></span>}
       </button>
       <Toolbar t={t} sleeping={sleeping} dancing={dancing} open={open} onOpenChange={setOpen}
@@ -135,6 +172,8 @@ export const Companion = React.memo(function Companion({ t, control, status }: {
         life={life}
         onOutfit={outfit => setLife(old => ({ ...old, outfit }))}
         onToggle={(key, value) => setLife(old => ({ ...old, [key]: value }))}
+        options={{ choose, kind: pack?.kind,
+          onPower: power => setLife(old => ({ ...old, power })) }}
         onRecenter={recenter} />
     </div>
   )

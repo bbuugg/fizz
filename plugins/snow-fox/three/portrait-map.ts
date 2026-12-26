@@ -67,8 +67,15 @@ function paintEye(c: Pen, side: number, open: number, dx: number, dy: number, jo
   const x = side * dx, y = dy - 1
   oval(c, x, y, 20, 22, '#273447')
   oval(c, x, y, 18, 19, iris)
+  // 虹膜下缘透光，瞳孔上方保留上睑投影；眼睛移动时反光不随瞳孔等距平移。
+  stroke(c, `M${x-13} ${y+9} Q${x} ${y+23} ${x+13} ${y+9}`, '#c2fff592', 2.2)
   oval(c, x, y - 2, 10, 12, '#202a3e')
-  oval(c, x - side * 6, y - 8, 4.8, 5.3, '#ffffff')
+  const shade = c.createLinearGradient(0, top, 0, 3)
+  shade.addColorStop(0, '#211933b0')
+  shade.addColorStop(1, '#21193300')
+  c.fillStyle = shade
+  c.fillRect(-36, top, 72, 34)
+  oval(c, x * .65 - side * 6, y * .65 - 8, 4.8, 5.3, '#ffffff')
   oval(c, x + side * 8, y + 7, 2.5, 2.5, '#e7ffff')
   c.restore()
   stroke(c, `M33 -2 C28 ${bottom} -18 ${bottom} -34 5`, '#795563', 2.5)
