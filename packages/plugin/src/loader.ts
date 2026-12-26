@@ -208,15 +208,34 @@ function parseClientManifest(raw: unknown): {
       }
       placement = matched
     }
-    let replacesSettings: boolean | undefined
+    let replacesSettings: boolean | string[] | undefined
     if (surface.replacesSettings !== undefined) {
-      if (typeof surface.replacesSettings !== 'boolean') {
-        throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 必须是布尔值`)
+      if (typeof surface.replacesSettings === 'boolean') {
+        if (surface.replacesSettings && placement !== 'settings') {
+          throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 只能用于 placement: settings`)
+        }
+        replacesSettings = surface.replacesSettings
+      } else if (Array.isArray(surface.replacesSettings)) {
+        if (surface.replacesSettings.length > 128) {
+          throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 最多 128 个字段 id`)
+        }
+        const ids: string[] = []
+        for (const raw of surface.replacesSettings) {
+          if (typeof raw !== 'string' || !raw.trim() || raw.trim().length > 128) {
+            throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 元素必须是非空字段 id 字符串`)
+          }
+          const id = raw.trim()
+          if (!ids.includes(id)) ids.push(id)
+        }
+        if (ids.length > 0) {
+          if (placement !== 'settings') {
+            throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 只能用于 placement: settings`)
+          }
+          replacesSettings = ids
+        }
+      } else {
+        throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 必须是布尔值或字段 id 数组`)
       }
-      if (surface.replacesSettings && placement !== 'settings') {
-        throw new Error(`client.surfaces「${surfaceId}」的 replacesSettings 只能用于 placement: settings`)
-      }
-      replacesSettings = surface.replacesSettings
     }
     let widget: PluginStaticSurface['widget']
     if (surface.widget !== undefined) {
@@ -247,7 +266,7 @@ function parseClientManifest(raw: unknown): {
       ...(icon ? { icon } : {}),
       ...(order === undefined ? {} : { order }),
       ...(placement ? { placement } : {}),
-      ...(replacesSettings ? { replacesSettings: true } : {})
+      ...(replacesSettings ? { replacesSettings } : {})
     })
   }
 

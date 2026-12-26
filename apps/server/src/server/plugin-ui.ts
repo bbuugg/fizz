@@ -173,7 +173,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
           title: decl.title,
           ...(decl.placement ? { placement: decl.placement } : {}),
           ...(decl.widget ? { widget: decl.widget } : {}),
-          ...(decl.replacesSettings ? { replacesSettings: true } : {}),
+          ...(decl.replacesSettings ? { replacesSettings: decl.replacesSettings } : {}),
           ...(decl.icon ? { icon: decl.icon } : {}),
           ...pluginMeta,
           order: typeof decl.order === 'number' ? decl.order : 0,

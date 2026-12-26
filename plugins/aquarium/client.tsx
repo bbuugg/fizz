@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
 import { Button } from '@fizz/ui/button'
-import { AlarmClock, Check, CloudRain, Fish, Gift, Maximize2, Minus, Monitor, Plus, Shell, Sparkles, Volume2, Waves, X } from 'lucide-react'
+import { AlarmClock, Box, Check, CloudRain, Fish, Gift, Maximize2, Minus, Monitor, Plus, Shell, Sparkles, Volume2, Waves, X } from 'lucide-react'
 import { capacity, decor, goals, population, species, themes, type Change, type Command, type Tank } from './tank'
 import { createSea } from './sea'
 import { drawFish } from './art'
@@ -140,9 +140,9 @@ function Nursery({ tank: s, send, en }: { tank: Tank; send: Send; en: boolean })
         {s.visible[i] && <Check />}{t(zh, english)}{!s.furniture[i] && <><Shell />{cost}</>}
       </Button>)}</div>
       <div className="aq-caption">{t('偏好', 'Preferences')}</div>
-      <div className="aq-grid">{(['rain', 'motion', 'sound', 'mini', 'glass'] as const).map((key, i) => {
-        const Icon = [CloudRain, Sparkles, Volume2, Monitor, Waves][i]
-        return <Button key={key} variant="ghost" aria-pressed={s[key]} onClick={() => send({ type: 'toggle', key })}><Icon />{[t('水面落雨', 'Rain'), t('动态效果', 'Motion'), t('气泡音效', 'Bubbles'), t('迷你鱼缸', 'Mini tank'), t('挂件透明', 'Glass tank')][i]}</Button>
+      <div className="aq-grid">{(['rain', 'motion', 'sound', 'mini', 'glass', 'threeD'] as const).map((key, i) => {
+        const Icon = [CloudRain, Sparkles, Volume2, Monitor, Waves, Box][i]
+        return <Button key={key} variant="ghost" aria-pressed={s[key]} onClick={() => send({ type: 'toggle', key })}><Icon />{[t('水面落雨', 'Rain'), t('动态效果', 'Motion'), t('气泡音效', 'Bubbles'), t('迷你鱼缸', 'Mini tank'), t('挂件透明', 'Glass tank'), t('3D 鱼群', '3D fish')][i]}</Button>
       })}</div>
       <p>{t('迷你鱼缸浮在工作台内。独立桌面鱼缸可在桌面端「设置 → 插件 → 桌面挂件」开启。', 'The mini tank floats in Fizz. For a separate desktop window, use Settings → Plugins → Desktop widgets.')}</p>
     </>}

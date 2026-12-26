@@ -51,6 +51,8 @@ write('dist/client.d.ts', [
   "import type * as React from 'react'\n",
   ...['PluginClientLanguage', 'PluginMessages', 'PluginClientI18n'].map(name => declaration('agent-kit/src/shared/lib/plugin-i18n', name)),
   declaration('agent-client/src/host', 'WorkbenchSocket'),
+  declaration('agent-kit/src/features/plugins/plugin-client', 'PluginSettingsBridgeItem'),
+  declaration('agent-kit/src/features/plugins/plugin-client', 'PluginSettingsBridge'),
   declaration('agent-kit/src/features/plugins/plugin-client', 'PluginClientRenderContext')
 ].join('\n'))
 

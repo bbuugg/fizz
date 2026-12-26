@@ -19,6 +19,7 @@ export function register(c: Context) {
       const raw = await c.storage.readText('reef.json')
       const loaded: Save = raw === null ? { state: initial(), recent: [] } : JSON.parse(raw)
       loaded.state.glass ??= true
+      loaded.state.threeD ??= true
       saved = loaded
     }
     const { state, recent } = saved

@@ -130,19 +130,29 @@ export interface PluginSettingsBridgeItem {
   options?: Array<{ label: string; value: string }>
   min?: number
   max?: number
+  step?: number
   default?: unknown
   multiline?: boolean
   integer?: boolean
+  section?: string
+  pathKind?: 'file' | 'directory'
+  action?: string
+  actionLabel?: string
+  dependsOn?: { id: string; equals?: unknown }
 }
 
 /**
  * 插件设置读写桥：只对 `placement: 'settings'` 的自定义设置面开放。
  * `load` 返回宿主已合并当前值的设置视图（密钥项只有 `hasValue`，明文不出网）；
- * `save` 走与设置页相同的 `POST /api/plugins/config` 校验 / 加密链路。
+ * `save` 走与设置页相同的 `POST /api/plugins/config` 校验 / 加密链路；
+ * `Field` 直接渲染某个声明字段的原生设置行（控件交互、密钥占位、dependsOn 与自动表单一致），
+ * 适合自定义布局里只手写少量特殊控件、普通字段交给宿主的场景。
  */
 export interface PluginSettingsBridge {
   load: () => Promise<PluginSettingsBridgeItem[]>
   save: (patch: Record<string, unknown>) => Promise<void>
+  /** 单个设置项的原生渲染原语（组件引用稳定，可直接写 `<ctx.pluginSettings.Field id="..." />`） */
+  Field: React.ComponentType<{ id: string }>
 }
 
 /** 一次 `render` 的上下文 */

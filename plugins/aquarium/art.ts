@@ -35,9 +35,9 @@ export function drawFish(c: Ctx, f: Fish, scale: number, approval = false) {
   const [, , light, shade, , , length] = species[kind]
   const fin = kind === 1 ? '#ffe258' : light
   const width = scale * length * (approval ? 1.08 : 1)
-  const tail = Math.sin(wave), sway = Math.sin(wave - .9)
+  const tail = Math.sin(wave) * f.power, sway = Math.sin(wave - .9) * f.power
   c.save(); c.translate(f.x, f.y + Math.sin(wave * .51) * 1.4 * width)
-  c.rotate(clamp(f.vy / (Math.abs(f.vx) + 45), -.36, .36) * Math.sign(face))
+  c.rotate((clamp(f.vy / (Math.abs(f.vx) + 45), -.36, .36) - f.tilt) * Math.sign(face))
   c.scale(width * (face < 0 ? -1 : 1) * (.22 + .78 * Math.abs(face)), width)
   if (kind === 7) {
     c.save(); c.rotate(.21 * tail)
@@ -79,7 +79,7 @@ export function drawFish(c: Ctx, f: Fish, scale: number, approval = false) {
       for (let n = 0; n < 18; n++) oval(c, n % 6 * 4 - 14, Math.floor(n / 6) * 5 - 6, 1.1, 1, '#ffefe6aa')
     }
     oval(c, 3, -11, 12, 2, '#ffffff55', -.08); c.restore()
-    c.save(); c.translate(9, 4); c.rotate(.22 * tail)
+    c.save(); c.translate(9, 4); c.rotate(.22 * Math.sin(f.fin))
     path(c, 'M0 0Q-6 -3 -14 7Q-2 11 0 0', fin, '#10335988'); c.restore()
   }
   if (f.sleep || bite > .16) path(c, 'M14 -3Q18 1 22 -4', 'transparent', ink, 1.9)
@@ -104,11 +104,16 @@ export function octopus(c: Ctx, x: number, y: number, size: number, t: number, i
     oval(c, i * 8, -11, 4.5, 5, white); oval(c, i * 8, -10, 2.8, 3.4, ink); oval(c, i * 8 + 1, -11, 1, 1, white)
   }
   oval(c, 0, -5, 3.5, inkAge < 1 ? 4 : 2, '#852d60')
-  if (inkAge < 3) {
-    for (let i = 0; i < 16; i++) {
-      c.globalAlpha = .7 * (1 - inkAge / 3)
-      oval(c, (Math.sin(i * 4) * 26 - 27) * inkAge, -6 - (20 + i * 3) * inkAge, 4 + inkAge * 12, 6 + inkAge * 12, '#242055')
-    }
+  c.restore()
+  drawInk(c, x, y, size, inkAge)
+}
+
+export function drawInk(c: Ctx, x: number, y: number, size: number, inkAge: number) {
+  if (inkAge >= 3) return
+  c.save(); c.translate(x, y); c.scale(size, size)
+  for (let i = 0; i < 16; i++) {
+    c.globalAlpha = .7 * (1 - inkAge / 3)
+    oval(c, (Math.sin(i * 4) * 26 - 27) * inkAge, -6 - (20 + i * 3) * inkAge, 4 + inkAge * 12, 6 + inkAge * 12, '#242055')
   }
   c.restore()
 }

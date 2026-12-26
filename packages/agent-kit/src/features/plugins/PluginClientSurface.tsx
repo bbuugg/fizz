@@ -54,6 +54,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@fizz/ui/dialo
 import { Spinner } from '@fizz/ui/spinner'
 import { openPluginSettingsPage } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import { PluginSettingsForm } from '@fizz/agent-kit/shared/components/PluginsPanel'
+import { PluginSettingsFieldProvider, SettingsBridgeField } from './PluginSettingsField'
+import { notifyPluginSettingsSaved } from '@fizz/agent-kit/shared/lib/plugin-settings-replace'
 import { openConversationTab } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import {
   loadPluginClient,
@@ -263,9 +265,10 @@ export function PluginClientSurface({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const appContext = useContext(AppContext)
   const surfaces = usePluginSurfaces(app)
-  const isSettingsSurface = surfaces.some(
+  const settingsSurface = surfaces.find(
     (surface) => surface.pluginId === pluginId && surface.id === id && surface.placement === 'settings'
   )
+  const isSettingsSurface = Boolean(settingsSurface)
   const workspaceId = app.activeWorkspaceId ?? undefined
   const confirm = useConfirm()
   const tr = useT()
@@ -330,8 +333,10 @@ export function PluginClientSurface({
           pluginId,
           patch as Record<string, PluginSettingValue | null>
         )
+        notifyPluginSettingsSaved(pluginId)
         refreshPluginSurfaces(appRef.current)
-      }
+      },
+      Field: SettingsBridgeField
     }),
     [pluginId, tr]
   )
@@ -703,7 +708,14 @@ export function PluginClientSurface({
           onWidgetState?.('failed')
         }}
       >
-        {module.render(id, context)}
+        <PluginSettingsFieldProvider
+          app={app}
+          pluginId={pluginId}
+          manifestI18n={settingsSurface?.pluginI18n}
+          enabled={isSettingsSurface}
+        >
+          {module.render(id, context)}
+        </PluginSettingsFieldProvider>
       </PluginSurfaceBoundary>
       <PluginSettingsDialog
         open={settingsOpen}

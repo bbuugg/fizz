@@ -95,6 +95,12 @@ import {
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { refreshPluginSurfaces, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import {
+  groupAutoPluginSettings,
+  isSettingTakenOver,
+  notifyPluginSettingsSaved,
+  resolveSettingsReplacement
+} from '@fizz/agent-kit/shared/lib/plugin-settings-replace'
 import { invalidatePluginSettingsEntryMetaCache } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import {
   refreshSpeechProviders,
@@ -339,8 +345,8 @@ function sameSettingValue(a: PluginSettingValue | undefined, b: PluginSettingVal
   return JSON.stringify(a ?? null) === JSON.stringify(b)
 }
 
-/** 是否满足联动显示规则（dependsOn）：依赖项本身也必须可见 */
-function isSettingVisible(
+/** 是否满足联动显示规则（dependsOn）：依赖项本身也必须可见（自定义设置的 Field 复用同一判断） */
+export function isPluginSettingVisible(
   item: PluginSettingView,
   settings: PluginSettingView[],
   seen: Set<string> = new Set()
@@ -350,7 +356,7 @@ function isSettingVisible(
   if (seen.has(item.id)) return false
   seen.add(item.id)
   const dependency = settings.find((entry) => entry.id === rule.id)
-  if (!dependency || !isSettingVisible(dependency, settings, seen)) return false
+  if (!dependency || !isPluginSettingVisible(dependency, settings, seen)) return false
   const value = effectiveSettingValue(dependency)
   return rule.equals === undefined ? truthySettingValue(value) : sameSettingValue(value, rule.equals)
 }
@@ -390,7 +396,7 @@ export function PluginSettingsForm({
   return (
     <div className="min-w-0">
       {settings
-        .filter((item) => isSettingVisible(item, settings) && (!filter || filter(item)))
+        .filter((item) => isPluginSettingVisible(item, settings) && (!filter || filter(item)))
         .map((item) => (
           <PluginSettingRow
             key={item.id}
@@ -2146,6 +2152,7 @@ export function PluginsPanel({
     setSavingConfig((count) => count + 1)
     try {
       await api.savePluginConfig(pluginId, patch)
+      notifyPluginSettingsSaved(pluginId)
       await load()
       await refreshSpeechProviders(true)
       await refreshTtsProviders(true)
@@ -2206,16 +2213,12 @@ export function PluginsPanel({
     language
   )
 
-  const configSections: Array<[string, PluginSettingView[]]> = (() => {
-    const map = new Map<string, PluginSettingView[]>()
-    for (const item of configSettings) {
-      const key = item.section?.trim() || tr('常规设置')
-      const list = map.get(key)
-      if (list) list.push(item)
-      else map.set(key, [item])
-    }
-    return [...map.entries()]
-  })()
+  const settingsReplacement = configPlugin
+    ? resolveSettingsReplacement(pluginSurfaces, configPlugin.id)
+    : { full: false, fieldIds: new Set<string>() }
+  // 部分接管（replacesSettings: string[]）只剔除接管字段；分组项数按剩余字段算，全接管的分组不显示
+  const configSections: Array<[string, PluginSettingView[]]> =
+    groupAutoPluginSettings(configSettings, tr('常规设置'), settingsReplacement)
   const configEnabled = configPlugin ? !disabled.includes(configPlugin.id) : false
   const configFromConfig = configPlugin ? !configPlugin.enabled && configEnabled : false
   const configHasActivity = Boolean(configPlugin?.manifest.client?.activity)
@@ -2397,7 +2400,10 @@ export function PluginsPanel({
               <PluginSettingsForm
                 key={`${configPlugin.id}:${sectionView}`}
                 settings={configSettings}
-                filter={(item) => (item.section?.trim() || tr('常规设置')) === sectionView}
+                filter={(item) =>
+                  !isSettingTakenOver(item.id, settingsReplacement) &&
+                  (item.section?.trim() || tr('常规设置')) === sectionView
+                }
                 onSave={(patch) => saveSettings(configPlugin.id, patch)}
                 pluginId={configPlugin.id}
                 api={api}
@@ -2457,12 +2463,7 @@ export function PluginsPanel({
         <TtsProviderTest api={api} pluginId={configPlugin.id} />
         {configPlugin.enabled && settingsPanels}
 
-        {configSections.length > 0 && !pluginSurfaces.some(
-          (surface) =>
-            surface.pluginId === configPlugin.id &&
-            surface.placement === 'settings' &&
-            surface.replacesSettings
-        ) && (
+        {configSections.length > 0 && (
           <SettingsGroup title={tr('设置')} footer={tr('每个分组独立一页，避免一屏塞满所有表单项。')}>
             {configSections.map(([key, items]) => (
               <SettingsRow

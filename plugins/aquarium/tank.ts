@@ -22,7 +22,7 @@ export function initial() {
     day: 0, streak: 0, daily: [0, 0, 0], claimed: [false, false, false],
     residents: [2, 1, 3, 0, 0, 0, 0, 0], owned: [true, true, true, false, false, false, false, false],
     furniture: [true, false, false, false], visible: [true, false, false, false],
-    theme: 3, rain: false, motion: true, mini: false, sound: false, glass: true
+    theme: 3, rain: false, motion: true, mini: false, sound: false, glass: true, threeD: true
   }
 }
 export type Tank = ReturnType<typeof initial>
@@ -30,7 +30,7 @@ export type Command =
   | { type: 'visit' }
   | { type: 'feed'; x: number; y: number }
   | { type: 'fish' | 'remove' | 'decor' | 'theme' | 'claim'; index: number }
-  | { type: 'toggle'; key: 'rain' | 'motion' | 'mini' | 'sound' | 'glass' }
+  | { type: 'toggle'; key: 'rain' | 'motion' | 'mini' | 'sound' | 'glass' | 'threeD' }
   | { type: 'focus'; id: string }
 export type Reward = { type: 'task'; id: string }
 export type Result = 'ok' | 'food' | 'full' | 'last' | 'locked' | 'funds' | 'invalid'
@@ -126,7 +126,7 @@ export function applyAction(previous: Tank, action: Command | Reward, now: numbe
       state.theme = action.index
       return ok
     case 'toggle':
-      if (!['rain', 'motion', 'mini', 'sound', 'glass'].includes(action.key)) return fail('invalid')
+      if (!['rain', 'motion', 'mini', 'sound', 'glass', 'threeD'].includes(action.key)) return fail('invalid')
       state[action.key] = !state[action.key]
       return ok
     default: return fail('invalid')

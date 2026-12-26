@@ -112,6 +112,80 @@ export function render(id: string, ctx: PluginClientRenderContext) {
 - 关闭窗口保留布局；关闭副本后可在设置中删除。停用插件或清单暂缺只回收窗口，恢复清单后重新打开之前开启的实例。桌面端设置中卸载插件会清除宿主窗口偏好，不代替插件清理自己的业务存储。窗口异常退出时不会循环重启，可在设置中重试。
 - 完整示例：仓库 `plugins/pomodoro-timer/`。在仓库根执行 `npm run build:plugins -- plugins/pomodoro-timer` 重新生成 `client.js`。
 
+## 插件设置：声明式优先，按需自定义
+
+设置值统一存在服务端：只有 `plugin.json` 顶层 `settings` 里声明过的键才会被 `POST /api/plugins/config` 接收。服务端按声明做类型收敛（`min`/`max`、`integer`、`options` 等），`secret: true` 的项用 SecretBox 加密落盘、只回传 `hasValue` 不回传明文；插件挂载时 `apply(ctx, config)` 的 `config` 里拿到的是解密后的值。**无论界面是否自定义，`settings` 声明都不要省。**
+
+按复杂度选做法：
+
+### 1. 默认声明式（零自定义代码，优先选）
+
+只写 `plugin.json` 的 `settings`，宿主自动生成设置分组与表单。常用能力：
+
+- `type: 'boolean' | 'string' | 'number' | 'range' | 'select' | 'multiselect' | 'color' | 'path' | 'datetime' | 'json' | 'keyvalue'`；
+- `dependsOn: { id: 'mode', equals: 'custom' }`：按另一项的值联动显隐；
+- `multiline: true`：`string` 渲染成多行文本（提示词、模板）；
+- `secret: true` 配 `string` / `select` / `keyvalue`：加密存储；加密的 `keyvalue` 只回传键名，值留空表示保持原值；
+- `type: 'action'`：渲染成按钮，点击调用 `action` 指定的插件 RPC 方法（配合服务端 `ctx.rpc.handle`），不落盘设置值。
+
+列表结构简单时用 `keyvalue` / `json` 就够；如果是一大块需要增删改、测试连接的业务对象（例如多个中转站账号），适合做成普通 `placement: 'tab'` 的管理标签页，设置页只保留开关、超时等简单参数——不要为这块列表接管整个设置页。
+
+### 2. 部分接管：`replacesSettings: ['字段id', ...]`（推荐混合方式）
+
+`placement: 'settings'` 的面配 `replacesSettings` 数组时，只有列出的字段 id 从自动分组和分组子页里隐藏，**其余字段继续由宿主自动生成表单**。被接管的字段仍留在完整 `settings` 里参与其它字段的 `dependsOn` 解析。
+
+适合「大部分字段用默认表单就够，只有一两个字段需要自定义 UI」的场景。自定义面内嵌在详情页上方，宿主自动表单里改动其它字段后，自定义面里用 `Field` 渲染的控件也会自动同步新值。
+
+`replacesSettings: true` 仍是整页接管：自动分组列表完全隐藏，全部界面由这个自定义面负责。
+
+### 3. 自定义设置面里复用原生控件：`ctx.pluginSettings.Field`
+
+只有 `placement: 'settings'` 的面能拿到 `ctx.pluginSettings`：
+
+- `load(): Promise<PluginSettingsBridgeItem[]>`：读声明 + 当前值（`secret` 项只有 `hasValue`，`keyvalue` 密钥只有键名）；
+- `save(patch): Promise<void>`：增量保存，走服务端同一套校验、空串保持原值、`null` 清空与加密逻辑（`plugin.json` 未声明的键会被忽略）；
+- `Field`：渲染指定 `id` 设置项的原生设置行——自动带上类型控件、说明、`min`/`max` 提示、密钥「已设置 / 留空不改 / 清除」交互、失焦或即时保存、保存失败回滚草稿与 toast、`dependsOn` 联动显隐，以及 `plugin.json` `manifest.i18n` 里的多语言标题/说明/选项。
+
+`Field` 组件引用稳定，可以直接当 JSX 组件用；外层布局、分组卡片和多语言文案由插件自己写（文案放 `src/locales`）：
+
+```tsx
+import { SettingsGroup } from '@fizz/ui/settings-navigation'
+import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
+
+function SettingsView({ ctx }: { ctx: PluginClientRenderContext }) {
+  const bridge = ctx.pluginSettings
+  if (!bridge) return null
+  const { Field } = bridge
+  return (
+    <div className="space-y-4 p-4">
+      {/* title 对应插件 src/locales 里的词条 */}
+      <SettingsGroup title={ctx.t('section.connection')}>
+        <Field id="baseUrl" />
+        <Field id="apiKey" />
+      </SettingsGroup>
+      {/* 复杂列表（如多账号）由插件自己的组件渲染，通过 bridge.load() / bridge.save(patch) 读写 */}
+    </div>
+  )
+}
+
+export function render(surfaceId: string, ctx: PluginClientRenderContext) {
+  return surfaceId === 'settings' ? <SettingsView ctx={ctx} /> : null
+}
+```
+
+### 约束不要写两遍：直接 import `plugin.json`
+
+需要自己画特殊控件（例如多账号卡片里的一个 `select`）时，构建期把清单 JSON 内联进来读 `min`/`max`/`options`/`placeholder`，不要在 tsx 里手抄一份常量（`tsconfig.json` 的 `compilerOptions` 需开启 `"resolveJsonModule": true`，脚手架默认已开启）：
+
+```tsx
+import manifest from '../plugin.json'
+
+const relayModeOptions = manifest.settings.find((item) => item.id === 'relayMode')?.options ?? []
+// 当前值与 hasValue 仍从 ctx.pluginSettings.load() 拿；保存走 ctx.pluginSettings.save(...)
+```
+
+`plugin.json` 的 `settings` 只是字段 schema，不含任何已保存的密钥，内联进 `client.js` 不会泄露用户数据。
+
 ## 维护者：npm 发布
 
 在 Fizz 仓库根运行 `npm ci`，然后 `npm run build -w @fizz/plugin-sdk` 生成本地声明。`prepack` 也会重新生成；React/Recharts 更新后提交 `src/host-exports.mjs`。每次发布先更新两个包各自的版本、脚手架里的 SDK 范围和 lockfile。确保拥有 npm `@fizz` 组织的公开发布权限。

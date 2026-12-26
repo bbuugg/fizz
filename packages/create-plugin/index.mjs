@@ -78,7 +78,7 @@ export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }
 `,
     'tsconfig.json': json({
       compilerOptions: {
-        strict: true, noEmit: true, skipLibCheck: true, target: 'ES2022',
+        strict: true, noEmit: true, skipLibCheck: true, target: 'ES2022', resolveJsonModule: true,
         module: 'ESNext', moduleResolution: 'bundler', jsx: 'react-jsx',
         types: ['node', 'vite/client', '@fizz/plugin-sdk/ui']
       },

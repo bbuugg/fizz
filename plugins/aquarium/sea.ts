@@ -1,4 +1,5 @@
-import { drawFish, octopus, oval } from './art'
+import { createFishLayer } from './fish-layer'
+import { drawFish, drawInk, octopus, oval } from './art'
 import { kelp, lighting, paintReef, water } from './reef'
 import { clamp, swim, syncSchool, unit, type Fish, type Pellet, type Point, type Status } from './school'
 import type { Change, Tank } from './tank'
@@ -13,6 +14,20 @@ export function createSea(node: HTMLCanvasElement, initial: Tank, status: () => 
   const food: Pellet[] = [], rings: Array<Point & { age: number; color: string }> = []
   let frame = 0, last = 0, skipped = false, visible = true, disposed = false
   let audio: AudioContext | undefined
+  // undefined：尚未初始化，null：本次启用期间使用 2D 回退，避免逐帧重试。
+  let layer: ReturnType<typeof createFishLayer> | undefined
+  function drawModels(size: number, time: number, theme: number, approval: boolean) {
+    if (!state.threeD) return false
+    try {
+      if (layer === undefined) layer = createFishLayer()
+      return layer?.draw(c, school, w, h, size, time, theme, food, t - inkAt, approval) ?? false
+    } catch (error) {
+      console.warn('Pocket Reef: falling back to 2D', error)
+      layer?.dispose()
+      layer = null
+      return false
+    }
+  }
   function unlock() {
     if (!state.sound || typeof AudioContext === 'undefined') return
     try {
@@ -42,6 +57,7 @@ export function createSea(node: HTMLCanvasElement, initial: Tank, status: () => 
     cache = ''; schedule()
   }
   function update(next: Tank) {
+    if (!next.threeD) { layer?.dispose(); layer = undefined }
     state = next
     if (w) school = syncSchool(school, state.residents, w, h)
     if (!next.sound && audio) { void audio.close().catch(() => {}); audio = undefined }
@@ -93,11 +109,12 @@ export function createSea(node: HTMLCanvasElement, initial: Tank, status: () => 
     swim(school, food, pointer, mode, theme === 2, w, h, dt, t, motion, p => {
       rings.push({ x: p.x, y: p.y, age: .2, color: '#ffe0a3' }); bubble()
     })
-    for (const p of food) {
+    const rendered = drawModels(size, time, theme, mode === 'approval')
+    if (!rendered) for (const p of food) {
       oval(c, p.x, p.y, 4.3 * size, 4.3 * size, '#a74b28'); oval(c, p.x, p.y - size, 3.6 * size, 3 * size, '#ffcf68')
     }
     for (const f of school) {
-      drawFish(c, f, size, mode === 'approval')
+      if (!rendered) drawFish(c, f, size, mode === 'approval')
       if (f.sleep && motion) {
         c.fillStyle = '#dafffd'; c.font = `${Math.max(9, 12 * size)}px sans-serif`; c.fillText('z', f.x, f.y - 22 * size)
       }
@@ -107,7 +124,8 @@ export function createSea(node: HTMLCanvasElement, initial: Tank, status: () => 
       oval(c, f.x, y, 10 * size, 10 * size, '#ffe484'); c.fillStyle = '#543424'
       c.font = `bold ${16 * size}px sans-serif`; c.fillText('!', f.x - 2 * size, y + 6 * size)
     }
-    octopus(c, w * .78, h * .87, size * 1.18, time, t - inkAt)
+    if (rendered) drawInk(c, w * .78, h * .87, size * 1.18, t - inkAt)
+    else octopus(c, w * .78, h * .87, size * 1.18, time, t - inkAt)
     kelp(c, w, h, time)
     for (let i = 0; i < 22; i++) {
       const r = size * (2 + i % 5), p = (time * (.088 + i % 3 * .034) + .657 * i) % 1
@@ -148,6 +166,7 @@ export function createSea(node: HTMLCanvasElement, initial: Tank, status: () => 
       disposed = true; cancelAnimationFrame(frame); observer.disconnect(); intersection.disconnect()
       document.removeEventListener('visibilitychange', visibilityChanged); reduce.removeEventListener('change', schedule)
       node.removeEventListener('contentvisibilityautostatechange', onSkip)
+      layer?.dispose()
       void audio?.close().catch(() => {})
     }
   }

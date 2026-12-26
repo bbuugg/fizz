@@ -90,10 +90,14 @@ export interface PluginStaticSurface {
   /** 独立桌面挂件的初始窗口偏好；是否启用由用户决定。 */
   widget?: import('@fizz/contracts/types').DesktopWidgetOptions
   /**
-   * 仅 `placement: 'settings'` 可用：自定义设置面取代自动生成的设置分组列表。
-   * 插件仍需在 `settings` 里声明字段（服务端据此做类型收敛 / 密钥加密），只是界面由自定义面接管。
+   * 仅 `placement: 'settings'` 可用：自定义设置面取代自动生成的设置表单。
+   * - `true`：整页接管，详情页不再显示自动生成的设置分组列表；
+   * - `string[]`：按字段 id 部分接管——列出的字段不在自动分组与子页里出现，其余字段
+   *   仍由宿主生成表单（被接管字段仍参与其它字段的 `dependsOn` 解析；空数组等同不设置）。
+   * 插件仍需在 `settings` 里声明字段（服务端据此做类型收敛 / 密钥加密），自定义界面
+   * 通过 `ctx.pluginSettings`（load / save / Field）读写设置值。
    */
-  replacesSettings?: boolean
+  replacesSettings?: boolean | string[]
 }
 
 /** 插件在活动栏贡献一个独立入口（图标 + 自己的侧边栏面） */
