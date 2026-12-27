@@ -6,10 +6,11 @@
   "entry": "index.ts",
   "runtime": "process",
   "settings": [],
-  "description": "使用本机 GGUF 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",
+  "description": "使用本机 GGUF 与 sherpa-onnx 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",
   "icon": "icon.svg",
   "dependencies": {
-    "transcribe-cpp": "0.5.2"
+    "transcribe-cpp": "0.5.2",
+    "sherpa-onnx-node": "2.0.4"
   },
   "client": {
     "entry": "client.js",
@@ -25,7 +26,7 @@
   "i18n": {
     "en": {
       "name": "Local speech recognition",
-      "description": "Offline speech recognition with on-device GGUF models; models are downloaded on demand and not bundled with Fizz",
+      "description": "Offline speech recognition with on-device GGUF and sherpa-onnx models; models are downloaded on demand and not bundled with Fizz",
       "surface.models.title": "Local speech models"
     }
   }

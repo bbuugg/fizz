@@ -27,6 +27,7 @@ interface Model {
   bytes: number
   license: string
   recommended: boolean
+  streaming: boolean
   installed: boolean
   download?: DownloadProgress | null
 }
@@ -185,7 +186,7 @@ function LocalSpeechModels({ rpc, subscribe, notify, i18n }: any) {
             backLabel={t("返回")}
             onBack={() => setView('root')}
           />
-          <SettingsGroup footer={t("下载完成后可在 设置 → 语音 → 识别服务 选择「本地 GGUF 模型」。")}>
+          <SettingsGroup footer={t("下载完成后可在 设置 → 语音 → 识别服务 选择「本地语音模型」。")}>
             {data.models.map((model) => {
               const download = progress[model.id]
               const startingDownload = Boolean(starting[model.id])
@@ -196,6 +197,7 @@ function LocalSpeechModels({ rpc, subscribe, notify, i18n }: any) {
                     title={(
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span>{model.name}</span>
+                        {model.streaming && <Badge variant="outline">{t("流式")}</Badge>}
                         {model.recommended && <Badge variant="secondary">{t("推荐")}</Badge>}
                         {data.selectedId === model.id && <Badge>{t("当前使用")}</Badge>}
                       </span>

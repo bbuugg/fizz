@@ -71,20 +71,37 @@ describe('speech-local plugin contract', () => {
   })
 
   it('pins every model by immutable revision, exact size, digest, and license', () => {
-    expect(MODELS).toHaveLength(5)
+    expect(MODELS).toHaveLength(8)
     for (const model of MODELS) {
-      expect(model.url).toMatch(/resolve\/[a-f0-9]{40}\//)
-      expect(model.sha256).toMatch(/^[a-f0-9]{64}$/)
-      expect(model.bytes).toBeGreaterThan(700_000_000)
       expect(model.license).toBeTruthy()
-    }
-    for (const model of MODELS) {
-      const mirrored = __internals.downloadUrl(model, 'hf-mirror')
-      expect(mirrored.startsWith('https://hf-mirror.com/')).toBe(true)
-      expect(mirrored.replace('https://hf-mirror.com', 'https://huggingface.co')).toBe(model.url)
+      expect(typeof model.streaming).toBe('boolean')
+      if (model.engine === 'sherpa-onnx') {
+        expect(model.streaming).toBe(true)
+        expect(model.repo).toBeTruthy()
+        expect(model.revision).toMatch(/^[a-f0-9]{40}$/)
+        expect(model.files.length).toBeGreaterThan(0)
+        let total = 0
+        for (const file of model.files) {
+          expect(file.sha256).toMatch(/^[a-f0-9]{64}$/)
+          total += file.bytes
+          const mirrored = __internals.downloadUrl(model, 'hf-mirror', file.path)
+          expect(mirrored).toBe(`https://hf-mirror.com/${model.repo}/resolve/${model.revision}/${file.path}`)
+          expect(mirrored.replace('https://hf-mirror.com', 'https://huggingface.co'))
+            .toBe(`https://huggingface.co/${model.repo}/resolve/${model.revision}/${file.path}`)
+        }
+        expect(model.bytes).toBe(total)
+      } else {
+        expect(model.url).toMatch(/resolve\/[a-f0-9]{40}\//)
+        expect(model.sha256).toMatch(/^[a-f0-9]{64}$/)
+        expect(model.bytes).toBeGreaterThan(700_000_000)
+        const mirrored = __internals.downloadUrl(model, 'hf-mirror')
+        expect(mirrored.startsWith('https://hf-mirror.com/')).toBe(true)
+        expect(mirrored.replace('https://hf-mirror.com', 'https://huggingface.co')).toBe(model.url)
+      }
     }
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
     expect(manifest.dependencies['transcribe-cpp']).toBe('0.5.2')
+    expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
     expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', title: '本地语音模型', order: 0 }])
   })
 })

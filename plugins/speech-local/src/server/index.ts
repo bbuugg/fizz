@@ -1,11 +1,13 @@
-/** Optional local GGUF speech provider. Native inference is isolated in worker.mjs. */
+/** Optional local speech provider (GGUF via transcribe-cpp, streaming via sherpa-onnx). Native inference is isolated in worker.mjs. */
 import { createHash } from 'node:crypto'
 import { fork, type ChildProcess } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
-import { mkdir, open, rename, unlink } from 'node:fs/promises'
+import { mkdir, open, rename, rm, unlink } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { availableParallelism } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MODELS, type LocalSpeechModel } from './catalog'
+import { MODELS, type LocalSpeechFile, type LocalSpeechModel } from './catalog'
 import { messages } from '../locales'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -28,8 +30,12 @@ function validDownloadSource(value: unknown): string | undefined {
 }
 
 /** 下载源只换主机名；仓库路径与固定 revision 仍来自 catalog，文件按 SHA-256 校验。 */
-function downloadUrl(model: LocalSpeechModel, source: unknown): string {
+function downloadUrl(model: LocalSpeechModel, source: unknown, filePath?: string): string {
   const base = DOWNLOAD_BASES[validDownloadSource(source) ?? DEFAULT_DOWNLOAD_SOURCE]!
+  if (model.engine === 'sherpa-onnx') {
+    if (!filePath) throw new Error('缺少模型文件名')
+    return `${base}/${model.repo}/resolve/${model.revision}/${filePath}`
+  }
   return model.url.replace(CANONICAL_HF, base)
 }
 
@@ -66,15 +72,48 @@ function nativeSupported(): boolean {
   return linuxGlibc
 }
 
+/** macOS / Linux 的 sherpa-onnx 预编译包需要把平台包目录放进动态库搜索路径 */
+function nativeLibraryDir(): string | undefined {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return undefined
+  try {
+    const req = createRequire(import.meta.url)
+    const pkg = req.resolve('sherpa-onnx-node/package.json')
+    return join(dirname(pkg), '..', `sherpa-onnx-${process.platform}-${process.arch}`)
+  } catch {
+    return undefined
+  }
+}
+
+function workerThreads(): number {
+  const cores = typeof availableParallelism === 'function' ? availableParallelism() : 4
+  return Math.max(1, Math.min(4, cores - 1))
+}
+
 function unsupportedMessage(tr: Translate): string {
   return tr('当前平台 {platform} 没有可用的本地推理原生包', { platform: `${process.platform}-${process.arch}` })
 }
 
-function configuredPath(storageDir: string, model: LocalSpeechModel): string {
-  return join(storageDir, 'models', model.filename)
+/** transcribe-cpp 是单文件模型（models/<filename>），sherpa-onnx 是多文件模型目录（models/<id>/）。 */
+function modelTarget(storageDir: string, model: LocalSpeechModel): string {
+  return model.engine === 'sherpa-onnx'
+    ? join(storageDir, 'models', model.id)
+    : join(storageDir, 'models', model.filename)
 }
 
-async function downloadModel(model: LocalSpeechModel, url: string, path: string, signal: AbortSignal, progress: (value: Progress) => void, tr: Translate): Promise<void> {
+function modelFiles(model: LocalSpeechModel): readonly LocalSpeechFile[] {
+  return model.engine === 'sherpa-onnx'
+    ? model.files
+    : [{ path: model.filename, bytes: model.bytes, sha256: model.sha256 }]
+}
+
+async function downloadFile(
+  url: string,
+  path: string,
+  file: LocalSpeechFile,
+  signal: AbortSignal,
+  onBytes: (bytes: number) => void,
+  tr: Translate
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const part = `${path}.part`
   let response: Response
@@ -87,33 +126,68 @@ async function downloadModel(model: LocalSpeechModel, url: string, path: string,
     throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「本地语音模型」页面切换下载源', { error: error instanceof Error ? error.message : String(error), detail: detail ? `（${detail}）` : '' }))
   }
   if (!response.ok || !response.body) throw new Error(tr('模型下载失败（HTTP {status}）', { status: response.status }))
-  const file = await open(part, 'w')
+  const handle = await open(part, 'w')
   const hash = createHash('sha256')
-  let receivedBytes = 0
-  let lastPercent = -1
+  let received = 0
   try {
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       if (signal.aborted) throw new Error(tr('模型下载已取消'))
       const data = Buffer.from(chunk)
       hash.update(data)
-      await file.write(data)
-      receivedBytes += data.byteLength
-      const percent = Math.min(100, Math.floor(receivedBytes / model.bytes * 100))
-      if (percent !== lastPercent) {
-        lastPercent = percent
-        progress({ modelId: model.id, receivedBytes, totalBytes: model.bytes, percent })
-      }
+      await handle.write(data)
+      received += data.byteLength
+      onBytes(data.byteLength)
     }
-    await file.close()
-    if (receivedBytes !== model.bytes) throw new Error(tr('模型下载不完整：期望 {expected} 字节，收到 {received} 字节', { expected: model.bytes, received: receivedBytes }))
-    if (hash.digest('hex') !== model.sha256) throw new Error(tr('模型 SHA-256 校验失败，已拒绝安装'))
+    await handle.close()
+    if (received !== file.bytes) throw new Error(tr('模型下载不完整：期望 {expected} 字节，收到 {received} 字节', { expected: file.bytes, received }))
+    if (hash.digest('hex') !== file.sha256) throw new Error(tr('模型 SHA-256 校验失败，已拒绝安装'))
     await rename(part, path)
   } catch (error) {
-    await file.close().catch(() => undefined)
+    await handle.close().catch(() => undefined)
     await unlink(part).catch(() => undefined)
     if (signal.aborted) throw new Error(tr('模型下载已取消'))
     throw error
   }
+}
+
+async function downloadModel(
+  model: LocalSpeechModel,
+  source: string,
+  target: string,
+  signal: AbortSignal,
+  progress: (value: Progress) => void,
+  tr: Translate
+): Promise<void> {
+  let receivedBytes = 0
+  let lastPercent = -1
+  const report = (force = false): void => {
+    const percent = Math.min(100, Math.floor(receivedBytes / model.bytes * 100))
+    if (!force && percent === lastPercent) return
+    lastPercent = percent
+    progress({ modelId: model.id, receivedBytes, totalBytes: model.bytes, percent })
+  }
+  const onBytes = (bytes: number): void => {
+    receivedBytes += bytes
+    report()
+  }
+  if (model.engine === 'sherpa-onnx') {
+    await rm(target, { recursive: true, force: true })
+    await mkdir(target, { recursive: true })
+    try {
+      for (const file of model.files) {
+        if (signal.aborted) throw new Error(tr('模型下载已取消'))
+        await downloadFile(downloadUrl(model, source, file.path), join(target, file.path), file, signal, onBytes, tr)
+      }
+      report(true)
+    } catch (error) {
+      await rm(target, { recursive: true, force: true }).catch(() => undefined)
+      if (signal.aborted) throw new Error(tr('模型下载已取消'))
+      throw error
+    }
+    return
+  }
+  const [file] = modelFiles(model)
+  await downloadFile(downloadUrl(model, source), target, file!, signal, onBytes, tr)
 }
 
 export default {
@@ -138,6 +212,7 @@ export default {
       let speechDispose: (() => void) | undefined
       let child: ChildProcess | undefined
       let workerPath: string | undefined
+      let workerModelId: string | undefined
       let idleTimer: NodeJS.Timeout | undefined
       let nextRequestId = 0
       let queue: Promise<unknown> = Promise.resolve()
@@ -160,10 +235,12 @@ export default {
       const effectiveSource = (state = readState()): string =>
         validDownloadSource(state.downloadSource) ?? DEFAULT_DOWNLOAD_SOURCE
       const installed = (model: LocalSpeechModel): boolean => {
-        const path = configuredPath(storageDir, model)
+        const target = modelTarget(storageDir, model)
         try {
-          const info = statSync(path)
-          return info.isFile() && info.size === model.bytes
+          return modelFiles(model).every((file) => {
+            const info = statSync(model.engine === 'sherpa-onnx' ? join(target, file.path) : target)
+            return info.isFile() && info.size === file.bytes
+          })
         } catch { return false }
       }
       const effectiveModel = (): LocalSpeechModel | undefined => validModel(readState().selectedId)
@@ -176,6 +253,7 @@ export default {
         child?.kill()
         child = undefined
         workerPath = undefined
+        workerModelId = undefined
         for (const entry of pending.values()) {
           clearTimeout(entry.timer)
           entry.reject(new Error('本地推理进程已结束'))
@@ -210,19 +288,31 @@ export default {
         queue = run.catch(() => undefined)
         return run
       }
-      const ensureWorker = async (path: string): Promise<void> => {
+      const ensureWorker = async (model: LocalSpeechModel, target: string): Promise<void> => {
         if (idleTimer) clearTimeout(idleTimer)
         idleTimer = undefined
-        if (!child?.connected || workerPath !== path) {
+        if (!child?.connected || workerPath !== target || workerModelId !== model.id) {
           stopWorker()
-          child = fork(WORKER_FILE, [], {
+          const env: Record<string, string | undefined> = {
+            ...process.env,
+            ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+          }
+          if (model.engine === 'sherpa-onnx') {
+            const libraryDir = nativeLibraryDir()
+            if (libraryDir) {
+              const key = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
+              env[key] = [libraryDir, env[key]].filter(Boolean).join(':')
+            }
+          }
+          const spawned = fork(WORKER_FILE, [], {
             execPath: process.execPath,
             execArgv: [],
             serialization: 'advanced',
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-            env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }
+            env: env as NodeJS.ProcessEnv
           })
-          child.on('message', (message: any) => {
+          child = spawned
+          spawned.on('message', (message: any) => {
             if (!message || typeof message.id !== 'number') return
             const entry = pending.get(message.id)
             if (!entry) return
@@ -230,9 +320,29 @@ export default {
             clearTimeout(entry.timer)
             message.ok ? entry.resolve(message.result) : entry.reject(new Error(String(message.error ?? '本地推理失败')))
           })
-          child.on('exit', () => { if (workerPath === path) stopWorker() })
-          workerPath = path
-          await request({ kind: 'load', path })
+          spawned.on('exit', () => { if (child === spawned) stopWorker() })
+          workerPath = target
+          workerModelId = model.id
+          const load = model.engine === 'sherpa-onnx'
+            ? {
+                kind: 'load',
+                engine: model.engine,
+                dir: target,
+                modelKind: model.kind,
+                modelFile: model.modelFile,
+                encoderFile: model.encoderFile,
+                decoderFile: model.decoderFile,
+                joinerFile: model.joinerFile,
+                tokensFile: model.tokensFile,
+                threads: workerThreads()
+              }
+            : { kind: 'load', engine: model.engine, path: target }
+          try {
+            await request(load)
+          } catch (error) {
+            stopWorker()
+            throw error
+          }
         }
       }
       const scheduleIdleUnload = (): void => {
@@ -247,7 +357,7 @@ export default {
       const supported = nativeSupported()
       speechDispose = speech.register({
         id: 'local',
-        name: tr('本地 GGUF 模型'),
+        name: tr('本地语音模型'),
         description: tr('在本机运行，不将音频发送到云端'),
         capabilities: { streaming: selected?.streaming ?? false, languages: selected?.languages ?? 'auto', maxDurationSec: MAX_DURATION_SEC, hints: false },
         configured: supported && !!selected && installed(selected),
@@ -258,15 +368,15 @@ export default {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()
           if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
-          await ensureWorker(configuredPath(storageDir, current))
+          await ensureWorker(current, modelTarget(storageDir, current))
           return tr('模型已加载：{name}', { name: current.name })
         },
         open: async (options: { language?: string }, host: { signal: AbortSignal; log(level: string, message: string): void }) => {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()
           if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
-          const path = configuredPath(storageDir, current)
-          await ensureWorker(path)
+          const target = modelTarget(storageDir, current)
+          await ensureWorker(current, target)
           const started = await request({ kind: 'begin', language: options.language })
           const abort = (): void => { void request({ kind: 'reset' }).catch(() => stopWorker()) }
           host.signal.addEventListener('abort', abort, { once: true })
@@ -309,7 +419,7 @@ export default {
         if (controllers.has(model.id)) return { started: true }
         const controller = new AbortController()
         controllers.set(model.id, controller)
-        void downloadModel(model, downloadUrl(model, effectiveSource()), configuredPath(storageDir, model), controller.signal, (progress) => {
+        void downloadModel(model, effectiveSource(), modelTarget(storageDir, model), controller.signal, (progress) => {
           downloadProgress.set(model.id, progress)
           emit('model-progress', progress)
         }, tr)
@@ -352,8 +462,10 @@ export default {
         const model = validModel(payload?.modelId)
         if (!model) throw new Error(tr('未知的本地模型'))
         controllers.get(model.id)?.abort()
-        if (workerPath === configuredPath(storageDir, model)) stopWorker()
-        await unlink(configuredPath(storageDir, model)).catch(() => undefined)
+        const target = modelTarget(storageDir, model)
+        if (workerPath === target || workerModelId === model.id) stopWorker()
+        if (model.engine === 'sherpa-onnx') await rm(target, { recursive: true, force: true })
+        else await unlink(target).catch(() => undefined)
         const saved = readState()
         if (saved.selectedId === model.id) await storage.writeJson('local-speech.json', { ...saved, selectedId: '' })
         speech.refresh()
