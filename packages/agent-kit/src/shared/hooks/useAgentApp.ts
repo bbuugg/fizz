@@ -270,6 +270,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     streaming: activeSlice?.streaming ?? false,
     /** 本标签的 ACP 发送准备阶段：检测 / 恢复完成前发送钮转圈，草稿仍保留。 */
     preparingSend: activeSlice?.preparingSend ?? false,
+    canSendAfterSwitch: !!activeSlice?.sendAfterSwitch,
     /**
      * 本轮**实时估算**的输出速度（tok/s），流式期间每来一帧内容增量更新一次；
      * null = 没在跑的轮 / 还没出过字。轮末以消息上的 `usage.tps`（服务端真值）为准。

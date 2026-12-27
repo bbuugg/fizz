@@ -18,6 +18,7 @@ describe('composerSendingState', () => {
     conversations: [],
     chatTarget: { backend: 'acp' },
     preparingSend: false,
+    canSendAfterSwitch: false,
     creatingConversation: false
   }
 
@@ -30,6 +31,17 @@ describe('composerSendingState', () => {
       sending: true,
       sendingHint: '正在启动 ACP 会话并应用配置…'
     })
+  })
+
+  it('只在切换 Agent 时允许首次提交，提交后继续拦截重复点击', () => {
+    const app = { ...draft, activeConversationId: 'c', preparingSend: true, canSendAfterSwitch: true }
+    expect(composerSendingState(app).sending).toBe(false)
+    expect(composerSendingState({ ...app, canSendAfterSwitch: false }).sending).toBe(true)
+  })
+
+  it('编辑重发会先删除历史，绑定未确认时仍禁止提交', () => {
+    const app = { ...draft, activeConversationId: 'c', preparingSend: true, canSendAfterSwitch: true }
+    expect(composerSendingState(app, true).sending).toBe(true)
   })
 
   it('已有 ACP 会话发送前检查 / 恢复不再显示创建会话', () => {

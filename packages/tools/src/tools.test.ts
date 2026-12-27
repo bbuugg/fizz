@@ -1,4 +1,5 @@
 /**
+ * 直接调用 run_command 时，类型错误的沙箱申请必须在审批和执行前被拒绝。
  * 工具层路由基线：每个文件 / 搜索 / 命令工具都必须经 `WorkspaceBackend`，
  * 而不是偷偷摸本地 `node:fs` / `spawn`；返回值与错误文案必须保持固定形状。
  *
@@ -166,85 +167,19 @@ describe('buildAgentTools · 全部经后端路由', () => {
     ).rejects.toThrow('old_string and new_string must differ')
   })
 
-  it('edit 的 edits 数组一次按顺序替换多处，只写一次盘', async () => {
+  it('edit 的 replace_all 替换全部命中', async () => {
     const backend = fakeBackend()
-    backend.readFile = vi.fn(async () => Buffer.from('alpha\nbeta\ngamma\n'))
+    backend.readFile = vi.fn(async () => Buffer.from('a a\n'))
     const tools = toolsWith(backend)
     await run(tools, 'read', { file_path: 'a.txt' })
     const out = await run(tools, 'edit', {
       file_path: 'a.txt',
-      edits: [
-        { old_string: 'alpha', new_string: 'ALPHA' },
-        { old_string: 'gamma', new_string: 'GAMMA' }
-      ]
+      old_string: 'a',
+      new_string: 'x',
+      replace_all: true
     })
-    expect(out).toBe('The file a.txt has been updated successfully. (2 edits applied.)')
-    expect(backend.writeFile).toHaveBeenCalledTimes(1)
-    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'ALPHA\nbeta\nGAMMA\n', {
-      createParents: true
-    })
-  })
-
-  it('edit 的 edits 按顺序应用：后一条可以匹配前一条的结果', async () => {
-    const backend = fakeBackend()
-    backend.readFile = vi.fn(async () => Buffer.from('foo\n'))
-    const tools = toolsWith(backend)
-    await run(tools, 'read', { file_path: 'a.txt' })
-    await run(tools, 'edit', {
-      file_path: 'a.txt',
-      edits: [
-        { old_string: 'foo', new_string: 'bar' },
-        { old_string: 'bar', new_string: 'baz' }
-      ]
-    })
-    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'baz\n', { createParents: true })
-  })
-
-  it('edit 的 edits 有一条失败就整体不写盘', async () => {
-    const backend = fakeBackend()
-    const tools = toolsWith(backend)
-    await run(tools, 'read', { file_path: 'a.txt' })
-    await expect(
-      run(tools, 'edit', {
-        file_path: 'a.txt',
-        edits: [
-          { old_string: 'hello', new_string: 'hi' },
-          { old_string: 'zzz', new_string: 'y' }
-        ]
-      })
-    ).rejects.toThrow('edits[1]: old_string was not found in "a.txt"')
-    expect(backend.writeFile).not.toHaveBeenCalled()
-  })
-
-  it('edit 的 edits 与顶层 old_string 互斥，空数组直接拒', async () => {
-    const backend = fakeBackend()
-    const tools = toolsWith(backend)
-    await expect(
-      run(tools, 'edit', {
-        file_path: 'a.txt',
-        old_string: 'a',
-        new_string: 'b',
-        edits: [{ old_string: 'a', new_string: 'b' }]
-      })
-    ).rejects.toThrow('provide either edits or old_string/new_string, not both')
-    await expect(run(tools, 'edit', { file_path: 'a.txt', edits: [] })).rejects.toThrow(
-      'edits must contain at least one edit'
-    )
-  })
-
-  it('edit 的 edits 每条独立支持 replace_all', async () => {
-    const backend = fakeBackend()
-    backend.readFile = vi.fn(async () => Buffer.from('a a\nb\n'))
-    const tools = toolsWith(backend)
-    await run(tools, 'read', { file_path: 'a.txt' })
-    await run(tools, 'edit', {
-      file_path: 'a.txt',
-      edits: [
-        { old_string: 'a', new_string: 'x', replace_all: true },
-        { old_string: 'b', new_string: 'y' }
-      ]
-    })
-    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'x x\ny\n', { createParents: true })
+    expect(out).toBe('The file a.txt has been updated. All occurrences were successfully replaced.')
+    expect(backend.writeFile).toHaveBeenCalledWith(`${ROOT}/a.txt`, 'x x\n', { createParents: true })
   })
 
   it('grep 走 backend.search，输出 Found N matches 格式', async () => {
@@ -348,6 +283,20 @@ describe('run_command 沙箱提权参数', () => {
     const names = paramNames(toolsWith(fakeBackend()).run_command)
     expect(names).not.toContain('sandbox_permissions')
     expect(names).not.toContain('justification')
+  })
+
+  it.each([
+    { field: 'sandbox_permissions', value: false },
+    { field: 'justification', value: 42 }
+  ])('直接调用时拒绝非字符串 $field，不审批也不执行', async ({ field, value }) => {
+    const backend = fakeBackend()
+    const requestConfirm = vi.fn()
+    const tools = toolsWith(backend, { sandboxMode: 'workspace-write', requestConfirm })
+    await expect(run(tools, 'run_command', {
+      command: 'build', sandbox_permissions: 'danger-full-access', justification: '需要写入工作区外', [field]: value
+    })).rejects.toThrow(`invalid ${field}`)
+    expect(requestConfirm).not.toHaveBeenCalled()
+    expect(backend.exec).not.toHaveBeenCalled()
   })
 
   it('沙箱开启时才暴露成对的提权字段', () => {

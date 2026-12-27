@@ -20,6 +20,25 @@ describe('历史回溯工具', () => {
       expect(inputSchema.safeParse(args).success).toBe(false)
     }
   })
+  it('tools 忽略补齐的定位和邻近参数，仍按工具名、状态和关键词筛选', () => {
+    const entries: HistoryEntry[] = [
+      { messageId: 'a', toolCallId: 'e1', toolName: 'edit', status: 'error', text: 'provide either edits or old_string' },
+      { messageId: 'b', toolCallId: 'e2', toolName: 'edit', status: 'error', text: 'not found' }
+    ]
+    const input = inputSchema.parse({
+      action: 'tools', toolName: 'edit', status: 'error', query: 'provide either', offset: 0, limit: 10,
+      messageId: 'unused', toolCallId: 'unused', before: 0, after: 0
+    })
+    expect(historyTools(() => entries).read_handoff_history.execute(input)).toMatchObject([{ toolCallId: 'e1' }])
+  })
+  it('around 不使用分页参数，补齐的读取长度不触发列表条数限制', () => {
+    const input = inputSchema.parse({ action: 'around', messageId: 'a1', before: 0, after: 1, offset: 30, limit: 4000 })
+    expect(execute(input)).toMatchObject([{ messageId: 'a1' }, { messageId: 'u2' }])
+  })
+  it('无关字段仍须符合声明的类型和范围', () => {
+    expect(inputSchema.safeParse({ action: 'tools', after: '0' }).success).toBe(false)
+    expect(inputSchema.safeParse({ action: 'tools', after: 6 }).success).toBe(false)
+  })
   it('概况与邻近消息按消息分组，限制范围且不返回长日志', () => {
     expect(execute({ action: 'overview' })).toMatchObject({ messages: 3, tools: 1, errors: 1 })
     const context = execute({ action: 'around', toolCallId: 't1', before: 1, after: 0 })

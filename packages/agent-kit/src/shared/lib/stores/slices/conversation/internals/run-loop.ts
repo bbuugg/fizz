@@ -1232,6 +1232,16 @@ export function createConversationRunLoop(ctx: ConvCore) {
         scoped = get().scopedSettingsOf(conversationId);
       }
 
+      const binding = readSlice(conversationId).sendAfterSwitch;
+      if (binding) {
+        // 同步领取唯一等待位；此时仍由切换锁拦住重复提交和队列派发。
+        writeSlice(conversationId, (s) => ({ ...s, sendAfterSwitch: undefined }));
+        if (!(await binding) || get().getApi() !== api || !get().slices[conversationId]) return false;
+        const latest = get().scopedSettingsOf(conversationId);
+        if (latest.chatTarget?.backend !== 'acp' || latest.chatTarget.configId !== scoped.chatTarget?.configId ||
+            latest.chatTarget.modelId !== scoped.chatTarget?.modelId) return false;
+        scoped = latest;
+      }
       if (readSlice(conversationId).preparingSend) return false;
       const conversation = get().conversations.find((c) => c.id === conversationId);
       // 预选了另一个 Agent 时，无需为即将离开的 ACP 绑定恢复进程。

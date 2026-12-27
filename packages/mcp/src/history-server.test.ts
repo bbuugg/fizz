@@ -18,6 +18,18 @@ describe('内置历史 MCP', () => {
     expect(list.tools.map(t => t.name)).toEqual(['read_handoff_history'])
     expect((await rpc(undefined, 'tools/call', read)).isError).toBe(true)
   })
+  it('MCP 查询工具时允许附带 after，仍按实际命中登记来源并扣一次预算', async () => {
+    const turn: HistoryTurn = {
+      evidence: () => [{ messageId: 'a', toolCallId: 't', toolName: 'edit', text: '修改完成' }],
+      queries: 0, characters: 0, sources: []
+    }
+    const result = await rpc(turn, 'tools/call', { name: read.name, arguments: { action: 'tools', toolName: 'edit', after: 0 } })
+    expect(result.isError).not.toBe(true)
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject([{ messageId: 'a', toolCallId: 't' }])
+    expect(turn.queries).toBe(1)
+    expect(turn.characters).toBe(result.content[0]!.text.length)
+    expect(turn.sources).toEqual([{ action: 'tools', messageId: 'a' }])
+  })
   it('搜索和分页使用同一份授权和预算，拒绝额外的会话选择器', async () => {
     const turn = { evidence: vi.fn(() => [{ messageId: 'a', text: '历史内容' }]), queries: 0, characters: 0, sources: [] }
     const search = await rpc(turn, 'tools/call', { name: read.name, arguments: { action: 'search', query: '历史' } })

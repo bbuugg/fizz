@@ -27,9 +27,12 @@ export function turnIsAcp(app: Pick<AgentApp, 'conversations' | 'activeConversat
 
 /** 发送前的准备不是生成中，也不等于能力探测；提示必须跟本标签的后端和会话阶段走。 */
 export function composerSendingState(
-  app: Pick<AgentApp, 'conversations' | 'activeConversationId' | 'chatTarget' | 'preparingSend' | 'creatingConversation'>,
+  app: Pick<AgentApp, 'conversations' | 'activeConversationId' | 'chatTarget' | 'preparingSend' | 'creatingConversation' | 'canSendAfterSwitch'>,
+  editing = false,
 ): { sending: boolean; sendingHint?: string } {
-  const sending = app.preparingSend || (!app.activeConversationId && app.creatingConversation);
+  // 编辑重发会先截断历史，不能像普通发送一样在切换中提前提交。
+  const sending = (app.preparingSend && (editing || !app.canSendAfterSwitch)) ||
+    (!app.activeConversationId && app.creatingConversation);
   if (!sending) return { sending: false };
   const sendingHint = turnIsAcp(app)
     ? app.activeConversationId

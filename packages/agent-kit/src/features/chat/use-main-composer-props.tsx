@@ -137,7 +137,7 @@ export function useMainComposerProps(
   const ownRef = useRef<ComposerHandle | null>(null);
   const composerRef = opts.composerRef ?? ownRef;
   const { streaming } = app;
-  const { sending, sendingHint } = composerSendingState(app);
+  const { sending, sendingHint } = composerSendingState(app, !!opts.editing || !!opts.editingSteer);
   const running = streaming;
   /**
    * 正在等用户回答的提问（`ask`）。服务端一次只挂一个；真有多条就

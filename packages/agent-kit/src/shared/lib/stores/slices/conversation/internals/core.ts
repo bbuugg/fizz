@@ -519,25 +519,41 @@ export function createConversationCore(deps: ConvDeps) {
     const previous = targetWrites.get(conversationId);
     const save = previous ? previous.then(send, send) : send();
     targetWrites.set(conversationId, save);
-    void save
+    const releaseSwitch = () => {
+      if (switching && switchingTargets.delete(conversationId) && get().slices[conversationId]) {
+        writeSlice(conversationId, (s) => ({ ...s, preparingSend: false, sendAfterSwitch: undefined }));
+      }
+    };
+    const applied = save.then((result) => {
+      if (targetRequests.get(conversationId) !== request || get().getApi() !== api) return null;
+      if (switching && !get().slices[conversationId]?.preparingSend) return null;
+      if (result?.conversation) {
+        const { messages, ...summary } = result.conversation;
+        set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId
+          ? { ...c, ...summary, ...request.edits, messageCount: messages.length }
+          : c) }));
+        writeSlice(conversationId, (slice) => slice.streaming || slice.request
+          ? slice : { ...slice, messages });
+      }
+      releaseSwitch();
+      return result;
+    });
+    if (switching && target?.backend === 'acp') {
+      // 只等本次绑定写入和本地回显，不等后续配置 PATCH 或较慢的能力探测。
+      const sendAfterSwitch = applied.then((result) => {
+        const bound = result?.conversation;
+        return bound?.id === conversationId && bound.backend === target.backend &&
+          bound.configId === target.configId && bound.modelId === target.modelId;
+      }, () => false);
+      writeSlice(conversationId, (s) => ({ ...s, sendAfterSwitch }));
+    }
+    void applied
       .then(async (result) => {
         if (targetRequests.get(conversationId) !== request) return;
-        if (result?.conversation) {
-          const conversation = result.conversation;
-          const { messages, ...summary } = conversation;
-          set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId
-            ? { ...c, ...summary, ...request.edits, messageCount: messages.length }
-            : c) }));
-          writeSlice(conversationId, (slice) => slice.streaming || slice.request
-            ? slice : { ...slice, messages });
-        }
         let snapshot = result?.acpSessionState;
         // 切 Agent 只保存绑定，不激活正式会话。用模型探针补齐右栏，保留绑定中已有的选择。
         const bound = result?.conversation;
         if (switching && !snapshot && bound?.backend === 'acp' && bound.configId && bound.modelId) {
-          // 握手已结束，读取选项期间允许继续切模型，不让下一笔写入等待探针。
-          switchingTargets.delete(conversationId);
-          writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: false }));
           try {
             const probe = getCachedAcpCapabilities(bound.configId, bound.modelId) ??
               await api.probeAcpCapabilities(bound.configId, bound.modelId);
@@ -568,20 +584,19 @@ export function createConversationCore(deps: ConvDeps) {
         }
       })
       .catch((error) => {
-        if (targetRequests.get(conversationId) === request && switching && before) {
+        if (get().getApi() !== api || !get().slices[conversationId] || targetRequests.get(conversationId) !== request) return;
+        if (switching && before) {
           set((state) => ({ conversations: state.conversations.map((c) => c.id === conversationId ? before : c) }));
           writeSlice(conversationId, (slice) => ({ ...slice, error: errorMessage(error) }));
         }
-        if (targetRequests.get(conversationId) === request && target?.backend === 'acp') {
+        if (target?.backend === 'acp') {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigError: errorMessage(error) }));
         }
       })
       .finally(() => {
         if (targetRequests.get(conversationId) !== request) return;
         targetRequests.delete(conversationId);
-        if (switching && switchingTargets.delete(conversationId)) {
-          writeSlice(conversationId, (slice) => ({ ...slice, preparingSend: false }));
-        }
+        releaseSwitch();
         if (targetWrites.get(conversationId) === save) targetWrites.delete(conversationId);
         if (get().slices[conversationId]?.acpConfigLoading) {
           writeSlice(conversationId, (slice) => ({ ...slice, acpConfigLoading: false }));

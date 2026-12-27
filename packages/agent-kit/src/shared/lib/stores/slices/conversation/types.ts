@@ -102,6 +102,8 @@ export interface ConvSlice {
   streaming: boolean;
   /** 发送前正在检查 ACP 会话或等待恢复；只在内存中按会话隔离，尚未消费草稿。 */
   preparingSend: boolean;
+  /** 切换 Agent 时仅供第一次提交领取；绑定成功即可继续，不等待选项探测。 */
+  sendAfterSwitch?: Promise<boolean>;
   /**
    * 正在**回放现场**：断线重连后，服务端从帧日志头部把这一轮重放一遍，客户端先把
    * 这一轮的 parts 清空再逐帧重建（见 `attachRun` 的重接循环）。

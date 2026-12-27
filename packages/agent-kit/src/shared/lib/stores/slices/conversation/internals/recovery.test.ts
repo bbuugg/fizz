@@ -5,6 +5,7 @@ import { localSessionsByTab } from '../session-index'
  * 用受控 Promise 模拟历史、运行态与 SSE 的不同到达顺序，不起服务器、不启动 agent。
  * 同时防止 SSE 已收到 end、运行态广播仍在跑时，把已完成轮次误当远端新任务恢复。
  * 收尾时迟到的 HTTP 清单不能把 WS 已清掉的红点写回来。
+ * 切换 Agent 时的首次提交必须等绑定确认后只发送一次，失败保留草稿。
  * 发送前的进程准备只影响发送钮，不能让消息列表进入骨架 / 顶部恢复提示。
  * 服务端队列开跑时，即使历史还是上一轮的快照，也必须从 start 帧补齐用户消息。
  * 新建 ACP 首次发送：进程准备完成、首条消息落地前不激活或绑定草稿，避免闪空态。
@@ -625,6 +626,61 @@ describe('ACP · 发送前准备', () => {
     const send = () => f.store.getState().send('新提问', undefined, started, f.id)
     return { ...f, stream, started, send, targetWrites }
   }
+
+  function switchingFixture() {
+    const f = sendingFixture()
+    const next = { backend: 'acp', configId: 'switched', modelId: 'new-model' } as const
+    const binding = deferred<{ conversation: AgentConversation }>()
+    const probe = deferred<Awaited<ReturnType<AgentApi['probeAcpCapabilities']>>>()
+    const save = vi.fn(() => binding.promise)
+    Object.assign(f.api, { setConversationTarget: save, probeAcpCapabilities: () => probe.promise })
+    f.store.setState({ acpAgents: [
+      ...f.store.getState().acpAgents, { id: next.configId, name: 'new agent', command: 'mock-agent', args: [] },
+    ] })
+    f.store.getState().setChatTarget(next, f.id)
+    const confirm = () => binding.resolve({ conversation: {
+      ...f.conversation, ...next, acpSessionId: undefined, unifiedTimeline: true, messages: HISTORY.slice(0, 2),
+    } })
+    return { ...f, next, binding, confirm, save }
+  }
+
+  it('切换 ACP 未回包时首次提交等待绑定，不等选项探测，也不重复发', async () => {
+    const f = switchingFixture()
+    const pending = f.send()
+    expect(await f.send()).toBe(false)
+    expect(f.started).not.toHaveBeenCalled()
+    expect(f.stream).not.toHaveBeenCalled()
+    f.store.setState({ activeConversationId: 'other' })
+    f.confirm()
+    f.connection.resolve()
+    expect(await pending).toBe(true)
+    expect(f.started).toHaveBeenCalledOnce()
+    expect(f.stream).toHaveBeenCalledOnce()
+    expect(f.stream.mock.calls[0][0]).toMatchObject({ ...f.next, conversationId: f.id, text: '新提问' })
+    expect(f.save).toHaveBeenCalledOnce()
+    expect(f.read().preparingSend).toBe(false)
+  })
+
+  it('切换 ACP 失败时保留等待发送的草稿，不向原 Agent 提交', async () => {
+    const f = switchingFixture()
+    const pending = f.send()
+    f.binding.reject(new Error('切换失败'))
+    expect(await pending).toBe(false)
+    await vi.waitFor(() => expect(f.read().preparingSend).toBe(false))
+    expect(f.store.getState().scopedSettingsOf(f.id).chatTarget?.configId).toBe('cfg')
+    expect(f.started).not.toHaveBeenCalled()
+    expect(f.stream).not.toHaveBeenCalled()
+  })
+
+  it('等待切换时删除会话，迟到的失败不能重建现场', async () => {
+    const f = switchingFixture()
+    const pending = f.send()
+    f.store.getState().dropSlice(f.id)
+    f.binding.reject(new Error('会话已删除'))
+    expect(await pending).toBe(false)
+    expect(f.store.getState().slices[f.id]).toBeUndefined()
+    expect(f.stream).not.toHaveBeenCalled()
+  })
 
   it('运行中预选新 Agent 只影响之后入队的消息，切回原 Agent 可撤销预选', () => {
     const f = sendingFixture()
