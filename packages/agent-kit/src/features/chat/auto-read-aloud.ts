@@ -2,7 +2,7 @@
 import { TTS_BROWSER_PROVIDER_ID, ttsPrefetchCountFromPref } from '@fizz/contracts'
 import {
   browserTtsSupported, resolveTtsProvider, synthesizeTtsAudio, ttsPlayback,
-  type TtsPreparedAudio
+  type TtsPreparedSpeech
 } from '@fizz/agent-client/tts'
 import { getTtsProviders, refreshTtsProviders } from '@fizz/agent-kit/shared/lib/tts-status'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
@@ -52,7 +52,7 @@ export function getAutoReadAloudState(): AutoReadAloudState {
   return stateSnapshot
 }
 
-function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedAudio> {
+function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedSpeech> {
   return {
     async prepare(item, providerId, signal) {
       const providers = (await refreshTtsProviders())?.providers ?? getTtsProviders()?.providers ?? []
@@ -108,9 +108,9 @@ function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedAu
   }
 }
 
-const queues = new Map<string, AutoReadAloudQueue<TtsPreparedAudio>>()
+const queues = new Map<string, AutoReadAloudQueue<TtsPreparedSpeech>>()
 
-function queueOf(conversationId: string): AutoReadAloudQueue<TtsPreparedAudio> {
+function queueOf(conversationId: string): AutoReadAloudQueue<TtsPreparedSpeech> {
   let queue = queues.get(conversationId)
   if (!queue) {
     queue = new AutoReadAloudQueue(queueDeps(conversationId))
