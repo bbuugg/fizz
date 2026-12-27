@@ -1624,7 +1624,7 @@ export function ChatSurface({
       // 工具栏与活动入口共享一行；「停止朗读」和后台任务 / 子智能体药丸排在一起、整体居右，
       // 哪边出现就显示哪边。
       above={
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div data-composer-dock-row="" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {props.above}
           </div>

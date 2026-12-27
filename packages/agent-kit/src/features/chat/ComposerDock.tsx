@@ -627,23 +627,23 @@ export function ComposerDock({
   /** 子智能体行上的运行时长（每秒一格，见 `useNow` 的注释） */
   const subagentNow = useNow(visibleSubagents.length > 0)
   /**
-   * 面板宽度 = **输入框宽度的 70%**。
+   * 面板宽度 = **输入框宽度的 75%**。
    *
-   * 量的是**父级那一行**，不是这一排药丸自己：药丸合并到工具栏同一行之后只剩内容宽
-   * （`flex` 子项不再撑满），父级才是与输入框卡片等宽的那条壳 —— `ChatComposer` 的
-   * `above` 容器（`mx-auto w-full max-w-3xl`，见 `chat-surface.tsx` 里那段注释）。
+   * 量的是 `above` 那条**满宽行**（带 `data-composer-dock-row` 标记），不是这一排药丸自己：
+   * 药丸和「停止朗读」一起包在右侧的 `ml-auto` 簇里（`flex` 子项只剩内容宽），
+   * 往上找那条与输入框卡片等宽的壳（`ChatSurface` 的 `above` 行）才是输入框宽度。
    * `ResizeObserver` 跟上窗口缩放与侧栏开合（限宽 768px 以内会跟着变）。
    *
    * 面板渲染在 portal 里、跟药丸不在同一棵 DOM，所以宽度只能算成像素用 `style` 给 ——
    * 写 `w-3/4` 之类会变成「视口的比例」，不是输入框的比例。
    *
-   * ⚠️ 因此调用方必须把它放进一条**满宽**的行里（不能是 `w-fit` / 居中的壳），否则
-   * 算出来的是那条壳的七成，不是输入框的七成。
+   * ⚠️ 因此调用方必须给它留一条带 `data-composer-dock-row` 的**满宽**行（不能是
+   * `w-fit` / 居中的壳），否则算出来的是那条壳的七成五，不是输入框的七成五。
    */
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
   const [rowWidth, setRowWidth] = useState(0)
   useLayoutEffect(() => {
-    const row = rootEl?.parentElement
+    const row = rootEl?.closest<HTMLElement>('[data-composer-dock-row]') ?? rootEl?.parentElement
     if (!row) return
     const measure = (flush: boolean): void => {
       const next = row.getBoundingClientRect().width
@@ -657,7 +657,7 @@ export function ComposerDock({
     return () => observer.disconnect()
   }, [rootEl])
   const panelWidth =
-    rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth * 0.7)) : undefined
+    rowWidth > 0 ? Math.max(MIN_PANEL_WIDTH, Math.round(rowWidth * 0.75)) : undefined
 
   // 面板里已经没有任何活动项：跟着收起，别留一块空清单
   useEffect(() => {
