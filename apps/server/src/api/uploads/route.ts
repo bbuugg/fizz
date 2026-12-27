@@ -17,7 +17,7 @@ export async function POST(request: Request): Promise<Response> {
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
   if (!name || name.length > 255 || /[/\\]/.test(name)) return jsonError(400, '非法文件名')
   const mediaType = normalizeUploadMediaType(name, body?.mediaType)
-  if (!mediaType) return jsonError(400, '仅支持图片及 PDF、DOCX、TXT、Markdown、CSV、JSON 文档')
+  if (!mediaType) return jsonError(400, '仅支持图片及 DOCX、TXT、Markdown、CSV、JSON 文档')
   if (typeof body?.dataBase64 !== 'string') return jsonError(400, '文件内容不是合法 base64')
   const data = body.dataBase64.replace(/\s/g, '')
   if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) {

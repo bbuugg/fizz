@@ -1,6 +1,6 @@
 /**
  * Agent 对话编排：系统提示词、历史消息转换、流事件适配。
- * 工具集见 @fizz/tools；streamText 的实际调用由主进程（持有模型配置）完成。
+ * 工具集见 @fizz/tools；模型请求由主进程（持有模型配置）的 Pi 引擎发起。
  */
 /** Agent 消息 / 历史转换已抽到独立文件（对 ai 只有 type-only import，可被验证脚本独立加载） */
 import type { AgentMessagePart } from './model-messages'

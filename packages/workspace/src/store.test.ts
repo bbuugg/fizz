@@ -17,7 +17,6 @@ it('Pi 原生状态随消息原子重开，不进客户端 JSON，也不接受�
   store = await JsonStore.open(dir)
   const domain = new AgentDomain(store)
   const { id: workspaceId } = await domain.addWorkspace({ path: dir })
-  domain.savePrefs({ 'fizz.web.builtinEngine': 'pi' })
   const { id } = domain.saveConversation({ workspaceId, title: 'pi' })
   const base = { role: 'assistant' as const, createdAt: 1, parts: [] }
   domain.appendMessages(id, [{ ...base, id: 'trusted', [PI_TURN_STATE]: 'private' },
@@ -30,22 +29,34 @@ it('Pi 原生状态随消息原子重开，不进客户端 JSON，也不接受�
   expect(JSON.stringify(messages)).not.toContain('private')
 })
 
-it('新建时锁定内置引擎，切换偏好或重新加载不改变已有会话', async () => {
+it('v9 迁移丢弃引擎选择与百分比压缩偏好，保留无关设置且幂等', async () => {
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'agent-core.json'), JSON.stringify({
+    version: 8,
+    prefs: {
+      'fizz.web.builtinEngine': 'native',
+      'fizz.web.compactionThreshold': '70',
+      'fizz.web.compactionTarget': '40',
+      'fizz.web.maxRetries': '7',
+      'fizz.web.compactionMaxOutputTokens': '1024',
+      'fizz.web.compactionSafetyMargin': '512'
+    }
+  }))
   store = await JsonStore.open(dir)
-  const domain = new AgentDomain(store)
-  const { id: workspaceId } = await domain.addWorkspace({ path: dir })
-  const native = domain.saveConversation({ workspaceId, title: 'old' })
-  domain.savePrefs({ 'fizz.web.builtinEngine': 'pi' })
-  const pi = domain.saveConversation({ workspaceId, title: 'new' })
-  domain.saveConversation({ workspaceId, id: native.id, title: 'old edited' })
-  domain.savePrefs({ 'fizz.web.builtinEngine': 'native' })
-  domain.saveConversation({ workspaceId, id: pi.id, title: 'new edited' })
-  await store.flush()
+  const prefs = new AgentDomain(store).getPrefs()
+  expect(prefs).toMatchObject({
+    'fizz.web.maxRetries': '7',
+    'fizz.web.compactionMaxOutputTokens': '1024',
+    'fizz.web.compactionSafetyMargin': '512'
+  })
+  expect(prefs).not.toHaveProperty('fizz.web.builtinEngine')
+  expect(prefs).not.toHaveProperty('fizz.web.compactionThreshold')
+  expect(prefs).not.toHaveProperty('fizz.web.compactionTarget')
+  await store.flushCore()
   store = await JsonStore.open(dir)
   const reopened = new AgentDomain(store)
-  expect(reopened.getConversation(pi.id)?.builtinEngine).toBe('pi')
-  expect(reopened.getConversation(native.id)).toMatchObject({ title: 'old edited' })
-  expect(reopened.getConversation(native.id)?.builtinEngine).not.toBe('pi')
+  expect(reopened.getPrefs()).toEqual(prefs)
+  expect(JSON.parse(await readFile(join(dir, 'agent-core.json'), 'utf8')).version).toBe(9)
 })
 
 /** 防回归：不同会话不互相堵写盘；同一会话合批不能跨确认 / 删除屏障。 */

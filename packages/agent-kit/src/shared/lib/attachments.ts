@@ -1,5 +1,5 @@
 /**
- * 附件（图片 / 文档）的前端状态与校验。交互对齐 ainav/sdk 的 ChatInput：
+ * 附件（图片 / 文档）的前端状态与校验（PDF 不再支持上传）。交互对齐 ainav/sdk 的 ChatInput：
  * 选中即占位（图片立刻本地预览）、上传进度、失败标记、发送前剥掉未完成的附件。
  *
  * 真正的上传在 `lib/api.ts` 的 `uploadFile`（desktop 走 IPC 桥、web 走 XHR 带进度），
@@ -47,7 +47,7 @@ export function shouldStartAttachmentUpload(
 }
 
 /**
- * 类型（精确白名单，svg 刻意排除）与大小校验，统一按契约口径（图片 + 文档 / 10MB）。
+ * 类型（精确白名单，svg 刻意排除）与大小校验，统一按契约口径（图片 + 文档 / 10MB，PDF 不支持）。
  *
  * 拒绝项带可直接 toast 的人话原因，`file.name` 拼在前面。
  */
@@ -63,7 +63,7 @@ export function splitUploadable(
     if (!normalizeUploadMediaType(file.name, file.type)) {
       rejected.push({
         name: file.name,
-        reason: '仅支持图片及 PDF、DOCX、TXT、Markdown、CSV、JSON 文档'
+        reason: '仅支持图片及 DOCX、TXT、Markdown、CSV、JSON 文档'
       })
     } else if (file.size > UPLOAD_MAX_BYTES) {
       rejected.push({

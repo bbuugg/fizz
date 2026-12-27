@@ -22,11 +22,15 @@ describe('shouldStartAttachmentUpload', () => {
 /** 文档 MIME 为空时也能上传；发送 / 队列仍只携带引用，不能把预览塞进历史。 */
 describe('文档附件引用', () => {
   it('放行首批文档并拒绝 HTML / SVG / 超限文件', () => {
-    const docs = ['a.pdf', 'a.docx', 'a.txt', 'a.md', 'a.csv', 'a.json'].map((name) => new File(['content'], name))
-    const rejected = [new File(['html'], 'page.html', { type: 'text/html' }), new File(['svg'], 'a.svg', { type: 'image/svg+xml' })]
+    const docs = ['a.docx', 'a.txt', 'a.md', 'a.csv', 'a.json'].map((name) => new File(['content'], name))
+    const rejected = [
+      new File(['pdf'], 'a.pdf', { type: 'application/pdf' }),
+      new File(['html'], 'page.html', { type: 'text/html' }),
+      new File(['svg'], 'a.svg', { type: 'image/svg+xml' })
+    ]
     const result = splitUploadable([...docs, ...rejected])
     expect(result.ok).toEqual(docs)
-    expect(result.rejected.map((item) => item.name)).toEqual(['page.html', 'a.svg'])
+    expect(result.rejected.map((item) => item.name)).toEqual(['a.pdf', 'page.html', 'a.svg'])
   })
 
   it('已上传文档仅携带 URL / MIME / 名称，未上传附件不进请求', () => {

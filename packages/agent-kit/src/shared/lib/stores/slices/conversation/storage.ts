@@ -8,22 +8,16 @@
 import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
 import {
   DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
-  DEFAULT_COMPACTION_THRESHOLD,
-  DEFAULT_COMPACTION_TARGET,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN,
   DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
   DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
-  MAX_COMPACTION_THRESHOLD,
-  MAX_COMPACTION_TARGET,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
   MAX_COMPACTION_SAFETY_MARGIN,
   MAX_PLUGIN_RPC_TIMEOUT_SEC,
   MAX_SUBAGENT_IDLE_TIMEOUT_SEC,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
-  MIN_COMPACTION_THRESHOLD,
-  MIN_COMPACTION_TARGET,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
   MIN_COMPACTION_SAFETY_MARGIN,
 } from "@fizz/contracts";
@@ -176,28 +170,11 @@ export function saveToolCallConcurrency(value: number): void {
 }
 
 /**
- * 上下文压缩参数：触发阈值、token 预算目标、摘要上限与估算安全余量。
- * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次 ——
- * 两端都用契约层的同一组常量，避免「设置页填 99、服务端按 95 处理」这种错位。
+ * 上下文压缩参数：摘要上限与附件兼容路径的估算安全余量。
+ * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次。
  */
-const COMPACTION_THRESHOLD_KEY = "fizz.web.compactionThreshold";
-const COMPACTION_TARGET_KEY = "fizz.web.compactionTarget";
 const COMPACTION_MAX_OUTPUT_KEY = "fizz.web.compactionMaxOutputTokens";
 const COMPACTION_SAFETY_MARGIN_KEY = "fizz.web.compactionSafetyMargin";
-export function loadCompactionThreshold(): number {
-  const raw = lsGet(COMPACTION_THRESHOLD_KEY);
-  if (raw === null) return DEFAULT_COMPACTION_THRESHOLD;
-  const n = Number(raw);
-  return Number.isFinite(n)
-    ? Math.min(MAX_COMPACTION_THRESHOLD, Math.max(MIN_COMPACTION_THRESHOLD, Math.round(n)))
-    : DEFAULT_COMPACTION_THRESHOLD;
-}
-export function saveCompactionThreshold(value: number): void {
-  lsSet(
-    COMPACTION_THRESHOLD_KEY,
-    String(Math.min(MAX_COMPACTION_THRESHOLD, Math.max(MIN_COMPACTION_THRESHOLD, Math.round(value))))
-  );
-}
 function loadCompactionNumber(key: string, fallback: number, min: number, max: number): number {
   const raw = lsGet(key);
   if (raw === null) return fallback;
@@ -207,10 +184,6 @@ function loadCompactionNumber(key: string, fallback: number, min: number, max: n
 function saveCompactionNumber(key: string, value: number, min: number, max: number): void {
   lsSet(key, String(Math.min(max, Math.max(min, Math.round(value)))));
 }
-export const loadCompactionTarget = (): number =>
-  loadCompactionNumber(COMPACTION_TARGET_KEY, DEFAULT_COMPACTION_TARGET, MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET);
-export const saveCompactionTarget = (value: number): void =>
-  saveCompactionNumber(COMPACTION_TARGET_KEY, value, MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET);
 export const loadCompactionMaxOutputTokens = (): number =>
   loadCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
 export const saveCompactionMaxOutputTokens = (value: number): void =>
@@ -273,9 +246,6 @@ export interface ConversationPrefs {
   maxSteps: number;
   /** 同一批工具调用的并发上限 */
   toolCallConcurrency: number;
-  /** 上下文压缩阈值（窗口百分比） */
-  compactionThreshold: number;
-  compactionTarget: number;
   compactionMaxOutputTokens: number;
   compactionSafetyMargin: number;
   /** 子智能体空闲看门狗（秒；0 = 关闭） */
@@ -293,8 +263,6 @@ export function loadConversationPrefs(): ConversationPrefs {
     maxRetries: loadMaxRetries(),
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
-    compactionThreshold: loadCompactionThreshold(),
-    compactionTarget: loadCompactionTarget(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
     compactionSafetyMargin: loadCompactionSafetyMargin(),
     subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec(),
@@ -309,8 +277,6 @@ const PREF_KEYS = new Set([
   MAX_RETRIES_KEY,
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
-  COMPACTION_THRESHOLD_KEY,
-  COMPACTION_TARGET_KEY,
   COMPACTION_MAX_OUTPUT_KEY,
   COMPACTION_SAFETY_MARGIN_KEY,
   SUBAGENT_IDLE_TIMEOUT_KEY,

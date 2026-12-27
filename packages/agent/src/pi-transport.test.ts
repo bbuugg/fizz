@@ -15,7 +15,7 @@ vi.mock('./retry', async original => ({ ...await original<typeof import('./retry
 function options() {
   const execute = vi.fn(async () => 'host result')
   const opts: Parameters<typeof runPiEngine>[0] = {
-    model: {} as never, system: 'host instructions', maxSteps: 2,
+    system: 'host instructions', maxSteps: 2,
     piModel: { kind: 'openai-compatible', baseURL: 'https://example.invalid/gateway/v1/', apiKey: 'test-only',
       model: 'custom-model', models: [] } as unknown as AiModelConfig,
     messages: [{ role: 'user', content: 'hello' }],
@@ -24,6 +24,13 @@ function options() {
   }
   return { opts, execute }
 }
+function completionToolCalls(toolCalls: Array<Record<string, unknown>>) {
+  const data = { id: 'chatcmpl-x', model: 'custom-model', object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: { role: 'assistant', tool_calls: toolCalls }, finish_reason: 'tool_calls' }],
+    usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } }
+  return new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+}
+
 function completion(call: boolean, finish = 'stop') {
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_x', type: 'function',
     function: { name: 'inspect', arguments: '{}' } }] } : { role: 'assistant', content: 'answer' }
@@ -130,7 +137,7 @@ describe('Pi native transport', () => {
     const events: AgentStreamEvent[] = []
     const input = vi.fn()
     await runAgent({
-      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!,
       skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 1, onEvent: event => events.push(event),
       history: [{ id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'handled' }] }],
       piExtensions: [pi => { pi.on('input', () => { input(); return { action: 'handled' } }) }]
@@ -146,7 +153,7 @@ describe('Pi native transport', () => {
     const input = vi.fn()
     fetchMock.mockResolvedValueOnce(new Response('temporary error', { status: 503 })).mockResolvedValueOnce(completion(false))
     await runAgent({
-      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!,
       skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 1, onEvent: event => events.push(event),
       history: [{ id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'original prompt' }] }],
       piExtensions: [pi => { pi.on('input', () => { input(); return { action: 'transform', text: 'filtered prompt' } }) }]
@@ -190,6 +197,37 @@ describe('Pi native transport', () => {
     expect((await runPiEngine(opts).done).finishReason).toBe('error')
     expect(execute).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('turns a hallucinated tool call into a tool error and keeps the run alive', async () => {
+    const { opts, execute } = options()
+    fetchMock.mockResolvedValueOnce(completionToolCalls([
+      { index: 0, id: 'call_ok', type: 'function', function: { name: 'inspect', arguments: '{}' } },
+      { index: 1, id: 'call_bad', type: 'function', function: { name: 'web_search', arguments: '{}' } }
+    ])).mockResolvedValueOnce(completion(false))
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('stop')
+    expect(execute).toHaveBeenCalledOnce()
+    const body = String(fetchMock.mock.calls[1][1]?.body)
+    expect(body).toContain('Tool web_search not found')
+    expect(body).toContain('host result')
+  })
+
+  it('synthesizes a stable tool call id when the provider omits it', async () => {
+    const { opts, execute } = options()
+    opts.maxSteps = 2
+    fetchMock.mockResolvedValueOnce(completionToolCalls([
+      { index: 0, type: 'function', function: { name: 'inspect', arguments: '{}' } },
+      { index: 1, id: 'call_x', type: 'function', function: { name: 'inspect', arguments: '{}' } }
+    ])).mockResolvedValueOnce(completion(false))
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('stop')
+    expect(execute).toHaveBeenCalledTimes(2)
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as { messages: Array<{ role: string; tool_call_id?: string }> }
+    const ids = body.messages.filter(m => m.role === 'tool').map(m => m.tool_call_id)
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    expect(ids.every(Boolean)).toBe(true)
   })
 
   it('streams a real pi-ai tool cycle with the host tool result and final-step restriction', async () => {
@@ -311,16 +349,16 @@ describe('Pi native transport', () => {
     ]
   }
 
-  it('uses Pi reserve rather than the Fizz threshold and target for automatic summaries', async () => {
+  it('uses Pi reserve for automatic summaries', async () => {
     const { runAgent } = await import('./agent')
     const events: AgentStreamEvent[] = []
     const settings = vi.fn()
     const history = await measuredHistory(85000)
     fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
     await runAgent({
-      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!,
       skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 0, onEvent: e => events.push(e),
-      contextWindow: 100000, compactionThreshold: 99, compactionTarget: 1, compactionSafetyMargin: 50000,
+      contextWindow: 100000,
       history,
       piExtensions: [pi => { pi.on('session_before_compact', e => { settings(e.preparation.settings) }) }]
     })
@@ -330,16 +368,16 @@ describe('Pi native transport', () => {
     expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('keep this')
   })
 
-  it('does not apply Fizz percentage thresholds to a Pi conversation below its native trigger', async () => {
+  it('does not compact a Pi conversation below its native trigger', async () => {
     const { runAgent } = await import('./agent')
     const compact = vi.fn()
     const history = await measuredHistory(70000)
     const onEvent = vi.fn()
     fetchMock.mockResolvedValueOnce(completion(false))
     await runAgent({
-      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!,
       skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 0, onEvent,
-      contextWindow: 100000, compactionThreshold: 50,
+      contextWindow: 100000,
       history,
       piExtensions: [pi => { pi.on('session_before_compact', () => { compact() }) }]
     })
@@ -374,11 +412,11 @@ describe('Pi native transport', () => {
     expect(used).toBeLessThan(85000)
   })
 
-  it('keeps the Pi tail for manual compaction even when Native budgets exclude it', async () => {
+  it('keeps the Pi tail for manual compaction regardless of compatibility budgets', async () => {
     const { opts } = options()
     const settings = vi.fn()
     fetchMock.mockResolvedValueOnce(completion(false))
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel, piWindow: 100000,
+    const result = await compactContext({ piModel: opts.piModel, piWindow: 100000,
       messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'recent' }, { role: 'user', content: 'latest' }],
       userMessageIds: ['old', 'recent', 'latest'], maxTailTokens: 0, maxContextTokens: 1, safetyMarginTokens: 99999,
       piExtensions: [pi => { pi.on('session_before_compact', e => { settings(e.preparation.settings) }) }], onDelta: vi.fn() })
@@ -390,7 +428,7 @@ describe('Pi native transport', () => {
   it('uses native previous summary and honors a trusted compaction veto', async () => {
     const { opts } = options()
     const seen: string[] = []
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       piExtensions: [pi => {
         pi.on('session_before_compact', e => { seen.push(e.preparation.previousSummary!); return { cancel: true } })
         pi.on('session_compact_failed', e => { if (e.aborted) seen.push('aborted') })
@@ -405,7 +443,7 @@ describe('Pi native transport', () => {
     const { opts } = options()
     const seen: string[] = []
     const state: NonNullable<typeof opts.piSession> = { id: 'test', history: [] }
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel, piSession: state,
+    const result = await compactContext({ piModel: opts.piModel, piSession: state,
       piExtensions: [pi => {
         pi.on('session_before_compact', ({ preparation }) => {
           seen.push('before')
@@ -444,7 +482,7 @@ describe('Pi native transport', () => {
       pi.on('session_shutdown', () => { seen.push('shutdown') })
     }]
     opts.onStepBoundary = async ({ messages }) => {
-      const result = await compactContext({ model: opts.model, piModel: opts.piModel, piSession: opts.piSession,
+      const result = await compactContext({ piModel: opts.piModel, piSession: opts.piSession,
         piExtensions: opts.piExtensions, messages, maxTailTokens: 512, onDelta: vi.fn() })
       if (!result) throw new Error('missing summary')
       return { messages: [compactionSummaryMessage(result.text), ...result.kept] }
@@ -461,7 +499,7 @@ describe('Pi native transport', () => {
   it('keeps a split turn request and binds the cut to a completed tool', async () => {
     const { opts } = options()
     fetchMock.mockResolvedValueOnce(completion(false))
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       messages: [{ role: 'user', content: 'request' },
         { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
         { role: 'tool', content: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 't', output: { type: 'text', value: 'x'.repeat(5000) } }] },
@@ -474,7 +512,7 @@ describe('Pi native transport', () => {
   it('refuses a mismatched tool result before summary generation', async () => {
     const { opts } = options()
     const failed = vi.fn()
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       piExtensions: [pi => { pi.on('session_compact_failed', () => { failed() }) }],
       messages: [{ role: 'user', content: 'old' },
         { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
@@ -488,7 +526,7 @@ describe('Pi native transport', () => {
   it('does not accept an extension cut that would discard the retained request', async () => {
     const { opts } = options()
     const failed = vi.fn()
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       piExtensions: [pi => {
         pi.on('session_before_compact', () => ({ compaction: { summary: 'bad', firstKeptEntryId: 'unknown', tokensBefore: 1 } }))
         pi.on('session_compact_failed', e => { failed(e.fromExtension) })
@@ -503,7 +541,7 @@ describe('Pi native transport', () => {
     fetchMock.mockResolvedValueOnce(completion(false))
     const { opts } = options()
     const onDelta = vi.fn()
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       messages: [{ role: 'user', content: 'old task' }, { role: 'user', content: 'new task' }],
       userMessageIds: ['a', 'b'], maxOutputTokens: 512, maxTailTokens: 1024, onDelta })
     expect(result).toMatchObject({ text: 'answer', retainedFrom: 'b', kept: [{ role: 'user', content: 'new task' }] })
@@ -558,7 +596,7 @@ describe('Pi native transport', () => {
     fetchMock.mockResolvedValueOnce(completion(false, 'length'))
     const { opts } = options()
     const onDelta = vi.fn()
-    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+    const result = await compactContext({ piModel: opts.piModel,
       messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'current' }],
       maxTailTokens: 1024, onDelta })
     expect(onDelta).toHaveBeenCalled()

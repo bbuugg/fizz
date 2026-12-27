@@ -37,13 +37,14 @@ describe('不传 resolveAttachment：不回退到 URL', () => {
     expect(messages[0].content).not.toContain('/api/uploads/')
   })
 
-  it('容器的 base64 图片与 PDF 解码为原始字节，不做 UTF-8 文本转换', async () => {
-    const { parts } = await attachmentParts([
+  it('容器的 base64 图片解码为原始字节，PDF 不再内联', async () => {
+    const { parts, notes } = await attachmentParts([
       { ...PIC, url: 'data:image/png;base64,AID/' },
       { ...PDF, url: 'data:application/pdf;base64,AID/' }
     ])
+    expect(parts).toHaveLength(1)
     expect(parts[0]).toMatchObject({ type: 'file', data: new Uint8Array([0, 128, 255]), mediaType: 'image/png', filename: 'a.png' })
-    expect(parts[1]).toMatchObject({ type: 'file', data: new Uint8Array([0, 128, 255]), filename: 'b.pdf' })
+    expect(notes.join(' ')).toContain('b.pdf')
   })
 
   it('读取器没有结果也不透传远程 URL', async () => {
@@ -91,7 +92,7 @@ describe('内联 / 省略的形状', () => {
     expect(messages[0].content).toEqual([{ type: 'text', text: '【文档 a.docx】\n正文' }])
     expect(history).toEqual(original)
   })
-  it('inline 走字节：图片与 PDF 都进 FilePart.data', async () => {
+  it('inline 走字节：只内联图片，PDF 降级成说明', async () => {
     const bytes = new Uint8Array([1, 2, 3])
     const messages = await toModelMessages(
       [user([{ type: 'file', ...PIC }, { type: 'file', ...PDF }])],
@@ -100,8 +101,8 @@ describe('内联 / 省略的形状', () => {
     const content = messages[0].content as Array<Record<string, unknown>>
     expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png', filename: 'a.png' })
     expect(content[0].data).toBe(bytes)
-    expect(content[1]).toMatchObject({ type: 'file', filename: 'b.pdf' })
-    expect(content[1].data).toBe(bytes)
+    expect(content.some((p) => p.type === 'file' && p.filename === 'b.pdf')).toBe(false)
+    expect(content.some((p) => p.type === 'text' && String(p.text).includes('unsupported type'))).toBe(true)
   })
 
   it('omit 降级成一行说明，正文仍保留', async () => {
@@ -239,7 +240,7 @@ describe('整轮内联预算', () => {
 })
 
 describe('模型不收图片', () => {
-  it('图片被过滤成说明，PDF 照常内联', async () => {
+  it('图片被过滤成说明，PDF 也不再内联', async () => {
     const messages = await toModelMessages(
       [user([{ type: 'file', ...PIC }, { type: 'file', ...PDF }])],
       {
@@ -250,10 +251,10 @@ describe('模型不收图片', () => {
             : { kind: 'inline', bytes: new Uint8Array([2]) }
       }
     )
-    const content = messages[0].content as Array<Record<string, unknown>>
-    expect(content).toHaveLength(2)
-    expect(content[0]).toMatchObject({ type: 'file', filename: 'b.pdf' })
-    expect(content[1]).toMatchObject({ type: 'text' })
-    expect(String(content[1].text)).toContain('image input is disabled')
+    const content = messages[0].content as string
+    expect(typeof content).toBe('string')
+    expect(content).toContain('image input is disabled')
+    expect(content).toContain('unsupported type')
+    expect(content).toContain('b.pdf')
   })
 })

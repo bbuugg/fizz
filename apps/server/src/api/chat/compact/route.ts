@@ -19,9 +19,9 @@ import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
 import {
   compactContext,
   compactionTailBudget,
-  compactionTargetTokens,
+  compactionThresholdTokens,
+  COMPACT_MAX_OUTPUT_TOKENS,
   defaultContextWindowFromEnv,
-  resolveModel,
   modelUserMessageIds,
   toModelMessageGroups
 } from '@fizz/agent'
@@ -104,27 +104,20 @@ export async function POST(request: Request) {
         language: getLanguage() === 'en' ? 'en' : 'zh',
         ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
       }, () => compactContext({
-        plugin: { hooks, reason: 'manual', engine: conversation.builtinEngine ?? 'native', conversationId: conversation.id },
+        plugin: { hooks, reason: 'manual', engine: 'pi', conversationId: conversation.id },
         signal: request.signal,
-        ...(conversation.builtinEngine === 'pi' ? { piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
-          piSession: { id: conversation.id, history: conversation.messages, extensionDir: serverPiExtensionDir(),
-            onSave: state => { piState = state } } } : {}),
-        model: resolveModel(withModelApiStyle(modelConfig)) as never,
+        piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
+        piSession: { id: conversation.id, history: conversation.messages, extensionDir: serverPiExtensionDir(),
+          onSave: state => { piState = state } },
         messages,
-        // Native 和附件兼容路径使用这些预算；Pi 文本路径与自动压缩共用 withPiCompaction。
+        // 这些预算由 withPiCompaction 按 Pi 策略统一覆盖。
         maxTailTokens: compactionTailBudget(
           contextWindow,
-          prefs.compactionTarget,
           baseTokens,
-          prefs.compactionMaxOutputTokens,
-          prefs.compactionSafetyMargin,
-          prefs.compactionThreshold
+          prefs.compactionMaxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS,
+          prefs.compactionSafetyMargin
         ),
-        maxContextTokens: compactionTargetTokens(
-          contextWindow,
-          prefs.compactionTarget,
-          prefs.compactionThreshold
-        ),
+        maxContextTokens: compactionThresholdTokens(contextWindow),
         baseTokens,
         maxOutputTokens: prefs.compactionMaxOutputTokens,
         safetyMarginTokens: prefs.compactionSafetyMargin,

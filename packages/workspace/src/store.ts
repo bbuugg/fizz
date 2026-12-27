@@ -313,7 +313,7 @@ function detectDefaultLanguage(): AppLanguage {
   return detectLanguageFromLocale(locale)
 }
 
-const DATA_VERSION = 8
+const DATA_VERSION = 9
 
 function emptyData(): CoreData {
   return {
@@ -627,9 +627,24 @@ export class JsonStore {
         // 客户端偏好：新字段，旧数据文件没有 —— 按 `DEFAULT_PREFS` 补齐（与升级前的前端
         // 行为一致）；已写着的值只有非法时才回落默认，合法值原样保留
         // v8：旧快照补上防循环偏好，保留已有的其它偏好。
-        prefs: normalizePrefs((raw.version ?? 0) < 8
-          ? { 'fizz.web.loopGuard': DEFAULT_PREFS['fizz.web.loopGuard'], ...raw.prefs }
-          : raw.prefs),
+        // v9：丢弃已移除的引擎选择与百分比压缩阈值，保留无关设置。
+        prefs: normalizePrefs((() => {
+          const version = raw.version ?? 0
+          let prefs = raw.prefs as Record<string, unknown> | undefined
+          if (version < 8) {
+            prefs = { 'fizz.web.loopGuard': DEFAULT_PREFS['fizz.web.loopGuard'], ...prefs }
+          }
+          if (version < 9) {
+            const {
+              'fizz.web.builtinEngine': _engine,
+              'fizz.web.compactionThreshold': _threshold,
+              'fizz.web.compactionTarget': _target,
+              ...rest
+            } = prefs ?? {}
+            prefs = rest
+          }
+          return prefs
+        })()),
         globalPluginSettings: normalizeOnePluginSettings(raw.globalPluginSettings),
         pluginValues: normalizePluginValues(raw.pluginValues),
         pluginSecrets: normalizePluginSecrets(raw.pluginSecrets),

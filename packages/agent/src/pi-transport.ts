@@ -2,8 +2,7 @@
 import type { ModelMessage } from 'ai'
 import type { Api, AssistantMessage, Context, ImageContent, Message, Model, SimpleStreamOptions, TextContent, ToolCall } from '@earendil-works/pi-ai'
 import { ModelRuntime, type AgentSession, type ToolDefinition } from '@earendil-works/pi-coding-agent'
-import { InMemoryCredentialStore, normalizeContext } from '@earendil-works/pi-ai'
-import { interruptibleStream } from './stream-lifecycle'
+import { normalizeContext } from '@earendil-works/pi-ai'
 import type { AiModelConfig } from '@fizz/contracts/types'
 import type { AgentEngineOptions } from './engine'
 import type { piHistory } from './pi-history'
@@ -52,7 +51,7 @@ function provider(config: AiModelConfig) {
   }
 }
 
-/** 不从 URL 拉取附件，也不丢弃 Pi 不支持的 PDF 等文件：整步交回原传输层。 */
+/** 只内联图片附件；旧历史里 Pi 无法表示的附件降级成文本说明。 */
 function userContent(content: Extract<ModelMessage, { role: 'user' }>['content']): string | Block[] | undefined {
   if (typeof content === 'string') return content
   const blocks: Block[] = []
@@ -60,7 +59,8 @@ function userContent(content: Extract<ModelMessage, { role: 'user' }>['content']
     if (p.type === 'text') blocks.push(text(p.text))
     else if (p.type === 'file' && p.mediaType.startsWith('image/') && p.data instanceof Uint8Array) {
       blocks.push({ type: 'image', mimeType: p.mediaType, data: Buffer.from(p.data).toString('base64') })
-    } else return undefined
+    } else if (p.type === 'file') blocks.push(text(`[Attachment omitted: ${p.mediaType}]`))
+    else return undefined
   }
   return blocks
 }
@@ -104,7 +104,8 @@ function history(messages: ModelMessage[], model: Model<Api>, originals: WeakMap
               const data = block.data.data
               if (typeof data !== 'string') return
               content.push({ type: 'image', data, mimeType: block.mediaType })
-            } else return
+            } else if (block.type === 'file') content.push(text(`[Attachment omitted: ${block.mediaType}]`))
+            else return
           }
         } else if ('value' in out) content.push(text(typeof out.value === 'string' ? out.value : JSON.stringify(out.value)))
         else return
@@ -114,28 +115,6 @@ function history(messages: ModelMessage[], model: Model<Api>, originals: WeakMap
     }
   }
   return result
-}
-
-/** 仅用于历史含附件而待压缩前缀为纯文本的兼容路径。 */
-export async function streamPiSummary(config: AiModelConfig, messages: ModelMessage[], system: string,
-  maxOutputTokens: number, window: number, onDelta: (text: string) => void, signal = new AbortController().signal) {
-  signal.throwIfAborted()
-  const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
-    refreshOnCreate: false, allowModelNetwork: false, signal })
-  try {
-    const transport = piTransport(runtime, config, { modelSettings: { maxOutputTokens } }, [], window, false, false)
-    const input = transport?.project(messages)
-    if (!transport || !input) return false
-    const source = await transport.request(runtime.streamSimple.bind(runtime), input, new Set(), signal, system)
-    for await (const part of interruptibleStream(source, signal)) {
-      if (part.type === 'text_delta') onDelta(part.delta)
-      if (part.type === 'error') return false
-      if (part.type === 'done') return !signal.aborted && part.reason === 'stop'
-    }
-    return false
-  } finally {
-    await runtime.dispose()
-  }
 }
 
 export function piTransport(runtime: ModelRuntime, config: AiModelConfig, options: Pick<AgentEngineOptions, 'modelSettings'>,

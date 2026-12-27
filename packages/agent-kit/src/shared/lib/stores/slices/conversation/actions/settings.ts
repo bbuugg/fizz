@@ -13,14 +13,10 @@ import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/share
 import {
   loadCompactionMaxOutputTokens,
   loadCompactionSafetyMargin,
-  loadCompactionTarget,
-  loadCompactionThreshold,
   loadPluginRpcTimeoutSec,
   loadSubagentIdleTimeoutSec,
   saveCompactionMaxOutputTokens,
   saveCompactionSafetyMargin,
-  saveCompactionTarget,
-  saveCompactionThreshold,
   saveBackgroundHardTimeout,
   saveConfirmTimeout,
   saveMaxRetries,
@@ -45,8 +41,6 @@ export function createSettingsActions(
   | "setMaxRetries"
   | "setToolCallConcurrency"
    | "setMaxSteps"
-   | "setCompactionThreshold"
-   | "setCompactionTarget"
   | "setCompactionMaxOutputTokens"
   | "setCompactionSafetyMargin"
   | "setSubagentIdleTimeoutSec"
@@ -139,14 +133,6 @@ export function createSettingsActions(
       const next = resolveMaxSteps(value);
       saveMaxSteps(next);
       set({ maxSteps: next });
-    },
-    setCompactionThreshold: (value) => {
-      saveCompactionThreshold(value);
-      set({ compactionThreshold: loadCompactionThreshold() });
-    },
-    setCompactionTarget: (value) => {
-      saveCompactionTarget(value);
-      set({ compactionTarget: loadCompactionTarget() });
     },
     setCompactionMaxOutputTokens: (value) => {
       saveCompactionMaxOutputTokens(value);

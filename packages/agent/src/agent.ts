@@ -1,5 +1,5 @@
 /**
- * 对话编排（直接基于 AI SDK 的 `streamText`，多步循环在 `./engine`）。
+ * 对话编排（多步执行统一由 `./pi-engine` 的 `runPiEngine` 驱动）。
  *
  * 全链路只有**一个消息形状**（`ModelMessage`）：历史转换、token 估算、
  * 插话注入都作用在它上面；对外仍产出 `AgentStreamEvent`，三端渲染逻辑不变。
@@ -22,9 +22,8 @@ import {
 import {
   compactContext,
   compactionTailBudget,
-  compactionTargetTokens,
   compactionThresholdTokens,
-  shouldCompact,
+  COMPACT_MAX_OUTPUT_TOKENS,
   type CompactResult
 } from './compaction'
 import {
@@ -70,13 +69,13 @@ import {
   type SubagentImageSources
 } from './subagents'
 import type { AgentTaskBridge } from './task-bridge'
-import { runEngine } from './engine'
+import { runPiEngine } from './pi-engine'
+import { piCompactionPolicy, type PiSessionState } from './pi-history'
 import { streamFailure } from './stream-lifecycle'
 import { LoopGuard } from './loop-guard'
 import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
 import type { LoopGuardSettings } from '@fizz/contracts'
-import { resolveModel } from './resolve-model'
 import { agentLog } from './log'
 import { isEmptyStreamOutputError, isRetryableNetworkError, retryDelayMs, sleepWithSignal } from './retry'
 import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/agent-api'
@@ -119,7 +118,6 @@ import { historyTools } from '@fizz/mcp/history'
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
 
 export interface RunAgentOptions {
-  builtinEngine?: import('@fizz/contracts/types').BuiltinEngine
   /** 仅供宿主与助手消息一起持久化，不通过 SSE 传输。 */
   onPiState?: (state: string) => void
   /** 服务端固定的用户级安装目录，不接受 HTTP 或会话覆盖。 */
@@ -298,15 +296,9 @@ export interface RunAgentOptions {
    * 子智能体调用方可用它收紧单任务步数。
    */
   maxSteps?: number
-  /**
-   * 触发压缩的窗口占用百分比（50..95，缺省 80）。由设置页偏好按轮传入。
-   */
-  compactionThreshold?: number
-  /** 压缩后的目标占窗口比例，默认 65%，且不会超过触发阈值。 */
-  compactionTarget?: number
   /** 摘要生成 token 上限，默认 2048。 */
   compactionMaxOutputTokens?: number
-  /** 压缩后估算安全余量，默认 1024。 */
+  /** 仅附件兼容压缩路径使用的估算安全余量，默认 1024。 */
   compactionSafetyMargin?: number
   /**
    * 子智能体空闲看门狗（毫秒）：父 agent 派活后多久没有任何子智能体事件就中止整轮；
@@ -357,7 +349,7 @@ function attemptFailure(message: string): Error {
  * 单独起个名字是为了让「断点续跑」的缓存有准确的类型：它存的就是边界那一刻的**完整**
  * 消息数组（历史 + 本轮已完成步骤的 assistant / tool 消息），下次尝试原样发出去。
  */
-type EngineMessages = Parameters<typeof runEngine>[0]['messages']
+type EngineMessages = Parameters<typeof runPiEngine>[0]['messages']
 
 /**
  * 最后一步是否**钉成纯文本**（`toolChoice: 'none'`）。
@@ -817,7 +809,7 @@ async function mountAssembly(
     tools = wrapToolsWithHooks(tools, hooks)
     if (assembly.filterTools) tools = assembly.filterTools(tools)
     /**
-     * 插件来源的工具：子智能体（独立 streamText、不经过插件管线）靠父轮透传获得它们。
+     * 插件来源的工具：子智能体（独立 Pi 引擎执行、不经过插件管线）靠父轮透传获得它们。
      * 取最终工具集里的同一份对象（审批 / 装饰 / 钩子壳都保留），不按名字硬编码任何插件工具。
      *
      * 判定用「`origin === 'plugin'` 且带 `pluginId`」：插件运行时自动给注册补 pluginId；
@@ -994,8 +986,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    * 打穿（parts 被清空重建，边界 index 全部失效）。
    */
   let steered = false
-  const piSession: import('./pi-history').PiSessionState | undefined = opts.builtinEngine === 'pi'
-    ? { id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onPiState, extensionDir: opts.piExtensionDir } : undefined
+  const piSession: PiSessionState = {
+    id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onPiState, extensionDir: opts.piExtensionDir
+  }
   /**
    * **断点续跑**的起点：上一次尝试在最后一步边界留下的完整消息（含已完成的工具调用与
    * 原样结果）。非 null = 下一次尝试从这里接着发请求 —— 不重跑已完成的步骤、不会重复
@@ -1006,7 +999,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    */
   let resumeMessages: EngineMessages | null = null
   // 请求首步失败时 UI 仍需清空半截输出，但已触发的 Pi 输入和轮首扩展不能再执行。
-  const piPolicy = piSession ? (await import('./pi-history')).piCompactionPolicy : undefined
+  const piPolicy = piCompactionPolicy
   let piFirstRequest: EngineMessages | undefined
   /** 续跑起点之前已完成的步数：从总步数预算里扣掉，续跑不会把 `MAX_STEPS` 翻倍 */
   let resumeSteps = 0
@@ -1405,7 +1398,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
     let contextTokens: number | undefined
     let requestContext: { messages: EngineMessages; used: number } | undefined
     try {
-      // ⚠️ 构造 Agent 也要放进 try：`resolveModel` 会因为「模型配置不对」这类问题抛错，
+      // ⚠️ 构造 Agent 也要放进 try：模型配置 / 传输解析失败要在这里收敛成错误事件，
       // 放在外面会让整轮**一个事件都不发**（前端只能干等，日志里也看不到原因）
       // 子智能体（subagent）：每次尝试都现建，和父 agent 同一节奏；不启用时 undefined，
       // 不挂 `agents` 也不传 `delegation`。
@@ -1429,7 +1422,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        */
       const inlineBudget = createInlineBudget()
       let messages: EngineMessages
-      const retryInput = resumeMessages ?? (piSession?.turn ? piFirstRequest : undefined)
+      const retryInput = resumeMessages ?? (piSession.turn ? piFirstRequest : undefined)
       if (retryInput) {
         messages = retryInput
       } else if (compactedInput) {
@@ -1457,22 +1450,20 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           compactedTo = undefined
         }
         if (compactedTo === undefined) return true
-        return piPolicy ? !piPolicy(window).shouldCompact(compactedTo)
-          : compactedTo < compactionThresholdTokens(window, opts.compactionThreshold)
+        return !piPolicy(window).shouldCompact(compactedTo)
       }
       const compactScope = {
-        engine: opts.builtinEngine ?? 'native',
+        engine: 'pi' as const,
         ...(opts.traceTarget?.conversationId ? { conversationId: opts.traceTarget.conversationId } : {})
       }
       // 提前触发每轮至多一次，避免插件恒返回 true 导致每步压缩。正常阈值与再压保护不受插件影响。
       const compactReason = async (usedTokens: number, phase: CompactTriggerInput['phase']) => {
         const contextWindow = windowOf()
-        const policy = piPolicy?.(contextWindow)
-        if (policy ? policy.shouldCompact(usedTokens) : shouldCompact(usedTokens, contextWindow, opts.compactionThreshold)) return 'threshold' as const
+        const policy = piPolicy(contextWindow)
+        if (policy.shouldCompact(usedTokens)) return 'threshold' as const
         if (pluginCompactRequested || !mayCompactAgain()) return
         const info: CompactTriggerInput = {
-          ...compactScope, usedTokens, contextWindow, phase,
-          thresholdTokens: policy?.threshold ?? compactionThresholdTokens(contextWindow, opts.compactionThreshold)
+          ...compactScope, usedTokens, contextWindow, phase, thresholdTokens: policy.threshold
         }
         if (await agentSetup.hooks.waterfallAsync(HOOKS.contextShouldCompact, [info], () => false) === true) {
           pluginCompactRequested = true
@@ -1492,21 +1483,18 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         const compactionWindow = windowOf()
         let started = false
         const result: CompactResult | undefined = await compactContext({
-          ...(piSession ? { piModel: effectiveModel, piWindow: compactionWindow, piTokens: contextTokens,
-            piSession, piExtensions: opts.piExtensions } : {}),
-          model: resolveModel(effectiveModel) as unknown as Parameters<typeof compactContext>[0]['model'],
+          piModel: effectiveModel, piWindow: compactionWindow, piTokens: contextTokens,
+          piSession, piExtensions: opts.piExtensions,
           messages: input,
           plugin: { ...compactScope, hooks: agentSetup.hooks, reason },
-          // Native 和附件兼容路径使用以下预算，Pi 文本路径在 withPiCompaction 内统一替换。
+          // 文本压缩与图片附件压缩统一走 withPiCompaction，Pi 预算在其内部生效。
           maxTailTokens: compactionTailBudget(
             compactionWindow,
-            opts.compactionTarget,
             baseTokens,
-            opts.compactionMaxOutputTokens,
-            opts.compactionSafetyMargin,
-            opts.compactionThreshold
+            opts.compactionMaxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS,
+            opts.compactionSafetyMargin
           ),
-          maxContextTokens: compactionTargetTokens(compactionWindow, opts.compactionTarget, opts.compactionThreshold),
+          maxContextTokens: compactionThresholdTokens(compactionWindow),
           baseTokens,
           ...(opts.compactionMaxOutputTokens !== undefined ? { maxOutputTokens: opts.compactionMaxOutputTokens } : {}),
           ...(opts.compactionSafetyMargin !== undefined ? { safetyMarginTokens: opts.compactionSafetyMargin } : {}),
@@ -1529,7 +1517,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           return undefined
         }
         compactedInput = [compactionSummaryMessage(result.text), ...result.kept]
-        compactedTo = piPolicy ? baseTokens + result.afterTokens : baseTokens + estimateMessagesTokens(compactedInput)
+        compactedTo = baseTokens + result.afterTokens
         compactedAtWindow = compactionWindow
         emitEvent({
           type: 'compaction-end',
@@ -1539,17 +1527,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           ...(result.tailBudgetMet !== undefined ? { tailBudgetMet: result.tailBudgetMet } : {})
         })
         return [...compactedInput]
-      }
-
-      /** 开始前判断：用已有的真值 / 估算数，达到窗口阈值就先压缩再发第一次请求 */
-      const initialReason = !piSession && !retryInput && await compactReason(contextTokens, 'start')
-      // Pi 首次压缩等 session_start 之后，复用这一轮的扩展实例，不创建第二个调度会话。
-      if (initialReason && !piSession) {
-        const compacted = await runCompaction(messages, initialReason)
-        if (compacted) {
-          messages = compacted
-          contextTokens = baseTokens + estimateMessagesTokens(messages)
-        }
       }
 
       /**
@@ -1635,7 +1612,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       // 每次 attempt 覆盖收尾函数：重试 / 收尾时要把这一批后台派活掐掉（见上面的注释）
       settleDelegations = delegation?.settle ?? null
 
-      type EngineInput = Parameters<typeof runEngine>[0]
+      type EngineInput = Parameters<typeof runPiEngine>[0]
       const engineTools = { ...toolsForModel, ...(delegation?.tools ?? {}) } as EngineInput['tools']
       /** 进入本次尝试时整轮已完成的步数（续跑时非 0）：checkpoint 的基数，见那里 */
       /** 本次尝试的步数预算（续跑会扣掉已跑的，见下面的 `maxSteps`） */
@@ -1649,15 +1626,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       /** 末步是否已经被钉成纯文本（撞没撞上限的判据之一，见 `finished.steps` 那一段） */
       let forcedWrapUp = false
 
-      const startEngine = opts.builtinEngine === 'pi'
-        ? (await import('./pi-engine')).runPiEngine : runEngine
-      const engine = startEngine({
-        ...(opts.builtinEngine === 'pi' ? {
-          piModel: effectiveModel, piWindow: windowOf(), allowImages: modelSettings.imageInput,
-          reasoning: modelSettings.reasoning,
-          piSession, resume: !!retryInput, piExtensions: opts.piExtensions, userMessageIds
-        } : {}),
-        model: resolveModel(effectiveModel) as unknown as EngineInput['model'],
+      const engine = runPiEngine({
+        piModel: effectiveModel, piWindow: windowOf(), allowImages: modelSettings.imageInput,
+        reasoning: modelSettings.reasoning,
+        piSession, resume: !!retryInput, piExtensions: opts.piExtensions, userMessageIds,
         system: setupForModel.instructions,
         messages,
         tools: engineTools,
@@ -1689,7 +1661,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
          *
          * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
          */
-        onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep, piTokens }) => {
+        onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep, piTokens, piMeasured }) => {
           if (previousStep) previousStepTiming = previousStep
           let next = current
           /**
@@ -1715,7 +1687,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
             requestContext = { messages: [...value], used }
             // `prepareStep` 也会在首个请求前以 stepNumber=0 调用；只有已完成至少一步时，
             // 当前消息才是可安全续跑的检查点，原始输入不能让半截首轮输出误标为 resume。
-            if (piSession && !stepNumber && !resumeMessages) piFirstRequest = [...value]
+            if (!stepNumber && !resumeMessages) piFirstRequest = [...value]
             if (stepNumber > 0) {
               // 浅拷贝避免引擎后续原地修改消息数组，破坏边界快照。
               resumeMessages = [...value]
@@ -1756,7 +1728,11 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
               ? baseline.used + estimateMessagesTokens(next.slice(baseline.messages.length)) : estimatedAll
             return contextUsed(realWithTail, calibrated)
           }
-          const observedContextTokens = piTokens ?? nativeContextTokens()
+          const measuredTokens = measuredContextTokens(measurement?.usage)
+          const measuredMatches = measuredTokens !== undefined && measurement &&
+            contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)
+          const observedContextTokens = !measuredMatches && piMeasured && piTokens !== undefined
+            ? piTokens : nativeContextTokens()
           requestContext = { messages: [...next], used: observedContextTokens }
           contextTokens = observedContextTokens
           emitEvent({
@@ -1772,12 +1748,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
            * 否则下一次重试会把已经压掉的旧历史又拉回来。
            */
-          const stepReason = await compactReason(observedContextTokens, piSession && !stepNumber && !retryInput ? 'start' : 'step')
+          const stepReason = await compactReason(observedContextTokens, !stepNumber && !retryInput ? 'start' : 'step')
           if (stepReason) {
             const compacted = await runCompaction(next, stepReason)
             if (compacted) {
               next = compacted
-              contextTokens = piSession && compactedTo !== undefined ? compactedTo : baseTokens + estimateMessagesTokens(next)
+              contextTokens = compactedTo !== undefined ? compactedTo : baseTokens + estimateMessagesTokens(next)
               // 前缀已经改写：校准基线换成压缩后的这份，下一步的占用 = 这个数 + 新增尾巴的估算
               // （不换的话下一步只能退回全量估算）
               requestContext = { messages: [...next], used: contextTokens }

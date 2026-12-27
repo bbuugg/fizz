@@ -23,7 +23,8 @@
  * 收尾要掐干净。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { asSchema, streamText, type FlexibleSchema } from 'ai'
+import { asSchema, type FlexibleSchema } from 'ai'
+import { z } from 'zod'
 import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
 import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
 import type { BackgroundTaskDetail, BackgroundTaskView, BackgroundTaskStatus } from '@fizz/contracts/agent-api'
@@ -37,10 +38,141 @@ import {
 } from './subagents'
 import type { AgentTaskBridge } from './task-bridge'
 
-vi.mock('ai', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('ai')>()),
-  streamText: vi.fn()
-}))
+/**
+ * 测试用模型流：子智能体用例只关心派活契约，这里用一个假模型流代替真实 Pi 网关，
+ * 并把 AI SDK 风格的 fullStream 适配成引擎事件与结果。
+ */
+const modelStream = vi.hoisted(() => vi.fn<(args: {
+  model?: unknown
+  system?: string
+  messages?: unknown[]
+  tools?: Record<string, unknown>
+  abortSignal?: AbortSignal
+}) => unknown>())
+
+vi.mock('./pi-engine', async () => {
+  const { LoopGuard } = await import('./loop-guard')
+  const { interruptibleStream } = await import('./stream-lifecycle')
+  const { mergeRawUsage, normalizeUsage } = await import('./usage')
+  return {
+    runPiEngine(opts: {
+      piModel?: unknown
+      system?: string
+      messages?: unknown[]
+      tools?: Record<string, unknown>
+      maxSteps?: number
+      loopGuard?: { startStep?: () => void; text?: (delta: string) => string; stop?: unknown }
+      abortSignal?: AbortSignal
+    }) {
+      const guard = opts.loopGuard ?? new LoopGuard()
+      const signal = opts.abortSignal ?? new AbortController().signal
+      let controller!: ReadableStreamDefaultController<unknown>
+      const events = new ReadableStream<unknown>({ start(c) { controller = c } })
+      let closed = false
+      const send = (event: unknown) => { if (!signal.aborted) controller.enqueue(event) }
+      const close = () => {
+        if (closed) return
+        closed = true
+        try { controller.close() } catch { /* 已被取消 */ }
+      }
+      const done = (async () => {
+        const result: {
+          finishReason: string
+          steps: number
+          totalUsage?: unknown
+          lastStepUsage?: unknown
+          loopStop?: unknown
+          error?: unknown
+        } = { steps: 0, finishReason: 'other' }
+        let usage: ReturnType<typeof normalizeUsage> = null
+        try {
+          const maxSteps = Math.max(1, opts.maxSteps ?? 1)
+          for (let step = 0; step < maxSteps; step += 1) {
+            if (signal.aborted) { result.finishReason = 'aborted'; break }
+            guard.startStep?.()
+            const stream = modelStream({
+              model: opts.piModel, system: opts.system, messages: opts.messages,
+              tools: opts.tools, abortSignal: signal
+            }) as {
+              fullStream: AsyncIterable<Record<string, unknown>>
+              finishReason?: Promise<string>
+              usage?: Promise<unknown>
+            }
+            let stepUsage: ReturnType<typeof normalizeUsage> = null
+            let finishReason: string | undefined
+            let sawToolCall = false
+            let errored = false
+            for await (const part of interruptibleStream(stream.fullStream, signal)) {
+              const type = String(part.type)
+              if (type === 'text-delta') {
+                const delta = String(part.text ?? part.delta ?? '')
+                const text = guard.text ? guard.text(delta) : delta
+                if (text) send({ type: 'text-delta', delta: text })
+                if (guard.stop) result.loopStop = guard.stop
+              } else if (type === 'reasoning-delta') {
+                const delta = String(part.text ?? part.delta ?? '')
+                if (delta) send({ type: 'reasoning-delta', delta })
+              } else if (type === 'tool-call') {
+                sawToolCall = true
+                send({
+                  type: 'tool-call', toolCallId: String(part.toolCallId),
+                  toolName: String(part.toolName), input: part.input
+                })
+              } else if (type === 'finish-step') {
+                stepUsage = mergeRawUsage(stepUsage, normalizeUsage(part.usage))
+              } else if (type === 'finish') {
+                finishReason = typeof part.finishReason === 'string' ? part.finishReason : undefined
+              } else if (type === 'error') {
+                result.error = part.error ?? new Error('stream error')
+                finishReason = 'error'
+                errored = true
+                break
+              } else if (type === 'abort') {
+                result.error = new Error('AbortError')
+                finishReason = 'aborted'
+                errored = true
+                break
+              }
+            }
+            if (signal.aborted) {
+              result.finishReason = 'aborted'
+              result.steps += 1
+              break
+            }
+            if (!errored) {
+              if (!finishReason && stream.finishReason) {
+                try { finishReason = await stream.finishReason } catch { /* 流已失败 */ }
+              }
+              if (!stepUsage && stream.usage) {
+                try { stepUsage = normalizeUsage(await stream.usage) } catch { /* 流已失败 */ }
+              }
+            }
+            if (result.loopStop) finishReason = 'stop'
+            result.steps += 1
+            if (stepUsage) {
+              usage = mergeRawUsage(usage, stepUsage)
+              result.lastStepUsage = stepUsage
+            }
+            result.finishReason = finishReason ?? (sawToolCall ? 'tool-calls' : 'stop')
+            if (result.loopStop || result.error) break
+            if (result.finishReason !== 'tool-calls') break
+            if (step + 1 >= maxSteps) break
+          }
+          if (result.finishReason === 'other') result.finishReason = 'stop'
+          result.totalUsage = usage ?? undefined
+          return result
+        } catch (error) {
+          result.error = error
+          result.finishReason = signal.aborted ? 'aborted' : 'error'
+          return result
+        } finally {
+          close()
+        }
+      })()
+      return { events, done }
+    }
+  }
+})
 
 /** 捕获子智能体内部工具的 hooks：用例手动触发 onCommandStart，验证停止表归属 */
 const toolHooks = vi.hoisted(() => ({
@@ -66,31 +198,33 @@ const toolHooks = vi.hoisted(() => ({
  * 工具集：子智能体现在用**全部内置工具**，这里给一份有代表性的集合，
  * 用例能看出「写 / 命令 / 联网」都真的传给了子 run。
  */
+const fakeTool = (name: string) => ({
+  description: name,
+  inputSchema: z.object({}),
+  execute: vi.fn(async () => '')
+})
 vi.mock('@fizz/tools', () => ({
   buildAgentTools: (_workspacePath: string, options: unknown) => {
     toolHooks.agentOptions = options as typeof toolHooks.agentOptions
     return {
-      read: {},
-      write: {},
-      edit: {},
-      glob: {},
-      grep: {},
-      run_command: {}
+      read: fakeTool('read'),
+      write: fakeTool('write'),
+      edit: fakeTool('edit'),
+      glob: fakeTool('glob'),
+      grep: fakeTool('grep'),
+      run_command: fakeTool('run_command')
     }
   },
   buildWebFetchTool: (_workspacePath: string, hooks: unknown) => {
     toolHooks.webFetchHooks = hooks as typeof toolHooks.webFetchHooks
-    return { web_fetch: {} }
+    return { web_fetch: fakeTool('web_fetch') }
   },
-  filterToolSet: (_all: Record<string, unknown>, names: readonly string[]) =>
-    Object.fromEntries(names.map((name) => [name, {}])),
+  filterToolSet: (all: Record<string, unknown>, names: readonly string[]) =>
+    Object.fromEntries(names.map((name) => [name, all[name] ?? fakeTool(name)])),
   createLocalBackend: () => {
     throw new Error('用例必须显式给 backend，别在这里落盘')
   }
 }))
-
-// 原样返回配置：用例靠「传进 streamText 的 model 是哪个对象」判断模型选择
-vi.mock('./resolve-model', () => ({ resolveModel: (config: unknown) => config }))
 
 type DelegationTool = {
   description: string
@@ -129,15 +263,12 @@ type ListTool = {
 function fakeStream(text: string) {
   return {
     fullStream: (async function* () {
-      yield { type: 'start-step' }
       if (text) yield { type: 'text-delta', text }
-      yield { type: 'tool-call', toolName: 'read', toolCallId: 'c1', input: { file_path: 'a.ts' } }
-      yield { type: 'tool-result', toolName: 'read', toolCallId: 'c1', output: '…' }
+      yield { type: 'finish', finishReason: 'stop' }
     })(),
-    // 关键：最后一步没有正文 —— 真实场景里 AI SDK 给的就是空串
-    text: Promise.resolve(''),
-    totalUsage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
-    steps: Promise.resolve([])
+    response: Promise.resolve({ messages: text ? [{ role: 'assistant', content: [{ type: 'text', text }] }] : [] }),
+    usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
+    finishReason: Promise.resolve('stop')
   }
 }
 
@@ -153,8 +284,9 @@ function hangingStream(signal: AbortSignal | undefined) {
       })
       throw new Error('AbortError')
     })(),
-    text: Promise.resolve(''),
-    totalUsage: Promise.resolve({})
+    response: new Promise(() => {}),
+    usage: new Promise(() => {}),
+    finishReason: new Promise(() => {})
   }
 }
 
@@ -165,8 +297,9 @@ function neverStream() {
       yield { type: 'start-step' }
       await new Promise<void>(() => undefined)
     })(),
-    text: Promise.resolve(''),
-    totalUsage: Promise.resolve({})
+    response: new Promise(() => {}),
+    usage: new Promise(() => {}),
+    finishReason: new Promise(() => {})
   }
 }
 
@@ -176,9 +309,11 @@ function resolvedStream(text: string) {
     fullStream: (async function* () {
       yield { type: 'start-step' }
       yield { type: 'text-delta', text }
+      yield { type: 'finish', finishReason: 'stop' }
     })(),
-    text: Promise.resolve(text),
-    totalUsage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+    response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text }] }] }),
+    usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
+    finishReason: Promise.resolve('stop')
   }
 }
 
@@ -425,13 +560,13 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00
 /** 不是图片（zip 头）：应当被挡在「送进模型」之前 */
 const NOT_IMAGE = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00])
 
-/** 最后一次子 run 的入参（`streamText` 已被 mock） */
+/** 最后一次子 run 的入参（`modelStream` 已被 mock） */
 function lastRunArgs(): {
   messages: Array<{ role: string; content: unknown }>
   tools: Record<string, unknown>
   model: unknown
 } {
-  const calls = vi.mocked(streamText).mock.calls
+  const calls = modelStream.mock.calls
   return calls[calls.length - 1]?.[0] as never
 }
 
@@ -477,8 +612,8 @@ async function runDelegation(
   maxSteps?: Partial<Record<SubagentId, number>>
 ): Promise<{ out: string; events: AgentStreamEvent[] }> {
   const built = build({ ...(maxSteps ? { maxSteps } : {}) })
-  vi.mocked(streamText).mockClear()
-  vi.mocked(streamText).mockReturnValue(fakeStream(text) as never)
+  modelStream.mockClear()
+  modelStream.mockReturnValue(fakeStream(text) as never)
   const out = await delegate(built)
   return { out, events: built.events }
 }
@@ -487,12 +622,14 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
   // 防止流内报错或截断时把半截正文当作成功结论交回父模型。
   it.each(['error', 'length', 'content-filter', 'abort'])('已有正文后收到 %s 仍应失败', async reason => {
     const built = build()
-    vi.mocked(streamText).mockReturnValue({
+    modelStream.mockReturnValue({
       fullStream: (async function* () {
         yield { type: 'text-delta', text: '半截' }
         yield reason === 'error' || reason === 'abort' ? { type: reason } : { type: 'finish', finishReason: reason }
       })(),
-      text: Promise.resolve('半截')
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '半截' }] }] }),
+      usage: Promise.resolve({}),
+      finishReason: Promise.resolve(reason)
     } as never)
     await delegate(built)
     expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-end', status: 'failed' }))
@@ -501,7 +638,7 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
   it('子智能体已有部分输出后被取消，不把半成品当作成功结论', async () => {
     const parent = new AbortController()
     const built = build({ parent })
-    vi.mocked(streamText).mockReturnValue({
+    modelStream.mockReturnValue({
       fullStream: (async function* () {
         yield { type: 'text-delta', text: '半截' }
         parent.abort()
@@ -514,7 +651,22 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
   }, 1500)
 
   it('最后一步没正文时，交回已累积的正文，并标明是跑到上限才停', async () => {
-    const { out, events } = await runDelegation('auth 的入口在 src/auth.ts:12。')
+    const built = build()
+    modelStream.mockReturnValueOnce({
+      fullStream: (async function* () {
+        yield { type: 'text-delta', text: 'auth 的入口在 src/auth.ts:12。' }
+        yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }
+        yield { type: 'finish', finishReason: 'tool-calls' }
+      })(),
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [
+        { type: 'text', text: 'auth 的入口在 src/auth.ts:12。' },
+        { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }
+      ] }] }),
+      usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
+      finishReason: Promise.resolve('tool-calls')
+    } as never).mockReturnValue(fakeStream('') as never)
+    const out = await delegate(built)
+    const events = built.events
 
     expect(out).toContain('auth 的入口在 src/auth.ts:12。')
     expect(out).toContain('step limit')
@@ -536,7 +688,7 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
 describe('默认前台派活', () => {
   it('默认等待子智能体跑完，直接把结论作为工具结果返回（不返回句柄）', async () => {
     const built = build()
-    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    modelStream.mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     const out = await delegate(built)
     expect(out).toBe('结论在 src/auth.ts')
     expect(out).not.toContain('task_wait')
@@ -554,7 +706,7 @@ describe('默认前台派活', () => {
   it('task_wait 能领到结论（后台模式）', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    modelStream.mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     await delegate(built, '查入口', 'p1', { run_in_background: true })
     await vi.waitFor(() => expect(test.view('p1')?.status).toBe('done'))
     expect(await wait(built, 'p1')).toContain('结论在 src/auth.ts')
@@ -564,25 +716,25 @@ describe('默认前台派活', () => {
 
   it('没有任务桥接时 run_in_background 明确拒绝，不启动子 run', async () => {
     const built = build()
-    vi.mocked(streamText).mockClear()
+    modelStream.mockClear()
     const out = await delegate(built, '长任务', 'p1', { run_in_background: true })
     expect(out).toContain('not supported')
-    expect(streamText).not.toHaveBeenCalled()
+    expect(modelStream).not.toHaveBeenCalled()
   })
 
   it('confirm 档禁止后台子智能体', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'confirm' })
-    vi.mocked(streamText).mockClear()
+    modelStream.mockClear()
     const out = await delegate(built, '长任务', 'p1', { run_in_background: true })
     expect(out).toContain('confirm permission mode')
-    expect(streamText).not.toHaveBeenCalled()
+    expect(modelStream).not.toHaveBeenCalled()
   })
 
   it('task_wait 认不出的 taskId 要说清当前有哪些在跑，而不是一句「没有」', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await delegate(built, '慢活', 'p1', { run_in_background: true })
@@ -602,14 +754,16 @@ describe('run_in_background 后台派活', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.mocked(streamText).mockImplementation((() => ({
+    modelStream.mockImplementation((() => ({
       fullStream: (async function* () {
         yield { type: 'start-step' }
         await gate
         yield { type: 'text-delta', text: '后台结论' }
+        yield { type: 'finish', finishReason: 'stop' }
       })(),
-      text: Promise.resolve('后台结论'),
-      totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+      usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
+      finishReason: Promise.resolve('stop')
     })) as never)
 
     const handle = await delegate(built, '慢活', 'p1', { summary: '慢活', run_in_background: true })
@@ -638,7 +792,7 @@ describe('run_in_background 后台派活', () => {
   it('后台任务不随父轮 settle 中止', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await delegate(built, '长任务', 'p1', { run_in_background: true })
@@ -662,8 +816,8 @@ describe('批量领取后台任务结果', () => {
       taskBridge: test.bridge,
       permissionMode: 'full'
     })
-    vi.mocked(streamText).mockReset()
-    vi.mocked(streamText)
+    modelStream.mockReset()
+    modelStream
       .mockImplementationOnce(
         ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
       )
@@ -696,8 +850,8 @@ describe('批量领取后台任务结果', () => {
       taskBridge: test.bridge,
       permissionMode: 'full'
     })
-    vi.mocked(streamText).mockReset()
-    vi.mocked(streamText)
+    modelStream.mockReset()
+    modelStream
       .mockReturnValueOnce(resolvedStream('结论甲') as never)
       .mockReturnValueOnce(resolvedStream('结论乙') as never)
 
@@ -729,8 +883,8 @@ describe('批量领取后台任务结果', () => {
       permissionMode: 'full'
     })
     try {
-      vi.mocked(streamText).mockReset()
-      vi.mocked(streamText)
+      modelStream.mockReset()
+      modelStream
         .mockReturnValueOnce(neverStream() as never)
         .mockReturnValueOnce(resolvedStream('快结论') as never)
 
@@ -757,8 +911,8 @@ describe('批量领取后台任务结果', () => {
   it('批量里混入不存在的 id：能领的照常领，失配的单独说明', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockReset()
-    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    modelStream.mockReset()
+    modelStream.mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     await delegate(built, '查入口', 'p1', { run_in_background: true })
     await vi.waitFor(() => expect(test.view('p1')?.status).toBe('done'))
 
@@ -782,11 +936,15 @@ describe('批量领取后台任务结果', () => {
 describe('子智能体步数上限 · 设置 → 引擎', () => {
   it('子任务文本循环：保留首帧结论，按已完成步骤计费，不等截断后的总用量', async () => {
     const built = build()
-    vi.mocked(streamText).mockReturnValueOnce({
+    const text = '已定位。' + '哈'.repeat(400)
+    modelStream.mockReturnValueOnce({
       fullStream: (async function* () {
         yield { type: 'finish-step', usage: { inputTokens: 5, outputTokens: 12 } }
-        yield { type: 'text-delta', text: '已定位。' + '哈'.repeat(400) }
+        yield { type: 'text-delta', text }
       })(),
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text }] }] }),
+      usage: Promise.resolve({ inputTokens: 5, outputTokens: 12, totalTokens: 17 }),
+      finishReason: Promise.resolve('stop'),
       totalUsage: new Promise(() => {})
     } as never)
     await delegate(built)
@@ -815,16 +973,19 @@ describe('子智能体步数上限 · 设置 → 引擎', () => {
     )
   })
 
-  it('覆盖值确实传给了 stopWhen（少一步还继续，到数就停）', async () => {
-    await runDelegation('结论', { explorer: 3 })
-
-    const args = vi.mocked(streamText).mock.calls[0]?.[0] as {
-      stopWhen?: (input: { steps: unknown[] }) => boolean
-    }
-    const stop = args?.stopWhen
-    expect(typeof stop).toBe('function')
-    expect(stop!({ steps: Array(2).fill({}) })).toBe(false)
-    expect(stop!({ steps: Array(3).fill({}) })).toBe(true)
+  it('覆盖值确实限制子任务请求次数（少一步还继续，到数就停）', async () => {
+    const built = build({ maxSteps: { explorer: 3 } })
+    modelStream.mockClear()
+    modelStream.mockImplementation((() => ({
+      fullStream: (async function* () {
+        yield { type: 'tool-call', toolCallId: `c${modelStream.mock.calls.length}`, toolName: 'read', input: {} }
+      })(),
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [] }] }),
+      usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
+      finishReason: Promise.resolve('tool-calls')
+    })) as never)
+    await delegate(built)
+    expect(modelStream).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -835,7 +996,7 @@ describe('子智能体单条停止', () => {
   it('停止钮命中：abort 这一个子 run，收成 aborted 并注销停止表', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build()
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     const pending = delegate(built)
@@ -853,7 +1014,7 @@ describe('子智能体单条停止', () => {
   it('父轮收尾 settle 会兜底中止仍在前台运行的子智能体', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const built = build()
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     const pending = delegate(built)
@@ -867,7 +1028,7 @@ describe('子智能体单条停止', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const parent = new AbortController()
     const built = build({ parent })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     const pending = delegate(built)
@@ -884,8 +1045,8 @@ describe('后台任务等待与取消', () => {
     const test = makeTestBridge()
     try {
       const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-      vi.mocked(streamText).mockClear()
-      vi.mocked(streamText).mockReturnValue(neverStream() as never)
+      modelStream.mockClear()
+      modelStream.mockReturnValue(neverStream() as never)
       await delegate(built, '慢活', 'p1', { run_in_background: true })
 
       const pending = wait(built, 'p1')
@@ -903,7 +1064,7 @@ describe('后台任务等待与取消', () => {
   it('task_cancel 结束还在跑的后台子智能体，状态收成 canceled', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await delegate(built, '查入口', 'p1', { summary: '查入口', run_in_background: true })
@@ -920,7 +1081,7 @@ describe('后台任务等待与取消', () => {
       taskBridge: test.bridge,
       permissionMode: 'full'
     })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
@@ -942,7 +1103,7 @@ describe('后台任务等待与取消', () => {
   it('没传 taskIds 时列出在跑的任务，而不是误伤全部', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await delegate(built, 'a', 'p1', { summary: '甲', run_in_background: true })
@@ -956,7 +1117,7 @@ describe('后台任务等待与取消', () => {
   it('批量里混入不存在的 id：能结束的照常结束，失配的单独说明', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await delegate(built, 'a', 'p1', { summary: '甲', run_in_background: true })
@@ -968,7 +1129,7 @@ describe('后台任务等待与取消', () => {
   it('已经跑完的后台任务不会被 task_cancel 丢掉结论', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    modelStream.mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     await delegate(built, '查入口', 'p1', { run_in_background: true })
     expect(await wait(built, 'p1')).toContain('结论在 src/auth.ts')
     const out = await cancel(built, { taskIds: ['p1'] })
@@ -988,7 +1149,7 @@ describe('列出后台任务', () => {
       taskBridge: test.bridge,
       permissionMode: 'full'
     })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
@@ -1011,7 +1172,7 @@ describe('列出后台任务', () => {
   it.each([undefined, '', '   '])('说明缺失或空白时通过 schema 校验并回退到任务首行（%j）', async (summary) => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockReturnValue(resolvedStream('ok') as never)
+    modelStream.mockReturnValue(resolvedStream('ok') as never)
     const tool = built.tools['agent-explorer'] as DelegationTool
     const parsed = await asSchema(tool.inputSchema).validate!({
       task: '先看 src/auth.ts\n再看 index.ts',
@@ -1027,7 +1188,7 @@ describe('列出后台任务', () => {
   it('派发说明超过 20 字时按 20 字截断（与工具描述的口径一致）', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     await (built.tools['agent-explorer'] as DelegationTool).execute(
@@ -1043,7 +1204,7 @@ describe('列出后台任务', () => {
   it('跑完的标「已完成」并提示结论还没领', async () => {
     const test = makeTestBridge()
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
-    vi.mocked(streamText).mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
+    modelStream.mockReturnValue(resolvedStream('结论在 src/auth.ts') as never)
     await (built.tools['agent-explorer'] as DelegationTool).execute(
       { task: '查入口', summary: '查入口', run_in_background: true },
       { toolCallId: 'p1' }
@@ -1094,8 +1255,8 @@ describe('自定义子智能体', () => {
 
   it('派活事件带上显示名（删掉定义后历史仍能显示）', async () => {
     const built = build({ ids: [def.id], definitions: [def] })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('结论') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('结论') as never)
     await (built.tools[`agent-${def.id}`] as DelegationTool).execute(
       { task: '核对一下' },
       { toolCallId: 'parent-2' }
@@ -1129,8 +1290,8 @@ describe('读图子智能体（image_reader）', () => {
 
   it('按每个子智能体的白名单裁剪：explorer 默认只读 + web_fetch', async () => {
     const built = build({ ids: ['explorer'] })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual([
@@ -1153,27 +1314,27 @@ describe('读图子智能体（image_reader）', () => {
         }
       }
     })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['run_command', 'write'])
   })
 
   it('父轮插件工具不按名字硬编码：整组透传给子 run（零内置工具的也拿到）', async () => {
-    const pluginEcho = { execute: vi.fn() }
+    const pluginEcho = { description: 'plugin echo', inputSchema: z.object({}), execute: vi.fn() }
     const built = build({
       ids: ['image_reader'],
       images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) },
       pluginTools: { plugin_echo: pluginEcho }
     })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '描述截图' }, { toolCallId: 'reader-plugin' }
     )
 
-    expect(lastRunArgs().tools.plugin_echo).toBe(pluginEcho)
+    expect(lastRunArgs().tools.plugin_echo).toMatchObject({ description: 'plugin echo' })
   })
 
   it('勾选执行命令时自动带上后台任务管理工具（不用用户手动勾）', async () => {
@@ -1190,8 +1351,8 @@ describe('读图子智能体（image_reader）', () => {
         }
       }
     })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual([
@@ -1205,8 +1366,8 @@ describe('读图子智能体（image_reader）', () => {
   it('没勾执行命令不会额外带后台任务管理工具', async () => {
     const { bridge } = makeTestBridge()
     const built = build({ ids: ['explorer'], taskBridge: bridge })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     expect(Object.keys(lastRunArgs().tools).sort()).toEqual(['glob', 'grep', 'read', 'web_fetch'])
@@ -1217,8 +1378,8 @@ describe('读图子智能体（image_reader）', () => {
       ids: ['image_reader'],
       images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) }
     })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('报错是 EACCES，权限不够。') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('报错是 EACCES，权限不够。') as never)
     const out = await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '这张图里的报错是什么原因' },
       { toolCallId: 'p1' }
@@ -1241,8 +1402,8 @@ describe('读图子智能体（image_reader）', () => {
     ]
     const read = vi.fn(async (_url: string) => ({ mediaType: 'image/png', bytes: PNG }))
     const built = build({ ids: ['image_reader'], images: { attachments, read } })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('两张截图都已查看。') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('两张截图都已查看。') as never)
 
     await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '比较这两张截图' },
@@ -1259,8 +1420,8 @@ describe('读图子智能体（image_reader）', () => {
       ids: ['image_reader'],
       backend: fakeBackend({ 'shots/ui.png': PNG, 'notes.txt': NOT_IMAGE })
     })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('两栏布局。') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('两栏布局。') as never)
     await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '设计稿有几个区块', images: ['shots/ui.png', '../secret.png', 'notes.txt'] },
       { toolCallId: 'p1' }
@@ -1290,8 +1451,8 @@ describe('读图子智能体（image_reader）', () => {
       }
     } as unknown as WorkspaceBackend
     const built = build({ ids: ['image_reader'], backend })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('设计稿包含两栏。') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('设计稿包含两栏。') as never)
 
     await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '看看设计稿', images: [path] },
@@ -1304,14 +1465,14 @@ describe('读图子智能体（image_reader）', () => {
 
   it('一张都没拿到就当场拒绝，不空跑一次子 run', async () => {
     const built = build({ ids: ['image_reader'] })
-    vi.mocked(streamText).mockClear()
+    modelStream.mockClear()
     const out = await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '图里写了什么' },
       { toolCallId: 'p1' }
     )
 
     expect(out).toContain('could not access a readable image')
-    expect(streamText).not.toHaveBeenCalled()
+    expect(modelStream).not.toHaveBeenCalled()
   })
 
   it('所配模型没开图片输入就当场拒绝：不能让 provider 400 顶掉原因', async () => {
@@ -1325,21 +1486,21 @@ describe('读图子智能体（image_reader）', () => {
       perIdModels: { image_reader: noVision },
       images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) }
     })
-    vi.mocked(streamText).mockClear()
+    modelStream.mockClear()
     const out = await (built.tools['agent-image_reader'] as DelegationTool).execute(
       { task: '图里写了什么' },
       { toolCallId: 'p1' }
     )
 
     expect(out).toContain('does not support image input')
-    expect(streamText).not.toHaveBeenCalled()
+    expect(modelStream).not.toHaveBeenCalled()
   })
 
   it('每个子智能体自己的模型优先于兜底 / 父模型', async () => {
     const own = { id: 'cfg-own', model: 'm' } as unknown as AiModelConfig
     const built = build({ ids: ['explorer'], perIdModels: { explorer: own } })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     expect(lastRunArgs().model).toBe(own)
@@ -1347,8 +1508,8 @@ describe('读图子智能体（image_reader）', () => {
 
   it('没配专用模型时沿用传入的父模型', async () => {
     const built = build({ ids: ['explorer'] })
-    vi.mocked(streamText).mockClear()
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as never)
+    modelStream.mockClear()
+    modelStream.mockReturnValue(fakeStream('ok') as never)
     await delegate(built)
 
     // build() 里的父模型是空对象：没配 perIdModels 时必须原样传下去
@@ -1432,16 +1593,18 @@ describe('子智能体转后台', () => {
       release = resolve
     })
     const streamArgs: Array<{ abortSignal?: AbortSignal }> = []
-    vi.mocked(streamText).mockImplementation(((args: { abortSignal?: AbortSignal }) => {
+    modelStream.mockImplementation(((args: { abortSignal?: AbortSignal }) => {
       streamArgs.push(args)
       return {
         fullStream: (async function* () {
           yield { type: 'start-step' }
           await gate
           yield { type: 'text-delta', text: '后台结论' }
+          yield { type: 'finish', finishReason: 'stop' }
         })(),
-        text: Promise.resolve('后台结论'),
-        totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+        response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+        usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
+        finishReason: Promise.resolve('stop')
       }
     }) as never)
 
@@ -1462,6 +1625,7 @@ describe('子智能体转后台', () => {
     expect(end && end.type === 'subagent-end' ? end.status : null).toBe('background')
     expect(end && end.type === 'subagent-end' ? end.taskId : null).toBe('parent-1')
     expect(test.view('parent-1')?.status).toBe('running')
+    await vi.waitFor(() => expect(streamArgs.length).toBeGreaterThan(0))
 
     parent.abort()
     expect(streamArgs[0]?.abortSignal?.aborted).toBe(false)
@@ -1484,7 +1648,7 @@ describe('子智能体转后台', () => {
   it('confirm 档禁止把前台子智能体转后台', async () => {
     const commandDetaches = new Map<string, () => Promise<{ id: string } | null>>()
     const test = makeTestBridge()
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     const built = build({
@@ -1511,7 +1675,7 @@ describe('子智能体转后台', () => {
 describe('后台子智能体的内部命令不挂父轮停止表', () => {
   it('run_in_background 子智能体内部命令不登记到父轮停止表', async () => {
     const test = makeTestBridge()
-    vi.mocked(streamText).mockImplementation(
+    modelStream.mockImplementation(
       ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
     )
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
@@ -1541,14 +1705,16 @@ describe('后台子智能体的内部命令不挂父轮停止表', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    vi.mocked(streamText).mockImplementation((() => ({
+    modelStream.mockImplementation((() => ({
       fullStream: (async function* () {
         yield { type: 'start-step' }
         await gate
         yield { type: 'text-delta', text: '后台结论' }
+        yield { type: 'finish', finishReason: 'stop' }
       })(),
-      text: Promise.resolve('后台结论'),
-      totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
+      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+      usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
+      finishReason: Promise.resolve('stop')
     })) as never)
     const built = build({
       parent,

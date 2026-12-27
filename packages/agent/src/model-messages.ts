@@ -211,7 +211,7 @@ export function toToolOutput(output: unknown, isError?: boolean, allowImages = t
   return isError ? { type: 'error-text', value } : { type: 'text', value }
 }
 
-/** 图片 / PDF 内联字节，其他文档由宿主提取文字；无法读取时省略并附说明。 */
+/** 图片内联字节，文档由宿主提取文字；无法读取或类型不支持时省略并附说明。 */
 export type ResolvedAttachment =
   /** 把字节直接塞进请求体：AI SDK 会编码成 data URL，provider 不再回连我们的地址 */
   | { kind: 'inline'; bytes: Uint8Array }
@@ -281,7 +281,7 @@ async function resolveOne(
     if (resolved) return resolved
     // 容器宿主已把附件转成 data URL；只做本地 base64 解码，绝不请求远程地址。
     const prefix = `data:${file.mediaType};base64,`
-    if (file.url.startsWith(prefix)) {
+    if (file.url.startsWith(prefix) && file.mediaType.startsWith('image/')) {
       const binary = atob(file.url.slice(prefix.length))
       if (binary.length) return { kind: 'inline', bytes: Uint8Array.from(binary, (char) => char.charCodeAt(0)) }
     }
@@ -356,7 +356,10 @@ export function attachmentsToParts(
       continue
     }
     if (resolved.kind === 'inline') {
-      // 图片与文档走同一个 FilePart 形状：`mediaType` 区分类型，AI SDK 7 已弃用 image part。
+      if (!file.mediaType.startsWith('image/')) {
+        notes.push(`(Attachment "${file.name}" has an unsupported type and was not sent.)`)
+        continue
+      }
       parts.push({
         type: 'file',
         data: resolved.bytes,
@@ -421,7 +424,7 @@ export async function toModelMessageGroups(
     const allFiles = msg.parts.filter(
       (p): p is Extract<AgentMessagePart, { type: 'file' }> => p.type === 'file'
     )
-    // 模型不收图片：只摘掉 image/*，PDF 等文件仍照常直传
+    // 模型不收图片：摘掉 image/* 并附一行说明
     const kept =
       opts?.allowImages === false
         ? allFiles.filter((f) => !f.mediaType.startsWith('image/'))

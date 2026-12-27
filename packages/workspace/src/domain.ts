@@ -1335,9 +1335,6 @@ export class AgentDomain {
       messages: isAcp ? (prev?.messages ?? []) : Array.isArray(input.messages) ? normalizeHistoryMessages(input.messages) : (prev?.messages ?? []),
       ...((!prev && !input.acpSessionId) || prev?.unifiedTimeline ? { unifiedTimeline: true as const } : {}),
       ...(!replacesHistory && prev?.acpBindings ? { acpBindings: prev.acpBindings } : {}),
-      // 只在新建时读偏好。缺少字段的旧会话始终使用 native，不能因改设置而切换。
-      ...((prev ? prev.builtinEngine === 'pi' : !isAcp && this.getPrefs()['fizz.web.builtinEngine'] === 'pi')
-        ? { builtinEngine: 'pi' as const } : {}),
       backend: input.backend ?? prev?.backend,
       configId: input.configId ?? prev?.configId,
       modelId: input.modelId ?? prev?.modelId,

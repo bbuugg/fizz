@@ -7,29 +7,28 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isToolContentOutput } from '@fizz/contracts'
 import { pluginsSafeMode } from '@fizz/plugin/loader'
-import { asSchema, streamText, type ModelMessage, type ToolSet } from 'ai'
+import { asSchema, type ModelMessage, type ToolSet } from 'ai'
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type Message, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
 import {
   calculateContextTokens, estimateTokens, type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SettingsManager,
   type ExtensionFactory, type LoadExtensionsResult, type ResourceLoader, type ToolDefinition
 } from '@earendil-works/pi-coding-agent'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
-import { piContextTokens, piHistory, type PiSessionState } from './pi-history'
+import { piContextMeasurement, piHistory, type PiSessionState } from './pi-history'
 import { installedPiExtensions } from './pi-extensions'
 import { piTransport } from './pi-transport'
 import { currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
-import { adaptStreamPart, limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
+import { limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
 import { guardStream, LoopGuard } from './loop-guard'
 import { compactionSummaryMessage, isConversationUserMessage, toToolOutput } from './model-messages'
 import { estimateMessagesTokens } from './context'
 import { withoutLoopHint } from './step-context'
 import { interruptibleStream } from './stream-lifecycle'
-import { normalizeUsage } from './usage'
 
 interface PiOptions extends AgentEngineOptions {
   resume?: boolean
   piSession?: PiSessionState
-  piModel?: AiModelConfig
+  piModel: AiModelConfig
   reasoning?: boolean
   piWindow?: number
   allowImages?: boolean
@@ -109,20 +108,24 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     const result: AgentEngineResult = { steps: 0, finishReason: 'other' }
     const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
     const definitions = declarations(limited)
-    const id = opts.piModel?.model ?? 'fizz-model'
+    const id = opts.piModel.model || 'fizz-model'
     let transport: ReturnType<typeof piTransport>
     let messages = opts.messages
     let previousStep: StepTiming | undefined
     let started = 0
     let timings: StepTiming['tools'] = []
     let activeTools = new Set<string>()
-    let nativeStep = false
     let runtime: ModelRuntime | undefined
     let forceFinal = false
     let skipRequest = false
     let compatibleSystem = opts.system
     const outputs = new Map<string, { raw: unknown; content: unknown }>()
     const calls = new Map<string, ToolCall>()
+    const uniqueToolCallId = (preferred?: string): string => {
+      let next = preferred && !calls.has(preferred) ? preferred : `fizz_${randomUUID()}`
+      while (calls.has(next)) next = `fizz_${randomUUID()}`
+      return next
+    }
     // 扩展在 turn_end / agent_before_settle 写回的压缩要折回 Fizz 的持久消息。
     const fizzIndex = new WeakMap<object, number>()
     const fizzByToolCall = new Map<string, number>()
@@ -153,98 +156,69 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         calls.clear()
         outputs.clear()
         const [head, ...transcript] = context.messages
-        if (nativeStep && head?.role !== 'system') throw new Error('Pi: context lost the system prompt')
-        const system = head?.role === 'system' ? getSystemMessageText(head) : compatibleSystem
-        const native = nativeStep && transport ? await transport.request(sdkStream, transcript, activeTools, requestSignal, system, hooks) : undefined
-        if (native && transport) {
-          for await (const part of interruptibleStream(native, requestSignal)) {
-            if (part.type === 'error') throw new Error(part.error.errorMessage || 'Pi: upstream request failed')
-            if (part.type === 'text_delta') {
-              const delta = stream.text(part.delta)
-              if (delta) send({ type: 'text-delta', delta })
-            } else if (part.type === 'thinking_delta') {
-              send({ type: 'reasoning-delta', delta: part.delta })
-            } else if (part.type === 'toolcall_start' || part.type === 'toolcall_delta') {
-              const tool = part.partial.content[part.contentIndex]
-              if (tool?.type === 'toolCall' && tool.id) send({ type: 'tool-call-delta', toolCallId: tool.id,
-                toolName: tool.name, inputTextDelta: part.type === 'toolcall_delta' ? part.delta : '' })
-            } else if (part.type === 'done') {
-              stream.abortSignal.throwIfAborted()
-              if (part.reason === 'deferred') throw new Error('Pi: deferred response not supported')
-              const answer = part.message
-              for (const call of answer.content) {
-                if (call.type !== 'toolCall') continue
-                if (!activeTools.has(call.name) || !call.id || calls.has(call.id)) throw new Error('Pi: unexpected tool call')
-                calls.set(call.id, call)
-                send({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.arguments })
-              }
-              const u = answer.usage
-              const usage = { inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
-                cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens }
-              result.lastStepUsage = usage
-              stream.finishStep(usage)
+        if (head?.role !== 'system') throw new Error('Pi: context lost the system prompt')
+        const system = getSystemMessageText(head)
+        if (!transport) throw new Error('Pi: model transport unavailable')
+        const native = await transport.request(sdkStream, transcript, activeTools, requestSignal, system, hooks)
+        for await (const part of interruptibleStream(native, requestSignal)) {
+          if (part.type === 'error') {
+            const error = new Error(part.error.errorMessage || 'Pi: upstream request failed')
+            if (part.error.rawStopReason === 'content_filter') {
+              ;(error as Error & { finishReason?: string }).finishReason = 'content-filter'
+            }
+            throw error
+          }
+          if (part.type === 'text_delta') {
+            const delta = stream.text(part.delta)
+            if (delta) send({ type: 'text-delta', delta })
+            if (stream.interrupted && guard.stop?.stopReason === 'text-loop' && !signal.aborted) {
+              message.stopReason = 'stop'
               result.steps++
-              result.finishReason = part.reason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
-              messages = [...messages, transport.checkpoint(answer)]
-              fizzIndex.set(answer, messages.length - 1)
+              result.finishReason = 'stop'
+              messages = [...messages, transport.checkpoint(message)]
+              fizzIndex.set(message, messages.length - 1)
               result.error = undefined
-              bus.push(part)
+              bus.push({ type: 'done', reason: 'stop', message })
               return
             }
+          } else if (part.type === 'thinking_delta') {
+            send({ type: 'reasoning-delta', delta: part.delta })
+          } else if (part.type === 'toolcall_start' || part.type === 'toolcall_delta') {
+            const tool = part.partial.content[part.contentIndex]
+            if (tool?.type === 'toolCall' && tool.id) send({ type: 'tool-call-delta', toolCallId: tool.id,
+              toolName: tool.name, inputTextDelta: part.type === 'toolcall_delta' ? part.delta : '' })
+          } else if (part.type === 'done') {
+            stream.abortSignal.throwIfAborted()
+            if (part.reason === 'deferred') throw new Error('Pi: deferred response not supported')
+            const answer = part.message
+            for (const call of answer.content) {
+              if (call.type !== 'toolCall') continue
+              // 已注册但当前不可用的工具直接拒绝；模型凭空编出的工具名交给 Pi 转成
+              // 错误工具结果让模型自行纠正，不能中断整轮 / 整个子智能体。
+              if (Object.hasOwn(definitions, call.name) && !activeTools.has(call.name)) {
+                throw new Error('Pi: unexpected tool call')
+              }
+              if (!call.id || calls.has(call.id)) call.id = uniqueToolCallId(call.id)
+              calls.set(call.id, call)
+              send({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.arguments })
+            }
+            const u = answer.usage
+            const usage = { inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
+              cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens }
+            result.lastStepUsage = usage
+            stream.finishStep(usage)
+            result.steps++
+            result.finishReason = part.reason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
+            messages = [...messages, transport.checkpoint(answer)]
+            fizzIndex.set(answer, messages.length - 1)
+            result.error = undefined
             bus.push(part)
+            return
           }
-          stream.abortSignal.throwIfAborted()
-          throw new Error('Pi: incomplete response')
-        }
-        // 非图片二进制附件不能安全映射为 Pi 消息；在发出请求之前选择兼容传输，不重放失败请求。
-        bus.push({ type: 'start', partial: message })
-        const step = streamText({
-          model: opts.model, system, messages, tools: Object.fromEntries(Object.entries(definitions).filter(([name]) => activeTools.has(name))), maxRetries: 0,
-          abortSignal: requestSignal, toolChoice: forceFinal ? 'none' : undefined,
-          temperature: opts.modelSettings?.temperature, maxOutputTokens: opts.modelSettings?.maxOutputTokens,
-          reasoning: opts.modelSettings?.reasoningEffort
-        })
-        for await (const part of interruptibleStream(step.fullStream, requestSignal)) {
-          if (part.type === 'error') throw part.error
-          if (part.type === 'abort') throw new Error('Pi request aborted')
-          const event = adaptStreamPart(part)
-          if (part.type === 'text-delta' || part.type === 'reasoning-delta') {
-            const thinking = part.type === 'reasoning-delta'
-            const delta = thinking ? part.text : stream.text(part.text)
-            if (!delta) continue
-            const last = message.content.at(-1)
-            if (thinking && last?.type === 'thinking') last.thinking += delta
-            else if (!thinking && last?.type === 'text') last.text += delta
-            else message.content.push(thinking ? { type: 'thinking', thinking: delta } : { type: 'text', text: delta })
-            bus.push({ type: thinking ? 'thinking_delta' : 'text_delta', delta, contentIndex: message.content.length - 1, partial: message })
-            send({ type: part.type, delta })
-          } else if (part.type === 'tool-call') {
-            if (!activeTools.has(part.toolName) || calls.has(part.toolCallId)) throw new Error('Pi: unexpected tool call')
-            const call: ToolCall = { type: 'toolCall', id: part.toolCallId, name: part.toolName,
-              arguments: part.input as ToolCall['arguments'],
-              ...(part.invalid ? { argumentsError: 'Invalid tool arguments' } : {}) }
-            calls.set(call.id, call)
-            message.content.push(call)
-            if (event) send(event)
-          } else if (event?.type === 'tool-call-delta') send(event)
+          bus.push(part)
         }
         stream.abortSignal.throwIfAborted()
-        const response = await step.response
-        const usage = await step.usage
-        const finish = await step.finishReason
-        if (finish === 'error') throw new Error('Pi: model request failed')
-        result.lastStepUsage = usage
-        stream.finishStep(usage)
-        const raw = normalizeUsage(usage)
-        if (raw) Object.assign(message.usage, { input: raw.inputTokens, output: raw.outputTokens,
-          totalTokens: raw.totalTokens, reasoning: raw.reasoningTokens })
-        result.steps++
-        result.finishReason = finish
-        messages = [...messages, ...response.messages.filter(m => m.role === 'assistant')]
-        fizzIndex.set(message, messages.length - 1)
-        result.error = undefined
-        message.stopReason = finish === 'length' ? 'length' : calls.size ? 'toolUse' : 'stop'
-        bus.push({ type: 'done', reason: message.stopReason, message })
+        throw new Error('Pi: incomplete response')
       }
       void generate().catch(error => {
         result.error = error
@@ -274,8 +248,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             if (!call || call.name !== name || !activeTools.has(name) || call.argumentsError) throw new Error('Invalid tool call')
             const abortSignal = piSignal ? AbortSignal.any([stream.abortSignal, piSignal]) : stream.abortSignal
             abortSignal.throwIfAborted()
-            // Pi 的 JSON Schema 不含 Zod refine/transform。兼容传输已在 AI SDK 内校验，不能再变换一次。
-            const checked = nativeStep && schema.validate ? await schema.validate(input) : undefined
+            // Pi 的 JSON Schema 不含 Zod refine/transform，宿主按工具定义再做一次校验。
+            const checked = schema.validate ? await schema.validate(input) : undefined
             if (checked && !checked.success) throw checked.error
             abortSignal.throwIfAborted()
             const parent = currentPluginCallContext()
@@ -291,16 +265,10 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         })
       }
       const history = piHistory(opts.piSession, opts.piModel)
-      if (opts.piModel) transport = piTransport(runtime, opts.piModel, opts, customTools,
+      transport = piTransport(runtime, opts.piModel, opts, customTools,
         opts.piWindow ?? 200000, opts.allowImages !== false, opts.reasoning !== false, history)
-      // 只有无原生模型映射的兼容模式需要占位模型；该模型不允许直接发请求。
-      if (!transport) runtime.registerProvider('fizz', { api: 'fizz', baseUrl: 'https://fizz.invalid', apiKey: 'in-process',
-        streamSimple: () => { throw new Error('Pi: missing host transport') },
-        models: [{ id, name: id, reasoning: true, input: ['text', 'image'],
-          contextWindow: opts.piWindow ?? 200000, maxTokens: opts.modelSettings?.maxOutputTokens ?? 8192,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] })
-      const model = transport?.model ?? runtime.getModel('fizz', id)
-      if (!model) throw new Error('Pi: model unavailable')
+      if (!transport) throw new Error('Pi: model unavailable')
+      const model = transport.model
       const continuing = !!opts.resume || messages.at(-1)?.role === 'tool'
       const prior = !continuing && messages.at(-1)?.role === 'user' ? messages.slice(0, -1) : messages
       const projected = transport?.project(prior)
@@ -328,7 +296,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           throw new Error('Pi: model selection must go through Fizz')
         }
         const enabled = session.getActiveToolNames()
-        if (opts.piSession && nativeStep && resourceLoader.getExtensions().extensions.length) {
+        if (opts.piSession && resourceLoader.getExtensions().extensions.length) {
           opts.piSession.turn = { system: compatibleSystem, tools: enabled }
         }
         return request(sdkStream, enabled, context, hooks)
@@ -349,6 +317,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         for (const entry of history.manager.getBranch()) {
           if (entry.type !== 'compaction' || processedCompactions.has(entry.id)) continue
           processedCompactions.add(entry.id)
+          if (opts.piSession?.ownCompactions?.has(entry.id)) continue
           const summary = entry.summary?.trim()
           if (!summary) continue
           const keptIndex = entry.firstKeptEntryId ? fizzIndexOfEntry(entry.firstKeptEntryId) : undefined
@@ -405,8 +374,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             fizzByToolCall.set(item.toolCallId, toolBase + index)
           })
           guard.recordStep(parts)
-          const total = nativeStep && event.message.usage && calculateContextTokens(event.message.usage)
-          const piTokens = total && total > 0 ? total + event.toolResults.reduce((n, m) => n + estimateTokens(m), 0) : undefined
+          const total = event.message.usage && calculateContextTokens(event.message.usage)
+          const inputSide = event.message.usage
+            ? event.message.usage.input + event.message.usage.cacheRead + event.message.usage.cacheWrite : 0
+          const piTokens = inputSide > 0 && total && total > 0
+            ? total + event.toolResults.reduce((n, m) => n + estimateTokens(m), 0) : undefined
           result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages, piTokens }
           previousStep = { durationMs: performance.now() - started, tools: timings }
         })
@@ -439,20 +411,16 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           compatibleSystem = resourceLoader.getExtensions().extensions.length ? restored?.system ?? session.systemPrompt
             : [sections?.preamble, sections?.rules, opts.system].filter(Boolean).join('\n\n')
           const system = { role: 'system' as const, content: compatibleSystem, timestamp: 0 }
-          const piTokens = current && piContextTokens([system, ...history.requestContext(current, clean)])
-          const next = await opts.onStepBoundary?.({ messages: clean, stepNumber: result.steps, piTokens,
+          const nativeContext = current && piContextMeasurement([system, ...history.requestContext(current, clean)])
+          const piTokens = nativeContext?.tokens
+          const piMeasured = nativeContext?.measured
+          const next = await opts.onStepBoundary?.({ messages: clean, stepNumber: result.steps, piTokens, piMeasured,
             measurement: result.contextMeasurement, previousStep })
           messages = guard.prepare(next?.messages ?? clean)
           forceFinal = next?.toolChoice === 'none'
           abortSignal?.throwIfAborted()
           const input = messages === clean ? current : transport?.project(messages)
-          nativeStep = !!input
-          if (!input) {
-            if (runner.hasHandlers('context') || runner.hasHandlers('context_with_system') || runner.hasHandlers('input')) {
-              throw new Error('Pi context hooks cannot process this attachment type')
-            }
-            return []
-          }
+          if (!input) throw new Error('Pi: unsupported message content')
           const synced: Message[] = [system, ...history.requestContext(input, messages)]
           history.bindRequest(synced)
           // SDK 的 forceSystemPrompt 会在 context_with_system 之后覆盖清洗过的提示。
@@ -506,7 +474,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       result.finishReason = signal.aborted ? 'aborted' : 'stop'
       result.error = undefined
     } else if (result.error) {
-      result.finishReason = 'error'
+      result.finishReason = (result.error as Error & { finishReason?: string }).finishReason === 'content-filter'
+        ? 'content-filter' : 'error'
       send({ type: 'error', message: result.error instanceof Error ? result.error.message : String(result.error) })
     }
     return { ...result, totalUsage: stream.usage, loopStop: guard.stop }

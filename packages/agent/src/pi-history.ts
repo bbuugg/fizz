@@ -26,7 +26,7 @@ function prefixDigest(messages: Message[]) {
 
 // SDK 未从根入口导出 estimateProjectedContextTokens。按同一规则从最后一条有效
 // usage 往后补估；编辑或压缩后的旧测量不得作为新前缀的基准。
-export function piContextTokens(messages: Message[]) {
+export function piContextMeasurement(messages: Message[]): { tokens: number; measured: boolean } {
   let trustUsage = true
   let tokens = 0
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -34,24 +34,35 @@ export function piContextTokens(messages: Message[]) {
     if (trustUsage && m.role === 'assistant' && m.stopReason !== 'aborted' && m.stopReason !== 'error') {
       const measured = m.usage && calculateContextTokens(m.usage)
       if (measured > 0) {
-        if (measuredPrefixes.get(m) === prefixDigest(messages.slice(0, i))) return measured + tokens
+        if (measuredPrefixes.get(m) === prefixDigest(messages.slice(0, i))) {
+          return { tokens: measured + tokens, measured: true }
+        }
         trustUsage = false
       }
     }
     tokens += estimateTokens(m)
   }
-  return tokens
+  return { tokens, measured: false }
+}
+
+export function piContextTokens(messages: Message[]) {
+  return piContextMeasurement(messages).tokens
 }
 
 export function piCompactionPolicy(window: number) {
   // 小窗口最多预留一半，避免空会话也一直触发压缩。
   const defaults = DEFAULT_COMPACTION_SETTINGS
-  const reserveTokens = Math.min(defaults.reserveTokens, Math.floor(window / 2))
-  const threshold = window - reserveTokens
+  const valid = Number.isFinite(window) && window > 0
+  const reserveTokens = valid ? Math.min(defaults.reserveTokens, Math.floor(window / 2)) : 0
+  const threshold = valid ? window - reserveTokens : 0
   // 仅当窗口无法同时容纳预留和默认尾部时，才缩减保留量。
-  const keepRecentTokens = threshold >= defaults.keepRecentTokens ? defaults.keepRecentTokens : Math.floor(threshold / 2)
+  const keepRecentTokens = !valid ? 0 : threshold >= defaults.keepRecentTokens ? defaults.keepRecentTokens : Math.floor(threshold / 2)
   const settings = { ...defaults, reserveTokens, keepRecentTokens }
-  return { settings, threshold, shouldCompact: (tokens: number) => shouldCompact(tokens, window, settings) }
+  return {
+    settings,
+    threshold,
+    shouldCompact: (tokens: number) => valid && Number.isFinite(tokens) && shouldCompact(tokens, window, settings)
+  }
 }
 
 type Entry = ReturnType<SessionManager['getBranch']>[number]
@@ -75,6 +86,8 @@ export interface PiSessionState {
   runner?: ExtensionRunner
   active?: SessionManager
   providerStream?: AgentSession['agent']['streamFunction']
+  /** 本轮由 Fizz 自己落盘的压缩条目；引擎折回扩展压缩时跳过，避免重复推送与覆盖锚点。 */
+  ownCompactions?: Set<string>
   onSave?: (state: string) => void
 }
 

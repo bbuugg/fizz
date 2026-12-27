@@ -36,8 +36,10 @@ describe('createAttachmentResolver：仅内联附件', () => {
     expect(mocks.get).toHaveBeenCalledWith(file.url)
   })
 
-  it('PDF 同样内联', async () => {
-    expect((await createAttachmentResolver()({ ...file, mediaType: 'application/pdf', name: 'a.pdf' }))?.kind).toBe('inline')
+  it('PDF 不再内联', async () => {
+    mocks.get.mockResolvedValue({ mediaType: 'application/pdf', bytes: new Uint8Array([1, 2, 3]) })
+    expect(await createAttachmentResolver()({ ...file, mediaType: 'application/pdf', name: 'a.pdf' }))
+      .toMatchObject({ kind: 'omit', note: expect.stringContaining('a.pdf') })
   })
 
   it.each(['missing', 'error', 'empty', 'oversized'])('读取失败（%s）时给出说明，不退回 URL', async (failure) => {

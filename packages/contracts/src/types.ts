@@ -349,7 +349,7 @@ export interface FollowupQuestion {
  * AI 通过 `ask` 工具向用户发起的提问表单。
  *
  * 主进程发起 → 渲染端在对话流里渲染成一张可回答的卡片（一题一区，底部统一提交）→
- * 用户作答 → IPC 回填 → 工具 resolve，**同一个 streamText 回合继续往下跑**（机制同确认卡）。
+ * 用户作答 → IPC 回填 → 工具 resolve，**同一个 agent 回合继续往下跑**（机制同确认卡）。
  */
 export interface AskFollowupRequest {
   /** 提问表单 id，回答时原样带回 */
@@ -1419,11 +1419,7 @@ export function isLocalConversationId(id: unknown): boolean {
   return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
 }
 
-export type BuiltinEngine = 'native' | 'pi'
-
 export interface AgentConversation {
-  /** 创建时固定；旧会话缺省 native。ACP 回合忽略。 */
-  builtinEngine?: BuiltinEngine
   id: string
   /** 所属工作区 id */
   workspaceId: string

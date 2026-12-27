@@ -402,7 +402,7 @@ export const CHAT: Record<string, string> = {
   '会话累计': 'Conversation total',
   '未连接服务端，无法上传附件': 'Not connected to the server; cannot upload attachments',
   '上传附件': 'Upload attachments',
-  '上传附件（图片 / 文档）': 'Upload attachments (images / documents)',
+  '添加图片': 'Add image',
   // `@` 点名文件 / 文件夹
   '选择要引用的文件或文件夹': 'Choose a file or folder to reference',
   '选择要引用的内容': 'Choose content to reference',
@@ -414,7 +414,7 @@ export const CHAT: Record<string, string> = {
   '只显示了前 {count} 个匹配，再敲几个字缩小范围':
     'Showing the first {count} matches; type a few more characters to narrow it down',
   '文档': 'Documents',
-  '仅支持图片及 PDF、DOCX、TXT、Markdown、CSV、JSON 文档': 'Only images and PDF, DOCX, TXT, Markdown, CSV, JSON documents are supported',
+  '仅支持图片及 DOCX、TXT、Markdown、CSV、JSON 文档': 'Only images and DOCX, TXT, Markdown, CSV, JSON documents are supported',
   '文件大小不能超过 10MB': 'Files must not exceed 10MB',
   'DOCX 仅提取正文与表格文字，不含图片、页眉页脚及原始排版。': 'DOCX includes body and table text only, without images, headers, footers or original formatting.',
   '文档过长，仅发送前 32000 个字符，后续内容已截断。': 'This document is too long. Only the first 32,000 characters will be sent; the rest has been truncated.',

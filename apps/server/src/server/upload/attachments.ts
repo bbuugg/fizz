@@ -1,4 +1,4 @@
-/** 附件只读本地字节：图片 / PDF 内联，其他受支持文档提取文字，不透传公网 URL。 */
+/** 附件只读本地字节：图片内联，受支持文档提取文字，不透传公网 URL。 */
 import type { ResolvedAttachment } from '@fizz/agent'
 import type { UploadFileRef } from '@fizz/contracts/types'
 import { adapterFor } from './adapters'
@@ -14,12 +14,15 @@ export function createAttachmentResolver(): (file: UploadFileRef) => Promise<Res
     if (!got || got.bytes.byteLength === 0) {
       return { kind: 'omit', note: `（附件「${file.name}」读取失败，未随本轮发送）` }
     }
-    // MIME 以存储层为准，避免调用方把 DOCX 假标成 PDF 而绕过文本提取。
+    // MIME 以存储层为准，避免调用方把文档假标成图片而绕过文本提取。
     try {
       const document = extractDocumentText(got.mediaType || file.mediaType, got.bytes)
       if (document) return { kind: 'text', text: formatDocumentText(file.name, document) }
     } catch (err) {
       return { kind: 'omit', note: `（文档「${file.name}」未随本轮发送：${err instanceof Error ? err.message : '读取失败'}）` }
+    }
+    if (!(got.mediaType || file.mediaType).startsWith('image/')) {
+      return { kind: 'omit', note: `（附件「${file.name}」类型不受支持，未随本轮发送）` }
     }
     if (got.bytes.byteLength > MAX_INLINE_FILE_BYTES) {
       return {

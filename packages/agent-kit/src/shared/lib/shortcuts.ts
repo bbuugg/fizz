@@ -418,6 +418,8 @@ export function acceleratorFromEvent(e: KeyComboEvent): string | null {
   // 单个修饰键（如右 Alt）优先按物理键码识别成单键快捷键
   const single = singleModifierKeyFromCode(e.code)
   if (single) return single
+  // 同时按下 Ctrl 与 Meta 是独立的异常组合，不能折叠成单个 CommandOrControl
+  if (e.ctrlKey && e.metaKey) return null
   const mods: string[] = []
   if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl')
   if (e.altKey) mods.push('Alt')

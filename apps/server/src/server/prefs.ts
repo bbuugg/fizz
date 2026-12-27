@@ -31,9 +31,6 @@ export interface ServerAgentPrefs {
   loopGuard: LoopGuardSettings
   maxSteps: number
   toolCallConcurrency: number
-  /** 上下文压缩阈值（窗口百分比） */
-  compactionThreshold: number
-  compactionTarget: number
   compactionMaxOutputTokens: number
   compactionSafetyMargin: number
   /** 子智能体空闲看门狗（毫秒）；0 = 关闭 */
@@ -54,8 +51,6 @@ export function agentPrefs(): ServerAgentPrefs {
     loopGuard: readLoopGuard(prefs['fizz.web.loopGuard']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),
-    compactionThreshold: Number(prefs['fizz.web.compactionThreshold']),
-    compactionTarget: Number(prefs['fizz.web.compactionTarget']),
     compactionMaxOutputTokens: Number(prefs['fizz.web.compactionMaxOutputTokens']),
     compactionSafetyMargin: Number(prefs['fizz.web.compactionSafetyMargin']),
     // 设置页存的是**秒**，服务端用时换成毫秒

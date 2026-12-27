@@ -161,7 +161,6 @@ const GITIGNORE_CONTENT = '# Fizz 本地数据（工作区配置 / 会话记录�
 /** `config.json` 的形状：模型 / Agent 目标 + 会话可用的 MCP + ACP 运行态 */
 interface ConversationConfigFile {
   version: number
-  builtinEngine?: AgentConversation['builtinEngine']
   backend?: AgentBackend
   configId?: string
   modelId?: string
@@ -339,7 +338,6 @@ function splitConversation(conversation: AgentConversation): {
 } {
   const config: ConversationConfigFile = {
     version: CONVERSATION_FILES_VERSION,
-    ...(conversation.builtinEngine === 'pi' ? { builtinEngine: 'pi' as const } : {}),
     ...(conversation.backend ? { backend: conversation.backend } : {}),
     ...(conversation.configId ? { configId: conversation.configId } : {}),
     ...(conversation.modelId ? { modelId: conversation.modelId } : {}),
@@ -417,7 +415,6 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
     ...(acpBindings ? { acpBindings } : {}),
     ...(acpAgentsUsed ? { acpAgentsUsed } : {}),
-    ...(config.builtinEngine === 'pi' ? { builtinEngine: 'pi' as const } : {}),
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),

@@ -19,7 +19,7 @@ export interface PiPlan {
 
 export async function withPiCompaction(opts: CompactOptions,
   execute: (opts: CompactOptions, plan: PiPlan) => Promise<CompactResult | undefined>) {
-  const config = opts.piModel!
+  const config = opts.piModel
   const signal = opts.signal ?? new AbortController().signal
   const history = piHistory(opts.piSession, config)
   const manager = history.manager
@@ -156,6 +156,7 @@ export async function withPiCompaction(opts: CompactOptions,
       result.details, fromExtension, result.usage)
     const compactionEntry = target.getEntry(id)
     if (compactionEntry?.type !== 'compaction') throw new Error('Missing Pi compaction entry')
+    if (opts.piSession) (opts.piSession.ownCompactions ??= new Set()).add(id)
     await runner?.emit({ type: 'session_compact', ...event, compactionEntry, fromExtension })
     // SDK 的 systemMessage 可能包含工作区提示词，仅保留压缩数据。
     const { systemMessage: _system, ...checkpoint } = compactionEntry

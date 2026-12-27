@@ -1,14 +1,14 @@
 /**
- * 主会话输入区的附件交互（图片 / 文档）：上传入口 + 待发送预览行。
+ * 主会话输入区的附件交互：上传入口 + 待发送预览行。
  *
- * 交互对齐 ainav/sdk 的 ChatInput：回形针 → 向上弹几项（图片 / 文档）→ 各自的
- * 隐藏 file input（可多选）。预览行改成了 dissolve 上传瓦片（见 `dissolve/`）：上传中由
- * 颗粒逐颗拼成卡片，完成后才露出移除钮；取消 / 移除 / 失败都以颗粒散开收场。状态
- * （ChatAttachment[]）归 ChatPanel 持有，这里只收 state + 回调。
+ * 输入框左下角是加号，向上弹菜单只保留「图片」一项（隐藏 file input 可多选）。预览行改成
+ * dissolve 上传瓦片（见 `dissolve/`）：上传中由颗粒逐颗拼成卡片，完成后才露出移除钮；
+ * 取消 / 移除 / 失败都以颗粒散开收场。状态（ChatAttachment[]）归 ChatPanel 持有，这里只收
+ * state + 回调。
  */
 import { useRef, type RefObject } from 'react'
-import { FileText, ImageIcon, Paperclip } from 'lucide-react'
-import { UPLOAD_DOCUMENT_ACCEPT, UPLOAD_IMAGE_ACCEPT } from '@fizz/contracts/agent-api'
+import { ImageIcon, Plus } from 'lucide-react'
+import { UPLOAD_IMAGE_ACCEPT } from '@fizz/contracts/agent-api'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   DropdownMenu,
@@ -35,7 +35,6 @@ export function AttachmentUploadButton({
   onPick: (files: FileList | File[]) => void
 }) {
   const imageRef = useRef<HTMLInputElement>(null)
-  const documentRef = useRef<HTMLInputElement>(null)
   const tr = useT()
   const pick = (input: HTMLInputElement | null) => input?.click()
 
@@ -59,12 +58,12 @@ export function AttachmentUploadButton({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label={tr('上传附件')}
-            title={tr('上传附件（图片 / 文档）')}
+            aria-label={tr('添加图片')}
+            title={tr('添加图片')}
             disabled={disabled}
             className={CHAT_ICON_PILL}
           >
-            <Paperclip className="size-4" />
+            <Plus className="size-4" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start" sideOffset={6}>
@@ -72,14 +71,9 @@ export function AttachmentUploadButton({
             <ImageIcon className="size-4" />
             {tr('图片')}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => pick(documentRef.current)}>
-            <FileText className="size-4" />
-            {tr('文档')}
-          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       {inputEl(imageRef, UPLOAD_IMAGE_ACCEPT)}
-      {inputEl(documentRef, UPLOAD_DOCUMENT_ACCEPT)}
     </>
   )
 }

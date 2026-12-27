@@ -92,7 +92,7 @@ export function useMainComposerProps(
     onEditSteer?: (item: AgentChatMessage) => void;
     /** 待发送附件（输入卡片 header 的预览行 + 发送门控）；不传 = 无附件交互 */
     attachments?: ChatAttachment[];
-    /** 上传入口选中文件（回形针 → 图片 / 文档）；不传 = 不渲染上传按钮、也不接管粘贴与拖放 */
+    /** 上传入口选中文件（加号 → 图片）；不传 = 不渲染上传按钮、也不接管粘贴与拖放 */
     onPickFiles?: (files: FileList | File[]) => void;
     /**
      * 粘贴（截图 / 复制的图片）或拖拽进来的文件 —— 与 `onPickFiles` 是同一条链路，
@@ -394,7 +394,7 @@ export function useMainComposerProps(
     below: <ComposerStatusBar app={app} panelKey={opts.panelKey} running={streaming} />,
     leading: (
       <>
-        {/* 上传不要求工作区；ACP 的图片能力只禁用图片选项，文档仍可提取为文字。 */}
+        {/* 上传不要求工作区；ACP 的图片能力只禁用图片选项。 */}
         {opts.onPickFiles && (
           <AttachmentUploadButton
             disabled={!app.api}

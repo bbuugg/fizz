@@ -2,7 +2,7 @@
  * 子智能体（subagent）：把「产出噪声大、与父上下文无关」的活派给独立的子 run。
  *
  * 形状：父模型眼里每个子智能体就是一个工具 `agent-<id>`，`execute` 里跑一条**独立的
- * `streamText`**（自己的提示词、自己的工具集、自己的步数上限），只把最终结论交回
+ * Pi 引擎 run**（`runPiEngine`，自己的提示词、自己的工具集、自己的步数上限），只把最终结论交回
  * 父上下文。工具集与父轮同一套（读 / 写 / 搜索 / 命令 / 联网 / 技能），权限仍由父轮裁决。
  *
  * 默认与 `run_command` 一样走**前台**：`execute` 等子 run 结束，把结论直接作为工具结果
@@ -25,8 +25,8 @@
  * 工具已全部放开（读 / 写 / 搜索 / 命令 / 联网 / 技能），权限仍由父轮的权限档统一裁决
  * （`readonly` / `confirm` / `full`），子智能体不是绕过审批的后门。
  */
-import { streamText, type ToolSet } from 'ai'
-import { guardStream, LoopGuard } from './loop-guard'
+import type { ToolSet } from 'ai'
+import { LoopGuard } from './loop-guard'
 import { interruptibleStream, streamFailure } from './stream-lifecycle'
 import type { LoopGuardSettings } from '@fizz/contracts'
 import { z } from 'zod'
@@ -40,6 +40,7 @@ import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
 import type { AgentTaskBridge } from './task-bridge'
 import {
   DELEGATION_HANDLE_PREFIX,
+  resolveContextWindow,
   resolveModelSettings,
   SUBAGENT_MAX_STEPS,
   SUBAGENT_META,
@@ -54,8 +55,9 @@ import type {
   SubagentRunStatus,
   SubagentTurnUsage
 } from '@fizz/contracts/types'
-import { resolveModel } from './resolve-model'
 import { agentLog } from './log'
+import { runPiEngine } from './pi-engine'
+import { defaultContextWindowFromEnv } from './context'
 import { stepBudgetHint } from './prompt'
 
 /**
@@ -367,7 +369,7 @@ export function applyBuiltinOverride(
 /**
  * 克隆一份模型配置、只换 `model` 字段（给子 agent 用便宜模型）。
  *
- * `resolveModel` 只读 `model` 一个字段，所以换模型不需要动 apiKey / baseURL / apiStyle。
+ * Pi 传输只读 `model` 一个字段，所以换模型不需要动 apiKey / baseURL / apiStyle。
  * 命中不了就原样返回 —— 用户没配便宜档不该让子 agent 静默换个网关。
  */
 export function subagentModel(parent: AiModelConfig, preferred?: string): AiModelConfig {
@@ -613,7 +615,7 @@ export interface BuildDelegationToolsOptions {
   /**
    * 父轮装配出的**插件工具**（`origin === 'plugin'`，含审批 / 钩子壳）。
    *
-   * 子 run 是独立 streamText、不经过插件管线，所以由父轮把同一份工具对象通用透传下来；
+   * 子 run 由独立 Pi 引擎执行、不经过插件管线，所以由父轮把同一份工具对象通用透传下来；
    * 不按任何插件工具名硬编码。可不可用由插件自己决定（父轮没挂就不在表里）。
    */
   pluginTools?: Record<string, unknown>
@@ -861,13 +863,13 @@ export function buildDelegationTools(
       (spec.preferredModelId
         ? subagentModel(opts.model, spec.preferredModelId)
         : (opts.subagentModel ?? opts.model))
-    const model = resolveModel(modelConfig)
     /**
      * 读图子智能体要在**起跑前**知道模型吃不吃图：塞进去被 provider 400 回来，父模型只看到
      * 「子智能体执行失败」，既修不了也不知道该去改设置。
      */
-    const supportsImages =
-      resolveModelSettings(modelConfig.models, modelConfig.model).imageInput !== false
+    const modelSettings = resolveModelSettings(modelConfig.models, modelConfig.model)
+    const supportsImages = modelSettings.imageInput !== false
+    const piWindow = resolveContextWindow(modelConfig.models, modelConfig.model, defaultContextWindowFromEnv())
 
     out[`agent-${id}`] = {
       // 规格自带的能力说明 + 派活的公共契约（默认前台返回结论 / 可用 run_in_background 转后台）
@@ -1032,17 +1034,6 @@ export function buildDelegationTools(
           return { text, status, durationMs: Date.now() - startedAt }
         }
         /**
-         * 逐字累积的正文（回退用）。
-         *
-         * ⚠️ 非有不可：`result.text` 只含**最后一步**的文本（AI SDK 的原文注释是
-         * 「The text that was generated in the final step」）。子 agent 用满步数上限的那一刻
-         * 最后一步往往还是一次工具调用，`result.text` 就是空串 —— 前面十几步写下的分析全被
-         * 丢掉，父上下文只收到一句「没有产出可用结论」。用户看到的「跑着跑着自己停了」，
-         * 大半是这一条。
-         */
-        const prose: string[] = []
-
-        /**
          * 真正的子 run。前台时由 `execute` 直接 await 拿结论；后台 / 转后台时由任务包裹
          * 等待它收场。这里保证「一定 resolve 成一份结论」，绝不 reject。
          */
@@ -1078,22 +1069,16 @@ export function buildDelegationTools(
           }
           const signal = combined.signal
           const guard = new LoopGuard(opts.loopGuard)
-          const stream = guardStream(guard, maxSteps, signal)
           try {
-            const result = streamText({
-              model: model as never,
+            const engine = runPiEngine({
               /**
-               * 预算也要告诉子 agent：子 run 是**独立的 streamText**，没有主对话那套步骤边界
-               * 提醒（它连 `prepareStep` 都没挂），模型不知道有闸就会一直读文件，直到被
-               * `stepCountIs` 硬停 —— 那时 `result.text` 往往是空串（最后一步还是工具调用），
-               * 父上下文只收到一句「没有产出可用结论」。提示词里先讲清预算，至少能让它把
-               * 结论排进前 N 步。
+               * 预算也要告诉子 agent：子 run 使用固定步骤提示，不挂主对话的插件或计时逻辑，
+               * 模型不知道有闸就会一直读文件，直到被步数硬停。
                */
               system: spec.instructions + DELEGATION_PROMPT_SUFFIX + stepBudgetHint(maxSteps),
               /**
                * 只给子 agent 这一条任务：父的完整历史既费 token，也容易把敏感内容带出去。
-               * 读图子智能体的图片就挂在同一条消息里（ImagePart 在前、问题在后）——
-               * 与主对话的多模态消息同一形状，子模型无需任何「读图工具」。
+               * 读图子智能体的图片就挂在同一条消息里（FilePart 在前、问题在后）。
                */
               messages: [
                 {
@@ -1104,111 +1089,93 @@ export function buildDelegationTools(
                 }
               ],
               tools: tools as ToolSet,
-              onStepEnd: step => guard.recordStep(step.content),
-              prepareStep: ({ messages }) => ({ messages: guard.prepare(messages) }),
-              stopWhen: stream.stopWhen,
-              abortSignal: stream.abortSignal
+              maxSteps,
+              loopGuard: guard,
+              abortSignal: signal,
+              piModel: modelConfig,
+              piWindow,
+              allowImages: supportsImages,
+              reasoning: modelSettings.reasoning !== false
             })
             let failure: string | undefined
-            for await (const part of interruptibleStream(result.fullStream, stream.abortSignal)) {
-              const p = part as Record<string, unknown>
-              // 流内错误不一定抛异常；只保留安全文案，不能把 provider 原文交给父模型。
-              if (p.type === 'error' || p.type === 'abort') {
+            /** 逐步累积的正文（回退用）：最后一步只剩工具调用时不能丢掉前面的分析。 */
+            const prose: string[] = []
+            let finalText = ''
+            let stepBreak = false
+            for await (const event of interruptibleStream(engine.events, signal)) {
+              if (event.type === 'error') {
                 failure = 'Subagent stream failed before completion.'
                 break
               }
-              if (p.type === 'finish' || p.type === 'finish-step') {
-                failure ??= streamFailure(p.finishReason)?.message
-              }
-              /**
-               * 正文 / 思考增量的字段名跨 AI SDK 版本不同（`text` vs `textDelta`）：
-               * 取到一个就走，两个都没有就不发 —— 少一帧增量只是少一段过程，不影响结论。
-               */
-              const chunk =
-                typeof p.text === 'string' ? p.text : typeof p.textDelta === 'string' ? p.textDelta : ''
-              if (p.type === 'text-delta') {
-                const delta = stream.text(chunk)
+              if (event.type === 'text-delta') {
+                const delta = event.delta
                 if (delta) {
+                  if (stepBreak && prose.length) prose.push('\n\n')
+                  stepBreak = false
                   prose.push(delta)
+                  finalText += delta
                   opts.emit({ type: 'subagent-event', toolCallId, event: { type: 'text-delta', delta } })
                 }
-                if (stream.interrupted) break
-              } else if (p.type === 'finish-step') {
-                stream.finishStep(p.usage)
-              } else if (p.type === 'start-step') {
-                // 步与步之间的正文要断开：上一步的最后一句和下一步的第一句会粘成一行
-                if (prose.length) prose.push('\n\n')
-              } else if (p.type === 'reasoning-delta') {
-                if (chunk) {
+              } else if (event.type === 'reasoning-delta') {
+                if (event.delta) {
                   opts.emit({
                     type: 'subagent-event',
                     toolCallId,
-                    event: { type: 'reasoning-delta', delta: chunk }
+                    event: { type: 'reasoning-delta', delta: event.delta }
                   })
                 }
-              } else if (
-                p.type === 'tool-call' &&
-                typeof p.toolName === 'string' &&
-                typeof p.toolCallId === 'string'
-              ) {
-                /**
-                 * 子 agent 的每一次工具调用都原样转给前端 + 落盘（从前只报工具名，刻意不铺开）。
-                 * 现在这条过程是「attach 进子智能体后看到的完整消息流」的一部分，入参必须带上，
-                 * 否则卡片点开是空的。
-                 */
-                const callInput = p.input !== undefined ? p.input : p.args
-                log?.(`调用工具 ${p.toolName}`)
+              } else if (event.type === 'tool-call') {
+                log?.(`调用工具 ${event.toolName}`)
                 opts.emit({
                   type: 'subagent-event',
                   toolCallId,
                   event: {
                     type: 'tool-call',
-                    toolCallId: p.toolCallId,
-                    toolName: p.toolName,
-                    // 字段必填（契约与主流同形），拿不到就是空入参 —— 卡片照样能画
-                    input: callInput
+                    toolCallId: event.toolCallId,
+                    toolName: event.toolName,
+                    input: event.input
                   }
                 })
-              } else if (
-                p.type === 'tool-result' &&
-                typeof p.toolName === 'string' &&
-                typeof p.toolCallId === 'string'
-              ) {
+                // 下一步的正文才是最后一步正文；本步的文本仍保留在 prose 里。
+                finalText = ''
+                stepBreak = true
+              } else if (event.type === 'tool-result') {
                 opts.emit({
                   type: 'subagent-event',
                   toolCallId,
                   event: {
                     type: 'tool-result',
-                    toolCallId: p.toolCallId,
-                    toolName: p.toolName,
-                    output: p.output !== undefined ? p.output : p.result,
-                    ...(p.isError ? { isError: true } : {})
+                    toolCallId: event.toolCallId,
+                    toolName: event.toolName,
+                    output: event.output,
+                    ...(event.isError ? { isError: true } : {})
                   }
                 })
               }
             }
-            // 取消或异常流未必有 finish 帧，不能再等 SDK 的聚合 Promise。
-            const usage = stream.interrupted || signal.aborted || failure
-              ? undefined : await Promise.resolve(result.totalUsage).catch(() => undefined)
-            recordSubagentUsage(opts.stats, id, usage ?? stream.usage ?? {})
+            const result = await engine.done
+            recordSubagentUsage(opts.stats, id, result.totalUsage ?? result.lastStepUsage ?? {})
             if (signal.aborted) return done('aborted', RESULT_TEXT_ABORTED)
-            if (failure) throw new Error(failure)
-            if (guard.stop) {
-              log?.(`检测到循环，已停止：${guard.stop.stopReason}`, 'warn')
+            if (failure || result.error) throw result.error ?? new Error(failure)
+            const finishFailure = streamFailure(result.finishReason)
+            if (finishFailure) throw new Error(finishFailure.message)
+            const loopStop = result.loopStop ?? guard.stop
+            if (loopStop) {
+              log?.(`检测到循环，已停止：${loopStop.stopReason}`, 'warn')
               return done('failed', 'Repeated output without progress. Change the approach before delegating again.')
             }
-            const finalText = (await Promise.resolve(result.text).catch(() => '')).trim()
+            const finalTextTrim = finalText.trim()
             /** 最后一步的正文（正常收尾时就是它）；为空才退到整段累积（见 `prose` 的注释） */
             const collected = prose.join('').trim()
             if (signal.aborted) return done('aborted', RESULT_TEXT_ABORTED)
-            const answer = finalText || collected
+            const answer = finalTextTrim || collected
             if (!answer) {
               // 一个字都没吐就收场：被停的报 aborted，真的空转的报 empty
               const aborted = signal.aborted
               return aborted ? done('aborted', RESULT_TEXT_ABORTED) : done('empty', RESULT_TEXT_EMPTY)
             }
             failures.delete(id)
-            if (finalText) return done('done', finalText)
+            if (finalTextTrim) return done('done', finalTextTrim)
             // 走到这里是「有内容但没来得及收尾」：交回已产出的部分，并说清它是半成品
             agentLog(
               'error',

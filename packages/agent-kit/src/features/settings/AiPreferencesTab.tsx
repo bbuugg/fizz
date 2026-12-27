@@ -25,7 +25,6 @@ import {
   Box,
   Brain,
   Footprints,
-  Gauge,
   Layers,
   MessageSquareText,
   RotateCcw,
@@ -42,21 +41,15 @@ import {
   DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN,
-  DEFAULT_COMPACTION_TARGET,
-  DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_MAX_STEPS,
   DEFAULT_TOOL_CALL_CONCURRENCY,
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
   MAX_COMPACTION_SAFETY_MARGIN,
-  MAX_COMPACTION_TARGET,
-  MAX_COMPACTION_THRESHOLD,
   MAX_MAX_STEPS,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
   MIN_COMPACTION_SAFETY_MARGIN,
-  MIN_COMPACTION_TARGET,
-  MIN_COMPACTION_THRESHOLD,
   MIN_MAX_STEPS
 } from '@fizz/contracts'
 import {
@@ -72,7 +65,6 @@ import {
   SettingsInlineSubpageHeader,
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
-import { setPreference, usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   saveMessageDisplayPrefs,
@@ -151,7 +143,6 @@ function MessageFoldPreferenceRow<T extends string>({
 
 export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
-  const builtinEngine = usePreference('fizz.web.builtinEngine', 'native') === 'pi' ? 'pi' : 'native'
   const messageDisplayPrefs = useMessageDisplayPrefs()
   const saveMessageDisplay = (next: MessageDisplayPrefs): void => saveMessageDisplayPrefs(next)
   /** 根页 + 四个钻取页：执行、上下文显示、上下文压缩、超时重试。 */
@@ -178,7 +169,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           <SettingsRow
             icon={<Wrench className="size-3.5" />}
             title={tr('执行与工具')}
-            description={tr('新会话执行引擎、命令沙箱、工具并发、最大步数与防循环')}
+            description={tr('命令沙箱、工具并发、最大步数与防循环')}
             onClick={() => nav.openSubpage('execution', { title: tr('执行与工具') })}
           />
           <SettingsRow
@@ -190,7 +181,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           <SettingsRow
             icon={<Shrink className="size-3.5" />}
             title={tr('上下文压缩')}
-            description={tr('触发阈值、压缩目标与摘要长度上限')}
+            description={tr('摘要长度上限与附件兼容预算')}
             onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
           />
           <SettingsRow
@@ -212,18 +203,6 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
       />
       {view === 'execution' && (
         <SettingsGroup title={tr('执行与工具')}>
-          <SettingsChoicePopover
-            title={tr('新会话执行引擎')}
-            icon={<Brain className="size-3.5" />}
-            description={tr('仅影响新建的内置智能体会话，已有会话和 ACP 不变。')}
-            valueLabel={builtinEngine === 'pi' ? tr('Pi SDK（实验性）') : 'Fizz Native'}
-            value={builtinEngine}
-            onSelect={(value) => setPreference('fizz.web.builtinEngine', value)}
-            options={[
-              { value: 'native', label: 'Fizz Native' },
-              { value: 'pi', label: tr('Pi SDK（实验性）') }
-            ]}
-          />
           <SettingsChoicePopover
             title={tr('命令沙箱')}
             icon={<Box className="size-3.5" />}
@@ -302,7 +281,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             <SettingsRow
               icon={<Shrink className="size-3.5" />}
               title={tr('上下文压缩')}
-              description={tr('达到触发阈值时压缩较早历史')}
+              description={tr('摘要长度上限与附件兼容预算')}
               onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
             />
           </SettingsGroup>
@@ -362,59 +341,9 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
       {view === 'compaction' && (
         <SettingsGroup
           title={tr('上下文压缩')}
-          description={tr('达到触发阈值时压缩较早历史；只有完整请求估算达到目标预算才会采用摘要，否则保留原上下文并报告原因。')}
-          footer={tr('压缩目标不会高于触发阈值；预算包含固定提示开销与估算安全余量。')}
+          description={tr('上下文接近模型预留阈值时自动压缩较早历史；摘要由 Pi 生成，完整请求超出预算时保留原上下文并报告原因。')}
+          footer={tr('摘要最大输出限制摘要长度；估算安全余量仅用于附件兼容压缩路径的尾部预算。')}
         >
-          <SettingsRow
-            icon={<Gauge className="size-3.5" />}
-            title={tr('触发阈值（窗口占比）')}
-            description={tr('上下文占比达到该值时开始压缩')}
-            trailing={(
-              <span className="flex shrink-0 items-center gap-1.5">
-                <NumberField
-                  variant="muted"
-                  value={app.compactionThreshold}
-                  min={MIN_COMPACTION_THRESHOLD}
-                  max={MAX_COMPACTION_THRESHOLD}
-                  onValueChange={(next) =>
-                    app.setCompactionThreshold(next ?? DEFAULT_COMPACTION_THRESHOLD)
-                  }
-                  invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-                    min: MIN_COMPACTION_THRESHOLD,
-                    max: MAX_COMPACTION_THRESHOLD
-                  })}
-                  aria-label={tr('压缩触发阈值')}
-                  className="w-24 font-mono"
-                />
-                <span className="text-xs text-muted-foreground">%</span>
-              </span>
-            )}
-          />
-          <SettingsRow
-            icon={<Layers className="size-3.5" />}
-            title={tr('压缩后目标（窗口占比）')}
-            description={tr('压缩后保留的上下文窗口占比')}
-            trailing={(
-              <span className="flex shrink-0 items-center gap-1.5">
-                <NumberField
-                  variant="muted"
-                  value={app.compactionTarget}
-                  min={MIN_COMPACTION_TARGET}
-                  max={MAX_COMPACTION_TARGET}
-                  onValueChange={(next) =>
-                    app.setCompactionTarget(next ?? DEFAULT_COMPACTION_TARGET)
-                  }
-                  invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-                    min: MIN_COMPACTION_TARGET,
-                    max: MAX_COMPACTION_TARGET
-                  })}
-                  aria-label={tr('压缩后目标（窗口占比）')}
-                  className="w-24 font-mono"
-                />
-                <span className="text-xs text-muted-foreground">%</span>
-              </span>
-            )}
-          />
           <SettingsRow
             icon={<MessageSquareText className="size-3.5" />}
             title={tr('摘要最大输出 token')}
@@ -443,7 +372,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           <SettingsRow
             icon={<Shield className="size-3.5" />}
             title={tr('估算安全余量')}
-            description={tr('预留抵消估算误差的 token 数')}
+            description={tr('仅用于附件兼容压缩路径的尾部预算')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField

@@ -319,10 +319,6 @@ export interface ConversationSlice {
   toolCallConcurrency: number;
   /** 一轮最多跑多少步（工具轮）。随每轮请求带给服务端 */
   maxSteps: number;
-  /** 上下文压缩阈值（窗口百分比，50..95）。随每轮请求带给服务端 */
-  compactionThreshold: number;
-  /** 压缩后上下文目标占窗口比例（20..80）。 */
-  compactionTarget: number;
   /** 摘要生成 token 上限。 */
   compactionMaxOutputTokens: number;
   /** 压缩后估算安全余量。 */
@@ -441,8 +437,6 @@ export interface ConversationSlice {
   setMaxRetries: (value: number) => void;
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
-  setCompactionThreshold: (value: number) => void;
-  setCompactionTarget: (value: number) => void;
   setCompactionMaxOutputTokens: (value: number) => void;
   setCompactionSafetyMargin: (value: number) => void;
   setSubagentIdleTimeoutSec: (value: number) => void;

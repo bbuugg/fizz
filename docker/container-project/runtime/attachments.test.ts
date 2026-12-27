@@ -10,8 +10,14 @@ const start = bundle.indexOf('// packages/agent/src/model-messages.ts')
 // 下一个模块标记就是消息转换模块的结尾（不写死具体文件名，模块顺序会随源码依赖变化）
 const end = start < 0 ? -1 : bundle.indexOf('\n// packages/', start + 1)
 if (start < 0 || end < 0) throw new Error('容器运行时缺少消息转换模块')
+// rolldown 把模块变量收进惰性 init 包装：模型转换模块只引用其它模块的空 init，
+// 这里提供最小运行壳并执行自身 init，仍然执行的是入库 bundle 里的真实转换代码。
+const bundlePrelude = `var __defProp = Object.defineProperty;
+var __esmMin = (fn) => { let done = false, res; return () => { if (!done) { done = true; res = fn(); } return res; }; };
+var init_quote_pointer = () => {}, init_types$1 = () => {}, init_src$2 = () => {}, init_pi_turn_state = () => {}, init_step_context = () => {};
+`
 const conversion = runInNewContext(
-  `${bundle.slice(start, end)}\n;({ attachmentParts, createInlineBudget })`,
+  `${bundlePrelude}${bundle.slice(start, end)}\nif (typeof init_model_messages === 'function') init_model_messages();\n;({ attachmentParts, createInlineBudget })`,
   { Uint8Array, atob, TextEncoder }
 ) as Pick<typeof Conversion, 'attachmentParts' | 'createInlineBudget'>
 

@@ -50,17 +50,11 @@ export const PREF_KEYS = [
   'fizz.web.backgroundHardTimeout',
   /** 模型请求自动重试次数（0..50） */
   'fizz.web.maxRetries',
-  /** 新建内置会话使用的执行引擎。 */
-  'fizz.web.builtinEngine',
   /** 一轮最多跑多少步（1..500） */
   'fizz.web.maxSteps',
   'fizz.web.loopGuard',
   /** 同一批 tool-call 的并发上限（1..16） */
   'fizz.web.toolCallConcurrency',
-  /** 上下文压缩阈值：窗口占用百分比（50..95，默认 80） */
-  'fizz.web.compactionThreshold',
-  /** 压缩后完整上下文目标占窗口比例（20..80，默认 65） */
-  'fizz.web.compactionTarget',
   /** 摘要最大生成 token 数（256..8192，默认 2048） */
   'fizz.web.compactionMaxOutputTokens',
   /** 本地 token 估算安全余量（0..10000，默认 1024） */
@@ -139,15 +133,8 @@ export const PREF_KEYS = [
 export type PrefKey = (typeof PREF_KEYS)[number]
 
 /** 上下文压缩参数的缺省值：设置页、服务端归一化与 agent 运行时共用一份 */
-export const DEFAULT_COMPACTION_THRESHOLD = 80
-export const DEFAULT_COMPACTION_TARGET = 65
 export const DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048
 export const DEFAULT_COMPACTION_SAFETY_MARGIN = 1024
-/** 阈值下限/上限：太低会频繁花一次模型请求去压缩，太高则压缩来不及生效 */
-export const MIN_COMPACTION_THRESHOLD = 50
-export const MAX_COMPACTION_THRESHOLD = 95
-export const MIN_COMPACTION_TARGET = 20
-export const MAX_COMPACTION_TARGET = 80
 export const MIN_COMPACTION_MAX_OUTPUT_TOKENS = 256
 export const MAX_COMPACTION_MAX_OUTPUT_TOKENS = 8192
 export const MIN_COMPACTION_SAFETY_MARGIN = 0
@@ -560,12 +547,9 @@ const CODECS: Record<PrefKey, PrefCodec> = {
     MAX_BACKGROUND_HARD_TIMEOUT_MIN
   ),
   'fizz.web.maxRetries': intInRange(0, 1000),
-  'fizz.web.builtinEngine': oneOf(['native', 'pi']),
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
   'fizz.web.loopGuard': loopGuardCodec,
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
-  'fizz.web.compactionThreshold': intInRange(MIN_COMPACTION_THRESHOLD, MAX_COMPACTION_THRESHOLD),
-  'fizz.web.compactionTarget': intInRange(MIN_COMPACTION_TARGET, MAX_COMPACTION_TARGET),
   'fizz.web.compactionMaxOutputTokens': intInRange(MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': intInRange(MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN),
   'fizz.web.subagentIdleTimeout': intInRange(0, MAX_SUBAGENT_IDLE_TIMEOUT_SEC),
@@ -624,12 +608,9 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.confirmTimeout': '10',
   'fizz.web.backgroundHardTimeout': String(DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN),
   'fizz.web.maxRetries': '2',
-  'fizz.web.builtinEngine': 'native',
   'fizz.web.maxSteps': '80',
   'fizz.web.loopGuard': JSON.stringify(DEFAULT_LOOP_GUARD),
   'fizz.web.toolCallConcurrency': '3',
-  'fizz.web.compactionThreshold': String(DEFAULT_COMPACTION_THRESHOLD),
-  'fizz.web.compactionTarget': String(DEFAULT_COMPACTION_TARGET),
   'fizz.web.compactionMaxOutputTokens': String(DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS),
   'fizz.web.compactionSafetyMargin': String(DEFAULT_COMPACTION_SAFETY_MARGIN),
   'fizz.web.subagentIdleTimeout': String(DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC),

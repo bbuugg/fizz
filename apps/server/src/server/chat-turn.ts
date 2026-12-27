@@ -1070,8 +1070,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       .map((f) => ({ name: f.name, url: f.url, mediaType: f.mediaType }))
 
     return runAgent({
-      builtinEngine: conversation.builtinEngine,
-      piExtensionDir: conversation.builtinEngine === 'pi' ? serverPiExtensionDir() : undefined,
+      piExtensionDir: serverPiExtensionDir(),
       onPiState: state => { piState = state },
       hasPendingSteer: () => run.steerInbox.length > 0,
       loopGuard: prefs.loopGuard,
@@ -1207,8 +1206,6 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       ...(toolCallConcurrency !== undefined ? { toolCallConcurrency } : {}),
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       subagentIdleTimeoutMs: prefs.subagentIdleTimeoutMs,
-      compactionThreshold: prefs.compactionThreshold,
-      compactionTarget: prefs.compactionTarget,
       compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
       compactionSafetyMargin: prefs.compactionSafetyMargin,
       signal: run.controller.signal,

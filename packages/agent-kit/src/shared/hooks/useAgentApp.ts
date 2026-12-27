@@ -507,10 +507,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 一轮最多跑多少步（工具轮）与设置动作 */
     maxSteps: s.maxSteps,
     setMaxSteps: s.setMaxSteps,
-    compactionThreshold: s.compactionThreshold,
-    setCompactionThreshold: s.setCompactionThreshold,
-    compactionTarget: s.compactionTarget,
-    setCompactionTarget: s.setCompactionTarget,
     compactionMaxOutputTokens: s.compactionMaxOutputTokens,
     setCompactionMaxOutputTokens: s.setCompactionMaxOutputTokens,
     compactionSafetyMargin: s.compactionSafetyMargin,

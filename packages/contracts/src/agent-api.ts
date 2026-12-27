@@ -772,7 +772,7 @@ export const API_ROUTES = {
    */
   mcpServerTools: "/api/mcp/servers/:id/tools",
   /**
-   * 上传对话附件（图片 / PDF）：POST /api/uploads
+   * 上传对话附件（图片 / 文档）：POST /api/uploads
    *
    * body `UploadInput`（JSON + base64，**不是 multipart**——desktop 的 IPC 桥 body 只支持
    * 字符串，两端走同一条协议），响应 `UploadResult`。返回的相对 `url` 只作本地预览
@@ -2786,7 +2786,6 @@ export const UPLOAD_EXT_BY_MIME: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/gif": "gif",
-  "application/pdf": "pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "text/plain": "txt",
   "text/markdown": "md",
@@ -2796,7 +2795,7 @@ export const UPLOAD_EXT_BY_MIME: Readonly<Record<string, string>> = {
 
 export const UPLOAD_ALLOWED_MIME: ReadonlySet<string> = new Set(Object.keys(UPLOAD_EXT_BY_MIME));
 export const UPLOAD_IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif";
-export const UPLOAD_DOCUMENT_ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.csv,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv,application/json";
+export const UPLOAD_DOCUMENT_ACCEPT = ".docx,.txt,.md,.markdown,.csv,.json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv,application/json";
 
 /** 浏览器可能不给 MIME，或把 DOCX / CSV 标成 ZIP / Excel；只按已知扩展名兜底。 */
 export function normalizeUploadMediaType(name: string, mediaType: unknown): string | null {
@@ -2812,7 +2811,7 @@ export function normalizeUploadMediaType(name: string, mediaType: unknown): stri
   return isUploadAllowedMime(mime) ? mime : null;
 }
 
-/** 这些文档先提取文字；PDF 仍使用模型原生文件输入。 */
+/** 这些文档先提取文字；图片以外的二进制文件不再接受上传。 */
 export function isTextDocumentMime(mediaType: string): boolean {
   return ["text/plain", "text/markdown", "text/csv", "application/json",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(mediaType);

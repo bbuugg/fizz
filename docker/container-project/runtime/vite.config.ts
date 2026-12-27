@@ -38,7 +38,7 @@ export default defineConfig({
       fileName: () => 'runtime.mjs'
     },
     rollupOptions: {
-      output: { entryFileNames: 'runtime.mjs' },
+      output: { entryFileNames: 'runtime.mjs', codeSplitting: false },
       external: (id) =>
         !id.startsWith('.') &&
         !id.startsWith('/') &&

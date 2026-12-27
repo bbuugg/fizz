@@ -19,7 +19,7 @@
  *
  * ## 子智能体那份
  *
- * 子 run 是独立 `streamText`、不经过插件，所以由父轮把**全部插件工具**通用透传下去
+ * 子 run 是独立 Pi 引擎执行、不经过插件，所以由父轮把**全部插件工具**通用透传下去
  * （见 `@fizz/agent` 的 subagents.ts）—— 两边不会出现两份定义。子智能体提示词不含本段。
  *
  * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），

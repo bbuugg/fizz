@@ -50,7 +50,7 @@ async function handleUpload(
   if (!stat?.isFile()) return jsonError(404, '附件不存在或已被清理')
   const response = mediaResponse(abs, mediaType, stat.size, request.headers.get('range'), request.method)
   response.headers.set('x-content-type-options', 'nosniff')
-  if (!mediaType.startsWith('image/') && mediaType !== 'application/pdf') {
+  if (!mediaType.startsWith('image/')) {
     response.headers.set('content-disposition', `attachment; filename="${name}"`)
   }
   return response

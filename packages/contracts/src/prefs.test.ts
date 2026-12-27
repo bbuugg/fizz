@@ -52,8 +52,11 @@ describe('normalizePrefsPatch（写入口）', () => {
       'fizz.web.maxRetries': '8',
       // 任意 localStorage key 不能借这个接口进 CoreData
       'fizz.web.sidebarWidth': '320',
-      // 已移除的旧压缩选项也不再进入同步偏好
+      // 已移除的旧引擎 / 压缩选项也不再进入同步偏好
       'fizz.web.compactionKeepRecent': '12',
+      'fizz.web.builtinEngine': 'pi',
+      'fizz.web.compactionThreshold': '70',
+      'fizz.web.compactionTarget': '40',
       'fizz.debug.sse': '1'
     })
     expect(patch).toEqual({ 'fizz.web.maxRetries': '8' })
@@ -85,11 +88,9 @@ describe('normalizePrefsPatch（写入口）', () => {
       'fizz.web.backgroundHardTimeout': '525600'
     })
     expect(normalizePrefsPatch({
-      'fizz.web.compactionTarget': '99',
       'fizz.web.compactionMaxOutputTokens': '100',
       'fizz.web.compactionSafetyMargin': '12000'
     })).toEqual({
-      'fizz.web.compactionTarget': '80',
       'fizz.web.compactionMaxOutputTokens': '256',
       'fizz.web.compactionSafetyMargin': '10000'
     })

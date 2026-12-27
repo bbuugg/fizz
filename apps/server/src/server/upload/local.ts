@@ -6,7 +6,7 @@
  * 原始文件名**不参与存储路径**（只进消息历史的 file part 当展示名），扩展名由白名单
  * MIME 反推 —— 契约白名单（isUploadAllowedMime）是第一道闸，这里是第二道。
  *
- * `get()` 是模型附件的读回口：server 统一读取字节，供图片 / PDF 内联或文档文字提取。
+ * `get()` 是模型附件的读回口：server 统一读取字节，供图片内联或文档文字提取。
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
