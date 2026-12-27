@@ -6,12 +6,20 @@ const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf
 
 describe('设置单选弹出层', () => {
   it('公共组件带列表语义与勾选态', () => {
-    const source = read('./ChoicePopover.tsx')
+    const source = read('../../../../ui/src/settings-choice-popover.tsx')
     expect(source).toContain('aria-haspopup="listbox"')
     expect(source).toContain('role="listbox"')
     expect(source).toContain('aria-selected={selected}')
     expect(source).toContain('disabled?: boolean')
     expect(source).toContain('<Check aria-hidden')
+  })
+
+  it.each(['speech-local', 'tts-local'])('%s 模型、下载源和音色复用设置单选行', (plugin) => {
+    const source = read(`../../../../../plugins/${plugin}/src/client/index.tsx`)
+    expect(source.match(/<SettingsChoicePopover/g)).toHaveLength(plugin === 'tts-local' ? 3 : 2)
+    expect(source).not.toContain('SettingsChoiceList')
+    expect(source).toContain('models.select')
+    expect(source).toContain('pendingDelete !== null')
   })
 
   it('外观的明暗与标签样式改用弹出层，外观子页只保留主题清单', () => {

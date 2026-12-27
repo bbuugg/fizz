@@ -12,6 +12,7 @@ import {
   DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
   MAX_PLUGIN_RPC_TIMEOUT_SEC
 } from '@fizz/contracts'
+import { PluginSettingsPanels } from '@fizz/agent-kit/features/plugins/PluginSettingsPanels'
 import { PluginsPanel } from '@fizz/agent-kit/shared/components/PluginsPanel'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -36,6 +37,9 @@ export function PluginsTab({
       <PluginsPanel
         app={app}
         inlineSettings
+        settingsPanels={subpage === 'plugin' && pluginId && (
+          <PluginSettingsPanels app={app} pluginId={pluginId} />
+        )}
         route={{ pluginId, section: pluginSection }}
         onOpenPlugin={(plugin) =>
           nav.openSubpage('plugin', { title: plugin.name, params: { pluginId: plugin.id } })

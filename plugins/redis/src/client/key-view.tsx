@@ -7,6 +7,7 @@ import {
 import { Spinner } from '@fizz/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Icon, StatusDot, messageOf } from './shared'
+import { ConnectionsView } from './connections-view'
 import { DataMode } from './key-data'
 import { InfoMode } from './key-info'
 import { CliMode } from './key-cli'
@@ -15,8 +16,21 @@ import { CliMode } from './key-cli'
   // 主视图：一个连接一页
   // -------------------------------------------------------------------------
 
-export function Pane({ rpc, notify, params, t }) {
-    const connId = params && params.conn ? String(params.conn) : ''
+export function Pane({ rpc, notify, params, openView, t }) {
+    if (!params?.conn) {
+      return (
+        <div className="flex h-full min-h-0 flex-col items-center justify-center p-4">
+          <section className="flex min-h-0 w-full max-w-sm flex-col gap-3">
+            <h2 className="text-center text-base font-semibold text-foreground">{t("打开连接")}</h2>
+            <ConnectionsView rpc={rpc} notify={notify} openView={openView} t={t} picker />
+          </section>
+        </div>
+      )
+    }
+    return <ConnectedPane key={params.conn} connId={String(params.conn)} rpc={rpc} notify={notify} t={t} />
+  }
+
+function ConnectedPane({ rpc, notify, connId, t }) {
     const [conn, setConn] = React.useState(null)
     const [error, setError] = React.useState('')
     const [mode, setMode] = React.useState('data')
@@ -24,7 +38,6 @@ export function Pane({ rpc, notify, params, t }) {
     const [nonce, setNonce] = React.useState(0)
 
     const load = React.useCallback(async () => {
-      if (!connId) return
       try {
         const view = await rpc('conns.get', { id: connId })
         setConn(view)
@@ -48,9 +61,6 @@ export function Pane({ rpc, notify, params, t }) {
       }
     }
 
-    if (!connId) {
-      return <div className="p-3 text-xs text-muted-foreground">{t("这条标签页没有带连接参数。")}</div>
-    }
     if (error) {
       return (
         <div className="flex flex-col items-start gap-2 p-3">

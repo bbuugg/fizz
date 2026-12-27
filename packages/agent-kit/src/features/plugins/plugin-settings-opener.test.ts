@@ -43,6 +43,7 @@ describe('plugin-settings-opener', () => {
       plugins: [
         { id: 'with-settings', name: 'Meet', manifest: { settings: [] } },
         { id: 'fallback-manifest', name: 'Fallback', manifest: { settings: [{ id: 'a' }] } },
+        { id: 'custom', name: 'Custom', manifest: { client: { surfaces: [{ placement: 'settings' }] } } },
         { id: 'none', name: 'None', manifest: { settings: [] } }
       ],
       ui: { 'with-settings': { settings: [{ id: 'x' }] }, none: { settings: [] } }
@@ -51,6 +52,7 @@ describe('plugin-settings-opener', () => {
 
     const a = await fetchPluginSettingsEntryMeta(api, 'with-settings')
     const b = await fetchPluginSettingsEntryMeta(api, 'fallback-manifest')
+    expect((await fetchPluginSettingsEntryMeta(api, 'custom'))?.hasSettings).toBe(true)
     const c = await fetchPluginSettingsEntryMeta(api, 'none')
     const missing = await fetchPluginSettingsEntryMeta(api, 'missing')
     expect(a?.hasSettings).toBe(true)

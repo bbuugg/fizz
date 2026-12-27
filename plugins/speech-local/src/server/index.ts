@@ -123,7 +123,7 @@ async function downloadFile(
     if (signal.aborted) throw new Error(tr('模型下载已取消'))
     const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause
     const detail = cause?.code || cause?.message
-    throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「本地语音模型」页面切换下载源', { error: error instanceof Error ? error.message : String(error), detail: detail ? `（${detail}）` : '' }))
+    throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「设置 → 插件 → 本地语音识别」切换下载源', { error: error instanceof Error ? error.message : String(error), detail: detail ? `（${detail}）` : '' }))
   }
   if (!response.ok || !response.body) throw new Error(tr('模型下载失败（HTTP {status}）', { status: response.status }))
   const handle = await open(part, 'w')
@@ -194,7 +194,7 @@ export default {
   name: '本地语音识别',
   apply(ctx: PluginContext, config?: Config) {
     if (ctx.has?.('i18n')) ctx.i18n.provide(messages)
-    // 模型与下载源统一在「本地语音模型」页面管理（RPC + 插件存储），不再声明插件设置项。
+    // 模型与下载源由插件设置面板管理（RPC + 插件存储）。
     ctx.inject(['speech', 'rpc', 'storage', 'stream'], (c) => {
       const tr: Translate = ctx.has?.('i18n') ? (key, vars) => ctx.i18n.t(key, vars) : (key, vars) => {
         const template = messages.zh[key] ?? key
@@ -374,7 +374,7 @@ export default {
         configured: supported && !!selected && installed(selected),
         missingReason: !supported
           ? unsupportedMessage(tr)
-          : selected ? tr('请在「本地语音模型」页面下载 {name}', { name: selected.name }) : tr('请先下载并选择本地模型'),
+          : selected ? tr('请在「设置 → 插件 → 本地语音识别」下载 {name}', { name: selected.name }) : tr('请先下载并选择本地模型'),
         test: async () => {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()

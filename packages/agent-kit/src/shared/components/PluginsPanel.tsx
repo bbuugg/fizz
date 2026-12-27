@@ -1390,6 +1390,7 @@ export function PluginsPanel({
   app,
   className,
   inlineSettings = false,
+  settingsPanels,
   onBusyChange,
   onDetailChange,
   route,
@@ -1401,6 +1402,8 @@ export function PluginsPanel({
   className?: string
   /** 项目设置内用原地配置页，不叠加插件配置弹窗；全局设置保留原行为。 */
   inlineSettings?: boolean
+  /** 由设置宿主挂载插件自定义面，避免表单与 PluginClientSurface 循环依赖。 */
+  settingsPanels?: React.ReactNode
   onBusyChange?: (busy: boolean) => void
   /** 进入 / 退出插件详情页（宿主可据此收起列表页底部内容） */
   onDetailChange?: (open: boolean) => void
@@ -2453,6 +2456,7 @@ export function PluginsPanel({
 
         <SpeechProviderTest api={api} pluginId={configPlugin.id} />
         <TtsProviderTest api={api} pluginId={configPlugin.id} />
+        {configPlugin.enabled && settingsPanels}
 
         {configSections.length > 0 && (
           <SettingsGroup title={tr('设置')} footer={tr('每个分组独立一页，避免一屏塞满所有表单项。')}>

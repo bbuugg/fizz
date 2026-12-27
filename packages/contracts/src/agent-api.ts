@@ -3004,8 +3004,8 @@ export interface PluginSurfaceView {
   /** 面 id（插件内部唯一） */
   id: string;
   title: string;
-  /** 面放在哪：主区域标签页（缺省）/ 活动栏侧边栏 / 会话右侧 SidePanel 标签 / 输入框上方槽位 */
-  placement?: "tab" | "sidebar" | "sidePanel" | "composer";
+  /** 面放在哪：主区域标签页（缺省）/ 活动栏侧边栏 / 会话右侧 SidePanel 标签 / 输入框上方槽位 / 插件设置详情 */
+  placement?: "tab" | "sidebar" | "sidePanel" | "composer" | "settings";
   /** 插件声明的活动栏入口（每个面都带同一份，前端按 pluginId 去重） */
   pluginActivity?: {
     id: string;

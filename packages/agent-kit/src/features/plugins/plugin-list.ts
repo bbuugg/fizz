@@ -65,7 +65,7 @@ export function pluginListOf(
   const groups = new Map<string, PluginSurfaceView[]>()
   // `sidebar` / `sidePanel` / `composer` 面都不是主区域默认页，不出现在「插件」列表里
   for (const surface of surfaces) {
-    if (surface.placement === 'sidebar' || surface.placement === 'sidePanel' || surface.placement === 'composer') continue
+    if (surface.placement && surface.placement !== 'tab') continue
     const list = groups.get(surface.pluginId)
     if (list) list.push(surface)
     else groups.set(surface.pluginId, [surface])
@@ -139,7 +139,7 @@ export function mobilePluginListOf(
       ? list.find((s) => s.id === activitySurfaceId)
       : undefined
     const sidebarSurfaces = list.filter((s) => s.placement === 'sidebar')
-    const tabSurfaces = list.filter((s) => s.placement !== 'sidebar' && s.placement !== 'sidePanel' && s.placement !== 'composer')
+    const tabSurfaces = list.filter((s) => !s.placement || s.placement === 'tab')
     const target =
       byActivity ??
       lowest(sidebarSurfaces, 'view') ??

@@ -143,6 +143,8 @@ describe('清单静态文案多语言', () => {
 describe('placement: sidePanel 列表过滤', () => {
   it('桌面与手机列表都不把 sidePanel 面选作默认主区域入口；纯 sidePanel 插件不出现在主列表', () => {
     const list = [
+      surface({ pluginId: 'only-settings', kind: 'view', id: 'models', placement: 'settings', order: 0 }),
+      surface({ pluginId: 'mixed', kind: 'view', id: 'settings', placement: 'settings', order: 0 }),
       surface({ pluginId: 'only-side', kind: 'view', id: 'only', placement: 'sidePanel', order: 0 }),
       surface({ pluginId: 'mixed', kind: 'view', id: 'side', placement: 'sidePanel', order: 0 }),
       surface({ pluginId: 'mixed', kind: 'view', id: 'main', placement: 'tab', order: 20 })

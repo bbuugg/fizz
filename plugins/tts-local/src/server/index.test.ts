@@ -1,4 +1,4 @@
-/** 防回归：本地合成只经 tts provider 契约注册，模型与下载源只在插件页面管理且默认不随包安装。 */
+/** 防回归：本地合成只经 tts provider 契约注册，模型与下载源只在插件设置面板管理且默认不随包安装。 */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -208,7 +208,7 @@ describe('tts-local plugin contract', () => {
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
     expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
     expect(manifest.runtime).toBe('process')
-    expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', title: '本地合成模型', order: 0 }])
+    expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', placement: 'settings', title: '本地合成模型', order: 0 }])
     expect(manifest.settings.map((item: any) => item.id)).toEqual(['rate'])
     expect(manifest.settings[0]).toMatchObject({ type: 'number', default: 0, min: -50, max: 100, integer: true })
     expect(readFileSync(new URL('../../client.js', import.meta.url), 'utf8')).toContain('__FIZZ_PLUGIN__("tts-local"')

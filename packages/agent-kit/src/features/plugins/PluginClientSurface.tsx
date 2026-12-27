@@ -52,6 +52,7 @@ import type { PluginSettingValue } from '@fizz/plugin'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Spinner } from '@fizz/ui/spinner'
+import { openPluginSettingsPage } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import { PluginSettingsForm } from '@fizz/agent-kit/shared/components/PluginsPanel'
 import { openConversationTab } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import {
@@ -349,6 +350,10 @@ export function PluginClientSurface({
             targetSurface.title
           )
         : ''
+      if (targetSurface?.placement === 'settings') {
+        openPluginSettingsPage(pluginId, localizePluginText(targetSurface.pluginI18n, language, 'name', targetSurface.pluginName))
+        return
+      }
       if (targetSurface?.placement === 'sidePanel') {
         const sideLabel = req.label?.trim() || localizedTitle || tr('插件')
         const opened = openPluginSidePanelViaBridge({
@@ -492,7 +497,14 @@ export function PluginClientSurface({
     [appContext]
   )
 
-  const openPluginSettings = useCallback(() => setSettingsOpen(true), [])
+  const openPluginSettings = useCallback(() => {
+    const panel = getPluginSurfaces().find((s) => s.pluginId === pluginId && s.placement === 'settings')
+    if (panel) {
+      openPluginSettingsPage(pluginId, localizePluginText(panel.pluginI18n, language, 'name', panel.pluginName))
+    } else {
+      setSettingsOpen(true)
+    }
+  }, [pluginId, language])
 
   /** 更新当前标签图标（走标签装饰登记表；没有标签 key 的侧栏面 / 视图栈页为空操作） */
   const setTabIcon = useCallback(

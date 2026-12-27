@@ -92,7 +92,7 @@ export const en = {
   "还没有连接。": "No connections yet.",
   "这个类型的值不支持预览。": "Preview is not supported for this value type.",
   "这个面还没实现：{surfaceId}": "This surface is not implemented: {surfaceId}",
-  "这条标签页没有带连接参数。": "This tab has no connection parameters.",
+  "打开连接": "Open connection",
   "连接": "Connection",
   "连接中…": "Connecting…",
   "连接已关闭": "Connection closed",

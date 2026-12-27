@@ -84,7 +84,8 @@ function fetchPluginSettingsMeta(api: AgentApi): Promise<MetaCache> {
         const settings = data.ui?.[plugin.id]?.settings ?? plugin.manifest?.settings ?? []
         map.set(plugin.id, {
           pluginId: plugin.id,
-          hasSettings: Array.isArray(settings) && settings.length > 0,
+          hasSettings: (Array.isArray(settings) && settings.length > 0) ||
+            !!plugin.manifest?.client?.surfaces?.some((surface) => surface.placement === 'settings'),
           name: plugin.name,
           ...(plugin.manifest?.i18n ? { i18n: plugin.manifest.i18n } : {})
         })

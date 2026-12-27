@@ -12,7 +12,7 @@ import { Spinner } from '@fizz/ui/spinner'
 import { Database, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import redisIcon from '../../icon.svg'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { HEADER_ICON, ROW_ACTION, messageOf } from './shared'
+import { messageOf } from './shared'
 import { ConnDialog } from './conn-dialog'
 
   // -------------------------------------------------------------------------
@@ -34,7 +34,7 @@ import { ConnDialog } from './conn-dialog'
   const ROW_ACTION =
     'rounded p-0.5 text-muted-foreground transition-[background-color,color,opacity] hover:bg-foreground/10 [@media(hover:none)]:p-1.5'
 
-export function ConnectionsView({ rpc, notify, openView, t }) {
+export function ConnectionsView({ rpc, notify, openView, t, picker = false }) {
     const [conns, setConns] = React.useState(null)
     const [error, setError] = React.useState('')
     const [query, setQuery] = React.useState('')
@@ -98,12 +98,12 @@ export function ConnectionsView({ rpc, notify, openView, t }) {
     }
 
     return (
-      <div className="flex h-full min-h-0 flex-col">
+      <div className={cn('flex min-h-0 flex-col', !picker && 'h-full')}>
         {/*
           与主机侧栏同构：横向只有这一层 `px-2`（8px），头部和列表都装在里面 ——
           搜索框底色从 8px 起，行自带 `px-2`，图标与文字落在 16px 基准。
         */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto no-scrollbar px-2 pb-2">
+        <div className={cn('flex min-h-0 flex-col px-2 pb-2', !picker && 'flex-1 overflow-auto no-scrollbar')}>
           <div className="mb-1 flex h-9 shrink-0 items-center gap-1.5">
             <div className="min-w-0 flex-1">
               <SearchField size="xs" className="px-0 py-0">
@@ -151,6 +151,20 @@ export function ConnectionsView({ rpc, notify, openView, t }) {
                   <Plus className="size-3.5" />{' '}{t("新增一个")}{' '}</Button>
               ) : null}
             </div>
+          ) : picker ? (
+            <ul className="flex min-h-0 max-h-80 flex-col gap-1 overflow-y-auto">
+              {visible.map((conn) => (
+                <li key={conn.id}>
+                  <Button type="button" variant="ghost" className="h-auto w-full justify-start gap-3 px-3 py-2 text-left" onClick={() => openConn(conn)}>
+                    <img src={redisIcon} alt="" className="size-5 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-foreground">{conn.name}</span>
+                      <span className="block truncate text-xs font-normal text-muted-foreground">{conn.host}:{conn.port} · db{conn.db}</span>
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
           ) : (
             <ul className="flex flex-col gap-0.5">
               {visible.map((conn) => {

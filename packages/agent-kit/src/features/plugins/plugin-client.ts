@@ -197,7 +197,7 @@ export interface PluginClientRenderContext {
   saveFile: (defaultName: string, data: Uint8Array) => Promise<string | null>
   /** 请宿主打开一条会话（自动切到所属工作区并落到对话标签） */
   openConversation: (conversationId: string, workspaceId?: string) => void
-  /** 弹出当前插件自身的设置表单（由宿主渲染 `plugin.json` 的 `settings`） */
+  /** 打开当前插件的设置：有自定义设置面时进入详情页，否则弹出静态表单。 */
   openPluginSettings: () => void
 }
 

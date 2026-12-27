@@ -28,6 +28,7 @@
       {
         "kind": "view",
         "id": "models",
+        "placement": "settings",
         "title": "本地合成模型",
         "order": 0
       }

@@ -1,4 +1,4 @@
-/** 防回归：本地识别只经 speech provider 契约注册，模型与下载源只在插件页面管理且默认不随包安装。 */
+/** 防回归：本地识别只经 speech provider 契约注册，模型与下载源只在插件设置面板管理且默认不随包安装。 */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -156,6 +156,6 @@ describe('speech-local plugin contract', () => {
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
     expect(manifest.dependencies['transcribe-cpp']).toBe('0.5.2')
     expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
-    expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', title: '本地语音模型', order: 0 }])
+    expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', placement: 'settings', title: '本地语音模型', order: 0 }])
   })
 })

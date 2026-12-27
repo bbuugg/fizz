@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const source = readFileSync(new URL('./VoiceTab.tsx', import.meta.url), 'utf8')
-const choicePopover = readFileSync(new URL('./ChoicePopover.tsx', import.meta.url), 'utf8')
+const choicePopover = readFileSync(new URL('../../../../ui/src/settings-choice-popover.tsx', import.meta.url), 'utf8')
 
 describe('语音设置的单选弹出层', () => {
   it('识别服务与识别语言使用带勾选的弹出菜单', () => {

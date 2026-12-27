@@ -18,6 +18,7 @@
       {
         "kind": "view",
         "id": "models",
+        "placement": "settings",
         "title": "本地语音模型",
         "order": 0
       }

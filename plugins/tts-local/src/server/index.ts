@@ -174,7 +174,7 @@ async function downloadFile(
     if (signal.aborted) throw new Error(tr('模型下载已取消'))
     const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause
     const detail = cause?.code || cause?.message
-    throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「本地合成模型」页面切换下载源', {
+    throw new Error(tr('模型下载请求失败：{error}{detail}。请检查网络，或在「设置 → 插件 → 本地语音合成」切换下载源', {
       error: error instanceof Error ? error.message : String(error),
       detail: detail ? `（${detail}）` : ''
     }))
@@ -252,7 +252,7 @@ export default {
   name: '本地语音合成',
   apply(ctx: PluginContext, config?: Config) {
     if (ctx.has?.('i18n')) ctx.i18n.provide(messages)
-    // 模型、音色与下载源统一在「本地合成模型」页面管理（RPC + 插件存储）；语速在插件设置里。
+    // 模型、音色与下载源由插件设置面板管理（RPC + 插件存储）；语速使用静态设置项。
     ctx.inject(['tts', 'rpc', 'storage', 'stream'], (c) => {
       const tr: Translate = ctx.has?.('i18n') ? (key, vars) => ctx.i18n.t(key, vars) : (key, vars) => {
         const template = (messages.zh as Record<string, string>)[key] ?? key
@@ -427,7 +427,7 @@ export default {
         configured: supported && !!selected && installed(selected),
         missingReason: !supported
           ? unsupportedMessage(tr)
-          : selected ? tr('请在「本地合成模型」页面下载 {name}', { name: tr(selected.name) }) : tr('请先下载并选择本地模型'),
+          : selected ? tr('请在「设置 → 插件 → 本地语音合成」下载 {name}', { name: tr(selected.name) }) : tr('请先下载并选择本地模型'),
         test: async (host: TtsHostContext) => {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()
