@@ -548,6 +548,7 @@ export const CHAT: Record<string, string> = {
   '工具执行失败': 'Tool failed',
   '正在思考…': 'Thinking…',
   '正在压缩上下文…': 'Compacting context…',
+  '请先在内置 Agent 会话中发送消息，再压缩上下文': 'Send a message in a built-in agent conversation before compacting context.',
   '压缩上下文': 'Compact context manually',
   '上下文压缩': 'Context compaction',
   '达到窗口占用阈值时自动把较早历史压成摘要；摘要像思考一样显示在消息里，刷新不丢': 'When context usage hits the threshold, older history is compressed into a summary; it appears in the message like thinking and survives refresh',

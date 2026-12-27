@@ -40,9 +40,9 @@ describe('static plugin settings', () => {
   // 命令入口必须与模块开关同源，设置页未保存时也要按 manifest 默认值工作。
   it('按 boolean 设置默认值和覆盖值过滤命令，同时保留无开关命令', async () => {
     const { manifest } = await readPluginManifest(resolve('plugins/agent-enhancements'))
-    expect(enabledPluginCommands(manifest).map(command => command.name)).toEqual(['git-commit'])
+    expect(enabledPluginCommands(manifest).map(command => command.name)).toEqual(['compact', 'git-commit'])
     expect(enabledPluginCommands(manifest, { 'slash-commands.enabled': false })).toEqual([])
-    expect(enabledPluginCommands(manifest, { 'slash-commands.enabled': true }).map(command => command.name)).toEqual(['git-commit'])
+    expect(enabledPluginCommands(manifest, { 'slash-commands.enabled': true }).map(command => command.name)).toEqual(['compact', 'git-commit'])
     const unrestricted = { name: 'free', title: 'Free', description: 'Always available' }
     expect(enabledPluginCommands({ ...manifest, client: { ...manifest.client!, commands: [unrestricted, ...manifest.client!.commands!] } }, { 'slash-commands.enabled': false })).toEqual([unrestricted])
   })

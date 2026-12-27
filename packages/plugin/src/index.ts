@@ -76,6 +76,11 @@ export type {
 } from './services/tts'
 export { HOOKS, HooksService, hookValue } from './hooks'
 export type {
+  CompactTriggerInput,
+  CompactTriggerListener,
+  CompactHookInput,
+  CompactHookResult,
+  CompactHookListener,
   ConversationConfirmListener,
   ConversationConfirmPayload,
   ConversationConfirmResolvedListener,

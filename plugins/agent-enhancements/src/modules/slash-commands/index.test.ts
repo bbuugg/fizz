@@ -4,6 +4,15 @@ import { createAppContext, RpcService, WorkspaceService } from '@fizz/plugin'
 import plugin, { GIT_COMMIT_PROMPT } from './index'
 
 describe('slash-commands plugin', () => {
+  it('compact 只请求宿主动作，不向模型发送斜线命令', async () => {
+    const ctx = createAppContext()
+    const rpc = new RpcService(ctx)
+    ctx.set('rpc', rpc)
+    await ctx.plugin(plugin).ready
+    expect(await rpc.invoke('compact', {})).toEqual({ action: 'compactConversation' })
+    await ctx.dispose()
+  })
+
   it('returns the git commit prompt for the commit command', async () => {
     const ctx = createAppContext()
     const rpc = new RpcService(ctx)

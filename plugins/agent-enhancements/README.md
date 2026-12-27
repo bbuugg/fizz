@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 工具意图 | 开 | 为工具参数补充执行意图，实时显示工具卡标题 |
 | 时间感知 | 开 | 报告步骤与工具的墙钟耗时，仅临近上限时提醒预算 |
-| 快捷命令 | 开 | 提供 `/git-commit`；关闭后同时隐藏入口并停止注册 RPC |
+| 快捷命令 | 开 | 提供 `/git-commit`、`/compact`（原生和 Pi 引擎共用手动压缩，不发送命令文本）；关闭后同时隐藏入口并停止注册 RPC |
 | 待办清单 | 开 | 提供 Agent 的 `todowrite` 工具及计划卡，不是独立待办应用 `todo` |
 | RTK 命令重写 | 关 | 配置 RTK 可执行路径和重写超时后启用 |
 | MCP 工具渐进加载 | 开 | 达到工具数量阈值后，通过 `tool_search` / `tool_call` 按需发现调用 |
@@ -29,6 +29,27 @@
 ## 旧插件
 
 这是新的插件 ID `agent-enhancements`，不兼容、读取或迁移原七个插件的设置和数据。插件库不再提供原七个独立入口。若用户目录已安装原插件，请先禁用或卸载旧插件，再启用本插件，避免重复注册；不会自动删除用户目录里的旧插件。
+
+## 上下文压缩（原生 / Pi）
+
+`/compact` 和上下文圆环的手动压缩使用同一入口。命令不新建会话、不作为用户消息发送；需要已有对话和可安全切分的历史。关闭快捷命令不影响圆环和自动压缩。
+
+宿主提供两个异步 waterfall，独立于快捷命令插件。其他插件可以在 `apply(ctx)` 中注册：
+
+```ts
+ctx.inject(['hooks'], c => {
+  c.hooks.on('context:should-compact', async (info, next) =>
+    info.phase === 'step' && info.usedTokens > info.contextWindow * 0.7 ? true : next())
+  c.hooks.on('context:compact', async (info, next) => {
+    if (info.reason !== 'manual') return next()
+    const result = await next()
+    return { ...result, instructions: [result.instructions, '保留待办和已验证的测试结果。'].filter(Boolean).join('\n') }
+  })
+})
+```
+
+- `context:should-compact`：未达自动阈值时在轮前和步骤边界询问，每轮至多提前触发一次。不能阻止正常阈值压缩。
+- `context:compact`：安全切分后收到 `engine`、`conversationId`（如有）、`reason`（`manual` / `threshold` / `plugin`）、`history`（待摘要前缀文本，不可信）、`hasAttachments`、`beforeTokens`、`maxOutputTokens`。返回 `{ summary }` 可直接提供摘要；有附件、摘要为空或超限时仍由宿主模型处理。`next()` 返回下游决定，缺省 `{}`，不在钩子超时内等待模型。钩子遵循宿主 5 秒时限，不能更改保留尾部和落盘锚点。
 
 ## 开发
 

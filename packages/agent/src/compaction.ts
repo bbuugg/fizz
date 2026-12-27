@@ -28,6 +28,7 @@ import {
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
   DEFAULT_COMPACTION_SAFETY_MARGIN
 } from '@fizz/contracts'
+import { HOOKS, type CompactHookInput, type CompactHookResult, type HooksService } from '@fizz/plugin'
 import { estimateMessagesTokens } from './context'
 import { toolOutputContent, toolOutputFiles, toolOutputText } from './tool-output'
 import { compactionSummaryMessage, isConversationUserMessage } from './model-messages'
@@ -94,6 +95,7 @@ export interface CompactResult {
 
 export interface CompactOptions {
   model: LanguageModel
+  plugin?: Pick<CompactHookInput, 'engine' | 'conversationId' | 'reason'> & { hooks: HooksService }
   /** 即将发出去的完整消息数组 */
   messages: ModelMessage[]
   /** 与 messages 中真实用户消息同序的 id（不含压缩摘要、系统预算提醒）。 */
@@ -436,38 +438,46 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
   const beforeTokens = estimateMessagesTokens(opts.messages)
   const compactText = historyToCompactText(head)
   const compactContent = historyToCompactContent(head)
-  if (!compactText.trim() && !compactContent.some((part) => part.type === 'file')) {
+  const hasAttachments = compactContent.some((part) => part.type === 'file')
+  if (!compactText.trim() && !hasAttachments) {
     return undefined
   }
   // 到这里才确定「真的要压」：前面每一种不压都不该让界面先亮一个空的压缩块
   opts.onStart?.(beforeTokens)
 
-  let text = ''
-  try {
-    const result = streamText({
-      model: opts.model,
-      system: COMPACT_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: 'Summarize the following history according to the system instructions.' },
-            ...compactContent
-          ]
-        }
-      ],
-      maxOutputTokens,
-      ...(opts.signal ? { abortSignal: opts.signal } : {})
-    })
-    for await (const delta of result.textStream) {
-      if (!delta) continue
-      text += delta
-      opts.onDelta(delta, beforeTokens)
+  let decision: CompactHookResult | undefined
+  if (opts.plugin) {
+    const { hooks, ...scope } = opts.plugin
+    const input: CompactHookInput = { ...scope, history: compactText, maxOutputTokens, beforeTokens, hasAttachments }
+    decision = await hooks.waterfallAsync<CompactHookResult>(HOOKS.contextCompact, [input], () => ({}))
+  }
+  if (opts.signal?.aborted) return undefined
+  const extra = typeof decision?.instructions === 'string' ? decision.instructions.trim().slice(0, 4096) : ''
+  // 文本插件看不到附件字节，不得用纯文本摘要替换多模态请求。
+  let text = !hasAttachments && typeof decision?.summary === 'string' ? decision.summary.trim() : ''
+  if (text && estimateMessagesTokens([{ role: 'user', content: text }]) <= maxOutputTokens) {
+    opts.onDelta(text, beforeTokens)
+  } else {
+    text = ''
+    try {
+      const system = extra ? `${COMPACT_SYSTEM_PROMPT}\n\n${extra}` : COMPACT_SYSTEM_PROMPT
+      const messages: ModelMessage[] = [{ role: 'user', content: [
+        { type: 'text', text: 'Summarize the following history according to the system instructions.' },
+        ...compactContent
+      ] }]
+      const append = (delta: string) => {
+        if (!delta) return
+        text += delta
+        opts.onDelta(delta, beforeTokens)
+      }
+      const result = streamText({ model: opts.model, system, messages, maxOutputTokens,
+        ...(opts.signal ? { abortSignal: opts.signal } : {}) })
+      for await (const delta of result.textStream) append(delta)
+      // textStream 结束不代表请求成功（长度截断 / 内容过滤 / 流内 error）。
+      if (opts.signal?.aborted || await result.finishReason !== 'stop') return undefined
+    } catch {
+      return undefined
     }
-    // SDK 的 textStream 结束不代表请求成功（长度截断 / 内容过滤 / 流内 error）。
-    if (opts.signal?.aborted || await result.finishReason !== 'stop') return undefined
-  } catch {
-    return undefined
   }
 
   if (!text.trim()) return undefined

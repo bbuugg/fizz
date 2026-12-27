@@ -19,6 +19,27 @@ function fixture() {
 }
 
 describe('插件命令使用已持久化的会话', () => {
+  it('压缩动作只调用当前标签绑定的压缩入口，不把命令作为消息发送', async () => {
+    const { ctx, app } = fixture()
+    const compactConversation = vi.fn(async () => {})
+    Object.assign(app, {
+      activeConversationId: 'session-a', compactConversation,
+      api: { pluginRpc: async () => ({ ok: true, data: { action: 'compactConversation', conversationId: 'other' } }) }
+    })
+    expect(await runPluginCommand(ctx, '', { ...command, createConversation: false })).toBe(true)
+    expect(compactConversation).toHaveBeenCalledWith()
+    expect(app.send).not.toHaveBeenCalled()
+    expect(app.sendToConversation).not.toHaveBeenCalled()
+  })
+
+  it('草稿压缩不创建空会话', async () => {
+    const { ctx, app } = fixture()
+    Object.assign(app, { api: { pluginRpc: async () => ({ ok: true, data: { action: 'compactConversation' } }) } })
+    expect(await runPluginCommand(ctx, '', { ...command, createConversation: false })).toBe(false)
+    expect(app.ensurePersisted).not.toHaveBeenCalled()
+    expect(app.setError).toHaveBeenCalledOnce()
+  })
+
   it('RPC 及后续消息都指向原会话，不使用创建前的发送回调', async () => {
     const { app, ctx, reveal } = fixture()
     expect(await runPluginCommand(ctx, '问题', command)).toBe(true)

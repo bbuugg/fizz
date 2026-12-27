@@ -11,6 +11,10 @@
  * 和整套帧合批。这里不注册 chat run（没有插话 / 审批 / 续跑语义），断线即停。
  */
 import { randomUUID } from 'node:crypto'
+import { createAppContext, HOOKS, HooksService, withPluginCallContext } from '@fizz/plugin'
+import { getLanguage } from '@fizz/i18n'
+import { discoverChatPlugins } from '@/lib/server/plugin-roots'
+import { getPluginRuntime } from '@/lib/server/plugin-runtime'
 import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
 import {
   compactContext,
@@ -68,13 +72,39 @@ export async function POST(request: Request) {
     const send = (frame: ChatStreamFrame): Promise<void> =>
       writer.write({ event: frame.type, data: JSON.stringify(frame) })
 
+    const ctx = createAppContext()
+    const hooks = new HooksService(ctx)
     try {
+      // 手动压缩没有 turn context。只投影摘要钩子，不装配工具、提示词或其他工作区的服务。
+      const workspace = domain.getWorkspace(conversation.workspaceId)
+      if (workspace && !workspace.container) {
+        const descriptors = await discoverChatPlugins({ remote: !!workspace.remote }).catch(error => {
+          console.warn('[compact] 插件发现失败，使用默认压缩', error)
+          return []
+        })
+        for (const descriptor of descriptors) {
+          try {
+            const runtime = await getPluginRuntime(descriptor)
+            for (const entry of runtime.hooks.entries()) {
+              if (entry.name === HOOKS.contextCompact) hooks.on(entry.name, entry.listener)
+            }
+          } catch (error) {
+            console.warn(`[compact] 跳过插件 ${descriptor.id}`, error)
+          }
+        }
+      }
       const groups = await toModelMessageGroups(conversation.messages)
       const messages = groups.flat()
       const prefs = agentPrefs()
       /** 摘要块已经立出来了（空首帧已发）：之后失败要用 compaction-abort 把它撤掉 */
       let started = false
-      const result = await compactContext({
+      let reported = false
+      const result = await withPluginCallContext({
+        language: getLanguage() === 'en' ? 'en' : 'zh',
+        ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
+      }, () => compactContext({
+        plugin: { hooks, reason: 'manual', engine: 'native', conversationId: conversation.id },
+        signal: request.signal,
         model: resolveModel(withModelApiStyle(modelConfig)) as never,
         messages,
         // 复用最近一次记录的 base 估算，确保尾部选择与完整上下文校验口径一致
@@ -112,10 +142,12 @@ export async function POST(request: Request) {
           })
         },
         onFailure: (message) => {
+          reported = true
           void send({ type: 'event', requestId, event: { type: 'error', message } })
         }
-      })
+      }))
       if (!result) {
+        if (!reported) await send({ type: 'event', requestId, event: { type: 'error', message: getLanguage() === 'en' ? 'Unable to compact context. The original history was preserved.' : '未能压缩上下文，已保留原始历史。' } })
         if (started) await send({ type: 'event', requestId, event: { type: 'compaction-abort' } })
         await send({ type: 'end', requestId, finishReason: 'error' })
         return
@@ -166,6 +198,8 @@ export async function POST(request: Request) {
       await send({ type: 'end', requestId, finishReason: 'done' })
     } catch {
       await send({ type: 'end', requestId, finishReason: 'error' })
+    } finally {
+      await ctx.dispose()
     }
   })
 }

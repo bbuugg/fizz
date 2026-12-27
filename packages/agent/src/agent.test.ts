@@ -86,6 +86,31 @@ describe('runAgent 的失败提示', () => {
     streamText.mockReset()
   })
 
+  it('阈值以下允许插件提前压缩，摘要只替换安全前缀，保留宿主锚点', async () => {
+    const events: AgentStreamEvent[] = []
+    const compact = vi.fn(() => ({ summary: '摘要：已确认需求' }))
+    streamText.mockReturnValue(fakeStream([{ type: 'text-delta', text: '完成' }, { type: 'finish', finishReason: 'stop' }]))
+    await runAgent({
+      ...baseOptions(event => events.push(event)),
+      assemble: () => ({ instructions: 'SYS', plugins: [{ plugin(ctx) {
+        ctx.hooks.on('context:should-compact', async () => true)
+        ctx.hooks.on('context:compact', compact)
+      } }] }),
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '历史需求' }] },
+        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '当前任务' }] }
+      ]
+    })
+    expect(compact).toHaveBeenCalledWith(expect.objectContaining({ reason: 'plugin', engine: 'native',
+      history: expect.stringContaining('历史需求') }), expect.any(Function))
+    expect(streamText).toHaveBeenCalledOnce()
+    const prompt = JSON.stringify(streamText.mock.calls[0]![0].messages)
+    expect(prompt).toContain('摘要：已确认需求')
+    expect(prompt).toContain('当前任务')
+    expect(prompt).not.toContain('历史需求')
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u2' }))
+  })
+
   it('轮前压缩后首步失败，整轮重试复用压缩快照而不重复压缩', async () => {
     let attempts = 0
     streamText.mockImplementation((opts: { system: string }) => {

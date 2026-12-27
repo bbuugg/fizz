@@ -8,6 +8,7 @@
  * 4. 一轮长任务占满窗口却压不动 —— 切点只会前移到 user 边界，head 里只剩上一份摘要。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createAppContext, HooksService } from '@fizz/plugin'
 import type { ModelMessage } from 'ai'
 
 const { streamText } = vi.hoisted(() => ({ streamText: vi.fn() }))
@@ -298,6 +299,26 @@ describe('historyToCompactText 只保留对摘要有用的部分', () => {
 
 describe('compactContext 流式输出与失败降级', () => {
   beforeEach(() => streamText.mockReset())
+
+  it('手动压缩有附件时仍走多模态模型，允许插件补充要求但不能用纯文本替掉图片', async () => {
+    const ctx = createAppContext()
+    const hooks = new HooksService(ctx)
+    const decide = vi.fn(() => ({ summary: '插件纯文本', instructions: '记录图片中的表格' }))
+    hooks.on('context:compact', decide)
+    streamText.mockReturnValue(fakeModelStream(['图片中的表格内容']))
+    const result = await compactContext({
+      plugin: { hooks, engine: 'pi', reason: 'manual', conversationId: 'c1' },
+      model: {} as never, maxTailTokens: 200, onDelta: () => {},
+      messages: [
+        { role: 'user', content: [{ type: 'file', data: new Uint8Array([4]), mediaType: 'image/png' }] },
+        { role: 'user', content: '当前任务' }
+      ]
+    })
+    expect(decide).toHaveBeenCalledWith(expect.objectContaining({ reason: 'manual', hasAttachments: true, conversationId: 'c1' }), expect.any(Function))
+    expect(streamText.mock.calls[0]![0].system).toContain('记录图片中的表格')
+    expect(result?.text).toBe('图片中的表格内容')
+    await ctx.dispose()
+  })
 
   // 防回归：摘要正文能放下，不代表带框题、用户原话与系统/工具定义的完整请求也能放下。
   it('生成后按完整请求复核；摘要超预算时拒绝提交', async () => {

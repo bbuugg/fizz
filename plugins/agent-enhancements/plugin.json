@@ -1,7 +1,7 @@
 {
   "id": "agent-enhancements",
   "name": "Agent 增强",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -303,6 +303,17 @@
     "entry": "client.js",
     "commands": [
       {
+        "name": "compact",
+        "title": "压缩上下文",
+        "description": "将较早的对话压缩为摘要，保留最近的任务和步骤",
+        "noArgs": true,
+        "noAttachments": true,
+        "requiresBuiltinAgent": true,
+        "createConversation": false,
+        "rpc": "compact",
+        "enabledSetting": "slash-commands.enabled"
+      },
+      {
         "name": "git-commit",
         "title": "提交改动",
         "description": "让模型看当前改动、生成提交信息并提交",
@@ -327,6 +338,8 @@
       "settings.slash-commands.enabled.title": "Enable Slash commands",
       "settings.slash-commands.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
       "settings.slash-commands.enabled.section": "Slash commands",
+      "command.compact.title": "Compact context",
+      "command.compact.description": "Summarize earlier conversation history while keeping recent tasks and steps",
       "command.git-commit.title": "Commit changes",
       "command.git-commit.description": "Have the model review the changes, write the commit message and commit",
       "settings.todowrite.enabled.title": "Enable Todo list",

@@ -65,6 +65,10 @@ export const HOOKS = {
   turnFinish: 'turn:finish',
   /** 每次模型请求前：参数 StepContextInput，waterfall 返回要放进消息尾部的文本（空串 = 不注入）。 */
   stepContext: 'step:context',
+  /** 自动压缩阈值以下：异步 waterfall，返回 true 提前请求一次安全压缩。 */
+  contextShouldCompact: 'context:should-compact',
+  /** 安全切分后：异步 waterfall，只允许提供摘要或补充摘要指令。 */
+  contextCompact: 'context:compact',
   /** 会话一轮开跑（emit，参数 `ConversationStartedPayload`） */
   conversationStarted: 'conversation:started',
   /** 会话一轮收尾（落盘之后；emit，参数 `ConversationFinishedPayload`） */
@@ -78,6 +82,34 @@ export const HOOKS = {
   /** 提问有了答复（emit，参数 `ConversationFollowupResolvedPayload`） */
   conversationFollowupResolved: 'conversation:followup-resolved'
 } as const
+
+export interface CompactTriggerInput {
+  engine: 'native' | 'pi'
+  conversationId?: string
+  usedTokens: number
+  contextWindow: number
+  thresholdTokens: number
+  phase: 'start' | 'step'
+}
+export type CompactTriggerListener = (input: CompactTriggerInput, next: () => Promise<boolean>) => boolean | Promise<boolean>
+
+export interface CompactHookInput {
+  engine: 'native' | 'pi'
+  conversationId?: string
+  reason: 'manual' | 'threshold' | 'plugin'
+  /** 仅待摘要前缀的文本表示，可能含不可信输入；不含保留尾部或附件字节。 */
+  history: string
+  hasAttachments: boolean
+  maxOutputTokens: number
+  beforeTokens: number
+}
+export interface CompactHookResult {
+  /** 提供非空摘要可代替模型；含附件时请交还宿主处理。 */
+  summary?: string
+  /** 交给宿主模型时追加的摘要要求。 */
+  instructions?: string
+}
+export type CompactHookListener = (input: CompactHookInput, next: () => Promise<CompactHookResult>) => CompactHookResult | Promise<CompactHookResult>
 
 export type HookName = (typeof HOOKS)[keyof typeof HOOKS]
 

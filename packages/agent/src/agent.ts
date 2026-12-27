@@ -54,7 +54,7 @@ import {
 } from './prompt'
 import { compactionSummaryMessage } from './model-messages'
 import { applyStepContext } from './step-context'
-import type { StepContextInput, StepTiming } from '@fizz/plugin'
+import type { CompactTriggerInput, StepContextInput, StepTiming } from '@fizz/plugin'
 import {
   fileToolsPlugin,
   rawToolsPlugin,
@@ -1352,6 +1352,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    */
   let compactedAtWindow: number | undefined = undefined
   /** 首步失败没有续跑断点，但成功压缩后的输入仍必须跨重试保留。 */
+  let pluginCompactRequested = false
   let compactedInput: EngineMessages | null = null
   let userMessageIds: string[] = []
 
@@ -1444,6 +1445,24 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         }
         return compactedTo === undefined || compactedTo < compactionThresholdTokens(window, opts.compactionThreshold)
       }
+      const compactScope = {
+        engine: 'native' as const,
+        ...(opts.traceTarget?.conversationId ? { conversationId: opts.traceTarget.conversationId } : {})
+      }
+      // 提前触发每轮至多一次，避免插件恒返回 true 导致每步压缩。正常阈值与再压保护不受插件影响。
+      const compactReason = async (usedTokens: number, phase: CompactTriggerInput['phase']) => {
+        const contextWindow = windowOf()
+        if (shouldCompact(usedTokens, contextWindow, opts.compactionThreshold)) return 'threshold' as const
+        if (pluginCompactRequested || !mayCompactAgain()) return
+        const info: CompactTriggerInput = {
+          ...compactScope, usedTokens, contextWindow, phase,
+          thresholdTokens: compactionThresholdTokens(contextWindow, opts.compactionThreshold)
+        }
+        if (await agentSetup.hooks.waterfallAsync(HOOKS.contextShouldCompact, [info], () => false) === true) {
+          pluginCompactRequested = true
+          return 'plugin' as const
+        }
+      }
       /**
        * 跑一次上下文压缩：摘要逐帧推给前端（与思考同一套折叠块），压缩后的消息 =
        * 一条带框题的 user 摘要消息 + 原样保留的尾部。失败返回 undefined，保持原上下文。
@@ -1451,14 +1470,15 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        * 框题必须写清「这是压缩摘要、不是新任务」，否则模型会把它当用户新指令、
        * 丢掉原本在做的事（与运行中插话踩过同一个坑，见 onStepBoundary 的 steer 框题）。
        */
-      const runCompaction = async (input: EngineMessages): Promise<EngineMessages | undefined> => {
-        if (!mayCompactAgain()) return undefined
+      const runCompaction = async (input: EngineMessages, reason: 'threshold' | 'plugin'): Promise<EngineMessages | undefined> => {
+        if (runSignal.aborted || !mayCompactAgain()) return undefined
         // 这次压缩按同一个窗口值算：摘要请求是异步的，滑块途中再改也不能让预算与锚点错配
         const compactionWindow = windowOf()
         let started = false
         const result: CompactResult | undefined = await compactContext({
           model: resolveModel(effectiveModel) as unknown as Parameters<typeof compactContext>[0]['model'],
           messages: input,
+          plugin: { ...compactScope, hooks: agentSetup.hooks, reason },
           // 保留下来的尾部自己不能把窗口又顶回触发线上
           maxTailTokens: compactionTailBudget(
             compactionWindow,
@@ -1504,11 +1524,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       }
 
       /** 开始前判断：用已有的真值 / 估算数，达到窗口阈值就先压缩再发第一次请求 */
-      if (
-        !resumeMessages &&
-        shouldCompact(contextTokens, windowOf(), opts.compactionThreshold)
-      ) {
-        const compacted = await runCompaction(messages)
+      const initialReason = !resumeMessages && await compactReason(contextTokens, 'start')
+      if (initialReason) {
+        const compacted = await runCompaction(messages, initialReason)
         if (compacted) {
           messages = compacted
           contextTokens = baseTokens + estimateMessagesTokens(messages)
@@ -1724,10 +1742,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
            * 否则下一次重试会把已经压掉的旧历史又拉回来。
            */
-          if (
-            shouldCompact(observedContextTokens, windowOf(), opts.compactionThreshold)
-          ) {
-            const compacted = await runCompaction(next)
+          const stepReason = await compactReason(observedContextTokens, 'step')
+          if (stepReason) {
+            const compacted = await runCompaction(next, stepReason)
             if (compacted) {
               next = compacted
               contextTokens = baseTokens + estimateMessagesTokens(next)

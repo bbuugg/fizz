@@ -67,6 +67,15 @@ export async function runPluginCommand(
       reveal = undefined
       if (!current) return false
     }
+    if (result.data && typeof result.data === 'object' && 'action' in result.data &&
+        result.data.action === 'compactConversation') {
+      // 只操作发起命令时绑定的会话，不能用 RPC 回包中的 id，也不能替草稿建立空会话。
+      if (!app.activeConversationId || app.chatTarget?.backend !== 'builtin') {
+        throw new Error(t('请先在内置 Agent 会话中发送消息，再压缩上下文'))
+      }
+      await app.compactConversation()
+      return true
+    }
     if (sendText && sendText.trim()) {
       const sent = conversationId && !app.activeConversationId
         ? await app.sendToConversation(conversationId, sendText)
