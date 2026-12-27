@@ -1284,6 +1284,7 @@ export interface ChatComposerProps {
   /** 停止（点停止钮，或输入框里按 Esc） */
   onCancel: () => void
   onClearAttachments?: () => void
+  onCancelEdit?: () => void
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
@@ -1386,6 +1387,7 @@ export function ChatComposer({
   enqueueDisabled,
   onCancel,
   onClearAttachments,
+  onCancelEdit,
   streaming,
   disabled,
   sendDisabled,
@@ -1453,6 +1455,7 @@ export function ChatComposer({
             enqueueDisabled={enqueueDisabled}
             onCancel={onCancel}
             onClearAttachments={onClearAttachments}
+            onCancelEdit={onCancelEdit}
             streaming={streaming}
             disabled={disabled}
             sendDisabled={sendDisabled}

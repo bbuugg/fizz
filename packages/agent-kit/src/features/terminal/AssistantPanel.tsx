@@ -450,6 +450,7 @@ export function AssistantPanel({
           onChange: (text) => setAssistantDraft(text),
           onSubmit: submit,
           onCancel: stopTurn,
+          onCancelEdit: activeEditing ? cancelEdit : undefined,
           streaming,
             disabled: !terminalReady,
           above: session ? <ComposerDock app={app} conversationId={session.sessionId} subagents={[]} onOpenSubagent={() => undefined} /> : undefined,

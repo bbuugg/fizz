@@ -221,6 +221,9 @@ export function useMainComposerProps(
     value: textInput.value,
     onChange: textInput.setInput,
     onClearAttachments: opts.onClearAttachments,
+    onCancelEdit: opts.editing
+      ? opts.onCancelEdit
+      : opts.editingSteer ? opts.onCancelEditSteer : undefined,
     onSubmit: () => {
       const trimmed = textInput.value.trim();
       // 「只发附件、不打字」也放行（附件本身就是有效内容）：空正文守卫不能把

@@ -22,6 +22,7 @@ import { WorkBars } from '@fizz/agent-kit/shared/ai-elements/work-bars'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { FileMentionList } from '@fizz/agent-kit/features/chat/file-mentions'
 import { composerActionState } from '@fizz/agent-kit/features/chat/chat-surface-state'
+import { clearComposerDraft } from './composer-clear'
 import { VoiceStatus } from './VoiceStatus'
 import { useVoiceCapture } from '@fizz/agent-kit/shared/hooks/useVoiceCapture'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
@@ -209,6 +210,8 @@ interface ComposerProps {
   /** 停止（点停止钮，或输入框里按 Esc） */
   onCancel: () => void
   onClearAttachments?: () => void
+  /** 双 Esc 清空草稿时同步退出编辑；普通删空正文不触发。 */
+  onCancelEdit?: () => void
   streaming: boolean
   /** 输入框与发送钮一并不可用（会话未就绪 / 没选工作区…） */
   disabled?: boolean
@@ -316,6 +319,7 @@ export function Composer({
   enqueueDisabled,
   onCancel,
   onClearAttachments,
+  onCancelEdit,
   streaming,
   disabled,
   sendDisabled,
@@ -684,8 +688,11 @@ export function Composer({
       if (!disabled && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         if (previous !== null && event.timeStamp - previous <= 500) {
           event.preventDefault()
-          instance.commands.clearContent()
-          onClearAttachments?.()
+          clearComposerDraft({
+            clearContent: () => { instance.commands.clearContent() },
+            clearAttachments: onClearAttachments,
+            cancelEdit: onCancelEdit
+          })
           return true
         }
         lastEscape.current = event.timeStamp
