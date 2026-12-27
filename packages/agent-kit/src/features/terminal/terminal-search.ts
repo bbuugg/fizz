@@ -1,6 +1,7 @@
 /** 当前 xterm 缓冲搜索：不读 PTY、不另存日志；输出更新由官方 addon 自带的 200ms 防抖处理。 */
 import { SearchAddon, type ISearchOptions, type ISearchResultChangeEvent } from '@xterm/addon-search'
 import type { Terminal } from '@xterm/xterm'
+import { isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'
 
 export const TERMINAL_SEARCH_LIMIT = 1000
 export type TerminalSearchOptions = Pick<ISearchOptions, 'regex' | 'wholeWord' | 'caseSensitive'>
@@ -16,7 +17,8 @@ export function terminalSearchKeyAction(event: Pick<KeyboardEvent, 'key' | 'isCo
   if (event.isComposing || event.keyCode === 229) return null
   if (event.key === 'Escape') return 'close'
   if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey) return event.shiftKey ? 'previous' : 'next'
-  if (event.key.toLowerCase() === 'f' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) return 'focus'
+  // 搜索框已打开时再按当前配置的面板查找键，重新聚焦输入框并全选（不涉及 PTY）。
+  if (isPanelFindKey(event)) return 'focus'
   return null
 }
 

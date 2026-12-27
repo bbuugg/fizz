@@ -16,7 +16,7 @@ export type AgentShortcutAction =
   | 'toggle-sidebar-alt'
   | 'toggle-terminal'
   | 'toggle-files'
-  | 'search-files-content'
+  | 'panel-find'
   | 'toggle-git'
   | 'open-workspace-in-file-manager'
   | 'git-push'
@@ -52,14 +52,11 @@ export const AGENT_SHORTCUT_ACTIONS: AgentShortcutMeta[] = [
   { action: 'toggle-terminal', label: '打开 / 关闭终端', defaultAccelerator: 'CommandOrControl+Alt+T' },
   { action: 'toggle-files', label: '打开 / 关闭工作区文件', defaultAccelerator: 'CommandOrControl+Alt+F' },
   /*
-   * 「在文件中查找」（VS Code 同一颗键）：打开**当前对话标签**右侧文件面板的正文搜索。
-   *
-   * 全局分发（不是面板级）：原先 FilesPanel 只在面板根节点的 onKeyDown 里听这颗键，
-   * 焦点在对话正文 / 输入框里时按了没反应。现在由 app-shell 接住，再按**发起方标签**
-   * 把请求递给那一个面板（见 `features/files/content-search-request.ts`）——
-   * 分屏下别的标签也挂着文件面板，不能谁先跑 effect 谁弹搜索框。
+   * 面板内查找（消息列表 / 文件 / Git diff / 终端）统一走面板级快捷键：
+   * 登记在这里供设置页配置，但归入 PANEL_SCOPED_SHORTCUT_ACTIONS，全局分发只放行不拦截，
+   * 由各面板按这份配置自行匹配（见 `shared/lib/panel-find-shortcut.ts`）。
    */
-  { action: 'search-files-content', label: '在文件中查找', defaultAccelerator: 'CommandOrControl+Shift+F' },
+  { action: 'panel-find', label: '在当前面板中查找', defaultAccelerator: 'CommandOrControl+Shift+F' },
   { action: 'toggle-git', label: '打开 / 关闭源代码管理', defaultAccelerator: 'CommandOrControl+Alt+G' },
   { action: 'open-workspace-in-file-manager', label: '用文件管理器打开工作区', defaultAccelerator: 'CommandOrControl+Shift+E' },
   // 面板级动作：不在 app-shell 的全局分发里（见 PANEL_SCOPED_SHORTCUT_ACTIONS），
@@ -122,6 +119,7 @@ export const DEFAULT_AGENT_SHORTCUTS: AgentShortcutConfig[] = AGENT_SHORTCUT_ACT
  * 好处：面板没打开时这组按键完全不被应用占用，照常交给别的处理方。
  */
 export const PANEL_SCOPED_SHORTCUT_ACTIONS: ReadonlySet<AgentShortcutAction> = new Set([
+  'panel-find',
   'git-push',
   'close-tab',
   // 对话右侧面板的标签：由 `ConversationTab` 处理（它才知道侧栏停在哪一颗）

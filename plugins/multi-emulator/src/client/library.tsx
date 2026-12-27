@@ -1,27 +1,70 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
-import { Download, ExternalLink, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger
+} from '@fizz/ui/dropdown-menu'
+import { SearchField } from '@fizz/ui/search-field'
+import {
+  Download,
+  ExternalLink,
+  Gamepad2,
+  Loader2,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Zap
+} from 'lucide-react'
 import { openExternal, triggerBlobDownload } from '@fizz/plugin-sdk/utils'
 import type { SavedRom, StoredRom } from '../library'
-import { getSystem, type SystemId } from '../systems'
-import { base64ToBytes } from './rom'
+import { ALL_ROM_EXTENSIONS, DEFAULT_SYSTEM, SYSTEMS, getSystem, type SystemId } from '../systems'
+import { validateRomFile } from './rom'
+import { saveRom } from './upload-rom'
 import { downloadSavedRom } from './download'
 import type { MessageKey } from './messages'
 
-export function RomLibrary({ ctx, busy, onLoad }: {
-  ctx: Context; busy: boolean; onLoad: (rom: { id?: string; name: string; bytes: ArrayBuffer; system: SystemId }) => void
-}) {
-  const tr = ctx.i18n.t as (key: MessageKey) => string
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string
+
+const HEADER_ICON =
+  'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [@media(hover:none)]:size-8'
+
+const ROW_ACTION =
+  'rounded p-1 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [@media(hover:none)]:p-1.5'
+
+function SystemGlyph({ system }: { system: SystemId }) {
+  const kind = getSystem(system).kind
+  const Icon = kind === 'dos' ? Monitor : kind === 'flash' ? Zap : kind === 'j2me' ? Smartphone : Gamepad2
+  return <Icon className="size-5 text-muted-foreground" aria-hidden="true" />
+}
+
+/** 活动栏侧栏：已添加的游戏列表、搜索、按平台导入 ROM 与获取 ROM 入口。 */
+export function LibrarySidebar({ ctx }: { ctx: Context }) {
+  const tr = ctx.i18n.t as Translate
   const [entries, setEntries] = useState<SavedRom[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [deleting, setDeleting] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const alive = useRef(true)
-  const active = useRef(false)
+  const listBusy = useRef(false)
+  const uploadToken = useRef(0)
+  const uploadSystemRef = useRef<SystemId>(DEFAULT_SYSTEM)
+  const inputRef = useRef<HTMLInputElement>(null)
+
   async function refresh() {
-    if (active.current) return
-    active.current = true
+    if (listBusy.current) return
+    listBusy.current = true
     setLoading(true)
     setError('')
     try {
@@ -30,82 +73,304 @@ export function RomLibrary({ ctx, busy, onLoad }: {
     } catch {
       if (alive.current) setError(tr('游戏库加载失败，请重试'))
     } finally {
-      active.current = false
+      listBusy.current = false
       if (alive.current) setLoading(false)
     }
   }
+
   useEffect(() => {
     alive.current = true
     void refresh()
-    return () => { alive.current = false }
+    return () => {
+      alive.current = false
+      uploadToken.current++
+    }
     // ctx 是渲染快照，不放入依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  async function run(entry: SavedRom, action: 'play' | 'download' | 'remove') {
-    if (active.current || busy) return
-    active.current = true
-    setLoading(true)
-    setError('')
+
+  function openGame(entry: SavedRom) {
+    ctx.openView({
+      surfaceId: 'game',
+      params: { gameId: entry.id },
+      label: entry.name,
+      title: entry.name
+    })
+  }
+
+  async function importFile(file: File) {
+    if (importing) return
+    const system = uploadSystemRef.current
+    const problem = validateRomFile(file, system)
+    if (problem) {
+      ctx.notify.error(tr(problem))
+      return
+    }
+    const token = ++uploadToken.current
+    setImporting(true)
     try {
-      if (action === 'remove') {
-        await ctx.rpc('rom.remove', { id: entry.id })
-        if (alive.current) { setEntries(items => items.filter(item => item.id !== entry.id)); setDeleting(null) }
-      } else {
-        const stored = await ctx.rpc<StoredRom>('rom.load', { id: entry.id })
-        if (!alive.current) return
-        if (action === 'download') {
-          downloadSavedRom(stored, triggerBlobDownload)
-          ctx.notify.success(tr('已发起 ROM 下载'))
-        } else onLoad({ id: stored.id, name: stored.name, bytes: base64ToBytes(stored.base64), system: stored.system })
+      let bytes: ArrayBuffer
+      try {
+        bytes = await file.arrayBuffer()
+      } catch {
+        if (token === uploadToken.current) ctx.notify.error(tr('读取 ROM 失败'))
+        return
       }
-    } catch {
-      if (alive.current) setError(tr('游戏库操作失败，请刷新后重试'))
+      if (token !== uploadToken.current) return
+      let saved: SavedRom
+      try {
+        saved = await saveRom(ctx.rpc, { name: file.name, bytes, system }, () => token === uploadToken.current)
+      } catch {
+        if (token === uploadToken.current) ctx.notify.error(tr('ROM 保存失败（库满或网络异常），请稍后重试。'))
+        return
+      }
+      if (token !== uploadToken.current) return
+      ctx.notify.success(tr('ROM 已保存到游戏库'))
+      setEntries((current) => [saved, ...current.filter((item) => item.id !== saved.id)])
+      openGame(saved)
     } finally {
-      active.current = false
-      if (alive.current) setLoading(false)
+      if (token === uploadToken.current) setImporting(false)
     }
   }
+
+  function pickRom(system: SystemId) {
+    if (importing) return
+    uploadSystemRef.current = system
+    inputRef.current?.click()
+  }
+
+  async function removeEntry(entry: SavedRom) {
+    if (busyId) return
+    let confirmed = true
+    if (ctx.confirm) {
+      try {
+        confirmed = await ctx.confirm({
+          title: tr('删除游戏'),
+          description: tr('仅删除服务端 ROM，不会删除浏览器中的进度存档。确认删除？'),
+          confirmLabel: tr('确认删除'),
+          destructive: true
+        })
+      } catch {
+        confirmed = false
+      }
+    }
+    if (!confirmed || !alive.current) return
+    const id = entry.id
+    setBusyId(id)
+    try {
+      await ctx.rpc('rom.remove', { id })
+      if (alive.current) {
+        setEntries((current) => current.filter((item) => item.id !== id))
+        ctx.notify.success(tr('已删除「{name}」', { name: entry.name }))
+      }
+    } catch {
+      if (alive.current) ctx.notify.error(tr('游戏库操作失败，请刷新后重试'))
+    } finally {
+      if (alive.current) setBusyId(null)
+    }
+  }
+
+  async function downloadEntry(entry: SavedRom) {
+    if (busyId) return
+    const id = entry.id
+    setBusyId(id)
+    try {
+      const stored = await ctx.rpc<StoredRom>('rom.load', { id })
+      if (alive.current) {
+        downloadSavedRom(stored, triggerBlobDownload)
+        ctx.notify.success(tr('已发起 ROM 下载'))
+      }
+    } catch {
+      if (alive.current) ctx.notify.error(tr('游戏库操作失败，请刷新后重试'))
+    } finally {
+      if (alive.current) setBusyId(null)
+    }
+  }
+
   async function visit(url: string) {
     try {
       const result = await openExternal(url)
       if (!result.ok) ctx.notify.error(tr('打开链接失败'))
-    } catch { ctx.notify.error(tr('打开链接失败')) }
+    } catch {
+      ctx.notify.error(tr('打开链接失败'))
+    }
   }
-  return <div className="multi-emulator-library">
-    <section className="space-y-2 text-left">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">{tr('已保存的游戏')}</h3>
-        <Button size="sm" variant="ghost" disabled={loading || busy} onClick={() => void refresh()}><RefreshCw aria-hidden="true" />{tr('刷新')}</Button>
-      </div>
-      <div role="status" className="text-xs text-muted-foreground">{error || (loading ? tr('正在处理…') : entries.length === 0 ? tr('还没有保存的游戏，导入 ROM 后会自动保存。') : '')}</div>
-      <div className="multi-emulator-games">
-      {entries.map(entry => <div key={entry.id} className="multi-emulator-game">
-        <div className="multi-emulator-game-name text-sm font-medium text-foreground">{entry.name}</div>
-        <span className="text-xs text-muted-foreground">{tr(getSystem(entry.system).labelKey)} · {(entry.size / 1024 / 1024).toFixed(2)} MiB</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" disabled={loading || busy} aria-label={`${tr('开始游戏')} ${entry.name}`} onClick={() => void run(entry, 'play')}><Play aria-hidden="true" />{tr('开始游戏')}</Button>
-          <Button size="sm" variant="outline" disabled={loading || busy} aria-label={`${tr('下载 ROM')} ${entry.name}`} onClick={() => void run(entry, 'download')}><Download aria-hidden="true" />{tr('下载 ROM')}</Button>
-          <Button size="sm" variant="ghost" disabled={loading || busy} aria-label={`${tr('删除')} ${entry.name}`} onClick={() => setDeleting(entry.id)}><Trash2 aria-hidden="true" /></Button>
+
+  const needle = query.trim().toLowerCase()
+  const visible = entries.filter(
+    (entry) =>
+      !needle ||
+      entry.name.toLowerCase().includes(needle) ||
+      tr(getSystem(entry.system).labelKey).toLowerCase().includes(needle)
+  )
+
+  return (
+    <div className="flex h-full min-h-0 flex-col px-2 pb-2">
+      <div className="mb-1 flex h-9 shrink-0 items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <SearchField size="xs" className="px-0 py-0">
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={tr('搜索游戏')}
+              aria-label={tr('搜索游戏')}
+            />
+          </SearchField>
         </div>
-        {deleting === entry.id && <>
-          <span className="text-xs text-muted-foreground">{tr('仅删除服务端 ROM，不会删除浏览器中的进度存档。确认删除？')}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="destructive" disabled={loading || busy} onClick={() => void run(entry, 'remove')}>{tr('确认删除')}</Button>
-            <Button size="sm" variant="ghost" disabled={loading || busy} onClick={() => setDeleting(null)}>{tr('取消')}</Button>
-          </div>
-        </>}
-      </div>)}
+        <button
+          type="button"
+          title={tr('刷新')}
+          aria-label={tr('刷新')}
+          disabled={loading || importing}
+          onClick={() => void refresh()}
+          className={HEADER_ICON}
+        >
+          {loading ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin" />
+          ) : (
+            <RefreshCw className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+          )}
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              title={tr('导入 ROM')}
+              aria-label={tr('导入 ROM')}
+              disabled={importing}
+              className={HEADER_ICON}
+            >
+              {importing ? (
+                <Loader2 className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Plus className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuLabel>{tr('选择平台')}</DropdownMenuLabel>
+            {SYSTEMS.map((def) => (
+              <DropdownMenuItem key={def.id} onSelect={() => pickRom(def.id)}>
+                <span>{tr(def.labelKey)}</span>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <ExternalLink className="size-4" />
+                <span>{tr('获取游戏 ROM')}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-60">
+                <DropdownMenuItem onSelect={() => void visit('https://itch.io/games/tag-nes')}>
+                  <span>itch.io — {tr('NES 游戏分类')}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void visit('https://morphcatgames.itch.io/')}>
+                  <span>{tr('Morphcat Games 官方页面')}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void visit('https://www.fcnesyouxi.top/')}>
+                  <span>fcnesyouxi.top</span>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-      <p className="text-xs text-muted-foreground">{tr('ROM 保存在当前 Fizz 服务端，换设备连接同一服务端即可使用。游戏进度存档仍仅保存在当前浏览器。')}</p>
-      <p className="text-xs text-muted-foreground">{tr('最多 128 个文件 / 256 MiB；同一服务端的使用者共享此游戏库。')}</p>
-    </section>
-    <section className="space-y-2 border-t border-border pt-4 text-left">
-      <h3 className="text-sm font-semibold">{tr('获取游戏 ROM')}</h3>
-      <Button variant="link" className="h-auto px-0" onClick={() => void visit('https://itch.io/games/tag-nes')}>itch.io — {tr('NES 游戏分类')}<ExternalLink aria-hidden="true" /></Button>
-      <p className="text-xs text-muted-foreground">{tr('有免费和付费的 NES 自制游戏，选择明确提供 .nes ROM 下载的作品。')}</p>
-      <Button variant="link" className="h-auto px-0" onClick={() => void visit('https://morphcatgames.itch.io/')}>{tr('Morphcat Games 官方页面')}<ExternalLink aria-hidden="true" /></Button>
-      <p className="text-xs text-muted-foreground">{tr('NES 游戏开发者的发布页面，购买前确认商品包含 NES ROM，而不只是 PC 版。')}</p>
-      <p className="text-xs text-muted-foreground">{tr('请遵守作者许可，仅上传和使用你有权使用的 ROM。')}</p>
-    </section>
-  </div>
+
+      <input
+        ref={inputRef}
+        type="file"
+        accept={ALL_ROM_EXTENSIONS.map((ext) => `.${ext}`).join(',')}
+        className="hidden"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0]
+          event.currentTarget.value = ''
+          if (file) void importFile(file)
+        }}
+      />
+
+      <div className="min-h-0 flex-1 overflow-auto no-scrollbar">
+        {error ? (
+          <div className="flex flex-col gap-2 px-2 py-3">
+            <p className="text-xs text-destructive">{error}</p>
+            <Button variant="outline" size="sm" className="h-7 self-start text-xs" onClick={() => void refresh()}>
+              {tr('重试')}
+            </Button>
+          </div>
+        ) : loading && entries.length === 0 ? (
+          <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
+            {tr('正在处理…')}
+          </div>
+        ) : visible.length === 0 ? (
+          <p className="px-2 py-6 text-center text-xs leading-5 text-muted-foreground">
+            {needle ? tr('没有匹配的游戏') : tr('还没有保存的游戏，点击 + 导入 ROM。')}
+          </p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {visible.map((entry) => {
+              const busy = busyId === entry.id
+              return (
+                <div
+                  key={entry.id}
+                  role="button"
+                  tabIndex={0}
+                  title={entry.name}
+                  onClick={() => {
+                    if (!busy) openGame(entry)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      if (!busy) openGame(entry)
+                    }
+                  }}
+                  className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 transition-colors hover:bg-primary-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
+                    <SystemGlyph system={entry.system} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm text-foreground">{entry.name}</div>
+                    <div className="truncate text-[0.625rem] text-muted-foreground">
+                      {tr(getSystem(entry.system).labelKey)} · {(entry.size / 1024 / 1024).toFixed(2)} MiB
+                    </div>
+                  </div>
+                  {busy ? (
+                    <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                  ) : (
+                    <div
+                      className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        title={tr('下载 ROM')}
+                        aria-label={`${tr('下载 ROM')} ${entry.name}`}
+                        disabled={Boolean(busyId)}
+                        onClick={() => void downloadEntry(entry)}
+                        className={ROW_ACTION}
+                      >
+                        <Download className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={tr('删除')}
+                        aria-label={`${tr('删除')} ${entry.name}`}
+                        disabled={Boolean(busyId)}
+                        onClick={() => void removeEntry(entry)}
+                        className={`${ROW_ACTION} hover:text-destructive`}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }

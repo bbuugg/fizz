@@ -1,5 +1,5 @@
 /*
- * 会话内查找（Ctrl/Cmd+F）的高亮样式 —— 配合 CSS Custom Highlight API 使用。
+ * 会话内查找（Ctrl/Cmd+Shift+F）的高亮样式 —— 配合 CSS Custom Highlight API 使用。
  *
  * 为什么是 `::highlight()` 而不是往 DOM 里插 `<mark>`：消息正文由 streamdown 渲染，
  * 流式期间每帧都会被 React 重排；手工插节点会和它抢同一批文本节点，出现

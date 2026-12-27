@@ -120,6 +120,15 @@ describe('侧边栏快捷键：应用配置决定匹配', () => {
  * 先把 Ctrl+Alt+W 吃掉（面板永远收不到，按了没反应）；② 老配置里没有这一条时
  * `loadShortcuts` 要自动补上默认值，否则升级后这个快捷键直接不存在。
  */
+describe('在当前面板中查找：默认值与面板级归属', () => {
+  it('默认绑定 Ctrl/Cmd+Shift+F，且属于面板级动作（全局分发要放行）', () => {
+    expect(
+      findShortcutByEvent(loadShortcuts(), keyEvent({ code: 'KeyF', ctrlKey: true, shiftKey: true }))?.action
+    ).toBe('panel-find')
+    expect(PANEL_SCOPED_SHORTCUT_ACTIONS.has('panel-find')).toBe(true)
+  })
+})
+
 describe('关闭侧栏标签：默认值与面板级归属', () => {
   it('首次使用 / 老配置升级后都绑定 Ctrl/Cmd+Alt+W', () => {
     expect(findShortcutByEvent(loadShortcuts(), keyEvent({ code: 'KeyW', ctrlKey: true, altKey: true }))?.action)

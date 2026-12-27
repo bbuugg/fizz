@@ -175,7 +175,7 @@ function TextFileDiffView({
   /** diff 正文根节点：选区气泡的归属范围，也是「全选」的作用对象 */
   const bodyRef = useRef<HTMLDivElement | null>(null)
 
-  /* diff 面板（`toolbar`）才有的快捷键：Alt+Z 切折行、Ctrl/Cmd+F 面板内查找。
+  /* diff 面板（`toolbar`）才有的快捷键：Alt+Z 切折行、Ctrl/Cmd+Shift+F 面板内查找。
    * 消息流工具卡复用同一个视图但不开 `toolbar`，不挂这组监听；提交详情开了 `toolbar` 但隐藏文件头，共用外层工具条。 */
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')

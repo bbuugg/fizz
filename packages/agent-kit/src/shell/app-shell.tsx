@@ -72,7 +72,6 @@ import { PluginOverlays } from "@fizz/agent-kit/features/plugins/PluginOverlays"
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
 import { selectNewWorkspace } from "@fizz/agent-kit/features/chat/select-new-workspace";
-import { requestFilesContentSearch } from "@fizz/agent-kit/features/files/content-search-request";
 import { QuickActionsDialog } from "@fizz/agent-kit/features/projects/QuickActionsDialog";
 import { ResizeHandle } from "@fizz/agent-kit/shared/components/ResizeHandle";
 import { TooltipProvider } from "@fizz/ui/tooltip";
@@ -408,29 +407,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       case "toggle-files":
         if (hasDirectory) toggleSideTab("files");
         else toast.error("文件面板不可用：请先选中有目录的工作区");
-        break;
-      /*
-       * 「在文件中查找」：打开**当前对话标签**右侧文件面板的正文搜索。
-       *
-       * 三步都不能省：
-       * 1. `sessionKey` 是「焦点组里那颗对话标签」—— 没有它（正看着设置 / 文件管理等
-       *    非会话标签）就没有文件面板可开，直接提示，别让请求带着一个没人认领的 key 留着；
-       * 2. `showSideTab('files')` 把面板挂出来（已开着就是切过去），否则焦点在对话正文里
-       *    按快捷键时右侧可能根本没显示文件面板；
-       * 3. 请求带 `sessionKey`：分屏 / 后台标签里同时挂着好几套文件面板，只让发起的那一套
-       *    打开搜索框（见 `content-search-request.ts`）。
-       */
-      case "search-files-content":
-        if (!hasDirectory) {
-          toast.error("文件搜索不可用：请先选中有目录的工作区");
-          break;
-        }
-        if (!sessionKey) {
-          toast.error("文件搜索不可用：请先打开一条会话");
-          break;
-        }
-        showSideTab("files");
-        requestFilesContentSearch(sessionKey);
         break;
       case "toggle-git":
         if (hasDirectory) toggleSideTab("git");

@@ -61,12 +61,14 @@ describe('diff 查找命中', () => {
 
 describe('diff 面板快捷键', () => {
   const base = { key: '', code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }
-  it('Alt+Z 切折行，Ctrl / Cmd+F 查找；带多余修饰键时不触发', () => {
+  it('Alt+Z 切折行，Ctrl / Cmd+Shift+F 查找；不带 Shift 或带多余修饰键时不触发', () => {
     expect(diffPanelShortcutOf({ ...base, key: 'z', altKey: true })).toBe('toggle-wrap')
     expect(diffPanelShortcutOf({ ...base, key: 'Z', altKey: true })).toBe('toggle-wrap')
-    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', ctrlKey: true })).toBe('find')
-    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', metaKey: true })).toBe('find')
-    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', ctrlKey: true, shiftKey: true })).toBeNull()
+    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', ctrlKey: true })).toBeNull()
+    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', metaKey: true })).toBeNull()
+    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', ctrlKey: true, shiftKey: true })).toBe('find')
+    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', metaKey: true, shiftKey: true })).toBe('find')
+    expect(diffPanelShortcutOf({ ...base, code: 'KeyF', ctrlKey: true, shiftKey: true, altKey: true })).toBeNull()
     expect(diffPanelShortcutOf({ ...base, key: 'z', altKey: true, shiftKey: true })).toBeNull()
   })
 })

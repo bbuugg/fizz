@@ -115,15 +115,16 @@ const key = (overrides: Partial<KeyboardEvent> = {}) => ({
   key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, keyCode: 13, ...overrides
 })
 describe('搜索栏按键', () => {
-  it('Enter 下一个、Shift+Enter 上一个、Esc 关闭；Ctrl/Cmd+F 重新聚焦搜索框', () => {
+  it('Enter 下一个、Shift+Enter 上一个、Esc 关闭；Ctrl/Cmd+Shift+F 重新聚焦搜索框', () => {
     expect(terminalSearchKeyAction(key())).toBe('next')
     expect(terminalSearchKeyAction(key({ shiftKey: true }))).toBe('previous')
     expect(terminalSearchKeyAction(key({ key: 'Escape' }))).toBe('close')
-    expect(terminalSearchKeyAction(key({ key: 'f', ctrlKey: true }))).toBe('focus')
-    expect(terminalSearchKeyAction(key({ key: 'f', metaKey: true }))).toBe('focus')
+    expect(terminalSearchKeyAction(key({ key: 'f', ctrlKey: true }))).toBeNull()
+    expect(terminalSearchKeyAction(key({ key: 'f', metaKey: true }))).toBeNull()
+    expect(terminalSearchKeyAction(key({ key: 'F', ctrlKey: true, shiftKey: true }))).toBe('focus')
+    expect(terminalSearchKeyAction(key({ key: 'F', metaKey: true, shiftKey: true }))).toBe('focus')
     expect(terminalSearchKeyAction(key({ key: 'a' }))).toBeNull()
     expect(terminalSearchKeyAction(key({ ctrlKey: true }))).toBeNull()
-    expect(terminalSearchKeyAction(key({ key: 'F', ctrlKey: true, shiftKey: true }))).toBeNull()
   })
   it('中文输入法确认和取消不触发导航；兼容 Safari compositionend/keydown 乱序', () => {
     expect(terminalSearchKeyAction(key({ isComposing: true }))).toBeNull()

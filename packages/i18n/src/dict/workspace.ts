@@ -455,7 +455,8 @@ export const WORKSPACE: Record<string, string> = {
   '结果较多，仅显示前 {count} 处': 'Too many results; showing the first {count} matches',
   '还有 {count} 处': '{count} more match(es)',
   // 文件面板的文件名搜索（与正文搜索并排切换）
-  '搜索文件（Ctrl / ⌘ + Shift + F 搜内容）': 'Search files (Ctrl / ⌘ + Shift + F for content)',
+  '搜索文件': 'Search files',
+  '搜索文件（{shortcut}）': 'Search files ({shortcut})',
   '文件名': 'File name',
   '内容': 'Content',
   '输入文件名或路径': 'File name or path',

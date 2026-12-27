@@ -11,6 +11,7 @@
 import type { Terminal } from '@xterm/xterm'
 import type { TerminalProcess } from '@fizz/agent-client/web-host'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
+import { isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'
 import type { ZmodemController } from './zmodem-controller'
 
 export interface TerminalKeyHandlerOptions {
@@ -28,7 +29,7 @@ export interface TerminalKeyHandlerOptions {
   resetFontSize: () => void
   /** Ctrl+C 中断后缓冲与 shell 对不上，要清掉跟踪状态 */
   clearInputTracking: () => void
-  /** 只接管当前终端获得焦点时的 Ctrl/Cmd+F，不把搜索快捷键发给 PTY。 */
+  /** 只接管当前终端获得焦点时的 Ctrl/Cmd+Shift+F；Ctrl/Cmd+F 留给 PTY（下一页）。 */
   openSearch: () => void
 }
 
@@ -51,8 +52,9 @@ export function attachTerminalKeyHandler(options: TerminalKeyHandlerOptions): vo
 
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== 'keydown') return true
-    if ((event.ctrlKey || event.metaKey) && !(event.ctrlKey && event.metaKey) &&
-        !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 && event.key.toLowerCase() === 'f') {
+    // 终端内查统一用 Ctrl/Cmd+Shift+F：Ctrl/Cmd+F 是 PTY 的控制键（less / vim 的下一页），
+    // 不能被搜索拦掉。
+    if (isPanelFindKey(event)) {
       event.preventDefault()
       event.stopPropagation()
       openSearch()
